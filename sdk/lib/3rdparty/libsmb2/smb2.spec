@@ -109,6 +109,7 @@
 @ cdecl smb2_get_ndr()
 @ cdecl smb2_get_nterror()
 @ cdecl smb2_get_opaque()
+@ cdecl smb2_is_guest()
 @ cdecl smb2_get_passthrough()
 @ cdecl smb2_get_pdu_message_id()
 @ cdecl smb2_get_server_guid()

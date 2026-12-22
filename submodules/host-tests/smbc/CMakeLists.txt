@@ -16,3 +16,8 @@ host_c_test(NAME smbc.channel SOURCE t_channel.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.write SOURCE t_write.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.engine SOURCE t_engine.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.logon SOURCE t_logon.c INCLUDES ${SmbIncludes}
+    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.provider SOURCE t_provider.c
+    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/base/services/smbc ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/wine
+    DEFINES UNICODE _UNICODE)

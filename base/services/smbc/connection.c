@@ -187,7 +187,22 @@ SmbcConnectionStart(PSMBC_SESSION Session)
     return SMBC_STATUS_SUCCESS;
 }
 
-/* a new connection of the session, logged on with Account, or as a guest without one */
+VOID
+SmbcConnectionPeer(PSMBC_SESSION Session, PWSTR Address, ULONG Chars)
+{
+    struct sockaddr_storage Peer;
+    int Length = sizeof(Peer);
+    DWORD Size = Chars;
+
+    Address[0] = 0;
+    if (getpeername(smb2_get_fd(Session->Ctx), (struct sockaddr *)&Peer, &Length) != 0)
+        return;
+    ((struct sockaddr_in *)&Peer)->sin_port = 0;
+    if (WSAAddressToStringW((struct sockaddr *)&Peer, (DWORD)Length, NULL, Address, &Size) != 0)
+        Address[0] = 0;
+}
+
+/* a new connection of the session, logged on with Account; an account without a name is the anonymous one */
 NTSTATUS
 SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs)
 {
@@ -205,17 +220,22 @@ SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *
     smb2_set_sign(Ctx, Sign);
     smb2_set_timeout(Ctx, (int)(WaitMs / 1000));
     smb2_set_workstation(Ctx, "LiberNT");
-    smb2_set_user(Ctx, Account != NULL ? Account->User : "");
-    smb2_set_password(Ctx, Account != NULL ? (const char *)Account->Password : NULL);
-    smb2_set_domain(Ctx, Account != NULL && Account->Domain[0] != 0 ? Account->Domain : NULL);
+    smb2_set_user(Ctx, Account->User);
+    smb2_set_password(Ctx, Account->User[0] != 0 ? (const char *)Account->Password : NULL);
+    smb2_set_domain(Ctx, Account->Domain[0] != 0 ? Account->Domain : NULL);
     Result = smb2_connect_share_async(Ctx, Target, "IPC$", NULL, SmbcConnectionCallback, &Cb);
     if (Result == 0)
+    {
         Result = SmbcContextWait(Ctx, &Cb, WaitMs);
-    Status = SmbcContextStatus(Ctx, &Cb, Result);
+        Status = SmbcContextStatus(Ctx, &Cb, Result);
+    }
+    else
+        Status = Result == -ENOMEM ? SMBC_STATUS_INSUFFICIENT_RESOURCES : SMBC_STATUS_BAD_NETWORK_PATH;
     if (Status == SMBC_STATUS_SUCCESS)
     {
         Session->Ctx = Ctx;
         Session->MaxReadSize = smb2_get_max_read_size(Ctx);
+        Session->Guest = smb2_is_guest(Ctx) != 0;
         Status = SmbcConnectionStart(Session);
         if (Status == SMBC_STATUS_SUCCESS)
             return Status;

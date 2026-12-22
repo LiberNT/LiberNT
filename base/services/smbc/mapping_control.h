@@ -79,7 +79,7 @@ typedef struct _SMBC_CTL_ECHO_REPLY {
 #define SMBC_CTL_LINE_END         L"\r\n"
 
 /* splits Text on '|' in place, dropping a trailing "\r\n"; returns the field count */
-static
+static inline
 ULONG
 SmbcCtlSplit(WCHAR *Text, WCHAR **Fields, ULONG MaxFields)
 {

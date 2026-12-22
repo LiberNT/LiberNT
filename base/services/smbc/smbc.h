@@ -21,8 +21,6 @@
 #include "policy.h"
 #include "wait.h"
 
-struct _SMBC_RESOLVE;   /* servers.h: the LLMNR query on a thread of its own */
-
 /* psdk/ntstatus.h cannot be included next to windows.h here (WIN32_NO_STATUS):
  * the values the engine produces itself, with their ntstatus.h lines */
 #define SMBC_STATUS_SUCCESS                    0x00000000 /* :116 */
@@ -52,7 +50,12 @@ struct _SMBC_RESOLVE;   /* servers.h: the LLMNR query on a thread of its own */
 #define SMBC_STATUS_NETWORK_NAME_DELETED        0xC00000C9
 #define SMBC_STATUS_USER_SESSION_DELETED        0xC0000203
 #define SMBC_STATUS_NETWORK_SESSION_EXPIRED     0xC000035C
-#define SMBC_STATUS_NETWORK_ACCESS_DENIED       0xC00000CA /* :528: guest refused by policy (Win32 65) */
+#define SMBC_STATUS_WRONG_PASSWORD              0xC000006A
+#define SMBC_STATUS_BAD_USER_NAME               0xC0000062 /* STATUS_INVALID_ACCOUNT_NAME: ERROR_BAD_USERNAME for the caller */
+#define SMBC_STATUS_GUEST_BLOCKED               0xC05D0002 /* STATUS_SMB_GUEST_LOGON_BLOCKED */
+#define SMBC_STATUS_GUEST_BLOCKED_SIGNING       0xC05D0006 /* STATUS_SMB_GUEST_LOGON_BLOCKED_SIGNING_REQUIRED */
+
+ULONG NTAPI RtlNtStatusToDosError(NTSTATUS Status);
 
 #define SMBC_MAX_NAME         255
 #define SMBC_RING_SIZE         64
@@ -69,17 +72,6 @@ typedef struct _SMBC_RING_ENTRY {
     DWORD Tick;                   /* GetTickCount() when the completion went out */
     CHAR Text[64];                /* the library's error text, or the operation's summary */
 } SMBC_RING_ENTRY, *PSMBC_RING_ENTRY;
-
-/* the console modes' own connection (smbc_console.c): built-in values, the account the
- * console has (the guest account when it has none); the engine's sessions take theirs from
- * the credential store (creds.c) */
-typedef struct _SMBC_SETTINGS {
-    CHAR User[64];
-    CHAR Password[128];           /* never logged, never dumped */
-    CHAR Domain[64];
-    ULONG TimeoutS;               /* the per-command timeout handed to libsmb2 */
-    BOOL Sign;                    /* signing required (B1 policy) */
-} SMBC_SETTINGS, *PSMBC_SETTINGS;
 
 /* service.c: the log of the engine (debug output, stderr and the log file) */
 VOID SmbcLog(const char *Format, ...);
@@ -105,20 +97,18 @@ VOID SmbcEngineRingAdd(ULONGLONG Xid, ULONG Opcode, NTSTATUS Status, ULONG Infor
 ULONG SmbcEngineRingDump(PSTR Buffer, ULONG Size);
 VOID SmbcEngineRingWrite(VOID);
 
-/* creds.c: the caller holds Session->Lock */
-int SmbcCredsSessionConflict(PSMBC_SESSION Session);
-NTSTATUS SmbcCredsConnect(PSMBC_SESSION Session, DWORD WaitMs);
-/* creds.c: why the last CONNECT ended as it did, for the ring's text */
-PCSTR SmbcCredsLastReason(VOID);
-/* creds.c: --cred-add / --cred-del / --cred-list; -1 when argv is not ours, else the exit code */
-int SmbcCredCli(int argc, char **argv);
-/* creds.c: at START: the records the command line left pending become protected records */
-VOID SmbcCredsStart(VOID);
-/* policy.c: the policy values and the server's switch into the decision's input (creds.c fills the rest) */
-VOID SmbcPolicyLoad(PCWSTR Server, int ConfigSign, SMBC_POLICY_INPUT *Input);
+/* logon.c: the caller of SmbcLogonConnect holds Session->Lock */
+NTSTATUS SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs);
+NTSTATUS SmbcLogonCommand(const LUID *LogonId, PCWSTR Command);
+BOOL SmbcLogonRefused(NTSTATUS Status);
+
+/* credstore.c */
+BOOL SmbcStoreSetRecord(PCWSTR Server, PCWSTR User, PCWSTR Password, int PasswordChars, SMBC_CRED_RECORD *Record);
+BOOL SmbcStoreOwnAccount(const LUID *LogonId, PCWSTR Server, SMBC_CRED_RECORD *Record);
+BOOL SmbcStoreFind(const LUID *LogonId, PCWSTR Server, SMBC_CRED_RECORD *Record);
 
 /* link.c: the caller of SmbcLinkConnect holds Session->Lock */
-NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, DWORD WaitMs);
+NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs);
 VOID SmbcLinkDropAll(const char *Why);
 VOID SmbcLinkStart(VOID);
 VOID SmbcLinkStop(VOID);

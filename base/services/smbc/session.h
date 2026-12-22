@@ -32,6 +32,9 @@ typedef struct _SMBC_SESSION {
     BOOL Guest;
     BOOL HaveCred;
     SMBC_CRED_RECORD Cred;
+    SMBC_CRED_RECORD Refused;
+    NTSTATUS RefusedStatus;
+    ULONGLONG RefusedUntil;
     ULONG MaxReadSize;
     ULONG TreeCount;
     ULONG TreeCapacity;
@@ -86,6 +89,7 @@ DWORD SmbcCommandBudget(PSMB2_UPCALL_HEADER Upcall);
 /* connection.c: the caller holds Session->Lock */
 NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs);
 NTSTATUS SmbcConnectionStart(PSMBC_SESSION Session);
+VOID SmbcConnectionPeer(PSMBC_SESSION Session, PWSTR Address, ULONG Chars);
 VOID SmbcConnectionDrop(PSMBC_SESSION Session, const char *Why);
 NTSTATUS SmbcConnectionSelect(PSMBC_OPEN Open);
 NTSTATUS SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD TimeoutMs,

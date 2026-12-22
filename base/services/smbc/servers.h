@@ -70,26 +70,6 @@ SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars);
 BOOL
 SmbcResolveServer(const WCHAR *Name);
 
-/* the same query on a thread of its own, so that the prompt does not wait for it (DELAY.md): Begin
- * starts it unless there is nothing to ask; End waits for it at most WaitMs (0: just releases the
- * handle, the query runs out and fills the cache) and returns whether it was over */
-typedef struct _SMBC_RESOLVE {
-    HANDLE Thread;      /* the query's thread; NULL when there was nothing to ask */
-    DWORD Started;      /* GetTickCount() when it began */
-    int Way;            /* SMBC_RESOLVE_* */
-} SMBC_RESOLVE, *PSMBC_RESOLVE;
-
-#define SMBC_RESOLVE_NOTHING   0   /* an address or a dotted name: no query */
-#define SMBC_RESOLVE_CACHED    1   /* the known-servers cache had an address */
-#define SMBC_RESOLVE_ASKING    2   /* LLMNR is out on the thread */
-#define SMBC_RESOLVE_JOIN_MS   2000  /* the query is 3 x 300 ms; the logon waits this long for it at most */
-
-VOID
-SmbcResolveServerBegin(const WCHAR *Name, PSMBC_RESOLVE Resolve);
-
-BOOL
-SmbcResolveServerEnd(PSMBC_RESOLVE Resolve, DWORD WaitMs, const WCHAR *Name);
-
 /* ---- the share listing for the other processes (smbc_console.c) ---------------------------------- */
 
 /* the control channel's SHARES command (mappings.c hands it over; netapi32's NetShareEnum sends it
@@ -98,7 +78,7 @@ SmbcResolveServerEnd(PSMBC_RESOLVE Resolve, DWORD WaitMs, const WCHAR *Name);
  * the account, 53 not reached or not listed, 234 not every line fit). Returns the reply's length
  * with its NUL, 0 when it does not fit ReplyChars characters */
 ULONG
-SmbcSharesControl(const WCHAR *Server, WCHAR *Reply, ULONG ReplyChars);
+SmbcSharesControl(const LUID *LogonId, const WCHAR *Server, WCHAR *Reply, ULONG ReplyChars);
 
 /* ---- the console modes (smbc_console.c) --------------------------------------------------------- */
 

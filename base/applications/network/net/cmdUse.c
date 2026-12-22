@@ -18,13 +18,6 @@
 
 #include "net.h"
 
-#ifdef SMB_INTEGRATE_LANE_C
-/* INTEGRATION HOOK (lane C): the account of /user: goes to the engine's credential store
- * (base/services/smbc/creds.h, compiled with SMBC_CREDS_STORE_ONLY); without the hook the
- * password is parsed and dropped and the engine's configured account connects */
-#include "creds.h"
-#endif
-
 #define USE_PASSWORD_PROMPT  L"*"
 
 static
@@ -322,38 +315,6 @@ cmdUse(
         PrintMessageStringV(3952, L"Name");
         return 1;
     }
-
-#ifdef SMB_INTEGRATE_LANE_C
-    /* INTEGRATION HOOK (lane C): the account of /user: into the engine's credential store;
-     * the provider records the user name, the engine connects with the stored account */
-    if (UserName != NULL && wcslen(UserName) > 0)
-    {
-        CHAR Server[256], User[256], Domain[256], Secret[128];
-        WCHAR ServerW[256], *Backslash;
-        LPCWSTR UserW = UserName, DomainW = L"";
-        int Result;
-
-        wcsncpy(ServerW, Remote + 2, ARRAYSIZE(ServerW) - 1);
-        ServerW[ARRAYSIZE(ServerW) - 1] = 0;
-        Backslash = wcschr(ServerW, L'\\');
-        if (Backslash != NULL)
-            *Backslash = 0;
-        Backslash = wcschr(UserName, L'\\');
-        if (Backslash != NULL)
-        {
-            *Backslash = 0;
-            DomainW = UserName;
-            UserW = Backslash + 1;
-        }
-        WideCharToMultiByte(CP_UTF8, 0, ServerW, -1, Server, sizeof(Server), NULL, NULL);
-        WideCharToMultiByte(CP_UTF8, 0, UserW, -1, User, sizeof(User), NULL, NULL);
-        WideCharToMultiByte(CP_UTF8, 0, DomainW, -1, Domain, sizeof(Domain), NULL, NULL);
-        WideCharToMultiByte(CP_UTF8, 0, Password ? Password : L"", -1, Secret, sizeof(Secret), NULL, NULL);
-        Result = SmbcCredsPut(Server, User, Domain, Secret, Persist ? 1 : 0);
-        if (Result != 0)
-            ConPrintf(StdErr, L"The account could not be stored (error %d); the engine's configured account connects\n", Result);
-    }
-#endif
 
     {
         NETRESOURCE NetResource = { 0 };

@@ -1,16 +1,11 @@
 /*
- * PROJECT:         LAN Manager
- * FILE:            dll\win32\ntlanman\ntlanman.c
- * PURPOSE:         The network provider of the SMB client: drive letters and device-less
- *                  connections, kept by the engine (base/services/smbc/mappings.c) and reached
- *                  through the control channel of the redirector (mapping_control.h).
+ * PROJECT:     LiberNT SMB client
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The network provider: connections to shares, their drive letters and the servers of the network
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
- *                  A mapping is made by the engine: a \??\X: symlink to the UNC path plus a
- *                  record, so X:\ resolves through MUP to the redirector. What mpr asks of a
- *                  provider (NPGetCaps) is exactly what is real here: connections, their
- *                  enumeration and their cancellation. The password of NPAddConnection3 is
- *                  accepted and not forwarded: the engine connects with its configured account
- *                  until the credential store lands (decisions D5).
+ * The engine (base/services/smbc) keeps the connections and is reached through the control channel of the
+ * redirector (mapping_control.h).
  */
 
 #define WIN32_NO_STATUS
@@ -19,22 +14,18 @@
 #include <winbase.h>
 #include <winerror.h>
 #include <npapi.h>
+#include <wincred.h>
 #include <wchar.h>
 
 #include "mapping_control.h"
 #include "mapping_client.h"
 #include "mapping_record.h"
+#include "logon.h"
 
 #ifdef SMB_INTEGRATE_LANE_E
 /* INTEGRATION HOOK (lane E): the known-servers snapshot as \\NAME entries of a GLOBALNET
  * enumeration; servers.c (registry only) is compiled into this module with the hook */
 #include "servers.h"
-#endif
-
-#ifdef SMB_INTEGRATE_LANE_C
-/* INTEGRATION HOOK (lane C): a typed account of WNetAddConnection goes into the engine's
- * credential store; creds.c's store part (SMBC_CREDS_STORE_ONLY) is compiled into this module */
-#include "creds.h"
 #endif
 
 #include <wine/debug.h>
@@ -302,6 +293,108 @@ NPGetCaps(DWORD nIndex)
     }
 }
 
+/* the errors another account can cure */
+static
+BOOL
+NpIsLogonError(DWORD Error)
+{
+    switch (Error)
+    {
+        case ERROR_ACCESS_DENIED:
+        case ERROR_INVALID_PASSWORD:
+        case ERROR_SMB_GUEST_LOGON_BLOCKED:
+        case ERROR_LOGON_FAILURE:
+        case ERROR_ACCOUNT_RESTRICTION:
+        case ERROR_INVALID_LOGON_HOURS:
+        case ERROR_INVALID_WORKSTATION:
+        case ERROR_PASSWORD_EXPIRED:
+        case ERROR_ACCOUNT_DISABLED:
+        case ERROR_LOGON_TYPE_NOT_GRANTED:
+        case ERROR_ACCOUNT_EXPIRED:
+        case ERROR_PASSWORD_MUST_CHANGE:
+        case ERROR_ACCOUNT_LOCKED_OUT:
+        case ERROR_BAD_USERNAME:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+/* the server is asked before the share is mapped, so that its reason is the answer and not that of the first open */
+static
+DWORD
+NpLogOn(PCWSTR Server, PCWSTR User, PCWSTR Password)
+{
+    WCHAR Request[SMBC_LOGON_SERVER_CHARS + SMBC_LOGON_USER_CHARS + SMBC_LOGON_PASSWORD_CHARS + 32];
+    WCHAR Reply[NP_REPLY_CHARS];
+    DWORD Error, ReplyChars;
+
+    if (SmbcLogonEncode(Server, User, Password, Request, ARRAYSIZE(Request)) == 0)
+        return WN_BAD_VALUE;
+    Error = SmbcCtlExecuteWait(Request, Reply, ARRAYSIZE(Reply), &ReplyChars, SMBC_LOGON_TIMEOUT_MS);
+    SecureZeroMemory(Request, sizeof(Request));
+    if (Error != NO_ERROR)
+        return Error == ERROR_NO_NETWORK ? WN_NO_NETWORK : Error;
+    Error = NpReplyStatus(Reply);
+    return Error == ERROR_BAD_NETPATH ? WN_BAD_NETNAME : Error;
+}
+
+static
+DWORD
+NpConnect(PCWSTR Server, PCWSTR Local, PCWSTR Remote, PCWSTR User, PCWSTR Password, DWORD Flags)
+{
+    WCHAR Request[SMBC_CTL_PAYLOAD_CHARS], Reply[NP_REPLY_CHARS];
+    DWORD Error = NpLogOn(Server, User, Password);
+
+    if (Error != WN_SUCCESS)
+        return Error;
+    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%s|%s|%lu", SMBC_CTL_CMD_MAP, Local, Remote,
+               User != NULL ? User : L"",
+               (ULONG)((Flags & CONNECT_UPDATE_PROFILE) ? SMBC_MAPPING_FLAG_PERSISTENT : 0));
+    Request[ARRAYSIZE(Request) - 1] = 0;
+    Error = NpExecute(Request, Reply);
+    if (Error == WN_SUCCESS)
+        Error = NpReplyStatus(Reply);
+    return Error == WN_SUCCESS ? NpCheckShare(Remote, Local) : Error;
+}
+
+static
+DWORD
+NpPrompt(HWND Owner, PCWSTR Server, DWORD Reason, PWSTR User, PWSTR Password, BOOL *Save)
+{
+    typedef DWORD (WINAPI *PROMPT)(PCREDUI_INFOW, PCWSTR, PCtxtHandle, DWORD, PWSTR, ULONG, PWSTR, ULONG, BOOL *, DWORD);
+    CREDUI_INFOW Info = { sizeof(Info), Owner };
+    HMODULE CredUi = LoadLibraryW(L"credui.dll");
+    PROMPT Prompt = CredUi != NULL ? (PROMPT)GetProcAddress(CredUi, "CredUIPromptForCredentialsW") : NULL;
+    DWORD Error = ERROR_PROC_NOT_FOUND;
+
+    if (Prompt != NULL)
+        Error = Prompt(&Info, Server, NULL, Reason, User, SMBC_LOGON_USER_CHARS - 1, Password,
+                       SMBC_LOGON_PASSWORD_CHARS - 1, Save,
+                       CREDUI_FLAGS_GENERIC_CREDENTIALS | CREDUI_FLAGS_ALWAYS_SHOW_UI | CREDUI_FLAGS_DO_NOT_PERSIST |
+                       CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX | CREDUI_FLAGS_EXCLUDE_CERTIFICATES);
+    if (CredUi != NULL)
+        FreeLibrary(CredUi);
+    return Error;
+}
+
+static
+VOID
+NpSaveAccount(PWSTR Server, PWSTR User, PWSTR Password)
+{
+    CREDENTIALW Credential;
+
+    ZeroMemory(&Credential, sizeof(Credential));
+    Credential.Type = CRED_TYPE_DOMAIN_PASSWORD;
+    Credential.TargetName = Server;
+    Credential.UserName = User;
+    Credential.CredentialBlob = (LPBYTE)Password;
+    Credential.CredentialBlobSize = (DWORD)(wcslen(Password) * sizeof(WCHAR));
+    Credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    if (!CredWriteW(&Credential, 0))
+        ERR("the account for %s was not saved: %lu\n", debugstr_w(Server), GetLastError());
+}
+
 DWORD
 WINAPI
 NPAddConnection3(HWND hwndOwner,
@@ -310,13 +403,11 @@ NPAddConnection3(HWND hwndOwner,
                  LPWSTR lpUserName,
                  DWORD dwFlags)
 {
-    WCHAR Request[SMBC_CTL_PAYLOAD_CHARS], Reply[NP_REPLY_CHARS];
-    WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], Remote[SMBC_MAPPING_REMOTE_CHARS];
-    PCWSTR User;
-    DWORD Error;
-
-    UNREFERENCED_PARAMETER(hwndOwner);
-    UNREFERENCED_PARAMETER(lpPassword);   /* accepted, never sent (decisions D5) */
+    WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], Remote[SMBC_MAPPING_REMOTE_CHARS], Server[SMBC_LOGON_SERVER_CHARS];
+    WCHAR User[SMBC_LOGON_USER_CHARS] = L"", Password[SMBC_LOGON_PASSWORD_CHARS] = L"";
+    BOOL Interactive = (dwFlags & CONNECT_INTERACTIVE) != 0, Save = FALSE;
+    DWORD Error, Reason = NO_ERROR;
+    size_t Length;
 
     if (lpNetResource == NULL || lpNetResource->lpRemoteName == NULL)
         return WN_BAD_NETNAME;
@@ -326,54 +417,49 @@ NPAddConnection3(HWND hwndOwner,
         return WN_BAD_NETNAME;
     if (lpNetResource->lpLocalName != NULL && !SmbcMappingIsLocalName(lpNetResource->lpLocalName))
         return WN_BAD_LOCALNAME;
-    User = lpUserName != NULL ? lpUserName : L"";
-    if (SmbcMappingStrLen(User) >= SMBC_MAPPING_USER_CHARS || wcschr(User, L'|') != NULL)
+    if (lpUserName != NULL && lpUserName[0] == 0)
+        lpUserName = NULL;
+    if (lpUserName != NULL && (wcslen(lpUserName) >= SMBC_MAPPING_USER_CHARS || wcschr(lpUserName, L'|') != NULL))
         return WN_BAD_VALUE;
 
     SmbcMappingNormalizeLocal(lpNetResource->lpLocalName != NULL ? lpNetResource->lpLocalName : L"", Local);
     SmbcMappingNormalizeRemote(lpNetResource->lpRemoteName, Remote);
     if (Remote[0] == 0)
         return WN_BAD_NETNAME;
-#ifdef SMB_INTEGRATE_LANE_C
-    /* INTEGRATION HOOK (lane C): a typed account goes into the engine's credential store so the
-     * connection the share check opens uses it; without a password the stored or configured
-     * account connects */
-    if (lpUserName != NULL && lpUserName[0] != 0 && lpPassword != NULL && lpPassword[0] != 0)
+    for (Length = 0; Remote[2 + Length] != 0 && Remote[2 + Length] != L'\\'; Length++)
+        ;
+    if (Length == 0 || Length >= ARRAYSIZE(Server))
+        return WN_BAD_NETNAME;
+    CopyMemory(Server, Remote + 2, Length * sizeof(WCHAR));
+    Server[Length] = 0;
+
+    if (lpUserName != NULL)
+        wcscpy(User, lpUserName);
+    if (!Interactive || !(dwFlags & CONNECT_PROMPT))
     {
-        CHAR Server[256], User[256], Domain[256], Secret[128];
-        WCHAR ServerW[256], *Backslash;
-        LPCWSTR UserW = lpUserName, DomainW = L"";
-
-        wcsncpy(ServerW, Remote + 2, ARRAYSIZE(ServerW) - 1);
-        ServerW[ARRAYSIZE(ServerW) - 1] = 0;
-        Backslash = wcschr(ServerW, L'\\');
-        if (Backslash != NULL)
-            *Backslash = 0;
-        Backslash = wcschr(lpUserName, L'\\');
-        if (Backslash != NULL)
-        {
-            *Backslash = 0;
-            DomainW = lpUserName;
-            UserW = Backslash + 1;
-        }
-        WideCharToMultiByte(CP_UTF8, 0, ServerW, -1, Server, sizeof(Server), NULL, NULL);
-        WideCharToMultiByte(CP_UTF8, 0, UserW, -1, User, sizeof(User), NULL, NULL);
-        WideCharToMultiByte(CP_UTF8, 0, DomainW, -1, Domain, sizeof(Domain), NULL, NULL);
-        WideCharToMultiByte(CP_UTF8, 0, lpPassword, -1, Secret, sizeof(Secret), NULL, NULL);
-        SmbcCredsPut(Server, User, Domain, Secret, 0);
+        Error = NpConnect(Server, Local, Remote, lpUserName, lpPassword, dwFlags);
+        if (!Interactive || !NpIsLogonError(Error))
+            return Error;
+        Reason = Error;
     }
-#endif
-    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%s|%s|%lu", SMBC_CTL_CMD_MAP, Local, Remote, User,
-               (ULONG)((dwFlags & CONNECT_UPDATE_PROFILE) ? SMBC_MAPPING_FLAG_PERSISTENT : 0));
-    Request[ARRAYSIZE(Request) - 1] = 0;
-
-    Error = NpExecute(Request, Reply);
-    if (Error != WN_SUCCESS)
-        return Error;
-    Error = NpReplyStatus(Reply);
-    if (Error != WN_SUCCESS)
-        return Error;
-    return NpCheckShare(Remote, Local);
+    for (;;)
+    {
+        Error = NpPrompt(hwndOwner, Server, Reason, User, Password, &Save);
+        if (Error != NO_ERROR)
+        {
+            Error = Error == ERROR_CANCELLED ? WN_CANCEL : Error;
+            break;
+        }
+        Error = NpConnect(Server, Local, Remote, User, Password, dwFlags);
+        if (Error == WN_SUCCESS && Save)
+            NpSaveAccount(Server, User, Password);
+        SecureZeroMemory(Password, sizeof(Password));
+        if (!NpIsLogonError(Error))
+            break;
+        Reason = Error;
+    }
+    SecureZeroMemory(Password, sizeof(Password));
+    return Error;
 }
 
 DWORD

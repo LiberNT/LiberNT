@@ -22,6 +22,9 @@ list(APPEND SOURCE
     smbc_console.c
     servers.h
     creds.c
+    credstore.c
+    logon.c
+    logon.h
     status.c
     status.h
     wait.c
@@ -46,7 +49,7 @@ target_compile_definitions(smbc PRIVATE _WINDOWS)
 target_include_directories(smbc PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/libsmb2/include)
 # resolve.c shares the LLMNR codec with the responder of the DNS resolver service (llmnr_core.h)
 target_include_directories(smbc PRIVATE ${REACTOS_SOURCE_DIR}/base/services/dnsrslvr)
-add_importlibs(smbc advapi32 msvcrt ws2_32 iphlpapi rpcrt4 smb2 kernel32 crypt32 wtsapi32)
+add_importlibs(smbc advapi32 msvcrt ws2_32 iphlpapi rpcrt4 secur32 smb2 kernel32 ntdll)
 
 add_cd_file(TARGET smbc DESTINATION reactos/system32 FOR all)
 add_registry_inf(smbc_reg.inf)

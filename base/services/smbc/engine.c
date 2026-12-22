@@ -256,10 +256,7 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
     if (Session == NULL)
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     EnterCriticalSection(&Session->Lock);
-    if (Session->Connected && SmbcCredsSessionConflict(Session))
-        Status = SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT;
-    else
-        Status = SmbcLinkConnect(Session, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
+    Status = SmbcLinkConnect(Session, NULL, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
     Result->Session = Session->Id;
     Result->MaxReadSize = Session->MaxReadSize;
     LeaveCriticalSection(&Session->Lock);
@@ -486,7 +483,7 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, P
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
     EnterCriticalSection(&Session->Lock);
-    Status = SmbcLinkConnect(Session, SmbcCommandBudget(Upcall));
+    Status = SmbcLinkConnect(Session, NULL, SmbcCommandBudget(Upcall));
     if (Status == SMBC_STATUS_SUCCESS)
         Status = SmbcCreateFile(Upcall, Params, Session, Share, Path, Result);
     /* the share came back under a new tree id: the refused create did nothing */

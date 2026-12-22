@@ -1,0 +1,264 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The account the SMB client logs on with, and the answer to its caller when the server refuses it
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+#include <string.h>
+#include <strings.h>
+#define _stricmp strcasecmp
+#include "base/services/smbc/link.c"
+#include "base/services/smbc/logon.c"
+#include "base/services/smbc/creds.c"
+#include <hostcheck.h>
+
+#define OK        SMBC_STATUS_SUCCESS
+#define REFUSED   SMBC_STATUS_LOGON_FAILURE
+#define GUEST     SMBC_STATUS_GUEST_BLOCKED
+
+static SMBC_SESSION Session;
+static SMBC_POLICY Policy;
+static ULONGLONG Clock;
+static ULONG Attempts, Drops;
+static CHAR Sent[128];
+static BOOL SentSign, Mapped;
+/* the server: the password of each user, and whether everybody else is its guest */
+static BOOL ServerGuest;
+static NTSTATUS Network;
+static const char *SavedUser, *SavedPassword;
+
+VOID SmbcLog(const char *Format, ...) { }
+ULONGLONG WINAPI GetTickCount64(VOID) { return Clock; }
+VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { }
+VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock) { }
+LPWSTR WINAPI lstrcpynW(LPWSTR To, LPCWSTR From, int Chars) { wcsncpy(To, From, Chars); To[Chars - 1] = 0; return To; }
+
+int WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWCH Wide, int Chars, LPSTR Text, int Size, LPCCH Default,
+                               LPBOOL Used)
+{
+    int i, Length = Chars < 0 ? (int)wcslen(Wide) + 1 : Chars;
+
+    if (Length > Size)
+        return 0;
+    for (i = 0; i < Length; i++)
+        Text[i] = (char)Wide[i];
+    return Length;
+}
+
+BOOL SmbcResolveServer(const WCHAR *Name) { return FALSE; }
+BOOL SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars) { return FALSE; }
+BOOL SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Source, const WCHAR *Comment) { return TRUE; }
+VOID SmbcConnectionPeer(PSMBC_SESSION Of, PWSTR Address, ULONG Chars) { Address[0] = 0; }
+VOID SmbcPolicyLoad(PCWSTR Server, PSMBC_POLICY Out) { *Out = Policy; }
+BOOL SmbcMappingsUseServer(PCWSTR Server, const LUID *LogonId) { return Mapped; }
+PSMBC_SESSION SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId) { return &Session; }
+VOID SmbcSessionRelease(PSMBC_SESSION Of) { }
+ULONG SmbcSessionsSnapshot(PSMBC_SESSION **Sessions) { return 0; }
+
+static VOID Narrow(PCWSTR Text, char *Out) { WideCharToMultiByte(CP_UTF8, 0, Text, -1, Out, 256, NULL, NULL); }
+
+BOOL SmbcStoreSetRecord(PCWSTR Server, PCWSTR User, PCWSTR Password, int PasswordChars, SMBC_CRED_RECORD *Record)
+{
+    char Name[256];
+
+    memset(Record, 0, sizeof(*Record));
+    Narrow(Server, Record->Server);
+    Narrow(User, Name);
+    Narrow(Password, (char *)Record->Password);
+    return SmbcCredSetAccount(Record, Name);
+}
+
+BOOL SmbcStoreOwnAccount(const LUID *LogonId, PCWSTR Server, SMBC_CRED_RECORD *Record)
+{
+    memset(Record, 0, sizeof(*Record));
+    strcpy(Record->User, "me");
+    return TRUE;
+}
+
+BOOL SmbcStoreFind(const LUID *LogonId, PCWSTR Server, SMBC_CRED_RECORD *Record)
+{
+    if (SavedUser == NULL)
+        return FALSE;
+    memset(Record, 0, sizeof(*Record));
+    strcpy(Record->User, SavedUser);
+    strcpy((char *)Record->Password, SavedPassword);
+    return TRUE;
+}
+
+VOID SmbcConnectionDrop(PSMBC_SESSION Of, const char *Why)
+{
+    Drops += Of->Connected;
+    Of->Connected = FALSE;
+}
+
+NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Of, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs)
+{
+    BOOL Known = strcmp(Account->User, "nas") == 0 || strcmp(Account->User, "other") == 0;
+
+    Attempts++;
+    SentSign = Sign;
+    snprintf(Sent, sizeof(Sent), "%s:%s", Account->User, (const char *)Account->Password);
+    if (Network != OK)
+        return Network;
+    Of->Guest = FALSE;
+    if (Known && strcmp((const char *)Account->Password, "right") != 0)
+        return REFUSED;
+    if (!Known && !ServerGuest)
+        return REFUSED;
+    if (!Known && Sign)
+        return GUEST;
+    Of->Guest = !Known;
+    Of->Connected = TRUE;
+    return OK;
+}
+
+static VOID Reset(VOID)
+{
+    memset(&Session, 0, sizeof(Session));
+    wcscpy(Session.Server, L"NAS");
+    Policy.Sign = TRUE;
+    Policy.Guest = Policy.GuestUnsigned = FALSE;
+    Clock += 1000000;
+    Attempts = Drops = 0;
+    ServerGuest = Mapped = FALSE;
+    Network = OK;
+    SavedUser = NULL;
+    Sent[0] = 0;
+}
+
+static NTSTATUS Open(VOID) { return SmbcLinkConnect(&Session, NULL, 1000); }
+
+static NTSTATUS LogOn(PCWSTR User, PCWSTR Password)
+{
+    WCHAR Text[1024];
+    LUID LogonId = { 1, 0 };
+
+    HOST_CHECK(SmbcLogonEncode(L"NAS", User, Password, Text, ARRAYSIZE(Text)) == wcslen(Text) + 1);
+    return SmbcLogonCommand(&LogonId, Text);
+}
+
+#define EXPECT(Call, Status, Count, Account) do { \
+    NTSTATUS Got = (Call); \
+    HOST_CHECK_MSG(Got == (NTSTATUS)(Status), "%s returned %08X", #Call, (unsigned)Got); \
+    HOST_CHECK_MSG(Attempts == (Count), "%s: %u logons in all", #Call, (unsigned)Attempts); \
+    HOST_CHECK_MSG(strcmp(Sent, Account) == 0, "%s: sent %s", #Call, Sent); \
+} while (0)
+
+static VOID Codec(VOID)
+{
+    static const PCWSTR Bad[] =
+    {
+        L"LOGON|", L"LOGON||-|-|", L"LOGON|NAS", L"LOGON|NAS|-", L"LOGON|NAS|-|-", L"LOGON|NAS|1|-|", L"LOGON|NAS|1|1|a",
+        L"LOGON|NAS|1|1|abc", L"LOGON|NAS|-1|-|", L"LOGON|NAS|x|-|", L"LOGON|NAS|||", L"LOGON|NAS|4294967297|-|a",
+        L"LOGON|NAS|514|-|", L"MAP|NAS|-|-|",
+    };
+    WCHAR Text[1024], Long[600];
+    SMBC_LOGON Logon;
+    ULONG i;
+
+    HOST_CHECK(SmbcLogonEncode(L"NAS", L"WORK|GROUP\\a|b", L"|p|\r\n|", Text, ARRAYSIZE(Text)) != 0);
+    HOST_CHECK(SmbcLogonDecode(Text, &Logon) && Logon.HaveUser && Logon.HavePassword);
+    HOST_CHECK(!wcscmp(Logon.Server, L"NAS") && !wcscmp(Logon.User, L"WORK|GROUP\\a|b") &&
+               !wcscmp(Logon.Password, L"|p|\r\n|"));
+    HOST_CHECK(SmbcLogonEncode(L"NAS", L"a", L"", Text, ARRAYSIZE(Text)) != 0);
+    HOST_CHECK(SmbcLogonDecode(Text, &Logon) && Logon.HavePassword && Logon.Password[0] == 0);
+    HOST_CHECK(SmbcLogonEncode(L"NAS", NULL, NULL, Text, ARRAYSIZE(Text)) != 0);
+    HOST_CHECK(SmbcLogonDecode(Text, &Logon) && !Logon.HaveUser && !Logon.HavePassword);
+    for (i = 0; i < ARRAYSIZE(Bad); i++)
+        HOST_CHECK_MSG(!SmbcLogonDecode(Bad[i], &Logon), "command %u was taken", (unsigned)i);
+    for (i = 0; i < 599; i++)
+        Long[i] = L'x';
+    Long[599] = 0;
+    HOST_CHECK(SmbcLogonEncode(L"NAS", Long, L"", Text, ARRAYSIZE(Text)) == 0);
+    HOST_CHECK(SmbcLogonEncode(L"NAS", L"a", Long, Text, ARRAYSIZE(Text)) == 0);
+    HOST_CHECK(SmbcLogonEncode(Long, L"a", L"b", Text, ARRAYSIZE(Text)) == 0);
+    HOST_CHECK(SmbcLogonEncode(L"NAS|x", L"a", L"b", Text, ARRAYSIZE(Text)) == 0);
+    HOST_CHECK(SmbcLogonEncode(L"NAS", L"a", L"b", Text, 14) == 0);
+}
+
+int main(void)
+{
+    Codec();
+
+    /* nothing is known about the server: the user's own name, and a refusal is the answer */
+    Reset();
+    EXPECT(Open(), REFUSED, 1, "me:");
+    EXPECT(Open(), REFUSED, 1, "me:");
+    Clock += SMBC_REFUSED_MS;
+    EXPECT(Open(), REFUSED, 2, "me:");
+    EXPECT(LogOn(L"nas", L"wrong"), REFUSED, 3, "nas:wrong");
+    EXPECT(LogOn(L"nas", L"right"), OK, 4, "nas:right");
+    EXPECT(Open(), OK, 4, "nas:right");
+
+    /* a lost connection comes back with the same account; a refused offer does not replace it */
+    Session.Connected = FALSE;
+    EXPECT(Open(), OK, 5, "nas:right");
+    Session.Connected = FALSE;
+    EXPECT(LogOn(L"other", L"wrong"), REFUSED, 6, "other:wrong");
+    EXPECT(Open(), OK, 7, "nas:right");
+
+    /* the saved account comes before the user's own name, and a new saved password is tried at once */
+    Reset();
+    SavedUser = "nas";
+    SavedPassword = "old";
+    EXPECT(Open(), REFUSED, 1, "nas:old");
+    EXPECT(Open(), REFUSED, 1, "nas:old");
+    SavedPassword = "right";
+    EXPECT(Open(), OK, 2, "nas:right");
+
+    /* a name without a password means the saved one, or a refusal without a word to the server */
+    Reset();
+    EXPECT(LogOn(L"nas", NULL), REFUSED, 0, "");
+    SavedUser = "nas";
+    SavedPassword = "right";
+    EXPECT(LogOn(L"NAS", NULL), REFUSED, 1, "NAS:right");
+    EXPECT(LogOn(L"nas", NULL), OK, 2, "nas:right");
+    EXPECT(LogOn(L"WORKGROUP\\", L"x"), SMBC_STATUS_BAD_USER_NAME, 2, "nas:right");
+    EXPECT(LogOn(NULL, NULL), OK, 2, "nas:right");
+
+    /* one account at a time: another one waits until nothing uses the first */
+    EXPECT(LogOn(L"nas", L"right"), OK, 2, "nas:right");
+    Session.OpenCount = 1;
+    EXPECT(LogOn(L"other", L"right"), SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT, 2, "nas:right");
+    EXPECT(LogOn(L"nas", L"wrong"), SMBC_STATUS_WRONG_PASSWORD, 2, "nas:right");
+    EXPECT(LogOn(L"nas", L"right"), OK, 2, "nas:right");
+    HOST_CHECK(Drops == 0 && Session.Connected);
+    Session.OpenCount = 0;
+    Mapped = TRUE;
+    EXPECT(LogOn(L"other", L"right"), SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT, 2, "nas:right");
+    Mapped = FALSE;
+    EXPECT(LogOn(L"other", L"right"), OK, 3, "other:right");
+    HOST_CHECK(Drops == 1);
+
+    /* a server that takes everybody as its guest */
+    Reset();
+    ServerGuest = TRUE;
+    EXPECT(Open(), GUEST, 1, "me:");
+    Policy.Sign = FALSE;
+    Clock += SMBC_REFUSED_MS;
+    EXPECT(Open(), GUEST, 2, "me:");
+    HOST_CHECK(!Session.Connected && Drops == 1);
+    Policy.Sign = Policy.Guest = TRUE;
+    Clock += SMBC_REFUSED_MS;
+    EXPECT(Open(), SMBC_STATUS_GUEST_BLOCKED_SIGNING, 3, "me:");
+    Policy.GuestUnsigned = TRUE;
+    Clock += SMBC_REFUSED_MS;
+    EXPECT(Open(), OK, 5, "me:");
+    HOST_CHECK(Session.Guest && !SentSign);
+    Session.Connected = FALSE;
+    EXPECT(LogOn(L"nas", L"right"), OK, 6, "nas:right");
+    HOST_CHECK(!Session.Guest && SentSign);
+
+    /* a server out of reach has the one error Windows has, and only a user's new try goes out at once */
+    Reset();
+    Network = SMBC_STATUS_CONNECTION_REFUSED;
+    EXPECT(Open(), SMBC_STATUS_BAD_NETWORK_PATH, 1, "me:");
+    EXPECT(Open(), SMBC_STATUS_BAD_NETWORK_PATH, 1, "me:");
+    Network = SMBC_STATUS_IO_TIMEOUT;
+    EXPECT(LogOn(L"nas", L"right"), SMBC_STATUS_BAD_NETWORK_PATH, 2, "nas:right");
+    Network = SMBC_STATUS_NETWORK_UNREACHABLE;
+    EXPECT(LogOn(L"nas", L"right"), SMBC_STATUS_BAD_NETWORK_PATH, 3, "nas:right");
+    Network = OK;
+    EXPECT(LogOn(L"nas", L"right"), OK, 4, "nas:right");
+    return HOST_CHECK_DONE();
+}

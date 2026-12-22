@@ -696,6 +696,11 @@ const char *smb2_get_error(struct smb2_context *smb2);
 
 int smb2_get_nterror(struct smb2_context *smb2);
 
+/*
+ * Returns 1 when the server logged the user on as its guest, else 0.
+ */
+int smb2_is_guest(struct smb2_context *smb2);
+
 struct smb2_url {
         const char *domain;
         const char *user;
