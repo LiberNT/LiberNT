@@ -3463,6 +3463,7 @@ DxgkVidMmValidateSharedResourceOwner(
     _In_ PEPROCESS ExpectedProcess)
 {
     PDXGKVMM_RESOURCE Resource;
+    PDXGKRNL_ADAPTER Render;
     PLIST_ENTRY Entry;
     ULONG Count = 0;
     NTSTATUS Status;
@@ -3473,6 +3474,7 @@ DxgkVidMmValidateSharedResourceOwner(
     Status = DxgkVidMmReferenceResource(GlobalShare, TRUE, NULL, &Resource);
     if (!NT_SUCCESS(Status))
         return STATUS_INVALID_HANDLE;
+    Render = DxgkReferenceBasicRender(AdapterLuid);
 
     /* These locks also cover device detachment and allocation membership.
      * Publication validates ownership; the producer retains the resource
@@ -3494,8 +3496,7 @@ DxgkVidMmValidateSharedResourceOwner(
         Status = STATUS_ACCESS_DENIED;
     }
     else if (Resource->Adapter == NULL ||
-             Resource->Adapter->AdapterLuid.LowPart != AdapterLuid->LowPart ||
-             Resource->Adapter->AdapterLuid.HighPart != AdapterLuid->HighPart)
+             (Resource->Adapter != Render && !RtlEqualLuid(&Resource->Adapter->AdapterLuid, AdapterLuid)))
     {
         Status = STATUS_INVALID_PARAMETER;
     }
@@ -3525,6 +3526,8 @@ DxgkVidMmValidateSharedResourceOwner(
         ExReleaseFastMutex(&DxgkVidMmAllocationListLock);
     }
     ExReleaseFastMutex(&DxgkVidMmResourceListLock);
+    if (Render != NULL)
+        DxgkDereferenceAdapter(Render);
     DxgkVidMmDereferenceResource(Resource);
     return Status;
 }
