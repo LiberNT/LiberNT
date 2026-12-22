@@ -347,6 +347,11 @@ SetLocalTimeZone(HWND hwnd, BOOL bAutoDaylight)
         TimeZoneInformation.StandardDate = Entry->TimezoneInfo.StandardDate;
         TimeZoneInformation.DaylightDate = Entry->TimezoneInfo.DaylightDate;
     }
+    else
+    {
+        TimeZoneInformation.DaylightBias = TimeZoneInformation.StandardBias;
+        wcscpy(TimeZoneInformation.DaylightName, TimeZoneInformation.StandardName);
+    }
 
     return ApplyDynamicTimeZone(&TimeZoneInformation);
 }
