@@ -125,6 +125,20 @@ smb2_cmd_query_info_async(struct smb2_context *smb2,
         return pdu;
 }
 
+struct smb2_pdu *
+smb2_cmd_query_info_raw_async(struct smb2_context *smb2,
+                              struct smb2_query_info_request *req,
+                              smb2_command_cb cb, void *cb_data)
+{
+        struct smb2_pdu *pdu;
+
+        pdu = smb2_cmd_query_info_async(smb2, req, cb, cb_data);
+        if (pdu != NULL) {
+                pdu->raw_reply = 1;
+        }
+        return pdu;
+}
+
 static int
 smb2_encode_query_info_reply(struct smb2_context *smb2,
                                 struct smb2_query_info_request *req,
@@ -450,6 +464,16 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                  iov->len - IOV_OFFSET_QUERY,
                                  NULL};
         void *ptr = NULL;
+
+        if (pdu->raw_reply) {
+                ptr = smb2_alloc_init(smb2, vec.len);
+                if (ptr == NULL) {
+                        return -ENOMEM;
+                }
+                memcpy(ptr, vec.buf, vec.len);
+                rep->output_buffer = ptr;
+                return 0;
+        }
 
         switch (pdu->info_type) {
         case SMB2_0_INFO_FILE:

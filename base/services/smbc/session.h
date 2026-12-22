@@ -64,8 +64,8 @@ typedef struct _SMBC_OPEN {
     PSTR Path;
     struct _SMBC_PIPE *ReadAhead;
     CONDITION_VARIABLE Landed;
-    ULONGLONG IndexNumber;
-    BOOL IndexKnown;
+    ULONGLONG CreatedAt;
+    BOOL Changed;
 } SMBC_OPEN, *PSMBC_OPEN;
 
 /* table.c */

@@ -13,14 +13,13 @@
 #include "base/services/smbc/connection.c"
 #include "base/services/smbc/pipeline.c"
 #include "base/services/smbc/readahead.c"
-#include "base/services/smbc/index.c"
 #include "base/services/smbc/status.c"
 #include <hostcheck.h>
 
 #define FILE_SIZE (1024 * 1024 + 100)
 #define CHUNK     (64 * 1024)
 
-typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Cancel, Commands } COMMAND;
+typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Commands } COMMAND;
 
 struct smb2_pdu
 {
@@ -55,6 +54,7 @@ static int Answers[Commands];
 static BOOL Silent[Commands];
 static VOID (*Meanwhile)(VOID);
 static VOID (*DirectoryAnswer)(struct smb2_pdu *Pdu, struct smb2_query_directory_reply *Reply);
+static UCHAR QueryAnswer[40], QueryType, QueryClass;
 static ULONGLONG Clock = 1;
 
 /* ---- the system ---- */
@@ -181,6 +181,7 @@ static BOOL Answer(struct smb2_context *Ctx)
         struct smb2_read_reply Read;
         struct smb2_write_reply Write;
         struct smb2_query_directory_reply Directory;
+        struct smb2_query_info_reply Query;
     } Reply;
     struct smb2_pdu *Pdu, *Target;
     int Status;
@@ -233,6 +234,11 @@ static BOOL Answer(struct smb2_context *Ctx)
     case Directory:
         if (Status == 0)
             DirectoryAnswer(Pdu, &Reply.Directory);
+        Finish(Ctx, Pdu, Status, Status == 0 ? &Reply : NULL);
+        break;
+    case Query:
+        Reply.Query.output_buffer = QueryAnswer;
+        Reply.Query.output_buffer_length = min(Pdu->Length, sizeof(QueryAnswer));
         Finish(Ctx, Pdu, Status, Status == 0 ? &Reply : NULL);
         break;
     default:
@@ -313,13 +319,13 @@ const char *smb2_get_error(struct smb2_context *Ctx) { return ""; }
 t_socket smb2_get_fd(struct smb2_context *Ctx) { return 5; }
 int smb2_which_events(struct smb2_context *Ctx) { return POLLIN; }
 uint32_t smb2_get_max_read_size(struct smb2_context *Ctx) { return 1024 * 1024; }
+int smb2_is_guest(struct smb2_context *Ctx) { return 0; }
 void smb2_set_timeout(struct smb2_context *Ctx, int Seconds) { }
 void smb2_set_sign(struct smb2_context *Ctx, int Sign) { }
 void smb2_set_workstation(struct smb2_context *Ctx, const char *Name) { }
 void smb2_set_user(struct smb2_context *Ctx, const char *Name) { }
 void smb2_set_password(struct smb2_context *Ctx, const char *Password) { }
 void smb2_set_domain(struct smb2_context *Ctx, const char *Domain) { }
-int smb2_is_guest(struct smb2_context *Ctx) { return 0; }
 int smb2_select_tree_id(struct smb2_context *Ctx, uint32_t Tree) { Ctx->Tree = Tree; return 0; }
 void smb2_free_pdu(struct smb2_context *Ctx, struct smb2_pdu *Unsent) { free(Unsent); Pdus--; }
 uint64_t smb2_get_pdu_message_id(struct smb2_context *Ctx, struct smb2_pdu *Queued) { return Queued->Id; }
@@ -408,6 +414,17 @@ struct smb2_pdu *smb2_cmd_query_directory_async(struct smb2_context *Ctx, struct
     struct smb2_pdu *New = Pdu(Ctx, Directory, Request->file_id, Callback, Context);
 
     New->Flags = Request->flags;
+    return New;
+}
+
+struct smb2_pdu *smb2_cmd_query_info_raw_async(struct smb2_context *Ctx, struct smb2_query_info_request *Request,
+                                               smb2_command_cb Callback, void *Context)
+{
+    struct smb2_pdu *New = Pdu(Ctx, Query, Request->file_id, Callback, Context);
+
+    New->Length = Request->output_buffer_length;
+    QueryType = Request->info_type;
+    QueryClass = Request->file_info_class;
     return New;
 }
 
@@ -839,6 +856,110 @@ static void TestDirectory(void)
     Stop();
 }
 
+static void TestVolume(void)
+{
+    SMB2_UPCALL_HEADER Header = { 0 };
+    SMB2_QUERY_INFO_PARAMS Params = { SMB2_FILE_FS_FULL_SIZE_INFORMATION, SMB2_INFO_FILESYSTEM };
+    UCHAR Buffer[64];
+    ULONG Returned, i;
+    NTSTATUS Status;
+
+    Start();
+    for (i = 0; i < sizeof(QueryAnswer); i++)
+        QueryAnswer[i] = (UCHAR)(i + 1);
+    Open("server", "data", "", &Header.Handle);
+    memset(Buffer, 0xCC, sizeof(Buffer));
+    Status = SmbcEngineQueryInfo(&Header, &Params, Buffer, sizeof(Buffer), &Returned);
+    HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS && Returned == sizeof(QueryAnswer), "%08X, %u bytes", (unsigned)Status, Returned);
+    HOST_CHECK(memcmp(Buffer, QueryAnswer, sizeof(QueryAnswer)) == 0);
+    HOST_CHECK(Sent[Query] == 1 && QueryType == SMB2_0_INFO_FILESYSTEM && QueryClass == SMB2_FILE_FS_FULL_SIZE_INFORMATION);
+    Status = SmbcEngineQueryInfo(&Header, &Params, Buffer, 16, &Returned);
+    HOST_CHECK(Status == SMBC_STATUS_SUCCESS && Returned == 16);
+    Answers[Query] = (int)SMBC_STATUS_NOT_SUPPORTED;
+    Status = SmbcEngineQueryInfo(&Header, &Params, Buffer, sizeof(Buffer), &Returned);
+    HOST_CHECK(Status == (NTSTATUS)SMBC_STATUS_NOT_SUPPORTED && Returned == 0);
+    HOST_CHECK(CloseHandleOf(Header.Handle) == SMBC_STATUS_SUCCESS);
+    Stop();
+}
+
+static NTSTATUS Put(ULONGLONG Handle)
+{
+    struct { SMB2_UPCALL_HEADER Header; UCHAR Data[8]; } Upcall = { { 0 } };
+    SMB2_WRITE_PARAMS Params = { 0 };
+    ULONG Written;
+
+    Upcall.Header.Handle = Handle;
+    Upcall.Header.Data.Offset = FIELD_OFFSET(__typeof__(Upcall), Data);
+    Upcall.Header.Data.Length = Params.Length = sizeof(Upcall.Data);
+    return SmbcEngineWrite(&Upcall.Header, &Params, &Written);
+}
+
+static NTSTATUS QueryFile(ULONGLONG Handle, ULONG Class, PUCHAR Buffer, ULONG Length, PULONG Returned)
+{
+    SMB2_UPCALL_HEADER Header = { 0 };
+    SMB2_QUERY_INFO_PARAMS Params = { Class, SMB2_INFO_FILE };
+
+    Header.Handle = Handle;
+    return SmbcEngineQueryInfo(&Header, &Params, Buffer, Length, Returned);
+}
+
+/* what the server says of the file is reported, and it is asked again once the open's own copy can be wrong */
+static void TestFileInformation(void)
+{
+    static const struct { ULONG Class, Length; } Asked[] =
+    {
+        { SMB2_FILE_STANDARD_INFORMATION, 24 }, { SMB2_FILE_INTERNAL_INFORMATION, 8 }, { SMB2_FILE_STREAM_INFORMATION, 40 },
+        { SMB2_FILE_EA_INFORMATION, 4 }, { SMB2_FILE_STANDARD_INFORMATION, 24 },
+    };
+    static const struct { ULONG Class, Length; } Kept[] =
+    {
+        { SMB2_FILE_BASIC_INFORMATION, 40 }, { SMB2_FILE_NETWORK_OPEN_INFORMATION, 56 },
+        { SMB2_FILE_ATTRIBUTE_TAG_INFORMATION, 8 },
+    };
+    UCHAR Buffer[64];
+    ULONG Returned, i, Round;
+    ULONGLONG Handle;
+    NTSTATUS Status;
+
+    Start();
+    for (i = 0; i < sizeof(QueryAnswer); i++)
+        QueryAnswer[i] = (UCHAR)(i + 1);
+    Open("server", "data", "file", &Handle);
+    for (i = 0; i < ARRAYSIZE(Asked); i++)
+    {
+        Sent[Query] = Sent[Create] = Sent[Directory] = 0;
+        Status = QueryFile(Handle, Asked[i].Class, Buffer, Asked[i].Length, &Returned);
+        HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS && Returned == Asked[i].Length &&
+                       memcmp(Buffer, QueryAnswer, Asked[i].Length) == 0, "class %u: %08X, %u bytes", Asked[i].Class,
+                       (unsigned)Status, Returned);
+        HOST_CHECK_MSG(Sent[Query] == 1 && QueryType == SMB2_0_INFO_FILE && QueryClass == Asked[i].Class &&
+                       Sent[Create] == 0 && Sent[Directory] == 0, "class %u: %u queries, %u opens", Asked[i].Class,
+                       Sent[Query], Sent[Create]);
+    }
+    for (Round = 0; Round < 3; Round++)
+    {
+        if (Round == 1)
+            HOST_CHECK(Put(Handle) == SMBC_STATUS_SUCCESS);
+        if (Round == 2)
+        {
+            HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+            Open("server", "data", "file", &Handle);
+            Clock += 10000;
+        }
+        for (i = 0; i < ARRAYSIZE(Kept); i++)
+        {
+            Sent[Query] = 0;
+            Status = QueryFile(Handle, Kept[i].Class, Buffer, Kept[i].Length, &Returned);
+            HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS && Sent[Query] == (Round != 0) &&
+                           Returned == (Round != 0 ? min(Kept[i].Length, sizeof(QueryAnswer)) : Kept[i].Length),
+                           "round %u class %u: %08X, %u queries, %u bytes", Round, Kept[i].Class, (unsigned)Status,
+                           Sent[Query], Returned);
+        }
+    }
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    Stop();
+}
+
 int main(void)
 {
     TestLimits();
@@ -849,5 +970,7 @@ int main(void)
     TestShareComesBack();
     TestReadAhead();
     TestDirectory();
+    TestVolume();
+    TestFileInformation();
     return HOST_CHECK_DONE();
 }

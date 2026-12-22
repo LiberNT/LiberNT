@@ -12,7 +12,6 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
     struct smb2_write_request Request;
     struct smb2_write_reply Reply;
     PSMBC_OPEN Open;
-    LONGLONG End;
     SMBC_CB Cb;
     NTSTATUS Status;
 
@@ -38,12 +37,7 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
     if (Status == SMBC_STATUS_SUCCESS)
     {
         *Written = min(Reply.count, Params->Length);
-        /* QUERY_INFO answers from the sizes the open keeps */
-        End = Params->ByteOffset.QuadPart + *Written;
-        if (End > Open->Create.EndOfFile.QuadPart)
-            Open->Create.EndOfFile.QuadPart = End;
-        if (End > Open->Create.AllocationSize.QuadPart)
-            Open->Create.AllocationSize.QuadPart = (End + 0xFFF) & ~(LONGLONG)0xFFF;
+        Open->Changed = TRUE;
     }
     else
         SmbcLog("smbc: WRITE handle %I64u offset %I64d length %lu failed %08lX\n", Upcall->Handle,

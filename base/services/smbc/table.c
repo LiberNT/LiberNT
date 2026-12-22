@@ -156,6 +156,7 @@ SmbcOpenInsert(PSMBC_SESSION Session, const UCHAR *FileId, UINT32 TreeId, const 
     Open->TreeId = TreeId;
     memcpy(Open->FileId, FileId, sizeof(Open->FileId));
     Open->Create = *Create;
+    Open->CreatedAt = GetTickCount64();
     Open->IsDirectory = IsDirectory;
     Open->References = 2;
     Open->Listed = TRUE;

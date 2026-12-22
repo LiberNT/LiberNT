@@ -156,9 +156,12 @@ typedef struct _SMB2_QUERY_DIRECTORY_PARAMS {
     ULONG Reserved;             /* Path = the filter, Data receives the entries */
 } SMB2_QUERY_DIRECTORY_PARAMS, *PSMB2_QUERY_DIRECTORY_PARAMS;
 
+#define SMB2_INFO_FILE       0
+#define SMB2_INFO_FILESYSTEM 2
+
 typedef struct _SMB2_QUERY_INFO_PARAMS {
     ULONG FileInformationClass;
-    ULONG Reserved;             /* Data receives the information */
+    ULONG InfoType;             /* SMB2_INFO_*; Data receives the information */
 } SMB2_QUERY_INFO_PARAMS, *PSMB2_QUERY_INFO_PARAMS;
 
 typedef struct _SMB2_CANCEL_PARAMS {

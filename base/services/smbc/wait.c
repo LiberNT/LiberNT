@@ -21,6 +21,8 @@
 #include "wait.h"
 
 #define SMBC_WAIT_TICK_MS 1000
+/* the time Windows gives an address to answer: its TCP sends the SYN at 0, 3 and 9 seconds and gives up at 21 */
+#define SMBC_REACH_MS 21000
 
 int
 SmbcContextStatus(struct smb2_context *Ctx, const SMBC_CB *Cb, int Status)
@@ -31,7 +33,7 @@ SmbcContextStatus(struct smb2_context *Ctx, const SMBC_CB *Cb, int Status)
 int
 SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs)
 {
-    ULONGLONG Deadline = GetTickCount64() + TimeoutMs;
+    ULONGLONG Started = GetTickCount64(), Deadline = Started + TimeoutMs;
 
     while (!Cb->Done)
     {
@@ -44,6 +46,8 @@ SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs)
         if (Cb->ConnectState != NULL && *Cb->ConnectState == SMBC_CONNECT_ABORTED)
             return -WSAECONNABORTED;
         if (Now >= Deadline)
+            return -WSAETIMEDOUT;
+        if (Cb->ConnectState != NULL && Now - Started >= SMBC_REACH_MS && !smb2_is_connected(Ctx))
             return -WSAETIMEDOUT;
         Sockets = smb2_get_fds(Ctx, &Count, &Fallback);
         if (Count == 0 || Count > ARRAYSIZE(PollFds))

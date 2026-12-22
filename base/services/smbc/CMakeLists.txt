@@ -30,7 +30,6 @@ list(APPEND SOURCE
     wait.c
     wait.h
     policy.c
-    index.c
     power.c
     link.c
     readahead.c
