@@ -829,6 +829,86 @@ POWRPROF_WriteLegacyPolicy(
     return Error;
 }
 
+static BOOL
+POWRPROF_IsBuiltinDefinition(
+    const GUID *Subgroup,
+    const GUID *Setting);
+
+static BOOL
+POWRPROF_GuidFromKeyName(
+    LPCWSTR Name,
+    GUID *Guid)
+{
+    WCHAR Braced[39];
+    UNICODE_STRING String;
+
+    if (wcslen(Name) != 36)
+        return FALSE;
+    swprintf(Braced, L"{%s}", Name);
+    RtlInitUnicodeString(&String, Braced);
+    return NT_SUCCESS(RtlGUIDFromString(&String, Guid));
+}
+
+static VOID
+POWRPROF_ApplyDefinedSetting(
+    const GUID *Scheme,
+    const GUID *Subgroup,
+    const GUID *Setting,
+    SYSTEM_POWER_CONDITION PowerCondition)
+{
+    BYTE Value[sizeof(GUID)];
+    DWORD Index, Size, Error;
+    ULONG Type;
+
+    if (POWRPROF_ReadValueIndex(Scheme, Subgroup, Setting, PowerCondition == PoAc, &Index) != ERROR_SUCCESS)
+        return;
+    Size = sizeof(Value);
+    Error = PowerReadPossibleValue(NULL, Subgroup, Setting, &Type, Index, Value, &Size);
+    if (Error == ERROR_SUCCESS && Size != 0)
+        (void)POWRPROF_ApplySettingValue(Setting, PowerCondition, Value, Size);
+    else if (Error == ERROR_FILE_NOT_FOUND)
+        (void)POWRPROF_ApplyPowerSetting(Setting, PowerCondition, Index);
+}
+
+static VOID
+POWRPROF_ApplyDefinedSettings(
+    const GUID *Scheme,
+    SYSTEM_POWER_CONDITION PowerCondition)
+{
+    WCHAR SubgroupName[40], SettingName[40];
+    GUID Subgroup, Setting;
+    HKEY Settings, SubgroupKey;
+    DWORD SubgroupIndex, SettingIndex, Length, Error;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szPowerSettings, 0, KEY_ENUMERATE_SUB_KEYS, &Settings) != ERROR_SUCCESS)
+        return;
+    for (SubgroupIndex = 0;; SubgroupIndex++)
+    {
+        Length = _countof(SubgroupName);
+        Error = RegEnumKeyExW(Settings, SubgroupIndex, SubgroupName, &Length, NULL, NULL, NULL, NULL);
+        if (Error == ERROR_MORE_DATA)
+            continue;
+        if (Error != ERROR_SUCCESS)
+            break;
+        if (!POWRPROF_GuidFromKeyName(SubgroupName, &Subgroup) ||
+            RegOpenKeyExW(Settings, SubgroupName, 0, KEY_ENUMERATE_SUB_KEYS, &SubgroupKey) != ERROR_SUCCESS)
+            continue;
+        for (SettingIndex = 0;; SettingIndex++)
+        {
+            Length = _countof(SettingName);
+            Error = RegEnumKeyExW(SubgroupKey, SettingIndex, SettingName, &Length, NULL, NULL, NULL, NULL);
+            if (Error == ERROR_MORE_DATA)
+                continue;
+            if (Error != ERROR_SUCCESS)
+                break;
+            if (POWRPROF_GuidFromKeyName(SettingName, &Setting) && !POWRPROF_IsBuiltinDefinition(&Subgroup, &Setting))
+                POWRPROF_ApplyDefinedSetting(Scheme, &Subgroup, &Setting, PowerCondition);
+        }
+        RegCloseKey(SubgroupKey);
+    }
+    RegCloseKey(Settings);
+}
+
 static DWORD
 POWRPROF_ApplyScheme(
     const GUID *Scheme,
@@ -864,6 +944,8 @@ POWRPROF_ApplyScheme(
     for (PowerCondition = PoAc; PowerCondition <= PoDc && Error == ERROR_SUCCESS; PowerCondition++)
         Error = POWRPROF_ApplyProcessorPolicyValues(Scheme, PowerCondition, &Values[PowerCondition]);
     for (PowerCondition = PoAc; PowerCondition <= PoDc && Error == ERROR_SUCCESS; PowerCondition++)
+        POWRPROF_ApplyDefinedSettings(Scheme, PowerCondition);
+    for (PowerCondition = PoAc; PowerCondition <= PoDc && Error == ERROR_SUCCESS; PowerCondition++)
     {
         POWER_ACTION_POLICY ButtonPolicy = { 0 };
         DWORD ButtonIndex;
@@ -897,6 +979,8 @@ POWRPROF_ApplyScheme(
         for (PowerCondition = PoAc; PowerCondition <= PoDc; PowerCondition++)
             (void)POWRPROF_ApplyProcessorPolicyValues(&OldScheme, PowerCondition, &OldValues[PowerCondition]);
     }
+    for (PowerCondition = PoAc; PowerCondition <= PoDc; PowerCondition++)
+        POWRPROF_ApplyDefinedSettings(&OldScheme, PowerCondition);
     (void)POWRPROF_PersistActiveScheme(&OldScheme, OldLegacyId, UpdateLegacy);
     return Error;
 }
@@ -2097,11 +2181,6 @@ DWORD WINAPI PowerReportThermalEvent(PTHERMAL_EVENT Event)
     /* TODO: the event is not handed to the power manager to record (the ThermalEvent level's input layout is private) */
     return ERROR_SUCCESS;
 }
-
-static BOOL
-POWRPROF_IsBuiltinDefinition(
-    const GUID *Subgroup,
-    const GUID *Setting);
 
 static VOID
 POWRPROF_FormatPossibleKey(

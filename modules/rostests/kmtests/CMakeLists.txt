@@ -475,6 +475,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoPowerButton.c
     ntos_po/PoSettingSession.c
     ntos_po/PoPowerLimit.c
+    ntos_po/PoDefinedPowerSetting.c
     ntos_po/PoPowerSettings.c
     ntos_po/PoThermalZone.c
     ntos_po/PoEffectivePowerMode.c
