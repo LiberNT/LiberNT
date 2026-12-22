@@ -50,9 +50,23 @@ static double PoleError(double Result)
     return Result;
 }
 
-static double Amplitude(double x)
+#ifdef BESSEL_MAX_ZERO
+double __cdecl BESSEL_MAX_ZERO(double Result, int SecondKind);
+#else
+#define BESSEL_MAX_ZERO(Result, SecondKind) (Result)
+#endif
+
+enum BesselKind { FirstKind, SecondKind };
+
+static double Asymptotic(double x, double Offset, enum BesselKind Kind)
 {
-    return sqrt(2.0 / (PI * x));
+    double Scale = sqrt(2.0 / (PI * x));
+    double Phase = x - Offset;
+    double Result = Scale * (Kind == FirstKind ? cos(Phase) : sin(Phase));
+
+    if (x == DBL_MAX && Result == 0.0)
+        return BESSEL_MAX_ZERO(Result, Kind == SecondKind);
+    return Result;
 }
 
 double __cdecl _j0(double x)
@@ -64,7 +78,7 @@ double __cdecl _j0(double x)
     if (!_finite(x))
         return DomainError();
     if (Magnitude >= HUGE_ARGUMENT)
-        return Amplitude(Magnitude) * cos(Magnitude - PI_OVER_4);
+        return Asymptotic(Magnitude, PI_OVER_4, FirstKind);
     return __ieee754_j0(x);
 }
 
@@ -79,7 +93,7 @@ double __cdecl _j1(double x)
         return DomainError();
     if (Magnitude < HUGE_ARGUMENT)
         return __ieee754_j1(x);
-    Result = Amplitude(Magnitude) * cos(Magnitude - THREE_PI_OVER_4);
+    Result = Asymptotic(Magnitude, THREE_PI_OVER_4, FirstKind);
     return x < 0.0 ? -Result : Result;
 }
 
@@ -92,7 +106,7 @@ double __cdecl _y0(double x)
     if (x < 0.0 || !_finite(x))
         return DomainError();
     if (x >= HUGE_ARGUMENT)
-        return Amplitude(x) * sin(x - PI_OVER_4);
+        return Asymptotic(x, PI_OVER_4, SecondKind);
     return __ieee754_y0(x);
 }
 
@@ -105,6 +119,6 @@ double __cdecl _y1(double x)
     if (x < 0.0 || !_finite(x))
         return DomainError();
     if (x >= HUGE_ARGUMENT)
-        return Amplitude(x) * sin(x - THREE_PI_OVER_4);
+        return Asymptotic(x, THREE_PI_OVER_4, SecondKind);
     return __ieee754_y1(x);
 }
