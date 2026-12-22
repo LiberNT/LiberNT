@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     AddressName.c
+    CacheMiss.c
     DnsQuery.c
     DnsQueryTwoAdapters.c
     HostsFile.c

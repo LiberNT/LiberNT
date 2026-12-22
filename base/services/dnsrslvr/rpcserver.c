@@ -125,6 +125,8 @@ R_ResolverQuery(
                                            wType,
                                            dwFlags,
                                            ppResultRecords);
+        if (Status == DNS_INFO_NO_RECORDS)
+            Status = DNS_ERROR_RECORD_DOES_NOT_EXIST;
     }
     else
     {
