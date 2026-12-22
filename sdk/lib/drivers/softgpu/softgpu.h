@@ -272,6 +272,15 @@ typedef struct _SOFTGPU_ENGINE
     BOOLEAN             DpcInitialized;
 } SOFTGPU_ENGINE, *PSOFTGPU_ENGINE;
 
+#define SOFTGPU_VSYNC_PERIOD_100NS 166667ULL
+
+typedef enum _SOFTGPU_VSYNC_ACTION
+{
+    SoftGpuVsyncArm,
+    SoftGpuVsyncDisarm,
+    SoftGpuVsyncWatchdog
+} SOFTGPU_VSYNC_ACTION;
+
 typedef struct _SOFTGPU_DEVICE
 {
     /* Sanity / validation marker */
@@ -351,10 +360,18 @@ typedef struct _SOFTGPU_DEVICE
     PVOID               PlatformServicesContext;
     BOOLEAN             PlatformDirectScanout;
     BOOLEAN             PlatformSystemDisplay;
+    BOOLEAN             FrameSuspended;
+    NTSTATUS (*PlatformBeginFrame)(struct _SOFTGPU_DEVICE *Device, BOOLEAN Preserve, PVOID *Target);
+    NTSTATUS (*PlatformFlipFrame)(struct _SOFTGPU_DEVICE *Device, const RECT *Damage);
+    NTSTATUS (*PlatformRestoreFrame)(struct _SOFTGPU_DEVICE *Device, BOOLEAN Release);
+    PVOID (*PlatformActiveFrame)(struct _SOFTGPU_DEVICE *Device);
     BOOLEAN             PlatformHardwarePointer;
     /* The platform turns its pointer plane on and off at run time with
      * SoftGpuPointerSetPlatformHardware; the pointer is emulated while off. */
     BOOLEAN             PlatformSwitchablePointer;
+    VOID (*PlatformAcquirePointer)(struct _SOFTGPU_DEVICE *Device);
+    VOID (*PlatformRefreshPointer)(struct _SOFTGPU_DEVICE *Device);
+    BOOLEAN             PointerVisibilityDirty;
 
     /* Software-emulated WDDM color-pointer plane. ScanoutMutex serializes
      * software composition with scanout writes. Hardware cursor platforms
@@ -368,6 +385,8 @@ typedef struct _SOFTGPU_DEVICE
     ULONG               PointerShapeGeneration;
     LONG                PointerX;
     LONG                PointerY;
+    LONG                PointerSourceX;
+    LONG                PointerSourceY;
     RECT                PointerSavedRect;
     BOOLEAN             PointerShapeValid;
     BOOLEAN             PointerVisible;
@@ -386,6 +405,12 @@ typedef struct _SOFTGPU_DEVICE
     /* Currently committed display mode */
     ULONG               Width;
     ULONG               Height;
+    ULONG               SourceWidth;
+    ULONG               SourceHeight;
+    LONG                SourceLeft;
+    LONG                SourceTop;
+    BOOLEAN             PlatformCenteredSources;
+    BOOLEAN             BordersDirty;
     D3DDDIFORMAT        Format;
     ULONG               ModeCount;
     ULONG               CurrentMode;
@@ -410,6 +435,9 @@ typedef struct _SOFTGPU_DEVICE
     /* The adapter's GPU nodes, indexed by node ordinal. */
     SOFTGPU_ENGINE      Engines[SOFTGPU_ENGINE_COUNT];
 
+    PKINTERRUPT         VsyncInterrupt;
+    BOOLEAN (*PlatformVsync)(struct _SOFTGPU_DEVICE *Device, SOFTGPU_VSYNC_ACTION Action);
+    BOOLEAN             VsyncSuspended;
     PEX_TIMER           VsyncTimer;
     volatile LONG       VsyncPhaseEnabled;
     volatile LONG       VsyncEnabled;
@@ -664,9 +692,15 @@ SoftGpuScanoutStart(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ const SOFTGPU_PLATFORM_CONFIG *Config);
 
-VOID
+NTSTATUS
 SoftGpuScanoutStop(
     _Inout_ PSOFTGPU_DEVICE Device);
+
+VOID
+SoftGpuPointerPositionLocked(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ LONG X,
+    _In_ LONG Y);
 
 VOID
 SoftGpuPointerRestoreLocked(
@@ -1059,6 +1093,9 @@ SoftGpuDpcRoutine(
     _In_opt_ PVOID   DeferredContext,
     _In_opt_ PVOID   SystemArgument1,
     _In_opt_ PVOID   SystemArgument2);
+
+VOID
+SoftGpuNotifyVsync(_In_ PSOFTGPU_DEVICE Device);
 
 VOID
 NTAPI
