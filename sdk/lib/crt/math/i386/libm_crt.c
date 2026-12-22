@@ -72,49 +72,51 @@ static __inline int x87_trig_inrange(double x)
     return mag < 0x43e0000000000000ULL || mag >= 0x7ff0000000000000ULL;
 }
 
-/* Measured on Windows 11 WoW64 (x398/x399 oracle probes): near the zeros of
-   cos the raw x87 reduction error dominates the result — the hardware rounds
-   every input in the immediate pi/2 neighborhood onto a few quantized values
-   — while the oracle CRT still produces the correctly reduced values. The
-   oracle refinement engages only at round-to-nearest: in the directed modes
-   the oracle CRT returns the same raw hardware values as everywhere else.
-   The refined values are bit-for-bit the rows the amd64 oracle produces for
-   the same inputs (x398 harvest) — the oracle refinement is the same
-   arithmetic the SSE2 composition evaluates — so the window dispatch falls
-   through to the composition below. Inputs away from the zeros need no
-   refinement: the hardware and the correctly reduced values coincide there.
-   The window edge below sits inside the measured transition: the x401
-   oracle probe shows the refinement engaged at 1e-5 rad from pi/2 and
-   disengaged at 1e-4 rad. */
-static const double x87_pio2_hi = 1.5707963267948966;    /* the double nearest pi/2 */
-#define X87_REFINE_WINDOW 9.765625e-4 /* 2^-10 — covers the 5e-4 tan divergence the x404 oracle probe measured; beyond it the composition and the hardware coincide at every measured input */
-
-static __inline int x87_near_pio2(double x, double* axp)
+/* Measured on Windows 11 WoW64 (x397 oracle probe, flag rows): the oracle
+   CRT dispatches on the rounding mode. At round-to-nearest the x87 status
+   word stays clean and the inexact flag lands in MXCSR — the evaluation is
+   the SSE2 composition, the same arithmetic the amd64 CRT evaluates — while
+   the directed rounding modes leave the precision exception in the x87
+   status word with MXCSR untouched — the evaluation is the x87 hardware at
+   forced nearest, exactly what raw fsin/fcos/fptan produce. The composition
+   and the forced-nearest hardware round to the same double almost
+   everywhere, so the dispatch is invisible in the values except nearest the
+   zeros of cos, where only the composition reduces accurately (the x398/x399
+   pi/2-window probes). Invalid inputs are the exception inside the
+   exception: the oracle raises the invalid flag in the x87 status word in
+   every rounding mode, nearest included, so NaNs and infinities evaluate
+   through the hardware at all times. */
+static __inline int x87_trig_invalid(double x)
 {
-    union { uint64_t i; double f; } u;
-    double ax, delta;
-    u.f = x;
-    u.i &= 0x7fffffffffffffffULL;
-    ax = u.f;
-    if (!(ax < 2.0))
-        return 0;
-    delta = x87_pio2_hi - ax;
-    if (delta >= X87_REFINE_WINDOW || delta <= -X87_REFINE_WINDOW)
-        return 0;
-    if (!x87_rc_nearest())
-        return 0;
-    *axp = ax;
-    return 1;
+    union { uint64_t i; double f; } bits;
+    bits.f = x;
+    return (bits.i & 0x7fffffffffffffffULL) >= 0x7ff0000000000000ULL;
+}
+
+/* ...and only below the measured reduction boundary: the x406 oracle probe
+   shows the composition evaluation at round-to-nearest for inputs through
+   65536 — at exactly 65536 the oracle cos value already departs from the raw
+   x87 hardware and matches the composition — while inputs at 1e5 and beyond
+   evaluate through the x87 hardware in every rounding mode, the inexact
+   exception in the x87 status word and MXCSR untouched. The hardware reduction
+   keeps its 66-bit pi accuracy at magnitudes where the composition reduction
+   degrades, so the oracle keeps it on the large-input path. The exact switch
+   inside 65536..1e5 is not measured yet; the boundary below picks the proven
+   composition side, which is also the side the values agree on almost
+   everywhere in the interval. */
+static __inline int x87_trig_small(double x)
+{
+    union { uint64_t i; double f; } bits;
+    bits.f = x;
+    return (bits.i & 0x7fffffffffffffffULL) <= 0x40f0000000000000ULL /* 65536.0 */;
 }
 
 double __cdecl cos(double x)
 {
     if (x87_trig_inrange(x))
     {
-        double ax;
-        if (x87_near_pio2(x, &ax))
-            return __libm_sse2_core_cos(x);
-        return x87_hw_cos(x);
+        if (x87_trig_invalid(x) || !x87_rc_nearest() || !x87_trig_small(x))
+            return x87_hw_cos(x);
     }
     return __libm_sse2_core_cos(x);
 }
@@ -142,7 +144,10 @@ double __cdecl pow(double x, double y)
 double __cdecl sin(double x)
 {
     if (x87_trig_inrange(x))
-        return x87_hw_sin(x);
+    {
+        if (x87_trig_invalid(x) || !x87_rc_nearest() || !x87_trig_small(x))
+            return x87_hw_sin(x);
+    }
     return __libm_sse2_core_sin(x);
 }
 
@@ -160,10 +165,8 @@ double __cdecl tan(double x)
 {
     if (x87_trig_inrange(x))
     {
-        double ax;
-        if (x87_near_pio2(x, &ax))
-            return __libm_sse2_core_tan(x);
-        return x87_hw_tan(x);
+        if (x87_trig_invalid(x) || !x87_rc_nearest() || !x87_trig_small(x))
+            return x87_hw_tan(x);
     }
     return __libm_sse2_core_tan(x);
 }
