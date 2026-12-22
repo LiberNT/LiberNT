@@ -735,6 +735,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Συσκευές και μονάδες δίσκου"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Τοποθεσίες συστήματος"
     IDS_COMPUTER_FREE_SPACE "%s ελεύθερα από %s"
+    IDS_NETWORK_ONLINE "Σε σύνδεση"
+    IDS_NETWORK_NOT_REACHABLE "Μη προσβάσιμος"
     IDS_COMPUTER_FOLDERS "Φάκελοι"
 
     /* special folders */

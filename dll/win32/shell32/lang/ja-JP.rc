@@ -734,6 +734,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "デバイスとドライブ"
     IDS_COMPUTER_SYSTEM_LOCATIONS "システムの場所"
     IDS_COMPUTER_FREE_SPACE "空き領域 %s/%s"
+    IDS_NETWORK_ONLINE "オンライン"
+    IDS_NETWORK_NOT_REACHABLE "接続できません"
     IDS_COMPUTER_FOLDERS "フォルダー"
 
     /* special folders */

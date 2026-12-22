@@ -743,6 +743,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "设备和驱动器"
     IDS_COMPUTER_SYSTEM_LOCATIONS "系统位置"
     IDS_COMPUTER_FREE_SPACE "%s 可用，共 %s"
+    IDS_NETWORK_ONLINE "联机"
+    IDS_NETWORK_NOT_REACHABLE "无法访问"
     IDS_COMPUTER_FOLDERS "文件夹"
 
     /* special folders */

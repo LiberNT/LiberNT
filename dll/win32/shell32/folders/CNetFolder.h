@@ -86,4 +86,19 @@ class CNetFolder :
         END_COM_MAP()
 };
 
+class CNetFolderViewCB :
+    public CComObjectRootEx<CComMultiThreadModelNoCS>,
+    public IShellFolderViewCB
+{
+    public:
+        // IShellFolderViewCB
+        STDMETHODIMP MessageSFVCB(UINT uMsg, WPARAM wParam, LPARAM lParam) override;
+
+        DECLARE_NO_REGISTRY()
+        DECLARE_NOT_AGGREGATABLE(CNetFolderViewCB)
+        BEGIN_COM_MAP(CNetFolderViewCB)
+        COM_INTERFACE_ENTRY_IID(IID_IShellFolderViewCB, IShellFolderViewCB)
+        END_COM_MAP()
+};
+
 #endif /* _SHFLDR_NETPLACES_H_ */

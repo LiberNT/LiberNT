@@ -735,6 +735,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Naprave in pogoni"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Sistemska mesta"
     IDS_COMPUTER_FREE_SPACE "%s prosto od %s"
+    IDS_NETWORK_ONLINE "Na spletu"
+    IDS_NETWORK_NOT_REACHABLE "Ni dosegljiv"
     IDS_COMPUTER_FOLDERS "Mape"
 
     /* special folders */

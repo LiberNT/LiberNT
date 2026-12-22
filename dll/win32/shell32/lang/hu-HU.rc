@@ -734,6 +734,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Eszközök és meghajtók"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Rendszerhelyek"
     IDS_COMPUTER_FREE_SPACE "%s szabad, összesen %s"
+    IDS_NETWORK_ONLINE "Elérhető"
+    IDS_NETWORK_NOT_REACHABLE "Nem érhető el"
     IDS_COMPUTER_FOLDERS "Mappák"
 
     /* special folders */

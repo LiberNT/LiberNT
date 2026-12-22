@@ -742,6 +742,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Gailuak eta unitateak"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Sistemaren kokalekuak"
     IDS_COMPUTER_FREE_SPACE "%s libre, guztira %s"
+    IDS_NETWORK_ONLINE "Linean"
+    IDS_NETWORK_NOT_REACHABLE "Ezin da atzitu"
     IDS_COMPUTER_FOLDERS "Karpetak"
 
     /* special folders */
