@@ -10,6 +10,7 @@ set(REACTOS_EXPECTED_UMD_INTERFACE_VERSION
 
 list(APPEND SOURCE
     device_error.c
+    lost_device_memory.c
     eventcancel.c
     d3dkmt_adapter.c
     d3dkmt_device.c

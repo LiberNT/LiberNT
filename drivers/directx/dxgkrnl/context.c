@@ -97,6 +97,7 @@ static NTSTATUS DxgkpDestroyDetachedDevice(_In_ PDXGKRNL_DEVICE Device, _In_ BOO
 NTSTATUS
 DxgkDeviceWorkCreate(
     _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN MemoryWork,
     _Outptr_ PDXGKRNL_DEVICE_WORK *OutWork)
 {
     PDXGKRNL_DEVICE_WORK Work;
@@ -108,7 +109,10 @@ DxgkDeviceWorkCreate(
     if (Work == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Work, sizeof(*Work));
-    DxgkDeviceWorkCoreInitializeItem(&Work->CoreItem, &Device->WorkLedger);
+    if (MemoryWork)
+        DxgkDeviceWorkCoreInitializeMemoryItem(&Work->CoreItem, &Device->WorkLedger);
+    else
+        DxgkDeviceWorkCoreInitializeItem(&Work->CoreItem, &Device->WorkLedger);
     Work->Device = Device;
     Work->ReferenceCount = 1;
     Work->CompletionStatus = STATUS_PENDING;
@@ -476,6 +480,15 @@ DxgkDeviceBeginDestroy(
         return;
     DxgkDeviceWorkCoreTransitionTerminal(&Device->WorkLedger, &Device->Destroying, 1);
     DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
+}
+
+BOOLEAN
+DxgkDeviceMemoryAvailable(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    ASSERT(Device != NULL);
+    /* A device in error keeps its memory and may create fences; only a stopped adapter takes them away */
+    return InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_STOPPED;
 }
 
 VOID
@@ -1812,6 +1825,7 @@ DxgkCreatePagingSystemContext(
     WorkTerminal.Destroying = &Device->Destroying;
     WorkTerminal.ExecutionState = &Device->ExecutionState;
     WorkTerminal.ActiveExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    WorkTerminal.StoppedExecutionState = D3DKMT_DEVICEEXECUTION_STOPPED;
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
@@ -2383,6 +2397,7 @@ DxgkpCreateDevice(
     WorkTerminal.Destroying = &Device->Destroying;
     WorkTerminal.ExecutionState = &Device->ExecutionState;
     WorkTerminal.ActiveExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    WorkTerminal.StoppedExecutionState = D3DKMT_DEVICEEXECUTION_STOPPED;
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
