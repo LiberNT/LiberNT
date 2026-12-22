@@ -291,6 +291,23 @@ START_TEST(trig_x87)
                     ok(memcmp(&r, &x, 8) == 0,
                        "trig_x87 qnan fn=%d x=%016llx %s: result bits differ\n",
                        qf, (unsigned long long)QnanInputs[qi], QModeNames[qm]);
+#ifdef _M_IX86
+                    /* per-register split (review on native i386): the oracle
+                       leaves the invalid flag clear in the x87 status word
+                       and in MXCSR alike — x393/x407 probe rows read sw=0000
+                       and an untouched MXCSR for every quiet NaN in every
+                       rounding mode */
+                    {
+                        unsigned short xsw = x87_status_word();
+                        unsigned int mxb = mxcsr_bits();
+                        ok((xsw & 0x0001) == 0,
+                           "trig_x87 qnan fn=%d x=%016llx %s: x87 status invalid raised (sw=%04x)\n",
+                           qf, (unsigned long long)QnanInputs[qi], QModeNames[qm], xsw);
+                        ok((mxb & 0x0001) == 0,
+                           "trig_x87 qnan fn=%d x=%016llx %s: MXCSR invalid raised (mx=%08x)\n",
+                           qf, (unsigned long long)QnanInputs[qi], QModeNames[qm], mxb);
+                    }
+#endif
                 }
             }
         }
@@ -353,6 +370,115 @@ START_TEST(trig_x87)
         }
         ok_eq_int(fesetround(FE_TONEAREST), 0);
     }
+
+    /* signaling-NaN inputs quieten and raise the invalid flag in the x87
+       status word only, in every rounding mode — MXCSR stays clean because
+       the input evaluates through the x87 hardware even at round-to-nearest
+       (x407 oracle probe on WoW64: out quiet bit set with the payload
+       preserved, sw=0001, MXCSR baseline). The per-register state is what
+       distinguishes the hardware route from the SSE2 composition, which
+       would raise invalid in MXCSR instead. */
+#ifdef _M_IX86
+    {
+        static const uint64_t SnanInputs[] = { 0x7ff0000000000001ULL, 0xfff0000000000001ULL };
+        static const int SModes[] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
+        size_t si, sm;
+        int sfn;
+
+        for (sm = 0; sm < 4; sm++)
+        {
+            ok_eq_int(fesetround(SModes[sm]), 0);
+            for (si = 0; si < sizeof(SnanInputs) / sizeof(SnanInputs[0]); si++)
+            {
+                double x, r;
+                uint64_t rb, xb, quieted;
+                memcpy(&x, &SnanInputs[si], 8);
+                memcpy(&xb, &x, 8);
+                quieted = xb | 0x0008000000000000ULL;
+                for (sfn = 0; sfn < 3; sfn++)
+                {
+                    unsigned short xsw;
+                    unsigned int mxb;
+                    feclearexcept(FE_ALL_EXCEPT);
+                    r = (sfn == 0) ? sin(x) : (sfn == 1) ? cos(x) : tan(x);
+                    memcpy(&rb, &r, 8);
+                    ok(rb == quieted,
+                       "trig_x87 snan fn=%d x=%016llx mode=%u: got %016llx expect %016llx\n",
+                       sfn, (unsigned long long)SnanInputs[si], (unsigned)sm,
+                       (unsigned long long)rb, (unsigned long long)quieted);
+                    xsw = x87_status_word();
+                    mxb = mxcsr_bits();
+                    ok((xsw & 0x0001) != 0,
+                       "trig_x87 snan fn=%d x=%016llx mode=%u: x87 status invalid clear (sw=%04x)\n",
+                       sfn, (unsigned long long)SnanInputs[si], (unsigned)sm, xsw);
+                    ok((mxb & 0x0001) == 0,
+                       "trig_x87 snan fn=%d x=%016llx mode=%u: MXCSR invalid set (mx=%08x)\n",
+                       sfn, (unsigned long long)SnanInputs[si], (unsigned)sm, mxb);
+                }
+            }
+        }
+        ok_eq_int(fesetround(FE_TONEAREST), 0);
+    }
+
+    /* tiny normal inputs pin the per-mode dispatch itself: at round-to-nearest
+       they evaluate through the SSE2 composition and leave every x87 status
+       exception bit clear — the x407 oracle probe reads sw=0000 for the whole
+       tiny-normal class (minnorm through 2^-26 and the decimal tiny inputs) —
+       while the directed modes route them through the x87 hardware like
+       everything else and the precision bit alone raises (oracle sw=0020).
+       The pure-composition evaluation the tree carried before leaves the
+       status word clean in the directed modes too, so these rows discriminate
+       the dispatch. The composition does raise the inexact flag in MXCSR on
+       the oracle; replicating that arithmetic is still open, so the MXCSR
+       state of these inputs is deliberately not pinned here. */
+    {
+        static const uint64_t TinyInputs[] = {
+            0x0010000000000000ULL,  /* minnorm */
+            0x3e10000000000000ULL,  /* 2^-30 */
+            0x2b2bff2ee48e0530ULL,  /* 1e-100 */
+        };
+        static const int TModes[] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
+        size_t ti;
+        int tfn, tm;
+
+        for (tm = 0; tm < 4; tm++)
+        {
+            ok_eq_int(fesetround(TModes[tm]), 0);
+            for (ti = 0; ti < sizeof(TinyInputs) / sizeof(TinyInputs[0]); ti++)
+            {
+                double x;
+                memcpy(&x, &TinyInputs[ti], 8);
+                for (tfn = 0; tfn < 3; tfn++)
+                {
+                    unsigned short xsw;
+                    volatile double r;
+                    feclearexcept(FE_ALL_EXCEPT);
+                    r = (tfn == 0) ? sin(x) : (tfn == 1) ? cos(x) : tan(x);
+                    (void)r;
+                    xsw = x87_status_word();
+                    if (tm == 0)
+                    {
+                        ok((xsw & 0x003f) == 0,
+                           "trig_x87 tiny fn=%d x=%016llx nearest: x87 exception bits raised (sw=%04x)\n",
+                           tfn, (unsigned long long)TinyInputs[ti], xsw);
+                    }
+                    else
+                    {
+                        /* directed modes route tiny inputs through the x87
+                           hardware like everything else (x407 oracle probe:
+                           sw=0020 in every directed mode) — the precision
+                           bit alone is set, since the hardware computation
+                           rounds even where the result reproduces the input */
+                        ok((xsw & 0x003f) == 0x0020,
+                           "trig_x87 tiny fn=%d x=%016llx mode=%u: x87 status %04x, expect exactly PE\n",
+                           tfn, (unsigned long long)TinyInputs[ti], (unsigned)tm, xsw);
+                    }
+                }
+            }
+        }
+        ok_eq_int(fesetround(FE_TONEAREST), 0);
+    }
+#endif
 
     /* directed-rounding tiny-input rows: i386 only until the amd64 software
        implementation's directed-rounding behavior is oracle-measured */
