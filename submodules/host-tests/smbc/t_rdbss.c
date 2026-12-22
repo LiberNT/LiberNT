@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A cancelled request reaches the mini-redirector, whatever its place among the requests under way
+ * PURPOSE:     Cancelled requests reach the mini-redirector, and names below an open file are complete
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -119,6 +119,247 @@ static VOID CheckFolder(VOID)
     HOST_CHECK_MSG(Count == RTL_NUMBER_OF(Contexts), "%u requests in the list", (unsigned)Count);
 }
 
+VOID NTAPI RxAssert(PVOID Assert, PVOID File, ULONG Line, PVOID Message)
+{
+    HOST_CHECK_MSG(FALSE, "assertion %s, line %u", (char *)Assert, (unsigned)Line);
+    exit(1);
+}
+
+static BOOLEAN NoMemory;
+static SIZE_T Asked;
+
+PVOID NTAPI _RxAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Bytes, ULONG Tag)
+{
+    /* room for a prefix that is written past the end of what was asked for */
+    Asked = Bytes;
+    return NoMemory ? NULL : malloc(Bytes + 64);
+}
+
+static UNICODE_STRING Name(PCWSTR Text, size_t Chars)
+{
+    UNICODE_STRING String = { (USHORT)(Chars * sizeof(WCHAR)), (USHORT)(Chars * sizeof(WCHAR)), malloc(Chars * sizeof(WCHAR) + 1) };
+
+    memcpy(String.Buffer, Text, Chars * sizeof(WCHAR));
+    return String;
+}
+
+static NTSTATUS Below(PRX_CONTEXT RxContext, PCWSTR Path, PCWSTR Asked, size_t AskedChars, PUNICODE_STRING Full)
+{
+    static NET_ROOT NetRoot;
+    static V_NET_ROOT Share;
+    static SRV_OPEN SrvOpen;
+    static FOBX Fobx;
+    static FCB Fcb;
+    NET_ROOT_TYPE Type = NET_ROOT_WILD;
+    UNICODE_STRING String = Name(Asked, AskedChars);
+    NTSTATUS Status;
+
+    RtlZeroMemory(RxContext, sizeof(*RxContext));
+    NetRoot.Type = NET_ROOT_DISK;
+    Share.NetRoot = &NetRoot;
+    Share.PrefixEntry.Prefix = Name(L"\\;:0\\nas\\data", 13);
+    SrvOpen.pVNetRoot = (PMRX_V_NET_ROOT)&Share;
+    Fobx.NodeTypeCode = RDBSS_NTC_FOBX;
+    Fobx.pSrvOpen = (PMRX_SRV_OPEN)&SrvOpen;
+    Fcb.pNetRoot = (PMRX_NET_ROOT)&NetRoot;
+    Fcb.FcbTableEntry.Path = Name(Path, wcslen(Path));
+    Full->Buffer = NULL;
+    Full->Length = 0;
+    Status = RxCanonicalizeRelativeName(RxContext, &Fcb, &Fobx, &String, Full, &Type);
+    HOST_CHECK(NT_SUCCESS(Status) ? Type == NET_ROOT_DISK && RxContext->Create.CanonicalNameBuffer == Full->Buffer
+                                  : RxContext->Create.CanonicalNameBuffer == NULL);
+    free(String.Buffer);
+    free(Share.PrefixEntry.Prefix.Buffer);
+    free(Fcb.FcbTableEntry.Path.Buffer);
+    return Status;
+}
+
+/* "." and ".." name nothing on a server, nor does a name that is not there */
+static VOID CheckParts(VOID)
+{
+    static const struct { PCWSTR Name; BOOLEAN Bad; } Names[] =
+    {
+        { L"\\." , TRUE }, { L"\\..", TRUE }, { L"\\dir\\.", TRUE }, { L"\\dir\\..", TRUE }, { L"\\dir\\.\\a.txt", TRUE },
+        { L"\\dir\\..\\a.txt", TRUE }, { L"\\dir\\\\a.txt", TRUE }, { L"\\.\\a", TRUE }, { L"\\..\\a", TRUE },
+        { L"", FALSE }, { L"\\", FALSE }, { L"\\a", FALSE }, { L"\\a\\b", FALSE }, { L"\\.a", FALSE }, { L"\\..a", FALSE },
+        { L"\\a.", FALSE }, { L"\\a..", FALSE }, { L"\\...", FALSE }, { L"\\.git\\a", FALSE }, { L"\\dir\\.x", FALSE },
+        { L"\\dir\\a.txt", FALSE }, { L"\\a:b", FALSE }, { L"\\a::$DATA", FALSE }, { L"\\dir\\a.b:c.d", FALSE },
+    };
+    RX_CONTEXT Context;
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+    {
+        /* what is behind the name in memory is not part of it */
+        static const WCHAR Behind[] = { L'.', L'x' };
+        ULONG k;
+
+        for (k = 0; k < RTL_NUMBER_OF(Behind); k++)
+        {
+            WCHAR Buffer[32];
+            UNICODE_STRING Name = { (USHORT)(wcslen(Names[i].Name) * sizeof(WCHAR)), sizeof(Buffer), Buffer };
+            ULONG j;
+
+            for (j = 0; j < RTL_NUMBER_OF(Buffer); j++)
+                Buffer[j] = j < Name.Length / sizeof(WCHAR) ? Names[i].Name[j] : Behind[k];
+            Status = RxCanonicalizeFileNameByServerSpecs(&Context, &Name);
+            HOST_CHECK_MSG(Status == (Names[i].Bad ? STATUS_OBJECT_PATH_SYNTAX_BAD : STATUS_MORE_PROCESSING_REQUIRED),
+                           "name %u, %u behind it: %x", (unsigned)i, (unsigned)k, (unsigned)Status);
+        }
+    }
+}
+
+static ULONG Lookups;
+
+NTSTATUS RxFindOrConstructVirtualNetRoot(PRX_CONTEXT RxContext, PIRP Irp, PUNICODE_STRING Name, NET_ROOT_TYPE Type, PUNICODE_STRING Rest)
+{
+    Lookups++;
+    return STATUS_BAD_NETWORK_PATH;
+}
+
+BOOLEAN NTAPI FsRtlDoesNameContainWildCards(PUNICODE_STRING Name) { return FALSE; }
+
+/* a name below an open folder does not begin at the share, also when a separator is all there is */
+static VOID CheckSeparators(VOID)
+{
+    static const struct { PCWSTR Name; BOOLEAN Bad; } Names[] =
+    {
+        { L"\\", TRUE }, { L"\\a", TRUE }, { L"\\a\\", TRUE }, { L"\\\\", TRUE }, { L"a", FALSE }, { L"a\\", FALSE }, { L"", FALSE },
+    };
+    static RX_CONTEXT Context;
+    static IO_STACK_LOCATION Stack;
+    static IO_SECURITY_CONTEXT Security;
+    static ACCESS_STATE Access;
+    static FILE_OBJECT File, Folder;
+    static NET_ROOT NetRoot;
+    static V_NET_ROOT Share;
+    static SRV_OPEN SrvOpen;
+    static FOBX Fobx;
+    static FCB Fcb;
+    static IRP Irp;
+    WCHAR Buffer[8];
+    NTSTATUS Status;
+    ULONG i;
+
+    Share.NetRoot = &NetRoot;
+    RtlInitUnicodeString(&Share.PrefixEntry.Prefix, L"\\;:0\\nas\\data");
+    SrvOpen.pVNetRoot = (PMRX_V_NET_ROOT)&Share;
+    Fobx.NodeTypeCode = RDBSS_NTC_FOBX;
+    Fobx.pSrvOpen = (PMRX_SRV_OPEN)&SrvOpen;
+    NodeType(&Fcb) = RDBSS_NTC_STORAGE_TYPE_DIRECTORY;
+    Fcb.pNetRoot = (PMRX_NET_ROOT)&NetRoot;
+    RtlInitUnicodeString(&Fcb.FcbTableEntry.Path, L"\\dir");
+    Folder.FsContext = &Fcb;
+    Folder.FsContext2 = &Fobx;
+    File.RelatedFileObject = &Folder;
+    Security.AccessState = &Access;
+    Stack.FileObject = &File;
+    Stack.Parameters.Create.SecurityContext = &Security;
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+    {
+        RtlZeroMemory(&Context, sizeof(Context));
+        Context.CurrentIrp = &Irp;
+        Context.CurrentIrpSp = &Stack;
+        File.FileName.Buffer = Buffer;
+        File.FileName.Length = (USHORT)(wcslen(Names[i].Name) * sizeof(WCHAR));
+        File.FileName.MaximumLength = sizeof(Buffer);
+        memcpy(Buffer, Names[i].Name, File.FileName.Length);
+        Lookups = 0;
+        Status = RxCommonCreate(&Context, &Irp);
+        HOST_CHECK_MSG(Status == (Names[i].Bad ? STATUS_INVALID_PARAMETER : STATUS_BAD_NETWORK_PATH) && Lookups == !Names[i].Bad,
+                       "name %u: %x, %u lookups", (unsigned)i, (unsigned)Status, (unsigned)Lookups);
+        free(Context.Create.CanonicalNameBuffer);
+    }
+}
+
+static VOID CheckNames(VOID)
+{
+    static const struct { PCWSTR Path, Asked, Full; } Names[] =
+    {
+        { L"\\dir", L"a.txt", L"\\;:0\\nas\\data\\dir\\a.txt" },
+        { L"\\dir\\sub", L"x\\y", L"\\;:0\\nas\\data\\dir\\sub\\x\\y" },
+        { L"\\dir", L"", L"\\;:0\\nas\\data\\dir" },
+        { L"", L"a.txt", L"\\;:0\\nas\\data\\a.txt" },
+        { L"\\", L"a.txt", L"\\;:0\\nas\\data\\a.txt" },
+        { L"", L"", L"\\;:0\\nas\\data" },
+    };
+    static WCHAR Long[UNICODE_STRING_MAX_CHARS];
+    RX_CONTEXT Context;
+    UNICODE_STRING Full;
+    FOBX Fobx = { 0 };
+    FCB Fcb = { 0 };
+    NET_ROOT_TYPE Type;
+    ULONG i, Fits;
+
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+    {
+        HOST_CHECK(Below(&Context, Names[i].Path, Names[i].Asked, wcslen(Names[i].Asked), &Full) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(Full.Length == wcslen(Names[i].Full) * sizeof(WCHAR) && !memcmp(Full.Buffer, Names[i].Full, Full.Length),
+                       "name %u", (unsigned)i);
+        free(Full.Buffer);
+    }
+
+    HOST_CHECK(!NT_SUCCESS(Below(&Context, L"\\dir", L"\\a.txt", 6, &Full)));
+    HOST_CHECK(!NT_SUCCESS(Below(&Context, L"\\dir", L"\\", 1, &Full)));
+    NoMemory = TRUE;
+    HOST_CHECK(Below(&Context, L"\\dir", L"a.txt", 5, &Full) == STATUS_INSUFFICIENT_RESOURCES);
+    NoMemory = FALSE;
+
+    /* the longest name that a string holds, and one character more */
+    for (i = 0; i < RTL_NUMBER_OF(Long); i++)
+        Long[i] = L'n';
+    Fits = UNICODE_STRING_MAX_CHARS - 13 - 4 - 1;
+    HOST_CHECK(Below(&Context, L"\\dir", Long, Fits, &Full) == STATUS_SUCCESS);
+    HOST_CHECK(Full.Length == UNICODE_STRING_MAX_CHARS * sizeof(WCHAR) && Full.Buffer[Full.Length / sizeof(WCHAR) - 1] == L'n');
+    free(Full.Buffer);
+    HOST_CHECK(Below(&Context, L"\\dir", Long, Fits + 1, &Full) == STATUS_INVALID_PARAMETER);
+
+    /* a connection to a share is opened too, and is no folder */
+    Fobx.NodeTypeCode = RDBSS_NTC_V_NETROOT;
+    HOST_CHECK(RxCanonicalizeRelativeName(&Context, &Fcb, &Fobx, &Full, &Full, &Type) == STATUS_INVALID_PARAMETER);
+}
+
+/* a complete name gets the session in front of it, for which there may be no room */
+static VOID CheckLongName(VOID)
+{
+    static const PCWSTR Start = L"\\nas\\data\\";
+    static WCHAR Long[UNICODE_STRING_MAX_CHARS];
+    const ULONG Prefix = 4, First = (ULONG)wcslen(Start);
+    UNICODE_STRING Name, Full;
+    IO_STACK_LOCATION Stack = { 0 };
+    RX_CONTEXT Context;
+    NET_ROOT_TYPE Type;
+    NTSTATUS Status;
+    IRP Irp = { 0 };
+    ULONG i, Chars;
+
+    for (i = 0; i < RTL_NUMBER_OF(Long); i++)
+        Long[i] = i < First ? Start[i] : L'n';
+    Name.Buffer = Long;
+    for (Chars = UNICODE_STRING_MAX_CHARS - 8; Chars <= UNICODE_STRING_MAX_CHARS; Chars++)
+    {
+        RtlZeroMemory(&Context, sizeof(Context));
+        Context.CurrentIrp = &Irp;
+        Context.CurrentIrpSp = &Stack;
+        Name.Length = Name.MaximumLength = (USHORT)(Chars * sizeof(WCHAR));
+        Full.Buffer = NULL;
+        Full.Length = 0;
+        Status = RxFirstCanonicalize(&Context, &Name, &Full, &Type);
+        if (Chars + Prefix > UNICODE_STRING_MAX_CHARS)
+        {
+            HOST_CHECK_MSG(Status == STATUS_OBJECT_PATH_INVALID && Context.Create.CanonicalNameBuffer == NULL,
+                           "%u characters: %x, %u bytes for them", (unsigned)Chars, (unsigned)Status, (unsigned)Asked);
+            continue;
+        }
+        HOST_CHECK(Status == STATUS_SUCCESS && Type == NET_ROOT_DISK);
+        HOST_CHECK(Full.Length == (Chars + Prefix) * sizeof(WCHAR) && Asked >= Full.Length);
+        HOST_CHECK(!memcmp(Full.Buffer, L"\\;:0", Prefix * sizeof(WCHAR)) &&
+                   !memcmp(Full.Buffer + Prefix, Long, Name.Length));
+        free(Full.Buffer);
+    }
+}
+
 int main(void)
 {
     static RX_CONTEXT Contexts[3];
@@ -146,5 +387,9 @@ int main(void)
     }
     CheckFolder();
     CheckShare();
+    CheckParts();
+    CheckSeparators();
+    CheckNames();
+    CheckLongName();
     return HOST_CHECK_DONE();
 }

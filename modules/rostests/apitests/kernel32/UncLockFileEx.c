@@ -257,8 +257,12 @@ START_TEST(UncLockFileEx)
     Result = LockRange(Second, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 32, LOCK_LENGTH);
     ok(Result == FALSE, "exclusive LockFileEx on a shared range succeeded\n");
     ok(GetLastError() == ERROR_LOCK_VIOLATION, "exclusive LockFileEx on a shared range returned error %lu, expected ERROR_LOCK_VIOLATION(33)\n", GetLastError());
+    /* a shared lock lets nobody write, not even its owner */
+    ok(!WriteAt(First, 32, LOCK_LENGTH, &Error) && Error == ERROR_LOCK_VIOLATION, "WriteFile by an owner of a shared lock: error %lu\n", Error);
+    ok(!WriteAt(Second, 40, LOCK_LENGTH, &Error) && Error == ERROR_LOCK_VIOLATION, "WriteFile by the other owner: error %lu\n", Error);
     Result = UnlockRange(First, 32, LOCK_LENGTH);
     ok(Result != FALSE, "UnlockFileEx(first shared) failed: %lu\n", GetLastError());
+    ok(!WriteAt(First, 32, LOCK_LENGTH, &Error) && Error == ERROR_LOCK_VIOLATION, "WriteFile to the other handle's shared range: error %lu\n", Error);
     Result = UnlockRange(Second, 32, LOCK_LENGTH);
     ok(Result != FALSE, "UnlockFileEx(second shared) failed: %lu\n", GetLastError());
 

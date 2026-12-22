@@ -86,6 +86,28 @@ BasepIsPipeOrMailslot(
            (Device.DeviceType == FILE_DEVICE_NAMED_PIPE || Device.DeviceType == FILE_DEVICE_MAILSLOT);
 }
 
+/* A server that has no normalized names may have given the file another one since it was opened */
+static
+NTSTATUS
+BasepCheckOpenedName(
+    _In_ HANDLE File)
+{
+    POBJECT_NAME_INFORMATION Object;
+    OBJECT_ATTRIBUTES Attributes;
+    FILE_BASIC_INFORMATION Basic;
+    NTSTATUS Status;
+
+    Status = BasepQueryObjectName(File, &Object);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    InitializeObjectAttributes(&Attributes, &Object->Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtQueryAttributesFile(&Attributes, &Basic);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Object);
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND)
+        return Status;
+    return STATUS_SUCCESS;
+}
+
 static
 NTSTATUS
 BasepQueryNormalizedName(
@@ -109,9 +131,11 @@ BasepQueryNormalizedName(
         case STATUS_INVALID_INFO_CLASS:
         case STATUS_INVALID_PARAMETER:
         case STATUS_NOT_IMPLEMENTED:
-        case STATUS_NOT_SUPPORTED:
             /* FIXME: a file system without normalized names gives the name the file was opened by */
             return STATUS_SUCCESS;
+
+        case STATUS_NOT_SUPPORTED:
+            return BasepCheckOpenedName(File);
     }
     return Status;
 }

@@ -3433,7 +3433,7 @@ RxFindOrConstructVirtualNetRoot(
     ASSERT(NodeType(RxDeviceObject->Dispatch) == RDBSS_NTC_MINIRDR_DISPATCH);
 
     /* Ask the mini-rdr for connection ID */
-    ConnectionID.SessionID = 0;
+    RtlZeroMemory(&ConnectionID, sizeof(ConnectionID));
     if (RxDeviceObject->Dispatch->MRxGetConnectionId != NULL)
     {
         Status = RxDeviceObject->Dispatch->MRxGetConnectionId(RxContext, &ConnectionID);
@@ -4267,6 +4267,22 @@ RxFlushFcbInSystemCache(
     return IoStatus.Status;
 }
 
+/* A file that got another name while it was open has its path in a buffer of its own */
+VOID
+RxFreeRenamedPath(
+    PFCB Fcb)
+{
+    PWCH Path = Fcb->FcbTableEntry.Path.Buffer, Opened = Fcb->PrivateAlreadyPrefixedName.Buffer;
+
+    PAGED_CODE();
+
+    if (Path != NULL && (Path < Opened || Path > Opened + Fcb->PrivateAlreadyPrefixedName.MaximumLength / sizeof(WCHAR)))
+    {
+        RxFreePoolWithTag(Path, RX_MISC_POOLTAG);
+        Fcb->FcbTableEntry.Path.Buffer = NULL;
+    }
+}
+
 /*
  * @implemented
  */
@@ -4296,6 +4312,8 @@ RxFreeFcbObject(
         FsRtlTeardownPerStreamContexts(&Fcb->Header);
 
         SetFlag(Fcb->Header.Flags, FSRTL_FLAG_ACQUIRE_MAIN_RSRC_SH);
+
+        RxFreeRenamedPath(Fcb);
 
         /* An embedded NON_PAGED_FCB immediately precedes the name buffer. */
         if (Add2Ptr(Fcb->NonPaged, sizeof(NON_PAGED_FCB)) != Fcb->PrivateAlreadyPrefixedName.Buffer)

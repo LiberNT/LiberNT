@@ -44,13 +44,13 @@ SmbcFolderLength(PCSTR Path)
 }
 
 /* A name the list can speak for. A server may find a file under more names than it lists it by: short names, other
- * forms of the same letters, names with trailing dots, streams, snapshots. */
+ * forms of the same letters, names with trailing dots, streams, snapshots. It refuses one that is too long. */
 static BOOL
 SmbcNamePlain(PCSTR Name)
 {
     size_t Length = strlen(Name), i;
 
-    if (Length == 0 || Name[Length - 1] == '.' || Name[Length - 1] == ' ' || Name[0] == '@')
+    if (Length == 0 || Length > 255 || Name[Length - 1] == '.' || Name[Length - 1] == ' ' || Name[0] == '@')
         return FALSE;
     for (i = 0; i < Length; i++)
         if ((UCHAR)Name[i] < 0x20 || (UCHAR)Name[i] >= 0x7F || strchr("~:*?\"<>|", Name[i]) != NULL)

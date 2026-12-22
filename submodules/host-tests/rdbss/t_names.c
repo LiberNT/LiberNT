@@ -8,6 +8,7 @@
 #pragma GCC diagnostic ignored "-Wincompatible-pointer-types"
 #include "sdk/lib/drivers/rxce/rxce.c"
 #include <hostrt.h>
+#include <setjmp.h>
 
 BOOLEAN NTAPI ExIsResourceAcquiredExclusiveLite(PERESOURCE Resource) { return TRUE; }
 
@@ -35,6 +36,38 @@ static VOID LookAt(ULONG Line, PCWSTR Text, PVOID Expected, USHORT Remaining)
 }
 
 #define Look(Text, Expected, Remaining) LookAt(__LINE__, Text, Expected, Remaining)
+
+static jmp_buf Asked;
+static RX_CONNECTION_ID Id;
+
+static NTSTATUS NTAPI GetConnectionId(PRX_CONTEXT RxContext, PRX_CONNECTION_ID ConnectionId)
+{
+    Id = *ConnectionId;
+    longjmp(Asked, 1);
+}
+
+/* a mini-redirector without connection numbers has one structure for a share, whatever the stack held: all bytes of the
+ * number are compared, and this file is built with a pattern in variables that nobody sets */
+static VOID CheckConnectionId(VOID)
+{
+    static const RX_CONNECTION_ID None;
+    static MINIRDR_DISPATCH Dispatch;
+    static RDBSS_DEVICE_OBJECT Device;
+    static RX_CONTEXT Context;
+    UNICODE_STRING Name, Rest;
+
+    NodeType(&Dispatch) = RDBSS_NTC_MINIRDR_DISPATCH;
+    Dispatch.MRxGetConnectionId = GetConnectionId;
+    Device.Dispatch = &Dispatch;
+    Context.RxDeviceObject = &Device;
+    RtlInitUnicodeString(&Name, L"\\;:0\\server\\share");
+    if (setjmp(Asked) == 0)
+    {
+        RxFindOrConstructVirtualNetRoot(&Context, NULL, &Name, NET_ROOT_DISK, &Rest);
+        HOST_CHECK_MSG(FALSE, "the mini-redirector was not asked");
+    }
+    HOST_CHECK_MSG(RxEqualConnectionId(&Id, &None), "%x %x", (unsigned)Id.Luid.LowPart, (unsigned)Id.Luid.HighPart);
+}
 
 int main(void)
 {
@@ -65,5 +98,6 @@ int main(void)
     Look(L"\\server\\share2", &Server, 7);
     Look(L"\\server2\\share", NULL, 14);
     Look(L"\\server2", NULL, 8);
+    CheckConnectionId();
     return HOST_CHECK_DONE();
 }
