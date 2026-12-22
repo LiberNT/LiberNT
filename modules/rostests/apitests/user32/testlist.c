@@ -62,6 +62,7 @@ extern void func_CoveredWindow(void);
 extern void func_CreateWindowEx(void);
 extern void func_CreateWindowThreadExit(void);
 extern void func_CrossThreadChildDestroy(void);
+extern void func_ChildPosParentMove(void);
 extern void func_CrossThreadWindowPos(void);
 extern void func_DefaultWindowMonitor(void);
 extern void func_DeferWindowPos(void);
@@ -346,6 +347,7 @@ const struct test winetest_testlist[] =
     { "CreateWindowEx", func_CreateWindowEx },
     { "CreateWindowThreadExit", func_CreateWindowThreadExit },
     { "CrossThreadChildDestroy", func_CrossThreadChildDestroy },
+    { "ChildPosParentMove", func_ChildPosParentMove },
     { "CrossThreadWindowPos", func_CrossThreadWindowPos },
     { "DefaultWindowMonitor", func_DefaultWindowMonitor },
     { "DeferWindowPos", func_DeferWindowPos },
