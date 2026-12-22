@@ -756,7 +756,7 @@ static BOOL shell_item_has_path(IShellItem *psi, LPCWSTR path)
     return ret;
 }
 
-static BOOL browse_typed_folder(FileDialogImpl *This, LPCITEMIDLIST pidl)
+static HRESULT browse_typed_folder(FileDialogImpl *This, LPCITEMIDLIST pidl)
 {
     WCHAR path[MAX_PATH];
     IShellItem *selected;
@@ -765,16 +765,16 @@ static BOOL browse_typed_folder(FileDialogImpl *This, LPCITEMIDLIST pidl)
     HRESULT hr;
 
     if (!This->peb || !SHGetPathFromIDListW(pidl, path) || !PathIsDirectoryW(path))
-        return FALSE;
+        return S_FALSE;
     if (shell_item_has_path(This->psi_folder, path))
-        return FALSE;
+        return S_FALSE;
     if (This->psia_selection && SUCCEEDED(IShellItemArray_GetCount(This->psia_selection, &count)) && count == 1 &&
         SUCCEEDED(IShellItemArray_GetItemAt(This->psia_selection, 0, &selected)))
     {
         picked = shell_item_has_path(selected, path);
         IShellItem_Release(selected);
         if (picked)
-            return FALSE;
+            return S_FALSE;
     }
 
     This->typed_folder = path;
@@ -782,7 +782,7 @@ static BOOL browse_typed_folder(FileDialogImpl *This, LPCITEMIDLIST pidl)
     This->typed_folder = NULL;
     if (FAILED(hr))
         WARN("Failed to browse to %s: %08lx\n", debugstr_w(path), hr);
-    return TRUE;
+    return hr;
 }
 #endif
 
@@ -951,8 +951,14 @@ static HRESULT on_default_action(FileDialogImpl *This)
             IShellFolder_Release(psf_parent);
         psf_parent = NULL;
         open_action = ONOPEN_OPEN; /* FIXME: Multiple folders? */
-        if(file_count == 1 && browse_typed_folder(This, pidla[0]))
-            open_action = ONOPEN_BROWSE;
+        if (file_count == 1)
+        {
+            hr = browse_typed_folder(This, pidla[0]);
+            if (hr != S_FALSE)
+                open_action = ONOPEN_BROWSE;
+            if (FAILED(hr))
+                ret = hr;
+        }
     }
 #else
         open_action = ONOPEN_OPEN; /* FIXME: Multiple folders? */

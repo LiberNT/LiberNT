@@ -9,10 +9,11 @@
 
 #define COBJMACROS
 #include <windows.h>
-#include <commctrl.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
+#include <exdisp.h>
+#include <shdispid.h>
 #include <strsafe.h>
 
 #define FOLDER_NAME L"Chosen"
@@ -25,7 +26,13 @@ typedef struct
     LPCWSTR folder;
     IFileDialog *file_dialog;
     HWND dialog;
+    HWND owner;
+    IFolderView *view;
+    IConnectionPoint *point;
+    DWORD cookie;
+    BOOL started;
     BOOL selected;
+    UINT accepted;
     UINT changes;
     UINT requests;
     BOOL timed_out;
@@ -78,44 +85,135 @@ static void check_unmoved(EVENTS *This, IFileDialog *pfd)
     ok_int(This->changes, 1);
 }
 
-static void select_first_item(IFileDialog *pfd)
+static HRESULT WINAPI view_QueryInterface(IDispatch *iface, REFIID riid, void **ppv)
 {
-    IServiceProvider *psp;
-    IFolderView *pfv;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDispatch) || IsEqualIID(riid, &DIID_DShellFolderViewEvents))
+    {
+        *ppv = iface;
+        IDispatch_AddRef(iface);
+        return S_OK;
+    }
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI view_AddRef(IDispatch *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI view_Release(IDispatch *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI view_GetTypeInfoCount(IDispatch *iface, UINT *count)
+{
+    *count = 0;
+    return S_OK;
+}
+
+static HRESULT WINAPI view_GetTypeInfo(IDispatch *iface, UINT index, LCID locale, ITypeInfo **info)
+{
+    *info = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI view_GetIDsOfNames(IDispatch *iface, REFIID riid, LPOLESTR *names, UINT count, LCID locale, DISPID *ids)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI view_Invoke(IDispatch *iface, DISPID id, REFIID riid, LCID locale, WORD flags,
+                                  DISPPARAMS *params, VARIANT *result, EXCEPINFO *exception, UINT *error)
+{
+    if (id == DISPID_FILELISTENUMDONE && g_events && g_events->select)
+        PostMessageW(g_events->owner, WM_APP, 0, 0);
+    return S_OK;
+}
+
+static IDispatchVtbl view_vtbl =
+{
+    view_QueryInterface,
+    view_AddRef,
+    view_Release,
+    view_GetTypeInfoCount,
+    view_GetTypeInfo,
+    view_GetIDsOfNames,
+    view_Invoke
+};
+
+static void watch_folder(EVENTS *events)
+{
+    static IDispatch sink = { &view_vtbl };
+    IServiceProvider *provider;
+    IShellView *shell_view = NULL;
+    IDispatch *background = NULL;
+    IConnectionPointContainer *container = NULL;
     int count = 0;
     HRESULT hr;
 
-    hr = IFileDialog_QueryInterface(pfd, &IID_IServiceProvider, (void **)&psp);
+    hr = IFileDialog_QueryInterface(events->file_dialog, &IID_IServiceProvider, (void **)&provider);
+    if (SUCCEEDED(hr))
+    {
+        hr = IServiceProvider_QueryService(provider, &SID_SFolderView, &IID_IFolderView, (void **)&events->view);
+        IServiceProvider_Release(provider);
+    }
+    if (SUCCEEDED(hr))
+        hr = IFolderView_QueryInterface(events->view, &IID_IShellView, (void **)&shell_view);
+    if (SUCCEEDED(hr))
+        hr = IShellView_GetItemObject(shell_view, SVGIO_BACKGROUND, &IID_IDispatch, (void **)&background);
+    if (SUCCEEDED(hr))
+        hr = IDispatch_QueryInterface(background, &IID_IConnectionPointContainer, (void **)&container);
+    if (SUCCEEDED(hr))
+        hr = IConnectionPointContainer_FindConnectionPoint(container, &DIID_DShellFolderViewEvents, &events->point);
+    if (SUCCEEDED(hr))
+        hr = IConnectionPoint_Advise(events->point, (IUnknown *)&sink, &events->cookie);
+    if (container)
+        IConnectionPointContainer_Release(container);
+    if (background)
+        IDispatch_Release(background);
+    if (shell_view)
+        IShellView_Release(shell_view);
+    if (SUCCEEDED(hr))
+        hr = IFolderView_ItemCount(events->view, SVGIO_ALLVIEW, &count);
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        return;
-    hr = IServiceProvider_QueryService(psp, &SID_SFolderView, &IID_IFolderView, (void **)&pfv);
-    IServiceProvider_Release(psp);
-    ok_hex(hr, S_OK);
-    if (FAILED(hr))
-        return;
-    hr = IFolderView_ItemCount(pfv, SVGIO_ALLVIEW, &count);
-    ok_hex(hr, S_OK);
-    ok_int(count, 1);
-    hr = IFolderView_SelectItem(pfv, 0, SVSI_SELECT | SVSI_FOCUSED);
-    ok_hex(hr, S_OK);
-    IFolderView_Release(pfv);
+        PostMessageW(events->dialog, WM_COMMAND, IDCANCEL, 0);
+    else if (count > 0)
+        PostMessageW(events->owner, WM_APP, 0, 0);
 }
 
-static VOID CALLBACK item_created(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child,
-                                  DWORD thread, DWORD time)
+static LRESULT CALLBACK owner_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
-    WCHAR name[32];
+    EVENTS *events = g_events;
+    int count = 0;
+    HRESULT hr;
 
-    if (object != OBJID_CLIENT || child <= 0 || !g_events->dialog || g_events->selected ||
-        !IsChild(g_events->dialog, hwnd) || !GetClassNameW(hwnd, name, _countof(name)) ||
-        lstrcmpiW(name, WC_LISTVIEWW))
+    if (message == WM_APP && events && !events->started)
     {
-        return;
+        events->started = TRUE;
+        if (events->select)
+        {
+            hr = IFolderView_ItemCount(events->view, SVGIO_ALLVIEW, &count);
+            ok_hex(hr, S_OK);
+            ok_int(count, 1);
+            if (hr == S_OK && count == 1)
+            {
+                hr = IFolderView_SelectItem(events->view, 0, SVSI_SELECT | SVSI_FOCUSED);
+                ok_hex(hr, S_OK);
+            }
+            if (hr != S_OK || count != 1)
+                PostMessageW(events->dialog, WM_COMMAND, IDCANCEL, 0);
+        }
+        else
+        {
+            check_unmoved(events, events->file_dialog);
+            press_ok(events);
+        }
+        return 0;
     }
-    g_events->selected = TRUE;
-    select_first_item(g_events->file_dialog);
-    press_ok(g_events);
+    return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
 static HRESULT WINAPI events_QueryInterface(IFileDialogEvents *iface, REFIID riid, void **ppv)
@@ -141,6 +239,7 @@ static ULONG WINAPI events_Release(IFileDialogEvents *iface)
 
 static HRESULT WINAPI events_OnFileOk(IFileDialogEvents *iface, IFileDialog *pfd)
 {
+    ++impl_from_events(iface)->accepted;
     return S_OK;
 }
 
@@ -152,10 +251,12 @@ static HRESULT WINAPI events_OnFolderChanging(IFileDialogEvents *iface, IFileDia
         return S_OK;
     if (++This->requests == 1)
     {
-        press_ok(This);
+        if (This->select)
+            PostMessageW(This->dialog, WM_COMMAND, IDCANCEL, 0);
+        else
+            PostMessageW(This->owner, WM_APP, 0, 0);
         return E_FAIL;
     }
-    check_unmoved(This, pfd);
     return S_OK;
 }
 
@@ -175,7 +276,10 @@ static HRESULT WINAPI events_OnFolderChange(IFileDialogEvents *iface, IFileDialo
         ok_hex(hr, S_OK);
         IOleWindow_Release(pow);
         if (This->select)
+        {
+            watch_folder(This);
             return S_OK;
+        }
         hr = IFileDialog_SetFileName(pfd, FOLDER_NAME);
         ok_hex(hr, S_OK);
     }
@@ -185,6 +289,16 @@ static HRESULT WINAPI events_OnFolderChange(IFileDialogEvents *iface, IFileDialo
 
 static HRESULT WINAPI events_OnSelectionChange(IFileDialogEvents *iface, IFileDialog *pfd)
 {
+    EVENTS *This = impl_from_events(iface);
+    IShellItem *psi;
+
+    if (This->select && This->started && !This->selected && IFileDialog_GetCurrentSelection(pfd, &psi) == S_OK)
+    {
+        This->selected = is_item(psi, This->folder);
+        IShellItem_Release(psi);
+        if (This->selected)
+            press_ok(This);
+    }
     return S_OK;
 }
 
@@ -221,6 +335,8 @@ static IFileDialogEventsVtbl events_vtbl =
 
 static VOID CALLBACK watchdog_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
 {
+    if (!g_events)
+        return;
     g_events->timed_out = TRUE;
     if (g_events->dialog)
         PostMessageW(g_events->dialog, WM_COMMAND, IDCANCEL, 0);
@@ -253,7 +369,7 @@ static void show_dialog(IFileOpenDialog *pfod, EVENTS *events)
     ok(watchdog != 0, "SetTimer failed: %lu\n", GetLastError());
     if (watchdog)
     {
-        hr = IFileOpenDialog_Show(pfod, NULL);
+        hr = IFileOpenDialog_Show(pfod, events->owner);
         ok_hex(hr, S_OK);
         KillTimer(NULL, watchdog);
         if (hr == S_OK)
@@ -274,7 +390,8 @@ static void show_dialog(IFileOpenDialog *pfod, EVENTS *events)
 static void test_dialog(LPCWSTR parent, LPCWSTR folder, BOOL select, UINT changes, UINT requests)
 {
     EVENTS events = { { &events_vtbl }, select, parent, folder };
-    HWINEVENTHOOK hook = NULL;
+    WNDCLASSW cls = {0};
+    HWND owner;
     IFileOpenDialog *pfod;
     HRESULT hr;
 
@@ -282,20 +399,43 @@ static void test_dialog(LPCWSTR parent, LPCWSTR folder, BOOL select, UINT change
     ok_hex(hr, S_OK);
     if (FAILED(hr))
         return;
-    events.file_dialog = (IFileDialog *)pfod;
-    g_events = &events;
-    if (select)
+    cls.lpfnWndProc = owner_proc;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = L"PickFoldersNavigationOwner";
+    if (!RegisterClassW(&cls))
     {
-        hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, NULL, item_created,
-                               GetCurrentProcessId(), GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT);
-        ok(hook != NULL, "SetWinEventHook failed\n");
+        ok(0, "RegisterClassW failed: %lu\n", GetLastError());
+        IFileOpenDialog_Release(pfod);
+        return;
     }
-    if (!select || hook)
+    owner = CreateWindowW(cls.lpszClassName, NULL, WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, cls.hInstance, NULL);
+    ok(owner != NULL, "CreateWindowW failed: %lu\n", GetLastError());
+    if (owner)
+    {
+        events.owner = owner;
+        events.file_dialog = (IFileDialog *)pfod;
+        g_events = &events;
         show_dialog(pfod, &events);
-    if (hook)
-        ok_int(UnhookWinEvent(hook), TRUE);
+        if (events.point)
+        {
+            if (events.cookie)
+            {
+                hr = IConnectionPoint_Unadvise(events.point, events.cookie);
+                ok_hex(hr, S_OK);
+            }
+            IConnectionPoint_Release(events.point);
+        }
+        if (events.view)
+            IFolderView_Release(events.view);
+        g_events = NULL;
+        DestroyWindow(owner);
+    }
+    UnregisterClassW(cls.lpszClassName, cls.hInstance);
     IFileOpenDialog_Release(pfod);
     ok_int(events.timed_out, FALSE);
+    ok_int(events.started, TRUE);
+    ok_int(events.selected, select);
+    ok_int(events.accepted, 1);
     ok_int(events.changes, changes);
     ok_int(events.requests, requests);
 }
