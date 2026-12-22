@@ -160,6 +160,7 @@ SmbcHeldFree(PSMBC_SESSION Session, PSMBC_HELD Held)
     *Link = Held->Next;
     assert(Session->HeldCount != 0);
     Session->HeldCount--;
+    SmbcDataDrop(&Held->Data);
     free(Held->Path);
     free(Held->Share);
     free(Held);
@@ -211,6 +212,8 @@ SmbcHeldKeep(PSMBC_OPEN Open)
     memcpy(Held->LeaseKey, Open->LeaseKey, sizeof(Held->LeaseKey));
     Held->Params = Open->Params;
     Held->Create = Open->Create;
+    Held->Data = Open->Data;
+    Open->Data = NULL;
     Held->CreatedAt = Open->CreatedAt;
     Held->Until = GetTickCount64() + SMBC_HELD_MS;
     Held->Next = Session->Held;
@@ -232,7 +235,7 @@ SmbcHeldTake(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_
     ACCESS_MASK Wanted = SmbcSpecificAccess(Params->DesiredAccess);
     PSMBC_HELD Held;
 
-    if (!SmbcOnlyReads(Params))
+    if (!SmbcOnlyReads(Params) || !SmbcServerHeard(Session))
         return FALSE;
     for (Held = Session->Held; Held != NULL; Held = Held->Next)
         if (GetTickCount64() < Held->Until && (Wanted & ~SmbcSpecificAccess(Held->Params.DesiredAccess)) == 0 &&
@@ -245,6 +248,7 @@ SmbcHeldTake(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_
             Taken->Next = NULL;
             Taken->Path = NULL;
             Taken->Share = NULL;
+            Held->Data = NULL;
             SmbcHeldFree(Session, Held);
             return TRUE;
         }
@@ -280,6 +284,25 @@ SmbcHeldYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE
                         !SmbcSharingAllows(SmbcSpecificAccess(Held->Params.DesiredAccess), Params->ShareAccess))))
             SmbcHeldClose(Session, Held);
     }
+}
+
+BOOL
+SmbcServerHeard(PSMBC_SESSION Session)
+{
+    return GetTickCount64() - Session->HeardAt < SMBC_TRUST_MS;
+}
+
+/* the data of a file that is about to be used under the lease of LeaseKey, with a reference; it may be empty */
+PSMBC_DATA
+SmbcHeldData(PSMBC_SESSION Session, const UCHAR *LeaseKey)
+{
+    PSMBC_DATA Data = SmbcOpensData(Session, LeaseKey);
+    PSMBC_HELD Held;
+
+    for (Held = Session->Held; Held != NULL && Data == NULL; Held = Held->Next)
+        if (Held->Data != NULL && memcmp(Held->LeaseKey, LeaseKey, sizeof(Held->LeaseKey)) == 0)
+            Data = SmbcDataReference(Held->Data);
+    return Data != NULL ? Data : SmbcDataCreate(Session);
 }
 
 VOID
@@ -333,6 +356,7 @@ SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_leas
     struct smb2_lease_break_acknowledgement Answer;
     struct smb2_pdu *Pdu;
     PSMBC_HELD Held, Next;
+    PSMBC_LEASING Leasing;
     UINT32 TreeId = 0;
 
     *Level = SMB2_OPLOCK_LEVEL_NONE;
@@ -349,6 +373,9 @@ SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_leas
             SmbcHeldClose(Session, Held);
         }
     }
+    for (Leasing = Session->Leasings; Leasing != NULL; Leasing = Leasing->Next)
+        if (memcmp(Leasing->Key, Break->lock.lease.lease_key, sizeof(Leasing->Key)) == 0)
+            Leasing->State = SMB2_LEASE_NONE;
     SmbcOpensUnlease(Session, Break->lock.lease.lease_key, &TreeId);
     if (!(Break->lock.lease.flags & SMB2_NOTIFY_BREAK_LEASE_FLAG_ACK_REQUIRED))
         return;

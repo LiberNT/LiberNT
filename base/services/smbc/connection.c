@@ -185,6 +185,7 @@ SmbcConnectionStart(PSMBC_SESSION Session)
     smb2_set_oplock_or_lease_break_callback(Session->Ctx, SmbcLeaseBroken);
     Session->Wake = Reader->Wake;
     Session->Connected = TRUE;
+    Session->HeardAt = GetTickCount64();
     SmbcSessionReference(Session);
     SmbcWorkerEnter();
     Thread = CreateThread(NULL, 0, SmbcReaderThread, Reader, 0, NULL);
@@ -433,6 +434,7 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
     PSMBC_CALL Call = Cancellable ? SmbcCallCurrent() : NULL;
     LONG Generation = Session->Generation;
     BOOL TimedOut = FALSE, Wanted = TRUE;
+    ULONGLONG AskedAt = GetTickCount64();
     uint64_t MessageId;
     NTSTATUS Status;
 
@@ -488,6 +490,8 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
             SmbcConnectionDrop(Session, "the server does not answer");
     }
     assert(Cb->Done);
+    if (Session->Generation == Generation)
+        Session->HeardAt = max(Session->HeardAt, AskedAt);
     assert(Session->Commands != 0);
     Session->Commands--;
     Session->UsedAt = GetTickCount64();

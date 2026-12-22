@@ -22,6 +22,7 @@
 #include "smbc.h"
 #include "readahead.h"
 #include "pipeline.h"
+#include "cache.h"
 
 #define SMBC_PIPE_IDLE_MS 2000
 
@@ -109,6 +110,9 @@ PipeCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *Priv
     assert(Pipe->Requests[Request->Slot - Pipe->Window.Slots] == Request);
     SmbcRaWindowDone(&Pipe->Window, Request->Slot, Request->Serial, Status,
                      Status == 0 && Reply != NULL ? Reply->data_length : 0);
+    if (Status == 0 && Reply != NULL && Pipe->Open->Create.EndOfFile.QuadPart <= SMBC_DATA_STREAM)
+        SmbcDataKeep(Pipe->Open, Request->Slot->Offset, Request->Data, Request->Slot->Requested,
+                     min(Reply->data_length, Request->Slot->Requested));
     WakeAllConditionVariable(&Pipe->Open->Landed);
 }
 
@@ -147,25 +151,53 @@ PipeIssue(void *Context, SMBC_RA_WINDOW *Window, SMBC_RA_SLOT *Slot, uint64_t Of
     return Read.length;
 }
 
-BOOL
-SmbcReadAheadServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer, DWORD TimeoutMs)
+static SMBC_PIPE *
+SmbcReadAheadOf(PSMBC_OPEN Open)
 {
-    PSMBC_SESSION Session = Open->Session;
-    ULONGLONG Now = GetTickCount64();
     SMBC_PIPE *Pipe = Open->ReadAhead;
-    ULONGLONG Until = Now + TimeoutMs;
-    uint32_t Served;
-    int InFlight;
 
     if (Pipe == NULL)
     {
         Pipe = calloc(1, sizeof(*Pipe));
         if (Pipe == NULL)
-            return FALSE;
+            return NULL;
         Pipe->Open = Open;
         SmbcRaWindowInit(&Pipe->Window);
         Open->ReadAhead = Pipe;
     }
+    return Pipe;
+}
+
+VOID
+SmbcReadAheadSeen(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length)
+{
+    SMBC_PIPE *Pipe = SmbcReadAheadOf(Open);
+
+    if (Pipe == NULL)
+        return;
+    SmbcRaObserve(&Pipe->Window.Detector, Offset, Length);
+    Pipe->LastRead = GetTickCount64();
+    if (!Pipe->Window.Detector.Streaming)
+        PipeDisarm(Pipe);
+    if (Pipe->Armed && SmbcConnectionSelect(Open) == SMBC_STATUS_SUCCESS)
+    {
+        SmbcRaWindowFill(&Pipe->Window, Offset, PipeIssue, Pipe);
+        SmbcConnectionFlush(Open->Session);
+    }
+}
+
+BOOL
+SmbcReadAheadServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer, DWORD TimeoutMs)
+{
+    PSMBC_SESSION Session = Open->Session;
+    ULONGLONG Now = GetTickCount64();
+    SMBC_PIPE *Pipe = SmbcReadAheadOf(Open);
+    ULONGLONG Until = Now + TimeoutMs;
+    uint32_t Served;
+    int InFlight;
+
+    if (Pipe == NULL)
+        return FALSE;
     SmbcRaObserve(&Pipe->Window.Detector, Offset, Length);
     if (!Pipe->Window.Detector.Streaming || Now - Pipe->LastRead > SMBC_PIPE_IDLE_MS)
         PipeDisarm(Pipe);

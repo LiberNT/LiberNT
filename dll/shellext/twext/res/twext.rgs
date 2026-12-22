@@ -1,0 +1,43 @@
+HKCR
+{
+    NoRemove CLSID
+    {
+        ForceRemove {596AB062-B4D2-4215-9F74-E9109B0A8153} = s 'Previous Versions Property Page'
+        {
+            InprocServer32 = e '%%SystemRoot%%\system32\twext.dll'
+            {
+                val ThreadingModel = s 'Apartment'
+            }
+        }
+    }
+    NoRemove *
+    {
+        NoRemove shellex
+        {
+            NoRemove PropertySheetHandlers
+            {
+                ForceRemove {596AB062-B4D2-4215-9F74-E9109B0A8153}
+            }
+        }
+    }
+    NoRemove Directory
+    {
+        NoRemove shellex
+        {
+            NoRemove PropertySheetHandlers
+            {
+                ForceRemove {596AB062-B4D2-4215-9F74-E9109B0A8153}
+            }
+        }
+    }
+    NoRemove Drive
+    {
+        NoRemove shellex
+        {
+            NoRemove PropertySheetHandlers
+            {
+                ForceRemove {596AB062-B4D2-4215-9F74-E9109B0A8153}
+            }
+        }
+    }
+}

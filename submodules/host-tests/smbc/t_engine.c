@@ -28,6 +28,8 @@ static PWSTR HostDuplicate(PCWSTR Text)
 #include "base/services/smbc/dfs.c"
 #include "base/services/smbc/table.c"
 #include "base/services/smbc/held.c"
+#include "base/services/smbc/data.c"
+#include "base/services/smbc/snapshot.c"
 #include "base/services/smbc/names.c"
 #include "base/services/smbc/connection.c"
 #include "base/services/smbc/pipeline.c"
@@ -52,6 +54,8 @@ struct smb2_pdu
     smb2_file_id File;
     char Name[64];
     uint32_t Access, Share, LeaseState;
+    BOOL Snapshot;
+    ULONGLONG SnapshotTime;
     uint8_t Oplock, Class, LeaseKey[16];
     smb2_command_cb Callback;
     void *Context;
@@ -77,6 +81,7 @@ static uint32_t NextTree;
 static int Answers[Commands];
 static BOOL Silent[Commands];
 static VOID (*Meanwhile)(VOID);
+static VOID (*Answered)(VOID);         /* runs between an answer and the thread that waits for it */
 static VOID (*DirectoryAnswer)(struct smb2_pdu *Pdu, struct smb2_query_directory_reply *Reply);
 static UCHAR QueryAnswer[40], QueryType, QueryClass;
 static ULONGLONG Clock = 1;
@@ -389,7 +394,17 @@ DWORD WINAPI WaitForSingleObject(HANDLE Event, DWORD Timeout)
     while (((EVENT *)Event)->Set != 3 && Server != NULL && Answer(Server))
         ;
     if (((EVENT *)Event)->Set == 3)
+    {
+        VOID (*Now)(VOID) = Answered;
+        PSMBC_CALL Waiting = Current;
+
+        Answered = NULL;
+        Current = NULL;
+        if (Now != NULL)
+            Now();
+        Current = Waiting;
         return WAIT_OBJECT_0;
+    }
     if (Timeout == INFINITE)
     {
         HOST_CHECK_MSG(FALSE, "a wait without an end");
@@ -404,7 +419,7 @@ static ULONG AnswerMs, AnswerLeft;
 
 BOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE Variable, PCRITICAL_SECTION Lock, DWORD Timeout)
 {
-    BOOL Answered;
+    BOOL Moved;
 
     if (AnswerLeft == 0)
         AnswerLeft = AnswerMs;
@@ -415,9 +430,9 @@ BOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE Variable, PCRITICAL_SEC
     LeaveCriticalSection(Lock);
     HOST_CHECK(LocksHeld == 0);
     RunMeanwhile();
-    Answered = Server != NULL && Answer(Server);
+    Moved = Server != NULL && Answer(Server);
     EnterCriticalSection(Lock);
-    return Answered;
+    return Moved;
 }
 
 /* ---- the library ---- */
@@ -527,6 +542,7 @@ static void ContextsPut(struct smb2_pdu *New, const uint8_t *Context, ULONG Left
 
     DescriptorLength = 0;
     New->LeaseState = 0;
+    New->Snapshot = FALSE;
     while (Left != 0)
     {
         Next = *(const ULONG *)Context;
@@ -537,6 +553,12 @@ static void ContextsPut(struct smb2_pdu *New, const uint8_t *Context, ULONG Left
         {
             HOST_CHECK(DescriptorLength == 0 && Length <= sizeof(Descriptor));
             memcpy(Descriptor, Context + 24, DescriptorLength = Length);
+        }
+        else if (memcmp(Context + 16, "TWrp", 4) == 0)
+        {
+            HOST_CHECK(!New->Snapshot && Length == sizeof(New->SnapshotTime));
+            New->Snapshot = TRUE;
+            memcpy(&New->SnapshotTime, Context + 24, sizeof(New->SnapshotTime));
         }
         else
         {
@@ -828,7 +850,7 @@ static void Start(void)
     RtlZeroMemory(Silent, sizeof(Silent));
     RtlZeroMemory(Sent, sizeof(Sent));
     ConnectStatus = SMBC_STATUS_SUCCESS;
-    Meanwhile = NULL;
+    Meanwhile = Answered = NULL;
     Dialect = SMB2_VERSION_0202;
     LeaseOffer = 0;
     LeaseRefused = FALSE;
@@ -2628,8 +2650,351 @@ static void TestAttributesRight(void)
     Stop();
 }
 
+/* a part of the path names the moment of a previous version; it goes to the server beside the name, the way Windows 11
+ * was seen to send it */
+static void TestSnapshots(void)
+{
+    static const struct { const char *Path, *Sent; BOOL Snapshot; ULONGLONG Time; } Cases[] =
+    {
+        { "@GMT-2026.12.01-10.00.00\\hello.txt",       "hello.txt",      TRUE, 0x01dd817aba259000ULL },
+        { "@GMT-2026.11.15-08.30.00\\hello.txt",       "hello.txt",      TRUE, 0x01dd74db80e2f400ULL },
+        { "@gmt-2026.12.01-10.00.00\\hello.txt",       "hello.txt",      TRUE, 0x01dd817aba259000ULL },
+        { "sub\\@GMT-2026.12.01-10.00.00\\note.txt",  "sub\\note.txt", TRUE, 0x01dd817aba259000ULL },
+        { "@GMT-2026.12.02-10.00.00\\sub\\note.txt",  "sub\\note.txt", TRUE, 0x01dd8243e48f5000ULL },
+        { "@GMT-2026.12.01-10.00.00",                  "",               TRUE, 0x01dd817aba259000ULL },
+        { "sub\\@GMT-2026.12.01-10.00.00",            "sub\\",         TRUE, 0x01dd817aba259000ULL },
+        { "@GMT-2026.13.02-10.00.00\\hello.txt",       "hello.txt",      TRUE, 0 },
+        { "@GMT-2026.12.01-10.00.00x\\hello.txt",      "x\\hello.txt",  TRUE, 0x01dd817aba259000ULL },
+        { "@GMT-2026.12.01-10.00.00\\@GMT-2026.11.15-08.30.00\\a", "@GMT-2026.11.15-08.30.00\\a", TRUE, 0x01dd817aba259000ULL },
+        { "@GMT-2024.02.29-23.59.59\\a",              "a",              TRUE, 0x01da6b6b66ba2980ULL },
+        { "@GMT-1601.01.01-00.00.01\\a",              "a",              TRUE, 10000000 },
+        { "@GMT-2026.02.29-10.00.00\\a",              "a",              TRUE, 0 },
+        { "@GMT-2100.02.29-10.00.00\\a",              "a",              TRUE, 0 },
+        { "@GMT-1600.12.31-10.00.00\\a",              "a",              TRUE, 0 },
+        { "@GMT-2026.00.10-10.00.00\\a",              "a",              TRUE, 0 },
+        { "@GMT-2026.10.00-10.00.00\\a",              "a",              TRUE, 0 },
+        { "@GMT-2026.10.10-24.00.00\\a",              "a",              TRUE, 0 },
+        { "@GMT-2026.10.10-10.60.00\\a",              "a",              TRUE, 0 },
+        { "@GMT-2026.10.10-10.00.60\\a",              "a",              TRUE, 0 },
+        { "hello.txt",                                "hello.txt",      FALSE },
+        { "@GMT-2026.12.01-10.00.0\\a",               "@GMT-2026.12.01-10.00.0\\a", FALSE },
+        { "@GMT-2026.12.01-10:00.00\\a",              "@GMT-2026.12.01-10:00.00\\a", FALSE },
+        { "@GMT-2026.12.O1-10.00.00\\a",              "@GMT-2026.12.O1-10.00.00\\a", FALSE },
+        { "a@GMT-2026.12.01-10.00.00\\a",             "a@GMT-2026.12.01-10.00.00\\a", FALSE },
+        { "@GMT",                                     "@GMT",           FALSE },
+    };
+    ULONGLONG Now, Old, Older;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        Leases();
+        HOST_CHECK(OpenAs(Cases[i].Path, FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, 0, &Old) == SMBC_STATUS_SUCCESS);
+        HOST_CHECK_MSG(strcmp(Asked.Name, Cases[i].Sent) == 0, "%s: %s", Cases[i].Path, Asked.Name);
+        HOST_CHECK_MSG(Asked.Snapshot == Cases[i].Snapshot, "%s: snapshot %d", Cases[i].Path, Asked.Snapshot);
+        HOST_CHECK_MSG(Asked.SnapshotTime == Cases[i].Time, "%s: %llx", Cases[i].Path, (unsigned long long)Asked.SnapshotTime);
+        HOST_CHECK(CloseHandleOf(Old) == SMBC_STATUS_SUCCESS);
+        Stop();
+    }
+
+    /* the versions of one file are different files: none is given for another, and they do not share a lease */
+    Leases();
+    Now = Reader("hello.txt");
+    HOST_CHECK(!Asked.Snapshot && Asked.LeaseState != 0);
+    memcpy(Descriptor, Asked.LeaseKey, 16);
+    Old = Reader("@GMT-2026.12.01-10.00.00\\hello.txt");
+    HOST_CHECK(Asked.LeaseState != 0 && memcmp(Descriptor, Asked.LeaseKey, 16) != 0);
+    HOST_CHECK(CloseHandleOf(Now) == SMBC_STATUS_SUCCESS && CloseHandleOf(Old) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Sent[Create] == 2 && Sent[Close] == 0);
+    Older = Reader("@GMT-2026.11.15-08.30.00\\hello.txt");
+    HOST_CHECK(Sent[Create] == 3 && Asked.SnapshotTime == 0x01dd74db80e2f400ULL);
+    Old = Reader("@GMT-2026.12.01-10.00.00\\hello.txt");
+    Now = Reader("hello.txt");
+    HOST_CHECK(Sent[Create] == 3);
+    HOST_CHECK(CloseHandleOf(Now) == SMBC_STATUS_SUCCESS && CloseHandleOf(Old) == SMBC_STATUS_SUCCESS &&
+               CloseHandleOf(Older) == SMBC_STATUS_SUCCESS);
+    Stop();
+}
+
+static VOID BreakAsked(VOID)
+{
+    HOST_CHECK(Asked.LeaseState != 0);
+    Break(Asked.LeaseKey, 3, 0, TRUE);
+}
+
+/* the server takes a lease back before the thread that opened the file has seen that it got one */
+static void TestLeaseBrokenAtOnce(void)
+{
+    ULONGLONG Handle;
+
+    Leases();
+    ReadAndClose("b");
+    Answered = BreakAsked;
+    Handle = Reader("a");
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    SAW("-other b a -answer -close ");
+    Stop();
+}
+
+static void ReadOk(ULONGLONG Handle, ULONGLONG Offset, ULONG Length, ULONG Expected)
+{
+    ULONG Returned;
+    NTSTATUS Status = ReadAt(Handle, Offset, Length, &Returned);
+
+    HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS && Returned == Expected, "%u bytes at %llu: %08X, %u", Length,
+                   (unsigned long long)Offset, (unsigned)Status, Returned);
+}
+
+static void ReadFrom(ULONGLONG Handle, ULONGLONG Offset, ULONG Length, ULONG Asks)
+{
+    ULONG Before = Sent[Read];
+
+    ReadOk(Handle, Offset, Length, Offset >= FILE_SIZE ? 0 : (ULONG)min(Length, FILE_SIZE - Offset));
+    HOST_CHECK_MSG(Sent[Read] - Before == Asks, "%u bytes at %llu: %u reads, not %u", Length, (unsigned long long)Offset,
+                   Sent[Read] - Before, Asks);
+}
+
+static ULONGLONG Writer(const char *Path)
+{
+    ULONGLONG Handle;
+
+    HOST_CHECK(OpenAs(Path, CHANGE, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    return Handle;
+}
+
+static VOID OpenWriter(VOID) { Second = Writer("a"); }
+static VOID OpenReader(VOID) { First = Reader("a"); }
+static VOID BreakAll(VOID) { Break(Asked.LeaseKey, 3, 0, TRUE); }
+
+/* what was read stays here as long as the server promised to say when somebody changes the file */
+static void TestData(void)
+{
+    ULONGLONG Handle, Offset;
+    ULONG Returned, i;
+    char Name[16];
+
+    Leases();
+    First = Reader("a");
+    ReadFrom(First, 5000, 100, 1);
+    ReadFrom(First, 5000, 100, 0);
+    ReadFrom(First, 0, 4096, 0);
+    ReadFrom(First, 32000, 100, 0);
+    ReadFrom(First, 32700, 200, 1);
+    ReadFrom(First, 40000, 100, 0);
+    /* the end of the file is a part of what is known */
+    ReadFrom(First, FILE_SIZE - 50, 4096, 1);
+    ReadFrom(First, FILE_SIZE - 50, 4096, 0);
+    ReadFrom(First, FILE_SIZE - 50, 50, 0);
+    ReadFrom(First, FILE_SIZE, 10, 0);
+    ReadFrom(First, FILE_SIZE + 10, 10, 0);
+    /* so do another open of the file and a later one */
+    Second = Reader("A");
+    ReadFrom(Second, 0, 4096, 0);
+    CloseHandleOf(First);
+    ReadFrom(Second, 100, 4096, 0);
+    CloseHandleOf(Second);
+    First = Reader("a");
+    ReadFrom(First, 0, 4096, 0);
+    ReadFrom(First, 65536, 65536, 1);
+    ReadFrom(First, 65536, 65536, 0);
+    /* but not of another file */
+    Second = Reader("b");
+    ReadFrom(Second, 0, 4096, 1);
+    /* the server takes its promise back */
+    Handle = Reader("c");
+    CloseHandleOf(Handle);
+    SmbcLeaseKey(Only(), L"data", "a", Asked.LeaseKey);
+    BreakAll();
+    ReadFrom(First, 0, 4096, 1);
+    ReadFrom(First, 0, 4096, 1);
+    ReadFrom(Second, 0, 4096, 0);
+    HOST_CHECK(Only()->DataBytes != 0);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    Clock += SMBC_HELD_MS;
+    EnterCriticalSection(&Only()->Lock);
+    SmbcHeldExpire(Only());
+    LeaveCriticalSection(&Only()->Lock);
+    HOST_CHECK(Only()->DataBytes == 0);
+    Stop();
+
+    /* a program here that can change the file */
+    Leases();
+    First = Reader("a");
+    ReadFrom(First, 0, 100, 1);
+    Second = Writer("a");
+    ReadFrom(First, 0, 100, 1);
+    Handle = Reader("a");
+    ReadFrom(Handle, 0, 100, 1);
+    ReadFrom(Handle, 0, 100, 1);
+    CloseHandleOf(Second);
+    CloseHandleOf(Handle);
+    CloseHandleOf(First);
+    First = Reader("a");
+    ReadFrom(First, 0, 100, 1);
+    ReadFrom(First, 0, 100, 0);
+    Stop();
+
+    /* both open the file at the same time */
+    Leases();
+    ReadAndClose("b");
+    Meanwhile = OpenReader;
+    Second = Writer("a");
+    ReadFrom(First, 0, 100, 1);
+    ReadFrom(First, 0, 100, 1);
+    Stop();
+    Leases();
+    ReadAndClose("b");
+    Meanwhile = OpenWriter;
+    First = Reader("a");
+    ReadFrom(First, 0, 100, 1);
+    ReadFrom(First, 0, 100, 1);
+    Stop();
+
+    /* the answer to a read is older than what happened since */
+    Leases();
+    First = Reader("a");
+    Answered = BreakAsked;
+    ReadFrom(First, 0, 100, 1);
+    HOST_CHECK(Only()->DataBytes == 0);
+    ReadFrom(First, 0, 100, 1);
+    Stop();
+    Leases();
+    First = Reader("a");
+    Answered = OpenWriter;
+    ReadFrom(First, 0, 100, 1);
+    HOST_CHECK(Only()->DataBytes == 0);
+    ReadFrom(First, 0, 100, 1);
+    Stop();
+    Leases();
+    First = Reader("a");
+    Answered = CloseFirst;
+    ReadFrom(First, 0, 100, 1);
+    HOST_CHECK(Only()->DataBytes == 0);
+    Stop();
+    Leases();
+    First = Reader("a");
+    Answered = LoseServer;
+    ReadFrom(First, 0, 100, 1);
+    HOST_CHECK(ReadAt(First, 0, 100, &Returned) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    CloseHandleOf(First);
+    HOST_CHECK(Only()->DataBytes == 0);
+    First = Reader("a");
+    ReadFrom(First, 0, 100, 1);
+    Stop();
+
+    /* no promise, and a caller that wants the server's own data */
+    Leases();
+    LeaseOffer = 0;
+    First = Reader("a");
+    ReadFrom(First, 0, 100, 1);
+    ReadFrom(First, 0, 100, 1);
+    Stop();
+    Leases();
+    First = Reader("a");
+    ReadFrom(First, 0, 4096, 1);
+    HOST_CHECK(OpenAs("a", FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, FILE_NO_INTERMEDIATE_BUFFERING, &Second) == SMBC_STATUS_SUCCESS);
+    ReadFrom(Second, 0, 4096, 1);
+    ReadFrom(Second, 0, 4096, 1);
+    /* a kept file goes to the next open with the way that one wants to read */
+    CloseHandleOf(Second);
+    Handle = Reader("a");
+    ReadFrom(Handle, 0, 4096, 0);
+    CloseHandleOf(Handle);
+    HOST_CHECK(OpenAs("a", FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, FILE_NO_INTERMEDIATE_BUFFERING, &Second) == SMBC_STATUS_SUCCESS);
+    ReadFrom(Second, 0, 4096, 1);
+    Stop();
+
+    /* the server refuses more than the caller asked for: the caller's own question is put to it */
+    Leases();
+    First = Reader("a");
+    Answers[Read] = (int)SMBC_STATUS_FILE_LOCK_CONFLICT;
+    ReadFrom(First, 5000, 100, 2);
+    Answers[Read] = (int)SMBC_STATUS_FILE_LOCK_CONFLICT;
+    HOST_CHECK(ReadAt(First, 65536, 32768, &Returned) == (NTSTATUS)SMBC_STATUS_FILE_LOCK_CONFLICT);
+    ReadFrom(First, 5000, 100, 1);
+    Stop();
+
+    /* a whole file from start to end, twice */
+    Leases();
+    for (i = 0; i < 2; i++)
+    {
+        ULONG Before = Sent[Read];
+
+        First = Reader("a");
+        for (Offset = 0; Offset < FILE_SIZE; Offset += CHUNK)
+            ReadOk(First, Offset, CHUNK, (ULONG)min(CHUNK, FILE_SIZE - Offset));
+        HOST_CHECK_MSG((Sent[Read] != Before) == (i == 0), "round %u: %u reads", i, Sent[Read] - Before);
+        CloseHandleOf(First);
+    }
+    Stop();
+
+    /* there is a limit to what is kept, and the oldest goes first */
+    Leases();
+    for (i = 0; i < 40; i++)
+    {
+        sprintf(Name, "f%u", i);
+        Handle = Reader(Name);
+        if (i == 0)
+            First = Handle;
+        for (Offset = 0; Offset < FILE_SIZE; Offset += CHUNK)
+            ReadOk(Handle, Offset, CHUNK, (ULONG)min(CHUNK, FILE_SIZE - Offset));
+        HOST_CHECK(Only()->DataBytes <= SMBC_DATA_MAX);
+        if (i == 20)
+            ReadFrom(First, 0, 100, 0);
+    }
+    HOST_CHECK(Only()->DataBytes > SMBC_DATA_MAX - SMBC_DATA_BLOCK);
+    ReadFrom(First, 0, 100, 0);
+    ReadFrom(First, 65536, 100, 1);
+    ReadFrom(Handle, 65536, 100, 0);
+    Stop();
+}
+
+/* a promise is worth nothing when the server may be gone: then nobody hears that it takes the promise back */
+static void TestDataUnheard(void)
+{
+    ULONG Returned;
+
+    Leases();
+    First = Reader("a");
+    ReadFrom(First, 0, 100, 1);
+    Clock += SMBC_TRUST_MS - 1;
+    ReadFrom(First, 0, 100, 0);
+    Clock += 1;
+    ReadFrom(First, 0, 100, 1);
+    ReadFrom(First, 0, 100, 0);
+    /* any answer of the server will do */
+    Clock += SMBC_TRUST_MS - 1;
+    ReadAndClose("b");
+    Clock += SMBC_TRUST_MS - 1;
+    ReadFrom(First, 0, 100, 0);
+    /* a kept file */
+    CloseHandleOf(First);
+    Clock += 1;
+    Sent[Create] = 0;
+    First = Reader("a");
+    HOST_CHECK(Sent[Create] == 1);
+    ReadFrom(First, 0, 100, 0);
+    CloseHandleOf(First);
+    Stop();
+
+    /* the server is gone: an error, not what the file was */
+    Leases();
+    First = Reader("a");
+    ReadFrom(First, 0, 100, 1);
+    Clock += SMBC_TRUST_MS;
+    Silent[Read] = TRUE;
+    HOST_CHECK(ReadAt(First, 0, 100, &Returned) != SMBC_STATUS_SUCCESS);
+    Silent[Read] = FALSE;
+    Stop();
+}
+
 int main(void)
 {
+    TestDataUnheard();
+    TestLeaseBrokenAtOnce();
+    TestData();
+    TestSnapshots();
     TestAttributesRight();
     TestPipe();
     TestPipeDeafToCancel();

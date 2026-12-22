@@ -75,6 +75,8 @@ SmbcSessionRelease(PSMBC_SESSION Session)
     assert(!Session->Listed);
     assert(Session->Ctx == NULL);
     assert(Session->Held == NULL && Session->HeldCount == 0 && Session->Names == NULL);
+    assert(Session->Leasings == NULL);
+    assert(Session->DataBytes == 0 && Session->DataRecent.Flink == &Session->DataRecent);
     assert(Session->OpenCount == 0);
     DeleteCriticalSection(&Session->Lock);
     free(Session->Trees);
@@ -112,6 +114,7 @@ SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId)
         Session->Id = g_NextId++;
         Session->Wake = INVALID_SOCKET;
         Session->ReadAheads.Flink = Session->ReadAheads.Blink = &Session->ReadAheads;
+        Session->DataRecent.Flink = Session->DataRecent.Blink = &Session->DataRecent;
         Session->References = 2;
         Session->Listed = TRUE;
         SmbcListInsert(&g_Sessions, &Session->Link);
@@ -308,6 +311,12 @@ SmbcOpenRelease(PSMBC_OPEN Open)
         return;
     assert(!Open->Listed);
     SmbcReadAheadFree(Open);
+    if (Open->Data != NULL)
+    {
+        EnterCriticalSection(&Open->Session->Lock);
+        SmbcDataDrop(&Open->Data);
+        LeaveCriticalSection(&Open->Session->Lock);
+    }
     InterlockedDecrement(&Open->Session->OpenCount);
     SmbcSessionRelease(Open->Session);
     free(Open->Path);
@@ -352,6 +361,28 @@ SmbcOpensSnapshot(const LUID *LogonId, PCWSTR Remote, WCHAR Drive, PSMBC_OPEN *O
     return Count;
 }
 
+/* the caller holds Session->Lock: what is known of the data of a file that has the lease, with a reference */
+PSMBC_DATA
+SmbcOpensData(PSMBC_SESSION Session, const UCHAR *LeaseKey)
+{
+    PSMBC_DATA Data = NULL;
+    PLIST_ENTRY Entry;
+    ULONG i;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS && Data == NULL; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i] && Data == NULL; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            if (Open->Session == Session && Open->Generation == Session->Generation && Open->Data != NULL &&
+                memcmp(Open->LeaseKey, LeaseKey, sizeof(Open->LeaseKey)) == 0)
+                Data = SmbcDataReference(Open->Data);
+        }
+    LeaveCriticalSection(&g_TablesLock);
+    return Data;
+}
+
 /* the caller holds Session->Lock: the server took back the lease of a file; TreeId is a share it is open on */
 VOID
 SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, PUINT32 TreeId)
@@ -368,6 +399,7 @@ SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, PUINT32 TreeId)
             if (Open->Session != Session || memcmp(Open->LeaseKey, LeaseKey, sizeof(Open->LeaseKey)) != 0)
                 continue;
             Open->Leased = FALSE;
+            SmbcDataDrop(&Open->Data);
             *TreeId = Open->TreeId;
         }
     LeaveCriticalSection(&g_TablesLock);
@@ -387,7 +419,10 @@ SmbcOpensChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path)
             PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
 
             if (Open->Session == Session && _wcsicmp(Open->Share, Share) == 0 && SmbcPathBelow(Open->Path, Path))
+            {
                 Open->Leased = FALSE;
+                SmbcDataDrop(&Open->Data);
+            }
         }
     LeaveCriticalSection(&g_TablesLock);
 }

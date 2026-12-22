@@ -393,6 +393,7 @@ set(COMPAT_RUNTIME_MODULES
     tdh
     thumbcache
     traffic
+    twext
     twinapi
     twinapi_appcore
     tzres

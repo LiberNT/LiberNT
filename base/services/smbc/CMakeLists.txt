@@ -17,6 +17,9 @@ list(APPEND SOURCE
     engine_write.c
     cache.h
     held.c
+    data.c
+    snapshot.c
+    snapshot.h
     names.c
     dfs.c
     engine_control.c
