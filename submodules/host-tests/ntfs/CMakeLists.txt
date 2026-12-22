@@ -21,12 +21,14 @@ host_extract("${txf_recovery}" SOURCE "${txf_source}"
               NtfsTxfRecoverIfPending)
 host_c_test(NAME ntfs.txf_recovery SOURCE t_txf_recovery.c COMPONENT ntfs
     SOURCES "${txf_types}" "${txf_recovery}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+host_c_test(NAME ntfs.pnp_remove SOURCE t_pnp_remove.c COMPONENT ntfs)
 host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
 host_c_test(NAME ntfs.volume_write_cache SOURCE t_volume_write_cache.c COMPONENT ntfs)
 host_c_test(NAME ntfs.system_volume_check SOURCE t_system_volume_check.c COMPONENT ntfslib)
 host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.replace_target SOURCE t_replace_target.c COMPONENT ntfs)
+host_c_test(NAME ntfs.pending_size SOURCE t_pending_size.c COMPONENT ntfs)
 
 set(fixture "${CMAKE_CURRENT_BINARY_DIR}/settable.h")
 host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/SettableAttributes.c"

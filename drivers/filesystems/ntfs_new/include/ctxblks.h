@@ -45,6 +45,7 @@ typedef struct _VolumeContextBlock
     ULONGLONG ShrinkVolumeSectors;
     BOOLEAN Dismounting;
     BOOLEAN Dismounted;
+    BOOLEAN DeviceRemoved;
     /* Each stripe guards the hash buckets of its index modulo the stripe count and the streams in them */
     FAST_MUTEX StreamBucketMutex[NTFS_STREAM_BUCKET_LOCKS];
     NPAGED_LOOKASIDE_LIST StreamLookaside;

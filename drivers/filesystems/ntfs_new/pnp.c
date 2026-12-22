@@ -76,7 +76,11 @@ NtfsMarkVolumeRemoved(
     KIRQL OldIrql;
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
+    WriteBooleanRelease(&VolCB->DeviceRemoved, TRUE);
     WriteBooleanRelease(&VolCB->Dismounted, TRUE);
+    IoAcquireVpbSpinLock(&OldIrql);
+    VolumeDeviceObject->Vpb->Flags &= ~(VPB_MOUNTED | VPB_DIRECT_WRITES_ALLOWED);
+    IoReleaseVpbSpinLock(OldIrql);
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
     KeEnterCriticalRegion();
@@ -84,10 +88,6 @@ NtfsMarkVolumeRemoved(
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
     NtfsUsnDismountVolume(VolCB);
-
-    IoAcquireVpbSpinLock(&OldIrql);
-    VolumeDeviceObject->Vpb->Flags &= ~VPB_MOUNTED;
-    IoReleaseVpbSpinLock(OldIrql);
 }
 
 VOID
@@ -116,7 +116,6 @@ NtfsReleaseDismountedVolume(
 
     if (StreamFileObject)
     {
-        NtfsFlushVolume(VolCB, TRUE);
         ObDereferenceObject(StreamFileObject);
         /* FIXME: Delete the volume device and free the volume context once its last file object is closed. */
     }
@@ -128,7 +127,13 @@ NtfsForwardPnpSynchronously(_In_ PVolumeContextBlock VolCB,
                             _Inout_ PIRP Irp)
 {
     ASSERT(VolCB->StorageDevice != NULL);
-    IoForwardIrpSynchronously(VolCB->StorageDevice, Irp);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    if (!IoForwardIrpSynchronously(VolCB->StorageDevice, Irp) &&
+        IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_QUERY_REMOVE_DEVICE)
+    {
+        return STATUS_UNSUCCESSFUL;
+    }
     return Irp->IoStatus.Status;
 }
 

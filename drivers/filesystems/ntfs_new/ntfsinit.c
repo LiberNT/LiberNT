@@ -296,6 +296,14 @@ NtfsFsdDeviceControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
     DeviceExt = (PVolumeContextBlock)(VolumeDeviceObject->DeviceExtension);
 
+    if (ReadBooleanAcquire(&DeviceExt->DeviceRemoved))
+    {
+        Irp->IoStatus.Status = STATUS_VOLUME_DISMOUNTED;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_VOLUME_DISMOUNTED;
+    }
+
     if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject &&
         IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode ==
             IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES)
