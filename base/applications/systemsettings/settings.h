@@ -474,6 +474,14 @@ void BuildBackground(PageBuilder &page);
 void BuildTaskbar(PageBuilder &page);
 void BuildLockScreen(PageBuilder &page);
 void BuildFonts(PageBuilder &page);
+struct InstalledAppsWatch
+{
+    std::vector<HANDLE> Events;
+    std::vector<HKEY> Keys;
+
+    void Reset(bool active);
+};
+
 void BuildApps(PageBuilder &page);
 void BuildInstalledApps(PageBuilder &page);
 void BuildDefaultApps(PageBuilder &page);

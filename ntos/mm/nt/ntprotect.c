@@ -115,8 +115,10 @@ MiProtectChangeFromWin32(
     ULONG Base;
 
     *Protection = 0;
-    if (!MiProtectionFromWin32(Win32Protect & ~(PAGE_TARGETS_NO_UPDATE | PAGE_ENCLAVE_UNVALIDATED), &Base))
+    if (!MiProtectionFromWin32(Win32Protect & ~(PAGE_TARGETS_NO_UPDATE | PAGE_ENCLAVE_UNVALIDATED | MI_PAGE_GRAPHICS_MASK), &Base))
         return STATUS_INVALID_PAGE_PROTECTION;
+    if (Win32Protect & MI_PAGE_GRAPHICS_MASK)
+        return STATUS_NOT_SUPPORTED;
     if ((Win32Protect & PAGE_TARGETS_NO_UPDATE) && !MI_PROT_IS_EXECUTE(Base))
         return STATUS_INVALID_PARAMETER_4;
     *Protection = Base;

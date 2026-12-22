@@ -87,6 +87,7 @@ extern void func_depth_rules(void);
 extern void func_shared_shapes(void);
 extern void func_hull_index(void);
 extern void func_sharedfence(void);
+extern void func_removed_calls(void);
 extern void func_stablepower(void);
 extern void func_swapchain(void);
 extern void func_swapformat(void);
@@ -108,6 +109,7 @@ extern void func_vkinstance(void);
 extern void func_vkinstance_failed(void);
 extern void func_clear_state(void);
 extern void func_raytracing(void);
+extern void func_removedfence(void);
 extern void func_state_objects(void);
 extern void func_shading_rates(void);
 extern void func_vkswapchain(void);
@@ -196,6 +198,7 @@ const struct test winetest_testlist[] =
     { "shared_shapes", func_shared_shapes },
     { "hull_index", func_hull_index },
     { "sharedfence", func_sharedfence },
+    { "removed_calls", func_removed_calls },
     { "stablepower", func_stablepower },
     { "swapchain", func_swapchain },
     { "swapformat", func_swapformat },
@@ -217,6 +220,7 @@ const struct test winetest_testlist[] =
     { "vkinstance_failed", func_vkinstance_failed },
     { "clear_state", func_clear_state },
     { "raytracing", func_raytracing },
+    { "removedfence", func_removedfence },
     { "state_objects", func_state_objects },
     { "shading_rates", func_shading_rates },
     { "vkswapchain", func_vkswapchain },

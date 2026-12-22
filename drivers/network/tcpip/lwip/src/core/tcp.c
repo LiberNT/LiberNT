@@ -1238,13 +1238,18 @@ tcp_slowtmr_start:
     pcb_remove = 0;
     pcb_reset = 0;
 
-    if (pcb->state == SYN_SENT && pcb->nrtx >= TCP_SYNMAXRTX) {
+    if ((pcb->state == SYN_SENT || pcb->state == SYN_RCVD) && pcb->syn_attempts) {
+      if (pcb->nrtx + 1 >= pcb->syn_attempts && pcb->rtime >= 0 && pcb->rtime + 1 >= pcb->rto) {
+        ++pcb_remove;
+      }
+    } else if (pcb->state == SYN_SENT && pcb->nrtx >= TCP_SYNMAXRTX) {
       ++pcb_remove;
       LWIP_DEBUGF(TCP_DEBUG, ("tcp_slowtmr: max SYN retries reached\n"));
     } else if (pcb->nrtx >= TCP_MAXRTX) {
       ++pcb_remove;
       LWIP_DEBUGF(TCP_DEBUG, ("tcp_slowtmr: max DATA retries reached\n"));
-    } else {
+    }
+    if (!pcb_remove) {
       if (pcb->persist_backoff > 0) {
         LWIP_ASSERT("tcp_slowtimr: persist ticking with in-flight data", pcb->unacked == NULL);
         LWIP_ASSERT("tcp_slowtimr: persist ticking with empty send buffer", pcb->unsent != NULL);
@@ -1372,7 +1377,8 @@ tcp_slowtmr_start:
 #endif /* TCP_QUEUE_OOSEQ */
 
     /* Check if this PCB has stayed too long in SYN-RCVD */
-    if (pcb->state == SYN_RCVD) {
+    if (pcb->state == SYN_RCVD &&
+        (!pcb->syn_attempts || pcb->rtime < 0 || pcb->rtime >= pcb->rto)) {
       if ((u32_t)(tcp_ticks - pcb->tmr) >
           TCP_SYN_RCVD_TIMEOUT / TCP_SLOW_INTERVAL) {
         ++pcb_remove;

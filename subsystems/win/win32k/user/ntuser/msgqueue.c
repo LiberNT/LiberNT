@@ -105,8 +105,7 @@ IntTopLevelWindowFromPoint(INT x, INT y)
         /* The compositor carrier must not own the mouse queue or cursor. */
         if (!IntCompositionOwnsWindow(pWnd) &&
             (pWnd->style & WS_VISIBLE) &&
-            (pWnd->ExStyle & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) != (WS_EX_LAYERED|WS_EX_TRANSPARENT) &&
-            IntPtInWindow(pWnd, x, y))
+            IntPtInWindow(pWnd, x, y) && !IntLayeredIsInputTransparent(pWnd, x, y))
             return pWnd;
     }
 
@@ -149,9 +148,7 @@ IntInputWindowFromPoint(PWND pWnd, INT x, INT y)
                 continue;
             if (!(pwndChild->style & WS_VISIBLE) || (pwndChild->style & WS_DISABLED))
                 continue;
-            if ((pwndChild->ExStyle & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) == (WS_EX_LAYERED|WS_EX_TRANSPARENT))
-                continue;
-            if (IntPtInWindow(pwndChild, x, y))
+            if (IntPtInWindow(pwndChild, x, y) && !IntLayeredIsInputTransparent(pwndChild, x, y))
                 break;
         }
         if (!pwndChild)
@@ -2593,6 +2590,30 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
    return Ret;
 }
 
+static BOOL
+MsqMatchesPostedWindow(PWND Window, const USER_MESSAGE *Message)
+{
+    PWND Target;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Message != NULL);
+
+    if (!Window)
+        return TRUE;
+    if (Window == PWND_BOTTOM)
+        return Message->Msg.hwnd == NULL;
+    if (Message->dwQEvent == POSTEVENT_NWE || UserHMGetHandle(Window) == Message->Msg.hwnd)
+        return TRUE;
+
+    /* Internal events share the queue but retain their exact window filter. */
+    if (!(Message->QS_Flags & QS_POSTMESSAGE))
+        return FALSE;
+
+    /* Check the current parent chain without following owners or disturbing the queue. */
+    Target = ValidateHwndNoErr(Message->Msg.hwnd);
+    return Target && IntIsChildWindow(Window, Target);
+}
+
 BOOLEAN APIENTRY
 MsqPeekMessage(IN PTHREADINFO pti,
                   IN BOOLEAN Remove,
@@ -2621,12 +2642,6 @@ MsqPeekMessage(IN PTHREADINFO pti,
    {
       CurrentMessage = CONTAINING_RECORD(ListHead, USER_MESSAGE, ListEntry);
       ListHead = ListHead->Flink;
-/*
- MSDN:
- 1: any window that belongs to the current thread, and any messages on the current thread's message queue whose hwnd value is NULL.
- 2: retrieves only messages on the current thread's message queue whose hwnd value is NULL.
- 3: handle to the window whose messages are to be retrieved.
- */
       if (!(QSflags & QS_POSTMESSAGE) && !(CurrentMessage->QS_Flags & QSflags))
          continue;
       if ((CurrentMessage->QS_Flags & QS_EVENT) && !(QSflags & QS_EVENT))
@@ -2634,12 +2649,9 @@ MsqPeekMessage(IN PTHREADINFO pti,
       if (CurrentMessage->dwQEvent == POSTEVENT_NWE && !(QSflags & QS_SENDMESSAGE))
          continue;
 
-      if ( ( !Window || // 1
-            ( Window != PWND_BOTTOM && CurrentMessage->dwQEvent == POSTEVENT_NWE ) ||
-            ( Window == PWND_BOTTOM && CurrentMessage->Msg.hwnd == NULL ) || // 2
-            ( Window != PWND_BOTTOM && UserHMGetHandle(Window) == CurrentMessage->Msg.hwnd ) ) && // 3
-            ( ( ( MsgFilterLow == 0 && MsgFilterHigh == 0 ) && CurrentMessage->QS_Flags & QSflags ) ||
-              ( MsgFilterLow <= CurrentMessage->Msg.message && MsgFilterHigh >= CurrentMessage->Msg.message ) ) )
+      if ( ( ( ( MsgFilterLow == 0 && MsgFilterHigh == 0 ) && CurrentMessage->QS_Flags & QSflags ) ||
+              ( MsgFilterLow <= CurrentMessage->Msg.message && MsgFilterHigh >= CurrentMessage->Msg.message ) ) &&
+           MsqMatchesPostedWindow(Window, CurrentMessage) )
       {
          *Message   = CurrentMessage->Msg;
          *ExtraInfo = CurrentMessage->ExtraInfo;

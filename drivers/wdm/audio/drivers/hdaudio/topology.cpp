@@ -337,7 +337,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
 
     if (Request->Verb & KSPROPERTY_TYPE_GET)
     {
-        *(PLONG)Request->Value = Endpoint->Volume[Side];
+        *(PLONG)Request->Value = This->m_Adapter->ReadVolume(This->m_Index, Side);
         Request->ValueSize = sizeof(LONG);
         return STATUS_SUCCESS;
     }
@@ -347,8 +347,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
 
         if (Value < Minimum || Value > Maximum)
             return STATUS_INVALID_PARAMETER;
-        Endpoint->Volume[Side] = Value;
-        return This->m_Adapter->SetLevels(This->m_Index);
+        return This->m_Adapter->ChangeVolume(This->m_Index, Side, Value);
     }
     return STATUS_INVALID_DEVICE_REQUEST;
 }
@@ -356,7 +355,6 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
 NTSTATUS NTAPI CHdaTopology::PropertyMute(PPCPROPERTY_REQUEST Request)
 {
     CHdaTopology *This = FromRequest(Request->MajorTarget);
-    PHDA_ENDPOINT Endpoint = This->Endpoint();
     LONG Channel;
     ULONG Side;
 
@@ -373,15 +371,12 @@ NTSTATUS NTAPI CHdaTopology::PropertyMute(PPCPROPERTY_REQUEST Request)
 
     if (Request->Verb & KSPROPERTY_TYPE_GET)
     {
-        *(PBOOL)Request->Value = Endpoint->Mute[Side];
+        *(PBOOL)Request->Value = This->m_Adapter->ReadMute(This->m_Index, Side);
         Request->ValueSize = sizeof(BOOL);
         return STATUS_SUCCESS;
     }
     if (Request->Verb & KSPROPERTY_TYPE_SET)
-    {
-        Endpoint->Mute[Side] = *(PBOOL)Request->Value ? TRUE : FALSE;
-        return This->m_Adapter->SetLevels(This->m_Index);
-    }
+        return This->m_Adapter->ChangeMute(This->m_Index, Side, *(PBOOL)Request->Value ? TRUE : FALSE);
     return STATUS_INVALID_DEVICE_REQUEST;
 }
 

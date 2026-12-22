@@ -88,12 +88,25 @@ ActivateLayout(
     _In_ HWND hwndDlg,
     _In_ PSETUPDATA pSetupData)
 {
+    const SETUP_CHOICE* Locale;
     const SETUP_CHOICE* Layout = GetSelectedChoice(GetDlgItem(hwndDlg, IDC_LAYOUTLIST),
                                                    pSetupData->Layouts,
                                                    pSetupData->LayoutCount);
 
-    if (Layout && !LoadKeyboardLayoutW(Layout->Id, KLF_ACTIVATE | KLF_SETFORPROCESS))
+    if (!Layout)
+        return;
+
+    if (!LoadKeyboardLayoutW(Layout->Id, KLF_ACTIVATE | KLF_SETFORPROCESS))
+    {
         DPRINT1("LoadKeyboardLayoutW(%S) failed, error %lu\n", Layout->Id, GetLastError());
+        return;
+    }
+
+    Locale = GetSelectedChoice(GetDlgItem(hwndDlg, IDC_LANGUAGELIST),
+                               pSetupData->Locales,
+                               pSetupData->LocaleCount);
+    if (Locale)
+        DPRINT1("Setup preview language %S, keyboard %S\n", Locale->Id, Layout->Id);
 }
 
 static VOID
