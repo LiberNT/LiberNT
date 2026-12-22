@@ -36,7 +36,7 @@ static BOOL dxgi_get_wddm_display_owner(const WCHAR *device_name, LUID *owner)
     return TRUE;
 }
 
-static BOOL dxgi_wddm_adapter_is_render_capable(LUID luid)
+static BOOL dxgi_wddm_adapter_is_render_capable(LUID luid, KMTQUERYADAPTERINFOTYPE role)
 {
     D3DKMT_OPENADAPTERFROMLUID open_adapter = {0};
     D3DKMT_CLOSEADAPTER close_adapter;
@@ -48,7 +48,7 @@ static BOOL dxgi_wddm_adapter_is_render_capable(LUID luid)
     if (!NT_SUCCESS(D3DKMTOpenAdapterFromLuid(&open_adapter)))
         return FALSE;
     query.hAdapter = open_adapter.hAdapter;
-    query.Type = KMTQAITYPE_ADAPTERTYPE;
+    query.Type = role;
     query.pPrivateDriverData = &type;
     query.PrivateDriverDataSize = sizeof(type);
     found = NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && type.RenderSupported;
@@ -71,6 +71,14 @@ static BOOL dxgi_get_wddm_first_adapter(struct dxgi_factory *factory, LUID *firs
     }
     *first = factory->first_adapter_luid;
     return TRUE;
+}
+
+static BOOL dxgi_wddm_adapter_keeps_outputs(LUID owner, LUID first)
+{
+    if (dxgi_wddm_adapter_is_render_capable(owner, KMTQAITYPE_ADAPTERTYPE))
+        return TRUE;
+    return !dxgi_wddm_adapter_is_render_capable(first, KMTQAITYPE_ADAPTERTYPE)
+            && dxgi_wddm_adapter_is_render_capable(owner, KMTQAITYPE_ADAPTERTYPE_RENDER);
 }
 
 /* The first adapter of the process enumerates the outputs of the adapter that
@@ -165,7 +173,7 @@ HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUI
             device.cb = sizeof(device);
             continue;
         }
-        if (have_first && (!dxgi_wddm_adapter_is_render_capable(owner)
+        if (have_first && (!dxgi_wddm_adapter_keeps_outputs(owner, first)
                 || (move && dxgi_luid_equal(&owner, &primary_owner))))
             owner = first;
         if (dxgi_luid_equal(&owner, luid))
@@ -876,7 +884,7 @@ HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_id
     D3DKMT_ADAPTERINFO *adapters;
     unsigned int capacity;
     unsigned int candidate_count = 0;
-    struct dxgi_wddm_candidate paired_display = {0};
+    unsigned int first_display;
     unsigned int selected_idx;
     unsigned int i, j;
     NTSTATUS status;
@@ -917,6 +925,7 @@ HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_id
         hr = E_OUTOFMEMORY;
         goto done;
     }
+    first_display = enum_adapters.NumAdapters;
     for (i = 0; i < enum_adapters.NumAdapters; ++i)
     {
         struct dxgi_wddm_candidate candidate = {0};
@@ -925,14 +934,19 @@ HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_id
         if (dxgi_describe_wddm_candidate(&adapters[i], &candidate))
             candidates[candidate_count++] = candidate;
         else if (candidate.display_only)
-            paired_display = candidate;
+            candidates[--first_display] = candidate;
     }
-    if (enum_adapters.NumAdapters == 2 && candidate_count == 1 && candidates[0].priority == 1
-            && paired_display.display_only && dxgi_display_uses_renderer(adapters[paired_display.index].hAdapter,
-            adapters[candidates[0].index].hAdapter))
+    if (candidate_count == 1 && candidates[0].priority == 1)
     {
-        paired_display.priority = 0;
-        candidates[candidate_count++] = paired_display;
+        D3DKMT_HANDLE renderer = adapters[candidates[0].index].hAdapter;
+
+        for (i = first_display; i < enum_adapters.NumAdapters; ++i)
+        {
+            if (!dxgi_display_uses_renderer(adapters[candidates[i].index].hAdapter, renderer))
+                continue;
+            candidates[candidate_count] = candidates[i];
+            candidates[candidate_count++].priority = 0;
+        }
     }
     if (!candidate_count)
     {
