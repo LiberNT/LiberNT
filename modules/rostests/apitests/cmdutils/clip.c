@@ -8,7 +8,7 @@
 #include "run.h"
 
 static BOOL
-CheckClip(PCSTR Name, UINT InputCP, UINT OutputCP, const VOID *Input, DWORD Size, PCWSTR Expected)
+CheckClip(PCSTR Name, UINT InputCP, UINT OutputCP, const VOID *Input, DWORD Size, DWORD Flags, PCWSTR Expected)
 {
     DWORD Result;
     HGLOBAL Data;
@@ -21,7 +21,7 @@ CheckClip(PCSTR Name, UINT InputCP, UINT OutputCP, const VOID *Input, DWORD Size
         return TRUE;
     }
 
-    Result = RunConsoleToolBytes(L"clip", Input, Size);
+    Result = RunToolBytesWithFlags(L"clip", Input, Size, Flags);
     ok(Result == 0, "%s: exit code %lu, expected zero\n", Name, Result);
     ok(!OutputLength && !Errors[0], "%s: got stdout '%s' and stderr '%s'\n", Name, Output, Errors);
     if (!OpenClipboard(GetConsoleWindow()))
@@ -89,7 +89,7 @@ START_TEST(clip)
     };
     UINT InputCP = GetConsoleCP(), OutputCP = GetConsoleOutputCP(), Index;
     CHAR Chunked[4099];
-    WCHAR Expected[4099];
+    WCHAR Expected[4099], Detached[ARRAYSIZE(Oem)];
 
     if (!InputCP || !OutputCP)
     {
@@ -112,7 +112,7 @@ START_TEST(clip)
     for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
     {
         if (!CheckClip(Tests[Index].Name, Tests[Index].InputCP, Tests[Index].OutputCP,
-                       Tests[Index].Input, Tests[Index].Size, Tests[Index].Expected))
+                       Tests[Index].Input, Tests[Index].Size, 0, Tests[Index].Expected))
             break;
     }
 
@@ -123,7 +123,14 @@ START_TEST(clip)
         for (Index = 0; Index < 4095; ++Index)
             Expected[Index] = L'a';
         wcscpy(Expected + 4095, L"\x00e9\r\n");
-        CheckClip("UTF-8 across input chunks", 437, CP_UTF8, Chunked, sizeof(Chunked), Expected);
+        if (CheckClip("UTF-8 across input chunks", 437, CP_UTF8, Chunked, sizeof(Chunked), 0, Expected))
+        {
+            int Length = MultiByteToWideChar(CP_ACP, 0, Oem, -1, Detached, ARRAYSIZE(Detached));
+
+            ok(Length > 0, "Could not prepare detached input text: %lu\n", GetLastError());
+            if (Length > 0)
+                CheckClip("Detached ANSI code page", 437, CP_UTF8, Oem, sizeof(Oem) - 1, DETACHED_PROCESS, Detached);
+        }
     }
 
     ok(SetConsoleCP(InputCP), "Cannot restore input code page: %lu\n", GetLastError());

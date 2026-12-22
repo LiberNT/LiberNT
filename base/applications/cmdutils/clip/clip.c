@@ -36,7 +36,7 @@ static HGLOBAL DecodeConsoleText(LPCSTR Bytes)
     DWORD Error;
 
     if (!CodePage)
-        CodePage = CP_OEMCP;
+        CodePage = CP_ACP;
 
     Length = MultiByteToWideChar(CodePage, 0, Bytes, -1, NULL, 0);
     if (!Length)
