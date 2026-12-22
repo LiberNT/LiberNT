@@ -14,9 +14,10 @@ typedef uint32_t ULONG, DWORD;
 typedef unsigned char *LPBYTE;
 typedef int NTSTATUS;
 typedef struct { ULONG dwForwardNextHop, dwForwardDest, dwForwardMask, dwForwardMetric1, dwForwardIfIndex, dwForwardProto; } MIB_IPFORWARDROW;
+typedef struct { ULONG Family, InterfaceIndex, Metric; } MIB_IPINTERFACE_ROW;
 typedef struct { MIB_IPFORWARDROW RouterMib; struct { ULONG dwIndex; } IfMib; } Device;
 typedef struct client_lease { struct { int len; void *data; } options[1]; int lease; } Lease;
-enum { MIB_IPPROTO_NETMGMT = 3, DHO_ROUTERS = 0, NO_ERROR = 0, ERROR_NOT_FOUND = 1168, STATUS_NOT_FOUND = -1, TIME_MAX = 2147483647 };
+enum { AF_INET = 2, INTERFACE_METRIC = 25, MIB_IPPROTO_NETMGMT = 3, DHO_ROUTERS = 0, NO_ERROR = 0, ERROR_NOT_FOUND = 1168, STATUS_NOT_FOUND = -1, TIME_MAX = 2147483647 };
 #define MAXULONG UINT32_MAX
 #define NT_SUCCESS(s) ((s) >= 0)
 #define warning(...) ((void)0)
@@ -25,12 +26,23 @@ enum { MIB_IPPROTO_NETMGMT = 3, DHO_ROUTERS = 0, NO_ERROR = 0, ERROR_NOT_FOUND =
 #define RegDeleteValueA(...) (published = 0)
 
 static ULONG live, published, lifetime;
-static DWORD create_error, delete_error;
+static DWORD create_error, delete_error, interface_error;
 static unsigned creates;
+static void InitializeIpInterfaceEntry(MIB_IPINTERFACE_ROW *row)
+{
+    memset(row, 0, sizeof(*row));
+}
+static DWORD GetIpInterfaceEntry(MIB_IPINTERFACE_ROW *row)
+{
+    assert(row->Family == AF_INET && row->InterfaceIndex == 7);
+    if (!interface_error) row->Metric = INTERFACE_METRIC;
+    return interface_error;
+}
 static DWORD CreateIpForwardEntry(MIB_IPFORWARDROW *row)
 {
     assert(row->dwForwardIfIndex == 7);
     assert(row->dwForwardProto == MIB_IPPROTO_NETMGMT);
+    assert(row->dwForwardMetric1 == INTERFACE_METRIC);
     ++creates;
     if (!create_error) live = row->dwForwardNextHop;
     return create_error;
@@ -73,7 +85,14 @@ int main(void)
     update_default_gateway(&adapter, &lease, 1);
     assert(!adapter.RouterMib.dwForwardNextHop && !published);
     create_error = 0;
+    interface_error = ERROR_NOT_FOUND;
     update_default_gateway(&adapter, &lease, 1);
+    assert(!live && !published && !adapter.RouterMib.dwForwardNextHop);
+    interface_error = 0;
+    update_default_gateway(&adapter, &lease, 1);
+    live = 0;
+    assert(create_route(&adapter.RouterMib) == NO_ERROR && live == 1);
+    assert(create_route(&adapter.RouterMib) == NO_ERROR && live == 1);
     lease.lease = TIME_MAX;
     update_default_gateway(&adapter, &lease, 1);
     assert(lifetime == MAXULONG);

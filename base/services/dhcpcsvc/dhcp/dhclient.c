@@ -862,8 +862,9 @@ publish_default_gateway(HKEY Key, ULONG Gateway)
 }
 
 static DWORD
-create_route(MIB_IPFORWARDROW *Route)
+create_route(const MIB_IPFORWARDROW *Route)
 {
+    MIB_IPFORWARDROW Combined = *Route;
     MIB_IPINTERFACE_ROW Interface;
     DWORD Error;
 
@@ -873,8 +874,8 @@ create_route(MIB_IPFORWARDROW *Route)
     Error = GetIpInterfaceEntry(&Interface);
     if (Error != NO_ERROR)
         return Error;
-    Route->dwForwardMetric1 += Interface.Metric;
-    return CreateIpForwardEntry(Route);
+    Combined.dwForwardMetric1 += Interface.Metric;
+    return CreateIpForwardEntry(&Combined);
 }
 
 static void
