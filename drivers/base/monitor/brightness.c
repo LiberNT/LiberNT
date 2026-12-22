@@ -402,6 +402,253 @@ MonitorBrightnessEnsureEvent(VOID)
     ExReleaseFastMutex(&MonitorLcdLock);
 }
 
+/* ---------------------------------------------------------------------------
+ * Hardware PWM backlight
+ *
+ * The integrated panel's backlight is driven by the PCH backlight PWM.  On
+ * this generation the duty cycle lives in BLC_PWM_PCH_CTL2[15:0] and the
+ * period in BLC_PWM_PCH_CTL2[31:16]; BLC_PWM_PCH_CTL1[31] is the enable bit
+ * and [30] the polarity.  Firmware leaves the period programmed and the PWM
+ * disabled, so the panel sits at the hardware default of full brightness and
+ * a brightness value that only reaches the ACPI mailbox moves nothing.
+ *
+ * Enabling the PWM is the step that makes the duty cycle take effect, so the
+ * first apply performs the same enable sequence the display driver would:
+ * clear enable, program the period with duty zero, posting read, set enable.
+ * Afterwards only the duty cycle is rewritten; the period, the polarity and
+ * the remaining bits stay as they were found.
+ * ------------------------------------------------------------------------- */
+
+#define MONITOR_PWM_PAGE_SIZE      0x1000UL
+#define MONITOR_PWM_PAGE_MASK      (MONITOR_PWM_PAGE_SIZE - 1)
+#define MONITOR_PWM_PCH_CTL1       0xC8250UL
+#define MONITOR_PWM_PCH_CTL2       0xC8254UL
+#define MONITOR_PWM_CPU_CTL2       0x48250UL
+#define MONITOR_PWM_CPU_CTL        0x48254UL
+#define MONITOR_PWM_ENABLE_BIT     0x80000000UL
+#define MONITOR_PWM_PERIOD_SHIFT   16
+#define MONITOR_PWM_PERIOD_MASK    0xFFFF0000UL
+#define MONITOR_PWM_DUTY_MASK      0x0000FFFFUL
+
+/* Period firmware programs on this platform (200 Hz with the SPT granularity). */
+#define MONITOR_PWM_DEFAULT_PERIOD 7500UL
+
+/*
+ * Direct writes stay off until this value is set, so a first boot only
+ * reports what the registers hold.
+ */
+#define MONITOR_PWM_ENABLE_VALUE   L"EnablePwmBacklight"
+#define MONITOR_PWM_FLOOR_VALUE    L"MinPwmPercent"
+#define MONITOR_PWM_DEFAULT_FLOOR  2UL
+
+typedef struct _MONITOR_PWM_BACKLIGHT
+{
+    PVOID Pch;
+    ULONGLONG Bar;
+    ULONG Ctl1;
+    ULONG Ctl2;
+    ULONG CpuCtl2;
+    ULONG CpuCtl;
+    ULONG Period;
+    ULONG FloorPercent;
+    BOOLEAN Enabled;
+    BOOLEAN Probed;
+    BOOLEAN Enable;
+} MONITOR_PWM_BACKLIGHT, *PMONITOR_PWM_BACKLIGHT;
+
+static MONITOR_PWM_BACKLIGHT MonitorPwmBacklight;
+
+static
+PVOID
+MonitorPwmMap(
+    _In_ ULONGLONG Bar,
+    _In_ ULONG Offset)
+{
+    PHYSICAL_ADDRESS PhysicalAddress;
+
+    PhysicalAddress.QuadPart = (LONGLONG)(Bar + (Offset & ~MONITOR_PWM_PAGE_MASK));
+    return MmMapIoSpace(PhysicalAddress, MONITOR_PWM_PAGE_SIZE, MmNonCached);
+}
+
+static
+ULONG
+MonitorPwmRead(
+    _In_ PVOID Mapping,
+    _In_ ULONG Offset)
+{
+    return READ_REGISTER_ULONG((PULONG)((PUCHAR)Mapping + (Offset & MONITOR_PWM_PAGE_MASK)));
+}
+
+static
+VOID
+MonitorPwmWrite(
+    _In_ PVOID Mapping,
+    _In_ ULONG Offset,
+    _In_ ULONG Value)
+{
+    WRITE_REGISTER_ULONG((PULONG)((PUCHAR)Mapping + (Offset & MONITOR_PWM_PAGE_MASK)), Value);
+}
+
+static
+ULONG
+MonitorPwmQueryValue(
+    _In_ PCWSTR Name,
+    _In_ ULONG Default)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+    ULONG Value = Default;
+    PWSTR Path;
+    USHORT Extra = sizeof(L"\\Parameters") - sizeof(WCHAR);
+
+    if (MonitorRegistryPath.Buffer == NULL || MonitorRegistryPath.Length == 0)
+        return Default;
+
+    Path = ExAllocatePoolZero(PagedPool, MonitorRegistryPath.Length + sizeof(L"\\Parameters"), MONITOR_TAG);
+    if (Path == NULL)
+        return Default;
+
+    RtlCopyMemory(Path, MonitorRegistryPath.Buffer, MonitorRegistryPath.Length);
+    RtlCopyMemory((PUCHAR)Path + MonitorRegistryPath.Length, L"\\Parameters", Extra);
+
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Name = (PWSTR)Name;
+    Table[0].EntryContext = &Value;
+    Table[0].DefaultType = REG_DWORD;
+    Table[0].DefaultData = &Value;
+    Table[0].DefaultLength = sizeof(Value);
+
+    RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, Path, Table, NULL, NULL);
+    ExFreePoolWithTag(Path, MONITOR_TAG);
+    return Value;
+}
+
+static
+PMONITOR_PWM_BACKLIGHT
+MonitorPwmProbe(VOID)
+{
+    ULONG Config[16];
+    ULONG Device, Function, Lower;
+    ULONGLONG Bar = 0;
+
+    if (MonitorPwmBacklight.Probed)
+        return &MonitorPwmBacklight;
+    MonitorPwmBacklight.Probed = TRUE;
+
+    /* The integrated GPU is the class 0x03 function on the root bus. */
+    for (Device = 0; Device < 32 && Bar == 0; Device++)
+    {
+        for (Function = 0; Function < 8; Function++)
+        {
+            /* PCI_SLOT_NUMBER: device in bits 0-4, function in bits 5-7. */
+            RtlZeroMemory(Config, sizeof(Config));
+            if (HalGetBusDataByOffset(PCIConfiguration, 0, Device | (Function << 5),
+                                      Config, 0, sizeof(Config)) != sizeof(Config))
+                continue;
+            if ((Config[0] & 0xFFFF) != 0x8086)
+                continue;
+            if (((Config[2] >> 24) & 0xFF) != 0x03)
+                continue;
+            Lower = Config[4];
+            if (Lower & 1)
+                continue;
+            Bar = (ULONGLONG)(Lower & ~0xFUL);
+            if ((Lower & 0x6) == 0x4)
+                Bar |= ((ULONGLONG)Config[5]) << 32;
+            break;
+        }
+    }
+    if (Bar == 0)
+    {
+        DPRINT1("PWM backlight: no integrated GPU found\n");
+        return &MonitorPwmBacklight;
+    }
+
+    DPRINT1("PWM backlight: BAR0 0x%08lx%08lx\n", (ULONG)(Bar >> 32), (ULONG)Bar);
+    MonitorPwmBacklight.Bar = Bar;
+
+    MonitorPwmBacklight.Pch = MonitorPwmMap(Bar, MONITOR_PWM_PCH_CTL1);
+    if (MonitorPwmBacklight.Pch)
+    {
+        MonitorPwmBacklight.Ctl1 = MonitorPwmRead(MonitorPwmBacklight.Pch, MONITOR_PWM_PCH_CTL1);
+        MonitorPwmBacklight.Ctl2 = MonitorPwmRead(MonitorPwmBacklight.Pch, MONITOR_PWM_PCH_CTL2);
+        MonitorPwmBacklight.Period =
+            (MonitorPwmBacklight.Ctl2 & MONITOR_PWM_PERIOD_MASK) >> MONITOR_PWM_PERIOD_SHIFT;
+        MonitorPwmBacklight.Enabled = (MonitorPwmBacklight.Ctl1 & MONITOR_PWM_ENABLE_BIT) != 0;
+    }
+    MonitorPwmBacklight.CpuCtl2 = MonitorPwmRead(MonitorPwmBacklight.Pch, MONITOR_PWM_CPU_CTL2);
+    MonitorPwmBacklight.CpuCtl = MonitorPwmRead(MonitorPwmBacklight.Pch, MONITOR_PWM_CPU_CTL);
+    MonitorPwmBacklight.Enable = MonitorPwmQueryValue(MONITOR_PWM_ENABLE_VALUE, 0) != 0;
+    MonitorPwmBacklight.FloorPercent = MonitorPwmQueryValue(MONITOR_PWM_FLOOR_VALUE, MONITOR_PWM_DEFAULT_FLOOR);
+    if (MonitorPwmBacklight.FloorPercent > 20)
+        MonitorPwmBacklight.FloorPercent = 20;
+
+    DPRINT1("PWM backlight: PCH ctl1=0x%08lx ctl2=0x%08lx period=%lu enabled=%u, "
+            "CPU ctl2=0x%08lx ctl=0x%08lx, writes=%u\n",
+            MonitorPwmBacklight.Ctl1, MonitorPwmBacklight.Ctl2,
+            MonitorPwmBacklight.Period, (UINT)MonitorPwmBacklight.Enabled,
+            MonitorPwmBacklight.CpuCtl2, MonitorPwmBacklight.CpuCtl,
+            (UINT)MonitorPwmBacklight.Enable);
+    DPRINT1("PWM backlight: floor %lu%% of the range\n", MonitorPwmBacklight.FloorPercent);
+    return &MonitorPwmBacklight;
+}
+
+static
+BOOLEAN
+MonitorPwmApply(
+    _In_ UCHAR Level)
+{
+    PMONITOR_PWM_BACKLIGHT Pwm = &MonitorPwmBacklight;
+    ULONG Duty, Ctl1, Ctl2;
+
+    if (Pwm->Pch == NULL || !Pwm->Enable)
+        return FALSE;
+
+    if (Pwm->Period == 0)
+        Pwm->Period = MONITOR_PWM_DEFAULT_PERIOD;
+
+    Duty = (ULONG)(((ULONGLONG)Pwm->Period * min(Level, 100) + 50) / 100);
+    if (Duty > Pwm->Period)
+        Duty = Pwm->Period;
+
+    /*
+     * Keep a sliver of light at the bottom of the range: brightness zero
+     * would leave the panel unreadable instead of merely dark.
+     */
+    if (Pwm->FloorPercent != 0)
+    {
+        ULONG Floor = (ULONG)(((ULONGLONG)Pwm->Period * Pwm->FloorPercent + 99) / 100);
+        if (Floor == 0)
+            Floor = 1;
+        if (Duty < Floor)
+            Duty = Floor;
+    }
+    if (Duty == 0 && Pwm->Period != 0)
+        Duty = 1;
+
+    Ctl1 = MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL1);
+    Ctl2 = MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL2);
+
+    if ((Ctl1 & MONITOR_PWM_ENABLE_BIT) == 0)
+    {
+        /* Program the period with duty zero, then switch the PWM on. */
+        MonitorPwmWrite(Pwm->Pch, MONITOR_PWM_PCH_CTL1, Ctl1 & ~MONITOR_PWM_ENABLE_BIT);
+        MonitorPwmWrite(Pwm->Pch, MONITOR_PWM_PCH_CTL2, Pwm->Period << MONITOR_PWM_PERIOD_SHIFT);
+        (VOID)MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL1);
+        MonitorPwmWrite(Pwm->Pch, MONITOR_PWM_PCH_CTL1, (Ctl1 & ~MONITOR_PWM_ENABLE_BIT) | MONITOR_PWM_ENABLE_BIT);
+        DPRINT1("PWM backlight: enabled PWM, ctl1=0x%08lx\n",
+                MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL1));
+    }
+
+    Ctl2 = (Pwm->Period << MONITOR_PWM_PERIOD_SHIFT) | (Duty & MONITOR_PWM_DUTY_MASK);
+    MonitorPwmWrite(Pwm->Pch, MONITOR_PWM_PCH_CTL2, Ctl2);
+    DPRINT1("PWM backlight: level %u%% -> PCH duty %lu/%lu ctl1=0x%08lx ctl2=0x%08lx\n",
+            (UINT)Level, Duty, Pwm->Period,
+            MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL1),
+            MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL2));
+    return TRUE;
+}
+
 static
 NTSTATUS
 MonitorBrightnessApplyLocked(
@@ -423,6 +670,14 @@ MonitorBrightnessApplyLocked(
         Status = Brightness->Interface.SetBrightness(Brightness->Interface.Context, MonitorNearestLevel(Brightness, Level));
     else
         Status = MonitorAcpiSetLevel(DeviceExtension, MonitorNearestLevel(Brightness, Level));
+
+    /*
+     * Drive the panel's PWM controller as well: firmware leaves the PWM
+     * disabled and the panel at full brightness, so a value that only reaches
+     * the miniport or the ACPI mailbox leaves the panel's light output alone.
+     */
+    MonitorPwmApply(Level);
+
     if (NT_SUCCESS(Status))
     {
         Brightness->Current = Level;
@@ -859,6 +1114,8 @@ MonitorBrightnessStart(
 
     DPRINT1("Integrated panel brightness %u%% through %s, %lu levels\n", Brightness->Current,
             Brightness->Source == MonitorBrightnessKmd ? "the display miniport" : "ACPI", Brightness->LevelCount);
+    MonitorPwmProbe();
+    MonitorPwmApply(Brightness->Current);
     DeviceExtension->Brightness = Brightness;
 
     if (Brightness->Source == MonitorBrightnessKmd)
