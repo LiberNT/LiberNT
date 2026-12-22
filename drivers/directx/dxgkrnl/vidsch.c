@@ -59,13 +59,23 @@
 /* A GPU page fault and a rejected virtual submission are both terminal for
  * the device: none of its later packets may run or complete successfully. */
 static BOOLEAN
-VidSchpDeviceDmaFaulted(
+VidSchpDeviceWorkMustFail(
     _In_ PDXGKRNL_DEVICE Device)
 {
     LONG State = InterlockedCompareExchange(&Device->ExecutionState, 0, 0);
 
     return VidSchPolicyCompletionMustFail(State, D3DKMT_DEVICEEXECUTION_ERROR_DMAPAGEFAULT) ||
-           VidSchPolicyCompletionMustFail(State, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT);
+           VidSchPolicyCompletionMustFail(State, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT) ||
+           VidSchPolicyCompletionMustFail(State, D3DKMT_DEVICEEXECUTION_HUNG);
+}
+
+static NTSTATUS
+VidSchpDeviceWorkFailStatus(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    return InterlockedCompareExchange(&Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_HUNG
+               ? STATUS_DEVICE_REMOVED
+               : STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE;
 }
 #endif
 
@@ -550,6 +560,48 @@ VidSchpAgeUs(
     return (LONGLONG)(Now100ns - Then100ns) / 10;
 }
 
+PDXGKRNL_DEVICE
+VidSchReferenceDeviceOfFence(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG NodeOrdinal,
+    _In_ ULONG FenceId)
+{
+    PVIDSCH_CONTEXT Ctx;
+    ULONG EngineIndex;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+    if (Ctx == NULL || !Ctx->Initialized || Ctx->Engines == NULL)
+        return NULL;
+    for (EngineIndex = 0; EngineIndex < Ctx->EngineCount; EngineIndex++)
+    {
+        PVIDSCH_ENGINE Engine = &Ctx->Engines[EngineIndex];
+        PDXGKRNL_DEVICE Device = NULL;
+        BOOLEAN Found = FALSE;
+        PLIST_ENTRY Link;
+        KIRQL OldIrql;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        for (Link = Engine->ActivePacketList.Flink; Link != &Engine->ActivePacketList; Link = Link->Flink)
+        {
+            PVIDSCH_DMA_PACKET Packet = CONTAINING_RECORD(Link, VIDSCH_DMA_PACKET, ActiveEngineEntry);
+
+            ASSERT(Packet->OwnerEngine == Engine);
+            if (Packet->NodeOrdinal != NodeOrdinal || Packet->SubmissionFenceId != FenceId)
+                continue;
+            Found = TRUE;
+            if (Packet->Device != NULL && DxgkReferenceDevice(Packet->Device))
+                Device = Packet->Device;
+            break;
+        }
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+        if (Found)
+            return Device;
+    }
+    return NULL;
+}
+
 VOID
 VidSchDumpEngineDiagnostics(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -728,11 +780,11 @@ VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
             if (!Faulted &&
                 Records[Index].Reason == Dxgmms2RetireCompleted &&
                 Packet->Device != NULL &&
-                VidSchpDeviceDmaFaulted(Packet->Device))
+                VidSchpDeviceWorkMustFail(Packet->Device))
             {
                 Faulted = TRUE;
                 FaultStatus =
-                    STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE;
+                    VidSchpDeviceWorkFailStatus(Packet->Device);
             }
             if (Faulted)
             {
@@ -937,6 +989,83 @@ VidSchpEnginePendingCount(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG EngineOrdina
 static BOOLEAN VidSchpKickEngine(_In_ PVIDSCH_ENGINE Engine, _In_opt_ PVIDSCH_DMA_PACKET AuthorizedPacket);
 static VOID VidSchpDereferencePacket(_In_ PVIDSCH_DMA_PACKET Packet);
 
+static VOID
+VidSchpWakeAddressSpaceWaiters(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PROCESS Process,
+    _In_ BOOLEAN Wake,
+    _Inout_ PLIST_ENTRY Waiters,
+    _In_ KIRQL OldIrql);
+
+static PDXGKRNL_PROCESS
+VidSchpAddressSpaceOf(
+    _In_ PVIDSCH_DMA_PACKET Packet)
+{
+    if (!Packet->VirtualAddressing || Packet->Device == NULL)
+        return NULL;
+    return Packet->Device->ProcessRecord;
+}
+
+static BOOLEAN
+VidSchpAddressSpaceHeld(
+    _In_ PVIDSCH_DMA_PACKET Packet,
+    _In_opt_ PDXGKRNL_PROCESS Process)
+{
+    PDXGKRNL_CONTEXT Context = (PDXGKRNL_CONTEXT)Packet->Context;
+    KIRQL OldIrql;
+    BOOLEAN Held;
+
+    if (Process == NULL)
+        return FALSE;
+    KeAcquireSpinLock(&Process->PageTableIdleLock, &OldIrql);
+    Held = InterlockedCompareExchange(&Process->PageTableIdleHold, 0, 0) != 0 &&
+           Process->PageTableIdleOpenEngine != Packet->OwnerEngine;
+    if (Held && Context != NULL && Context->PageTableIdleEntry.Flink == NULL)
+    {
+        LONG References = InterlockedIncrement(&Context->ReferenceCount);
+
+        ASSERT(References > 1);
+        InsertTailList(&Process->PageTableIdleWaiters, &Context->PageTableIdleEntry);
+    }
+    KeReleaseSpinLock(&Process->PageTableIdleLock, OldIrql);
+    return Held;
+}
+
+static PDXGKRNL_PROCESS
+VidSchpBeginAddressSpaceDispatch(
+    _In_ PVIDSCH_DMA_PACKET Packet,
+    _Out_ PBOOLEAN Held)
+{
+    PDXGKRNL_PROCESS Process = VidSchpAddressSpaceOf(Packet);
+    LONG Dispatching;
+
+    *Held = FALSE;
+    if (Process == NULL)
+        return NULL;
+    Dispatching = InterlockedIncrement(&Process->PageTableIdleDispatching);
+    ASSERT(Dispatching > 0);
+    if (VidSchpAddressSpaceHeld(Packet, Process))
+    {
+        Dispatching = InterlockedDecrement(&Process->PageTableIdleDispatching);
+        ASSERT(Dispatching >= 0);
+        *Held = TRUE;
+        return NULL;
+    }
+    return Process;
+}
+
+static VOID
+VidSchpEndAddressSpaceDispatch(
+    _In_opt_ PDXGKRNL_PROCESS Process)
+{
+    LONG Dispatching;
+
+    if (Process == NULL)
+        return;
+    Dispatching = InterlockedDecrement(&Process->PageTableIdleDispatching);
+    ASSERT(Dispatching >= 0);
+}
+
 BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet)
 {
     PVIDSCH_ENGINE Engine;
@@ -987,6 +1116,8 @@ BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet)
             return FALSE;
     }
 #endif
+    if (VidSchpAddressSpaceHeld(Packet, VidSchpAddressSpaceOf(Packet)))
+        return FALSE;
     if (Packet->UnboundFence &&
         !NT_SUCCESS(Sched->MarkPacketReady(Sched->SchedulerHandle,
                                            Engine->SchedulerOrdinal,
@@ -1023,24 +1154,33 @@ BOOLEAN VidSchIsContextOrderPacketResubmittable(_In_ PVIDSCH_DMA_PACKET Packet)
 
 BOOLEAN VidSchDispatchContextOrderPacketResubmission(_Inout_ PVIDSCH_DMA_PACKET Packet)
 {
+    PDXGKRNL_PROCESS AddressSpace;
     BOOLEAN Dispatched;
+    BOOLEAN Held;
 
     if (!VidSchIsContextOrderPacketResubmittable(Packet))
         return FALSE;
+    AddressSpace = VidSchpBeginAddressSpaceDispatch(Packet, &Held);
+    if (Held)
+        return FALSE;
     if (!VidSchpAcquireCall(Packet->OwnerEngine->Adapter))
     {
+        VidSchpEndAddressSpaceDispatch(AddressSpace);
         DxgkContextOrderAbortPacket(Packet, STATUS_DEVICE_REMOVED);
         return FALSE;
     }
     Dispatched = VidSchpKickEngine(Packet->OwnerEngine, Packet);
     VidSchpReleaseCall(Packet->OwnerEngine->Adapter);
+    VidSchpEndAddressSpaceDispatch(AddressSpace);
     return Dispatched;
 }
 
 VOID VidSchDispatchClaimedContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet)
 {
+    PDXGKRNL_PROCESS AddressSpace;
     PVIDSCH_ENGINE Engine;
     BOOLEAN Dispatched;
+    BOOLEAN Held;
 
     if (Packet == NULL || Packet->OwnerEngine == NULL)
         return;
@@ -1049,13 +1189,20 @@ VOID VidSchDispatchClaimedContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet)
         DxgkContextOrderAbortPacket(Packet, Packet->ContextOrderAbortStatus);
         return;
     }
-    if (InterlockedCompareExchange(&Packet->ContextOrderState, VIDSCH_CONTEXT_ORDER_DISPATCHING, VIDSCH_CONTEXT_ORDER_CLAIMED) != VIDSCH_CONTEXT_ORDER_CLAIMED)
+    AddressSpace = VidSchpBeginAddressSpaceDispatch(Packet, &Held);
+    if (Held)
         return;
+    if (InterlockedCompareExchange(&Packet->ContextOrderState, VIDSCH_CONTEXT_ORDER_DISPATCHING, VIDSCH_CONTEXT_ORDER_CLAIMED) != VIDSCH_CONTEXT_ORDER_CLAIMED)
+    {
+        VidSchpEndAddressSpaceDispatch(AddressSpace);
+        return;
+    }
     if (Packet->PresentationQueueTrace.Epoch && !Packet->PresentationWorkerClaim)
         Packet->PresentationWorkerClaim = DptNow();
     Engine = Packet->OwnerEngine;
     if (!VidSchpAcquireCall(Engine->Adapter))
     {
+        VidSchpEndAddressSpaceDispatch(AddressSpace);
         DxgkContextOrderAbortPacket(Packet, STATUS_DEVICE_REMOVED);
         return;
     }
@@ -1081,9 +1228,11 @@ VOID VidSchDispatchClaimedContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet)
                                          VIDSCH_CONTEXT_ORDER_DISPATCHING);
     }
     VidSchpReleaseCall(Engine->Adapter);
+    VidSchpEndAddressSpaceDispatch(AddressSpace);
 }
 
-static VOID VidSchpSubmitVirtualPacket(_In_ PVIDSCH_ENGINE Engine, _Inout_ PVIDSCH_DMA_PACKET Packet);
+static BOOLEAN VidSchpSubmitVirtualPacket(_In_ PVIDSCH_ENGINE Engine, _Inout_ PVIDSCH_DMA_PACKET Packet);
+static VOID VidSchpReturnClaim(_In_ PVIDSCH_ENGINE Engine, _In_ PVIDSCH_DMA_PACKET Packet, _In_ ULONGLONG ClaimToken);
 static BOOLEAN VidSchpAcquireKmdCallPastMonitorPower(_In_ PDXGKRNL_ADAPTER Adapter);
 static VOID NTAPI VidSchpDestroyPacketWorker(_In_ PVOID Parameter);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
@@ -1767,6 +1916,38 @@ VidSchpCancelOwnerPacketsActive(
         CompletionStatus);
     ExReleaseFastMutex(&Ctx->LifecycleMutex);
     (VOID)VidSchpDrainRetirements(Adapter);
+}
+
+VOID
+VidSchCancelDevicePackets(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ NTSTATUS CompletionStatus)
+{
+    PDXGKRNL_CONTEXT *Contexts = NULL;
+    ULONG ContextCount = 0;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Device != NULL);
+    ASSERT(Device->Adapter == Adapter);
+    ASSERT(!NT_SUCCESS(CompletionStatus));
+    ASSERT(VidSchpDeviceWorkMustFail(Device));
+    if (VidSchpAcquireCall(Adapter))
+    {
+        VidSchpCancelOwnerPacketsActive(Adapter, Device, CompletionStatus);
+        VidSchpReleaseCall(Adapter);
+    }
+    if (!VidSchpReferenceDeviceContexts(Device, &Contexts, &ContextCount))
+        return;
+    while (ContextCount != 0)
+    {
+        --ContextCount;
+        VidSchCancelContextPackets(Adapter, Contexts[ContextCount], CompletionStatus);
+        DxgkDereferenceContext(Contexts[ContextCount]);
+    }
+    if (Contexts != NULL)
+        ExFreePoolWithTag(Contexts, TAG_VIDSCH);
 }
 
 static VOID
@@ -2483,7 +2664,19 @@ VidSchpTdrDpcRoutine(
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 }
 
-static VOID
+static BOOLEAN
+VidSchpKmdRefusalTransient(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    return Adapter->State == DxgkAdapterStateStarted &&
+           InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) != 0 &&
+           InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) == 0 &&
+           InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) == 0 &&
+           InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) == 0 &&
+           InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) == 0;
+}
+
+static BOOLEAN
 VidSchpSubmitVirtualPacket(
     _In_ PVIDSCH_ENGINE Engine,
     _Inout_ PVIDSCH_DMA_PACKET Packet)
@@ -2506,10 +2699,10 @@ VidSchpSubmitVirtualPacket(
     {
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
         if (Packet->Device != NULL &&
-            VidSchpDeviceDmaFaulted(Packet->Device))
+            VidSchpDeviceWorkMustFail(Packet->Device))
         {
             Status =
-                STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE;
+                VidSchpDeviceWorkFailStatus(Packet->Device);
         }
         else
 #endif
@@ -2553,6 +2746,24 @@ VidSchpSubmitVirtualPacket(
         KmdCallAcquired = Status == STATUS_DELETE_PENDING &&
                           InterlockedCompareExchange(&Adapter->KmdMonitorPowerWindow, 0, 0) != 0 &&
                           VidSchpAcquireKmdCallPastMonitorPower(Adapter);
+    }
+
+    if (SubmissionOwned && !KmdCallAcquired && VidSchpKmdRefusalTransient(Adapter))
+    {
+        ULONGLONG ClaimToken;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        ASSERT(Packet->Kicked);
+        Packet->Kicked = FALSE;
+        ClaimToken = Packet->SchedulerClaimToken;
+        Packet->SchedulerClaimToken = 0;
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+        ASSERT(ClaimToken != 0);
+        VidSchpReturnClaim(Engine, Packet, ClaimToken);
+        if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+            DxgkQueueEngineKick(Adapter);
+        VidSchpDereferencePacket(Packet);
+        return FALSE;
     }
 
     if (KmdCallAcquired)
@@ -2679,6 +2890,7 @@ VidSchpSubmitVirtualPacket(
 
     if (Packet != NULL)
         VidSchpDereferencePacket(Packet);
+    return TRUE;
 }
 
 static VOID
@@ -2726,6 +2938,18 @@ VidSchpAcquireKmdCallPastMonitorPower(
  * miniport callback. This lets TDR claim the engine if SubmitCommand stalls.
  * ====================================================================== */
 static BOOLEAN
+VidSchpEngineHeldForReset(
+    _In_ PVIDSCH_ENGINE Engine)
+{
+    PVIDSCH_CONTEXT Ctx = Engine->Scheduler;
+    ULONG Node = Engine->SchedulerOrdinal;
+
+    if (Ctx == NULL || Node >= 64)
+        return FALSE;
+    return (InterlockedCompareExchange64(&Ctx->ResetHoldNodes, 0, 0) & (1ULL << Node)) != 0;
+}
+
+static BOOLEAN
 VidSchpKickEngine(
     _In_ PVIDSCH_ENGINE Engine,
     _In_opt_ PVIDSCH_DMA_PACKET AuthorizedPacket)
@@ -2759,6 +2983,8 @@ VidSchpKickEngine(
              VidSchpReadSchedulerState(Engine->Scheduler) != VidSchSchedulerSuspending))
             return DispatchedAny;
 
+        if (VidSchpEngineHeldForReset(Engine))
+            return DispatchedAny;
         RtlZeroMemory(&Claim, sizeof(Claim));
         Claim.Size = DXGMMS2_SCHEDULER_CLAIM_V1_SIZE;
         Claim.Version = DXGMMS2_SCHEDULER_VERSION_1;
@@ -2771,6 +2997,11 @@ VidSchpKickEngine(
             return DispatchedAny;
         }
         ClaimToken = Claim.ClaimToken;
+        if (VidSchpEngineHeldForReset(Engine))
+        {
+            VidSchpReturnClaim(Engine, Packet, ClaimToken);
+            return DispatchedAny;
+        }
         Packet->SchedulerClaimToken = ClaimToken;
         if (Packet->SubmissionFenceId == 0 || Packet->UnboundFence)
             Packet->SubmissionFenceId = Claim.SubmissionFenceId;
@@ -2815,10 +3046,10 @@ VidSchpKickEngine(
         }
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
         if (Packet->Device != NULL &&
-            VidSchpDeviceDmaFaulted(Packet->Device))
+            VidSchpDeviceWorkMustFail(Packet->Device))
         {
             NTSTATUS FaultStatus =
-                STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE;
+                VidSchpDeviceWorkFailStatus(Packet->Device);
             BOOLEAN FaultOrdered = Packet->ContextOrderOperation != NULL;
 
             /*
@@ -2833,6 +3064,7 @@ VidSchpKickEngine(
                     Engine->SchedulerOrdinal,
                     ClaimToken,
                     STATUS_SUCCESS);
+                DxgkQueueEngineKick(Adapter);
                 return DispatchedAny;
             }
 
@@ -2868,8 +3100,7 @@ VidSchpKickEngine(
             ASSERT(AuthorizedPacket == Packet);
             ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
             InterlockedIncrement(&Packet->ReferenceCount);
-            VidSchpSubmitVirtualPacket(Engine, Packet);
-            return TRUE;
+            return VidSchpSubmitVirtualPacket(Engine, Packet) || DispatchedAny;
         }
 
         PagingVirtual = (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0 &&
@@ -3109,6 +3340,7 @@ VidSchInitialize(
     Ctx->Adapter = Adapter;
     Ctx->EngineCount = Adapter->NodeCount;
     ExInitializeFastMutex(&Ctx->LifecycleMutex);
+    KeInitializeEvent(&Ctx->EngineResetLock, SynchronizationEvent, TRUE);
     Ctx->LifecycleState = (LONG)VidSchSchedulerRunning;
     Ctx->CallbackState = 1;
 
@@ -5157,6 +5389,157 @@ VidSchKickEngines(
     VidSchpReleaseCall(Adapter);
 }
 
+static BOOLEAN
+VidSchpAddressSpaceActive(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ PDXGKRNL_PROCESS Process)
+{
+    BOOLEAN Active = FALSE;
+    ULONG Index;
+
+    for (Index = 0; Index < Ctx->EngineCount && !Active; ++Index)
+    {
+        PVIDSCH_ENGINE Engine = &Ctx->Engines[Index];
+        PLIST_ENTRY Entry;
+        KIRQL OldIrql;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        for (Entry = Engine->ActivePacketList.Flink; Entry != &Engine->ActivePacketList; Entry = Entry->Flink)
+        {
+            if (VidSchpAddressSpaceOf(CONTAINING_RECORD(Entry, VIDSCH_DMA_PACKET, ActiveEngineEntry)) == Process)
+            {
+                Active = TRUE;
+                break;
+            }
+        }
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    }
+    return Active;
+}
+
+NTSTATUS
+VidSchIdleAddressSpace(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PROCESS Process)
+{
+    LARGE_INTEGER Delay;
+    KIRQL OldIrql;
+    LONG Hold;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Process != NULL);
+    ASSERT(Process->Adapter == Adapter);
+    KeAcquireSpinLock(&Process->PageTableIdleLock, &OldIrql);
+    Hold = InterlockedIncrement(&Process->PageTableIdleHold);
+    KeReleaseSpinLock(&Process->PageTableIdleLock, OldIrql);
+    ASSERT(Hold > 0);
+    Delay.QuadPart = -(LONGLONG)(1000 * 10);
+    for (;;)
+    {
+        PVIDSCH_CONTEXT Ctx;
+        BOOLEAN Busy;
+
+        if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) != 0)
+        {
+            VidSchReleaseAddressSpace(Adapter, Process);
+            return STATUS_DELETE_PENDING;
+        }
+        if (!VidSchpAcquireCall(Adapter))
+        {
+            VidSchReleaseAddressSpace(Adapter, Process);
+            return STATUS_DELETE_PENDING;
+        }
+        Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+        Busy = InterlockedCompareExchange(&Process->PageTableIdleDispatching, 0, 0) != 0 ||
+               (Ctx != NULL && Ctx->Initialized && VidSchpAddressSpaceActive(Ctx, Process));
+        VidSchpReleaseCall(Adapter);
+        if (!Busy)
+            return STATUS_SUCCESS;
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+}
+
+VOID
+VidSchReleaseAddressSpace(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PROCESS Process)
+{
+    LIST_ENTRY Waiters;
+    KIRQL OldIrql;
+    LONG Hold;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Process != NULL);
+    InitializeListHead(&Waiters);
+    KeAcquireSpinLock(&Process->PageTableIdleLock, &OldIrql);
+    Hold = InterlockedDecrement(&Process->PageTableIdleHold);
+    ASSERT(Hold >= 0);
+    if (Hold == 0)
+        Process->PageTableIdleOpenEngine = NULL;
+    VidSchpWakeAddressSpaceWaiters(Adapter, Process, Hold == 0, &Waiters, OldIrql);
+}
+
+static VOID
+VidSchpWakeAddressSpaceWaiters(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PROCESS Process,
+    _In_ BOOLEAN Wake,
+    _Inout_ PLIST_ENTRY Waiters,
+    _In_ KIRQL OldIrql)
+{
+    if (Wake && !IsListEmpty(&Process->PageTableIdleWaiters))
+    {
+        Waiters->Flink = Process->PageTableIdleWaiters.Flink;
+        Waiters->Blink = Process->PageTableIdleWaiters.Blink;
+        Waiters->Flink->Blink = Waiters;
+        Waiters->Blink->Flink = Waiters;
+        InitializeListHead(&Process->PageTableIdleWaiters);
+    }
+    KeReleaseSpinLock(&Process->PageTableIdleLock, OldIrql);
+    if (IsListEmpty(Waiters))
+        return;
+    while (!IsListEmpty(Waiters))
+    {
+        PDXGKRNL_CONTEXT Context = CONTAINING_RECORD(RemoveHeadList(Waiters), DXGKRNL_CONTEXT, PageTableIdleEntry);
+
+        KeAcquireSpinLock(&Process->PageTableIdleLock, &OldIrql);
+        Context->PageTableIdleEntry.Flink = NULL;
+        Context->PageTableIdleEntry.Blink = NULL;
+        KeReleaseSpinLock(&Process->PageTableIdleLock, OldIrql);
+        DxgkContextOrderScheduleReferenced(Context);
+        DxgkDereferenceContext(Context);
+    }
+    VidSchKickEngines(Adapter);
+}
+
+VOID
+VidSchOpenAddressSpaceEngine(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PROCESS Process,
+    _In_ ULONG NodeOrdinal)
+{
+    PVIDSCH_CONTEXT Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+    LIST_ENTRY Waiters;
+    KIRQL OldIrql;
+    BOOLEAN Open = FALSE;
+
+    PAGED_CODE();
+    ASSERT(Process != NULL);
+    if (Ctx == NULL || NodeOrdinal >= Ctx->EngineCount)
+        return;
+    InitializeListHead(&Waiters);
+    KeAcquireSpinLock(&Process->PageTableIdleLock, &OldIrql);
+    if (InterlockedCompareExchange(&Process->PageTableIdleHold, 0, 0) != 0)
+    {
+        ASSERT(Process->PageTableIdleOpenEngine == NULL || Process->PageTableIdleOpenEngine == &Ctx->Engines[NodeOrdinal]);
+        Process->PageTableIdleOpenEngine = &Ctx->Engines[NodeOrdinal];
+        Open = TRUE;
+    }
+    VidSchpWakeAddressSpaceWaiters(Adapter, Process, Open, &Waiters, OldIrql);
+}
+
 #define VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS 500
 
 static ULONG
@@ -5183,7 +5566,107 @@ VidSchpResetEngine(
     _In_ ULONG            EngineOrdinal,
     _In_ BOOLEAN          EndTdrDdiDeadline,
     _Out_opt_ PBOOLEAN    PagingAborted,
-    _In_ BOOLEAN          ResetDependents);
+    _In_ BOOLEAN          ResetDependents,
+    _In_ BOOLEAN          HoldAfterReset);
+
+static VOID
+VidSchpAcquireEngineResetLock(
+    _In_ PVIDSCH_CONTEXT Ctx)
+{
+    PAGED_CODE();
+    (VOID)KeWaitForSingleObject(&Ctx->EngineResetLock, Executive, KernelMode, FALSE, NULL);
+    ASSERT(Ctx->EngineResetOwner == NULL);
+    Ctx->EngineResetOwner = KeGetCurrentThread();
+}
+
+static VOID
+VidSchpReleaseEngineResetLock(
+    _In_ PVIDSCH_CONTEXT Ctx)
+{
+    PAGED_CODE();
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
+    Ctx->EngineResetOwner = NULL;
+    (VOID)KeSetEvent(&Ctx->EngineResetLock, IO_NO_INCREMENT, FALSE);
+}
+
+static ULONGLONG
+VidSchpHoldResetGroup(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONGLONG Nodes)
+{
+    LONG64 Previous;
+    LONG64 Seen;
+
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
+    Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, 0, 0);
+    do
+    {
+        Previous = Seen;
+        Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, (LONG64)((ULONGLONG)Previous | Nodes), Previous);
+    } while (Seen != Previous);
+    return Nodes & ~(ULONGLONG)Previous;
+}
+
+static VOID
+VidSchpReleaseHeldEngines(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONGLONG HeldNodes);
+
+static VOID
+VidSchpReleaseResetGroup(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONGLONG GroupNodes,
+    _In_ ULONGLONG HeldNodes)
+{
+    LONG64 Previous;
+    LONG64 Seen;
+    ULONG Node;
+
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
+    ASSERT((HeldNodes & ~GroupNodes) == 0);
+    if (GroupNodes != 0)
+    {
+        Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, 0, 0);
+        do
+        {
+            Previous = Seen;
+            Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, (LONG64)((ULONGLONG)Previous & ~GroupNodes), Previous);
+        } while (Seen != Previous);
+        ASSERT(((ULONGLONG)Previous & GroupNodes) == GroupNodes);
+    }
+    VidSchpReleaseHeldEngines(Ctx, HeldNodes);
+    for (Node = 0; Node < Ctx->EngineCount && Node < 64; ++Node)
+    {
+        if ((GroupNodes & ~HeldNodes & (1ULL << Node)) != 0)
+            (VOID)VidSchpKickEngine(&Ctx->Engines[Node], NULL);
+    }
+}
+
+static VOID
+VidSchpReleaseHeldEngines(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONGLONG HeldNodes)
+{
+    ULONG Node;
+
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
+    for (Node = 0; Node < Ctx->EngineCount && Node < 64; ++Node)
+    {
+        PVIDSCH_ENGINE Engine = &Ctx->Engines[Node];
+        BOOLEAN Released;
+
+        if ((HeldNodes & (1ULL << Node)) == 0)
+            continue;
+        Released = VidSchpTryTransitionEngine(Engine, VidSchEngineResetting, VidSchEngineResetComplete) &&
+                   VidSchpTryTransitionEngine(Engine, VidSchEngineResetComplete,
+                                              VidSchpReadSchedulerState(Ctx) == VidSchSchedulerSuspended
+                                                  ? VidSchEngineSuspended
+                                                  : VidSchEngineIdle);
+        ASSERT(Released);
+        if (Released)
+            (VOID)VidSchpKickEngine(Engine, NULL);
+    }
+}
 
 /* Windows 11 stops the engines the driver ties to the one being reset, and
  * resets the adapter instead when the driver cannot name them. */
@@ -5192,7 +5675,9 @@ VidSchpPrepareToResetEngine(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PVIDSCH_CONTEXT Ctx,
     _In_ ULONG NodeOrdinal,
-    _Out_ PBOOLEAN PagingAborted)
+    _Out_ PBOOLEAN PagingAborted,
+    _Out_ PULONGLONG GroupNodes,
+    _Out_ PULONGLONG HeldNodes)
 {
     DXGKARG_QUERYDEPENDENTENGINEGROUP Query;
     ULONG PreemptionFenceIds[64];
@@ -5206,7 +5691,11 @@ VidSchpPrepareToResetEngine(
     ASSERT(Ctx != NULL);
     ASSERT(NodeOrdinal < Ctx->EngineCount);
     ASSERT(PagingAborted != NULL);
+    ASSERT(GroupNodes != NULL);
+    ASSERT(HeldNodes != NULL);
     *PagingAborted = FALSE;
+    *GroupNodes = 0;
+    *HeldNodes = 0;
 
     if (DXGK_CB_FULL(Adapter, DxgkDdiQueryDependentEngineGroup) == NULL)
         return STATUS_SUCCESS;
@@ -5222,6 +5711,7 @@ VidSchpPrepareToResetEngine(
         return Status;
 
     Nodes = VidSchPolicyDependentNodes(Query.DependentNodeOrdinalMask, NodeOrdinal, Ctx->EngineCount);
+    *GroupNodes = VidSchpHoldResetGroup(Ctx, Nodes);
     RtlZeroMemory(PreemptionFenceIds, sizeof(PreemptionFenceIds));
     for (Node = 0; Node < RTL_NUMBER_OF(PreemptionFenceIds); ++Node)
     {
@@ -5259,11 +5749,18 @@ VidSchpPrepareToResetEngine(
         ASSERT(Node != NodeOrdinal);
         DXGKRNL_ERR("VidSch: engine %lu did not preempt within %u ms; resetting it with engine %lu\n",
                     Node, VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS, NodeOrdinal);
-        Status = VidSchpResetEngine(Adapter, Node, FALSE, &DependentPagingAborted, FALSE);
+        Status = VidSchpResetEngine(Adapter, Node, FALSE, &DependentPagingAborted, FALSE, TRUE);
         if (DependentPagingAborted)
             *PagingAborted = TRUE;
         if (!NT_SUCCESS(Status))
+        {
+            VidSchpReleaseResetGroup(Ctx, *GroupNodes, *HeldNodes);
+            *GroupNodes = 0;
+            *HeldNodes = 0;
             return Status;
+        }
+        ASSERT(VidSchpReadState(&Ctx->Engines[Node]) == VidSchEngineResetting);
+        *HeldNodes |= 1ULL << Node;
     }
     return STATUS_SUCCESS;
 }
@@ -5275,7 +5772,27 @@ VidSchResetEngine(
     _In_ BOOLEAN          EndTdrDdiDeadline,
     _Out_opt_ PBOOLEAN    PagingAborted)
 {
-    return VidSchpResetEngine(Adapter, EngineOrdinal, EndTdrDdiDeadline, PagingAborted, TRUE);
+    PVIDSCH_CONTEXT Ctx;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (PagingAborted != NULL)
+        *PagingAborted = FALSE;
+    if (Adapter == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (!VidSchpAcquireCall(Adapter))
+        return STATUS_DELETE_PENDING;
+    Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+    if (Ctx == NULL || !Ctx->Initialized)
+    {
+        VidSchpReleaseCall(Adapter);
+        return STATUS_NOT_SUPPORTED;
+    }
+    VidSchpAcquireEngineResetLock(Ctx);
+    Status = VidSchpResetEngine(Adapter, EngineOrdinal, EndTdrDdiDeadline, PagingAborted, TRUE, FALSE);
+    VidSchpReleaseEngineResetLock(Ctx);
+    VidSchpReleaseCall(Adapter);
+    return Status;
 }
 
 static NTSTATUS
@@ -5284,9 +5801,12 @@ VidSchpResetEngine(
     _In_ ULONG            EngineOrdinal,
     _In_ BOOLEAN          EndTdrDdiDeadline,
     _Out_opt_ PBOOLEAN    PagingAborted,
-    _In_ BOOLEAN          ResetDependents)
+    _In_ BOOLEAN          ResetDependents,
+    _In_ BOOLEAN          HoldAfterReset)
 {
     PVIDSCH_CONTEXT Ctx;
+    ULONGLONG GroupNodes = 0;
+    ULONGLONG HeldNodes = 0;
     BOOLEAN DependentPagingAborted = FALSE;
     PVIDSCH_ENGINE Engine;
     DXGKARG_RESETENGINE ResetArgs;
@@ -5298,6 +5818,7 @@ VidSchpResetEngine(
     ULONG ResetCount;
     BOOLEAN KmdExclusive = FALSE;
     LONG ResetFaultSequence;
+    LONG WasResetActive;
     BOOLEAN KmdCallAcquired = FALSE;
     NTSTATUS Status;
 
@@ -5316,6 +5837,7 @@ VidSchpResetEngine(
         VidSchpReleaseCall(Adapter);
         return STATUS_NOT_SUPPORTED;
     }
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
     if (EngineOrdinal >= Ctx->EngineCount)
     {
         VidSchpReleaseCall(Adapter);
@@ -5334,7 +5856,8 @@ VidSchpResetEngine(
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_NOT_READY;
     }
-    Status = ResetDependents ? VidSchpPrepareToResetEngine(Adapter, Ctx, EngineOrdinal, &DependentPagingAborted) : STATUS_SUCCESS;
+    ASSERT(!ResetDependents || !HoldAfterReset);
+    Status = ResetDependents ? VidSchpPrepareToResetEngine(Adapter, Ctx, EngineOrdinal, &DependentPagingAborted, &GroupNodes, &HeldNodes) : STATUS_SUCCESS;
     if (DependentPagingAborted && PagingAborted != NULL)
         *PagingAborted = TRUE;
     if (!NT_SUCCESS(Status))
@@ -5348,6 +5871,7 @@ VidSchpResetEngine(
     if (VidSchpReadSchedulerState(Ctx) != VidSchSchedulerRunning && VidSchpReadSchedulerState(Ctx) != VidSchSchedulerSuspended)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpReleaseResetGroup(Ctx, GroupNodes, HeldNodes);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_BUSY;
     }
@@ -5357,6 +5881,7 @@ VidSchpResetEngine(
     {
         KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpReleaseResetGroup(Ctx, GroupNodes, HeldNodes);
         VidSchpReleaseCall(Adapter);
         return STATUS_INVALID_DEVICE_STATE;
     }
@@ -5372,6 +5897,8 @@ VidSchpResetEngine(
      */
     DxgkBeginKmdExclusive(Adapter);
     KmdExclusive = TRUE;
+    WasResetActive = InterlockedExchange(&Adapter->EngineResetActive, 1);
+    ASSERT(WasResetActive == 0);
     KeFlushQueuedDpcs();
     ResetFaultSequence = InterlockedCompareExchange(&Engine->ResetFaultSequence, 0, 0);
     if (EndTdrDdiDeadline)
@@ -5499,25 +6026,28 @@ VidSchpResetEngine(
 
     if (NT_SUCCESS(Status))
     {
-        if (!VidSchpTryTransitionEngine(
+        if (!HoldAfterReset &&
+            (!VidSchpTryTransitionEngine(
                  Engine,
                  VidSchEngineResetting,
                  VidSchEngineResetComplete) ||
-            !VidSchpTryTransitionEngine(
+             !VidSchpTryTransitionEngine(
                  Engine,
                  VidSchEngineResetComplete,
                  VidSchpReadSchedulerState(Ctx) == VidSchSchedulerSuspended
                      ? VidSchEngineSuspended
-                     : VidSchEngineIdle))
+                     : VidSchEngineIdle)))
         {
             Status = STATUS_INVALID_DEVICE_STATE;
             goto ResetFailed;
         }
 
+        InterlockedExchange(&Adapter->EngineResetActive, 0);
         DxgkEndKmdExclusive(Adapter, TRUE);
         KmdExclusive = FALSE;
         VidSchpRetireResetSuffixes(Adapter);
-        (VOID)VidSchpKickEngine(Engine, NULL);
+        if (!HoldAfterReset)
+            (VOID)VidSchpKickEngine(Engine, NULL);
         goto Exit;
     }
 
@@ -5530,11 +6060,15 @@ ResetFailed:
     (VOID)VidSchpForceEngineState(Engine, VidSchEngineError);
     if (KmdExclusive)
     {
+        InterlockedExchange(&Adapter->EngineResetActive, 0);
         DxgkEndKmdExclusive(Adapter, FALSE);
         KmdExclusive = FALSE;
     }
 
 Exit:
+    VidSchpReleaseResetGroup(Ctx, GroupNodes, HeldNodes);
+    if (HeldNodes != 0)
+        VidSchpRetireResetSuffixes(Adapter);
     VidSchpReleaseCall(Adapter);
     return Status;
 }
@@ -5677,17 +6211,20 @@ VidSchPrepareAdapterReset(
         return STATUS_NOT_SUPPORTED;
     }
 
+    VidSchpAcquireEngineResetLock(Ctx);
     ExAcquireFastMutex(&Ctx->LifecycleMutex);
     SchedulerState = VidSchpReadSchedulerState(Ctx);
     if (SchedulerState == VidSchSchedulerResetting)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpReleaseEngineResetLock(Ctx);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_BUSY;
     }
     if (SchedulerState == VidSchSchedulerStopping || SchedulerState == VidSchSchedulerError || SchedulerState == VidSchSchedulerUninitialized)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpReleaseEngineResetLock(Ctx);
         VidSchpReleaseCall(Adapter);
         return STATUS_INVALID_DEVICE_STATE;
     }
@@ -5710,6 +6247,7 @@ VidSchPrepareAdapterReset(
     if (!NT_SUCCESS(Status))
         Ctx->LifecycleState = (LONG)VidSchSchedulerError;
     ExReleaseFastMutex(&Ctx->LifecycleMutex);
+    VidSchpReleaseEngineResetLock(Ctx);
     if (!NT_SUCCESS(Status))
     {
         VidSchpReleaseCall(Adapter);

@@ -1,4 +1,6 @@
 #include <windef.h>
+#include <winuser.h>
+#include <commctrl.h>
 
 #include "resource.h"
 
@@ -7,101 +9,57 @@
 #define REACTOS_STR_ORIGINAL_FILENAME "mmc.exe"
 #include <libernt/version.rc>
 
-LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+IDA_MMC ACCELERATORS
+BEGIN
+    "N", IDM_FILE_NEW, VIRTKEY, CONTROL, NOINVERT
+    "O", IDM_FILE_OPEN, VIRTKEY, CONTROL, NOINVERT
+    "M", IDM_FILE_ADD, VIRTKEY, CONTROL, NOINVERT
+    VK_F4, IDM_FILE_EXIT, VIRTKEY, ALT, NOINVERT
+END
 
 IDI_MAINAPP ICON "resources/mmc.ico"
+IDI_FOLDERICON ICON "resources/folder2.ico"
+IDB_TOOLBAR BITMAP "resources/toolbar.bmp"
 
 MENUGLYPHS RCDATA
 BEGIN
     IDM_FILE_NEW, "document_add_16_regular\0",
     IDM_FILE_OPEN, "folder_open_16_regular\0",
     IDM_FILE_EXIT, "arrow_exit_20_regular\0",
-    IDM_HELP_ABOUT, "info_16_regular\0",
+    IDM_HELP_ABOUT_MMC, "info_16_regular\0",
     IDM_FILE_SAVE, "save_16_regular\0",
-    IDM_FILE_SAVEAS, "save_edit_20_regular\0"
+    IDM_FILE_SAVEAS, "save_edit_20_regular\0",
+    IDM_FILE_ADD, "apps_add_in_20_regular\0",
+    IDM_FILE_OPTIONS, "settings_16_regular\0",
+    IDM_ACTION_NEW, "window_new_16_regular\0",
+    IDM_ACTION_RENAME, "rename_16_regular\0",
+    IDM_ACTION_EXPORT_LIST, "arrow_export_ltr_20_regular\0",
+    IDM_VIEW_COLUMNS, "column_triple_20_regular\0",
+    IDM_VIEW_LARGE_ICONS, "grid_16_regular\0",
+    IDM_VIEW_SMALL_ICONS, "grid_dots_16_regular\0",
+    IDM_VIEW_LIST, "list_16_regular\0",
+    IDM_VIEW_DETAILS, "text_bullet_list_ltr_16_regular\0",
+    IDM_VIEW_CUSTOMIZE, "settings_16_regular\0",
+    IDM_FAVORITES_ADD, "star_add_16_regular\0",
+    IDM_FAVORITES_ORGANIZE, "star_16_regular\0",
+    IDM_WINDOWS_NEW, "window_new_16_regular\0",
+    IDM_WINDOWS_CASCADE, "window_multiple_16_regular\0",
+    IDM_WINDOWS_TILE, "layout_row_two_16_regular\0",
+    IDM_WINDOWS_ARRANGE, "arrow_sort_16_regular\0",
+    IDM_HELP_TOPICS, "question_circle_16_regular\0"
 END
 
 /* UTF-8 */
 #pragma code_page(65001)
 
-#ifdef LANGUAGE_BG_BG
-    #include "lang/bg-BG.rc"
-#endif
-#ifdef LANGUAGE_CA_ES
-    #include "lang/ca-ES.rc"
-#endif
-#ifdef LANGUAGE_CS_CZ
-    #include "lang/cs-CZ.rc"
-#endif
-#ifdef LANGUAGE_DE_DE
-    #include "lang/de-DE.rc"
-#endif
-#ifdef LANGUAGE_EL_GR
-    #include "lang/el-GR.rc"
-#endif
 #ifdef LANGUAGE_EN_US
     #include "lang/en-US.rc"
-#endif
-#ifdef LANGUAGE_ES_ES
-    #include "lang/es-ES.rc"
-#endif
-#ifdef LANGUAGE_FR_FR
-    #include "lang/fr-FR.rc"
-#endif
-#ifdef LANGUAGE_HE_IL
-    #include "lang/he-IL.rc"
-#endif
-#ifdef LANGUAGE_IT_IT
-    #include "lang/it-IT.rc"
 #endif
 #ifdef LANGUAGE_JA_JP
     #include "lang/ja-JP.rc"
 #endif
-#ifdef LANGUAGE_KO_KR
-    #include "lang/ko-KR.rc"
-#endif
-#ifdef LANGUAGE_LT_LT
-    #include "lang/lt-LT.rc"
-#endif
-#ifdef LANGUAGE_MS_MY
-    #include "lang/ms-MY.rc"
-#endif
-#ifdef LANGUAGE_NB_NO
-    #include "lang/no-NO.rc"
-#endif
-#ifdef LANGUAGE_PL_PL
-    #include "lang/pl-PL.rc"
-#endif
-#ifdef LANGUAGE_PT_BR
-    #include "lang/pt-BR.rc"
-#endif
-#ifdef LANGUAGE_RO_RO
-    #include "lang/ro-RO.rc"
-#endif
-#ifdef LANGUAGE_RU_RU
-    #include "lang/ru-RU.rc"
-#endif
-#ifdef LANGUAGE_SK_SK
-    #include "lang/sk-SK.rc"
-#endif
-#ifdef LANGUAGE_SQ_AL
-    #include "lang/sq-AL.rc"
-#endif
-#ifdef LANGUAGE_SV_SE
-    #include "lang/sv-SE.rc"
-#endif
-#ifdef LANGUAGE_TR_TR
-    #include "lang/tr-TR.rc"
-#endif
-#ifdef LANGUAGE_UK_UA
-    #include "lang/uk-UA.rc"
-#endif
 #ifdef LANGUAGE_ZH_CN
     #include "lang/zh-CN.rc"
-#endif
-#ifdef LANGUAGE_ZH_HK
-    #include "lang/zh-HK.rc"
-#endif
-#ifdef LANGUAGE_ZH_TW
-    #include "lang/zh-TW.rc"
 #endif

@@ -1,21 +1,100 @@
 /*
- * PROJECT:     ReactOS Kernel
+ * PROJECT:     LiberNT NTFS File System Driver
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     Source file for the ntfs_new file close APIs
- * COPYRIGHT:   Copyright 2024 Carl Bialorucki <carl.bialorucki@reactos.org>
- *              Copyright 2024 Justin Miller <justin.miller@reactos.org>
+ * PURPOSE:     Release the context of a file object at its last reference
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-
 #include "ntfspch.h"
-
-/* GLOBALS *****************************************************************/
 
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(PAGE, NtfsFsdClose)
 #endif
 
-/* FUNCTIONS ****************************************************************/
+static
+VOID
+NtfsCloseDirectory(_In_ PVolumeContextBlock VolCB,
+                   _In_ PFileContextBlock FileCB)
+{
+    PNtfsDirectory Directory = FileCB->FileDir;
+
+    ASSERT(Directory != NULL);
+    NtfsAcquireMetadata(VolCB);
+    if (!FileCB->FileDirDirect)
+    {
+        ExAcquireFastMutex(&VolCB->DirCacheMutex);
+        if (FileCB->FileDirBorrowed)
+        {
+            ASSERT(VolCB->CachedDirBusy);
+            VolCB->CachedDirBusy = FALSE;
+            Directory = NULL;
+        }
+        ExReleaseFastMutex(&VolCB->DirCacheMutex);
+    }
+    if (Directory)
+        NtfsDirectoryDestroy(Directory);
+    NtfsRemoveOpenLink(VolCB, FileCB);
+    NtfsReleaseMetadata(VolCB);
+}
+
+static
+VOID
+NtfsRetireFileContext(_In_ PVolumeContextBlock VolCB,
+                      _In_ __drv_freesMem(Mem) PFileContextBlock FileCB)
+{
+    ASSERT(((ULONG_PTR)&FileCB->IdleLink & (MEMORY_ALLOCATION_ALIGNMENT - 1)) == 0);
+    if (ExQueryDepthSList(&VolCB->IdleFcbList) < NTFS_MAX_IDLE_FCBS)
+    {
+        InterlockedPushEntrySList(&VolCB->IdleFcbList, &FileCB->IdleLink);
+        return;
+    }
+
+    ExDeleteResourceLite(&FileCB->MainResource);
+    ExDeleteResourceLite(&FileCB->PagingIoResource);
+    ExFreePool(FileCB);
+}
+
+static
+VOID
+NtfsCloseFileContext(_In_ PVolumeContextBlock VolCB,
+                     _Inout_ PFILE_OBJECT FileObject,
+                     _In_ PFileContextBlock FileCB)
+{
+    if (FileObject->PrivateCacheMap)
+        CcUninitializeCacheMap(FileObject, NULL, NULL);
+
+    KeEnterCriticalRegion();
+    if (FileCB->FileDir)
+        NtfsCloseDirectory(VolCB, FileCB);
+    else
+        NtfsRemoveOpenLink(VolCB, FileCB);
+    KeLeaveCriticalRegion();
+
+    if (FileCB->CachedRecord)
+        NtfsReleaseCachedRecord(VolCB, FileCB->CachedRecord);
+    else if (FileCB->FileRec)
+        NtfsFileRecordDestroy(FileCB->FileRec);
+
+    if (FileCB->RequestedStream)
+        ExFreePool(FileCB->RequestedStream);
+
+    NtfsTxfReleaseFileContext(VolCB, FileCB);
+    NtfsPagingFileClose(FileCB);
+
+    if (FileCB->StreamCB)
+        NtfsDereferenceStreamContext(VolCB, FileCB->StreamCB);
+
+    if (FileCB->FileName.Buffer && FileCB->FileName.Buffer != FileCB->InlineFileName)
+        ExFreePool(FileCB->FileName.Buffer);
+    if (FileCB->DirSearchPattern.Buffer)
+        ExFreePoolWithTag(FileCB->DirSearchPattern.Buffer, TAG_NTFS);
+    if (FileCB->NotifyName.Buffer)
+        ExFreePoolWithTag(FileCB->NotifyName.Buffer, TAG_NTFS);
+
+    FileObject->FsContext = NULL;
+    FileObject->FsContext2 = NULL;
+    NtfsRetireFileContext(VolCB, FileCB);
+}
 
 _Function_class_(IRP_MJ_CLOSE)
 _Function_class_(DRIVER_DISPATCH)
@@ -24,129 +103,25 @@ NTAPI
 NtfsFsdClose(_In_ PDEVICE_OBJECT VolumeDeviceObject,
              _Inout_ PIRP Irp)
 {
-    /* Overview:
-     * All instances of a file object have been closed.
-     * Do any processing required and complete the IRP.
-     * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-close
-     */
+    PFILE_OBJECT FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
+    PFileContextBlock FileCB;
 
-    if (VolumeDeviceObject == NtfsDiskFileSystemDeviceObject)
-    {
-        /* DeviceObject represents FileSystem */
-        Irp->IoStatus.Status = STATUS_SUCCESS;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_SUCCESS;
-    }
+    PAGED_CODE();
 
-    /* Perform final teardown of the file object's context. */
+    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
     {
-        PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
-        PFileContextBlock FileCB = NtfsGetFileContext(IrpSp->FileObject);
+        FileCB = NtfsGetFileContext(FileObject);
         if (FileCB)
         {
-            PVolumeContextBlock VolCB =
-                (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-            // Cleanup normally tore the private cache map down already; a
-            // file object closed without one still needs this.
-            if (IrpSp->FileObject->PrivateCacheMap)
-            {
-                CcUninitializeCacheMap(IrpSp->FileObject, NULL, NULL);
-            }
-
-            /* Resources are kept alive with the block; see the reuse path
-             * in create. They are only torn down when it is really freed. */
-
-            KeEnterCriticalRegion();
-            if (FileCB->FileDir)
-            {
-                NtfsAcquireMetadata(VolCB);
-                PVolumeContextBlock Vol =
-                    (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-                PNtfsDirectory Doomed = FileCB->FileDir;
-
-                if (!FileCB->FileDirDirect)
-                {
-                    ExAcquireFastMutex(&Vol->DirCacheMutex);
-                    if (FileCB->FileDirBorrowed)
-                    {
-                        Vol->CachedDirBusy = FALSE;
-                        Doomed = NULL;
-                    }
-                    ExReleaseFastMutex(&Vol->DirCacheMutex);
-                }
-
-                if (Doomed)
-                    NtfsDirectoryDestroy(Doomed);
-                NtfsRemoveOpenLink(VolCB, FileCB);
-                NtfsReleaseMetadata(VolCB);
-            }
-            else
-            {
-                NtfsRemoveOpenLink(VolCB, FileCB);
-            }
-            KeLeaveCriticalRegion();
-
-            /* A cached record outlives this handle and is freed by the cache. */
-            if (FileCB->CachedRecord)
-            {
-                NtfsReleaseCachedRecord(
-                    (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension,
-                    FileCB->CachedRecord);
-            }
-            else if (FileCB->FileRec)
-            {
-                NtfsFileRecordDestroy(FileCB->FileRec);
-            }
-
-            if (FileCB->RequestedStream)
-                ExFreePool(FileCB->RequestedStream);
-
-            NtfsTxfReleaseFileContext(VolCB, FileCB);
-            NtfsPagingFileClose(FileCB);
-
-            if (FileCB->StreamCB)
-            {
-                NtfsDereferenceStreamContext(
-                    (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension,
-                    FileCB->StreamCB);
-            }
-
-            if (FileCB->FileName.Buffer &&
-                FileCB->FileName.Buffer != FileCB->InlineFileName)
-                ExFreePool(FileCB->FileName.Buffer);
-
-            /* The per-open half of the block is zeroed on reuse. */
-            if (FileCB->DirSearchPattern.Buffer)
-                ExFreePoolWithTag(FileCB->DirSearchPattern.Buffer, TAG_NTFS);
-            if (FileCB->NotifyName.Buffer)
-                ExFreePoolWithTag(FileCB->NotifyName.Buffer, TAG_NTFS);
-
-            /* Keep the block, with its resources, for the next open. */
-            {
-                PVolumeContextBlock Vol =
-                    (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-                BOOLEAN Kept = FALSE;
-
-                ASSERT(((ULONG_PTR)&FileCB->IdleLink & (MEMORY_ALLOCATION_ALIGNMENT - 1)) == 0);
-                if (ExQueryDepthSList(&Vol->IdleFcbList) < NTFS_MAX_IDLE_FCBS)
-                {
-                    InterlockedPushEntrySList(&Vol->IdleFcbList, &FileCB->IdleLink);
-                    Kept = TRUE;
-                }
-
-                if (!Kept)
-                {
-                    ExDeleteResourceLite(&FileCB->MainResource);
-                    ExDeleteResourceLite(&FileCB->PagingIoResource);
-                    ExFreePool(FileCB);
-                }
-            }
-            IrpSp->FileObject->FsContext = NULL;
-            IrpSp->FileObject->FsContext2 = NULL;
+            ASSERT(VolumeDeviceObject->DeviceExtension != NULL);
+            NtfsCloseFileContext((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension,
+                                 FileObject,
+                                 FileCB);
         }
     }
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
 }

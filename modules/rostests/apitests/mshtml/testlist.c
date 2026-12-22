@@ -52,10 +52,20 @@ extern void func_DocumentExternal(void);
 extern void func_DocumentFactoryNavigate(void);
 extern void func_DocumentHandlers(void);
 extern void func_DocumentIndirectEval(void);
+extern void func_DocumentFileStyle(void);
+extern void func_DocumentResourceScript(void);
+extern void func_DocumentDeferredScript(void);
 extern void func_DocumentImageLoad(void);
 extern void func_DocumentLoad(void);
 extern void func_DocumentMembers(void);
 extern void func_DocumentScript(void);
+extern void func_DocumentSelectorAlias(void);
+extern void func_DocumentUrlObject(void);
+extern void func_DocumentTokenList(void);
+extern void func_DocumentAnimationSelector(void);
+extern void func_DocumentChildRemoval(void);
+extern void func_DocumentParserBody(void);
+extern void func_DocumentReadySource(void);
 extern void func_DocumentScriptError(void);
 extern void func_DocumentBodyColor(void);
 extern void func_DocumentScrollRender(void);
@@ -134,10 +144,20 @@ const struct test winetest_testlist[] =
     { "DocumentFactoryNavigate", func_DocumentFactoryNavigate },
     { "DocumentHandlers", func_DocumentHandlers },
     { "DocumentIndirectEval", func_DocumentIndirectEval },
+    { "DocumentFileStyle", func_DocumentFileStyle },
+    { "DocumentResourceScript", func_DocumentResourceScript },
+    { "DocumentDeferredScript", func_DocumentDeferredScript },
     { "DocumentImageLoad", func_DocumentImageLoad },
     { "DocumentLoad", func_DocumentLoad },
     { "DocumentMembers", func_DocumentMembers },
     { "DocumentScript", func_DocumentScript },
+    { "DocumentSelectorAlias", func_DocumentSelectorAlias },
+    { "DocumentUrlObject", func_DocumentUrlObject },
+    { "DocumentTokenList", func_DocumentTokenList },
+    { "DocumentAnimationSelector", func_DocumentAnimationSelector },
+    { "DocumentChildRemoval", func_DocumentChildRemoval },
+    { "DocumentParserBody", func_DocumentParserBody },
+    { "DocumentReadySource", func_DocumentReadySource },
     { "DocumentScriptError", func_DocumentScriptError },
     { "DocumentBodyColor", func_DocumentBodyColor },
     { "DocumentScrollRender", func_DocumentScrollRender },

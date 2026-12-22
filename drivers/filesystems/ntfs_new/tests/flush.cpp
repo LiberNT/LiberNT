@@ -14,6 +14,7 @@
 #define _Function_class_(x)
 #define NTAPI
 #define IO_DISK_INCREMENT 1
+#define max(a, b) ((a) > (b) ? (a) : (b))
 #define min(a, b) ((a) < (b) ? (a) : (b))
 
 struct Volume { ULONG BytesPerSector; PNtfsVolume DiskVolume; void *StorageDevice; };
@@ -81,13 +82,18 @@ static NTSTATUS NtfsDiskFlushRangeKm(void*, ULONGLONG Offset, ULONG Length)
     return Record("unexpected-range");
 }
 
+static ULONG RecordNumber = 64;
+static UINT8 SectorsPerCluster = 8;
+#define NtfsFileRecordGetNumber TestFileRecordGetNumber
+static ULONG NtfsFileRecordGetNumber(PNtfsFileRecord) { return RecordNumber; }
+
 #define NtfsVolumeGetSectorsPerCluster TestVolumeGetSectorsPerCluster
 #define NtfsFileRecordGetAllocationSignature TestFileRecordGetAllocationSignature
 #define NtfsFileRecordGetAttribute TestFileRecordGetAttribute
 #define NtfsFileRecordGetDiskRange TestFileRecordGetDiskRange
 #define NtfsFileRecordQueryRetrievalPointers TestFileRecordQueryRetrievalPointers
 
-static UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume) { return 8; }
+static UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume) { return SectorsPerCluster; }
 static ULONGLONG NtfsFileRecordGetAllocationSignature(PNtfsFileRecord) { return 1; }
 static PAttribute NtfsFileRecordGetAttribute(PNtfsFileRecord, AttributeType, PWSTR) { return &Stream; }
 static NTSTATUS NtfsFileRecordGetDiskRange(PNtfsFileRecord, PULONGLONG Offset, PULONG Length)
@@ -186,6 +192,15 @@ int main()
     Stream = {};
     Stream.IsNonResident = FALSE;
     Expect(F, "resident stream", "pages size mft media");
+    RecordNumber = 3;
+    Expect(F, "last of four mirrored records", "pages size blocks media");
+    RecordNumber = 4;
+    Expect(F, "first unmirrored record", "pages size mft media");
+    SectorsPerCluster = 128;
+    RecordNumber = 63;
+    Expect(F, "last mirrored record in a large cluster", "pages size blocks media");
+    RecordNumber = 64;
+    Expect(F, "first unmirrored record after a large cluster", "pages size mft media");
     F.IsVolumeOpen = TRUE;
     Expect(F, "volume flush", "volume media");
     Expect(F, "volume writeback failure", "volume", IoError, "volume");

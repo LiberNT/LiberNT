@@ -18,6 +18,8 @@ add_executable(rdpserver_connect_console "${CMAKE_CURRENT_BINARY_DIR}/connect_co
 target_compile_options(rdpserver_connect_console PRIVATE -Wall -Wextra -Werror)
 add_test(NAME rdpserver.connect_console COMMAND rdpserver_connect_console)
 
+host_c_test(NAME rdpserver.display_interface SOURCE t_display_interface.c COMPONENT rdpserver DEFINES _POSIX_C_SOURCE=200809L WINPR_CRT_H)
+
 set(state_source "${REACTOS_HOST_SOURCE_ROOT}/base/services/rdpserver/sessionstate.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${state_source}")
 file(READ "${state_source}" implementation)

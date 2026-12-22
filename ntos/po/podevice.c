@@ -790,3 +790,44 @@ PoSetSystemWakeDevice(
     ASSERT(DeviceObject != NULL);
     InterlockedExchangePointer((PVOID volatile *)&PopWakeDevice, DeviceObject);
 }
+
+#define POP_DIRECTED_DRIPS_VALID_FLAGS 0x0000003F
+
+NTSTATUS
+NTAPI
+PoDirectedDripsSetDeviceFlags(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONG Flags)
+{
+    PDEVICE_NODE DeviceNode;
+
+    if (DeviceObject == NULL || (Flags & ~POP_DIRECTED_DRIPS_VALID_FLAGS))
+        return STATUS_INVALID_PARAMETER;
+
+    DeviceNode = IoGetDevObjExtension(DeviceObject)->DeviceNode;
+    if (DeviceNode == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    /* TODO: the flags are kept; no directed runtime idle transition reads them */
+    InterlockedOr((volatile LONG *)&DeviceNode->DirectedDripsState.Flags, (LONG)Flags);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+PoDirectedDripsClearDeviceFlags(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONG Flags)
+{
+    PDEVICE_NODE DeviceNode;
+
+    if (DeviceObject == NULL || (Flags & ~POP_DIRECTED_DRIPS_VALID_FLAGS))
+        return STATUS_INVALID_PARAMETER;
+
+    DeviceNode = IoGetDevObjExtension(DeviceObject)->DeviceNode;
+    if (DeviceNode == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    InterlockedAnd((volatile LONG *)&DeviceNode->DirectedDripsState.Flags, ~(LONG)Flags);
+    return STATUS_SUCCESS;
+}

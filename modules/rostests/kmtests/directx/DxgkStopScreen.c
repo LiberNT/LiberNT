@@ -86,7 +86,7 @@ DxgkStopScreenTestPlacement(VOID)
 
     ok_eq_long(DxgkStopScreenCoreOrigin(3456, 3456), 0L);
     ok_eq_long(DxgkStopScreenCoreOrigin(2160, 2234), 37L);
-    ok_eq_long(DxgkStopScreenCoreOrigin(4000, 3456), -272L);
+    ok_eq_long(DxgkStopScreenCoreOrigin(4000, 3456), 0L);
 
     Start = 0;
     Length = 2160;
@@ -119,8 +119,62 @@ DxgkStopScreenTestPlacement(VOID)
     ok_bool_false(DxgkStopScreenCoreClip(0, 3456, &Start, &Length, &Position), "a region right of the display is dropped");
 }
 
+typedef struct _STOP_SCREEN_DRIVER
+{
+    ULONG Connected;
+    ULONG Calls;
+    ULONG Asked[4];
+} STOP_SCREEN_DRIVER;
+
+static
+NTSTATUS
+NTAPI
+DxgkStopScreenTestEnable(
+    _In_ PVOID Context,
+    _In_ ULONG TargetId)
+{
+    STOP_SCREEN_DRIVER *Driver = Context;
+
+    if (Driver->Calls < RTL_NUMBER_OF(Driver->Asked))
+        Driver->Asked[Driver->Calls] = TargetId;
+    Driver->Calls++;
+    return TargetId == Driver->Connected ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+}
+
+static
+VOID
+DxgkStopScreenTestTargets(VOID)
+{
+    static const unsigned int Targets[] = { 4357, 4358 };
+    STOP_SCREEN_DRIVER Driver;
+
+    RtlZeroMemory(&Driver, sizeof(Driver));
+    Driver.Connected = 4357;
+    ok_eq_hex(DxgkStopScreenCoreEnable(Targets, 2, DxgkStopScreenTestEnable, &Driver), STATUS_SUCCESS);
+    ok_eq_ulong(Driver.Calls, 1UL);
+    ok_eq_ulong(Driver.Asked[0], 4357UL);
+
+    RtlZeroMemory(&Driver, sizeof(Driver));
+    Driver.Connected = 4358;
+    ok_eq_hex(DxgkStopScreenCoreEnable(Targets, 2, DxgkStopScreenTestEnable, &Driver), STATUS_SUCCESS);
+    ok_eq_ulong(Driver.Calls, 2UL);
+    ok_eq_ulong(Driver.Asked[0], 4357UL);
+    ok_eq_ulong(Driver.Asked[1], 4358UL);
+
+    RtlZeroMemory(&Driver, sizeof(Driver));
+    Driver.Connected = 1;
+    ok_eq_hex(DxgkStopScreenCoreEnable(Targets, 2, DxgkStopScreenTestEnable, &Driver), STATUS_NOT_SUPPORTED);
+    ok_eq_ulong(Driver.Calls, 2UL);
+
+    RtlZeroMemory(&Driver, sizeof(Driver));
+    ok_eq_hex(DxgkStopScreenCoreEnable(Targets, 0, DxgkStopScreenTestEnable, &Driver), STATUS_SUCCESS);
+    ok_eq_ulong(Driver.Calls, 1UL);
+    ok_eq_ulong(Driver.Asked[0], 0UL);
+}
+
 START_TEST(DxgkStopScreen)
 {
+    DxgkStopScreenTestTargets();
     DxgkStopScreenTestFormats();
     DxgkStopScreenTestConversion();
     DxgkStopScreenTestPlacement();

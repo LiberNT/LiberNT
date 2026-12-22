@@ -5,6 +5,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/compat_runtime_targets.cmake")
 set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     activeds.tlb
     atl100
+    atlthunk
     d3d8thk
     difxapi
     dmusic
@@ -25,6 +26,7 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     stdole2.tlb
     stdole32.tlb
     windows_applicationmodel
+    windows_energy
     windows_system_profile_systemid
     windows_web_http
     winsqlite3
