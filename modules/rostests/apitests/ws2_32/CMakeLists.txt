@@ -14,6 +14,7 @@ list(APPEND SOURCE
     UdpDisconnect.c
     DuplicateSocketInherit.c
     GetAddrInfoEx.c
+    Ipv6Literal.c
     MulticastInterface.c
     MulticastLoopback.c
     AcceptNullAddress.c
