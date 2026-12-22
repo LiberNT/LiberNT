@@ -27,7 +27,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
 
 ULONG WINAPI DrvQueryAdapterPopulationUniqueness(void);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT dxgi_factory_create_warp_adapter(unsigned int flags, REFIID iid, void **adapter);
 #endif
 
@@ -64,7 +64,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_QueryInterface(IWineDXGIFactory *i
         *out = iface;
         return S_OK;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(iid, &IID_IDXGIFactoryMedia))
     {
         IUnknown_AddRef(iface);
@@ -101,11 +101,11 @@ static ULONG STDMETHODCALLTYPE dxgi_factory_Release(IWineDXGIFactory *iface)
         if (factory->device_window)
             DestroyWindow(factory->device_window);
 
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
         wined3d_decref(factory->wined3d);
 #endif
         dxgi_private_store_cleanup(&factory->private_store);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         dxgi_status_stop(factory->adapters_watch, &factory->display_watch);
         dxgi_status_list_cleanup(&factory->adapters_changed);
         dxgi_status_list_cleanup(&factory->occlusion);
@@ -157,7 +157,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_GetParent(IWineDXGIFactory *iface,
     return E_NOINTERFACE;
 }
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 static HRESULT dxgi_factory_enum_adapter(IWineDXGIFactory *iface, UINT adapter_idx,
         DXGI_GPU_PREFERENCE preference, IDXGIAdapter1 **adapter)
 #else
@@ -167,7 +167,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
 {
     struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
     struct dxgi_adapter *adapter_object;
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     UINT adapter_count;
 #else
     DXGI_GPU_PREFERENCE user_preference = dxgi_get_user_gpu_preference();
@@ -181,7 +181,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
     if (!adapter)
         return DXGI_ERROR_INVALID_CALL;
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (user_preference != DXGI_GPU_PREFERENCE_UNSPECIFIED)
         preference = user_preference;
     if (FAILED(hr = dxgi_get_wddm_adapter(factory, adapter_idx, preference, &adapter_idx, &luid, &foreign)))
@@ -193,7 +193,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
 #endif
     {
         *adapter = NULL;
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
         return hr;
 #else
         return DXGI_ERROR_NOT_FOUND;
@@ -205,7 +205,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
         *adapter = NULL;
         return hr;
     }
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     adapter_object->wddm_luid = luid;
     adapter_object->wddm_foreign = foreign;
 #endif
@@ -217,7 +217,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
     return S_OK;
 }
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *iface,
         UINT adapter_idx, IDXGIAdapter1 **adapter)
 {
@@ -233,7 +233,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters(IWineDXGIFactory *ifa
     return dxgi_factory_EnumAdapters1(iface, adapter_idx, (IDXGIAdapter1 **)adapter);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void dxgi_factory_set_association(struct dxgi_factory *factory, HWND window, UINT flags)
 {
     struct dxgi_window_association *associations;
@@ -304,23 +304,23 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_MakeWindowAssociation(IWineDXGIFac
 
     if (!window)
     {
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
         wined3d_unregister_windows(factory->wined3d);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         dxgi_factory_set_association(factory, NULL, 0);
 #endif
         return S_OK;
     }
 
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (!wined3d_register_window(factory->wined3d, window, NULL, flags))
         return E_FAIL;
 #else
     if (!IsWindow(window))
         return DXGI_ERROR_INVALID_CALL;
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dxgi_factory_set_association(factory, window, flags);
 #endif
 
@@ -547,7 +547,7 @@ static void STDMETHODCALLTYPE dxgi_factory_UnregisterOcclusionStatus(IWineDXGIFa
     dxgi_status_list_remove(&factory->occlusion, cookie);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT dxgi_factory_create_composition_swapchain(IWineDXGIFactory *iface, IUnknown *device,
         const DXGI_SWAP_CHAIN_DESC1 *desc, UINT video_flags, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
 {
@@ -590,7 +590,7 @@ static HRESULT dxgi_factory_create_composition_swapchain(IWineDXGIFactory *iface
 static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
         IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, device %p, desc %p, output %p, swapchain %p.\n", iface, device, desc, output, swapchain);
 
     return dxgi_factory_create_composition_swapchain(iface, device, desc, 0, output, swapchain);
@@ -656,7 +656,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapterByLuid(IWineDXGIFactory
 static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumWarpAdapter(IWineDXGIFactory *iface,
         REFIID iid, void **adapter)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IDXGIAdapter1 *adapter_object;
     unsigned int i;
 
@@ -748,7 +748,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapterByGpuPreference(IWineDX
     TRACE("iface %p, adapter_idx %u, gpu_preference %#x, iid %s, adapter %p.\n",
             iface, adapter_idx, gpu_preference, debugstr_guid(iid), adapter);
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (FAILED(hr = dxgi_factory_enum_adapter(iface, adapter_idx, gpu_preference, &adapter_object)))
         return hr;
 #else
@@ -787,7 +787,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_UnregisterAdaptersChangedEvent(IWi
     return dxgi_status_list_remove(&factory->adapters_changed, cookie) ? S_OK : DXGI_ERROR_NOT_FOUND;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline struct dxgi_factory *impl_from_IDXGIFactoryMedia(IDXGIFactoryMedia *iface)
 {
     return CONTAINING_RECORD(iface, struct dxgi_factory, IDXGIFactoryMedia_iface);
@@ -915,7 +915,7 @@ struct dxgi_factory *unsafe_impl_from_IDXGIFactory(IDXGIFactory *iface)
     return factory;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static CRITICAL_SECTION dxgi_driver_call_cs;
 static CRITICAL_SECTION_DEBUG dxgi_driver_call_cs_debug =
 {
@@ -931,11 +931,11 @@ static CRITICAL_SECTION dxgi_driver_call_cs = { &dxgi_driver_call_cs_debug, -1, 
  * thread may hold the WineD3D lock while it waits on that driver. */
 void dxgi_factory_lock(const struct dxgi_factory *factory)
 {
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     (void)factory;
     dxgi_lock();
 #else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (factory->driver_call)
     {
         EnterCriticalSection(&dxgi_driver_call_cs);
@@ -948,11 +948,11 @@ void dxgi_factory_lock(const struct dxgi_factory *factory)
 
 void dxgi_factory_unlock(const struct dxgi_factory *factory)
 {
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     (void)factory;
     dxgi_unlock();
 #else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (factory->driver_call)
     {
         LeaveCriticalSection(&dxgi_driver_call_cs);
@@ -963,7 +963,7 @@ void dxgi_factory_unlock(const struct dxgi_factory *factory)
 #endif
 }
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
 {
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
@@ -1017,7 +1017,7 @@ HRESULT WINAPI RosDxgiCreateNullAdapter(REFIID iid, void **adapter)
     return dxgi_factory_create_warp_adapter(0, iid, adapter);
 }
 #else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static struct wined3d *dxgi_cached_wined3d;
 static BOOL dxgi_wined3d_initialized;
 /* Protected by the recursive WineD3D mutex. ICD pixel-format initialization
@@ -1052,13 +1052,13 @@ static BOOL dxgi_is_icd_initializing(void)
 static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
 {
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
 #endif
     factory->refcount = 1;
     wined3d_private_store_init(&factory->private_store);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A driver queries DXGI from inside its own entry points, possibly while
      * another thread holds the WineD3D lock and waits on this one, so its
      * uncached enumeration object is built without that lock. */
@@ -1075,7 +1075,7 @@ static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
     }
 #endif
     dxgi_factory_lock(factory);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dxgi_wined3d_initializing_thread == GetCurrentThreadId())
     {
         /* The ICD needs adapter metadata to finish loading. WGL cannot
@@ -1105,14 +1105,14 @@ static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT dxgi_factory_init_software(struct dxgi_factory *factory, unsigned int flags)
 {
     if (!(flags & WINED3D_NULL_DRIVER))
         return DXGI_ERROR_UNSUPPORTED;
 
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
 #endif
     factory->refcount = 1;
@@ -1175,7 +1175,7 @@ HRESULT WINAPI RosDxgiCreateNullAdapter(REFIID iid, void **adapter)
 #endif
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI RosDxgiIsNullAdapter(IDXGIAdapter *iface)
 {
     IWineDXGIAdapter *wine_adapter;

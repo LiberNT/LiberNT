@@ -150,6 +150,53 @@ DxgkBeginKmdTransactionAfterReset(
 }
 
 BOOLEAN
+DxgkBeginKmdTransactionAcrossEngineReset(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    LARGE_INTEGER Slice;
+    NTSTATUS WaitStatus;
+    BOOLEAN RetriedOpen = FALSE;
+    BOOLEAN StillBlocked;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    Slice.QuadPart = -(LONGLONG)(10 * 1000 * 10);
+    while (!DxgkBeginKmdTransaction(Adapter))
+    {
+        ASSERT(Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread());
+        ASSERT(Adapter->KmdTransactionOwnerThread != PsGetCurrentThread());
+        if (Adapter->State != DxgkAdapterStateStarted ||
+            InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0 ||
+            InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0 ||
+            InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 ||
+            InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0)
+        {
+            return FALSE;
+        }
+        if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+        {
+            if (RetriedOpen)
+                return FALSE;
+            RetriedOpen = TRUE;
+            continue;
+        }
+        RetriedOpen = FALSE;
+        WaitStatus = KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, &Slice);
+        if (WaitStatus == STATUS_SUCCESS || WaitStatus == STATUS_ABANDONED)
+        {
+            StillBlocked = InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) != 0;
+            KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
+            if (StillBlocked)
+                return FALSE;
+            continue;
+        }
+        if (InterlockedCompareExchange(&Adapter->EngineResetActive, 0, 0) == 0)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+BOOLEAN
 DxgkBeginKmdTransactionPastMonitorPower(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {

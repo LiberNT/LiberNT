@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_Claims(void);
+extern void func_CustomProperty(void);
 extern void func_KeyStorage(void);
 extern void func_LegacyCiphers(void);
 extern void func_ProtectSecret(void);
@@ -12,6 +13,7 @@ extern void func_StorageProviders(void);
 const struct test winetest_testlist[] =
 {
     { "Claims", func_Claims },
+    { "CustomProperty", func_CustomProperty },
     { "KeyStorage", func_KeyStorage },
     { "KeyStorageChild", func_KeyStorageChild },
     { "LegacyCiphers", func_LegacyCiphers },

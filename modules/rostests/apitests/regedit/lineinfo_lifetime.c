@@ -56,6 +56,17 @@ static void DestroyTestWindow(HWND Window)
         DestroyWindow(Window);
 }
 
+static void DestroyTestWindows(HWND ParentWindow, HWND TreeWindow, HWND AddressWindow)
+{
+    DestroyTestWindow(g_pChildWnd != NULL ? g_pChildWnd->hListWnd : NULL);
+    DestroyTestWindow(TreeWindow);
+    DestroyTestWindow(AddressWindow);
+    DestroyTestWindow(hStatusBar);
+    DestroyTestWindow(ParentWindow);
+    free(g_pChildWnd);
+    g_pChildWnd = NULL;
+}
+
 START_TEST(lineinfo_lifetime)
 {
     static const WCHAR AlphaData[] = L"first";
@@ -134,7 +145,10 @@ START_TEST(lineinfo_lifetime)
     g_pChildWnd = calloc(1, sizeof(*g_pChildWnd));
     ok(g_pChildWnd != NULL, "failed to allocate ChildWnd\n");
     if (g_pChildWnd == NULL)
-        goto cleanup;
+    {
+        DestroyTestWindows(ParentWindow, TreeWindow, AddressWindow);
+        return;
+    }
 
     g_pChildWnd->hWnd = ParentWindow;
     g_pChildWnd->hTreeWnd = TreeWindow;
@@ -178,7 +192,10 @@ START_TEST(lineinfo_lifetime)
     }
     ok(KeyCreated, "failed to create a fresh test key, last error %ld\n", Result);
     if (!KeyCreated)
-        goto cleanup;
+    {
+        DestroyTestWindows(ParentWindow, TreeWindow, AddressWindow);
+        return;
+    }
 
     Result = RegSetValueExW(Key,
                             L"Alpha",
@@ -227,14 +244,7 @@ START_TEST(lineinfo_lifetime)
         ok_eq_uint(LineinfoAllocFreeCount(TRUE), LineinfoAllocCount(TRUE));
     }
 
-cleanup:
     if (KeyCreated)
         RegDeleteKeyW(HKEY_CURRENT_USER, KeyPath);
-    DestroyTestWindow(g_pChildWnd != NULL ? g_pChildWnd->hListWnd : NULL);
-    DestroyTestWindow(TreeWindow);
-    DestroyTestWindow(AddressWindow);
-    DestroyTestWindow(hStatusBar);
-    DestroyTestWindow(ParentWindow);
-    free(g_pChildWnd);
-    g_pChildWnd = NULL;
+    DestroyTestWindows(ParentWindow, TreeWindow, AddressWindow);
 }

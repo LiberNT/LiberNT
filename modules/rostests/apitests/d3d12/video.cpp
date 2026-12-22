@@ -22,11 +22,7 @@ static void TestDecodeList(ID3D12Device *device)
 
     queue_desc.Type = D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE;
     hr = device->CreateCommandQueue(&queue_desc, __uuidof(ID3D12CommandQueue), reinterpret_cast<void **>(&queue));
-    if (FAILED(hr))
-    {
-        skip("no video decode queue: %#lx\n", hr);
-        return;
-    }
+    ok(hr == S_OK && queue, "video decode queue: %#lx\n", hr);
     hr = device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE, __uuidof(ID3D12CommandAllocator),
             reinterpret_cast<void **>(&allocator));
     ok(hr == S_OK && allocator, "video decode allocator: %#lx\n", hr);
@@ -74,7 +70,7 @@ static void TestDecodeList(ID3D12Device *device)
 }
 
 static ID3D12Resource *CreateVideoTextureSize(ID3D12Device *device, DXGI_FORMAT format, UINT width, UINT height,
-        D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state)
+        D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state, UINT16 slices = 1)
 {
     D3D12_HEAP_PROPERTIES heap = {};
     D3D12_RESOURCE_DESC desc = {};
@@ -85,7 +81,7 @@ static ID3D12Resource *CreateVideoTextureSize(ID3D12Device *device, DXGI_FORMAT 
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     desc.Width = width;
     desc.Height = height;
-    desc.DepthOrArraySize = 1;
+    desc.DepthOrArraySize = slices;
     desc.MipLevels = 1;
     desc.Format = format;
     desc.SampleDesc.Count = 1;
@@ -715,7 +711,8 @@ static void TestEncodeFrame(ID3D12VideoEncoder *encoder, ID3D12VideoEncoderHeap 
             D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
     recon = CreateVideoTextureSize(context.device, DXGI_FORMAT_NV12, setup->resolution.Width, setup->resolution.Height,
             D3D12_RESOURCE_FLAG_VIDEO_ENCODE_REFERENCE_ONLY | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE,
-            D3D12_RESOURCE_STATE_COMMON);
+            D3D12_RESOURCE_STATE_COMMON,
+            setup->support.SupportFlags & D3D12_VIDEO_ENCODER_SUPPORT_FLAG_RECONSTRUCTED_FRAMES_REQUIRE_TEXTURE_ARRAYS ? 2 : 1);
     bitstream = CreateVideoBuffer(context.device, D3D12_HEAP_TYPE_DEFAULT, bitstream_size, D3D12_RESOURCE_STATE_COMMON);
     hw_metadata = CreateVideoBuffer(context.device, D3D12_HEAP_TYPE_DEFAULT, metadata_size ? metadata_size : 4096,
             D3D12_RESOURCE_STATE_COMMON);

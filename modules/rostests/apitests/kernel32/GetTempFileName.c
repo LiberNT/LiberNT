@@ -26,6 +26,31 @@ static UINT ParseTempName(PCWSTR Dir, PCWSTR Name, PCWSTR Prefix, BOOL *Valid)
     return wcstoul(p, NULL, 16);
 }
 
+static void TestUniqueWord(PCWSTR Dir)
+{
+    WCHAR Name[MAX_PATH];
+    UINT Id, Parsed;
+    BOOL Valid;
+
+    Id = GetTempFileNameW(Dir, L"abc", 0x11234, Name);
+    ok(Id == 0x1234, "Expected the low word, got %x\n", Id);
+    if (Id)
+    {
+        Parsed = ParseTempName(Dir, Name, L"abc", &Valid);
+        ok(Valid && Parsed == 0x1234, "unexpected name '%S'\n", Name);
+        ok(GetFileAttributesW(Name) == INVALID_FILE_ATTRIBUTES, "file '%S' was created\n", Name);
+    }
+
+    Id = GetTempFileNameW(Dir, L"abc", 0x10000, Name);
+    ok(Id && Id <= 0xffff, "Expected a generated identifier, got %x\n", Id);
+    if (Id)
+    {
+        Parsed = ParseTempName(Dir, Name, L"abc", &Valid);
+        ok(Valid && Parsed == Id, "unexpected name '%S' for id %x\n", Name, Id);
+        ok(GetFileAttributesW(Name) != INVALID_FILE_ATTRIBUTES, "file '%S' was not created\n", Name);
+    }
+}
+
 static void CleanupDir(PCWSTR Dir)
 {
     WCHAR Pattern[MAX_PATH], Path[MAX_PATH];
@@ -50,26 +75,46 @@ START_TEST(GetTempFileName)
 {
     WCHAR TempPath[MAX_PATH], Dir[MAX_PATH], Name[MAX_PATH], Blocker[MAX_PATH];
     UINT First, Id, Parsed, i;
+    DWORD Length, Error;
     HANDLE File;
     BOOL Valid;
 
-    ok(GetTempPathW(ARRAYSIZE(TempPath), TempPath) != 0, "GetTempPathW failed, error %lu\n", GetLastError());
-    StringCchPrintfW(Dir, ARRAYSIZE(Dir), L"%sGetTempFileName_%lx", TempPath, GetCurrentProcessId());
-    CleanupDir(Dir);
-    if (!CreateDirectoryW(Dir, NULL))
-    {
-        skip("CreateDirectoryW(%S) failed, error %lu\n", Dir, GetLastError());
+    Length = GetTempPathW(ARRAYSIZE(TempPath), TempPath);
+    ok(Length && Length < ARRAYSIZE(TempPath), "GetTempPathW returned %lu, error %lu\n", Length, GetLastError());
+    if (!Length || Length >= ARRAYSIZE(TempPath))
         return;
+
+    for (i = 0; ; ++i)
+    {
+        if (FAILED(StringCchPrintfW(Dir, ARRAYSIZE(Dir), L"%sGetTempFileName_%lx_%x",
+                                    TempPath, GetCurrentProcessId(), i)) || wcslen(Dir) > MAX_PATH - 14)
+        {
+            skip("Temporary directory path is too long\n");
+            return;
+        }
+        if (CreateDirectoryW(Dir, NULL))
+            break;
+        Error = GetLastError();
+        if (Error != ERROR_ALREADY_EXISTS || i == MAXDWORD)
+        {
+            skip("CreateDirectoryW(%S) failed, error %lu\n", Dir, Error);
+            return;
+        }
     }
 
     Id = GetTempFileNameW(Dir, L"abc", 0x1234, Name);
     ok(Id == 0x1234, "GetTempFileNameW returned %x\n", Id);
+    if (!Id)
+        goto cleanup;
     Parsed = ParseTempName(Dir, Name, L"abc", &Valid);
     ok(Valid && Parsed == 0x1234, "unexpected name '%S'\n", Name);
     ok(GetFileAttributesW(Name) == INVALID_FILE_ATTRIBUTES, "file '%S' was created\n", Name);
 
+    TestUniqueWord(Dir);
     First = GetTempFileNameW(Dir, L"abc", 0, Name);
     ok(First != 0, "GetTempFileNameW failed, error %lu\n", GetLastError());
+    if (!First)
+        goto cleanup;
     Parsed = ParseTempName(Dir, Name, L"abc", &Valid);
     ok(Valid && Parsed == First, "unexpected name '%S' for id %x\n", Name, First);
     ok(GetFileAttributesW(Name) != INVALID_FILE_ATTRIBUTES, "file '%S' was not created\n", Name);
@@ -86,10 +131,13 @@ START_TEST(GetTempFileName)
     {
         Id = GetTempFileNameW(Dir, L"abc", 0, Name);
         ok(Id != 0, "GetTempFileNameW failed, error %lu\n", GetLastError());
+        if (!Id)
+            continue;
         Parsed = ParseTempName(Dir, Name, L"abc", &Valid);
         ok(Valid && Parsed == Id, "unexpected name '%S' for id %x\n", Name, Id);
         ok(GetFileAttributesW(Name) != INVALID_FILE_ATTRIBUTES, "file '%S' was not created\n", Name);
     }
 
+cleanup:
     CleanupDir(Dir);
 }

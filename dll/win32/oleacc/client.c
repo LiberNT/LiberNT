@@ -32,7 +32,7 @@ typedef struct {
     IOleWindow IOleWindow_iface;
     IEnumVARIANT IEnumVARIANT_iface;
     IServiceProvider IServiceProvider_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IAccIdentity IAccIdentity_iface;
 #endif
 
@@ -119,7 +119,7 @@ static HRESULT WINAPI Client_QueryInterface(IAccessible *iface, REFIID riid, voi
         *ppv = &This->IEnumVARIANT_iface;
     }else if(IsEqualIID(riid, &IID_IServiceProvider)) {
         *ppv = &This->IServiceProvider_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }else if(IsEqualIID(riid, &IID_IAccIdentity)) {
         *ppv = &This->IAccIdentity_iface;
 #endif
@@ -907,7 +907,7 @@ static const struct win_class_data classes[] = {
     {NULL}
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline Client* impl_from_Client_AccIdentity(IAccIdentity *iface)
 {
     return CONTAINING_RECORD(iface, Client, IAccIdentity_iface);
@@ -966,7 +966,7 @@ HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
     client->IOleWindow_iface.lpVtbl = &ClientOleWindowVtbl;
     client->IEnumVARIANT_iface.lpVtbl = &ClientEnumVARIANTVtbl;
     client->IServiceProvider_iface.lpVtbl = &ClientServiceProviderVtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     client->IAccIdentity_iface.lpVtbl = &ClientAccIdentityVtbl;
 #endif
     client->ref = 1;

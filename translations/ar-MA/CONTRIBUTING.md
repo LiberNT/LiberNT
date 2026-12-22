@@ -47,7 +47,7 @@ Windows 11 هو مرجع التوافق. قبل البدء في عمل كبير�
 
 ### شيفرة الأطراف الثالثة
 
-المكونات المتزامنة مع Wine مذكورة في [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt)، وبقية شيفرة الأطراف الثالثة في [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt). ضع تغييرات LiberNT على تلك الشيفرة داخل ‎`#ifdef __REACTOS__`‎، مع إبقاء الشيفرة الأصلية في فرع ‎`#else`‎، حتى تحافظ عليها المزامنة التالية.
+المكونات المتزامنة مع Wine مذكورة في [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt)، وبقية شيفرة الأطراف الثالثة في [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt). ضع تغييرات LiberNT على تلك الشيفرة داخل ‎`#ifdef __LIBERNT__`‎، مع إبقاء الشيفرة الأصلية في فرع ‎`#else`‎، حتى تحافظ عليها المزامنة التالية.
 
 ## كيف تساهم؟
 

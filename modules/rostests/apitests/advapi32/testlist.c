@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_TraceCallback(void);
+extern void func_TraceClassDelivery(void);
 extern void func_BcdStoreAccess(void);
 extern void func_SamHiveAccess(void);
 extern void func_AddMandatoryAce(void);
@@ -22,6 +23,7 @@ extern void func_DssSessionKeys(void);
 extern void func_DuplicateTokenEx(void);
 extern void func_EnableTraceEx(void);
 extern void func_EnumerateTraceGuidsEx(void);
+extern void func_EventLogDefaults(void);
 extern void func_eventlog_supp(void);
 extern void func_Hash(void);
 extern void func_HKEY_CLASSES_ROOT(void);
@@ -49,6 +51,7 @@ extern void func_MaximumAllowedServiceAccess(void);
 extern void func_NotifyBootConfigStatus(void);
 extern void func_WindowsVersionValues(void);
 extern void func_OpenTrace(void);
+extern void func_KernelLogger(void);
 extern void func_PrivilegeNames(void);
 extern void func_QueryServiceConfig(void);
 extern void func_QueryServiceConfig2(void);
@@ -56,6 +59,7 @@ extern void func_QueryServiceSidType(void);
 extern void func_RegCreateKeyBackupRestore(void);
 extern void func_RegCreateKeyEx(void);
 extern void func_RegCreateKeyTransacted(void);
+extern void func_RegDeleteKeyTransacted(void);
 extern void func_RegDamagedHive(void);
 extern void func_RegDisablePredefinedCache(void);
 extern void func_RegEnumKey(void);
@@ -71,7 +75,9 @@ extern void func_RegOpenKeyTransacted(void);
 extern void func_RegOverridePredefKey(void);
 extern void func_RegQueryInfoKey(void);
 extern void func_PerfData(void);
+extern void func_RegGetValue(void);
 extern void func_RegQueryValueExW(void);
+extern void func_RegSetValueEx(void);
 extern void func_RestrictedTokenUser(void);
 extern void func_RtlEncryptMemory(void);
 extern void func_SaferIdentifyLevel(void);
@@ -96,6 +102,7 @@ extern void func_SechostExports(void);
 extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
+extern void func_ServiceRemovalNotify(void);
 extern void func_TriggerInfo(void);
 extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
@@ -120,6 +127,7 @@ extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
     { "TraceCallback", func_TraceCallback },
+    { "TraceClassDelivery", func_TraceClassDelivery },
     { "BcdStoreAccess", func_BcdStoreAccess },
     { "SamHiveAccess", func_SamHiveAccess },
     { "AddMandatoryAce", func_AddMandatoryAce },
@@ -139,6 +147,7 @@ const struct test winetest_testlist[] =
     { "DuplicateTokenEx", func_DuplicateTokenEx },
     { "EnableTraceEx", func_EnableTraceEx },
     { "EnumerateTraceGuidsEx", func_EnumerateTraceGuidsEx },
+    { "EventLogDefaults", func_EventLogDefaults },
     { "eventlog_supp", func_eventlog_supp },
     { "Hash", func_Hash },
     { "HKEY_CLASSES_ROOT", func_HKEY_CLASSES_ROOT },
@@ -166,6 +175,7 @@ const struct test winetest_testlist[] =
     { "NotifyBootConfigStatus", func_NotifyBootConfigStatus },
     { "WindowsVersionValues", func_WindowsVersionValues },
     { "OpenTrace", func_OpenTrace },
+    { "KernelLogger", func_KernelLogger },
     { "PrivilegeNames", func_PrivilegeNames },
     { "QueryServiceConfig", func_QueryServiceConfig },
     { "QueryServiceConfig2", func_QueryServiceConfig2 },
@@ -173,6 +183,7 @@ const struct test winetest_testlist[] =
     { "RegCreateKeyBackupRestore", func_RegCreateKeyBackupRestore },
     { "RegCreateKeyEx", func_RegCreateKeyEx },
     { "RegCreateKeyTransacted", func_RegCreateKeyTransacted },
+    { "RegDeleteKeyTransacted", func_RegDeleteKeyTransacted },
     { "RegDamagedHive", func_RegDamagedHive },
     { "RegDisablePredefinedCache", func_RegDisablePredefinedCache },
     { "RegEnumKey", func_RegEnumKey },
@@ -188,7 +199,9 @@ const struct test winetest_testlist[] =
     { "RegOpenKeyTransacted", func_RegOpenKeyTransacted },
     { "RegOverridePredefKey", func_RegOverridePredefKey },
     { "PerfData", func_PerfData },
+    { "RegGetValue", func_RegGetValue },
     { "RegQueryValueExW", func_RegQueryValueExW },
+    { "RegSetValueEx", func_RegSetValueEx },
     { "RestrictedTokenUser", func_RestrictedTokenUser },
     { "RtlEncryptMemory", func_RtlEncryptMemory },
     { "SaferIdentifyLevel", func_SaferIdentifyLevel },
@@ -213,6 +226,7 @@ const struct test winetest_testlist[] =
     { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
+    { "ServiceRemovalNotify", func_ServiceRemovalNotify },
     { "TriggerInfo", func_TriggerInfo },
     { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },

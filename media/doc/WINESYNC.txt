@@ -35,6 +35,7 @@ sdk/include/dxsdk/dpaddr.h      # Synced to Wine-11.23
 sdk/include/dxsdk/dplay8.h      # Synced to Wine-11.23
 sdk/include/dxsdk/dplobby8.h    # Synced to Wine-11.23
 sdk/include/dxsdk/dvoice.h      # Synced to Wine-11.23
+sdk/include/psdk/atlthunk.h     # Synced to Wine-11.14
 sdk/include/psdk/gamingtcui.h   # Synced to Wine-11.23
 sdk/include/psdk/msasn1.h       # Synced to Wine-11.13-83-ge8781e7c8d0
 sdk/include/psdk/rpcproxy.h     # Synced to Wine-11.14
@@ -121,7 +122,7 @@ dll/directx/wine/msvproc        # Synced to Wine-11.21 (LiberNT pixel conversion
 dll/directx/wine/qcap           # Synced to Wine-11.14
 dll/directx/wine/qedit          # Synced to Wine-11.14
 dll/directx/wine/quartz         # Synced to Wine-11.14
-dll/directx/wine/wined3d        # Synced to Wine-11.14 (LiberNT GLSL fixes under __REACTOS__)
+dll/directx/wine/wined3d        # Synced to Wine-11.14 (LiberNT GLSL fixes under __LIBERNT__)
 dll/directx/wine/winegstreamer  # Synced to Wine-11.14 (LiberNT native parser backend)
 dll/directx/wine/x3daudio1_0    # Synced to Wine-11.14
 dll/directx/wine/x3daudio1_1    # Synced to Wine-11.14
@@ -166,6 +167,7 @@ dll/win32/appxdeploymentclient # Synced to Wine-11.13
 dll/win32/atl                 # Synced to Wine-11.14
 dll/win32/atl80               # Synced to Wine-11.14
 dll/win32/atl100              # Synced to Wine-11.14
+dll/win32/atlthunk            # Synced to Wine-11.14
 dll/win32/avifil32            # Synced to Wine-11.14
 dll/win32/concrt140             # Synced to Wine-11.14
 dll/win32/gameinput             # Synced to Wine-11.23
@@ -250,6 +252,7 @@ dll/win32/mpr                 # Synced to Wine-11.14
 dll/win32/mprapi              # Synced to Wine-11.14
 dll/win32/msacm32             # Synced to Wine-11.14
 dll/win32/msacm32.drv         # Synced to Wine-11.14
+dll/win32/msado15             # Synced to Wine-11.23 (also msado15_backcompat.idl, msdasc.idl, msdaguid.h, msdasql.h and oledberr.h)
 dll/win32/msadp32.acm         # Synced to Wine-11.14
 dll/win32/msasn1             # Synced to Wine-11.13-83-ge8781e7c8d0 (main.c adds the stdlib.h include)
 dll/win32/mscat32             # Synced to Wine-11.14

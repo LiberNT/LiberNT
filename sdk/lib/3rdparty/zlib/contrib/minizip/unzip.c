@@ -465,7 +465,7 @@ local unzFile unzOpenInternal(const void *path,
 
     us.z_filefunc.zseek32_file = NULL;
     us.z_filefunc.ztell32_file = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (pzlib_filefunc64_32_def==NULL)
         return NULL;
 #else
@@ -630,7 +630,7 @@ local unzFile unzOpenInternal(const void *path,
 }
 
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 extern unzFile ZEXPORT unzOpen2(const char *path,
                                 zlib_filefunc_def* pzlib_filefunc32_def) {
     if (pzlib_filefunc32_def != NULL)

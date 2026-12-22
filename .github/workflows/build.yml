@@ -141,6 +141,7 @@ jobs:
         key: ${{env.CCACHE_KEY}}${{github.run_id}}-${{github.run_attempt}}
         restore-keys: |
           ${{env.CCACHE_KEY}}
+          ccache-${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
 
     - name: Set ccache settings
       run: |
@@ -163,7 +164,6 @@ jobs:
         [ "${{matrix.compiler}}" = "clang" ] && FLAGS="$FLAGS --clang"
         [ "${{matrix.compiler}}" = "gcc" ] && FLAGS="$FLAGS --gcc"
         [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DLNTCONFIG_PROFILE=${{matrix.profile}}"
-        [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64|arm64) FLAGS="$FLAGS -DMESA_SOFTGPU_D3D=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
         FLAGS="$FLAGS -DBOOTLOADER_DEBUG_PORT=FILE"
@@ -203,8 +203,11 @@ jobs:
         if-no-files-found: error
         retention-days: 1
 
+    # FIXME: SignPath refuses every request ("Invalid URL for GitHub API"); the images stay unsigned until it signs again
     - name: Sign the files with SignPath
+      id: signpath
       if: ${{ env.SIGNPATH == 'true' }}
+      continue-on-error: true
       uses: signpath/github-action-submit-signing-request@v2
       with:
         api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -217,11 +220,11 @@ jobs:
         output-artifact-directory: ${{runner.temp}}/signed
 
     - name: Put the signed files in the build tree
-      if: ${{ env.SIGNPATH == 'true' }}
+      if: ${{ env.SIGNPATH == 'true' && steps.signpath.outcome == 'success' }}
       run: find ${{steps.configure.outputs.outdir}} -name '*.effective.lst' -print0 | xargs -0 python3 sdk/tools/codesign_image.py --import "$RUNNER_TEMP/signed" --root ${{steps.configure.outputs.outdir}}
 
     - name: Rebuild the images with the signed files
-      if: ${{ env.SIGNPATH == 'true' }}
+      if: ${{ env.SIGNPATH == 'true' && steps.signpath.outcome == 'success' }}
       run: |
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
         ninja -C ${{steps.configure.outputs.outdir}} $IMAGE_TARGETS -k0
@@ -307,7 +310,7 @@ jobs:
     if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.sign) }}
     strategy:
       matrix:
-        arch: [amd64, i386, arm64]
+        arch: [amd64, arm64]
       fail-fast: false
     runs-on: windows-2025
     env:
@@ -348,7 +351,7 @@ jobs:
     - name: Set up the MSVC build environment
       uses: ilammy/msvc-dev-cmd@v1
       with:
-        arch: ${{ matrix.arch == 'i386' && 'amd64_x86' || matrix.arch == 'arm64' && 'amd64_arm64' || 'amd64' }}
+        arch: ${{ matrix.arch == 'arm64' && 'amd64_arm64' || 'amd64' }}
 
     - name: Install ccache
       shell: pwsh
@@ -397,6 +400,7 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         call configure.cmd /arch=${{matrix.arch}} -DREACTOS_TARGET_NT=0xA00 -DENABLE_CCACHE=1 ${{ matrix.arch == 'amd64' && '-DBOOTLOADER_WIM_RAMDISK=ON' || '' }}
+        if errorlevel 1 exit /b 1
         echo outdir=output-VS-${{matrix.arch}}-debug>> "%GITHUB_OUTPUT%"
 
     - name: Build submodules
@@ -434,7 +438,7 @@ jobs:
     # The disk image needs ntfsimg, which is not built on a Windows host
     - name: Name the CD image
       id: iso
-      if: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
+      if: ${{ matrix.arch == 'amd64' }}
       shell: bash
       run: |
         ISO=${{steps.configure.outputs.outdir}}/LiberNT-msvc-${{matrix.arch}}-${GITHUB_SHA::11}.iso

@@ -43,6 +43,19 @@ BOOLEAN
 NTAPI
 InbvDisplayNeedsDriverReset(VOID);
 
+typedef
+VOID
+(NTAPI *PINBV_RESTORE_DISPLAY_ROUTINE)(VOID);
+
+VOID
+NTAPI
+InbvSetRestoreDisplayRoutine(
+    _In_opt_ PINBV_RESTORE_DISPLAY_ROUTINE Routine);
+
+VOID
+NTAPI
+InbvRestoreDriverDisplay(VOID);
+
 INBV_DISPLAY_STATE
 NTAPI
 InbvGetDisplayState(VOID);

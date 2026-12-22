@@ -165,9 +165,14 @@ static void
 CacheFault(ULONG64 Page)
 {
     BOOLEAN InPage = FALSE;
+    MI_FAULT_TRACE Trace = {0};
 
-    CHECK(NT_SUCCESS(MiSegmentFaultIn(Cw.Image, CACHE_FIRST + Page, CACHE_AHEAD, &InPage)));
+    CHECK(NT_SUCCESS(MiSegmentFaultInEx(Cw.Image, CACHE_FIRST + Page, CACHE_AHEAD, &InPage, &Trace)));
     CHECK(InPage);
+    CHECK(Trace.Kind == MiSoftSubsection);
+    CHECK(Trace.File == &Cw.File);
+    CHECK(Trace.Offset == Cw.Raw + Page * PAGE_SIZE);
+    CHECK(Trace.Bytes >= PAGE_SIZE && Trace.Bytes <= (CACHE_AHEAD + 1) * PAGE_SIZE);
     CHECK(Cw.Data == NULL || MI_ATOMIC_READ32(&Cw.Data->ReferenceCount) == 1);
     CHECK(CacheHas(Page));
 }

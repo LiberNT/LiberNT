@@ -160,7 +160,7 @@ static BOOL CRYPT_GetLengthIndefinite(const BYTE *pbEncoded, DWORD cbEncoded,
         }
         else if (lenLen + 2 > cbEncoded)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SetLastError(CRYPT_E_ASN1_EOD);
 #else
             SetLastError(CRYPT_E_ASN1_CORRUPT);
@@ -5471,7 +5471,7 @@ static BOOL WINAPI CRYPT_AsnDecodeEnhancedKeyUsage(DWORD dwCertEncodingType,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL CRYPT_AsnDecodeCertPolicyId(const BYTE *pbEncoded, DWORD cbEncoded,
  DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo, DWORD *pcbDecoded)
 {
@@ -6866,7 +6866,7 @@ static BOOL WINAPI CRYPT_AsnDecodeOCSPBasicResponse(DWORD dwCertEncodingType,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct DECODED_PRIVATE_KEY_INFO
 {
     CRYPT_PRIVATE_KEY_INFO info;
@@ -6972,7 +6972,7 @@ static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
         case LOWORD(PKCS_RSA_PRIVATE_KEY):
             decodeFunc = CRYPT_AsnDecodeRsaPrivKey;
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case LOWORD(PKCS_PRIVATE_KEY_INFO):
             decodeFunc = CRYPT_AsnDecodePrivateKeyInfo;
             break;
@@ -7029,7 +7029,7 @@ static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
         case LOWORD(X509_ENHANCED_KEY_USAGE):
             decodeFunc = CRYPT_AsnDecodeEnhancedKeyUsage;
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case LOWORD(X509_KEY_USAGE_RESTRICTION):
             decodeFunc = CRYPT_AsnDecodeKeyUsageRestriction;
             break;
@@ -7130,7 +7130,7 @@ static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
         decodeFunc = CRYPT_AsnDecodeCertPolicyConstraints;
     else if (!strcmp(lpszStructType, szOID_ENHANCED_KEY_USAGE))
         decodeFunc = CRYPT_AsnDecodeEnhancedKeyUsage;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (!strcmp(lpszStructType, szOID_KEY_USAGE_RESTRICTION))
         decodeFunc = CRYPT_AsnDecodeKeyUsageRestriction;
 #endif

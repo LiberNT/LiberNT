@@ -453,7 +453,7 @@ FT_BEGIN_HEADER
                     FT_Fixed*   *normalizedcoords,
                     FT_MM_Var*  *mm_var );
 
-#if !defined(__REACTOS__) || defined(TT_CONFIG_OPTION_VARC)
+#if !defined(__LIBERNT__) || defined(TT_CONFIG_OPTION_VARC)
   FT_LOCAL( FT_Error )
   tt_var_init_gvar( FT_Face  face );
 #endif

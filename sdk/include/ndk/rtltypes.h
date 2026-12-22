@@ -288,7 +288,7 @@ C_ASSERT(HEAP_CREATE_VALID_MASK == 0x0007F3FF);
 //
 // RtlAcquirePrivileges Flags
 //
-#define RTL_ACQUIRE_PRIVILEGE_IMPERSONATE                   1
+#define RTL_ACQUIRE_PRIVILEGE_REVERT                        1
 #define RTL_ACQUIRE_PRIVILEGE_PROCESS                       2
 
 #ifdef NTOS_MODE_USER

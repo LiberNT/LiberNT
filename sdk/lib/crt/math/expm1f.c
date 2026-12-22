@@ -38,9 +38,13 @@ float __cdecl expm1f(float x)
 	if (hx >= 0x4195b844) {  /* if |x|>=27*ln2 */
 		if (hx > 0x7f800000)  /* NaN */
 			return u.i == 0xff800000 ? -1 : x;
+		if (hx == 0x7f800000)
+			return sign ? -1 : x;
 		if (sign)
-			return math_error(_UNDERFLOW, "exp", x, 0, -1);
+			return math_error(_UNDERFLOW, "exp", x, 0, expf(x) - 1.0f);
 		if (hx > 0x42b17217) { /* x > log(FLT_MAX) */
+			if (x <= (float)EXPM1F_NARROW_ONLY_LIMIT)
+				return fp_barrierf(x * FLT_MAX);
 			return math_error(_OVERFLOW, "exp", x, 0, fp_barrierf(x * FLT_MAX));
 		}
 	}
@@ -65,9 +69,16 @@ float __cdecl expm1f(float x)
 		}
 		x = hi-lo;
 		c = (hi-x)-lo;
-	} else if (hx < 0x33000000) {  /* when |x|<2**-25, return x */
-		if (hx < 0x00800000)
-			FORCE_EVAL(x*x);
+	} else if (hx < 0x33000000) {  /* when |x|<2**-25 */
+		if (x != 0.0f) {
+			float P, Q;
+			P = x*0.00244904775172472f + 0.030527466908097267f;
+			Q = x*0.032652780413627625f - 0.3203561305999756f;
+			P = P*x + 0.15380266308784485f;
+			Q = Q*x + 0.9483177661895752f;
+			P = P*x + 0.9483177661895752f;
+			return x*(P/Q);
+		}
 		return x;
 	} else
 		k = 0;

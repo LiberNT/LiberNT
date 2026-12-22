@@ -1825,7 +1825,7 @@ static UINT16 opentype_cmap_format4_get_glyph(const struct dwrite_cmap *cmap, un
 static unsigned int opentype_cmap_format4_get_ranges(const struct dwrite_cmap *cmap, unsigned int count,
         DWRITE_UNICODE_RANGE *ranges)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned int i, n = 0;
     UINT16 first, last, prev_last = 0;
 
@@ -1873,7 +1873,7 @@ static unsigned int opentype_cmap_format4_get_ranges(const struct dwrite_cmap *c
 static UINT16 opentype_cmap_format6_10_get_glyph(const struct dwrite_cmap *cmap, unsigned int ch)
 {
     const UINT16 *glyphs = cmap->data;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ch < cmap->u.format6_10.first || ch >= cmap->u.format6_10.last) return 0;
 #else
     if (ch < cmap->u.format6_10.first || ch > cmap->u.format6_10.last) return 0;
@@ -1925,7 +1925,7 @@ static unsigned int opentype_cmap_format12_13_get_ranges(const struct dwrite_cma
 {
     unsigned int i, group_count = cmap->u.format12_13.group_count;
     const UINT32 *groups = cmap->data;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned int n = 0;
     UINT32 first, last, prev_last = 0;
 
@@ -2058,7 +2058,7 @@ void dwrite_cmap_init(struct dwrite_cmap *cmap, IDWriteFontFile *file, unsigned 
 
     num_records = table_read_be_word(&table, 2);
     records = table_read_ensure(&table, 4, sizeof(*records) * num_records);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!records)
         goto failed;
 #endif
@@ -2092,7 +2092,7 @@ void dwrite_cmap_init(struct dwrite_cmap *cmap, IDWriteFontFile *file, unsigned 
         case 4:
             length = table_read_be_word(&table, offset + 2);
             cmap->u.format4.seg_count = count = table_read_be_word(&table, offset + 6) / 2;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             cmap->u.format4.ends = table_read_ensure(&table, offset + 14, count * 8 + 2);
             if (!cmap->u.format4.ends)
             {
@@ -2106,7 +2106,7 @@ void dwrite_cmap_init(struct dwrite_cmap *cmap, IDWriteFontFile *file, unsigned 
             cmap->u.format4.id_delta = cmap->u.format4.starts + count;
             cmap->u.format4.id_range_offset = cmap->u.format4.id_delta + count;
             cmap->u.format4.glyph_id_array = cmap->data = cmap->u.format4.id_range_offset + count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 unsigned int fixed = 16 + 8 * count;
                 unsigned int declared = length > fixed ? length - fixed : 0;
@@ -2134,7 +2134,7 @@ void dwrite_cmap_init(struct dwrite_cmap *cmap, IDWriteFontFile *file, unsigned 
         case 12:
         case 13:
             cmap->u.format12_13.group_count = count = table_read_be_dword(&table, offset + 12);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (count > table.size / (3 * 4))
             {
                 cmap->u.format12_13.group_count = 0;
@@ -2638,7 +2638,7 @@ static BOOL opentype_decode_namerecord(const struct dwrite_fonttable *table, uns
             {
                 DWORD len = MultiByteToWideChar(codepage, 0, name, length, NULL, 0);
                 name_string = malloc(sizeof(WCHAR) * (len+1));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!name_string)
                     RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
