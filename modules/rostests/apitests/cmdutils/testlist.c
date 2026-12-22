@@ -3,6 +3,7 @@
 
 extern void func_attrib(void);
 extern void func_choice(void);
+extern void func_clip(void);
 extern void func_comp(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
 {
     { "attrib", func_attrib },
     { "choice", func_choice },
+    { "clip", func_clip },
     { "comp", func_comp },
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },

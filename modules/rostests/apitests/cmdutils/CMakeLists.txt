@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     attrib.c
     choice.c
+    clip.c
     comp.c
     eventmanifest.c
     fc.c
