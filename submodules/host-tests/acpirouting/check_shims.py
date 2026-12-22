@@ -40,6 +40,17 @@ def verify(build, objdump="llvm-objdump", ninja="ninja"):
             check(re.search(rf"\b{target}$", kernel, re.M), f"missing kernel export {target}")
         print(f"{name}.sys forwards to {entry}, {len(handlers)} forwarded exports")
 
+    # A weak inline definition links under Clang but conflicts with the
+    # kernel export under MSVC. Undefined references are valid on other ports.
+    objects = build / "ntos/CMakeFiles/ntoskrnl.dir/bus"
+    for source in ("acpi", "bus", "eval", "pci"):
+        obj = objects / f"{source}.c.obj"
+        symbols = subprocess.check_output([objdump, "-t", obj], text=True)
+        for line in symbols.splitlines():
+            if re.search(r"\(sec\s+[1-9]\d*\)", line):
+                check(not re.search(r"\s(?:\.weak\.)?KeGetCurrentThread(?:\.default\.\S+)?$", line),
+                      f"{obj.name} defines the kernel export KeGetCurrentThread")
+
     inputs = subprocess.check_output([ninja, "-C", build, "-t", "inputs", "ntoskrnl", "acpi", "pci"],
                                      text=True).replace("\\", "/").splitlines()
     sources = [path for path in inputs if path.endswith(".c")]

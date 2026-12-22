@@ -120,7 +120,7 @@ add_test(NAME acpi.power_resource_gpio COMMAND acpi_connections power)
 add_test(NAME acpi.gpio_registration COMMAND acpi_connections registration)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/regions.h SOURCE ${BUS_DIR}/eval.c
-    BLOCKS "typedef struct _BUS_HANDLER" "static BUS_HANDLER *LbpHandlers;"
+    BLOCKS "typedef struct _BUS_REGION_HANDLER" "static BUS_REGION_HANDLER *LbpHandlers;"
     FUNCTIONS LntAcpiRegisterOpRegionHandler LntAcpiDeRegisterOpRegionHandler LbpAccessRegion)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/opcodes.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/ddk/oprghdlr.h
     BLOCKS "#define ACPI_OPREGION_ACCESS_AS_RAW" "#define ACPI_OPREGION_ACCESS_AT_HIGH_LEVEL"

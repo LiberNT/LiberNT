@@ -8,18 +8,18 @@
 #include "bus.h"
 #include <oprghdlr.h>
 
-typedef struct _BUS_HANDLER
+typedef struct _BUS_REGION_HANDLER
 {
-    struct _BUS_HANDLER *Next;
+    struct _BUS_REGION_HANDLER *Next;
     PDEVICE_OBJECT Owner;
     AML_NODE *Scope;
     PACPI_OP_REGION_HANDLER Callback;
     PVOID Context;
     ULONG Space;
     ULONG Active;
-} BUS_HANDLER;
+} BUS_REGION_HANDLER;
 
-static BUS_HANDLER *LbpHandlers;
+static BUS_REGION_HANDLER *LbpHandlers;
 
 /*
  * The PnP bus lock precedes the AML mutex. Publish only fully enumerated
@@ -83,7 +83,7 @@ NTSTATUS __cdecl
 LntAcpiRegisterOpRegionHandler(PDEVICE_OBJECT Owner, ULONG Access, ULONG Space, PACPI_OP_REGION_HANDLER Handler,
                                PVOID Context, ULONG Flags, PVOID *Handle)
 {
-    BUS_HANDLER *Entry;
+    BUS_REGION_HANDLER *Entry;
     PDEVICE_OBJECT Base;
     PBUS_DEVICE Device;
 
@@ -132,7 +132,7 @@ LntAcpiRegisterOpRegionHandler(PDEVICE_OBJECT Owner, ULONG Access, ULONG Space, 
 NTSTATUS __cdecl
 LntAcpiDeRegisterOpRegionHandler(PDEVICE_OBJECT Owner, PVOID Handle)
 {
-    BUS_HANDLER **Link, *Entry;
+    BUS_REGION_HANDLER **Link, *Entry;
     PAGED_CODE();
     LbpAcquireAml();
     for (Link = &LbpHandlers; (Entry = *Link) != NULL; Link = &Entry->Next)
@@ -216,7 +216,7 @@ Transfer:
 int
 LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint64_t *Value)
 {
-    BUS_HANDLER *Entry;
+    BUS_REGION_HANDLER *Entry;
     AML_NODE *Scope;
     NTSTATUS Status;
     PHYSICAL_ADDRESS Physical;

@@ -7,8 +7,7 @@
 
 #pragma once
 
-#include <ntifs.h>
-#include <wdmguid.h>
+#include <ntoskrnl.h>
 #include <poclass.h>
 #include <acpiioct.h>
 #include <ntstrsafe.h>
