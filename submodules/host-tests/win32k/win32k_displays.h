@@ -14,7 +14,7 @@ static DEVMODEW Modes[DISPLAY_COUNT][DISPLAY_MODES];
 static DEVMODEENTRY Entries[DISPLAY_COUNT][DISPLAY_MODES];
 static ULONG ModeCounts[DISPLAY_COUNT];
 static VIDEO_MODE_INFORMATION DriverModes[DISPLAY_COUNT];
-static BOOL Lost[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], FailSwitch;
+static BOOL Lost[DISPLAY_COUNT], Removed[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], FailSwitch;
 static PDEVOBJ Pdevs[DISPLAY_COUNT], GlobalPdev;
 static union { MDEVOBJ Mdev; UCHAR Space[sizeof(MDEVOBJ) + DISPLAY_COUNT * sizeof(MDEVDISPLAY)]; } Desktop;
 static SERVERINFO ServerInfo;
@@ -103,6 +103,7 @@ static VOID StartDesktop(ULONG Displays)
         Devices[i].bLeftThisSession = FALSE;
         SourceOn[i] = i < Displays;
         Lost[i] = FALSE;
+        Removed[i] = FALSE;
         Pdevs[i].cPdevRefs = 1;
         Pdevs[i].pGraphicsDevice = &Devices[i];
         if (i >= Displays)
@@ -188,7 +189,8 @@ DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD In
     return ERROR_SUCCESS;
 }
 
-BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE pGraphicsDevice) { return Lost[IndexOfDevice(pGraphicsDevice)]; }
+BOOL EngpGraphicsDeviceRemoved(PGRAPHICS_DEVICE pGraphicsDevice) { return Removed[IndexOfDevice(pGraphicsDevice)]; }
+BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE pGraphicsDevice) { return Lost[IndexOfDevice(pGraphicsDevice)] || EngpGraphicsDeviceRemoved(pGraphicsDevice); }
 BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
 BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE pGraphicsDevice) { return pGraphicsDevice->bLeftThisSession; }
 BOOL EngpIsSavedOffDesktop(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }

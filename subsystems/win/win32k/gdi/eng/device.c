@@ -1122,7 +1122,6 @@ EngpHasNoMonitor(
     return EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor) && ulMonitor == 0;
 }
 
-static
 BOOL
 EngpGraphicsDeviceRemoved(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)

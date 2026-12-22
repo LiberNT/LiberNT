@@ -3801,7 +3801,7 @@ UserDetachDisplaysRearranged(
 {
     PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS];
     RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
-    BOOL abLeaving[MULTI_LAYOUT_MAX_DISPLAYS];
+    BOOL abLeaving[MULTI_LAYOUT_MAX_DISPLAYS], abRemoved[MULTI_LAYOUT_MAX_DISPLAYS];
     UNICODE_STRING ustrName;
     DEVMODEW dm;
     LONG lResult;
@@ -3820,8 +3820,10 @@ UserDetachDisplaysRearranged(
         MultiDisplayRect(appdev[i], &arcl[i]);
         abLeaving[i] = ppdevLeaving != NULL ? appdev[i] == ppdevLeaving
                                             : appdev[i]->pGraphicsDevice != NULL && EngpDisplayLostMonitor(appdev[i]->pGraphicsDevice);
+        abRemoved[i] = appdev[i]->pGraphicsDevice != NULL && EngpGraphicsDeviceRemoved(appdev[i]->pGraphicsDevice);
         bLeaving |= abLeaving[i];
     }
+    MultiLayoutKeepPresent(arcl, cDev, abRemoved, abLeaving);
     cStay = bLeaving ? MultiLayoutWithout(arcl, cDev, abLeaving) : cDev;
     if (cStay != 0 && cStay != cDev)
     {

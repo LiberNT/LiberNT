@@ -103,6 +103,10 @@ EngpIsDisplayAttached(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
 BOOL
+EngpGraphicsDeviceRemoved(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
+BOOL
 EngpDisplayLostMonitor(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
