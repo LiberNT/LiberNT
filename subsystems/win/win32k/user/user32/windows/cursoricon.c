@@ -2714,6 +2714,107 @@ done:
 }
 
 static
+HMODULE
+CURSORICON_GetDataFileModule(
+    _In_ PCWSTR Digits)
+{
+    MEMORY_BASIC_INFORMATION Information;
+    ULONG_PTR Value = 0;
+    SIZE_T Count;
+
+    for (Count = 0; Count < 2 * sizeof(ULONG_PTR); Count++)
+    {
+        WCHAR Digit = Digits[Count];
+
+        if (Digit >= L'0' && Digit <= L'9')
+            Value = (Value << 4) | (Digit - L'0');
+        else if (Digit >= L'A' && Digit <= L'F')
+            Value = (Value << 4) | (Digit - L'A' + 10);
+        else
+            return NULL;
+    }
+    if (Digits[Count] || !LDR_IS_RESOURCE(Value))
+        return NULL;
+    if (!VirtualQuery((PVOID)(Value & ~(ULONG_PTR)3), &Information, sizeof(Information)) ||
+        Information.State != MEM_COMMIT ||
+        Information.AllocationBase != (PVOID)(Value & ~(ULONG_PTR)3))
+    {
+        return NULL;
+    }
+    return (HMODULE)Value;
+}
+
+static
+BOOL
+CURSORICON_CanReload(
+    _In_ HICON hicon,
+    _In_ PUNICODE_STRING pustrModule,
+    _In_ PUNICODE_STRING pustrRsrc,
+    _In_ int cxDesired,
+    _In_ int cyDesired,
+    _In_ BOOL bIcon)
+{
+    FINDEXISTINGCURICONPARAM param = { bIcon, cxDesired, cyDesired };
+    SIZE size;
+
+    if (NtUserFindExistingCursorIcon(pustrModule, pustrRsrc, &param))
+        return TRUE;
+    if (!get_icon_size(hicon, &size))
+        return FALSE;
+    param.cx = size.cx;
+    param.cy = size.cy;
+    param.bIcon = TRUE;
+    if (NtUserFindExistingCursorIcon(pustrModule, pustrRsrc, &param) == hicon)
+        return TRUE;
+    param.bIcon = FALSE;
+    return NtUserFindExistingCursorIcon(pustrModule, pustrRsrc, &param) == hicon;
+}
+
+static
+HICON
+CURSORICON_ReloadShared(
+    _In_ HICON hicon,
+    _In_ PUNICODE_STRING pustrModule,
+    _In_ PUNICODE_STRING pustrRsrc,
+    _In_ int cxDesired,
+    _In_ int cyDesired,
+    _In_ UINT fuFlags,
+    _In_ BOOL bIcon)
+{
+    BOOL DataFile = pustrModule->Buffer[0] == 1;
+    HMODULE hModule = NULL;
+    HICON ret;
+
+    if (fuFlags & LR_DEFAULTSIZE)
+    {
+        if (!cxDesired)
+            cxDesired = GetSystemMetrics(bIcon ? SM_CXICON : SM_CXCURSOR);
+        if (!cyDesired)
+            cyDesired = GetSystemMetrics(bIcon ? SM_CYICON : SM_CYCURSOR);
+    }
+    if (CURSORICON_CanReload(hicon, pustrModule, pustrRsrc, cxDesired, cyDesired, bIcon))
+    {
+        if (DataFile)
+            hModule = CURSORICON_GetDataFileModule(pustrModule->Buffer + 1);
+        else
+            hModule = LoadLibraryExW(pustrModule->Buffer, NULL, LOAD_LIBRARY_AS_DATAFILE);
+        if (!hModule)
+            ERR("Unable to use module '%wZ', error %lu.\n", pustrModule, GetLastError());
+    }
+    if (!hModule)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    ret = CURSORICON_LoadImageW(hModule, pustrRsrc->Buffer, cxDesired, cyDesired,
+                                fuFlags & (LR_DEFAULTSIZE | LR_SHARED), bIcon);
+    if (!DataFile)
+        FreeLibrary(hModule);
+    return ret;
+}
+
+static
 HICON
 CURSORICON_CopyImage(
   _In_  HICON hicon,
@@ -2741,7 +2842,6 @@ CURSORICON_CopyImage(
         /* Get the icon module/resource names */
         UNICODE_STRING ustrModule = {0};
         UNICODE_STRING ustrRsrc = {0};
-        HMODULE hModule;
 
         ustrModule.MaximumLength = 0;
         ustrRsrc.MaximumLength = 0;
@@ -2800,26 +2900,7 @@ CURSORICON_CopyImage(
         TRACE("Got module %wZ, resource %p (%S).\n", &ustrModule,
             ustrRsrc.Buffer, IS_INTRESOURCE(ustrRsrc.Buffer) ? L"" : ustrRsrc.Buffer);
 
-        /* Get the module handle or load the module */
-        hModule = LoadLibraryExW(ustrModule.Buffer, NULL, /* NT6+: LOAD_LIBRARY_AS_IMAGE_RESOURCE | */ LOAD_LIBRARY_AS_DATAFILE);
-        if (!hModule)
-        {
-            DWORD err = GetLastError();
-            ERR("Unable to load/use module '%wZ' in process %lu, error %lu.\n", &ustrModule, GetCurrentProcessId(), err);
-            SetLastError(ERROR_INVALID_PARAMETER);
-            goto leave;
-        }
-
-        /* Call the relevant function */
-        ret = CURSORICON_LoadImageW(
-            hModule,
-            ustrRsrc.Buffer,
-            cxDesired,
-            cyDesired,
-            fuFlags & (LR_DEFAULTSIZE | LR_SHARED),
-            bIcon);
-
-        FreeLibrary(hModule);
+        ret = CURSORICON_ReloadShared(hicon, &ustrModule, &ustrRsrc, cxDesired, cyDesired, fuFlags, bIcon);
 
         /* If we're here, that means that the passed icon is shared. Don't destroy it, even if LR_COPYDELETEORG is specified */
     leave:
