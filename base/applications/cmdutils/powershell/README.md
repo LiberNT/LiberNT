@@ -1,3 +1,10 @@
+<!--
+ PROJECT:     LiberNT
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Document the Windows PowerShell launcher
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+
 # PowerShell on LiberNT
 
 LiberNT runs PowerShell scripts with PowerShell 7, the open-source .NET
