@@ -258,6 +258,7 @@ static VOID TestCreateMetric(const MIB_IPFORWARDROW *Best)
     MIB_IPFORWARD_ROW2 Row;
     DWORD Metric = 0;
     DWORD Error;
+    ULONG Offset;
 
     Iface.Family = AF_INET;
     Iface.InterfaceIndex = Best->dwForwardIfIndex;
@@ -271,13 +272,6 @@ static VOID TestCreateMetric(const MIB_IPFORWARDROW *Best)
     Route.dwForwardNextHop = Best->dwForwardNextHop;
     Route.dwForwardProto = MIB_IPPROTO_NETMGMT;
     Route.dwForwardType = MIB_IPROUTE_TYPE_INDIRECT;
-    Route.dwForwardMetric1 = Iface.Metric + 3;
-    Error = CreateIpForwardEntry(&Route);
-    ok(Error == NO_ERROR, "Creating a route with the combined metric returned %lu\n", Error);
-    if (Error) return;
-
-    ok(FindRoute(&Route, &Metric, NULL) && Metric == Iface.Metric + 3,
-       "Created route metric is %lu, expected %lu\n", Metric, Iface.Metric + 3);
     InitializeIpForwardEntry(&Row);
     Row.InterfaceIndex = Route.dwForwardIfIndex;
     Row.DestinationPrefix.Prefix.Ipv4.sin_family = AF_INET;
@@ -285,10 +279,36 @@ static VOID TestCreateMetric(const MIB_IPFORWARDROW *Best)
     Row.DestinationPrefix.PrefixLength = 32;
     Row.NextHop.Ipv4.sin_family = AF_INET;
     Row.NextHop.Ipv4.sin_addr.s_addr = Route.dwForwardNextHop;
-    Error = GetIpForwardEntry2(&Row);
-    ok(Error == NO_ERROR && Row.Metric == 3, "Raw metric of the created route is %lu, status %lu\n", Row.Metric, Error);
-    Error = DeleteIpForwardEntry(&Route);
-    ok(Error == NO_ERROR, "Deleting the created route returned %lu\n", Error);
+
+    for (Offset = 0; Offset <= 3; Offset += 3)
+    {
+        Route.dwForwardMetric1 = Iface.Metric + Offset;
+        Error = CreateIpForwardEntry(&Route);
+        ok(Error == NO_ERROR, "Creating a route %lu above the interface cost returned %lu\n", Offset, Error);
+        if (Error) return;
+
+        ok(FindRoute(&Route, &Metric, NULL) && Metric == Iface.Metric + Offset,
+           "Created route metric is %lu, expected %lu\n", Metric, Iface.Metric + Offset);
+        Row.Metric = MAXDWORD;
+        Error = GetIpForwardEntry2(&Row);
+        ok(Error == NO_ERROR && Row.Metric == Offset, "Raw metric of the created route is %lu, expected %lu, status %lu\n",
+           Row.Metric, Offset, Error);
+        Error = DeleteIpForwardEntry(&Route);
+        ok(Error == NO_ERROR, "Deleting the created route returned %lu\n", Error);
+
+        Row.Metric = Offset;
+        Error = CreateIpForwardEntry2(&Row);
+        ok(Error == NO_ERROR, "Creating a route with the raw metric %lu returned %lu\n", Offset, Error);
+        if (Error) return;
+        Row.Metric = MAXDWORD;
+        Error = GetIpForwardEntry2(&Row);
+        ok(Error == NO_ERROR && Row.Metric == Offset, "Raw metric is %lu, expected %lu, status %lu\n", Row.Metric, Offset,
+           Error);
+        ok(FindRoute(&Route, &Metric, NULL) && Metric == Iface.Metric + Offset,
+           "Combined metric is %lu, expected %lu\n", Metric, Iface.Metric + Offset);
+        Error = DeleteIpForwardEntry2(&Row);
+        ok(Error == NO_ERROR, "Deleting the raw metric route returned %lu\n", Error);
+    }
 
     if (Iface.Metric)
     {
