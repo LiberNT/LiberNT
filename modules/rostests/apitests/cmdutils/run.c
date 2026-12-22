@@ -109,14 +109,14 @@ RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input)
 }
 
 DWORD
-RunConsoleToolBytes(PCWSTR Tool, const VOID *Input, DWORD Size)
+RunToolBytesWithFlags(PCWSTR Tool, const VOID *Input, DWORD Size, DWORD Flags)
 {
     HANDLE In = CreateStreamBytes(Input, Size);
     DWORD Result;
 
     if (In == INVALID_HANDLE_VALUE)
         return MAXDWORD;
-    Result = RunToolWithStdinFlags(Tool, L"", In, 0);
+    Result = RunToolWithStdinFlags(Tool, L"", In, Flags);
     CloseHandle(In);
     return Result;
 }
