@@ -3280,7 +3280,6 @@ int WINAPI LookupIconIdFromDirectory(
 }
 
 #ifdef __LIBERNT__
-/* Upscaling costs twice as much as downscaling. */
 static LONGLONG
 CURSORICON_SizePenalty(WORD size, INT desired)
 {
@@ -3335,8 +3334,6 @@ int WINAPI LookupIconIdFromDirectoryEx(
             cyDesired = Flags & LR_DEFAULTSIZE ? GetSystemMetrics(fIcon ? SM_CYICON : SM_CYCURSOR) : 256;
 
 #ifdef __LIBERNT__
-        /* Windows 11 weighs depth together with dimensions. Cursor
-         * selection uses the width alone for the size component. */
         for (i = 0; i < dir->idCount; ++i)
         {
             const CURSORICONDIRENTRY *entry = &dir->idEntries[i];
@@ -3354,7 +3351,6 @@ int WINAPI LookupIconIdFromDirectoryEx(
             {
                 BYTE colors = fIcon ? entry->ResInfo.icon.bColorCount : 0;
 
-                /* An unspecified palette size stands for 256 colors. */
                 if (!colors)
                     depth = 8;
                 else if (colors >= 16)
