@@ -110,6 +110,30 @@ DxgkSyncObjectOnAdapter(
     return SyncObj->CoreAdapter == Adapter && RtlEqualLuid(&SyncObj->CoreAdapterLuid, &Adapter->AdapterLuid);
 }
 
+/* An object of the paired BasicRender is opened on the display-only device's partner there. */
+static VOID
+DxgkpSyncSelectOpeningDevice(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _Inout_ PDXGKRNL_DEVICE *Device)
+{
+    PDXGKRNL_ADAPTER Render;
+    PDXGKRNL_DEVICE Partner;
+    BOOLEAN Paired;
+
+    PAGED_CODE();
+    if (DxgkSyncObjectOnAdapter(SyncObj, (*Device)->Adapter))
+        return;
+    Render = DxgkReferenceBasicRender(&(*Device)->Adapter->AdapterLuid);
+    if (Render == NULL)
+        return;
+    Paired = DxgkSyncObjectOnAdapter(SyncObj, Render);
+    DxgkDereferenceAdapter(Render);
+    if (!Paired || !NT_SUCCESS(DxgkReferenceRenderPartner(*Device, TRUE, &Partner)))
+        return;
+    DxgkDereferenceDevice(*Device);
+    *Device = Partner;
+}
+
 BOOLEAN
 DxgkSyncObjectIsHomeDevice(
     _In_ PDXGKRNL_SYNC_OBJECT SyncObj,
@@ -2679,7 +2703,8 @@ DxgkSyncOpenNtShared(
     ASSERT(SyncObj->Flags.NtSecuritySharing);
     if (!NT_SUCCESS(DxgkReferenceOwnedDeviceByHandle(hDevice, PsGetCurrentProcess(), &Adapter, &Device)))
         return STATUS_INVALID_PARAMETER;
-    if (!DxgkSyncObjectOnAdapter(SyncObj, Adapter) || !DxgkpReferenceSyncObject(SyncObj))
+    DxgkpSyncSelectOpeningDevice(SyncObj, &Device);
+    if (!DxgkSyncObjectOnAdapter(SyncObj, Device->Adapter) || !DxgkpReferenceSyncObject(SyncObj))
     {
         DxgkDereferenceDevice(Device);
         return STATUS_INVALID_PARAMETER;
@@ -2842,8 +2867,9 @@ DxgkSyncOpenFromNtHandle2(
     Flags.NoWait = (GrantedAccess & D3DDDI_SYNC_OBJECT_WAIT) == 0;
     Flags.Shared = 0;
     Flags.NtSecuritySharing = SyncObj->Flags.NtSecuritySharing;
+    DxgkpSyncSelectOpeningDevice(SyncObj, &Device);
     /* TODO: CrossAdapter opens on another adapter */
-    if (!DxgkSyncObjectOnAdapter(SyncObj, Adapter) ||
+    if (!DxgkSyncObjectOnAdapter(SyncObj, Device->Adapter) ||
         Flags.NoGPUAccess != SyncObj->Flags.NoGPUAccess ||
         SyncObj->PublicType == D3DDDI_PERIODIC_MONITORED_FENCE)
     {

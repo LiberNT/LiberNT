@@ -11207,7 +11207,18 @@ DxgkDestroyAllocationWithFlags(
 
     if (pDestroyAllocation->hResource != 0)
     {
+        PDXGKRNL_DEVICE Partner;
+
         Status = DxgkVidMmReferenceResource(pDestroyAllocation->hResource, FALSE, Device, &Resource);
+        if (!NT_SUCCESS(Status) && NT_SUCCESS(DxgkReferenceRenderPartner(Device, FALSE, &Partner)))
+        {
+            DxgkDereferenceDevice(Device);
+            Device = Partner;
+            Adapter = Partner->Adapter;
+            if (QueuedWorkDevice != NULL)
+                QueuedWorkDevice = Partner;
+            Status = DxgkVidMmReferenceResource(pDestroyAllocation->hResource, FALSE, Device, &Resource);
+        }
         if (!NT_SUCCESS(Status))
         {
             Status = STATUS_INVALID_PARAMETER;

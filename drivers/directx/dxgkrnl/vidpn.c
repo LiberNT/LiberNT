@@ -8497,8 +8497,7 @@ DxgkQueryResourceInfo(
     }
     if (Resource->Adapter != Adapter)
     {
-        if (Adapter->MiniportContext && Adapter->MiniportContext->IsBasicDisplayFallback)
-            Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
+        Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
         if (!Render || Resource->Adapter != Render)
         {
             Status = STATUS_INVALID_HANDLE;
@@ -8545,9 +8544,9 @@ Cleanup:
 }
 
 NTSTATUS
-NTAPI
-DxgkOpenResource(
-    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource)
+DxgkOpenResourceOnDevice(
+    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource,
+    _In_ BOOLEAN AllowRenderPartner)
 {
     PDXGKRNL_ADAPTER Adapter = NULL;
     PDXGKRNL_DEVICE Device = NULL;
@@ -8584,6 +8583,22 @@ DxgkOpenResource(
         return STATUS_INVALID_PARAMETER;
 
     Status = DxgkVidMmReferenceResource(pOpenResource->hGlobalShare, TRUE, NULL, &Resource);
+    if (NT_SUCCESS(Status) && Resource->Adapter != Adapter && AllowRenderPartner)
+    {
+        PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
+        PDXGKRNL_DEVICE Partner;
+
+        if (Render != NULL)
+        {
+            if (Resource->Adapter == Render && NT_SUCCESS(DxgkReferenceRenderPartner(Device, TRUE, &Partner)))
+            {
+                DxgkDereferenceDevice(Device);
+                Device = Partner;
+                Adapter = Partner->Adapter;
+            }
+            DxgkDereferenceAdapter(Render);
+        }
+    }
     if (!NT_SUCCESS(Status) || Resource->Adapter != Adapter)
     {
         Status = STATUS_INVALID_HANDLE;
@@ -8708,6 +8723,14 @@ Cleanup:
         DxgkVidMmDereferenceResource(Resource);
     DxgkDereferenceDevice(Device);
     return Status;
+}
+
+NTSTATUS
+NTAPI
+DxgkOpenResource(
+    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource)
+{
+    return DxgkOpenResourceOnDevice(pOpenResource, TRUE);
 }
 
 static VOID
