@@ -293,7 +293,11 @@ int radeon_cs_parser_init(struct radeon_cs_parser *p, void *data)
 	if (p->chunks_array == NULL) {
 		return -ENOMEM;
 	}
+#ifdef __LIBERNT__
 	chunk_array_ptr = (uint64_t *)(uintptr_t)(cs->chunks);
+#else
+	chunk_array_ptr = (uint64_t *)(unsigned long)(cs->chunks);
+#endif
 	if (copy_from_user(p->chunks_array, chunk_array_ptr,
 			       sizeof(uint64_t)*cs->num_chunks)) {
 		return -EFAULT;
@@ -309,7 +313,11 @@ int radeon_cs_parser_init(struct radeon_cs_parser *p, void *data)
 		struct drm_radeon_cs_chunk user_chunk;
 		uint32_t __user *cdata;
 
+#ifdef __LIBERNT__
 		chunk_ptr = (void __user*)(uintptr_t)p->chunks_array[i];
+#else
+		chunk_ptr = (void __user*)(unsigned long)p->chunks_array[i];
+#endif
 		if (copy_from_user(&user_chunk, chunk_ptr,
 				       sizeof(struct drm_radeon_cs_chunk))) {
 			return -EFAULT;
@@ -338,7 +346,11 @@ int radeon_cs_parser_init(struct radeon_cs_parser *p, void *data)
 		}
 
 		size = p->chunks[i].length_dw;
+#ifdef __LIBERNT__
 		cdata = (void __user *)(uintptr_t)user_chunk.chunk_data;
+#else
+		cdata = (void __user *)(unsigned long)user_chunk.chunk_data;
+#endif
 		p->chunks[i].user_ptr = cdata;
 		if (user_chunk.chunk_id == RADEON_CHUNK_ID_CONST_IB)
 			continue;

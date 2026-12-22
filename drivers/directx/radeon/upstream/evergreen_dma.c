@@ -121,7 +121,11 @@ struct radeon_fence *evergreen_copy_dma(struct radeon_device *rdev,
 
 	size_in_dw = (num_gpu_pages << RADEON_GPU_PAGE_SHIFT) / 4;
 	num_loops = DIV_ROUND_UP(size_in_dw, 0xfffff);
+#ifdef __LIBERNT__
 	r = radeon_ring_lock(rdev, ring, num_loops * 5 + 24);
+#else
+	r = radeon_ring_lock(rdev, ring, num_loops * 5 + 11);
+#endif
 	if (r) {
 		DRM_ERROR("radeon: moving bo (%d).\n", r);
 		radeon_sync_free(rdev, &sync, NULL);

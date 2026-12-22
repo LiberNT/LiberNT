@@ -2716,6 +2716,7 @@ void evergreen_mc_stop(struct radeon_device *rdev, struct evergreen_mc_save *sav
 				evergreen_blank_dp_output(rdev, dig_fe);
 			/*we could remove 6 lines below*/
 			/* XXX this is a hack to avoid strange behavior with EFI on certain systems */
+#ifdef __LIBERNT__
 			{
 				extern uint64_t radeon_libernt_gop_reserve_size;
 				if (!radeon_libernt_gop_reserve_size) {
@@ -2727,6 +2728,14 @@ void evergreen_mc_stop(struct radeon_device *rdev, struct evergreen_mc_save *sav
 					save->crtc_enabled[i] = false;
 				}
 			}
+#else
+			WREG32(EVERGREEN_CRTC_UPDATE_LOCK + crtc_offsets[i], 1);
+			tmp = RREG32(EVERGREEN_CRTC_CONTROL + crtc_offsets[i]);
+			tmp &= ~EVERGREEN_CRTC_MASTER_EN;
+			WREG32(EVERGREEN_CRTC_CONTROL + crtc_offsets[i], tmp);
+			WREG32(EVERGREEN_CRTC_UPDATE_LOCK + crtc_offsets[i], 0);
+			save->crtc_enabled[i] = false;
+#endif
 			/* ***** */
 		} else {
 			save->crtc_enabled[i] = false;
@@ -2975,11 +2984,21 @@ static int evergreen_cp_load_microcode(struct radeon_device *rdev)
 		return -EINVAL;
 
 	r700_cp_stop(rdev);
+#ifdef __LIBERNT__
+	{
+		u32 rb_cntl = RB_NO_UPDATE | RB_BLKSZ(15) | RB_BUFSZ(3);
+#ifdef __BIG_ENDIAN
+		rb_cntl |= BUF_SWAP_32BIT;
+#endif
+		WREG32(CP_RB_CNTL, rb_cntl);
+	}
+#else
 	WREG32(CP_RB_CNTL,
 #ifdef __BIG_ENDIAN
 	       BUF_SWAP_32BIT |
 #endif
 	       RB_NO_UPDATE | RB_BLKSZ(15) | RB_BUFSZ(3));
+#endif
 
 	fw_data = (const __be32 *)rdev->pfp_fw->data;
 	WREG32(CP_PFP_UCODE_ADDR, 0);

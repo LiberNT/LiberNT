@@ -1079,12 +1079,16 @@ static signed long radeon_fence_default_wait(struct dma_fence *f, bool intr,
 			break;
 		}
 
+#ifdef __LIBERNT__
 		if (t == MAX_SCHEDULE_TIMEOUT) {
 			/* Wake periodically on infinite waits so GPU lockup/reset is observed promptly. */
 			(void)schedule_timeout(HZ);
 		} else {
 			t = schedule_timeout(t);
 		}
+#else
+		t = schedule_timeout(t);
+#endif
 
 		if (t > 0 && intr && signal_pending(current))
 			t = -ERESTARTSYS;

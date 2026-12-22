@@ -932,7 +932,7 @@ lc_nt_rcu_read_lock(void)
 
     if (OldIrql < DISPATCH_LEVEL)
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    Cpu = KeGetCurrentProcessorNumber();
+    Cpu = KeGetCurrentProcessorNumberEx(NULL);
     if (Cpu >= LC_NT_MAX_CPUS)
         return;
     if (LcNtRcuNesting[Cpu]++ == 0)
@@ -942,7 +942,7 @@ lc_nt_rcu_read_lock(void)
 void
 lc_nt_rcu_read_unlock(void)
 {
-    ULONG Cpu = KeGetCurrentProcessorNumber();
+    ULONG Cpu = KeGetCurrentProcessorNumberEx(NULL);
 
     if (Cpu >= LC_NT_MAX_CPUS || !LcNtRcuNesting[Cpu])
         return;

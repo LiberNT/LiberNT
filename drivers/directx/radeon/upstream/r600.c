@@ -2651,11 +2651,21 @@ static int r600_cp_load_microcode(struct radeon_device *rdev)
 
 	r600_cp_stop(rdev);
 
+#ifdef __LIBERNT__
+	{
+		u32 rb_cntl = RB_NO_UPDATE | RB_BLKSZ(15) | RB_BUFSZ(3);
+#ifdef __BIG_ENDIAN
+		rb_cntl |= BUF_SWAP_32BIT;
+#endif
+		WREG32(CP_RB_CNTL, rb_cntl);
+	}
+#else
 	WREG32(CP_RB_CNTL,
 #ifdef __BIG_ENDIAN
 	       BUF_SWAP_32BIT |
 #endif
 	       RB_NO_UPDATE | RB_BLKSZ(15) | RB_BUFSZ(3));
+#endif
 
 	/* Reset cp */
 	WREG32(GRBM_SOFT_RESET, SOFT_RESET_CP);
@@ -2852,6 +2862,7 @@ int r600_ring_test(struct radeon_device *rdev, struct radeon_ring *ring)
 	if (i < rdev->usec_timeout) {
 		DRM_INFO("ring test on %d succeeded in %d usecs\n", ring->idx, i);
 	} else {
+#ifdef __LIBERNT__
 		u16 pci_cmd = 0;
 		u64 pte_sw = 0, pte_hw = 0;
 		unsigned int gart_idx = 0;
@@ -2865,8 +2876,10 @@ int r600_ring_test(struct radeon_device *rdev, struct radeon_ring *ring)
 			if (rdev->gart.ptr && gart_idx < rdev->gart.num_gpu_pages)
 				pte_hw = readq((u8 __iomem *)rdev->gart.ptr + ((size_t)gart_idx * 8));
 		}
+#endif
 		DRM_ERROR("radeon: ring %d test failed (scratch(0x%04X)=0x%08X)\n",
 			  ring->idx, scratch, tmp);
+#ifdef __LIBERNT__
 		DRM_ERROR("radeon: diag pci_cmd=0x%04x rb_base=0x%08x rb_cntl=0x%08x rptr=0x%08x wptr=0x%08x me_cntl=0x%08x cp_stat=0x%08x grbm=0x%08x\n",
 			  pci_cmd, RREG32(R600_CP_RB_BASE), RREG32(R600_CP_RB_CNTL),
 			  RREG32(R600_CP_RB_RPTR), RREG32(R600_CP_RB_WPTR),
@@ -2875,6 +2888,7 @@ int r600_ring_test(struct radeon_device *rdev, struct radeon_ring *ring)
 			  (unsigned long long)ring->gpu_addr, gart_idx,
 			  (unsigned long long)pte_sw, (unsigned long long)pte_hw,
 			  RREG32(0x1410), RREG32(0x153c), RREG32(0x2024));
+#endif
 		r = -EINVAL;
 	}
 	radeon_scratch_free(rdev, scratch);
@@ -3608,6 +3622,7 @@ static int r600_rlc_resume(struct radeon_device *rdev)
 	return 0;
 }
 
+#ifdef __LIBERNT__
 static int r600_disable_interrupts_dirql(void *ctx)
 {
 	struct radeon_device *rdev = ctx;
@@ -3622,6 +3637,7 @@ static int r600_disable_interrupts_dirql(void *ctx)
 	return 0;
 }
 
+#endif
 static void r600_enable_interrupts(struct radeon_device *rdev)
 {
 	u32 ih_cntl = RREG32(IH_CNTL);
@@ -3629,26 +3645,46 @@ static void r600_enable_interrupts(struct radeon_device *rdev)
 
 	ih_cntl |= ENABLE_INTR;
 	ih_rb_cntl |= IH_RB_ENABLE;
+#ifdef __LIBERNT__
 	atomic_set(&rdev->ih.pending_rings, 0);
 	atomic_set(&rdev->ih.pending_flags, 0);
 	rdev->ih.enabled = true;
 	smp_wmb();
 	WREG32(IH_RB_CNTL, ih_rb_cntl);
+#endif
 	WREG32(IH_CNTL, ih_cntl);
+#ifdef __LIBERNT__
 	(void)RREG32(IH_CNTL);
+#else
+	WREG32(IH_RB_CNTL, ih_rb_cntl);
+	rdev->ih.enabled = true;
+#endif
 }
 
 void r600_disable_interrupts(struct radeon_device *rdev)
 {
+#ifdef __LIBERNT__
 	rdev->ih.enabled = false;
 	smp_wmb();
 	if (rdev->irq.installed && rdev->pdev)
 		(void)lc_irq_sync_call(rdev->pdev->irq, r600_disable_interrupts_dirql, rdev);
 	else
 		(void)r600_disable_interrupts_dirql(rdev);
+#else
+	u32 ih_rb_cntl = RREG32(IH_RB_CNTL);
+	u32 ih_cntl = RREG32(IH_CNTL);
+
+	ih_rb_cntl &= ~IH_RB_ENABLE;
+	ih_cntl &= ~ENABLE_INTR;
+	WREG32(IH_RB_CNTL, ih_rb_cntl);
+	WREG32(IH_CNTL, ih_cntl);
+#endif
 	/* set rptr, wptr to 0 */
 	WREG32(IH_RB_RPTR, 0);
 	WREG32(IH_RB_WPTR, 0);
+#ifndef __LIBERNT__
+	rdev->ih.enabled = false;
+#endif
 	rdev->ih.rptr = 0;
 }
 

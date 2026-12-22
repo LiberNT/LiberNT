@@ -198,6 +198,7 @@ struct ttm_device_funcs {
 	int (*access_memory)(struct ttm_buffer_object *bo, unsigned long offset,
 			     void *buf, int len, int write);
 
+#ifdef __LIBERNT__
 	/**
 	 * Optional LiberNT/NT pre-mmap hook invoked while @bo is reserved before
 	 * io_mem_reserve(), allowing drivers with non-visible VRAM apertures to
@@ -205,6 +206,7 @@ struct ttm_device_funcs {
 	 */
 	int (*prepare_mmap)(struct ttm_buffer_object *bo);
 
+#endif
 	/**
 	 * Notify the driver that we're about to release a BO
 	 *
@@ -282,15 +284,25 @@ int ttm_device_swapout(struct ttm_device *bdev, struct ttm_operation_ctx *ctx,
 static inline struct ttm_resource_manager *
 ttm_manager_type(struct ttm_device *bdev, int mem_type)
 {
+#ifdef __LIBERNT__
+	BUILD_BUG_ON(__builtin_choose_expr(__builtin_constant_p(mem_type),
+					   mem_type >= TTM_NUM_MEM_TYPES, 0));
+#else
 	BUILD_BUG_ON(__builtin_constant_p(mem_type)
 		     && mem_type >= TTM_NUM_MEM_TYPES);
+#endif
 	return bdev->man_drv[mem_type];
 }
 
 static inline void ttm_set_driver_manager(struct ttm_device *bdev, int type,
 					  struct ttm_resource_manager *manager)
 {
+#ifdef __LIBERNT__
+	BUILD_BUG_ON(__builtin_choose_expr(__builtin_constant_p(type),
+					   type >= TTM_NUM_MEM_TYPES, 0));
+#else
 	BUILD_BUG_ON(__builtin_constant_p(type) && type >= TTM_NUM_MEM_TYPES);
+#endif
 	bdev->man_drv[type] = manager;
 }
 

@@ -196,7 +196,11 @@
 #define		RB_BUFSZ(x)					((x) << 0)
 #define		RB_BLKSZ(x)					((x) << 8)
 #define		RB_NO_UPDATE					(1 << 27)
+#ifdef __LIBERNT__
+#define RB_RPTR_WR_ENA (1U << 31)
+#else
 #define		RB_RPTR_WR_ENA					(1 << 31)
+#endif
 #define		BUF_SWAP_32BIT					(2 << 16)
 #define	CP_RB_RPTR					0x8700
 #define	CP_RB_RPTR_ADDR					0xC10C
@@ -212,7 +216,11 @@
 #define	CP_SEM_WAIT_TIMER				0x85BC
 
 #define	DB_DEBUG					0x9830
+#ifdef __LIBERNT__
+#define PREZ_MUST_WAIT_FOR_POSTZ_DONE (1U << 31)
+#else
 #define		PREZ_MUST_WAIT_FOR_POSTZ_DONE			(1 << 31)
+#endif
 #define	DB_DEPTH_BASE					0x2800C
 #define	DB_HTILE_DATA_BASE				0x28014
 #define	DB_HTILE_SURFACE				0x28D24
@@ -290,7 +298,11 @@
 #       define GRBM_READ_TIMEOUT(x)                     ((x) << 0)
 #define	GRBM_STATUS					0x8010
 #define		CMDFIFO_AVAIL_MASK				0x0000001F
+#ifdef __LIBERNT__
+#define GUI_ACTIVE (1U << 31)
+#else
 #define		GUI_ACTIVE					(1<<31)
+#endif
 #define	GRBM_STATUS2					0x8014
 #define	GRBM_SOFT_RESET					0x8020
 #define		SOFT_RESET_CP					(1<<0)
@@ -663,7 +675,11 @@
 #       define IH_WPTR_WRITEBACK_ENABLE                   (1 << 8)
 #       define IH_WPTR_WRITEBACK_TIMER(x)                 ((x) << 9) /* log2 */
 #       define IH_WPTR_OVERFLOW_ENABLE                    (1 << 16)
+#ifdef __LIBERNT__
+#define IH_WPTR_OVERFLOW_CLEAR (1U << 31)
+#else
 #       define IH_WPTR_OVERFLOW_CLEAR                     (1 << 31)
+#endif
 #define IH_RB_BASE                                        0x3e04
 #define IH_RB_RPTR                                        0x3e08
 #define IH_RB_WPTR                                        0x3e0c
@@ -718,13 +734,21 @@
 #       define TIME_STAMP_INT_ENABLE                      (1 << 26)
 #       define IB2_INT_ENABLE                             (1 << 29)
 #       define IB1_INT_ENABLE                             (1 << 30)
+#ifdef __LIBERNT__
+#define RB_INT_ENABLE (1U << 31)
+#else
 #       define RB_INT_ENABLE                              (1 << 31)
+#endif
 #define CP_INT_STATUS                                     0xc128
 #       define SCRATCH_INT_STAT                           (1 << 25)
 #       define TIME_STAMP_INT_STAT                        (1 << 26)
 #       define IB2_INT_STAT                               (1 << 29)
 #       define IB1_INT_STAT                               (1 << 30)
+#ifdef __LIBERNT__
+#define RB_INT_STAT (1U << 31)
+#else
 #       define RB_INT_STAT                                (1 << 31)
+#endif
 
 #define GRBM_INT_CNTL                                     0x8060
 #       define RDERR_INT_ENABLE                           (1 << 0)
@@ -1623,7 +1647,11 @@
  * 5. DST_ADDR_HI [7:0]
  * 6. COMMAND [29:22] | BYTE_COUNT [20:0]
  */
+#ifdef __LIBERNT__
+#define PACKET3_CP_DMA_CP_SYNC (1U << 31)
+#else
 #              define PACKET3_CP_DMA_CP_SYNC       (1 << 31)
+#endif
 /* COMMAND */
 #              define PACKET3_CP_DMA_CMD_SRC_SWAP(x) ((x) << 22)
                 /* 0 - none

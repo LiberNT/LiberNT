@@ -41,6 +41,7 @@
 #include "radeon_reg.h"
 
 
+#ifdef __LIBERNT__
 #define RADEON_WAIT_IDLE_TIMEOUT          200
 #define RADEON_R600_IH_RB_CNTL            0x3e00
 #define RADEON_R600_IH_RB_RPTR            0x3e08
@@ -55,7 +56,11 @@
 #define RADEON_EVERGREEN_HPD_INT_ACK      ((1U << 0) | (1U << 20))
 #define RADEON_DIRQL_MAX_PASSES           2U
 #define RADEON_DIRQL_MAX_ENTRIES          256U
+#else
+#define RADEON_WAIT_IDLE_TIMEOUT 200
+#endif
 
+#ifdef __LIBERNT__
 #define RADEON_IH_FLAG_OVERFLOW           (1U << 0)
 #define RADEON_IH_FLAG_SRBM_ERR           (1U << 1)
 #define RADEON_IH_FLAG_VM_FAULT           (1U << 2)
@@ -251,13 +256,28 @@ static irqreturn_t radeon_driver_irq_primary_kms(int irq, void *arg)
  * Consumes lock-free ring/event bitmasks accumulated by the DIRQL primary ISR
  * and wakes waiting fences at PASSIVE_LEVEL.
  */
+#else
+/*
+ * radeon_driver_irq_handler_kms - irq handler for KMS
+ *
+ * This is the irq handler for the radeon KMS driver (all asics).
+ * radeon_irq_process is a macro that points to the per-asic
+ * irq handler callback.
+ */
+#endif
 static irqreturn_t radeon_driver_irq_handler_kms(int irq, void *arg)
 {
 	struct drm_device *dev = (struct drm_device *) arg;
+#ifdef __LIBERNT__
 	struct radeon_device *rdev = dev ? dev->dev_private : NULL;
 	u32 rings, flags;
 	int i;
+#else
+	struct radeon_device *rdev = dev->dev_private;
+	irqreturn_t ret;
+#endif
 
+#ifdef __LIBERNT__
 	(void)irq;
 	if (!rdev || rdev->shutdown)
 		return IRQ_NONE;
@@ -278,9 +298,17 @@ static irqreturn_t radeon_driver_irq_handler_kms(int irq, void *arg)
 	}
 
 	if (rings || flags)
+#else
+	ret = radeon_irq_process(rdev);
+	if (ret == IRQ_HANDLED)
+#endif
 		pm_runtime_mark_last_busy(dev->dev);
+#ifdef __LIBERNT__
 
 	return (rings || flags) ? IRQ_HANDLED : IRQ_NONE;
+#else
+	return ret;
+#endif
 }
 
 /*
@@ -426,12 +454,18 @@ static int radeon_irq_install(struct radeon_device *rdev, int irq)
 
 	radeon_driver_irq_preinstall_kms(dev);
 
+#ifdef __LIBERNT__
 	/* PCI devices require shared interrupts; primary ISR masks IH_CNTL in-card
 	 * (no IRQF_ONESHOT PIC line masking) and defers drain + wakeups to thread. */
 	ret = request_threaded_irq(irq, radeon_driver_irq_primary_kms,
 				   radeon_driver_irq_handler_kms,
 				   IRQF_SHARED,
 				   dev->driver->name, dev);
+#else
+	/* PCI devices require shared interrupts. */
+	ret = request_irq(irq, radeon_driver_irq_handler_kms,
+			  IRQF_SHARED, dev->driver->name, dev);
+#endif
 	if (ret)
 		return ret;
 

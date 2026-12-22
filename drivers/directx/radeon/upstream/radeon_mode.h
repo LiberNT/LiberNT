@@ -648,7 +648,11 @@ struct atom_voltage_table {
 #define DRM_SCANOUTPOS_IN_VBLANK    (1 << 1)
 #define DRM_SCANOUTPOS_ACCURATE     (1 << 2)
 #define USE_REAL_VBLANKSTART 		(1 << 30)
+#ifdef __LIBERNT__
+#define GET_DISTANCE_TO_VBLANKSTART	(1U << 31)
+#else
 #define GET_DISTANCE_TO_VBLANKSTART	(1 << 31)
+#endif
 
 extern void
 radeon_add_atom_connector(struct drm_device *dev,

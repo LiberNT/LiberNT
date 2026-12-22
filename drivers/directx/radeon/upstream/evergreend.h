@@ -413,7 +413,11 @@
 #define		INSTANCE_INDEX(x)			((x) << 0)
 #define		SE_INDEX(x)     			((x) << 16)
 #define		INSTANCE_BROADCAST_WRITES      		(1 << 30)
+#ifdef __LIBERNT__
+#define SE_BROADCAST_WRITES (1U << 31)
+#else
 #define		SE_BROADCAST_WRITES      		(1 << 31)
+#endif
 #define RLC_GFX_INDEX           			0x3fC4
 #define CC_GC_SHADER_PIPE_CONFIG			0x8950
 #define		WRITE_DIS      				(1 << 0)
@@ -477,7 +481,11 @@
 #define		RB_BUFSZ(x)					((x) << 0)
 #define		RB_BLKSZ(x)					((x) << 8)
 #define		RB_NO_UPDATE					(1 << 27)
+#ifdef __LIBERNT__
+#define RB_RPTR_WR_ENA (1U << 31)
+#else
 #define		RB_RPTR_WR_ENA					(1 << 31)
+#endif
 #define		BUF_SWAP_32BIT					(2 << 16)
 #define	CP_RB_RPTR					0x8700
 #define	CP_RB_RPTR_ADDR					0xC10C
@@ -1224,7 +1232,11 @@
 #       define IH_WPTR_WRITEBACK_ENABLE                   (1 << 8)
 #       define IH_WPTR_WRITEBACK_TIMER(x)                 ((x) << 9) /* log2 */
 #       define IH_WPTR_OVERFLOW_ENABLE                    (1 << 16)
+#ifdef __LIBERNT__
+#define IH_WPTR_OVERFLOW_CLEAR (1U << 31)
+#else
 #       define IH_WPTR_OVERFLOW_CLEAR                     (1 << 31)
+#endif
 #define IH_RB_BASE                                        0x3e04
 #define IH_RB_RPTR                                        0x3e08
 #define IH_RB_WPTR                                        0x3e0c
@@ -1250,7 +1262,11 @@
 #       define TIME_STAMP_INT_ENABLE                    (1 << 26)
 #       define IB2_INT_ENABLE                           (1 << 29)
 #       define IB1_INT_ENABLE                           (1 << 30)
+#ifdef __LIBERNT__
+#define RB_INT_ENABLE (1U << 31)
+#else
 #       define RB_INT_ENABLE                            (1 << 31)
+#endif
 #define CP_INT_STATUS                                   0xc128
 #       define SCRATCH_INT_STAT                         (1 << 25)
 #       define TIME_STAMP_INT_STAT                      (1 << 26)

@@ -69,7 +69,7 @@ list(APPEND SOURCE
 
 add_library(drm_core ${SOURCE})
 add_dependencies(drm_core bugcodes xdk)
-target_compile_definitions(drm_core PRIVATE __KERNEL__)
+target_compile_definitions(drm_core PRIVATE __KERNEL__ PUBLIC __LIBERNT__)
 target_link_libraries(drm_core PUBLIC linux_compat)
 target_include_directories(drm_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

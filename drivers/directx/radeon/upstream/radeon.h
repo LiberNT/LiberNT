@@ -934,8 +934,10 @@ struct r600_ih {
 	uint64_t		gpu_addr;
 	uint32_t		ptr_mask;
 	atomic_t		lock;
+#ifdef __LIBERNT__
 	atomic_t		pending_rings;
 	atomic_t		pending_flags;
+#endif
 	bool                    enabled;
 };
 
@@ -2317,7 +2319,9 @@ struct radeon_device {
 	int				disp_priority;
 	/* BIOS */
 	uint8_t				*bios;
+#ifdef __LIBERNT__
 	size_t				bios_size;
+#endif
 	bool				is_atom_bios;
 	uint16_t			bios_header_start;
 	struct radeon_bo		*stolen_vga_memory;

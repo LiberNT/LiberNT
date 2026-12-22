@@ -665,6 +665,7 @@ bool radeon_ttm_tt_is_readonly(struct radeon_device *rdev,
 	return !!(gtt->userflags & RADEON_GEM_USERPTR_READONLY);
 }
 
+#ifdef __LIBERNT__
 static int radeon_ttm_prepare_mmap(struct ttm_buffer_object *bo)
 {
 	vm_fault_t ret;
@@ -682,6 +683,7 @@ static int radeon_ttm_prepare_mmap(struct ttm_buffer_object *bo)
 	return -EIO;
 }
 
+#endif
 static struct ttm_device_funcs radeon_bo_driver = {
 	.ttm_tt_create = &radeon_ttm_tt_create,
 	.ttm_tt_populate = &radeon_ttm_tt_populate,
@@ -691,7 +693,9 @@ static struct ttm_device_funcs radeon_bo_driver = {
 	.evict_flags = &radeon_evict_flags,
 	.move = &radeon_bo_move,
 	.io_mem_reserve = &radeon_ttm_io_mem_reserve,
+#ifdef __LIBERNT__
 	.prepare_mmap = &radeon_ttm_prepare_mmap,
+#endif
 };
 
 int radeon_ttm_init(struct radeon_device *rdev)
@@ -718,6 +722,7 @@ int radeon_ttm_init(struct radeon_device *rdev)
 	/* Change the size here instead of the init above so only lpfn is affected */
 	radeon_ttm_set_active_vram_size(rdev, rdev->mc.visible_vram_size);
 
+#ifdef __LIBERNT__
 	{
 		extern uint64_t radeon_libernt_gop_reserve_size;
 		uint64_t stolen_u64 = 256 * 1024;
@@ -734,6 +739,11 @@ int radeon_ttm_init(struct radeon_device *rdev)
 				     RADEON_GEM_DOMAIN_VRAM, 0, NULL,
 				     NULL, &rdev->stolen_vga_memory);
 	}
+#else
+	r = radeon_bo_create(rdev, 256 * 1024, PAGE_SIZE, true,
+			     RADEON_GEM_DOMAIN_VRAM, 0, NULL,
+			     NULL, &rdev->stolen_vga_memory);
+#endif
 	if (r) {
 		return r;
 	}

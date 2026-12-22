@@ -103,7 +103,11 @@ static inline int drm_fixp2int_ceil(s64 a)
 
 static inline unsigned drm_fixp_msbset(s64 a)
 {
+#ifdef __LIBERNT__
+	unsigned shift, sign = a < 0;
+#else
 	unsigned shift, sign = (a >> 63) & 1;
+#endif
 
 	for (shift = 62; shift > 0; --shift)
 		if (((a >> shift) & 1) != sign)

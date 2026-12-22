@@ -235,6 +235,7 @@ int drm_buddy_init(struct drm_buddy *mm, u64 size, u64 chunk_size)
 {
 	unsigned int i;
 	u64 offset;
+#ifdef __LIBERNT__
 
 	if (!READ_ONCE(slab_blocks)) {
 		struct kmem_cache *cache = KMEM_CACHE(drm_buddy_block, 0);
@@ -243,6 +244,7 @@ int drm_buddy_init(struct drm_buddy *mm, u64 size, u64 chunk_size)
 		if (cmpxchg(&slab_blocks, NULL, cache) != NULL)
 			kmem_cache_destroy(cache);
 	}
+#endif
 
 	if (size < chunk_size)
 		return -EINVAL;

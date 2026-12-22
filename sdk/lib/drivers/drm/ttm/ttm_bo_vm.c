@@ -361,6 +361,7 @@ void ttm_bo_vm_close(struct vm_area_struct *vma)
 {
 	struct ttm_buffer_object *bo = vma->vm_private_data;
 
+#ifdef __LIBERNT__
 	if (!bo)
 		return;
 	if (!ttm_bo_reserve(bo, false, false, NULL)) {
@@ -368,6 +369,7 @@ void ttm_bo_vm_close(struct vm_area_struct *vma)
 			ttm_bo_unpin(bo);
 		ttm_bo_unreserve(bo);
 	}
+#endif
 	ttm_bo_put(bo);
 	vma->vm_private_data = NULL;
 }
@@ -465,6 +467,7 @@ static const struct vm_operations_struct ttm_bo_vm_ops = {
  */
 int ttm_bo_mmap_obj(struct vm_area_struct *vma, struct ttm_buffer_object *bo)
 {
+#ifdef __LIBERNT__
 	struct ttm_device *bdev = bo->bdev;
 	unsigned long page_offset;
 	size_t count, i;
@@ -473,10 +476,12 @@ int ttm_bo_mmap_obj(struct vm_area_struct *vma, struct ttm_buffer_object *bo)
 	pgprot_t prot;
 	int ret;
 
+#endif
 	/* Enforce no COW since would have really strange behavior with it. */
 	if (is_cow_mapping(vma->vm_flags))
 		return -EINVAL;
 
+#ifdef __LIBERNT__
 	if (vma->vm_pgoff < drm_vma_node_start(&bo->base.vma_node))
 		return -EINVAL;
 	page_offset = vma->vm_pgoff - drm_vma_node_start(&bo->base.vma_node);
@@ -563,14 +568,35 @@ int ttm_bo_mmap_obj(struct vm_area_struct *vma, struct ttm_buffer_object *bo)
 	ttm_bo_pin(bo);
 	ttm_bo_unreserve(bo);
 
+#endif
 	ttm_bo_get(bo);
+#ifndef __LIBERNT__
+
+	/*
+	 * Drivers may want to override the vm_ops field. Otherwise we
+	 * use TTM's default callbacks.
+	 */
+#endif
 	if (!vma->vm_ops)
 		vma->vm_ops = &ttm_bo_vm_ops;
+#ifndef __LIBERNT__
+
+	/*
+	 * Note: We're transferring the bo reference to
+	 * vma->vm_private_data here.
+	 */
+
+#endif
 	vma->vm_private_data = bo;
+#ifdef __LIBERNT__
 	vma->vm_start = (uintptr_t)address;
 	vma->vm_end = vma->vm_start + (count << PAGE_SHIFT);
+#else
+
+#endif
 	vm_flags_set(vma, VM_PFNMAP | VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
 	return 0;
+#ifdef __LIBERNT__
 
 err_free_pfns:
 	kfree(pfns);
@@ -579,8 +605,10 @@ err_io_free:
 err_unreserve:
 	ttm_bo_unreserve(bo);
 	return ret;
+#endif
 }
 EXPORT_SYMBOL(ttm_bo_mmap_obj);
+#ifdef __LIBERNT__
 
 int drm_gem_ttm_mmap(struct drm_gem_object *gem, struct vm_area_struct *vma)
 {
@@ -610,3 +638,4 @@ void drm_gem_ttm_print_info(struct drm_printer *p, unsigned int indent, const st
 	(void)gem;
 }
 EXPORT_SYMBOL(drm_gem_ttm_print_info);
+#endif

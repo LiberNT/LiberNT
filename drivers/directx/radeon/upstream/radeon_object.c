@@ -191,12 +191,22 @@ int radeon_bo_create(struct radeon_device *rdev,
 			      "better performance thanks to write-combining\n");
 	bo->flags &= ~(RADEON_GEM_GTT_WC | RADEON_GEM_GTT_UC);
 #else
+#ifdef __LIBERNT__
 	/* For architectures that don't support WC memory (e.g. LoongArch64 where
 	 * kernel pages are pre-zeroed via cached MAT_CC without cache flush on
 	 * attribute change), keep all GTT BOs cached/snooped to prevent aliasing.
 	 */
+#else
+	/* For architectures that don't support WC memory,
+	 * mask out the WC flag from the BO
+	 */
+#endif
 	if (!drm_arch_can_wc_memory())
+#ifdef __LIBERNT__
 		bo->flags &= ~(RADEON_GEM_GTT_WC | RADEON_GEM_GTT_UC);
+#else
+		bo->flags &= ~RADEON_GEM_GTT_WC;
+#endif
 #endif
 
 	radeon_ttm_placement_from_domain(bo, domain);

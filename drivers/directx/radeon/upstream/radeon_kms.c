@@ -239,7 +239,11 @@ int radeon_info_ioctl(struct drm_device *dev, void *data, struct drm_file *filp)
 	struct drm_crtc *crtc;
 	int i, found;
 
+#ifdef __LIBERNT__
 	value_ptr = (uint32_t *)((uintptr_t)info->value);
+#else
+	value_ptr = (uint32_t *)((unsigned long)info->value);
+#endif
 	value = &value_tmp;
 	value_size = sizeof(uint32_t);
 

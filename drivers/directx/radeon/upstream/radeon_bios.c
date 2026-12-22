@@ -63,7 +63,11 @@ static bool igp_read_bios_from_vram(struct radeon_device *rdev)
 		return false;
 	}
 
+#ifdef __LIBERNT__
 	if (size < 0x50 || bios[0] != 0x55 || bios[1] != 0xaa) {
+#else
+	if (size == 0 || bios[0] != 0x55 || bios[1] != 0xaa) {
+#endif
 		iounmap(bios);
 		return false;
 	}
@@ -73,7 +77,9 @@ static bool igp_read_bios_from_vram(struct radeon_device *rdev)
 		return false;
 	}
 	memcpy_fromio(rdev->bios, bios, size);
+#ifdef __LIBERNT__
 	rdev->bios_size = size;
+#endif
 	iounmap(bios);
 	return true;
 }
@@ -93,7 +99,11 @@ static bool radeon_read_bios(struct radeon_device *rdev)
 	val1 = readb(&bios[0]);
 	val2 = readb(&bios[1]);
 
+#ifdef __LIBERNT__
 	if (size < 0x50 || val1 != 0x55 || val2 != 0xaa) {
+#else
+	if (size == 0 || val1 != 0x55 || val2 != 0xaa) {
+#endif
 		pci_unmap_rom(rdev->pdev, bios);
 		return false;
 	}
@@ -103,7 +113,9 @@ static bool radeon_read_bios(struct radeon_device *rdev)
 		return false;
 	}
 	memcpy_fromio(rdev->bios, bios, size);
+#ifdef __LIBERNT__
 	rdev->bios_size = size;
+#endif
 	pci_unmap_rom(rdev->pdev, bios);
 	return true;
 }
@@ -116,7 +128,11 @@ static bool radeon_read_platform_bios(struct radeon_device *rdev)
 
 	rdev->bios = NULL;
 
+#ifdef __LIBERNT__
 	if (!rom || romlen < 0x50)
+#else
+	if (!rom || romlen == 0)
+#endif
 		return false;
 
 	rdev->bios = kzalloc(romlen, GFP_KERNEL);
@@ -133,7 +149,9 @@ static bool radeon_read_platform_bios(struct radeon_device *rdev)
 	if (rdev->bios[0] != 0x55 || rdev->bios[1] != 0xaa)
 		goto free_bios;
 
+#ifdef __LIBERNT__
 	rdev->bios_size = romlen;
+#endif
 	return true;
 free_bios:
 	kfree(rdev->bios);
@@ -680,11 +698,19 @@ bool radeon_get_bios(struct radeon_device *rdev)
 		r = radeon_read_disabled_bios(rdev);
 	if (!r)
 		r = radeon_read_platform_bios(rdev);
+#ifdef __LIBERNT__
 	if (!r || rdev->bios == NULL || rdev->bios_size < 0x50) {
+#else
+	if (!r || rdev->bios == NULL) {
+#endif
 		DRM_ERROR("Unable to locate a BIOS ROM\n");
+#ifdef __LIBERNT__
 		kfree(rdev->bios);
+#endif
 		rdev->bios = NULL;
+#ifdef __LIBERNT__
 		rdev->bios_size = 0;
+#endif
 		return false;
 	}
 	if (rdev->bios[0] != 0x55 || rdev->bios[1] != 0xaa) {
@@ -693,17 +719,23 @@ bool radeon_get_bios(struct radeon_device *rdev)
 	}
 
 	tmp = RBIOS16(0x18);
+#ifdef __LIBERNT__
 	if ((size_t)tmp + 0x15 > rdev->bios_size) {
 		DRM_ERROR("BIOS PCI data structure offset out of range\n");
 		goto free_bios;
 	}
+#endif
 	if (RBIOS8(tmp + 0x14) != 0x0) {
 		DRM_INFO("Not an x86 BIOS ROM, not using.\n");
 		goto free_bios;
 	}
 
 	rdev->bios_header_start = RBIOS16(0x48);
+#ifdef __LIBERNT__
 	if (!rdev->bios_header_start || (size_t)rdev->bios_header_start + 8 > rdev->bios_size) {
+#else
+	if (!rdev->bios_header_start) {
+#endif
 		goto free_bios;
 	}
 	tmp = rdev->bios_header_start + 4;
@@ -719,6 +751,8 @@ bool radeon_get_bios(struct radeon_device *rdev)
 free_bios:
 	kfree(rdev->bios);
 	rdev->bios = NULL;
+#ifdef __LIBERNT__
 	rdev->bios_size = 0;
+#endif
 	return false;
 }

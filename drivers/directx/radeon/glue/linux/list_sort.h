@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT Radeon WDDM miniport
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Sort Linux lists for Radeon command submission
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #pragma once
 #include <linux/list.h>
 

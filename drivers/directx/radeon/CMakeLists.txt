@@ -105,9 +105,16 @@ endif()
 target_link_libraries(radeon radeon_softgpu displib radeon_core drm_core linux_compat libcntpr ${PSEH_LIB})
 add_importlibs(radeon ntoskrnl hal)
 add_pch(radeon ${SOFTGPU_ENGINE_DIR}/softgpu.h "${SOURCE}")
+
+if(NOT (ARCH STREQUAL "amd64" OR ARCH STREQUAL "loongarch64"))
+    return()
+endif()
+
 add_cd_file(TARGET radeon DESTINATION reactos/system32/drivers FOR all)
 add_driver_inf(radeon radeon.inf)
 add_registry_inf(radeon_reg.inf)
+
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/LICENCE.radeon.txt DESTINATION reactos/3rdParty NO_CAB FOR all)
 
 file(GLOB RADEON_FW_FILES "${CMAKE_CURRENT_SOURCE_DIR}/fw/*.bin")
 foreach(_fw ${RADEON_FW_FILES})

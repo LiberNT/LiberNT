@@ -267,15 +267,21 @@ static int radeon_gem_object_mmap(struct drm_gem_object *obj, struct vm_area_str
 {
 	struct radeon_bo *bo = gem_to_radeon_bo(obj);
 	struct radeon_device *rdev = radeon_get_rdev(bo->tbo.bdev);
+#ifdef __LIBERNT__
 	int ret;
+#endif
 
 	if (radeon_ttm_tt_has_userptr(rdev, bo->tbo.ttm))
 		return -EPERM;
 
+#ifdef __LIBERNT__
 	down_read(&rdev->pm.mclk_lock);
 	ret = drm_gem_ttm_mmap(obj, vma);
 	up_read(&rdev->pm.mclk_lock);
 	return ret;
+#else
+	return drm_gem_ttm_mmap(obj, vma);
+#endif
 }
 
 const struct drm_gem_object_funcs radeon_gem_object_funcs = {
