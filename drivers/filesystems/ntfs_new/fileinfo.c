@@ -214,7 +214,6 @@ GetFileAlternateNameInformation(_In_ PVolumeContextBlock VolCB,
                                 _Out_ PFILE_NAME_INFORMATION Buffer,
                                 _Inout_ PULONG Length)
 {
-    PNtfsMasterFileTable Mft = NtfsVolumeGetMft(VolCB->DiskVolume);
     PNTFS_NATIVE_LCB Lcb = FileCB->NativeCcb.Lcb;
     PStreamContextBlock ParentStream;
     UNICODE_STRING ShortName;
@@ -225,19 +224,26 @@ GetFileAlternateNameInformation(_In_ PVolumeContextBlock VolCB,
 
     if (FileCB->CreateOptions & FILE_OPEN_BY_FILE_ID)
         return STATUS_INVALID_PARAMETER;
-    if (!Lcb || !Lcb->ParentScb)
-        return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (!FileCB->RequestedStream && NtfsFileRecordGetNumber(FileCB->FileRec) == _Root)
+    {
+        RtlInitUnicodeString(&ShortName, L"\\");
+    }
+    else
+    {
+        if (!Lcb || !Lcb->ParentScb)
+            return STATUS_OBJECT_NAME_NOT_FOUND;
 
-    ParentStream = CONTAINING_RECORD(Lcb->ParentScb, StreamContextBlock, NativeScb);
-    Status = NtfsMasterFileTableGetLinkShortName(Mft,
-                                                 FileCB->FileRec,
-                                                 ParentStream->FileReference,
-                                                 &Lcb->FileName,
-                                                 &ShortName);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (ShortName.Length == 0)
-        return STATUS_OBJECT_NAME_NOT_FOUND;
+        ParentStream = CONTAINING_RECORD(Lcb->ParentScb, StreamContextBlock, NativeScb);
+        Status = NtfsMasterFileTableGetLinkShortName(NtfsVolumeGetMft(VolCB->DiskVolume),
+                                                     FileCB->FileRec,
+                                                     ParentStream->FileReference,
+                                                     &Lcb->FileName,
+                                                     &ShortName);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (ShortName.Length == 0)
+            return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
 
     if (*Length < HeaderSize + sizeof(WCHAR))
     {
@@ -586,7 +592,6 @@ GetFileHardLinkInformation(
     ULONG BytesWritten = FIELD_OFFSET(FILE_LINKS_INFORMATION, Entry);
     ULONG EntriesReturned = 0;
     ULONG EntryLength;
-    ULONG EntryOffset;
     BOOLEAN Overflow = FALSE;
     NTSTATUS Status;
 
@@ -605,24 +610,24 @@ GetFileHardLinkInformation(
         if (!NT_SUCCESS(Status))
             return Status;
 
-        EntryLength = FIELD_OFFSET(FILE_LINK_ENTRY_INFORMATION, FileName) + LinkName.Length;
-        BytesNeeded = ALIGN_UP_BY(BytesNeeded, sizeof(LONGLONG)) + EntryLength;
-        EntryOffset = ALIGN_UP_BY(BytesWritten, sizeof(LONGLONG));
-        if (Overflow || EntryOffset > *Length || EntryLength > *Length - EntryOffset)
+        EntryLength = ALIGN_UP_BY(FIELD_OFFSET(FILE_LINK_ENTRY_INFORMATION, FileName) + LinkName.Length,
+                                  sizeof(LONGLONG));
+        BytesNeeded += EntryLength;
+        if (Overflow || EntryLength > *Length - BytesWritten)
         {
             Overflow = TRUE;
             continue;
         }
 
-        Entry = (PFILE_LINK_ENTRY_INFORMATION)((PUCHAR)Buffer + EntryOffset);
-        Entry->NextEntryOffset = 0;
+        Entry = (PFILE_LINK_ENTRY_INFORMATION)((PUCHAR)Buffer + BytesWritten);
+        RtlZeroMemory(Entry, EntryLength);
         Entry->ParentFileId = (LONGLONG)ParentReference;
         Entry->FileNameLength = LinkName.Length / sizeof(WCHAR);
         RtlCopyMemory(Entry->FileName, LinkName.Buffer, LinkName.Length);
         if (Previous)
             Previous->NextEntryOffset = (ULONG)((PUCHAR)Entry - (PUCHAR)Previous);
         Previous = Entry;
-        BytesWritten = EntryOffset + EntryLength;
+        BytesWritten += EntryLength;
         EntriesReturned++;
     }
 

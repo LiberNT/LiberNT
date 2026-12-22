@@ -11,6 +11,10 @@
 #define WIN32_NO_STATUS
 #include <ndk/iofuncs.h>
 
+#ifndef FSCTL_SET_ZERO_DATA
+#define FSCTL_SET_ZERO_DATA CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 50, METHOD_BUFFERED, FILE_WRITE_DATA)
+#endif
+
 #define TEST_VOLUME_LABEL L"NTFSTEST"
 #define TEST_CLUSTERS 64
 
@@ -322,6 +326,125 @@ Close:
 }
 
 static VOID
+CheckEaValue(HANDLE File, PCSTR Stage, NTSTATUS Expected)
+{
+    ULONGLONG Data[4] = {0};
+    PFILE_FULL_EA_INFORMATION Ea = (PFILE_FULL_EA_INFORMATION)Data;
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    Status = NtQueryEaFile(File, &IoStatus, Ea, sizeof(Data), FALSE, NULL, 0, NULL, TRUE);
+    ok(Status == Expected, "%s: querying EA returned %08lx\n", Stage, Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok(IoStatus.Information == FIELD_OFFSET(FILE_FULL_EA_INFORMATION, EaName) + 6 &&
+           Ea->EaNameLength == 4 && Ea->EaValueLength == 1 &&
+           !memcmp((PUCHAR)Data + FIELD_OFFSET(FILE_FULL_EA_INFORMATION, EaName), "DEMO\0\1", 6),
+           "%s: EA did not match the value written before dismount\n", Stage);
+    }
+}
+
+static VOID
+CheckObjectId(HANDLE File, PCSTR Stage, NTSTATUS Expected)
+{
+    FILE_OBJECTID_BUFFER Id = {0}, Current = {0};
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    Status = NtFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_CREATE_OR_GET_OBJECT_ID,
+                             NULL, 0, &Id, sizeof(Id));
+    ok(Status == Expected, "%s: creating object ID returned %08lx\n", Stage, Status);
+    if (NT_SUCCESS(Status))
+        ok(IoStatus.Information == sizeof(Id), "%s: got %Iu object ID bytes\n", Stage, (size_t)IoStatus.Information);
+    Status = NtFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_GET_OBJECT_ID,
+                             NULL, 0, &Current, sizeof(Current));
+    ok(Status == Expected, "%s: reading object ID returned %08lx\n", Stage, Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok(IoStatus.Information == sizeof(Current) && !memcmp(Id.ObjectId, Current.ObjectId, sizeof(Id.ObjectId)),
+           "%s: object ID did not match\n", Stage);
+    }
+    Status = NtFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_SET_OBJECT_ID_EXTENDED,
+                             Id.ExtendedInfo, sizeof(Id.ExtendedInfo), NULL, 0);
+    ok(Status == Expected, "%s: updating object ID returned %08lx\n", Stage, Status);
+    Status = NtFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_DELETE_OBJECT_ID, NULL, 0, NULL, 0);
+    ok(Status == Expected, "%s: deleting object ID returned %08lx\n", Stage, Status);
+}
+
+static VOID
+CheckUpdates(HANDLE File, PCSTR Stage, NTSTATUS Expected)
+{
+    union
+    {
+        FILE_FULL_EA_INFORMATION Ea;
+        UCHAR Bytes[32];
+    } Input = {0};
+    ULONG Length = FIELD_OFFSET(FILE_FULL_EA_INFORMATION, EaName) + 6;
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER Range[2];
+    ULONG Reparse[2] = {IO_REPARSE_TAG_MOUNT_POINT, 0};
+    USHORT Format = COMPRESSION_FORMAT_NONE;
+    NTSTATUS Status;
+
+    CheckObjectId(File, Stage, Expected);
+    Status = NtFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_DELETE_REPARSE_POINT,
+                             Reparse, sizeof(Reparse), NULL, 0);
+    ok(Status == (Expected == STATUS_SUCCESS ? STATUS_NOT_A_REPARSE_POINT : Expected),
+       "%s: deleting absent reparse point returned %08lx\n", Stage, Status);
+
+    Input.Ea.EaNameLength = 4;
+    Input.Ea.EaValueLength = 1;
+    RtlCopyMemory(Input.Bytes + FIELD_OFFSET(FILE_FULL_EA_INFORMATION, EaName), "DEMO", 5);
+    Input.Bytes[Length - 1] = Expected == STATUS_SUCCESS ? 1 : 2;
+    Status = NtSetEaFile(File, &IoStatus, &Input, Length);
+    ok(Status == Expected, "%s: setting EA returned %08lx\n", Stage, Status);
+    CheckEaValue(File, Stage, Expected);
+
+    Status = NtFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_SET_COMPRESSION,
+                             &Format, sizeof(Format), NULL, 0);
+    ok(Status == Expected, "%s: setting compression returned %08lx\n", Stage, Status);
+    Status = NtFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_SET_SPARSE, NULL, 0, NULL, 0);
+    ok(Status == Expected, "%s: setting sparse returned %08lx\n", Stage, Status);
+    Range[0].QuadPart = Expected == STATUS_SUCCESS ? 1 : 0;
+    Range[1].QuadPart = 2;
+    Status = NtFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_SET_ZERO_DATA,
+                             Range, sizeof(Range), NULL, 0);
+    ok(Status == Expected, "%s: zeroing data returned %08lx\n", Stage, Status);
+}
+
+static VOID
+CheckRootNames(HANDLE Directory, PCSTR Stage, NTSTATUS Expected)
+{
+    FILE_NAME_INFORMATION Name;
+    FILE_LINKS_INFORMATION Links;
+    FILE_INTERNAL_INFORMATION Id;
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationFile(Directory, &IoStatus, &Name, sizeof(Name), FileAlternateNameInformation);
+    ok(Status == Expected, "%s: root alternate name returned %08lx\n", Stage, Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok(IoStatus.Information == FIELD_OFFSET(FILE_NAME_INFORMATION, FileName) + sizeof(WCHAR) &&
+           Name.FileNameLength == sizeof(WCHAR) && Name.FileName[0] == L'\\',
+           "%s: unexpected root alternate name\n", Stage);
+    }
+
+    Status = NtQueryInformationFile(Directory, &IoStatus, &Links, sizeof(Links), FileHardLinkInformation);
+    ok(Status == Expected, "%s: root links returned %08lx\n", Stage, Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok(IoStatus.Information == sizeof(Links) && Links.BytesNeeded == sizeof(Links) &&
+           Links.EntriesReturned == 1 && !Links.Entry.NextEntryOffset &&
+           Links.Entry.FileNameLength == 1 && Links.Entry.FileName[0] == L'.',
+           "%s: root links returned %Iu bytes, needed %lu\n", Stage, (size_t)IoStatus.Information, Links.BytesNeeded);
+        Status = NtQueryInformationFile(Directory, &IoStatus, &Id, sizeof(Id), FileInternalInformation);
+        ok(Status == STATUS_SUCCESS && Id.IndexNumber.QuadPart == Links.Entry.ParentFileId,
+           "%s: root link has an unexpected parent, status %08lx\n", Stage, Status);
+    }
+}
+
+static VOID
 CheckInformation(HANDLE File, BOOL Directory, PCSTR Stage, NTSTATUS Expected)
 {
     static const FILE_INFORMATION_CLASS Classes[] =
@@ -350,6 +473,7 @@ CheckInformation(HANDLE File, BOOL Directory, PCSTR Stage, NTSTATUS Expected)
        "%s: volume device returned %08lx\n", Stage, Status);
     if (Directory)
     {
+        CheckRootNames(File, Stage, Expected);
         Status = NtQueryDirectoryFile(File, NULL, NULL, NULL, &IoStatus, Buffer, sizeof(Buffer),
                                       FileNamesInformation, TRUE, NULL, TRUE);
         ok(Status == Expected, "%s: listing returned %08lx\n", Stage, Status);
@@ -368,7 +492,7 @@ CheckInformation(HANDLE File, BOOL Directory, PCSTR Stage, NTSTATUS Expected)
     RtlZeroMemory(&Basic, sizeof(Basic));
     Status = NtSetInformationFile(File, &IoStatus, &Basic, sizeof(Basic), FileBasicInformation);
     ok(Status == Expected, "%s: setting basic information returned %08lx\n", Stage, Status);
-    End.EndOfFile.QuadPart = 1;
+    End.EndOfFile.QuadPart = 2;
     Status = NtSetInformationFile(File, &IoStatus, &End, sizeof(End), FileEndOfFileInformation);
     ok(Status == Expected, "%s: setting end of file returned %08lx\n", Stage, Status);
 }
@@ -380,7 +504,7 @@ START_TEST(DismountInformation)
     DWORD Bytes;
     WCHAR Path[MAX_PATH];
     NTSTATUS Status;
-    CHAR Data;
+    CHAR Data[2];
 
     if (!FindTestVolume())
     {
@@ -400,9 +524,9 @@ START_TEST(DismountInformation)
        "Cannot open volume, file or root directory\n");
     if (Volume == INVALID_HANDLE_VALUE || File == INVALID_HANDLE_VALUE || Directory == INVALID_HANDLE_VALUE)
         goto Close;
-    if (!WriteFile(File, "N", 1, &Bytes, NULL) || Bytes != 1)
+    if (!WriteFile(File, "N!", 2, &Bytes, NULL) || Bytes != 2)
     {
-        ok(FALSE, "Writing test byte failed with %lu\n", GetLastError());
+        ok(FALSE, "Writing test bytes failed with %lu\n", GetLastError());
         goto Close;
     }
     Status = VolumeControl(Volume, FSCTL_LOCK_VOLUME);
@@ -413,23 +537,28 @@ START_TEST(DismountInformation)
         goto Close;
     }
     CheckInformation(File, FALSE, "before dismount", STATUS_SUCCESS);
+    CheckUpdates(File, "before dismount", STATUS_SUCCESS);
     CheckInformation(Directory, TRUE, "before dismount", STATUS_SUCCESS);
     Status = VolumeControl(Volume, FSCTL_DISMOUNT_VOLUME);
     ok(Status == STATUS_SUCCESS, "Dismount returned %08lx\n", Status);
     if (Status != STATUS_SUCCESS)
         goto Close;
     CheckInformation(File, FALSE, "dismounted", STATUS_VOLUME_DISMOUNTED);
+    CheckUpdates(File, "dismounted", STATUS_VOLUME_DISMOUNTED);
     CheckInformation(Directory, TRUE, "dismounted", STATUS_VOLUME_DISMOUNTED);
     CloseHandle(Volume);
     Volume = INVALID_HANDLE_VALUE;
-    Fresh = CreateFileW(Path, GENERIC_READ, Share, NULL, OPEN_EXISTING, 0, NULL);
+    Fresh = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, Share, NULL, OPEN_EXISTING, 0, NULL);
     ok(Fresh != INVALID_HANDLE_VALUE, "Reopen failed with %lu\n", GetLastError());
     if (Fresh != INVALID_HANDLE_VALUE)
     {
         CheckInformation(File, FALSE, "after remount", STATUS_VOLUME_DISMOUNTED);
+        CheckUpdates(File, "after remount", STATUS_VOLUME_DISMOUNTED);
         CheckInformation(Directory, TRUE, "after remount", STATUS_VOLUME_DISMOUNTED);
-        ok(ReadFile(Fresh, &Data, 1, &Bytes, NULL) && Bytes == 1 && Data == 'N',
-           "Reading the test byte after remount failed\n");
+        ok(ReadFile(Fresh, Data, 2, &Bytes, NULL) && Bytes == 2 && Data[0] == 'N' && Data[1] == 0,
+           "Unexpected contents after remount\n");
+        CheckEaValue(Fresh, "after remount", STATUS_SUCCESS);
+        CheckUpdates(Fresh, "new handle", STATUS_SUCCESS);
         CloseHandle(Fresh);
     }
 Close:

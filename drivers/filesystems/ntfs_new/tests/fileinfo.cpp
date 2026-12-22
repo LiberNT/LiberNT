@@ -545,6 +545,7 @@ extern "C" PAttribute NtfsFileRecordGetAttribute(PNtfsFileRecord, AttributeType,
 }
 extern "C" USHORT NtfsFileRecordGetLinkCount(PNtfsFileRecord) { return 1; }
 extern "C" ULONGLONG NtfsFileRecordGetReference(PNtfsFileRecord) { return 0x1000000000001ULL; }
+extern "C" ULONG NtfsFileRecordGetNumber(PNtfsFileRecord) { return 1; }
 #endif
 
 static NTSTATUS FsRtlCheckOplock(...) { return STATUS_SUCCESS; }

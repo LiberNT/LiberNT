@@ -688,6 +688,11 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_ACCESS_DENIED;
         goto Done;
     }
+    if (NtfsVolumeDismountStarted(VolCB))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Done;
+    }
     if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
     {
         Status = STATUS_MEDIA_WRITE_PROTECTED;
@@ -813,7 +818,8 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
         ResourceAcquired = TRUE;
         NtfsAcquireMetadata(VolCB);
-        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        Status = NtfsVolumeDismountStarted(VolCB) ? STATUS_VOLUME_DISMOUNTED :
+                 NtfsRefreshDirectoryRecord(VolCB, FileCB);
     }
     if (UpdateCount != 0 && NT_SUCCESS(Status))
     {

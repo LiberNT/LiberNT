@@ -47,6 +47,16 @@ C_ASSERT(sizeof(NTFS_FILE_EXTERNAL_BACKING) == 20);
 
 static
 NTSTATUS
+NtfsRefreshControlRecord(_In_ PVolumeContextBlock VolCB,
+                         _In_ PFileContextBlock FileCB)
+{
+    if (NtfsVolumeDismountStarted(VolCB))
+        return STATUS_VOLUME_DISMOUNTED;
+    return NtfsRefreshDirectoryRecord(VolCB, FileCB);
+}
+
+static
+NTSTATUS
 NtfsGetReparsePoint(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                     _Inout_ PIRP Irp,
                     _In_ PIO_STACK_LOCATION IrpSp)
@@ -76,8 +86,7 @@ NtfsGetReparsePoint(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsVolumeDismountStarted(VolCB) ? STATUS_VOLUME_DISMOUNTED :
-             NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsRefreshControlRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
     {
         Status = NtfsFileRecordIsWofBacked(FileCB->FileRec)
@@ -132,7 +141,7 @@ NtfsGetExternalBacking(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsRefreshControlRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
     {
         Status = NtfsFileRecordIsWofBacked(FileCB->FileRec)
@@ -306,7 +315,7 @@ NtfsUpdateReparsePoint(
     ResourceAcquired = TRUE;
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsRefreshControlRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
     {
         Status = Delete
@@ -379,7 +388,7 @@ NtfsDeleteExternalBacking(
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsRefreshControlRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
     {
         Status = NtfsFileRecordDeleteExternalBacking(
@@ -418,7 +427,8 @@ NtfsReferenceObjectIdFile(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(*VolCB);
-    Status = NtfsVolumeCheckObjectIdSupport((*VolCB)->DiskVolume);
+    Status = NtfsVolumeDismountStarted(*VolCB) ? STATUS_VOLUME_DISMOUNTED :
+             NtfsVolumeCheckObjectIdSupport((*VolCB)->DiskVolume);
     NtfsReleaseMetadata(*VolCB);
     KeLeaveCriticalRegion();
     return Status;
@@ -482,7 +492,7 @@ NtfsGetObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     else
         ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsRefreshControlRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
         Status = NtfsFileRecordReadObjectId(FileCB->FileRec, &ObjectId);
     if (Create && Status == STATUS_OBJECTID_NOT_FOUND)
@@ -566,7 +576,7 @@ NtfsUpdateObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsRefreshControlRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
     {
         if (FsControlCode == FSCTL_SET_OBJECT_ID)
@@ -580,6 +590,34 @@ NtfsUpdateObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
     return Status;
+}
+
+static
+VOID
+NtfsReleaseFileUpdate(_In_ PVolumeContextBlock VolCB,
+                      _In_ PFileContextBlock FileCB)
+{
+    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+    KeLeaveCriticalRegion();
+    ExReleaseRundownProtection(&VolCB->FileWrites);
+}
+
+static
+BOOLEAN
+NtfsAcquireFileUpdate(_In_ PVolumeContextBlock VolCB,
+                      _In_ PFileContextBlock FileCB)
+{
+    if (!ExAcquireRundownProtection(&VolCB->FileWrites))
+        return FALSE;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+    if (NtfsVolumeDismountStarted(VolCB))
+    {
+        NtfsReleaseFileUpdate(VolCB, FileCB);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 static
@@ -606,6 +644,8 @@ NtfsSetSparse(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         return STATUS_INVALID_PARAMETER;
     }
+    if (NtfsVolumeDismountStarted(VolCB))
+        return STATUS_VOLUME_DISMOUNTED;
     if (FileCB->RequestedType != TypeData ||
         (NtfsFileRecordGetHeader(FileCB->FileRec)->
              Flags & FR_IS_DIRECTORY))
@@ -637,15 +677,18 @@ NtfsSetSparse(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                     SetSparse != FALSE;
     }
 
-    KeEnterCriticalRegion();
-    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+    if (!NtfsAcquireFileUpdate(VolCB, FileCB))
+        return STATUS_VOLUME_DISMOUNTED;
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsFileRecordSetSparse(
-        FileCB->FileRec,
-        FileCB->RequestedType,
-        FileCB->RequestedStream,
-        SetSparse);
+    if (NtfsVolumeDismountStarted(VolCB))
+        Status = STATUS_VOLUME_DISMOUNTED;
+    else
+        Status = NtfsFileRecordSetSparse(
+            FileCB->FileRec,
+            FileCB->RequestedType,
+            FileCB->RequestedStream,
+            SetSparse);
     if (NT_SUCCESS(Status))
         InterlockedIncrement(&VolCB->DirGeneration);
     NtfsReleaseMetadata(VolCB);
@@ -657,8 +700,7 @@ NtfsSetSparse(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                              FileObject);
         InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED);
     }
-    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    KeLeaveCriticalRegion();
+    NtfsReleaseFileUpdate(VolCB, FileCB);
     return Status;
 }
 
@@ -736,6 +778,8 @@ NtfsSetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         return STATUS_INVALID_PARAMETER;
     }
+    if (NtfsVolumeDismountStarted(VolCB))
+        return STATUS_VOLUME_DISMOUNTED;
     if (IrpSp->Parameters.FileSystemControl.InputBufferLength < sizeof(USHORT) ||
         !Irp->AssociatedIrp.SystemBuffer)
     {
@@ -760,8 +804,8 @@ NtfsSetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     if (!IsDirectory && FileCB->RequestedType != TypeData)
         return STATUS_INVALID_PARAMETER;
 
-    KeEnterCriticalRegion();
-    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+    if (!NtfsAcquireFileUpdate(VolCB, FileCB))
+        return STATUS_VOLUME_DISMOUNTED;
     if (!IsDirectory)
     {
         if (CcIsFileCached(FileObject))
@@ -782,22 +826,29 @@ NtfsSetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    RequestedCompression = Format != COMPRESSION_FORMAT_NONE;
-    Status = NtfsFileRecordSetCompression(
-        FileCB->FileRec,
-        IsDirectory ? NULL : FileCB->RequestedStream,
-        RequestedCompression);
-    if (!NT_SUCCESS(Status) &&
-        NT_SUCCESS(NtfsFileRecordGetCompression(
+    if (NtfsVolumeDismountStarted(VolCB))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+    }
+    else
+    {
+        RequestedCompression = Format != COMPRESSION_FORMAT_NONE;
+        Status = NtfsFileRecordSetCompression(
             FileCB->FileRec,
             IsDirectory ? NULL : FileCB->RequestedStream,
-            &Compressed)) &&
-        Compressed == RequestedCompression)
-    {
-        ForwardReconciled = TRUE;
+            RequestedCompression);
+        if (!NT_SUCCESS(Status) &&
+            NT_SUCCESS(NtfsFileRecordGetCompression(
+                FileCB->FileRec,
+                IsDirectory ? NULL : FileCB->RequestedStream,
+                &Compressed)) &&
+            Compressed == RequestedCompression)
+        {
+            ForwardReconciled = TRUE;
+        }
+        if (NT_SUCCESS(Status) || ForwardReconciled)
+            InterlockedIncrement(&VolCB->DirGeneration);
     }
-    if (NT_SUCCESS(Status) || ForwardReconciled)
-        InterlockedIncrement(&VolCB->DirGeneration);
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     if (NT_SUCCESS(Status) || ForwardReconciled)
@@ -808,8 +859,7 @@ NtfsSetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
 
 Done:
-    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    KeLeaveCriticalRegion();
+    NtfsReleaseFileUpdate(VolCB, FileCB);
     return Status;
 }
 
@@ -837,6 +887,8 @@ NtfsSetZeroData(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         return STATUS_INVALID_PARAMETER;
     }
+    if (NtfsVolumeDismountStarted(VolCB))
+        return STATUS_VOLUME_DISMOUNTED;
     if (FileCB->RequestedType != TypeData ||
         (NtfsFileRecordGetHeader(FileCB->FileRec)->
              Flags & FR_IS_DIRECTORY))
@@ -868,8 +920,8 @@ NtfsSetZeroData(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         return STATUS_INVALID_PARAMETER;
     }
 
-    KeEnterCriticalRegion();
-    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+    if (!NtfsAcquireFileUpdate(VolCB, FileCB))
+        return STATUS_VOLUME_DISMOUNTED;
 
     /*
      * The shared core writes the volume directly. Drain and invalidate any
@@ -902,13 +954,16 @@ NtfsSetZeroData(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         goto Done;
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsFileRecordSetZeroData(
-        FileCB->FileRec,
-        FileCB->RequestedType,
-        FileCB->RequestedStream,
-        (ULONGLONG)Input->FileOffset.QuadPart,
-        (ULONGLONG)Input->
-            BeyondFinalZero.QuadPart);
+    if (NtfsVolumeDismountStarted(VolCB))
+        Status = STATUS_VOLUME_DISMOUNTED;
+    else
+        Status = NtfsFileRecordSetZeroData(
+            FileCB->FileRec,
+            FileCB->RequestedType,
+            FileCB->RequestedStream,
+            (ULONGLONG)Input->FileOffset.QuadPart,
+            (ULONGLONG)Input->
+                BeyondFinalZero.QuadPart);
     if (NT_SUCCESS(Status))
         InterlockedIncrement(&VolCB->DirGeneration);
     NtfsReleaseMetadata(VolCB);
@@ -922,8 +977,7 @@ NtfsSetZeroData(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
 
 Done:
-    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    KeLeaveCriticalRegion();
+    NtfsReleaseFileUpdate(VolCB, FileCB);
     return Status;
 }
 
@@ -1232,8 +1286,7 @@ NtfsGetRetrievalPointers(
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsVolumeDismountStarted(VolCB) ? STATUS_VOLUME_DISMOUNTED :
-             NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsRefreshControlRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
     {
         RequestedType = FileCB->RequestedType;
@@ -1251,15 +1304,12 @@ NtfsGetRetrievalPointers(
             &ReturnedStartingVcn,
             Extents,
             &Count);
+        if (Status == STATUS_NOT_FOUND && RequestedType == TypeIndexAllocation)
+            Status = STATUS_END_OF_FILE;
     }
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
-    if (Status == STATUS_NOT_FOUND &&
-        RequestedType == TypeIndexAllocation)
-    {
-        Status = STATUS_END_OF_FILE;
-    }
 
     if (NT_SUCCESS(Status) ||
         Status == STATUS_BUFFER_OVERFLOW)
