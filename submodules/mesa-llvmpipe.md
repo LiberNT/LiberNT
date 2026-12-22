@@ -50,6 +50,10 @@ optional package below. `MESA_SOFTGPU_D3D=ON` or
 feed is not checked out, or `MESA_GALLIUM_FROM_SOURCE` is off and only
 `MESA_LLVMPIPE_FROM_SOURCE` is on, nothing builds them and the payload is kept.
 
+The riscv64 payload carries neither Direct3D driver: a riscv64 Clang build has
+them only when it builds them from source, as CI does with
+`MESA_SOFTGPU_D3D=ON`. Without them the desktop is not composited.
+
 `mesa_gallium.dll` is unchanged in this mode. `MESA_LLVMPIPE_PAYLOAD=<zip>`
 uses a local payload instead of the download. `sdk/tools/mesa_llvmpipe_payload.py`
 builds a payload from the vendored Mesa source and static Windows LLVM

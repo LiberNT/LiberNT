@@ -247,7 +247,7 @@ unset(ENABLE_MESA_SOFTPIPE CACHE)
 # The Basic Render adapter names these as its Direct3D drivers: without them a WARP device cannot be created.
 cmake_dependent_option(MESA_SOFTGPU_D3D
                        "Build softgpud3d.dll and softgpud3d12.dll, the Basic Render Direct3D drivers, on LLVMpipe" OFF
-                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME" OFF)
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL riscv64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME" OFF)
 set(_mesa_softgpu_d3d_from_source FALSE)
 if((MESA_SOFTGPU_D3D OR (MESA_GALLIUM_FROM_SOURCE AND MESA_LLVMPIPE_FROM_SOURCE)) AND
    EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/CMakeLists.txt")
