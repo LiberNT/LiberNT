@@ -13,6 +13,7 @@ add_executable(rdpclient_apitest banner.c ClientCertificate.c ClientChannels.c C
     rdpclient_apitest.rc
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/certificate.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/client.c
+    ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/dialog.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/disconnect.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/glyph.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/publisher.c

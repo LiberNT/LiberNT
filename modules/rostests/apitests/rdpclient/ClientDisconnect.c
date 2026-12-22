@@ -9,6 +9,7 @@
 #include <apitest.h>
 #include <freerdp/error.h>
 #include <ole2.h>
+#include "dialog.h"
 #include "disconnect.h"
 #include "resource.h"
 
@@ -265,6 +266,62 @@ static void TestDialog(HINSTANCE instance)
     HeapFree(GetProcessHeap(), 0, dialog);
 }
 
+typedef struct OWNER_SEEN
+{
+    HHOOK Hook;
+    HWND Owner;
+    BOOL Seen;
+    BOOL Visible;
+} OWNER_SEEN;
+
+static OWNER_SEEN OwnerSeen;
+
+static LRESULT CALLBACK OwnerHook(int code, WPARAM wParam, LPARAM lParam)
+{
+    HWND window = (HWND)wParam;
+    HWND owner;
+
+    if (code == HCBT_ACTIVATE && !OwnerSeen.Seen)
+    {
+        owner = GetWindow(window, GW_OWNER);
+        if (owner && GetDlgItem(owner, IDC_COMPUTER))
+        {
+            OwnerSeen.Seen = TRUE;
+            OwnerSeen.Owner = owner;
+            OwnerSeen.Visible = IsWindowVisible(owner);
+            PostMessageW(window, TDM_CLICK_BUTTON, IDOK, 0);
+            PostMessageW(owner, WM_COMMAND, IDCANCEL, 0);
+        }
+    }
+    return CallNextHookEx(OwnerSeen.Hook, code, wParam, lParam);
+}
+
+static void TestDialogOwner(HINSTANCE instance)
+{
+    RDPCLIENT_DISCONNECT disconnect;
+    WCHAR path[MAX_PATH] = L"";
+    rdpFile *file = freerdp_client_rdp_file_new();
+    INT_PTR result;
+
+    if (!file)
+    {
+        skip("No connection file\n");
+        return;
+    }
+    SetCode(&disconnect, 0x204, 0, L"");
+    GetSystemTime(&disconnect.Time);
+    ZeroMemory(&OwnerSeen, sizeof(OwnerSeen));
+    OwnerSeen.Hook = SetWindowsHookExW(WH_CBT, OwnerHook, NULL, GetCurrentThreadId());
+    ok(OwnerSeen.Hook != NULL, "SetWindowsHookExW failed with %lu\n", GetLastError());
+    result = RdpClientConnectDialog(instance, &file, path, ARRAYSIZE(path), &disconnect);
+    if (OwnerSeen.Hook)
+        UnhookWindowsHookEx(OwnerSeen.Hook);
+    ok(result == IDCANCEL, "the connection dialog returned %Id\n", result);
+    ok(OwnerSeen.Seen, "no message was shown over the connection dialog\n");
+    ok(OwnerSeen.Visible, "the message was shown before the connection dialog\n");
+    freerdp_client_rdp_file_free(file);
+}
+
 START_TEST(ClientDisconnect)
 {
     HINSTANCE instance = GetModuleHandleW(NULL);
@@ -274,5 +331,6 @@ START_TEST(ClientDisconnect)
     TestTexts(instance);
     TestWindowsTexts(instance);
     TestDialog(instance);
+    TestDialogOwner(instance);
     CoUninitialize();
 }

@@ -1142,6 +1142,8 @@ static INT_PTR CALLBACK ConnectProc(HWND window, UINT message, WPARAM wParam, LP
         H264Changed(dialog, (DWORD)wParam);
         return TRUE;
     case WM_APP + 2:
+        ShowWindow(window, SW_SHOW);
+        UpdateWindow(window);
         RdpClientShowDisconnect(dialog->Instance, window, dialog->Disconnect);
         return TRUE;
     case WM_NOTIFY:
