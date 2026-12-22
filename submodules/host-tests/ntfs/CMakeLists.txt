@@ -57,3 +57,5 @@ host_extract("${oplock}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/ap
     FUNCTIONS TestAttributeDuringBreak)
 host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES _POSIX_C_SOURCE=200809L
     SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+host_c_test(NAME ntfs.read_position SOURCE t_read_position.c COMPONENT ntoskrnl)
