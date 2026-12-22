@@ -478,6 +478,8 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
         Window->LayerFlags |= DWM_WINDOW_FRAME_ALPHA;
         if (Window->ChromeFlags & DWM_CHROME_THEMED)
             Window->ChromeFlags |= DWM_CHROME_DWM_FRAME;
+        if (IntCompositionFrameProperty(Wnd, AtomDwmOpaqueFramePaint) != 0)
+            Window->ChromeFlags |= DWM_CHROME_OPAQUE_PAINT;
         Window->BackdropNcExtend = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtend);
         Window->BackdropNcExtendLeft = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendLeft);
         Window->BackdropNcExtendRight = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendRight);
@@ -495,6 +497,7 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
 static ATOM *const g_ComposedAtoms[] =
 {
     &AtomDwmFrameAlpha,
+    &AtomDwmOpaqueFramePaint,
     &AtomDwmBackdropNcExtend,
     &AtomDwmBackdropNcExtendLeft,
     &AtomDwmBackdropNcExtendRight,
