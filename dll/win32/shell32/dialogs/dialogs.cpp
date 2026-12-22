@@ -22,6 +22,8 @@
 
 #include "precomp.h"
 
+HRESULT SHELL_ExecuteRunCommand(HWND hwnd, LPCWSTR command, LPCWSTR directory);
+
 typedef struct
 {
     HWND hwndOwner;
@@ -408,63 +410,6 @@ void WINAPI RunFileDlg(
 }
 
 
-/* find the directory that contains the file being run */
-static LPWSTR RunDlg_GetParentDir(LPCWSTR cmdline)
-{
-    const WCHAR *src;
-    WCHAR *dest, *result, *result_end=NULL;
-
-    result = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, sizeof(WCHAR)*(strlenW(cmdline)+5));
-
-    if (NULL == result)
-    {
-        TRACE("HeapAlloc couldn't allocate %d bytes\n", sizeof(WCHAR)*(strlenW(cmdline)+5));
-        return NULL;
-    }
-
-    src = cmdline;
-    dest = result;
-
-    if (*src == '"')
-    {
-        src++;
-        while (*src && *src != '"')
-        {
-            if (*src == '\\')
-                result_end = dest;
-            *dest++ = *src++;
-        }
-    }
-    else {
-        while (*src)
-        {
-            if (isspaceW(*src))
-            {
-                *dest = 0;
-                if (INVALID_FILE_ATTRIBUTES != GetFileAttributesW(result))
-                    break;
-                strcatW(dest, L".exe");
-                if (INVALID_FILE_ATTRIBUTES != GetFileAttributesW(result))
-                    break;
-            }
-            else if (*src == '\\')
-                result_end = dest;
-            *dest++ = *src++;
-        }
-    }
-
-    if (result_end)
-    {
-        *result_end = 0;
-        return result;
-    }
-    else
-    {
-        HeapFree(GetProcessHeap(), 0, result);
-        return NULL;
-    }
-}
-
 static void EnableOkButtonFromEditContents(HWND hwnd)
 {
     BOOL Enable = FALSE;
@@ -559,7 +504,7 @@ static INT_PTR CALLBACK RunDlgProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
                     LRESULT lRet;
                     HWND htxt = GetDlgItem(hwnd, IDC_RUNDLG_EDITPATH);
                     INT ic;
-                    WCHAR *psz, *pszExpanded, *parent = NULL;
+                    WCHAR *psz, *pszExpanded;
                     DWORD cchExpand;
                     SHELLEXECUTEINFOW sei = { sizeof(sei) };
                     NMRUNFILEDLGW nmrfd;
@@ -586,6 +531,7 @@ static INT_PTR CALLBACK RunDlgProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
                     sei.hwnd = hwnd;
                     sei.nShow = SW_SHOWNORMAL;
                     sei.lpFile = psz;
+                    sei.lpDirectory = prfdp->lpstrDirectory;
                     StrTrimW(psz, L" \t");
 
                     if (wcschr(psz, L'%') != NULL)
@@ -606,29 +552,6 @@ static INT_PTR CALLBACK RunDlgProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
                         pszExpanded = psz;
                     }
 
-                    /*
-                     * The precedence is the following: first the user-given
-                     * current directory is used; if there is none, a current
-                     * directory is computed if the RFF_CALCDIRECTORY is set,
-                     * otherwise no current directory is defined.
-                     */
-                    LPCWSTR pszStartDir;
-                    if (prfdp->lpstrDirectory)
-                    {
-                        sei.lpDirectory = prfdp->lpstrDirectory;
-                        pszStartDir = prfdp->lpstrDirectory;
-                    }
-                    else if (prfdp->uFlags & RFF_CALCDIRECTORY)
-                    {
-                        sei.lpDirectory = parent = RunDlg_GetParentDir(sei.lpFile);
-                        pszStartDir = parent = RunDlg_GetParentDir(pszExpanded);
-                    }
-                    else
-                    {
-                        sei.lpDirectory = NULL;
-                        pszStartDir = NULL;
-                    }
-
                     /* Hide the dialog for now on, we will show it up in case of retry */
                     ShowWindow(hwnd, SW_HIDE);
 
@@ -645,7 +568,7 @@ static INT_PTR CALLBACK RunDlgProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
                     nmrfd.hdr.hwndFrom = hwnd;
                     nmrfd.hdr.idFrom = 0;
                     nmrfd.lpFile = pszExpanded;
-                    nmrfd.lpDirectory = pszStartDir;
+                    nmrfd.lpDirectory = prfdp->lpstrDirectory;
                     nmrfd.nShow = SW_SHOWNORMAL;
 
                     lRet = SendMessageW(prfdp->hwndOwner, WM_NOTIFY, 0, (LPARAM)&nmrfd.hdr);
@@ -660,8 +583,7 @@ static INT_PTR CALLBACK RunDlgProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
                             /* We use SECL_NO_UI because we don't want to see
                              * errors here, but we will try again below and
                              * there we will output our errors. */
-                            if (SUCCEEDED(ShellExecCmdLine(hwnd, pszExpanded, pszStartDir, SW_SHOWNORMAL, NULL,
-                                                           SECL_ALLOW_NONEXE | SECL_NO_UI)))
+                            if (SUCCEEDED(SHELL_ExecuteRunCommand(hwnd, pszExpanded, prfdp->lpstrDirectory)))
                             {
                                 /* Call GetWindowText again in case the contents of the edit box have changed. */
                                 GetWindowTextW(htxt, psz, ic + 1);
@@ -687,7 +609,6 @@ static INT_PTR CALLBACK RunDlgProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
                             break;
                     }
 
-                    HeapFree(GetProcessHeap(), 0, parent);
                     HeapFree(GetProcessHeap(), 0, psz);
                     if (psz != pszExpanded)
                         HeapFree(GetProcessHeap(), 0, pszExpanded);
