@@ -125,8 +125,6 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
 out:
     free(RenameBuffer);
     free(NewPath);
-    SmbcLog("smbc: SET_INFO handle %I64u class %lu length %lu -> %08lX\n", Upcall->Handle,
-            Params->FileInformationClass, InputLength, (ULONG)Status);
     return Status;
 }
 
@@ -168,8 +166,6 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
     /* the owner of a lock reads what the file holds now */
     SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
     SmbcOpenLeave(Open);
-    SmbcLog("smbc: LOCK handle %I64u count %lu flags %lu -> %08lX\n", Upcall->Handle,
-            (ULONG)Request.lock_count, Params->Flags, (ULONG)Status);
     return Status;
 }
 
@@ -191,14 +187,10 @@ SmbcEngineFlush(PSMB2_UPCALL_HEADER Upcall)
                                    smb2_cmd_flush_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb), &Cb,
                                    SmbcCommandBudget(Upcall), FALSE);
     SmbcOpenLeave(Open);
-    SmbcLog("smbc: FLUSH handle %I64u -> %08lX\n", Upcall->Handle, (ULONG)Status);
     return Status;
 }
 
-/* the server answers a CHANGE_NOTIFY when something changes: the call waits this long, then answers "enumerate
- * again" and takes its question back */
-#define SMBC_NOTIFY_WAIT_MS 2000
-
+/* the server answers a CHANGE_NOTIFY when something changes, or when its folder is closed */
 static NTSTATUS
 SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, PUCHAR Buffer, ULONG Capacity,
                  PULONG Returned)
@@ -222,11 +214,9 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     Cb.CopyBufferCapacity = Capacity;
     Status = SmbcConnectionCommand(Open->Session,
                                    smb2_cmd_change_notify_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
-                                   &Cb, SMBC_NOTIFY_WAIT_MS, TRUE);
+                                   &Cb, INFINITE, TRUE);
     SmbcOpenLeave(Open);
-    if (Status == SMBC_STATUS_IO_TIMEOUT)
-        Status = SMBC_STATUS_NOTIFY_ENUM_DIR;
-    else if (Status == SMBC_STATUS_SUCCESS)
+    if (Status == SMBC_STATUS_SUCCESS)
         *Returned = Cb.CopyBufferLength;
     return Status;
 }

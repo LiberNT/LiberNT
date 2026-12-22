@@ -109,6 +109,7 @@ option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_DMUSIC "Build native DirectMusic tests" ON)
 option(HOST_TEST_MSI "Build native installer database tests" ON)
+option(HOST_TEST_WINLOGON "Build native sign-in tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
 option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON)
 option(HOST_TEST_JXR "Build native JPEG XR decoder tests" ON)
@@ -183,12 +184,12 @@ if(BUILD_TESTING AND HOST_TEST_SMBC)
     add_subdirectory(smbc)
 endif()
 
-if(BUILD_TESTING AND HOST_TEST_NLASVC)
-    add_subdirectory(nlasvc)
 if(BUILD_TESTING AND HOST_TEST_CREDUI)
     add_subdirectory(credui)
 endif()
 
+if(BUILD_TESTING AND HOST_TEST_NLASVC)
+    add_subdirectory(nlasvc)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSWSOCK)
@@ -710,6 +711,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSI)
     add_subdirectory(msi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINLOGON)
+    add_subdirectory(winlogon)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINMM)

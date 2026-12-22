@@ -186,6 +186,7 @@ NTSTATUS NTAPI
 MrxsmbCreate(PRX_CONTEXT RxContext)
 {
     PNT_CREATE_PARAMETERS Params = &RxContext->Create.NtCreateParameters;
+    PCUNICODE_STRING Prefix = &((PV_NET_ROOT)RxContext->pRelevantSrvOpen->pVNetRoot)->PrefixEntry.Prefix;
     PMRX_SRV_OPEN SrvOpen = RxContext->pRelevantSrvOpen;
     PMRX_FCB Fcb = RxContext->pFcb;
     MrxsmbGetDeviceExtension(RxContext, DevExt);
@@ -213,6 +214,11 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
     Create.AllocationSize = Params->AllocationSize;
     Create.EaLength = RxContext->Create.EaLength;
     Create.EaErrorOffset = 0;
+    Create.Drive = 0;
+    Create.Reserved = 0;
+    /* \;X:<logon>\server\share came through a letter, \;:<session>\server\share by its network name */
+    if (Prefix->Length > 4 * sizeof(WCHAR) && Prefix->Buffer[1] == L';' && Prefix->Buffer[3] == L':')
+        Create.Drive = RtlUpcaseUnicodeChar(Prefix->Buffer[2]);
 
     if (!MrxsmbBeginOpenUpcall(&Request, SrvOpen, SMB2_OP_CREATE, &Create, sizeof(Create), FALSE))
         return STATUS_CONNECTION_DISCONNECTED;

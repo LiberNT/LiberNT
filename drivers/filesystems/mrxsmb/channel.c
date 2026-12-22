@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client redirector
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     The upcall channel of the mini-redirector (IOCTL_SMB2_* handlers)
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
@@ -81,11 +81,23 @@ Smb2SetRecord(PSMB2_UPCALL_ENTRY Entry, ULONG Opcode, ULONG DataLength, ULONG Ti
     Header->DataCapacity = Entry->DataCapacity;
 }
 
-/* queue an entry for the engine and wake a reader; the xid is what the completion echoes */
-static VOID
-Smb2ChannelSubmit(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry)
+/* Queues an entry for the engine and wakes a reader; the xid is what the completion echoes. An entry whose answer
+ * matters is refused when no engine takes it, or when its owner was cancelled before a cancel could find it. */
+static NTSTATUS
+Smb2ChannelSubmit(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, const SMB2_UPCALL_REQUEST *Request)
 {
+    NTSTATUS Status = STATUS_SUCCESS;
+
     ExAcquireFastMutex(&Channel->Lock);
+    if (Entry->WaiterPresent && (Channel->Stopping || Channel->Gone))
+        Status = STATUS_CONNECTION_DISCONNECTED;
+    else if (Request != NULL && Request->OwnerFlags != NULL && (*Request->OwnerFlags & Request->OwnerCancelled) != 0)
+        Status = STATUS_CANCELLED;
+    if (Status != STATUS_SUCCESS)
+    {
+        ExReleaseFastMutex(&Channel->Lock);
+        return Status;
+    }
     Channel->NextXid++;
     Entry->Xid = Channel->NextXid;
     ((PSMB2_UPCALL_HEADER)Entry->Buffer)->Xid = Entry->Xid;
@@ -95,6 +107,42 @@ Smb2ChannelSubmit(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry)
     ExReleaseFastMutex(&Channel->Lock);
 
     KeSetEvent(&Channel->UpcallEvent, IO_NO_INCREMENT, FALSE);
+    return STATUS_SUCCESS;
+}
+
+/* takes an entry off its list; the channel's lock is held */
+static VOID
+Smb2ChannelRemove(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry)
+{
+    ASSERT(Entry->State == Smb2EntryQueued || Entry->State == Smb2EntryFetched);
+    RemoveEntryList(&Entry->ListEntry);
+    if (Entry->State == Smb2EntryQueued)
+    {
+        ASSERT(Channel->QueuedCount != 0);
+        Channel->QueuedCount--;
+    }
+}
+
+/* Answers an entry that is off its list and releases the channel's lock, which the caller took. A waiter frees the
+ * entry as soon as its event is set. */
+static VOID
+Smb2ChannelFinish(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, NTSTATUS Status, ULONG Information, ULONG DataLength)
+{
+    ASSERT(DataLength <= Entry->DataCapacity);
+    Entry->Status = Status;
+    Entry->Information = Information;
+    Entry->DataLength = DataLength;
+    Entry->State = Smb2EntryCompleted;
+    if (Entry->WaiterPresent && Entry->Completion == NULL)
+    {
+        KeSetEvent(&Entry->Done, IO_NO_INCREMENT, FALSE);
+        ExReleaseFastMutex(&Channel->Lock);
+        return;
+    }
+    ExReleaseFastMutex(&Channel->Lock);
+    if (Entry->Completion != NULL)
+        Entry->Completion(Entry->CompletionContext, Status, Information, (PBYTE)Entry->Buffer + Entry->DataOffset, DataLength);
+    Smb2FreeEntry(Entry);
 }
 
 /* what a waiter reports when its wait ended without a completion */
@@ -131,7 +179,7 @@ Smb2ChannelAnnounceCancel(PSMB2_CHANNEL Channel, ULONGLONG Xid)
     Header->Params.Length = sizeof(SMB2_UPCALL_PARAMS);
     Entry->WaiterPresent = FALSE;
     Smb2SetRecord(Entry, SMB2_OP_CANCEL, 0, 0);
-    Smb2ChannelSubmit(Channel, Entry);
+    Smb2ChannelSubmit(Channel, Entry, NULL);
 }
 
 /*
@@ -147,7 +195,8 @@ Smb2ChannelWait(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, ULONG TimeoutMs
     BOOLEAN Announce = FALSE;
 
     Timeout = Smb2RelativeTimeout(TimeoutMs);
-    status = KeWaitForSingleObject(&Entry->Done, Executive, PagingIo ? KernelMode : UserMode, FALSE, &Timeout);
+    status = KeWaitForSingleObject(&Entry->Done, Executive, PagingIo ? KernelMode : UserMode, FALSE,
+                                   TimeoutMs == SMB2_RDR_NO_TIMEOUT ? NULL : &Timeout);
     if (status == STATUS_SUCCESS)
         return Entry->Status;
 
@@ -158,7 +207,7 @@ Smb2ChannelWait(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, ULONG TimeoutMs
         ExReleaseFastMutex(&Channel->Lock);
         return Entry->Status;
     }
-    RemoveEntryList(&Entry->ListEntry);
+    Smb2ChannelRemove(Channel, Entry);
     if (Entry->State == Smb2EntryFetched)
         Announce = TRUE;
     Entry->State = Smb2EntryAbandoned;
@@ -174,37 +223,33 @@ Smb2ChannelWait(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, ULONG TimeoutMs
 static VOID
 Smb2ChannelDrain(PSMB2_CHANNEL Channel, NTSTATUS Status)
 {
-    PLIST_ENTRY ListEntry;
+    PLIST_ENTRY List;
     PSMB2_UPCALL_ENTRY Entry;
 
     for (;;)
     {
         ExAcquireFastMutex(&Channel->Lock);
-        ListEntry = NULL;
-        if (!IsListEmpty(&Channel->Queue))
-            ListEntry = RemoveHeadList(&Channel->Queue);
-        else if (!IsListEmpty(&Channel->InFlight))
-            ListEntry = RemoveHeadList(&Channel->InFlight);
-        if (ListEntry == NULL)
+        List = !IsListEmpty(&Channel->Queue) ? &Channel->Queue : &Channel->InFlight;
+        if (IsListEmpty(List))
         {
-            Channel->QueuedCount = 0;
+            ASSERT(Channel->QueuedCount == 0);
             ExReleaseFastMutex(&Channel->Lock);
             return;
         }
-        Entry = CONTAINING_RECORD(ListEntry, SMB2_UPCALL_ENTRY, ListEntry);
-        if (!Entry->WaiterPresent)
-        {
-            ExReleaseFastMutex(&Channel->Lock);
-            Smb2FreeEntry(Entry);
-            continue;
-        }
-        Entry->Status = Status;
-        Entry->Information = 0;
-        Entry->DataLength = 0;
-        Entry->State = Smb2EntryCompleted;
-        KeSetEvent(&Entry->Done, IO_NO_INCREMENT, FALSE);
-        ExReleaseFastMutex(&Channel->Lock);
+        Entry = CONTAINING_RECORD(List->Flink, SMB2_UPCALL_ENTRY, ListEntry);
+        Smb2ChannelRemove(Channel, Entry);
+        Smb2ChannelFinish(Channel, Entry, Status, 0, 0);
     }
+}
+
+/* the channel refuses upcalls from here on, and the ones it has are answered */
+static VOID
+Smb2ChannelRefuse(PSMB2_CHANNEL Channel, PBOOLEAN Reason)
+{
+    ExAcquireFastMutex(&Channel->Lock);
+    *Reason = TRUE;
+    ExReleaseFastMutex(&Channel->Lock);
+    Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
 }
 
 NTSTATUS
@@ -221,24 +266,14 @@ Smb2ChannelInitialize(PSMB2_CHANNEL Channel)
 VOID
 Smb2ChannelEngineGone(PSMB2_CHANNEL Channel)
 {
-    Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
-
-    /* nothing serves the channel until the next START: refuse new upcalls instead of letting each
-     * wait its budget */
-    ExAcquireFastMutex(&Channel->Lock);
-    Channel->Gone = TRUE;
-    ExReleaseFastMutex(&Channel->Lock);
+    Smb2ChannelRefuse(Channel, &Channel->Gone);
 }
 
 /* STOP: fail everything, make READ return until the next START, wake a reader */
 static VOID
 Smb2ChannelStop(PSMB2_CHANNEL Channel)
 {
-    Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
-
-    ExAcquireFastMutex(&Channel->Lock);
-    Channel->Stopping = TRUE;
-    ExReleaseFastMutex(&Channel->Lock);
+    Smb2ChannelRefuse(Channel, &Channel->Stopping);
     KeSetEvent(&Channel->UpcallEvent, IO_NO_INCREMENT, FALSE);
 }
 
@@ -320,24 +355,12 @@ Smb2ChannelComplete(PSMB2_CHANNEL Channel, ULONGLONG Xid, NTSTATUS Status, ULONG
         if (Entry->Xid != Xid)
             continue;
 
-        RemoveEntryList(ListEntry);
-        if (!Entry->WaiterPresent)
-        {
-            ExReleaseFastMutex(&Channel->Lock);
-            Smb2FreeEntry(Entry);
-            return STATUS_SUCCESS;
-        }
-
+        Smb2ChannelRemove(Channel, Entry);
         if (DataLength > Entry->DataCapacity)
             DataLength = Entry->DataCapacity;
         if (DataLength != 0)
             RtlCopyMemory((PBYTE)Entry->Buffer + Entry->DataOffset, Data, DataLength);
-        Entry->Status = Status;
-        Entry->Information = Information;
-        Entry->DataLength = DataLength;
-        Entry->State = Smb2EntryCompleted;
-        KeSetEvent(&Entry->Done, IO_NO_INCREMENT, FALSE);
-        ExReleaseFastMutex(&Channel->Lock);
+        Smb2ChannelFinish(Channel, Entry, Status, Information, DataLength);
         return STATUS_SUCCESS;
     }
     ExReleaseFastMutex(&Channel->Lock);
@@ -346,40 +369,52 @@ Smb2ChannelComplete(PSMB2_CHANNEL Channel, ULONGLONG Xid, NTSTATUS Status, ULONG
     return STATUS_NOT_FOUND;
 }
 
-/* Complete every in-flight upcall of Owner with STATUS_CANCELLED: the mini-redirector's cancel routine
- * calls this for a request its caller cancelled (the IRP's cancel, CancelIo, or the handle's cleanup);
- * the waiter returns STATUS_CANCELLED at once. An entry the engine already fetched is announced
- * cancelled, as a wait that ran out is (Smb2ChannelWait), so the engine drops its late answer. The
- * entries are gone when this returns; the owner's own completion does the rest. Returns how many. */
-ULONG
-Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner)
+static PSMB2_UPCALL_ENTRY
+Smb2ChannelFindOwner(PLIST_ENTRY List, PVOID Owner)
 {
-    PLIST_ENTRY ListEntry, Next;
-    PSMB2_UPCALL_ENTRY Entry;
-    ULONGLONG Announced[8];
-    ULONG Count = 0, Announce = 0, i;
+    PLIST_ENTRY ListEntry;
 
-    ExAcquireFastMutex(&Channel->Lock);
-    for (ListEntry = Channel->InFlight.Flink; ListEntry != &Channel->InFlight; ListEntry = Next)
+    for (ListEntry = List->Flink; ListEntry != List; ListEntry = ListEntry->Flink)
     {
-        Next = ListEntry->Flink;
-        Entry = CONTAINING_RECORD(ListEntry, SMB2_UPCALL_ENTRY, ListEntry);
-        if (Entry->Owner != Owner)
-            continue;
-        RemoveEntryList(ListEntry);
-        if (Entry->State == Smb2EntryFetched && Announce < 8)
-            Announced[Announce++] = Entry->Xid;
-        Entry->Status = STATUS_CANCELLED;
-        Entry->Information = 0;
-        Entry->DataLength = 0;
-        Entry->State = Smb2EntryCompleted;
-        KeSetEvent(&Entry->Done, IO_NO_INCREMENT, FALSE);
-        Count++;
+        PSMB2_UPCALL_ENTRY Entry = CONTAINING_RECORD(ListEntry, SMB2_UPCALL_ENTRY, ListEntry);
+
+        if (Entry->Owner == Owner)
+            return Entry;
     }
-    ExReleaseFastMutex(&Channel->Lock);
-    for (i = 0; i < Announce; i++)
-        Smb2ChannelAnnounceCancel(Channel, Announced[i]);
-    return Count;
+    return NULL;
+}
+
+/* Complete every upcall of Owner with Status: the mini-redirector's cancel routine calls this for a
+ * request its caller cancelled (the IRP's cancel, CancelIo, or the handle's cleanup). The engine hears of it when it
+ * fetched the entry already, and takes the command back from the server. Returns how many there were. */
+ULONG
+Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner, NTSTATUS Status)
+{
+    PSMB2_UPCALL_ENTRY Entry;
+    ULONG Count = 0;
+
+    ASSERT(Owner != NULL);
+    for (;; Count++)
+    {
+        ULONGLONG Xid;
+        BOOLEAN Fetched;
+
+        ExAcquireFastMutex(&Channel->Lock);
+        Entry = Smb2ChannelFindOwner(&Channel->Queue, Owner);
+        if (Entry == NULL)
+            Entry = Smb2ChannelFindOwner(&Channel->InFlight, Owner);
+        if (Entry == NULL)
+        {
+            ExReleaseFastMutex(&Channel->Lock);
+            return Count;
+        }
+        Smb2ChannelRemove(Channel, Entry);
+        Xid = Entry->Xid;
+        Fetched = Entry->State == Smb2EntryFetched;
+        Smb2ChannelFinish(Channel, Entry, Status, 0, 0);
+        if (Fetched)
+            Smb2ChannelAnnounceCancel(Channel, Xid);
+    }
 }
 
 /* the caller's logon LUID, as nfs41 gets it (nfs41_driver.c:2972-2992) */
@@ -430,10 +465,10 @@ Smb2ChannelEcho(PSMB2_CHANNEL Channel, PVOID SystemBuffer, ULONG InputLength,
     }
     RtlCopyMemory(Header + 1, Request + 1, PayloadLength);
     Smb2SetRecord(Entry, SMB2_OP_ECHO, PayloadLength, TimeoutMs);
-    Smb2ChannelSubmit(Channel, Entry);
-
-    status = Smb2ChannelWait(Channel, Entry, TimeoutMs, FALSE);
     *Returned = 0;
+    status = Smb2ChannelSubmit(Channel, Entry, NULL);
+    if (status == STATUS_SUCCESS)
+        status = Smb2ChannelWait(Channel, Entry, TimeoutMs, FALSE);
     if (status != STATUS_SUCCESS)
     {
         Smb2FreeEntry(Entry);
@@ -476,43 +511,22 @@ Smb2PutStringRegion(PSMB2_REGION Region, PCUNICODE_STRING String, PUCHAR Base, P
     }
 }
 
-/*
- * Raise one upcall for a mini-redirector callback and wait for its completion
- * (design section 6): the record is header, the opcode's parameters, the
- * UTF-16 strings, then the data section the completion fills. Returns the
- * completion's status and copies min(completion data, OutputSize) to Output.
- * The wait is the bounded one of Smb2ChannelWait, so the caller must be at
- * APC_LEVEL or below: paging I/O arrives at APC_LEVEL.
- */
-NTSTATUS
-Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
-                  PVOID Output, ULONG OutputSize, PULONG OutputLength)
+/* the record of a mini-redirector callback's upcall: header, the opcode's parameters, the UTF-16 strings, then the
+ * data section the completion fills */
+static NTSTATUS
+Smb2ChannelBuild(const SMB2_UPCALL_REQUEST *Request, PSMB2_UPCALL_ENTRY *Built)
 {
     PSMB2_UPCALL_HEADER Header;
     PSMB2_UPCALL_PARAMS Params;
     PSMB2_UPCALL_ENTRY Entry;
     PUCHAR Cursor, Base;
-    ULONG StringsLength, DataOffset, TimeoutMs, Copied;
+    ULONG StringsLength, DataOffset;
     NTSTATUS status;
 
-    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
-    *OutputLength = 0;
     if (Request->DataLength > Request->DataCapacity ||
         Request->ParamsLength > sizeof(SMB2_UPCALL_PARAMS) ||
         Request->Opcode == SMB2_OP_ECHO || Request->Opcode == SMB2_OP_CANCEL)
         return STATUS_INVALID_PARAMETER;
-
-    ExAcquireFastMutex(&Channel->Lock);
-    if (Channel->Stopping || Channel->Gone)
-    {
-        /* the engine left through STOP or is gone: nothing fetches records until the next START, so
-         * answer as the drain answers (A5.5) instead of waiting the budget */
-        DPRINT1("mrxsmb: %lu refused: the engine left (%s)\n", Request->Opcode,
-                Channel->Stopping ? "STOP" : "gone");
-        ExReleaseFastMutex(&Channel->Lock);
-        return STATUS_CONNECTION_DISCONNECTED;
-    }
-    ExReleaseFastMutex(&Channel->Lock);
 
     StringsLength = 0;
     if (Request->Server != NULL)
@@ -553,24 +567,58 @@ Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
     if (Request->DataLength != 0)
         RtlCopyMemory(Cursor, Request->Data, Request->DataLength);
 
-    TimeoutMs = Request->TimeoutMs == 0 ? SMB2_RDR_BUDGET_MS : Request->TimeoutMs;
-    Smb2SetRecord(Entry, Request->Opcode, Request->DataLength, TimeoutMs);
-    Smb2ChannelSubmit(Channel, Entry);
+    Smb2SetRecord(Entry, Request->Opcode, Request->DataLength,
+                  Request->TimeoutMs == 0 ? SMB2_RDR_BUDGET_MS : Request->TimeoutMs);
+    *Built = Entry;
+    return STATUS_SUCCESS;
+}
 
-    status = Smb2ChannelWait(Channel, Entry, TimeoutMs, Request->PagingIo);
+/* Raise one upcall and wait for its completion. Returns the completion's status and copies min(completion data,
+ * OutputSize) to Output. The caller is at APC_LEVEL or below: paging I/O arrives at APC_LEVEL. */
+NTSTATUS
+Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
+                  PVOID Output, ULONG OutputSize, PULONG OutputLength)
+{
+    PSMB2_UPCALL_ENTRY Entry;
+    NTSTATUS status;
+    ULONG Copied;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    *OutputLength = 0;
+    status = Smb2ChannelBuild(Request, &Entry);
     if (status != STATUS_SUCCESS)
-    {
-        Smb2FreeEntry(Entry);
         return status;
+    status = Smb2ChannelSubmit(Channel, Entry, Request);
+    if (status == STATUS_SUCCESS)
+        status = Smb2ChannelWait(Channel, Entry, ((PSMB2_UPCALL_HEADER)Entry->Buffer)->TimeoutMs, Request->PagingIo);
+    if (status == STATUS_SUCCESS)
+    {
+        Copied = min(Entry->DataLength, OutputSize);
+        if (Copied != 0 && Output != NULL)
+            RtlCopyMemory(Output, (PBYTE)Entry->Buffer + Entry->DataOffset, Copied);
+        *OutputLength = Copied;
     }
-
-    Copied = Entry->DataLength;
-    if (Copied > OutputSize)
-        Copied = OutputSize;
-    if (Copied != 0 && Output != NULL)
-        RtlCopyMemory(Output, Base + Entry->DataOffset, Copied);
-    *OutputLength = Copied;
     Smb2FreeEntry(Entry);
+    return status;
+}
+
+/* Raise one upcall and return: Completion is called once, from here on at any time. When this fails it is not. */
+NTSTATUS
+Smb2ChannelSend(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request, PSMB2_UPCALL_COMPLETION Completion, PVOID Context)
+{
+    PSMB2_UPCALL_ENTRY Entry;
+    NTSTATUS status;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Completion != NULL);
+    status = Smb2ChannelBuild(Request, &Entry);
+    if (status != STATUS_SUCCESS)
+        return status;
+    Entry->Completion = Completion;
+    Entry->CompletionContext = Context;
+    status = Smb2ChannelSubmit(Channel, Entry, Request);
+    if (status != STATUS_SUCCESS)
+        Smb2FreeEntry(Entry);
     return status;
 }
 

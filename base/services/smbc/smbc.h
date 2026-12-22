@@ -35,6 +35,7 @@
 #define SMBC_STATUS_IO_TIMEOUT                 0xC00000B5 /* :511 */
 #define SMBC_STATUS_NOT_SUPPORTED              0xC00000BB /* :517 */
 #define SMBC_STATUS_BAD_NETWORK_PATH           0xC00000BE /* :520 */
+#define SMBC_STATUS_UNEXPECTED_NETWORK_ERROR   0xC00000C4 /* :526 */
 #define SMBC_STATUS_INVALID_NETWORK_RESPONSE   0xC00000C3 /* :525 */
 #define SMBC_STATUS_BAD_NETWORK_NAME           0xC00000CC /* :534 */
 #define SMBC_STATUS_CANCELLED                  0xC0000120 /* :618 */
@@ -74,6 +75,8 @@ typedef struct _SMBC_RING_ENTRY {
 } SMBC_RING_ENTRY, *PSMBC_RING_ENTRY;
 
 /* service.c: the log of the engine (debug output, stderr and the log file) */
+VOID SmbcLogOpen(VOID);
+VOID SmbcLogClose(VOID);
 VOID SmbcLog(const char *Format, ...);
 VOID SmbcWorkerEnter(VOID);
 VOID SmbcWorkerLeave(VOID);
@@ -101,6 +104,7 @@ VOID SmbcEngineRingWrite(VOID);
 NTSTATUS SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs);
 NTSTATUS SmbcLogonCommand(const LUID *LogonId, PCWSTR Command);
 BOOL SmbcLogonRefused(NTSTATUS Status);
+BOOL SmbcLogonExpire(PSMBC_SESSION Session);
 
 /* credstore.c */
 BOOL SmbcStoreSetRecord(PCWSTR Server, PCWSTR User, PCWSTR Password, int PasswordChars, SMBC_CRED_RECORD *Record);

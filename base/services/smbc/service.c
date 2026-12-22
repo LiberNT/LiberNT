@@ -44,6 +44,7 @@ static LONG g_Workers;              /* the workers and the connections' reader t
 
 /* one upcall handed to a worker thread: the record, the completion buffers */
 typedef struct _SMBC_WORK {
+    SMBC_CALL Call;
     PUCHAR Upcall;
     PUCHAR Completion;
 } SMBC_WORK, *PSMBC_WORK;
@@ -51,6 +52,14 @@ typedef struct _SMBC_WORK {
 /* the upcall a worker is handling, for the log */
 static LONG volatile g_CurrentOpcode = -1;
 static LONG volatile g_CurrentXid = -1;
+
+static DWORD g_CallSlot = TLS_OUT_OF_INDEXES;
+
+PSMBC_CALL
+SmbcCallCurrent(VOID)
+{
+    return g_CallSlot != TLS_OUT_OF_INDEXES ? TlsGetValue(g_CallSlot) : NULL;
+}
 
 VOID
 SmbcWorkerEnter(VOID)
@@ -198,7 +207,6 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
     Text[0] = 0;
     g_CurrentOpcode = (LONG)Upcall->Opcode;
     g_CurrentXid = (LONG)Upcall->Xid;
-    SmbcLog("smbc: handling xid %I64u op %lu\n", Upcall->Xid, Upcall->Opcode);
     switch (Upcall->Opcode)
     {
     case SMB2_OP_ECHO:
@@ -276,8 +284,6 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
         Upcall->Opcode == SMB2_OP_CREATE && Status == SMBC_STATUS_SUCCESS)
         SmbcEngineCloseHandle(((PSMB2_CREATE_RESULT)Buffer)->Handle);   /* nobody waited for the open */
     SmbcEngineRingAdd(Upcall->Xid, Upcall->Opcode, Status, Information, Text);
-    SmbcLog("smbc: completed xid %I64u op %lu status %08lX info %lu\n", Upcall->Xid, Upcall->Opcode,
-            (ULONG)Status, Information);
     free(Buffer);
 }
 
@@ -285,8 +291,14 @@ static DWORD WINAPI
 SmbcWorker(PVOID Context)
 {
     PSMBC_WORK Work = Context;
+    PSMB2_UPCALL_HEADER Upcall = (PSMB2_UPCALL_HEADER)Work->Upcall;
 
-    SmbcHandleUpcall(Work->Upcall, ((PSMB2_UPCALL_HEADER)Work->Upcall)->Size);
+    TlsSetValue(g_CallSlot, &Work->Call);
+    if (Upcall->Opcode == SMB2_OP_CANCEL)
+        SmbcCallCancel(((PSMB2_UPCALL_PARAMS)(Work->Upcall + Upcall->Params.Offset))->Cancel.Xid);
+    else
+        SmbcHandleUpcall(Work->Upcall, Upcall->Size);
+    SmbcCallEnd(&Work->Call);
     free(Work->Upcall);
     free(Work);
     InterlockedDecrement(&g_Workers);
@@ -372,7 +384,7 @@ EngineLoop(VOID)
                 SmbcWriteCompletion(Upcall->Xid, SMBC_STATUS_SUCCESS, Length, UpcallBuffer + Upcall->Data.Offset, Length);
                 SmbcEngineRingAdd(Upcall->Xid, Upcall->Opcode, SMBC_STATUS_SUCCESS, Length, "status");
             }
-            else if (SmbcMappingsControl(Upcall, UpcallBuffer + Upcall->Data.Offset)) /* INTEGRATION HOOK (lane B): MAP/UNMAP/GET/LIST answered as ECHO text */
+            else if (SmbcMappingsControl(Upcall, UpcallBuffer + Upcall->Data.Offset))
                 continue;
             else
             {
@@ -394,12 +406,15 @@ EngineLoop(VOID)
                 if (Upcall->Opcode == SMB2_OP_ECHO)
                     SecureZeroMemory(UpcallBuffer + Upcall->Data.Offset, Upcall->Data.Length);
                 InterlockedIncrement(&g_Workers);
+                /* a CANCEL is read after the upcall it calls off, and finds it from here on */
+                SmbcCallBegin(&Work->Call, Upcall->Xid);
                 Thread = CreateThread(NULL, 0, SmbcWorker, Work, 0, NULL);
                 if (Thread != NULL)
                 {
                     CloseHandle(Thread);
                     continue;
                 }
+                SmbcCallEnd(&Work->Call);
                 InterlockedDecrement(&g_Workers);
                 free(Work->Upcall);
             }
@@ -470,7 +485,8 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
         goto out;
     }
 
-    if (!SmbcEngineStart())
+    g_CallSlot = TlsAlloc();
+    if (g_CallSlot == TLS_OUT_OF_INDEXES || !SmbcEngineStart())
         goto out;
     SmbcDiscoveryStart();
     SmbcLinkStart();   /* lane C: the interface change notifications */
@@ -485,7 +501,7 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
 
     if (!ReportStatus(SERVICE_RUNNING, NO_ERROR, 0))
         goto out;
-    SmbcMappingsRestore(); /* INTEGRATION HOOK (lane B): re-create the persistent drive links */
+    SmbcMappingsRestore();
     g_Status.dwWin32ExitCode = EngineLoop();
 
 out:
@@ -497,7 +513,6 @@ out:
     SmbcLinkStop();
     while (InterlockedCompareExchange(&g_Workers, 0, 0) != 0)
         Sleep(100); /* the workers finish their upcall on the drained channel */
-    SmbcMappingsSuspend(); /* INTEGRATION HOOK (lane B): the links come back at the next start */
     SmbcDiscoveryStop();
     SmbcEngineStop();
     if (g_Device != INVALID_HANDLE_VALUE)

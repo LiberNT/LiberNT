@@ -7,8 +7,22 @@
 #include <string.h>
 #define _strdup strdup
 #define _vsnprintf(...) 0
+#include <stdlib.h>
+#include <windef.h>
+#include <winbase.h>
+
+static PWSTR HostDuplicate(PCWSTR Text)
+{
+    size_t Bytes = (wcslen(Text) + 1) * sizeof(WCHAR);
+    PWSTR Copy = malloc(Bytes);
+
+    return Copy != NULL ? memcpy(Copy, Text, Bytes) : NULL;
+}
+#define _wcsdup HostDuplicate
+
 #include "base/services/smbc/engine.c"
 #include "base/services/smbc/engine_write.c"
+#include "base/services/smbc/engine_setinfo.c"
 #include "base/services/smbc/table.c"
 #include "base/services/smbc/connection.c"
 #include "base/services/smbc/pipeline.c"
@@ -19,7 +33,7 @@
 #define FILE_SIZE (1024 * 1024 + 100)
 #define CHUNK     (64 * 1024)
 
-typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Commands } COMMAND;
+typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Notify, Other, Commands } COMMAND;
 
 struct smb2_pdu
 {
@@ -56,6 +70,7 @@ static VOID (*Meanwhile)(VOID);
 static VOID (*DirectoryAnswer)(struct smb2_pdu *Pdu, struct smb2_query_directory_reply *Reply);
 static UCHAR QueryAnswer[40], QueryType, QueryClass;
 static ULONGLONG Clock = 1;
+static ULONG Quiet, Expired;
 
 /* ---- the system ---- */
 
@@ -124,7 +139,9 @@ VOID WINAPI InitializeConditionVariable(PCONDITION_VARIABLE Variable) { }
 VOID WINAPI WakeAllConditionVariable(PCONDITION_VARIABLE Variable) { }
 ULONGLONG WINAPI GetTickCount64(VOID) { return Clock; }
 DWORD WINAPI GetTickCount(VOID) { return (DWORD)Clock; }
-VOID WINAPI OutputDebugStringA(LPCSTR Text) { }
+VOID SmbcLogOpen(VOID) { }
+VOID SmbcLogClose(VOID) { }
+VOID SmbcLog(const char *Format, ...) { }
 
 INT WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWSTR Text, INT Length, LPSTR Buffer, INT Size, LPCSTR Default,
                                LPBOOL Used)
@@ -135,6 +152,12 @@ INT WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWSTR Text, INT Length,
         Buffer[i] = (char)Text[i];
     return Length;
 }
+
+VOID WINAPI AcquireSRWLockExclusive(PSRWLOCK Lock) { HOST_CHECK(Lock->Ptr == NULL); Lock->Ptr = Lock; }
+VOID WINAPI ReleaseSRWLockExclusive(PSRWLOCK Lock) { HOST_CHECK(Lock->Ptr == Lock); Lock->Ptr = NULL; }
+
+static PSMBC_CALL Current;
+PSMBC_CALL SmbcCallCurrent(VOID) { return Current; }
 
 SOCKET WSAAPI socket(int Family, int Type, int Protocol) { return 9; }
 int WSAAPI bind(SOCKET Socket, const struct sockaddr *Address, int Length) { return 0; }
@@ -149,6 +172,8 @@ int WSAAPI WSAGetLastError(VOID) { return 0; }
 int WSAAPI WSAPoll(LPWSAPOLLFD Fds, ULONG Count, INT Timeout)
 {
     HOST_CHECK(LocksHeld == 0);
+    if (Quiet)
+        return Quiet-- == 2 ? 0 : SOCKET_ERROR;
     Fds[0].revents = POLLIN;
     return 1;
 }
@@ -241,6 +266,11 @@ static BOOL Answer(struct smb2_context *Ctx)
         Reply.Query.output_buffer_length = min(Pdu->Length, sizeof(QueryAnswer));
         Finish(Ctx, Pdu, Status, Status == 0 ? &Reply : NULL);
         break;
+    case Notify:
+        Reply.Directory.output_buffer = QueryAnswer;
+        Reply.Directory.output_buffer_length = 24;
+        Finish(Ctx, Pdu, Status, Status == 0 ? &Reply : NULL);
+        break;
     default:
         Finish(Ctx, Pdu, Status, NULL);
         break;
@@ -253,20 +283,33 @@ static VOID RunMeanwhile(VOID)
 {
     VOID (*Now)(VOID) = Meanwhile;
 
+    PSMBC_CALL Waiting = Current;
+
+    /* what happens meanwhile happens in other threads */
     Meanwhile = NULL;
+    Current = NULL;
     if (Now != NULL)
         Now();
+    Current = Waiting;
 }
+
+static DWORD Waited;
 
 DWORD WINAPI WaitForSingleObject(HANDLE Event, DWORD Timeout)
 {
     HOST_CHECK(LocksHeld == 0);
-    HOST_CHECK(Timeout != 0 && Timeout != INFINITE);
+    HOST_CHECK(Timeout != 0);
+    Waited = Timeout;
     RunMeanwhile();
     while (((EVENT *)Event)->Set != 3 && Server != NULL && Answer(Server))
         ;
     if (((EVENT *)Event)->Set == 3)
         return WAIT_OBJECT_0;
+    if (Timeout == INFINITE)
+    {
+        HOST_CHECK_MSG(FALSE, "a wait without an end");
+        exit(1);
+    }
     Clock += Timeout;
     return WAIT_TIMEOUT;
 }
@@ -436,6 +479,33 @@ struct smb2_pdu *smb2_cmd_cancel_async(struct smb2_context *Ctx, uint64_t Id, sm
     return New;
 }
 
+struct smb2_pdu *smb2_cmd_change_notify_async(struct smb2_context *Ctx, struct smb2_change_notify_request *Request,
+                                              smb2_command_cb Callback, void *Context)
+{
+    HOST_CHECK(Request->completion_filter == 3 && Request->output_buffer_length == 100);
+    return Pdu(Ctx, Notify, Request->file_id, Callback, Context);
+}
+
+struct smb2_pdu *smb2_cmd_set_info_async(struct smb2_context *Ctx, struct smb2_set_info_request *Request,
+                                         smb2_command_cb Callback, void *Context)
+{
+    return Pdu(Ctx, Other, Request->file_id, Callback, Context);
+}
+
+struct smb2_pdu *smb2_cmd_lock_async(struct smb2_context *Ctx, struct smb2_lock_request *Request, smb2_command_cb Callback,
+                                     void *Context)
+{
+    return Pdu(Ctx, Other, Request->file_id, Callback, Context);
+}
+
+struct smb2_pdu *smb2_cmd_flush_async(struct smb2_context *Ctx, struct smb2_flush_request *Request,
+                                      smb2_command_cb Callback, void *Context)
+{
+    return Pdu(Ctx, Other, Request->file_id, Callback, Context);
+}
+
+void smb2_set_passthrough(struct smb2_context *Ctx, int Passthrough) { }
+
 /* ---- the logon ---- */
 
 static NTSTATUS ConnectStatus;
@@ -452,6 +522,15 @@ NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered,
 }
 
 
+BOOL SmbcLogonExpire(PSMBC_SESSION Session)
+{
+    HOST_CHECK(LocksHeld == 1);
+    HOST_CHECK(Session->Commands == 0 && Session->OpenCount == 0 && Session->UsedAt == Clock);
+    Expired++;
+    SmbcConnectionDrop(Session, "nobody uses it");
+    return TRUE;
+}
+
 /* ---- the driver ---- */
 
 static struct { SMB2_UPCALL_HEADER Header; WCHAR Text[400]; } Record;
@@ -466,6 +545,8 @@ static void Region(SMB2_REGION *Place, PULONG Used, const char *Text)
         Record.Text[(*Used)++] = *Text++;
 }
 
+static ULONG Drive;
+
 static NTSTATUS Open(const char *Name, const char *Share, const char *Path, ULONGLONG *Handle)
 {
     SMB2_CREATE_PARAMS Params = { FILE_READ_DATA };
@@ -473,6 +554,7 @@ static NTSTATUS Open(const char *Name, const char *Share, const char *Path, ULON
     NTSTATUS Status;
     ULONG Used = 0;
 
+    Params.Drive = Drive;
     RtlZeroMemory(&Record, sizeof(Record));
     Record.Header.LogonId = Luid;
     Region(&Record.Header.Server, &Used, Name);
@@ -616,6 +698,130 @@ static void TestLimits(void)
     Stop();
 }
 
+static VOID CloseFirst(VOID) { OtherStatus = CloseHandleOf(First); }
+static VOID ReadSecond(VOID) { OtherStatus = ReadAt(Second, 4096, 100, &OtherReturned); }
+static VOID LoseServer(VOID) { DropAll("the cable is out"); }
+
+static NTSTATUS Watch(ULONGLONG Handle, ULONGLONG Xid, PULONG Returned)
+{
+    static UCHAR Changes[100];
+    SMB2_NOTIFY_PARAMS Params = { 3 };
+    SMB2_UPCALL_HEADER Header = { 0 };
+    SMBC_CALL Call;
+    ULONG Length = 0;
+    CHAR Text[64];
+    NTSTATUS Status;
+    PSMBC_CALL Outer = Current;
+
+    Header.Opcode = SMB2_OP_NOTIFY;
+    Header.Handle = Handle;
+    SmbcCallBegin(&Call, Xid);
+    if (Xid == 13)
+        SmbcCallCancel(13);
+    Current = &Call;
+    Status = SmbcEngineWritePath(&Header, (PSMB2_UPCALL_PARAMS)&Params, Changes, sizeof(Changes), &Length, Returned, Text,
+                                 sizeof(Text));
+    SmbcCallEnd(&Call);
+    Current = Outer;
+    HOST_CHECK(*Returned == Length && (Status == SMBC_STATUS_SUCCESS || Length == 0));
+    return Status;
+}
+
+static VOID CancelOther(VOID) { SmbcCallCancel(99); Silent[Notify] = FALSE; }
+static VOID CancelFirst(VOID) { SmbcCallCancel(11); }
+static VOID ReadThenCancel(VOID) { ReadSecond(); SmbcCallCancel(12); }
+
+/* the server answers a watch when it has something to tell; the driver calls it off when nobody waits any more */
+static void TestWatch(void)
+{
+    ULONG Returned;
+
+    Start();
+    HOST_CHECK(Open("server", "data", "folder", &First) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Open("server", "data", "a", &Second) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Watch(First, 10, &Returned) == SMBC_STATUS_SUCCESS && Returned == 24);
+
+    Silent[Notify] = TRUE;
+    Meanwhile = CancelOther;
+    HOST_CHECK(Watch(First, 10, &Returned) == SMBC_STATUS_SUCCESS && Sent[Cancel] == 0);
+    HOST_CHECK(Waited == INFINITE);
+    Silent[Notify] = TRUE;
+    Meanwhile = CancelFirst;
+    HOST_CHECK(Watch(First, 11, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Sent[Cancel] == 1);
+    Meanwhile = ReadThenCancel;
+    HOST_CHECK(Watch(First, 12, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Sent[Cancel] == 2);
+    HOST_CHECK(OtherStatus == SMBC_STATUS_SUCCESS && OtherReturned == 100);
+    HOST_CHECK(Watch(First, 13, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Sent[Cancel] == 3);
+    SmbcCallCancel(13);
+    HOST_CHECK(Sent[Cancel] == 3 && Outstanding() == 0);
+
+    Meanwhile = LoseServer;
+    HOST_CHECK(Watch(First, 14, &Returned) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    Silent[Notify] = FALSE;
+    HOST_CHECK(Open("server", "data", "folder", &First) == SMBC_STATUS_SUCCESS);
+    Answers[Notify] = SMBC_STATUS_NOTIFY_ENUM_DIR;
+    HOST_CHECK(Watch(First, 15, &Returned) == SMBC_STATUS_NOTIFY_ENUM_DIR);
+    Stop();
+}
+
+/* a connection on which nothing happens is offered to the logon, which ends it when nobody uses it */
+static void TestIdle(void)
+{
+    Start();
+    Clock += 5000;
+    HOST_CHECK(Open("server", "data", "a", &First) == SMBC_STATUS_SUCCESS);
+    Clock += 5000;
+    HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS);
+    Quiet = 2;
+    Expired = 0;
+    RunReaders();
+    HOST_CHECK(Quiet == 1 && Expired == 1 && Contexts == 0);
+    Quiet = 0;
+    Stop();
+}
+
+static VOID CloseThroughDrive(VOID) { OtherStatus = CloseHandleOf(Second); }
+
+/* a drive that is disconnected by force takes the files opened through it along, and no other */
+static void TestDrive(void)
+{
+    static ULONGLONG Handles[40];
+    static const LUID Other = { 6, 0 };
+    ULONGLONG ByName, OtherShare, OtherDrive;
+    ULONG i, Returned, Good = 0;
+
+    Start();
+    HOST_CHECK(Open("nas", "data", "a", &ByName) == SMBC_STATUS_SUCCESS);
+    Drive = 'Y';
+    HOST_CHECK(Open("nas", "data", "a", &OtherDrive) == SMBC_STATUS_SUCCESS);
+    Drive = 'X';
+    HOST_CHECK(Open("nas", "other", "a", &OtherShare) == SMBC_STATUS_SUCCESS);
+    for (i = 0; i < ARRAYSIZE(Handles); i++)
+        Good += Open("nas", "data", "a", &Handles[i]) == SMBC_STATUS_SUCCESS;
+    Drive = 0;
+    HOST_CHECK(Good == ARRAYSIZE(Handles));
+    HOST_CHECK(SmbcOpensCount(&Luid, NULL, L'X') == 41 && SmbcOpensCount(&Luid, NULL, L'Y') == 1);
+    HOST_CHECK(SmbcOpensCount(&Luid, L"\\\\NAS\\data", 0) == 42 && SmbcOpensCount(&Luid, L"\\\\nas\\other", 0) == 1);
+    HOST_CHECK(SmbcOpensCount(&Luid, L"\\\\nas\\dat", 0) == 0 && SmbcOpensCount(&Luid, L"\\\\na\\data", 0) == 0);
+    HOST_CHECK(SmbcOpensCount(&Other, NULL, L'X') == 0 && SmbcOpensCount(&Other, L"\\\\nas\\data", 0) == 0);
+
+    /* one of them is closed by its owner while the server answers the first close */
+    Second = Handles[39];
+    Meanwhile = CloseThroughDrive;
+    SmbcOpensRevoke(&Luid, L'X');
+    HOST_CHECK(Meanwhile == NULL && OtherStatus == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(Sent[Close] == 41, "%u files closed on the server", Sent[Close]);
+    HOST_CHECK(SmbcOpensCount(&Luid, NULL, L'X') == 0 && SmbcOpensCount(&Luid, L"\\\\nas\\data", 0) == 2);
+    HOST_CHECK(ReadAt(Handles[0], 0, 4, &Returned) == SMBC_STATUS_UNEXPECTED_NETWORK_ERROR);
+    HOST_CHECK(ReadAt(ByName, 0, 4, &Returned) == SMBC_STATUS_SUCCESS && Returned == 4);
+    HOST_CHECK(ReadAt(OtherDrive, 0, 4, &Returned) == SMBC_STATUS_SUCCESS && Returned == 4);
+    for (i = 0; i < 39; i++)
+        HOST_CHECK(CloseHandleOf(Handles[i]) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(Sent[Close] == 41, "%u files closed on the server", Sent[Close]);
+    HOST_CHECK(CloseHandleOf(ByName) == SMBC_STATUS_SUCCESS && Sent[Close] == 42);
+    Stop();
+}
+
 static void TestLongPath(void)
 {
     char Path[301];
@@ -631,10 +837,6 @@ static void TestLongPath(void)
     SmbcOpenRelease(Object);
     Stop();
 }
-
-static VOID CloseFirst(VOID) { OtherStatus = CloseHandleOf(First); }
-static VOID ReadSecond(VOID) { OtherStatus = ReadAt(Second, 4096, 100, &OtherReturned); }
-static VOID LoseServer(VOID) { DropAll("the cable is out"); }
 
 static void TestInterleaved(void)
 {
@@ -842,9 +1044,14 @@ static void TestDirectory(void)
     DirectoryAnswer = DotsThenTwo;
     Open("server", "data", "dir", &First);
     Status = List(SL_RESTART_SCAN | SL_RETURN_SINGLE_ENTRY, Buffer, &Returned);
-    HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS && Returned != 0 && Buffer[64] == 'a' && *(ULONG *)Buffer == 0,
+    HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS && Returned != 0 && Buffer[64] == '.' && *(ULONG *)Buffer == 0,
                    "the first: %08X, %u bytes", (unsigned)Status, Returned);
-    HOST_CHECK(Sent[Directory] == 2);
+    HOST_CHECK(*(ULONG *)(Buffer + 60) == sizeof(WCHAR) && Sent[Directory] == 1);
+    Status = List(SL_RETURN_SINGLE_ENTRY, Buffer, &Returned);
+    HOST_CHECK(Status == SMBC_STATUS_SUCCESS && Buffer[64] == '.' && *(ULONG *)(Buffer + 60) == 2 * sizeof(WCHAR));
+    HOST_CHECK(Sent[Directory] == 1);
+    Status = List(SL_RETURN_SINGLE_ENTRY, Buffer, &Returned);
+    HOST_CHECK(Status == SMBC_STATUS_SUCCESS && Buffer[64] == 'a' && Sent[Directory] == 2);
     Status = List(SL_RETURN_SINGLE_ENTRY, Buffer, &Returned);
     HOST_CHECK(Status == SMBC_STATUS_SUCCESS && Buffer[64] == 'b' && Sent[Directory] == 2);
     Answers[Directory] = (int)SMBC_STATUS_NO_MORE_FILES;
@@ -962,6 +1169,9 @@ static void TestFileInformation(void)
 
 int main(void)
 {
+    TestDrive();
+    TestIdle();
+    TestWatch();
     TestLimits();
     TestLongPath();
     TestInterleaved();

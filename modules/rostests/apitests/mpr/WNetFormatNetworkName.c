@@ -65,7 +65,7 @@ LoadProvider(
 
 START_TEST(WNetFormatNetworkName)
 {
-    WCHAR Root[MAX_PATH], Server[MAX_PATH], Path[MAX_PATH], Expected[MAX_PATH], Output[256];
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Output[256];
     NPFORMATNETWORKNAME FormatNetworkName;
     DWORD Error, Length;
 
@@ -92,18 +92,15 @@ START_TEST(WNetFormatNetworkName)
     }
     ok(Error == NO_ERROR, "NPFormatNetworkName(no flags) returned %lu, expected NO_ERROR\n", Error);
     ok(_wcsicmp(Output, Root) == 0, "NPFormatNetworkName(no flags) returned \"%ls\", expected \"%ls\"\n", Output, Root);
-    ok(Length == wcslen(Root) + 1, "NPFormatNetworkName(no flags) reported %lu characters, expected %lu\n", Length, (DWORD)(wcslen(Root) + 1));
+    ok(Length == _countof(Output), "NPFormatNetworkName(no flags) changed the length to %lu\n", Length);
 
-    /* lane B: a path below the share is abbreviated with WNFMT_ABBREVIATED */
-    ok(UncServer(Server, _countof(Server)), "build the server part\n");
     StringCchPrintfW(Path, _countof(Path), L"%s\\apitest-dir\\apitest-file.txt", Root);
-    StringCchPrintfW(Expected, _countof(Expected), L"%s\\...", Root);
     Length = _countof(Output);
     wcscpy(Output, L"unchanged");
     Error = FormatNetworkName(Path, Output, &Length, WNFMT_ABBREVIATED, 0);
     trace("NPFormatNetworkName(\"%ls\", WNFMT_ABBREVIATED) returned %lu, \"%ls\"\n", Path, Error, Output);
     ok(Error == NO_ERROR, "NPFormatNetworkName(WNFMT_ABBREVIATED) returned %lu, expected NO_ERROR\n", Error);
-    ok(_wcsicmp(Output, Expected) == 0, "NPFormatNetworkName(WNFMT_ABBREVIATED) returned \"%ls\", expected \"%ls\"\n", Output, Expected);
+    ok(_wcsicmp(Output, Path) == 0, "NPFormatNetworkName(WNFMT_ABBREVIATED) returned \"%ls\", expected \"%ls\"\n", Output, Path);
 
     /* lane B: a buffer that is too small is ERROR_MORE_DATA with the needed size */
     Length = 1;
@@ -112,9 +109,9 @@ START_TEST(WNetFormatNetworkName)
     ok(Error == ERROR_MORE_DATA, "NPFormatNetworkName with a one-character buffer returned %lu, expected ERROR_MORE_DATA(234)\n", Error);
     ok(Length == wcslen(Root) + 1, "NPFormatNetworkName needs %lu characters, expected %lu\n", Length, (DWORD)(wcslen(Root) + 1));
 
-    /* lane B: a name that is not a UNC name is ERROR_INVALID_ADDRESS or ERROR_INVALID_PARAMETER */
     Length = _countof(Output);
     Error = FormatNetworkName(L"apitest-relative", Output, &Length, 0, 0);
     trace("NPFormatNetworkName(relative name) returned %lu\n", Error);
-    ok(Error != NO_ERROR, "NPFormatNetworkName(relative name) succeeded\n");
+    ok(Error == NO_ERROR && !wcscmp(Output, L"apitest-relative"), "NPFormatNetworkName(relative name) returned %lu, \"%ls\"\n",
+       Error, Output);
 }

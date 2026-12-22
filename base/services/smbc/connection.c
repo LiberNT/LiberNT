@@ -34,6 +34,9 @@ typedef struct _SMBC_READER {
     SOCKET Wake;
 } SMBC_READER, *PSMBC_READER;
 
+static SRWLOCK g_CallsLock = SRWLOCK_INIT;
+static LIST_ENTRY g_Calls = { &g_Calls, &g_Calls };
+
 #ifndef NDEBUG
 static BOOL
 SmbcOwnsSession(PSMBC_SESSION Session)
@@ -135,6 +138,8 @@ SmbcReaderThread(PVOID Context)
             break;
         if (Ready == SOCKET_ERROR)
             SmbcConnectionDrop(Session, "its socket failed");
+        else if (Ready == 0)
+            SmbcLogonExpire(Session);
         else if (Ready > 0 && Fds[0].revents != 0 &&
                  smb2_service_fd(Session->Ctx, Fds[0].fd, Fds[0].revents) < 0)
             SmbcConnectionDrop(Session, "the server closed it");
@@ -304,11 +309,108 @@ SmbcCommandWait(PSMBC_SESSION Session, PSMBC_CB Cb, DWORD TimeoutMs)
     EnterCriticalSection(&Session->Lock);
 }
 
+static VOID
+SmbcCommandCancel(PSMBC_SESSION Session, UINT64 MessageId)
+{
+    struct smb2_pdu *Pdu = smb2_cmd_cancel_async(Session->Ctx, MessageId, NULL, NULL);
+
+    assert(SmbcOwnsSession(Session));
+    if (Pdu == NULL)
+        return;
+    smb2_queue_pdu(Session->Ctx, Pdu);
+    SmbcConnectionFlush(Session);
+}
+
+VOID
+SmbcCallBegin(PSMBC_CALL Call, ULONGLONG Xid)
+{
+    RtlZeroMemory(Call, sizeof(*Call));
+    Call->Xid = Xid;
+    AcquireSRWLockExclusive(&g_CallsLock);
+    Call->Link.Flink = &g_Calls;
+    Call->Link.Blink = g_Calls.Blink;
+    g_Calls.Blink->Flink = &Call->Link;
+    g_Calls.Blink = &Call->Link;
+    ReleaseSRWLockExclusive(&g_CallsLock);
+}
+
+VOID
+SmbcCallEnd(PSMBC_CALL Call)
+{
+    AcquireSRWLockExclusive(&g_CallsLock);
+    assert(Call->Session == NULL);
+    assert(Call->Link.Flink->Blink == &Call->Link && Call->Link.Blink->Flink == &Call->Link);
+    Call->Link.Flink->Blink = Call->Link.Blink;
+    Call->Link.Blink->Flink = Call->Link.Flink;
+    ReleaseSRWLockExclusive(&g_CallsLock);
+}
+
+/* The call's command waits from here on, or none does (Session is NULL). FALSE: the call was called off before. The
+ * caller holds the session's lock, so a command that SmbcCallCancel finds under that lock stays the call's. */
+static BOOL
+SmbcCallWaits(PSMBC_CALL Call, PSMBC_SESSION Session, UINT64 MessageId)
+{
+    BOOL Wanted;
+
+    AcquireSRWLockExclusive(&g_CallsLock);
+    assert(Session == NULL || Call->Session == NULL);
+    Call->Session = Session;
+    Call->MessageId = MessageId;
+    Wanted = !Call->Cancelled;
+    ReleaseSRWLockExclusive(&g_CallsLock);
+    return Wanted;
+}
+
+static PSMBC_CALL
+SmbcCallFind(ULONGLONG Xid)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = g_Calls.Flink; Entry != &g_Calls; Entry = Entry->Flink)
+        if (CONTAINING_RECORD(Entry, SMBC_CALL, Link)->Xid == Xid)
+            return CONTAINING_RECORD(Entry, SMBC_CALL, Link);
+    return NULL;
+}
+
+/* nobody waits for the call's answer any more: its command is taken back from the server, which answers it at once */
+VOID
+SmbcCallCancel(ULONGLONG Xid)
+{
+    PSMBC_SESSION Session = NULL;
+    UINT64 MessageId = 0;
+    PSMBC_CALL Call;
+    BOOL Waits;
+
+    AcquireSRWLockExclusive(&g_CallsLock);
+    Call = SmbcCallFind(Xid);
+    if (Call != NULL)
+    {
+        Call->Cancelled = TRUE;
+        Session = Call->Session;
+        MessageId = Call->MessageId;
+        if (Session != NULL)
+            SmbcSessionReference(Session);
+    }
+    ReleaseSRWLockExclusive(&g_CallsLock);
+    if (Session == NULL)
+        return;
+    EnterCriticalSection(&Session->Lock);
+    AcquireSRWLockExclusive(&g_CallsLock);
+    Call = SmbcCallFind(Xid);
+    Waits = Call != NULL && Call->Session == Session && Call->MessageId == MessageId;
+    ReleaseSRWLockExclusive(&g_CallsLock);
+    if (Waits && Session->Connected)
+        SmbcCommandCancel(Session, MessageId);
+    LeaveCriticalSection(&Session->Lock);
+    SmbcSessionRelease(Session);
+}
+
 /* Queues the command and waits for its answer with the lock free. When this returns nothing refers to Cb or
  * to the command's buffers any more: a command without an answer is cancelled, or ends with its connection. */
 NTSTATUS
 SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD TimeoutMs, BOOL Cancellable)
 {
+    PSMBC_CALL Call = Cancellable ? SmbcCallCurrent() : NULL;
     LONG Generation = Session->Generation;
     BOOL TimedOut = FALSE;
     uint64_t MessageId;
@@ -327,24 +429,35 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
         smb2_free_pdu(Session->Ctx, Pdu);
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
+    Session->Commands++;
     smb2_queue_pdu(Session->Ctx, Pdu);
     MessageId = Cb->Done ? 0 : smb2_get_pdu_message_id(Session->Ctx, Pdu);
     if (!Cb->Done && SmbcConnectionFlush(Session) && !Cb->Done)
-        SmbcCommandWait(Session, Cb, TimeoutMs);
+    {
+        if (Call != NULL && !SmbcCallWaits(Call, Session, MessageId))
+            SmbcCommandCancel(Session, MessageId);
+        if (!Cb->Done)
+            SmbcCommandWait(Session, Cb, TimeoutMs);
+        if (Call != NULL)
+            SmbcCallWaits(Call, NULL, 0);
+    }
     if (!Cb->Done)
     {
         TimedOut = TRUE;
         assert(Session->Connected && Session->Generation == Generation);
-        if (Cancellable && (Pdu = smb2_cmd_cancel_async(Session->Ctx, MessageId, NULL, NULL)) != NULL)
+        if (Cancellable)
         {
-            smb2_queue_pdu(Session->Ctx, Pdu);
-            if (SmbcConnectionFlush(Session) && !Cb->Done)
+            SmbcCommandCancel(Session, MessageId);
+            if (!Cb->Done)
                 SmbcCommandWait(Session, Cb, SMBC_CANCEL_WAIT_MS);
         }
         if (!Cb->Done)
             SmbcConnectionDrop(Session, "the server does not answer");
     }
     assert(Cb->Done);
+    assert(Session->Commands != 0);
+    Session->Commands--;
+    Session->UsedAt = GetTickCount64();
     CloseHandle(Cb->Event);
     Cb->Event = NULL;
     Status = Cb->Status == (int)SMB2_STATUS_SHUTDOWN ? (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED :
@@ -379,6 +492,11 @@ SmbcOpenEnter(ULONGLONG Handle, PSMBC_OPEN *Entered)
     *Entered = NULL;
     if (Open == NULL)
         return SMBC_STATUS_FILE_CLOSED;
+    if (Open->Revoked)
+    {
+        SmbcOpenRelease(Open);
+        return SMBC_STATUS_UNEXPECTED_NETWORK_ERROR;
+    }
     /* the session's lock is held over a connect, which an open of the lost connection need not wait for */
     if (Open->Generation == Open->Session->Generation)
     {

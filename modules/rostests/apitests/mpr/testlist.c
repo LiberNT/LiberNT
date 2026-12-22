@@ -13,6 +13,9 @@ extern void func_WNetDialog(void);
 extern void func_WNetEnum(void);
 extern void func_WNetEnumError(void);
 extern void func_WNetFormatNetworkName(void);
+extern void func_WNetGetResourceParentW(void);
+extern void func_WNetGetUser(void);
+extern void func_WNetRestoreSingleConnectionW(void);
 
 const struct test winetest_testlist[] =
 {
@@ -21,5 +24,8 @@ const struct test winetest_testlist[] =
     { "WNetEnum", func_WNetEnum },
     { "WNetEnumError", func_WNetEnumError },
     { "WNetFormatNetworkName", func_WNetFormatNetworkName },
+    { "WNetGetResourceParentW", func_WNetGetResourceParentW },
+    { "WNetGetUser", func_WNetGetUser },
+    { "WNetRestoreSingleConnectionW", func_WNetRestoreSingleConnectionW },
     { 0, 0 }
 };

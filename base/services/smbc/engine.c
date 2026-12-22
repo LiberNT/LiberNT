@@ -56,29 +56,6 @@ static CRITICAL_SECTION g_RingLock;
 static SMBC_RING_ENTRY g_Ring[SMBC_RING_SIZE];
 static ULONG g_RingNext;
 static ULONG g_RingCount;
-static FILE *g_LogFile;                 /* %SystemRoot%\\system32\\smbc.log, appended: a service's stderr goes nowhere */
-
-VOID
-SmbcLog(const char *Format, ...)
-{
-    char Text[512];
-    va_list Args;
-    int Length;
-
-    va_start(Args, Format);
-    Length = _vsnprintf(Text, sizeof(Text), Format, Args);
-    va_end(Args);
-    if (Length > 0)
-    {
-        OutputDebugStringA(Text);
-        fprintf(stderr, "%s", Text);
-        if (g_LogFile != NULL)
-        {
-            fprintf(g_LogFile, "%lu %s", (ULONG)GetTickCount(), Text);
-            fflush(g_LogFile);
-        }
-    }
-}
 
 /* ---- the ring ---------------------------------------------------------------------------------- */
 
@@ -153,7 +130,6 @@ SmbcEngineRingWrite(VOID)
             fclose(File);
         }
     }
-    SmbcLog("smbc: ring (%lu records)\n%s", Length ? g_RingCount : 0, Text);
     free(Text);
 }
 
@@ -199,18 +175,11 @@ BOOL
 SmbcEngineStart(VOID)
 {
     WSADATA WsaData;
-    WCHAR WindowsDirectory[MAX_PATH];
-    CHAR Path[MAX_PATH + 32];
 
     SmbcTablesStart();
     InitializeCriticalSection(&g_RingLock);
     RtlZeroMemory(g_Ring, sizeof(g_Ring));
-    if (GetWindowsDirectoryW(WindowsDirectory, ARRAYSIZE(WindowsDirectory)) != 0)
-    {
-        _snprintf(Path, sizeof(Path) - 1, "%S\\system32\\smbc.log", WindowsDirectory);
-        Path[sizeof(Path) - 1] = 0;
-        g_LogFile = fopen(Path, "a");
-    }
+    SmbcLogOpen();
     SmbcLog("smbc: engine starting\n");
     if (WSAStartup(MAKEWORD(2, 2), &WsaData) != 0)
     {
@@ -226,11 +195,7 @@ SmbcEngineStop(VOID)
     SmbcTablesStop();
     SmbcEngineRingWrite();
     WSACleanup();
-    if (g_LogFile != NULL)
-    {
-        fclose(g_LogFile);
-        g_LogFile = NULL;
-    }
+    SmbcLogClose();
 }
 
 NTSTATUS
@@ -355,19 +320,6 @@ SmbcNtCreateAction(ULONG Action)
     }
 }
 
-static const char *
-SmbcCreateActionName(ULONG Action)
-{
-    switch (Action)
-    {
-    case FILE_SUPERSEDED: return "FILE_SUPERSEDED";
-    case FILE_OPENED: return "FILE_OPENED";
-    case FILE_CREATED: return "FILE_CREATED";
-    case FILE_OVERWRITTEN: return "FILE_OVERWRITTEN";
-    default: return "?";
-    }
-}
-
 static VOID
 SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD TimeoutMs)
 {
@@ -439,7 +391,8 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
     memcpy(Result->FileId, Reply.file_id, sizeof(Result->FileId));
     Result->IsDirectory = (Reply.file_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
                           (Params->CreateOptions & FILE_DIRECTORY_FILE) != 0;
-    Open = SmbcOpenInsert(Session, Reply.file_id, TreeId, Result, Result->IsDirectory, Path);
+    Open = SmbcOpenInsert(Session, Reply.file_id, TreeId, Result, Result->IsDirectory, Path, Share,
+                          (WCHAR)Params->Drive);
     if (Open == NULL)
     {
         SmbcCloseFile(Session, TreeId, Reply.file_id, TimeoutMs);
@@ -482,14 +435,6 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, P
         Status = SmbcCreateFile(Upcall, Params, Session, Share, Path, Result);
     LeaveCriticalSection(&Session->Lock);
     SmbcSessionRelease(Session);
-    if (Status == SMBC_STATUS_SUCCESS)
-        SmbcLog("smbc: CREATE \\%S\\%S\\%s handle %I64u action %s attrs %08lX size %I64d\n", Server, Share, Path,
-                Result->Handle, SmbcCreateActionName(Result->CreateAction), Result->FileAttributes,
-                Result->EndOfFile.QuadPart);
-    else
-        SmbcLog("smbc: CREATE \\%S\\%S\\%s access %08lX disposition %lu options %08lX share %lu failed %08lX\n", Server,
-                Share, Path, Params->DesiredAccess, Params->CreateDisposition, Params->CreateOptions,
-                Params->ShareAccess, (ULONG)Status);
     free(Path);
     return Status;
 }
@@ -533,82 +478,6 @@ SmbcDirQueueFree(PSMBC_OPEN Open)
     Open->DirQueueLength = 0;
 }
 
-/* the fixed part of a directory entry for the classes the driver asks for (MS-FSCC 2.4);
- * the file name follows it. 0 for a class this does not know (the buffer is left as it came) */
-static ULONG
-SmbcDirEntryFixed(ULONG Class)
-{
-    switch (Class)
-    {
-    case SMB2_FILE_DIRECTORY_INFORMATION:
-        return 64;
-    case SMB2_FILE_FULL_DIRECTORY_INFORMATION:
-        return 68;
-    case SMB2_FILE_BOTH_DIRECTORY_INFORMATION:
-        return 94;  /* kernel32's FindFirstFileW asks for this one (find.c) */
-    case SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION:
-        return 80;  /* SMB2FILEID_FULL_DIRECTORY_INFORMATION_SIZE (libsmb2 smb2.h), server-only there */
-    case SMB2_FILE_ID_BOTH_DIRECTORY_INFORMATION:
-        return 104; /* SMB2FILEID_BOTH_DIRECTORY_INFORMATION_SIZE */
-    default:
-        return 0;
-    }
-}
-
-/* "." and ".." are not reported: a Windows redirector never shows them, and Samba sends them.
- * The chain (validated by SmbcDirChain) is compacted in place, each kept entry's NextEntryOffset
- * pointing at the next kept one and the last one's being 0; the new length comes back, 0 when
- * the chain held nothing but dots. FileNameLength is at offset 60 in all four classes; an entry
- * whose name does not fit in its size is kept as it is. */
-static ULONG
-SmbcDirDropDots(PUCHAR Buffer, ULONG Length, ULONG Class, PULONG Dropped)
-{
-    ULONG Fixed = SmbcDirEntryFixed(Class), Offset = 0, Write = 0, PrevKept = 0, Size, NameLength, Next;
-    PUCHAR Entry;
-    PWCHAR Name;
-    BOOL Dot, HaveKept = FALSE;
-
-    *Dropped = 0;
-    if (Fixed == 0 || Fixed > Length)
-        return Length;
-    while (Length - Offset >= Fixed)
-    {
-        Next = *(ULONG *)(Buffer + Offset);
-        Entry = Buffer + Offset;
-        Size = Next != 0 ? Next : Length - Offset;
-        NameLength = *(ULONG *)(Entry + 60);
-        Dot = FALSE;
-        if (Fixed + NameLength <= Size && (NameLength & 1) == 0)
-        {
-            Name = (PWCHAR)(Entry + Fixed);
-            if (NameLength == sizeof(WCHAR) && Name[0] == L'.')
-                Dot = TRUE;
-            else if (NameLength == 2 * sizeof(WCHAR) && Name[0] == L'.' && Name[1] == L'.')
-                Dot = TRUE;
-        }
-        if (Dot)
-        {
-            (*Dropped)++;
-        }
-        else
-        {
-            /* compaction only moves an entry toward the start, never over a later entry */
-            if (Write != Offset)
-                memmove(Buffer + Write, Entry, Size);
-            if (HaveKept)
-                *(ULONG *)(Buffer + PrevKept) = Write - PrevKept;
-            *(ULONG *)(Buffer + Write) = 0;
-            PrevKept = Write;
-            HaveKept = TRUE;
-            Write += Size;
-        }
-        if (Next == 0)
-            break;
-        Offset += Next;
-    }
-    return Write;
-}
-
 static NTSTATUS
 SmbcCloseOpen(ULONGLONG Handle, DWORD TimeoutMs)
 {
@@ -621,10 +490,13 @@ SmbcCloseOpen(ULONGLONG Handle, DWORD TimeoutMs)
     if (SmbcOpenRemove(Open) && Open->Generation == Session->Generation)
     {
         EnterCriticalSection(&Session->Lock);
-        SmbcReadAheadStop(Open);
-        Open->Closing = TRUE;
-        if (Open->Generation == Session->Generation)
-            SmbcCloseFile(Session, Open->TreeId, Open->FileId, TimeoutMs);
+        if (!Open->Closing)
+        {
+            SmbcReadAheadStop(Open);
+            Open->Closing = TRUE;
+            if (Open->Generation == Session->Generation)
+                SmbcCloseFile(Session, Open->TreeId, Open->FileId, TimeoutMs);
+        }
         LeaveCriticalSection(&Session->Lock);
     }
     SmbcOpenRelease(Open);
@@ -641,6 +513,41 @@ NTSTATUS
 SmbcEngineCloseHandle(ULONGLONG Handle)
 {
     return SmbcCloseOpen(Handle, SMB2_RDR_COMMAND_BUDGET_MS);
+}
+
+ULONG
+SmbcOpensCount(const LUID *LogonId, PCWSTR Remote, WCHAR Drive)
+{
+    return SmbcOpensSnapshot(LogonId, Remote, Drive, NULL, 0);
+}
+
+/* the files a forced disconnect of a drive leaves behind: closed on the server, dead for their owners */
+VOID
+SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive)
+{
+    PSMBC_OPEN Opens[32];
+    ULONG Count, i;
+
+    do
+    {
+        Count = SmbcOpensSnapshot(LogonId, NULL, Drive, Opens, ARRAYSIZE(Opens));
+        for (i = 0; i < Count && i < ARRAYSIZE(Opens); i++)
+        {
+            PSMBC_SESSION Session = Opens[i]->Session;
+
+            EnterCriticalSection(&Session->Lock);
+            if (InterlockedExchange(&Opens[i]->Revoked, TRUE) == FALSE && !Opens[i]->Closing &&
+                Opens[i]->Generation == Session->Generation)
+            {
+                SmbcReadAheadStop(Opens[i]);
+                Opens[i]->Closing = TRUE;
+                if (Opens[i]->Generation == Session->Generation)
+                    SmbcCloseFile(Session, Opens[i]->TreeId, Opens[i]->FileId, SMB2_RDR_COMMAND_BUDGET_MS);
+            }
+            LeaveCriticalSection(&Session->Lock);
+            SmbcOpenRelease(Opens[i]);
+        }
+    } while (Count > ARRAYSIZE(Opens));
 }
 
 /* ---- READ (design section 18) -------------------------------------------------------------------- */
@@ -681,9 +588,6 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHA
             *Returned = min(Reply.data_length, Params->Length);
         else if (Status == SMBC_STATUS_END_OF_FILE)
             Status = SMBC_STATUS_SUCCESS;
-        else
-            SmbcLog("smbc: READ handle %I64u offset %I64d length %lu failed %08lX\n", Upcall->Handle,
-                    Params->ByteOffset.QuadPart, Params->Length, (ULONG)Status);
     }
     SmbcOpenLeave(Open);
     return Status;
@@ -834,18 +738,15 @@ SmbcDirQueueServe(PSMBC_OPEN Open, const SMB2_QUERY_DIRECTORY_PARAMS *Params, PU
     {
         SmbcDirQueueFree(Open);
     }
-    SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu from the queue: %lu bytes, %lu entries%s\n",
-            Open->Id, Params->FileInformationClass, Length, Entries,
-            (Params->Flags & SL_RETURN_SINGLE_ENTRY) ? ", single" : "");
     return Status;
 }
 
-/* one question to the server; the dot entries of its answer are dropped, *Returned is 0 when nothing else came */
+/* one question to the server */
 static NTSTATUS
 SmbcDirAsk(PSMBC_OPEN Open, struct smb2_query_directory_request *Request, DWORD TimeoutMs, PUCHAR Buffer, ULONG Capacity,
            PULONG Returned)
 {
-    ULONG FirstSize, Entries, Dropped;
+    ULONG FirstSize, Entries;
     SMBC_CB Cb;
     NTSTATUS Status;
 
@@ -864,7 +765,7 @@ SmbcDirAsk(PSMBC_OPEN Open, struct smb2_query_directory_request *Request, DWORD 
     /* the kernel walks the chain: it is checked before it is handed out */
     if (!SmbcDirChain(Buffer, Cb.CopyBufferLength, &FirstSize, &Entries))
         return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
-    *Returned = SmbcDirDropDots(Buffer, Cb.CopyBufferLength, Request->file_information_class, &Dropped);
+    *Returned = Cb.CopyBufferLength;
     return SMBC_STATUS_SUCCESS;
 }
 
@@ -873,7 +774,7 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
                          ULONG Capacity, PULONG Returned)
 {
     struct smb2_query_directory_request Request;
-    ULONG FirstSize, Entries, Attempt;
+    ULONG FirstSize, Entries;
     PSMBC_OPEN Open;
     NTSTATUS Status;
     PUCHAR Rest;
@@ -910,12 +811,7 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
     memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
     Request.output_buffer_length = Capacity;
     Request.name = Filter[0] != 0 ? Filter : NULL;
-    /* an answer of nothing but "." and "..": the server's cursor is past them, it is asked again */
-    for (Attempt = 0; Attempt < 32 && Status == SMBC_STATUS_SUCCESS && *Returned == 0; Attempt++)
-    {
-        Status = SmbcDirAsk(Open, &Request, SmbcCommandBudget(Upcall), Buffer, Capacity, Returned);
-        Request.flags &= ~SMB2_RESTART_SCANS;
-    }
+    Status = SmbcDirAsk(Open, &Request, SmbcCommandBudget(Upcall), Buffer, Capacity, Returned);
     if (Status == SMBC_STATUS_SUCCESS && *Returned == 0)
         Status = SMBC_STATUS_NO_MORE_FILES;
     if (Status == SMBC_STATUS_NO_MORE_FILES && (Params->Flags & SL_RESTART_SCAN))
@@ -941,8 +837,6 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
 
 out:
     SmbcOpenLeave(Open);
-    SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s' flags %02lX -> %08lX, %lu bytes\n", Upcall->Handle,
-            Params->FileInformationClass, Filter, Params->Flags, (ULONG)Status, *Returned);
     free(Filter);
     return Status;
 }

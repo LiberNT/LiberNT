@@ -13,6 +13,7 @@
 #include <hostcheck.h>
 
 #define OK        SMBC_STATUS_SUCCESS
+#define IDLE_MS   10000
 #define REFUSED   SMBC_STATUS_LOGON_FAILURE
 #define GUEST     SMBC_STATUS_GUEST_BLOCKED
 
@@ -190,12 +191,18 @@ int main(void)
     EXPECT(LogOn(L"nas", L"right"), OK, 4, "nas:right");
     EXPECT(Open(), OK, 4, "nas:right");
 
-    /* a lost connection comes back with the same account; a refused offer does not replace it */
+    /* a lost connection comes back with the same account, which another one replaces only when nothing uses it */
     Session.Connected = FALSE;
     EXPECT(Open(), OK, 5, "nas:right");
     Session.Connected = FALSE;
-    EXPECT(LogOn(L"other", L"wrong"), REFUSED, 6, "other:wrong");
-    EXPECT(Open(), OK, 7, "nas:right");
+    Mapped = TRUE;
+    EXPECT(LogOn(L"other", L"wrong"), SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT, 5, "nas:right");
+    EXPECT(Open(), OK, 6, "nas:right");
+    Mapped = FALSE;
+    EXPECT(LogOn(L"other", L"wrong"), REFUSED, 7, "other:wrong");
+    HOST_CHECK(Drops == 1);
+    Clock += SMBC_REFUSED_MS;
+    EXPECT(Open(), REFUSED, 8, "me:");
 
     /* the saved account comes before the user's own name, and a new saved password is tried at once */
     Reset();
@@ -216,11 +223,34 @@ int main(void)
     EXPECT(LogOn(L"WORKGROUP\\", L"x"), SMBC_STATUS_BAD_USER_NAME, 2, "nas:right");
     EXPECT(LogOn(NULL, NULL), OK, 2, "nas:right");
 
+    /* or the one it is logged on with, as when a remembered drive comes back; no longer than that logon lasts */
+    Reset();
+    EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    SavedUser = "nas";
+    SavedPassword = "old";
+    EXPECT(LogOn(L"NAS", NULL), OK, 1, "nas:right");
+    Session.Connected = FALSE;
+    EXPECT(LogOn(L"nas", NULL), OK, 2, "nas:right");
+    SavedUser = NULL;
+    Mapped = TRUE;
+    EXPECT(LogOn(L"other", NULL), REFUSED, 2, "nas:right");
+    HOST_CHECK(Session.Connected && Drops == 0);
+    Mapped = FALSE;
+    Clock += IDLE_MS;
+    EXPECT(LogOn(L"nas", NULL), REFUSED, 2, "nas:right");
+    HOST_CHECK(!Session.Connected && !Session.HaveCred);
+
+    Reset();
+    SavedUser = "nas";
+    SavedPassword = "right";
+    EXPECT(LogOn(L"nas", NULL), OK, 1, "nas:right");
+    Attempts = 2;
+
     /* one account at a time: another one waits until nothing uses the first */
     EXPECT(LogOn(L"nas", L"right"), OK, 2, "nas:right");
     Session.OpenCount = 1;
     EXPECT(LogOn(L"other", L"right"), SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT, 2, "nas:right");
-    EXPECT(LogOn(L"nas", L"wrong"), SMBC_STATUS_WRONG_PASSWORD, 2, "nas:right");
+    EXPECT(LogOn(L"nas", L"wrong"), SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT, 2, "nas:right");
     EXPECT(LogOn(L"nas", L"right"), OK, 2, "nas:right");
     HOST_CHECK(Drops == 0 && Session.Connected);
     Session.OpenCount = 0;
@@ -229,6 +259,43 @@ int main(void)
     Mapped = FALSE;
     EXPECT(LogOn(L"other", L"right"), OK, 3, "other:right");
     HOST_CHECK(Drops == 1);
+
+    /* ten seconds after the last use of the server its account is forgotten */
+    Reset();
+    EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    Clock += IDLE_MS - 1;
+    HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
+    EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    Clock++;
+    HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
+    Clock += IDLE_MS;
+    Mapped = TRUE;
+    HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
+    Mapped = FALSE;
+    Session.OpenCount = 1;
+    HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
+    Session.OpenCount = 0;
+    Session.Commands = 1;
+    HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
+    Session.Commands = 0;
+    HOST_CHECK(SmbcLogonExpire(&Session) && !Session.Connected && Drops == 1);
+    HOST_CHECK(!Session.HaveCred && Session.Cred.User[0] == 0 && Session.Cred.Password[0] == 0);
+    EXPECT(Open(), REFUSED, 2, "me:");
+
+    /* the same when the server closed the connection before that */
+    Reset();
+    EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    Session.Connected = FALSE;
+    Clock += IDLE_MS - 1;
+    EXPECT(Open(), OK, 2, "nas:right");
+    Session.Connected = FALSE;
+    Clock += IDLE_MS;
+    Mapped = TRUE;
+    EXPECT(Open(), OK, 3, "nas:right");
+    Session.Connected = FALSE;
+    Clock += IDLE_MS;
+    Mapped = FALSE;
+    EXPECT(Open(), REFUSED, 4, "me:");
 
     /* a server that takes everybody as its guest */
     Reset();
