@@ -136,7 +136,6 @@ static void CheckScaledIcon(HDC dc, HICON icon, INT width, INT height, DWORD col
 
 START_TEST(IconResourceScale)
 {
-    /* Windows 11 pixel (1,1) in the straight BGRA plane and drawn on black. */
     static const struct { INT width, height; BOOL alpha; DWORD color, drawn; } cases[] =
     {
         {16, 16, TRUE,  0x800000ff, 0x80000080},
@@ -166,7 +165,6 @@ START_TEST(IconResourceScale)
         INT width = cases[i].width, height = cases[i].height;
         HICON original, icon;
 
-        /* Bottom-up DIB. Vary red and alpha by column, green by row. */
         for (y = 0; y < 48; ++y)
         {
             for (x = 0; x < 48; ++x)

@@ -1177,8 +1177,6 @@ static BOOL CURSORICON_GetImageSizes(
 }
 
 #ifdef __LIBERNT__
-/* Both input and output are bottom-up, straight BGRA. Resource loading
- * and CopyImage must filter the same samples before premultiplication. */
 static void
 CURSORICON_ResizePixels(const BYTE *source, INT srcWidth, INT srcHeight, BYTE *dest, INT width, INT height)
 {
@@ -1193,7 +1191,6 @@ CURSORICON_ResizePixels(const BYTE *source, INT srcWidth, INT srcHeight, BYTE *d
     ASSERT(width > 0);
     ASSERT(height > 0);
 
-    /* Below half size on either axis, sample pixel centers from the top left. */
     if (2LL * width < srcWidth || 2LL * height < srcHeight)
     {
         for (y = 0; y < height; ++y)
@@ -1211,8 +1208,6 @@ CURSORICON_ResizePixels(const BYTE *source, INT srcWidth, INT srcHeight, BYTE *d
         return;
     }
 
-    /* Only a reduction by two in both dimensions averages complete blocks.
-     * Other sizes interpolate between the endpoints with 16.16 steps. */
     half = 2LL * width == srcWidth && 2LL * height == srcHeight;
     stepX = width > 1 ? ((ULONGLONG)(srcWidth - 1) << 16) / (width - 1) : 0;
     stepY = height > 1 ? ((ULONGLONG)(srcHeight - 1) << 16) / (height - 1) : 0;
@@ -1241,8 +1236,6 @@ CURSORICON_ResizePixels(const BYTE *source, INT srcWidth, INT srcHeight, BYTE *d
                     out[c] = (p00[c] + p01[c] + p10[c] + p11[c]) / 4;
                 else
                 {
-                    /* Windows truncates each horizontal contribution before
-                     * combining the two rows. This also applies to alpha. */
                     ULONG a = ((p00[c] * (0x10000 - fx)) >> 16) + ((p01[c] * fx) >> 16);
                     ULONG b = ((p10[c] * (0x10000 - fx)) >> 16) + ((p11[c] * fx) >> 16);
                     out[c] = (BYTE)((a * (0x10000 - fy) + b * fy) >> 16);
@@ -1379,9 +1372,6 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
         if(!hbmpOld)
             goto done;
 #ifdef __LIBERNT__
-        /* Filter straight BGRA once. The color bitmap and the premultiplied
-         * alpha bitmap must describe the same pixels. Keep the original DIB
-         * dimensions for the separate 1-bpp AND mask. */
         if (bpp == 32 && height > 0 && (pdata->cx != (ULONG)width || pdata->cy != (ULONG)height))
         {
             if (pdata->cx > (MAXLONG - 31) / 32 || pdata->cy > MAXLONG / sizeof(DWORD) / pdata->cx)
