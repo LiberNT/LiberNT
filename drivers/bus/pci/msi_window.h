@@ -114,15 +114,18 @@ PciCmResourceListOverlapsAddress(
     _In_opt_ const CM_RESOURCE_LIST *ResourceList,
     _In_ ULONGLONG Address)
 {
+    const CM_FULL_RESOURCE_DESCRIPTOR *Full;
     ULONG ListIndex;
 
     if (!ResourceList)
         return FALSE;
 
-    for (ListIndex = 0; ListIndex < ResourceList->Count; ListIndex++)
+    Full = ResourceList->List;
+    for (ListIndex = 0; ListIndex < ResourceList->Count;
+         ListIndex++, Full = CmiGetNextResourceDescriptor(Full))
     {
         const CM_PARTIAL_RESOURCE_LIST *Partial =
-            &ResourceList->List[ListIndex].PartialResourceList;
+            &Full->PartialResourceList;
         ULONG Index;
 
         for (Index = 0; Index < Partial->Count; Index++)

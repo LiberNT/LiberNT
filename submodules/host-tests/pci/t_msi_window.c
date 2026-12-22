@@ -112,5 +112,28 @@ int main(void)
     HOST_CHECK(PciCmResourceListOverlapsAddress(&Cm.Base, 0x2FF00000ULL));
     HOST_CHECK(!PciCmResourceListOverlapsAddress(&Cm.Base, 0x30000000ULL));
 
+    {
+        union {
+            CM_RESOURCE_LIST Alignment;
+            UCHAR Bytes[sizeof(CM_RESOURCE_LIST) + 3 * sizeof(CM_FULL_RESOURCE_DESCRIPTOR) + 16];
+        } Storage = {0};
+        PCM_RESOURCE_LIST List = &Storage.Alignment;
+        PCM_FULL_RESOURCE_DESCRIPTOR First = List->List;
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Tail = First->PartialResourceList.PartialDescriptors + 1;
+        PCM_FULL_RESOURCE_DESCRIPTOR Empty = (void *)((UCHAR *)(Tail + 1) + 16);
+        PCM_FULL_RESOURCE_DESCRIPTOR Last = (void *)Empty->PartialResourceList.PartialDescriptors;
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Bar = Last->PartialResourceList.PartialDescriptors;
+        List->Count = 3;
+        First->PartialResourceList.Count = 2;
+        Tail->Type = CmResourceTypeDeviceSpecific;
+        Tail->u.DeviceSpecificData.DataSize = 16;
+        Last->PartialResourceList.Count = 1;
+        Bar->Type = CmResourceTypeMemory;
+        Bar->u.Memory.Start.QuadPart = 0x2ff00000;
+        Bar->u.Memory.Length = 4096;
+        HOST_CHECK(PciCmResourceListOverlapsAddress(List, 0x2ff00fff));
+        HOST_CHECK(!PciCmResourceListOverlapsAddress(List, 0x2ff01000));
+    }
+
     return HOST_CHECK_DONE();
 }
