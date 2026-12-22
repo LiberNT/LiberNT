@@ -66,6 +66,7 @@ extern void func_syncshare(void);
 extern void func_stubparity(void);
 extern void func_badptr(void);
 extern void func_ctxflags(void);
+extern void func_device_error(void);
 extern void func_eventcancel(void);
 extern void func_scheduling(void);
 extern void func_native11(void);
@@ -177,6 +178,7 @@ const struct test winetest_testlist[] =
     { "stubparity",    func_stubparity },
     { "badptr",        func_badptr },
     { "ctxflags",      func_ctxflags },
+    { "device_error",  func_device_error },
     { "eventcancel",   func_eventcancel },
     { "scheduling",    func_scheduling },
     { "native11",      func_native11 },

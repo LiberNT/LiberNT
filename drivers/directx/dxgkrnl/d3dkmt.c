@@ -2326,6 +2326,25 @@ static BOOLEAN DxgkpDeviceExecutionActive(_In_opt_ PDXGKRNL_DEVICE Device)
     return Device != NULL && InterlockedCompareExchange(&Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_ACTIVE;
 }
 
+static VOID
+DxgkpMarkDeviceAsError(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ ULONG Reason)
+{
+    const D3DKMT_DEVICEEXECUTION_STATE State = Reason == (ULONG)D3DKMT_DEVICE_ERROR_REASON_DRIVER_ERROR
+                                                   ? D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT
+                                                   : D3DKMT_DEVICEEXECUTION_RESET;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    /* The first error of a device is the one it keeps. */
+    if (!DxgkDeviceWorkCoreTryTransitionTerminal(&Device->WorkLedger, &Device->ExecutionState, D3DKMT_DEVICEEXECUTION_ACTIVE, State))
+        return;
+    ASSERT(!DxgkpDeviceExecutionActive(Device));
+    DXGKRNL_WARN("device %p handle 0x%X marked as failed, reason 0x%08lX\n", Device, Device->Handle, Reason);
+    DxgkTdrResetDeviceSynchronizationObjects(Device);
+}
+
 static NTSTATUS
 DxgkpValidateAdapterVidPnSourceForIoctl(
     _In_ D3DKMT_HANDLE hAdapter,
@@ -12516,10 +12535,20 @@ DxgkpDispatchPublicOperation(_Inout_ PRXGK_PUBLIC_OPERATION_PACKET Packet)
             return Status;
         }
 
+        case RxgkPublicMarkDeviceAsError:
+        {
+            PDXGKRNL_DEVICE Device;
+
+            if (!NT_SUCCESS(DxgkpValidateDeviceHandleForIoctl(Packet->Handle0, NULL, &Device)))
+                return STATUS_INVALID_PARAMETER;
+            DxgkpMarkDeviceAsError(Device, Packet->Flags);
+            DxgkDereferenceDevice(Device);
+            return STATUS_SUCCESS;
+        }
+
         case RxgkPublicCreateProtectedSession:
         case RxgkPublicCreateNativeFence:
         case RxgkPublicOpenNativeFenceFromNtHandle:
-        case RxgkPublicMarkDeviceAsError:
         case RxgkPublicPresentRedirected:
             Status = DxgkpValidateDeviceHandleForIoctl(Packet->Handle0, NULL, NULL);
             return NT_SUCCESS(Status) ? STATUS_NOT_SUPPORTED : Status;

@@ -9,6 +9,7 @@ set(REACTOS_EXPECTED_UMD_INTERFACE_VERSION
     ${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
 
 list(APPEND SOURCE
+    device_error.c
     eventcancel.c
     d3dkmt_adapter.c
     d3dkmt_device.c
