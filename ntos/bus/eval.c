@@ -269,7 +269,15 @@ LbpRegionPci(AML_NODE *Node, ULONG Offset, unsigned Width, int Write, uint64_t *
         Base = AmlChild(Scope, "_BBN");
         Group = AmlChild(Scope, "_SEG");
         Root = Base || Group || LbpPciRootId(AmlChild(Scope, "_HID")) || LbpPciRootId(AmlChild(Scope, "_CID"));
-        if (Root)
+        if (Root && Scope->Binding)
+        {
+            Entry = Scope->Binding;
+            Bus = Entry->BusNumber;
+            Segment = Entry->Segment;
+            if (Count)
+                break;
+        }
+        else if (Root)
         {
             if ((Base && (Base->Value.Kind != AmlInteger || Base->Value.Number > MAXUCHAR)) ||
                 (Group && (Group->Value.Kind != AmlInteger || Group->Value.Number > MAXUSHORT)))
@@ -350,6 +358,22 @@ Absent:
     if (!Write)
         *Value = UINT64_MAX >> ((sizeof(*Value) - Width) * 8);
     return 1;
+}
+
+BOOLEAN
+LbpBridgeBus(AML_NODE *Node, PUCHAR Bus)
+{
+    AML_NODE Region = {.Parent = Node};
+    uint64_t Header = 0, Secondary = 0;
+
+    if (!LbpRegionPci(&Region, FIELD_OFFSET(PCI_COMMON_HEADER, HeaderType), 1, 0, &Header) ||
+        !LbpRegionPci(&Region, FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.SecondaryBus), 1, 0, &Secondary))
+        return FALSE;
+    Header &= ~(uint64_t)PCI_MULTIFUNCTION;
+    if ((Header != PCI_BRIDGE_TYPE && Header != PCI_CARDBUS_BRIDGE_TYPE) || !Secondary)
+        return FALSE;
+    *Bus = (UCHAR)Secondary;
+    return TRUE;
 }
 
 VOID

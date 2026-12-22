@@ -135,6 +135,23 @@ LbpSizeBarsAlone(ULONG_PTR Argument)
     return 0;
 }
 
+/* A bus without an entry of its own takes the pins of the bridge above it, rotated by the device number. */
+static BOOLEAN
+LbpPciRoute(PBUS_DEVICE Device, UCHAR Pin, PULONG Gsi, PUCHAR Trigger)
+{
+    ASSERT(Pin >= 1 && Pin <= 4);
+    while (!LbpRoute(Device->Segment, (UCHAR)Device->BusNumber, (UCHAR)Device->SlotNumber.u.bits.DeviceNumber,
+                     (UCHAR)Device->SlotNumber.u.bits.FunctionNumber, Pin, Gsi, NULL, Trigger))
+    {
+        if (!Device->Bridge)
+            return FALSE;
+        Pin = (UCHAR)((Pin - 1 + Device->SlotNumber.u.bits.DeviceNumber) % 4 + 1);
+        ASSERT(Device->Bridge->BusNumber < Device->BusNumber);
+        Device = Device->Bridge;
+    }
+    return TRUE;
+}
+
 static NTSTATUS
 LbpPciResources(PBUS_DEVICE Device)
 {
@@ -214,8 +231,7 @@ LbpPciResources(PBUS_DEVICE Device)
     if (Pin && Pin <= 4)
     {
         /* A _PRT GSI need not fit in the eight-bit Interrupt Line register. */
-        if (!LbpRoute(Device->Segment, (UCHAR)Device->BusNumber, (UCHAR)Device->SlotNumber.u.bits.DeviceNumber,
-                      (UCHAR)Device->SlotNumber.u.bits.FunctionNumber, Pin, &Line, NULL, &Trigger) &&
+        if (!LbpPciRoute(Device, Pin, &Line, &Trigger) &&
             (!Line || Line == MAXUCHAR))
             return STATUS_SUCCESS;
         Resource = &List->PartialDescriptors[List->Count++];

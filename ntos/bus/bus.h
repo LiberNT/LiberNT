@@ -109,6 +109,7 @@ NTSTATUS LbpWatchSerial(PDRIVER_OBJECT Driver);
 BOOLEAN LbpSerialAvailable(PDEVICE_OBJECT Pdo);
 PBUS_DEVICE LbpController(AML_NODE *Node);
 VOID LbpSerialChanged(VOID);
+BOOLEAN LbpBridgeBus(AML_NODE *Node, PUCHAR Bus);
 AML_NODE *LbpFindFunction(AML_NODE *Root, ULONG Address);
 NTSTATUS LbpTableControl(PIRP Irp);
 PVOID LbpFirmwareTable(ULONG Index);

@@ -5,7 +5,7 @@
 
 set(BUS_DIR ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/routing.h SOURCE ${BUS_DIR}/acpi.c
-    FUNCTIONS LbpValue LbpLittle LbpDescriptor LbpInterrupt LbpLink LbpRootRoutes LbpRoute)
+    FUNCTIONS LbpValue LbpLittle LbpDescriptor LbpInterrupt LbpLink LbpBusRoutes LbpRoute)
 add_executable(acpi_pci_routing t_routes.c ${CMAKE_CURRENT_BINARY_DIR}/routing.h ${BUS_DIR}/aml.c)
 target_include_directories(acpi_pci_routing PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include ${BUS_DIR})
 target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra)
@@ -95,7 +95,7 @@ endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/pci.c
     BLOCKS "typedef struct _BUS_BAR_PROBE" "} BUS_BAR_PROBE, *PBUS_BAR_PROBE;"
-    FUNCTIONS LbpConfig LbpSizeBars LbpPciResources)
+    FUNCTIONS LbpConfig LbpSizeBars LbpPciRoute LbpPciResources)
 add_executable(acpi_bus_resources t_resources.c ${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h)
 target_include_directories(acpi_bus_resources PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME acpi.bus_resources COMMAND acpi_bus_resources)
@@ -244,3 +244,17 @@ add_test(NAME acpi.cmos_region COMMAND acpi_regions)
 
 host_c_test(NAME acpi.dispatch_tables SOURCE t_dispatch_tables.c COMPONENT ntoskrnl)
 host_c_test(NAME acpi.pci_debugger SOURCE t_pci_debugger.c COMPONENT ntoskrnl)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_bus.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpBridgeBus)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_acpi.h SOURCE ${BUS_DIR}/acpi.c
+    FUNCTIONS LbpValue LbpLittle LbpDescriptor LbpInterrupt LbpRoute LbpLink LbpBusRoutes LbpInterruptModel LbpReadRoutes)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_pci.h SOURCE ${BUS_DIR}/pci.c FUNCTIONS LbpPciRoute)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/bridge_routing.h "#include \"bridge_acpi.h\"\n#include \"bridge_pci.h\"\n")
+add_executable(acpi_bridge_routes t_bridge_routes.c ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_region.h ${CMAKE_CURRENT_BINARY_DIR}/bridge_bus.h
+    ${CMAKE_CURRENT_BINARY_DIR}/bridge_acpi.h ${CMAKE_CURRENT_BINARY_DIR}/bridge_pci.h)
+target_include_directories(acpi_bridge_routes PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(acpi_bridge_routes PRIVATE -Wall -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(acpi_bridge_routes PRIVATE -fsanitize=address,undefined)
+add_test(NAME acpi.bridge_routes COMMAND acpi_bridge_routes)

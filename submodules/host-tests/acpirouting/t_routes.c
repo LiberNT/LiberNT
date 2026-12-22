@@ -14,6 +14,7 @@ typedef const char *PCSTR;
 typedef uint32_t ULONG, *PULONG;
 typedef int32_t LONG, NTSTATUS;
 typedef uint64_t ULONGLONG;
+typedef uint16_t USHORT;
 typedef uint8_t BOOLEAN, UCHAR, *PUCHAR;
 typedef size_t SIZE_T;
 typedef struct { AML_NODE *Node; ULONG Segment, BusNumber; } BUS_DEVICE, *PBUS_DEVICE;
@@ -84,7 +85,7 @@ int main(void)
     HOST_CHECK(!AmlEvaluate(&Context, &Table, NULL, 0, &Value));
     HOST_CHECK(!Context.Depth && !LbpRoutes && !Count && !Updates);
     Rows[1].Items = Fields;
-    HOST_CHECK(LbpRootRoutes(&Context, &Bus, &LbpRoutes, &Count) == STATUS_SUCCESS);
+    HOST_CHECK(LbpBusRoutes(&Context, Bus.Node, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_SUCCESS);
     HOST_CHECK(Count == 1 && Updates == 1);
     Old = LbpRoutes;
     Bus.Segment = 1;
@@ -97,10 +98,10 @@ int main(void)
     Fields[2].Object = &Link;
     Fields[3].Number = 0;
     Fail = 1;
-    HOST_CHECK(LbpRootRoutes(&Context, &Bus, &LbpRoutes, &Count) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(LbpBusRoutes(&Context, Bus.Node, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_INSUFFICIENT_RESOURCES);
     HOST_CHECK(Count == 1 && Old == LbpRoutes && Updates == 1);
     Fail = 0;
-    HOST_CHECK(LbpRootRoutes(&Context, &Bus, &LbpRoutes, &Count) == STATUS_SUCCESS);
+    HOST_CHECK(LbpBusRoutes(&Context, Bus.Node, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_SUCCESS);
     HOST_CHECK(Count == 2 && Updates == 2);
     if (!LbpRoutes || Count != 2)
     {

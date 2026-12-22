@@ -21,7 +21,7 @@ typedef uint32_t ULONG;
 
 typedef struct _PCI_BINDING
 {
-    struct _PCI_BINDING *NextFunction;
+    struct _PCI_BINDING *NextFunction, *Bridge;
     AML_NODE *Node;
     USHORT Segment;
     ULONG BusNumber;

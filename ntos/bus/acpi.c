@@ -1318,13 +1318,13 @@ LbpLink(AML_CONTEXT *Context, AML_NODE *Node, ULONG Index, HAL_ACPI_PCI_ROUTE_EN
 }
 
 static NTSTATUS
-LbpRootRoutes(AML_CONTEXT *Context, PBUS_DEVICE Device, HAL_ACPI_PCI_ROUTE_ENTRY **Entries, PULONG Count)
+LbpBusRoutes(AML_CONTEXT *Context, AML_NODE *Node, USHORT Segment, UCHAR Bus, HAL_ACPI_PCI_ROUTE_ENTRY **Entries, PULONG Count)
 {
     HAL_ACPI_PCI_ROUTE_ENTRY *Routes, *Route;
     AML_VALUE Table, *Fields;
     ULONG I;
 
-    if (!LbpValue(Context, Device->Node, "_PRT", &Table) || Table.Kind != AmlPackage || !Table.Size)
+    if (!LbpValue(Context, Node, "_PRT", &Table) || Table.Kind != AmlPackage || !Table.Size)
         return STATUS_SUCCESS;
     if (Table.Size > 65536 - *Count)
         return STATUS_ACPI_INVALID_DATA;
@@ -1348,8 +1348,8 @@ LbpRootRoutes(AML_CONTEXT *Context, PBUS_DEVICE Device, HAL_ACPI_PCI_ROUTE_ENTRY
             continue;
         Route = &Routes[*Count];
         RtlZeroMemory(Route, sizeof(*Route));
-        Route->Segment = Device->Segment;
-        Route->Bus = (UCHAR)Device->BusNumber;
+        Route->Segment = Segment;
+        Route->Bus = Bus;
         Route->Device = (UCHAR)(Fields[0].Number >> 16);
         Route->Pin = (UCHAR)(Fields[1].Number + 1);
         if (Fields[2].Kind == AmlReference)
@@ -1369,6 +1369,88 @@ LbpRootRoutes(AML_CONTEXT *Context, PBUS_DEVICE Device, HAL_ACPI_PCI_ROUTE_ENTRY
         ++*Count;
     }
     return STATUS_SUCCESS;
+}
+
+/* ACPI 6.6 section 5.8.1: the model \_PIC takes follows the controllers the MADT describes. */
+static ULONG
+LbpInterruptModel(VOID)
+{
+    static const struct { UCHAR Type, Model; } Models[] = {{1, 1}, {0x0b, 4}, {0x11, 5}, {0x18, 6}};
+    PDESCRIPTION_HEADER Table;
+    const UCHAR *At, *End;
+    ULONG I;
+
+    for (I = 0; (Table = LbpFirmwareTable(I)) != NULL && Table->Signature != APIC_SIGNATURE; ++I)
+        ;
+    if (!Table || Table->Length < sizeof(*Table) + 2 * sizeof(ULONG))
+        return 0;
+    At = (PUCHAR)(Table + 1) + 2 * sizeof(ULONG);
+    End = (PUCHAR)Table + Table->Length;
+    while (End - At >= 2 && At[1] >= 2 && At[1] <= End - At)
+    {
+        for (I = 0; I < RTL_NUMBER_OF(Models); ++I)
+            if (At[0] == Models[I].Type)
+                return Models[I].Model;
+        At += At[1];
+    }
+    return 0;
+}
+
+static BOOLEAN
+LbpPciRoot(PBUS_DEVICE Device)
+{
+    return !wcscmp(Device->Hardware, L"PNP0A08") || !wcscmp(Device->Hardware, L"PNP0A03") ||
+           !wcscmp(Device->Compatible, L"PNP0A03");
+}
+
+static NTSTATUS
+LbpReadRoutes(AML_NODE *Namespace, HAL_ACPI_PCI_ROUTE_ENTRY **Routes, PULONG Count)
+{
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    AML_VALUE Model = {AmlInteger, 0, {0}}, Result;
+    AML_NODE *Method = AmlChild(Namespace, "_PIC"), *Node, *Scope;
+    PBUS_DEVICE Root;
+    NTSTATUS Status = STATUS_SUCCESS;
+    UCHAR Bus;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(!*Routes && !*Count);
+    Model.Number = LbpInterruptModel();
+    if (Method && Model.Number)
+    {
+        LbpOpenContext(&Context, &Heap);
+        if (!AmlEvaluate(&Context, Method, &Model, 1, &Result))
+            DPRINT1("ACPI: _PIC failed, error %u\n", Context.Error);
+        LbpFreeHeap(&Heap);
+    }
+    for (Node = Namespace->Child; Node && NT_SUCCESS(Status);)
+    {
+        if (!Node->Absent && Node->Value.Kind == AmlDevice && AmlChild(Node, "_PRT"))
+        {
+            for (Scope = Node; Scope && (!Scope->Binding || Scope == Namespace || !LbpPciRoot(Scope->Binding)); Scope = Scope->Parent)
+                ;
+            Root = Scope ? Scope->Binding : NULL;
+            if (Root && Scope == Node)
+                Bus = (UCHAR)Root->BusNumber;
+            if (Root && (Scope == Node || LbpBridgeBus(Node, &Bus)))
+            {
+                LbpOpenContext(&Context, &Heap);
+                Status = LbpBusRoutes(&Context, Node, Root->Segment, Bus, Routes, Count);
+                LbpFreeHeap(&Heap);
+            }
+        }
+        if (Node->Child)
+        {
+            Node = Node->Child;
+            continue;
+        }
+        while (Node && !Node->Next)
+            Node = Node->Parent;
+        if (Node)
+            Node = Node->Next;
+    }
+    return Status;
 }
 
 static BOOLEAN
@@ -1604,7 +1686,7 @@ LbpPresent(AML_CONTEXT *Context, AML_NODE *Node)
 }
 
 static NTSTATUS
-LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context, HAL_ACPI_PCI_ROUTE_ENTRY **Routes, PULONG Count)
+LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
 {
     AML_VALUE Id, Value;
     HAL_ACPI_PCI_ROOT_INFO Root = {0};
@@ -1663,7 +1745,7 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context, HAL_ACP
         }
     }
     Device->Address = (ULONG)LbpInteger(Context, Node, "_ADR", MAXULONG);
-    Pci = !wcscmp(Hardware, L"PNP0A08") || !wcscmp(Hardware, L"PNP0A03") || !wcscmp(Device->Compatible, L"PNP0A03");
+    Pci = LbpPciRoot(Device);
     if (Pci)
     {
         Segment = LbpInteger(Context, Node, "_SEG", 0);
@@ -1693,7 +1775,6 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context, HAL_ACP
         if (!AmlChild(Node, "_BBN") && Root.BusRangePresent)
             Device->BusNumber = Root.Bus = Root.BusStart;
         HalpConfigurePciRootBridge(&Root);
-        return LbpRootRoutes(Context, Device, Routes, Count);
     }
     return STATUS_SUCCESS;
 }
@@ -1732,7 +1813,7 @@ LbpScanAcpi(PBUS_DEVICE Bus, BOOLEAN Initial)
         while (Node)
         {
             LbpOpenContext(&Context, &Heap);
-            Status = LbpFirmwareDevice(Bus, Node, &Context, &Routes, &Count);
+            Status = LbpFirmwareDevice(Bus, Node, &Context);
             LbpFreeHeap(&Heap);
             if (!NT_SUCCESS(Status))
                 break;
@@ -1746,6 +1827,8 @@ LbpScanAcpi(PBUS_DEVICE Bus, BOOLEAN Initial)
             if (Node)
                 Node = Node->Next;
         }
+        if (NT_SUCCESS(Status) && !LbpRoutes)
+            Status = LbpReadRoutes(LbpNamespace, &Routes, &Count);
         if (NT_SUCCESS(Status) && Count && !LbpRoutes)
         {
             LbpRoutes = Routes;
