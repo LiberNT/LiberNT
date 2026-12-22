@@ -206,14 +206,14 @@ MrxsmbSetFileInfo(PRX_CONTEXT RxContext)
     NTSTATUS status;
 
     Length = MrxsmbSetInfoLength(Class);
-    if (Length == 0 && Class != FileRenameInformation)
+    if (Length == 0 && Class != FileRenameInformation && Class != FileLinkInformation)
         return STATUS_NOT_SUPPORTED;
     if (RxContext->Info.Buffer == NULL || SrvOpen == NULL)
         return STATUS_INVALID_PARAMETER;
     RtlInitEmptyUnicodeString(&Relative, NULL, 0);
     Buffer = NULL;
 
-    if (Class != FileRenameInformation)
+    if (Class != FileRenameInformation && Class != FileLinkInformation)
     {
         FILE_BASIC_INFORMATION Basic;
         const VOID *Data = RxContext->Info.Buffer;
@@ -234,6 +234,9 @@ MrxsmbSetFileInfo(PRX_CONTEXT RxContext)
     else
     {
         PFILE_RENAME_INFORMATION Rename = RxContext->Info.Buffer;
+
+        C_ASSERT(FIELD_OFFSET(FILE_LINK_INFORMATION, RootDirectory) == FIELD_OFFSET(FILE_RENAME_INFORMATION, RootDirectory));
+        C_ASSERT(FIELD_OFFSET(FILE_LINK_INFORMATION, FileName) == FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName));
 
         if (RxContext->Info.Length < FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) ||
             Rename->FileNameLength == 0 || Rename->FileNameLength > 0xFFFEu ||

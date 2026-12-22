@@ -30,6 +30,7 @@
  */
 #define SMBC_FILE_BASIC_INFORMATION        4
 #define SMBC_FILE_RENAME_INFORMATION      10
+#define SMBC_FILE_LINK_INFORMATION        11
 #define SMBC_FILE_DISPOSITION_INFORMATION 13
 #define SMBC_FILE_ALLOCATION_INFORMATION  19
 #define SMBC_FILE_END_OF_FILE_INFORMATION 20
@@ -49,7 +50,13 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     Input = (PUCHAR)Upcall + Upcall->Data.Offset;
     InputLength = Upcall->Data.Length;
 
-    if (Params->FileInformationClass == SMBC_FILE_RENAME_INFORMATION)
+    if (Params->InfoType == SMB2_INFO_SECURITY)
+    {
+        if (InputLength < sizeof(SECURITY_DESCRIPTOR_RELATIVE) || Params->FileInformationClass != 0)
+            return SMBC_STATUS_INVALID_PARAMETER;
+    }
+    else if (Params->FileInformationClass == SMBC_FILE_RENAME_INFORMATION ||
+             Params->FileInformationClass == SMBC_FILE_LINK_INFORMATION)
     {
         /* the name relative to the share, as the driver reduced it */
         NameBytes = Upcall->Path.Length;
@@ -95,12 +102,13 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     if (Status != SMBC_STATUS_SUCCESS)
         goto out;
     RtlZeroMemory(&Request, sizeof(Request));
-    Request.info_type = SMB2_0_INFO_FILE;
+    Request.info_type = Params->InfoType == SMB2_INFO_SECURITY ? SMB2_0_INFO_SECURITY : SMB2_0_INFO_FILE;
     Request.file_info_class = (uint8_t)Params->FileInformationClass;
     Request.buffer_length = InputLength;
     Request.buffer_offset = SMBC_SET_INFO_BUFFER_OFFSET;
-    /* AdditionalInformation is ReplaceIfExists for a rename, reserved for the rest */
-    Request.additional_information = (Params->Flags & SMB2_SET_INFO_FLAG_REPLACE_IF_EXISTS) ? 1 : 0;
+    /* AdditionalInformation is ReplaceIfExists for a rename, the parts of a descriptor, and reserved for the rest */
+    Request.additional_information = Params->InfoType == SMB2_INFO_SECURITY ? Params->SecurityInformation :
+                                     (Params->Flags & SMB2_SET_INFO_FLAG_REPLACE_IF_EXISTS) ? 1 : 0;
     memcpy(Request.file_id, Open->FileId, 16);
     Request.input_data = Input;
     RtlZeroMemory(&Cb, sizeof(Cb));
@@ -295,6 +303,15 @@ SmbcEngineWritePath(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params, PUCH
         Status = SmbcEngineNotify(Upcall, Notify, Buffer, Capacity, Information);
         *DataLength = *Information;   /* the completion carries the notify bytes, not just their count */
         _snprintf(Text, TextSize - 1, "notify handle %I64u filter %lu", Upcall->Handle, Notify->CompletionFilter);
+        break;
+    }
+    case SMB2_OP_FSCTL:
+    {
+        const SMB2_FSCTL_PARAMS *Control = (const SMB2_FSCTL_PARAMS *)Params;
+
+        Status = SmbcEngineControl(Upcall, Control, Buffer, Capacity, DataLength);
+        *Information = *DataLength;
+        _snprintf(Text, TextSize - 1, "control handle %I64u code 0x%lx", Upcall->Handle, Control->ControlCode);
         break;
     }
     default:

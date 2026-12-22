@@ -134,6 +134,9 @@ Nothing else in an imported file differs from the revision above.
 - `lib/socket.c`, `include/smb2/libsmb2.h`: `smb2_is_connected()` tells an address that
   nothing answers from a server that is slow to log on.
 
+- `lib/socket.c`: the notice of an oplock or lease break is accepted without a signature, which
+  a server never gives it (MS-SMB2 3.3.4.6 and 3.3.4.7). Each break used to end the connection.
+
 ## Build settings in `CMakeLists.txt`
 
 Upstream's own Windows build adds `WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS

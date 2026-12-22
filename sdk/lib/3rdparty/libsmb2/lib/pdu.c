@@ -314,6 +314,12 @@ smb2_disconnect_tree_id(struct smb2_context *smb2, uint32_t tree_id)
         smb2_set_error(smb2, "No tree-id %08X to remove", tree_id);
         return -1;
 }
+void
+smb2_pdu_set_dfs(struct smb2_pdu *pdu)
+{
+        pdu->header.flags |= SMB2_FLAGS_DFS_OPERATIONS;
+}
+
 int
 smb2_pdu_is_compound(struct smb2_context *smb2)
 {

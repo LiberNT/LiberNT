@@ -385,6 +385,14 @@ void smb2_get_libsmb2Version(struct smb2_libversion *smb2_ver);
 uint16_t smb2_get_dialect(struct smb2_context *smb2);
 
 /*
+ * Whether the messages of the connection are signed, whether they are
+ * encrypted, and the SMB2_GLOBAL_CAP_* flags of the server.
+ */
+int smb2_is_signed(struct smb2_context *smb2);
+int smb2_is_sealed(struct smb2_context *smb2);
+uint32_t smb2_get_server_capabilities(struct smb2_context *smb2);
+
+/*
  * Gets the NDR transfer syntax selected with the ndr3264/ndr32/ndr64
  * URL arguments, for use by DCE/RPC layers such as libdcerpc.
  *  0 : offer both NDR32 and NDR64 (default)

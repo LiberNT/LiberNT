@@ -591,7 +591,7 @@ Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
     status = Smb2ChannelSubmit(Channel, Entry, Request);
     if (status == STATUS_SUCCESS)
         status = Smb2ChannelWait(Channel, Entry, ((PSMB2_UPCALL_HEADER)Entry->Buffer)->TimeoutMs, Request->PagingIo);
-    if (status == STATUS_SUCCESS)
+    if (!NT_ERROR(status))
     {
         Copied = min(Entry->DataLength, OutputSize);
         if (Copied != 0 && Output != NULL)

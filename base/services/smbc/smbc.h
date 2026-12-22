@@ -26,10 +26,12 @@
 #define SMBC_STATUS_SUCCESS                    0x00000000 /* :116 */
 #define SMBC_STATUS_UNSUCCESSFUL               0xC0000001 /* :331 */
 #define SMBC_STATUS_NOT_IMPLEMENTED            0xC0000002 /* :332 */
+#define SMBC_STATUS_INFO_LENGTH_MISMATCH      0xC0000004
 #define SMBC_STATUS_INVALID_PARAMETER          0xC000000D /* :343 */
 #define SMBC_STATUS_END_OF_FILE                0xC0000011 /* :347 */
 #define SMBC_STATUS_ACCESS_DENIED              0xC0000022 /* :364 */
 #define SMBC_STATUS_BUFFER_TOO_SMALL           0xC0000023 /* :365 */
+#define SMBC_STATUS_OBJECT_NAME_INVALID        0xC0000033
 #define SMBC_STATUS_OBJECT_NAME_NOT_FOUND      0xC0000034 /* :382 */
 #define SMBC_STATUS_INSUFFICIENT_RESOURCES     0xC000009A /* :484 */
 #define SMBC_STATUS_IO_TIMEOUT                 0xC00000B5 /* :511 */
@@ -42,6 +44,10 @@
 #define SMBC_STATUS_CONNECTION_DISCONNECTED    0xC000020C /* :778 */
 #define SMBC_STATUS_CONNECTION_REFUSED         0xC0000236 /* :820 */
 #define SMBC_STATUS_NETWORK_UNREACHABLE        0xC000023C /* :826 */
+#define SMBC_STATUS_BUFFER_OVERFLOW            0x80000005
+#define SMBC_STATUS_STOPPED_ON_SYMLINK         0x8000002D
+#define SMBC_STATUS_PATH_NOT_COVERED           0xC0000257
+#define SMBC_STATUS_SYMLINK_CLASS_DISABLED     0xC0000715
 #define SMBC_STATUS_NO_MORE_FILES              0x80000006 /* :267 */
 #define SMBC_STATUS_NOTIFY_ENUM_DIR            0x0000010C /* STATUS_NOTIFY_ENUM_DIR: the caller enumerates again */
 #define SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT 0xC0000195 /* STATUS_NETWORK_CREDENTIAL_CONFLICT: ERROR_SESSION_CREDENTIAL_CONFLICT */
@@ -87,8 +93,10 @@ BOOL SmbcEngineLoadConfig(VOID);
 BOOL SmbcEngineStart(VOID);
 VOID SmbcEngineStop(VOID);
 NTSTATUS SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result);
-NTSTATUS SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
-                          PSMB2_CREATE_RESULT Result);
+/* Buffer receives the SMB2_CREATE_RESULT, or for STATUS_STOPPED_ON_SYMLINK the reparse data of the link; *Length is
+ * what that takes, more than Capacity when it did not fit */
+NTSTATUS SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PUCHAR Buffer,
+                          ULONG Capacity, PULONG Length);
 NTSTATUS SmbcEngineClose(PSMB2_UPCALL_HEADER Upcall);
 NTSTATUS SmbcEngineCloseHandle(ULONGLONG Handle);
 NTSTATUS SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,

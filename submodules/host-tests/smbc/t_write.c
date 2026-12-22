@@ -10,6 +10,9 @@
 #include "drivers/filesystems/mrxsmb/ops_write.c"
 #include <hostrt.h>
 
+BOOLEAN MrxsmbIsPipe(PRX_CONTEXT RxContext) { return FALSE; }
+NTSTATUS MrxsmbPipeIo(PRX_CONTEXT RxContext) { return STATUS_NOT_IMPLEMENTED; }
+
 #define MAX_WRITE (2 * SMB2_RDR_MAX_DATA + 3)
 
 static struct

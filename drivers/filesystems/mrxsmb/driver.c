@@ -262,10 +262,22 @@ MrxsmbCreateVNetRoot(PMRX_CREATENETROOT_CONTEXT Context)
     MrxsmbGetVNetRoot(VNetRoot, VNetCtx);
     MrxsmbGetSrvCall(SrvCall, SrvCtx);
     NTSTATUS status = STATUS_SUCCESS;
+    UNICODE_STRING Share;
 
     ASSERT(NodeType(NetRoot) == RDBSS_NTC_NETROOT);
     ASSERT(NodeType(SrvCall) == RDBSS_NTC_SRVCALL);
-    if (NetRoot->Type != NET_ROOT_DISK && NetRoot->Type != NET_ROOT_WILD)
+    Share = *NetRoot->pNetRootName;
+    while (Share.Length != 0 && Share.Buffer[Share.Length / sizeof(WCHAR) - 1] != L'\\')
+        Share.Length -= sizeof(WCHAR);
+    Share.Buffer += Share.Length / sizeof(WCHAR);
+    Share.Length = NetRoot->pNetRootName->Length - Share.Length;
+    Share.MaximumLength = Share.Length;
+    if (MrxsmbIsPipeName(&Share))
+    {
+        NetRoot->Type = NET_ROOT_PIPE;
+        NetRoot->DeviceType = FILE_DEVICE_NAMED_PIPE;
+    }
+    if (NetRoot->Type != NET_ROOT_DISK && NetRoot->Type != NET_ROOT_WILD && NetRoot->Type != NET_ROOT_PIPE)
         status = STATUS_NOT_SUPPORTED;
     else if (SrvCtx == NULL || SrvCtx->Session == 0)
         status = STATUS_CONNECTION_DISCONNECTED;
@@ -404,8 +416,8 @@ MrxsmbInitDispatch(VOID)
     MrxsmbDispatch.MRxSetFileInfoAtCleanup = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxQueryEaInfo = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxSetEaInfo = MrxsmbUnimplemented;
-    MrxsmbDispatch.MRxQuerySdInfo = MrxsmbUnimplemented;
-    MrxsmbDispatch.MRxSetSdInfo = MrxsmbUnimplemented;
+    MrxsmbDispatch.MRxQuerySdInfo = MrxsmbQuerySdInfo;
+    MrxsmbDispatch.MRxSetSdInfo = MrxsmbSetSdInfo;
     MrxsmbDispatch.MRxQueryQuotaInfo = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxSetQuotaInfo = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxQueryVolumeInfo = MrxsmbQueryVolumeInfo;
@@ -461,6 +473,7 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject, IN PUNICODE_STRING RegistryPath)
     MrxsmbInitDispatch();
     RtlInitUnicodeString(&DeviceName, SMB2_RDR_DEVICE_NAME);
 
+    MrxsmbPipeStart();
     status = RxRegisterMinirdr(&MrxsmbDevice, DriverObject, &MrxsmbDispatch,
                                RX_REGISTERMINI_FLAG_DONT_PROVIDE_MAILSLOTS, &DeviceName,
                                sizeof(SMB2_DEVICE_EXTENSION),
@@ -529,6 +542,7 @@ MrxsmbInitWritePathDispatch(VOID)
     MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_EXCLUSIVELOCK] = MrxsmbLock;
     MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_UNLOCK] = MrxsmbLock;
     MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_UNLOCK_MULTIPLE] = MrxsmbLock;
+    MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_FSCTL] = MrxsmbFsCtl;
     MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_NOTIFY_CHANGE_DIRECTORY] = MrxsmbNotifyChangeDirectory;
     MrxsmbDispatch.MRxExtendForNonCache = MrxsmbExtendForNonCache;
     MrxsmbDispatch.MRxFlush = MrxsmbFlush;

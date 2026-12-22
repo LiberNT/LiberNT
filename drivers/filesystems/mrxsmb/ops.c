@@ -19,6 +19,7 @@
 
 #define MRXSMB_KERNEL
 #include "mrxsmb.h"
+#include "mrxsmb_write.h"
 
 /* rxce.c: the system address of the user buffer of the current IRP (its MDL mapped) */
 PVOID RxNewMapUserBuffer(PRX_CONTEXT RxContext);
@@ -118,13 +119,8 @@ MrxsmbOpenNames(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Share, PWCH ShareBuffer, 
     return MrxsmbCopyName(SrvOpen->pAlreadyPrefixedName, Path, PathBuffer, PathChars);
 }
 
-/* '\\server\pipe\name' and '\\server\IPC$\pipe\name': a named pipe, not a file of a share.
- * RDBSS takes every UNC name as a wild disk root (rdbss.c: RxFirstCanonicalize), so such a name
- * reaches the create as a share called 'pipe' or 'IPC$'. The redirector has no pipe net root and
- * answers at once what it answers for a share that does not exist, STATUS_BAD_NETWORK_PATH
- * (ERROR_BAD_NETPATH): the RPC runtime's pipe open waits forever on every other error but
- * ERROR_PIPE_BUSY and that one (rpcrt4: rpcrt4_conn_open_pipe) */
-static BOOLEAN
+/* a server has its pipes in the share IPC$, which programs call "pipe" */
+BOOLEAN
 MrxsmbIsPipeName(PUNICODE_STRING Share)
 {
     static const UNICODE_STRING PipeShare = RTL_CONSTANT_STRING(L"pipe");
@@ -182,6 +178,26 @@ MrxsmbReconnect(PSMB2_CHANNEL Channel, PMRX_V_NET_ROOT VNetRoot)
 }
 
 /* MRxCreate: the CREATE upcall (design section 16) */
+static NTSTATUS
+MrxsmbAskCreate(PSMB2_CHANNEL Channel, PMRX_SRV_OPEN SrvOpen, SMB2_UPCALL_REQUEST *Request, PVOID Answer, ULONG Capacity,
+                PULONG Returned)
+{
+    NTSTATUS Status;
+
+    C_ASSERT(sizeof(SMB2_CREATE_RESULT) <= SMB2_RDR_LINK_DATA);
+    ASSERT(Capacity >= SMB2_RDR_LINK_DATA);
+    Request->DataCapacity = max(Request->DataLength, Capacity);
+    Status = Smb2ChannelUpcall(Channel, Request, Answer, Capacity, Returned);
+    /* the engine answered for a session it does not know (it was restarted): one reconnect;
+     * the names are still the ones of this call */
+    if (Status == STATUS_CONNECTION_DISCONNECTED && MrxsmbReconnect(Channel, SrvOpen->pVNetRoot) == STATUS_SUCCESS)
+    {
+        Request->Session = ((PSMB2_V_NET_ROOT)SrvOpen->pVNetRoot->Context)->Session;
+        Status = Smb2ChannelUpcall(Channel, Request, Answer, Capacity, Returned);
+    }
+    return Status;
+}
+
 NTSTATUS NTAPI
 MrxsmbCreate(PRX_CONTEXT RxContext)
 {
@@ -195,6 +211,8 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
     SMB2_CREATE_RESULT Result;
     UNICODE_STRING Share, Path;
     WCHAR ShareBuffer[SMB2_MAX_NAME];
+    PSECURITY_DESCRIPTOR Descriptor = NULL;
+    PVOID Security = NULL, Answer;
     PWCH PathBuffer;
     ULONG PathChars;
     NTSTATUS status;
@@ -234,27 +252,39 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
         return status;
     }
     if (MrxsmbIsPipeName(&Share))
-    {
-        RxFreePool(PathBuffer);
-        return STATUS_BAD_NETWORK_PATH;
-    }
+        RtlInitUnicodeString(&Share, L"IPC$");
 
     Request.Share = &Share;
     Request.Path = &Path;
-    Request.DataCapacity = sizeof(Result);
-    status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Result, sizeof(Result), &Returned);
-    if (status == STATUS_CONNECTION_DISCONNECTED)
+    if (Params->SecurityContext != NULL && Params->SecurityContext->AccessState != NULL)
+        Descriptor = Params->SecurityContext->AccessState->SecurityDescriptor;
+    if (Descriptor != NULL && Params->Disposition != FILE_OPEN && Params->Disposition != FILE_OVERWRITE)
     {
-        /* the engine answered for a session it does not know (it was restarted): one reconnect;
-         * the names are still the ones of this call */
-        NTSTATUS Reconnect = MrxsmbReconnect(&DevExt->Channel, SrvOpen->pVNetRoot);
-
-        if (Reconnect == STATUS_SUCCESS)
+        status = MrxsmbCopyDescriptor(Descriptor, &Security, &Request.DataLength);
+        if (!NT_SUCCESS(status))
         {
-            Request.Session = ((PSMB2_V_NET_ROOT)SrvOpen->pVNetRoot->Context)->Session;
-            status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Result, sizeof(Result), &Returned);
+            RxFreePool(PathBuffer);
+            return status;
         }
+        Request.Data = Security;
     }
+    Answer = RxAllocatePoolWithTag(PagedPool, SMB2_RDR_LINK_DATA, SMB2_POOL_TAG);
+    status = Answer == NULL ? STATUS_INSUFFICIENT_RESOURCES :
+             MrxsmbAskCreate(&DevExt->Channel, SrvOpen, &Request, Answer, SMB2_RDR_LINK_DATA, &Returned);
+    if (status == STATUS_STOPPED_ON_SYMLINK && Returned == 0)
+    {
+        RxFreePool(Answer);
+        Answer = RxAllocatePoolWithTag(PagedPool, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, SMB2_POOL_TAG);
+        status = Answer == NULL ? STATUS_INSUFFICIENT_RESOURCES :
+                 MrxsmbAskCreate(&DevExt->Channel, SrvOpen, &Request, Answer, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, &Returned);
+    }
+    if (status == STATUS_STOPPED_ON_SYMLINK)
+        status = MrxsmbFollowLink(RxContext, Answer, Returned);
+    if (status == STATUS_SUCCESS && Returned == sizeof(Result))
+        RtlCopyMemory(&Result, Answer, sizeof(Result));
+    if (Answer != NULL)
+        RxFreePool(Answer);
+    MrxsmbFreeDescriptor(Security);
     RxFreePool(PathBuffer);
     if (status != STATUS_SUCCESS)
         return status;
@@ -277,6 +307,12 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
     ((PSMB2_SRV_OPEN)SrvOpen->Context)->Session = Result.Session;
     ((PSMB2_SRV_OPEN)SrvOpen->Context)->Handle = Result.Handle;
     ((PSMB2_SRV_OPEN)SrvOpen->Context)->IsDirectory = Result.IsDirectory;
+    InitializeListHead(&((PSMB2_SRV_OPEN)SrvOpen->Context)->PipeReads);
+    InitializeListHead(&((PSMB2_SRV_OPEN)SrvOpen->Context)->PipeWrites);
+    /* Windows 11 opens a pipe of a server for whole messages, unlike one of its own */
+    RxContext->Create.PipeType = FILE_PIPE_MESSAGE_TYPE;
+    RxContext->Create.PipeReadMode = FILE_PIPE_MESSAGE_MODE;
+    RxContext->Create.PipeCompletionMode = FILE_PIPE_QUEUE_OPERATION;
 
     /* the FCB takes the sizes and times of the create reply (nfs41_driver.c:3941-3969) */
     if (Fcb->OpenCount == 0)
@@ -339,6 +375,8 @@ MrxsmbRead(PRX_CONTEXT RxContext)
     RtlZeroMemory(&Read, sizeof(Read));
     if (Remaining == 0)
         return STATUS_SUCCESS;
+    if (MrxsmbIsPipe(RxContext))
+        return MrxsmbPipeIo(RxContext);
     Buffer = RxNewMapUserBuffer(RxContext);
     if (Buffer == NULL)
         return STATUS_INVALID_PARAMETER;

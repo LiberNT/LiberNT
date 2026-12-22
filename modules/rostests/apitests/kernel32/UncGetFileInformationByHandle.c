@@ -16,6 +16,7 @@
 
 #include "precomp.h"
 #include <uncshare.h>
+#include <winnetwk.h>
 
 typedef struct _NAME_BUFFER
 {
@@ -47,6 +48,41 @@ CheckNames(
         Expected[wcslen(Expected) - 1] = 0;
     Length = GetFinalPathNameByHandleW(File, Final, _countof(Final), FILE_NAME_NORMALIZED);
     ok(Length == wcslen(Expected) && _wcsicmp(Final, Expected) == 0, "%ls: normalized to \"%ls\", %lu, error %lu\n", Path, Final, Length, GetLastError());
+}
+
+/* the connection to the server: its dialect and how it is protected */
+static
+VOID
+CheckProtocol(
+    _In_ HANDLE File,
+    _In_z_ LPCWSTR Path)
+{
+    ULONG Info[32], Major, Minor;
+
+    C_ASSERT(sizeof(FILE_REMOTE_PROTOCOL_INFO) == 116);
+    SetLastError(0xdeadbeef);
+    ok(!GetFileInformationByHandleEx(File, FileRemoteProtocolInfo, Info, 115), "%ls: a short buffer was accepted\n", Path);
+    ok(GetLastError() == ERROR_BAD_LENGTH, "%ls: error %lu\n", Path, GetLastError());
+
+    memset(Info, 0xCC, sizeof(Info));
+    if (!GetFileInformationByHandleEx(File, FileRemoteProtocolInfo, Info, sizeof(Info)))
+    {
+        ok(FALSE, "%ls: FileRemoteProtocolInfo failed: %lu\n", Path, GetLastError());
+        return;
+    }
+    ok(Info[0] == MAKELONG(4, 116), "%ls: version and size 0x%lx\n", Path, Info[0]);
+    ok(Info[1] == WNNC_NET_LANMAN, "%ls: protocol 0x%lx\n", Path, Info[1]);
+    Major = LOWORD(Info[2]);
+    Minor = HIWORD(Info[2]);
+    ok((Major == 2 && Minor <= 1) || (Major == 3 && Minor <= 1), "%ls: SMB %lu.%lu\n", Path, Major, Minor);
+    ok(Info[3] == (Minor == 1 ? (Major == 3 ? 1 : 0) : (Major == 2 ? 2 : Info[3] & 2)), "%ls: revision 0x%lx\n", Path, Info[3]);
+    trace("%ls: SMB %lu.%lu.%lu, flags 0x%lx, server 0x%lx, share 0x%lx 0x%lx\n", Path, Major, Minor, Info[3], Info[4],
+          Info[13], Info[14], Info[15]);
+    /* the messages of every server since SMB 2.1 are signed */
+    if (Major == 3 || Minor == 1)
+        ok(Info[4] & 0x10, "%ls: flags 0x%lx\n", Path, Info[4]);
+    ok(!(Info[15] & RPI_SMB2_SHAREFLAG_ENCRYPT_DATA) || (Info[4] & 8), "%ls: flags 0x%lx, share 0x%lx\n", Path, Info[4], Info[15]);
+    ok(Info[29] == 0xCCCCCCCC, "%ls: more than the structure was written\n", Path);
 }
 
 static
@@ -119,6 +155,7 @@ TestFile(
     }
 
     CheckNames(File, Path);
+    CheckProtocol(File, Path);
 
     /* M1a: FileAttributeTagInfo */
     ZeroMemory(&Tag, sizeof(Tag));

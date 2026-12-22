@@ -1851,7 +1851,9 @@ NtQueryVolumeInformationFile(
         return Status;
     }
 
-    if (FsInformationClass == FileFsDeviceInformation)
+    /* what is on the other side of a redirector, a file or a pipe, only the redirector knows */
+    if (FsInformationClass == FileFsDeviceInformation &&
+        FileObject->DeviceObject->DeviceType != FILE_DEVICE_NETWORK_FILE_SYSTEM)
     {
         if (Length < sizeof(FILE_FS_DEVICE_INFORMATION))
             Status = STATUS_INFO_LENGTH_MISMATCH;
