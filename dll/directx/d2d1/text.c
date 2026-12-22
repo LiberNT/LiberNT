@@ -761,7 +761,8 @@ static HRESULT d2d_device_context_get_text_rendering_mode(struct d2d_device_cont
     switch (context->drawing_state.textAntialiasMode)
     {
         case D2D1_TEXT_ANTIALIAS_MODE_DEFAULT:
-            if (IDWriteRenderingParams_GetClearTypeLevel(rendering_params) > 0.0f)
+            if (context->desc.pixelFormat.alphaMode == D2D1_ALPHA_MODE_IGNORE &&
+                    IDWriteRenderingParams_GetClearTypeLevel(rendering_params) > 0.0f)
                 *antialias_mode = DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE;
             break;
 
