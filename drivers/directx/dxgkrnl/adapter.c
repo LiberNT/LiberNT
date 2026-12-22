@@ -15415,6 +15415,15 @@ DxgkpQueryStartNodeMetadata(
     return Status;
 }
 
+static BOOLEAN
+DxgkpIsMiniportInterrupt(
+    _In_ PDXGKRNL_MINIPORT_CONTEXT Miniport,
+    _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Desc)
+{
+    return Desc->Type == CmResourceTypeInterrupt &&
+           !Miniport->IsBasicDisplayFallback && !Miniport->IsBasicRenderAdapter;
+}
+
 /*
  * DxgkAdapterStart
  *
@@ -15557,7 +15566,7 @@ DxgkAdapterStart(
         for (ri = 0; ri < PartialList->Count; ri++)
         {
             PCM_PARTIAL_RESOURCE_DESCRIPTOR Desc = &PartialList->PartialDescriptors[ri];
-            if (Desc->Type == CmResourceTypeInterrupt)
+            if (DxgkpIsMiniportInterrupt(Adapter->MiniportContext, Desc))
             {
                 /* The assigned translated descriptor is authoritative.  Loss
                  * of the MESSAGE flag is a PCI/PnP translation defect and must
