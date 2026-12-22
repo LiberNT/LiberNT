@@ -2115,11 +2115,12 @@ static void Test_HugeSections(void)
             Status = NtQueryVirtualMemory(NtCurrentProcess(), Base, MemoryBasicInformation, &Info, sizeof(Info), NULL);
             ok_ntstatus(Status, STATUS_SUCCESS);
             ok_hex(Info.State, MEM_RESERVE);
-            ok(Info.RegionSize == ViewSize - PAGE_SIZE, "size 0x%I64x: reserved 0x%Ix\n", Sizes[i], Info.RegionSize);
+            ok(Info.RegionSize == ViewSize - PAGE_SIZE,
+               "size 0x%I64x: reserved 0x%Ix\n", Sizes[i], (size_t)Info.RegionSize);
             Status = NtQueryVirtualMemory(NtCurrentProcess(), Page, MemoryBasicInformation, &Info, sizeof(Info), NULL);
             ok_ntstatus(Status, STATUS_SUCCESS);
             ok_hex(Info.State, MEM_COMMIT);
-            ok(Info.RegionSize == PAGE_SIZE, "size 0x%I64x: committed 0x%Ix\n", Sizes[i], Info.RegionSize);
+            ok(Info.RegionSize == PAGE_SIZE, "size 0x%I64x: committed 0x%Ix\n", Sizes[i], (size_t)Info.RegionSize);
 
             Status = NtUnmapViewOfSection(NtCurrentProcess(), Base);
             ok_ntstatus(Status, STATUS_SUCCESS);
