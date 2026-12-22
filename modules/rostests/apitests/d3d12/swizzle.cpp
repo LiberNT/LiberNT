@@ -180,8 +180,8 @@ static void CheckCpuAccess(ID3D12Device *device)
     texture->Release();
 }
 
-/* Sizes can be asked for a layout that the adapter cannot create. */
-static void CheckSizes(ID3D12Device *device)
+/* An adapter without the layout may still know its sizes or refuse it. */
+static void CheckSizes(ID3D12Device *device, BOOL supported)
 {
     static const struct
     {
@@ -221,8 +221,8 @@ static void CheckSizes(ID3D12Device *device)
 
         device->GetCopyableFootprints(&desc, 0, 1, 0, NULL, NULL, NULL, &total);
         /* How the driver packs mips and layers is its own choice. */
-        ok((test.size ? info.SizeInBytes == test.size : info.SizeInBytes != ~0ull) && info.Alignment == 65536, "%s: size %I64d, alignment %I64u\n", test.name, info.SizeInBytes,
-                info.Alignment);
+        ok((!supported && info.SizeInBytes == ~0ull) || (test.size ? info.SizeInBytes == test.size : info.SizeInBytes != ~0ull), "%s: size %I64d\n", test.name, info.SizeInBytes);
+        ok(info.Alignment == 65536, "%s: alignment %I64u\n", test.name, info.Alignment);
         ok(total == test.total, "%s: copied size %I64d\n", test.name, total);
     }
 }
@@ -239,8 +239,8 @@ static void RunSwizzle(void *)
     HRESULT hr;
 
     if (!d3d12_test_init(&context)) return;
-    CheckSizes(context.device);
     context.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    CheckSizes(context.device, options.StandardSwizzle64KBSupported);
     context.device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture));
     trace("StandardSwizzle64KBSupported %d, TiledResourcesTier %d, UMA %d, CacheCoherentUMA %d\n",
             options.StandardSwizzle64KBSupported, options.TiledResourcesTier, architecture.UMA,

@@ -127,8 +127,8 @@ bool Verify(TestState &State, ID3D11Texture2D *Texture, UINT Mode, const char *S
     State.Context->CopyResource(State.Staging, Texture);
     if (!WaitForGpu(State)) return false;
     D3D11_MAPPED_SUBRESOURCE Map = {};
-    if (!Check(State, State.Context->Map(State.Staging, 0, D3D11_MAP_READ,
-                                        D3D11_MAP_FLAG_DO_NOT_WAIT, &Map), "readback_map")) return false;
+    /* The event can complete just before the fence that a map without waiting looks at */
+    if (!Check(State, State.Context->Map(State.Staging, 0, D3D11_MAP_READ, 0, &Map), "readback_map")) return false;
     UINT Mismatches = 0, FirstX = 0, FirstY = 0;
     DWORD FirstActual = 0, FirstExpected = 0, Hash = 2166136261u;
     bool Valid = Map.pData && Map.RowPitch >= Width * sizeof(DWORD);
