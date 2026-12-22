@@ -2067,6 +2067,8 @@ DxgkpTdrWorker(
             Adapter->TdrStuckTicks = 0;
             goto Exit;
         }
+        /* A completed preemption takes the packet off the active list, and its device with it. */
+        TimedOutDevice = DxgkpReferenceTimedOutDevice(Adapter, WorkNode, WorkFence);
         Status = VidSchPreemptEngine(Adapter, WorkNode, WorkEngine, &PreemptionFenceId);
         if (NT_SUCCESS(Status))
         {
@@ -2080,8 +2082,6 @@ DxgkpTdrWorker(
                 goto Exit;
             }
         }
-
-        TimedOutDevice = DxgkpReferenceTimedOutDevice(Adapter, WorkNode, WorkFence);
         if (Adapter->SupportPerEngineTdr)
         {
             BOOLEAN PagingAborted = FALSE;
