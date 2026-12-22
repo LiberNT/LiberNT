@@ -26,6 +26,8 @@ static PDXGKRNL_DEVICE CancelledDevice;
 static NTSTATUS CancelStatus;
 static BOOLEAN AnswerPreemption;
 static BOOLEAN PacketActive;
+static BOOLEAN CompleteWhilePreempting;
+static ULONG EngineResets;
 
 PDXGKRNL_DEVICE
 VidSchReferenceDeviceOfFence(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, ULONG FenceId)
@@ -43,6 +45,9 @@ VidSchWaitForPreemption(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, ULONG E
     HOST_CHECK_MSG(AnswerPreemption && PreemptionFenceId == PREEMPTION_FENCE, "%s: waits for preemption %lu", Case, PreemptionFenceId);
     /* A completed preemption takes the packets off the engine's active list until they are submitted again. */
     PacketActive = FALSE;
+    HOST_CHECK_MSG(DeviceReferences == 1, "%s: the device is not held across the preemption", Case);
+    if (CompleteWhilePreempting)
+        Adapter.NodeLastCompletedFenceId[HUNG_NODE] = HUNG_FENCE;
     return STATUS_SUCCESS;
 }
 
@@ -63,6 +68,7 @@ VidSchResetEngine(PDXGKRNL_ADAPTER CallAdapter, ULONG NodeOrdinal, BOOLEAN EndTd
     HOST_CHECK_MSG(HungDevice.ExecutionState == ExpectedState, "%s: the device enters the reset in state %ld", Case, HungDevice.ExecutionState);
     HOST_CHECK_MSG(DeviceReferences > 0, "%s: the hung device is not held across the reset", Case);
     *PagingAborted = FALSE;
+    EngineResets++;
     return ResetStatus;
 }
 
@@ -143,6 +149,8 @@ Start(PCSTR Name, NTSTATUS Reset, LONG InitialState, LONG Expected)
     CancelStatus = STATUS_SUCCESS;
     AnswerPreemption = FALSE;
     PacketActive = FALSE;
+    CompleteWhilePreempting = FALSE;
+    EngineResets = 0;
 }
 
 int
@@ -168,8 +176,20 @@ main(void)
     PacketActive = TRUE;
     DxgkpTdrWorker(&Adapter);
     HOST_CHECK_MSG(!PacketActive, "%s: the engine was not preempted", Case);
+    HOST_CHECK_MSG(EngineResets == 1, "%s: %lu engine resets", Case, EngineResets);
     HOST_CHECK_MSG(HungDevice.ExecutionState == D3DKMT_DEVICEEXECUTION_HUNG, "%s: the device is left in state %ld", Case, HungDevice.ExecutionState);
     HOST_CHECK_MSG(Cancels == 1, "%s: the hung device's queued work is cancelled %lu times", Case, Cancels);
+    HOST_CHECK_MSG(DeviceReferences == 0, "%s: %ld device references left", Case, DeviceReferences);
+
+    Start("work that completes while its engine is preempted", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_ACTIVE);
+    RemoveEntryList(&HungSubmission.ListEntry);
+    AnswerPreemption = TRUE;
+    PacketActive = TRUE;
+    CompleteWhilePreempting = TRUE;
+    DxgkpTdrWorker(&Adapter);
+    HOST_CHECK_MSG(!PacketActive, "%s: the engine was not preempted", Case);
+    HOST_CHECK_MSG(HungDevice.ExecutionState == D3DKMT_DEVICEEXECUTION_ACTIVE, "%s: the device is left in state %ld", Case, HungDevice.ExecutionState);
+    HOST_CHECK_MSG(EngineResets == 0 && Cancels == 0, "%s: %lu engine resets, %lu cancels", Case, EngineResets, Cancels);
     HOST_CHECK_MSG(DeviceReferences == 0, "%s: %ld device references left", Case, DeviceReferences);
 
     Start("work that completed before the worker ran", STATUS_SUCCESS, D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_ACTIVE);
