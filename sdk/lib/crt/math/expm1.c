@@ -106,11 +106,6 @@
 
 #include "libm.h"
 
-/* Below this argument exp() reports an underflow of its own that is not one of expm1() */
-#ifndef EXPM1_EXP_REPORT_LIMIT
-#define EXPM1_EXP_REPORT_LIMIT (-INFINITY)
-#endif
-
 double __cdecl __acrt_report_math_error(int type, char const* name, double arg1, double arg2, double retval, int error);
 
 static const double
@@ -140,6 +135,7 @@ double __cdecl expm1(double x)
 		if (isinf(x))
 			return sign ? -1 : x;
 		if (sign) {
+#ifdef EXPM1_EXP_REPORT_LIMIT
 			if (x < u_threshold)
 				__acrt_report_math_error(_UNDERFLOW, "exp", x, 0, 0, 0);
 			if (x < EXPM1_EXP_REPORT_LIMIT) {
@@ -148,11 +144,24 @@ double __cdecl expm1(double x)
 				return fp_barrier(DBL_MIN) - 1.0;
 			}
 			return exp(x) - 1.0;
+#else
+			/* A handler can replace the subnormal exp result before the subtraction. */
+			y = x < u_threshold ? 0.0 : exp(x);
+			if (y < DBL_MIN) {
+				y = __acrt_report_math_error(_UNDERFLOW, "exp", x, 0, y, 0);
+				fp_force_eval(fp_barrier(DBL_MIN) * DBL_MIN);
+			}
+			return y - 1.0;
+#endif
 		}
 		if (x > o_threshold) {
 			y = x * 0x1p1023;
+#ifdef EXPM1_EXP_REPORT_LIMIT
 			__acrt_report_math_error(_OVERFLOW, "exp", x, 0, y, ERANGE);
 			return y;
+#else
+			return __acrt_report_math_error(_OVERFLOW, "exp", x, 0, y, ERANGE) - 1.0;
+#endif
 		}
 	}
 
