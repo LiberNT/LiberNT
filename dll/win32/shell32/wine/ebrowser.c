@@ -380,6 +380,7 @@ static HRESULT create_new_shellview(ExplorerBrowserImpl *This, IShellItem *psi)
     IShellFolder *psf;
     IShellView *psv;
     HWND hwnd_new;
+    BOOL restore_focus = FALSE;
     HRESULT hr;
 #ifdef __LIBERNT__
     LPITEMIDLIST view_pidl = NULL;
@@ -404,6 +405,12 @@ static HRESULT create_new_shellview(ExplorerBrowserImpl *This, IShellItem *psi)
                 }
             }
 #endif
+            if (This->hwnd_sv)
+            {
+                HWND focus = GetFocus();
+                restore_focus = focus == This->hwnd_sv || IsChild(This->hwnd_sv, focus);
+            }
+
 #ifdef __LIBERNT__
             if(This->hwnd_sv)
             {
@@ -460,6 +467,8 @@ static HRESULT create_new_shellview(ExplorerBrowserImpl *This, IShellItem *psi)
                     ICommDlgBrowser3_OnPreviewCreated(This->pcdb3_site, psv);
 #endif
                 events_ViewCreated(This, psv);
+                if (restore_focus && hwnd_new && This->hwnd_sv == hwnd_new && !GetFocus())
+                    SetFocus(hwnd_new);
             }
             else
             {
