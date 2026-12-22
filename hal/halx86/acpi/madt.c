@@ -75,7 +75,7 @@ HalpMadtRegisterProcessor(
         }
     }
 
-    if (HalpApicInfoTable.ProcessorCount == _countof(HalpStaticProcessorIdentity))
+    if (HalpApicInfoTable.ProcessorCount == RTL_NUMBER_OF(HalpStaticProcessorIdentity))
     {
         DPRINT00("  Skipped: array is full\n");
         HalpAcpiRecordFault(APIC_SIGNATURE, HalpAcpiFaultProcessorOverflow, 0, 0, ProcessorId, ApicId);

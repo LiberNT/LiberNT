@@ -159,5 +159,9 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/roots.h SOURCE ${HAL_GENERIC}/pci/roots
     FROM "#define HALP_MAX_PCI_ROOTS")
 hal_generic_test(roots root_types.h roots.h)
 
-hal_generic_test(madt_x86 acpi_desc.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/madt_cpu.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/hal/halx86/acpi/madt.c
+    FUNCTIONS HalpMadtRegisterProcessor)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/madt_faults.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/acpifault.h
+    BLOCKS "typedef enum _HALP_ACPI_FAULT_REASON" "} HALP_ACPI_FAULT_REASON;")
+hal_generic_test(madt_x86 acpi_desc.h madt_cpu.h madt_faults.h)
 target_include_directories(halext_madt_x86 PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/hal/halx86/include)

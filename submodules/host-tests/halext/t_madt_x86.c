@@ -17,6 +17,37 @@ typedef uint32_t ULONG;
 #define FIELD_OFFSET(t, f) offsetof(t, f)
 #include "acpi_desc.h"
 #include <madt.h>
+#include "madt_faults.h"
+
+typedef void VOID;
+#define _In_
+#define RTL_NUMBER_OF(a) (sizeof(a) / sizeof((a)[0]))
+#define DPRINT00(...) ((void)0)
+#define DPRINT01(...) ((void)0)
+#define HalpAcpiRecordFault(table,reason,type,offset,id,apic) (Fault = (reason))
+static ULONG Fault;
+static struct { ULONG ProcessorCount; } HalpApicInfoTable;
+static struct { ULONG ProcessorId; UCHAR LapicId; } HalpStaticProcessorIdentity[2];
+#define HalpProcessorIdentity HalpStaticProcessorIdentity
+#include "madt_cpu.h"
+
+static void
+TestProcessorLimit(void)
+{
+    HalpMadtRegisterProcessor(11, 5);
+    assert(HalpApicInfoTable.ProcessorCount == 1 && !Fault);
+    HalpMadtRegisterProcessor(12, 5);
+    assert(HalpApicInfoTable.ProcessorCount == 1 && Fault == HalpAcpiFaultDuplicateId);
+    HalpMadtRegisterProcessor(12, 255);
+    assert(HalpApicInfoTable.ProcessorCount == 1 && Fault == HalpAcpiFaultProcessorIgnored);
+    Fault = 0;
+    HalpMadtRegisterProcessor(12, 254);
+    assert(HalpApicInfoTable.ProcessorCount == 2 && !Fault);
+    HalpMadtRegisterProcessor(13, 7);
+    assert(HalpApicInfoTable.ProcessorCount == 2 && Fault == HalpAcpiFaultProcessorOverflow);
+    assert(HalpProcessorIdentity[0].ProcessorId == 11 && HalpProcessorIdentity[0].LapicId == 5);
+    assert(HalpProcessorIdentity[1].ProcessorId == 12 && HalpProcessorIdentity[1].LapicId == 254);
+}
 
 int main(void)
 {
@@ -43,5 +74,6 @@ int main(void)
     assert(Override.Bus == 0 && Override.SourceIrq == 5 && Override.GlobalIrq == 303 && Override.IntiFlags == 15);
     assert(Extended.Header.Type == HalpMadtLocalX2Apic && Extended.Header.Length == sizeof(Extended));
     assert(Extended.LocalApicId == 0x12345 && Extended.LapicFlags == 2 && Extended.Uid == 0x23456789);
+    TestProcessorLimit();
     return 0;
 }
