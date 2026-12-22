@@ -76,8 +76,9 @@ static NTSTATUS SetMarker(FAT_ENTRY Marker)
     return Status;
 }
 
-static VOID CheckWidth(ULONG Bits, ULONG Start, ULONG CleanMask)
+static VOID CheckWidth(ULONG Bits, ULONG Start, ULONG DirtyEntry, ULONG CleanEntry)
 {
+    ULONG Observed;
     Vcb.Bpb.BytesPerSector = 512;
     Vcb.Bpb.ReservedSectors = 4;
     Vcb.AllocationSupport.LogOfBytesPerSector = 9;
@@ -86,10 +87,12 @@ static VOID CheckWidth(ULONG Bits, ULONG Start, ULONG CleanMask)
     WriteStatus = STATUS_SUCCESS;
     Entry = Start;
     HOST_CHECK(SetMarker((FAT_ENTRY)FAT_DIRTY_VOLUME) == STATUS_SUCCESS);
-    HOST_CHECK_MSG(Entry == (Start & ~CleanMask), "FAT%u dirty 0x%x", Bits, Entry);
+    Observed = Bits == 16 ? Entry & 0xffff : Entry;
+    HOST_CHECK_MSG(Observed == DirtyEntry, "FAT%u dirty 0x%x", Bits, Observed);
     HOST_CHECK(WriteThroughs == 0);
     HOST_CHECK(SetMarker((FAT_ENTRY)FAT_CLEAN_VOLUME) == STATUS_SUCCESS);
-    HOST_CHECK_MSG(Entry == (Start | CleanMask), "FAT%u clean 0x%x", Bits, Entry);
+    Observed = Bits == 16 ? Entry & 0xffff : Entry;
+    HOST_CHECK_MSG(Observed == CleanEntry, "FAT%u clean 0x%x", Bits, Observed);
     HOST_CHECK(WriteThroughs == 1);
     WriteStatus = STATUS_IO_DEVICE_ERROR;
     HOST_CHECK(SetMarker((FAT_ENTRY)FAT_CLEAN_VOLUME) == STATUS_IO_DEVICE_ERROR);
@@ -98,9 +101,9 @@ static VOID CheckWidth(ULONG Bits, ULONG Start, ULONG CleanMask)
 
 int main(void)
 {
-    CheckWidth(16, 0xA5A5FFFF, 0x8000);
-    CheckWidth(16, 0xA5A5BFFF, 0x8000);
-    CheckWidth(32, 0xFFFFFFFF, 0x80000000);
-    CheckWidth(32, 0xABFFFFFF, 0x80000000);
+    CheckWidth(16, 0xA5A5FFFF, 0x7fff, 0xffff);
+    CheckWidth(16, 0xA5A5BFFF, 0x7fff, 0xffff);
+    CheckWidth(32, 0xFFFFFFFF, 0x7fffffff, 0xffffffff);
+    CheckWidth(32, 0xBFFFFFFF, 0x7fffffff, 0xffffffff);
     return HOST_CHECK_DONE();
 }

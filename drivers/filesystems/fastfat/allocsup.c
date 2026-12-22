@@ -3841,8 +3841,18 @@ Arguments:
                 break;
 
             case FAT_DIRTY_VOLUME:
-                if (FatIsFat12( Vcb )) {
-                    FatEntry = FAT12_DIRTY_ENTRY;
+                switch (Vcb->AllocationSupport.FatIndexBitSize) {
+                    case 12:
+                        FatEntry = FAT12_DIRTY_ENTRY;
+                        break;
+
+                    case 32:
+                        FatEntry = FAT32_DIRTY_ENTRY;
+                        break;
+
+                    default:
+                        FatEntry = FAT16_DIRTY_ENTRY;
+                        break;
                 }
                 break;
 
@@ -4004,13 +4014,9 @@ Arguments:
 
                 *PinnedFatEntry32 = ((*PinnedFatEntry32 & ~FAT32_ENTRY_MASK) | FatEntry);
 
-            } else if (CleaningOperation) {
-
-                SetFlag( *PinnedFatEntry32, FAT32_CLEAN_MASK );
-
             } else {
 
-                ClearFlag( *PinnedFatEntry32, FAT32_CLEAN_MASK );
+                *PinnedFatEntry32 = FatEntry;
             }
 
 #ifdef ALPHA
@@ -4061,18 +4067,7 @@ Arguments:
             ReleaseMutex = TRUE;
 #endif // ALPHA
 
-            if (FatIndex != FAT_DIRTY_BIT_INDEX) {
-
-                *PinnedFatEntry = (USHORT)FatEntry;
-
-            } else if (CleaningOperation) {
-
-                SetFlag( *PinnedFatEntry, FAT16_CLEAN_MASK );
-
-            } else {
-
-                ClearFlag( *PinnedFatEntry, FAT16_CLEAN_MASK );
-            }
+            *PinnedFatEntry = (USHORT)FatEntry;
 
 #ifdef ALPHA
             FatUnlockFreeClusterBitMap( Vcb );

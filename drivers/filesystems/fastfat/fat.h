@@ -245,16 +245,8 @@ typedef ULONG32 FAT_ENTRY;
 #define FAT_CLEAN_ENTRY         (~0)
 
 #define FAT12_DIRTY_ENTRY       0x7ff
-
-//
-//  The clean bit of the FAT[1] entry is the high bit of the physical
-//  entry: bit 15 on FAT16 and bit 31 on FAT32.  Only this bit belongs to
-//  the volume state; every other bit of the entry keeps its value when
-//  the volume state changes.
-//
-
-#define FAT16_CLEAN_MASK        0x8000
-#define FAT32_CLEAN_MASK        0x80000000UL
+#define FAT16_DIRTY_ENTRY       0x7fff
+#define FAT32_DIRTY_ENTRY       0x7fffffff
 
 //
 //  The following constants the are the valid Fat index values.
