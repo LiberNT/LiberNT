@@ -30,6 +30,7 @@ extern void func_SettingsGlassBand(void);
 extern void func_SettingsGlassText(void);
 extern void func_SettingsDefaultBand(void);
 extern void func_SettingsEarzuText(void);
+extern void func_SettingsEnterKey(void);
 extern void func_SettingsHero(void);
 extern void func_SettingsControls(void);
 extern void func_SettingsNavSelection(void);
@@ -75,6 +76,7 @@ const struct test winetest_testlist[] =
     { "SettingsGlassText", func_SettingsGlassText },
     { "SettingsDefaultBand", func_SettingsDefaultBand },
     { "SettingsEarzuText", func_SettingsEarzuText },
+    { "SettingsEnterKey", func_SettingsEnterKey },
     { "SettingsHero", func_SettingsHero },
     { "SettingsControls", func_SettingsControls },
     { "SettingsNavSelection", func_SettingsNavSelection },

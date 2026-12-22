@@ -11,6 +11,7 @@
 #include "arrangectl.h"
 #include "scrollmotion.h"
 #include "scrollpage.h"
+#include "enterkey.h"
 #include "refreshgate.h"
 #include "shadow.h"
 #include <winsock2.h>
@@ -5667,6 +5668,8 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
     while (window.NextMessage(msg))
     {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && IsDialogMessageW(window.Window(), &msg))
+            continue;
+        if (SettingsEnterKey(&msg))
             continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
