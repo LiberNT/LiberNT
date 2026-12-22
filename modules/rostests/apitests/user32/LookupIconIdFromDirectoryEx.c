@@ -138,8 +138,6 @@ START_TEST(LookupIconIdFromDirectoryEx)
 
 START_TEST(LookupIconSize)
 {
-    /* RT_GROUP_ICON with two 32-bpp images. The first word of each entry
-     * contains its width and height in bytes, the last its resource ID. */
     WORD group[] =
     {
         0, 1, 2,
@@ -173,7 +171,6 @@ START_TEST(LookupIconSize)
 
 START_TEST(LookupIconDepth)
 {
-    /* A group with small indexed images and a larger true-color image. */
     WORD icons[] =
     {
         0, 1, 3,
@@ -213,7 +210,6 @@ START_TEST(LookupIconDepth)
         ok(id == cases[i].id, "Case %u: got %d, expected %d\n", i, id, cases[i].id);
     }
 
-    /* A tied score favors greater depth. Equal depths keep directory order. */
     icons[17] = MAKEWORD(40, 40);
     ok_int(LookupIconIdFromDirectoryEx((PBYTE)icons, TRUE, 16, 16, 0), 3);
     ok_int(LookupIconIdFromDirectoryEx((PBYTE)palette, TRUE, 16, 16, 0), 2);
@@ -222,7 +218,6 @@ START_TEST(LookupIconDepth)
     palette[11] = 2;
     ok_int(LookupIconIdFromDirectoryEx((PBYTE)palette, TRUE, 16, 16, LR_MONOCHROME), 2);
 
-    /* A cursor group uses width and depth even for a non-square request. */
     ok_int(LookupIconIdFromDirectoryEx((PBYTE)cursors, FALSE, 16, 16, 0), 2);
     ok_int(LookupIconIdFromDirectoryEx((PBYTE)cursors, FALSE, 42, 48, LR_MONOCHROME), 1);
     ok_int(LookupIconIdFromDirectoryEx((PBYTE)cursors, FALSE, 43, 16, LR_MONOCHROME), 2);
