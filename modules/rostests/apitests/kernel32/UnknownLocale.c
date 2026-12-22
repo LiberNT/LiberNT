@@ -121,6 +121,64 @@ static const LOCALE_COLLATION Collations[] =
     { L"tr-XX", L"tr-TR", CSTR_LESS_THAN, L"\x130" },
 };
 
+typedef struct _LOCALE_LIST
+{
+    PCWSTR Name;
+    PCWSTR Closest;
+    PCWSTR YearMonth;
+    PCWSTR FirstDay;
+    PCWSTR LastMonth;
+    DWORD SortVersion;
+} LOCALE_LIST;
+
+static const LOCALE_LIST Lists[] =
+{
+    { L"en-US", NULL, L"MMMM yyyy", L"Monday", L"December", 0x01 },
+    { L"de-DE", NULL, L"MMMM yyyy", L"Montag", L"Dezember", 0x01 },
+    { L"sv-SE", NULL, L"MMMM yyyy", L"m\xe5ndag", L"december", 0x1a },
+    { L"tr-TR", NULL, L"MMMM yyyy", L"Pazartesi", L"Aral\x131k", 0x22 },
+    { L"", NULL, L"yyyy MMMM", L"Monday", L"December", 0x01 },
+    { L"zz", L"", L"yyyy MMMM", L"Monday", L"December", 0x01 },
+    { L"i-foo", L"", L"yyyy MMMM", L"Monday", L"December", 0x01 },
+    { L"xx-GB", L"", L"yyyy MMMM", L"Monday", L"December", 0x01 },
+    { L"en-XX", L"en-US", L"MMMM yyyy", L"Monday", L"December", 0x01 },
+    { L"en-Latn", L"en-US", L"MMMM yyyy", L"Monday", L"December", 0x01 },
+    { L"de-XX", L"de-DE", L"MMMM yyyy", L"Montag", L"Dezember", 0x01 },
+    { L"de-DE-1996", L"de-DE", L"MMMM yyyy", L"Montag", L"Dezember", 0x01 },
+    { L"sv-XX", L"sv-SE", L"MMMM yyyy", L"m\xe5ndag", L"december", 0x1a },
+    { L"tr-XX", L"tr-TR", L"MMMM yyyy", L"Pazartesi", L"Aral\x131k", 0x22 },
+    { L"he-US", L"he-IL", NULL, NULL, NULL, 0x01 },
+    { L"ar-XX", L"ar-SA", NULL, NULL, NULL, 0x01 },
+    { L"ja-XX", L"ja-JP", NULL, NULL, NULL, 0x46 },
+    { L"th-XX", L"th-TH", NULL, NULL, NULL, 0x2f },
+    { L"zh-Hans-US", L"zh-CN", NULL, NULL, NULL, 0x3a },
+};
+
+typedef enum _LIST_KIND
+{
+    ListShortDates,
+    ListLongDates,
+    ListYearMonths,
+    ListTimes,
+    ListShortTimes,
+    ListCalendarNames,
+    ListFirstDay,
+    ListCalendarDates,
+    ListKinds
+} LIST_KIND;
+
+static const PCSTR ListNames[ListKinds] =
+{
+    "short dates", "long dates", "year and month", "times", "short times", "calendars", "first day", "calendar dates"
+};
+
+typedef struct _LIST_STATE
+{
+    ULONG Count;
+    CALID Calendar[32];
+    WCHAR Text[32][80];
+} LIST_STATE;
+
 static const SYSTEMTIME FormatTime = { 2026, 12, 1, 21, 13, 5, 9, 0 };
 
 static const PCWSTR Malformed[] =
@@ -358,6 +416,241 @@ CheckCollation(
 }
 
 static
+BOOL
+CALLBACK
+CollectDate(
+    _In_ LPWSTR Text,
+    _In_ CALID Calendar,
+    _In_ LPARAM Parameter)
+{
+    LIST_STATE *List = (LIST_STATE *)Parameter;
+
+    if (List->Count < ARRAYSIZE(List->Text))
+    {
+        List->Calendar[List->Count] = Calendar;
+        lstrcpynW(List->Text[List->Count], Text, ARRAYSIZE(List->Text[0]));
+    }
+    List->Count++;
+    return TRUE;
+}
+
+static
+BOOL
+CALLBACK
+CollectCalendar(
+    _In_ LPWSTR Text,
+    _In_ CALID Calendar,
+    _In_opt_ LPWSTR Reserved,
+    _In_ LPARAM Parameter)
+{
+    ok(Reserved == NULL, "reserved %p\n", Reserved);
+    return CollectDate(Text, Calendar, Parameter);
+}
+
+static
+BOOL
+CALLBACK
+CollectTime(
+    _In_ LPWSTR Text,
+    _In_ LPARAM Parameter)
+{
+    return CollectDate(Text, 0, Parameter);
+}
+
+static
+BOOL
+CollectList(
+    _In_ PCWSTR Name,
+    _In_ LIST_KIND Kind,
+    _Out_ LIST_STATE *List)
+{
+    LPARAM Parameter = (LPARAM)List;
+
+    memset(List, 0, sizeof(*List));
+    SetLastError(0xdeadbeef);
+    switch (Kind)
+    {
+        case ListShortDates:
+            return EnumDateFormatsExEx(CollectDate, Name, DATE_SHORTDATE, Parameter);
+        case ListLongDates:
+            return EnumDateFormatsExEx(CollectDate, Name, DATE_LONGDATE, Parameter);
+        case ListYearMonths:
+            return EnumDateFormatsExEx(CollectDate, Name, DATE_YEARMONTH, Parameter);
+        case ListTimes:
+            return EnumTimeFormatsEx(CollectTime, Name, 0, Parameter);
+        case ListShortTimes:
+            return EnumTimeFormatsEx(CollectTime, Name, TIME_NOSECONDS, Parameter);
+        case ListCalendarNames:
+            return EnumCalendarInfoExEx(CollectCalendar, Name, ENUM_ALL_CALENDARS, NULL, CAL_SCALNAME, Parameter);
+        case ListFirstDay:
+            return EnumCalendarInfoExEx(CollectCalendar, Name, CAL_GREGORIAN, NULL, CAL_SDAYNAME1, Parameter);
+        case ListCalendarDates:
+            return EnumCalendarInfoExEx(CollectCalendar, Name, CAL_GREGORIAN, NULL, CAL_SSHORTDATE, Parameter);
+        default:
+            return FALSE;
+    }
+}
+
+static
+VOID
+CheckLists(
+    _In_ const LOCALE_LIST *Locale)
+{
+    static LIST_STATE List, Other;
+    LIST_KIND Kind;
+    ULONG i;
+
+    for (Kind = 0; Kind < ListKinds; Kind++)
+    {
+        ok(CollectList(Locale->Name, Kind, &List), "%s: no %s, error %lu\n",
+           wine_dbgstr_w(Locale->Name), ListNames[Kind], GetLastError());
+        ok(List.Count >= 1, "%s: %s has no entry\n", wine_dbgstr_w(Locale->Name), ListNames[Kind]);
+        ok(List.Count <= ARRAYSIZE(List.Text), "%s: %s has %lu entries\n",
+           wine_dbgstr_w(Locale->Name), ListNames[Kind], List.Count);
+        if (Kind == ListYearMonths && Locale->YearMonth)
+            ok(!wcscmp(List.Text[0], Locale->YearMonth), "%s: year and month %s, expected %s\n",
+               wine_dbgstr_w(Locale->Name), wine_dbgstr_w(List.Text[0]), wine_dbgstr_w(Locale->YearMonth));
+        if (Kind == ListFirstDay && Locale->FirstDay)
+            ok(!wcscmp(List.Text[0], Locale->FirstDay), "%s: first day %s, expected %s\n",
+               wine_dbgstr_w(Locale->Name), wine_dbgstr_w(List.Text[0]), wine_dbgstr_w(Locale->FirstDay));
+        if (!Locale->Closest)
+            continue;
+        ok(CollectList(Locale->Closest, Kind, &Other), "%s: no %s, error %lu\n",
+           wine_dbgstr_w(Locale->Closest), ListNames[Kind], GetLastError());
+        ok(List.Count == Other.Count, "%s: %s has %lu entries, expected %lu\n",
+           wine_dbgstr_w(Locale->Name), ListNames[Kind], List.Count, Other.Count);
+        for (i = 0; i < min(min(List.Count, Other.Count), ARRAYSIZE(List.Text)); i++)
+        {
+            ok(List.Calendar[i] == Other.Calendar[i], "%s: %s entry %lu is of calendar %lu, expected %lu\n",
+               wine_dbgstr_w(Locale->Name), ListNames[Kind], i, List.Calendar[i], Other.Calendar[i]);
+            ok(!wcscmp(List.Text[i], Other.Text[i]), "%s: %s entry %lu is %s, expected %s\n",
+               wine_dbgstr_w(Locale->Name), ListNames[Kind], i, wine_dbgstr_w(List.Text[i]), wine_dbgstr_w(Other.Text[i]));
+        }
+    }
+}
+
+static
+VOID
+CheckCalendar(
+    _In_ const LOCALE_LIST *Locale)
+{
+    static const CALTYPE Types[] =
+    {
+        CAL_SCALNAME, CAL_SSHORTDATE, CAL_SLONGDATE, CAL_SYEARMONTH, CAL_SMONTHDAY, CAL_SERASTRING, CAL_SABBREVERASTRING,
+        CAL_SDAYNAME1, CAL_SABBREVDAYNAME1, CAL_SSHORTESTDAYNAME1, CAL_SMONTHNAME12, CAL_SABBREVMONTHNAME12
+    };
+    WCHAR Buffer[128], Other[128];
+    DWORD Value = 0;
+    int Result, Length;
+    ULONG i;
+
+    Buffer[0] = UNICODE_NULL;
+    Result = GetCalendarInfoEx(Locale->Name, CAL_GREGORIAN, NULL, CAL_SDAYNAME1, Buffer, ARRAYSIZE(Buffer), NULL);
+    CheckFormatted(Locale->Name, "calendar day", Result, Buffer, Locale->FirstDay);
+    Buffer[0] = UNICODE_NULL;
+    Result = GetCalendarInfoEx(Locale->Name, CAL_GREGORIAN, NULL, CAL_SMONTHNAME12, Buffer, ARRAYSIZE(Buffer), NULL);
+    CheckFormatted(Locale->Name, "calendar month", Result, Buffer, Locale->LastMonth);
+    Result = GetCalendarInfoEx(Locale->Name, CAL_GREGORIAN, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER, NULL, 0, &Value);
+    ok(Result == sizeof(Value) / sizeof(WCHAR), "%s: calendar number length %d, error %lu\n",
+       wine_dbgstr_w(Locale->Name), Result, GetLastError());
+    ok(Value == CAL_GREGORIAN, "%s: calendar number %lu\n", wine_dbgstr_w(Locale->Name), Value);
+
+    if (!Locale->Closest)
+        return;
+
+    for (i = 0; i < ARRAYSIZE(Types); i++)
+    {
+        Buffer[0] = Other[0] = UNICODE_NULL;
+        Length = GetCalendarInfoEx(Locale->Closest, CAL_GREGORIAN, NULL, Types[i], Other, ARRAYSIZE(Other), NULL);
+        ok(Length != 0, "%s: no calendar type %lx, error %lu\n", wine_dbgstr_w(Locale->Closest), Types[i], GetLastError());
+        Result = GetCalendarInfoEx(Locale->Name, CAL_GREGORIAN, NULL, Types[i], Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Result == Length, "%s: calendar type %lx length %d, expected %d\n", wine_dbgstr_w(Locale->Name), Types[i], Result, Length);
+        ok(!wcscmp(Buffer, Other), "%s: calendar type %lx %s, expected %s\n",
+           wine_dbgstr_w(Locale->Name), Types[i], wine_dbgstr_w(Buffer), wine_dbgstr_w(Other));
+    }
+}
+
+static
+VOID
+CheckNameUsers(
+    _In_ const LOCALE_LIST *Locale)
+{
+    static const ULONGLONG Duration = 37230000000;
+    NLSVERSIONINFOEX Version;
+    WCHAR Buffer[64], Other[64];
+    int Result, Found;
+
+    Buffer[0] = UNICODE_NULL;
+    Result = GetDurationFormatEx(Locale->Name, 0, NULL, Duration, L"h:mm:ss", Buffer, ARRAYSIZE(Buffer));
+    CheckFormatted(Locale->Name, "duration", Result, Buffer, L"1:02:03");
+    if (Locale->Closest)
+    {
+        Other[0] = UNICODE_NULL;
+        Result = GetDurationFormatEx(Locale->Closest, 0, NULL, Duration, NULL, Other, ARRAYSIZE(Other));
+        ok(Result != 0, "%s: no duration, error %lu\n", wine_dbgstr_w(Locale->Closest), GetLastError());
+        Buffer[0] = UNICODE_NULL;
+        Result = GetDurationFormatEx(Locale->Name, 0, NULL, Duration, NULL, Buffer, ARRAYSIZE(Buffer));
+        CheckFormatted(Locale->Name, "duration like the closest locale", Result, Buffer, Other);
+    }
+
+    Found = -1;
+    SetLastError(0xdeadbeef);
+    Result = FindNLSStringEx(Locale->Name, FIND_FROMSTART | LINGUISTIC_IGNORECASE, L"abZ", 3, L"z", 1, &Found, NULL, NULL, 0);
+    ok(Result == 2, "%s: found at %d, error %lu\n", wine_dbgstr_w(Locale->Name), Result, GetLastError());
+    ok(Found == 1, "%s: found length %d\n", wine_dbgstr_w(Locale->Name), Found);
+
+    memset(&Version, 0xcc, sizeof(Version));
+    Version.dwNLSVersionInfoSize = sizeof(Version);
+    SetLastError(0xdeadbeef);
+    Result = GetNLSVersionEx(COMPARE_STRING, Locale->Name, &Version);
+    ok(Result, "%s: no sort version, error %lu\n", wine_dbgstr_w(Locale->Name), GetLastError());
+    if (!Result)
+        return;
+    ok(Version.dwEffectiveId == (Locale->Closest ? LOCALE_CUSTOM_UNSPECIFIED : LocaleNameToLCID(Locale->Name, 0)),
+       "%s: sort version id %lx\n", wine_dbgstr_w(Locale->Name), Version.dwEffectiveId);
+    ok(Version.guidCustomVersion.Data1 == Locale->SortVersion, "%s: sort version %lx, expected %lx\n",
+       wine_dbgstr_w(Locale->Name), Version.guidCustomVersion.Data1, Locale->SortVersion);
+    ok(IsValidNLSVersion(COMPARE_STRING, Locale->Name, &Version), "%s: the sort version is not valid, error %lu\n",
+       wine_dbgstr_w(Locale->Name), GetLastError());
+}
+
+static
+VOID
+CheckMalformedLists(
+    _In_ PCWSTR Name)
+{
+    static LIST_STATE List;
+    NLSVERSIONINFOEX Version;
+    WCHAR Buffer[64];
+    LIST_KIND Kind;
+    int Result;
+
+    for (Kind = 0; Kind < ListKinds; Kind++)
+    {
+        ok(!CollectList(Name, Kind, &List), "%s: %s succeeded\n", wine_dbgstr_w(Name), ListNames[Kind]);
+        ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: %s error %lu\n", wine_dbgstr_w(Name), ListNames[Kind], GetLastError());
+        ok(List.Count == 0, "%s: %s has %lu entries\n", wine_dbgstr_w(Name), ListNames[Kind], List.Count);
+    }
+    SetLastError(0xdeadbeef);
+    Result = GetCalendarInfoEx(Name, CAL_GREGORIAN, NULL, CAL_SDAYNAME1, Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Result == 0, "%s: calendar length %d\n", wine_dbgstr_w(Name), Result);
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: calendar error %lu\n", wine_dbgstr_w(Name), GetLastError());
+    SetLastError(0xdeadbeef);
+    Result = GetDurationFormatEx(Name, 0, NULL, 10000000, L"h:mm:ss", Buffer, ARRAYSIZE(Buffer));
+    ok(Result == 0, "%s: duration length %d\n", wine_dbgstr_w(Name), Result);
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: duration error %lu\n", wine_dbgstr_w(Name), GetLastError());
+    SetLastError(0xdeadbeef);
+    Result = FindNLSStringEx(Name, FIND_FROMSTART, L"abc", 3, L"b", 1, NULL, NULL, NULL, 0);
+    ok(Result == -1, "%s: found at %d\n", wine_dbgstr_w(Name), Result);
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: find error %lu\n", wine_dbgstr_w(Name), GetLastError());
+    memset(&Version, 0, sizeof(Version));
+    Version.dwNLSVersionInfoSize = sizeof(Version);
+    SetLastError(0xdeadbeef);
+    ok(!GetNLSVersionEx(COMPARE_STRING, Name, &Version), "%s: has a sort version\n", wine_dbgstr_w(Name));
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: sort version error %lu\n", wine_dbgstr_w(Name), GetLastError());
+}
+
+static
 VOID
 CheckMalformed(
     _In_ PCWSTR Name)
@@ -407,8 +700,17 @@ START_TEST(UnknownLocale)
         CheckFormat(&Formats[i]);
     for (i = 0; i < ARRAYSIZE(Collations); i++)
         CheckCollation(&Collations[i]);
+    for (i = 0; i < ARRAYSIZE(Lists); i++)
+    {
+        CheckLists(&Lists[i]);
+        CheckCalendar(&Lists[i]);
+        CheckNameUsers(&Lists[i]);
+    }
     for (i = 0; i < ARRAYSIZE(Malformed); i++)
+    {
         CheckMalformed(Malformed[i]);
+        CheckMalformedLists(Malformed[i]);
+    }
 
     Result = ResolveLocaleName(L"xx-YY", Buffer, ARRAYSIZE(Buffer));
     ok(Result == 1, "xx-YY resolved with length %d\n", Result);
