@@ -13042,7 +13042,7 @@ DxgkVidMmReclaimReferencedAllocation3(
     if (!Offered)
     {
         KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_DEVICE_STATE;
     }
 
     if (OfferDecommitted)

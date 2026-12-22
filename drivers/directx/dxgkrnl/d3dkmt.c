@@ -10660,6 +10660,8 @@ DxgkpReclaimAllocationsPacket(
                          NumAllocations,
                          Results);
         }
+        if (Status == STATUS_INVALID_DEVICE_STATE)
+            Status = STATUS_INVALID_PARAMETER;
     }
     else
     {
@@ -10696,6 +10698,8 @@ DxgkpReclaimAllocationsPacket(
                         Results[Index] = Discarded ? TRUE : FALSE;
                 }
             }
+            if (Status == STATUS_INVALID_DEVICE_STATE)
+                Status = STATUS_INVALID_PARAMETER;
         }
     }
     if (!NT_SUCCESS(Status))
