@@ -1,12 +1,13 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Driver key access and partial failure during forced INF removal
+ * PURPOSE:     Driver key access and deletion order during forced INF removal
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <stdio.h>
 #include <string.h>
+#include <wctype.h>
 
 #include <assert.h>
 #include <windef.h>
@@ -15,6 +16,7 @@
 #include <winuser.h>
 #include <setupapi.h>
 #include <regstr.h>
+#include <wine/unicode.h>
 
 #define __SETUPAPI_PRIVATE_H
 #define ARRAY_SIZE RTL_NUMBER_OF
@@ -35,6 +37,8 @@ static struct driver
 
 static DWORD LastError;
 static int Lists, Keys, Checks, Failures;
+static unsigned PackageDeletes, FileDeletes;
+static BOOL HeldOpen, ReuseName;
 
 #define CHECK(Condition) \
     do { ++Checks; if (!(Condition)) { printf("FAIL %d: %s\n", __LINE__, #Condition); ++Failures; } } while (0)
@@ -112,6 +116,8 @@ LSTATUS WINAPI RegSetValueExW(HKEY Key, PCWSTR Name, DWORD Reserved, DWORD Type,
 {
     struct driver *Driver = (struct driver *)Key;
 
+    CHECK(PackageDeletes == 0);
+    CHECK(FileDeletes == 0);
     if (!(Driver->Access & KEY_SET_VALUE))
         return ERROR_ACCESS_DENIED;
     if (Driver->FailSet)
@@ -122,18 +128,93 @@ LSTATUS WINAPI RegSetValueExW(HKEY Key, PCWSTR Name, DWORD Reserved, DWORD Type,
     return ERROR_SUCCESS;
 }
 
+static const WCHAR Target[] = L"C:\\Windows\\inf\\oem1.inf";
+
+VOID WINAPI SetLastError(DWORD Error)
+{
+    LastError = Error;
+}
+
+UINT WINAPI GetWindowsDirectoryW(PWSTR Directory, UINT Capacity)
+{
+    static const WCHAR Root[] = L"C:\\Windows";
+
+    CHECK(Capacity >= ARRAY_SIZE(Root));
+    if (Capacity < ARRAY_SIZE(Root))
+        return ARRAY_SIZE(Root);
+    wcscpy(Directory, Root);
+    return ARRAY_SIZE(Root) - 1;
+}
+
+DWORD WINAPI GetFileAttributesW(PCWSTR Path)
+{
+    CHECK(!wcscmp(Path, Target));
+    return FILE_ATTRIBUTE_NORMAL;
+}
+
+VOID WINAPI GetNativeSystemInfo(LPSYSTEM_INFO Info)
+{
+    Info->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
+}
+
+static VOID SETUPAPI_DeleteDriverDatabasePackage(PCWSTR Name)
+{
+    CHECK(!wcscmp(Name, L"oem1.inf"));
+    ++PackageDeletes;
+}
+
+static BOOL SETUPAPI_DeleteDriverStorePackage(PCWSTR Path)
+{
+    CHECK(!wcscmp(Path, Target));
+    ++PackageDeletes;
+    return TRUE;
+}
+
+BOOL WINAPI DeleteFileW(PCWSTR Path)
+{
+    CHECK(!wcscmp(Path, Target));
+    CHECK(_wcsicmp(Drivers[0].Inf, L"oem1.inf") != 0);
+    CHECK(_wcsicmp(Drivers[1].Inf, L"oem1.inf") != 0);
+    ++FileDeletes;
+    if (HeldOpen)
+    {
+        SetLastError(ERROR_SHARING_VIOLATION);
+        return FALSE;
+    }
+    if (ReuseName)
+        wcscpy(Drivers[1].Inf, L"oem1.inf");
+    return TRUE;
+}
+
+#define TRACE(...)
+#include "uninstall_oem.h"
+
 static void ResetDrivers(PCWSTR Second)
 {
+    HeldOpen = FALSE;
+    ReuseName = FALSE;
     ZeroMemory(Drivers, sizeof(Drivers));
     wcscpy(Drivers[0].Inf, L"OEM1.inf");
     wcscpy(Drivers[1].Inf, Second);
 }
 
-static void CheckDetach(DWORD Expected, PCWSTR Second)
+static void CheckRemoval(DWORD Expected, PCWSTR Second)
 {
-    DWORD Error = SETUPAPI_DetachInf(L"oem1.inf");
+    BOOL Success;
 
-    CHECK(Error == Expected);
+    PackageDeletes = FileDeletes = 0;
+    SetLastError(0xdeadbeef);
+    Success = SetupUninstallOEMInfW(L"oem1.inf", SUOI_FORCEDELETE, NULL);
+    CHECK(Success == (Expected == ERROR_SUCCESS));
+    if (Expected != ERROR_SUCCESS)
+        CHECK(GetLastError() == Expected);
+    if (Expected == ERROR_SUCCESS || Expected == ERROR_SHARING_VIOLATION)
+        CHECK(FileDeletes == 1);
+    else
+    {
+        CHECK(PackageDeletes == 0);
+        CHECK(FileDeletes == 0);
+    }
     CHECK(!wcscmp(Drivers[0].Inf, L"oem1.---"));
     CHECK(!wcscmp(Drivers[1].Inf, Second));
     CHECK(Keys == 0);
@@ -144,23 +225,32 @@ int main(void)
 {
     ResetDrivers(L"oem2.inf");
     Drivers[1].DenyWrite = TRUE;
-    CheckDetach(ERROR_SUCCESS, L"oem2.inf");
+    CheckRemoval(ERROR_SUCCESS, L"oem2.inf");
     CHECK(Drivers[1].WriteOpens == 0);
 
     ResetDrivers(L"oem1.inf");
     Drivers[1].DenyWrite = TRUE;
-    CheckDetach(ERROR_ACCESS_DENIED, L"oem1.inf");
+    CheckRemoval(ERROR_ACCESS_DENIED, L"oem1.inf");
 
     ResetDrivers(L"oem1.inf");
     Drivers[1].FailSet = TRUE;
-    CheckDetach(ERROR_WRITE_FAULT, L"oem1.inf");
+    CheckRemoval(ERROR_WRITE_FAULT, L"oem1.inf");
     Drivers[1].FailSet = FALSE;
-    CheckDetach(ERROR_SUCCESS, L"oem1.---");
+    CheckRemoval(ERROR_SUCCESS, L"oem1.---");
     CHECK(Drivers[0].WriteOpens == 1);
 
     ResetDrivers(L"oem1.inf");
     Drivers[1].Rebound = TRUE;
-    CheckDetach(ERROR_SUCCESS, L"oem9.inf");
+    CheckRemoval(ERROR_SUCCESS, L"oem9.inf");
+
+    ResetDrivers(L"oem1.inf");
+    HeldOpen = TRUE;
+    CheckRemoval(ERROR_SHARING_VIOLATION, L"oem1.---");
+
+    ResetDrivers(L"oem1.inf");
+    ReuseName = TRUE;
+    CheckRemoval(ERROR_SUCCESS, L"oem1.inf");
+    CHECK(Drivers[1].WriteOpens == 1);
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
