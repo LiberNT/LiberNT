@@ -239,3 +239,5 @@ target_include_directories(acpi_regions PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HO
 target_compile_options(acpi_regions PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_regions PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.cmos_region COMMAND acpi_regions)
+
+host_c_test(NAME acpi.dispatch_tables SOURCE t_dispatch_tables.c COMPONENT ntoskrnl)
