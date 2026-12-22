@@ -9,6 +9,23 @@
 #include <hostrt.h>
 #include <string.h>
 
+/*
+ * The system error log is observed, not written: a short or exact reply to these commands
+ * is a success, and even a true overrun of them is not an event worth the system log.
+ */
+static ULONG SystemLogEntries, SystemLogWrites;
+
+PVOID NTAPI IoAllocateErrorLogEntry(PVOID IoObject, UCHAR EntrySize)
+{
+    SystemLogEntries++;
+    return NULL;
+}
+
+VOID NTAPI IoWriteErrorLogEntry(PVOID ElEntry)
+{
+    SystemLogWrites++;
+}
+
 typedef struct _TEST_DEVICE {
     DEVICE_OBJECT Device;
     FUNCTIONAL_DEVICE_EXTENSION FdoExtension;
@@ -28,88 +45,111 @@ static VOID SetupDevice(TEST_DEVICE *Test)
     Test->FdoExtension.DiskGeometry.BytesPerSector = 512;
 }
 
-static VOID SetupOverrunSrb(PSCSI_REQUEST_BLOCK Srb)
+static VOID SetupOverrunSrb(PSCSI_REQUEST_BLOCK Srb, UCHAR CdbLength, ULONG DataTransferLength)
 {
     RtlZeroMemory(Srb, sizeof(*Srb));
     Srb->Length = sizeof(*Srb);
     Srb->Function = SRB_FUNCTION_EXECUTE_SCSI;
     Srb->SrbStatus = SRB_STATUS_DATA_OVERRUN;
-    Srb->ScsiStatus = 0;
-    Srb->CdbLength = 10;
-    Srb->DataTransferLength = 32;
+    Srb->ScsiStatus = SCSISTAT_GOOD;
+    Srb->CdbLength = CdbLength;
+    Srb->DataTransferLength = DataTransferLength;
     Srb->SenseInfoBuffer = NULL;
     Srb->SenseInfoBufferLength = 0;
 }
 
-static NTSTATUS Run(PSCSI_REQUEST_BLOCK Srb, BOOLEAN *Retry)
+/* The two command families whose allocation lengths the overrun recovery decodes */
+#define FAMILY_MODE_SENSE10 0
+#define FAMILY_RECEIVE_TOKEN_INFORMATION 1
+
+static VOID BuildCdb(ULONG Family, PCDB Cdb, ULONG AllocationLength)
+{
+    if (Family == FAMILY_MODE_SENSE10)
+    {
+        Cdb->MODE_SENSE10.OperationCode = SCSIOP_MODE_SENSE10;
+        Cdb->MODE_SENSE10.AllocationLength[0] = (UCHAR)(AllocationLength >> 8);
+        Cdb->MODE_SENSE10.AllocationLength[1] = (UCHAR)AllocationLength;
+    }
+    else
+    {
+        Cdb->RECEIVE_TOKEN_INFORMATION.OperationCode = SCSIOP_RECEIVE_ROD_TOKEN_INFORMATION;
+        Cdb->RECEIVE_TOKEN_INFORMATION.ServiceAction = SERVICE_ACTION_RECEIVE_TOKEN_INFORMATION;
+        Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[0] = (UCHAR)(AllocationLength >> 24);
+        Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[1] = (UCHAR)(AllocationLength >> 16);
+        Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[2] = (UCHAR)(AllocationLength >> 8);
+        Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[3] = (UCHAR)AllocationLength;
+    }
+}
+
+static PCSTR FamilyName(ULONG Family)
+{
+    return Family == FAMILY_MODE_SENSE10 ? "MODE_SENSE(10)" : "RECEIVE TOKEN INFORMATION";
+}
+
+/*
+ * One underrun or overrun of a command of the family: the device answered with fewer bytes
+ * than the buffer holds (or exactly as many, or one more) and the port reports the overrun.
+ * A short or exact reply is a success that nothing is logged for; a longer reply keeps the
+ * overrun status and is remembered in the driver's internal error log. No request is retried,
+ * no system event is written and the command bytes do not change.
+ */
+static VOID CheckCase(ULONG Family, ULONG DataTransferLength, ULONG AllocationLength,
+                      NTSTATUS ExpectedStatus, ULONG ExpectedInternalLogs, PCSTR Name)
 {
     TEST_DEVICE Test;
+    SCSI_REQUEST_BLOCK Srb;
+    UCHAR OriginalCdb[16];
     NTSTATUS Status = 0;
     ULONG RetryInterval = 0;
+    BOOLEAN Retry;
+    ULONG InternalLogs;
+    ULONG SystemEntriesBefore = SystemLogEntries, SystemWritesBefore = SystemLogWrites;
+    PCDB Cdb;
 
     SetupDevice(&Test);
-    *Retry = ClassInterpretSenseInfo(&Test.Device, Srb, IRP_MJ_READ, 0, 0, &Status, &RetryInterval);
-    return Status;
+    SetupOverrunSrb(&Srb, Family == FAMILY_MODE_SENSE10 ? 10 : 16, DataTransferLength);
+    Cdb = (PCDB)Srb.Cdb;
+    BuildCdb(Family, Cdb, AllocationLength);
+    memcpy(OriginalCdb, Srb.Cdb, sizeof(Srb.Cdb));
+
+    Retry = ClassInterpretSenseInfo(&Test.Device, &Srb, IRP_MJ_READ, 0, 0, &Status, &RetryInterval);
+    InternalLogs = Test.PrivateData.ErrorLogNextIndex;
+
+    printf("%s %s: transfer=%u allocation=%u status=0x%lx retry=%d internallogs=%u cdbchanged=%d\n",
+           FamilyName(Family), Name, DataTransferLength, AllocationLength, (unsigned long)Status,
+           (int)Retry, InternalLogs, memcmp(OriginalCdb, Srb.Cdb, sizeof(Srb.Cdb)) != 0);
+
+    HOST_CHECK_MSG(Status == ExpectedStatus, "%s %s: status 0x%lx, expected 0x%lx", FamilyName(Family), Name,
+                   (unsigned long)Status, (unsigned long)ExpectedStatus);
+    HOST_CHECK_MSG(Retry == FALSE, "%s %s: the request is retried", FamilyName(Family), Name);
+    HOST_CHECK_MSG(RetryInterval == 0, "%s %s: the retry interval is %u", FamilyName(Family), Name, RetryInterval);
+    HOST_CHECK_MSG(InternalLogs == ExpectedInternalLogs, "%s %s: %u internal error log entries, expected %u",
+                   FamilyName(Family), Name, InternalLogs, ExpectedInternalLogs);
+    HOST_CHECK_MSG(SystemLogEntries == SystemEntriesBefore && SystemLogWrites == SystemWritesBefore,
+                   "%s %s: the system error log was written", FamilyName(Family), Name);
+    HOST_CHECK_MSG(memcmp(OriginalCdb, Srb.Cdb, sizeof(Srb.Cdb)) == 0, "%s %s: the command bytes changed",
+                   FamilyName(Family), Name);
 }
 
 int main(void)
 {
-    SCSI_REQUEST_BLOCK Srb;
-    NTSTATUS Status;
-    BOOLEAN Retry;
-    PCDB Cdb;
+    /*
+     * The eight cases of the regression: both command families, an empty reply and a reply
+     * one byte short, exact and one byte over the allocation length the command carries.
+     * The allocation lengths are the ones the sliced probe used: 0x102 in the two bytes of
+     * MODE SENSE(10), 0x10203 in the four bytes of RECEIVE TOKEN INFORMATION.
+     */
+    ULONG Family;
 
-    /* MODE SENSE(10), allocation length 0x0100 in wire order at bytes 7..8. */
-    SetupOverrunSrb(&Srb);
-    Srb.DataTransferLength = 0xff;
-    Cdb = (PCDB)Srb.Cdb;
-    Cdb->MODE_SENSE10.OperationCode = SCSIOP_MODE_SENSE10;
-    Cdb->MODE_SENSE10.AllocationLength[0] = 0x01;
-    Cdb->MODE_SENSE10.AllocationLength[1] = 0x00;
-    Status = Run(&Srb, &Retry);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "MODE_SENSE10 underrun status 0x%lx", (unsigned long)Status);
-    HOST_CHECK_MSG(Retry == FALSE, "MODE_SENSE10 retry was %d", (int)Retry);
-    HOST_CHECK_MSG(Cdb->MODE_SENSE10.AllocationLength[0] == 0x01 && Cdb->MODE_SENSE10.AllocationLength[1] == 0x00,
-                   "MODE_SENSE10 CDB bytes changed to %02x %02x",
-                   (unsigned int)Cdb->MODE_SENSE10.AllocationLength[0], (unsigned int)Cdb->MODE_SENSE10.AllocationLength[1]);
+    for (Family = 0; Family < 2; Family++)
+    {
+        ULONG AllocationLength = Family == FAMILY_MODE_SENSE10 ? 0x102 : 0x10203;
 
-    /* RECEIVE ROD TOKEN INFORMATION / RECEIVE TOKEN INFORMATION, allocation length 0x00000100. */
-    SetupOverrunSrb(&Srb);
-    Srb.DataTransferLength = 0xff;
-    Cdb = (PCDB)Srb.Cdb;
-    Cdb->RECEIVE_TOKEN_INFORMATION.OperationCode = SCSIOP_RECEIVE_ROD_TOKEN_INFORMATION;
-    Cdb->RECEIVE_TOKEN_INFORMATION.ServiceAction = SERVICE_ACTION_RECEIVE_TOKEN_INFORMATION;
-    Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[0] = 0x00;
-    Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[1] = 0x00;
-    Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[2] = 0x01;
-    Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[3] = 0x00;
-    Status = Run(&Srb, &Retry);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "RECEIVE TOKEN INFORMATION underrun status 0x%lx", (unsigned long)Status);
-    HOST_CHECK_MSG(Retry == FALSE, "RECEIVE TOKEN INFORMATION retry was %d", (int)Retry);
-    HOST_CHECK_MSG(Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[3] == 0x00 && Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[2] == 0x01,
-                   "RECEIVE TOKEN INFORMATION allocation bytes changed to %02x %02x %02x %02x",
-                   (unsigned int)Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[0], (unsigned int)Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[1],
-                   (unsigned int)Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[2], (unsigned int)Cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength[3]);
-
-    /* Equal transfer length and allocation length is also a successful short-transfer case. */
-    SetupOverrunSrb(&Srb);
-    Srb.DataTransferLength = 0x100;
-    Cdb = (PCDB)Srb.Cdb;
-    Cdb->MODE_SENSE10.OperationCode = SCSIOP_MODE_SENSE10;
-    Cdb->MODE_SENSE10.AllocationLength[0] = 0x01;
-    Cdb->MODE_SENSE10.AllocationLength[1] = 0x00;
-    Status = Run(&Srb, &Retry);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "equal MODE_SENSE10 length status 0x%lx", (unsigned long)Status);
-
-    /* One byte beyond the allocation length remains an error: recovery must not become unconditional. */
-    SetupOverrunSrb(&Srb);
-    Srb.DataTransferLength = 0x101;
-    Cdb = (PCDB)Srb.Cdb;
-    Cdb->MODE_SENSE10.OperationCode = SCSIOP_MODE_SENSE10;
-    Cdb->MODE_SENSE10.AllocationLength[0] = 0x01;
-    Cdb->MODE_SENSE10.AllocationLength[1] = 0x00;
-    Status = Run(&Srb, &Retry);
-    HOST_CHECK_MSG(Status == STATUS_DATA_OVERRUN, "overlength MODE_SENSE10 status 0x%lx", (unsigned long)Status);
+        CheckCase(Family, 0, 0, STATUS_SUCCESS, 0, "empty");
+        CheckCase(Family, AllocationLength - 1, AllocationLength, STATUS_SUCCESS, 0, "short");
+        CheckCase(Family, AllocationLength, AllocationLength, STATUS_SUCCESS, 0, "exact");
+        CheckCase(Family, AllocationLength + 1, AllocationLength, STATUS_DATA_OVERRUN, 1, "over");
+    }
 
     {
         int CheckResult = HOST_CHECK_DONE();
