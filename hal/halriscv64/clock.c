@@ -180,6 +180,9 @@ HalpRiscvClockInterrupt(
     ULONG Increment = Clock->Increment;
     ULONG64 Now;
 
+    ASSERT(!Clock->Suspended);
+    ASSERT(Clock->RunTimeElapsed < RISCV_HAL_MAXIMUM_INCREMENT);
+
     /* The elapsed period is credited; a HalSetTimeIncrement change applies
      * to the period that starts now. */
     if (HalpRiscvCurrentTimeIncrement != Increment)
