@@ -237,6 +237,11 @@ int smb2_context_active(struct smb2_context *smb2);
  */
 t_socket smb2_get_fd(struct smb2_context *smb2);
 /*
+ * Takes the socket out of the context: smb2_destroy_context() leaves it open
+ * and the caller closes it.
+ */
+t_socket smb2_take_fd(struct smb2_context *smb2);
+/*
  * Returns which events that we need to poll for for the smb2 file descriptor.
  */
 int smb2_which_events(struct smb2_context *smb2);

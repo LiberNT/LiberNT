@@ -198,6 +198,7 @@
 @ cdecl smb2_statvfs_async()
 @ cdecl smb2_symlink()
 @ cdecl smb2_symlink_async()
+@ cdecl smb2_take_fd()
 @ cdecl smb2_telldir()
 @ cdecl smb2_timeval_to_win()
 @ cdecl smb2_truncate()

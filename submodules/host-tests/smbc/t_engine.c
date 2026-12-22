@@ -34,6 +34,7 @@ static PWSTR HostDuplicate(PCWSTR Text)
 #include "base/services/smbc/snapshot.c"
 #include "base/services/smbc/names.c"
 #include "base/services/smbc/connection.c"
+#include "base/services/smbc/link.c"
 #include "base/services/smbc/pipeline.c"
 #include "base/services/smbc/readahead.c"
 #include "base/services/smbc/status.c"
@@ -42,7 +43,7 @@ static PWSTR HostDuplicate(PCWSTR Text)
 #define FILE_SIZE (1024 * 1024 + 100)
 #define CHUNK     (64 * 1024)
 
-typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Notify, Other, LeaseAnswer, Control, Commands } COMMAND;
+typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Notify, Other, LeaseAnswer, Control, Echo, Commands } COMMAND;
 
 struct smb2_pdu
 {
@@ -76,6 +77,7 @@ struct smb2_context
     void *Opaque;
     smb2_oplock_or_lease_break_cb Break;
     BOOL Lost;
+    BOOL Dead;                          /* the server knows nothing of this connection any more */
 };
 
 typedef struct { BOOL Set; } EVENT;
@@ -209,9 +211,6 @@ HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Security, SIZE_T Stack, LPTHREA
 
 VOID SmbcWorkerEnter(VOID) { Workers++; }
 VOID SmbcWorkerLeave(VOID) { Workers--; }
-static BOOL Stopping;
-BOOL SmbcLinkStopping(VOID) { return Stopping; }
-BOOL SmbcLinkUnreachable(NTSTATUS Status) { return Status == (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH; }
 
 RPC_STATUS RPC_ENTRY UuidCreate(UUID *Uuid)
 {
@@ -261,14 +260,47 @@ int WSAAPI bind(SOCKET Socket, const struct sockaddr *Address, int Length) { ret
 int WSAAPI connect(SOCKET Socket, const struct sockaddr *Address, int Length) { return 0; }
 int WSAAPI getsockname(SOCKET Socket, struct sockaddr *Address, int *Length) { return 0; }
 int WSAAPI ioctlsocket(SOCKET Socket, LONG Command, u_long *Argument) { return 0; }
-int WSAAPI closesocket(SOCKET Socket) { return 0; }
+static BOOL OldOpen, OldAtLogon;       /* the socket of a lost connection */
+int WSAAPI closesocket(SOCKET Socket) { if (Socket == 5) OldOpen = FALSE; return 0; }
 int WSAAPI send(SOCKET Socket, const char *Buffer, int Length, int Flags) { return Length; }
 int WSAAPI recv(SOCKET Socket, char *Buffer, int Length, int Flags) { return -1; }
 int WSAAPI WSAGetLastError(VOID) { return 0; }
 
+/* a new connection to the server, which takes it, or is out of reach */
+static BOOL OutOfReach;
+static ULONG Knocks;
+static VOID (*Knocked)(VOID);
+int WSAAPI getpeername(SOCKET Socket, struct sockaddr *Address, int *Length)
+{
+    HOST_CHECK(Socket == 5);
+    Address->sa_family = AF_INET;
+    *Length = sizeof(struct sockaddr_in);
+    return 0;
+}
+
+int WSAAPI getsockopt(SOCKET Socket, int Level, int Name, char *Value, int *Length)
+{
+    HOST_CHECK(Level == SOL_SOCKET && Name == SO_ERROR && *Length == sizeof(int));
+    *(int *)Value = 0;
+    return 0;
+}
+
 int WSAAPI WSAPoll(LPWSAPOLLFD Fds, ULONG Count, INT Timeout)
 {
     HOST_CHECK(LocksHeld == 0);
+    if (Count == 1)
+    {
+        VOID (*Now)(VOID) = Knocked;
+
+        Knocks++;
+        Knocked = NULL;
+        if (Now != NULL)
+            Now();
+        if (OutOfReach)
+            Clock += Timeout;
+        Fds[0].revents = OutOfReach ? 0 : POLLOUT;
+        return !OutOfReach;
+    }
     if (Quiet)
         return Quiet-- == 2 ? 0 : SOCKET_ERROR;
     Fds[0].revents = POLLIN;
@@ -370,6 +402,8 @@ static BOOL Answer(struct smb2_context *Ctx)
     int Status;
     uint32_t i;
 
+    if (Ctx->Dead)
+        return FALSE;
     for (Pdu = Ctx->Queue; Pdu != NULL && (!Pdu->Sent || Silent[Pdu->Command]); Pdu = Pdu->Next)
         ;
     if (Pdu == NULL)
@@ -393,6 +427,8 @@ static BOOL Answer(struct smb2_context *Ctx)
             Kept[File].Locks += Pdu->Locks[i].flags & SMB2_LOCK_FLAG_UNLOCK ? -1 : 1;
     }
     EnterCriticalSection(&CONTAINING_RECORD(g_Sessions.Flink, SMBC_SESSION, Link)->Lock);
+    if (Ctx->Opaque != NULL)
+        CONTAINING_RECORD(g_Sessions.Flink, SMBC_SESSION, Link)->ReceivedAt = Clock;
     switch (Pdu->Command)
     {
     case Cancel:
@@ -544,6 +580,8 @@ BOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE Variable, PCRITICAL_SEC
         return FALSE;
     LeaveCriticalSection(Lock);
     HOST_CHECK(LocksHeld == 0);
+    if (Server == NULL && Meanwhile == NULL)
+        Clock += Timeout;
     RunMeanwhile();
     Moved = Server != NULL && Answer(Server);
     EnterCriticalSection(Lock);
@@ -592,6 +630,7 @@ void smb2_destroy_context(struct smb2_context *Ctx)
 
 const char *smb2_get_error(struct smb2_context *Ctx) { return ""; }
 t_socket smb2_get_fd(struct smb2_context *Ctx) { return 5; }
+t_socket smb2_take_fd(struct smb2_context *Ctx) { HOST_CHECK(!OldOpen); OldOpen = TRUE; return 5; }
 int smb2_which_events(struct smb2_context *Ctx) { return POLLIN; }
 uint32_t smb2_get_max_read_size(struct smb2_context *Ctx) { return 1024 * 1024; }
 int smb2_is_guest(struct smb2_context *Ctx) { return 0; }
@@ -605,14 +644,19 @@ int smb2_select_tree_id(struct smb2_context *Ctx, uint32_t Tree) { Ctx->Tree = T
 void smb2_free_pdu(struct smb2_context *Ctx, struct smb2_pdu *Unsent) { free(Unsent); Pdus--; }
 uint64_t smb2_get_pdu_message_id(struct smb2_context *Ctx, struct smb2_pdu *Queued) { return Queued->Id; }
 
+static BOOL LogsOn;
 int smb2_connect_share_async(struct smb2_context *Ctx, const char *Name, const char *Share, const char *User,
                              smb2_command_cb Callback, void *Context)
 {
-    return -1;
+    OldAtLogon = OldOpen;
+    return LogsOn ? 0 : -1;
 }
 
-int SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs) { return -1; }
-NTSTATUS SmbcContextStatus(struct smb2_context *Ctx, const SMBC_CB *Cb, int Status) { return SMBC_STATUS_IO_TIMEOUT; }
+int SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs) { return LogsOn ? 0 : -1; }
+NTSTATUS SmbcContextStatus(struct smb2_context *Ctx, const SMBC_CB *Cb, int Status)
+{
+    return LogsOn ? SMBC_STATUS_SUCCESS : SMBC_STATUS_IO_TIMEOUT;
+}
 
 int smb2_get_tree_id_for_pdu(struct smb2_context *Ctx, struct smb2_pdu *Queued, uint32_t *Tree)
 {
@@ -802,6 +846,11 @@ struct smb2_pdu *smb2_cmd_ioctl_raw_async(struct smb2_context *Ctx, struct smb2_
     return New;
 }
 
+struct smb2_pdu *smb2_cmd_echo_async(struct smb2_context *Ctx, smb2_command_cb Callback, void *Context)
+{
+    return Pdu(Ctx, Echo, NULL, Callback, Context);
+}
+
 struct smb2_pdu *smb2_cmd_cancel_async(struct smb2_context *Ctx, uint64_t Id, smb2_command_cb Callback, void *Context)
 {
     struct smb2_pdu *New = Pdu(Ctx, Cancel, NULL, Callback, Context);
@@ -888,12 +937,16 @@ void smb2_set_passthrough(struct smb2_context *Ctx, int Passthrough) { }
 /* ---- the logon ---- */
 
 static NTSTATUS ConnectStatus;
+static ULONGLONG BackAt;              /* the server is in reach again from here on */
+static ULONG Connects;
 static PCWSTR DeadServer;
 
-NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs)
+NTSTATUS SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs)
 {
-    if (Session->Connected)
-        return SMBC_STATUS_SUCCESS;
+    HOST_CHECK(!Session->Connected && LocksHeld == 1);
+    Connects++;
+    if (BackAt != 0 && Clock >= BackAt)
+        ConnectStatus = SMBC_STATUS_SUCCESS;
     if (ConnectStatus != SMBC_STATUS_SUCCESS)
         return ConnectStatus;
     if (DeadServer != NULL && wcscmp(Session->Server, DeadServer) == 0)
@@ -1015,6 +1068,12 @@ static void RunReaders(void)
     ReaderCount = 0;
 }
 
+static VOID InReachAgain(VOID)
+{
+    ConnectStatus = SMBC_STATUS_SUCCESS;
+    Clock += SMBC_RETRY_MAX_MS;
+}
+
 static void Start(void)
 {
     RtlZeroMemory(Answers, sizeof(Answers));
@@ -1034,14 +1093,14 @@ static void Start(void)
     IsDfs = FALSE;
     ReferralLength = DfsNames = 0;
     Journal[0] = 0;
-    Stopping = FALSE;
+    g_Stopping = FALSE;
     SmbcTablesStart();
 }
 
 /* nothing that a test made is left behind */
 static void Stop(void)
 {
-    Stopping = TRUE;
+    g_Stopping = TRUE;
     DropAll("the test ends");
     RunReaders();
     SmbcTablesStop();
@@ -3196,9 +3255,12 @@ static void TestDataUnheard(void)
     ReadFrom(First, 0, 100, 1);
     Clock += SMBC_TRUST_MS - 1;
     ReadFrom(First, 0, 100, 0);
+    /* silent for longer: a sign of life is enough */
     Clock += 1;
-    ReadFrom(First, 0, 100, 1);
+    Sent[Echo] = 0;
     ReadFrom(First, 0, 100, 0);
+    ReadFrom(First, 0, 100, 0);
+    HOST_CHECK_MSG(Sent[Echo] == 1, "%u echoes", Sent[Echo]);
     /* any answer of the server will do */
     Clock += SMBC_TRUST_MS - 1;
     ReadAndClose("b");
@@ -3209,7 +3271,7 @@ static void TestDataUnheard(void)
     Clock += 1;
     Sent[Create] = 0;
     First = Reader("a");
-    HOST_CHECK(Sent[Create] == 1);
+    HOST_CHECK(Sent[Create] == 0 && Sent[Echo] == 2);
     ReadFrom(First, 0, 100, 0);
     CloseHandleOf(First);
     Stop();
@@ -3219,9 +3281,10 @@ static void TestDataUnheard(void)
     First = Reader("a");
     ReadFrom(First, 0, 100, 1);
     Clock += SMBC_TRUST_MS;
-    Silent[Read] = TRUE;
+    Server->Dead = OutOfReach = TRUE;
+    ConnectStatus = (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
     HOST_CHECK(ReadAt(First, 0, 100, &Returned) != SMBC_STATUS_SUCCESS);
-    Silent[Read] = FALSE;
+    OutOfReach = FALSE;
     Stop();
 }
 
@@ -3394,10 +3457,191 @@ static void TestComesBack(void)
     ConnectStatus = (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
     HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH);
     HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH && Claims == 0);
-    ConnectStatus = SMBC_STATUS_SUCCESS;
+    InReachAgain();
     ReadOk(First, 0, 100, 100);
     HOST_CHECK(Claims == 1);
     CloseHandleOf(First);
+    RunOthers();
+    StopKeeping();
+}
+
+/* the server gave the connection up while nothing was said, and drops what still comes on it without a word */
+static VOID ComesBackAlive(VOID) { Server->Dead = FALSE; }
+static VOID InReach(VOID) { OutOfReach = FALSE; }
+static VOID ReadOther(VOID)
+{
+    PSMBC_CALL Waiting = Current;
+    ULONG Done;
+
+    Current = NULL;
+    OtherStatus = ReadAt(First, 8192, 100, &Done);
+    Current = Waiting;
+}
+
+static VOID Forgotten(ULONG SilentMs)
+{
+    Clock += SilentMs;
+    if (Server != NULL)
+        Server->Dead = TRUE;
+    Knocks = 0;
+    Sent[Echo] = 0;
+}
+
+static void TestForgotten(void)
+{
+    ULONGLONG Handle, Asked;
+    ULONG Done;
+
+    /* a server that was just heard is not asked; one that was silent is, once */
+    Knocks = Sent[Echo] = 0;
+    Keeping();
+    First = Reader("a");
+    ReadOk(First, 0, 100, 100);
+    Clock += SMBC_TRUST_MS - 1;
+    ReadOk(First, 65536, 100, 100);
+    HOST_CHECK(Sent[Echo] == 0);
+    Clock += SMBC_TRUST_MS;
+    ReadOk(First, 2 * 65536, 100, 100);
+    ReadOk(First, 3 * 65536, 100, 100);
+    HOST_CHECK_MSG(Sent[Echo] == 1 && Knocks == 0, "%u echoes, %u connects", Sent[Echo], Knocks);
+
+    /* a read, a write, an open and a close go to a new connection within seconds, and nothing is sent twice */
+    Second = Writer("b");
+    Forgotten(180000);
+    Asked = Clock;
+    ReadOk(First, 4 * 65536, 100, 100);
+    HOST_CHECK_MSG(Clock - Asked <= 11000, "a read took %u ms", (unsigned)(Clock - Asked));
+    HOST_CHECK_MSG(Knocks == 1 && Claims == 1 && Refused == 0, "%u connects, %u claims, %u refused", Knocks, Claims, Refused);
+    HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Done == 100 && Claims == 2);
+    Forgotten(180000);
+    Asked = Clock;
+    Sent[Write] = 0;
+    HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Done == 100);
+    HOST_CHECK_MSG(Clock - Asked <= 11000 && Sent[Write] == 1, "a write took %u ms, sent %u times", (unsigned)(Clock - Asked),
+                   Sent[Write]);
+    Forgotten(180000);
+    Asked = Clock;
+    HOST_CHECK(OpenAs("c", FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(Clock - Asked <= 11000, "an open took %u ms", (unsigned)(Clock - Asked));
+    CloseHandleOf(Handle);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    RunOthers();
+    StopKeeping();
+
+    /* a close */
+    Keeping();
+    LeaseOffer = SMB2_LEASE_READ_CACHING;
+    First = Reader("a");
+    Forgotten(180000);
+    Asked = Clock;
+    CloseHandleOf(First);
+    HOST_CHECK_MSG(Clock - Asked <= 11000, "a close took %u ms", (unsigned)(Clock - Asked));
+    RunOthers();
+    Stop();
+
+    /* the cable is out for a while: the connection is still good when it is back, and stays */
+    Keeping();
+    First = Reader("a");
+    Forgotten(30000);
+    OutOfReach = TRUE;
+    Knocked = ComesBackAlive;
+    ReadOk(First, 0, 100, 100);
+    HOST_CHECK_MSG(Knocks == 1 && Claims == 0 && Sent[Echo] == 1, "%u connects, %u claims, %u echoes", Knocks, Claims, Sent[Echo]);
+    /* the server can be reached again, and its answer comes with the next time the echo is sent */
+    Forgotten(30000);
+    OutOfReach = FALSE;
+    Knocked = ComesBackAlive;
+    ReadOk(First, 65536, 100, 100);
+    HOST_CHECK(Knocks == 1 && Claims == 0);
+    /* it is out of reach at first, and has forgotten the connection */
+    Forgotten(30000);
+    OutOfReach = TRUE;
+    Knocked = InReach;
+    Asked = Clock;
+    ReadOk(First, 2 * 65536, 100, 100);
+    HOST_CHECK_MSG(Claims == 1 && Clock - Asked < 60000, "%u claims, %u ms", Claims, (unsigned)(Clock - Asked));
+    /* it stays out of reach: an error in the end */
+    Forgotten(30000);
+    OutOfReach = TRUE;
+    ConnectStatus = (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
+    Asked = Clock;
+    HOST_CHECK(ReadAt(First, 3 * 65536, 100, &Done) != SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(Clock - Asked >= 50000 && Clock - Asked <= 70000, "%u ms", (unsigned)(Clock - Asked));
+    OutOfReach = FALSE;
+    InReachAgain();
+    ReadOk(First, 3 * 65536, 100, 100);
+    CloseHandleOf(First);
+    RunOthers();
+    StopKeeping();
+
+    /* two at the same time: one asks, the other sends nothing before that is known */
+    Keeping();
+    First = Reader("a");
+    Second = Reader("b");
+    Forgotten(180000);
+    Knocked = ReadOther;
+    OtherStatus = -1;
+    AnswerMs = 1000;
+    Sent[Read] = 0;
+    ReadOk(Second, 0, 100, 100);
+    AnswerMs = AnswerLeft = 0;
+    HOST_CHECK_MSG(OtherStatus == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT && Sent[Echo] == 1 && Knocks == 1 && Sent[Read] == 1,
+                   "%08x, %u echoes, %u connects, %u reads", (unsigned)OtherStatus, Sent[Echo], Knocks, Sent[Read]);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    RunOthers();
+    StopKeeping();
+}
+
+/* a server that works on something for long is slow, not gone: the connection is not given up for a new one */
+static VOID AskWhileBusy(VOID) { Clock += 20000; Meanwhile = ComesBackAlive; ReadOther(); }
+static void TestBusyServer(void)
+{
+    ULONG Done;
+
+    Keeping();
+    First = Reader("a");
+    Second = Reader("b");
+    Knocks = Sent[Echo] = 0;
+    Server->Dead = TRUE;
+    Meanwhile = AskWhileBusy;
+    HOST_CHECK(ReadAt(Second, 0, 100, &Done) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(Sent[Echo] == 0 && Knocks == 0, "%u echoes, %u connects", Sent[Echo], Knocks);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    RunOthers();
+    StopKeeping();
+}
+
+/* a folder is watched all the time, which says nothing about the server */
+static VOID ReadWhileWatched(VOID)
+{
+    PSMBC_CALL Waiting = Current;
+    ULONG Done;
+
+    Current = NULL;
+    Forgotten(180000);
+    OtherStatus = ReadAt(Second, 0, 100, &Done);
+    Current = Waiting;
+}
+
+static void TestForgottenWatched(void)
+{
+    ULONG Returned;
+
+    Keeping();
+    Second = Reader("a");
+    First = Reader("dir");
+    Silent[Notify] = TRUE;
+    OtherStatus = -1;
+    Meanwhile = ReadWhileWatched;
+    Watch(First, 21, &Returned);
+    HOST_CHECK_MSG(OtherStatus == SMBC_STATUS_SUCCESS && Sent[Echo] == 1 && Knocks == 1, "%08x, %u echoes, %u connects",
+                   (unsigned)OtherStatus, Sent[Echo], Knocks);
+    Silent[Notify] = FALSE;
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
     RunOthers();
     StopKeeping();
 }
@@ -3525,7 +3769,7 @@ static void TestLeftBehindLate(void)
     RunOthers();
     HOST_CHECK(Claims == 0);
     Clock += 10000;
-    ConnectStatus = SMBC_STATUS_SUCCESS;
+    InReachAgain();
     ReadOk(First, 0, 100, 100);
     RunOthers();
     HOST_CHECK_MSG(StillOpen() == 2 && Claims == 3 && Refused == 0, "%u open, %u asked for", StillOpen(), Claims);
@@ -3555,7 +3799,7 @@ static void TestPromiseBroken(void)
     Stop();
 }
 
-static VOID NetworkBack(VOID) { ConnectStatus = SMBC_STATUS_SUCCESS; }
+static VOID NetworkBack(VOID) { InReachAgain(); }
 
 /* the server keeps a file for a minute: it is asked for without waiting until somebody uses it */
 static void TestAskedForSoon(void)
@@ -3575,7 +3819,7 @@ static void TestAskedForSoon(void)
     DropAll("the cable is out");
     ConnectStatus = (NTSTATUS)SMBC_STATUS_LOGON_FAILURE;
     HOST_CHECK(RunOthers() == 1 && Claims == 2);
-    ConnectStatus = SMBC_STATUS_SUCCESS;
+    InReachAgain();
     ReadOk(First, 0, 100, 100);
     CloseHandleOf(First);
     CloseHandleOf(Second);
@@ -3600,6 +3844,66 @@ static void TestAskedForSoon(void)
     Stop();
 }
 
+/* The server's minute begins when it notices the loss, which can be when the network is back, and nobody has to use the files
+ * in that minute. */
+static void TestNoticedLate(void)
+{
+    static const ULONG OutMs[] = { 50000, 61000, 180000, 900000 };
+    ULONGLONG Began;
+    ULONG Done, i;
+
+    for (i = 0; i < ARRAYSIZE(OutMs); i++)
+    {
+        Keeping();
+        First = Reader("a");
+        Second = Writer("b");
+        DropAll("the cable is out");
+        ConnectStatus = (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
+        BackAt = Clock + OutMs[i];
+        HOST_CHECK(RunOthers() == 1);
+        HOST_CHECK_MSG(Claims == 2 && Refused == 0 && Clock >= BackAt && Clock - BackAt < 30000,
+                       "out for %u ms: %u asked for, %d ms after", (unsigned)OutMs[i], Claims, (int)(Clock - BackAt));
+        BackAt = 0;
+        InReachAgain();
+        ReadOk(First, 0, 100, 100);
+        HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Claims == 2);
+        CloseHandleOf(First);
+        CloseHandleOf(Second);
+        RunOthers();
+        StopKeeping();
+    }
+
+    /* it stays away: this comes to an end, and a caller is not refused for long because of it */
+    Keeping();
+    First = Reader("a");
+    DropAll("the cable is out");
+    ConnectStatus = (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
+    Began = Clock;
+    Connects = 0;
+    HOST_CHECK(RunOthers() == 1 && Claims == 0);
+    HOST_CHECK_MSG(Clock - Began >= 15 * 60000 && Clock - Began < 20 * 60000 && Connects < 150, "%u ms, %u connects",
+                   (unsigned)(Clock - Began), Connects);
+    HOST_CHECK_MSG(Only()->RetryAt <= Clock + 1000, "%d ms", (int)(Only()->RetryAt - Clock));
+    InReachAgain();
+    ReadOk(First, 0, 100, 100);
+    HOST_CHECK(Claims == 1);
+    CloseHandleOf(First);
+    RunOthers();
+    StopKeeping();
+
+    /* nobody uses these files any more: a minute is enough */
+    Keeping();
+    ReadAndClose("a");
+    DropAll("the cable is out");
+    ConnectStatus = (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
+    Began = Clock;
+    HOST_CHECK(RunOthers() == 1);
+    HOST_CHECK_MSG(Clock - Began < 70000, "%u ms", (unsigned)(Clock - Began));
+    InReachAgain();
+    ReadAndClose("a");
+    StopKeeping();
+}
+
 /* the server knows the client again, and ends what is left of the lost connection */
 static void TestSameClient(void)
 {
@@ -3617,6 +3921,43 @@ static void TestSameClient(void)
     SmbcConnectionOpen(Only(), "server", &Account, FALSE, 1000);
     HOST_CHECK(memcmp(UsedGuid, Guid, 16) == 0);
     LeaveCriticalSection(&Only()->Lock);
+    CloseHandleOf(First);
+    Stop();
+}
+
+/* a server that was silent hears of the lost connection only when the next logon has ended its session: a Samba server
+ * that hears of it during that logon loses the files */
+static void TestOldConnection(void)
+{
+    static const SMBC_CRED_RECORD Account;
+    PSMBC_SESSION Session;
+
+    Keeping();
+    First = Reader("a");
+    Session = Only();
+    DropAll("the server does not answer");
+    HOST_CHECK(OldOpen);
+    EnterCriticalSection(&Session->Lock);
+    HOST_CHECK(SmbcConnectionOpen(Session, "server", &Account, FALSE, 1000) != SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(OldAtLogon && OldOpen, "the old connection is over before the server was reached: %d %d", OldAtLogon, OldOpen);
+    LogsOn = TRUE;
+    OldAtLogon = FALSE;
+    HOST_CHECK(SmbcConnectionOpen(Session, "server", &Account, FALSE, 1000) == SMBC_STATUS_SUCCESS);
+    LogsOn = FALSE;
+    LeaveCriticalSection(&Session->Lock);
+    HOST_CHECK_MSG(OldAtLogon && !OldOpen, "during the logon %d, after it %d", OldAtLogon, OldOpen);
+    ReadOk(First, 0, 100, 100);
+    HOST_CHECK(Claims == 1 && Refused == 0);
+    CloseHandleOf(First);
+    RunOthers();
+    StopKeeping();
+    HOST_CHECK(!OldOpen);
+
+    /* nothing to get back: the server hears of it at once */
+    Start();
+    HOST_CHECK(Open("server", "data", "a", &First) == SMBC_STATUS_SUCCESS);
+    DropAll("the server does not answer");
+    HOST_CHECK(!OldOpen);
     CloseHandleOf(First);
     Stop();
 }
@@ -3950,8 +4291,12 @@ static void TestTraffic(void)
     HOST_CHECK(!SmbcSessionTraffic(L"counted", &Luid, &In, &Out));
     HOST_CHECK(Open("counted", "s", "a.txt", &Handle) == SMBC_STATUS_SUCCESS);
     HOST_CHECK(SmbcSessionTraffic(L"COUNTED", &Luid, &In, &Out) && In == 0 && Out == 0);
+    EnterCriticalSection(&Only()->Lock);
     Traffic(Only()->Ctx, 0xFFFFFFF0u, 40);
+    LeaveCriticalSection(&Only()->Lock);
+    EnterCriticalSection(&Only()->Lock);
     Traffic(Only()->Ctx, 0x20, 2);
+    LeaveCriticalSection(&Only()->Lock);
     HOST_CHECK(SmbcSessionTraffic(L"counted", &Luid, &In, &Out) && In == 0x100000010ull && Out == 42);
     HOST_CHECK(!SmbcSessionTraffic(L"counted", &Other, &In, &Out));
     HOST_CHECK(!SmbcSessionTraffic(L"count", &Luid, &In, &Out));
@@ -3960,7 +4305,9 @@ static void TestTraffic(void)
     DropAll("the cable is out");
     HOST_CHECK(CloseHandleOf(Handle) != SMBC_STATUS_PENDING);
     HOST_CHECK(Open("counted", "s", "a.txt", &Handle) == SMBC_STATUS_SUCCESS);
+    EnterCriticalSection(&Only()->Lock);
     Traffic(Only()->Ctx, 1, 1);
+    LeaveCriticalSection(&Only()->Lock);
     HOST_CHECK(SmbcSessionTraffic(L"counted", &Luid, &In, &Out) && In == 0x100000011ull && Out == 43);
     HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
     Stop();
@@ -3998,6 +4345,7 @@ int main(void)
     TestTraffic();
     TestAccount();
     TestSameClient();
+    TestOldConnection();
     TestLocksHere();
     TestLocksUnusual();
     TestLocksTwoOpens();
@@ -4008,6 +4356,7 @@ int main(void)
     TestLeftBehindLate();
     TestPromiseBroken();
     TestAskedForSoon();
+    TestNoticedLate();
     TestDataUnheard();
     TestLeaseBrokenAtOnce();
     TestData();
@@ -4043,6 +4392,9 @@ int main(void)
     TestLinks();
     TestDfs();
     TestControl();
+    TestForgotten();
+    TestBusyServer();
+    TestForgottenWatched();
     TestFileInformation();
     TestProtocol();
     return HOST_CHECK_DONE();

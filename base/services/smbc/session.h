@@ -112,11 +112,14 @@ typedef struct _SMBC_SESSION {
     NTSTATUS ConnectStatus;
     SOCKET Wake;
     ULONG Commands;
+    ULONG Watches;                  /* of the commands: the server answers them when something happens */
+    BOOL Asking;                    /* a thread waits for a sign of life */
     ULONGLONG UsedAt;
     PSMBC_HELD Held;
     ULONG HeldCount;
     PSMBC_LEASING Leasings;
-    ULONGLONG HeardAt;              /* the last answer of the server */
+    ULONGLONG HeardAt;              /* when the last command was asked that the server has answered */
+    ULONGLONG ReceivedAt;           /* the last bytes of the server */
     LIST_ENTRY DataRecent;          /* the blocks of data.c, the one that was not used for the longest time first */
     SIZE_T DataBytes;
     PSMBC_NAMES Names;
@@ -126,6 +129,7 @@ typedef struct _SMBC_SESSION {
     UCHAR ClientGuid[16];
     BOOL Known;                     /* the server has seen ClientGuid */
     UINT64 PreviousId;
+    SOCKET Old;                     /* the lost connection, until the server has ended its session */
     PSMBC_HELD Lost;                /* files of a lost connection that nobody uses here */
     BOOL LostBusy;                  /* one of them is being closed */
     BOOL Restorer;                  /* a thread asks for the files */
@@ -249,16 +253,20 @@ VOID SmbcLostAdd(PSMBC_OPEN Open, DWORD TimeoutMs);
 VOID SmbcLostYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, DWORD TimeoutMs);
 VOID SmbcLostForget(PSMBC_SESSION Session);
 VOID SmbcRestoreLater(PSMBC_SESSION Session);
+BOOL SmbcLostAny(PSMBC_SESSION Session);
 
 /* connection.c: the caller holds Session->Lock */
 NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs);
 NTSTATUS SmbcConnectionStart(PSMBC_SESSION Session);
 VOID SmbcConnectionPeer(PSMBC_SESSION Session, PWSTR Address, ULONG Chars);
 VOID SmbcConnectionDrop(PSMBC_SESSION Session, const char *Why);
+VOID SmbcConnectionForget(PSMBC_SESSION Session);
 NTSTATUS SmbcConnectionSelect(PSMBC_OPEN Open);
 NTSTATUS SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD TimeoutMs,
                                BOOL Cancellable);
 BOOL SmbcConnectionFlush(PSMBC_SESSION Session);
+NTSTATUS SmbcConnectionAwake(PSMBC_SESSION Session, DWORD TimeoutMs);
+BOOL SmbcRestoredWait(PSMBC_SESSION Session, ULONGLONG Until);
 VOID SmbcConnectionComplete(PSMBC_CB Cb, int Status);
 VOID SmbcConnectionCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData);
 

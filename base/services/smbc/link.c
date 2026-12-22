@@ -51,6 +51,9 @@ SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD Wa
 {
     NTSTATUS Status;
 
+    Status = SmbcConnectionAwake(Session, WaitMs);
+    if (Status != SMBC_STATUS_SUCCESS)
+        return SMBC_STATUS_BAD_NETWORK_PATH;
     if (Session->Connected)
         return SMBC_STATUS_SUCCESS;
     if (Offered == NULL && GetTickCount64() < Session->RetryAt)

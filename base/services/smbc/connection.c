@@ -28,6 +28,8 @@
 #define SMBC_READER_POLL_MS 10000
 #define SMBC_CANCEL_WAIT_MS 5000
 #define SMBC_COMMAND_MS 60000
+#define SMBC_ECHO_MS 5000
+#define SMBC_KNOCK_MS 5000
 
 typedef struct _SMBC_READER {
     PSMBC_SESSION Session;
@@ -165,6 +167,9 @@ SmbcCountTraffic(struct smb2_context *Ctx, size_t Received, size_t Sent)
 {
     PSMBC_SESSION Session = smb2_get_opaque(Ctx);
 
+    assert(SmbcOwnsSession(Session));
+    if (Received != 0)
+        Session->ReceivedAt = GetTickCount64();
     InterlockedExchangeAdd64(&Session->Received, (LONG64)Received);
     InterlockedExchangeAdd64(&Session->Sent, (LONG64)Sent);
 }
@@ -195,7 +200,7 @@ SmbcConnectionStart(PSMBC_SESSION Session)
     smb2_set_traffic_callback(Session->Ctx, SmbcCountTraffic);
     Session->Wake = Reader->Wake;
     Session->Connected = TRUE;
-    Session->HeardAt = GetTickCount64();
+    Session->HeardAt = Session->ReceivedAt = GetTickCount64();
     SmbcSessionReference(Session);
     SmbcWorkerEnter();
     Thread = CreateThread(NULL, 0, SmbcReaderThread, Reader, 0, NULL);
@@ -267,6 +272,7 @@ SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *
         Status = Result == -ENOMEM ? SMBC_STATUS_INSUFFICIENT_RESOURCES : SMBC_STATUS_BAD_NETWORK_PATH;
     if (Status == SMBC_STATUS_SUCCESS)
     {
+        SmbcConnectionForget(Session);
         Session->Ctx = Ctx;
         Session->MaxReadSize = smb2_get_max_read_size(Ctx);
         Session->Guest = smb2_is_guest(Ctx) != 0;
@@ -279,6 +285,14 @@ SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *
     Cb.Done = 0;
     smb2_destroy_context(Ctx);
     return Status;
+}
+
+VOID
+SmbcConnectionForget(PSMBC_SESSION Session)
+{
+    if (Session->Old != INVALID_SOCKET)
+        closesocket(Session->Old);
+    Session->Old = INVALID_SOCKET;
 }
 
 /* every command still on the connection ends here with a lost connection, and the opens of it are gone */
@@ -303,6 +317,11 @@ SmbcConnectionDrop(PSMBC_SESSION Session, const char *Why)
     SmbcLostKeep(Session);
     SmbcNamesForget(Session);
     SmbcReferralsForget(Session);
+    SmbcConnectionForget(Session);
+    /* A server that was silent may not know of the loss. A reset of the old connection, in the middle of the logon that
+     * ends its session, makes a Samba server lose the files of it, so it is closed after that logon. */
+    if (SmbcLostAny(Session))
+        Session->Old = smb2_take_fd(Ctx);
     Session->Ctx = NULL;
     smb2_destroy_context(Ctx);
     SmbcRestoreLater(Session);
@@ -448,6 +467,110 @@ SmbcCallCancel(ULONGLONG Xid)
     SmbcSessionRelease(Session);
 }
 
+/* TRUE: the server takes a new connection, so its path is good. The caller holds the session's lock, which is free
+ * meanwhile */
+static BOOL
+SmbcServerTakesConnections(PSMBC_SESSION Session)
+{
+    struct sockaddr_storage Peer;
+    int Length = sizeof(Peer), Error = SOCKET_ERROR, Size = sizeof(Error);
+    u_long NonBlocking = 1;
+    BOOL Taken = FALSE;
+    WSAPOLLFD Fd;
+
+    assert(SmbcOwnsSession(Session));
+    if (getpeername(smb2_get_fd(Session->Ctx), (struct sockaddr *)&Peer, &Length) != 0)
+        return FALSE;
+    LeaveCriticalSection(&Session->Lock);
+    Fd.fd = socket(Peer.ss_family, SOCK_STREAM, IPPROTO_TCP);
+    if (Fd.fd != INVALID_SOCKET)
+    {
+        Fd.events = POLLOUT;
+        Fd.revents = 0;
+        if (ioctlsocket(Fd.fd, FIONBIO, &NonBlocking) == 0 &&
+            (connect(Fd.fd, (struct sockaddr *)&Peer, Length) == 0 || WSAGetLastError() == WSAEWOULDBLOCK) &&
+            WSAPoll(&Fd, 1, SMBC_KNOCK_MS) > 0 && (Fd.revents & POLLOUT) != 0 &&
+            getsockopt(Fd.fd, SOL_SOCKET, SO_ERROR, (char *)&Error, &Size) == 0)
+            Taken = Error == 0;
+        closesocket(Fd.fd);
+    }
+    EnterCriticalSection(&Session->Lock);
+    return Taken;
+}
+
+/* A server may give a connection up while nothing is said on it, or while it is out of reach, and drop without a word
+ * what still comes. So one that was silent for a while is asked for a sign of life before it gets a command. When there
+ * is none though it takes new connections, this one ends and the caller makes the next. What the server still works on
+ * can keep it from answering, so it is not asked then. */
+NTSTATUS
+SmbcConnectionAwake(PSMBC_SESSION Session, DWORD TimeoutMs)
+{
+    ULONGLONG AskedAt = GetTickCount64(), Until = AskedAt + TimeoutMs, Now;
+    LONG Generation;
+    struct smb2_pdu *Pdu;
+    BOOL Reached = FALSE;
+    NTSTATUS Status = SMBC_STATUS_SUCCESS;
+    SMBC_CB Cb;
+
+    assert(SmbcOwnsSession(Session));
+    while (Session->Asking)
+        if (!SmbcRestoredWait(Session, Until))
+            return SMBC_STATUS_IO_TIMEOUT;
+    assert(Session->Watches <= Session->Commands);
+    if (!Session->Connected || Session->Commands != Session->Watches ||
+        GetTickCount64() - Session->ReceivedAt < SMBC_TRUST_MS)
+        return SMBC_STATUS_SUCCESS;
+    RtlZeroMemory(&Cb, sizeof(Cb));
+    Cb.Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Cb.Event == NULL)
+        return SMBC_STATUS_SUCCESS;
+    Pdu = smb2_cmd_echo_async(Session->Ctx, SmbcConnectionCallback, &Cb);
+    if (Pdu == NULL)
+    {
+        CloseHandle(Cb.Event);
+        return SMBC_STATUS_SUCCESS;
+    }
+    AskedAt = GetTickCount64();
+    Generation = Session->Generation;
+    Session->Asking = TRUE;
+    Session->Commands++;
+    smb2_queue_pdu(Session->Ctx, Pdu);
+    SmbcConnectionFlush(Session);
+    while (!Cb.Done)
+    {
+        assert(Session->Connected && Session->Generation == Generation);
+        Now = GetTickCount64();
+        if (Now >= Until)
+        {
+            Status = Reached ? SMBC_STATUS_SUCCESS : SMBC_STATUS_IO_TIMEOUT;
+            SmbcConnectionDrop(Session, Reached ? "the server has forgotten it" : "the server does not answer");
+            break;
+        }
+        SmbcCommandWait(Session, &Cb, (DWORD)min(Until - Now, SMBC_ECHO_MS));
+        if (!Cb.Done && !Reached && SmbcServerTakesConnections(Session))
+        {
+            /* the echo is sent again and again, each time after twice the time: once more is within what has passed */
+            Reached = TRUE;
+            Now = GetTickCount64();
+            Until = min(Until, Now + max(Now - AskedAt, SMBC_ECHO_MS));
+        }
+    }
+    assert(Cb.Done);
+    if (Session->Generation == Generation)
+    {
+        Session->HeardAt = max(Session->HeardAt, AskedAt);
+        if (Cb.Status != SMBC_STATUS_SUCCESS)
+            SmbcConnectionDrop(Session, "the server ended the session");
+    }
+    assert(Session->Commands != 0 && Session->Asking);
+    Session->Commands--;
+    Session->UsedAt = GetTickCount64();
+    Session->Asking = FALSE;
+    WakeAllConditionVariable(&Session->Restored);
+    CloseHandle(Cb.Event);
+    return Status;
+}
+
 /* Queues the command and waits for its answer with the lock free. When this returns nothing refers to Cb or
  * to the command's buffers any more: a command without an answer is cancelled, or ends with its connection. The one
  * exception is an owned Cb whose call was called off: it may be Left to the answer, and is not the caller's then. */
@@ -456,7 +579,7 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
 {
     PSMBC_CALL Call = Cancellable ? SmbcCallCurrent() : NULL;
     LONG Generation = Session->Generation;
-    BOOL TimedOut = FALSE, Wanted = TRUE;
+    BOOL TimedOut = FALSE, Wanted = TRUE, Watch = Cb->Announce;
     ULONGLONG AskedAt = GetTickCount64();
     uint64_t MessageId;
     NTSTATUS Status;
@@ -475,6 +598,7 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
     Session->Commands++;
+    Session->Watches += Watch;
     smb2_queue_pdu(Session->Ctx, Pdu);
     MessageId = Cb->Done ? 0 : smb2_get_pdu_message_id(Session->Ctx, Pdu);
     if (!Cb->Done && SmbcConnectionFlush(Session) && !Cb->Done)
@@ -493,8 +617,9 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
     if (!Cb->Done && Cb->Owned && !Wanted)
     {
         assert(Session->Connected && Session->Generation == Generation);
-        assert(Session->Commands != 0);
+        assert(Session->Commands != 0 && Session->Watches >= (ULONG)Watch);
         Session->Commands--;
+        Session->Watches -= Watch;
         Session->UsedAt = GetTickCount64();
         CloseHandle(Cb->Event);
         Cb->Event = NULL;
@@ -517,8 +642,9 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
     assert(Cb->Done);
     if (Session->Generation == Generation)
         Session->HeardAt = max(Session->HeardAt, AskedAt);
-    assert(Session->Commands != 0);
+    assert(Session->Commands != 0 && Session->Watches >= (ULONG)Watch);
     Session->Commands--;
+    Session->Watches -= Watch;
     Session->UsedAt = GetTickCount64();
     CloseHandle(Cb->Event);
     Cb->Event = NULL;

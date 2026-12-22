@@ -216,6 +216,17 @@ smb2_which_events(struct smb2_context *smb2)
         return events;
 }
 
+t_socket smb2_take_fd(struct smb2_context *smb2)
+{
+        t_socket fd = smb2->fd;
+
+        if (SMB2_VALID_SOCKET(fd) && smb2->change_fd) {
+                smb2->change_fd(smb2, fd, SMB2_DEL_FD);
+        }
+        smb2->fd = SMB2_INVALID_SOCKET;
+        return fd;
+}
+
 t_socket smb2_get_fd(struct smb2_context *smb2)
 {
         if (SMB2_VALID_SOCKET(smb2->fd)) {

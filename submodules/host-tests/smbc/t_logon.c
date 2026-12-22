@@ -102,6 +102,17 @@ VOID SmbcConnectionDrop(PSMBC_SESSION Of, const char *Why)
     Of->Connected = FALSE;
 }
 
+/* a connection that was silent: the server answers, has forgotten it, or says nothing */
+static NTSTATUS Awake;
+static BOOL Forgotten;
+NTSTATUS SmbcConnectionAwake(PSMBC_SESSION Of, DWORD WaitMs)
+{
+    if (Forgotten)
+        SmbcConnectionDrop(Of, "the server has forgotten it");
+    Forgotten = FALSE;
+    return Awake;
+}
+
 NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Of, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs)
 {
     BOOL Known = strcmp(Account->User, "nas") == 0 || strcmp(Account->User, "other") == 0;
@@ -213,6 +224,14 @@ int main(void)
     EXPECT(LogOn(L"nas", L"wrong"), REFUSED, 3, "nas:wrong");
     EXPECT(LogOn(L"nas", L"right"), OK, 4, "nas:right");
     EXPECT(Open(), OK, 4, "nas:right");
+    Awake = (NTSTATUS)SMBC_STATUS_IO_TIMEOUT;
+    EXPECT(Open(), SMBC_STATUS_BAD_NETWORK_PATH, 4, "nas:right");
+    Awake = OK;
+    Forgotten = TRUE;
+    EXPECT(Open(), OK, 5, "nas:right");
+    HOST_CHECK(Drops == 1 && Session.Connected);
+    Drops = 0;
+    Attempts = 4;
 
     /* a lost connection comes back with the same account, which another one replaces only when nothing uses it */
     Session.Connected = FALSE;
