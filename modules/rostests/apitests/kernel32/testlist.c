@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_LocaleDisplayName(void);
 extern void func_CommReadTimeout(void);
 extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
@@ -672,5 +673,6 @@ const struct test winetest_testlist[] =
     { "ObjectCreation", func_ObjectCreation },
     { "ReplacePartitionUnit", func_ReplacePartitionUnit },
     { "LoadStringByReference", func_LoadStringByReference },
+    { "LocaleDisplayName", func_LocaleDisplayName },
     { 0, 0 }
 };
