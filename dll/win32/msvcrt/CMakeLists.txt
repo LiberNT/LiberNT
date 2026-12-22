@@ -263,6 +263,18 @@ if(ARCH STREQUAL "i386")
     target_sources(msvcrt PRIVATE i386/math_x87.c ${msvcrt_x87_asm})
 endif()
 
+target_sources(msvcrt PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c)
+set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
+    PROPERTIES COMPILE_DEFINITIONS MSVCRT_BESSEL_ERRORS)
+if(ARCH STREQUAL "i386")
+    set_property(SOURCE ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
+        APPEND PROPERTY COMPILE_DEFINITIONS BESSEL_MAX_ZERO=msvcrt_bessel_max_zero)
+    if(NOT MSVC)
+        set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/bessel01.c
+            PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
+    endif()
+endif()
+
 target_compile_definitions(msvcrt PRIVATE _MSVCR_VER=0)
 set_module_type(msvcrt win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(msvcrt msvcrt_static crtmath dbgrpt vcruntime wine chkstk ${PSEH_LIB})
