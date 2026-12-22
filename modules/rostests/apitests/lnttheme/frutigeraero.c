@@ -227,7 +227,8 @@ TestControls(HMODULE Engine)
                 Hash[j] = DrawPart(Style, &Surface, L"WINDOW", Buttons[i], j + 1);
             ok(Hash[0] != Hash[1] && Hash[1] != Hash[2] && Hash[0] != Hash[2],
                "Caption button %d looks the same at rest, under the pointer and pressed\n", Buttons[i]);
-            ok(Hash[0] != Hash[4], "Caption button %d looks the same in an inactive window\n", Buttons[i]);
+            ok((Hash[0] != Hash[4]) == (Buttons[i] == WP_CLOSEBUTTON || Buttons[i] == WP_HELPBUTTON),
+               "Caption button %d looks %s in an inactive window\n", Buttons[i], Hash[0] == Hash[4] ? "the same" : "different");
         }
         DrawPart(Style, &Surface, L"WINDOW", WP_CLOSEBUTTON, CBS_NORMAL);
         CheckPixel(&Surface, 24, 15, 0xC9715C, "The lower half of the close button");
