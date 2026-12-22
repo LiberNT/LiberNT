@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB Share
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Check that every smb2_init_context() gets a client challenge of its own
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */

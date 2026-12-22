@@ -165,6 +165,7 @@
 171 stdcall PathCleanupSpec(ptr ptr)
 172 stdcall -noname SHCreateLinks(long str ptr long ptr)
 173 stdcall SHValidateUNC(ptr wstr long)
+@ stdcall LntConnectNetworkFolder(ptr wstr)
 174 stdcall SHCreateShellFolderViewEx(ptr ptr)
 175 stdcall -noname SHGetSpecialFolderPath(long long long long) SHGetSpecialFolderPathW
 176 stdcall -thunk SHSetInstanceExplorer(long) shcore.SetProcessReference

@@ -22,26 +22,53 @@
  */
 
 #include <precomp.h>
+#include "netconnect.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL (shell);
 
-#define HACKY_UNC_PATHS
-
-#ifdef HACKY_UNC_PATHS
-LPITEMIDLIST ILCreateFromNetworkPlaceW(LPCWSTR lpNetworkPlace)
+/* an item is the network name of a server or a share, and its comment when it has one */
+static LPITEMIDLIST NetItemCreate(PCWSTR Name, PCWSTR Comment = NULL)
 {
-    int cbData = sizeof(WORD) + sizeof(WCHAR) * (wcslen(lpNetworkPlace)+1);
-    LPITEMIDLIST pidl = (LPITEMIDLIST)SHAlloc(cbData + sizeof(WORD));
+    size_t cbName = (wcslen(Name) + 1) * sizeof(WCHAR);
+    size_t cbComment = Comment && Comment[0] ? (wcslen(Comment) + 1) * sizeof(WCHAR) : 0;
+    size_t cbItem = sizeof(WORD) + cbName + cbComment;
+
+    if (cbItem > 0xFFFF)
+        return NULL;
+    LPITEMIDLIST pidl = (LPITEMIDLIST)SHAlloc(cbItem + sizeof(WORD));
     if (!pidl)
         return NULL;
-
-    pidl->mkid.cb = cbData;
-    wcscpy((WCHAR*)&pidl->mkid.abID[0], lpNetworkPlace);
-    *(WORD*)((char*)pidl + cbData) = 0;
-
+    pidl->mkid.cb = (USHORT)cbItem;
+    CopyMemory(pidl->mkid.abID, Name, cbName);
+    if (cbComment)
+        CopyMemory(pidl->mkid.abID + cbName, Comment, cbComment);
+    ZeroMemory((PBYTE)pidl + cbItem, sizeof(WORD));
     return pidl;
 }
-#endif
+
+static PCWSTR NetItemName(PCUIDLIST_RELATIVE pidl)
+{
+    if (!pidl || pidl->mkid.cb < sizeof(WORD) + 4 * sizeof(WCHAR) || (pidl->mkid.cb & 1))
+        return NULL;
+    PCWSTR Name = (PCWSTR)pidl->mkid.abID;
+    size_t cch = (pidl->mkid.cb - sizeof(WORD)) / sizeof(WCHAR);
+    if (Name[0] != L'\\' || Name[1] != L'\\' || Name[cch - 1] != 0)
+        return NULL;
+    return Name;
+}
+
+static PCWSTR NetItemComment(PCUIDLIST_RELATIVE pidl)
+{
+    PCWSTR Name = NetItemName(pidl);
+    size_t cch = Name ? wcslen(Name) + 1 : 0;
+    return cch && cch < (pidl->mkid.cb - sizeof(WORD)) / sizeof(WCHAR) ? Name + cch : L"";
+}
+
+static PCWSTR NetItemLeaf(PCWSTR Name)
+{
+    PCWSTR Share = wcschr(Name + 2, L'\\');
+    return Share ? Share + 1 : Name + 2;
+}
 
 /***********************************************************************
 *   IShellFolder implementation
@@ -54,7 +81,8 @@ HRESULT CNetFolderExtractIcon_CreateInstance(LPCITEMIDLIST pidl, REFIID riid, LP
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 
-    initIcon->SetNormalIcon(swShell32Name, -IDI_SHELL_NETWORK_FOLDER);
+    PCWSTR Name = NetItemName(pidl);
+    initIcon->SetNormalIcon(swShell32Name, Name && NetIsServerName(Name) ? -IDI_SHELL_MY_COMPUTER : -IDI_SHELL_NETWORK_FOLDER);
 
     return initIcon->QueryInterface(riid, ppvOut);
 }
@@ -73,138 +101,122 @@ class CNetFolderEnum :
     public CEnumIDListBase
 {
     public:
-        CNetFolderEnum();
-        ~CNetFolderEnum();
-        HRESULT WINAPI Initialize(HWND hwndOwner, DWORD dwFlags);
-        BOOL CreateMyCompEnumList(DWORD dwFlags);
-        BOOL EnumerateRec(LPNETRESOURCE lpNet);
+        HRESULT WINAPI Initialize(HWND hwndOwner, DWORD dwFlags, PCWSTR Server);
 
         BEGIN_COM_MAP(CNetFolderEnum)
         COM_INTERFACE_ENTRY_IID(IID_IEnumIDList, IEnumIDList)
         END_COM_MAP()
+
+    private:
+        BOOL AddItem(PCWSTR Name, PCWSTR Comment);
+        void AddServers(LPNETRESOURCEW Container);
+        HRESULT AddShares(HWND hwndOwner, PCWSTR Server);
 };
 
-static shvheader NetworkPlacesSFHeader[] = {
-    {IDS_SHV_COLUMN_NAME, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_RIGHT, 15},
-    {IDS_SHV_COLUMN_CATEGORY, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_RIGHT, 10},
-    {IDS_SHV_COLUMN_WORKGROUP, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_RIGHT, 15},
-    {IDS_SHV_COLUMN_NETLOCATION, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_RIGHT, 15}
+static const shvheader NetworkPlacesSFHeader[] = {
+    {IDS_SHV_COLUMN_NAME, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_LEFT, 30},
+    {IDS_SHV_COLUMN_TYPE, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_LEFT, 30},
+    {IDS_SHV_COLUMN_COMMENTS, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_LEFT, 30}
 };
 
 #define COLUMN_NAME          0
-#define COLUMN_CATEGORY      1
-#define COLUMN_WORKGROUP     2
-#define COLUMN_NETLOCATION   3
+#define COLUMN_TYPE          1
+#define COLUMN_COMMENTS      2
 
-#define NETWORKPLACESSHELLVIEWCOLUMNS 4
+#define NETWORKPLACESSHELLVIEWCOLUMNS 3
 
-CNetFolderEnum::CNetFolderEnum()
+#define NET_SERVER_ATTRIBUTES (SFGAO_CANLINK | SFGAO_READONLY | SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR | \
+                               SFGAO_STORAGEANCESTOR)
+#define NET_SHARE_ATTRIBUTES (SFGAO_CANCOPY | SFGAO_CANLINK | SFGAO_STORAGE | SFGAO_HASPROPSHEET | SFGAO_DROPTARGET | \
+                              SFGAO_FILESYSTEM | SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR | \
+                              SFGAO_STORAGEANCESTOR)
+
+BOOL CNetFolderEnum::AddItem(PCWSTR Name, PCWSTR Comment)
 {
+    LPITEMIDLIST pidl = NetItemCreate(Name, Comment);
+
+    return pidl && AddToEnumList(pidl);
 }
 
-CNetFolderEnum::~CNetFolderEnum()
+void CNetFolderEnum::AddServers(LPNETRESOURCEW Container)
 {
+    CHeapPtr<BYTE, CComAllocator> Buffer;
+    DWORD Size = 0x4000, Error;
+    HANDLE hEnum;
+
+    if (!Buffer.Allocate(Size))
+        return;
+    Error = WNetOpenEnumW(RESOURCE_GLOBALNET, RESOURCETYPE_DISK, 0, Container, &hEnum);
+    if (Error != WN_SUCCESS)
+    {
+        WARN("WNetOpenEnumW() failed: %lu\n", Error);
+        return;
+    }
+    for (;;)
+    {
+        LPNETRESOURCEW Resource = (LPNETRESOURCEW)(PBYTE)Buffer;
+        DWORD Count = (DWORD)-1, cb = Size;
+
+        Error = WNetEnumResourceW(hEnum, &Count, Resource, &cb);
+        if (Error == WN_MORE_DATA && cb > Size)
+        {
+            if (!Buffer.Reallocate(cb))
+                break;
+            Size = cb;
+            continue;
+        }
+        if (Error != WN_SUCCESS)
+            break;
+        for (; Count; Count--, Resource++)
+        {
+            if (Resource->dwDisplayType == RESOURCEDISPLAYTYPE_SERVER)
+                AddItem(Resource->lpRemoteName, Resource->lpComment);
+            else if (Resource->dwUsage & RESOURCEUSAGE_CONTAINER)
+                AddServers(Resource);
+            else if (Resource->lpRemoteName)
+                AddItem(Resource->lpRemoteName, Resource->lpComment);
+        }
+    }
+    WNetCloseEnum(hEnum);
 }
 
-HRESULT WINAPI CNetFolderEnum::Initialize(HWND hwndOwner, DWORD dwFlags)
+HRESULT CNetFolderEnum::AddShares(HWND hwndOwner, PCWSTR Server)
 {
-    if (CreateMyCompEnumList(dwFlags) == FALSE)
-        return E_FAIL;
+    WCHAR Name[MAX_PATH];
+    PSHARE_INFO_1 Shares;
+    DWORD Count, Error;
 
+    Error = NetListShares(hwndOwner, Server, &Shares, &Count);
+    if (Error != NO_ERROR && Error != ERROR_MORE_DATA)
+    {
+        if (hwndOwner && Error != ERROR_CANCELLED)
+            NetShowError(hwndOwner, Server, Error);
+        return HRESULT_FROM_WIN32(Error);
+    }
+    for (DWORD i = 0; i < Count; i++)
+    {
+        size_t cch = wcslen(Shares[i].shi1_netname);
+
+        if (Shares[i].shi1_type != STYPE_DISKTREE || !cch || Shares[i].shi1_netname[cch - 1] == L'$')
+            continue;
+        if (SUCCEEDED(StringCchPrintfW(Name, _countof(Name), L"%s\\%s", Server, Shares[i].shi1_netname)))
+            AddItem(Name, Shares[i].shi1_remark);
+    }
+    if (Shares)
+        NetApiBufferFree(Shares);
     return S_OK;
 }
 
-/**************************************************************************
- *  CDrivesFolderEnum::CreateMyCompEnumList()
- */
-
-BOOL CNetFolderEnum::EnumerateRec(LPNETRESOURCE lpNet)
+HRESULT WINAPI CNetFolderEnum::Initialize(HWND hwndOwner, DWORD dwFlags, PCWSTR Server)
 {
-    BOOL bRet = TRUE;
-    DWORD dRet;
-    HANDLE hEnum;
-    LPNETRESOURCE lpRes;
-    DWORD dSize = 0x1000;
-    DWORD dCount = -1;
-    LPNETRESOURCE lpCur;
+    TRACE("(%p)->(flags=0x%08x server=%s)\n", this, dwFlags, debugstr_w(Server));
 
-    dRet = WNetOpenEnum(RESOURCE_GLOBALNET, RESOURCETYPE_DISK, 0, lpNet, &hEnum);
-    if (dRet != WN_SUCCESS)
-    {
-        ERR("WNetOpenEnum() failed: %x\n", dRet);
-        return FALSE;
-    }
-
-    lpRes = (LPNETRESOURCE)CoTaskMemAlloc(dSize);
-    if (!lpRes)
-    {
-        ERR("CoTaskMemAlloc() failed\n");
-        WNetCloseEnum(hEnum);
-        return FALSE;
-    }
-
-    do
-    {
-        dSize = 0x1000;
-        dCount = -1;
-
-        memset(lpRes, 0, dSize);
-        dRet = WNetEnumResource(hEnum, &dCount, lpRes, &dSize);
-        if (dRet == WN_SUCCESS || dRet == WN_MORE_DATA)
-        {
-            lpCur = lpRes;
-            for (; dCount; dCount--)
-            {
-                TRACE("lpRemoteName: %S\n", lpCur->lpRemoteName);
-
-                if ((lpCur->dwUsage & RESOURCEUSAGE_CONTAINER) == RESOURCEUSAGE_CONTAINER)
-                {
-                    TRACE("Found provider: %S\n", lpCur->lpProvider);
-                    EnumerateRec(lpCur);
-                }
-                else
-                {
-                    LPITEMIDLIST pidl;
-
-#ifdef HACKY_UNC_PATHS
-                    pidl = ILCreateFromNetworkPlaceW(lpCur->lpRemoteName);
-#endif
-                    if (pidl != NULL)
-                        bRet = AddToEnumList(pidl);
-                    else
-                    {
-                        ERR("ILCreateFromPathW() failed\n");
-                        bRet = FALSE;
-                        break;
-                    }
-                }
-
-                lpCur++;
-            }
-        }
-    } while (dRet != WN_NO_MORE_ENTRIES);
-
-    CoTaskMemFree(lpRes);
-    WNetCloseEnum(hEnum);
-
-    TRACE("Done: %u\n", bRet);
-
-    return bRet;
-}
-
-BOOL CNetFolderEnum::CreateMyCompEnumList(DWORD dwFlags)
-{
-    BOOL bRet = TRUE;
-
-    TRACE("(%p)->(flags=0x%08x)\n", this, dwFlags);
-
-    /* enumerate the folders */
-    if (dwFlags & SHCONTF_FOLDERS)
-    {
-        bRet = EnumerateRec(NULL);
-    }
-
-    return bRet;
+    if (!(dwFlags & SHCONTF_FOLDERS))
+        return S_OK;
+    if (Server[0])
+        return AddShares(hwndOwner, Server);
+    AddServers(NULL);
+    return S_OK;
 }
 
 /**************************************************************************
@@ -242,6 +254,7 @@ HRESULT WINAPI CNetFolder::CallBack(IShellFolder *psf, HWND hwndOwner, IDataObje
 CNetFolder::CNetFolder()
 {
     pidlRoot = NULL;
+    m_Server[0] = 0;
 }
 
 CNetFolder::~CNetFolder()
@@ -256,38 +269,80 @@ CNetFolder::~CNetFolder()
 HRESULT WINAPI CNetFolder::ParseDisplayName(HWND hwndOwner, LPBC pbcReserved, LPOLESTR lpszDisplayName,
         DWORD *pchEaten, PIDLIST_RELATIVE *ppidl, DWORD *pdwAttributes)
 {
-    HRESULT hr = E_INVALIDARG;
-#ifdef HACKY_UNC_PATHS
-    /* FIXME: the code below is an ugly hack */
+    WCHAR Root[MAX_PATH], Server[MAX_PATH];
+    CStringW FullName;
+    PCWSTR Rest;
+    HRESULT hr;
 
-    /* Can we use a CFSFolder on that path? */
-    DWORD attrs = GetFileAttributes(lpszDisplayName);
-    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY))
-    {
-        if (pchEaten)
-            *pchEaten = 0;        /* strange but like the original */
-
-        /* YES WE CAN */
-
-        /* Create our hacky pidl */
-        LPITEMIDLIST pidl = ILCreateFromNetworkPlaceW(lpszDisplayName);
-
-        *ppidl = pidl;
-        if (pdwAttributes)
-            *pdwAttributes = SFGAO_FILESYSTEM | SFGAO_CANLINK | SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
-        return S_OK;
-    }
-#endif
-
-    TRACE("(%p)->(HWND=%p,%p,%p=%s,%p,pidl=%p,%p)\n", this,
-          hwndOwner, pbcReserved, lpszDisplayName, debugstr_w (lpszDisplayName),
+    TRACE("(%p)->(HWND=%p,%p,%s,%p,pidl=%p,%p)\n", this, hwndOwner, pbcReserved, debugstr_w(lpszDisplayName),
           pchEaten, ppidl, pdwAttributes);
 
-    *ppidl = 0;
+    if (!ppidl)
+        return E_INVALIDARG;
+    *ppidl = NULL;
+    if (!lpszDisplayName)
+        return E_INVALIDARG;
+    if (pchEaten)
+        *pchEaten = 0;        /* strange but like the original */
 
-    TRACE("(%p)->(-- ret=0x%08x)\n", this, hr);
+    if (m_Server[0] && !PathIsUNCW(lpszDisplayName))
+        FullName.Format(L"%s\\%s", m_Server, lpszDisplayName);
+    else
+        FullName = lpszDisplayName;
+    if (!NetSplitName(FullName, Root, _countof(Root), &Rest))
+        return E_INVALIDARG;
+    StringCchCopyNW(Server, _countof(Server), Root, 2 + wcscspn(Root + 2, L"\\"));
+    if (m_Server[0] && (lstrcmpiW(Server, m_Server) || NetIsServerName(Root)))
+        return E_INVALIDARG;
 
-    return hr;
+    if (SHIsFileSysBindCtx(pbcReserved, NULL) != S_OK)
+    {
+        if (NetIsServerName(Root))
+        {
+            DWORD Error = NetFindServer(Root);
+            if (Error != NO_ERROR)
+                return HRESULT_FROM_WIN32(Error);
+        }
+        else if (GetFileAttributesW(Root) == INVALID_FILE_ATTRIBUTES)
+        {
+            DWORD Error = GetLastError();
+            return HRESULT_FROM_WIN32(Error == ERROR_BAD_NETPATH ? ERROR_BAD_NET_NAME : Error);
+        }
+    }
+
+    CComHeapPtr<ITEMIDLIST> pidl(NetItemCreate(m_Server[0] ? Root : Server));
+    if (!pidl)
+        return E_OUTOFMEMORY;
+    if (!m_Server[0] && !NetIsServerName(Root))
+    {
+        CComHeapPtr<ITEMIDLIST> pidlShare(NetItemCreate(Root));
+        if (!pidlShare)
+            return E_OUTOFMEMORY;
+        hr = SHILAppend(pidlShare.Detach(), &pidl.m_pData);
+        if (FAILED(hr))
+            return hr;
+    }
+    if (Rest[0])
+    {
+        CComPtr<IShellFolder> psfShare;
+        CComHeapPtr<ITEMIDLIST> pidlRest;
+
+        hr = BindToObject(pidl, pbcReserved, IID_PPV_ARG(IShellFolder, &psfShare));
+        if (SUCCEEDED(hr))
+            hr = psfShare->ParseDisplayName(hwndOwner, pbcReserved, const_cast<PWSTR>(Rest), NULL, &pidlRest, pdwAttributes);
+        if (SUCCEEDED(hr))
+            hr = SHILAppend(pidlRest.Detach(), &pidl.m_pData);
+        if (FAILED(hr))
+            return hr;
+    }
+    else if (pdwAttributes)
+    {
+        PCUITEMID_CHILD pidlLast = ILFindLastID(pidl);
+        if (*pdwAttributes)
+            GetAttributesOf(1, &pidlLast, pdwAttributes);
+    }
+    *ppidl = pidl.Detach();
+    return S_OK;
 }
 
 /**************************************************************************
@@ -295,7 +350,7 @@ HRESULT WINAPI CNetFolder::ParseDisplayName(HWND hwndOwner, LPBC pbcReserved, LP
 */
 HRESULT WINAPI CNetFolder::EnumObjects(HWND hwndOwner, DWORD dwFlags, LPENUMIDLIST *ppEnumIDList)
 {
-    return ShellObjectCreatorInit<CNetFolderEnum>(hwndOwner, dwFlags, IID_PPV_ARG(IEnumIDList, ppEnumIDList));
+    return ShellObjectCreatorInit<CNetFolderEnum>(hwndOwner, dwFlags, (PCWSTR)m_Server, IID_PPV_ARG(IEnumIDList, ppEnumIDList));
 }
 
 /**************************************************************************
@@ -303,17 +358,17 @@ HRESULT WINAPI CNetFolder::EnumObjects(HWND hwndOwner, DWORD dwFlags, LPENUMIDLI
 */
 HRESULT WINAPI CNetFolder::BindToObject(PCUIDLIST_RELATIVE pidl, LPBC pbcReserved, REFIID riid, LPVOID *ppvOut)
 {
-#ifdef HACKY_UNC_PATHS
-    /* Create the target folder info */
     PERSIST_FOLDER_TARGET_INFO pfti = {0};
+    PCWSTR Name = NetItemName(pidl);
+
+    if (!Name)
+        return E_INVALIDARG;
+    if (NetIsServerName(Name))
+        return SHELL32_BindToSF(pidlRoot, NULL, pidl, &CLSID_NetworkPlaces, riid, ppvOut);
     pfti.dwAttributes = -1;
     pfti.csidl = -1;
-    StringCchCopyW(pfti.szTargetParsingName, MAX_PATH, (WCHAR*)pidl->mkid.abID);
-
+    StringCchCopyW(pfti.szTargetParsingName, _countof(pfti.szTargetParsingName), Name);
     return SHELL32_BindToSF(pidlRoot, &pfti, pidl, &CLSID_ShellFSFolder, riid, ppvOut);
-#else
-    return E_NOTIMPL;
-#endif
 }
 
 /**************************************************************************
@@ -334,7 +389,18 @@ HRESULT WINAPI CNetFolder::BindToStorage(PCUIDLIST_RELATIVE pidl, LPBC pbcReserv
 
 HRESULT WINAPI CNetFolder::CompareIDs(LPARAM lParam, PCUIDLIST_RELATIVE pidl1, PCUIDLIST_RELATIVE pidl2)
 {
-    return E_NOTIMPL;
+    PCWSTR Name1 = NetItemName(pidl1), Name2 = NetItemName(pidl2);
+
+    if (!Name1 || !Name2)
+        return E_INVALIDARG;
+    int Result = lstrcmpiW(Name1, Name2);
+    if (Result && LOWORD(lParam) == COLUMN_NAME)
+        Result = StrCmpLogicalW(Name1, Name2);
+    else if (Result && LOWORD(lParam) == COLUMN_COMMENTS)
+        Result = StrCmpLogicalW(NetItemComment(pidl1), NetItemComment(pidl2));
+    if (Result)
+        return MAKE_COMPARE_HRESULT(Result);
+    return SHELL32_CompareChildren(this, lParam, pidl1, pidl2);
 }
 
 /**************************************************************************
@@ -376,37 +442,28 @@ HRESULT WINAPI CNetFolder::CreateViewObject(HWND hwndOwner, REFIID riid, LPVOID 
 */
 HRESULT WINAPI CNetFolder::GetAttributesOf(UINT cidl, PCUITEMID_CHILD_ARRAY apidl, DWORD *rgfInOut)
 {
-    static const DWORD dwNethoodAttributes =
-        SFGAO_STORAGE | SFGAO_HASPROPSHEET | SFGAO_STORAGEANCESTOR |
-        SFGAO_FILESYSANCESTOR | SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_HASSUBFOLDER | SFGAO_CANRENAME | SFGAO_CANDELETE;
-    HRESULT hr = S_OK;
+    static const DWORD dwNetworkAttributes =
+        SFGAO_STORAGE | SFGAO_HASPROPSHEET | SFGAO_STORAGEANCESTOR | SFGAO_FILESYSANCESTOR | SFGAO_FOLDER |
+        SFGAO_HASSUBFOLDER | SFGAO_CANRENAME | SFGAO_CANDELETE;
 
-    TRACE("(%p)->(cidl=%d apidl=%p mask=%p (0x%08x))\n", this,
-          cidl, apidl, rgfInOut, rgfInOut ? *rgfInOut : 0);
+    TRACE("(%p)->(cidl=%d apidl=%p mask=%p (0x%08x))\n", this, cidl, apidl, rgfInOut, rgfInOut ? *rgfInOut : 0);
 
-    if (!rgfInOut)
+    if (!rgfInOut || (cidl && !apidl))
         return E_INVALIDARG;
-    if (cidl && !apidl)
-        return E_INVALIDARG;
-
     if (*rgfInOut == 0)
         *rgfInOut = ~0;
-
-    if(cidl == 0)
-        *rgfInOut = dwNethoodAttributes;
-    else
+    if (cidl == 0)
+        *rgfInOut &= m_Server[0] ? NET_SERVER_ATTRIBUTES : dwNetworkAttributes;
+    for (UINT i = 0; i < cidl; i++)
     {
-        /* FIXME: Implement when enumerating items is implemented */
-#ifdef HACKY_UNC_PATHS
-        *rgfInOut = SFGAO_FILESYSTEM | SFGAO_CANLINK | SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
-#endif
+        PCWSTR Name = NetItemName(apidl[i]);
+
+        if (!Name)
+            return E_INVALIDARG;
+        *rgfInOut &= NetIsServerName(Name) ? NET_SERVER_ATTRIBUTES : NET_SHARE_ATTRIBUTES;
     }
-
-    /* make sure SFGAO_VALIDATE is cleared, some apps depend on that */
-    *rgfInOut &= ~SFGAO_VALIDATE;
-
-    TRACE("-- result=0x%08x\n", *rgfInOut);
-    return hr;
+    *rgfInOut &= ~SFGAO_VALIDATE;   /* some apps depend on that */
+    return S_OK;
 }
 
 /**************************************************************************
@@ -476,13 +533,21 @@ HRESULT WINAPI CNetFolder::GetUIObjectOf(HWND hwndOwner, UINT cidl, PCUITEMID_CH
 */
 HRESULT WINAPI CNetFolder::GetDisplayNameOf(PCUITEMID_CHILD pidl, DWORD dwFlags, LPSTRRET strRet)
 {
-    if (!strRet || !pidl || !pidl->mkid.cb)
-        return E_INVALIDARG;
+    PCWSTR Name = NetItemName(pidl), Leaf;
 
-#ifdef HACKY_UNC_PATHS
-    return SHSetStrRet(strRet, (LPCWSTR)pidl->mkid.abID);
-#endif
-    return E_NOTIMPL;
+    if (!strRet || !Name)
+        return E_INVALIDARG;
+    Leaf = NetItemLeaf(Name);
+    if (dwFlags & SHGDN_INFOLDER)
+        return SHSetStrRet(strRet, NetIsServerName(Name) && (dwFlags & SHGDN_FORPARSING) ? Name : Leaf);
+    if (dwFlags & (SHGDN_FORPARSING | SHGDN_FORADDRESSBAR))
+        return SHSetStrRet(strRet, Name);
+    if ((dwFlags & SHGDN_FOREDITING) || NetIsServerName(Name))
+        return SHSetStrRet(strRet, Leaf);
+
+    CStringW Text;
+    Text.Format(L"%s (%.*s)", Leaf, (int)(Leaf - Name - 1), Name);
+    return SHSetStrRet(strRet, Text);
 }
 
 /**************************************************************************
@@ -550,11 +615,8 @@ HRESULT WINAPI CNetFolder::GetDetailsOf(PCUITEMID_CHILD pidl, UINT iColumn, SHEL
         return SHSetStrRet(&psd->str, NetworkPlacesSFHeader[iColumn].colnameid);
 
     if (iColumn == COLUMN_NAME)
-        return GetDisplayNameOf(pidl, SHGDN_NORMAL, &psd->str);
-
-    FIXME("(%p)->(%p %i %p)\n", this, pidl, iColumn, psd);
-
-    return E_NOTIMPL;
+        return GetDisplayNameOf(pidl, SHGDN_INFOLDER, &psd->str);
+    return SHSetStrRet(&psd->str, iColumn == COLUMN_COMMENTS ? NetItemComment(pidl) : L"");
 }
 
 HRESULT WINAPI CNetFolder::MapColumnToSCID(UINT column, SHCOLUMNID *pscid)
@@ -574,7 +636,9 @@ HRESULT WINAPI CNetFolder::GetClassID(CLSID *lpClassId)
     if (!lpClassId)
         return E_POINTER;
 
-    *lpClassId = CLSID_NetworkPlaces;
+    static const CLSID CLSID_NetworkServer =
+        { 0xC0542A90, 0x4BF0, 0x11D1, { 0x83, 0xEE, 0x00, 0xA0, 0xC9, 0x0D, 0xC8, 0x49 } };
+    *lpClassId = m_Server[0] ? CLSID_NetworkServer : CLSID_NetworkPlaces;
 
     return S_OK;
 }
@@ -590,6 +654,12 @@ HRESULT WINAPI CNetFolder::Initialize(PCIDLIST_ABSOLUTE pidl)
         SHFree((LPVOID)pidlRoot);
 
     pidlRoot = ILClone(pidl);
+    if (!pidlRoot)
+        return E_OUTOFMEMORY;
+    PCWSTR Name = ILIsEmpty(pidlRoot) ? NULL : NetItemName(ILFindLastID(pidlRoot));
+    if (Name && NetIsServerName(Name))
+        return StringCchCopyW(m_Server, _countof(m_Server), Name);
+    m_Server[0] = 0;
     return S_OK;
 }
 

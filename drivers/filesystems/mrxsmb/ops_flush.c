@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client redirector
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     MRxFlush: one FLUSH on the handle of a file that was written
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *

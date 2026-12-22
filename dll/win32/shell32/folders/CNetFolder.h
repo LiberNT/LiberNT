@@ -34,6 +34,7 @@ class CNetFolder :
     private:
         /* both paths are parsible from the desktop */
         LPITEMIDLIST pidlRoot;  /* absolute pidl */
+        WCHAR m_Server[MAX_PATH];   /* empty for the folder of the network */
     public:
         CNetFolder();
         ~CNetFolder();

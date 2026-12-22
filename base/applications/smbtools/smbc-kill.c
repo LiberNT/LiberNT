@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB tools
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Terminate the SMB client engine (smbc.exe, a SYSTEM service) by image name
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
