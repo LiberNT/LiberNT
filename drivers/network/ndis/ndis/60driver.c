@@ -1909,6 +1909,60 @@ Ndis6IndicateNetPnPEvent(
     KeReleaseSpinLock(&Adapter->NdisMiniportBlock.Lock, OldIrql);
 }
 
+static VOID
+Ndis6ForwardSystemPower(
+    _In_ PLOGICAL_ADAPTER Adapter,
+    _In_ PIRP Irp)
+{
+    PoStartNextPowerIrp(Irp);
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    (VOID)PoCallDriver(Adapter->NdisMiniportBlock.NextDeviceObject, Irp);
+    Ndis6DereferenceAdapterLifecycle(Adapter);
+}
+
+static VOID NTAPI
+Ndis6SystemPowerFollowed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE PowerState,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK IoStatus)
+{
+    PIRP Irp = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(MinorFunction);
+
+    ASSERT(Irp != NULL);
+    if (!NT_SUCCESS(IoStatus->Status))
+        DbgPrint("NDIS6: the device did not go to D%u: 0x%08lx\n", (ULONG)PowerState.DeviceState - (ULONG)PowerDeviceD0, (ULONG)IoStatus->Status);
+    Ndis6ForwardSystemPower((PLOGICAL_ADAPTER)IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DeviceExtension, Irp);
+}
+
+/* NDIS owns the power policy of the adapter: it asks for the device state that goes with the state of the system. The caller referenced the adapter. */
+static NTSTATUS
+Ndis6FollowSystemPower(
+    _In_ PLOGICAL_ADAPTER Adapter,
+    _In_ PIRP Irp)
+{
+    POWER_STATE PowerState;
+    NTSTATUS Status;
+
+    ASSERT(Adapter->NdisMiniportBlock.PhysicalDeviceObject != NULL);
+    /* TODO: keep an adapter that may wake the system in the lowest state it can wake it from */
+    PowerState.DeviceState =
+        IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+    IoMarkIrpPending(Irp);
+    Status = PoRequestPowerIrp(Adapter->NdisMiniportBlock.PhysicalDeviceObject, IRP_MN_SET_POWER, PowerState,
+                               Ndis6SystemPowerFollowed, Irp, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        DbgPrint("NDIS6: no request for D%u: 0x%08lx\n", (ULONG)PowerState.DeviceState - (ULONG)PowerDeviceD0, (ULONG)Status);
+        Ndis6ForwardSystemPower(Adapter, Irp);
+    }
+    return STATUS_PENDING;
+}
+
 static NTSTATUS NTAPI
 Ndis6DispatchPower(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -1941,6 +1995,17 @@ Ndis6DispatchPower(
     {
         ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
         Ndis6CallMiniportShutdownEx(Adapter, NdisShutdownPowerOff);
+    }
+
+    if (Ext != NULL &&
+        Ext->Initialized &&
+        Stack->MinorFunction == IRP_MN_SET_POWER &&
+        Stack->Parameters.Power.Type == SystemPowerState &&
+        Stack->Parameters.Power.State.SystemState >= PowerSystemWorking &&
+        Stack->Parameters.Power.State.SystemState <= PowerSystemHibernate &&
+        Ndis6ReferenceAdapterLifecycle(Adapter))
+    {
+        return Ndis6FollowSystemPower(Adapter, Irp);
     }
 
     /* NDIS power sequencing has two separate contracts: Pause/Restart gates
@@ -1996,8 +2061,10 @@ Ndis6DispatchPower(
                 Ext->PowerIrp = NULL;
                 IoCopyCurrentIrpStackLocationToNext(Irp);
                 IoSetCompletionRoutine(Irp, Ndis6PowerCompletionRoutine, Adapter, TRUE, TRUE, TRUE);
+                IoMarkIrpPending(Irp);
                 PoStartNextPowerIrp(Irp);
-                return PoCallDriver(LowerDevice, Irp);
+                (VOID)PoCallDriver(LowerDevice, Irp);
+                return STATUS_PENDING;
             }
 
             DbgPrint("NDIS6: serialized power-up work unexpectedly busy at IRQL %lu\n", (ULONG)KeGetCurrentIrql());
