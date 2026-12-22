@@ -392,9 +392,13 @@ static
 NTSTATUS
 ObpRestartWalk(
     _Inout_ POBP_WALK Walk,
+    _In_ POBJECT_TYPE FoundType,
     _In_ PUNICODE_STRING ObjectName)
 {
-    if (Walk->Reparse == 0) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (Walk->Reparse == 0)
+    {
+        return FoundType == ObpSymbolicLinkObjectType ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_REPARSE_POINT_NOT_RESOLVED;
+    }
     Walk->Reparse--;
 
     if (ObjectName->Length == 0 ||
@@ -600,7 +604,7 @@ ObpLookupObjectName(
                             CheckMode, Attributes, ObjectName, ParseContext,
                             SecurityQos, LookupContext, FoundObject);
 
-        if (Status == STATUS_REPARSE) Status = ObpRestartWalk(&Walk, ObjectName);
+        if (Status == STATUS_REPARSE) Status = ObpRestartWalk(&Walk, FoundType, ObjectName);
         else if (Status == STATUS_REPARSE_OBJECT && *FoundObject == NULL)
             Status = STATUS_OBJECT_NAME_NOT_FOUND;
         else if (NT_SUCCESS(Status) && *FoundObject == NULL)
@@ -726,7 +730,7 @@ ObpLookupObjectName(
 
             if (Status == STATUS_REPARSE)
             {
-                Status = ObpRestartWalk(&Walk, ObjectName);
+                Status = ObpRestartWalk(&Walk, FoundType, ObjectName);
                 continue;
             }
 
