@@ -805,20 +805,20 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
     }
 
     // Check if the status flags have changed.
-    if (pJob->dwStatus != pJobInfo->Status)
+    if ((DWORD)InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) != pJobInfo->Status)
     {
         // Only add status flags that make sense.
         if (pJobInfo->Status & JOB_STATUS_PAUSED)
-            pJob->dwStatus |= JOB_STATUS_PAUSED;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
 
         if (pJobInfo->Status & JOB_STATUS_ERROR)
-            pJob->dwStatus |= JOB_STATUS_ERROR;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
 
         if (pJobInfo->Status & JOB_STATUS_OFFLINE)
-            pJob->dwStatus |= JOB_STATUS_OFFLINE;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_OFFLINE);
 
         if (pJobInfo->Status & JOB_STATUS_PAPEROUT)
-            pJob->dwStatus |= JOB_STATUS_PAPEROUT;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAPEROUT);
 
         *pdwFields |= NOTIFY_JOB_STATUS;
     }
@@ -951,20 +951,20 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
     }
 
     // Check if the status flags have changed.
-    if (pJob->dwStatus != pJobInfo->Status)
+    if ((DWORD)InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) != pJobInfo->Status)
     {
         // Only add status flags that make sense.
         if (pJobInfo->Status & JOB_STATUS_PAUSED)
-            pJob->dwStatus |= JOB_STATUS_PAUSED;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
 
         if (pJobInfo->Status & JOB_STATUS_ERROR)
-            pJob->dwStatus |= JOB_STATUS_ERROR;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
 
         if (pJobInfo->Status & JOB_STATUS_OFFLINE)
-            pJob->dwStatus |= JOB_STATUS_OFFLINE;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_OFFLINE);
 
         if (pJobInfo->Status & JOB_STATUS_PAPEROUT)
-            pJob->dwStatus |= JOB_STATUS_PAPEROUT;
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAPEROUT);
 
         *pdwFields |= NOTIFY_JOB_STATUS;
     }
@@ -978,6 +978,7 @@ Cleanup:
 BOOL WINAPI
 LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Command)
 {
+    BOOL bJobStateLockHeld = FALSE;
     DWORD dwErrorCode = ERROR_SUCCESS;
     DWORD dwFields = 0;
     PLOCAL_HANDLE pHandle;
@@ -996,6 +997,9 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
     }
 
     pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
+
+    LntEnterJobStateLock();
+    bJobStateLockHeld = TRUE;
 
     // Get the desired job.
     pJob = LookupElementSkiplist(&GlobalJobList, &JobId, NULL);
@@ -1043,6 +1047,9 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
     }
 
 Cleanup:
+    if (bJobStateLockHeld)
+        LntLeaveJobStateLock();
+
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
 }
@@ -1159,7 +1166,7 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
     if (dwAttributes == INVALID_FILE_ATTRIBUTES || dwAttributes & FILE_ATTRIBUTE_DIRECTORY)
         return ERROR_SPOOL_FILE_NOT_FOUND;
 
-    pJob->dwStatus &= ~JOB_STATUS_SPOOLING;
+    InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_SPOOLING);
 
     wcscpy(wcsrchr(wszFullPath, L'.'), L".SHD");
     WriteJobShadowFile(wszFullPath, pJob);
@@ -1181,6 +1188,7 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
 BOOL WINAPI
 LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
 {
+    BOOL bJobStateLockHeld = FALSE;
     DWORD dwErrorCode;
     PLOCAL_JOB pJob;
     PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hPrinter;
@@ -1196,6 +1204,9 @@ LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
     }
 
     pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
+
+    LntEnterJobStateLock();
+    bJobStateLockHeld = TRUE;
 
     // Check if the Job ID is valid.
     pJob = LookupElementSkiplist(&GlobalJobList, &dwJobID, NULL);
@@ -1222,6 +1233,9 @@ LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
     }
 
 Cleanup:
+    if (bJobStateLockHeld)
+        LntLeaveJobStateLock();
+
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
 }
@@ -1498,11 +1512,7 @@ FreeJob(PLOCAL_JOB pJob)
 
     TRACE("FreeJob(%p)\n", pJob);
 
-    // Remove the Job from both Job Lists.
-    DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
-    DeleteElementSkiplist(&GlobalJobList, pJob);
-
-    LntMarkJobDeleted(pJob);
+    LntEnterJobStateLock();
 
     pwszSHDFile = DllAllocSplMem(GetJobFilePath(L"SHD", 0, NULL));
     if (pwszSHDFile && GetJobFilePath(L"SHD", pJob->dwJobID, pwszSHDFile))
@@ -1511,6 +1521,15 @@ FreeJob(PLOCAL_JOB pJob)
         wcscpy(wcsrchr(pwszSHDFile, L'.'), L".SPL");
         DeleteFileW(pwszSHDFile);
     }
+
+    if (pwszSHDFile)
+        DllFreeSplMem(pwszSHDFile);
+
+    // Remove the Job from both Job Lists.
+    DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
+    DeleteElementSkiplist(&GlobalJobList, pJob);
+
+    LntMarkJobDeleted(pJob);
 
     // Free memory for the mandatory fields.
     DllFreeSplMem(pJob->pDevMode);
@@ -1532,4 +1551,6 @@ FreeJob(PLOCAL_JOB pJob)
 
     // Finally free the job structure itself.
     LntFreeJobWithState(pJob);
+
+    LntLeaveJobStateLock();
 }

@@ -19,6 +19,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     DWORD cchPortName;
     DWORD cchPrinterName;
     DWORD dwErrorCode;
+    DWORD dwJobState;
     HANDLE hPrintProcessor = NULL;
     PLOCAL_PRINT_PROCESSOR pPrintProcessor = pJob->pPrintProcessor;
     PRINTPROCESSOROPENDATA OpenData;
@@ -77,6 +78,20 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     if (LntWaitWhileJobPaused(pJob))
         return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
 
+    // Printing starts here.
+    for (;;)
+    {
+        dwJobState = LntMarkJobPrinting(pJob);
+        if (!dwJobState)
+            break;
+
+        if (dwJobState == JOB_STATUS_DELETING)
+            return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
+
+        if (LntWaitWhileJobPaused(pJob))
+            return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
+    }
+
     // Prepare the pDocumentName parameter.
     cchPrinterName = wcslen(OpenData.pPrinterName);
     pwszPrinterAndJob = DllAllocSplMem((cchPrinterName + cchJobAppendix + cchMaxJobIdDigits + 1) * sizeof(WCHAR));
@@ -91,9 +106,6 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     CopyMemory(&pwszPrinterAndJob[cchPrinterName], wszJobAppendix, cchJobAppendix * sizeof(WCHAR));
     _ultow(OpenData.JobId, &pwszPrinterAndJob[cchPrinterName + cchJobAppendix], 10);
 
-    // Printing starts here.
-    LntMarkJobPrinting(pJob);
-
     // Print the document.
     // Note that pJob is freed after this function, so we may not access it anymore.
     if (!pPrintProcessor->pfnPrintDocumentOnPrintProcessor(hPrintProcessor, pwszPrinterAndJob))
@@ -107,7 +119,10 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     }
 
     // Close the Print Processor.
+    LntEnterJobStateLock();
+    LntWithdrawJobPrintProcessor(pJob, OpenData.JobId);
     pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
+    LntLeaveJobStateLock();
     hPrintProcessor = NULL;
 
     // Delete the spool file.
@@ -128,8 +143,10 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 Cleanup:
     if (hPrintProcessor)
     {
+        LntEnterJobStateLock();
         LntWithdrawJobPrintProcessor(pJob, OpenData.JobId);
         pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
+        LntLeaveJobStateLock();
     }
 
     if (pwszPrinterPort)

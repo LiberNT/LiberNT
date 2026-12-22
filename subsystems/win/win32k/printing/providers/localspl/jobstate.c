@@ -15,6 +15,26 @@ typedef struct _LNT_JOB_WITH_STATE
 }
 LNT_JOB_WITH_STATE, *PLNT_JOB_WITH_STATE;
 
+static CRITICAL_SECTION LntJobStateLock;
+
+VOID
+LntInitializeJobState(VOID)
+{
+    InitializeCriticalSection(&LntJobStateLock);
+}
+
+VOID
+LntEnterJobStateLock(VOID)
+{
+    EnterCriticalSection(&LntJobStateLock);
+}
+
+VOID
+LntLeaveJobStateLock(VOID)
+{
+    LeaveCriticalSection(&LntJobStateLock);
+}
+
 PLOCAL_JOB
 LntAllocateJobWithState(VOID)
 {
@@ -135,25 +155,48 @@ LntPublishJobPrintProcessor(PLOCAL_JOB pJob, HANDLE hPrintProcessor)
 VOID
 LntWithdrawJobPrintProcessor(PLOCAL_JOB pJob, DWORD dwJobId)
 {
+    LntEnterJobStateLock();
     if (LookupElementSkiplist(&GlobalJobList, &dwJobId, NULL) == pJob)
         InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, NULL);
+    LntLeaveJobStateLock();
 }
 
-VOID
+DWORD
 LntMarkJobPrinting(PLOCAL_JOB pJob)
 {
-    InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PRINTING);
+    LONG lStatus;
+
+    for (;;)
+    {
+        lStatus = InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0);
+        if (lStatus & JOB_STATUS_DELETING)
+            return JOB_STATUS_DELETING;
+
+        if (lStatus & JOB_STATUS_PAUSED)
+            return JOB_STATUS_PAUSED;
+
+        if (InterlockedCompareExchange((PLONG)&pJob->dwStatus,
+                                       lStatus | JOB_STATUS_PRINTING,
+                                       lStatus) == lStatus)
+        {
+            break;
+        }
+    }
+
     NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
+    return 0;
 }
 
 VOID
 LntMarkJobPrintError(PLOCAL_JOB pJob, DWORD dwJobId)
 {
+    LntEnterJobStateLock();
     if (LookupElementSkiplist(&GlobalJobList, &dwJobId, NULL) == pJob)
     {
         InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PRINTING);
         InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
     }
+    LntLeaveJobStateLock();
 }
 
 DWORD
@@ -162,6 +205,10 @@ LntCancelJobBeforePrinting(PLOCAL_JOB pJob, HANDLE hPrintProcessor, PWSTR pwszPr
     PLOCAL_PRINT_PROCESSOR pPrintProcessor = pJob->pPrintProcessor;
     PWSTR pwszSPLFile;
 
+    LntEnterJobStateLock();
+
+    InterlockedCompareExchangePointer((PVOID*)&pJob->pPrinter->pPort->pNextJobToProcess, NULL, pJob);
+    LntWithdrawJobPrintProcessor(pJob, dwJobId);
     pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
 
     pwszSPLFile = DllAllocSplMem(GetJobFilePath(L"SPL", 0, NULL));
@@ -176,6 +223,8 @@ LntCancelJobBeforePrinting(PLOCAL_JOB pJob, HANDLE hPrintProcessor, PWSTR pwszPr
 
     if (pwszPrinterPort)
         DllFreeSplMem(pwszPrinterPort);
+
+    LntLeaveJobStateLock();
 
     return ERROR_PRINT_CANCELLED;
 }
