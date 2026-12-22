@@ -9,6 +9,8 @@
  */
 
 #include "pci.h"
+#include "msi_window.h"
+#include <libernt/hal/msi.h>
 
 #include <initguid.h>
 #include <devpkey.h>
@@ -1074,6 +1076,101 @@ PciPdoRequirementsListHasMessageInterrupt(
 }
 
 static
+BOOLEAN
+PciPdoQueryMsiDoorbellAddress(
+    _Out_ PULONGLONG DoorbellAddress)
+{
+    *DoorbellAddress = 0;
+
+#if (NTDDI_VERSION >= NTDDI_WIN7)
+    {
+        HAL_MESSAGE_ROUTING_INFO RoutingInfo;
+        NTSTATUS Status;
+        ULONG AllocatedVector;
+        ULONGLONG Address;
+
+        RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
+        RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
+        RoutingInfo.Flags = HAL_MSI_ROUTING_ALLOCATE_VECTOR;
+        RoutingInfo.TargetProcessors = KeQueryActiveProcessors();
+        RoutingInfo.MessageCount = 1;
+
+        Status = HalGetMessageRoutingInfo(&RoutingInfo);
+        if (!NT_SUCCESS(Status))
+            return FALSE;
+
+        AllocatedVector = RoutingInfo.Vector;
+        Address = (ULONGLONG)RoutingInfo.MessageAddress.QuadPart;
+
+        RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
+        RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
+        RoutingInfo.Flags = HAL_MSI_ROUTING_RELEASE_VECTOR;
+        RoutingInfo.MessageCount = 1;
+        RoutingInfo.Vector = AllocatedVector;
+        (VOID)HalGetMessageRoutingInfo(&RoutingInfo);
+
+        if (Address == 0)
+            return FALSE;
+
+        *DoorbellAddress = Address;
+        return TRUE;
+    }
+#else
+    return FALSE;
+#endif
+}
+
+static
+BOOLEAN
+PciPdoMsiDoorbellBlockedByMemoryWindow(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_reads_opt_(BaseDescriptorCount) const IO_RESOURCE_DESCRIPTOR *BaseDescriptors,
+    _In_ ULONG BaseDescriptorCount,
+    _Out_ PULONGLONG DoorbellAddress,
+    _Out_ PBOOLEAN BlockedByBridge)
+{
+    ULONGLONG Address = 0;
+    PPDO_DEVICE_EXTENSION CurrentExtension;
+    ULONG Depth = 0;
+
+    *DoorbellAddress = 0;
+    *BlockedByBridge = FALSE;
+
+    if (!DeviceExtension || !PciPdoQueryMsiDoorbellAddress(&Address))
+        return FALSE;
+
+    *DoorbellAddress = Address;
+
+    if (PciIoResourceDescriptorsOverlapAddress(BaseDescriptors, BaseDescriptorCount, Address))
+        return TRUE;
+
+    CurrentExtension = DeviceExtension;
+    while (CurrentExtension && CurrentExtension->Fdo && Depth < 256)
+    {
+        PFDO_DEVICE_EXTENSION CurrentFdoExtension =
+            (PFDO_DEVICE_EXTENSION)CurrentExtension->Fdo->DeviceExtension;
+        PPDO_DEVICE_EXTENSION BridgePdo;
+        PCI_COMMON_CONFIG BridgeConfig;
+
+        if (!CurrentFdoExtension || !CurrentFdoExtension->ParentPdo)
+            break;
+
+        BridgePdo = CurrentFdoExtension->ParentPdo;
+        if (PciPdoGetBusData(BridgePdo, &BridgeConfig, PCI_COMMON_HDR_LENGTH) >= PCI_COMMON_HDR_LENGTH &&
+            PciType1BridgeMemoryWindowContainsAddress(&BridgeConfig, Address))
+        {
+            *BlockedByBridge = TRUE;
+            return TRUE;
+        }
+
+        CurrentExtension = BridgePdo;
+        Depth++;
+    }
+
+    return FALSE;
+}
+
+static
 VOID
 PciPdoDetermineInterruptPolicy(
     _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
@@ -1304,6 +1401,23 @@ PciPdoNeedsMessageInterruptRequirementsRefresh(
         return FALSE;
     if (PciPdoRequirementsListHasMessageInterrupt(DeviceNode->ResourceRequirements))
         return FALSE;
+
+    if (HasLegacyResource)
+    {
+        ULONGLONG MsiDoorbell = 0;
+        BOOLEAN BlockedByBridge = FALSE;
+
+        if (PciPdoMsiDoorbellBlockedByMemoryWindow(DeviceExtension,
+                                                   NULL,
+                                                   0,
+                                                   &MsiDoorbell,
+                                                   &BlockedByBridge) ||
+            (MsiDoorbell != 0 &&
+             PciCmResourceListOverlapsAddress(EffectiveResources, MsiDoorbell)))
+        {
+            return FALSE;
+        }
+    }
 
     /*
      * The MSI policy can arrive from DDInstall.HW after the initial resource
@@ -3479,6 +3593,32 @@ PdoQueryResourceRequirements(
             MsiOption = FALSE;
         if (!AllowMsix)
             MsixOption = FALSE;
+    }
+
+    if ((MsiOption || MsixOption) && LegacyOption)
+    {
+        ULONGLONG MsiDoorbell = 0;
+        BOOLEAN BlockedByBridge = FALSE;
+
+        if (PciPdoMsiDoorbellBlockedByMemoryWindow(DeviceExtension,
+                                                   BaseDescriptors,
+                                                   BaseDescriptorCount,
+                                                   &MsiDoorbell,
+                                                   &BlockedByBridge))
+        {
+            DPRINT1("PCI PDO: Disabling MSI/MSI-X for %u:%02x:%02x.%u "
+                    "(MSI doorbell 0x%I64x overlaps %s memory window); "
+                    "falling back to INTx line %u\n",
+                    Segment,
+                    (UCHAR)DeviceExtension->PciDevice->BusNumber,
+                    DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber,
+                    DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber,
+                    MsiDoorbell,
+                    BlockedByBridge ? "upstream bridge" : "device BAR",
+                    LegacyLine);
+            MsiOption = FALSE;
+            MsixOption = FALSE;
+        }
     }
 
     if ((BaseDescriptorCount == 0) && !MsixOption && !MsiOption && !LegacyOption)
