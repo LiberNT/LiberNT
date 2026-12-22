@@ -75,13 +75,12 @@ START_TEST(UncCopyFileW)
     ok(Result == FALSE, "CopyFileW(missing source) succeeded\n");
     ok(Error == ERROR_FILE_NOT_FOUND, "CopyFileW(missing source) returned error %lu, expected ERROR_FILE_NOT_FOUND(2)\n", Error);
 
-    /* M1a: the local destination exists: ERROR_ALREADY_EXISTS (183) */
     ok(UncJoin(Remote, _countof(Remote), L"hello.txt"), "build the path of hello.txt\n");
     SetLastError(0xdeadbeef);
     Result = CopyFileW(Remote, Local, TRUE);
     Error = GetLastError();
     ok(Result == FALSE, "CopyFileW onto an existing local file succeeded\n");
-    ok(Error == ERROR_ALREADY_EXISTS, "CopyFileW onto an existing local file returned error %lu, expected ERROR_ALREADY_EXISTS(183)\n", Error);
+    ok(Error == ERROR_FILE_EXISTS, "CopyFileW onto an existing local file returned error %lu, expected ERROR_FILE_EXISTS(80)\n", Error);
 
     if (!UncShareIsWritable(Root))
     {
@@ -98,12 +97,11 @@ START_TEST(UncCopyFileW)
     ok(Result != FALSE, "CopyFileW(local to share) failed: %lu\n", Error);
     ok(FileSize(Remote) == UNC_HELLO_SIZE, "the remote copy is %lu bytes, expected %lu\n", FileSize(Remote), (DWORD)UNC_HELLO_SIZE);
 
-    /* lane A: the existing remote destination is ERROR_ALREADY_EXISTS (183) */
     SetLastError(0xdeadbeef);
     Result = CopyFileW(Local, Remote, TRUE);
     Error = GetLastError();
     ok(Result == FALSE, "CopyFileW onto an existing remote file succeeded\n");
-    ok(Error == ERROR_ALREADY_EXISTS, "CopyFileW onto an existing remote file returned error %lu, expected ERROR_ALREADY_EXISTS(183)\n", Error);
+    ok(Error == ERROR_FILE_EXISTS, "CopyFileW onto an existing remote file returned error %lu, expected ERROR_FILE_EXISTS(80)\n", Error);
 
     /* lane A: a 200 byte local file written to the share copies byte for byte */
     for (i = 0; i < sizeof(Buffer); i++)
