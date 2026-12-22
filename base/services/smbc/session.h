@@ -10,6 +10,8 @@
 struct smb2_context;
 struct smb2_pdu;
 
+#define SMBC_LOCKS_HERE 64          /* of an open; with more of them the server looks after all */
+
 typedef struct _SMBC_TREE {
     WCHAR Share[SMBC_MAX_NAME + 1];
     UINT32 TreeId;
@@ -51,6 +53,7 @@ typedef struct _SMBC_HELD {
     ULONGLONG Until;
     PSMBC_DATA Data;
     BOOL Durable;
+    BOOL Alone;
     UCHAR CreateGuid[16];
 } SMBC_HELD, *PSMBC_HELD;
 
@@ -68,12 +71,13 @@ typedef struct _SMBC_NAMES {
 
 struct _SMB2_LOCK_ELEMENT;
 
-/* a byte range an open has locked on the server (locks.c) */
+/* a byte range an open has locked */
 typedef struct _SMBC_LOCK {
     struct _SMBC_LOCK *Next;
     ULONGLONG Offset;
     ULONGLONG Length;
     BOOL Exclusive;
+    BOOL There;                     /* the server knows it, or may know it */
 } SMBC_LOCK, *PSMBC_LOCK;
 
 /* Link, Listed and References belong to the table; what follows Lock belongs to Lock */
@@ -161,6 +165,8 @@ typedef struct _SMBC_OPEN {
     BOOL Direct;                    /* the caller wants the data of the server */
     BOOL Locked;                    /* a byte range of it was locked: closing it is what unlocks */
     PSMBC_LOCK Locks;               /* under the lock of the tables */
+    BOOL Alone;                     /* the only open of a file that no other client writes: its locks stay here */
+    ULONG Locking;                  /* requests for locks that the server has not answered */
 } SMBC_OPEN, *PSMBC_OPEN;
 
 /* one upcall of the driver, from the reader loop to its completion: the driver may call it off at any time */
@@ -202,6 +208,12 @@ PSMBC_OPEN SmbcOpensStale(PSMBC_SESSION Session);
 BOOL SmbcOpenReadLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length);
 VOID SmbcOpenLocksFree(PSMBC_LOCK Locks);
 VOID SmbcOpenLocksDone(PSMBC_OPEN Open, const struct _SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare);
+BOOL SmbcOpenLocksHere(PSMBC_OPEN Open, const struct _SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare);
+BOOL SmbcOpenWriteShared(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length);
+ULONG SmbcOpenLocksTake(PSMBC_OPEN Open, struct _SMB2_LOCK_ELEMENT *Elements);
+PSMBC_OPEN SmbcOpensAlone(PSMBC_SESSION Session, const UCHAR *LeaseKey);
+BOOL SmbcOpensOthers(PSMBC_OPEN Open);
+VOID SmbcOpensGiveUp(PSMBC_SESSION Session);
 VOID SmbcOpensChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
 BOOL SmbcOpensMayChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
 
@@ -215,6 +227,13 @@ NTSTATUS SmbcOpenEnter(PSMB2_UPCALL_HEADER Upcall, PSMBC_OPEN *Open);
 VOID SmbcOpenLeave(PSMBC_OPEN Open);
 VOID SmbcConnectionLeave(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb);
 DWORD SmbcCommandBudget(PSMB2_UPCALL_HEADER Upcall);
+
+/* locks.c: the caller holds Session->Lock */
+struct smb2_lease_break_acknowledgement;
+NTSTATUS SmbcLocksSend(PSMBC_OPEN Open, DWORD TimeoutMs);
+NTSTATUS SmbcLocksYield(PSMBC_SESSION Session, const UCHAR *LeaseKey, DWORD TimeoutMs);
+BOOL SmbcLocksBreak(PSMBC_OPEN Open, const struct smb2_lease_break_acknowledgement *Answer);
+VOID SmbcLeaseAnswer(PSMBC_SESSION Session, UINT32 TreeId, const struct smb2_lease_break_acknowledgement *Answer);
 
 /* durable.c: files that outlive their connection; the caller holds Session->Lock */
 NTSTATUS SmbcOpenRestore(PSMBC_OPEN Open, DWORD TimeoutMs);

@@ -183,13 +183,22 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
         SmbcOpenLocksFree(Spare);
         return Status;
     }
-    memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
-    RtlZeroMemory(&Cb, sizeof(Cb));
-    Status = SmbcConnectionCommand(Open->Session,
-                                   smb2_cmd_lock_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb), &Cb,
-                                   SmbcCommandBudget(Upcall), TRUE);
-    if (Status == SMBC_STATUS_SUCCESS)
-        SmbcOpenLocksDone(Open, (const SMB2_LOCK_ELEMENT *)Request.locks, Request.lock_count, &Spare);
+    if (!SmbcOpenLocksHere(Open, (const SMB2_LOCK_ELEMENT *)Request.locks, Request.lock_count, &Spare))
+    {
+        Status = SmbcLocksSend(Open, SmbcCommandBudget(Upcall));
+        if (Status == SMBC_STATUS_SUCCESS)
+        {
+            memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
+            RtlZeroMemory(&Cb, sizeof(Cb));
+            Open->Locking++;
+            Status = SmbcConnectionCommand(Open->Session,
+                                           smb2_cmd_lock_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
+                                           &Cb, SmbcCommandBudget(Upcall), TRUE);
+            Open->Locking--;
+        }
+        if (Status == SMBC_STATUS_SUCCESS)
+            SmbcOpenLocksDone(Open, (const SMB2_LOCK_ELEMENT *)Request.locks, Request.lock_count, &Spare);
+    }
     SmbcOpenLocksFree(Spare);
     Open->Locked = TRUE;
     /* the owner of a lock reads what the file holds now */

@@ -175,6 +175,14 @@ SmbcEngineControl(PSMB2_UPCALL_HEADER Upcall, const SMB2_FSCTL_PARAMS *Params, P
     RtlZeroMemory(&Cb, sizeof(Cb));
     Cb.Buffer = Buffer;
     Cb.Capacity = Params->OutputLength;
+    /* the request may use the file's data */
+    if (Open->Locks != NULL)
+        Status = SmbcLocksSend(Open, SmbcCommandBudget(Upcall));
+    if (Status != SMBC_STATUS_SUCCESS)
+    {
+        SmbcOpenLeave(Open);
+        return Status;
+    }
     Status = SmbcConnectionCommand(Open->Session,
                                    smb2_cmd_ioctl_raw_async(Open->Session->Ctx, &Request, SmbcControlCallback, &Cb),
                                    &Cb.Core, SmbcCommandBudget(Upcall), TRUE);

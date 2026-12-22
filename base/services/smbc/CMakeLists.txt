@@ -19,6 +19,7 @@ list(APPEND SOURCE
     held.c
     data.c
     durable.c
+    locks.c
     snapshot.c
     snapshot.h
     names.c

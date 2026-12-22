@@ -242,6 +242,7 @@ SmbcHeldKeep(PSMBC_OPEN Open)
     memcpy(Held->LeaseKey, Open->LeaseKey, sizeof(Held->LeaseKey));
     Held->Params = Open->Params;
     Held->Durable = Open->Durable;
+    Held->Alone = Open->Alone;
     memcpy(Held->CreateGuid, Open->CreateGuid, sizeof(Held->CreateGuid));
     Held->Create = Open->Create;
     Held->Data = Open->Data;
@@ -386,37 +387,49 @@ SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_leas
 {
     PSMBC_SESSION Session = smb2_get_opaque(Ctx);
     struct smb2_lease_break_acknowledgement Answer;
-    struct smb2_pdu *Pdu;
     PSMBC_HELD Held, Next;
     PSMBC_LEASING Leasing;
+    PSMBC_OPEN Alone;
     UINT32 TreeId = 0;
+    BOOL Wait, Reads;
+    ULONG New;
 
     *Level = SMB2_OPLOCK_LEVEL_NONE;
     *State = SMB2_LEASE_STATE_NO_AUTO_ACK;
     if (Status != SMBC_STATUS_SUCCESS || Break == NULL || Break->break_type != SMB2_BREAK_TYPE_LEASE_NOTIFICATION ||
         Session == NULL)
         return;
+    New = Break->lock.lease.new_lease_state;
+    /* the other one reads: what is known here stays true, and what is open may stay open */
+    Reads = (New & (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING)) ==
+            (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING);
     for (Held = Session->Held; Held != NULL; Held = Next)
     {
         Next = Held->Next;
         if (memcmp(Held->LeaseKey, Break->lock.lease.lease_key, sizeof(Held->LeaseKey)) == 0)
         {
             TreeId = Held->TreeId;
-            SmbcHeldClose(Session, Held);
+            Held->Alone = FALSE;
+            if (!Reads)
+                SmbcHeldClose(Session, Held);
         }
     }
     for (Leasing = Session->Leasings; Leasing != NULL; Leasing = Leasing->Next)
         if (memcmp(Leasing->Key, Break->lock.lease.lease_key, sizeof(Leasing->Key)) == 0)
-            Leasing->State = SMB2_LEASE_NONE;
-    SmbcOpensUnlease(Session, Break->lock.lease.lease_key, Break->lock.lease.new_lease_state, &TreeId);
-    if (!(Break->lock.lease.flags & SMB2_NOTIFY_BREAK_LEASE_FLAG_ACK_REQUIRED))
-        return;
+            Leasing->State = Reads ? Leasing->State & New : SMB2_LEASE_NONE;
+    SmbcOpensUnlease(Session, Break->lock.lease.lease_key, New, &TreeId);
+    Wait = (Break->lock.lease.flags & SMB2_NOTIFY_BREAK_LEASE_FLAG_ACK_REQUIRED) != 0;
     RtlZeroMemory(&Answer, sizeof(Answer));
     memcpy(Answer.lease_key, Break->lock.lease.lease_key, sizeof(Answer.lease_key));
-    Answer.lease_state = Break->lock.lease.new_lease_state;
-    if (TreeId != 0)
-        smb2_select_tree_id(Ctx, TreeId);
-    Pdu = smb2_cmd_lease_break_async(Ctx, &Answer, SmbcHeldAnswered, NULL);
-    if (Pdu != NULL)
-        smb2_queue_pdu(Ctx, Pdu);
+    Answer.lease_state = New;
+    Alone = SmbcOpensAlone(Session, Break->lock.lease.lease_key);
+    if (Alone != NULL)
+    {
+        /* the server hears of the locks first */
+        if (SmbcLocksBreak(Alone, Wait ? &Answer : NULL))
+            Wait = FALSE;
+        SmbcOpenRelease(Alone);
+    }
+    if (Wait)
+        SmbcLeaseAnswer(Session, TreeId, &Answer);
 }
