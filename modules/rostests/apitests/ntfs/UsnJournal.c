@@ -1241,6 +1241,73 @@ START_TEST(UsnJournalPage)
     CloseHandle(Volume);
 }
 
+static
+VOID
+CheckCloseFilter(HANDLE Volume, HANDLE Query, PUCHAR Buffer, LPOVERLAPPED Overlapped)
+{
+    USN_JOURNAL_DATA_V0 Data;
+    READ_USN_JOURNAL_DATA_V0 Read = {0};
+    BY_HANDLE_FILE_INFORMATION Info;
+    ULONGLONG Reference = 0;
+    WCHAR Path[MAX_PATH];
+    DWORD Returned, Wait;
+    BOOL Result;
+    HANDLE File;
+
+    if (!QueryJournal(Query, &Data))
+    {
+        ok(FALSE, "Query before filtered read failed: %lu\n", GetLastError());
+        return;
+    }
+    Read.StartUsn = Data.NextUsn;
+    Read.UsnJournalID = Data.UsnJournalID;
+    Read.ReasonMask = USN_REASON_FILE_CREATE | USN_REASON_CLOSE;
+    Read.ReturnOnlyOnClose = TRUE;
+    Read.BytesToWaitFor = 1;
+    ResetEvent(Overlapped->hEvent);
+    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
+                             &Returned, Overlapped);
+    if (Result || GetLastError() != ERROR_IO_PENDING)
+    {
+        ok(FALSE, "Filtered read did not wait: %d, %lu\n", Result, GetLastError());
+        return;
+    }
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%lsusnclose-%lu.tmp", VolumeRoot, GetCurrentProcessId());
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Creating %ls failed: %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        CancelIoEx(Volume, Overlapped);
+        GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
+        return;
+    }
+    Result = GetFileInformationByHandle(File, &Info);
+    ok(Result, "Querying file reference failed: %lu\n", GetLastError());
+    if (Result)
+        Reference = ((ULONGLONG)Info.nFileIndexHigh << 32) | Info.nFileIndexLow;
+    Wait = WaitForSingleObject(Overlapped->hEvent, 100);
+    ok(Wait == WAIT_TIMEOUT, "Filtered read finished while the file was open: %lu\n", Wait);
+    ok(CloseHandle(File), "Closing %ls failed: %lu\n", Path, GetLastError());
+    Wait = WaitForSingleObject(Overlapped->hEvent, 30000);
+    ok(Wait == WAIT_OBJECT_0, "Filtered read did not complete after close: %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+        CancelIoEx(Volume, Overlapped);
+    Returned = 0;
+    Result = GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
+    ok(Result && Returned > sizeof(USN) + V2_NAME_OFFSET,
+       "Filtered read returned %d, %lu bytes, error %lu\n", Result, Returned, GetLastError());
+    if (Result && Returned > sizeof(USN) + V2_NAME_OFFSET)
+    {
+        const USN_RECORD_V2 *Record = (const USN_RECORD_V2 *)(Buffer + sizeof(USN));
+
+        ok(Record->MajorVersion == 2 && Record->RecordLength == Returned - sizeof(USN) &&
+           Record->FileReferenceNumber == Reference && Record->Usn > Data.NextUsn &&
+           Record->Reason == (USN_REASON_FILE_CREATE | USN_REASON_FILE_DELETE | USN_REASON_CLOSE),
+           "Unexpected close record: %I64x %I64d %08lx\n", Record->FileReferenceNumber, Record->Usn, Record->Reason);
+    }
+}
+
 /* Returns TRUE once it has deleted the journal itself */
 static
 BOOL
@@ -1304,6 +1371,7 @@ CheckWaitingReads(_In_ HANDLE Volume,
            Record->Usn, Data->NextUsn);
     }
 
+    CheckCloseFilter(Volume, Query, Buffer, Overlapped);
     ok(QueryJournal(Query, Data), "Query failed: %lu\n", GetLastError());
     ResetEvent(Overlapped->hEvent);
     Read.StartUsn = Data->NextUsn;
