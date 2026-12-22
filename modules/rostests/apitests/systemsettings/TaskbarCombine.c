@@ -189,6 +189,8 @@ LoadTexts(VOID)
 
 START_TEST(TaskbarCombine)
 {
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    DWORD_PTR Result;
     DWORD Size;
     UINT i;
 
@@ -226,4 +228,9 @@ START_TEST(TaskbarCombine)
 
     for (i = 0; i < ARRAYSIZE(Saved); i++)
         Store(Saved[i].Name, Saved[i].Present, Saved[i].Value);
+    if (Tray)
+    {
+        ok(SendMessageTimeoutW(Tray, WM_SETTINGCHANGE, 0, (LPARAM)L"TraySettings", SMTO_ABORTIFHUNG, ANSWER_LIMIT,
+                               &Result) != 0, "The taskbar did not take the restored levels: %lu\n", GetLastError());
+    }
 }
