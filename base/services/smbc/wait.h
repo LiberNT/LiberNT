@@ -9,6 +9,10 @@
 
 struct smb2_context;
 
+#define SMBC_CONNECT_IDLE    0
+#define SMBC_CONNECT_RUNNING 1
+#define SMBC_CONNECT_ABORTED 2
+
 typedef struct _SMBC_CB {
     int Done;
     int Status;
@@ -18,6 +22,8 @@ typedef struct _SMBC_CB {
     PUCHAR CopyBuffer;
     ULONG CopyBufferCapacity;
     ULONG CopyBufferLength;
+    HANDLE Event;
+    const volatile LONG *ConnectState;
 } SMBC_CB, *PSMBC_CB;
 
 int SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs);

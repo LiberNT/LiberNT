@@ -10,6 +10,9 @@ include_directories(${REACTOS_SOURCE_DIR}/drivers/filesystems/mrxsmb)
 list(APPEND SOURCE
     service.c
     engine.c
+    table.c
+    connection.c
+    session.h
     resolve.c
     engine_write.c
     engine_setinfo.c

@@ -1,12 +1,8 @@
 /*
  * PROJECT:     LiberNT SMB client engine
- * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     What the write path's engine files (engine_write.c, engine_setinfo.c) need
- *              from engine.c: its session and open tables and its libsmb2 event loop
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     What the engine's files of the write path share
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
- *
- * Integration hook: engine_core.inc is included at the END of engine.c (one include line)
- * and holds the wrappers over that file's static helpers; this header declares them.
  */
 #ifndef _SMBC_ENGINE_CORE_H_
 #define _SMBC_ENGINE_CORE_H_
@@ -29,22 +25,9 @@
 #include "smbc.h"
 #include "wait.h"
 #include "mrxsmb_write.h"
+#include "pipeline.h"
 
-typedef SMBC_CB SMBC_CORE_CB, *PSMBC_CORE_CB;
-
-/* engine_core.inc (the tail of engine.c) */
-void SmbcCoreCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData);
-PSMBC_OPEN SmbcCoreOpenById(ULONGLONG Id);
-PSMBC_SESSION SmbcCoreSessionById(ULONGLONG Id);
-/* the engine's one library call pattern: issue, queue, wait, map */
-NTSTATUS SmbcCoreCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, SMBC_CORE_CB *Cb, DWORD TimeoutMs);
-NTSTATUS SmbcCoreLockWait(PSMBC_SESSION Session, struct smb2_pdu *Pdu, SMBC_CORE_CB *Cb, DWORD TimeoutMs);
-/* the wait of a CHANGE_NOTIFY (engine.c: SmbcLibNotifyWait): the session's lock is free while it waits;
- * the caller queues the command under the lock first. The library's status, -WSAETIMEDOUT when nothing
- * came in time, -EIO when the context failed */
-int SmbcCoreNotifyWait(PSMBC_SESSION Session, SMBC_CORE_CB *Cb, DWORD TimeoutMs);
-/* a UTF-16 string region of the record, copied and terminated */
-BOOL SmbcCoreRecordString(PSMB2_UPCALL_HEADER Upcall, const SMB2_REGION *Region, WCHAR *Dst, ULONG DstChars);
+NTSTATUS SmbcRecordUtf8(PSMB2_UPCALL_HEADER Upcall, const SMB2_REGION *Region, PSTR *Utf8);
 
 /* engine_write.c: the WRITE upcall; the bytes the server took */
 NTSTATUS SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PULONG Written);

@@ -58,6 +58,7 @@ Smb2AllocateEntry(ULONG DataOffset, ULONG DataCapacity)
 static VOID
 Smb2FreeEntry(PSMB2_UPCALL_ENTRY Entry)
 {
+    RtlSecureZeroMemory(Entry->Buffer, Entry->DataOffset + Entry->DataCapacity);
     RxFreePool(Entry->Buffer);
     RxFreePool(Entry);
 }
@@ -597,6 +598,27 @@ Smb2ChannelReadCancel(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     RxCompleteRequest(RxContext, STATUS_CANCELLED);
 }
 
+/* what the channel carries belongs to every user: passwords, names and file data */
+static BOOLEAN
+Smb2IsSystemCaller(PIRP Irp)
+{
+    SECURITY_SUBJECT_CONTEXT SubjectContext;
+    PRIVILEGE_SET Privileges;
+    BOOLEAN Held;
+
+    if (Irp->RequestorMode == KernelMode)
+        return TRUE;
+    RtlZeroMemory(&SubjectContext, sizeof(SubjectContext));
+    SubjectContext.PrimaryToken = PsReferencePrimaryToken(IoGetRequestorProcess(Irp));
+    Privileges.PrivilegeCount = 1;
+    Privileges.Control = PRIVILEGE_SET_ALL_NECESSARY;
+    Privileges.Privilege[0].Luid = SeExports->SeTcbPrivilege;
+    Privileges.Privilege[0].Attributes = 0;
+    Held = SePrivilegeCheck(&Privileges, &SubjectContext, UserMode);
+    PsDereferencePrimaryToken(SubjectContext.PrimaryToken);
+    return Held;
+}
+
 NTSTATUS NTAPI
 MrxsmbDeviceControl(PRX_CONTEXT RxContext)
 {
@@ -614,6 +636,9 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
      * the waits in READ and ECHO need it; checked in debug builds */
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     RxContext->InformationToReturn = 0;
+
+    if (Code != IOCTL_SMB2_VERSION && Code != IOCTL_SMB2_ECHO && !Smb2IsSystemCaller(RxContext->CurrentIrp))
+        return STATUS_PRIVILEGE_NOT_HELD;
 
     switch (Code)
     {

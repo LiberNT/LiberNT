@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client engine
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     smbc service: starts the redirector and answers its upcalls
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
@@ -40,7 +40,7 @@ static SERVICE_STATUS_HANDLE g_StatusHandle;
 static SERVICE_STATUS g_Status;
 static HANDLE g_StopEvent;
 static HANDLE g_Device = INVALID_HANDLE_VALUE;
-static LONG g_Workers;              /* worker threads still running */
+static LONG g_Workers;              /* the workers and the connections' reader threads still running */
 
 /* one upcall handed to a worker thread: the record, the completion buffers */
 typedef struct _SMBC_WORK {
@@ -51,6 +51,18 @@ typedef struct _SMBC_WORK {
 /* the upcall a worker is handling, for the log */
 static LONG volatile g_CurrentOpcode = -1;
 static LONG volatile g_CurrentXid = -1;
+
+VOID
+SmbcWorkerEnter(VOID)
+{
+    InterlockedIncrement(&g_Workers);
+}
+
+VOID
+SmbcWorkerLeave(VOID)
+{
+    InterlockedDecrement(&g_Workers);
+}
 
 static BOOL
 ReportStatus(DWORD State, DWORD Win32ExitCode, DWORD WaitHint)
@@ -254,7 +266,9 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
         break;
     }
 
-    SmbcWriteCompletion(Upcall->Xid, Status, Information, Buffer, DataLength);
+    if (!SmbcWriteCompletion(Upcall->Xid, Status, Information, Buffer, DataLength) &&
+        Upcall->Opcode == SMB2_OP_CREATE && Status == SMBC_STATUS_SUCCESS)
+        SmbcEngineCloseHandle(((PSMB2_CREATE_RESULT)Buffer)->Handle);   /* nobody waited for the open */
     SmbcEngineRingAdd(Upcall->Xid, Upcall->Opcode, Status, Information, Text);
     SmbcLog("smbc: completed xid %I64u op %lu status %08lX info %lu\n", Upcall->Xid, Upcall->Opcode,
             (ULONG)Status, Information);
@@ -299,6 +313,7 @@ EngineLoop(VOID)
     PUCHAR UpcallBuffer;
     PSMB2_UPCALL_HEADER Upcall;
     DWORD Returned, Error;
+    HANDLE Thread;
 
     UpcallBuffer = malloc(SMB2_RDR_MAX_RECORD);
     if (UpcallBuffer == NULL)
@@ -370,8 +385,12 @@ EngineLoop(VOID)
             {
                 memcpy(Work->Upcall, UpcallBuffer, Returned);
                 InterlockedIncrement(&g_Workers);
-                if (CreateThread(NULL, 0, SmbcWorker, Work, 0, NULL) != NULL)
+                Thread = CreateThread(NULL, 0, SmbcWorker, Work, 0, NULL);
+                if (Thread != NULL)
+                {
+                    CloseHandle(Thread);
                     continue;
+                }
                 InterlockedDecrement(&g_Workers);
                 free(Work->Upcall);
             }
@@ -387,6 +406,8 @@ EngineLoop(VOID)
 static DWORD WINAPI
 ServiceCtrlHandler(DWORD Code, DWORD EventType, PVOID EventData, PVOID Context)
 {
+    HANDLE Thread;
+
     /* Nothing that can block here, and no SetServiceStatus: the SCM holds its database lock until
      * this returns (rpcserver.c:1443-1460) and RSetServiceStatus takes the same lock (:1955).
      * The STOP IOCTL goes from a thread of its own on a handle of its own: on the reader's
@@ -397,7 +418,9 @@ ServiceCtrlHandler(DWORD Code, DWORD EventType, PVOID EventData, PVOID Context)
     case SERVICE_CONTROL_STOP:
     case SERVICE_CONTROL_SHUTDOWN:
         SetEvent(g_StopEvent);
-        CreateThread(NULL, 0, SmbcStopHelper, NULL, 0, NULL);
+        Thread = CreateThread(NULL, 0, SmbcStopHelper, NULL, 0, NULL);
+        if (Thread != NULL)
+            CloseHandle(Thread);
         break;
     case SERVICE_CONTROL_POWEREVENT:
         SmbcPowerEventHandler(EventType, EventData); /* lane C: suspend and resume drop every session */
@@ -462,12 +485,12 @@ out:
     SmbcLog("smbc: leaving the reader loop, stopping (tick %lu)\n", GetTickCount());
     ReportStatus(SERVICE_STOP_PENDING, NO_ERROR, 5000);
     SmbcStopRedirector();
+    SmbcPowerStop();
+    SmbcLinkStop();
     while (InterlockedCompareExchange(&g_Workers, 0, 0) != 0)
         Sleep(100); /* the workers finish their upcall on the drained channel */
     SmbcMappingsSuspend(); /* INTEGRATION HOOK (lane B): the links come back at the next start */
     SmbcDiscoveryStop();
-    SmbcPowerStop();   /* lane C: before the contexts go */
-    SmbcLinkStop();
     SmbcEngineStop();
     if (g_Device != INVALID_HANDLE_VALUE)
     {

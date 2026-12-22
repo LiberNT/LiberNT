@@ -41,6 +41,8 @@ SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs)
         int Fallback = -1, Wait, Ready;
         ULONGLONG Now = GetTickCount64();
 
+        if (Cb->ConnectState != NULL && *Cb->ConnectState == SMBC_CONNECT_ABORTED)
+            return -WSAECONNABORTED;
         if (Now >= Deadline)
             return -WSAETIMEDOUT;
         Sockets = smb2_get_fds(Ctx, &Count, &Fallback);
