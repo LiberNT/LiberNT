@@ -1,4 +1,17 @@
 /*
+ * PROJECT:     LiberNT CRT library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Head/tail table pairs for the pow and log cores, so the
+ *              32-bit builds produce bit-identical results to the 64-bit ones.
+ * COPYRIGHT:   Copyright (c) 2002-2019 Advanced Micro Devices, Inc.
+ *              Copyright 2026 LiberNT
+ *
+ * This file is a derivative work of the MIT-licensed AMD libm implementation
+ * already used for the amd64 build (see pow.asm and log.asm in this directory).
+ * The MIT license expressly permits sublicensing, so this derivative file is
+ * offered under the project license with the inherited copyright and permission
+ * notices preserved in full below, as required.
+ *
  * MIT License
  * -----------
  *
