@@ -94,7 +94,8 @@ if(REACTOS_BINARY_DIR AND EXISTS "${REACTOS_BINARY_DIR}/build.ninja")
 endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/pci.c
-    FUNCTIONS LbpConfig LbpProbeBar LbpPciResources)
+    BLOCKS "typedef struct _BUS_BAR_PROBE" "} BUS_BAR_PROBE, *PBUS_BAR_PROBE;"
+    FUNCTIONS LbpConfig LbpSizeBars LbpPciResources)
 add_executable(acpi_bus_resources t_resources.c ${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h)
 target_include_directories(acpi_bus_resources PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME acpi.bus_resources COMMAND acpi_bus_resources)
@@ -199,6 +200,7 @@ target_compile_options(acpi_pdo_removal PRIVATE -Wall -Wextra -fsanitize=address
 target_link_options(acpi_pdo_removal PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.pdo_removal COMMAND acpi_pdo_removal remove)
 add_test(NAME acpi.pdo_power COMMAND acpi_pdo_removal power)
+add_test(NAME acpi.debugger_power COMMAND acpi_pdo_removal debugger)
 add_test(NAME acpi.pdo_button COMMAND acpi_pdo_removal button)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/power_set.h SOURCE ${BUS_DIR}/bus.h
@@ -241,3 +243,4 @@ target_link_options(acpi_regions PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.cmos_region COMMAND acpi_regions)
 
 host_c_test(NAME acpi.dispatch_tables SOURCE t_dispatch_tables.c COMPONENT ntoskrnl)
+host_c_test(NAME acpi.pci_debugger SOURCE t_pci_debugger.c COMPONENT ntoskrnl)

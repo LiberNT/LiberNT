@@ -189,6 +189,9 @@ LbpButtonControl(PBUS_DEVICE Device, PIRP Irp)
     return STATUS_PENDING;
 }
 
+static PBUS_DEVICE DebuggerDevice;
+static int LbpDebuggerPath(PBUS_DEVICE Device) { return Device == DebuggerDevice; }
+
 static NTSTATUS
 LbpSetPower(PBUS_DEVICE Device, int State)
 {
@@ -308,6 +311,27 @@ Remove(PBUS_DEVICE Device)
     HOST_CHECK(Status == STATUS_SUCCESS && Irp.Completed);
     HOST_CHECK(Device->Deleted && Bus.References == References - 1);
     HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld);
+}
+
+static void
+TestDebuggerPower(void)
+{
+    BUS_DEVICE Child = {0};
+    int State, Calls = FirmwareCalls;
+
+    Attach(&Child);
+    DebuggerDevice = &Child;
+    for (State = PowerDeviceD3; State >= PowerDeviceD0; --State)
+    {
+        IRP Set = {.Child = &Child, .Stack = {.MajorFunction = IRP_MJ_POWER, .MinorFunction = IRP_MN_SET_POWER}};
+
+        Set.Stack.Parameters.Power.Type = DevicePowerState;
+        Set.Stack.Parameters.Power.State.DeviceState = State;
+        HOST_CHECK(LbpDispatch(&Child, &Set) == STATUS_SUCCESS && Set.Completed);
+        HOST_CHECK(FirmwareCalls == Calls + (State == PowerDeviceD0));
+    }
+    DebuggerDevice = NULL;
+    Remove(&Child);
 }
 
 static void
@@ -441,6 +465,8 @@ int main(int argc, char **argv)
     Bus.Children.Flink = Bus.Children.Blink = &Bus.Children;
     if (argc == 2 && !strcmp(argv[1], "power"))
         TestPower();
+    else if (argc == 2 && !strcmp(argv[1], "debugger"))
+        TestDebuggerPower();
     else if (argc == 2 && !strcmp(argv[1], "remove"))
         TestRemoval();
     else if (argc == 2 && !strcmp(argv[1], "button"))

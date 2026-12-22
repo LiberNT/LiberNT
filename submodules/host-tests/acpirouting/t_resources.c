@@ -14,9 +14,11 @@
 typedef void *PVOID;
 typedef uint32_t ULONG, *PULONG;
 typedef uint16_t USHORT;
-typedef uint8_t UCHAR, BOOLEAN;
+typedef uint8_t UCHAR, BOOLEAN, *PUCHAR;
 typedef uint64_t ULONGLONG, KAFFINITY;
 typedef int64_t LONGLONG;
+typedef uintptr_t ULONG_PTR;
+typedef int32_t LONG;
 typedef int NTSTATUS;
 
 #define ASSERT(x) do { if (!(x)) { fprintf(stderr, "%d: %s\n", __LINE__, #x); exit(1); } } while (0)
@@ -38,6 +40,7 @@ enum { PASSIVE_LEVEL, PCIBus, CmResourceTypeMemory, CmResourceTypePort, CmResour
        CM_RESOURCE_MEMORY_PREFETCHABLE, CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE, CM_RESOURCE_INTERRUPT_LATCHED };
 enum { PCI_DEVICE_TYPE, PCI_BRIDGE_TYPE, PCI_TYPE0_ADDRESSES = 6, PCI_TYPE1_ADDRESSES = 2,
        PCI_ENABLE_IO_SPACE = 1, PCI_ENABLE_MEMORY_SPACE = 2, PCI_ADDRESS_IO_SPACE = 1,
+       PCI_CLASS_BRIDGE_DEV = 6, PCI_SUBCLASS_BR_HOST = 0,
        PCI_ADDRESS_MEMORY_TYPE_MASK = 6, PCI_TYPE_64BIT = 4, PCI_ADDRESS_MEMORY_PREFETCHABLE = 8 };
 
 typedef struct
@@ -54,11 +57,12 @@ typedef struct { struct { LIST PartialResourceList; } List[1]; } RESOURCES;
 typedef struct
 {
     USHORT Command;
-    UCHAR HeaderType;
+    UCHAR SubClass, BaseClass, HeaderType;
     union { struct { ULONG BaseAddresses[6]; UCHAR InterruptLine, InterruptPin; } type0; } u;
 } PCI_COMMON_CONFIG, *PPCI_COMMON_CONFIG;
-typedef struct
+typedef struct _BUS_DEVICE
 {
+    struct _BUS_DEVICE *Bridge;
     PCI_COMMON_CONFIG PciConfig;
     RESOURCES *Resources;
     USHORT Segment;
@@ -109,6 +113,12 @@ LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULO
     *Gsi = 303;
     return TRUE;
 }
+
+#define ALL_PROCESSOR_GROUPS 0xffff
+static BOOLEAN LbpDebuggerPath(PBUS_DEVICE Device) { return Device->BusNumber != 3; }
+static ULONG KeQueryActiveProcessorCountEx(USHORT Group) { return Group == ALL_PROCESSOR_GROUPS; }
+static ULONG_PTR LbpSizeBarsAlone(ULONG_PTR Argument) { return Argument; }
+static ULONG_PTR KeIpiGenericCall(ULONG_PTR (*Function)(ULONG_PTR), ULONG_PTR Argument) { return Function(Argument); }
 
 #include "bus_pci.h"
 

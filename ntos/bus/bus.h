@@ -91,6 +91,8 @@ NTSTATUS LbpDiscoverPci(PBUS_DEVICE Bus);
 NTSTATUS LbpDiscoverAcpi(PBUS_DEVICE Bus, PCM_RESOURCE_LIST Resources);
 NTSTATUS LbpRefreshAcpi(PBUS_DEVICE Bus);
 BOOLEAN NTAPI LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger);
+VOID LbpLocateDebugger(VOID);
+BOOLEAN LbpDebuggerPath(PBUS_DEVICE Device);
 NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources);
 NTSTATUS LbpAcpiControl(PBUS_DEVICE Device, PIRP Irp);
 NTSTATUS LbpRegister(PBUS_DEVICE Device, const GUID *Class, PUNICODE_STRING Name);

@@ -18,25 +18,129 @@ LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Writ
     return Done == Size;
 }
 
-static BOOLEAN
-LbpProbeBar(PBUS_DEVICE Device, ULONG Offset, ULONG Original, PULONG Mask)
+typedef struct _BUS_BAR_PROBE
 {
-    ULONG Probe = MAXULONG;
-    BOOLEAN Read, Restored;
+    PBUS_DEVICE Device;
+    ULONG Count;
+    ULONG Masks[PCI_TYPE0_ADDRESSES];
+    volatile LONG Waiting;
+    volatile LONG Finished;
+    BOOLEAN Success;
+} BUS_BAR_PROBE, *PBUS_BAR_PROBE;
 
-    if (!LbpConfig(Device, Offset, &Probe, sizeof(Probe), TRUE))
+static struct
+{
+    ULONG Bus;
+    PCI_SLOT_NUMBER Slot;
+} LbpDebuggers[2];
+static ULONG LbpDebuggerCount;
+
+VOID
+LbpLocateDebugger(VOID)
+{
+    WCHAR Path[] = L"PCI\\Debug\\0";
+    RTL_QUERY_REGISTRY_TABLE Query[3] = {0};
+    ULONG Bus, Slot, I;
+
+    PAGED_CODE();
+    for (I = 0; I < 2; ++I)
+    {
+        Query[I].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
+        Query[I].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    }
+    Query[0].Name = L"Bus";
+    Query[0].EntryContext = &Bus;
+    Query[1].Name = L"Slot";
+    Query[1].EntryContext = &Slot;
+    LbpDebuggerCount = 0;
+    for (I = 0; I < RTL_NUMBER_OF(LbpDebuggers); ++I)
+    {
+        Path[RTL_NUMBER_OF(Path) - 2] = (WCHAR)(L'0' + I);
+        if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_SERVICES, Path, Query, NULL, NULL)))
+            continue;
+        LbpDebuggers[LbpDebuggerCount].Bus = Bus;
+        LbpDebuggers[LbpDebuggerCount++].Slot.u.AsULONG = Slot;
+    }
+    ASSERT(LbpDebuggerCount <= RTL_NUMBER_OF(LbpDebuggers));
+}
+
+BOOLEAN
+LbpDebuggerPath(PBUS_DEVICE Device)
+{
+    PPCI_COMMON_CONFIG Config = &Device->PciConfig;
+    ULONG I;
+
+    /* FIXME: the HAL records no segment for the debugger's device, so segment zero is assumed. */
+    if (!Device->Pci || Device->Fdo || Device->Segment)
         return FALSE;
-    Read = LbpConfig(Device, Offset, Mask, sizeof(*Mask), FALSE);
-    Restored = LbpConfig(Device, Offset, &Original, sizeof(Original), TRUE);
-    return Read && Restored;
+    for (I = 0; I < LbpDebuggerCount; ++I)
+    {
+        if (LbpDebuggers[I].Bus == Device->BusNumber && LbpDebuggers[I].Slot.u.AsULONG == Device->SlotNumber.u.AsULONG)
+            return TRUE;
+        if (PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE && LbpDebuggers[I].Bus >= Config->u.type1.SecondaryBus &&
+            LbpDebuggers[I].Bus <= Config->u.type1.SubordinateBus)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOLEAN
+LbpSizeBars(PBUS_BAR_PROBE Probe)
+{
+    PBUS_DEVICE Device = Probe->Device;
+    PPCI_COMMON_CONFIG Config = &Device->PciConfig;
+    USHORT Command = Config->Command, Quiet = Command & ~(PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_IO_SPACE);
+    ULONG Index, Offset, Ones = MAXULONG;
+    BOOLEAN Success = TRUE;
+
+    /* A host bridge carries the processors' own accesses. */
+    if (!Probe->Count || (Config->BaseClass == PCI_CLASS_BRIDGE_DEV && Config->SubClass == PCI_SUBCLASS_BR_HOST))
+        Quiet = Command;
+    if (Command != Quiet &&
+        !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Quiet, sizeof(Quiet), TRUE))
+        return FALSE;
+    for (Index = 0; Index < Probe->Count && Success; ++Index)
+    {
+        Offset = FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses) + Index * sizeof(ULONG);
+        if (!LbpConfig(Device, Offset, &Ones, sizeof(Ones), TRUE))
+        {
+            Success = FALSE;
+            break;
+        }
+        Success = LbpConfig(Device, Offset, &Probe->Masks[Index], sizeof(ULONG), FALSE);
+        if (!LbpConfig(Device, Offset, &Config->u.type0.BaseAddresses[Index], sizeof(ULONG), TRUE))
+            Success = FALSE;
+    }
+    if (Command != Quiet &&
+        !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), TRUE))
+        Success = FALSE;
+    return Success;
+}
+
+static ULONG_PTR NTAPI
+LbpSizeBarsAlone(ULONG_PTR Argument)
+{
+    PBUS_BAR_PROBE Probe = (PBUS_BAR_PROBE)Argument;
+    LONG Waiting = InterlockedDecrement(&Probe->Waiting);
+
+    ASSERT(Waiting >= 0);
+    if (!Waiting)
+    {
+        Probe->Success = LbpSizeBars(Probe);
+        InterlockedExchange(&Probe->Finished, TRUE);
+        return 0;
+    }
+    while (!ReadAcquire(&Probe->Finished))
+        YieldProcessor();
+    return 0;
 }
 
 static NTSTATUS
 LbpPciResources(PBUS_DEVICE Device)
 {
     PPCI_COMMON_CONFIG Config = &Device->PciConfig;
-    ULONG Count, Index, Offset, Low, High, Value;
-    USHORT Command = Config->Command, Disabled;
+    BUS_BAR_PROBE Probe = {0};
+    ULONG Count, Index, Value;
     BOOLEAN Port, Wide;
     ULONG Line;
     UCHAR Pin, Trigger = HAL_ACPI_TRIGGER_LEVEL;
@@ -52,14 +156,23 @@ LbpPciResources(PBUS_DEVICE Device)
     if (!Device->Resources)
         return STATUS_INSUFFICIENT_RESOURCES;
     List = &Device->Resources->List->PartialResourceList;
-    Disabled = Command & ~(PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_IO_SPACE);
-    if (Count && Command != Disabled &&
-        !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Disabled, sizeof(Disabled), TRUE))
+    Probe.Device = Device;
+    Probe.Count = Count;
+    if (LbpDebuggerPath(Device))
+    {
+        /* The debugger uses its device from any processor. */
+        Probe.Waiting = (LONG)KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
+        KeIpiGenericCall(LbpSizeBarsAlone, (ULONG_PTR)&Probe);
+        ASSERT(!Probe.Waiting);
+        ASSERT(Probe.Finished);
+    }
+    else
+        Probe.Success = LbpSizeBars(&Probe);
+    if (!Probe.Success)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
     for (Index = 0; Index < Count; ++Index)
     {
-        Offset = FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses) + Index * sizeof(ULONG);
         Value = Config->u.type0.BaseAddresses[Index];
         Port = !!(Value & PCI_ADDRESS_IO_SPACE);
         Wide = !Port && (Value & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_64BIT;
@@ -69,22 +182,11 @@ LbpPciResources(PBUS_DEVICE Device)
             break;
         }
         Address = Value & (Port ? PCI_ADDRESS_IO_ADDRESS_MASK : PCI_ADDRESS_MEMORY_ADDRESS_MASK);
-        if (!LbpProbeBar(Device, Offset, Value, &Low))
-        {
-            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-            break;
-        }
-        Mask = Low & (Port ? PCI_ADDRESS_IO_ADDRESS_MASK : PCI_ADDRESS_MEMORY_ADDRESS_MASK);
+        Mask = Probe.Masks[Index] & (Port ? PCI_ADDRESS_IO_ADDRESS_MASK : PCI_ADDRESS_MEMORY_ADDRESS_MASK);
         if (Wide)
         {
-            ULONG Original = Config->u.type0.BaseAddresses[++Index];
-            Address |= (ULONGLONG)Original << 32;
-            if (!LbpProbeBar(Device, Offset + sizeof(ULONG), Original, &High))
-            {
-                Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-                break;
-            }
-            Mask |= (ULONGLONG)High << 32;
+            Address |= (ULONGLONG)Config->u.type0.BaseAddresses[++Index] << 32;
+            Mask |= (ULONGLONG)Probe.Masks[Index] << 32;
         }
         if (!Mask || !Address)
             continue;
@@ -104,9 +206,6 @@ LbpPciResources(PBUS_DEVICE Device)
         Resource->u.Memory.Start.QuadPart = (LONGLONG)Address;
         Resource->u.Memory.Length = (ULONG)Size;
     }
-    if (Count && Command != Disabled &&
-        !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), TRUE))
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
     if (!NT_SUCCESS(Status))
         return Status;
 

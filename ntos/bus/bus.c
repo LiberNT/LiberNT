@@ -730,7 +730,7 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
             LbpPowerEvents(Stack->Parameters.Power.State.SystemState);
         if (!Forward && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == DevicePowerState)
         {
-            if (Device->Node)
+            if (Device->Node && (Stack->Parameters.Power.State.DeviceState == PowerDeviceD0 || !LbpDebuggerPath(Device)))
                 Status = LbpSetPower(Device, Stack->Parameters.Power.State.DeviceState);
             if (NT_SUCCESS(Status))
                 PoSetPowerState(Object, DevicePowerState, Stack->Parameters.Power.State);
@@ -801,6 +801,7 @@ NTSTATUS NTAPI
 LntPciDriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     UNREFERENCED_PARAMETER(RegistryPath);
+    LbpLocateDebugger();
     return LbpInitializeDriver(DriverObject, LbpAddPci);
 }
 
