@@ -223,6 +223,34 @@ static void CheckSharedOwner(IDXGIFactory2 *Factory, ID3D11Device *Device, const
     winetest_pop_context();
 }
 
+static void CheckLeaveFullscreen(IDXGIFactory2 *Factory, IUnknown *Device, const char *Api)
+{
+    DXGI_SWAP_CHAIN_DESC1 Desc = {64, 64, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, {1, 0}, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                                  2, DXGI_SCALING_STRETCH, DXGI_SWAP_EFFECT_FLIP_DISCARD};
+    IDXGISwapChain1 *Chain = NULL;
+    IDXGIOutput *Output = NULL;
+    BOOL Fullscreen = TRUE;
+    HWND Window;
+    HRESULT hr;
+
+    Window = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"dxgi adapter_topology", WS_POPUP | WS_VISIBLE, 0, 0, 64, 64,
+                             NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "%s: CreateWindow: %lu\n", Api, GetLastError());
+    hr = Factory->CreateSwapChainForHwnd(Device, Window, &Desc, NULL, NULL, &Chain);
+    ok(hr == S_OK, "%s: CreateSwapChainForHwnd: %#lx\n", Api, hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = Chain->SetFullscreenState(FALSE, NULL);
+        ok(hr == S_OK, "%s: leaving fullscreen while windowed: %#lx\n", Api, hr);
+        hr = Chain->GetFullscreenState(&Fullscreen, &Output);
+        ok(hr == S_OK && !Fullscreen && !Output, "%s: fullscreen state: %#lx, %d, %p\n", Api, hr, Fullscreen, Output);
+        if (Output)
+            Output->Release();
+        Chain->Release();
+    }
+    DestroyWindow(Window);
+}
+
 static void CheckDevices(IDXGIAdapter1 *Adapter, D3D_DRIVER_TYPE Type, const LUID *Luid,
                          IDXGIFactory2 *Factory = NULL, const LUID *Peer = NULL)
 {
@@ -264,6 +292,7 @@ static void CheckDevices(IDXGIAdapter1 *Adapter, D3D_DRIVER_TYPE Type, const LUI
             {
                 CheckSharedOwner(Factory, Device11, *Luid, *Peer, FALSE);
                 CheckSharedOwner(Factory, Device11, *Luid, *Peer, TRUE);
+                CheckLeaveFullscreen(Factory, Device11, "D3D11");
             }
             Device11->Release();
         }
@@ -278,6 +307,18 @@ static void CheckDevices(IDXGIAdapter1 *Adapter, D3D_DRIVER_TYPE Type, const LUI
             LUID DeviceLuid = Device12->GetAdapterLuid();
             ok(LuidEqual(&DeviceLuid, Luid), "D3D12 device adapter %08lx:%08lx\n", DeviceLuid.HighPart,
                DeviceLuid.LowPart);
+            if (Factory)
+            {
+                D3D12_COMMAND_QUEUE_DESC QueueDesc = {};
+                ID3D12CommandQueue *Queue;
+                hr = Device12->CreateCommandQueue(&QueueDesc, __uuidof(ID3D12CommandQueue), (void **)&Queue);
+                ok(hr == S_OK, "D3D12 queue: %#lx\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    CheckLeaveFullscreen(Factory, Queue, "D3D12");
+                    Queue->Release();
+                }
+            }
             Device12->Release();
         }
     }
