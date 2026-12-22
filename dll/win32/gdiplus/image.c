@@ -5924,18 +5924,24 @@ GpStatus WINGDIPAPI GdipCreateBitmapFromHBITMAP(HBITMAP hbm, HPALETTE hpal, GpBi
             INT src_height;
 
             hdc = CreateCompatibleDC(NULL);
-
-            pbmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-            pbmi->bmiHeader.biBitCount = 0;
-
-            GetDIBits(hdc, hbm, 0, 0, NULL, pbmi, DIB_RGB_COLORS);
-
-            src_height = abs(pbmi->bmiHeader.biHeight);
-            pbmi->bmiHeader.biHeight = -src_height;
-
-            GetDIBits(hdc, hbm, 0, src_height, lockeddata.Scan0, pbmi, DIB_RGB_COLORS);
-
-            DeleteDC(hdc);
+            if (!hdc)
+                retval = GenericError;
+            else
+            {
+                /* GDI validates the width even for a header-only query. */
+                memset(&pbmi->bmiHeader, 0, sizeof(pbmi->bmiHeader));
+                pbmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                if (!GetDIBits(hdc, hbm, 0, 0, NULL, pbmi, DIB_RGB_COLORS))
+                    retval = GenericError;
+                else
+                {
+                    src_height = abs(pbmi->bmiHeader.biHeight);
+                    pbmi->bmiHeader.biHeight = -src_height;
+                    if (GetDIBits(hdc, hbm, 0, src_height, lockeddata.Scan0, pbmi, DIB_RGB_COLORS) != src_height)
+                        retval = GenericError;
+                }
+                DeleteDC(hdc);
+            }
 
             GdipBitmapUnlockBits(*bitmap, &lockeddata);
         }
