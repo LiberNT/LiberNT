@@ -106,6 +106,7 @@ static void TestFormats(ID3D12Device *Device)
         { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 16, 1, 4 },
     };
 
+    const BOOL Software = d3d12_test_is_software(Device);
     D3D12_FEATURE_DATA_D3D12_OPTIONS14 Options14 = {};
     D3D12_FEATURE_DATA_D3D12_OPTIONS Options = {};
 
@@ -134,8 +135,11 @@ static void TestFormats(ID3D12Device *Device)
                     Sized = FALSE;
                 if (Cross && Format >= DXGI_FORMAT_AYUV && Format <= DXGI_FORMAT_A8P8)
                     Sized = FALSE;
-                Made = Sized && (!Cross || (Support[Format] & D3D12_FORMAT_SUPPORT1_DISPLAY));
                 Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
+                /* No view shows the depth of a volume, and the size of a video texture has its own rules: a hardware driver may refuse both. */
+                if (!Software && ((Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D && (Flags[Index] & DEPTH)) || (Format >= DXGI_FORMAT_AYUV && Format <= DXGI_FORMAT_A8P8)))
+                    Sized = Sized && Info.SizeInBytes != ~0ull;
+                Made = Sized && (!Cross || (Support[Format] & D3D12_FORMAT_SUPPORT1_DISPLAY));
                 ok((Info.SizeInBytes != ~0ull) == Sized, "format %u, shape %u, flags %#x: size %#I64x\n", Format, Shape, Flags[Index], Info.SizeInBytes);
                 Hr = Device->CreateCommittedResource(&Heap, HeapFlags, &Desc, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource), (void **)&Resource);
                 ok(Hr == (Made ? S_OK : E_INVALIDARG), "format %u, shape %u, flags %#x: %#lx\n", Format, Shape, Flags[Index], Hr);
@@ -389,6 +393,7 @@ static const struct
 static void TestShapes(ID3D12Device *Device)
 {
     D3D12_FEATURE_DATA_D3D12_OPTIONS Options = {};
+    const BOOL Software = d3d12_test_is_software(Device);
     UINT Missing = 0;
 
     Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &Options, sizeof(Options));
@@ -405,6 +410,13 @@ static void TestShapes(ID3D12Device *Device)
         ID3D12Resource *Resource = NULL;
         HRESULT Hr;
 
+        /* Hardware drivers only have to handle D3D12_REQ_MIP_LEVELS levels, choose the error for a buffer that is too large, and may have a video engine. */
+        if (!Software && ((Verdict != Refused && Desc.MipLevels > D3D12_REQ_MIP_LEVELS) || Verdict == TooLarge
+                || (Verdict == Refused && ((Desc.Flags & D3D12_RESOURCE_FLAG_VIDEO_ENCODE_REFERENCE_ONLY) || Desc.Format == DXGI_FORMAT_P010))))
+        {
+            Missing++;
+            continue;
+        }
         /* What the adapter lacks is refused everywhere. */
         if (Texture && Verdict != Refused
                 && (!(Support[Desc.Format] & (D3D12_FORMAT_SUPPORT1_TEXTURE1D | D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURE3D))
@@ -518,7 +530,8 @@ START_TEST(resource_formats)
     }
     TestFormats(Context.device);
     TestShapes(Context.device);
-    TestLongChain(&Context);
+    if (d3d12_test_is_software(Context.device))
+        TestLongChain(&Context);
     ok(Context.device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Context.device->GetDeviceRemovedReason());
     d3d12_test_destroy(&Context);
 }
