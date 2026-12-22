@@ -1056,7 +1056,6 @@ void WCMD_print_error(void)
 
     WCMD_output_unbuffered(lpMsgBuf, -1, GetStdHandle(STD_ERROR_HANDLE));
     LocalFree(lpMsgBuf);
-    WCMD_output_unbuffered(L"\r\n", 2, GetStdHandle(STD_ERROR_HANDLE));
 }
 
 /******************************************************************************

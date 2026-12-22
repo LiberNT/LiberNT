@@ -5099,6 +5099,26 @@ Language=Taiwanese
 找不到指定的範圍。
 .
 
+MessageId=384
+Severity=Success
+Facility=System
+SymbolicName=ERROR_SMB1_NOT_AVAILABLE
+Language=English
+The server offers only the SMB1 protocol, which is obsolete and unsafe. This computer connects with SMB2 or later.
+.
+Language=Russian
+Сервер поддерживает только устаревший и небезопасный протокол SMB1. Этот компьютер подключается по SMB2 или более новой версии.
+.
+Language=Polish
+Serwer oferuje tylko przestarzały i niebezpieczny protokół SMB1. Ten komputer łączy się przez SMB2 lub nowszy.
+.
+Language=Romanian
+Serverul oferă doar protocolul SMB1, învechit și nesigur. Acest computer se conectează cu SMB2 sau o versiune mai nouă.
+.
+Language=Japanese
+サーバーは古く安全でない SMB1 プロトコルのみを提供しています。このコンピューターは SMB2 以降で接続します。
+.
+
 MessageId=487
 Severity=Success
 Facility=System
@@ -16062,6 +16082,26 @@ Language=Chinese
 .
 Language=Taiwanese
 電腦已鎖定，若未使用強制選項則無法關機。
+.
+
+MessageId=1272
+Severity=Success
+Facility=System
+SymbolicName=ERROR_SMB_GUEST_LOGON_BLOCKED
+Language=English
+The server accepted the user only as a guest, and the security policy of this computer does not allow guest access without a password.
+.
+Language=Russian
+Сервер принял пользователя только как гостя, а политика безопасности этого компьютера не разрешает гостевой доступ без пароля.
+.
+Language=Polish
+Serwer przyjął użytkownika tylko jako gościa, a zasady zabezpieczeń tego komputera nie zezwalają na dostęp gościa bez hasła.
+.
+Language=Romanian
+Serverul a acceptat utilizatorul doar ca invitat, iar politica de securitate a acestui computer nu permite accesul invitaților fără parolă.
+.
+Language=Japanese
+サーバーはユーザーをゲストとしてのみ受け入れましたが、このコンピューターのセキュリティ ポリシーではパスワードなしのゲスト アクセスは許可されていません。
 .
 
 MessageId=1273
@@ -27607,6 +27647,46 @@ Language=Chinese
 .
 Language=Taiwanese
 已知印表機驅動程式會損害系統。
+.
+
+MessageId=3024
+Severity=Success
+Facility=System
+SymbolicName=ERROR_NETWORK_AUTHENTICATION_PROMPT_CANCELED
+Language=English
+The request for a network account was cancelled.
+.
+Language=Russian
+Запрос сетевой учетной записи был отменен.
+.
+Language=Polish
+Żądanie podania konta sieciowego zostało anulowane.
+.
+Language=Romanian
+Solicitarea unui cont de rețea a fost anulată.
+.
+Language=Japanese
+ネットワーク アカウントの要求は取り消されました。
+.
+
+MessageId=3025
+Severity=Success
+Facility=System
+SymbolicName=ERROR_REMOTE_MAILSLOTS_DEPRECATED
+Language=English
+Mailslots on other computers are no longer supported.
+.
+Language=Russian
+Почтовые слоты на других компьютерах больше не поддерживаются.
+.
+Language=Polish
+Skrytki pocztowe na innych komputerach nie są już obsługiwane.
+.
+Language=Romanian
+Casetele poștale de pe alte computere nu mai sunt acceptate.
+.
+Language=Japanese
+他のコンピューターのメールスロットはサポートされなくなりました。
 .
 
 MessageId=3100
