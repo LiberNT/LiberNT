@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <uxtheme.h>
+#include <libernt/lnttheme.h>
 #include <vsstyle.h>
 #include <vssym32.h>
 
@@ -276,5 +277,94 @@ START_TEST(MenuPopup)
     if (Dc)
         DeleteDC(Dc);
     CloseThemeData(Theme);
+    DestroyWindow(Window);
+}
+
+
+static int get_color_brightness(COLORREF Color)
+{
+    return (299 * GetRValue(Color) + 587 * GetGValue(Color) + 114 * GetBValue(Color)) / 1000;
+}
+
+static void test_menu_bar_contrast(HTHEME Theme)
+{
+    static const int BarStates[] = {MBI_NORMAL, MBI_HOT, MBI_PUSHED};
+    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), TEXT_WIDTH, -TEXT_HEIGHT, 1, 32, BI_RGB}};
+    RECT Rect = {0, 0, TEXT_WIDTH, TEXT_HEIGHT};
+    COLORREF SystemText = GetSysColor(COLOR_MENUTEXT);
+    HDC Dc;
+    HBITMAP Bitmap, OldBitmap;
+    DWORD *Bits;
+    UINT Index;
+
+    Dc = CreateCompatibleDC(NULL);
+    Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    ok(Dc && Bitmap, "Could not create menu bar bitmap\n");
+    if (!Dc || !Bitmap)
+        goto done;
+    OldBitmap = SelectObject(Dc, Bitmap);
+
+    for (Index = 0; Index < ARRAYSIZE(BarStates); Index++)
+    {
+        int State = BarStates[Index];
+        COLORREF Background, Text = CLR_INVALID;
+        int Brightness;
+        HRESULT hr;
+
+        hr = DrawThemeBackground(Theme, Dc, MENU_BARBACKGROUND, MB_ACTIVE, &Rect, NULL);
+        ok_hr(hr, S_OK);
+        hr = DrawThemeBackground(Theme, Dc, MENU_BARITEM, State, &Rect, NULL);
+        ok_hr(hr, S_OK);
+        Background = GetPixel(Dc, TEXT_WIDTH / 2, TEXT_HEIGHT / 2);
+        Brightness = get_color_brightness(Background);
+        ok(abs(get_color_brightness(SystemText) - Brightness) >= 96,
+           "Menu bar state %d has poor contrast for system text %#lx on %#lx\n", State, SystemText, Background);
+        hr = GetThemeColor(Theme, MENU_BARITEM, State, TMT_TEXTCOLOR, &Text);
+        ok_hr(hr, S_OK);
+        ok(abs(get_color_brightness(Text) - Brightness) >= 96,
+           "Menu bar state %d has poor contrast for themed text %#lx on %#lx\n", State, Text, Background);
+    }
+    SelectObject(Dc, OldBitmap);
+
+done:
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Dc)
+        DeleteDC(Dc);
+}
+
+START_TEST(MenuBarContrast)
+{
+    WCHAR Selection[64];
+    DWORD Size = sizeof(Selection);
+    HWND Window;
+    HTHEME Theme;
+
+    if (!IsThemeActive())
+    {
+        skip("No visual style is active\n");
+        return;
+    }
+    if (GetSysColor(COLOR_MENUTEXT) != RGB(0, 0, 0) &&
+        (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL,
+                      RRF_RT_REG_SZ, NULL, Selection, &Size) != ERROR_SUCCESS ||
+         lstrcmpW(Selection, L"org.libernt.earzudark")))
+    {
+        skip("This test uses the default light palette or Earzu Dark\n");
+        return;
+    }
+
+    Window = CreateWindowExW(0, L"STATIC", L"Menu bar contrast", WS_OVERLAPPEDWINDOW,
+                            0, 0, 180, 90, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "Could not create the theme window\n");
+    if (!Window)
+        return;
+    Theme = OpenThemeData(Window, VSCLASS_MENU);
+    ok(Theme != NULL, "Could not open MENU theme\n");
+    if (Theme)
+    {
+        test_menu_bar_contrast(Theme);
+        CloseThemeData(Theme);
+    }
     DestroyWindow(Window);
 }
