@@ -295,6 +295,13 @@ struct smb2_pdu *smb2_cmd_change_notify_reply_async(struct smb2_context *smb2,
  *
  *   !0     : Status is NT status code. Command_data is NULL.
  */
+/*
+ * The same query, whose reply carries the server's bytes in output_buffer
+ * instead of a decoded structure.
+ */
+struct smb2_pdu *smb2_cmd_query_info_raw_async(struct smb2_context *smb2,
+                                           struct smb2_query_info_request *req,
+                                           smb2_command_cb cb, void *cb_data);
 struct smb2_pdu *smb2_cmd_query_info_async(struct smb2_context *smb2,
                                            struct smb2_query_info_request *req,
                                            smb2_command_cb cb, void *cb_data);

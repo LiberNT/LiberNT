@@ -12,6 +12,7 @@ static ULONGLONG Clock;
 static t_socket Socket = 5;
 static size_t SocketCount;
 static int PollResult, ServiceResult, WinsockError, CompleteAfter, CompleteStatus, NtError, Polls;
+static BOOL Reached;
 static SMBC_CB Cb;
 
 VOID SmbcLog(const char *Format, ...) { UNREFERENCED_PARAMETER(Format); }
@@ -20,6 +21,8 @@ int WSAAPI WSAGetLastError(VOID) { return WinsockError; }
 const char *smb2_get_error(struct smb2_context *Ctx) { UNREFERENCED_PARAMETER(Ctx); return ""; }
 int smb2_get_nterror(struct smb2_context *Ctx) { UNREFERENCED_PARAMETER(Ctx); return NtError; }
 int smb2_which_events(struct smb2_context *Ctx) { UNREFERENCED_PARAMETER(Ctx); return POLLIN; }
+
+int smb2_is_connected(struct smb2_context *Ctx) { UNREFERENCED_PARAMETER(Ctx); return Reached; }
 
 const t_socket *smb2_get_fds(struct smb2_context *Ctx, size_t *Count, int *Timeout)
 {
@@ -62,6 +65,19 @@ static NTSTATUS Run(void)
     return SmbcContextStatus(Ctx, &Cb, SmbcContextWait(Ctx, &Cb, 3500));
 }
 
+/* how long a connect that nothing answers lasts */
+static ULONGLONG Connect(NTSTATUS *Status)
+{
+    static const volatile LONG Running = SMBC_CONNECT_RUNNING;
+    struct smb2_context *Ctx = (struct smb2_context *)&Socket;
+    ULONGLONG Started = Clock;
+
+    RtlZeroMemory(&Cb, sizeof(Cb));
+    Cb.ConnectState = &Running;
+    *Status = SmbcContextStatus(Ctx, &Cb, SmbcContextWait(Ctx, &Cb, 95000));
+    return Clock - Started;
+}
+
 static void Reset(void)
 {
     SocketCount = 1;
@@ -71,6 +87,7 @@ static void Reset(void)
 int main(void)
 {
     NTSTATUS Status;
+    ULONGLONG Lasted;
 
     Reset();
     Status = Run();
@@ -114,5 +131,14 @@ int main(void)
     Status = Run();
     HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS, "a logon: %08X", (unsigned)Status);
     HOST_CHECK(Polls == 2);
+
+    Reset();
+    Lasted = Connect(&Status);
+    HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT && Lasted == 21000, "nothing at the address: %08X after %u ms",
+                   (unsigned)Status, (unsigned)Lasted);
+    Reached = TRUE;
+    Lasted = Connect(&Status);
+    HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT && Lasted == 95000, "a slow logon: %08X after %u ms",
+                   (unsigned)Status, (unsigned)Lasted);
     return HOST_CHECK_DONE();
 }

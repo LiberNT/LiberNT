@@ -109,6 +109,17 @@ Nothing else in an imported file differs from the revision above.
 - `include/libsmb2-private.h`: `SMB2_MAX_TREE_NESTING` is 256 instead of 32. The
   engine keeps every share of a server that is in use connected on one context, and
   the 32nd was refused with "Tree nesting too deep".
+- `lib/libsmb2.c`, `include/libsmb2-private.h`, `include/smb2/libsmb2.h`: a server that
+  logs the user on as its guest says so in the session flags. `smb2_is_guest()` returns
+  it. When signing is required the logon ends with the NT status
+  `STATUS_SMB_GUEST_LOGON_BLOCKED` instead of a missing signature.
+
+- `lib/smb2-cmd-query-info.c`, `include/libsmb2-private.h`, `include/smb2/libsmb2-raw.h`:
+  `smb2_cmd_query_info_raw_async()` returns the bytes the server sent. The redirector's
+  callers want the NT structures, which are the ones on the wire, for every class.
+
+- `lib/socket.c`, `include/smb2/libsmb2.h`: `smb2_is_connected()` tells an address that
+  nothing answers from a server that is slow to log on.
 
 ## Build settings in `CMakeLists.txt`
 

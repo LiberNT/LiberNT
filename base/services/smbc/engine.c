@@ -27,7 +27,6 @@
 #include "wait.h"
 #include "servers.h" /* the known-servers cache and the LLMNR resolver before the system resolver */
 #include "pipeline.h" /* INTEGRATION HOOK (lane F): the read-ahead window */
-#include "index.h"
 
 /* NT layouts the QUERY_INFO conversions fill (the class values are the SMB2 ones) */
 typedef struct _SMBC_FILE_BASIC_INFORMATION {
@@ -37,14 +36,6 @@ typedef struct _SMBC_FILE_BASIC_INFORMATION {
     LARGE_INTEGER ChangeTime;
     ULONG FileAttributes;
 } SMBC_FILE_BASIC_INFORMATION;
-
-typedef struct _SMBC_FILE_STANDARD_INFORMATION {
-    LARGE_INTEGER AllocationSize;
-    LARGE_INTEGER EndOfFile;
-    ULONG NumberOfLinks;
-    UCHAR DeletePending;
-    UCHAR Directory;
-} SMBC_FILE_STANDARD_INFORMATION;
 
 typedef struct _SMBC_FILE_NETWORK_OPEN_INFORMATION {
     LARGE_INTEGER CreationTime;
@@ -698,198 +689,111 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHA
     return Status;
 }
 
-/* ---- QUERY_INFO FileInternalInformation: the parent directory entry's file id ------------------------
- * The server's file id is per open, so it is no file index. The index Windows reports is the one the directory
- * listing carries: the parent is opened, asked for the leaf's name and closed, and the answer is kept with the
- * open. The caller holds the session's lock, which each command lets go of. */
-static int
-SmbcOpenIndexNameMatch(const USHORT *Name, unsigned int NameChars, const USHORT *Leaf, unsigned int LeafChars)
-{
-    return NameChars == LeafChars && _wcsnicmp((const WCHAR *)Name, (const WCHAR *)Leaf, (int)NameChars) == 0;
-}
-
+/* the caller holds the open: the server's bytes for a class, which are the NT structure */
 static NTSTATUS
-SmbcOpenLookupIndex(PSMBC_OPEN Open, DWORD TimeoutMs)
+SmbcOpenQuery(PSMBC_OPEN Open, UCHAR Type, ULONG Class, PUCHAR Buffer, ULONG Capacity, PULONG Returned, DWORD TimeoutMs)
 {
     PSMBC_SESSION Session = Open->Session;
-    struct smb2_create_request Create;
-    struct smb2_create_reply CreateReply;
-    struct smb2_query_directory_request Query;
+    struct smb2_query_info_request Query;
     SMBC_CB Cb;
-    UCHAR Entries[1024];
-    WCHAR LeafW[512];
-    PSTR Parent, Leaf;
-    ULONGLONG Found = 0;
     NTSTATUS Status;
 
-    Parent = _strdup(Open->Path);
-    if (Parent == NULL)
-        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
-    Leaf = strrchr(Parent, '\\');
-    if (Leaf != NULL)
-        *Leaf++ = 0;
-    else
-        Leaf = Parent;
-    if (*Leaf == 0 || MultiByteToWideChar(CP_UTF8, 0, Leaf, -1, LeafW, ARRAYSIZE(LeafW)) == 0)
-    {
-        free(Parent);
-        return SMBC_STATUS_NOT_SUPPORTED;   /* the share root has no entry to ask for */
-    }
+    C_ASSERT(FIELD_OFFSET(struct smb2_query_info_reply, output_buffer_length) ==
+             FIELD_OFFSET(struct smb2_query_directory_reply, output_buffer_length));
+    C_ASSERT(FIELD_OFFSET(struct smb2_query_info_reply, output_buffer) ==
+             FIELD_OFFSET(struct smb2_query_directory_reply, output_buffer));
 
-    RtlZeroMemory(&Create, sizeof(Create));
-    Create.requested_oplock_level = SMB2_OPLOCK_LEVEL_NONE;
-    Create.impersonation_level = SMB2_IMPERSONATION_IMPERSONATION;
-    Create.desired_access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES;
-    Create.share_access = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-    Create.create_disposition = SMB2_FILE_OPEN;
-    Create.create_options = SMB2_FILE_DIRECTORY_FILE;
-    Create.name = Leaf == Parent ? "" : Parent;
-    RtlZeroMemory(&Cb, sizeof(Cb));
-    Cb.Copy = &CreateReply;
-    Cb.CopySize = sizeof(CreateReply);
-    Status = SmbcConnectionSelect(Open);
-    if (Status == SMBC_STATUS_SUCCESS)
-        Status = SmbcConnectionCommand(Session,
-                                       smb2_cmd_create_async(Session->Ctx, &Create, SmbcConnectionCallback, &Cb), &Cb,
-                                       TimeoutMs, TRUE);
-    if (Status != SMBC_STATUS_SUCCESS)
-        goto out;
-
-    RtlZeroMemory(Entries, sizeof(Entries));
+    if (Class > 0xFF)
+        return SMBC_STATUS_NOT_SUPPORTED;
     RtlZeroMemory(&Query, sizeof(Query));
-    Query.file_information_class = SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION;
-    Query.flags = SMB2_RESTART_SCANS;
-    memcpy(Query.file_id, CreateReply.file_id, sizeof(Query.file_id));
-    Query.output_buffer_length = sizeof(Entries);
-    Query.name = Leaf;
+    Query.info_type = Type;
+    Query.file_info_class = (UCHAR)Class;
+    Query.output_buffer_length = Capacity;
+    memcpy(Query.file_id, Open->FileId, sizeof(Query.file_id));
     RtlZeroMemory(&Cb, sizeof(Cb));
-    Cb.CopyBuffer = Entries;
-    Cb.CopyBufferCapacity = sizeof(Entries);
+    Cb.CopyBuffer = Buffer;
+    Cb.CopyBufferCapacity = Capacity;
     Status = SmbcConnectionSelect(Open);
     if (Status == SMBC_STATUS_SUCCESS)
         Status = SmbcConnectionCommand(Session,
-                                       smb2_cmd_query_directory_async(Session->Ctx, &Query, SmbcConnectionCallback, &Cb),
+                                       smb2_cmd_query_info_raw_async(Session->Ctx, &Query, SmbcConnectionCallback, &Cb),
                                        &Cb, TimeoutMs, TRUE);
     if (Status == SMBC_STATUS_SUCCESS)
-    {
-        if (SmbcIndexFindFileId(Entries, Cb.CopyBufferLength, LeafW, (ULONG)wcslen(LeafW), SmbcOpenIndexNameMatch,
-                                &Found))
-        {
-            Open->IndexNumber = Found;
-            Open->IndexKnown = TRUE;
-        }
-        else
-            Status = SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
-    }
-    if (Open->Generation == Session->Generation)
-        SmbcCloseFile(Session, Open->TreeId, CreateReply.file_id, TimeoutMs);
-
-out:
-    free(Parent);
+        *Returned = Cb.CopyBufferLength;
     return Status;
 }
 
-/* ---- QUERY_INFO (design section 19): the four NT classes RDBSS forwards, from the create reply --- */
+/* ---- QUERY_INFO --------------------------------------------------------------------------------------
+ * The create reply answers for the times, attributes and sizes while it is young and nothing was changed through
+ * the open, as Windows does for FileInfoCacheLifetime; everything else is the server's to say. */
+#define SMBC_FILE_INFO_LIFETIME_MS 10000
+
+static ULONG
+SmbcOpenKnown(PSMBC_OPEN Open, ULONG Class, PUCHAR Buffer, ULONG Capacity)
+{
+    const SMB2_CREATE_RESULT *Info = &Open->Create;
+
+    if (Open->Changed || GetTickCount64() - Open->CreatedAt >= SMBC_FILE_INFO_LIFETIME_MS)
+        return 0;
+    if (Class == SMB2_FILE_BASIC_INFORMATION && Capacity >= sizeof(SMBC_FILE_BASIC_INFORMATION))
+    {
+        SMBC_FILE_BASIC_INFORMATION Out;
+
+        RtlZeroMemory(&Out, sizeof(Out));
+        Out.CreationTime = Info->CreationTime;
+        Out.LastAccessTime = Info->LastAccessTime;
+        Out.LastWriteTime = Info->LastWriteTime;
+        Out.ChangeTime = Info->ChangeTime;
+        Out.FileAttributes = Info->FileAttributes;
+        memcpy(Buffer, &Out, sizeof(Out));
+        return sizeof(Out);
+    }
+    if (Class == SMB2_FILE_NETWORK_OPEN_INFORMATION && Capacity >= sizeof(SMBC_FILE_NETWORK_OPEN_INFORMATION))
+    {
+        SMBC_FILE_NETWORK_OPEN_INFORMATION Out;
+
+        RtlZeroMemory(&Out, sizeof(Out));
+        Out.CreationTime = Info->CreationTime;
+        Out.LastAccessTime = Info->LastAccessTime;
+        Out.LastWriteTime = Info->LastWriteTime;
+        Out.ChangeTime = Info->ChangeTime;
+        Out.AllocationSize = Info->AllocationSize;
+        Out.EndOfFile = Info->EndOfFile;
+        Out.FileAttributes = Info->FileAttributes;
+        memcpy(Buffer, &Out, sizeof(Out));
+        return sizeof(Out);
+    }
+    if (Class == SMB2_FILE_ATTRIBUTE_TAG_INFORMATION && Capacity >= sizeof(SMBC_FILE_ATTRIBUTE_TAG_INFORMATION) &&
+        !(Info->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+    {
+        SMBC_FILE_ATTRIBUTE_TAG_INFORMATION Out = { Info->FileAttributes, 0 };
+
+        memcpy(Buffer, &Out, sizeof(Out));
+        return sizeof(Out);
+    }
+    return 0;
+}
 
 NTSTATUS
 SmbcEngineQueryInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_INFO_PARAMS *Params,
                     PUCHAR Buffer, ULONG Capacity, PULONG Returned)
 {
     PSMBC_OPEN Open;
-    const SMB2_CREATE_RESULT *Info;
-    ULONG Length = 0;
     NTSTATUS Status;
 
     *Returned = 0;
+    if (Params->InfoType != SMB2_INFO_FILE && Params->InfoType != SMB2_INFO_FILESYSTEM)
+        return SMBC_STATUS_INVALID_PARAMETER;
     Status = SmbcOpenEnter(Upcall->Handle, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
         return Status;
-    Info = &Open->Create;
     RtlZeroMemory(Buffer, Capacity);
-    if (Params->FileInformationClass == SMB2_FILE_INTERNAL_INFORMATION && !Open->IndexKnown &&
-        SmbcOpenLookupIndex(Open, SmbcCommandBudget(Upcall) / 4) != SMBC_STATUS_SUCCESS)
-        SmbcLog("smbc: QUERY_INFO handle %I64u: the index is the per-open file id\n", Upcall->Handle);
-
-    switch (Params->FileInformationClass)
-    {
-    case SMB2_FILE_BASIC_INFORMATION:
-    {
-        SMBC_FILE_BASIC_INFORMATION Out;
-
-        Length = sizeof(Out);
-        if (Length > Capacity)
-            break;
-        Out.CreationTime = Info->CreationTime;
-        Out.LastAccessTime = Info->LastAccessTime;
-        Out.LastWriteTime = Info->LastWriteTime;
-        Out.ChangeTime = Info->ChangeTime;
-        Out.FileAttributes = Info->FileAttributes;
-        memcpy(Buffer, &Out, sizeof(Out));
-        break;
-    }
-    case SMB2_FILE_STANDARD_INFORMATION:
-    {
-        SMBC_FILE_STANDARD_INFORMATION Out;
-
-        Length = sizeof(Out);
-        if (Length > Capacity)
-            break;
-        Out.AllocationSize = Info->AllocationSize;
-        Out.EndOfFile = Info->EndOfFile;
-        Out.NumberOfLinks = 1;
-        Out.DeletePending = 0;
-        Out.Directory = Info->IsDirectory;
-        memcpy(Buffer, &Out, sizeof(Out));
-        break;
-    }
-    case SMB2_FILE_NETWORK_OPEN_INFORMATION:
-    {
-        SMBC_FILE_NETWORK_OPEN_INFORMATION Out;
-
-        Length = sizeof(Out);
-        if (Length > Capacity)
-            break;
-        Out.CreationTime = Info->CreationTime;
-        Out.LastAccessTime = Info->LastAccessTime;
-        Out.LastWriteTime = Info->LastWriteTime;
-        Out.ChangeTime = Info->ChangeTime;
-        Out.AllocationSize = Info->AllocationSize;
-        Out.EndOfFile = Info->EndOfFile;
-        Out.FileAttributes = Info->FileAttributes;
-        memcpy(Buffer, &Out, sizeof(Out));
-        break;
-    }
-    case SMB2_FILE_INTERNAL_INFORMATION:
-    {
-        ULONGLONG IndexNumber;   /* FILE_INTERNAL_INFORMATION: the 8-byte index alone */
-
-        Length = sizeof(IndexNumber);
-        if (Length > Capacity)
-            break;
-        IndexNumber = Open->IndexKnown ? Open->IndexNumber : *(PULONGLONG)Open->FileId;
-        memcpy(Buffer, &IndexNumber, sizeof(IndexNumber));
-        break;
-    }
-    case SMB2_FILE_ATTRIBUTE_TAG_INFORMATION:
-    {
-        SMBC_FILE_ATTRIBUTE_TAG_INFORMATION Out;
-
-        Length = sizeof(Out);
-        if (Length > Capacity)
-            break;
-        Out.FileAttributes = Info->FileAttributes;
-        Out.ReparseTag = 0;
-        memcpy(Buffer, &Out, sizeof(Out));
-        break;
-    }
-    default:
-        Status = SMBC_STATUS_NOT_SUPPORTED;
-        break;
-    }
+    if (Params->InfoType == SMB2_INFO_FILE)
+        *Returned = SmbcOpenKnown(Open, Params->FileInformationClass, Buffer, Capacity);
+    if (*Returned == 0)
+        Status = SmbcOpenQuery(Open, Params->InfoType == SMB2_INFO_FILE ? SMB2_0_INFO_FILE : SMB2_0_INFO_FILESYSTEM,
+                               Params->FileInformationClass, Buffer, Capacity, Returned, SmbcCommandBudget(Upcall));
     SmbcOpenLeave(Open);
-    if (Length > Capacity)
-        Status = SMBC_STATUS_BUFFER_TOO_SMALL;
-    *Returned = Length;
     return Status;
 }
 

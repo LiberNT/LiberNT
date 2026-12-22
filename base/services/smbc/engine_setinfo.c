@@ -112,38 +112,12 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
     if (Status == SMBC_STATUS_SUCCESS)
     {
-        /* the open's kept create reply follows what was set: QUERY_INFO answers from it */
-        LONGLONG *Times[4];
-        ULONG i;
-
-        Times[0] = &Open->Create.CreationTime.QuadPart;
-        Times[1] = &Open->Create.LastAccessTime.QuadPart;
-        Times[2] = &Open->Create.LastWriteTime.QuadPart;
-        Times[3] = &Open->Create.ChangeTime.QuadPart;
-        switch (Params->FileInformationClass)
+        Open->Changed = TRUE;
+        if (Params->FileInformationClass == SMBC_FILE_RENAME_INFORMATION)
         {
-        case SMBC_FILE_BASIC_INFORMATION:
-            for (i = 0; i < 4; i++)
-                if (*(LONGLONG *)(Input + 8 * i) != 0)
-                    *Times[i] = *(LONGLONG *)(Input + 8 * i);
-            Open->Create.FileAttributes = *(ULONG *)(Input + 32);
-            break;
-        case SMBC_FILE_ALLOCATION_INFORMATION:
-            Open->Create.AllocationSize.QuadPart = *(LONGLONG *)Input;
-            break;
-        case SMBC_FILE_END_OF_FILE_INFORMATION:
-            Open->Create.EndOfFile.QuadPart = *(LONGLONG *)Input;
-            if (Open->Create.AllocationSize.QuadPart < Open->Create.EndOfFile.QuadPart)
-                Open->Create.AllocationSize.QuadPart = (Open->Create.EndOfFile.QuadPart + 0xFFF) & ~(ULONGLONG)0xFFF;
-            break;
-        case SMBC_FILE_RENAME_INFORMATION:
             free(Open->Path);
             Open->Path = NewPath;
             NewPath = NULL;
-            Open->IndexKnown = FALSE;
-            break;
-        default:
-            break;
         }
     }
     SmbcOpenLeave(Open);

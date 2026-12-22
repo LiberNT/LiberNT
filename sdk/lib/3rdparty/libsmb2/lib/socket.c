@@ -227,6 +227,11 @@ t_socket smb2_get_fd(struct smb2_context *smb2)
         }
 }
 
+int smb2_is_connected(struct smb2_context *smb2)
+{
+        return SMB2_VALID_SOCKET(smb2->fd);
+}
+
 const t_socket *
 smb2_get_fds(struct smb2_context *smb2, size_t *fd_count, int *timeout)
 {
