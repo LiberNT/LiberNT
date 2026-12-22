@@ -36,3 +36,4 @@ host_c_test(NAME smbc.discovery SOURCE t_discovery.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.workers SOURCE t_workers.c
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.ccm SOURCE t_ccm.c INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include)

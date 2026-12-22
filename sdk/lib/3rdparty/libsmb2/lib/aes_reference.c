@@ -441,6 +441,16 @@ static void BlockCopy(uint8_t* output, uint8_t* input)
 #if defined(ECB) && ECB
 
 
+void AES128_expand_reference(const uint8_t* key, uint8_t roundKey[AES128_EXPANDED_LEN])
+{
+  smb2_KeyExpansion(key, roundKey);
+}
+
+void AES128_ECB_encrypt_expanded_reference(uint8_t* block, uint8_t roundKey[AES128_EXPANDED_LEN])
+{
+  smb2_Cipher(roundKey, (smb2_state_t*)block);
+}
+
 void AES128_ECB_encrypt_reference(uint8_t* input, const uint8_t* key, uint8_t* output)
 {
   // The array that stores the round keys.
