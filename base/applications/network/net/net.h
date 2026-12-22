@@ -82,6 +82,16 @@ PrintErrorMessage(
     DWORD dwError);
 
 VOID
+PrintErrorString(
+    HMODULE hModule,
+    DWORD dwMessage,
+    PWSTR pszInsert);
+
+BOOL
+Confirm(
+    DWORD Id);
+
+VOID
 PrintNetMessage(
     DWORD dwMessage);
 
