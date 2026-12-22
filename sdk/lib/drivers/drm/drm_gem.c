@@ -13,6 +13,7 @@ void drm_gem_private_object_init(struct drm_device *dev, struct drm_gem_object *
 {
     kref_init(&obj->refcount);
     obj->handle_count = 0;
+    obj->name = 0;
     obj->dev = dev;
     obj->filp = NULL;
     obj->size = size;
@@ -80,8 +81,14 @@ int drm_gem_create_mmap_offset(struct drm_gem_object *obj)
 
 int drm_gem_handle_create(struct drm_file *file_priv, struct drm_gem_object *obj, u32 *handlep)
 {
-    u32 handle;
+    struct drm_device *dev = obj ? obj->dev : NULL;
+    u32 handle = 0;
     int err;
+
+    if (handlep)
+        *handlep = 0;
+    if (!file_priv || !obj || !dev || !handlep)
+        return -EINVAL;
 
     drm_gem_object_get(obj);
     err = xa_alloc(&file_priv->object_idr, &handle, obj, xa_limit_32b, GFP_KERNEL);
@@ -90,14 +97,29 @@ int drm_gem_handle_create(struct drm_file *file_priv, struct drm_gem_object *obj
         drm_gem_object_put(obj);
         return err;
     }
+
+    mutex_lock(&dev->object_name_lock);
     obj->handle_count++;
-    if (obj->funcs->open)
+    mutex_unlock(&dev->object_name_lock);
+
+    if (obj->funcs && obj->funcs->open)
     {
         err = obj->funcs->open(obj, file_priv);
         if (err)
         {
+            bool drop_name_ref = false;
+
             xa_erase(&file_priv->object_idr, handle);
-            obj->handle_count--;
+            mutex_lock(&dev->object_name_lock);
+            if (obj->handle_count > 0 && --obj->handle_count == 0 && obj->name)
+            {
+                xa_erase(&dev->lc_object_names, (unsigned long)obj->name);
+                obj->name = 0;
+                drop_name_ref = true;
+            }
+            mutex_unlock(&dev->object_name_lock);
+            if (drop_name_ref)
+                drm_gem_object_put(obj);
             drm_gem_object_put(obj);
             return err;
         }
@@ -120,9 +142,21 @@ struct drm_gem_object *drm_gem_object_lookup(struct drm_file *filp, u32 handle)
 
 static void drm_gem_release_handle(struct drm_file *file, struct drm_gem_object *obj)
 {
-    if (obj->funcs->close)
+    struct drm_device *dev = obj->dev;
+    bool drop_name_ref = false;
+
+    if (obj->funcs && obj->funcs->close)
         obj->funcs->close(obj, file);
-    obj->handle_count--;
+    mutex_lock(&dev->object_name_lock);
+    if (obj->handle_count > 0 && --obj->handle_count == 0 && obj->name)
+    {
+        xa_erase(&dev->lc_object_names, (unsigned long)obj->name);
+        obj->name = 0;
+        drop_name_ref = true;
+    }
+    mutex_unlock(&dev->object_name_lock);
+    if (drop_name_ref)
+        drm_gem_object_put(obj);
     drm_gem_object_put(obj);
 }
 
@@ -144,6 +178,79 @@ int drm_gem_close_ioctl(struct drm_device *dev, void *data, struct drm_file *fil
     return drm_gem_handle_delete(file, args->handle);
 }
 
+int drm_gem_flink_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+{
+    struct drm_gem_flink *args = data;
+    struct drm_gem_object *obj;
+    int err = 0;
+
+    if (!dev || !args || !file)
+        return -EINVAL;
+    args->name = 0;
+
+    obj = drm_gem_object_lookup(file, args->handle);
+    if (!obj)
+        return -ENOENT;
+
+    mutex_lock(&dev->object_name_lock);
+    if (obj->handle_count == 0)
+    {
+        err = -ENOENT;
+    }
+    else if (!obj->name)
+    {
+        u32 name = 0;
+
+        err = xa_alloc(&dev->lc_object_names, &name, obj, xa_limit_31b, GFP_KERNEL);
+        if (!err)
+        {
+            obj->name = (int)name;
+            drm_gem_object_get(obj);
+            args->name = name;
+        }
+    }
+    else
+    {
+        args->name = (u32)obj->name;
+    }
+    mutex_unlock(&dev->object_name_lock);
+
+    drm_gem_object_put(obj);
+    return err;
+}
+
+int drm_gem_open_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+{
+    struct drm_gem_open *args = data;
+    struct drm_gem_object *obj;
+    u32 handle = 0;
+    int err;
+
+    if (!dev || !args || !file)
+        return -EINVAL;
+    args->handle = 0;
+    args->size = 0;
+    if (!args->name)
+        return -ENOENT;
+
+    mutex_lock(&dev->object_name_lock);
+    obj = xa_load(&dev->lc_object_names, (unsigned long)args->name);
+    if (obj)
+        drm_gem_object_get(obj);
+    mutex_unlock(&dev->object_name_lock);
+    if (!obj)
+        return -ENOENT;
+
+    err = drm_gem_handle_create(file, obj, &handle);
+    if (!err)
+    {
+        args->handle = handle;
+        args->size = obj->size;
+    }
+    drm_gem_object_put(obj);
+    return err;
+}
+
 void drm_gem_release(struct drm_device *dev, struct drm_file *file)
 {
     unsigned long index;
@@ -157,22 +264,68 @@ void drm_gem_release(struct drm_device *dev, struct drm_file *file)
     }
 }
 
+static bool drm_gem_resv_seen_before(struct drm_gem_object **objs, int idx, int contended)
+{
+    struct dma_resv *resv = objs[idx]->resv;
+    int k;
+
+    if (contended >= 0 && contended != idx && objs[contended]->resv == resv)
+        return true;
+    for (k = 0; k < idx; ++k)
+    {
+        if (k != contended && objs[k]->resv == resv)
+            return true;
+    }
+    return false;
+}
+
 int drm_gem_lock_reservations(struct drm_gem_object **objs, int count, struct ww_acquire_ctx *acquire_ctx)
 {
+    int contended = -1;
     int i, err;
 
     ww_acquire_init(acquire_ctx, &reservation_ww_class);
-    for (i = 0; i < count; ++i)
+retry:
+    if (contended != -1)
     {
-        err = dma_resv_lock(objs[i]->resv, acquire_ctx);
-        if (err && err != -EALREADY)
+        struct drm_gem_object *obj = objs[contended];
+
+        err = dma_resv_lock_slow_interruptible(obj->resv, acquire_ctx);
+        if (err)
         {
-            while (--i >= 0)
-                dma_resv_unlock(objs[i]->resv);
             ww_acquire_fini(acquire_ctx);
             return err;
         }
     }
+
+    for (i = 0; i < count; ++i)
+    {
+        if (i == contended)
+            continue;
+        err = dma_resv_lock_interruptible(objs[i]->resv, acquire_ctx);
+        if (err == -EALREADY)
+            continue;
+        if (err)
+        {
+            int j;
+
+            for (j = 0; j < i; ++j)
+            {
+                if (j != contended && !drm_gem_resv_seen_before(objs, j, contended))
+                    dma_resv_unlock(objs[j]->resv);
+            }
+            if (contended != -1)
+                dma_resv_unlock(objs[contended]->resv);
+            if (err == -EDEADLK)
+            {
+                contended = i;
+                goto retry;
+            }
+            ww_acquire_fini(acquire_ctx);
+            return err;
+        }
+    }
+
     ww_acquire_done(acquire_ctx);
     return 0;
 }
@@ -182,7 +335,10 @@ void drm_gem_unlock_reservations(struct drm_gem_object **objs, int count, struct
     int i;
 
     for (i = 0; i < count; ++i)
-        dma_resv_unlock(objs[i]->resv);
+    {
+        if (!drm_gem_resv_seen_before(objs, i, -1))
+            dma_resv_unlock(objs[i]->resv);
+    }
     ww_acquire_fini(acquire_ctx);
 }
 

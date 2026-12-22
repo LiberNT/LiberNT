@@ -33,6 +33,7 @@ void *lc_nt_current_thread_id(void);
 int lc_nt_set_thread_exit_callback(void (*callback)(void *thread_id));
 void lc_nt_clear_thread_exit_callback(void);
 int lc_nt_create_thread(void (*routine)(void *), void *context, void **handle);
+void lc_nt_set_thread_highpri(void *handle);
 void lc_nt_wait_thread(void *handle);
 void lc_nt_yield(void);
 int lc_nt_at_passive(void);
@@ -55,9 +56,17 @@ void lc_nt_free(void *ptr);
 #define LC_NT_CACHE_WRITECOMBINED 2
 
 void *lc_nt_alloc_pages(size_t size, uint64_t highest_address, int cache, uint64_t *pfns, size_t pfn_count);
+void *lc_nt_alloc_contiguous_pages(size_t size, uint64_t highest_address, int cache, uint64_t *pfns, size_t pfn_count);
 void lc_nt_free_pages(void *allocation);
+void *lc_nt_alloc_coherent(size_t size, uint64_t highest_address, int cache, uint64_t *phys_out);
+void lc_nt_free_coherent(void *va, size_t size, int cache);
+uint64_t lc_nt_virt_to_phys(const void *va);
+uint64_t lc_nt_total_ram_pages(void);
 void *lc_nt_map_pfns(const uint64_t *pfns, size_t count, int cache, int user, void **map_cookie);
 void lc_nt_unmap_pfns(void *va, void *map_cookie);
+void lc_nt_unmap_user_pfns(void *va, void *map_cookie, void *owner_process);
+void *lc_nt_ref_current_process(void);
+void lc_nt_deref_process(void *process);
 void *lc_nt_map_io(uint64_t phys, size_t size, int cache);
 void lc_nt_unmap_io(void *va, size_t size);
 
@@ -67,6 +76,8 @@ int lc_nt_clear_user(void *dst, size_t size);
 
 int lc_nt_read_file(const char *name, void **data, size_t *size);
 void lc_nt_free_file(void *data);
+int lc_nt_get_acpi_table(const char *signature4, void **data, size_t *size);
+void lc_nt_free_acpi_table(void *data);
 
 void lc_nt_irq_mask(uint32_t vector, uint8_t irql);
 void lc_nt_irq_unmask(uint32_t vector, uint8_t irql, int level_sensitive);
@@ -76,10 +87,20 @@ void lc_nt_rcu_read_lock(void);
 void lc_nt_rcu_read_unlock(void);
 
 void lc_nt_memory_barrier(void);
+uint8_t lc_nt_read8(volatile void *address);
+uint16_t lc_nt_read16(volatile void *address);
 uint32_t lc_nt_read32(volatile void *address);
 uint64_t lc_nt_read64(volatile void *address);
+void lc_nt_write8(volatile void *address, uint8_t value);
+void lc_nt_write16(volatile void *address, uint16_t value);
 void lc_nt_write32(volatile void *address, uint32_t value);
 void lc_nt_write64(volatile void *address, uint64_t value);
+uint8_t lc_nt_io_read8(uint16_t port);
+uint16_t lc_nt_io_read16(uint16_t port);
+uint32_t lc_nt_io_read32(uint16_t port);
+void lc_nt_io_write8(uint16_t port, uint8_t value);
+void lc_nt_io_write16(uint16_t port, uint16_t value);
+void lc_nt_io_write32(uint16_t port, uint32_t value);
 
 void lc_nt_log(int level, const char *text);
 void lc_nt_bug(const char *file, int line) __attribute__((noreturn));

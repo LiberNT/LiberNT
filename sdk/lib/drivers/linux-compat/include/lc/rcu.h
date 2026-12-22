@@ -91,7 +91,9 @@ static inline struct llist_node *llist_reverse_order(struct llist_node *head)
 int lc_printk(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int lc_vprintk(const char *fmt, va_list args);
 #define printk(fmt, ...) lc_printk(fmt, ##__VA_ARGS__)
+#ifndef pr_fmt
 #define pr_fmt(fmt) fmt
+#endif
 #define pr_emerg(fmt, ...) lc_printk(KERN_EMERG pr_fmt(fmt), ##__VA_ARGS__)
 #define pr_err(fmt, ...) lc_printk(KERN_ERR pr_fmt(fmt), ##__VA_ARGS__)
 #define pr_warn(fmt, ...) lc_printk(KERN_WARNING pr_fmt(fmt), ##__VA_ARGS__)

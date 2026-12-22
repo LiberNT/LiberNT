@@ -230,6 +230,89 @@ static void lc_fence_wake(struct dma_fence *fence, struct dma_fence_cb *cb)
     complete_all(&waiter->done);
 }
 
+struct lc_fence_any_cb
+{
+    struct dma_fence_cb cb;
+    struct completion *done;
+};
+
+static void lc_fence_any_wake(struct dma_fence *fence, struct dma_fence_cb *cb)
+{
+    struct lc_fence_any_cb *any = container_of(cb, struct lc_fence_any_cb, cb);
+
+    (void)fence;
+    complete_all(any->done);
+}
+
+signed long dma_fence_wait_any_timeout(struct dma_fence **fences, uint32_t count, bool intr,
+                                       signed long timeout, uint32_t *idx)
+{
+    struct completion done;
+    struct lc_fence_any_cb *cbs;
+    uint32_t i, registered = 0;
+    signed long ret = timeout;
+
+    (void)intr;
+    if (idx)
+        *idx = 0;
+    if (!count || !fences)
+        return -EINVAL;
+
+    for (i = 0; i < count; ++i)
+    {
+        if (fences[i] && dma_fence_is_signaled(fences[i]))
+        {
+            if (idx)
+                *idx = i;
+            return timeout ? timeout : 1;
+        }
+    }
+    if (timeout == 0)
+        return 0;
+
+    cbs = kcalloc(count, sizeof(*cbs), GFP_KERNEL);
+    if (!cbs)
+        return -ENOMEM;
+
+    init_completion(&done);
+    for (i = 0; i < count; ++i)
+    {
+        if (!fences[i])
+            continue;
+        cbs[i].done = &done;
+        if (dma_fence_add_callback(fences[i], &cbs[i].cb, lc_fence_any_wake) == -ENOENT)
+        {
+            if (idx)
+                *idx = i;
+            ret = timeout ? timeout : 1;
+            goto cleanup;
+        }
+        registered = i + 1;
+    }
+
+    ret = (signed long)wait_for_completion_timeout(&done, (unsigned long)timeout);
+    if (ret > 0 && idx)
+    {
+        for (i = 0; i < count; ++i)
+        {
+            if (fences[i] && dma_fence_is_signaled(fences[i]))
+            {
+                *idx = i;
+                break;
+            }
+        }
+    }
+
+cleanup:
+    for (i = 0; i < registered; ++i)
+    {
+        if (fences[i] && cbs[i].done)
+            dma_fence_remove_callback(fences[i], &cbs[i].cb);
+    }
+    kfree(cbs);
+    return ret;
+}
+
 signed long dma_fence_default_wait(struct dma_fence *fence, bool intr, signed long timeout)
 {
     struct lc_fence_waiter waiter;

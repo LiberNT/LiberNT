@@ -410,6 +410,53 @@ SoftGpu2dRectRange(
     return STATUS_SUCCESS;
 }
 
+FORCEINLINE VOID
+SoftGpu2dFastCopyDisjoint(
+    _Out_writes_bytes_(Length) PUCHAR Dst,
+    _In_reads_bytes_(Length) const UCHAR *Src,
+    _In_ SIZE_T Length)
+{
+    if (Length >= 16 && (((ULONG_PTR)Dst & 7U) == ((ULONG_PTR)Src & 7U)))
+    {
+        SIZE_T Lead = (8U - ((ULONG_PTR)Dst & 7U)) & 7U;
+        while (Lead--)
+        {
+            *Dst++ = *Src++;
+            --Length;
+        }
+        {
+            PULONGLONG D64 = (PULONGLONG)Dst;
+            const ULONGLONG *S64 = (const ULONGLONG *)Src;
+            while (Length >= 64)
+            {
+                ULONGLONG v0 = S64[0], v1 = S64[1], v2 = S64[2], v3 = S64[3];
+                ULONGLONG v4 = S64[4], v5 = S64[5], v6 = S64[6], v7 = S64[7];
+                D64[0] = v0; D64[1] = v1; D64[2] = v2; D64[3] = v3;
+                D64[4] = v4; D64[5] = v5; D64[6] = v6; D64[7] = v7;
+                D64 += 8;
+                S64 += 8;
+                Length -= 64;
+            }
+            while (Length >= 8)
+            {
+                *D64++ = *S64++;
+                Length -= 8;
+            }
+            Dst = (PUCHAR)D64;
+            Src = (const UCHAR *)S64;
+        }
+    }
+    while (Length >= 4 && ((((ULONG_PTR)Dst | (ULONG_PTR)Src) & 3U) == 0))
+    {
+        *(PULONG)Dst = *(const ULONG *)Src;
+        Dst += 4;
+        Src += 4;
+        Length -= 4;
+    }
+    while (Length--)
+        *Dst++ = *Src++;
+}
+
 FORCEINLINE NTSTATUS
 SoftGpu2dCopyRect(
     _In_reads_bytes_(SourceSize) const VOID *Source,
@@ -484,11 +531,51 @@ SoftGpu2dCopyRect(
                 SourceRowBytes);
         }
     }
-    else
+    else if ((ULONG_PTR)SourceBytes >
+                 (ULONG_PTR)DestinationBytes &&
+             (ULONG_PTR)SourceBytes -
+                 (ULONG_PTR)DestinationBytes < DestinationSpan)
     {
         for (Row = 0; Row < Height; ++Row)
         {
             RtlMoveMemory(
+                DestinationBytes +
+                    (SIZE_T)Row * DestinationPitch,
+                SourceBytes + (SIZE_T)Row * SourcePitch,
+                SourceRowBytes);
+        }
+    }
+    else if (DestinationBytes == SourceBytes && DestinationPitch == SourcePitch)
+    {
+        return STATUS_SUCCESS;
+    }
+    else if (DestinationBytes == SourceBytes && DestinationPitch > SourcePitch)
+    {
+        for (Row = Height; Row-- > 0; )
+        {
+            RtlMoveMemory(
+                DestinationBytes +
+                    (SIZE_T)Row * DestinationPitch,
+                SourceBytes + (SIZE_T)Row * SourcePitch,
+                SourceRowBytes);
+        }
+    }
+    else if (DestinationBytes == SourceBytes)
+    {
+        for (Row = 0; Row < Height; ++Row)
+        {
+            RtlMoveMemory(
+                DestinationBytes +
+                    (SIZE_T)Row * DestinationPitch,
+                SourceBytes + (SIZE_T)Row * SourcePitch,
+                SourceRowBytes);
+        }
+    }
+    else
+    {
+        for (Row = 0; Row < Height; ++Row)
+        {
+            SoftGpu2dFastCopyDisjoint(
                 DestinationBytes +
                     (SIZE_T)Row * DestinationPitch,
                 SourceBytes + (SIZE_T)Row * SourcePitch,

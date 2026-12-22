@@ -9,6 +9,22 @@
 
 struct device;
 struct device_link;
+struct kset;
+struct kobj_type;
+struct kobject
+{
+    const char *name;
+    struct list_head entry;
+    struct kobject *parent;
+    struct kset *kset;
+    const struct kobj_type *ktype;
+};
+struct kset
+{
+    struct list_head list;
+    spinlock_t list_lock;
+    struct kobject kobj;
+};
 
 struct lc_of_property
 {
@@ -37,8 +53,15 @@ struct of_device_id
 
 struct dev_pm_ops
 {
+    int (*prepare)(struct device *dev);
+    void (*complete)(struct device *dev);
     int (*suspend)(struct device *dev);
     int (*resume)(struct device *dev);
+    int (*freeze)(struct device *dev);
+    int (*thaw)(struct device *dev);
+    int (*poweroff)(struct device *dev);
+    int (*restore)(struct device *dev);
+    int (*suspend_noirq)(struct device *dev);
     int (*runtime_suspend)(struct device *dev);
     int (*runtime_resume)(struct device *dev);
     int (*runtime_idle)(struct device *dev);
@@ -75,6 +98,7 @@ struct lc_dev_pm
 struct device
 {
     struct device *parent;
+    struct kobject kobj;
     struct device_node *of_node;
     const char *init_name;
     void *driver_data;
@@ -92,6 +116,12 @@ struct device
 #define IORESOURCE_IO 0x00000100
 #define IORESOURCE_MEM 0x00000200
 #define IORESOURCE_IRQ 0x00000400
+#define IORESOURCE_MEM_64 0x00100000
+#define IORESOURCE_UNSET 0x20000000
+struct dev_pm_domain
+{
+    struct dev_pm_ops ops;
+};
 struct resource
 {
     resource_size_t start;
@@ -125,17 +155,69 @@ static inline void dev_set_drvdata(struct device *dev, void *data) { dev->driver
 static inline void *platform_get_drvdata(const struct platform_device *pdev) { return pdev->dev.driver_data; }
 static inline void platform_set_drvdata(struct platform_device *pdev, void *data) { pdev->dev.driver_data = data; }
 static inline const char *dev_name(const struct device *dev) { return dev->init_name ? dev->init_name : "device"; }
+static inline bool dev_is_removable(struct device *dev) { (void)dev; return false; }
+static inline int dev_to_node(struct device *dev) { (void)dev; return NUMA_NO_NODE; }
 struct resource *platform_get_resource(struct platform_device *pdev, unsigned int type, unsigned int num);
 int platform_get_irq(struct platform_device *pdev, unsigned int num);
 int platform_get_irq_byname(struct platform_device *pdev, const char *name);
 void __iomem *devm_platform_get_and_ioremap_resource(struct platform_device *pdev, unsigned int index, struct resource **res);
 void __iomem *devm_platform_ioremap_resource(struct platform_device *pdev, unsigned int index);
 void __iomem *devm_ioremap(struct device *dev, resource_size_t offset, resource_size_t size);
+void __iomem *devm_ioremap_wc(struct device *dev, resource_size_t offset, resource_size_t size);
 void __iomem *lc_ioremap(phys_addr_t offset, size_t size);
+void __iomem *lc_ioremap_wc(phys_addr_t offset, size_t size);
 void lc_iounmap(volatile void __iomem *addr);
 #define ioremap(o, s) lc_ioremap(o, s)
-#define ioremap_wc(o, s) lc_ioremap(o, s)
+#define ioremap_wc(o, s) lc_ioremap_wc(o, s)
+#define ioremap_uc(o, s) lc_ioremap(o, s)
 #define iounmap(a) lc_iounmap(a)
+#define MEMREMAP_WB (1UL << 0)
+#define MEMREMAP_WT (1UL << 1)
+#define MEMREMAP_WC (1UL << 2)
+void *memremap(resource_size_t offset, size_t size, unsigned long flags);
+void memunmap(void *addr);
+
+struct io_mapping
+{
+    resource_size_t base;
+    unsigned long size;
+    pgprot_t prot;
+    void __iomem *iomem;
+};
+struct io_mapping *io_mapping_init_wc(struct io_mapping *iomap, resource_size_t base, unsigned long size);
+void io_mapping_fini(struct io_mapping *mapping);
+struct io_mapping *io_mapping_create_wc(resource_size_t base, unsigned long size);
+void io_mapping_free(struct io_mapping *mapping);
+static inline void __iomem *io_mapping_map_wc(struct io_mapping *mapping, unsigned long offset, unsigned long size)
+{
+    if (!mapping || !mapping->iomem || offset > mapping->size || size > mapping->size - offset)
+        return NULL;
+    return (u8 __iomem *)mapping->iomem + offset;
+}
+static inline void __iomem *io_mapping_map_local_wc(struct io_mapping *mapping, unsigned long offset)
+{
+    if (!mapping || !mapping->iomem || offset >= mapping->size)
+        return NULL;
+    return (u8 __iomem *)mapping->iomem + offset;
+}
+static inline void __iomem *io_mapping_map_atomic_wc(struct io_mapping *mapping, unsigned long offset)
+{
+    return io_mapping_map_local_wc(mapping, offset);
+}
+static inline void io_mapping_unmap(void __iomem *vaddr) { (void)vaddr; }
+static inline void io_mapping_unmap_local(void __iomem *vaddr) { (void)vaddr; }
+static inline void io_mapping_unmap_atomic(void __iomem *vaddr) { (void)vaddr; }
+static inline int arch_io_reserve_memtype_wc(resource_size_t start, resource_size_t size)
+{
+    (void)start;
+    (void)size;
+    return 0;
+}
+static inline void arch_io_free_memtype_wc(resource_size_t start, resource_size_t size)
+{
+    (void)start;
+    (void)size;
+}
 
 int devm_add_action(struct device *dev, void (*action)(void *), void *data);
 int devm_add_action_or_reset(struct device *dev, void (*action)(void *), void *data);
@@ -179,7 +261,55 @@ bool lc_in_hardirq(void);
 #define irqs_disabled() (!lc_nt_at_passive())
 
 #define LC_IRQ_MAX 8
+typedef unsigned long irq_hw_number_t;
+struct irq_data { unsigned int irq; irq_hw_number_t hwirq; void *chip_data; };
+struct irq_chip
+{
+    const char *name;
+    void (*irq_mask)(struct irq_data *d);
+    void (*irq_unmask)(struct irq_data *d);
+    void (*irq_ack)(struct irq_data *d);
+};
+struct irq_domain;
+struct irq_domain_ops
+{
+    int (*map)(struct irq_domain *d, unsigned int virq, irq_hw_number_t hw);
+    void (*unmap)(struct irq_domain *d, unsigned int virq);
+};
+struct irq_domain
+{
+    const struct irq_domain_ops *ops;
+    void *host_data;
+    unsigned int size;
+};
+static inline void handle_simple_irq(void *desc) { (void)desc; }
+static inline void irq_set_chip_and_handler(unsigned int irq, struct irq_chip *chip, void (*handler)(void *))
+{
+    (void)irq; (void)chip; (void)handler;
+}
+static inline struct irq_domain *irq_domain_add_linear(struct device_node *of_node, unsigned int size,
+                                                       const struct irq_domain_ops *ops, void *host_data)
+{
+    (void)of_node; (void)size; (void)ops; (void)host_data;
+    return NULL;
+}
+static inline void irq_domain_remove(struct irq_domain *domain) { (void)domain; }
+static inline unsigned int irq_create_mapping(struct irq_domain *domain, irq_hw_number_t hwirq)
+{
+    (void)domain; (void)hwirq;
+    return 0;
+}
+static inline int generic_handle_domain_irq(struct irq_domain *domain, unsigned int hwirq)
+{
+    (void)domain; (void)hwirq;
+    return 0;
+}
 int lc_irq_register_line(uint32_t vector, uint8_t irql, bool level_sensitive);
+void lc_irq_unregister_line(unsigned int irq);
+void lc_irq_set_sync_callback(unsigned int irq,
+                              int (*sync_fn)(void *ctx, int (*fn)(void *), void *fn_ctx),
+                              void *sync_ctx);
+int lc_irq_sync_call(unsigned int irq, int (*fn)(void *), void *fn_ctx);
 bool lc_irq_service(unsigned int irq, bool *queue_dpc);
 void lc_irq_dpc(unsigned int irq);
 
@@ -266,11 +396,14 @@ void pm_runtime_disable(struct device *dev);
 int devm_pm_runtime_enable(struct device *dev);
 bool pm_runtime_status_suspended(struct device *dev);
 bool pm_runtime_active(struct device *dev);
+static inline bool pm_runtime_suspended(struct device *dev) { return pm_runtime_status_suspended(dev); }
 #define pm_runtime_mark_last_busy(d) do { (void)(d); } while (0)
 #define pm_runtime_set_autosuspend_delay(d, ms) do { (void)(d); (void)(ms); } while (0)
 #define pm_runtime_use_autosuspend(d) do { (void)(d); } while (0)
 #define pm_runtime_dont_use_autosuspend(d) do { (void)(d); } while (0)
 #define pm_runtime_get_noresume(d) do { (void)(d); } while (0)
+static inline int pm_runtime_autosuspend(struct device *dev) { (void)dev; return 0; }
+static inline u64 pm_runtime_autosuspend_expiration(struct device *dev) { (void)dev; return 0; }
 
 const void *of_device_get_match_data(const struct device *dev);
 const struct lc_of_property *lc_of_find_property(const struct device_node *np, const char *name);
@@ -325,6 +458,7 @@ void release_firmware(const struct firmware *fw);
 
 int lc_dev_printk(const char *level, const struct device *dev, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 #define dev_emerg(d, fmt, ...) lc_dev_printk(KERN_EMERG, d, fmt, ##__VA_ARGS__)
+#define dev_crit(d, fmt, ...) lc_dev_printk(KERN_CRIT, d, fmt, ##__VA_ARGS__)
 #define dev_err(d, fmt, ...) lc_dev_printk(KERN_ERR, d, fmt, ##__VA_ARGS__)
 #define dev_warn(d, fmt, ...) lc_dev_printk(KERN_WARNING, d, fmt, ##__VA_ARGS__)
 #define dev_notice(d, fmt, ...) lc_dev_printk(KERN_NOTICE, d, fmt, ##__VA_ARGS__)
@@ -335,6 +469,8 @@ int lc_dev_printk(const char *level, const struct device *dev, const char *fmt, 
 #define dev_info_once dev_info
 #define dev_err_ratelimited dev_err
 #define dev_warn_ratelimited dev_warn
+#define dev_info_ratelimited dev_info
+#define dev_dbg_ratelimited dev_dbg
 #define dev_err_probe(d, err, fmt, ...) ({ int __lc_e = (err); \
     if (__lc_e != -EPROBE_DEFER) lc_dev_printk(KERN_ERR, d, fmt, ##__VA_ARGS__); __lc_e; })
 #define dev_WARN(d, fmt, ...) WARN(1, fmt, ##__VA_ARGS__)

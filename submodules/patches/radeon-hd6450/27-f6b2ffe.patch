@@ -1,0 +1,31 @@
+From f6b2ffe8b26e626e3465ee13dc183e416ab9bfcc Mon Sep 17 00:00:00 2001
+From: ChenghaoLiu <linkmecry@gmail.com>
+Date: Sun, 20 Dec 2026 10:22:01 +0800
+Subject: [PATCH] [r600] Call pfnDeallocateCb for opened shared resources in
+ r600_release_kmt_surface
+
+D3DUmdRtAdoptResource registers opened shared resources with LiveObjectCount++
+and retains them until the UMD calls pfnDeallocateCb(hResource = runtime_resource),
+matching d3d10_softgpu.c. Gating pfnDeallocateCb on surf->owner leaked every
+opened redirected window/shared surface in DWM and caused device teardown to
+fail D3DUmdRtDestroyDeviceCallbacks with retained resources.
+---
+ src/gallium/targets/d3d10umd/d3d10_r600.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gallium/targets/d3d10umd/d3d10_r600.c b/src/gallium/targets/d3d10umd/d3d10_r600.c
+index dd5c5a6..89dc8b6 100644
+--- a/src/gallium/targets/d3d10umd/d3d10_r600.c
++++ b/src/gallium/targets/d3d10umd/d3d10_r600.c
+@@ -219,7 +219,7 @@ r600_release_kmt_surface(struct r600_d3d_ctx *ctx,
+       return;
+    r600_release_surface_staging(ctx, pipe, surf);
+    if (ctx && ctx->has_kmt) {
+-      if (surf->owner && surf->allocation && surf->runtime_resource &&
++      if (surf->allocation && surf->runtime_resource &&
+           ctx->callbacks.pfnDeallocateCb) {
+          D3DDDICB_DEALLOCATE dealloc_args;
+          memset(&dealloc_args, 0, sizeof(dealloc_args));
+-- 
+2.47.3
+

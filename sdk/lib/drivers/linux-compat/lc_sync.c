@@ -28,11 +28,15 @@ static void lc_waitqueue_setup(void *object)
 
     spin_lock_init(&wq->lock);
     INIT_LIST_HEAD(&wq->head);
+    if (!wq->cb_head.next)
+        INIT_LIST_HEAD(&wq->cb_head);
 }
 
 void lc_init_waitqueue_head(wait_queue_head_t *wq)
 {
-    lc_waitqueue_setup(wq);
+    spin_lock_init(&wq->lock);
+    INIT_LIST_HEAD(&wq->head);
+    INIT_LIST_HEAD(&wq->cb_head);
     __atomic_store_n(&wq->initialized, 1, __ATOMIC_RELEASE);
 }
 
@@ -82,14 +86,30 @@ long lc_waiter_sleep(struct lc_waiter *waiter, long timeout)
     return timeout - (long)elapsed_ms;
 }
 
-void lc_wake_up_all(wait_queue_head_t *wq)
+void lc_wake_up_all_locked(wait_queue_head_t *wq)
 {
     struct lc_waiter *waiter;
+    wait_queue_entry_t *cb, *tmp;
 
-    lc_once(&wq->initialized, lc_waitqueue_setup, wq);
-    spin_lock(&wq->lock);
+    if (!wq->initialized)
+        return;
     list_for_each_entry(waiter, &wq->head, node)
         lc_nt_event_set(&waiter->event);
+    if (wq->cb_head.next)
+    {
+        list_for_each_entry_safe(cb, tmp, &wq->cb_head, entry)
+        {
+            if (cb->func)
+                cb->func(cb, 0, 0, NULL);
+        }
+    }
+}
+
+void lc_wake_up_all(wait_queue_head_t *wq)
+{
+    lc_once(&wq->initialized, lc_waitqueue_setup, wq);
+    spin_lock(&wq->lock);
+    lc_wake_up_all_locked(wq);
     spin_unlock(&wq->lock);
 }
 
@@ -143,6 +163,119 @@ void lc_mutex_unlock(struct mutex *lock)
 bool lc_mutex_is_locked(struct mutex *lock)
 {
     return __atomic_load_n(&lock->owner, __ATOMIC_RELAXED) != NULL;
+}
+
+void lc_rwsem_init(struct rw_semaphore *s)
+{
+    spin_lock_init(&s->lock);
+    lc_init_waitqueue_head(&s->wq);
+    WRITE_ONCE(s->readers, 0);
+    WRITE_ONCE(s->writer, 0);
+    WRITE_ONCE(s->waiting_writers, 0);
+}
+
+void lc_rwsem_down_read(struct rw_semaphore *s)
+{
+    for (;;)
+    {
+        spin_lock(&s->lock);
+        if (!s->writer && s->waiting_writers == 0)
+        {
+            WRITE_ONCE(s->readers, s->readers + 1);
+            spin_unlock(&s->lock);
+            return;
+        }
+        spin_unlock(&s->lock);
+        wait_event(s->wq, READ_ONCE(s->writer) == 0 && READ_ONCE(s->waiting_writers) == 0);
+    }
+}
+
+int lc_rwsem_down_read_trylock(struct rw_semaphore *s)
+{
+    int got = 0;
+
+    spin_lock(&s->lock);
+    if (!s->writer)
+    {
+        WRITE_ONCE(s->readers, s->readers + 1);
+        got = 1;
+    }
+    spin_unlock(&s->lock);
+    return got;
+}
+
+void lc_rwsem_up_read(struct rw_semaphore *s)
+{
+    bool wake = false;
+
+    spin_lock(&s->lock);
+    WARN_ON(s->readers <= 0);
+    if (s->readers > 0)
+    {
+        WRITE_ONCE(s->readers, s->readers - 1);
+        if (s->readers == 0 && s->waiting_writers > 0)
+            wake = true;
+    }
+    spin_unlock(&s->lock);
+    if (wake)
+        lc_wake_up_all(&s->wq);
+}
+
+void lc_rwsem_down_write(struct rw_semaphore *s)
+{
+    spin_lock(&s->lock);
+    WRITE_ONCE(s->waiting_writers, s->waiting_writers + 1);
+    for (;;)
+    {
+        if (!s->writer && s->readers == 0)
+        {
+            WRITE_ONCE(s->waiting_writers, s->waiting_writers - 1);
+            WRITE_ONCE(s->writer, 1);
+            spin_unlock(&s->lock);
+            return;
+        }
+        spin_unlock(&s->lock);
+        wait_event(s->wq, READ_ONCE(s->writer) == 0 && READ_ONCE(s->readers) == 0);
+        spin_lock(&s->lock);
+    }
+}
+
+int lc_rwsem_down_write_trylock(struct rw_semaphore *s)
+{
+    int got = 0;
+
+    spin_lock(&s->lock);
+    if (!s->writer && s->readers == 0)
+    {
+        WRITE_ONCE(s->writer, 1);
+        got = 1;
+    }
+    spin_unlock(&s->lock);
+    return got;
+}
+
+void lc_rwsem_up_write(struct rw_semaphore *s)
+{
+    spin_lock(&s->lock);
+    WARN_ON(!s->writer);
+    WRITE_ONCE(s->writer, 0);
+    spin_unlock(&s->lock);
+    lc_wake_up_all(&s->wq);
+}
+
+void lc_rwsem_downgrade_write(struct rw_semaphore *s)
+{
+    spin_lock(&s->lock);
+    WARN_ON(!s->writer);
+    WRITE_ONCE(s->writer, 0);
+    WRITE_ONCE(s->readers, 1);
+    spin_unlock(&s->lock);
+    lc_wake_up_all(&s->wq);
+}
+
+int lc_rwsem_is_contended(struct rw_semaphore *s)
+{
+    return READ_ONCE(s->waiting_writers) > 0;
 }
 
 static DEFINE_SPINLOCK(lc_rcu_lock);

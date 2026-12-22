@@ -45,12 +45,15 @@ struct lc_irq_line
     const char *name;
     struct workqueue_struct *thread_wq;
     struct work_struct thread_work;
+    int (*sync_fn)(void *ctx, int (*fn)(void *), void *fn_ctx);
+    void *sync_ctx;
     int disable_depth;
     int masked;
     spinlock_t lock;
 };
 
 static struct lc_irq_line lc_irq_lines[LC_IRQ_MAX];
+static DEFINE_SPINLOCK(lc_irq_table_lock);
 static DEFINE_SPINLOCK(lc_ioremap_lock);
 static LIST_HEAD(lc_ioremap_records);
 
@@ -212,13 +215,16 @@ int platform_get_irq_byname(struct platform_device *pdev, const char *name)
     return -ENXIO;
 }
 
-void __iomem *lc_ioremap(phys_addr_t offset, size_t size)
+static void __iomem *lc_ioremap_cache(phys_addr_t offset, size_t size, int cache)
 {
-    struct lc_ioremap_record *record = kzalloc(sizeof(*record), GFP_KERNEL);
+    struct lc_ioremap_record *record;
 
+    if (!size)
+        return NULL;
+    record = kzalloc(sizeof(*record), GFP_KERNEL);
     if (!record)
         return NULL;
-    record->address = lc_nt_map_io(offset, size, LC_NT_CACHE_UNCACHED);
+    record->address = lc_nt_map_io(offset, size, cache);
     if (!record->address)
     {
         kfree(record);
@@ -231,10 +237,38 @@ void __iomem *lc_ioremap(phys_addr_t offset, size_t size)
     return record->address;
 }
 
+void __iomem *lc_ioremap(phys_addr_t offset, size_t size)
+{
+    return lc_ioremap_cache(offset, size, LC_NT_CACHE_UNCACHED);
+}
+
+void __iomem *lc_ioremap_wc(phys_addr_t offset, size_t size)
+{
+    return lc_ioremap_cache(offset, size, LC_NT_CACHE_WRITECOMBINED);
+}
+
+void *memremap(resource_size_t offset, size_t size, unsigned long flags)
+{
+    int cache = LC_NT_CACHE_UNCACHED;
+
+    if (flags & MEMREMAP_WC)
+        cache = LC_NT_CACHE_WRITECOMBINED;
+    else if (flags & MEMREMAP_WB)
+        cache = LC_NT_CACHE_CACHED;
+    return (void *)lc_ioremap_cache(offset, size, cache);
+}
+
+void memunmap(void *addr)
+{
+    lc_iounmap(addr);
+}
+
 void lc_iounmap(volatile void __iomem *addr)
 {
     struct lc_ioremap_record *record, *found = NULL;
 
+    if (!addr)
+        return;
     spin_lock(&lc_ioremap_lock);
     list_for_each_entry(record, &lc_ioremap_records, node)
     {
@@ -266,6 +300,64 @@ void __iomem *devm_ioremap(struct device *dev, resource_size_t offset, resource_
     return address;
 }
 
+void __iomem *devm_ioremap_wc(struct device *dev, resource_size_t offset, resource_size_t size)
+{
+    void __iomem *address = lc_ioremap_wc(offset, size);
+
+    if (address && devm_add_action_or_reset(dev, lc_devm_iounmap, (void *)address))
+        return NULL;
+    return address;
+}
+
+struct io_mapping *io_mapping_init_wc(struct io_mapping *iomap, resource_size_t base, unsigned long size)
+{
+    void __iomem *mapped;
+
+    if (!iomap || !size)
+        return NULL;
+    memset(iomap, 0, sizeof(*iomap));
+    mapped = lc_ioremap_wc(base, size);
+    if (!mapped)
+        return NULL;
+    iomap->base = base;
+    iomap->size = size;
+    iomap->prot = pgprot_writecombine(PAGE_KERNEL_IO);
+    iomap->iomem = mapped;
+    return iomap;
+}
+
+void io_mapping_fini(struct io_mapping *mapping)
+{
+    if (!mapping || !mapping->iomem)
+        return;
+    lc_iounmap(mapping->iomem);
+    mapping->iomem = NULL;
+    mapping->size = 0;
+    mapping->base = 0;
+}
+
+struct io_mapping *io_mapping_create_wc(resource_size_t base, unsigned long size)
+{
+    struct io_mapping *iomap = kzalloc(sizeof(*iomap), GFP_KERNEL);
+
+    if (!iomap)
+        return NULL;
+    if (!io_mapping_init_wc(iomap, base, size))
+    {
+        kfree(iomap);
+        return NULL;
+    }
+    return iomap;
+}
+
+void io_mapping_free(struct io_mapping *mapping)
+{
+    if (!mapping)
+        return;
+    io_mapping_fini(mapping);
+    kfree(mapping);
+}
+
 void __iomem *devm_platform_get_and_ioremap_resource(struct platform_device *pdev, unsigned int index, struct resource **res)
 {
     struct resource *r = platform_get_resource(pdev, IORESOURCE_MEM, index);
@@ -288,6 +380,7 @@ int lc_irq_register_line(uint32_t vector, uint8_t irql, bool level_sensitive)
 {
     unsigned int i;
 
+    spin_lock(&lc_irq_table_lock);
     for (i = 0; i < LC_IRQ_MAX; ++i)
     {
         struct lc_irq_line *line = &lc_irq_lines[i];
@@ -299,24 +392,90 @@ int lc_irq_register_line(uint32_t vector, uint8_t irql, bool level_sensitive)
             line->vector = vector;
             line->irql = irql;
             line->level_sensitive = level_sensitive;
-            line->present = true;
+            smp_wmb();
+            WRITE_ONCE(line->present, true);
+            spin_unlock(&lc_irq_table_lock);
             return (int)i + 1;
         }
     }
+    spin_unlock(&lc_irq_table_lock);
     return -ENOSPC;
 }
 
 static struct lc_irq_line *lc_irq_line(unsigned int irq)
 {
-    if (!irq || irq > LC_IRQ_MAX || !lc_irq_lines[irq - 1].present)
+    if (!irq || irq > LC_IRQ_MAX || !READ_ONCE(lc_irq_lines[irq - 1].present))
         return NULL;
     return &lc_irq_lines[irq - 1];
+}
+
+static int lc_irq_noop_sync(void *ctx)
+{
+    (void)ctx;
+    return 0;
+}
+
+void lc_irq_set_sync_callback(unsigned int irq,
+                              int (*sync_fn)(void *ctx, int (*fn)(void *), void *fn_ctx),
+                              void *sync_ctx)
+{
+    struct lc_irq_line *line = lc_irq_line(irq);
+
+    if (!line)
+        return;
+    line->sync_fn = sync_fn;
+    line->sync_ctx = sync_ctx;
+    smp_wmb();
+}
+
+int lc_irq_sync_call(unsigned int irq, int (*fn)(void *), void *fn_ctx)
+{
+    struct lc_irq_line *line = lc_irq_line(irq);
+
+    if (!line || !fn)
+        return -EINVAL;
+    if (line->sync_fn)
+        return line->sync_fn(line->sync_ctx, fn, fn_ctx);
+    return fn(fn_ctx);
+}
+
+void lc_irq_unregister_line(unsigned int irq)
+{
+    struct lc_irq_line *line = lc_irq_line(irq);
+    struct workqueue_struct *wq = NULL;
+
+    if (!line)
+        return;
+    if (READ_ONCE(line->requested))
+    {
+        WRITE_ONCE(line->requested, false);
+        smp_wmb();
+        (void)lc_irq_sync_call(irq, lc_irq_noop_sync, NULL);
+        synchronize_irq(irq);
+    }
+    spin_lock(&lc_irq_table_lock);
+    if (line->present)
+    {
+        wq = line->thread_wq;
+        line->thread_wq = NULL;
+        line->handler = NULL;
+        line->thread_fn = NULL;
+        line->dev_id = NULL;
+        line->sync_fn = NULL;
+        line->sync_ctx = NULL;
+        WRITE_ONCE(line->present, false);
+    }
+    spin_unlock(&lc_irq_table_lock);
+    if (wq)
+        destroy_workqueue(wq);
 }
 
 static void lc_irq_unmask_if_enabled(struct lc_irq_line *line)
 {
     bool unmask = false;
 
+    if (!(line->flags & IRQF_ONESHOT))
+        return;
     spin_lock(&line->lock);
     if (!line->disable_depth)
         unmask = __atomic_exchange_n(&line->masked, 0, __ATOMIC_ACQ_REL) != 0;
@@ -332,7 +491,8 @@ static void lc_irq_thread(struct work_struct *work)
 
     if (line->thread_fn)
         line->thread_fn((int)irq, line->dev_id);
-    lc_irq_unmask_if_enabled(line);
+    if (line->flags & IRQF_ONESHOT)
+        lc_irq_unmask_if_enabled(line);
 }
 
 static irqreturn_t lc_irq_default_primary(int irq, void *data)
@@ -395,8 +555,19 @@ const void *free_irq(unsigned int irq, void *dev_id)
 
     if (!line || !line->requested || line->dev_id != dev_id)
         return NULL;
-    disable_irq(irq);
-    WRITE_ONCE(line->requested, false);
+    if (line->flags & IRQF_ONESHOT)
+    {
+        disable_irq(irq);
+        WRITE_ONCE(line->requested, false);
+    }
+    else
+    {
+        /* Non-ONESHOT shared PCI IRQs mask interrupts in-card; never disable the shared PIC line. */
+        WRITE_ONCE(line->requested, false);
+        smp_wmb();
+        (void)lc_irq_sync_call(irq, lc_irq_noop_sync, NULL);
+        synchronize_irq(irq);
+    }
     if (line->thread_wq)
     {
         destroy_workqueue(line->thread_wq);
@@ -460,7 +631,8 @@ bool lc_irq_service(unsigned int irq, bool *queue_dpc)
     struct lc_irq_line *line = lc_irq_line(irq);
     irqreturn_t ret;
 
-    *queue_dpc = false;
+    if (queue_dpc)
+        *queue_dpc = false;
     if (!line || !READ_ONCE(line->requested))
         return false;
 
@@ -469,9 +641,13 @@ bool lc_irq_service(unsigned int irq, bool *queue_dpc)
     {
         if (!line->thread_wq)
             return true;
-        __atomic_store_n(&line->masked, 1, __ATOMIC_RELEASE);
-        lc_nt_irq_mask(line->vector, line->irql);
-        *queue_dpc = true;
+        if (line->flags & IRQF_ONESHOT)
+        {
+            __atomic_store_n(&line->masked, 1, __ATOMIC_RELEASE);
+            lc_nt_irq_mask(line->vector, line->irql);
+        }
+        if (queue_dpc)
+            *queue_dpc = true;
         return true;
     }
     return ret != IRQ_NONE;
