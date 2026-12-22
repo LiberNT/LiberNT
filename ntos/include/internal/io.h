@@ -1171,6 +1171,32 @@ IopMountVolume(
     _In_ BOOLEAN Alertable,
     _Out_ PVPB *Vpb);
 
+typedef struct _IOP_FILE_STORAGE_LAYOUT
+{
+    PDEVICE_OBJECT Device;
+    LARGE_INTEGER PartitionOffset;
+    ULONG64 FileAreaOffset;
+    ULONG64 ClusterCount;
+    ULONG ClusterSize;
+    ULONG BytesPerSector;
+} IOP_FILE_STORAGE_LAYOUT, *PIOP_FILE_STORAGE_LAYOUT;
+
+NTSTATUS
+NTAPI
+IopQueryFileStorageLayout(
+    _In_ PFILE_OBJECT FileObject,
+    _Out_ PIOP_FILE_STORAGE_LAYOUT Layout);
+
+NTSTATUS
+NTAPI
+IopQueryFileExtents(
+    _In_ HANDLE FileHandle,
+    _In_opt_ HANDLE EventHandle,
+    _In_ const IOP_FILE_STORAGE_LAYOUT *Layout,
+    _In_ ULONG64 FileSize,
+    _Out_writes_bytes_(BufferSize) PRETRIEVAL_POINTERS_BUFFER Extents,
+    _In_ ULONG BufferSize);
+
 VOID
 NTAPI
 IopReleaseStorageVpb(

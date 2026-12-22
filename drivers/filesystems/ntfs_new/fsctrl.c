@@ -1124,6 +1124,33 @@ NtfsQueryAllocatedRanges(
 
 static
 NTSTATUS
+NtfsGetRetrievalPointerBase(
+    _In_ PDEVICE_OBJECT VolumeDeviceObject,
+    _Inout_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION IrpSp)
+{
+    PFileContextBlock FileCB = NtfsGetFileContext(IrpSp->FileObject);
+    PVolumeContextBlock VolCB = VolumeDeviceObject->DeviceExtension;
+    PRETRIEVAL_POINTER_BASE Output = Irp->AssociatedIrp.SystemBuffer;
+
+    if (!FileCB || !FileCB->IsVolumeOpen || !VolCB || !VolCB->DiskVolume)
+        return STATUS_INVALID_PARAMETER;
+    if (!FileCB->ManageVolumeAccess)
+        return STATUS_ACCESS_DENIED;
+    if (VolCB->Dismounted)
+        return STATUS_VOLUME_DISMOUNTED;
+    if (IrpSp->Parameters.FileSystemControl.OutputBufferLength < sizeof(*Output))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (!Output)
+        return STATUS_INVALID_USER_BUFFER;
+
+    Output->FileAreaOffset.QuadPart = 0;
+    Irp->IoStatus.Information = sizeof(*Output);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 NtfsGetRetrievalPointers(
     _In_ PDEVICE_OBJECT VolumeDeviceObject,
     _Inout_ PIRP Irp,
@@ -2691,6 +2718,14 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                     case FSCTL_QUERY_ALLOCATED_RANGES:
                         Irp->IoStatus.Status =
                             NtfsQueryAllocatedRanges(
+                                VolumeDeviceObject,
+                                Irp,
+                                IrpSp);
+                        break;
+
+                    case FSCTL_GET_RETRIEVAL_POINTER_BASE:
+                        Irp->IoStatus.Status =
+                            NtfsGetRetrievalPointerBase(
                                 VolumeDeviceObject,
                                 Irp,
                                 IrpSp);
