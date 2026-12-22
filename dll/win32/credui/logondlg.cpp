@@ -9,6 +9,7 @@
 #include <uxtheme.h>
 #include <stdio.h>
 #include "credui_resources.h"
+#include "logonerror.h"
 #include "logonlayout.h"
 #include "logondlg.h"
 
@@ -16,6 +17,20 @@ using ShellFrame::Canvas;
 using ShellFrame::TextStyle;
 
 extern "C" HINSTANCE hinstCredUI;
+
+extern "C" DWORD WINAPI
+LntNetworkErrorText(DWORD Error, PWSTR Text, DWORD Chars)
+{
+    UINT id = LogonErrorText(Error);
+    DWORD length = id ? LoadStringW(hinstCredUI, id, Text, Chars) : 0;
+
+    if (length == 0)
+        length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0, Text, Chars,
+                                NULL);
+    while (length > 0 && (Text[length - 1] == L'\n' || Text[length - 1] == L'\r' || Text[length - 1] == L' '))
+        Text[--length] = 0;
+    return length;
+}
 
 #define WM_ATTEMPT_DONE  (WM_APP + 1)
 #define TEXT_FORMAT      (DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX)
@@ -412,7 +427,6 @@ LogonWindow::UpdateStatus()
 {
     WCHAR text[ARRAYSIZE(m_Status)] = L"", format[128];
     BOOL error = FALSE;
-    DWORD length;
 
     if (m_Thread)
     {
@@ -421,11 +435,7 @@ LogonWindow::UpdateStatus()
     else if (m_Error != NO_ERROR)
     {
         error = TRUE;
-        length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, m_Error, 0, text,
-                                ARRAYSIZE(text), NULL);
-        while (length > 0 && (text[length - 1] == L'\n' || text[length - 1] == L'\r' || text[length - 1] == L' '))
-            text[--length] = 0;
-        if (length == 0)
+        if (!LntNetworkErrorText(m_Error, text, ARRAYSIZE(text)))
         {
             LoadStringW(hinstCredUI, IDS_LOGON_ERROR, format, ARRAYSIZE(format));
             _snwprintf(text, ARRAYSIZE(text) - 1, format, m_Error);

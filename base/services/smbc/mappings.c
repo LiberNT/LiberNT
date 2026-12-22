@@ -358,11 +358,27 @@ MappingCommandTraffic(WCHAR **Fields, ULONG Count, const LUID *LogonId, WCHAR *R
     return Length < 0 ? 0 : (ULONG)Length + 1;
 }
 
+static
+ULONG
+MappingCommandAccount(WCHAR **Fields, ULONG Count, const LUID *LogonId, WCHAR *Reply, ULONG ReplyChars)
+{
+    WCHAR Account[SMBC_CRED_MAX_DOMAIN + SMBC_CRED_MAX_USER + 2];
+    int Length;
+
+    if (Count != 2)
+        return MappingFormatStatus(Reply, ReplyChars, ERROR_INVALID_PARAMETER);
+    if (!SmbcSessionAccount(Fields[1], LogonId, Account, ARRAYSIZE(Account)))
+        return MappingFormatStatus(Reply, ReplyChars, ERROR_NOT_CONNECTED);
+    Length = _snwprintf(Reply, ReplyChars - 1, SMBC_CTL_CMD_ACCOUNT L"|%s" SMBC_CTL_LINE_END, Account);
+    return Length < 0 ? 0 : (ULONG)Length + 1;
+}
+
 /* the commands that talk to a server, which the reader loop leaves to a worker */
 BOOL
 SmbcMappingsIsSlow(const UCHAR *Data, ULONG Length)
 {
-    static const PCWSTR Commands[] = { SMBC_LOGON_COMMAND, SMBC_LOGON_CHECK_COMMAND, L"SHARES|", SMBC_CTL_CMD_UNMAP L"|" };
+    static const PCWSTR Commands[] = { SMBC_LOGON_COMMAND, SMBC_LOGON_CHECK_COMMAND, L"SHARES|", SMBC_CTL_CMD_UNMAP L"|",
+                                       SMBC_CTL_CMD_ACCOUNT L"|" };
     ULONG i, Bytes;
 
     for (i = 0; i < ARRAYSIZE(Commands); i++)
@@ -419,6 +435,12 @@ SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data)
             ReplyChars = MappingFormatStatus(Reply, ARRAYSIZE(Reply), ERROR_INVALID_PARAMETER);
         else
             ReplyChars = SmbcSharesControl(&Upcall->LogonId, Fields[1], Start, Reply, ARRAYSIZE(Reply));
+        goto finish;
+    }
+
+    if (_wcsicmp(Fields[0], SMBC_CTL_CMD_ACCOUNT) == 0)
+    {
+        ReplyChars = MappingCommandAccount(Fields, Count, &Upcall->LogonId, Reply, ARRAYSIZE(Reply));
         goto finish;
     }
 

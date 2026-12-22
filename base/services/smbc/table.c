@@ -167,6 +167,37 @@ SmbcSessionIsConnected(PCWSTR Remote, const LUID *LogonId)
     return Connected;
 }
 
+/* the account the server knows the user as, while it does */
+BOOL
+SmbcSessionAccount(PCWSTR Server, const LUID *LogonId, PWSTR Account, ULONG Chars)
+{
+    char Text[SMBC_CRED_MAX_DOMAIN + SMBC_CRED_MAX_USER + 2] = "";
+    PSMBC_SESSION Session = NULL;
+    PLIST_ENTRY Entry;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (Entry = g_Sessions.Flink; Entry != &g_Sessions && Session == NULL; Entry = Entry->Flink)
+    {
+        Session = CONTAINING_RECORD(Entry, SMBC_SESSION, Link);
+        if (Session->LogonId.LowPart != LogonId->LowPart || Session->LogonId.HighPart != LogonId->HighPart ||
+            _wcsicmp(Server, Session->Server) != 0)
+            Session = NULL;
+        else
+            SmbcSessionReference(Session);
+    }
+    LeaveCriticalSection(&g_TablesLock);
+    if (Session == NULL)
+        return FALSE;
+    EnterCriticalSection(&Session->Lock);
+    if (Session->Connected && Session->Guest)
+        strcpy(Text, "Guest");
+    else if (Session->Connected && Session->HaveCred && Session->Cred.User[0] != 0)
+        sprintf(Text, "%s%s%s", Session->Cred.Domain, Session->Cred.Domain[0] != 0 ? "\\" : "", Session->Cred.User);
+    LeaveCriticalSection(&Session->Lock);
+    SmbcSessionRelease(Session);
+    return Text[0] != 0 && MultiByteToWideChar(CP_UTF8, 0, Text, -1, Account, Chars) != 0;
+}
+
 BOOL
 SmbcSessionTraffic(PCWSTR Server, const LUID *LogonId, ULONGLONG *Received, ULONGLONG *Sent)
 {

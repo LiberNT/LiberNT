@@ -8,6 +8,10 @@
 #pragma once
 
 #define LNT_LOGON_PROMPT_ENTRY "LntCredUIPromptForLogon"
+#define LNT_NETWORK_ERROR_ENTRY "LntNetworkErrorText"
+
+/* What the error of a server means to the user, or the system's text for it. The characters, or 0. */
+typedef DWORD (WINAPI *PLNT_NETWORK_ERROR)(DWORD Error, PWSTR Text, DWORD Chars);
 
 /* Runs on its own thread; *Retry keeps the window open with the error, for another account */
 typedef DWORD (CALLBACK *PLNT_LOGON_ATTEMPT)(PVOID Context, PCWSTR User, PCWSTR Password, BOOL Save, BOOL *Retry);

@@ -32,6 +32,7 @@ static DWORD Reasons[8], ServerError, ShareError, LastError;
 static WCHAR PromptServer[64], MapRequest[256], SavedUser[64], SavedPassword[64], SavedTarget[64];
 static PCWSTR Mapping;                      /* the engine's answer for Z: */
 static BOOL LastHadUser, LastHadPassword, EngineAttached, GiveUpLate;
+static LONG KnownInUse;
 
 /* the server knows nasuser with the password "right" */
 static DWORD SmbcCtlExecuteWait(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PULONG ReplyChars, ULONG TimeoutMs)
@@ -168,6 +169,24 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
     SavedPassword[Credential->CredentialBlobSize / sizeof(WCHAR)] = 0;
     return TRUE;
 }
+
+static PCWSTR Known;                        /* the user name saved for the server */
+
+BOOL WINAPI CredReadW(LPCWSTR Target, DWORD Type, DWORD Flags, PCREDENTIALW *Credential)
+{
+    static CREDENTIALW Record;
+
+    HOST_CHECK(!wcscmp(Target, L"nas") && Type == CRED_TYPE_DOMAIN_PASSWORD && Flags == 0);
+    LastError = ERROR_NOT_FOUND;
+    if (Known == NULL)
+        return FALSE;
+    Record.UserName = (PWSTR)Known;
+    *Credential = &Record;
+    KnownInUse++;
+    return TRUE;
+}
+
+VOID WINAPI CredFree(PVOID Buffer) { KnownInUse--; }
 
 static SHARE_INFO_1 ServerShares[] =
 {
@@ -363,7 +382,8 @@ int main(void)
     HOST_CHECK(!wcscmp(MapRequest, L"MAP|Z:|\\\\nas\\data|nasuser|1"));
 
     Error = Connect(NULL, NULL, CONNECT_INTERACTIVE, Right, 1);
-    HOST_CHECK_MSG(Error == WN_SUCCESS && Prompts == 1 && Reasons[0] == ERROR_LOGON_FAILURE && Maps == 1 && Saves == 0,
+    HOST_CHECK_MSG(Reasons[0] == NO_ERROR, "the window blames an account that nobody gave: %u", (unsigned)Reasons[0]);
+    HOST_CHECK_MSG(Error == WN_SUCCESS && Prompts == 1 && Maps == 1 && Saves == 0,
                    "one prompt: %u, %u prompts", (unsigned)Error, (unsigned)Prompts);
     HOST_CHECK(!wcscmp(PromptServer, L"nas"));
 
@@ -383,7 +403,15 @@ int main(void)
 
     /* the account of a drive whose password is not known */
     Error = Connect(Plain, NULL, CONNECT_INTERACTIVE, Right, 1);
-    HOST_CHECK(Error == WN_SUCCESS && Prompts == 1 && !wcscmp(OfferedUser, L"nasuser"));
+    HOST_CHECK(Error == WN_SUCCESS && Prompts == 1 && !wcscmp(OfferedUser, L"nasuser") && Reasons[0] == ERROR_LOGON_FAILURE);
+
+    /* the password that was saved does not work any more: the window says so, about that account */
+    Known = L"nasuser";
+    Error = Connect(NULL, NULL, CONNECT_INTERACTIVE, Right, 1);
+    HOST_CHECK_MSG(Error == WN_SUCCESS && Prompts == 1 && !wcscmp(OfferedUser, L"nasuser") && Reasons[0] == ERROR_LOGON_FAILURE,
+                   "a saved account: %u, offered %ls, %u", (unsigned)Error, OfferedUser, (unsigned)Reasons[0]);
+    Known = NULL;
+    HOST_CHECK(KnownInUse == 0);
 
     Error = Connect(NULL, NULL, CONNECT_INTERACTIVE | CONNECT_PROMPT, Right, 1);
     HOST_CHECK(Error == WN_SUCCESS && Prompts == 1 && Reasons[0] == NO_ERROR && Logons == 1);

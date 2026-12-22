@@ -434,6 +434,22 @@ NpSaveAccount(PWSTR Server, PWSTR User, PWSTR Password)
         ERR("the account for %s was not saved: %lu\n", debugstr_w(Server), GetLastError());
 }
 
+static
+BOOL
+NpSavedUser(PCWSTR Server, PWSTR User)
+{
+    PCREDENTIALW Credential;
+    BOOL Found;
+
+    if (!CredReadW(Server, CRED_TYPE_DOMAIN_PASSWORD, 0, &Credential))
+        return FALSE;
+    Found = Credential->UserName != NULL && wcslen(Credential->UserName) < SMBC_LOGON_USER_CHARS;
+    if (Found)
+        wcscpy(User, Credential->UserName);
+    CredFree(Credential);
+    return Found;
+}
+
 typedef struct _NP_ATTEMPT
 {
     PWSTR Server;
@@ -518,6 +534,7 @@ NPAddConnection3(HWND hwndOwner,
                  DWORD dwFlags)
 {
     WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], Remote[SMBC_MAPPING_REMOTE_CHARS], Server[SMBC_LOGON_SERVER_CHARS];
+    WCHAR User[SMBC_LOGON_USER_CHARS] = L"";
     NP_ATTEMPT Attempt;
     BOOL Interactive = (dwFlags & CONNECT_INTERACTIVE) != 0, Console = Interactive && (dwFlags & CONNECT_COMMANDLINE);
     DWORD Error, Reason = NO_ERROR;
@@ -554,12 +571,15 @@ NPAddConnection3(HWND hwndOwner,
             return NpConnectError(Error, dwFlags);
         Reason = Error;
     }
+    /* The window is about the account it shows: a refusal of the sign-in account, tried unasked, is not mentioned */
+    if (lpUserName == NULL && !Console && !NpSavedUser(Server, User) && Reason == ERROR_LOGON_FAILURE)
+        Reason = NO_ERROR;
     ZeroMemory(&Attempt, sizeof(Attempt));
     Attempt.Server = Server;
     Attempt.Local = Local;
     Attempt.Remote = Remote;
     Attempt.Flags = dwFlags;
-    Error = NpPrompt(hwndOwner, Console, Reason, lpUserName != NULL ? lpUserName : L"", &Attempt);
+    Error = NpPrompt(hwndOwner, Console, Reason, lpUserName != NULL ? lpUserName : User, &Attempt);
     if (Error == WN_SUCCESS && (Attempt.Save || (dwFlags & CONNECT_CMD_SAVECRED)))
         NpSaveAccount(Server, Attempt.User, Attempt.Password);
     if (Error != WN_SUCCESS && Attempt.Connected)

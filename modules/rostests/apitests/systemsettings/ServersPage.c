@@ -212,6 +212,7 @@ static VOID
 CheckConnected(WCHAR Letter)
 {
     WCHAR Server[128], User[128], Password[128], Remote[160], Title[200], Page[200], Detail[256], Local[] = { Letter, L':', 0 };
+    WCHAR Second[200];
     NETRESOURCEW Resource = { 0 };
     DWORD Error, Chars = _countof(Remote);
 
@@ -244,6 +245,14 @@ CheckConnected(WCHAR Letter)
        "The protection is '%ls'\n", Detail);
     ok(PageHas(Page, L"Info", L"Account", Detail, _countof(Detail)), "The connection has no account\n");
     ok(wcsstr(Detail, User) != NULL, "The account is '%ls'\n", Detail);
+    /* a folder without an account of its own uses the one of the server */
+    Resource.lpLocalName = NULL;
+    Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
+    ok(Error == NO_ERROR, "WNetAddConnection2W without an account failed: %lu\n", Error);
+    wsprintfW(Second, L"connection||%s", Remote);
+    ok(PageHas(Second, L"Info", L"Account", Detail, _countof(Detail)), "The folder has no account\n");
+    ok(wcsstr(Detail, User) != NULL, "The account of the folder is '%ls'\n", Detail);
+    WNetCancelConnection2W(Remote, 0, TRUE);
     ok(PageHas(Page, L"Info", L"Speed of this server now", Detail, _countof(Detail)), "The connection has no speed\n");
     ok(!wcsncmp(Detail, L"Receiving ", 10) && wcsstr(Detail, L"/s, sending "), "The speed is '%ls'\n", Detail);
 
@@ -266,10 +275,16 @@ CheckConnected(WCHAR Letter)
 START_TEST(ServersPage)
 {
     WCHAR Letter = FreeLetter();
+    BOOL Emulated = FALSE;
 
     if (!is_reactos())
     {
         skip("The Settings app of Windows has no such page\n");
+        return;
+    }
+    if (IsWow64Process(GetCurrentProcess(), &Emulated) && Emulated)
+    {
+        skip("A 32-bit program cannot debug the 64-bit Settings app\n");
         return;
     }
     if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)

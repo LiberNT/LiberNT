@@ -49,4 +49,17 @@
 #define IDS_LOGON_CONNECTING        331
 #define IDS_LOGON_ERROR             332
 #define IDS_LOGON_DIRECTION         333
+#define IDS_WHY_PASSWORD            334
+#define IDS_WHY_DENIED              335
+#define IDS_WHY_GUEST               336
+#define IDS_WHY_RESTRICTED          337
+#define IDS_WHY_BLANK               338
+#define IDS_WHY_EXPIRED             339
+#define IDS_WHY_DISABLED            340
+#define IDS_WHY_LOCKED              341
+#define IDS_WHY_NAME                342
+#define IDS_WHY_NO_ANSWER           343
+#define IDS_WHY_LOST                344
+#define IDS_WHY_CONFLICT            345
+#define IDS_WHY_NO_SHARE            346
 #endif

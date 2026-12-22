@@ -195,6 +195,7 @@ VOID SmbcCallSent(ULONGLONG Xid);
 VOID SmbcTablesStart(VOID);
 VOID SmbcTablesStop(VOID);
 BOOL SmbcSessionIsConnected(PCWSTR Remote, const LUID *LogonId);
+BOOL SmbcSessionAccount(PCWSTR Server, const LUID *LogonId, PWSTR Account, ULONG Chars);
 BOOL SmbcSessionTraffic(PCWSTR Server, const LUID *LogonId, ULONGLONG *Received, ULONGLONG *Sent);
 PSMBC_SESSION SmbcSessionCreate(PCWSTR Server, const LUID *LogonId);
 PSMBC_SESSION SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId);

@@ -62,16 +62,53 @@ static VOID CheckText(HWND Dialog, int Id, PCWSTR Expected)
     ok(!wcscmp(Text, Expected), "Control %d reads \"%ls\", expected \"%ls\"\n", Id, Text, Expected);
 }
 
-static VOID CheckError(HWND Dialog, DWORD Error)
+static VOID CheckError(HWND Dialog, UINT Id)
 {
     WCHAR Text[512] = L"";
-    DWORD Length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0, Text,
-                                  ARRAYSIZE(Text), NULL);
 
-    while (Length > 0 && (Text[Length - 1] == L'\n' || Text[Length - 1] == L'\r'))
-        Text[--Length] = 0;
-    ok(Length != 0, "Error %lu has no text\n", Error);
+    ok(LoadStringW(GetModuleHandleW(L"credui.dll"), Id, Text, ARRAYSIZE(Text)) != 0, "Text %u is missing\n", Id);
     CheckText(Dialog, IDC_STATUS, Text);
+}
+
+/* each error that a server or the way to it can have is explained; every other one has the text of the system */
+static VOID CheckReasons(VOID)
+{
+    static const struct { DWORD Error; UINT Id; } Reasons[] =
+    {
+        { ERROR_INVALID_PASSWORD, IDS_WHY_PASSWORD }, { ERROR_LOGON_FAILURE, IDS_WHY_PASSWORD },
+        { ERROR_ACCESS_DENIED, IDS_WHY_DENIED }, { ERROR_SMB_GUEST_LOGON_BLOCKED, IDS_WHY_GUEST },
+        { ERROR_INVALID_LOGON_HOURS, IDS_WHY_RESTRICTED }, { ERROR_INVALID_WORKSTATION, IDS_WHY_RESTRICTED },
+        { ERROR_LOGON_TYPE_NOT_GRANTED, IDS_WHY_RESTRICTED }, { ERROR_ACCOUNT_RESTRICTION, IDS_WHY_BLANK },
+        { ERROR_PASSWORD_EXPIRED, IDS_WHY_EXPIRED }, { ERROR_PASSWORD_MUST_CHANGE, IDS_WHY_EXPIRED },
+        { ERROR_ACCOUNT_DISABLED, IDS_WHY_DISABLED }, { ERROR_ACCOUNT_EXPIRED, IDS_WHY_DISABLED },
+        { ERROR_ACCOUNT_LOCKED_OUT, IDS_WHY_LOCKED }, { ERROR_BAD_USERNAME, IDS_WHY_NAME },
+        { ERROR_BAD_NETPATH, IDS_WHY_NO_ANSWER }, { ERROR_SEM_TIMEOUT, IDS_WHY_NO_ANSWER },
+        { ERROR_NETWORK_UNREACHABLE, IDS_WHY_NO_ANSWER }, { ERROR_NETNAME_DELETED, IDS_WHY_LOST },
+        { ERROR_SESSION_CREDENTIAL_CONFLICT, IDS_WHY_CONFLICT }, { ERROR_BAD_NET_NAME, IDS_WHY_NO_SHARE },
+        { ERROR_FILE_NOT_FOUND, 0 }, { ERROR_DISK_FULL, 0 },
+    };
+    HMODULE CredUi = GetModuleHandleW(L"credui.dll");
+    PLNT_NETWORK_ERROR Explain = (PLNT_NETWORK_ERROR)GetProcAddress(CredUi, LNT_NETWORK_ERROR_ENTRY);
+    WCHAR Expected[512], Text[512];
+    DWORD Length;
+    ULONG i;
+
+    ok(Explain != NULL, "The explanations are missing\n");
+    if (Explain == NULL)
+        return;
+    for (i = 0; i < ARRAYSIZE(Reasons); i++)
+    {
+        Length = Reasons[i].Id ? LoadStringW(CredUi, Reasons[i].Id, Expected, ARRAYSIZE(Expected)) :
+            FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Reasons[i].Error, 0,
+                           Expected, ARRAYSIZE(Expected), NULL);
+        while (Length > 0 && (Expected[Length - 1] == L'\n' || Expected[Length - 1] == L'\r'))
+            Expected[--Length] = 0;
+        ok(Length != 0, "Error %lu has no text\n", Reasons[i].Error);
+        Text[0] = 0;
+        ok(Explain(Reasons[i].Error, Text, ARRAYSIZE(Text)) == Length, "Error %lu: another length\n", Reasons[i].Error);
+        ok(!wcscmp(Text, Expected), "Error %lu reads \"%ls\", expected \"%ls\"\n", Reasons[i].Error, Text, Expected);
+    }
+    ok(Explain(0x2FFFFFFF, Text, ARRAYSIZE(Text)) == 0, "An unknown error reads \"%ls\"\n", Text);
 }
 
 static DWORD Ask(PCWSTR User, DWORD Error, BOOL Save, IDLE Idle)
@@ -155,7 +192,7 @@ static VOID WrongThenRight(HWND Dialog)
         case 1:
             ok_long(Attempts, 1);
             ok(IsWindowVisible(Dialog), "The window is gone\n");
-            CheckError(Dialog, ERROR_LOGON_FAILURE);
+            CheckError(Dialog, IDS_WHY_PASSWORD);
             CheckText(Dialog, IDC_USERNAME, L"nasuser");
             ok(IsWindowEnabled(User) && IsWindowEnabled(Password), "The fields are disabled\n");
             ok(GetFocus() == Password, "The focus is not on the password\n");
@@ -182,7 +219,7 @@ static VOID NeedsUser(HWND Dialog)
     switch (Step++)
     {
         case 0:
-            CheckError(Dialog, ERROR_ACCOUNT_DISABLED);
+            CheckError(Dialog, IDS_WHY_DISABLED);
             ok(GetFocus() == GetDlgItem(Dialog, IDC_USERNAME), "The focus is not on the user name\n");
             ok(IsDlgButtonChecked(Dialog, IDC_SAVE) == BST_CHECKED, "The box is not checked\n");
             SetDlgItemTextW(Dialog, IDC_PASSWORD, L"x");
@@ -299,7 +336,7 @@ static VOID OldPrompt(HWND Dialog)
         SendMessageW(Dialog, WM_COMMAND, IDCANCEL, 0);
         return;
     }
-    CheckError(Dialog, ERROR_LOGON_FAILURE);
+    CheckError(Dialog, IDS_WHY_PASSWORD);
     CheckText(Dialog, IDC_MESSAGE, L"The message");
     SetDlgItemTextW(Dialog, IDC_USERNAME, L"someone");
     SetDlgItemTextW(Dialog, IDC_PASSWORD, L"secret");
@@ -354,6 +391,7 @@ START_TEST(LogonWindow)
                           Class.hInstance, NULL);
     ok(Owner != NULL, "CreateWindowW failed with %lu\n", GetLastError());
 
+    CheckReasons();
     Results[0] = ERROR_LOGON_FAILURE;
     Retries[0] = TRUE;
     Results[1] = NO_ERROR;

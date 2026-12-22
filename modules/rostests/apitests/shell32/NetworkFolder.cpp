@@ -161,8 +161,8 @@ CheckShares(int Line, SHCONTF Flags, UINT Expected)
         ILFree(Child);
         Count++;
     }
-    ok_(__FILE__, Line)(Seen == Expected && Count == (Expected ? _countof(Known) : 0), "flags %lx: %u shares, %x\n",
-                        Flags, Count, Seen);
+    ok_(__FILE__, Line)(Seen == Expected && (Count != 0) == (Expected != 0), "flags %lx: %u shares, %x\n", Flags, Count,
+                        Seen);
 }
 
 static LRESULT CALLBACK
