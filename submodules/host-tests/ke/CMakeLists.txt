@@ -96,6 +96,20 @@ target_compile_options(ke_arm64_counter_read PRIVATE -std=gnu11 -O1 -Wall -Wextr
 target_include_directories(ke_arm64_counter_read PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.arm64_counter_read COMMAND ke_arm64_counter_read)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/riscv_clock.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/hal/halriscv64/clock.c
+    BLOCKS "typedef struct _HAL_RISCV_CLOCK" "static ULONG HalpProfileInterval"
+    FUNCTIONS HalpRiscvIncrementToTicks HalpRiscvWriteClockDeadline HalpRiscvStartClock HalpRiscvSuspendClockTick
+              HalpRiscvConsumeSuspendedTicks HalpRiscvResumeClockTick HalpRiscvQuerySuspendedClockTicks
+              HalpRiscvClockInterrupt)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/riscv_idle.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/riscv64/thrdini.c
+    FUNCTIONS KiRiscvEnterFenceSleep KiRiscvLeaveFenceSleep KiRiscvIdleWait KiRiscvCreditIdleTicks
+              KiRiscvRefreshProcessorRunTime KiIdleLoop)
+add_executable(ke_riscv_idle_clock t_riscv_idle_clock.c ${CMAKE_CURRENT_BINARY_DIR}/riscv_clock.h
+    ${CMAKE_CURRENT_BINARY_DIR}/riscv_idle.h)
+target_compile_options(ke_riscv_idle_clock PRIVATE -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-function)
+target_include_directories(ke_riscv_idle_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.riscv_idle_clock COMMAND ke_riscv_idle_clock)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark_enum.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/include/internal/ke.h
     BLOCKS "typedef enum _KI_BOOT_MARK" "} KI_BOOT_MARK")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/kiinit.c
