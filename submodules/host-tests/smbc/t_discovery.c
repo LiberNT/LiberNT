@@ -1,32 +1,210 @@
 /*
- * PROJECT:     LiberNT SMB client engine
- * LICENSE:     See COPYING in the top level directory
- * PURPOSE:     Host test of the WS-Discovery client: the codec, the probe record, a cycle
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The SMB engine finds the servers that announce themselves
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
- *
- * Compiled natively (the engine's host build of discovery.c) and run by hosttest/run.sh:
- *      cc -g -fsanitize=address -Wall -Wextra -DSMBC_DISCOVERY_HOST -I.. wsd_host_test.c -o wsd_host_test
- *      python3 wsd_responder.py &            # the responder on 127.0.0.1 (UDP 3702, HTTP 5357)
- *      ./wsd_host_test --responder           # the codec tests, then one cycle against it
- * The documents below are shaped after the WS-Discovery specification's ProbeMatches and
- * GetResponse examples with other prefixes than the client's own; every prefix of each is fed
- * to the parsers too (a datagram cut anywhere must be refused, never read past).
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "base/services/smbc/discovery.c"
+#include <hostcheck.h>
 
-#include "../discovery.c"
+#define CHECK HOST_CHECK
+#define PROBE_SOCKET 5
+#define HTTP_SOCKET 7
 
-#ifndef UNREFERENCED_PARAMETER
-#define UNREFERENCED_PARAMETER(X) (void)(X)
-#endif
+#define ANSWER \
+    "<e:Envelope xmlns:e=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:w=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\"" \
+    " xmlns:x=\"http://schemas.xmlsoap.org/ws/2005/04/discovery\"><e:Header>" \
+    "<w:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/ProbeMatches</w:Action><w:RelatesTo>%s</w:RelatesTo></e:Header>" \
+    "<e:Body><x:ProbeMatches>" \
+    "<x:ProbeMatch><w:EndpointReference><w:Address>urn:uuid:1</w:Address></w:EndpointReference>" \
+    "<x:XAddrs>http://%s:5357/1</x:XAddrs><x:MetadataVersion>1</x:MetadataVersion></x:ProbeMatch>" \
+    "<x:ProbeMatch><w:EndpointReference><w:Address>urn:uuid:2</w:Address></w:EndpointReference>" \
+    "<x:XAddrs>http://%s:5357/2</x:XAddrs><x:MetadataVersion>1</x:MetadataVersion></x:ProbeMatch>" \
+    "</x:ProbeMatches></e:Body></e:Envelope>"
+#define DEVICE \
+    "<e:Envelope xmlns:e=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:w=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\"" \
+    " xmlns:p=\"http://schemas.xmlsoap.org/ws/2006/02/devprof\"><e:Header>" \
+    "<w:Action>http://schemas.xmlsoap.org/ws/2004/09/transfer/GetResponse</w:Action><w:RelatesTo>%s</w:RelatesTo></e:Header>" \
+    "<e:Body><p:ThisDevice><p:FriendlyName>Storage</p:FriendlyName></p:ThisDevice><p:Relationship><p:Host>" \
+    "<p:Computer><p:Name>%s</p:Name><p:Domain>WORKGROUP</p:Domain></p:Computer></p:Host></p:Relationship></e:Body></e:Envelope>"
 
-static int g_Failures, g_Checks;
+/* the network: what waits to be read, and a clock that only a wait moves */
+static ULONGLONG Clock;
+static int OpenSockets, Datagrams, Unreachable;
+static char Datagram[2][4096], Request[8192], Response[8192];
+static size_t ResponseLength, ResponseRead, Piece;
+static BOOL Connecting, Mute;
 
-#define CHECK(cond) \
-    do { g_Checks++; if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); g_Failures++; } } while (0)
+VOID SmbcLog(const char *Format, ...) { UNREFERENCED_PARAMETER(Format); }
+ULONG WINAPI GetTickCount(VOID) { return (ULONG)Clock; }
+ULONGLONG WINAPI GetTickCount64(VOID) { return Clock; }
+int WSAAPI WSAGetLastError(VOID) { return WSAEWOULDBLOCK; }
+int WSAAPI __WSAFDIsSet(SOCKET Socket, fd_set *Set) { return Set->fd_count != 0 && Set->fd_array[0] == Socket; }
+int WSAAPI ioctlsocket(SOCKET Socket, LONG Command, u_long *Argument)
+{
+    UNREFERENCED_PARAMETER(Socket);
+    UNREFERENCED_PARAMETER(Command);
+    UNREFERENCED_PARAMETER(Argument);
+    return 0;
+}
 
+int WSAAPI setsockopt(SOCKET Socket, int Level, int Name, const char *Value, int Length)
+{
+    UNREFERENCED_PARAMETER(Socket);
+    UNREFERENCED_PARAMETER(Level);
+    UNREFERENCED_PARAMETER(Name);
+    UNREFERENCED_PARAMETER(Value);
+    UNREFERENCED_PARAMETER(Length);
+    return 0;
+}
+
+int WSAAPI getsockopt(SOCKET Socket, int Level, int Name, char *Value, int *Length)
+{
+    UNREFERENCED_PARAMETER(Level);
+    UNREFERENCED_PARAMETER(Name);
+    HOST_CHECK(Socket == HTTP_SOCKET);
+    memset(Value, 0, *Length);
+    return 0;
+}
+
+RPC_STATUS WINAPI UuidCreate(UUID *Uuid)
+{
+    static BYTE Next;
+
+    memset(Uuid, ++Next, sizeof(*Uuid));
+    return RPC_S_OK;
+}
+
+SOCKET WSAAPI socket(int Family, int Type, int Protocol)
+{
+    UNREFERENCED_PARAMETER(Family);
+    UNREFERENCED_PARAMETER(Protocol);
+    OpenSockets++;
+    return Type == SOCK_DGRAM ? PROBE_SOCKET : HTTP_SOCKET;
+}
+
+int WSAAPI closesocket(SOCKET Socket)
+{
+    UNREFERENCED_PARAMETER(Socket);
+    OpenSockets--;
+    return 0;
+}
+
+INT WSAAPI getaddrinfo(PCSTR Name, PCSTR Service, const ADDRINFOA *Hints, PADDRINFOA *Result)
+{
+    static SOCKADDR_IN Address;
+    static ADDRINFOA Info;
+
+    UNREFERENCED_PARAMETER(Service);
+    UNREFERENCED_PARAMETER(Hints);
+    Unreachable = strcmp(Name, "nas-one") != 0 && strcmp(Name, "nas-two") != 0;
+    Info.ai_family = AF_INET;
+    Info.ai_socktype = SOCK_STREAM;
+    Info.ai_addr = (struct sockaddr *)&Address;
+    Info.ai_addrlen = sizeof(Address);
+    *Result = &Info;
+    return 0;
+}
+
+VOID WSAAPI freeaddrinfo(PADDRINFOA Info) { UNREFERENCED_PARAMETER(Info); }
+
+int WSAAPI connect(SOCKET Socket, const struct sockaddr *Address, int Length)
+{
+    UNREFERENCED_PARAMETER(Address);
+    UNREFERENCED_PARAMETER(Length);
+    HOST_CHECK(Socket == HTTP_SOCKET);
+    Connecting = TRUE;
+    Request[0] = 0;
+    return SOCKET_ERROR;
+}
+
+int WSAAPI select(int Count, fd_set *Read, fd_set *Write, fd_set *Except, const struct timeval *Timeout)
+{
+    BOOL Ready;
+
+    UNREFERENCED_PARAMETER(Count);
+    UNREFERENCED_PARAMETER(Except);
+    if (Write != NULL)
+        Ready = !Unreachable;
+    else if (Read->fd_array[0] == PROBE_SOCKET)
+        Ready = Datagrams != 0;
+    else
+        Ready = !Mute;
+    if (!Ready)
+        Clock += Timeout->tv_sec * 1000 + Timeout->tv_usec / 1000;
+    return Ready;
+}
+
+static void MessageIdOf(const char *Envelope, char *Id)
+{
+    const char *Start = strstr(Envelope, "urn:uuid:");
+
+    HOST_CHECK(Start != NULL);
+    memcpy(Id, Start, SMBC_WSD_MESSAGE_ID_SIZE - 1);
+    Id[SMBC_WSD_MESSAGE_ID_SIZE - 1] = 0;
+}
+
+int WSAAPI sendto(SOCKET Socket, const char *Buffer, int Length, int Flags, const struct sockaddr *To, int ToLength)
+{
+    char Probe[SMBC_WSD_ENVELOPE_SIZE + 1], Id[SMBC_WSD_MESSAGE_ID_SIZE];
+
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(ToLength);
+    HOST_CHECK(Socket == PROBE_SOCKET);
+    HOST_CHECK(((const struct sockaddr_in *)To)->sin_port == htons(SMBC_WSD_PORT_WIRE));
+    memcpy(Probe, Buffer, Length);
+    Probe[Length] = 0;
+    MessageIdOf(Probe, Id);
+    snprintf(Datagram[0], sizeof(Datagram[0]), ANSWER, "urn:uuid:00000000-0000-0000-0000-000000000001", "other", "nas-other");
+    snprintf(Datagram[1], sizeof(Datagram[1]), ANSWER, Id, "nas-one", "nas-two");
+    Datagrams = Mute ? 0 : 2;
+    return Length;
+}
+
+int WSAAPI recvfrom(SOCKET Socket, char *Buffer, int Length, int Flags, struct sockaddr *From, int *FromLength)
+{
+    const char *Text = Datagram[2 - Datagrams];
+
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(From);
+    UNREFERENCED_PARAMETER(FromLength);
+    HOST_CHECK(Socket == PROBE_SOCKET);
+    HOST_CHECK(Datagrams != 0);
+    HOST_CHECK((int)strlen(Text) <= Length);
+    Datagrams--;
+    memcpy(Buffer, Text, strlen(Text));
+    return (int)strlen(Text);
+}
+
+int WSAAPI send(SOCKET Socket, const char *Buffer, int Length, int Flags)
+{
+    int Sent = min(Length, (int)Piece);
+    char Id[SMBC_WSD_MESSAGE_ID_SIZE], Body[4096];
+    const char *Name;
+
+    UNREFERENCED_PARAMETER(Flags);
+    HOST_CHECK(Socket == HTTP_SOCKET);
+    strncat(Request, Buffer, Sent);
+    if (Sent != Length)
+        return Sent;
+    Name = strstr(Request, "\r\nHost: nas-one:") != NULL ? "NAS-ONE" : "NAS-TWO";
+    MessageIdOf(Request, Id);
+    snprintf(Body, sizeof(Body), DEVICE, Id, Name);
+    ResponseLength = snprintf(Response, sizeof(Response), "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s", strlen(Body), Body);
+    ResponseRead = 0;
+    return Sent;
+}
+
+int WSAAPI recv(SOCKET Socket, char *Buffer, int Length, int Flags)
+{
+    int Received = (int)min(min((size_t)Length, Piece), ResponseLength - ResponseRead);
+
+    UNREFERENCED_PARAMETER(Flags);
+    HOST_CHECK(Socket == HTTP_SOCKET);
+    memcpy(Buffer, Response + ResponseRead, Received);
+    ResponseRead += Received;
+    return Received;
+}
 #define EXAMPLE_ID "urn:uuid:0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9"
 
 /* the ProbeMatches of the spec's shape: two devices, the client's own prefixes */
@@ -208,46 +386,54 @@ TestEveryPrefix(void)
     }
 }
 
-static int g_Found;
+static char Found[256];
 
-static void
-CountFound(const SMBC_WSD_DEVICE *Device, void *Context)
+static void Collect(const SMBC_WSD_DEVICE *Device, void *Context)
 {
-    UNREFERENCED_PARAMETER(Context);
-    g_Found++;
-    printf("found: computer='%s' friendly='%s' domain='%s' address='%s' xaddrs='%s'\n",
-           Device->Computer, Device->FriendlyName, Device->Domain, Device->Address, Device->XAddrs);
-    CHECK(strcmp(Device->Computer, g_Found == 1 ? "winpc" : "nas-box") == 0);
-    CHECK(strcmp(Device->Address, "127.0.0.1:5357") == 0);
+    HOST_CHECK(Context == Found);
+    snprintf(Found + strlen(Found), sizeof(Found) - strlen(Found), "%s=%s;", Device->Computer, Device->Address);
 }
 
-/* one cycle against the responder on the loopback: the Probe to 127.0.0.1:3702, two devices
- * resolved through their GetResponse within the window */
-static void
-TestCycle(void)
+static int Cycle(size_t Bytes, BOOL Silent, ULONG Now)
 {
     SMBC_WSD_TARGET Target;
-    struct sockaddr_in *Sin = (struct sockaddr_in *)&Target.Address;
+    int Result;
 
     memset(&Target, 0, sizeof(Target));
-    Sin->sin_family = AF_INET;
-    Sin->sin_port = htons(3702);
-    Sin->sin_addr.s_addr = htonl(0x7f000001);
-    Target.Length = sizeof(*Sin);
-    g_Found = 0;
-    CHECK(SmbcDiscoveryCycle(&Target, 1, 1500, CountFound, NULL) == 2);
-    CHECK(g_Found == 2);
+    Target.Address.ss_family = AF_INET;
+    ((struct sockaddr_in *)&Target.Address)->sin_port = htons(SMBC_WSD_PORT_WIRE);
+    Target.Length = sizeof(struct sockaddr_in);
+    Piece = Bytes;
+    Mute = Silent;
+    Clock = Now;
+    Datagrams = 0;
+    Found[0] = 0;
+    Result = SmbcDiscoveryCycle(&Target, 1, 2000, Collect, Found);
+    HOST_CHECK(OpenSockets == 0);
+    return Result;
 }
 
-int
-main(int argc, char **argv)
+static void TestCycle(void)
+{
+    HOST_CHECK(Cycle(8192, FALSE, 1000) == 2);
+    HOST_CHECK(strcmp(Found, "NAS-ONE=nas-one:5357;NAS-TWO=nas-two:5357;") == 0);
+    HOST_CHECK(Clock == 3000);
+    /* the network cuts what it carries where it likes */
+    HOST_CHECK(Cycle(1, FALSE, 1000) == 2);
+    HOST_CHECK(strcmp(Found, "NAS-ONE=nas-one:5357;NAS-TWO=nas-two:5357;") == 0);
+    HOST_CHECK(Cycle(8192, TRUE, 1000) == 0);
+    HOST_CHECK(Clock == 3000);
+    /* the tick count starts again at zero after 49.7 days */
+    HOST_CHECK(Cycle(8192, FALSE, (ULONG)-3000) == 2);
+    HOST_CHECK(Cycle(8192, FALSE, (ULONG)-1000) == 2);
+}
+
+int main(void)
 {
     TestProbeRecord();
     TestGetResponse();
     TestHttp();
     TestEveryPrefix();
-    if (argc > 1 && strcmp(argv[1], "--responder") == 0)
-        TestCycle();
-    printf("%s: %d checks, %d failed\n", argv[0], g_Checks, g_Failures);
-    return g_Failures != 0;
+    TestCycle();
+    return HOST_CHECK_DONE();
 }

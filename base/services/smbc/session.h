@@ -15,6 +15,42 @@ typedef struct _SMBC_TREE {
     UINT32 TreeId;
 } SMBC_TREE, *PSMBC_TREE;
 
+/* a file nobody has open here and the server keeps open (held.c) */
+typedef struct _SMBC_HELD {
+    struct _SMBC_HELD *Next;
+    PSTR Path;
+    PWSTR Share;
+    UINT32 TreeId;
+    UCHAR FileId[16];
+    UCHAR LeaseKey[16];
+    SMB2_CREATE_PARAMS Params;
+    SMB2_CREATE_RESULT Create;
+    ULONGLONG CreatedAt;
+    ULONGLONG Until;
+} SMBC_HELD, *PSMBC_HELD;
+
+/* a folder a file was missing in (names.c) */
+typedef struct _SMBC_NAMES {
+    struct _SMBC_NAMES *Next;
+    PSTR Path;
+    PWSTR Share;
+    BOOL Asked;
+    BOOL Listed;
+    ULONGLONG Until;
+    PUCHAR Names;
+    ULONG Used;
+} SMBC_NAMES, *PSMBC_NAMES;
+
+struct _SMB2_LOCK_ELEMENT;
+
+/* a byte range an open has locked on the server (locks.c) */
+typedef struct _SMBC_LOCK {
+    struct _SMBC_LOCK *Next;
+    ULONGLONG Offset;
+    ULONGLONG Length;
+    BOOL Exclusive;
+} SMBC_LOCK, *PSMBC_LOCK;
+
 /* Link, Listed and References belong to the table; what follows Lock belongs to Lock */
 typedef struct _SMBC_SESSION {
     LIST_ENTRY Link;
@@ -47,6 +83,10 @@ typedef struct _SMBC_SESSION {
     SOCKET Wake;
     ULONG Commands;
     ULONGLONG UsedAt;
+    PSMBC_HELD Held;
+    ULONG HeldCount;
+    PSMBC_NAMES Names;
+    ULONG NamesEpoch;
 } SMBC_SESSION, *PSMBC_SESSION;
 
 typedef struct _SMBC_OPEN {
@@ -71,6 +111,11 @@ typedef struct _SMBC_OPEN {
     PWSTR Share;
     WCHAR Drive;                    /* the letter it was opened through, or 0 */
     volatile LONG Revoked;
+    SMB2_CREATE_PARAMS Params;
+    BOOL Leased;
+    UCHAR LeaseKey[16];
+    BOOL Locked;                    /* a byte range of it was locked: closing it is what unlocks */
+    PSMBC_LOCK Locks;               /* under the lock of the tables */
 } SMBC_OPEN, *PSMBC_OPEN;
 
 /* one upcall of the driver, from the reader loop to its completion: the driver may call it off at any time */
@@ -104,8 +149,15 @@ ULONG SmbcOpensSnapshot(const LUID *LogonId, PCWSTR Remote, WCHAR Drive, PSMBC_O
 PSMBC_OPEN SmbcOpenAcquire(ULONGLONG Id);
 VOID SmbcOpenRelease(PSMBC_OPEN Open);
 BOOL SmbcOpenRemove(PSMBC_OPEN Open);
+VOID SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, PUINT32 TreeId);
+BOOL SmbcOpenReadLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length);
+VOID SmbcOpenLocksFree(PSMBC_LOCK Locks);
+VOID SmbcOpenLocksDone(PSMBC_OPEN Open, const struct _SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare);
+VOID SmbcOpensChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
+BOOL SmbcOpensMayChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
 
 /* engine.c */
+VOID SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD TimeoutMs);
 ULONG SmbcOpensCount(const LUID *LogonId, PCWSTR Remote, WCHAR Drive);
 VOID SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive);
 

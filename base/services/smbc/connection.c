@@ -23,6 +23,7 @@
 
 #include "smbc.h"
 #include "status.h"
+#include "cache.h"
 
 #define SMBC_READER_POLL_MS 10000
 #define SMBC_CANCEL_WAIT_MS 5000
@@ -143,6 +144,8 @@ SmbcReaderThread(PVOID Context)
         else if (Ready > 0 && Fds[0].revents != 0 &&
                  smb2_service_fd(Session->Ctx, Fds[0].fd, Fds[0].revents) < 0)
             SmbcConnectionDrop(Session, "the server closed it");
+        if (Session->Connected)
+            SmbcHeldExpire(Session);
     }
     LeaveCriticalSection(&Session->Lock);
     closesocket(Reader->Wake);
@@ -173,6 +176,8 @@ SmbcConnectionStart(PSMBC_SESSION Session)
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
     smb2_set_timeout(Session->Ctx, 0);
+    smb2_set_opaque(Session->Ctx, Session);
+    smb2_set_oplock_or_lease_break_callback(Session->Ctx, SmbcLeaseBroken);
     Session->Wake = Reader->Wake;
     Session->Connected = TRUE;
     SmbcSessionReference(Session);
@@ -267,6 +272,8 @@ SmbcConnectionDrop(PSMBC_SESSION Session, const char *Why)
     Session->Connected = FALSE;
     InterlockedIncrement(&Session->Generation);
     Session->TreeCount = 0;
+    SmbcHeldForget(Session, NULL);
+    SmbcNamesForget(Session);
     Session->Ctx = NULL;
     smb2_destroy_context(Ctx);
 }

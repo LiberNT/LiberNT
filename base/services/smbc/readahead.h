@@ -12,7 +12,7 @@
  * byte of the stream gets nothing and goes the plain way, and the detector starts over.
  *
  * readahead.c is this state machine alone, with no system calls, so it builds and is tested on
- * the host (readahead-test.c). pipeline.c drives it from the engine: the table of windows, the
+ * the host (t_readahead.c). pipeline.c drives it from the engine: the table of windows, the
  * asynchronous reads, the event loop and the per-transfer log line. Plan B4, milestone M1g.
  */
 #ifndef SMBC_READAHEAD_H

@@ -24,6 +24,7 @@
 #include <smb2/smb2-errors.h>
 
 #include "engine_core.h"
+#include "cache.h"
 #include "wait.h"
 #include "servers.h" /* the known-servers cache and the LLMNR resolver before the system resolver */
 #include "pipeline.h" /* INTEGRATION HOOK (lane F): the read-ahead window */
@@ -297,9 +298,13 @@ SmbcForgetTree(PSMBC_SESSION Session, UINT32 TreeId)
         if (Session->Trees[Index].TreeId == TreeId)
         {
             Session->Trees[Index] = Session->Trees[--Session->TreeCount];
+            SmbcHeldForget(Session, &TreeId);
+            SmbcNamesForget(Session);
             return;
         }
 }
+
+#define SMBC_LEARN_MS 5000
 
 /* ---- CREATE (design section 16) ------------------------------------------------------------------ */
 
@@ -320,7 +325,7 @@ SmbcNtCreateAction(ULONG Action)
     }
 }
 
-static VOID
+VOID
 SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD TimeoutMs)
 {
     struct smb2_close_request Request;
@@ -338,6 +343,75 @@ SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD T
         SmbcLog("smbc: CLOSE on %S failed %08lX\n", Session->Server, (ULONG)Status);
 }
 
+typedef struct _SMBC_CREATE_CB {
+    SMBC_CB Core;
+    struct smb2_create_reply Reply;
+    UCHAR LeaseKey[16];
+    ULONG Lease;
+} SMBC_CREATE_CB;
+
+static void
+SmbcCreateCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData)
+{
+    SMBC_CREATE_CB *Cb = PrivateData;
+
+    UNREFERENCED_PARAMETER(Ctx);
+    if (Status == SMBC_STATUS_SUCCESS && CommandData != NULL)
+    {
+        Cb->Reply = *(const struct smb2_create_reply *)CommandData;
+        Cb->Lease = SmbcLeaseGranted(&Cb->Reply, Cb->LeaseKey);
+        Cb->Reply.create_context = NULL;
+    }
+    SmbcConnectionComplete(&Cb->Core, Status);
+}
+
+/* one CREATE; with a lease it names the file's key and asks for its data and its handle (MS-SMB2 2.2.13.2.8) */
+static NTSTATUS
+SmbcAskCreate(PSMBC_SESSION Session, struct smb2_create_request *Request, BOOL Lease, SMBC_CREATE_CB *Cb, DWORD TimeoutMs)
+{
+    struct { ULONG Next; USHORT Name, NameLength, Reserved, Data; ULONG DataLength; UCHAR Tag[8]; UCHAR Key[16];
+             ULONG State, Flags, Duration[2]; } Context = { 0, 16, 4, 0, 24, 32, "RqLs" };
+
+    C_ASSERT(sizeof(Context) == 56);
+    RtlZeroMemory(&Cb->Core, sizeof(Cb->Core));
+    Cb->Lease = SMB2_LEASE_NONE;
+    if (Lease)
+    {
+        memcpy(Context.Key, Cb->LeaseKey, sizeof(Context.Key));
+        Context.State = SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING;
+        Request->create_context = (uint8_t *)&Context;
+        Request->create_context_length = sizeof(Context);
+    }
+    Request->requested_oplock_level = Lease ? SMB2_OPLOCK_LEVEL_LEASE : SMB2_OPLOCK_LEVEL_NONE;
+    return SmbcConnectionCommand(Session, smb2_cmd_create_async(Session->Ctx, Request, SmbcCreateCallback, Cb), &Cb->Core,
+                                 TimeoutMs, TRUE);
+}
+
+/* an open of the engine that needed no question */
+static NTSTATUS
+SmbcReopenHeld(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, const SMBC_HELD *Held, PCWSTR Share, PCSTR Path,
+               DWORD TimeoutMs, PSMB2_CREATE_RESULT Result)
+{
+    PSMBC_OPEN Open;
+
+    *Result = Held->Create;
+    Result->CreateAction = FILE_OPENED;
+    Open = SmbcOpenInsert(Session, Held->FileId, Held->TreeId, Result, FALSE, Path, Share, (WCHAR)Params->Drive);
+    if (Open == NULL)
+    {
+        SmbcCloseFile(Session, Held->TreeId, Held->FileId, TimeoutMs);
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+    }
+    /* the server knows the handle by the rights it was opened with */
+    Open->Params = Held->Params;
+    Open->CreatedAt = Held->CreatedAt;
+    memcpy(Open->LeaseKey, Held->LeaseKey, sizeof(Open->LeaseKey));
+    Open->Leased = TRUE;
+    Result->Handle = Open->Id;
+    SmbcOpenRelease(Open);
+    return SMBC_STATUS_SUCCESS;
+}
+
 /* the caller holds Session->Lock */
 static NTSTATUS
 SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSMBC_SESSION Session, PCWSTR Share,
@@ -345,21 +419,26 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
 {
     DWORD TimeoutMs = SmbcCommandBudget(Upcall);
     struct smb2_create_request Request;
-    struct smb2_create_reply Reply;
     LONG Generation;
+    SMBC_CREATE_CB Cb;
+    SMBC_HELD Held;
     PSMBC_OPEN Open;
     UINT32 TreeId;
-    SMBC_CB Cb;
     NTSTATUS Status;
+    BOOL Lease;
 
     Status = SmbcConnectTree(Session, Share, TimeoutMs, &TreeId);
     if (Status != SMBC_STATUS_SUCCESS)
         return Status;
+    if (SmbcNamesMissing(Session, Share, Path, Params->CreateDisposition))
+        return SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
+    if (SmbcHeldTake(Session, Share, Path, Params, &Held))
+        return SmbcReopenHeld(Session, Params, &Held, Share, Path, TimeoutMs, Result);
+    SmbcHeldYield(Session, Share, Path, Params);
     Generation = Session->Generation;
     if (smb2_select_tree_id(Session->Ctx, TreeId) != 0)
         return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
     RtlZeroMemory(&Request, sizeof(Request));
-    Request.requested_oplock_level = SMB2_OPLOCK_LEVEL_NONE;
     Request.impersonation_level = Params->ImpersonationLevel;
     Request.desired_access = Params->DesiredAccess;
     Request.file_attributes = Params->FileAttributes;
@@ -368,36 +447,52 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
     Request.create_options = Params->CreateOptions;
     Request.name = Path;
     RtlZeroMemory(&Cb, sizeof(Cb));
-    Cb.Copy = &Reply;
-    Cb.CopySize = sizeof(Reply);
-    Status = SmbcConnectionCommand(Session, smb2_cmd_create_async(Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
-                                   &Cb, TimeoutMs, TRUE);
+    SmbcLeaseKey(Session, Share, Path, Cb.LeaseKey);
+    Lease = SmbcLeaseWanted(Session, Params, Path);
+    Status = SmbcAskCreate(Session, &Request, Lease, &Cb, TimeoutMs);
+    /* a file that was renamed while it is open still has the key of its old name (MS-SMB2 3.3.5.9.8) */
+    if (Status == SMBC_STATUS_INVALID_PARAMETER && Lease && Session->Generation == Generation &&
+        smb2_select_tree_id(Session->Ctx, TreeId) == 0)
+    {
+        Request.create_context = NULL;
+        Request.create_context_length = 0;
+        Status = SmbcAskCreate(Session, &Request, FALSE, &Cb, TimeoutMs);
+    }
     if (Status == SMBC_STATUS_NETWORK_NAME_DELETED && Session->Generation == Generation)
         SmbcForgetTree(Session, TreeId);
     if (Status == SMBC_STATUS_SUCCESS && Session->Generation != Generation)
         Status = SMBC_STATUS_CONNECTION_DISCONNECTED;
+    if (Status == SMBC_STATUS_OBJECT_NAME_NOT_FOUND && Session->Generation == Generation)
+        SmbcNamesLearn(Session, TreeId, Share, Path, min(TimeoutMs, SMBC_LEARN_MS));
+    if (Status == SMBC_STATUS_SUCCESS ? Cb.Reply.create_action != FILE_OPENED :
+        Params->CreateDisposition != FILE_OPEN && Params->CreateDisposition != FILE_OVERWRITE)
+        SmbcNamesForget(Session);
     if (Status != SMBC_STATUS_SUCCESS)
         return Status;
 
     Result->Session = Session->Id;
-    Result->CreateAction = SmbcNtCreateAction(Reply.create_action);
-    Result->FileAttributes = Reply.file_attributes;
-    Result->CreationTime.QuadPart = (LONGLONG)Reply.creation_time;
-    Result->LastAccessTime.QuadPart = (LONGLONG)Reply.last_access_time;
-    Result->LastWriteTime.QuadPart = (LONGLONG)Reply.last_write_time;
-    Result->ChangeTime.QuadPart = (LONGLONG)Reply.change_time;
-    Result->AllocationSize.QuadPart = (LONGLONG)Reply.allocation_size;
-    Result->EndOfFile.QuadPart = (LONGLONG)Reply.end_of_file;
-    memcpy(Result->FileId, Reply.file_id, sizeof(Result->FileId));
-    Result->IsDirectory = (Reply.file_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+    Result->CreateAction = SmbcNtCreateAction(Cb.Reply.create_action);
+    Result->FileAttributes = Cb.Reply.file_attributes;
+    Result->CreationTime.QuadPart = (LONGLONG)Cb.Reply.creation_time;
+    Result->LastAccessTime.QuadPart = (LONGLONG)Cb.Reply.last_access_time;
+    Result->LastWriteTime.QuadPart = (LONGLONG)Cb.Reply.last_write_time;
+    Result->ChangeTime.QuadPart = (LONGLONG)Cb.Reply.change_time;
+    Result->AllocationSize.QuadPart = (LONGLONG)Cb.Reply.allocation_size;
+    Result->EndOfFile.QuadPart = (LONGLONG)Cb.Reply.end_of_file;
+    memcpy(Result->FileId, Cb.Reply.file_id, sizeof(Result->FileId));
+    Result->IsDirectory = (Cb.Reply.file_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
                           (Params->CreateOptions & FILE_DIRECTORY_FILE) != 0;
-    Open = SmbcOpenInsert(Session, Reply.file_id, TreeId, Result, Result->IsDirectory, Path, Share,
+    Open = SmbcOpenInsert(Session, Cb.Reply.file_id, TreeId, Result, Result->IsDirectory, Path, Share,
                           (WCHAR)Params->Drive);
     if (Open == NULL)
     {
-        SmbcCloseFile(Session, TreeId, Reply.file_id, TimeoutMs);
+        SmbcCloseFile(Session, TreeId, Cb.Reply.file_id, TimeoutMs);
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
+    Open->Params = *Params;
+    memcpy(Open->LeaseKey, Cb.LeaseKey, sizeof(Open->LeaseKey));
+    Open->Leased = (Cb.Lease & (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING)) ==
+                   (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING);
     Result->Handle = Open->Id;
     SmbcOpenRelease(Open);
     return SMBC_STATUS_SUCCESS;
@@ -494,7 +589,7 @@ SmbcCloseOpen(ULONGLONG Handle, DWORD TimeoutMs)
         {
             SmbcReadAheadStop(Open);
             Open->Closing = TRUE;
-            if (Open->Generation == Session->Generation)
+            if (Open->Generation == Session->Generation && !SmbcHeldKeep(Open))
                 SmbcCloseFile(Session, Open->TreeId, Open->FileId, TimeoutMs);
         }
         LeaveCriticalSection(&Session->Lock);
@@ -568,7 +663,9 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHA
     Status = SmbcOpenEnter(Upcall->Handle, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
         return Status;
-    if (!Open->IsDirectory && Params->Length != 0 &&
+    if (SmbcOpenReadLocked(Open, Params->ByteOffset.QuadPart, Params->Length))
+        Status = SMBC_STATUS_FILE_LOCK_CONFLICT;
+    else if (!Open->IsDirectory && Params->Length != 0 &&
         SmbcReadAheadServe(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer))
         *Returned = Params->Length;
     else if ((Status = SmbcConnectionSelect(Open)) == SMBC_STATUS_SUCCESS)

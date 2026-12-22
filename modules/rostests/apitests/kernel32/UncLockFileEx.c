@@ -119,6 +119,15 @@ BlockingLockThread(
 
 START_TEST(UncLockFileEx)
 {
+    static const struct { DWORD Offset, Length; BOOL Expected; } Reads[] =
+    {
+        { 8, LOCK_LENGTH, FALSE }, { 0, LOCK_LENGTH, FALSE }, { 8 + LOCK_LENGTH - 1, 1, FALSE }, { 7, 2, FALSE },
+        { 0, 8, TRUE }, { 8 + LOCK_LENGTH, LOCK_LENGTH, TRUE },
+    };
+    static const struct { DWORD Offset, Length; BOOL Expected; } Around[] =
+    {
+        { 0, LOCK_LENGTH, FALSE }, { 7, 2, FALSE }, { 8, 1, TRUE }, { 8, LOCK_LENGTH, TRUE }, { 0, 8, TRUE }, { 9, 4, TRUE },
+    };
     WCHAR Root[MAX_PATH], Path[MAX_PATH];
     BLOCKED_LOCK Blocked;
     HANDLE First, Second, Thread;
@@ -255,5 +264,36 @@ START_TEST(UncLockFileEx)
 
     CloseHandle(Second);
     CloseHandle(First);
+
+    /* handles that only read: the server may leave their locks to the client */
+    First = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    Second = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(First != INVALID_HANDLE_VALUE && Second != INVALID_HANDLE_VALUE, "CreateFileW(read only) failed: %lu\n", GetLastError());
+    ok(ReadAt(Second, 0, LOCK_LENGTH, &Error), "ReadFile failed: %lu\n", Error);
+    ok(LockRange(First, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 8, LOCK_LENGTH), "LockFileEx failed: %lu\n", GetLastError());
+    for (i = 0; i < _countof(Reads); i++)
+    {
+        Result = ReadAt(Second, Reads[i].Offset, Reads[i].Length, &Error);
+        ok(Result == Reads[i].Expected, "read %lu: %d\n", i, Result);
+        ok(Result || Error == ERROR_LOCK_VIOLATION, "read %lu: error %lu\n", i, Error);
+        ok(ReadAt(First, Reads[i].Offset, Reads[i].Length, &Error), "read %lu by the owner: error %lu\n", i, Error);
+    }
+    ok(UnlockRange(First, 8, LOCK_LENGTH), "UnlockFileEx failed: %lu\n", GetLastError());
+    ok(ReadAt(Second, 8, LOCK_LENGTH, &Error), "ReadFile of a range that was unlocked failed: %lu\n", Error);
+
+    ok(LockRange(First, LOCKFILE_FAIL_IMMEDIATELY, 8, LOCK_LENGTH), "shared LockFileEx failed: %lu\n", GetLastError());
+    ok(ReadAt(Second, 8, LOCK_LENGTH, &Error), "ReadFile of a shared range failed: %lu\n", Error);
+    ok(UnlockRange(First, 8, LOCK_LENGTH), "UnlockFileEx failed: %lu\n", GetLastError());
+
+    ok(LockRange(First, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 8, 0), "LockFileEx(no bytes) failed: %lu\n", GetLastError());
+    for (i = 0; i < _countof(Around); i++)
+        ok(ReadAt(Second, Around[i].Offset, Around[i].Length, &Error) == Around[i].Expected, "read %lu around a lock of no bytes: error %lu\n", i, Error);
+    ok(UnlockRange(First, 8, 0), "UnlockFileEx(no bytes) failed: %lu\n", GetLastError());
+
+    /* the lock ends with its handle, although the server may still have the file open */
+    ok(LockRange(First, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 8, LOCK_LENGTH), "LockFileEx failed: %lu\n", GetLastError());
+    CloseHandle(First);
+    ok(ReadAt(Second, 8, LOCK_LENGTH, &Error), "ReadFile after the owner closed failed: %lu\n", Error);
+    CloseHandle(Second);
     DeleteFileW(Path);
 }

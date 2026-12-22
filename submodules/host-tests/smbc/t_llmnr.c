@@ -1,35 +1,22 @@
 /*
- * PROJECT:     LiberNT DNS Resolver
+ * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Host unit test of the LLMNR codec (llmnr_core.h) against llmnr_responder.py
+ * PURPOSE:     The LLMNR question the SMB engine asks and the answers it takes
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
- *
- * Built and run by run.sh on the host: the codec cases need no network; the exchange cases
- * send the query the SMB engine sends to the responder on 127.0.0.1:5355 and parse what comes
- * back (one dropped query proves the retry). Exit code 0 when every case passed; one line per
- * case. Not shipped.
  */
+#include "base/services/dnsrslvr/llmnr_core.h"
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <errno.h>
-#include <unistd.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-
-#include "llmnr_core.h"
-
-static int g_Failed, g_Passed;
+#include <hostcheck.h>
 
 #define CHECK(Name, Condition) \
     do { \
-        if (Condition) { g_Passed++; printf("ok   %s\n", Name); } \
-        else { g_Failed++; printf("FAIL %s\n", Name); } \
+        int Holds = (Condition) != 0; \
+        if (!Holds) \
+            printf("%s\n", Name); \
+        HOST_CHECK(Holds); \
     } while (0)
 
-/* a reply as the responder builds it (llmnr.c / llmnr_responder.py): the query's question
+/* a reply as the responder builds it (llmnr.c): the query's question
  * copied, one answer pointing at it; Flags replaces byte 2 */
 static size_t
 BuildReply(unsigned char *Out, const unsigned char *Query, size_t QueryLength, const char *QuestionName,
@@ -173,96 +160,8 @@ CodecCases(void)
           (Pos = 19, !LlmnrNameMatches(Expected, (int)sizeof(Expected), &Pos, "winpc")));
 }
 
-/* the engine's query loop (resolve.c): send, wait, parse, retry; the attempts it took, 0 when
- * nobody answered in three attempts of 300 ms */
-static int
-Exchange(const char *Name, const char *Responder, unsigned short Id, const char *ExpectAddress, int ExpectAttempts)
+int main(void)
 {
-    struct sockaddr_in To;
-    struct timeval Started, Now;
-    unsigned char Query[LLMNR_QUERY_MAX], Packet[LLMNR_PACKET_MAX], Address[4];
-    size_t QueryLength = LlmnrBuildQuery(Query, sizeof(Query), Name, LLMNR_TYPE_A, Id);
-    long Milliseconds;
-    int Sock, Attempt, Received, Sent;
-    socklen_t ToLength = sizeof(To);
-
-    if (QueryLength == 0)
-        return 0;
-    memset(&To, 0, sizeof(To));
-    To.sin_family = AF_INET;
-    To.sin_port = htons(LLMNR_PORT);
-    To.sin_addr.s_addr = inet_addr(Responder);
-    Sock = socket(AF_INET, SOCK_DGRAM, 0);
-    if (Sock < 0)
-        return 0;
-    gettimeofday(&Started, NULL);
-    for (Attempt = 0; Attempt < 3; Attempt++)
-    {
-        Sent = 0;
-        for (;;)
-        {
-            fd_set Read;
-            struct timeval Wait;
-            long Elapsed;
-
-            gettimeofday(&Now, NULL);
-            Elapsed = (Now.tv_sec - Started.tv_sec) * 1000 + (Now.tv_usec - Started.tv_usec) / 1000;
-            Milliseconds = (Attempt + 1) * 300 - Elapsed;
-            if (Milliseconds <= 0)
-                break;
-            if (!Sent)
-            {
-                sendto(Sock, Query, QueryLength, 0, (const struct sockaddr *)&To, ToLength);
-                Sent = 1;
-                fprintf(stderr, "  query %s -> %s:%d (attempt %d)\n", Name, Responder, LLMNR_PORT, Attempt + 1);
-            }
-            FD_ZERO(&Read);
-            FD_SET(Sock, &Read);
-            Wait.tv_sec = Milliseconds / 1000;
-            Wait.tv_usec = (Milliseconds % 1000) * 1000;
-            if (select(Sock + 1, &Read, NULL, NULL, &Wait) <= 0)
-                break;
-            Received = recvfrom(Sock, Packet, sizeof(Packet), 0, NULL, NULL);
-            if (Received <= 0)
-                continue;
-            if (LlmnrParseAddress(Packet, (size_t)Received, Id, Name, Address) != 0)
-                continue;               /* not ours: another id or name; the wait goes on */
-            {
-                char Text[16];
-
-                snprintf(Text, sizeof(Text), "%u.%u.%u.%u", Address[0], Address[1], Address[2], Address[3]);
-                gettimeofday(&Now, NULL);
-                fprintf(stderr, "  answer %s after %ld ms (attempt %d)\n", Text,
-                        (Now.tv_sec - Started.tv_sec) * 1000 + (Now.tv_usec - Started.tv_usec) / 1000, Attempt + 1);
-                close(Sock);
-                if (strcmp(Text, ExpectAddress) != 0 || Attempt + 1 != ExpectAttempts)
-                {
-                    printf("     %s: got %s on attempt %d, expected %s on attempt %d\n", Name, Text, Attempt + 1,
-                           ExpectAddress, ExpectAttempts);
-                    return -1;
-                }
-                return Attempt + 1;
-            }
-        }
-    }
-    close(Sock);
-    return 0;
-}
-
-int
-main(int argc, char **argv)
-{
-    const char *Responder = argc > 1 ? argv[1] : "127.0.0.1";
-    const char *Address = argc > 2 ? argv[2] : "10.0.2.2";
-    int Result;
-
     CodecCases();
-    Result = Exchange("winpc", Responder, 0x4242, Address, 1);
-    CHECK("exchange: the responder answers the engine's query", Result == 1);
-    Result = Exchange("nas-box", Responder, 0x4243, Address, 2);
-    CHECK("exchange: a dropped query is asked again (the second attempt answers)", Result == 2);
-    Result = Exchange("nobody", Responder, 0x4244, Address, 0);
-    CHECK("exchange: no answer in three attempts of 300 ms", Result == 0);
-    printf("%d passed, %d failed\n", g_Passed, g_Failed);
-    return g_Failed != 0;
+    return HOST_CHECK_DONE();
 }

@@ -15,6 +15,9 @@ list(APPEND SOURCE
     session.h
     resolve.c
     engine_write.c
+    cache.h
+    held.c
+    names.c
     engine_setinfo.c
     discovery.c
     discovery_core.h
@@ -29,6 +32,8 @@ list(APPEND SOURCE
     status.h
     wait.c
     wait.h
+    workers.c
+    workers.h
     policy.c
     power.c
     link.c
@@ -54,13 +59,3 @@ add_importlibs(smbc advapi32 msvcrt ws2_32 iphlpapi rpcrt4 secur32 smb2 kernel32
 
 add_cd_file(TARGET smbc DESTINATION reactos/system32 FOR all)
 add_registry_inf(smbc_reg.inf)
-
-# Host unit test of the read-ahead detector and window: the state machine alone, no engine. Not shipped.
-add_executable(smbc-readahead-test readahead-test.c readahead.c)
-set_module_type(smbc-readahead-test win32cui)
-add_importlibs(smbc-readahead-test msvcrt kernel32)
-
-# Directory create / list / remove probe on a UNC share (round 2, E3). Not shipped; travels in the proof pouch.
-add_executable(smbc-dirtest dirtest.c)
-set_module_type(smbc-dirtest win32cui)
-add_importlibs(smbc-dirtest shell32 msvcrt kernel32)

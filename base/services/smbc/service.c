@@ -28,6 +28,7 @@
 #include "smbc.h"
 #include "mappings.h" /* INTEGRATION HOOK (lane B): the drive mapping table */
 #include "servers.h"
+#include "workers.h"
 
 #define SMBC_SERVICE_NAME "smbc"
 #define SMBC_DISPLAY_NAME "LiberNT SMB Client Engine"
@@ -44,6 +45,7 @@ static LONG g_Workers;              /* the workers and the connections' reader t
 
 /* one upcall handed to a worker thread: the record, the completion buffers */
 typedef struct _SMBC_WORK {
+    SMBC_WORK_ITEM Item;
     SMBC_CALL Call;
     PUCHAR Upcall;
     PUCHAR Completion;
@@ -287,10 +289,10 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
     free(Buffer);
 }
 
-static DWORD WINAPI
-SmbcWorker(PVOID Context)
+static VOID
+SmbcWorker(PSMBC_WORK_ITEM Item)
 {
-    PSMBC_WORK Work = Context;
+    PSMBC_WORK Work = CONTAINING_RECORD(Item, SMBC_WORK, Item);
     PSMB2_UPCALL_HEADER Upcall = (PSMB2_UPCALL_HEADER)Work->Upcall;
 
     TlsSetValue(g_CallSlot, &Work->Call);
@@ -299,10 +301,9 @@ SmbcWorker(PVOID Context)
     else
         SmbcHandleUpcall(Work->Upcall, Upcall->Size);
     SmbcCallEnd(&Work->Call);
+    TlsSetValue(g_CallSlot, NULL);
     free(Work->Upcall);
     free(Work);
-    InterlockedDecrement(&g_Workers);
-    return 0;
 }
 
 /* the status file and the ring text for `smbc --status` */
@@ -331,7 +332,6 @@ EngineLoop(VOID)
     PUCHAR UpcallBuffer;
     PSMB2_UPCALL_HEADER Upcall;
     DWORD Returned, Error;
-    HANDLE Thread;
 
     UpcallBuffer = malloc(SMB2_RDR_MAX_RECORD);
     if (UpcallBuffer == NULL)
@@ -405,17 +405,12 @@ EngineLoop(VOID)
                 memcpy(Work->Upcall, UpcallBuffer, Returned);
                 if (Upcall->Opcode == SMB2_OP_ECHO)
                     SecureZeroMemory(UpcallBuffer + Upcall->Data.Offset, Upcall->Data.Length);
-                InterlockedIncrement(&g_Workers);
                 /* a CANCEL is read after the upcall it calls off, and finds it from here on */
                 SmbcCallBegin(&Work->Call, Upcall->Xid);
-                Thread = CreateThread(NULL, 0, SmbcWorker, Work, 0, NULL);
-                if (Thread != NULL)
-                {
-                    CloseHandle(Thread);
+                Work->Item.Routine = SmbcWorker;
+                if (SmbcWorkersRun(&Work->Item))
                     continue;
-                }
                 SmbcCallEnd(&Work->Call);
-                InterlockedDecrement(&g_Workers);
                 free(Work->Upcall);
             }
             free(Work);
@@ -511,6 +506,7 @@ out:
     SmbcStopRedirector();
     SmbcPowerStop();
     SmbcLinkStop();
+    SmbcWorkersStop();
     while (InterlockedCompareExchange(&g_Workers, 0, 0) != 0)
         Sleep(100); /* the workers finish their upcall on the drained channel */
     SmbcDiscoveryStop();
