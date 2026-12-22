@@ -114,6 +114,9 @@ LayoutList_ReadLayout(HKEY hLayoutKey, LPCWSTR szKLID, LPCWSTR szSystemDirectory
         return FALSE; /* No "Layout File" value */
     }
 
+    if (dwKLID != 0x00000409 && !IS_IME_KLID(dwKLID) && _wcsicmp(szFile, L"kbdus.dll") == 0)
+        return FALSE;
+
     if (IS_IME_KLID(dwKLID))
     {
         WCHAR szPath[MAX_PATH];
