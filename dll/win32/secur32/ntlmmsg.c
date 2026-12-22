@@ -812,3 +812,16 @@ void NtlmFreeContext(PNegoHelper Context)
     HeapFree(GetProcessHeap(), 0, Context->session_key);
     HeapFree(GetProcessHeap(), 0, Context);
 }
+
+SECURITY_STATUS NtlmQuerySessionKey(const NegoHelper *Context, SecPkgContext_SessionKey *SessionKey)
+{
+    if (!Context->crypt.ntlm.a4i)
+        return SEC_E_INVALID_HANDLE;
+
+    SessionKey->SessionKey = HeapAlloc(GetProcessHeap(), 0, NTLM_KEY_SIZE);
+    if (!SessionKey->SessionKey)
+        return SEC_E_INSUFFICIENT_MEMORY;
+    memcpy(SessionKey->SessionKey, Context->session_key, NTLM_KEY_SIZE);
+    SessionKey->SessionKeyLength = NTLM_KEY_SIZE;
+    return SEC_E_OK;
+}

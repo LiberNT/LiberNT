@@ -1160,7 +1160,8 @@ SECURITY_STATUS SEC_ENTRY ntlm_QueryContextAttributesW(PCtxtHandle phContext,
             return ntlm_QueryNegotiationInfo(pBuffer, TRUE);
         _x(SECPKG_ATTR_PACKAGE_INFO);
         _x(SECPKG_ATTR_PASSWORD_EXPIRY);
-        _x(SECPKG_ATTR_SESSION_KEY);
+        case SECPKG_ATTR_SESSION_KEY:
+            return NtlmQuerySessionKey((PNegoHelper)phContext->dwLower, pBuffer);
         case SECPKG_ATTR_SIZES:
         {
             PSecPkgContext_Sizes spcs = (PSecPkgContext_Sizes)pBuffer;
