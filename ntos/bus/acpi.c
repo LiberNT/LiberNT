@@ -7,6 +7,8 @@
 
 #include "bus.h"
 #include <libernt/drivers/acpi/acpi.h>
+#include <libernt/hiberfil.h>
+#include <oprghdlr.h>
 
 typedef struct _BUS_BLOCK
 {
@@ -21,10 +23,142 @@ static AML_NODE *LbpNamespace;
 static HAL_ACPI_PCI_ROUTE_ENTRY *LbpRoutes;
 static volatile LONG LbpRouteCount;
 
+typedef enum
+{
+    BusWaiting, BusGranted, BusTimedOut, BusCancelled, BusRemoving
+} BUS_WAIT_STATE;
+
+typedef struct _BUS_WAIT
+{
+    LIST_ENTRY Link;
+    PBUS_DEVICE Device;
+    AML_NODE *Object;
+    AML_CONTEXT *Context;
+    KEVENT Event;
+    volatile LONG State;
+} BUS_WAIT;
+
+static LIST_ENTRY LbpWaiters = {&LbpWaiters, &LbpWaiters};
+static ULONG LbpSerialCalls;
+
+static VOID LbpUpdateSerial(PBUS_DEVICE Device, BOOLEAN Available);
+
+typedef struct _BUS_TABLE_RANGE
+{
+    uint64_t Address, Length;
+} BUS_TABLE_RANGE;
+
+static BUS_TABLE_RANGE *LbpTableRanges;
+static ULONG LbpRangeCount;
+
+static VOID
+LbpCaptureTableRanges(PLOADER_PARAMETER_BLOCK Loader)
+{
+    PEFI_FIRMWARE_INFORMATION Information;
+    LNT_EFI_MEMORY_DESCRIPTOR Entry;
+    ULONG Offset, Size, Stride;
+    PUCHAR Map;
+
+    ASSERT(!LbpRangeCount);
+    if (!Loader || !Loader->FirmwareInformation.FirmwareTypeEfi)
+        return;
+    Information = &Loader->FirmwareInformation.u.EfiInformation;
+    Map = Information->EfiMemoryMap;
+    Size = Information->EfiMemoryMapSize;
+    Stride = Information->EfiMemoryMapDescriptorSize;
+    if (!Map || Stride < sizeof(Entry) || Stride > Size || Size % Stride)
+        return;
+    LbpTableRanges = ExAllocatePoolWithTag(PagedPool, (Size / Stride) * sizeof(*LbpTableRanges), BUS_TAG);
+    if (!LbpTableRanges)
+        return;
+    for (Offset = 0; Offset < Size; Offset += Stride)
+    {
+        RtlCopyMemory(&Entry, Map + Offset, sizeof(Entry));
+        /* ACPI 6.6 section 19.6.77 restricts Load to EfiReservedMemoryType and EfiACPIMemoryNVS. */
+        if ((Entry.Type != 0 && Entry.Type != 10) || !Entry.NumberOfPages ||
+            Entry.NumberOfPages > (UINT64_MAX - Entry.PhysicalStart) / 4096)
+            continue;
+        ASSERT(LbpRangeCount < Size / Stride);
+        LbpTableRanges[LbpRangeCount].Address = Entry.PhysicalStart;
+        LbpTableRanges[LbpRangeCount].Length = Entry.NumberOfPages * 4096;
+        ++LbpRangeCount;
+    }
+}
+
+static int
+LbpReadTable(uint64_t Address, uint8_t *Data, uint32_t Size)
+{
+    PHYSICAL_ADDRESS Physical;
+    BUS_TABLE_RANGE *Range;
+    PVOID Mapping;
+    ULONG I;
+
+    PAGED_CODE();
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(Size > 0);
+    for (I = 0; I < LbpRangeCount; ++I)
+    {
+        Range = &LbpTableRanges[I];
+        if (Address < Range->Address || Size > Range->Length || Address - Range->Address > Range->Length - Size)
+            continue;
+        Physical.QuadPart = (LONGLONG)Address;
+        Mapping = MmMapIoSpace(Physical, Size, MmNonCached);
+        if (!Mapping)
+            return 0;
+        RtlCopyMemory(Data, Mapping, Size);
+        MmUnmapIoSpace(Mapping, Size);
+        return 1;
+    }
+    return 0;
+}
+
+static const uint8_t *
+LbpFindTable(unsigned Index, size_t *Size)
+{
+    PDESCRIPTION_HEADER Header = LbpFirmwareTable(Index);
+
+    C_ASSERT(sizeof(DESCRIPTION_HEADER) == 36);
+    C_ASSERT(FIELD_OFFSET(FACS, Length) == FIELD_OFFSET(DESCRIPTION_HEADER, Length));
+    if (!Header && (!Index || LbpFirmwareTable(Index - 1)))
+        Header = LbpFirmwareControl();
+    if (!Header)
+        return NULL;
+    *Size = Header->Length;
+    return (const uint8_t *)Header;
+}
+
+static void *
+LbpAllocateTable(size_t Size)
+{
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    return ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
+}
+
+static void
+LbpFreeTable(void *Block)
+{
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ExFreePoolWithTag(Block, BUS_TAG);
+}
+
+static int
+LbpCanUnload(AML_CONTEXT *Context)
+{
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    return (Context->Invocation || Context->EventDevice) && KeReadStateMutant(&LbpAmlMutex) == 0 && !LbpSerialCalls && IsListEmpty(&LbpWaiters);
+}
+
+static AML_TABLES LbpTables = {
+    .Allocate = LbpAllocateTable, .Free = LbpFreeTable, .Find = LbpFindTable,
+    .Read = LbpReadTable, .CanUnload = LbpCanUnload, .Changed = LbpTablesChanged
+};
+
 VOID
 LbpInitializeAml(VOID)
 {
     KeInitializeMutex(&LbpAmlMutex, 0);
+    LbpInitializeEvents();
+    LbpCaptureTableRanges(KeLoaderBlock);
 }
 
 VOID
@@ -34,11 +168,188 @@ LbpAcquireAml(VOID)
     KeWaitForSingleObject(&LbpAmlMutex, Executive, KernelMode, FALSE, NULL);
 }
 
+BOOLEAN
+LbpAmlOwned(VOID)
+{
+    return LbpAmlMutex.OwnerThread == KeGetCurrentThread();
+}
+
 VOID
 LbpReleaseAml(VOID)
 {
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    if ((LbpTables.Retired || LbpTables.Saved) && KeReadStateMutant(&LbpAmlMutex) == 0 && !LbpSerialCalls && IsListEmpty(&LbpWaiters) &&
+        !LbpNotificationsPending())
+        AmlReclaimTables(&LbpTables);
     KeReleaseMutex(&LbpAmlMutex, FALSE);
+}
+
+BOOLEAN
+LbpSuspendAml(VOID)
+{
+    ASSERT(LbpAmlOwned());
+    if (KeReadStateMutant(&LbpAmlMutex) != 0 || LbpSerialCalls == MAXULONG)
+        return FALSE;
+    ++LbpSerialCalls;
+    LbpReleaseAml();
+    return TRUE;
+}
+
+VOID
+LbpResumeAml(VOID)
+{
+    LbpAcquireAml();
+    ASSERT(LbpSerialCalls > 0);
+    --LbpSerialCalls;
+}
+
+static BOOLEAN
+LbpFinishWait(BUS_WAIT *Wait, BUS_WAIT_STATE State)
+{
+    LONG Previous;
+
+    ASSERT(State != BusWaiting);
+    Previous = InterlockedCompareExchange(&Wait->State, State, BusWaiting);
+    ASSERT(Previous >= BusWaiting && Previous <= BusRemoving);
+    if (Previous != BusWaiting)
+        return FALSE;
+    KeSetEvent(&Wait->Event, IO_NO_INCREMENT, FALSE);
+    return TRUE;
+}
+
+static VOID NTAPI
+LbpCancelWait(PDEVICE_OBJECT Object, PIRP Irp)
+{
+    BUS_WAIT *Wait = Irp->Tail.Overlay.DriverContext[0];
+
+    UNREFERENCED_PARAMETER(Object);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Wait != NULL);
+    LbpFinishWait(Wait, BusCancelled);
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+}
+
+VOID
+LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping)
+{
+    PLIST_ENTRY Link;
+
+    LbpAcquireAml();
+    Device->AmlStopping = Stopping;
+    if (Stopping)
+    {
+        for (Link = LbpWaiters.Flink; Link != &LbpWaiters; Link = Link->Flink)
+        {
+            BUS_WAIT *Wait = CONTAINING_RECORD(Link, BUS_WAIT, Link);
+            if (Wait->Device == Device || Wait->Device->Parent == Device)
+                LbpFinishWait(Wait, BusRemoving);
+        }
+        if (Device->SerialReady || Device->SerialThread)
+            LbpUpdateSerial(Device, FALSE);
+    }
+    LbpReleaseAml();
+}
+
+static VOID
+LbpStopGpioWaits(PBUS_DEVICE Device)
+{
+    PLIST_ENTRY Link;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    for (Link = LbpWaiters.Flink; Link != &LbpWaiters; Link = Link->Flink)
+    {
+        BUS_WAIT *Wait = CONTAINING_RECORD(Link, BUS_WAIT, Link);
+        if (Wait->Context->EventDevice == Device)
+            LbpFinishWait(Wait, BusRemoving);
+    }
+}
+
+static AML_CONTEXT *
+LbpWakeAml(AML_NODE *Object)
+{
+    PLIST_ENTRY Link;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    for (Link = LbpWaiters.Flink; Link != &LbpWaiters; Link = Link->Flink)
+    {
+        BUS_WAIT *Wait = CONTAINING_RECORD(Link, BUS_WAIT, Link);
+        if (Wait->Object == Object && LbpFinishWait(Wait, BusGranted))
+            return Wait->Context;
+    }
+    return NULL;
+}
+
+static AML_WAIT_RESULT
+LbpWaitAml(AML_CONTEXT *Context, AML_NODE *Object, unsigned Timeout)
+{
+    PIRP Irp = Context->Invocation;
+    BUS_WAIT Wait = {0};
+    KIRQL Irql;
+    PVOID Saved = NULL;
+    PDRIVER_CANCEL Cancel;
+    NTSTATUS Status;
+    LARGE_INTEGER Interval;
+    LONG State;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(Timeout && (!Object || Timeout <= MAXUSHORT));
+    ASSERT(!Irp || !Context->EventDevice);
+    if ((!Irp && !Context->EventDevice) || KeReadStateMutant(&LbpAmlMutex) != 0)
+    {
+        Context->Error = AmlUnsupported;
+        return AmlWaitFailed;
+    }
+    Wait.Device = Irp ? IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DeviceExtension : Context->EventDevice;
+    if ((!Irp && !Wait.Device->Fdo && !Wait.Device->GpioAccess) || Wait.Device->AmlStopping || (Wait.Device->Parent && Wait.Device->Parent->AmlStopping))
+    {
+        Context->Error = AmlRemoving;
+        return AmlWaitFailed;
+    }
+    Wait.Context = Context;
+    Wait.Object = Object;
+    KeInitializeEvent(&Wait.Event, NotificationEvent, FALSE);
+    if (Irp)
+    {
+        IoAcquireCancelSpinLock(&Irql);
+        if (Irp->Cancel || Irp->CancelRoutine)
+        {
+            AML_ERROR Error = Irp->Cancel ? AmlCancelled : AmlUnsupported;
+            IoReleaseCancelSpinLock(Irql);
+            Context->Error = Error;
+            return AmlWaitFailed;
+        }
+        Saved = Irp->Tail.Overlay.DriverContext[0];
+        Irp->Tail.Overlay.DriverContext[0] = &Wait;
+        Cancel = IoSetCancelRoutine(Irp, LbpCancelWait);
+        ASSERT(!Cancel);
+        IoReleaseCancelSpinLock(Irql);
+    }
+    InsertTailList(&LbpWaiters, &Wait.Link);
+    LbpReleaseAml();
+    Interval.QuadPart = -(LONGLONG)Timeout * 10000;
+    Status = KeWaitForSingleObject(&Wait.Event, Executive, KernelMode, FALSE, Object && Timeout == MAXUSHORT ? NULL : &Interval);
+    if (Status != STATUS_SUCCESS)
+        LbpFinishWait(&Wait, Status == STATUS_TIMEOUT ? BusTimedOut : BusCancelled);
+    if (Irp)
+    {
+        IoAcquireCancelSpinLock(&Irql);
+        Cancel = IoSetCancelRoutine(Irp, NULL);
+        ASSERT(Cancel == LbpCancelWait || (!Cancel && Irp->Cancel));
+        ASSERT(Irp->Tail.Overlay.DriverContext[0] == &Wait);
+        Irp->Tail.Overlay.DriverContext[0] = Saved;
+        IoReleaseCancelSpinLock(Irql);
+    }
+    LbpAcquireAml();
+    RemoveEntryList(&Wait.Link);
+    State = ReadAcquire(&Wait.State);
+    ASSERT(State != BusWaiting);
+    if (State == BusGranted)
+        return AmlWaitGranted;
+    if (State == BusTimedOut)
+        return AmlWaitTimedOut;
+    Context->Error = State == BusRemoving ? AmlRemoving : AmlCancelled;
+    return AmlWaitFailed;
 }
 
 static VOID
@@ -54,38 +365,170 @@ LbpRequestCheck(PBUS_DEVICE Bus)
 }
 
 static int
+LbpFatal(uint8_t Type, uint32_t Code, uint64_t Argument)
+{
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    DPRINT1("ACPI: firmware Fatal type %02x code %08lx argument %I64x\n", Type, (ULONG)Code, Argument);
+    return 0;
+}
+
+static int
 LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code)
 {
     ASSERT(Node != NULL);
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
     if (Code == 0 || Code == 1)
         LbpRequestCheck(Context->Root->Binding);
+    LbpSendNotify(Node, Code);
     return 1;
 }
 
-static BOOLEAN
-LbpGpioRegistration(AML_NODE *Node, BOOLEAN Available)
+BOOLEAN
+LbpRegionRegistration(AML_NODE *Node, ULONG Space, BOOLEAN Available)
 {
-    AML_NODE *Method = AmlChild(Node, "_REG"), *Region;
-    AML_VALUE Args[2] = {{AmlInteger, 0, {8}}, {AmlInteger, 0, {Available}}}, Result;
     BUS_HEAP Heap = {0};
     AML_CONTEXT Context;
     BOOLEAN Success;
 
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
-    if (!Method)
-        return TRUE;
-    for (Region = Node->Child; Region; Region = Region->Next)
+    LbpOpenContext(&Context, &Heap);
+    Success = AmlRegisterSpace(&Context, Node, Space, Available) != 0;
+    LbpFreeHeap(&Heap);
+    return Success;
+}
+
+VOID
+LbpSerialChanged(VOID)
+{
+    LbpAcquireAml();
+    if (LbpNamespace)
+        LbpRequestCheck(LbpNamespace->Binding);
+    LbpReleaseAml();
+}
+
+static VOID
+LbpUpdateSerial(PBUS_DEVICE Device, BOOLEAN Available)
+{
+    BOOLEAN Connected;
+    ULONGLONG Epoch;
+    AML_NODE *Node = Device->Node;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(Node != NULL);
+    if (Device->SerialThread)
     {
-        if (Region->Value.Kind != AmlRegion || Region->Space != 8)
-            continue;
-        /* ACPI 6.6 section 6.5.4 specifies one notification per space and scope. */
-        LbpOpenContext(&Context, &Heap);
-        Success = AmlEvaluate(&Context, Method, Args, 2, &Result) != 0;
-        LbpFreeHeap(&Heap);
-        return Success;
+        if (!Available)
+            ++Device->SerialEpoch;
+        return;
     }
-    return TRUE;
+    if (Available == Device->SerialReady)
+        return;
+    Epoch = ++Device->SerialEpoch;
+    if (!Available)
+    {
+        Device->SerialReady = FALSE;
+        (void)LbpRegionRegistration(Node, 9, FALSE);
+        if (LbpNamespace)
+            LbpRequestCheck(LbpNamespace->Binding);
+        return;
+    }
+    if (Device->AmlStopping || !NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, &Epoch)))
+        return;
+    Device->SerialThread = KeGetCurrentThread();
+    Connected = LbpRegionRegistration(Node, 9, TRUE);
+    ASSERT(Device->SerialThread == KeGetCurrentThread());
+    Device->SerialThread = NULL;
+    if (Connected)
+    {
+        if (Epoch == Device->SerialEpoch && !Device->AmlStopping && LbpController(Node) == Device)
+            Device->SerialReady = TRUE;
+        else
+            (void)LbpRegionRegistration(Node, 9, FALSE);
+    }
+    IoReleaseRemoveLock(&Device->RemoveLock, &Epoch);
+}
+
+static VOID
+LbpRefreshSerial(AML_NODE *Root)
+{
+    AML_NODE *Node = Root->Child, *Region;
+    PBUS_DEVICE Device;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    while (Node)
+    {
+        if (Node->Value.Kind == AmlDevice)
+        {
+            for (Region = Node->Child; Region; Region = Region->Next)
+            {
+                if (Region->Value.Kind != AmlRegion || Region->Space != 9)
+                    continue;
+                Device = LbpController(Node);
+                if (Device && !Device->AmlStopping)
+                    LbpUpdateSerial(Device, LbpSerialAvailable(Device->Self));
+                break;
+            }
+        }
+        if (Node->Child)
+        {
+            Node = Node->Child;
+            continue;
+        }
+        while (Node != Root && !Node->Next)
+            Node = Node->Parent;
+        if (Node == Root)
+            break;
+        Node = Node->Next;
+    }
+}
+
+static int
+LbpSerialAccess(AML_CONTEXT *Context, AML_NODE *Node, const uint8_t *Data, unsigned Size, const uint8_t *Output, unsigned Out, uint8_t *Input, unsigned In)
+{
+    PBUS_DEVICE Device;
+    ULONGLONG Epoch;
+    PUCHAR Descriptor;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Device = LbpController(Node);
+    if (!Device || Device->AmlStopping || (!Device->SerialReady && Device->SerialThread != KeGetCurrentThread()) ||
+        KeReadStateMutant(&LbpAmlMutex) != 0 || LbpSerialCalls == MAXULONG)
+        return -1;
+    ASSERT(Device->Node == Node);
+    Descriptor = Context->Allocate(Context->Heap, Size);
+    if (!Descriptor)
+        return 0x07;
+    RtlCopyMemory(Descriptor, Data, Size);
+    if (!NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, &Epoch)))
+        return -1;
+    Epoch = Device->SerialEpoch;
+    ++LbpSerialCalls;
+    LbpReleaseAml();
+    Status = LbpTransferSerial(Device->Self, Descriptor, Size, Output, Out, Input, In);
+    LbpAcquireAml();
+    ASSERT(LbpSerialCalls > 0);
+    --LbpSerialCalls;
+    if (Epoch != Device->SerialEpoch || Device->AmlStopping || LbpController(Node) != Device)
+        Status = STATUS_NO_SUCH_DEVICE;
+    IoReleaseRemoveLock(&Device->RemoveLock, &Epoch);
+    switch (Status)
+    {
+        case STATUS_SUCCESS: return 0;
+        case STATUS_NO_SUCH_DEVICE:
+        case STATUS_DEVICE_NOT_CONNECTED:
+        case STATUS_OBJECT_NAME_NOT_FOUND: return 0x10;
+        case STATUS_DEVICE_PROTOCOL_ERROR:
+        case STATUS_IO_DEVICE_ERROR: return 0x11;
+        case STATUS_IO_TIMEOUT:
+        case STATUS_TIMEOUT: return 0x18;
+        case STATUS_NOT_SUPPORTED:
+        case STATUS_INVALID_DEVICE_REQUEST: return 0x19;
+        case STATUS_DEVICE_BUSY: return 0x1a;
+        default: return 0x07;
+    }
 }
 
 NTSTATUS NTAPI
@@ -106,7 +549,7 @@ LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessConte
     {
         Device->GpioContext = AccessContext;
         Device->GpioAccess = Access;
-        if (LbpGpioRegistration(Device->Node, TRUE))
+        if (LbpRegionRegistration(Device->Node, 8, TRUE))
             LbpRequestCheck(Device->Parent);
         else
         {
@@ -127,9 +570,10 @@ LbpGpioDisconnect(PVOID Context)
     PAGED_CODE();
     ASSERT(Device != NULL);
     LbpAcquireAml();
-    if (Device->GpioAccess && Device->Node->Binding == Device)
+    LbpStopGpioWaits(Device);
+    if (Device->GpioAccess && Device->Node && Device->Node->Binding == Device)
     {
-        (void)LbpGpioRegistration(Device->Node, FALSE);
+        (void)LbpRegionRegistration(Device->Node, 8, FALSE);
         LbpRequestCheck(Device->Parent);
     }
     Device->GpioAccess = NULL;
@@ -143,16 +587,18 @@ LbpDetachNode(PBUS_DEVICE Device)
     PAGED_CODE();
     ASSERT(!Device->Pci);
     LbpAcquireAml();
+    LbpStopGpioWaits(Device);
     if (Device->Node->Binding == Device)
     {
         if (Device->GpioAccess)
-            (void)LbpGpioRegistration(Device->Node, FALSE);
+            (void)LbpRegionRegistration(Device->Node, 8, FALSE);
         Device->Node->Binding = NULL;
     }
     if (!Device->Fdo && Device->Reported && Device->Missing && !Device->Absent)
         LbpRequestCheck(Device->Parent);
     Device->GpioAccess = NULL;
     Device->GpioContext = NULL;
+    Device->Node = NULL;
     LbpReleaseAml();
 }
 
@@ -166,6 +612,8 @@ LbpGpioAccess(AML_NODE *Node, const uint8_t *Data, unsigned Size, unsigned Index
     PAGED_CODE();
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
     ASSERT(Count > 0 && Count <= 64);
+    if (!Node)
+        return 0;
     Device = Node->Binding;
     if (!Device || !Device->GpioAccess)
         return 0;
@@ -207,6 +655,48 @@ LbpAllocate(PVOID Opaque, size_t Size)
     return Data;
 }
 
+static VOID
+LbpRewind(PVOID Opaque, PVOID Mark)
+{
+    BUS_HEAP *Heap = Opaque;
+    BUS_BLOCK *Block;
+    SIZE_T Offset;
+
+    ASSERT(Mark != NULL);
+    while ((Block = (BUS_BLOCK *)Heap->Blocks.Next) != NULL)
+    {
+        Offset = (ULONG_PTR)Mark - (ULONG_PTR)Block->Data;
+        if (Offset < Block->Used)
+        {
+            ASSERT(!(Offset & 7));
+            Block->Used = Offset;
+            return;
+        }
+        ASSERT(Heap->Bytes >= Block->Capacity);
+        Heap->Bytes -= Block->Capacity;
+        PopEntryList(&Heap->Blocks);
+        ExFreePoolWithTag(Block, BUS_TAG);
+    }
+    ASSERT(FALSE);
+}
+
+static int
+LbpTemporary(PVOID Opaque, const void *Address)
+{
+    BUS_HEAP *Heap = Opaque;
+    PSINGLE_LIST_ENTRY Link;
+
+    if (Heap == &LbpNamespaceHeap)
+        return 0;
+    for (Link = Heap->Blocks.Next; Link; Link = Link->Next)
+    {
+        BUS_BLOCK *Block = (BUS_BLOCK *)Link;
+        if ((ULONG_PTR)Address - (ULONG_PTR)Block->Data < Block->Used)
+            return 1;
+    }
+    return 0;
+}
+
 VOID
 LbpFreeHeap(BUS_HEAP *Heap)
 {
@@ -222,17 +712,74 @@ LbpStackAvailable(VOID)
     return IoGetRemainingStackSize() >= PAGE_SIZE;
 }
 
+typedef struct _BUS_CALLOUT
+{
+    int (*Routine)(void *);
+    PVOID Parameter;
+    int Result;
+} BUS_CALLOUT;
+
+static VOID NTAPI
+LbpRunCallout(PVOID Parameter)
+{
+    BUS_CALLOUT *Callout = Parameter;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(LbpStackAvailable());
+    Callout->Result = Callout->Routine(Callout->Parameter);
+}
+
+static int
+LbpRunBlock(int (*Routine)(void *), void *Parameter)
+{
+    BUS_CALLOUT Callout = {Routine, Parameter, 0};
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    C_ASSERT(2 * PAGE_SIZE <= MAXIMUM_EXPANSION_SIZE);
+    if (IoGetRemainingStackSize() >= 2 * PAGE_SIZE)
+        return Routine(Parameter);
+    Status = KeExpandKernelStackAndCalloutEx(LbpRunCallout, &Callout, 2 * PAGE_SIZE, TRUE, NULL);
+    return NT_SUCCESS(Status) && Callout.Result;
+}
+
+static uint64_t
+LbpTimer(VOID)
+{
+    ULONG64 Counter;
+    return KeQueryInterruptTimePrecise(&Counter);
+}
+
+static VOID
+LbpStall(unsigned Microseconds)
+{
+    ASSERT(Microseconds > 0 && Microseconds <= 100);
+    KeStallExecutionProcessor(Microseconds);
+}
+
 VOID
 LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap)
 {
     RtlZeroMemory(Context, sizeof(*Context));
     Context->Heap = Heap;
     Context->Allocate = LbpAllocate;
+    Context->Rewind = LbpRewind;
+    Context->Temporary = LbpTemporary;
     Context->StackAvailable = LbpStackAvailable;
+    Context->RunBlock = LbpRunBlock;
+    Context->Timer = LbpTimer;
+    Context->Stall = LbpStall;
     Context->Access = LbpAccessRegion;
     Context->Gpio = LbpGpioAccess;
+    Context->Serial = LbpSerialAccess;
     Context->Notify = LbpNotify;
+    Context->Fatal = LbpFatal;
+    Context->Wait = LbpWaitAml;
+    Context->Wake = LbpWakeAml;
+    Context->FirmwareLock = LbpFirmwareLock;
+    Context->Available = LbpSpaceAvailable;
     Context->Root = LbpNamespace;
+    Context->Tables = &LbpTables;
 }
 
 NTSTATUS
@@ -291,21 +838,23 @@ LbpLoadNamespace(VOID)
     if (LbpNamespace)
         return STATUS_SUCCESS;
     LbpOpenContext(&Context, &LbpNamespaceHeap);
-    Context.Access = NULL;
-    Context.Gpio = NULL;
+    LbpMapFirmwareControl();
     for (Pass = 0; Pass < 2; Pass++)
     {
         for (Index = 0; (Header = LbpFirmwareTable(Index)) != NULL; ++Index)
         {
             if (Header->Signature != (Pass ? SSDT_SIGNATURE : DSDT_SIGNATURE))
                 continue;
-            if (Header->Length < sizeof(*Header) ||
-                !AmlLoad(&Context, (PUCHAR)(Header + 1), Header->Length - sizeof(*Header)))
+            if (!AmlLoad(&Context, (PUCHAR)(Header + 1), Header->Length > sizeof(*Header) ? Header->Length - sizeof(*Header) : 0))
             {
-                DPRINT1("ACPI: failed to load %.4s at byte %lu\n", (PCSTR)&Header->Signature,
-                        Context.Fault ? (ULONG)(Context.Fault - (PUCHAR)Header) : 0);
-                LbpFreeHeap(&LbpNamespaceHeap);
-                return STATUS_ACPI_INVALID_DATA;
+                ULONG_PTR Offset = (ULONG_PTR)Context.Fault - (ULONG_PTR)Header;
+                DPRINT1("ACPI: stopped loading %.4s at byte %lu, error %u\n", (PCSTR)&Header->Signature,
+                        Offset < Header->Length ? (ULONG)Offset : 0, Context.Error);
+                if (!Context.Root)
+                {
+                    LbpFreeHeap(&LbpNamespaceHeap);
+                    return STATUS_ACPI_INVALID_DATA;
+                }
             }
             if (!Pass)
                 break;
@@ -344,7 +893,11 @@ LbpFindFunction(AML_NODE *Root, ULONG Address)
     for (Node = Root->Child; Node; Node = Node->Next)
     {
         if (Node->Value.Kind == AmlDevice && LbpInteger(&Context, Node, "_ADR", MAXULONGLONG) == Address)
+        {
+            if (Node->Table)
+                ++Node->Pins;
             break;
+        }
     }
     LbpFreeHeap(&Heap);
     LbpReleaseAml();
@@ -411,6 +964,177 @@ LbpDescriptor(const uint8_t **At, const uint8_t *End, UCHAR *Type, ULONG *Length
     *At = P + *Length;
     *Data = P;
     return TRUE;
+}
+
+static AML_NODE *
+LbpGpioMethod(AML_NODE *Node, USHORT Pin, BOOLEAN Edge)
+{
+    static const char Hex[] = "0123456789ABCDEF";
+    AML_NODE *Method;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    if (Pin < 0xff)
+    {
+        char Name[4] = {'_', Edge ? 'E' : 'L', Hex[Pin >> 4], Hex[Pin & 15]};
+        Method = AmlChild(Node, Name);
+        if (Method && Method->Value.Kind == AmlMethod && !(Method->Flags & 7))
+            return Method;
+    }
+    Method = AmlChild(Node, "_EVT");
+    return Method && Method->Value.Kind == AmlMethod && (Method->Flags & 7) == 1 ? Method : NULL;
+}
+
+static NTSTATUS
+LbpParseGpioEvents(AML_CONTEXT *Context, AML_NODE *Node, ULONG TotalPins, AML_VALUE *Value, PACPI_GPIO_EVENT *Events)
+{
+    const uint8_t *At, *End, *Descriptor, *Data;
+    PACPI_GPIO_EVENT Event;
+    PUCHAR Seen;
+    ULONG Size, Pins, Source, Vendor, Length, Count = 0;
+    USHORT Flags, Pin;
+    UCHAR Type;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(TotalPins && TotalPins <= 65536);
+    ASSERT(!*Events);
+    if (Value->Kind != AmlBuffer || !Value->Bytes || Value->Size < 2)
+        return STATUS_ACPI_INVALID_DATA;
+    Seen = Context->Allocate(Context->Heap, (TotalPins + 7) / 8);
+    if (!Seen)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Seen, (TotalPins + 7) / 8);
+    At = Value->Bytes;
+    End = At + Value->Size;
+    while (At < End)
+    {
+        Descriptor = At;
+        if (!LbpDescriptor(&At, End, &Type, &Size, &Data) || ++Count > 4096)
+            break;
+        if (Type == 0x78)
+            return Size == 1 && At == End ? STATUS_SUCCESS : STATUS_ACPI_INVALID_DATA;
+        if (Type != 0x8c)
+            continue;
+        if (Size < 20)
+            break;
+        ASSERT(Data == Descriptor + 3);
+        if (Descriptor[3] != 1 || Descriptor[4] != 0)
+            continue;
+        Size += 3;
+        Flags = (USHORT)LbpLittle(Descriptor + 7, 2);
+        Pins = (ULONG)LbpLittle(Descriptor + 14, 2);
+        Source = (ULONG)LbpLittle(Descriptor + 17, 2);
+        Vendor = (ULONG)LbpLittle(Descriptor + 19, 2);
+        Length = (ULONG)LbpLittle(Descriptor + 21, 2);
+        if (!Vendor && !Length)
+            Vendor = Size;
+        if (Pins < 23 || Source != Pins + 2 || Source + 1 >= Vendor || Vendor > Size ||
+            Length != Size - Vendor || Descriptor[Vendor - 1] || memchr(Descriptor + Source, 0, Vendor - Source - 1))
+            break;
+        Pin = (USHORT)LbpLittle(Descriptor + Pins, 2);
+        if (Pin >= TotalPins || (Seen[Pin >> 3] & (1u << (Pin & 7))) ||
+            (Flags & 6) == 6 || (Flags & 7) == 4 ||
+            AmlResourceSource(Node, Descriptor + Source, Vendor - Source) != Node ||
+            !LbpGpioMethod(Node, Pin, Flags & 1))
+            continue;
+        Event = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Event) + Length, ACPI_GPIO_EVENT_TAG);
+        if (!Event)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        Event->Next = NULL;
+        Event->Pin = Pin;
+        Event->InterruptFlags = Flags;
+        Event->PullConfiguration = Descriptor[9];
+        Event->DebounceTimeout = (USHORT)LbpLittle(Descriptor + 12, 2);
+        Event->VendorDataLength = (USHORT)Length;
+        if (Length)
+            RtlCopyMemory(Event->VendorData, Descriptor + Vendor, Length);
+        *Events = Event;
+        Events = &Event->Next;
+        Seen[Pin >> 3] |= (UCHAR)(1u << (Pin & 7));
+    }
+    return STATUS_ACPI_INVALID_DATA;
+}
+
+NTSTATUS NTAPI
+LbpQueryGpioEvents(PVOID Context, ULONG TotalPins, PACPI_GPIO_EVENT *Events)
+{
+    PBUS_DEVICE Device = Context;
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Interpreter;
+    AML_NODE *Aei;
+    AML_VALUE Value;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Events)
+        return STATUS_INVALID_PARAMETER;
+    *Events = NULL;
+    if (!Device || !TotalPins || TotalPins > 65536)
+        return STATUS_INVALID_PARAMETER;
+    Status = IoAcquireRemoveLock(&Device->RemoveLock, &Heap);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    LbpAcquireAml();
+    if (!Device->GpioAccess || !Device->Node || Device->Node->Binding != Device || Device->AmlStopping)
+        Status = STATUS_NO_SUCH_DEVICE;
+    else if ((Aei = AmlChild(Device->Node, "_AEI")) != NULL)
+    {
+        LbpOpenContext(&Interpreter, &Heap);
+        if (!AmlEvaluate(&Interpreter, Aei, NULL, 0, &Value))
+            Status = STATUS_ACPI_INVALID_DATA;
+        else if (!Device->GpioAccess || !Device->Node || Device->Node->Binding != Device || Device->AmlStopping)
+            Status = STATUS_NO_SUCH_DEVICE;
+        else
+            Status = LbpParseGpioEvents(&Interpreter, Device->Node, TotalPins, &Value, Events);
+        LbpFreeHeap(&Heap);
+    }
+    LbpReleaseAml();
+    IoReleaseRemoveLock(&Device->RemoveLock, &Heap);
+    if (!NT_SUCCESS(Status))
+    {
+        while (*Events)
+        {
+            PACPI_GPIO_EVENT Event = *Events;
+            *Events = Event->Next;
+            ExFreePoolWithTag(Event, ACPI_GPIO_EVENT_TAG);
+        }
+    }
+    return Status;
+}
+
+NTSTATUS NTAPI
+LbpDispatchGpioEvent(PVOID Context, USHORT Pin, BOOLEAN Edge)
+{
+    PBUS_DEVICE Device = Context;
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Interpreter;
+    AML_NODE *Method;
+    AML_VALUE Arg = {AmlInteger, 0, {Pin}}, Value;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Device)
+        return STATUS_INVALID_PARAMETER;
+    Status = IoAcquireRemoveLock(&Device->RemoveLock, &Heap);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    LbpAcquireAml();
+    if (!Device->GpioAccess || !Device->Node || Device->Node->Binding != Device || Device->AmlStopping)
+        Status = STATUS_NO_SUCH_DEVICE;
+    else if ((Method = LbpGpioMethod(Device->Node, Pin, Edge)) == NULL)
+        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+    else
+    {
+        LbpOpenContext(&Interpreter, &Heap);
+        Interpreter.EventDevice = Device;
+        if (!AmlEvaluate(&Interpreter, Method, &Arg, Method->Flags & 7, &Value))
+            Status = Interpreter.Error == AmlRemoving ? STATUS_NO_SUCH_DEVICE : STATUS_ACPI_INVALID_DATA;
+        LbpFreeHeap(&Heap);
+    }
+    LbpReleaseAml();
+    IoReleaseRemoveLock(&Device->RemoveLock, &Heap);
+    return Status;
 }
 
 static BOOLEAN
@@ -662,8 +1386,16 @@ LbpDropPower(AML_CONTEXT *Context, PBUS_POWER_SET *Pointer, BOOLEAN Final)
         Node = Set->Nodes[Set->Count - 1];
         ASSERT(Node->Value.Kind == AmlPower);
         ASSERT(Node->PowerUsers != 0);
-        if (Node->PowerUsers == 1 && !LbpValue(Context, Node, "_OFF", &Result) && !Final)
-            return FALSE;
+        if (Node->PowerUsers == 1)
+        {
+            BOOLEAN Off;
+            ASSERT(!Node->PowerTransition);
+            Node->PowerTransition = TRUE;
+            Off = LbpValue(Context, Node, "_OFF", &Result);
+            Node->PowerTransition = FALSE;
+            if (!Off && !Final)
+                return FALSE;
+        }
         --Node->PowerUsers;
         --Set->Count;
     }
@@ -746,8 +1478,22 @@ LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE Stat
         for (I = 0; I < Count; ++I)
         {
             Node = Next->Nodes[I];
-            if (Node->PowerUsers == MAXULONG || (!Node->PowerUsers && !LbpValue(Context, Node, "_ON_", &Result)))
+            if (Node->PowerTransition)
+            {
+                Status = STATUS_DEVICE_BUSY;
                 goto Unwind;
+            }
+            if (Node->PowerUsers == MAXULONG)
+                goto Unwind;
+            if (!Node->PowerUsers)
+            {
+                BOOLEAN On;
+                Node->PowerTransition = TRUE;
+                On = LbpValue(Context, Node, "_ON_", &Result);
+                Node->PowerTransition = FALSE;
+                if (!On)
+                    goto Unwind;
+            }
             ++Node->PowerUsers;
             ++Next->Count;
         }
@@ -762,7 +1508,7 @@ LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE Stat
 Unwind:
     Device->Retiring = Next;
     LbpDropPower(Context, &Device->Retiring, FALSE);
-    return STATUS_ACPI_INVALID_DATA;
+    return Status == STATUS_DEVICE_BUSY ? Status : STATUS_ACPI_INVALID_DATA;
 }
 
 NTSTATUS
@@ -776,7 +1522,14 @@ LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State)
         return STATUS_INVALID_DEVICE_STATE;
     LbpAcquireAml();
     LbpOpenContext(&Context, &Heap);
-    Status = LbpChangePower(&Context, Device, State);
+    if (Device->PowerBusy)
+        Status = STATUS_DEVICE_BUSY;
+    else
+    {
+        Device->PowerBusy = TRUE;
+        Status = LbpChangePower(&Context, Device, State);
+        Device->PowerBusy = FALSE;
+    }
     LbpFreeHeap(&Heap);
     LbpReleaseAml();
     return Status;
@@ -790,6 +1543,7 @@ LbpReleasePower(PBUS_DEVICE Device)
 
     PAGED_CODE();
     LbpAcquireAml();
+    ASSERT(!Device->PowerBusy);
     LbpOpenContext(&Context, &Heap);
     LbpDropPower(&Context, &Device->Retiring, TRUE);
     LbpDropPower(&Context, &Device->Power, TRUE);
@@ -814,11 +1568,14 @@ LbpDependenciesReady(AML_CONTEXT *Context, AML_NODE *Node)
         if (List.Items[I].Kind != AmlReference)
             return FALSE;
         Owner = List.Items[I].Object;
-        Controller = Owner->Binding;
+        Controller = LbpController(Owner);
         for (Region = Owner->Child; Region; Region = Region->Next)
         {
             if (Region->Value.Kind == AmlRegion && Region->Space == 8 &&
                 (!Controller || !Controller->GpioAccess))
+                return FALSE;
+            if (Region->Value.Kind == AmlRegion && Region->Space == 9 &&
+                (!Controller || !Controller->SerialReady))
                 return FALSE;
         }
     }
@@ -855,6 +1612,9 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context, HAL_ACP
     ULONGLONG Segment, Number, Base;
     WCHAR Hardware[48] = {0};
     BOOLEAN Pci;
+    static const struct { PCWSTR Id; ULONG Caps; } Buttons[] = {
+        {L"PNP0C0C", SYS_BUTTON_POWER}, {L"PNP0C0D", SYS_BUTTON_LID}, {L"PNP0C0E", SYS_BUTTON_SLEEP}
+    };
     NTSTATUS Status;
 
     ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
@@ -893,6 +1653,14 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context, HAL_ACP
         for (ULONG I = 0; I < sizeof(Node->Name); ++I)
             Device->Instance[I] = (WCHAR)(UCHAR)Node->Name[I];
         Device->Instance[sizeof(Node->Name)] = UNICODE_NULL;
+    }
+    for (ULONG I = 0; I < RTL_NUMBER_OF(Buttons); ++I)
+    {
+        if (!wcscmp(Hardware, Buttons[I].Id) || !wcscmp(Device->Compatible, Buttons[I].Id))
+        {
+            LbpCreateButton(Device, Buttons[I].Caps);
+            break;
+        }
     }
     Device->Address = (ULONG)LbpInteger(Context, Node, "_ADR", MAXULONG);
     Pci = !wcscmp(Hardware, L"PNP0A08") || !wcscmp(Hardware, L"PNP0A03") || !wcscmp(Device->Compatible, L"PNP0A03");
@@ -959,6 +1727,7 @@ LbpScanAcpi(PBUS_DEVICE Bus, BOOLEAN Initial)
             return STATUS_DEVICE_BUSY;
         }
         Bus->Node = LbpNamespace;
+        LbpRefreshSerial(LbpNamespace);
         Node = LbpNamespace->Child;
         while (Node)
         {
@@ -1019,11 +1788,189 @@ LbpRefreshAcpi(PBUS_DEVICE Bus)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS
-LbpDiscoverAcpi(PBUS_DEVICE Bus)
+#pragma pack(push, 1)
+typedef struct _BUS_ECDT
 {
-    NTSTATUS Status = LbpScanAcpi(Bus, TRUE);
+    DESCRIPTION_HEADER Header;
+    GEN_ADDR Command, Data;
+    ULONG Uid;
+    UCHAR Gpe;
+    CHAR Id[1];
+} BUS_ECDT;
+#pragma pack(pop)
+C_ASSERT(FIELD_OFFSET(BUS_ECDT, Data) == 48);
+C_ASSERT(FIELD_OFFSET(BUS_ECDT, Gpe) == 64);
+C_ASSERT(FIELD_OFFSET(BUS_ECDT, Id) == 65);
 
+static AML_NODE *
+LbpBootController(AML_CONTEXT *Context)
+{
+    const BUS_ECDT *Table = HalGetCachedAcpiTable ? HalGetCachedAcpiTable('TDCE', NULL, NULL) : NULL;
+    BUS_CONTROLLER_INFO Info = {0};
+    AML_NODE *Node;
+    SIZE_T Length;
+
+    C_ASSERT('TDCE' == 0x54444345);
+    if (!Table || Table->Header.Length <= FIELD_OFFSET(BUS_ECDT, Id))
+        return NULL;
+    Length = strnlen(Table->Id, Table->Header.Length - FIELD_OFFSET(BUS_ECDT, Id));
+    Node = AmlPath(Context->Root, Table->Id, Length);
+    if (!Node || Node->Value.Kind != AmlDevice || !Table->Data.Address.QuadPart || !Table->Command.Address.QuadPart)
+        return NULL;
+    Info.Space[0] = Table->Data.AddressSpaceID;
+    Info.Address[0] = (ULONGLONG)Table->Data.Address.QuadPart;
+    Info.Space[1] = Table->Command.AddressSpaceID;
+    Info.Address[1] = (ULONGLONG)Table->Command.Address.QuadPart;
+    Info.Gpe = Table->Gpe;
+    Info.Locked = (LbpInteger(Context, Node, "_GLK", 0) & 1) != 0;
+    LbpAddController(Node, &Info);
+    return Node;
+}
+
+static BOOLEAN
+LbpControllerInfo(AML_CONTEXT *Context, AML_NODE *Node, BUS_CONTROLLER_INFO *Info)
+{
+    const uint8_t *At, *End, *Data;
+    AML_VALUE Value, *Event = &Value;
+    ULONG Length, Ports = 0;
+    UCHAR Type;
+
+    RtlZeroMemory(Info, sizeof(*Info));
+    Info->Locked = (LbpInteger(Context, Node, "_GLK", 0) & 1) != 0;
+    if (!LbpValue(Context, Node, "_CRS", &Value) || Value.Kind != AmlBuffer)
+        return FALSE;
+    At = Value.Bytes;
+    End = At + Value.Size;
+    while (Ports < 2 && LbpDescriptor(&At, End, &Type, &Length, &Data) && Type != 0x78)
+    {
+        if (Type == 0x40 && Length >= 7)
+            Info->Address[Ports] = LbpLittle(Data + 1, 2);
+        else if (Type == 0x48 && Length >= 3)
+            Info->Address[Ports] = LbpLittle(Data, 2);
+        else
+            continue;
+        Info->Space[Ports++] = 1;
+    }
+    /* TODO: an embedded controller that signals through GpioInt instead of _GPE is not serviced */
+    if (Ports < 2 || !LbpValue(Context, Node, "_GPE", &Value))
+        return FALSE;
+    if (Value.Kind == AmlPackage)
+    {
+        if (Value.Size != 2 || Value.Items[0].Kind != AmlReference)
+            return FALSE;
+        Info->GpeDevice = Value.Items[0].Object;
+        Event = &Value.Items[1];
+    }
+    if (Event->Kind != AmlInteger || Event->Number > MAXUSHORT)
+        return FALSE;
+    Info->Gpe = (USHORT)Event->Number;
+    return TRUE;
+}
+
+static VOID
+LbpAddControllers(PBUS_DEVICE Bus, const AML_NODE *Boot)
+{
+    BUS_HEAP Heap = {0};
+    BUS_CONTROLLER_INFO Info;
+    AML_CONTEXT Context;
+    AML_VALUE Id;
+    WCHAR Hardware[48];
+    AML_NODE *Node = LbpNamespace->Child;
+
+    ASSERT(LbpAmlOwned());
+    while (Node)
+    {
+        if (Node->Value.Kind == AmlDevice && Node != Boot && AmlChild(Node, "_HID"))
+        {
+            LbpOpenContext(&Context, &Heap);
+            Context.EventDevice = Bus;
+            if (LbpValue(&Context, Node, "_HID", &Id) && LbpId(&Id, Hardware, RTL_NUMBER_OF(Hardware), TRUE) &&
+                !wcscmp(Hardware, L"PNP0C09") && LbpPresent(&Context, Node) && LbpControllerInfo(&Context, Node, &Info))
+                LbpAddController(Node, &Info);
+            LbpFreeHeap(&Heap);
+        }
+        if (Node->Child)
+        {
+            Node = Node->Child;
+            continue;
+        }
+        while (Node && !Node->Next)
+            Node = Node->Parent;
+        if (Node)
+            Node = Node->Next;
+    }
+}
+
+static VOID
+LbpRegisterPciSpace(VOID)
+{
+    AML_NODE *Root = LbpNamespace, *Node = Root;
+
+    while (Node)
+    {
+        if (AmlChild(Node, "_REG") && !LbpRegionRegistration(Node, ACPI_OPREGION_REGION_SPACE_PCI_CONFIG, TRUE))
+            DPRINT1("ACPI: _REG of %.4s failed for PCI configuration space\n", Node->Name);
+        if (Node->Child)
+        {
+            Node = Node->Child;
+            continue;
+        }
+        while (Node && !Node->Next)
+            Node = Node->Parent;
+        if (Node)
+            Node = Node->Next;
+    }
+}
+
+static NTSTATUS
+LbpPrepareAcpi(PBUS_DEVICE Bus, PCM_RESOURCE_LIST Resources)
+{
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    AML_NODE *Boot;
+    BOOLEAN Loaded;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    LbpAcquireAml();
+    Loaded = LbpNamespace != NULL;
+    Status = LbpLoadNamespace();
+    LbpReleaseAml();
+    if (!NT_SUCCESS(Status) || !LbpNamespace)
+        return Status;
+    Status = LbpStartEvents(Bus, LbpNamespace, Resources);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    LbpAcquireAml();
+    LbpOpenContext(&Context, &Heap);
+    Context.EventDevice = Bus;
+    Boot = LbpBootController(&Context);
+    LbpFreeHeap(&Heap);
+    if (!Loaded)
+    {
+        LbpRegisterPciSpace();
+        LbpOpenContext(&Context, &Heap);
+        Context.EventDevice = Bus;
+        if (!AmlInitializeDevices(&Context))
+            DPRINT1("ACPI: an _INI method failed, last error %u\n", Context.Error);
+        LbpFreeHeap(&Heap);
+    }
+    LbpAddControllers(Bus, Boot);
+    LbpReleaseAml();
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+LbpDiscoverAcpi(PBUS_DEVICE Bus, PCM_RESOURCE_LIST Resources)
+{
+    NTSTATUS Status = LbpPrepareAcpi(Bus, Resources);
+
+    if (NT_SUCCESS(Status))
+        Status = LbpScanAcpi(Bus, TRUE);
+    if (NT_SUCCESS(Status))
+        LbpEnableEvents();
+    if (NT_SUCCESS(Status))
+        Status = LbpCreateFixedButton(Bus);
     if (NT_SUCCESS(Status))
         Status = LbpRegister(Bus, &GUID_ACPI_SYSTEM_INTERFACE, &Bus->SystemInterface);
     if (NT_SUCCESS(Status))

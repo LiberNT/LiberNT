@@ -25,6 +25,8 @@ LbpInitialize(PDEVICE_OBJECT Object, BOOLEAN Pci, BOOLEAN Fdo)
     Device->LastBus = MAXUCHAR;
     IoInitializeRemoveLock(&Device->RemoveLock, BUS_TAG, 0, 0);
     KeInitializeMutex(&Device->Lock, 0);
+    KeInitializeSpinLock(&Device->NotifyLock);
+    InitializeListHead(&Device->Button.Irps);
     InitializeListHead(&Device->Children);
     InitializeListHead(&Device->Link);
     Object->Flags |= DO_POWER_PAGABLE;
@@ -160,6 +162,12 @@ LbpDeleteChild(PBUS_DEVICE Child)
     PBUS_DEVICE Bus = Child->Parent;
     ASSERT(!Child->Fdo);
     ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    if (Bus->FixedButton == Child)
+    {
+        LbpAcquireAml();
+        Bus->FixedButton = NULL;
+        LbpReleaseAml();
+    }
     if (Child->Node)
         LbpReleasePower(Child);
     if (Child->Pci && Child->Node)
@@ -191,7 +199,7 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
     KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
     if (Device->Fdo && !Device->Started && IsListEmpty(&Device->Children))
     {
-        Status = Device->Pci ? LbpDiscoverPci(Device) : LbpDiscoverAcpi(Device);
+        Status = Device->Pci ? LbpDiscoverPci(Device) : LbpDiscoverAcpi(Device, Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
         if (!NT_SUCCESS(Status))
         {
             while (!IsListEmpty(&Device->Children))
@@ -213,7 +221,14 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
     else if (!Device->Fdo && Device->Node &&
              (Device->Node->Value.Kind == AmlProcessor || !wcscmp(Device->Hardware, L"ACPI0007")))
         Status = LbpRegister(Device, &GUID_DEVICE_PROCESSOR, &Device->Interface);
+    else if (!Device->Fdo && Device->Button.Caps)
+    {
+        LbpStartButton(Device);
+        Status = LbpRegister(Device, &GUID_DEVICE_SYS_BUTTON, &Device->Interface);
+    }
     Device->Started = NT_SUCCESS(Status);
+    if (Device->Started && Device->Node)
+        LbpStopAml(Device, FALSE);
     KeReleaseMutex(&Device->Lock, FALSE);
     return Status;
 }
@@ -519,6 +534,8 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             Caps->UINumber = MAXULONG;
             Caps->UniqueID = !Device->Pci;
             Caps->SilentInstall = TRUE;
+            if (Device->Button.Caps)
+                Caps->RawDeviceOK = TRUE;
             Caps->DeviceState[PowerSystemWorking] = PowerDeviceD0;
             for (ULONG I = PowerSystemSleeping1; I < PowerSystemMaximum; I++)
                 Caps->DeviceState[I] = PowerDeviceD3;
@@ -539,19 +556,31 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
                 IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_GPIO_REGION_INTERFACE))
             {
                 PACPI_GPIO_REGION_INTERFACE Gpio = (PVOID)Stack->Parameters.QueryInterface.Interface;
-                if (!Gpio || Stack->Parameters.QueryInterface.Size < sizeof(*Gpio) ||
-                    Stack->Parameters.QueryInterface.Version != ACPI_GPIO_REGION_INTERFACE_VERSION)
+                USHORT Version = Stack->Parameters.QueryInterface.Version;
+                USHORT Size = Version == 1 ? ACPI_GPIO_REGION_INTERFACE_V1_SIZE : sizeof(*Gpio);
+
+                if (!Gpio || Stack->Parameters.QueryInterface.Size < Size ||
+                    (Version != 1 && Version != ACPI_GPIO_REGION_INTERFACE_VERSION))
                     return STATUS_NOT_SUPPORTED;
-                Gpio->Size = sizeof(*Gpio);
-                Gpio->Version = ACPI_GPIO_REGION_INTERFACE_VERSION;
+                Gpio->Size = Size;
+                Gpio->Version = Version;
                 Gpio->Context = Device;
                 Gpio->InterfaceReference = LbpReference;
                 Gpio->InterfaceDereference = LbpDereference;
                 Gpio->Connect = LbpGpioConnect;
                 Gpio->Disconnect = LbpGpioDisconnect;
+                if (Version == ACPI_GPIO_REGION_INTERFACE_VERSION)
+                {
+                    Gpio->QueryEvents = LbpQueryGpioEvents;
+                    Gpio->DispatchEvent = LbpDispatchGpioEvent;
+                }
                 LbpReference(Device);
                 return STATUS_SUCCESS;
             }
+            if (Device->Node &&
+                (IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_INTERFACE_STANDARD) ||
+                 IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_INTERFACE_STANDARD2)))
+                return LbpQueryAcpiInterface(Device, Stack);
             if (!IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_BUS_INTERFACE_STANDARD))
                 break;
             Interface = (PBUS_INTERFACE_STANDARD)Stack->Parameters.QueryInterface.Interface;
@@ -635,6 +664,8 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
         KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
         Device->Missing = TRUE;
         KeReleaseMutex(&Device->Lock, FALSE);
+        if (!Device->Pci)
+            LbpStopEvents(Device);
         if (!Device->Pci && Device->Node)
             LbpDetachNode(Device);
         IoSkipCurrentIrpStackLocation(Irp);
@@ -666,6 +697,12 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
     ASSERT(Device->Self == Object);
     if (Stack->MajorFunction == IRP_MJ_PNP)
     {
+        if (Device->Node && (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE ||
+            Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL || Stack->MinorFunction == IRP_MN_STOP_DEVICE))
+            LbpStopAml(Device, TRUE);
+        if (Device->Button.Caps &&
+            (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE || Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL))
+            LbpStopButton(Device, TRUE);
         if (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE)
             return LbpRemove(Device, Irp);
         if (Device->Fdo && Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL)
@@ -689,6 +726,8 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
     {
         PoStartNextPowerIrp(Irp);
         Forward = Device->Fdo;
+        if (Forward && !Device->Pci && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
+            LbpPowerEvents(Stack->Parameters.Power.State.SystemState);
         if (!Forward && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == DevicePowerState)
         {
             if (Device->Node)
@@ -705,7 +744,9 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
     else if (Stack->MajorFunction == IRP_MJ_DEVICE_CONTROL || Stack->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL)
     {
         Irp->IoStatus.Information = 0;
-        Status = LbpAcpiControl(Device, Irp);
+        Status = Device->Button.Caps ? LbpButtonControl(Device, Irp) : STATUS_NOT_SUPPORTED;
+        if (Status == STATUS_NOT_SUPPORTED)
+            Status = LbpAcpiControl(Device, Irp);
         Forward = Device->Fdo && Status == STATUS_NOT_SUPPORTED;
     }
     else if (Stack->MajorFunction == IRP_MJ_SYSTEM_CONTROL)
@@ -723,7 +764,7 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
         Status = Power ? PoCallDriver(Device->Lower, Irp) : IoCallDriver(Device->Lower, Irp);
     }
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
-    return Forward ? Status : LbpComplete(Irp, Status);
+    return Forward || Status == STATUS_PENDING ? Status : LbpComplete(Irp, Status);
 }
 
 static NTSTATUS
@@ -746,8 +787,13 @@ LbpInitializeDriver(PDRIVER_OBJECT Driver, PDRIVER_ADD_DEVICE Add)
 NTSTATUS NTAPI
 LntAcpiDriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
+    NTSTATUS Status;
+
     UNREFERENCED_PARAMETER(RegistryPath);
     LbpInitializeAml();
+    Status = LbpWatchSerial(DriverObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
     return LbpInitializeDriver(DriverObject, LbpAddAcpi);
 }
 

@@ -15,6 +15,7 @@ typedef struct _BUS_REGION_HANDLER
     AML_NODE *Scope;
     PACPI_OP_REGION_HANDLER Callback;
     PVOID Context;
+    PVOID Transition;
     ULONG Space;
     ULONG Active;
 } BUS_REGION_HANDLER;
@@ -27,6 +28,18 @@ static BUS_REGION_HANDLER *LbpHandlers;
  * so removal cannot invalidate their location or operation-region target.
  */
 static PBUS_DEVICE LbpFunctions;
+
+PBUS_DEVICE
+LbpController(AML_NODE *Node)
+{
+    PBUS_DEVICE Device;
+
+    ASSERT(Node != NULL);
+    for (Device = LbpFunctions; Device; Device = Device->NextFunction)
+        if (Device->Node == Node)
+            return Device;
+    return Node->Binding;
+}
 
 VOID
 LbpBindFunction(PBUS_DEVICE Device)
@@ -57,6 +70,12 @@ LbpUnbindFunction(PBUS_DEVICE Device)
             break;
         }
     }
+    if (Device->Node->Table)
+    {
+        ASSERT(Device->Node->Pins);
+        --Device->Node->Pins;
+    }
+    Device->Node = NULL;
     LbpReleaseAml();
 }
 
@@ -79,6 +98,23 @@ LbpPciScope(PBUS_DEVICE Device, ULONG Segment, ULONG Bus, ULONG Slot, ULONG Func
     return NULL;
 }
 
+static VOID
+LbpUnlinkHandler(BUS_REGION_HANDLER *Entry)
+{
+    BUS_REGION_HANDLER **Link;
+
+    ASSERT(!Entry->Active);
+    ASSERT(Entry->Transition == KeGetCurrentThread());
+    for (Link = &LbpHandlers; *Link != Entry; Link = &(*Link)->Next)
+        ASSERT(*Link != NULL);
+    *Link = Entry->Next;
+    if (Entry->Scope->Table)
+    {
+        ASSERT(Entry->Scope->Pins);
+        --Entry->Scope->Pins;
+    }
+}
+
 NTSTATUS __cdecl
 LntAcpiRegisterOpRegionHandler(PDEVICE_OBJECT Owner, ULONG Access, ULONG Space, PACPI_OP_REGION_HANDLER Handler,
                                PVOID Context, ULONG Flags, PVOID *Handle)
@@ -86,6 +122,7 @@ LntAcpiRegisterOpRegionHandler(PDEVICE_OBJECT Owner, ULONG Access, ULONG Space, 
     BUS_REGION_HANDLER *Entry;
     PDEVICE_OBJECT Base;
     PBUS_DEVICE Device;
+    NTSTATUS Status = STATUS_INSUFFICIENT_RESOURCES;
 
     PAGED_CODE();
     if (!Owner || !Handle || !Handler || Space > MAXUCHAR ||
@@ -95,12 +132,18 @@ LntAcpiRegisterOpRegionHandler(PDEVICE_OBJECT Owner, ULONG Access, ULONG Space, 
         return STATUS_NOT_SUPPORTED;
     Base = IoGetDeviceAttachmentBaseRef(Owner);
     Device = LbpOurDevice(Base);
-    if (!Device || !Device->Node)
+    if (!Device)
     {
         ObDereferenceObject(Base);
         return STATUS_NO_SUCH_DEVICE;
     }
     LbpAcquireAml();
+    if (!Device->Node)
+    {
+        LbpReleaseAml();
+        ObDereferenceObject(Base);
+        return STATUS_NO_SUCH_DEVICE;
+    }
     for (Entry = LbpHandlers; Entry; Entry = Entry->Next)
     {
         if (Entry->Space == Space && Entry->Scope == Device->Node)
@@ -116,35 +159,55 @@ LntAcpiRegisterOpRegionHandler(PDEVICE_OBJECT Owner, ULONG Access, ULONG Space, 
         ObReferenceObject(Owner);
         Entry->Owner = Owner;
         Entry->Scope = Device->Node;
+        if (Entry->Scope->Table)
+            ++Entry->Scope->Pins;
         Entry->Callback = Handler;
         Entry->Space = Space;
         Entry->Context = Context;
         Entry->Active = 0;
+        Entry->Transition = KeGetCurrentThread();
         Entry->Next = LbpHandlers;
         LbpHandlers = Entry;
-        *Handle = Entry;
+        if (LbpRegionRegistration(Entry->Scope, Space, TRUE))
+        {
+            Entry->Transition = NULL;
+            *Handle = Entry;
+            Status = STATUS_SUCCESS;
+        }
+        else
+        {
+            LbpUnlinkHandler(Entry);
+            Status = STATUS_ACPI_INVALID_DATA;
+        }
     }
     LbpReleaseAml();
+    if (Status == STATUS_ACPI_INVALID_DATA)
+    {
+        ObDereferenceObject(Owner);
+        ExFreePoolWithTag(Entry, BUS_TAG);
+    }
     ObDereferenceObject(Base);
-    return Entry ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    return Status;
 }
 
 NTSTATUS __cdecl
 LntAcpiDeRegisterOpRegionHandler(PDEVICE_OBJECT Owner, PVOID Handle)
 {
-    BUS_REGION_HANDLER **Link, *Entry;
+    BUS_REGION_HANDLER *Entry;
     PAGED_CODE();
     LbpAcquireAml();
-    for (Link = &LbpHandlers; (Entry = *Link) != NULL; Link = &Entry->Next)
+    for (Entry = LbpHandlers; Entry; Entry = Entry->Next)
     {
         if (Entry == Handle && Entry->Owner == Owner)
         {
-            if (Entry->Active)
+            if (Entry->Active || Entry->Transition)
             {
                 LbpReleaseAml();
                 return STATUS_DEVICE_BUSY;
             }
-            *Link = Entry->Next;
+            Entry->Transition = KeGetCurrentThread();
+            (void)LbpRegionRegistration(Entry->Scope, Entry->Space, FALSE);
+            LbpUnlinkHandler(Entry);
             LbpReleaseAml();
             ObDereferenceObject(Owner);
             ExFreePoolWithTag(Entry, BUS_TAG);
@@ -156,61 +219,217 @@ LntAcpiDeRegisterOpRegionHandler(PDEVICE_OBJECT Owner, PVOID Handle)
 }
 
 static int
+LbpPciRootId(AML_NODE *Node)
+{
+    AML_VALUE *Value, *Item;
+    ULONG I, Count;
+
+    if (!Node)
+        return 0;
+    Value = &Node->Value;
+    Count = Value->Kind == AmlPackage ? Value->Size : 1;
+    for (I = 0; I < Count; ++I)
+    {
+        Item = Value->Kind == AmlPackage ? &Value->Items[I] : Value;
+        if ((Item->Kind == AmlInteger && (Item->Number == 0x030ad041 || Item->Number == 0x080ad041)) ||
+            (Item->Kind == AmlString && Item->Size == 8 &&
+             (!memcmp(Item->Bytes, "PNP0A03", 8) || !memcmp(Item->Bytes, "PNP0A08", 8))))
+            return 1;
+    }
+    return 0;
+}
+
+static int
 LbpRegionPci(AML_NODE *Node, ULONG Offset, unsigned Width, int Write, uint64_t *Value)
 {
-    AML_NODE *Scope, *Id;
-    ULONG Device = MAXULONG, Function = 0, Bus = 0, Segment = 0;
-    PCI_SLOT_NUMBER Slot = {0};
-    ULONG Done;
+    AML_NODE *Scope, *Id, *Base, *Group;
     PBUS_DEVICE Entry;
+    PCI_SLOT_NUMBER Slot = {0};
+    UCHAR Route[PCI_MAX_BRIDGE_NUMBER + 1], Header, Secondary;
+    ULONG Count = 0, Bus = 0, Done;
+    USHORT Segment = 0;
+    int Root, Downstream = 0;
 
+    if (!Width || Width > sizeof(*Value) || (Width & (Width - 1)) || Offset > PCI_EXTENDED_CONFIG_LENGTH - Width)
+        return 0;
     for (Scope = Node->Parent; Scope; Scope = Scope->Parent)
     {
         for (Entry = LbpFunctions; Entry; Entry = Entry->NextFunction)
-        {
             if (Entry->Node == Scope)
-            {
-                Segment = Entry->Segment;
-                Bus = Entry->BusNumber;
-                Device = Entry->SlotNumber.u.bits.DeviceNumber;
-                Function = Entry->SlotNumber.u.bits.FunctionNumber;
-                goto Transfer;
-            }
+                break;
+        if (Entry)
+        {
+            if (Entry->BusNumber > MAXUCHAR || Count == sizeof(Route))
+                return 0;
+            Segment = Entry->Segment;
+            Bus = Entry->BusNumber;
+            Route[Count++] = (UCHAR)Entry->SlotNumber.u.AsULONG;
+            break;
+        }
+        Base = AmlChild(Scope, "_BBN");
+        Group = AmlChild(Scope, "_SEG");
+        Root = Base || Group || LbpPciRootId(AmlChild(Scope, "_HID")) || LbpPciRootId(AmlChild(Scope, "_CID"));
+        if (Root)
+        {
+            if ((Base && (Base->Value.Kind != AmlInteger || Base->Value.Number > MAXUCHAR)) ||
+                (Group && (Group->Value.Kind != AmlInteger || Group->Value.Number > MAXUSHORT)))
+                return 0;
+            Bus = Base ? (ULONG)Base->Value.Number : 0;
+            Segment = Group ? (USHORT)Group->Value.Number : 0;
+            if (Count)
+                break;
         }
         Id = AmlChild(Scope, "_ADR");
-        if (Id && Id->Value.Kind == AmlInteger && Device == MAXULONG)
+        if (Id)
         {
-            if (Id->Value.Number > MAXULONG)
+            if (Id->Value.Kind != AmlInteger || Count == sizeof(Route))
                 return 0;
-            Device = (ULONG)Id->Value.Number >> 16;
-            Function = (ULONG)Id->Value.Number & 0xffff;
+            if (Id->Value.Number >> 16 >= PCI_MAX_DEVICES || (Id->Value.Number & 0xffff) >= PCI_MAX_FUNCTION)
+                goto Absent;
+            Slot.u.bits.DeviceNumber = (ULONG)(Id->Value.Number >> 16);
+            Slot.u.bits.FunctionNumber = (ULONG)(Id->Value.Number & 0xffff);
+            Route[Count++] = (UCHAR)Slot.u.AsULONG;
         }
-        Id = AmlChild(Scope, "_BBN");
-        if (Id && Id->Value.Kind == AmlInteger)
+        else if (Scope->Value.Kind == AmlDevice)
+            Count = 0;
+        if (Root)
+            break;
+    }
+    if (!Count)
+        goto Absent;
+    Slot.u.AsULONG = Route[--Count];
+    while (Count || (Write && Offset < PCI_COMMON_HDR_LENGTH))
+    {
+        Done = PciHalReadConfig(Segment, Bus, Slot.u.AsULONG, &Header, FIELD_OFFSET(PCI_COMMON_HEADER, HeaderType), 1);
+        if (!Done && Downstream)
+            goto Absent;
+        if (Done != 1)
+            return 0;
+        Header &= ~PCI_MULTIFUNCTION;
+        if (!Count || Header == PCI_DEVICE_TYPE)
+            break;
+        if (Header != PCI_BRIDGE_TYPE && Header != PCI_CARDBUS_BRIDGE_TYPE)
+            goto Absent;
+        Done = PciHalReadConfig(Segment, Bus, Slot.u.AsULONG, &Secondary, FIELD_OFFSET(PCI_COMMON_HEADER, u.type1.SecondaryBus), 1);
+        if (Done != 1)
+            return 0;
+        if (!Secondary || Secondary == Bus)
+            goto Absent;
+        Bus = Secondary;
+        Downstream = 1;
+        Slot.u.AsULONG = Route[--Count];
+    }
+    if (Write)
+    {
+        if (Offset < PCI_COMMON_HDR_LENGTH)
         {
-            if (Id->Value.Number > MAXUCHAR)
-                return 0;
-            Bus = (ULONG)Id->Value.Number;
+            if (Header != PCI_DEVICE_TYPE ||
+                (Offset < FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.InterruptLine) &&
+                 (Offset < FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.SubVendorID) ||
+                  Offset + Width > FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.ROMBaseAddress))))
+                return 1;
         }
-        Id = AmlChild(Scope, "_SEG");
-        if (Id && Id->Value.Kind == AmlInteger)
+        Done = PciHalWriteConfig(Segment, Bus, Slot.u.AsULONG, Value, Offset, Width);
+    }
+    else
+    {
+        Done = PciHalReadConfig(Segment, Bus, Slot.u.AsULONG, Value, Offset, Width);
+        if (!Done && Downstream)
+            goto Absent;
+        if (!Offset && Width == sizeof(ULONG) &&
+            ((Done == sizeof(USHORT) && (USHORT)*Value == PCI_INVALID_VENDORID) ||
+             (Done == sizeof(ULONG) && (ULONG)*Value == MAXULONG)))
         {
-            if (Id->Value.Number > MAXUSHORT)
-                return 0;
-            Segment = (ULONG)Id->Value.Number;
+            *Value = PCI_INVALID_VENDORID;
+            return 1;
         }
     }
-Transfer:
-    if (Device >= PCI_MAX_DEVICES || Function >= PCI_MAX_FUNCTION || Width > PCI_EXTENDED_CONFIG_LENGTH ||
-        Offset > PCI_EXTENDED_CONFIG_LENGTH - Width)
-        return 0;
-    Slot.u.bits.DeviceNumber = Device;
-    Slot.u.bits.FunctionNumber = Function;
-    if (Write)
-        Done = PciHalWriteConfig((USHORT)Segment, Bus, Slot.u.AsULONG, Value, Offset, Width);
-    else
-        Done = PciHalReadConfig((USHORT)Segment, Bus, Slot.u.AsULONG, Value, Offset, Width);
     return Done == Width;
+
+Absent:
+    if (!Write)
+        *Value = UINT64_MAX >> ((sizeof(*Value) - Width) * 8);
+    return 1;
+}
+
+VOID
+LbpAccessRegister(PUCHAR Register, unsigned Width, int Write, uint64_t *Value)
+{
+    ASSERT(Width == 1 || Width == 2 || Width == 4 || Width == sizeof(ULONG_PTR));
+    ASSERT(!((ULONG_PTR)Register & (Width - 1)));
+    if (Write)
+    {
+        if (Width == 1)
+            WRITE_REGISTER_UCHAR(Register, (UCHAR)*Value);
+        else if (Width == 2)
+            WRITE_REGISTER_USHORT((PUSHORT)Register, (USHORT)*Value);
+        else if (Width == 4)
+            WRITE_REGISTER_ULONG((PULONG)Register, (ULONG)*Value);
+        else
+        {
+            KeMemoryBarrier();
+            *(volatile ULONG_PTR *)Register = (ULONG_PTR)*Value;
+            KeMemoryBarrier();
+        }
+    }
+    else if (Width == 1)
+        *Value = READ_REGISTER_UCHAR(Register);
+    else if (Width == 2)
+        *Value = READ_REGISTER_USHORT((PUSHORT)Register);
+    else if (Width == 4)
+        *Value = READ_REGISTER_ULONG((PULONG)Register);
+    else
+    {
+        KeMemoryBarrier();
+        *Value = *(volatile ULONG_PTR *)Register;
+        KeMemoryBarrier();
+    }
+}
+
+VOID
+LbpAccessPort(PUCHAR Port, unsigned Width, int Write, uint64_t *Value)
+{
+    ASSERT(Width == 1 || Width == 2 || Width == 4);
+    if (Write)
+    {
+        if (Width == 1)
+            WRITE_PORT_UCHAR(Port, (UCHAR)*Value);
+        else if (Width == 2)
+            WRITE_PORT_USHORT((PUSHORT)Port, (USHORT)*Value);
+        else
+            WRITE_PORT_ULONG((PULONG)Port, (ULONG)*Value);
+    }
+    else if (Width == 1)
+        *Value = READ_PORT_UCHAR(Port);
+    else if (Width == 2)
+        *Value = READ_PORT_USHORT((PUSHORT)Port);
+    else
+        *Value = READ_PORT_ULONG((PULONG)Port);
+}
+
+int
+LbpSpaceAvailable(const AML_NODE *Region, unsigned Space)
+{
+    BUS_REGION_HANDLER *Entry;
+    PBUS_DEVICE Device;
+    AML_NODE *Scope;
+
+    ASSERT(LbpAmlOwned());
+    /* Windows 11 runs no _REG for a PCI configuration region that a method declares. */
+    if (Space == ACPI_OPREGION_REGION_SPACE_PCI_CONFIG)
+        return Region->Table != NULL;
+    if (Space == ACPI_OPREGION_REGION_SPACE_EC && LbpControllerAvailable(Region))
+        return 1;
+    Device = LbpController(Region->Parent);
+    if (Space == 8)
+        return Device && Device->GpioAccess;
+    if (Space == 9)
+        return Device && Device->SerialReady;
+    for (Scope = Region->Parent; Scope; Scope = Scope->Parent)
+        for (Entry = LbpHandlers; Entry; Entry = Entry->Next)
+            if (Entry->Space == Space && Entry->Scope == Scope && !Entry->Transition)
+                return 1;
+    return 0;
 }
 
 int
@@ -221,6 +440,7 @@ LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint
     NTSTATUS Status;
     PHYSICAL_ADDRESS Physical;
     PUCHAR Memory;
+    unsigned Unit, Done;
     uint64_t Address = Node->Address + Offset;
 
     PAGED_CODE();
@@ -236,37 +456,66 @@ LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint
         {
             if (Entry->Space != Node->Space || Entry->Scope != Scope)
                 continue;
-            if (Width > sizeof(ULONG) || Address > MAXULONG || Entry->Active)
+            if (Width > sizeof(ULONG) || Address > MAXULONG || Entry->Active ||
+                (Entry->Transition && Entry->Transition != KeGetCurrentThread()))
                 return 0;
             Entry->Active++;
             Status = Entry->Callback(Write, Entry, (ULONG)Address, Width, (PULONG)Value, (ULONG_PTR)Entry->Context, NULL, NULL);
+            ASSERT(Entry->Active == 1);
             Entry->Active--;
             return Status == STATUS_SUCCESS;
         }
     }
+    if (Node->Space == ACPI_OPREGION_REGION_SPACE_EC)
+        return LbpAccessController(Node, Address, Width, Write, Value);
     if (Node->Space == ACPI_OPREGION_REGION_SPACE_PCI_CONFIG && Address <= MAXULONG)
         return LbpRegionPci(Node, (ULONG)Address, Width, Write, Value);
-    if (Node->Space != ACPI_OPREGION_REGION_SPACE_MEMORY || Width > 4 || (Address & (Width - 1)))
-        return 0;
     Physical.QuadPart = (LONGLONG)Address;
+    if (Node->Space == ACPI_OPREGION_REGION_SPACE_IO)
+    {
+        ULONG Space = 1;
+
+        if (Width > sizeof(ULONG) || Address > MAXUSHORT + 1 - Width)
+            return 0;
+        if (AmlPortBlocked(Address))
+        {
+            if (!Write)
+                *Value = 0;
+            return 1;
+        }
+        if (!HalTranslateBusAddress(PCIBus, 0, Physical, &Space, &Physical))
+            return 0;
+        if (Space)
+        {
+            LbpAccessPort((PUCHAR)(ULONG_PTR)Physical.QuadPart, Width, Write, Value);
+            return 1;
+        }
+    }
+    else if (Node->Space != ACPI_OPREGION_REGION_SPACE_MEMORY)
+        return 0;
     Memory = MmMapIoSpace(Physical, Width, MmNonCached);
     if (!Memory)
         return 0;
-    if (Write)
-    {
-        if (Width == 1)
-            WRITE_REGISTER_UCHAR(Memory, (UCHAR)*Value);
-        else if (Width == 2)
-            WRITE_REGISTER_USHORT((PUSHORT)Memory, (USHORT)*Value);
-        else
-            WRITE_REGISTER_ULONG((PULONG)Memory, (ULONG)*Value);
-    }
-    else if (Width == 1)
-        *Value = READ_REGISTER_UCHAR(Memory);
-    else if (Width == 2)
-        *Value = READ_REGISTER_USHORT((PUSHORT)Memory);
+    Unit = min(Width, sizeof(ULONG_PTR));
+    while (Physical.QuadPart & (Unit - 1))
+        Unit >>= 1;
+    ASSERT(Unit);
+    if (Unit == Width)
+        LbpAccessRegister(Memory, Width, Write, Value);
     else
-        *Value = READ_REGISTER_ULONG((PULONG)Memory);
+    {
+        if (!Write)
+            *Value = 0;
+        for (Done = 0; Done < Width; Done += Unit)
+        {
+            uint64_t Part = Write ? *Value >> (Done * 8) : 0;
+
+            LbpAccessRegister(Memory + Done, Unit, Write, &Part);
+            if (!Write)
+                *Value |= Part << (Done * 8);
+        }
+        ASSERT(Done == Width);
+    }
     MmUnmapIoSpace(Memory, Width);
     return 1;
 }
@@ -415,7 +664,7 @@ LbpOutput(AML_VALUE *Value, BOOLEAN Extended, PVOID Buffer, ULONG Out, PULONG_PT
     AML_VALUE *Items;
     NTSTATUS Status;
 
-    if (!Out || Value->Kind == AmlEmpty)
+    if (!Out || Value->Kind == AmlEmpty || Value->Kind == AmlIndirect)
         return STATUS_SUCCESS;
     if (Out < sizeof(*Output))
         return STATUS_BUFFER_TOO_SMALL;
@@ -566,12 +815,40 @@ LbpEvaluate(AML_CONTEXT *Context, AML_NODE *Scope, BOOLEAN Extended, PUCHAR Inpu
         NOTHING;
     if (!Parent)
         return STATUS_OBJECT_PATH_INVALID;
-    if (!AmlEvaluate(Context, Method, Args, Count, &Result))
+    if (!AmlEvaluateRequest(Context, Method, Args, Count, &Result))
     {
         if (Context->Error == AmlFatal)
             return STATUS_ACPI_FATAL;
         if (Context->Error == AmlInvalidArgType)
             return STATUS_ACPI_INVALID_ARGTYPE;
+        if (Context->Error == AmlInvalidObjectType)
+            return STATUS_ACPI_INVALID_OBJTYPE;
+        if (Context->Error == AmlInvalidTargetType)
+            return STATUS_ACPI_INVALID_TARGETTYPE;
+        if (Context->Error == AmlInvalidSuperName)
+            return STATUS_ACPI_INVALID_SUPERNAME;
+        if (Context->Error == AmlInvalidMutexLevel)
+            return STATUS_ACPI_INVALID_MUTEX_LEVEL;
+        if (Context->Error == AmlMutexNotOwned)
+            return STATUS_ACPI_MUTEX_NOT_OWNED;
+        if (Context->Error == AmlInvalidParameter)
+            return STATUS_INVALID_PARAMETER;
+        if (Context->Error == AmlInvalidOpcode)
+            return STATUS_ACPI_INVALID_OPCODE;
+        if (Context->Error == AmlUnsupported)
+            return STATUS_NOT_SUPPORTED;
+        if (Context->Error == AmlCancelled)
+            return STATUS_CANCELLED;
+        if (Context->Error == AmlRemoving)
+            return STATUS_DELETE_PENDING;
+        if (Context->Error == AmlMissing)
+            return STATUS_OBJECT_NAME_NOT_FOUND;
+        if (Context->Error == AmlInvalidTable)
+            return STATUS_ACPI_INVALID_TABLE;
+        if (Context->Error == AmlBusy)
+            return STATUS_DEVICE_BUSY;
+        if (Context->Error == AmlNoMemory)
+            return STATUS_INSUFFICIENT_RESOURCES;
         return STATUS_ACPI_INVALID_DATA;
     }
     return LbpOutput(&Result, Extended, Output, Out, Information);
@@ -647,6 +924,11 @@ LbpAcpiControl(PBUS_DEVICE Device, PIRP Irp)
     if (!Node)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     LbpAcquireAml();
+    if (Device->AmlStopping)
+    {
+        LbpReleaseAml();
+        return STATUS_DELETE_PENDING;
+    }
     if (ForPci)
         Node = LbpPciScope(Device, Envelope.Segment, Envelope.Bus, Envelope.Device, Envelope.Function);
     LbpOpenContext(&Context, &Heap);
@@ -669,7 +951,10 @@ LbpAcpiControl(PBUS_DEVICE Device, PIRP Irp)
         Status = LbpEnumerate(Node, Irp->AssociatedIrp.SystemBuffer, In, Out, &Irp->IoStatus.Information);
     }
     else
+    {
+        Context.Invocation = Irp;
         Status = LbpEvaluate(&Context, Node, Extended, Input, In, Irp->AssociatedIrp.SystemBuffer, Out, &Irp->IoStatus.Information);
+    }
     LbpFreeHeap(&Heap);
     LbpReleaseAml();
     return Status;

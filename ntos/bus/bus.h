@@ -27,6 +27,20 @@ typedef struct _BUS_POWER_SET
     AML_NODE *Nodes[ANYSIZE_ARRAY];
 } BUS_POWER_SET, *PBUS_POWER_SET;
 typedef BUS_DEVICE *PPCI_DEVICE;
+typedef struct _BUS_BUTTON
+{
+    LIST_ENTRY Irps;
+    ULONG Caps, Events;
+    BOOLEAN Removed;
+} BUS_BUTTON;
+typedef struct _BUS_CONTROLLER_INFO
+{
+    ULONGLONG Address[2];
+    UCHAR Space[2];
+    AML_NODE *GpeDevice;
+    USHORT Gpe;
+    BOOLEAN Locked;
+} BUS_CONTROLLER_INFO;
 typedef struct _BUS_HEAP
 {
     SINGLE_LIST_ENTRY Blocks;
@@ -37,7 +51,7 @@ struct _BUS_DEVICE
 {
     PDEVICE_OBJECT Self, Lower, Physical;
     PBUS_DEVICE Parent, Bridge, NextFunction;
-    BOOLEAN Fdo, Pci, Started, Absent, Reported, Missing, Rescan;
+    BOOLEAN Fdo, Pci, Started, Absent, Reported, Missing, Rescan, AmlStopping;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX Lock;
     LIST_ENTRY Children, Link;
@@ -45,6 +59,9 @@ struct _BUS_DEVICE
     AML_NODE *Node;
     PACPI_GPIO_REGION_ACCESS GpioAccess;
     PVOID GpioContext;
+    PVOID SerialThread;
+    ULONGLONG SerialEpoch;
+    BOOLEAN SerialReady, PowerBusy;
     PBUS_POWER_SET Power, Retiring;
     DEVICE_POWER_STATE PowerState;
     USHORT Segment;
@@ -53,6 +70,11 @@ struct _BUS_DEVICE
     PCI_COMMON_CONFIG PciConfig;
     WCHAR Hardware[48], Compatible[48], Instance[64];
     PCM_RESOURCE_LIST Resources;
+    BUS_BUTTON Button;
+    PBUS_DEVICE FixedButton;
+    KSPIN_LOCK NotifyLock;
+    PDEVICE_NOTIFY_CALLBACK NotifyCallback;
+    PVOID NotifyContext, NotifyThread;
 };
 
 DRIVER_INITIALIZE LntAcpiDriverEntry;
@@ -66,7 +88,7 @@ NTSTATUS PciCreateCompatibleIDsString(PUNICODE_STRING Id, PPCI_DEVICE Device);
 NTSTATUS LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child);
 VOID LbpDeleteChild(PBUS_DEVICE Child);
 NTSTATUS LbpDiscoverPci(PBUS_DEVICE Bus);
-NTSTATUS LbpDiscoverAcpi(PBUS_DEVICE Bus);
+NTSTATUS LbpDiscoverAcpi(PBUS_DEVICE Bus, PCM_RESOURCE_LIST Resources);
 NTSTATUS LbpRefreshAcpi(PBUS_DEVICE Bus);
 BOOLEAN NTAPI LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger);
 NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources);
@@ -75,9 +97,16 @@ NTSTATUS LbpRegister(PBUS_DEVICE Device, const GUID *Class, PUNICODE_STRING Name
 PCM_RESOURCE_LIST LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber);
 VOID LbpFreeHeap(BUS_HEAP *Heap);
 VOID LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap);
+BOOLEAN LbpRegionRegistration(AML_NODE *Node, ULONG Space, BOOLEAN Available);
 VOID LbpAcquireAml(VOID);
 VOID LbpReleaseAml(VOID);
+VOID LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping);
 int LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint64_t *Value);
+NTSTATUS LbpTransferSerial(PDEVICE_OBJECT Pdo, const uint8_t *Descriptor, unsigned Size, const uint8_t *Output, unsigned Out, uint8_t *Input, unsigned In);
+NTSTATUS LbpWatchSerial(PDRIVER_OBJECT Driver);
+BOOLEAN LbpSerialAvailable(PDEVICE_OBJECT Pdo);
+PBUS_DEVICE LbpController(AML_NODE *Node);
+VOID LbpSerialChanged(VOID);
 AML_NODE *LbpFindFunction(AML_NODE *Root, ULONG Address);
 NTSTATUS LbpTableControl(PIRP Irp);
 PVOID LbpFirmwareTable(ULONG Index);
@@ -85,8 +114,36 @@ VOID LbpBindFunction(PBUS_DEVICE Device);
 VOID LbpUnbindFunction(PBUS_DEVICE Device);
 NTSTATUS NTAPI LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessContext);
 VOID NTAPI LbpGpioDisconnect(PVOID Context);
+NTSTATUS NTAPI LbpQueryGpioEvents(PVOID Context, ULONG TotalPins, PACPI_GPIO_EVENT *Events);
+NTSTATUS NTAPI LbpDispatchGpioEvent(PVOID Context, USHORT Pin, BOOLEAN Edge);
 VOID LbpDetachNode(PBUS_DEVICE Device);
 NTSTATUS LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State);
 VOID LbpReleasePower(PBUS_DEVICE Device);
 VOID LbpInitializeAml(VOID);
 PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object);
+BOOLEAN LbpAmlOwned(VOID);
+BOOLEAN LbpSuspendAml(VOID);
+VOID LbpResumeAml(VOID);
+VOID LbpAccessRegister(PUCHAR Register, unsigned Width, int Write, uint64_t *Value);
+VOID LbpAccessPort(PUCHAR Port, unsigned Width, int Write, uint64_t *Value);
+int LbpSpaceAvailable(const AML_NODE *Region, unsigned Space);
+VOID LbpInitializeEvents(VOID);
+VOID LbpMapFirmwareControl(VOID);
+PVOID LbpFirmwareControl(VOID);
+NTSTATUS LbpStartEvents(PBUS_DEVICE Bus, AML_NODE *Root, PCM_RESOURCE_LIST Resources);
+VOID LbpEnableEvents(VOID);
+VOID LbpStopEvents(PBUS_DEVICE Bus);
+VOID LbpPowerEvents(SYSTEM_POWER_STATE State);
+BOOLEAN LbpNotificationsPending(VOID);
+void LbpTablesChanged(AML_TABLE *Table, int Loaded);
+VOID LbpSendNotify(AML_NODE *Node, ULONGLONG Code);
+AML_WAIT_RESULT LbpFirmwareLock(AML_CONTEXT *Context, int Acquire, unsigned Timeout);
+VOID LbpAddController(AML_NODE *Node, const BUS_CONTROLLER_INFO *Info);
+BOOLEAN LbpControllerAvailable(const AML_NODE *Region);
+int LbpAccessController(AML_NODE *Region, uint64_t Address, unsigned Width, int Write, uint64_t *Value);
+NTSTATUS LbpQueryAcpiInterface(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack);
+VOID LbpCreateButton(PBUS_DEVICE Device, ULONG Caps);
+NTSTATUS LbpCreateFixedButton(PBUS_DEVICE Bus);
+NTSTATUS LbpButtonControl(PBUS_DEVICE Device, PIRP Irp);
+VOID LbpStartButton(PBUS_DEVICE Device);
+VOID LbpStopButton(PBUS_DEVICE Device, BOOLEAN Removed);
