@@ -10,5 +10,7 @@
 #undef _byteswap_ushort
 #undef _byteswap_ulong
 #undef _byteswap_uint64
+#include <rtl.h>
+VOID NTAPI KeBugCheckEx(ULONG, ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR);
 #include "sdk/lib/rtl/rbtree.c"
 #include "sdk/lib/rtl/bitmap.c"
