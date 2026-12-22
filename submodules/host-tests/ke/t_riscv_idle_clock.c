@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A RISC-V clock interrupt that ends the idle wait does not run while the hart's clock is still suspended
+ * PURPOSE:     A RISC-V clock interrupt after the idle wait finds the clock running and charges only a due deadline
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -65,9 +65,9 @@ static KSPIN_LOCK KiRiscvIdleAccountingLock[MAXIMUM_PROCESSORS];
 static LONG64 KiIdleSummary[1];
 static jmp_buf Leave;
 static ULONG Hart, Passes, SystemTicks, RunTicks, IdleTicks, Interrupts, Failures, Checks;
-static ULONG64 HostTime, SleepTicks;
+static ULONG64 HostTime, SleepTicks, Programmed;
 static ULONG ElapsedBefore;
-static BOOLEAN PendingAtWake, TimerPending, InInterrupt, QueryArmed, QueryAsleep;
+static BOOLEAN PendingAtWake, TimerPending, InInterrupt, QueryArmed, QueryAsleep, DeadlineArrives;
 static ULONG HalpRiscvCurrentTimeIncrement, HalpRiscvTimebaseFrequency = 10000000;
 
 #define CHECK(Condition, ...) \
@@ -118,7 +118,7 @@ static RISCV_SBI_RETURN HalpRiscvSetTimer(ULONG64 Deadline)
 {
     RISCV_SBI_RETURN Result = { 0, 0 };
 
-    (VOID)Deadline;
+    Programmed = Deadline;
     return Result;
 }
 
@@ -174,16 +174,27 @@ static ULONG MaximumIncrement(VOID)
 static VOID _enable(VOID)
 {
     KTRAP_FRAME Frame = { 0 };
+    ULONG64 Deadline;
 
     if (!TimerPending)
         return;
     TimerPending = FALSE;
     Interrupts++;
     CHECK(!HalpRiscvClocks[Hart].Suspended, "hart %u takes a clock interrupt with its clock suspended", Hart);
+    Deadline = HalpRiscvClocks[Hart].Deadline;
+    if (DeadlineArrives)
+        HostTime = Deadline;
     ElapsedBefore = HalpRiscvClocks[Hart].RunTimeElapsed;
+    Programmed = 0;
     InInterrupt = TRUE;
     HalpRiscvClockInterrupt(&Frame);
     InInterrupt = FALSE;
+    if (DeadlineArrives)
+        Deadline += HalpRiscvClocks[Hart].Period;
+    CHECK(HalpRiscvClocks[Hart].Deadline == Deadline, "the interrupt of hart %u sets the deadline %lld ticks off", Hart,
+          (long long)(HalpRiscvClocks[Hart].Deadline - Deadline));
+    CHECK(Programmed == Deadline, "the interrupt of hart %u programs %llu instead of %llu", Hart,
+          (unsigned long long)Programmed, (unsigned long long)Deadline);
 }
 
 static VOID Instruction(const char *Text)
@@ -196,10 +207,13 @@ static VOID Instruction(const char *Text)
         QueryFromHart0();
 }
 
-/* One sleep of a hart. The privileged specification lets STIP stay set after stimecmp moved, so Pending survives it. */
-static ULONG Sleep(ULONG Number, ULONG Increment, ULONG Periods, BOOLEAN Pending, BOOLEAN QueryInInterrupt,
+typedef enum { NoInterrupt, StaleInterrupt, DueInterrupt } INTERRUPT_KIND;
+
+/* One sleep of a hart. STIP may stay set after stimecmp moved (privileged specification): the stale interrupt */
+static ULONG Sleep(ULONG Number, ULONG Increment, ULONG Periods, INTERRUPT_KIND Kind, BOOLEAN QueryInInterrupt,
                    BOOLEAN QueryInSleep)
 {
+    BOOLEAN Pending = Kind != NoInterrupt;
     ULONG i;
 
     memset(Pcrs, 0, sizeof(Pcrs));
@@ -223,6 +237,7 @@ static ULONG Sleep(ULONG Number, ULONG Increment, ULONG Periods, BOOLEAN Pending
     SleepTicks = (ULONG64)Periods * HalpRiscvClocks[Number].Period;
     TimerPending = FALSE;
     PendingAtWake = Pending;
+    DeadlineArrives = Kind == DueInterrupt;
     QueryArmed = QueryInInterrupt;
     QueryAsleep = QueryInSleep;
     if (setjmp(Leave) == 0)
@@ -239,19 +254,25 @@ int main(void)
 {
     ULONG Ticks;
 
-    Ticks = Sleep(1, 156250, 0, TRUE, TRUE, FALSE);
-    CHECK(Ticks == 1, "a clock interrupt charged %u ticks", Ticks);
-    Ticks = Sleep(1, 156250, 100, FALSE, FALSE, FALSE);
+    Ticks = Sleep(1, 156250, 0, DueInterrupt, TRUE, FALSE);
+    CHECK(Ticks == 1, "an arrived deadline charged %u ticks", Ticks);
+    Ticks = Sleep(1, 156250, 0, StaleInterrupt, FALSE, FALSE);
+    CHECK(Ticks == 0, "a stale interrupt charged %u ticks", Ticks);
+    Ticks = Sleep(1, 156250, 100, NoInterrupt, FALSE, FALSE);
     CHECK(Ticks == 100, "100 slept periods charged %u ticks", Ticks);
-    Ticks = Sleep(1, 156250, 100, FALSE, FALSE, TRUE);
+    Ticks = Sleep(1, 156250, 100, NoInterrupt, FALSE, TRUE);
     CHECK(Ticks == 100 && IdleTicks == 0, "a query during 100 slept periods charged %u ticks, the hart %u", Ticks,
           IdleTicks);
-    Ticks = Sleep(1, 156250, 100, TRUE, TRUE, FALSE);
-    CHECK(Ticks == 101, "100 slept periods and a clock interrupt charged %u ticks", Ticks);
-    Ticks = Sleep(1, 10000, 1000, TRUE, TRUE, FALSE);
+    Ticks = Sleep(1, 156250, 100, StaleInterrupt, FALSE, FALSE);
+    CHECK(Ticks == 100, "100 slept periods and a stale interrupt charged %u ticks", Ticks);
+    Ticks = Sleep(1, 156250, 100, DueInterrupt, TRUE, FALSE);
+    CHECK(Ticks == 101, "100 slept periods and an arrived deadline charged %u ticks", Ticks);
+    Ticks = Sleep(1, 10000, 1000, DueInterrupt, TRUE, FALSE);
     CHECK(Ticks == 1001 * 10000 / 156250, "1001 short periods charged %u ticks", Ticks);
-    Sleep(0, 156250, 0, TRUE, FALSE, FALSE);
-    CHECK(SystemTicks == 1 && IdleTicks == 0, "hart 0 charged %u ticks", SystemTicks);
+    Sleep(0, 156250, 0, DueInterrupt, FALSE, FALSE);
+    CHECK(SystemTicks == 1 && IdleTicks == 0, "an arrived deadline charged hart 0 %u ticks", SystemTicks);
+    Sleep(0, 156250, 0, StaleInterrupt, FALSE, FALSE);
+    CHECK(SystemTicks == 0 && IdleTicks == 0, "a stale interrupt charged hart 0 %u ticks", SystemTicks);
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
