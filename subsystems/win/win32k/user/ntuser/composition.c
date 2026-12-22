@@ -5118,13 +5118,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             }
             else
             {
-                if (!ResizeOnly && (Frame->ClientY != 0 ||
+                UserGetWindowBorders(w, w->style, w->ExStyle, &Border, FALSE);
+                if (!ResizeOnly && (Frame->ClientY > ((w->style & WS_CAPTION) == WS_CAPTION ? Border.cy : 0) ||
                                     (IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID)))
                 {
                     Frame->ChromeFlags |= DWM_CHROME_KEEP_RESIZE_BORDERS;
                 }
 
-                UserGetWindowBorders(w, w->style, w->ExStyle, &Border, FALSE);
                 Frame->ResizeBorderLeft = max(0, min(Border.cx, Frame->ClientX) - EdgeX);
                 Frame->ResizeBorderRight = max(0, min(Border.cx, Frame->cx - Frame->ClientX - Frame->ClientWidth) - EdgeX);
                 Frame->ResizeBorderBottom = max(0, min(Border.cy, Frame->cy - Frame->ClientY - Frame->ClientHeight) - EdgeY);
