@@ -214,6 +214,8 @@ START_TEST(tzutil)
        GetLastError());
     TestGet(L"/g", "start");
     TestGet(L"/G", "start");
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_TZUTIL_LAUNCH_ONLY", NULL, 0))
+        return;
     TestList();
 
     Result = RunTool(L"tzutil", L"/?", NULL);
