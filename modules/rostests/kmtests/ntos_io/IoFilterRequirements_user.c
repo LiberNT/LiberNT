@@ -26,6 +26,8 @@
 #define TEST_DMA_REQUEST_LINE 21
 #define TEST_DMA_WIDTH 2
 #define TEST_CONNECTION_ID_LOW 0x5A7E
+#define TEST_HIGH_MEMORY_START 0x3E00000000ULL
+#define TEST_HIGH_MEMORY_END 0x3FFFFFFFFFULL
 
 static const GUID TestClass = {0x4d36e97d, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 static const GUID ChildInterfaceGuid = { 0x5e1a6a42, 0x8c3b, 0x4b21, { 0x9c, 0x7e, 0x3f, 0x2d, 0x8a, 0x61, 0xb0, 0xc4 } };
@@ -1441,6 +1443,55 @@ static VOID CheckDriverReload(DEVINST Bus)
     ok(ChildStarted(Bus, TEST_WAIT_MS), "The bus did not start again with its driver loaded again\n");
 }
 
+static BOOL HoldsHighMemory(DEVINST Node, RESOURCEID Type)
+{
+    DWORDLONG Start, End;
+    LOG_CONF LogConf;
+    RES_DES ResDes, Next;
+    CONFIGRET Result;
+    BYTE Data[512];
+    BOOL Holds = FALSE;
+    ULONG Size;
+
+    if (CM_Get_First_Log_Conf(&LogConf, Node, ALLOC_LOG_CONF) != CR_SUCCESS)
+        return FALSE;
+    Result = CM_Get_Next_Res_Des(&ResDes, LogConf, Type, NULL, 0);
+    while (Result == CR_SUCCESS)
+    {
+        if (CM_Get_Res_Des_Data_Size(&Size, ResDes, 0) == CR_SUCCESS && Size <= sizeof(Data) &&
+            CM_Get_Res_Des_Data(ResDes, Data, Size, 0) == CR_SUCCESS)
+        {
+            Start = Type == ResType_MemLarge ? ((PMEM_LARGE_DES)Data)->MLD_Alloc_Base : ((PMEM_DES)Data)->MD_Alloc_Base;
+            End = Type == ResType_MemLarge ? ((PMEM_LARGE_DES)Data)->MLD_Alloc_End : ((PMEM_DES)Data)->MD_Alloc_End;
+            if (Start <= TEST_HIGH_MEMORY_END && End >= TEST_HIGH_MEMORY_START)
+                Holds = TRUE;
+        }
+        Result = CM_Get_Next_Res_Des(&Next, ResDes, Type, NULL, 0);
+        CM_Free_Res_Des_Handle(ResDes);
+        ResDes = Next;
+    }
+    CM_Free_Log_Conf_Handle(LogConf);
+    return Holds;
+}
+
+/* A PCI host bridge may own the addresses three checks ask for, and they are free for no device outside PCI then */
+static BOOL HighMemoryFree(VOID)
+{
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
+    HDEVINFO Devices;
+    BOOL Free = TRUE;
+    DWORD Index;
+
+    Devices = SetupDiGetClassDevsW(NULL, NULL, NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    ok(Devices != INVALID_HANDLE_VALUE, "SetupDiGetClassDevs failed: %lu\n", GetLastError());
+    if (Devices == INVALID_HANDLE_VALUE)
+        return FALSE;
+    for (Index = 0; Free && SetupDiEnumDeviceInfo(Devices, Index, &Device); Index++)
+        Free = !HoldsHighMemory(Device.DevInst, ResType_Mem) && !HoldsHighMemory(Device.DevInst, ResType_MemLarge);
+    SetupDiDestroyDeviceInfoList(Devices);
+    return Free;
+}
+
 /* Without PAE an x86 kernel maps 32-bit physical addresses only; the memory windows of three checks are above 4 GB */
 static BOOL HighMemoryReachable(VOID)
 {
@@ -1580,8 +1631,8 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
         CheckFailedStack(Device->DevInst);
         CheckTargetRemoval(Device->DevInst);
         CheckApplicationRemoval(Device->DevInst);
-        HighMemory = HighMemoryReachable();
-        if (!skip(HighMemory, "No physical address space above 4 GB\n"))
+        HighMemory = HighMemoryReachable() && HighMemoryFree();
+        if (!skip(HighMemory, "No free physical address space from 248 to 256 GB\n"))
             CheckLargeMemory(Device->DevInst);
         CheckNoRequirements(Device->DevInst);
         CheckMessageBlock(Device->DevInst);
@@ -1607,6 +1658,32 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
         ok(SetupUninstallOEMInfW(OemName, SUOI_FORCEDELETE, NULL), "Removing the staged INF failed: %lu\n", GetLastError());
 }
 
+/* A run that was cut off leaves its bus behind, whose child holds the exclusive resources this run asks for */
+static VOID RemoveLeftovers(VOID)
+{
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
+    WCHAR HardwareIds[64];
+    HDEVINFO Devices;
+    DWORD Index;
+
+    Devices = SetupDiGetClassDevsW(&TestClass, L"ROOT", NULL, 0);
+    ok(Devices != INVALID_HANDLE_VALUE, "SetupDiGetClassDevs failed: %lu\n", GetLastError());
+    if (Devices == INVALID_HANDLE_VALUE)
+        return;
+    for (Index = 0; SetupDiEnumDeviceInfo(Devices, Index, &Device); Index++)
+    {
+        if (!SetupDiGetDeviceRegistryPropertyW(Devices, &Device, SPDRP_HARDWAREID, NULL, (BYTE *)HardwareIds,
+                                               sizeof(HardwareIds), NULL) ||
+            _wcsicmp(HardwareIds, BusHardwareIds) != 0)
+        {
+            continue;
+        }
+        trace("Removing the bus an earlier run left\n");
+        ok(SetupDiCallClassInstaller(DIF_REMOVE, Devices, &Device), "Removing the left bus failed: %lu\n", GetLastError());
+    }
+    SetupDiDestroyDeviceInfoList(Devices);
+}
+
 static VOID RunTest(ULONG Mode)
 {
     SP_DEVINFO_DATA Device = { sizeof(Device) };
@@ -1616,6 +1693,7 @@ static VOID RunTest(ULONG Mode)
 
     if (!FixtureInf(InfPath, RTL_NUMBER_OF(InfPath)))
         return;
+    RemoveLeftovers();
     ClearValues();
     if (Mode != FixtureFull)
     {
