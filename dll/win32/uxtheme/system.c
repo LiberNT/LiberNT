@@ -888,6 +888,76 @@ static BOOL UXTHEME_UseLightClasses(HWND hwnd, LPCWSTR classList, DWORD flags)
     return UXTHEME_UsesDefaultSysColors();
 }
 
+static const struct
+{
+    LPCWSTR App;
+    LPCWSTR Class;
+} UXTHEME_DarkModeClasses[] =
+{
+    { L"ABComposited", L"AddressBand" },
+    { L"AccessibleToolbar", L"Toolbar" },
+    { L"AddressComposited", L"ComboBox" },
+    { L"AddressComposited", L"Edit" },
+    { L"BBComposited", L"Toolbar" },
+    { L"CFD", L"Combobox" },
+    { L"CFD", L"Edit" },
+    { L"CommonItemDialogPreviewPaneControl", L"Edit" },
+    { L"Explorer", L"Button" },
+    { L"Explorer", L"CommandModule" },
+    { L"Explorer", L"Edit" },
+    { L"Explorer", L"ItemsView" },
+    { L"Explorer", L"ListView" },
+    { L"Explorer", L"ScrollBar" },
+    { L"Explorer", L"Spin" },
+    { L"Explorer", L"TaskDialog" },
+    { L"Explorer", L"Tooltip" },
+    { L"Explorer", L"TreeView" },
+    { L"ImmersiveStart", L"Menu" },
+    { L"InactiveAddressComposited", L"ComboBox" },
+    { L"InactiveAddressComposited", L"Edit" },
+    { L"InactiveBBComposited", L"Toolbar" },
+    { L"InactiveSearchBoxComposited", L"SearchBox" },
+    { L"InactiveSearchBoxEditComposited", L"Edit" },
+    { L"InfoPaneButton", L"Button" },
+    { L"InfoPaneToolbar", L"Toolbar" },
+    { L"ItemsViewAccessible", L"Header" },
+    { L"ItemsView", L"Header" },
+    { L"ItemsView", L"ListView" },
+    { L"MaxAddressComposited", L"ComboBox" },
+    { L"MaxAddressComposited", L"Edit" },
+    { L"MaxBBComposited", L"Toolbar" },
+    { L"MaxInactiveAddressComposited", L"ComboBox" },
+    { L"MaxInactiveAddressComposited", L"Edit" },
+    { L"MaxInactiveBBComposited", L"Toolbar" },
+    { L"MaxInactiveSearchBoxComposited", L"SearchBox" },
+    { L"MaxInactiveSearchBoxEditComposited", L"Edit" },
+    { L"MaxSearchBoxComposited", L"SearchBox" },
+    { L"MaxSearchBoxEditComposited", L"Edit" },
+    { L"SearchBoxComposited", L"SearchBox" },
+    { L"SearchBoxEditComposited", L"Edit" },
+    { L"UISubsetFooter", L"ControlPanel" },
+};
+
+BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName)
+{
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(UXTHEME_DarkModeClasses); i++)
+    {
+        if (!lstrcmpiW(App, UXTHEME_DarkModeClasses[i].App) && !lstrcmpiW(ClassName, UXTHEME_DarkModeClasses[i].Class))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static LPCWSTR UXTHEME_DarkModeAppName(LPCWSTR AppName)
+{
+    static const WCHAR DarkModePrefix[] = L"DarkMode_";
+    const SIZE_T PrefixLength = ARRAY_SIZE(DarkModePrefix) - 1;
+
+    return AppName && !_wcsnicmp(AppName, DarkModePrefix, PrefixLength) ? AppName + PrefixLength : NULL;
+}
+
 static PTHEME_CLASS UXTHEME_OpenShellMaterial(DWORD scheme, UINT dpi)
 {
     PTHEME_CLASS liquid = MSSTYLES_OpenThemeClass(DWM_SHELL_MATERIAL_APP(scheme), L"Liquid", dpi);
@@ -1089,6 +1159,7 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
             hTheme = MSSTYLES_OpenThemeClassForApp(pszAppName,
                                                    UXTHEME_UseLightClasses(hwnd, pszUseClassList, flags) ?
                                                    L"ContentLight" : NULL,
+                                                   UXTHEME_DarkModeAppName(pszAppName),
                                                    pszUseClassList, dpi);
 #else
         if (pszUseClassList)

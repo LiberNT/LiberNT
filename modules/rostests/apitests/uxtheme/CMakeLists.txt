@@ -1,14 +1,17 @@
 
 list(APPEND SOURCE
+    BufferedPaintSetAlpha.c
     ButtonTheme.c
     CaptionGlyphs.c
     ClientCaptionButtons.c
     ClassList.c
     CloseThemeData.c
     ColorPreference.c
+    DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
     FrameMica.c
+    GetThemeMargins.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
     NonClientBorder.c
@@ -27,6 +30,7 @@ list(APPEND SOURCE
     ThemeAnimations.c
     ThemeChangeRedraw.c
     ThemeDpi.c
+    IsThemeBackgroundPartiallyTransparent.c
     ThemeParts.c
     SetThemeAppProperties.c
     ThemeReload.c

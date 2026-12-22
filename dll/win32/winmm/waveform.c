@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <assert.h>
 
 #define COBJMACROS
 #include "windef.h"
@@ -858,6 +859,7 @@ static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
 static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
 {
     WINMM_OpenInfo info;
+    WAVEFORMATEX *format;
     BOOL stopped;
     MMRESULT mr;
     HRESULT hr;
@@ -876,9 +878,16 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
 
     stopped = device->stopped;
 
+    format = malloc(sizeof(WAVEFORMATEX) + device->orig_fmt->cbSize);
+    if(!format){
+        LeaveCriticalSection(&device->lock);
+        return E_OUTOFMEMORY;
+    }
+    memcpy(format, device->orig_fmt, sizeof(WAVEFORMATEX) + device->orig_fmt->cbSize);
+
     info.handle = 0;
     info.req_device = WAVE_MAPPER;
-    info.format = device->orig_fmt;
+    info.format = format;
     info.callback = device->cb_info.callback;
     info.cb_user = device->cb_info.user;
     /* We have to use direct here so that we don't suddenly introduce ACM
@@ -893,6 +902,7 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
 
     if(mr != MMSYSERR_NOERROR){
         TRACE("New default device doesn't support this stream: %p\n", device->handle);
+        free(format);
         LeaveCriticalSection(&device->lock);
         return S_FALSE;
     }
@@ -904,6 +914,7 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
     hr = IAudioClock_GetFrequency(device->clock, &clock_freq);
     if(FAILED(hr)){
         WARN("GetFrequency failed: %08lx\n", hr);
+        free(format);
         LeaveCriticalSection(&device->lock);
         return hr;
     }
@@ -911,6 +922,7 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
     hr = IAudioClock_GetPosition(device->clock, &clock_pos, NULL);
     if(FAILED(hr)){
         WARN("GetPosition failed: %08lx\n", hr);
+        free(format);
         LeaveCriticalSection(&device->lock);
         return hr;
     }
@@ -930,13 +942,13 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
         mr = WID_Open(&info);
     }
 
+    free(format);
+
     if(mr != MMSYSERR_NOERROR){
         ERR("Opening new default device failed! %u\n", mr);
         LeaveCriticalSection(&device->lock);
         return E_FAIL;
     }
-
-    free(info.format);
 
     if(!stopped){
         if(is_out)
@@ -1767,8 +1779,13 @@ static WAVEHDR *WOD_MarkDoneHeaders(WINMM_Device *device)
                 clock_frames - device->last_clock_pos + device->remainder_frames){
         if(!nloops){
             last = queue;
-            device->last_clock_pos += queue_frames;
-            device->remainder_frames = 0;
+            if(device->remainder_frames >= queue_frames)
+                device->remainder_frames -= queue_frames;
+            else{
+                device->last_clock_pos += queue_frames - device->remainder_frames;
+                device->remainder_frames = 0;
+            }
+            assert(device->last_clock_pos <= clock_frames);
             queue_frames = 0;
             queue = device->first = queue->lpNext;
         }else{
@@ -2177,6 +2194,7 @@ static LRESULT WINMM_Reset(HWAVE hwave)
     device->played_frames = 0;
     device->loop_counter = 0;
     device->last_clock_pos = 0;
+    device->remainder_frames = 0;
     IAudioClient_Reset(device->client);
 
     cb_info = device->cb_info;
