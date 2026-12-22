@@ -896,6 +896,8 @@ DsGetDcNameWithAccountA(
           debugstr_a(DomainName), debugstr_guid(DomainGuid),
           debugstr_a(SiteName), Flags, DomainControllerInfo);
 
+    *DomainControllerInfo = NULL;
+
     if (ComputerName != NULL)
     {
         pComputerNameW = NetpAllocWStrFromAnsiStr((PSTR)ComputerName);
@@ -916,18 +918,24 @@ DsGetDcNameWithAccountA(
         }
     }
 
-    pDomainNameW = NetpAllocWStrFromAnsiStr((PSTR)DomainName);
-    if (pDomainNameW == NULL)
+    if (DomainName != NULL)
     {
-        status = ERROR_NOT_ENOUGH_MEMORY;
-        goto done;
+        pDomainNameW = NetpAllocWStrFromAnsiStr((PSTR)DomainName);
+        if (pDomainNameW == NULL)
+        {
+            status = ERROR_NOT_ENOUGH_MEMORY;
+            goto done;
+        }
     }
 
-    pSiteNameW = NetpAllocWStrFromAnsiStr((PSTR)SiteName);
-    if (pSiteNameW == NULL)
+    if (SiteName != NULL)
     {
-        status = ERROR_NOT_ENOUGH_MEMORY;
-        goto done;
+        pSiteNameW = NetpAllocWStrFromAnsiStr((PSTR)SiteName);
+        if (pSiteNameW == NULL)
+        {
+            status = ERROR_NOT_ENOUGH_MEMORY;
+            goto done;
+        }
     }
 
     status = DsGetDcNameWithAccountW(pComputerNameW,

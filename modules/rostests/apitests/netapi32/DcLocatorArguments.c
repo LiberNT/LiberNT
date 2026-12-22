@@ -50,6 +50,32 @@ static const struct
     { L"example.invalid", LABEL_64, 0, ERROR_INVALID_NAME },
 };
 
+static
+VOID
+TestAnsi(
+    _In_ ULONG Index)
+{
+    CHAR DomainName[256], SiteName[256];
+    PCWSTR DomainNameW = Cases[Index].DomainName, SiteNameW = Cases[Index].SiteName;
+    PDOMAIN_CONTROLLER_INFOA Info = (PDOMAIN_CONTROLLER_INFOA)(ULONG_PTR)0x5555;
+    DWORD Error;
+
+    if (DomainNameW)
+        WideCharToMultiByte(CP_ACP, 0, DomainNameW, -1, DomainName, sizeof(DomainName), NULL, NULL);
+    if (SiteNameW)
+        WideCharToMultiByte(CP_ACP, 0, SiteNameW, -1, SiteName, sizeof(SiteName), NULL, NULL);
+    Error = DsGetDcNameA(NULL,
+                         DomainNameW ? DomainName : NULL,
+                         NULL,
+                         SiteNameW ? SiteName : NULL,
+                         Cases[Index].Flags,
+                         &Info);
+    ok(Error == Cases[Index].Error, "%lu: ANSI got %lu, expected %lu\n", Index, Error, Cases[Index].Error);
+    ok(Info == NULL, "%lu: ANSI info %p\n", Index, Info);
+    if (Error == ERROR_SUCCESS)
+        NetApiBufferFree(Info);
+}
+
 START_TEST(DcLocatorArguments)
 {
     PDSROLE_PRIMARY_DOMAIN_INFO_BASIC Role = NULL;
@@ -77,5 +103,6 @@ START_TEST(DcLocatorArguments)
         ok(Info == NULL, "%lu: info %p\n", i, Info);
         if (Error == ERROR_SUCCESS)
             NetApiBufferFree(Info);
+        TestAnsi(i);
     }
 }
