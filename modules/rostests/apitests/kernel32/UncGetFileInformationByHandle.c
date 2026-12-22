@@ -45,10 +45,10 @@ CheckNames(
     Length = GetFinalPathNameByHandleW(File, Final, _countof(Final), FILE_NAME_OPENED);
     ok(Length == wcslen(Expected) && _wcsicmp(Final, Expected) == 0, "%ls: opened as \"%ls\", %lu, error %lu\n", Path, Final, Length, GetLastError());
     Final[0] = 0;
-    /* Windows 11 keeps the last separator of a name on a server that speaks SMB 2.0.2 */
+    /* Windows 11 keeps the last separator of a name unless the server speaks SMB 3.1.1 */
     if (Expected[wcslen(Expected) - 1] == L'\\' &&
-        !(GetFileInformationByHandleEx(File, FileRemoteProtocolInfo, &Protocol, sizeof(Protocol)) &&
-          Protocol.ProtocolMajorVersion == 2 && Protocol.ProtocolMinorVersion == 0))
+        GetFileInformationByHandleEx(File, FileRemoteProtocolInfo, &Protocol, sizeof(Protocol)) &&
+        Protocol.ProtocolMajorVersion == 3 && Protocol.ProtocolMinorVersion == 1)
         Expected[wcslen(Expected) - 1] = 0;
     Length = GetFinalPathNameByHandleW(File, Final, _countof(Final), FILE_NAME_NORMALIZED);
     ok(Length == wcslen(Expected) && _wcsicmp(Final, Expected) == 0, "%ls: normalized to \"%ls\", %lu, error %lu\n", Path, Final, Length, GetLastError());

@@ -8291,13 +8291,13 @@ RxTableLookupName(
     LookupString.Buffer = Name->Buffer;
     MaxChar = Name->Length / sizeof(WCHAR);
     /* We'll perform the lookup, path component after another */
-    for (i = 1; i < MaxChar; ++i)
+    for (i = 1; i <= MaxChar; ++i)
     {
         ULONG Hash;
         PRX_PREFIX_ENTRY CurEntry;
 
         /* Don't cut in the middle of a path element */
-        if (Name->Buffer[i] != OBJ_NAME_PATH_SEPARATOR && Name->Buffer[i] != ':')
+        if (i < MaxChar && Name->Buffer[i] != OBJ_NAME_PATH_SEPARATOR && Name->Buffer[i] != ':')
         {
             continue;
         }
