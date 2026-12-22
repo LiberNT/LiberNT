@@ -1584,12 +1584,8 @@ struct _DXGKRNL_ADAPTER
     PDXGKRNL_CONTEXT            PagingSystemContext;
 
     FAST_MUTEX                  PageTablePoolLock;
-    RTL_BITMAP                  PageTablePoolBitmap;
-    PULONG                      PageTablePoolBitmapBuffer;
+    struct _DXGKP_GPUVA_TABLE_POOL * volatile PageTablePools;
     ULONG                       PageTablePoolSegmentId;
-    ULONGLONG                   PageTablePoolOffset;
-    ULONGLONG                   PageTablePoolSize;
-    D3DGPU_VIRTUAL_ADDRESS      PageTablePoolVa;
     BOOLEAN                     PagingProcessInitializing;
     volatile LONG               PagingVirtualReady;
     volatile LONG               PagingApertureReady;
