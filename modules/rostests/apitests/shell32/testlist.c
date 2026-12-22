@@ -150,6 +150,7 @@ extern void func_ShortcutNames(void);
 extern void func_FolderOpenNewWindow(void);
 extern void func_FolderOpenNewWindowHosts(void);
 extern void func_SHShouldShowWizards(void);
+extern void func_SHStartNetConnectionDialog(void);
 extern void func_SHSimpleIDListFromPath(void);
 extern void func_SHRestricted(void);
 extern void func_SHSetUnreadMailCountW(void);
@@ -344,6 +345,7 @@ const struct test winetest_testlist[] =
     { "FolderOpenNewWindow", func_FolderOpenNewWindow },
     { "FolderOpenNewWindowHosts", func_FolderOpenNewWindowHosts },
     { "SHShouldShowWizards", func_SHShouldShowWizards },
+    { "SHStartNetConnectionDialog", func_SHStartNetConnectionDialog },
     { "SHSimpleIDListFromPath", func_SHSimpleIDListFromPath },
     { "SHRestricted", func_SHRestricted },
     { "SHSetUnreadMailCountW", func_SHSetUnreadMailCountW },

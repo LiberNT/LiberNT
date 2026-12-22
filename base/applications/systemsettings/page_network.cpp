@@ -488,6 +488,7 @@ BuildNetwork(PageBuilder &page)
         proxy.Value = Str(flags & PROXY_TYPE_PROXY ? IDS_MANUAL : flags & PROXY_TYPE_AUTO_PROXY_URL ? IDS_NET_SCRIPT :
                           flags & PROXY_TYPE_AUTO_DETECT ? IDS_NET_AUTO : IDS_OFF);
     page.Navigate(Str(IDS_PAGE_VPN), Str(IDS_VPN_DESC), L"globe_shield_20_regular", PageId::Vpn).Value = L"\u2014";
+    page.Navigate(Str(IDS_PAGE_SERVERS), Str(IDS_SERVERS_DESC), L"folder_open_20_regular", PageId::Servers);
 }
 
 void

@@ -18,6 +18,7 @@ extern void func_EaseOfAccessLink(void);
 extern void func_PageScroll(void);
 extern void func_RemoteDesktopPage(void);
 extern void func_ScrollMotion(void);
+extern void func_ServersPage(void);
 extern void func_SettingsCaption(void);
 extern void func_ThemeRepaint(void);
 extern void func_SettingsBroadcast(void);
@@ -62,6 +63,7 @@ const struct test winetest_testlist[] =
     { "PageScroll", func_PageScroll },
     { "RemoteDesktopPage", func_RemoteDesktopPage },
     { "ScrollMotion", func_ScrollMotion },
+    { "ServersPage", func_ServersPage },
     { "SettingsCaption", func_SettingsCaption },
     { "ThemeRepaint", func_ThemeRepaint },
     { "SettingsBroadcast", func_SettingsBroadcast },

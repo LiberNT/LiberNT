@@ -92,6 +92,7 @@ list(APPEND SOURCE
     ShortcutNames.cpp
     SHRestricted.cpp
     SHShouldShowWizards.cpp
+    SHStartNetConnectionDialog.cpp
     SHEnumerateUnreadMailAccountsW.cpp
     She.cpp
     #ShellExec_RunDLL.cpp # Broke on Windows

@@ -232,6 +232,56 @@ LntConnectNetworkFolder(HWND Owner, PCWSTR Path)
     return Error;
 }
 
+struct NET_CONNECTION_DIALOG
+{
+    HWND Owner;
+    PWSTR Remote;
+};
+
+static DWORD CALLBACK
+NetConnectionDialogThread(PVOID Parameter)
+{
+    NET_CONNECTION_DIALOG *Dialog = (NET_CONNECTION_DIALOG *)Parameter;
+    CONNECTDLGSTRUCTW Connect = { sizeof(Connect) };
+    NETRESOURCEW Resource = { };
+
+    Resource.dwType = RESOURCETYPE_DISK;
+    Resource.lpRemoteName = Dialog->Remote;
+    Connect.hwndOwner = Dialog->Owner;
+    Connect.lpConnRes = &Resource;
+    WNetConnectionDialog1W(&Connect);
+    LocalFree(Dialog->Remote);
+    delete Dialog;
+    return 0;
+}
+
+/************************************************************************
+ *	SHStartNetConnectionDialogW		[SHELL32.14]
+ *
+ * Returns before the window is there, and has a window for drives only, as in Windows 11.
+ */
+EXTERN_C HRESULT WINAPI
+SHStartNetConnectionDialogW(_In_ HWND hwnd, _In_ LPCWSTR pszRemoteName, _In_ DWORD dwType)
+{
+    NET_CONNECTION_DIALOG *Dialog;
+
+    if (dwType != RESOURCETYPE_DISK)
+        return S_OK;
+    Dialog = new NET_CONNECTION_DIALOG;
+    if (!Dialog)
+        return E_OUTOFMEMORY;
+    Dialog->Owner = hwnd;
+    Dialog->Remote = pszRemoteName ? StrDupW(pszRemoteName) : NULL;
+    if ((pszRemoteName && !Dialog->Remote) ||
+        !SHCreateThread(NetConnectionDialogThread, Dialog, CTF_COINIT | CTF_PROCESS_REF | CTF_FREELIBANDEXIT, NULL))
+    {
+        LocalFree(Dialog->Remote);
+        delete Dialog;
+        return E_OUTOFMEMORY;
+    }
+    return S_OK;
+}
+
 /************************************************************************
  *	SHValidateUNC				[SHELL32.173]
  */

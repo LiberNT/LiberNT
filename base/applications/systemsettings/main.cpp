@@ -5432,6 +5432,8 @@ ListSettingRows(LPCWSTR uri)
                 value = Printf(L"%d", row.Position);
             else if (row.Kind == RowKind::Toggle)
                 value = row.Checked ? L"on" : L"off";
+            else if (row.Kind == RowKind::Button)
+                value = row.Detail;
             OutputDebugStringW(Printf(L"SETROWS: %s | %s | %s | %s%s\r\n", group.Title.c_str(),
                                       Kinds[(int)row.Kind], row.Title.c_str(), value.c_str(),
                                       row.Enabled ? L"" : L" (disabled)").c_str());
@@ -5458,6 +5460,29 @@ SlideSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR value)
             if (row.Kind != RowKind::Slider || row.Title != title || !row.Change)
                 continue;
             row.Change(_wtoi(value));
+            return 0;
+        }
+    }
+    return 2;
+}
+
+static int
+PressSettingRow(LPCWSTR uri, LPCWSTR title)
+{
+    DumpHost host;
+    PageBuilder page(&host, std::wstring(), false);
+    const PageInfo *info = SelfTestPage(uri);
+
+    if (!info)
+        return 1;
+    info->Build(page);
+    for (const SettingGroup &group : page.Groups)
+    {
+        for (const SettingRow &row : group.Rows)
+        {
+            if (row.Kind != RowKind::Button || row.Title != title || !row.Invoke)
+                continue;
+            row.Invoke(0);
             return 0;
         }
     }
@@ -5576,6 +5601,12 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         {
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
             failures = ListSettingRows(argv[3]);
+            CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"settings-press") && argc >= 5)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = PressSettingRow(argv[3], argv[4]);
             CoUninitialize();
         }
         else if (!lstrcmpiW(argv[2], L"settings-slide") && argc >= 6)
