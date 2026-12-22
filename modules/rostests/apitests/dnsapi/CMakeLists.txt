@@ -6,7 +6,9 @@ list(APPEND SOURCE
     DnsQueryTwoAdapters.c
     HostsFile.c
     QueryName.c
+    RecordNames.c
     ResolverCore.c
+    ServerOrder.c
     testlist.c)
 
 add_executable(dnsapi_apitest ${SOURCE})
