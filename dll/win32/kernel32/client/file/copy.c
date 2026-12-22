@@ -258,6 +258,23 @@ BasepIsSameDestination(
     }
 
     NtClose(FileHandleDest);
+    if (SameFile)
+    {
+        /* a snapshot has the number of the file it was taken of; only the same file has the source open for reading */
+        /* FIXME: a file that somebody else reads counts as the same file */
+        FileHandleDest = CreateFileW(lpNewFileName,
+                                     GENERIC_READ,
+                                     FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     NULL,
+                                     OPEN_EXISTING,
+                                     0,
+                                     NULL);
+        if (FileHandleDest != INVALID_HANDLE_VALUE)
+        {
+            NtClose(FileHandleDest);
+            SameFile = FALSE;
+        }
+    }
     return SameFile;
 }
 
