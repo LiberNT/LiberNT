@@ -6,39 +6,10 @@
  */
 
 #include "precomp.h"
+#include <libernt/aerolight.h>
 #include <math.h>
 
 #define AG_BLUR 8
-
-struct AGSTOP
-{
-    SHORT X;
-    SHORT Light;
-};
-
-/* Light the reflections add on a 1024 pixel wide screen, in quarters, along the row 731 pixels below its top. */
-static const AGSTOP g_AeroStreaks[] =
-{
-    { 0, 0 }, { 236, 4 }, { 243, 12 }, { 298, 12 }, { 313, -4 }, { 336, 0 }, { 342, 20 }, { 350, 44 }, { 386, 52 },
-    { 431, 46 }, { 450, 20 }, { 473, 2 }, { 498, 2 }, { 507, 36 }, { 514, 44 }, { 525, 54 }, { 540, 50 }, { 549, 12 },
-    { 584, 18 }, { 594, 0 }, { 630, -6 }, { 641, 0 }, { 650, 44 }, { 654, 52 }, { 683, 48 }, { 702, 34 }, { 710, 0 },
-    { 832, 0 }, { 845, 28 }, { 887, 42 }, { 946, 34 }, { 973, 4 }, { 988, -4 }, { 996, 2 }, { 1005, 32 }, { 1024, 34 }
-};
-
-INT
-ShellAeroStreak(INT x, INT y, INT ScreenWidth, INT ScreenHeight)
-{
-    INT u = MulDiv(x, 1024, max(1, ScreenWidth)) - (MulDiv(y, 768, max(1, ScreenHeight)) - 731) * 9 / 16;
-
-    for (SIZE_T i = 1; i < _countof(g_AeroStreaks); i++)
-    {
-        const AGSTOP &a = g_AeroStreaks[i - 1], &b = g_AeroStreaks[i];
-
-        if (u >= a.X && u < b.X)
-            return a.Light + (b.Light - a.Light) * (u - a.X) / (b.X - a.X);
-    }
-    return 0;
-}
 
 BOOL
 ShellAeroActive(VOID)
@@ -115,7 +86,7 @@ ShellAeroPaintBar(HWND hwnd, HDC hdc)
     Tray = hwndNotify && GetWindowRect(hwndNotify, &rcTray) ? rcTray.left - rc.left : Width - MulDiv(186, Dpi, 96);
     ScreenWidth = Monitor.rcMonitor.right - Monitor.rcMonitor.left;
     ScreenHeight = Monitor.rcMonitor.bottom - Monitor.rcMonitor.top;
-    if (Width <= 0 || Height <= 0)
+    if (Width <= 0 || Height <= 0 || ScreenWidth <= 0 || ScreenHeight <= 0)
         return FALSE;
     Info.bmiHeader.biWidth = Width;
     Info.bmiHeader.biHeight = -Height;
@@ -150,12 +121,13 @@ ShellAeroPaintBar(HWND hwnd, HDC hdc)
         {
             ULONG *Pixel = Bits + (SIZE_T)y * Width + x, Result = 0;
             INT Level = BarLevel(x, Tray, Dpi);
-            INT Light = ShellAeroStreak(rc.left - Monitor.rcMonitor.left + x, rc.top - Monitor.rcMonitor.top + y,
-                                        ScreenWidth, ScreenHeight);
+            float Light = AeroLight((rc.left - Monitor.rcMonitor.left + x) * 1024.0f / ScreenWidth,
+                                    (rc.top - Monitor.rcMonitor.top + y) * 768.0f / ScreenHeight,
+                                    ((rc.left + rc.right) / 2 - Monitor.rcMonitor.left) * 1024.0f / ScreenWidth) * 0.72f - 2.7f;
 
             for (INT Shift = 0; Shift < 24; Shift += 8)
             {
-                INT Value = (INT)((*Pixel >> Shift) & 0xFF) * Level / 256 + (Shift == 16 ? 12 : 4) + (Light + 2) / 4;
+                INT Value = (INT)((*Pixel >> Shift) & 0xFF) * Level / 256 + (Shift == 16 ? 12 : 4) + (INT)floorf(Light + 0.5f);
 
                 Result |= (ULONG)max(0, min(Value, 255)) << Shift;
             }
@@ -179,13 +151,14 @@ struct AGCOLOR
 /* Colours of the button face by height above its centre, and of the light in its lower half by distance from it. */
 static const AGCOLOR g_OrbGloss[] =
 {
-    { -16.5f, 0xD4DEE5 }, { -14.5f, 0xB9CCDA }, { -12.5f, 0xA4B9C8 }, { -10.5f, 0x82A0B5 }, { -8.5f, 0x5E7E97 },
-    { -6.5f, 0x486A86 }, { -3.5f, 0x2C5272 }, { 0.0f, 0x0A426B }
+    { -16.5f, 0xD4DEE5 }, { -14.5f, 0xB9CCDA }, { -12.5f, 0x9FB5C5 }, { -11.0f, 0x8AA1B3 }, { -9.0f, 0x6989A2 },
+    { -7.0f, 0x557A95 }, { -5.0f, 0x406885 }, { -3.0f, 0x336283 }, { -2.0f, 0x2A5C80 }, { -1.0f, 0x084670 }
 };
 static const AGCOLOR g_OrbGlow[] =
 {
-    { 0.0f, 0x03E4FE }, { 4.5f, 0x0BC6F1 }, { 8.0f, 0x109AD6 }, { 10.5f, 0x0D7CB7 }, { 15.0f, 0x0F78B2 },
-    { 18.0f, 0x08609A }, { 20.7f, 0x044B7A }, { 24.0f, 0x00365D }
+    { 0.0f, 0x03E6FE }, { 2.5f, 0x07DAF9 }, { 4.5f, 0x0CC7F0 }, { 6.0f, 0x0CAFE2 }, { 7.5f, 0x0E9BD6 },
+    { 9.0f, 0x0E8FCC }, { 10.5f, 0x0D83BE }, { 12.0f, 0x0E6FA7 }, { 13.5f, 0x0A6194 }, { 16.0f, 0x0A5680 },
+    { 19.0f, 0x034874 }, { 21.0f, 0x034069 }, { 23.0f, 0x00365D }
 };
 /* Light added by the left edge, the face at its left and right ends and the right edge of the peek button. */
 static const AGCOLOR g_PeekLight[][8] =
@@ -194,8 +167,8 @@ static const AGCOLOR g_PeekLight[][8] =
       { 33, 0x3B4656 }, { 38, 0x566880 } },
     { { 2, 0x5C5348 }, { 4, 0x483D31 }, { 7, 0x2C2212 }, { 10, 0x140A00 }, { 14, 0x000000 }, { 27, 0x020304 },
       { 33, 0x0A182D }, { 37, 0x0F2646 } },
-    { { 2, 0x352919 }, { 4, 0x221604 }, { 7, 0x000000 }, { 19, 0x010000 }, { 24, 0x090808 }, { 29, 0x111923 },
-      { 33, 0x182942 }, { 37, 0x1E395F } },
+    { { 2, 0x352919 }, { 4, 0x221604 }, { 7, 0x000000 }, { 19, 0x010000 }, { 24, 0x030204 }, { 29, 0x080F18 },
+      { 33, 0x102038 }, { 37, 0x183255 } },
     { { 2, 0x71695E }, { 6, 0x50463A }, { 12, 0x271E12 }, { 16, 0x1C150D }, { 21, 0x27241F }, { 27, 0x45484C },
       { 33, 0x667384 }, { 38, 0x70839C } }
 };
@@ -264,14 +237,14 @@ OrbColor(ULONG Back, float dx, float dy)
     if (dy < 0.0f)
     {
         Color = Ramp(g_OrbGloss, _countof(g_OrbGloss), dy);
-        if (r < 16.5f && r > 14.5f)
-            Color = Mix(Color, 0xFFFFFF, (r - 14.5f) * 0.2f * min(1.0f, -dy / 8.0f));
+        if (r > 14.5f)
+            Color = Mix(Color, 0xFFFFFF, min(0.5f, (r - 14.5f) * 0.25f) * min(1.0f, -dy / 5.0f));
     }
     else
     {
         Color = Ramp(g_OrbGlow, _countof(g_OrbGlow), sqrtf(dx * dx + (dy - 17.0f) * (dy - 17.0f)));
     }
-    return r >= 16.5f ? Mix(Color, 0x064A78, dy < 0.0f ? 0.8f : 0.4f) : Color;
+    return r >= 17.0f ? Mix(Color, 0x145280, dy < 0.0f ? 0.9f : 0.6f) : Color;
 }
 
 static ULONG
@@ -289,6 +262,12 @@ PeekColor(ULONG Back, INT x, INT y, INT Width, INT Height)
         return AddLight(Back, Ramp(g_PeekLight[0], 8, Row));
     if (x == Width - 2 || Row >= 38.0f)
         return AddLight(Back, Ramp(g_PeekLight[3], 8, Row));
+    if (Row < 22.0f && Row >= 7.0f + max(0, Width - 6 - x) * 0.75f)
+    {
+        if (Row < 14.0f)
+            return Mix(Back, 0x000000, 0.10f);
+        Back = Mix(Back, 0x000000, 0.14f * min(1.0f, x / 5.0f) * (22.0f - Row) / 8.0f);
+    }
     return AddLight(Back, Mix(Ramp(g_PeekLight[1], 8, Row), Ramp(g_PeekLight[2], 8, Row),
                               (float)(x - 2) / max(1, Width - 5)));
 }

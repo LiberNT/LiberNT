@@ -7,23 +7,16 @@
 
 #include "cabinet.h"
 #include "aero.h"
+#include <libernt/aerolight.h>
 #include <libernt/lnttheme.h>
 #include <math.h>
 
-/* Light the reflections add on a 1024 pixel wide screen, along the row 731 pixels below its top */
-static const struct { SHORT X; SHORT Light; } g_Streaks[] =
-{
-    { 0, 0 }, { 236, 6 }, { 243, 7 }, { 252, 11 }, { 282, 10 }, { 298, 7 }, { 314, 5 }, { 338, 1 }, { 343, 7 },
-    { 350, 14 }, { 362, 16 }, { 394, 18 }, { 428, 18 }, { 450, 11 }, { 466, 6 }, { 498, 4 }, { 504, 6 }, { 513, 15 },
-    { 538, 18 }, { 546, 16 }, { 553, 8 }, { 570, 8 }, { 586, 10 }, { 595, 9 }, { 602, 4 }, { 634, 0 }, { 645, 0 },
-    { 657, 17 }, { 698, 16 }, { 707, 14 }, { 714, 2 }, { 722, 1 }, { 754, 4 }, { 826, 5 }, { 837, 4 }, { 850, 12 },
-    { 874, 15 }, { 906, 18 }, { 946, 18 }, { 962, 12 }, { 978, 4 }, { 992, 0 }, { 1005, 9 }, { 1024, 10 }
-};
 /* The white light the side borders carry, in percent, by distance from the top */
-static const struct { SHORT Y; BYTE Left; BYTE Right; } g_Sides[] =
+static const struct { SHORT Y; BYTE Active; BYTE Inactive; } g_Sides[] =
 {
-    { 0, 32, 43 }, { 58, 34, 41 }, { 74, 31, 37 }, { 90, 28, 31 }, { 106, 25, 28 }, { 118, 22, 26 }, { 130, 24, 31 },
-    { 146, 29, 38 }, { 162, 41, 50 }, { 178, 55, 66 }, { 186, 61, 73 }, { 193, 59, 70 }, { 197, 0, 0 }
+    { 0, 36, 16 }, { 26, 35, 16 }, { 58, 33, 15 }, { 66, 32, 14 }, { 82, 29, 12 }, { 98, 25, 11 }, { 114, 21, 8 },
+    { 122, 21, 6 }, { 130, 23, 6 }, { 138, 26, 5 }, { 146, 31, 4 }, { 154, 37, 4 }, { 162, 45, 6 }, { 170, 55, 8 },
+    { 178, 64, 9 }, { 186, 74, 9 }, { 190, 73, 6 }, { 194, 70, 0 }, { 197, 0, 0 }
 };
 static const COLORREF g_CommandRows[CABINET_AERO_COMMANDS] =
 {
@@ -80,19 +73,7 @@ Smooth(float edge0, float edge1, float x)
 }
 
 static float
-Streak(float u)
-{
-    for (UINT i = 1; i < _countof(g_Streaks); i++)
-    {
-        if (u >= g_Streaks[i - 1].X && u < g_Streaks[i].X)
-            return Lerp(g_Streaks[i - 1].Light, g_Streaks[i].Light,
-                        (u - g_Streaks[i - 1].X) / (g_Streaks[i].X - g_Streaks[i - 1].X));
-    }
-    return 0.0f;
-}
-
-static float
-SideGlow(float y, BOOL right)
+SideGlow(float y, BOOL active)
 {
     for (UINT i = 1; i < _countof(g_Sides); i++)
     {
@@ -100,8 +81,8 @@ SideGlow(float y, BOOL right)
         {
             float t = (y - g_Sides[i - 1].Y) / (g_Sides[i].Y - g_Sides[i - 1].Y);
 
-            return Lerp(right ? g_Sides[i - 1].Right : g_Sides[i - 1].Left,
-                        right ? g_Sides[i].Right : g_Sides[i].Left, t) / 100.0f;
+            return Lerp(active ? g_Sides[i - 1].Active : g_Sides[i - 1].Inactive,
+                        active ? g_Sides[i].Active : g_Sides[i].Inactive, t) / 100.0f;
         }
     }
     return 0.0f;
@@ -228,32 +209,29 @@ CabinetAeroSurface::Glass()
                 continue;
             if (frame && side >= inner - one && cy >= head - one && fromBottom >= inner - one)
             {
-                Over(pixel, 1.0f, 0.0f, 2.0f, 0.48f);
+                Over(pixel, active ? 19.0f : 26.0f, active ? 19.0f : 36.0f, active ? 19.0f : 44.0f, 0.58f);
                 Write(x, y, pixel);
                 continue;
             }
-            light = Streak((screen.x + cx - monitor.rcMonitor.left) * 1024.0f / screenWidth -
-                           ((screen.y + cy - monitor.rcMonitor.top) * 768.0f / screenHeight - 731.0f) * 9.0f / 16.0f);
-            if (!active)
-                light *= 0.8f;
-            Over(pixel, light, light, light, 0.0f);
+            light = AeroLight((screen.x + cx - monitor.rcMonitor.left) * 1024.0f / screenWidth,
+                              (screen.y + cy - monitor.rcMonitor.top) * 768.0f / screenHeight,
+                              (screen.x + client.right / 2 - monitor.rcMonitor.left) * 1024.0f / screenWidth);
+            if (active)
+                Over(pixel, light, light, light, 0.0f);
+            else
+                Over(pixel, light * 0.80f, light * 0.72f, light * 0.58f, 0.0f);
             if (cy < head)
             {
-                float mid = 137.0f - 1.2f * (py - 3.0f), midRight = 141.0f - 1.2f * (py - 3.0f);
-                float left = 1.0f - Smooth(mid - 62.0f, mid + 62.0f, px);
-                float other = 1.0f - Smooth(midRight - 70.0f, midRight + 70.0f, right);
+                float mid = 137.0f - 1.6f * (py - 3.0f) + 0.19f * max(0.0f, py - 35.0f), reach = 66.0f - 0.35f * (py - 3.0f);
 
-                glow = max(left * 0.33f, other * 0.43f);
+                glow = (active ? 0.355f : 0.16f) * (1.0f - Smooth(mid - reach, mid + reach, min(px, right)));
                 if (px < 6.0f || right < 6.0f)
-                    glow = SideGlow(py, right < 6.0f);
+                    glow = SideGlow(py, active);
             }
             else
-                glow = side < inner ? SideGlow(py, right < px) : 0.0f;
+                glow = side < inner ? SideGlow(py, active) : 0.0f;
             if (!active)
-            {
                 Over(pixel, 15.0f, 39.0f, 56.0f, 0.0f);
-                glow *= 0.6f;
-            }
             Over(pixel, RGB(255, 255, 255), glow);
             if (frame)
                 Over(pixel, 136.0f, 136.0f, 136.0f, 0.54f);
@@ -267,9 +245,9 @@ CabinetAeroSurface::Glass()
                     Over(pixel, RGB(1, 1, 1), g_Corner[row].Dark[column] * 0.0080f);
                 }
                 else if (edge < one)
-                    Over(pixel, RGB(1, 1, 1), 0.80f);
+                    Over(pixel, RGB(1, 1, 1), active ? 0.80f : 0.70f);
                 else if (edge < 2 * one)
-                    Over(pixel, RGB(255, 255, 255), 0.79f);
+                    Over(pixel, RGB(255, 255, 255), active ? 0.79f : 0.59f);
             }
             Write(x, y, pixel);
         }
@@ -307,6 +285,8 @@ CabinetAeroSurface::Field(int top, BOOL focus, int separator)
 
                     Over(pixel, 133.0f * share, 133.0f * share, 133.0f * share, 0.57f * share);
                 }
+                else
+                    Over(pixel, 28.0f, 30.0f, 30.0f, 0.14f);
             }
             else if (rim == 1)
             {
@@ -346,14 +326,16 @@ Ramp(const COLORREF *colors, UINT count, float position)
     return Mix(colors[index], colors[index + 1], position - index);
 }
 
-static BOOL
-InArrow(float x, float y)
+/* Distance to the arrow of the Back button: a shaft and a round-ended chevron, zero inside */
+static float
+ArrowGap(float x, float y)
 {
     float ay = fabsf(y);
+    float over = max(0.0f, max(-4.18f - x, x - 6.93f)), rise = max(0.0f, ay - 1.54f);
+    float along = max(0.0f, min(4.64f, ((x + 4.79f) * 0.95f + ay) / 1.9025f));
+    float hx = x + 4.79f - 0.95f * along, hy = ay - along;
 
-    if (ay <= 1.7f && x >= -6.0f && x <= 7.6f)
-        return TRUE;
-    return x >= -7.6f + ay * 1.02f && x <= -2.6f + ay * 0.72f && ay <= 6.8f;
+    return min(sqrtf(over * over + rise * rise), max(0.0f, sqrtf(hx * hx + hy * hy) - 1.85f));
 }
 
 void
@@ -372,7 +354,7 @@ CabinetAeroSurface::Disc(float cx, float cy, BOOL enabled, BOOL left, int light)
         RGB(0x00, 0x78, 0xCE), RGB(0x07, 0x92, 0xE7), RGB(0x1C, 0xA6, 0xEF), RGB(0x2E, 0xB9, 0xF7), RGB(0x55, 0xDC, 0xFF),
         RGB(0x89, 0xFF, 0xFF), RGB(0x89, 0xFF, 0xFF)
     };
-    static const float Face[] = { 0.84f, 0.82f, 0.77f, 0.67f, 0.59f, 0.54f, 0.50f, 0.47f, 0.45f, 0.44f, 0.43f, 0.42f };
+    static const float Face[] = { 0.84f, 0.82f, 0.77f, 0.67f, 0.59f, 0.54f, 0.50f, 0.47f, 0.45f, 0.40f, 0.35f, 0.304f };
     float unit = 96.0f / m_Dpi;
 
     for (int y = 0; y < m_Height; y++)
@@ -390,23 +372,32 @@ CabinetAeroSurface::Disc(float cx, float cy, BOOL enabled, BOOL left, int light)
                 float r = sqrtf(dx * dx + dy * dy);
                 PIXEL pixel = back;
 
-                if (r >= 12.6f)
+                if (r >= 12.4f)
                 {
-                    if (r < 14.0f)
-                        Over(pixel, RGB(255, 255, 255), 0.22f * Smooth(-10.0f, 12.0f, dy) + 0.02f);
+                    if (r < (!left && dx > 0.0f && fabsf(dy) < 6.0f ? 14.7f : 13.9f))
+                    {
+                        float shade = 1.0f - Smooth(-11.0f, -6.0f, dy);
+
+                        if (left && dx < 0.0f)
+                            shade = max(shade, 1.0f - Smooth(2.0f, 9.5f, dy));
+                        Over(pixel, RGB(0, 0, 0), 0.20f * shade);
+                        if (!left && dx > 0.0f)
+                            Over(pixel, RGB(255, 255, 255), 0.15f * (1.0f - Smooth(3.0f, 6.0f, fabsf(dy))));
+                        Over(pixel, RGB(255, 255, 255), 0.30f * Smooth(9.0f, 12.5f, dy));
+                    }
                 }
                 else if (enabled)
                 {
-                    COLORREF face = dy < 0.0f ? Ramp(Upper, _countof(Upper), dy + 11.0f) :
-                                                Ramp(Lower, _countof(Lower), dy + (dx * dx) * 0.012f);
+                    COLORREF face = dy < 0.0f ? Ramp(Upper, _countof(Upper), dy + 10.2f) :
+                                                Ramp(Lower, _countof(Lower), dy - 0.8f + (dx * dx) * 0.012f);
 
                     if (r >= 11.5f)
                         face = dy < 0.0f ? Mix(RGB(0x46, 0x64, 0x96), RGB(0x29, 0x55, 0xB0), (dy + 12.0f) / 12.0f) :
                                            Mix(RGB(0x00, 0x20, 0x91), RGB(0x1C, 0x3C, 0x78), dy / 12.0f);
                     else if (r >= 10.2f && dy < 0.0f)
                         face = Mix(face, RGB(0xBD, 0xD4, 0xEC), 0.75f);
-                    if (r < 11.5f && InArrow(left ? dx : -dx, dy))
-                        face = dy < 1.0f ? RGB(255, 255, 255) : Mix(RGB(255, 255, 255), RGB(0xB4, 0xBC, 0xC4), (dy - 1.0f) / 6.0f);
+                    if (r < 11.5f && ArrowGap(left ? dx + 0.12f : -dx, dy - 0.78f) <= 0.0f)
+                        face = dy < 2.0f ? RGB(255, 255, 255) : Mix(RGB(255, 255, 255), RGB(0xB4, 0xBC, 0xC4), (dy - 2.0f) / 3.5f);
                     if (light)
                         face = Mix(face, light > 0 ? RGB(255, 255, 255) : RGB(0, 0, 0), 0.18f);
                     Over(pixel, face, 1.0f);
@@ -417,15 +408,22 @@ CabinetAeroSurface::Disc(float cx, float cy, BOOL enabled, BOOL left, int light)
                 {
                     if (dy < 0.0f)
                     {
-                        float at = max(0.0f, dy + 11.0f);
+                        float at = max(0.0f, dy + 10.2f);
                         int index = min((int)at, (int)_countof(Face) - 2);
 
                         Over(pixel, RGB(255, 255, 255), Lerp(Face[index], Face[index + 1], at - index));
                     }
                     else
-                        Over(pixel, RGB(255, 255, 255), 0.04f + 0.36f * Smooth(8.5f, 11.0f, dy));
-                    if (InArrow(left ? dx : -dx, dy))
-                        Over(pixel, RGB(255, 255, 255), dy < 0.0f ? 0.32f : 0.38f - 0.03f * dy);
+                    {
+                        Over(pixel, RGB(255, 255, 225), 0.01f + 0.053f * Smooth(1.0f, 4.0f, dy));
+                        Over(pixel, RGB(255, 255, 255), 0.30f * Smooth(8.1f, 11.0f, dy));
+                    }
+                    float gap = ArrowGap(-dx + 0.41f, dy - 0.31f);
+
+                    if (gap <= 0.0f)
+                        Over(pixel, RGB(255, 255, 255), dy < 0.0f ? 0.31f : 0.43f - 0.042f * dy);
+                    else
+                        Over(pixel, dx > 5.0f && dy < -1.2f ? RGB(75, 120, 140) : RGB(115, 115, 102), max(0.0f, 1.0f - gap / 3.73f) * (dy > -1.2f ? 0.19f : dx > 5.0f ? 0.13f : 0.085f));
                 }
                 sum.R += pixel.R / 16.0f;
                 sum.G += pixel.G / 16.0f;
@@ -452,20 +450,26 @@ CabinetAeroSurface::Travel(BOOL back, BOOL forward, BOOL recent, UINT hot, UINT 
         for (int x = 0; x < m_Width; x++)
         {
             float px = (m_Origin.x + x) * unit, py = (m_Origin.y + y) * unit - top;
-            float bend = 10.6f + 2.4f * powf(fabsf(px - 37.0f) / 14.0f, 2.0f), away = fabsf(py - 46.0f) - bend;
+            float bend = 9.9f + 2.4f * powf(fabsf(px - 37.0f) / 14.0f, 2.0f), away = fabsf(py - 46.2f) - bend;
+            float fade = 1.0f - Smooth(44.5f, 62.0f, px);
             PIXEL pixel = Read(x, y);
 
-            if (px < 23.0f || px > 51.0f || away > 1.5f)
+            if (px < 23.0f || px > 62.0f || away > 1.35f)
+                continue;
+            if (away > 0.0f && px > 53.0f)
                 continue;
             if (away > 0.0f)
-                Over(pixel, py < 46.0f ? RGB(0, 0, 0) : RGB(255, 255, 255), py < 46.0f ? 0.17f : 0.22f);
+                Over(pixel, py < 46.0f ? RGB(0, 0, 0) : RGB(255, 255, 255), (py < 46.0f ? 0.19f : 0.24f) * fade);
             else
-                Over(pixel, RGB(0, 0, 0), 0.05f);
+            {
+                Over(pixel, RGB(0, 0, 0), 0.083f * (1.0f - Smooth(45.0f, 54.0f, py)) * fade);
+                Over(pixel, RGB(255, 255, 255), 0.17f * Smooth(51.0f, 58.0f, py) * fade);
+            }
             Write(x, y, pixel);
         }
     }
-    Disc(23.0f, 46.5f + top, back, TRUE, pressed == 1 ? -1 : hot == 1);
-    Disc(51.0f, 46.5f + top, forward, FALSE, pressed == 2 ? -1 : hot == 2);
+    Disc(23.5f, 45.7f + top, back, TRUE, pressed == 1 ? -1 : hot == 1);
+    Disc(51.44f, 46.05f + top, forward, FALSE, pressed == 2 ? -1 : hot == 2);
     for (int y = 0; y < m_Height; y++)
     {
         for (int x = 0; x < m_Width; x++)

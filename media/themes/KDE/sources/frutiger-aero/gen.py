@@ -420,34 +420,87 @@ def caption_glyph(sheet, name, x, y):
     return text
 
 
-def caption_button(sheet, prefix, name, width, rows, colors, first, last, glyph):
+# Lines of the lit caption buttons, from the second row to the light line above the bottom one
+SEPARATOR = {"maximize": ("#7b848b", "#79838a", "#768088", "#727d86", "#6e7983", "#68747e", "#65727c", "#626f79", "#455867", "#425564",
+                          "#415565", "#435767", "#465869", "#475a6c", "#4b5e70", "#506274", "#58697a"),
+             "close": ("#936860", "#92655f", "#90615a", "#8f5c53", "#8e564e", "#894e45", "#884b41", "#86473c", "#781f11", "#761b0c",
+                       "#761c0d", "#751f11", "#752315", "#79271b", "#792c23", "#7d3328", "#863a2e")}
+SEPARATOR["restore"] = SEPARATOR["maximize"]
+
+
+def caption_button(sheet, prefix, name, width, rows, first, last, glyph):
     """One 20 pixel high button hanging from the top edge; the outer buttons end in a round corner and a light line"""
     x, y = 10, sheet.y
-    outer, dark, light, top = colors
+    lit, close = rows is not None, last
     left, right = (1 if first else 0), (width - 1 if last else width)
     edge = right - 1 if last else right
-
-    def shape(x0, x1, bottom, radius):
-        a, b = (radius if first else 0), (radius if last else 0)
-        return (f"M{num(x + x0)},{num(y)} L{num(x + x1)},{num(y)} L{num(x + x1)},{num(y + bottom - b)} "
-                f"L{num(x + x1 - b)},{num(y + bottom)} L{num(x + x0 + a)},{num(y + bottom)} L{num(x + x0)},{num(y + bottom - a)} Z")
-
     text = f'<rect x="{x}" y="{num(y)}" width="{width}" height="20" fill="none"/>'
-    text += f'<path d="{shape(0, width, 20, 4)} {shape(left, right, 19, 3)}" fill-rule="evenodd" {paint(outer)}/>'
-    text += f'<path d="{shape(left, right, 19, 3)} {shape(left + 1, edge, 18, 2)}" fill-rule="evenodd" {paint(dark)}/>'
-    text += f'<path d="{shape(left + 1, edge, 18, 2)} {shape(left + 2, edge - 1, 17, 1)}" fill-rule="evenodd" {paint(light)}/>'
-    for row, (a, b, c) in enumerate(rows or []):
+
+    def box(x0, y0, w, h, color):
+        nonlocal text
+        text += sheet.rect(x + x0, y + y0, w, h, paint(color))
+
+    outer = "#ffffffa8" if lit else "#ffffff60"
+    dark = ("#4b231b" if close else "#304251" if first else "#3b4854") if lit else "#0000005a"
+    inner = "#ffffff66" if lit else "#ffffff3a"
+    a, b = (4 if first else 0), (4 if last else 0)
+    if first:
+        box(0, 0, 1, 16, outer)
+    if last:
+        box(width - 1, 0, 1, 16, outer)
+    box(a, 19, width - a - b, 1, outer)
+    inside = left + 1
+    for row, stops in enumerate(rows or []):
         ident = f"g{len(sheet.defs) + 1}"
-        sheet.defs.append(f'<linearGradient id="{ident}" gradientUnits="userSpaceOnUse" x1="{x + left + 2}" y1="0" x2="{x + edge - 1}" y2="0">'
-                          f'<stop offset="0" stop-color="{a}"/><stop offset="0.4" stop-color="{b}"/>'
-                          f'<stop offset="0.6" stop-color="{b}"/><stop offset="1" stop-color="{c}"/></linearGradient>')
-        text += sheet.rect(x + left + 2, y + 1 + row, edge - left - 3, 1, f'fill="url(#{ident})"')
-    text += sheet.rect(x, y, width, 1, paint(top))
+        sheet.defs.append(f'<linearGradient id="{ident}" gradientUnits="userSpaceOnUse" x1="{x + inside + 1}" y1="0" x2="{x + edge - 1}" y2="0">'
+                          f'<stop offset="0" stop-color="{stops[0]}"/><stop offset="0.4" stop-color="{stops[1]}"/>'
+                          f'<stop offset="0.6" stop-color="{stops[1]}"/><stop offset="1" stop-color="{stops[2]}"/></linearGradient>')
+        skip = max(0, row - 14)
+        text += sheet.rect(x + inside + (skip if first else 0), y + 1 + row, edge - inside - (skip if first else 0) - (skip if last else 0),
+                           2 if row == 15 else 1, f'fill="url(#{ident})"')
+    line = ("#ffffff66", "#ffffff88", "#ffffff66")[1 if name in SEPARATOR and not close else 0] if lit else inner
+    box(inside, 1, 1, 15 if first else 16, line)
+    box(edge - 1, 1, 1, 15 if last else 16, ("#ffffff58" if lit else inner))
+    box(inside + (2 if first else 0), 17, edge - inside - (2 if first else 0) - (2 if last else 0), 1, "#ffffff80" if lit else inner)
+    if first:
+        box(left, 1, 1, 15, dark)
+    elif lit:
+        for row, color in enumerate(SEPARATOR[name]):
+            box(left, 1 + row, 1, 1, color)
+    else:
+        box(left, 1, 1, 17, "#0000003c")
+    if last:
+        box(edge, 1, 1, 15, dark)
+    box(left + (3 if first else 0), 18, right - left - (3 if first else 0) - (3 if last else 0), 1, dark)
+    for on, at, step in ((first, 0, 1), (last, width - 1, -1)):
+        if on:
+            for dx, dy, color in CAPTION_CORNER[("close" if close else "plain") if lit else "quiet"]:
+                box(at + step * dx, dy, 1, 1, color)
+    box(0, 0, width, 1, "#fffffff8" if lit else "#ffffffa4")
+    if first or not lit:
+        box(left, 0, 1, 1, "#00000060" if not lit else "#5c5f62")
+    if not first and lit:
+        box(left, 0, 1, 1, "#966e65" if close else "#919294")
+    if last:
+        box(edge, 0, 1, 1, "#5c4844" if lit else "#00000060")
     if glyph:
         text += caption_glyph(sheet, glyph, *{"minimize": (x + 10, y + 5), "maximize": (x + 8, y + 5), "restore": (x + 8, y + 5),
                                               "close": (x + 19, y + 5)}[glyph])
     sheet.add(f'<g id="{prefix}center">{text}</g>')
     sheet.y += 24
+
+
+# Pixels of the round outer corner: distance from the outer end, row and colour
+CAPTION_CORNER = {
+    "plain": ((0, 16, "#ffffff80"), (0, 17, "#ffffff30"), (1, 16, "#5a758a"), (2, 16, "#647482"), (3, 16, "#a7bed4"), (1, 17, "#b6c7d5"),
+              (2, 17, "#334554"), (3, 17, "#5d6e7d"), (1, 18, "#ffffff30"), (2, 18, "#ffffff88"), (3, 18, "#5c7a92"), (2, 19, "#ffffff38"),
+              (3, 19, "#ffffff88")),
+    "close": ((0, 16, "#ffffffa8"), (0, 17, "#ffffff38"), (1, 16, "#785454"), (2, 16, "#9a8d93"), (3, 16, "#c59d9b"), (1, 17, "#c1ced9"),
+              (2, 17, "#4b2b27"), (3, 17, "#95878b"), (1, 18, "#ffffff30"), (2, 18, "#ffffff88"), (3, 18, "#875853"), (2, 19, "#ffffff38"),
+              (3, 19, "#ffffffa8")),
+    "quiet": ((0, 16, "#ffffff60"), (0, 17, "#ffffff48"), (1, 16, "#0000001a"), (2, 16, "#00000048"), (3, 16, "#ffffff30"), (1, 17, "#ffffff24"),
+              (2, 17, "#00000054"), (3, 17, "#ffffff30"), (1, 18, "#ffffff1a"), (2, 18, "#ffffff48"), (3, 18, "#00000038"), (2, 19, "#ffffff1a"),
+              (3, 19, "#ffffff60"))}
 
 
 def aurorae():
@@ -466,15 +519,13 @@ def aurorae():
     for name, width in widths.items():
         sheet = Sheet()
         close = name == "close"
-        lines = ("#ffffffa8", "#4f3022" if close else "#304251", "#ffffff99", "#ffffffee")
-        quiet = ("#ffffff60", "#0000005a", "#ffffff40", "#ffffff40")
         glyph = None if name == "help" else name
-        faces = {"active": FACE_CLOSE if close else FACE, "hover": face(CLOSE_HOT if close else CONTROL_HOT),
+        rest = FACE_CLOSE if close else FACE if name == "minimize" else [(row[2],) * 3 for row in FACE]
+        faces = {"active": rest, "hover": face(CLOSE_HOT if close else CONTROL_HOT),
                  "pressed": face(CLOSE_PRESSED if close else CONTROL_PRESSED), "inactive": None, "deactivated": None}
         faces["hover-inactive"], faces["pressed-inactive"] = faces["hover"], faces["pressed"]
         for state, rows in faces.items():
-            caption_button(sheet, state + "-", name, width, rows, lines if rows else quiet, name in ("minimize", "help"),
-                           close, glyph)
+            caption_button(sheet, state + "-", name, width, rows, name in ("minimize", "help"), close, glyph)
             if glyph:
                 continue
             source = (ROOT / glyphs / "aero-caption" / f"{name}.svg").read_text(encoding="utf-8")

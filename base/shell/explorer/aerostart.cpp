@@ -11,6 +11,7 @@
 #include <math.h>
 #include <dwmapi.h>
 #include <shellframe.h>
+#include <libernt/aerolight.h>
 #include <libernt/dwmframe.h>
 
 #define AS_WIDTH 411
@@ -60,14 +61,29 @@ struct ASSTOP
 {
     INT Y;
     BYTE Level;
+    BYTE Light;
+    BYTE Tint[3];
 };
 
-/* The share of the desktop left visible through the glass, from the top of the menu to its bottom. */
+/* From the top of the menu to its bottom: the share of the desktop the glass lets through, the share of the reflections in
+   percent and the colour the glass adds. */
 static const ASSTOP g_AsGlass[] =
 {
-    { 0, 176 }, { 24, 157 }, { 48, 146 }, { 72, 127 }, { 96, 114 }, { 120, 104 }, { 144, 97 }, { 168, 91 },
-    { 192, 86 }, { 216, 83 }, { 240, 83 }, { 264, 85 }, { 288, 91 }, { 312, 99 }, { 336, 108 }, { 360, 119 },
-    { 384, 132 }, { 408, 150 }, { 432, 172 }, { 456, 201 }, { 470, 224 }, { 475, 226 }
+    { 0, 147, 69, { 14, 17, 24 } }, { 12, 141, 68, { 14, 18, 25 } }, { 24, 132, 67, { 14, 18, 26 } },
+    { 48, 115, 53, { 15, 20, 28 } }, { 72, 89, 46, { 15, 23, 32 } }, { 96, 74, 40, { 15, 24, 33 } },
+    { 120, 64, 35, { 16, 25, 35 } }, { 156, 50, 29, { 16, 27, 37 } }, { 192, 40, 25, { 16, 28, 39 } },
+    { 228, 36, 25, { 16, 28, 39 } }, { 264, 39, 28, { 16, 28, 38 } }, { 300, 50, 33, { 16, 26, 36 } },
+    { 336, 66, 39, { 16, 25, 34 } }, { 360, 79, 42, { 16, 24, 33 } }, { 384, 92, 43, { 16, 23, 32 } },
+    { 408, 110, 48, { 17, 22, 30 } }, { 432, 142, 48, { 18, 21, 28 } }, { 444, 155, 54, { 18, 21, 27 } },
+    { 456, 168, 59, { 19, 19, 25 } }, { 466, 175, 56, { 19, 20, 26 } }, { 475, 181, 52, { 19, 22, 30 } }
+};
+
+/* The Shut down button by rows of 22: white and black on its face and black on its outline, in percent. */
+static const struct { BYTE White; BYTE Black; BYTE Line; } g_AsButton[] =
+{
+    { 0, 0, 30 }, { 70, 2, 16 }, { 50, 4, 28 }, { 42, 5, 33 }, { 37, 6, 33 }, { 33, 9, 33 }, { 30, 9, 34 }, { 26, 9, 37 },
+    { 22, 14, 42 }, { 18, 15, 46 }, { 12, 17, 52 }, { 0, 17, 65 }, { 0, 13, 51 }, { 0, 12, 47 }, { 0, 12, 43 }, { 0, 10, 38 },
+    { 0, 9, 33 }, { 0, 7, 32 }, { 0, 6, 31 }, { 4, 0, 26 }, { 37, 0, 14 }, { 0, 0, 30 }
 };
 
 static const struct
@@ -263,18 +279,19 @@ public:
         }
     }
 
-    static INT GlassLevel(INT y)
+    static VOID GlassAt(INT y, float *Values)
     {
-        for (SIZE_T i = 1; i < _countof(g_AsGlass); i++)
-        {
-            if (y <= g_AsGlass[i].Y)
-            {
-                const ASSTOP &a = g_AsGlass[i - 1], &b = g_AsGlass[i];
+        SIZE_T i = 1;
+        float t;
 
-                return a.Level + (b.Level - a.Level) * (y - a.Y) / (b.Y - a.Y);
-            }
-        }
-        return g_AsGlass[_countof(g_AsGlass) - 1].Level;
+        while (i < _countof(g_AsGlass) - 1 && y > g_AsGlass[i].Y)
+            i++;
+        const ASSTOP &a = g_AsGlass[i - 1], &b = g_AsGlass[i];
+        t = min(1.0f, (float)(y - a.Y) / (b.Y - a.Y));
+        Values[0] = a.Level + (b.Level - a.Level) * t;
+        Values[1] = (a.Light + (b.Light - a.Light) * t) / 100.0f;
+        for (INT c = 0; c < 3; c++)
+            Values[2 + c] = a.Tint[c] + (b.Tint[c] - a.Tint[c]) * t;
     }
 
     VOID PaintGlass()
@@ -286,25 +303,29 @@ public:
         InflateRect(&rcInner, -1, -1);
         for (INT y = rcInner.top; y < rcInner.bottom; y++)
         {
-            INT Level = GlassLevel(MulDiv(y - rcBody.top, 96, m_Dpi)), Alpha = 255 - Level;
+            float Glass[5];
 
+            GlassAt(MulDiv(y - rcBody.top, 96, m_Dpi), Glass);
             for (INT x = rcInner.left; x < rcInner.right; x++)
             {
-                INT Light = ShellAeroStreak(m_Origin.x + x, m_Origin.y + y, m_Screen.cx, m_Screen.cy) * 3 / 8 * Level * Level /
-                            (255 * 255);
+                float Light = Glass[1] * AeroLight((m_Origin.x + x) * 1024.0f / max(1, m_Screen.cx),
+                                                   (m_Origin.y + y) * 768.0f / max(1, m_Screen.cy),
+                                                   (m_Origin.x + Sc(AS_WIDTH) / 2) * 1024.0f / max(1, m_Screen.cx));
+                float Share = Cover(rcInner, Radius - 1, x, y, TRUE) / 255.0f;
+                ULONG Pixel = (ULONG)((255.0f - Glass[0]) * Share + 0.5f) << 24;
 
-                Over(x, y, RGB(12, 5, 5), Alpha * Cover(rcInner, Radius - 1, x, y, TRUE) / 255);
-                if (Light > 0)
-                    Over(x, y, RGB(255, 255, 255), Light);
+                for (INT c = 0; c < 3; c++)
+                    Pixel |= (ULONG)((Glass[2 + c] + Light) * Share + 0.5f) << (16 - 8 * c);
+                m_Bits[(SIZE_T)y * Sc(AS_WIDTH) + x] = Pixel;
             }
         }
         Outline(rcBody, Radius, RGB(5, 0, 0), 178, TRUE);
         Outline(rcInner, Radius - 1, RGB(255, 255, 255), 66, TRUE);
 
         rc = Box(7, 7, 261, 469);
-        Outline(rc, Sc(5), RGB(255, 255, 255), 60);
+        Outline(rc, Sc(6), RGB(255, 255, 255), 60);
         InflateRect(&rc, -1, -1);
-        Outline(rc, Sc(4), RGB(66, 70, 72), 150);
+        Outline(rc, Sc(5), RGB(66, 70, 72), 150);
         InflateRect(&rc, -1, -1);
         Fill(rc, Sc(3), RGB(255, 255, 255), RGB(255, 255, 255));
         rc.top = Sc(422 + AS_OVERHANG);
@@ -327,8 +348,7 @@ public:
         rc = Box(274, 258, 398, 259);
         Fill(rc, 0, RGB(255, 255, 255), RGB(255, 255, 255), 28, 28);
 
-        PaintButton(Box(267, 434, 339, 456), ASK_SHUTDOWN);
-        PaintButton(Box(338, 434, 361, 456), ASK_ARROW);
+        PaintButtons(Box(267, 434, 361, 456), Sc(338));
 
         for (SIZE_T i = 0; i < m_Rows.GetCount(); i++)
         {
@@ -360,24 +380,48 @@ public:
         Outline(rc, 0, RGB(90, 97, 101), 255);
     }
 
-    VOID PaintButton(RECT rc, ASKIND Kind)
+    BOOL IsHot(ASKIND Kind) const
     {
-        BOOL bHot = m_Hot >= 0 && m_Hot < (INT)m_Rows.GetCount() && m_Rows[m_Hot].Kind == Kind;
-        INT Middle = (rc.top + rc.bottom) / 2;
-        RECT rcHalf;
+        return m_Hot >= 0 && m_Hot < (INT)m_Rows.GetCount() && m_Rows[m_Hot].Kind == Kind;
+    }
 
-        Outline(rc, Sc(2), RGB(0, 0, 0), 96);
-        InflateRect(&rc, -1, -1);
-        rcHalf = rc;
-        rcHalf.bottom = Middle;
-        Fill(rcHalf, 0, RGB(255, 255, 255), RGB(255, 255, 255), bHot ? 170 : 132, bHot ? 80 : 40);
-        rcHalf.top = Middle;
-        rcHalf.bottom = rc.bottom;
-        Fill(rcHalf, 0, RGB(255, 255, 255), RGB(255, 255, 255), bHot ? 36 : 2, bHot ? 72 : 18);
-        Outline(rc, Sc(1), RGB(255, 255, 255), 84);
-        rc.bottom = rc.top + 1;
-        InflateRect(&rc, -1, 0);
-        Fill(rc, 0, RGB(255, 255, 255), RGB(255, 255, 255), 90, 90);
+    VOID PaintButtons(const RECT &rc, INT Split)
+    {
+        INT One = max(1, Sc(1)), Height = rc.bottom - rc.top, Rows = _countof(g_AsButton);
+
+        for (INT y = rc.top; y < rc.bottom; y++)
+        {
+            INT Row = min(Rows - 1, (y - rc.top) * Rows / max(1, Height));
+
+            for (INT x = rc.left; x < rc.right; x++)
+            {
+                BOOL Hot = IsHot(x < Split ? ASK_SHUTDOWN : ASK_ARROW);
+                INT Left = (x < Split ? x - rc.left : x - Split) / One, Right = ((x < Split ? Split : rc.right - One) - 1 - x) / One;
+                INT End = min(x - rc.left, rc.right - 1 - x) / One, Edge = min(Left - 1, Right);
+
+                if (Row == 0 || Row == Rows - 1)
+                {
+                    Over(x, y, RGB(0, 0, 0), End ? 77 : 38);
+                    continue;
+                }
+                if (End == 0 || (x >= Split && x < Split + One))
+                {
+                    Over(x, y, RGB(0, 0, 0), g_AsButton[Row].Line * 255 / 100);
+                    continue;
+                }
+                if (End == 1 && (Row == 1 || Row == Rows - 2))
+                {
+                    Over(x, y, RGB(255, 255, 255), 38);
+                    continue;
+                }
+                Over(x, y, RGB(0, 0, 0), g_AsButton[Row].Black * 255 / 100);
+                Over(x, y, RGB(255, 255, 255), g_AsButton[Row].White * 255 / 100);
+                if (Row > 1 && Row < Rows - 2)
+                    Over(x, y, RGB(255, 255, 255), Edge == 0 ? 71 : Edge == 1 ? 15 : 0);
+                if (Hot)
+                    Over(x, y, RGB(170, 220, 255), 56);
+            }
+        }
     }
 
     VOID Text(HDC hdc, PCWSTR psz, RECT rc, COLORREF Color, UINT Flags = DT_LEFT)
@@ -947,6 +991,8 @@ public:
         ShowWindow(SW_SHOWNOACTIVATE);
         ::SetForegroundWindow(m_hWnd);
         ::SetFocus(m_hwndEdit);
+        if (m_hwndTray)
+            SetWindowPos(m_hwndTray, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         return S_OK;
     }
 

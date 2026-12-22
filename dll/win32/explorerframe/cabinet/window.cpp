@@ -754,6 +754,7 @@ void
 CCabinetWindow::ExtendFrame()
 {
     MARGINS margins = { 0, 0, ClientCaption() ? TabStripHeight() : 0, 0 };
+    COLORREF outline = m_Aero ? DWMWA_COLOR_NONE : DWMWA_COLOR_DEFAULT;
 
     if (m_Spec && ClientCaption())
     {
@@ -768,6 +769,7 @@ CCabinetWindow::ExtendFrame()
     }
 
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
+    DwmSetWindowAttribute(m_hwnd, DWMWA_BORDER_COLOR, &outline, sizeof(outline));
 }
 
 BOOL
@@ -5095,6 +5097,27 @@ CCabinetWindow::ShowMoreMenu()
     UpdateStatus();
 }
 
+BOOL
+CCabinetWindow::SelectNavigationParent(IShellItem *item)
+{
+    IShellItem *parent = NULL;
+    BOOL found = FALSE;
+
+    item->AddRef();
+    while (!found && SUCCEEDED(item->GetParent(&parent)) && parent)
+    {
+        NSTCITEMSTATE state = NSTCIS_NONE;
+
+        item->Release();
+        item = parent;
+        parent = NULL;
+        found = SUCCEEDED(m_Navigation->GetItemState(item, NSTCIS_SELECTED, &state)) &&
+                SUCCEEDED(m_Navigation->SetItemState(item, NSTCIS_SELECTED, NSTCIS_SELECTED));
+    }
+    item->Release();
+    return found;
+}
+
 void
 CCabinetWindow::SyncNavigationPane()
 {
@@ -5116,7 +5139,7 @@ CCabinetWindow::SyncNavigationPane()
             if (first && TreeView_GetFirstVisible(tree) != first)
                 TreeView_Select(tree, first, TVGN_FIRSTVISIBLE);
         }
-        else
+        else if (!m_Aero || !SelectNavigationParent(item))
         {
             IShellItemArray *selected = NULL;
             IShellItem *current = NULL;

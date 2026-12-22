@@ -207,6 +207,7 @@ private:
     void WatchDrives();
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
+    BOOL SelectNavigationParent(IShellItem *item);
     void WatchFolder();
     void UpdateDetails();
     void ShowTabMenu(int index, POINT screen);

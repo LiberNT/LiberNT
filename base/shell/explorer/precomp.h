@@ -166,7 +166,6 @@ VOID ShellAeroPaintTask(HDC hdc, const RECT *prc, INT Dpi, INT Layers, BOOL Acti
 VOID ShellAeroPaintMagnifier(HDC hdc, INT Left, INT Top, INT Dpi);
 VOID ShellAeroPaintArrow(HDC hdc, const RECT *prc, INT Dpi, BOOL Down);
 VOID ShellAeroPaintPlay(HDC hdc, INT x, INT Middle, INT Dpi);
-INT ShellAeroStreak(INT x, INT y, INT ScreenWidth, INT ScreenHeight);
 VOID ShellPlasmaBlurBehind(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders);
 HBITMAP ShellComposePlasmaDialog(HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders,
                                  PFN_SHELL_PLASMA_CONTENT pfnContent, PVOID Context);
