@@ -396,7 +396,7 @@ static void TestShapes(ID3D12Device *Device)
     const BOOL Software = d3d12_test_is_software(Device);
     UINT Missing = 0;
 
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &Options, sizeof(Options));
+    ok(Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &Options, sizeof(Options)) == S_OK, "options\n");
     for (UINT Index = 0; Index < ARRAYSIZE(Shapes); Index++)
     {
         const D3D12_RESOURCE_DESC Desc = { (D3D12_RESOURCE_DIMENSION)Shapes[Index].Dimension, Shapes[Index].Alignment, Shapes[Index].Width, Shapes[Index].Height,
@@ -427,12 +427,31 @@ static void TestShapes(ID3D12Device *Device)
             Missing++;
             continue;
         }
+        if (Texture && Verdict != Refused && Desc.Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR && (Desc.Flags & (TARGET | ACCESS))
+                && !Options.CrossAdapterRowMajorTextureSupported && !Software)
+        {
+            Missing++;
+            continue;
+        }
+        /* A cross-adapter resource has simultaneous access, which depth stencil resources do not support. */
+        if (!Software && (Desc.Flags & DEPTH) && (Desc.Flags & CROSS) && Verdict != Refused)
+        {
+            Missing++;
+            continue;
+        }
+        if (Desc.Format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP && (Desc.Flags & ACCESS)
+                && (Support[Desc.Format] & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW))
+        {
+            Missing++;
+            continue;
+        }
         if (Desc.Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE && Verdict == Refused
                 && (!Options.TiledResourcesTier || Options.TiledResourcesTier > D3D12_TILED_RESOURCES_TIER_3))
             continue;
         Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
-        ok((Info.SizeInBytes != ~0ull) == (Verdict != Refused), "shape %u (%u: %I64u x %u x %u, %u levels, format %u): size %#I64x\n", Index, Desc.Dimension,
-           Desc.Width, Desc.Height, Desc.DepthOrArraySize, Desc.MipLevels, Desc.Format, Info.SizeInBytes);
+        ok((Info.SizeInBytes != ~0ull) == (Verdict != Refused), "shape %u (%u: %I64u x %u x %u, %u levels, format %u, %u samples, quality %u, layout %u, flags %#x, alignment %#I64x): size %#I64x\n",
+           Index, Desc.Dimension, Desc.Width, Desc.Height, Desc.DepthOrArraySize, Desc.MipLevels, Desc.Format, Desc.SampleDesc.Count, Desc.SampleDesc.Quality,
+           Desc.Layout, Desc.Flags, Desc.Alignment, Info.SizeInBytes);
         if (Verdict != Refused && Desc.Alignment)
             ok(Info.Alignment == Desc.Alignment, "shape %u: alignment %#I64x, expected %#I64x\n", Index, Info.Alignment, Desc.Alignment);
         Hr = Device->CreateCommittedResource(&Heap, HeapFlags, &Desc, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource), (void **)&Resource);
