@@ -34,11 +34,14 @@ list(APPEND SOURCE
     DeviceDisablePersist.c
     DevicePowerOnDisable.c
     DeviceRemoveVeto.c
+    DeviceSafeRemoval.c
+    DeviceSurpriseRemoval.c
     GenericButtonStart.c
     HostBridgeStart.c
     InboxClasses.c
     InboxAudioIncludes.c
     InboxDriverDate.c
+    InboxIdeControllers.c
     InboxNetworkAdapters.c
     InstallCatalog.c
     InterruptAffinityPolicy.c
@@ -57,6 +60,7 @@ list(APPEND SOURCE
     ProcessorDeviceIds.c
     SoftwareBusRestart.c
     SetupCommitFileQueue.c
+    UsbCyclePort.c
     SetupDiInstallClassExA.c
     SetupDiInterfaceSubkeys.c
     SetupDiOpenDeviceInterface.c
@@ -66,6 +70,7 @@ list(APPEND SOURCE
     SetupInstallRegisterDlls.c
     AddRegRegistryView.c
     SetupInstallServicesFromInfSectionEx.c
+    SetupOpenAppendInfFile.c
     RamdiskBus.c
     ReenumerateFlags.c
     ServiceFilterNoLegacyNode.c

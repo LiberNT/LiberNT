@@ -307,6 +307,26 @@ static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWOR
     return status;
 }
 
+#ifdef __LIBERNT__
+static BOOL is_same_key( HANDLE key1, HANDLE key2 )
+{
+    char buffer1[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    char buffer2[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    KEY_NAME_INFORMATION *info1 = (KEY_NAME_INFORMATION *)buffer1;
+    KEY_NAME_INFORMATION *info2 = (KEY_NAME_INFORMATION *)buffer2;
+    UNICODE_STRING name1, name2;
+    ULONG len;
+
+    if (NtQueryKey( key1, KeyNameInformation, info1, sizeof(buffer1), &len )) return FALSE;
+    if (NtQueryKey( key2, KeyNameInformation, info2, sizeof(buffer2), &len )) return FALSE;
+    name1.Buffer = info1->Name;
+    name1.Length = name1.MaximumLength = info1->NameLength;
+    name2.Buffer = info2->Name;
+    name2.Length = name2.MaximumLength = info2->NameLength;
+    return RtlEqualUnicodeString( &name1, &name2, TRUE );
+}
+#endif
+
 static NTSTATUS open_wow6432node_parent( HKEY *retkey, HKEY root, DWORD options, ACCESS_MASK access )
 {
     char buffer[256], *buf_ptr = buffer;
@@ -389,6 +409,11 @@ static NTSTATUS open_key( HKEY *retkey, HKEY root, UNICODE_STRING *name, DWORD o
         {
             subkey_root = root;
             status = STATUS_SUCCESS;
+        }
+        else if (subkey_root != root && is_same_key( subkey_root, root ))
+        {
+            NtClose( subkey_root );
+            subkey_root = root;
         }
 #endif
     }
@@ -1581,7 +1606,11 @@ static LSTATUS RegSetValueExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD re
     {
         LPCWSTR str = (LPCWSTR)data;
         /* if user forgot to count terminating null, add it (yes NT does this) */
+#ifdef __LIBERNT__
+        if (!(count % sizeof(WCHAR)) && str[count / sizeof(WCHAR) - 1] && !str[count / sizeof(WCHAR)])
+#else
         if (str[count / sizeof(WCHAR) - 1] && !str[count / sizeof(WCHAR)])
+#endif
             count += sizeof(WCHAR);
     }
 #ifdef __LIBERNT__
@@ -2343,6 +2372,11 @@ static void apply_restrictions( DWORD dwFlags, DWORD dwType, DWORD cbData, PLONG
     {
         DWORD dwMask = 0;
 
+#ifdef __LIBERNT__
+        if ((dwFlags & RRF_RT_ANY) == RRF_RT_ANY)
+            return;
+#endif
+
         switch (dwType)
         {
         case REG_NONE: dwMask = RRF_RT_REG_NONE; break;
@@ -2374,6 +2408,40 @@ static void apply_restrictions( DWORD dwFlags, DWORD dwType, DWORD cbData, PLONG
     }
 }
 
+
+#ifdef __LIBERNT__
+static LONG finish_string_value( DWORD type, WCHAR *buf, DWORD raw, void *data, DWORD capacity, DWORD *size )
+{
+    DWORD count = raw / sizeof(WCHAR);
+    DWORD wanted = (type == REG_MULTI_SZ) ? 2 : 1;
+    DWORD nuls = 0;
+    DWORD fixed = raw;
+
+    while (nuls < wanted && nuls < count && !buf[count - 1 - nuls])
+        nuls++;
+
+    if (nuls < wanted)
+    {
+        for (fixed = count * sizeof(WCHAR); nuls < wanted; nuls++)
+        {
+            buf[fixed / sizeof(WCHAR)] = 0;
+            fixed += sizeof(WCHAR);
+        }
+    }
+
+    if (data && raw <= capacity)
+    {
+        *size = fixed;
+        if (fixed > capacity)
+            return ERROR_MORE_DATA;
+        CopyMemory(data, buf, fixed);
+        return ERROR_SUCCESS;
+    }
+
+    *size = raw + wanted * sizeof(WCHAR);
+    return data ? ERROR_MORE_DATA : ERROR_SUCCESS;
+}
+#endif
 
 /******************************************************************************
  * RegGetValueW   (kernelbase.@)
@@ -2442,15 +2510,23 @@ LSTATUS WINAPI RegGetValueW( HKEY hKey, LPCWSTR pszSubKey, LPCWSTR pszValue,
     /* If the value is a string, we need to read in the whole value to be able
      * to know exactly how many bytes are needed after expanding the string and
      * ensuring that it is null-terminated. */
+#ifdef __LIBERNT__
+    if (is_string(dwType) && (ret == ERROR_MORE_DATA || ret == ERROR_SUCCESS))
+#else
     if (is_string(dwType) &&
         (ret == ERROR_MORE_DATA ||
          (ret == ERROR_SUCCESS && dwType == REG_EXPAND_SZ && !(dwFlags & RRF_NOEXPAND)) ||
          (ret == ERROR_SUCCESS && (cbData < sizeof(WCHAR) || (pvData && *((WCHAR *)pvData + cbData / sizeof(WCHAR) - 1))))))
+#endif
     {
         do {
             HeapFree(GetProcessHeap(), 0, pvBuf);
 
+#ifdef __LIBERNT__
+            pvBuf = HeapAlloc(GetProcessHeap(), 0, cbData + 2 * sizeof(WCHAR));
+#else
             pvBuf = HeapAlloc(GetProcessHeap(), 0, cbData + sizeof(WCHAR));
+#endif
             if (!pvBuf)
             {
                 ret = ERROR_NOT_ENOUGH_MEMORY;
@@ -2469,6 +2545,14 @@ LSTATUS WINAPI RegGetValueW( HKEY hKey, LPCWSTR pszSubKey, LPCWSTR pszValue,
             }
         } while (ret == ERROR_MORE_DATA);
 
+#ifdef __LIBERNT__
+        if (ret == ERROR_SUCCESS && is_string(dwType) &&
+            (dwType != REG_EXPAND_SZ || (dwFlags & RRF_NOEXPAND)))
+        {
+            ret = finish_string_value(dwType, pvBuf, cbData, pvData, pvData ? *pcbData : 0, &cbData);
+        }
+        else
+#endif
         if (ret == ERROR_SUCCESS)
         {
             /* Ensure null termination */

@@ -202,6 +202,11 @@ public:
             m_Window->OnNavigationItem(item, FALSE);
         else if ((click & NSTCECT_BUTTON) == NSTCECT_MBUTTON)
             m_Window->OnNavigationItem(item, TRUE);
+        else if ((click & NSTCECT_BUTTON) == NSTCECT_RBUTTON)
+        {
+            m_Window->ShowNavigationMenu(item);
+            return S_OK;
+        }
         return S_FALSE;
     }
 
@@ -303,8 +308,9 @@ public:
 
     STDMETHODIMP ItemPostPaint(HDC hdc, RECT *prc, NSTCCUSTOMDRAW *item) override
     {
-        if (m_Window && prc)
-            m_Window->PaintNavigationItem(hdc, *prc, item);
+        UNREFERENCED_PARAMETER(hdc);
+        UNREFERENCED_PARAMETER(prc);
+        UNREFERENCED_PARAMETER(item);
         return S_OK;
     }
 
