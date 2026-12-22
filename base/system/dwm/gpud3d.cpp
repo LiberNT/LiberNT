@@ -2885,6 +2885,12 @@ DwmD3dPreparing(void)
     return DwmGpuPrepareRunning(&State.Prepare);
 }
 
+BOOL
+DwmD3dWaitPrepared(HANDLE Stop)
+{
+    return DwmGpuPrepareWait(&State.Prepare, Stop);
+}
+
 static BOOL
 FinishPrepare(void)
 {
