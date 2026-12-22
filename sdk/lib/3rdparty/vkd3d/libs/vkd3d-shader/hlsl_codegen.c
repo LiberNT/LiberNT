@@ -6833,9 +6833,10 @@ static unsigned int get_available_writemask(const struct register_allocator *all
                 writemask = 0;
             if (allocation->clip_cull != clip_cull)
                 writemask = 0;
-            /* Only linear distances share a register. */
+#ifdef __LIBERNT__
             if (clip_cull && mode != VKD3DSIM_LINEAR && mode != VKD3DSIM_NONE)
                 writemask = 0;
+#endif
         }
 
         if (!writemask)
@@ -7882,6 +7883,7 @@ static void allocate_semantic_register(struct hlsl_ctx *ctx, struct hlsl_ir_var 
         if (version.major >= 4 && !special_interpolation)
             mode = get_interpolation_mode(&version, var->data_type, var->storage_modifiers);
 
+#ifdef __LIBERNT__
         if (clip_cull && version.type == VKD3D_SHADER_TYPE_PIXEL && mode != VKD3DSIM_LINEAR
                 && mode != VKD3DSIM_LINEAR_CENTROID && mode != VKD3DSIM_LINEAR_SAMPLE)
         {
@@ -7889,6 +7891,7 @@ static void allocate_semantic_register(struct hlsl_ctx *ctx, struct hlsl_ir_var 
                     "Semantic '%s' requires linear interpolation.", var->semantic.name);
             return;
         }
+#endif
 
         var->regs[HLSL_REGSET_NUMERIC] = allocate_register(ctx, allocator, reg_size,
                 component_count, mode, var->force_align, vip_allocation, clip_cull);
