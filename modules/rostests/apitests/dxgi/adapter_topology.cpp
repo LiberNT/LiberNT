@@ -25,6 +25,7 @@ typedef struct _KMT_ADAPTER
 {
     LUID Luid;
     D3DKMT_ADAPTERTYPE Type;
+    BOOL Paired;
 } KMT_ADAPTER;
 
 static BOOL LuidEqual(const LUID *A, const LUID *B)
@@ -38,6 +39,7 @@ static UINT GetKmtAdapters(KMT_ADAPTER *Kmt)
     D3DKMT_ENUMADAPTERS2 Enum = {};
     D3DKMT_QUERYADAPTERINFO Query = {};
     D3DKMT_CLOSEADAPTER Close = {};
+    D3DKMT_ADAPTERTYPE Partner;
     UINT i, Count = 0;
 
     Enum.NumAdapters = MAX_ADAPTERS;
@@ -51,7 +53,13 @@ static UINT GetKmtAdapters(KMT_ADAPTER *Kmt)
         Query.pPrivateDriverData = &Kmt[Count].Type;
         Query.PrivateDriverDataSize = sizeof(Kmt[Count].Type);
         if (D3DKMTQueryAdapterInfo(&Query) >= 0)
+        {
+            Query.Type = KMTQAITYPE_ADAPTERTYPE_RENDER;
+            Query.pPrivateDriverData = &Partner;
+            Partner = {};
+            Kmt[Count].Paired = D3DKMTQueryAdapterInfo(&Query) >= 0 && Partner.RenderSupported;
             Kmt[Count++].Luid = Info[i].AdapterLuid;
+        }
         Close.hAdapter = Info[i].hAdapter;
         D3DKMTCloseAdapter(&Close);
     }
@@ -338,6 +346,48 @@ static void CheckDisplayOnlyIdentity(IDXGIFactory1 *Factory, const KMT_ADAPTER *
     trace("%u display-only adapter(s) checked\n", Checked);
 }
 
+static void CheckSoftwareOnlyList(IDXGIFactory1 *Factory, const KMT_ADAPTER *Kmt, UINT Count, const LUID *Render,
+                                  const LUID *Owner)
+{
+    BOOL Seen[MAX_ADAPTERS] = {};
+    IDXGIAdapter1 *Adapter;
+    DXGI_ADAPTER_DESC1 Desc;
+    HRESULT hr;
+    UINT i, k;
+
+    winetest_push_context("software only");
+    for (i = 0; i < Count; ++i)
+    {
+        hr = Factory->EnumAdapters1(i, &Adapter);
+        ok(hr == S_OK, "adapter %u of %u: %#lx\n", i, Count, hr);
+        if (FAILED(hr))
+            break;
+        if (i == Count - 1)
+        {
+            CheckBasicAdapter(Adapter, i, Render, DXGI_ADAPTER_FLAG_SOFTWARE, 0);
+        }
+        else if (SUCCEEDED(Adapter->GetDesc1(&Desc)))
+        {
+            for (k = 0; k < Count && !LuidEqual(&Kmt[k].Luid, &Desc.AdapterLuid); ++k);
+            ok(k < Count && !Seen[k] && !LuidEqual(&Desc.AdapterLuid, Render), "adapter %u: LUID %08lx:%08lx\n", i,
+               Desc.AdapterLuid.HighPart, Desc.AdapterLuid.LowPart);
+            if (k < Count)
+            {
+                Seen[k] = TRUE;
+                CheckBasicAdapter(Adapter, i, &Kmt[k].Luid, 0, 1);
+            }
+            ok(LuidEqual(&Desc.AdapterLuid, Owner) == !i, "adapter %u: the primary display is %08lx:%08lx\n", i,
+               Owner->HighPart, Owner->LowPart);
+        }
+        Adapter->Release();
+    }
+    hr = Factory->EnumAdapters1(Count, &Adapter);
+    ok(hr == DXGI_ERROR_NOT_FOUND, "adapter %u: %#lx\n", Count, hr);
+    if (SUCCEEDED(hr))
+        Adapter->Release();
+    winetest_pop_context();
+}
+
 START_TEST(adapter_topology)
 {
     HMODULE Dxgi = LoadLibraryW(L"dxgi.dll");
@@ -347,7 +397,7 @@ START_TEST(adapter_topology)
     IDXGIFactory4 *Factory4;
     IDXGIAdapter1 *Adapter;
     LUID Owner, Display = {}, Render = {};
-    UINT Count, DisplayOnly = 0, RenderOnly = 0, HwRender = 0, i;
+    UINT Count, DisplayOnly = 0, Unpaired = 0, RenderOnly = 0, HwRender = 0, i;
     HRESULT hr;
 
     if (!Create || FAILED(Create(__uuidof(IDXGIFactory1), (void **)&Factory)))
@@ -368,6 +418,7 @@ START_TEST(adapter_topology)
         else if (Kmt[i].Type.DisplaySupported && !Kmt[i].Type.RenderSupported && !Kmt[i].Type.IndirectDisplayDevice)
         {
             ++DisplayOnly;
+            Unpaired += !Kmt[i].Paired;
             Display = Kmt[i].Luid;
         }
         else if (Kmt[i].Type.RenderSupported && !Kmt[i].Type.DisplaySupported && Kmt[i].Type.SoftwareDevice)
@@ -375,6 +426,14 @@ START_TEST(adapter_topology)
             ++RenderOnly;
             Render = Kmt[i].Luid;
         }
+    }
+    if (Unpaired)
+        skip("%u display(s) without a renderer\n", Unpaired);
+    if (!HwRender && RenderOnly == 1 && DisplayOnly && !Unpaired && Count == DisplayOnly + RenderOnly &&
+        (UINT)GetSystemMetrics(SM_CMONITORS) == DisplayOnly && !GetSystemMetrics(SM_REMOTESESSION) &&
+        GetPrimaryOwner(&Owner))
+    {
+        CheckSoftwareOnlyList(Factory, Kmt, Count, &Render, &Owner);
     }
     if (Count != 2 || HwRender != 0 || DisplayOnly != 1 || RenderOnly != 1 || GetSystemMetrics(SM_CMONITORS) != 1 ||
         GetSystemMetrics(SM_REMOTESESSION) || !GetPrimaryOwner(&Owner) || !LuidEqual(&Owner, &Display))
