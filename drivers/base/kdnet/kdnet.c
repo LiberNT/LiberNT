@@ -499,6 +499,10 @@ KdpTerminalQueryStatus(
     ULONG Host = KdNetOptions.HostIp;
     int Length;
 
+    /* %lu reads an unsigned long, which is 64 bits in the host harness even though ULONG is 32 there
+       (submodules/host-tests/hostwdk/include/intrin.h:21), so each octet is widened. On Windows ULONG is
+       unsigned long already (sdk/include/psdk/minwindef.h:47) and the cast changes nothing */
+
     if (!Size)
         return 0;
 
@@ -526,25 +530,29 @@ KdpTerminalQueryStatus(
     {
         Length = _snprintf(Buffer, Size,
                            "Network debugger: %lu.%lu.%lu.%lu cannot resolve %s yet",
-                           KdIpAddress >> 24, (KdIpAddress >> 16) & 255, (KdIpAddress >> 8) & 255,
-                           KdIpAddress & 255, KdNetOptions.HostName);
+                           (unsigned long)KdIpAddress >> 24, (unsigned long)(KdIpAddress >> 16) & 255,
+                           (unsigned long)(KdIpAddress >> 8) & 255, (unsigned long)KdIpAddress & 255,
+                           KdNetOptions.HostName);
     }
 #endif
     else if (Host)
     {
         Length = _snprintf(Buffer, Size,
                            "Network debugger: %lu.%lu.%lu.%lu to %lu.%lu.%lu.%lu port %u%s",
-                           KdIpAddress >> 24, (KdIpAddress >> 16) & 255, (KdIpAddress >> 8) & 255,
-                           KdIpAddress & 255, Host >> 24, (Host >> 16) & 255, (Host >> 8) & 255,
-                           Host & 255, KdNetOptions.HostPort,
+                           (unsigned long)KdIpAddress >> 24, (unsigned long)(KdIpAddress >> 16) & 255,
+                           (unsigned long)(KdIpAddress >> 8) & 255, (unsigned long)KdIpAddress & 255,
+                           (unsigned long)Host >> 24, (unsigned long)(Host >> 16) & 255,
+                           (unsigned long)(Host >> 8) & 255, (unsigned long)Host & 255,
+                           KdNetOptions.HostPort,
                            KdSessionAttached(NULL, NULL) ? ", attached" : "");
     }
     else
     {
         Length = _snprintf(Buffer, Size,
                            "Network debugger: %lu.%lu.%lu.%lu port %u%s",
-                           KdIpAddress >> 24, (KdIpAddress >> 16) & 255, (KdIpAddress >> 8) & 255,
-                           KdIpAddress & 255, KdNetOptions.HostPort,
+                           (unsigned long)KdIpAddress >> 24, (unsigned long)(KdIpAddress >> 16) & 255,
+                           (unsigned long)(KdIpAddress >> 8) & 255, (unsigned long)KdIpAddress & 255,
+                           KdNetOptions.HostPort,
                            KdSessionAttached(NULL, NULL) ? ", attached" : "");
     }
 
