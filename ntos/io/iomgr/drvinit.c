@@ -1025,7 +1025,6 @@ IopLoadSystemStartDrivers(VOID)
 }
 
 /* The devices start while the boot goes on */
-/* TODO: NtSerializeBoot, for a native program that needs a device which no boot driver starts */
 CODE_SEG("INIT")
 VOID
 FASTCALL

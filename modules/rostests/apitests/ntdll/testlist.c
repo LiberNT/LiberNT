@@ -204,6 +204,7 @@ extern void func_NtReadFile(void);
 extern void func_NtReadFileAsync(void);
 extern void func_NtReadFileLockWait(void);
 extern void func_NtSaveKey(void);
+extern void func_NtSerializeBoot(void);
 extern void func_NtSetDefaultLocale(void);
 extern void func_NtSetInformationFile(void);
 extern void func_NtSetInformationFile_Rename(void);
@@ -577,6 +578,7 @@ const struct test winetest_testlist[] =
     { "NtReadFileAsync",                func_NtReadFileAsync },
     { "NtReadFileLockWait",             func_NtReadFileLockWait },
     { "NtSaveKey",                      func_NtSaveKey},
+    { "NtSerializeBoot",                func_NtSerializeBoot },
     { "NtSetDefaultLocale",             func_NtSetDefaultLocale },
     { "NtSetInformationFile",           func_NtSetInformationFile },
     { "NtSetInformationFile_Rename",    func_NtSetInformationFile_Rename },

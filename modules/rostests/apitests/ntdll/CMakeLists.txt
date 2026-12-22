@@ -217,6 +217,7 @@ list(APPEND SOURCE
     NtReadFile.c
     NtReadFileLockWait.c
     NtSaveKey.c
+    NtSerializeBoot.c
     NtSetDefaultLocale.c
     NtSetInformationFile.c
     NtSetInformationFile_Rename.c

@@ -2318,6 +2318,7 @@ PiDevNodeStateMachine(
 
 /* The boot has one of these and cannot go without it, so it needs no pool */
 static IOP_DEVICE_ACTION_REQUEST PiSystemStartRequest;
+static KEVENT PnpSystemDeviceEnumerationComplete;
 
 static
 VOID
@@ -2429,6 +2430,7 @@ PiRunDeviceAction(
                 PiDevNodeStateMachine(DeviceNode);
                 PiProcessCompletedRequests();
                 IopCompleteSystemStart();
+                KeSetEvent(&PnpSystemDeviceEnumerationComplete, IO_NO_INCREMENT, FALSE);
                 break;
 
             default:
@@ -2526,11 +2528,29 @@ PiQueueSystemStart(VOID)
     PAGED_CODE();
     ASSERT(PiSystemStartRequest.DeviceObject == NULL);
 
+    KeInitializeEvent(&PnpSystemDeviceEnumerationComplete, NotificationEvent, FALSE);
     PiSystemStartRequest.DeviceObject = IopRootDeviceNode->PhysicalDeviceObject;
     PiSystemStartRequest.Action = PiActionStartSystemDevices;
     ObReferenceObject(PiSystemStartRequest.DeviceObject);
 
     PiInsertDeviceAction(&PiSystemStartRequest);
+}
+
+/* The programs that run before the first session need the disks and the boot volume left alone by the device start */
+NTSTATUS
+NTAPI
+NtSerializeBoot(VOID)
+{
+    KPROCESSOR_MODE PreviousMode = KeGetPreviousMode();
+
+    PAGED_CODE();
+
+    if (PreviousMode != KernelMode && !SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+        return STATUS_PRIVILEGE_NOT_HELD;
+    if (!PnPBootDriversInitialized || PiSystemStartRequest.DeviceObject == NULL)
+        return STATUS_UNSUCCESSFUL;
+
+    return KeWaitForSingleObject(&PnpSystemDeviceEnumerationComplete, Executive, KernelMode, FALSE, NULL);
 }
 
 VOID

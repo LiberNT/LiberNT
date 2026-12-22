@@ -11,6 +11,8 @@ typedef struct _NTFS_VOLUME_IO_CONTEXT
 {
     PFILE_OBJECT FileObject;
     LARGE_INTEGER ByteOffset;
+    BOOLEAN Waited;
+    KEVENT Completed;
 } NTFS_VOLUME_IO_CONTEXT, *PNTFS_VOLUME_IO_CONTEXT;
 
 static
@@ -32,6 +34,11 @@ NtfsVolumeIoCompletion(_In_ PDEVICE_OBJECT DeviceObject,
             IoContext->ByteOffset.QuadPart + Irp->IoStatus.Information;
     }
 
+    if (IoContext->Waited)
+    {
+        KeSetEvent(&IoContext->Completed, IO_NO_INCREMENT, FALSE);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
     ExFreePoolWithTag(IoContext, TAG_NTFS);
     if (Irp->PendingReturned)
         IoMarkIrpPending(Irp);
@@ -156,6 +163,26 @@ NtfsCompleteVolumeIo(_Inout_ PIRP Irp,
     return Status;
 }
 
+/* The cache may hold the blocks the caller wrote past it, and a reader can bring them back while the write runs. */
+static
+NTSTATUS
+NtfsFinishVolumeWrite(_In_ PVolumeContextBlock VolCB,
+                      _Inout_ PIRP Irp,
+                      _In_ PNTFS_VOLUME_IO_CONTEXT IoContext,
+                      _In_ ULONG Length)
+{
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(IoContext->Waited);
+    KeWaitForSingleObject(&IoContext->Completed, Executive, KernelMode, FALSE, NULL);
+    NtfsDiskDropCleanRangeKm(VolCB->StorageDevice, (ULONGLONG)IoContext->ByteOffset.QuadPart, Length);
+    ExFreePoolWithTag(IoContext, TAG_NTFS);
+    Status = Irp->IoStatus.Status;
+    IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+    return Status;
+}
+
 NTSTATUS
 NtfsForwardVolumeIo(_In_ PVolumeContextBlock VolCB,
                     _In_ PFileContextBlock FileCB,
@@ -184,13 +211,21 @@ NtfsForwardVolumeIo(_In_ PVolumeContextBlock VolCB,
         return NtfsCompleteVolumeIo(Irp, STATUS_INSUFFICIENT_RESOURCES);
     IoContext->FileObject = FileObject;
     IoContext->ByteOffset = ByteOffset;
+    IoContext->Waited = Write && IoIsOperationSynchronous(Irp);
+    KeInitializeEvent(&IoContext->Completed, NotificationEvent, FALSE);
+    /* FIXME: a block read back while an asynchronous write runs stays stale. */
+    if (Write)
+        NtfsDiskDropCleanRangeKm(VolCB->StorageDevice, (ULONGLONG)ByteOffset.QuadPart, Length);
 
     IoCopyCurrentIrpStackLocationToNext(Irp);
     NextIrpSp = IoGetNextIrpStackLocation(Irp);
     NextIrpSp->Flags |= SL_OVERRIDE_VERIFY_VOLUME;
     NextIrpSp->FileObject = NULL;
     IoSetCompletionRoutine(Irp, NtfsVolumeIoCompletion, IoContext, TRUE, TRUE, TRUE);
-    return IoCallDriver(VolCB->StorageDevice, Irp);
+    if (!IoContext->Waited)
+        return IoCallDriver(VolCB->StorageDevice, Irp);
+    IoCallDriver(VolCB->StorageDevice, Irp);
+    return NtfsFinishVolumeWrite(VolCB, Irp, IoContext, Length);
 }
 
 NTSTATUS
