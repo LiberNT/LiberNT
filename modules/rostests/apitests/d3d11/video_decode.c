@@ -434,7 +434,16 @@ static void DecodeIdrFrame1(ID3D11VideoContext1 *Context1, ID3D11VideoContext3 *
             hr = ID3D11VideoContext3_SubmitDecoderBuffers2(Context3, Decoder, ARRAYSIZE(Buffers2), Buffers2);
         else
             hr = ID3D11VideoContext1_SubmitDecoderBuffers1(Context1, Decoder, ARRAYSIZE(Buffers1), Buffers1);
-        ok(hr == S_OK, "%s returned 0x%08lx\n", Context3 ? "SubmitDecoderBuffers2" : "SubmitDecoderBuffers1", hr);
+        /* The runtime returns the answer of the driver, which may only decode through SubmitDecoderBuffers. */
+        if (hr == E_NOTIMPL)
+        {
+            skip("the driver does not implement %s\n", Context3 ? "SubmitDecoderBuffers2" : "SubmitDecoderBuffers1");
+            Filled = FALSE;
+        }
+        else
+        {
+            ok(hr == S_OK, "%s returned 0x%08lx\n", Context3 ? "SubmitDecoderBuffers2" : "SubmitDecoderBuffers1", hr);
+        }
     }
     hr = ID3D11VideoContext1_DecoderEndFrame(Context1, Decoder);
     ok(hr == S_OK, "DecoderEndFrame(context1) returned 0x%08lx\n", hr);
