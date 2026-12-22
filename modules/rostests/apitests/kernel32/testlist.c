@@ -399,6 +399,7 @@ extern void func_UncLockFileEx(void);
 extern void func_UncMoveFileExW(void);
 extern void func_UncReadDirectoryChangesW(void);
 extern void func_UncReadFile(void);
+extern void func_UncServerCopy(void);
 extern void func_UncSetFilePointerEx(void);
 extern void func_UncWriteFile(void);
 extern void func_VolumeMountPoints(void);
@@ -834,6 +835,7 @@ const struct test winetest_testlist[] =
     { "UncLockFileEx", func_UncLockFileEx },
     { "UncMoveFileExW", func_UncMoveFileExW },
     { "UncReadDirectoryChangesW", func_UncReadDirectoryChangesW },
+    { "UncServerCopy", func_UncServerCopy },
     { "UncReadFile", func_UncReadFile },
     { "UncSetFilePointerEx", func_UncSetFilePointerEx },
     { "UncWriteFile", func_UncWriteFile },

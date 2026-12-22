@@ -403,6 +403,7 @@ list(APPEND SOURCE
     UncMoveFileExW.c
     UncReadDirectoryChangesW.c
     UncReadFile.c
+    UncServerCopy.c
     UncSetFilePointerEx.c
     UncWriteFile.c
     VolumeMountPoints.c
