@@ -22,6 +22,8 @@ host_c_test(NAME usb.usbport_async_callback SOURCE t_usbport_async_callback.c CO
 host_c_test(NAME usb.ufx_notification SOURCE t_ufx_notification.c COMPONENT ufx01000)
 host_c_test(NAME usb.usbhub_pdo_list SOURCE t_usbhub_pdo_list.c COMPONENT usbhub)
 host_c_test(NAME usb.usbport_failed_start SOURCE t_usbport_failed_start.c COMPONENT usbport)
+host_c_test(NAME usb.usbport_restart_in_place SOURCE t_usbport_restart_in_place.c COMPONENT usbport)
+host_c_test(NAME usb.usbport_restart_success SOURCE t_usbport_restart_success.c COMPONENT usbport)
 host_c_test(NAME usb.usbhub_hub_descriptor SOURCE t_usbhub_hub_descriptor.c COMPONENT usbhub)
 host_c_test(NAME usb.usbaudio_descriptors SOURCE t_usbaudio_descriptors.c COMPONENT usbaudio
     INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/kmtests/include)

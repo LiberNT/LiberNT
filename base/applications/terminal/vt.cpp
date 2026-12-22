@@ -511,7 +511,6 @@ Screen::Reset()
     m_AppCursorKeys = false;
     m_AppKeypad = false;
     m_BracketedPaste = false;
-    m_Win32Input = false;
     m_ReverseVideo = false;
     m_MouseMode = 0;
     m_SgrMouse = false;
@@ -1455,9 +1454,6 @@ Screen::SetMode(bool privateMode, bool set)
                 break;
             case 2004:
                 m_BracketedPaste = set;
-                break;
-            case 9001:
-                m_Win32Input = set;
                 break;
             default:
                 break;

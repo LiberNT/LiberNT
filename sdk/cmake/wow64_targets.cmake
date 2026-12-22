@@ -5,6 +5,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/compat_runtime_targets.cmake")
 set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     activeds.tlb
     atl100
+    atlthunk
     d3d8thk
     difxapi
     dmusic
@@ -36,7 +37,7 @@ endif()
 if(ENABLE_LNTWEB)
     list(APPEND WOW64_I386_MODULES lntweb)
 endif()
-set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90 powershell)
+set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90)
 set(WOW64_I386_ALIASES ${COMPAT_RUNTIME_ALIASES})
 
 set(WOW64_I386_EXECUTABLES

@@ -99,6 +99,17 @@ struct history_buffer
 };
 #endif
 
+#ifdef __LIBERNT__
+struct read_remainder
+{
+    struct read_remainder *next;
+    unsigned int           input;
+    WCHAR                 *buffer;
+    size_t                 count;
+    size_t                 size;
+};
+#endif
+
 struct console
 {
     HANDLE                 server;              /* console server handle */
@@ -116,6 +127,11 @@ struct console
     size_t                 read_buffer_size;    /* size of buffer */
     unsigned int           read_ioctl;          /* current read ioctl */
     size_t                 pending_read;        /* size of pending read buffer */
+#ifdef __LIBERNT__
+    unsigned int           request_input;       /* input handle of the current request */
+    unsigned int           read_owner;          /* input handle that owns read_buffer */
+    struct read_remainder *read_remainders;     /* rest of lines read in part by other input handles */
+#endif
     struct edit_line       edit_line;           /* edit line context */
     unsigned int           key_state;
     struct console_window *window;
@@ -232,8 +248,6 @@ int break_wide_cell( struct screen_buffer *screen_buffer, unsigned int index );
 unsigned int put_char_cells( struct screen_buffer *screen_buffer, unsigned int index, WCHAR lead, WCHAR trail,
                              unsigned short attr, unsigned int width );
 BOOL vt_translate_key( struct console *console, const INPUT_RECORD *record );
-#define WIN32_INPUT_MAX_LENGTH 64
-unsigned int parse_win32_input( const WCHAR *buf, size_t size, INPUT_RECORD *record, BOOL *partial );
 void set_history_buffer_size( struct console *console, unsigned int size );
 BOOL vt_translate_mouse( struct console *console, UINT msg, WPARAM wparam, LPARAM lparam );
 void vt_focus_event( struct console *console, BOOL focused );

@@ -38,6 +38,7 @@ extern void func_ListViewWorkAreas(void);
 extern void func_LoadIconWithScaleDown(void);
 extern void func_OwnerDrawButtonCues(void);
 extern void func_propsheetv6(void);
+extern void func_PropSheetPageFont(void);
 extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
 extern void func_PropSheetWizardInit(void);
@@ -101,6 +102,7 @@ const struct test winetest_testlist[] =
     { "LoadIconWithScaleDown", func_LoadIconWithScaleDown },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
     { "propsheetv6", func_propsheetv6 },
+    { "PropSheetPageFont", func_PropSheetPageFont },
     { "PropSheetRecalc", func_PropSheetRecalc },
     { "PropSheetTitle", func_PropSheetTitle },
     { "PropSheetWizardInit", func_PropSheetWizardInit },

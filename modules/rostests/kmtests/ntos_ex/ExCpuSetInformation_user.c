@@ -67,7 +67,9 @@ START_TEST(ExCpuSetInformation)
         ok(Info[Index].CpuSet.Group == 0, "record %lu: group %u\n", Index, Info[Index].CpuSet.Group);
         ok(Info[Index].CpuSet.LogicalProcessorIndex == Index,
            "record %lu: logical processor %u\n", Index, Info[Index].CpuSet.LogicalProcessorIndex);
-        ok(Info[Index].CpuSet.AllFlags == 0, "record %lu: flags 0x%x\n", Index, Info[Index].CpuSet.AllFlags);
+        /* An idle processor may be parked at any time */
+        ok((Info[Index].CpuSet.AllFlags & ~SYSTEM_CPU_SET_INFORMATION_PARKED) == 0,
+           "record %lu: flags 0x%x\n", Index, Info[Index].CpuSet.AllFlags);
     }
 
     HeapFree(GetProcessHeap(), 0, Info);

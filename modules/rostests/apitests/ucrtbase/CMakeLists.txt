@@ -16,15 +16,18 @@ list(APPEND SOURCE
     wcsdup.c
     wcsrev.c
     C99Math.c
+    CxxFrameHandler4.c
     bessel.c
     memory_casecmp.c
     fenv_flags.c
     fenv_update.c
     fenv_rounding.c
     math_edge.c
+    fpflags.c
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    lowio_create.c
     string_token.c
     wstring_token.c
     wstring_token_legacy.c
@@ -32,6 +35,7 @@ list(APPEND SOURCE
     string_ncasecmp.c
     mbstring_search.c
     math_norm.c
+    rand.c
     memset.c
     runtime_fma3.c
     fpclass_helpers_classify.c
@@ -94,6 +98,7 @@ list(APPEND SOURCE
     mbsconv_wctomb.c
     iswxdigit.c
     fmod_special.c
+    float_legacy.c
     _wctomb_l.c
     mbstowcs_s.c
     ../crt/_isnan.c
@@ -112,7 +117,9 @@ list(APPEND SOURCE
     bsearch_s.c
     lfind_s.c
     lsearch_s.c
-    fpclassf_classify.c
+fpclassf_classify.c
+search_lfind.c
+    search_lsearch.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
@@ -125,6 +132,7 @@ list(APPEND SOURCE
     btowc.c
     ../crt/atan.c
     _strrev.c
+    atoi_boundary.c
     wcscmp.c
     wcsncpy.c
     wcsncat.c
@@ -185,6 +193,11 @@ list(APPEND SOURCE
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
+    ../crt/_ui64toa.c
+    ../crt/_i64toa.c
+    ../crt/_ultoa.c
+    ../crt/_ltoa.c
+    ../crt/_itoa.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
@@ -212,6 +225,9 @@ list(APPEND SOURCE
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    doserrno_access.c
+    errno_access.c
+    errno_independence.c
     error_strerror.c
     error_strcustom.c
     error_wcserror.c
@@ -248,6 +264,9 @@ list(APPEND SOURCE
     strcspn.c
     mblen.c
     ../crt/sin.c
+    locale_info.c
+    locale_create.c
+    locale_accessors.c
     stdio_fdopen.c
     stdio_fdopen_append.c
     stdio_fdopen_translation.c
@@ -259,6 +278,7 @@ list(APPEND SOURCE
     remainder.c
     _ismbblead_l.c
     wcsrtombs.c
+    sig_validation.c
     sinh_range.c
     strpbrk.c
     mbtowc.c
@@ -269,7 +289,11 @@ list(APPEND SOURCE
     ../crt/sqrt.c
     _mbtowc_l.c
     asctime_s.c
+    strtod_boundary.c
+    strtold_boundary.c
+    wcstod_boundary.c
     strtof_hex.c
+    scanf_boundary.c
     _ismbbalnum_l.c
     wcstoull_range.c
     wcsrchr.c
@@ -354,6 +378,7 @@ list(APPEND SOURCE
     filetime_futime.c
     stdio_format_out.c
     stdio_format_in.c
+    printfa.c
     stdio_wformat_out.c
     stdio_wformat_in.c
     stdio_vformat_in.c

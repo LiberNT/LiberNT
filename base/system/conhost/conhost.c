@@ -389,7 +389,6 @@ static void init_tty_output( struct console *console )
         tty_write( console, "\x1b[2J", 4 ); /* clear screen */
 #ifdef __LIBERNT__
         tty_write( console, "\x1b[m", 3 );
-        tty_write( console, "\x1b[?9001h", 8 );
         set_tty_attr( console, console->active->attr, CLR_INVALID, CLR_INVALID, CELL_DEFAULT_FG | CELL_DEFAULT_BG );
 #else
         set_tty_attr( console, console->active->attr );
@@ -731,7 +730,7 @@ static BOOL grow_request_buffer( char **buf, size_t *size, size_t len )
 static NTSTATUS get_next_request( struct console *console, int signal, int read, NTSTATUS status,
                                   const void *data1, size_t size1, const void *data2, size_t size2,
                                   void *reply_buf, size_t reply_size, unsigned int *code,
-                                  int *output, size_t *out_size, size_t *in_size )
+                                  int *output, unsigned int *input, size_t *out_size, size_t *in_size )
 {
     CONDRV_NEXT_REQUEST_PARAMS *params;
     CONDRV_NEXT_REQUEST_REPLY *reply;
@@ -766,7 +765,7 @@ static NTSTATUS get_next_request( struct console *console, int signal, int read,
     params->Signal = signal;
     params->Read = read;
     params->Status = status;
-    params->Reserved = 0;
+    params->Reserved = CONDRV_NEXT_REQUEST_INPUT_ID;
     if (size1) memcpy( in + sizeof(*params), data1, size1 );
     if (size2) memcpy( in + sizeof(*params) + size1, data2, size2 );
 
@@ -778,6 +777,21 @@ static NTSTATUS get_next_request( struct console *console, int signal, int read,
         status = reply->Status;
         if (code) *code = reply->Code;
         if (output) *output = reply->Output;
+        if (input)
+        {
+            *input = 0;
+            switch (reply->Code)
+            {
+            case IOCTL_CONDRV_READ_INPUT:
+            case IOCTL_CONDRV_READ_CONSOLE:
+            case IOCTL_CONDRV_READ_CONSOLE_CONTROL:
+            case IOCTL_CONDRV_READ_FILE:
+            case IOCTL_CONDRV_CLOSE_INPUT:
+                *input = reply->Output;
+                if (output) *output = 0;
+                break;
+            }
+        }
         if (out_size) *out_size = reply->OutSize;
         if (in_size) *in_size = 0;
         if (!status && io.Information > sizeof(*reply))
@@ -804,10 +818,10 @@ static NTSTATUS read_complete( struct console *console, NTSTATUS status, const v
 #ifdef __LIBERNT__
     if (console->read_ioctl == IOCTL_CONDRV_READ_CONSOLE_CONTROL)
         status = get_next_request( console, signal, 1, status, &console->key_state, sizeof(console->key_state),
-                                   buf, size, NULL, 0, NULL, NULL, NULL, NULL );
+                                   buf, size, NULL, 0, NULL, NULL, NULL, NULL, NULL );
     else
         status = get_next_request( console, signal, 1, status, buf, size, NULL, 0, NULL, 0,
-                                   NULL, NULL, NULL, NULL );
+                                   NULL, NULL, NULL, NULL, NULL );
 #else
     SERVER_START_REQ( get_next_console_request )
     {
@@ -890,6 +904,63 @@ static void read_from_buffer( struct console *console, size_t out_size )
 }
 
 #ifdef __LIBERNT__
+static BOOL select_read_remainder( struct console *console, unsigned int input )
+{
+    struct read_remainder **link, *remainder;
+
+    if (input == console->read_owner) return TRUE;
+    if (console->read_buffer_count)
+    {
+        if (console->read_owner)
+        {
+            if (!(remainder = malloc( sizeof(*remainder) ))) return FALSE;
+            remainder->input = console->read_owner;
+            remainder->buffer = console->read_buffer;
+            remainder->count = console->read_buffer_count;
+            remainder->size = console->read_buffer_size;
+            remainder->next = console->read_remainders;
+            console->read_remainders = remainder;
+        }
+        else free( console->read_buffer );
+        console->read_buffer = NULL;
+        console->read_buffer_count = 0;
+    }
+    console->read_owner = input;
+    for (link = &console->read_remainders; (remainder = *link); link = &remainder->next)
+    {
+        if (remainder->input != input) continue;
+        console->read_buffer = remainder->buffer;
+        console->read_buffer_count = remainder->count;
+        console->read_buffer_size = remainder->size;
+        *link = remainder->next;
+        free( remainder );
+        break;
+    }
+    return TRUE;
+}
+
+static void drop_read_remainder( struct console *console, unsigned int input )
+{
+    struct read_remainder **link, *remainder;
+
+    if (input == console->read_owner)
+    {
+        if (console->read_buffer_count) free( console->read_buffer );
+        console->read_buffer = NULL;
+        console->read_buffer_count = 0;
+        console->read_owner = 0;
+        return;
+    }
+    for (link = &console->read_remainders; (remainder = *link); link = &remainder->next)
+    {
+        if (remainder->input != input) continue;
+        *link = remainder->next;
+        free( remainder->buffer );
+        free( remainder );
+        return;
+    }
+}
+
 static BOOL is_history_line( const struct history_line *line, const WCHAR *str, size_t len )
 {
     return line->len == len && !memcmp( line->text, str, len );
@@ -2147,6 +2218,13 @@ static NTSTATUS read_console( struct console *console, unsigned int ioctl, size_
         read_complete( console, STATUS_NO_MEMORY, NULL, 0, console->record_count );
         return STATUS_NO_MEMORY;
     }
+#ifdef __LIBERNT__
+    if (!select_read_remainder( console, console->request_input ))
+    {
+        read_complete( console, STATUS_NO_MEMORY, NULL, 0, console->record_count );
+        return STATUS_NO_MEMORY;
+    }
+#endif
 
     console->read_ioctl = ioctl;
     console->key_state = 0;
@@ -2471,62 +2549,6 @@ static unsigned int process_csi_sequence( struct console *console, const WCHAR *
     }
 }
 
-#ifdef __LIBERNT__
-unsigned int parse_win32_input( const WCHAR *buf, size_t size, INPUT_RECORD *record, BOOL *partial )
-{
-    static const unsigned int limits[6] = { 0xffff, 0xffff, 0xffff, UINT_MAX, UINT_MAX, 0xffff };
-    unsigned int params[6] = { 0, 0, 0, 0, 0, 1 }, params_cnt = 0, count = 2;
-
-    *partial = FALSE;
-    if (!size || buf[0] != 0x1b) return 0;
-    if (size == 1 || buf[1] != '[')
-    {
-        *partial = size == 1;
-        return 0;
-    }
-    for (;;)
-    {
-        unsigned int n = 0;
-        BOOL present = FALSE;
-
-        while (count < size && count < WIN32_INPUT_MAX_LENGTH && '0' <= buf[count] && buf[count] <= '9')
-        {
-            unsigned int digit = buf[count++] - '0';
-
-            if (n > (limits[params_cnt] - digit) / 10) return 0;
-            n = n * 10 + digit;
-            present = TRUE;
-        }
-        if (count == size)
-        {
-            *partial = size < WIN32_INPUT_MAX_LENGTH;
-            return 0;
-        }
-        if (count == WIN32_INPUT_MAX_LENGTH) return 0;
-        if (present) params[params_cnt] = n;
-        params_cnt++;
-        if (buf[count] == '_') break;
-        if (buf[count] != ';' || params_cnt == ARRAY_SIZE(params)) return 0;
-        count++;
-    }
-
-    record->EventType = KEY_EVENT;
-    record->Event.KeyEvent.wVirtualKeyCode = params[0];
-    record->Event.KeyEvent.wVirtualScanCode = params[1];
-    record->Event.KeyEvent.uChar.UnicodeChar = params[2];
-    record->Event.KeyEvent.bKeyDown = params[3] != 0;
-    record->Event.KeyEvent.dwControlKeyState = params[4];
-    record->Event.KeyEvent.wRepeatCount = params[5];
-    return count + 1;
-}
-
-static void win32_key_input( struct console *console, const INPUT_RECORD *record )
-{
-    if ((console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT) && vt_translate_key( console, record )) return;
-    write_console_input( console, record, 1, FALSE );
-}
-#endif
-
 static unsigned int process_input_escape( struct console *console, const WCHAR *buf, size_t size )
 {
     unsigned int vk = 0, count = 0, nlen;
@@ -2564,13 +2586,7 @@ static DWORD WINAPI tty_input( void *param )
     IO_STATUS_BLOCK io;
     HANDLE event;
     char read_buf[4096];
-#ifdef __LIBERNT__
-    WCHAR buf[4096 + WIN32_INPUT_MAX_LENGTH];
-    DWORD held = 0;
-    BOOL win32_peer = FALSE;
-#else
     WCHAR buf[4096];
-#endif
     DWORD count, i;
     BOOL signaled;
     NTSTATUS status;
@@ -2599,13 +2615,7 @@ static DWORD WINAPI tty_input( void *param )
         signaled = console->record_count != 0;
 
         /* FIXME: Handle partial char read */
-#ifdef __LIBERNT__
-        count = held + MultiByteToWideChar( get_tty_cp( console ), 0, read_buf, io.Information, buf + held,
-                                            ARRAY_SIZE(buf) - held );
-        held = 0;
-#else
         count = MultiByteToWideChar( get_tty_cp( console ), 0, read_buf, io.Information, buf, ARRAY_SIZE(buf) );
-#endif
 
         TRACE( "%s\n", debugstr_wn(buf, count) );
 
@@ -2645,27 +2655,6 @@ static DWORD WINAPI tty_input( void *param )
                 break;
             case 0x1b:
 #ifdef __LIBERNT__
-            {
-                INPUT_RECORD record;
-                unsigned int length;
-                BOOL partial;
-
-                if ((length = parse_win32_input( buf + i, count - i, &record, &partial )))
-                {
-                    win32_peer = TRUE;
-                    win32_key_input( console, &record );
-                    i += length - 1;
-                    break;
-                }
-                if (partial && win32_peer)
-                {
-                    held = count - i;
-                    assert( held < WIN32_INPUT_MAX_LENGTH );
-                    memmove( buf, buf + i, held * sizeof(WCHAR) );
-                    i = count;
-                    break;
-                }
-            }
                 if (console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT)
                 {
                     key_press( console, ch, VK_ESCAPE, 0 );
@@ -3929,7 +3918,6 @@ void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard, RECT 
         console->tty_cursor_x = console->tty_cursor_y = 0;
     }
     else tty_write( console, "\x1b[!p", 4 );
-    tty_write( console, "\x1b[?9001h", 8 );
     reset_tty_attr( console );
     console->tty_cursor_visible = TRUE;
 }
@@ -4395,6 +4383,13 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
     case IOCTL_CONDRV_IS_UNIX:
         return console->is_unix ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 
+#ifdef __LIBERNT__
+    case IOCTL_CONDRV_CLOSE_INPUT:
+        if (in_size || *out_size) return STATUS_INVALID_PARAMETER;
+        drop_read_remainder( console, console->request_input );
+        return STATUS_SUCCESS;
+#endif
+
     case IOCTL_CONDRV_READ_CONSOLE:
         if (in_size || *out_size % sizeof(WCHAR)) return STATUS_INVALID_PARAMETER;
         ensure_tty_input_thread( console );
@@ -4618,7 +4613,8 @@ static NTSTATUS process_console_ioctls( struct console *console )
         console->signaled = console->record_count != 0;
 #ifdef __LIBERNT__
         status = get_next_request( console, console->signaled, 0, status, ioctl_buffer, out_size, NULL, 0,
-                                   ioctl_buffer, ioctl_buffer_size, &code, &output, &out_size, &in_size );
+                                   ioctl_buffer, ioctl_buffer_size, &code, &output, &console->request_input,
+                                   &out_size, &in_size );
 #else
         SERVER_START_REQ( get_next_console_request )
         {
