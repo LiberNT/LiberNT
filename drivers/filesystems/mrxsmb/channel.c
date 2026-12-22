@@ -139,14 +139,14 @@ Smb2ChannelAnnounceCancel(PSMB2_CHANNEL Channel, ULONGLONG Xid)
  * entry is then taken back from the engine. The caller frees the entry.
  */
 static NTSTATUS
-Smb2ChannelWait(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, ULONG TimeoutMs)
+Smb2ChannelWait(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, ULONG TimeoutMs, BOOLEAN PagingIo)
 {
     NTSTATUS status;
     LARGE_INTEGER Timeout;
     BOOLEAN Announce = FALSE;
 
     Timeout = Smb2RelativeTimeout(TimeoutMs);
-    status = KeWaitForSingleObject(&Entry->Done, Executive, UserMode, TRUE, &Timeout);
+    status = KeWaitForSingleObject(&Entry->Done, Executive, PagingIo ? KernelMode : UserMode, FALSE, &Timeout);
     if (status == STATUS_SUCCESS)
         return Entry->Status;
 
@@ -201,8 +201,8 @@ Smb2ChannelDrain(PSMB2_CHANNEL Channel, NTSTATUS Status)
         Entry->Information = 0;
         Entry->DataLength = 0;
         Entry->State = Smb2EntryCompleted;
-        ExReleaseFastMutex(&Channel->Lock);
         KeSetEvent(&Entry->Done, IO_NO_INCREMENT, FALSE);
+        ExReleaseFastMutex(&Channel->Lock);
     }
 }
 
@@ -334,14 +334,9 @@ Smb2ChannelComplete(PSMB2_CHANNEL Channel, ULONGLONG Xid, NTSTATUS Status, ULONG
         Entry->Status = Status;
         Entry->Information = Information;
         Entry->DataLength = DataLength;
-        /* a completion that reports a count but sends no data (the output is the entry's data section) */
-        if (Entry->DataCapacity != 0 && Information != 0 && Information != DataLength)
-            DPRINT1("mrxsmb: completion xid %I64u opcode %lu: status %08lX, information %lu, data %lu (capacity %lu)\n",
-                    Xid, Entry->Opcode, (ULONG)Status, Information, DataLength, Entry->DataCapacity);
         Entry->State = Smb2EntryCompleted;
-        ExReleaseFastMutex(&Channel->Lock);
-
         KeSetEvent(&Entry->Done, IO_NO_INCREMENT, FALSE);
+        ExReleaseFastMutex(&Channel->Lock);
         return STATUS_SUCCESS;
     }
     ExReleaseFastMutex(&Channel->Lock);
@@ -436,7 +431,7 @@ Smb2ChannelEcho(PSMB2_CHANNEL Channel, PVOID SystemBuffer, ULONG InputLength,
     Smb2SetRecord(Entry, SMB2_OP_ECHO, PayloadLength, TimeoutMs);
     Smb2ChannelSubmit(Channel, Entry);
 
-    status = Smb2ChannelWait(Channel, Entry, TimeoutMs);
+    status = Smb2ChannelWait(Channel, Entry, TimeoutMs, FALSE);
     *Returned = 0;
     if (status != STATUS_SUCCESS)
     {
@@ -486,7 +481,7 @@ Smb2PutStringRegion(PSMB2_REGION Region, PCUNICODE_STRING String, PUCHAR Base, P
  * UTF-16 strings, then the data section the completion fills. Returns the
  * completion's status and copies min(completion data, OutputSize) to Output.
  * The wait is the bounded one of Smb2ChannelWait, so the caller must be at
- * PASSIVE_LEVEL.
+ * APC_LEVEL or below: paging I/O arrives at APC_LEVEL.
  */
 NTSTATUS
 Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
@@ -499,8 +494,7 @@ Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
     ULONG StringsLength, DataOffset, TimeoutMs, Copied;
     NTSTATUS status;
 
-    /* the IOCTL path and this wait assume PASSIVE_LEVEL: checked in debug builds */
-    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
     *OutputLength = 0;
     if (Request->DataLength > Request->DataCapacity ||
         Request->ParamsLength > sizeof(SMB2_UPCALL_PARAMS) ||
@@ -562,7 +556,7 @@ Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
     Smb2SetRecord(Entry, Request->Opcode, Request->DataLength, TimeoutMs);
     Smb2ChannelSubmit(Channel, Entry);
 
-    status = Smb2ChannelWait(Channel, Entry, TimeoutMs);
+    status = Smb2ChannelWait(Channel, Entry, TimeoutMs, Request->PagingIo);
     if (status != STATUS_SUCCESS)
     {
         Smb2FreeEntry(Entry);

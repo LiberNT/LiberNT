@@ -339,6 +339,7 @@ MrxsmbRead(PRX_CONTEXT RxContext)
     if (SrvOpen == NULL ||
         !MrxsmbBeginOpenUpcall(&Request, SrvOpen, SMB2_OP_READ, &Read, sizeof(Read), TRUE))
         return STATUS_CONNECTION_DISCONNECTED;
+    Request.PagingIo = BooleanFlagOn(LowIo->ParamsFor.ReadWrite.Flags, LOWIO_READWRITEFLAG_PAGING_IO);
 
     /* one upcall per chunk of the data section (SMB2_RDR_MAX_DATA); a short chunk ends the read */
     while (Remaining > 0)

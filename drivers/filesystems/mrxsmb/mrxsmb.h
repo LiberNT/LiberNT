@@ -311,6 +311,7 @@ typedef struct _SMB2_UPCALL_REQUEST {
     ULONG DataLength;
     ULONG DataCapacity;           /* bytes the completion may copy back */
     ULONG TimeoutMs;              /* 0 = SMB2_RDR_BUDGET_MS */
+    BOOLEAN PagingIo;
     PVOID Owner;                  /* the request's owner, kept on the entry for a cancel (NULL = none) */
 } SMB2_UPCALL_REQUEST, *PSMB2_UPCALL_REQUEST;
 

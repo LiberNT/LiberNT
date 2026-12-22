@@ -51,6 +51,7 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
     if (SrvOpen == NULL ||
         !MrxsmbUpcallForOpen(&Request, SrvOpen, SMB2_OP_WRITE, &Write, sizeof(Write)))
         return STATUS_CONNECTION_DISCONNECTED;
+    Request.PagingIo = BooleanFlagOn(LowIo->ParamsFor.ReadWrite.Flags, LOWIO_READWRITEFLAG_PAGING_IO);
     if (FileObject != NULL && BooleanFlagOn(FileObject->Flags, FO_WRITE_THROUGH))
         Write.Flags = SMB2_WRITE_FLAG_WRITE_THROUGH;
     /* the record carries the open's server and share names ahead of the data (ops.c,
@@ -73,7 +74,7 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
         Write.Key = LowIo->ParamsFor.ReadWrite.Key;
         Request.Data = Buffer + Total;
         Request.DataLength = Length;
-        Request.DataCapacity = Length;
+        Request.DataCapacity = max(Length, sizeof(Count));
         Count = 0;
         Returned = 0;
         status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Count, sizeof(Count), &Returned);

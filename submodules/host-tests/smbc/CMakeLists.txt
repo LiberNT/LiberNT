@@ -12,3 +12,5 @@ host_c_test(NAME smbc.status SOURCE t_status.c)
 # winsock2.h declares these itself; the C library of the host must not
 host_c_test(NAME smbc.wait SOURCE t_wait.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.channel SOURCE t_channel.c COMPONENT mrxsmb)
+host_c_test(NAME smbc.write SOURCE t_write.c COMPONENT mrxsmb)
