@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_CommReadTimeout(void);
+extern void func_DelayLoadFailureHook(void);
 extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
 extern void func_OfferVirtualMemory(void);
@@ -342,6 +343,7 @@ const struct test winetest_testlist[] =
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
+    { "DelayLoadFailureHook", func_DelayLoadFailureHook },
     { "IsDeveloperModeEnabled", func_IsDeveloperModeEnabled },
     { "OfferVirtualMemory", func_OfferVirtualMemory },
     { "PackageInfo", func_PackageInfo },
