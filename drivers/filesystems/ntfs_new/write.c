@@ -12,6 +12,7 @@
 
 #define NTFS_CACHED_GROWTH_LIMIT     (64 * 1024 * 1024)
 #define NTFS_WRITE_MAP_PIECE         (16 * 1024 * 1024)
+#define NTFS_METADATA_MOVE_RETRIES   2
 
 typedef struct _NTFS_CACHED_GROWTH
 {
@@ -574,13 +575,14 @@ NtfsFlushWriteThroughRecord(_In_ PVolumeContextBlock VolCB, _In_ PFileContextBlo
 {
     ULONGLONG Generation, Offset = 0;
     ULONG Size = 0;
+    ULONG RetriesLeft = NTFS_METADATA_MOVE_RETRIES;
     ULONGLONG ClusterBytes = (ULONGLONG)VolCB->BytesPerSector * NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume);
     NTSTATUS Status;
     BOOLEAN WholeVolume;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
     ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetPagingIoResource(FileCB)));
-    do
+    for (;;)
     {
         Generation = VolCB->MetadataMoveGeneration;
         WholeVolume = VolumeMetadata;
@@ -600,8 +602,12 @@ NtfsFlushWriteThroughRecord(_In_ PVolumeContextBlock VolCB, _In_ PFileContextBlo
         if (NT_SUCCESS(Status))
             Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
         NtfsAcquireMetadata(VolCB);
-    } while (NT_SUCCESS(Status) && Generation != VolCB->MetadataMoveGeneration);
-    return Status;
+        if (!NT_SUCCESS(Status) || Generation == VolCB->MetadataMoveGeneration)
+            return Status;
+        if (!RetriesLeft)
+            return STATUS_RETRY;
+        --RetriesLeft;
+    }
 }
 
 static
@@ -840,7 +846,7 @@ typedef struct _NTFS_RESIDENT_WRITE
     ULONGLONG Offset;
     PUCHAR Buffer;
     ULONG Length;
-    BOOLEAN WriteThrough;
+    PNTSTATUS FlushStatus;
 } NTFS_RESIDENT_WRITE;
 
 static NTSTATUS
@@ -859,8 +865,11 @@ NtfsTransferResidentWrite(_In_ void *Context, _In_ struct DataRun *Runs,
     Status = NtfsWriteReservedRuns(Volume->DiskVolume, Runs, Prefix, PrefixLength, Write->Offset,
                                    Write->Buffer, Write->Length, NtfsWriteDiskRangeKm);
     NtfsAcquireMetadata(Volume);
-    if (NT_SUCCESS(Status) && Write->WriteThrough)
+    if (NT_SUCCESS(Status) && Write->FlushStatus)
+    {
         Status = NtfsFlushWriteThroughRecord(Volume, Write->File, TRUE);
+        *Write->FlushStatus = Status;
+    }
     if (NT_SUCCESS(Status))
         Status = Write->File->StreamCB->Deleted ? STATUS_FILE_DELETED : NtfsRefreshDirectoryRecord(Volume, Write->File);
     return Status;
@@ -1400,10 +1409,14 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = NtfsWritePagingRuns(VolCB, FileCB, ByteOffset.QuadPart, Buffer, Length, &PagingRuns);
     if (NT_SUCCESS(Status) && PromotionLocked)
     {
-        NTFS_RESIDENT_WRITE Write = {VolCB, FileCB, ByteOffset.QuadPart, Buffer, Length, WriteThrough};
+        NTFS_RESIDENT_WRITE Write = {VolCB, FileCB, ByteOffset.QuadPart, Buffer, Length,
+                                     WriteThrough ? &PromotionFlushStatus : NULL};
         ASSERT(!FileCB->StreamCB->DirectExtending);
         Status = FileCB->StreamCB->Deleted ? STATUS_FILE_DELETED :
                  NtfsFileRecordWriteResident(FileRec, Buffer, Length, Write.Offset, NtfsTransferResidentWrite, &Write, &Promoted);
+        /* WriteResident treats STATUS_RETRY as permission to fall back to an ordinary write. */
+        if (NT_SUCCESS(Status) && !NT_SUCCESS(PromotionFlushStatus))
+            Status = PromotionFlushStatus;
     }
     if (NT_SUCCESS(Status) && !PagingRuns && !Promoted)
     {
