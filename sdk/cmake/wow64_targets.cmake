@@ -25,6 +25,8 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     olethk32
     stdole2.tlb
     stdole32.tlb
+    timedate
+    w32time
     windows_applicationmodel
     windows_energy
     windows_system_profile_systemid
