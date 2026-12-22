@@ -185,6 +185,11 @@ E1000MiniportResetEx(
 
     E1000RestoreInterruptConfiguration(Adapter);
 
+    for (i = 0; i < Adapter->TxQueueCount; i++)
+        NdisZeroMemory((PVOID)Adapter->TxQueues[i].Descriptors, sizeof(E1000_TRANSMIT_DESCRIPTOR) * Adapter->TxQueues[i].Count);
+    if (!Adapter->IsIgc)
+        E1000RestartQueues(Adapter);
+
     /* Restore link */
     E1000SetupLink(Adapter);
 
@@ -193,42 +198,6 @@ E1000MiniportResetEx(
 
     /* Restore multicast list */
     E1000SetMulticastList(Adapter, Adapter->MulticastList[0], Adapter->MulticastCount);
-
-    /* Reinitialize descriptor rings */
-    for (i = 0; i < Adapter->TxQueueCount; i++)
-    {
-        PE1000_TX_QUEUE TxQueue = &Adapter->TxQueues[i];
-
-        /* Clear and reprogram TX descriptors */
-        NdisZeroMemory((PVOID)TxQueue->Descriptors,
-                       sizeof(E1000_TRANSMIT_DESCRIPTOR) * TxQueue->Count);
-
-        if (i == 0 && !Adapter->IsIgc)
-        {
-            E1000_WRITE_REG(Adapter, E1000_REG_TDBAL, (ULONG)TxQueue->DescriptorsPa.LowPart);
-            E1000_WRITE_REG(Adapter, E1000_REG_TDBAH, (ULONG)TxQueue->DescriptorsPa.HighPart);
-            E1000_WRITE_REG(Adapter, E1000_REG_TDLEN,
-                            sizeof(E1000_TRANSMIT_DESCRIPTOR) * TxQueue->Count);
-            E1000_WRITE_REG(Adapter, E1000_REG_TDH, 0);
-            E1000_WRITE_REG(Adapter, E1000_REG_TDT, 0);
-        }
-    }
-
-    for (i = 0; i < Adapter->RxQueueCount; i++)
-    {
-        PE1000_RX_QUEUE RxQueue = &Adapter->RxQueues[i];
-
-        /* Reprogram RX descriptors */
-        if (i == 0 && !Adapter->IsIgc)
-        {
-            E1000_WRITE_REG(Adapter, E1000_REG_RDBAL, (ULONG)RxQueue->DescriptorsPa.LowPart);
-            E1000_WRITE_REG(Adapter, E1000_REG_RDBAH, (ULONG)RxQueue->DescriptorsPa.HighPart);
-            E1000_WRITE_REG(Adapter, E1000_REG_RDLEN,
-                            sizeof(E1000_RECEIVE_DESCRIPTOR) * RxQueue->Count);
-            E1000_WRITE_REG(Adapter, E1000_REG_RDH, 0);
-            E1000_WRITE_REG(Adapter, E1000_REG_RDT, RxQueue->Count - 1);
-        }
-    }
 
     /* Clear reset flag */
     InterlockedAnd(&Adapter->Flags, ~E1000_FLAG_ADAPTER_RESET);
