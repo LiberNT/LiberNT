@@ -535,7 +535,8 @@ static LRESULT CALLBACK HelperProc(HWND Window, UINT Message, WPARAM wParam, LPA
             return 0;
 
         case WM_BOX_READY:
-            if (GetDlgItem((HWND)lParam, ID_SHEET_TABS) == NULL)
+            /* a window without controls is the sheet, which Windows 11 still makes while the page waits for something */
+            if (GetWindow((HWND)lParam, GW_CHILD) != NULL && GetDlgItem((HWND)lParam, ID_SHEET_TABS) == NULL)
                 AnswerBox((HWND)lParam);
             return 0;
     }
