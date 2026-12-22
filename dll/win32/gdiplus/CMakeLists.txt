@@ -44,9 +44,9 @@ if(MSVC)
         /wd4334 # Disable warning C4334: '<<': result of 32-bit shift implicitly converted to 64 bits (was 64-bit shift intended?)
     )
 elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND ARCH STREQUAL "amd64")
-    # Callers can enable floating-point traps. Packed division can raise
-    # invalid operation in unused lanes even when the scalar inputs are valid.
-    target_compile_options(gdiplus PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffp-exception-behavior=maytrap>)
+    # Clang SLP can combine scalar divisions into DIVPS with 0/0 in unused
+    # lanes, raising invalid operation when callers enable floating-point traps.
+    target_compile_options(gdiplus PRIVATE $<$<COMPILE_LANGUAGE:C>:-fno-slp-vectorize>)
 endif()
 
 set_module_type(gdiplus win32dll)
