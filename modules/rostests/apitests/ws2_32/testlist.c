@@ -15,6 +15,7 @@ extern void func_CloseCompletion(void);
 extern void func_UdpDisconnect(void);
 extern void func_DuplicateSocketInherit(void);
 extern void func_GetAddrInfoEx(void);
+extern void func_Ipv6Literal(void);
 extern void func_MulticastInterface(void);
 extern void func_MulticastLoopback(void);
 extern void func_AcceptNullAddress(void);
@@ -83,6 +84,7 @@ const struct test winetest_testlist[] =
     { "UdpDisconnect", func_UdpDisconnect },
     { "DuplicateSocketInherit", func_DuplicateSocketInherit },
     { "GetAddrInfoEx", func_GetAddrInfoEx },
+    { "Ipv6Literal", func_Ipv6Literal },
     { "MulticastInterface", func_MulticastInterface },
     { "MulticastLoopback", func_MulticastLoopback },
     { "AcceptNullAddress", func_AcceptNullAddress },

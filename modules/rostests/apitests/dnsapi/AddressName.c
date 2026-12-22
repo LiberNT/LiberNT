@@ -34,7 +34,14 @@ START_TEST(AddressName)
 {
     static const BYTE Address4[] = {192, 0, 2, 7};
     static const BYTE Address6[] = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7};
+    static const PCWSTR Literals[] =
+    {
+        L"2001-db8--7.ipv6-literal.net", L"2001-db8--7.ipv6-literal.net.", L"2001-DB8--7.ipv6-literal.net",
+        L"2001-db8--7s3.ipv6-literal.net", L"2001:db8::7.ipv6-literal.net",
+        L"[2001-db8--7].ipv6-literal.net",
+    };
     PDNS_RECORDW Record;
+    ULONG i;
 
     Record = QueryAddress(L"192.0.2.7", DNS_TYPE_A, sizeof(DNS_A_DATA));
     if (Record)
@@ -48,6 +55,17 @@ START_TEST(AddressName)
     if (Record)
     {
         ok(!memcmp(&Record->Data.AAAA.Ip6Address, Address6, sizeof(Address6)), "Another address\n");
+        DnsRecordListFree((PDNS_RECORD)Record, DnsFreeRecordList);
+    }
+
+    for (i = 0; i < _countof(Literals); i++)
+    {
+        Record = QueryAddress(Literals[i], DNS_TYPE_AAAA, sizeof(DNS_AAAA_DATA));
+        if (!Record)
+            continue;
+        ok(!memcmp(&Record->Data.AAAA.Ip6Address, Address6, sizeof(Address6)), "%ls: another address\n", Literals[i]);
+        ok(Record->dwTtl == 604800 && Record->Flags.S.Section == DnsSectionQuestion, "%ls: %lu seconds, section %lu\n",
+           Literals[i], Record->dwTtl, (ULONG)Record->Flags.S.Section);
         DnsRecordListFree((PDNS_RECORD)Record, DnsFreeRecordList);
     }
 }
