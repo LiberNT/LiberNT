@@ -3383,6 +3383,52 @@ NameServersChanged(
     return Changed;
 }
 
+static
+DWORD
+ReplaceDefaultRoute(
+    const AdapterSettings *pAdapter)
+{
+    MIB_IPFORWARDTABLE *pTable;
+    MIB_IPFORWARDROW Route = {0};
+    MIB_IPINTERFACE_ROW Interface;
+    DWORD Index, Error, Size = 0;
+
+    if (pAdapter->NewGw)
+    {
+        InitializeIpInterfaceEntry(&Interface);
+        Interface.Family = AF_INET;
+        Interface.InterfaceIndex = pAdapter->Index;
+        Error = GetIpInterfaceEntry(&Interface);
+        if (Error != NO_ERROR)
+            return Error;
+    }
+
+    if (GetIpForwardTable(NULL, &Size, FALSE) == ERROR_INSUFFICIENT_BUFFER)
+    {
+        pTable = CoTaskMemAlloc(Size);
+        if (!pTable)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        if (GetIpForwardTable(pTable, &Size, FALSE) == NO_ERROR)
+        {
+            for (Index = 0; Index < pTable->dwNumEntries; Index++)
+            {
+                if (pTable->table[Index].dwForwardIfIndex == pAdapter->Index && pTable->table[Index].dwForwardDest == 0)
+                    DeleteIpForwardEntry(&pTable->table[Index]);
+            }
+        }
+        CoTaskMemFree(pTable);
+    }
+
+    if (!pAdapter->NewGw)
+        return NO_ERROR;
+
+    /* TODO: Add the other gateways too */
+    Route.dwForwardMetric1 = Interface.Metric + 1;
+    Route.dwForwardIfIndex = pAdapter->Index;
+    Route.dwForwardNextHop = htonl(pAdapter->NewGw->IpAddress);
+    return CreateIpForwardEntry(&Route);
+}
+
 /***************************************************************
  * INetCfgComponentPropertyUi interface
  */
@@ -4521,7 +4567,7 @@ INetCfgComponentControl_fnApplyPnpChanges(
 {
     ULONG NTEInstance;
     DWORD DhcpApiVersion;
-    DWORD dwSize;
+    DWORD Error;
     AdapterSettings *pAdapter;
 
     TRACE("INetCfgComponentControl_fnApplyPnpChanges()\n");
@@ -4579,50 +4625,9 @@ INetCfgComponentControl_fnApplyPnpChanges(
             IpAddressesChanged(pAdapter) ||
             GatewaysChanged(pAdapter))
         {
-            /* Delete all default routes for this adapter */
-            dwSize = 0;
-            if (GetIpForwardTable(NULL, &dwSize, FALSE) == ERROR_INSUFFICIENT_BUFFER)
-            {
-                DWORD Index;
-                PMIB_IPFORWARDTABLE pIpForwardTable = (PMIB_IPFORWARDTABLE)CoTaskMemAlloc(dwSize);
-                if (pIpForwardTable)
-                {
-                    if (GetIpForwardTable(pIpForwardTable, &dwSize, FALSE) == NO_ERROR)
-                    {
-                        for (Index = 0; Index < pIpForwardTable->dwNumEntries; Index++)
-                        {
-                            if (pIpForwardTable->table[Index].dwForwardIfIndex == pAdapter->Index &&
-                                pIpForwardTable->table[Index].dwForwardDest == 0)
-                            {
-                                DeleteIpForwardEntry(&pIpForwardTable->table[Index]);
-                            }
-                        }
-                    }
-                    CoTaskMemFree(pIpForwardTable);
-                }
-            }
-
-            if (pAdapter->NewGw)
-            {
-                MIB_IPFORWARDROW RouterMib;
-                MIB_IPINTERFACE_ROW Interface;
-                ZeroMemory(&RouterMib, sizeof(MIB_IPFORWARDROW));
-
-                RouterMib.dwForwardMetric1 = 1;
-                RouterMib.dwForwardIfIndex = pAdapter->Index;
-                RouterMib.dwForwardNextHop = htonl(pAdapter->NewGw->IpAddress);
-
-                //TODO
-                // add multiple gw addresses when required
-                InitializeIpInterfaceEntry(&Interface);
-                Interface.Family = AF_INET;
-                Interface.InterfaceIndex = pAdapter->Index;
-                if (GetIpInterfaceEntry(&Interface) == NO_ERROR)
-                {
-                    RouterMib.dwForwardMetric1 += Interface.Metric;
-                    CreateIpForwardEntry(&RouterMib);
-                }
-            }
+            Error = ReplaceDefaultRoute(pAdapter);
+            if (Error != NO_ERROR)
+                ERR("Cannot replace the default route of adapter %lu, error %lu\n", pAdapter->Index, Error);
         }
 
         if (pAdapter->NewDhcpEnabled && !pAdapter->OldDhcpEnabled)
