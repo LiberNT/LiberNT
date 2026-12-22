@@ -42,6 +42,9 @@
 #define D_EXP_MINTH 0xc0874910d52d3051ULL /* exp zero threshold */
 #define D_EXP_MINP1 0xc0874910d52d3052ULL /* one ulp past it */
 #define D_M7452   0xc087493333333333ULL  /* -745.2 */
+#define D_710     0x4086300000000000ULL  /* 710.0 */
+#define D_70978   0x40862e3d70a3d70aULL  /* 709.78 */
+#define D_E70978  0x7fefe9ce5c4c52b4ULL  /* exp(709.78) measured on Windows 11 */
 
 #define F_QNAN    0x7fc00123UL
 #define F_NQNAN   0xffc00123UL
@@ -102,6 +105,8 @@ static const ROW Rows[] =
     { Exp,   "exp(qnan)",       D_QNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
     { Exp,   "exp(-qnan)",      D_NQNAN, 0,       D_NQNAN, ERRNO_KEPT, 0 },
     { Exp,   "exp(snan)",       D_SNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
+    { Exp,   "exp(710)",        D_710,   0,       D_INF,   ERANGE,     _SW_OVERFLOW | _SW_INEXACT },
+    { Exp,   "exp(709.78)",     D_70978, 0,       D_E70978, ERRNO_KEPT, _SW_INEXACT },
     { ExpF,  "expf(qnan)",      F_QNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
     { ExpF,  "expf(-qnan)",     F_NQNAN, 0,       F_NQNAN, ERRNO_KEPT, 0 },
     { ExpF,  "expf(snan)",      F_SNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
