@@ -22,6 +22,7 @@ typedef struct _ACPI_WAKE_CONTEXT
     BOOLEAN SleepMasked;
     BOOLEAN WorkQueued;
     BOOLEAN Removed;
+    BOOLEAN ReleasePending;
     WORK_QUEUE_ITEM WorkItem;
     KEVENT Idle;
 } ACPI_WAKE_CONTEXT, *PACPI_WAKE_CONTEXT;
@@ -234,15 +235,21 @@ AcpiWakeWorker(
 {
     PACPI_WAKE_CONTEXT Context = Parameter;
     struct acpi_device *Device = Context->Device;
+    BOOLEAN MayRetry = TRUE;
+    BOOLEAN Release;
+    BOOLEAN Failed;
     BOOLEAN Wanted;
     KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     for (;;)
     {
         KeAcquireSpinLock(&AcpiWakeLock, &OldIrql);
         ASSERT(Context->WorkQueued);
         Wanted = (Context->Irp != NULL) && !Context->Removed;
-        if (Wanted == Context->Armed)
+        Release = Context->ReleasePending && MayRetry;
+        if (Wanted == Context->Armed && !Release)
         {
             Context->WorkQueued = FALSE;
             /* An IRP still recorded is being cancelled: its cancel routine queues the worker again */
@@ -251,12 +258,28 @@ AcpiWakeWorker(
             KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
             return;
         }
+        if (Release)
+            Context->ReleasePending = FALSE;
         KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
 
-        if (Wanted)
+        if (Release)
         {
-            acpi_enable_wakeup_device_power(Device, (int)Device->wakeup.sleep_state);
+            /* One more attempt per run: a resource that still fails waits for the next resume or the removal */
+            ASSERT(!Device->wakeup.flags.valid);
+            MayRetry = FALSE;
+            if (Device->handle != AcpiDepartedHandle && acpi_disable_wakeup_device_power(Device) != 0)
+            {
+                KeAcquireSpinLock(&AcpiWakeLock, &OldIrql);
+                Context->ReleasePending = TRUE;
+                KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
+            }
+        }
+        else if (Wanted)
+        {
+            Failed = acpi_enable_wakeup_device_power(Device, (int)Device->wakeup.sleep_state) != 0;
             KeAcquireSpinLock(&AcpiWakeLock, &OldIrql);
+            if (Failed)
+                Context->ReleasePending = TRUE;
             Context->SleepMasked = !AcpiWakeAllowedLocked(Context);
             if (!Context->SleepMasked)
                 AcpiSetGpeWakeMask(Device->wakeup.gpe_device, (UINT32)Device->wakeup.gpe_number, ACPI_GPE_ENABLE);
@@ -273,8 +296,12 @@ AcpiWakeWorker(
             Context->Armed = FALSE;
             KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
             /* FIXME: the _PRW power resources of a departed device stay on: their handles may be in the unloaded table */
-            if (Device->handle != AcpiDepartedHandle)
-                acpi_disable_wakeup_device_power(Device);
+            if (Device->handle != AcpiDepartedHandle && acpi_disable_wakeup_device_power(Device) != 0)
+            {
+                KeAcquireSpinLock(&AcpiWakeLock, &OldIrql);
+                Context->ReleasePending = TRUE;
+                KeReleaseSpinLock(&AcpiWakeLock, OldIrql);
+            }
         }
     }
 }
@@ -466,7 +493,7 @@ AcpiWakeRemoveDevice(
     RemoveEntryList(&Context->Link);
     Context->Removed = TRUE;
     Device->wakeup.context = NULL;
-    if (Context->Armed)
+    if (Context->Armed || Context->ReleasePending)
         AcpiWakeQueueWorkLocked(Context);
     ASSERT(Context->WorkQueued || Context->Irp == NULL);
     Wait = Context->WorkQueued;
@@ -522,6 +549,8 @@ AcpiWakeFinishSleep(VOID)
     for (Entry = AcpiWakeList.Flink; Entry != &AcpiWakeList; Entry = Entry->Flink)
     {
         Context = CONTAINING_RECORD(Entry, ACPI_WAKE_CONTEXT, Link);
+        if (Context->ReleasePending)
+            AcpiWakeQueueWorkLocked(Context);
         if (!Context->SleepMasked)
             continue;
 

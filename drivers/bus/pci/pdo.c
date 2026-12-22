@@ -5807,8 +5807,6 @@ PdoStartDevice(
         if (!NT_SUCCESS(AcpiPowerStatus) && AcpiPowerStatus != STATUS_NOT_FOUND && AcpiPowerStatus != STATUS_NOT_SUPPORTED)
             DPRINT1("PCI PDO: ACPI D0 transition failed for %u:%02x:%02x.%u (0x%08lx)\n", Segment, (UCHAR)DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, AcpiPowerStatus);
         DeviceExtension->PlatformPoweredDown = FALSE;
-        if (DeviceExtension->D3ColdWorkItem == NULL)
-            DeviceExtension->D3ColdWorkItem = IoAllocateWorkItem(DeviceObject);
     }
     if (PciGetPowerLevel(DeviceExtension->PciDevice) != PowerDeviceD0)
     {
@@ -6284,6 +6282,31 @@ PdoPowerDownForRemove(
 }
 
 static
+VOID
+PdoAdjustHibernationPath(
+    _Inout_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ PIO_STACK_LOCATION IrpSp)
+{
+    LONG Files;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (IrpSp->Parameters.UsageNotification.Type != DeviceUsageTypeHibernation)
+        return;
+
+    /* The bridges above the device carry its writes: they are in the path too */
+    while (DeviceExtension != NULL)
+    {
+        ASSERT(DeviceExtension->Fdo != NULL);
+        Files = IrpSp->Parameters.UsageNotification.InPath ? InterlockedIncrement(&DeviceExtension->HibernationFiles) :
+                                                            InterlockedDecrement(&DeviceExtension->HibernationFiles);
+        ASSERT(Files >= 0);
+        UNREFERENCED_PARAMETER(Files);
+        DeviceExtension = ((PFDO_DEVICE_EXTENSION)DeviceExtension->Fdo->DeviceExtension)->ParentPdo;
+    }
+}
+
+static
 BOOLEAN
 PdoUnlinkIfNotReported(
     _In_ PPDO_DEVICE_EXTENSION DeviceExtension)
@@ -6394,6 +6417,7 @@ PdoPnpControl(
     {
         case IRP_MN_DEVICE_USAGE_NOTIFICATION:
             DPRINT("IRP_MN_DEVICE_USAGE_NOTIFICATION received\n");
+            PdoAdjustHibernationPath(DeviceExtension, IrpSp);
             Status = STATUS_SUCCESS;
             break;
 
@@ -7095,8 +7119,11 @@ PdoPlatformPowerDown(
     PAGED_CODE();
 
     DeviceExtension->D3ColdLastTransition = LastDStateTransitionD3hot;
-    if (DeviceExtension->D3ColdEnabled && ShutdownType == PowerActionNone)
+    if (DeviceExtension->D3ColdEnabled && ShutdownType == PowerActionNone &&
+        DeviceExtension->SystemPowerState != PowerSystemShutdown)
+    {
         Flags |= ACPI_PCI_SET_POWER_FLAG_D3COLD;
+    }
 
     Status = PciAcpiSetPower(PciPdoGetSegment(DeviceExtension), Device->BusNumber, Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber,
                              PowerDeviceD3 - PowerDeviceD0, Flags, &Reached);
@@ -7278,26 +7305,22 @@ PdoPowerControl(
                 }
                 else
                 {
-                    BOOLEAN PlatformPower = NewState == PowerDeviceD3 && DeviceExtension->PciDevice &&
+                    /* The hibernation file is written after this request, and the platform powers the device down with the system */
+                    BOOLEAN KeepPowered = NewState == PowerDeviceD3 && DeviceExtension->HibernationFiles != 0 &&
+                                          (DeviceExtension->SystemPowerState == PowerSystemHibernate ||
+                                           IrpSp->Parameters.Power.ShutdownType == PowerActionHibernate);
+                    BOOLEAN PlatformPower = NewState == PowerDeviceD3 && !KeepPowered && DeviceExtension->PciDevice &&
                                             !DeviceExtension->PciDevice->IsDebuggingDevice;
 
-                    /* This request or the return to D0 may need the work item: without it the device stays as it is */
-                    if (PlatformPower && DeviceExtension->D3ColdWorkItem == NULL)
-                    {
-                        DeviceExtension->D3ColdWorkItem = IoAllocateWorkItem(DeviceObject);
-                        if (DeviceExtension->D3ColdWorkItem == NULL)
-                        {
-                            Status = STATUS_INSUFFICIENT_RESOURCES;
-                            break;
-                        }
-                    }
+                    ASSERT(DeviceExtension->D3ColdWorkItem != NULL);
 
                     /* Transitioning to Dx (D1/D2/D3): save config then set PM level */
                     if (DeviceExtension->PciDevice)
                     {
                         PciSaveDeviceConfig(DeviceExtension->PciDevice);
                         PciSaveMsiState(DeviceExtension);
-                        PciSetPowerLevel(DeviceExtension->PciDevice, NewState);
+                        if (!KeepPowered)
+                            PciSetPowerLevel(DeviceExtension->PciDevice, NewState);
                         if (PlatformPower)
                         {
                             if (KeGetCurrentIrql() > PASSIVE_LEVEL)
@@ -7323,6 +7346,7 @@ PdoPowerControl(
                 DPRINT("PDO IRP_MN_SET_POWER: System state S%d\n",
                        IrpSp->Parameters.Power.State.SystemState - PowerSystemWorking);
 
+                DeviceExtension->SystemPowerState = IrpSp->Parameters.Power.State.SystemState;
                 PdoApplyWakeForSystemState(DeviceExtension, IrpSp->Parameters.Power.State.SystemState);
 
                 if (Device && !Device->IsDebuggingDevice)

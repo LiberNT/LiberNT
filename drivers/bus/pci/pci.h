@@ -154,6 +154,8 @@ typedef struct _PDO_DEVICE_EXTENSION
     BOOLEAN PlatformPoweredDown;
     D3COLD_LAST_TRANSITION_STATUS D3ColdLastTransition;
     PIO_WORKITEM D3ColdWorkItem;
+    SYSTEM_POWER_STATE SystemPowerState;
+    volatile LONG HibernationFiles;
     BOOLEAN Started;
 } PDO_DEVICE_EXTENSION, *PPDO_DEVICE_EXTENSION;
 

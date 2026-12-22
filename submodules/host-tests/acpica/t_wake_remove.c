@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The wake state of a departed device is torn down before the device is freed
+ * PURPOSE:     The wake state of a departed device is torn down before the device is freed, and failed releases are retried
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -81,7 +81,7 @@ static void RemoveEntryList(PLIST_ENTRY Entry)
 struct acpi_device
 {
     ACPI_HANDLE handle;
-    struct { PVOID context; ACPI_HANDLE gpe_device; UINT64 gpe_number; UINT64 sleep_state; } wakeup;
+    struct { PVOID context; ACPI_HANDLE gpe_device; UINT64 gpe_number; UINT64 sleep_state; struct { int valid; } flags; } wakeup;
     struct { char bus_id[8]; } pnp;
     int freed;
 };
@@ -90,6 +90,7 @@ static char DepartedNode[64];
 static ACPI_HANDLE const AcpiDepartedHandle = DepartedNode;
 static KIRQL Irql;
 static int ContextFreed, PowerOffs, GpeDisables;
+static int ReleaseFailures, ArmFails, WakePowerOn;
 static WORK_QUEUE_ITEM *PendingWork;
 static PIRP PendingCancel;
 static struct acpi_device *WakeDevice;
@@ -151,11 +152,30 @@ static void AcpiSetGpeWakeMask(ACPI_HANDLE GpeDevice, UINT32 GpeNumber, int Acti
     if (Action == ACPI_GPE_DISABLE)
         GpeDisables++;
 }
-static void acpi_enable_wakeup_device_power(struct acpi_device *Device, int State) { ASSERT(!Device->freed); }
-static void acpi_disable_wakeup_device_power(struct acpi_device *Device)
+/* As busmgr/power.c: a failure clears the valid flag, arming is then refused, and a later release can still succeed */
+static int acpi_enable_wakeup_device_power(struct acpi_device *Device, int State)
+{
+    ASSERT(!Device->freed);
+    if (!Device->wakeup.flags.valid)
+        return -1;
+    WakePowerOn = 1;
+    if (!ArmFails)
+        return 0;
+    Device->wakeup.flags.valid = 0;
+    return -1;
+}
+static int acpi_disable_wakeup_device_power(struct acpi_device *Device)
 {
     ASSERT(!Device->freed);
     PowerOffs++;
+    if (ReleaseFailures > 0)
+    {
+        ReleaseFailures--;
+        Device->wakeup.flags.valid = 0;
+        return -1;
+    }
+    WakePowerOn = 0;
+    return 0;
 }
 static int acpi_bus_get_device(ACPI_HANDLE Handle, struct acpi_device **Device)
 {
@@ -185,13 +205,14 @@ static ACPI_WAKE_CONTEXT *Setup(struct acpi_device *Device, PIRP Irp, ACPI_HANDL
     memset(Irp, 0, sizeof(*Irp));
     Device->handle = Handle;
     Device->wakeup.context = Context;
+    Device->wakeup.flags.valid = 1;
     Context->Device = Device;
     Context->WorkItem.WorkerRoutine = AcpiWakeWorker;
     Context->WorkItem.Parameter = Context;
     KeInitializeEvent(&Context->Idle, NotificationEvent, FALSE);
     InsertTailList(&AcpiWakeList, &Context->Link);
     WakeDevice = Device;
-    ContextFreed = PowerOffs = GpeDisables = 0;
+    ContextFreed = PowerOffs = GpeDisables = ReleaseFailures = WakePowerOn = 0;
     PendingWork = NULL;
     PendingCancel = NULL;
 
@@ -205,6 +226,15 @@ static ACPI_WAKE_CONTEXT *Setup(struct acpi_device *Device, PIRP Irp, ACPI_HANDL
     RunWork();
     ASSERT(Context->Armed && !Context->WorkQueued);
     return Context;
+}
+
+static void CancelAndRunWorker(PIRP Irp)
+{
+    Irp->CancelRoutine = NULL;
+    PendingCancel = Irp;
+    RunCancel();
+    ASSERT(PendingWork != NULL);
+    RunWork();
 }
 
 /* acpi_bus_remove frees the device once AcpiWakeRemoveDevice returns; then whatever is still queued runs */
@@ -275,6 +305,53 @@ int main(void)
     ContextFreed = PowerOffs = GpeDisables = 0;
     AcpiWakeRemoveDevice(&Device);
     CHECK(ContextFreed && PendingWork == NULL && GpeDisables == 0, "freed %d, work %p", ContextFreed, (void *)PendingWork);
+
+    Scenario = "a wake power release that fails once";
+    Context = Setup(&Device, &Irp, &Device);
+    ReleaseFailures = 1;
+    CancelAndRunWorker(&Irp);
+    CHECK(!WakePowerOn && PowerOffs == 2, "wake power %d after %d releases", WakePowerOn, PowerOffs);
+    AcpiWakeRemoveDevice(&Device);
+    FreeDeviceAndDrain(&Device);
+
+    Scenario = "a wake power release that fails until the system resumes";
+    Context = Setup(&Device, &Irp, &Device);
+    ReleaseFailures = 2;
+    CancelAndRunWorker(&Irp);
+    CHECK(WakePowerOn && PowerOffs == 2 && PendingWork == NULL, "power %d, %d releases, work %p", WakePowerOn, PowerOffs,
+          (void *)PendingWork);
+    AcpiWakeFinishSleep();
+    CHECK(PendingWork != NULL, "the resume does not retry the release");
+    if (PendingWork != NULL)
+        RunWork();
+    CHECK(!WakePowerOn, "wake power left on after the resume");
+    AcpiWakeFinishSleep();
+    CHECK(PendingWork == NULL, "a finished release is retried");
+    AcpiWakeRemoveDevice(&Device);
+    FreeDeviceAndDrain(&Device);
+
+    Scenario = "a wake power release that fails until the device goes";
+    Context = Setup(&Device, &Irp, &Device);
+    ReleaseFailures = 2;
+    CancelAndRunWorker(&Irp);
+    AcpiWakeRemoveDevice(&Device);
+    CHECK(!WakePowerOn && ContextFreed, "wake power %d, context freed %d", WakePowerOn, ContextFreed);
+    FreeDeviceAndDrain(&Device);
+
+    Scenario = "a failed arm that leaves wake power on";
+    ArmFails = 1;
+    Context = Setup(&Device, &Irp, &Device);
+    ArmFails = 0;
+    CHECK(!WakePowerOn && Irp.Completions == 0, "wake power %d, IRP completions %d", WakePowerOn, Irp.Completions);
+    AcpiWakeRemoveDevice(&Device);
+    FreeDeviceAndDrain(&Device);
+
+    Scenario = "a resume with the device armed";
+    Context = Setup(&Device, &Irp, &Device);
+    AcpiWakeFinishSleep();
+    CHECK(WakePowerOn && PowerOffs == 0 && PendingWork == NULL, "power %d, %d releases", WakePowerOn, PowerOffs);
+    AcpiWakeRemoveDevice(&Device);
+    FreeDeviceAndDrain(&Device);
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;

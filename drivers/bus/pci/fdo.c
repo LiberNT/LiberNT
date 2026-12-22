@@ -201,6 +201,50 @@ FdoEnumerateDevices(
 }
 
 
+static
+NTSTATUS
+FdoCreatePdo(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PPCI_DEVICE Device)
+{
+    PPDO_DEVICE_EXTENSION PdoExtension;
+    WCHAR PdoNameBuffer[32];
+    UNICODE_STRING PdoName;
+    PIO_WORKITEM WorkItem;
+    PDEVICE_OBJECT Pdo;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Device->Pdo == NULL);
+
+    RtlStringCbPrintfW(PdoNameBuffer, sizeof(PdoNameBuffer), L"\\Device\\NTPNP_PCI%04ld",
+                       InterlockedIncrement(&PciPdoSequenceNumber));
+    RtlInitUnicodeString(&PdoName, PdoNameBuffer);
+
+    Status = IoCreateDevice(DeviceObject->DriverObject, sizeof(PDO_DEVICE_EXTENSION), &PdoName,
+                            FILE_DEVICE_CONTROLLER, 0, FALSE, &Pdo);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT("IoCreateDevice() failed with status 0x%X\n", Status);
+        return Status;
+    }
+
+    /* Reserved here because a power-down request must not fail for lack of memory */
+    WorkItem = IoAllocateWorkItem(Pdo);
+    if (WorkItem == NULL)
+    {
+        IoDeleteDevice(Pdo);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    PdoExtension = (PPDO_DEVICE_EXTENSION)Pdo->DeviceExtension;
+    RtlZeroMemory(PdoExtension, sizeof(*PdoExtension));
+    PdoExtension->D3ColdWorkItem = WorkItem;
+    PdoExtension->SystemPowerState = PowerSystemWorking;
+    Device->Pdo = Pdo;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 FdoQueryBusRelations(
     IN PDEVICE_OBJECT DeviceObject,
@@ -284,25 +328,9 @@ FdoQueryBusRelations(
 
         if (!Device->Pdo)
         {
-            WCHAR PdoNameBuffer[32];
-            UNICODE_STRING PdoName;
-
-            RtlStringCbPrintfW(PdoNameBuffer, sizeof(PdoNameBuffer), L"\\Device\\NTPNP_PCI%04ld",
-                               InterlockedIncrement(&PciPdoSequenceNumber));
-            RtlInitUnicodeString(&PdoName, PdoNameBuffer);
-
-            /* Create a physical device object for the
-               device as it does not already have one */
-            Status = IoCreateDevice(DeviceObject->DriverObject,
-                                    sizeof(PDO_DEVICE_EXTENSION),
-                                    &PdoName,
-                                    FILE_DEVICE_CONTROLLER,
-                                    0,
-                                    FALSE,
-                                    &Device->Pdo);
+            Status = FdoCreatePdo(DeviceObject, Device);
             if (!NT_SUCCESS(Status))
             {
-                DPRINT("IoCreateDevice() failed with status 0x%X\n", Status);
                 ErrorStatus = Status;
                 ErrorOccurred = TRUE;
                 break;
@@ -313,8 +341,6 @@ FdoQueryBusRelations(
             //Device->Pdo->Flags |= DO_POWER_PAGABLE;
 
             PdoDeviceExtension = (PPDO_DEVICE_EXTENSION)Device->Pdo->DeviceExtension;
-
-            RtlZeroMemory(PdoDeviceExtension, sizeof(PDO_DEVICE_EXTENSION));
 
             IoInitializeRemoveLock(&PdoDeviceExtension->RemoveLock, TAG_PCI, 0, 0);
 
