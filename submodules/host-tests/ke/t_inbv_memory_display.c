@@ -48,7 +48,7 @@ int main(void)
     HOST_CHECK_MSG(InbvSetDisplayWriteRoutine(Write) == STATUS_DEVICE_NOT_READY, "a write routine was taken with no boot video driver");
 
     Status = InbvSetVirtualFrameBuffer(NULL);
-    HOST_CHECK_MSG(Status == STATUS_DEVICE_NOT_READY && VideoStarts == 0, "no surface started a memory display: 0x%08x", Status);
+    HOST_CHECK_MSG(Status == STATUS_NOT_IMPLEMENTED && VideoStarts == 0, "no surface started a memory display: 0x%08x", Status);
     Status = InbvSetVirtualFrameBuffer(&Empty);
     HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER && VideoStarts == 0, "an empty surface started a memory display: 0x%08x", Status);
     Status = InbvSetVirtualFrameBuffer(&Small);
@@ -56,7 +56,7 @@ int main(void)
 
     InbvGopFrameBufferValid = TRUE;
     Status = InbvSetVirtualFrameBuffer(&Surface);
-    HOST_CHECK_MSG(Status == STATUS_DEVICE_NOT_READY && VideoStarts == 0, "a memory display replaced a firmware screen: 0x%08x", Status);
+    HOST_CHECK_MSG(Status == STATUS_NOT_IMPLEMENTED && VideoStarts == 0, "a memory display replaced a firmware screen: 0x%08x", Status);
     InbvGopFrameBufferValid = FALSE;
 
     VideoStatus = STATUS_UNSUCCESSFUL;

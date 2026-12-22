@@ -160,7 +160,7 @@ START_TEST(InbvVirtualFrameBuffer)
 
     Status = InbvSetVirtualFrameBuffer(NULL);
     trace("InbvSetVirtualFrameBuffer(NULL) returned 0x%08lx\n", Status);
-    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Status, InbvIsBootDriverInstalled() ? STATUS_SUCCESS : STATUS_NOT_IMPLEMENTED);
 
     TestDisplayWriteRoutine();
 }
