@@ -321,7 +321,8 @@ QueryDirectoryDomain(
     if (Error == NERR_Success && Size != sizeof(Domain->Guid))
         Error = ERROR_INVALID_DATA;
     if (Error == NERR_Success)
-        Error = ReadBinary(Session, Session->DomainDn, L"objectSid", Domain->SidBuffer, sizeof(Domain->SidBuffer), &Size);
+        Error = ReadBinary(Session, Session->DomainDn, L"objectSid",
+                           Domain->SidBuffer, sizeof(Domain->SidBuffer), &Size);
     if (Error == NERR_Success &&
         (Size < sizeof(SID) || !IsValidSid(&Domain->Sid) || GetLengthSid(&Domain->Sid) != Size))
     {
