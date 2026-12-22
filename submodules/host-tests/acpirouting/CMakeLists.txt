@@ -70,6 +70,7 @@ target_include_directories(acpi_eval PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTW
     ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(acpi_eval PRIVATE -Wall -Wextra -Wno-multichar -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_eval PRIVATE -fsanitize=address,undefined)
+add_test(NAME acpi.eval_gpio_events COMMAND acpi_eval events)
 add_test(NAME acpi.eval_buffers COMMAND acpi_eval buffers)
 add_test(NAME acpi.eval_arguments COMMAND acpi_eval arguments)
 add_test(NAME acpi.eval_shared_buffer COMMAND acpi_eval shared)

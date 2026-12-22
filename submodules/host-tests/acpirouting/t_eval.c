@@ -6,6 +6,7 @@
  */
 
 #include "aml.h"
+#include "gpio_events_aml.h"
 #include <hostcheck.h>
 #include <string.h>
 #include <psdk/guiddef.h>
@@ -211,6 +212,89 @@ TestSharedBuffer(void)
     HOST_CHECK(Arg->Type == ACPI_METHOD_ARGUMENT_BUFFER && Arg->DataLength == 4 && !memcmp(Arg->Data, "abcd", 4));
 }
 
+static int
+ReadCounter(const char *Name, ULONG Expected)
+{
+    ACPI_EVAL_INPUT_BUFFER Input = {0};
+    ACPI_EVAL_OUTPUT_BUFFER Output = {0};
+    ULONG_PTR Information;
+
+    Input.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE;
+    memcpy(Input.MethodName, Name, 4);
+    if (Evaluate(0, &Input, sizeof(Input), &Output, sizeof(Output), &Information) != STATUS_SUCCESS)
+        return 0;
+    return Information == sizeof(Output) && Output.Count == 1 &&
+           Output.Argument->Type == ACPI_METHOD_ARGUMENT_INTEGER && Output.Argument->DataLength == sizeof(ULONG) &&
+           Output.Argument->Argument == Expected;
+}
+
+static void
+TestEventMethods(void)
+{
+    /* Match GpioCxEvaluateAcpiEventInformation's initial, header-sized request. */
+    static const USHORT Pins[] = {0x59, 0x23, 0x10, 0x77, 0x1234, 0x24, 0x25};
+    const ULONG TemplateLength = RTL_NUMBER_OF(Pins) * 35 + 2;
+    ACPI_EVAL_INPUT_BUFFER Input = {0};
+    ACPI_EVAL_INPUT_BUFFER_SIMPLE_INTEGER Event = {0};
+    _Alignas(ULONG) UCHAR Storage[320];
+    PACPI_EVAL_OUTPUT_BUFFER Output = (PVOID)Storage;
+    PACPI_METHOD_ARGUMENT Arg = Output->Argument;
+    ULONG Length, I, Offset = 0;
+    ULONG_PTR Information;
+    NTSTATUS Status;
+    int Loaded = AmlLoad(&Context, GpioEventsAml + 36, sizeof(GpioEventsAml) - 36);
+
+    HOST_CHECK(Loaded);
+    if (!Loaded)
+        return;
+    Scope = AmlPath(Context.Root, "\\_SB.GPIO", 9);
+    HOST_CHECK(Scope != NULL);
+    if (!Scope)
+        return;
+    Input.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE;
+    memcpy(Input.MethodName, "_AEI", 4);
+    memset(Storage, 0xcc, sizeof(Storage));
+    Status = Evaluate(0, &Input, sizeof(Input), Storage, sizeof(*Output), &Information);
+    HOST_CHECK(Status == STATUS_BUFFER_OVERFLOW && Information == sizeof(*Output));
+    HOST_CHECK(Storage[sizeof(*Output)] == 0xcc);
+    Length = Output->Length;
+    HOST_CHECK(Length == FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument) + ACPI_METHOD_ARGUMENT_LENGTH(TemplateLength));
+    if (Length >= sizeof(Storage))
+        return;
+    Status = Evaluate(0, &Input, sizeof(Input), Storage, Length, &Information);
+    HOST_CHECK(Status == STATUS_SUCCESS && Information == Length && Storage[Length] == 0xcc);
+    HOST_CHECK(Output->Signature == ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE && Output->Count == 1);
+    HOST_CHECK(Arg->Type == ACPI_METHOD_ARGUMENT_BUFFER && Arg->DataLength == TemplateLength);
+    if (Status != STATUS_SUCCESS || Arg->DataLength != TemplateLength)
+        return;
+    for (I = 0; I < RTL_NUMBER_OF(Pins); ++I)
+    {
+        const UCHAR *Data = Arg->Data + Offset;
+        HOST_CHECK(Data[0] == 0x8c && Data[1] == 32 && !Data[2]);
+        HOST_CHECK(Data[4] == (I == 6) && Data[14] == 23 && Data[17] == 25);
+        HOST_CHECK((Data[23] | (Data[24] << 8)) == Pins[I]);
+        HOST_CHECK(!memcmp(Data + 25, I == 5 ? "\\_SB.GPI2" : "\\_SB.GPIO", 10));
+        Offset += 35;
+    }
+    HOST_CHECK(Arg->Data[Offset] == 0x79 && !Arg->Data[Offset + 1]);
+
+    memcpy(Input.MethodName, "_L23", 4);
+    HOST_CHECK(Evaluate(0, &Input, sizeof(Input), NULL, 0, &Information) == STATUS_SUCCESS);
+    HOST_CHECK(!Information && ReadCounter("LV23", 1));
+    memcpy(Input.MethodName, "_E10", 4);
+    HOST_CHECK(Evaluate(0, &Input, sizeof(Input), NULL, 0, &Information) == STATUS_SUCCESS);
+    HOST_CHECK(!Information && ReadCounter("EV10", 1));
+    memcpy(Input.MethodName, "_E77", 4);
+    HOST_CHECK(Evaluate(0, &Input, sizeof(Input), NULL, 0, &Information) == STATUS_OBJECT_NAME_NOT_FOUND);
+    HOST_CHECK(!Information && ReadCounter("LV77", 0));
+    Event.Signature = ACPI_EVAL_INPUT_BUFFER_SIMPLE_INTEGER_SIGNATURE;
+    memcpy(Event.MethodName, "_EVT", 4);
+    Event.IntegerArgument = 0x1234;
+    HOST_CHECK(Evaluate(0, &Event, sizeof(Event), NULL, 0, &Information) == STATUS_SUCCESS);
+    HOST_CHECK(!Information && ReadCounter("EVTN", 1));
+    HOST_CHECK(ReadCounter("EVTP", 0x1234));
+}
+
 static void
 TestArguments(void)
 {
@@ -268,6 +352,8 @@ int main(int argc, char **argv)
         TestBuffers();
     else if (argc == 2 && !strcmp(argv[1], "shared"))
         TestSharedBuffer();
+    else if (argc == 2 && !strcmp(argv[1], "events"))
+        TestEventMethods();
     else if (argc == 2 && !strcmp(argv[1], "arguments"))
         TestArguments();
     else
