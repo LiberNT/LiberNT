@@ -1568,7 +1568,7 @@ DxgkpSyncAttachCorePage(
         ExFreePoolWithTag(Page, TAG_DXGK_SYNC);
         return STATUS_DELETE_PENDING;
     }
-    if ((InterlockedCompareExchange(&Core->TdrAffected, 0, 0) != 0 || InterlockedCompareExchange(&View->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE) && !Flags.NoSignal && !Flags.NoSignalMaxValueOnTdr)
+    if (InterlockedCompareExchange(&Core->TdrAffected, 0, 0) != 0 && !Flags.NoSignal && !Flags.NoSignalMaxValueOnTdr)
         InterlockedExchange64(&Core->FenceValue, -1);
     else
         InterlockedExchange64(&Core->FenceValue, (LONG64)InitialFenceValue);
@@ -1716,7 +1716,7 @@ DxgkSyncObjectAttachMonitoredPage(
         goto Fail;
     }
     SyncObj->Flags = Flags;
-    if ((InterlockedCompareExchange(&SyncObj->TdrAffected, 0, 0) != 0 || InterlockedCompareExchange(&SyncObj->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE) && !Flags.NoSignal && !Flags.NoSignalMaxValueOnTdr)
+    if (InterlockedCompareExchange(&SyncObj->TdrAffected, 0, 0) != 0 && !Flags.NoSignal && !Flags.NoSignalMaxValueOnTdr)
         InterlockedExchange64(&SyncObj->FenceValue, -1);
     else
         InterlockedExchange64(&SyncObj->FenceValue, (LONG64)InitialFenceValue);
@@ -2031,7 +2031,7 @@ DxgkpCreateSynchronizationObjectInternal(
     }
 
     ExAcquireFastMutex(&Device->DeviceMutex);
-    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
+    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || !DxgkDeviceMemoryAvailable(Device))
     {
         Status = InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 ? STATUS_DELETE_PENDING : STATUS_DEVICE_REMOVED;
         ExReleaseFastMutex(&Device->DeviceMutex);
@@ -3575,6 +3575,24 @@ DxgkpSyncRefreshFromPage(
 #endif
 }
 
+static BOOLEAN
+DxgkpCpuWaitReached(
+    _In_ const DXGKRNL_CPU_WAIT_REQUEST *Request,
+    _In_ BOOLEAN WaitAny)
+{
+    ULONG Index;
+
+    ASSERT(Request->ObjectCount != 0);
+    for (Index = 0; Index < Request->ObjectCount; ++Index)
+    {
+        const BOOLEAN Reached = (UINT64)InterlockedCompareExchange64(&Request->Objects[Index]->FenceValue, 0, 0) >= Request->Targets[Index].TargetValue;
+
+        if (Reached == WaitAny)
+            return WaitAny;
+    }
+    return !WaitAny;
+}
+
 NTSTATUS
 NTAPI
 DxgkSyncObjectCpuWaitBatch(
@@ -3635,6 +3653,14 @@ DxgkSyncObjectCpuWaitBatch(
         Request->Targets[Index].Object = Request->Objects[Index];
         Request->Targets[Index].FenceValue = &Request->Objects[Index]->FenceValue;
         Request->Targets[Index].TargetValue = FenceValues[Index];
+    }
+    /* The fences of a lost device read the maximum value: a wait they satisfy succeeds, only a wait that would block is refused. */
+    if (DxgkpCpuWaitReached(Request, WaitAny))
+    {
+        if (Request->EventObjectReferenced)
+            KeSetEvent(Request->CompletionEvent, IO_NO_INCREMENT, FALSE);
+        DxgkpCpuWaitRequestDereference(Request);
+        return STATUS_SUCCESS;
     }
     ExInitializeWorkItem(&Request->CleanupWorkItem, DxgkpCpuWaitCleanupWorker, Request);
     DxgkSyncWaitCoreInitializeRequest(&Request->CoreRequest, Request->Targets, ObjectCount, WaitAny, DxgkpCpuWaitAdmission, DxgkpCpuWaitComplete, Request);

@@ -49,6 +49,35 @@ class BasicRender(unittest.TestCase):
             subprocess.run(["cmake", "-P", script], cwd=tmp, check=True)
             self.assertEqual(driver.read_bytes(), b"second")
 
+    def test_windows_loader_feed(self):
+        cmd = (source / "configure.cmd").read_text()
+        fetch = cmd.index('scripts/feeds" update mesa')
+        self.assertLess(fetch, cmd.index("cmake -G "))
+        self.assertIn("submodules/mesa/include/vulkan/vulkan.h", cmd[:fetch])
+        attrs = (source / ".gitattributes").read_text().splitlines()
+        for path in ("scripts/feeds", "feeds.conf.default"):
+            self.assertIn(path + " text eol=lf", attrs)
+
+        workflow = (source / ".github/workflows/build.yml").read_text()
+        step = workflow.split("call configure.cmd", 1)[1].splitlines()
+        self.assertEqual(step[1].strip(), "if errorlevel 1 exit /b 1")
+
+    def test_wow64_override_requires_native(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "config.cmake"
+            script.write_text(f'''cmake_minimum_required(VERSION 3.24)
+include(CMakeDependentOption)
+set(REACTOS_SOURCE_DIR "{source.as_posix()}")
+set(ARCH amd64)
+set(CMAKE_C_COMPILER_ID Clang)
+set(ENABLE_WOW64 ON)
+set(MESA_LLVMPIPE_WOW64_PAYLOAD "local-i386.zip")
+include("${{REACTOS_SOURCE_DIR}}/sdk/cmake/config.cmake")
+''')
+            result = subprocess.run(["cmake", "-P", script], cwd=directory, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("MESA_LLVMPIPE_WOW64_PAYLOAD requires", result.stderr)
+
     def test_missing_loader(self):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / "loader.cmake"
@@ -148,11 +177,11 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {WScript});
         apps = source / "base/setup/libernt/oobeapps.inf"
         cache = dict(line.split("=", 1) for line in (build / "CMakeCache.txt").read_text().splitlines()
                      if "=" in line and not line.startswith(("#", "//")))
-        from_source = (cache.get("MESA_LLVMPIPE_FROM_SOURCE:BOOL") == "ON" or
-                       cache.get("MESA_SOFTGPU_D3D:BOOL") == "ON")
-        release = cache.get("BASICRENDER_RELEASE:STRING")
-        wow_zip = (cache.get("MESA_LLVMPIPE_WOW64_PAYLOAD:FILEPATH") or
-                   ((from_source or release) and cache.get("ENABLE_WOW64:BOOL") == "ON"))
+        arch = cache["ARCH:STRING"]
+        shared = arch in ("amd64", "i386", "arm64", "riscv64")
+        def enabled(name):
+            return cache.get(name + ":BOOL", "").upper() in ("ON", "TRUE", "1", "YES", "Y")
+        wow_zip = shared and enabled("ENABLE_WOW64")
         images = {}
         system = "reactos/system32/"
         wow = "reactos/syswow64/"
@@ -177,21 +206,18 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {WScript});
                 optional = (build / f"boot/{image}.optional.{config}.lst").read_text().splitlines()
                 self.assertFalse(unique.intersection(line.partition("=")[0].lower() for line in optional), image)
             images[image] = files
-        arch = cache["ARCH:STRING"]
-        local_d3d = (arch == "i386" or (arch == "riscv64" and cache.get("ENABLE_MESA_LLVMPIPE:BOOL") != "ON"))
-        local_d3d = (local_d3d and cache.get("MESA_LLVMPIPE_PAYLOAD:FILEPATH") and
-                     cache.get("SOFTGPU_D3D_PAYLOAD:BOOL", cache.get("SOFTGPU_D3D_PAYLOAD:INTERNAL")) == "ON")
-        if from_source or release or wow_zip or local_d3d:
-            self.assertIn(core, images["preinstall"].keys())
+        if shared:
+            for image, files in images.items():
+                self.assertTrue(core in files, f"{image} missing {core}")
+                if wow_zip:
+                    self.assertTrue(wow + "mesa_swcore.dll" in files, f"{image} missing WoW64 core")
         if not any(core in files for files in images.values()):
             for image, files in images.items():
                 self.assertEqual(Path(files[oobe]), apps, image)
-                if cache.get("SOFTGPU_D3D_PAYLOAD:BOOL") == "ON":
-                    self.assertFalse({system + name for name in drivers[1:]}.difference(files), image)
             return
 
         root = Path(images["preinstall"][core]).parent
-        validate(root.parent, arch, arch == "arm64" and cache.get("ENABLE_FEX_ARM64EC:BOOL") == "ON")
+        validate(root.parent, arch, arch == "arm64" and enabled("ENABLE_FEX_ARM64EC"))
         catalog = (build / f"sdk/lib/ci/catalog-{config}.txt").read_text().splitlines()
         if wow_zip:
             wow_root = Path(images["preinstall"][wow + "mesa_swcore.dll"]).parent

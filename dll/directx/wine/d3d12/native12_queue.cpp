@@ -167,7 +167,7 @@ static BOOL Native12VideoListTypeSupported(void *context, D3D12_COMMAND_LIST_TYP
     switch (type)
     {
         case D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE:
-            return device->EnsureVideo() && (!queue || device->video_decode_engine);
+            return device->EnsureVideo() && (!queue || device->video_areas.VideoDecodeSupport);
         case D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS:
             return device->EnsureVideoProcess();
         case D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE:

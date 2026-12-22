@@ -18,6 +18,9 @@ host_c_test(NAME dxgkrnl.off_desktop_mode SOURCE t_off_desktop_mode.c COMPONENT 
 host_c_test(NAME dxgkrnl.child_status SOURCE t_child_status.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.source_display_surfaces SOURCE t_source_display_surfaces.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.primary_placement SOURCE t_primary_placement.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.invalid_memory_ranges SOURCE t_invalid_memory_ranges.c COMPONENT dxgkrnl
+            SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/vidmm_worker_drain_core.c)
 host_c_test(NAME dxgkrnl.softgpu_display_off SOURCE t_softgpu_display_off.c COMPONENT softgpu)
 host_c_test(NAME dxgkrnl.map_memory SOURCE t_map_memory.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.first_frame_visible SOURCE t_first_frame.c COMPONENT dxgkrnl)
@@ -31,6 +34,16 @@ host_c_test(NAME dxgkrnl.segment_space SOURCE t_segment_space.c COMPONENT dxgmms
             SOURCES rtl_tree.c)
 host_c_test(NAME dxgkrnl.resource_search SOURCE t_resource_search.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.page_tables SOURCE t_page_tables.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.map_alignment SOURCE t_map_alignment.c COMPONENT dxgkrnl
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
+            SOURCES rtl_tree.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/gpuva_core.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
+host_c_test(NAME dxgkrnl.page_table_pool SOURCE t_page_table_pool.c COMPONENT dxgkrnl
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
+            SOURCES rtl_tree.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/gpuva_core.c
+                    ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
 host_c_test(NAME dxgkrnl.client_reset_wait SOURCE t_client_reset_wait.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.backing_prepare SOURCE t_backing_prepare.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.moved_mappings SOURCE t_moved_mappings.c COMPONENT dxgkrnl)
@@ -53,6 +66,9 @@ host_c_test(NAME dxgkrnl.hung_device_fences SOURCE t_hung_device_fences.c COMPON
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/sync.c
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/sync_wait_core.c
                     ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/device_work_core.c)
+host_c_test(NAME dxgkrnl.lost_device_escape SOURCE t_lost_device_escape.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.periodic_fence_level SOURCE t_periodic_fence_level.c COMPONENT dxgkrnl
+    SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c)
 host_c_test(NAME dxgkrnl.address_space_idle SOURCE t_address_space_idle.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.submit_during_reset SOURCE t_submit_during_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.reset_end_kick SOURCE t_reset_end_kick.c COMPONENT dxgkrnl)
@@ -62,6 +78,8 @@ host_c_test(NAME dxgkrnl.engine_reset_wait SOURCE t_engine_reset_wait.c COMPONEN
 host_c_test(NAME dxgkrnl.destroy_allocation_reset SOURCE t_destroy_allocation_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.hung_device_work SOURCE t_hung_device_work.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.cancel_device_packets SOURCE t_cancel_device_packets.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.failed_aperture_map SOURCE t_failed_aperture_map.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.failed_device_paging SOURCE t_failed_device_paging.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.exiting_process_gate SOURCE t_exiting_process_gate.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.gpuva_update_queue SOURCE t_gpuva_update_queue.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.gpuva_update_fence SOURCE t_gpuva_update_fence.c COMPONENT dxgkrnl)

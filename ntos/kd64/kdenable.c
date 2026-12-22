@@ -85,6 +85,9 @@ KdExitDebugger(
     }
 
     KeThawExecution(Enable);
+
+    /* Only now: a frozen processor may hold a lock the display driver needs to get its picture back */
+    InbvRestoreDriverDisplay();
 }
 
 /*

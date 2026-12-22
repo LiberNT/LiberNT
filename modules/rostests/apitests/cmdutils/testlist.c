@@ -13,6 +13,7 @@ extern void func_reg(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
 extern void func_sort(void);
+extern void func_subst(void);
 extern void func_takeown(void);
 extern void func_timeout(void);
 extern void func_tzutil(void);
@@ -33,6 +34,7 @@ const struct test winetest_testlist[] =
     { "robocopy", func_robocopy },
     { "setx", func_setx },
     { "sort", func_sort },
+    { "subst", func_subst },
     { "takeown", func_takeown },
     { "timeout", func_timeout },
     { "tzutil", func_tzutil },

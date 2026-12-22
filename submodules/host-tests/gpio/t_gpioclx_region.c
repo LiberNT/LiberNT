@@ -55,12 +55,12 @@ typedef struct { BANK_ID BankId; PPIN_NUMBER PinNumberTable; ULONG PinCount; GPI
                  struct { ULONG PreserveConfiguration : 1; } DisconnectFlags; } GPIO_DISCONNECT_IO_PINS_PARAMETERS;
 typedef struct { BANK_ID BankId; PULONG64 PinValues; struct { ULONG WriteConfiguredPins : 1; } Flags; } GPIO_READ_PINS_MASK_PARAMETERS;
 typedef struct { BANK_ID BankId; ULONG64 SetMask; ULONG64 ClearMask; } GPIO_WRITE_PINS_MASK_PARAMETERS;
-typedef struct { ULONG PropertiesLength; UCHAR ConnectionProperties[1]; } RH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER,
-    *PRH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER;
-typedef NTSTATUS ACPI_GPIO_REGION_ACCESS(PVOID, BOOLEAN, const UCHAR *, ULONG, ULONG, ULONG, PULONG64);
 typedef struct { BANK_ID BankId; PPIN_NUMBER PinNumberTable; ULONG PinCount; PVOID Buffer;
                  struct { ULONG WriteConfiguredPins : 1; } Flags; } GPIO_READ_PINS_PARAMETERS;
 typedef struct { BANK_ID BankId; PPIN_NUMBER PinNumberTable; ULONG PinCount; PVOID Buffer; } GPIO_WRITE_PINS_PARAMETERS;
+typedef struct { ULONG PropertiesLength; UCHAR ConnectionProperties[1]; } RH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER,
+    *PRH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER;
+typedef NTSTATUS ACPI_GPIO_REGION_ACCESS(PVOID, BOOLEAN, const UCHAR *, ULONG, ULONG, ULONG, PULONG64);
 typedef struct { PVOID Context; NTSTATUS (*Connect)(PVOID, ACPI_GPIO_REGION_ACCESS *, PVOID); VOID (*Disconnect)(PVOID); }
     ACPI_GPIO_REGION_INTERFACE;
 typedef struct
@@ -154,6 +154,30 @@ static NTSTATUS WritePins(PVOID C, GPIO_WRITE_PINS_MASK_PARAMETERS *P)
     return STATUS_SUCCESS;
 }
 
+static int TableReads, TableWrites;
+static UCHAR TablePins;
+
+static NTSTATUS ReadPinTable(PVOID C, GPIO_READ_PINS_PARAMETERS *P)
+{
+    (void)C;
+    TableReads++;
+    LastBank = P->BankId;
+    LastConnectPin = P->PinNumberTable[0];
+    ASSERT(P->PinCount == 1 && P->Flags.WriteConfiguredPins);
+    *(UCHAR *)P->Buffer = TablePins;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS WritePinTable(PVOID C, GPIO_WRITE_PINS_PARAMETERS *P)
+{
+    (void)C;
+    TableWrites++;
+    LastBank = P->BankId;
+    LastConnectPin = P->PinNumberTable[0];
+    ASSERT(P->PinCount == 1);
+    TablePins = *(UCHAR *)P->Buffer;
+    return STATUS_SUCCESS;
+}
+
 #include "gpioclx_region_code.h"
 
 static ACPI_GPIO_REGION_ACCESS *ConnectedAccess;
@@ -214,27 +238,6 @@ static ULONG GpioIo(UCHAR *Out, const USHORT *Pins, ULONG Count, USHORT Restrict
     return (ULONG)(p - Out);
 }
 
-static UCHAR TableValue;
-
-static NTSTATUS ReadPinTable(PVOID Context, GPIO_READ_PINS_PARAMETERS *Parameters)
-{
-    UNREFERENCED_PARAMETER(Context);
-    Check(Parameters->BankId == 3 && Parameters->PinCount == 1 && Parameters->PinNumberTable[0] == 8,
-          "incorrect read pin table");
-    Check(Parameters->Flags.WriteConfiguredPins, "output pin read as input");
-    *(PUCHAR)Parameters->Buffer = TableValue;
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS WritePinTable(PVOID Context, GPIO_WRITE_PINS_PARAMETERS *Parameters)
-{
-    UNREFERENCED_PARAMETER(Context);
-    Check(Parameters->BankId == 3 && Parameters->PinCount == 1 && Parameters->PinNumberTable[0] == 8,
-          "incorrect write pin table");
-    TableValue = *(PUCHAR)Parameters->Buffer;
-    return STATUS_SUCCESS;
-}
-
 int main(void)
 {
     static const USHORT PrmuPins[] = { 0x68 }, Prs1Pins[] = { 0x1E, 0x1F }, InputPins[] = { 0x20 };
@@ -242,8 +245,7 @@ int main(void)
     const ULONG PrmuLength = GpioIo(Prmu, PrmuPins, 1, 0);
     const ULONG Prs1Length = GpioIo(Prs1, Prs1Pins, 2, 0);
     const ULONG InputLength = GpioIo(Input, InputPins, 1, 1);
-    static GPIO_CLIENT_REGISTRATION_PACKET Packet = { ConnectIoPins, DisconnectIoPins, ReadPins, WritePins,
-                                                      ReadPinTable, WritePinTable };
+    static GPIO_CLIENT_REGISTRATION_PACKET Packet = { ConnectIoPins, DisconnectIoPins, ReadPins, WritePins, ReadPinTable, WritePinTable };
     static struct { PVOID Context; } Controller;
     GPIOCLX_DEVICE_CONTEXT Device;
     ULONG64 Value;
@@ -306,6 +308,17 @@ int main(void)
     Check(ConnectedAccess(ConnectedContext, FALSE, Prs1, Prs1Length, 1, 2, &Value) == STATUS_INVALID_PARAMETER, "accepted");
     Check(ConnectedAccess(ConnectedContext, FALSE, Prmu, PrmuLength, 1, 1, &Value) == STATUS_INVALID_PARAMETER, "accepted");
 
+    Scenario = "controller that takes pin tables";
+    Device.Info.Flags.FormatIoRequestsAsMasks = 0;
+    Value = 1;
+    Check(ConnectedAccess(ConnectedContext, TRUE, Prmu, PrmuLength, 0, 1, &Value) == STATUS_SUCCESS, "write failed");
+    Check(TableWrites == 1 && TablePins == 1 && LastBank == 3 && LastConnectPin == 8, "pin table not written");
+    Value = 0;
+    Check(ConnectedAccess(ConnectedContext, FALSE, Prmu, PrmuLength, 0, 1, &Value) == STATUS_SUCCESS, "read failed");
+    Check(TableReads == 1 && Value == 1, "pin table not read back");
+    Check(Reads == 2 && Writes == 2, "pin masks used");
+    Device.Info.Flags.FormatIoRequestsAsMasks = 1;
+
     Scenario = "controller stop";
     GpioCxDisconnectRegion(&Device);
     Check(InterfaceDisconnects == 1 && !Device.RegionConnected, "handler not removed first");
@@ -313,21 +326,6 @@ int main(void)
     Check(IsListEmpty(&Device.RegionConnections) && Allocations == 0, "connections leaked");
     GpioCxDisconnectRegion(&Device);
     Check(InterfaceDisconnects == 1, "disconnected twice");
-
-    Scenario = "pin table controller";
-    Connects = Disconnects = 0;
-    Device.Info.Flags.FormatIoRequestsAsMasks = 0;
-    GpioCxConnectRegion(&Device);
-    Check(Device.RegionConnected && ConnectedAccess != NULL, "table controller not connected");
-    Value = 1;
-    Check(ConnectedAccess(ConnectedContext, TRUE, Prmu, PrmuLength, 0, 1, &Value) == STATUS_SUCCESS, "table write failed");
-    Check(TableValue == 1, "incorrect table data");
-    Value = 0;
-    Check(ConnectedAccess(ConnectedContext, FALSE, Prmu, PrmuLength, 0, 1, &Value) == STATUS_SUCCESS, "table read failed");
-    Check(Value == 1, "incorrect table value");
-    GpioCxDisconnectRegion(&Device);
-    Check(Connects == 1 && Disconnects == 1 && LastPreserve, "table pin lifetime mismatch");
-    Check(InterfaceDisconnects == 2 && !Allocations, "table controller leaked a connection");
 
     printf("PASS\n");
     return 0;

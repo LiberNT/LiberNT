@@ -16,6 +16,7 @@ list(APPEND SOURCE
     wcsdup.c
     wcsrev.c
     C99Math.c
+    CxxFrameHandler4.c
     bessel.c
     memory_casecmp.c
     fenv_flags.c
@@ -23,6 +24,7 @@ list(APPEND SOURCE
     fenv_rounding.c
     math_edge.c
     fpflags.c
+    trig_x87.c
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
@@ -116,7 +118,9 @@ list(APPEND SOURCE
     bsearch_s.c
     lfind_s.c
     lsearch_s.c
-    fpclassf_classify.c
+fpclassf_classify.c
+search_lfind.c
+    search_lsearch.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
@@ -290,6 +294,7 @@ list(APPEND SOURCE
     strtold_boundary.c
     wcstod_boundary.c
     strtof_hex.c
+    scanf_boundary.c
     _ismbbalnum_l.c
     wcstoull_range.c
     wcsrchr.c
@@ -412,6 +417,7 @@ list(APPEND SOURCE
 if(ARCH STREQUAL "i386")
     add_asm_files(ucrtbase_apitest_asm
         i386/fabs_bits.s
+        i386/trig_regs.s
         ../crt/i386/setjmp_helper.s
     )
 elseif(ARCH STREQUAL "amd64")

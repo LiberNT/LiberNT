@@ -104,6 +104,7 @@ list(APPEND SOURCE
     ServiceDisplay.c
     ServiceEnv.c
     ServiceRegistryState.c
+    ServiceRemovalNotify.c
     ServiceNetwork.c
     ServicePowerSetting.c
     ServiceStartTogether.c
