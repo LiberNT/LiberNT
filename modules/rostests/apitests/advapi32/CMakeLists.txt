@@ -8,6 +8,7 @@ list(APPEND SOURCE
     AuditPolicy.c
     DefaultEnvironment.c
     EventAccess.c
+    CredEnumerate.c
     CredProtect.c
     BcdStoreAccess.c
     SamHiveAccess.c

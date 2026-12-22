@@ -130,6 +130,7 @@ extern void func_ServiceDynamic(void);
 extern void func_ServiceWait(void);
 extern void func_TraceEnable(void);
 extern void func_TraceQueryInformation(void);
+extern void func_CredEnumerate(void);
 extern void func_CredProtect(void);
 extern void func_SddlNullAcl(void);
 extern void func_SetSecurityInfoKey(void);
@@ -263,6 +264,7 @@ const struct test winetest_testlist[] =
     { "ServiceWait", func_ServiceWait },
     { "TraceEnable", func_TraceEnable },
     { "TraceQueryInformation", func_TraceQueryInformation },
+    { "CredEnumerate", func_CredEnumerate },
     { "CredProtect", func_CredProtect },
     { "SddlNullAcl", func_SddlNullAcl },
     { "SetSecurityInfoKey", func_SetSecurityInfoKey },
