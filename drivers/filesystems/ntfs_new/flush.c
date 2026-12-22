@@ -227,6 +227,7 @@ NtfsCommitFileRange(_In_ PVolumeContextBlock VolCB,
 {
     ULONGLONG Allocation, ClusterBytes, Generation, Offset;
     ULONG RecordBytes = 0;
+    ULONG RetriesLeft = NTFS_METADATA_MOVE_RETRIES;
     NTSTATUS Status;
 
     if (!Length)
@@ -286,6 +287,9 @@ NtfsCommitFileRange(_In_ PVolumeContextBlock VolCB,
             return Status;
         if (Generation == CurrentGeneration)
             break;
+        if (!RetriesLeft)
+            return STATUS_RETRY;
+        --RetriesLeft;
         Generation = CurrentGeneration;
         RecordBytes = 0;
     }
