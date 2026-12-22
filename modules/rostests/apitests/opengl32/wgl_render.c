@@ -284,17 +284,49 @@ static void Test_ClipPlane(void)
         deleteProgram && deleteShader && getShaderiv && getProgramiv && getShaderInfoLog && getProgramInfoLog)
     {
         GLuint shader = createShader(GL_VERTEX_SHADER);
-        GLuint fragment = createShader(GL_FRAGMENT_SHADER);
-        GLuint program = createProgram();
+        GLuint fragment = 0, program = 0, vertexOnly;
         GLSLCHAR log[1024] = "";
         GLint status = 0;
 
+        if (!shader)
+        {
+            ok(0, "Failed to create vertex shader\n");
+            goto cleanup;
+        }
         shaderSource(shader, 1, &source, NULL);
         compileShader(shader);
         CheckError("compileShader(shader)");
         getShaderiv(shader, GL_COMPILE_STATUS, &status);
         getShaderInfoLog(shader, sizeof(log), NULL, log);
         ok(status == GL_TRUE, "Shader not compiled: %s\n", log);
+        if (status != GL_TRUE)
+            goto cleanup;
+
+        vertexOnly = createProgram();
+        if (vertexOnly)
+        {
+            attachShader(vertexOnly, shader);
+            linkProgram(vertexOnly);
+            CheckError("linkProgram(vertexOnly)");
+            status = 0;
+            log[0] = 0;
+            getProgramiv(vertexOnly, GL_LINK_STATUS, &status);
+            getProgramInfoLog(vertexOnly, sizeof(log), NULL, log);
+            ok(status == GL_TRUE, "Vertex-only program not linked: %s\n", log);
+            deleteProgram(vertexOnly);
+            CheckError("deleteProgram(vertexOnly)");
+        }
+        else
+        {
+            ok(0, "Failed to create vertex-only program\n");
+        }
+
+        fragment = createShader(GL_FRAGMENT_SHADER);
+        if (!fragment)
+        {
+            ok(0, "Failed to create fragment shader\n");
+            goto cleanup;
+        }
         shaderSource(fragment, 1, &fragmentSource, NULL);
         compileShader(fragment);
         CheckError("compileShader(fragment)");
@@ -303,6 +335,15 @@ static void Test_ClipPlane(void)
         getShaderiv(fragment, GL_COMPILE_STATUS, &status);
         getShaderInfoLog(fragment, sizeof(log), NULL, log);
         ok(status == GL_TRUE, "Fragment shader not compiled: %s\n", log);
+        if (status != GL_TRUE)
+            goto cleanup;
+
+        program = createProgram();
+        if (!program)
+        {
+            ok(0, "Failed to create program\n");
+            goto cleanup;
+        }
         attachShader(program, shader);
         attachShader(program, fragment);
         linkProgram(program);
@@ -312,18 +353,32 @@ static void Test_ClipPlane(void)
         getProgramiv(program, GL_LINK_STATUS, &status);
         getProgramInfoLog(program, sizeof(log), NULL, log);
         ok(status == GL_TRUE, "Program not linked: %s\n", log);
+        if (status != GL_TRUE)
+            goto cleanup;
+
         useProgram(program);
         CheckError("useProgram(program)");
         CheckClippedQuad("gl_ClipVertex");
         CheckError("CheckClippedQuad(gl_ClipVertex)");
         useProgram(0);
         CheckError("useProgram(0)");
-        deleteProgram(program);
-        CheckError("deleteProgram(program)");
-        deleteShader(shader);
-        CheckError("deleteShader(shader)");
-        deleteShader(fragment);
-        CheckError("deleteShader(fragment)");
+
+cleanup:
+        if (program)
+        {
+            deleteProgram(program);
+            CheckError("deleteProgram(program)");
+        }
+        if (shader)
+        {
+            deleteShader(shader);
+            CheckError("deleteShader(shader)");
+        }
+        if (fragment)
+        {
+            deleteShader(fragment);
+            CheckError("deleteShader(fragment)");
+        }
     }
     else
     {
