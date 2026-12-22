@@ -13141,17 +13141,221 @@ public:
         StartMenu2_DoPowerCommand(hwndOwner, (INT)uCmd);
     }
 
+    struct TFY_LAYOUTORTIP
+    {
+        DWORD dwProfileType;
+        LANGID langid;
+        CLSID clsid;
+        GUID guidProfile;
+        GUID catid;
+        DWORD dwSubstituteLayout;
+        DWORD dwFlags;
+        WCHAR szId[MAX_PATH];
+    };
+
+    static VOID TfyQueryProfileDetail(const TFY_LAYOUTORTIP *pItem, LPWSTR pszDetail, DWORD cchDetail)
+    {
+        WCHAR szKey[200], szClsid[40], szProf[40];
+        HKEY hKey;
+        DWORD cbLoaded = 0, cbText = cchDetail * sizeof(WCHAR);
+
+        pszDetail[0] = UNICODE_NULL;
+        if (pItem->dwProfileType == 1 && wcslen(pItem->szId) >= 81 && pItem->szId[4] == L':')
+        {
+            StringCchCopyNW(szClsid, _countof(szClsid), pItem->szId + 5, 38);
+            StringCchCopyNW(szProf, _countof(szProf), pItem->szId + 43, 38);
+            StringCchPrintfW(szKey, _countof(szKey),
+                             L"SOFTWARE\\Microsoft\\CTF\\TIP\\%s\\LanguageProfile\\0x%08x\\%s",
+                             szClsid, (UINT)pItem->langid, szProf);
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS)
+            {
+                if (RegLoadMUIStringW(hKey, L"Display Description", pszDetail, cbText, &cbLoaded, 0, NULL) != ERROR_SUCCESS)
+                    RegGetValueW(hKey, NULL, L"Description", RRF_RT_REG_SZ, NULL, pszDetail, &cbText);
+                RegCloseKey(hKey);
+            }
+            return;
+        }
+
+        {
+            LPCWSTR pszColon = wcschr(pItem->szId, L':');
+            DWORD dwKlid = pItem->dwSubstituteLayout ? pItem->dwSubstituteLayout
+                                                     : wcstoul(pszColon ? pszColon + 1 : pItem->szId, NULL, 16);
+            StringCchPrintfW(szKey, _countof(szKey),
+                             L"SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\%08lX", dwKlid);
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKey, 0, KEY_QUERY_VALUE, &hKey) == ERROR_SUCCESS)
+            {
+                if (RegLoadMUIStringW(hKey, L"Layout Display Name", pszDetail, cbText, &cbLoaded, 0, NULL) != ERROR_SUCCESS)
+                    RegGetValueW(hKey, NULL, L"Layout Text", RRF_RT_REG_SZ, NULL, pszDetail, &cbText);
+                RegCloseKey(hKey);
+            }
+        }
+    }
+
+    static HKL TfyFindMatchingHkl(const HKL *ahkl, int cHkl, const TFY_LAYOUTORTIP *pItem)
+    {
+        LPCWSTR pszColon = wcschr(pItem->szId, L':');
+        DWORD dwPhys = pItem->dwSubstituteLayout ? pItem->dwSubstituteLayout
+                                                 : wcstoul(pszColon ? pszColon + 1 : pItem->szId, NULL, 16);
+
+        if (pItem->dwProfileType == 2 && dwPhys)
+        {
+            for (int i = 0; i < cHkl; i++)
+            {
+                ULONG_PTR val = (ULONG_PTR)ahkl[i];
+                if (LOWORD(val) == pItem->langid && HIWORD(val) == LOWORD(dwPhys))
+                    return ahkl[i];
+            }
+        }
+        for (int i = 0; i < cHkl; i++)
+        {
+            if (LOWORD((ULONG_PTR)ahkl[i]) == pItem->langid)
+                return ahkl[i];
+        }
+        return NULL;
+    }
+
+    static int TfyFindCheckedProfile(const TFY_LAYOUTORTIP *pItems, UINT cItems, HKL hklCur)
+    {
+        LANGID curLang = LOWORD((ULONG_PTR)hklCur);
+        WCHAR szAsmKey[160], szDefault[48] = L"", szProfile[48] = L"";
+        DWORD cbDefault = sizeof(szDefault), cbProfile = sizeof(szProfile);
+        static const WCHAR szZeroGuid[] = L"{00000000-0000-0000-0000-000000000000}";
+
+        StringCchPrintfW(szAsmKey, _countof(szAsmKey),
+                         L"Software\\Microsoft\\CTF\\Assemblies\\0x%08x\\{34745C63-B2F0-4784-8B67-5E12C8701A31}",
+                         (UINT)curLang);
+        RegGetValueW(HKEY_CURRENT_USER, szAsmKey, L"Default", RRF_RT_REG_SZ, NULL, szDefault, &cbDefault);
+        RegGetValueW(HKEY_CURRENT_USER, szAsmKey, L"Profile", RRF_RT_REG_SZ, NULL, szProfile, &cbProfile);
+
+        if (szProfile[0] && _wcsicmp(szProfile, szZeroGuid) != 0)
+        {
+            for (UINT i = 0; i < cItems; i++)
+            {
+                if (pItems[i].langid == curLang && pItems[i].dwProfileType == 1 &&
+                    wcslen(pItems[i].szId) >= 81 && !_wcsicmp(pItems[i].szId + 43, szProfile))
+                {
+                    return (int)i;
+                }
+            }
+        }
+
+        if (!szDefault[0] || _wcsicmp(szDefault, szZeroGuid) != 0)
+        {
+            for (UINT i = 0; i < cItems; i++)
+            {
+                if (pItems[i].langid == curLang && pItems[i].dwProfileType == 1)
+                    return (int)i;
+            }
+        }
+
+        for (UINT i = 0; i < cItems; i++)
+        {
+            if (pItems[i].langid == curLang && pItems[i].dwProfileType == 2)
+                return (int)i;
+        }
+        for (UINT i = 0; i < cItems; i++)
+        {
+            if (pItems[i].dwFlags & 1)
+                return (int)i;
+        }
+        return 0;
+    }
+
     VOID PaneKeyboardMenu()
     {
+        typedef UINT (WINAPI *PFN_ENUMENABLEDLAYOUTORTIP)(LPCWSTR, LPCWSTR, LPCWSTR, TFY_LAYOUTORTIP *, UINT);
+        typedef BOOL (WINAPI *PFN_SETDEFAULTLAYOUTORTIP)(LPCWSTR, DWORD);
+        static HMODULE s_hInput;
         HKL ahkl[32];
-        HKL hklCur = GetKeyboardLayout(0);
-        int n = GetKeyboardLayoutList(_countof(ahkl), ahkl);
+        HWND hwndFore = GetForegroundWindow();
+        HKL hklCur = GetKeyboardLayout(hwndFore ? GetWindowThreadProcessId(hwndFore, NULL) : 0);
+        int nHkl = GetKeyboardLayoutList(_countof(ahkl), ahkl);
+        TFY_LAYOUTORTIP items[32];
+        UINT nItems = 0;
+        PFN_ENUMENABLEDLAYOUTORTIP pEnum;
+        PFN_SETDEFAULTLAYOUTORTIP pSetDef;
         HMENU hMenu;
         UINT uCmd;
 
-        if (n <= 0 || !(hMenu = CreatePopupMenu()))
+        if (!hklCur)
+            hklCur = GetKeyboardLayout(0);
+        if (!s_hInput)
+            s_hInput = LoadLibraryW(L"input.dll");
+        pEnum = s_hInput ? (PFN_ENUMENABLEDLAYOUTORTIP)GetProcAddress(s_hInput, "EnumEnabledLayoutOrTip") : NULL;
+        pSetDef = s_hInput ? (PFN_SETDEFAULTLAYOUTORTIP)GetProcAddress(s_hInput, "SetDefaultLayoutOrTip") : NULL;
+        if (pEnum)
+        {
+            TFY_LAYOUTORTIP rawItems[32];
+            UINT cRaw = pEnum(NULL, NULL, NULL, rawItems, _countof(rawItems));
+            if (cRaw > _countof(rawItems))
+                cRaw = _countof(rawItems);
+            for (UINT i = 0; i < cRaw; i++)
+            {
+                if (!(rawItems[i].dwFlags & 2))
+                    items[nItems++] = rawItems[i];
+            }
+        }
+
+        if (nItems > 0)
+        {
+            int iChecked = TfyFindCheckedProfile(items, nItems, hklCur);
+            const UINT uSettingsId = 1000;
+
+            if (!(hMenu = CreatePopupMenu()))
+                return;
+            for (UINT i = 0; i < nItems; i++)
+            {
+                LCID lcid = MAKELCID(items[i].langid, SORT_DEFAULT);
+                WCHAR szName[96], szDetail[96], szItem[220], szAbbrev[16];
+
+                if (!GetLocaleInfoW(lcid, LOCALE_SLANGUAGE, szName, _countof(szName)))
+                    szName[0] = UNICODE_NULL;
+                TfyQueryProfileDetail(&items[i], szDetail, _countof(szDetail));
+                if (!GetLocaleInfoW(lcid, LOCALE_SISO639LANGNAME2, szAbbrev, _countof(szAbbrev)) &&
+                    !GetLocaleInfoW(lcid, LOCALE_SABBREVLANGNAME, szAbbrev, _countof(szAbbrev)))
+                {
+                    szAbbrev[0] = UNICODE_NULL;
+                }
+                CharUpperW(szAbbrev);
+                if (szDetail[0] && _wcsicmp(szName, szDetail) != 0)
+                    StringCchPrintfW(szItem, _countof(szItem), L"%s - %s\t%s", szName, szDetail, szAbbrev);
+                else
+                    StringCchPrintfW(szItem, _countof(szItem), L"%s\t%s", szName, szAbbrev);
+                AppendMenuW(hMenu, MF_STRING | ((int)i == iChecked ? MF_CHECKED : 0), (UINT_PTR)(i + 1), szItem);
+                ShellFrame::SetMenuGlyph(hMenu, i + 1, FALSE, L"keyboard_20_regular");
+            }
+            AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(hMenu, MF_STRING, uSettingsId, L"Language settings");
+            ShellFrame::SetMenuGlyph(hMenu, uSettingsId, FALSE, L"local_language_20_regular");
+
+            uCmd = PaneTrackMenu(hMenu, TFY_PANE_KEYBOARD);
+            DestroyMenu(hMenu);
+            if (uCmd == uSettingsId)
+            {
+                TfyQsOpenSettings(L"ms-settings:regionlanguage");
+                FadeOut();
+                return;
+            }
+            if (!uCmd || uCmd > nItems)
+                return;
+
+            if (pSetDef)
+                pSetDef(items[uCmd - 1].szId, 0);
+            HKL hklTarget = TfyFindMatchingHkl(ahkl, nHkl, &items[uCmd - 1]);
+            if (hklTarget)
+            {
+                SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, &hklTarget, SPIF_SENDCHANGE);
+                ActivateKeyboardLayout(hklTarget, 0);
+                ::PostMessageW(HWND_BROADCAST, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET, (LPARAM)hklTarget);
+                PaneLanguage(hklTarget);
+            }
+            SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"intl", SMTO_ABORTIFHUNG, 500, NULL);
             return;
-        for (int i = 0; i < n; i++)
+        }
+
+        if (nHkl <= 0 || !(hMenu = CreatePopupMenu()))
+            return;
+        for (int i = 0; i < nHkl; i++)
         {
             LCID lcid = MAKELCID(LOWORD((ULONG_PTR)ahkl[i]), SORT_DEFAULT);
             WCHAR szName[128], szItem[160], szAbbrev[16];
@@ -13170,7 +13374,7 @@ public:
         }
         uCmd = PaneTrackMenu(hMenu, TFY_PANE_KEYBOARD);
         DestroyMenu(hMenu);
-        if (!uCmd || uCmd > (UINT)n)
+        if (!uCmd || uCmd > (UINT)nHkl)
             return;
         SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, &ahkl[uCmd - 1], SPIF_SENDCHANGE);
         ActivateKeyboardLayout(ahkl[uCmd - 1], 0);
