@@ -26,6 +26,7 @@ void wined3d_get_wddm_adapter_identifier(D3DKMT_HANDLE kmt_adapter,
     D3DKMT_ADAPTERTYPE type = {0};
     D3DKMT_DRIVER_DESCRIPTION *description;
     LARGE_INTEGER version;
+    BOOL software;
     const WCHAR *name;
 
     if (!kmt_adapter)
@@ -72,7 +73,9 @@ void wined3d_get_wddm_adapter_identifier(D3DKMT_HANDLE kmt_adapter,
     query.Type = KMTQAITYPE_ADAPTERTYPE;
     query.pPrivateDriverData = &type;
     query.PrivateDriverDataSize = sizeof(type);
-    if (!D3DKMTQueryAdapterInfo(&query) && type.SoftwareDevice)
+    software = !D3DKMTQueryAdapterInfo(&query) && (type.SoftwareDevice
+            || (type.DisplaySupported && !type.RenderSupported && !type.IndirectDisplayDevice));
+    if (software)
     {
         identifier->vendor_id = 0x1414;
         identifier->device_id = 0x008c;
@@ -95,7 +98,7 @@ void wined3d_get_wddm_adapter_identifier(D3DKMT_HANDLE kmt_adapter,
         identifier->driver[identifier->driver_size - 1] = 0;
     }
 
-    if (type.SoftwareDevice && identifier->driver_size)
+    if (software && identifier->driver_size)
         lstrcpynA(identifier->driver, "d3d10warp.dll", identifier->driver_size);
 
     query.Type = KMTQAITYPE_UMD_DRIVER_VERSION;
