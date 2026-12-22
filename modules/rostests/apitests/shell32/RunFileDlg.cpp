@@ -18,6 +18,23 @@ static UINT g_cShell;
 static WPARAM g_ShellCode[MAX_SHELL_MESSAGES];
 static HWND g_ShellWnd[MAX_SHELL_MESSAGES];
 
+static BOOL ResolveRunFileDlg(void)
+{
+    HMODULE Shell32 = GetModuleHandleW(L"shell32.dll");
+    if (!Shell32)
+        Shell32 = LoadLibraryW(L"shell32.dll");
+    if (!Shell32)
+    {
+        skip("Loading shell32 failed with error %lu\n", GetLastError());
+        return FALSE;
+    }
+
+    g_pRunFileDlg = (FN_RunFileDlg)GetProcAddress(Shell32, MAKEINTRESOURCEA(61));
+    if (!g_pRunFileDlg)
+        skip("RunFileDlg is not exported\n");
+    return g_pRunFileDlg != NULL;
+}
+
 static LRESULT CALLBACK HookWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     if (msg == g_uShellMsg && msg)
@@ -110,12 +127,8 @@ START_TEST(RunFileDlg)
     HANDLE hThread;
     DWORD dwThreadId;
 
-    g_pRunFileDlg = (FN_RunFileDlg)GetProcAddress(GetModuleHandleW(L"shell32.dll"), MAKEINTRESOURCEA(61));
-    if (!g_pRunFileDlg)
-    {
-        skip("RunFileDlg is not exported\n");
+    if (!ResolveRunFileDlg())
         return;
-    }
 
     wc.lpfnWndProc = HookWndProc;
     wc.hInstance = GetModuleHandleW(NULL);
@@ -307,12 +320,8 @@ START_TEST(RunFileDlgHistory)
     HKEY Profile;
     LONG Error;
 
-    g_pRunFileDlg = (FN_RunFileDlg)GetProcAddress(GetModuleHandleW(L"shell32.dll"), MAKEINTRESOURCEA(61));
-    if (!g_pRunFileDlg)
-    {
-        skip("RunFileDlg is not exported\n");
+    if (!ResolveRunFileDlg())
         return;
-    }
 
     StringCchPrintfW(ProfileName, ARRAYSIZE(ProfileName), L"Software\\LiberNT Run history %lu %lu",
                      GetCurrentProcessId(), GetTickCount());
