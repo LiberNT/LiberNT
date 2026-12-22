@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT CRT
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     x87 hardware evaluation of sin, cos and tan for the 32-bit CRT
- * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ * COPYRIGHT:   Copyright 2026 LiberNT
  *
  * Measured on Windows 11 WoW64 (trigx87probe x276): the 32-bit ucrtbase
  * evaluates sin, cos and tan through the x87 hardware instructions, and
