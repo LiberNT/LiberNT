@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Pin sin/cos/tan bit-exact results measured on Windows 11
- * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include <apitest.h>
 #include <math.h>
