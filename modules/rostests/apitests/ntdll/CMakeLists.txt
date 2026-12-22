@@ -105,6 +105,7 @@ list(APPEND SOURCE
     Breakpoint.c
     BusyProcessorInterrupts.c
     ExceptionLoaderList.c
+    ExceptionTrapFlag.c
     FastFail.c
     load_notifications.c
     LegacyDisplayDrivers.c
@@ -216,6 +217,7 @@ list(APPEND SOURCE
     NtReadFile.c
     NtReadFileLockWait.c
     NtSaveKey.c
+    NtSerializeBoot.c
     NtSetDefaultLocale.c
     NtSetInformationFile.c
     NtSetInformationFile_Rename.c

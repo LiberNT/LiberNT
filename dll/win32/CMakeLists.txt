@@ -394,6 +394,9 @@ add_subdirectory(virtdisk)
 add_subdirectory(vssapi)
 if(EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/include/vulkan/vulkan.h")
     add_subdirectory(vulkan-1)
+elseif(MESA_SWCORE_BUILTIN OR ENABLE_MESA_LLVMPIPE OR SOFTGPU_D3D_PAYLOAD)
+    message(FATAL_ERROR "The Lavapipe ICD requires LiberNT's vulkan-1.dll. "
+        "Run scripts/feeds update mesa to provide the Vulkan headers.")
 else()
     message(STATUS "vulkan-1: the mesa feed is not checked out; skipping it. "
         "Run scripts/feeds update mesa to build it.")

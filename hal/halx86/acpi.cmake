@@ -11,7 +11,8 @@ list(APPEND HAL_ACPI_SOURCE
     acpi/halpnpdd.c
     acpi/busemul.c
     acpi/madt.c
-    legacy/bus/pcibus.c)
+    legacy/bus/pcibus.c
+    legacy/bus/pciroot.c)
 
 if(ARCH STREQUAL "amd64")
     list(APPEND HAL_ACPI_SOURCE

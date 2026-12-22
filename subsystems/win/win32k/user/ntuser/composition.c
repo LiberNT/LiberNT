@@ -2619,7 +2619,7 @@ IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *
     if (e == NULL)
         return FALSE;
     psurfDst = IntCompositionEnsureSurface(Wnd, &e->Redirect);
-    if (psurfDst == NULL || e->Redirect.Virtual)
+    if (psurfDst == NULL)
         return FALSE;
 
     pdcSrc = DC_LockDc(hdcSrc);

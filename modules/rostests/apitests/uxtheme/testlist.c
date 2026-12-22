@@ -23,6 +23,7 @@ extern void func_GetThemeMargins(void);
 extern void func_GetThemeParseErrorInfo(void);
 extern void func_CustomCaptionInset(void);
 extern void func_MenuTheme(void);
+extern void func_MenuPopup(void);
 extern void func_NonClientActivate(void);
 extern void func_NonClientBorder(void);
 extern void func_NonClientCaption(void);
@@ -75,6 +76,7 @@ const struct test winetest_testlist[] =
     { "GetThemeParseErrorInfo", func_GetThemeParseErrorInfo },
     { "CustomCaptionInset", func_CustomCaptionInset },
     { "MenuTheme", func_MenuTheme },
+    { "MenuPopup", func_MenuPopup },
     { "NonClientActivate", func_NonClientActivate },
     { "NonClientBorder", func_NonClientBorder },
     { "NonClientCaption", func_NonClientCaption },

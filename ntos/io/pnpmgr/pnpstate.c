@@ -1295,7 +1295,7 @@ PiDevNodeAddDrivers(
      * A driver that asked to go on initializing is called back once the whole
      * stack has loaded and seen the device, not before.
      */
-    if (IopSystemDriversInitialized) IopReinitializeDrivers();
+    IopReinitializeLoadedDrivers();
 
     if (NT_SUCCESS(Status) && !(DeviceNode->Flags & DNF_HAS_PROBLEM))
     {
@@ -2316,6 +2316,10 @@ PiDevNodeStateMachine(
 
 /* DEVICE ACTIONS *************************************************************/
 
+/* The boot has one of these and cannot go without it, so it needs no pool */
+static IOP_DEVICE_ACTION_REQUEST PiSystemStartRequest;
+static KEVENT PnpSystemDeviceEnumerationComplete;
+
 static
 VOID
 PiRunDeviceAction(
@@ -2422,6 +2426,13 @@ PiRunDeviceAction(
                 Status = PiEjectDevice(DeviceNode);
                 break;
 
+            case PiActionStartSystemDevices:
+                PiDevNodeStateMachine(DeviceNode);
+                PiProcessCompletedRequests();
+                IopCompleteSystemStart();
+                KeSetEvent(&PnpSystemDeviceEnumerationComplete, IO_NO_INCREMENT, FALSE);
+                break;
+
             default:
                 Status = STATUS_INVALID_PARAMETER;
                 break;
@@ -2442,7 +2453,7 @@ PiRunDeviceAction(
     }
 
     ObDereferenceObject(Request->DeviceObject);
-    ExFreePoolWithTag(Request, TAG_PNP_DEVACTION);
+    if (Request != &PiSystemStartRequest) ExFreePoolWithTag(Request, TAG_PNP_DEVACTION);
 }
 
 static
@@ -2482,6 +2493,66 @@ PiDeviceActionWorker(
     }
 }
 
+static
+VOID
+PiInsertDeviceAction(
+    _Inout_ PIOP_DEVICE_ACTION_REQUEST Request)
+{
+    BOOLEAN Queue = FALSE;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&IopDeviceActionLock, &OldIrql);
+
+    InsertTailList(&IopDeviceActionRequestList, &Request->ListEntry);
+
+    if (!IopDeviceActionInProgress)
+    {
+        IopDeviceActionInProgress = TRUE;
+        Queue = TRUE;
+    }
+
+    KeReleaseSpinLock(&IopDeviceActionLock, OldIrql);
+
+    if (!Queue) return;
+
+    ExInitializeWorkItem(&IopDeviceActionWorkItem,
+                         PiDeviceActionWorker,
+                         NULL);
+    ExQueueWorkItem(&IopDeviceActionWorkItem, DelayedWorkQueue);
+}
+
+/* The devices start beside the boot; what has to follow their start is part of the same action */
+VOID
+PiQueueSystemStart(VOID)
+{
+    PAGED_CODE();
+    ASSERT(PiSystemStartRequest.DeviceObject == NULL);
+
+    KeInitializeEvent(&PnpSystemDeviceEnumerationComplete, NotificationEvent, FALSE);
+    PiSystemStartRequest.DeviceObject = IopRootDeviceNode->PhysicalDeviceObject;
+    PiSystemStartRequest.Action = PiActionStartSystemDevices;
+    ObReferenceObject(PiSystemStartRequest.DeviceObject);
+
+    PiInsertDeviceAction(&PiSystemStartRequest);
+}
+
+/* The programs that run before the first session need the disks and the boot volume left alone by the device start */
+NTSTATUS
+NTAPI
+NtSerializeBoot(VOID)
+{
+    KPROCESSOR_MODE PreviousMode = KeGetPreviousMode();
+
+    PAGED_CODE();
+
+    if (PreviousMode != KernelMode && !SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+        return STATUS_PRIVILEGE_NOT_HELD;
+    if (!PnPBootDriversInitialized || PiSystemStartRequest.DeviceObject == NULL)
+        return STATUS_UNSUCCESSFUL;
+
+    return KeWaitForSingleObject(&PnpSystemDeviceEnumerationComplete, Executive, KernelMode, FALSE, NULL);
+}
+
 VOID
 PiQueueDeviceAction(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -2506,8 +2577,6 @@ PiQueueDeviceActionEx(
     _Out_opt_ PPI_QUERY_REMOVE_DATA RemoveData)
 {
     PIOP_DEVICE_ACTION_REQUEST Request;
-    BOOLEAN Queue = FALSE;
-    KIRQL OldIrql;
 
     Request = ExAllocatePoolZero(NonPagedPool,
                                  sizeof(IOP_DEVICE_ACTION_REQUEST),
@@ -2535,24 +2604,7 @@ PiQueueDeviceActionEx(
     Request->CompletionStatus = CompletionStatus;
     Request->RemoveData = RemoveData;
 
-    KeAcquireSpinLock(&IopDeviceActionLock, &OldIrql);
-
-    InsertTailList(&IopDeviceActionRequestList, &Request->ListEntry);
-
-    if (!IopDeviceActionInProgress)
-    {
-        IopDeviceActionInProgress = TRUE;
-        Queue = TRUE;
-    }
-
-    KeReleaseSpinLock(&IopDeviceActionLock, OldIrql);
-
-    if (!Queue) return;
-
-    ExInitializeWorkItem(&IopDeviceActionWorkItem,
-                         PiDeviceActionWorker,
-                         NULL);
-    ExQueueWorkItem(&IopDeviceActionWorkItem, DelayedWorkQueue);
+    PiInsertDeviceAction(Request);
 }
 
 NTSTATUS

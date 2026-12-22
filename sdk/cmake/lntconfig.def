@@ -360,22 +360,20 @@ config SOFTGPU_D3D_PAYLOAD
     depends TOOLCHAIN=clang
     depends ARCH=amd64 || ARCH=arm64
     help
-      Package softgpud3d.dll, the Direct3D 10/11 driver of the Microsoft
-      Basic Render adapter, from the prebuilt mesa-llvmpipe release payload.
-      Without it, the desktop is composed only on a GPU that has its own
-      Direct3D driver. The Direct3D 12 driver comes with the optional
-      software graphics package that Setup offers.
+      Package the Microsoft Basic Render adapter's prebuilt drivers.
+      Shared-core payloads include Direct3D 10/11/12, OpenGL and Vulkan
+      together and need no download at first boot. Older AMD64 and ARM64
+      release packages also install all four drivers with the OS.
 
 config MESA_LLVMPIPE_FROM_SOURCE
     prompt "Build LLVMpipe from source"
     type bool
     default n
     depends ENABLE_MESA_LLVMPIPE=y
-    depends MESA_GALLIUM_FROM_SOURCE=y
     help
-      Instead of the release payload, replace softpipe with LLVMpipe in
-      mesa_gallium.dll and package the Lavapipe Vulkan ICD with the Khronos
-      Vulkan loader. LLVM's Windows static libraries and native
+      Build the shared BasicRender core and four drivers as one system
+      package, independently of the hardware Gallium ICD. LiberNT supplies
+      the Vulkan loader. LLVM's Windows static libraries and native
       code-generation tools are built automatically; the first build
       downloads pinned sources and needs several GB of free space.
 
