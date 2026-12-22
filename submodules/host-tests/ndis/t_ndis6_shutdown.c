@@ -12,7 +12,7 @@
 #define MINIPORT_CONTEXT ((NDIS_HANDLE)(ULONG_PTR)0x5A5A0000)
 
 static DRIVER_OBJECT Driver;
-static DEVICE_OBJECT Fdo, LowerDevice;
+static DEVICE_OBJECT Fdo, Pdo, LowerDevice;
 static LOGICAL_ADAPTER Adapter;
 static NDIS6_ADAPTER_EXT Ext;
 static NDIS6_DRIVER_BLOCK Block;
@@ -77,6 +77,17 @@ BOOLEAN NTAPI KeDeregisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD CallbackRe
     return TRUE;
 }
 
+/* The device follows at once */
+NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT DeviceObject, UCHAR MinorFunction, POWER_STATE PowerState,
+                                 PREQUEST_POWER_COMPLETE CompletionFunction, PVOID Context, PIRP *Irp)
+{
+    IO_STATUS_BLOCK Iosb = { 0 };
+
+    (void)Irp;
+    CompletionFunction(DeviceObject, MinorFunction, PowerState, Context, &Iosb);
+    return STATUS_PENDING;
+}
+
 NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     (void)Irp;
@@ -122,6 +133,7 @@ static VOID Reset(VOID)
     Adapter.IsNdis6 = TRUE;
     Adapter.Ndis6Context = &Ext;
     Adapter.NdisMiniportBlock.NextDeviceObject = &LowerDevice;
+    Adapter.NdisMiniportBlock.PhysicalDeviceObject = &Pdo;
     Fdo.DriverObject = &Driver;
     Fdo.DeviceExtension = &Adapter;
     Fdo.Flags = DO_POWER_PAGABLE;
@@ -152,6 +164,7 @@ static NTSTATUS SendSystemPower(SYSTEM_POWER_STATE State, POWER_ACTION Action)
 
     Stack->MajorFunction = IRP_MJ_POWER;
     Stack->MinorFunction = IRP_MN_SET_POWER;
+    Stack->DeviceObject = &Fdo;
     Stack->Parameters.Power.Type = SystemPowerState;
     Stack->Parameters.Power.State.SystemState = State;
     Stack->Parameters.Power.ShutdownType = Action;
@@ -197,9 +210,9 @@ static VOID NoShutdownOnSleep(VOID)
     Reset();
     StartMiniport();
 
-    HOST_CHECK(SendSystemPower(PowerSystemHibernate, PowerActionHibernate) == STATUS_SUCCESS);
-    HOST_CHECK(SendSystemPower(PowerSystemSleeping3, PowerActionSleep) == STATUS_SUCCESS);
-    HOST_CHECK(SendSystemPower(PowerSystemWorking, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(SendSystemPower(PowerSystemHibernate, PowerActionHibernate) == STATUS_PENDING);
+    HOST_CHECK(SendSystemPower(PowerSystemSleeping3, PowerActionSleep) == STATUS_PENDING);
+    HOST_CHECK(SendSystemPower(PowerSystemWorking, PowerActionNone) == STATUS_PENDING);
     HOST_CHECK_MSG(Shutdowns == 0, "a sleep IRP called ShutdownEx");
     HOST_CHECK(Forwards == 3);
 
