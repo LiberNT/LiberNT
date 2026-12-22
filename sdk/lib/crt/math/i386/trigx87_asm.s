@@ -25,26 +25,59 @@ PUBLIC _x87_hw_tan
 _x87_hw_sin:
     push    ebp
     mov     ebp, esp
+    sub     esp, 16
+    fnstcw  word ptr [ebp-4]    /* caller control word */
+    movzx   eax, word ptr [ebp-4]
+    and     eax, HEX(f3ff)      /* clear RC bits 10-11: round-to-nearest */
+    mov     word ptr [ebp-8], ax
+    fldcw   word ptr [ebp-8]
     fld     qword ptr [ebp+8]
     fsin
+    fstp    qword ptr [ebp-16]  /* convert to double while RC=nearest */
+    fldcw   word ptr [ebp-4]    /* restore caller control word */
+    fld     qword ptr [ebp-16]  /* exact double: the return store is exact in any mode */
+    mov     esp, ebp
     pop     ebp
     ret
+
 
 _x87_hw_cos:
     push    ebp
     mov     ebp, esp
+    sub     esp, 16
+    fnstcw  word ptr [ebp-4]    /* caller control word */
+    movzx   eax, word ptr [ebp-4]
+    and     eax, HEX(f3ff)      /* clear RC bits 10-11: round-to-nearest */
+    mov     word ptr [ebp-8], ax
+    fldcw   word ptr [ebp-8]
     fld     qword ptr [ebp+8]
     fcos
+    fstp    qword ptr [ebp-16]  /* convert to double while RC=nearest */
+    fldcw   word ptr [ebp-4]    /* restore caller control word */
+    fld     qword ptr [ebp-16]  /* exact double: the return store is exact in any mode */
+    mov     esp, ebp
     pop     ebp
     ret
+
 
 _x87_hw_tan:
     push    ebp
     mov     ebp, esp
+    sub     esp, 16
+    fnstcw  word ptr [ebp-4]    /* caller control word */
+    movzx   eax, word ptr [ebp-4]
+    and     eax, HEX(f3ff)      /* clear RC bits 10-11: round-to-nearest */
+    mov     word ptr [ebp-8], ax
+    fldcw   word ptr [ebp-8]
     fld     qword ptr [ebp+8]
-    fptan                       /* pushes tan(x), then 1.0 on top */
-    fstp    st(0)               /* drop the 1.0, leaving tan(x) in st(0) */
+    fptan
+    fstp    st(0)
+    fstp    qword ptr [ebp-16]  /* convert to double while RC=nearest */
+    fldcw   word ptr [ebp-4]    /* restore caller control word */
+    fld     qword ptr [ebp-16]  /* exact double: the return store is exact in any mode */
+    mov     esp, ebp
     pop     ebp
     ret
+
 
 END
