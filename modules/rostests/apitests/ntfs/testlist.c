@@ -18,6 +18,8 @@ extern void func_SurpriseRemovalWrite(void);
 extern void func_ConcurrentIo(void);
 extern void func_CreateRace(void);
 extern void func_PagingWriteGap(void);
+extern void func_ReadPosition(void);
+extern void func_WritePosition(void);
 extern void func_DirectIo(void);
 extern void func_ResidentWrite(void);
 extern void func_UnalignedWriteThrough(void);
@@ -64,6 +66,8 @@ const struct test winetest_testlist[] =
     { "ConcurrentIo", func_ConcurrentIo },
     { "CreateRace", func_CreateRace },
     { "PagingWriteGap", func_PagingWriteGap },
+    { "ReadPosition", func_ReadPosition },
+    { "WritePosition", func_WritePosition },
     { "DirectIo", func_DirectIo },
     { "ResidentWrite", func_ResidentWrite },
     { "UnalignedWriteThrough", func_UnalignedWriteThrough },

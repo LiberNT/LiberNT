@@ -7,6 +7,7 @@ find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
 
 set(journal "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.transfer SOURCE t_transfer.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.txf_transfer SOURCE t_txf_transfer.c COMPONENT ntfs)
 set(txf_source "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/txf.c")
 set(txf_types "${CMAKE_CURRENT_BINARY_DIR}/txf_types.h")

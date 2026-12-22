@@ -246,7 +246,7 @@ NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
     Header->AllocationSize.QuadPart = Allocation;
     if (Header->FileSize.QuadPart < EndOffset)
         Header->FileSize.QuadPart = EndOffset;
-    FileCB->StreamCB->SizePending = !SizePersisted;
+    WriteBooleanRelease(&FileCB->StreamCB->SizePending, !SizePersisted);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
 
     if (FileObj->PrivateCacheMap != NULL)
@@ -312,7 +312,9 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
 
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = ReadBooleanAcquire(&VolCB->Dismounted)
+                 ? STATUS_VOLUME_DISMOUNTED
+                 : NtfsRefreshDirectoryRecord(VolCB, FileCB);
     if (!NT_SUCCESS(Status))
     {
         NtfsReleaseMetadata(VolCB);
@@ -358,7 +360,7 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
     {
         if (Allocation >= FileSize)
             Header->AllocationSize.QuadPart = Allocation;
-        FileCB->StreamCB->SizePending = FALSE;
+        WriteBooleanRelease(&FileCB->StreamCB->SizePending, FALSE);
     }
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     return Status;
@@ -1037,7 +1039,14 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         }
     }
 
-    if (WriteThrough && Length && ByteOffset.QuadPart >= 0 && VolCB->BytesPerSector &&
+    if (Length == 0)
+    {
+        Status = STATUS_SUCCESS;
+        Irp->IoStatus.Information = 0;
+        goto Complete;
+    }
+
+    if (WriteThrough && ByteOffset.QuadPart >= 0 && VolCB->BytesPerSector &&
         ((ULONGLONG)ByteOffset.QuadPart % VolCB->BytesPerSector || Length % VolCB->BytesPerSector) &&
         NtfsClustersCoverCacheBlocksKm((ULONGLONG)VolCB->BytesPerSector * NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume)))
     {
@@ -1062,8 +1071,7 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
      * what keeps the rest of the volume usable while a slow device works: the
      * lock otherwise spans the whole round trip and every other caller waits.
      */
-    if (Length != 0 &&
-        RequestedType == TypeData &&
+    if (RequestedType == TypeData &&
         (PagingIo ||
          BooleanFlagOn(Irp->Flags, IRP_NOCACHE) ||
          BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING)))
@@ -1181,17 +1189,20 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
      * through means the storage stack probes and locks pages that Mm has
      * already locked for this transfer, so copy through pool memory instead.
      */
-    if (PagingIo && Length != 0)
+    if (PagingIo)
     {
         BounceBuffer = ExAllocatePoolUninitialized(NonPagedPoolNx, Length, TAG_NTFS);
-        if (BounceBuffer)
+        if (!BounceBuffer)
         {
-            RtlCopyMemory(BounceBuffer, Buffer, Length);
-            Buffer = BounceBuffer;
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Complete;
         }
+        ASSERT(BounceBuffer != Buffer);
+        RtlCopyMemory(BounceBuffer, Buffer, Length);
+        Buffer = BounceBuffer;
     }
 
-    if (!PagingIo && Length && RequestedType == TypeData && !RequestedStream && FileCB->StreamCB &&
+    if (!PagingIo && RequestedType == TypeData && !RequestedStream && FileCB->StreamCB &&
         ByteOffset.QuadPart >= 0 && (ULONGLONG)ByteOffset.QuadPart + Length > PAGE_SIZE &&
         NtfsClustersCoverCacheBlocksKm((ULONGLONG)VolCB->BytesPerSector * NtfsVolumeGetSectorsPerCluster(DiskVolume)))
     {
@@ -1218,7 +1229,7 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
 
     Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-    if (NT_SUCCESS(Status) && PagingIo && Length && RequestedType == TypeData && FileCB->StreamCB)
+    if (NT_SUCCESS(Status) && PagingIo && RequestedType == TypeData && FileCB->StreamCB)
         Status = NtfsWritePagingRuns(VolCB, FileCB, ByteOffset.QuadPart, Buffer, Length, &PagingRuns);
     if (NT_SUCCESS(Status) && PromotionLocked)
     {

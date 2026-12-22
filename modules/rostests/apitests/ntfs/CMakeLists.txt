@@ -5,6 +5,7 @@ list(APPEND SOURCE
     FullBaseGrowth.c
     FreeClusters.c
     PagingWriteGap.c
+    FilePosition.c
     ConcurrentIo.c
     DirectIo.c
     CreateSecurity.c
