@@ -186,6 +186,9 @@ int main()
     Expect(F, "stable allocation", "pages size map data mft media");
     Moves = 2;
     Expect(F, "record moved twice during flush", "pages size map data mft media blocks media blocks media");
+    Moves = 3;
+    Expect(F, "moves on every flush attempt", "pages size map data mft media blocks media blocks media", STATUS_RETRY);
+    Expect(F, "retry after continued moves", "pages size blocks media");
     Moves = 1;
     Expect(F, "failed retry after record moved", "pages size map data mft media blocks", IoError, "blocks");
     Moves = 0;

@@ -9,6 +9,8 @@
 
 #include "ntfspch.h"
 
+#define NTFS_METADATA_MOVE_RETRIES 2
+
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(PAGE, NtfsFsdFlushBuffers)
 #endif
@@ -106,6 +108,7 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
     ULONGLONG Offset = 0;
     ULONGLONG StreamBytes = 0;
     ULONG Length = 0;
+    ULONG RetriesLeft = NTFS_METADATA_MOVE_RETRIES;
     NTSTATUS Status;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
@@ -158,6 +161,9 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
             return Status;
         if (Generation == CurrentGeneration)
             break;
+        if (!RetriesLeft)
+            return STATUS_RETRY;
+        --RetriesLeft;
         Generation = CurrentGeneration;
         Length = 0;
     }
