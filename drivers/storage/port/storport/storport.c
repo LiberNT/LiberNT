@@ -2576,7 +2576,10 @@ StorPortExtendedFunction(
                 break;
             }
 
-            *OldIrql = KeAcquireInterruptSpinLock(DeviceExtension->MessageInfo->MessageInfo[MessageId].InterruptObject);
+            if (DeviceExtension->DumpMode)
+                *OldIrql = KeGetCurrentIrql();
+            else
+                *OldIrql = KeAcquireInterruptSpinLock(DeviceExtension->MessageInfo->MessageInfo[MessageId].InterruptObject);
             Status = STOR_STATUS_SUCCESS;
             break;
         }
@@ -2601,7 +2604,8 @@ StorPortExtendedFunction(
                 break;
             }
 
-            KeReleaseInterruptSpinLock(DeviceExtension->MessageInfo->MessageInfo[MessageId].InterruptObject, (KIRQL)OldIrql);
+            if (!DeviceExtension->DumpMode)
+                KeReleaseInterruptSpinLock(DeviceExtension->MessageInfo->MessageInfo[MessageId].InterruptObject, (KIRQL)OldIrql);
             Status = STOR_STATUS_SUCCESS;
             break;
         }
