@@ -807,7 +807,8 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                               DeletePath,
                               (USHORT)DeletePathLength,
                               RecordDeleted);
-        NtfsEvictCachedRecordsOfFile(VolCB, FileCB->StreamCB->FileReference);
+        if (!Deleted || LastLink || RecordDeleted)
+            NtfsEvictCachedRecordsOfFile(VolCB, FileCB->StreamCB->FileReference);
     }
     if (Deleted && !Unlinked)
         NtfsRecordNameMissing(VolCB, DeletePath, (USHORT)DeletePathLength);

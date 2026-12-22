@@ -90,7 +90,7 @@
              PNTFS_NATIVE_CCB Ccb = CONTAINING_RECORD(CcbEntry, NTFS_NATIVE_CCB, StreamEntry);
              PFileContextBlock Other = CONTAINING_RECORD(Ccb, FileContextBlock, NativeCcb);
 
-             if (Other->DeletePending && Ccb->Lcb &&
+             if (Other->DeletePending && Ccb->Lcb && !NtfsIsLinkDetached(Ccb->Lcb) &&
                  Ccb->Lcb->CcbList.Flink == &Ccb->LcbEntry)
              {
                  Count++;

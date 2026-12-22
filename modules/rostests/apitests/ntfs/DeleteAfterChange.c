@@ -129,6 +129,101 @@ TestDeleteLinked(VOID)
     ok(DeleteFileW(Link), "Deleting %ls failed: %lu\n", Link, GetLastError());
 }
 
+static
+VOID
+CheckLinkState(HANDLE File, ULONG Count, BOOLEAN Pending)
+{
+    IO_STATUS_BLOCK Io;
+    FILE_STANDARD_INFORMATION Info;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationFile(File, &Io, &Info, sizeof(Info), FileStandardInformation);
+    ok(Status == STATUS_SUCCESS, "Querying link state failed with %08lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok(Info.NumberOfLinks == Count && Info.DeletePending == Pending,
+           "Got %lu links, pending %u, expected %lu and %u\n",
+           Info.NumberOfLinks, Info.DeletePending, Count, Pending);
+    }
+}
+
+static
+VOID
+TestOpenLinks(VOID)
+{
+    WCHAR First[MAX_PATH], Second[MAX_PATH], Third[MAX_PATH];
+    HANDLE A, B, D;
+    DWORD Share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    BY_HANDLE_FILE_INFORMATION Before, After;
+    DWORD Value = 0, Done;
+
+    StringCchPrintfW(First, ARRAYSIZE(First), L"%sdelchg_a", VolumeRoot);
+    StringCchPrintfW(Second, ARRAYSIZE(Second), L"%sdelchg_b", VolumeRoot);
+    StringCchPrintfW(Third, ARRAYSIZE(Third), L"%sdelchg_d", VolumeRoot);
+    if (!MakeFile(First, 0x51ED))
+    {
+        ok(0, "Creating %ls failed with %lu\n", First, GetLastError());
+        return;
+    }
+    A = CreateFileW(First, GENERIC_READ, Share, NULL, OPEN_EXISTING, 0, NULL);
+    ok(A != INVALID_HANDLE_VALUE, "Opening first name failed with %lu\n", GetLastError());
+    if (A == INVALID_HANDLE_VALUE)
+        goto Cleanup;
+    CheckLinkState(A, 1, FALSE);
+    if (!CreateHardLinkW(Second, First, NULL))
+    {
+        ok(0, "Creating second name failed with %lu\n", GetLastError());
+        goto Close;
+    }
+    B = CreateFileW(Second, GENERIC_READ, Share, NULL, OPEN_EXISTING, 0, NULL);
+    ok(B != INVALID_HANDLE_VALUE, "Opening second name failed with %lu\n", GetLastError());
+    if (B == INVALID_HANDLE_VALUE)
+    {
+        DeleteFileW(Second);
+        goto Close;
+    }
+    CheckLinkState(A, 2, FALSE);
+    CheckLinkState(B, 2, FALSE);
+    if (!DeleteFileW(Second))
+    {
+        ok(0, "Removing second name failed with %lu\n", GetLastError());
+        CloseHandle(B);
+        DeleteFileW(Second);
+        goto Close;
+    }
+    CheckLinkState(A, 1, FALSE);
+    CheckLinkState(B, 1, TRUE);
+    CloseHandle(B);
+    CheckLinkState(A, 1, FALSE);
+    if (!CreateHardLinkW(Third, First, NULL))
+    {
+        ok(0, "Creating third name failed with %lu\n", GetLastError());
+        goto Close;
+    }
+    CheckLinkState(A, 2, FALSE);
+    D = CreateFileW(Third, GENERIC_READ, Share, NULL, OPEN_EXISTING, 0, NULL);
+    ok(D != INVALID_HANDLE_VALUE, "Opening third name failed with %lu\n", GetLastError());
+    if (D != INVALID_HANDLE_VALUE)
+    {
+        CheckLinkState(D, 2, FALSE);
+        ok(GetFileInformationByHandle(A, &Before) && GetFileInformationByHandle(D, &After) &&
+           Before.nFileIndexHigh == After.nFileIndexHigh && Before.nFileIndexLow == After.nFileIndexLow,
+           "The remaining names did not identify one file\n");
+        ok(ReadFile(D, &Value, sizeof(Value), &Done, NULL) && Done == sizeof(Value) && Value == 0x51ED,
+           "Unexpected data through the new name\n");
+        CloseHandle(D);
+    }
+    ok(DeleteFileW(Third), "Deleting third name failed with %lu\n", GetLastError());
+    CheckLinkState(A, 1, FALSE);
+    Value = 0;
+    ok(ReadFile(A, &Value, sizeof(Value), &Done, NULL) && Done == sizeof(Value) && Value == 0x51ED,
+       "Unexpected data through the surviving name\n");
+Close:
+    CloseHandle(A);
+Cleanup:
+    ok(DeleteFileW(First), "Deleting first name failed with %lu\n", GetLastError());
+}
+
 START_TEST(DeleteAfterChange)
 {
     if (!FindTestVolume())
@@ -138,6 +233,7 @@ START_TEST(DeleteAfterChange)
     }
     TestDeleteRenamed();
     TestDeleteLinked();
+    TestOpenLinks();
 }
 
 static void
