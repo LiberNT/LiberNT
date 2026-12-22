@@ -93,14 +93,31 @@ SmbcSessionRelease(PSMBC_SESSION Session)
     free(Session);
 }
 
+/* a session that no request finds; the caller releases it */
+PSMBC_SESSION
+SmbcSessionCreate(PCWSTR Server, const LUID *LogonId)
+{
+    PSMBC_SESSION Session;
+
+    if (wcslen(Server) > SMBC_MAX_NAME || (Session = calloc(1, sizeof(*Session))) == NULL)
+        return NULL;
+    InitializeCriticalSection(&Session->Lock);
+    InitializeConditionVariable(&Session->Restored);
+    wcscpy(Session->Server, Server);
+    Session->LogonId = *LogonId;
+    Session->Wake = INVALID_SOCKET;
+    Session->ReadAheads.Flink = Session->ReadAheads.Blink = &Session->ReadAheads;
+    Session->DataRecent.Flink = Session->DataRecent.Blink = &Session->DataRecent;
+    Session->References = 1;
+    return Session;
+}
+
 PSMBC_SESSION
 SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId)
 {
     PSMBC_SESSION Session = NULL;
     PLIST_ENTRY Entry;
 
-    if (wcslen(Server) > SMBC_MAX_NAME)
-        return NULL;
     EnterCriticalSection(&g_TablesLock);
     for (Entry = g_Sessions.Flink; Entry != &g_Sessions; Entry = Entry->Flink)
     {
@@ -114,16 +131,9 @@ SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId)
             break;
         }
     }
-    if (Session == NULL && (Session = calloc(1, sizeof(*Session))) != NULL)
+    if (Session == NULL && (Session = SmbcSessionCreate(Server, LogonId)) != NULL)
     {
-        InitializeCriticalSection(&Session->Lock);
-        InitializeConditionVariable(&Session->Restored);
-        wcscpy(Session->Server, Server);
-        Session->LogonId = *LogonId;
         Session->Id = g_NextId++;
-        Session->Wake = INVALID_SOCKET;
-        Session->ReadAheads.Flink = Session->ReadAheads.Blink = &Session->ReadAheads;
-        Session->DataRecent.Flink = Session->DataRecent.Blink = &Session->DataRecent;
         Session->References = 2;
         Session->Listed = TRUE;
         SmbcListInsert(&g_Sessions, &Session->Link);
@@ -155,6 +165,28 @@ SmbcSessionIsConnected(PCWSTR Remote, const LUID *LogonId)
     }
     LeaveCriticalSection(&g_TablesLock);
     return Connected;
+}
+
+BOOL
+SmbcSessionTraffic(PCWSTR Server, const LUID *LogonId, ULONGLONG *Received, ULONGLONG *Sent)
+{
+    PLIST_ENTRY Entry;
+    BOOL Found = FALSE;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (Entry = g_Sessions.Flink; Entry != &g_Sessions && !Found; Entry = Entry->Flink)
+    {
+        PSMBC_SESSION Session = CONTAINING_RECORD(Entry, SMBC_SESSION, Link);
+
+        if (Session->LogonId.LowPart != LogonId->LowPart || Session->LogonId.HighPart != LogonId->HighPart ||
+            _wcsicmp(Server, Session->Server) != 0)
+            continue;
+        *Received = (ULONGLONG)InterlockedCompareExchange64(&Session->Received, 0, 0);
+        *Sent = (ULONGLONG)InterlockedCompareExchange64(&Session->Sent, 0, 0);
+        Found = TRUE;
+    }
+    LeaveCriticalSection(&g_TablesLock);
+    return Found;
 }
 
 /* every session, each with a reference the caller releases; the array is the caller's to free */

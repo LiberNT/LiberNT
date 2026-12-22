@@ -1348,9 +1348,9 @@ private:
 
         if (!info || m_Page == PageId::Search)
             return parts;
-        for (info = FindPage(info->Parent); info; info = FindPage(info->Parent))
-            parts.insert(parts.begin(), std::make_pair(info->Id, info->Id == PageId::Adapter && !m_AdapterTitle.empty() ?
-                                                     m_AdapterTitle : Str(info->Title)));
+        for (const PageInfo *part : PageTrail(info, m_Param))
+            parts.push_back(std::make_pair(part->Id, part->Id == PageId::Adapter && !m_AdapterTitle.empty() ?
+                                                     m_AdapterTitle : Str(part->Title)));
         return parts;
     }
 
@@ -5409,17 +5409,21 @@ SelfTestPage(LPCWSTR uri)
 }
 
 static int
-ListSettingRows(LPCWSTR uri)
+ListSettingRows(LPCWSTR uri, LPCWSTR param)
 {
     static const LPCWSTR Kinds[] = { L"Hero", L"Info", L"Navigate", L"Toggle", L"Choice",
                                      L"Slider", L"Button", L"Link", L"Text" };
     DumpHost host;
-    PageBuilder page(&host, std::wstring(), false);
+    PageBuilder page(&host, param, false);
     const PageInfo *info = SelfTestPage(uri);
+    std::wstring trail;
 
     if (!info)
         return 1;
     info->Build(page);
+    for (const PageInfo *part : PageTrail(info, param))
+        trail += (trail.empty() ? L"" : L" > ") + Str(part->Title);
+    OutputDebugStringW(Printf(L"SETROWS:  | Trail | %s | \r\n", trail.c_str()).c_str());
     for (const SettingGroup &group : page.Groups)
     {
         for (const SettingRow &row : group.Rows)
@@ -5432,8 +5436,10 @@ ListSettingRows(LPCWSTR uri)
                 value = Printf(L"%d", row.Position);
             else if (row.Kind == RowKind::Toggle)
                 value = row.Checked ? L"on" : L"off";
-            else if (row.Kind == RowKind::Button)
+            else if (row.Kind == RowKind::Button || row.Kind == RowKind::Navigate)
                 value = row.Detail;
+            else if (row.Kind == RowKind::Info)
+                value = row.Value;
             OutputDebugStringW(Printf(L"SETROWS: %s | %s | %s | %s%s\r\n", group.Title.c_str(),
                                       Kinds[(int)row.Kind], row.Title.c_str(), value.c_str(),
                                       row.Enabled ? L"" : L" (disabled)").c_str());
@@ -5467,10 +5473,10 @@ SlideSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR value)
 }
 
 static int
-PressSettingRow(LPCWSTR uri, LPCWSTR title)
+PressSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR param)
 {
     DumpHost host;
-    PageBuilder page(&host, std::wstring(), false);
+    PageBuilder page(&host, param, false);
     const PageInfo *info = SelfTestPage(uri);
 
     if (!info)
@@ -5480,10 +5486,15 @@ PressSettingRow(LPCWSTR uri, LPCWSTR title)
     {
         for (const SettingRow &row : group.Rows)
         {
-            if (row.Kind != RowKind::Button || row.Title != title || !row.Invoke)
+            if (row.Title != title)
                 continue;
-            row.Invoke(0);
-            return 0;
+            if (row.Kind == RowKind::Button && row.Invoke)
+                row.Invoke(0);
+            else if (row.Kind == RowKind::Toggle && row.Change)
+                row.Change(!row.Checked);
+            else
+                continue;
+            return ListSettingRows(uri, param);
         }
     }
     return 2;
@@ -5600,13 +5611,13 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         else if (!lstrcmpiW(argv[2], L"settings-rows") && argc >= 4)
         {
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-            failures = ListSettingRows(argv[3]);
+            failures = ListSettingRows(argv[3], argc >= 5 ? argv[4] : L"");
             CoUninitialize();
         }
         else if (!lstrcmpiW(argv[2], L"settings-press") && argc >= 5)
         {
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-            failures = PressSettingRow(argv[3], argv[4]);
+            failures = PressSettingRow(argv[3], argv[4], argc >= 6 ? argv[5] : L"");
             CoUninitialize();
         }
         else if (!lstrcmpiW(argv[2], L"settings-slide") && argc >= 6)

@@ -102,6 +102,19 @@ FindPage(PageId id)
     return NULL;
 }
 
+/* The pages above one. The details of a network folder are the page of the network folders with a parameter. */
+std::vector<const PageInfo *>
+PageTrail(const PageInfo *page, const std::wstring &param)
+{
+    std::vector<const PageInfo *> trail;
+
+    if (page->Id == PageId::Servers && !param.empty())
+        trail.push_back(page);
+    for (page = FindPage(page->Parent); page; page = FindPage(page->Parent))
+        trail.insert(trail.begin(), page);
+    return trail;
+}
+
 bool
 PageAvailable(const PageInfo *info)
 {

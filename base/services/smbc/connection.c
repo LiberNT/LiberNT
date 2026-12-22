@@ -160,6 +160,15 @@ SmbcReaderThread(PVOID Context)
     return 0;
 }
 
+static void
+SmbcCountTraffic(struct smb2_context *Ctx, size_t Received, size_t Sent)
+{
+    PSMBC_SESSION Session = smb2_get_opaque(Ctx);
+
+    InterlockedExchangeAdd64(&Session->Received, (LONG64)Received);
+    InterlockedExchangeAdd64(&Session->Sent, (LONG64)Sent);
+}
+
 /* the context is logged on: from here on the reader thread takes what the server sends */
 NTSTATUS
 SmbcConnectionStart(PSMBC_SESSION Session)
@@ -183,6 +192,7 @@ SmbcConnectionStart(PSMBC_SESSION Session)
     smb2_set_timeout(Session->Ctx, 0);
     smb2_set_opaque(Session->Ctx, Session);
     smb2_set_oplock_or_lease_break_callback(Session->Ctx, SmbcLeaseBroken);
+    smb2_set_traffic_callback(Session->Ctx, SmbcCountTraffic);
     Session->Wake = Reader->Wake;
     Session->Connected = TRUE;
     Session->HeardAt = GetTickCount64();

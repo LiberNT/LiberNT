@@ -749,6 +749,11 @@ void smb2_set_previous_session_id(struct smb2_context *smb2, uint64_t session_id
         smb2->previous_session_id = session_id;
 }
 
+void smb2_set_traffic_callback(struct smb2_context *smb2, smb2_traffic_cb cb)
+{
+        smb2->traffic_cb = cb;
+}
+
 const char *smb2_get_client_guid(struct smb2_context *smb2)
 {
         return smb2->client_guid;

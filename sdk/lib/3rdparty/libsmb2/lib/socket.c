@@ -381,6 +381,9 @@ smb2_write_to_socket(struct smb2_context *smb2)
                 }
 
                 pdu->out.num_done += (size_t)count;
+                if (smb2->traffic_cb) {
+                        smb2->traffic_cb(smb2, 0, (size_t)count);
+                }
 
                 if (pdu->out.num_done == SMB2_SPL_SIZE + spl) {
                         SMB2_LIST_REMOVE(&smb2->outqueue, pdu);
@@ -1270,6 +1273,9 @@ static ssize_t smb2_readv_from_socket(struct smb2_context *smb2,
         }
 #endif
         rc = readv(smb2->fd, (struct iovec*) iov, iovcnt);
+        if (rc > 0 && smb2->traffic_cb) {
+                smb2->traffic_cb(smb2, (size_t)rc, 0);
+        }
         return rc;
 }
 

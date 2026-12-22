@@ -185,6 +185,7 @@
 @ cdecl smb2_set_previous_session_id()
 @ cdecl smb2_set_sign()
 @ cdecl smb2_set_timeout()
+@ cdecl smb2_set_traffic_callback()
 @ cdecl smb2_set_tree_id_for_pdu()
 @ cdecl smb2_set_user()
 @ cdecl smb2_set_version()

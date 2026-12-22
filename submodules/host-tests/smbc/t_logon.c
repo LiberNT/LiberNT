@@ -17,7 +17,8 @@
 #define REFUSED   SMBC_STATUS_LOGON_FAILURE
 #define GUEST     SMBC_STATUS_GUEST_BLOCKED
 
-static SMBC_SESSION Session;
+static SMBC_SESSION Session, Scratch;
+static ULONG Scratches;
 static SMBC_POLICY Policy;
 static ULONGLONG Clock;
 static ULONG Attempts, Drops;
@@ -53,7 +54,16 @@ VOID SmbcConnectionPeer(PSMBC_SESSION Of, PWSTR Address, ULONG Chars) { Address[
 VOID SmbcPolicyLoad(PCWSTR Server, PSMBC_POLICY Out) { *Out = Policy; }
 BOOL SmbcMappingsUseServer(PCWSTR Server, const LUID *LogonId) { return Mapped; }
 PSMBC_SESSION SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId) { return &Session; }
-VOID SmbcSessionRelease(PSMBC_SESSION Of) { }
+VOID SmbcSessionRelease(PSMBC_SESSION Of) { Scratches -= Of == &Scratch; }
+
+PSMBC_SESSION SmbcSessionCreate(PCWSTR Server, const LUID *LogonId)
+{
+    memset(&Scratch, 0, sizeof(Scratch));
+    wcscpy(Scratch.Server, Server);
+    Scratches++;
+    return &Scratch;
+}
+
 ULONG SmbcSessionsSnapshot(PSMBC_SESSION **Sessions) { return 0; }
 
 static VOID Narrow(PCWSTR Text, char *Out) { WideCharToMultiByte(CP_UTF8, 0, Text, -1, Out, 256, NULL, NULL); }
@@ -136,6 +146,19 @@ static NTSTATUS LogOn(PCWSTR User, PCWSTR Password)
 
     HOST_CHECK(SmbcLogonEncode(L"NAS", User, Password, Text, ARRAYSIZE(Text)) == wcslen(Text) + 1);
     return SmbcLogonCommand(&LogonId, Text);
+}
+
+static NTSTATUS CheckAccount(PCWSTR User, PCWSTR Password)
+{
+    WCHAR Text[1024];
+    LUID LogonId = { 1, 0 };
+    NTSTATUS Status;
+
+    HOST_CHECK(SmbcLogonEncodeCommand(SMBC_LOGON_CHECK_COMMAND, L"NAS", User, Password, Text, ARRAYSIZE(Text)) != 0);
+    HOST_CHECK(SmbcLogonIsCommand(Text));
+    Status = SmbcLogonCommand(&LogonId, Text);
+    HOST_CHECK(Scratches == 0 && !Scratch.Connected);
+    return Status;
 }
 
 #define EXPECT(Call, Status, Count, Account) do { \
@@ -259,6 +282,20 @@ int main(void)
     Mapped = FALSE;
     EXPECT(LogOn(L"other", L"right"), OK, 3, "other:right");
     HOST_CHECK(Drops == 1);
+
+    /* a new password is tried on its own: the connection in use keeps its account, right or wrong */
+    Reset();
+    EXPECT(LogOn(L"nas", L"right"), OK, 1, "nas:right");
+    Session.OpenCount = 1;
+    Mapped = TRUE;
+    EXPECT(CheckAccount(L"nas", L"wrong"), REFUSED, 2, "nas:wrong");
+    EXPECT(CheckAccount(L"other", L"right"), OK, 3, "other:right");
+    HOST_CHECK(Session.Connected && Session.HaveCred && strcmp(Session.Cred.User, "nas") == 0);
+    HOST_CHECK(Session.RefusedUntil == 0);
+    EXPECT(CheckAccount(NULL, NULL), SMBC_STATUS_INVALID_PARAMETER, 3, "other:right");
+    Network = SMBC_STATUS_IO_TIMEOUT;
+    EXPECT(CheckAccount(L"nas", L"right"), SMBC_STATUS_BAD_NETWORK_PATH, 4, "nas:right");
+    HOST_CHECK(Session.Connected);
 
     /* ten seconds after the last use of the server its account is forgotten */
     Reset();

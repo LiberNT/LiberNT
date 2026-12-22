@@ -343,11 +343,26 @@ MappingWin32Error(NTSTATUS Status)
     return Status == (NTSTATUS)SMBC_STATUS_BAD_USER_NAME ? ERROR_BAD_USERNAME : RtlNtStatusToDosError(Status);
 }
 
+static
+ULONG
+MappingCommandTraffic(WCHAR **Fields, ULONG Count, const LUID *LogonId, WCHAR *Reply, ULONG ReplyChars)
+{
+    ULONGLONG Received, Sent;
+    int Length;
+
+    if (Count != 2)
+        return MappingFormatStatus(Reply, ReplyChars, ERROR_INVALID_PARAMETER);
+    if (!SmbcSessionTraffic(Fields[1], LogonId, &Received, &Sent))
+        return MappingFormatStatus(Reply, ReplyChars, ERROR_NOT_CONNECTED);
+    Length = _snwprintf(Reply, ReplyChars - 1, SMBC_CTL_CMD_TRAFFIC L"|%I64u|%I64u" SMBC_CTL_LINE_END, Received, Sent);
+    return Length < 0 ? 0 : (ULONG)Length + 1;
+}
+
 /* the commands that talk to a server, which the reader loop leaves to a worker */
 BOOL
 SmbcMappingsIsSlow(const UCHAR *Data, ULONG Length)
 {
-    static const PCWSTR Commands[] = { SMBC_LOGON_COMMAND, L"SHARES|", SMBC_CTL_CMD_UNMAP L"|" };
+    static const PCWSTR Commands[] = { SMBC_LOGON_COMMAND, SMBC_LOGON_CHECK_COMMAND, L"SHARES|", SMBC_CTL_CMD_UNMAP L"|" };
     ULONG i, Bytes;
 
     for (i = 0; i < ARRAYSIZE(Commands); i++)
@@ -404,6 +419,12 @@ SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data)
             ReplyChars = MappingFormatStatus(Reply, ARRAYSIZE(Reply), ERROR_INVALID_PARAMETER);
         else
             ReplyChars = SmbcSharesControl(&Upcall->LogonId, Fields[1], Start, Reply, ARRAYSIZE(Reply));
+        goto finish;
+    }
+
+    if (_wcsicmp(Fields[0], SMBC_CTL_CMD_TRAFFIC) == 0)
+    {
+        ReplyChars = MappingCommandTraffic(Fields, Count, &Upcall->LogonId, Reply, ARRAYSIZE(Reply));
         goto finish;
     }
 
