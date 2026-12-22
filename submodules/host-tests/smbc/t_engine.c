@@ -229,6 +229,17 @@ VOID SmbcLogOpen(VOID) { }
 VOID SmbcLogClose(VOID) { }
 VOID SmbcLog(const char *Format, ...) { }
 
+INT WINAPI MultiByteToWideChar(UINT Page, DWORD Flags, LPCSTR Text, INT Length, LPWSTR Buffer, INT Size)
+{
+    INT i;
+
+    HOST_CHECK(Page == CP_UTF8 && Length == -1);
+    for (i = 0; i < Size; i++)
+        if ((Buffer[i] = (UCHAR)Text[i]) == 0)
+            return i + 1;
+    return 0;
+}
+
 INT WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWSTR Text, INT Length, LPSTR Buffer, INT Size, LPCSTR Default,
                                LPBOOL Used)
 {
@@ -3861,9 +3872,37 @@ static void TestTraffic(void)
     Stop();
 }
 
+/* who the server knows the user as */
+static void TestAccount(void)
+{
+    const LUID Other = { 6, 0 };
+    ULONGLONG Handle;
+    WCHAR Name[32];
+
+    Start();
+    HOST_CHECK(!SmbcSessionAccount(L"nas", &Luid, Name, ARRAYSIZE(Name)));
+    HOST_CHECK(Open("nas", "s", "a.txt", &Handle) == SMBC_STATUS_SUCCESS);
+    Only()->HaveCred = TRUE;
+    strcpy(Only()->Cred.User, "nasuser");
+    HOST_CHECK(SmbcSessionAccount(L"NAS", &Luid, Name, ARRAYSIZE(Name)) && wcscmp(Name, L"nasuser") == 0);
+    strcpy(Only()->Cred.Domain, "WORK");
+    HOST_CHECK(SmbcSessionAccount(L"nas", &Luid, Name, ARRAYSIZE(Name)) && wcscmp(Name, L"WORK\\nasuser") == 0);
+    HOST_CHECK(!SmbcSessionAccount(L"nas", &Luid, Name, 12) && !SmbcSessionAccount(L"nas", &Other, Name, ARRAYSIZE(Name)));
+    Only()->Guest = TRUE;
+    HOST_CHECK(SmbcSessionAccount(L"nas", &Luid, Name, ARRAYSIZE(Name)) && wcscmp(Name, L"Guest") == 0);
+    Only()->Guest = FALSE;
+    Only()->Cred.User[0] = 0;
+    HOST_CHECK(!SmbcSessionAccount(L"nas", &Luid, Name, ARRAYSIZE(Name)));
+    HOST_CHECK(LocksHeld == 0 && CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    DropAll("the cable is out");
+    HOST_CHECK(!SmbcSessionAccount(L"nas", &Luid, Name, ARRAYSIZE(Name)));
+    Stop();
+}
+
 int main(void)
 {
     TestTraffic();
+    TestAccount();
     TestSameClient();
     TestLocksHere();
     TestLocksUnusual();

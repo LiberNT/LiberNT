@@ -79,6 +79,15 @@ VOID SmbcEngineRingAdd(ULONGLONG Xid, ULONG Opcode, NTSTATUS Status, ULONG Infor
 
 static BOOL Away;
 
+BOOL SmbcSessionAccount(PCWSTR Server, const LUID *LogonId, PWSTR Account, ULONG Chars)
+{
+    if (_wcsicmp(Server, L"nas") || LogonId->LowPart != Alice.LowPart)
+        return FALSE;
+    HOST_CHECK(Chars > 13);
+    wcscpy(Account, L"WORK\\nasuser");
+    return TRUE;
+}
+
 BOOL SmbcSessionTraffic(PCWSTR Server, const LUID *LogonId, ULONGLONG *Received, ULONGLONG *Sent)
 {
     HOST_CHECK(g_MappingsLock.Ptr == NULL);
@@ -277,9 +286,14 @@ int main(void)
     CHECK(Alice, L"TRAFFIC|other", L"ERR|2250");
     CHECK(Bob, L"TRAFFIC|nas", L"ERR|2250");
     CHECK(Alice, L"TRAFFIC", L"ERR|87");
+    CHECK(Alice, L"ACCOUNT|NAS", L"ACCOUNT|WORK\\nasuser");
+    CHECK(Alice, L"ACCOUNT|other", L"ERR|2250");
+    CHECK(Bob, L"ACCOUNT|nas", L"ERR|2250");
+    CHECK(Alice, L"ACCOUNT", L"ERR|87");
 
     HOST_CHECK(!SmbcMappingsIsSlow((const UCHAR *)L"GET|X:", 14));
     HOST_CHECK(SmbcMappingsIsSlow((const UCHAR *)L"UNMAP|X:|1", 22));
+    HOST_CHECK(SmbcMappingsIsSlow((const UCHAR *)L"ACCOUNT|nas", 24));
     HOST_CHECK(SmbcMappingsIsSlow((const UCHAR *)L"CHECK|nas|1|1|ab", 34));
     return HOST_CHECK_DONE();
 }

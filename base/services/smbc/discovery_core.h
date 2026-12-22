@@ -152,7 +152,7 @@ SmbcWsdBuildGet(char *Out, size_t Cap, const char *MessageId, const char *Endpoi
         SmbcWsdAppend(Out, Cap, &Used, Endpoint, strlen(Endpoint)) ||
         SmbcWsdAppendStr(Out, Cap, &Used, "</a:To><a:ReplyTo><a:Address>"
                            "http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:Address></a:ReplyTo>") ||
-        SmbcWsdAppendStr(Out, Cap, &Used, "</s:Header><s:Body><m:Get xmlns:m=\"http://schemas.xmlsoap.org/ws/2004/09/mex\"/>") ||
+        SmbcWsdAppendStr(Out, Cap, &Used, "</s:Header><s:Body>") ||
         SmbcWsdAppendStr(Out, Cap, &Used, SmbcWsdSoapSuffix))
         return -1;
     return (int)Used;

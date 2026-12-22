@@ -311,6 +311,10 @@ TestProbeRecord(void)
     CHECK(SmbcWsdBuildProbe(Envelope, 64, MessageId) == -1);        /* does not fit */
     Length = SmbcWsdBuildGet(Envelope, sizeof(Envelope), MessageId, "urn:uuid:f0e1d2c3-b4a5-9678-8901-23456789abcd");
     CHECK(Length > 0 && strstr(Envelope, "/transfer/Get</") != NULL && strstr(Envelope, "<a:To>urn:uuid:f0e1d2c3-b4a5-9678-8901-23456789abcd</a:To>") != NULL);
+    /* the body of a Get is empty (WS-Transfer 3.1): Windows 11 answers any other one with an empty 202, and one without
+     * a reply address with an error */
+    CHECK(Length > 0 && (strstr(Envelope, "<s:Body/>") != NULL || strstr(Envelope, "<s:Body></s:Body>") != NULL));
+    CHECK(Length > 0 && strstr(Envelope, "<a:ReplyTo><a:Address>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous<") != NULL);
 
     /* an answer to another probe joins nothing; a cut document is refused */
     SmbcWsdProbeStart(&Probe, "urn:uuid:00000000-0000-0000-0000-000000000001");

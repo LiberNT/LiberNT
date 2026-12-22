@@ -9,6 +9,7 @@
 #include "netconnect.h"
 #define SECURITY_WIN32
 #include <security.h>
+#include <libernt/logonprompt.h>
 
 static BOOL
 NetIsLogonError(DWORD Error)
@@ -45,6 +46,18 @@ NetErrorDialogProc(HWND Window, UINT Message, WPARAM, LPARAM, LONG_PTR)
     return S_OK;
 }
 
+static void
+NetErrorText(DWORD Error, PWSTR Text, DWORD Chars)
+{
+    HMODULE CredUi = LoadLibraryW(L"credui.dll");
+    PLNT_NETWORK_ERROR Explain = CredUi ? (PLNT_NETWORK_ERROR)GetProcAddress(CredUi, LNT_NETWORK_ERROR_ENTRY) : NULL;
+
+    if (!Explain || !Explain(Error, Text, Chars))
+        Text[0] = 0;
+    if (CredUi)
+        FreeLibrary(CredUi);
+}
+
 void
 NetShowError(HWND Owner, PCWSTR Name, DWORD Error)
 {
@@ -57,12 +70,9 @@ NetShowError(HWND Owner, PCWSTR Name, DWORD Error)
     LoadStringW(shell32_hInstance, IDS_NETWORK_ERROR, Title, _countof(Title));
     LoadStringW(shell32_hInstance, IDS_NETWORK_CANNOT_ACCESS, Format, _countof(Format));
     StringCchPrintfW(Instruction, _countof(Instruction), Format, Name);
-    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0, Reason,
-                        _countof(Reason), NULL))
-        Reason[0] = 0;
-    StrTrimW(Reason, L" \r\n");
+    NetErrorText(Error, Reason, _countof(Reason));
     Hint[0] = 0;
-    if (Error == ERROR_BAD_NETPATH || Error == ERROR_BAD_NET_NAME)
+    if (Error == ERROR_BAD_NET_NAME)
         LoadStringW(shell32_hInstance, IDS_NETWORK_CHECK_NAME, Hint, _countof(Hint));
     LoadStringW(shell32_hInstance, IDS_NETWORK_ERROR_CODE, Format, _countof(Format));
     StringCchPrintfW(Content, _countof(Content), L"%s%s%s\n\n", Reason, Hint[0] ? L"\n\n" : L"", Hint);

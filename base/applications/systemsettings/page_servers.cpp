@@ -27,6 +27,7 @@ struct ServerDetail
     std::wstring Text;
     std::wstring Version;
     std::wstring Protection;
+    std::wstring Account;
 };
 
 static std::vector<ServerDetail> Details;
@@ -62,6 +63,33 @@ ReadConnections(DWORD scope, std::vector<ServerConnection> &list)
     WNetCloseEnum(handle);
 }
 
+static std::wstring
+ServerMessage(DWORD error)
+{
+    HMODULE credui = LoadLibraryW(L"credui.dll");
+    PLNT_NETWORK_ERROR explain = credui ? (PLNT_NETWORK_ERROR)GetProcAddress(credui, LNT_NETWORK_ERROR_ENTRY) : NULL;
+    WCHAR text[512];
+    bool known = explain && explain(error, text, _countof(text));
+
+    if (credui)
+        FreeLibrary(credui);
+    return known ? std::wstring(text) : Win32Message(error);
+}
+
+static std::wstring
+SessionAccount(const std::wstring &server)
+{
+    static const WCHAR Name[] = SMBC_CTL_CMD_ACCOUNT L"|";
+    WCHAR reply[SMBC_CTL_PAYLOAD_CHARS];
+    ULONG chars;
+
+    if (SmbcCtlExecute((Name + server).c_str(), reply, _countof(reply), &chars) != NO_ERROR ||
+        wcsncmp(reply, Name, _countof(Name) - 1))
+        return std::wstring();
+    reply[wcscspn(reply, L"\r\n")] = 0;
+    return reply + _countof(Name) - 1;
+}
+
 static void
 DescribeConnection(ServerDetail &detail)
 {
@@ -72,7 +100,7 @@ DescribeConnection(ServerDetail &detail)
 
     if (folder == INVALID_HANDLE_VALUE)
     {
-        detail.Text = Win32Message(GetLastError());
+        detail.Text = ServerMessage(GetLastError());
         return;
     }
     if (GetFileInformationByHandleEx(folder, FileRemoteProtocolInfo, &info, sizeof(info)))
@@ -85,6 +113,7 @@ DescribeConnection(ServerDetail &detail)
         detail.Protection = Str(info.Flags & SERVER_PROTOCOL_PRIVACY ? IDS_SERVERS_ENCRYPTED :
                                 info.Flags & SERVER_PROTOCOL_INTEGRITY ? IDS_SERVERS_SIGNED : IDS_SERVERS_UNPROTECTED);
     }
+    detail.Account = SessionAccount(ServerOfShare(detail.Remote));
     CloseHandle(folder);
 }
 
@@ -280,7 +309,7 @@ TestConnection(SettingsHost *host, const std::wstring &remote)
                      if (GetDiskFreeSpaceExW((remote + L"\\").c_str(), &available, NULL, NULL))
                          *text = Format(IDS_SERVERS_TEST_OK, Printf(L"%lu", (ULONG)(GetTickCount64() - start)).c_str());
                      else
-                         *text = Win32Message(GetLastError());
+                         *text = ServerMessage(GetLastError());
                  },
                  [host, text]()
                  {
@@ -310,8 +339,6 @@ BuildConnection(PageBuilder &page, const std::wstring &name)
     ServerConnection connection = { };
     size_t bar = name.find(L'|');
     std::wstring local = name.substr(0, bar), remote = bar == std::wstring::npos ? L"" : name.substr(bar + 1);
-    WCHAR user[UNLEN + DNLEN + 2] = L"";
-    DWORD chars = _countof(user);
     bool reconnect = false;
 
     ReadAll(host, list);
@@ -336,8 +363,8 @@ BuildConnection(PageBuilder &page, const std::wstring &name)
             page.Info(Str(IDS_SERVERS_VERSION), detail.Version, L"info_20_regular");
             page.Info(Str(IDS_SERVERS_PROTECTION), detail.Protection, L"shield_20_regular");
         }
-        if (WNetGetUserW(local.empty() ? remote.c_str() : local.c_str(), user, &chars) == NO_ERROR)
-            page.Info(Str(IDS_SERVERS_ACCOUNT), user, L"person_20_regular");
+        if (!detail.Account.empty())
+            page.Info(Str(IDS_SERVERS_ACCOUNT), detail.Account, L"person_20_regular");
         AskSpeed(host, ServerOfShare(remote));
         page.Info(Str(IDS_SERVERS_SPEED), Speed.Server == ServerOfShare(remote) ? Speed.Text : L"",
                   L"arrow_sort_20_regular");
@@ -365,8 +392,8 @@ BuildConnection(PageBuilder &page, const std::wstring &name)
 static void
 RemoveAccount(SettingsHost *host, const std::wstring &target, DWORD type)
 {
-    if (!Confirm(host->Window(), Format(IDS_SERVERS_REMOVE_TITLE, target.c_str()), Str(IDS_SERVERS_REMOVE_TEXT),
-                 Str(IDS_REMOVE)))
+    if (host->Window() && !Confirm(host->Window(), Format(IDS_SERVERS_REMOVE_TITLE, target.c_str()),
+                                   Str(IDS_SERVERS_REMOVE_TEXT), Str(IDS_REMOVE)))
         return;
     if (!CredDeleteW(target.c_str(), type, 0) && GetLastError() != ERROR_NOT_FOUND)
     {
