@@ -703,27 +703,33 @@ AppendIpv4DnsServers(HKEY InterfaceKey, PVOID Context)
 }
 
 static DNS_STATUS
+AppendDhcpv6DnsServers(HKEY InterfaceKey, PDNS_IPV6_SERVERS Servers)
+{
+    IN6_ADDR Addresses[8];
+    DWORD Size = sizeof(Addresses), Type, Index;
+    DNS_STATUS Status = ERROR_SUCCESS;
+
+    if (RegQueryValueExW(InterfaceKey, L"Dhcpv6DNSServers", NULL, &Type, (PBYTE)Addresses, &Size) != ERROR_SUCCESS ||
+        Type != REG_BINARY)
+    {
+        return ERROR_SUCCESS;
+    }
+    for (Index = 0; Index < Size / sizeof(*Addresses) && Status == ERROR_SUCCESS; Index++)
+        Status = AddIpv6DnsServer(Servers, &Addresses[Index], Servers->InterfaceIndex);
+    return Status;
+}
+
+static DNS_STATUS
 AppendIpv6DnsServers(HKEY InterfaceKey, PVOID Context)
 {
     PDNS_IPV6_SERVERS Servers = Context;
-    DWORD Size = 0, Type, Index;
+    DWORD Size = 0, Type;
     PWSTR Buffer, Current;
     LSTATUS Status;
 
-    BYTE Dhcp[16 * 8];
-
-    Size = sizeof(Dhcp);
-    if (RegQueryValueExW(InterfaceKey, L"Dhcpv6DNSServers", NULL, &Type, Dhcp, &Size) == ERROR_SUCCESS &&
-        Type == REG_BINARY)
-    {
-        for (Index = 0; Index + 16 <= Size; Index += 16)
-            AddIpv6DnsServer(Servers, (const IN6_ADDR *)&Dhcp[Index], Servers->InterfaceIndex);
-    }
-
-    Size = 0;
     Status = RegQueryValueExW(InterfaceKey, L"NameServer", NULL, &Type, NULL, &Size);
     if (Status != ERROR_SUCCESS || Type != REG_SZ || !Size)
-        return ERROR_SUCCESS;
+        return AppendDhcpv6DnsServers(InterfaceKey, Servers);
 
     Buffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size + sizeof(WCHAR));
     if (!Buffer)
@@ -770,7 +776,7 @@ AppendIpv6DnsServers(HKEY InterfaceKey, PVOID Context)
     }
 
     HeapFree(GetProcessHeap(), 0, Buffer);
-    return ERROR_SUCCESS;
+    return Servers->Static ? ERROR_SUCCESS : AppendDhcpv6DnsServers(InterfaceKey, Servers);
 }
 
 static DNS_STATUS
@@ -949,76 +955,174 @@ QueryIpv6Suffixes(PCWSTR AdapterName, PWSTR List, DWORD Count)
     NtClose(File);
 }
 
+typedef struct _DNS_SERVER_LIST
+{
+    SOCKADDR_INET *Addresses;
+    DWORD Count;
+    DWORD Capacity;
+} DNS_SERVER_LIST, *PDNS_SERVER_LIST;
+
 static DNS_STATUS
-QueryDnsServerAddrArray(PCWSTR AdapterName, USHORT Family, PDNS_ADDR_ARRAY Output, PDWORD OutputLength)
+AddDnsServer(PDNS_SERVER_LIST List, const SOCKADDR_INET *Address)
+{
+    DWORD Index;
+
+    for (Index = 0; Index < List->Count; Index++)
+    {
+        if (!memcmp(&List->Addresses[Index], Address, sizeof(*Address)))
+            return ERROR_SUCCESS;
+    }
+    if (List->Count == List->Capacity)
+    {
+        DWORD Capacity = List->Capacity ? List->Capacity * 2 : 8;
+        SOCKADDR_INET *Addresses = List->Addresses ?
+            HeapReAlloc(GetProcessHeap(), 0, List->Addresses, Capacity * sizeof(*Addresses)) :
+            HeapAlloc(GetProcessHeap(), 0, Capacity * sizeof(*Addresses));
+
+        if (!Addresses)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        List->Addresses = Addresses;
+        List->Capacity = Capacity;
+    }
+    List->Addresses[List->Count++] = *Address;
+    return ERROR_SUCCESS;
+}
+
+static DNS_STATUS
+AddIpv6DnsServers(PDNS_SERVER_LIST List, const DNS_IPV6_SERVERS *Servers, DWORD First, DWORD End)
+{
+    DNS_STATUS Status = ERROR_SUCCESS;
+
+    for (; First < End && Status == ERROR_SUCCESS; First++)
+    {
+        SOCKADDR_INET Address = {0};
+
+        Address.Ipv6.sin6_family = AF_INET6;
+        Address.Ipv6.sin6_addr = Servers->Addresses[First];
+        Address.Ipv6.sin6_scope_id = Servers->ScopeIds[First];
+        Status = AddDnsServer(List, &Address);
+    }
+    return Status;
+}
+
+static DNS_STATUS
+AppendAdapterDnsServers(PCWSTR AdapterName, USHORT Family, PDNS_SERVER_LIST List)
 {
     DNS_IPV4_SERVERS Servers4 = {0};
     DNS_IPV6_SERVERS Servers6 = {0};
-    DWORD Required, Index, Total, Configured6 = 0;
+    DWORD Index, Configured6 = 0;
     DNS_STATUS Status = ERROR_SUCCESS;
+
+    if (Family != AF_INET6)
+        Status = WalkInterfaceKeys(Tcpip4InterfacesPath, AdapterName, AppendIpv4DnsServers, &Servers4);
+    if ((Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND) && Family != AF_INET)
+    {
+        Servers6.InterfaceIndex = AdapterNameToIndex(AdapterName);
+        Status = WalkInterfaceKeys(Tcpip6InterfacesPath, AdapterName, AppendIpv6DnsServers, &Servers6);
+        Configured6 = Servers6.Count;
+        if (Servers6.InterfaceIndex && !Servers6.Static)
+            AppendRouterAdvertisedDnsServers(&Servers6);
+    }
+    if (Status == ERROR_FILE_NOT_FOUND)
+        Status = ERROR_SUCCESS;
+
+    if (Status == ERROR_SUCCESS)
+        Status = AddIpv6DnsServers(List, &Servers6, 0, Configured6);
+    for (Index = 0; Index < Servers4.Count && Status == ERROR_SUCCESS; Index++)
+    {
+        SOCKADDR_INET Address = {0};
+
+        Address.Ipv4.sin_family = AF_INET;
+        Address.Ipv4.sin_addr = Servers4.Addresses[Index];
+        Status = AddDnsServer(List, &Address);
+    }
+    if (Status == ERROR_SUCCESS)
+        Status = AddIpv6DnsServers(List, &Servers6, Configured6, Servers6.Count);
+
+    HeapFree(GetProcessHeap(), 0, Servers4.Addresses);
+    HeapFree(GetProcessHeap(), 0, Servers6.Addresses);
+    HeapFree(GetProcessHeap(), 0, Servers6.ScopeIds);
+    return Status;
+}
+
+static DNS_STATUS
+AppendAllDnsServers(PCWSTR InterfacesPath, PCWSTR SkipPath, USHORT Family, PDNS_SERVER_LIST List)
+{
+    DNS_STATUS Status = ERROR_SUCCESS;
+    HKEY InterfacesKey, SkipKey = NULL, Key;
+    WCHAR Name[64];
+    DWORD Index, Length;
+    LSTATUS Error;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, InterfacesPath, 0, KEY_READ, &InterfacesKey) != ERROR_SUCCESS)
+        return ERROR_SUCCESS;
+    if (SkipPath && RegOpenKeyExW(HKEY_LOCAL_MACHINE, SkipPath, 0, KEY_READ, &SkipKey) != ERROR_SUCCESS)
+        SkipKey = NULL;
+
+    for (Index = 0; Status == ERROR_SUCCESS; Index++)
+    {
+        Length = ARRAYSIZE(Name);
+        Error = RegEnumKeyExW(InterfacesKey, Index, Name, &Length, NULL, NULL, NULL, NULL);
+        if (Error == ERROR_MORE_DATA)
+            continue;
+        if (Error != ERROR_SUCCESS)
+            break;
+        if (SkipKey && RegOpenKeyExW(SkipKey, Name, 0, KEY_READ, &Key) == ERROR_SUCCESS)
+        {
+            RegCloseKey(Key);
+            continue;
+        }
+        Status = AppendAdapterDnsServers(Name, Family, List);
+    }
+
+    if (SkipKey)
+        RegCloseKey(SkipKey);
+    RegCloseKey(InterfacesKey);
+    return Status;
+}
+
+static DNS_STATUS
+QueryDnsServerAddrArray(PCWSTR AdapterName, USHORT Family, PDNS_ADDR_ARRAY Output, PDWORD OutputLength)
+{
+    DNS_SERVER_LIST List = {0};
+    DWORD Required, Index;
+    DNS_STATUS Status;
 
     if (!OutputLength)
         return ERROR_INVALID_PARAMETER;
 
-    if (Family == AF_UNSPEC || Family == AF_INET)
+    if (AdapterName && *AdapterName)
     {
-        Status = WalkInterfaceKeys(Tcpip4InterfacesPath, AdapterName, AppendIpv4DnsServers, &Servers4);
-        if (Status == ERROR_FILE_NOT_FOUND)
-            Status = ERROR_SUCCESS;
+        Status = AppendAdapterDnsServers(AdapterName, Family, &List);
     }
-    if (Status == ERROR_SUCCESS && (Family == AF_UNSPEC || Family == AF_INET6))
+    else
     {
-        if (AdapterName && *AdapterName)
-            Servers6.InterfaceIndex = AdapterNameToIndex(AdapterName);
-        Status = WalkInterfaceKeys(Tcpip6InterfacesPath, AdapterName, AppendIpv6DnsServers, &Servers6);
-        if (Status == ERROR_FILE_NOT_FOUND)
-            Status = ERROR_SUCCESS;
-        Configured6 = Servers6.Count;
-        if (Status == ERROR_SUCCESS &&
-            (!(AdapterName && *AdapterName) || (Servers6.InterfaceIndex && !Servers6.Static)))
-        {
-            AppendRouterAdvertisedDnsServers(&Servers6);
-        }
+        Status = AppendAllDnsServers(Tcpip4InterfacesPath, NULL, Family, &List);
+        if (Status == ERROR_SUCCESS)
+            Status = AppendAllDnsServers(Tcpip6InterfacesPath, Tcpip4InterfacesPath, Family, &List);
     }
-    if (Status != ERROR_SUCCESS)
-        goto Done;
 
-    Total = Servers4.Count + Servers6.Count;
-    Required = FIELD_OFFSET(DNS_ADDR_ARRAY, AddrArray[Total]);
-    if (!Output || *OutputLength < Required)
+    Required = FIELD_OFFSET(DNS_ADDR_ARRAY, AddrArray[List.Count]);
+    if (Status == ERROR_SUCCESS && (!Output || *OutputLength < Required))
     {
         *OutputLength = Required;
         Status = Output ? ERROR_MORE_DATA : ERROR_SUCCESS;
-        goto Done;
     }
-
-    RtlZeroMemory(Output, Required);
-    Output->MaxCount = Output->AddrCount = Total;
-    Output->Family = Family;
-    for (Index = 0; Index < Servers6.Count; ++Index)
+    else if (Status == ERROR_SUCCESS)
     {
-        DWORD Slot = Index < Configured6 ? Index : Servers4.Count + Index;
-        PSOCKADDR_IN6 Address = (PSOCKADDR_IN6)Output->AddrArray[Slot].MaxSa;
+        RtlZeroMemory(Output, Required);
+        Output->MaxCount = Output->AddrCount = List.Count;
+        Output->Family = Family;
+        for (Index = 0; Index < List.Count; Index++)
+        {
+            DWORD Size = List.Addresses[Index].si_family == AF_INET6 ? sizeof(SOCKADDR_IN6) : sizeof(SOCKADDR_IN);
 
-        Address->sin6_family = AF_INET6;
-        Address->sin6_addr = Servers6.Addresses[Index];
-        Address->sin6_scope_id = Servers6.ScopeIds[Index];
-        Output->AddrArray[Slot].Data.DnsAddrUserDword[0] = sizeof(*Address);
+            RtlCopyMemory(Output->AddrArray[Index].MaxSa, &List.Addresses[Index], Size);
+            Output->AddrArray[Index].Data.DnsAddrUserDword[0] = Size;
+        }
+        *OutputLength = Required;
     }
-    for (Index = 0; Index < Servers4.Count; ++Index)
-    {
-        PSOCKADDR_IN Address = (PSOCKADDR_IN)Output->AddrArray[Configured6 + Index].MaxSa;
-
-        Address->sin_family = AF_INET;
-        Address->sin_addr = Servers4.Addresses[Index];
-        Output->AddrArray[Configured6 + Index].Data.DnsAddrUserDword[0] = sizeof(*Address);
-    }
-    *OutputLength = Required;
-
-Done:
-    HeapFree(GetProcessHeap(), 0, Servers4.Addresses);
-    HeapFree(GetProcessHeap(), 0, Servers6.Addresses);
-    HeapFree(GetProcessHeap(), 0, Servers6.ScopeIds);
+    HeapFree(GetProcessHeap(), 0, List.Addresses);
     return Status;
 }
 
