@@ -887,6 +887,134 @@ SectionReservedPageFileSparse(void)
 
 static
 void
+SectionReservedPageFileHuge(void)
+{
+    static const ULONG64 Pages[] = { 1ULL << 31, 1ULL << 35, 1ULL << 39 };
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A;
+    MI_MEMORY_INFORMATION Info;
+    PMI_SEGMENT Segment;
+    ULONG64 View = 0x10000000ULL;
+    NTSTATUS Status;
+    ULONG i;
+
+    WorldCreate(&World, 512, 1, 1000);
+    World.Machine.StrictTlb = TRUE;
+    WorldAttachPageFile(&World, 1024);
+    SpaceCreate(&World, 0, &A);
+
+    for (i = 0; i < RTL_NUMBER_OF(Pages); i++)
+    {
+        ULONG64 Far = Pages[i] - 0x10000;
+        ULONG64 Base = 0;
+
+        View = 0x10000000ULL;
+        Status = MiSegmentCreateReserved(&World.System, Pages[i] << PAGE_SHIFT, MI_PROT_READWRITE, NULL, NULL, &Segment);
+        CHECK(NT_SUCCESS(Status));
+        if (!NT_SUCCESS(Status))
+            continue;
+        CHECK(MI_ATOMIC_READ64(&Segment->PageCount) == (LONG64)Pages[i] && SegmentChunks(Segment) == 0);
+        CHECK(!MiSegmentHoldsFrames(Segment));
+
+        CHECK(MiSegmentCommitPages(Segment, 0, Pages[i]) == STATUS_COMMITMENT_LIMIT);
+        CHECK(MiSegmentCommitPages(Segment, 5, 1001) == STATUS_COMMITMENT_LIMIT);
+        CHECK(SegmentChunks(Segment) == 0 && MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+
+        CHECK(NT_SUCCESS(MiMapViewEx(&A, Segment, &Base, Far << PAGE_SHIFT, &View, MI_PROT_READWRITE, 0, ~0ULL, 0, FALSE)));
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base, &Info)));
+        CHECK(Info.State == MI_MEM_RESERVE && Info.RegionSize == View);
+
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Far + 0x2003, 2)));
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Pages[i] - 1, 1)));
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, 0, 1)));
+        CHECK(SegmentChunks(Segment) == 3 && MI_ATOMIC_READ64(&World.System.CommittedPages) == 4);
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Far + 0x2000, 8)));
+        CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 10);
+
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base, &Info)));
+        CHECK(Info.State == MI_MEM_RESERVE && Info.RegionSize == 0x2000ULL << PAGE_SHIFT);
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + (0x2000ULL << PAGE_SHIFT), &Info)));
+        CHECK(Info.State == MI_MEM_COMMIT && Info.RegionSize == 8ULL << PAGE_SHIFT);
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + (0x2008ULL << PAGE_SHIFT), &Info)));
+        CHECK(Info.State == MI_MEM_RESERVE && Info.RegionSize == (0x10000ULL - 0x2009) << PAGE_SHIFT);
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + (0xFFFFULL << PAGE_SHIFT), &Info)));
+        CHECK(Info.State == MI_MEM_COMMIT && Info.RegionSize == PAGE_SIZE);
+
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + (0xFFFFULL << PAGE_SHIFT), 0x5EC0000000000003ULL)));
+        CHECK(UserRead64(&World, 0, Base + (0xFFFFULL << PAGE_SHIFT), &Status) == 0x5EC0000000000003ULL);
+        CHECK(MiSegmentHoldsFrames(Segment));
+        CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
+        MiSegmentDereference(Segment);
+        CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+    }
+
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 512);
+    WorldDestroy(&World);
+}
+
+static
+void
+SectionReservedGrowsTree(void)
+{
+    TEST_WORLD World;
+    PMI_SEGMENT Segment;
+    ULONG64 Pages = 16;
+    ULONG Commits = 0;
+    ULONG64 Page;
+
+    WorldCreate(&World, 512, 1, 1000);
+    CHECK(NT_SUCCESS(MiSegmentCreateReserved(&World.System, Pages << PAGE_SHIFT, MI_PROT_READWRITE, NULL, NULL,
+                                             &Segment)));
+    for (; Pages <= 1ULL << 42; Pages <<= 1)
+    {
+        CHECK(NT_SUCCESS(MiSegmentExtend(Segment, Pages << PAGE_SHIFT)));
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Pages - 1, 1)));
+        CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == (LONG64)++Commits);
+        for (Page = 16; Page <= Pages; Page <<= 1)
+        {
+            CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Page - 1, 1)));
+        }
+        CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == (LONG64)Commits);
+    }
+    MiSegmentDereference(Segment);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+    WorldExpectClean(&World, 512);
+    WorldDestroy(&World);
+}
+
+#ifdef MM_HOST_ALLOC_TEST
+static
+void
+SectionReservedCommitAllocationFailure(void)
+{
+    TEST_WORLD World;
+    PMI_SEGMENT Segment;
+    ULONG Allocated;
+
+    WorldCreate(&World, 512, 1, 3000);
+    CHECK(NT_SUCCESS(MiSegmentCreateReserved(&World.System, 1ULL << 43, MI_PROT_READWRITE, NULL, NULL, &Segment)));
+    CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, 16, 1)));
+    MiHostFailAllocationSize = sizeof(MI_CHUNK_INDEX);
+    CHECK(MiSegmentCommitPages(Segment, 16, 2048) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(MiHostFailAllocationSize == 0);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 1 && Segment->CommitCharge == 1);
+    MiHostFailAllocationSize = 32 * sizeof(PVOID);
+    CHECK(MiSegmentCommitPages(Segment, 1ULL << 30, 1) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(MiHostFailAllocationSize == 0);
+    Allocated = SegmentChunks(Segment);
+    CHECK(Allocated == 1 && MI_ATOMIC_READ64(&World.System.CommittedPages) == 1);
+    CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, 16, 2048)));
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 2048);
+    MiSegmentDereference(Segment);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+    WorldExpectClean(&World, 512);
+    WorldDestroy(&World);
+}
+#endif
+
+static
+void
 SectionCopyOnWrite(void)
 {
     TEST_WORLD World;
@@ -894,7 +1022,7 @@ SectionCopyOnWrite(void)
     MI_ADDRESS_SPACE A, B;
     MI_MEMORY_INFORMATION Info;
     PMI_SEGMENT Segment;
-    ULONG64 BaseA = 0, BaseB = 0;
+    ULONG64 BaseA = 0, BaseB = 0, BaseC = 0;
     ULONG64 Original;
     NTSTATUS Status;
 
@@ -909,7 +1037,6 @@ SectionCopyOnWrite(void)
                                      &File, NULL, 0, &Segment)));
     CHECK(NT_SUCCESS(Map(&A, Segment, &BaseA, 0, 0, MI_PROT_WRITECOPY)));
     CHECK(NT_SUCCESS(Map(&B, Segment, &BaseB, 0, 0, MI_PROT_WRITECOPY)));
-    MiSegmentDereference(Segment);
 
     Original = *(ULONG64 *)(File.Data + 0x4000);
     CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == Original);
@@ -920,7 +1047,7 @@ SectionCopyOnWrite(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x4000, 0x1111)));
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x6000, 0x2222)));
     CHECK(MI_ATOMIC_READ64(&A.CopyOnWriteFaults) == 2);
-    CHECK(MI_ATOMIC_READ64(&A.CommittedPages) == 2);
+    CHECK(MI_ATOMIC_READ64(&A.CommittedPages) == 0x20);
     CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == 0x1111);
     CHECK(UserRead64(&World, 0, BaseA + 0x4008, &Status) == *(ULONG64 *)(File.Data + 0x4008));
     CHECK(UserRead64(&World, 1, BaseB + 0x4000, &Status) == Original);
@@ -935,9 +1062,11 @@ SectionCopyOnWrite(void)
     CHECK(UserRead64(&World, 0, BaseA + 0x6000, &Status) == 0x2222);
 
     World.System.CommitLimit = MI_ATOMIC_READ64(&World.System.CommittedPages);
-    CHECK(UserWrite64(&World, 1, BaseB + 0x8000, 1) == STATUS_COMMITMENT_LIMIT);
-    World.System.CommitLimit = 100000;
+    CHECK(Map(&B, Segment, &BaseC, 0, 0, MI_PROT_WRITECOPY) == STATUS_COMMITMENT_LIMIT);
     CHECK(NT_SUCCESS(UserWrite64(&World, 1, BaseB + 0x8000, 1)));
+    CHECK(MI_ATOMIC_READ64(&B.CommittedPages) == 0x20);
+    World.System.CommitLimit = 100000;
+    MiSegmentDereference(Segment);
 
     CHECK(NT_SUCCESS(MiUnmapView(&A, BaseA)));
     CHECK(MI_ATOMIC_READ64(&A.CommittedPages) == 0);
@@ -991,7 +1120,7 @@ SectionCopyOnWriteOwnerCharge(void)
     MI_ADDRESS_SPACE A;
     PMI_SEGMENT Segment;
     COW_OWNER Owner = { 0, 0, FALSE };
-    ULONG64 BaseA = 0;
+    ULONG64 BaseA = 0, BaseB = 0;
     NTSTATUS Status;
 
     WorldCreate(&World, 1024, 1, 100000);
@@ -1005,20 +1134,22 @@ SectionCopyOnWriteOwnerCharge(void)
     CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 0x10000, MI_PROT_READONLY, &TestFileOps,
                                      &File, NULL, 0, &Segment)));
     CHECK(NT_SUCCESS(Map(&A, Segment, &BaseA, 0, 0, MI_PROT_WRITECOPY)));
-    MiSegmentDereference(Segment);
+    CHECK(Owner.Used == 16 && MI_ATOMIC_READ64(&A.CommittedPages) == 16);
 
     CHECK(UserRead64(&World, 0, BaseA + 0x2000, &Status) == *(ULONG64 *)(File.Data + 0x2000));
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x2000, 0x5151)));
     CHECK(MI_ATOMIC_READ64(&A.CopyOnWriteFaults) == 1);
-    CHECK(Owner.Used == 1 && MI_ATOMIC_READ64(&A.CommittedPages) == 1);
+    CHECK(Owner.Used == 16 && MI_ATOMIC_READ64(&A.CommittedPages) == 16);
     CHECK(Owner.HighestIrql <= 1);
 
     Owner.Refuse = TRUE;
     CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == *(ULONG64 *)(File.Data + 0x4000));
-    CHECK(UserWrite64(&World, 0, BaseA + 0x4000, 0x5252) == STATUS_COMMITMENT_LIMIT);
-    CHECK(Owner.Used == 1 && MI_ATOMIC_READ64(&A.CommittedPages) == 1);
-    CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == *(ULONG64 *)(File.Data + 0x4000));
+    CHECK(Map(&A, Segment, &BaseB, 0, 0, MI_PROT_WRITECOPY) == STATUS_COMMITMENT_LIMIT);
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x4000, 0x5252)));
+    CHECK(Owner.Used == 16 && MI_ATOMIC_READ64(&A.CommittedPages) == 16);
+    CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == 0x5252);
     Owner.Refuse = FALSE;
+    MiSegmentDereference(Segment);
 
     CHECK(NT_SUCCESS(MiUnmapView(&A, BaseA)));
     CHECK(Owner.Used == 0 && MI_ATOMIC_READ64(&A.CommittedPages) == 0);
@@ -2560,7 +2691,7 @@ SectionPurgeFlushWriterNoCycle(void)
         Write.Status = STATUS_SUCCESS;
         Write.Done = 0;
         MI_ASSERT(pthread_create(&Writer, NULL, SectionProtoWriteWorker, &Write) == 0);
-        for (Spin = 0; Spin < 200 && !__atomic_load_n(&Purge.Done, __ATOMIC_ACQUIRE); Spin++)
+        while (!__atomic_load_n(&Purge.Done, __ATOMIC_ACQUIRE) || !__atomic_load_n(&Write.Done, __ATOMIC_ACQUIRE))
             nanosleep(&Pause, NULL);
         CHECK(__atomic_load_n(&Write.Done, __ATOMIC_ACQUIRE));
         CHECK(__atomic_load_n(&Purge.Done, __ATOMIC_ACQUIRE));
@@ -2841,6 +2972,11 @@ TestSection(void)
     SectionViewCommitCompatibility();
     SectionReservedPageFile();
     SectionReservedPageFileSparse();
+    SectionReservedPageFileHuge();
+    SectionReservedGrowsTree();
+#ifdef MM_HOST_ALLOC_TEST
+    SectionReservedCommitAllocationFailure();
+#endif
     SectionCopyOnWrite();
     SectionCopyOnWriteOwnerCharge();
     SectionSystemSpaceView();
@@ -3156,7 +3292,7 @@ TestImage(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x5000, 0xDA7A)));
     CHECK(UserRead64(&World, 1, BaseB + 0x7000, &Status) == 0);
     CHECK(UserRead64(&World, 1, BaseB + 0x5000, &Status) == *(ULONG64 *)(File.Data + 0x3E00));
-    CHECK(MI_ATOMIC_READ64(&A.CopyOnWriteFaults) == 2 && MI_ATOMIC_READ64(&A.CommittedPages) == 2);
+    CHECK(MI_ATOMIC_READ64(&A.CopyOnWriteFaults) == 2 && MI_ATOMIC_READ64(&A.CommittedPages) == 4);
 
     CHECK(NT_SUCCESS(MiProtectVirtualMemory(&A, &(ULONG64){BaseA + 0x1000}, &(ULONG64){0x1000},
                                             MI_PROT_EXECUTE_READWRITE, &Old)));

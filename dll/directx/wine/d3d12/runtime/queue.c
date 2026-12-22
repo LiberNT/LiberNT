@@ -35,7 +35,7 @@ HRESULT d3d12_runtime_check_command_queue(const struct d3d12_runtime *runtime, c
         *out = NULL;
     if (!desc)
         return E_INVALIDARG;
-    if (FAILED(*runtime->removed_reason))
+    if (d3d12_runtime_device_removed(runtime))
         return DXGI_ERROR_DEVICE_REMOVED;
     if ((desc->Priority != D3D12_COMMAND_QUEUE_PRIORITY_NORMAL && desc->Priority != D3D12_COMMAND_QUEUE_PRIORITY_HIGH
             && desc->Priority != D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME)
@@ -57,6 +57,8 @@ HRESULT d3d12_runtime_check_command_allocator(const struct d3d12_runtime *runtim
 {
     if (out)
         *out = NULL;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
     if (!d3d12_runtime_list_type_supported(runtime, type, FALSE))
         return E_INVALIDARG;
     if (!out)
@@ -69,7 +71,11 @@ HRESULT d3d12_runtime_check_command_list(const struct d3d12_runtime *runtime, UI
 {
     if (out)
         *out = NULL;
-    if (!have_allocator || !d3d12_runtime_valid_node_mask(runtime, node_mask))
+    if (!have_allocator)
+        return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    if (!d3d12_runtime_valid_node_mask(runtime, node_mask))
         return E_INVALIDARG;
     if (allocator_type != type)
         return E_INVALIDARG;
@@ -83,6 +89,8 @@ HRESULT d3d12_runtime_check_command_list1(const struct d3d12_runtime *runtime, U
 {
     if (out)
         *out = NULL;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
     if (!d3d12_runtime_valid_node_mask(runtime, node_mask))
         return E_INVALIDARG;
     if (!d3d12_runtime_list_type_supported(runtime, type, FALSE))

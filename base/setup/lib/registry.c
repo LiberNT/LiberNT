@@ -31,6 +31,7 @@
 #include "filesup.h"
 #include "infsupp.h"
 #include "regutil.h"
+#include "hivefile.h"
 
 #include "registry.h"
 
@@ -38,7 +39,7 @@
 #include <debug.h>
 
 
-// #ifdef __REACTOS__
+// #ifdef __LIBERNT__
 #if 1 // FIXME: Disable if setupapi.h is included in the code...
 #define FLG_ADDREG_BINVALUETYPE           0x00000001
 #define FLG_ADDREG_NOCLOBBER              0x00000002
@@ -704,59 +705,18 @@ RegInitializeRegistry(
         return Status;
     }
 
-    /*
-     * Create the template proto-hive.
-     *
-     * Use a dummy root key name:
-     * - On 2k/XP/2k3, this is "$$$PROTO.HIV"
-     * - On Vista+, this is "CMI-CreateHive{guid}"
-     * See https://github.com/libyal/winreg-kb/blob/main/docs/sources/windows-registry/Files.md
-     * for more information.
-     */
-    RtlInitUnicodeString(&KeyName, L"\\Registry\\Machine\\SYSTEM\\$$$PROTO.HIV");
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &KeyName,
-                               OBJ_CASE_INSENSITIVE,
-                               NULL,
-                               NULL);
-    Status = NtCreateKey(&KeyHandle,
-                         KEY_ALL_ACCESS,
-                         &ObjectAttributes,
-                         0,
-                         NULL,
-                         REG_OPTION_NON_VOLATILE,
-                         NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("NtCreateKey() failed to create the proto-hive (Status %lx)\n", Status);
-        goto Quit;
-    }
-    NtFlushKey(KeyHandle);
-
     for (i = 0; i < ARRAYSIZE(RegistryHives); ++i)
     {
         if (RegistryHives[i].State != Create && RegistryHives[i].State != Repair)
             continue;
 
-        Status = CreateRegistryFile(NtSystemRoot,
-                                    RegistryHives[i].HiveName,
-                                    RegistryHives[i].State != Repair, // RegistryHives[i].State == Create,
-                                    KeyHandle);
+        Status = CreateHiveFile(NtSystemRoot, RegistryHives[i].HiveName, RegistryHives[i].State == Repair);
         if (!NT_SUCCESS(Status))
         {
-            DPRINT1("CreateRegistryFile(%S) failed, Status 0x%08lx\n", RegistryHives[i].HiveName, Status);
-            /* Exit prematurely here.... */
-            /* That is now done, remove the proto-hive */
-            NtDeleteKey(KeyHandle);
-            NtClose(KeyHandle);
+            DPRINT1("CreateHiveFile(%S) failed, Status 0x%08lx\n", RegistryHives[i].HiveName, Status);
             goto Quit;
         }
     }
-
-    /* That is now done, remove the proto-hive */
-    NtDeleteKey(KeyHandle);
-    NtClose(KeyHandle);
-
 
     /*
      * Prepare the registry root keys. Since we cannot create real registry keys

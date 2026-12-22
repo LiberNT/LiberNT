@@ -67,7 +67,7 @@
 #include "commctrl.h"
 #include "winerror.h"
 #include "winreg.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define NO_SHLWAPI_STREAM
 #include "shlwapi.h"
 #endif
@@ -116,7 +116,7 @@ classes[] =
     {L"msctls_updown32", UPDOWN_Register},
     {L"NativeFontCtl", NATIVEFONT_Register},
     {L"ReBarWindow32", REBAR_Register},
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {L"ScrollBar", SCROLLBAR_Register},
 #endif
     {L"Static", STATIC_Register},
@@ -172,13 +172,13 @@ static void unregister_classes(void)
 
         wcscpy(versioned_class, L"6.0.2600.2982!");
         wcscat(versioned_class, classes[i].nameW);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UnregisterClassW(versioned_class, COMCTL32_hModule);
 #else
         UnregisterClassW(versioned_class, NULL);
 #endif
 #else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UnregisterClassW(classes[i].nameW, COMCTL32_hModule);
 #else
         UnregisterClassW(classes[i].nameW, NULL);
@@ -961,7 +961,7 @@ CreateToolbar (HWND hwnd, DWORD style, UINT wID, INT nBitmaps,
 			    iNumButtons, 0, 0, 0, 0, CCSIZEOF_STRUCT(TBBUTTON, dwData));
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI DllGetVersion(DLLVERSIONINFO *info)
 {
     if ((info->cbSize != sizeof(DLLVERSIONINFO)) && (info->cbSize != sizeof(DLLVERSIONINFO2)))
@@ -995,7 +995,7 @@ HRESULT WINAPI DllInstall(BOOL bInstall, LPCWSTR cmdline)
     TRACE("(%u, %s): stub\n", bInstall, debugstr_w(cmdline));
     return S_OK;
 }
-#elif defined(__REACTOS__)
+#elif defined(__LIBERNT__)
 HRESULT WINAPI DllInstall(BOOL install, const WCHAR *cmdline)
 {
     TRACE("(%u, %s): stub\n", install, debugstr_w(cmdline));
@@ -1670,7 +1670,7 @@ LRESULT WINAPI SetPathWordBreakProc(HWND hwnd, BOOL bSet)
 int WINAPI DrawShadowText(HDC hdc, LPCWSTR text, UINT length, RECT *rect, DWORD flags,
                           COLORREF crText, COLORREF crShadow, int offset_x, int offset_y)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return COMCTL32_ReactOSDrawShadowText(hdc, text, length, rect, flags, crText, crShadow,
             offset_x, offset_y);
 #else
@@ -1701,7 +1701,7 @@ int WINAPI DrawShadowText(HDC hdc, LPCWSTR text, UINT length, RECT *rect, DWORD 
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #pragma pack(push, 2)
 typedef struct
 {
@@ -2043,7 +2043,7 @@ static HICON scaledown_load(HINSTANCE hinst, const WCHAR *name, int cx, int cy, 
 HRESULT WINAPI LoadIconWithScaleDown(HINSTANCE hinst, const WCHAR *name, int cx, int cy, HICON *icon)
 {
     DWORD error;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT flags;
 #endif
 
@@ -2054,7 +2054,7 @@ HRESULT WINAPI LoadIconWithScaleDown(HINSTANCE hinst, const WCHAR *name, int cx,
     if (!name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!hinst && IS_INTRESOURCE(name))
     {
         HICON shared = LoadImageW(NULL, name, IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE);
@@ -2078,7 +2078,7 @@ HRESULT WINAPI LoadIconWithScaleDown(HINSTANCE hinst, const WCHAR *name, int cx,
     if (!*icon)
     {
         error = GetLastError();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hinst && error == ERROR_RESOURCE_NAME_NOT_FOUND)
             error = ERROR_RESOURCE_TYPE_NOT_FOUND;
         if (!hinst && error == ERROR_FILE_NOT_FOUND)
@@ -2558,7 +2558,7 @@ INT WINAPI AddMRUStringA(HANDLE hList, const char *str)
     if (!hList)
         return -1;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!str)
         return 0;
 #endif
@@ -3552,7 +3552,7 @@ LRESULT COMCTL32_SetVersion(INT *current_version, INT new_version)
 /* A helper to handle WM_THEMECHANGED messages */
 LRESULT COMCTL32_ThemeChanged(HWND hwnd, const WCHAR *theme_class, BOOL invalidate, BOOL erase)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     COMCTL32_RefreshSysColors();
 #endif
 #if __WINE_COMCTL32_VERSION == 6
@@ -3606,7 +3606,7 @@ LRESULT COMCTL32_NCPaint(HWND hwnd, WPARAM wp, LPARAM lp, const WCHAR *theme_cla
         CombineRgn(clipRgn, clipRgn, region, RGN_AND);
     OffsetRect(&r, -r.left, -r.top);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dc = GetDCEx(hwnd, region, DCX_WINDOW | DCX_CACHE | DCX_INTERSECTRGN);
     ExcludeClipRect(dc, r.left + cxEdge, r.top + cyEdge, r.right - cxEdge, r.bottom - cyEdge);
 #else

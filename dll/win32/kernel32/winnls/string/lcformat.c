@@ -22,7 +22,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #include <k32.h>
 #include "japanese.h"   /* Japanese eras */
@@ -57,7 +57,7 @@ LCID WINAPI LocaleNameToLCID(_In_ LPCWSTR, _In_ DWORD);
     #define CAL_SABBREVERASTRING 0x00000039
 #endif
 
-#else /* __REACTOS__ */
+#else /* __LIBERNT__ */
 
 #include "config.h"
 #include "wine/port.h"
@@ -77,7 +77,7 @@ LCID WINAPI LocaleNameToLCID(_In_ LPCWSTR, _In_ DWORD);
 
 WINE_DEFAULT_DEBUG_CHANNEL(nls);
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 #define DATE_DATEVARSONLY 0x0100  /* only date stuff: yMdg */
 #define TIME_TIMEVARSONLY 0x0200  /* only time stuff: hHmst */
@@ -717,7 +717,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
         break;
 
       case 'y':
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (IS_LCID_JAPANESE(lcid) && (dwFlags & DATE_USE_ALT_CALENDAR))
         {
             PCJAPANESE_ERA pEra = JapaneseEra_Find(lpTime);
@@ -757,7 +757,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
         break;
 
       case 'g':
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (IS_LCID_JAPANESE(lcid))
         {
             if (dwFlags & DATE_USE_ALT_CALENDAR)
@@ -1691,7 +1691,7 @@ BOOL WINAPI EnumDateFormatsExA(DATEFMT_ENUMPROCEXA proc, LCID lcid, DWORD flags)
                                     flags, FALSE, TRUE, FALSE, 0);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static NTSTATUS NLS_CreateTwoDigitYearMaxKey(PHANDLE KeyHandle)
 {
     static const PCWSTR KeyNames[] = { L"Control Panel", L"International", L"Calendars", L"TwoDigitYearMax" };
@@ -1734,7 +1734,7 @@ static NTSTATUS NLS_CreateTwoDigitYearMaxKey(PHANDLE KeyHandle)
  */
 int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWSTR lpCalData)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR ValueNameBuffer[11];
     WCHAR DataBuffer[11];
     UNICODE_STRING ValueName;

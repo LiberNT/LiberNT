@@ -93,6 +93,7 @@ private:
     VOID UpdateWnd();
     VOID Update();
     UINT CalculateDueTime();
+    BOOL ArmTimer(UINT_PTR Id, UINT Delay);
     BOOL ResetTime();
     VOID CalibrateTimer();
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
@@ -609,40 +610,31 @@ UINT CTrayClockWnd::CalculateDueTime()
     return uiDueTime;
 }
 
+BOOL CTrayClockWnd::ArmTimer(UINT_PTR Id, UINT Delay)
+{
+    /* Keep the current timer available for a retry if the new one fails. */
+    if (!SetTimer(Id, Delay, NULL))
+        return FALSE;
+
+    if (IsTimerEnabled && Id != ID_TRAYCLOCK_TIMER)
+        KillTimer(ID_TRAYCLOCK_TIMER);
+    if (IsInitTimerEnabled && Id != ID_TRAYCLOCK_TIMER_INIT)
+        KillTimer(ID_TRAYCLOCK_TIMER_INIT);
+
+    IsTimerEnabled = (Id == ID_TRAYCLOCK_TIMER);
+    IsInitTimerEnabled = (Id == ID_TRAYCLOCK_TIMER_INIT);
+    return TRUE;
+}
+
 BOOL CTrayClockWnd::ResetTime()
 {
-    UINT uiDueTime;
-    BOOL Ret;
-
-    /* Disable all timers */
-    if (IsTimerEnabled)
-    {
-        KillTimer(ID_TRAYCLOCK_TIMER);
-        IsTimerEnabled = FALSE;
-    }
-    else if (IsInitTimerEnabled)
-    {
-        KillTimer(ID_TRAYCLOCK_TIMER_INIT);
-    }
-
-    uiDueTime = CalculateDueTime();
-
-    /* Set the new timer */
-    Ret = SetTimer(ID_TRAYCLOCK_TIMER_INIT, uiDueTime, NULL) != 0;
-    IsInitTimerEnabled = Ret;
-
-    return Ret;
+    return ArmTimer(ID_TRAYCLOCK_TIMER_INIT, CalculateDueTime());
 }
 
 VOID CTrayClockWnd::CalibrateTimer()
 {
     UINT uiDueTime;
-    BOOL Ret;
     UINT uiWait1, uiWait2;
-
-    /* Kill the initialization timer */
-    KillTimer(ID_TRAYCLOCK_TIMER_INIT);
-    IsInitTimerEnabled = FALSE;
 
     uiDueTime = CalculateDueTime();
 
@@ -662,8 +654,7 @@ VOID CTrayClockWnd::CalibrateTimer()
         /* The update of the clock will be up to 200 ms late, but that's
             acceptable. We're going to setup a timer that fires depending
             uiWait2. */
-        Ret = SetTimer(ID_TRAYCLOCK_TIMER, uiWait2, NULL) != 0;
-        IsTimerEnabled = Ret;
+        ArmTimer(ID_TRAYCLOCK_TIMER, uiWait2);
     }
     else
     {
@@ -913,11 +904,10 @@ LRESULT CTrayClockWnd::OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bH
     switch (wParam)
     {
     case ID_TRAYCLOCK_TIMER:
-        Update();
-        break;
-
     case ID_TRAYCLOCK_TIMER_INIT:
-        CalibrateTimer();
+        /* A tick posted before the hidden clock killed its timer must not arm it again */
+        if (!GetHideClock())
+            CalibrateTimer();
         break;
     }
     return TRUE;

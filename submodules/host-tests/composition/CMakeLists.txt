@@ -7,5 +7,7 @@ enable_language(CXX)
 
 host_c_test(NAME composition.shared_buffer SOURCE t_shared_buffer.c COMPONENT win32k
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
+host_c_test(NAME composition.gdi_blt_via_gdi SOURCE t_gdi_blt_via_gdi.c COMPONENT win32k
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
 host_c_test(NAME composition.foreign_surface SOURCE t_foreign_surface.cpp COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/dxsurface.c ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/gpucomp.c)

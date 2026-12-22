@@ -40,7 +40,7 @@
 #include "wine/exception.h"
 #include "wine/debug.h"
 #include "kernelbase.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <drivers/condrv/condrvhost.h>
 #endif
 
@@ -83,7 +83,7 @@ static BOOL WINAPI default_ctrl_handler( DWORD type )
 
 static struct ctrl_handler default_handler = { default_ctrl_handler, NULL };
 static struct ctrl_handler *ctrl_handlers = &default_handler;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void reset_ctrl_handlers(void)
 {
     while (ctrl_handlers != &default_handler)
@@ -95,7 +95,7 @@ static void reset_ctrl_handlers(void)
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void get_system_dir( WCHAR *dir, UINT size )
 {
     if (!GetSystemDirectoryW( dir, size )) lstrcpynW( dir, L"C:\\Windows\\System32", size );
@@ -104,7 +104,7 @@ static void get_system_dir( WCHAR *dir, UINT size )
 DWORD WINAPI CtrlRoutine( void *arg );
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_client_request_ioctl( DWORD code )
 {
     switch (code)
@@ -171,6 +171,22 @@ static NTSTATUS console_request( HANDLE handle, DWORD code, void *in_buff, DWORD
     }
     return status;
 }
+
+static NTSTATUS not_console_status( HANDLE handle, DWORD code )
+{
+    FILE_FS_DEVICE_INFORMATION info;
+    IO_STATUS_BLOCK io;
+
+    if (!NT_SUCCESS( NtQueryVolumeInformationFile( handle, &io, &info, sizeof(info), FileFsDeviceInformation ) ))
+        return STATUS_INVALID_HANDLE;
+    if (info.DeviceType == FILE_DEVICE_CONSOLE)
+        return STATUS_SUCCESS;
+    if ((code == IOCTL_CONDRV_WRITE_CONSOLE || code == IOCTL_CONDRV_WRITE_FILE) &&
+        (info.DeviceType == FILE_DEVICE_NULL || info.DeviceType == FILE_DEVICE_NAMED_PIPE ||
+         info.DeviceType == FILE_DEVICE_MAILSLOT))
+        return STATUS_INVALID_DEVICE_REQUEST;
+    return STATUS_INVALID_HANDLE;
+}
 #endif
 
 static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_count,
@@ -185,7 +201,7 @@ static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_co
         SetLastError( ERROR_INVALID_ACCESS );
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     status = console_request( handle, code, in_buff, in_count, out_buff, out_count, &io );
 #else
     status = NtDeviceIoControlFile( handle, NULL, NULL, NULL, &io, code, in_buff, in_count,
@@ -196,14 +212,14 @@ static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_co
     case STATUS_SUCCESS:
         if (read) *read = io.Information;
         return TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case STATUS_ALERTED:
         if (read) *read = io.Information;
         SetLastError( ERROR_OPERATION_ABORTED );
         return TRUE;
 #endif
     case STATUS_INVALID_PARAMETER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case STATUS_ACCESS_DENIED:
 #endif
         break;
@@ -211,6 +227,12 @@ static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_co
         status = STATUS_INVALID_HANDLE;
         break;
     }
+#ifdef __LIBERNT__
+    {
+        NTSTATUS device_status = not_console_status( handle, code );
+        if (device_status != STATUS_SUCCESS) status = device_status;
+    }
+#endif
     if (read) *read = 0;
     return set_ntstatus( status );
 }
@@ -375,7 +397,7 @@ static HANDLE create_console_reference( HANDLE root )
     return set_ntstatus( status ) ? handle : NULL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void register_ctrl_routine( void )
 {
     RTL_USER_PROCESS_PARAMETERS *params = RtlGetCurrentPeb()->ProcessParameters;
@@ -391,7 +413,7 @@ static void register_ctrl_routine( void )
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static USHORT copy_connect_string( WCHAR *dst, size_t count, const WCHAR *src, size_t len )
 {
     len = min( len, count - 1 );
@@ -438,7 +460,7 @@ static BOOL create_console_connection_ex( HANDLE root, BOOL visible )
     UNICODE_STRING string;
     IO_STATUS_BLOCK iosb;
     NTSTATUS status;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static const char ea_name[] = CONDRV_CONNECT_EA_NAME;
     struct connect_ea
     {
@@ -462,7 +484,7 @@ static BOOL create_console_connection_ex( HANDLE root, BOOL visible )
     RtlInitUnicodeString( &string, root ? L"Connection" : L"\\Device\\ConDrv\\Connection" );
     attr.RootDirectory = root;
     attr.ObjectName = &string;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     status = NtCreateFile( &console_connection, FILE_WRITE_PROPERTIES | FILE_READ_PROPERTIES | SYNCHRONIZE, &attr,
                            &iosb, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_OPEN, FILE_NON_DIRECTORY_FILE, ea, ea_length );
     HeapFree( GetProcessHeap(), 0, ea );
@@ -534,7 +556,7 @@ static BOOL init_console_std_handles( BOOL override_all )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static WCHAR *alias_wide( const char *str )
 {
     UINT cp = GetConsoleCP();
@@ -763,7 +785,7 @@ static DWORD history_list_a( const WCHAR *exe, char *buffer, DWORD len, BOOL cop
 /******************************************************************
  *	AddConsoleAliasA   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI AddConsoleAliasA( LPCSTR source, LPCSTR target, LPCSTR exename )
 {
     WCHAR *wsource = alias_wide( source ), *wtarget = alias_wide( target ), *wexe = alias_wide( exename );
@@ -791,7 +813,7 @@ BOOL WINAPI AddConsoleAliasA( LPSTR source, LPSTR target, LPSTR exename )
 /******************************************************************
  *	AddConsoleAliasW   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI AddConsoleAliasW( LPCWSTR source, LPCWSTR target, LPCWSTR exename )
 {
     TRACE( "(%s, %s, %s)\n", debugstr_w(source), debugstr_w(target), debugstr_w(exename) );
@@ -836,7 +858,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH AttachConsole( DWORD pid )
         console_ioctl( console_connection, IOCTL_CONDRV_BIND_PID, &pid, sizeof(pid), NULL, 0, NULL );
     if (ret)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         register_ctrl_routine();
 #endif
         RtlGetCurrentPeb()->ProcessParameters->ConsoleHandle = create_console_reference( console_connection );
@@ -845,7 +867,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH AttachConsole( DWORD pid )
             STARTUPINFOW si;
             GetStartupInfoW( &si );
             init_console_std_handles( !(si.dwFlags & STARTF_USESTDHANDLES) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             reset_ctrl_handlers();
 #endif
         }
@@ -865,7 +887,7 @@ static BOOL alloc_console( BOOL headless )
     STARTUPINFOW app_si;
     HANDLE server, console = NULL;
     WCHAR buffer[1024], cmd[256], conhost_path[MAX_PATH];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR system_dir[MAX_PATH];
 #endif
     PROCESS_INFORMATION pi;
@@ -917,7 +939,7 @@ static BOOL alloc_console( BOOL headless )
         console_si.StartupInfo.dwFlags |= STARTF_USESHOWWINDOW;
         console_si.StartupInfo.wShowWindow = app_si.wShowWindow;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (app_si.dwFlags & STARTF_TITLEISLINKNAME)
         console_si.StartupInfo.dwFlags |= STARTF_TITLEISLINKNAME;
 #endif
@@ -932,7 +954,7 @@ static BOOL alloc_console( BOOL headless )
 
     UpdateProcThreadAttribute( console_si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                                &server, sizeof(server), NULL, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     get_system_dir( system_dir, ARRAY_SIZE(system_dir) );
 #endif
     swprintf( conhost_path, ARRAY_SIZE(conhost_path), L"%s\\conhost.exe", system_dir );
@@ -942,7 +964,7 @@ static BOOL alloc_console( BOOL headless )
     ret = CreateProcessW( conhost_path, cmd, NULL, NULL, TRUE, DETACHED_PROCESS | EXTENDED_STARTUPINFO_PRESENT,
                           NULL, system_dir, &console_si.StartupInfo, &pi );
     Wow64RevertWow64FsRedirection( redir );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret)
     {
         CloseHandle( pi.hProcess );
@@ -958,7 +980,7 @@ static BOOL alloc_console( BOOL headless )
 
     RtlGetCurrentPeb()->ProcessParameters->ConsoleHandle = console;
     TRACE( "Started conhost pid=%08lx tid=%08lx\n", pi.dwProcessId, pi.dwThreadId );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     reset_ctrl_handlers();
     if (!headless)
     {
@@ -970,7 +992,7 @@ static BOOL alloc_console( BOOL headless )
 #endif
 
     HeapFree( GetProcessHeap(), 0, console_si.lpAttributeList );
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     CloseHandle( server );
 #endif
     RtlLeaveCriticalSection( &console_section );
@@ -1000,7 +1022,7 @@ BOOL WINAPI AllocConsole(void)
 /******************************************************************************
  *	CreateConsoleScreenBuffer   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HANDLE WINAPI DECLSPEC_HOTPATCH CreateConsoleScreenBuffer( DWORD access, DWORD share,
                                                            const SECURITY_ATTRIBUTES *sa, DWORD flags,
                                                            void *data )
@@ -1026,7 +1048,7 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateConsoleScreenBuffer( DWORD access, DWORD s
 
     InitializeObjectAttributes( &attr, &name, 0, 0, sa ? sa->lpSecurityDescriptor : NULL );
     if (sa && sa->bInheritHandle) attr.Attributes |= OBJ_INHERIT;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     status = NtCreateFile( &handle, access | SYNCHRONIZE, &attr, &iosb, NULL, FILE_ATTRIBUTE_NORMAL, share, FILE_OPEN,
                            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0 );
 #else
@@ -1064,7 +1086,7 @@ DWORD WINAPI CtrlRoutine( void *arg )
         if (caught_by_dbg) return 0;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (event == CTRL_C_EVENT && (NtCurrentTeb()->Peb->ProcessParameters->ConsoleFlags & 1)) return 0;
 #else
     if (NtCurrentTeb()->Peb->ProcessParameters->ConsoleFlags & 1) return 0;
@@ -1085,7 +1107,7 @@ DWORD WINAPI CtrlRoutine( void *arg )
  */
 void WINAPI ExpungeConsoleCommandHistoryA( LPCSTR exename )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *wexe;
 
     if (!exename)
@@ -1112,7 +1134,7 @@ void WINAPI ExpungeConsoleCommandHistoryA( LPCSTR exename )
  */
 void WINAPI ExpungeConsoleCommandHistoryW( LPCWSTR exename )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!exename)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -1219,7 +1241,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH FreeConsole(void)
     if (console_flags & CONSOLE_OUTPUT_HANDLE) NtClose( GetStdHandle( STD_OUTPUT_HANDLE ));
     if (console_flags & CONSOLE_ERROR_HANDLE)  NtClose( GetStdHandle( STD_ERROR_HANDLE ));
     console_flags = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     reset_ctrl_handlers();
 #endif
 
@@ -1253,7 +1275,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GenerateConsoleCtrlEvent( DWORD event, DWORD group
 /******************************************************************
  *	GetConsoleAliasA   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI GetConsoleAliasA( LPCSTR source, LPSTR buffer, DWORD len, LPCSTR exename )
 {
     struct condrv_alias_result *result = NULL;
@@ -1313,7 +1335,7 @@ DWORD WINAPI GetConsoleAliasA( LPSTR source, LPSTR buffer, DWORD len, LPSTR exen
 /******************************************************************
  *	GetConsoleAliasW   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI GetConsoleAliasW( LPCWSTR source, LPWSTR buffer, DWORD len, LPCWSTR exename )
 {
     struct condrv_alias_result *result;
@@ -1360,7 +1382,7 @@ DWORD WINAPI GetConsoleAliasW( LPWSTR source, LPWSTR buffer, DWORD len, LPWSTR e
  */
 DWORD WINAPI GetConsoleAliasExesLengthA(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return alias_list_length_a( IOCTL_CONDRV_GET_ALIAS_EXES, NULL );
 #else
     FIXME( ": stub\n" );
@@ -1375,7 +1397,7 @@ DWORD WINAPI GetConsoleAliasExesLengthA(void)
  */
 DWORD WINAPI GetConsoleAliasExesLengthW(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct condrv_alias_result *result;
     DWORD size;
 
@@ -1394,7 +1416,7 @@ DWORD WINAPI GetConsoleAliasExesLengthW(void)
 /******************************************************************
  *	GetConsoleAliasesLengthA   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI GetConsoleAliasesLengthA( LPCSTR unknown )
 {
     WCHAR *wexe;
@@ -1452,7 +1474,7 @@ DWORD WINAPI GetConsoleAliasesLengthA( LPSTR unknown )
 /******************************************************************
  *	GetConsoleAliasesLengthW   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI GetConsoleAliasesLengthW( LPCWSTR unknown )
 {
     struct condrv_alias_result *result;
@@ -1498,7 +1520,7 @@ DWORD WINAPI GetConsoleAliasesLengthW( LPWSTR unknown )
  */
 DWORD WINAPI GetConsoleCommandHistoryA( LPSTR buffer, DWORD len, LPCSTR exename )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *wexe;
     DWORD ret;
 
@@ -1528,7 +1550,7 @@ DWORD WINAPI GetConsoleCommandHistoryA( LPSTR buffer, DWORD len, LPCSTR exename 
  */
 DWORD WINAPI GetConsoleCommandHistoryW( LPWSTR buffer, DWORD len, LPCWSTR exename )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct condrv_alias_result *result;
     DWORD size;
 
@@ -1561,7 +1583,7 @@ DWORD WINAPI GetConsoleCommandHistoryW( LPWSTR buffer, DWORD len, LPCWSTR exenam
  */
 DWORD WINAPI GetConsoleCommandHistoryLengthA( LPCSTR exename )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *wexe;
     DWORD ret;
 
@@ -1591,7 +1613,7 @@ DWORD WINAPI GetConsoleCommandHistoryLengthA( LPCSTR exename )
  */
 DWORD WINAPI GetConsoleCommandHistoryLengthW( LPCWSTR exename )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct condrv_alias_result *result;
     DWORD size;
 
@@ -1785,7 +1807,7 @@ DWORD WINAPI GetConsoleProcessList( DWORD *list, DWORD count )
                                     NULL, 0, list, count * sizeof(DWORD) );
 
     if (!status) return io.Information / sizeof(DWORD);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status == STATUS_BUFFER_TOO_SMALL || status == STATUS_BUFFER_OVERFLOW)
 #else
     if (status == STATUS_BUFFER_TOO_SMALL)
@@ -2017,7 +2039,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetNumberOfConsoleInputEvents( HANDLE handle, DWOR
  */
 BOOL WINAPI GetNumberOfConsoleMouseButtons( DWORD *count )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD buttons;
 
     if (!console_ioctl( RtlGetCurrentPeb()->ProcessParameters->ConsoleHandle, IOCTL_CONDRV_GET_MOUSE_BUTTONS,
@@ -2349,7 +2371,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetConsoleCtrlHandler( PHANDLER_ROUTINE func, BOOL
 /******************************************************************************
  *	SetConsoleCursorInfo   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI DECLSPEC_HOTPATCH SetConsoleCursorInfo( HANDLE handle, const CONSOLE_CURSOR_INFO *info )
 #else
 BOOL WINAPI DECLSPEC_HOTPATCH SetConsoleCursorInfo( HANDLE handle, CONSOLE_CURSOR_INFO *info )
@@ -2440,7 +2462,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetConsoleMode( HANDLE handle, DWORD mode )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /******************************************************************
  *	SetConsoleNumberOfCommandsA   (kernelbase.@)
  */
@@ -2588,7 +2610,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetConsoleTitleW( LPCWSTR title )
 /******************************************************************************
  *	SetConsoleWindowInfo   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI DECLSPEC_HOTPATCH SetConsoleWindowInfo( HANDLE handle, BOOL absolute, const SMALL_RECT *window )
 #else
 BOOL WINAPI DECLSPEC_HOTPATCH SetConsoleWindowInfo( HANDLE handle, BOOL absolute, SMALL_RECT *window )
@@ -2725,14 +2747,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH WriteConsoleInputW( HANDLE handle, const INPUT_REC
         return FALSE;
     }
 
-#ifdef __REACTOS__
-    {
-        IO_STATUS_BLOCK io;
-
-        if (!set_ntstatus( console_request( handle, IOCTL_CONDRV_WRITE_INPUT, (void *)buffer,
-                                            count * sizeof(*buffer), NULL, 0, &io )))
-            return FALSE;
-    }
+#ifdef __LIBERNT__
+    if (!console_ioctl( handle, IOCTL_CONDRV_WRITE_INPUT, (void *)buffer, count * sizeof(*buffer), NULL, 0, NULL ))
+        return FALSE;
 #else
     if (!DeviceIoControl( handle, IOCTL_CONDRV_WRITE_INPUT, (void *)buffer, count * sizeof(*buffer), NULL, 0, NULL, NULL ))
         return FALSE;
@@ -2932,7 +2949,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH WriteConsoleOutputCharacterW( HANDLE handle, LPCWS
 /***********************************************************************
  *            ReadConsoleA   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI ReadConsoleA( HANDLE handle, void *buffer, DWORD length, DWORD *count, PCONSOLE_READCONSOLE_CONTROL reserved )
 #else
 BOOL WINAPI ReadConsoleA( HANDLE handle, void *buffer, DWORD length, DWORD *count, void *reserved )
@@ -2951,7 +2968,7 @@ BOOL WINAPI ReadConsoleA( HANDLE handle, void *buffer, DWORD length, DWORD *coun
 /***********************************************************************
  *            ReadConsoleW   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI ReadConsoleW( HANDLE handle, void *buffer, DWORD length, DWORD *count, PCONSOLE_READCONSOLE_CONTROL reserved )
 #else
 BOOL WINAPI ReadConsoleW( HANDLE handle, void *buffer, DWORD length, DWORD *count, void *reserved )
@@ -3017,7 +3034,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH WriteConsoleA( HANDLE handle, const void *buffer, 
     TRACE( "(%p,%s,%ld,%p,%p)\n", handle, debugstr_an(buffer, length), length, written, reserved );
 
     ret = console_ioctl( handle, IOCTL_CONDRV_WRITE_FILE, (void *)buffer, length, NULL, 0, NULL );
+#ifdef __LIBERNT__
+    if (written && ret) *written = length;
+#else
     if (written) *written = ret ? length : 0;
+#endif
     return ret;
 }
 
@@ -3034,7 +3055,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH WriteConsoleW( HANDLE handle, const void *buffer, 
 
     ret = console_ioctl( handle, IOCTL_CONDRV_WRITE_CONSOLE, (void *)buffer,
                          length * sizeof(WCHAR), NULL, 0, NULL );
+#ifdef __LIBERNT__
+    if (written && ret) *written = length;
+#else
     if (written) *written = ret ? length : 0;
+#endif
     return ret;
 }
 
@@ -3064,13 +3089,13 @@ static HANDLE create_pseudo_console( COORD size, HANDLE input, HANDLE output, HA
                                      DWORD flags, HANDLE *process )
 {
     WCHAR cmd[MAX_PATH], conhost_path[MAX_PATH];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR system_dir[MAX_PATH];
 #endif
     unsigned int inherit_count;
     PROCESS_INFORMATION pi;
     HANDLE server, console;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE inherit[4];
 #else
     HANDLE inherit[2];
@@ -3081,7 +3106,7 @@ static HANDLE create_pseudo_console( COORD size, HANDLE input, HANDLE output, HA
     BOOL res;
 
     if (!(server = create_console_server())) return NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     get_system_dir( system_dir, ARRAY_SIZE(system_dir) );
 #endif
 
@@ -3102,7 +3127,7 @@ static HANDLE create_pseudo_console( COORD size, HANDLE input, HANDLE output, HA
     inherit[0] = server;
     inherit[1] = signal;
     inherit_count = signal ? 2 : 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (input) inherit[inherit_count++] = input;
     if (output) inherit[inherit_count++] = output;
 #endif
@@ -3211,6 +3236,7 @@ void WINAPI ClosePseudoConsole( HPCON handle )
         CloseHandle( pseudo_console->process );
     }
     if (pseudo_console->reference) CloseHandle( pseudo_console->reference );
+    HeapFree( GetProcessHeap(), 0, pseudo_console );
 }
 
 /******************************************************************************
@@ -3218,7 +3244,7 @@ void WINAPI ClosePseudoConsole( HPCON handle )
  */
 HRESULT WINAPI ResizePseudoConsole( HPCON handle, COORD size )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct pseudo_console *pseudo_console = handle;
     USHORT packet[3];
     DWORD written;
@@ -3243,7 +3269,7 @@ static BOOL is_tty_handle( HANDLE handle )
     return ((UINT_PTR)handle & 3) == 1;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI VerifyConsoleIoHandle( HANDLE handle );
 #endif
 
@@ -3251,7 +3277,7 @@ void init_console( void )
 {
     RTL_USER_PROCESS_PARAMETERS *params = RtlGetCurrentPeb()->ProcessParameters;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (RtlImageNtHeader( GetModuleHandleW( NULL ) )->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI)
     {
         if (params->hStdInput && VerifyConsoleIoHandle( params->hStdInput )) params->hStdInput = NULL;
@@ -3307,7 +3333,7 @@ void init_console( void )
     }
     else if (params->ConsoleHandle && params->ConsoleHandle != CONSOLE_HANDLE_SHELL_NO_WINDOW)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (RtlImageNtHeader( GetModuleHandleW( NULL ) )->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI)
         {
             NtClose( params->ConsoleHandle );

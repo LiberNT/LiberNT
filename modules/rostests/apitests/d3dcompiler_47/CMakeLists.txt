@@ -1,4 +1,4 @@
-add_executable(d3dcompiler_47_apitest Linker.c testlist.c)
+add_executable(d3dcompiler_47_apitest DistanceRegisters.c InputDeclarations.c Linker.c MinimumPrecision.c ResourceArrays.c testlist.c)
 set_module_type(d3dcompiler_47_apitest win32cui)
-add_importlibs(d3dcompiler_47_apitest d3d11 msvcrt kernel32)
+add_importlibs(d3dcompiler_47_apitest d3dcompiler_47 d3d11 msvcrt kernel32)
 add_rostests_file(TARGET d3dcompiler_47_apitest)

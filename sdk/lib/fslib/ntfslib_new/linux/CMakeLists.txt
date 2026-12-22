@@ -28,6 +28,7 @@ add_library(ntfslib_linux STATIC
     "${NTFSLIB_ROOT}/src/capi/mft.cpp"
     "${NTFSLIB_ROOT}/src/capi/volume.cpp"
     "${NTFSLIB_ROOT}/src/filerecord/attributes/addattr.cpp"
+    "${NTFSLIB_ROOT}/src/filerecord/attributes/attributelist.cpp"
     "${NTFSLIB_ROOT}/src/filerecord/attributes/findattr.cpp"
     "${NTFSLIB_ROOT}/src/filerecord/read/allocation.cpp"
     "${NTFSLIB_ROOT}/src/filerecord/read/compression.cpp"
@@ -45,6 +46,7 @@ add_library(ntfslib_linux STATIC
     "${NTFSLIB_ROOT}/src/filerecord/write/move.cpp"
     "${NTFSLIB_ROOT}/src/filerecord/write/objectid.cpp"
     "${NTFSLIB_ROOT}/src/filerecord/write/reparse.cpp"
+    "${NTFSLIB_ROOT}/src/filerecord/write/streamdelete.cpp"
     "${NTFSLIB_ROOT}/src/filerecord/write/streamrename.cpp"
     "${NTFSLIB_ROOT}/src/filerecord/filerecord.cpp"
     "${NTFSLIB_ROOT}/src/filerecord/fixup.cpp"
@@ -314,6 +316,12 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
         add_test(NAME ntfslib_linux_delete_child COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
             "$<TARGET_FILE:ntfslib_delete_child_test>" "${MKNTFS_EXECUTABLE}")
+        add_executable(ntfslib_many_streams_test tests/many_streams.cpp)
+        target_compile_features(ntfslib_many_streams_test PRIVATE cxx_std_17)
+        target_link_libraries(ntfslib_many_streams_test PRIVATE ntfslib_linux)
+        add_test(NAME ntfslib_linux_many_streams COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
+            "$<TARGET_FILE:ntfslib_many_streams_test>" "${MKNTFS_EXECUTABLE}")
     endif()
     find_program(XXD_EXECUTABLE NAMES xxd)
     find_library(WIM_LIBRARY NAMES wim libwim.so.15)

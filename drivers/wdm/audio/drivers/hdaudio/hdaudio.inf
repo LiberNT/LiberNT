@@ -1,52 +1,47 @@
 ; PROJECT:     LiberNT HD Audio function driver
-; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-; PURPOSE:     Installs the driver of any HD Audio audio function group
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Installs the driver of every HD Audio audio function; packages of other vendors include the HdAudModel sections
 ; COPYRIGHT:   Copyright 2026 LiberNT
 
 [Version]
-Signature="$Windows NT$"
-Class=MEDIA
-ClassGuid={4d36e96c-e325-11ce-bfc1-08002be10318}
-Provider=%LiberNT%
-DriverVer=12/16/2026,2.0.0.0
+Signature = "$Windows NT$"
+Class = MEDIA
+ClassGuid = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider = %LiberNT%
+DriverVer = 12/17/2026,10.0.26100.1
+PnPLockdown = 1
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+hdaudio.sys = 1
 
 [DestinationDirs]
-DefaultDestDir=12
-HdAudio.CopyFiles=12
+HdAudModel.CopyList = 12
 
 [Manufacturer]
-%Generic%=HdAudioModels,NTamd64,NTx86,NTarm64
+%Generic% = HdAudio,NTamd64,NTx86,NTarm64
 
-[HdAudioModels.NTamd64]
-%HdAudio.DeviceDesc%=HdAudio_Install,HDAUDIO\FUNC_01
+[HdAudio.NTamd64]
+%HdAudio.DeviceDesc% = HdAudModel, HDAUDIO\FUNC_01
 
-[HdAudioModels.NTx86]
-%HdAudio.DeviceDesc%=HdAudio_Install,HDAUDIO\FUNC_01
+[HdAudio.NTx86]
+%HdAudio.DeviceDesc% = HdAudModel, HDAUDIO\FUNC_01
 
-[HdAudioModels.NTarm64]
-%HdAudio.DeviceDesc%=HdAudio_Install,HDAUDIO\FUNC_01
+[HdAudio.NTarm64]
+%HdAudio.DeviceDesc% = HdAudModel, HDAUDIO\FUNC_01
 
-[HdAudio_Install]
-Include=ks.inf,wdmaudio.inf
-Needs=KS.Registration,WDMAUDIO.Registration
-CopyFiles=HdAudio.CopyFiles
-AddReg=HdAudio.AddReg
+[HdAudModel]
+Include = ks.inf,wdmaudio.inf
+Needs = KS.Registration,WDMAUDIO.Registration
+CopyFiles = HdAudModel.CopyList
+AddReg = HdAudModel.AddReg
 
-[HdAudio_Install.Services]
-AddService=HdAudio,0x00000002,HdAudio_Service
-
-[HdAudio_Service]
-DisplayName=%HdAudio.ServiceDesc%
-ServiceType=1
-StartType=3
-ErrorControl=1
-ServiceBinary=%12%\hdaudio.sys
-
-[HdAudio.CopyFiles]
+[HdAudModel.CopyList]
 hdaudio.sys
 
-[HdAudio.AddReg]
-HKR,,AssociatedFilters,,"wdmaud"
+[HdAudModel.AddReg]
 HKR,,Driver,,hdaudio.sys
 HKR,Drivers,SubClasses,,"wave,mixer"
 HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
@@ -54,15 +49,30 @@ HKR,Drivers\wave\wdmaud.drv,Description,,%HdAudio.DeviceDesc%
 HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
 HKR,Drivers\mixer\wdmaud.drv,Description,,%HdAudio.DeviceDesc%
 
-[SourceDisksNames]
-1=%DiskName%
+[HdAudModel.HW]
+AddReg = HdAudModel.HW.AddReg
 
-[SourceDisksFiles]
-hdaudio.sys=1
+; The sandbox of a browser may read the device
+[HdAudModel.HW.AddReg]
+HKR,,DeviceType,0x00010001,0x0000001D
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GRGWGX;;;BA)(A;;GRGWGX;;;WD)(A;;GRGWGX;;;RC)"
+
+; The driver names its interfaces itself
+[HdAudModel.Interfaces]
+
+[HdAudModel.Services]
+AddService = HdAudAddService, 0x00000002, HdAudModel.Service
+
+[HdAudModel.Service]
+DisplayName = %HdAudio.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\hdaudio.sys
 
 [Strings]
-LiberNT="LiberNT"
-Generic="(Generic system devices)"
-DiskName="LiberNT Installation Media"
-HdAudio.DeviceDesc="High Definition Audio Device"
-HdAudio.ServiceDesc="High Definition Audio Function Driver"
+LiberNT = "LiberNT"
+Generic = "(Generic system devices)"
+Disk = "LiberNT Installation Media"
+HdAudio.DeviceDesc = "High Definition Audio Device"
+HdAudio.ServiceDesc = "High Definition Audio Function Driver"

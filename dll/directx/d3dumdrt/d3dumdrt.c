@@ -151,6 +151,7 @@ static PFND3DKMT_CREATECONTEXT     pfnCreateContext;
 static PFND3DKMT_SETCONTEXTSCHEDULINGPRIORITY pfnSetContextSchedulingPriority;
 static PFND3DKMT_DESTROYCONTEXT    pfnDestroyContext;
 static PFND3DKMT_ESCAPE            pfnEscape;
+static PFND3DKMT_GETDEVICESTATE    pfnGetDeviceState;
 static PFND3DKMT_SETDISPLAYMODE    pfnSetDisplayMode;
 static PFND3DKMT_CREATEOVERLAY     pfnCreateOverlay;
 static PFND3DKMT_UPDATEOVERLAY     pfnUpdateOverlay;
@@ -224,6 +225,7 @@ static BOOL D3DUmdRtResolveProcs(VOID)
     RESOLVE(SetContextSchedulingPriority, SETCONTEXTSCHEDULINGPRIORITY);
     RESOLVE(DestroyContext, DESTROYCONTEXT);
     RESOLVE(Escape, ESCAPE);
+    RESOLVE(GetDeviceState, GETDEVICESTATE);
     RESOLVE(SetDisplayMode, SETDISPLAYMODE);
     RESOLVE(CreateOverlay, CREATEOVERLAY);
     RESOLVE(UpdateOverlay, UPDATEOVERLAY);
@@ -1784,6 +1786,63 @@ D3DUmdRtDestroyOverlayCb(
  * Escape -- the driver's private channel to its own kernel half
  * ------------------------------------------------------------------------ */
 
+static HRESULT D3DUmdRtQueryExecutionState(HANDLE hAdapter, CONST D3DDDICB_ESCAPE *pData)
+{
+    PD3DUMDRT_DEVICE Device;
+    D3DDDI_EXECUTIONSTATEESCAPE *Query;
+    D3DKMT_GETDEVICESTATE State;
+    NTSTATUS Status;
+
+    ASSERT(pData != NULL);
+    ASSERT(pData->Flags.DeviceStatusQuery);
+    ASSERT(pData->PrivateDriverDataSize == sizeof(D3DDDI_EXECUTIONSTATEESCAPE));
+
+    if (pData->pPrivateDriverData == NULL || pData->hDevice == NULL ||
+        pData->Flags.HardwareAccess || pData->Flags.ChangeFrameLatency ||
+        pfnGetDeviceState == NULL)
+    {
+        return E_INVALIDARG;
+    }
+    Device = D3DUmdRtDevice(pData->hDevice);
+    if (Device == NULL || Device->hAdapter != (D3DKMT_HANDLE)(ULONG_PTR)hAdapter)
+        return E_INVALIDARG;
+
+    ZeroMemory(&State, sizeof(State));
+    State.hDevice = Device->hDevice;
+    State.StateType = D3DKMT_DEVICESTATE_EXECUTION;
+    Status = pfnGetDeviceState(&State);
+    if (Status < 0)
+        return D3DUmdRtStatusToHresult(Status);
+
+    Query = (D3DDDI_EXECUTIONSTATEESCAPE *)pData->pPrivateDriverData;
+    switch (State.ExecutionState)
+    {
+        case D3DKMT_DEVICEEXECUTION_ACTIVE:
+            Query->State = D3DDDI_DEVICEEXECUTION_ACTIVE;
+            break;
+        case D3DKMT_DEVICEEXECUTION_RESET:
+            Query->State = D3DDDI_DEVICEEXECUTION_RESET;
+            break;
+        case D3DKMT_DEVICEEXECUTION_HUNG:
+            Query->State = D3DDDI_DEVICEEXECUTION_HUNG;
+            break;
+        case D3DKMT_DEVICEEXECUTION_STOPPED:
+            Query->State = D3DDDI_DEVICEEXECUTION_STOPPED;
+            break;
+        case D3DKMT_DEVICEEXECUTION_ERROR_OUTOFMEMORY:
+            Query->State = D3DDDI_DEVICEEXECUTION_ERROR_OUTOFMEMORY;
+            break;
+        case D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT:
+        case D3DKMT_DEVICEEXECUTION_ERROR_DMAPAGEFAULT:
+            /* FIXME: D3DDDI_DEVICEEXECUTION_STATE has no page-fault state; reported as a DMA fault. */
+            Query->State = D3DDDI_DEVICEEXECUTION_ERROR_DMAFAULT;
+            break;
+        default:
+            return E_FAIL;
+    }
+    return S_OK;
+}
+
 static HRESULT APIENTRY D3DUmdRtEscapeCb(HANDLE hAdapter, CONST D3DDDICB_ESCAPE *pData)
 {
     PD3DUMDRT_DEVICE Device;
@@ -1791,6 +1850,18 @@ static HRESULT APIENTRY D3DUmdRtEscapeCb(HANDLE hAdapter, CONST D3DDDICB_ESCAPE 
 
     if (pData == NULL || pfnEscape == NULL)
         return E_INVALIDARG;
+
+    if (pData->Flags.DeviceStatusQuery &&
+        pData->PrivateDriverDataSize == sizeof(D3DDDI_EXECUTIONSTATEESCAPE))
+    {
+        return D3DUmdRtQueryExecutionState(hAdapter, pData);
+    }
+    if (pData->Flags.ChangeFrameLatency &&
+        pData->PrivateDriverDataSize == sizeof(D3DDDI_FRAMELATENCYESCAPE))
+    {
+        /* TODO: frame latency changes for a single-vendor linked adapter */
+        return E_INVALIDARG;
+    }
 
     ZeroMemory(&Escape, sizeof(Escape));
     /* Escape is the one callback keyed on the adapter rather than the device,
@@ -3052,7 +3123,15 @@ D3DUmdRtOpenSyncObjectFromNtHandle(HANDLE hRuntimeDevice, HANDLE NtHandle, D3DKM
     ZeroMemory(&Open, sizeof(Open));
     Open.hNtHandle = NtHandle;
     Open.hDevice = Device->hDevice;
+    Open.Flags.Shared = 1;
+    Open.Flags.NtSecuritySharing = 1;
+    Open.Flags.NoGPUAccess = 1;
     Status = pfnOpenSyncObjectFromNtHandle2(&Open);
+    if (Status == STATUS_INVALID_PARAMETER)
+    {
+        Open.Flags.NoGPUAccess = 0;
+        Status = pfnOpenSyncObjectFromNtHandle2(&Open);
+    }
     if (Status < 0 || Open.hSyncObject == 0)
     {
         HeapFree(GetProcessHeap(), 0, SyncObject);

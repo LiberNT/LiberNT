@@ -80,6 +80,7 @@ typedef struct _IOP_DEVICE_INTERFACE
 {
     LIST_ENTRY ListEntry;
     UNICODE_STRING SymbolicLinkName;
+    UNICODE_STRING LinkObjectName;
     GUID ClassGuid;
     PDEVICE_OBJECT PhysicalDeviceObject;
     BOOLEAN Enabled;
@@ -142,6 +143,15 @@ extern POBJECT_TYPE IoDeviceHandlerObjectType;
 extern BOOLEAN PnPBootDriversLoaded;
 extern BOOLEAN PnPBootDriversInitialized;
 extern BOOLEAN IopSystemDriversInitialized;
+
+VOID
+IopCompleteSystemStart(VOID);
+
+VOID
+PiQueueSystemStart(VOID);
+
+VOID
+IopReinitializeLoadedDrivers(VOID);
 extern ANSI_STRING IoArcBootDeviceName;
 extern ANSI_STRING IoArcHalDeviceName;
 extern PCHAR IoLoaderArcBootDeviceName;
@@ -401,10 +411,8 @@ VOID IopEnsureDeviceDriverKey(_In_ HANDLE InstanceKey);
 
 extern LIST_ENTRY DriverReinitListHead;
 extern KSPIN_LOCK DriverReinitListLock;
-extern PLIST_ENTRY DriverReinitTailEntry;
 extern LIST_ENTRY DriverBootReinitListHead;
 extern KSPIN_LOCK DriverBootReinitListLock;
-extern PLIST_ENTRY DriverBootReinitTailEntry;
 
 /* drvinit.c */
 

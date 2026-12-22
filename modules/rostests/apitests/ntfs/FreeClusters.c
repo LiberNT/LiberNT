@@ -285,6 +285,105 @@ START_TEST(DismountWrite)
     DeleteFileW(Path);
 }
 
+#define REMOUNT_LENGTH 4096
+
+static BOOL
+FillFile(_In_ HANDLE File, _In_ BYTE Value)
+{
+    BYTE Data[REMOUNT_LENGTH];
+    DWORD Bytes;
+
+    memset(Data, Value, sizeof(Data));
+    return SetFilePointer(File, 0, NULL, FILE_BEGIN) == 0 &&
+           WriteFile(File, Data, sizeof(Data), &Bytes, NULL) && Bytes == sizeof(Data);
+}
+
+static ULONG
+CountByte(_In_ HANDLE File, _In_ BYTE Value)
+{
+    BYTE Data[REMOUNT_LENGTH];
+    DWORD Bytes = 0;
+    ULONG Count = 0, Index;
+
+    if (SetFilePointer(File, 0, NULL, FILE_BEGIN) != 0 || !ReadFile(File, Data, sizeof(Data), &Bytes, NULL))
+        return 0;
+    for (Index = 0; Index < Bytes; Index++)
+        Count += (Data[Index] == Value);
+    return Count;
+}
+
+START_TEST(DismountRemountWrite)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE Volume, File, Fresh;
+    BYTE Data[16];
+    DWORD Bytes, Error;
+    BOOL Dismounted, Done;
+
+    if (!FindTestVolume())
+    {
+        skip("no NTFS volume labelled %ls\n", TEST_VOLUME_LABEL);
+        return;
+    }
+    if (!GetTempFileNameW(VolumeRoot, L"rmt", 0, Path))
+    {
+        ok(FALSE, "creating test file failed: %lu\n", GetLastError());
+        return;
+    }
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "opening test file failed: %lu\n", GetLastError());
+    Volume = CreateFileW(VolumeDevice, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, 0, NULL);
+    ok(Volume != INVALID_HANDLE_VALUE, "opening test volume failed: %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE || Volume == INVALID_HANDLE_VALUE)
+    {
+        if (File != INVALID_HANDLE_VALUE)
+            CloseHandle(File);
+        if (Volume != INVALID_HANDLE_VALUE)
+            CloseHandle(Volume);
+        DeleteFileW(Path);
+        return;
+    }
+    ok(FillFile(File, 0x41), "writing the original data failed: %lu\n", GetLastError());
+    ok(FlushFileBuffers(File), "flushing the original data failed: %lu\n", GetLastError());
+
+    Dismounted = DeviceIoControl(Volume, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &Bytes, NULL);
+    ok(Dismounted, "dismount failed: %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Fresh = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    Error = GetLastError();
+    ok(Fresh == INVALID_HANDLE_VALUE, "the volume was mounted again while the dismounting handle was open\n");
+    ok(Error == ERROR_NOT_READY, "opening the file before the dismounting handle closed failed with %lu\n", Error);
+    if (Fresh != INVALID_HANDLE_VALUE)
+        CloseHandle(Fresh);
+    CloseHandle(Volume);
+
+    Fresh = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Fresh != INVALID_HANDLE_VALUE, "opening the file on the remounted volume failed: %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Done = FillFile(File, 0x42);
+    Error = GetLastError();
+    ok(!Done, "old handle wrote to the remounted volume\n");
+    ok(Error == ERROR_NOT_READY, "old handle write failed with %lu\n", Error);
+    SetLastError(0xdeadbeef);
+    Done = SetFilePointer(File, 0, NULL, FILE_BEGIN) == 0 && ReadFile(File, Data, sizeof(Data), &Bytes, NULL);
+    Error = GetLastError();
+    ok(!Done, "old handle read from the remounted volume\n");
+    ok(Error == ERROR_NOT_READY, "old handle read failed with %lu\n", Error);
+
+    if (Fresh != INVALID_HANDLE_VALUE)
+    {
+        ok(CountByte(Fresh, 0x41) == REMOUNT_LENGTH, "the remounted volume lost the original data\n");
+        ok(CountByte(Fresh, 0x42) == 0, "the old handle's data reached the remounted volume\n");
+        CloseHandle(Fresh);
+    }
+    CloseHandle(File);
+    ok(DeleteFileW(Path), "deleting test file failed: %lu\n", GetLastError());
+}
+
 static BOOL
 SignalRemovalReady(_In_ PCWSTR ControlPath)
 {
