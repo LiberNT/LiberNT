@@ -28,6 +28,7 @@ list(APPEND SOURCE
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
     LsaAccountRights.c
+    LsaDomainInformation.c
     LsaLookupPolicy.c
     LsaPipeSecurity.c
     LsaPolicyAccess.c
