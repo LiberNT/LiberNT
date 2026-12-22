@@ -1,10 +1,10 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Printing output-contract probe: enumeration, GDI fixture printing,
  *              RAW passthrough, cancellation, refusal and DEVMODE probes.
  *              Runs unmodified on Windows 11 and LiberNT; output is machine-readable.
- * COPYRIGHT:   Copyright 2026 LiberNT printing campaign
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #define WIN32_NO_STATUS
