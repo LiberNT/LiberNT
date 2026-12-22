@@ -27,24 +27,10 @@
 #include <smb2/libsmb2-raw.h>
 
 #include "smbc.h"
+#include "wait.h"
 #include "mrxsmb_write.h"
 
-/* The cookie of the engine's libsmb2 loop: the layout of engine.c's private SMBC_CB, which
- * engine_core.inc hands to its SmbcLibCommand as such. Field for field, including the reply-copy
- * fields the callback reads (engine.c, SmbcLibCallback): a shorter copy here left the callback
- * reading Copy/CopySize past the end of the struct, and a FAILED command -- the only case whose
- * reply carries an error payload -- copied to a garbage address (the engine's death on a refused
- * SET_INFO, round 2). engine_core.inc checks the two sizes at compile time. */
-typedef struct _SMBC_CORE_CB {
-    int Done;
-    int Status;
-    void *Data;
-    PVOID Copy;        /* NULL: this caller takes no copy of the reply */
-    ULONG CopySize;
-    PUCHAR CopyBuffer;
-    ULONG CopyBufferCapacity;
-    ULONG CopyBufferLength;
-} SMBC_CORE_CB, *PSMBC_CORE_CB;
+typedef SMBC_CB SMBC_CORE_CB, *PSMBC_CORE_CB;
 
 /* engine_core.inc (the tail of engine.c) */
 void SmbcCoreCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData);
@@ -54,11 +40,9 @@ PSMBC_SESSION SmbcCoreSessionById(ULONGLONG Id);
 NTSTATUS SmbcCoreCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, SMBC_CORE_CB *Cb, DWORD TimeoutMs);
 NTSTATUS SmbcCoreLockWait(PSMBC_SESSION Session, struct smb2_pdu *Pdu, SMBC_CORE_CB *Cb, DWORD TimeoutMs);
 /* the wait of a CHANGE_NOTIFY (engine.c: SmbcLibNotifyWait): the session's lock is free while it waits;
- * the caller queues the command under the lock first. The library's status, WSAETIMEDOUT when nothing
- * came in time, EIO when the context failed */
+ * the caller queues the command under the lock first. The library's status, -WSAETIMEDOUT when nothing
+ * came in time, -EIO when the context failed */
 int SmbcCoreNotifyWait(PSMBC_SESSION Session, SMBC_CORE_CB *Cb, DWORD TimeoutMs);
-/* the library's errno (or NT error) of a command as the completion's status */
-NTSTATUS SmbcCoreStatusFromLib(PSMBC_SESSION Session, int Status);
 /* a UTF-16 string region of the record, copied and terminated */
 BOOL SmbcCoreRecordString(PSMB2_UPCALL_HEADER Upcall, const SMB2_REGION *Region, WCHAR *Dst, ULONG DstChars);
 

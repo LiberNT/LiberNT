@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT SMB client engine
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The wait for a command on a connection of the SMB library
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+#include <winsock2.h>
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <errno.h>
+
+#undef FILE_DEVICE_CD_ROM
+#undef FILE_DEVICE_DISK
+
+#include <smb2/smb2.h>
+#include <smb2/libsmb2.h>
+
+#include "smbc.h"
+#include "status.h"
+#include "wait.h"
+
+#define SMBC_WAIT_TICK_MS 1000
+
+int
+SmbcContextStatus(struct smb2_context *Ctx, const SMBC_CB *Cb, int Status)
+{
+    return SmbcStatusFromLibrary(Status, Cb->Done && Ctx != NULL ? (unsigned int)smb2_get_nterror(Ctx) : 0);
+}
+
+int
+SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs)
+{
+    ULONGLONG Deadline = GetTickCount64() + TimeoutMs;
+
+    while (!Cb->Done)
+    {
+        const t_socket *Sockets;
+        WSAPOLLFD PollFds[8];
+        size_t Count = 0, i, Serviced;
+        int Fallback = -1, Wait, Ready;
+        ULONGLONG Now = GetTickCount64();
+
+        if (Now >= Deadline)
+            return -WSAETIMEDOUT;
+        Sockets = smb2_get_fds(Ctx, &Count, &Fallback);
+        if (Count == 0 || Count > ARRAYSIZE(PollFds))
+        {
+            SmbcLog("smbc: wait: %lu sockets to poll (%s)\n", (ULONG)Count, smb2_get_error(Ctx));
+            return -EIO;
+        }
+        for (i = 0; i < Count; i++)
+        {
+            PollFds[i].fd = Sockets[i];
+            PollFds[i].events = (short)smb2_which_events(Ctx);
+            PollFds[i].revents = 0;
+        }
+        Wait = Deadline - Now > SMBC_WAIT_TICK_MS ? SMBC_WAIT_TICK_MS : (int)(Deadline - Now);
+        if (Fallback >= 0 && Fallback < Wait)
+            Wait = Fallback;
+        Ready = WSAPoll(PollFds, (ULONG)Count, Wait);
+        if (Ready == SOCKET_ERROR)
+            return -WSAGetLastError();
+        for (Serviced = 0; Serviced < Count && PollFds[Serviced].revents == 0; Serviced++)
+            ;
+        if (Serviced < Count)
+            Ready = smb2_service_fd(Ctx, PollFds[Serviced].fd, PollFds[Serviced].revents);
+        else
+            Ready = smb2_service_fd(Ctx, Wait == Fallback ? INVALID_SOCKET : PollFds[0].fd, 0);
+        if (Ready < 0 && !Cb->Done)
+            return -EIO;
+    }
+    return Cb->Status;
+}
