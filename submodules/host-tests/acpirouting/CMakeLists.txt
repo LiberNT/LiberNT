@@ -11,6 +11,14 @@ target_include_directories(acpi_pci_routing BEFORE PRIVATE
 target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
 add_test(NAME acpi.pci_bridge_prt COMMAND acpi_pci_routing)
 
+add_executable(acpi_pci_link_resume t_link_resume.c
+    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/busmgr/acpi_pci_routing.c)
+target_include_directories(acpi_pci_link_resume BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica/include)
+target_compile_options(acpi_pci_link_resume PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
+add_test(NAME acpi.pci_link_resume COMMAND acpi_pci_link_resume)
+
 host_c_test(NAME acpi.debugger_path_type SOURCE t_debugger_path_type.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
 
 set(notify "${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h")
