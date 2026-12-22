@@ -55,7 +55,11 @@
  */
 struct ttm_pool_dma {
 	dma_addr_t addr;
+#ifdef __LIBERNT__
 	uintptr_t vaddr;
+#else
+	unsigned long vaddr;
+#endif
 };
 
 static unsigned long page_pool_size;
@@ -120,8 +124,18 @@ static struct page *ttm_pool_alloc_page(struct ttm_pool *pool, gfp_t gfp_flags,
 	else
 		p = virt_to_page(vaddr);
 
+#ifdef __LIBERNT__
+	if (!p) {
+		dma_free_attrs(pool->dev, (1ULL << order) * PAGE_SIZE,
+			       vaddr, dma->addr, attr);
+		goto error_free;
+	}
 	dma->vaddr = (uintptr_t)vaddr | order;
 	p->private = (uintptr_t)dma;
+#else
+	dma->vaddr = (unsigned long)vaddr | order;
+	p->private = (unsigned long)dma;
+#endif
 	return p;
 
 error_free:
@@ -455,7 +469,11 @@ int ttm_pool_alloc(struct ttm_pool *pool, struct ttm_tt *tt,
 
 	for (order = min_t(unsigned int, MAX_PAGE_ORDER, __fls(num_pages));
 	     num_pages;
+#ifdef __LIBERNT__
 	     order = num_pages ? min_t(unsigned int, order, __fls(num_pages)) : 0) {
+#else
+	     order = min_t(unsigned int, order, __fls(num_pages))) {
+#endif
 		struct ttm_pool_type *pt;
 
 		page_caching = tt->caching;

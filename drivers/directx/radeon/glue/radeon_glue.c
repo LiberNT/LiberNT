@@ -11,6 +11,7 @@
 
 #include "radeon.h"
 #include "radeon_glue.h"
+#include "radeon_flip_detach.h"
 
 #define RADEON_GLUE_MAX_SCANOUT_SLOTS 3
 
@@ -39,8 +40,8 @@ struct radeon_glue_instance
     spinlock_t flip_lock;
     spinlock_t crtc_lock;
     struct work_struct flip_work;
-    wait_queue_head_t flip_drain_wq;
-    atomic_t pending_cbs;
+    struct mutex submit_lock;
+    struct radeon_flip_req requests[RADEON_GLUE_MAX_SCANOUT_SLOTS];
     struct dma_fence *slot_fences[RADEON_GLUE_MAX_SCANOUT_SLOTS];
     bool flip_enabled;
     uint32_t flip_mode_gen;
@@ -163,8 +164,7 @@ int radeon_glue_probe(const struct radeon_glue_platform *platform, void **instan
     spin_lock_init(&glue->flip_lock);
     spin_lock_init(&glue->crtc_lock);
     INIT_WORK(&glue->flip_work, radeon_glue_flip_work);
-    init_waitqueue_head(&glue->flip_drain_wq);
-    atomic_set(&glue->pending_cbs, 0);
+    mutex_init(&glue->submit_lock);
     glue->flip_enabled = true;
 
     if (platform->dma_limit)
@@ -469,36 +469,38 @@ static void radeon_glue_flip_work(struct work_struct *work)
     up_read(&rdev->exclusive_lock);
 }
 
+static
+bool
+RadeonPublishFlip(struct radeon_flip_req *Request)
+{
+    struct radeon_glue_instance *Glue = Request->glue;
+    unsigned long Flags;
+    bool Publish = false;
+
+    spin_lock_irqsave(&Glue->flip_lock, Flags);
+    if (Glue->flip_enabled &&
+        Request->mode_gen == Glue->flip_mode_gen &&
+        Request->seq > Glue->ready_flip_seq)
+    {
+        Glue->ready_flip_seq = Request->seq;
+        Glue->ready_fb_offset = Request->fb_vram_offset;
+        Glue->ready_pitch_bytes = Request->pitch_bytes;
+        Glue->ready_mode_gen = Request->mode_gen;
+        Glue->ready_async_flip = Request->async_flip;
+        Publish = true;
+    }
+    spin_unlock_irqrestore(&Glue->flip_lock, Flags);
+
+    return Publish;
+}
+
 static void radeon_glue_flip_fence_cb(struct dma_fence *f, struct dma_fence_cb *cb)
 {
     struct radeon_flip_req *req = container_of(cb, struct radeon_flip_req, cb);
-    struct radeon_glue_instance *glue = req->glue;
-    unsigned long flags;
-    bool need_work = false;
 
     (void)f;
-
-    spin_lock_irqsave(&glue->flip_lock, flags);
-    if (glue->flip_enabled &&
-        req->mode_gen == glue->flip_mode_gen &&
-        req->seq > glue->ready_flip_seq)
-    {
-        glue->ready_flip_seq = req->seq;
-        glue->ready_fb_offset = req->fb_vram_offset;
-        glue->ready_pitch_bytes = req->pitch_bytes;
-        glue->ready_mode_gen = req->mode_gen;
-        glue->ready_async_flip = req->async_flip;
-        need_work = true;
-    }
-    spin_unlock_irqrestore(&glue->flip_lock, flags);
-
-    kfree(req);
-
-    if (need_work)
-        schedule_work(&glue->flip_work);
-
-    if (atomic_dec_and_test(&glue->pending_cbs))
-        wake_up_all(&glue->flip_drain_wq);
+    if (RadeonPublishFlip(req))
+        schedule_work(&req->glue->flip_work);
 }
 
 void radeon_glue_cancel_flips(void *instance,
@@ -508,38 +510,27 @@ void radeon_glue_cancel_flips(void *instance,
                               uint32_t base_pitch_bytes)
 {
     struct radeon_glue_instance *glue = instance;
-    struct dma_fence *fences[RADEON_GLUE_MAX_SCANOUT_SLOTS];
     unsigned long flags;
     int i;
 
     if (!glue)
         return;
 
+    mutex_lock(&glue->submit_lock);
     spin_lock_irqsave(&glue->flip_lock, flags);
     glue->flip_enabled = false;
     glue->flip_mode_gen = new_mode_gen;
     glue->flip_submit_seq++;
     glue->ready_flip_seq = glue->flip_submit_seq;
     glue->applied_flip_seq = glue->flip_submit_seq;
-    for (i = 0; i < RADEON_GLUE_MAX_SCANOUT_SLOTS; ++i)
-    {
-        fences[i] = glue->slot_fences[i];
-        glue->slot_fences[i] = NULL;
-    }
     spin_unlock_irqrestore(&glue->flip_lock, flags);
 
     for (i = 0; i < RADEON_GLUE_MAX_SCANOUT_SLOTS; ++i)
     {
-        if (fences[i])
-        {
-            (void)dma_fence_wait_timeout(fences[i], false, msecs_to_jiffies(2000));
-            dma_fence_put(fences[i]);
-        }
+        RadeonRetireFlipSlot(&glue->slot_fences[i], &glue->requests[i].cb,
+                             msecs_to_jiffies(2000));
     }
 
-    (void)wait_event_timeout(glue->flip_drain_wq,
-                             atomic_read(&glue->pending_cbs) == 0,
-                             msecs_to_jiffies(2000));
     cancel_work_sync(&glue->flip_work);
 
     if (restore_base && glue->probed && base_pitch_bytes > 0 && (base_pitch_bytes & 255u) == 0)
@@ -564,6 +555,7 @@ void radeon_glue_cancel_flips(void *instance,
         glue->flip_enabled = true;
         spin_unlock_irqrestore(&glue->flip_lock, flags);
     }
+    mutex_unlock(&glue->submit_lock);
 }
 
 int radeon_glue_vram_present(void *instance,
@@ -617,29 +609,25 @@ int radeon_glue_vram_present(void *instance,
         return -ENODEV;
     rdev = (struct radeon_device *)ddev->dev_private;
 
-    /* Wait for any 2-3 frames old DMA still using this target slot before reserving src BO. */
-    spin_lock_irqsave(&glue->flip_lock, irq_flags);
+    mutex_lock(&glue->submit_lock);
     if (!glue->flip_enabled || mode_gen != glue->flip_mode_gen)
     {
-        spin_unlock_irqrestore(&glue->flip_lock, irq_flags);
-        return -EAGAIN;
+        r = -EAGAIN;
+        goto release_submit;
     }
-    if (glue->slot_fences[slot_index])
-        old_slot_fence = dma_fence_get(glue->slot_fences[slot_index]);
-    spin_unlock_irqrestore(&glue->flip_lock, irq_flags);
 
+    old_slot_fence = glue->slot_fences[slot_index];
     if (old_slot_fence)
     {
         long wait_r = dma_fence_wait_timeout(old_slot_fence, false, msecs_to_jiffies(2000));
-        dma_fence_put(old_slot_fence);
-        old_slot_fence = NULL;
         if (wait_r <= 0)
-            return wait_r < 0 ? (int)wait_r : -EBUSY;
+        {
+            r = wait_r < 0 ? (int)wait_r : -EBUSY;
+            goto release_submit;
+        }
     }
 
-    req = kzalloc(sizeof(*req), GFP_KERNEL);
-    if (!req)
-        return -ENOMEM;
+    req = &glue->requests[slot_index];
 
     down_read(&rdev->exclusive_lock);
     if (!rdev->accel_working || rdev->in_reset ||
@@ -648,21 +636,21 @@ int radeon_glue_vram_present(void *instance,
         !rdev->stolen_vga_memory)
     {
         r = -EBUSY;
-        goto err_unlock;
+        goto release_device;
     }
 
     stolen_size = radeon_bo_size(rdev->stolen_vga_memory);
     if (dst_vram_offset > stolen_size || aligned_bytes > stolen_size - dst_vram_offset)
     {
         r = -EINVAL;
-        goto err_unlock;
+        goto release_device;
     }
 
     gobj = drm_gem_object_lookup(filp, bo_handle);
     if (!gobj)
     {
         r = -ENOENT;
-        goto err_unlock;
+        goto release_device;
     }
     rbo = gem_to_radeon_bo(gobj);
 
@@ -703,18 +691,10 @@ int radeon_glue_vram_present(void *instance,
     drm_gem_object_put(gobj);
     gobj = NULL;
 
-    /* Install slot fence and arm async DCE5 flip upon DMA completion. */
-    spin_lock_irqsave(&glue->flip_lock, irq_flags);
-    if (!glue->flip_enabled || mode_gen != glue->flip_mode_gen)
-    {
-        spin_unlock_irqrestore(&glue->flip_lock, irq_flags);
-        radeon_fence_unref(&rfence);
-        up_read(&rdev->exclusive_lock);
-        kfree(req);
-        return -EAGAIN;
-    }
-    old_slot_fence = glue->slot_fences[slot_index];
+    RadeonRetireFlipSlot(&glue->slot_fences[slot_index], &req->cb, 0);
     glue->slot_fences[slot_index] = dma_fence_get(&rfence->base);
+
+    spin_lock_irqsave(&glue->flip_lock, irq_flags);
     req->glue = glue;
     req->fb_vram_offset = dst_vram_offset;
     req->pitch_bytes = pitch_bytes;
@@ -723,45 +703,25 @@ int radeon_glue_vram_present(void *instance,
     req->async_flip = (flags & RADEON_GLUE_FLIP_ASYNC) != 0;
     spin_unlock_irqrestore(&glue->flip_lock, irq_flags);
 
-    if (old_slot_fence)
-        dma_fence_put(old_slot_fence);
-
-    atomic_inc(&glue->pending_cbs);
-    if (dma_fence_add_callback(&rfence->base, &req->cb, radeon_glue_flip_fence_cb) != 0)
+    r = dma_fence_add_callback(&rfence->base, &req->cb, radeon_glue_flip_fence_cb);
+    if (r == -ENOENT)
     {
-        /* Already signaled: apply flip immediately without queuing callback. */
-        bool do_apply = false;
-        spin_lock_irqsave(&glue->flip_lock, irq_flags);
-        if (glue->flip_enabled &&
-            req->mode_gen == glue->flip_mode_gen &&
-            req->seq > glue->ready_flip_seq)
-        {
-            glue->ready_flip_seq = req->seq;
-            glue->ready_fb_offset = req->fb_vram_offset;
-            glue->ready_pitch_bytes = req->pitch_bytes;
-            glue->ready_mode_gen = req->mode_gen;
-            glue->ready_async_flip = req->async_flip;
-            do_apply = true;
-        }
-        spin_unlock_irqrestore(&glue->flip_lock, irq_flags);
-        kfree(req);
-        if (atomic_dec_and_test(&glue->pending_cbs))
-            wake_up_all(&glue->flip_drain_wq);
-        if (do_apply)
+        if (RadeonPublishFlip(req))
             radeon_glue_apply_flip_locked(glue, rdev);
+        r = 0;
     }
 
     radeon_fence_unref(&rfence);
-    up_read(&rdev->exclusive_lock);
-    return 0;
+    goto release_device;
 
 err_unreserve:
     radeon_bo_unreserve(rbo);
 err_put_obj:
     drm_gem_object_put(gobj);
-err_unlock:
+release_device:
     up_read(&rdev->exclusive_lock);
-    kfree(req);
+release_submit:
+    mutex_unlock(&glue->submit_lock);
     return r;
 }
 
