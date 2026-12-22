@@ -742,6 +742,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "התקנים וכוננים"
     IDS_COMPUTER_SYSTEM_LOCATIONS "מיקומי מערכת"
     IDS_COMPUTER_FREE_SPACE "%s פנויים מתוך %s"
+    IDS_NETWORK_ONLINE "מחובר"
+    IDS_NETWORK_NOT_REACHABLE "לא נגיש"
     IDS_COMPUTER_FOLDERS "תיקיות"
 
     /* special folders */

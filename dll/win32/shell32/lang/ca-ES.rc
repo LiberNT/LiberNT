@@ -735,6 +735,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Dispositius i unitats"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Ubicacions del sistema"
     IDS_COMPUTER_FREE_SPACE "%s lliures de %s"
+    IDS_NETWORK_ONLINE "En línia"
+    IDS_NETWORK_NOT_REACHABLE "No accessible"
     IDS_COMPUTER_FOLDERS "Carpetes"
 
     /* special folders */

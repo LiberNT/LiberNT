@@ -736,6 +736,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Geräte und Laufwerke"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Systemorte"
     IDS_COMPUTER_FREE_SPACE "%s frei von %s"
+    IDS_NETWORK_ONLINE "Online"
+    IDS_NETWORK_NOT_REACHABLE "Nicht erreichbar"
     IDS_COMPUTER_FOLDERS "Ordner"
 
     /* special folders */

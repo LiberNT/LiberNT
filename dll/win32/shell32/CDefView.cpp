@@ -411,6 +411,7 @@ private:
     bool                      m_ScheduledStatusbarUpdate;
     bool                      m_HasCutItems;
     bool                      m_IsComputerFolder;
+    bool                      m_IsNetworkFolder = false;
     bool                      m_ComputerNeedsFinalArrange;
     struct COMPUTER_TILE
     {
@@ -423,6 +424,7 @@ private:
         BOOL hasSpace;
         ULARGE_INTEGER freeBytes;
         ULARGE_INTEGER totalBytes;
+        WCHAR caption[256];
     };
     CSimpleArray<COMPUTER_TILE> m_ComputerTiles;
     LVTILEVIEWINFO             m_BeforeContentLayout = {};
@@ -505,6 +507,7 @@ private:
     HICON GetComputerItemIcon(PCUITEMID_CHILD pidl, INT size, INT &drawWidth, INT &drawHeight);
     BOOL GetComputerItemSize(PCUITEMID_CHILD pidl, const PROPERTYKEY &key, ULARGE_INTEGER &size);
     const COMPUTER_TILE *GetComputerTile(PCUITEMID_CHILD pidl, INT iconSize);
+    void GetNetworkItemCaption(PCUITEMID_CHILD pidl, PWSTR text, UINT chars);
     void ClearComputerTiles();
     void ArrangeComputerView();
     INT ComputerItemFromPoint(POINT point);
@@ -1019,14 +1022,16 @@ HRESULT WINAPI CDefView::Initialize(IShellFolder *shellFolder)
     shellFolder->QueryInterface(IID_PPV_ARG(IShellFolder2, &m_pSF2Parent));
     shellFolder->QueryInterface(IID_PPV_ARG(IShellDetails, &m_pSDParent));
     m_IsComputerFolder = SUCCEEDED(IUnknown_GetClassID(shellFolder, &clsid)) && IsEqualCLSID(clsid, CLSID_MyComputer);
-    m_ComputerNeedsFinalArrange = m_IsComputerFolder;
+    m_IsNetworkFolder = SUCCEEDED(IUnknown_GetClassID(shellFolder, &clsid)) &&
+                        (IsEqualCLSID(clsid, CLSID_NetworkPlaces) || IsEqualCLSID(clsid, CLSID_NetworkServer));
+    m_ComputerNeedsFinalArrange = m_IsComputerFolder || m_IsNetworkFolder;
 
     return S_OK;
 }
 
 bool CDefView::IsComputerTileView() const
 {
-    return m_IsComputerFolder && m_FolderSettings.ViewMode == FVM_ICON;
+    return (m_IsComputerFolder || m_IsNetworkFolder) && m_FolderSettings.ViewMode == FVM_ICON;
 }
 
 static bool IsComputerDriveItem(PCUITEMID_CHILD pidl)
@@ -1389,8 +1394,11 @@ void CDefView::ArrangeComputerView()
 
     if (locationCount)
     {
-        SetRect(&m_ComputerLocationsHeader, margin + headerIndent, y, client.right - marginRight, y + headerHeight);
-        y += headerHeight + headerGap;
+        if (m_IsComputerFolder)
+        {
+            SetRect(&m_ComputerLocationsHeader, margin + headerIndent, y, client.right - marginRight, y + headerHeight);
+            y += headerHeight + headerGap;
+        }
         INT slot = 0;
         for (INT i = 0; i < itemCount; ++i)
         {
@@ -1494,6 +1502,25 @@ BOOL CDefView::GetComputerItemSize(PCUITEMID_CHILD pidl, const PROPERTYKEY &key,
     return TRUE;
 }
 
+/* the state of the server and what its owner says about it */
+void CDefView::GetNetworkItemCaption(PCUITEMID_CHILD pidl, PWSTR text, UINT chars)
+{
+    static const PROPERTYKEY *const keys[] = { &PKEY_Status, &PKEY_Comment };
+
+    text[0] = UNICODE_NULL;
+    for (UINT i = 0; m_pSF2Parent && i < _countof(keys); ++i)
+    {
+        const SHCOLUMNID property = {keys[i]->fmtid, keys[i]->pid};
+        CComVariant value;
+
+        if (m_pSF2Parent->GetDetailsEx(pidl, &property, &value) != S_OK || value.vt != VT_BSTR || !value.bstrVal[0])
+            continue;
+        if (text[0])
+            StringCchCatW(text, chars, L" \x00B7 ");
+        StringCchCatW(text, chars, value.bstrVal);
+    }
+}
+
 const CDefView::COMPUTER_TILE *CDefView::GetComputerTile(PCUITEMID_CHILD pidl, INT iconSize)
 {
     UINT size = ILGetSize(pidl);
@@ -1515,7 +1542,9 @@ const CDefView::COMPUTER_TILE *CDefView::GetComputerTile(PCUITEMID_CHILD pidl, I
     if (SUCCEEDED(GetDetailsByFolderColumn(pidl, 0, details)))
         StrRetToStrNW(tile.name, _countof(tile.name), &details.str, NULL);
 
-    if (IsComputerDriveItem(pidl))
+    if (m_IsNetworkFolder)
+        GetNetworkItemCaption(pidl, tile.caption, _countof(tile.caption));
+    if (m_IsNetworkFolder || IsComputerDriveItem(pidl))
         tile.hasSpace = GetComputerItemSize(pidl, PKEY_FreeSpace, tile.freeBytes) &&
                         GetComputerItemSize(pidl, PKEY_Capacity, tile.totalBytes) && tile.totalBytes.QuadPart;
 
@@ -1599,10 +1628,22 @@ void CDefView::DrawHostComputerCard(NMLVCUSTOMDRAW *pDraw, PCUITEMID_CHILD pidl)
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, text);
 
-    const BOOL drive = IsComputerDriveItem(pidl) && tile->hasSpace;
+    const BOOL drive = tile->hasSpace;
     RECT nameRect = textRect;
     if (drive)
         nameRect.bottom = nameRect.top + MulDiv(20, dpi, 96);
+    else if (tile->caption[0])
+    {
+        RECT captionRect = {textRect.left, middle + MulDiv(1, dpi, 96), textRect.right, middle + MulDiv(1 + 16, dpi, 96)};
+
+        nameRect.top = middle - MulDiv(1 + 20, dpi, 96);
+        nameRect.bottom = middle - MulDiv(1, dpi, 96);
+        SelectObject(hdc, caption);
+        SetTextColor(hdc, BlendHeaderColor(back, text, dark ? 0xB8 : 0x9E));
+        DrawTextW(hdc, tile->caption, -1, &captionRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(hdc, body);
+        SetTextColor(hdc, text);
+    }
     DrawTextW(hdc, tile->name, -1, &nameRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (drive)
     {
@@ -1713,12 +1754,18 @@ void CDefView::DrawComputerItem(NMLVCUSTOMDRAW *pDraw)
                  GetSysColor(COLOR_HIGHLIGHTTEXT) : ExplorerContentTextColor());
 
     RECT nameRect = textRect;
-    if (!IsComputerDriveItem(pidl))
+    if (!IsComputerDriveItem(pidl) && !tile->hasSpace && !tile->caption[0])
         nameRect.top += ((nameRect.bottom - nameRect.top) - MulDiv(20, dpi, 96)) / 2;
     nameRect.bottom = nameRect.top + MulDiv(20, dpi, 96);
     DrawTextW(pDraw->nmcd.hdc, tile->name, -1, &nameRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-    if (IsComputerDriveItem(pidl))
+    if (tile->caption[0] && !tile->hasSpace)
+    {
+        RECT captionRect = textRect;
+        captionRect.top = nameRect.bottom;
+        DrawTextW(pDraw->nmcd.hdc, tile->caption, -1, &captionRect, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    if (tile->hasSpace)
     {
         ULARGE_INTEGER freeBytes = tile->freeBytes, totalBytes = tile->totalBytes;
         if (tile->hasSpace)
@@ -2372,7 +2419,7 @@ void CDefView::ColumnListChanged()
         m_ContentColumns[i] = column;
     }
 
-    m_HasExplorerTileColumns = cabinet && !m_IsComputerFolder;
+    m_HasExplorerTileColumns = cabinet && !m_IsComputerFolder && !m_IsNetworkFolder;
     if (m_HasExplorerTileColumns)
     {
         m_ExplorerTileTypeColumn = -1;
@@ -5185,7 +5232,7 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
             UpdateStatusbar();
             break;
         case SHCNE_FREESPACE:
-            if (m_IsComputerFolder)
+            if (m_IsComputerFolder || m_IsNetworkFolder)
                 LV_RefreshItems();
             UpdateStatusbar();
             break;

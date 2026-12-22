@@ -742,6 +742,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Pajisjet dhe disqet"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Vendndodhjet e sistemit"
     IDS_COMPUTER_FREE_SPACE "%s të lira nga %s"
+    IDS_NETWORK_ONLINE "Në linjë"
+    IDS_NETWORK_NOT_REACHABLE "I paarritshëm"
     IDS_COMPUTER_FOLDERS "Dosjet"
 
     /* special folders */

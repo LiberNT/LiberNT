@@ -735,6 +735,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Zariadenia a jednotky"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Systémové umiestnenia"
     IDS_COMPUTER_FREE_SPACE "%s voľných z %s"
+    IDS_NETWORK_ONLINE "Online"
+    IDS_NETWORK_NOT_REACHABLE "Nedostupný"
     IDS_COMPUTER_FOLDERS "Priečinky"
 
     /* special folders */

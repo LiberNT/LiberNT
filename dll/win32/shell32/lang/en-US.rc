@@ -737,6 +737,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Devices and drives"
     IDS_COMPUTER_SYSTEM_LOCATIONS "System locations"
     IDS_COMPUTER_FREE_SPACE "%s free of %s"
+    IDS_NETWORK_ONLINE "Online"
+    IDS_NETWORK_NOT_REACHABLE "Not reachable"
     IDS_COMPUTER_FOLDERS "Folders"
 
     /* special folders */

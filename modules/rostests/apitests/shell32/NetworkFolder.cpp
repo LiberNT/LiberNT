@@ -165,6 +165,50 @@ CheckShares(int Line, SHCONTF Flags, UINT Expected)
                         Flags, Count, Seen);
 }
 
+static LRESULT CALLBACK
+NoticeProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_APP)
+        PostMessageW(Window, WM_APP + 1, 0, 0);
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+/* the value is there at once, or once the shell says so */
+static void
+CheckValue(int Line, IShellFolder2 *Folder, PCUITEMID_CHILD Child, const PROPERTYKEY &Key, VARTYPE Type)
+{
+    const SHCOLUMNID Column = { Key.fmtid, Key.pid };
+    SHChangeNotifyEntry Entry = { NULL, TRUE };
+    VARIANT Value;
+    HRESULT hr;
+    ULONG Id;
+    HWND Window;
+    MSG Message;
+
+    Window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    SetWindowLongPtrW(Window, GWLP_WNDPROC, (LONG_PTR)NoticeProc);
+    Id = SHChangeNotifyRegister(Window, SHCNRF_ShellLevel, SHCNE_FREESPACE, WM_APP, 1, &Entry);
+    ok_(__FILE__, Line)(Id != 0, "no notices\n");
+    VariantInit(&Value);
+    hr = Folder->GetDetailsEx(Child, &Column, &Value);
+    while (hr != S_OK && Id != 0 && GetMessageW(&Message, NULL, 0, 0) > 0)
+    {
+        DispatchMessageW(&Message);
+        if (Message.message != WM_APP + 1)
+            continue;
+        VariantClear(&Value);
+        hr = Folder->GetDetailsEx(Child, &Column, &Value);
+    }
+    SHChangeNotifyDeregister(Id);
+    DestroyWindow(Window);
+    ok_(__FILE__, Line)(hr == S_OK && V_VT(&Value) == Type, "hr %08lx, type %u\n", hr, V_VT(&Value));
+    if (V_VT(&Value) == VT_UI8)
+        ok_(__FILE__, Line)(V_UI8(&Value) != 0, "no size\n");
+    else if (V_VT(&Value) == VT_BSTR)
+        ok_(__FILE__, Line)(SysStringLen(V_BSTR(&Value)) != 0, "no text\n");
+    VariantClear(&Value);
+}
+
 static void
 TestFolder(void)
 {
@@ -190,6 +234,20 @@ TestFolder(void)
     {
         hr = Folder->BindToObject(Share, NULL, IID_PPV_ARG(IShellFolder, &ShareFolder));
         ok(hr == S_OK, "hr %08lx\n", hr);
+
+        /* what the cards of the Network folder show, which Windows 11 does not have */
+        if (is_reactos())
+        {
+            CComPtr<IShellFolder2> Network;
+            PCUITEMID_CHILD Server;
+
+            CheckValue(__LINE__, Folder, Share, PKEY_Capacity, VT_UI8);
+            CheckValue(__LINE__, Folder, Share, PKEY_FreeSpace, VT_UI8);
+            hr = SHBindToParent(Pidl, IID_PPV_ARG(IShellFolder2, &Network), &Server);
+            ok(hr == S_OK, "hr %08lx\n", hr);
+            if (hr == S_OK)
+                CheckValue(__LINE__, Network, Server, PKEY_Status, VT_BSTR);
+        }
     }
     hr = Folder->ParseDisplayName(NULL, NULL, Missing, NULL, &Other, NULL);
     ok(FAILED(hr), "hr %08lx\n", hr);
@@ -369,47 +427,6 @@ TestPrompt(IShellFolder *ShareFolder)
     DestroyWindow(s_Owner);
 }
 
-static LRESULT CALLBACK
-NoticeProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
-{
-    if (Message == WM_APP)
-        PostMessageW(Window, WM_APP + 1, 0, 0);
-    return DefWindowProcW(Window, Message, wParam, lParam);
-}
-
-/* the size is there at once, or once the shell says so */
-static void
-CheckSize(int Line, IShellFolder2 *Folder, PCUITEMID_CHILD Child, const PROPERTYKEY &Key)
-{
-    const SHCOLUMNID Column = { Key.fmtid, Key.pid };
-    SHChangeNotifyEntry Entry = { NULL, TRUE };
-    VARIANT Value;
-    HRESULT hr;
-    ULONG Id;
-    HWND Window;
-    MSG Message;
-
-    Window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
-    SetWindowLongPtrW(Window, GWLP_WNDPROC, (LONG_PTR)NoticeProc);
-    Id = SHChangeNotifyRegister(Window, SHCNRF_ShellLevel, SHCNE_FREESPACE, WM_APP, 1, &Entry);
-    ok_(__FILE__, Line)(Id != 0, "no notices\n");
-    VariantInit(&Value);
-    hr = Folder->GetDetailsEx(Child, &Column, &Value);
-    while (hr != S_OK && Id != 0 && GetMessageW(&Message, NULL, 0, 0) > 0)
-    {
-        DispatchMessageW(&Message);
-        if (Message.message != WM_APP + 1)
-            continue;
-        VariantClear(&Value);
-        hr = Folder->GetDetailsEx(Child, &Column, &Value);
-    }
-    SHChangeNotifyDeregister(Id);
-    DestroyWindow(Window);
-    ok_(__FILE__, Line)(hr == S_OK && V_VT(&Value) == VT_UI8 && V_UI8(&Value) != 0, "hr %08lx, type %u, %I64u\n", hr, V_VT(&Value),
-                        V_VT(&Value) == VT_UI8 ? V_UI8(&Value) : 0);
-    VariantClear(&Value);
-}
-
 /* what "This PC" says of a drive on a share */
 static void
 TestDrive(void)
@@ -440,8 +457,8 @@ TestDrive(void)
         ok(hr == S_OK, "hr %08lx\n", hr);
         if (hr == S_OK)
         {
-            CheckSize(__LINE__, Folder, Child, PKEY_Capacity);
-            CheckSize(__LINE__, Folder, Child, PKEY_FreeSpace);
+            CheckValue(__LINE__, Folder, Child, PKEY_Capacity, VT_UI8);
+            CheckValue(__LINE__, Folder, Child, PKEY_FreeSpace, VT_UI8);
         }
     }
     Error = WNetCancelConnection2W(Letter, 0, TRUE);

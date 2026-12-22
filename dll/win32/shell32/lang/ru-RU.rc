@@ -744,6 +744,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Устройства и диски"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Системные расположения"
     IDS_COMPUTER_FREE_SPACE "%s свободно из %s"
+    IDS_NETWORK_ONLINE "В сети"
+    IDS_NETWORK_NOT_REACHABLE "Недоступен"
     IDS_COMPUTER_FOLDERS "Папки"
 
     /* special folders */

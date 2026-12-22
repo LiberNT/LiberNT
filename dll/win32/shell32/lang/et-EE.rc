@@ -742,6 +742,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Seadmed ja draivid"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Süsteemi asukohad"
     IDS_COMPUTER_FREE_SPACE "%s vaba, kokku %s"
+    IDS_NETWORK_ONLINE "Võrgus"
+    IDS_NETWORK_NOT_REACHABLE "Pole kättesaadav"
     IDS_COMPUTER_FOLDERS "Kaustad"
 
     /* special folders */

@@ -22,7 +22,9 @@
  */
 
 #include <precomp.h>
+#include <propkey.h>
 #include "netconnect.h"
+#include "netstate.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL (shell);
 
@@ -68,6 +70,15 @@ static PCWSTR NetItemLeaf(PCWSTR Name)
 {
     PCWSTR Share = wcschr(Name + 2, L'\\');
     return Share ? Share + 1 : Name + 2;
+}
+
+static HRESULT NetTextToVariant(PCWSTR Text, VARIANT *pv)
+{
+    V_BSTR(pv) = SysAllocString(Text);
+    if (!V_BSTR(pv))
+        return E_OUTOFMEMORY;
+    V_VT(pv) = VT_BSTR;
+    return S_OK;
 }
 
 /***********************************************************************
@@ -430,8 +441,13 @@ HRESULT WINAPI CNetFolder::CreateViewObject(HWND hwndOwner, REFIID riid, LPVOID 
     }
     else if (IsEqualIID(riid, IID_IShellView))
     {
-            SFV_CREATE sfvparams = {sizeof(SFV_CREATE), this};
-            hr = SHCreateShellFolderView(&sfvparams, (IShellView**)ppvOut);
+            CComPtr<CNetFolderViewCB> Callback;
+            hr = ShellObjectCreator(Callback);
+            if (SUCCEEDED(hr))
+            {
+                SFV_CREATE sfvparams = {sizeof(SFV_CREATE), this, NULL, Callback};
+                hr = SHCreateShellFolderView(&sfvparams, (IShellView**)ppvOut);
+            }
     }
     TRACE("-- (%p)->(interface=%p)\n", this, ppvOut);
     return hr;
@@ -600,7 +616,31 @@ HRESULT WINAPI CNetFolder::GetDefaultColumnState(UINT iColumn, SHCOLSTATEF *pcsF
 
 HRESULT WINAPI CNetFolder::GetDetailsEx(PCUITEMID_CHILD pidl, const SHCOLUMNID *pscid, VARIANT *pv)
 {
-    FIXME("(%p)\n", this);
+    PCWSTR Name = NetItemName(pidl);
+    WCHAR Status[128] = L"";
+    NET_STATE State;
+
+    if (!pscid || !pv || !Name)
+        return E_INVALIDARG;
+    VariantInit(pv);
+    if (IsEqualPropertyKey(*pscid, PKEY_Comment))
+        return NetTextToVariant(NetItemComment(pidl), pv);
+    if (IsEqualPropertyKey(*pscid, PKEY_FreeSpace) || IsEqualPropertyKey(*pscid, PKEY_Capacity))
+    {
+        if (NetIsServerName(Name) || !NetGetState(Name, &State) || !State.TotalBytes)
+            return S_FALSE;
+        V_VT(pv) = VT_UI8;
+        V_UI8(pv) = IsEqualPropertyKey(*pscid, PKEY_Capacity) ? State.TotalBytes : State.FreeBytes;
+        return S_OK;
+    }
+    if (IsEqualPropertyKey(*pscid, PKEY_Status) && NetIsServerName(Name))
+    {
+        if (!NetGetState(Name, &State) || State.Reach == NetReachUnknown)
+            return S_FALSE;
+        LoadStringW(shell32_hInstance, State.Reach == NetReachOnline ? IDS_NETWORK_ONLINE : IDS_NETWORK_NOT_REACHABLE,
+                    Status, _countof(Status));
+        return NetTextToVariant(Status, pv);
+    }
     return E_NOTIMPL;
 }
 
@@ -675,5 +715,13 @@ HRESULT WINAPI CNetFolder::GetCurFolder(PIDLIST_ABSOLUTE *pidl)
 
     *pidl = ILClone(pidlRoot);
 
+    return S_OK;
+}
+
+HRESULT WINAPI CNetFolderViewCB::MessageSFVCB(UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    if (uMsg != SFVM_DEFVIEWMODE)
+        return E_NOTIMPL;
+    *((FOLDERVIEWMODE*)lParam) = FVM_ICON;
     return S_OK;
 }

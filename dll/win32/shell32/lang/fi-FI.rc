@@ -735,6 +735,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Laitteet ja asemat"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Järjestelmän sijainnit"
     IDS_COMPUTER_FREE_SPACE "%s vapaana, yhteensä %s"
+    IDS_NETWORK_ONLINE "Online-tilassa"
+    IDS_NETWORK_NOT_REACHABLE "Ei tavoitettavissa"
     IDS_COMPUTER_FOLDERS "Kansiot"
 
     /* special folders */

@@ -735,6 +735,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Enheter och diskar"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Systemplatser"
     IDS_COMPUTER_FREE_SPACE "%s ledigt av %s"
+    IDS_NETWORK_ONLINE "Online"
+    IDS_NETWORK_NOT_REACHABLE "Kan inte nås"
     IDS_COMPUTER_FOLDERS "Mappar"
 
     /* special folders */

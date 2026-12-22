@@ -742,6 +742,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "डिवाइस और ड्राइव"
     IDS_COMPUTER_SYSTEM_LOCATIONS "सिस्टम स्थान"
     IDS_COMPUTER_FREE_SPACE "%s खाली, कुल %s"
+    IDS_NETWORK_ONLINE "ऑनलाइन"
+    IDS_NETWORK_NOT_REACHABLE "पहुँच योग्य नहीं"
     IDS_COMPUTER_FOLDERS "फ़ोल्डर"
 
     /* special folders */

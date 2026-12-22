@@ -745,6 +745,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Aygıtlar ve sürücüler"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Sistem konumları"
     IDS_COMPUTER_FREE_SPACE "%s boş, toplam %s"
+    IDS_NETWORK_ONLINE "Çevrimiçi"
+    IDS_NETWORK_NOT_REACHABLE "Erişilemiyor"
     IDS_COMPUTER_FOLDERS "Klasörler"
 
     /* special folders */
