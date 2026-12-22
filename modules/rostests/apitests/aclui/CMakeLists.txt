@@ -6,9 +6,14 @@ COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
 ]=]
 
 list(APPEND SOURCE
+    regedit.c
+    RegeditSecurity.c
     SecurityPage.c
     testlist.c)
 
+set_source_files_properties(regedit.c PROPERTIES
+    INCLUDE_DIRECTORIES ${REACTOS_SOURCE_DIR}/base/applications/regedit
+    COMPILE_DEFINITIONS "UNICODE;_UNICODE")
 add_executable(aclui_apitest ${SOURCE})
 target_link_libraries(aclui_apitest wine uuid ${PSEH_LIB})
 set_module_type(aclui_apitest win32cui)

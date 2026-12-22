@@ -313,8 +313,8 @@ static const struct ifaceISecurityObjectTypeInfoVbtl vtblISecurityObjectTypeInfo
  ******************************************************************************/
 
 static SI_ACCESS RegAccess[] = {
-    {&GUID_NULL, KEY_ALL_ACCESS,         MAKEINTRESOURCEW(IDS_ACCESS_FULLCONTROL),      SI_ACCESS_GENERAL | SI_ACCESS_SPECIFIC},
-    {&GUID_NULL, KEY_READ,               MAKEINTRESOURCEW(IDS_ACCESS_READ),             SI_ACCESS_GENERAL},
+    {&GUID_NULL, KEY_ALL_ACCESS,         MAKEINTRESOURCEW(IDS_ACCESS_FULLCONTROL),      SI_ACCESS_GENERAL | SI_ACCESS_SPECIFIC | CONTAINER_INHERIT_ACE},
+    {&GUID_NULL, KEY_READ,               MAKEINTRESOURCEW(IDS_ACCESS_READ),             SI_ACCESS_GENERAL | CONTAINER_INHERIT_ACE},
     {&GUID_NULL, KEY_QUERY_VALUE,        MAKEINTRESOURCEW(IDS_ACCESS_QUERYVALUE),       SI_ACCESS_SPECIFIC},
     {&GUID_NULL, KEY_SET_VALUE,          MAKEINTRESOURCEW(IDS_ACCESS_SETVALUE),         SI_ACCESS_SPECIFIC},
     {&GUID_NULL, KEY_CREATE_SUB_KEY,     MAKEINTRESOURCEW(IDS_ACCESS_CREATESUBKEY),     SI_ACCESS_SPECIFIC},
@@ -408,8 +408,42 @@ ISecurityInformation_fnSetSecurity(struct ISecurityInformation *this,
                                    PSECURITY_DESCRIPTOR pSecurityDescriptor)
 {
     PCRegKeySecurity obj = impl_from_ISecurityInformation(this);
+    SECURITY_DESCRIPTOR_CONTROL Control;
+    PSID Owner = NULL, Group = NULL;
+    PACL Dacl = NULL, Sacl = NULL;
+    BOOL Present, Defaulted;
+    DWORD Revision, ErrorCode;
 
-    /* FIXME */
+    if (!GetSecurityDescriptorControl(pSecurityDescriptor, &Control, &Revision) ||
+        !GetSecurityDescriptorOwner(pSecurityDescriptor, &Owner, &Defaulted) ||
+        !GetSecurityDescriptorGroup(pSecurityDescriptor, &Group, &Defaulted) ||
+        !GetSecurityDescriptorDacl(pSecurityDescriptor, &Present, &Dacl, &Defaulted) ||
+        !GetSecurityDescriptorSacl(pSecurityDescriptor, &Present, &Sacl, &Defaulted))
+    {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    if (RequestedInformation & DACL_SECURITY_INFORMATION)
+    {
+        RequestedInformation |= (Control & SE_DACL_PROTECTED) ? PROTECTED_DACL_SECURITY_INFORMATION
+                                                              : UNPROTECTED_DACL_SECURITY_INFORMATION;
+    }
+    if (RequestedInformation & SACL_SECURITY_INFORMATION)
+    {
+        RequestedInformation |= (Control & SE_SACL_PROTECTED) ? PROTECTED_SACL_SECURITY_INFORMATION
+                                                              : UNPROTECTED_SACL_SECURITY_INFORMATION;
+    }
+
+    ErrorCode = SetNamedSecurityInfoW(obj->szRegKey,
+                                      SE_REGISTRY_KEY,
+                                      RequestedInformation,
+                                      Owner,
+                                      Group,
+                                      Dacl,
+                                      Sacl);
+    if (ErrorCode != ERROR_SUCCESS)
+        return HRESULT_FROM_WIN32(ErrorCode);
+
     *obj->Btn = TRUE;
     return S_OK;
 }
@@ -737,7 +771,7 @@ CRegKeySecurity_fnConstructor(LPWSTR lpRegKey,
         obj->ObjectInfo = *ObjectInfo;
         obj->Btn = Btn;
         obj->hRootKey = hRootKey;
-        StringCbCopyW(obj->szRegKey, sizeof(obj->szRegKey), lpRegKey);
+        StringCchCopyW(obj->szRegKey, wcslen(lpRegKey) + 1, lpRegKey);
     }
     else
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -863,7 +897,7 @@ RegKeyEditPermissions(HWND hWndOwner,
                              SI_OWNER_RECURSE | SI_RESET_DACL_TREE | SI_RESET_SACL_TREE;
     ObjectInfo.hInstance = hInst;
     ObjectInfo.pszServerName = (LPWSTR)lpMachine;
-    ObjectInfo.pszObjectName = (LPWSTR)lpKeyName; /* FIXME */
+    ObjectInfo.pszObjectName = wcsrchr(lpKeyPath, L'\\') ? wcsrchr(lpKeyPath, L'\\') + 1 : lpKeyPath;
     ObjectInfo.pszPageTitle = (LPWSTR)lpKeyName; /* FIXME */
 
     if (!(RegKeySecurity = CRegKeySecurity_fnConstructor(lpKeyPath,
