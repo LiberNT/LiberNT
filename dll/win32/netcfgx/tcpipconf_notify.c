@@ -3385,13 +3385,38 @@ NameServersChanged(
 
 static
 DWORD
+ReadRoutes(
+    MIB_IPFORWARDTABLE **ppTable)
+{
+    MIB_IPFORWARDTABLE *pTable = NULL;
+    DWORD Error, Size = 0;
+
+    *ppTable = NULL;
+    while ((Error = GetIpForwardTable(pTable, &Size, FALSE)) == ERROR_INSUFFICIENT_BUFFER)
+    {
+        CoTaskMemFree(pTable);
+        pTable = CoTaskMemAlloc(Size);
+        if (!pTable)
+            return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    if (Error == NO_ERROR)
+    {
+        *ppTable = pTable;
+        return NO_ERROR;
+    }
+    CoTaskMemFree(pTable);
+    return Error == ERROR_NO_DATA ? NO_ERROR : Error;
+}
+
+static
+DWORD
 ReplaceDefaultRoute(
     const AdapterSettings *pAdapter)
 {
     MIB_IPFORWARDTABLE *pTable;
-    MIB_IPFORWARDROW Route = {0};
+    MIB_IPFORWARDROW Route = {0}, *pRow;
     MIB_IPINTERFACE_ROW Interface;
-    DWORD Index, Error, Size = 0;
+    DWORD Index, Count, Error;
 
     if (pAdapter->NewGw)
     {
@@ -3403,30 +3428,42 @@ ReplaceDefaultRoute(
             return Error;
     }
 
-    if (GetIpForwardTable(NULL, &Size, FALSE) == ERROR_INSUFFICIENT_BUFFER)
+    Error = ReadRoutes(&pTable);
+    if (Error != NO_ERROR)
+        return Error;
+
+    Count = pTable ? pTable->dwNumEntries : 0;
+    for (Index = 0; Index < Count && Error == NO_ERROR; Index++)
     {
-        pTable = CoTaskMemAlloc(Size);
-        if (!pTable)
-            return ERROR_NOT_ENOUGH_MEMORY;
-        if (GetIpForwardTable(pTable, &Size, FALSE) == NO_ERROR)
-        {
-            for (Index = 0; Index < pTable->dwNumEntries; Index++)
-            {
-                if (pTable->table[Index].dwForwardIfIndex == pAdapter->Index && pTable->table[Index].dwForwardDest == 0)
-                    DeleteIpForwardEntry(&pTable->table[Index]);
-            }
-        }
-        CoTaskMemFree(pTable);
+        pRow = &pTable->table[Index];
+        if (pRow->dwForwardIfIndex != pAdapter->Index || pRow->dwForwardDest != 0)
+            continue;
+        Error = DeleteIpForwardEntry(pRow);
+        if (Error == ERROR_NOT_FOUND)
+            Error = NO_ERROR;
     }
 
-    if (!pAdapter->NewGw)
-        return NO_ERROR;
+    if (Error == NO_ERROR && pAdapter->NewGw)
+    {
+        /* TODO: Add the other gateways too */
+        Route.dwForwardMetric1 = Interface.Metric + 1;
+        Route.dwForwardIfIndex = pAdapter->Index;
+        Route.dwForwardNextHop = htonl(pAdapter->NewGw->IpAddress);
+        Error = CreateIpForwardEntry(&Route);
+    }
 
-    /* TODO: Add the other gateways too */
-    Route.dwForwardMetric1 = Interface.Metric + 1;
-    Route.dwForwardIfIndex = pAdapter->Index;
-    Route.dwForwardNextHop = htonl(pAdapter->NewGw->IpAddress);
-    return CreateIpForwardEntry(&Route);
+    for (Index = 0; Index < Count && Error != NO_ERROR; Index++)
+    {
+        pRow = &pTable->table[Index];
+        if (pRow->dwForwardIfIndex != pAdapter->Index || pRow->dwForwardDest != 0)
+            continue;
+        if (pRow->u1.dwForwardType == MIB_IPROUTE_TYPE_DIRECT)
+            pRow->dwForwardNextHop = 0;
+        CreateIpForwardEntry(pRow);
+    }
+
+    CoTaskMemFree(pTable);
+    return Error;
 }
 
 /***************************************************************

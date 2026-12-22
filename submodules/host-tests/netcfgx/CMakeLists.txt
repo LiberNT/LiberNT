@@ -5,7 +5,7 @@
 
 set(route "${CMAKE_CURRENT_BINARY_DIR}/replace-default-route.h")
 host_extract("${route}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/netcfgx/tcpipconf_notify.c"
-    FUNCTIONS ReplaceDefaultRoute)
+    FUNCTIONS ReadRoutes ReplaceDefaultRoute)
 add_executable(netcfgx_default_route default_route.c "${route}")
 target_include_directories(netcfgx_default_route PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME netcfgx.default_route COMMAND netcfgx_default_route)
