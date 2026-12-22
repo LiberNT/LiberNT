@@ -846,7 +846,7 @@ ThemeGetButtonState(DWORD htCurrect, DWORD htHot, DWORD htDown, BOOL Active)
     return (Active ? BUTTON_NORMAL : BUTTON_INACTIVE);
 }
 
-static BOOL
+BOOL
 ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
 {
     PWND_DATA pwndData;
@@ -867,14 +867,6 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
         ThemeCalculateCaptionButtonsPosEx((WINDOWINFO *)wi, hWnd, NULL, btnHeight);
     }
     return !IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]);
-}
-
-static BOOL
-ThemeHasCustomCaptionInset(HWND hWnd, const WINDOWINFO *wi)
-{
-    return !(wi->dwStyle & WS_MINIMIZE) &&
-           wi->rcClient.top - wi->rcWindow.top <= (LONG)wi->cyWindowBorders &&
-           !ThemeDwmHasCaptionButtons(hWnd, wi);
 }
 
 static VOID
