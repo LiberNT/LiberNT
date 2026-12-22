@@ -29,6 +29,7 @@
 #include "precomp.h"
 
 #include "lmerr.h"
+#include "joindomain.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wkssvc);
 
@@ -1171,24 +1172,40 @@ NetrJoinDomain2(
     PJOINPR_ENCRYPTED_USER_PASSWORD Password,
     unsigned long Options)
 {
+    WCHAR ClearPassword[JOIN_MAX_PASSWORD_LENGTH];
     NET_API_STATUS status;
 
-    FIXME("NetrJoinDomain2(%p %S %S %S %S %p 0x%lx)\n",
-          RpcBindingHandle, ServerName, DomainNameParam, MachineAccountOU,
-          AccountName, Password, Options);
+    TRACE("NetrJoinDomain2(%p %s %s %s %s %p 0x%lx)\n",
+          RpcBindingHandle, debugstr_w(ServerName), debugstr_w(DomainNameParam), debugstr_w(MachineAccountOU),
+          debugstr_w(AccountName), Password, Options);
 
     if (DomainNameParam == NULL)
         return ERROR_INVALID_PARAMETER;
 
-    if (Options & NETSETUP_JOIN_DOMAIN)
+    if (Password != NULL)
     {
-        FIXME("NetrJoinDomain2: NETSETUP_JOIN_DOMAIN is not supported yet!\n");
-        status = ERROR_CALL_NOT_IMPLEMENTED;
+        status = DecryptJoinPassword(RpcBindingHandle, Password, ClearPassword);
+        if (status != NERR_Success)
+            return status;
     }
-    else
+
+    status = RpcImpersonateClient(NULL);
+    if (status == RPC_S_OK)
     {
-        status = NetpJoinWorkgroup(DomainNameParam);
+        if (Options & NETSETUP_JOIN_DOMAIN)
+        {
+            status = JoinDomain(DomainNameParam, MachineAccountOU, AccountName,
+                                Password ? ClearPassword : NULL, Options);
+        }
+        else
+        {
+            status = JoinWorkgroup(DomainNameParam);
+        }
+        RpcRevertToSelf();
     }
+
+    if (Password != NULL)
+        SecureZeroMemory(ClearPassword, sizeof(ClearPassword));
 
     return status;
 }
@@ -1204,8 +1221,30 @@ NetrUnjoinDomain2(
     PJOINPR_ENCRYPTED_USER_PASSWORD Password,
     unsigned long Options)
 {
-    UNIMPLEMENTED;
-    return 0;
+    WCHAR ClearPassword[JOIN_MAX_PASSWORD_LENGTH];
+    NET_API_STATUS status;
+
+    TRACE("NetrUnjoinDomain2(%p %s %s %p 0x%lx)\n",
+          RpcBindingHandle, debugstr_w(ServerName), debugstr_w(AccountName), Password, Options);
+
+    if (Password != NULL)
+    {
+        status = DecryptJoinPassword(RpcBindingHandle, Password, ClearPassword);
+        if (status != NERR_Success)
+            return status;
+    }
+
+    status = RpcImpersonateClient(NULL);
+    if (status == RPC_S_OK)
+    {
+        status = UnjoinDomain(AccountName, Password ? ClearPassword : NULL, Options);
+        RpcRevertToSelf();
+    }
+
+    if (Password != NULL)
+        SecureZeroMemory(ClearPassword, sizeof(ClearPassword));
+
+    return status;
 }
 
 

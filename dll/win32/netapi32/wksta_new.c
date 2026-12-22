@@ -11,6 +11,7 @@
 
 #include "netapi32.h"
 #include "wkssvc_c.h"
+#include "joinpassword.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(netapi32);
 
@@ -407,15 +408,13 @@ NetJoinDomain(
     _In_opt_ LPCWSTR lpPassword,
     _In_ DWORD fJoinOptions)
 {
-    PJOINPR_ENCRYPTED_USER_PASSWORD EncryptedPassword = NULL;
+    JOINPR_ENCRYPTED_USER_PASSWORD EncryptedPassword;
     handle_t BindingHandle = NULL;
     NET_API_STATUS status;
 
-    FIXME("NetJoinDomain(%s %s %s %s 0x%lx)\n",
+    TRACE("NetJoinDomain(%s %s %s %s 0x%lx)\n",
           debugstr_w(lpServer), debugstr_w(lpDomain), debugstr_w(lpAccountOU),
-          debugstr_w(lpAccount), debugstr_w(lpPassword), fJoinOptions);
-
-    /* FIXME */
+          debugstr_w(lpAccount), fJoinOptions);
 
     status = NetpBind(lpServer,
                       &BindingHandle);
@@ -425,6 +424,16 @@ NetJoinDomain(
         return status;
     }
 
+    if (lpPassword != NULL)
+    {
+        status = EncryptJoinPassword(BindingHandle, lpPassword, &EncryptedPassword);
+        if (status != NERR_Success)
+        {
+            NetpUnbind(BindingHandle);
+            return status;
+        }
+    }
+
     RpcTryExcept
     {
         status = NetrJoinDomain2(BindingHandle,
@@ -432,7 +441,7 @@ NetJoinDomain(
                                  (PWSTR)lpDomain,
                                  (PWSTR)lpAccountOU,
                                  (PWSTR)lpAccount,
-                                 EncryptedPassword,
+                                 lpPassword ? &EncryptedPassword : NULL,
                                  fJoinOptions);
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
@@ -601,15 +610,12 @@ NetUnjoinDomain(
     _In_opt_ LPCWSTR lpPassword,
     _In_ DWORD fUnjoinOptions)
 {
-    PJOINPR_ENCRYPTED_USER_PASSWORD EncryptedPassword = NULL;
+    JOINPR_ENCRYPTED_USER_PASSWORD EncryptedPassword;
     handle_t BindingHandle = NULL;
     NET_API_STATUS status;
 
-    TRACE("NetUnjoinDomain(%s %s %s %s 0x%lx)\n",
-          debugstr_w(lpServer), debugstr_w(lpAccount),
-          debugstr_w(lpPassword), fUnjoinOptions);
-
-    /* FIXME */
+    TRACE("NetUnjoinDomain(%s %s 0x%lx)\n",
+          debugstr_w(lpServer), debugstr_w(lpAccount), fUnjoinOptions);
 
     status = NetpBind(lpServer,
                       &BindingHandle);
@@ -619,12 +625,22 @@ NetUnjoinDomain(
         return status;
     }
 
+    if (lpPassword != NULL)
+    {
+        status = EncryptJoinPassword(BindingHandle, lpPassword, &EncryptedPassword);
+        if (status != NERR_Success)
+        {
+            NetpUnbind(BindingHandle);
+            return status;
+        }
+    }
+
     RpcTryExcept
     {
         status = NetrUnjoinDomain2(BindingHandle,
                                    (PWSTR)lpServer,
                                    (PWSTR)lpAccount,
-                                   EncryptedPassword,
+                                   lpPassword ? &EncryptedPassword : NULL,
                                    fUnjoinOptions);
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)

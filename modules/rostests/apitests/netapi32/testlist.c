@@ -13,6 +13,8 @@ extern void func_DcLocatorArguments(void);
 extern void func_DcLocatorDomain(void);
 extern void func_DsRoleGetPrimaryDomainInformation(void);
 extern void func_NetGetAadJoinInformation(void);
+extern void func_NetJoinDomain(void);
+extern void func_NetJoinDomainArguments(void);
 extern void func_NetLocalGroupAddMembers(void);
 extern void func_NetQueryDisplayInformation(void);
 extern void func_NetScheduleJobEnum(void);
@@ -30,6 +32,8 @@ const struct test winetest_testlist[] =
     { "DcLocatorDomain", func_DcLocatorDomain },
     { "DsRoleGetPrimaryDomainInformation", func_DsRoleGetPrimaryDomainInformation },
     { "NetGetAadJoinInformation", func_NetGetAadJoinInformation },
+    { "NetJoinDomain", func_NetJoinDomain },
+    { "NetJoinDomainArguments", func_NetJoinDomainArguments },
     { "NetLocalGroupAddMembers", func_NetLocalGroupAddMembers },
     { "NetQueryDisplayInformation", func_NetQueryDisplayInformation },
     { "NetScheduleJobEnum", func_NetScheduleJobEnum },

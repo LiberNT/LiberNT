@@ -23,6 +23,7 @@ list(APPEND SOURCE
     display.c
     dssetup.c
     group_new.c
+    joinpassword.c
     local_group.c
     misc.c
     nbcmdqueue.c
