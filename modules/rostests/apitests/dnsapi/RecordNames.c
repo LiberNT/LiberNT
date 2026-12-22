@@ -264,6 +264,7 @@ TestWithServer(
     _In_ const GUID *Interface)
 {
     DNS_INTERFACE_SETTINGS Old4 = { DNS_INTERFACE_SETTINGS_VERSION1 }, Old6 = { DNS_INTERFACE_SETTINGS_VERSION1 };
+    BOOL Changed4 = FALSE, Changed6 = FALSE;
     DWORD Error, Error6;
 
     Old4.Flags = DNS_SETTING_NAMESERVER;
@@ -275,21 +276,28 @@ TestWithServer(
     if (!Error && !Error6)
     {
         Error = SetServers(Interface, 0, L"127.0.0.1");
-        Error6 = SetServers(Interface, DNS_SETTING_IPV6, L"::1");
-        if (Error == ERROR_ACCESS_DENIED)
+        Changed4 = !Error;
+        if (Changed4)
         {
-            skip("Changing the DNS servers requires an administrator\n");
+            Error = SetServers(Interface, DNS_SETTING_IPV6, L"::1");
+            Changed6 = !Error;
         }
+        if (Error == ERROR_ACCESS_DENIED)
+            skip("Changing the DNS servers requires an administrator\n");
         else
+            ok(!Error, "setting the servers returned %lu\n", Error);
+
+        if (Changed4 && Changed6)
         {
-            ok(!Error && !Error6, "setting the servers returned %lu and %lu\n", Error, Error6);
             DnsFlushResolverCache();
             TestRecords();
-            Error = SetServers(Interface, 0, Old4.NameServer);
-            Error6 = SetServers(Interface, DNS_SETTING_IPV6, Old6.NameServer);
-            ok(!Error && !Error6, "restoring the servers returned %lu and %lu\n", Error, Error6);
-            DnsFlushResolverCache();
         }
+        if (Changed4)
+            ok_long(SetServers(Interface, 0, Old4.NameServer), ERROR_SUCCESS);
+        if (Changed6)
+            ok_long(SetServers(Interface, DNS_SETTING_IPV6, Old6.NameServer), ERROR_SUCCESS);
+        if (Changed4)
+            DnsFlushResolverCache();
     }
     FreeInterfaceDnsSettings(&Old4);
     FreeInterfaceDnsSettings(&Old6);
