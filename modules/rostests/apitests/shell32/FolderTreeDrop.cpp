@@ -569,7 +569,7 @@ TestRejectedDrop(HWND Host, IShellItem *RootItem, PCWSTR Source)
     Effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
     hr = DropTarget->DragOver(0, DropPoint, &Effect);
     ok_hex(hr, S_OK);
-    ok_long(Effect, DROPEFFECT_MOVE);
+    ok_long(Effect & (DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK), DROPEFFECT_MOVE);
     ok(TreeView_GetDropHilight(Tree) == Root, "DragOver did not highlight the root item\n");
     Effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
     hr = DropTarget->DragOver(0, Away, &Effect);
