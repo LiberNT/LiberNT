@@ -153,13 +153,14 @@ float __cdecl erff(float x)
 float __cdecl erfcf(float x)
 {
 	float r,s,z,y;
-	uint32_t ix;
+	uint32_t ix, sign;
 
 	GET_FLOAT_WORD(ix, x);
+	sign = ix>>31;
 	ix &= 0x7fffffff;
 	if (ix >= 0x7f800000) {
 		/* erfc(nan)=nan, erfc(+-inf)=0,2 */
-		return 2*(ix>>31) + 1/x;
+		return 2*sign + 1/x;
 	}
 	if (x < 0.4769362762044699f)
 		return 1.0f - erff(x);
