@@ -12978,7 +12978,7 @@ DxgkVidMmOfferReferencedAllocation(
     ExAcquireFastMutex(&DxgkVidMmPolicyLock);
     if (Allocation->Offered)
     {
-        Status = STATUS_INVALID_DEVICE_STATE;
+        Status = STATUS_INVALID_PARAMETER;
     }
     else
     {
@@ -13042,7 +13042,7 @@ DxgkVidMmReclaimReferencedAllocation3(
     if (!Offered)
     {
         KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
-        return STATUS_INVALID_DEVICE_STATE;
+        return STATUS_INVALID_PARAMETER;
     }
 
     if (OfferDecommitted)
@@ -13121,7 +13121,7 @@ DxgkVidMmReclaimReferencedAllocation(
     if (!Offered)
     {
         KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
-        return STATUS_INVALID_DEVICE_STATE;
+        return STATUS_INVALID_PARAMETER;
     }
     *Discarded = OfferDiscarded;
     if (OfferDiscarded &&
