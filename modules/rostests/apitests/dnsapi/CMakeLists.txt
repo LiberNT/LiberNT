@@ -6,6 +6,7 @@ list(APPEND SOURCE
     DnsQueryTwoAdapters.c
     HostsFile.c
     QueryName.c
+    RecordNames.c
     ResolverCore.c
     testlist.c)
 

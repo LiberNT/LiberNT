@@ -301,6 +301,9 @@ typedef struct {
 } DNS_MX_DATAA, *PDNS_MX_DATAA;
 
 typedef struct {
+#if defined(__midl) || defined(__WIDL__)
+  [unique, string]
+#endif
   LPWSTR pNameExchange;
   WORD wPreference;
   WORD Pad;
@@ -371,7 +374,13 @@ typedef struct {
 } DNS_SOA_DATAA, *PDNS_SOA_DATAA;
 
 typedef struct {
+#if defined(__midl) || defined(__WIDL__)
+  [unique, string]
+#endif
   LPWSTR pNamePrimaryServer;
+#if defined(__midl) || defined(__WIDL__)
+  [unique, string]
+#endif
   LPWSTR pNameAdministrator;
   DWORD dwSerialNo;
   DWORD dwRefresh;
@@ -389,6 +398,9 @@ typedef struct {
 } DNS_SRV_DATAA, *PDNS_SRV_DATAA;
 
 typedef struct {
+#if defined(__midl) || defined(__WIDL__)
+  [unique, string]
+#endif
   LPWSTR pNameTarget;
   WORD wPriority;
   WORD wWeight;
