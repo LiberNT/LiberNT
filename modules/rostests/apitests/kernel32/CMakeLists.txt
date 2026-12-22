@@ -165,6 +165,7 @@ list(APPEND SOURCE
     GetUILanguageInfo.c
     GetVolumeInformation.c
     GetWsChangesEx.c
+    HardwareDescription.c
     HeapLowFragmentation.c
     HighResolutionTimerClock.c
     HeapSummary.c
