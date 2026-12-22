@@ -24,7 +24,6 @@
 #include "pipeline.h"
 
 #define SMBC_PIPE_IDLE_MS 2000
-#define SMBC_PIPE_WAIT_MS 5000
 
 /* Pipe is NULL once the window gave the chunk up: its answer then only frees it */
 typedef struct _SMBC_PIPE_REQUEST {
@@ -149,11 +148,12 @@ PipeIssue(void *Context, SMBC_RA_WINDOW *Window, SMBC_RA_SLOT *Slot, uint64_t Of
 }
 
 BOOL
-SmbcReadAheadServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer)
+SmbcReadAheadServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer, DWORD TimeoutMs)
 {
     PSMBC_SESSION Session = Open->Session;
     ULONGLONG Now = GetTickCount64();
     SMBC_PIPE *Pipe = Open->ReadAhead;
+    ULONGLONG Until = Now + TimeoutMs;
     uint32_t Served;
     int InFlight;
 
@@ -184,9 +184,13 @@ SmbcReadAheadServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffe
             /* what the file's end was is no answer to what it is */
             if (Offset + Length > Pipe->Window.EofOffset)
                 break;
+            /* the time the read took is not time that nobody read */
+            Pipe->LastRead = GetTickCount64();
             return SmbcRaWindowAnswer(&Pipe->Window, Offset, Length, Buffer, &Served, &InFlight) && Served == Length;
         }
-        if (!InFlight || !SleepConditionVariableCS(&Open->Landed, &Session->Lock, SMBC_PIPE_WAIT_MS))
+        Now = GetTickCount64();
+        if (!InFlight || Now >= Until ||
+            !SleepConditionVariableCS(&Open->Landed, &Session->Lock, (DWORD)(Until - Now)))
             break;
         if (SmbcConnectionSelect(Open) != SMBC_STATUS_SUCCESS)
             break;

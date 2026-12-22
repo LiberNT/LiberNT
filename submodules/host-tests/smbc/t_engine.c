@@ -399,10 +399,19 @@ void smb2_destroy_context(struct smb2_context *Ctx)
     Contexts--;
 }
 
+/* how long the connection takes for an answer, and what is left of it */
+static ULONG AnswerMs, AnswerLeft;
+
 const char *smb2_get_error(struct smb2_context *Ctx) { return ""; }
 t_socket smb2_get_fd(struct smb2_context *Ctx) { return 5; }
 int smb2_which_events(struct smb2_context *Ctx) { return POLLIN; }
 uint32_t smb2_get_max_read_size(struct smb2_context *Ctx) { return 1024 * 1024; }
+    if (AnswerLeft == 0)
+        AnswerLeft = AnswerMs;
+    Clock += min(AnswerLeft, Timeout);
+    AnswerLeft -= min(AnswerLeft, Timeout);
+    if (AnswerLeft != 0)
+        return FALSE;
 int smb2_is_guest(struct smb2_context *Ctx) { return 0; }
 void smb2_set_timeout(struct smb2_context *Ctx, int Seconds) { }
 void smb2_set_sign(struct smb2_context *Ctx, int Sign) { }
@@ -1190,6 +1199,31 @@ static NTSTATUS QueryFile(ULONGLONG Handle, ULONG Class, PUCHAR Buffer, ULONG Le
 
     Header.Handle = Handle;
     return SmbcEngineQueryInfo(&Header, &Params, Buffer, Length, Returned);
+static ULONG ReadsOfFile(ULONG Delay)
+{
+    ULONGLONG Offset;
+    ULONG Returned, Reads;
+
+    Start();
+    Open("server", "data", "a", &First);
+    AnswerMs = Delay;
+    for (Offset = 0; Offset < FILE_SIZE; Offset += CHUNK)
+        HOST_CHECK(ReadAt(First, Offset, CHUNK, &Returned) == SMBC_STATUS_SUCCESS && Returned == min(CHUNK, FILE_SIZE - Offset));
+    AnswerMs = AnswerLeft = 0;
+    Reads = Sent[Read];
+    Stop();
+    return Reads;
+}
+
+/* what is on its way over a slow connection is waited for, not asked for again */
+static void TestReadAheadSlow(void)
+{
+    ULONG Fast = ReadsOfFile(0), Slow = ReadsOfFile(2500), Slower = ReadsOfFile(8000);
+
+    HOST_CHECK_MSG(Slow == Fast, "%u reads, %u over a slow connection", Fast, Slow);
+    HOST_CHECK_MSG(Slower == Fast, "%u reads, %u over a slower connection", Fast, Slower);
+}
+
 }
 
 /* what the server says of the file is reported, and it is asked again once the open's own copy can be wrong */
@@ -1929,3 +1963,4 @@ int main(void)
     TestFileInformation();
     return HOST_CHECK_DONE();
 }
+    TestReadAheadSlow();
