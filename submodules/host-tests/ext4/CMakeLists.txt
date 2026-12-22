@@ -29,7 +29,6 @@ foreach(LAYOUT default bs1k smalljournal)
     set_tests_properties(ext4.powercut.${LAYOUT} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 endforeach()
 
-# A tool that never reaches a cut must not count as a pass
 add_test(NAME ext4.powercut.nocut
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/powercut-nocut.sh ${CMAKE_CURRENT_SOURCE_DIR}/powercut.sh)
 set_tests_properties(ext4.powercut.nocut PROPERTIES SKIP_RETURN_CODE 77)
