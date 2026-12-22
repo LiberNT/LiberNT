@@ -1,3 +1,7 @@
+# PROJECT:     LiberNT
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build the icacls test
+# COPYRIGHT:   Copyright 2026 LiberNT
 
 add_executable(icacls_apitest icacls.c testlist.c)
 target_include_directories(icacls_apitest PRIVATE ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include)

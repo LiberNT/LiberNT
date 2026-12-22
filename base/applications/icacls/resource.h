@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Resource identifiers of icacls
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #pragma once
 
 #define IDS_USAGE               100
