@@ -203,12 +203,9 @@ static const struct { int fn; uint64_t x; uint64_t w32[4]; } rrows[] = {
     { 2, 0x3ff91fef0a89cee3ULL, { 0x409f3fffd44f2fffULL, 0x409f3fffd44f3000ULL, 0x409f3fffd44f3000ULL, 0x409f3fffd44f3000ULL } },  /* ttan(pi/2-5e-4 rad) */
     { 1, 0x3ff91de2c0cf70aeULL, { 0x3f50624da5218980ULL, 0x3f50624da5218980ULL, 0x3f50624da5218980ULL, 0x3f50624da5218980ULL } },  /* tcos(pi/2-1e-3 rad) */
     { 2, 0x3ff91de2c0cf70aeULL, { 0x408f3fff513cc2cbULL, 0x408f3fff513cc2cbULL, 0x408f3fff513cc2cbULL, 0x408f3fff513cc2cbULL } },  /* ttan(pi/2-1e-3 rad) */
-    /* reduction-boundary rows (x406/x407 oracle on WoW64): at round-to-nearest
-       the oracle CRT evaluates sin and cos through the SSE2 composition below
-       90112 and through the x87 hardware at 90112 and beyond, while the
-       directed modes always take the x87 hardware. Where the two reductions
-       disagree by one ulp the nearest column departs from the directed
-       columns, pinning the dispatch boundary itself. */
+    /* sin/cos reduction-boundary rows: nearest takes the composition below
+       90112 and the x87 hardware at 90112 and beyond; the directed modes
+       always take the x87 hardware. */
     { 0, 0x40f1170000000000ULL, { 0xbfea59e631ba6f3dULL, 0xbfea59e631ba6f3cULL, 0xbfea59e631ba6f3cULL, 0xbfea59e631ba6f3cULL } },  /* tsin(7.000000e+04) */
     { 0, 0x40f3880000000000ULL, { 0x3fe38ab87c8733f8ULL, 0x3fe38ab87c8733f7ULL, 0x3fe38ab87c8733f7ULL, 0x3fe38ab87c8733f7ULL } },  /* tsin(8.000000e+04) */
     { 1, 0x40f3880000000000ULL, { 0xbfe957097e2c1a8aULL, 0xbfe957097e2c1a8bULL, 0xbfe957097e2c1a8bULL, 0xbfe957097e2c1a8bULL } },  /* tcos(8.000000e+04) */
@@ -216,10 +213,8 @@ static const struct { int fn; uint64_t x; uint64_t w32[4]; } rrows[] = {
     { 0, 0x40f5fff000000000ULL, { 0xbfe4905e81783622ULL, 0xbfe4905e81783623ULL, 0xbfe4905e81783623ULL, 0xbfe4905e81783623ULL } },  /* tsin(9.011100e+04) */
     { 0, 0x40f6000000000000ULL, { 0xbfefbde6256f07e5ULL, 0xbfefbde6256f07e5ULL, 0xbfefbde6256f07e5ULL, 0xbfefbde6256f07e5ULL } },  /* tsin(9.011200e+04) */
     { 1, 0x40f6000000000000ULL, { 0x3fc03a487f06b7fcULL, 0x3fc03a487f06b7fcULL, 0x3fc03a487f06b7fcULL, 0x3fc03a487f06b7fcULL } },  /* tcos(9.011200e+04) */
-    /* tan reduction-boundary rows (x407 oracle on WoW64): tan switches from
-       the composition to the x87 hardware at exactly 12800 — composition
-       through 12768, hardware at 12800 — earlier than sin and cos because
-       the quotient degrades faster than the operands. */
+    /* tan reduction-boundary rows: the switch sits at exactly 12800,
+       earlier than sin and cos. */
     { 2, 0x40c8f00000000000ULL, { 0x3fe465751b7add9fULL, 0x3fe465751b7adda0ULL, 0x3fe465751b7adda0ULL, 0x3fe465751b7adda0ULL } },  /* ttan(1.276800e+04) */
     { 2, 0x40c9000000000000ULL, { 0x4001f31577f13681ULL, 0x4001f31577f13681ULL, 0x4001f31577f13681ULL, 0x4001f31577f13681ULL } },  /* ttan(1.280000e+04) */
 };
@@ -420,17 +415,12 @@ START_TEST(trig_x87)
         ok_eq_int(fesetround(FE_TONEAREST), 0);
     }
 
-    /* tiny normal inputs pin the per-mode dispatch itself: at round-to-nearest
-       they evaluate through the SSE2 composition and leave every x87 status
-       exception bit clear — the x407 oracle probe reads sw=0000 for the whole
-       tiny-normal class (minnorm through 2^-26 and the decimal tiny inputs) —
-       while the directed modes route them through the x87 hardware like
-       everything else and the precision bit alone raises (oracle sw=0020).
-       The pure-composition evaluation the tree carried before leaves the
-       status word clean in the directed modes too, so these rows discriminate
-       the dispatch. The composition does raise the inexact flag in MXCSR on
-       the oracle; replicating that arithmetic is still open, so the MXCSR
-       state of these inputs is deliberately not pinned here. */
+    /* tiny normal inputs pin the per-mode dispatch: at round-to-nearest they
+       evaluate through the composition and leave every x87 status exception
+       bit clear, while the directed modes route them through the x87 hardware
+       and the precision bit alone raises. The composition raises inexact in
+       MXCSR on the oracle; replicating that arithmetic is still open, so the
+       MXCSR state of these inputs is deliberately not pinned here. */
     {
         static const uint64_t TinyInputs[] = {
             0x0010000000000000ULL,  /* minnorm */
@@ -473,6 +463,62 @@ START_TEST(trig_x87)
                            "trig_x87 tiny fn=%d x=%016llx mode=%u: x87 status %04x, expect exactly PE\n",
                            tfn, (unsigned long long)TinyInputs[ti], (unsigned)tm, xsw);
                     }
+                }
+            }
+        }
+        ok_eq_int(fesetround(FE_TONEAREST), 0);
+    }
+
+    /* reduction-boundary register rows: where both reductions return the
+       same bits the inexact flag still reports which one ran — the SSE2
+       composition raises it in MXCSR, the x87 hardware in the x87 status
+       word. */
+    {
+        static const struct { int fn; uint64_t x; int x87side; } BRows[] = {
+            { 0, 0x40f5fff000000000ULL, 0 },  /* sin(90111) — composition side */
+            { 0, 0x40f6000000000000ULL, 1 },  /* sin(90112) — x87 side */
+            { 1, 0x40f5fff000000000ULL, 0 },  /* cos(90111) — composition side */
+            { 1, 0x40f6000000000000ULL, 1 },  /* cos(90112) — x87 side */
+            { 2, 0x40c8f00000000000ULL, 0 },  /* tan(12768) — composition side */
+            { 2, 0x40c9000000000000ULL, 1 },  /* tan(12800) — x87 side */
+        };
+        static const int BModes[] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
+        size_t bi;
+        int bm;
+
+        for (bm = 0; bm < 4; bm++)
+        {
+            ok_eq_int(fesetround(BModes[bm]), 0);
+            for (bi = 0; bi < sizeof(BRows) / sizeof(BRows[0]); bi++)
+            {
+                double x;
+                unsigned short xsw;
+                unsigned int mxb;
+                volatile double r;
+                int hw = BRows[bi].x87side || bm != 0;
+                memcpy(&x, &BRows[bi].x, 8);
+                feclearexcept(FE_ALL_EXCEPT);
+                r = (BRows[bi].fn == 0) ? sin(x) : (BRows[bi].fn == 1) ? cos(x) : tan(x);
+                (void)r;
+                xsw = x87_status_word();
+                mxb = mxcsr_bits();
+                if (hw)
+                {
+                    ok((xsw & 0x003f) == 0x0020,
+                       "trig_x87 boundary fn=%d x=%016llx mode=%u: x87 status %04x, expect exactly PE\n",
+                       BRows[bi].fn, (unsigned long long)BRows[bi].x, (unsigned)bm, xsw);
+                    ok((mxb & 0x0020) == 0,
+                       "trig_x87 boundary fn=%d x=%016llx mode=%u: MXCSR inexact raised on the x87 hardware side (mxcsr=%08x)\n",
+                       BRows[bi].fn, (unsigned long long)BRows[bi].x, (unsigned)bm, mxb);
+                }
+                else
+                {
+                    ok((xsw & 0x003f) == 0,
+                       "trig_x87 boundary fn=%d x=%016llx nearest: x87 exception bits raised on the composition side (sw=%04x)\n",
+                       BRows[bi].fn, (unsigned long long)BRows[bi].x, xsw);
+                    ok((mxb & 0x0020) != 0,
+                       "trig_x87 boundary fn=%d x=%016llx nearest: MXCSR inexact clear on the composition side (mxcsr=%08x)\n",
+                       BRows[bi].fn, (unsigned long long)BRows[bi].x, mxb);
                 }
             }
         }
