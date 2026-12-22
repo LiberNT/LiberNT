@@ -144,6 +144,19 @@ static WCHAR *taskdialog_get_exe_name(WCHAR *name, DWORD length)
         return NULL;
 }
 
+#ifdef __LIBERNT__
+static BOOL taskdialog_can_cancel(const TASKDIALOGCONFIG *taskconfig)
+{
+    UINT i;
+
+    if ((taskconfig->dwFlags & TDF_ALLOW_DIALOG_CANCELLATION) || (taskconfig->dwCommonButtons & TDCBF_CANCEL_BUTTON))
+        return TRUE;
+    for (i = 0; taskconfig->pButtons && i < taskconfig->cButtons; i++)
+        if (taskconfig->pButtons[i].nButtonID == IDCANCEL) return TRUE;
+    return FALSE;
+}
+#endif
+
 static DLGTEMPLATE *create_taskdialog_template(const TASKDIALOGCONFIG *taskconfig)
 {
     unsigned int size, title_size;
@@ -187,7 +200,12 @@ static DLGTEMPLATE *create_taskdialog_template(const TASKDIALOGCONFIG *taskconfi
     template = Alloc(size);
     if (!template) return NULL;
 
+#ifdef __LIBERNT__
+    template->style = DS_MODALFRAME | DS_SETFONT | WS_CAPTION | WS_VISIBLE;
+    if (taskdialog_can_cancel(taskconfig)) template->style |= WS_SYSMENU;
+#else
     template->style = DS_MODALFRAME | DS_SETFONT | WS_CAPTION | WS_VISIBLE | WS_SYSMENU;
+#endif
     if (taskconfig->dwFlags & TDF_CAN_BE_MINIMIZED) template->style |= WS_MINIMIZEBOX;
     if (!(taskconfig->dwFlags & TDF_NO_SET_FOREGROUND)) template->style |= DS_SETFOREGROUND;
     if (taskconfig->dwFlags & TDF_RTL_LAYOUT) template->dwExtendedStyle = WS_EX_LAYOUTRTL | WS_EX_RIGHT | WS_EX_RTLREADING;

@@ -40,6 +40,7 @@ list(APPEND SOURCE
     TabControlKeys.c
     StatusBarResize.c
     SysLinkIdealSize.c
+    TaskDialogCloseButton.c
     TaskDialogExpando.c
     TaskDialogFont.c
     TaskDialogTitle.c
