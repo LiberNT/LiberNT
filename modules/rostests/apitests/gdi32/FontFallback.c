@@ -45,6 +45,11 @@ static const struct
     { "Armenian",   L"\x531\x532",                   L"\x531\x534" },
     { "Georgian",   L"\x10D0\x10D1",                 L"\x10D0\x10D3" },
     { "Emoji",      L"\xD83D\xDE00",                 L"\xD83D\xDE0E" },
+    { "Rocket",     L"\xD83D\xDE80",                 L"\xD83D\xDE82" },
+    { "Thumbs up",  L"\xD83D\xDC4D",                 L"\xD83D\xDC4E" },
+    { "Brain",      L"\xD83E\xDDE0",                 L"\xD83E\xDDE1" },
+    { "Khmer",      L"\x1781\x17D2\x1798\x17C2\x179A", L"\x1781\x17D2\x1798\x17C2\x1784" },
+    { "Sinhala",    L"\xDC3\xDD2\xD82\xDC4\xDBD",     L"\xDC3\xDD2\xD82\xDC4\xDB1" },
     { "Mark",       L"cafe\x301",                    L"cafe\x308" },
 };
 
@@ -361,6 +366,43 @@ TestWidths(HDC hdc, PCWSTR Face)
     DeleteObject(Font);
 }
 
+/* The letters of a pixel font are made of blocks, so most rows of a large one equal the row above */
+static void
+TestOutlines(HDC hdc, PCWSTR Face)
+{
+    static const struct
+    {
+        const char *Name;
+        PCWSTR Text;
+    } s_Texts[] =
+    {
+        { "Thai",    L"\xE2A\xE27\xE2D\xE2A" },
+        { "Khmer",   L"\x1781\x1798\x179A" },
+        { "Sinhala", L"\xDC3\xDC4\xDBD" },
+    };
+    HFONT Font = CreateFontW(-160, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, Face);
+    HGDIOBJ Old = SelectObject(hdc, Font);
+    TEXTMETRICW Metrics;
+    int y, Changes;
+    UINT i;
+
+    ok(GetTextMetricsW(hdc, &Metrics), "no metrics\n");
+    for (i = 0; i < _countof(s_Texts); i++)
+    {
+        Clear();
+        ok(TextOutW(hdc, 0, HEIGHT - Metrics.tmAscent, s_Texts[i].Text, lstrlenW(s_Texts[i].Text)),
+           "TextOutW failed\n");
+        GdiFlush();
+        ok(HasInk(s_Bits, 0, WIDTH), "%ls %s: blank\n", Face, s_Texts[i].Name);
+        for (Changes = 0, y = 1; y < HEIGHT; y++)
+            Changes += memcmp(&s_Bits[y * WIDTH], &s_Bits[(y - 1) * WIDTH], WIDTH * sizeof(DWORD)) != 0;
+        ok(Changes > HEIGHT / 2, "%ls %s: drawn with a pixel font, %d rows change\n", Face, s_Texts[i].Name, Changes);
+    }
+    SelectObject(hdc, Old);
+    DeleteObject(Font);
+}
+
 START_TEST(FontFallback)
 {
     BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), WIDTH, -HEIGHT, 1, 32, BI_RGB } };
@@ -376,6 +418,8 @@ START_TEST(FontFallback)
     TestScripts(hdc, L"Segoe UI");
     TestScripts(hdc, L"Tahoma");
     TestScripts(hdc, L"Lucida Console");
+    TestOutlines(hdc, L"Segoe UI");
+    TestOutlines(hdc, L"Tahoma");
     TestWidths(hdc, L"Segoe UI");
     TestWidths(hdc, L"Lucida Console");
     TestWidths(hdc, L"Arial");
