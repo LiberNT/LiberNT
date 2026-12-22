@@ -691,13 +691,32 @@ static void test_folder_focus(void)
     }
 }
 
+static void remove_keyboard_directory(PCWSTR path)
+{
+    DWORD error, started = GetTickCount();
+
+    for (;;)
+    {
+        if (RemoveDirectoryW(path))
+        {
+            error = ERROR_SUCCESS;
+            break;
+        }
+        error = GetLastError();
+        if (error != ERROR_DIR_NOT_EMPTY || GetTickCount() - started >= 1000)
+            break;
+        Sleep(20);
+    }
+    ok(error == ERROR_SUCCESS, "Removing %ls failed: %lu\n", path, error);
+}
+
 START_TEST(ListKeyboard)
 {
     WCHAR temp[MAX_PATH], long_temp[MAX_PATH], suffix[40];
     GUID id;
     HRESULT hr;
     DWORD length;
-    BOOL created, leaf_created, sibling_created;
+    BOOL created, leaf_created = FALSE, sibling_created = FALSE;
     int converted;
 
     hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -747,22 +766,23 @@ START_TEST(ListKeyboard)
         leaf_created = CreateDirectoryW(leaf, NULL);
         ok(leaf_created, "Creating the leaf failed: %lu\n", GetLastError());
         if (leaf_created)
-        {
             test_folder_focus();
-            ok(RemoveDirectoryW(leaf), "Removing the leaf failed: %lu\n", GetLastError());
-        }
         sibling_created = CreateDirectoryW(sibling, NULL);
         ok(sibling_created, "Creating the sibling failed: %lu\n", GetLastError());
         test_keyboard(VK_UP, FALSE, root, FALSE);
         test_keyboard(VK_UP, TRUE, start, FALSE);
         if (sibling_created)
-        {
             test_keyboard(VK_BACK, FALSE, root, FALSE);
-            ok(RemoveDirectoryW(sibling), "Removing the sibling failed: %lu\n", GetLastError());
-        }
-        ok(RemoveDirectoryW(start), "Removing the test folder failed: %lu\n", GetLastError());
     }
-    ok(RemoveDirectoryW(root), "Removing the owned temp directory failed: %lu\n", GetLastError());
+    CoUninitialize();
+    if (leaf_created)
+        remove_keyboard_directory(leaf);
+    if (sibling_created)
+        remove_keyboard_directory(sibling);
+    if (created)
+        remove_keyboard_directory(start);
+    remove_keyboard_directory(root);
+    return;
 uninitialize:
     CoUninitialize();
 }
