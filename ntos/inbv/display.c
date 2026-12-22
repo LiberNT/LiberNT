@@ -790,7 +790,7 @@ InbvStartMemoryDisplay(
     LONG WasStarted;
     NTSTATUS Status;
 
-    if (VirtualFrameBuffer == NULL || InbvGopFrameBufferValid) return STATUS_DEVICE_NOT_READY;
+    if (VirtualFrameBuffer == NULL || InbvGopFrameBufferValid) return STATUS_NOT_IMPLEMENTED;
     if (VirtualFrameBuffer->Buffer == NULL) return STATUS_INVALID_PARAMETER;
     if (VirtualFrameBuffer->Size < VID_MEMORY_DISPLAY_SIZE) return STATUS_BUFFER_TOO_SMALL;
 
