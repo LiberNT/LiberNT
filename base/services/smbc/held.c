@@ -162,15 +162,6 @@ SmbcDurableGranted(const struct smb2_create_reply *Reply)
     return SmbcReplyContext(Reply, "DH2Q", 8) != NULL || SmbcReplyContext(Reply, "DHnQ", 8) != NULL;
 }
 
-static VOID
-SmbcHeldAnswered(struct smb2_context *Ctx, int Status, void *Data, void *Context)
-{
-    UNREFERENCED_PARAMETER(Ctx);
-    UNREFERENCED_PARAMETER(Status);
-    UNREFERENCED_PARAMETER(Data);
-    UNREFERENCED_PARAMETER(Context);
-}
-
 VOID
 SmbcHeldRelease(PSMBC_HELD Held)
 {
@@ -180,8 +171,22 @@ SmbcHeldRelease(PSMBC_HELD Held)
     free(Held);
 }
 
+/* without an answer the server may still have the file */
 static VOID
-SmbcHeldFree(PSMBC_SESSION Session, PSMBC_HELD Held)
+SmbcHeldAnswered(struct smb2_context *Ctx, int Status, void *Data, void *Context)
+{
+    PSMBC_HELD Held = Context;
+
+    UNREFERENCED_PARAMETER(Ctx);
+    UNREFERENCED_PARAMETER(Data);
+    if (Status == (int)SMB2_STATUS_SHUTDOWN && Held->Durable)
+        SmbcLostPush(Held->Session, Held);
+    else
+        SmbcHeldRelease(Held);
+}
+
+static VOID
+SmbcHeldUnlink(PSMBC_SESSION Session, PSMBC_HELD Held)
 {
     PSMBC_HELD *Link = &Session->Held;
 
@@ -193,6 +198,12 @@ SmbcHeldFree(PSMBC_SESSION Session, PSMBC_HELD Held)
     *Link = Held->Next;
     assert(Session->HeldCount != 0);
     Session->HeldCount--;
+}
+
+static VOID
+SmbcHeldFree(PSMBC_SESSION Session, PSMBC_HELD Held)
+{
+    SmbcHeldUnlink(Session, Held);
     SmbcHeldRelease(Held);
 }
 
@@ -203,15 +214,21 @@ SmbcHeldClose(PSMBC_SESSION Session, PSMBC_HELD Held)
     struct smb2_close_request Request;
     struct smb2_pdu *Pdu;
 
+    SmbcHeldUnlink(Session, Held);
+    SmbcDataDrop(&Held->Data);
     if (Session->Connected && smb2_select_tree_id(Session->Ctx, Held->TreeId) == 0)
     {
         RtlZeroMemory(&Request, sizeof(Request));
         memcpy(Request.file_id, Held->FileId, sizeof(Request.file_id));
-        Pdu = smb2_cmd_close_async(Session->Ctx, &Request, SmbcHeldAnswered, NULL);
+        Held->Session = Session;
+        Pdu = smb2_cmd_close_async(Session->Ctx, &Request, SmbcHeldAnswered, Held);
         if (Pdu != NULL)
+        {
             smb2_queue_pdu(Session->Ctx, Pdu);
+            return;
+        }
     }
-    SmbcHeldFree(Session, Held);
+    SmbcHeldRelease(Held);
 }
 
 BOOL

@@ -113,7 +113,7 @@ SmbcOpenAgain(PSMBC_OPEN Open, NTSTATUS Status, PBOOL Retried)
 
 /* ---- the files that nobody uses here any more: the server is told so on the next connection ---- */
 
-static VOID
+VOID
 SmbcLostPush(PSMBC_SESSION Session, PSMBC_HELD Lost)
 {
     assert(Lost->Durable);
@@ -134,7 +134,6 @@ SmbcLostKeep(PSMBC_SESSION Session)
     for (; Held != NULL; Held = Next)
     {
         Next = Held->Next;
-        Held->Until = GetTickCount64() + SMBC_KEPT_MS;
         if (Held->Durable)
             SmbcLostPush(Session, Held);
         else
@@ -154,11 +153,13 @@ SmbcLostForget(PSMBC_SESSION Session)
     }
 }
 
+/* However late it is, the server is asked: its minute begins when it notices the loss, and that can be when the client
+ * comes back. */
 static VOID
 SmbcLostClose(PSMBC_SESSION Session, PSMBC_HELD Lost, DWORD TimeoutMs)
 {
-    NTSTATUS Status = SMBC_STATUS_SUCCESS;
     PSMBC_HELD *Link = &Session->Lost;
+    NTSTATUS Status;
     SMB2_CREATE_RESULT Facts;
     SMBC_CLAIM Claim;
     ULONG LeaseState;
@@ -172,19 +173,19 @@ SmbcLostClose(PSMBC_SESSION Session, PSMBC_HELD Lost, DWORD TimeoutMs)
         Link = &(*Link)->Next;
     }
     *Link = Lost->Next;
-    if (GetTickCount64() < Lost->Until)
+    Session->LostBusy = TRUE;
+    memcpy(Claim.FileId, Lost->FileId, sizeof(Claim.FileId));
+    memcpy(Claim.CreateGuid, Lost->CreateGuid, sizeof(Claim.CreateGuid));
+    memcpy(Claim.LeaseKey, Lost->LeaseKey, sizeof(Claim.LeaseKey));
+    Status = SmbcClaimFile(Session, Lost->Share, Lost->Path, &Lost->Params, &Claim, TimeoutMs, &Facts, &TreeId, &LeaseState,
+                           &Refused);
+    if (Status == SMBC_STATUS_SUCCESS)
     {
-        Session->LostBusy = TRUE;
-        memcpy(Claim.FileId, Lost->FileId, sizeof(Claim.FileId));
-        memcpy(Claim.CreateGuid, Lost->CreateGuid, sizeof(Claim.CreateGuid));
-        memcpy(Claim.LeaseKey, Lost->LeaseKey, sizeof(Claim.LeaseKey));
-        Status = SmbcClaimFile(Session, Lost->Share, Lost->Path, &Lost->Params, &Claim, TimeoutMs, &Facts, &TreeId,
-                               &LeaseState, &Refused);
-        if (Status == SMBC_STATUS_SUCCESS)
-            SmbcCloseFile(Session, TreeId, Facts.FileId, TimeoutMs);
-        Session->LostBusy = FALSE;
-        WakeAllConditionVariable(&Session->Restored);
+        memcpy(Lost->FileId, Facts.FileId, sizeof(Lost->FileId));
+        Status = SmbcCloseFile(Session, TreeId, Facts.FileId, TimeoutMs);
     }
+    Session->LostBusy = FALSE;
+    WakeAllConditionVariable(&Session->Restored);
     if (Status == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED)
         SmbcLostPush(Session, Lost);
     else
@@ -213,7 +214,6 @@ SmbcLostAdd(PSMBC_OPEN Open, DWORD TimeoutMs)
     memcpy(Lost->CreateGuid, Open->CreateGuid, sizeof(Lost->CreateGuid));
     Lost->Params = Open->Params;
     Lost->Durable = TRUE;
-    Lost->Until = Session->LostAt + SMBC_KEPT_MS;
     SmbcLostPush(Session, Lost);
     if (Session->Connected)
         SmbcLostYield(Session, Open->Share, Open->Path, TimeoutMs);

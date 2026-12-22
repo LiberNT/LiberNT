@@ -3374,6 +3374,63 @@ static void TestLeftBehind(void)
     StopKeeping();
 }
 
+/* A close that the server may never have seen is repeated. What it keeps is taken back at the first connection, however
+ * late: its minute begins when it notices, which can be at that very moment. */
+static void TestLeftBehindLate(void)
+{
+    ULONG Done;
+
+    /* nobody waited for the answer to this close */
+    Keeping();
+    ReadAndClose("a");
+    HOST_CHECK(StillOpen() == 1 && Only()->HeldCount == 1);
+    Silent[Close] = TRUE;
+    EnterCriticalSection(&Only()->Lock);
+    SmbcHeldCloseAll(Only());
+    LeaveCriticalSection(&Only()->Lock);
+    DropAll("the cable is out");
+    Silent[Close] = FALSE;
+    HOST_CHECK(StillOpen() == 1);
+    RunOthers();
+    HOST_CHECK_MSG(StillOpen() == 0 && Claims == 1 && Refused == 0, "%u open, %u asked for", StillOpen(), Claims);
+    StopKeeping();
+
+    /* the caller waited for this one */
+    Keeping();
+    First = Writer("b");
+    Silent[Close] = TRUE;
+    Meanwhile = LoseClaim;
+    CloseHandleOf(First);
+    if (Only()->HeldCount != 0)
+        DropAll("the cable is out");
+    Meanwhile = NULL;
+    Silent[Close] = FALSE;
+    RunOthers();
+    HOST_CHECK_MSG(StillOpen() == 0 && Claims == 1 && Refused == 0, "%u open, %u asked for", StillOpen(), Claims);
+    StopKeeping();
+
+    /* three minutes without a network, then one file is used */
+    Keeping();
+    ReadAndClose("a");
+    First = Reader("b");
+    Second = Writer("c");
+    DropAll("the cable is out");
+    ConnectStatus = (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
+    Clock += 180000;
+    RunOthers();
+    HOST_CHECK(Claims == 0);
+    Clock += 10000;
+    ConnectStatus = SMBC_STATUS_SUCCESS;
+    ReadOk(First, 0, 100, 100);
+    RunOthers();
+    HOST_CHECK_MSG(StillOpen() == 2 && Claims == 3 && Refused == 0, "%u open, %u asked for", StillOpen(), Claims);
+    HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Claims == 3);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    RunOthers();
+    StopKeeping();
+}
+
 /* the server took the lease back: with the right to keep the file open the promise is gone */
 static void TestPromiseBroken(void)
 {
@@ -3815,6 +3872,7 @@ int main(void)
     TestComesBack();
     TestLostOnTheWay();
     TestLeftBehind();
+    TestLeftBehindLate();
     TestPromiseBroken();
     TestAskedForSoon();
     TestDataUnheard();

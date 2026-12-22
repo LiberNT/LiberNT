@@ -42,6 +42,7 @@ typedef struct _SMBC_LEASING {
 /* a file nobody has open here and the server keeps open (held.c) */
 typedef struct _SMBC_HELD {
     struct _SMBC_HELD *Next;
+    struct _SMBC_SESSION *Session;      /* while its CLOSE is under way */
     PSTR Path;
     PWSTR Share;
     UINT32 TreeId;
@@ -222,7 +223,7 @@ VOID SmbcOpensChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
 BOOL SmbcOpensMayChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
 
 /* engine.c */
-VOID SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD TimeoutMs);
+NTSTATUS SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD TimeoutMs);
 ULONG SmbcOpensCount(const LUID *LogonId, PCWSTR Remote, WCHAR Drive);
 VOID SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive);
 
