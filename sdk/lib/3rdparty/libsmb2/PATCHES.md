@@ -106,6 +106,9 @@ Nothing else in an imported file differs from the revision above.
   truncating beyond that. It sets `errno` for the write path, which `socket.c`
   checks, and leaves the Winsock last error alone for the read path, which
   `socket.c` checks with `WSAGetLastError()`.
+- `include/libsmb2-private.h`: `SMB2_MAX_TREE_NESTING` is 256 instead of 32. The
+  engine keeps every share of a server that is in use connected on one context, and
+  the 32nd was refused with "Tree nesting too deep".
 
 ## Build settings in `CMakeLists.txt`
 

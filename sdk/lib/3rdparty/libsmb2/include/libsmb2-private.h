@@ -131,7 +131,7 @@ enum smb2_recv_state {
 
 /* current tree id stack, note: index 0 in the stack is not used
 */
-#define SMB2_MAX_TREE_NESTING 32
+#define SMB2_MAX_TREE_NESTING 256
 #define smb2_tree_id(smb2) (((smb2)->tree_id_cur >= 0)?smb2->tree_id[(smb2)->tree_id_cur]:0xdeadbeef)
 
 #define MAX_CREDITS 1024

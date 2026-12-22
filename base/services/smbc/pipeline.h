@@ -1,26 +1,22 @@
 /*
- * PROJECT:     LiberNT SMB engine
- * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Read-ahead pipeline: the engine-side entry point of the read-ahead window
+ * PROJECT:     LiberNT SMB client engine
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Read-ahead of the opens that are read from start to end
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
- *
- * readahead.h is the window's state machine and builds anywhere; pipeline.c drives it from the
- * engine's session and context. This header is what engine.c includes for its one hook line.
  */
 #ifndef SMBC_PIPELINE_H
 #define SMBC_PIPELINE_H
 
 #include "smbc.h"
 
-/* The read-ahead window of one open answers a READ upcall. TRUE: *Returned bytes are in Buffer
- * (0 at and past the end of the file) and the caller returns SMBC_STATUS_SUCCESS without the
- * plain read; FALSE: the window does not answer it (a directory, a session without a context,
- * Length 0 or above Capacity, a read that is not the next byte of a stream of three, or a chunk
- * that did not land) and the plain read path runs unchanged. The detector observes every read
- * either way. Called before the plain path takes Session->Lock; takes that lock itself (the
- * context serves one thread at a time) and holds nothing on return. Uses SMB2_OP_READ only. */
-BOOLEAN
-SmbcReadAheadServe(PSMB2_UPCALL_HEADER Upcall, PSMBC_OPEN Open, PSMBC_SESSION Session,
-                   const SMB2_READ_PARAMS *Params, PUCHAR Buffer, ULONG Capacity, PULONG Returned);
+/* The callers hold Session->Lock. SmbcReadAheadServe is TRUE when Buffer has all Length bytes; it may let go of
+ * the lock while a chunk is on its way, so after FALSE the open is to be selected again */
+BOOL SmbcReadAheadServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer);
+/* what was read ahead of the file is out of date */
+VOID SmbcReadAheadForget(PSMBC_SESSION Session, UINT32 TreeId, PCSTR Path);
+VOID SmbcReadAheadStop(PSMBC_OPEN Open);
+
+/* the last reference to the open is gone: no lock */
+VOID SmbcReadAheadFree(PSMBC_OPEN Open);
 
 #endif

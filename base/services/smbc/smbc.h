@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client engine
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Internal declarations of the smbc engine
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
@@ -48,59 +48,17 @@ struct _SMBC_RESOLVE;   /* servers.h: the LLMNR query on a thread of its own */
 #define SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT 0xC0000195 /* STATUS_NETWORK_CREDENTIAL_CONFLICT: ERROR_SESSION_CREDENTIAL_CONFLICT */
 #define SMBC_STATUS_FILE_CLOSED                 0xC0000128 /* :626 */
 #define SMBC_STATUS_LOGON_FAILURE               0xC000006D /* :392: no valid credentials (Win32 1326) */
+#define SMBC_STATUS_NO_SUCH_FILE                0xC000000F
+#define SMBC_STATUS_NETWORK_NAME_DELETED        0xC00000C9
+#define SMBC_STATUS_USER_SESSION_DELETED        0xC0000203
+#define SMBC_STATUS_NETWORK_SESSION_EXPIRED     0xC000035C
 #define SMBC_STATUS_NETWORK_ACCESS_DENIED       0xC00000CA /* :528: guest refused by policy (Win32 65) */
 
-#define SMBC_MAX_SESSIONS      16
-#define SMBC_MAX_OPENS         256
-#define SMBC_MAX_TREES          8
 #define SMBC_MAX_NAME         255
 #define SMBC_RING_SIZE         64
 #define SMBC_STATUS_FILE       "\\system32\\smbc-status.log"
 
-/* one engine session: a server and a logon, with the libsmb2 context that serves them */
-typedef struct _SMBC_TREE {
-    WCHAR Share[SMBC_MAX_NAME + 1];
-    UINT32 TreeId;                /* what smb2_select_tree_id takes */
-} SMBC_TREE, *PSMBC_TREE;
-
-typedef struct _SMBC_SESSION {
-    BOOL InUse;
-    WCHAR Server[SMBC_MAX_NAME + 1];
-    LUID LogonId;
-    ULONGLONG Id;
-    struct smb2_context *Ctx;     /* one thread at a time: Lock serializes the workers */
-    CRITICAL_SECTION Lock;
-    ULONG MaxReadSize;
-    ULONG TreeCount;
-    SMBC_TREE Trees[SMBC_MAX_TREES];   /* the shares tree-connected on this session */
-    /* lane C (creds.c, link.c, power.c): appended at the end, never reordered */
-    SMBC_CRED_RECORD Cred;        /* the account this session logged on with (a copy: a reconnect reuses it) */
-    BOOL HaveCred;                /* Cred is an account; FALSE is a guest session */
-    BOOL Sign;                    /* the policy's signing decision for this session */
-    ULONG LinkState;              /* SMBC_LINK_*: the connection between requests */
-    ULONG BackOffIndex;           /* the next back-off is 1 << index seconds, up to SMBC_LINK_BACKOFF_MAX_S */
-    ULONGLONG ReconnectAt;        /* GetTickCount64() when a reconnect may be tried again */
-} SMBC_SESSION, *PSMBC_SESSION;
-
-#define SMBC_LINK_UP            0   /* the context is connected, or never used */
-#define SMBC_LINK_DOWN          1   /* the link dropped or the machine slept: the next request reconnects */
-#define SMBC_LINK_BACKOFF_MAX_S 60
-
-/* one open: the engine handle the driver stamps on READ, CLOSE and QUERY_* upcalls */
-typedef struct _SMBC_OPEN {
-    BOOL InUse;
-    ULONGLONG Id;
-    ULONGLONG SessionId;
-    UINT32 TreeId;
-    UCHAR FileId[16];
-    BOOL IsDirectory;
-    SMB2_CREATE_RESULT Create;      /* the create reply: what QUERY_INFO answers from this round */
-    PUCHAR DirQueue;                /* QUERY_DIRECTORY: the entries a single-entry call left over */
-    ULONG DirQueueLength;           /* bytes in DirQueue */
-    CHAR Path[1024];                /* the path within the share, as CREATE was asked (UTF-8) */
-    ULONGLONG IndexNumber;          /* FileInternalInformation: the parent entry's file id, once looked up */
-    BOOL IndexKnown;                /* IndexNumber was looked up */
-} SMBC_OPEN, *PSMBC_OPEN;
+#include "session.h"
 
 /* the last 64 upcall/completion records, dumped by --status and on stop */
 typedef struct _SMBC_RING_ENTRY {
@@ -125,6 +83,8 @@ typedef struct _SMBC_SETTINGS {
 
 /* service.c: the log of the engine (debug output, stderr and the log file) */
 VOID SmbcLog(const char *Format, ...);
+VOID SmbcWorkerEnter(VOID);
+VOID SmbcWorkerLeave(VOID);
 
 /* engine.c */
 BOOL SmbcEngineLoadConfig(VOID);
@@ -134,6 +94,7 @@ NTSTATUS SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Resu
 NTSTATUS SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
                           PSMB2_CREATE_RESULT Result);
 NTSTATUS SmbcEngineClose(PSMB2_UPCALL_HEADER Upcall);
+NTSTATUS SmbcEngineCloseHandle(ULONGLONG Handle);
 NTSTATUS SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,
                         PUCHAR Buffer, ULONG Capacity, PULONG Returned);
 NTSTATUS SmbcEngineQueryInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_INFO_PARAMS *Params,
@@ -144,24 +105,9 @@ VOID SmbcEngineRingAdd(ULONGLONG Xid, ULONG Opcode, NTSTATUS Status, ULONG Infor
 ULONG SmbcEngineRingDump(PSTR Buffer, ULONG Size);
 VOID SmbcEngineRingWrite(VOID);
 
-/* ---- lane C: the credential store (creds.c), the policy (policy.c), link.c, power.c ------------------ */
-struct smb2_context;
-/* libsmb2's smb2_command_cb, named here so the hook's line needs no libsmb2 header */
-typedef VOID (*SMBC_CRED_CALLBACK)(struct smb2_context *Ctx, int Status, PVOID CommandData, PVOID PrivateData);
-
-/* creds.c: TRUE when the store holds, for this upcall's logon session, an account other than the one
- * the live session logged on with (the caller offered different credentials). */
-int SmbcCredsSessionConflict(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session);
-
-/* creds.c: CONNECT's hook. The lookup (stored record > the prompt > guest), the
- * policy, then the logon and its wait. Returns the NT status. Fills
- * Session->Cred/HaveCred/Sign with what it logged on with. Resolve is the LLMNR query engine.c
- * started before the table lock: it is joined before the logon, after the prompt. */
-NTSTATUS SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server,
-                          SMBC_CRED_CALLBACK Callback, PSMBC_CB Cb, struct _SMBC_RESOLVE *Resolve);
-/* creds.c: the account Session->Cred on a fresh context, the logon and its wait (link.c's reconnect) */
-NTSTATUS SmbcCredsReconnect(PSMBC_SESSION Session, PCSTR Utf8Server, SMBC_CRED_CALLBACK Callback, PSMBC_CB Cb,
-                            DWORD WaitMs);
+/* creds.c: the caller holds Session->Lock */
+int SmbcCredsSessionConflict(PSMBC_SESSION Session);
+NTSTATUS SmbcCredsConnect(PSMBC_SESSION Session, DWORD WaitMs);
 /* creds.c: why the last CONNECT ended as it did, for the ring's text */
 PCSTR SmbcCredsLastReason(VOID);
 /* creds.c: --cred-add / --cred-del / --cred-list; -1 when argv is not ours, else the exit code */
@@ -171,13 +117,8 @@ VOID SmbcCredsStart(VOID);
 /* policy.c: the policy values and the server's switch into the decision's input (creds.c fills the rest) */
 VOID SmbcPolicyLoad(PCWSTR Server, int ConfigSign, SMBC_POLICY_INPUT *Input);
 
-/* link.c: CREATE's hook, after the session lookup: reconnects a session the link dropped, under
- * its back-off; the READ / QUERY_DIRECTORY hook: an open of a dropped connection is refused */
-NTSTATUS SmbcLinkEnsureConnected(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session);
-NTSTATUS SmbcLinkCheckOpen(PSMBC_SESSION Session, UINT32 TreeId);
-VOID SmbcLinkCommandFailed(PSMBC_SESSION Session, NTSTATUS Status);
-/* creds.c registers each connected session; power.c drops them all */
-VOID SmbcLinkWatch(PSMBC_SESSION Session);
+/* link.c: the caller of SmbcLinkConnect holds Session->Lock */
+NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, DWORD WaitMs);
 VOID SmbcLinkDropAll(const char *Why);
 VOID SmbcLinkStart(VOID);
 VOID SmbcLinkStop(VOID);

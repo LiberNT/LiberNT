@@ -440,7 +440,9 @@ static int g_SessionCount = 0;
 #ifndef SMBC_CREDS_STORE_ONLY
 static CHAR g_LastReason[64] = "";    /* what the ring prints after "connect <server>" */
 static ULONG g_PromptSerial = 0;
-static SMBC_CRED_PROMPT g_Prompts[SMBC_CRED_PROMPT_SLOTS];   /* the callers hold g_SessionsLock; the late thread completes a PENDING slot and touches nothing else */
+static SMBC_CRED_PROMPT g_Prompts[SMBC_CRED_PROMPT_SLOTS];   /* under g_PromptLock; the late thread completes a PENDING slot and touches nothing else */
+static SRWLOCK g_PromptLock = SRWLOCK_INIT;
+static SRWLOCK g_StoreLock = SRWLOCK_INIT;   /* the records in the registry and in g_Session */
 static VOID SmbcPromptComplete(PSMBC_CRED_PROMPT Slot, int State, const SMBC_CRED_ANSWER *Answer);
 #endif
 
@@ -1527,37 +1529,6 @@ SmbcPromptShared(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED
     return Result;
 }
 
-/* ---- the logon on a context and its wait (the engine's loop, over the context) ------------------- */
-
-/* the account on the context (guest when UseCredentials is FALSE), the logon and its wait:
- * the NT status */
-static NTSTATUS
-SmbcCredLogOn(PSMBC_SESSION Session, PCSTR Utf8Server, const SMBC_CRED_RECORD *Record, BOOL UseCredentials,
-              int Sign, SMBC_CRED_CALLBACK Callback, PSMBC_CB Cb, DWORD WaitMs)
-{
-    struct smb2_context *Ctx = Session->Ctx;
-    int Status;
-
-    smb2_set_sign(Ctx, Sign);
-    if (UseCredentials)
-    {
-        smb2_set_user(Ctx, Record->User);
-        smb2_set_password(Ctx, (const char *)Record->Password);
-        smb2_set_domain(Ctx, Record->Domain[0] ? Record->Domain : NULL);
-    }
-    else
-    {
-        /* guest: an empty name and no password make libsmb2's session setup anonymous */
-        smb2_set_user(Ctx, "");
-        smb2_set_password(Ctx, NULL);
-        smb2_set_domain(Ctx, NULL);
-    }
-    Status = smb2_connect_share_async(Ctx, Utf8Server, "IPC$", NULL, Callback, Cb);
-    if (Status == 0)
-        Status = SmbcContextWait(Ctx, Cb, WaitMs);
-    return SmbcContextStatus(Ctx, Cb, Status);
-}
-
 /* ---- CONNECT: the store, the policy, the prompt, then the logon (the engine's hook) ------------- */
 
 /* the address the server was reached at (round 2, E5): the peer of the context's socket, for
@@ -1603,7 +1574,36 @@ SmbcCredsLastReason(VOID)
 VOID
 SmbcCredsStart(VOID)
 {
+    AcquireSRWLockExclusive(&g_StoreLock);
     SmbcCredsCommitPending();
+    ReleaseSRWLockExclusive(&g_StoreLock);
+}
+
+/* the account to log on with first: what the command line left pending is committed before it is looked up */
+static int
+SmbcCredsFirst(const char *Key, SMBC_CRED_RECORD *Record, PULONG Quarantined)
+{
+    int Found;
+
+    AcquireSRWLockExclusive(&g_StoreLock);
+    SmbcCredsCommitPending();
+    Found = SmbcCredsFind(Key, Record, Quarantined);
+    ReleaseSRWLockExclusive(&g_StoreLock);
+    return Found;
+}
+
+/* only a record that the store keeps learns how its logon went */
+static VOID
+SmbcCredsLoggedOn(SMBC_CRED_RECORD *Record, BOOL Refused)
+{
+    if ((Record->Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION)) == 0)
+        return;
+    AcquireSRWLockExclusive(&g_StoreLock);
+    if (Refused)
+        SmbcCredsLogonFailed(Record);
+    else
+        SmbcCredsLogonSucceeded(Record);
+    ReleaseSRWLockExclusive(&g_StoreLock);
 }
 
 static BOOL
@@ -1612,219 +1612,149 @@ SmbcCredLogonRefused(NTSTATUS Status)
     return Status == (NTSTATUS)SMBC_STATUS_LOGON_FAILURE || Status == (NTSTATUS)SMBC_STATUS_ACCESS_DENIED;
 }
 
-static BOOL
-SmbcCredUpcallServer(PSMB2_UPCALL_HEADER Upcall, WCHAR *Server, ULONG Chars)
-{
-    ULONG Length = Upcall->Server.Length, Count = Length / sizeof(WCHAR);
-
-    if (Length % sizeof(WCHAR) != 0 || Count >= Chars)
-        return FALSE;
-    if (Count != 0)
-        memcpy(Server, (PCHAR)Upcall + Upcall->Server.Offset, Length);
-    Server[Count] = 0;
-    return Count != 0;
-}
-
-/* A live session exists for (server, logon session) and a CONNECT comes: TRUE when the store now
- * holds an account for that logon session that is not the one the session logged on with (the
- * caller typed other credentials: Windows refuses a second set for the same logon session, 1219),
- * FALSE when nothing was offered or the same account was. Round 4, item 2 (b). */
+/* TRUE when the store holds an account other than the one the live session logged on with: Windows refuses a
+ * second account for one server and logon session (ERROR_SESSION_CREDENTIAL_CONFLICT) */
 int
-SmbcCredsSessionConflict(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session)
+SmbcCredsSessionConflict(PSMBC_SESSION Session)
 {
-    WCHAR Server[SMBC_MAX_NAME + 1];
     CHAR Key[SMBC_CRED_MAX_SERVER + 1];
     SMBC_CRED_RECORD Record;
     ULONG Quarantined;
-    int Found;
+    int Conflict;
 
-    if (!SmbcCredUpcallServer(Upcall, Server, ARRAYSIZE(Server)) || !SmbcCredServerKey(Server, Key, sizeof(Key)))
-        return 0;
-    SmbcCredsCommitPending();   /* what `net use /user:` just left is what this CONNECT offers */
     RtlZeroMemory(&Record, sizeof(Record));
-    Found = SmbcCredsFind(Key, &Record, &Quarantined);
-    if (Found != 1)
+    if (!SmbcCredServerKey(Session->Server, Key, sizeof(Key)) || SmbcCredsFirst(Key, &Record, &Quarantined) != 1)
         return 0;
-    if (!Session->HaveCred)
-        return 1;   /* credentials offered to a guest session */
-    Found = strcmp(Record.User, Session->Cred.User) != 0 || strcmp(Record.Domain, Session->Cred.Domain) != 0 ||
-            Record.PasswordLength != Session->Cred.PasswordLength ||
-            memcmp(Record.Password, Session->Cred.Password, Record.PasswordLength) != 0;
-    RtlZeroMemory(&Record, sizeof(Record));
-    return Found;
+    Conflict = !Session->HaveCred || strcmp(Record.User, Session->Cred.User) != 0 ||
+               strcmp(Record.Domain, Session->Cred.Domain) != 0 ||
+               Record.PasswordLength != Session->Cred.PasswordLength ||
+               memcmp(Record.Password, Session->Cred.Password, Record.PasswordLength) != 0;
+    SecureZeroMemory(&Record, sizeof(Record));
+    return Conflict;
+}
+
+static NTSTATUS
+SmbcCredLogOn(PSMBC_SESSION Session, SMBC_CRED_RECORD *Record, BOOL UseCredentials, BOOL Sign, DWORD WaitMs)
+{
+    CHAR Utf8[SMBC_MAX_NAME * 3 + 1], Utf8Address[SMBC_MAX_NAME * 3 + 1];
+    WCHAR Address[SMBC_SERVER_NAME_MAX];
+    NTSTATUS Status;
+
+    if (!SmbcCredWideToUtf8(Session->Server, Utf8, sizeof(Utf8)))
+        return SMBC_STATUS_INVALID_PARAMETER;
+    Status = SmbcConnectionOpen(Session, SmbcCredTarget(Session->Server, Utf8, Utf8Address, sizeof(Utf8Address)),
+                                UseCredentials ? Record : NULL, Sign, WaitMs);
+    if (UseCredentials && (Status == SMBC_STATUS_SUCCESS || SmbcCredLogonRefused(Status)))
+        SmbcCredsLoggedOn(Record, Status != SMBC_STATUS_SUCCESS);
+    if (Status != SMBC_STATUS_SUCCESS)
+        return Status;
+    Session->Cred = *Record;
+    Session->HaveCred = UseCredentials;
+    Session->Sign = Sign;
+    SmbcCredPeerAddress(Session->Ctx, Address, ARRAYSIZE(Address));
+    if (!SmbcServersRemember(Session->Server, Address[0] ? Address : NULL, L"connect", NULL))
+        SmbcLog("smbc: creds: cannot write %S into the known-servers cache\n", Session->Server);
+    SmbcLog("smbc: creds: %S: logged on as %s, signing %s\n", Session->Server, UseCredentials ? Record->User : "guest",
+            Sign ? "required" : "off");
+    return Status;
 }
 
 NTSTATUS
-SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server,
-                 SMBC_CRED_CALLBACK Callback, PSMBC_CB Cb, PSMBC_RESOLVE Resolve)
+SmbcCredsConnect(PSMBC_SESSION Session, DWORD WaitMs)
 {
-    WCHAR Server[SMBC_MAX_NAME + 1], Address[SMBC_SERVER_NAME_MAX];
-    CHAR Key[SMBC_CRED_MAX_SERVER + 1], Source[32] = "", Utf8Address[SMBC_MAX_NAME * 3 + 1];
+    CHAR Key[SMBC_CRED_MAX_SERVER + 1];
     SMBC_CRED_RECORD Record;
     SMBC_POLICY_INPUT Policy;
     SMBC_POLICY_DECISION Decision;
     PSMBC_CRED_ANSWER Answer = NULL;
-    PCSTR Target;
-    DWORD PromptMs, WaitMs, Started = GetTickCount();
-    ULONGLONG Started64 = GetTickCount64();
+    SMBC_RESOLVE Resolve;
+    ULONGLONG Started = GetTickCount64();
     ULONG Quarantined = 0;
+    DWORD PromptMs;
     NTSTATUS Status;
-    int Found, PromptResult, Refused;
+    int Found;
 
+    if (!SmbcCredServerKey(Session->Server, Key, sizeof(Key)))
+        return SMBC_STATUS_INVALID_PARAMETER;
     g_LastReason[0] = 0;
     RtlZeroMemory(&Record, sizeof(Record));
-    if (!SmbcCredUpcallServer(Upcall, Server, ARRAYSIZE(Server)) || !SmbcCredServerKey(Server, Key, sizeof(Key)))
-        return SMBC_STATUS_INVALID_PARAMETER;
-
-    /* what the command line left pending since the last start is committed first, so `smbc --cred-add`
-     * followed by an access needs no restart (the VM proof showed the lookup missing it) */
-    SmbcCredsCommitPending();
-    Found = SmbcCredsFind(Key, &Record, &Quarantined);
-    SmbcPolicyLoad(Server, 1, &Policy);   /* signing required unless a switch of the server's or the policy says otherwise */
+    SmbcResolveServerBegin(Session->Server, &Resolve);
+    if (Session->Generation != 0)
+    {
+        /* a lost connection comes back with the account it had, unless the server refuses it now */
+        SmbcResolveServerEnd(&Resolve, SMBC_RESOLVE_JOIN_MS, Session->Server);
+        Record = Session->Cred;
+        Status = SmbcCredLogOn(Session, &Record, Session->HaveCred, Session->Sign, WaitMs);
+        if (!SmbcCredLogonRefused(Status))
+            goto out;
+        RtlZeroMemory(&Record, sizeof(Record));
+    }
+    Found = SmbcCredsFirst(Key, &Record, &Quarantined);
+    SmbcPolicyLoad(Session->Server, 1, &Policy);
     Policy.HaveCredentials = Found == 1;
     Policy.PromptResult = SMBC_PROMPT_NONE;
-    if (Found == 1)
-        lstrcpynA(Source, "stored", sizeof(Source));
-
-    /* the connect budget bounds the prompt; the logon keeps its reserve of it */
-    WaitMs = Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS;
-    PromptMs = SmbcCredPromptWait(WaitMs, (DWORD)(GetTickCount64() - Started64));
-    /* the lookup's share of the connect chain and which way this connect goes (DELAY.md) */
-    SmbcLog("smbc: creds: connect %S: %s after %lu ms (the prompt gets %lu ms)\n", Server,
-            Found == 1 ? "a stored record, the logon comes first" :
-            Quarantined != 0 ? "only a quarantined record, the prompt comes first" : "no record, the prompt comes first",
-            GetTickCount() - Started, PromptMs);
-
     for (;;)
     {
         if (!Policy.HaveCredentials)
         {
-            PromptResult = SmbcPromptShared(&Upcall->LogonId, Key, Server, &Answer, PromptMs);
-            Policy.PromptResult = PromptResult;
-            if (PromptResult == SMBC_PROMPT_ANSWERED)
+            PromptMs = SmbcCredPromptWait(WaitMs, (DWORD)(GetTickCount64() - Started));
+            AcquireSRWLockExclusive(&g_PromptLock);
+            Policy.PromptResult = SmbcPromptShared(&Session->LogonId, Key, Session->Server, &Answer, PromptMs);
+            ReleaseSRWLockExclusive(&g_PromptLock);
+            if (Policy.PromptResult == SMBC_PROMPT_ANSWERED)
             {
-                if (!SmbcCredFromAnswer(Key, Answer, &Record))
+                Policy.HaveCredentials = SmbcCredFromAnswer(Key, Answer, &Record);
+                if (!Policy.HaveCredentials)
                 {
-                    free(Answer);
-                    lstrcpynA(g_LastReason, "the answer names no account", sizeof(g_LastReason));
-                    return SMBC_STATUS_LOGON_FAILURE;
+                    Status = SMBC_STATUS_LOGON_FAILURE;
+                    break;
                 }
-                lstrcpynA(Source, "the prompt", sizeof(Source));
-                if (Answer->Remember && SmbcCredsStore(&Record))
-                    lstrcpynA(Source, "the prompt, remembered", sizeof(Source));
-                Policy.HaveCredentials = 1;
+                if (Answer->Remember)
+                {
+                    AcquireSRWLockExclusive(&g_StoreLock);
+                    SmbcCredsStore(&Record);
+                    ReleaseSRWLockExclusive(&g_StoreLock);
+                }
             }
+            if (Answer != NULL)
+                SecureZeroMemory(Answer, sizeof(*Answer));
             free(Answer);
             Answer = NULL;
         }
-
         if (SmbcPolicyDecide(&Policy, &Decision) != 0)
-            return SMBC_STATUS_INVALID_PARAMETER;
+        {
+            Status = SMBC_STATUS_INVALID_PARAMETER;
+            break;
+        }
+        Status = (NTSTATUS)Decision.Deny;
         if (Decision.Deny != SMBC_POLICY_STATUS_SUCCESS)
         {
-            lstrcpynA(g_LastReason, Policy.PromptResult == SMBC_PROMPT_CANCELLED ? "prompt cancelled" :
-                      Decision.Deny == SMBC_POLICY_STATUS_CANCELLED ? "prompt cancelled" :
+            lstrcpynA(g_LastReason, Decision.Deny == SMBC_POLICY_STATUS_CANCELLED ? "prompt cancelled" :
                       Decision.Deny == SMBC_POLICY_STATUS_NETWORK_ACCESS_DENIED ? "guest refused by policy" :
-                      "credentials required: no record and no answer", sizeof(g_LastReason));
-            SmbcLog("smbc: creds: CONNECT %S refused %08lX: %s (%lu quarantined record(s))\n", Server,
-                    Decision.Deny, g_LastReason, Quarantined);
-            return (NTSTATUS)Decision.Deny;
+                      "no account and no answer", sizeof(g_LastReason));
+            break;
         }
-        SmbcLog("smbc: creds: CONNECT %S: %s%s%s, signing %s\n", Server, Source,
-                Decision.UseCredentials ? " as " : "", Decision.UseCredentials ? Record.User : "",
-                Decision.Sign ? "required" : "off");
-
-        /* the LLMNR query engine.c started runs no longer than this: the cache it fills is read next */
-        SmbcResolveServerEnd(Resolve, SMBC_RESOLVE_JOIN_MS, Server);
-        Target = SmbcCredTarget(Server, Utf8Server, Utf8Address, sizeof(Utf8Address));
-        if (Target != Utf8Server)
-            SmbcLog("smbc: creds: CONNECT %S: reached at %hs (the known-servers cache) instead of the resolver\n",
-                    Server, Target);
-        Status = SmbcCredLogOn(Session, Target, &Record, Decision.UseCredentials, Decision.Sign, Callback,
-                               Cb, WaitMs);
-        Refused = SmbcCredLogonRefused(Status);
-        if (Status != 0)
-        {
-            /* only a record the store keeps is quarantined: an unremembered prompt is not */
-            if (Refused && (Found == 1 || (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION))))
-                SmbcCredsLogonFailed(&Record);
-            _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Refused ? "logon refused" :
-                      Status == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT ? "timed out" : "connect failed",
-                      Decision.UseCredentials ? " as " : " (guest)", Decision.UseCredentials ? Record.User : "",
-                      Refused ? " (wrong password?)" : "");
-            /* the stored account was refused: the user is asked on this same connect with what is left of the budget */
-            if (Refused && Found == 1)
-            {
-                Quarantined++;
-                PromptMs = SmbcCredPromptWait(WaitMs, (DWORD)(GetTickCount64() - Started64));
-                SmbcLog("smbc: creds: CONNECT %S: the stored record %s was refused: prompting on the same connect (the prompt gets %lu ms)\n",
-                        Server, Record.User, PromptMs);
-                RtlZeroMemory(&Record, sizeof(Record));
-                if (PromptMs == 0)
-                    return Status;
-                Found = 0;
-                Source[0] = 0;
-                Policy.HaveCredentials = 0;
-                Policy.PromptResult = SMBC_PROMPT_NONE;
-                continue;
-            }
-            RtlZeroMemory(&Record, sizeof(Record));
-            return Status;
-        }
-        break;
+        SmbcResolveServerEnd(&Resolve, SMBC_RESOLVE_JOIN_MS, Session->Server);
+        Status = SmbcCredLogOn(Session, &Record, Decision.UseCredentials, Decision.Sign, WaitMs);
+        if (!SmbcCredLogonRefused(Status) || Found != 1 ||
+            SmbcCredPromptWait(WaitMs, (DWORD)(GetTickCount64() - Started)) == 0)
+            break;
+        SmbcLog("smbc: creds: %S: the stored account %s was refused\n", Session->Server, Record.User);
+        SecureZeroMemory(&Record, sizeof(Record));
+        Found = 0;
+        Policy.HaveCredentials = 0;
+        Policy.PromptResult = SMBC_PROMPT_NONE;
     }
-    if (Found == 1 || (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION)))
-        SmbcCredsLogonSucceeded(&Record);
-    /* the session keeps the account it logged on with: a reconnect (link.c) reuses it without asking */
-    Session->Cred = Record;
-    Session->HaveCred = Decision.UseCredentials;
-    Session->Sign = Decision.Sign;
-    Session->LinkState = SMBC_LINK_UP;
-    Session->BackOffIndex = 0;
-    Session->ReconnectAt = 0;
-    SmbcLinkWatch(Session);
-    /* the cache learned where the name was reached: the next connect by name goes there directly,
-     * and the server is listed (`smbc --servers`, `net view`) after the first access */
-    SmbcCredPeerAddress(Session->Ctx, Address, ARRAYSIZE(Address));
-    if (!SmbcServersRemember(Server, Address[0] ? Address : NULL, L"connect", NULL))
-        SmbcLog("smbc: creds: cannot write %S into the known-servers cache\n", Server);
-    _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Decision.UseCredentials ? "logged on from " : "guest",
-              Decision.UseCredentials ? Source : "", Decision.UseCredentials ? " as " : "",
-              Decision.UseCredentials ? Record.User : "");
-    RtlZeroMemory(&Record, sizeof(Record));
-    return 0;
-}
+    if (Answer != NULL)
+        SecureZeroMemory(Answer, sizeof(*Answer));
+    free(Answer);
 
-/* link.c's reconnect: the session's own account on a fresh context, no lookup and no prompt */
-NTSTATUS
-SmbcCredsReconnect(PSMBC_SESSION Session, PCSTR Utf8Server, SMBC_CRED_CALLBACK Callback, PSMBC_CB Cb, DWORD WaitMs)
-{
-    SMBC_CRED_RECORD Record;
-    CHAR Utf8Address[SMBC_MAX_NAME * 3 + 1];
-    PCSTR Target;
-    NTSTATUS Status;
-    int Refused;
-
-    Record = Session->Cred;
-    Target = SmbcCredTarget(Session->Server, Utf8Server, Utf8Address, sizeof(Utf8Address));
-    Status = SmbcCredLogOn(Session, Target, &Record, Session->HaveCred, Session->Sign, Callback, Cb, WaitMs);
-    Refused = SmbcCredLogonRefused(Status);
-    if (Status == 0)
-    {
-        if (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION))
-        {
-            SmbcCredsLogonSucceeded(&Record);
-            Session->Cred = Record;
-        }
-        SmbcLog("smbc: creds: reconnected %S as %s%s\n", Session->Server, Session->HaveCred ? "" : "guest",
-                Session->HaveCred ? Record.User : "");
-    }
-    else if (Refused && (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION)))
-    {
-        SmbcCredsLogonFailed(&Record);
-        Session->Cred = Record;
-    }
-    RtlZeroMemory(&Record, sizeof(Record));
+out:
+    SmbcResolveServerEnd(&Resolve, 0, Session->Server);
+    SecureZeroMemory(&Record, sizeof(Record));
+    if (Status != SMBC_STATUS_SUCCESS)
+        SmbcLog("smbc: creds: CONNECT %S failed %08lX %s (%lu quarantined)\n", Session->Server, (ULONG)Status,
+                g_LastReason, Quarantined);
     return Status;
 }
 
@@ -1850,8 +1780,7 @@ SmbcCredsLookup(const char *Server, SMBC_CRED_RECORD *Record)
     RtlZeroMemory(Record, sizeof(*Record));
     if (SmbcCredServerWide(Server, Wide, ARRAYSIZE(Wide)) == NULL || !SmbcCredServerKey(Wide, Key, sizeof(Key)))
         return 0;
-    SmbcCredsCommitPending();
-    return SmbcCredsFind(Key, Record, &Quarantined) == 1;
+    return SmbcCredsFirst(Key, Record, &Quarantined) == 1;
 }
 
 /* The prompt for Server in the calling process' own session (a console, not the service), bounded

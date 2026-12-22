@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client engine
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     The SET_INFO, LOCK, FLUSH and NOTIFY upcalls: the raw SMB2 commands on the
  *              open's handle, behind one dispatcher for service.c
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
@@ -36,46 +36,34 @@
 static NTSTATUS
 SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params)
 {
-    PSMBC_OPEN Open = SmbcCoreOpenById(Upcall->Handle);
-    PSMBC_SESSION Session = SmbcCoreSessionById(Upcall->Session);
     struct smb2_set_info_request Request;
     struct smb2_pdu *Pdu;
-    SMBC_CORE_CB Cb;
+    PSMBC_OPEN Open;
+    SMBC_CB Cb;
     PUCHAR Input, RenameBuffer = NULL;
+    PSTR NewPath = NULL;
     ULONG InputLength, Expected, NameBytes;
-    const char *Error;
     NTSTATUS Status;
 
-    if (Open == NULL || Session == NULL)
-        return SMBC_STATUS_FILE_CLOSED;
     Input = (PUCHAR)Upcall + Upcall->Data.Offset;
     InputLength = Upcall->Data.Length;
 
     if (Params->FileInformationClass == SMBC_FILE_RENAME_INFORMATION)
     {
-        /* the name relative to the share, as the driver reduced it, terminated */
-        WCHAR *Name;
-
+        /* the name relative to the share, as the driver reduced it */
         NameBytes = Upcall->Path.Length;
-        Name = malloc(NameBytes + sizeof(WCHAR));
-        if (Name == NULL)
-            return SMBC_STATUS_INSUFFICIENT_RESOURCES;
-        Name[NameBytes / sizeof(WCHAR)] = 0;
-        if (!SmbcCoreRecordString(Upcall, &Upcall->Path, Name, NameBytes / sizeof(WCHAR) + 1))
-        {
-            free(Name);
-            return SMBC_STATUS_INVALID_PARAMETER;
-        }
+        Status = SmbcRecordUtf8(Upcall, &Upcall->Path, &NewPath);
+        if (Status != SMBC_STATUS_SUCCESS)
+            return Status;
         RenameBuffer = calloc(1, SMBC_RENAME_FIXED + NameBytes);
         if (RenameBuffer == NULL)
         {
-            free(Name);
+            free(NewPath);
             return SMBC_STATUS_INSUFFICIENT_RESOURCES;
         }
         RenameBuffer[0] = (Params->Flags & SMB2_SET_INFO_FLAG_REPLACE_IF_EXISTS) ? 1 : 0;
         memcpy(RenameBuffer + 16, &NameBytes, sizeof(NameBytes));
-        memcpy(RenameBuffer + SMBC_RENAME_FIXED, Name, NameBytes);
-        free(Name);
+        memcpy(RenameBuffer + SMBC_RENAME_FIXED, (PUCHAR)Upcall + Upcall->Path.Offset, NameBytes);
         Input = RenameBuffer;
         InputLength = SMBC_RENAME_FIXED + NameBytes;
     }
@@ -102,6 +90,9 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
         InputLength = Expected;
     }
 
+    Status = SmbcOpenEnter(Upcall->Handle, &Open);
+    if (Status != SMBC_STATUS_SUCCESS)
+        goto out;
     RtlZeroMemory(&Request, sizeof(Request));
     Request.info_type = SMB2_0_INFO_FILE;
     Request.file_info_class = (uint8_t)Params->FileInformationClass;
@@ -113,17 +104,12 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     Request.input_data = Input;
     RtlZeroMemory(&Cb, sizeof(Cb));
 
-    EnterCriticalSection(&Session->Lock);
-    if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
-    {
-        smb2_set_passthrough(Session->Ctx, 1);
-        Pdu = smb2_cmd_set_info_async(Session->Ctx, &Request, SmbcCoreCallback, &Cb);
-        Status = SmbcCoreCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
-        smb2_set_passthrough(Session->Ctx, 0);
-    }
-    else
-        Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
-    LeaveCriticalSection(&Session->Lock);
+    /* the raw buffer goes out as it is: the mode is the context's, and only this command is encoded in it */
+    smb2_set_passthrough(Open->Session->Ctx, 1);
+    Pdu = smb2_cmd_set_info_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb);
+    smb2_set_passthrough(Open->Session->Ctx, 0);
+    Status = SmbcConnectionCommand(Open->Session, Pdu, &Cb, SmbcCommandBudget(Upcall), FALSE);
+    SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
     if (Status == SMBC_STATUS_SUCCESS)
     {
         /* the open's kept create reply follows what was set: QUERY_INFO answers from it */
@@ -150,38 +136,36 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
             if (Open->Create.AllocationSize.QuadPart < Open->Create.EndOfFile.QuadPart)
                 Open->Create.AllocationSize.QuadPart = (Open->Create.EndOfFile.QuadPart + 0xFFF) & ~(ULONGLONG)0xFFF;
             break;
+        case SMBC_FILE_RENAME_INFORMATION:
+            free(Open->Path);
+            Open->Path = NewPath;
+            NewPath = NULL;
+            Open->IndexKnown = FALSE;
+            break;
         default:
             break;
         }
     }
-    if (RenameBuffer != NULL)
-        free(RenameBuffer);
-    /* a refusal is logged with the library's reason: the server's status alone does not say
-     * which field it objected to */
-    Error = Status != SMBC_STATUS_SUCCESS ? smb2_get_error(Session->Ctx) : "";
-    if (Error == NULL)
-        Error = "";
-    SmbcLog("smbc: SET_INFO handle %I64u class %lu length %lu -> %08lX%s%s\n", Upcall->Handle,
-            Params->FileInformationClass, InputLength, (ULONG)Status,
-            *Error != '\0' ? ": " : "", Error);
+    SmbcOpenLeave(Open);
+
+out:
+    free(RenameBuffer);
+    free(NewPath);
+    SmbcLog("smbc: SET_INFO handle %I64u class %lu length %lu -> %08lX\n", Upcall->Handle,
+            Params->FileInformationClass, InputLength, (ULONG)Status);
     return Status;
 }
 
 static NTSTATUS
 SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
 {
-    PSMBC_OPEN Open = SmbcCoreOpenById(Upcall->Handle);
-    PSMBC_SESSION Session = SmbcCoreSessionById(Upcall->Session);
     struct smb2_lock_request Request;
     struct smb2_lock_element Element;
-    struct smb2_pdu *Pdu;
-    SMBC_CORE_CB Cb;
+    PSMBC_OPEN Open;
+    SMBC_CB Cb;
     NTSTATUS Status;
 
-    if (Open == NULL || Session == NULL)
-        return SMBC_STATUS_FILE_CLOSED;
     RtlZeroMemory(&Request, sizeof(Request));
-    memcpy(Request.file_id, Open->FileId, 16);
     if (Params->Count == 0)
     {
         Element.offset = Params->ByteOffset.QuadPart;
@@ -199,18 +183,17 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
         Request.locks = (struct smb2_lock_element *)((PUCHAR)Upcall + Upcall->Data.Offset);
         Request.lock_count = (uint16_t)Params->Count;
     }
+    Status = SmbcOpenEnter(Upcall->Handle, &Open);
+    if (Status != SMBC_STATUS_SUCCESS)
+        return Status;
+    memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
     RtlZeroMemory(&Cb, sizeof(Cb));
-    EnterCriticalSection(&Session->Lock);
-    if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
-    {
-        Pdu = smb2_cmd_lock_async(Session->Ctx, &Request, SmbcCoreCallback, &Cb);
-        /* the lock waits without the session's lock (round 4b, item e): the UNLOCK upcall of another
-         * handle must run and answer the server while this lock is pending */
-        Status = SmbcCoreLockWait(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
-    }
-    else
-        Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
-    LeaveCriticalSection(&Session->Lock);
+    Status = SmbcConnectionCommand(Open->Session,
+                                   smb2_cmd_lock_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb), &Cb,
+                                   SmbcCommandBudget(Upcall), TRUE);
+    /* the owner of a lock reads what the file holds now */
+    SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
+    SmbcOpenLeave(Open);
     SmbcLog("smbc: LOCK handle %I64u count %lu flags %lu -> %08lX\n", Upcall->Handle,
             (ULONG)Request.lock_count, Params->Flags, (ULONG)Status);
     return Status;
@@ -219,182 +202,59 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
 static NTSTATUS
 SmbcEngineFlush(PSMB2_UPCALL_HEADER Upcall)
 {
-    PSMBC_OPEN Open = SmbcCoreOpenById(Upcall->Handle);
-    PSMBC_SESSION Session = SmbcCoreSessionById(Upcall->Session);
     struct smb2_flush_request Request;
-    struct smb2_pdu *Pdu;
-    SMBC_CORE_CB Cb;
+    PSMBC_OPEN Open;
+    SMBC_CB Cb;
     NTSTATUS Status;
 
-    if (Open == NULL || Session == NULL)
-        return SMBC_STATUS_FILE_CLOSED;
+    Status = SmbcOpenEnter(Upcall->Handle, &Open);
+    if (Status != SMBC_STATUS_SUCCESS)
+        return Status;
     RtlZeroMemory(&Request, sizeof(Request));
-    memcpy(Request.file_id, Open->FileId, 16);
+    memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
     RtlZeroMemory(&Cb, sizeof(Cb));
-    EnterCriticalSection(&Session->Lock);
-    if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
-    {
-        Pdu = smb2_cmd_flush_async(Session->Ctx, &Request, SmbcCoreCallback, &Cb);
-        Status = SmbcCoreCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
-    }
-    else
-        Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
-    LeaveCriticalSection(&Session->Lock);
+    Status = SmbcConnectionCommand(Open->Session,
+                                   smb2_cmd_flush_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb), &Cb,
+                                   SmbcCommandBudget(Upcall), FALSE);
+    SmbcOpenLeave(Open);
     SmbcLog("smbc: FLUSH handle %I64u -> %08lX\n", Upcall->Handle, (ULONG)Status);
     return Status;
 }
 
-/* The library frees the reply with its PDU as soon as the callback returns (the service loop
- * frees the PDU after the callback, socket.c), so the server's list is copied into the driver's
- * output buffer inside the callback and never read from the cookie's Data after the wait: the
- * read path's copy-inside-callback rule (design section 27.1). */
-typedef struct _SMBC_NOTIFY_CB {
-    SMBC_CORE_CB Core;
-    PUCHAR Buffer;
-    ULONG Capacity;
-    ULONG Returned;
-    int Abandoned;               /* the engine stopped waiting: the callback frees this */
-} SMBC_NOTIFY_CB, *PSMBC_NOTIFY_CB;
+/* the server answers a CHANGE_NOTIFY when something changes: the call waits this long, then answers "enumerate
+ * again" and takes its question back */
+#define SMBC_NOTIFY_WAIT_MS 2000
 
-/* the server's CHANGE_NOTIFY has no answer until something changes: the call waits this long
- * (ms), then answers "enumerate again" and leaves the command with the library */
-#define SMBC_NOTIFY_WAIT_MS  2000
-
-static void
-SmbcNotifyCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData)
-{
-    PSMBC_NOTIFY_CB Ncb = PrivateData;
-    struct smb2_change_notify_reply *Reply = CommandData;
-
-    UNREFERENCED_PARAMETER(Ctx);
-    Ncb->Core.Status = Status;
-    Ncb->Core.Data = NULL;
-    Ncb->Returned = 0;
-    if (Reply != NULL && Reply->output != NULL && Reply->output_buffer_length <= Ncb->Capacity)
-    {
-        Ncb->Returned = Reply->output_buffer_length;
-        memcpy(Ncb->Buffer, Reply->output, Ncb->Returned);
-    }
-    Ncb->Core.Done = 1;
-    if (Ncb->Abandoned)
-    {
-        SmbcLog("smbc: NOTIFY: an abandoned watch's callback landed (status %d, %lu bytes)\n", Status, Ncb->Returned);
-        free(Ncb);   /* the wait is over: nobody reads this */
-    }
-}
-
-/* the context ticked once, under the lock (the caller holds it): what is queued goes to the socket
- * now, and a reply already waiting is serviced as any other tick would */
-static VOID
-SmbcNotifyFlush(PSMBC_SESSION Session)
-{
-    const t_socket *Sockets;
-    WSAPOLLFD PollFd;
-    size_t Count = 0;
-    int Fallback = -1;
-
-    Sockets = smb2_get_fds(Session->Ctx, &Count, &Fallback);
-    if (Count == 0)
-        return;
-    PollFd.fd = Sockets[0];
-    PollFd.events = (short)smb2_which_events(Session->Ctx);
-    PollFd.revents = 0;
-    if (WSAPoll(&PollFd, 1, 0) != SOCKET_ERROR)
-        smb2_service_fd(Session->Ctx, PollFd.fd, PollFd.revents);
-}
-
-/* the server's FILE_NOTIFY_INFORMATION list lands in the driver's output buffer */
 static NTSTATUS
-SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, PUCHAR Buffer,
-                 ULONG Capacity, PULONG Returned)
+SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, PUCHAR Buffer, ULONG Capacity,
+                 PULONG Returned)
 {
-    PSMBC_OPEN Open = SmbcCoreOpenById(Upcall->Handle);
-    PSMBC_SESSION Session = SmbcCoreSessionById(Upcall->Session);
     struct smb2_change_notify_request Request;
-    struct smb2_pdu *Pdu;
-    PSMBC_NOTIFY_CB Ncb;
+    PSMBC_OPEN Open;
+    SMBC_CB Cb;
     NTSTATUS Status;
-    int LibStatus;
-    uint64_t MessageId = 0;
 
     *Returned = 0;
-    if (Open == NULL || Session == NULL)
-        return SMBC_STATUS_FILE_CLOSED;
+    Status = SmbcOpenEnter(Upcall->Handle, &Open);
+    if (Status != SMBC_STATUS_SUCCESS)
+        return Status;
     RtlZeroMemory(&Request, sizeof(Request));
     Request.flags = Params->WatchTree ? SMB2_CHANGE_NOTIFY_WATCH_TREE : 0;
     Request.output_buffer_length = Capacity;
     Request.completion_filter = Params->CompletionFilter;
-    memcpy(Request.file_id, Open->FileId, 16);
-    Ncb = malloc(sizeof(*Ncb));
-    if (Ncb == NULL)
-        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
-    RtlZeroMemory(Ncb, sizeof(*Ncb));
-    Ncb->Buffer = Buffer;
-    Ncb->Capacity = Capacity;
-    EnterCriticalSection(&Session->Lock);
-    if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
-    {
-        Pdu = smb2_cmd_change_notify_async(Session->Ctx, &Request, SmbcNotifyCallback, Ncb);
-        if (Pdu != NULL)
-        {
-            smb2_queue_pdu(Session->Ctx, Pdu);
-            MessageId = smb2_get_pdu_message_id(Session->Ctx, Pdu);   /* assigned at the queue */
-            /* on the wire before the session's next upcall: the server must hold the watch before a
-             * create in the watched directory, issued in the same millisecond, reaches it */
-            SmbcNotifyFlush(Session);
-            SmbcLog("smbc: NOTIFY handle %I64u filter %lu: watch %I64u on the wire\n", Upcall->Handle,
-                    Params->CompletionFilter, MessageId);
-        }
-    }
-    else
-        Pdu = NULL;
-    LeaveCriticalSection(&Session->Lock);
-    if (Pdu == NULL)
-    {
-        SmbcLog("smbc: NOTIFY handle %I64u filter %lu: the command was refused\n", Upcall->Handle, Params->CompletionFilter);
-        free(Ncb);
-        return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
-    }
-    /* the session's lock is free while the server holds the notify: the other upcalls of the session
-     * run, and a change they make answers this one */
-    LibStatus = SmbcCoreNotifyWait(Session, &Ncb->Core, SMBC_NOTIFY_WAIT_MS);
-    EnterCriticalSection(&Session->Lock);
-    if (LibStatus == -WSAETIMEDOUT && !Ncb->Core.Done)
-    {
-        /* nothing changed in time: the caller is told to enumerate again. The command is cancelled on
-         * the wire, so the server drops the watch and a later change answers the next notify instead of
-         * landing in this one; the cancelled command's callback frees the block (the upcall's buffer is
-         * gone, so nothing writes into a dead frame) */
-        Ncb->Abandoned = 1;
-        Ncb->Buffer = NULL;
-        Ncb->Capacity = 0;
-        Pdu = smb2_cmd_cancel_async(Session->Ctx, MessageId, NULL, NULL);
-        if (Pdu != NULL)
-        {
-            smb2_queue_pdu(Session->Ctx, Pdu);
-            SmbcNotifyFlush(Session);
-            SmbcLog("smbc: NOTIFY handle %I64u: watch %I64u cancelled\n", Upcall->Handle, MessageId);
-        }
-        else
-            SmbcLog("smbc: NOTIFY handle %I64u: the cancel was refused: %s\n", Upcall->Handle,
-                    smb2_get_error(Session->Ctx));
-        LeaveCriticalSection(&Session->Lock);
-        SmbcLog("smbc: NOTIFY handle %I64u filter %lu: no change in %lu ms, enumerate again\n",
-                Upcall->Handle, Params->CompletionFilter, (ULONG)SMBC_NOTIFY_WAIT_MS);
-        return SMBC_STATUS_NOTIFY_ENUM_DIR;
-    }
-    LeaveCriticalSection(&Session->Lock);
-    if (LibStatus != 0)
-    {
-        Status = SmbcContextStatus(Session->Ctx, &Ncb->Core, LibStatus);
-        SmbcLog("smbc: NOTIFY handle %I64u filter %lu -> %08lX\n", Upcall->Handle, Params->CompletionFilter, (ULONG)Status);
-        free(Ncb);
-        return Status;
-    }
-    *Returned = Ncb->Returned;
-    free(Ncb);
-    SmbcLog("smbc: NOTIFY handle %I64u filter %lu -> %lu bytes\n", Upcall->Handle, Params->CompletionFilter, *Returned);
-    return SMBC_STATUS_SUCCESS;
+    memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
+    RtlZeroMemory(&Cb, sizeof(Cb));
+    Cb.CopyBuffer = Buffer;
+    Cb.CopyBufferCapacity = Capacity;
+    Status = SmbcConnectionCommand(Open->Session,
+                                   smb2_cmd_change_notify_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
+                                   &Cb, SMBC_NOTIFY_WAIT_MS, TRUE);
+    SmbcOpenLeave(Open);
+    if (Status == SMBC_STATUS_IO_TIMEOUT)
+        Status = SMBC_STATUS_NOTIFY_ENUM_DIR;
+    else if (Status == SMBC_STATUS_SUCCESS)
+        *Returned = Cb.CopyBufferLength;
+    return Status;
 }
 
 /* service.c's switch hands every opcode of the write path here (design section 20) */
