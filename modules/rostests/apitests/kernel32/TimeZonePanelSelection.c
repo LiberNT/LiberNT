@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test applying a named time zone in the Date and Time applet
+ * PURPOSE:     Test selecting a time zone in the Date and Time applet
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -10,6 +10,7 @@
 #include <commctrl.h>
 #include <cpl.h>
 #include <prsht.h>
+#include <versionhelpers.h>
 
 static HANDLE SheetReady, ZoneDialogReady;
 static HWND Sheet, ZoneDialog;
@@ -108,55 +109,49 @@ FindCombo(HWND Window, LPARAM Parameter)
 }
 
 static BOOL
+ReadZoneRow(HWND Combo, LRESULT Index, PWSTR Text, size_t Count)
+{
+    LRESULT Length = SendMessageW(Combo, CB_GETLBTEXTLEN, Index, 0);
+    return Length > 0 && Length < Count &&
+           SendMessageW(Combo, CB_GETLBTEXT, Index, (LPARAM)Text) != CB_ERR;
+}
+
+static BOOL
+MatchesZoneRow(PCWSTR Text, PCWSTR English, PCWSTR Japanese)
+{
+    return wcsstr(Text, English) != NULL || (Japanese && wcsstr(Text, Japanese));
+}
+
+static BOOL
 SelectTokyo(HWND Combo)
 {
     WCHAR Text[256];
-    LRESULT Index, Length, Count = SendMessageW(Combo, CB_GETCOUNT, 0, 0);
+    LRESULT Index, Count = SendMessageW(Combo, CB_GETCOUNT, 0, 0);
 
     for (Index = 0; Index < Count; ++Index)
     {
-        Length = SendMessageW(Combo, CB_GETLBTEXTLEN, Index, 0);
-        if (Length <= 0 || Length >= ARRAYSIZE(Text) ||
-            SendMessageW(Combo, CB_GETLBTEXT, Index, (LPARAM)Text) == CB_ERR)
+        if (!ReadZoneRow(Combo, Index, Text, ARRAYSIZE(Text)) ||
+            !MatchesZoneRow(Text, L"Tokyo", L"\x6771\x4eac"))
             continue;
-        if (wcsstr(Text, L"Tokyo") || (wcsstr(Text, L"\x5927\x962a") && wcsstr(Text, L"\x6771\x4eac")))
-        {
-            SendMessageW(Combo, CB_SETCURSEL, Index, 0);
-            SendMessageW(GetParent(Combo), WM_COMMAND,
-                         MAKEWPARAM(GetDlgCtrlID(Combo), CBN_SELCHANGE), (LPARAM)Combo);
-            return TRUE;
-        }
+
+        SendMessageW(Combo, CB_SETCURSEL, Index, 0);
+        SendMessageW(GetParent(Combo), WM_COMMAND,
+                     MAKEWPARAM(GetDlgCtrlID(Combo), CBN_SELCHANGE), (LPARAM)Combo);
+        return TRUE;
     }
     return FALSE;
 }
 
-START_TEST(TimeZonePanelSelection)
+static BOOL
+RunSelection(HMODULE Module, PCWSTR English, PCWSTR Japanese, PCWSTR WindowsFallback, BOOL ApplyTokyo)
 {
-    DYNAMIC_TIME_ZONE_INFORMATION Original, Current = { 0 };
-    HMODULE Module;
     HANDLE Handles[2];
     DWORD Status;
     HWND Dialog = NULL, Combo = NULL, Change = NULL;
     BOOL Selected = FALSE;
-    WCHAR Enable[2];
+    WCHAR Text[256] = L"";
 
-    if (GetEnvironmentVariableW(L"LIBERNT_TEST_TIMEZONE_CPL", Enable, ARRAYSIZE(Enable)) != 1 ||
-        Enable[0] != L'1')
-    {
-        skip("Set LIBERNT_TEST_TIMEZONE_CPL=1 and apply Korea Standard Time before running this test\n");
-        return;
-    }
-
-    if (GetDynamicTimeZoneInformation(&Original) == TIME_ZONE_ID_INVALID ||
-        lstrcmpW(Original.TimeZoneKeyName, L"Korea Standard Time"))
-    {
-        skip("Select Korea Standard Time before running this test\n");
-        return;
-    }
-    Module = LoadLibraryExW(L"timedate.cpl", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    ok(Module != NULL, "Loading timedate.cpl failed: %lu\n", GetLastError());
-    if (!Module)
-        return;
+    Sheet = ZoneDialog = NULL;
     SheetReady = CreateEventW(NULL, FALSE, FALSE, NULL);
     ZoneDialogReady = CreateEventW(NULL, FALSE, FALSE, NULL);
     ok(SheetReady && ZoneDialogReady, "Creating applet events failed: %lu\n", GetLastError());
@@ -192,8 +187,16 @@ START_TEST(TimeZonePanelSelection)
         ok(Combo != NULL, "The time zone list did not open\n");
         if (Combo)
         {
-            Selected = SelectTokyo(Combo);
-            ok(Selected, "Tokyo was absent from the time zone list\n");
+            LRESULT Index = SendMessageW(Combo, CB_GETCURSEL, 0, 0);
+            ok(Index != CB_ERR && ReadZoneRow(Combo, Index, Text, ARRAYSIZE(Text)) &&
+               (MatchesZoneRow(Text, English, Japanese) ||
+                (WindowsFallback && !IsReactOS() && broken(wcsstr(Text, WindowsFallback) != NULL))),
+               "Expected initial selection %s, got %s\n", wine_dbgstr_w(English), wine_dbgstr_w(Text));
+            if (ApplyTokyo)
+            {
+                Selected = SelectTokyo(Combo);
+                ok(Selected, "Tokyo was absent from the time zone list\n");
+            }
         }
         if (Selected)
             SendDlgItemMessageW(Dialog, IDOK, BM_CLICK, 0, 0);
@@ -205,7 +208,40 @@ START_TEST(TimeZonePanelSelection)
 
     WaitForSingleObject(Handles[1], INFINITE);
     CloseHandle(Handles[1]);
-    if (Selected)
+
+Cleanup:
+    if (ZoneDialogReady)
+        CloseHandle(ZoneDialogReady);
+    if (SheetReady)
+        CloseHandle(SheetReady);
+    return Selected;
+}
+
+START_TEST(TimeZonePanelSelection)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Original, Current = { 0 };
+    HMODULE Module;
+    WCHAR Enable[2];
+
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_TIMEZONE_CPL", Enable, ARRAYSIZE(Enable)) != 1 ||
+        Enable[0] != L'1')
+    {
+        skip("Set LIBERNT_TEST_TIMEZONE_CPL=1 and apply Korea Standard Time before running this test\n");
+        return;
+    }
+
+    if (GetDynamicTimeZoneInformation(&Original) == TIME_ZONE_ID_INVALID ||
+        lstrcmpW(Original.TimeZoneKeyName, L"Korea Standard Time"))
+    {
+        skip("Select Korea Standard Time before running this test\n");
+        return;
+    }
+    Module = LoadLibraryExW(L"timedate.cpl", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    ok(Module != NULL, "Loading timedate.cpl failed: %lu\n", GetLastError());
+    if (!Module)
+        return;
+
+    if (RunSelection(Module, L"Seoul", L"\x30bd\x30a6\x30eb", NULL, TRUE))
     {
         ok(GetDynamicTimeZoneInformation(&Current) != TIME_ZONE_ID_INVALID,
            "GetDynamicTimeZoneInformation failed: %lu\n", GetLastError());
@@ -213,16 +249,85 @@ START_TEST(TimeZonePanelSelection)
            "Applying Tokyo saved the key %s\n", wine_dbgstr_w(Current.TimeZoneKeyName));
         ok(Current.Bias == -540, "Applying Tokyo saved bias %ld\n", Current.Bias);
         ok(!Current.DynamicDaylightTimeDisabled, "Applying Tokyo disabled dynamic daylight saving time\n");
+        RunSelection(Module, L"Tokyo", L"\x6771\x4eac", NULL, FALSE);
         if (EnableTimeZonePrivilege())
             ok(SetDynamicTimeZoneInformation(&Original), "Restoring the original time zone failed: %lu\n", GetLastError());
         else
             ok(FALSE, "Enabling SeTimeZonePrivilege for restoration failed: %lu\n", GetLastError());
     }
-
-Cleanup:
-    if (ZoneDialogReady)
-        CloseHandle(ZoneDialogReady);
-    if (SheetReady)
-        CloseHandle(SheetReady);
     FreeLibrary(Module);
+}
+
+static VOID
+CheckLegacySelection(HMODULE Module, HKEY Key, const TIME_ZONE_INFORMATION *Legacy,
+                     PCWSTR Expected, PCWSTR WindowsFallback)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Current = { 0 };
+    LONG Status;
+
+    if (!SetTimeZoneInformation(Legacy))
+    {
+        ok(FALSE, "Applying the legacy time zone failed: %lu\n", GetLastError());
+        return;
+    }
+    Status = RegDeleteValueW(Key, L"TimeZoneKeyName");
+    ok(Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND,
+       "Removing the saved time-zone key returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS && Status != ERROR_FILE_NOT_FOUND)
+        return;
+
+    ok(GetDynamicTimeZoneInformation(&Current) != TIME_ZONE_ID_INVALID &&
+       (!Current.TimeZoneKeyName[0] || !lstrcmpW(Current.TimeZoneKeyName, Legacy->StandardName)),
+       "The legacy fixture gave dynamic key %s\n", wine_dbgstr_w(Current.TimeZoneKeyName));
+    RunSelection(Module, Expected, NULL, WindowsFallback, FALSE);
+}
+
+START_TEST(TimeZonePanelLegacySelection)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Original;
+    TIME_ZONE_INFORMATION Legacy = { 0 };
+    HMODULE Module;
+    HKEY Key;
+    LONG Status;
+    WCHAR Enable[2];
+
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_TIMEZONE_CPL_LEGACY", Enable, ARRAYSIZE(Enable)) != 1 ||
+        Enable[0] != L'1')
+    {
+        skip("Set LIBERNT_TEST_TIMEZONE_CPL_LEGACY=1 in an elevated English test guest\n");
+        return;
+    }
+    if (GetDynamicTimeZoneInformation(&Original) == TIME_ZONE_ID_INVALID || !Original.TimeZoneKeyName[0])
+    {
+        skip("Select a named time zone before running this test\n");
+        return;
+    }
+    Status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation",
+                           0, KEY_SET_VALUE, &Key);
+    ok(Status == ERROR_SUCCESS, "Opening the current time-zone settings returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        return;
+
+    Module = LoadLibraryExW(L"timedate.cpl", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    ok(Module != NULL, "Loading timedate.cpl failed: %lu\n", GetLastError());
+    if (Module)
+    {
+        if (EnableTimeZonePrivilege())
+        {
+            lstrcpyW(Legacy.StandardName, L"Coordinated Universal Time");
+            lstrcpyW(Legacy.DaylightName, Legacy.StandardName);
+            CheckLegacySelection(Module, Key, &Legacy, L"Coordinated Universal Time", NULL);
+
+            ZeroMemory(&Legacy, sizeof(Legacy));
+            Legacy.Bias = -345;
+            Legacy.DaylightBias = -60;
+            CheckLegacySelection(Module, Key, &Legacy, L"Kathmandu", L"International Date Line West");
+
+            ok(SetDynamicTimeZoneInformation(&Original), "Restoring the original time zone failed: %lu\n", GetLastError());
+        }
+        else
+            ok(FALSE, "Enabling SeTimeZonePrivilege failed: %lu\n", GetLastError());
+        FreeLibrary(Module);
+    }
+    RegCloseKey(Key);
 }
