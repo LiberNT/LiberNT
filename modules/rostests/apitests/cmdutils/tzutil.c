@@ -293,6 +293,23 @@ START_TEST(tzutil)
     if (GetEnvironmentVariableW(L"LIBERNT_TEST_TZUTIL_LIST_ORDER", ListOrder, ARRAYSIZE(ListOrder)) == 1 &&
         ListOrder[0] == L'1')
     {
+        TOKEN_ELEVATION Elevation;
+        HANDLE Token;
+        DWORD Size;
+
+        trace("List order context: thread locale %04lx, user locale %04lx, UI language %04x\n",
+              GetThreadLocale(), GetUserDefaultLCID(), GetUserDefaultUILanguage());
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token))
+        {
+            if (GetTokenInformation(Token, TokenElevation, &Elevation, sizeof(Elevation), &Size))
+                trace("List order token elevation: %lu\n", Elevation.TokenIsElevated);
+            else
+                trace("Could not query list order token elevation: %lu\n", GetLastError());
+            CloseHandle(Token);
+        }
+        else
+            trace("Could not open the list order token: %lu\n", GetLastError());
+
         TestListOrder();
         return;
     }
