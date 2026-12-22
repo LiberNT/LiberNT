@@ -306,6 +306,7 @@ public:
     bool ddi11_1 = false;
     bool software_render = false;
     bool null_render = false;
+    bool composition_only = false;
     LUID adapter_luid = {};
     LUID display_luid = {};
     ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks = {};
@@ -2701,6 +2702,13 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     D3DKMT_UMDFILENAMEINFO name = {};
     if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter, name.UmdFileName)))
         return hr;
+    typedef BOOL (APIENTRY *SupportsComposition)(D3D10DDI_HADAPTER);
+    SupportsComposition supports_composition = NULL;
+    if (composition_only)
+    {
+        supports_composition = reinterpret_cast<SupportsComposition>(GetProcAddress(umd, "RosD3D11SupportsComposition"));
+        if (software_render || !supports_composition) return DXGI_ERROR_UNSUPPORTED;
+    }
     adapter_callbacks.pfnQueryAdapterInfoCb = NativeQueryAdapter;
     adapter_callbacks.pfnQueryAdapterInfoCb2 = NativeQueryAdapter2;
     D3D10DDIARG_OPENADAPTER args = {};
@@ -2795,6 +2803,14 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
         pipeline_level = level;
         break;
     }
+    if (composition_only)
+    {
+        if (!wddm20 || ddi11_1 || pipeline.Caps || !supports_composition(driver_adapter))
+            return DXGI_ERROR_UNSUPPORTED;
+        /* Use SM4 validation and DDI encoding internally, without advertising a public feature level. */
+        feature_level = D3D_FEATURE_LEVEL_10_0;
+        pipeline_level = D3D11DDI_3DPIPELINELEVEL_10_0;
+    }
     if (pipeline_level == ~0u) return DXGI_ERROR_UNSUPPORTED;
 
     D3DKMT_CREATEDEVICE create = {};
@@ -2874,6 +2890,9 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     if (ddi11_1) NativeDdi11_1BridgeFunctions(this);
     if (wddm20) NativeWddm20InstallFunctions(this);
     if (ddi11_1) NativeDdi11_1InstallViewFunctions(this);
+    if (composition_only && (!functions.pfnDraw || !wddm20_functions.pfnCreateVertexShader
+            || !wddm20_functions.pfnCreatePixelShader || !functions.pfnCalcPrivateOpenedResourceSize
+            || !functions.pfnOpenResource || !dxgi_functions.pfnPresent)) return DXGI_ERROR_UNSUPPORTED;
     RetrieveVideoFunctions();
     if (!functions.pfnDestroyDevice || !functions.pfnCalcPrivateResourceSize
             || !functions.pfnCreateResource || !functions.pfnDestroyResource
@@ -2896,7 +2915,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     d3d10_flags = creation_flags;
     d3d10_feature_level = feature_level > D3D_FEATURE_LEVEL_10_1 ? D3D_FEATURE_LEVEL_10_1 : feature_level;
     initialized = true;
-    TRACE("Native UMD %s created D3D11 device %p, feature level %#x.\n", debugstr_w(name.UmdFileName), this, feature_level);
+    TRACE("Native UMD %s created D3D11 device %p, feature level %#x.\n", debugstr_w(name.UmdFileName), this, GetFeatureLevel());
     return S_OK;
 }
 
@@ -3178,7 +3197,10 @@ ULONG STDMETHODCALLTYPE NativeContext::Release()
 HRESULT STDMETHODCALLTYPE NativeDevice::GetPrivateData(REFGUID guid, UINT *size, void *data) { NativeLock guard(this); return private_data.Get(guid, size, data); }
 HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateData(REFGUID guid, UINT size, const void *data) { NativeLock guard(this); return private_data.Set(guid, size, data, NULL); }
 HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateDataInterface(REFGUID guid, const IUnknown *object) { NativeLock guard(this); return private_data.Set(guid, sizeof(object), &object, const_cast<IUnknown *>(object)); }
-D3D_FEATURE_LEVEL STDMETHODCALLTYPE NativeDevice::GetFeatureLevel() { return feature_level; }
+D3D_FEATURE_LEVEL STDMETHODCALLTYPE NativeDevice::GetFeatureLevel()
+{
+    return composition_only ? static_cast<D3D_FEATURE_LEVEL>(0) : feature_level;
+}
 UINT STDMETHODCALLTYPE NativeDevice::GetCreationFlags() { return flags; }
 /* The kernel signals the monitored fences of a lost device to the maximum value, so one read tells whether it is gone. */
 void NativeDevice::WatchRemoval()
@@ -5448,6 +5470,12 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFormatSupport(DXGI_FORMAT format, U
     if (ddi_support & 0x2) *support |= D3D11_FORMAT_SUPPORT_RENDER_TARGET;
     if ((ddi_support & 0x4) && !integer && (feature_level >= D3D_FEATURE_LEVEL_10_1 || !NativeSnormFormat(format)))
         *support |= D3D11_FORMAT_SUPPORT_BLENDABLE;
+    if (composition_only)
+    {
+        if (!*support) return E_FAIL;
+        *support |= D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
+        return S_OK;
+    }
     if (ddi_support & 0x8) *support |= D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
     if (ddi_support & 0x10) *support |= D3D11_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
     /* Core vertex formats are required by feature level 10.0 and later.
@@ -6526,17 +6554,30 @@ extern "C" BOOL d3d11_native_adapter_is_software_render(IDXGIAdapter *adapter)
     return NT_SUCCESS(status) && type.RenderSupported && type.SoftwareDevice;
 }
 
-extern "C" HRESULT d3d11_native_create_device(IDXGIAdapter *adapter, UINT flags,
-        const D3D_FEATURE_LEVEL *levels, UINT count, ID3D11Device **out)
+static HRESULT CreateNativeDevice(IDXGIAdapter *adapter, UINT flags, const D3D_FEATURE_LEVEL *levels,
+        UINT count, bool composition_only, ID3D11Device **out)
 {
     if (!out) return E_INVALIDARG;
     *out = NULL;
+    if (!adapter) return E_INVALIDARG;
     NativeDevice *device = new NativeDevice;
     if (!device) return E_OUTOFMEMORY;
+    device->composition_only = composition_only;
     HRESULT hr = device->Initialize(adapter, flags, levels, count);
     if (FAILED(hr)) { delete device; return hr; }
     *out = static_cast<ID3D11Device *>(device);
     return S_OK;
+}
+
+extern "C" HRESULT d3d11_native_create_device(IDXGIAdapter *adapter, UINT flags,
+        const D3D_FEATURE_LEVEL *levels, UINT count, ID3D11Device **out)
+{
+    return CreateNativeDevice(adapter, flags, levels, count, false, out);
+}
+
+extern "C" HRESULT WINAPI RosD3D11CreateCompositionDevice(IDXGIAdapter *adapter, ID3D11Device **out)
+{
+    return CreateNativeDevice(adapter, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, true, out);
 }
 
 class NativeLuidAdapter final : public IDXGIAdapter
