@@ -1,0 +1,534 @@
+/*
+ * PROJECT:     LiberNT Credentials UI
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Texts of the logon window
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#ifdef LANGUAGE_DA_DK
+LANGUAGE LANG_DANISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT Sikkerhed"
+    IDS_LOGON_HEADING      "Angiv netværkslegitimationsoplysninger"
+    IDS_LOGON_MESSAGE      "Angiv dine legitimationsoplysninger for at oprette forbindelse til: %s"
+    IDS_LOGON_USER         "Brugernavn"
+    IDS_LOGON_PASSWORD     "Adgangskode"
+    IDS_LOGON_SHOW         "Vis adgangskode"
+    IDS_LOGON_HIDE         "Skjul adgangskode"
+    IDS_LOGON_SAVE         "Husk mine legitimationsoplysninger"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Annuller"
+    IDS_LOGON_CLOSE        "Luk"
+    IDS_LOGON_CONNECTING   "Opretter forbindelse..."
+    IDS_LOGON_ERROR        "Fejl %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_DE_DE
+LANGUAGE LANG_GERMAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT-Sicherheit"
+    IDS_LOGON_HEADING      "Netzwerkanmeldeinformationen eingeben"
+    IDS_LOGON_MESSAGE      "Geben Sie Ihre Anmeldeinformationen ein, um eine Verbindung herzustellen mit: %s"
+    IDS_LOGON_USER         "Benutzername"
+    IDS_LOGON_PASSWORD     "Kennwort"
+    IDS_LOGON_SHOW         "Kennwort anzeigen"
+    IDS_LOGON_HIDE         "Kennwort ausblenden"
+    IDS_LOGON_SAVE         "Anmeldedaten speichern"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Abbrechen"
+    IDS_LOGON_CLOSE        "Schließen"
+    IDS_LOGON_CONNECTING   "Verbindung wird hergestellt..."
+    IDS_LOGON_ERROR        "Fehler %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_EN_US
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT Security"
+    IDS_LOGON_HEADING      "Enter network credentials"
+    IDS_LOGON_MESSAGE      "Enter your credentials to connect to: %s"
+    IDS_LOGON_USER         "User name"
+    IDS_LOGON_PASSWORD     "Password"
+    IDS_LOGON_SHOW         "Show password"
+    IDS_LOGON_HIDE         "Hide password"
+    IDS_LOGON_SAVE         "Remember my credentials"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Cancel"
+    IDS_LOGON_CLOSE        "Close"
+    IDS_LOGON_CONNECTING   "Connecting..."
+    IDS_LOGON_ERROR        "Error %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_ES_ES
+LANGUAGE LANG_SPANISH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Seguridad de LiberNT"
+    IDS_LOGON_HEADING      "Escribir credenciales de red"
+    IDS_LOGON_MESSAGE      "Escriba sus credenciales para conectarse a: %s"
+    IDS_LOGON_USER         "Nombre de usuario"
+    IDS_LOGON_PASSWORD     "Contraseña"
+    IDS_LOGON_SHOW         "Mostrar contraseña"
+    IDS_LOGON_HIDE         "Ocultar contraseña"
+    IDS_LOGON_SAVE         "Recordar mis credenciales"
+    IDS_LOGON_OK           "Aceptar"
+    IDS_LOGON_CANCEL       "Cancelar"
+    IDS_LOGON_CLOSE        "Cerrar"
+    IDS_LOGON_CONNECTING   "Conectando..."
+    IDS_LOGON_ERROR        "Error %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_ET_EE
+LANGUAGE LANG_ESTONIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNTi turve"
+    IDS_LOGON_HEADING      "Sisestage võrgu identimisteave"
+    IDS_LOGON_MESSAGE      "Sisestage identimisteave, et luua ühendus: %s"
+    IDS_LOGON_USER         "Kasutajanimi"
+    IDS_LOGON_PASSWORD     "Parool"
+    IDS_LOGON_SHOW         "Kuva parool"
+    IDS_LOGON_HIDE         "Peida parool"
+    IDS_LOGON_SAVE         "Jäta mu identimisteave meelde"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Loobu"
+    IDS_LOGON_CLOSE        "Sule"
+    IDS_LOGON_CONNECTING   "Ühendamine..."
+    IDS_LOGON_ERROR        "Tõrge %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_FR_FR
+LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Sécurité LiberNT"
+    IDS_LOGON_HEADING      "Entrer les informations d’identification réseau"
+    IDS_LOGON_MESSAGE      "Entrez vos informations d’identification pour vous connecter à : %s"
+    IDS_LOGON_USER         "Nom d’utilisateur"
+    IDS_LOGON_PASSWORD     "Mot de passe"
+    IDS_LOGON_SHOW         "Afficher le mot de passe"
+    IDS_LOGON_HIDE         "Masquer le mot de passe"
+    IDS_LOGON_SAVE         "Mémoriser mes informations d’identification"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Annuler"
+    IDS_LOGON_CLOSE        "Fermer"
+    IDS_LOGON_CONNECTING   "Connexion..."
+    IDS_LOGON_ERROR        "Erreur %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_HE_IL
+LANGUAGE LANG_HEBREW, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "אבטחת LiberNT"
+    IDS_LOGON_HEADING      "הזנת אישורי רשת"
+    IDS_LOGON_MESSAGE      "יש להזין את האישורים שלך כדי להתחבר אל: %s"
+    IDS_LOGON_USER         "שם משתמש"
+    IDS_LOGON_PASSWORD     "סיסמה"
+    IDS_LOGON_SHOW         "הצגת הסיסמה"
+    IDS_LOGON_HIDE         "הסתרת הסיסמה"
+    IDS_LOGON_SAVE         "זכור את האישורים שלי"
+    IDS_LOGON_OK           "אישור"
+    IDS_LOGON_CANCEL       "ביטול"
+    IDS_LOGON_CLOSE        "סגירה"
+    IDS_LOGON_CONNECTING   "מתחבר..."
+    IDS_LOGON_ERROR        "שגיאה %lu"
+    IDS_LOGON_DIRECTION    "R"
+}
+#endif
+
+#ifdef LANGUAGE_HU_HU
+LANGUAGE LANG_HUNGARIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT biztonság"
+    IDS_LOGON_HEADING      "Hálózati hitelesítő adatok megadása"
+    IDS_LOGON_MESSAGE      "Adja meg hitelesítő adatait a csatlakozáshoz: %s"
+    IDS_LOGON_USER         "Felhasználónév"
+    IDS_LOGON_PASSWORD     "Jelszó"
+    IDS_LOGON_SHOW         "Jelszó megjelenítése"
+    IDS_LOGON_HIDE         "Jelszó elrejtése"
+    IDS_LOGON_SAVE         "Hitelesítő adatok megjegyzése"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Mégse"
+    IDS_LOGON_CLOSE        "Bezárás"
+    IDS_LOGON_CONNECTING   "Csatlakozás..."
+    IDS_LOGON_ERROR        "Hiba: %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_IT_IT
+LANGUAGE LANG_ITALIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Sicurezza di LiberNT"
+    IDS_LOGON_HEADING      "Immetti credenziali di rete"
+    IDS_LOGON_MESSAGE      "Immetti le tue credenziali per la connessione a: %s"
+    IDS_LOGON_USER         "Nome utente"
+    IDS_LOGON_PASSWORD     "Password"
+    IDS_LOGON_SHOW         "Mostra password"
+    IDS_LOGON_HIDE         "Nascondi password"
+    IDS_LOGON_SAVE         "Memorizza credenziali"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Annulla"
+    IDS_LOGON_CLOSE        "Chiudi"
+    IDS_LOGON_CONNECTING   "Connessione in corso..."
+    IDS_LOGON_ERROR        "Errore %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_JA_JP
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT セキュリティ"
+    IDS_LOGON_HEADING      "ネットワーク資格情報の入力"
+    IDS_LOGON_MESSAGE      "次に接続するための資格情報を入力してください: %s"
+    IDS_LOGON_USER         "ユーザー名"
+    IDS_LOGON_PASSWORD     "パスワード"
+    IDS_LOGON_SHOW         "パスワードを表示"
+    IDS_LOGON_HIDE         "パスワードを非表示"
+    IDS_LOGON_SAVE         "資格情報を記憶する"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "キャンセル"
+    IDS_LOGON_CLOSE        "閉じる"
+    IDS_LOGON_CONNECTING   "接続しています..."
+    IDS_LOGON_ERROR        "エラー %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_KO_KR
+LANGUAGE LANG_KOREAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT 보안"
+    IDS_LOGON_HEADING      "네트워크 자격 증명 입력"
+    IDS_LOGON_MESSAGE      "연결할 자격 증명을 입력하십시오: %s"
+    IDS_LOGON_USER         "사용자 이름"
+    IDS_LOGON_PASSWORD     "암호"
+    IDS_LOGON_SHOW         "암호 표시"
+    IDS_LOGON_HIDE         "암호 숨기기"
+    IDS_LOGON_SAVE         "내 자격 증명 기억"
+    IDS_LOGON_OK           "확인"
+    IDS_LOGON_CANCEL       "취소"
+    IDS_LOGON_CLOSE        "닫기"
+    IDS_LOGON_CONNECTING   "연결하는 중..."
+    IDS_LOGON_ERROR        "오류 %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_LT_LT
+LANGUAGE LANG_LITHUANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "„LiberNT“ sauga"
+    IDS_LOGON_HEADING      "Įveskite tinklo kredencialus"
+    IDS_LOGON_MESSAGE      "Įveskite kredencialus, kad prisijungtumėte prie: %s"
+    IDS_LOGON_USER         "Vartotojo vardas"
+    IDS_LOGON_PASSWORD     "Slaptažodis"
+    IDS_LOGON_SHOW         "Rodyti slaptažodį"
+    IDS_LOGON_HIDE         "Slėpti slaptažodį"
+    IDS_LOGON_SAVE         "Prisiminti mano kredencialus"
+    IDS_LOGON_OK           "Gerai"
+    IDS_LOGON_CANCEL       "Atšaukti"
+    IDS_LOGON_CLOSE        "Uždaryti"
+    IDS_LOGON_CONNECTING   "Jungiamasi..."
+    IDS_LOGON_ERROR        "Klaida %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_NL_NL
+LANGUAGE LANG_DUTCH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT-beveiliging"
+    IDS_LOGON_HEADING      "Netwerkreferenties opgeven"
+    IDS_LOGON_MESSAGE      "Voer uw referenties in om verbinding te maken met: %s"
+    IDS_LOGON_USER         "Gebruikersnaam"
+    IDS_LOGON_PASSWORD     "Wachtwoord"
+    IDS_LOGON_SHOW         "Wachtwoord weergeven"
+    IDS_LOGON_HIDE         "Wachtwoord verbergen"
+    IDS_LOGON_SAVE         "Mijn referenties onthouden"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Annuleren"
+    IDS_LOGON_CLOSE        "Sluiten"
+    IDS_LOGON_CONNECTING   "Verbinding maken..."
+    IDS_LOGON_ERROR        "Fout %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_NO_NO
+LANGUAGE LANG_NORWEGIAN, SUBLANG_NORWEGIAN_BOKMAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT Sikkerhet"
+    IDS_LOGON_HEADING      "Skriv inn nettverkslegitimasjon"
+    IDS_LOGON_MESSAGE      "Skriv inn legitimasjonen din for å koble til: %s"
+    IDS_LOGON_USER         "Brukernavn"
+    IDS_LOGON_PASSWORD     "Passord"
+    IDS_LOGON_SHOW         "Vis passord"
+    IDS_LOGON_HIDE         "Skjul passord"
+    IDS_LOGON_SAVE         "Husk legitimasjonen min"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Avbryt"
+    IDS_LOGON_CLOSE        "Lukk"
+    IDS_LOGON_CONNECTING   "Kobler til..."
+    IDS_LOGON_ERROR        "Feil %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_PL_PL
+LANGUAGE LANG_POLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Zabezpieczenia systemu LiberNT"
+    IDS_LOGON_HEADING      "Wprowadź poświadczenia sieciowe"
+    IDS_LOGON_MESSAGE      "Wprowadź swoje poświadczenia, aby połączyć się z: %s"
+    IDS_LOGON_USER         "Nazwa użytkownika"
+    IDS_LOGON_PASSWORD     "Hasło"
+    IDS_LOGON_SHOW         "Pokaż hasło"
+    IDS_LOGON_HIDE         "Ukryj hasło"
+    IDS_LOGON_SAVE         "Zapamiętaj moje poświadczenia"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Anuluj"
+    IDS_LOGON_CLOSE        "Zamknij"
+    IDS_LOGON_CONNECTING   "Łączenie..."
+    IDS_LOGON_ERROR        "Błąd %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_PT_PT
+LANGUAGE LANG_PORTUGUESE, SUBLANG_PORTUGUESE
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Segurança do LiberNT"
+    IDS_LOGON_HEADING      "Introduzir credenciais de rede"
+    IDS_LOGON_MESSAGE      "Introduza as suas credenciais para ligar a: %s"
+    IDS_LOGON_USER         "Nome de utilizador"
+    IDS_LOGON_PASSWORD     "Palavra-passe"
+    IDS_LOGON_SHOW         "Mostrar palavra-passe"
+    IDS_LOGON_HIDE         "Ocultar palavra-passe"
+    IDS_LOGON_SAVE         "Memorizar as minhas credenciais"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Cancelar"
+    IDS_LOGON_CLOSE        "Fechar"
+    IDS_LOGON_CONNECTING   "A ligar..."
+    IDS_LOGON_ERROR        "Erro %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_RO_RO
+LANGUAGE LANG_ROMANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Securitate LiberNT"
+    IDS_LOGON_HEADING      "Introduceți acreditările de rețea"
+    IDS_LOGON_MESSAGE      "Introduceți acreditările pentru a vă conecta la: %s"
+    IDS_LOGON_USER         "Nume utilizator"
+    IDS_LOGON_PASSWORD     "Parolă"
+    IDS_LOGON_SHOW         "Afișare parolă"
+    IDS_LOGON_HIDE         "Ascundere parolă"
+    IDS_LOGON_SAVE         "Se memorează acreditările"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Anulare"
+    IDS_LOGON_CLOSE        "Închidere"
+    IDS_LOGON_CONNECTING   "Se conectează..."
+    IDS_LOGON_ERROR        "Eroare %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_RU_RU
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Безопасность LiberNT"
+    IDS_LOGON_HEADING      "Ввод сетевых учетных данных"
+    IDS_LOGON_MESSAGE      "Введите учетные данные для подключения к: %s"
+    IDS_LOGON_USER         "Имя пользователя"
+    IDS_LOGON_PASSWORD     "Пароль"
+    IDS_LOGON_SHOW         "Показать пароль"
+    IDS_LOGON_HIDE         "Скрыть пароль"
+    IDS_LOGON_SAVE         "Запомнить учетные данные"
+    IDS_LOGON_OK           "ОК"
+    IDS_LOGON_CANCEL       "Отмена"
+    IDS_LOGON_CLOSE        "Закрыть"
+    IDS_LOGON_CONNECTING   "Подключение..."
+    IDS_LOGON_ERROR        "Ошибка %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_SL_SI
+LANGUAGE LANG_SLOVENIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Varnost sistema LiberNT"
+    IDS_LOGON_HEADING      "Vnesite omrežne poverilnice"
+    IDS_LOGON_MESSAGE      "Vnesite poverilnice za povezavo z: %s"
+    IDS_LOGON_USER         "Uporabniško ime"
+    IDS_LOGON_PASSWORD     "Geslo"
+    IDS_LOGON_SHOW         "Pokaži geslo"
+    IDS_LOGON_HIDE         "Skrij geslo"
+    IDS_LOGON_SAVE         "Zapomni si moje poverilnice"
+    IDS_LOGON_OK           "V redu"
+    IDS_LOGON_CANCEL       "Prekliči"
+    IDS_LOGON_CLOSE        "Zapri"
+    IDS_LOGON_CONNECTING   "Povezovanje..."
+    IDS_LOGON_ERROR        "Napaka %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_SQ_AL
+LANGUAGE LANG_ALBANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Siguria e LiberNT"
+    IDS_LOGON_HEADING      "Fut kredencialet e rrjetit"
+    IDS_LOGON_MESSAGE      "Fut kredencialet për t’u lidhur me: %s"
+    IDS_LOGON_USER         "Emri i përdoruesit"
+    IDS_LOGON_PASSWORD     "Fjalëkalimi"
+    IDS_LOGON_SHOW         "Shfaq fjalëkalimin"
+    IDS_LOGON_HIDE         "Fshih fjalëkalimin"
+    IDS_LOGON_SAVE         "Kujto kredencialet e mia"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Anulo"
+    IDS_LOGON_CLOSE        "Mbyll"
+    IDS_LOGON_CONNECTING   "Po lidhet..."
+    IDS_LOGON_ERROR        "Gabim %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_SV_SE
+LANGUAGE LANG_SWEDISH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT-säkerhet"
+    IDS_LOGON_HEADING      "Ange nätverksautentiseringsuppgifter"
+    IDS_LOGON_MESSAGE      "Ange dina autentiseringsuppgifter för att ansluta till: %s"
+    IDS_LOGON_USER         "Användarnamn"
+    IDS_LOGON_PASSWORD     "Lösenord"
+    IDS_LOGON_SHOW         "Visa lösenord"
+    IDS_LOGON_HIDE         "Dölj lösenord"
+    IDS_LOGON_SAVE         "Kom ihåg mina autentiseringsuppgifter"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Avbryt"
+    IDS_LOGON_CLOSE        "Stäng"
+    IDS_LOGON_CONNECTING   "Ansluter..."
+    IDS_LOGON_ERROR        "Fel %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_TR_TR
+LANGUAGE LANG_TURKISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT Güvenliği"
+    IDS_LOGON_HEADING      "Ağ kimlik bilgilerini girin"
+    IDS_LOGON_MESSAGE      "Bağlanmak için kimlik bilgilerinizi girin: %s"
+    IDS_LOGON_USER         "Kullanıcı adı"
+    IDS_LOGON_PASSWORD     "Parola"
+    IDS_LOGON_SHOW         "Parolayı göster"
+    IDS_LOGON_HIDE         "Parolayı gizle"
+    IDS_LOGON_SAVE         "Kimlik bilgilerimi anımsa"
+    IDS_LOGON_OK           "Tamam"
+    IDS_LOGON_CANCEL       "İptal"
+    IDS_LOGON_CLOSE        "Kapat"
+    IDS_LOGON_CONNECTING   "Bağlanıyor..."
+    IDS_LOGON_ERROR        "Hata %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_UK_UA
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "Безпека у LiberNT"
+    IDS_LOGON_HEADING      "Введіть мережеві облікові дані"
+    IDS_LOGON_MESSAGE      "Введіть облікові дані, щоб підключитися до: %s"
+    IDS_LOGON_USER         "Ім’я користувача"
+    IDS_LOGON_PASSWORD     "Пароль"
+    IDS_LOGON_SHOW         "Показати пароль"
+    IDS_LOGON_HIDE         "Приховати пароль"
+    IDS_LOGON_SAVE         "Запам’ятати мої облікові дані"
+    IDS_LOGON_OK           "OK"
+    IDS_LOGON_CANCEL       "Скасувати"
+    IDS_LOGON_CLOSE        "Закрити"
+    IDS_LOGON_CONNECTING   "Підключення..."
+    IDS_LOGON_ERROR        "Помилка %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif
+
+#ifdef LANGUAGE_ZH_CN
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+{
+    IDS_LOGON_TITLE        "LiberNT 安全中心"
+    IDS_LOGON_HEADING      "输入网络凭据"
+    IDS_LOGON_MESSAGE      "输入你的凭据以连接到: %s"
+    IDS_LOGON_USER         "用户名"
+    IDS_LOGON_PASSWORD     "密码"
+    IDS_LOGON_SHOW         "显示密码"
+    IDS_LOGON_HIDE         "隐藏密码"
+    IDS_LOGON_SAVE         "记住我的凭据"
+    IDS_LOGON_OK           "确定"
+    IDS_LOGON_CANCEL       "取消"
+    IDS_LOGON_CLOSE        "关闭"
+    IDS_LOGON_CONNECTING   "正在连接..."
+    IDS_LOGON_ERROR        "错误 %lu"
+    IDS_LOGON_DIRECTION    "L"
+}
+#endif

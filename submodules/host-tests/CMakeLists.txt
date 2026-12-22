@@ -94,6 +94,7 @@ option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
 option(HOST_TEST_EVENTLOG "Build native event log service tests" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
 option(HOST_TEST_SMBC "Build native SMB client engine tests" ON)
+option(HOST_TEST_CREDUI "Build native credentials UI tests" ON)
 option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
 option(HOST_TEST_MSWSOCK "Build native name service provider tests" ON)
 option(HOST_TEST_DNSAPI "Build native DNS API tests" ON)
@@ -184,6 +185,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_NLASVC)
     add_subdirectory(nlasvc)
+if(BUILD_TESTING AND HOST_TEST_CREDUI)
+    add_subdirectory(credui)
+endif()
+
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSWSOCK)

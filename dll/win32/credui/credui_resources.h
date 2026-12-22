@@ -19,20 +19,14 @@
 #include <windef.h>
 #include <winuser.h>
 
-#define IDD_CREDDIALOG      100
 #define IDC_USERNAME        101
 #define IDC_PASSWORD        102
 #define IDC_MESSAGE         103
 #define IDC_SAVE            104
 #define IDC_SHOW            105
+#define IDC_STATUS          106
+#define IDC_HEADING         107
 
-#define IDB_BANNER          200
-
-#define IDS_TITLEFORMAT     300
-#define IDS_MESSAGEFORMAT   301
-#define IDS_INCORRECTPASSWORDTITLE  302
-#define IDS_INCORRECTPASSWORD       303
-#define IDS_CAPSLOCKON      304
 #define IDS_CAPSLOCKONTITLE 305
 #ifdef __LIBERNT__
 #define IDS_CMDLINE_USERNAME        310
@@ -41,4 +35,18 @@
 #define IDS_CMDLINE_USER_PASSWORD   313
 #define IDS_CMDLINE_SAVE            314
 #define IDS_CMDLINE_INVALID_USER    315
+#define IDS_LOGON_TITLE             320
+#define IDS_LOGON_HEADING           321
+#define IDS_LOGON_MESSAGE           322
+#define IDS_LOGON_USER              323
+#define IDS_LOGON_PASSWORD          324
+#define IDS_LOGON_SHOW              325
+#define IDS_LOGON_HIDE              326
+#define IDS_LOGON_SAVE              327
+#define IDS_LOGON_OK                328
+#define IDS_LOGON_CANCEL            329
+#define IDS_LOGON_CLOSE             330
+#define IDS_LOGON_CONNECTING        331
+#define IDS_LOGON_ERROR             332
+#define IDS_LOGON_DIRECTION         333
 #endif

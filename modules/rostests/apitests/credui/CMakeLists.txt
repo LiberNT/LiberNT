@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CmdLinePrompt.c
+    LogonWindow.c
     ShowPassword.c
     testlist.c)
 
