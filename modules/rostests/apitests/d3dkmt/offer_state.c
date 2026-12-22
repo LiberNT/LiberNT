@@ -86,6 +86,22 @@ static NTSTATUS Reclaim(const OFFER_FIXTURE *Fixture, ULONG First, ULONG Count, 
     return Status == STATUS_PENDING ? STATUS_SUCCESS : Status;
 }
 
+static void TestOldReclaim(const OFFER_FIXTURE *Fixture)
+{
+    D3DKMT_RECLAIMALLOCATIONS Request = {0};
+    BOOL Discarded = UNSET;
+    NTSTATUS Status;
+
+    Request.hDevice = Fixture->Device;
+    Request.HandleList = Fixture->Allocations;
+    Request.pDiscarded = &Discarded;
+    Request.NumAllocations = 1;
+    Status = ENTRY(PFND3DKMT_RECLAIMALLOCATIONS, "D3DKMTReclaimAllocations")(&Request);
+    trace("D3DKMTReclaimAllocations without an offer: %#lx\n", Status);
+    ok(!NT_SUCCESS(Status) && Status != STATUS_INVALID_PARAMETER, "D3DKMTReclaimAllocations: %#lx\n", Status);
+    ok(Discarded == UNSET, "D3DKMTReclaimAllocations: a result %#x after the refusal\n", Discarded);
+}
+
 /* An offer succeeds only for an allocation that is not offered */
 static ULONG TakeState(const OFFER_FIXTURE *Fixture)
 {
@@ -189,6 +205,8 @@ static BOOL TestAdapter(D3DKMT_HANDLE Adapter)
         if (CreateMemory(&Fixture, 0) && CreateMemory(&Fixture, 1))
         {
             TestStates(&Fixture);
+            TestOldReclaim(&Fixture);
+            ok(TakeState(&Fixture) == 0, "D3DKMTReclaimAllocations changed a state\n");
             Tested = TRUE;
         }
         if (Fixture.Count)
