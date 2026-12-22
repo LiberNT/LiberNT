@@ -408,6 +408,21 @@ static WCHAR *taskdialog_gettext(struct taskdialog_info *dialog_info, BOOL user_
     return ret;
 }
 
+#ifdef __LIBERNT__
+static void taskdialog_set_title(struct taskdialog_info *dialog_info)
+{
+    const WCHAR *title = dialog_info->taskconfig->pszWindowTitle;
+    WCHAR *text = title ? taskdialog_gettext(dialog_info, TRUE, title) : NULL;
+    WCHAR path[MAX_PATH];
+
+    if (text)
+        SetWindowTextW(dialog_info->hwnd, text);
+    else
+        SetWindowTextW(dialog_info->hwnd, taskdialog_get_exe_name(path, ARRAY_SIZE(path)));
+    Free(text);
+}
+#endif
+
 static BOOL taskdialog_hyperlink_enabled(struct taskdialog_info *dialog_info)
 {
     return dialog_info->taskconfig->dwFlags & TDF_ENABLE_HYPERLINKS;
@@ -1634,6 +1649,9 @@ static INT_PTR CALLBACK taskdialog_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             dialog_info->taskconfig = (const TASKDIALOGCONFIG *)lParam;
             taskdialog_destroy(dialog_info);
             taskdialog_init(dialog_info, hwnd);
+#ifdef __LIBERNT__
+            taskdialog_set_title(dialog_info);
+#endif
             taskdialog_notify(dialog_info, TDN_DIALOG_CONSTRUCTED, 0, 0);
             /* Default radio button click notification is sent before TDN_NAVIGATED */
             taskdialog_check_default_radio_buttons(dialog_info);

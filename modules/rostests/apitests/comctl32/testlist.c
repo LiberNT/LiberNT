@@ -50,6 +50,7 @@ extern void func_DialogButtonHeight(void);
 extern void func_TaskDialogCloseButton(void);
 extern void func_TaskDialogCopy(void);
 extern void func_TaskDialogExpando(void);
+extern void func_TaskDialogNavigate(void);
 extern void func_TaskDialogFont(void);
 extern void func_TaskDialogTitle(void);
 extern void func_TreeViewItemOffset(void);
@@ -114,6 +115,7 @@ const struct test winetest_testlist[] =
     { "TaskDialogCloseButton", func_TaskDialogCloseButton },
     { "TaskDialogCopy", func_TaskDialogCopy },
     { "TaskDialogExpando", func_TaskDialogExpando },
+    { "TaskDialogNavigate", func_TaskDialogNavigate },
     { "TaskDialogFont", func_TaskDialogFont },
     { "TaskDialogTitle", func_TaskDialogTitle },
     { "TreeViewItemOffset", func_TreeViewItemOffset },

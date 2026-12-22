@@ -43,6 +43,7 @@ list(APPEND SOURCE
     TaskDialogCloseButton.c
     TaskDialogCopy.c
     TaskDialogExpando.c
+    TaskDialogNavigate.c
     TaskDialogFont.c
     TaskDialogTitle.c
     TreeViewItemOffset.c
