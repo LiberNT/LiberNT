@@ -20,6 +20,7 @@
 #include <semaphore.h>
 
 VOID IopReinitializeLoadedDrivers(VOID) __attribute__((weak));
+NTSTATUS NTAPI NtSerializeBoot(VOID) __attribute__((weak));
 
 static struct _DEVICE_NODE RootNode;
 static DEVICE_OBJECT RootDevice;
@@ -29,7 +30,13 @@ LIST_ENTRY IopDeviceActionRequestList = { &IopDeviceActionRequestList, &IopDevic
 
 static int Loads, Enumerations, LoadsAtEnumeration = -1, Unanswered, LateCalls, AgainCalls, OtherCalls;
 static ULONG AgainCounts[4];
-static BOOLEAN Overlap;
+static BOOLEAN Overlap, HasTcb;
+static KPROCESSOR_MODE PreviousMode = KernelMode;
+
+const LUID SeTcbPrivilege = { SE_TCB_PRIVILEGE, 0 };
+
+KPROCESSOR_MODE NTAPI KeGetPreviousMode(VOID) { return PreviousMode; }
+BOOLEAN NTAPI SeSinglePrivilegeCheck(LUID Privilege, KPROCESSOR_MODE Mode) { return HasTcb; }
 
 NTSTATUS ZwOpenKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
 {
@@ -221,6 +228,10 @@ int main(void)
     Late.Object.DriverExtension = (PDRIVER_EXTENSION)&Late.Extension;
     IoRegisterDriverReinitialization(&Early.Object, EarlyRoutine, NULL);
 
+    HOST_CHECK_MSG(NtSerializeBoot, "there is no way to wait for the devices");
+    if (NtSerializeBoot)
+        HOST_CHECK(NtSerializeBoot() == STATUS_UNSUCCESSFUL && HostWaitCalls == 0);
+
     /* No pool is left when the boot thread queues the start */
     IopInitializeSystemDrivers();
     HostPoolFailAfter = -1;
@@ -228,6 +239,17 @@ int main(void)
     HOST_CHECK_MSG(HostWaitCalls == 0 && Unanswered == 0, "the boot waits for the devices");
     HOST_CHECK_MSG(Enumerations == 0 && !IopSystemDriversInitialized, "the devices start in the boot thread");
 
+    if (NtSerializeBoot)
+    {
+        PreviousMode = UserMode;
+        HOST_CHECK(NtSerializeBoot() == STATUS_PRIVILEGE_NOT_HELD);
+        HOST_CHECK(Enumerations == 0 && Unanswered == 0);
+        HasTcb = TRUE;
+        HOST_CHECK(NtSerializeBoot() == STATUS_SUCCESS);
+        HOST_CHECK_MSG(Enumerations != 0 && IopSystemDriversInitialized, "the wait ends before the devices have started");
+        HOST_CHECK(NtSerializeBoot() == STATUS_SUCCESS && Unanswered == 0);
+        PreviousMode = KernelMode;
+    }
     HostRunWorkItems();
     HOST_CHECK_MSG(LoadsAtEnumeration == 1, "the devices start before the system start drivers are loaded, or never");
     HOST_CHECK_MSG(Unanswered == 0, "a routine waits for a device action that nobody runs");
