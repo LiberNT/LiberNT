@@ -1,116 +1,64 @@
 /*
  * PROJECT:     LiberNT SMB client engine
- * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     The B1 policy: signing, guest and NTLM as one pure decision (plan B1,
- *              A5.2 step 6), and the registry values that feed it
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     What the administrator allows for a server: unsigned sessions and guest logons
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
- *
- * The decision (SmbcPolicyDecide) is plain C over plain values: the host compiles this
- * file with SMBC_POLICY_HOST_TEST defined and runs the table of cases in
- * policy_test.c. The Windows part below reads the policy and the per-server switches:
- *   HKLM\SOFTWARE\LiberNT\SmbClient\Policy      RequireSecuritySignature, AllowInsecureGuestAuth,
- *                                                NtlmV2Only (REG_DWORD, absent = the default)
- *   HKLM\SOFTWARE\LiberNT\SmbClient\Servers\<server>   SigningRequired, AllowGuest (REG_DWORD)
- * Order of the lookup the decision ends: stored record > the prompt > guest, and guest only when
- * the server's switch allows it or the user chose it under a policy that allows it.
  */
-#include <stddef.h>
-#include "policy.h"
-
-int
-SmbcPolicyDecide(const SMBC_POLICY_INPUT *In, SMBC_POLICY_DECISION *Out)
-{
-    if (In == NULL || Out == NULL)
-        return -1;
-    if (In->PromptResult < SMBC_PROMPT_NONE || In->PromptResult > SMBC_PROMPT_GUEST)
-        return -1;
-    if (In->PromptResult == SMBC_PROMPT_ANSWERED && !In->HaveCredentials)
-        return -1;
-    if (In->PromptResult == SMBC_PROMPT_GUEST && In->HaveCredentials)
-        return -1;
-
-    /* signing: the server's switch, else the policy, else required */
-    if (In->ServerSign >= 0)
-        Out->Sign = In->ServerSign != 0;
-    else if (In->PolicySign >= 0)
-        Out->Sign = In->PolicySign != 0;
-    else
-        Out->Sign = In->ConfigSign != 0;
-
-    /* NTLMv2 is the only dialect this client speaks; there is no NTLMv1 or LM path to refuse */
-    Out->UseNtlmV2 = 1;
-
-    Out->UseCredentials = 0;
-    Out->AllowGuest = 0;
-    Out->Deny = SMBC_POLICY_STATUS_SUCCESS;
-
-    if (In->HaveCredentials)
-    {
-        Out->UseCredentials = 1;   /* a record, the prompt or the file: never guest behind a user's back */
-    }
-    else if (In->ServerGuest || (In->PolicyGuest && In->PromptResult == SMBC_PROMPT_GUEST))
-    {
-        Out->AllowGuest = 1;
-    }
-    else if (In->PromptResult == SMBC_PROMPT_CANCELLED)
-    {
-        Out->Deny = SMBC_POLICY_STATUS_CANCELLED;
-    }
-    else if (In->PromptResult == SMBC_PROMPT_GUEST)
-    {
-        Out->Deny = SMBC_POLICY_STATUS_NETWORK_ACCESS_DENIED; /* guest was asked for and refused */
-    }
-    else
-    {
-        Out->Deny = SMBC_POLICY_STATUS_LOGON_FAILURE;         /* credentials required */
-    }
-    return 0;
-}
-
-#ifndef SMBC_POLICY_HOST_TEST
-/* ---- the registry values the decision is fed with --------------------------------------------- */
-
 #include <windows.h>
 #include <stdio.h>
+
 #include "smbc.h"
+#include "servers.h"
 
-#define SMBC_POLICY_KEY   L"SOFTWARE\\LiberNT\\SmbClient\\Policy"
-#define SMBC_SERVERS_KEY  L"SOFTWARE\\LiberNT\\SmbClient\\Servers\\"
-
-/* one REG_DWORD, or Default when the value is absent */
-static int
-SmbcPolicyValue(HKEY Root, PCWSTR SubKey, PCWSTR Name, int Default)
+/* the group policy and the setting of Windows, in the order in which they count */
+static const PCWSTR g_PolicyKeys[] =
 {
-    HKEY Key;
-    DWORD Type, Data = 0, Size = sizeof(Data);
-    int Result = Default;
+    L"SOFTWARE\\Policies\\Microsoft\\Windows\\LanmanWorkstation",
+    L"SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters",
+};
 
-    if (RegOpenKeyExW(Root, SubKey, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
-        return Default;
-    if (RegQueryValueExW(Key, Name, NULL, &Type, (LPBYTE)&Data, &Size) == ERROR_SUCCESS &&
-        Type == REG_DWORD && Size == sizeof(Data))
-        Result = Data != 0;
+static BOOL
+SmbcPolicyValue(PCWSTR SubKey, PCWSTR Name, PBOOL Value)
+{
+    DWORD Type, Data, Size = sizeof(Data);
+    BOOL Found;
+    HKEY Key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SubKey, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    Found = RegQueryValueExW(Key, Name, NULL, &Type, (LPBYTE)&Data, &Size) == ERROR_SUCCESS && Type == REG_DWORD &&
+            Size == sizeof(Data);
     RegCloseKey(Key);
-    return Result;
+    if (Found)
+        *Value = Data != 0;
+    return Found;
 }
 
-/* the input of the decision for one server: the policy values, the server's switch and
- * what the lookup found; the caller sets HaveCredentials and PromptResult */
+static BOOL
+SmbcPolicyGlobal(PCWSTR Name, BOOL Default)
+{
+    BOOL Value = Default;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(g_PolicyKeys); i++)
+        if (SmbcPolicyValue(g_PolicyKeys[i], Name, &Value))
+            break;
+    return Value;
+}
+
+/* Windows 11 requires signing and refuses guest logons unless it is told otherwise; the switches of one server
+ * are LiberNT's own */
 VOID
-SmbcPolicyLoad(PCWSTR Server, int ConfigSign, SMBC_POLICY_INPUT *In)
+SmbcPolicyLoad(PCWSTR Server, PSMBC_POLICY Policy)
 {
     WCHAR SubKey[SMBC_MAX_NAME + 64];
+    BOOL Guest = FALSE;
 
-    RtlZeroMemory(In, sizeof(*In));
-    In->ConfigSign = ConfigSign;
-    In->PolicySign = SmbcPolicyValue(HKEY_LOCAL_MACHINE, SMBC_POLICY_KEY, L"RequireSecuritySignature", -1);
-    In->PolicyGuest = SmbcPolicyValue(HKEY_LOCAL_MACHINE, SMBC_POLICY_KEY, L"AllowInsecureGuestAuth", 0);
-    In->NtlmV2Only = SmbcPolicyValue(HKEY_LOCAL_MACHINE, SMBC_POLICY_KEY, L"NtlmV2Only", 1);
-
-    _snwprintf(SubKey, ARRAYSIZE(SubKey) - 1, L"%s%s", SMBC_SERVERS_KEY, Server);
+    _snwprintf(SubKey, ARRAYSIZE(SubKey) - 1, SMBC_SERVERS_KEY L"\\%ls", Server);
     SubKey[ARRAYSIZE(SubKey) - 1] = 0;
-    In->ServerSign = SmbcPolicyValue(HKEY_LOCAL_MACHINE, SubKey, L"SigningRequired", -1);
-    In->ServerGuest = SmbcPolicyValue(HKEY_LOCAL_MACHINE, SubKey, L"AllowGuest", 0);
+    if (!SmbcPolicyValue(SubKey, L"SigningRequired", &Policy->Sign))
+        Policy->Sign = SmbcPolicyGlobal(L"RequireSecuritySignature", TRUE);
+    SmbcPolicyValue(SubKey, L"AllowGuest", &Guest);
+    Policy->Guest = Guest || SmbcPolicyGlobal(L"AllowInsecureGuestAuth", FALSE);
+    Policy->GuestUnsigned = Guest || !Policy->Sign;
 }
-
-#endif /* !SMBC_POLICY_HOST_TEST */

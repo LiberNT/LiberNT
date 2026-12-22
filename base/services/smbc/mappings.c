@@ -20,6 +20,8 @@
 #include "mapping_record.h"
 #include "mapping_record_codec.h"
 #include "servers.h" /* SmbcSharesControl: the channel's SHARES command */
+#include "logon.h"
+#include "mappings.h"
 
 #include <lmcons.h>
 #include <lmuse.h>
@@ -32,31 +34,24 @@
 
 /* GLOBALS ******************************************************************/
 
-static CRITICAL_SECTION g_MappingsLock;   /* the table and the registry values */
-static BOOL g_MappingsLockReady;
+static SRWLOCK g_MappingsLock = SRWLOCK_INIT;   /* the table and the registry values */
+static SRWLOCK g_MappingsDeviceLock = SRWLOCK_INIT;
 static HKEY g_MappingsKey;
 static SMBC_MAPPING g_Mappings[SMBC_MAPPING_MAX_RECORDS];
 static HANDLE g_MappingsDevice = INVALID_HANDLE_VALUE;  /* ours, synchronous: WRITE never waits */
 
-/* the lock is initialized by whoever comes first: Restore at start, or a command when the
- * start hook is not applied */
 static
 VOID
 MappingLock(VOID)
 {
-    if (!g_MappingsLockReady)
-    {
-        InitializeCriticalSection(&g_MappingsLock);
-        g_MappingsLockReady = TRUE;
-    }
-    EnterCriticalSection(&g_MappingsLock);
+    AcquireSRWLockExclusive(&g_MappingsLock);
 }
 
 static
 VOID
 MappingUnlock(VOID)
 {
-    LeaveCriticalSection(&g_MappingsLock);
+    ReleaseSRWLockExclusive(&g_MappingsLock);
 }
 
 /* the table **************************************************************************************/
@@ -461,15 +456,15 @@ MappingComplete(ULONGLONG Xid, const VOID *Data, ULONG DataLength)
     DWORD Written = 0;
     BOOL Ok;
 
+    AcquireSRWLockExclusive(&g_MappingsDeviceLock);
     if (g_MappingsDevice == INVALID_HANDLE_VALUE)
-    {
         g_MappingsDevice = CreateFileW(SMB2_RDR_USER_DEVICE_NAME, GENERIC_READ | GENERIC_WRITE,
                                        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-        if (g_MappingsDevice == INVALID_HANDLE_VALUE)
-        {
-            SmbcLog("smbc: mappings: cannot open %s, error %lu\n", SMB2_RDR_USER_DEVICE_NAME_A, GetLastError());
-            return FALSE;
-        }
+    ReleaseSRWLockExclusive(&g_MappingsDeviceLock);
+    if (g_MappingsDevice == INVALID_HANDLE_VALUE)
+    {
+        SmbcLog("smbc: mappings: cannot open %s, error %lu\n", SMB2_RDR_USER_DEVICE_NAME_A, GetLastError());
+        return FALSE;
     }
 
     Buffer = malloc(sizeof(SMB2_COMPLETION) + DataLength);
@@ -509,6 +504,46 @@ MappingFormatStatus(WCHAR *Reply, ULONG ReplyChars, DWORD Error)
     return (ULONG)Length + 1;
 }
 
+static
+DWORD
+MappingWin32Error(NTSTATUS Status)
+{
+    return Status == (NTSTATUS)SMBC_STATUS_BAD_USER_NAME ? ERROR_BAD_USERNAME : RtlNtStatusToDosError(Status);
+}
+
+BOOL
+SmbcMappingsIsSlow(const UCHAR *Data, ULONG Length)
+{
+    static const PCWSTR Commands[] = { SMBC_LOGON_COMMAND, L"SHARES|" };
+    ULONG i, Bytes;
+
+    for (i = 0; i < ARRAYSIZE(Commands); i++)
+    {
+        Bytes = (ULONG)wcslen(Commands[i]) * sizeof(WCHAR);
+        if (Length > Bytes && memcmp(Data, Commands[i], Bytes) == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+BOOL
+SmbcMappingsUseServer(PCWSTR Server, const LUID *LogonId)
+{
+    ULONGLONG Owner = (ULONGLONG)LogonId->LowPart | ((ULONGLONG)LogonId->HighPart << 32);
+    size_t Length = wcslen(Server);
+    BOOL Used = FALSE;
+    ULONG Index;
+
+    MappingLock();
+    MappingLoadAll();
+    for (Index = 0; Index < SMBC_MAPPING_MAX_RECORDS && !Used; Index++)
+        Used = !MappingIsFree(Index) && g_Mappings[Index].LogonId == Owner &&
+               _wcsnicmp(g_Mappings[Index].Remote + 2, Server, Length) == 0 &&
+               g_Mappings[Index].Remote[2 + Length] == L'\\';
+    MappingUnlock();
+    return Used;
+}
+
 /* the ECHO hook: TRUE when the payload was a control command and its reply was completed;
  * FALSE leaves it to the channel's plain echo */
 BOOL
@@ -526,6 +561,14 @@ SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data)
     CopyMemory(Request, Data, Length);
     Request[Length / sizeof(WCHAR) - 1] = 0;
 
+    if (SmbcLogonIsCommand(Request))
+    {
+        Fields[0] = L"LOGON";
+        ReplyChars = MappingFormatStatus(Reply, ARRAYSIZE(Reply),
+                                         MappingWin32Error(SmbcLogonCommand(&Upcall->LogonId, Request)));
+        SecureZeroMemory(Request, sizeof(Request));
+        goto finish;
+    }
     Count = SmbcCtlSplit(Request, Fields, ARRAYSIZE(Fields));
     if (Count == 0)
         return FALSE;
@@ -535,7 +578,7 @@ SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data)
     {
         /* the server's shares as the caller's session knows the server (smbc_console.c), not
          * under the mapping lock: the enumeration takes seconds */
-        ReplyChars = SmbcSharesControl(Fields[1], Reply, ARRAYSIZE(Reply));
+        ReplyChars = SmbcSharesControl(&Upcall->LogonId, Fields[1], Reply, ARRAYSIZE(Reply));
         goto finish;
     }
     if (!IsMap && !IsUnmap && _wcsicmp(Fields[0], SMBC_CTL_CMD_GET) != 0 &&

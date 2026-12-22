@@ -15,9 +15,9 @@
 /* one command and its reply; Reply (ReplySize characters) gets the engine's text, NUL-terminated,
  * *ReplyChars its length with the NUL. NO_ERROR or a Win32 error: ERROR_NO_NETWORK when the
  * redirector is not loaded or the engine is not attached, the driver's error when the IOCTL fails. */
-static
+static inline
 DWORD
-SmbcCtlExecute(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PULONG ReplyChars)
+SmbcCtlExecuteWait(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PULONG ReplyChars, ULONG TimeoutMs)
 {
     SMBC_CTL_VERSION_QUERY VersionQuery;
     SMBC_CTL_VERSION_INFO VersionInfo;
@@ -68,7 +68,7 @@ SmbcCtlExecute(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PULONG ReplyChars)
 
     EchoRequest = (SMBC_CTL_ECHO_REQUEST *)Buffer;
     EchoRequest->Size = sizeof(SMBC_CTL_ECHO_REQUEST) + (RequestChars + 1) * sizeof(WCHAR);
-    EchoRequest->TimeoutMs = SMBC_CTL_TIMEOUT_MS;
+    EchoRequest->TimeoutMs = TimeoutMs;
     EchoRequest->PayloadLength = (RequestChars + 1) * sizeof(WCHAR);
     EchoRequest->Reserved = 0;
     CopyMemory(EchoRequest + 1, Request, EchoRequest->PayloadLength);
@@ -77,6 +77,7 @@ SmbcCtlExecute(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PULONG ReplyChars)
     {
         Error = GetLastError();
         CloseHandle(Device);
+        SecureZeroMemory(Buffer, sizeof(Buffer));
         return Error;
     }
     CloseHandle(Device);
@@ -94,7 +95,15 @@ SmbcCtlExecute(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PULONG ReplyChars)
     wcsncpy(Reply, Payload, ReplySize - 1);
     Reply[ReplySize - 1] = 0;
     *ReplyChars = (ULONG)wcslen(Reply) + 1;
+    SecureZeroMemory(Buffer, sizeof(Buffer));
     return NO_ERROR;
+}
+
+static inline
+DWORD
+SmbcCtlExecute(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PULONG ReplyChars)
+{
+    return SmbcCtlExecuteWait(Request, Reply, ReplySize, ReplyChars, SMBC_CTL_TIMEOUT_MS);
 }
 
 #endif /* _MAPPING_CLIENT_H_ */

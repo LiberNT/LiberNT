@@ -319,6 +319,7 @@ void smb2_set_workstation(struct smb2_context *Ctx, const char *Name) { }
 void smb2_set_user(struct smb2_context *Ctx, const char *Name) { }
 void smb2_set_password(struct smb2_context *Ctx, const char *Password) { }
 void smb2_set_domain(struct smb2_context *Ctx, const char *Domain) { }
+int smb2_is_guest(struct smb2_context *Ctx) { return 0; }
 int smb2_select_tree_id(struct smb2_context *Ctx, uint32_t Tree) { Ctx->Tree = Tree; return 0; }
 void smb2_free_pdu(struct smb2_context *Ctx, struct smb2_pdu *Unsent) { free(Unsent); Pdus--; }
 uint64_t smb2_get_pdu_message_id(struct smb2_context *Ctx, struct smb2_pdu *Queued) { return Queued->Id; }
@@ -422,7 +423,7 @@ struct smb2_pdu *smb2_cmd_cancel_async(struct smb2_context *Ctx, uint64_t Id, sm
 
 static NTSTATUS ConnectStatus;
 
-NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, DWORD WaitMs)
+NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs)
 {
     if (Session->Connected)
         return SMBC_STATUS_SUCCESS;
@@ -433,7 +434,6 @@ NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, DWORD WaitMs)
     return SmbcConnectionStart(Session);
 }
 
-int SmbcCredsSessionConflict(PSMBC_SESSION Session) { return 0; }
 
 /* ---- the driver ---- */
 

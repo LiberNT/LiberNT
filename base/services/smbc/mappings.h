@@ -13,6 +13,12 @@
  * and its reply was completed; FALSE leaves the payload to the plain echo */
 BOOL SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data);
 
+/* the commands that talk to a server, which the reader loop leaves to a worker */
+BOOL SmbcMappingsIsSlow(const UCHAR *Data, ULONG Length);
+
+/* the logon session has a mapping to a share of the server */
+BOOL SmbcMappingsUseServer(PCWSTR Server, const LUID *LogonId);
+
 /* service start: the symlink of every letter record is defined again */
 VOID SmbcMappingsRestore(VOID);
 

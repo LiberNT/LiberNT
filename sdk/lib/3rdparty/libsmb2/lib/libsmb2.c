@@ -933,6 +933,12 @@ static void smb2_create_signing_key(struct smb2_context *smb2)
         }
 }
 
+int
+smb2_is_guest(struct smb2_context *smb2)
+{
+        return smb2->guest;
+}
+
 static void
 session_setup_cb(struct smb2_context *smb2, int status,
                  void *command_data, void *private_data)
@@ -971,6 +977,17 @@ session_setup_cb(struct smb2_context *smb2, int status,
                                 status, nterror_to_str(status));
                 c_data->cb(smb2, -nterror_to_errno(status), NULL,
                                 c_data->cb_data);
+                free_c_data(smb2, c_data);
+                return;
+        }
+
+        /* MS-SMB2 3.2.5.3.1: a guest session has no key to sign with */
+        smb2->guest = !!(rep->session_flags & SMB2_SESSION_FLAG_IS_GUEST);
+        if (smb2->guest && smb2->sign) {
+                smb2_close_context(smb2);
+                smb2_set_nterror(smb2, (int)0xC05D0002, "The server logged the "
+                                 "user on as a guest, which signing excludes");
+                c_data->cb(smb2, -EACCES, NULL, c_data->cb_data);
                 free_c_data(smb2, c_data);
                 return;
         }

@@ -2061,8 +2061,10 @@ static DWORD wnet_use_connection( struct use_connection_context *ctxt )
         netres.lpLocalName = letter;
     }
 
+#ifndef __LIBERNT__
     if (ctxt->flags & CONNECT_INTERACTIVE)
         return ERROR_BAD_NET_NAME;
+#endif
 
 #ifdef __LIBERNT__
     if (ctxt->accessname && ctxt->buffer_size && !*ctxt->buffer_size)

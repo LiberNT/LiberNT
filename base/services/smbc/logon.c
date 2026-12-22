@@ -1,0 +1,213 @@
+/*
+ * PROJECT:     LiberNT SMB client engine
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Which account a session logs on with, and what its caller is told when the server refuses it
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ *
+ * The engine never asks anybody: a refused logon is the answer of the open that needed it. Whoever has a user in
+ * front of it (the network provider, the shell) asks and offers the account with the LOGON command.
+ */
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+
+#include "smbc.h"
+#include "servers.h"
+#include "logon.h"
+#include "mappings.h"
+
+#define SMBC_REFUSED_MS 30000
+
+BOOL
+SmbcLogonRefused(NTSTATUS Status)
+{
+    switch ((ULONG)Status)
+    {
+    case SMBC_STATUS_ACCESS_DENIED:
+    case SMBC_STATUS_LOGON_FAILURE:
+    case SMBC_STATUS_GUEST_BLOCKED:
+    case SMBC_STATUS_GUEST_BLOCKED_SIGNING:
+    case 0xC0000064: /* STATUS_NO_SUCH_USER */
+    case 0xC000006A: /* STATUS_WRONG_PASSWORD */
+    case 0xC000006E: /* STATUS_ACCOUNT_RESTRICTION */
+    case 0xC000006F: /* STATUS_INVALID_LOGON_HOURS */
+    case 0xC0000070: /* STATUS_INVALID_WORKSTATION */
+    case 0xC0000071: /* STATUS_PASSWORD_EXPIRED */
+    case 0xC0000072: /* STATUS_ACCOUNT_DISABLED */
+    case 0xC000015B: /* STATUS_LOGON_TYPE_NOT_GRANTED */
+    case 0xC0000193: /* STATUS_ACCOUNT_EXPIRED */
+    case 0xC0000224: /* STATUS_PASSWORD_MUST_CHANGE */
+    case 0xC0000234: /* STATUS_ACCOUNT_LOCKED_OUT */
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static BOOL
+SmbcLogonSameUser(const SMBC_CRED_RECORD *First, const SMBC_CRED_RECORD *Second)
+{
+    return _stricmp(First->User, Second->User) == 0 && _stricmp(First->Domain, Second->Domain) == 0;
+}
+
+static BOOL
+SmbcLogonSameAccount(const SMBC_CRED_RECORD *First, const SMBC_CRED_RECORD *Second)
+{
+    return SmbcLogonSameUser(First, Second) &&
+           strcmp((const char *)First->Password, (const char *)Second->Password) == 0;
+}
+
+static NTSTATUS
+SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitMs)
+{
+    CHAR Target[SMBC_MAX_NAME * 3 + 1];
+    WCHAR Address[SMBC_SERVER_NAME_MAX], Peer[INET6_ADDRSTRLEN];
+    SMBC_POLICY Policy;
+    BOOL Sign;
+    NTSTATUS Status;
+
+    if (!SmbcServersAddress(Session->Server, Address, ARRAYSIZE(Address)))
+        lstrcpynW(Address, Session->Server, ARRAYSIZE(Address));
+    if (WideCharToMultiByte(CP_UTF8, 0, Address, -1, Target, sizeof(Target), NULL, NULL) == 0)
+        return SMBC_STATUS_INVALID_PARAMETER;
+    SmbcPolicyLoad(Session->Server, &Policy);
+    Sign = Policy.Sign;
+    Status = SmbcConnectionOpen(Session, Target, Account, Sign, WaitMs);
+    if (Status == (NTSTATUS)SMBC_STATUS_GUEST_BLOCKED && Policy.Guest)
+    {
+        if (!Policy.GuestUnsigned)
+            return SMBC_STATUS_GUEST_BLOCKED_SIGNING;
+        Sign = FALSE;
+        Status = SmbcConnectionOpen(Session, Target, Account, Sign, WaitMs);
+    }
+    if (Status == SMBC_STATUS_SUCCESS && Session->Guest && !Policy.Guest)
+    {
+        SmbcConnectionDrop(Session, "the server took the logon as a guest");
+        Status = SMBC_STATUS_GUEST_BLOCKED;
+    }
+    if (Status != SMBC_STATUS_SUCCESS)
+        return Status;
+    if (Account != &Session->Cred)
+        Session->Cred = *Account;
+    Session->HaveCred = TRUE;
+    Session->Sign = Sign;
+    SmbcConnectionPeer(Session, Peer, ARRAYSIZE(Peer));
+    SmbcServersRemember(Session->Server, Peer[0] ? Peer : NULL, L"connect", NULL);
+    SmbcLog("smbc: %S: logged on as %s%s, signing %s\n", Session->Server,
+            Account->User[0] ? Account->User : "anonymous", Session->Guest ? " (guest)" : "", Sign ? "on" : "off");
+    return Status;
+}
+
+/* Offered is the account of a LOGON command, NULL for every other connect: then the account the session had, the
+ * one the user saved for the server, or the user's own name decides. An account that was just refused is not sent
+ * again and again: a server locks an account after a few wrong passwords. */
+NTSTATUS
+SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs)
+{
+    SMBC_CRED_RECORD Account;
+    NTSTATUS Status;
+
+    assert(!Session->Connected);
+    SmbcResolveServer(Session->Server);
+    if (Offered != NULL)
+        return SmbcLogonTry(Session, Offered, WaitMs);
+    if (Session->HaveCred)
+    {
+        Status = SmbcLogonTry(Session, &Session->Cred, WaitMs);
+        if (!SmbcLogonRefused(Status))
+            return Status;
+        SecureZeroMemory(&Session->Cred, sizeof(Session->Cred));
+        Session->HaveCred = FALSE;
+    }
+    if (!SmbcStoreFind(&Session->LogonId, Session->Server, &Account))
+        SmbcStoreOwnAccount(&Session->LogonId, Session->Server, &Account);
+    if (GetTickCount64() < Session->RefusedUntil && SmbcLogonSameAccount(&Account, &Session->Refused))
+        Status = Session->RefusedStatus;
+    else
+    {
+        Status = SmbcLogonTry(Session, &Account, WaitMs);
+        Session->RefusedUntil = 0;
+        if (SmbcLogonRefused(Status))
+        {
+            Session->Refused = Account;
+            Session->RefusedStatus = Status;
+            Session->RefusedUntil = GetTickCount64() + SMBC_REFUSED_MS;
+        }
+    }
+    SecureZeroMemory(&Account, sizeof(Account));
+    return Status;
+}
+
+/* the account the command names; what it leaves out comes from the user's own name or from the saved password */
+static NTSTATUS
+SmbcLogonAccount(const SMBC_LOGON *Logon, const LUID *LogonId, SMBC_CRED_RECORD *Account)
+{
+    SMBC_CRED_RECORD Known;
+    NTSTATUS Status = SMBC_STATUS_SUCCESS;
+
+    if (!SmbcStoreSetRecord(Logon->Server, Logon->HaveUser ? Logon->User : L"-", Logon->Password,
+                            (int)wcslen(Logon->Password), Account))
+        return SMBC_STATUS_BAD_USER_NAME;
+    if (!Logon->HaveUser)
+    {
+        SmbcStoreOwnAccount(LogonId, Logon->Server, &Known);
+        strcpy(Account->User, Known.User);
+    }
+    if (!Logon->HavePassword)
+    {
+        if (SmbcStoreFind(LogonId, Logon->Server, &Known) && SmbcLogonSameUser(&Known, Account))
+            memcpy(Account->Password, Known.Password, sizeof(Account->Password));
+        else
+            Status = SMBC_STATUS_LOGON_FAILURE;
+    }
+    SecureZeroMemory(&Known, sizeof(Known));
+    return Status;
+}
+
+/* A server gets one account from a logon session at a time. The account changes as long as nothing uses the old
+ * one: an open file or a mapped share does. */
+NTSTATUS
+SmbcLogonCommand(const LUID *LogonId, PCWSTR Command)
+{
+    SMBC_CRED_RECORD Account;
+    PSMBC_SESSION Session;
+    SMBC_LOGON Logon;
+    BOOL Offered;
+    NTSTATUS Status = SMBC_STATUS_INVALID_PARAMETER;
+
+    if (!SmbcLogonDecode(Command, &Logon))
+        goto out;
+    Offered = Logon.HaveUser || Logon.HavePassword;
+    if (Offered && (Status = SmbcLogonAccount(&Logon, LogonId, &Account)) != SMBC_STATUS_SUCCESS)
+        goto out;
+    Session = SmbcSessionAcquire(Logon.Server, LogonId);
+    if (Session == NULL)
+    {
+        Status = SMBC_STATUS_INSUFFICIENT_RESOURCES;
+        goto out;
+    }
+    EnterCriticalSection(&Session->Lock);
+    if (Offered && Session->Connected && !SmbcLogonSameAccount(&Account, &Session->Cred))
+    {
+        if (Session->OpenCount != 0 || SmbcMappingsUseServer(Logon.Server, LogonId))
+        {
+            Status = SmbcLogonSameUser(&Account, &Session->Cred) ? SMBC_STATUS_WRONG_PASSWORD :
+                     SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT;
+            goto leave;
+        }
+        SmbcConnectionDrop(Session, "another account takes its place");
+    }
+    Status = SmbcLinkConnect(Session, Offered ? &Account : NULL, SMBC_LOGON_TIMEOUT_MS / 2);
+leave:
+    LeaveCriticalSection(&Session->Lock);
+    SmbcSessionRelease(Session);
+out:
+    SmbcLog("smbc: LOGON %S -> %08lX\n", Logon.Server, (ULONG)Status);
+    SecureZeroMemory(&Logon, sizeof(Logon));
+    SecureZeroMemory(&Account, sizeof(Account));
+    return Status;
+}

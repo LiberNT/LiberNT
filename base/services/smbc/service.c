@@ -201,13 +201,19 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
     SmbcLog("smbc: handling xid %I64u op %lu\n", Upcall->Xid, Upcall->Opcode);
     switch (Upcall->Opcode)
     {
+    case SMB2_OP_ECHO:
+        memcpy(Buffer, Record + Upcall->Data.Offset, min(Upcall->Data.Length, Capacity));
+        SmbcMappingsControl(Upcall, Buffer);
+        SecureZeroMemory(Record + Upcall->Data.Offset, Upcall->Data.Length);
+        free(Buffer);
+        return;
     case SMB2_OP_CONNECT:
     {
         Status = SmbcEngineConnect(Upcall, (PSMB2_CONNECT_RESULT)Buffer);
         if (Status == SMBC_STATUS_SUCCESS)
             DataLength = sizeof(SMB2_CONNECT_RESULT);
-        _snprintf(Text, sizeof(Text) - 1, "connect %.*S %s", Upcall->Server.Length / 2,
-                  (PCWSTR)(Record + Upcall->Server.Offset), SmbcCredsLastReason()); /* lane C: why the CONNECT ended as it did */
+        _snprintf(Text, sizeof(Text) - 1, "connect %.*S", Upcall->Server.Length / 2,
+                  (PCWSTR)(Record + Upcall->Server.Offset));
         break;
     }
     case SMB2_OP_CREATE:
@@ -354,7 +360,8 @@ EngineLoop(VOID)
             continue;
         }
 
-        if (Upcall->Opcode == SMB2_OP_ECHO)
+        if (Upcall->Opcode == SMB2_OP_ECHO &&
+            !SmbcMappingsIsSlow(UpcallBuffer + Upcall->Data.Offset, Upcall->Data.Length))
         {
             PUCHAR Payload = UpcallBuffer + Upcall->Data.Offset;
             ULONG Length = Upcall->Data.Length;
@@ -384,6 +391,8 @@ EngineLoop(VOID)
             if (Work->Upcall != NULL)
             {
                 memcpy(Work->Upcall, UpcallBuffer, Returned);
+                if (Upcall->Opcode == SMB2_OP_ECHO)
+                    SecureZeroMemory(UpcallBuffer + Upcall->Data.Offset, Upcall->Data.Length);
                 InterlockedIncrement(&g_Workers);
                 Thread = CreateThread(NULL, 0, SmbcWorker, Work, 0, NULL);
                 if (Thread != NULL)
@@ -464,7 +473,6 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
     if (!SmbcEngineStart())
         goto out;
     SmbcDiscoveryStart();
-    SmbcCredsStart();   /* lane C: the records the command line left pending */
     SmbcLinkStart();   /* lane C: the interface change notifications */
     SmbcPowerStart();  /* lane C: SERVICE_ACCEPT_POWEREVENT and the sleep watcher */
 
@@ -559,10 +567,6 @@ int main(int argc, char **argv)
     };
     int Result;
 
-    int Rc;
-
-    if (argc > 1 && (Rc = SmbcCredCli(argc, argv)) >= 0) /* lane C: --cred-add / --cred-del / --cred-list */
-        return Rc;
     if (argc > 1 && strcmp(argv[1], "--status") == 0)
         return SmbcStatus();
     if (argc > 1 && SmbcServersConsole(argc, argv, &Result))

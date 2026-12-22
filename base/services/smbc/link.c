@@ -38,24 +38,28 @@ SmbcLinkUnreachable(NTSTATUS Status)
 }
 
 /* A server that was just found unreachable is not tried again for a moment: the callers that queued behind the
- * attempt get its answer instead of waiting out one of their own each */
+ * attempt get its answer instead of waiting out one of their own each. A user who offers an account is not made to
+ * wait. */
 NTSTATUS
-SmbcLinkConnect(PSMBC_SESSION Session, DWORD WaitMs)
+SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs)
 {
     NTSTATUS Status;
 
     if (Session->Connected)
         return SMBC_STATUS_SUCCESS;
-    if (GetTickCount64() < Session->RetryAt)
+    if (Offered == NULL && GetTickCount64() < Session->RetryAt)
         return Session->ConnectStatus;
     InterlockedExchange(&Session->ConnectState, SMBC_CONNECT_RUNNING);
     Status = InterlockedCompareExchange(&g_Stopping, 0, 0) != 0 ? SMBC_STATUS_CONNECTION_DISCONNECTED :
-             SmbcCredsConnect(Session, WaitMs);
+             SmbcLogonConnect(Session, Offered, WaitMs);
     if (InterlockedExchange(&Session->ConnectState, SMBC_CONNECT_IDLE) == SMBC_CONNECT_ABORTED)
     {
         SmbcConnectionDrop(Session, "the connect was given up");
         return SMBC_STATUS_CONNECTION_DISCONNECTED;
     }
+    if (Status == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT || Status == (NTSTATUS)SMBC_STATUS_CONNECTION_REFUSED ||
+        Status == (NTSTATUS)SMBC_STATUS_NETWORK_UNREACHABLE)
+        Status = SMBC_STATUS_BAD_NETWORK_PATH;
     Session->ConnectStatus = Status;
     Session->RetryAt = 0;
     if (!SmbcLinkUnreachable(Status))

@@ -76,6 +76,7 @@ SmbcSessionRelease(PSMBC_SESSION Session)
     DeleteCriticalSection(&Session->Lock);
     free(Session->Trees);
     SecureZeroMemory(&Session->Cred, sizeof(Session->Cred));
+    SecureZeroMemory(&Session->Refused, sizeof(Session->Refused));
     free(Session);
 }
 
