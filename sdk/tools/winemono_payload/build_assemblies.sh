@@ -46,6 +46,7 @@ if [ ! -d "$P/.git" ]; then
     git -C "$P" apply "$HERE/patches/wpf-seekable-parts.patch"
 fi
 mkdir -p "$W/winrt" && cp "$HERE"/winrt/* "$W/winrt/"
+printf '\0\0\0\0\0\0\0\0\004\0\0\0\0\0\0\0' > "$W/winrt/ecma.pub"
 mkdir -p "$W/tlbgen" && cp "$HERE"/tlbgen/* "$W/tlbgen/"
 curl -sSL -o "$W/resx2srid.cs" https://raw.githubusercontent.com/wine-mono/wine-mono/wine-mono-11.3.0/tools/resx2srid/resx2srid.cs
 mkdir -p "$W/msi" && 7zz x -y -o"$W/msi" "$MSI" >/dev/null
