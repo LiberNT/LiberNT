@@ -48,8 +48,16 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     HDC WindowDc, MemDc;
     HBITMAP Bitmap, Old;
     DWORD *Bits = NULL;
-    BOOL Result = FALSE;
+    BOOL Result = FALSE, Composed = FALSE;
+    RECT Rect = { 0 };
 
+    /* DWM draws the caption of a composed window, only the screen shows it. */
+    if (SUCCEEDED(DwmIsCompositionEnabled(&Composed)) && Composed)
+    {
+        GetWindowRect(Window, &Rect);
+        DwmFlush();
+        DwmFlush();
+    }
     ZeroMemory(&Info, sizeof(Info));
     Info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     Info.bmiHeader.biWidth = CAPTURE_WIDTH;
@@ -58,13 +66,13 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     Info.bmiHeader.biBitCount = 32;
     Info.bmiHeader.biCompression = BI_RGB;
 
-    WindowDc = GetWindowDC(Window);
+    WindowDc = Composed ? GetDC(NULL) : GetWindowDC(Window);
     MemDc = CreateCompatibleDC(WindowDc);
     Bitmap = CreateDIBSection(WindowDc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
     if (WindowDc && MemDc && Bitmap)
     {
         Old = SelectObject(MemDc, Bitmap);
-        Result = BitBlt(MemDc, 0, 0, CAPTURE_WIDTH, Height, WindowDc, 0, 0, SRCCOPY);
+        Result = BitBlt(MemDc, 0, 0, CAPTURE_WIDTH, Height, WindowDc, Rect.left, Rect.top, SRCCOPY);
         GdiFlush();
         CopyMemory(Pixels, Bits, CAPTURE_WIDTH * Height * sizeof(DWORD));
         SelectObject(MemDc, Old);
@@ -74,7 +82,7 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     if (MemDc)
         DeleteDC(MemDc);
     if (WindowDc)
-        ReleaseDC(Window, WindowDc);
+        ReleaseDC(Composed ? NULL : Window, WindowDc);
     return Result;
 }
 
