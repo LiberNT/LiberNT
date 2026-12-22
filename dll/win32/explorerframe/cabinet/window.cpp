@@ -763,8 +763,10 @@ CCabinetWindow::ExtendFrame()
     }
     if (m_Aero)
     {
-        margins.cxLeftWidth = margins.cxRightWidth = margins.cyBottomHeight = Scale(CABINET_AERO_BORDER);
-        margins.cyTopHeight = AddressBottom();
+        margins.cxLeftWidth = margins.cxRightWidth = Scale(CABINET_AERO_BORDER);
+        margins.cyBottomHeight = Scale(CABINET_AERO_BORDER) +
+                                 (IsWindowVisible(m_Status) ? Scale(CABINET_AERO_DETAILS) : 0);
+        margins.cyTopHeight = CommandBottom();
         SetPropW(m_hwnd, CABINET_AERO_HEAD_PROP, (HANDLE)(LONG_PTR)AddressBottom());
     }
 
@@ -5642,17 +5644,6 @@ CCabinetWindow::OnNotify(NMHDR *header)
     switch (header->code)
     {
         case NM_CUSTOMDRAW:
-            if (header->hwndFrom == m_AeroBar || header->hwndFrom == m_AeroTools)
-            {
-                NMTBCUSTOMDRAW *draw = (NMTBCUSTOMDRAW *)header;
-
-                if (draw->nmcd.dwDrawStage == CDDS_PREPAINT)
-                    return CDRF_NOTIFYITEMDRAW;
-                if (draw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT)
-                    return CDRF_DODEFAULT;
-                PaintAeroCommand(draw);
-                return CDRF_SKIPDEFAULT;
-            }
             if (header->hwndFrom == m_DetailsList)
             {
                 NMLVCUSTOMDRAW *draw = (NMLVCUSTOMDRAW *)header;
@@ -5801,6 +5792,8 @@ CCabinetWindow::CreateAeroBars()
     m_AeroBar = CreateToolbar(m_hwnd, IDC_CABINET_AEROBAR, NULL, NULL, buttons, _countof(buttons), 0);
     m_AeroTools = CreateToolbar(m_hwnd, IDC_CABINET_AEROTOOLS, NULL, NULL, tools, _countof(tools), 0);
     SetWindowSubclass(m_NavBar, NavBarProc, 3, (DWORD_PTR)this);
+    SetWindowSubclass(m_AeroBar, AeroBarProc, 3, (DWORD_PTR)this);
+    SetWindowSubclass(m_AeroTools, AeroBarProc, 3, (DWORD_PTR)this);
 }
 
 void
@@ -5969,7 +5962,17 @@ CCabinetWindow::PaintAero(HDC dc)
         surface.Present(dc);
     }
     SetRect(&bar, frame, head, client.right - frame, top);
-    CabinetAeroCommandBar(dc, bar);
+    if (RectVisible(dc, &bar))
+    {
+        CabinetAeroSurface surface(m_hwnd, bar);
+        RECT night = { 0, 0, bar.right - bar.left, bar.bottom - bar.top };
+
+        if (surface.Valid())
+        {
+            surface.Night(night, FALSE);
+            surface.Present(dc);
+        }
+    }
     SetRect(&body, frame, top, client.right - frame, client.bottom - frame);
     HBRUSH brush = CreateSolidBrush(CABINET_AERO_BACK);
     FillRect(dc, &body, brush);
@@ -5989,67 +5992,86 @@ CCabinetWindow::PaintAero(HDC dc)
 }
 
 void
-CCabinetWindow::PaintAeroCommand(NMTBCUSTOMDRAW *draw)
+CCabinetWindow::PaintAeroCommands(HWND bar)
 {
-    HWND bar = draw->nmcd.hdr.hwndFrom;
-    HDC dc = draw->nmcd.hdc;
-    RECT rc = draw->nmcd.rc, head = { 0, 0, 0, 0 };
-    UINT id = (UINT)draw->nmcd.dwItemSpec, state = draw->nmcd.uItemState;
-    CabinetCommand command = (CabinetCommand)(id - IDC_COMMAND(CabinetCommand::None));
-    int middle, y = AddressBottom(), saved = SaveDC(dc);
+    RECT client, head = { 0, 0, 0, 0 };
+    BOOL tools = bar == m_AeroTools;
+    int hot = (int)SendMessageW(bar, TB_GETHOTITEM, 0, 0), count = (int)SendMessageW(bar, TB_BUTTONCOUNT, 0, 0), middle;
 
+    GetClientRect(bar, &client);
+    CabinetAeroSurface surface(bar, client);
+    if (!surface.Valid())
+        return;
     MapWindowPoints(m_hwnd, bar, (POINT *)&head, 1);
-    head.left = rc.left;
-    head.right = rc.right;
-    head.top += y;
+    head.left = 0;
+    head.right = client.right;
+    head.top += AddressBottom();
     head.bottom = head.top + Scale(CABINET_AERO_COMMANDS);
-    IntersectClipRect(dc, rc.left, rc.top, rc.right, rc.bottom);
-    CabinetAeroCommandBar(dc, head);
-    rc.top = head.top + Scale(3);
-    rc.bottom = rc.top + Scale(24);
     middle = head.top + Scale(15);
-    if (state & (CDIS_HOT | CDIS_SELECTED))
-        CabinetAeroButton(dc, rc, (state & CDIS_SELECTED) != 0);
-    if (bar == m_AeroTools)
+    surface.Night(head, FALSE);
+    for (int i = 0; i < count; i++)
     {
-        for (UINT i = 0; i < _countof(g_AeroTools); i++)
+        TBBUTTON button = { };
+        RECT rc;
+
+        if (!SendMessageW(bar, TB_GETBUTTON, i, (LPARAM)&button) || (button.fsState & TBSTATE_HIDDEN) ||
+            !SendMessageW(bar, TB_GETITEMRECT, i, (LPARAM)&rc) || rc.right > client.right)
+            continue;
+        rc.top = head.top + Scale(3);
+        rc.bottom = rc.top + Scale(24);
+        if (i == hot || (button.fsState & TBSTATE_PRESSED))
+            surface.Button(rc, (button.fsState & TBSTATE_PRESSED) != 0);
+        for (UINT j = 0; tools && j < _countof(g_AeroTools); j++)
         {
             int size = Scale(16);
             HICON icon;
 
-            if (g_AeroTools[i].Command != command)
+            if (button.idCommand != IDC_COMMAND(g_AeroTools[j].Command))
                 continue;
-            icon = ShellFrame::CreateGlyphIcon(g_AeroTools[i].Glyph, size,
-                                               command == CabinetCommand::About ? RGB(0x2B, 0x57, 0xA8) : CABINET_AERO_INK);
+            icon = ShellFrame::CreateGlyphIcon(g_AeroTools[j].Glyph, size, CABINET_AERO_NIGHT_INK);
             if (icon)
             {
-                DrawIconEx(dc, rc.left + Scale(9), middle - size / 2, icon, size, size, 0, NULL, DI_NORMAL);
+                surface.Icon(icon, rc.left + Scale(9), middle - size / 2, size);
                 DestroyIcon(icon);
             }
-            if (command == CabinetCommand::View)
-                CabinetAeroArrow(dc, rc.left + Scale(34), middle - Scale(2), CABINET_AERO_INK);
+            if (g_AeroTools[j].Command == CabinetCommand::View)
+                surface.Arrow(rc.left + Scale(34), middle - Scale(2), CABINET_AERO_NIGHT_INK);
         }
-        RestoreDC(dc, saved);
-        return;
-    }
-    for (UINT i = 0; i < _countof(g_AeroCommands); i++)
-    {
-        WCHAR label[64];
-        HGDIOBJ old;
-        RECT box = { rc.left + Scale(14), head.top, rc.right, head.top + Scale(28) };
+        for (UINT j = 0; !tools && j < _countof(g_AeroCommands); j++)
+        {
+            RECT box = { rc.left + Scale(14), head.top, rc.right, head.top + Scale(28) };
+            WCHAR label[64];
 
-        if (g_AeroCommands[i].Command != command)
-            continue;
-        LoadText(g_AeroCommands[i].Text, label, _countof(label));
-        old = SelectObject(dc, m_Font);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, CABINET_AERO_INK);
-        DrawTextW(dc, label, -1, &box, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
-        SelectObject(dc, old);
-        if (g_AeroCommands[i].Drop)
-            CabinetAeroArrow(dc, rc.right - Scale(14 + 7), middle - Scale(2), CABINET_AERO_INK);
+            if (button.idCommand != IDC_COMMAND(g_AeroCommands[j].Command))
+                continue;
+            LoadText(g_AeroCommands[j].Text, label, _countof(label));
+            surface.Text(m_Font, box, DT_VCENTER | DT_LEFT, label, CABINET_AERO_NIGHT_INK);
+            if (g_AeroCommands[j].Drop)
+                surface.Arrow(rc.right - Scale(14 + 7), middle - Scale(2), CABINET_AERO_NIGHT_INK);
+        }
     }
-    RestoreDC(dc, saved);
+    surface.Present(bar);
+}
+
+LRESULT CALLBACK
+CCabinetWindow::AeroBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
+{
+    CCabinetWindow *window = (CCabinetWindow *)data;
+
+    if (msg == WM_NCDESTROY)
+        RemoveWindowSubclass(hwnd, AeroBarProc, id);
+    else if (window->m_Aero && msg == WM_ERASEBKGND)
+        return 1;
+    else if (window->m_Aero && msg == WM_PAINT)
+    {
+        PAINTSTRUCT paint;
+
+        BeginPaint(hwnd, &paint);
+        EndPaint(hwnd, &paint);
+        window->PaintAeroCommands(hwnd);
+        return 0;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
 BOOL
@@ -6177,21 +6199,14 @@ CCabinetWindow::DrawAeroNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMD
     return TRUE;
 }
 
-static int
-AeroDetail(HDC dc, HFONT font, int left, int split, int top, int height, int right, PCWSTR label, PCWSTR value)
+static void
+AeroDetail(CabinetAeroSurface &surface, HFONT font, int split, int top, int height, int right, PCWSTR label, PCWSTR value)
 {
-    HGDIOBJ old = SelectObject(dc, font);
-    RECT rc = { left, top, split - 4, top + height };
-    SIZE extent = { 0, 0 };
+    RECT rc = { 0, top, split - 4, top + height };
 
-    SetTextColor(dc, RGB(0x5A, 0x67, 0x79));
-    DrawTextW(dc, label, -1, &rc, DT_SINGLELINE | DT_RIGHT | DT_TOP | DT_NOPREFIX);
+    surface.Text(font, rc, DT_RIGHT | DT_TOP, label, CABINET_AERO_NIGHT_LABEL);
     SetRect(&rc, split, top, right, top + height);
-    SetTextColor(dc, CABINET_AERO_INK);
-    DrawTextW(dc, value, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX | DT_END_ELLIPSIS);
-    GetTextExtentPoint32W(dc, value, lstrlenW(value), &extent);
-    SelectObject(dc, old);
-    return split + extent.cx;
+    surface.Text(font, rc, DT_LEFT | DT_TOP | DT_END_ELLIPSIS, value, CABINET_AERO_NIGHT_INK);
 }
 
 void
@@ -6199,9 +6214,6 @@ CCabinetWindow::PaintAeroDetails(HDC target)
 {
     RECT client, rc;
     CabinetTab *tab = ActiveTab();
-    HDC dc = CreateCompatibleDC(target);
-    HBITMAP bitmap;
-    HGDIOBJ oldBitmap, oldFont;
     WCHAR text[MAX_PATH] = L"", label[64], value[MAX_PATH];
     int line = Scale(18), top = Scale(8), left = Scale(79), size = Scale(48);
     IShellItem *selected = NULL;
@@ -6209,12 +6221,14 @@ CCabinetWindow::PaintAeroDetails(HDC target)
     HICON icon = NULL;
 
     GetClientRect(m_Status, &client);
-    bitmap = CreateCompatibleBitmap(target, max(1L, client.right), max(1L, client.bottom));
-    oldBitmap = SelectObject(dc, bitmap);
+    CabinetAeroSurface surface(m_Status, client);
+    HDC dc = surface.Dc();
+    HGDIOBJ oldFont;
+
+    if (!surface.Valid())
+        return;
     oldFont = SelectObject(dc, m_Font);
-    CabinetAeroDetailsBack(dc, client);
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, CABINET_AERO_INK);
+    surface.Night(client, TRUE);
     if (LOWORD(SendMessageW(m_Status, SB_GETTEXTLENGTHW, 1, 0)))
     {
         IShellView *view = CurrentView();
@@ -6239,7 +6253,7 @@ CCabinetWindow::PaintAeroDetails(HDC target)
         icon = JumboIcon(pidl ? pidl : tab->Pidl);
     if (icon)
     {
-        DrawIconEx(dc, Scale(16), (client.bottom + Scale(2) - size) / 2, icon, size, size, 0, NULL, DI_NORMAL);
+        surface.Icon(icon, Scale(16), (client.bottom + Scale(2) - size) / 2, size);
         DestroyIcon(icon);
     }
     if (selected)
@@ -6253,12 +6267,11 @@ CCabinetWindow::PaintAeroDetails(HDC target)
             CoTaskMemFree(name);
         }
         SetRect(&rc, left, top, client.right, top + line);
-        DrawTextW(dc, text, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX | DT_END_ELLIPSIS);
+        surface.Text(m_Font, rc, DT_LEFT | DT_TOP | DT_END_ELLIPSIS, text, CABINET_AERO_NIGHT_INK);
         if (pidl && SHGetFileInfoW((LPCWSTR)pidl, 0, &info, sizeof(info), SHGFI_PIDL | SHGFI_TYPENAME))
         {
             OffsetRect(&rc, 0, line);
-            SetTextColor(dc, RGB(0x5A, 0x67, 0x79));
-            DrawTextW(dc, info.szTypeName, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+            surface.Text(m_Font, rc, DT_LEFT | DT_TOP, info.szTypeName, CABINET_AERO_NIGHT_LABEL);
         }
     }
     else if (ShowsComputer() && !LOWORD(SendMessageW(m_Status, SB_GETTEXTLENGTHW, 1, 0)))
@@ -6272,7 +6285,7 @@ CCabinetWindow::PaintAeroDetails(HDC target)
 
         GetComputerNameW(value, &length);
         SetRect(&rc, left, top, client.right, top + line);
-        DrawTextW(dc, value, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+        surface.Text(m_Font, rc, DT_LEFT | DT_TOP, value, CABINET_AERO_NIGHT_INK);
         GetTextExtentPoint32W(dc, value, lstrlenW(value), &extent);
         LoadText(IDS_CAB_WORKGROUP, label, _countof(label));
         split = left + extent.cx + Scale(6);
@@ -6280,7 +6293,7 @@ CCabinetWindow::PaintAeroDetails(HDC target)
         split += extent.cx + 4;
         if (NetGetJoinInformation(NULL, &group, &join) == NERR_Success && group)
         {
-            AeroDetail(dc, m_Font, 0, split, top, line, second - Scale(60), label, group);
+            AeroDetail(surface, m_Font, split, top, line, second - Scale(60), label, group);
             NetApiBufferFree(group);
         }
         if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString",
@@ -6288,12 +6301,12 @@ CCabinetWindow::PaintAeroDetails(HDC target)
         {
             LoadText(IDS_CAB_PROCESSOR, label, _countof(label));
             StrTrimW(value, L" ");
-            AeroDetail(dc, m_Font, 0, split, top + line, line, split + Scale(134), label, value);
+            AeroDetail(surface, m_Font, split, top + line, line, split + Scale(134), label, value);
         }
         if (GlobalMemoryStatusEx(&memory) && StrFormatByteSizeW((LONGLONG)memory.ullTotalPhys, value, _countof(value)))
         {
             LoadText(IDS_CAB_MEMORY, label, _countof(label));
-            AeroDetail(dc, m_Font, 0, second, top, line, client.right, label, value);
+            AeroDetail(surface, m_Font, second, top, line, client.right, label, value);
         }
     }
     else
@@ -6303,17 +6316,14 @@ CCabinetWindow::PaintAeroDetails(HDC target)
         if (LOWORD(SendMessageW(m_Status, SB_GETTEXTLENGTHW, part, 0)) < _countof(text))
             SendMessageW(m_Status, SB_GETTEXTW, part, (LPARAM)text);
         SetRect(&rc, left, top, client.right, top + line);
-        DrawTextW(dc, text, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX | DT_END_ELLIPSIS);
+        surface.Text(m_Font, rc, DT_LEFT | DT_TOP | DT_END_ELLIPSIS, text, CABINET_AERO_NIGHT_INK);
     }
     if (pidl)
         ILFree(pidl);
     if (selected)
         selected->Release();
     SelectObject(dc, oldFont);
-    BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
-    SelectObject(dc, oldBitmap);
-    DeleteObject(bitmap);
-    DeleteDC(dc);
+    surface.Present(target);
 }
 
 LRESULT CALLBACK

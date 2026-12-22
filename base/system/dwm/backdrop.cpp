@@ -105,7 +105,7 @@ SetGlassSaturation(DwmGpuConstants &Data, const DWM_WIN *Window, FLOAT Default)
 {
     BOOL Glass = Window->BackdropGlass != 0;
 
-    Data.Flags[0] = (FLOAT)Glass;
+    Data.Flags[0] = Glass && (Window->BackdropGlass & DWM_BACKDROP_GLASS_GLOW) ? 2.0f : (FLOAT)Glass;
     Data.Extra[1] = Glass ? DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass) / 100.0f : Default;
 }
 
@@ -467,6 +467,7 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             TintAlpha = Weight / 255.0f;
         }
         SetBrushColor(Data.Brush, TintColor, TintAlpha);
+        SetBrushColor(Data.Colorization, (COLORREF)Window->BackdropColorization, 1.0f);
         DwmGpuInternalSetSampleExtent(Data, *Blur.Texture, Blur.Width, Blur.Height);
         BackdropSrv = Blur.Texture->View;
     }

@@ -148,18 +148,6 @@ struct AGCOLOR
     ULONG Color;
 };
 
-/* Colours of the button face by height above its centre, and of the light in its lower half by distance from it. */
-static const AGCOLOR g_OrbGloss[] =
-{
-    { -16.5f, 0xD4DEE5 }, { -14.5f, 0xB9CCDA }, { -12.5f, 0x9FB5C5 }, { -11.0f, 0x8AA1B3 }, { -9.0f, 0x6989A2 },
-    { -7.0f, 0x557A95 }, { -5.0f, 0x406885 }, { -3.0f, 0x336283 }, { -2.0f, 0x2A5C80 }, { -1.0f, 0x084670 }
-};
-static const AGCOLOR g_OrbGlow[] =
-{
-    { 0.0f, 0x03E6FE }, { 2.5f, 0x07DAF9 }, { 4.5f, 0x0CC7F0 }, { 6.0f, 0x0CAFE2 }, { 7.5f, 0x0E9BD6 },
-    { 9.0f, 0x0E8FCC }, { 10.5f, 0x0D83BE }, { 12.0f, 0x0E6FA7 }, { 13.5f, 0x0A6194 }, { 16.0f, 0x0A5680 },
-    { 19.0f, 0x034874 }, { 21.0f, 0x034069 }, { 23.0f, 0x00365D }
-};
 /* Light added by the left edge, the face at its left and right ends and the right edge of the peek button. */
 static const AGCOLOR g_PeekLight[][8] =
 {
@@ -225,26 +213,11 @@ AddLight(ULONG Pixel, ULONG Light)
 }
 
 static ULONG
-OrbColor(ULONG Back, float dx, float dy)
+OrbColor(ULONG Back, float dx, float dy, BOOL Lit)
 {
-    float r = sqrtf(dx * dx + dy * dy);
-    ULONG Color;
+    float t = min(1.0f, sqrtf(dx * dx + dy * dy) / 20.0f);
 
-    if (r >= 19.0f)
-        return Back;
-    if (r >= 18.0f)
-        return Mix(Back, 0xFFFFFF, 0.3f + max(0.0f, -dy) / 18.5f * 0.2f);
-    if (dy < 0.0f)
-    {
-        Color = Ramp(g_OrbGloss, _countof(g_OrbGloss), dy);
-        if (r > 14.5f)
-            Color = Mix(Color, 0xFFFFFF, min(0.5f, (r - 14.5f) * 0.25f) * min(1.0f, -dy / 5.0f));
-    }
-    else
-    {
-        Color = Ramp(g_OrbGlow, _countof(g_OrbGlow), sqrtf(dx * dx + (dy - 17.0f) * (dy - 17.0f)));
-    }
-    return r >= 17.0f ? Mix(Color, 0x145280, dy < 0.0f ? 0.9f : 0.6f) : Color;
+    return Mix(Back, Lit ? 0x5CB8FF : 0x2F8FE0, (Lit ? 0.80f : 0.55f) * (1.0f - t * t * (3.0f - 2.0f * t)));
 }
 
 static ULONG
@@ -308,10 +281,8 @@ PaintOver(HDC hdc, const RECT *prc, INT Dpi, BOOL Orb, BOOL Lit)
             {
                 float dx = (x + ((i & 3) + 0.5f) / 4.0f - Width / 2.0f) * 96.0f / Dpi;
                 float dy = (y + ((i >> 2) + 0.5f) / 4.0f - Height / 2.0f) * 96.0f / Dpi;
-                ULONG Color = OrbColor(Back, dx, dy);
+                ULONG Color = OrbColor(Back, dx, dy, Lit);
 
-                if (Lit && dx * dx + dy * dy < 18.0f * 18.0f)
-                    Color = AddLight(Color, 0x243830);
                 for (INT c = 0; c < 3; c++)
                     Sum[c] += (Color >> (8 * c)) & 0xFF;
             }

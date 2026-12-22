@@ -824,7 +824,7 @@ public:
             INT Size = ShellScaleForDpi(34);
 
             if (!m_AeroLogo)
-                m_AeroLogo = CreateStartOrbImageList(Size, TRUE);
+                m_AeroLogo = CreateStartOrbImageList(Size, TRUE, RGB(0xA8, 0xE6, 0xFF));
             if (m_AeroLogo)
                 ImageList_Draw(m_AeroLogo, 0, hdc, (prc->right - Size) / 2, (prc->bottom - Size) / 2, ILD_TRANSPARENT);
             return;

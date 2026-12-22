@@ -208,12 +208,13 @@ TestControls(HMODULE Engine)
     }
 
     ok(pGlass(Style, TRUE, &Glass) == S_OK, "The active frame has no glass\n");
-    ok(abs(GetRValue(Glass.Tint) - 57) <= 1 && abs(GetGValue(Glass.Tint) - 19) <= 1 &&
-           abs(GetBValue(Glass.Tint) - 14) <= 1 && abs(Glass.Alpha - 0x36) <= 1 && Glass.Blur96 == 12 && Glass.Saturation == 100,
+    ok(abs(GetRValue(Glass.Tint) - 33) <= 1 && abs(GetGValue(Glass.Tint) - 5) <= 1 &&
+           abs(GetBValue(Glass.Tint) - 0) <= 1 && abs(Glass.Alpha - 0x36) <= 1 && Glass.Blur96 == 12 && Glass.Saturation == 49,
        "The active glass is 0x%06lx at %u\n", Glass.Tint, Glass.Alpha);
+    ok(Glass.Glow == RGB(47, 89, 123), "The glass glows in 0x%06lx\n", Glass.Glow);
     ok(pGlass(Style, FALSE, &Glass) == S_OK, "The inactive frame has no glass\n");
-    ok(abs(GetRValue(Glass.Tint) - 57) <= 1 && abs(GetGValue(Glass.Tint) - 19) <= 1 &&
-           abs(GetBValue(Glass.Tint) - 14) <= 1 && abs(Glass.Alpha - 0x36) <= 1,
+    ok(abs(GetRValue(Glass.Tint) - 33) <= 1 && abs(GetGValue(Glass.Tint) - 5) <= 1 &&
+           abs(GetBValue(Glass.Tint) - 0) <= 1 && abs(Glass.Alpha - 0x36) <= 1,
        "The inactive glass is 0x%06lx at %u\n", Glass.Tint, Glass.Alpha);
 
     if (CreateSurface(&Surface, 49, 20))

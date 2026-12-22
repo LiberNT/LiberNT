@@ -45,6 +45,7 @@ struct AuroraeDecoration
     bool GlassTinted;
     COLORREF GlassTint;
     double GlassOpacity;
+    COLORREF GlassGlow;
     double ChromeBarHeight;
     double ChromeButtonHeight;
 };
@@ -118,6 +119,7 @@ OpenAurorae(const std::wstring &Name)
         Result->GlassSaturation = Rc.Number("LiberNT:Glass", "saturation", 1.0);
         Result->GlassTinted = Rc.ColorValue("LiberNT:Glass", "tint", Tint);
         Result->GlassTint = Result->GlassTinted ? ToColorRef(Tint) : 0;
+        Result->GlassGlow = Rc.ColorValue("LiberNT:Glass", "glow", Tint) ? ToColorRef(Tint) : 0;
         Result->GlassOpacity = Rc.Number("LiberNT:Glass", "opacity", -1.0);
     }
     Result->ChromeBarHeight = Rc.Number("LiberNT:ChromeBar", "BarHeight", 0);
@@ -406,6 +408,7 @@ AuroraeFrameGlass(AuroraeDecoration *Decoration, BOOL Active, PLNT_FRAME_GLASS G
     BITMAP Info;
     ULONG Pixel = 0xFF000000, Alpha;
 
+    Glass->Glow = 0;
     if (!(Decoration->GlassBlur >= 0.0 && Decoration->GlassBlur <= 1024.0) ||
         !(Decoration->GlassSaturation >= 0.0 && Decoration->GlassSaturation <= 10.0))
         return S_FALSE;
@@ -414,6 +417,7 @@ AuroraeFrameGlass(AuroraeDecoration *Decoration, BOOL Active, PLNT_FRAME_GLASS G
         Glass->Blur96 = (ULONG)std::lround(Decoration->GlassBlur);
         Glass->Saturation = (ULONG)std::lround(Decoration->GlassSaturation * 100.0);
         Glass->Tint = Decoration->GlassTint;
+        Glass->Glow = Decoration->GlassGlow;
         Glass->Alpha = (BYTE)std::lround(Decoration->GlassOpacity * 255.0);
         return S_OK;
     }

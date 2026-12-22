@@ -270,13 +270,15 @@ typedef struct _LNT_CAPTION_METRICS
 
 /* The window decoration's glass: its fill colour and alpha over the backdrop blurred by Blur96 at 96 DPI and saturated
  * by Saturation percent. [LiberNT:Glass] of the decoration declares it, or else the mask elements of a frame that is
- * not opaque; Alpha is 0 when the frame has no fill of its own. S_FALSE when the decoration has no glass */
+ * not opaque; Alpha is 0 when the frame has no fill of its own. Glow, when it is not 0, adds the luminance of the
+ * backdrop in that colour, and Saturation is then the share of the backdrop itself. S_FALSE when the decoration has no glass */
 typedef struct _LNT_FRAME_GLASS
 {
     ULONG Blur96;
     ULONG Saturation;
     COLORREF Tint;
     BYTE Alpha;
+    COLORREF Glow;
 } LNT_FRAME_GLASS, *PLNT_FRAME_GLASS;
 
 HRESULT WINAPI LntThemeGetWidgetFrameGlass(HLNTWIDGETSTYLE Style, BOOL Active, PLNT_FRAME_GLASS Glass);

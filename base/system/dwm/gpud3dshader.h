@@ -192,6 +192,7 @@ static const char DwmD3dShaderSource[] =
     "    return float4(mica * op, op);\n"
     "  }\n"
     "  float luma = dot(bg, flags.x != 0 ? float3(0.213, 0.715, 0.072) : float3(0.299, 0.587, 0.114));\n"
+    "  if (flags.x > 1.5) return float4(saturate(bg * extra.y + luma * colorization.rgb + brush.rgb * brush.a) * op, op);\n"
     "  float3 satBg = saturate(luma + (bg - luma) * extra.y);\n"
     "  float3 mixed = lerp(lerp(satBg, luma.xxx, extra.z), brush.rgb, brush.a);\n"
     "  return float4(mixed * op, op);\n"

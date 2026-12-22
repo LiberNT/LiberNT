@@ -529,7 +529,8 @@ DwmScaleWindowBlur(DWM_WIN *Window)
     if (Window->BackdropGlass != 0 && Blur != 0)
     {
         Window->BackdropGlass = DWM_BACKDROP_GLASS(DwmScaledBlurRadius((LONG)Blur),
-                                                   DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass));
+                                                   DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass)) |
+                                (Window->BackdropGlass & DWM_BACKDROP_GLASS_GLOW);
     }
     if (Window->BackdropGlass != 0 && g_glassClip)
         Window->BlurFlags |= DWM_BLUR_INSIDE_WINDOW;

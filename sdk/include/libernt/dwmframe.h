@@ -429,11 +429,14 @@ DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
 #define DWM_CORNER_RADIUS_MAX       64u
 
 /* Theme glass: the backdrop blurred by a Gaussian of Blur96 pixels at 96 DPI and saturated like CSS saturate(), in
- * percent, without noise; the material colour, opacity and region still come from the other backdrop properties */
+ * percent, without noise; the material colour, opacity and region still come from the other backdrop properties.
+ * With DWM_BACKDROP_GLASS_GLOW it is the Aero blend instead: Saturation percent of the blurred backdrop, plus its
+ * luminance times the colorization, plus the material colour times the opacity */
 #define DWM_BACKDROP_GLASS(Blur96, Saturation100) \
     ((ULONG)(((ULONG)(Saturation100) << 16) | ((ULONG)(Blur96) & 0xFFFFu)))
 #define DWM_BACKDROP_GLASS_BLUR(Glass)       ((ULONG)(Glass) & 0xFFFFu)
-#define DWM_BACKDROP_GLASS_SATURATION(Glass) ((ULONG)(Glass) >> 16)
+#define DWM_BACKDROP_GLASS_SATURATION(Glass) (((ULONG)(Glass) >> 16) & 0x7FFFu)
+#define DWM_BACKDROP_GLASS_GLOW              0x80000000u
 
 #define DWM_CAPTION_BUTTON_CLOSE    0u
 #define DWM_CAPTION_BUTTON_MAXIMIZE 1u

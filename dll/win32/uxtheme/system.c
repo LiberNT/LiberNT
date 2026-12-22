@@ -816,7 +816,9 @@ void UXTHEME_ApplyAdaptiveMica(HWND hwnd)
 
     if (!pOpen || !pClose || !pLuma || !pAdaptive || !UXTHEME_WidgetStyleDrawsFrames() ||
         (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) != DWM_BACKDROP_REGION_NONCLIENT ||
-        !GetPropW(hwnd, DWM_PROP_BACKDROP_GLASS) || !GetWindowRect(hwnd, &rect) || pOpen(0, &style) != S_OK || !style)
+        !GetPropW(hwnd, DWM_PROP_BACKDROP_GLASS) ||
+        ((ULONG)(ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_GLASS) & DWM_BACKDROP_GLASS_GLOW) ||
+        !GetWindowRect(hwnd, &rect) || pOpen(0, &style) != S_OK || !style)
         return;
     /* TODO: the spec eases a new backdrop luminance in over .42 s */
     /* TODO: a window moving or closing underneath does not refresh this window's luminance */
@@ -837,9 +839,12 @@ void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd)
         SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT) &&
         SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(glass.Alpha + 1)) &&
         SetPropW(hwnd, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)((ULONG)glass.Tint + 1)) &&
-        SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)((ULONG)glass.Tint + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION,
+                 (HANDLE)(ULONG_PTR)((ULONG)(glass.Glow ? glass.Glow : glass.Tint) + 1)) &&
         SetPropW(hwnd, DWM_PROP_BACKDROP_REGION, (HANDLE)(ULONG_PTR)DWM_BACKDROP_REGION_NONCLIENT) &&
-        SetPropW(hwnd, DWM_PROP_BACKDROP_GLASS, (HANDLE)(ULONG_PTR)DWM_BACKDROP_GLASS(glass.Blur96, glass.Saturation)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_GLASS,
+                 (HANDLE)(ULONG_PTR)(DWM_BACKDROP_GLASS(glass.Blur96, glass.Saturation) |
+                                     (glass.Glow ? DWM_BACKDROP_GLASS_GLOW : 0))) &&
         SetPropW(hwnd, szWidgetFrameGlassProp, (HANDLE)1))
     {
         UXTHEME_ApplyAdaptiveMica(hwnd);

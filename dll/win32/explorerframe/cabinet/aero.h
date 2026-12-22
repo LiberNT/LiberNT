@@ -15,7 +15,8 @@
 #define CABINET_AERO_HEAD_PROP L"LiberNTCabinetHead"
 #define CABINET_AERO_INACTIVE_PROP L"LiberNTCabinetInactive"
 #define CABINET_AERO_BACK RGB(0xFC, 0xFC, 0xFC)
-#define CABINET_AERO_INK RGB(0x1E, 0x39, 0x5B)
+#define CABINET_AERO_NIGHT_INK RGB(0xEA, 0xF2, 0xFF)
+#define CABINET_AERO_NIGHT_LABEL RGB(0xA9, 0xB9, 0xD2)
 #define CABINET_AERO_LINE RGB(0xD6, 0xE5, 0xF5)
 
 BOOL CabinetAeroActive();
@@ -38,6 +39,11 @@ public:
     void Refresh(int x, int y);
     void Magnifier(int x, int y);
     void Drop(int x, int y);
+    void Night(const RECT &rc, BOOL details);
+    void Button(const RECT &rc, BOOL pressed);
+    void Arrow(int x, int y, COLORREF color);
+    void Text(HFONT font, const RECT &rc, UINT format, PCWSTR text, COLORREF color);
+    void Icon(HICON icon, int x, int y, int size);
     void KeyInto(CabinetAeroSurface &target);
     void Present(HWND target);
     void Present(HDC dc);
@@ -64,8 +70,4 @@ private:
     int m_Width, m_Height, m_Dpi;
 };
 
-void CabinetAeroCommandBar(HDC dc, const RECT &rc);
-void CabinetAeroDetailsBack(HDC dc, const RECT &rc);
-void CabinetAeroArrow(HDC dc, int x, int y, COLORREF color);
-void CabinetAeroButton(HDC dc, const RECT &rc, BOOL pressed);
 void CabinetAeroSelection(HDC dc, const RECT &rc, BOOL hot, COLORREF back);

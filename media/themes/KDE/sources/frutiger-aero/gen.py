@@ -320,8 +320,8 @@ enabled=true
 enabled=false
 
 [LiberNT:Shadow]
-active=2px 2px 14px #00000080, 0 0 4px #00000059
-inactive=1px 1px 8px #0000004d, 0 0 3px #00000033
+active=0 0 12px #000000cf, 0 0 3px #00000082
+inactive=0 0 8px #0000008f, 0 0 8px #0000001b
 """)
 
 
@@ -569,8 +569,9 @@ PaddingBottom=0
 
 [LiberNT:Glass]
 blur=12
-saturation=1
-tint=57,19,14
+saturation=0.49
+tint=33,5,0
+glow=47,89,123
 opacity=0.21
 """)
     write(base + "metadata.json", metadata(STYLE, "Frutiger Aero", "Glass window frame drawn with the values of 7.css",

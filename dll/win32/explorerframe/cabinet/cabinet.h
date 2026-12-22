@@ -275,8 +275,9 @@ private:
     void PaintAero(HDC dc);
     void InvalidateAeroFrame();
     void PaintAeroDetails(HDC dc);
-    void PaintAeroCommand(NMTBCUSTOMDRAW *draw);
+    void PaintAeroCommands(HWND bar);
     BOOL PaintAeroNavBar();
+    static LRESULT CALLBACK AeroBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
     static LRESULT CALLBACK NavBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
     BOOL NavigationGroup(UINT index) const
     {

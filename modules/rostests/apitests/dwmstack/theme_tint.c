@@ -16,6 +16,7 @@ typedef HRESULT (WINAPI *PFN_DWM_IS_COMPOSITION_ENABLED)(BOOL *);
 #define TINT_COLOR  RGB(40, 120, 230)
 #define TINT_BACK   RGB(120, 120, 120)
 #define TINT_ALPHA  160
+#define TINT_GLOW   RGB(40, 80, 120)
 
 static LRESULT CALLBACK
 TintWndProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
@@ -40,6 +41,12 @@ static BYTE
 TintExpected(BYTE Tint, BYTE Back)
 {
     return (BYTE)((Tint * TINT_ALPHA + Back * (255 - TINT_ALPHA) + 127) / 255);
+}
+
+static BYTE
+GlowExpected(BYTE Back, BYTE Glow)
+{
+    return (BYTE)((Back * 127.5 + Back * Glow) / 255.0 + 0.5);
 }
 
 START_TEST(theme_tint)
@@ -96,6 +103,25 @@ START_TEST(theme_tint)
            abs(GetBValue(Seen) - GetBValue(Want)) <= 1,
        "A theme glass painting its key 0x%06lx with colorization 0x%06lx at opacity %u shows 0x%06lx instead of "
        "0x%06lx\n", (ULONG)TINT_KEY, (ULONG)TINT_COLOR, TINT_ALPHA, Seen, Want);
+
+    ok(SetPropW(Glass, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)(TINT_GLOW + 1)) &&
+           SetPropW(Glass, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)1) &&
+           SetPropW(Glass, DWM_PROP_BACKDROP_GLASS,
+                    (HANDLE)(ULONG_PTR)(DWM_BACKDROP_GLASS(0, 50) | DWM_BACKDROP_GLASS_GLOW)),
+       "The glow glass props could not be set\n");
+    SetWindowPos(Glass, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    RedrawWindow(Glass, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    GdiFlush();
+    ok(Flush() == S_OK, "DwmFlush failed\n");
+    Screen = GetDC(NULL);
+    Seen = GetPixel(Screen, 400, 350);
+    ReleaseDC(NULL, Screen);
+    Want = RGB(GlowExpected(GetRValue(TINT_BACK), GetRValue(TINT_GLOW)),
+               GlowExpected(GetGValue(TINT_BACK), GetGValue(TINT_GLOW)),
+               GlowExpected(GetBValue(TINT_BACK), GetBValue(TINT_GLOW)));
+    ok(abs(GetRValue(Seen) - GetRValue(Want)) <= 1 && abs(GetGValue(Seen) - GetGValue(Want)) <= 1 &&
+           abs(GetBValue(Seen) - GetBValue(Want)) <= 1,
+       "A glass glowing in 0x%06lx shows 0x%06lx instead of 0x%06lx\n", (ULONG)TINT_GLOW, Seen, Want);
 
 Cleanup:
     if (Glass)

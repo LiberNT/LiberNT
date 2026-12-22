@@ -18,17 +18,6 @@ static const struct { SHORT Y; BYTE Active; BYTE Inactive; } g_Sides[] =
     { 122, 21, 6 }, { 130, 23, 6 }, { 138, 26, 5 }, { 146, 31, 4 }, { 154, 37, 4 }, { 162, 45, 6 }, { 170, 55, 8 },
     { 178, 64, 9 }, { 186, 74, 9 }, { 190, 73, 6 }, { 194, 70, 0 }, { 197, 0, 0 }
 };
-static const COLORREF g_CommandRows[CABINET_AERO_COMMANDS] =
-{
-    RGB(0xFA, 0xFC, 0xFD), RGB(0xFD, 0xFE, 0xFF), RGB(0xF9, 0xFC, 0xFF), RGB(0xF5, 0xFA, 0xFF), RGB(0xF4, 0xF9, 0xFF),
-    RGB(0xF3, 0xF8, 0xFE), RGB(0xF1, 0xF8, 0xFE), RGB(0xF0, 0xF7, 0xFE), RGB(0xEE, 0xF6, 0xFD), RGB(0xED, 0xF5, 0xFD),
-    RGB(0xEC, 0xF4, 0xFC), RGB(0xEA, 0xF3, 0xFC), RGB(0xE9, 0xF2, 0xFB), RGB(0xE7, 0xF1, 0xFB), RGB(0xE6, 0xF0, 0xFA),
-    RGB(0xDC, 0xE6, 0xF4), RGB(0xDC, 0xE6, 0xF4), RGB(0xDC, 0xE6, 0xF4), RGB(0xDC, 0xE6, 0xF4), RGB(0xDC, 0xE6, 0xF4),
-    RGB(0xDC, 0xE6, 0xF4), RGB(0xDC, 0xE6, 0xF5), RGB(0xDC, 0xE6, 0xF5), RGB(0xDC, 0xE7, 0xF5), RGB(0xDC, 0xE7, 0xF5),
-    RGB(0xDC, 0xE7, 0xF5), RGB(0xDC, 0xE7, 0xF6), RGB(0xDD, 0xE9, 0xF7), RGB(0xE4, 0xEF, 0xFB), RGB(0xCD, 0xDA, 0xEA),
-    RGB(0xA0, 0xAF, 0xC3)
-};
-
 BOOL
 CabinetAeroActive()
 {
@@ -623,6 +612,140 @@ CabinetAeroSurface::Magnifier(int x, int y)
 }
 
 void
+CabinetAeroSurface::Night(const RECT &rc, BOOL details)
+{
+    int height = rc.bottom - rc.top, one = max(1, MulDiv(1, m_Dpi, 96));
+
+    for (int y = max(0L, rc.top); y < min((LONG)m_Height, rc.bottom); y++)
+    {
+        int row = y - rc.top;
+        COLORREF color = Mix(RGB(0x14, 0x21, 0x3A), RGB(0x0E, 0x18, 0x29), (row + 0.5f) / height);
+        float share = details ? 0.78f : 0.72f;
+
+        if (row < one)
+        {
+            color = details ? RGB(0x3D, 0x54, 0x79) : RGB(0x5B, 0x70, 0x96);
+            share = 1.0f;
+        }
+        else if (!details && row >= height - one)
+        {
+            color = RGB(0x0A, 0x11, 0x20);
+            share = 1.0f;
+        }
+        for (int x = max(0L, rc.left); x < min((LONG)m_Width, rc.right); x++)
+        {
+            PIXEL pixel = Read(x, y);
+
+            Over(pixel, color, share);
+            Write(x, y, pixel);
+        }
+    }
+}
+
+void
+CabinetAeroSurface::Button(const RECT &rc, BOOL pressed)
+{
+    for (int y = max(0L, rc.top); y < min((LONG)m_Height, rc.bottom); y++)
+    {
+        for (int x = max(0L, rc.left); x < min((LONG)m_Width, rc.right); x++)
+        {
+            int side = min(x - rc.left, rc.right - 1 - x), edge = min(y - rc.top, rc.bottom - 1 - y);
+            PIXEL pixel = Read(x, y);
+
+            if (side + edge < 2)
+                continue;
+            if (!side || !edge || side + edge == 2)
+                Over(pixel, RGB(0xA8, 0xE6, 0xFF), pressed ? 0.30f : 0.45f);
+            else if (pressed)
+                Over(pixel, RGB(0, 0, 0), 0.28f);
+            else
+                Over(pixel, RGB(0xA8, 0xE6, 0xFF), 0.16f);
+            Write(x, y, pixel);
+        }
+    }
+}
+
+void
+CabinetAeroSurface::Arrow(int x, int y, COLORREF color)
+{
+    for (int row = 0; row < 4; row++)
+    {
+        for (int column = row; column < 7 - row; column++)
+        {
+            if (x + column < 0 || y + row < 0 || x + column >= m_Width || y + row >= m_Height)
+                continue;
+            PIXEL pixel = Read(x + column, y + row);
+
+            Over(pixel, color, 1.0f);
+            Write(x + column, y + row, pixel);
+        }
+    }
+}
+
+void
+CabinetAeroSurface::Text(HFONT font, const RECT &rc, UINT format, PCWSTR text, COLORREF color)
+{
+    RECT box, bounds = { 0, 0, m_Width, m_Height };
+
+    if (!IntersectRect(&box, &rc, &bounds))
+        return;
+    CabinetAeroSurface ink(m_hwnd, box);
+    RECT line = { rc.left - box.left, rc.top - box.top, rc.right - box.left, rc.bottom - box.top };
+    HGDIOBJ old;
+
+    if (!ink.Valid())
+        return;
+    old = SelectObject(ink.m_Dc, font);
+    SetBkMode(ink.m_Dc, TRANSPARENT);
+    SetTextColor(ink.m_Dc, RGB(255, 255, 255));
+    DrawTextW(ink.m_Dc, text, -1, &line, format | DT_NOPREFIX | DT_SINGLELINE);
+    SelectObject(ink.m_Dc, old);
+    GdiFlush();
+    for (int y = 0; y < ink.m_Height; y++)
+    {
+        for (int x = 0; x < ink.m_Width; x++)
+        {
+            PIXEL mask = ink.Read(x, y), pixel;
+            float share = (mask.R + mask.G + mask.B) / 765.0f;
+
+            if (share <= 0.0f)
+                continue;
+            pixel = Read(box.left + x, box.top + y);
+            Over(pixel, color, share);
+            Write(box.left + x, box.top + y, pixel);
+        }
+    }
+}
+
+void
+CabinetAeroSurface::Icon(HICON icon, int x, int y, int size)
+{
+    RECT box = { 0, 0, size, size };
+    CabinetAeroSurface dark(m_hwnd, box), light(m_hwnd, box);
+
+    if (!dark.Valid() || !light.Valid())
+        return;
+    light.White();
+    DrawIconEx(dark.m_Dc, 0, 0, icon, size, size, 0, NULL, DI_NORMAL);
+    DrawIconEx(light.m_Dc, 0, 0, icon, size, size, 0, NULL, DI_NORMAL);
+    GdiFlush();
+    for (int row = 0; row < size; row++)
+    {
+        for (int column = 0; column < size; column++)
+        {
+            PIXEL on = dark.Read(column, row), off = light.Read(column, row), pixel;
+            float share = 1.0f - (off.R + off.G + off.B - on.R - on.G - on.B) / 765.0f;
+
+            if (share <= 0.0f || x + column < 0 || y + row < 0 || x + column >= m_Width || y + row >= m_Height)
+                continue;
+            pixel = Read(x + column, y + row);
+            Over(pixel, on.R, on.G, on.B, min(1.0f, share));
+            Write(x + column, y + row, pixel);
+        }
+    }
+}
+
+void
 CabinetAeroSurface::KeyInto(CabinetAeroSurface &target)
 {
     int dx = m_Rect.left - target.m_Rect.left, dy = m_Rect.top - target.m_Rect.top;
@@ -675,29 +798,6 @@ FillRow(HDC dc, int left, int top, int right, int bottom, COLORREF color)
     SetBkColor(dc, old);
 }
 
-void
-CabinetAeroCommandBar(HDC dc, const RECT &rc)
-{
-    int height = rc.bottom - rc.top;
-
-    for (int i = 0; i < CABINET_AERO_COMMANDS; i++)
-        FillRow(dc, rc.left, rc.top + i * height / CABINET_AERO_COMMANDS, rc.right,
-                rc.top + (i + 1) * height / CABINET_AERO_COMMANDS, g_CommandRows[i]);
-}
-
-void
-CabinetAeroDetailsBack(HDC dc, const RECT &rc)
-{
-    static const COLORREF Rows[] =
-    {
-        RGB(0xCC, 0xD9, 0xEA), RGB(0xD9, 0xE3, 0xF0), RGB(0xE8, 0xEE, 0xF7), RGB(0xED, 0xF2, 0xF9), RGB(0xF0, 0xF4, 0xFA)
-    };
-
-    FillRow(dc, rc.left, rc.top, rc.right, rc.bottom, RGB(0xF1, 0xF5, 0xFB));
-    for (UINT i = 0; i < _countof(Rows); i++)
-        FillRow(dc, rc.left, rc.top + i, rc.right, rc.top + i + 1, Rows[i]);
-}
-
 static void
 RoundFrame(HDC dc, const RECT &rc, COLORREF border, COLORREF corner)
 {
@@ -716,26 +816,6 @@ RoundFrame(HDC dc, const RECT &rc, COLORREF border, COLORREF corner)
         SetPixelV(dc, x + dx, y, Mix(border, corner, 0.65f));
         SetPixelV(dc, x, y + dy, Mix(border, corner, 0.65f));
     }
-}
-
-void
-CabinetAeroArrow(HDC dc, int x, int y, COLORREF color)
-{
-    for (int row = 0; row < 4; row++)
-        FillRow(dc, x + row, y + row, x + 7 - row, y + row + 1, color);
-}
-
-void
-CabinetAeroButton(HDC dc, const RECT &rc, BOOL pressed)
-{
-    RECT inner = rc;
-
-    if (pressed)
-        FillRow(dc, rc.left + 1, rc.top + 1, rc.right - 1, rc.bottom - 1, RGB(0xCB, 0xDA, 0xEC));
-    InflateRect(&inner, -1, -1);
-    if (!pressed)
-        RoundFrame(dc, inner, RGB(0xF9, 0xFB, 0xFE), RGB(0xE6, 0xF0, 0xFA));
-    RoundFrame(dc, rc, RGB(0xB1, 0xC3, 0xD8), RGB(0xE6, 0xF0, 0xFA));
 }
 
 void

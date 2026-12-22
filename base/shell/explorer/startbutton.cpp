@@ -7,7 +7,7 @@
 #include "precomp.h"
 #include <wincodec.h>
 
-HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId, BOOL White)
+HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId, BOOL White, COLORREF Ink)
 {
     /* Bound the destination DIB allocation. */
     if (Size <= 0 || Size > 4096)
@@ -80,9 +80,9 @@ HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId, BOOL White)
             {
                 if (!Bits[i * 4 + 3])
                     continue;
-                Bits[i * 4 + 0] = 255;
-                Bits[i * 4 + 1] = 255;
-                Bits[i * 4 + 2] = 255;
+                Bits[i * 4 + 0] = GetBValue(Ink);
+                Bits[i * 4 + 1] = GetGValue(Ink);
+                Bits[i * 4 + 2] = GetRValue(Ink);
             }
         }
     }
@@ -194,7 +194,7 @@ BOOL DrawStartOrbBitmap(HDC hdc, HBITMAP Source, INT x, INT y, INT Size, double 
     return Ret;
 }
 
-HIMAGELIST CreateStartOrbImageList(INT Size, BOOL White)
+HIMAGELIST CreateStartOrbImageList(INT Size, BOOL White, COLORREF Ink)
 {
     if (Size <= 0 || Size > 4096)
         return NULL;
@@ -216,7 +216,7 @@ HIMAGELIST CreateStartOrbImageList(INT Size, BOOL White)
     UINT State;
     for (State = 0; State < _countof(Resources); ++State)
     {
-        HBITMAP Bitmap = CreateStartOrbBitmap(Size, Resources[State], White);
+        HBITMAP Bitmap = CreateStartOrbBitmap(Size, Resources[State], White, Ink);
         if (!Bitmap)
             break;
         INT Index = ImageList_Add(ImageList, Bitmap, NULL);
