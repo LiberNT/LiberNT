@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Session key of NTLM contexts
+ * PURPOSE:     Session key of NTLM contexts and messages decrypted from one stream buffer
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -18,6 +18,8 @@
 #define TEST_USER L"lntstream"
 #define TEST_PASSWORD L"Str3am!Probe#2026"
 #define MAX_TOKEN 12288
+#define TRAILER_SIZE 16
+#define MESSAGE "one message of the stream"
 
 typedef struct _PEER
 {
@@ -182,6 +184,109 @@ TestKey(
     Close();
 }
 
+static
+ULONG
+Encrypt(
+    _In_ PCWSTR Package,
+    _In_ ULONG Qop,
+    _In_reads_bytes_(Length) const void *Text,
+    _In_ ULONG Length,
+    _Out_writes_bytes_(TRAILER_SIZE + Length) PBYTE Stream)
+{
+    SecBuffer Buffers[2] = { { Length, SECBUFFER_DATA, Stream + TRAILER_SIZE },
+                             { TRAILER_SIZE, SECBUFFER_TOKEN, Stream } };
+    SecBufferDesc Desc = { SECBUFFER_VERSION, 2, Buffers };
+    SECURITY_STATUS Status;
+
+    memcpy(Stream + TRAILER_SIZE, Text, Length);
+    Status = EncryptMessage(&Client.Ctxt, Qop, &Desc, 0);
+    ok(Status == SEC_E_OK, "%ls: encrypting %lu bytes: 0x%08lx\n", Package, Length, Status);
+    ok(Buffers[1].cbBuffer == TRAILER_SIZE, "%ls: trailer of %lu bytes\n", Package, Buffers[1].cbBuffer);
+    return TRAILER_SIZE + Length;
+}
+
+static
+VOID
+TestStream(
+    _In_ PCWSTR Package)
+{
+    BYTE Stream[128];
+    SecBuffer Buffers[2];
+    SecBufferDesc Desc = { SECBUFFER_VERSION, 2, Buffers };
+    SECURITY_STATUS Status;
+    ULONG Order, Length, Qop;
+
+    if (!Open(Package, ISC_REQ_CONFIDENTIALITY | ISC_REQ_INTEGRITY))
+    {
+        Close();
+        return;
+    }
+
+    for (Order = 0; Order < 2; Order++)
+    {
+        PSecBuffer Whole = &Buffers[Order], Data = &Buffers[1 - Order];
+
+        Length = Encrypt(Package, 0, MESSAGE, sizeof(MESSAGE), Stream);
+        ok(memcmp(Stream + TRAILER_SIZE, MESSAGE, sizeof(MESSAGE)), "%ls: the text is not encrypted\n", Package);
+        Whole->BufferType = SECBUFFER_STREAM;
+        Whole->cbBuffer = Length;
+        Whole->pvBuffer = Stream;
+        Data->BufferType = SECBUFFER_DATA;
+        Data->cbBuffer = 0;
+        Data->pvBuffer = NULL;
+        Qop = 0x55;
+        Status = DecryptMessage(&Server.Ctxt, &Desc, 0, &Qop);
+        ok(Status == SEC_E_OK, "%ls %lu: 0x%08lx\n", Package, Order, Status);
+        ok(Data->cbBuffer == sizeof(MESSAGE), "%ls %lu: %lu bytes\n", Package, Order, Data->cbBuffer);
+        ok(Data->pvBuffer == Stream + TRAILER_SIZE, "%ls %lu: data at %p, stream %p\n", Package, Order,
+           Data->pvBuffer, Stream);
+        ok(!memcmp(Stream + TRAILER_SIZE, MESSAGE, sizeof(MESSAGE)), "%ls %lu: wrong text\n", Package, Order);
+        ok(Data->BufferType == SECBUFFER_DATA, "%ls %lu: data type %lx\n", Package, Order, Data->BufferType);
+        ok(Whole->BufferType == SECBUFFER_STREAM, "%ls %lu: stream type %lx\n", Package, Order, Whole->BufferType);
+        ok(Whole->cbBuffer == Length, "%ls %lu: stream of %lu bytes\n", Package, Order, Whole->cbBuffer);
+        ok(Whole->pvBuffer == Stream, "%ls %lu: stream moved\n", Package, Order);
+        ok(Qop == 0x55, "%ls %lu: qop %lx\n", Package, Order, Qop);
+    }
+
+    Length = Encrypt(Package, SECQOP_WRAP_NO_ENCRYPT, MESSAGE, sizeof(MESSAGE), Stream);
+    ok(memcmp(Stream + TRAILER_SIZE, MESSAGE, sizeof(MESSAGE)), "%ls: the text is not encrypted\n", Package);
+    Buffers[0].BufferType = SECBUFFER_STREAM;
+    Buffers[0].cbBuffer = Length;
+    Buffers[0].pvBuffer = Stream;
+    Buffers[1].BufferType = SECBUFFER_DATA;
+    Buffers[1].cbBuffer = 0;
+    Buffers[1].pvBuffer = NULL;
+    Qop = 0x55;
+    Status = DecryptMessage(&Server.Ctxt, &Desc, 0, &Qop);
+    ok(Status == SEC_E_OK, "%ls: no encryption asked for: 0x%08lx\n", Package, Status);
+    ok(Buffers[1].cbBuffer == sizeof(MESSAGE), "%ls: %lu bytes\n", Package, Buffers[1].cbBuffer);
+    ok(!memcmp(Stream + TRAILER_SIZE, MESSAGE, sizeof(MESSAGE)), "%ls: wrong text\n", Package);
+
+    Buffers[0].cbBuffer = TRAILER_SIZE - 1;
+    Status = DecryptMessage(&Server.Ctxt, &Desc, 0, &Qop);
+    ok(Status == SEC_E_INVALID_TOKEN, "%ls: short stream 0x%08lx\n", Package, Status);
+    Desc.cBuffers = 1;
+    Buffers[0].cbBuffer = Length;
+    Status = DecryptMessage(&Server.Ctxt, &Desc, 0, &Qop);
+    ok(Status == SEC_E_INVALID_TOKEN, "%ls: stream alone 0x%08lx\n", Package, Status);
+    Desc.cBuffers = 2;
+    Close();
+
+    if (Open(Package, ISC_REQ_CONFIDENTIALITY | ISC_REQ_INTEGRITY))
+    {
+        Length = Encrypt(Package, 0, MESSAGE, sizeof(MESSAGE), Stream);
+        Stream[TRAILER_SIZE] ^= 1;
+        Buffers[0].cbBuffer = Length;
+        Buffers[0].pvBuffer = Stream;
+        Buffers[1].cbBuffer = 0;
+        Buffers[1].pvBuffer = NULL;
+        Status = DecryptMessage(&Server.Ctxt, &Desc, 0, &Qop);
+        ok(Status == SEC_E_MESSAGE_ALTERED, "%ls: altered stream 0x%08lx\n", Package, Status);
+        ok(Buffers[1].cbBuffer == sizeof(MESSAGE), "%ls: altered stream: %lu bytes\n", Package, Buffers[1].cbBuffer);
+    }
+    Close();
+}
+
 START_TEST(MessageStream)
 {
     static const PCWSTR Packages[] = { L"NTLM", L"Negotiate" };
@@ -206,6 +311,7 @@ START_TEST(MessageStream)
         TestKey(Packages[i], ISC_REQ_CONFIDENTIALITY);
         TestKey(Packages[i], ISC_REQ_INTEGRITY);
         TestKey(Packages[i], 0);
+        TestStream(Packages[i]);
     }
 
     Error = NetUserDel(NULL, TEST_USER);

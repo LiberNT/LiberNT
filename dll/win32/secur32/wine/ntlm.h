@@ -126,6 +126,7 @@ SECURITY_STATUS NtlmBuildAuthenticate(PNegoHelper context, const BYTE *challenge
 SECURITY_STATUS NtlmAcceptAuthenticate(PNegoHelper context, const BYTE *authenticate, ULONG authenticate_len) DECLSPEC_HIDDEN;
 void NtlmFreeContext(PNegoHelper context) DECLSPEC_HIDDEN;
 SECURITY_STATUS NtlmQuerySessionKey(const NegoHelper *context, SecPkgContext_SessionKey *session_key) DECLSPEC_HIDDEN;
+BOOL NtlmSplitStream(const SecBufferDesc *message, SecBuffer parts[2], SecBuffer **data) DECLSPEC_HIDDEN;
 
 extern SecPkgInfoW *ntlm_package_infoW DECLSPEC_HIDDEN;
 extern SecPkgInfoA *ntlm_package_infoA DECLSPEC_HIDDEN;
