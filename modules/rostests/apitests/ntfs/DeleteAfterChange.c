@@ -11,6 +11,8 @@
 #include <ndk/iofuncs.h>
 
 #define TEST_VOLUME_LABEL L"NTFSTEST"
+#define RENAME_REPLACE_IF_EXISTS 0x00000001
+#define RENAME_POSIX_SEMANTICS 0x00000002
 
 static WCHAR VolumeRoot[] = L"?:\\";
 
@@ -185,6 +187,103 @@ TestTargetName(PCWSTR Directory, HANDLE Root, FILE_INFORMATION_CLASS Class, PCWS
         ok(DeleteFileW(Old), "Deleting %ls failed\n", Old);
 }
 
+static
+VOID
+TestReplaceOpenDirectory(PCWSTR Directory, HANDLE Root)
+{
+    static const WCHAR Leaf[] = L"destination";
+    union
+    {
+        FILE_RENAME_INFORMATION Info;
+        BYTE Buffer[sizeof(FILE_RENAME_INFORMATION) + sizeof(Leaf)];
+    } Rename = {0};
+    WCHAR Source[MAX_PATH], Target[MAX_PATH];
+    HANDLE Open[12], File, Current;
+    BY_HANDLE_FILE_INFORMATION Original = {0}, Replaced = {0}, Info = {0};
+    FILE_STANDARD_INFORMATION Standard;
+    IO_STATUS_BLOCK IoStatus;
+    const DWORD Share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    NTSTATUS Status;
+    DWORD Count = 0, Index;
+    BOOL Moved = FALSE;
+
+    StringCchPrintfW(Source, ARRAYSIZE(Source), L"%s\\source", Directory);
+    StringCchPrintfW(Target, ARRAYSIZE(Target), L"%s\\%s", Directory, Leaf);
+    if (!CreateDirectoryW(Source, NULL))
+    {
+        ok(0, "Create source failed with %lu\n", GetLastError());
+        return;
+    }
+    if (!CreateDirectoryW(Target, NULL))
+    {
+        ok(0, "Create target failed with %lu\n", GetLastError());
+        RemoveDirectoryW(Source);
+        return;
+    }
+    File = CreateFileW(Source, DELETE | FILE_READ_ATTRIBUTES, Share, NULL, OPEN_EXISTING,
+                       FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Open source failed with %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        goto Cleanup;
+    ok(GetFileInformationByHandle(File, &Original), "Could not query the source\n");
+
+    for (; Count < ARRAYSIZE(Open); Count++)
+    {
+        Open[Count] = CreateFileW(Target, FILE_READ_ATTRIBUTES, Share, NULL, OPEN_EXISTING,
+                                  FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        ok(Open[Count] != INVALID_HANDLE_VALUE, "Open %lu failed with %lu\n", Count, GetLastError());
+        if (Open[Count] == INVALID_HANDLE_VALUE)
+            goto Cleanup;
+    }
+    ok(GetFileInformationByHandle(Open[0], &Replaced), "Could not query the old target\n");
+    *(PULONG)&Rename.Info = RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS;
+    Rename.Info.RootDirectory = Root;
+    Rename.Info.FileNameLength = sizeof(Leaf) - sizeof(WCHAR);
+    CopyMemory(Rename.Buffer + FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName), Leaf, Rename.Info.FileNameLength);
+    Status = NtSetInformationFile(File, &IoStatus, &Rename,
+                                  FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + Rename.Info.FileNameLength,
+                                  FileRenameInformationEx);
+    ok(Status == STATUS_SUCCESS, "Replacing an open directory returned %08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
+    Moved = TRUE;
+    ok(GetFileAttributesW(Source) == INVALID_FILE_ATTRIBUTES, "The source name survived the move\n");
+    for (Index = 0; Index < Count; Index++)
+    {
+        ok(GetFileInformationByHandle(Open[Index], &Info), "Query handle %lu failed with %lu\n", Index, GetLastError());
+        ok(Info.nFileIndexHigh == Replaced.nFileIndexHigh && Info.nFileIndexLow == Replaced.nFileIndexLow,
+           "Handle %lu changed identity\n", Index);
+        Status = NtQueryInformationFile(Open[Index], &IoStatus, &Standard, sizeof(Standard), FileStandardInformation);
+        ok(Status == STATUS_SUCCESS, "Query handle %lu returned %08lx\n", Index, Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+        ok(Standard.Directory && !Standard.NumberOfLinks && Standard.DeletePending,
+           "Handle %lu has %lu links, delete pending %d\n",
+           Index, Standard.NumberOfLinks, Standard.DeletePending);
+    }
+
+Cleanup:
+    while (Count)
+        CloseHandle(Open[--Count]);
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+    if (Moved)
+    {
+        Current = CreateFileW(Target, FILE_READ_ATTRIBUTES, Share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        ok(Current != INVALID_HANDLE_VALUE, "Reopen failed with %lu\n", GetLastError());
+        if (Current != INVALID_HANDLE_VALUE)
+        {
+            ok(GetFileInformationByHandle(Current, &Info), "Could not query the replacement\n");
+            ok(Info.nFileIndexHigh == Original.nFileIndexHigh && Info.nFileIndexLow == Original.nFileIndexLow,
+               "The new name no longer refers to the source\n");
+            CloseHandle(Current);
+        }
+    }
+    else
+        ok(RemoveDirectoryW(Source), "Remove source failed with %lu\n", GetLastError());
+    ok(RemoveDirectoryW(Target), "Remove target failed with %lu\n", GetLastError());
+}
+
 START_TEST(RenameTarget)
 {
     WCHAR Directory[MAX_PATH], Old[MAX_PATH], New[MAX_PATH], Source[MAX_PATH], Target[MAX_PATH];
@@ -218,6 +317,7 @@ START_TEST(RenameTarget)
     ok(Root != INVALID_HANDLE_VALUE, "Opening %ls failed, error %lu\n", Directory, GetLastError());
     if (Root != INVALID_HANDLE_VALUE)
     {
+        TestReplaceOpenDirectory(Directory, Root);
         TestTargetName(Directory, Root, FileRenameInformation, L"new\\", STATUS_SUCCESS);
         TestTargetName(Directory, Root, FileLinkInformation, L"new\\", STATUS_SUCCESS);
         TestTargetName(Directory, Root, FileRenameInformation, L"new\\\\", STATUS_OBJECT_NAME_INVALID);

@@ -2211,6 +2211,59 @@ NtfsRenameStream(_In_ PVolumeContextBlock VolCB,
 }
 
 static
+BOOLEAN
+NtfsCollectReplacementRecordsLocked(_In_ PVolumeContextBlock VolCB,
+                                    _In_ ULONGLONG TargetReference,
+                                    _Inout_updates_(Capacity) PNtfsFileRecord *Records,
+                                    _In_ SIZE_T Capacity,
+                                    _Out_ PNtfsFileRecord *Canonical,
+                                    _Out_ PStreamContextBlock *ImageStream)
+{
+    PLIST_ENTRY Bucket = NtfsStreamHashBucket(VolCB, TargetReference);
+    PLIST_ENTRY Entry;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    ASSERT(NtfsStreamBucketLock(VolCB, TargetReference)->Owner == KeGetCurrentThread());
+    ASSERT(Capacity && !(Capacity & (Capacity - 1)));
+    *Canonical = NULL;
+    *ImageStream = NULL;
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    {
+        PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
+        PLIST_ENTRY CcbEntry;
+
+        if (StreamCB->FileReference != TargetReference)
+            continue;
+        if (!*ImageStream && StreamCB->RequestedType == TypeData && !StreamCB->RequestedStream.Length)
+            *ImageStream = StreamCB;
+        for (CcbEntry = StreamCB->NativeScb.CcbList.Flink;
+             CcbEntry != &StreamCB->NativeScb.CcbList;
+             CcbEntry = CcbEntry->Flink)
+        {
+            PNTFS_NATIVE_CCB Ccb = CONTAINING_RECORD(CcbEntry, NTFS_NATIVE_CCB, StreamEntry);
+            PNtfsFileRecord Record = CONTAINING_RECORD(Ccb, FileContextBlock, NativeCcb)->FileRec;
+            SIZE_T Start, Slot;
+
+            if (!Record)
+                continue;
+            if (!*Canonical)
+                *Canonical = Record;
+            Start = Slot = ((ULONG_PTR)Record >> 4) & (Capacity - 1);
+            while (Records[Slot] && Records[Slot] != Record)
+            {
+                Slot = (Slot + 1) & (Capacity - 1);
+                if (Slot == Start)
+                    return FALSE;
+            }
+            Records[Slot] = Record;
+        }
+    }
+    if (*ImageStream)
+        (*ImageStream)->ReferenceCount++;
+    return TRUE;
+}
+
+static
 NTSTATUS
 NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
                          _In_ PUNICODE_STRING Name,
@@ -2222,14 +2275,16 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
     PNtfsMasterFileTable Mft = NtfsVolumeGetMft(VolCB->DiskVolume);
     PStreamContextBlock ImageStream = NULL;
     PNtfsFileRecord Target = NULL;
-    PNtfsFileRecord Records[8];
+    PNtfsFileRecord LocalRecords[8] = {0};
+    PNtfsFileRecord *Records = LocalRecords;
+    PNtfsFileRecord Canonical;
+    SIZE_T Capacity = RTL_NUMBER_OF(LocalRecords);
+    SIZE_T Index;
     PLIST_ENTRY Bucket;
     PLIST_ENTRY Entry;
     PLIST_ENTRY Next;
     ULONGLONG TargetReference;
     ULONG RemainingNameLength = 0;
-    ULONG RecordCount = 0;
-    ULONG Index;
     BOOLEAN RecordDeleted = FALSE;
     BOOLEAN LastLink;
     NTSTATUS Status;
@@ -2251,35 +2306,31 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
     ASSERT((TargetReference & 0x0000FFFFFFFFFFFFULL) == RecordNumber);
 
     Bucket = NtfsStreamHashBucket(VolCB, TargetReference);
-    NtfsLockStreamBucket(VolCB, TargetReference);
-    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    for (;;)
     {
-        PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
+        BOOLEAN Collected;
 
-        PLIST_ENTRY CcbEntry;
-
-        if (StreamCB->FileReference != TargetReference)
-            continue;
-        if (!ImageStream && StreamCB->RequestedType == TypeData && !StreamCB->RequestedStream.Length)
+        NtfsLockStreamBucket(VolCB, TargetReference);
+        Collected = NtfsCollectReplacementRecordsLocked(VolCB, TargetReference, Records, Capacity,
+                                                        &Canonical, &ImageStream);
+        NtfsUnlockStreamBucket(VolCB, TargetReference);
+        if (Collected)
+            break;
+        if (Records != LocalRecords)
+            ExFreePoolWithTag(Records, TAG_NTFS);
+        if (Capacity > MAXULONG_PTR / 2 / sizeof(*Records))
         {
-            ImageStream = StreamCB;
-            ImageStream->ReferenceCount++;
+            NtfsFileRecordDestroy(Target);
+            return STATUS_INSUFFICIENT_RESOURCES;
         }
-        for (CcbEntry = StreamCB->NativeScb.CcbList.Flink;
-             CcbEntry != &StreamCB->NativeScb.CcbList;
-             CcbEntry = CcbEntry->Flink)
+        Capacity *= 2;
+        Records = ExAllocatePoolZero(PagedPool, Capacity * sizeof(*Records), TAG_NTFS);
+        if (!Records)
         {
-            PFileContextBlock Other =
-                CONTAINING_RECORD(CONTAINING_RECORD(CcbEntry, NTFS_NATIVE_CCB, StreamEntry), FileContextBlock, NativeCcb);
-
-            for (Index = 0; Index < RecordCount && Records[Index] != Other->FileRec; Index++)
-                NOTHING;
-            if (Index == RecordCount && RecordCount < RTL_NUMBER_OF(Records) && Other->FileRec)
-                Records[RecordCount++] = Other->FileRec;
+            NtfsFileRecordDestroy(Target);
+            return STATUS_INSUFFICIENT_RESOURCES;
         }
     }
-    NtfsUnlockStreamBucket(VolCB, TargetReference);
-    /* FIXME: open records of the replaced file beyond the eighth distinct one are not refreshed */
     if (ImageStream)
     {
         if (LastLink && !MmFlushImageSection(&ImageStream->SectionObjectPointers, MmFlushForDelete))
@@ -2291,12 +2342,17 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
     {
         Status = LastLink
             ? NtfsMasterFileTableUnlinkFile(Mft, Name->Buffer, Name->Length / sizeof(WCHAR), IsDirectory,
-                                            RecordCount ? Records[0] : NULL)
+                                            Canonical)
             : NtfsMasterFileTableDeleteFileEx(Mft, Name->Buffer, Name->Length / sizeof(WCHAR), FALSE,
-                                              RecordCount ? Records[0] : NULL, FALSE, &RecordDeleted);
-        for (Index = 1; NT_SUCCESS(Status) && Index < RecordCount; Index++)
-            (void)NtfsFileRecordRefresh(Records[Index], Records[0]);
+                                              Canonical, FALSE, &RecordDeleted);
+        for (Index = 0; NT_SUCCESS(Status) && Index < Capacity; Index++)
+        {
+            if (Records[Index] && Records[Index] != Canonical)
+                (void)NtfsFileRecordRefresh(Records[Index], Canonical);
+        }
     }
+    if (Records != LocalRecords)
+        ExFreePoolWithTag(Records, TAG_NTFS);
     NtfsFileRecordDestroy(Target);
     NtfsEvictCachedRecord(VolCB, Name->Buffer, (USHORT)(Name->Length / sizeof(WCHAR)), FALSE);
     NtfsEvictCachedRecordsOfFile(VolCB, TargetReference);

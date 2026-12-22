@@ -25,6 +25,7 @@ host_c_test(NAME ntfs.volume_write_cache SOURCE t_volume_write_cache.c COMPONENT
 host_c_test(NAME ntfs.system_volume_check SOURCE t_system_volume_check.c COMPONENT ntfslib)
 host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.replace_target SOURCE t_replace_target.c COMPONENT ntfs)
 
 set(fixture "${CMAKE_CURRENT_BINARY_DIR}/settable.h")
 host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/SettableAttributes.c"
