@@ -9910,7 +9910,7 @@ DxgkCreateSynchronizationObject2(
             MinimumLevel))
     {
         DxgkDereferenceDevice(Device);
-        return STATUS_NOT_SUPPORTED;
+        return pData->Info.Type == D3DDDI_PERIODIC_MONITORED_FENCE ? STATUS_INVALID_PARAMETER : STATUS_NOT_SUPPORTED;
     }
 
     if (pData->Info.Type == D3DDDI_PERIODIC_MONITORED_FENCE)
