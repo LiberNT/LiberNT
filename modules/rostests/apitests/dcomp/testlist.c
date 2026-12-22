@@ -9,6 +9,8 @@ extern void func_noredirection_style(void);
 extern void func_noredirection_transparency(void);
 extern void func_noredirection_caption(void);
 extern void func_noredirection_chrome_and_backdrop(void);
+extern void func_shared_resource(void);
+extern void func_shared_resource_content(void);
 extern void func_shared_visual_handle(void);
 extern void func_surface_handle(void);
 extern void func_surface_update(void);
@@ -34,6 +36,8 @@ const struct test winetest_testlist[] =
     { "noredirection_transparency", func_noredirection_transparency },
     { "noredirection_caption", func_noredirection_caption },
     { "noredirection_chrome_and_backdrop", func_noredirection_chrome_and_backdrop },
+    { "shared_resource", func_shared_resource },
+    { "shared_resource_content", func_shared_resource_content },
     { "shared_visual_handle", func_shared_visual_handle },
     { "surface_handle", func_surface_handle },
     { "surface_update", func_surface_update },

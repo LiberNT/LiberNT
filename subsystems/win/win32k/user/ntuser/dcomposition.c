@@ -14,6 +14,20 @@
 
 #define DCOMP_TAG 'pmCD'
 #define DCOMP_MAX_REFS 4
+#define DCOMP_SHARED_READ 0x0001
+#define DCOMP_SHARED_WRITE 0x0002
+
+extern DECLSPEC_IMPORT POBJECT_TYPE ExCompositionObjectType;
+
+/* A visual shows the root of the target that holds the other role of the same pair */
+typedef struct _DCOMP_SHARED_PAIR
+{
+    COMPOSITION_OBJECT_KIND Kind;
+    volatile LONG TargetTaken;
+    volatile LONG VisualTaken;
+} DCOMP_SHARED_PAIR;
+
+C_ASSERT(FIELD_OFFSET(DCOMP_SHARED_PAIR, Kind) == 0);
 
 typedef struct _DCOMP_RESOURCE
 {
@@ -43,7 +57,8 @@ typedef struct _DCOMP_RESOURCE
     BOOLEAN TargetDirty;
     ULONGLONG SurfaceToken;
     BOOLEAN SurfaceTokenDirty;
-    PVOID SharedObject;
+    struct _DCOMP_SHARED_PAIR *SharedObject;
+    BOOLEAN SharedRoleHeld;
     BOOLEAN SharedObjectDirty;
     struct _DCOMP_INPUT_SINK *InputSink;
     BOOLEAN InputSinkDirty;
@@ -1140,9 +1155,32 @@ DCompCreateResource(DCOMP_CHANNEL *Channel, UINT Identifier, UINT Type, UINT Sha
     return STATUS_SUCCESS;
 }
 
+static volatile LONG *
+DCompSharedRole(const DCOMP_RESOURCE *Resource)
+{
+    ASSERT(Resource->SharedObject != NULL);
+    ASSERT(Resource->Type == DCOMP_RESOURCE_VISUAL || Resource->Type == DCOMP_RESOURCE_SHARED_TARGET);
+    return Resource->Type == DCOMP_RESOURCE_VISUAL ? &Resource->SharedObject->VisualTaken :
+                                                     &Resource->SharedObject->TargetTaken;
+}
+
+static VOID
+DCompReleaseSharedRole(DCOMP_RESOURCE *Resource)
+{
+    LONG Previous;
+
+    if (!Resource->SharedRoleHeld)
+        return;
+    Resource->SharedRoleHeld = FALSE;
+    Previous = InterlockedExchange(DCompSharedRole(Resource), 0);
+    ASSERT(Previous == 1);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Previous);
+}
+
 static VOID
 DCompFreeResource(DCOMP_RESOURCE *Resource)
 {
+    DCompReleaseSharedRole(Resource);
     if (Resource->SharedObject != NULL)
         ObDereferenceObject(Resource->SharedObject);
     if (Resource->InputSink != NULL)
@@ -1206,6 +1244,7 @@ DCompReleaseUnusedResource(DCOMP_CHANNEL *Channel, DCOMP_RESOURCE *Resource)
                 InsertTailList(&Unused, &Target->Entry);
             }
         }
+        DCompReleaseSharedRole(Resource);
         if (Resource->Published)
             InsertTailList(&Channel->ReleasedResources, &Resource->Entry);
         else
@@ -1384,6 +1423,8 @@ DCompAddVisualChild(DCOMP_CHANNEL *Channel, UINT ParentId, UINT ChildId, UINT In
 
     if (Parent == NULL)
         return STATUS_ACCESS_DENIED;
+    if (Parent->SharedObject != NULL)
+        return STATUS_INVALID_PARAMETER;
     if (Child == NULL || Child->Parent != NULL ||
         (RelativeId != 0 && (Relative == NULL || Relative->Parent != Parent)))
         return STATUS_INVALID_PARAMETER;
@@ -1869,15 +1910,12 @@ DCompSetSurfaceToken(DCOMP_CHANNEL *Channel, UINT Identifier, ULONGLONG Token)
     return STATUS_SUCCESS;
 }
 
-/* A shared visual shows the root of every shared target that names the same
- * composition object. The object identifies the pair, so only a process that
- * was given a handle to it can take part. */
 static NTSTATUS
 DCompSetSharedHandle(DCOMP_CHANNEL *Channel, UINT Identifier, HANDLE Handle)
 {
-    static const UNICODE_STRING TypeName = RTL_CONSTANT_STRING(L"DxgkCompositionObject");
     DCOMP_RESOURCE *Resource = DCompFindResource(Channel, Identifier);
     PVOID Object;
+    LONG Taken;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1886,19 +1924,24 @@ DCompSetSharedHandle(DCOMP_CHANNEL *Channel, UINT Identifier, HANDLE Handle)
         return STATUS_ACCESS_DENIED;
     if (Resource->Type != DCOMP_RESOURCE_VISUAL && Resource->Type != DCOMP_RESOURCE_SHARED_TARGET)
         return STATUS_INVALID_PARAMETER;
+    if (Resource->SharedObject != NULL || !IsListEmpty(&Resource->Children))
+        return STATUS_INVALID_PARAMETER;
 
-    Status = ObReferenceObjectByHandle(Handle, 0, NULL, UserMode, &Object, NULL);
+    Status = CompositionObjectReference(Handle,
+                                        Resource->Type == DCOMP_RESOURCE_VISUAL ? DCOMP_SHARED_WRITE : DCOMP_SHARED_READ,
+                                        CompositionObjectSharedPair, &Object);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (!RtlEqualUnicodeString(&ObGetObjectType(Object)->Name, &TypeName, FALSE))
-    {
-        ObDereferenceObject(Object);
-        return STATUS_OBJECT_TYPE_MISMATCH;
-    }
-
-    if (Resource->SharedObject != NULL)
-        ObDereferenceObject(Resource->SharedObject);
     Resource->SharedObject = Object;
+    Taken = InterlockedCompareExchange(DCompSharedRole(Resource), 1, 0);
+    ASSERT(Taken == 0 || Taken == 1);
+    if (Taken != 0)
+    {
+        Resource->SharedObject = NULL;
+        ObDereferenceObject(Object);
+        return STATUS_ACCESS_DENIED;
+    }
+    Resource->SharedRoleHeld = TRUE;
     Resource->SharedObjectDirty = TRUE;
     DCompMarkResourceChanged(Channel, Resource);
     return STATUS_SUCCESS;
@@ -2630,6 +2673,64 @@ IntDCompositionHasPending(VOID)
     }
     DCompUnlock();
     return Pending;
+}
+
+static NTSTATUS
+DCompOpCreateShared(DWM_DCOMP_EXCHANGE *Request)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    DCOMP_SHARED_PAIR *Pair;
+    NTSTATUS Status;
+    HANDLE Handle;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    Status = ObCreateObject(KernelMode, ExCompositionObjectType, &ObjectAttributes, UserMode, NULL,
+                            sizeof(*Pair), 0, 0, (PVOID *)&Pair);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlZeroMemory(Pair, sizeof(*Pair));
+    Pair->Kind = CompositionObjectSharedPair;
+    Status = ObInsertObject(Pair, NULL, DCOMP_SHARED_READ | DCOMP_SHARED_WRITE, 0, NULL, &Handle);
+    if (NT_SUCCESS(Status))
+        Request->SharedHandle = (ULONG_PTR)Handle;
+    return Status;
+}
+
+static NTSTATUS
+DCompOpOpenShared(DWM_DCOMP_EXCHANGE *Request)
+{
+    DCOMP_CHANNEL *Channel = DCompReferenceChannel(Request->ChannelId);
+    DCOMP_RESOURCE *Resource;
+    PVOID Object = NULL;
+    NTSTATUS Status;
+    HANDLE Handle;
+
+    PAGED_CODE();
+
+    if (Channel == NULL)
+        return STATUS_ACCESS_DENIED;
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&Channel->ResourceLock);
+    Resource = DCompFindResource(Channel, Request->ResourceId);
+    if (Resource != NULL && Resource->SharedObject != NULL)
+    {
+        Object = Resource->SharedObject;
+        ObReferenceObject(Object);
+    }
+    ExReleasePushLockExclusive(&Channel->ResourceLock);
+    KeLeaveCriticalRegion();
+    DCompDereferenceChannel(Channel);
+    if (Object == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = ObOpenObjectByPointer(Object, 0, NULL, DCOMP_SHARED_READ | DCOMP_SHARED_WRITE, ExCompositionObjectType,
+                                   KernelMode, &Handle);
+    ObDereferenceObject(Object);
+    if (NT_SUCCESS(Status))
+        Request->SharedHandle = (ULONG_PTR)Handle;
+    return Status;
 }
 
 static NTSTATUS
@@ -3729,6 +3830,12 @@ IntDCompositionCall(_In_ PVOID pUser)
             break;
         case DWM_DCOMP_OP_SET_INPUT_REGIONS:
             Status = DCompOpSetInputRegions(&Request);
+            break;
+        case DWM_DCOMP_OP_CREATE_SHARED:
+            Status = DCompOpCreateShared(&Request);
+            break;
+        case DWM_DCOMP_OP_OPEN_SHARED:
+            Status = DCompOpOpenShared(&Request);
             break;
         default:
             return STATUS_INVALID_PARAMETER;

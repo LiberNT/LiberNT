@@ -278,6 +278,7 @@ struct dcomp_visual
     struct dcomp_transform *transform_object;
     struct dcomp_effect_group *effect_object;
     struct dcomp_transform *effect_transform_object;
+    BOOL shared;
 };
 
 struct dcomp_target
@@ -289,6 +290,7 @@ struct dcomp_target
     UINT res_id;
     ULONG binding_id;
     IDCompositionVisual *root;
+    BOOL shared;
     HWND window;
     BOOL topmost;
 };
@@ -2256,7 +2258,7 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_AddVisual(IDCompositionVisual *ifa
     UINT cmd[5];
     HRESULT hr;
 
-    if (!visual || visual->lpVtbl != &dcomp_visual_vtbl || visual == iface)
+    if (parent->shared || !visual || visual->lpVtbl != &dcomp_visual_vtbl || visual == iface)
         return E_INVALIDARG;
     child = impl_from_IDCompositionVisual(visual);
     if (child->device != parent->device || child->parent || child->target)
@@ -2331,6 +2333,9 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_RemoveAllVisuals(IDCompositionVisu
 {
     struct dcomp_visual *parent = impl_from_IDCompositionVisual(iface);
     UINT cmd[3];
+
+    if (parent->shared)
+        return E_FAIL;
 
     cmd[0] = DCompCommandRemoveVisualChild;
     cmd[1] = parent->res_id;
@@ -3040,6 +3045,24 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_CreateVisual(IDCompositionDevice *
     return S_OK;
 }
 
+static HRESULT dcomp_surface_handle_status( NTSTATUS status )
+{
+    switch ((ULONG)status)
+    {
+    case 0x00000000: return S_OK;
+    case 0xc0000022: return E_ACCESSDENIED;
+    case 0xc0000001: return E_FAIL;
+    case 0xc0000002: return E_NOTIMPL;
+    case 0xc0000008:
+    case 0xc0000024: return E_HANDLE;
+    case 0xc000000d:
+    case 0xc00000bb: return E_INVALIDARG;
+    case 0xc0000017: return E_OUTOFMEMORY;
+    case 0x803e0006: return 0x88980800;
+    default: return HRESULT_FROM_NT(status);
+    }
+}
+
 static HRESULT dcomp_channel_set_handle(struct dcomp_device *device, DCOMP_COMMAND command, UINT res_id, HANDLE handle)
 {
     ULONGLONG value = (ULONG_PTR)handle;
@@ -3052,6 +3075,28 @@ static HRESULT dcomp_channel_set_handle(struct dcomp_device *device, DCOMP_COMMA
         hr = dcomp_channel_flush_locked(device);
     LeaveCriticalSection(&device->lock);
     return hr;
+}
+
+static HRESULT dcomp_channel_set_shared_handle(struct dcomp_device *device, UINT res_id, HANDLE handle)
+{
+    HRESULT hr = dcomp_channel_set_handle(device, DCompCommandSetSharedHandle, res_id, handle);
+
+    return (hr & FACILITY_NT_BIT) ? dcomp_surface_handle_status(hr & ~FACILITY_NT_BIT) : hr;
+}
+
+static HRESULT dcomp_shared_pair_create(HANDLE *handle)
+{
+    DWM_DCOMP_EXCHANGE req;
+    NTSTATUS status;
+
+    memset(&req, 0, sizeof(req));
+    req.StructSize = sizeof(req);
+    req.Op = DWM_DCOMP_OP_CREATE_SHARED;
+    status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+    if (status < 0)
+        return dcomp_surface_handle_status(status);
+    *handle = (HANDLE)(ULONG_PTR)req.SharedHandle;
+    return S_OK;
 }
 
 static HRESULT dcomp_target_create_shared(struct dcomp_device *device, HANDLE handle, IDCompositionTarget **out)
@@ -3073,12 +3118,13 @@ static HRESULT dcomp_target_create_shared(struct dcomp_device *device, HANDLE ha
 
     hr = dcomp_channel_create_resource(device, DCOMP_RESOURCE_SHARED_TARGET, &target->res_id);
     if (SUCCEEDED(hr))
-        hr = dcomp_channel_set_handle(device, DCompCommandSetSharedHandle, target->res_id, handle);
+        hr = dcomp_channel_set_shared_handle(device, target->res_id, handle);
     if (FAILED(hr))
     {
         dcomp_target_Release(&target->IDCompositionTarget_iface);
         return hr;
     }
+    target->shared = TRUE;
     *out = &target->IDCompositionTarget_iface;
     return S_OK;
 }
@@ -3090,11 +3136,12 @@ static HRESULT dcomp_visual_create_shared(struct dcomp_device *device, HANDLE ha
 
     if (FAILED(hr = dcomp_device_CreateVisual(&device->IDCompositionDevice_iface, &visual)))
         return hr;
-    if (FAILED(hr = dcomp_channel_set_handle(device, DCompCommandSetSharedHandle, impl_from_IDCompositionVisual(visual)->res_id, handle)))
+    if (FAILED(hr = dcomp_channel_set_shared_handle(device, impl_from_IDCompositionVisual(visual)->res_id, handle)))
     {
         visual->lpVtbl->Release(visual);
         return hr;
     }
+    impl_from_IDCompositionVisual(visual)->shared = TRUE;
     *out = visual;
     return S_OK;
 }
@@ -3622,17 +3669,76 @@ static const IDCompositionDevice3Vtbl dcomp_device3_vtbl =
 /* ==================== private device interfaces ==================== */
 
 
-/* TODO: the partner methods past GetLastConfirmedBatchId are left out and the stubs below do nothing */
+static HRESULT dcomp_device_open_shared(struct dcomp_device *device, HANDLE handle, REFIID iid, void **out)
+{
+    if (IsEqualGUID(iid, &IID_IDCompositionTarget_local))
+        return dcomp_target_create_shared(device, handle, (IDCompositionTarget **)out);
+    if (IsEqualGUID(iid, &IID_IDCompositionVisual_local) || IsEqualGUID(iid, &IID_IDCompositionVisual2_local) ||
+        IsEqualGUID(iid, &IID_IDCompositionVisualPartner_local))
+        return dcomp_visual_create_shared(device, handle, (IDCompositionVisual **)out);
+    return E_INVALIDARG;
+}
+
+/* TODO: the partner methods past GetLastConfirmedBatchId are left out and most stubs below do nothing */
+/* TODO: only visuals and targets can be shared */
 static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateSharedResource(IDCompositionDesktopDevice *iface, REFIID iid, void **out)
 {
-    FIXME("iface %p stub!\n", iface);
-    return E_NOTIMPL;
+    HANDLE handle;
+    HRESULT hr;
+
+    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (FAILED(hr = dcomp_shared_pair_create(&handle)))
+        return hr;
+    hr = dcomp_device_open_shared(impl_from_IDCompositionDesktopDevice(iface), handle, iid, out);
+    CloseHandle(handle);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE dcomp_partner_OpenSharedResourceHandle(IDCompositionDesktopDevice *iface, IUnknown *resource, void **out)
 {
-    FIXME("iface %p stub!\n", iface);
-    return E_NOTIMPL;
+    struct dcomp_device *device = impl_from_IDCompositionDesktopDevice(iface);
+    DWM_DCOMP_EXCHANGE req;
+    NTSTATUS status;
+
+    TRACE("iface %p, resource %p, out %p.\n", iface, resource, out);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    memset(&req, 0, sizeof(req));
+    if (!resource)
+        return E_INVALIDARG;
+    if ((const void *)resource->lpVtbl == &dcomp_visual_vtbl)
+    {
+        struct dcomp_visual *visual = impl_from_IDCompositionVisual((IDCompositionVisual *)resource);
+
+        if (!visual->shared || visual->device != device)
+            return E_INVALIDARG;
+        req.ResourceId = visual->res_id;
+    }
+    else if ((const void *)resource->lpVtbl == &dcomp_target_vtbl)
+    {
+        struct dcomp_target *target = impl_from_IDCompositionTarget((IDCompositionTarget *)resource);
+
+        if (!target->shared || target->device != device)
+            return E_INVALIDARG;
+        req.ResourceId = target->res_id;
+    }
+    else
+        return E_INVALIDARG;
+
+    req.StructSize = sizeof(req);
+    req.Op = DWM_DCOMP_OP_OPEN_SHARED;
+    req.ChannelId = device->channel_id;
+    status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+    if (status < 0)
+        return dcomp_surface_handle_status(status);
+    *out = (HANDLE)(ULONG_PTR)req.SharedHandle;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateAnimationTrigger(IDCompositionDesktopDevice *iface, void **out)
@@ -3725,22 +3831,15 @@ static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateDesktopTree(IDCompositionDe
     return E_NOTIMPL;
 }
 
-/* TODO: only visuals and targets can be opened */
 static HRESULT STDMETHODCALLTYPE dcomp_partner_OpenSharedResource(IDCompositionDesktopDevice *iface,
         HANDLE handle, REFIID iid, void **out)
 {
-    struct dcomp_device *device = impl_from_IDCompositionDesktopDevice(iface);
-
     TRACE("iface %p, handle %p, iid %s, out %p.\n", iface, handle, debugstr_guid(iid), out);
 
     if (!out)
-        return E_POINTER;
+        return E_INVALIDARG;
     *out = NULL;
-    if (IsEqualGUID(iid, &IID_IDCompositionTarget_local))
-        return dcomp_target_create_shared(device, handle, (IDCompositionTarget **)out);
-    if (IsEqualGUID(iid, &IID_IDCompositionVisual_local) || IsEqualGUID(iid, &IID_IDCompositionVisual2_local))
-        return dcomp_visual_create_shared(device, handle, (IDCompositionVisual **)out);
-    return E_NOINTERFACE;
+    return dcomp_device_open_shared(impl_from_IDCompositionDesktopDevice(iface), handle, iid, out);
 }
 
 static HRESULT STDMETHODCALLTYPE dcomp_partner_GetCurrentBatchID(IDCompositionDesktopDevice *iface, ULONG *id)
@@ -4027,24 +4126,6 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 #include "winternl.h"
 #include <libernt/ntdcomp.h>
 
-static HRESULT dcomp_surface_handle_status( NTSTATUS status )
-{
-    switch ((ULONG)status)
-    {
-    case 0x00000000: return S_OK;
-    case 0xc0000022: return E_ACCESSDENIED;
-    case 0xc0000001: return E_FAIL;
-    case 0xc0000002: return E_NOTIMPL;
-    case 0xc0000008:
-    case 0xc0000024: return E_HANDLE;
-    case 0xc000000d:
-    case 0xc00000bb: return E_INVALIDARG;
-    case 0xc0000017: return E_OUTOFMEMORY;
-    case 0x803e0006: return 0x88980800;
-    default: return HRESULT_FROM_NT(status);
-    }
-}
-
 HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES *security, HANDLE *handle)
 {
     OBJECT_ATTRIBUTES attr;
@@ -4170,6 +4251,9 @@ HRESULT WINAPI DCompositionCreateSharedVisualHandle(HANDLE *handle)
 {
     TRACE("%p.\n", handle);
 
-    return DCompositionCreateSurfaceHandle(COMPOSITIONOBJECT_ALL_ACCESS, NULL, handle);
+    if (!handle)
+        return E_INVALIDARG;
+    *handle = NULL;
+    return dcomp_shared_pair_create(handle);
 }
 #endif

@@ -17,9 +17,11 @@ extern DECLSPEC_IMPORT POBJECT_TYPE ExCompositionObjectType;
 
 typedef struct _INPUTSINK
 {
+    COMPOSITION_OBJECT_KIND Kind;
     COMPOSITION_INPUT_TARGET Targets[COMPOSITION_INPUT_KINDS];
 } INPUTSINK, *PINPUTSINK;
 
+C_ASSERT(FIELD_OFFSET(INPUTSINK, Kind) == 0);
 C_ASSERT(FIELD_OFFSET(COMPOSITION_INPUT_SINK_DESC, Targets) == 8);
 
 static NTSTATUS
@@ -43,11 +45,36 @@ InputSinkCheckTarget(const COMPOSITION_INPUT_TARGET *Target)
 }
 
 NTSTATUS
+CompositionObjectReference(
+    _In_ HANDLE Handle,
+    _In_ ACCESS_MASK Access,
+    _In_ COMPOSITION_OBJECT_KIND Kind,
+    _Out_ PVOID *Object)
+{
+    NTSTATUS Status;
+    PVOID Found;
+
+    PAGED_CODE();
+
+    *Object = NULL;
+    Status = ObReferenceObjectByHandle(Handle, Access, ExCompositionObjectType, UserMode, &Found, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (*(const COMPOSITION_OBJECT_KIND *)Found != Kind)
+    {
+        ObDereferenceObject(Found);
+        return STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    *Object = Found;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
 InputSinkReference(
     _In_ HANDLE SinkHandle,
     _Out_ PVOID *Sink)
 {
-    return ObReferenceObjectByHandle(SinkHandle, 0, ExCompositionObjectType, UserMode, Sink, NULL);
+    return CompositionObjectReference(SinkHandle, 0, CompositionObjectInputSink, Sink);
 }
 
 /* TODO: what the other targets are for. Only the first one gets mouse input. */
@@ -104,6 +131,7 @@ NtCreateCompositionInputSink(
                             sizeof(*Sink), 0, 0, (PVOID *)&Sink);
     if (!NT_SUCCESS(Status))
         return Status;
+    Sink->Kind = CompositionObjectInputSink;
     RtlCopyMemory(Sink->Targets, Captured.Targets, sizeof(Sink->Targets));
 
     Status = ObInsertObject(Sink, NULL, INPUTSINK_ACCESS, 0, NULL, &Handle);
