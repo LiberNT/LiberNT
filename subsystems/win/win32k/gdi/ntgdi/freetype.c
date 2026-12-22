@@ -1003,8 +1003,9 @@ static NTSTATUS FontLink_PopulateEntries(VOID)
 {
     NTSTATUS Status;
     HKEY hKey;
-    DWORD cchName, cbData, dwType;
-    WCHAR szName[LF_FACESIZE], szzFontLink[300];
+    DWORD cchName, cbData, dwType, cchFontLink = 512;
+    WCHAR szName[LF_FACESIZE];
+    PWSTR pszzFontLink;
 
     // Open the registry key
     Status = RegOpenKey(
@@ -1013,22 +1014,36 @@ static NTSTATUS FontLink_PopulateEntries(VOID)
     if (!NT_SUCCESS(Status))
         return Status;
 
-    for (DWORD dwIndex = 0;; ++dwIndex)
+    pszzFontLink = ExAllocatePoolWithTag(PagedPool, cchFontLink * sizeof(WCHAR), TAG_FONT);
+    for (DWORD dwIndex = 0; pszzFontLink; ++dwIndex)
     {
+        const DWORD cbMax = (cchFontLink - 2) * sizeof(WCHAR);
+
         cchName = _countof(szName);
-        cbData = sizeof(szzFontLink);
-        Status = RegEnumValueW(hKey, dwIndex, szName, &cchName, &dwType, szzFontLink, &cbData);
+        cbData = cbMax;
+        Status = RegEnumValueW(hKey, dwIndex, szName, &cchName, &dwType, pszzFontLink, &cbData);
+        if (Status == STATUS_BUFFER_OVERFLOW && cbData > cbMax)
+        {
+            ExFreePoolWithTag(pszzFontLink, TAG_FONT);
+            cchFontLink = cbData / sizeof(WCHAR) + 3;
+            pszzFontLink = ExAllocatePoolWithTag(PagedPool, cchFontLink * sizeof(WCHAR), TAG_FONT);
+            --dwIndex;
+            continue;
+        }
+        if (Status == STATUS_BUFFER_OVERFLOW)
+            continue;
         if (!NT_SUCCESS(Status))
             break;
         if (dwType != REG_MULTI_SZ)
             continue;
 
-        // Ensure double-NUL-terminated
-        szzFontLink[_countof(szzFontLink) - 1] = UNICODE_NULL;
-        szzFontLink[_countof(szzFontLink) - 2] = UNICODE_NULL;
-
-        FontLink_AddEntry(szName, szzFontLink);
+        ASSERT(cbData <= cbMax);
+        pszzFontLink[cbData / sizeof(WCHAR)] = UNICODE_NULL;
+        pszzFontLink[cbData / sizeof(WCHAR) + 1] = UNICODE_NULL;
+        FontLink_AddEntry(szName, pszzFontLink);
     }
+    if (pszzFontLink)
+        ExFreePoolWithTag(pszzFontLink, TAG_FONT);
 
     ZwClose(hKey); // Close the registry key
     return STATUS_SUCCESS;
