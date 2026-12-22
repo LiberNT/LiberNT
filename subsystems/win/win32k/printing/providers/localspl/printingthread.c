@@ -6,30 +6,7 @@
  */
 
 #include "precomp.h"
-
-static DWORD
-CancelBeforePrinting(PLOCAL_JOB pJob, HANDLE hPrintProcessor, PWSTR pwszPrinterPort, DWORD JobId)
-{
-    PLOCAL_PRINT_PROCESSOR pPrintProcessor = pJob->pPrintProcessor;
-    PWSTR pwszSPLFile;
-
-    pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
-
-    pwszSPLFile = DllAllocSplMem(GetJobFilePath(L"SPL", 0, NULL));
-    if (pwszSPLFile)
-    {
-        GetJobFilePath(L"SPL", JobId, pwszSPLFile);
-        DeleteFileW(pwszSPLFile);
-        DllFreeSplMem(pwszSPLFile);
-    }
-
-    FreeJob(pJob);
-
-    if (pwszPrinterPort)
-        DllFreeSplMem(pwszPrinterPort);
-
-    return ERROR_PRINT_CANCELLED;
-}
+#include "jobstate.h"
 
 DWORD WINAPI
 PrintingThreadProc(PLOCAL_JOB pJob)
@@ -51,9 +28,9 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
     TRACE("PrintingThreadProc(%p)\n", pJob);
 
-    if (pJob->dwStatus & JOB_STATUS_DELETING)
+    if (LntJobIsDeleting(pJob))
     {
-        DeleteSpooledJob(pJob);
+        LntDeleteSpooledJob(pJob);
         return ERROR_SUCCESS;
     }
 
@@ -95,15 +72,10 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     }
 
     // Let other functions use the Print Processor as well while it's opened.
+    LntPublishJobPrintProcessor(pJob, hPrintProcessor);
 
-    InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, hPrintProcessor);
-
-    while ((InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) &
-            (JOB_STATUS_PAUSED | JOB_STATUS_DELETING)) == JOB_STATUS_PAUSED)
-        WaitForSingleObject(pJob->hStateChange, INFINITE);
-
-    if (InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_DELETING)
-        return CancelBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
+    if (LntWaitWhileJobPaused(pJob))
+        return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
 
     // Prepare the pDocumentName parameter.
     cchPrinterName = wcslen(OpenData.pPrinterName);
@@ -120,21 +92,16 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     _ultow(OpenData.JobId, &pwszPrinterAndJob[cchPrinterName + cchJobAppendix], 10);
 
     // Printing starts here.
-    pJob->dwStatus |= JOB_STATUS_PRINTING;
-    NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
+    LntMarkJobPrinting(pJob);
 
     // Print the document.
-
+    // Note that pJob is freed after this function, so we may not access it anymore.
     if (!pPrintProcessor->pfnPrintDocumentOnPrintProcessor(hPrintProcessor, pwszPrinterAndJob))
     {
         dwErrorCode = GetLastError();
         ERR("PrintDocumentOnPrintProcessor failed with error %lu!\n", dwErrorCode);
 
-        if (LookupElementSkiplist(&GlobalJobList, &OpenData.JobId, NULL) == pJob)
-        {
-            InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PRINTING);
-            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
-        }
+        LntMarkJobPrintError(pJob, OpenData.JobId);
 
         goto Cleanup;
     }
@@ -161,10 +128,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 Cleanup:
     if (hPrintProcessor)
     {
-
-        if (LookupElementSkiplist(&GlobalJobList, &OpenData.JobId, NULL) == pJob)
-            InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, NULL);
-
+        LntWithdrawJobPrintProcessor(pJob, OpenData.JobId);
         pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
     }
 

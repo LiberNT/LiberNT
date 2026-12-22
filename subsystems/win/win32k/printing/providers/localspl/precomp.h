@@ -147,7 +147,6 @@ struct _LOCAL_JOB
     DWORD dwJobID;                              /** Internal and external ID of this Job */
 
     UINT bAddedJob : 1;                         /** Whether AddJob has already been called on this Job. */
-    HANDLE hStateChange;
     HANDLE hPrintProcessor;                     /** Handle returned by OpenPrintProcessor while the Job is printing. */
     PLOCAL_PRINTER pPrinter;                    /** Associated Printer to this Job */
     PLOCAL_PRINT_PROCESSOR pPrintProcessor;     /** Associated Print Processor to this Job */
@@ -265,7 +264,6 @@ BOOL WINAPI LocalSetForm(HANDLE hPrinter, PWSTR pFormName, DWORD Level, PBYTE pF
 extern SKIPLIST GlobalJobList;
 DWORD WINAPI CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle);
 void FreeJob(PLOCAL_JOB pJob);
-void DeleteSpooledJob(PLOCAL_JOB pJob);
 DWORD GetJobFilePath(PCWSTR pwszExtension, DWORD dwJobID, PWSTR pwszOutput);
 BOOL InitializeGlobalJobList(VOID);
 void InitializePrinterJobList(PLOCAL_PRINTER pPrinter);

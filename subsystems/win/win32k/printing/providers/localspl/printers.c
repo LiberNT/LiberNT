@@ -6,6 +6,8 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
+#include "outputpath.h"
 
 // Global Variables
 SKIPLIST PrinterList;
@@ -82,6 +84,7 @@ static DWORD dwPrinterInfo5Offsets[] = {
     HKEY_CURRENT_USER\Software\Microsoft\Windows NT\CurrentVersion\PrinterPorts */
 static const DWORD dwDeviceNotSelectedTimeout = 15000;
 static const DWORD dwTransmissionRetryTimeout = 45000;
+
 
 /**
  * @name _PrinterListCompareRoutine
@@ -1877,33 +1880,9 @@ _LocalDiscardStartedDoc(PLOCAL_PRINTER_HANDLE pPrinterHandle)
         pPrinterHandle->hSPLFile = INVALID_HANDLE_VALUE;
     }
 
-    DeleteSpooledJob(pPrinterHandle->pJob);
+    LntDeleteSpooledJob(pPrinterHandle->pJob);
     pPrinterHandle->pJob = NULL;
     pPrinterHandle->bStartedDoc = FALSE;
-}
-
-static BOOL
-IsOutputPathValid(PCWSTR Path)
-{
-    DWORD Attributes;
-    WCHAR Parent[MAX_PATH];
-    PWSTR Slash;
-
-    if (!Path || wcslen(Path) >= ARRAYSIZE(Parent))
-        return TRUE;
-
-    wcscpy(Parent, Path);
-    Slash = wcsrchr(Parent, L'\\');
-    if (Slash && Slash != Parent)
-    {
-        *Slash = 0;
-        Attributes = GetFileAttributesW(Parent);
-        if (Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY))
-            return FALSE;
-    }
-
-    Attributes = GetFileAttributesW(Path);
-    return Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 DWORD WINAPI
@@ -1995,7 +1974,7 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
         goto Cleanup;
     }
 
-    if (!IsOutputPathValid(pDocInfo1->pOutputFile))
+    if (!LntIsOutputPathValid(pDocInfo1->pOutputFile))
     {
         SetLastError(ERROR_PATH_NOT_FOUND);
         return 0;
