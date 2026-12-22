@@ -19,6 +19,7 @@
 #include "mrxsmb.h"
 #include "creds.h"
 #include "policy.h"
+#include "wait.h"
 
 struct _SMBC_RESOLVE;   /* servers.h: the LLMNR query on a thread of its own */
 
@@ -153,15 +154,14 @@ typedef VOID (*SMBC_CRED_CALLBACK)(struct smb2_context *Ctx, int Status, PVOID C
 int SmbcCredsSessionConflict(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session);
 
 /* creds.c: CONNECT's hook. The lookup (stored record > the prompt > guest), the
- * policy, then the logon and its wait; Private is engine.c's SMBC_CB. Returns 0, or negative: an
- * errno for SmbcStatusFromLib, or an NTSTATUS as a negative int (the policy's refusal). Fills
+ * policy, then the logon and its wait. Returns the NT status. Fills
  * Session->Cred/HaveCred/Sign with what it logged on with. Resolve is the LLMNR query engine.c
  * started before the table lock: it is joined before the logon, after the prompt. */
-int SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server,
-                     SMBC_CRED_CALLBACK Callback, PVOID Private, struct _SMBC_RESOLVE *Resolve);
+NTSTATUS SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server,
+                          SMBC_CRED_CALLBACK Callback, PSMBC_CB Cb, struct _SMBC_RESOLVE *Resolve);
 /* creds.c: the account Session->Cred on a fresh context, the logon and its wait (link.c's reconnect) */
-int SmbcCredsReconnect(PSMBC_SESSION Session, PCSTR Utf8Server, SMBC_CRED_CALLBACK Callback, PVOID Private,
-                       DWORD WaitMs);
+NTSTATUS SmbcCredsReconnect(PSMBC_SESSION Session, PCSTR Utf8Server, SMBC_CRED_CALLBACK Callback, PSMBC_CB Cb,
+                            DWORD WaitMs);
 /* creds.c: why the last CONNECT ended as it did, for the ring's text */
 PCSTR SmbcCredsLastReason(VOID);
 /* creds.c: --cred-add / --cred-del / --cred-list; -1 when argv is not ours, else the exit code */

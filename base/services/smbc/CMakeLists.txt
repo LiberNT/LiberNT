@@ -19,6 +19,10 @@ list(APPEND SOURCE
     smbc_console.c
     servers.h
     creds.c
+    status.c
+    status.h
+    wait.c
+    wait.h
     policy.c
     index.c
     power.c

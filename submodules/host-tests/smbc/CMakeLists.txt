@@ -1,0 +1,14 @@
+#[=[
+PROJECT:     LiberNT host tests
+LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+PURPOSE:     Build the SMB client engine host tests
+COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+]=]
+
+set(SmbIncludes ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/mrxsmb
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include)
+host_c_test(NAME smbc.account SOURCE t_account.c)
+host_c_test(NAME smbc.status SOURCE t_status.c)
+# winsock2.h declares these itself; the C library of the host must not
+host_c_test(NAME smbc.wait SOURCE t_wait.c INCLUDES ${SmbIncludes}
+    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)

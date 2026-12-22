@@ -359,7 +359,7 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
      * run, and a change they make answers this one */
     LibStatus = SmbcCoreNotifyWait(Session, &Ncb->Core, SMBC_NOTIFY_WAIT_MS);
     EnterCriticalSection(&Session->Lock);
-    if (LibStatus == WSAETIMEDOUT && !Ncb->Core.Done)
+    if (LibStatus == -WSAETIMEDOUT && !Ncb->Core.Done)
     {
         /* nothing changed in time: the caller is told to enumerate again. The command is cancelled on
          * the wire, so the server drops the watch and a later change answers the next notify instead of
@@ -386,8 +386,7 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     LeaveCriticalSection(&Session->Lock);
     if (LibStatus != 0)
     {
-        Status = LibStatus == WSAETIMEDOUT ? SMBC_STATUS_IO_TIMEOUT :
-                 LibStatus == EIO ? SMBC_STATUS_CONNECTION_DISCONNECTED : SmbcCoreStatusFromLib(Session, LibStatus);
+        Status = SmbcContextStatus(Session->Ctx, &Ncb->Core, LibStatus);
         SmbcLog("smbc: NOTIFY handle %I64u filter %lu -> %08lX\n", Upcall->Handle, Params->CompletionFilter, (ULONG)Status);
         free(Ncb);
         return Status;

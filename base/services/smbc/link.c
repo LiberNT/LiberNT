@@ -41,6 +41,7 @@
 #include <smb2/libsmb2.h>
 
 #include "smbc.h"
+#include "wait.h"
 
 #define SMBC_LINK_BACKOFF_STEPS  7              /* 1, 2, 4, 8, 16, 32, 60 s; then 60 s again */
 
@@ -48,17 +49,10 @@ static HANDLE g_InterfaceChange = NULL;        /* NotifyIpInterfaceChange's regi
 static PSMBC_SESSION g_Watched[SMBC_MAX_SESSIONS];
 static LONG g_WatchedCount = 0;
 
-/* the engine's private data for the callback (engine.c's SMBC_CB, field for field) */
-typedef struct _SMBC_LINK_CB {
-    int Done;
-    int Status;
-    void *Data;
-} SMBC_LINK_CB, *PSMBC_LINK_CB;
-
 static VOID
 SmbcLinkCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData)
 {
-    PSMBC_LINK_CB Cb = PrivateData;
+    PSMBC_CB Cb = PrivateData;
 
     UNREFERENCED_PARAMETER(Ctx);
     UNREFERENCED_PARAMETER(CommandData);
@@ -193,41 +187,15 @@ SmbcLinkAlive(PSMBC_SESSION Session)
     return Session->LinkState == SMBC_LINK_UP && !SmbcLinkSocketDead(Session);
 }
 
-/* the library's result as the status the engine answers with (engine.c's mapping, for the reconnect) */
-static NTSTATUS
-SmbcLinkStatus(int Result)
-{
-    int Error = -Result;
-
-    if (Result < -4096 || Result > 0)
-        return (NTSTATUS)(LONG)Result;
-    if (Error == WSAETIMEDOUT || Error == ETIMEDOUT)
-        return SMBC_STATUS_IO_TIMEOUT;
-    if (Error == WSAECONNREFUSED || Error == ECONNREFUSED)
-        return SMBC_STATUS_CONNECTION_REFUSED;
-    if (Error == WSAEHOSTUNREACH || Error == EHOSTUNREACH || Error == WSAENETUNREACH || Error == ENETUNREACH ||
-        Error == WSAENETDOWN || Error == ENETDOWN)
-        return SMBC_STATUS_NETWORK_UNREACHABLE;
-    if (Error == WSAEACCES || Error == EACCES || Error == EPERM)
-        return SMBC_STATUS_ACCESS_DENIED;
-    if (Error == ENOMEM)
-        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
-    if (Error == WSAENOTCONN || Error == ENOTCONN || Error == EIO)
-        return SMBC_STATUS_CONNECTION_DISCONNECTED;
-    SmbcLog("smbc: link: unmapped library failure %d\n", Result);
-    return SMBC_STATUS_UNSUCCESSFUL;
-}
-
 /* CREATE's hook: the session is connected, or is reconnected now, or its back-off answers */
 NTSTATUS
 SmbcLinkEnsureConnected(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session)
 {
     CHAR Utf8[SMBC_MAX_NAME + 1];
-    SMBC_LINK_CB Cb;
+    SMBC_CB Cb;
     struct smb2_context *Old;
     NTSTATUS Status;
     DWORD WaitMs;
-    int Result;
 
     if (SmbcLinkAlive(Session))
         return SMBC_STATUS_SUCCESS;
@@ -261,19 +229,17 @@ SmbcLinkEnsureConnected(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session)
     Utf8[sizeof(Utf8) - 1] = 0;
     WaitMs = Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS;
     SmbcLog("smbc: link: reconnecting %S\n", Session->Server);
-    Result = SmbcCredsReconnect(Session, Utf8, SmbcLinkCallback, &Cb, WaitMs);
-    if (Result == 0)
+    Status = SmbcCredsReconnect(Session, Utf8, SmbcLinkCallback, &Cb, WaitMs);
+    if (Status == SMBC_STATUS_SUCCESS)
     {
         Session->LinkState = SMBC_LINK_UP;
         Session->BackOffIndex = 0;
         Session->ReconnectAt = 0;
         Session->MaxReadSize = smb2_get_max_read_size(Session->Ctx);
-        Status = SMBC_STATUS_SUCCESS;
     }
     else
     {
         SmbcLinkMarkDown(Session, TRUE, "the reconnect failed");
-        Status = SmbcLinkStatus(Result);
     }
     LeaveCriticalSection(&Session->Lock);
     return Status;

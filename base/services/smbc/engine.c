@@ -35,6 +35,7 @@
 #include <smb2/smb2-errors.h>
 
 #include "smbc.h"
+#include "wait.h"
 #include "servers.h" /* the known-servers cache and the LLMNR resolver before the system resolver */
 #include "pipeline.h" /* INTEGRATION HOOK (lane F): the read-ahead window */
 #include "index.h"
@@ -292,17 +293,6 @@ SmbcRecordString(PSMB2_UPCALL_HEADER Upcall, const SMB2_REGION *Region, WCHAR *D
 
 /* ---- the libsmb2 event loop ---------------------------------------------------------------------- */
 
-typedef struct _SMBC_CB {
-    int Done;
-    int Status;
-    void *Data;
-    PVOID Copy;        /* the callback copies the reply here: the library frees it when the callback returns */
-    ULONG CopySize;
-    PUCHAR CopyBuffer; /* and, for QUERY_DIRECTORY, the reply's buffer */
-    ULONG CopyBufferCapacity;
-    ULONG CopyBufferLength;
-} SMBC_CB, *PSMBC_CB;
-
 static void
 SmbcLibCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData)
 {
@@ -333,112 +323,6 @@ SmbcLibCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *P
     Cb->Done = 1;
 }
 
-/* A2.5: the library's NT status unchanged; a local failure (a negative errno) by cause */
-static NTSTATUS
-SmbcStatusFromLib(PSMBC_SESSION Session, int Status)
-{
-    int Error;
-
-    if (Status == 0)
-        return SMBC_STATUS_SUCCESS;
-    /* The raw command callbacks report an NTSTATUS in their int, so 0xC00000B5 arrives as a
-     * negative number of large magnitude; only small negatives are errnos (the connect path) */
-    if (Status < -4096 || Status > 0)
-        return (NTSTATUS)Status;
-    Error = smb2_get_nterror(Session->Ctx);
-    if (Error != 0 && Error != SMB2_STATUS_SUCCESS)
-        return (NTSTATUS)Error;
-    Error = -Status;
-    /* libsmb2's Windows port reports the socket errors as ETIMEDOUT/ECONNREFUSED (compat.h:90,94) */
-    if (Error == ETIMEDOUT || Error == WSAETIMEDOUT)
-        return SMBC_STATUS_IO_TIMEOUT;
-    if (Error == ECONNREFUSED || Error == WSAECONNREFUSED)
-        return SMBC_STATUS_CONNECTION_REFUSED;
-    if (Error == EHOSTUNREACH || Error == ENETUNREACH || Error == ENETDOWN)
-        return SMBC_STATUS_NETWORK_UNREACHABLE;
-    if (Error == EACCES || Error == EPERM)
-        return SMBC_STATUS_ACCESS_DENIED;
-    if (Error == ENOMEM)
-        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
-    if (Error == ENOENT)
-        return SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
-    if (Error == EINVAL)
-        return SMBC_STATUS_INVALID_PARAMETER;
-    if (Error == ENOSYS || Error == EOPNOTSUPP)
-        return SMBC_STATUS_NOT_SUPPORTED;
-    if (Error == ENOTCONN || Error == EIO)
-        return SMBC_STATUS_CONNECTION_DISCONNECTED;
-    SmbcLog("smbc: unmapped library failure %d (nterror %08lX): %s\n", Error,
-            (ULONG)smb2_get_nterror(Session->Ctx), smb2_get_error(Session->Ctx));
-    return SMBC_STATUS_UNSUCCESSFUL;
-}
-
-/* run the context's loop until the callback; a negative errno on a local failure.
- * The fds come from smb2_get_fds with the connect fallback, as the in-tree consumer does
- * (smb-session.c:146-173): while the TCP connection is in flight smb2_get_fd is not valid yet. */
-static int
-SmbcLibWait(PSMBC_SESSION Session, PSMBC_CB Cb, DWORD TimeoutMs)
-{
-    ULONGLONG Deadline = GetTickCount64() + TimeoutMs;
-
-    while (!Cb->Done)
-    {
-        const t_socket *Sockets;
-        WSAPOLLFD PollFds[8];
-        size_t Count = 0, i;
-        int Fallback = -1, Wait, Ready;
-        ULONGLONG Now = GetTickCount64();
-
-        if (Now >= Deadline)
-            return WSAETIMEDOUT;
-        Sockets = smb2_get_fds(Session->Ctx, &Count, &Fallback);
-        if (Count == 0 || Count > ARRAYSIZE(PollFds))
-        {
-            SmbcLog("smbc: wait: %u sockets to poll (%s)\n", (ULONG)Count, smb2_get_error(Session->Ctx));
-            return EIO;
-        }
-        for (i = 0; i < Count; i++)
-        {
-            PollFds[i].fd = Sockets[i];
-            PollFds[i].events = (short)smb2_which_events(Session->Ctx);
-            PollFds[i].revents = 0;
-        }
-        /* the library's command timeout wants to be serviced at least every second */
-        Wait = (int)(Deadline - Now);
-        if (Wait > 1000)
-            Wait = 1000;
-        if (Fallback >= 0 && Fallback < Wait)
-            Wait = Fallback;
-        Ready = WSAPoll(PollFds, (ULONG)Count, Wait);
-        if (Ready == SOCKET_ERROR)
-            return -WSAGetLastError(); /* a negative errno, as the library reports local failures */
-        if (Ready == 0 && Wait == Fallback)
-        {
-            /* the connect step's own timeout: try the next address */
-            if (smb2_service_fd(Session->Ctx, INVALID_SOCKET, 0) < 0 && !Cb->Done)
-                return EIO;
-        }
-        else if (Ready == 0)
-        {
-            /* an idle tick: the library's command timeouts only advance when it is serviced */
-            if (smb2_service_fd(Session->Ctx, PollFds[0].fd, 0) < 0 && !Cb->Done)
-                return EIO;
-        }
-        else
-        {
-            for (i = 0; i < Count; i++)
-            {
-                if (PollFds[i].revents == 0)
-                    continue;
-                if (smb2_service_fd(Session->Ctx, PollFds[i].fd, PollFds[i].revents) < 0 && !Cb->Done)
-                    return EIO;
-                break; /* servicing one socket can replace the other pending ones */
-            }
-        }
-    }
-    return Cb->Status;
-}
-
 /* the one library call pattern: issue, queue, wait, map */
 static NTSTATUS
 SmbcLibCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD TimeoutMs)
@@ -448,15 +332,11 @@ SmbcLibCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD T
     if (Pdu == NULL)
     {
         SmbcLog("smbc: command refused: %s\n", smb2_get_error(Session->Ctx));
-        return SmbcStatusFromLib(Session, -ENOMEM);
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
     smb2_queue_pdu(Session->Ctx, Pdu);
-    Status = SmbcLibWait(Session, Cb, TimeoutMs);
-    if (Status == WSAETIMEDOUT)
-        return SMBC_STATUS_IO_TIMEOUT;
-    if (Status == EIO)
-        return SMBC_STATUS_CONNECTION_DISCONNECTED;
-    return SmbcStatusFromLib(Session, Status);
+    Status = SmbcContextWait(Session->Ctx, Cb, TimeoutMs);
+    return SmbcContextStatus(Session->Ctx, Cb, Status);
 }
 
 /* a LOCK's command (round 4b, item e): queued like every command, but waited without the session's
@@ -472,17 +352,13 @@ SmbcLibLockWait(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD 
     if (Pdu == NULL)
     {
         SmbcLog("smbc: command refused: %s\n", smb2_get_error(Session->Ctx));
-        return SmbcStatusFromLib(Session, -ENOMEM);
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
     smb2_queue_pdu(Session->Ctx, Pdu);
     LeaveCriticalSection(&Session->Lock);
     Status = SmbcLibNotifyWait(Session, Cb, TimeoutMs);
     EnterCriticalSection(&Session->Lock);
-    if (Status == WSAETIMEDOUT)
-        return SMBC_STATUS_IO_TIMEOUT;
-    if (Status == EIO)
-        return SMBC_STATUS_CONNECTION_DISCONNECTED;
-    return SmbcStatusFromLib(Session, Status);
+    return SmbcContextStatus(Session->Ctx, Cb, Status);
 }
 
 /* One service tick of the session's context: its sockets polled for zero ms, what is ready serviced.
@@ -497,7 +373,7 @@ SmbcLibService(PSMBC_SESSION Session)
 
     Sockets = smb2_get_fds(Session->Ctx, &Count, &Fallback);
     if (Count == 0 || Count > ARRAYSIZE(PollFds))
-        return EIO;
+        return -EIO;
     for (i = 0; i < Count; i++)
     {
         PollFds[i].fd = Sockets[i];
@@ -508,13 +384,13 @@ SmbcLibService(PSMBC_SESSION Session)
     if (Ready == SOCKET_ERROR)
         return -WSAGetLastError();
     if (Ready == 0)
-        return smb2_service_fd(Session->Ctx, PollFds[0].fd, 0) < 0 ? EIO : 0;   /* the timeouts advance */
+        return smb2_service_fd(Session->Ctx, PollFds[0].fd, 0) < 0 ? -EIO : 0;   /* the timeouts advance */
     for (i = 0; i < Count; i++)
     {
         if (PollFds[i].revents == 0)
             continue;
         if (smb2_service_fd(Session->Ctx, PollFds[i].fd, PollFds[i].revents) < 0)
-            return EIO;
+            return -EIO;
         break;
     }
     return 0;
@@ -523,7 +399,7 @@ SmbcLibService(PSMBC_SESSION Session)
 /* The wait of a CHANGE_NOTIFY (round 4, item 5): the command is queued and the session's lock is free,
  * so the session's other upcalls run while the server holds the notify; this thread ticks the context
  * when nobody else does (another upcall's wait services it too, and the callback then sets Cb->Done).
- * WSAETIMEDOUT when nothing came in TimeoutMs: the command stays with the library and the callback's
+ * -WSAETIMEDOUT when nothing came in TimeoutMs: the command stays with the library and the callback's
  * memory stays valid until the caller marks it abandoned, under the lock, after this returns. */
 int
 SmbcLibNotifyWait(PSMBC_SESSION Session, PSMBC_CB Cb, DWORD TimeoutMs)
@@ -543,7 +419,7 @@ SmbcLibNotifyWait(PSMBC_SESSION Session, PSMBC_CB Cb, DWORD TimeoutMs)
         if (!Cb->Done)
             Sleep(20);
     }
-    return Cb->Done ? Cb->Status : WSAETIMEDOUT;
+    return Cb->Done ? Cb->Status : -WSAETIMEDOUT;
 }
 
 /* ---- CONNECT (design section 15) ---------------------------------------------------------------- */
@@ -676,8 +552,7 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
      * smb2_connect_share_async (libsmb2.c:1442-1528), which also tree-connects a share. IPC$ is
      * the share every server has; the shares the driver names are tree connects on this session. */
     /* lane C: the store, the policy and the prompt decide who logs on; the logon and its wait run inside */
-    Length = SmbcCredsConnect(Upcall, Session, Utf8, SmbcLibCallback, &Cb, &Resolve);
-    Status = Length < 0 ? SmbcStatusFromLib(Session, Length) : SMBC_STATUS_SUCCESS;
+    Status = SmbcCredsConnect(Upcall, Session, Utf8, SmbcLibCallback, &Cb, &Resolve);
     if (Status != SMBC_STATUS_SUCCESS)
     {
         SmbcLog("smbc: CONNECT %S luid %08lX.%08lX failed %08lX: %s\n", Server,

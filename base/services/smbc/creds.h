@@ -15,9 +15,9 @@
 #include <stddef.h>
 
 #define SMBC_CRED_MAX_SERVER    255
-#define SMBC_CRED_MAX_USER       63
-#define SMBC_CRED_MAX_DOMAIN     63
-#define SMBC_CRED_MAX_PASSWORD  255
+#define SMBC_CRED_MAX_USER      768   /* 256 characters in UTF-8 */
+#define SMBC_CRED_MAX_DOMAIN    768
+#define SMBC_CRED_MAX_PASSWORD  768
 
 #define SMBC_CRED_VERSION        1
 #define SMBC_CRED_HEADER_SIZE    32   /* magic, version, flags, failures, last failure time, four lengths */
@@ -53,6 +53,9 @@ size_t SmbcCredEncode(const SMBC_CRED_RECORD *Record, unsigned char *Buffer, siz
 int SmbcCredDecode(const unsigned char *Buffer, size_t Size, SMBC_CRED_RECORD *Record);
 /* the server as the store names it: leading separators dropped, ASCII upper case; the length, or 0 */
 size_t SmbcCredKeyName(const char *Server, char *Name, size_t Size);
+/* the account a user typed or a dialog completed ("name", "DOMAIN\\name", "\\\\server\\name") into User and
+ * Domain; the server's own name as the domain is dropped. Record->Server is set first; 0 when it names no user */
+int SmbcCredSetAccount(SMBC_CRED_RECORD *Record, const char *Name);
 /* 1 while the record is quarantined at Now (a FILETIME) */
 int SmbcCredQuarantined(const SMBC_CRED_RECORD *Record, unsigned long long Now);
 /* the prompt's share of a connect whose budget is BudgetMs of which ElapsedMs are gone: what is left less
@@ -77,6 +80,8 @@ typedef struct _SMBC_CRED_ANSWER {
 } SMBC_CRED_ANSWER, *PSMBC_CRED_ANSWER;
 
 size_t SmbcCredAnswerEncode(const SMBC_CRED_ANSWER *Answer, unsigned char *Buffer, size_t Size);
+/* the answer as the record its logon uses; 0 when it names no account */
+int SmbcCredFromAnswer(const char *Server, const SMBC_CRED_ANSWER *Answer, SMBC_CRED_RECORD *Record);
 int SmbcCredAnswerDecode(const unsigned char *Buffer, size_t Size, SMBC_CRED_ANSWER *Answer);
 
 /* ---- the store's entry point for other programs (the command line, `net use /user:`) ----------------- */
