@@ -599,6 +599,11 @@ NtfsFsdQueryEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
+    if (NtfsVolumeDismountStarted(VolCB))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Release;
+    }
     _SEH2_TRY
     {
         if (IrpSp->Parameters.QueryEa.Length != 0)
@@ -618,6 +623,8 @@ NtfsFsdQueryEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         BytesWritten = 0;
     }
     _SEH2_END;
+
+Release:
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();

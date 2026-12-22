@@ -771,12 +771,19 @@ NTSTATUS
 NtfsQueryLxMetadata(_In_ PFileContextBlock FileCB,
                     _Inout_ PFILE_STAT_LX_INFORMATION Stat);
 
+FORCEINLINE
+BOOLEAN
+NtfsVolumeDismountStarted(_In_ PVolumeContextBlock VolCB)
+{
+    return ReadBooleanAcquire(&VolCB->Dismounting) || ReadBooleanAcquire(&VolCB->Dismounted);
+}
+
 /* A new handle and a volume lock each publish their own side with a full barrier before reading the other's. */
 FORCEINLINE
 NTSTATUS
 NtfsQueryVolumeOpenState(_In_ PVolumeContextBlock VolCB)
 {
-    if (ReadBooleanAcquire(&VolCB->Dismounting) || ReadBooleanAcquire(&VolCB->Dismounted))
+    if (NtfsVolumeDismountStarted(VolCB))
         return STATUS_VOLUME_DISMOUNTED;
     if (ReadPointerAcquire((PVOID volatile *)&VolCB->VolumeLockOwner) != NULL)
         return STATUS_ACCESS_DENIED;

@@ -2859,6 +2859,12 @@ NtfsFsdQueryInformation(_In_    PDEVICE_OBJECT VolumeDeviceObject,
         goto Done;
     }
 
+    if (VolCB && FileInfoRequest != FilePositionInformation && NtfsVolumeDismountStarted(VolCB))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Done;
+    }
+
     if (FileCB->StreamCB)
     {
         FileObject->SectionObjectPointer =
@@ -2893,7 +2899,8 @@ NtfsFsdQueryInformation(_In_    PDEVICE_OBJECT VolumeDeviceObject,
             ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
             NtfsAcquireMetadata(VolCB);
             ResourceAcquired = TRUE;
-            Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+            Status = NtfsVolumeDismountStarted(VolCB) ? STATUS_VOLUME_DISMOUNTED :
+                     NtfsRefreshDirectoryRecord(VolCB, FileCB);
             if (!NT_SUCCESS(Status))
                 goto Done;
             break;
@@ -3310,9 +3317,14 @@ NtfsSetDispositionInformation(_In_ PVolumeContextBlock VolCB,
     ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsTxfSetDisposition(VolCB, FileCB, Flags, &Handled);
-    if (!Handled)
-        Status = NtfsSetDisposition(VolCB, FileCB, FileObject, Flags);
+    if (NtfsVolumeDismountStarted(VolCB))
+        Status = STATUS_VOLUME_DISMOUNTED;
+    else
+    {
+        Status = NtfsTxfSetDisposition(VolCB, FileCB, Flags, &Handled);
+        if (!Handled)
+            Status = NtfsSetDisposition(VolCB, FileCB, FileObject, Flags);
+    }
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
@@ -3365,11 +3377,18 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_INVALID_PARAMETER;
         goto Complete;
     }
-    if (NtfsVolumeIsReadOnly(VolCB->DiskVolume) &&
-        IrpSp->Parameters.SetFile.FileInformationClass != FilePositionInformation)
+    if (IrpSp->Parameters.SetFile.FileInformationClass != FilePositionInformation)
     {
-        Status = STATUS_MEDIA_WRITE_PROTECTED;
-        goto Complete;
+        if (NtfsVolumeDismountStarted(VolCB))
+        {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            goto Complete;
+        }
+        if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
+        {
+            Status = STATUS_MEDIA_WRITE_PROTECTED;
+            goto Complete;
+        }
     }
     if (!SystemBuffer)
     {
@@ -3401,6 +3420,33 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
     ResourceAcquired = TRUE;
+    if (IrpSp->Parameters.SetFile.FileInformationClass == FilePositionInformation)
+    {
+        PFILE_POSITION_INFORMATION Position = (PFILE_POSITION_INFORMATION)SystemBuffer;
+        ULONG BytesPerSector = VolCB->BytesPerSector;
+
+        if (BufferLength < sizeof(FILE_POSITION_INFORMATION))
+        {
+            Status = STATUS_INFO_LENGTH_MISMATCH;
+            goto Complete;
+        }
+        if ((FileObject->Flags & FO_NO_INTERMEDIATE_BUFFERING) &&
+            BytesPerSector &&
+            (Position->CurrentByteOffset.QuadPart & (BytesPerSector - 1)))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            goto Complete;
+        }
+        FileObject->CurrentByteOffset = Position->CurrentByteOffset;
+        Status = STATUS_SUCCESS;
+        goto Complete;
+    }
+
+    if (NtfsVolumeDismountStarted(VolCB))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Complete;
+    }
     if (IrpSp->Parameters.SetFile.FileInformationClass == FileEndOfFileInformation ||
         IrpSp->Parameters.SetFile.FileInformationClass == FileAllocationInformation ||
         IrpSp->Parameters.SetFile.FileInformationClass == FileValidDataLengthInformation ||
@@ -3448,6 +3494,11 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PagingResourceAcquired = TRUE;
     NtfsAcquireMetadata(VolCB);
     MetadataResourceAcquired = TRUE;
+    if (NtfsVolumeDismountStarted(VolCB))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Complete;
+    }
 
     switch (IrpSp->Parameters.SetFile.
                 FileInformationClass)
@@ -3683,28 +3734,6 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                     SystemBuffer)->AllocationSize;
             AllocationRequest = TRUE;
             break;
-
-        case FilePositionInformation:
-        {
-            PFILE_POSITION_INFORMATION Position = (PFILE_POSITION_INFORMATION)SystemBuffer;
-            ULONG BytesPerSector = NtfsVolumeGetBytesPerSector(VolCB->DiskVolume);
-
-            if (BufferLength < sizeof(FILE_POSITION_INFORMATION))
-            {
-                Status = STATUS_INFO_LENGTH_MISMATCH;
-                goto Complete;
-            }
-            if ((FileObject->Flags & FO_NO_INTERMEDIATE_BUFFERING) &&
-                BytesPerSector &&
-                (Position->CurrentByteOffset.QuadPart & (BytesPerSector - 1)))
-            {
-                Status = STATUS_INVALID_PARAMETER;
-                goto Complete;
-            }
-            FileObject->CurrentByteOffset = Position->CurrentByteOffset;
-            Status = STATUS_SUCCESS;
-            goto Complete;
-        }
 
         default:
             Status = STATUS_NOT_IMPLEMENTED;
@@ -3947,7 +3976,9 @@ NtfsQueryReparsePoints(_In_ PVolumeContextBlock VolCB,
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    while (*Length >= sizeof(*Entry))
+    if (NtfsVolumeDismountStarted(VolCB))
+        Status = STATUS_VOLUME_DISMOUNTED;
+    while (NT_SUCCESS(Status) && *Length >= sizeof(*Entry))
     {
         Status = NtfsVolumeNextReparsePoint(VolCB->DiskVolume, Tag, Reference, Inclusive, &Tag, &Reference);
         if (!NT_SUCCESS(Status))
@@ -4194,6 +4225,11 @@ NtfsFsdDirectoryControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         if (!MetadataShared)
             NtfsAcquireMetadata(VolCB);
 
+        if (NtfsVolumeDismountStarted(VolCB))
+        {
+            Status = STATUS_VOLUME_DISMOUNTED;
+            goto DirectoryDone;
+        }
         FileInformationRequest = IrpSp->Parameters.QueryDirectory.FileInformationClass;
 
         switch (FileInformationRequest)
@@ -4214,17 +4250,15 @@ NtfsFsdDirectoryControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                 if (NT_SUCCESS(Status) && FileCB->FileDirDirect &&
                     NtfsPrefetchDirectoryIndex(VolCB, FileCB, MetadataShared))
                 {
-                    ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-                    Status = (VolCB->Dismounted || VolCB->Dismounting) ? STATUS_VOLUME_DISMOUNTED : STATUS_SUCCESS;
-                    ExReleaseFastMutex(&VolCB->VolumeStateMutex);
-                    if (NT_SUCCESS(Status) && MetadataShared &&
-                        FileCB->DirRecordGeneration != VolCB->DirGeneration)
+                    if (MetadataShared && FileCB->DirRecordGeneration != VolCB->DirGeneration)
                     {
                         NtfsReleaseMetadataShared(VolCB);
                         NtfsAcquireMetadata(VolCB);
                         MetadataShared = FALSE;
                     }
-                    if (NT_SUCCESS(Status) && !MetadataShared)
+                    if (NtfsVolumeDismountStarted(VolCB))
+                        Status = STATUS_VOLUME_DISMOUNTED;
+                    else if (!MetadataShared)
                     {
                         Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
                         FileCB->DirRecordCurrent = NT_SUCCESS(Status);
@@ -4294,7 +4328,10 @@ DirectoryDone:
             {
                 KeEnterCriticalRegion();
                 NtfsAcquireMetadata(VolCB);
-                Status = FileCB->NotifyName.Buffer ? STATUS_SUCCESS : NtfsCaptureNotifyName(VolCB, FileCB);
+                if (NtfsVolumeDismountStarted(VolCB))
+                    Status = STATUS_VOLUME_DISMOUNTED;
+                else
+                    Status = FileCB->NotifyName.Buffer ? STATUS_SUCCESS : NtfsCaptureNotifyName(VolCB, FileCB);
                 if (NT_SUCCESS(Status))
                 {
                     FsRtlNotifyFullChangeDirectory(

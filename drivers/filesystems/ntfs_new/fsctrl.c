@@ -76,7 +76,8 @@ NtfsGetReparsePoint(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsVolumeDismountStarted(VolCB) ? STATUS_VOLUME_DISMOUNTED :
+             NtfsRefreshDirectoryRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
     {
         Status = NtfsFileRecordIsWofBacked(FileCB->FileRec)
@@ -692,9 +693,10 @@ NtfsGetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsFileRecordGetCompression(FileCB->FileRec,
-                                          FileCB->RequestedStream,
-                                          &Compressed);
+    if (NtfsVolumeDismountStarted(VolCB))
+        Status = STATUS_VOLUME_DISMOUNTED;
+    else
+        Status = NtfsFileRecordGetCompression(FileCB->FileRec, FileCB->RequestedStream, &Compressed);
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
@@ -942,6 +944,7 @@ NtfsQueryAllocatedRanges(
     ULONG OutputLength;
     ULONG Capacity;
     ULONG Count;
+    BOOLEAN ReadOnly;
     NTSTATUS Status = STATUS_SUCCESS;
 
     Irp->IoStatus.Information = 0;
@@ -950,6 +953,8 @@ NtfsQueryAllocatedRanges(
     VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
     if (!FileObject || !FileCB || !FileCB->FileRec || !VolCB || !VolCB->DiskVolume)
         return STATUS_INVALID_PARAMETER;
+    if (NtfsVolumeDismountStarted(VolCB))
+        return STATUS_VOLUME_DISMOUNTED;
     if (FileCB->RequestedType != TypeData ||
         (NtfsFileRecordGetHeader(FileCB->FileRec)->
              Flags & FR_IS_DIRECTORY))
@@ -1044,11 +1049,18 @@ NtfsQueryAllocatedRanges(
     Count = Capacity;
 
     KeEnterCriticalRegion();
-    if (!NtfsVolumeIsReadOnly(VolCB->DiskVolume))
+    ReadOnly = NtfsVolumeIsReadOnly(VolCB->DiskVolume);
+    if (ReadOnly)
+        ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
+    else
+        ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+
+    if (NtfsVolumeDismountStarted(VolCB))
+        Status = STATUS_VOLUME_DISMOUNTED;
+    else if (!ReadOnly)
     {
         IO_STATUS_BLOCK CacheStatus;
 
-        ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
         if (CcIsFileCached(FileObject))
         {
             CcFlushCache(FileObject->SectionObjectPointer,
@@ -1060,8 +1072,13 @@ NtfsQueryAllocatedRanges(
         }
         if (NT_SUCCESS(Status))
             Status = NtfsPersistPendingSize(VolCB, FileCB, FALSE);
-        if (NT_SUCCESS(Status))
-        {
+    }
+    if (NT_SUCCESS(Status))
+    {
+        NtfsAcquireMetadata(VolCB);
+        if (NtfsVolumeDismountStarted(VolCB))
+            Status = STATUS_VOLUME_DISMOUNTED;
+        else
             Status = NtfsFileRecordQueryAllocatedRanges(
                 FileCB->FileRec,
                 FileCB->RequestedType,
@@ -1070,22 +1087,9 @@ NtfsQueryAllocatedRanges(
                 (ULONGLONG)Query.Length.QuadPart,
                 Ranges,
                 &Count);
-        }
-        ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+        NtfsReleaseMetadata(VolCB);
     }
-    else
-    {
-        ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
-        Status = NtfsFileRecordQueryAllocatedRanges(
-            FileCB->FileRec,
-            FileCB->RequestedType,
-            FileCB->RequestedStream,
-            (ULONGLONG)Query.FileOffset.QuadPart,
-            (ULONGLONG)Query.Length.QuadPart,
-            Ranges,
-            &Count);
-        ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    }
+    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
 
     if (NT_SUCCESS(Status) ||
@@ -1224,23 +1228,21 @@ NtfsGetRetrievalPointers(
     if (!Extents)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    RequestedType = FileCB->RequestedType;
-    RequestedStream = FileCB->RequestedStream;
-    if ((NtfsFileRecordGetHeader(FileCB->FileRec)->
-             Flags & FR_IS_DIRECTORY) &&
-        !RequestedStream)
-    {
-        RequestedType = TypeIndexAllocation;
-        RequestedStream = L"$I30";
-    }
-
     Count = Capacity;
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsVolumeDismountStarted(VolCB) ? STATUS_VOLUME_DISMOUNTED :
+             NtfsRefreshDirectoryRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
     {
+        RequestedType = FileCB->RequestedType;
+        RequestedStream = FileCB->RequestedStream;
+        if ((NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY) && !RequestedStream)
+        {
+            RequestedType = TypeIndexAllocation;
+            RequestedStream = L"$I30";
+        }
         Status = NtfsFileRecordQueryRetrievalPointers(
             FileCB->FileRec,
             RequestedType,
