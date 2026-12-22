@@ -210,6 +210,7 @@ SmbcConnectionStart(PSMBC_SESSION Session)
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
     CloseHandle(Thread);
+    SmbcRestoreLater(Session);
     return SMBC_STATUS_SUCCESS;
 }
 

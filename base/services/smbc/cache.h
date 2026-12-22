@@ -38,6 +38,7 @@ BOOL SmbcHeldTake(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CR
 VOID SmbcHeldYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params);
 PSMBC_DATA SmbcHeldData(PSMBC_SESSION Session, const UCHAR *LeaseKey);
 VOID SmbcHeldRelease(PSMBC_HELD Held);
+VOID SmbcLostPush(PSMBC_SESSION Session, PSMBC_HELD Lost);
 VOID SmbcHeldCloseAll(PSMBC_SESSION Session);
 VOID SmbcHeldExpire(PSMBC_SESSION Session);
 VOID SmbcHeldForget(PSMBC_SESSION Session, const UINT32 *TreeId);

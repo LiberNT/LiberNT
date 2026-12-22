@@ -369,7 +369,7 @@ SmbcNtCreateAction(ULONG Action)
     }
 }
 
-VOID
+NTSTATUS
 SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD TimeoutMs)
 {
     struct smb2_close_request Request;
@@ -377,7 +377,7 @@ SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD T
     NTSTATUS Status;
 
     if (!Session->Connected || smb2_select_tree_id(Session->Ctx, TreeId) != 0)
-        return;
+        return SMBC_STATUS_CONNECTION_DISCONNECTED;
     RtlZeroMemory(&Request, sizeof(Request));
     memcpy(Request.file_id, FileId, sizeof(Request.file_id));
     RtlZeroMemory(&Cb, sizeof(Cb));
@@ -385,6 +385,7 @@ SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD T
                                    &Cb, TimeoutMs, FALSE);
     if (Status != SMBC_STATUS_SUCCESS)
         SmbcLog("smbc: CLOSE on %S failed %08lX\n", Session->Server, (ULONG)Status);
+    return Status;
 }
 
 /* A pipe's close is not waited for: a Samba server holds it back while a read of the pipe has no answer, a cancelled one
@@ -412,7 +413,11 @@ SmbcCloseOnServer(PSMBC_OPEN Open, DWORD TimeoutMs)
 {
     assert(Open->Closing);
     if (!Open->Pipe)
+    {
         SmbcCloseFile(Open->Session, Open->TreeId, Open->FileId, TimeoutMs);
+        if (Open->Durable && Open->Generation != Open->Session->Generation)
+            SmbcLostAdd(Open, TimeoutMs);
+    }
     else if (Open->Path[0] != 0)
         SmbcClosePipe(Open->Session, Open->TreeId, Open->FileId);
 }
