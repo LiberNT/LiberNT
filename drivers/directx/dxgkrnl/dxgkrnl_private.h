@@ -1794,6 +1794,9 @@ struct _DXGKRNL_DEVICE
     D3DKMT_HANDLE               WindowBltResource;
     D3DKMT_HANDLE               WindowBltAllocation;
 
+    /* Device on the paired BasicRender that owns what this display-only device opened there. */
+    volatile LONG               RenderPartner;
+
     /* Destroy batches of this device in each retirement state, under the lock of the destroy batches.
      * The event is set on every change; the device stays until no batch is admitted. */
     ULONG                       RetirementCounts[DxgkVmmRetirementStates];
@@ -4259,6 +4262,12 @@ PDXGKRNL_ADAPTER
 DxgkReferenceBasicRender(
     _In_ const LUID *DisplayLuid);
 
+NTSTATUS
+DxgkReferenceRenderPartner(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN Create,
+    _Out_ PDXGKRNL_DEVICE *Partner);
+
 BOOLEAN
 DxgkIsDisplayAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4372,6 +4381,11 @@ NTSTATUS
 NTAPI
 DxgkQueryResourceInfo(
     _Inout_ D3DKMT_QUERYRESOURCEINFO *pQueryResourceInfo);
+
+NTSTATUS
+DxgkOpenResourceOnDevice(
+    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource,
+    _In_ BOOLEAN AllowRenderPartner);
 
 NTSTATUS
 NTAPI

@@ -827,6 +827,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_D3DKMT_CREATEALLOCATION:
         case IOCTL_D3DKMT_DESTROYALLOCATION:
         case IOCTL_D3DKMT_LOCK:
+        case IOCTL_D3DKMT_LOCK2:
         case IOCTL_D3DKMT_UNLOCK:
         case IOCTL_D3DKMT_GETSHAREDPRIMARYHANDLE:
         case IOCTL_D3DKMT_GETSHADOWSURFACE:
@@ -6788,6 +6789,32 @@ DxgkpPrepareSwizzledLock(
     return Status;
 }
 
+/* What a display-only device opened on BasicRender belongs to its partner there, which is returned referenced. */
+static NTSTATUS
+DxgkpReferenceLockAllocation(
+    _In_ D3DKMT_HANDLE Handle,
+    _In_ PDXGKRNL_DEVICE Device,
+    _Out_ PDXGKRNL_DEVICE *Partner,
+    _Out_ PDXGKVMM_ALLOCATION *Allocation)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *Partner = NULL;
+    Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Handle, Device->Adapter, Device, Allocation);
+    if (NT_SUCCESS(Status) || !NT_SUCCESS(DxgkReferenceRenderPartner(Device, FALSE, Partner)))
+        return Status;
+    ASSERT(*Partner != Device);
+    ASSERT((*Partner)->Adapter != Device->Adapter);
+    Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Handle, (*Partner)->Adapter, *Partner, Allocation);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkDereferenceDevice(*Partner);
+        *Partner = NULL;
+    }
+    return Status;
+}
+
 /*
  * DxgkLock -- D3DKMTLock handler.
  *
@@ -6801,6 +6828,7 @@ DxgkLock(
 {
     PDXGKRNL_ADAPTER LockAdapter;
     PDXGKRNL_DEVICE  LockDevice;
+    PDXGKRNL_DEVICE  LockPartner;
     PDXGKVMM_ALLOCATION LockAlloc;
     PVOID LockVa = NULL;
     BOOLEAN SwizzlePrepared;
@@ -6821,12 +6849,18 @@ DxgkLock(
         return STATUS_DEVICE_REMOVED;
     }
 
-    Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)pLock->hAllocation, LockAdapter, LockDevice, &LockAlloc);
+    Status = DxgkpReferenceLockAllocation(pLock->hAllocation, LockDevice, &LockPartner, &LockAlloc);
     if (!NT_SUCCESS(Status))
     {
         DXGKRNL_WARN("DxgkLock: invalid alloc 0x%X\n", pLock->hAllocation);
         DxgkDereferenceDevice(LockDevice);
         return STATUS_INVALID_PARAMETER;
+    }
+    if (LockPartner != NULL)
+    {
+        DxgkDereferenceDevice(LockDevice);
+        LockDevice = LockPartner;
+        LockAdapter = LockPartner->Adapter;
     }
 
     Status = DxgkpPrepareSwizzledLock(LockAlloc, pLock, &SwizzlePrepared);
@@ -6894,11 +6928,12 @@ DxgkUnlock(
     {
         for (ui = 0; ui < pUnlock->NumAllocations; ui++)
         {
+            PDXGKRNL_DEVICE UnlockPartner;
             PDXGKVMM_ALLOCATION UnlockAlloc;
             D3DKMT_HANDLE UnlockHandle;
 
             UnlockHandle = pUnlock->phAllocations[ui];
-            Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)UnlockHandle, UnlockAdapter, UnlockDevice, &UnlockAlloc);
+            Status = DxgkpReferenceLockAllocation(UnlockHandle, UnlockDevice, &UnlockPartner, &UnlockAlloc);
             if (!NT_SUCCESS(Status))
             {
                 Status = STATUS_INVALID_PARAMETER;
@@ -6908,6 +6943,8 @@ DxgkUnlock(
             DxgkVidMmUnmapAllocationCpu(UnlockAlloc);
             DxgkVidMmEndSwizzledLock(UnlockAlloc);
             DxgkVidMmDereferenceAllocation(UnlockAlloc);
+            if (UnlockPartner != NULL)
+                DxgkDereferenceDevice(UnlockPartner);
         }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -13367,10 +13404,12 @@ DxgkpDispatchBufferedIoctlWorker(
         }
 
         case IOCTL_D3DKMT_LOCK:
+        case IOCTL_D3DKMT_LOCK2:
         {
             D3DKMT_LOCK *pLock;
             PDXGKRNL_ADAPTER LockAdapter;
             PDXGKRNL_DEVICE  LockDevice;
+            PDXGKRNL_DEVICE  LockPartner;
             PDXGKVMM_ALLOCATION LockAlloc;
             PVOID LockVa = NULL;
             BOOLEAN UserMappingCaller;
@@ -13393,12 +13432,23 @@ DxgkpDispatchBufferedIoctlWorker(
                 return STATUS_DEVICE_REMOVED;
             }
 
-            Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)pLock->hAllocation, LockAdapter, LockDevice, &LockAlloc);
+            /* Windows 11 refuses D3DKMTLock2 for what the partner owns */
+            LockPartner = NULL;
+            if (IoControlCode == IOCTL_D3DKMT_LOCK2)
+                Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)pLock->hAllocation, LockAdapter, LockDevice, &LockAlloc);
+            else
+                Status = DxgkpReferenceLockAllocation(pLock->hAllocation, LockDevice, &LockPartner, &LockAlloc);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_WARN("D3DKMTLock: invalid alloc 0x%X\n", pLock->hAllocation);
                 DxgkDereferenceDevice(LockDevice);
                 return STATUS_INVALID_PARAMETER;
+            }
+            if (LockPartner != NULL)
+            {
+                DxgkDereferenceDevice(LockDevice);
+                LockDevice = LockPartner;
+                LockAdapter = LockPartner->Adapter;
             }
 
             /*
@@ -13484,12 +13534,13 @@ DxgkpDispatchBufferedIoctlWorker(
             {
                 for (ui = 0; ui < pUnlock->NumAllocations; ui++)
                 {
+                    PDXGKRNL_DEVICE UnlockPartner;
                     PDXGKVMM_ALLOCATION UnlockAlloc;
                     D3DKMT_HANDLE UnlockHandle;
                     BOOLEAN Locked;
 
                     UnlockHandle = pUnlock->phAllocations[ui];
-                    Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)UnlockHandle, UnlockAdapter, UnlockDevice, &UnlockAlloc);
+                    Status = DxgkpReferenceLockAllocation(UnlockHandle, UnlockDevice, &UnlockPartner, &UnlockAlloc);
                     if (!NT_SUCCESS(Status))
                     {
                         Status = STATUS_INVALID_PARAMETER;
@@ -13510,6 +13561,8 @@ DxgkpDispatchBufferedIoctlWorker(
                         DxgkVidMmEndSwizzledLock(UnlockAlloc);
 
                     DxgkVidMmDereferenceAllocation(UnlockAlloc);
+                    if (UnlockPartner != NULL)
+                        DxgkDereferenceDevice(UnlockPartner);
                     if (!NT_SUCCESS(Status))
                         break;
                 }
@@ -16318,6 +16371,7 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_D3DKMT_CREATEALLOCATION2:
         case IOCTL_D3DKMT_DESTROYALLOCATION:
         case IOCTL_D3DKMT_LOCK:
+        case IOCTL_D3DKMT_LOCK2:
         case IOCTL_D3DKMT_UNLOCK:
         case IOCTL_D3DKMT_RENDER:
         case IOCTL_D3DKMT_PRESENT:

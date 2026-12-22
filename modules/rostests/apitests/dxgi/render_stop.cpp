@@ -179,13 +179,175 @@ static void CheckKernelDevice(D3DKMT_HANDLE Device)
     ok(Status == STATUS_INVALID_PARAMETER, "a second D3DKMTDestroyDevice returned %#lx\n", Status);
 }
 
+static void *LockTexture(D3DKMT_HANDLE Device, D3DKMT_HANDLE Allocation)
+{
+    D3DKMT_LOCK Lock = {};
+    NTSTATUS Status;
+
+    Lock.hDevice = Device;
+    Lock.hAllocation = Allocation;
+    Status = D3DKMTLock(&Lock);
+    ok(Status == STATUS_SUCCESS && Lock.pData, "D3DKMTLock returned %#lx, data %p\n", Status, Lock.pData);
+    return Lock.pData;
+}
+
+/* Counts the pixels of one color in the locked memory, whatever their layout is, and gives them another one */
+static UINT Replace(void *Data, UINT From, UINT To)
+{
+    MEMORY_BASIC_INFORMATION Region = {};
+    UINT *Pixel = (UINT *)Data, *End, Count = 0;
+
+    if (!Data || !VirtualQuery(Data, &Region, sizeof(Region)) || Region.State != MEM_COMMIT)
+        return 0;
+    for (End = (UINT *)((BYTE *)Region.BaseAddress + Region.RegionSize); Pixel < End; ++Pixel)
+    {
+        if (*Pixel != From)
+            continue;
+        *Pixel = To;
+        ++Count;
+    }
+    return Count;
+}
+
+/* Lets the renderer read the texture, which also waits for what it drew before */
+static UINT CountPixels(ID3D11Device *Device, ID3D11Texture2D *Texture, UINT Color)
+{
+    D3D11_MAPPED_SUBRESOURCE Map = {};
+    ID3D11DeviceContext *Context;
+    D3D11_TEXTURE2D_DESC Desc;
+    ID3D11Texture2D *Staging = NULL;
+    UINT Count = 0;
+    HRESULT hr;
+
+    Texture->GetDesc(&Desc);
+    Desc.Usage = D3D11_USAGE_STAGING;
+    Desc.BindFlags = Desc.MiscFlags = 0;
+    Desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    hr = Device->CreateTexture2D(&Desc, NULL, &Staging);
+    ok(hr == S_OK, "creating a staging texture returned %#lx\n", hr);
+    if (FAILED(hr))
+        return 0;
+    Device->GetImmediateContext(&Context);
+    Context->CopyResource(Staging, Texture);
+    hr = Context->Map(Staging, 0, D3D11_MAP_READ, 0, &Map);
+    ok(hr == S_OK, "Map returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        for (UINT y = 0; y < Desc.Height; ++y)
+            for (UINT x = 0; x < Desc.Width; ++x)
+                Count += ((UINT *)((BYTE *)Map.pData + y * Map.RowPitch))[x] == Color;
+        Context->Unmap(Staging, 0);
+    }
+    Context->Release();
+    Staging->Release();
+    return Count;
+}
+
+static void WriteThroughDisplay(ID3D11Device *Device, ID3D11Texture2D *Texture, D3DKMT_HANDLE Display, D3DKMT_HANDLE Allocation)
+{
+    static const UINT Colors[] = { 0xff112233, 0xff445566 };
+    D3DKMT_UNLOCK Unlock = { Display, 1, &Allocation };
+    D3DKMT_LOCK2 Lock2 = { Display, Allocation };
+    ID3D11DeviceContext *Context;
+    UINT Pixels[16 * 16], Count;
+    NTSTATUS Status;
+
+    for (UINT i = 0; i < ARRAYSIZE(Pixels); ++i)
+        Pixels[i] = Colors[0];
+    Device->GetImmediateContext(&Context);
+    Context->UpdateSubresource(Texture, 0, NULL, Pixels, 16 * sizeof(UINT), 0);
+    Context->Release();
+    Count = CountPixels(Device, Texture, Colors[0]);
+    ok(Count == ARRAYSIZE(Pixels), "The renderer drew %u pixels\n", Count);
+    Count = Replace(LockTexture(Display, Allocation), Colors[0], Colors[1]);
+    ok(Count == ARRAYSIZE(Pixels), "The locked memory holds %u pixels of the renderer\n", Count);
+    Status = D3DKMTUnlock(&Unlock);
+    ok(Status == STATUS_SUCCESS, "D3DKMTUnlock returned %#lx\n", Status);
+    Status = D3DKMTLock2(&Lock2);
+    ok(Status == STATUS_INVALID_PARAMETER, "D3DKMTLock2 returned %#lx\n", Status);
+    Count = CountPixels(Device, Texture, Colors[1]);
+    ok(Count == ARRAYSIZE(Pixels), "The renderer reads %u pixels of the display adapter\n", Count);
+}
+
+static BOOL Accessible(void *Data)
+{
+    SIZE_T Size;
+    UINT Pixel;
+
+    return ReadProcessMemory(GetCurrentProcess(), Data, &Pixel, sizeof(Pixel), &Size) &&
+           WriteProcessMemory(GetCurrentProcess(), Data, &Pixel, sizeof(Pixel), &Size);
+}
+
+/* A program may open a texture of the renderer on the display adapter that it draws for, and it stays locked */
+static D3DKMT_HANDLE OpenOnDisplay(IDXGIFactory2 *Factory, ID3D11Device *Device, void **Locked)
+{
+    D3D11_TEXTURE2D_DESC Desc = { 16, 16, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
+                                  D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_SHARED };
+    static BYTE Runtime[512], Driver[4096], Total[16384];
+    D3DDDI_OPENALLOCATIONINFO Allocations[8] = {};
+    D3DKMT_QUERYRESOURCEINFO Query = {};
+    D3DKMT_OPENRESOURCE Open = {};
+    ID3D11Texture2D *Texture = NULL;
+    IDXGIResource *Resource = NULL;
+    IDXGIAdapter1 *Display = NULL;
+    HANDLE Shared = NULL;
+    NTSTATUS Status;
+    HRESULT hr;
+
+    *Locked = NULL;
+    hr = Factory->EnumAdapters1(0, &Display);
+    ok(hr == S_OK, "EnumAdapters1 returned %#lx\n", hr);
+    if (FAILED(hr) || !Device)
+        return 0;
+    Query.hDevice = OpenKernelDevice(Display);
+    Display->Release();
+    hr = Device->CreateTexture2D(&Desc, NULL, &Texture);
+    if (SUCCEEDED(hr))
+        hr = Texture->QueryInterface(IID_PPV_ARGS(&Resource));
+    if (SUCCEEDED(hr))
+        hr = Resource->GetSharedHandle(&Shared);
+    ok(hr == S_OK, "sharing a texture returned %#lx\n", hr);
+    Query.hGlobalShare = (D3DKMT_HANDLE)(ULONG_PTR)Shared;
+    Status = D3DKMTQueryResourceInfo(&Query);
+    ok(Status == STATUS_SUCCESS, "D3DKMTQueryResourceInfo returned %#lx\n", Status);
+    ok(Query.NumAllocations && Query.NumAllocations <= ARRAYSIZE(Allocations) && Query.PrivateRuntimeDataSize <= sizeof(Runtime) &&
+       Query.ResourcePrivateDriverDataSize <= sizeof(Driver) && Query.TotalPrivateDriverDataSize <= sizeof(Total),
+       "%u allocations, sizes %u %u %u\n", Query.NumAllocations, Query.PrivateRuntimeDataSize,
+       Query.ResourcePrivateDriverDataSize, Query.TotalPrivateDriverDataSize);
+    Open.hDevice = Query.hDevice;
+    Open.hGlobalShare = Query.hGlobalShare;
+    Open.NumAllocations = Query.NumAllocations;
+    Open.pOpenAllocationInfo = Allocations;
+    Open.pPrivateRuntimeData = Runtime;
+    Open.PrivateRuntimeDataSize = Query.PrivateRuntimeDataSize;
+    Open.pResourcePrivateDriverData = Driver;
+    Open.ResourcePrivateDriverDataSize = Query.ResourcePrivateDriverDataSize;
+    Open.pTotalPrivateDriverDataBuffer = Total;
+    Open.TotalPrivateDriverDataBufferSize = Query.TotalPrivateDriverDataSize;
+    Status = D3DKMTOpenResource(&Open);
+    ok(Status == STATUS_SUCCESS && Open.hResource, "D3DKMTOpenResource returned %#lx, resource %#x\n", Status, Open.hResource);
+    if (Status == STATUS_SUCCESS)
+    {
+        WriteThroughDisplay(Device, Texture, Open.hDevice, Allocations[0].hAllocation);
+        *Locked = LockTexture(Open.hDevice, Allocations[0].hAllocation);
+    }
+    if (Resource)
+        Resource->Release();
+    if (Texture)
+        Texture->Release();
+    return Query.hDevice;
+}
+
 /* Returns whether the renderer can be stopped at all */
 static BOOL StopUnder(PFN_FACTORY CreateFactory, DEVINST Renderer, BOOL Windows)
 {
     IDXGIFactory2 *Factory = NULL;
     D3DKMT_HANDLE KernelDevice;
+    D3DKMT_DESTROYDEVICE DisplayDevice = {};
     IDXGIAdapter1 *Adapter;
+    NTSTATUS Status;
     PROGRAM Programs[2] = {};
+    void *Locked;
     CONFIGRET Result;
     HRESULT hr;
 
@@ -208,6 +370,7 @@ static BOOL StopUnder(PFN_FACTORY CreateFactory, DEVINST Renderer, BOOL Windows)
         ok(hr == S_OK, "D3D%u: the reason is %#lx before the stop\n", 11 + i, hr);
     }
     KernelDevice = OpenKernelDevice(Adapter);
+    DisplayDevice.hDevice = OpenOnDisplay(Factory, Programs[0].Device11, &Locked);
 
     Result = CM_Disable_DevNode(Renderer, CM_DISABLE_UI_NOT_OK);
     if (Result != CR_SUCCESS)
@@ -224,10 +387,13 @@ static BOOL StopUnder(PFN_FACTORY CreateFactory, DEVINST Renderer, BOOL Windows)
             hr = Reason(&Programs[i]);
             ok(hr == DXGI_ERROR_DEVICE_REMOVED, "D3D%u: the reason is %#lx\n", 11 + i, hr);
         }
+        ok(Accessible(Locked), "The locked texture is gone before its device\n");
         CheckKernelDevice(KernelDevice);
         KernelDevice = 0;
         ok(CM_Enable_DevNode(Renderer, 0) == CR_SUCCESS, "The basic renderer cannot be enabled\n");
     }
+    Status = D3DKMTDestroyDevice(&DisplayDevice);
+    ok(Status == STATUS_SUCCESS, "D3DKMTDestroyDevice of the display adapter returned %#lx\n", Status);
     if (KernelDevice)
     {
         D3DKMT_DESTROYDEVICE Destroy = { KernelDevice };
