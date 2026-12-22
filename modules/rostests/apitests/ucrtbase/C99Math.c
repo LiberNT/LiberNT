@@ -118,6 +118,15 @@ static void CheckDomainErrors(HMODULE Module)
     }
 }
 
+/* On x86 exp() reports the underflow as well, and its result is the one the handler chose. */
+#ifdef _M_IX86
+#define EXP_REPORTS 1
+#define EXPM1_HANDLED_UNDERFLOW 41.0
+#else
+#define EXP_REPORTS 0
+#define EXPM1_HANDLED_UNDERFLOW -1.0
+#endif
+
 static void CheckExpm1Matherr(HMODULE Module)
 {
     PSET_USER_MATHERR SetUserMatherr = (PSET_USER_MATHERR)(PVOID)RequireExport(Module, "__setusermatherr");
@@ -157,7 +166,7 @@ static void CheckExpm1Matherr(HMODULE Module)
     Result = Expm1(-1000.0);
     ok(Result == -1.0, "expm1(-1000) returned %.17g\n", Result);
     ok_long(errno, -1);
-    ok_long(MatherrCalls, 1);
+    ok_long(MatherrCalls, 1 + EXP_REPORTS);
     ok_long(LastException.type, _UNDERFLOW);
     ok(LastException.name && !strcmp(LastException.name, "exp"), "expm1(-1000) reported %s\n",
        LastException.name ? LastException.name : "(null)");
@@ -167,8 +176,8 @@ static void CheckExpm1Matherr(HMODULE Module)
     MatherrReturn = 1;
     errno = -1;
     Result = Expm1(-1000.0);
-    ok(Result == -1.0, "expm1(-1000) returned %.17g after a handled underflow\n", Result);
-    ok_long(MatherrCalls, 1);
+    ok(Result == EXPM1_HANDLED_UNDERFLOW, "expm1(-1000) returned %.17g after a handled underflow\n", Result);
+    ok_long(MatherrCalls, 1 + EXP_REPORTS);
 
     MatherrCalls = 0;
     MatherrReturn = 0;
@@ -176,8 +185,9 @@ static void CheckExpm1Matherr(HMODULE Module)
     Result = Expm1(-745.0);
     ok(Result == -1.0, "expm1(-745) returned %.17g\n", Result);
     ok_long(errno, -1);
-    ok_long(MatherrCalls, 0);
+    ok_long(MatherrCalls, EXP_REPORTS);
 
+    MatherrCalls = 0;
     errno = -1;
     Result = Expm1(709.78);
     ok(Result > 1.79e308 && Result <= DBL_MAX, "expm1(709.78) returned %.17g\n", Result);
