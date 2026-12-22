@@ -619,6 +619,7 @@ KMT_TESTFUNC Test_PoFxState;
 KMT_TESTFUNC Test_PoRequestPowerIrpIrql;
 KMT_TESTFUNC Test_PoPowerLimit;
 KMT_TESTFUNC Test_TmTransactions;
+KMT_TESTFUNC Test_PoDefinedPowerSetting;
 KMT_TESTFUNC Test_PoPowerSettings;
 KMT_TESTFUNC Test_PoThermalZone;
 KMT_TESTFUNC Test_PoThermalZonePolicy;
@@ -1286,6 +1287,7 @@ const KMT_TEST TestList[] =
     { "PoRequestPowerIrpIrql",              Test_PoRequestPowerIrpIrql },
     { "PoPowerLimit",                       Test_PoPowerLimit },
     { "TmTransactions",                     Test_TmTransactions },
+    { "PoDefinedPowerSetting",              Test_PoDefinedPowerSetting },
     { "PoPowerSettings",                    Test_PoPowerSettings },
     { "PoThermalZone",                      Test_PoThermalZone },
     { "PoThermalZonePolicy",                Test_PoThermalZonePolicy },
