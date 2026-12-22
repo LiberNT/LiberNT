@@ -1409,6 +1409,30 @@ static BOOL create_full_path(WCHAR* path)
     start = path;
     if (path[1] == ':')
         start = path+2;
+#ifdef __LIBERNT__
+    else if (path[0] == '\\' && path[1] == '\\')
+    {
+        /* \\server\share, \\?\C: and \\?\UNC\server\share are roots: nothing in them can be created */
+        int components = 2;
+
+        start = path + 2;
+        if ((path[2] == '?' || path[2] == '.') && path[3] == '\\')
+        {
+            start = path + 4;
+            components = 1;
+            if (!_wcsnicmp(start, L"UNC\\", 4))
+            {
+                start += 4;
+                components = 2;
+            }
+        }
+        while (components--)
+        {
+            while (*start == '\\') start++;
+            while (*start && *start != '\\') start++;
+        }
+    }
+#endif
 
     /* Strip trailing slashes. */
     for (p = path + lstrlenW(path) - 1; p != start && *p == '\\'; p--)

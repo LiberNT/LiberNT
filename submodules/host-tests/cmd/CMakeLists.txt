@@ -34,3 +34,7 @@ foreach(entry IN LISTS answers messages)
     target_compile_definitions(cmd_prompt PRIVATE "${definition}")
 endforeach()
 add_test(NAME cmd.prompt COMMAND cmd_prompt)
+
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/mkdir.h" SOURCE "${tool}/builtins.c" FUNCTIONS create_full_path)
+set_source_files_properties(t_mkdir.c PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/mkdir.h")
+host_c_test(NAME cmd.mkdir SOURCE t_mkdir.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

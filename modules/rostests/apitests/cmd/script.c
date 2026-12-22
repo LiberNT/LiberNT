@@ -596,6 +596,22 @@ static void test_dir_double_backslash(void)
     delete_file("unc.txt");
 }
 
+/* MD creates what is missing below the root of a path with the \\?\ prefix, and does not take the prefix for a directory */
+static void test_md_prefixed_path(void)
+{
+    char cmdline[2 * MAX_PATH], path[MAX_PATH];
+    DWORD attributes;
+
+    StringCbPrintfA(cmdline, sizeof(cmdline), "cmd /c \"md \\\\?\\%s\\md1\\md2\"", s_dir);
+    check_cmd(__LINE__, cmdline, NULL, 0, "", TRUE);
+    StringCbPrintfA(path, sizeof(path), "%s\\md1\\md2", s_dir);
+    attributes = GetFileAttributesA(path);
+    ok(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY), "%s was not made\n", path);
+    RemoveDirectoryA(path);
+    StringCbPrintfA(path, sizeof(path), "%s\\md1", s_dir);
+    RemoveDirectoryA(path);
+}
+
 /* Without /O, DIR lists in enumeration order and prints each link's own print name, not the tail of a longer one */
 static void test_dir_symlink_target(void)
 {
@@ -798,6 +814,26 @@ static void test_set_p_prompt(void)
     delete_file("sp.txt");
 }
 
+static void test_program_that_cannot_start(void)
+{
+    char path[MAX_PATH];
+    HANDLE file;
+
+    write_file("locked.exe", "MZ");
+    write_file("locked.cmd", "@.\\locked.exe 2>nul\r\n@echo %errorlevel%\r\n");
+    StringCbPrintfA(path, sizeof(path), "%s\\locked.exe", s_dir);
+    file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "CreateFileA(%s) failed with %lu\n", path, GetLastError());
+
+    check_cmd(__LINE__, "cmd /d /c .\\locked.exe 2>&1", NULL, 1,
+              "The process cannot access the file because it is being used by another process.\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c .\\locked.cmd", NULL, 0, "32\r\n", TRUE);
+
+    CloseHandle(file);
+    delete_file("locked.cmd");
+    delete_file("locked.exe");
+}
+
 START_TEST(chcp)
 {
     static const struct
@@ -925,11 +961,13 @@ START_TEST(script)
     test_for_f_code_page();
     test_external_help();
     test_dir_double_backslash();
+    test_md_prefixed_path();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
     test_nul_bytes();
     test_choice_prompt();
     test_set_p_prompt();
+    test_program_that_cannot_start();
 
     RemoveDirectoryA(s_dir);
 }
