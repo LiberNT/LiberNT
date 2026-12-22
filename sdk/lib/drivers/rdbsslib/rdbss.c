@@ -440,6 +440,11 @@ RxQueryNameInfo(
     PFILE_NAME_INFORMATION NameInfo);
 
 NTSTATUS
+RxQueryNormalizedNameInfo(
+    PRX_CONTEXT RxContext,
+    PFILE_NAME_INFORMATION NameInfo);
+
+NTSTATUS
 RxQueryPipeInfo(
     PRX_CONTEXT RxContext,
     PFILE_PIPE_INFORMATION PipeInfo);
@@ -985,6 +990,70 @@ RxAllocateCanonicalNameBuffer(
     return STATUS_SUCCESS;
 }
 
+/* The first notify request of the FOBX, or else of the V_NET_ROOT, that is not cancelled yet. With Cancel it is marked as
+ * cancelled, which the mini-redirector respects even when it has not seen the request yet, and referenced.
+ */
+static
+PRX_CONTEXT
+RxFindNotifyChangeDirectoryRequest(
+    PFOBX Fobx,
+    PV_NET_ROOT VNetRoot,
+    BOOLEAN Cancel)
+{
+    KIRQL OldIrql;
+    PLIST_ENTRY Entry;
+    PRX_CONTEXT Context, Found = NULL;
+
+    KeAcquireSpinLock(&RxStrucSupSpinLock, &OldIrql);
+    for (Entry = RxActiveContexts.Flink; Entry != &RxActiveContexts; Entry = Entry->Flink)
+    {
+        Context = CONTAINING_RECORD(Entry, RX_CONTEXT, ContextListEntry);
+        if (Context->MajorFunction != IRP_MJ_DIRECTORY_CONTROL ||
+            Context->MinorFunction != IRP_MN_NOTIFY_CHANGE_DIRECTORY ||
+            BooleanFlagOn(Context->Flags, RX_CONTEXT_FLAG_CANCELLED))
+        {
+            continue;
+        }
+
+        if (Fobx != NULL ? (PFOBX)Context->pFobx != Fobx
+                         : (Context->pFcb == NULL || (PV_NET_ROOT)Context->NotifyChangeDirectory.pVNetRoot != VNetRoot))
+        {
+            continue;
+        }
+
+        Found = Context;
+        if (Cancel)
+        {
+            SetFlag(Context->Flags, RX_CONTEXT_FLAG_CANCELLED);
+            InterlockedIncrement((volatile long *)&Context->ReferenceCount);
+        }
+        break;
+    }
+    KeReleaseSpinLock(&RxStrucSupSpinLock, OldIrql);
+
+    return Found;
+}
+
+static
+VOID
+RxCancelNotifyChangeDirectoryRequests(
+    PFOBX Fobx,
+    PV_NET_ROOT VNetRoot)
+{
+    PRX_CONTEXT Context;
+
+    while ((Context = RxFindNotifyChangeDirectoryRequest(Fobx, VNetRoot, TRUE)) != NULL)
+    {
+        /* Pairs with the mini-redirector, which sets its routine before it looks at the flag */
+        KeMemoryBarrier();
+        if (Context->CurrentIrp != NULL && Context->MRxCancelRoutine != NULL)
+        {
+            Context->MRxCancelRoutine(Context);
+        }
+        RxDereferenceAndDeleteRxContext(Context);
+    }
+}
+
 /*
  * @implemented
  */
@@ -992,74 +1061,8 @@ VOID
 RxCancelNotifyChangeDirectoryRequestsForFobx(
    PFOBX Fobx)
 {
-    KIRQL OldIrql;
-    PLIST_ENTRY Entry;
-    PRX_CONTEXT Context;
-    LIST_ENTRY ContextsToCancel;
-
-    /* Init a list for the contexts to cancel */
-    InitializeListHead(&ContextsToCancel);
-
-    /* Lock our list lock */
-    KeAcquireSpinLock(&RxStrucSupSpinLock, &OldIrql);
-
-    /* Now, browse all the active contexts, to find the associated ones */
-    Entry = RxActiveContexts.Flink;
-    while (Entry != &RxActiveContexts)
-    {
-        Context = CONTAINING_RECORD(Entry, RX_CONTEXT, ContextListEntry);
-        Entry = Entry->Flink;
-
-        /* Not the IRP we're looking for, ignore */
-        if (Context->MajorFunction != IRP_MJ_DIRECTORY_CONTROL ||
-            Context->MinorFunction != IRP_MN_NOTIFY_CHANGE_DIRECTORY)
-        {
-            continue;
-        }
-
-        /* Not the FOBX we're looking for, ignore */
-        if ((PFOBX)Context->pFobx != Fobx)
-        {
-            continue;
-        }
-
-        /* No cancel routine (can't be cancel, then), ignore */
-        if (Context->MRxCancelRoutine == NULL)
-        {
-            continue;
-        }
-
-        /* Mark our context as cancelled */
-        SetFlag(Context->Flags, RX_CONTEXT_FLAG_CANCELLED);
-
-        /* Move it to our list */
-        RemoveEntryList(&Context->ContextListEntry);
-        InsertTailList(&ContextsToCancel, &Context->ContextListEntry);
-
-        InterlockedIncrement((volatile long *)&Context->ReferenceCount);
-    }
-
-    /* Done with the contexts */
-    KeReleaseSpinLock(&RxStrucSupSpinLock, OldIrql);
-
-    /* Now, handle all our "extracted" contexts */
-    while (!IsListEmpty(&ContextsToCancel))
-    {
-        Entry = RemoveHeadList(&ContextsToCancel);
-        Context = CONTAINING_RECORD(Entry, RX_CONTEXT, ContextListEntry);
-
-        /* If they had an associated IRP (should be always true) */
-        if (Context->CurrentIrp != NULL)
-        {
-            /* Then, call cancel routine */
-            ASSERT(Context->MRxCancelRoutine != NULL);
-            DPRINT1("Canceling %p with %p\n", Context, Context->MRxCancelRoutine);
-            Context->MRxCancelRoutine(Context);
-        }
-
-        /* And delete the context */
-        RxDereferenceAndDeleteRxContext(Context);
-    }
+    ASSERT(Fobx != NULL);
+    RxCancelNotifyChangeDirectoryRequests(Fobx, NULL);
 }
 
 /*
@@ -1070,95 +1073,14 @@ RxCancelNotifyChangeDirectoryRequestsForVNetRoot(
    PV_NET_ROOT VNetRoot,
    BOOLEAN ForceFilesClosed)
 {
-    KIRQL OldIrql;
-    NTSTATUS Status;
-    PLIST_ENTRY Entry;
-    PRX_CONTEXT Context;
-    LIST_ENTRY ContextsToCancel;
-
-    /* Init a list for the contexts to cancel */
-    InitializeListHead(&ContextsToCancel);
-
-    /* Lock our list lock */
-    KeAcquireSpinLock(&RxStrucSupSpinLock, &OldIrql);
-
-    /* Assume success */
-    Status = STATUS_SUCCESS;
-
-    /* Now, browse all the active contexts, to find the associated ones */
-    Entry = RxActiveContexts.Flink;
-    while (Entry != &RxActiveContexts)
+    ASSERT(VNetRoot != NULL);
+    if (!ForceFilesClosed)
     {
-        Context = CONTAINING_RECORD(Entry, RX_CONTEXT, ContextListEntry);
-        Entry = Entry->Flink;
-
-        /* Not the IRP we're looking for, ignore */
-        if (Context->MajorFunction != IRP_MJ_DIRECTORY_CONTROL ||
-            Context->MinorFunction != IRP_MN_NOTIFY_CHANGE_DIRECTORY)
-        {
-            continue;
-        }
-
-        /* Not the VNetRoot we're looking for, ignore */
-        if (Context->pFcb == NULL ||
-            (PV_NET_ROOT)Context->NotifyChangeDirectory.pVNetRoot != VNetRoot)
-        {
-            continue;
-        }
-
-        /* No cancel routine (can't be cancel, then), ignore */
-        if (Context->MRxCancelRoutine == NULL)
-        {
-            continue;
-        }
-
-        /* At that point, we found a matching context
-         * If we're not asked to force close, then fail - it's still open
-         */
-        if (!ForceFilesClosed)
-        {
-            Status = STATUS_FILES_OPEN;
-            break;
-        }
-
-        /* Mark our context as cancelled */
-        SetFlag(Context->Flags, RX_CONTEXT_FLAG_CANCELLED);
-
-        /* Move it to our list */
-        RemoveEntryList(&Context->ContextListEntry);
-        InsertTailList(&ContextsToCancel, &Context->ContextListEntry);
-
-        InterlockedIncrement((volatile long *)&Context->ReferenceCount);
+        return RxFindNotifyChangeDirectoryRequest(NULL, VNetRoot, FALSE) != NULL ? STATUS_FILES_OPEN : STATUS_SUCCESS;
     }
 
-    /* Done with the contexts */
-    KeReleaseSpinLock(&RxStrucSupSpinLock, OldIrql);
-
-    if (Status != STATUS_SUCCESS)
-    {
-        return Status;
-    }
-
-    /* Now, handle all our "extracted" contexts */
-    while (!IsListEmpty(&ContextsToCancel))
-    {
-        Entry = RemoveHeadList(&ContextsToCancel);
-        Context = CONTAINING_RECORD(Entry, RX_CONTEXT, ContextListEntry);
-
-        /* If they had an associated IRP (should be always true) */
-        if (Context->CurrentIrp != NULL)
-        {
-            /* Then, call cancel routine */
-            ASSERT(Context->MRxCancelRoutine != NULL);
-            DPRINT1("Canceling %p with %p\n", Context, Context->MRxCancelRoutine);
-            Context->MRxCancelRoutine(Context);
-        }
-
-        /* And delete the context */
-        RxDereferenceAndDeleteRxContext(Context);
-    }
-
-    return Status;
+    RxCancelNotifyChangeDirectoryRequests(NULL, VNetRoot);
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -1239,13 +1161,13 @@ RxCancelRoutine(
     while (Entry != &RxActiveContexts)
     {
         RxContext = CONTAINING_RECORD(Entry, RX_CONTEXT, ContextListEntry);
-        Entry = Entry->Flink;
 
         /* Found! */
         if (RxContext->CurrentIrp == Irp)
         {
             break;
         }
+        Entry = Entry->Flink;
     }
 
     /* If we reached the end of the list, we didn't find any context, so zero the buffer
@@ -2913,7 +2835,7 @@ RxCommonFileSystemControl(
     Stack = Context->CurrentIrpSp;
     ControlCode = Stack->Parameters.FileSystemControl.FsControlCode;
 
-    DPRINT1("RxCommonFileSystemControl: %p, %p, %d, %lx\n", Context, Irp, Stack->MinorFunction, ControlCode);
+    DPRINT("RxCommonFileSystemControl: %p, %p, %d, %lx\n", Context, Irp, Stack->MinorFunction, ControlCode);
 
     UNIMPLEMENTED;
     return STATUS_NOT_IMPLEMENTED;
@@ -3218,6 +3140,10 @@ RxCommonQueryInformation(
 
             case FileNameInformation:
                 Status = RxQueryNameInfo(Context, Buffer);
+                break;
+
+            case FileNormalizedNameInformation:
+                Status = RxQueryNormalizedNameInfo(Context, Buffer);
                 break;
 
             case FileAllInformation:
@@ -4067,7 +3993,7 @@ RxCommonSetInformation(
                 break;
 
             default:
-                DPRINT1("Insupported class: %x\n", Class);
+                DPRINT("Insupported class: %x\n", Class);
                 Status = STATUS_INVALID_PARAMETER;
 
                 break;
@@ -5221,8 +5147,8 @@ RxConjureOriginalName(
     }
     else
     {
-        /* Just use slash for now */
-        ToCopy = sizeof(WCHAR);
+        /* The root of a letter has a backslash, that of a share only the one it was opened with */
+        ToCopy = (NameConjuringMethod == VNetRoot_As_DriveLetter) ? sizeof(WCHAR) : 0;
         NameLength = 0;
         Name = L"\\";
     }
@@ -5233,7 +5159,7 @@ RxConjureOriginalName(
     if (*LengthRemaining != -1)
     {
         /* If we can copy everything, it's fine! */
-        if (*LengthRemaining > ToCopy)
+        if (*LengthRemaining >= ToCopy)
         {
             *LengthRemaining = *LengthRemaining - ToCopy;
         }
@@ -6357,7 +6283,7 @@ RxFirstCanonicalize(
             RtlAppendUnicodeStringToString(CanonicalName, &SessionIdString);
             RtlAppendUnicodeStringToString(CanonicalName, FileName);
 
-            DPRINT1("CanonicalName: %wZ\n", CanonicalName);
+            DPRINT("CanonicalName: %wZ\n", CanonicalName);
         }
         /* Otherwise, that's a simple copy */
         else
@@ -7529,7 +7455,7 @@ RxLowIoNotifyChangeDirectoryCompletion(
     PAGED_CODE();
 
     DPRINT("Completing NCD with: %lx, %lx\n", RxContext->IoStatusBlock.Status, RxContext->IoStatusBlock.Information);
-    DPRINT1("rdbss: notify completion %p: status %08lX, information %lu, cancelled %d\n", RxContext,
+    DPRINT("rdbss: notify completion %p: status %08lX, information %lu, cancelled %d\n", RxContext,
             (ULONG)RxContext->IoStatusBlock.Status, (ULONG)RxContext->IoStatusBlock.Information,
             BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_CANCELLED));
 
@@ -8637,6 +8563,7 @@ RxQueryNameInfo(
 {
     PFCB Fcb;
     PFOBX Fobx;
+    PUNICODE_STRING FileName;
     PAGED_CODE();
 
     DPRINT("RxQueryNameInfo(%p, %p)\n", RxContext, NameInfo);
@@ -8667,48 +8594,92 @@ RxQueryNameInfo(
         return STATUS_BUFFER_OVERFLOW;
     }
 
-#if 1 // CORE-13938, rfb: please note I replaced 0 with 1 here
-    if (NodeType(Fcb) == RDBSS_NTC_STORAGE_TYPE_DIRECTORY &&
-        RxContext->Info.LengthRemaining >= sizeof(WCHAR))
+    FileName = &RxContext->CurrentIrpSp->FileObject->FileName;
+    if (NodeType(Fcb) == RDBSS_NTC_STORAGE_TYPE_DIRECTORY && FileName->Length != 0 &&
+        FileName->Buffer[FileName->Length / sizeof(WCHAR) - 1] == OBJ_NAME_PATH_SEPARATOR)
     {
-        NameInfo->FileName[NameInfo->FileNameLength / sizeof(WCHAR)] = L'\\';
         NameInfo->FileNameLength += sizeof(WCHAR);
-        RxContext->Info.LengthRemaining -= sizeof(WCHAR);
-    }
-#endif
-
-    /* The name is the path below the share: the \server\share prefix and the
-     * separator that follows it are not part of it (a file in the share's root
-     * reports its leaf); the share's root itself stays "\" */
-    {
-        PUNICODE_STRING Share = &((PNET_ROOT)Fcb->pNetRoot)->PrefixEntry.Prefix;
-        UNICODE_STRING Given;
-        ULONG Skip;
-
-        Given.Buffer = &NameInfo->FileName[0];
-        Given.Length = Given.MaximumLength = (USHORT)min(NameInfo->FileNameLength, Share->Length);
-        if (Share->Length != 0 && NameInfo->FileNameLength >= Share->Length &&
-            RtlEqualUnicodeString(&Given, Share, TRUE))
+        if (RxContext->Info.LengthRemaining < sizeof(WCHAR))
         {
-            Skip = Share->Length;
-            if (NameInfo->FileNameLength > Skip + sizeof(WCHAR) &&
-                NameInfo->FileName[Skip / sizeof(WCHAR)] == L'\\')
-            {
-                Skip += sizeof(WCHAR);
-            }
-
-            if (NameInfo->FileNameLength > Skip)
-            {
-                RtlMoveMemory(&NameInfo->FileName[0], &NameInfo->FileName[Skip / sizeof(WCHAR)],
-                              NameInfo->FileNameLength - Skip);
-                NameInfo->FileNameLength -= Skip;
-                RxContext->Info.LengthRemaining += Skip;
-            }
+            RxContext->Info.Length = 0;
+            return STATUS_BUFFER_OVERFLOW;
         }
+        NameInfo->FileName[NameInfo->FileNameLength / sizeof(WCHAR) - 1] = OBJ_NAME_PATH_SEPARATOR;
+        RxContext->Info.LengthRemaining -= sizeof(WCHAR);
     }
 
     /* All correct */
     return STATUS_SUCCESS;
+}
+
+/* The server's own spelling of the name, which it gives without its name and the share */
+NTSTATUS
+RxQueryNormalizedNameInfo(
+    PRX_CONTEXT RxContext,
+    PFILE_NAME_INFORMATION NameInfo)
+{
+    const LONG Header = FIELD_OFFSET(FILE_NAME_INFORMATION, FileName);
+    const LONG Capacity = PAGE_SIZE * 16;
+    PFILE_NAME_INFORMATION Server;
+    UNICODE_STRING Root;
+    LONG Room, Returned;
+    ULONG Length, Separator, Copied;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Room = RxContext->Info.Length - Header;
+    if (Room < 0)
+    {
+        RxContext->Info.Length = 0;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    Server = ExAllocatePoolWithTag(PagedPool, Capacity, RX_MISC_POOLTAG);
+    if (Server == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    RxContext->Info.Length = Capacity;
+    Status = RxpQueryInfoMiniRdr(RxContext, FileNormalizedNameInformation, Server);
+    Returned = Capacity - RxContext->Info.Length;
+    RxContext->Info.Length = Room + Header;
+    if (Status != STATUS_SUCCESS)
+        goto Leave;
+    ASSERT(Returned >= 0 && Returned <= Capacity);
+    if (Returned < Header || Server->FileNameLength > (ULONG)(Returned - Header) ||
+        Server->FileNameLength % sizeof(WCHAR) != 0)
+    {
+        Status = STATUS_INVALID_NETWORK_RESPONSE;
+        goto Leave;
+    }
+
+    Root = ((PNET_ROOT)((PFCB)RxContext->pFcb)->pNetRoot)->PrefixEntry.Prefix;
+    Length = Server->FileNameLength;
+    Separator = (Length != 0 && Server->FileName[0] != OBJ_NAME_PATH_SEPARATOR) ? sizeof(WCHAR) : 0;
+    NameInfo->FileNameLength = Root.Length + Separator + Length;
+
+    Copied = min((ULONG)Room, Root.Length);
+    RtlCopyMemory(NameInfo->FileName, Root.Buffer, Copied);
+    if (Separator != 0 && (ULONG)Room - Copied >= Separator)
+    {
+        NameInfo->FileName[Copied / sizeof(WCHAR)] = OBJ_NAME_PATH_SEPARATOR;
+        Copied += Separator;
+    }
+    Length = min((ULONG)Room - Copied, Length);
+    if (Copied >= Root.Length + Separator)
+    {
+        RtlCopyMemory(Add2Ptr(NameInfo->FileName, Copied), Server->FileName, Length);
+        Copied += Length;
+    }
+    ASSERT(Copied <= (ULONG)Room && Copied <= NameInfo->FileNameLength);
+
+    RxContext->Info.Length = Room - Copied;
+    if (Copied < NameInfo->FileNameLength)
+        Status = STATUS_BUFFER_OVERFLOW;
+
+Leave:
+    ExFreePoolWithTag(Server, RX_MISC_POOLTAG);
+    return Status;
 }
 
 NTSTATUS

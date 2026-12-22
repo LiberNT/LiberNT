@@ -1062,6 +1062,8 @@ RxCompleteRequest_Real(
         if (BooleanFlagOn(RxContext->Create.Flags, 2))
         {
             Stack->FileObject->FileName.Length += sizeof(WCHAR);
+            ASSERT(Stack->FileObject->FileName.Length <= Stack->FileObject->FileName.MaximumLength);
+            ASSERT(Stack->FileObject->FileName.Buffer[Stack->FileObject->FileName.Length / sizeof(WCHAR) - 1] == OBJ_NAME_PATH_SEPARATOR);
         }
 
         RxpPrepareCreateContextForReuse(RxContext);

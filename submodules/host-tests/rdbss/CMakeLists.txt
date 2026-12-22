@@ -5,3 +5,4 @@
 
 host_c_test(NAME rdbss.work_dispatch SOURCE t_work_dispatch.c COMPONENT rxce)
 host_c_test(NAME rdbss.common_read SOURCE t_common_read.c COMPONENT rdbsslib)
+host_c_test(NAME rdbss.query_name SOURCE t_query_name.c COMPONENT rdbsslib)
