@@ -230,7 +230,8 @@ MaterialBounds(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
     LONG BorderR = max(Window->ResizeBorderRight, 0L);
     LONG BorderB = max(Window->ResizeBorderBottom, 0L);
 
-    if (Window->ClientY != 0 &&
+    if ((Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT ||
+         Window->ClientY > ((Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) ? Window->FrameBorderY : 0)) &&
         ((Window->ChromeFlags & (DWM_CHROME_DWM_FRAME | DWM_CHROME_THEMED)) != 0 ||
          (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0))
         BorderL = BorderR = BorderB = 0;
