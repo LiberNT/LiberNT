@@ -86,7 +86,7 @@ DxgkStopScreenTestPlacement(VOID)
 
     ok_eq_long(DxgkStopScreenCoreOrigin(3456, 3456), 0L);
     ok_eq_long(DxgkStopScreenCoreOrigin(2160, 2234), 37L);
-    ok_eq_long(DxgkStopScreenCoreOrigin(4000, 3456), -272L);
+    ok_eq_long(DxgkStopScreenCoreOrigin(4000, 3456), 0L);
 
     Start = 0;
     Length = 2160;

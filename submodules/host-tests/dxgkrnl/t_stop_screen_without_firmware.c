@@ -49,7 +49,7 @@ NTSTATUS NTAPI InbvSetVirtualFrameBuffer(PINBV_VIRTUAL_FRAME_BUFFER Surface)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI InbvSetDisplayWriteRoutine(PVID_DISPLAY_WRITE_ROUTINE Routine)
+NTSTATUS NTAPI InbvSetDisplayWriteRoutine(PVID_DISPLAY_WRITE_ROUTINE Routine, ULONG ShownWidth, ULONG ShownHeight)
 {
     if (!BootDriverInstalled)
         return STATUS_DEVICE_NOT_READY;
