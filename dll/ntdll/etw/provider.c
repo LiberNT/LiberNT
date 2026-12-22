@@ -218,6 +218,7 @@ EtwpCreateActivityId(
 
     Status = NtAllocateUuids(&Time, &Range, &Sequence, Seed);
     if (!NT_SUCCESS(Status)) return RtlNtStatusToDosError(Status);
+    Time.QuadPart += 0x01B21DD213814000ULL;
 
     ActivityId->Data1 = Time.LowPart;
     ActivityId->Data2 = (USHORT)Time.HighPart;
