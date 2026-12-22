@@ -14,6 +14,7 @@
 #include <debug.h>
 #include <stdio.h>
 #include <shellutils.h>
+#include <propkey.h>
 #include <libernt/netfolder.h>
 #include <libernt/netrestore.h>
 
@@ -368,6 +369,85 @@ TestPrompt(IShellFolder *ShareFolder)
     DestroyWindow(s_Owner);
 }
 
+static LRESULT CALLBACK
+NoticeProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_APP)
+        PostMessageW(Window, WM_APP + 1, 0, 0);
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+/* the size is there at once, or once the shell says so */
+static void
+CheckSize(int Line, IShellFolder2 *Folder, PCUITEMID_CHILD Child, const PROPERTYKEY &Key)
+{
+    const SHCOLUMNID Column = { Key.fmtid, Key.pid };
+    SHChangeNotifyEntry Entry = { NULL, TRUE };
+    VARIANT Value;
+    HRESULT hr;
+    ULONG Id;
+    HWND Window;
+    MSG Message;
+
+    Window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    SetWindowLongPtrW(Window, GWLP_WNDPROC, (LONG_PTR)NoticeProc);
+    Id = SHChangeNotifyRegister(Window, SHCNRF_ShellLevel, SHCNE_FREESPACE, WM_APP, 1, &Entry);
+    ok_(__FILE__, Line)(Id != 0, "no notices\n");
+    VariantInit(&Value);
+    hr = Folder->GetDetailsEx(Child, &Column, &Value);
+    while (hr != S_OK && Id != 0 && GetMessageW(&Message, NULL, 0, 0) > 0)
+    {
+        DispatchMessageW(&Message);
+        if (Message.message != WM_APP + 1)
+            continue;
+        VariantClear(&Value);
+        hr = Folder->GetDetailsEx(Child, &Column, &Value);
+    }
+    SHChangeNotifyDeregister(Id);
+    DestroyWindow(Window);
+    ok_(__FILE__, Line)(hr == S_OK && V_VT(&Value) == VT_UI8 && V_UI8(&Value) != 0, "hr %08lx, type %u, %I64u\n", hr, V_VT(&Value),
+                        V_VT(&Value) == VT_UI8 ? V_UI8(&Value) : 0);
+    VariantClear(&Value);
+}
+
+/* what "This PC" says of a drive on a share */
+static void
+TestDrive(void)
+{
+    WCHAR Letter[] = L"Z:", Drive[] = L"Z:\\";
+    CStringW Remote = Path(L"\\data"), Name = CStringW(L"data (") + Path(L") (Z:)");
+    CComHeapPtr<ITEMIDLIST> Pidl;
+    CComPtr<IShellFolder2> Folder;
+    NETRESOURCEW Resource = { 0 };
+    PCUITEMID_CHILD Child;
+    DWORD Error;
+    HRESULT hr;
+
+    Resource.dwType = RESOURCETYPE_DISK;
+    Resource.lpLocalName = Letter;
+    Resource.lpRemoteName = Remote.GetBuffer();
+    Error = WNetAddConnection2W(&Resource, s_Password, s_User, CONNECT_TEMPORARY);
+    ok_long(Error, NO_ERROR);
+    hr = SHParseDisplayName(Drive, NULL, &Pidl, 0, NULL);
+    ok(hr == S_OK, "hr %08lx\n", hr);
+    if (hr == S_OK)
+    {
+        CheckName(__LINE__, Pidl, SIGDN_NORMALDISPLAY, Name);
+        CheckName(__LINE__, Pidl, SIGDN_PARENTRELATIVE, Name);
+        CheckName(__LINE__, Pidl, SIGDN_PARENTRELATIVEEDITING, CStringW(L"data (") + Path(L")"));
+        CheckName(__LINE__, Pidl, SIGDN_FILESYSPATH, Drive);
+        hr = SHBindToParent(Pidl, IID_PPV_ARG(IShellFolder2, &Folder), &Child);
+        ok(hr == S_OK, "hr %08lx\n", hr);
+        if (hr == S_OK)
+        {
+            CheckSize(__LINE__, Folder, Child, PKEY_Capacity);
+            CheckSize(__LINE__, Folder, Child, PKEY_FreeSpace);
+        }
+    }
+    Error = WNetCancelConnection2W(Letter, 0, TRUE);
+    ok_long(Error, NO_ERROR);
+}
+
 START_TEST(NetworkFolder)
 {
     const SFGAOF ServerAttributes = SFGAO_CANLINK | SFGAO_READONLY | SFGAO_FOLDER | SFGAO_HASSUBFOLDER |
@@ -438,6 +518,7 @@ START_TEST(NetworkFolder)
     CheckShares(__LINE__, SHCONTF_NONFOLDERS, 0);
     TestFolder();
     TestWNetEnum();
+    TestDrive();
     TestValidate(TRUE);
     CComHeapPtr<ITEMIDLIST> SharePidl;
     CComPtr<IShellFolder> ShareFolder;

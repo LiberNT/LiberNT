@@ -110,6 +110,7 @@ option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_DMUSIC "Build native DirectMusic tests" ON)
 option(HOST_TEST_MSI "Build native installer database tests" ON)
 option(HOST_TEST_WINLOGON "Build native sign-in tests" ON)
+option(HOST_TEST_WINDOWSSTORAGE "Build native shell storage tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
 option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON)
 option(HOST_TEST_JXR "Build native JPEG XR decoder tests" ON)
@@ -715,6 +716,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINLOGON)
     add_subdirectory(winlogon)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINDOWSSTORAGE)
+    add_subdirectory(windowsstorage)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINMM)
