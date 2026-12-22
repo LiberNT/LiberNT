@@ -48,10 +48,11 @@ ULONG NTAPI RtlRandomEx(PULONG Seed)
 
 static LONGLONG Allocate(PULONG Sequence)
 {
-    ULARGE_INTEGER Time;
-    ULONG Range;
+    ULARGE_INTEGER Time = { 0 };
+    ULONG Range = 0;
     UCHAR Seed[6];
 
+    *Sequence = 0;
     CHECK_EQUAL(NtAllocateUuids(&Time, &Range, Sequence, Seed), STATUS_SUCCESS);
     CHECK_EQUAL(Range, MILLISECOND);
     return (LONGLONG)Time.QuadPart;
@@ -82,7 +83,7 @@ int main(void)
 {
     ULONG Sequence, Next;
     LONGLONG Time;
-    UUID Uuid;
+    UUID Uuid = { 0 };
 
     ExpUuidInitialization();
     SetClock(START);

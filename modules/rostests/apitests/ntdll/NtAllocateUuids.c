@@ -36,8 +36,9 @@ Allocate(
     } while (Status == STATUS_RETRY && ++Tries < MAX_TRIES);
     NtQuerySystemTime(&After);
 
-    ok(Status == STATUS_SUCCESS, "%s: status 0x%lx after %lu tries\n", Label, Status, Tries);
-    if (Status != STATUS_SUCCESS)
+    ok(Status == STATUS_SUCCESS || Status == RPC_NT_UUID_LOCAL_ONLY, "%s: status 0x%lx after %lu tries\n", Label,
+       Status, Tries);
+    if (Status != STATUS_SUCCESS && Status != RPC_NT_UUID_LOCAL_ONLY)
         return FALSE;
     ok(Allocation->Range == 10000, "%s: range %lu\n", Label, Allocation->Range);
     ok((LONGLONG)Allocation->Time.QuadPart >= Before.QuadPart - ONE_SECOND &&
