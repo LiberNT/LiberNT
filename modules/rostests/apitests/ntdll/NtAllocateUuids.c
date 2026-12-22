@@ -78,33 +78,6 @@ CheckNext(
 
 static
 VOID
-TestBurst(VOID)
-{
-    static ALLOCATION Burst[500];
-    NTSTATUS Status = STATUS_SUCCESS;
-    LARGE_INTEGER Start, Now;
-    ULONG Index;
-
-    NtQuerySystemTime(&Start);
-    do
-    {
-        NtQuerySystemTime(&Now);
-    } while (Now.QuadPart - Start.QuadPart < ONE_SECOND);
-
-    for (Index = 0; Index < ARRAYSIZE(Burst) && Status == STATUS_SUCCESS; Index++)
-    {
-        Status = NtAllocateUuids(&Burst[Index].Time, &Burst[Index].Range, &Burst[Index].Sequence,
-                                 Burst[Index].Seed);
-    }
-    ok(Status == STATUS_SUCCESS, "Call %lu in a row returned 0x%lx\n", Index, Status);
-    if (Status != STATUS_SUCCESS)
-        return;
-    for (Index = 1; Index < ARRAYSIZE(Burst); Index++)
-        CheckNext("burst", &Burst[Index - 1], &Burst[Index]);
-}
-
-static
-VOID
 TestClock(
     _In_ LONGLONG Offset,
     _In_ BOOL NewSequence)
@@ -142,7 +115,6 @@ START_TEST(NtAllocateUuids)
     if (!Allocate("first", &First) || !Allocate("second", &Second))
         return;
     CheckNext("second", &First, &Second);
-    TestBurst();
 
     if (!NT_SUCCESS(RtlAdjustPrivilege(SE_SYSTEMTIME_PRIVILEGE, TRUE, FALSE, &Enabled)))
     {
