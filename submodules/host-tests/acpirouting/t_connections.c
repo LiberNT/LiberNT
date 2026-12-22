@@ -7,6 +7,7 @@
 
 #include "aml.h"
 #include <hostcheck.h>
+#include <stdio.h>
 #include <string.h>
 #include "forward_connection_aml.h"
 #include "gpio_events_aml.h"
@@ -31,6 +32,7 @@ Allocate(void *Unused, size_t Size)
 }
 
 typedef void VOID, *PVOID;
+typedef uint8_t *PUCHAR;
 typedef uint64_t ULONG64, ULONGLONG;
 typedef unsigned ULONG, BOOLEAN;
 typedef const char *PCSTR;
@@ -44,42 +46,80 @@ typedef enum { PowerDeviceUnspecified, PowerDeviceD0, PowerDeviceD1, PowerDevice
 static int FailAllocation;
 #include "power_set.h"
 enum { FALSE, TRUE, BusRelations };
-static unsigned Invalidations;
+static unsigned Invalidations, Sent;
+static uint64_t SentCode;
 #define IoInvalidateDeviceRelations(device,type) (++Invalidations)
 typedef int32_t NTSTATUS;
 #include <psdk/ntstatus.h>
-typedef NTSTATUS (*PACPI_GPIO_REGION_ACCESS)(PVOID, int, const uint8_t *, unsigned, unsigned, unsigned, ULONG64 *);
+typedef ULONG64 *PULONG64;
+typedef uint8_t UCHAR;
+typedef uint16_t USHORT;
+typedef size_t SIZE_T;
+typedef void (*PINTERFACE_REFERENCE)(PVOID), (*PINTERFACE_DEREFERENCE)(PVOID);
+#define DEFINE_GUID(...)
+#define NTAPI
+#define _IRQL_requires_(n)
+#define _In_
+#define _Out_
+#define _Inout_
+#define _In_reads_bytes_(n)
+#include <libernt/drivers/acpigpio.h>
 typedef struct _BUS_DEVICE
 {
     struct _BUS_DEVICE *Parent;
     AML_NODE *Node;
     PACPI_GPIO_REGION_ACCESS GpioAccess;
     PVOID GpioContext;
+    struct _BUS_DEVICE *Self;
+    int AmlStopping, RemoveLock;
+    PVOID SerialThread;
+    BOOLEAN SerialReady;
+    ULONGLONG SerialEpoch;
     int Pci, Fdo, Rescan, Reported, Absent, Missing;
     PBUS_POWER_SET Power, Retiring;
     DEVICE_POWER_STATE PowerState;
 } BUS_DEVICE, *PBUS_DEVICE;
-static struct { int OwnerThread; } LbpAmlMutex;
+static struct { PVOID OwnerThread; } LbpAmlMutex;
+static AML_NODE *LbpNamespace;
+static ULONG LbpSerialCalls;
+static int SerialOnline, Removing, StopDuringTransfer;
+static NTSTATUS SerialStatus;
+static NTSTATUS LbpTransferSerial(PBUS_DEVICE, const uint8_t *, unsigned, const uint8_t *, unsigned, uint8_t *, unsigned);
 
-#define NTAPI
+#define LbpController(node) ((PBUS_DEVICE)(node)->Binding)
+#define LbpSendNotify(node,code) do { HOST_CHECK(LbpAmlMutex.OwnerThread && (node) && ++Sent); SentCode = (code); } while (0)
+#define LbpSerialAvailable(pdo) (SerialOnline && (pdo) != NULL)
+#define IoAcquireRemoveLock(lock,tag) (Removing ? STATUS_DELETE_PENDING : (++*(lock), STATUS_SUCCESS))
+#define IoReleaseRemoveLock(lock,tag) do { HOST_CHECK(*(lock) > 0); --*(lock); } while (0)
+#define RtlCopyMemory memcpy
+#define RtlZeroMemory(p,n) memset(p, 0, n)
+#define KeGetCurrentIrql() 0
+#define KeReadStateMutant(m) 0
+#define PASSIVE_LEVEL 0
+#define LbpStopGpioWaits(d) HOST_CHECK(LbpAmlMutex.OwnerThread && (d))
 #define ASSERT HOST_CHECK
 #define PAGED_CODE() ((void)0)
-#define KeGetCurrentThread() 1
+#define KeGetCurrentThread() ((PVOID)&LbpAmlMutex)
 #define NT_SUCCESS(s) ((s) >= 0)
-#define LbpAcquireAml() do { HOST_CHECK(!LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = 1; } while (0)
-#define LbpReleaseAml() do { HOST_CHECK(LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = 0; } while (0)
+#define LbpAcquireAml() do { HOST_CHECK(!LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = KeGetCurrentThread(); } while (0)
+#define LbpReleaseAml() do { HOST_CHECK(LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = NULL; } while (0)
 typedef struct { size_t Mark; } BUS_HEAP;
 static void
 LbpOpenContext(AML_CONTEXT *Interpreter, BUS_HEAP *Arena)
 {
     Arena->Mark = Used;
-    *Interpreter = Context;
+    *Interpreter = (AML_CONTEXT){0};
+    Interpreter->Allocate = Context.Allocate;
+    Interpreter->Root = Context.Root;
+    Interpreter->Gpio = Context.Gpio;
+    Interpreter->Serial = Context.Serial;
+    Interpreter->Notify = Context.Notify;
 }
 #define LbpFreeHeap(h) do { Used = (h)->Mark; } while (0)
 #include "gpio_binding.h"
 
 static NTSTATUS
-Gpio(PVOID Node, int Write, const uint8_t *Data, unsigned Size, unsigned Index, unsigned Count, ULONG64 *Bits)
+Gpio(PVOID Node, BOOLEAN Write, const uint8_t *Data, unsigned Size, unsigned Index, unsigned Count, ULONG64 *Bits)
 {
     HOST_CHECK(Node == Controller);
     HOST_CHECK(Size >= 25 && Data[0] == 0x8c && Data[4] == 1 && Size == 3u + Data[1]);
@@ -92,7 +132,7 @@ Gpio(PVOID Node, int Write, const uint8_t *Data, unsigned Size, unsigned Index, 
 static int
 Notify(AML_CONTEXT *Interpreter, AML_NODE *Node, uint64_t Code)
 {
-    HOST_CHECK(Interpreter == &Context);
+    HOST_CHECK(Interpreter->Root == Context.Root);
     HOST_CHECK(Node == AmlPath(Context.Root, "\\_SB.LID", 8));
     HOST_CHECK(Code == 0x80);
     ++Notifications;
@@ -210,7 +250,10 @@ TestRegistration(void)
     LbpDetachNode(&Device);
     LbpGpioDisconnect(&Device);
     HOST_CHECK(Run("CNT0", 4) && Run("AVAI", 0));
+    HOST_CHECK(!Device.Node && !Controller->Binding);
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_NO_SUCH_DEVICE);
     Controller->Binding = &Device;
+    Device.Node = Controller;
     AmlChild(Controller, "_REG")->Flags = 0;
     HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_ACPI_INVALID_DATA);
     HOST_CHECK(!Device.GpioAccess && !Device.GpioContext);
@@ -219,6 +262,14 @@ TestRegistration(void)
 static void
 TestEvents(void)
 {
+    static const USHORT Pins[] = {0x59, 0x23, 0x10, 0x77, 0x1234};
+    static const USHORT Modes[] = {5, 2, 1, 1, 3};
+    BUS_DEVICE Device = {0};
+    PACPI_GPIO_EVENT Event, Next;
+    unsigned I;
+    AML_NODE *Aei;
+    AML_VALUE Saved;
+    uint8_t Descriptor[128];
     AML_VALUE Value;
     int Loaded = AmlLoad(&Context, GpioEventsAml + 36, sizeof(GpioEventsAml) - 36);
 
@@ -228,11 +279,73 @@ TestEvents(void)
     Controller = AmlPath(Context.Root, "\\_SB.GPIO", 9);
     HOST_CHECK(Controller != NULL);
     Context.Notify = Notify;
-    HOST_CHECK(AmlEvaluate(&Context, AmlChild(Controller, "_E59"), NULL, 0, &Value));
+    Controller->Binding = &Device;
+    Device.Node = Controller;
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_SUCCESS);
+    HOST_CHECK(LbpQueryGpioEvents(&Device, 65536, &Event) == STATUS_SUCCESS);
+    for (I = 0; Event; Event = Next, ++I)
+    {
+        Next = Event->Next;
+        HOST_CHECK(I < 5 && Event->Pin == Pins[I] && (Event->InterruptFlags & 7) == Modes[I]);
+        HOST_CHECK(!Event->DebounceTimeout && !Event->VendorDataLength);
+        HOST_CHECK(LbpDispatchGpioEvent(&Device, Event->Pin, Event->InterruptFlags & 1) == STATUS_SUCCESS);
+        HOST_CHECK(!Device.RemoveLock);
+        free(Event);
+    }
+    HOST_CHECK(I == 5 && Run("LV23", 1) && Run("EV10", 1));
+    HOST_CHECK(Run("EVTN", 2) && Run("EVTP", 0x1234) && Run("LV77", 0));
     HOST_CHECK(Run("LIDB", 1) && Run("EV59", 1) && Notifications == 1);
     Reject = 1;
-    HOST_CHECK(!AmlEvaluate(&Context, AmlChild(Controller, "_E59"), NULL, 0, &Value));
+    HOST_CHECK(LbpDispatchGpioEvent(&Device, 0x59, TRUE) == STATUS_ACPI_INVALID_DATA);
     HOST_CHECK(!Context.Depth && Notifications == 2);
+    Reject = 0;
+    HOST_CHECK(LbpQueryGpioEvents(&Device, 0x11, &Event) == STATUS_SUCCESS);
+    HOST_CHECK(Event && Event->Pin == 0x10 && !Event->Next && Event->PullConfiguration == 2);
+    free(Event);
+    FailAllocation = 1;
+    HOST_CHECK(LbpQueryGpioEvents(&Device, 256, &Event) == STATUS_INSUFFICIENT_RESOURCES && !Event);
+    FailAllocation = 0;
+    Aei = AmlChild(Controller, "_AEI");
+    Saved = Aei->Value;
+    HOST_CHECK(AmlEvaluate(&Context, Aei, NULL, 0, &Value) && Value.Kind == AmlBuffer);
+    I = 3 + Value.Bytes[1];
+    HOST_CHECK(I < 60 && Value.Size > 2 * I);
+    memcpy(Descriptor, Value.Bytes, I);
+    memcpy(Descriptor + I, Value.Bytes, I);
+    Descriptor[2 * I] = 0x79;
+    Descriptor[2 * I + 1] = 0;
+    Aei->Value.Kind = AmlBuffer;
+    Aei->Value.Size = 2 * I + 2;
+    Aei->Value.Bytes = Descriptor;
+    HOST_CHECK(LbpQueryGpioEvents(&Device, 256, &Event) == STATUS_SUCCESS);
+    HOST_CHECK(Event && !Event->Next && Event->Pin == 0x59);
+    free(Event);
+    --Aei->Value.Size;
+    HOST_CHECK(LbpQueryGpioEvents(&Device, 256, &Event) == STATUS_ACPI_INVALID_DATA && !Event);
+    ++Aei->Value.Size;
+    Descriptor[I + 17] = 22;
+    HOST_CHECK(LbpQueryGpioEvents(&Device, 256, &Event) == STATUS_ACPI_INVALID_DATA && !Event);
+    Descriptor[I + 17] = Descriptor[17];
+    Descriptor[I + 21] = 1;
+    HOST_CHECK(LbpQueryGpioEvents(&Device, 256, &Event) == STATUS_ACPI_INVALID_DATA && !Event);
+    Aei->Value = Saved;
+    Device.AmlStopping = 1;
+    HOST_CHECK(LbpQueryGpioEvents(&Device, 256, &Event) == STATUS_NO_SUCH_DEVICE && !Event);
+    HOST_CHECK(LbpDispatchGpioEvent(&Device, 0x59, TRUE) == STATUS_NO_SUCH_DEVICE);
+    Device.AmlStopping = 0;
+    Removing = 1;
+    HOST_CHECK(LbpDispatchGpioEvent(&Device, 0x59, TRUE) == STATUS_DELETE_PENDING);
+    Removing = 0;
+    LbpGpioDisconnect(&Device);
+    HOST_CHECK(LbpDispatchGpioEvent(&Device, 0x59, TRUE) == STATUS_NO_SUCH_DEVICE && Notifications == 2);
+    LbpDetachNode(&Device);
+    Device.Node = AmlPath(Context.Root, "\\_SB.GPI2", 9);
+    Device.Node->Binding = &Device;
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_SUCCESS);
+    HOST_CHECK(LbpQueryGpioEvents(&Device, 256, &Event) == STATUS_SUCCESS && !Event);
+    HOST_CHECK(LbpDispatchGpioEvent(&Device, 5, TRUE) == STATUS_OBJECT_NAME_NOT_FOUND);
+    LbpGpioDisconnect(&Device);
+    HOST_CHECK(!Device.RemoveLock && !LbpAmlMutex.OwnerThread);
 }
 
 static void
@@ -273,6 +386,10 @@ TestDeviceCheck(void)
     AmlChild(Child, "_STA")->Value.Number = 0;
     HOST_CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "NOTE"), &Arg, 1, &Result));
     HOST_CHECK(!LbpPresent(&Context, Child) && Invalidations == 2 && Bus.Rescan);
+    HOST_CHECK(Sent == 1 && SentCode == 1);
+    Arg.Number = 0x80;
+    HOST_CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "NOTE"), &Arg, 1, &Result));
+    HOST_CHECK(Sent == 2 && SentCode == 0x80 && Invalidations == 2);
     Arg.Number = 0;
     HOST_CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "NOTE"), &Arg, 1, &Result));
     HOST_CHECK(Invalidations == 2);
@@ -296,16 +413,144 @@ TestDeviceCheck(void)
     LbpReleaseAml();
 }
 
+static NTSTATUS
+LbpTransferSerial(PBUS_DEVICE Device, const uint8_t *Data, unsigned Size, const uint8_t *Output, unsigned Out, uint8_t *Input, unsigned In)
+{
+    uint8_t *Original = AmlChild(Controller, "ACC1")->Value.Bytes;
+
+    HOST_CHECK(Device == Controller->Binding && Device->RemoveLock == 1);
+    HOST_CHECK(!LbpAmlMutex.OwnerThread && LbpSerialCalls == 1);
+    HOST_CHECK(Data != Original && Size == 28 && Data[16] == 0x4a);
+    HOST_CHECK(In == 4 && Out == 1 && Output[0] == 0x54);
+    ++Transfers;
+    memset(Input, 0x66, In);
+    if (StopDuringTransfer)
+    {
+        LbpAcquireAml();
+        Original[16] = 0x24;
+        LbpUpdateSerial(Device, FALSE);
+        LbpUpdateSerial(Device, TRUE);
+        HOST_CHECK(Data[16] == 0x4a);
+        Original[16] = 0x4a;
+        LbpReleaseAml();
+    }
+    return SerialStatus;
+}
+
+static void
+TestSerial(const char *FileName)
+{
+    static const struct { NTSTATUS Status; uint8_t Expected; } Cases[] = {
+        {STATUS_SUCCESS, 0}, {STATUS_NO_SUCH_DEVICE, 0x10}, {STATUS_DEVICE_PROTOCOL_ERROR, 0x11},
+        {STATUS_IO_TIMEOUT, 0x18}, {STATUS_NOT_SUPPORTED, 0x19}, {STATUS_DEVICE_BUSY, 0x1a},
+        {STATUS_INSUFFICIENT_RESOURCES, 7}
+    };
+    uint8_t Table[4096];
+    FILE *File = fopen(FileName, "rb");
+    size_t I, Size;
+    AML_VALUE Result;
+    AML_NODE *Child, *Method;
+    BUS_DEVICE Provider = {0};
+
+    HOST_CHECK(File != NULL);
+    if (!File)
+        return;
+    Size = fread(Table, 1, sizeof(Table), File);
+    fclose(File);
+    HOST_CHECK(Size > 36 && AmlLoad(&Context, Table + 36, Size - 36));
+    Controller = AmlPath(Context.Root, "\\_SB.I2C1", 9);
+    Child = AmlPath(Context.Root, "\\_SB.CHLD", 9);
+    HOST_CHECK(Controller && Child);
+    if (!Controller || !Child)
+        return;
+    LbpAcquireAml();
+    HOST_CHECK(!LbpPresent(&Context, Child));
+    Provider.Node = Controller;
+    Provider.Self = &Provider;
+    Controller->Binding = &Provider;
+    HOST_CHECK(!LbpPresent(&Context, Child));
+    Context.Serial = LbpSerialAccess;
+    Method = AmlChild(Controller, "AREV");
+    HOST_CHECK(!AmlEvaluate(&Context, Method, NULL, 0, &Result));
+    SerialOnline = 1;
+    Removing = 1;
+    LbpRefreshSerial(Context.Root);
+    HOST_CHECK(!Provider.SerialReady && !Provider.RemoveLock);
+    Removing = 0;
+    LbpRefreshSerial(Context.Root);
+    LbpRefreshSerial(Context.Root);
+    HOST_CHECK(Provider.SerialReady && !Provider.RemoveLock && !Provider.SerialThread);
+    HOST_CHECK(LbpPresent(&Context, Child));
+    HOST_CHECK(AmlChild(Controller, "CNT0")->Value.Number == 1 && AmlChild(Controller, "STAT")->Value.Number == 1);
+    for (I = 0; I < sizeof(Cases) / sizeof(*Cases); ++I)
+    {
+        SerialStatus = Cases[I].Status;
+        HOST_CHECK(AmlEvaluate(&Context, Method, NULL, 0, &Result));
+        HOST_CHECK(Result.Kind == AmlBuffer && Result.Size == 6 && Result.Bytes[0] == Cases[I].Expected);
+        HOST_CHECK(Result.Kind == AmlBuffer && Result.Bytes[2] == (Cases[I].Expected ? 0 : 0x66));
+        HOST_CHECK(!Provider.RemoveLock && !LbpSerialCalls && LbpAmlMutex.OwnerThread && Transfers == I + 1);
+    }
+    SerialStatus = STATUS_SUCCESS;
+    StopDuringTransfer = 1;
+    HOST_CHECK(AmlEvaluate(&Context, Method, NULL, 0, &Result));
+    HOST_CHECK(Result.Kind == AmlBuffer && Result.Bytes[0] == 0x10 && !Result.Bytes[2]);
+    HOST_CHECK(Provider.SerialReady && !Provider.RemoveLock && !LbpSerialCalls);
+    HOST_CHECK(AmlChild(Controller, "CNT0")->Value.Number == 3);
+    SerialOnline = 0;
+    LbpRefreshSerial(Context.Root);
+    LbpRefreshSerial(Context.Root);
+    HOST_CHECK(!LbpPresent(&Context, Child));
+    HOST_CHECK(AmlChild(Controller, "CNT0")->Value.Number == 4 && !AmlChild(Controller, "STAT")->Value.Number);
+    HOST_CHECK(!AmlEvaluate(&Context, Method, NULL, 0, &Result));
+    HOST_CHECK(!Provider.SerialReady && !Provider.SerialThread && !Provider.RemoveLock);
+    SerialOnline = 1;
+    Method = AmlChild(Controller, "_REG");
+    {
+        static uint8_t Failure[] = {0x75, 'C','N','T','0', 0x70, 'B','A','D','0', 0x60};
+        AML_VALUE Saved = Method->Value;
+
+        Method->Value.Bytes = Failure;
+        Method->Value.Size = sizeof(Failure);
+        LbpRefreshSerial(Context.Root);
+        HOST_CHECK(AmlChild(Controller, "CNT0")->Value.Number == 5 && !Provider.SerialReady);
+        HOST_CHECK(!Provider.SerialThread && !Provider.RemoveLock);
+        Method->Value = Saved;
+    }
+    AmlChild(Controller, "_REG")->Flags = 0;
+    LbpRefreshSerial(Context.Root);
+    HOST_CHECK(!Provider.SerialReady && !Provider.SerialThread && !Provider.RemoveLock);
+    LbpReleaseAml();
+}
+
 static unsigned Pin;
+static PBUS_DEVICE Contender;
 
 static NTSTATUS
-PowerAccess(PVOID Node, int Write, const uint8_t *Data, unsigned Size, unsigned Index, unsigned Count, ULONG64 *Bits)
+PowerAccess(PVOID Node, BOOLEAN Write, const uint8_t *Data, unsigned Size, unsigned Index, unsigned Count, ULONG64 *Bits)
 {
     HOST_CHECK(Node == Controller && Write);
     HOST_CHECK(Index == 0 && Count == 1 && Size == 37 && Data[23] == 0x59);
     ++Transfers;
     if (Reject)
         return STATUS_UNSUCCESSFUL;
+    if (Contender)
+    {
+        PBUS_DEVICE Other = Contender;
+        AML_CONTEXT Peer;
+        BUS_HEAP Heap;
+        struct _AML_FRAME *Frame = Context.Frame;
+        unsigned Depth = Context.Depth;
+        uint32_t Budget = Context.Budget;
+
+        Contender = NULL;
+        HOST_CHECK(Frame && Depth);
+        LbpOpenContext(&Peer, &Heap);
+        HOST_CHECK(!Peer.Frame && !Peer.Depth && !Peer.Locks && !Peer.Budget);
+        HOST_CHECK(LbpChangePower(&Peer, Other, PowerDeviceD0) == STATUS_DEVICE_BUSY);
+        LbpFreeHeap(&Heap);
+        HOST_CHECK(Context.Frame == Frame && Context.Depth == Depth && Context.Budget == Budget);
+        HOST_CHECK(!Other->Power && !Other->Retiring && Other->PowerState == PowerDeviceUnspecified);
+    }
     Pin = (unsigned)*Bits;
     return STATUS_SUCCESS;
 }
@@ -351,6 +596,7 @@ TestPower(void)
     HOST_CHECK(LbpChangePower(&Context, &First, PowerDeviceD0) == STATUS_ACPI_INVALID_DATA);
     HOST_CHECK(!Pin && !Power->PowerUsers && !First.Power && Transfers == 1);
     Reject = 0;
+    Contender = &Second;
     HOST_CHECK(LbpChangePower(&Context, &Failed, PowerDeviceD0) == STATUS_ACPI_INVALID_DATA);
     HOST_CHECK(!Pin && !Power->PowerUsers && !Failed.Power && !Failed.Retiring && Transfers == 3);
     HOST_CHECK(LbpChangePower(&Context, &First, PowerDeviceD0) == STATUS_SUCCESS);
@@ -360,6 +606,7 @@ TestPower(void)
     HOST_CHECK(Pin == 1 && Power->PowerUsers == 2 && Transfers == 4);
     HOST_CHECK(LbpChangePower(&Context, &First, PowerDeviceD3) == STATUS_SUCCESS);
     HOST_CHECK(Pin == 1 && Power->PowerUsers == 1 && Transfers == 4);
+    Contender = &Failed;
     Reject = 1;
     HOST_CHECK(LbpChangePower(&Context, &Second, PowerDeviceD3) == STATUS_ACPI_INVALID_DATA);
     HOST_CHECK(Pin == 1 && Power->PowerUsers == 1 && Second.Retiring && Transfers == 5);
@@ -377,7 +624,9 @@ TestPower(void)
 int main(int argc, char **argv)
 {
     Context.Allocate = Allocate;
-    if (argc == 2 && !strcmp(argv[1], "gpio"))
+    if (argc == 3 && !strcmp(argv[1], "serial"))
+        TestSerial(argv[2]);
+    else if (argc == 2 && !strcmp(argv[1], "gpio"))
         TestConnections();
     else if (argc == 2 && !strcmp(argv[1], "registration"))
         TestRegistration();

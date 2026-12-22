@@ -20,11 +20,9 @@ typedef uint8_t UCHAR, BOOLEAN;
 #define FALSE 0
 #define RtlCopyMemory memcpy
 #define MAXULONG UINT32_MAX
-#define PCI_MAX_DEVICES 32
-#define PCI_MAX_FUNCTION 8
-
-#define PCI_EXTENDED_CONFIG_LENGTH 4096
-#define PCI_COMMON_HDR_LENGTH 64
+#include "pci_config_types.h"
+#define PCI_COMMON_HDR_LENGTH sizeof(PCI_COMMON_HEADER)
+#define FIELD_OFFSET(t,m) offsetof(t,m)
 #define PCI_STATUS_CAPABILITIES_LIST 0x10
 #define PCI_CAPABILITY_ID_P2P_SSID 0x0d
 #define PCIConfiguration 4
@@ -34,14 +32,6 @@ typedef uint8_t UCHAR, BOOLEAN;
 #define RtlFillMemory(p, n, v) memset(p, v, n)
 #define _Out_writes_bytes_(n)
 typedef ULONG BUS_DATA_TYPE;
-typedef struct
-{
-    union
-    {
-        ULONG AsULONG;
-        struct { ULONG DeviceNumber : 5, FunctionNumber : 3, Reserved : 24; } bits;
-    } u;
-} PCI_SLOT_NUMBER;
 typedef struct _PCI_DEVICE
 {
     struct _PCI_DEVICE *NextFunction;
@@ -76,6 +66,8 @@ HalGetPciConfigDataByOffset(USHORT Segment, ULONG Bus, ULONG Slot, PVOID Buffer,
         return 0;
     if (ShortRead && Offset == 0x100 && Length)
         --Length;
+    if (ShortRead && !Offset && Length == sizeof(ULONG))
+        Length = sizeof(USHORT);
     RtlCopyMemory(Buffer, &Config[Segment][Offset], Length);
     return Length;
 }
@@ -123,7 +115,7 @@ int main(void)
     PCI_DEVICE Device = {0};
     AML_NODE Root = {0}, Function = {0}, Region = {0};
     AML_NODE Segment = {0}, Bus = {0}, Address = {0};
-    uint64_t Value = 0;
+    uint64_t Value = 0, Guard[2] = {0, 0};
     ULONG Before;
     UCHAR Byte = 0;
 
@@ -155,7 +147,12 @@ int main(void)
     HOST_CHECK(LbpRegionPci(&Region, 0xfff, 1, FALSE, &Value) && Value == 0xba);
     ShortRead = TRUE;
     HOST_CHECK(!LbpRegionPci(&Region, 0x100, 4, FALSE, &Value));
+    HOST_CHECK(!LbpRegionPci(&Region, 0, 4, FALSE, &Value));
+    Config[1][0] = Config[1][1] = 0xff;
+    Value = UINT64_MAX;
+    HOST_CHECK(LbpRegionPci(&Region, 0, 4, FALSE, &Value) && Value == PCI_INVALID_VENDORID);
     ShortRead = FALSE;
+    Config[1][0] = Config[1][1] = 0x34;
     ShortWrite = TRUE;
     HOST_CHECK(!LbpRegionPci(&Region, 0x100, 4, TRUE, &Value));
     ShortWrite = FALSE;
@@ -172,9 +169,10 @@ int main(void)
     HOST_CHECK(!LbpRegionPci(&Region, 0, 1, FALSE, &Value));
     Bus.Value.Number = 3;
     Address.Value.Number = PCI_MAX_DEVICES << 16;
-    HOST_CHECK(!LbpRegionPci(&Region, 0, 1, TRUE, &Value));
+    HOST_CHECK(LbpRegionPci(&Region, 0, 1, TRUE, &Value));
     Address.Value.Number = (5 << 16) | PCI_MAX_FUNCTION;
-    HOST_CHECK(!LbpRegionPci(&Region, 0, 1, FALSE, &Value));
+    Value = 0;
+    HOST_CHECK(LbpRegionPci(&Region, 0, 2, FALSE, &Value) && Value == 0xffff);
     HOST_CHECK(Reads + Writes == Before);
     Device.Segment = 1;
     Device.BusNumber = 3;
@@ -198,6 +196,27 @@ int main(void)
     Value = 0;
     HOST_CHECK(LbpRegionPci(&Region, 0x100, 1, TRUE, &Value));
     HOST_CHECK(Config[2][0x100] == 0 && Config[0][0x100] == 0x12 && Config[1][0x100] == 0x34);
+    Config[2][offsetof(PCI_COMMON_HEADER, HeaderType)] = PCI_DEVICE_TYPE | PCI_MULTIFUNCTION;
+    Value = UINT64_MAX;
+    Before = Writes;
+    HOST_CHECK(LbpRegionPci(&Region, 0x04, 2, TRUE, &Value));
+    HOST_CHECK(LbpRegionPci(&Region, 0x10, 4, TRUE, &Value));
+    HOST_CHECK(LbpRegionPci(&Region, 0x2b, 2, TRUE, &Value));
+    HOST_CHECK(LbpRegionPci(&Region, 0x2f, 2, TRUE, &Value));
+    HOST_CHECK(LbpRegionPci(&Region, 0x3b, 2, TRUE, &Value));
+    HOST_CHECK(Writes == Before && Config[2][0x10] == 0x78 && Config[2][0x30] == 0x78);
+    HOST_CHECK(LbpRegionPci(&Region, 0x2c, 4, TRUE, &Value));
+    HOST_CHECK(LbpRegionPci(&Region, 0x3c, 4, TRUE, &Value));
+    HOST_CHECK(Writes == Before + 2 && Config[2][0x2c] == 0xff && Config[2][0x3f] == 0xff);
+    Config[2][offsetof(PCI_COMMON_HEADER, HeaderType)] = PCI_BRIDGE_TYPE;
+    HOST_CHECK(LbpRegionPci(&Region, 0x2c, 4, TRUE, &Value));
+    HOST_CHECK(LbpRegionPci(&Region, 0x3c, 4, TRUE, &Value));
+    HOST_CHECK(Writes == Before + 2);
+    HOST_CHECK(LbpRegionPci(&Region, 0x40, 4, TRUE, &Value));
+    HOST_CHECK(Writes == Before + 3);
+    HOST_CHECK(!LbpRegionPci(&Region, 0, 0, FALSE, &Value));
+    HOST_CHECK(!LbpRegionPci(&Region, 0, 9, FALSE, Guard));
+    HOST_CHECK(!Guard[0] && !Guard[1]);
     LbpFunctions = NULL;
     Before = Reads + Writes;
     HOST_CHECK(!ReadSingleSegment(1, 3, Device.SlotNumber.u.AsULONG, &Value, 0, 1));

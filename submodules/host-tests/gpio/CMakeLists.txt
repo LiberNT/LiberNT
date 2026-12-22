@@ -31,3 +31,15 @@ add_executable(gpio_gpioclx_region t_gpioclx_region.c
 target_compile_options(gpio_gpioclx_region PRIVATE -std=gnu11 -g -Wall -Wno-unused-function -Wno-unused-variable -Wno-unknown-pragmas)
 target_include_directories(gpio_gpioclx_region PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME gpio.gpioclx_region COMMAND gpio_gpioclx_region)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpioclx_events.h SOURCE ${GPIOCLX}
+    FUNCTIONS GpioCxLowestPin GpioCxEventParameters GpioCxServiceBank GpioCxEvtInterruptIsr
+              GpioCxEvtInterruptWorkItem GpioCxEnableEvents GpioCxDisableEvents
+              GpioCxEvtPreD0EntryPostHardwareEnabled GpioCxEvtPreD0ExitPreHardwareDisabled)
+add_executable(gpio_gpioclx_events t_gpioclx_events.c
+    ${CMAKE_CURRENT_BINARY_DIR}/gpioclx_region_defines.h ${CMAKE_CURRENT_BINARY_DIR}/gpioclx_events.h)
+target_include_directories(gpio_gpioclx_events PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(gpio_gpioclx_events PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(gpio_gpioclx_events PRIVATE -fsanitize=address,undefined)
+add_test(NAME gpio.gpioclx_events COMMAND gpio_gpioclx_events)

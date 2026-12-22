@@ -13,21 +13,67 @@ add_test(NAME acpi.pci_routing COMMAND acpi_pci_routing)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_config.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/pciconfig.h
     FUNCTIONS PciHalReadConfig PciHalWriteConfig)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_region.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpRegionPci)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_region.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpPciRootId LbpRegionPci)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
+    BLOCKS "typedef struct _PCI_SLOT_NUMBER" "} PCI_COMMON_HEADER, *PPCI_COMMON_HEADER;"
+           "#define PCI_EXTENDED_CONFIG_LENGTH" "#define PCI_CARDBUS_BRIDGE_TYPE")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h SOURCE ${BUS_DIR}/pciids.c
     BLOCKS "#define PCI_CAPABILITY_WALK_LIMIT" "#define PCI_CAPABILITY_WALK_LIMIT"
     FUNCTIONS PciIdsReadConfig PciIdsBridgeSubsystem)
 add_executable(acpi_pci_config t_pci_config.c ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/hal_config.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h
     ${CMAKE_CURRENT_BINARY_DIR}/pci_region.h ${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h)
 target_include_directories(acpi_pci_config PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include ${BUS_DIR})
 target_compile_options(acpi_pci_config PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME acpi.pci_config COMMAND acpi_pci_config)
 
-add_executable(acpi_aml t_aml.c ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/aml.c)
-target_include_directories(acpi_aml PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus)
+add_executable(acpi_aml t_aml.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h ${CMAKE_CURRENT_BINARY_DIR}/pci_region.h)
+target_include_directories(acpi_aml PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${BUS_DIR})
 target_compile_options(acpi_aml PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_aml PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.aml COMMAND acpi_aml)
+
+add_executable(acpi_ec t_ec.c)
+target_include_directories(acpi_ec PRIVATE ${BUS_DIR})
+target_compile_options(acpi_ec PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(acpi_ec PRIVATE -fsanitize=address,undefined)
+add_test(NAME acpi.embedded_controller COMMAND acpi_ec)
+
+set(UACPI_TESTS "" CACHE PATH "Trusted external uACPI tests directory, enables acpi_uacpi")
+set(UACPI_INCLUDE "" CACHE PATH "Include directory of the same uACPI checkout")
+if(UACPI_TESTS AND UACPI_INCLUDE)
+    find_package(Threads REQUIRED)
+    set(UACPI_RUNNER)
+    foreach(name test_runner helpers interface_impl api_tests aml_threads event_tests)
+        list(APPEND UACPI_RUNNER ${UACPI_TESTS}/runner/${name}.c)
+    endforeach()
+    set_source_files_properties(${UACPI_RUNNER} PROPERTIES COMPILE_OPTIONS -w)
+    add_executable(acpi_uacpi t_uacpi.c ${UACPI_RUNNER})
+    target_include_directories(acpi_uacpi PRIVATE ${BUS_DIR} ${UACPI_INCLUDE})
+    target_compile_definitions(acpi_uacpi PRIVATE _GNU_SOURCE UACPI_KERNEL_INITIALIZATION)
+    target_compile_options(acpi_uacpi PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize=function -fno-sanitize-recover=all)
+    target_link_options(acpi_uacpi PRIVATE -fsanitize=address,undefined)
+    target_link_libraries(acpi_uacpi PRIVATE Threads::Threads)
+    foreach(name fixed-events global-lock bad-checksum-tables)
+        add_test(NAME acpi.uacpi_${name} COMMAND acpi_uacpi --builtin ${name})
+    endforeach()
+endif()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/aml_heap.h SOURCE ${BUS_DIR}/bus.h
+    BLOCKS "typedef struct _BUS_HEAP" "} BUS_HEAP;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/aml_sync.h SOURCE ${BUS_DIR}/acpi.c
+    BLOCKS "typedef struct _BUS_BLOCK" "} BUS_BLOCK;" "typedef enum" "static LIST_ENTRY LbpWaiters"
+        "typedef struct _BUS_CALLOUT" "} BUS_CALLOUT;"
+    FUNCTIONS LbpAllocate LbpRewind LbpTemporary LbpFreeHeap LbpFinishWait LbpCancelWait LbpStopAml LbpStopGpioWaits LbpWakeAml LbpWaitAml
+        LbpStackAvailable LbpRunCallout LbpRunBlock)
+add_executable(acpi_sync t_sync.c ${BUS_DIR}/aml.c
+    ${CMAKE_CURRENT_BINARY_DIR}/aml_heap.h ${CMAKE_CURRENT_BINARY_DIR}/aml_sync.h)
+target_include_directories(acpi_sync PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(acpi_sync PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(acpi_sync PRIVATE -fsanitize=address,undefined)
+add_test(NAME acpi.blocking_wait COMMAND acpi_sync)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_dma.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/bus.c
     FUNCTIONS LbpDma)
@@ -65,6 +111,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/eval.h SOURCE ${BUS_DIR}/eval.c
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/conversions.h SOURCE ${ACPI_KMTEST}/IoAcpiIoctl.c
     FUNCTIONS TestConversions)
 add_executable(acpi_eval t_eval.c ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/eval.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h ${CMAKE_CURRENT_BINARY_DIR}/pci_region.h
     ${CMAKE_CURRENT_BINARY_DIR}/conversions.h)
 target_include_directories(acpi_eval PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
     ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
@@ -74,6 +121,23 @@ add_test(NAME acpi.eval_gpio_events COMMAND acpi_eval events)
 add_test(NAME acpi.eval_buffers COMMAND acpi_eval buffers)
 add_test(NAME acpi.eval_arguments COMMAND acpi_eval arguments)
 add_test(NAME acpi.eval_shared_buffer COMMAND acpi_eval shared)
+add_test(NAME acpi.eval_retained_values COMMAND acpi_eval retained)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rh_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/reshubio.h
+    BLOCKS "#define IOCTL_RH_REGISTER_CONNECTION" "} RH_REGISTER_CONNECTION_INPUT, *PRH_REGISTER_CONNECTION_INPUT;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rh_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/reshub/reshub.c
+    BLOCKS "#define RH_ALLOCATED_CONNECTION_ID_BASE" "} RH_FILE_CONTEXT, *PRH_FILE_CONTEXT;"
+           "static LIST_ENTRY RhConnectionList" "static ULONGLONG RhNextAllocatedConnectionId"
+    FUNCTIONS RhFindConnectionLocked RhParseConnectionId RhReleaseConnection RhCreateClose RhRegisterConnection RhQueryConnection RhFreeConnection)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/serial_io.h SOURCE ${BUS_DIR}/serial.c
+    FUNCTIONS LbpTransferSerial)
+add_executable(acpi_serial_io t_serial_io.c ${CMAKE_CURRENT_BINARY_DIR}/rh_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/rh_io.h ${CMAKE_CURRENT_BINARY_DIR}/serial_io.h)
+target_include_directories(acpi_serial_io PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(acpi_serial_io PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(acpi_serial_io PRIVATE -fsanitize=address,undefined)
+add_test(NAME acpi.serial_io COMMAND acpi_serial_io)
 
 find_program(ACPI_IASL iasl)
 if(ACPI_IASL)
@@ -83,6 +147,39 @@ if(ACPI_IASL)
         DEPENDS ${ACPI_KMTEST}/IoAcpiConversions.asl VERBATIM)
     target_sources(acpi_eval PRIVATE ${SSDT}.aml)
     add_test(NAME acpi.eval_conversions COMMAND acpi_eval conversions ${SSDT}.aml)
+    foreach(name IoAcpiTables IoAcpiOem IoAcpiNvs IoAcpiFields IoAcpiPartial IoAcpiPci)
+        add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${name}.aml
+            COMMAND ${ACPI_IASL} -oa -p ${CMAKE_CURRENT_BINARY_DIR}/${name} ${ACPI_KMTEST}/${name}.asl
+            DEPENDS ${ACPI_KMTEST}/${name}.asl VERBATIM)
+        target_sources(acpi_eval PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${name}.aml)
+    endforeach()
+    add_test(NAME acpi.dynamic_tables COMMAND acpi_eval tables IoAcpiTables.aml IoAcpiOem.aml IoAcpiNvs.aml)
+    add_test(NAME acpi.eval_fields COMMAND acpi_eval fields IoAcpiFields.aml)
+    add_test(NAME acpi.eval_partial COMMAND acpi_eval partial IoAcpiPartial.aml)
+    add_test(NAME acpi.eval_pci COMMAND acpi_eval pci IoAcpiPci.aml)
+    set(SERIAL_ASL ${CMAKE_CURRENT_SOURCE_DIR}/serial_bus.asl)
+    set(SERIAL_AML ${CMAKE_CURRENT_BINARY_DIR}/serial_bus)
+    add_custom_command(OUTPUT ${SERIAL_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${SERIAL_AML} ${SERIAL_ASL}
+        DEPENDS ${SERIAL_ASL} VERBATIM)
+    add_executable(acpi_serial t_serial.c ${BUS_DIR}/aml.c ${SERIAL_AML}.aml)
+    target_include_directories(acpi_serial PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+        ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    target_compile_options(acpi_serial PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(acpi_serial PRIVATE -fsanitize=address,undefined)
+    add_test(NAME acpi.serial_bus COMMAND acpi_serial serial_bus.aml)
+    set(EVENTS_AML ${CMAKE_CURRENT_BINARY_DIR}/events)
+    add_custom_command(OUTPUT ${EVENTS_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${EVENTS_AML} ${CMAKE_CURRENT_SOURCE_DIR}/events.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/events.asl VERBATIM)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_query.h SOURCE ${BUS_DIR}/acpievent.c
+        BLOCKS "typedef struct _BUS_CONTROLLER" "} BUS_CONTROLLER;"
+        FUNCTIONS LbpQueryController LbpServiceController)
+    add_executable(acpi_event t_event.c ${BUS_DIR}/aml.c ${EVENTS_AML}.aml ${CMAKE_CURRENT_BINARY_DIR}/controller_query.h)
+    target_include_directories(acpi_event PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    target_compile_options(acpi_event PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(acpi_event PRIVATE -fsanitize=address,undefined)
+    add_test(NAME acpi.events COMMAND acpi_event events.aml)
 else()
     message(STATUS "iasl unavailable, acpi.eval_conversions needs the IoAcpiConversions SSDT")
 endif()
@@ -97,16 +194,19 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/requests.h SOURCE ${REACTOS_HOST_SOURCE
 add_executable(acpi_pdo_removal t_removal.c ${CMAKE_CURRENT_BINARY_DIR}/requests.h
     ${CMAKE_CURRENT_BINARY_DIR}/bindings.h ${CMAKE_CURRENT_BINARY_DIR}/removal.h)
 target_include_directories(acpi_pdo_removal PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(acpi_pdo_removal PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_pdo_removal PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.pdo_removal COMMAND acpi_pdo_removal remove)
 add_test(NAME acpi.pdo_power COMMAND acpi_pdo_removal power)
+add_test(NAME acpi.pdo_button COMMAND acpi_pdo_removal button)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/power_set.h SOURCE ${BUS_DIR}/bus.h
     BLOCKS "typedef struct _BUS_POWER_SET" "} BUS_POWER_SET, *PBUS_POWER_SET;")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h SOURCE ${BUS_DIR}/acpi.c
-    FUNCTIONS LbpRequestCheck LbpNotify LbpGpioRegistration LbpGpioConnect LbpGpioDisconnect LbpDetachNode LbpGpioAccess
+    FUNCTIONS LbpRequestCheck LbpNotify LbpRegionRegistration LbpUpdateSerial LbpRefreshSerial LbpSerialAccess
+              LbpGpioConnect LbpGpioDisconnect LbpDetachNode LbpGpioAccess
+              LbpLittle LbpDescriptor LbpGpioMethod LbpParseGpioEvents LbpQueryGpioEvents LbpDispatchGpioEvent
               LbpValue LbpInteger LbpDependenciesReady LbpPresent LbpDropPower LbpPowerList LbpChangePower)
 add_executable(acpi_connections t_connections.c ${BUS_DIR}/aml.c
     ${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h ${CMAKE_CURRENT_BINARY_DIR}/power_set.h)
@@ -118,14 +218,21 @@ add_test(NAME acpi.gpio_events COMMAND acpi_connections events)
 add_test(NAME acpi.device_check COMMAND acpi_connections check)
 add_test(NAME acpi.power_resource_gpio COMMAND acpi_connections power)
 add_test(NAME acpi.gpio_registration COMMAND acpi_connections registration)
+if(ACPI_IASL)
+    add_dependencies(acpi_connections acpi_serial)
+    add_test(NAME acpi.serial_registration COMMAND acpi_connections serial serial_bus.aml)
+endif()
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/region_registration.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpRegionRegistration)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/regions.h SOURCE ${BUS_DIR}/eval.c
     BLOCKS "typedef struct _BUS_REGION_HANDLER" "static BUS_REGION_HANDLER *LbpHandlers;"
-    FUNCTIONS LntAcpiRegisterOpRegionHandler LntAcpiDeRegisterOpRegionHandler LbpAccessRegion)
+    FUNCTIONS LbpUnlinkHandler LntAcpiRegisterOpRegionHandler LntAcpiDeRegisterOpRegionHandler
+              LbpAccessRegister LbpAccessPort LbpAccessRegion)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/opcodes.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/ddk/oprghdlr.h
     BLOCKS "#define ACPI_OPREGION_ACCESS_AS_RAW" "#define ACPI_OPREGION_ACCESS_AT_HIGH_LEVEL"
            "#define ACPI_OPREGION_REGION_SPACE_CMOS_CONFIG" "#define ACPI_OPREGION_REGION_SPACE_CMOS_CONFIG")
 add_executable(acpi_regions t_regions.c ${BUS_DIR}/aml.c
+    ${CMAKE_CURRENT_BINARY_DIR}/region_registration.h
     ${CMAKE_CURRENT_BINARY_DIR}/regions.h ${CMAKE_CURRENT_BINARY_DIR}/opcodes.h)
 target_include_directories(acpi_regions PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
     ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)

@@ -8,6 +8,7 @@
 #include <hostcheck.h>
 #include <string.h>
 #include "requests.h"
+#include "aml.h"
 
 typedef void VOID;
 typedef int NTSTATUS, BOOLEAN;
@@ -37,9 +38,12 @@ typedef struct _BUS_DEVICE
     LINK Link, Children;
     MUTEX Lock;
     INTERFACE Interface, SystemInterface;
-    void *Resources, *Node;
+    void *Resources;
+    AML_NODE Firmware, *Node;
     int Fdo, Pci, RemoveLock, Deleted, References;
-    int PowerCalls, CurrentState, Removing, Started, Reported, Missing;
+    struct { unsigned Caps; int Waiting, Stopped; } Button;
+    struct _BUS_DEVICE *FixedButton;
+    int PowerCalls, CurrentState, Removing, Started, Reported, Missing, AmlStopping;
 } BUS_DEVICE, *PBUS_DEVICE, *PDEVICE_OBJECT;
 typedef struct
 {
@@ -79,6 +83,8 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpPdo(...) STATUS_NOT_SUPPORTED
 #define LbpRelations(...) STATUS_NOT_SUPPORTED
 #define LbpAcpiControl(...) STATUS_NOT_SUPPORTED
+#define LbpStopEvents(device) HOST_CHECK(0)
+#define LbpPowerEvents(state) HOST_CHECK(0)
 #define PoCallDriver(...) STATUS_NOT_SUPPORTED
 
 static NTSTATUS
@@ -149,11 +155,38 @@ LbpReleaseAml(void)
 #include "bindings.h"
 
 static void
+LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping)
+{
+    HOST_CHECK(Stopping && Device->RemoveLock && !Device->Deleted);
+    HOST_CHECK(!AmlHeld && !Bus.Lock.OwnerThread);
+    Device->AmlStopping = Stopping;
+}
+
+static void
 IoReleaseRemoveLockAndWait(int *Lock, PIRP Irp)
 {
     HOST_CHECK(Lock == &Irp->Child->RemoveLock && *Lock == 1);
     HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld && !Irp->Child->Deleted);
+    HOST_CHECK(Irp->Child->AmlStopping || !Irp->Child->Node);
+    HOST_CHECK(!Irp->Child->Button.Caps || (Irp->Child->Button.Stopped && !Irp->Child->Button.Waiting));
     *Lock = 0;
+}
+
+static void
+LbpStopButton(PBUS_DEVICE Device, BOOLEAN Removed)
+{
+    HOST_CHECK(Removed && Device->Button.Caps && Device->RemoveLock && !Device->Deleted);
+    HOST_CHECK(!AmlHeld && !Bus.Lock.OwnerThread);
+    Device->Button.Stopped = 1;
+    Device->Button.Waiting = 0;
+}
+
+static NTSTATUS
+LbpButtonControl(PBUS_DEVICE Device, PIRP Irp)
+{
+    HOST_CHECK(Device->RemoveLock == 1 && Irp->Child == Device);
+    Device->Button.Waiting = 1;
+    return STATUS_PENDING;
 }
 
 static NTSTATUS
@@ -214,6 +247,7 @@ IoDeleteDevice(PBUS_DEVICE Device)
     HOST_CHECK(!Device->Resources && !Device->Interface.Buffer && !Device->SystemInterface.Buffer);
     HOST_CHECK(Device->Link.Blink->Flink == Device->Link.Flink && Device->Link.Flink->Blink == Device->Link.Blink);
     HOST_CHECK(!Device->NextFunction && LbpFunctions != Device);
+    HOST_CHECK(!Device->Firmware.Pins);
     HOST_CHECK(Bus.Lock.OwnerThread && !AmlHeld && Bus.References >= 2);
     Device->Deleted = 1;
 }
@@ -247,7 +281,12 @@ Attach(PBUS_DEVICE Device)
     Device->Self = Device;
     Device->DeviceExtension = Device;
     Device->Pci = Bus.Pci;
-    Device->Node = Device;
+    Device->Node = &Device->Firmware;
+    if (Device->Pci)
+    {
+        Device->Firmware.Table = (AML_TABLE *)Device;
+        Device->Firmware.Pins = 1;
+    }
     Bus.References++;
     AcquireBus(&Bus.Lock);
     Device->Link.Flink = Head;
@@ -358,6 +397,7 @@ TestRemoval(void)
     Status = LbpDispatch(&Acpi, &Present);
     HOST_CHECK(Status == STATUS_SUCCESS && Present.Completed);
     HOST_CHECK(!Acpi.Deleted && !Acpi.Started && Bus.References == 1 && !Acpi.RemoveLock);
+    HOST_CHECK(Acpi.AmlStopping);
     HOST_CHECK(Head->Flink == &Acpi.Link && Head->Blink == &Acpi.Link);
     if (Acpi.Deleted)
         return;
@@ -371,6 +411,29 @@ TestRemoval(void)
     HOST_CHECK(!LbpFunctions && !Bus.References && Head->Flink == Head && Head->Blink == Head);
 }
 
+static void
+TestButton(void)
+{
+    BUS_DEVICE Button = {0}, Plain = {0};
+    IRP Wait = {.Child = &Button, .Stack = {.MajorFunction = IRP_MJ_DEVICE_CONTROL}};
+    IRP Other = {.Child = &Plain, .Stack = {.MajorFunction = IRP_MJ_DEVICE_CONTROL}};
+    NTSTATUS Status;
+
+    Attach(&Button);
+    Attach(&Plain);
+    Button.Node = NULL;
+    Button.Button.Caps = 1;
+    Bus.FixedButton = &Button;
+    Status = LbpDispatch(&Button, &Wait);
+    HOST_CHECK(Status == STATUS_PENDING && !Wait.Completed && Button.Button.Waiting && !Button.RemoveLock);
+    Status = LbpDispatch(&Plain, &Other);
+    HOST_CHECK(Status == STATUS_NOT_SUPPORTED && Other.Completed && Other.IoStatus.Status == Status);
+    Remove(&Plain);
+    HOST_CHECK(Bus.FixedButton == &Button);
+    Remove(&Button);
+    HOST_CHECK(!Bus.FixedButton && !Bus.References);
+}
+
 int main(int argc, char **argv)
 {
     Bus.Self = &Bus;
@@ -380,6 +443,8 @@ int main(int argc, char **argv)
         TestPower();
     else if (argc == 2 && !strcmp(argv[1], "remove"))
         TestRemoval();
+    else if (argc == 2 && !strcmp(argv[1], "button"))
+        TestButton();
     else
         return 2;
     return HOST_CHECK_DONE();
