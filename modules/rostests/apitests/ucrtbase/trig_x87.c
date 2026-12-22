@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 
+
 /* Measured on Windows 11 (trigx87probe x276, both arches): inputs strictly
    below 2^63, where the 32-bit ucrtbase evaluates through the x87 hardware
    and amd64 through the libm_sse2 reduction. w32 is the WoW64 result, w64
@@ -153,6 +154,43 @@ static const struct { int fn; uint64_t x; uint64_t w32[4]; } rrows[] = {
     { 0, 0x3ff0000000000000ULL, { 0x3feaed548f090ceeULL, 0x3feaed548f090ceeULL, 0x3feaed548f090ceeULL, 0x3feaed548f090ceeULL } },  /* tsin(one) */
     { 1, 0x3ff0000000000000ULL, { 0x3fe14a280fb5068cULL, 0x3fe14a280fb5068cULL, 0x3fe14a280fb5068cULL, 0x3fe14a280fb5068cULL } },  /* tcos(one) */
     { 2, 0x3ff0000000000000ULL, { 0x3ff8eb245cbee3a6ULL, 0x3ff8eb245cbee3a6ULL, 0x3ff8eb245cbee3a6ULL, 0x3ff8eb245cbee3a6ULL } },  /* ttan(one) */
+    /* pi/2-neighborhood refinement rows (x398/x399 oracle on WoW64): at
+       round-to-nearest the oracle CRT departs from the raw x87 hardware
+       next to the cos zero — the raw reduction error quantizes the result
+       — and produces the correctly reduced values; in the directed modes
+       it returns the raw hardware values, forced to round-to-nearest like
+       every other input. The refined values match the x87-extended
+       reduction of the distance to pi/2 (x400 host analysis). */
+    { 1, 0x3ff921fb54442c18ULL, { 0x3d300469898cc517ULL, 0x3d30046980000000ULL, 0x3d30046980000000ULL, 0x3d30046980000000ULL } },  /* tcos(pi/2-256ulps) */
+    { 2, 0x3ff921fb54442c18ULL, { 0x42aff72f5b34aa2fULL, 0x42aff72f6e43b006ULL, 0x42aff72f6e43b006ULL, 0x42aff72f6e43b006ULL } },  /* ttan(pi/2-256ulps) */
+    { 1, 0x3ff921fb54442d08ULL, { 0x3cf0469898cc5170ULL, 0x3cf0469800000000ULL, 0x3cf0469800000000ULL, 0x3cf0469800000000ULL } },  /* tcos(pi/2-16ulps) */
+    { 2, 0x3ff921fb54442d08ULL, { 0x42ef75333a10346eULL, 0x42ef753461644bfbULL, 0x42ef753461644bfbULL, 0x42ef753461644bfbULL } },  /* ttan(pi/2-16ulps) */
+    { 1, 0x3ff921fb54442d17ULL, { 0x3cb469898cc51702ULL, 0x3cb4698000000000ULL, 0x3cb4698000000000ULL, 0x3cb4698000000000ULL } },  /* tcos(pi/2-1ulp) */
+    { 2, 0x3ff921fb54442d17ULL, { 0x4329153d9443ed0bULL, 0x4329154950778971ULL, 0x4329154950778971ULL, 0x4329154950778971ULL } },  /* ttan(pi/2-1ulp) */
+    { 1, 0x3ff921fb54442d18ULL, { 0x3c91a62633145c07ULL, 0x3c91a60000000000ULL, 0x3c91a60000000000ULL, 0x3c91a60000000000ULL } },  /* tcos(pi/2 double) */
+    { 2, 0x3ff921fb54442d18ULL, { 0x434d02967c31cdb5ULL, 0x434d02d546d3eab2ULL, 0x434d02d546d3eab2ULL, 0x434d02d546d3eab2ULL } },  /* ttan(pi/2 double) */
+    { 1, 0x3ff921fb54442d19ULL, { 0xbca72cece675d1fdULL, 0xbca72d0000000000ULL, 0xbca72d0000000000ULL, 0xbca72d0000000000ULL } },  /* tcos(pi/2+1ulp) */
+    { 2, 0x3ff921fb54442d19ULL, { 0xc33617a15494767aULL, 0xc336178f1fa0ba67ULL, 0xc336178f1fa0ba67ULL, 0xc336178f1fa0ba67ULL } },  /* ttan(pi/2+1ulp) */
+    { 1, 0x3ff921fb54442d28ULL, { 0xbcef72cece675d20ULL, 0xbcef72d000000000ULL, 0xbcef72d000000000ULL, 0xbcef72d000000000ULL } },  /* tcos(pi/2+16ulps) */
+    { 2, 0x3ff921fb54442d28ULL, { 0xc2f047d58c2c48d7ULL, 0xc2f047d4edf7f174ULL, 0xc2f047d4edf7f174ULL, 0xc2f047d4edf7f174ULL } },  /* ttan(pi/2+16ulps) */
+    { 1, 0x3ff921fb54442e18ULL, { 0xbd2ff72cece675d2ULL, 0xbd2ff72d00000000ULL, 0xbd2ff72d00000000ULL, 0xbd2ff72d00000000ULL } },  /* tcos(pi/2+256ulps) */
+    { 2, 0x3ff921fb54442e18ULL, { 0xc2b0046ac15faafaULL, 0xc2b0046ab7cd9f5cULL, 0xc2b0046ab7cd9f5cULL, 0xc2b0046ab7cd9f5cULL } },  /* ttan(pi/2+256ulps) */
+    /* refinement window edge rows (x401 oracle on WoW64): the refinement
+       engages somewhere between 1e-4 rad (unrefined — mode-independent
+       raw values) and 1e-5 rad (refined at nearest, raw in the directed
+       modes) from pi/2, so these rows pin the window edge itself. */
+    { 1, 0x3ff9219278b880a7ULL, { 0x3f1a36e2ea60ab41ULL, 0x3f1a36e2ea60ab41ULL, 0x3f1a36e2ea60ab41ULL, 0x3f1a36e2ea60ab41ULL } },  /* tcos(pi/2-1e-4 rad) */
+    { 2, 0x3ff9219278b880a7ULL, { 0x40c387fffee8566dULL, 0x40c387fffee8566dULL, 0x40c387fffee8566dULL, 0x40c387fffee8566dULL } },  /* ttan(pi/2-1e-4 rad) */
+    { 1, 0x3ff921f0d7e968a6ULL, { 0x3ee4f8b588e30ce3ULL, 0x3ee4f8b588e30ce1ULL, 0x3ee4f8b588e30ce1ULL, 0x3ee4f8b588e30ce1ULL } },  /* tcos(pi/2-1e-5 rad) */
+    { 2, 0x3ff921f0d7e968a6ULL, { 0x40f869fffffb2cfdULL, 0x40f869fffffb2cfeULL, 0x40f869fffffb2cfeULL, 0x40f869fffffb2cfeULL } },  /* ttan(pi/2-1e-5 rad) */
+    { 1, 0x3ff921fa47d4b30dULL, { 0x3eb0c6f7a0b46676ULL, 0x3eb0c6f7a0b4666dULL, 0x3eb0c6f7a0b4666dULL, 0x3eb0c6f7a0b4666dULL } },  /* tcos(pi/2-1e-6 rad) */
+    { 2, 0x3ff921fa47d4b30dULL, { 0x412e84800002b69cULL, 0x412e84800002b6adULL, 0x412e84800002b6adULL, 0x412e84800002b6adULL } },  /* ttan(pi/2-1e-6 rad) */
+    { 1, 0x3ff921299d2cd436ULL, { 0x3f2a36e2e82daf3eULL, 0x3f2a36e2e82daf3eULL, 0x3f2a36e2e82daf3eULL, 0x3f2a36e2e82daf3eULL } },  /* tcos(pi/2-2e-4 rad) */
+    { 2, 0x3ff921299d2cd436ULL, { 0x40b387fffba180a3ULL, 0x40b387fffba180a3ULL, 0x40b387fffba180a3ULL, 0x40b387fffba180a3ULL } },  /* ttan(pi/2-2e-4 rad) */
+    { 1, 0x3ff91fef0a89cee3ULL, { 0x3f40624dc77da247ULL, 0x3f40624dc77da247ULL, 0x3f40624dc77da247ULL, 0x3f40624dc77da247ULL } },  /* tcos(pi/2-5e-4 rad) */
+    { 2, 0x3ff91fef0a89cee3ULL, { 0x409f3fffd44f2fffULL, 0x409f3fffd44f3000ULL, 0x409f3fffd44f3000ULL, 0x409f3fffd44f3000ULL } },  /* ttan(pi/2-5e-4 rad) */
+    { 1, 0x3ff91de2c0cf70aeULL, { 0x3f50624da5218980ULL, 0x3f50624da5218980ULL, 0x3f50624da5218980ULL, 0x3f50624da5218980ULL } },  /* tcos(pi/2-1e-3 rad) */
+    { 2, 0x3ff91de2c0cf70aeULL, { 0x408f3fff513cc2cbULL, 0x408f3fff513cc2cbULL, 0x408f3fff513cc2cbULL, 0x408f3fff513cc2cbULL } },  /* ttan(pi/2-1e-3 rad) */
 };
 #endif
 
