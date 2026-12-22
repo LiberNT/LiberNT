@@ -684,12 +684,17 @@ HCATINFO WINAPI CryptCATAdminAddCatalog(HCATADMIN catAdmin, PWSTR catalogFile,
     lstrcatW(target, slashW);
     lstrcatW(target, selectBaseName);
 
+#ifdef __LIBERNT__
+    SetFileAttributesW(target, FILE_ATTRIBUTE_NORMAL);
+#endif
     if (!CopyFileW(catalogFile, target, FALSE))
     {
         free(target);
         return NULL;
     }
+#ifndef __LIBERNT__
     SetFileAttributesW(target, FILE_ATTRIBUTE_SYSTEM);
+#endif
 
     if (!(ci = malloc(sizeof(*ci))))
     {

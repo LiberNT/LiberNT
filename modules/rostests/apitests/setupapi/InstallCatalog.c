@@ -374,6 +374,7 @@ START_TEST(InstallCatalog)
     PFN_INSTALL_CATALOG InstallCatalog;
     WCHAR Source[MAX_PATH], Expected[MAX_PATH], Installed[MAX_PATH];
     DWORD Error;
+    HANDLE File;
 
     InstallCatalog = (PFN_INSTALL_CATALOG)GetProcAddress(LoadLibraryW(L"setupapi.dll"), "pSetupInstallCatalog");
     ok(InstallCatalog != NULL, "pSetupInstallCatalog is not exported\n");
@@ -402,6 +403,20 @@ START_TEST(InstallCatalog)
 
     Error = InstallCatalog(Source, Name, NULL);
     ok(Error == NO_ERROR, "No buffer: got %lu\n", Error);
+    ok(GetFileAttributesW(Expected) == FILE_ATTRIBUTE_ARCHIVE, "Attributes 0x%lx\n", GetFileAttributesW(Expected));
+
+    File = CreateFileW(Expected, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "The installed catalog was not opened, error %lu\n", GetLastError());
+    Error = InstallCatalog(Source, Name, NULL);
+    ok(Error == ERROR_SHARING_VIOLATION, "Catalog in use: got %lu\n", Error);
+    CloseHandle(File);
+    ok(GetFileAttributesW(Expected) == FILE_ATTRIBUTE_NORMAL, "Attributes after the refused copy 0x%lx\n",
+       GetFileAttributesW(Expected));
+
+    SetFileAttributesW(Expected, FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_READONLY);
+    Error = InstallCatalog(Source, Name, NULL);
+    ok(Error == NO_ERROR, "Over a read-only system file: got %lu\n", Error);
+    ok(GetFileAttributesW(Expected) == FILE_ATTRIBUTE_ARCHIVE, "Attributes 0x%lx\n", GetFileAttributesW(Expected));
 
     SetFileAttributesW(Expected, FILE_ATTRIBUTE_NORMAL);
     DeleteFileW(Expected);
