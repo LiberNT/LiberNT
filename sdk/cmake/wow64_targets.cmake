@@ -26,7 +26,6 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     stdole2.tlb
     stdole32.tlb
     timedate
-    w32time
     windows_applicationmodel
     windows_energy
     windows_system_profile_systemid
@@ -39,7 +38,7 @@ endif()
 if(ENABLE_LNTWEB)
     list(APPEND WOW64_I386_MODULES lntweb)
 endif()
-set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90)
+set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90 w32time)
 set(WOW64_I386_ALIASES ${COMPAT_RUNTIME_ALIASES})
 
 set(WOW64_I386_EXECUTABLES
