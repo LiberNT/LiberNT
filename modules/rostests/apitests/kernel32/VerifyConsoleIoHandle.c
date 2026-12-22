@@ -307,6 +307,24 @@ START_TEST(VerifyConsoleIoHandle)
         }
     }
 
+    if (RunningOnLiberNT)
+    {
+        WCHAR CmdPath[MAX_PATH];
+        ULONG CmdImportMask = 0;
+        UINT Length = GetSystemDirectoryW(CmdPath, ARRAYSIZE(CmdPath));
+
+        Success = Length > 0 && Length < ARRAYSIZE(CmdPath) &&
+                  SUCCEEDED(StringCchCatW(CmdPath, ARRAYSIZE(CmdPath), L"\\cmd.exe"));
+        ok(Success, "cannot construct the system cmd.exe path\n");
+        if (Success)
+        {
+            Success = GetNamedImportMask(CmdPath, "VerifyConsoleIoHandle", &CmdImportMask);
+            ok(Success, "cannot inspect cmd.exe imports: %lu\n", GetLastError());
+            if (Success)
+                ok_eq_ulong(CmdImportMask, IMPORT_FROM_KERNEL32);
+        }
+    }
+
     Success = GetSiblingModulePath(NewImportPath, L"kernel32_vcinewimport.dll");
     ok(Success, "cannot construct the rebuilt-client caller path\n");
     if (Success)
