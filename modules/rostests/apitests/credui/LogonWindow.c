@@ -1,0 +1,299 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The logon window stays open until the logon succeeded, the user gave up or another account cannot help
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+#include <windows.h>
+#include <apitest.h>
+#include <wincred.h>
+#include <credui_resources.h>
+#include <libernt/logonprompt.h>
+
+typedef VOID (*IDLE)(HWND Dialog);
+
+static IDLE OnIdle;
+static ULONG Step, Attempts;
+static DWORD Results[4];
+static BOOL Retries[4], Saves[4];
+static WCHAR Users[4][64], Passwords[4][64];
+static HANDLE Release;
+static HWND Owner;
+
+/* the dialog reports to its owner each time it has nothing left to do */
+static LRESULT CALLBACK OwnerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_ENTERIDLE && wParam == MSGF_DIALOGBOX && OnIdle != NULL)
+        OnIdle((HWND)lParam);
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static DWORD CALLBACK Attempt(PVOID Context, PCWSTR User, PCWSTR Password, BOOL Save, BOOL *Retry)
+{
+    ULONG Index = Attempts++;
+
+    ok(Context == &Attempts, "The context is %p\n", Context);
+    if (Index >= ARRAYSIZE(Results))
+        return ERROR_CANCELLED;
+    lstrcpynW(Users[Index], User, ARRAYSIZE(Users[0]));
+    lstrcpynW(Passwords[Index], Password, ARRAYSIZE(Passwords[0]));
+    Saves[Index] = Save;
+    if (Release != NULL)
+        WaitForSingleObject(Release, INFINITE);
+    *Retry = Retries[Index];
+    return Results[Index];
+}
+
+static BOOL Busy(HWND Dialog)
+{
+    return !IsWindowEnabled(GetDlgItem(Dialog, IDOK));
+}
+
+static VOID Click(HWND Dialog, int Id)
+{
+    SendDlgItemMessageW(Dialog, Id, BM_CLICK, 0, 0);
+}
+
+static VOID CheckText(HWND Dialog, int Id, PCWSTR Expected)
+{
+    WCHAR Text[512] = L"";
+
+    GetDlgItemTextW(Dialog, Id, Text, ARRAYSIZE(Text));
+    ok(!wcscmp(Text, Expected), "Control %d reads \"%ls\", expected \"%ls\"\n", Id, Text, Expected);
+}
+
+static VOID CheckError(HWND Dialog, DWORD Error)
+{
+    WCHAR Text[512] = L"";
+    DWORD Length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0, Text,
+                                  ARRAYSIZE(Text), NULL);
+
+    while (Length > 0 && (Text[Length - 1] == L'\n' || Text[Length - 1] == L'\r'))
+        Text[--Length] = 0;
+    ok(Length != 0, "Error %lu has no text\n", Error);
+    CheckText(Dialog, IDC_STATUS, Text);
+}
+
+static DWORD Ask(PCWSTR User, DWORD Error, BOOL Save, IDLE Idle)
+{
+    PLNT_LOGON_PROMPT Prompt = (PLNT_LOGON_PROMPT)GetProcAddress(GetModuleHandleW(L"credui.dll"), LNT_LOGON_PROMPT_ENTRY);
+    DWORD Result;
+
+    if (Prompt == NULL)
+        return ERROR_PROC_NOT_FOUND;
+    Step = Attempts = 0;
+    OnIdle = Idle;
+    Result = Prompt(Owner, L"nas", User, Error, Save, Attempt, &Attempts);
+    OnIdle = NULL;
+    ok(IsWindowEnabled(Owner), "The owner stays disabled\n");
+    return Result;
+}
+
+static VOID WrongThenRight(HWND Dialog)
+{
+    HWND User = GetDlgItem(Dialog, IDC_USERNAME), Password = GetDlgItem(Dialog, IDC_PASSWORD);
+    HWND Reveal = GetDlgItem(Dialog, IDC_SHOW);
+    WCHAR Text[512];
+    DWORD Start = 0, End = 0;
+
+    if (Busy(Dialog))
+        return;
+    switch (Step++)
+    {
+        case 0:
+            CheckText(Dialog, IDC_USERNAME, L"nasuser");
+            CheckText(Dialog, IDC_PASSWORD, L"");
+            CheckText(Dialog, IDC_STATUS, L"");
+            GetDlgItemTextW(Dialog, IDC_MESSAGE, Text, ARRAYSIZE(Text));
+            ok(wcsstr(Text, L"nas") != NULL, "The message does not name the server: \"%ls\"\n", Text);
+            ok(GetFocus() == Password, "The focus is not on the password\n");
+            ok(!IsWindowEnabled(Owner), "The owner is enabled\n");
+            ok(!IsWindowVisible(Reveal), "Nothing is typed yet the eye shows\n");
+            SetWindowTextW(Password, L"wrong");
+            ok(IsWindowVisible(Reveal), "The eye does not show\n");
+            ok(SendMessageW(Password, EM_GETPASSWORDCHAR, 0, 0) != 0, "The password is readable\n");
+            Click(Dialog, IDC_SHOW);
+            ok(SendMessageW(Password, EM_GETPASSWORDCHAR, 0, 0) == 0, "The password is hidden\n");
+            CheckText(Dialog, IDC_PASSWORD, L"wrong");
+            ok(GetFocus() == Password, "The eye took the focus\n");
+            Click(Dialog, IDC_SHOW);
+            ok(SendMessageW(Password, EM_GETPASSWORDCHAR, 0, 0) != 0, "The password is readable\n");
+            ok(IsDlgButtonChecked(Dialog, IDC_SAVE) == BST_UNCHECKED, "The box is checked\n");
+            Click(Dialog, IDOK);
+            break;
+
+        case 1:
+            ok_long(Attempts, 1);
+            ok(IsWindowVisible(Dialog), "The window is gone\n");
+            CheckError(Dialog, ERROR_LOGON_FAILURE);
+            CheckText(Dialog, IDC_USERNAME, L"nasuser");
+            ok(IsWindowEnabled(User) && IsWindowEnabled(Password), "The fields are disabled\n");
+            ok(GetFocus() == Password, "The focus is not on the password\n");
+            SendMessageW(Password, EM_GETSEL, (WPARAM)&Start, (LPARAM)&End);
+            ok(Start == 0 && End == 5, "The selection is %lu to %lu\n", Start, End);
+            SetWindowTextW(User, L"NAS\\other");
+            SendMessageW(Password, EM_REPLACESEL, FALSE, (LPARAM)L"right");
+            Click(Dialog, IDC_SAVE);
+            ok(IsDlgButtonChecked(Dialog, IDC_SAVE) == BST_CHECKED, "The box is not checked\n");
+            Click(Dialog, IDOK);
+            break;
+
+        default:
+            ok(FALSE, "The window is still open after the logon succeeded\n");
+            Click(Dialog, IDCANCEL);
+            break;
+    }
+}
+
+static VOID NeedsUser(HWND Dialog)
+{
+    if (Busy(Dialog))
+        return;
+    switch (Step++)
+    {
+        case 0:
+            CheckError(Dialog, ERROR_ACCOUNT_DISABLED);
+            ok(GetFocus() == GetDlgItem(Dialog, IDC_USERNAME), "The focus is not on the user name\n");
+            ok(IsDlgButtonChecked(Dialog, IDC_SAVE) == BST_CHECKED, "The box is not checked\n");
+            SetDlgItemTextW(Dialog, IDC_PASSWORD, L"x");
+            SetFocus(GetDlgItem(Dialog, IDC_PASSWORD));
+            Click(Dialog, IDOK);
+            ok(!Busy(Dialog) && Attempts == 0, "A logon without a user name\n");
+            ok(GetFocus() == GetDlgItem(Dialog, IDC_USERNAME), "The focus is not on the user name\n");
+            SetDlgItemTextW(Dialog, IDC_USERNAME, L"someone");
+            Click(Dialog, IDOK);
+            break;
+
+        default:
+            ok(FALSE, "The window is still open though no account can help\n");
+            Click(Dialog, IDCANCEL);
+            break;
+    }
+}
+
+static VOID CancelWhileBusy(HWND Dialog)
+{
+    if (!Busy(Dialog))
+    {
+        ok(Step == 0, "Back at the fields after Cancel\n");
+        Step = 1;
+        SetDlgItemTextW(Dialog, IDC_PASSWORD, L"right");
+        Click(Dialog, IDOK);
+        return;
+    }
+    if (Step != 1)
+        return;
+    Step = 2;
+    ok(IsWindowEnabled(GetDlgItem(Dialog, IDCANCEL)), "Cancel is disabled\n");
+    ok(!IsWindowEnabled(GetDlgItem(Dialog, IDC_USERNAME)) && !IsWindowEnabled(GetDlgItem(Dialog, IDC_PASSWORD)),
+       "The fields can be changed\n");
+    Click(Dialog, IDCANCEL);
+    ok(!IsWindowVisible(Dialog), "The window waits for the server after Cancel\n");
+    ok(IsWindowEnabled(Owner), "The owner waits for the server after Cancel\n");
+    SetEvent(Release);
+}
+
+static VOID CancelAtOnce(HWND Dialog)
+{
+    SetDlgItemTextW(Dialog, IDC_PASSWORD, L"secret");
+    SendMessageW(Dialog, WM_COMMAND, IDCANCEL, 0);
+}
+
+static VOID OldPrompt(HWND Dialog)
+{
+    if (Step++ != 0)
+    {
+        ok(FALSE, "The window is still open\n");
+        SendMessageW(Dialog, WM_COMMAND, IDCANCEL, 0);
+        return;
+    }
+    CheckError(Dialog, ERROR_LOGON_FAILURE);
+    CheckText(Dialog, IDC_MESSAGE, L"The message");
+    SetDlgItemTextW(Dialog, IDC_USERNAME, L"someone");
+    SetDlgItemTextW(Dialog, IDC_PASSWORD, L"secret");
+    Click(Dialog, IDC_SAVE);
+    Click(Dialog, IDOK);
+}
+
+static VOID TestOldPrompt(VOID)
+{
+    WCHAR User[CREDUI_MAX_USERNAME_LENGTH + 1] = L"", Password[CREDUI_MAX_PASSWORD_LENGTH + 1] = L"";
+    CREDUI_INFOW Info = { sizeof(Info), Owner, L"The message", L"The caption", NULL };
+    BOOL Save = FALSE;
+    DWORD Error;
+
+    Step = 0;
+    OnIdle = OldPrompt;
+    Error = CredUIPromptForCredentialsW(&Info, L"lnt-test", NULL, 0, User, ARRAYSIZE(User), Password, ARRAYSIZE(Password),
+                                        &Save, CREDUI_FLAGS_DO_NOT_PERSIST | CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX |
+                                        CREDUI_FLAGS_INCORRECT_PASSWORD);
+    ok_long(Error, NO_ERROR);
+    ok_wstr(User, L"lnt-test\\someone");
+    ok_wstr(Password, L"secret");
+    ok_int(Save, TRUE);
+
+    Step = 0;
+    User[0] = Password[0] = 0;
+    Error = CredUIPromptForCredentialsW(&Info, L"lnt-test", NULL, 0, User, ARRAYSIZE(User), Password, ARRAYSIZE(Password),
+                                        &Save, CREDUI_FLAGS_DO_NOT_PERSIST | CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX |
+                                        CREDUI_FLAGS_INCORRECT_PASSWORD | CREDUI_FLAGS_GENERIC_CREDENTIALS);
+    ok_long(Error, NO_ERROR);
+    ok_wstr(User, L"someone");
+    ok_int(Save, FALSE);
+    OnIdle = NULL;
+}
+
+START_TEST(LogonWindow)
+{
+    WNDCLASSW Class = { 0 };
+    DWORD Error;
+
+    if (!is_reactos())
+    {
+        skip("The dialog of Windows runs in another process\n");
+        return;
+    }
+    Class.lpfnWndProc = OwnerProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LogonWindowOwner";
+    RegisterClassW(&Class);
+    Owner = CreateWindowW(L"LogonWindowOwner", L"owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 500, 400, NULL, NULL,
+                          Class.hInstance, NULL);
+    ok(Owner != NULL, "CreateWindowW failed with %lu\n", GetLastError());
+
+    Results[0] = ERROR_LOGON_FAILURE;
+    Retries[0] = TRUE;
+    Results[1] = NO_ERROR;
+    Error = Ask(L"nasuser", NO_ERROR, FALSE, WrongThenRight);
+    ok_long(Error, NO_ERROR);
+    ok_long(Attempts, 2);
+    ok_wstr(Users[0], L"nasuser");
+    ok_wstr(Passwords[0], L"wrong");
+    ok_int(Saves[0], FALSE);
+    ok_wstr(Users[1], L"NAS\\other");
+    ok_wstr(Passwords[1], L"right");
+    ok_int(Saves[1], TRUE);
+
+    Results[0] = ERROR_BAD_NETPATH;
+    Retries[0] = FALSE;
+    Error = Ask(NULL, ERROR_ACCOUNT_DISABLED, TRUE, NeedsUser);
+    ok_long(Error, ERROR_BAD_NETPATH);
+    ok_long(Attempts, 1);
+    ok_wstr(Users[0], L"someone");
+    ok_int(Saves[0], TRUE);
+
+    Results[0] = NO_ERROR;
+    Release = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Error = Ask(L"nasuser", NO_ERROR, FALSE, CancelWhileBusy);
+    ok_long(Error, ERROR_CANCELLED);
+    ok_long(Attempts, 1);
+    CloseHandle(Release);
+    Release = NULL;
+
+    Error = Ask(L"nasuser", NO_ERROR, FALSE, CancelAtOnce);
+    ok_long(Error, ERROR_CANCELLED);
+    ok_long(Attempts, 0);
+
+    TestOldPrompt();
+    DestroyWindow(Owner);
+}

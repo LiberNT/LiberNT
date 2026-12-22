@@ -136,6 +136,7 @@ if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
+option(HOST_TEST_CREDUI "Build native credentials UI tests" ON)
     add_subdirectory(dhcpcsvc)
 endif()
 
@@ -145,6 +146,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_NLASVC)
     add_subdirectory(nlasvc)
+if(BUILD_TESTING AND HOST_TEST_CREDUI)
+    add_subdirectory(credui)
+endif()
+
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_LNTWEB)

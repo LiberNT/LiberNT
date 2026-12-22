@@ -18,4 +18,5 @@
 @ stub -private DllGetClassObject
 @ stdcall -private DllRegisterServer()
 @ stdcall -private DllUnregisterServer()
+@ stdcall LntCredUIPromptForLogon(ptr wstr wstr long long ptr ptr)
 @ stdcall SspiPromptForCredentialsW(wstr ptr long wstr ptr ptr ptr long)
