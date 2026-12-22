@@ -4423,6 +4423,26 @@ Language=Taiwanese
 映像檔案 %1 具有強式簽署，無法修改。
 .
 
+MessageId=229
+Severity=Success
+Facility=System
+SymbolicName=ERROR_PIPE_LOCAL
+Language=English
+The pipe is local.
+.
+Language=Russian
+The pipe is local.
+.
+Language=Polish
+The pipe is local.
+.
+Language=Romanian
+The pipe is local.
+.
+Language=Japanese
+The pipe is local.
+.
+
 MessageId=230
 Severity=Success
 Facility=System
@@ -20965,6 +20985,66 @@ Language=Chinese
 .
 Language=Taiwanese
 無效的監視器控制代碼。
+.
+
+MessageId=1462
+Severity=Success
+Facility=System
+SymbolicName=ERROR_INCORRECT_SIZE
+Language=English
+Incorrect size argument.
+.
+Language=Russian
+Incorrect size argument.
+.
+Language=Polish
+Incorrect size argument.
+.
+Language=Romanian
+Incorrect size argument.
+.
+Language=Japanese
+Incorrect size argument.
+.
+
+MessageId=1463
+Severity=Success
+Facility=System
+SymbolicName=ERROR_SYMLINK_CLASS_DISABLED
+Language=English
+The symbolic link cannot be followed because its type is disabled.
+.
+Language=Russian
+The symbolic link cannot be followed because its type is disabled.
+.
+Language=Polish
+The symbolic link cannot be followed because its type is disabled.
+.
+Language=Romanian
+The symbolic link cannot be followed because its type is disabled.
+.
+Language=Japanese
+The symbolic link cannot be followed because its type is disabled.
+.
+
+MessageId=1464
+Severity=Success
+Facility=System
+SymbolicName=ERROR_SYMLINK_NOT_SUPPORTED
+Language=English
+This application does not support the current operation on symbolic links.
+.
+Language=Russian
+This application does not support the current operation on symbolic links.
+.
+Language=Polish
+This application does not support the current operation on symbolic links.
+.
+Language=Romanian
+This application does not support the current operation on symbolic links.
+.
+Language=Japanese
+This application does not support the current operation on symbolic links.
 .
 
 MessageId=1500

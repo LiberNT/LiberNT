@@ -1580,8 +1580,9 @@ static const DWORD table_c0000604[] =
     ERROR_DYNAMIC_CODE_BLOCKED            /* c0000604 (STATUS_DYNAMIC_CODE_BLOCKED) */
 };
 
-static const DWORD table_c0000716[] =
+static const DWORD table_c0000715[] =
 {
+    ERROR_SYMLINK_CLASS_DISABLED,         /* c0000715 (STATUS_SYMLINK_CLASS_DISABLED) */
     ERROR_INVALID_NAME,
     ERROR_NO_UNICODE_TRANSLATION          /* c0000717 (STATUS_NO_UNICODE_TRANSLATION) */
 };
@@ -1867,7 +1868,7 @@ static const struct error_table error_table[] =
     { 0xc000049d, 0xc000049e, table_c000049d },
     { 0xc0000513, 0xc0000514, table_c0000513 },
     { 0xc0000604, 0xc0000605, table_c0000604 },
-    { 0xc0000716, 0xc0000718, table_c0000716 },
+    { 0xc0000715, 0xc0000718, table_c0000715 },
     { 0xc000a200, 0xc000a205, table_c000a200 },
     { 0xc0020001, 0xc0020064, table_c0020001 },
     { 0xc0030001, 0xc003000d, table_c0030001 },
