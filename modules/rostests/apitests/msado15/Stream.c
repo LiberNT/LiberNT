@@ -815,15 +815,18 @@ TestUtf16BigEndianReadPastLastCharacter(IDispatch *Stream)
 {
     static const struct
     {
-        LONG Count, Position;
+        LONG Start, Count, Position;
         VARIANT_BOOL Eos;
         HRESULT Status;
+        PCWSTR Text;
     } Cases[] =
     {
-        {1, 2, VARIANT_FALSE, S_OK},
-        {-1, 3, VARIANT_TRUE, S_OK},
-        {2, 3, VARIANT_TRUE, S_OK},
-        {-2, 3, VARIANT_TRUE, E_INVALIDARG},
+        {0, 1, 2, VARIANT_FALSE, S_OK, L"A"},
+        {0, -1, 3, VARIANT_TRUE, S_OK, L"A"},
+        {0, 2, 3, VARIANT_TRUE, S_OK, L"A"},
+        {0, -2, 3, VARIANT_TRUE, E_INVALIDARG, NULL},
+        {2, -1, 3, VARIANT_TRUE, S_OK, L""},
+        {2, 1, 3, VARIANT_TRUE, S_OK, L""},
     };
     static const BYTE Bytes[] = {0, 'A', '\r'};
     static const LONG SkipPositions[] = {0, 2};
@@ -839,9 +842,9 @@ TestUtf16BigEndianReadPastLastCharacter(IDispatch *Stream)
     {
         VARIANT Result = {0};
 
-        winetest_push_context("UTF-16BE ReadText(%ld)", Cases[i].Count);
-        SetLong(Stream, L"Position", 0);
-        CheckText(Stream, Cases[i].Count, SUCCEEDED(Cases[i].Status) ? L"A" : NULL, Cases[i].Status);
+        winetest_push_context("UTF-16BE ReadText(%ld) at %ld", Cases[i].Count, Cases[i].Start);
+        SetLong(Stream, L"Position", Cases[i].Start);
+        CheckText(Stream, Cases[i].Count, Cases[i].Text, Cases[i].Status);
         CheckLong(Stream, L"Position", Cases[i].Position);
         Invoke(Stream, L"EOS", DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
         ok(V_VT(&Result) == VT_BOOL, "EOS has type %u\n", V_VT(&Result));

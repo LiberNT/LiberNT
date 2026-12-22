@@ -868,10 +868,9 @@ static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret )
             }
         }
     }
-    else if (!remaining) bytes = consumed = 0;
     else
     {
-        if (len == adReadAll) bytes = remaining;
+        if (!remaining || len == adReadAll) bytes = remaining;
         else if (encoding->codepage == CP_UTF8) bytes = stream_utf8_prefix( data, remaining, len, &split_pair );
         else if (encoding->dbcs) bytes = stream_dbcs_prefix( encoding->codepage, data, remaining, len );
         else bytes = min( len, remaining / encoding->unit_size ) * encoding->unit_size;
