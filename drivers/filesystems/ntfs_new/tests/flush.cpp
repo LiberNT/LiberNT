@@ -231,6 +231,9 @@ int main()
     Stream.NonResident.AllocatedSize = 4096;
     Moves = 2;
     ExpectWriteThrough(F, 0, 512, "map data mft media blocks media blocks media");
+    Moves = 3;
+    ExpectWriteThrough(F, 0, 512, "map data mft media blocks media blocks media", STATUS_RETRY);
+    ExpectWriteThrough(F, 0, 512, "blocks media");
     Moves = 1;
     ExpectWriteThrough(F, 0, 512, "map data mft media blocks", IoError, "blocks");
     Moves = 0;
