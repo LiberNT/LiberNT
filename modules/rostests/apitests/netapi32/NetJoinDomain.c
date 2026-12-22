@@ -119,18 +119,35 @@ CheckPolicy(
 
 static
 VOID
+WaitForState(
+    _In_ PCSTR Label,
+    _In_ SC_HANDLE Service,
+    _In_ ULONG Pending,
+    _In_ ULONG Expected)
+{
+    SERVICE_STATUS Status = { 0 };
+
+    do
+    {
+        if (!QueryServiceStatus(Service, &Status))
+            break;
+    } while (Status.dwCurrentState == Pending);
+    ok(Status.dwCurrentState == Expected, "%s: Netlogon state %lu, expected %lu, exit code %lu\n",
+       Label, Status.dwCurrentState, Expected, Status.dwWin32ExitCode);
+}
+
+static
+VOID
 CheckLogonService(
     _In_ PCSTR Label,
     _In_ BOOL Joined)
 {
-    ULONG Expected = Joined ? SERVICE_RUNNING : SERVICE_STOPPED;
     SC_HANDLE Manager, Service;
-    SERVICE_STATUS Status = { 0 };
 
     Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     Service = OpenServiceW(Manager, L"Netlogon", SERVICE_QUERY_STATUS);
-    ok(QueryServiceStatus(Service, &Status), "%s: got %lu\n", Label, GetLastError());
-    ok(Status.dwCurrentState == Expected, "%s: Netlogon state %lu\n", Label, Status.dwCurrentState);
+    WaitForState(Label, Service, Joined ? SERVICE_START_PENDING : SERVICE_STOP_PENDING,
+                 Joined ? SERVICE_RUNNING : SERVICE_STOPPED);
     CloseServiceHandle(Service);
     CloseServiceHandle(Manager);
 }
@@ -386,24 +403,6 @@ CheckControllers(
 
 static
 VOID
-WaitForState(
-    _In_ SC_HANDLE Service,
-    _In_ ULONG Pending,
-    _In_ ULONG Expected)
-{
-    SERVICE_STATUS Status = { 0 };
-
-    do
-    {
-        if (!QueryServiceStatus(Service, &Status))
-            break;
-    } while (Status.dwCurrentState == Pending);
-    ok(Status.dwCurrentState == Expected, "state %lu, expected %lu, exit code %lu\n",
-       Status.dwCurrentState, Expected, Status.dwWin32ExitCode);
-}
-
-static
-VOID
 TestLogonService(VOID)
 {
     PDOMAIN_CONTROLLER_INFOW Info = NULL;
@@ -418,18 +417,18 @@ TestLogonService(VOID)
     {
         ok(StartServiceW(Service, 0, NULL) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING,
            "got %lu\n", GetLastError());
-        WaitForState(Service, SERVICE_START_PENDING, SERVICE_RUNNING);
+        WaitForState("service running", Service, SERVICE_START_PENDING, SERVICE_RUNNING);
         CheckControllers("service running");
         Error = DsGetDcNameW(NULL, L"nosuch.invalid", NULL, NULL, 0, &Info);
         ok(Error == ERROR_NO_SUCH_DOMAIN, "unknown domain: got %lu\n", Error);
 
         ok(ControlService(Service, SERVICE_CONTROL_STOP, &Status), "got %lu\n", GetLastError());
-        WaitForState(Service, SERVICE_STOP_PENDING, SERVICE_STOPPED);
+        WaitForState("service stopped", Service, SERVICE_STOP_PENDING, SERVICE_STOPPED);
         CheckControllers("service stopped");
         CheckPolicy("service stopped", TRUE);
 
         ok(StartServiceW(Service, 0, NULL), "got %lu\n", GetLastError());
-        WaitForState(Service, SERVICE_START_PENDING, SERVICE_RUNNING);
+        WaitForState("service started again", Service, SERVICE_START_PENDING, SERVICE_RUNNING);
         CheckControllers("service started again");
         CheckComputer("service started again", TRUE);
         CloseServiceHandle(Service);
