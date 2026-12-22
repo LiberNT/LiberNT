@@ -2395,13 +2395,14 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
        {
           pWnd->ExStyle |= WS_EX_TOPMOST;
        }
-       if ( pWnd->spwndOwner &&
-            Class->atomClassName != gpsi->atomSysClass[ICLS_IME] &&
-            pti != pWnd->spwndOwner->head.pti)
-       {
-          //ERR("CreateWindow Owner in.\n");
-          UserAttachThreadInput(pti, pWnd->spwndOwner->head.pti, TRUE);
-       }
+   }
+
+   if (pWnd->spwndOwner &&
+       Class->atomClassName != gpsi->atomSysClass[ICLS_IME] &&
+       pti != pWnd->spwndOwner->head.pti)
+   {
+      //ERR("CreateWindow Owner in.\n");
+      UserAttachThreadInput(pti, pWnd->spwndOwner->head.pti, TRUE);
    }
 
    /* Insert the window into the thread's window list. */

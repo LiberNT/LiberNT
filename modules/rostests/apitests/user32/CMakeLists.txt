@@ -189,6 +189,7 @@ list(APPEND SOURCE
     NonClientPaint.c
     NonClientUpdate.c
     OccludedPageSwitch.c
+    OwnedWindowAttach.c
     OwnedZOrder.c
     OwnerDestroy.c
     OwnerDrawButtonCues.c
