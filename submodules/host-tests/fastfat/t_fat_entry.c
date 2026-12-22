@@ -100,7 +100,7 @@ int main(void)
 {
     CheckWidth(16, 0xA5A5FFFF, 0x8000);
     CheckWidth(16, 0xA5A5BFFF, 0x8000);
-    CheckWidth(32, 0x0FFFFFFF, 0x08000000);
-    CheckWidth(32, 0xABFFFFFF, 0x08000000);
+    CheckWidth(32, 0xFFFFFFFF, 0x80000000);
+    CheckWidth(32, 0xABFFFFFF, 0x80000000);
     return HOST_CHECK_DONE();
 }

@@ -1244,14 +1244,8 @@ Return Value:
         //  to here, bump the timer up again and see if we need to
         //  physically mark the volume dirty.
         //
-        //  The one second limit only applies while the same dirty
-        //  interval continues.  If the volume is not dirty anymore the
-        //  previous interval has ended, and this write starts a new one:
-        //  the timer and the physical dirty bit must not be suppressed.
-        //
 
-        if ( !FlagOn( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY ) ||
-             (TimeSincePreviousCall.HighPart != 0) ||
+        if ( (TimeSincePreviousCall.HighPart != 0) ||
              (TimeSincePreviousCall.LowPart > (1000 * 1000 * 10)) ) {
 
             SetTimer = TRUE;

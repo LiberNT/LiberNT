@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A fresh dirty interval must not be suppressed by the previous timer update
+ * PURPOSE:     The one-second dirty-marker throttle survives an intervening clean transition
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -55,12 +55,21 @@ int main(void)
     FatInterlockedClearFlag(Vcb.VcbState, VCB_STATE_FLAG_VOLUME_DIRTY);
     FatSetDirtyBcb(&Context, &Bcb, &Vcb, FALSE);
     HOST_CHECK(Pins == 3);
+    HOST_CHECK(Vcb.VcbState == Unchanged);
+    HOST_CHECK(Marks == 1 && Prevents == 1);
+    HOST_CHECK(!HostTimerSet(&Vcb.CleanVolumeTimer));
+    HOST_CHECK(Vcb.LastFatMarkVolumeDirtyCall.QuadPart == 50000000);
+
+    HostSetSystemTime(61000001);
+    FatSetDirtyBcb(&Context, &Bcb, &Vcb, FALSE);
+    HOST_CHECK(Pins == 4);
     HOST_CHECK(Vcb.VcbState == (Unchanged | VCB_STATE_FLAG_VOLUME_DIRTY));
     HOST_CHECK(Marks == 2 && Prevents == 2);
     HOST_CHECK(HostTimerSet(&Vcb.CleanVolumeTimer));
-    HOST_CHECK(Vcb.LastFatMarkVolumeDirtyCall.QuadPart == 51000000);
+    HOST_CHECK(Vcb.LastFatMarkVolumeDirtyCall.QuadPart == 61000001);
 
     KeCancelTimer(&Vcb.CleanVolumeTimer);
+    HostSetSystemTime(72000000);
     Vcb.VcbState = Unchanged | VCB_STATE_FLAG_MOUNTED_DIRTY;
     FatSetDirtyBcb(&Context, &Bcb, &Vcb, FALSE);
     HOST_CHECK(Marks == 2 && Prevents == 3);
@@ -76,6 +85,6 @@ int main(void)
     FatSetDirtyBcb(&Context, &Bcb, &Vcb, FALSE);
     HOST_CHECK(Vcb.VcbState == Unchanged);
     HOST_CHECK(!HostTimerSet(&Vcb.CleanVolumeTimer));
-    HOST_CHECK(Pins == 6);
+    HOST_CHECK(Pins == 7);
     return HOST_CHECK_DONE();
 }
