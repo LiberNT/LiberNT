@@ -11,6 +11,10 @@
 #include <stdint.h>
 #include <string.h>
 
+#ifdef _M_IX86
+unsigned short __cdecl x87_status_word(void);
+unsigned int __cdecl mxcsr_bits(void);
+#endif
 
 /* Measured on Windows 11 (trigx87probe x276, both arches): inputs strictly
    below 2^63, where the 32-bit ucrtbase evaluates through the x87 hardware
@@ -299,6 +303,24 @@ START_TEST(trig_x87)
                        "trig_x87 inf fn=%d x=%016llx mode=%u: got %016llx expect %016llx\n",
                        ifn, (unsigned long long)InfInputs[ii], (unsigned)im,
                        (unsigned long long)rb, (unsigned long long)Indefinite);
+#ifdef _M_IX86
+                    /* the invalid flag of the x87 hardware path lands in the x87
+                       status word, not in MXCSR — the SSE2 fallback composition
+                       raises it in MXCSR instead, so the per-register state is
+                       what distinguishes the routes */
+                    {
+                        unsigned short xsw;
+                        unsigned int mxb;
+                        xsw = x87_status_word();
+                        mxb = mxcsr_bits();
+                        ok((xsw & 0x0001) != 0,
+                           "trig_x87 inf fn=%d x=%016llx mode=%u: x87 status invalid clear (sw=%04x)\n",
+                           ifn, (unsigned long long)InfInputs[ii], (unsigned)im, xsw);
+                        ok((mxb & 0x0001) == 0,
+                           "trig_x87 inf fn=%d x=%016llx mode=%u: MXCSR invalid set (mx=%08x)\n",
+                           ifn, (unsigned long long)InfInputs[ii], (unsigned)im, mxb);
+                    }
+#endif
                 }
             }
         }
