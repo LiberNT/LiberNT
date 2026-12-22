@@ -180,7 +180,6 @@ static void CheckCpuAccess(ID3D12Device *device)
     texture->Release();
 }
 
-/* An adapter without the layout may still know its sizes or refuse it. */
 static void CheckSizes(ID3D12Device *device, BOOL supported)
 {
     static const struct
@@ -239,7 +238,13 @@ static void RunSwizzle(void *)
     HRESULT hr;
 
     if (!d3d12_test_init(&context)) return;
-    context.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    hr = context.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    ok(hr == S_OK, "CheckFeatureSupport: %#lx\n", hr);
+    if (FAILED(hr))
+    {
+        d3d12_test_destroy(&context);
+        return;
+    }
     CheckSizes(context.device, options.StandardSwizzle64KBSupported);
     context.device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture));
     trace("StandardSwizzle64KBSupported %d, TiledResourcesTier %d, UMA %d, CacheCoherentUMA %d\n",
