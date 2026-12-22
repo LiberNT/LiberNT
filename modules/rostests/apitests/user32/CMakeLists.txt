@@ -151,6 +151,7 @@ list(APPEND SOURCE
     LntMenuMetrics.c
     LntScrollMetrics.c
     LoadImage.c
+    LoadImage_SharedSize.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
     MainDisplaySettings.c

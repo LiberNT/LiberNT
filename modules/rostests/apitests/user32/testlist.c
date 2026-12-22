@@ -152,6 +152,7 @@ extern void func_ListTextReply(void);
 extern void func_LntMenuMetrics(void);
 extern void func_LntScrollMetrics(void);
 extern void func_LoadImage(void);
+extern void func_LoadImage_SharedSize(void);
 extern void func_LoadImageGCC(void);
 extern void func_LookupIconIdFromDirectoryEx(void);
 extern void func_MainDisplaySettings(void);
@@ -436,6 +437,7 @@ const struct test winetest_testlist[] =
     { "LntMenuMetrics", func_LntMenuMetrics },
     { "LntScrollMetrics", func_LntScrollMetrics },
     { "LoadImage", func_LoadImage },
+    { "LoadImage_SharedSize", func_LoadImage_SharedSize },
     { "LoadImageGCC", func_LoadImageGCC },
     { "LookupIconIdFromDirectoryEx", func_LookupIconIdFromDirectoryEx },
     { "MainDisplaySettings", func_MainDisplaySettings },
