@@ -84,6 +84,7 @@ if(NOT ARCH STREQUAL "i386")
 endif()
 if(ARCH STREQUAL "amd64")
     target_sources(ucrtbase PRIVATE
+        amd64/dllmain.c
         amd64/fabs.c
         amd64/fmod.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/nearbyint.c
@@ -120,7 +121,12 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_compile_options(ucrtbase PRIVATE -Wno-builtin-declaration-mismatch -Wno-packed-not-aligned)
 endif()
 
-set_entrypoint(ucrtbase __acrt_DllMain 12)
+if(ARCH STREQUAL "amd64")
+    set_entrypoint(ucrtbase UcrtbaseDllMain 12)
+    target_link_libraries(ucrtbase msvcrt_handler4_ucrt)
+else()
+    set_entrypoint(ucrtbase __acrt_DllMain 12)
+endif()
 
 target_link_libraries(ucrtbase
     ucrt
