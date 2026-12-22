@@ -7,6 +7,7 @@
 
 #define INITGUID
 #include "native12.h"
+#include "../d3d11/nativeadapter.h"
 #include "native12_device.h"
 #include "native12_objects.h"
 #include <d3d11.h>
@@ -543,7 +544,7 @@ public:
         {
             IDXGIOutput *candidate = NULL;
             HRESULT hr = device->adapter->EnumOutputs(index, &candidate);
-            if (FAILED(hr)) return hr;
+            if (FAILED(hr)) return NativeOutputError(device->km_adapter, index, hr);
             DXGI_OUTPUT_DESC output_desc;
             hr = candidate->GetDesc(&output_desc);
             if (SUCCEEDED(hr) && output_desc.Monitor == monitor)
@@ -1405,13 +1406,10 @@ HRESULT Native12SwapChain::PublishForeign(UINT slot)
     }
     if (!DxgiIsFlipFormat(desc.Format)) return DXGI_ERROR_UNSUPPORTED;
     if (IsIconic(window)) return S_OK;
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
     UINT format = 0;
     HANDLE shared = NULL;
     ULONGLONG update = 0;
-    hr = get_surface(window, adapter_desc.AdapterLuid, NULL, 0, &format, &shared, &update);
+    HRESULT hr = get_surface(window, device->render_luid, NULL, 0, &format, &shared, &update);
     /* The render adapter cannot make the compositor's window surface: draw the frame into the window instead */
     if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
         return WriteWindow(record_readback[slot], records[slot].source_width, records[slot].source_height);
@@ -1597,9 +1595,7 @@ HRESULT Native12SwapChain::WaitForQueue()
 HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
 {
     Native12PresentRecord &record = records[slot];
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
+    HRESULT hr = S_OK;
     record.composition = composition;
     if (composition)
     {
@@ -1610,7 +1606,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         req.StructSize = sizeof(req);
         req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
         req.SurfaceToken = dcomp_surface_token;
-        req.AdapterLuid = adapter_desc.AdapterLuid;
+        req.AdapterLuid = device->render_luid;
         req.GlobalShare = HandleToULong(shares[buffer]);
         req.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
         req.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
@@ -1632,7 +1628,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         exchange.StructSize = sizeof(exchange);
         exchange.Action = DWM_DX_SURFACE_PUBLISH;
         exchange.Window = reinterpret_cast<ULONG_PTR>(window);
-        exchange.AdapterLuid = adapter_desc.AdapterLuid;
+        exchange.AdapterLuid = device->render_luid;
         exchange.GlobalShare = HandleToULong(shares[buffer]);
         exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
         exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
