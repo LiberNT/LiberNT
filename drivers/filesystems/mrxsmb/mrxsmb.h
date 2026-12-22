@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client redirector
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Channel protocol between the SMB mini-redirector and the smbc engine
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *

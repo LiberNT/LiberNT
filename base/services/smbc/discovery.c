@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client engine
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     WS-Discovery client: the Probe, the matches, the metadata exchange, the cache feed
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *

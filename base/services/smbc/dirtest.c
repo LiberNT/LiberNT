@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client engine
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     A directory create / list / remove probe on a UNC share (round 2, E3), a write
  *              past the end of a file (E2), change notifications (round 4 item 5, round 9) and
  *              the file index (round 4c): the redirector's paths through kernel32, without cmd

@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB engine
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Read-ahead: the sequential detector and the window of prefetched chunks
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *

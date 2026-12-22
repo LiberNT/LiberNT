@@ -1,10 +1,11 @@
 /*
- * PROJECT:         LiberNT SMB client engine
- * FILE:            base/services/smbc/mapping_client.h
- * PURPOSE:         The user-mode end of the control channel: one command and its reply
- *                  through the redirector's control device (mapping_control.h has the wire
- *                  and the splitter). Header-only, included by the provider (ntlanman) and
- *                  by wkssvc.
+ * PROJECT:     LiberNT SMB client engine
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The user-mode end of the control channel: one command and its reply
+ *              through the redirector's control device (mapping_control.h has the wire
+ *              and the splitter). Header-only, included by the provider (ntlanman) and
+ *              by wkssvc.
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #ifndef _MAPPING_CLIENT_H_

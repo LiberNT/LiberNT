@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT API Tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Shared helpers for the UNC (network share) API tests
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #ifndef _UNC_APITEST_SHARE_H_

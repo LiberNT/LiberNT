@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client redirector
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     MRxLowIOSubmit[LOWIO_OP_WRITE]: WRITE upcalls of at most the record's data
  *              section, the mirror image of MrxsmbRead (ops.c)
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>

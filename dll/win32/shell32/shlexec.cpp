@@ -21,6 +21,7 @@
  */
 
 #include "precomp.h"
+#include "netconnect.h"
 #include <winbase_undoc.h>
 #include <undocshell.h>
 
@@ -2656,6 +2657,26 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
         if (SUCCEEDED(hr) && SHELL_InvokePidl(&sei_tmp, pidlParsed))
         {
             sei_tmp.hInstApp = (HINSTANCE)UlongToHandle(42);
+            return TRUE;
+        }
+    }
+
+    WCHAR szRoot[MAX_PATH];
+    PCWSTR pszRest;
+    if (!(sei_tmp.fMask & SEE_MASK_IDLIST) && NetSplitName(sei_tmp.lpFile, szRoot, _countof(szRoot), &pszRest) &&
+        GetFileAttributesW(sei_tmp.lpFile) == INVALID_FILE_ATTRIBUTES)
+    {
+        CComHeapPtr<ITEMIDLIST> pidlServer;
+
+        if (!SHValidateUNC(sei_tmp.hwnd, szRoot, (sei_tmp.fMask & SEE_MASK_FLAG_NO_UI) ? VALIDATEUNC_NOUI : 0))
+        {
+            sei->hInstApp = (HINSTANCE)SE_ERR_FNF;
+            return FALSE;
+        }
+        if (NetIsServerName(szRoot) && SUCCEEDED(SHParseDisplayName(szRoot, NULL, &pidlServer, 0, NULL)) &&
+            SHELL_InvokePidl(&sei_tmp, pidlServer))
+        {
+            sei->hInstApp = (HINSTANCE)UlongToHandle(42);
             return TRUE;
         }
     }

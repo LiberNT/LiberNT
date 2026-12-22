@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB tools
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Measure the redirector's transfer speed on a UNC file
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *

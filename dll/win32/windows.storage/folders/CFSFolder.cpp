@@ -9,6 +9,7 @@
  */
 
 #include <precomp.h>
+#include <libernt/netfolder.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL (shell);
 
@@ -1170,6 +1171,15 @@ HRESULT WINAPI CFSFolder::EnumObjects(
         if (m_pidlRoot)
             return E_INVALIDARG;
         return ShellObjectCreator<CEnumIDListBase>(IID_PPV_ARG(IEnumIDList, ppEnumIDList));
+    }
+    if (hwndOwner)
+    {
+        DWORD Error = LntConnectNetworkFolder(hwndOwner, m_sPathTarget);
+        if (Error != NO_ERROR)
+        {
+            *ppEnumIDList = NULL;
+            return HRESULT_FROM_WIN32(Error);
+        }
     }
     return ShellObjectCreatorInit<CFileSysEnum>(m_sPathTarget, dwFlags, IID_PPV_ARG(IEnumIDList, ppEnumIDList));
 }

@@ -42,6 +42,8 @@ list(APPEND SOURCE
     CRecycleBinCleaner.cpp
     folders.cpp
     iconcache.cpp
+    netconnect.cpp
+    netconnect.h
     propsheet.cpp
     shell32.cpp
     utils.cpp

@@ -4169,7 +4169,16 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
     PCWSTR workingDirectory = NULL;
     if (tab && tab->Pidl && SHGetPathFromIDListW(tab->Pidl, directory) && PathIsDirectoryW(directory))
         workingDirectory = directory;
-    if (SUCCEEDED(SHParseDisplayName(text, NULL, &pidl, 0, NULL)))
+    HRESULT parsed = SHParseDisplayName(text, NULL, &pidl, 0, NULL);
+    if (FAILED(parsed) && PathIsUNCW(text))
+    {
+        WCHAR share[_countof(text)];
+        StringCchCopyW(share, _countof(share), text);
+        if (!SHValidateUNC(m_hwnd, share, 0))
+            return;
+        parsed = SHParseDisplayName(text, NULL, &pidl, 0, NULL);
+    }
+    if (SUCCEEDED(parsed))
     {
         SFGAOF attributes = 0;
         IShellFolder *parent;

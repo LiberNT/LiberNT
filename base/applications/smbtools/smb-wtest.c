@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT SMB client tools
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Write-path proof of the SMB redirector on a share: create, write, set the end
  *              of the file, an exclusive lock a second handle cannot take, flush, rename, delete
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>

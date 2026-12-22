@@ -2,6 +2,7 @@
  * PROJECT:     LiberNT mpr.dll API Tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     WNet connection APIs against a network share
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include <apitest.h>
