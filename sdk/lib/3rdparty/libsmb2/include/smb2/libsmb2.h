@@ -570,6 +570,12 @@ int smb2_delegate_credentials(struct smb2_context *in, struct smb2_context *out)
 void smb2_set_client_guid(struct smb2_context *smb2, const uint8_t guid[SMB2_GUID_SIZE]);
 
 /*
+ * The session of an earlier connection that the next logon takes the place of
+ * (MS-SMB2 2.2.5, PreviousSessionId); 0 for none.
+ */
+void smb2_set_previous_session_id(struct smb2_context *smb2, uint64_t session_id);
+
+/*
  * Returns the client_guid for this context.
  */
 const char *smb2_get_client_guid(struct smb2_context *smb2);

@@ -18,6 +18,7 @@ list(APPEND SOURCE
     cache.h
     held.c
     data.c
+    durable.c
     snapshot.c
     snapshot.h
     names.c

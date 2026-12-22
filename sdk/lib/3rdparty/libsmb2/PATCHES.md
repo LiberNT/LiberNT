@@ -135,7 +135,11 @@ Nothing else in an imported file differs from the revision above.
   nothing answers from a server that is slow to log on.
 
 - `lib/socket.c`: the notice of an oplock or lease break is accepted without a signature, which
-  a server never gives it (MS-SMB2 3.3.4.6 and 3.3.4.7). Each break used to end the connection.
+  a server never gives it (MS-SMB2 3.3.4.6 and 3.3.4.7), and in the clear on an encrypted
+  session. Each break used to end the connection.
+
+- `lib/init.c`, `lib/libsmb2.c`, `include/smb2/libsmb2.h`: `smb2_set_previous_session_id()` names
+  the session of a lost connection in the logon, so that the server ends it at once.
 
 ## Build settings in `CMakeLists.txt`
 

@@ -33,6 +33,7 @@ CheckNames(
 {
     NAME_BUFFER Name;
     WCHAR Final[MAX_PATH] = L"", Expected[MAX_PATH];
+    DECLSPEC_ALIGN(8) FILE_REMOTE_PROTOCOL_INFO Protocol;
     DWORD Length;
 
     ZeroMemory(&Name, sizeof(Name));
@@ -44,7 +45,10 @@ CheckNames(
     Length = GetFinalPathNameByHandleW(File, Final, _countof(Final), FILE_NAME_OPENED);
     ok(Length == wcslen(Expected) && _wcsicmp(Final, Expected) == 0, "%ls: opened as \"%ls\", %lu, error %lu\n", Path, Final, Length, GetLastError());
     Final[0] = 0;
-    if (Expected[wcslen(Expected) - 1] == L'\\')
+    /* Windows 11 keeps the last separator of a name on a server that speaks SMB 2.0.2 */
+    if (Expected[wcslen(Expected) - 1] == L'\\' &&
+        !(GetFileInformationByHandleEx(File, FileRemoteProtocolInfo, &Protocol, sizeof(Protocol)) &&
+          Protocol.ProtocolMajorVersion == 2 && Protocol.ProtocolMinorVersion == 0))
         Expected[wcslen(Expected) - 1] = 0;
     Length = GetFinalPathNameByHandleW(File, Final, _countof(Final), FILE_NAME_NORMALIZED);
     ok(Length == wcslen(Expected) && _wcsicmp(Final, Expected) == 0, "%ls: normalized to \"%ls\", %lu, error %lu\n", Path, Final, Length, GetLastError());

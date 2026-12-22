@@ -1,10 +1,11 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A server takes back a lease or an oplock on a connection whose messages are signed
+ * PURPOSE:     The library on the wire: a server takes back a lease or an oplock, and a client comes back after a lost connection
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
+#include <netinet/in.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -68,7 +69,7 @@ static size_t Message(uint8_t *Bytes, int Command, uint64_t MessageId, const uin
     return 4 + HEADER + Length;
 }
 
-static struct smb2_context *Connect(int *Server)
+static struct smb2_context *Connect(int *Server, int Encrypted)
 {
     struct smb2_context *Ctx = smb2_init_context();
     int Pair[2], i;
@@ -84,6 +85,7 @@ static struct smb2_context *Connect(int *Server)
     Ctx->session_key = calloc(1, SMB2_KEY_SIZE);
     for (i = 0; i < SMB2_KEY_SIZE; i++)
         Ctx->signing_key[i] = (uint8_t)i;
+    Ctx->seal = Ctx->enc_keys_ready = Encrypted;
     smb2_set_oplock_or_lease_break_callback(Ctx, OnBreak);
     Broken = Answered = 0;
     memset(&Last, 0, sizeof(Last));
@@ -102,14 +104,15 @@ static int Receive(struct smb2_context *Ctx, int Server, const uint8_t *Bytes, s
     return smb2_service(Ctx, POLLIN);
 }
 
-/* MS-SMB2 3.3.4.6 and 3.3.4.7: the server does not sign the notice, and 3.2.5.1.3: the client does not ask for it */
-static void TestNotice(void)
+/* MS-SMB2 3.3.4.6 and 3.3.4.7: the server does not sign the notice, and 3.2.5.1.3: the client does not ask for it.
+ * The notice belongs to no session, so a server does not encrypt it either */
+static void TestNotice(int Encrypted)
 {
     uint8_t Bytes[200], Lease[44] = { 44 }, Oplock[24] = { 24, 0, SMB2_OPLOCK_LEVEL_II };
     struct smb2_context *Ctx;
     int Server, i;
 
-    Ctx = Connect(&Server);
+    Ctx = Connect(&Server, Encrypted);
     Put(Lease + 4, 1, 4);
     for (i = 0; i < 16; i++)
         Lease[8 + i] = (uint8_t)(0xa0 + i);
@@ -129,8 +132,8 @@ static void TestNotice(void)
     Close(Ctx, Server);
 }
 
-/* everything else without a signature still ends the connection */
-static void TestAnswer(void)
+/* everything else that is not protected still ends the connection */
+static void TestAnswer(int Encrypted)
 {
     static const uint8_t Body[4] = { 4 };
     static const uint64_t Ids[] = { 0, ~0ull };
@@ -142,23 +145,124 @@ static void TestAnswer(void)
     {
         struct smb2_pdu *Pdu;
 
-        Ctx = Connect(&Server);
+        Ctx = Connect(&Server, Encrypted);
         Pdu = smb2_cmd_echo_async(Ctx, OnEcho, NULL);
         HOST_CHECK(Pdu != NULL);
         smb2_queue_pdu(Ctx, Pdu);
         HOST_CHECK(smb2_service(Ctx, POLLOUT) == 0);
-        HOST_CHECK(read(Server, Bytes, sizeof(Bytes)) >= 4 + HEADER + 4 && Bytes[4 + 24] == 0);
+        HOST_CHECK(read(Server, Bytes, sizeof(Bytes)) >= 4 + HEADER + 4 && Bytes[4] == (Encrypted ? 0xfd : 0xfe));
         Receive(Ctx, Server, Bytes, Message(Bytes, SMB2_ECHO, Ids[i], Body, sizeof(Body)));
         HOST_CHECK(Answered == 0 && Broken == 0);
-        if (i == 0)
-            HOST_CHECK_MSG(strstr(smb2_get_error(Ctx), "not signed") != NULL, "%s", smb2_get_error(Ctx));
+        if (i == 0 || Encrypted)
+            HOST_CHECK_MSG(strstr(smb2_get_error(Ctx), Encrypted ? "Unencrypted" : "not signed") != NULL, "%s", smb2_get_error(Ctx));
         Close(Ctx, Server);
     }
 }
 
+/* nor may it come behind a notice in the same message */
+static void TestBehindNotice(int Encrypted)
+{
+    static const uint8_t Body[4] = { 4 };
+    uint8_t Bytes[400], Second[200], Lease[48] = { 44 };
+    struct smb2_context *Ctx;
+    struct smb2_pdu *Pdu;
+    size_t First, Length;
+    int Server;
+
+    Ctx = Connect(&Server, Encrypted);
+    Pdu = smb2_cmd_echo_async(Ctx, OnEcho, NULL);
+    smb2_queue_pdu(Ctx, Pdu);
+    HOST_CHECK(smb2_service(Ctx, POLLOUT) == 0);
+    First = Message(Bytes, SMB2_OPLOCK_BREAK, ~0ull, Lease, sizeof(Lease));
+    Length = Message(Second, SMB2_ECHO, 0, Body, sizeof(Body)) - 4;
+    Put(Bytes + 4 + 20, First - 4, 4);
+    memcpy(Bytes + First, Second + 4, Length);
+    Length += First;
+    Bytes[2] = (uint8_t)((Length - 4) >> 8);
+    Bytes[3] = (uint8_t)(Length - 4);
+    Receive(Ctx, Server, Bytes, Length);
+    HOST_CHECK(Answered == 0);
+    Close(Ctx, Server);
+}
+
+/* what the client sends next, without the length in front */
+static size_t Next(struct smb2_context *Ctx, int Server, uint8_t *Bytes, size_t Size)
+{
+    struct pollfd Fds[2] = { { Server, POLLIN } };
+    size_t Got = 0;
+
+    while (Got < 4 || Got < 4 + (size_t)(Bytes[2] << 8 | Bytes[3]))
+    {
+        Fds[1].fd = smb2_get_fd(Ctx);
+        Fds[1].events = (short)smb2_which_events(Ctx);
+        Fds[0].revents = Fds[1].revents = 0;
+        if (poll(Fds, 2, -1) < 0 || (Fds[1].revents != 0 && smb2_service(Ctx, Fds[1].revents) < 0))
+            return 0;
+        if (Fds[0].revents != 0)
+        {
+            ssize_t Part = read(Server, Bytes + Got, Size - Got);
+
+            if (Part <= 0)
+                return 0;
+            Got += (size_t)Part;
+        }
+    }
+    memmove(Bytes, Bytes + 4, Got - 4);
+    return Got - 4;
+}
+
+static void OnConnect(struct smb2_context *Ctx, int Status, void *Data, void *Context) { }
+
+/* MS-SMB2 2.2.3 and 2.2.5: the client says who it is, and which session it had */
+static void TestComesBack(uint64_t Previous)
+{
+    static const uint8_t Guid[SMB2_GUID_SIZE] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+    uint8_t Bytes[2000], Negotiated[64] = { 65, 0, 1, 0, 0x10, 0x02 }, Id[8];
+    struct sockaddr_in Address = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    socklen_t Length = sizeof(Address);
+    int Listener = socket(AF_INET, SOCK_STREAM, 0), Server;
+    struct smb2_context *Ctx = smb2_init_context();
+    size_t Size;
+    char Name[40];
+
+    HOST_CHECK(bind(Listener, (struct sockaddr *)&Address, sizeof(Address)) == 0 && listen(Listener, 1) == 0);
+    HOST_CHECK(getsockname(Listener, (struct sockaddr *)&Address, &Length) == 0);
+    snprintf(Name, sizeof(Name), "127.0.0.1:%d", ntohs(Address.sin_port));
+    smb2_set_client_guid(Ctx, Guid);
+    if (Previous != 0)
+        smb2_set_previous_session_id(Ctx, Previous);
+    smb2_set_user(Ctx, "user");
+    smb2_set_password(Ctx, "password");
+    HOST_CHECK(smb2_connect_share_async(Ctx, Name, "share", NULL, OnConnect, NULL) == 0);
+    Server = accept(Listener, NULL, NULL);
+    Size = Next(Ctx, Server, Bytes, sizeof(Bytes));
+    HOST_CHECK(Size > HEADER + 36 && memcmp(Bytes + HEADER + 12, Guid, sizeof(Guid)) == 0);
+    Put(Negotiated + 28, 65536, 4);
+    Put(Negotiated + 32, 65536, 4);
+    Put(Negotiated + 36, 65536, 4);
+    Put(Negotiated + 56, HEADER + 64, 2);
+    Size = Message(Bytes, SMB2_NEGOTIATE, 0, Negotiated, sizeof(Negotiated));
+    Put(Bytes + 4 + 14, 1, 2);
+    Put(Bytes + 4 + 40, 0, 8);
+    HOST_CHECK(write(Server, Bytes, Size) == (ssize_t)Size);
+    Size = Next(Ctx, Server, Bytes, sizeof(Bytes));
+    Put(Id, Previous, 8);
+    HOST_CHECK_MSG(Size > HEADER + 24 && Bytes[12] == SMB2_SESSION_SETUP && memcmp(Bytes + HEADER + 16, Id, 8) == 0,
+                   "%zu bytes: %s", Size, smb2_get_error(Ctx));
+    close(Server);
+    close(Listener);
+    smb2_destroy_context(Ctx);
+}
+
 int main(void)
 {
-    TestNotice();
-    TestAnswer();
+    TestComesBack(0);
+    TestComesBack(0x1122334455667788ull);
+    TestBehindNotice(0);
+    TestBehindNotice(1);
+    TestNotice(0);
+    TestNotice(1);
+    TestAnswer(0);
+    TestAnswer(1);
     return HOST_CHECK_DONE();
 }

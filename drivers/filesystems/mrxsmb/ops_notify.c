@@ -5,7 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
  * The answer is the server's FILE_NOTIFY_INFORMATION list, or STATUS_NOTIFY_ENUM_DIR when the list does not fit. An
- * overlapped request holds no thread while it waits, and its caller's cancel reaches the server.
+ * overlapped request holds no thread while it waits, and its caller's cancel reaches the server. The caller gets its
+ * thread back when the server has been asked, so that the watch sees whatever the caller does next.
  */
 #define MINIRDR__NAME "Value is ignored, only fact of definition"
 #include <rx.h>
@@ -59,6 +60,7 @@ MrxsmbNotifyChangeDirectory(PRX_CONTEXT RxContext)
     ULONG Length = LowIo->ParamsFor.NotifyChangeDirectory.NotificationBufferLength, Returned;
     SMB2_UPCALL_REQUEST Request;
     SMB2_NOTIFY_PARAMS Notify;
+    KEVENT Started;
     NTSTATUS status;
 
     if (Buffer == NULL || Length == 0)
@@ -77,10 +79,15 @@ MrxsmbNotifyChangeDirectory(PRX_CONTEXT RxContext)
     KeMemoryBarrier();
     if (BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
     {
+        KeInitializeEvent(&Started, NotificationEvent, FALSE);
+        Request.Started = &Started;
         status = Smb2ChannelSend(&DevExt->Channel, &Request, MrxsmbNotifyComplete, RxContext);
         if (status == STATUS_CANCELLED)
-            status = MrxsmbNotifyCancelStatus(RxContext);
-        return status == STATUS_SUCCESS ? STATUS_PENDING : status;
+            return MrxsmbNotifyCancelStatus(RxContext);
+        if (status != STATUS_SUCCESS)
+            return status;
+        KeWaitForSingleObject(&Started, Executive, KernelMode, FALSE, NULL);
+        return STATUS_PENDING;
     }
     status = Smb2ChannelUpcall(&DevExt->Channel, &Request, Buffer, Length, &Returned);
     if (status == STATUS_SUCCESS)

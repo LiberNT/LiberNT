@@ -256,6 +256,7 @@ typedef struct _SMB2_UPCALL_ENTRY {
     PVOID Owner;            /* the request's owner (a cancel from the driver's side finds the entry by it) */
     PSMB2_UPCALL_COMPLETION Completion;
     PVOID CompletionContext;
+    PKEVENT Started;        /* the sender's, which waits until the engine passed the request on; NULL once it is set */
 } SMB2_UPCALL_ENTRY, *PSMB2_UPCALL_ENTRY;
 
 typedef struct _SMB2_CHANNEL {
@@ -333,6 +334,7 @@ typedef struct _SMB2_UPCALL_REQUEST {
     PVOID Owner;                  /* the request's owner, kept on the entry for a cancel (NULL = none) */
     const volatile ULONG *OwnerFlags;   /* set to OwnerCancelled before Smb2ChannelCancelOwner is called */
     ULONG OwnerCancelled;
+    PKEVENT Started;              /* set when the server has been asked, or when the request ends before that */
 } SMB2_UPCALL_REQUEST, *PSMB2_UPCALL_REQUEST;
 
 #define MrxsmbGetSrvCall(SrvCall, pSrv) PSMB2_SRVCALL pSrv = (PSMB2_SRVCALL)((SrvCall)->Context)

@@ -1151,6 +1151,7 @@ send_session_setup_request(struct smb2_context *smb2,
         /* Session setup request. */
         memset(&req, 0, sizeof(struct smb2_session_setup_request));
         req.security_mode = (uint8_t)smb2_request_security_mode(smb2);
+        req.previous_session_id = smb2->previous_session_id;
 
         if (smb2->sec == SMB2_SEC_NTLMSSP) {
                 if (ntlmssp_generate_blob(NULL, smb2, time(NULL), c_data->auth_data,

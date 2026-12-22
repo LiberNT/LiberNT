@@ -50,6 +50,8 @@ typedef struct _SMBC_HELD {
     ULONGLONG CreatedAt;
     ULONGLONG Until;
     PSMBC_DATA Data;
+    BOOL Durable;
+    UCHAR CreateGuid[16];
 } SMBC_HELD, *PSMBC_HELD;
 
 /* a folder a file was missing in (names.c) */
@@ -115,6 +117,15 @@ typedef struct _SMBC_SESSION {
     PSMBC_NAMES Names;
     ULONG NamesEpoch;
     PSMBC_REFERRAL Referrals;
+    /* what the server keeps for the next connection (durable.c) */
+    UCHAR ClientGuid[16];
+    BOOL Known;                     /* the server has seen ClientGuid */
+    UINT64 PreviousId;
+    PSMBC_HELD Lost;                /* files of a lost connection that nobody uses here */
+    BOOL LostBusy;                  /* one of them is being closed */
+    BOOL Restorer;                  /* a thread asks for the files */
+    ULONGLONG LostAt;
+    CONDITION_VARIABLE Restored;
 } SMBC_SESSION, *PSMBC_SESSION;
 
 typedef struct _SMBC_OPEN {
@@ -143,6 +154,9 @@ typedef struct _SMBC_OPEN {
     SMB2_CREATE_PARAMS Params;
     BOOL Leased;
     UCHAR LeaseKey[16];
+    BOOL Durable;                   /* the server keeps it for a minute when the connection is lost */
+    BOOL Restoring;
+    UCHAR CreateGuid[16];
     PSMBC_DATA Data;                /* only while it is leased */
     BOOL Direct;                    /* the caller wants the data of the server */
     BOOL Locked;                    /* a byte range of it was locked: closing it is what unlocks */
@@ -164,8 +178,9 @@ VOID SmbcCallBegin(PSMBC_CALL Call, ULONGLONG Xid);
 VOID SmbcCallEnd(PSMBC_CALL Call);
 VOID SmbcCallCancel(ULONGLONG Xid);
 
-/* service.c: the call of the running thread */
+/* service.c: the call of the running thread, and the word to the driver that the server has been asked */
 PSMBC_CALL SmbcCallCurrent(VOID);
+VOID SmbcCallSent(ULONGLONG Xid);
 
 /* table.c */
 VOID SmbcTablesStart(VOID);
@@ -182,7 +197,8 @@ PSMBC_OPEN SmbcOpenAcquire(ULONGLONG Id);
 VOID SmbcOpenRelease(PSMBC_OPEN Open);
 BOOL SmbcOpenRemove(PSMBC_OPEN Open);
 PSMBC_DATA SmbcOpensData(PSMBC_SESSION Session, const UCHAR *LeaseKey);
-VOID SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, PUINT32 TreeId);
+VOID SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, ULONG State, PUINT32 TreeId);
+PSMBC_OPEN SmbcOpensStale(PSMBC_SESSION Session);
 BOOL SmbcOpenReadLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length);
 VOID SmbcOpenLocksFree(PSMBC_LOCK Locks);
 VOID SmbcOpenLocksDone(PSMBC_OPEN Open, const struct _SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare);
@@ -195,10 +211,20 @@ ULONG SmbcOpensCount(const LUID *LogonId, PCWSTR Remote, WCHAR Drive);
 VOID SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive);
 
 /* connection.c: the opens of an upcall, entered with Session->Lock */
-NTSTATUS SmbcOpenEnter(ULONGLONG Handle, PSMBC_OPEN *Open);
+NTSTATUS SmbcOpenEnter(PSMB2_UPCALL_HEADER Upcall, PSMBC_OPEN *Open);
 VOID SmbcOpenLeave(PSMBC_OPEN Open);
 VOID SmbcConnectionLeave(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb);
 DWORD SmbcCommandBudget(PSMB2_UPCALL_HEADER Upcall);
+
+/* durable.c: files that outlive their connection; the caller holds Session->Lock */
+NTSTATUS SmbcOpenRestore(PSMBC_OPEN Open, DWORD TimeoutMs);
+VOID SmbcOpenSettle(PSMBC_OPEN Open);
+BOOL SmbcOpenAgain(PSMBC_OPEN Open, NTSTATUS Status, PBOOL Retried);
+VOID SmbcLostKeep(PSMBC_SESSION Session);
+VOID SmbcLostAdd(PSMBC_OPEN Open, DWORD TimeoutMs);
+VOID SmbcLostYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, DWORD TimeoutMs);
+VOID SmbcLostForget(PSMBC_SESSION Session);
+VOID SmbcRestoreLater(PSMBC_SESSION Session);
 
 /* connection.c: the caller holds Session->Lock */
 NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs);

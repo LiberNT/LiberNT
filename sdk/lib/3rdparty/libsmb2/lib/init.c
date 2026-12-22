@@ -744,6 +744,11 @@ void smb2_set_client_guid(struct smb2_context *smb2, const uint8_t guid[SMB2_GUI
         memcpy(smb2->client_guid, guid, SMB2_GUID_SIZE);
 }
 
+void smb2_set_previous_session_id(struct smb2_context *smb2, uint64_t session_id)
+{
+        smb2->previous_session_id = session_id;
+}
+
 const char *smb2_get_client_guid(struct smb2_context *smb2)
 {
         return smb2->client_guid;

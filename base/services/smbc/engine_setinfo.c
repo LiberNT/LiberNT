@@ -98,7 +98,7 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
         InputLength = Expected;
     }
 
-    Status = SmbcOpenEnter(Upcall->Handle, &Open);
+    Status = SmbcOpenEnter(Upcall, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
         goto out;
     RtlZeroMemory(&Request, sizeof(Request));
@@ -177,7 +177,7 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
     Spare = Params->Count == 0 && !(Element.flags & SMB2_LOCK_FLAG_UNLOCK) ? calloc(1, sizeof(*Spare)) : NULL;
     if (Spare == NULL && Params->Count == 0 && !(Element.flags & SMB2_LOCK_FLAG_UNLOCK))
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
-    Status = SmbcOpenEnter(Upcall->Handle, &Open);
+    Status = SmbcOpenEnter(Upcall, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
     {
         SmbcOpenLocksFree(Spare);
@@ -206,7 +206,7 @@ SmbcEngineFlush(PSMB2_UPCALL_HEADER Upcall)
     SMBC_CB Cb;
     NTSTATUS Status;
 
-    Status = SmbcOpenEnter(Upcall->Handle, &Open);
+    Status = SmbcOpenEnter(Upcall, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
         return Status;
     RtlZeroMemory(&Request, sizeof(Request));
@@ -230,7 +230,7 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     NTSTATUS Status;
 
     *Returned = 0;
-    Status = SmbcOpenEnter(Upcall->Handle, &Open);
+    Status = SmbcOpenEnter(Upcall, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
         return Status;
     RtlZeroMemory(&Request, sizeof(Request));
@@ -241,6 +241,7 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     RtlZeroMemory(&Cb, sizeof(Cb));
     Cb.CopyBuffer = Buffer;
     Cb.CopyBufferCapacity = Capacity;
+    Cb.Announce = TRUE;
     Status = SmbcConnectionCommand(Open->Session,
                                    smb2_cmd_change_notify_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
                                    &Cb, INFINITE, TRUE);

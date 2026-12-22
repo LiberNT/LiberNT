@@ -156,7 +156,7 @@ SmbcEngineControl(PSMB2_UPCALL_HEADER Upcall, const SMB2_FSCTL_PARAMS *Params, P
     *Returned = 0;
     if (Params->OutputLength > Capacity)
         return SMBC_STATUS_INVALID_PARAMETER;
-    Status = SmbcOpenEnter(Upcall->Handle, &Open);
+    Status = SmbcOpenEnter(Upcall, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
         return Status;
     RtlZeroMemory(&Request, sizeof(Request));

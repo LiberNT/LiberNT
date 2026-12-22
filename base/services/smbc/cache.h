@@ -29,12 +29,15 @@ BOOL SmbcPathBelow(PCSTR Path, PCSTR Above);
 VOID SmbcLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key);
 BOOL SmbcLeaseWanted(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, PCSTR Path);
 ULONG SmbcLeaseGranted(const struct smb2_create_reply *Reply, const UCHAR *Key);
+BOOL SmbcDurableGranted(const struct smb2_create_reply *Reply);
+BOOL SmbcOnlyReads(const SMB2_CREATE_PARAMS *Params);
 VOID SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_lease_break_reply *Break,
                      uint8_t *Level, uint32_t *State);
 BOOL SmbcHeldKeep(PSMBC_OPEN Open);
 BOOL SmbcHeldTake(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params, PSMBC_HELD Taken);
 VOID SmbcHeldYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params);
 PSMBC_DATA SmbcHeldData(PSMBC_SESSION Session, const UCHAR *LeaseKey);
+VOID SmbcHeldRelease(PSMBC_HELD Held);
 VOID SmbcHeldCloseAll(PSMBC_SESSION Session);
 VOID SmbcHeldExpire(PSMBC_SESSION Session);
 VOID SmbcHeldForget(PSMBC_SESSION Session, const UINT32 *TreeId);
