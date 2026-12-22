@@ -1,243 +1,201 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS net command
- * FILE:            base/applications/network/net/cmdView.c
- * PURPOSE:         net view: the servers the client knows, and a server's shares
- *
- * PROGRAMMERS:     Eitan Hadar (eitanhadar4@gmail.com)
+ * PROJECT:     LiberNT net command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     NET VIEW: list the servers of the network and the shared resources of one
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include "net.h"
 
-/* `net view` lists the known-servers cache through the SMB client engine's console mode
- * (`smbc --servers`: the same snapshot WNetEnumResource lists) and `net view \\server` the
- * server's shares through netapi32's NetShareEnum, which has the engine enumerate them (the
- * same call the shell's \\server folder uses). The engine writes "name<TAB>comment" lines in
- * UTF-8; its exit code is the command's, its diagnostics (stderr) are shown as they are. */
-
-#define NET_VIEW_OUTPUT_MAX  65536
-
-/* the engine's console mode run with its output read whole; *Output is its stdout as UTF-16
- * (the caller frees it), *Diagnostics its stderr likewise (shown after the table, never parsed);
- * the return value is the engine's exit code or a Win32 error */
-static DWORD
-NetViewRunEngine(const WCHAR *Arguments, PWSTR *Output, PWSTR *Diagnostics)
+static ULONG ListServers(LPNETRESOURCEW Container, ULONG Depth, BOOL *Header)
 {
-    WCHAR CommandLine[1024], SystemDirectory[MAX_PATH];
-    SECURITY_ATTRIBUTES Security;
-    STARTUPINFOW Startup;
-    PROCESS_INFORMATION Process;
-    HANDLE ReadEnd = NULL, WriteEnd = NULL, ReadErr = NULL, WriteErr = NULL;
-    PCHAR Raw, RawErr;
-    PWSTR Text;
-    DWORD Got, ExitCode = ERROR_NOT_ENOUGH_MEMORY;
-    SIZE_T Used = 0, UsedErr = 0;
+    DWORD Count, Size = 0x10000, Index;
+    LPNETRESOURCEW Buffer;
+    ULONG Servers = 0;
+    HANDLE Enum;
 
-    *Output = *Diagnostics = NULL;
-    Raw = HeapAlloc(GetProcessHeap(), 0, NET_VIEW_OUTPUT_MAX);
-    RawErr = HeapAlloc(GetProcessHeap(), 0, NET_VIEW_OUTPUT_MAX);
-    if (Raw == NULL || RawErr == NULL)
-        goto done;
-    if (!GetSystemDirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory)))
+    if (Depth == 3 || WNetOpenEnumW(RESOURCE_GLOBALNET, RESOURCETYPE_ANY, 0, Container, &Enum) != NO_ERROR)
+        return 0;
+    Buffer = HeapAlloc(GetProcessHeap(), 0, Size);
+    while (Buffer != NULL)
     {
-        ExitCode = GetLastError();
-        goto done;
-    }
-    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\\smbc.exe\" %s", SystemDirectory, Arguments);
-    Security.nLength = sizeof(Security);
-    Security.lpSecurityDescriptor = NULL;
-    Security.bInheritHandle = TRUE;
-    if (!CreatePipe(&ReadEnd, &WriteEnd, &Security, 0))
-    {
-        ExitCode = GetLastError();
-        goto done;
-    }
-    SetHandleInformation(ReadEnd, HANDLE_FLAG_INHERIT, 0);
-    if (!CreatePipe(&ReadErr, &WriteErr, &Security, 0))
-    {
-        ExitCode = GetLastError();
-        goto done;
-    }
-    SetHandleInformation(ReadErr, HANDLE_FLAG_INHERIT, 0);
-    ZeroMemory(&Startup, sizeof(Startup));
-    Startup.cb = sizeof(Startup);
-    Startup.dwFlags = STARTF_USESTDHANDLES;
-    Startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    Startup.hStdOutput = WriteEnd;
-    Startup.hStdError = WriteErr;
-    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process))
-    {
-        ExitCode = GetLastError();
-        goto done;
-    }
-    CloseHandle(WriteEnd);
-    WriteEnd = NULL;
-    CloseHandle(WriteErr);
-    WriteErr = NULL;
-    CloseHandle(Process.hThread);
-    for (;;)
-    {
-        if (!ReadFile(ReadEnd, Raw + Used, (DWORD)(NET_VIEW_OUTPUT_MAX - 1 - Used), &Got, NULL) || Got == 0)
+        Count = (DWORD)-1;
+        Size = 0x10000;
+        if (WNetEnumResourceW(Enum, &Count, Buffer, &Size) != NO_ERROR)
             break;
-        Used += Got;
-        if (Used >= NET_VIEW_OUTPUT_MAX - 1)
-            break;
+        for (Index = 0; Index < Count; Index++)
+        {
+            if (Buffer[Index].dwDisplayType != RESOURCEDISPLAYTYPE_SERVER)
+            {
+                if (Buffer[Index].dwUsage & RESOURCEUSAGE_CONTAINER)
+                    Servers += ListServers(&Buffer[Index], Depth + 1, Header);
+                continue;
+            }
+            if (!*Header)
+            {
+                PrintMessageString(4700);
+                ConPuts(StdOut, L"\n");
+                PrintPadding(L'-', 79);
+                ConPuts(StdOut, L"\n");
+                *Header = TRUE;
+            }
+            ConPrintf(StdOut, L"%-23s%s\n", Buffer[Index].lpRemoteName,
+                      Buffer[Index].lpComment != NULL ? Buffer[Index].lpComment : L"");
+            Servers++;
+        }
     }
-    Raw[Used] = 0;
-    for (;;)
-    {
-        if (!ReadFile(ReadErr, RawErr + UsedErr, (DWORD)(NET_VIEW_OUTPUT_MAX - 1 - UsedErr), &Got, NULL) || Got == 0)
-            break;
-        UsedErr += Got;
-        if (UsedErr >= NET_VIEW_OUTPUT_MAX - 1)
-            break;
-    }
-    RawErr[UsedErr] = 0;
-    if (WaitForSingleObject(Process.hProcess, 30000) != WAIT_OBJECT_0 || !GetExitCodeProcess(Process.hProcess, &ExitCode))
-        ExitCode = WAIT_TIMEOUT;
-    CloseHandle(Process.hProcess);
-    Text = HeapAlloc(GetProcessHeap(), 0, (Used + UsedErr + 2) * sizeof(WCHAR));
-    if (Text == NULL)
-    {
-        ExitCode = ERROR_NOT_ENOUGH_MEMORY;
-        goto done;
-    }
-    MultiByteToWideChar(CP_UTF8, 0, Raw, -1, Text, (int)(Used + 1));
-    *Output = Text;
-    if (UsedErr != 0)
-    {
-        *Diagnostics = Text + Used + 1;
-        MultiByteToWideChar(CP_UTF8, 0, RawErr, -1, *Diagnostics, (int)(UsedErr + 1));
-    }
-done:
-    if (WriteEnd != NULL)
-        CloseHandle(WriteEnd);
-    if (ReadEnd != NULL)
-        CloseHandle(ReadEnd);
-    if (WriteErr != NULL)
-        CloseHandle(WriteErr);
-    if (ReadErr != NULL)
-        CloseHandle(ReadErr);
-    HeapFree(GetProcessHeap(), 0, Raw);
-    HeapFree(GetProcessHeap(), 0, RawErr);
-    return ExitCode;
+    HeapFree(GetProcessHeap(), 0, Buffer);
+    WNetCloseEnum(Enum);
+    return Servers;
 }
 
-/* the engine's diagnostics (its stderr) as they are, on our stderr */
-static VOID
-NetViewShowDiagnostics(PWSTR Diagnostics)
+static int __cdecl CompareShares(const void *Left, const void *Right)
 {
-    if (Diagnostics != NULL && Diagnostics[0] != 0)
-        ConPuts(StdErr, Diagnostics);
+    return _wcsicmp(((const SHARE_INFO_1 *)Left)->shi1_netname, ((const SHARE_INFO_1 *)Right)->shi1_netname);
 }
 
-/* the engine's diagnostics (the lines before its output, if it failed) as they are */
-static VOID
-NetViewShowFailure(PWSTR Output, DWORD Code)
+static BOOL IsHidden(const SHARE_INFO_1 *Share)
 {
-    if (Output != NULL && Output[0] != 0)
-    {
-        ConPuts(StdOut, Output);
-        if (Output[wcslen(Output) - 1] != L'\n')
-            ConPuts(StdOut, L"\n");
-    }
-    if (Code != 0 && Code != WAIT_TIMEOUT)
-        PrintErrorMessage(Code);
+    size_t Length = wcslen(Share->shi1_netname);
+
+    return (Share->shi1_type & STYPE_SPECIAL) || (Length != 0 && Share->shi1_netname[Length - 1] == L'$');
 }
 
-/* "name<TAB>comment" lines: the servers table */
-static INT
-NetViewServers(VOID)
+static PCWSTR UsedAs(PUSE_LIST List, PCWSTR Server, PCWSTR Share)
 {
-    PWSTR Output = NULL, Diagnostics = NULL, Line, Next, Tab;
-    DWORD Code = NetViewRunEngine(L"--servers", &Output, &Diagnostics);
-    ULONG Count = 0;
+    WCHAR Remote[MAX_PATH];
+    DWORD Index;
 
-    NetViewShowDiagnostics(Diagnostics);
-    if ((Code != 0 && Code != WAIT_TIMEOUT) || Output == NULL)
+    StringCchPrintfW(Remote, ARRAYSIZE(Remote), L"%s\\%s", Server, Share);
+    for (Index = 0; List != NULL && Index < List->Count; Index++)
     {
-        NetViewShowFailure(Output, Code);
-        HeapFree(GetProcessHeap(), 0, Output);
-        return 1;
+        if (List->Entries[Index].Connected && _wcsicmp(List->Entries[Index].Remote, Remote) == 0)
+            return List->Entries[Index].Local[0] != 0 ? List->Entries[Index].Local : NULL;
     }
-    ConPuts(StdOut, L"Server Name           Remark\n");
-    ConPuts(StdOut, L"---------------------------------------------\n");
-    for (Line = Output; Line != NULL && *Line != 0; Line = Next)
+    return L"";
+}
+
+static DWORD PrintColumn(DWORD Message, DWORD Width)
+{
+    WCHAR Title[64] = L"";
+    DWORD Length;
+
+    Length = FormatMessageW(FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_IGNORE_INSERTS, hModuleNetMsg, Message,
+                            LANG_USER_DEFAULT, Title, ARRAYSIZE(Title), NULL);
+    Width = max(Width, Length) + 2;
+    ConPrintf(StdOut, L"%-*s", Width, Title);
+    return Width;
+}
+
+static DWORD TypeMessage(const SHARE_INFO_1 *Share)
+{
+    switch (Share->shi1_type & STYPE_MASK)
     {
-        Next = wcschr(Line, L'\n');
-        if (Next != NULL)
-            *Next++ = 0;
-        while (*Line == L'\r')
-            Line++;
-        if (*Line == 0)
+        case STYPE_PRINTQ:
+            return 4711;
+        case STYPE_DEVICE:
+            return 4712;
+        case STYPE_IPC:
+            return 4713;
+        default:
+            return 4710;
+    }
+}
+
+static INT ListShares(PWSTR Server, BOOL All)
+{
+    DWORD Read = 0, Total = 0, Error, Index, Shown = 0, Names = 0, Comments = 0, Types = 0, Used;
+    PSHARE_INFO_1 Shares = NULL;
+    PSERVER_INFO_101 Info = NULL;
+    PUSE_LIST List = NULL;
+
+    Error = NetShareEnum(Server, 1, (LPBYTE *)&Shares, MAX_PREFERRED_LENGTH, &Read, &Total, NULL);
+    if (Error != NERR_Success)
+    {
+        PrintErrorMessage(Error);
+        return 2;
+    }
+    for (Index = 0; Index < Read; Index++)
+    {
+        if (!All && IsHidden(&Shares[Index]))
             continue;
-        Tab = wcschr(Line, L'\t');
-        if (Tab != NULL)
-            *Tab = 0;
-        ConPrintf(StdOut, L"\\\\%-20s %s\n", Line, Tab != NULL ? Tab + 1 : L"");
-        Count++;
+        Shares[Shown] = Shares[Index];
+        Names = max(Names, (DWORD)wcslen(Shares[Shown].shi1_netname));
+        if (Shares[Shown].shi1_remark != NULL)
+            Comments = max(Comments, (DWORD)wcslen(Shares[Shown].shi1_remark));
+        if ((Shares[Shown].shi1_type & STYPE_MASK) == STYPE_PRINTQ)
+            Types = 5;
+        Shown++;
     }
-    ConPuts(StdOut, Count != 0 ? L"The command completed successfully.\n\n" : L"There are no entries in the list.\n\n");
-    HeapFree(GetProcessHeap(), 0, Output);
-    return 0;
-}
-
-/* the server's shares, SHARE_INFO_1 by SHARE_INFO_1: the table Windows prints; a server the
- * engine could not reach is an error (53), as Windows has it */
-static INT
-NetViewShares(const WCHAR *Server)
-{
-    PSHARE_INFO_1 Info = NULL;
-    DWORD Read = 0, Total = 0, Status, i;
-
-    Status = NetShareEnum((LMSTR)Server, 1, (LPBYTE *)&Info, MAX_PREFERRED_LENGTH, &Read, &Total, NULL);
-    if (Status != NERR_Success)
+    if (Shown == 0)
     {
-        PrintErrorMessage(Status);
-        return 1;
+        PrintMessageString(3683);
+        ConPuts(StdOut, L"\n");
+        NetApiBufferFree(Shares);
+        return 0;
     }
-    ConPrintf(StdOut, L"Shared resources at %s\n\n", Server);
-    ConPuts(StdOut, L"Share name            Type  Comment\n");
-    ConPuts(StdOut, L"-------------------------------------------\n");
-    for (i = 0; i < Read; i++)
-    {
-        const WCHAR *Type = (Info[i].shi1_type & ~STYPE_SPECIAL) == STYPE_PRINTQ ? L"Print" :
-                            (Info[i].shi1_type & ~STYPE_SPECIAL) == STYPE_DEVICE ? L"Comm" :
-                            (Info[i].shi1_type & ~STYPE_SPECIAL) == STYPE_IPC ? L"IPC" : L"Disk";
-
-        ConPrintf(StdOut, L"%-20s %-4s  %s\n", Info[i].shi1_netname, Type,
-                  Info[i].shi1_remark != NULL ? Info[i].shi1_remark : L"");
-    }
+    qsort(Shares, Shown, sizeof(*Shares), CompareShares);
+    GetConnections(&List, FALSE);
+    PrintMessageStringV(4377, Server);
+    ConPuts(StdOut, L"\n");
+    if (NetServerGetInfo(Server, 101, (LPBYTE *)&Info) != NERR_Success)
+        Info = NULL;
+    ConPrintf(StdOut, L"%s\n\n", Info != NULL && Info->sv101_comment != NULL ? Info->sv101_comment : L"");
     if (Info != NULL)
         NetApiBufferFree(Info);
-    ConPuts(StdOut, Read != 0 ? L"The command completed successfully.\n\n" : L"There are no entries in the list.\n\n");
+
+    Names = PrintColumn(4744, Names);
+    Types = PrintColumn(4745, Types);
+    Used = PrintColumn(4746, 0);
+    Comments = PrintColumn(4747, Comments);
+    ConPuts(StdOut, L"\n\n");
+    PrintPadding(L'-', 79);
+    ConPuts(StdOut, L"\n");
+    for (Index = 0; Index < Shown; Index++)
+    {
+        PCWSTR As = UsedAs(List, Server, Shares[Index].shi1_netname);
+
+        ConPrintf(StdOut, L"%-*s", Names, Shares[Index].shi1_netname);
+        PrintPaddedMessageString(TypeMessage(&Shares[Index]), Types);
+        if (As == NULL)
+            PrintPaddedMessageString(4702, Used);
+        else
+            ConPrintf(StdOut, L"%-*s", Used, As);
+        ConPrintf(StdOut, L"%-*s\n", Comments, Shares[Index].shi1_remark != NULL ? Shares[Index].shi1_remark : L"");
+    }
+    HeapFree(GetProcessHeap(), 0, List);
+    NetApiBufferFree(Shares);
+    PrintErrorMessage(NO_ERROR);
     return 0;
 }
 
-INT
-cmdView(INT argc, WCHAR **argv)
+INT cmdView(INT argc, WCHAR **argv)
 {
-    INT i;
+    PWSTR Server = NULL;
+    BOOL All = FALSE, Header = FALSE;
+    INT Index;
 
-    for (i = 2; i < argc; i++)
+    for (Index = 2; Index < argc; Index++)
     {
-        if (_wcsicmp(argv[i], L"/help") == 0 || _wcsicmp(argv[i], L"/?") == 0)
+        if (_wcsicmp(argv[Index], L"/all") == 0)
+            All = TRUE;
+        else if (argv[Index][0] == L'\\' && argv[Index][1] == L'\\' && argv[Index][2] != 0 && Server == NULL)
+            Server = argv[Index];
+        else
         {
             PrintMessageString(4381);
             ConPuts(StdOut, L"\n");
-            ConPuts(StdOut, L"NET VIEW\n");
-            ConPuts(StdOut, L"[\\\\computername]\n");
+            PrintNetMessage(MSG_VIEW_SYNTAX);
             return 1;
         }
     }
-    if (argc == 2)
-        return NetViewServers();
-    if (argc == 3 && ((argv[2][0] == L'\\' && argv[2][1] == L'\\') || (argv[2][0] == L'/' && argv[2][1] == L'/')) &&
-        argv[2][2] != 0)
-        return NetViewShares(argv[2]);
-    PrintMessageString(4381);
-    ConPuts(StdOut, L"\n");
-    ConPuts(StdOut, L"NET VIEW\n");
-    ConPuts(StdOut, L"[\\\\computername]\n");
-    return 1;
+    if (Server != NULL)
+        return ListShares(Server, All);
+    if (ListServers(NULL, 0, &Header) == 0)
+    {
+        PrintErrorMessage(ERROR_NO_BROWSER_SERVERS_FOUND);
+        return 2;
+    }
+    PrintErrorMessage(NO_ERROR);
+    return 0;
 }

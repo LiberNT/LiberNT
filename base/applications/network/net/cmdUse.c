@@ -1,344 +1,451 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS net command
- * FILE:            base/applications/network/net/cmdUse.c
- * PURPOSE:         net use: drive letters and device-less connections through the network
- *                  provider (mpr), which hands them to the SMB client's provider.
- *
- *                  net use
- *                  net use X: | *
- *                  net use [X: | *] \\server\share [password | *] [/user:[domain\]name]
- *                       [/persistent:YES|NO] [/savecred] [/smartcard]
- *                  net use {X: | \\server\share | *} /delete [/y]
- *
- *                  Without a letter the connection is device-less (WNetUseConnection with a
- *                  NULL local name): \\server\share resolves through the redirector and the
- *                  listing shows the connection. `* /delete` cancels every connection.
+ * PROJECT:     LiberNT net command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     NET USE: connect to shared resources, list the connections and disconnect
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include "net.h"
 
-#define USE_PASSWORD_PROMPT  L"*"
+#define PROFILE_KEY    L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Network\\Persistent Connections"
+#define PROFILE_VALUE  L"SaveConnections"
+#define REMOTE_COLUMN  25
 
-static
-DWORD
-EnumerateConnections(LPCWSTR Local)
+static BOOL RememberConnections(VOID)
 {
-    DWORD dRet;
-    HANDLE hEnum;
-    LPNETRESOURCE lpRes;
-    DWORD dSize = 0x10000;
-    DWORD dCount = -1;
-    LPNETRESOURCE lpCur;
+    WCHAR Value[8];
+    DWORD Size = sizeof(Value);
 
-    ConPrintf(StdOut, L"%s\t\t\t%s\t\t\t\t%s\n", L"Local", L"Remote", L"Provider");
-
-    dRet = WNetOpenEnum(RESOURCE_CONNECTED, RESOURCETYPE_DISK, 0, NULL, &hEnum);
-    if (dRet != WN_SUCCESS)
-    {
-        return dRet;
-    }
-
-    lpRes = HeapAlloc(GetProcessHeap(), 0, dSize);
-    if (!lpRes)
-    {
-        WNetCloseEnum(hEnum);
-        return ERROR_NOT_ENOUGH_MEMORY;
-    }
-
-    do
-    {
-        dSize = 0x10000;
-        dCount = -1;
-
-        ZeroMemory(lpRes, dSize);
-        dRet = WNetEnumResource(hEnum, &dCount, lpRes, &dSize);
-        if (dRet == WN_SUCCESS || dRet == WN_MORE_DATA)
-        {
-            lpCur = lpRes;
-            for (; dCount; dCount--)
-            {
-                if (!Local || (lpCur->lpLocalName && _wcsicmp(lpCur->lpLocalName, Local) == 0))
-                {
-                    ConPrintf(StdOut, L"%s\t\t\t%s\t\t%s\n",
-                              lpCur->lpLocalName ? lpCur->lpLocalName : L"",
-                              lpCur->lpRemoteName ? lpCur->lpRemoteName : L"",
-                              lpCur->lpProvider ? lpCur->lpProvider : L"");
-                }
-
-                lpCur++;
-            }
-        }
-    } while (dRet != WN_NO_MORE_ENTRIES);
-
-    HeapFree(GetProcessHeap(), 0, lpRes);
-    WNetCloseEnum(hEnum);
-
-    if (dRet == WN_NO_MORE_ENTRIES)
-        return NO_ERROR;
-    return dRet;
+    return RegGetValueW(HKEY_CURRENT_USER, PROFILE_KEY, PROFILE_VALUE, RRF_RT_REG_SZ, NULL, Value, &Size) != ERROR_SUCCESS ||
+           _wcsicmp(Value, L"no") != 0;
 }
 
-/* every connection cancelled: the listing of mpr, then WNetCancelConnection2 on each */
-static
-DWORD
-DeleteAllConnections(VOID)
+static DWORD SetRememberConnections(BOOL Remember)
 {
-    DWORD dRet;
-    HANDLE hEnum;
-    LPNETRESOURCE lpRes;
-    DWORD dSize = 0x10000;
-    DWORD dCount;
-    DWORD Index;
-    INT Pass;
+    PCWSTR Value = Remember ? L"yes" : L"no";
 
-    dRet = WNetOpenEnum(RESOURCE_CONNECTED, RESOURCETYPE_DISK, 0, NULL, &hEnum);
-    if (dRet != WN_SUCCESS)
-    {
-        return dRet;
-    }
+    return RegSetKeyValueW(HKEY_CURRENT_USER, PROFILE_KEY, PROFILE_VALUE, REG_SZ, Value,
+                           (DWORD)((wcslen(Value) + 1) * sizeof(WCHAR)));
+}
 
-    lpRes = HeapAlloc(GetProcessHeap(), 0, dSize);
-    if (!lpRes)
-    {
-        WNetCloseEnum(hEnum);
-        return ERROR_NOT_ENOUGH_MEMORY;
-    }
+static DWORD AddConnections(DWORD Scope, PUSE_LIST List)
+{
+    DWORD Error, Size = 0x4000, Count, Index, Known;
+    LPNETRESOURCEW Buffer, Larger;
+    PUSE_ENTRY Entry;
+    HANDLE Enum;
 
-    /* a connection that will not cancel stays in the listing: stop after a few passes */
-    for (Pass = 0; Pass < 8; Pass++)
+    Error = WNetOpenEnumW(Scope, RESOURCETYPE_ANY, 0, NULL, &Enum);
+    if (Error != NO_ERROR)
+        return Error == ERROR_NO_NETWORK ? NO_ERROR : Error;
+    Buffer = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (Buffer == NULL)
+        Error = ERROR_NOT_ENOUGH_MEMORY;
+    while (Error == NO_ERROR)
     {
-        dSize = 0x10000;
-        dCount = -1;
-        ZeroMemory(lpRes, dSize);
-        dRet = WNetEnumResource(hEnum, &dCount, lpRes, &dSize);
-        if (dRet != WN_SUCCESS && dRet != WN_MORE_DATA)
-            break;
-        for (Index = 0; Index < dCount; Index++)
+        DWORD Needed = Size;
+
+        Count = (DWORD)-1;
+        Error = WNetEnumResourceW(Enum, &Count, Buffer, &Needed);
+        if (Error == ERROR_MORE_DATA && Needed > Size)
         {
-            LPCWSTR Name = lpRes[Index].lpLocalName;
+            Larger = HeapReAlloc(GetProcessHeap(), 0, Buffer, Needed);
+            Error = Larger != NULL ? NO_ERROR : ERROR_NOT_ENOUGH_MEMORY;
+            if (Larger != NULL)
+            {
+                Buffer = Larger;
+                Size = Needed;
+            }
+            continue;
+        }
+        for (Index = 0; Error == NO_ERROR && Index < Count; Index++)
+        {
+            PCWSTR Local = Buffer[Index].lpLocalName != NULL ? Buffer[Index].lpLocalName : L"";
 
-            if (Name == NULL || Name[0] == 0)
-                Name = lpRes[Index].lpRemoteName;
-            if (Name != NULL)
-                WNetCancelConnection2(Name, CONNECT_UPDATE_PROFILE, FALSE);
+            for (Known = 0; Scope == RESOURCE_REMEMBERED && Known < List->Count; Known++)
+            {
+                if (_wcsicmp(List->Entries[Known].Local, Local) == 0)
+                    break;
+            }
+            if ((Scope == RESOURCE_REMEMBERED && (Known < List->Count || Local[0] == 0)) ||
+                Buffer[Index].lpRemoteName == NULL)
+            {
+                continue;
+            }
+            if (List->Count == ARRAYSIZE(List->Entries))
+            {
+                Error = ERROR_NOT_ENOUGH_MEMORY;
+                break;
+            }
+            Entry = &List->Entries[List->Count++];
+            Entry->Connected = Scope == RESOURCE_CONNECTED;
+            StringCchCopyW(Entry->Local, ARRAYSIZE(Entry->Local), Local);
+            StringCchCopyW(Entry->Remote, ARRAYSIZE(Entry->Remote), Buffer[Index].lpRemoteName);
+            StringCchCopyW(Entry->Provider, ARRAYSIZE(Entry->Provider),
+                           Buffer[Index].lpProvider != NULL ? Buffer[Index].lpProvider : L"");
         }
     }
+    HeapFree(GetProcessHeap(), 0, Buffer);
+    WNetCloseEnum(Enum);
+    return Error == ERROR_NO_MORE_ITEMS ? NO_ERROR : Error;
+}
 
-    HeapFree(GetProcessHeap(), 0, lpRes);
-    WNetCloseEnum(hEnum);
+static int __cdecl CompareEntries(const void *Left, const void *Right)
+{
+    const USE_ENTRY *First = Left, *Second = Right;
+
+    if ((First->Local[0] == 0) != (Second->Local[0] == 0))
+        return First->Local[0] == 0 ? 1 : -1;
+    return _wcsicmp(First->Local[0] != 0 ? First->Local : First->Remote,
+                    Second->Local[0] != 0 ? Second->Local : Second->Remote);
+}
+
+/* the connections of the user, the drives first; the caller frees *List with HeapFree */
+DWORD GetConnections(PUSE_LIST *List, BOOL Remembered)
+{
+    DWORD Error;
+
+    *List = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(**List));
+    if (*List == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Error = AddConnections(RESOURCE_CONNECTED, *List);
+    if (Error == NO_ERROR && Remembered)
+        Error = AddConnections(RESOURCE_REMEMBERED, *List);
+    if (Error != NO_ERROR)
+    {
+        HeapFree(GetProcessHeap(), 0, *List);
+        *List = NULL;
+        return Error;
+    }
+    qsort((*List)->Entries, (*List)->Count, sizeof((*List)->Entries[0]), CompareEntries);
     return NO_ERROR;
 }
 
-/* "X:", "X" or "X:\" */
-static
-BOOL
-ValidateDeviceName(PWSTR DevName)
+static DWORD StatusMessage(const USE_ENTRY *Entry, DWORD Status)
 {
-    return (DevName[0] && iswalpha(DevName[0]) &&
-            (DevName[1] == 0 || (DevName[1] == L':' && (DevName[2] == 0 || (DevName[2] == L'\\' && DevName[3] == 0)))));
-}
-
-static
-BOOL
-IsRemoteName(PWSTR Name)
-{
-    size_t Len = wcslen(Name);
-
-    /* \\server\share: at least two separators after the leading pair */
-    return Len >= 4 && Name[0] == L'\\' && Name[1] == L'\\' &&
-           Name[2] != L'\\' && wcschr(Name + 2, L'\\') != NULL && Name[Len - 1] != L'\\';
-}
-
-/* the password on the command line, or from the console when it is *: net use prompts for it */
-
-INT
-cmdUse(
-    INT argc,
-    WCHAR **argv)
-{
-    DWORD Status;
-    BOOL Delete = FALSE, DeleteAll = FALSE, Redirect = FALSE, Persist = FALSE;
-    PWSTR Local = NULL, Remote = NULL, Password = NULL, UserName = NULL;
-    WCHAR Prompted[PWLEN + 1];
-    PWSTR Positional[3];
-    INT PositionalCount = 0;
-    INT i;
-
-    /* net use: the listing */
-    if (argc == 2)
+    if (!Entry->Connected)
+        return 4728;
+    switch (Status)
     {
-        Status = EnumerateConnections(NULL);
-        if (Status == NO_ERROR)
-            PrintErrorMessage(ERROR_SUCCESS);
-        else
-            PrintErrorMessage(Status);
+        case USE_PAUSED:
+            return 4717;
+        case USE_SESSLOST:
+            return 4718;
+        case USE_NETERR:
+            return 4719;
+        case USE_CONN:
+            return 4720;
+        case USE_RECONN:
+            return 4721;
+        default:
+            return 4715;
+    }
+}
 
+static PUSE_INFO_1 GetUse(const USE_ENTRY *Entry)
+{
+    PUSE_INFO_1 Info = NULL;
+
+    if (!Entry->Connected || NetUseGetInfo(NULL, (LMSTR)(Entry->Local[0] != 0 ? Entry->Local : Entry->Remote), 1,
+                                           (LPBYTE *)&Info) != NERR_Success)
+    {
+        return NULL;
+    }
+    return Info;
+}
+
+static INT Finish(DWORD Error)
+{
+    PrintErrorMessage(Error);
+    return Error == NO_ERROR ? 0 : 2;
+}
+
+static INT Syntax(PCWSTR Option)
+{
+    if (Option != NULL)
+    {
+        PrintMessageStringV(3506, Option);
+        ConPuts(StdOut, L"\n");
+    }
+    PrintMessageString(4381);
+    ConPuts(StdOut, L"\n");
+    PrintNetMessage(MSG_USE_SYNTAX);
+    if (Option != NULL)
+    {
+        PrintMessageStringV(3514, L"3506");
+        ConPuts(StdOut, L"\n");
+    }
+    return 1;
+}
+
+static INT ListConnections(VOID)
+{
+    PUSE_LIST List;
+    PUSE_INFO_1 Info;
+    DWORD Error, Index;
+
+    Error = GetConnections(&List, TRUE);
+    if (Error != NO_ERROR)
+        return Finish(Error);
+    PrintMessageString(RememberConnections() ? 3676 : 3677);
+    ConPuts(StdOut, L"\n");
+    if (List->Count == 0)
+    {
+        PrintMessageString(3683);
+        ConPuts(StdOut, L"\n");
+        HeapFree(GetProcessHeap(), 0, List);
         return 0;
     }
-
-    for (i = 2; i < argc; i++)
+    ConPuts(StdOut, L"\n");
+    PrintMessageString(4714);
+    ConPuts(StdOut, L"\n");
+    PrintPadding(L'-', 79);
+    ConPuts(StdOut, L"\n");
+    for (Index = 0; Index < List->Count; Index++)
     {
-        PWSTR Arg = argv[i];
+        const USE_ENTRY *Entry = &List->Entries[Index];
 
-        if (Arg[0] == L'/')
-        {
-            if (_wcsicmp(Arg, L"/DELETE") == 0 || _wcsicmp(Arg, L"/D") == 0)
-                Delete = TRUE;
-            else if (_wcsicmp(Arg, L"/YES") == 0 || _wcsicmp(Arg, L"/Y") == 0)
-                ;
-            else if (_wcsnicmp(Arg, L"/USER:", 6) == 0)
-                UserName = Arg + 6;
-            else if (_wcsnicmp(Arg, L"/PERSISTENT:", 12) == 0)
-            {
-                PWSTR Value = Arg + 12;
-
-                if (_wcsicmp(Value, L"YES") == 0)
-                    Persist = TRUE;
-                else if (_wcsicmp(Value, L"NO") == 0)
-                    Persist = FALSE;
-                else
-                {
-                    PrintMessageStringV(3952, L"Persistent");
-                    return 1;
-                }
-            }
-            else if (_wcsicmp(Arg, L"/SAVECRED") == 0 || _wcsicmp(Arg, L"/SMARTCARD") == 0)
-                ;
-            else
-            {
-                PrintMessageStringV(3952, Arg);
-                return 1;
-            }
-        }
+        Info = GetUse(Entry);
+        PrintPaddedMessageString(StatusMessage(Entry, Info != NULL ? Info->ui1_status : USE_OK), 13);
+        if (Info != NULL)
+            NetApiBufferFree(Info);
+        if (wcslen(Entry->Remote) > REMOTE_COLUMN)
+            ConPrintf(StdOut, L"%-10s%s \n%48s%s\n", Entry->Local, Entry->Remote, L"", Entry->Provider);
         else
-        {
-            if (PositionalCount >= 3)
-            {
-                PrintMessageStringV(3952, Arg);
-                return 1;
-            }
-            Positional[PositionalCount++] = Arg;
-        }
+            ConPrintf(StdOut, L"%-10s%-26s%s\n", Entry->Local, Entry->Remote, Entry->Provider);
     }
+    HeapFree(GetProcessHeap(), 0, List);
+    return Finish(NO_ERROR);
+}
 
-    /* the positionals: [local] remote [password], or remote [password], or local alone */
-    if (PositionalCount == 0)
+static VOID PrintField(DWORD Message)
+{
+    PrintPaddedMessageString(Message, 18);
+}
+
+static INT ShowConnection(PCWSTR Local)
+{
+    PUSE_LIST List;
+    PUSE_INFO_1 Info;
+    DWORD Error, Index;
+
+    Error = GetConnections(&List, TRUE);
+    if (Error != NO_ERROR)
+        return Finish(Error);
+    for (Index = 0; Index < List->Count && _wcsicmp(List->Entries[Index].Local, Local) != 0; Index++)
+        ;
+    if (Index == List->Count)
     {
-        if (Delete)
+        HeapFree(GetProcessHeap(), 0, List);
+        return Finish(ERROR_NOT_CONNECTED);
+    }
+    Info = GetUse(&List->Entries[Index]);
+    PrintField(4723);
+    ConPrintf(StdOut, L"%s\n", List->Entries[Index].Local);
+    PrintField(4724);
+    ConPrintf(StdOut, L"%s\n", List->Entries[Index].Remote);
+    PrintField(4725);
+    PrintMessageString(4710);
+    ConPuts(StdOut, L"\n");
+    PrintField(4722);
+    PrintMessageString(StatusMessage(&List->Entries[Index], Info != NULL ? Info->ui1_status : USE_OK));
+    ConPuts(StdOut, L"\n");
+    PrintField(4726);
+    ConPrintf(StdOut, L"%lu\n", Info != NULL ? Info->ui1_refcount : 0);
+    PrintField(4727);
+    ConPrintf(StdOut, L"%lu\n", Info != NULL ? Info->ui1_usecount : 0);
+    if (Info != NULL)
+        NetApiBufferFree(Info);
+    HeapFree(GetProcessHeap(), 0, List);
+    return Finish(NO_ERROR);
+}
+
+/* the question of message Id, answered with No unless the user says otherwise */
+static BOOL Confirm(DWORD Id)
+{
+    WCHAR Choices[32] = L"", Yes[8] = L"", Answer[16];
+    DWORD Mode;
+
+    FormatMessageW(FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_IGNORE_INSERTS, hModuleNetMsg, 4341, 0, Choices,
+                   ARRAYSIZE(Choices), NULL);
+    FormatMessageW(FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_IGNORE_INSERTS, hModuleNetMsg, 4344, 0, Yes,
+                   ARRAYSIZE(Yes), NULL);
+    PrintMessageStringV(Id, Choices);
+    if (!GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &Mode))
+    {
+        ConPuts(StdOut, L"\n");
+        PrintMessageString(3757);
+        return FALSE;
+    }
+    ReadFromConsole(Answer, ARRAYSIZE(Answer), TRUE);
+    return Answer[0] != 0 && towupper(Answer[0]) == towupper(Yes[0]);
+}
+
+static INT Disconnect(PWSTR Name, BOOL Yes)
+{
+    DWORD Error;
+
+    Error = WNetCancelConnection2W(Name, CONNECT_UPDATE_PROFILE, FALSE);
+    if (Error == ERROR_OPEN_FILES || Error == ERROR_DEVICE_IN_USE)
+    {
+        PrintMessageStringV(3691, Name);
+        ConPuts(StdOut, L"\n");
+        if (!Yes && !Confirm(5289))
+            return -1;
+        Error = WNetCancelConnection2W(Name, CONNECT_UPDATE_PROFILE, TRUE);
+    }
+    if (Error != NO_ERROR)
+        return Finish(Error);
+    PrintMessageStringV(4650, Name);
+    ConPuts(StdOut, L"\n");
+    return 0;
+}
+
+static INT DisconnectAll(BOOL Yes)
+{
+    PUSE_LIST List;
+    DWORD Error, Index, Result = NO_ERROR;
+
+    Error = GetConnections(&List, TRUE);
+    if (Error != NO_ERROR)
+        return Finish(Error);
+    if (List->Count == 0)
+    {
+        PrintMessageString(3683);
+        ConPuts(StdOut, L"\n");
+        HeapFree(GetProcessHeap(), 0, List);
+        return 0;
+    }
+    PrintMessageString(3670);
+    ConPuts(StdOut, L"\n");
+    for (Index = 0; Index < List->Count; Index++)
+        ConPrintf(StdOut, L"    %-16s%s\n", List->Entries[Index].Local, List->Entries[Index].Remote);
+    PrintMessageString(3671);
+    ConPuts(StdOut, L"\n");
+    if (!Yes && !Confirm(5284))
+    {
+        HeapFree(GetProcessHeap(), 0, List);
+        return -1;
+    }
+    for (Index = 0; Index < List->Count; Index++)
+    {
+        const USE_ENTRY *Entry = &List->Entries[Index];
+
+        Error = WNetCancelConnection2W(Entry->Local[0] != 0 ? Entry->Local : Entry->Remote, CONNECT_UPDATE_PROFILE, TRUE);
+        if (Error != NO_ERROR)
+            Result = Error;
+    }
+    HeapFree(GetProcessHeap(), 0, List);
+    return Finish(Result);
+}
+
+static INT Connect(PWSTR Local, PWSTR Remote, PWSTR Password, PWSTR User, BOOL Remember, BOOL SaveLogon)
+{
+    NETRESOURCEW Resource = { 0 };
+    WCHAR Typed[PWLEN + 1], Access[MAX_PATH];
+    DWORD Error, Result = 0, Size = ARRAYSIZE(Access), Flags = CONNECT_INTERACTIVE | CONNECT_COMMANDLINE;
+    BOOL AnyDrive = Local != NULL && wcscmp(Local, L"*") == 0;
+
+    if (Password != NULL && wcscmp(Password, L"*") == 0)
+    {
+        PrintMessageStringV(4357, Remote);
+        ReadFromConsole(Typed, ARRAYSIZE(Typed), FALSE);
+        ConPuts(StdOut, L"\n");
+        Password = Typed;
+    }
+    Resource.dwType = AnyDrive || Local != NULL ? RESOURCETYPE_DISK : RESOURCETYPE_ANY;
+    Resource.lpLocalName = AnyDrive ? NULL : Local;
+    Resource.lpRemoteName = Remote;
+    if (AnyDrive)
+        Flags |= CONNECT_REDIRECT;
+    if (Remember && Local != NULL)
+        Flags |= CONNECT_UPDATE_PROFILE;
+    if (SaveLogon)
+        Flags |= CONNECT_CMD_SAVECRED;
+    Error = WNetUseConnectionW(NULL, &Resource, Password, User, Flags, Access, &Size, &Result);
+    SecureZeroMemory(Typed, sizeof(Typed));
+    if (Error == NO_ERROR && AnyDrive)
+    {
+        PrintMessageStringV(3919, Access, Remote);
+        ConPuts(StdOut, L"\n");
+    }
+    return Finish(Error);
+}
+
+static BOOL IsDrive(PCWSTR Name)
+{
+    return iswalpha(Name[0]) && Name[1] == L':' && Name[2] == 0;
+}
+
+INT cmdUse(INT argc, WCHAR **argv)
+{
+    PWSTR Names[3] = { NULL }, Local = NULL, Remote, Password, User = NULL;
+    BOOL Delete = FALSE, Yes = FALSE, SaveLogon = FALSE, Remember = RememberConnections(), SetRemember = FALSE;
+    INT Count = 0, Index;
+    DWORD Error;
+
+    for (Index = 2; Index < argc; Index++)
+    {
+        PWSTR Argument = argv[Index];
+
+        if (Argument[0] != L'/')
         {
-            PrintMessageStringV(3952, L"DeviceName");
+            if (Count == ARRAYSIZE(Names))
+                return Syntax(NULL);
+            Names[Count++] = Argument;
+        }
+        else if (_wcsicmp(Argument, L"/?") == 0)
+            return Syntax(NULL);
+        else if (_wcsicmp(Argument, L"/help") == 0)
+        {
+            Syntax(NULL);
+            PrintNetMessage(MSG_USE_HELP);
             return 1;
         }
-        Status = EnumerateConnections(NULL);
-        if (Status == NO_ERROR)
-            PrintErrorMessage(ERROR_SUCCESS);
+        else if (_wcsicmp(Argument, L"/delete") == 0 || _wcsicmp(Argument, L"/d") == 0)
+            Delete = TRUE;
+        else if (_wcsicmp(Argument, L"/yes") == 0 || _wcsicmp(Argument, L"/y") == 0)
+            Yes = TRUE;
+        else if (_wcsicmp(Argument, L"/no") == 0 || _wcsicmp(Argument, L"/n") == 0)
+            Yes = FALSE;
+        else if (_wcsicmp(Argument, L"/savecred") == 0)
+            SaveLogon = TRUE;
+        else if (_wcsnicmp(Argument, L"/user:", 6) == 0)
+            User = Argument + 6;
+        else if (_wcsicmp(Argument, L"/persistent:yes") == 0 || _wcsicmp(Argument, L"/persistent:no") == 0)
+        {
+            Remember = _wcsicmp(Argument, L"/persistent:yes") == 0;
+            SetRemember = TRUE;
+        }
         else
-            PrintErrorMessage(Status);
-        return 0;
-    }
-
-    if (wcscmp(Positional[0], L"*") == 0)
-    {
-        if (Delete)
-            DeleteAll = TRUE;
-        else
-            Redirect = TRUE;
-    }
-    else if (ValidateDeviceName(Positional[0]))
-        Local = Positional[0];
-    else if (IsRemoteName(Positional[0]))
-        Remote = Positional[0];
-    else
-    {
-        PrintMessageStringV(3952, L"DeviceName");
-        return 1;
+            return Syntax(_wcsupr(Argument));
     }
 
     if (Delete)
     {
-        if (DeleteAll)
-        {
-            Status = DeleteAllConnections();
-        }
-        else
-        {
-            PWSTR Name = Local ? Local : Remote;
-
-            if (Name == NULL || PositionalCount != 1)
-            {
-                PrintMessageStringV(3952, L"DeviceName");
-                return 1;
-            }
-            Status = WNetCancelConnection2(Name, CONNECT_UPDATE_PROFILE, FALSE);
-        }
-        if (Status != NO_ERROR)
-            PrintErrorMessage(Status);
-        return Status;
+        if (Count != 1)
+            return Syntax(NULL);
+        if (wcscmp(Names[0], L"*") == 0)
+            return DisconnectAll(Yes);
+        return Disconnect(Names[0], Yes);
     }
-
-    /* the remote name */
-    if (Remote == NULL)
+    if (SetRemember)
     {
-        /* net use X: lists that letter's connection */
-        if (PositionalCount == 1 && Local != NULL)
-        {
-            Status = EnumerateConnections(Local);
-            if (Status == NO_ERROR)
-                PrintErrorMessage(ERROR_SUCCESS);
-            else
-                PrintErrorMessage(Status);
-            return 0;
-        }
-        if (PositionalCount >= 2 && IsRemoteName(Positional[1]))
-            Remote = Positional[1];
-        else
-        {
-            PrintMessageStringV(3952, L"Name");
-            return 1;
-        }
+        Error = SetRememberConnections(Remember);
+        if (Error != NO_ERROR || Count == 0)
+            return Finish(Error);
     }
-
-    /* the password: the positional after the remote name */
-    if ((Remote == Positional[0] && PositionalCount >= 2) || (Remote == Positional[1] && PositionalCount >= 3))
-        Password = Positional[Remote == Positional[0] ? 1 : 2];
-    if (Password != NULL && wcscmp(Password, USE_PASSWORD_PROMPT) == 0)
-    {
-        ReadFromConsole(Prompted, PWLEN + 1, FALSE);
-        ConPuts(StdOut, L"\n");
-        Password = Prompted;
-    }
-
-    /* a password without a remote name is a syntax error */
-    if (Password != NULL && Remote == NULL)
-    {
-        PrintMessageStringV(3952, L"Name");
-        return 1;
-    }
-
-    {
-        NETRESOURCE NetResource = { 0 };
-        WCHAR Access[256];
-        DWORD OutFlags = 0, Size = ARRAYSIZE(Access);
-
-        NetResource.dwType = RESOURCETYPE_DISK;
-        NetResource.lpLocalName = Local;
-        NetResource.lpRemoteName = Remote;
-        NetResource.lpComment = L"";
-        NetResource.lpProvider = NULL;
-
-        /* CONNECT_UPDATE_PROFILE makes mpr remember the connection under HKCU\Network\<letter>:
-         * it indexes the letter, so a device-less connection never carries it */
-        Status = WNetUseConnection(NULL, &NetResource, Password, UserName,
-                                   (Redirect ? CONNECT_REDIRECT : 0) |
-                                   ((Persist && Local != NULL) ? CONNECT_UPDATE_PROFILE : 0),
-                                   Access, &Size, &OutFlags);
-        if (Redirect && Status == NO_ERROR && (OutFlags & CONNECT_LOCALDRIVE))
-            PrintMessageStringV(3919, Remote, Access);
-        else if (Status != NO_ERROR)
-            PrintErrorMessage(Status);
-        else
-            PrintErrorMessage(ERROR_SUCCESS);   /* "The command completed successfully." */
-        return Status;
-    }
+    if (Count == 0)
+        return ListConnections();
+    if (IsDrive(Names[0]) || wcscmp(Names[0], L"*") == 0)
+        Local = _wcsupr(Names[0]);
+    if (Local != NULL && Count == 1)
+        return Local[0] == L'*' ? Syntax(NULL) : ShowConnection(Local);
+    Remote = Names[Local != NULL ? 1 : 0];
+    Password = Names[Local != NULL ? 2 : 1];
+    if (Local == NULL && Count == 3)
+        return Syntax(NULL);
+    if (SaveLogon && (Password != NULL || User != NULL))
+        return Finish(3510);
+    return Connect(Local, Remote, Password, User, Remember, SaveLogon);
 }
