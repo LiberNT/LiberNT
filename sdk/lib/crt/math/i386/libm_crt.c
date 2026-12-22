@@ -53,17 +53,22 @@ double __cdecl acos(double x)
 
 /* Dispatch on the exponent bits rather than a floating-point comparison:
    the invalid flag a quiet NaN picks up on the comparison path (review on
-   native i386) cannot raise through an integer test. The routing is
-   identical: magnitudes strictly below 2^63 evaluate through the x87
-   hardware, NaNs included since their exponent bits sit above every
-   finite magnitude. */
+   native i386) cannot raise through an integer test. Magnitudes strictly
+   below 2^63 evaluate through the x87 hardware, NaNs included since their
+   exponent bits sit above every finite magnitude. Infinities evaluate
+   through the hardware too (x393 oracle probe): raw fsin/fcos/fptan of an
+   infinite input returns the negative indefinite quiet NaN with the
+   invalid flag raised in every rounding mode, and the oracle CRT matches
+   that hardware behavior bit-for-bit, while the SSE2 composition the
+   fallback would take returns the same bits without ever raising the
+   flag. */
 static __inline int x87_trig_inrange(double x)
 {
     union { uint64_t i; double f; } bits;
     uint64_t mag;
     bits.f = x;
     mag = bits.i & 0x7fffffffffffffffULL;
-    return mag < 0x43e0000000000000ULL || mag > 0x7ff0000000000000ULL;
+    return mag < 0x43e0000000000000ULL || mag >= 0x7ff0000000000000ULL;
 }
 
 double __cdecl cos(double x)
