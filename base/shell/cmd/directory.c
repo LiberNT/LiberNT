@@ -1106,6 +1106,7 @@ RETURN_CODE WCMD_directory(WCHAR *args)
          /* FIXME: the volume header of a path of two backslashes is not printed */
          if ((drive[0] != L'\\' || drive[1] != L'\\') && !WCMD_print_volume_information(drive)) {
            return_code = ERROR_INVALID_PARAMETER;
+           WCMD_print_error ();
            goto exit;
          }
       }
