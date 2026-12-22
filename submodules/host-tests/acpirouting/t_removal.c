@@ -46,7 +46,7 @@ typedef struct
     struct { NTSTATUS Status; unsigned Information; } IoStatus;
     PBUS_DEVICE Child;
     IO_STACK_LOCATION Stack;
-    int Completed, PowerStarted;
+    int Completed, PowerStarted, Cancel;
 } IRP, *PIRP;
 
 unsigned int HostChecks, HostCheckFailures;
@@ -293,6 +293,16 @@ TestPower(void)
         Status = LbpDispatch(&Child, &Set);
         HOST_CHECK(Status == STATUS_SUCCESS && Set.Completed && Set.PowerStarted);
         HOST_CHECK(Set.IoStatus.Status == Status && Child.PowerCalls == Calls + 1 && Child.CurrentState == State);
+    }
+    for (int Cancel = 0; Cancel <= 1; ++Cancel)
+    {
+        IRP Wake = {.Child = &Child, .Stack = {.MajorFunction = IRP_MJ_POWER, .MinorFunction = IRP_MN_WAIT_WAKE}};
+        Wake.Cancel = Cancel;
+        Wake.IoStatus.Status = STATUS_SUCCESS;
+        Status = LbpDispatch(&Child, &Wake);
+        HOST_CHECK(Status == (Cancel ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED));
+        HOST_CHECK(Wake.IoStatus.Status == Status && Wake.Completed && Wake.PowerStarted);
+        HOST_CHECK(!Child.RemoveLock && Child.PowerCalls == 4 && Child.CurrentState == PowerDeviceD0);
     }
     HOST_CHECK(FirmwareCalls == 4);
     FirmwareStatus = STATUS_ACPI_INVALID_DATA;

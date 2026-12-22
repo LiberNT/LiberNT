@@ -684,7 +684,10 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
             if (NT_SUCCESS(Status))
                 PoSetPowerState(Object, DevicePowerState, Stack->Parameters.Power.State);
         }
-        if (Stack->MinorFunction != IRP_MN_SET_POWER && Stack->MinorFunction != IRP_MN_QUERY_POWER)
+        /* Neither bus advertises a wake source in DEVICE_CAPABILITIES. */
+        if (!Forward && Stack->MinorFunction == IRP_MN_WAIT_WAKE)
+            Status = Irp->Cancel ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED;
+        else if (Stack->MinorFunction != IRP_MN_SET_POWER && Stack->MinorFunction != IRP_MN_QUERY_POWER)
             Status = Irp->IoStatus.Status;
     }
     else if (Stack->MajorFunction == IRP_MJ_DEVICE_CONTROL || Stack->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL)
