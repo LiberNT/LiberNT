@@ -51,6 +51,7 @@ public:
     IDXGIAdapter *adapter = NULL;
     LUID luid = {};
     D3DKMT_HANDLE km_adapter = 0;
+    LUID render_luid = {};
     D3DKMT_HANDLE km_device = 0;
     HANDLE runtime_device = NULL;
     HMODULE umd = NULL;
@@ -92,7 +93,6 @@ public:
     SRWLOCK video_lock = SRWLOCK_INIT;
     bool video_checked = false;
     UINT video_version = 0;
-    bool video_decode_engine = false;
     D3D12DDI_DEVICE_FUNCS_VIDEO_0082_0 video_functions = {};
     D3D12DDI_COMMAND_QUEUE_FUNCS_VIDEO_0020 video_queue_functions = {};
     D3D12DDI_COMMAND_LIST_FUNCS_VIDEO_DECODE_0094 decode_list_functions = {};

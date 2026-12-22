@@ -20,6 +20,7 @@ typedef struct _K32_PROCESS_MITIGATION_INFORMATION
 } K32_PROCESS_MITIGATION_INFORMATION;
 
 #define K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY ((PROCESS_MITIGATION_POLICY)14)
+#define K32_PROCESS_REDIRECTION_TRUST_POLICY ((PROCESS_MITIGATION_POLICY)16)
 
 /* AMD64 supports both CFG creation policy bits, including export suppression. */
 #ifdef _M_AMD64
@@ -75,7 +76,8 @@ GetProcessMitigationPolicy(
     BOOL Permanent;
 #endif
 
-    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY || !lpBuffer)
+    if (((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY &&
+         MitigationPolicy != K32_PROCESS_REDIRECTION_TRUST_POLICY) || !lpBuffer)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -121,7 +123,8 @@ GetProcessMitigationPolicy(
         MitigationPolicy == ProcessImageLoadPolicy ||
         MitigationPolicy == ProcessSystemCallFilterPolicy ||
         MitigationPolicy == ProcessPayloadRestrictionPolicy ||
-        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
+        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY ||
+        MitigationPolicy == K32_PROCESS_REDIRECTION_TRUST_POLICY)
     {
         K32_PROCESS_MITIGATION_INFORMATION Information = {MitigationPolicy, 0};
         NTSTATUS Status;
@@ -172,7 +175,8 @@ SetProcessMitigationPolicy(
 {
     PK32_PROCESS_MITIGATION_DEP_POLICY DepPolicy;
 
-    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
+    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY &&
+        MitigationPolicy != K32_PROCESS_REDIRECTION_TRUST_POLICY)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -190,7 +194,8 @@ SetProcessMitigationPolicy(
         MitigationPolicy == ProcessImageLoadPolicy ||
         MitigationPolicy == ProcessSystemCallFilterPolicy ||
         MitigationPolicy == ProcessPayloadRestrictionPolicy ||
-        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
+        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY ||
+        MitigationPolicy == K32_PROCESS_REDIRECTION_TRUST_POLICY)
     {
         K32_PROCESS_MITIGATION_INFORMATION Information = {MitigationPolicy, 0};
         NTSTATUS Status;

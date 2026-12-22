@@ -114,6 +114,7 @@ BOOL d3d12_runtime_valid_node_mask(const struct d3d12_runtime *runtime, UINT mas
 BOOL d3d12_runtime_existing_nodes(const struct d3d12_runtime *runtime, UINT mask);
 UINT d3d12_runtime_creation_node_mask(UINT mask);
 void d3d12_runtime_remove_device(const struct d3d12_runtime *runtime, HRESULT reason);
+BOOL d3d12_runtime_device_removed(const struct d3d12_runtime *runtime);
 
 BOOL d3d12_runtime_valid_feature_level(D3D_FEATURE_LEVEL level);
 HRESULT d3d12_runtime_feature_levels(D3D12_FEATURE_DATA_FEATURE_LEVELS *data, D3D_FEATURE_LEVEL device_level);

@@ -153,6 +153,7 @@ static BOOL Init(BORDER_TEST *Test)
 
 /* Set when the test runs on the software adapter of Windows. */
 static BOOL Unclamped;
+static BOOL Software;
 
 static float Border(const BORDER_FORMAT *Format, const float *Color, UINT Channel)
 {
@@ -170,6 +171,35 @@ static float Border(const BORDER_FORMAT *Format, const float *Color, UINT Channe
 static BOOL Close(const BORDER_FORMAT *Format, float Value, float Wanted)
 {
     return fabsf(Value - Wanted) <= (Format->Kind >= KIND_FLOAT ? max(fabsf(Wanted) / 1024, 1.0f / 1024) : 0.55f / 255);
+}
+
+static double Precision(const BORDER_FORMAT *Format, UINT Channel)
+{
+    if (Format->Format == DXGI_FORMAT_R10G10B10A2_UNORM && Channel == 3)
+        return 0.55 / 3;
+    if (Format->Format == DXGI_FORMAT_B5G5R5A1_UNORM && Channel == 3)
+        return 0.55;
+    if (Format->Format == DXGI_FORMAT_B4G4R4A4_UNORM)
+        return 0.55 / 15;
+    if (Format->Format == DXGI_FORMAT_B5G6R5_UNORM || Format->Format == DXGI_FORMAT_B5G5R5A1_UNORM)
+        return 0.55 / 31;
+    return 0.55 / (Format->Kind == KIND_SNORM ? 127 : 255);
+}
+
+/* Hardware snaps the colour to the precision of the format, clamps it to the 16-bit floats or to the range of the format, and may keep a sign or a channel the format lacks. */
+static BOOL HardwareClose(const BORDER_FORMAT *Format, UINT Channel, float Value, float Color, float Wanted, float Other)
+{
+    const float Kept = max(-65504.0f, min(Color, 65504.0f));
+    const float Choices[] = { Wanted, max(-65504.0f, min(Wanted, 65504.0f)), Kept };
+
+    for (UINT Index = 0; Index < (Format->Kind >= KIND_FLOAT ? ARRAYSIZE(Choices) : 1); Index++)
+    {
+        const double Choice = Other < 0 ? Choices[Index] : (Choices[Index] + Other) / 2;
+
+        if (fabs(Value - Choice) <= (Format->Kind >= KIND_FLOAT ? max(fabs(Choice) / 60, 1.0 / 60) : Precision(Format, Channel)))
+            return TRUE;
+    }
+    return FALSE;
 }
 
 static void Check(BORDER_TEST *Test, const BORDER_FORMAT *Format)
@@ -213,6 +243,16 @@ static void Check(BORDER_TEST *Test, const BORDER_FORMAT *Format)
             const float(*Value)[4] = (const float(*)[4])Map.pData;
             const float Wanted = Border(Format, Colors[Color], Channel), Half = (Value[0][Channel] + Wanted) / 2;
 
+            if (!Software)
+            {
+                const float Raw = Colors[Color][Channel];
+
+                ok(HardwareClose(Format, Channel, Value[1][Channel], Raw, Wanted, -1), "format %u, colour %u, channel %u: %g, expected %g\n", Format->Format, Color, Channel, Value[1][Channel], Wanted);
+                ok(HardwareClose(Format, Channel, Value[2][Channel], Raw, Wanted, Value[0][Channel]), "format %u, colour %u, channel %u: edge %g, expected %g\n", Format->Format, Color, Channel, Value[2][Channel], Half);
+                ok(HardwareClose(Format, Channel, Value[3 + Channel][0], Raw, Wanted, -1) && HardwareClose(Format, Channel, Value[3 + Channel][3], Raw, Wanted, -1), "format %u, colour %u, channel %u: gathered %g %g, expected %g\n",
+                   Format->Format, Color, Channel, Value[3 + Channel][0], Value[3 + Channel][3], Wanted);
+                continue;
+            }
             ok(Close(Format, Value[1][Channel], Wanted), "format %u, colour %u, channel %u: %g, expected %g\n", Format->Format, Color, Channel, Value[1][Channel], Wanted);
             ok(Close(Format, Value[2][Channel], Half), "format %u, colour %u, channel %u: edge %g, expected %g\n", Format->Format, Color, Channel, Value[2][Channel], Half);
             ok(Close(Format, Value[3 + Channel][0], Wanted) && Close(Format, Value[3 + Channel][3], Wanted), "format %u, colour %u, channel %u: gathered %g %g, expected %g\n", Format->Format, Color, Channel,
@@ -231,7 +271,8 @@ START_TEST(border_colors)
 
     if (Init(&Test))
     {
-        Unclamped = !is_reactos() && IsSoftwareDevice(Test.Device);
+        Software = IsSoftwareDevice(Test.Device);
+        Unclamped = !is_reactos() && Software;
         for (UINT Index = 0; Index < ARRAYSIZE(Formats); Index++)
             Check(&Test, &Formats[Index]);
         ok(Test.Device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Test.Device->GetDeviceRemovedReason());

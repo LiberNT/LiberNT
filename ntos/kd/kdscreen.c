@@ -65,6 +65,10 @@ static CHAR KdpScreenRow[KDP_SCREEN_ROW_SIZE + 2] = "\r";
 static ULONG KdpScreenRowLength;
 static ULONG KdpScreenColumns;
 
+/* The part of the screen the console was laid out on */
+static ULONG KdpScreenWidth;
+static ULONG KdpScreenHeight;
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -119,6 +123,13 @@ KdpScreenSetConsole(
 
     /* FIXME: rows wider than KDP_SCREEN_ROW_SIZE or of unknown width are not tracked, so a backspace erases nothing there */
     KdpScreenColumns = (Columns <= KDP_SCREEN_ROW_SIZE) ? Columns : 0;
+
+    /* The display driver may show less of the screen than the console was laid out for */
+    if ((Width != KdpScreenWidth) || (Height != KdpScreenHeight))
+        Clear = TRUE;
+
+    KdpScreenWidth = Width;
+    KdpScreenHeight = Height;
 
     if (Clear)
     {

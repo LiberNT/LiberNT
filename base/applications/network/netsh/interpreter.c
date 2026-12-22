@@ -1,8 +1,9 @@
 /*
- * PROJECT:    ReactOS NetSh
- * LICENSE:    GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:    Network Shell command interpreter
- * COPYRIGHT:  Copyright 2023 Eric Kohl <eric.kohl@reactos.org>
+ * PROJECT:     LiberNT Network Shell
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Command interpreter of netsh.exe
+ * COPYRIGHT:   Copyright 2023 Eric Kohl <eric.kohl@reactos.org>
+ *              Copyright 2026 LiberNT
  */
 
 /* INCLUDES *******************************************************************/
@@ -232,6 +233,12 @@ InterpretCommand(
                             PrintCommandHelp(pTempContext, pGroup, pCommand);
                             dwError = ERROR_SUPPRESS_OUTPUT;
                         }
+                        else if (dwError == ERROR_INVALID_SYNTAX)
+                        {
+                            PrintError(NULL, ERROR_INVALID_SYNTAX);
+                            PrintCommandHelp(pTempContext, pGroup, pCommand);
+                            dwError = ERROR_SUCCESS;
+                        }
                     }
                     else
                     {
@@ -395,6 +402,8 @@ InterpretArguments(
         {
             PrintError(NULL, ERROR_NOT_ENOUGH_MEMORY);
         }
+        if (Error != ERROR_CMD_NOT_FOUND)
+            ConPuts(StdOut, L"\n");
     }
     return Error;
 }

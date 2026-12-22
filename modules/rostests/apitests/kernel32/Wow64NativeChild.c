@@ -138,10 +138,144 @@ static void TestNativeChild(PCWSTR Directory, PCWSTR Program, PCWSTR Expected)
     }
     TestMemory64(ProcessInfo.hProcess);
 
-    TerminateProcess(ProcessInfo.hProcess, 1);
-    WaitForSingleObject(ProcessInfo.hProcess, INFINITE);
+    ok(TerminateProcess(ProcessInfo.hProcess, 1), "TerminateProcess failed with %lu\n", GetLastError());
+    ok(WaitForSingleObject(ProcessInfo.hProcess, 30000) == WAIT_OBJECT_0, "the suspended child did not end\n");
     CloseHandle(ProcessInfo.hThread);
     CloseHandle(ProcessInfo.hProcess);
+}
+
+static BOOL HasConsole(VOID)
+{
+    HANDLE Output;
+    DWORD Mode;
+    BOOL Result;
+
+    Output = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (Output == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Result = GetConsoleMode(Output, &Mode);
+    CloseHandle(Output);
+    return Result;
+}
+
+static DWORD RunChild(PCWSTR Program, PCWSTR Arguments, DWORD CreationFlags, BOOL InheritHandles, STARTUPINFOW *StartupInfo, BOOL *Ended)
+{
+    STARTUPINFOW Default = { sizeof(Default) };
+    PROCESS_INFORMATION ProcessInfo;
+    WCHAR CommandLine[MAX_PATH + 64];
+    DWORD ExitCode = 0xdeadbeef;
+
+    if (Ended)
+        *Ended = FALSE;
+    StringCchPrintfW(CommandLine, RTL_NUMBER_OF(CommandLine), L"\"%s\" %s", Program, Arguments);
+    if (!CreateProcessW(Program, CommandLine, NULL, NULL, InheritHandles, CreationFlags, NULL, NULL,
+                        StartupInfo ? StartupInfo : &Default, &ProcessInfo))
+    {
+        ok(FALSE, "CreateProcessW(%ls) failed with %lu\n", Program, GetLastError());
+        return ExitCode;
+    }
+    if (WaitForSingleObject(ProcessInfo.hProcess, 30000) != WAIT_OBJECT_0)
+    {
+        ok(FALSE, "%ls %ls did not end\n", Program, Arguments);
+        ok(TerminateProcess(ProcessInfo.hProcess, 1), "TerminateProcess failed with %lu\n", GetLastError());
+        if (WaitForSingleObject(ProcessInfo.hProcess, 30000) == WAIT_OBJECT_0)
+        {
+            if (Ended)
+                *Ended = TRUE;
+        }
+        else
+        {
+            ok(FALSE, "the terminated child did not end\n");
+        }
+        CloseHandle(ProcessInfo.hThread);
+        CloseHandle(ProcessInfo.hProcess);
+        return ExitCode;
+    }
+    if (Ended)
+        *Ended = TRUE;
+    ok(GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode), "GetExitCodeProcess failed with %lu\n", GetLastError());
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+    return ExitCode;
+}
+
+static void TestConsoleChild(PCWSTR Program, PCWSTR Kind)
+{
+    static const struct
+    {
+        DWORD Flags;
+        DWORD ExitCode;
+    } Cases[] =
+    {
+        { 0, 0 },
+        { CREATE_NEW_CONSOLE, 0 },
+        { CREATE_NO_WINDOW, 0 },
+        { DETACHED_PROCESS, 1 },
+    };
+    ULONG Index;
+    DWORD ExitCode;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        ExitCode = RunChild(Program, L"/c \"type nul > CONOUT$\"", Cases[Index].Flags, FALSE, NULL, NULL);
+        ok(ExitCode == Cases[Index].ExitCode, "The %ls child with flags 0x%lx opened its console output with exit code %lu, expected %lu\n",
+           Kind, Cases[Index].Flags, ExitCode, Cases[Index].ExitCode);
+    }
+}
+
+static void ReadPipe(HANDLE Pipe, char *Text, DWORD Size)
+{
+    DWORD Got, Total = 0;
+
+    while (Total + 1 < Size && ReadFile(Pipe, Text + Total, Size - 1 - Total, &Got, NULL) && Got)
+        Total += Got;
+    Text[Total] = 0;
+}
+
+static void TestStdHandles(PCWSTR Program, PCWSTR Kind)
+{
+    SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    HANDLE ReadEnd, WriteEnd, Saved;
+    char Text[64];
+    DWORD ExitCode;
+    ULONG Pass;
+    BOOL Ended;
+
+    for (Pass = 0; Pass < 3; Pass++)
+    {
+        if (!CreatePipe(&ReadEnd, &WriteEnd, &Inherit, 0))
+        {
+            ok(FALSE, "CreatePipe failed with %lu\n", GetLastError());
+            return;
+        }
+        SetHandleInformation(ReadEnd, HANDLE_FLAG_INHERIT, 0);
+        Saved = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (Pass == 0)
+        {
+            StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            StartupInfo.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+            StartupInfo.hStdOutput = WriteEnd;
+            StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+            ExitCode = RunChild(Program, L"/c echo hi", 0, TRUE, &StartupInfo, &Ended);
+        }
+        else
+        {
+            ok(SetStdHandle(STD_OUTPUT_HANDLE, WriteEnd), "SetStdHandle failed with %lu\n", GetLastError());
+            ExitCode = RunChild(Program, L"/c echo hi", 0, Pass == 1, NULL, &Ended);
+            SetStdHandle(STD_OUTPUT_HANDLE, Saved);
+        }
+        CloseHandle(WriteEnd);
+        if (!Ended)
+        {
+            CloseHandle(ReadEnd);
+            continue;
+        }
+        ReadPipe(ReadEnd, Text, sizeof(Text));
+        CloseHandle(ReadEnd);
+        ok(ExitCode == 0, "The %ls child of pass %lu exited with %lu\n", Kind, Pass, ExitCode);
+        ok(!strcmp(Text, "hi\r\n"), "The %ls child of pass %lu wrote '%s' to the pipe\n", Kind, Pass, Text);
+    }
 }
 
 #endif
@@ -151,6 +285,7 @@ START_TEST(Wow64NativeChild)
 #ifndef _WIN64
     WCHAR Windows[MAX_PATH], System[MAX_PATH], Wow64Dir[MAX_PATH];
     WCHAR Native[MAX_PATH], Directory[MAX_PATH], Program[MAX_PATH], Expected[MAX_PATH];
+    WCHAR Wow64Cmd[MAX_PATH];
     HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll");
     BOOL Wow64 = FALSE;
 
@@ -179,6 +314,19 @@ START_TEST(Wow64NativeChild)
     StringCchPrintfW(Directory, RTL_NUMBER_OF(Directory), L"%s\\Wow64NativeChild", System);
     StringCchPrintfW(Program, RTL_NUMBER_OF(Program), L"%s\\Wow64NativeChild\\cmd.exe", System);
     StringCchPrintfW(Expected, RTL_NUMBER_OF(Expected), L"%s\\Wow64NativeChild\\cmd.exe", Wow64Dir);
+
+    StringCchPrintfW(Wow64Cmd, RTL_NUMBER_OF(Wow64Cmd), L"%s\\cmd.exe", System);
+    if (HasConsole())
+    {
+        TestConsoleChild(Native, L"64-bit");
+        TestConsoleChild(Wow64Cmd, L"32-bit");
+    }
+    else
+    {
+        skip("The test process has no console\n");
+    }
+    TestStdHandles(Native, L"64-bit");
+    TestStdHandles(Wow64Cmd, L"32-bit");
 
     /* The directory and the copy of the native cmd.exe exist only under SysWOW64 */
     CreateDirectoryW(Directory, NULL);

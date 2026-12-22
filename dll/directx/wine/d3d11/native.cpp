@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include "native_wddm20.h"
 #include "nativeerror.h"
+#include "nativeadapter.h"
 #include "nativeremoved.h"
 #include "../d3d12/native12_shared.h"
 #include "../dxgi/swapchain_rules.h"
@@ -272,6 +273,8 @@ public:
     IDXGIAdapter *adapter = NULL;
     D3DKMT_HANDLE km_adapter = 0;
     D3DKMT_HANDLE km_device = 0;
+    D3DKMT_HANDLE removal_fence = 0;
+    const volatile UINT64 *removal_value = NULL;
     HANDLE runtime_device = NULL;
     HMODULE umd = NULL;
     HMODULE runtime = NULL;
@@ -304,6 +307,7 @@ public:
     bool software_render = false;
     bool null_render = false;
     LUID adapter_luid = {};
+    LUID display_luid = {};
     ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks = {};
     D3DDDI_DEVICECALLBACKS kernel_callbacks = {};
     D3D11DDI_CORELAYER_DEVICECALLBACKS core_callbacks = {};
@@ -408,7 +412,9 @@ public:
     void ReclaimRetired(bool all = false);
     HRESULT OpenSharedResourceData(D3DKMT_OPENRESOURCE &open, const NativeSharedResourceData &data, REFIID iid, void **out);
     void Unimplemented(const char *method) { FIXME("Native D3D11 %s is not implemented.\n", method); operation_error = E_NOTIMPL; }
-    void BeginCall() { operation_error = removed.Reason(); }
+    void BeginCall() { operation_error = FAILED(removed.Reason()) ? DXGI_ERROR_DEVICE_REMOVED : S_OK; }
+    void WatchRemoval();
+    bool Lost(bool pending);
     D3D11_CONSERVATIVE_RASTERIZATION_TIER ConservativeRasterizationTier() const
     {
         if (feature_level < D3D_FEATURE_LEVEL_11_1) return D3D11_CONSERVATIVE_RASTERIZATION_NOT_SUPPORTED;
@@ -2385,10 +2391,11 @@ static void APIENTRY NativeSetError(D3D10DDI_HRTCORELAYER layer, HRESULT error)
 {
     NativeDevice *device = static_cast<NativeDevice *>(layer.handle);
     error = NativeDriverErrorToApi(error);
-    device->operation_error = error;
     if (FAILED(error) && error != DXGI_ERROR_WAS_STILL_DRAWING)
         WARN("Native UMD reported error %#lx.\n", error);
     if (NativeRemovedState::IsRemoval(error)) device->removed.Set(error);
+    /* A lost device stays lost, whatever the driver reports afterwards. */
+    device->operation_error = FAILED(device->removed.Reason()) ? DXGI_ERROR_DEVICE_REMOVED : error;
 }
 
 static HRESULT APIENTRY NativeQueryAdapter2(HANDLE handle, const D3DDDICB_QUERYADAPTERINFO2 *args)
@@ -2683,10 +2690,13 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     }
     if (!null_render)
         software_render = !!d3d11_native_adapter_is_software_render(selected_adapter);
-    D3DKMT_OPENADAPTERFROMLUID open = {};
-    open.AdapterLuid = adapter_luid;
-    if (FAILED(hr = StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return hr;
-    km_adapter = open.hAdapter;
+    hr = NativeOpenRenderAdapter(&adapter_luid, &km_adapter);
+    if (FAILED(hr)) return hr;
+    if (!null_render && (adapter_luid.LowPart != desc.AdapterLuid.LowPart || adapter_luid.HighPart != desc.AdapterLuid.HighPart))
+    {
+        display_luid = desc.AdapterLuid;
+        software_render = true;
+    }
     PFND3D10DDI_OPENADAPTER open_adapter = NULL;
     D3DKMT_UMDFILENAMEINFO name = {};
     if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter, name.UmdFileName)))
@@ -2791,6 +2801,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     create.hAdapter = km_adapter;
     if (FAILED(hr = StatusToHresult(D3DKMTCreateDevice(&create)))) return hr;
     km_device = create.hDevice;
+    WatchRemoval();
     runtime = LoadLibraryW(L"d3dumdrt.dll");
     if (!runtime) return HRESULT_FROM_WIN32(GetLastError());
     typedef HRESULT (WINAPI *CreateCallbacks)(D3DKMT_HANDLE, D3DKMT_HANDLE, D3DDDI_DEVICECALLBACKS *, HANDLE *);
@@ -2976,6 +2987,11 @@ NativeDevice::~NativeDevice()
         if (FAILED(hr)) ERR("Native UMD retained runtime objects at device teardown: %#lx.\n", hr);
     }
     HeapFree(GetProcessHeap(), 0, driver_device_storage);
+    if (removal_fence)
+    {
+        D3DKMT_DESTROYSYNCHRONIZATIONOBJECT args = {removal_fence};
+        D3DKMTDestroySynchronizationObject(&args);
+    }
     if (km_device)
     {
         D3DKMT_DESTROYDEVICE args = {};
@@ -3164,6 +3180,27 @@ HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateData(REFGUID guid, UINT size, 
 HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateDataInterface(REFGUID guid, const IUnknown *object) { NativeLock guard(this); return private_data.Set(guid, sizeof(object), &object, const_cast<IUnknown *>(object)); }
 D3D_FEATURE_LEVEL STDMETHODCALLTYPE NativeDevice::GetFeatureLevel() { return feature_level; }
 UINT STDMETHODCALLTYPE NativeDevice::GetCreationFlags() { return flags; }
+/* The kernel signals the monitored fences of a lost device to the maximum value, so one read tells whether it is gone. */
+void NativeDevice::WatchRemoval()
+{
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 create = {};
+    create.hDevice = km_device;
+    create.Info.Type = D3DDDI_MONITORED_FENCE;
+    create.Info.Flags.NoGPUAccess = 1;
+    if (FAILED(StatusToHresult(D3DKMTCreateSynchronizationObject2(&create)))) return;
+    removal_fence = create.hSyncObject;
+    removal_value = static_cast<const volatile UINT64 *>(create.Info.MonitoredFence.FenceValueCPUVirtualAddress);
+}
+
+bool NativeDevice::Lost(bool pending)
+{
+    if (FAILED(removed.Reason())) return true;
+    /* An adapter without monitored fences is asked only while the caller has to wait. */
+    if (removal_value ? *removal_value != ~0ull : !pending) return false;
+    GetDeviceRemovedReason();
+    return FAILED(removed.Reason());
+}
+
 HRESULT STDMETHODCALLTYPE NativeDevice::GetDeviceRemovedReason()
 {
     NativeLock guard(this);
@@ -4525,7 +4562,8 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
     texture->handle.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     texture->mapped = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, mip_count * input->ArraySize));
     if (!texture->handle.pDrvPrivate || !texture->mapped) { texture->Release(); return E_OUTOFMEMORY; }
-    NativeSharedTextureData shared_data = {native_shared_texture_signature, 1, texture->desc};
+    NativeProjectedTextureData projected = {{native_shared_texture_signature, 1, texture->desc}, display_luid};
+    NativeSharedTextureData &shared_data = projected.texture;
     D3DKMT_CREATEALLOCATIONFLAGS allocation_flags = {};
     allocation_flags.CreateShared = !!(input->MiscFlags & (D3D11_RESOURCE_MISC_SHARED
             | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)) || (present && !primary);
@@ -4544,7 +4582,9 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
                 &shared_data.keyed_mutex, &shared_data.keyed_sync);
         if (FAILED(keyed_hr)) { texture->Release(); return keyed_hr; }
     }
-    HRESULT hr = register_resource(runtime_device, texture->runtime_handle.handle, allocation_flags, &shared_data, sizeof(shared_data));
+    bool expose_display = allocation_flags.CreateShared && !present && (display_luid.LowPart || display_luid.HighPart);
+    HRESULT hr = register_resource(runtime_device, texture->runtime_handle.handle, allocation_flags, &projected,
+            expose_display ? sizeof(projected) : sizeof(shared_data));
     if (FAILED(hr))
     {
         WARN("Failed to register native texture, hr %#lx.\n", hr);
@@ -4732,11 +4772,13 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
     }
     if (FAILED(hr)) return hr;
     if ((query.PrivateRuntimeDataSize != sizeof(NativeSharedTextureData)
+            && query.PrivateRuntimeDataSize != sizeof(NativeProjectedTextureData)
             && query.PrivateRuntimeDataSize != sizeof(NativeSharedResourceData)
             && query.PrivateRuntimeDataSize != sizeof(Native12SharedObjectData)
             && query.PrivateRuntimeDataSize != sizeof(DWM_DX_SHARED_SURFACE_INFO)) || !query.NumAllocations
             || query.NumAllocations > ~0u / sizeof(D3DDDI_OPENALLOCATIONINFO)) return DXGI_ERROR_UNSUPPORTED;
-    NativeSharedTextureData data = {};
+    NativeProjectedTextureData projected = {};
+    NativeSharedTextureData &data = projected.texture;
     NativeSharedResourceData resource_data = {};
     Native12SharedObjectData object12 = {};
     DWM_DX_SHARED_SURFACE_INFO composition_data = {};
@@ -4745,7 +4787,8 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
     open.hDevice = km_device;
     open.hGlobalShare = query.hGlobalShare;
     open.NumAllocations = query.NumAllocations;
-    open.pPrivateRuntimeData = query.PrivateRuntimeDataSize == sizeof(data) ? static_cast<void *>(&data)
+    open.pPrivateRuntimeData = query.PrivateRuntimeDataSize == sizeof(data) || query.PrivateRuntimeDataSize == sizeof(projected)
+            ? static_cast<void *>(&projected)
             : query.PrivateRuntimeDataSize == sizeof(resource_data) ? static_cast<void *>(&resource_data)
             : query.PrivateRuntimeDataSize == sizeof(object12) ? static_cast<void *>(&object12)
             : static_cast<void *>(&composition_data);
@@ -7037,6 +7080,7 @@ public:
             modern[i].SystemValue = static_cast<D3D10_SB_NAME>(entries[i].SystemValue);
             modern[i].Register = entries[i].Register;
             modern[i].Mask = entries[i].Mask;
+            modern[i].RegisterComponentType = static_cast<D3D10_SB_REGISTER_COMPONENT_TYPE>(ReadDword(entry + 12));
             modern[i].Stream = stream ? ReadDword(data + 8 + i * stride) : 0;
             modern[i].MinPrecision = static_cast<D3D11_SB_OPERAND_MIN_PRECISION>(stride == 32 ? ReadDword(entry + 24) : 0);
         }
@@ -7089,7 +7133,7 @@ public:
             if (modern[i].Stream != stream) continue;
             entries[kept] = entries[i];
             modern[kept] = modern[i];
-            modern[kept++].Stream = 0;
+            ++kept;
         }
         assert(kept <= count);
         signatures.NumOutputSignatureEntries = kept;
@@ -8227,6 +8271,7 @@ HRESULT STDMETHODCALLTYPE NativeContext::GetData(ID3D11Asynchronous *async, void
     bool pending = device->operation_error == DXGI_DDI_ERR_WASSTILLDRAWING || device->operation_error == DXGI_ERROR_WAS_STILL_DRAWING;
     if (!(flags & D3D11_ASYNC_GETDATA_DONOTFLUSH)) query->pending_polls = NATIVE_QUERY_FLUSH_REQUESTED;
     else if (pending && query->pending_polls < NATIVE_QUERY_POLLS_BEFORE_FLUSH) ++query->pending_polls;
+    if (!(flags & D3D11_ASYNC_GETDATA_DONOTFLUSH) && device->Lost(pending)) return DXGI_ERROR_DEVICE_REMOVED;
     return pending ? S_FALSE : device->operation_error;
 }
 
@@ -8802,7 +8847,7 @@ public:
         {
             IDXGIOutput *candidate = NULL;
             HRESULT hr = device->adapter->EnumOutputs(index, &candidate);
-            if (FAILED(hr)) return hr;
+            if (FAILED(hr)) return NativeOutputError(device->km_adapter, index, hr);
             DXGI_OUTPUT_DESC output_desc;
             hr = candidate->GetDesc(&output_desc);
             if (SUCCEEDED(hr) && output_desc.Monitor == monitor) { *out = candidate; return S_OK; }
@@ -9603,13 +9648,10 @@ HRESULT NativeSwapChain::PublishForeign(NativeTexture2D *texture)
         if (!get_surface || !update_surface) return DXGI_ERROR_UNSUPPORTED;
     }
     if (IsIconic(window)) return S_OK;
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
     UINT format = 0;
     HANDLE shared = NULL;
     ULONGLONG update = 0;
-    hr = get_surface(window, adapter_desc.AdapterLuid, NULL, 0, &format, &shared, &update);
+    HRESULT hr = get_surface(window, device->adapter_luid, NULL, 0, &format, &shared, &update);
     /* FIXME: DWM composes only visible windows of the presenting process; it drops frames for the others */
     if (hr == S_FALSE || hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
             || hr == HRESULT_FROM_WIN32(ERROR_NOT_READY)) return S_OK;
@@ -9678,6 +9720,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     exchange.Info.Height = desc.Height;
     exchange.Info.Format = format;
     exchange.Flags = DWM_DX_PUBLISH_RETAINED;
+    if (DxgiIsFlipEffect(desc.SwapEffect)) exchange.Flags |= DWM_DX_PUBLISH_FLIP;
     if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
         exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
     if (composition)

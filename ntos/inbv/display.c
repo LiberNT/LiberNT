@@ -30,6 +30,16 @@ static BOOLEAN InbvResetDisplayPending = FALSE;
 /* What a display driver asked us to call when it takes the display away */
 static INBV_RESET_DISPLAY_PARAMETERS InbvResetDisplayCallback = NULL;
 
+/* What puts the display driver's own picture back after a stop took the display from it */
+static PINBV_RESTORE_DISPLAY_ROUTINE InbvRestoreDisplayRoutine = NULL;
+
+/* The display was taken from whoever had it, and nobody has asked them to put their picture back yet */
+static LONG InbvDriverDisplayTaken = FALSE;
+
+/* How much of the physical screen the display write routine shows, from its top left corner; 0 is all of it */
+static ULONG InbvShownWidth = 0;
+static ULONG InbvShownHeight = 0;
+
 /* What somebody asked to look at every string before it is drawn */
 static INBV_DISPLAY_STRING_FILTER InbvDisplayFilter = NULL;
 
@@ -359,6 +369,9 @@ InbvAcquireDisplayOwnership(VOID)
     INBV_RESET_DISPLAY_PARAMETERS Callback = InbvResetDisplayCallback;
     VID_DISPLAY_INFO DisplayInfo;
 
+    if (InbvDisplayState == INBV_DISPLAY_STATE_LOST && !KeBugCheckActive)
+        InterlockedExchange(&InbvDriverDisplayTaken, TRUE);
+
     if (Callback != NULL && !KeBugCheckActive)
     {
         if (VidQueryDisplayInfo(&DisplayInfo))
@@ -418,6 +431,30 @@ InbvSetResetDisplayRoutine(
     ASSERT(InbvCheckDisplayOwnership() == DisplayOwned);
 
     InbvReleaseLock();
+}
+
+VOID
+NTAPI
+InbvSetRestoreDisplayRoutine(
+    _In_opt_ PINBV_RESTORE_DISPLAY_ROUTINE Routine)
+{
+    InterlockedExchangePointer((PVOID volatile *)&InbvRestoreDisplayRoutine, (PVOID)Routine);
+}
+
+/* The machine runs again after a stop: a driver that lost its display to the stop is asked to put its picture back */
+VOID
+NTAPI
+InbvRestoreDriverDisplay(VOID)
+{
+    PINBV_RESTORE_DISPLAY_ROUTINE Routine;
+
+    /* A crash keeps the display, and so does a stop that was not given it back */
+    if (KeBugCheckActive || InbvCheckDisplayOwnership()) return;
+
+    if (InterlockedExchange(&InbvDriverDisplayTaken, FALSE) == FALSE) return;
+
+    Routine = (PINBV_RESTORE_DISPLAY_ROUTINE)ReadPointerAcquire((PVOID volatile *)&InbvRestoreDisplayRoutine);
+    if (Routine != NULL) Routine();
 }
 
 VOID
@@ -504,8 +541,24 @@ InbvQueryDisplayInfo(
     _Out_ PVID_DISPLAY_INFO DisplayInfo)
 {
     if (!InbvBootDriverInstalled) return FALSE;
+    if (!VidQueryDisplayInfo(DisplayInfo)) return FALSE;
 
-    return VidQueryDisplayInfo(DisplayInfo);
+    /* TODO: a turned screen keeps its whole size, so an output smaller than it cuts text off */
+    if (InbvGopTransformValid && InbvGopTransform.Rotation != LoaderFramebufferRotationIdentity) return TRUE;
+
+    if (InbvShownWidth != 0 && InbvShownWidth < DisplayInfo->PhysicalWidth)
+    {
+        DisplayInfo->Width = (ULONG)((ULONGLONG)DisplayInfo->Width * InbvShownWidth / DisplayInfo->PhysicalWidth);
+        DisplayInfo->PhysicalWidth = InbvShownWidth;
+    }
+
+    if (InbvShownHeight != 0 && InbvShownHeight < DisplayInfo->PhysicalHeight)
+    {
+        DisplayInfo->Height = (ULONG)((ULONGLONG)DisplayInfo->Height * InbvShownHeight / DisplayInfo->PhysicalHeight);
+        DisplayInfo->PhysicalHeight = InbvShownHeight;
+    }
+
+    return TRUE;
 }
 
 /* Narrows the font so more of a line fits across the screen */
@@ -781,6 +834,43 @@ InbvQueryBgrtInfo(
     return TRUE;
 }
 
+static
+NTSTATUS
+InbvStartMemoryDisplay(
+    _In_opt_ PINBV_VIRTUAL_FRAME_BUFFER VirtualFrameBuffer)
+{
+    static LONG Started;
+    LONG WasStarted;
+    NTSTATUS Status;
+
+    if (VirtualFrameBuffer == NULL || InbvGopFrameBufferValid) return STATUS_NOT_IMPLEMENTED;
+    if (VirtualFrameBuffer->Buffer == NULL) return STATUS_INVALID_PARAMETER;
+    if (VirtualFrameBuffer->Size < VID_MEMORY_DISPLAY_SIZE) return STATUS_BUFFER_TOO_SMALL;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    WasStarted = InterlockedCompareExchange(&Started, 1, 0);
+    ASSERT((WasStarted == 0) || (WasStarted == 1));
+    if (WasStarted != 0) return STATUS_ALREADY_INITIALIZED;
+
+    Status = VidSetVirtualFrameBuffer(VirtualFrameBuffer->Buffer);
+    if (!NT_SUCCESS(Status))
+    {
+        WasStarted = InterlockedExchange(&Started, 0);
+        ASSERT(WasStarted == 1);
+        return Status;
+    }
+
+    InbvAcquireLock();
+    ASSERT(!InbvBootDriverInstalled);
+    ASSERT(InbvDisplayState == INBV_DISPLAY_STATE_LOST);
+    InbvBootDriverInstalled = TRUE;
+    InbvDisplayStringEnabled = TRUE;
+    InbvReleaseLock();
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 InbvSetVirtualFrameBuffer(
@@ -790,7 +880,7 @@ InbvSetVirtualFrameBuffer(
     PVOID Buffer = NULL;
     NTSTATUS Status;
 
-    if (!InbvBootDriverInstalled) return STATUS_DEVICE_NOT_READY;
+    if (!InbvBootDriverInstalled) return InbvStartMemoryDisplay(VirtualFrameBuffer);
 
     if (VirtualFrameBuffer != NULL)
     {
@@ -814,14 +904,23 @@ InbvSetVirtualFrameBuffer(
 NTSTATUS
 NTAPI
 InbvSetDisplayWriteRoutine(
-    _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine)
+    _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine,
+    _In_ ULONG ShownWidth,
+    _In_ ULONG ShownHeight)
 {
     NTSTATUS Status;
+
+    ASSERT((Routine != NULL) || (ShownWidth == 0 && ShownHeight == 0));
 
     if (!InbvBootDriverInstalled) return STATUS_DEVICE_NOT_READY;
 
     InbvAcquireLock();
     Status = VidSetDisplayWriteRoutine(Routine);
+    if (NT_SUCCESS(Status))
+    {
+        InbvShownWidth = ShownWidth;
+        InbvShownHeight = ShownHeight;
+    }
     InbvReleaseLock();
 
     return Status;

@@ -22,6 +22,12 @@
 
 #include "windef.h"
 #include "winbase.h"
+#ifdef __LIBERNT__
+#include "winternl.h"
+#include "in6addr.h"
+#include "inaddr.h"
+#include "ip2string.h"
+#endif
 #include "winnls.h"
 #define CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
 #define CERT_REVOCATION_PARA_HAS_EXTRA_FIELDS
@@ -3503,6 +3509,17 @@ static BOOL match_dns_to_subject_alt_name(const CERT_EXTENSION *ext,
      &subjectName, &size))
     {
         DWORD i;
+#ifdef __LIBERNT__
+        union { IN_ADDR v4; IN6_ADDR v6; } address;
+        const WCHAR *end;
+        DWORD address_size = 0;
+
+        /* An iPAddress alternative name contains the network-order bytes. */
+        if (!RtlIpv4StringToAddressW(server_name, TRUE, &end, &address.v4) && !*end)
+            address_size = sizeof(address.v4);
+        else if (!RtlIpv6StringToAddressW(server_name, &end, &address.v6) && !*end)
+            address_size = sizeof(address.v6);
+#endif
 
         /* RFC 5280 states that multiple instances of each name type may exist,
          * in section 4.2.1.6:
@@ -3513,6 +3530,16 @@ static BOOL match_dns_to_subject_alt_name(const CERT_EXTENSION *ext,
          */
         for (i = 0; !matches && i < subjectName->cAltEntry; i++)
         {
+#ifdef __LIBERNT__
+            const CERT_ALT_NAME_ENTRY *entry = &subjectName->rgAltEntry[i];
+
+            if (entry->dwAltNameChoice == CERT_ALT_NAME_IP_ADDRESS)
+            {
+                matches = address_size && entry->IPAddress.cbData == address_size &&
+                          !memcmp(entry->IPAddress.pbData, &address, address_size);
+                continue;
+            }
+#endif
             if (subjectName->rgAltEntry[i].dwAltNameChoice ==
              CERT_ALT_NAME_DNS_NAME)
             {

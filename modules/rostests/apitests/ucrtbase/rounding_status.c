@@ -141,6 +141,13 @@ START_TEST(rounding_status)
             int Error;
 
             SignalingNanResult(&Expected, &ExpectedStatus);
+#if defined(_M_IX86)
+            /* Measured on Windows 11 WoW64: loading a subnormal input into
+               the x87 register stack raises the denormal exception */
+            if ((Cases[Index].Input & 0x7ff0000000000000ULL) == 0 &&
+                (Cases[Index].Input & 0x000fffffffffffffULL) != 0)
+                ExpectedStatus |= _SW_DENORMAL;
+#endif
             memcpy(&Input, &Cases[Index].Input, sizeof(Input));
             errno = -1;
             _clearfp();
@@ -167,6 +174,11 @@ START_TEST(rounding_status)
             int Error;
 
             SignalingNanResultF(&Expected, &ExpectedStatus);
+#if defined(_M_IX86)
+            if ((CasesF[Index].Input & 0x7f800000U) == 0 &&
+                (CasesF[Index].Input & 0x007fffffU) != 0)
+                ExpectedStatus |= _SW_DENORMAL;
+#endif
             memcpy(&Input, &CasesF[Index].Input, sizeof(Input));
             errno = -1;
             _clearfp();
