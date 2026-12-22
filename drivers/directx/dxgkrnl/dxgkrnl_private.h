@@ -1403,6 +1403,8 @@ struct _DXGKRNL_ADAPTER
     /* Set when an OS-handled timed operation expires: the next TDR pass
      * resets the adapter whether or not a submission is stuck. */
     volatile LONG               TdrResetRequested;
+    /* The requested reset gives the display back after a debugger stop, so it is no GPU failure */
+    volatile LONG               TdrStopScreenReset;
     ULONG                       TdrLastObservedFence;
     ULONG                       TdrLastObservedNode;
     ULONG                       TdrLastObservedEngine;
@@ -1462,6 +1464,7 @@ struct _DXGKRNL_ADAPTER
      */
     D3DDDI_VIDEO_PRESENT_TARGET_ID CommittedTargetIds[DXGKP_MAX_COMMITTED_TARGETS];
     ULONG                       CommittedTargetCount;
+    BOOLEAN                     CommittedLinkFailed[DXGKP_MAX_COMMITTED_TARGETS];
 
     /* Multisampling methods the miniport assigned to each source of the
      * committed VidPN (pfnAssignMultisamplingMethodSet), for
@@ -4498,6 +4501,16 @@ DxgkDisplayDispatchPnp(
     _In_ PIRP           Irp,
     _Out_ PNTSTATUS     Status);
 
+VOID
+DxgkDisplaySetLinkFailed(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _In_ BOOLEAN Failed);
+
+VOID
+DxgkDisplayMarkLinksLost(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkDisplayCommitVidPn(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4518,6 +4531,10 @@ DxgkDisplayNotifyMonitorEvent(
 VOID
 DxgkDisplayNotifyDisplaysAdded(
     _In_ PDXGKRNL_ADAPTER DesktopAdapter);
+
+VOID
+DxgkDisplayRepaintDesktop(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
 DxgkDisplayWin32kProcessCleanup(
