@@ -143,6 +143,19 @@ TestSubstitute(VOID)
     CHECK(0, "", L"");
 }
 
+static VOID
+RemoveMappings(PCWSTR Name)
+{
+    WCHAR Target[2 * MAX_PATH];
+
+    while (QueryDosDeviceW(Name, Target, ARRAYSIZE(Target)))
+    {
+        if (!DefineDosDeviceW(DDD_REMOVE_DEFINITION, Name, NULL))
+            break;
+    }
+    ok(!QueryDosDeviceW(Name, Target, ARRAYSIZE(Target)), "%ls is still mapped\n", Name);
+}
+
 START_TEST(subst)
 {
     DWORD Result;
@@ -163,5 +176,7 @@ START_TEST(subst)
     ok(Result == 0, "The help returned %ld\n", Result);
     ok(OutputLength != 0, "There is no help\n");
 
+    RemoveMappings(Other);
+    RemoveMappings(Drive);
     DeleteTestFolder(Folder);
 }

@@ -3,6 +3,9 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Give a folder a drive letter
  * COPYRIGHT:   Copyright 2026 LiberNT
+ * PROGRAMMERS: Sam Arun Raj
+ *              Peter Hater
+ *              Hermes Belusca-Maito
  */
 
 #include <stdio.h>
