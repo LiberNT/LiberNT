@@ -613,6 +613,7 @@ typedef struct _DNS_IPV6_SERVERS
     DWORD Count;
     DWORD Capacity;
     ULONG InterfaceIndex;
+    BOOL Static;
 } DNS_IPV6_SERVERS, *PDNS_IPV6_SERVERS;
 
 static DNS_STATUS
@@ -754,11 +755,14 @@ AppendIpv6DnsServers(HKEY InterfaceKey, PVOID Context)
             NtStatus = RtlIpv6StringToAddressW(Current, &Terminator, &Address);
             *End = Saved;
 
-            if (NT_SUCCESS(NtStatus) && Terminator == End &&
-                AddIpv6DnsServer(Servers, &Address, Servers->InterfaceIndex) != ERROR_SUCCESS)
+            if (NT_SUCCESS(NtStatus) && Terminator == End)
             {
-                HeapFree(GetProcessHeap(), 0, Buffer);
-                return ERROR_NOT_ENOUGH_MEMORY;
+                if (AddIpv6DnsServer(Servers, &Address, Servers->InterfaceIndex) != ERROR_SUCCESS)
+                {
+                    HeapFree(GetProcessHeap(), 0, Buffer);
+                    return ERROR_NOT_ENOUGH_MEMORY;
+                }
+                Servers->Static = TRUE;
             }
 
             Current = End;
@@ -950,7 +954,7 @@ QueryDnsServerAddrArray(PCWSTR AdapterName, USHORT Family, PDNS_ADDR_ARRAY Outpu
 {
     DNS_IPV4_SERVERS Servers4 = {0};
     DNS_IPV6_SERVERS Servers6 = {0};
-    DWORD Required, Index, Total;
+    DWORD Required, Index, Total, Configured6 = 0;
     DNS_STATUS Status = ERROR_SUCCESS;
 
     if (!OutputLength)
@@ -969,8 +973,12 @@ QueryDnsServerAddrArray(PCWSTR AdapterName, USHORT Family, PDNS_ADDR_ARRAY Outpu
         Status = WalkInterfaceKeys(Tcpip6InterfacesPath, AdapterName, AppendIpv6DnsServers, &Servers6);
         if (Status == ERROR_FILE_NOT_FOUND)
             Status = ERROR_SUCCESS;
-        if (Status == ERROR_SUCCESS && (!(AdapterName && *AdapterName) || Servers6.InterfaceIndex))
+        Configured6 = Servers6.Count;
+        if (Status == ERROR_SUCCESS &&
+            (!(AdapterName && *AdapterName) || (Servers6.InterfaceIndex && !Servers6.Static)))
+        {
             AppendRouterAdvertisedDnsServers(&Servers6);
+        }
     }
     if (Status != ERROR_SUCCESS)
         goto Done;
@@ -989,20 +997,21 @@ QueryDnsServerAddrArray(PCWSTR AdapterName, USHORT Family, PDNS_ADDR_ARRAY Outpu
     Output->Family = Family;
     for (Index = 0; Index < Servers6.Count; ++Index)
     {
-        PSOCKADDR_IN6 Address = (PSOCKADDR_IN6)Output->AddrArray[Index].MaxSa;
+        DWORD Slot = Index < Configured6 ? Index : Servers4.Count + Index;
+        PSOCKADDR_IN6 Address = (PSOCKADDR_IN6)Output->AddrArray[Slot].MaxSa;
 
         Address->sin6_family = AF_INET6;
         Address->sin6_addr = Servers6.Addresses[Index];
         Address->sin6_scope_id = Servers6.ScopeIds[Index];
-        Output->AddrArray[Index].Data.DnsAddrUserDword[0] = sizeof(*Address);
+        Output->AddrArray[Slot].Data.DnsAddrUserDword[0] = sizeof(*Address);
     }
     for (Index = 0; Index < Servers4.Count; ++Index)
     {
-        PSOCKADDR_IN Address = (PSOCKADDR_IN)Output->AddrArray[Servers6.Count + Index].MaxSa;
+        PSOCKADDR_IN Address = (PSOCKADDR_IN)Output->AddrArray[Configured6 + Index].MaxSa;
 
         Address->sin_family = AF_INET;
         Address->sin_addr = Servers4.Addresses[Index];
-        Output->AddrArray[Servers6.Count + Index].Data.DnsAddrUserDword[0] = sizeof(*Address);
+        Output->AddrArray[Configured6 + Index].Data.DnsAddrUserDword[0] = sizeof(*Address);
     }
     *OutputLength = Required;
 

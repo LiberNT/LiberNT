@@ -8,6 +8,7 @@ list(APPEND SOURCE
     QueryName.c
     RecordNames.c
     ResolverCore.c
+    ServerOrder.c
     testlist.c)
 
 add_executable(dnsapi_apitest ${SOURCE})
