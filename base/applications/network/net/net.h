@@ -15,6 +15,7 @@
 #include <windef.h>
 #include <winbase.h>
 #include <winnls.h>
+#include <winreg.h>
 #include <wincon.h>
 #include <winsvc.h>
 #include <winnetwk.h>
@@ -28,6 +29,25 @@
 #include <net_msg.h>
 
 extern HMODULE hModuleNetMsg;
+
+typedef struct _USE_ENTRY
+{
+    WCHAR Local[16];
+    WCHAR Remote[MAX_PATH];
+    WCHAR Provider[64];
+    BOOL Connected;
+} USE_ENTRY, *PUSE_ENTRY;
+
+typedef struct _USE_LIST
+{
+    DWORD Count;
+    USE_ENTRY Entries[256];
+} USE_LIST, *PUSE_LIST;
+
+DWORD
+GetConnections(
+    PUSE_LIST *List,
+    BOOL Remembered);
 
 VOID
 PrintPaddedResourceString(

@@ -3528,28 +3528,28 @@ SymbolicName=MSG_VIEW_SYNTAX
 Severity=Success
 Facility=System
 Language=English
-NET VIEW ...
+NET VIEW [\\computername [/ALL]]
 .
 Language=Polish
-NET VIEW ...
+NET VIEW [\\computername [/ALL]]
 .
 Language=Romanian
-NET VIEW ...
+NET VIEW [\\computername [/ALL]]
 .
 Language=Russian
-NET VIEW ...
+NET VIEW [\\computername [/ALL]]
 .
 Language=Spanish
-NET VIEW ...
+NET VIEW [\\computername [/ALL]]
 .
 Language=Turkish
-NET VIEW ...
+NET VIEW [\\computername [/ALL]]
 .
 Language=Chinese
-NET VIEW ...
+NET VIEW [\\computername [/ALL]]
 .
 Language=Taiwanese
-NET VIEW ...
+NET VIEW [\\computername [/ALL]]
 .
 
 

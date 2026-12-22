@@ -136,70 +136,55 @@ PrintPaddedMessageString(
 }
 
 
+static
+VOID
+PrintErrorString(
+    HMODULE hModule,
+    DWORD dwMessage,
+    PWSTR pszInsert)
+{
+    PWSTR pBuffer = NULL;
+    PWSTR pInserts[2] = {pszInsert, NULL};
+
+    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER |
+                   (hModule != NULL ? FORMAT_MESSAGE_FROM_HMODULE : FORMAT_MESSAGE_FROM_SYSTEM) |
+                   (pszInsert != NULL ? FORMAT_MESSAGE_ARGUMENT_ARRAY : FORMAT_MESSAGE_IGNORE_INSERTS),
+                   hModule,
+                   dwMessage,
+                   LANG_USER_DEFAULT,
+                   (LPWSTR)&pBuffer,
+                   0,
+                   (va_list *)pInserts);
+    if (pBuffer)
+    {
+        ConPrintf(StdErr, L"%s\n", pBuffer);
+        LocalFree(pBuffer);
+    }
+}
+
 VOID
 PrintErrorMessage(
     DWORD dwError)
 {
     WCHAR szErrorBuffer[16];
-    PWSTR pBuffer;
-    PWSTR pErrorInserts[2] = {NULL, NULL};
 
+    if (dwError == ERROR_SUCCESS)
+    {
+        PrintMessageString(3500);
+        ConPuts(StdOut, L"\n");
+        return;
+    }
+
+    _swprintf(szErrorBuffer, L"%lu", dwError);
     if (dwError >= MIN_LANMAN_MESSAGE_ID && dwError <= MAX_LANMAN_MESSAGE_ID)
     {
-        FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_HMODULE |
-                       FORMAT_MESSAGE_IGNORE_INSERTS,
-                       hModuleNetMsg,
-                       dwError,
-                       LANG_USER_DEFAULT,
-                       (LPWSTR)&pBuffer,
-                       0,
-                       NULL);
-        if (pBuffer)
-        {
-            ConPrintf(StdErr, L"%s\n", pBuffer);
-            LocalFree(pBuffer);
-            pBuffer = NULL;
-        }
+        PrintErrorString(hModuleNetMsg, dwError, NULL);
+        PrintErrorString(hModuleNetMsg, 3514, szErrorBuffer);
     }
     else
     {
-        FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
-                       FORMAT_MESSAGE_IGNORE_INSERTS,
-                       NULL,
-                       dwError,
-                       LANG_USER_DEFAULT,
-                       (LPWSTR)&pBuffer,
-                       0,
-                       NULL);
-        if (pBuffer)
-        {
-            ConPrintf(StdErr, L"%s\n", pBuffer);
-            LocalFree(pBuffer);
-            pBuffer = NULL;
-        }
-    }
-
-    if (dwError != ERROR_SUCCESS)
-    {
-        /* Format insert for the 3514 message */
-        _swprintf(szErrorBuffer, L"%lu", dwError);
-        pErrorInserts[0] = szErrorBuffer;
-
-        /* Format and print the 3514 message */
-        FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_HMODULE |
-                       FORMAT_MESSAGE_ARGUMENT_ARRAY,
-                       hModuleNetMsg,
-                       3514,
-                       LANG_USER_DEFAULT,
-                       (LPWSTR)&pBuffer,
-                       0,
-                       (va_list *)pErrorInserts);
-        if (pBuffer)
-        {
-            ConPrintf(StdErr, L"%s\n", pBuffer);
-            LocalFree(pBuffer);
-            pBuffer = NULL;
-        }
+        PrintErrorString(hModuleNetMsg, 3502, szErrorBuffer);
+        PrintErrorString(NULL, dwError, NULL);
     }
 }
 
