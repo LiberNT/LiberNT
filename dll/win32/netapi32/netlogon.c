@@ -13,6 +13,7 @@
 #include <rpc.h>
 #include <dsrole.h>
 #include <dsgetdc.h>
+#include "dclocator.h"
 #include "netlogon_c.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(netapi32);
@@ -1170,9 +1171,8 @@ DsGetDcNameWithAccountW(
     }
     RpcEndExcept;
 
-    /* FIXME: no domain controller locator runs outside the netlogon service: every domain is reported missing */
-    if (status == RPC_S_SERVER_UNAVAILABLE && ComputerName == NULL)
-        status = ERROR_NO_SUCH_DOMAIN;
+    if (status == RPC_S_SERVER_UNAVAILABLE && NETAPI_IsLocalComputer(ComputerName))
+        status = LocateDomainController(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
 
     return status;
 }
