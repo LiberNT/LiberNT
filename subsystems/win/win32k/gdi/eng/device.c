@@ -1147,12 +1147,15 @@ EngpGraphicsDeviceRemoved(
 
 BOOL
 EngpDisplayLostMonitor(
-    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_opt_ PBOOL pbRemoved)
 {
     ULONG ulMonitor = 1;
     BOOL bAnswered = FALSE;
     BOOL bRemoved = EngpGraphicsDeviceRemoved(pGraphicsDevice);
 
+    if (pbRemoved)
+        *pbRemoved = bRemoved;
     if (!bRemoved && !EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) && !EngpHasVgaDriver(pGraphicsDevice))
     {
         bAnswered = EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor);
