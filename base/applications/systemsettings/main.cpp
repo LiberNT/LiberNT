@@ -5431,9 +5431,16 @@ ListSettingRows(LPCWSTR uri)
 {
     static const LPCWSTR Kinds[] = { L"Hero", L"Info", L"Navigate", L"Toggle", L"Choice",
                                      L"Slider", L"Button", L"Link", L"Text" };
+    std::wstring pageUri = uri ? uri : L"", param;
+    size_t query = pageUri.find(L'?');
+    if (query != std::wstring::npos)
+    {
+        param = pageUri.substr(query + 1);
+        pageUri.resize(query);
+    }
     DumpHost host;
-    PageBuilder page(&host, std::wstring(), false);
-    const PageInfo *info = SelfTestPage(uri);
+    PageBuilder page(&host, param, false);
+    const PageInfo *info = SelfTestPage(pageUri.c_str());
 
     if (!info)
         return 1;
@@ -5494,7 +5501,8 @@ DumpSettingRows(VOID)
     {
         PageBuilder page(&host, std::wstring(), false);
 
-        if (!pages[i].Build || pages[i].Id == PageId::BootEntry || !PageAvailable(&pages[i]))
+        if (!pages[i].Build || pages[i].Id == PageId::BootEntry || pages[i].Id == PageId::LanguageOptions ||
+            !PageAvailable(&pages[i]))
             continue;
         pages[i].Build(page);
         for (const SettingGroup &group : page.Groups)
