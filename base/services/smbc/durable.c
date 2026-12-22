@@ -62,6 +62,8 @@ SmbcOpenClaim(PSMBC_OPEN Open, DWORD TimeoutMs)
                    !SmbcOpensMayChange(Session, Open->Share, Open->Path);
     if (Open->Leased)
         Open->Data = SmbcHeldData(Session, Open->LeaseKey);
+    if (!(LeaseState & SMB2_LEASE_WRITE_CACHING))
+        return SmbcLocksSend(Open, TimeoutMs);
     return SMBC_STATUS_SUCCESS;
 }
 
@@ -126,6 +128,7 @@ SmbcLostKeep(PSMBC_SESSION Session)
 {
     PSMBC_HELD Held = Session->Held, Next;
 
+    SmbcOpensGiveUp(Session);
     Session->Held = NULL;
     Session->HeldCount = 0;
     for (; Held != NULL; Held = Next)

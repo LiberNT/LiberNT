@@ -71,9 +71,13 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
         RtlZeroMemory(&Cb, sizeof(Cb));
         Cb.Copy = &Reply;
         Cb.CopySize = sizeof(Reply);
-        Status = SmbcConnectionCommand(Open->Session,
-                                       smb2_cmd_write_async(Open->Session->Ctx, &Request, 0, SmbcConnectionCallback, &Cb),
-                                       &Cb, SmbcCommandBudget(Upcall), FALSE);
+        if (SmbcOpenWriteShared(Open, Request.offset, Params->Length))
+            Status = SmbcLocksSend(Open, SmbcCommandBudget(Upcall));
+        if (Status == SMBC_STATUS_SUCCESS)
+            Status = SmbcConnectionCommand(Open->Session,
+                                           smb2_cmd_write_async(Open->Session->Ctx, &Request, 0, SmbcConnectionCallback,
+                                                                &Cb),
+                                           &Cb, SmbcCommandBudget(Upcall), FALSE);
         SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
         if (Status == SMBC_STATUS_SUCCESS)
         {

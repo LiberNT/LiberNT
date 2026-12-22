@@ -518,7 +518,7 @@ SmbcAskCreate(PSMBC_SESSION Session, struct smb2_create_request *Request, const 
     if (More->CreateGuid != NULL)
         End = SmbcDurablePut(End, More, smb2_get_dialect(Session->Ctx) >= SMB2_VERSION_0300, &Last);
     memcpy(Wanted.Key, Cb->Lease.Key, sizeof(Wanted.Key));
-    Wanted.State = SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING;
+    Wanted.State = SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING | SMB2_LEASE_WRITE_CACHING;
     if (More->Lease)
         End = SmbcContextPut(End, "RqLs", &Wanted, sizeof(Wanted), &Last);
     if (Last != NULL)
@@ -640,6 +640,7 @@ SmbcReopenHeld(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, PSMBC_HE
     memcpy(Open->CreateGuid, Held->CreateGuid, sizeof(Open->CreateGuid));
     Open->Durable = Held->Durable;
     Open->Leased = TRUE;
+    Open->Alone = Held->Alone && !SmbcOpensOthers(Open);
     Open->Data = Held->Data != NULL || SmbcOpensMayChange(Session, Share, Path) ? Held->Data :
                  SmbcHeldData(Session, Open->LeaseKey);
     Open->Direct = (Params->CreateOptions & FILE_NO_INTERMEDIATE_BUFFERING) != 0;
@@ -721,12 +722,19 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
         return Status;
     if (_wcsicmp(Share, L"IPC$") == 0)
         return SmbcCreatePipe(Session, Params, Share, Path, TreeId, TimeoutMs, Result);
+    Generation = Session->Generation;
+    RtlZeroMemory(&Cb, sizeof(Cb));
+    SmbcLeaseKey(Session, Share, Path, Cb.Lease.Key);
+    Status = SmbcLocksYield(Session, Cb.Lease.Key, TimeoutMs);
+    if (Status == SMBC_STATUS_SUCCESS && Session->Generation != Generation)
+        Status = SMBC_STATUS_CONNECTION_DISCONNECTED;
+    if (Status != SMBC_STATUS_SUCCESS)
+        return Status;
     if (SmbcNamesMissing(Session, Share, Path, Params->CreateDisposition))
         return SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
     if (SmbcHeldTake(Session, Share, Path, Params, &Held))
         return SmbcReopenHeld(Session, Params, &Held, Share, Path, TimeoutMs, Result);
     SmbcHeldYield(Session, Share, Path, Params);
-    Generation = Session->Generation;
     if (smb2_select_tree_id(Session->Ctx, TreeId) != 0)
         return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
     /* here the path keeps the moment, which tells the versions of a file from each other */
@@ -743,11 +751,9 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
             return SMBC_STATUS_INSUFFICIENT_RESOURCES;
         }
     }
-    RtlZeroMemory(&Cb, sizeof(Cb));
     Cb.Link = Link;
     Cb.LinkCapacity = LinkCapacity;
     Cb.LinkStatus = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
-    SmbcLeaseKey(Session, Share, Path, Cb.Lease.Key);
     More.Security = (const UCHAR *)Upcall + Upcall->Data.Offset;
     More.SecurityLength = Upcall->Data.Length;
     More.Dfs = DfsName != NULL;
@@ -801,6 +807,7 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
                    (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING) &&
                    SmbcOnlyReads(Params) && !SmbcOpensMayChange(Session, Share, Path);
     Open->Durable = Cb.Durable && !Open->IsDirectory;
+    Open->Alone = (Cb.Lease.State & SMB2_LEASE_WRITE_CACHING) && !Open->IsDirectory && !SmbcOpensOthers(Open);
     memcpy(Open->CreateGuid, &CreateGuid, sizeof(Open->CreateGuid));
     Open->Direct = (Params->CreateOptions & FILE_NO_INTERMEDIATE_BUFFERING) != 0;
     /* the file may have been opened by others here while the server made up its mind */

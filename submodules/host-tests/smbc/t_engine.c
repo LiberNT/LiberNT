@@ -30,6 +30,7 @@ static PWSTR HostDuplicate(PCWSTR Text)
 #include "base/services/smbc/held.c"
 #include "base/services/smbc/data.c"
 #include "base/services/smbc/durable.c"
+#include "base/services/smbc/locks.c"
 #include "base/services/smbc/snapshot.c"
 #include "base/services/smbc/names.c"
 #include "base/services/smbc/connection.c"
@@ -62,6 +63,8 @@ struct smb2_pdu
     UCHAR CreateGuid[16];
     uint64_t Claimed;
     uint32_t Disposition;
+    ULONG LockCount;
+    struct smb2_lock_element Locks[66];
     smb2_command_cb Callback;
     void *Context;
 };
@@ -104,8 +107,10 @@ static uint8_t LeaseContext[56 + 32];
 /* a server that keeps the open files of a connection that was lost for the client that comes back (MS-SMB2 3.3.5.9.6,
  * 3.3.5.9.7, 3.3.5.9.10 and 3.3.5.9.12) */
 static BOOL Keeps;
-static struct { uint64_t Id, Volatile; UCHAR Guid[16], LeaseKey[16]; struct smb2_context *On; BOOL Used, Durable; } Kept[32];
-static ULONG Claims, Refused, OldFiles;
+static struct { uint64_t Id, Volatile; UCHAR Guid[16], LeaseKey[16]; struct smb2_context *On; BOOL Used, Durable; LONG Locks; } Kept[32];
+static ULONG Claims, Refused, OldFiles, Stopped;
+static ULONG LockRequests;
+static struct smb2_pdu Locking;         /* the last LOCK */
 
 /* the reply to a CREATE that a link stops, and to a control request */
 static struct smb2_error_reply LinkReply;
@@ -304,6 +309,14 @@ static int KeptCreate(struct smb2_context *Ctx, struct smb2_pdu *Pdu, struct smb
         Refused++;
         return (int)SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
     }
+    /* what Samba does when it is asked for a file with byte-range locks */
+    if (Claim && Kept[i].Locks != 0)
+    {
+        Stopped++;
+        return (int)SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    if (!Claim)
+        Kept[i].Locks = 0;
     Kept[i].Used = TRUE;
     Kept[i].On = Ctx;
     Kept[i].Volatile = NextFile++;
@@ -365,6 +378,8 @@ static BOOL Answer(struct smb2_context *Ctx)
         }
         else if (Pdu->Command == Close)
             Kept[File].Used = FALSE;
+        for (i = 0; File >= 0 && i < Pdu->LockCount; i++)
+            Kept[File].Locks += Pdu->Locks[i].flags & SMB2_LOCK_FLAG_UNLOCK ? -1 : 1;
     }
     EnterCriticalSection(&CONTAINING_RECORD(g_Sessions.Flink, SMBC_SESSION, Link)->Lock);
     switch (Pdu->Command)
@@ -618,7 +633,8 @@ int smb2_service_fd(struct smb2_context *Ctx, t_socket Fd, int Ready)
             if (strlen(Journal) < sizeof(Journal) - 100)
                 sprintf(Journal + strlen(Journal), "%s ", Queued->Command == Create ? Queued->Name :
                         Queued->Command == Close ? "-close" : Queued->Command == LeaseAnswer ? "-answer" :
-                        Queued->Command == Directory ? "-list" : "-other");
+                        Queued->Command == Directory ? "-list" : Queued->LockCount != 0 ? "-lock" :
+                        Queued->Command == Write ? "-write" : "-other");
         }
     return 0;
 }
@@ -802,7 +818,14 @@ struct smb2_pdu *smb2_cmd_set_info_async(struct smb2_context *Ctx, struct smb2_s
 struct smb2_pdu *smb2_cmd_lock_async(struct smb2_context *Ctx, struct smb2_lock_request *Request, smb2_command_cb Callback,
                                      void *Context)
 {
-    return Pdu(Ctx, Other, Request->file_id, Callback, Context);
+    struct smb2_pdu *New = Pdu(Ctx, Other, Request->file_id, Callback, Context);
+
+    HOST_CHECK(Request->lock_count != 0 && Request->lock_count <= ARRAYSIZE(New->Locks));
+    New->LockCount = Request->lock_count;
+    memcpy(New->Locks, Request->locks, Request->lock_count * sizeof(New->Locks[0]));
+    LockRequests++;
+    Locking = *New;
+    return New;
 }
 
 struct smb2_pdu *smb2_cmd_flush_async(struct smb2_context *Ctx, struct smb2_flush_request *Request,
@@ -983,7 +1006,7 @@ static void Start(void)
     Files = NULL;
     Keeps = FALSE;
     RtlZeroMemory(Kept, sizeof(Kept));
-    Claims = Refused = OldFiles = 0;
+    Claims = Refused = OldFiles = Stopped = LockRequests = 0;
     IsDfs = FALSE;
     ReferralLength = DfsNames = 0;
     Journal[0] = 0;
@@ -2239,7 +2262,7 @@ static void TestHeldBreak(void)
     Leases();
     Handle = Reader("f");
     memcpy(Key, Asked.LeaseKey, 16);
-    HOST_CHECK(Asked.LeaseState == 3);
+    HOST_CHECK(Asked.LeaseState == 7);
     ReadAndClose("F");
     HOST_CHECK(memcmp(Key, Asked.LeaseKey, 16) == 0);
     HOST_CHECK(Only()->HeldCount == 1);
@@ -3178,6 +3201,7 @@ static ULONG RunOthers(void)
 static void StopKeeping(void)
 {
     HOST_CHECK_MSG(OldFiles == 0, "%u commands named a file of the old connection", OldFiles);
+    HOST_CHECK_MSG(Stopped == 0, "a file was asked for that the server cannot give back");
     if (Only()->Connected)
     {
         EnterCriticalSection(&Only()->Lock);
@@ -3277,6 +3301,7 @@ static VOID LoseClaim(VOID) { DropAll("out again"); }
 /* what was on its way when the connection was lost is asked again, if asking twice does no harm */
 static void TestLostOnTheWay(void)
 {
+    ULONGLONG Locked;
     ULONG Done;
 
     Keeping();
@@ -3290,10 +3315,16 @@ static void TestLostOnTheWay(void)
     Silent[Write] = TRUE;
     Meanwhile = LoseOnce;
     HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Done == 100 && Claims == 3);
+    /* whether the server has the lock nobody knows */
+    Locked = Writer("c");
     Silent[Other] = TRUE;
     Meanwhile = LoseClaim;
-    HOST_CHECK(LockAs(Second, 0, 1, SMB2_LOCK_FLAG_EXCLUSIVE) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    HOST_CHECK(LockAs(Locked, 0, 1, SMB2_LOCK_FLAG_EXCLUSIVE) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
     Silent[Other] = FALSE;
+    HOST_CHECK(LockAs(Locked, 0, 1, SMB2_LOCK_FLAG_UNLOCK) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 3);
+    CloseHandleOf(Locked);
+    HOST_CHECK(Kept[2].Used && Kept[2].On == NULL);
+    Kept[2].Used = FALSE;       /* the server's minute is over */
 
     /* another thread uses its file while the files are asked for */
     Meanwhile = WriteOther;
@@ -3425,9 +3456,333 @@ static void TestSameClient(void)
     Stop();
 }
 
+/* ---- byte-range locks stay on this side while the server lets this client write alone, as in Windows 11 ---- */
+
+#define ALONE (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING | SMB2_LEASE_WRITE_CACHING)
+#define LOCK_OK(Handle, Offset, Length, Flags) \
+    HOST_CHECK_MSG(LockAs(Handle, Offset, Length, Flags) == SMBC_STATUS_SUCCESS, "line %d", __LINE__)
+#define ASKED(Count) HOST_CHECK_MSG(LockRequests == (Count), "line %d: %u lock requests, not %u", __LINE__, LockRequests, Count)
+
+static void KeepingAlone(void)
+{
+    Keeping();
+    LeaseOffer = ALONE;
+}
+
+static VOID LockFirst(VOID) { OtherStatus = LockAs(First, 500, 1, SMB2_LOCK_FLAG_EXCLUSIVE); }
+static VOID OpenSecond(VOID) { Second = Writer("a"); }
+
+static void TestLocksHere(void)
+{
+    static const uint16_t Dialects[] = { SMB2_VERSION_0210, SMB2_VERSION_0300, SMB2_VERSION_0311 };
+    ULONG i, Done;
+
+    for (i = 0; i < ARRAYSIZE(Dialects); i++)
+    {
+        KeepingAlone();
+        Dialect = Dialects[i];
+        First = Writer("a");
+        HOST_CHECK_MSG(Asked.LeaseState == ALONE, "asked for %x", Asked.LeaseState);
+        LOCK_OK(First, 1000, 100, SMB2_LOCK_FLAG_EXCLUSIVE);
+        HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS);
+        DropAll("the cable is out");
+        HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS && Done == 100 && Claims == 1);
+        LOCK_OK(First, 1000, 100, SMB2_LOCK_FLAG_UNLOCK);
+        LOCK_OK(First, 1000, 100, SMB2_LOCK_FLAG_EXCLUSIVE);
+        ASKED(0);
+        CloseHandleOf(First);
+        StopKeeping();
+    }
+
+    /* a file that is only read, and one that is opened again without a question */
+    KeepingAlone();
+    First = Reader("a");
+    LOCK_OK(First, 0, 10, SMB2_LOCK_FLAG_EXCLUSIVE);
+    DropAll("the cable is out");
+    ReadOk(First, 0, 100, 100);
+    LOCK_OK(First, 0, 10, SMB2_LOCK_FLAG_UNLOCK);
+    CloseHandleOf(First);
+    ReadAndClose("b");
+    i = Sent[Create];
+    First = Reader("b");
+    HOST_CHECK(Sent[Create] == i);
+    LOCK_OK(First, 0, 10, SMB2_LOCK_FLAG_EXCLUSIVE);
+    ASKED(0);
+    CloseHandleOf(First);
+    StopKeeping();
+
+    /* the new connection does not let it write alone any more */
+    KeepingAlone();
+    First = Writer("a");
+    LOCK_OK(First, 0, 10, SMB2_LOCK_FLAG_SHARED);
+    DropAll("the cable is out");
+    LeaseOffer = SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING;
+    LOCK_OK(First, 20, 10, SMB2_LOCK_FLAG_EXCLUSIVE);
+    ASKED(2);
+    CloseHandleOf(First);
+    StopKeeping();
+}
+
+/* what only the server can say about locks, it is asked about, and it knows the locks from before then */
+static void TestLocksUnusual(void)
+{
+    static const struct { ULONGLONG Offset, Length; ULONG Flags; } Cases[] =
+    {
+        { 110, 16, SMB2_LOCK_FLAG_EXCLUSIVE }, { 90, 50, SMB2_LOCK_FLAG_SHARED }, { 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE },
+        { 115, 1, SMB2_LOCK_FLAG_SHARED }, { 90, 11, SMB2_LOCK_FLAG_SHARED }, { 300, 0, SMB2_LOCK_FLAG_EXCLUSIVE },
+        { 200, ~0ull, SMB2_LOCK_FLAG_EXCLUSIVE }, { 100, 15, SMB2_LOCK_FLAG_UNLOCK }, { 300, 16, SMB2_LOCK_FLAG_UNLOCK },
+    };
+    struct { SMB2_UPCALL_HEADER Header; SMB2_LOCK_ELEMENT Elements[2]; } List = { { 0 } };
+    SMB2_LOCK_PARAMS Params = { 0 };
+    ULONG i, Done;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        KeepingAlone();
+        First = Writer("a");
+        LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_SHARED);
+        LOCK_OK(First, 116, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+        LOCK_OK(First, 84, 6, SMB2_LOCK_FLAG_EXCLUSIVE);
+        ASKED(0);
+        LOCK_OK(First, Cases[i].Offset, Cases[i].Length, Cases[i].Flags);
+        HOST_CHECK_MSG(LockRequests == 2 && Locking.LockCount == 1 && Locking.Locks[0].offset == Cases[i].Offset &&
+                       Locking.Locks[0].length == Cases[i].Length, "case %u: %u requests", i, LockRequests);
+        HOST_CHECK(Kept[0].Locks == (Cases[i].Flags & SMB2_LOCK_FLAG_UNLOCK ? 2 : 4));
+        /* and it stays that way */
+        LOCK_OK(First, 1000, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+        ASKED(3);
+        CloseHandleOf(First);
+        StopKeeping();
+    }
+
+    /* the owner of a shared lock may not write there either, which the server says */
+    KeepingAlone();
+    First = Writer("a");
+    LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_SHARED);
+    LOCK_OK(First, 0, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+    HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS);
+    ASKED(0);
+    LOCK_OK(First, 99, 1, SMB2_LOCK_FLAG_SHARED);
+    Journal[0] = 0;
+    HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS);
+    SAW("-lock -write ");
+    HOST_CHECK(Locking.LockCount == 3);
+    CloseHandleOf(First);
+    StopKeeping();
+
+    /* a list that unlocks everything, and one that does not fit */
+    KeepingAlone();
+    First = Writer("a");
+    LOCK_OK(First, 10, 5, SMB2_LOCK_FLAG_EXCLUSIVE);
+    LOCK_OK(First, 30, 5, SMB2_LOCK_FLAG_SHARED);
+    List.Elements[0].Offset = 10;
+    List.Elements[1].Offset = 30;
+    List.Elements[0].Length = List.Elements[1].Length = 5;
+    List.Elements[0].Flags = List.Elements[1].Flags = SMB2_LOCK_FLAG_UNLOCK;
+    List.Header.Handle = First;
+    List.Header.Data.Offset = FIELD_OFFSET(__typeof__(List), Elements);
+    List.Header.Data.Length = sizeof(List.Elements);
+    Params.Count = 2;
+    HOST_CHECK(SmbcEngineLock(&List.Header, &Params) == SMBC_STATUS_SUCCESS);
+    ASKED(0);
+    LOCK_OK(First, 10, 5, SMB2_LOCK_FLAG_EXCLUSIVE);
+    LOCK_OK(First, 30, 5, SMB2_LOCK_FLAG_SHARED);
+    ASKED(0);
+    List.Elements[1].Offset = 10;
+    HOST_CHECK(SmbcEngineLock(&List.Header, &Params) == SMBC_STATUS_SUCCESS);
+    ASKED(2);
+    CloseHandleOf(First);
+    StopKeeping();
+
+    /* very many */
+    KeepingAlone();
+    First = Writer("a");
+    for (i = 0; i < 64; i++)
+        LOCK_OK(First, i * 10, 5, SMB2_LOCK_FLAG_EXCLUSIVE);
+    ASKED(0);
+    LOCK_OK(First, 1000, 5, SMB2_LOCK_FLAG_EXCLUSIVE);
+    ASKED(2);
+    HOST_CHECK(Kept[0].Locks == 65);
+    CloseHandleOf(First);
+    StopKeeping();
+}
+
+/* another open of the file on this client: the server looks after the locks from then on */
+static void TestLocksTwoOpens(void)
+{
+    ULONG Done, i;
+
+    KeepingAlone();
+    First = Writer("a");
+    LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+    LOCK_OK(First, 200, 16, SMB2_LOCK_FLAG_SHARED);
+    Journal[0] = 0;
+    Second = Reader("a");
+    SAW("-lock a ");
+    HOST_CHECK(Locking.LockCount == 2 && LockRequests == 1);
+    /* a request with more than one lock may not wait (MS-SMB2 3.3.5.14.2) */
+    for (i = 0; i < Locking.LockCount && i < 2; i++)
+        HOST_CHECK((Locking.Locks[i].flags & ~(SMB2_LOCK_FLAG_SHARED | SMB2_LOCK_FLAG_EXCLUSIVE)) ==
+                   SMB2_LOCK_FLAG_FAIL_IMMEDIATELY);
+    HOST_CHECK(ReadAt(Second, 100, 16, &Done) == SMBC_STATUS_FILE_LOCK_CONFLICT);
+    LOCK_OK(Second, 300, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+    ASKED(2);
+    LOCK_OK(Second, 300, 16, SMB2_LOCK_FLAG_UNLOCK);
+    ASKED(3);
+
+    /* a file with locks at the server is given up; the others come back */
+    DropAll("the cable is out");
+    HOST_CHECK(WriteTo(First, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    ReadOk(Second, 1000, 100, 100);
+    RunOthers();
+    HOST_CHECK_MSG(Claims == 1 && Refused == 0 && Stopped == 0, "%u asked for", Claims);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    RunOthers();
+    HOST_CHECK(Claims == 1 && Stopped == 0 && OldFiles == 0);
+    Stop();
+
+    /* ... and it comes back when it was unlocked in time, */
+    KeepingAlone();
+    First = Writer("a");
+    Second = Writer("a");
+    LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+    LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_UNLOCK);
+    ASKED(2);
+    DropAll("the cable is out");
+    HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS && Claims == 1);
+    /* ... but is not asked for to be closed when it was not */
+    LOCK_OK(Second, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+    DropAll("the cable is out");
+    CloseHandleOf(Second);
+    CloseHandleOf(First);
+    RunOthers();
+    HOST_CHECK(Stopped == 0 && OldFiles == 0);
+    Stop();
+
+    /* a lock while the second one is being opened */
+    KeepingAlone();
+    First = Writer("a");
+    Silent[Create] = TRUE;
+    Meanwhile = LockFirst;
+    Answered = NULL;
+    HOST_CHECK(OpenAs("a", CHANGE, SHARE_ALL, FILE_OPEN, 0, &Second) != SMBC_STATUS_SUCCESS || LockRequests == 1);
+    Silent[Create] = FALSE;
+    HOST_CHECK(OtherStatus == SMBC_STATUS_SUCCESS);
+    ASKED(1);
+    if (Second != 0)
+        CloseHandleOf(Second);
+    CloseHandleOf(First);
+    Stop();
+
+    /* the first one is not back yet from the lost connection, or does not come back */
+    for (i = 0; i < 2; i++)
+    {
+        KeepingAlone();
+        First = Writer("a");
+        LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+        DropAll("the cable is out");
+        if (i == 1)
+            RtlZeroMemory(Kept, sizeof(Kept));
+        Second = Reader("a");
+        HOST_CHECK(Claims == 1 && Refused == i);
+        ASKED(1 - i);
+        HOST_CHECK(WriteTo(First, &Done) == (i == 0 ? SMBC_STATUS_SUCCESS : (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED));
+        LOCK_OK(Second, 200, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+        ASKED(2 - i);
+        CloseHandleOf(First);
+        CloseHandleOf(Second);
+        RunOthers();
+        StopKeeping();
+    }
+
+    /* both at once */
+    KeepingAlone();
+    Meanwhile = OpenSecond;
+    First = Writer("a");
+    LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+    ASKED(1);
+    LOCK_OK(Second, 200, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+    ASKED(2);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    StopKeeping();
+}
+
+/* another client wants the file: the server has the locks before it hears that the client may come in */
+static void TestLocksBreak(void)
+{
+    static const uint32_t States[] = { 3, 1, 0 };
+    uint8_t Key[16];
+    ULONG i, Reads, Done;
+
+    for (i = 0; i < ARRAYSIZE(States); i++)
+    {
+        KeepingAlone();
+        First = Writer("a");
+        memcpy(Key, Asked.LeaseKey, 16);
+        LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+        LOCK_OK(First, 200, 16, SMB2_LOCK_FLAG_SHARED);
+        Journal[0] = 0;
+        Silent[Other] = TRUE;
+        Break(Key, ALONE, States[i], TRUE);
+        SAW("-lock ");
+        Silent[Other] = FALSE;
+        Settle();
+        Settle();
+        SAW("-lock -answer ");
+        HOST_CHECK(Kept[0].Locks == 2 && Acknowledged.lease_state == States[i] && memcmp(Acknowledged.lease_key, Key, 16) == 0);
+        LOCK_OK(First, 300, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+        ASKED(2);
+        CloseHandleOf(First);
+        StopKeeping();
+    }
+
+    /* without locks the answer does not wait, and what the lease still allows goes on */
+    KeepingAlone();
+    First = Reader("a");
+    memcpy(Key, Asked.LeaseKey, 16);
+    ReadOk(First, 0, 100, 100);
+    ReadAndClose("b");
+    Journal[0] = 0;
+    Break(Key, ALONE, 3, TRUE);
+    SAW("-answer ");
+    Reads = Sent[Read];
+    ReadOk(First, 0, 100, 100);
+    HOST_CHECK(Sent[Read] == Reads);
+    CloseHandleOf(First);
+    HOST_CHECK(Only()->HeldCount == 2);
+    Break(Asked.LeaseKey, ALONE, 3, TRUE);
+    HOST_CHECK(Only()->HeldCount == 2 && Acknowledged.lease_state == 3);
+    First = Reader("b");
+    LOCK_OK(First, 0, 10, SMB2_LOCK_FLAG_EXCLUSIVE);
+    ASKED(1);
+    CloseHandleOf(First);
+    Break(Key, 3, 1, TRUE);
+    HOST_CHECK(Only()->HeldCount == 0);
+    StopKeeping();
+
+    /* the connection is lost before the server has the locks */
+    KeepingAlone();
+    First = Writer("a");
+    LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE);
+    Silent[Other] = TRUE;
+    Break(Asked.LeaseKey, ALONE, 3, TRUE);
+    DropAll("the cable is out");
+    Silent[Other] = FALSE;
+    HOST_CHECK(WriteTo(First, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 0);
+    CloseHandleOf(First);
+    HOST_CHECK(OldFiles == 0);
+    Stop();
+}
+
 int main(void)
 {
     TestSameClient();
+    TestLocksHere();
+    TestLocksUnusual();
+    TestLocksTwoOpens();
+    TestLocksBreak();
     TestComesBack();
     TestLostOnTheWay();
     TestLeftBehind();

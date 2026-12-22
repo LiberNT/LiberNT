@@ -246,7 +246,7 @@ SmbcOpenLocksFree(PSMBC_LOCK Locks)
     }
 }
 
-/* the server did what the elements say */
+/* the server did what the elements say, or it need not know */
 VOID
 SmbcOpenLocksDone(PSMBC_OPEN Open, const SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare)
 {
@@ -275,9 +275,170 @@ SmbcOpenLocksDone(PSMBC_OPEN Open, const SMB2_LOCK_ELEMENT *Elements, ULONG Coun
         Lock->Offset = Elements[i].Offset;
         Lock->Length = Elements[i].Length;
         Lock->Exclusive = (Elements[i].Flags & SMB2_LOCK_FLAG_EXCLUSIVE) != 0;
+        Lock->There = !Open->Alone;
         Lock->Next = Open->Locks;
         Open->Locks = Lock;
     }
+    LeaveCriticalSection(&g_TablesLock);
+}
+
+static BOOL
+SmbcRangesMeet(const SMBC_LOCK *Lock, ULONGLONG Offset, ULONGLONG Length)
+{
+    return Offset < Lock->Offset ? Lock->Offset - Offset < Length : Offset - Lock->Offset < Lock->Length;
+}
+
+/* the caller holds Session->Lock: whether the elements were dealt with here. What is not plain is the server's to answer. */
+BOOL
+SmbcOpenLocksHere(PSMBC_OPEN Open, const SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare)
+{
+    ULONG i, j, Locks = 0;
+    PSMBC_LOCK Lock;
+    BOOL Here;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (Lock = Open->Locks; Lock != NULL; Lock = Lock->Next)
+    {
+        assert(!Open->Alone || !Lock->There);
+        Locks++;
+    }
+    Here = Open->Alone && Count != 0;
+    if (Here && !(Elements[0].Flags & SMB2_LOCK_FLAG_UNLOCK))
+    {
+        Here = Count == 1 && Locks < SMBC_LOCKS_HERE && Elements[0].Length != 0 &&
+               Elements[0].Offset + Elements[0].Length > Elements[0].Offset;
+        for (Lock = Open->Locks; Lock != NULL && Here; Lock = Lock->Next)
+            Here = !SmbcRangesMeet(Lock, Elements[0].Offset, Elements[0].Length);
+    }
+    else if (Here)
+    {
+        for (i = 0; i < Count && Here; i++)
+        {
+            for (Lock = Open->Locks; Lock != NULL; Lock = Lock->Next)
+                if (Lock->Offset == Elements[i].Offset && Lock->Length == Elements[i].Length)
+                    break;
+            Here = Lock != NULL && Count <= Locks && (Elements[i].Flags & SMB2_LOCK_FLAG_UNLOCK);
+            for (j = 0; j < i && Here; j++)
+                Here = Elements[j].Offset != Elements[i].Offset;
+        }
+    }
+    if (Here)
+        SmbcOpenLocksDone(Open, Elements, Count, Spare);
+    LeaveCriticalSection(&g_TablesLock);
+    return Here;
+}
+
+/* a write to what its own open has locked as shared is refused, and the server does not know the lock */
+BOOL
+SmbcOpenWriteShared(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length)
+{
+    BOOL Shared = FALSE;
+    PSMBC_LOCK Lock;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (Lock = Open->Locks; Lock != NULL && !Shared; Lock = Lock->Next)
+        Shared = !Lock->There && !Lock->Exclusive && SmbcRangesMeet(Lock, Offset, Length);
+    LeaveCriticalSection(&g_TablesLock);
+    return Shared;
+}
+
+/* the caller holds Session->Lock and tells the server the locks of this open, which are up to SMBC_LOCKS_HERE */
+ULONG
+SmbcOpenLocksTake(PSMBC_OPEN Open, SMB2_LOCK_ELEMENT *Elements)
+{
+    PSMBC_LOCK Lock;
+    ULONG Count = 0;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (Lock = Open->Locks; Lock != NULL; Lock = Lock->Next)
+    {
+        if (Lock->There)
+            continue;
+        assert(Open->Alone && Count < SMBC_LOCKS_HERE);
+        Elements[Count].Offset = Lock->Offset;
+        Elements[Count].Length = Lock->Length;
+        /* a request with several locks must not wait for one (MS-SMB2 3.3.5.14.2) */
+        Elements[Count].Flags = SMB2_LOCK_FLAG_FAIL_IMMEDIATELY |
+                                (Lock->Exclusive ? SMB2_LOCK_FLAG_EXCLUSIVE : SMB2_LOCK_FLAG_SHARED);
+        Elements[Count++].Reserved = 0;
+        Lock->There = TRUE;
+    }
+    Open->Alone = FALSE;
+    LeaveCriticalSection(&g_TablesLock);
+    return Count;
+}
+
+/* the caller holds Session->Lock: the open of the file that keeps its locks here, with a reference */
+PSMBC_OPEN
+SmbcOpensAlone(PSMBC_SESSION Session, const UCHAR *LeaseKey)
+{
+    PSMBC_OPEN Alone = NULL;
+    PLIST_ENTRY Entry;
+    ULONG i;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i]; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            if (!Open->Alone || Open->Session != Session || memcmp(Open->LeaseKey, LeaseKey, sizeof(Open->LeaseKey)) != 0)
+                continue;
+            assert(Alone == NULL);
+            InterlockedIncrement(&Open->References);
+            Alone = Open;
+        }
+    LeaveCriticalSection(&g_TablesLock);
+    return Alone;
+}
+
+/* the caller holds Session->Lock: the file is open here once more, or is being opened */
+BOOL
+SmbcOpensOthers(PSMBC_OPEN Open)
+{
+    PSMBC_LEASING Leasing;
+    BOOL Others = FALSE;
+    PLIST_ENTRY Entry;
+    ULONG i;
+
+    for (Leasing = Open->Session->Leasings; Leasing != NULL && !Others; Leasing = Leasing->Next)
+        Others = memcmp(Leasing->Key, Open->LeaseKey, sizeof(Leasing->Key)) == 0;
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS && !Others; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i] && !Others; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Other = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            Others = Other != Open && Other->Session == Open->Session &&
+                     memcmp(Other->LeaseKey, Open->LeaseKey, sizeof(Open->LeaseKey)) == 0;
+        }
+    LeaveCriticalSection(&g_TablesLock);
+    return Others;
+}
+
+/* The connection is lost. A file with locks that the server holds is not asked for again: Samba ends the whole
+ * connection of a client that does so. */
+VOID
+SmbcOpensGiveUp(PSMBC_SESSION Session)
+{
+    PLIST_ENTRY Entry;
+    PSMBC_LOCK Lock;
+    ULONG i;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i]; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            if (Open->Session != Session)
+                continue;
+            if (Open->Locking != 0)
+                Open->Durable = FALSE;
+            for (Lock = Open->Locks; Lock != NULL; Lock = Lock->Next)
+                if (Lock->There)
+                    Open->Durable = FALSE;
+        }
     LeaveCriticalSection(&g_TablesLock);
 }
 
@@ -303,8 +464,7 @@ SmbcOpenReadLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length)
                 strlen(Other->Path) != strlen(Open->Path) || !SmbcPathBelow(Other->Path, Open->Path))
                 continue;
             for (Lock = Other->Locks; Lock != NULL && !Locked; Lock = Lock->Next)
-                Locked = Lock->Exclusive &&
-                         (Offset < Lock->Offset ? Lock->Offset - Offset < Length : Offset - Lock->Offset < Lock->Length);
+                Locked = Lock->Exclusive && SmbcRangesMeet(Lock, Offset, Length);
         }
     LeaveCriticalSection(&g_TablesLock);
     return Locked;
@@ -431,11 +591,14 @@ SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, ULONG State, PUIN
 
             if (Open->Session != Session || memcmp(Open->LeaseKey, LeaseKey, sizeof(Open->LeaseKey)) != 0)
                 continue;
-            Open->Leased = FALSE;
+            *TreeId = Open->TreeId;
             if (!(State & SMB2_LEASE_HANDLE_CACHING))
                 Open->Durable = FALSE;
+            if ((State & (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING)) ==
+                (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING))
+                continue;
+            Open->Leased = FALSE;
             SmbcDataDrop(&Open->Data);
-            *TreeId = Open->TreeId;
         }
     LeaveCriticalSection(&g_TablesLock);
 }
