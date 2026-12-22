@@ -228,6 +228,9 @@ LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint
     if (!Width || Width > 8 || Width > Node->Value.Size || Offset > Node->Value.Size - Width ||
         Address < Node->Address || (Width & (Width - 1)))
         return 0;
+    /* SystemCMOS permits byte transfers only, including registered handlers. */
+    if (Node->Space == ACPI_OPREGION_REGION_SPACE_CMOS_CONFIG && Width != 1)
+        return 0;
     for (Scope = Node->Parent; Scope; Scope = Scope->Parent)
     {
         for (Entry = LbpHandlers; Entry; Entry = Entry->Next)

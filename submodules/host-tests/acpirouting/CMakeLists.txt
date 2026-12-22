@@ -117,3 +117,17 @@ add_test(NAME acpi.gpio_events COMMAND acpi_connections events)
 add_test(NAME acpi.device_check COMMAND acpi_connections check)
 add_test(NAME acpi.power_resource_gpio COMMAND acpi_connections power)
 add_test(NAME acpi.gpio_registration COMMAND acpi_connections registration)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/regions.h SOURCE ${BUS_DIR}/eval.c
+    BLOCKS "typedef struct _BUS_HANDLER" "static BUS_HANDLER *LbpHandlers;"
+    FUNCTIONS LntAcpiRegisterOpRegionHandler LntAcpiDeRegisterOpRegionHandler LbpAccessRegion)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/opcodes.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/ddk/oprghdlr.h
+    BLOCKS "#define ACPI_OPREGION_ACCESS_AS_RAW" "#define ACPI_OPREGION_ACCESS_AT_HIGH_LEVEL"
+           "#define ACPI_OPREGION_REGION_SPACE_CMOS_CONFIG" "#define ACPI_OPREGION_REGION_SPACE_CMOS_CONFIG")
+add_executable(acpi_regions t_regions.c ${BUS_DIR}/aml.c
+    ${CMAKE_CURRENT_BINARY_DIR}/regions.h ${CMAKE_CURRENT_BINARY_DIR}/opcodes.h)
+target_include_directories(acpi_regions PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(acpi_regions PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(acpi_regions PRIVATE -fsanitize=address,undefined)
+add_test(NAME acpi.cmos_region COMMAND acpi_regions)
