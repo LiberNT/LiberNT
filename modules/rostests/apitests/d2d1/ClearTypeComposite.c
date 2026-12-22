@@ -59,6 +59,7 @@ static void TestClearTypeTarget(ID2D1Factory *Factory, IWICImagingFactory *Wic, 
         {1.0f, DWRITE_PIXEL_GEOMETRY_RGB, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE},
         {1.0f, DWRITE_PIXEL_GEOMETRY_BGR, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE},
         {1.0f, DWRITE_PIXEL_GEOMETRY_RGB, D2D1_TEXT_ANTIALIAS_MODE_DEFAULT},
+        {1.0f, DWRITE_PIXEL_GEOMETRY_FLAT, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE},
     };
     static const WICRect Rect = {0, 0, TEST_WIDTH, TEST_HEIGHT};
     D2D1_RENDER_TARGET_PROPERTIES Props =
@@ -74,7 +75,7 @@ static void TestClearTypeTarget(ID2D1Factory *Factory, IWICImagingFactory *Wic, 
     BYTE Pixels[TEST_WIDTH * TEST_HEIGHT * 4];
     BYTE RgbPixels[sizeof(Pixels)];
     UINT Chroma[ARRAYSIZE(Modes)] = {0};
-    UINT Index, Offset, Mismatches = 0;
+    UINT Index, Offset, Mismatches = 0, FlatMismatches = 0;
     HRESULT hr;
 
     hr = IWICImagingFactory_CreateBitmap(Wic, TEST_WIDTH, TEST_HEIGHT, Format, WICBitmapCacheOnLoad, &Bitmap);
@@ -107,6 +108,16 @@ static void TestClearTypeTarget(ID2D1Factory *Factory, IWICImagingFactory *Wic, 
         ID2D1RenderTarget_SetTextRenderingParams(Target, Params);
         ID2D1RenderTarget_SetTextAntialiasMode(Target, Modes[Index].Antialias);
         IDWriteRenderingParams_Release(Params);
+        if (Modes[Index].Geometry == DWRITE_PIXEL_GEOMETRY_FLAT)
+        {
+            IDWriteRenderingParams *Readback = NULL;
+
+            ID2D1RenderTarget_GetTextRenderingParams(Target, &Readback);
+            ok(Readback && IDWriteRenderingParams_GetPixelGeometry(Readback) == DWRITE_PIXEL_GEOMETRY_FLAT,
+               "The render target did not retain FLAT geometry on alpha mode %u\n", Alpha);
+            if (Readback)
+                IDWriteRenderingParams_Release(Readback);
+        }
         ID2D1RenderTarget_BeginDraw(Target);
         ID2D1RenderTarget_Clear(Target, &White);
         ID2D1RenderTarget_DrawGlyphRun(Target, Origin, Run, (ID2D1Brush *)Brush, DWRITE_MEASURING_MODE_NATURAL);
@@ -131,6 +142,9 @@ static void TestClearTypeTarget(ID2D1Factory *Factory, IWICImagingFactory *Wic, 
             if (Index == 3 && (Pixel[0] != RgbPixels[Offset + 2] ||
                     Pixel[1] != RgbPixels[Offset + 1] || Pixel[2] != RgbPixels[Offset]))
                 ++Mismatches;
+            if (Modes[Index].Geometry == DWRITE_PIXEL_GEOMETRY_FLAT &&
+                    memcmp(Pixel, RgbPixels + Offset, 3) != 0)
+                ++FlatMismatches;
         }
         ok(Ink, "No glyph pixels in case %u on alpha mode %u\n", Index, Alpha);
     }
@@ -141,6 +155,10 @@ static void TestClearTypeTarget(ID2D1Factory *Factory, IWICImagingFactory *Wic, 
     ok(Mismatches == 0, "BGR geometry did not swap red and blue at %u pixels on alpha mode %u\n", Mismatches, Alpha);
     ok((Chroma[4] > 0) == (Alpha == D2D1_ALPHA_MODE_IGNORE),
        "Default mode produced color coverage %u on alpha mode %u\n", Chroma[4], Alpha);
+    ok(Chroma[5] > 0, "Explicit ClearType with FLAT geometry produced identical RGB channels on alpha mode %u\n",
+       Alpha);
+    ok(FlatMismatches == 0, "FLAT geometry differed from RGB at %u pixels on alpha mode %u\n",
+       FlatMismatches, Alpha);
 
 done:
     if (Brush)
