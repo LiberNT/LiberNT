@@ -10237,7 +10237,7 @@ DxgkpCreateAllocationCaptured(
         goto Cleanup;
     }
     KmdTransactionStarted = TRUE;
-    if (InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
+    if (!DxgkDeviceMemoryAvailable(Device))
     {
         Status = STATUS_DEVICE_REMOVED;
         goto Cleanup;
