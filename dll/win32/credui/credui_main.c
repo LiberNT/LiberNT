@@ -139,6 +139,7 @@ struct cred_dialog_params
     DWORD dwFlags;
     HWND hwndBalloonTip;
     BOOL fBalloonTipActive;
+    WCHAR wchPassword;
 };
 
 static void CredDialogFillUsernameCombo(HWND hwndUsername, const struct cred_dialog_params *params)
@@ -392,6 +393,7 @@ static BOOL CredDialogInit(HWND hwndDlg, struct cred_dialog_params *params)
     }
     SetWindowTextW(hwndUsername, params->pszUsername);
     SetWindowTextW(hwndPassword, params->pszPassword);
+    params->wchPassword = SendMessageW(hwndPassword, EM_GETPASSWORDCHAR, 0, 0);
 
     CredDialogFillUsernameCombo(hwndUsername, params);
 
@@ -479,23 +481,13 @@ static void CredDialogCommandOk(HWND hwndDlg, struct cred_dialog_params *params)
     EndDialog(hwndDlg, IDOK);
 }
 
-/* the "Show password" box: ES_PASSWORD off shows the typed text; the text is set again because the style change alone leaves the drawn characters */
 static void CredDialogTogglePassword(HWND hwndDlg)
 {
-    HWND hwndPassword = GetDlgItem(hwndDlg, IDC_PASSWORD);
-    LONG_PTR Style = GetWindowLongPtrW(hwndPassword, GWL_STYLE);
-    WCHAR Text[CREDUI_MAX_PASSWORD_LENGTH + 1];
-    DWORD Start = 0, End = 0;
+    struct cred_dialog_params *params = (struct cred_dialog_params *)GetWindowLongPtrW(hwndDlg, DWLP_USER);
+    BOOL show = IsDlgButtonChecked(hwndDlg, IDC_SHOW) == BST_CHECKED;
 
-    SendMessageW(hwndPassword, EM_GETSEL, (WPARAM)&Start, (LPARAM)&End);
-    if (IsDlgButtonChecked(hwndDlg, IDC_SHOW) == BST_CHECKED)
-        SetWindowLongPtrW(hwndPassword, GWL_STYLE, Style & ~ES_PASSWORD);
-    else
-        SetWindowLongPtrW(hwndPassword, GWL_STYLE, Style | ES_PASSWORD);
-    GetWindowTextW(hwndPassword, Text, ARRAY_SIZE(Text));
-    SetWindowTextW(hwndPassword, Text);
-    SendMessageW(hwndPassword, EM_SETSEL, Start, End);
-    SecureZeroMemory(Text, sizeof(Text));
+    SendDlgItemMessageW(hwndDlg, IDC_PASSWORD, EM_SETPASSWORDCHAR, show ? 0 : params->wchPassword, 0);
+    InvalidateRect(GetDlgItem(hwndDlg, IDC_PASSWORD), NULL, TRUE);
 }
 
 static INT_PTR CALLBACK CredDialogProc(HWND hwndDlg, UINT uMsg, WPARAM wParam,
