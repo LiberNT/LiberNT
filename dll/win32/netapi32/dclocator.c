@@ -632,39 +632,73 @@ FindThroughDns(
     return Error;
 }
 
-static
 DWORD
-LocateInOwnDomain(
-    _In_opt_ const GUID *DomainGuid,
-    _In_opt_ PCWSTR SiteName,
-    _In_ ULONG Flags,
-    _Outptr_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo)
+QueryOwnDomain(
+    _Outptr_ PPOLICY_DNS_DOMAIN_INFO *Domain)
 {
     LSA_OBJECT_ATTRIBUTES Attributes = { sizeof(Attributes) };
-    PPOLICY_DNS_DOMAIN_INFO Domain;
-    WCHAR DomainName[DNS_MAX_NAME_BUFFER_LENGTH];
     LSA_HANDLE Policy;
     NTSTATUS Status;
 
     Status = LsaOpenPolicy(NULL, &Attributes, POLICY_VIEW_LOCAL_INFORMATION, &Policy);
     if (!NT_SUCCESS(Status))
         return LsaNtStatusToWinError(Status);
-    Status = LsaQueryInformationPolicy(Policy, PolicyDnsDomainInformation, (PVOID *)&Domain);
+    Status = LsaQueryInformationPolicy(Policy, PolicyDnsDomainInformation, (PVOID *)Domain);
     LsaClose(Policy);
     if (!NT_SUCCESS(Status))
         return LsaNtStatusToWinError(Status);
-
-    DomainName[0] = UNICODE_NULL;
-    if (Domain->Sid && Domain->DnsDomainName.Length < sizeof(DomainName))
+    if (!(*Domain)->Sid || !(*Domain)->DnsDomainName.Length)
     {
-        CopyMemory(DomainName, Domain->DnsDomainName.Buffer, Domain->DnsDomainName.Length);
-        DomainName[Domain->DnsDomainName.Length / sizeof(WCHAR)] = UNICODE_NULL;
-    }
-    LsaFreeMemory(Domain);
-
-    if (!DomainName[0])
+        LsaFreeMemory(*Domain);
         return ERROR_NO_SUCH_DOMAIN;
-    return LocateDomainController(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
+    }
+    return ERROR_SUCCESS;
+}
+
+BOOL
+IsDomainName(
+    _In_ const LSA_UNICODE_STRING *DomainName,
+    _In_ PCWSTR Name)
+{
+    UNICODE_STRING String;
+
+    RtlInitUnicodeString(&String, Name);
+    return RtlEqualUnicodeString(DomainName, &String, TRUE);
+}
+
+static
+DWORD
+LocateInOwnDomain(
+    _In_opt_ PCWSTR FlatName,
+    _In_opt_ const GUID *DomainGuid,
+    _In_opt_ PCWSTR SiteName,
+    _In_ ULONG Flags,
+    _Outptr_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo)
+{
+    WCHAR DomainName[DNS_MAX_NAME_BUFFER_LENGTH];
+    PPOLICY_DNS_DOMAIN_INFO Domain;
+    DWORD Error;
+
+    Error = QueryOwnDomain(&Domain);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    if ((FlatName && !IsDomainName(&Domain->Name, FlatName)) || Domain->DnsDomainName.Length >= sizeof(DomainName))
+        Error = ERROR_NO_SUCH_DOMAIN;
+    else
+        CopyMemory(DomainName, Domain->DnsDomainName.Buffer, Domain->DnsDomainName.Length);
+    if (Error == ERROR_SUCCESS)
+        DomainName[Domain->DnsDomainName.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    LsaFreeMemory(Domain);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+
+    /* TODO: a DNS domain name without a dot is not searched through DNS */
+    if (!wcschr(DomainName, L'.'))
+        return ERROR_NO_SUCH_DOMAIN;
+    if (FlatName && !(Flags & DS_RETURN_DNS_NAME))
+        Flags |= DS_RETURN_FLAT_NAME;
+    return LocateDomainController(DomainName, DomainGuid, SiteName, Flags & ~(DS_IS_FLAT_NAME | DS_IS_DNS_NAME),
+                                  DomainControllerInfo);
 }
 
 DWORD
@@ -684,7 +718,7 @@ LocateDomainController(
     DWORD Error;
 
     if (!DomainName || !DomainName[0])
-        return LocateInOwnDomain(DomainGuid, SiteName, Flags, DomainControllerInfo);
+        return LocateInOwnDomain(NULL, DomainGuid, SiteName, Flags, DomainControllerInfo);
 
     IsFlat = IsFlatName(DomainName);
     IsDns = CheckDnsName(DomainName) == ERROR_SUCCESS && CopyToUtf8(DomainName, Search.DomainName);
@@ -748,5 +782,7 @@ LocateDomainController(
         Error = BuildInfo(Result, FlatNames, DomainControllerInfo);
     }
     HeapFree(GetProcessHeap(), 0, Result);
+    if (Error == ERROR_NO_SUCH_DOMAIN && IsFlat && !IsDns)
+        Error = LocateInOwnDomain(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
     return Error;
 }

@@ -7,6 +7,7 @@
 
 #define WIN32_NO_STATUS
 #include <apitest.h>
+#include <winsock2.h>
 #include <ntstatus.h>
 #include <lm.h>
 #include <lmjoin.h>
@@ -352,13 +353,13 @@ static
 VOID
 CheckInBuffer(
     _In_ PCSTR Label,
-    _In_ PDOMAIN_CONTROLLER_INFOW Info,
+    _In_ PVOID Buffer,
     _In_opt_ PCWSTR Text)
 {
-    ULONG_PTR Start = (ULONG_PTR)Info;
+    ULONG_PTR Start = (ULONG_PTR)Buffer;
     DWORD Size = 0;
 
-    ok(NetApiBufferSize(Info, &Size) == NERR_Success, "%s: no size\n", Label);
+    ok(NetApiBufferSize(Buffer, &Size) == NERR_Success, "%s: no size\n", Label);
     ok(!Text || ((ULONG_PTR)Text >= Start && (ULONG_PTR)(Text + wcslen(Text) + 1) <= Start + Size),
        "%s: %ls is outside of the buffer\n", Label, Text);
 }
@@ -396,9 +397,123 @@ CheckControllers(
     CheckController(Label, Domain, 0, Domain);
     CheckController(Label, Domain, DS_FORCE_REDISCOVERY | DS_RETURN_FLAT_NAME, FlatDomain);
     CheckController(Label, FlatDomain, DS_RETURN_DNS_NAME, Domain);
+    CheckController(Label, FlatDomain, DS_FORCE_REDISCOVERY, FlatDomain);
+    CheckController(Label, FlatDomain, DS_FORCE_REDISCOVERY | DS_IS_FLAT_NAME | DS_RETURN_DNS_NAME, Domain);
     CheckController(Label, NULL, DS_RETURN_DNS_NAME, Domain);
     CheckController(Label, NULL, DS_RETURN_FLAT_NAME, FlatDomain);
     CheckController(Label, L"", DS_FORCE_REDISCOVERY | DS_RETURN_DNS_NAME, Domain);
+}
+
+static
+VOID
+CheckControllerName(
+    _In_ PCSTR Label,
+    _In_ NET_API_STATUS Error,
+    _In_opt_ PWSTR Name,
+    _In_ NET_API_STATUS ExpectedError,
+    _In_ PCWSTR ExpectedName)
+{
+    ok(Error == ExpectedError, "%s: got %lu, expected %lu\n", Label, Error, ExpectedError);
+    if (Error == NERR_Success)
+    {
+        ok(Name && !_wcsicmp(Name, ExpectedName), "%s: name %ls\n", Label, Name ? Name : L"(null)");
+        NetApiBufferFree(Name);
+    }
+    else
+    {
+        ok(Name == NULL, "%s: name %p\n", Label, Name);
+    }
+}
+
+static
+VOID
+TestTrusts(VOID)
+{
+    static const ULONG Flags[] =
+    {
+        DS_DOMAIN_PRIMARY, DS_DOMAIN_IN_FOREST, DS_DOMAIN_VALID_FLAGS, DS_DOMAIN_DIRECT_OUTBOUND
+    };
+    PDS_DOMAIN_TRUSTSW Trusts;
+    ULONG Count, Index;
+    DWORD Error;
+
+    for (Index = 0; Index < ARRAYSIZE(Flags); Index++)
+    {
+        BOOL Listed = Flags[Index] != DS_DOMAIN_DIRECT_OUTBOUND;
+
+        Trusts = (PDS_DOMAIN_TRUSTSW)(ULONG_PTR)0x5555;
+        Count = 0x5555;
+        Error = DsEnumerateDomainTrustsW(NULL, Flags[Index], &Trusts, &Count);
+        ok(Error == ERROR_SUCCESS, "trusts %lx: got %lu\n", Flags[Index], Error);
+        ok(Count == Listed, "trusts %lx: count %lu\n", Flags[Index], Count);
+        ok((Trusts != NULL) == Listed, "trusts %lx: %p\n", Flags[Index], Trusts);
+        if (Error != ERROR_SUCCESS || !Listed || !Trusts || !Count)
+            continue;
+        ok(!wcscmp(Trusts->NetbiosDomainName, FlatDomain), "flat name %ls\n", Trusts->NetbiosDomainName);
+        ok(!_wcsicmp(Trusts->DnsDomainName, Domain), "DNS name %ls\n", Trusts->DnsDomainName);
+        ok(Trusts->Flags == (DS_DOMAIN_IN_FOREST | DS_DOMAIN_TREE_ROOT | DS_DOMAIN_PRIMARY | DS_DOMAIN_NATIVE_MODE),
+           "flags %lx\n", Trusts->Flags);
+        ok(Trusts->ParentIndex == 0, "parent %lu\n", Trusts->ParentIndex);
+        ok(Trusts->TrustType == TRUST_TYPE_UPLEVEL, "type %lu\n", Trusts->TrustType);
+        ok(Trusts->TrustAttributes == 0, "attributes %lx\n", Trusts->TrustAttributes);
+        ok(Trusts->DomainSid && EqualSid(Trusts->DomainSid, DomainSid), "SID %p\n", Trusts->DomainSid);
+        CheckInBuffer("trusts", Trusts, Trusts->NetbiosDomainName);
+        CheckInBuffer("trusts", Trusts, Trusts->DnsDomainName);
+        NetApiBufferFree(Trusts);
+    }
+    Error = DsEnumerateDomainTrustsW(NULL, 0, &Trusts, &Count);
+    ok(Error == ERROR_INVALID_FLAGS, "trusts without flags: got %lu\n", Error);
+}
+
+static
+VOID
+TestRunningLogonService(VOID)
+{
+    static const struct
+    {
+        PCWSTR Name;
+        NET_API_STATUS AnyError, PrimaryError;
+    } Tests[] =
+    {
+        { NULL, NERR_Success, NERR_Success },
+        { L"", NERR_Success, NERR_Success },
+        { FlatDomain, NERR_Success, NERR_Success },
+        { Domain, NERR_Success, NERR_DCNotFound },
+        { L"nosuch", ERROR_NO_SUCH_DOMAIN, NERR_DCNotFound },
+    };
+    PDOMAIN_CONTROLLER_INFOW Info = NULL;
+    PWSTR *Sites, *Subnets, Name = NULL;
+    SOCKADDR_IN Address = { AF_INET };
+    SOCKET_ADDRESS SocketAddress = { (PSOCKADDR)&Address, sizeof(Address) };
+    NET_API_STATUS Error;
+    ULONG Index, Count;
+
+    Error = DsGetDcNameW(NULL, NULL, NULL, NULL, DS_RETURN_FLAT_NAME, &Info);
+    ok(Error == NERR_Success, "got %lu\n", Error);
+    if (Error != NERR_Success)
+        return;
+    Error = DsGetSiteNameW(NULL, &Name);
+    CheckControllerName("site", Error, Name, NERR_Success, Info->ClientSiteName);
+    for (Index = 0; Index < ARRAYSIZE(Tests); Index++)
+    {
+        Name = NULL;
+        Error = NetGetAnyDCName(NULL, Tests[Index].Name, (PBYTE *)&Name);
+        CheckControllerName("any controller", Error, Name, Tests[Index].AnyError, Info->DomainControllerName);
+        Name = NULL;
+        Error = NetGetDCName(NULL, Tests[Index].Name, (PBYTE *)&Name);
+        CheckControllerName("primary controller", Error, Name, Tests[Index].PrimaryError, Info->DomainControllerName);
+    }
+    NetApiBufferFree(Info);
+    TestTrusts();
+
+    Error = DsGetDcSiteCoverageW(NULL, &Count, &Sites);
+    ok(Error == ERROR_NOT_SUPPORTED, "site coverage: got %lu\n", Error);
+    Error = DsAddressToSiteNamesW(NULL, 1, &SocketAddress, &Sites);
+    ok(Error == ERROR_NOT_SUPPORTED, "address: got %lu\n", Error);
+    Error = DsAddressToSiteNamesExW(NULL, 1, &SocketAddress, &Sites, &Subnets);
+    ok(Error == ERROR_NOT_SUPPORTED, "address and subnet: got %lu\n", Error);
+    Error = DsDeregisterDnsHostRecordsW(NULL, NULL, NULL, NULL, L"nosuch.invalid");
+    ok(Error == ERROR_NOT_SUPPORTED, "host records: got %lu\n", Error);
 }
 
 static
@@ -419,6 +534,7 @@ TestLogonService(VOID)
            "got %lu\n", GetLastError());
         WaitForState("service running", Service, SERVICE_START_PENDING, SERVICE_RUNNING);
         CheckControllers("service running");
+        TestRunningLogonService();
         Error = DsGetDcNameW(NULL, L"nosuch.invalid", NULL, NULL, 0, &Info);
         ok(Error == ERROR_NO_SUCH_DOMAIN, "unknown domain: got %lu\n", Error);
 

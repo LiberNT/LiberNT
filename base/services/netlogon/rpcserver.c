@@ -279,8 +279,7 @@ NetrGetAnyDCName(
     _In_opt_ wchar_t *DomainName,
     _Out_ wchar_t **Buffer)
 {
-    UNIMPLEMENTED;
-    return 0;
+    return FindAnyController(DomainName, Buffer);
 }
 
 
@@ -375,7 +374,9 @@ NetrEnumerateTrustedDomains(
     _Out_ PDOMAIN_NAME_BUFFER DomainNameBuffer)
 {
     UNIMPLEMENTED;
-    return 0;
+    DomainNameBuffer->DomainNameByteCount = 0;
+    DomainNameBuffer->DomainNames = NULL;
+    return STATUS_NOT_SUPPORTED;
 }
 
 
@@ -420,7 +421,7 @@ NetrLogonSetServiceBits(
     _In_ DWORD ServiceBits)
 {
     UNIMPLEMENTED;
-    return 0;
+    return STATUS_NOT_SUPPORTED;
 }
 
 
@@ -510,8 +511,7 @@ DsrGetSiteName(
     _In_opt_ LOGONSRV_HANDLE ComputerName,
     _Out_ wchar_t **SiteName)
 {
-    UNIMPLEMENTED;
-    return 0;
+    return FindOwnSite(SiteName);
 }
 
 
@@ -591,8 +591,8 @@ DsrAddressToSiteNamesW(
     _In_ PNL_SOCKET_ADDRESS SocketAddresses,
     _Out_ PNL_SITE_NAME_ARRAY *SiteNames)
 {
-    UNIMPLEMENTED;
-    return 0;
+    *SiteNames = NULL;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -623,7 +623,9 @@ NetrLogonGetTimeServiceParentDomain(
     _Out_ int *PdcSameSite)
 {
     UNIMPLEMENTED;
-    return 0;
+    *DomainName = NULL;
+    *PdcSameSite = FALSE;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -648,8 +650,8 @@ DsrAddressToSiteNamesExW(
     _In_ PNL_SOCKET_ADDRESS SocketAddresses,
     _Out_ PNL_SITE_NAME_EX_ARRAY *SiteNames)
 {
-    UNIMPLEMENTED;
-    return 0;
+    *SiteNames = NULL;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -660,8 +662,8 @@ DsrGetDcSiteCoverageW(
     _In_opt_ LOGONSRV_HANDLE ServerName,
     _Out_ PNL_SITE_NAME_ARRAY *SiteNames)
 {
-    UNIMPLEMENTED;
-    return 0;
+    *SiteNames = NULL;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -692,8 +694,7 @@ DsrEnumerateDomainTrusts(
     _In_ ULONG Flags,
     _Out_ PNETLOGON_TRUSTED_DOMAIN_ARRAY Domains)
 {
-    UNIMPLEMENTED;
-    return 0;
+    return ListTrustedDomains(Flags, Domains);
 }
 
 
@@ -707,8 +708,7 @@ DsrDeregisterDnsHostRecords(
     _In_opt_ GUID *DsaGuid,
     _In_ wchar_t *DnsHostName)
 {
-    UNIMPLEMENTED;
-    return 0;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
@@ -739,8 +739,8 @@ DsrGetForestTrustInformation(
     _In_ DWORD Flags,
     _Out_ PLSA_FOREST_TRUST_INFORMATION *ForestTrustInfo)
 {
-    UNIMPLEMENTED;
-    return 0;
+    *ForestTrustInfo = NULL;
+    return ERROR_NOT_SUPPORTED;
 }
 
 
