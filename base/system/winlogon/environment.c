@@ -12,24 +12,58 @@
 
 #include "winlogon.h"
 
+#include <userenv.h>
+
 /* FUNCTIONS ****************************************************************/
+
+static
+BOOL
+QueryShellFolderPath(
+    IN HANDLE hUserToken,
+    IN HKEY hKeyFolders,
+    IN LPCWSTR ShellFolderName,
+    OUT LPWSTR pszPath,
+    IN DWORD cchPath)
+{
+    WCHAR szRawPath[MAX_PATH + 1];
+    DWORD dwType;
+    DWORD dwSize = sizeof(szRawPath) - sizeof(WCHAR);
+    LONG lError;
+
+    if (hKeyFolders == NULL)
+        return FALSE;
+
+    lError = RegQueryValueExW(hKeyFolders, ShellFolderName, NULL, &dwType, (LPBYTE)szRawPath, &dwSize);
+    if (lError != ERROR_SUCCESS || (dwType != REG_SZ && dwType != REG_EXPAND_SZ) || dwSize < sizeof(WCHAR))
+        return FALSE;
+    szRawPath[dwSize / sizeof(WCHAR)] = UNICODE_NULL;
+
+    if (dwType == REG_EXPAND_SZ)
+        return ExpandEnvironmentStringsForUserW(hUserToken, szRawPath, pszPath, cchPath);
+
+    if (wcslen(szRawPath) >= cchPath)
+        return FALSE;
+    wcscpy(pszPath, szRawPath);
+    return TRUE;
+}
 
 static
 VOID
 SetShellFolderEnvironmentVariable(
+    IN HANDLE hUserToken,
     IN HKEY hKeyVolatileEnv,
+    IN HKEY hKeyUserShellFolders,
     IN HKEY hKeyShellFolders,
     IN LPCWSTR ShellFolderName,
     IN LPCWSTR EnvironmentName)
 {
     WCHAR szPath[MAX_PATH + 1];
-    DWORD dwType;
-    DWORD dwSize = sizeof(szPath);
-    LONG lError;
 
-    lError = RegQueryValueExW(hKeyShellFolders, ShellFolderName, NULL, &dwType, (LPBYTE)szPath, &dwSize);
-    if (lError != ERROR_SUCCESS || (dwType != REG_SZ && dwType != REG_EXPAND_SZ))
+    if (!QueryShellFolderPath(hUserToken, hKeyUserShellFolders, ShellFolderName, szPath, ARRAYSIZE(szPath)) &&
+        !QueryShellFolderPath(hUserToken, hKeyShellFolders, ShellFolderName, szPath, ARRAYSIZE(szPath)))
+    {
         return;
+    }
 
     TRACE("%S path: %S\n", EnvironmentName, szPath);
     RegSetValueExW(hKeyVolatileEnv, EnvironmentName, 0, REG_SZ, (LPBYTE)szPath, (wcslen(szPath) + 1) * sizeof(WCHAR));
@@ -50,7 +84,8 @@ BuildVolatileEnvironment(
     DWORD dwDisp;
     LONG lError;
     HKEY hKeyVolatileEnv;
-    HKEY hKeyShellFolders;
+    HKEY hKeyUserShellFolders = NULL;
+    HKEY hKeyShellFolders = NULL;
 
     /* Create the 'Volatile Environment' key */
     lError = RegCreateKeyExW(hKeyCurrentUser,
@@ -110,13 +145,24 @@ BuildVolatileEnvironment(
     }
 
     /* Set the per-user application data environment variables */
-    lError = RegOpenKeyExW(hKeyCurrentUser, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", 0, KEY_READ, &hKeyShellFolders);
-    if (lError == ERROR_SUCCESS)
+    if (RegOpenKeyExW(hKeyCurrentUser, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+                      0, KEY_READ, &hKeyUserShellFolders) != ERROR_SUCCESS)
     {
-        SetShellFolderEnvironmentVariable(hKeyVolatileEnv, hKeyShellFolders, L"AppData", L"APPDATA");
-        SetShellFolderEnvironmentVariable(hKeyVolatileEnv, hKeyShellFolders, L"Local AppData", L"LOCALAPPDATA");
-        RegCloseKey(hKeyShellFolders);
+        hKeyUserShellFolders = NULL;
     }
+    if (RegOpenKeyExW(hKeyCurrentUser, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders",
+                      0, KEY_READ, &hKeyShellFolders) != ERROR_SUCCESS)
+    {
+        hKeyShellFolders = NULL;
+    }
+    SetShellFolderEnvironmentVariable(Session->UserToken, hKeyVolatileEnv, hKeyUserShellFolders, hKeyShellFolders,
+                                      L"AppData", L"APPDATA");
+    SetShellFolderEnvironmentVariable(Session->UserToken, hKeyVolatileEnv, hKeyUserShellFolders, hKeyShellFolders,
+                                      L"Local AppData", L"LOCALAPPDATA");
+    if (hKeyUserShellFolders != NULL)
+        RegCloseKey(hKeyUserShellFolders);
+    if (hKeyShellFolders != NULL)
+        RegCloseKey(hKeyShellFolders);
 
     RegCloseKey(hKeyVolatileEnv);
 }

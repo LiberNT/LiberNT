@@ -154,12 +154,14 @@ BOOL FASTCALL UserDestroyMenu(HMENU hMenu);
 VOID FASTCALL DefWndDoSizeMove(PWND pwnd, WORD wParam);
 LRESULT NC_DoNCPaint(PWND,HDC,INT);
 void FASTCALL NC_GetSysPopupPos(PWND, RECT *);
+VOID FASTCALL NC_GetSysMenuButtonRect(PWND Wnd, RECT *Rect);
 LRESULT NC_HandleNCActivate( PWND Wnd, WPARAM wParam, LPARAM lParam );
 LRESULT NC_HandleNCCalcSize( PWND wnd, WPARAM wparam, RECTL *winRect, BOOL Suspended );
 VOID NC_DrawFrame(PWND pWnd, HDC hDC, RECT *CurrentRect, BOOL Active, DWORD Style, DWORD ExStyle);
 VOID UserDrawCaptionBar( PWND pWnd, HDC hDC, INT Flags);
 VOID UserExcludeClientRect(PWND pWnd, HDC hDC);
 void FASTCALL NC_GetInsideRect(PWND Wnd, RECT *rect);
+BOOLEAN IntCompositionIsDwmAttached(VOID);
 LRESULT NC_HandleNCLButtonDown(PWND Wnd, WPARAM wParam, LPARAM lParam);
 LRESULT NC_HandleNCLButtonDblClk(PWND Wnd, WPARAM wParam, LPARAM lParam);
 LRESULT NC_HandleNCRButtonDown( PWND wnd, WPARAM wParam, LPARAM lParam );
@@ -190,7 +192,7 @@ VOID FASTCALL IntLayeredPaintBegin(PWND pWnd);
 VOID FASTCALL IntLayeredPaintEnd(HWND hWnd);
 VOID FASTCALL IntLayeredOnWindowDestroy(PWND pWnd);
 VOID FASTCALL IntLayeredOnStyleChange(PWND pWnd);
-BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd);
+BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd, LONG x, LONG y);
 
 /************** INPUT CONTEXT **************/
 

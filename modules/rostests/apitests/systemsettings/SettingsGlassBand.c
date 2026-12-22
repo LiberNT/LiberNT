@@ -10,11 +10,27 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
+#include <libernt/lnttheme.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 typedef HRESULT (WINAPI *PFN_DWM_GET_ATTRIBUTE)(HWND, DWORD, PVOID, DWORD);
+typedef HRESULT (WINAPI *PFN_APPLY_THEME)(PCWSTR);
+typedef HRESULT (WINAPI *PFN_CLEAR_THEME)(VOID);
+
+#define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+
+static const PCWSTR LightValues[] = { L"AppsUseLightTheme", L"SystemUsesLightTheme" };
+
+typedef struct _GLASS_STATE
+{
+    WCHAR Theme[MAX_PATH];
+    DWORD Light[2];
+    BOOL HadLight[2];
+    ANIMATIONINFO Animation;
+    POINT Cursor;
+} GLASS_STATE;
 
 static DWORD
 ChooseGlassSetting(PCWSTR Title, PCWSTR Option)
@@ -42,6 +58,76 @@ ChooseGlassTheme(PCWSTR Option)
     return ChooseGlassSetting(L"Theme", Option);
 }
 
+static VOID
+SaveGlassState(GLASS_STATE *State)
+{
+    DWORD Size = sizeof(State->Theme);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, State->Theme,
+                     &Size) != ERROR_SUCCESS)
+        State->Theme[0] = UNICODE_NULL;
+    for (UINT I = 0; I < _countof(LightValues); I++)
+    {
+        Size = sizeof(State->Light[I]);
+        State->HadLight[I] = RegGetValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, LightValues[I], RRF_RT_REG_DWORD, NULL,
+                                          &State->Light[I], &Size) == ERROR_SUCCESS;
+    }
+    State->Animation.cbSize = sizeof(State->Animation);
+    SystemParametersInfoW(SPI_GETANIMATION, sizeof(State->Animation), &State->Animation, 0);
+    GetCursorPos(&State->Cursor);
+}
+
+static VOID
+RestoreGlassState(const GLASS_STATE *State)
+{
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY_THEME pApply = Engine ? (PFN_APPLY_THEME)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR_THEME pClear = Engine ? (PFN_CLEAR_THEME)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    ANIMATIONINFO Animation = State->Animation;
+
+    ChooseGlassSetting(L"Theme mode", State->HadLight[0] && State->Light[0] ? L"Light" : L"Dark");
+    if (pClear)
+        pClear();
+    if (pApply && State->Theme[0])
+        pApply(State->Theme);
+    for (UINT I = 0; I < _countof(LightValues); I++)
+    {
+        if (State->HadLight[I])
+            RegSetKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, LightValues[I], REG_DWORD, &State->Light[I],
+                            sizeof(State->Light[I]));
+        else
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, LightValues[I]);
+    }
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Animation), &Animation, 0);
+    SetCursorPos(State->Cursor.x, State->Cursor.y);
+    if (Engine)
+        FreeLibrary(Engine);
+}
+
+static HWND
+FindLaunchedSettings(DWORD ProcessId)
+{
+    HWND Window = NULL;
+    DWORD Owner;
+
+    while ((Window = FindWindowExW(NULL, Window, L"LiberNTSettingsWindow", NULL)) != NULL)
+    {
+        Owner = 0;
+        if (GetWindowThreadProcessId(Window, &Owner) && Owner == ProcessId)
+            break;
+    }
+    return Window;
+}
+
+static BOOL
+SettingsAlreadyOpen(VOID)
+{
+    if (!FindWindowW(L"LiberNTSettingsWindow", NULL))
+        return FALSE;
+    skip("A Settings window is already open, and a new launch would only forward to it\n");
+    return TRUE;
+}
+
 START_TEST(SettingsGlassBand)
 {
     HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
@@ -50,26 +136,26 @@ START_TEST(SettingsGlassBand)
     WCHAR Path[MAX_PATH];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
-    ANIMATIONINFO Saved = { sizeof(Saved) }, Still = { sizeof(Still), 0 };
+    ANIMATIONINFO Still = { sizeof(Still), 0 };
+    GLASS_STATE State;
     HWND Window;
 
     ok(pFlush && pGet, "dwmapi.dll misses DwmFlush or DwmGetWindowAttribute\n");
-    if (!pFlush || !pGet)
+    if (!pFlush || !pGet || SettingsAlreadyOpen())
         return;
+    SaveGlassState(&State);
     ok(ChooseGlassTheme(L"Earzu") == 0, "The Earzu theme could not be chosen\n");
-    SystemParametersInfoW(SPI_GETANIMATION, sizeof(Saved), &Saved, 0);
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
     GetWindowsDirectoryW(Path, _countof(Path));
     lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
     if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
     {
         skip("systemsettings.exe did not start: %lu\n", GetLastError());
-        SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
-        ChooseGlassTheme(L"LiberNT");
+        RestoreGlassState(&State);
         return;
     }
     WaitForInputIdle(Info.hProcess, INFINITE);
-    Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    Window = FindLaunchedSettings(Info.dwProcessId);
     ok(Window != NULL, "The Settings window is missing\n");
     if (Window)
     {
@@ -128,7 +214,7 @@ START_TEST(SettingsGlassBand)
             }
         }
         {
-            RECT Bounds, Frame;
+            RECT Bounds = { 0 }, Frame = { 0 };
             COLORREF Strip = CLR_INVALID, Button = CLR_INVALID;
             LONG Inset = MulDiv(2, GetDpiForWindow(Window), 96);
 
@@ -144,17 +230,54 @@ START_TEST(SettingsGlassBand)
         }
         PostMessageW(Window, WM_CLOSE, 0, 0);
     }
+    else
+        TerminateProcess(Info.hProcess, 1);
     WaitForSingleObject(Info.hProcess, INFINITE);
     CloseHandle(Info.hThread);
     CloseHandle(Info.hProcess);
-    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
-    ChooseGlassTheme(L"LiberNT");
+    RestoreGlassState(&State);
 }
 
 static LONG
 Luma(COLORREF Color)
 {
     return (GetRValue(Color) * 299 + GetGValue(Color) * 587 + GetBValue(Color) * 114) / 1000;
+}
+
+static VOID
+CheckGlassEdge(HWND Window, PCSTR Name, LONG Left, LONG Top, LONG Width, LONG Height)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    HDC Dc = GetDC(Window), Memory = CreateCompatibleDC(Dc);
+    ULONG *Pixels = NULL;
+    HBITMAP Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0);
+    LONG Partial = 0, Invalid = 0;
+
+    ok(Bitmap && Pixels && Memory, "Cannot read the %s edge\n", Name);
+    if (Bitmap && Pixels && Memory)
+    {
+        HGDIOBJ Old = SelectObject(Memory, Bitmap);
+
+        ok(BitBlt(Memory, 0, 0, Width, Height, Dc, Left, Top, SRCCOPY), "Cannot copy the %s edge\n", Name);
+        GdiFlush();
+        for (LONG I = 0; I < Width * Height; I++)
+        {
+            ULONG Pixel = Pixels[I], Alpha = Pixel >> 24;
+
+            if (Alpha && Alpha < 255)
+            {
+                Partial++;
+                Invalid += GetRValue(Pixel) > Alpha || GetGValue(Pixel) > Alpha || GetBValue(Pixel) > Alpha;
+            }
+        }
+        ok(Partial && !Invalid, "The %s edge has %ld partial pixels, %ld incorrectly premultiplied\n", Name, Partial, Invalid);
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Memory)
+        DeleteDC(Memory);
+    ReleaseDC(Window, Dc);
 }
 
 static VOID
@@ -176,7 +299,7 @@ CheckGlassLabel(PCWSTR Theme, PCWSTR Mode, PFN_DWM_FLUSH pFlush)
         return;
     }
     WaitForInputIdle(Info.hProcess, INFINITE);
-    Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    Window = FindLaunchedSettings(Info.dwProcessId);
     Tree = Window ? FindWindowExW(Window, NULL, L"SysTreeView32", NULL) : NULL;
     ok(Tree != NULL, "Under %ls the Settings navigation list is missing\n", Theme);
     if (Tree)
@@ -196,6 +319,17 @@ CheckGlassLabel(PCWSTR Theme, PCWSTR Mode, PFN_DWM_FLUSH pFlush)
         SetCursorPos(Origin.x + Client.right + MulDiv(200, Dpi, 96), Origin.y + Client.bottom);
         RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         pFlush();
+        if (!lstrcmpW(Theme, L"Breeze"))
+        {
+            POINT Nav = Origin;
+            LONG Radius = MulDiv(8, Dpi, 96), Caption = MulDiv(48, Dpi, 96);
+
+            ScreenToClient(Window, &Nav);
+            CheckGlassEdge(Window, "avatar", MulDiv(18, Dpi, 96), Caption + Radius, MulDiv(44, Dpi, 96), Radius);
+            CheckGlassEdge(Window, "search", Nav.x, Nav.y - MulDiv(42, Dpi, 96), Radius, Radius);
+            CheckGlassEdge(Window, "pane", MulDiv(248, Dpi, 96), Caption, Radius, Radius);
+            CheckGlassEdge(Tree, "selection", 0, 0, Radius, Radius);
+        }
         Surface = GetDC(Tree);
         for (LONG Y = Row + 1; Y < 2 * Row - MulDiv(3, Dpi, 96); Y++)
         {
@@ -238,8 +372,11 @@ CheckGlassLabel(PCWSTR Theme, PCWSTR Mode, PFN_DWM_FLUSH pFlush)
         ok(Worst <= 10,
            "Under %ls the second navigation label shows %06lx at %ld,%ld, lighter than the glass %06lx above the text\n",
            Theme, BadColor, Bad.x, Bad.y, BadGlass);
-        PostMessageW(Window, WM_CLOSE, 0, 0);
     }
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    else
+        TerminateProcess(Info.hProcess, 1);
     WaitForSingleObject(Info.hProcess, INFINITE);
     CloseHandle(Info.hThread);
     CloseHandle(Info.hProcess);
@@ -249,50 +386,48 @@ START_TEST(SettingsGlassText)
 {
     HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
     PFN_DWM_FLUSH pFlush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
-    ANIMATIONINFO Saved = { sizeof(Saved) }, Still = { sizeof(Still), 0 };
-    DWORD Light = 0, Size = sizeof(Light);
-    BOOL HadLight = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &Light, &Size) == ERROR_SUCCESS;
+    ANIMATIONINFO Still = { sizeof(Still), 0 };
+    GLASS_STATE State;
 
     ok(pFlush != NULL, "dwmapi.dll misses DwmFlush\n");
-    if (!pFlush)
+    if (!pFlush || SettingsAlreadyOpen())
         return;
-    SystemParametersInfoW(SPI_GETANIMATION, sizeof(Saved), &Saved, 0);
+    SaveGlassState(&State);
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
+    CheckGlassLabel(L"Breeze", NULL, pFlush);
     CheckGlassLabel(L"Oxygen Light", NULL, pFlush);
     CheckGlassLabel(L"LiberNT", L"Light", pFlush);
-    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
-    ChooseGlassTheme(L"LiberNT");
-    ChooseGlassSetting(L"Theme mode", HadLight && Light ? L"Light" : L"Dark");
+    RestoreGlassState(&State);
 }
 
 START_TEST(SettingsDefaultBand)
 {
     HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
     PFN_DWM_FLUSH pFlush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
-    ANIMATIONINFO Saved = { sizeof(Saved) }, Still = { sizeof(Still), 0 };
+    ANIMATIONINFO Still = { sizeof(Still), 0 };
     WCHAR Path[MAX_PATH];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
+    GLASS_STATE State;
     HWND Window;
 
     ok(pFlush != NULL, "dwmapi.dll misses DwmFlush\n");
-    if (!pFlush)
+    if (!pFlush || SettingsAlreadyOpen())
         return;
+    SaveGlassState(&State);
     ok(ChooseGlassTheme(L"LiberNT") == 0, "The LiberNT theme could not be chosen\n");
     ok(ChooseGlassSetting(L"Theme mode", L"Dark") == 0, "The Dark theme mode could not be chosen\n");
-    SystemParametersInfoW(SPI_GETANIMATION, sizeof(Saved), &Saved, 0);
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
     GetWindowsDirectoryW(Path, _countof(Path));
     lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
     if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
     {
         skip("systemsettings.exe did not start: %lu\n", GetLastError());
-        SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
+        RestoreGlassState(&State);
         return;
     }
     WaitForInputIdle(Info.hProcess, INFINITE);
-    Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    Window = FindLaunchedSettings(Info.dwProcessId);
     ok(Window != NULL, "The Settings window is missing\n");
     if (Window)
     {
@@ -393,8 +528,10 @@ START_TEST(SettingsDefaultBand)
         }
         PostMessageW(Window, WM_CLOSE, 0, 0);
     }
+    else
+        TerminateProcess(Info.hProcess, 1);
     WaitForSingleObject(Info.hProcess, INFINITE);
     CloseHandle(Info.hThread);
     CloseHandle(Info.hProcess);
-    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
+    RestoreGlassState(&State);
 }

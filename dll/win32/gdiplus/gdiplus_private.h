@@ -274,7 +274,7 @@ struct GpGraphics{
     HDC hdc;
     HWND hwnd;
     INT hdc_refs;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HBITMAP dib_bitmap;  /* DIB section selected when the graphics was made from the DC */
     HGDIOBJ dib_restore; /* bitmap of the DC while dib_bitmap is selected back for drawing */
 #endif
@@ -484,7 +484,7 @@ struct GpMetafile{
     IStream *record_stream;
     BOOL auto_frame; /* If true, determine the frame automatically */
     GpPointF auto_frame_min, auto_frame_max;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RECT record_bounds;
 #endif
     DWORD next_object_id;

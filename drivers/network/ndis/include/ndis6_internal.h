@@ -200,6 +200,10 @@ typedef struct _NDIS6_ADAPTER_EXT
     BOOLEAN                                         Initialized;
     BOOLEAN                                         SurpriseRemoved;
 
+    volatile LONG                                   ShutdownState;
+    KBUGCHECK_CALLBACK_RECORD                       ShutdownBugCheckRecord;
+    BOOLEAN                                         ShutdownBugCheckRegistered;
+
     /* NDIS port state. Port zero is implicit; additional ports live in
      * PortList from NdisMAllocatePort until NdisMFreePort. Transitioning
      * prevents a port from being freed while a synchronous activation or
@@ -647,6 +651,15 @@ VOID
 Ndis6CallMiniportHaltEx(
     _In_ PLOGICAL_ADAPTER       Adapter,
     _In_ NDIS_HALT_ACTION       HaltAction);
+
+#define NDIS6_SHUTDOWN_NONE     0
+#define NDIS6_SHUTDOWN_ARMED    1
+#define NDIS6_SHUTDOWN_DONE     2
+
+VOID
+Ndis6CallMiniportShutdownEx(
+    _In_ PLOGICAL_ADAPTER       Adapter,
+    _In_ NDIS_SHUTDOWN_ACTION   ShutdownAction);
 
 VOID
 Ndis6SetNetInterfaceState(

@@ -433,6 +433,61 @@ done:
     CoTaskMemFree(mix);
 }
 
+static void test_format_matrix(IMMDevice *device, REFERENCE_TIME period)
+{
+    static const DWORD matrix_rates[] = { 32000, 44100, 48000, 88200, 96000, 176400, 192000 };
+    static const struct { WORD bits, valid; } sizes[] = { { 16, 16 }, { 32, 20 }, { 32, 24 }, { 32, 32 } };
+    static const struct { WORD channels; DWORD mask; } layouts[] =
+    {
+        { 2, KSAUDIO_SPEAKER_STEREO }, { 6, KSAUDIO_SPEAKER_5POINT1_SURROUND }, { 8, KSAUDIO_SPEAKER_7POINT1_SURROUND }
+    };
+    WAVEFORMATEXTENSIBLE format;
+    IAudioClient *client;
+    unsigned rate, size, layout, accepted = 0;
+    HRESULT supported, hr;
+
+    for (rate = 0; rate < ARRAY_SIZE(matrix_rates); ++rate)
+    {
+        for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+        {
+            for (layout = 0; layout < ARRAY_SIZE(layouts); ++layout)
+            {
+                ZeroMemory(&format, sizeof(format));
+                format.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+                format.Format.nChannels = layouts[layout].channels;
+                format.Format.nSamplesPerSec = matrix_rates[rate];
+                format.Format.wBitsPerSample = sizes[size].bits;
+                format.Format.nBlockAlign = format.Format.nChannels * format.Format.wBitsPerSample / 8;
+                format.Format.nAvgBytesPerSec = format.Format.nSamplesPerSec * format.Format.nBlockAlign;
+                format.Format.cbSize = sizeof(format) - sizeof(format.Format);
+                format.Samples.wValidBitsPerSample = sizes[size].valid;
+                format.dwChannelMask = layouts[layout].mask;
+                format.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+
+                client = activate_client(device);
+                if (!client) return;
+                supported = IAudioClient_IsFormatSupported(client, AUDCLNT_SHAREMODE_EXCLUSIVE, &format.Format, NULL);
+                hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_EXCLUSIVE, 0, period, 0, &format.Format, NULL);
+                if (supported == S_OK)
+                {
+                    ++accepted;
+                    ok(hr == S_OK, "%lu Hz %u/%u bits %u channels: Initialize %#lx\n", matrix_rates[rate],
+                       sizes[size].valid, sizes[size].bits, layouts[layout].channels, hr);
+                }
+                else
+                {
+                    ok(supported == AUDCLNT_E_UNSUPPORTED_FORMAT, "%lu Hz %u/%u bits %u channels: %#lx\n",
+                       matrix_rates[rate], sizes[size].valid, sizes[size].bits, layouts[layout].channels, supported);
+                    ok(FAILED(hr), "%lu Hz %u/%u bits %u channels initialized, IsFormatSupported %#lx\n",
+                       matrix_rates[rate], sizes[size].valid, sizes[size].bits, layouts[layout].channels, supported);
+                }
+                IAudioClient_Release(client);
+            }
+        }
+    }
+    trace("%u exclusive formats accepted\n", accepted);
+}
+
 static void test_unequal_duration(IMMDevice *device, const WAVEFORMATEX *format, REFERENCE_TIME period)
 {
     IAudioClient *client;
@@ -499,6 +554,7 @@ START_TEST(exclusivestream)
     }
 
     test_unequal_duration(device, &format, default_period);
+    test_format_matrix(device, default_period);
     test_stream(device, &format, default_period);
     test_stream(device, &format, minimum_period);
     test_held_endpoint(device, &format, default_period);

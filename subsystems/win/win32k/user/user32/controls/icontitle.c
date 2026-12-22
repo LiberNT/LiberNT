@@ -39,7 +39,7 @@ const struct builtin_class_descr ICONTITLE_builtin_class =
 
 
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /***********************************************************************
  *           ICONTITLE_Create
  */
@@ -93,9 +93,12 @@ static BOOL ICONTITLE_SetTitlePos( HWND hwnd, HWND owner )
 
     hPrevFont = SelectObject( hDC, hIconTitleFont );
 
-    SetRect( &rect, 0, 0, GetSystemMetrics(SM_CXICONSPACING) -
-             GetSystemMetrics(SM_CXBORDER) * 2,
-             GetSystemMetrics(SM_CYBORDER) * 2 );
+    UINT dpi = GetDpiForWindow(hwnd);
+    INT borderX = GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+    INT borderY = GetSystemMetricsForDpi(SM_CYBORDER, dpi);
+
+    SetRect( &rect, 0, 0, GetSystemMetricsForDpi(SM_CXICONSPACING, dpi) - borderX * 2,
+             borderY * 2 );
 
     DrawTextW( hDC, str, length, &rect, DT_CALCRECT | DT_CENTER | DT_NOPREFIX | DT_WORDBREAK |
                (( bMultiLineTitle ) ? 0 : DT_SINGLELINE) );
@@ -103,11 +106,11 @@ static BOOL ICONTITLE_SetTitlePos( HWND hwnd, HWND owner )
     SelectObject( hDC, hPrevFont );
     ReleaseDC( hwnd, hDC );
 
-    cx = rect.right - rect.left +  4 * GetSystemMetrics(SM_CXBORDER);
+    cx = rect.right - rect.left + 4 * borderX;
     cy = rect.bottom - rect.top;
 
-    pt.x = (GetSystemMetrics(SM_CXICON) - cx) / 2;
-    pt.y = GetSystemMetrics(SM_CYICON);
+    pt.x = (GetSystemMetricsForDpi(SM_CXICON, dpi) - cx) / 2;
+    pt.y = GetSystemMetricsForDpi(SM_CYICON, dpi);
 
     /* point is relative to owner, make it relative to parent */
     MapWindowPoints( owner, GetParent(hwnd), &pt, 1 );

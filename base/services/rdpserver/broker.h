@@ -52,3 +52,6 @@ HANDLE AgentDuplicate(AGENT *agent, ULONG64 handle, DWORD access);
 
 BOOL ProcessIsSystem(DWORD id, DWORD session, const WCHAR *image);
 DWORD WinlogonCall(DWORD session, REMOTE_CONSOLE_MESSAGE *message);
+#if DBG
+BOOL BrokerKernelDebuggerOn(void);
+#endif

@@ -464,13 +464,25 @@ AtaAhciPollingTimerDpc(
                            1UL << ChanData->Channel);
         }
 
-        Requeue = (ChanData->ActiveSlotsBitmap != 0);
+        Requeue = !ChanData->IsPollingStopped && (ChanData->ActiveSlotsBitmap != 0);
     }
 
     KeReleaseInterruptSpinLock(ChanData->Controller->InterruptObject, OldIrql);
 
     if (Requeue)
         AtaAhciQueuePollingTimer(ChanData);
+}
+
+DECLSPEC_NOINLINE_FROM_PAGED
+VOID
+AtaAhciStopPollingTimer(
+    _In_ PCHANNEL_DATA_AHCI ChanData)
+{
+    KIRQL OldIrql;
+
+    OldIrql = KeAcquireInterruptSpinLock(ChanData->Controller->InterruptObject);
+    ChanData->IsPollingStopped = TRUE;
+    KeReleaseInterruptSpinLock(ChanData->Controller->InterruptObject, OldIrql);
 }
 
 BOOLEAN

@@ -35,7 +35,6 @@ PVOID SmpInitLastCall;
 
 SECURITY_DESCRIPTOR SmpPrimarySDBody, SmpLiberalSDBody, SmpKnownDllsSDBody;
 SECURITY_DESCRIPTOR SmpApiPortSDBody;
-PACL SmpApiPortSacl;
 PISECURITY_DESCRIPTOR SmpPrimarySecurityDescriptor, SmpLiberalSecurityDescriptor;
 PISECURITY_DESCRIPTOR SmpKnownDllsSecurityDescriptor, SmpApiPortSecurityDescriptor;
 
@@ -60,7 +59,7 @@ SmpSaveRegistryValue(IN PLIST_ENTRY ListAddress,
 {
     PSMP_REGISTRY_VALUE RegEntry;
     UNICODE_STRING NameString, ValueString;
-    ANSI_STRING AnsiValueString;
+    UNICODE_STRING Saved = {0};
     PLIST_ENTRY NextEntry;
 
     /* Convert to unicode strings */
@@ -100,88 +99,49 @@ SmpSaveRegistryValue(IN PLIST_ENTRY ListAddress,
         }
     }
 
-    /* Are we adding on, or creating a new entry */
+    if (Value)
+    {
+        Saved.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), SmBaseTag, ValueString.MaximumLength);
+        if (!Saved.Buffer)
+            return STATUS_NO_MEMORY;
+
+        Saved.Length = ValueString.Length;
+        Saved.MaximumLength = ValueString.MaximumLength;
+        RtlCopyMemory(Saved.Buffer, ValueString.Buffer, Saved.MaximumLength);
+    }
+
     if (!RegEntry)
     {
-        /* A new entry -- allocate it */
         RegEntry = RtlAllocateHeap(RtlGetProcessHeap(),
                                    SmBaseTag,
-                                   sizeof(SMP_REGISTRY_VALUE) +
-                                   NameString.MaximumLength);
-        if (!RegEntry) return STATUS_NO_MEMORY;
+                                   sizeof(SMP_REGISTRY_VALUE) + NameString.MaximumLength);
+        if (!RegEntry)
+        {
+            if (Saved.Buffer)
+                RtlFreeHeap(RtlGetProcessHeap(), 0, Saved.Buffer);
+            return STATUS_NO_MEMORY;
+        }
 
-        /* Initialize the list and set all values to NULL */
-        InitializeListHead(&RegEntry->Entry);
-        RegEntry->AnsiValue = NULL;
-        RegEntry->Value.Buffer = NULL;
-
-        /* Copy and initialize the value name */
         RegEntry->Name.Buffer = (PWCHAR)(RegEntry + 1);
         RegEntry->Name.Length = NameString.Length;
         RegEntry->Name.MaximumLength = NameString.MaximumLength;
-        RtlCopyMemory(RegEntry->Name.Buffer,
-                      NameString.Buffer,
-                      NameString.MaximumLength);
-
-        /* Add this entry into the list */
+        RtlCopyMemory(RegEntry->Name.Buffer, NameString.Buffer, NameString.MaximumLength);
+        RegEntry->Value = Saved;
         InsertTailList(ListAddress, &RegEntry->Entry);
     }
-
-    /* Did we have an old value buffer? */
-    if (RegEntry->Value.Buffer)
+    else
     {
-        /* Free it */
-        ASSERT(RegEntry->Value.Length != 0);
-        RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->Value.Buffer);
+        PWSTR Previous = RegEntry->Value.Buffer;
+
+        ASSERT(RegEntry->Value.Length % sizeof(WCHAR) == 0);
+        ASSERT(RegEntry->Value.Length <= RegEntry->Value.MaximumLength);
+        ASSERT(Previous || !RegEntry->Value.Length);
+        ASSERT(!Previous || Previous != Saved.Buffer);
+        RegEntry->Value = Saved;
+        if (Previous)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Previous);
     }
 
-    /* Is there no value associated? */
-    if (!Value)
-    {
-        /* We're done here */
-        RtlInitUnicodeString(&RegEntry->Value, NULL);
-        return STATUS_SUCCESS;
-    }
-
-    /* There is a value, so allocate a buffer for it */
-    RegEntry->Value.Buffer = RtlAllocateHeap(RtlGetProcessHeap(),
-                                             SmBaseTag,
-                                             ValueString.MaximumLength);
-    if (!RegEntry->Value.Buffer)
-    {
-        /* Out of memory, undo */
-        RemoveEntryList(&RegEntry->Entry);
-        RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry);
-        return STATUS_NO_MEMORY;
-    }
-
-    /* Copy the value into the entry */
-    RegEntry->Value.Length = ValueString.Length;
-    RegEntry->Value.MaximumLength = ValueString.MaximumLength;
-    RtlCopyMemory(RegEntry->Value.Buffer,
-                  ValueString.Buffer,
-                  ValueString.MaximumLength);
-
-    /* Now allocate memory for an ANSI copy of it */
-    RegEntry->AnsiValue = RtlAllocateHeap(RtlGetProcessHeap(),
-                                          SmBaseTag,
-                                          (ValueString.Length / sizeof(WCHAR)) +
-                                          sizeof(ANSI_NULL));
-    if (!RegEntry->AnsiValue)
-    {
-        /* Out of memory, undo */
-        RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->Value.Buffer);
-        RemoveEntryList(&RegEntry->Entry);
-        RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry);
-        return STATUS_NO_MEMORY;
-    }
-
-    /* Convert the Unicode value string and return success */
-    RtlInitEmptyAnsiString(&AnsiValueString,
-                           RegEntry->AnsiValue,
-                           (ValueString.Length / sizeof(WCHAR)) +
-                           sizeof(ANSI_NULL));
-    RtlUnicodeStringToAnsiString(&AnsiValueString, &ValueString, FALSE);
     return STATUS_SUCCESS;
 }
 
@@ -1050,7 +1010,7 @@ SmpTranslateSystemPartitionInformation(VOID)
     }
     if (!NT_SUCCESS(Status))
     {
-#if (NTDDI_VERSION > NTDDI_WIN7SP1) || defined(__REACTOS__)
+#if (NTDDI_VERSION > NTDDI_WIN7SP1) || defined(__LIBERNT__)
         /* If we failed because no drive letter associated to the system
          * volume was found (none was assigned to it), fall back to using
          * the OS boot drive letter instead. Otherwise, fail altogether.
@@ -1171,21 +1131,36 @@ SmpCreateSecurityDescriptors(IN BOOLEAN InitialCall)
                                               FALSE);
         ASSERT(NT_SUCCESS(Status));
         {
-            SID_IDENTIFIER_AUTHORITY LabelAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
-            PSID UntrustedSid = NULL;
-            ULONG SaclSize;
+            SID UntrustedSid = {SID_REVISION, 1, {SECURITY_MANDATORY_LABEL_AUTHORITY},
+                                {SECURITY_MANDATORY_UNTRUSTED_RID}};
+            ULONG SaclSize = sizeof(ACL) + FIELD_OFFSET(SYSTEM_MANDATORY_LABEL_ACE, SidStart) + sizeof(SID);
+            PACL Sacl = RtlAllocateHeap(SmpHeap, 0, SaclSize);
 
-            Status = RtlAllocateAndInitializeSid(&LabelAuthority, 1, SECURITY_MANDATORY_UNTRUSTED_RID,
-                                                 0, 0, 0, 0, 0, 0, 0, &UntrustedSid);
-            ASSERT(NT_SUCCESS(Status));
-            SaclSize = sizeof(ACL) + sizeof(SYSTEM_MANDATORY_LABEL_ACE) + RtlLengthSid(UntrustedSid);
-            SmpApiPortSacl = RtlAllocateHeap(SmpHeap, 0, SaclSize);
-            ASSERT(SmpApiPortSacl);
-            RtlCreateAcl(SmpApiPortSacl, SaclSize, ACL_REVISION);
-            RtlAddMandatoryAce(SmpApiPortSacl, ACL_REVISION, 0, UntrustedSid,
-                               SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
-            Status = RtlSetSaclSecurityDescriptor(SmpApiPortSecurityDescriptor, TRUE, SmpApiPortSacl, FALSE);
-            ASSERT(NT_SUCCESS(Status));
+            if (!Sacl)
+                return STATUS_NO_MEMORY;
+            Status = RtlCreateAcl(Sacl, SaclSize, ACL_REVISION);
+            if (NT_SUCCESS(Status))
+            {
+                Status = RtlAddMandatoryAce(Sacl,
+                                            ACL_REVISION,
+                                            0,
+                                            &UntrustedSid,
+                                            SYSTEM_MANDATORY_LABEL_ACE_TYPE,
+                                            SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
+            }
+            if (NT_SUCCESS(Status))
+            {
+                Status = RtlSetSaclSecurityDescriptor(SmpApiPortSecurityDescriptor,
+                                                      TRUE,
+                                                      Sacl,
+                                                      FALSE);
+            }
+            if (!NT_SUCCESS(Status))
+            {
+                RtlFreeHeap(SmpHeap, 0, Sacl);
+                return Status;
+            }
+            ASSERT(Sacl->AceCount == 1);
         }
     }
 
@@ -1577,7 +1552,6 @@ SmpInitializeDosDevices(VOID)
         NtClose(DirHandle);
 
         /* Free this entry */
-        if (RegEntry->AnsiValue) RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->AnsiValue);
         if (RegEntry->Value.Buffer) RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->Value.Buffer);
         RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry);
     }
@@ -1882,7 +1856,6 @@ SmpFreeKnownDllsAfter(IN PLIST_ENTRY LastKept)
     {
         NextEntry = RemoveHeadList(LastKept);
         RegEntry = CONTAINING_RECORD(NextEntry, SMP_REGISTRY_VALUE, Entry);
-        RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->AnsiValue);
         RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->Value.Buffer);
         RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry);
     }
@@ -2491,7 +2464,6 @@ Quickie:
         }
 
         /* Now free this entry and keep going */
-        if (RegEntry->AnsiValue) RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->AnsiValue);
         if (RegEntry->Value.Buffer) RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->Value.Buffer);
         RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry);
     }
@@ -2643,7 +2615,6 @@ SmpLoadDataFromRegistry(OUT PUNICODE_STRING InitialCommand)
         SmpExecuteCommand(&RegEntry->Name, 0, NULL, 0);
 
         /* And free it */
-        if (RegEntry->AnsiValue) RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->AnsiValue);
         if (RegEntry->Value.Buffer) RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->Value.Buffer);
         RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry);
     }
@@ -2677,7 +2648,6 @@ SmpLoadDataFromRegistry(OUT PUNICODE_STRING InitialCommand)
             SmpCreatePagingFileDescriptor(&RegEntry->Name);
 
             /* And free it */
-            if (RegEntry->AnsiValue) RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->AnsiValue);
             if (RegEntry->Value.Buffer) RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry->Value.Buffer);
             RtlFreeHeap(RtlGetProcessHeap(), 0, RegEntry);
         }

@@ -47,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Arquivos de programas"
     IDS_SHORTCUT_INFOTIP_LOCATION "Local: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Arquivos de programas\\Arquivos comuns"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

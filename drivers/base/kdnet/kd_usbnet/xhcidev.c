@@ -393,6 +393,7 @@ XhciQueueBulk(
         Control |= TRB_SHORT_PACKET;
 
     Endpoint->Done = FALSE;
+    Endpoint->Stopped = FALSE;
     Endpoint->Residual = 0;
     Endpoint->Completion = 0;
     Endpoint->FirstTrb = XhciQueueTrb(&Endpoint->Ring, XhciPhysical(Buffer), XhciTransferStatus(Adapter, Length),

@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     ../include/msgtrace.c
     button.c
+    ButtonBoxPlacement.c
     ButtonClickPoint.c
     ButtonIdealFont.c
     ButtonImeContext.c
@@ -10,6 +11,7 @@ list(APPEND SOURCE
     ControlBackground.c
     DialogButtonHeight.c
     DllGetVersion.c
+    DSA_DeleteItem.c
     EditCreateNotify.c
     EditImeContext.c
     imagelist.c
@@ -31,6 +33,7 @@ list(APPEND SOURCE
     LoadIconWithScaleDown.c
     OwnerDrawButtonCues.c
     propsheet.c
+    PropSheetPageFont.c
     PropSheetRecalc.c
     PropSheetTitle.c
     PropSheetWizardInit.c
@@ -48,6 +51,7 @@ list(APPEND SOURCE
     ThemeChangeColors.c
     themestate.c
     toolbar.c
+    ToolbarAutoSizeText.c
     ToolbarExtras.c
     ToolbarLayout.c
     tooltip.c)
