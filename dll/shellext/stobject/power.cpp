@@ -163,25 +163,37 @@ static BOOL Power_HasBattery(void)
     return (PowerStatus.BatteryFlag & BATTERY_FLAG_NO_BATTERY) == 0;
 }
 
+static HRESULT Power_HideIcon(_In_ CSysTray * pSysTray)
+{
+    HICON hOld = g_hIconBattery;
+    HRESULT hr;
+
+    if (!g_bPowerIconShown)
+        return S_OK;
+
+    g_bPowerIconShown = FALSE;
+    g_hIconBattery = NULL;
+    hr = pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
+    if (hOld)
+        DestroyIcon(hOld);
+    return hr;
+}
+
 static HRESULT Power_SyncIcon(_In_ CSysTray * pSysTray)
 {
-    BOOL bShow = Power_HasBattery();
+    HICON hOld = g_hIconBattery;
+    int Code = g_bPowerIconShown ? NIM_MODIFY : NIM_ADD;
+    HRESULT hr;
 
-    if (!bShow)
-    {
-        if (!g_bPowerIconShown)
-            return S_OK;
-        g_bPowerIconShown = FALSE;
-        return pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
-    }
+    if (!Power_HasBattery())
+        return Power_HideIcon(pSysTray);
 
     g_hIconBattery = DynamicLoadIcon(g_hInstance);
-    if (!g_bPowerIconShown)
-    {
-        g_bPowerIconShown = TRUE;
-        return pSysTray->NotifyIcon(NIM_ADD, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
-    }
-    return pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
+    g_bPowerIconShown = TRUE;
+    hr = pSysTray->NotifyIcon(Code, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
+    if (hOld)
+        DestroyIcon(hOld);
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE Power_Init(_In_ CSysTray * pSysTray)
@@ -200,10 +212,7 @@ HRESULT STDMETHODCALLTYPE Power_Update(_In_ CSysTray * pSysTray)
 HRESULT STDMETHODCALLTYPE Power_Shutdown(_In_ CSysTray * pSysTray)
 {
     TRACE("Power_Shutdown\n");
-    if (!g_bPowerIconShown)
-        return S_OK;
-    g_bPowerIconShown = FALSE;
-    return pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
+    return Power_HideIcon(pSysTray);
 }
 
 static void _RunPower()
