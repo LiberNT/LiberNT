@@ -3238,11 +3238,8 @@ DWORD WINAPI WNetConnectionDialog1A( LPCONNECTDLGSTRUCTA lpConnDlgStruct )
 
     ret = MPR_ConnectionDialog1W( &conn_dlg );
 
-    /* the drive the connection used is reported back in the caller's buffer */
-    if (ret == NO_ERROR && net_res.lpLocalName && lpConnDlgStruct->lpConnRes &&
-        lpConnDlgStruct->lpConnRes->lpLocalName)
-        WideCharToMultiByte( CP_ACP, 0, net_res.lpLocalName, -1, lpConnDlgStruct->lpConnRes->lpLocalName,
-                             lstrlenA( lpConnDlgStruct->lpConnRes->lpLocalName ) + 1, NULL, NULL );
+    if (ret == NO_ERROR)
+        lpConnDlgStruct->dwDevNum = conn_dlg.dwDevNum;
     free( net_res.lpRemoteName );
     free( net_res.lpLocalName );
     free( net_res.lpProvider );
@@ -3262,16 +3259,10 @@ DWORD WINAPI WNetConnectionDialog1W( LPCONNECTDLGSTRUCTW lpConnDlgStruct )
  */
 DWORD WINAPI WNetDisconnectDialog( HWND hwnd, DWORD dwType )
 {
-    DISCDLGSTRUCTW disc_dlg;
-
     if (dwType != RESOURCETYPE_DISK)
         return WN_NOT_SUPPORTED;
 
-    ZeroMemory( &disc_dlg, sizeof( disc_dlg ) );
-    disc_dlg.cbStructure = sizeof( disc_dlg );
-    disc_dlg.hwndOwner = hwnd;
-
-    return MPR_DisconnectDialog1W( &disc_dlg );
+    return MPR_DisconnectDialog( hwnd );
 }
 
 /*********************************************************************

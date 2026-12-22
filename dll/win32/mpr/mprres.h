@@ -32,14 +32,39 @@
 #define IDC_SAVEPASSWORD 0x405
 #define IDC_EXPLAIN      0x406
 
-/* wnetdlg.c: the Map Network Drive and Disconnect Network Drive dialogs */
-#define IDD_MAPDRIVE        0x410
-#define IDC_MAP_DRIVE       0x411
-#define IDC_MAP_PATH        0x412
-#define IDC_MAP_RECONNECT   0x413
-#define IDC_MAP_CREDENTIALS 0x414
+/* wnetdlg.c */
+#define IDD_MAPDRIVE            0x410
+#define IDC_MAP_DRIVE           0x411
+#define IDC_MAP_PATH            0x412
+#define IDC_MAP_RECONNECT       0x413
+#define IDC_MAP_CREDENTIALS     0x414
+#define IDC_MAP_DRIVE_LABEL     0x415
+#define IDC_MAP_PATH_LABEL      0x416
+#define IDC_MAP_EXAMPLE         0x417
+#define IDC_MAP_STATUS          0x418
 
-#define IDD_DISCONNECTDRIVE 0x420
-#define IDC_DISC_LIST       0x421
+#define IDD_DISCONNECTDRIVE     0x420
+#define IDC_DISC_LIST           0x421
+#define IDC_DISC_LABEL          0x422
+
+#define IDS_MAP_TITLE           100
+#define IDS_MAP_DRIVE           101
+#define IDS_MAP_FOLDER          102
+#define IDS_MAP_EXAMPLE         103
+#define IDS_MAP_RECONNECT       104
+#define IDS_MAP_ACCOUNT         105
+#define IDS_MAP_FINISH          106
+#define IDS_DRIVE_CANCEL        107
+#define IDS_DRIVE_OK            108
+#define IDS_MAP_NO_LETTER       109
+#define IDS_MAP_NO_FOLDER       110
+#define IDS_MAP_CONNECTING      111
+#define IDS_MAP_FAILED          112
+#define IDS_DISC_TITLE          113
+#define IDS_DISC_LIST           114
+#define IDS_DISC_NONE           115
+#define IDS_DISC_FAILED         116
+#define IDS_DISC_OPEN_FILES     117
+#define IDS_DRIVE_DIRECTION     118
 
 #endif /* ndef __WINE_MPRRES_H__ */

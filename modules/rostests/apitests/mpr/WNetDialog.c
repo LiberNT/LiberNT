@@ -1,17 +1,8 @@
 /*
  * PROJECT:     LiberNT mpr.dll API Tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     WNetConnectionDialog1W and WNetDisconnectDialog1W open and cancel cleanly
+ * PURPOSE:     The windows of WNetConnectionDialog1W and WNetDisconnectDialog1W, and what they ask about open files
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
- */
-
-/*
- * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
- *   M1e - the Map Network Drive and Disconnect Network Drive dialogs. Each
- *   dialog is opened on its own thread; the test waits for its window, posts
- *   WM_CLOSE (the same path as the Cancel button) and checks that the call
- *   returns (DWORD)-1, the documented result for a cancelled dialog, with
- *   the window gone. No input is needed, so the test also runs unattended.
  */
 
 #include <apitest.h>
@@ -24,152 +15,235 @@
 #include <winuser.h>
 #include <winerror.h>
 #include <strsafe.h>
-#include <stdlib.h>
 
-typedef struct _DIALOG_RUN
+static struct
 {
-    HANDLE Done;
-    DWORD ThreadId;
-    DWORD Result;
-    DWORD Dialog;   /* DIALOG_CONNECT or DIALOG_DISCONNECT */
-    HWND Owner;
-} DIALOG_RUN, *PDIALOG_RUN;
+    HHOOK Hook;
+    INT Answer;     /* a button, or 0 to close the window */
+    UINT Asked;
+    BOOL Entered;
+    WCHAR Text[1024];
+} Question;
 
-#define DIALOG_CONNECT 1
-#define DIALOG_DISCONNECT 2
-
+/* Answers every window that a call on this thread shows, as soon as it is there. Windows 11 shows a wizard to connect a
+ * drive: its default button is there once its first control gets the focus. */
 static
-BOOL CALLBACK
-FindDialogWindow(
-    _In_ HWND Window,
-    _In_ LPARAM Context)
+LRESULT CALLBACK
+AnswerHook(
+    _In_ INT Code,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
 {
-    PDIALOG_RUN Run = (PDIALOG_RUN)Context;
-    WCHAR Class[64];
+    HWND Window = (HWND)wParam;
+    WCHAR Class[32] = L"";
+    BOOL Wizard;
 
-    if (!IsWindowVisible(Window))
-        return TRUE;
-    if (GetClassNameW(Window, Class, _countof(Class)) == 0 || wcscmp(Class, L"#32770") != 0)
-        return TRUE;
-    Run->Owner = Window;
-    return FALSE;
+    if (Code == HCBT_ACTIVATE)
+    {
+        GetClassNameW(Window, Class, _countof(Class));
+        Wizard = wcscmp(Class, L"NativeHWNDHost") == 0;
+        if ((Wizard || wcscmp(Class, L"#32770") == 0) && GetPropW(Window, L"Answered") == NULL)
+        {
+            SetPropW(Window, L"Answered", Window);
+            Question.Asked++;
+            GetDlgItemTextW(Window, 0xFFFF, Question.Text, _countof(Question.Text));
+            if (Question.Answer == 0)
+                PostMessageW(Window, WM_CLOSE, 0, 0);
+            else if (!Wizard)
+                PostMessageW(Window, WM_COMMAND, GetDlgItem(Window, Question.Answer) ? Question.Answer : IDCANCEL, 0);
+        }
+    }
+    else if (Code == HCBT_SETFOCUS && Window != NULL && Question.Answer != 0 && !Question.Entered)
+    {
+        GetClassNameW(GetAncestor(Window, GA_ROOT), Class, _countof(Class));
+        if (wcscmp(Class, L"NativeHWNDHost") == 0 && GetAncestor(Window, GA_ROOT) != Window)
+        {
+            Question.Entered = TRUE;
+            PostMessageW(Window, WM_KEYDOWN, VK_RETURN, 0);
+        }
+    }
+    return CallNextHookEx(Question.Hook, Code, wParam, lParam);
 }
 
 static
-DWORD WINAPI
-DialogThread(
-    _In_ LPVOID Context)
+VOID
+AnswerWith(
+    _In_ INT Answer)
 {
-    PDIALOG_RUN Run = Context;
+    ZeroMemory(&Question, sizeof(Question));
+    Question.Answer = Answer;
+    Question.Hook = SetWindowsHookExW(WH_CBT, AnswerHook, NULL, GetCurrentThreadId());
+    ok(Question.Hook != NULL, "SetWindowsHookExW: %lu\n", GetLastError());
+}
+
+static
+VOID
+TestCancel(VOID)
+{
     CONNECTDLGSTRUCTW Connect;
     DISCDLGSTRUCTW Disconnect;
     NETRESOURCEW Resource;
+    DWORD Error;
 
-    if (Run->Dialog == DIALOG_CONNECT)
-    {
-        ZeroMemory(&Connect, sizeof(Connect));
-        Connect.cbStructure = sizeof(Connect);
-        Connect.hwndOwner = NULL;
-        Connect.dwFlags = 0;
-        ZeroMemory(&Resource, sizeof(Resource));
-        Resource.dwType = RESOURCETYPE_DISK;
-        Resource.dwDisplayType = RESOURCEDISPLAYTYPE_SHARE;
-        Resource.dwUsage = RESOURCEUSAGE_CONNECTABLE;
-        Connect.lpConnRes = &Resource;
-        Run->Result = WNetConnectionDialog1W(&Connect);
-    }
+    ZeroMemory(&Resource, sizeof(Resource));
+    Resource.dwType = RESOURCETYPE_DISK;
+    ZeroMemory(&Connect, sizeof(Connect));
+    Connect.cbStructure = sizeof(Connect);
+    Connect.lpConnRes = &Resource;
+    Connect.dwDevNum = 99;
+    AnswerWith(0);
+    Error = WNetConnectionDialog1W(&Connect);
+    UnhookWindowsHookEx(Question.Hook);
+    ok(Error == (DWORD)-1, "a closed window: %lu\n", Error);
+    ok(Question.Asked == 1, "%u windows\n", Question.Asked);
+    ok(Connect.dwDevNum == 99, "drive number %lu\n", Connect.dwDevNum);
+
+    ZeroMemory(&Disconnect, sizeof(Disconnect));
+    Disconnect.cbStructure = sizeof(Disconnect);
+    AnswerWith(0);
+    Error = WNetDisconnectDialog1W(&Disconnect);
+    UnhookWindowsHookEx(Question.Hook);
+    ok(Error == ERROR_INVALID_PARAMETER, "no drive and no folder: %lu\n", Error);
+    ok(Question.Asked == 0, "%u windows\n", Question.Asked);
+
+    AnswerWith(0);
+    Error = WNetDisconnectDialog(NULL, RESOURCETYPE_DISK);
+    UnhookWindowsHookEx(Question.Hook);
+    if (Question.Asked == 0)
+        ok(Error == NO_ERROR, "the list on another thread: %lu\n", Error);
     else
-    {
-        ZeroMemory(&Disconnect, sizeof(Disconnect));
-        Disconnect.cbStructure = sizeof(Disconnect);
-        Disconnect.hwndOwner = NULL;
-        Disconnect.lpLocalName = NULL;
-        Disconnect.lpRemoteName = NULL;
-        Disconnect.dwFlags = 0;
-        Run->Result = WNetDisconnectDialog1W(&Disconnect);
-    }
-    SetEvent(Run->Done);
-    return 0;
+        ok(Error == (DWORD)-1, "the closed list: %lu\n", Error);
 }
 
-/* Runs one dialog, closes it like Cancel does, and returns the dialog's result */
 static
-DWORD
-RunDialog(
-    _In_ DWORD Dialog,
-    _In_z_ PCWSTR Display,
-    _Out_ LPBOOL Clean)
+VOID
+TestOpenFiles(VOID)
 {
-    DIALOG_RUN Run;
-    HANDLE Thread;
-    DWORD Wait, Ticks;
-    WCHAR Title[128];
-    WCHAR Hold[16];
-
-    *Clean = FALSE;
-    ZeroMemory(&Run, sizeof(Run));
-    Run.Dialog = Dialog;
-    Run.Done = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Thread = CreateThread(NULL, 0, DialogThread, &Run, 0, &Run.ThreadId);
-    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (Thread == NULL)
-        return 0;
-
-    /* M1e: the dialog window appears on the dialog thread */
-    for (Ticks = 0; Ticks < 10000; Ticks += 50)
+    static const struct
     {
-        EnumThreadWindows(Run.ThreadId, FindDialogWindow, (LPARAM)&Run);
-        if (Run.Owner != NULL)
-            break;
-        Sleep(50);
-    }
-    ok(Run.Owner != NULL, "%ls: no dialog window appeared\n", Display);
-    if (Run.Owner == NULL)
+        DWORD Flags;
+        BOOL Open;
+        INT Answer;
+        UINT Asked;
+        DWORD Result;
+        BOOL Gone;
+    } Cases[] =
     {
-        WaitForSingleObject(Run.Done, 5000);
-        CloseHandle(Thread);
-        return Run.Result;
-    }
-    Title[0] = 0;
-    GetWindowTextW(Run.Owner, Title, _countof(Title));
-    trace("%ls: window %p title \"%ls\"\n", Display, Run.Owner, Title);
-    ok(IsWindowVisible(Run.Owner), "%ls: the dialog window is not visible\n", Display);
-    ok(GetWindow(Run.Owner, GW_OWNER) == NULL, "%ls: the dialog has an owner although hwndOwner is NULL\n", Display);
+        { DISC_NO_FORCE, FALSE, IDNO, 0, NO_ERROR, TRUE },
+        { DISC_NO_FORCE, TRUE, IDYES, 1, ERROR_OPEN_FILES, FALSE },
+        { 0, FALSE, IDNO, 0, NO_ERROR, TRUE },
+        { 0, TRUE, IDNO, 1, ERROR_CANCELLED, FALSE },
+        { 0, TRUE, IDYES, 1, NO_ERROR, TRUE },
+    };
+    WCHAR Share[MAX_PATH], File[MAX_PATH], Remote[MAX_PATH], Letter[3] = L"Z:";
+    DWORD Error, Chars, Drives = GetLogicalDrives(), Read, i;
+    DISCDLGSTRUCTW Disconnect;
+    NETRESOURCEW Resource;
+    CHAR Data[8];
+    HANDLE Handle;
 
-    /* APITEST_DIALOG_HOLD=<seconds> keeps each dialog open that long before Cancel (for screenshots) */
-    if (GetEnvironmentVariableW(L"APITEST_DIALOG_HOLD", Hold, _countof(Hold)) != 0)
-        Sleep(min(120, (DWORD)_wtoi(Hold)) * 1000);
+    if (!UncShareRoot(Share, _countof(Share)))
+    {
+        skip("APITEST_UNC_SHARE is not set\n");
+        return;
+    }
+    while (Letter[0] > L'C' && (Drives & (1u << (Letter[0] - L'A'))))
+        Letter[0]--;
+    for (i = 0; i < _countof(Cases); i++)
+    {
+        winetest_push_context("flags %lu, %s, answer %d", Cases[i].Flags, Cases[i].Open ? "open" : "closed", Cases[i].Answer);
+        ZeroMemory(&Resource, sizeof(Resource));
+        Resource.dwType = RESOURCETYPE_DISK;
+        Resource.lpLocalName = Letter;
+        Resource.lpRemoteName = Share;
+        Error = WNetAddConnection2W(&Resource, NULL, NULL, CONNECT_TEMPORARY);
+        ok(Error == NO_ERROR, "WNetAddConnection2W: %lu\n", Error);
+        Handle = INVALID_HANDLE_VALUE;
+        if (Cases[i].Open)
+        {
+            StringCchPrintfW(File, _countof(File), L"%s\\hello.txt", Letter);
+            Handle = CreateFileW(File, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+            ok(Handle != INVALID_HANDLE_VALUE, "CreateFileW: %lu\n", GetLastError());
+        }
+        ZeroMemory(&Disconnect, sizeof(Disconnect));
+        Disconnect.cbStructure = sizeof(Disconnect);
+        Disconnect.lpLocalName = Letter;
+        Disconnect.dwFlags = Cases[i].Flags;
+        AnswerWith(Cases[i].Answer);
+        Error = WNetDisconnectDialog1W(&Disconnect);
+        UnhookWindowsHookEx(Question.Hook);
+        trace("%u questions, result %lu: %ls\n", Question.Asked, Error, Question.Text);
+        ok(Question.Asked == Cases[i].Asked, "%u questions\n", Question.Asked);
+        ok(Error == Cases[i].Result, "result %lu\n", Error);
+        Chars = _countof(Remote);
+        Error = WNetGetConnectionW(Letter, Remote, &Chars);
+        ok((Error != NO_ERROR) == Cases[i].Gone, "the drive: %lu\n", Error);
+        if (Handle != INVALID_HANDLE_VALUE)
+        {
+            if (!Cases[i].Gone)
+                ok(ReadFile(Handle, Data, sizeof(Data), &Read, NULL) && Read == sizeof(Data),
+                   "the open file: %lu\n", GetLastError());
+            CloseHandle(Handle);
+        }
+        WNetCancelConnection2W(Letter, 0, TRUE);
+        winetest_pop_context();
+    }
+}
 
-    /* M1e: WM_CLOSE is the Cancel path: the call returns (DWORD)-1 */
-    PostMessageW(Run.Owner, WM_CLOSE, 0, 0);
-    Wait = WaitForSingleObject(Run.Done, 10000);
-    ok(Wait == WAIT_OBJECT_0, "%ls: the dialog call did not return after WM_CLOSE\n", Display);
-    if (Wait == WAIT_OBJECT_0)
+static
+VOID
+TestConnect(VOID)
+{
+    static const DWORD Flags[] = { CONNDLG_NOT_PERSIST, CONNDLG_RO_PATH | CONNDLG_NOT_PERSIST };
+    WCHAR Share[MAX_PATH], Remote[MAX_PATH], Letter[3] = L"Z:";
+    DWORD Error, Chars, Drives = GetLogicalDrives(), i;
+    CONNECTDLGSTRUCTW Connect;
+    NETRESOURCEW Resource;
+
+    if (!UncShareRoot(Share, _countof(Share)))
     {
-        *Clean = (Run.Result == (DWORD)-1) && !IsWindow(Run.Owner);
-        ok(Run.Result == (DWORD)-1, "%ls: WNetConnectionDialog1W/WNetDisconnectDialog1W returned %lu after Cancel, expected -1\n", Display, Run.Result);
-        ok(!IsWindow(Run.Owner), "%ls: the dialog window still exists after the call returned\n", Display);
+        skip("APITEST_UNC_SHARE is not set\n");
+        return;
     }
-    else
+    while (Letter[0] > L'C' && (Drives & (1u << (Letter[0] - L'A'))))
+        Letter[0]--;
+    for (i = 0; i < _countof(Flags); i++)
     {
-        /* do not leave a stuck dialog behind */
-        PostMessageW(Run.Owner, WM_CLOSE, 0, 0);
-        Sleep(500);
+        winetest_push_context("flags %lu", Flags[i]);
+        ZeroMemory(&Resource, sizeof(Resource));
+        Resource.dwType = RESOURCETYPE_DISK;
+        Resource.lpLocalName = Letter;
+        Resource.lpRemoteName = Share;
+        ZeroMemory(&Connect, sizeof(Connect));
+        Connect.cbStructure = sizeof(Connect);
+        Connect.lpConnRes = &Resource;
+        Connect.dwFlags = Flags[i];
+        Connect.dwDevNum = 99;
+        AnswerWith(IDOK);
+        Error = WNetConnectionDialog1W(&Connect);
+        UnhookWindowsHookEx(Question.Hook);
+        ok(Error == NO_ERROR, "result %lu\n", Error);
+        ok(Question.Asked == 1, "%u windows\n", Question.Asked);
+        ok(Connect.dwDevNum >= 1 && Connect.dwDevNum <= 26, "drive number %lu\n", Connect.dwDevNum);
+        if (Error == NO_ERROR && Connect.dwDevNum >= 1 && Connect.dwDevNum <= 26)
+        {
+            WCHAR Got[3] = { (WCHAR)(L'A' + Connect.dwDevNum - 1), L':', 0 };
+
+            trace("asked for %ls, got %ls\n", Letter, Got);
+            Chars = _countof(Remote);
+            Error = WNetGetConnectionW(Got, Remote, &Chars);
+            ok(Error == NO_ERROR, "WNetGetConnectionW: %lu\n", Error);
+            if (Error == NO_ERROR)
+                ok(_wcsicmp(Remote, Share) == 0, "%ls instead of %ls\n", Remote, Share);
+            WNetCancelConnection2W(Got, 0, TRUE);
+        }
+        winetest_pop_context();
     }
-    CloseHandle(Thread);
-    CloseHandle(Run.Done);
-    return Run.Result;
 }
 
 START_TEST(WNetDialog)
 {
-    BOOL Clean;
-
-    /* M1e: Map Network Drive */
-    RunDialog(DIALOG_CONNECT, L"WNetConnectionDialog1W", &Clean);
-    ok(Clean, "WNetConnectionDialog1W did not return cleanly after Cancel\n");
-
-    /* M1e: Disconnect Network Drive */
-    RunDialog(DIALOG_DISCONNECT, L"WNetDisconnectDialog1W", &Clean);
-    ok(Clean, "WNetDisconnectDialog1W did not return cleanly after Cancel\n");
+    TestCancel();
+    TestConnect();
+    TestOpenFiles();
 }

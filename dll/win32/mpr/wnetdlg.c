@@ -1,230 +1,329 @@
 /*
- * MPR network drive dialogs: Map Network Drive and Disconnect Network Drive
- *
- * Copyright 2026 LiberNT contributors
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free
- * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
- * 02110-1301, USA
- *
- * WNetConnectionDialog1W asks for a drive letter and a share, then calls
- * WNetUseConnectionW; WNetDisconnectDialog1W lists the connected drives and
- * cancels the selected ones with WNetCancelConnection2W. A dialog the user
- * cancels returns (DWORD)-1, as documented; otherwise the result is the
- * WNet call's own return code.
+ * PROJECT:     LiberNT Multiple Provider Router
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Windows that connect and disconnect network drives
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include "precomp.h"
 
-#include "wnetdlg.h"
-
+#include <assert.h>
 #include <strsafe.h>
+#include <libernt/logonprompt.h>
+#include "wnetdlg.h"
+#include "netdrive.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mpr);
 
-#define DRIVE_NAME_LENGTH 3   /* "Z:" and the terminator */
+#define NET_PATH_CHARS  1024
+#define WM_CONNECTED    (WM_APP + 1)
 
-typedef struct _CONNECT_DIALOG
+/* shared by the window and the thread that connects, and the last one frees it */
+typedef struct _MAP_DRIVE
 {
+    LONG References;
+    LONG Given;             /* who came first: the result, or the user who gave up */
+    HWND Dialog;
     LPCONNECTDLGSTRUCTW Connect;
-    NETRESOURCEW Resource;
-    WCHAR LocalName[DRIVE_NAME_LENGTH];
-    WCHAR RemoteName[MAX_PATH];
-} CONNECT_DIALOG, *PCONNECT_DIALOG;
-
-typedef struct _DISCONNECT_DIALOG
-{
-    LPDISCDLGSTRUCTW Disconnect;
+    BOOL Persist;
     DWORD Flags;
-} DISCONNECT_DIALOG, *PDISCONNECT_DIALOG;
+    DWORD Error;
+    WCHAR Letter[3];
+    WCHAR Path[NET_PATH_CHARS];
+} MAP_DRIVE, *PMAP_DRIVE;
 
-/* Whether a drive letter can be used for a new mapping */
-static
-BOOL
-IsDriveFree(
-    _In_ WCHAR Letter)
+static HINSTANCE
+MprInstance(VOID)
 {
-    WCHAR Root[4] = { Letter, L':', L'\\', 0 };
-    UINT Type = GetDriveTypeW( Root );
-
-    return Type == DRIVE_NO_ROOT_DIR || Type == DRIVE_UNKNOWN;
+    return GetModuleHandleW(L"mpr.dll");
 }
 
-/* Reports a WNet failure to the user in a message box owned by the dialog */
-static
-VOID
-ShowError(
-    _In_ HWND Dialog,
-    _In_z_ LPCWSTR Action,
-    _In_z_ LPCWSTR Name,
-    _In_ DWORD Error)
+static VOID
+MprText(UINT Id, PWSTR Text, DWORD Chars)
 {
-    WCHAR Message[1024];
-    WCHAR Text[512];
-    HRESULT Result;
-
-    Text[0] = 0;
-    if (!FormatMessageW( FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0,
-                         Text, _countof( Text ), NULL ))
-        StringCchPrintfW( Text, _countof( Text ), L"Error %lu", Error );
-
-    Result = StringCchPrintfW( Message, _countof( Message ), L"%s %s:\n%s", Action, Name, Text );
-    if (FAILED( Result ))
-        StringCchCopyW( Message, _countof( Message ), Text );
-    MessageBoxW( Dialog, Message, L"Network Error", MB_ICONERROR | MB_OK );
+    if (LoadStringW(MprInstance(), Id, Text, Chars) == 0)
+        Text[0] = 0;
 }
 
-/* Fills the drive list with the free letters, highest first, and selects one */
-static
-VOID
-FillDriveList(
-    _In_ HWND Dialog,
-    _In_opt_z_ LPCWSTR Preferred)
+static BOOL
+MprFromRight(VOID)
 {
-    HWND Combo;
-    WCHAR Letter[DRIVE_NAME_LENGTH];
-    WCHAR Candidate;
-    LRESULT Selected = CB_ERR;
+    WCHAR Direction[4];
 
-    Combo = GetDlgItem( Dialog, IDC_MAP_DRIVE );
-    SendMessageW( Combo, CB_RESETCONTENT, 0, 0 );
-    for (Candidate = L'Z'; Candidate >= L'A'; Candidate--)
+    MprText(IDS_DRIVE_DIRECTION, Direction, _countof(Direction));
+    return Direction[0] == L'R';
+}
+
+static INT_PTR
+MprDialog(UINT Id, HWND Owner, DLGPROC Procedure, PVOID Context)
+{
+    return DialogBoxParamW(MprInstance(), MAKEINTRESOURCEW(Id), Owner, Procedure, (LPARAM)Context);
+}
+
+/* Paths and drive letters are read from the left in every language */
+static BOOL CALLBACK
+MprMirrorControl(HWND Control, LPARAM Width)
+{
+    LONG_PTR Style = GetWindowLongPtrW(Control, GWL_STYLE), ExStyle = GetWindowLongPtrW(Control, GWL_EXSTYLE);
+    WCHAR Class[16] = L"";
+    RECT Rect;
+
+    GetWindowRect(Control, &Rect);
+    MapWindowPoints(NULL, GetParent(Control), (LPPOINT)&Rect, 2);
+    GetClassNameW(Control, Class, _countof(Class));
+    if (_wcsicmp(Class, L"Static") == 0)
     {
-        if (!IsDriveFree( Candidate ))
-            continue;
-        Letter[0] = Candidate;
-        Letter[1] = L':';
-        Letter[2] = 0;
-        SendMessageW( Combo, CB_ADDSTRING, 0, (LPARAM)Letter );
-        if (Preferred && Preferred[0] == Candidate)
-            Selected = SendMessageW( Combo, CB_GETCOUNT, 0, 0 ) - 1;
+        ExStyle |= WS_EX_RTLREADING;
+        Style |= SS_RIGHT;
     }
-    if (Selected == CB_ERR)
-        Selected = 0;
-    if (SendMessageW( Combo, CB_GETCOUNT, 0, 0 ) > 0)
-        SendMessageW( Combo, CB_SETCURSEL, Selected, 0 );
+    else if (_wcsicmp(Class, L"Button") == 0)
+    {
+        ExStyle |= WS_EX_RTLREADING;
+        if ((Style & BS_TYPEMASK) == BS_AUTOCHECKBOX)
+            Style |= BS_RIGHTBUTTON | BS_RIGHT;
+    }
+    SetWindowLongPtrW(Control, GWL_EXSTYLE, ExStyle);
+    SetWindowLongPtrW(Control, GWL_STYLE, Style);
+    SetWindowPos(Control, NULL, (INT)Width - Rect.right, Rect.top, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    return TRUE;
 }
 
-static
-INT_PTR CALLBACK
-ConnectDialogProc(
-    _In_ HWND Dialog,
-    _In_ UINT Message,
-    _In_ WPARAM wParam,
-    _In_ LPARAM lParam)
+static VOID
+MprMirror(HWND Dialog)
 {
-    PCONNECT_DIALOG Context;
-    WCHAR Path[MAX_PATH];
-    WCHAR AccessName[DRIVE_NAME_LENGTH];
-    DWORD Flags, AccessLength, Error;
-    INT Count, i;
+    RECT Client;
+
+    if (!MprFromRight())
+        return;
+    GetClientRect(Dialog, &Client);
+    EnumChildWindows(Dialog, MprMirrorControl, Client.right);
+}
+
+static VOID
+MprLabel(HWND Dialog, UINT Control, UINT Id)
+{
+    WCHAR Text[256];
+
+    MprText(Id, Text, _countof(Text));
+    if (Control != 0)
+        SetDlgItemTextW(Dialog, Control, Text);
+    else
+        SetWindowTextW(Dialog, Text);
+}
+
+static VOID
+MprErrorText(DWORD Error, PWSTR Text, DWORD Chars)
+{
+    HMODULE Credui = LoadLibraryW(L"credui.dll");
+    PLNT_NETWORK_ERROR NetworkError = Credui ? (PLNT_NETWORK_ERROR)GetProcAddress(Credui, LNT_NETWORK_ERROR_ENTRY) : NULL;
+
+    if ((NetworkError == NULL || NetworkError(Error, Text, Chars) == 0) &&
+        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0, Text, Chars, NULL) == 0)
+    {
+        StringCchPrintfW(Text, Chars, L"%lu", Error);
+    }
+    if (Credui != NULL)
+        FreeLibrary(Credui);
+}
+
+/* Id can name the drive or the folder, and the error is explained below it */
+static INT
+MprMessage(HWND Owner, UINT TitleId, UINT Id, PCWSTR Name, DWORD Error, UINT Type)
+{
+    WCHAR Title[128], Format[512], Line[NET_PATH_CHARS + 512], Text[NET_PATH_CHARS + 1024], Why[512];
+    /* FIXME: user32 ignores MB_RTLREADING, so every paragraph says itself that it is read from the right */
+    PCWSTR Start = MprFromRight() ? L"\x202B" : L"";
+
+    MprText(TitleId, Title, _countof(Title));
+    MprText(Id, Format, _countof(Format));
+    if (Name != NULL)
+        StringCchPrintfW(Line, _countof(Line), Format, Name);
+    else
+        StringCchCopyW(Line, _countof(Line), Format);
+    StringCchPrintfW(Text, _countof(Text), L"%s%s", Start, Line);
+    if (Error != NO_ERROR)
+    {
+        MprErrorText(Error, Why, _countof(Why));
+        StringCchPrintfW(Line, _countof(Line), L"\n\n%s%s", Start, Why);
+        StringCchCatW(Text, _countof(Text), Line);
+    }
+    if (Start[0] != 0)
+        Type |= MB_RIGHT;
+    return MessageBoxW(Owner, Text, Title, Type);
+}
+
+static VOID
+MapRelease(PMAP_DRIVE Map)
+{
+    LONG References = InterlockedDecrement(&Map->References);
+
+    assert(References >= 0);
+    if (References == 0)
+        HeapFree(GetProcessHeap(), 0, Map);
+}
+
+static DWORD WINAPI
+MapThread(PVOID Context)
+{
+    PMAP_DRIVE Map = Context;
+    NETRESOURCEW Resource = { 0 };
+    HMODULE Module = MprInstance();
+
+    Resource.dwType = RESOURCETYPE_DISK;
+    Resource.lpLocalName = Map->Letter;
+    Resource.lpRemoteName = Map->Path;
+    Map->Error = WNetUseConnectionW(Map->Dialog, &Resource, NULL, NULL, Map->Flags, NULL, NULL, NULL);
+    if (InterlockedCompareExchange(&Map->Given, 1, 0) == 0)
+        PostMessageW(Map->Dialog, WM_CONNECTED, 0, 0);
+    else if (Map->Error == NO_ERROR)
+        WNetCancelConnection2W(Map->Letter, CONNECT_UPDATE_PROFILE, TRUE);
+    MapRelease(Map);
+    FreeLibraryAndExitThread(Module, 0);
+}
+
+static VOID
+MapBusy(HWND Dialog, BOOL Busy)
+{
+    static const UINT Controls[] = { IDC_MAP_DRIVE, IDC_MAP_PATH, IDC_MAP_RECONNECT, IDC_MAP_CREDENTIALS, IDOK };
+    PMAP_DRIVE Map = (PMAP_DRIVE)GetWindowLongPtrW(Dialog, DWLP_USER);
+    UINT i;
+
+    if (Busy)
+        SetFocus(GetDlgItem(Dialog, IDCANCEL));
+    for (i = 0; i < _countof(Controls); i++)
+        EnableWindow(GetDlgItem(Dialog, Controls[i]), !Busy);
+    if (Map->Connect->dwFlags & CONNDLG_RO_PATH)
+        EnableWindow(GetDlgItem(Dialog, IDC_MAP_PATH), FALSE);
+    if (Busy)
+        MprLabel(Dialog, IDC_MAP_STATUS, IDS_MAP_CONNECTING);
+    else
+        SetDlgItemTextW(Dialog, IDC_MAP_STATUS, L"");
+}
+
+static VOID
+MapStart(HWND Dialog, PMAP_DRIVE Map)
+{
+    WCHAR Typed[NET_PATH_CHARS];
+    HMODULE Module;
+    HANDLE Thread;
+    LRESULT Index = SendDlgItemMessageW(Dialog, IDC_MAP_DRIVE, CB_GETCURSEL, 0, 0);
+
+    if (Index == CB_ERR)
+    {
+        MprMessage(Dialog, IDS_MAP_TITLE, IDS_MAP_NO_LETTER, NULL, NO_ERROR, MB_ICONERROR);
+        return;
+    }
+    SendDlgItemMessageW(Dialog, IDC_MAP_DRIVE, CB_GETLBTEXT, Index, (LPARAM)Map->Letter);
+    GetDlgItemTextW(Dialog, IDC_MAP_PATH, Typed, _countof(Typed));
+    if (NetDrivePath(Typed, Map->Path, _countof(Map->Path)) == 0)
+    {
+        MprMessage(Dialog, IDS_MAP_TITLE, IDS_MAP_NO_FOLDER, NULL, NO_ERROR, MB_ICONERROR);
+        SetFocus(GetDlgItem(Dialog, IDC_MAP_PATH));
+        return;
+    }
+    Map->Persist = IsDlgButtonChecked(Dialog, IDC_MAP_RECONNECT) == BST_CHECKED;
+    Map->Flags = CONNECT_INTERACTIVE | (Map->Persist ? CONNECT_UPDATE_PROFILE : CONNECT_TEMPORARY);
+    if (IsDlgButtonChecked(Dialog, IDC_MAP_CREDENTIALS) == BST_CHECKED)
+        Map->Flags |= CONNECT_PROMPT;
+    Map->Dialog = Dialog;
+    Map->Given = 0;
+    MapBusy(Dialog, TRUE);
+    InterlockedIncrement(&Map->References);
+    Thread = NULL;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (PCWSTR)MapThread, &Module))
+    {
+        Thread = CreateThread(NULL, 0, MapThread, Map, 0, NULL);
+        if (Thread == NULL)
+            FreeLibrary(Module);
+    }
+    if (Thread == NULL)
+    {
+        MapRelease(Map);
+        Map->Given = 1;
+        Map->Error = ERROR_NOT_ENOUGH_MEMORY;
+        PostMessageW(Dialog, WM_CONNECTED, 0, 0);
+        return;
+    }
+    CloseHandle(Thread);
+}
+
+static VOID
+MapInitialize(HWND Dialog, PMAP_DRIVE Map)
+{
+    static const struct { UINT Control, Id; } Labels[] =
+    {
+        { 0, IDS_MAP_TITLE }, { IDC_MAP_DRIVE_LABEL, IDS_MAP_DRIVE }, { IDC_MAP_PATH_LABEL, IDS_MAP_FOLDER },
+        { IDC_MAP_RECONNECT, IDS_MAP_RECONNECT }, { IDC_MAP_CREDENTIALS, IDS_MAP_ACCOUNT },
+        { IDOK, IDS_MAP_FINISH }, { IDCANCEL, IDS_DRIVE_CANCEL },
+    };
+    LPNETRESOURCEW Resource = Map->Connect->lpConnRes;
+    DWORD Flags = Map->Connect->dwFlags, Drives = GetLogicalDrives();
+    WCHAR Letter[3] = L"Z:", Format[64], Example[128];
+    LRESULT Index, Selected = 0;
+    HWND Combo = GetDlgItem(Dialog, IDC_MAP_DRIVE);
+    UINT i;
+
+    SetWindowLongPtrW(Dialog, DWLP_USER, (LONG_PTR)Map);
+    for (i = 0; i < _countof(Labels); i++)
+        MprLabel(Dialog, Labels[i].Control, Labels[i].Id);
+    MprText(IDS_MAP_EXAMPLE, Format, _countof(Format));
+    /* the marks keep the name in one piece where the text around it is read from the right */
+    StringCchPrintfW(Example, _countof(Example), Format, L"\x202A\\\\server\\share\x202C");
+    SetDlgItemTextW(Dialog, IDC_MAP_EXAMPLE, Example);
+    for (; Letter[0] >= L'A'; Letter[0]--)
+    {
+        if (Drives & (1u << (Letter[0] - L'A')))
+            continue;
+        Index = SendMessageW(Combo, CB_ADDSTRING, 0, (LPARAM)Letter);
+        if (Resource->lpLocalName != NULL && towupper(Resource->lpLocalName[0]) == Letter[0])
+            Selected = Index;
+    }
+    SendMessageW(Combo, CB_SETCURSEL, Selected, 0);
+    SendDlgItemMessageW(Dialog, IDC_MAP_PATH, EM_LIMITTEXT, NET_PATH_CHARS - 4, 0);
+    if (Resource->lpRemoteName != NULL)
+        SetDlgItemTextW(Dialog, IDC_MAP_PATH, Resource->lpRemoteName);
+    CheckDlgButton(Dialog, IDC_MAP_RECONNECT, (Flags & CONNDLG_NOT_PERSIST) ? BST_UNCHECKED : BST_CHECKED);
+    if (Flags & CONNDLG_HIDE_BOX)
+        ShowWindow(GetDlgItem(Dialog, IDC_MAP_RECONNECT), SW_HIDE);
+    EnableWindow(GetDlgItem(Dialog, IDC_MAP_PATH), !(Flags & CONNDLG_RO_PATH));
+    SetFocus(GetDlgItem(Dialog, (Flags & CONNDLG_RO_PATH) ? IDC_MAP_DRIVE : IDC_MAP_PATH));
+}
+
+static INT_PTR CALLBACK
+MapProcedure(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    PMAP_DRIVE Map = (PMAP_DRIVE)GetWindowLongPtrW(Dialog, DWLP_USER);
 
     switch (Message)
     {
         case WM_INITDIALOG:
-            Context = (PCONNECT_DIALOG)lParam;
-            SetWindowLongPtrW( Dialog, DWLP_USER, (LONG_PTR)Context );
+            MapInitialize(Dialog, (PMAP_DRIVE)lParam);
+            MprMirror(Dialog);
+            return FALSE;
 
-            FillDriveList( Dialog, Context->Resource.lpLocalName );
-            if (Context->Resource.lpRemoteName)
-                SetDlgItemTextW( Dialog, IDC_MAP_PATH, Context->Resource.lpRemoteName );
-            CheckDlgButton( Dialog, IDC_MAP_RECONNECT,
-                            (Context->Connect->dwFlags & CONNECT_UPDATE_PROFILE) ? BST_CHECKED : BST_UNCHECKED );
-            if (Context->Connect->dwFlags & CONNDLG_PERSIST)
-                CheckDlgButton( Dialog, IDC_MAP_RECONNECT, BST_CHECKED );
-            if (Context->Connect->dwFlags & CONNDLG_NOT_PERSIST)
-                CheckDlgButton( Dialog, IDC_MAP_RECONNECT, BST_UNCHECKED );
-            if (Context->Connect->dwFlags & CONNDLG_HIDE_BOX)
+        case WM_CONNECTED:
+            if (Map->Error == NO_ERROR)
             {
-                CheckDlgButton( Dialog, IDC_MAP_RECONNECT, BST_CHECKED );
-                EnableWindow( GetDlgItem( Dialog, IDC_MAP_RECONNECT ), FALSE );
+                EndDialog(Dialog, IDOK);
+                return TRUE;
             }
-            SetFocus( GetDlgItem( Dialog, IDC_MAP_PATH ) );
+            MapBusy(Dialog, FALSE);
+            /* who closes the logon window comes back here, and knows why */
+            if (Map->Error != ERROR_CANCELLED)
+                MprMessage(Dialog, IDS_MAP_TITLE, IDS_MAP_FAILED, Map->Path, Map->Error, MB_ICONERROR);
+            SetFocus(GetDlgItem(Dialog, IDC_MAP_PATH));
             return TRUE;
 
         case WM_COMMAND:
-            switch (LOWORD( wParam ))
-            {
-                case IDOK:
-                    Context = (PCONNECT_DIALOG)GetWindowLongPtrW( Dialog, DWLP_USER );
-                    Count = (INT)SendDlgItemMessageW( Dialog, IDC_MAP_DRIVE, CB_GETCOUNT, 0, 0 );
-                    if (Count <= 0)
-                    {
-                        MessageBoxW( Dialog, L"All drive letters are in use.", L"Map Network Drive", MB_ICONERROR | MB_OK );
-                        return TRUE;
-                    }
-                    i = (INT)SendDlgItemMessageW( Dialog, IDC_MAP_DRIVE, CB_GETCURSEL, 0, 0 );
-                    if (i == CB_ERR)
-                        i = 0;
-                    SendDlgItemMessageW( Dialog, IDC_MAP_DRIVE, CB_GETLBTEXT, i, (LPARAM)Context->LocalName );
-
-                    Count = GetDlgItemTextW( Dialog, IDC_MAP_PATH, Path, _countof( Path ) );
-                    if (Count == 0)
-                    {
-                        MessageBoxW( Dialog, L"Enter the folder you want to connect to.", L"Map Network Drive", MB_ICONERROR | MB_OK );
-                        return TRUE;
-                    }
-                    /* a bare server name is completed to a UNC name */
-                    if (Path[0] == L'\\' && Path[1] != L'\\')
-                    {
-                        StringCchCopyW( Context->RemoteName, _countof( Context->RemoteName ), L"\\" );
-                        StringCchCatW( Context->RemoteName, _countof( Context->RemoteName ), Path );
-                    }
-                    else if (Path[0] != L'\\')
-                    {
-                        StringCchCopyW( Context->RemoteName, _countof( Context->RemoteName ), L"\\\\" );
-                        StringCchCatW( Context->RemoteName, _countof( Context->RemoteName ), Path );
-                    }
-                    else
-                        StringCchCopyW( Context->RemoteName, _countof( Context->RemoteName ), Path );
-
-                    Flags = CONNECT_INTERACTIVE;
-                    if (IsDlgButtonChecked( Dialog, IDC_MAP_RECONNECT ) == BST_CHECKED)
-                        Flags |= CONNECT_UPDATE_PROFILE;
-                    if (IsDlgButtonChecked( Dialog, IDC_MAP_CREDENTIALS ) == BST_CHECKED)
-                        Flags |= CONNECT_PROMPT;
-
-                    Context->Resource.lpRemoteName = Context->RemoteName;
-                    Context->Resource.lpLocalName = Context->LocalName;
-                    AccessLength = _countof( AccessName );
-                    Error = WNetUseConnectionW( Context->Connect->hwndOwner, &Context->Resource, NULL, NULL, Flags,
-                                               AccessName, &AccessLength, NULL );
-                    if (Error != NO_ERROR)
-                    {
-                        TRACE( "WNetUseConnectionW(%s) failed with %lu\n", wine_dbgstr_w(Context->RemoteName), Error );
-                        ShowError( Dialog, L"Cannot connect to", Context->RemoteName, Error );
-                        return TRUE;
-                    }
-                    TRACE( "connected %s to %s\n", wine_dbgstr_w(Context->LocalName), wine_dbgstr_w(Context->RemoteName) );
-                    EndDialog( Dialog, IDOK );
-                    return TRUE;
-
-                case IDCANCEL:
-                    EndDialog( Dialog, IDCANCEL );
-                    return TRUE;
-
-                default:
-                    break;
-            }
-            break;
-
-        case WM_CLOSE:
-            EndDialog( Dialog, IDCANCEL );
+            if (LOWORD(wParam) == IDOK && IsWindowEnabled(GetDlgItem(Dialog, IDOK)))
+                MapStart(Dialog, Map);
+            else if (LOWORD(wParam) == IDCANCEL &&
+                     (IsWindowEnabled(GetDlgItem(Dialog, IDOK)) || InterlockedCompareExchange(&Map->Given, 2, 0) == 0))
+                EndDialog(Dialog, IDCANCEL);
+            else
+                return FALSE;
             return TRUE;
-
-        default:
-            break;
     }
     return FALSE;
 }
@@ -232,159 +331,129 @@ ConnectDialogProc(
 /*********************************************************************
  * MPR_ConnectionDialog1W
  */
-DWORD WINAPI MPR_ConnectionDialog1W( LPCONNECTDLGSTRUCTW lpConnDlgStruct )
+DWORD WINAPI
+MPR_ConnectionDialog1W(LPCONNECTDLGSTRUCTW lpConnDlgStruct)
 {
-    CONNECT_DIALOG Context;
+    PMAP_DRIVE Map;
     INT_PTR Result;
+    DWORD Error;
 
-    TRACE( "%p\n", lpConnDlgStruct );
+    TRACE("%p\n", lpConnDlgStruct);
 
-    if (!lpConnDlgStruct)
+    if (lpConnDlgStruct == NULL || lpConnDlgStruct->cbStructure < sizeof(*lpConnDlgStruct) || lpConnDlgStruct->lpConnRes == NULL)
         return WN_BAD_POINTER;
-    if (lpConnDlgStruct->cbStructure < sizeof( *lpConnDlgStruct ))
-        return WN_BAD_POINTER;
-    if (lpConnDlgStruct->lpConnRes && lpConnDlgStruct->lpConnRes->dwType != RESOURCETYPE_DISK)
+    if (lpConnDlgStruct->lpConnRes->dwType != RESOURCETYPE_DISK)
     {
-        FIXME( "resource type %lu is not supported\n", lpConnDlgStruct->lpConnRes->dwType );
+        FIXME("resource type %lu is not supported\n", lpConnDlgStruct->lpConnRes->dwType);
         return WN_NOT_SUPPORTED;
     }
-
-    ZeroMemory( &Context, sizeof( Context ) );
-    Context.Connect = lpConnDlgStruct;
-    Context.Resource.dwType = RESOURCETYPE_DISK;
-    Context.Resource.dwDisplayType = RESOURCEDISPLAYTYPE_SHARE;
-    Context.Resource.dwUsage = RESOURCEUSAGE_CONNECTABLE;
-    if (lpConnDlgStruct->lpConnRes)
-    {
-        Context.Resource.lpLocalName = lpConnDlgStruct->lpConnRes->lpLocalName;
-        Context.Resource.lpRemoteName = lpConnDlgStruct->lpConnRes->lpRemoteName;
-        Context.Resource.lpProvider = lpConnDlgStruct->lpConnRes->lpProvider;
-    }
-
-    Result = DialogBoxParamW( GetModuleHandleW( L"mpr.dll" ), MAKEINTRESOURCEW( IDD_MAPDRIVE ),
-                              lpConnDlgStruct->hwndOwner, ConnectDialogProc, (LPARAM)&Context );
-    if (Result == IDCANCEL)
-        return (DWORD)-1;
-    if (Result != IDOK)
-    {
-        ERR( "the Map Network Drive dialog could not be created: %lu\n", GetLastError() );
+    Map = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Map));
+    if (Map == NULL)
         return WN_OUT_OF_MEMORY;
-    }
-    return NO_ERROR;
-}
-
-/* Fills the list with the connected drive letters and their remote names */
-static
-VOID
-FillDisconnectList(
-    _In_ HWND Dialog)
-{
-    BYTE Buffer[16384];
-    LPNETRESOURCEW Resource;
-    HANDLE Enumeration;
-    DWORD Count, Size, i, Error;
-    WCHAR Line[MAX_PATH + 16];
-    HWND List;
-
-    List = GetDlgItem( Dialog, IDC_DISC_LIST );
-    SendMessageW( List, LB_RESETCONTENT, 0, 0 );
-    if (WNetOpenEnumW( RESOURCE_CONNECTED, RESOURCETYPE_DISK, 0, NULL, &Enumeration ) != NO_ERROR)
-        return;
-
-    for (;;)
+    Map->References = 1;
+    Map->Connect = lpConnDlgStruct;
+    Result = MprDialog(IDD_MAPDRIVE, lpConnDlgStruct->hwndOwner, MapProcedure, Map);
+    if (Result == IDOK)
     {
-        Size = sizeof( Buffer );
-        Count = 1;
-        Error = WNetEnumResourceW( Enumeration, &Count, Buffer, &Size );
-        if (Error != NO_ERROR)
-            break;
-        Resource = (LPNETRESOURCEW)Buffer;
-        for (i = 0; i < Count; i++)
-        {
-            if (!Resource[i].lpLocalName || Resource[i].lpLocalName[0] == 0 ||
-                Resource[i].lpLocalName[1] != L':' || Resource[i].lpLocalName[2] != 0)
-                continue;
-            StringCchPrintfW( Line, _countof( Line ), L"%s (%s)", Resource[i].lpLocalName,
-                              Resource[i].lpRemoteName ? Resource[i].lpRemoteName : L"" );
-            SendMessageW( List, LB_ADDSTRING, 0, (LPARAM)Line );
-            SendMessageW( List, LB_SETITEMDATA, (WPARAM)SendMessageW( List, LB_GETCOUNT, 0, 0 ) - 1,
-                          (LPARAM)Resource[i].lpLocalName[0] );
-        }
+        lpConnDlgStruct->dwDevNum = Map->Letter[0] - L'A' + 1;
+        Error = NO_ERROR;
     }
-    WNetCloseEnum( Enumeration );
+    else if (Result == IDCANCEL)
+        Error = (DWORD)-1;
+    else
+    {
+        ERR("no window: %lu\n", GetLastError());
+        Error = WN_OUT_OF_MEMORY;
+    }
+    MapRelease(Map);
+    return Error;
 }
 
-static
-INT_PTR CALLBACK
-DisconnectDialogProc(
-    _In_ HWND Dialog,
-    _In_ UINT Message,
-    _In_ WPARAM wParam,
-    _In_ LPARAM lParam)
+static DWORD
+DriveDisconnect(HWND Owner, PCWSTR Name, DWORD DialogFlags)
 {
-    PDISCONNECT_DIALOG Context;
-    HWND List;
-    WCHAR Letter, LocalName[DRIVE_NAME_LENGTH];
-    DWORD Error, CancelFlags;
-    INT Count, i;
+    DWORD Flags = (DialogFlags & DISC_UPDATE_PROFILE) ? CONNECT_UPDATE_PROFILE : 0;
+    DWORD Error = WNetCancelConnection2W(Name, Flags, FALSE);
+
+    if (!(DialogFlags & DISC_NO_FORCE) && (Error == ERROR_OPEN_FILES || Error == ERROR_DEVICE_IN_USE))
+    {
+        if (MprMessage(Owner, IDS_DISC_TITLE, IDS_DISC_OPEN_FILES, Name, NO_ERROR,
+                       MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+            return ERROR_CANCELLED;
+        Error = WNetCancelConnection2W(Name, Flags, TRUE);
+    }
+    if (Error != NO_ERROR)
+        MprMessage(Owner, IDS_DISC_TITLE, IDS_DISC_FAILED, Name, Error, MB_ICONERROR);
+    return Error;
+}
+
+static VOID
+DisconnectFill(HWND Dialog)
+{
+    HWND List = GetDlgItem(Dialog, IDC_DISC_LIST);
+    WCHAR Letter[3] = L"A:", Remote[NET_PATH_CHARS], Line[NET_PATH_CHARS + 16];
+    DWORD Chars, Error;
+    LRESULT Index;
+
+    SendMessageW(List, LB_RESETCONTENT, 0, 0);
+    for (; Letter[0] <= L'Z'; Letter[0]++)
+    {
+        Chars = _countof(Remote);
+        Error = WNetGetConnectionW(Letter, Remote, &Chars);
+        if (Error != NO_ERROR && Error != ERROR_CONNECTION_UNAVAIL)
+            continue;
+        StringCchPrintfW(Line, _countof(Line), L"\x202A%s  %s\x202C", Letter, Remote);
+        Index = SendMessageW(List, LB_ADDSTRING, 0, (LPARAM)Line);
+        SendMessageW(List, LB_SETITEMDATA, Index, Letter[0]);
+    }
+    EnableWindow(GetDlgItem(Dialog, IDOK), SendMessageW(List, LB_GETCOUNT, 0, 0) > 0);
+}
+
+static INT_PTR CALLBACK
+DisconnectProcedure(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    HWND List = GetDlgItem(Dialog, IDC_DISC_LIST);
+    WCHAR Letter[3] = L"?:";
+    LRESULT Count, i;
 
     switch (Message)
     {
         case WM_INITDIALOG:
-            Context = (PDISCONNECT_DIALOG)lParam;
-            SetWindowLongPtrW( Dialog, DWLP_USER, (LONG_PTR)Context );
-            FillDisconnectList( Dialog );
+            MprLabel(Dialog, 0, IDS_DISC_TITLE);
+            MprLabel(Dialog, IDC_DISC_LABEL, IDS_DISC_LIST);
+            MprLabel(Dialog, IDOK, IDS_DRIVE_OK);
+            MprLabel(Dialog, IDCANCEL, IDS_DRIVE_CANCEL);
+            DisconnectFill(Dialog);
+            MprMirror(Dialog);
             return TRUE;
 
         case WM_COMMAND:
-            switch (LOWORD( wParam ))
+            if (LOWORD(wParam) == IDCANCEL)
             {
-                case IDOK:
-                    Context = (PDISCONNECT_DIALOG)GetWindowLongPtrW( Dialog, DWLP_USER );
-                    List = GetDlgItem( Dialog, IDC_DISC_LIST );
-                    Count = (INT)SendMessageW( List, LB_GETSELCOUNT, 0, 0 );
-                    if (Count <= 0)
-                    {
-                        MessageBoxW( Dialog, L"Select a network drive to disconnect.", L"Disconnect Network Drives", MB_ICONINFORMATION | MB_OK );
-                        return TRUE;
-                    }
-                    CancelFlags = 0;
-                    if (Context->Flags & DISC_UPDATE_PROFILE)
-                        CancelFlags |= CONNECT_UPDATE_PROFILE;
-                    for (i = 0; i < (INT)SendMessageW( List, LB_GETCOUNT, 0, 0 ); i++)
-                    {
-                        if (SendMessageW( List, LB_GETSEL, i, 0 ) <= 0)
-                            continue;
-                        Letter = (WCHAR)SendMessageW( List, LB_GETITEMDATA, i, 0 );
-                        LocalName[0] = Letter;
-                        LocalName[1] = L':';
-                        LocalName[2] = 0;
-                        Error = WNetCancelConnection2W( LocalName, CancelFlags, (Context->Flags & DISC_NO_FORCE) ? FALSE : TRUE );
-                        if (Error != NO_ERROR)
-                        {
-                            ShowError( Dialog, L"Cannot disconnect", LocalName, Error );
-                            FillDisconnectList( Dialog );
-                            return TRUE;
-                        }
-                    }
-                    EndDialog( Dialog, IDOK );
-                    return TRUE;
-
-                case IDCANCEL:
-                    EndDialog( Dialog, IDCANCEL );
-                    return TRUE;
-
-                default:
-                    break;
+                EndDialog(Dialog, IDCANCEL);
+                return TRUE;
             }
-            break;
-
-        case WM_CLOSE:
-            EndDialog( Dialog, IDCANCEL );
+            if (LOWORD(wParam) != IDOK)
+                return FALSE;
+            if (SendMessageW(List, LB_GETSELCOUNT, 0, 0) <= 0)
+            {
+                MprMessage(Dialog, IDS_DISC_TITLE, IDS_DISC_NONE, NULL, NO_ERROR, MB_ICONINFORMATION);
+                return TRUE;
+            }
+            Count = SendMessageW(List, LB_GETCOUNT, 0, 0);
+            for (i = 0; i < Count; i++)
+            {
+                if (SendMessageW(List, LB_GETSEL, i, 0) <= 0)
+                    continue;
+                Letter[0] = (WCHAR)SendMessageW(List, LB_GETITEMDATA, i, 0);
+                if (DriveDisconnect(Dialog, Letter, DISC_UPDATE_PROFILE) != NO_ERROR)
+                {
+                    DisconnectFill(Dialog);
+                    return TRUE;
+                }
+            }
+            EndDialog(Dialog, IDOK);
             return TRUE;
-
-        default:
-            break;
     }
     return FALSE;
 }
@@ -392,52 +461,36 @@ DisconnectDialogProc(
 /*********************************************************************
  * MPR_DisconnectDialog1W
  */
-DWORD WINAPI MPR_DisconnectDialog1W( LPDISCDLGSTRUCTW lpDiscDlgStruct )
+DWORD WINAPI
+MPR_DisconnectDialog1W(LPDISCDLGSTRUCTW lpDiscDlgStruct)
 {
-    DISCONNECT_DIALOG Context;
-    WCHAR Text[1024];
-    INT_PTR Result;
-    DWORD Error, CancelFlags;
+    PCWSTR Name;
 
-    TRACE( "%p\n", lpDiscDlgStruct );
+    TRACE("%p\n", lpDiscDlgStruct);
 
-    if (!lpDiscDlgStruct)
+    if (lpDiscDlgStruct == NULL || lpDiscDlgStruct->cbStructure < sizeof(*lpDiscDlgStruct))
         return WN_BAD_POINTER;
-    if (lpDiscDlgStruct->cbStructure < sizeof( *lpDiscDlgStruct ))
-        return WN_BAD_POINTER;
+    Name = lpDiscDlgStruct->lpLocalName;
+    if (Name == NULL || Name[0] == 0)
+        Name = lpDiscDlgStruct->lpRemoteName;
+    if (Name == NULL || Name[0] == 0)
+        return ERROR_INVALID_PARAMETER;
+    return DriveDisconnect(lpDiscDlgStruct->hwndOwner, Name, lpDiscDlgStruct->dwFlags);
+}
 
-    CancelFlags = 0;
-    if (lpDiscDlgStruct->dwFlags & DISC_UPDATE_PROFILE)
-        CancelFlags |= CONNECT_UPDATE_PROFILE;
+/*********************************************************************
+ * MPR_DisconnectDialog
+ */
+DWORD WINAPI
+MPR_DisconnectDialog(HWND hwndOwner)
+{
+    INT_PTR Result = MprDialog(IDD_DISCONNECTDRIVE, hwndOwner, DisconnectProcedure, NULL);
 
-    if (lpDiscDlgStruct->lpLocalName && lpDiscDlgStruct->lpLocalName[0])
-    {
-        /* a named drive: ask before disconnecting it */
-        if (lpDiscDlgStruct->lpRemoteName)
-            StringCchPrintfW( Text, _countof( Text ), L"Are you sure you want to disconnect %s (%s)?",
-                              lpDiscDlgStruct->lpLocalName, lpDiscDlgStruct->lpRemoteName );
-        else
-            StringCchPrintfW( Text, _countof( Text ), L"Are you sure you want to disconnect %s?",
-                              lpDiscDlgStruct->lpLocalName );
-        if (MessageBoxW( lpDiscDlgStruct->hwndOwner, Text, L"Disconnect Network Drive", MB_ICONQUESTION | MB_YESNO ) != IDYES)
-            return (DWORD)-1;
-
-        Error = WNetCancelConnection2W( lpDiscDlgStruct->lpLocalName, CancelFlags,
-                                        (lpDiscDlgStruct->dwFlags & DISC_NO_FORCE) ? FALSE : TRUE );
-        if (Error != NO_ERROR)
-            ShowError( lpDiscDlgStruct->hwndOwner, L"Cannot disconnect", lpDiscDlgStruct->lpLocalName, Error );
-        return Error;
-    }
-
-    Context.Disconnect = lpDiscDlgStruct;
-    Context.Flags = lpDiscDlgStruct->dwFlags;
-    Result = DialogBoxParamW( GetModuleHandleW( L"mpr.dll" ), MAKEINTRESOURCEW( IDD_DISCONNECTDRIVE ),
-                              lpDiscDlgStruct->hwndOwner, DisconnectDialogProc, (LPARAM)&Context );
     if (Result == IDCANCEL)
         return (DWORD)-1;
     if (Result != IDOK)
     {
-        ERR( "the Disconnect Network Drive dialog could not be created: %lu\n", GetLastError() );
+        ERR("no window: %lu\n", GetLastError());
         return WN_OUT_OF_MEMORY;
     }
     return NO_ERROR;
