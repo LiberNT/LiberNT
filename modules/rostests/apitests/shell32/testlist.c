@@ -172,6 +172,7 @@ extern void func_RunFileDlg(void);
 extern void func_PreviewHandler(void);
 extern void func_QuickAccessPin(void);
 extern void func_QuickAccessPins(void);
+extern void func_RunFileDlgHistorySpaces(void);
 
 const struct test winetest_testlist[] =
 {
@@ -319,6 +320,7 @@ const struct test winetest_testlist[] =
     { "Shell_NotifyIconGetRect", func_Shell_NotifyIconGetRect },
     { "ShellState", func_ShellState },
     { "ShellStateDefaults", func_ShellStateDefaults },
+    { "RunFileDlgHistorySpaces", func_RunFileDlgHistorySpaces },
     { "SHGetAttributesFromDataObject", func_SHGetAttributesFromDataObject },
     { "SHFileOperationRename", func_SHFileOperationRename },
     { "SHOpenFolderAndSelectItems", func_SHOpenFolderAndSelectItems },
