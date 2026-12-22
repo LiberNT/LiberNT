@@ -1451,7 +1451,7 @@ static VOID CALLBACK
 FocusEventProc(HWINEVENTHOOK hHook, DWORD dwEvent, HWND hwndFocus, LONG idObject, LONG idChild,
                DWORD dwThreadId, DWORD dwTime)
 {
-    if (hwndFocus)
+    if (hwndFocus && GetAncestor(hwndFocus, GA_ROOT) == GetForegroundWindow())
         FollowInputWindow(g_hwndIndicator, hwndFocus, TRUE);
 }
 
