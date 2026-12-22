@@ -18,10 +18,10 @@
 /* msvcrt.dll reports EDOM for a NaN argument and returns a NaN for _y1(0). */
 #ifdef MSVCRT_BESSEL_ERRORS
 #define NAN_ERRNO       EDOM
-#define Y1_POLE         Indefinite()
+#define Y1_POLE(zero)   ((zero) / (zero))
 #else
 #define NAN_ERRNO       0
-#define Y1_POLE         (-HUGE_VAL)
+#define Y1_POLE(zero)   (-HUGE_VAL)
 #endif
 
 static double Indefinite(void)
@@ -101,7 +101,7 @@ double __cdecl _y1(double x)
     if (_isnan(x))
         return PropagateNan(x);
     if (x == 0.0)
-        return PoleError(Y1_POLE);
+        return PoleError(Y1_POLE(x));
     if (x < 0.0 || !_finite(x))
         return DomainError();
     if (x >= HUGE_ARGUMENT)
