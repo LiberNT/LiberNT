@@ -22,15 +22,17 @@ typedef struct { DWORD dwNumEntries; MIB_IPFORWARDROW table[4]; } MIB_IPFORWARDT
 typedef struct { DWORD Family, InterfaceIndex, Metric; } MIB_IPINTERFACE_ROW;
 typedef struct { DWORD IpAddress; } IP_ADDR;
 typedef struct { DWORD Index; IP_ADDR *NewGw; } AdapterSettings;
-enum { NO_ERROR, ERROR_ACCESS_DENIED = 5, ERROR_NOT_ENOUGH_MEMORY = 8, ERROR_INSUFFICIENT_BUFFER = 122 };
-enum { ERROR_NO_DATA = 232, ERROR_NOT_FOUND = 1168, ERROR_OBJECT_ALREADY_EXISTS = 5010 };
+enum { NO_ERROR, ERROR_ACCESS_DENIED = 5, ERROR_NOT_ENOUGH_MEMORY = 8, ERROR_GEN_FAILURE = 31 };
+enum { ERROR_INSUFFICIENT_BUFFER = 122, ERROR_NO_DATA = 232, ERROR_NOT_FOUND = 1168 };
+enum { ERROR_OBJECT_ALREADY_EXISTS = 5010 };
 enum { FALSE, ADAPTER = 7, OTHER_ADAPTER = 8, INTERFACE_METRIC = 25, OWN_ADDRESS = 99 };
 enum { MIB_IPROUTE_TYPE_DIRECT = 3 };
 #define CoTaskMemAlloc malloc
 #define CoTaskMemFree free
 
 static MIB_IPFORWARDTABLE Routes;
-static DWORD InterfaceError, SizeError, TableError, DeleteError, CreateError, FailedGateway;
+static DWORD InterfaceError, SizeError, TableError, DeleteError, CreateError, RestoreError;
+static DWORD FailedDelete, FailedCreate, FailedRestore, Duplicates;
 
 static DWORD GetIpForwardTable(MIB_IPFORWARDTABLE *Table, DWORD *Size, int Order)
 {
@@ -61,7 +63,7 @@ static DWORD DeleteIpForwardEntry(const MIB_IPFORWARDROW *Entry)
     {
         if (!memcmp(&Routes.table[Index], Row, sizeof(*Row)))
         {
-            if (DeleteError != NO_ERROR && Row->dwForwardNextHop == FailedGateway)
+            if (DeleteError != NO_ERROR && Row->dwForwardNextHop == FailedDelete)
                 return DeleteError;
             Routes.table[Index] = Routes.table[--Routes.dwNumEntries];
             return NO_ERROR;
@@ -72,12 +74,17 @@ static DWORD DeleteIpForwardEntry(const MIB_IPFORWARDROW *Entry)
 
 static DWORD CreateIpForwardEntry(const MIB_IPFORWARDROW *Row)
 {
-    if (CreateError != NO_ERROR && Row->dwForwardNextHop == FailedGateway)
+    if (CreateError != NO_ERROR && Row->dwForwardNextHop == FailedCreate)
         return CreateError;
+    if (RestoreError != NO_ERROR && Row->dwForwardNextHop == FailedRestore)
+        return RestoreError;
     for (DWORD Index = 0; Index < Routes.dwNumEntries; Index++)
     {
         if (!memcmp(&Routes.table[Index], Row, sizeof(*Row)))
+        {
+            Duplicates++;
             return ERROR_OBJECT_ALREADY_EXISTS;
+        }
     }
     assert(Routes.dwNumEntries < 4);
     Routes.table[Routes.dwNumEntries++] = *Row;
@@ -126,6 +133,15 @@ static int HasRoutes(const MIB_IPFORWARDTABLE *Expected)
     return Routes.dwNumEntries == Expected->dwNumEntries;
 }
 
+static DWORD Replace(const AdapterSettings *Adapter, DWORD ExpectedLoss)
+{
+    DWORD Loss = ~0u, Error = ReplaceDefaultRoute(Adapter, &Loss);
+
+    assert(Loss == ExpectedLoss);
+    assert(!Duplicates);
+    return Error;
+}
+
 static void TestFailures(const AdapterSettings *Adapter)
 {
     const MIB_IPFORWARDTABLE Two = { 3, { { 0, 1, ADAPTER, 26 }, { 0, 2, OTHER_ADAPTER, 26 }, { 0, 3, ADAPTER, 30 } } };
@@ -133,51 +149,65 @@ static void TestFailures(const AdapterSettings *Adapter)
 
     Routes = Two;
     SizeError = ERROR_ACCESS_DENIED;
-    assert(ReplaceDefaultRoute(Adapter) == ERROR_ACCESS_DENIED);
+    assert(Replace(Adapter, NO_ERROR) == ERROR_ACCESS_DENIED);
     assert(HasRoutes(&Two));
     SizeError = NO_ERROR;
 
     TableError = ERROR_ACCESS_DENIED;
-    assert(ReplaceDefaultRoute(Adapter) == ERROR_ACCESS_DENIED);
+    assert(Replace(Adapter, NO_ERROR) == ERROR_ACCESS_DENIED);
     assert(HasRoutes(&Two));
     TableError = NO_ERROR;
 
     CreateError = ERROR_ACCESS_DENIED;
-    FailedGateway = htonl(Adapter->NewGw->IpAddress);
-    assert(ReplaceDefaultRoute(Adapter) == ERROR_ACCESS_DENIED);
+    FailedCreate = htonl(Adapter->NewGw->IpAddress);
+    assert(Replace(Adapter, NO_ERROR) == ERROR_ACCESS_DENIED);
     assert(HasRoutes(&Two));
     Routes = Direct;
-    assert(ReplaceDefaultRoute(Adapter) == ERROR_ACCESS_DENIED);
+    assert(Replace(Adapter, NO_ERROR) == ERROR_ACCESS_DENIED);
     assert(HasRoutes(&Direct));
+
     Routes = Two;
+    RestoreError = ERROR_GEN_FAILURE;
+    FailedRestore = 1;
+    assert(Replace(Adapter, ERROR_GEN_FAILURE) == ERROR_ACCESS_DENIED);
+    assert(Routes.dwNumEntries == 2 && FindDefault(ADAPTER)->dwForwardNextHop == 3);
+    Routes = Two;
+    FailedRestore = 3;
+    assert(Replace(Adapter, ERROR_GEN_FAILURE) == ERROR_ACCESS_DENIED);
+    assert(Routes.dwNumEntries == 2 && FindDefault(ADAPTER)->dwForwardNextHop == 1);
+    RestoreError = NO_ERROR;
     CreateError = NO_ERROR;
+    Routes = Two;
 
     DeleteError = ERROR_ACCESS_DENIED;
-    FailedGateway = 3;
-    assert(ReplaceDefaultRoute(Adapter) == ERROR_ACCESS_DENIED);
+    FailedDelete = 3;
+    assert(Replace(Adapter, NO_ERROR) == ERROR_ACCESS_DENIED);
     assert(HasRoutes(&Two));
     DeleteError = NO_ERROR;
 
     Routes.dwNumEntries = 0;
     SizeError = ERROR_NO_DATA;
-    assert(ReplaceDefaultRoute(Adapter) == NO_ERROR);
+    assert(Replace(Adapter, NO_ERROR) == NO_ERROR);
     assert(Routes.dwNumEntries == 1 && FindDefault(ADAPTER));
     SizeError = NO_ERROR;
 }
 
 int main(void)
 {
-    const MIB_IPFORWARDTABLE Before = { 3, { { 0, 1, ADAPTER, 26 }, { 0, 2, OTHER_ADAPTER, 26 }, { 9, 0, ADAPTER, 25 } } };
+    const MIB_IPFORWARDTABLE Before =
+    {
+        3, { { 0, 1, ADAPTER, 26 }, { 0, 2, OTHER_ADAPTER, 26 }, { 9, 0, ADAPTER, 25 } }
+    };
     IP_ADDR Gateway = { 0xC0000201 };
     AdapterSettings Adapter = { ADAPTER, &Gateway };
 
     Routes = Before;
     InterfaceError = ERROR_NOT_FOUND;
-    assert(ReplaceDefaultRoute(&Adapter) == ERROR_NOT_FOUND);
+    assert(Replace(&Adapter, NO_ERROR) == ERROR_NOT_FOUND);
     assert(!memcmp(&Routes, &Before, sizeof(Routes)));
 
     InterfaceError = NO_ERROR;
-    assert(ReplaceDefaultRoute(&Adapter) == NO_ERROR);
+    assert(Replace(&Adapter, NO_ERROR) == NO_ERROR);
     assert(Routes.dwNumEntries == 3 && FindDefault(OTHER_ADAPTER));
     assert(FindDefault(ADAPTER)->dwForwardNextHop == htonl(Gateway.IpAddress));
     assert(FindDefault(ADAPTER)->dwForwardMetric1 == INTERFACE_METRIC + 1);
@@ -187,7 +217,7 @@ int main(void)
     Routes = Before;
     Adapter.NewGw = NULL;
     InterfaceError = ERROR_NOT_FOUND;
-    assert(ReplaceDefaultRoute(&Adapter) == NO_ERROR);
+    assert(Replace(&Adapter, NO_ERROR) == NO_ERROR);
     assert(Routes.dwNumEntries == 2 && !FindDefault(ADAPTER) && FindDefault(OTHER_ADAPTER));
     return 0;
 }

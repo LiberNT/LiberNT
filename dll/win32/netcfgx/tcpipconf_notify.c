@@ -3411,13 +3411,15 @@ ReadRoutes(
 static
 DWORD
 ReplaceDefaultRoute(
-    const AdapterSettings *pAdapter)
+    const AdapterSettings *pAdapter,
+    DWORD *pRestoreError)
 {
     MIB_IPFORWARDTABLE *pTable;
     MIB_IPFORWARDROW Route = {0}, *pRow;
     MIB_IPINTERFACE_ROW Interface;
-    DWORD Index, Count, Error;
+    DWORD Index, Count, Deleted = 0, Error, RouteError;
 
+    *pRestoreError = NO_ERROR;
     if (pAdapter->NewGw)
     {
         InitializeIpInterfaceEntry(&Interface);
@@ -3439,7 +3441,9 @@ ReplaceDefaultRoute(
         if (pRow->dwForwardIfIndex != pAdapter->Index || pRow->dwForwardDest != 0)
             continue;
         Error = DeleteIpForwardEntry(pRow);
-        if (Error == ERROR_NOT_FOUND)
+        if (Error == NO_ERROR)
+            pTable->table[Deleted++] = *pRow;
+        else if (Error == ERROR_NOT_FOUND)
             Error = NO_ERROR;
     }
 
@@ -3452,14 +3456,14 @@ ReplaceDefaultRoute(
         Error = CreateIpForwardEntry(&Route);
     }
 
-    for (Index = 0; Index < Count && Error != NO_ERROR; Index++)
+    for (Index = 0; Index < Deleted && Error != NO_ERROR; Index++)
     {
         pRow = &pTable->table[Index];
-        if (pRow->dwForwardIfIndex != pAdapter->Index || pRow->dwForwardDest != 0)
-            continue;
         if (pRow->u1.dwForwardType == MIB_IPROUTE_TYPE_DIRECT)
             pRow->dwForwardNextHop = 0;
-        CreateIpForwardEntry(pRow);
+        RouteError = CreateIpForwardEntry(pRow);
+        if (*pRestoreError == NO_ERROR)
+            *pRestoreError = RouteError;
     }
 
     CoTaskMemFree(pTable);
@@ -4604,8 +4608,9 @@ INetCfgComponentControl_fnApplyPnpChanges(
 {
     ULONG NTEInstance;
     DWORD DhcpApiVersion;
-    DWORD Error;
+    DWORD Error, RestoreError;
     AdapterSettings *pAdapter;
+    HRESULT hr = S_OK;
 
     TRACE("INetCfgComponentControl_fnApplyPnpChanges()\n");
 
@@ -4662,9 +4667,15 @@ INetCfgComponentControl_fnApplyPnpChanges(
             IpAddressesChanged(pAdapter) ||
             GatewaysChanged(pAdapter))
         {
-            Error = ReplaceDefaultRoute(pAdapter);
+            Error = ReplaceDefaultRoute(pAdapter, &RestoreError);
             if (Error != NO_ERROR)
                 ERR("Cannot replace the default route of adapter %lu, error %lu\n", pAdapter->Index, Error);
+            if (RestoreError != NO_ERROR)
+            {
+                ERR("Cannot restore the default route of adapter %lu, error %lu\n", pAdapter->Index, RestoreError);
+                if (SUCCEEDED(hr))
+                    hr = HRESULT_FROM_WIN32(RestoreError);
+            }
         }
 
         if (pAdapter->NewDhcpEnabled && !pAdapter->OldDhcpEnabled)
@@ -4710,7 +4721,7 @@ INetCfgComponentControl_fnApplyPnpChanges(
         pAdapter = pAdapter->pNext;
     }
 
-    return S_OK;
+    return hr;
 }
 
 HRESULT
