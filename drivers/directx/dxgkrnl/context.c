@@ -2869,6 +2869,8 @@ DxgkDestroyDevice(
 
     DxgkVidMmReleaseKeptMappings(PsGetCurrentProcess(), pDestroyDevice->hDevice);
     Status = DxgkpDetachOwnedDeviceByHandle(pDestroyDevice->hDevice, PsGetCurrentProcess(), &Adapter, &Device);
+    if (Status == STATUS_DEVICE_REMOVED)
+        return STATUS_SUCCESS;
     if (!NT_SUCCESS(Status))
     {
         DXGKRNL_ERR("DxgkDestroyDevice: invalid handle 0x%08X\n", pDestroyDevice->hDevice);

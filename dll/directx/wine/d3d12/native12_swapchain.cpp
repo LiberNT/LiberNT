@@ -1921,6 +1921,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         current = (current + 1) % desc.BufferCount;
         if (release_values[current]) hr = queue->Wait(release_fences[current], release_values[current]);
     }
+    if (FAILED(hr) && FAILED(device->RefreshRemovedReason())) hr = DXGI_ERROR_DEVICE_REMOVED;
     ReleaseSRWLockExclusive(&lock);
     return hr;
 }
