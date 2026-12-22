@@ -41,9 +41,12 @@ static VOID
 ReadZoneString(_In_ HKEY Key, _In_ PCWSTR MuiValue, _In_ PCWSTR Value, _Out_writes_(Chars) PWSTR Buffer,
                _In_ DWORD Chars)
 {
-    DWORD Size = (Chars - 1) * sizeof(WCHAR), Type;
+    WCHAR SystemDirectory[MAX_PATH];
+    DWORD Size = (Chars - 1) * sizeof(WCHAR), Type, Required;
+    UINT Length = GetSystemDirectoryW(SystemDirectory, ARRAYSIZE(SystemDirectory));
 
-    if (RegLoadMUIStringW(Key, MuiValue, Buffer, Chars * sizeof(WCHAR), NULL, 0, NULL) == ERROR_SUCCESS)
+    if (Length && Length < ARRAYSIZE(SystemDirectory) &&
+        RegLoadMUIStringW(Key, MuiValue, Buffer, Chars * sizeof(WCHAR), &Required, 0, SystemDirectory) == ERROR_SUCCESS)
         return;
     if (RegQueryValueExW(Key, Value, NULL, &Type, (PBYTE)Buffer, &Size) != ERROR_SUCCESS || Type != REG_SZ)
         Size = 0;

@@ -217,6 +217,7 @@ list(APPEND SOURCE
     TimeZonePanelDisabledDst.c
     TimeZonePanelSelection.c
     TimeZoneKeyNameType.c
+    TimeZoneLocalizedNames.c
     StdHandleInheritance.c
     StdHandleStartupFlags.c
     StreamRename.c
