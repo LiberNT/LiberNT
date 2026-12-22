@@ -51,6 +51,7 @@ extern void func_UsnJournalRecords(void);
 extern void func_UsnJournalFileData(void);
 extern void func_UsnJournalPage(void);
 extern void func_UsnJournalWait(void);
+extern void func_UsnJournalLock(void);
 extern void func_UsnJournalMetadata(void);
 extern void func_StreamAfterChange(void);
 
@@ -99,6 +100,7 @@ const struct test winetest_testlist[] =
     { "UsnJournalFileData", func_UsnJournalFileData },
     { "UsnJournalPage", func_UsnJournalPage },
     { "UsnJournalWait", func_UsnJournalWait },
+    { "UsnJournalLock", func_UsnJournalLock },
     { "UsnJournalMetadata", func_UsnJournalMetadata },
     { "StreamAfterChange", func_StreamAfterChange },
     { 0, 0 }

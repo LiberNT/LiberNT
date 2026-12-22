@@ -1420,13 +1420,17 @@ NtfsGetVolumeBitmap(
     Length = Capacity;
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsVolumeReadBitmap(
-        VolCB->DiskVolume,
-        (ULONGLONG)Input.StartingLcn.QuadPart,
-        &ReturnedStartingLcn,
-        &BitmapSize,
-        Bitmap,
-        &Length);
+    Status = NtfsIsVolumeMounted(VolumeDeviceObject, IrpSp);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtfsVolumeReadBitmap(
+            VolCB->DiskVolume,
+            (ULONGLONG)Input.StartingLcn.QuadPart,
+            &ReturnedStartingLcn,
+            &BitmapSize,
+            Bitmap,
+            &Length);
+    }
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
     if (NT_SUCCESS(Status) ||
@@ -1500,9 +1504,9 @@ NtfsGetNtfsVolumeData(
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsVolumeQueryInformation(
-        VolCB->DiskVolume,
-        &Information);
+    Status = NtfsIsVolumeMounted(VolumeDeviceObject, IrpSp);
+    if (NT_SUCCESS(Status))
+        Status = NtfsVolumeQueryInformation(VolCB->DiskVolume, &Information);
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
     if (!NT_SUCCESS(Status))
@@ -1613,9 +1617,17 @@ NtfsGetNtfsFileRecord(
         return STATUS_INVALID_USER_BUFFER;
 
     RtlCopyMemory(&Input, Output, sizeof(Input));
+    KeEnterCriticalRegion();
+    NtfsAcquireMetadata(VolCB);
+    Status = NtfsIsVolumeMounted(VolumeDeviceObject, IrpSp);
+    if (!NT_SUCCESS(Status))
+        goto Done;
     Mft = NtfsVolumeGetMft(VolCB->DiskVolume);
     if (!Mft)
-        return STATUS_INVALID_DEVICE_STATE;
+    {
+        Status = STATUS_INVALID_DEVICE_STATE;
+        goto Done;
+    }
 
     RecordLength = 0;
     Status = NtfsMasterFileTableReadFileRecord(
@@ -1625,7 +1637,7 @@ NtfsGetNtfsFileRecord(
         NULL,
         &RecordLength);
     if (Status != STATUS_BUFFER_TOO_SMALL)
-        return Status;
+        goto Done;
 
     HeaderLength = FIELD_OFFSET(
         NTFS_FILE_RECORD_OUTPUT_BUFFER,
@@ -1633,7 +1645,7 @@ NtfsGetNtfsFileRecord(
     if (OutputLength < HeaderLength ||
         RecordLength > OutputLength - HeaderLength)
     {
-        return STATUS_BUFFER_TOO_SMALL;
+        goto Done;
     }
 
     Status = NtfsMasterFileTableReadFileRecord(
@@ -1643,14 +1655,18 @@ NtfsGetNtfsFileRecord(
         Output->FileRecordBuffer,
         &RecordLength);
     if (!NT_SUCCESS(Status))
-        return Status;
+        goto Done;
 
     Output->FileReferenceNumber.QuadPart =
         (LONGLONG)ReturnedFileReference;
     Output->FileRecordLength = RecordLength;
     Irp->IoStatus.Information =
         HeaderLength + RecordLength;
-    return STATUS_SUCCESS;
+
+Done:
+    NtfsReleaseMetadata(VolCB);
+    KeLeaveCriticalRegion();
+    return Status;
 }
 
 /*
@@ -1839,6 +1855,7 @@ NtfsDismountVolume(
     PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
     PVolumeContextBlock VolCB =
         (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
+    PVPB NewVpb = NULL;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -1846,14 +1863,21 @@ NtfsDismountVolume(
         return STATUS_INVALID_PARAMETER;
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-    if (VolCB->Dismounted)
+    if (VolCB->Dismounted || FileCB->VolumeUnlocked)
         Status = STATUS_VOLUME_DISMOUNTED;
     else if (VolCB->Dismounting)
         Status = STATUS_DEVICE_BUSY;
     else
     {
-        WriteBooleanRelease(&VolCB->Dismounting, TRUE);
-        Status = STATUS_SUCCESS;
+        ASSERT(!VolCB->DismountVpb);
+        NewVpb = ExAllocatePoolZero(NonPagedPoolNx, sizeof(VPB), TAG_NTFS);
+        if (!NewVpb)
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        else
+        {
+            WriteBooleanRelease(&VolCB->Dismounting, TRUE);
+            Status = STATUS_SUCCESS;
+        }
     }
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
     if (!NT_SUCCESS(Status))
@@ -1878,7 +1902,9 @@ NtfsDismountVolume(
     if (NT_SUCCESS(Status))
     {
         ExWaitForRundownProtectionRelease(&VolCB->PagingWrites);
-        Status = NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
+        Status = ReadBooleanAcquire(&VolCB->DeviceRemoved)
+                     ? STATUS_VOLUME_DISMOUNTED
+                     : NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
         if (!NT_SUCCESS(Status))
             ExReInitializeRundownProtection(&VolCB->PagingWrites);
     }
@@ -1886,22 +1912,37 @@ NtfsDismountVolume(
         ExReInitializeRundownProtection(&VolCB->FileWrites);
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
+    if (NT_SUCCESS(Status) && VolCB->DeviceRemoved)
+        Status = STATUS_VOLUME_DISMOUNTED;
     if (NT_SUCCESS(Status))
     {
+        ASSERT(NewVpb != NULL);
+        if (!FileCB->CleanupComplete && !FileCB->VolumeUnlocked)
+        {
+            VolCB->DismountVpb = NewVpb;
+            NewVpb = NULL;
+            FileCB->DismountedVolume = TRUE;
+            IoAcquireVpbSpinLock(&OldIrql);
+            VolumeDeviceObject->Vpb->Flags |= VPB_DIRECT_WRITES_ALLOWED;
+            IoReleaseVpbSpinLock(OldIrql);
+        }
         WriteBooleanRelease(&VolCB->Dismounted, TRUE);
-        FileCB->DismountedVolume = TRUE;
-        IoAcquireVpbSpinLock(&OldIrql);
-        VolumeDeviceObject->Vpb->Flags |=
-            VPB_DIRECT_WRITES_ALLOWED;
-        IoReleaseVpbSpinLock(OldIrql);
     }
     WriteBooleanRelease(&VolCB->Dismounting, FALSE);
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
     if (NT_SUCCESS(Status))
-        NtfsUsnDismountVolume(VolCB);
-    if (!NT_SUCCESS(Status))
     {
+        NtfsUsnDismountVolume(VolCB);
+        if (NewVpb)
+        {
+            NtfsCompleteDismount(VolumeDeviceObject, NewVpb);
+            NtfsReleaseDismountedVolume(VolumeDeviceObject);
+        }
+    }
+    else
+    {
+        ExFreePoolWithTag(NewVpb, TAG_NTFS);
         FsRtlNotifyVolumeEvent(
             FileObject,
             FSRTL_VOLUME_DISMOUNT_FAILED);
@@ -2048,26 +2089,6 @@ NtfsExtendVolume(
 
 static
 NTSTATUS
-NtfsIsVolumeMounted(
-    _In_ PDEVICE_OBJECT VolumeDeviceObject,
-    _In_ PIO_STACK_LOCATION IrpSp)
-{
-    PFileContextBlock FileCB = NtfsGetFileContext(IrpSp->FileObject);
-    PVolumeContextBlock VolCB =
-        (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-
-    PAGED_CODE();
-    ASSERT(VolCB != NULL);
-
-    if (!FileCB)
-        return STATUS_INVALID_PARAMETER;
-    if (ReadBooleanAcquire(&VolCB->Dismounted) || FileCB->DismountedVolume)
-        return STATUS_VOLUME_DISMOUNTED;
-    return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
 NtfsIsVolumeDirty(
     _In_ PDEVICE_OBJECT VolumeDeviceObject,
     _Inout_ PIRP Irp,
@@ -2088,12 +2109,11 @@ NtfsIsVolumeDirty(
     {
         return STATUS_INVALID_USER_BUFFER;
     }
-    if (VolCB->Dismounted)
-        return STATUS_VOLUME_DISMOUNTED;
-
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsVolumeQueryFlags(VolCB->DiskVolume, &Flags);
+    Status = NtfsIsVolumeMounted(VolumeDeviceObject, IrpSp);
+    if (NT_SUCCESS(Status))
+        Status = NtfsVolumeQueryFlags(VolCB->DiskVolume, &Flags);
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
     if (!NT_SUCCESS(Status))
@@ -2121,12 +2141,12 @@ NtfsMarkVolumeDirty(
 
     if (!FileCB || !FileCB->IsVolumeOpen || !VolCB || !VolCB->DiskVolume)
         return STATUS_INVALID_PARAMETER;
-    if (VolCB->Dismounted)
-        return STATUS_VOLUME_DISMOUNTED;
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsVolumeSetFlags(VolCB->DiskVolume, VOL_DIRTY | VOL_FULL_CHKDSK, 0);
+    Status = NtfsVolumeChangeStatus(VolCB, IrpSp->FileObject);
+    if (NT_SUCCESS(Status))
+        Status = NtfsVolumeSetFlags(VolCB->DiskVolume, VOL_DIRTY | VOL_FULL_CHKDSK, 0);
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
     return Status;
@@ -2164,17 +2184,25 @@ NtfsShrinkVolume(
     RtlCopyMemory(&Request, Irp->AssociatedIrp.SystemBuffer, sizeof(Request));
     if (Request.Flags != 0)
         return STATUS_INVALID_PARAMETER;
-    if (VolCB->Dismounted)
-        return STATUS_VOLUME_DISMOUNTED;
-    if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
-        return STATUS_MEDIA_WRITE_PROTECTED;
-
-    SectorsPerCluster = NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume);
-    if (SectorsPerCluster == 0)
-        return STATUS_FILE_CORRUPT_ERROR;
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
+    Status = NtfsVolumeChangeStatus(VolCB, IrpSp->FileObject);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+    if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
+    {
+        Status = STATUS_MEDIA_WRITE_PROTECTED;
+        goto Done;
+    }
+
+    SectorsPerCluster = NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume);
+    if (SectorsPerCluster == 0)
+    {
+        Status = STATUS_FILE_CORRUPT_ERROR;
+        goto Done;
+    }
+
     Clusters = NtfsVolumeGetClustersInVolume(VolCB->DiskVolume);
     switch (Request.ShrinkRequestType)
     {
@@ -2295,6 +2323,8 @@ NtfsShrinkVolume(
             Status = STATUS_INVALID_PARAMETER;
             break;
     }
+
+Done:
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
 
@@ -2308,7 +2338,7 @@ NtfsCancelShrink(
     _In_ PVolumeContextBlock VolCB,
     _In_ PFILE_OBJECT FileObject)
 {
-    if (!VolCB || VolCB->ShrinkOwner != FileObject)
+    if (!VolCB || !FileObject)
         return;
 
     KeEnterCriticalRegion();

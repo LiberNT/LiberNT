@@ -22,6 +22,14 @@ host_extract("${txf_recovery}" SOURCE "${txf_source}"
 host_c_test(NAME ntfs.txf_recovery SOURCE t_txf_recovery.c COMPONENT ntfs
     SOURCES "${txf_types}" "${txf_recovery}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
 host_c_test(NAME ntfs.pnp_remove SOURCE t_pnp_remove.c COMPONENT ntfs)
+host_c_test(NAME ntfs.usn_lifetime SOURCE t_usn_lifetime.c COMPONENT ntfs
+    SOURCES "${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c")
+host_c_test(NAME ntfs.cleanup SOURCE t_cleanup.c COMPONENT ntfs SOURCES "${journal}"
+    "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
+host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCES
+    "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c"
+    "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/dismount.c"
+    "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
 host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
 host_c_test(NAME ntfs.volume_write_cache SOURCE t_volume_write_cache.c COMPONENT ntfs)

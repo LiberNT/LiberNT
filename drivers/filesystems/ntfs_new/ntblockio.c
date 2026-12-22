@@ -84,17 +84,23 @@ NtfsCheckVolumeIoAccess(_In_ PVolumeContextBlock VolCB,
     NTSTATUS Status;
 
     if (!Write)
+    {
+        if (ReadBooleanAcquire(&VolCB->DeviceRemoved) || ReadBooleanAcquire(&FileCB->VolumeUnlocked))
+            return STATUS_VOLUME_DISMOUNTED;
         return (FileCB->DesiredAccess & FILE_READ_DATA) ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    }
 
     if (!(FileCB->DesiredAccess & (FILE_WRITE_DATA | FILE_APPEND_DATA)))
         return STATUS_ACCESS_DENIED;
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-    if (VolCB->Dismounted)
+    if (VolCB->DeviceRemoved || FileCB->VolumeUnlocked)
+        Status = STATUS_VOLUME_DISMOUNTED;
+    else if (VolCB->Dismounted)
         Status = FileCB->DismountedVolume ? STATUS_SUCCESS : STATUS_VOLUME_DISMOUNTED;
     else if (VolCB->Dismounting)
         Status = STATUS_DEVICE_BUSY;
-    else if (VolCB->VolumeLockOwner != FileObject)
+    else if (VolCB->VolumeLockOwner != FileObject || VolCB->VolumeLockPending)
         Status = STATUS_ACCESS_DENIED;
     else
         Status = STATUS_SUCCESS;
