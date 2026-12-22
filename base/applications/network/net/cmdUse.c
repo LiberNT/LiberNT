@@ -261,7 +261,7 @@ static INT ShowConnection(PCWSTR Local)
 }
 
 /* the question of message Id, answered with No unless the user says otherwise */
-static BOOL Confirm(DWORD Id)
+BOOL Confirm(DWORD Id)
 {
     WCHAR Choices[32] = L"", Yes[8] = L"", Answer[16];
     DWORD Mode;

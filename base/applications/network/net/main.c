@@ -136,7 +136,6 @@ PrintPaddedMessageString(
 }
 
 
-static
 VOID
 PrintErrorString(
     HMODULE hModule,
