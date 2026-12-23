@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Every address 127.x.y.z is this computer
- * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ws2_32.h"
