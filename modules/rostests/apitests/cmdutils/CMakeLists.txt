@@ -18,6 +18,7 @@ list(APPEND SOURCE
     subst.c
     takeown.c
     timeout.c
+    tree.c
     testlist.c
     tzutil.c
     wevtutil.c
