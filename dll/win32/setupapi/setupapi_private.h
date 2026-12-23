@@ -451,6 +451,14 @@ VOID
 SETUPAPI_DeleteDriverDatabasePackage(
     IN PCWSTR PublishedName);
 
+BOOL
+SETUPAPI_IsInfInUse(
+    IN PCWSTR InfFileName);
+
+DWORD
+SETUPAPI_DetachInf(
+    IN PCWSTR InfFileName);
+
 VOID
 SETUPAPI_InstallFilters(
     IN HINF hInf,
