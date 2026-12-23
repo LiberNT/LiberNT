@@ -13,6 +13,7 @@ extern void func_hostname(void);
 extern void func_hvpci(void);
 extern void func_more(void);
 extern void func_reg(void);
+extern void func_replace(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
 extern void func_sort(void);
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "hvpci", func_hvpci },
     { "more", func_more },
     { "reg", func_reg },
+    { "replace", func_replace },
     { "robocopy", func_robocopy },
     { "setx", func_setx },
     { "sort", func_sort },

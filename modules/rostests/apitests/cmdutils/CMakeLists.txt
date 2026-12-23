@@ -12,6 +12,7 @@ list(APPEND SOURCE
     hvpci.c
     more.c
     reg.c
+    replace.c
     robocopy.c
     run.c
     setx.c
