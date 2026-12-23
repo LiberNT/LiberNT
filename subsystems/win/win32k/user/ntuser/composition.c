@@ -31,6 +31,7 @@ BOOL gbCompositionEnabled = FALSE;
  * beyond the cap simply stay on the direct path.
  */
 #define COMPOSITION_MAX_WINDOWS DWM_MAX_SURFACES
+#define COMPOSITION_MAX_CHILD_LAYERS (COMPOSITION_MAX_WINDOWS - DWM_MAX_WINDOWS)
 #define COMPOSITION_COMPOSE_MAX COMPOSITION_MAX_WINDOWS
 /* A cache DC has no defined end: an application may hold one and draw
  * through it for as long as it likes. Publish a backing whose DC bracket is
@@ -1697,8 +1698,19 @@ IntCompositionFindChildLayer(_In_ PWND Wnd)
 static REDIRECT_ENTRY *
 IntCompositionAllocChildLayer(_In_ PWND Wnd)
 {
-    REDIRECT_ENTRY *Layer = IntCompositionAlloc(Wnd);
+    REDIRECT_ENTRY *Layer;
+    ULONG i, Count = 0;
 
+    for (i = 0; i < g_RedirectHighWater; i++)
+    {
+        if (g_ChildLayerWnds[i] != NULL)
+            Count++;
+    }
+    ASSERT(Count <= COMPOSITION_MAX_CHILD_LAYERS);
+    /* The other entries stay free for top-level windows */
+    if (Count == COMPOSITION_MAX_CHILD_LAYERS)
+        return NULL;
+    Layer = IntCompositionAlloc(Wnd);
     if (Layer != NULL)
     {
         g_RedirectWnds[Layer - g_Redirects] = NULL;
@@ -4676,6 +4688,26 @@ IntCompositionDamageChildLayer(
     return Moved || Pending;
 }
 
+/* No later frame may show it, so nothing may wait for its pending update */
+static BOOL
+IntCompositionLeaveOutChildLayer(
+    _Inout_ REDIRECT_ENTRY *Layer,
+    _Inout_ PRECTL Damage)
+{
+    DWM_DX_PUBLICATION *Publication = IntCompositionCurrentDxPublication(Layer);
+    BOOL Shown = Layer->WindowRectValid;
+
+    ASSERT(g_ChildLayerWnds[Layer - g_Redirects] == Layer->Wnd);
+    if (Shown)
+        RECTL_bUnionRect(Damage, Damage, &Layer->WindowRect);
+    Layer->WindowRectValid = FALSE;
+    if (Publication != NULL && !Publication->Retained && !Publication->Delivered)
+        IntCompositionCompleteDxPublication(Publication);
+    else if (Publication == NULL || !Publication->Delivered)
+        Layer->Redirect.DxConsumedUpdateId = Layer->Redirect.DxPublishedUpdateId;
+    return Shown;
+}
+
 /*
  * NtUserDwmGetFrame (ONEPARAM_ROUTINE_DWMGETFRAME): hand the user-mode dwm.exe
  * one frame. Fills the dwm-provided buffer with [header][DWM_WIN...][pixels]:
@@ -4690,7 +4722,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     DWM_FRAME_HEADER Frame;
     DWM_FRAME_HEADER Input = {0};
     static PWND s_stack[DWM_MAX_WINDOWS];
-    static REDIRECT_ENTRY *s_layers[DWM_MAX_WINDOWS];
+    static REDIRECT_ENTRY *s_layers[COMPOSITION_MAX_CHILD_LAYERS];
     PWND pwndDesktop, pwndChild;
     PPDEVOBJ ppdev;
     SIZEL sizl = {0, 0};
@@ -5689,8 +5721,18 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         {
             const DWM_WIN *Top = &g_DwmFrameWindows[count - 1];
             ULONG LayerCount = IntCompositionListChildLayers(w, s_layers, ARRAYSIZE(s_layers));
+            ULONG WindowsAbove = n - 1 - i;
+            ULONG Room;
 
-            while (LayerCount-- > 0 && count < DWM_MAX_WINDOWS)
+            ASSERT(count + WindowsAbove <= DWM_MAX_WINDOWS);
+            Room = DWM_MAX_WINDOWS - count - WindowsAbove;
+            /* FIXME: a frame has no room for more surfaces, the lowest child windows are not shown */
+            while (LayerCount > Room)
+            {
+                if (IntCompositionLeaveOutChildLayer(s_layers[--LayerCount], &rcDmg))
+                    ReadyDamage = TRUE;
+            }
+            while (LayerCount-- > 0)
             {
                 IntCompositionExportChildLayer(w, e, Top, Frozen, s_layers[LayerCount], &g_DwmFrameWindows[count]);
                 if (IntCompositionDamageChildLayer(s_layers[LayerCount], &g_DwmFrameWindows[count], &rcDmg, &rcContent))
