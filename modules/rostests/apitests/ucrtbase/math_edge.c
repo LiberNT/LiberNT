@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <errno.h>
+#include <fenv.h>
 #include <float.h>
 #include <math.h>
 #include <string.h>
@@ -57,6 +58,9 @@ static void CheckFloatResult(const char *Name, float Result, unsigned int Expect
 
 #define CHECK_D(name, expr, bits, error, fp) \
     do { errno = 7; _clearfp(); CheckDoubleResult(name, (expr), bits##ULL, error, fp); } while (0)
+#define CHECK_D_WITH_OVERFLOW(name, expr, bits, error, fp) \
+    do { errno = 7; _clearfp(); (void)feraiseexcept(FE_OVERFLOW); \
+         CheckDoubleResult(name, (expr), bits##ULL, error, fp); } while (0)
 #define CHECK_F(name, expr, bits, error, fp) \
     do { errno = 7; _clearfp(); CheckFloatResult(name, (expr), bits##U, error, fp); } while (0)
 
@@ -173,8 +177,16 @@ START_TEST(math_edge)
     CHECK_D("scalbsubmaxpos", _scalb(Bits64(0x000fffffffffffffULL),1), 0x1ffffffffffffe, 7, 0x0);
     CHECK_D("scalb1m1075", _scalb(1.0,-1075), 0x0, 7, 0x0);
 #endif
+#if defined(_M_IX86)
+    CHECK_D_WITH_OVERFLOW("scalbflagnorm", _scalb(1.0,1), 0x4000000000000000, 7, 0x5);
+    CHECK_D_WITH_OVERFLOW("scalbflagsub", _scalb(1.0,-1074), 0x1, 7, 0x80007);
+#else
+    CHECK_D_WITH_OVERFLOW("scalbflagnorm", _scalb(1.0,1), 0x4000000000000000, 7, 0x5);
+    CHECK_D_WITH_OVERFLOW("scalbflagsub", _scalb(1.0,-1074), 0x1, 7, 0x5);
+#endif
     CHECK_D("scalbinf", _scalb(Inf,1), 0x7ff0000000000000, 7, 0x0);
     CHECK_D("scalbnan", _scalb(Nan,1), 0x7ff8000000000001, 7, 0x0);
+    CHECK_D("scalbnanneg", _scalb(Nan,-1), 0x7ff8000000000001, 7, 0x0);
 #ifdef _M_X64
     CHECK_F("scalbf10", _scalbf(1.0f,0), 0x3f800000, 7, 0x0);
     CHECK_F("scalbf11", _scalbf(1.0f,1), 0x40000000, 7, 0x0);
@@ -204,6 +216,7 @@ START_TEST(math_edge)
     CHECK_D("sbninexact", scalbn(3.0,-1075), 0x2, 7, 0x0);
     CHECK_D("sbn1m1075", scalbn(1.0,-1075), 0x0, 34, 0x3);
     CHECK_D("sbnnan", scalbn(Nan,1), 0x7ff8000000000001, 7, 0x0);
+    CHECK_D("sbnnanneg", scalbn(Nan,-1), 0x7ff8000000000001, 7, 0x0);
     CHECK_F("sbnf1128", scalbnf(1.0f,128), 0x7f800000, 34, 0x5);
     CHECK_F("sbnf1m149", scalbnf(1.0f,-149), 0x1, 7, 0x0);
     CHECK_F("sbnfinexact", scalbnf(3.0f,-150), 0x2, 7, 0x0);
