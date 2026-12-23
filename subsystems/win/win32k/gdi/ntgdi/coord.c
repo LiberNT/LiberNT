@@ -1227,6 +1227,9 @@ DC_vSetLayout(
         pdcattr->iMapMode = MM_ANISOTROPIC;
     }
 
+    if ((pdcattr->flTextAlign & TA_CENTER) != TA_CENTER)
+        pdcattr->flTextAlign ^= TA_RIGHT;
+
     /* Mirror the x axis: negate the window extent and mirror the origin */
     pdcattr->szlWindowExt.cx = -pdcattr->szlWindowExt.cx;
 
@@ -1237,12 +1240,10 @@ DC_vSetLayout(
 
     if (dwLayout & LAYOUT_RTL)
     {
-        if (!(pdcattr->flTextAlign & TA_CENTER)) pdcattr->flTextAlign |= TA_RIGHT;
         pdc->dclevel.flPath |= DCPATH_CLOCKWISE;
     }
     else
     {
-        if (!(pdcattr->flTextAlign & TA_CENTER)) pdcattr->flTextAlign &= ~TA_RIGHT;
         pdc->dclevel.flPath &= ~DCPATH_CLOCKWISE;
     }
 
