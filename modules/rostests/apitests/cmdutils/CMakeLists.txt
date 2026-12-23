@@ -15,6 +15,7 @@ list(APPEND SOURCE
     sort.c
     subst.c
     takeown.c
+    where_environment.c
     timeout.c
     testlist.c
     tzutil.c

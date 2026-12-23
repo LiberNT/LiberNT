@@ -15,6 +15,7 @@ extern void func_setx(void);
 extern void func_sort(void);
 extern void func_subst(void);
 extern void func_takeown(void);
+extern void func_where_environment(void);
 extern void func_timeout(void);
 extern void func_tzutil(void);
 extern void func_wmic(void);
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
     { "sort", func_sort },
     { "subst", func_subst },
     { "takeown", func_takeown },
+    { "where_environment", func_where_environment },
     { "timeout", func_timeout },
     { "tzutil", func_tzutil },
     { "wmic", func_wmic },
