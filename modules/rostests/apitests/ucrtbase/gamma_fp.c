@@ -50,6 +50,26 @@ static unsigned int FloatUnbits(float Value)
     return Result;
 }
 
+static int DoubleBitsWithinUlp(unsigned long long Bits, unsigned long long Expected, unsigned long long MaxUlp)
+{
+    unsigned long long Diff;
+
+    if (((Bits ^ Expected) & 0x8000000000000000ull) != 0)
+        return 0;
+    Diff = Bits > Expected ? Bits - Expected : Expected - Bits;
+    return Diff <= MaxUlp;
+}
+
+static int FloatBitsWithinUlp(unsigned int Bits, unsigned int Expected, unsigned int MaxUlp)
+{
+    unsigned int Diff;
+
+    if (((Bits ^ Expected) & 0x80000000u) != 0)
+        return 0;
+    Diff = Bits > Expected ? Bits - Expected : Expected - Bits;
+    return Diff <= MaxUlp;
+}
+
 typedef struct
 {
     const char *Name;
@@ -240,10 +260,7 @@ START_TEST(gamma_fp)
         if (!Row->Ulp)
             ok(Bits == Expected, "lgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Expected);
         else
-        {
-            unsigned long long Diff = Bits > Expected ? Bits - Expected : Expected - Bits;
-            ok(Diff <= 4, "lgamma %s returned bits 0x%I64x, expected within 4 ulp of 0x%I64x\n", Row->Name, Bits, Expected);
-        }
+            ok(DoubleBitsWithinUlp(Bits, Expected, 4), "lgamma %s returned bits 0x%I64x, expected within 4 ulp of 0x%I64x\n", Row->Name, Bits, Expected);
         ok(Error == Row->LgammaErrno, "lgamma %s errno %d, expected %d\n", Row->Name, Error, Row->LgammaErrno);
         ok(Fp == Row->LgammaFp, "lgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammaFp);
 
@@ -255,10 +272,7 @@ START_TEST(gamma_fp)
         if (!Row->Ulp)
             ok(FBits == Row->LgammafBits, "lgammaf %s returned bits 0x%x, expected 0x%x\n", Row->Name, FBits, Row->LgammafBits);
         else
-        {
-            unsigned int FDiff = FBits > Row->LgammafBits ? FBits - Row->LgammafBits : Row->LgammafBits - FBits;
-            ok(FDiff <= 4, "lgammaf %s returned bits 0x%x, expected within 4 ulp of 0x%x\n", Row->Name, FBits, Row->LgammafBits);
-        }
+            ok(FloatBitsWithinUlp(FBits, Row->LgammafBits, 4), "lgammaf %s returned bits 0x%x, expected within 4 ulp of 0x%x\n", Row->Name, FBits, Row->LgammafBits);
         ok(Error == Row->LgammafErrno, "lgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->LgammafErrno);
         ok(Fp == Row->LgammafFp, "lgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammafFp);
 
@@ -275,10 +289,7 @@ START_TEST(gamma_fp)
         if (!Row->Ulp)
             ok(Bits == Expected, "tgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Expected);
         else
-        {
-            unsigned long long Diff = Bits > Expected ? Bits - Expected : Expected - Bits;
-            ok(Diff <= 4, "tgamma %s returned bits 0x%I64x, expected within 4 ulp of 0x%I64x\n", Row->Name, Bits, Expected);
-        }
+            ok(DoubleBitsWithinUlp(Bits, Expected, 4), "tgamma %s returned bits 0x%I64x, expected within 4 ulp of 0x%I64x\n", Row->Name, Bits, Expected);
         ok(Error == Row->TgammaErrno, "tgamma %s errno %d, expected %d\n", Row->Name, Error, Row->TgammaErrno);
         ok(Fp == Row->TgammaFp, "tgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammaFp);
 
@@ -290,10 +301,7 @@ START_TEST(gamma_fp)
         if (!Row->Ulp)
             ok(FBits == Row->TgammafBits, "tgammaf %s returned bits 0x%x, expected 0x%x\n", Row->Name, FBits, Row->TgammafBits);
         else
-        {
-            unsigned int FDiff = FBits > Row->TgammafBits ? FBits - Row->TgammafBits : Row->TgammafBits - FBits;
-            ok(FDiff <= 4, "tgammaf %s returned bits 0x%x, expected within 4 ulp of 0x%x\n", Row->Name, FBits, Row->TgammafBits);
-        }
+            ok(FloatBitsWithinUlp(FBits, Row->TgammafBits, 4), "tgammaf %s returned bits 0x%x, expected within 4 ulp of 0x%x\n", Row->Name, FBits, Row->TgammafBits);
         ok(Error == Row->TgammafErrno, "tgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->TgammafErrno);
         ok(Fp == Row->TgammafFp, "tgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammafFp);
     }
