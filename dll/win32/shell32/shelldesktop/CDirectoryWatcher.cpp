@@ -7,6 +7,7 @@
 #include "shelldesktop.h"
 #include "CDirectoryWatcher.h"
 #include <process.h>     // for _beginthreadex
+#include <libernt/netfolder.h>
 #include <assert.h>      // for assert
 
 WINE_DEFAULT_DEBUG_CHANNEL(shcn);
@@ -65,15 +66,27 @@ static void NTAPI _RequestAllTerminationAPC(ULONG_PTR Parameter)
 }
 
 CDirectoryWatcher::CDirectoryWatcher(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, BOOL fSubTree)
-    : m_hNotifyWnd(hNotifyWnd)
+    : m_hDirectory(INVALID_HANDLE_VALUE)
+    , m_hNotifyWnd(hNotifyWnd)
     , m_fDead(FALSE)
     , m_fRecursive(fSubTree)
-    , m_dir_list(pszDirectoryPath, fSubTree)
+    , m_hThread(NULL)
+    , m_fReading(FALSE)
     , m_szOldName()
 {
     TRACE("%p, '%S'\n", this, pszDirectoryPath);
 
     GetFullPathNameW(pszDirectoryPath, _countof(m_szDirectoryPath), m_szDirectoryPath, NULL);
+    if (!LntIsSlowPath(m_szDirectoryPath))
+        Open();
+}
+
+void CDirectoryWatcher::Open()
+{
+    assert(m_hDirectory == INVALID_HANDLE_VALUE);
+    if (!PathIsDirectoryW(m_szDirectoryPath))
+        return;
+    m_dir_list.Fill(m_szDirectoryPath, m_fRecursive);
 
     // open the directory to watch changes (for ReadDirectoryChangesW)
     m_hDirectory = CreateFileW(m_szDirectoryPath, FILE_LIST_DIRECTORY,
@@ -88,7 +101,7 @@ CDirectoryWatcher::Create(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, BOOL fSubTr
 {
     CDirectoryWatcher *pDirectoryWatcher =
         new CDirectoryWatcher(hNotifyWnd, pszDirectoryPath, fSubTree);
-    if (pDirectoryWatcher->m_hDirectory == INVALID_HANDLE_VALUE)
+    if (pDirectoryWatcher->m_hDirectory == INVALID_HANDLE_VALUE && !LntIsSlowPath(pDirectoryWatcher->m_szDirectoryPath))
     {
         ERR("CreateFileW failed\n");
         delete pDirectoryWatcher;
@@ -103,6 +116,28 @@ CDirectoryWatcher::~CDirectoryWatcher()
 
     if (m_hDirectory != INVALID_HANDLE_VALUE)
         CloseHandle(m_hDirectory);
+    if (m_hThread)
+        CloseHandle(m_hThread);
+}
+
+unsigned __stdcall CDirectoryWatcher::SlowThreadProc(void *pParameter)
+{
+    CDirectoryWatcher *pDirectoryWatcher = (CDirectoryWatcher *)pParameter;
+
+    pDirectoryWatcher->Open();
+    if (pDirectoryWatcher->m_hDirectory != INVALID_HANDLE_VALUE)
+        pDirectoryWatcher->RestartWatching();
+    while (!pDirectoryWatcher->m_fDead || pDirectoryWatcher->m_fReading)
+        SleepEx(INFINITE, TRUE);
+    delete pDirectoryWatcher;
+    return 0;
+}
+
+void CDirectoryWatcher::Discard()
+{
+    assert(m_fDead);
+    if (!m_hThread)
+        delete this;
 }
 
 // convert the file action to an event
@@ -237,6 +272,9 @@ void CDirectoryWatcher::ProcessNotification()
 
 void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesTransfered)
 {
+    assert(m_fReading);
+    m_fReading = FALSE;
+
     // If the FSD doesn't support directory change notifications, there's no
     // no need to retry and requeue notification
     if (dwErrorCode == ERROR_INVALID_FUNCTION)
@@ -251,7 +289,7 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
     {
         TRACE("ERROR_OPERATION_ABORTED\n");
         if (IsDead())
-            delete this;
+            Discard();
         return;
     }
 
@@ -259,7 +297,7 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
     if (IsDead())
     {
         TRACE("IsDead()\n");
-        delete this;
+        Discard();
         return;
     }
 
@@ -312,7 +350,7 @@ BOOL CDirectoryWatcher::RestartWatching()
 {
     if (IsDead())
     {
-        delete this;
+        Discard();
         return FALSE; // the watch is dead
     }
 
@@ -331,6 +369,7 @@ BOOL CDirectoryWatcher::RestartWatching()
             m_szDirectoryPath, GetLastError());
         return FALSE; // failure
     }
+    m_fReading = TRUE;
 
     return TRUE; // success
 }
@@ -349,6 +388,18 @@ BOOL CDirectoryWatcher::CreateAPCThread()
 
 BOOL CDirectoryWatcher::RequestAddWatcher()
 {
+    if (LntIsSlowPath(m_szDirectoryPath))
+    {
+        unsigned tid;
+
+        assert(!m_hThread);
+        m_hThread = (HANDLE)_beginthreadex(NULL, 0, SlowThreadProc, this, CREATE_SUSPENDED, &tid);
+        if (!m_hThread)
+            return FALSE;
+        ResumeThread(m_hThread);
+        return TRUE;
+    }
+
     // create an APC thread for directory watching
     if (!CreateAPCThread())
         return FALSE;
@@ -360,6 +411,12 @@ BOOL CDirectoryWatcher::RequestAddWatcher()
 
 BOOL CDirectoryWatcher::RequestTermination()
 {
+    if (m_hThread)
+    {
+        CancelSynchronousIo(m_hThread);
+        return QueueUserAPC(_RequestTerminationAPC, m_hThread, (ULONG_PTR)this) != 0;
+    }
+
     if (s_hThreadAPC)
     {
         QueueUserAPC(_RequestTerminationAPC, s_hThreadAPC, (ULONG_PTR)this);

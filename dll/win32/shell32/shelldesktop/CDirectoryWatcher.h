@@ -32,12 +32,17 @@ protected:
     HWND m_hNotifyWnd;
     BOOL m_fDead;
     BOOL m_fRecursive;
+    HANDLE m_hThread; // of its own where the folder is slow, it deletes the watcher
+    BOOL m_fReading;
     CDirectoryList m_dir_list;
     WCHAR m_szOldName[MAX_PATH]; // of a rename whose new name comes with the next notification
     OVERLAPPED m_overlapped;
     DWORD m_buffer[0x1000 / sizeof(DWORD)];
 
     BOOL CreateAPCThread();
+    void Open();
+    void Discard();
+    static unsigned __stdcall SlowThreadProc(void *pParameter);
     void ProcessNotification();
     CDirectoryWatcher(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, BOOL fSubTree);
 };

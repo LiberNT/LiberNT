@@ -1951,6 +1951,11 @@ HRESULT WINAPI CDrivesFolder::GetMaxLength(LPCWSTR pszName, int *piMaxNameLen)
         return E_INVALIDARG;
 
     StringCchPrintfW(szRoot, _countof(szRoot), L"%c:\\", pszName[0]);
+    if (GetDriveTypeW(szRoot) == DRIVE_REMOTE)
+    {
+        *piMaxNameLen = 32;
+        return S_OK;
+    }
     if (!GetVolumeInformationW(szRoot, NULL, 0, NULL, NULL, NULL, szFileSystem, _countof(szFileSystem)))
         return HResultFromWin32(GetLastError());
 

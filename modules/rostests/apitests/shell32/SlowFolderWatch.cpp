@@ -1,0 +1,144 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test for watching a folder whose server does not answer
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#include "shelltest.h"
+#include <winsock2.h>
+#include <shellutils.h>
+#include <heldserver.h>
+
+#define WM_FOLDER_CHANGED (WM_APP + 1)
+
+typedef struct
+{
+    HWND Window;
+    PCWSTR Path;
+    ULONG Id;
+} WATCH;
+
+static UINT Changes;
+
+static LRESULT CALLBACK WatchProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_FOLDER_CHANGED)
+        Changes++;
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+class CKnownDirectory : public IFileSystemBindData
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        *ppv = riid == IID_IUnknown || riid == IID_IFileSystemBindData ? static_cast<IFileSystemBindData *>(this) : NULL;
+        return *ppv ? S_OK : E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP SetFindData(const WIN32_FIND_DATAW *) override { return S_OK; }
+    STDMETHODIMP GetFindData(WIN32_FIND_DATAW *Data) override
+    {
+        ZeroMemory(Data, sizeof(*Data));
+        Data->dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
+        return S_OK;
+    }
+};
+
+static DWORD WINAPI WatchThread(PVOID Parameter)
+{
+    WATCH *Watch = (WATCH *)Parameter;
+    CCoInit Init;
+    CKnownDirectory Data;
+    CComPtr<IBindCtx> Context;
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> Item;
+    SHChangeNotifyEntry Entry = { NULL, FALSE };
+
+    ok_hr(CreateBindCtx(0, &Context), S_OK);
+    ok_hr(Context->RegisterObjectParam((LPOLESTR)STR_FILE_SYS_BIND_DATA, &Data), S_OK);
+    ok_hr(SHParseDisplayName(Watch->Path, Context, &Item, 0, NULL), S_OK);
+    Entry.pidl = Item;
+    Watch->Id = SHChangeNotifyRegister(Watch->Window, SHCNRF_InterruptLevel | SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+                                       SHCNE_CREATE, WM_FOLDER_CHANGED, 1, &Entry);
+    ok(Watch->Id != 0, "%S is not watched\n", Watch->Path);
+    return 0;
+}
+
+static DWORD WINAPI UnwatchThread(PVOID Parameter)
+{
+    ok(SHChangeNotifyDeregister(((WATCH *)Parameter)->Id), "The watch did not end\n");
+    return 0;
+}
+
+/* waits until the client gives up on the server, so whoever waits for the server too is done after this one */
+static DWORD WINAPI AskThread(PVOID Parameter)
+{
+    ok(GetFileAttributesW((PCWSTR)Parameter) == INVALID_FILE_ATTRIBUTES, "The server answered\n");
+    return 0;
+}
+
+static BOOL DoneFirst(HANDLE Asker, LPTHREAD_START_ROUTINE Work, WATCH *Watch)
+{
+    HANDLE Events[2] = { CreateThread(NULL, 0, Work, Watch, 0, NULL), Asker };
+    DWORD First;
+    MSG Message;
+
+    while ((First = MsgWaitForMultipleObjects(2, Events, FALSE, INFINITE, QS_SENDMESSAGE)) == WAIT_OBJECT_0 + 2)
+        PeekMessageW(&Message, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    if (First != WAIT_OBJECT_0)
+        WaitForSingleObject(Events[0], INFINITE);
+    CloseHandle(Events[0]);
+    return First == WAIT_OBJECT_0 && WaitForSingleObject(Asker, 0) == WAIT_TIMEOUT;
+}
+
+START_TEST(SlowFolderWatch)
+{
+    WCHAR Away[MAX_PATH], Folder[MAX_PATH], File[MAX_PATH];
+    WATCH Slow = { NULL, Away }, Local = { NULL, Folder };
+    HELD_SERVER Server;
+    HANDLE Asker;
+    WSADATA Data;
+    MSG Message;
+    DWORD First;
+
+    ok(!WSAStartup(MAKEWORD(2, 2), &Data), "WSAStartup failed\n");
+    if (!StartHeldServer(&Server))
+    {
+        skip("Port 445 of this computer is taken: error %d\n", WSAGetLastError());
+        return;
+    }
+    HeldServerPath(71, L"\\lntheld\\folder", Away, _countof(Away));
+    GetTempPathW(_countof(Folder), Folder);
+    PathAppendW(Folder, L"lntwatch");
+    PathCombineW(File, Folder, L"new.txt");
+    CreateDirectoryW(Folder, NULL);
+    Slow.Window = Local.Window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    SetWindowLongPtrW(Local.Window, GWLP_WNDPROC, (LONG_PTR)WatchProc);
+
+    Asker = CreateThread(NULL, 0, AskThread, Away, 0, NULL);
+    WaitForSingleObject(Server.Asked, INFINITE);
+    ok(DoneFirst(Asker, WatchThread, &Slow), "Watching the folder waited for the server\n");
+    ok(DoneFirst(Asker, WatchThread, &Local), "Watching a local folder waited for the server\n");
+    CloseHandle(CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL));
+    First = WAIT_OBJECT_0 + 1;
+    while (!Changes && First == WAIT_OBJECT_0 + 1)
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+        if (!Changes)
+            First = MsgWaitForMultipleObjects(1, &Asker, FALSE, INFINITE, QS_ALLINPUT);
+    }
+    ok(First == WAIT_OBJECT_0 + 1, "The change of the local folder waited for the server\n");
+    ok(DoneFirst(Asker, UnwatchThread, &Slow), "The end of the watch waited for the server\n");
+    ok(DoneFirst(Asker, UnwatchThread, &Local), "The end of the local watch waited for the server\n");
+
+    EndHeldServer(&Server);
+    WaitForSingleObject(Asker, INFINITE);
+    CloseHandle(Asker);
+    DestroyWindow(Local.Window);
+    DeleteFileW(File);
+    RemoveDirectoryW(Folder);
+    WSACleanup();
+}
