@@ -46,6 +46,7 @@ extern void func_LocalSystemPrivileges(void);
 extern void func_LockServiceDatabase(void);
 extern void func_TokenDefaultDacl(void);
 extern void func_LookupAccountName(void);
+extern void func_LookupAccountRemote(void);
 extern void func_ServiceAccountName(void);
 extern void func_LookupAccountSid(void);
 extern void func_MachineGuid(void);
@@ -182,6 +183,7 @@ const struct test winetest_testlist[] =
     { "LocalSystemPrivileges", func_LocalSystemPrivileges },
     { "LockServiceDatabase" , func_LockServiceDatabase },
     { "LookupAccountName", func_LookupAccountName },
+    { "LookupAccountRemote", func_LookupAccountRemote },
     { "ServiceAccountName", func_ServiceAccountName },
     { "LookupAccountSid", func_LookupAccountSid },
     { "MachineGuid", func_MachineGuid },

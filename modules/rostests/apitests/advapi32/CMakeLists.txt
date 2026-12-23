@@ -58,6 +58,7 @@ list(APPEND SOURCE
     LocalSystemPrivileges.c
     LockServiceDatabase.c
     LookupAccountName.c
+    LookupAccountRemote.c
     LookupAccountSid.c
     TokenLogonSid.c
     MachineGuid.c
