@@ -14648,6 +14648,7 @@ XHCI_StartController(PVOID MiniPortExtension,
 {
     PXHCI_EXTENSION Extension = MiniPortExtension;
     PUCHAR Base;
+    ULONG Length;
     ULONG DbOffset;
     ULONG RtOffset;
     ULONG HcsParams1;
@@ -14666,6 +14667,10 @@ XHCI_StartController(PVOID MiniPortExtension,
         DPRINT1("usbxhci: StartController missing resources\n");
         return MP_STATUS_NOT_SUPPORTED;
     }
+
+    Length = UsbPortResources->IoSpaceLength;
+    if (Length < sizeof(XHCI_CAPABILITY_REGISTERS))
+        return MP_STATUS_ERROR;
 
     Extension->Signature = 'ICHX';
     Extension->FatalError = FALSE;
@@ -14707,9 +14712,11 @@ XHCI_StartController(PVOID MiniPortExtension,
         Extension->HciVersion = (USHORT)((CapHeader0 >> 16) & 0xFFFF);
     }
     DPRINT("usbxhci: MMIO base=%p CAPLEN=%lu\n", Extension->MmioBase, Extension->CapabilityLength);
-    if (Extension->CapabilityLength < sizeof(XHCI_CAPABILITY_REGISTERS))
+    if (Extension->CapabilityLength < sizeof(XHCI_CAPABILITY_REGISTERS) ||
+        Extension->HciVersion == 0xFFFF)
     {
-        DPRINT1("usbxhci: invalid CAPLENGTH %lu\n", Extension->CapabilityLength);
+        DPRINT1("usbxhci: invalid capability header (length=%lu version=%04x)\n",
+                Extension->CapabilityLength, Extension->HciVersion);
         return MP_STATUS_ERROR;
     }
 
@@ -14721,12 +14728,27 @@ XHCI_StartController(PVOID MiniPortExtension,
             UsbPortResources->InterruptVector,
             UsbPortResources->InterruptFlags,
             UsbPortResources->InterruptMessageCount);
-    Extension->OperationalRegisters =
-        (PXHCI_OPERATIONAL_REGISTERS)(Base + Extension->CapabilityLength);
-
     DbOffset = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->DbOff) & ~0x3UL;
     RtOffset = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->Rtsoff) & ~0x1FUL;
 
+    HcsParams1 = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HcsParams1);
+    if (HcsParams1 == MAXULONG ||
+        Extension->CapabilityLength > Length ||
+        FIELD_OFFSET(XHCI_OPERATIONAL_REGISTERS, PortRegister) +
+            min(XHCI_HCS1_MAX_PORTS(HcsParams1), XHCI_MAX_PORTS) * sizeof(XHCI_PORT_REGISTER) >
+            Length - Extension->CapabilityLength ||
+        DbOffset < Extension->CapabilityLength || DbOffset > Length ||
+        (XHCI_HCS1_MAX_SLOTS(HcsParams1) + 1) * sizeof(ULONG) > Length - DbOffset ||
+        RtOffset < Extension->CapabilityLength || RtOffset > Length ||
+        sizeof(XHCI_RUNTIME_REGISTERS) > Length - RtOffset)
+    {
+        DPRINT1("usbxhci: invalid register layout (HCS1=%08lx DB=%lu RT=%lu length=%lu)\n",
+                HcsParams1, DbOffset, RtOffset, Length);
+        return MP_STATUS_ERROR;
+    }
+
+    Extension->OperationalRegisters =
+        (PXHCI_OPERATIONAL_REGISTERS)(Base + Extension->CapabilityLength);
     Extension->DoorbellArray = (PXHCI_DOORBELL_ARRAY)(Base + DbOffset);
     Extension->RuntimeRegisters = (PXHCI_RUNTIME_REGISTERS)(Base + RtOffset);
     DPRINT("usbxhci: DB offset=%lu RT offset=%lu Doorbell=%p Runtime=%p\n",
@@ -14839,7 +14861,6 @@ XHCI_StartController(PVOID MiniPortExtension,
     KeInitializeDpc(&Extension->DeferredDrainDpc, XHCI_DeferredDrainDpc, Extension);
     Extension->DeferredDrainActive = 0;
 
-    HcsParams1 = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HcsParams1);
     HcsParams2 = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HcsParams2);
     HcsParams3 = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HcsParams3);
     HccParams = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HccParams);

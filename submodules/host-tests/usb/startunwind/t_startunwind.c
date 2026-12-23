@@ -566,6 +566,27 @@ int main(void) {
         SetupResources(&Res);
         g_TraceAllocs = 1;
         for (int Cycle = 0; Cycle < 3; Cycle++) {
+            if (Cycle == 2) {
+                memset(g_Mmio, 0xff, sizeof(g_Mmio));
+                XhciRegPacket.MiniPortResourcesSize = 929792;
+                CHECK(XHCI_StartController(Extension, &Res) != MP_STATUS_SUCCESS,
+                      "unavailable controller accepted on restart");
+                CHECK(g_LiveCount == 0, "unavailable controller leaked resources");
+                XhciRegPacket.MiniPortResourcesSize = SHARED_BUFFER_SIZE;
+                MmioPreset(0x0110, 64, 4, 8);
+                MmioWrite32(0x18, 0xffffffe0);
+                CHECK(XHCI_StartController(Extension, &Res) != MP_STATUS_SUCCESS,
+                      "out-of-range runtime offset accepted");
+                MmioWrite32(0x18, MMIO_SIZE - 0x20);
+                CHECK(XHCI_StartController(Extension, &Res) != MP_STATUS_SUCCESS,
+                      "truncated interrupter accepted");
+                MmioWrite32(0x18, 0x2000);
+                MmioWrite32(0x14, 0xfffffffc);
+                CHECK(XHCI_StartController(Extension, &Res) != MP_STATUS_SUCCESS,
+                      "out-of-range doorbell offset accepted");
+                CHECK(g_LiveCount == 0, "invalid offsets leaked resources");
+                MmioPreset(0x0110, 64, 4, 8);
+            }
             printf("    -- cycle %d start --\n", Cycle);
             MPSTATUS Ms = XHCI_StartController(Extension, &Res);
             g_Checks++;
