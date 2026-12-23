@@ -719,6 +719,7 @@ GetFileStreamInformation(
         ULONG NameBytes;
         ULONG ThisSize;
         ULONG EntrySize;
+        BOOLEAN TruncateAfter;
 
         if (Streams[Index].DataSize >
                 MAXLONGLONG ||
@@ -751,11 +752,16 @@ GetFileStreamInformation(
             goto Done;
         }
 
+        /* A stride past the buffer end makes this the terminal entry, and no padding follows it */
+        TruncateAfter = EntrySize > Available - BytesWritten;
+        if (TruncateAfter)
+            EntrySize = ThisSize;
+
         Current = (PFILE_STREAM_INFORMATION)
             ((PUCHAR)Buffer + BytesWritten);
         RtlZeroMemory(Current, EntrySize);
         Current->NextEntryOffset =
-            Index + 1 == Count ? 0 : EntrySize;
+            (Index + 1 == Count || TruncateAfter) ? 0 : EntrySize;
         Current->StreamNameLength = NameBytes;
         Current->StreamSize.QuadPart =
             (LONGLONG)Streams[Index].DataSize;
@@ -781,18 +787,11 @@ GetFileStreamInformation(
         Last = Current;
         LastOffset = BytesWritten;
         LastSize = ThisSize;
-        BytesWritten += ThisSize;
-        if (Index + 1 != Count)
+        BytesWritten += EntrySize;
+        if (TruncateAfter)
         {
-            if (EntrySize >
-                Available - LastOffset)
-            {
-                Current->NextEntryOffset = 0;
-                Status = STATUS_BUFFER_OVERFLOW;
-                goto Done;
-            }
-            BytesWritten =
-                LastOffset + EntrySize;
+            Status = STATUS_BUFFER_OVERFLOW;
+            goto Done;
         }
     }
     Status = STATUS_SUCCESS;

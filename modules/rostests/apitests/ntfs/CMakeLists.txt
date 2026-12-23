@@ -22,6 +22,7 @@ list(APPEND SOURCE
     Settings.c
     ShortName.c
     SettableAttributes.c
+    InvalidLeafName.c
     OverwriteAttributes.c
     OverwriteStreams.c
     UsnJournal.c

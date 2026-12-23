@@ -8,6 +8,7 @@
 #include "drivers/directx/dxgkrnl/adapter.c"
 #include "drivers/directx/dxgkrnl/adapter_map_core.c"
 #include <hostrt.h>
+#include <setjmp.h>
 
 #define SURFACE_WIDTH 1024
 #define SURFACE_HEIGHT 768
@@ -20,6 +21,7 @@ static ULONG EnabledTargets[MAX_CALLS];
 static ULONG EnableCalls;
 static ULONG ConnectedTarget;
 static UINT DisplayWidth, DisplayHeight;
+static ULONG RoutineWidth, RoutineHeight;
 static ULONG Writes, WrittenX, WrittenY, WrittenWidth, WrittenPixel;
 static ULONG WrittenRight, WrittenBottom;
 
@@ -51,12 +53,43 @@ NTSTATUS NTAPI InbvSetVirtualFrameBuffer(PINBV_VIRTUAL_FRAME_BUFFER Surface)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI InbvSetDisplayWriteRoutine(PVID_DISPLAY_WRITE_ROUTINE Routine)
+NTSTATUS NTAPI InbvSetDisplayWriteRoutine(PVID_DISPLAY_WRITE_ROUTINE Routine, ULONG ShownWidth, ULONG ShownHeight)
 {
     if (!BootDriverInstalled)
         return STATUS_DEVICE_NOT_READY;
     WriteRoutine = Routine;
+    RoutineWidth = ShownWidth;
+    RoutineHeight = ShownHeight;
     return STATUS_SUCCESS;
+}
+
+static ULONG QueuedDpcs, QueuedItems, Repaints;
+
+VOID DxgkDisplayRepaintDesktop(PDXGKRNL_ADAPTER Target)
+{
+    HOST_CHECK(Target == g_PostDisplayOwnerAdapter);
+    Repaints++;
+}
+
+BOOLEAN NTAPI KeInsertQueueDpc(PKDPC Dpc, PVOID SystemArgument1, PVOID SystemArgument2)
+{
+    HOST_CHECK(Dpc == &g_DxgkRestoreDisplayDpc);
+    QueuedDpcs++;
+    return TRUE;
+}
+
+VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType)
+{
+    QueuedItems++;
+}
+
+static VOID RunRestoreDpc(VOID)
+{
+    KIRQL OldIrql;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    DxgkpRestoreDisplayDpcRoutine(&g_DxgkRestoreDisplayDpc, NULL, NULL, NULL);
+    KeLowerIrql(OldIrql);
 }
 
 static NTSTATUS APIENTRY SystemDisplayEnable(PVOID Context, D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
@@ -97,6 +130,7 @@ static VOID Reset(BOOLEAN FirmwareScreen, ULONG Connected, UINT Width, UINT Heig
     g_PostDisplayOwnerAdapter = NULL;
     g_StopScreenInMemory = 0;
     g_DxgkStopScreenWrite = NULL;
+    g_DxgkStopScreenAdapter = NULL;
     BootDriverInstalled = FirmwareScreen;
     MemoryDisplayStarts = 0;
     WriteRoutine = NULL;
@@ -191,8 +225,6 @@ static VOID NoMonitor(VOID)
 static VOID SmallDisplay(VOID)
 {
     static const ULONG Targets[] = { 4 };
-    const ULONG OffsetX = (SURFACE_WIDTH - 800) / 2;
-    const ULONG OffsetY = (SURFACE_HEIGHT - 600) / 2;
 
     Reset(FALSE, 4, 800, 600);
     SetUpAdapter(&Adapter, &Device, &Context, Targets, RTL_NUMBER_OF(Targets));
@@ -202,15 +234,13 @@ static VOID SmallDisplay(VOID)
     if (WriteRoutine == NULL)
         return;
 
-    WriteSurfaceRow(OffsetY - 1);
-    HOST_CHECK_MSG(Writes == 0, "a row above an 800x600 display was written %u times", Writes);
-
-    WriteSurfaceRow(OffsetY);
+    HOST_CHECK_MSG(RoutineWidth == 800 && RoutineHeight == 600, "an 800x600 display is said to show %ux%u", RoutineWidth, RoutineHeight);
+    WriteSurfaceRow(0);
     HOST_CHECK_MSG(Writes == 1 && WrittenX == 0 && WrittenY == 0 && WrittenWidth == 800,
-                   "the top row of an 800x600 display was written %u times at %u,%u, %u wide", Writes, WrittenX, WrittenY, WrittenWidth);
-    HOST_CHECK_MSG(WrittenPixel == OffsetX, "the top row of an 800x600 display starts with surface pixel %u", WrittenPixel);
+                   "the top row of the surface was written %u times on an 800x600 display, at %u,%u, %u wide", Writes, WrittenX, WrittenY, WrittenWidth);
+    HOST_CHECK_MSG(WrittenPixel == 0, "the top row of an 800x600 display starts with surface pixel %u, so the start of each line is lost", WrittenPixel);
 
-    WriteSurfaceRow(OffsetY + 600);
+    WriteSurfaceRow(600);
     HOST_CHECK_MSG(Writes == 1 && WrittenRight <= 800 && WrittenBottom <= 600,
                    "the stop screen was written past an 800x600 display, to %u,%u", WrittenRight, WrittenBottom);
 }
@@ -236,6 +266,164 @@ static VOID FirmwareScreenStays(VOID)
     DxgkpSetPostDisplayOwner(&Adapter);
     HOST_CHECK_MSG(MemoryDisplayStarts == 0, "a memory display replaced the boot video driver");
     HOST_CHECK_MSG(g_StopScreenInMemory == 0, "the stop screen is drawn in memory next to a boot video driver");
+}
+
+/* The kernel calls the restore routine once the processors run, and its DPC asks for the reset */
+static VOID DebuggerStopGivesBack(VOID)
+{
+    static const ULONG Targets[] = { 4 };
+    ULONG Stop;
+
+    Reset(TRUE, 4, 1920, 1080);
+    SetUpAdapter(&Adapter, &Device, &Context, Targets, RTL_NUMBER_OF(Targets));
+    ExInitializeRundownProtection(&Adapter.RundownRef);
+    Adapter.TdrTimerActive = 1;
+    DxgkpSetPostDisplayOwner(&Adapter);
+
+    /* The driver was not asked for the display, so its mode still runs and only the picture has to come back */
+    for (Stop = 1; Stop <= 2; Stop++)
+    {
+        QueuedItems = Repaints = 0;
+        DxgkpInbvRestoreDisplay();
+        RunRestoreDpc();
+        RunRestoreDpc();
+        HOST_CHECK_MSG(QueuedItems == 1 && Adapter.TdrResetRequested == 0, "text drawn over a running mode queued %u items, reset %ld",
+                       QueuedItems, (long)Adapter.TdrResetRequested);
+        DxgkpRepaintWorker(NULL);
+        HOST_CHECK_MSG(Repaints == 1, "the desktop was painted %u times", Repaints);
+    }
+
+    for (Stop = 1; Stop <= 8; Stop++)
+    {
+        QueuedDpcs = QueuedItems = 0;
+        DxgkpEnableSystemDisplay();
+        HOST_CHECK_MSG(EnableCalls == Stop && g_DxgkStopScreenAdapter == &Adapter, "stop %u did not take the display", Stop);
+        HOST_CHECK_MSG(Adapter.TdrResetRequested == 0 && QueuedItems == 0, "stop %u asked for a reset while the machine was stopped", Stop);
+        DxgkpInbvRestoreDisplay();
+        HOST_CHECK_MSG(QueuedDpcs == 1, "after stop %u %u DPCs were queued", Stop, QueuedDpcs);
+        RunRestoreDpc();
+        HOST_CHECK_MSG(Adapter.TdrResetRequested == 1 && Adapter.TdrStopScreenReset == 1 && QueuedItems == 1,
+                       "after stop %u the adapter reset was not asked for", Stop);
+        HOST_CHECK_MSG(WriteRoutine == NULL, "after stop %u the console still writes to the driver", Stop);
+        HOST_CHECK_MSG(g_DxgkStopScreenAdapter == NULL, "after stop %u the display counts as taken", Stop);
+        Adapter.TdrResetRequested = Adapter.TdrStopScreenReset = Adapter.TdrWorkQueued = 0;
+        ExReleaseRundownProtection(&Adapter.RundownRef);
+    }
+
+    /* The adapter the stop took is gone from the display by the time the DPC runs */
+    QueuedDpcs = QueuedItems = 0;
+    DxgkpEnableSystemDisplay();
+    DxgkpInbvRestoreDisplay();
+    g_PostDisplayOwnerAdapter = NULL;
+    RunRestoreDpc();
+    HOST_CHECK_MSG(QueuedItems == 0 && Adapter.TdrResetRequested == 0, "an adapter that lost the display was reset");
+}
+
+static sigjmp_buf Decided;
+static ULONG BugChecks, Resets, LostLinks, Commits;
+static BOOLEAN WholeReset;
+
+VOID NTAPI KeBugCheckEx(ULONG Code, ULONG_PTR P1, ULONG_PTR P2, ULONG_PTR P3, ULONG_PTR P4)
+{
+    HOST_CHECK(Code == 0x116);
+    BugChecks++;
+    siglongjmp(Decided, 1);
+}
+
+VOID VidSchDumpEngineDiagnostics(PDXGKRNL_ADAPTER Target, BOOLEAN Full) { }
+VOID DxgkGpuVaDumpRecentEvents(VOID) { }
+
+/* The first step of an adapter reset, after everything that can refuse one */
+VOID DxgkPresentBeginReset(PDXGKRNL_ADAPTER Target)
+{
+    Resets++;
+    if (!WholeReset)
+        siglongjmp(Decided, 1);
+}
+
+NTSTATUS VidSchPrepareAdapterReset(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
+VOID VidSchCompleteAdapterReset(PDXGKRNL_ADAPTER Target, BOOLEAN ResetSucceeded) { HOST_CHECK(ResetSucceeded); }
+NTSTATUS VidSchResumeScheduler(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
+VOID DxgkVidMmQuiesceAdapter(PDXGKRNL_ADAPTER Target) { }
+NTSTATUS DxgkVidMmRecoverFromTimeout(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
+NTSTATUS DxgkVidMmRestoreHostApertures(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
+VOID DxgkVidMmReapRetiredBackings(PDXGKRNL_ADAPTER Target, BOOLEAN Force) { }
+VOID DxgkVidMmKickDeferredDestroyBatches(PDXGKRNL_ADAPTER Target) { }
+VOID DxgkVidMmResumeAdapter(PDXGKRNL_ADAPTER Target) { }
+NTSTATUS DxgkGpuVaRestorePagingProcess(PDXGKRNL_ADAPTER Target) { return STATUS_SUCCESS; }
+VOID DxgkMarkAdapterProcessTablesLost(PDXGKRNL_ADAPTER Target) { }
+VOID NTAPI DxgkTdrResetAdapterSynchronizationObjects(PDXGKRNL_ADAPTER Target) { }
+VOID DxgkPresentRetireScanout(PDXGKRNL_ADAPTER Target) { }
+VOID DxgkPresentCompleteReset(PDXGKRNL_ADAPTER Target) { }
+NTSTATUS DxgkDisplayPresentRect(PDXGKRNL_ADAPTER Target, const RECT *DirtyRect) { return STATUS_SUCCESS; }
+
+static NTSTATUS APIENTRY ResetFromTimeout(IN_CONST_HANDLE Context) { return STATUS_SUCCESS; }
+static NTSTATUS APIENTRY RestartFromTimeout(IN_CONST_HANDLE Context) { return STATUS_SUCCESS; }
+
+VOID DxgkDisplayMarkLinksLost(PDXGKRNL_ADAPTER Target)
+{
+    HOST_CHECK(Target == &Adapter && Commits == 0);
+    LostLinks++;
+}
+
+NTSTATUS DxgkDisplayCommitVidPn(PDXGKRNL_ADAPTER Target)
+{
+    HOST_CHECK_MSG(LostLinks == 1, "the mode is set again with the links taken for up");
+    HOST_CHECK_MSG(Target->LinkRetrainAttempts == 0, "%d failures from before the reset still count", Target->LinkRetrainAttempts);
+    Commits++;
+    return STATUS_SUCCESS;
+}
+
+static VOID RunWorker(BOOLEAN StopScreen)
+{
+    RtlZeroMemory(&Adapter, sizeof(Adapter));
+    KeInitializeMutex(&Adapter.Level3TransitionMutex, 0);
+    KeInitializeSpinLock(&Adapter.TdrHistoryLock);
+    KeInitializeTimer(&Adapter.TdrDdiTimer);
+    KeInitializeDpc(&Adapter.TdrDdiDpc, DxgkpTdrDdiDpcRoutine, &Adapter);
+    Adapter.State = DxgkAdapterStateStarted;
+    Adapter.MiniportContext = &Context;
+    Adapter.TdrTimerActive = 1;
+    Adapter.TdrConfig.TdrLevel = DXGKP_TDR_LEVEL_RECOVER;
+    Adapter.TdrConfig.TdrDebugMode = DXGKP_TDR_DEBUG_RECOVER_NO_PROMPT;
+    Adapter.TdrConfig.TdrDdiDelay = 5;
+    Adapter.TdrConfig.TdrLimitCount = 0;
+    Adapter.TdrResetRequested = 1;
+    Adapter.TdrStopScreenReset = StopScreen;
+    Adapter.MiniportDeviceContext = &Adapter;
+    Adapter.MiniportCallbacksValid = 1;
+    Adapter.LinkRetrainAttempts = 4;
+    KeInitializeMutex(&Adapter.AdapterMutex, 0);
+    KeInitializeMutex(&Adapter.KmdExclusiveMutex, 0);
+    KeInitializeMutex(&Adapter.MiniportCallbackMutex, 0);
+    KeInitializeSpinLock(&Adapter.SubmitDmaLock);
+    KeInitializeSpinLock(&Adapter.DmaBufferCacheLock);
+    InitializeListHead(&Adapter.SubmitDmaListHead);
+    InitializeListHead(&Adapter.SubmitDmaRetireListHead);
+    KeInitializeEvent(&Adapter.SubmitDmaRetireDrainedEvent, NotificationEvent, TRUE);
+    Adapter.MiniportContext->IsDisplayOnlyDriver = FALSE;
+    Context.InitData.s.DxgkDdiResetFromTimeout = ResetFromTimeout;
+    Context.InitData.s.DxgkDdiRestartFromTimeout = RestartFromTimeout;
+    ExInitializeRundownProtection(&Adapter.RundownRef);
+    HOST_CHECK(ExAcquireRundownProtection(&Adapter.RundownRef));
+    BugChecks = Resets = LostLinks = Commits = 0;
+    if (sigsetjmp(Decided, 0) == 0)
+        DxgkpTdrWorker(&Adapter);
+}
+
+static VOID StopIsNoTimeout(VOID)
+{
+    RunWorker(FALSE);
+    HOST_CHECK_MSG(BugChecks == 1 && Resets == 0, "a GPU failure past the limit made %u bug checks, %u resets", BugChecks, Resets);
+    RunWorker(TRUE);
+    HOST_CHECK_MSG(BugChecks == 0 && Resets == 1, "going on from the debugger made %u bug checks, %u resets", BugChecks, Resets);
+    HOST_CHECK_MSG(Adapter.TdrStopScreenReset == 0, "the next GPU failure passes for a debugger stop");
+    WholeReset = TRUE;
+    RunWorker(TRUE);
+    WholeReset = FALSE;
+    HOST_CHECK_MSG(BugChecks == 0 && Resets == 1 && LostLinks == 1 && Commits == 1, "%u bug checks, %u resets, %u links lost, %u modes set",
+                   BugChecks, Resets, LostLinks, Commits);
+    HOST_CHECK_MSG(Adapter.TdrRecoveryEntryCount == 0, "a debugger stop counts as a GPU failure");
 }
 
 static VOID OwnerChanges(VOID)
@@ -271,5 +459,7 @@ int main(void)
     AdapterCannotWrite();
     FirmwareScreenStays();
     OwnerChanges();
+    DebuggerStopGivesBack();
+    StopIsNoTimeout();
     return HOST_CHECK_DONE();
 }

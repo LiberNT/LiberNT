@@ -106,6 +106,7 @@ if(ARCH STREQUAL "i386")
     list(APPEND CRT_MATH_ASM_SOURCE
         math/i386/ceilf.S
         math/i386/floorf.S
+        math/i386/trigx87_asm.s
     )
     list(APPEND CRT_MATH_SOURCE
         math/_hypotf.c
@@ -119,7 +120,7 @@ if(ARCH STREQUAL "i386")
         set_source_files_properties(
             math/i386/libm_crt.c math/ldexp.c
             math/ieee754/j0_y0.c math/ieee754/j1_y1.c math/ieee754/jn_yn.c
-            math/j0_y0.c math/j1_y1.c math/jn_yn.c
+            math/bessel01.c math/jn_yn.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
     endif()
 elseif(ARCH STREQUAL "amd64")
@@ -311,6 +312,7 @@ endif()
 list(APPEND CRT_MATH_SOURCE
     ${LIBCNTPR_MATH_SOURCE}
     math/adjust.c
+    math/bessel01.c
     math/cabs.c
     math/fdivbug.c
     math/fma.c
@@ -320,8 +322,6 @@ list(APPEND CRT_MATH_SOURCE
     math/ieee754/j0_y0.c
     math/ieee754/j1_y1.c
     math/ieee754/jn_yn.c
-    math/j0_y0.c
-    math/j1_y1.c
     math/jn_yn.c
     math/ldiv.c
     math/logf.c

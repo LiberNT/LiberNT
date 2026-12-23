@@ -7,6 +7,7 @@ spec2def(uxtheme.dll uxtheme.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     animation.c
     buffer.c
+    captionarea.c
     defaultstyle.c
     dialog.c
     draw.c

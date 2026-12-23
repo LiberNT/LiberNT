@@ -191,10 +191,10 @@ set(GENERATE_DEPENDENCY_GRAPH FALSE CACHE BOOL
 cmake_dependent_option(ENABLE_ROSTESTS "Whether to build the ReactOS test suite." OFF
                        "CMAKE_BUILD_TYPE STREQUAL Debug" OFF)
 
-option(ENABLE_MESA_LLVMPIPE "Package the LLVMpipe OpenGL and Lavapipe Vulkan software ICDs." OFF)
 cmake_dependent_option(MESA_LLVMPIPE_FROM_SOURCE
-                       "Build the shared BasicRender package instead of downloading the release payload." OFF
-                       "ENABLE_MESA_LLVMPIPE" OFF)
+                       "Build BasicRender from source instead of using prebuilt drivers." OFF
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL i386 OR ARCH STREQUAL riscv64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
+set(ENABLE_MESA_LLVMPIPE ${MESA_LLVMPIPE_FROM_SOURCE})
 
 option(ENABLE_LNTWEB "Whether to build lntweb.dll, the HTML, CSS and JavaScript view of the web browser
 (litehtml and QuickJS). Clang builds only; CI turns it on for its clang release builds." OFF)
@@ -250,7 +250,7 @@ cmake_dependent_option(MESA_SOFTGPU_D3D
                        "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME" OFF)
 set(MESA_LLVMPIPE_PAYLOAD "" CACHE FILEPATH "Local LLVMpipe ZIP instead of the release asset")
 set(MESA_LLVMPIPE_WOW64_PAYLOAD "" CACHE FILEPATH "Local i386 shared-core ZIP for SysWOW64")
-set(BASICRENDER_RELEASE "" CACHE STRING "Pinned BasicRender ZIP release instead of the legacy LLVMpipe release")
+set(BASICRENDER_RELEASE "" CACHE STRING "Override the pinned BasicRender ZIP release")
 if(BASICRENDER_RELEASE AND (MESA_LLVMPIPE_PAYLOAD OR MESA_LLVMPIPE_WOW64_PAYLOAD OR
                            MESA_SOFTGPU_D3D OR MESA_LLVMPIPE_FROM_SOURCE))
     message(FATAL_ERROR "Select a BasicRender release, local ZIPs or a source build, not a mixture.")
@@ -264,15 +264,9 @@ if(MESA_SOFTGPU_D3D OR MESA_LLVMPIPE_FROM_SOURCE)
         message(FATAL_ERROR "BasicRender requires a Mesa feed with softgpu_sdk support. Update the mesa feed.")
     endif()
     set(_mesa_swcore_source ON)
+elseif(MESA_LLVMPIPE_WOW64_PAYLOAD AND NOT MESA_LLVMPIPE_PAYLOAD)
+    message(FATAL_ERROR "MESA_LLVMPIPE_WOW64_PAYLOAD requires a native ZIP or a BasicRender source build.")
 endif()
-set(_mesa_local_d3d_payload FALSE)
-if(MESA_LLVMPIPE_PAYLOAD AND (ARCH STREQUAL "i386" OR (ARCH STREQUAL "riscv64" AND NOT ENABLE_MESA_LLVMPIPE)))
-    set(_mesa_local_d3d_payload TRUE)
-endif()
-# TODO: images built with neither option have no WARP device
-cmake_dependent_option(SOFTGPU_D3D_PAYLOAD
-                       "Package the Basic Render Direct3D drivers from a prebuilt payload instead of building them" ON
-                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR _mesa_local_d3d_payload;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT _mesa_swcore_source" OFF)
 
 cmake_dependent_option(ENABLE_FFMPEG
                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON

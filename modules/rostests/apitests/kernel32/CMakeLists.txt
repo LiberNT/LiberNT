@@ -12,6 +12,7 @@ add_message_headers(ANSI FormatMessage.mc)
 list(APPEND SOURCE
     CheckForReadOnlyResource.c
     CommReadTimeout.c
+    DelayLoadFailureHook.c
     HeapGrowInPlace.c
     IsDeveloperModeEnabled.c
     LoadStringByReference.c
@@ -317,6 +318,7 @@ list(APPEND SOURCE
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c
+    UnknownLocale.c
     WideCharToMultiByte.c
     WorkingSetPressure.c
     WinSaferRestrictions.c
