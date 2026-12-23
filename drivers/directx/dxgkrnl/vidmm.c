@@ -1236,6 +1236,8 @@ DxgkpVidMmNotifyDestroyBatchAllocationDrained(
     BOOLEAN KmdAdmissionReserved = FALSE;
 
     ASSERT(Batch != NULL);
+    /* The reserved call is released by the worker, so this thread must not be suspended before it queues it. */
+    KeEnterCriticalRegion();
     ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
     PendingAllocations = InterlockedDecrement(&Batch->PendingAllocationCount);
     ASSERT(PendingAllocations >= 0);
@@ -1247,7 +1249,7 @@ DxgkpVidMmNotifyDestroyBatchAllocationDrained(
         {
             RunWorkerInline = InterlockedCompareExchange(&Batch->CompletionWaiter, 0, 0) != 0 && Adapter->KmdTransactionOwnerThread == PsGetCurrentThread();
             if (!RunWorkerInline)
-                KmdAdmissionReserved = DxgkAcquireKmdCall(Adapter);
+                KmdAdmissionReserved = DxgkReserveKmdCall(Adapter);
             WorkerAdmitted = (RunWorkerInline || KmdAdmissionReserved) && DxgkVidMmWorkerDrainCoreTryAdmitLocked(&Adapter->VidMmDestroyWorkerCount, InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) != 0, &ResetDrainedEvent);
             if (WorkerAdmitted)
             {
@@ -1265,7 +1267,7 @@ DxgkpVidMmNotifyDestroyBatchAllocationDrained(
             else
             {
                 if (KmdAdmissionReserved)
-                    DxgkReleaseKmdCall(Adapter);
+                    DxgkReleaseReservedKmdCall(Adapter);
                 if (InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) != 0 || !RunWorkerInline)
                     InterlockedExchange(&Batch->AdmissionDeferred, 1);
                 InterlockedExchange(&Batch->Quarantined, 1);
@@ -1283,6 +1285,7 @@ DxgkpVidMmNotifyDestroyBatchAllocationDrained(
         DxgkpVidMmDestroyBatchWorker(Batch);
     else if (QueueWorker)
         ExQueueWorkItem(&Batch->WorkItem, DelayedWorkQueue);
+    KeLeaveCriticalRegion();
 }
 
 static VOID
@@ -6383,11 +6386,13 @@ DxgkVidMmKickDeferredDestroyBatches(
         BOOLEAN ResetDrainedEvent = FALSE;
         BOOLEAN KmdAdmissionReserved = FALSE;
 
+        KeEnterCriticalRegion();
         ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
         AdmissionBlocked = InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) != 0 || InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) != 0;
         if (AdmissionBlocked)
         {
             ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+            KeLeaveCriticalRegion();
             break;
         }
         for (Entry = DxgkVidMmDestroyBatchListHead.Flink; Entry != &DxgkVidMmDestroyBatchListHead; Entry = Entry->Flink)
@@ -6396,12 +6401,12 @@ DxgkVidMmKickDeferredDestroyBatches(
 
             if (Candidate->Adapter != Adapter || InterlockedCompareExchange(&Candidate->Listed, 0, 0) == 0 || InterlockedCompareExchange(&Candidate->Quarantined, 0, 0) == 0 || InterlockedCompareExchange(&Candidate->AdmissionDeferred, 0, 0) == 0 || Candidate->AwaitingStopBoundary || InterlockedCompareExchange(&Candidate->DestroyCommitted, 0, 0) == 0 || InterlockedCompareExchange(&Candidate->PendingAllocationCount, 0, 0) != 0 || InterlockedCompareExchange(&Candidate->WorkQueued, 0, 0) != 0 || InterlockedCompareExchange(&Candidate->WorkerCounted, 0, 0) != 0)
                 continue;
-            KmdAdmissionReserved = DxgkAcquireKmdCall(Adapter);
+            KmdAdmissionReserved = DxgkReserveKmdCall(Adapter);
             if (!KmdAdmissionReserved)
                 break;
             if (!DxgkVidMmWorkerDrainCoreTryAdmitLocked(&Adapter->VidMmDestroyWorkerCount, AdmissionBlocked, &ResetDrainedEvent))
             {
-                DxgkReleaseKmdCall(Adapter);
+                DxgkReleaseReservedKmdCall(Adapter);
                 break;
             }
             InterlockedExchange(&Candidate->AdmissionDeferred, 0);
@@ -6416,9 +6421,11 @@ DxgkVidMmKickDeferredDestroyBatches(
             break;
         }
         ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+        if (Batch != NULL)
+            ExQueueWorkItem(&Batch->WorkItem, DelayedWorkQueue);
+        KeLeaveCriticalRegion();
         if (Batch == NULL)
             break;
-        ExQueueWorkItem(&Batch->WorkItem, DelayedWorkQueue);
     }
 }
 
@@ -7947,7 +7954,7 @@ DxgkpVidMmDestroyBatchWorker(
             Status = STATUS_NOT_SUPPORTED;
             if (KmdAdmissionReserved)
             {
-                DxgkReleaseKmdCall(Adapter);
+                DxgkReleaseReservedKmdCall(Adapter);
                 KmdAdmissionReserved = FALSE;
             }
         }
@@ -7974,7 +7981,7 @@ DxgkpVidMmDestroyBatchWorker(
         }
     }
     else if (KmdAdmissionReserved)
-        DxgkReleaseKmdCall(Adapter);
+        DxgkReleaseReservedKmdCall(Adapter);
     if (Resource != NULL)
         KeReleaseMutex(&Resource->MiniportResourceLock, FALSE);
     if (!NT_SUCCESS(Status))
