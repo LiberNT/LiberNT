@@ -278,3 +278,162 @@ Cleanup:
     CloseHandle(First.Event);
     CloseHandle(Second.Event);
 }
+
+static BOOL StartFixture(PCREATE_RESULT Created, HSWDEVICE *Device)
+{
+    WCHAR InfPath[MAX_PATH];
+    PWSTR Filename;
+    DWORD Length;
+    BOOL Reboot = FALSE;
+    HRESULT hr;
+    HKEY Key;
+    ULONG Index;
+
+    Length = GetModuleFileNameW(NULL, InfPath, RTL_NUMBER_OF(InfPath));
+    Filename = (Length && Length < RTL_NUMBER_OF(InfPath)) ? wcsrchr(InfPath, L'\\') : NULL;
+    if (!Filename || Filename - InfPath + RTL_NUMBER_OF(L"\\kmtest_swdinuse.inf") > RTL_NUMBER_OF(InfPath))
+    {
+        ok(FALSE, "Cannot locate the fixture INF next to kmtest.exe\n");
+        return FALSE;
+    }
+    wcscpy(Filename + 1, L"kmtest_swdinuse.inf");
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ServiceKey, 0, KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(Values); Index++)
+            RegDeleteValueW(Key, Values[Index]);
+        RegCloseKey(Key);
+    }
+    Uninstall();
+
+    hr = CreateDevice(Created, Device);
+    ok(hr == S_OK, "SwDeviceCreate: 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return FALSE;
+    ok(WaitForSingleObject(Created->Event, 15000) == WAIT_OBJECT_0, "No creation callback\n");
+    if (WaitValueFor(L"Starts", 1, 5000))
+        return TRUE;
+    if (!UpdateDriverForPlugAndPlayDevicesW(NULL, HardwareIds, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE,
+                                            &Reboot))
+    {
+        ok(FALSE, "Installing the fixture failed: %lu\n", GetLastError());
+        return FALSE;
+    }
+    ok(WaitValue(L"Starts", 1), "The device did not start\n");
+    return TRUE;
+}
+
+static VOID RemoveOpenDevice(VOID)
+{
+    SP_DEVINSTALL_PARAMS_W Params = { sizeof(Params) };
+    SP_DEVINFO_DATA Data = { sizeof(Data) };
+    DEVINST DevInst;
+    HDEVINFO Set;
+    BOOL Result;
+
+    Set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    ok(Set != INVALID_HANDLE_VALUE, "SetupDiCreateDeviceInfoList: %lu\n", GetLastError());
+    if (Set == INVALID_HANDLE_VALUE)
+        return;
+    Result = SetupDiOpenDeviceInfoW(Set, TEST_DEVICE_ID, NULL, 0, &Data);
+    ok(Result, "SetupDiOpenDeviceInfo: %lu\n", GetLastError());
+    if (Result)
+    {
+        SetLastError(0xdeadbeef);
+        Result = SetupDiRemoveDevice(Set, &Data);
+        ok(Result, "Removing the open device failed: %lu\n", GetLastError());
+        ok_eq_ulong(Data.DevInst, 0UL);
+        ok(SetupDiGetDeviceInstallParamsW(Set, &Data, &Params), "SetupDiGetDeviceInstallParams: %lu\n", GetLastError());
+        ok(Params.Flags & DI_NEEDREBOOT, "A removal the open handle vetoed did not ask for a restart: 0x%08lx\n",
+           Params.Flags);
+        ok_eq_ulong(CM_Locate_DevNodeW(&DevInst, (DEVINSTID_W)TEST_DEVICE_ID, CM_LOCATE_DEVNODE_PHANTOM),
+                    (ULONG)CR_NO_SUCH_DEVNODE);
+        ok_eq_ulong(ReadValue(L"Removes"), 0UL);
+    }
+    SetupDiDestroyDeviceInfoList(Set);
+}
+
+START_TEST(IoSwDeviceRemoveInUse)
+{
+    CREATE_RESULT Created = { 0 };
+    HSWDEVICE Device = NULL;
+    HANDLE File = INVALID_HANDLE_VALUE;
+
+    Created.Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (StartFixture(&Created, &Device))
+    {
+        ok(WaitForInterface(&File), "The device interface could not be opened: %lu\n", GetLastError());
+        if (File != INVALID_HANDLE_VALUE)
+            RemoveOpenDevice();
+    }
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+    if (Device != NULL)
+        SwDeviceClose(Device);
+    ok(WaitChildren(0), "%lu device nodes after the last close\n", CountRootChildren());
+    Uninstall();
+    CloseHandle(Created.Event);
+}
+
+static BOOL PublishedInf(PWSTR Path, DWORD Capacity)
+{
+    SP_DEVINFO_DATA Data = { sizeof(Data) };
+    WCHAR Name[MAX_PATH];
+    DWORD Size = sizeof(Name) - sizeof(WCHAR), Type = 0;
+    LONG Error = ERROR_FILE_NOT_FOUND;
+    HDEVINFO Set;
+    HKEY Key;
+    UINT Length;
+
+    Set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    if (Set == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ZeroMemory(Name, sizeof(Name));
+    if (SetupDiOpenDeviceInfoW(Set, TEST_DEVICE_ID, NULL, 0, &Data))
+    {
+        Key = SetupDiOpenDevRegKey(Set, &Data, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
+        if (Key != INVALID_HANDLE_VALUE)
+        {
+            Error = RegQueryValueExW(Key, L"InfPath", NULL, &Type, (BYTE *)Name, &Size);
+            RegCloseKey(Key);
+        }
+    }
+    SetupDiDestroyDeviceInfoList(Set);
+    if (Error != ERROR_SUCCESS || Type != REG_SZ || !Name[0])
+        return FALSE;
+    Length = GetSystemWindowsDirectoryW(Path, Capacity);
+    return Length && Length + 5 + wcslen(Name) < Capacity && wcscat(wcscat(Path, L"\\inf\\"), Name);
+}
+
+START_TEST(IoSwDeviceUninstallInUse)
+{
+    CREATE_RESULT Created = { 0 };
+    HSWDEVICE Device = NULL;
+    HANDLE File = INVALID_HANDLE_VALUE;
+    WCHAR InfPath[MAX_PATH];
+    BOOL Reboot = FALSE, Result;
+    DEVINST DevInst;
+
+    Created.Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (StartFixture(&Created, &Device))
+    {
+        ok(WaitForInterface(&File), "The device interface could not be opened: %lu\n", GetLastError());
+        ok(PublishedInf(InfPath, RTL_NUMBER_OF(InfPath)), "The fixture has no published INF\n");
+        if (File != INVALID_HANDLE_VALUE && PublishedInf(InfPath, RTL_NUMBER_OF(InfPath)))
+        {
+            Result = DiUninstallDriverW(NULL, InfPath, 0, &Reboot);
+            ok(Result, "Uninstalling the driver of the open device failed: %lu\n", GetLastError());
+            ok(Reboot, "Uninstalling the driver of the open device did not ask for a restart\n");
+            ok_eq_ulong(CM_Locate_DevNodeW(&DevInst, (DEVINSTID_W)TEST_DEVICE_ID, CM_LOCATE_DEVNODE_PHANTOM),
+                        (ULONG)CR_NO_SUCH_DEVNODE);
+            ok_eq_ulong(ReadValue(L"Removes"), 0UL);
+        }
+    }
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+    if (Device != NULL)
+        SwDeviceClose(Device);
+    ok(WaitChildren(0), "%lu device nodes after the last close\n", CountRootChildren());
+    Uninstall();
+    CloseHandle(Created.Event);
+}

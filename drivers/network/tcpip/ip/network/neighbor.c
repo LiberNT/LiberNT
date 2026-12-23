@@ -13,6 +13,7 @@
 #include <icmp.h>
 
 NEIGHBOR_CACHE_TABLE NeighborCache[NB_HASHMASK + 1];
+static NPAGED_LOOKASIDE_LIST NeighborPacketList;
 
 VOID NBReferenceNeighbor(PNEIGHBOR_CACHE_ENTRY NCE)
 {
@@ -42,7 +43,7 @@ VOID NBCompleteSend( PVOID Context,
     ASSERT_KM_POINTER(Packet->Complete);
     Packet->Complete( Packet->Context, Packet->Packet, Status );
     TI_DbgPrint(MID_TRACE, ("Completed\n"));
-    ExFreePoolWithTag( Packet, NEIGHBOR_PACKET_TAG );
+    ExFreeToNPagedLookasideList( &NeighborPacketList, Packet );
     TI_DbgPrint(MID_TRACE, ("Freed\n"));
 }
 
@@ -108,7 +109,7 @@ VOID NBFlushPacketQueue( PNEIGHBOR_CACHE_ENTRY NCE,
                           Packet->Packet,
                           ErrorCode );
 
-	ExFreePoolWithTag( Packet, NEIGHBOR_PACKET_TAG );
+	ExFreeToNPagedLookasideList( &NeighborPacketList, Packet );
     }
 }
 
@@ -246,6 +247,9 @@ VOID NBStartup(VOID)
 	NeighborCache[i].Cache = NULL;
 	TcpipInitializeSpinLock(&NeighborCache[i].Lock);
     }
+
+    ExInitializeNPagedLookasideList(&NeighborPacketList, NULL, NULL, 0,
+                                    sizeof(NEIGHBOR_PACKET), NEIGHBOR_PACKET_TAG, 0);
 }
 
 VOID NBShutdown(VOID)
@@ -281,6 +285,8 @@ VOID NBShutdown(VOID)
 
     TcpipReleaseSpinLock(&NeighborCache[i].Lock, OldIrql);
   }
+
+  ExDeleteNPagedLookasideList(&NeighborPacketList);
 
   TI_DbgPrint(MAX_TRACE, ("Leaving.\n"));
 }
@@ -709,8 +715,7 @@ BOOLEAN NBQueuePacket(
       (DEBUG_NCACHE,
        ("Called. NCE (0x%X)  NdisPacket (0x%X).\n", NCE, NdisPacket));
 
-  Packet = ExAllocatePoolWithTag( NonPagedPool, sizeof(NEIGHBOR_PACKET),
-                                  NEIGHBOR_PACKET_TAG );
+  Packet = ExAllocateFromNPagedLookasideList( &NeighborPacketList );
   if( !Packet ) return FALSE;
 
   /* FIXME: Should we limit the number of queued packets? */
@@ -731,7 +736,7 @@ BOOLEAN NBQueuePacket(
     {
       TcpipReleaseSpinLock(&NeighborCache[HashValue].Lock, OldIrql);
       PacketComplete(PacketContext, NdisPacket, NDIS_STATUS_HOST_UNREACHABLE);
-      ExFreePoolWithTag(Packet, NEIGHBOR_PACKET_TAG);
+      ExFreeToNPagedLookasideList(&NeighborPacketList, Packet);
       return TRUE;
     }
 

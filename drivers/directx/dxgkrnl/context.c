@@ -71,6 +71,16 @@ static BOOLEAN DxgkProcessNotifyRegistered = FALSE;
 static FAST_MUTEX DxgkProcessListLock;
 static LIST_ENTRY DxgkProcessListHead;
 
+BOOLEAN
+DxgkIsProcessExiting(
+    _In_ PEPROCESS Process)
+{
+    ASSERT(Process != NULL);
+    if (Process == IoThreadToProcess(PsGetCurrentThread()))
+        return PsIsThreadTerminating(PsGetCurrentThread());
+    return PsGetProcessExitStatus(Process) != STATUS_PENDING;
+}
+
 /* Forward declaration — defined later in this file. */
 VOID
 NTAPI
@@ -82,11 +92,12 @@ DxgkProcessCleanup(
 /* Maximum adapters snapshotted in one operation (on-stack arrays). */
 #define DXGK_MAX_ADAPTERS 16
 
-static NTSTATUS DxgkpDestroyDetachedDevice(_In_ PDXGKRNL_DEVICE Device);
+static NTSTATUS DxgkpDestroyDetachedDevice(_In_ PDXGKRNL_DEVICE Device, _In_ BOOLEAN MayFinishLater);
 
 NTSTATUS
 DxgkDeviceWorkCreate(
     _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN MemoryWork,
     _Outptr_ PDXGKRNL_DEVICE_WORK *OutWork)
 {
     PDXGKRNL_DEVICE_WORK Work;
@@ -98,7 +109,10 @@ DxgkDeviceWorkCreate(
     if (Work == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Work, sizeof(*Work));
-    DxgkDeviceWorkCoreInitializeItem(&Work->CoreItem, &Device->WorkLedger);
+    if (MemoryWork)
+        DxgkDeviceWorkCoreInitializeMemoryItem(&Work->CoreItem, &Device->WorkLedger);
+    else
+        DxgkDeviceWorkCoreInitializeItem(&Work->CoreItem, &Device->WorkLedger);
     Work->Device = Device;
     Work->ReferenceCount = 1;
     Work->CompletionStatus = STATUS_PENDING;
@@ -397,6 +411,67 @@ DxgkProcessWaitForQueuedWork(
     return Status;
 }
 
+ULONG
+DxgkProcessDeviceCount(
+    _In_ PDXGKRNL_PROCESS ProcessRecord)
+{
+    PLIST_ENTRY Entry;
+    ULONG Count = 0;
+
+    PAGED_CODE();
+    ExAcquireFastMutex(&ProcessRecord->ProcessMutex);
+    for (Entry = ProcessRecord->DeviceListHead.Flink;
+         Entry != &ProcessRecord->DeviceListHead;
+         Entry = Entry->Flink)
+    {
+        Count++;
+    }
+    ExReleaseFastMutex(&ProcessRecord->ProcessMutex);
+    return Count;
+}
+
+/*
+ * Places a marker behind the work every device of the process has accepted
+ * so far, for a caller that must not wait for it. New devices are linked last,
+ * so with one marker for each device that was there when the caller counted
+ * them, only devices that came later are left out, and those hold no work
+ * that was queued before the request. A device leaves the list before it is
+ * freed, and its ledger is terminal by then.
+ */
+VOID
+DxgkProcessPlaceWorkMarkers(
+    _In_ PDXGKRNL_PROCESS ProcessRecord,
+    _Out_writes_(Capacity) PDXGK_DEVICE_WORK_MARKER Markers,
+    _In_ ULONG Capacity,
+    _In_ PDXGK_DEVICE_WORK_REACHED Reached,
+    _In_ PVOID Context,
+    _Inout_ volatile LONG *Pending)
+{
+    PLIST_ENTRY Entry;
+    ULONG Count = 0;
+    LONG Left;
+
+    PAGED_CODE();
+    ExAcquireFastMutex(&ProcessRecord->ProcessMutex);
+    for (Entry = ProcessRecord->DeviceListHead.Flink;
+         Entry != &ProcessRecord->DeviceListHead && Count < Capacity;
+         Entry = Entry->Flink)
+    {
+        PDXGKRNL_DEVICE Device = (PDXGKRNL_DEVICE)CONTAINING_RECORD(Entry, DXGK_PROCESS_DEVICE_LINK, Entry)->Device;
+
+        ASSERT(Device != NULL);
+        InterlockedIncrement(Pending);
+        if (DxgkDeviceWorkCorePlaceMarker(&Device->WorkLedger, &Markers[Count], Reached, Context))
+        {
+            Count++;
+            continue;
+        }
+        Left = InterlockedDecrement(Pending);
+        ASSERT(Left > 0);
+    }
+    ExReleaseFastMutex(&ProcessRecord->ProcessMutex);
+}
+
 VOID
 DxgkDeviceBeginDestroy(
     _In_ PDXGKRNL_DEVICE Device)
@@ -405,6 +480,15 @@ DxgkDeviceBeginDestroy(
         return;
     DxgkDeviceWorkCoreTransitionTerminal(&Device->WorkLedger, &Device->Destroying, 1);
     DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
+}
+
+BOOLEAN
+DxgkDeviceMemoryAvailable(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    ASSERT(Device != NULL);
+    /* A device in error keeps its memory and may create fences; only a stopped adapter takes them away */
+    return InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_STOPPED;
 }
 
 VOID
@@ -426,9 +510,29 @@ DxgkDeviceSetExecutionState(
     DxgkDeviceWorkCoreTransitionTerminal(&Device->WorkLedger, &Device->ExecutionState, ExecutionState);
     if (ExecutionState == D3DKMT_DEVICEEXECUTION_STOPPED)
         DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
+    else if (ExecutionState == D3DKMT_DEVICEEXECUTION_HUNG)
+        DxgkTdrResetDeviceSynchronizationObjects(Device);
 }
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID
+DxgkDeviceCompleteHungRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    LONG ExecutionState;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Device != NULL);
+    ASSERT(Device->Adapter == Adapter);
+    ExecutionState = InterlockedCompareExchange(&Device->ExecutionState, 0, 0);
+    ASSERT(ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE);
+    ASSERT(ExecutionState != D3DKMT_DEVICEEXECUTION_RESET);
+    VidSchCancelDevicePackets(Adapter, Device, STATUS_DEVICE_REMOVED);
+    DxgkTdrResetDeviceSynchronizationObjects(Device);
+}
+
 static BOOLEAN
 DxgkpDeviceSetFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device,
@@ -545,10 +649,16 @@ NTSTATUS
 DxgkDeviceWaitForIdle(
     _In_ PDXGKRNL_DEVICE Device)
 {
+    DXGK_DEVICE_WORK_SNAPSHOT Snapshot;
+    NTSTATUS Status;
+
     PAGED_CODE();
     if (Device == NULL)
         return STATUS_INVALID_PARAMETER;
-    return DxgkDeviceWorkCoreWaitForIdle(&Device->WorkLedger, NULL);
+    Status = DxgkDeviceWorkCoreCaptureSnapshot(&Device->WorkLedger, &Snapshot);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return DxgkDeviceWorkCoreWaitForSnapshot(&Device->WorkLedger, &Snapshot, NULL);
 }
 
 static VOID
@@ -776,6 +886,102 @@ DxgkpFindProcessRecordLocked(
     return NULL;
 }
 
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID
+DxgkMarkAdapterProcessTablesLost(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+
+    ExAcquireFastMutex(&DxgkProcessListLock);
+    for (Entry = DxgkProcessListHead.Flink;
+         Entry != &DxgkProcessListHead;
+         Entry = Entry->Flink)
+    {
+        PDXGKRNL_PROCESS ProcessRecord =
+            CONTAINING_RECORD(Entry,
+                              DXGKRNL_PROCESS,
+                              GlobalProcessListEntry);
+
+        if (ProcessRecord->Adapter != Adapter ||
+            ProcessRecord->PagingProcess ||
+            ProcessRecord->Lifetime.State != DxgkProcessLifetimeReady)
+        {
+            continue;
+        }
+        DxgkGpuVaMarkProcessTablesLost(Adapter, ProcessRecord);
+    }
+    ExReleaseFastMutex(&DxgkProcessListLock);
+}
+#endif
+
+VOID
+DxgkRefreshAllocationMappings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN Flush)
+{
+    PDXGKRNL_PROCESS Previous = NULL;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Allocation != NULL);
+    ASSERT(Allocation->Adapter == Adapter);
+
+    for (;;)
+    {
+        PDXGKRNL_PROCESS ProcessRecord = NULL;
+        PLIST_ENTRY Entry;
+
+        ExAcquireFastMutex(&DxgkProcessListLock);
+        ASSERT(Previous == NULL || !IsListEmpty(&Previous->GlobalProcessListEntry));
+        for (Entry = Previous != NULL ? Previous->GlobalProcessListEntry.Flink : DxgkProcessListHead.Flink;
+             Entry != &DxgkProcessListHead;
+             Entry = Entry->Flink)
+        {
+            PDXGKRNL_PROCESS Candidate =
+                CONTAINING_RECORD(Entry,
+                                  DXGKRNL_PROCESS,
+                                  GlobalProcessListEntry);
+            DXGK_PROCESS_LIFETIME_ACQUIRE AcquireResult;
+
+            if (Candidate->Adapter != Adapter ||
+                Candidate->PagingProcess ||
+                Candidate->Lifetime.State != DxgkProcessLifetimeReady)
+            {
+                continue;
+            }
+            AcquireResult =
+                DxgkProcessLifetimeAcquire(&Candidate->Lifetime,
+                                           PsGetCurrentThread());
+            ASSERT(AcquireResult == DxgkProcessLifetimeAcquireReady);
+            UNREFERENCED_PARAMETER(AcquireResult);
+            ProcessRecord = Candidate;
+            break;
+        }
+        ExReleaseFastMutex(&DxgkProcessListLock);
+        DxgkDereferenceProcessRecord(Previous);
+        if (ProcessRecord == NULL)
+            return;
+
+        if (DxgkGpuVaRefreshAllocation(Adapter, ProcessRecord, Allocation) && Flush)
+        {
+            NTSTATUS Status = DxgkGpuVaFlushPageTableUpdates(ProcessRecord);
+
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("DxgkRefreshAllocationMappings: page tables of process %p not flushed after allocation %p moved 0x%08lx\n",
+                        ProcessRecord, Allocation, Status);
+            }
+        }
+        Previous = ProcessRecord;
+    }
+}
+
 /*
  * Validate the opaque hDxgkProcess token passed to the miniport without ever
  * dereferencing an untrusted pointer.  The CreateProcess owner retains the
@@ -868,7 +1074,7 @@ DxgkpAcquireProcessRecordKind(
 
     for (;;)
     {
-        if (PsGetProcessExitStatus(Process) != STATUS_PENDING)
+        if (DxgkIsProcessExiting(Process))
             return STATUS_PROCESS_IS_TERMINATING;
 
         ExAcquireFastMutex(&DxgkProcessListLock);
@@ -965,7 +1171,7 @@ DxgkpAcquireProcessRecordKind(
          * issuing a duplicate CreateProcess callback.
          */
         ExAcquireFastMutex(&DxgkProcessListLock);
-        if (PsGetProcessExitStatus(Process) != STATUS_PENDING)
+        if (DxgkIsProcessExiting(Process))
         {
             ExReleaseFastMutex(&DxgkProcessListLock);
             ObDereferenceObject(Process);
@@ -1028,6 +1234,27 @@ DxgkpAcquireProcessRecordKind(
         return STATUS_SUCCESS;
     }
 }
+
+#if DBG
+/* Records are found by adapter address, so one left behind would be taken for the next adapter placed there. */
+VOID
+DxgkAssertNoAdapterProcesses(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    ExAcquireFastMutex(&DxgkProcessListLock);
+    for (Entry = DxgkProcessListHead.Flink;
+         Entry != &DxgkProcessListHead;
+         Entry = Entry->Flink)
+    {
+        ASSERT(CONTAINING_RECORD(Entry, DXGKRNL_PROCESS, GlobalProcessListEntry)->Adapter != Adapter);
+    }
+    ExReleaseFastMutex(&DxgkProcessListLock);
+}
+#endif
 
 NTSTATUS
 DxgkAcquireProcessRecord(
@@ -1431,7 +1658,7 @@ DxgkpDestroyMiniportContext(
         return STATUS_SUCCESS;
     /* DestroyContext can call back to free context allocations and flush PTEs.
      * Follow the same transaction -> miniport order as paging submission. */
-    if (!DxgkBeginKmdTransaction(Adapter))
+    if (!DxgkBeginKmdTransactionAcrossEngineReset(Adapter))
         return STATUS_DEVICE_NOT_READY;
     if (!DxgkAcquireMiniportCallback(Adapter))
     {
@@ -1453,7 +1680,7 @@ DxgkpDestroyMiniportDevice(
 
     if (MiniportDevice == NULL || DXGK_CB_FULL(Adapter, DxgkDdiDestroyDevice) == NULL || Adapter->MiniportDeviceStopped || InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0)
         return STATUS_SUCCESS;
-    if (!DxgkBeginKmdTransaction(Adapter))
+    if (!DxgkBeginKmdTransactionAcrossEngineReset(Adapter))
         return STATUS_DEVICE_NOT_READY;
     if (!DxgkAcquireMiniportCallback(Adapter))
     {
@@ -1598,14 +1825,17 @@ DxgkCreatePagingSystemContext(
     WorkTerminal.Destroying = &Device->Destroying;
     WorkTerminal.ExecutionState = &Device->ExecutionState;
     WorkTerminal.ActiveExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    WorkTerminal.StoppedExecutionState = D3DKMT_DEVICEEXECUTION_STOPPED;
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
+    DxgkGpuVaUpdateQueueInitialize(&Device->GpuVaUpdateQueue);
+    KeInitializeEvent(&Device->RetirementEvent, NotificationEvent, FALSE);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);
 #endif
-    DxgkPresentLimitCoreInitialize(&Device->PresentLimit,
-                                   DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT);
+    DxgkDevicePresentLimitInitialize(&Device->PresentLimit,
+                                     DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT);
     ExInitializeFastMutex(&Device->DeviceMutex);
     KeInitializeMutex(&Device->WindowBltMutex, 0);
     KeInitializeEvent(&Device->ReferencesDrainedEvent,
@@ -2167,13 +2397,16 @@ DxgkpCreateDevice(
     WorkTerminal.Destroying = &Device->Destroying;
     WorkTerminal.ExecutionState = &Device->ExecutionState;
     WorkTerminal.ActiveExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    WorkTerminal.StoppedExecutionState = D3DKMT_DEVICEEXECUTION_STOPPED;
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
+    DxgkGpuVaUpdateQueueInitialize(&Device->GpuVaUpdateQueue);
+    KeInitializeEvent(&Device->RetirementEvent, NotificationEvent, FALSE);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);
 #endif
-    DxgkPresentLimitCoreInitialize(&Device->PresentLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT);
+    DxgkDevicePresentLimitInitialize(&Device->PresentLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT);
     ExInitializeFastMutex(&Device->DeviceMutex);
     KeInitializeMutex(&Device->WindowBltMutex, 0);
     KeInitializeEvent(&Device->ReferencesDrainedEvent, NotificationEvent, FALSE);
@@ -2254,7 +2487,7 @@ DxgkpCreateDevice(
             {
                 Device->hMiniportDevice = CreateDeviceArg.hDevice;
                 InterlockedExchange(&Device->TeardownClaimed, 1);
-                (VOID)DxgkpDestroyDetachedDevice(Device);
+                (VOID)DxgkpDestroyDetachedDevice(Device, FALSE);
                 DxgkEndDeviceLifecycleOperation(Adapter);
                 DxgkEndKmdTransaction(Adapter);
                 DxgkDereferenceAdapter(Adapter);
@@ -2292,29 +2525,12 @@ DxgkpCreateDevice(
         return STATUS_NOT_SUPPORTED;
     }
 
-    Status = DxgkCreateDeviceHandle(Device, Device->OwnerProcess, &Device->Handle);
-    if (!NT_SUCCESS(Status))
-    {
-        InterlockedExchange(&Device->TeardownClaimed, 1);
-        (VOID)DxgkpDestroyDetachedDevice(Device);
-        DxgkEndDeviceLifecycleOperation(Adapter);
-        if (KmdTransactionStarted)
-        {
-            DxgkEndKmdTransaction(Adapter);
-            DxgkDereferenceAdapter(Adapter);
-        }
-        return Status;
-    }
-
-    DXGKRNL_TRACE("DxgkCreateDevice: Device %p handle 0x%08X\n", Device, Device->Handle);
-
     (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
     if (InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 || Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0)
     {
         KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
-        DxgkRemoveDeviceHandleObject(Device);
         InterlockedExchange(&Device->TeardownClaimed, 1);
-        (VOID)DxgkpDestroyDetachedDevice(Device);
+        (VOID)DxgkpDestroyDetachedDevice(Device, FALSE);
         DxgkEndDeviceLifecycleOperation(Adapter);
         if (KmdTransactionStarted)
         {
@@ -2335,9 +2551,8 @@ DxgkpCreateDevice(
     {
         ExReleaseFastMutex(&Device->ProcessRecord->ProcessMutex);
         KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
-        DxgkRemoveDeviceHandleObject(Device);
         InterlockedExchange(&Device->TeardownClaimed, 1);
-        (VOID)DxgkpDestroyDetachedDevice(Device);
+        (VOID)DxgkpDestroyDetachedDevice(Device, FALSE);
         DxgkEndDeviceLifecycleOperation(Adapter);
         if (KmdTransactionStarted)
         {
@@ -2346,12 +2561,30 @@ DxgkpCreateDevice(
         }
         return STATUS_INVALID_DEVICE_STATE;
     }
-    InsertTailList(&Adapter->DeviceListHead, &Device->DeviceListEntry);
     Device->ProcessRecord->HasCreatedDevice = TRUE;
     ExReleaseFastMutex(&Device->ProcessRecord->ProcessMutex);
-    KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
 
+    /*
+     * The device can be destroyed through its handle, which waits for
+     * AdapterMutex.  Make the handle last and take it before the mutex drops.
+     */
+    Status = DxgkCreateDeviceHandle(Device, Device->OwnerProcess, &Device->Handle);
+    if (!NT_SUCCESS(Status))
+    {
+        KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
+        InterlockedExchange(&Device->TeardownClaimed, 1);
+        (VOID)DxgkpDestroyDetachedDevice(Device, FALSE);
+        DxgkEndDeviceLifecycleOperation(Adapter);
+        if (KmdTransactionStarted)
+        {
+            DxgkEndKmdTransaction(Adapter);
+            DxgkDereferenceAdapter(Adapter);
+        }
+        return Status;
+    }
+    InsertTailList(&Adapter->DeviceListHead, &Device->DeviceListEntry);
     pCreateDevice->hDevice = Device->Handle;
+    KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
 
     DXGKRNL_TRACE("DxgkCreateDevice: success hDevice=0x%08X\n", pCreateDevice->hDevice);
     DxgkEndDeviceLifecycleOperation(Adapter);
@@ -2420,7 +2653,8 @@ DxgkpDetachOwnedDeviceByHandle(
 
 static NTSTATUS
 DxgkpDestroyDetachedDevice(
-    _In_ PDXGKRNL_DEVICE Device)
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN MayFinishLater)
 {
     PDXGKRNL_ADAPTER Adapter = Device->Adapter;
     NTSTATUS Status;
@@ -2437,7 +2671,6 @@ DxgkpDestroyDetachedDevice(
         DxgkRemoveDeviceHandleObject(Device);
         DxgkVidPnCleanupDeviceOwners(Device);
         DxgkD3dkmtDeviceCleanup(Device);
-        DxgkCleanupDeviceSynchronizationObjects(Device);
     }
 
     for (;;)
@@ -2476,6 +2709,8 @@ DxgkpDestroyDetachedDevice(
         }
     }
 
+    /* The GPU reads and writes the fences of the device until its contexts are gone. */
+    DxgkCleanupDeviceSynchronizationObjects(Device);
     Status = DxgkOverlayCleanupDevice(Device);
     /* Virtual DMA pool entries retain this device so their GPUVA address
      * space remains valid. Destroy those entries before waiting for the last
@@ -2483,6 +2718,8 @@ DxgkpDestroyDetachedDevice(
     DxgkPurgeDmaBufferCacheForDevice(Device);
     if (NT_SUCCESS(Status) && !DxgkpWaitForDeviceReferences(Device))
         Status = STATUS_DEVICE_BUSY;
+    if (NT_SUCCESS(Status) && MayFinishLater && DxgkVidMmLeaveDeviceToBatches(Device))
+        return STATUS_SUCCESS;
     if (NT_SUCCESS(Status))
         Status = DxgkVidMmCleanupDeviceAllocations(Device);
     if (NT_SUCCESS(Status))
@@ -2503,6 +2740,11 @@ DxgkpDestroyDetachedDevice(
 #endif
 
     ASSERT(DxgkDeviceWorkCoreIsEmpty(&Device->WorkLedger));
+    ASSERT(IsListEmpty(&Device->WorkLedger.MarkerList));
+    ASSERT(Device->RetirementCounts[DxgkVmmRetirementHeld] == 0);
+    ASSERT(Device->RetirementCounts[DxgkVmmRetirementDeferred] == 0);
+    ASSERT(Device->RetirementCounts[DxgkVmmRetirementCounted] == 0);
+    ASSERT(!Device->LeftToDestroyBatches);
     ASSERT(DxgkSyncWaitCoreIsEmpty(&Device->SyncWaitRegistry));
     ASSERT(IsListEmpty(&Device->OverlayListHead));
     ASSERT(InterlockedCompareExchange(&Device->InFlightSubmissions, 0, 0) == 0);
@@ -2511,6 +2753,41 @@ DxgkpDestroyDetachedDevice(
     ExFreePoolWithTag(Device, TAG_DXGK_DEVICE);
     DxgkDereferenceAdapter(Adapter);
     return STATUS_SUCCESS;
+}
+
+static VOID
+NTAPI
+DxgkpFinishDeviceWorker(
+    _In_ PVOID Context)
+{
+    PDXGKRNL_DEVICE Device = Context;
+    PDXGKRNL_ADAPTER Adapter = Device->Adapter;
+
+    PAGED_CODE();
+    (VOID)DxgkpDestroyDetachedDevice(Device, FALSE);
+    (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
+    ASSERT(Adapter->DeviceFinisherCount != 0);
+    if (--Adapter->DeviceFinisherCount == 0)
+        KeSetEvent(&Adapter->DeviceFinishersDrainedEvent, IO_NO_INCREMENT, FALSE);
+    KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
+    DxgkEndDeviceLifecycleOperation(Adapter);
+}
+
+/* The caller has begun a lifecycle operation, which the worker ends. */
+VOID
+DxgkQueueDeviceFinisher(
+    _Inout_ PDXGKRNL_DEVICE Device)
+{
+    PDXGKRNL_ADAPTER Adapter = Device->Adapter;
+
+    PAGED_CODE();
+    ASSERT(IsListEmpty(&Device->DeviceListEntry));
+    ASSERT(!Device->LeftToDestroyBatches);
+    ASSERT(InterlockedCompareExchange(&Device->TeardownClaimed, 0, 0) != 0);
+    if (Adapter->DeviceFinisherCount++ == 0)
+        KeClearEvent(&Adapter->DeviceFinishersDrainedEvent);
+    ExInitializeWorkItem(&Device->FinishWorkItem, DxgkpFinishDeviceWorker, Device);
+    ExQueueWorkItem(&Device->FinishWorkItem, DelayedWorkQueue);
 }
 
 NTSTATUS
@@ -2530,7 +2807,6 @@ DxgkCleanupAdapterDevices(
     Adapter->CddPrimaryBindingHandle = 0;
     Adapter->CddBindingGeneration = 0;
     DxgkpForgetCddCapture(Adapter);
-    DxgkForgetGdiBltTextures(Adapter);
     (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
     while (!IsListEmpty(&Adapter->DeviceListHead))
     {
@@ -2540,6 +2816,7 @@ DxgkCleanupAdapterDevices(
 
         DxgkDeviceBeginDestroy(Device);
         RemoveEntryList(Entry);
+        Device->LeftToDestroyBatches = FALSE;
         if (OwnsTeardown || InterlockedCompareExchange(&Device->MiniportDestroyPending, 0, 0) != 0)
         {
             Device->DeviceListEntry.Flink = (PLIST_ENTRY)DetachedHead;
@@ -2560,7 +2837,7 @@ DxgkCleanupAdapterDevices(
 
         DetachedHead = (PDXGKRNL_DEVICE)Device->DeviceListEntry.Flink;
         InitializeListHead(&Device->DeviceListEntry);
-        Status = DxgkpDestroyDetachedDevice(Device);
+        Status = DxgkpDestroyDetachedDevice(Device, FALSE);
         if (!NT_SUCCESS(Status) && NT_SUCCESS(CleanupStatus))
             CleanupStatus = Status;
     }
@@ -2590,6 +2867,7 @@ DxgkDestroyDevice(
 
     /* --- Validate handle ------------------------------------------------- */
 
+    DxgkVidMmReleaseKeptMappings(PsGetCurrentProcess(), pDestroyDevice->hDevice);
     Status = DxgkpDetachOwnedDeviceByHandle(pDestroyDevice->hDevice, PsGetCurrentProcess(), &Adapter, &Device);
     if (!NT_SUCCESS(Status))
     {
@@ -2599,7 +2877,7 @@ DxgkDestroyDevice(
 
     DXGKRNL_TRACE("DxgkDestroyDevice: Device %p on Adapter %p\n", Device, Adapter);
 
-    Status = DxgkpDestroyDetachedDevice(Device);
+    Status = DxgkpDestroyDetachedDevice(Device, TRUE);
     DxgkEndDeviceLifecycleOperation(Adapter);
     DXGKRNL_TRACE("DxgkDestroyDevice: done (0x%08lX)\n", Status);
     return Status;
@@ -2663,6 +2941,7 @@ DxgkpCreateContextCaptured(
     Context->NodeOrdinal    = pCreateContext->NodeOrdinal;
     Context->EngineAffinity = pCreateContext->EngineAffinity;
     Context->SchedulingPriority = 0;
+    Context->AbsoluteSchedulingPriority = 0;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
     Context->InProcessSchedulingPriority = 0;
 #endif
@@ -2780,9 +3059,14 @@ DxgkpCreateContextCaptured(
         return Status;
     }
 
-    Status = DxgkCreateContextHandle(Context, Device->OwnerProcess, &Context->Handle);
+    ExAcquireFastMutex(&Device->DeviceMutex);
+    Status = STATUS_DELETE_PENDING;
+    /* The context can be destroyed through its handle, which waits for DeviceMutex */
+    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0)
+        Status = DxgkCreateContextHandle(Context, Device->OwnerProcess, &Context->Handle);
     if (!NT_SUCCESS(Status))
     {
+        ExReleaseFastMutex(&Device->DeviceMutex);
         DxgkpRollbackCreatedContext(Context);
         if (KmdTransactionStarted)
         {
@@ -2791,26 +3075,9 @@ DxgkpCreateContextCaptured(
         }
         return Status;
     }
-
-    DXGKRNL_TRACE("DxgkCreateContext: Context %p handle 0x%08X\n", Context, Context->Handle);
-
-    ExAcquireFastMutex(&Device->DeviceMutex);
-    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0)
-    {
-        ExReleaseFastMutex(&Device->DeviceMutex);
-        DxgkRemoveContextHandleObject(Context);
-        DxgkpRollbackCreatedContext(Context);
-        if (KmdTransactionStarted)
-        {
-            DxgkEndKmdTransaction(Adapter);
-            DxgkDereferenceAdapter(Adapter);
-        }
-        return STATUS_DELETE_PENDING;
-    }
     InsertTailList(&Device->ContextListHead, &Context->ContextListEntry);
-    ExReleaseFastMutex(&Device->DeviceMutex);
-
     pCreateContext->hContext = Context->Handle;
+    ExReleaseFastMutex(&Device->DeviceMutex);
 
     DXGKRNL_TRACE("DxgkCreateContext: success hContext=0x%08X\n", pCreateContext->hContext);
     if (KmdTransactionStarted)
@@ -2902,8 +3169,28 @@ DxgkCreateCddContext(
     DxgkReleaseKmdCall(Adapter);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (!Metadata.GpuMmuSupported && !Metadata.IoMmuSupported)
+    BOOLEAN HasAperture = FALSE;
+    ULONG SegIndex;
+
+    for (SegIndex = 0; Adapter->Segments != NULL && SegIndex < Adapter->SegmentCount; ++SegIndex)
+    {
+        const DXGKRNL_SEGMENT *Segment = &((const DXGKRNL_SEGMENT *)Adapter->Segments)[SegIndex];
+
+        if (Segment->Flags.Aperture || Segment->Flags.Agp)
+        {
+            HasAperture = TRUE;
+            break;
+        }
+    }
+    if (!DxgkContextCreateCoreCddUsesVirtualAddressing(
+            Metadata.GpuMmuSupported != FALSE,
+            Metadata.IoMmuSupported != FALSE,
+            Adapter->GpuMmuCapsValid,
+            Adapter->PageTableLevelsValid,
+            HasAperture))
+    {
         return DxgkCreateContext(CreateContext);
+    }
     /* GDI must use the node's addressing contract, just like user contexts.
      * The GPUVA context creator installs the process root page table. */
     RtlZeroMemory(&VirtualContext, sizeof(VirtualContext));
@@ -3021,6 +3308,7 @@ DxgkCreateContextVirtual(
     Context->NodeOrdinal = pCreateContext->NodeOrdinal;
     Context->EngineAffinity = pCreateContext->EngineAffinity;
     Context->SchedulingPriority = 0;
+    Context->AbsoluteSchedulingPriority = 0;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
     Context->InProcessSchedulingPriority = 0;
 #endif
@@ -3114,9 +3402,14 @@ DxgkCreateContextVirtual(
         return Status;
     }
 
-    Status = DxgkCreateContextHandle(Context, Device->OwnerProcess, &Context->Handle);
+    ExAcquireFastMutex(&Device->DeviceMutex);
+    Status = STATUS_DELETE_PENDING;
+    /* The context can be destroyed through its handle, which waits for DeviceMutex */
+    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0)
+        Status = DxgkCreateContextHandle(Context, Device->OwnerProcess, &Context->Handle);
     if (!NT_SUCCESS(Status))
     {
+        ExReleaseFastMutex(&Device->DeviceMutex);
         DxgkpRollbackCreatedContext(Context);
         if (KmdTransactionStarted)
         {
@@ -3125,24 +3418,10 @@ DxgkCreateContextVirtual(
         }
         return Status;
     }
-
-    ExAcquireFastMutex(&Device->DeviceMutex);
-    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0)
-    {
-        ExReleaseFastMutex(&Device->DeviceMutex);
-        DxgkRemoveContextHandleObject(Context);
-        DxgkpRollbackCreatedContext(Context);
-        if (KmdTransactionStarted)
-        {
-            DxgkEndKmdTransaction(Adapter);
-            DxgkDereferenceAdapter(Adapter);
-        }
-        return STATUS_DELETE_PENDING;
-    }
     InsertTailList(&Device->ContextListHead, &Context->ContextListEntry);
+    pCreateContext->hContext = Context->Handle;
     ExReleaseFastMutex(&Device->DeviceMutex);
 
-    pCreateContext->hContext = Context->Handle;
     if (KmdTransactionStarted)
     {
         DxgkEndKmdTransaction(Adapter);
@@ -3266,6 +3545,7 @@ DxgkProcessCleanup(
                     DxgkSyncObjectCancelDeviceWaits(Device, STATUS_PROCESS_IS_TERMINATING, TRUE);
                     DxgkDeviceBeginDestroy(Device);
                     RemoveEntryList(&Device->DeviceListEntry);
+                    Device->LeftToDestroyBatches = FALSE;
                     if (OwnsTeardown || InterlockedCompareExchange(&Device->MiniportDestroyPending, 0, 0) != 0)
                     {
                         Device->DeviceListEntry.Flink = (PLIST_ENTRY)DetachedHead;
@@ -3287,8 +3567,10 @@ DxgkProcessCleanup(
 
             DetachedHead = (PDXGKRNL_DEVICE)Device->DeviceListEntry.Flink;
             InitializeListHead(&Device->DeviceListEntry);
-            DxgkpDestroyDetachedDevice(Device);
+            DxgkpDestroyDetachedDevice(Device, FALSE);
         }
+        /* A worker may still be finishing a device that the process destroyed before. */
+        (VOID)KeWaitForSingleObject(&Adapter->DeviceFinishersDrainedEvent, Executive, KernelMode, FALSE, NULL);
         DxgkEndDeviceLifecycleOperation(Adapter);
         DxgkDereferenceAdapter(Adapter);
     }

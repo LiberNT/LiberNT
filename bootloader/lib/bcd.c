@@ -529,3 +529,176 @@ BcdGetDevice(
                           Device,
                           &Size);
 }
+
+static
+PHCELL
+BcdCellHeader(
+    _In_ HCELL_INDEX Cell)
+{
+    return (PHCELL)HvGetCell(&BcdHive.Hive, Cell) - 1;
+}
+
+static
+VOID
+BcdFreeCell(
+    _In_ HCELL_INDEX Cell)
+{
+    PHCELL Header = BcdCellHeader(Cell);
+
+    ASSERT(Header->Size < 0);
+    Header->Size = -Header->Size;
+}
+
+static
+BOOLEAN
+BcdFindIndexEntry(
+    _In_ HCELL_INDEX List,
+    _In_ HCELL_INDEX Key,
+    _Out_ PULONG Position)
+{
+    PCM_KEY_FAST_INDEX Fast;
+    PCM_KEY_INDEX Index;
+    ULONG i;
+
+    if (List == HCELL_NIL)
+        return FALSE;
+    Fast = (PCM_KEY_FAST_INDEX)HvGetCell(&BcdHive.Hive, List);
+    Index = (PCM_KEY_INDEX)Fast;
+    for (i = 0; i < Fast->Count; i++)
+    {
+        if (((Fast->Signature == CM_KEY_FAST_LEAF || Fast->Signature == CM_KEY_HASH_LEAF) &&
+             Fast->List[i].Cell == Key) ||
+            (Fast->Signature == CM_KEY_INDEX_LEAF && Index->List[i] == Key))
+        {
+            *Position = i;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static
+BOOLEAN
+BcdCanFreeKey(
+    _In_ PCM_KEY_NODE Node)
+{
+    PHCELL_INDEX Values;
+    PCM_KEY_VALUE Value;
+    PCM_KEY_SECURITY Security;
+    ULONG i;
+
+    if (Node->SubKeyCounts[Stable] != 0 || Node->SubKeyCounts[Volatile] != 0)
+        return FALSE;
+    if (Node->ValueList.Count != 0)
+    {
+        Values = (PHCELL_INDEX)HvGetCell(&BcdHive.Hive, Node->ValueList.List);
+        for (i = 0; i < Node->ValueList.Count; i++)
+        {
+            Value = (PCM_KEY_VALUE)HvGetCell(&BcdHive.Hive, Values[i]);
+            if (Value->Signature != CM_KEY_VALUE_SIGNATURE || CmpIsKeyValueBig(&BcdHive.Hive, Value->DataLength))
+                return FALSE;
+        }
+    }
+    if (Node->Security == HCELL_NIL)
+        return TRUE;
+    Security = (PCM_KEY_SECURITY)HvGetCell(&BcdHive.Hive, Node->Security);
+    return Security->Signature == CM_KEY_SECURITY_SIGNATURE && Security->ReferenceCount > 1;
+}
+
+static
+VOID
+BcdFreeKey(
+    _In_ HCELL_INDEX Key)
+{
+    PCM_KEY_NODE Node = (PCM_KEY_NODE)HvGetCell(&BcdHive.Hive, Key);
+    PCM_KEY_SECURITY Security;
+    PHCELL_INDEX Values;
+    PCM_KEY_VALUE Value;
+    ULONG i;
+
+    if (Node->ValueList.Count != 0)
+    {
+        Values = (PHCELL_INDEX)HvGetCell(&BcdHive.Hive, Node->ValueList.List);
+        for (i = 0; i < Node->ValueList.Count; i++)
+        {
+            Value = (PCM_KEY_VALUE)HvGetCell(&BcdHive.Hive, Values[i]);
+            if (Value->DataLength != 0 && !(Value->DataLength & CM_KEY_VALUE_SPECIAL_SIZE))
+                BcdFreeCell(Value->Data);
+            BcdFreeCell(Values[i]);
+        }
+        BcdFreeCell(Node->ValueList.List);
+    }
+    if (Node->Class != HCELL_NIL)
+        BcdFreeCell(Node->Class);
+    if (Node->Security != HCELL_NIL)
+    {
+        Security = (PCM_KEY_SECURITY)HvGetCell(&BcdHive.Hive, Node->Security);
+        ASSERT(Security->ReferenceCount > 1);
+        Security->ReferenceCount--;
+    }
+    BcdFreeCell(Key);
+}
+
+BOOLEAN
+BcdDeleteElement(
+    _In_ PBCD_OBJECT Object,
+    _In_ ULONG Element)
+{
+    PCM_KEY_FAST_INDEX Fast;
+    PCM_KEY_INDEX Index;
+    PCM_KEY_NODE Parent;
+    HCELL_INDEX Key, List;
+    WCHAR Name[9];
+    ULONG Position;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Name, sizeof(Name), L"%08lx", Element)))
+        return FALSE;
+    Key = BcdSubKey(Object->Elements, Name);
+    if (Key == HCELL_NIL)
+        return FALSE;
+
+    Parent = (PCM_KEY_NODE)HvGetCell(&BcdHive.Hive, Object->Elements);
+    List = Parent->SubKeyLists[Stable];
+    /* TODO: an element under a key whose subkeys need an index root (ri) cannot be deleted */
+    if (!BcdFindIndexEntry(List, Key, &Position) ||
+        !BcdCanFreeKey((PCM_KEY_NODE)HvGetCell(&BcdHive.Hive, Key)))
+    {
+        return FALSE;
+    }
+
+    Fast = (PCM_KEY_FAST_INDEX)HvGetCell(&BcdHive.Hive, List);
+    Index = (PCM_KEY_INDEX)Fast;
+    ASSERT(Position < Fast->Count);
+    ASSERT(Parent->SubKeyCounts[Stable] == Fast->Count);
+    if (Fast->Signature == CM_KEY_INDEX_LEAF)
+        RtlMoveMemory(&Index->List[Position], &Index->List[Position + 1], (Fast->Count - Position - 1) * sizeof(HCELL_INDEX));
+    else
+        RtlMoveMemory(&Fast->List[Position], &Fast->List[Position + 1], (Fast->Count - Position - 1) * sizeof(CM_INDEX));
+    Fast->Count--;
+    Parent->SubKeyCounts[Stable]--;
+    if (Fast->Count == 0)
+    {
+        Parent->SubKeyLists[Stable] = HCELL_NIL;
+        BcdFreeCell(List);
+    }
+    BcdFreeKey(Key);
+    ASSERT(BcdSubKey(Object->Elements, Name) == HCELL_NIL);
+    return TRUE;
+}
+
+PVOID
+BcdGetStoreImage(
+    _Out_ PULONG Size)
+{
+    PHBASE_BLOCK BaseBlock = BcdHive.Hive.BaseBlock;
+    ULONG Sequence;
+
+    ASSERT(BcdHive.Hive.Flat);
+    ASSERT(BaseBlock != NULL);
+    Sequence = max(BaseBlock->Sequence1, BaseBlock->Sequence2) + 1;
+    BaseBlock->Sequence1 = Sequence;
+    BaseBlock->Sequence2 = Sequence;
+    BaseBlock->CheckSum = HvpHiveHeaderChecksum(BaseBlock);
+    *Size = HBLOCK_SIZE + BaseBlock->Length;
+    return BaseBlock;
+}

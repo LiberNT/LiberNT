@@ -180,6 +180,52 @@ static void CheckCpuAccess(ID3D12Device *device)
     texture->Release();
 }
 
+static void CheckSizes(ID3D12Device *device, BOOL supported)
+{
+    static const struct
+    {
+        const char *name;
+        D3D12_RESOURCE_DIMENSION dimension;
+        UINT64 width;
+        UINT height;
+        UINT16 depth, mips;
+        DXGI_FORMAT format;
+        UINT samples;
+        D3D12_RESOURCE_FLAGS flags;
+        UINT64 alignment, size, total;
+    }
+    cases[] =
+    {
+        { "2D", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 64, 64, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE, 0, 65536, 16384 },
+        { "2D, two tiles", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 129, 128, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE, 0, 131072, 98052 },
+        { "2D, mips", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 256, 256, 1, 9, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE, 0, 0, 262144 },
+        { "2D, array", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 64, 64, 3, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE, 0, 0, 16384 },
+        { "2D, default alignment", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 64, 64, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE, 65536, 65536, 16384 },
+        { "2D, small alignment", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 64, 64, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE, 4096, ~0ull, ~0ull },
+        { "3D", D3D12_RESOURCE_DIMENSION_TEXTURE3D, 32, 32, 16, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE, 0, 65536, 130944 },
+        { "1D", D3D12_RESOURCE_DIMENSION_TEXTURE1D, 64, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_NONE, 0, ~0ull, ~0ull },
+        { "multisampled", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 64, 64, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 4, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, 0, ~0ull, ~0ull },
+        { "render target", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 64, 64, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, 0, 65536, 16384 },
+        { "depth", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 64, 64, 1, 1, DXGI_FORMAT_D32_FLOAT, 1, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, 0, ~0ull, ~0ull },
+        { "compressed", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 256, 256, 1, 1, DXGI_FORMAT_BC1_UNORM, 1, D3D12_RESOURCE_FLAG_NONE, 0, 65536, 32768 },
+        { "96 bits", D3D12_RESOURCE_DIMENSION_TEXTURE2D, 64, 64, 1, 1, DXGI_FORMAT_R32G32B32_FLOAT, 1, D3D12_RESOURCE_FLAG_NONE, 0, ~0ull, ~0ull },
+    };
+
+    for (const auto &test : cases)
+    {
+        const D3D12_RESOURCE_DESC desc = { test.dimension, test.alignment, test.width, test.height, test.depth, test.mips, test.format,
+                { test.samples, 0 }, D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE, test.flags };
+        const D3D12_RESOURCE_ALLOCATION_INFO info = device->GetResourceAllocationInfo(0, 1, &desc);
+        UINT64 total = 0;
+
+        device->GetCopyableFootprints(&desc, 0, 1, 0, NULL, NULL, NULL, &total);
+        /* How the driver packs mips and layers is its own choice. */
+        ok((!supported && info.SizeInBytes == ~0ull) || (test.size ? info.SizeInBytes == test.size : info.SizeInBytes != ~0ull), "%s: size %I64d\n", test.name, info.SizeInBytes);
+        ok(info.Alignment == 65536, "%s: alignment %I64u\n", test.name, info.Alignment);
+        ok(total == test.total, "%s: copied size %I64d\n", test.name, total);
+    }
+}
+
 static void RunSwizzle(void *)
 {
     D3D12_HEAP_PROPERTIES default_heap = { D3D12_HEAP_TYPE_DEFAULT };
@@ -192,13 +238,28 @@ static void RunSwizzle(void *)
     HRESULT hr;
 
     if (!d3d12_test_init(&context)) return;
-    context.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    hr = context.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    ok(hr == S_OK, "CheckFeatureSupport: %#lx\n", hr);
+    if (FAILED(hr))
+    {
+        d3d12_test_destroy(&context);
+        return;
+    }
+    CheckSizes(context.device, options.StandardSwizzle64KBSupported);
     context.device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture));
     trace("StandardSwizzle64KBSupported %d, TiledResourcesTier %d, UMA %d, CacheCoherentUMA %d\n",
             options.StandardSwizzle64KBSupported, options.TiledResourcesTier, architecture.UMA,
             architecture.CacheCoherentUMA);
     if (!options.StandardSwizzle64KBSupported)
     {
+        ID3D12Resource *reserved = NULL;
+
+        desc = SwizzleDesc();
+        CheckCreate(context.device, "unsupported", &desc, E_INVALIDARG);
+        hr = context.device->CreateReservedResource(&desc, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource),
+                reinterpret_cast<void **>(&reserved));
+        ok(hr == E_INVALIDARG, "unsupported, reserved: %#lx\n", hr);
+        if (reserved) reserved->Release();
         skip("64KB standard swizzle is not supported\n");
         d3d12_test_destroy(&context);
         return;

@@ -1,19 +1,24 @@
 list(APPEND SOURCE
      close.c
      create.c
+     dismount.c
      ea.c
      fastio.c
      fileinfo.c
+     flush.c
      fsctrl.c
      ntblockio.c
      ntfsinit.c
      pagingfile.c
+     pathname.c
      pnp.c
      read.c
-     registry.c
+     settings.c
      security.c
      txf.c
+     usn.c
      vol.c
+     volumelock.c
      write.c
 )
 

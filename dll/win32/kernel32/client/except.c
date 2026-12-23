@@ -331,60 +331,41 @@ DWORD g_dwLastErrorToBreakOn;
 
 LONG
 WINAPI
-BasepCheckForReadOnlyResource(IN PVOID Ptr)
+BasepCheckForReadOnlyResource(IN PVOID Ptr,
+                              IN ULONG Flags)
 {
+    MEMORY_BASIC_INFORMATION mbi;
+    MEMORY_IMAGE_INFORMATION ImageInfo;
     PVOID Data;
     ULONG Size, OldProtect;
     SIZE_T Size2;
-    MEMORY_BASIC_INFORMATION mbi;
     NTSTATUS Status;
-    LONG Ret = EXCEPTION_CONTINUE_SEARCH;
+    BOOLEAN Patch = FALSE;
 
-    /* Check if it was an attempt to write to a read-only image section! */
-    Status = NtQueryVirtualMemory(NtCurrentProcess(),
-                                  Ptr,
-                                  MemoryBasicInformation,
-                                  &mbi,
-                                  sizeof(mbi),
-                                  NULL);
-    if (NT_SUCCESS(Status) &&
-        mbi.Protect == PAGE_READONLY && mbi.Type == MEM_IMAGE)
+    Status = NtQueryVirtualMemory(NtCurrentProcess(), Ptr, MemoryBasicInformation, &mbi, sizeof(mbi), NULL);
+    if (!NT_SUCCESS(Status) || mbi.Protect != PAGE_READONLY)
+        return EXCEPTION_CONTINUE_SEARCH;
+
+    if (mbi.Type == MEM_IMAGE)
     {
-        /* Attempt to treat it as a resource section. We need to
-           use SEH here because we don't know if it's actually a
-           resource mapping */
-        _SEH2_TRY
-        {
-            Data = RtlImageDirectoryEntryToData(mbi.AllocationBase,
-                                                TRUE,
-                                                IMAGE_DIRECTORY_ENTRY_RESOURCE,
-                                                &Size);
-
-            if (Data != NULL &&
-                (ULONG_PTR)Ptr >= (ULONG_PTR)Data &&
-                (ULONG_PTR)Ptr < (ULONG_PTR)Data + Size)
-            {
-                /* The user tried to write into the resources. Make the page
-                   writable... */
-                Size2 = 1;
-                Status = NtProtectVirtualMemory(NtCurrentProcess(),
-                                                &Ptr,
-                                                &Size2,
-                                                PAGE_READWRITE,
-                                                &OldProtect);
-                if (NT_SUCCESS(Status))
-                {
-                    Ret = EXCEPTION_CONTINUE_EXECUTION;
-                }
-            }
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-        }
-        _SEH2_END;
+        Status = NtQueryVirtualMemory(NtCurrentProcess(), Ptr, MemoryImageInformation, &ImageInfo, sizeof(ImageInfo), NULL);
+        if (!NT_SUCCESS(Status) || ImageInfo.ImagePartialMap)
+            return EXCEPTION_CONTINUE_SEARCH;
+        Data = RtlImageDirectoryEntryToData(ImageInfo.ImageBase, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &Size);
+        if (Data != NULL && (ULONG_PTR)Data <= (ULONG_PTR)Ptr && (ULONG_PTR)Ptr < (ULONG_PTR)Data + Size)
+            Patch = TRUE;
+    }
+    else if (mbi.Type == MEM_MAPPED)
+    {
+        Patch = (Flags & 1) != 0;
     }
 
-    return Ret;
+    if (!Patch)
+        return EXCEPTION_CONTINUE_SEARCH;
+
+    Size2 = 1;
+    Status = NtProtectVirtualMemory(NtCurrentProcess(), &Ptr, &Size2, PAGE_WRITECOPY, &OldProtect);
+    return NT_SUCCESS(Status) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
 
 UINT
@@ -485,7 +466,7 @@ UnhandledExceptionFilter(IN PEXCEPTION_POINTERS ExceptionInfo)
                  * some InstallShield setups have this bug.
                  */
                 RetValue = BasepCheckForReadOnlyResource(
-                    (PVOID)ExceptionRecord->ExceptionInformation[1]);
+                    (PVOID)ExceptionRecord->ExceptionInformation[1], 0);
                 if (RetValue == EXCEPTION_CONTINUE_EXECUTION)
                     return EXCEPTION_CONTINUE_EXECUTION;
                 break;
@@ -522,9 +503,6 @@ UnhandledExceptionFilter(IN PEXCEPTION_POINTERS ExceptionInfo)
             return RetValue;
     }
 
-    if (BasepReportFault(ExceptionInfo) == frrvLaunchDebugger)
-        return EXCEPTION_CONTINUE_SEARCH;
-
     /*
      * Now pop up an error if needed. Check both the process-wide (Win32)
      * and per-thread error-mode flags (NT).
@@ -533,9 +511,11 @@ UnhandledExceptionFilter(IN PEXCEPTION_POINTERS ExceptionInfo)
         (RtlGetThreadErrorMode() & RTL_SEM_NOGPFAULTERRORBOX))
     {
         /* Do not display the pop-up error box, just transfer control to the exception handler */
-        BasepRunApplicationRecovery(ExceptionRecord->ExceptionCode);
         return EXCEPTION_EXECUTE_HANDLER;
     }
+
+    if (BasepReportFault(ExceptionInfo) == frrvLaunchDebugger)
+        return EXCEPTION_CONTINUE_SEARCH;
 
     /* Save exception code and address */
     ErrorParameters[0] = (ULONG_PTR)ExceptionRecord->ExceptionCode;
@@ -848,7 +828,7 @@ UnhandledExceptionFilter(IN PEXCEPTION_POINTERS ExceptionInfo)
 
 
 Quit:
-    BasepRunApplicationRecovery(ExceptionRecord->ExceptionCode);
+    BasepRunApplicationRecovery();
 
     /* If this is a second chance exception, kill the process */
     if (IsSecondChance)
@@ -1168,3 +1148,23 @@ GetLastError(VOID)
 }
 
 /* EOF */
+
+LONG
+WINAPI
+CheckForReadOnlyResource(IN PEXCEPTION_POINTERS ExceptionInfo,
+                         IN ULONG Flags)
+{
+    PEXCEPTION_RECORD ExceptionRecord;
+
+    if ((Flags & ~1UL) || !ExceptionInfo || !(ExceptionRecord = ExceptionInfo->ExceptionRecord))
+        return EXCEPTION_CONTINUE_SEARCH;
+
+    if (ExceptionRecord->ExceptionCode != STATUS_ACCESS_VIOLATION ||
+        ExceptionRecord->NumberParameters < 2 ||
+        ExceptionRecord->ExceptionInformation[0] != EXCEPTION_WRITE_FAULT)
+    {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    return BasepCheckForReadOnlyResource((PVOID)ExceptionRecord->ExceptionInformation[1], Flags);
+}

@@ -29,6 +29,8 @@ typedef struct _CC_NT_MAP
     PSECTION_OBJECT_POINTERS Pointers;
     PMI_CONTROL_AREA Control;
     CACHE_MANAGER_CALLBACKS Callbacks;
+    CACHE_MANAGER_CALLBACK_FUNCTIONS ExCallbacks;
+    BOOLEAN ExCallbacksValid;
     PVOID LazyWriteContext;
     volatile LONG ReferenceCount;
     BOOLEAN PinAccess;
@@ -37,10 +39,13 @@ typedef struct _CC_NT_MAP
     LARGE_INTEGER AllocationSize;
     PVOID LogHandle;
     PFLUSH_TO_LSN FlushToLsn;
+    ULONG LoggedDataThreshold;
     ULONG Flags;
     KEVENT *UninitializeEvent;
     MI_ASYNC_DRAIN ReadDrain;
     KEVENT LazyWriteGate;
+    ULONG LazyScan;
+    ULONG ShutdownScan;
 } CC_NT_MAP, *PCC_NT_MAP;
 
 C_ASSERT(FIELD_OFFSET(CC_NT_MAP, Map) == 0);

@@ -17,6 +17,9 @@ class CExecuteFolder :
     CComPtr<IShellItemArray> m_Selection;
     int m_Show;
     BOOL m_Explore;
+    BOOL m_ReuseOpen;
+    BOOL m_HasParameters;
+    DWORD m_KeyState;
 
 public:
     CExecuteFolder();

@@ -417,7 +417,8 @@ DxgkAcpiEventsStart(
 
     PAGED_CODE();
 
-    if (Adapter->DisplayPowerSettingHandle == NULL)
+    /* The console display turns off with the console; a remote session keeps its display, as on Windows 11 */
+    if (Adapter->DisplayPowerSettingHandle == NULL && !DxgkpIsRemoteDisplayAdapter(Adapter))
     {
         Status = PoRegisterPowerSettingCallback(Adapter->FunctionalDeviceObject,
                                                 &DxgkpGuidConsoleDisplayState,

@@ -7,19 +7,21 @@
 
 #define INITGUID
 #include "native12.h"
+#include "../d3d11/nativeadapter.h"
 #include "native12_device.h"
 #include "native12_objects.h"
 #include <d3d11.h>
 #include <dwmframe.h>
+#include <libernt/dxgi_dcomp.h>
+#include <libernt/dxgi_frames.h>
+#include "../dxgi/swapchain_rules.h"
 #include <math.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 
-static const GUID Native12LegacyShareGuid =
-    { 0xb76833be, 0x2939, 0x4a19, { 0x81, 0x2a, 0xc4, 0xd6, 0xb4, 0x80, 0x1a, 0x6c } };
-
 extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 
+#define NATIVE12_MAX_CHAIN_LATENCY 40
 #define NATIVE12_SWAPCHAIN_BUFFERS 16
 #define NATIVE12_SWAPCHAIN_TEARING 3
 #define NATIVE12_SWAPCHAIN_SURFACES (NATIVE12_SWAPCHAIN_BUFFERS + NATIVE12_SWAPCHAIN_TEARING)
@@ -30,10 +32,12 @@ struct Native12PresentRecord
 {
     UINT buffer;
     bool foreign;
+    bool composition;
     UINT64 copy_value;
     UINT64 release_value;
     UINT source_width, source_height;
     DWM_DX_SURFACE_EXCHANGE exchange;
+    DWM_DCOMP_EXCHANGE dcomp_exchange;
 };
 
 struct Native12ReleaseWait
@@ -47,6 +51,15 @@ static VOID CALLBACK Native12ReleaseCallback(PVOID context, BOOLEAN)
 {
     Native12ReleaseWait *wait = static_cast<Native12ReleaseWait *>(context);
     wait->fence->Signal(wait->value);
+}
+
+typedef void (WINAPI *PFN_SET_OUTPUT_OWNED)(IDXGIOutput *, BOOL);
+
+static void Native12SetOutputOwned(IDXGIOutput *output, BOOL owned)
+{
+    HMODULE dxgi = GetModuleHandleW(L"dxgi.dll");
+    PFN_SET_OUTPUT_OWNED set = dxgi ? reinterpret_cast<PFN_SET_OUTPUT_OWNED>(GetProcAddress(dxgi, "RosDxgiSetOutputOwned")) : NULL;
+    if (set) set(output, owned);
 }
 
 static LONG Native12FullscreenStyle(LONG style)
@@ -111,17 +124,6 @@ static Native12SwapChain *native12_alt_enter_chains;
 static Native12AltEnterHook *native12_alt_enter_hooks;
 static LRESULT CALLBACK Native12AltEnterProc(int code, WPARAM wparam, LPARAM lparam);
 
-static HRESULT Native12ResizeFlags(UINT current, UINT flags)
-{
-    static const UINT creation_only = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
-            | DXGI_SWAP_CHAIN_FLAG_FOREGROUND_LAYER | DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
-    if (flags & (DXGI_SWAP_CHAIN_FLAG_NONPREROTATED | DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY
-            | DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO)) return DXGI_ERROR_INVALID_CALL;
-    if ((flags ^ current) & creation_only) return E_INVALIDARG;
-    if ((current & DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED) && !(flags & DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED)) return E_INVALIDARG;
-    return S_OK;
-}
-
 class Native12SwapChain final : public IDXGISwapChain4, public Native12Allocation
 {
 public:
@@ -130,13 +132,16 @@ public:
     Native12CommandQueue *queue;
     IDXGIFactory *factory;
     HWND window;
+    bool composition = false;
+    ULONGLONG dcomp_surface_token = 0;
+    bool dcomp_published = false;
     DXGI_SWAP_CHAIN_DESC1 desc = {};
     UINT source_width = 0, source_height = 0;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc = {};
-    DXGI_RGBA background = {};
+    DXGI_RGBA background = {0.0f, 0.0f, 0.0f, 1.0f};
     Native12PrivateData private_data;
     Native12Resource *buffers[NATIVE12_SWAPCHAIN_SURFACES] = {};
-    D3DKMT_HANDLE shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
+    HANDLE shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HANDLE release_events[NATIVE12_SWAPCHAIN_SURFACES] = {};
     DWM_DX_SURFACE_EXCHANGE publication = {};
     HANDLE completion = NULL;
@@ -190,6 +195,7 @@ public:
     UINT record_order[NATIVE12_SWAPCHAIN_RECORDS] = {};
     bool record_busy[NATIVE12_SWAPCHAIN_RECORDS] = {};
     UINT record_head = 0, record_count = 0;
+    LONG frames_completed = 0, frames_dropped = 0;
     SRWLOCK record_lock = SRWLOCK_INIT;
     HANDLE worker = NULL, worker_wake = NULL, worker_space = NULL, worker_idle = NULL, worker_stop = NULL;
     HANDLE worker_copy = NULL;
@@ -197,10 +203,13 @@ public:
     UINT64 release_values[NATIVE12_SWAPCHAIN_SURFACES] = {};
     Native12ReleaseWait release_waits[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HANDLE tearing_release = NULL;
+    UINT64 tearing_armed[NATIVE12_SWAPCHAIN_TEARING] = {};
     UINT tearing_next = 0;
     SRWLOCK lock = SRWLOCK_INIT;
     UINT current = 0;
     UINT present_count = 0;
+    DxgiFrameStatistics statistics;
+    bool first_frame = true;
 
     Native12SwapChain(Native12CommandQueue *owner, IDXGIFactory *parent, HWND target)
         : device(owner->device), queue(owner), factory(parent), window(target)
@@ -213,8 +222,13 @@ public:
         UnregisterAltEnter();
         StopWorker();
         if (!fullscreen_desc.Windowed) SetFullscreenState(FALSE, NULL);
-        if (fullscreen_output) fullscreen_output->Release();
+        if (fullscreen_output)
+        {
+            Native12SetOutputOwned(fullscreen_output, FALSE);
+            fullscreen_output->Release();
+        }
         RetirePublication();
+        DestroyDCompSurface();
         WaitForQueue();
         ReleaseForeign();
         ReleaseBuffers();
@@ -242,6 +256,7 @@ public:
     HRESULT RecordReadBack(UINT slot, UINT buffer);
     HRESULT OpenRecordList(UINT slot);
     HRESULT PresentToDriver(UINT slot, UINT buffer, ID3D12Resource *source);
+    bool TryTakeTearingSurface(UINT slot, UINT *surface);
     HRESULT AcquireTearingSurface(UINT *surface);
     HRESULT ConvertReadBack(ID3D12Resource *readback, UINT width_limit, UINT height_limit, BYTE *target, UINT target_pitch,
             UINT target_width, UINT target_height);
@@ -264,6 +279,8 @@ public:
     HRESULT PublishForeign(UINT slot);
     void ReleaseForeign();
     HRESULT RetirePublication();
+    HRESULT SignalQueueFence();
+    HRESULT SetEventAfterQueue(HANDLE event);
     HRESULT WaitForQueue();
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
@@ -296,23 +313,79 @@ public:
     {
         return private_data.SetInterface(guid, const_cast<IUnknown *>(data));
     }
+    HRESULT EnsureDCompSurface()
+    {
+        if (dcomp_surface_token) return S_OK;
+        DWM_DCOMP_EXCHANGE req = {};
+        req.StructSize = sizeof(req);
+        req.Op = DWM_DCOMP_OP_SURFACE_CREATE;
+        NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+        if (status < 0) return Native12StatusToHresult(status);
+        dcomp_surface_token = req.SurfaceToken;
+        return S_OK;
+    }
+    void DestroyDCompSurface()
+    {
+        if (!dcomp_surface_token) return;
+        DWM_DCOMP_EXCHANGE req = {};
+        req.StructSize = sizeof(req);
+        req.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
+        req.SurfaceToken = dcomp_surface_token;
+        NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+        dcomp_surface_token = 0;
+        dcomp_published = false;
+    }
     HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, UINT *size, void *data) override
     {
+        if (IsEqualGUID(guid, GUID_LiberNTSwapChainFrames))
+        {
+            if (!size) return E_INVALIDARG;
+            if (*size < sizeof(LIBERNT_SWAPCHAIN_FRAMES) || !data)
+            {
+                *size = sizeof(LIBERNT_SWAPCHAIN_FRAMES);
+                return data ? DXGI_ERROR_MORE_DATA : S_OK;
+            }
+            LIBERNT_SWAPCHAIN_FRAMES frames;
+            frames.Completed = static_cast<ULONG>(InterlockedCompareExchange(&frames_completed, 0, 0));
+            frames.Dropped = static_cast<ULONG>(InterlockedCompareExchange(&frames_dropped, 0, 0));
+            memcpy(data, &frames, sizeof(frames));
+            *size = sizeof(frames);
+            return S_OK;
+        }
+        if (IsEqualGUID(guid, GUID_LiberNTDCompSurfaceToken))
+        {
+            if (!composition) return DXGI_ERROR_NOT_FOUND;
+            if (!size) return E_INVALIDARG;
+            if (*size < sizeof(LIBERNT_DCOMP_SURFACE_TOKEN) || !data)
+            {
+                *size = sizeof(LIBERNT_DCOMP_SURFACE_TOKEN);
+                return data ? DXGI_ERROR_MORE_DATA : S_OK;
+            }
+            AcquireSRWLockExclusive(&lock);
+            HRESULT hr = EnsureDCompSurface();
+            ULONGLONG tok = dcomp_surface_token;
+            ReleaseSRWLockExclusive(&lock);
+            if (FAILED(hr)) return hr;
+            LIBERNT_DCOMP_SURFACE_TOKEN out_tok = {tok};
+            memcpy(data, &out_tok, sizeof(out_tok));
+            *size = sizeof(out_tok);
+            return S_OK;
+        }
         return private_data.Get(guid, size, data);
     }
     HRESULT STDMETHODCALLTYPE GetParent(REFIID iid, void **out) override { return factory->QueryInterface(iid, out); }
-    HRESULT STDMETHODCALLTYPE GetDevice(REFIID iid, void **out) override { return queue->QueryInterface(iid, out); }
+    HRESULT STDMETHODCALLTYPE GetDevice(REFIID iid, void **out) override { return out ? queue->QueryInterface(iid, out) : E_POINTER; }
     HRESULT STDMETHODCALLTYPE Present(UINT interval, UINT flags) override { return Present1(interval, flags, NULL); }
     HRESULT STDMETHODCALLTYPE GetBuffer(UINT index, REFIID iid, void **out) override
     {
-        if (!out) return E_INVALIDARG;
+        if (!out) return DXGI_ERROR_INVALID_CALL;
         *out = NULL;
         if (index >= desc.BufferCount || !buffers[index]) return DXGI_ERROR_INVALID_CALL;
         return buffers[index]->QueryInterface(iid, out);
     }
     HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL fullscreen, IDXGIOutput *output) override
     {
-        if (!fullscreen && output) return DXGI_ERROR_INVALID_CALL;
+        if (composition || (!fullscreen && output)) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen && (static_cast<UINT>(fullscreen_desc.ScanlineOrdering) > DXGI_MODE_SCANLINE_ORDER_LOWER_FIELD_FIRST
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
@@ -335,8 +408,13 @@ public:
                 output->Release();
                 output = NULL;
             }
-            if (fullscreen_output) fullscreen_output->Release();
+            if (fullscreen_output)
+            {
+                Native12SetOutputOwned(fullscreen_output, FALSE);
+                fullscreen_output->Release();
+            }
             fullscreen_output = output;
+            if (fullscreen_output) Native12SetOutputOwned(fullscreen_output, TRUE);
         }
         InterlockedExchange(&in_set_fullscreen_state, 0);
         return hr;
@@ -380,6 +458,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL *fullscreen, IDXGIOutput **output) override
     {
+        if (composition) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen) *fullscreen = !fullscreen_desc.Windowed;
         if (output)
         {
@@ -420,7 +499,7 @@ public:
             UINT flags) override;
     HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC *mode) override
     {
-        if (!mode) return DXGI_ERROR_INVALID_CALL;
+        if (!mode || composition) return DXGI_ERROR_INVALID_CALL;
         RECT current = {};
         GetWindowRect(window, &current);
         if (fullscreen_desc.Windowed)
@@ -451,8 +530,9 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput **out) override
     {
-        if (!out) return E_INVALIDARG;
+        if (!out) return DXGI_ERROR_INVALID_CALL;
         *out = NULL;
+        if (composition) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen_output)
         {
             fullscreen_output->AddRef();
@@ -464,7 +544,7 @@ public:
         {
             IDXGIOutput *candidate = NULL;
             HRESULT hr = device->adapter->EnumOutputs(index, &candidate);
-            if (FAILED(hr)) return hr;
+            if (FAILED(hr)) return NativeOutputError(device->km_adapter, index, hr);
             DXGI_OUTPUT_DESC output_desc;
             hr = candidate->GetDesc(&output_desc);
             if (SUCCEEDED(hr) && output_desc.Monitor == monitor)
@@ -477,13 +557,15 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS *out) override
     {
-        if (!out) return E_INVALIDARG;
-        ZeroMemory(out, sizeof(*out));
-        return DXGI_ERROR_FRAME_STATISTICS_DISJOINT;
+        if (!out) return DXGI_ERROR_INVALID_CALL;
+        AcquireSRWLockExclusive(&lock);
+        HRESULT hr = statistics.Query(window, true, out);
+        ReleaseSRWLockExclusive(&lock);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT *out) override
     {
-        if (!out) return E_INVALIDARG;
+        if (!out) return DXGI_ERROR_INVALID_CALL;
         *out = present_count;
         return S_OK;
     }
@@ -496,14 +578,15 @@ public:
     HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC *out) override
     {
         if (!out) return E_INVALIDARG;
+        if (composition) return DXGI_ERROR_INVALID_CALL;
         *out = fullscreen_desc;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetHwnd(HWND *out) override
     {
-        if (!out) return E_INVALIDARG;
-        *out = window;
-        return S_OK;
+        if (!out) return DXGI_ERROR_INVALID_CALL;
+        *out = composition ? NULL : window;
+        return composition ? DXGI_ERROR_INVALID_CALL : S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID, void **out) override
     {
@@ -514,29 +597,29 @@ public:
     BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() override { return FALSE; }
     HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput **out) override
     {
-        if (!out) return E_INVALIDARG;
+        if (!out) return DXGI_ERROR_INVALID_CALL;
         *out = NULL;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA *value) override
     {
-        if (!value) return E_INVALIDARG;
+        if (FAILED(DxgiCheckBackgroundColor(value))) return DXGI_ERROR_INVALID_CALL;
         background = *value;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA *out) override
     {
-        if (!out) return E_INVALIDARG;
+        if (!out) return DXGI_ERROR_INVALID_CALL;
         *out = background;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override
     {
-        return rotation == DXGI_MODE_ROTATION_IDENTITY ? S_OK : DXGI_ERROR_UNSUPPORTED;
+        return DxgiCheckRotation(desc.SwapEffect, rotation);
     }
     HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *out) override
     {
-        if (!out) return E_INVALIDARG;
+        if (!out) return DXGI_ERROR_INVALID_CALL;
         *out = DXGI_MODE_ROTATION_IDENTITY;
         return S_OK;
     }
@@ -554,7 +637,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetSourceSize(UINT *width, UINT *height) override
     {
-        if (!width || !height) return E_INVALIDARG;
+        if (!width || !height) return DXGI_ERROR_INVALID_CALL;
         AcquireSRWLockShared(&lock);
         *width = source_width;
         *height = source_height;
@@ -563,7 +646,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT value) override
     {
-        if (!latency || !value || value > DXGI_MAX_SWAP_CHAIN_BUFFERS) return DXGI_ERROR_INVALID_CALL;
+        if (!latency || !value || value > NATIVE12_MAX_CHAIN_LATENCY) return DXGI_ERROR_INVALID_CALL;
         AcquireSRWLockExclusive(&lock);
         if (value > latency_max) ReleaseSemaphore(latency, value - latency_max, NULL);
         latency_max = value;
@@ -612,17 +695,18 @@ public:
         }
         return ResizeBuffers(count, width, height, format, flags);
     }
-    HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE type, UINT, void *) override
+    HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE type, UINT size, void *data) override
     {
-        return type == DXGI_HDR_METADATA_TYPE_NONE ? S_OK : DXGI_ERROR_UNSUPPORTED;
+        /* TODO: hand the metadata to a high dynamic range output; it is checked and dropped */
+        switch (type)
+        {
+            case DXGI_HDR_METADATA_TYPE_NONE: return size ? E_INVALIDARG : S_OK;
+            case DXGI_HDR_METADATA_TYPE_HDR10: return size == sizeof(DXGI_HDR_METADATA_HDR10) && data ? S_OK : E_INVALIDARG;
+            case DXGI_HDR_METADATA_TYPE_HDR10PLUS: return size == sizeof(DXGI_HDR_METADATA_HDR10PLUS) && data ? S_OK : E_INVALIDARG;
+            default: return E_INVALIDARG;
+        }
     }
 };
-
-static bool Native12FlipFormat(DXGI_FORMAT format)
-{
-    return format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM
-            || format == DXGI_FORMAT_R10G10B10A2_UNORM || format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-}
 
 static UINT32 Native12Unorm8(UINT32 value, UINT32 max)
 {
@@ -769,7 +853,8 @@ void Native12SwapChain::ReleaseBuffers()
     {
         if (buffers[i]) buffers[i]->Release();
         buffers[i] = NULL;
-        shares[i] = 0;
+        if (shares[i]) CloseHandle(shares[i]);
+        shares[i] = NULL;
         if (release_events[i]) CloseHandle(release_events[i]);
         release_events[i] = NULL;
     }
@@ -968,8 +1053,9 @@ void Native12SwapChain::RestoreMode()
 bool Native12SwapChain::ForeignAdapter()
 {
     if (foreign_known) return foreign;
-    foreign_known = true;
     foreign = false;
+    if (composition || !window || (GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP)) return false;
+    foreign_known = true;
     DXGI_ADAPTER_DESC adapter_desc;
     MONITORINFOEXW info = {};
     info.cbSize = sizeof(info);
@@ -979,11 +1065,56 @@ bool Native12SwapChain::ForeignAdapter()
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
     lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
     if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
+    D3DKMT_ADAPTERTYPE display_type = {};
+    D3DKMT_QUERYADAPTERINFO query = {};
+    query.hAdapter = open.hAdapter;
+    query.Type = KMTQAITYPE_ADAPTERTYPE;
+    query.pPrivateDriverData = &display_type;
+    query.PrivateDriverDataSize = sizeof(display_type);
+    bool display_renders = D3DKMTQueryAdapterInfo(&query) >= 0 && display_type.RenderSupported != 0;
     D3DKMT_CLOSEADAPTER close = {};
     close.hAdapter = open.hAdapter;
     D3DKMTCloseAdapter(&close);
-    foreign = open.AdapterLuid.LowPart != adapter_desc.AdapterLuid.LowPart
-            || open.AdapterLuid.HighPart != adapter_desc.AdapterLuid.HighPart;
+    if (open.AdapterLuid.LowPart == adapter_desc.AdapterLuid.LowPart
+            && open.AdapterLuid.HighPart == adapter_desc.AdapterLuid.HighPart)
+        return false;
+    {
+        /* BasicRender (SoftwareDevice) backs its swapchain with shareable
+         * system-memory KMT allocations that DWM's ImportForeign reads on
+         * composition cadence (~60 Hz), avoiding per-frame client readback. */
+        D3DKMT_OPENADAPTERFROMLUID open_self = {};
+        open_self.AdapterLuid = adapter_desc.AdapterLuid;
+        if (D3DKMTOpenAdapterFromLuid(&open_self) >= 0)
+        {
+            D3DKMT_ADAPTERTYPE self_type = {};
+            D3DKMT_QUERYADAPTERINFO self_query = {};
+            self_query.hAdapter = open_self.hAdapter;
+            self_query.Type = KMTQAITYPE_ADAPTERTYPE;
+            self_query.pPrivateDriverData = &self_type;
+            self_query.PrivateDriverDataSize = sizeof(self_type);
+            bool is_software = D3DKMTQueryAdapterInfo(&self_query) >= 0 &&
+                               self_type.SoftwareDevice != 0;
+            D3DKMT_CLOSEADAPTER close_self = {};
+            close_self.hAdapter = open_self.hAdapter;
+            D3DKMTCloseAdapter(&close_self);
+            if (is_software)
+                return false;
+        }
+    }
+    if (!display_renders && factory)
+    {
+        IDXGIAdapter *first_adapter = NULL;
+        DXGI_ADAPTER_DESC first_desc = {};
+        if (SUCCEEDED(factory->EnumAdapters(0, &first_adapter)))
+        {
+            bool same = SUCCEEDED(first_adapter->GetDesc(&first_desc))
+                    && first_desc.AdapterLuid.LowPart == adapter_desc.AdapterLuid.LowPart
+                    && first_desc.AdapterLuid.HighPart == adapter_desc.AdapterLuid.HighPart;
+            first_adapter->Release();
+            if (same) return false;
+        }
+    }
+    foreign = true;
     return foreign;
 }
 
@@ -1164,8 +1295,6 @@ HRESULT Native12SwapChain::RecordReadBack(UINT slot, UINT buffer)
     }
     if (FAILED(hr = OpenRecordList(slot))) return hr;
     ID3D12GraphicsCommandList *list = record_list[slot];
-    if (!copy_fence && FAILED(hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
-            reinterpret_cast<void **>(&copy_fence)))) return hr;
     D3D12_RESOURCE_BARRIER barrier = {};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition.pResource = source;
@@ -1186,7 +1315,7 @@ HRESULT Native12SwapChain::RecordReadBack(UINT slot, UINT buffer)
     if (FAILED(hr = list->Close())) return hr;
     ID3D12CommandList *lists[] = {list};
     queue->ExecuteCommandLists(1, lists);
-    if (FAILED(hr = queue->Signal(copy_fence, ++copy_value))) return hr;
+    if (FAILED(hr = SignalQueueFence())) return hr;
     records[slot].copy_value = copy_value;
     return S_OK;
 }
@@ -1275,15 +1404,12 @@ HRESULT Native12SwapChain::PublishForeign(UINT slot)
         update_surface = reinterpret_cast<UpdateSurface>(GetProcAddress(dwmapi, reinterpret_cast<LPCSTR>(static_cast<ULONG_PTR>(101))));
         if (!get_surface || !update_surface) return DXGI_ERROR_UNSUPPORTED;
     }
-    if (!Native12FlipFormat(desc.Format)) return DXGI_ERROR_UNSUPPORTED;
+    if (!DxgiIsFlipFormat(desc.Format)) return DXGI_ERROR_UNSUPPORTED;
     if (IsIconic(window)) return S_OK;
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
     UINT format = 0;
     HANDLE shared = NULL;
     ULONGLONG update = 0;
-    hr = get_surface(window, adapter_desc.AdapterLuid, NULL, 0, &format, &shared, &update);
+    HRESULT hr = get_surface(window, device->render_luid, NULL, 0, &format, &shared, &update);
     /* The render adapter cannot make the compositor's window surface: draw the frame into the window instead */
     if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
         return WriteWindow(record_readback[slot], records[slot].source_width, records[slot].source_height);
@@ -1325,16 +1451,17 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
 {
     foreign_known = false;
     Native12Resource *created[NATIVE12_SWAPCHAIN_SURFACES] = {};
-    D3DKMT_HANDLE created_shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
+    HANDLE created_shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HANDLE created_events[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HRESULT hr = S_OK;
 
     if (requested.BufferCount < 2 || requested.BufferCount > NATIVE12_SWAPCHAIN_BUFFERS) return DXGI_ERROR_INVALID_CALL;
+    /* TODO: stereo chains, whose two-slice buffers DWM cannot read; refused as an invalid call */
     if (requested.SampleDesc.Count != 1 || requested.Stereo) return DXGI_ERROR_INVALID_CALL;
     if (requested.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && requested.SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD)
         return DXGI_ERROR_INVALID_CALL;
-    if (!Native12FlipFormat(requested.Format)) return DXGI_ERROR_INVALID_CALL;
-    if (!device->register_resource || !device->get_resource_handles || !device->enqueue_set_event)
+    if (!DxgiIsFlipFormat(requested.Format)) return DXGI_ERROR_INVALID_CALL;
+    if (!device->register_resource || !device->get_resource_handles)
         return DXGI_ERROR_UNSUPPORTED;
 
     D3D12_HEAP_PROPERTIES properties = {};
@@ -1349,19 +1476,6 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     texture.SampleDesc.Count = 1;
     texture.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 
-    Native12SharedTextureData shared = {};
-    shared.signature = 0x54313144;
-    shared.version = 1;
-    shared.desc.Width = requested.Width;
-    shared.desc.Height = requested.Height;
-    shared.desc.MipLevels = 1;
-    shared.desc.ArraySize = 1;
-    shared.desc.Format = requested.Format;
-    shared.desc.SampleDesc.Count = 1;
-    shared.desc.Usage = D3D11_USAGE_DEFAULT;
-    shared.desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    shared.desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
-
     UINT tearing = (requested.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? NATIVE12_SWAPCHAIN_TEARING : 0;
     for (UINT n = 0; n < requested.BufferCount + tearing && SUCCEEDED(hr); ++n)
     {
@@ -1372,15 +1486,9 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
             hr = E_OUTOFMEMORY;
             break;
         }
-        created[i]->shared_data = &shared;
-        created[i]->shared_data_size = sizeof(shared);
         hr = created[i]->Initialize(&properties, D3D12_HEAP_FLAG_SHARED, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
-        created[i]->shared_data = NULL;
         if (FAILED(hr)) break;
-        hr = device->get_resource_handles(device->runtime_device, created[i]->identity, NULL, &created_shares[i]);
-        if (SUCCEEDED(hr) && !created_shares[i]) hr = E_FAIL;
-        if (SUCCEEDED(hr))
-            hr = created[i]->SetPrivateData(Native12LegacyShareGuid, sizeof(created_shares[i]), &created_shares[i]);
+        hr = device->CreateSharedHandle(created[i], NULL, GENERIC_ALL, NULL, &created_shares[i]);
         if (FAILED(hr)) break;
         created_events[i] = CreateEventW(NULL, TRUE, TRUE, NULL);
         if (!created_events[i]) hr = HRESULT_FROM_WIN32(GetLastError());
@@ -1392,6 +1500,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
         for (UINT i = 0; i < NATIVE12_SWAPCHAIN_SURFACES; ++i)
         {
             if (created[i]) created[i]->Release();
+            if (created_shares[i]) CloseHandle(created_shares[i]);
             if (created_events[i]) CloseHandle(created_events[i]);
         }
         return hr;
@@ -1405,7 +1514,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
         buffers[i] = created[i];
         shares[i] = created_shares[i];
         release_events[i] = created_events[i];
-        TRACE("Surface %u: resource %p, share %#x.\n", i, buffers[i], shares[i]);
+        TRACE("Surface %u: resource %p, share %p.\n", i, buffers[i], shares[i]);
     }
     desc = requested;
     source_width = desc.Width;
@@ -1416,6 +1525,29 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
 
 HRESULT Native12SwapChain::RetirePublication()
 {
+    if (composition)
+    {
+        if (dcomp_surface_token && dcomp_published)
+        {
+            DWM_DCOMP_EXCHANGE req = {};
+            req.StructSize = sizeof(req);
+            req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
+            req.SurfaceToken = dcomp_surface_token;
+            req.Flags = DWM_DCOMP_SURFACE_CLEAR;
+            NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+            dcomp_published = false;
+        }
+        DWORD started = GetTickCount();
+        for (UINT i = 0; i < NATIVE12_SWAPCHAIN_SURFACES; ++i)
+        {
+            if (!release_events[i]) continue;
+            DWORD elapsed = GetTickCount() - started;
+            if (WaitForSingleObject(release_events[i], elapsed < NATIVE12_SWAPCHAIN_WAIT
+                    ? NATIVE12_SWAPCHAIN_WAIT - elapsed : 0) != WAIT_OBJECT_0)
+                return DXGI_ERROR_WAS_STILL_DRAWING;
+        }
+        return S_OK;
+    }
     if (!publication.GlobalShare) return S_OK;
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
@@ -1435,11 +1567,26 @@ HRESULT Native12SwapChain::RetirePublication()
     return hr;
 }
 
+HRESULT Native12SwapChain::SignalQueueFence()
+{
+    HRESULT hr;
+    if (!copy_fence && FAILED(hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
+            reinterpret_cast<void **>(&copy_fence)))) return hr;
+    return queue->Signal(copy_fence, ++copy_value);
+}
+
+/* Another queue of the device may wait for work that follows this frame, so only the presenting queue counts. */
+HRESULT Native12SwapChain::SetEventAfterQueue(HANDLE event)
+{
+    HRESULT hr = SignalQueueFence();
+    return FAILED(hr) ? hr : copy_fence->SetEventOnCompletion(copy_value, event);
+}
+
 HRESULT Native12SwapChain::WaitForQueue()
 {
     if (!completion) completion = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!completion) return HRESULT_FROM_WIN32(GetLastError());
-    HRESULT hr = device->enqueue_set_event(device->runtime_device, completion);
+    HRESULT hr = SetEventAfterQueue(completion);
     if (FAILED(hr)) return hr;
     return WaitForSingleObject(completion, NATIVE12_SWAPCHAIN_WAIT) == WAIT_OBJECT_0
             ? S_OK : DXGI_ERROR_WAS_STILL_DRAWING;
@@ -1448,37 +1595,64 @@ HRESULT Native12SwapChain::WaitForQueue()
 HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
 {
     Native12PresentRecord &record = records[slot];
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
-    DWM_DX_SURFACE_EXCHANGE &exchange = record.exchange;
-    exchange.StructSize = sizeof(exchange);
-    exchange.Action = DWM_DX_SURFACE_PUBLISH;
-    exchange.Window = reinterpret_cast<ULONG_PTR>(window);
-    exchange.AdapterLuid = adapter_desc.AdapterLuid;
-    exchange.GlobalShare = shares[buffer];
-    exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
-    exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
-    exchange.Info.Width = desc.Width;
-    exchange.Info.Height = desc.Height;
-    exchange.Info.Format = desc.Format;
-    exchange.Flags = DWM_DX_PUBLISH_RETAINED;
-    if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
-    /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
-    if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
+    HRESULT hr = S_OK;
+    record.composition = composition;
+    if (composition)
     {
-        exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
-        exchange.SourceWidth = source_width;
-        exchange.SourceHeight = source_height;
+        hr = EnsureDCompSurface();
+        if (FAILED(hr)) return hr;
+        DWM_DCOMP_EXCHANGE &req = record.dcomp_exchange;
+        ZeroMemory(&req, sizeof(req));
+        req.StructSize = sizeof(req);
+        req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
+        req.SurfaceToken = dcomp_surface_token;
+        req.AdapterLuid = device->render_luid;
+        req.GlobalShare = HandleToULong(shares[buffer]);
+        req.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
+        req.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
+        req.Info.Width = desc.Width;
+        req.Info.Height = desc.Height;
+        req.Info.Format = desc.Format;
+        req.SourceWidth = source_width;
+        req.SourceHeight = source_height;
+        req.Flags = DWM_DCOMP_SURFACE_RETAINED | DWM_DCOMP_SURFACE_NT_HANDLE;
+        if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
+            req.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;
+        else if (desc.AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
+            req.Flags |= DWM_DCOMP_SURFACE_STRAIGHT_ALPHA;
+        req.ReadyEvent = reinterpret_cast<ULONG_PTR>(release_events[buffer]);
     }
-    exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release_events[buffer]);
-    exchange.UpdateRect.right = desc.Width;
-    exchange.UpdateRect.bottom = desc.Height;
+    else
+    {
+        DWM_DX_SURFACE_EXCHANGE &exchange = record.exchange;
+        exchange.StructSize = sizeof(exchange);
+        exchange.Action = DWM_DX_SURFACE_PUBLISH;
+        exchange.Window = reinterpret_cast<ULONG_PTR>(window);
+        exchange.AdapterLuid = device->render_luid;
+        exchange.GlobalShare = HandleToULong(shares[buffer]);
+        exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
+        exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
+        exchange.Info.Width = desc.Width;
+        exchange.Info.Height = desc.Height;
+        exchange.Info.Format = desc.Format;
+        exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_NT_HANDLE;
+        if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
+        /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+        if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
+        {
+            exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
+            exchange.SourceWidth = source_width;
+            exchange.SourceHeight = source_height;
+        }
+        exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release_events[buffer]);
+        exchange.UpdateRect.right = desc.Width;
+        exchange.UpdateRect.bottom = desc.Height;
+    }
     if (!release_fences[buffer] && FAILED(hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
             reinterpret_cast<void **>(&release_fences[buffer])))) return hr;
     if (!record_events[slot] && !(record_events[slot] = CreateEventW(NULL, FALSE, FALSE, NULL)))
         return HRESULT_FROM_WIN32(GetLastError());
-    if (FAILED(hr = device->enqueue_set_event(device->runtime_device, record_events[slot]))) return hr;
+    if (FAILED(hr = SetEventAfterQueue(record_events[slot]))) return hr;
     record.release_value = ++release_values[buffer];
     return S_OK;
 }
@@ -1577,6 +1751,14 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     if (record.foreign && FAILED(copy_fence->SetEventOnCompletion(record.copy_value, worker_copy))) done = NULL;
     HANDLE handles[2] = {worker_stop, done};
     bool completed = done && WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
+    InterlockedIncrement(completed ? &frames_completed : &frames_dropped);
+    if (done && !completed)
+    {
+        /* The dropped frame's signal can still arrive and must not complete the next frame waiting on this event. */
+        HANDLE &pending = record.foreign ? worker_copy : record_events[slot];
+        CloseHandle(pending);
+        pending = NULL;
+    }
     if (record.foreign)
     {
         HRESULT hr = completed ? PublishForeign(slot) : S_OK;
@@ -1586,13 +1768,23 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     {
         HANDLE release = release_events[record.buffer];
         NTSTATUS status = STATUS_CANCELLED;
-        if (completed)
+        if (completed && !record.composition && !record.exchange.Window) SetEvent(release);
+        else if (completed)
         {
             ResetEvent(release);
-            status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record.exchange),
-                    DWM_ROUTINE_DXSURFACE));
-            if (status >= 0) publication = record.exchange;
+            if (record.composition)
+            {
+                status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record.dcomp_exchange),
+                        DWM_ROUTINE_DCOMP));
+                if (status >= 0) dcomp_published = true;
+            }
             else
+            {
+                status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record.exchange),
+                        DWM_ROUTINE_DXSURFACE));
+                if (status >= 0) publication = record.exchange;
+            }
+            if (status < 0)
             {
                 SetEvent(release);
                 WARN("Frame was not published, status %#lx.\n", status);
@@ -1629,6 +1821,16 @@ void Native12SwapChain::WorkerLoop()
     }
 }
 
+bool Native12SwapChain::TryTakeTearingSurface(UINT slot, UINT *surface)
+{
+    UINT index = NATIVE12_SWAPCHAIN_BUFFERS + slot;
+    if (release_fences[index] && release_fences[index]->GetCompletedValue() < release_values[index])
+        return false;
+    tearing_next = (slot + 1) % NATIVE12_SWAPCHAIN_TEARING;
+    *surface = index;
+    return true;
+}
+
 /* Tearing presents publish a copy, so the compositor never holds a back buffer and the next one is free at once. */
 HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
 {
@@ -1638,21 +1840,23 @@ HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
     {
         for (UINT i = 0; i < NATIVE12_SWAPCHAIN_TEARING; ++i)
         {
-            UINT index = NATIVE12_SWAPCHAIN_BUFFERS + (tearing_next + i) % NATIVE12_SWAPCHAIN_TEARING;
-            if (!buffers[index]) return DXGI_ERROR_INVALID_CALL;
-            if (!release_fences[index] || release_fences[index]->GetCompletedValue() >= release_values[index])
-            {
-                tearing_next = (index - NATIVE12_SWAPCHAIN_BUFFERS + 1) % NATIVE12_SWAPCHAIN_TEARING;
-                *surface = index;
-                return S_OK;
-            }
+            UINT slot = (tearing_next + i) % NATIVE12_SWAPCHAIN_TEARING;
+            if (!buffers[NATIVE12_SWAPCHAIN_BUFFERS + slot]) return DXGI_ERROR_INVALID_CALL;
+            if (TryTakeTearingSurface(slot, surface)) return S_OK;
         }
         if (!tearing_release && !(tearing_release = CreateEventW(NULL, FALSE, FALSE, NULL))) break;
+        ResetEvent(tearing_release);
         bool armed = true;
         for (UINT i = 0; i < NATIVE12_SWAPCHAIN_TEARING && armed; ++i)
         {
-            UINT index = NATIVE12_SWAPCHAIN_BUFFERS + i;
-            armed = SUCCEEDED(release_fences[index]->SetEventOnCompletion(release_values[index], tearing_release));
+            UINT slot = (tearing_next + i) % NATIVE12_SWAPCHAIN_TEARING;
+            UINT index = NATIVE12_SWAPCHAIN_BUFFERS + slot;
+            if (TryTakeTearingSurface(slot, surface)) return S_OK;
+            if (tearing_armed[slot] != release_values[index])
+            {
+                armed = SUCCEEDED(release_fences[index]->SetEventOnCompletion(release_values[index], tearing_release));
+                if (armed) tearing_armed[slot] = release_values[index];
+            }
         }
         DWORD elapsed = GetTickCount() - start;
         if (!armed || elapsed >= NATIVE12_SWAPCHAIN_WAIT
@@ -1665,23 +1869,31 @@ HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
 }
 
 HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
-        const DXGI_PRESENT_PARAMETERS *)
+        const DXGI_PRESENT_PARAMETERS *parameters)
 {
-    if (interval > 4) return DXGI_ERROR_INVALID_CALL;
+    AcquireSRWLockShared(&lock);
+    HRESULT hr = DxgiCheckPresent(desc, first_frame, interval, flags, parameters);
+    ReleaseSRWLockShared(&lock);
+    if (FAILED(hr)) return hr;
     bool tearing = (flags & DXGI_PRESENT_ALLOW_TEARING) != 0;
     if (tearing && (interval || !(desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) || !fullscreen_desc.Windowed))
         return DXGI_ERROR_INVALID_CALL;
     if (FocusLost())
     {
-        if (!(flags & DXGI_PRESENT_TEST)) SetFullscreenState(FALSE, NULL);
+        if (!(flags & DXGI_PRESENT_TEST))
+        {
+            SetFullscreenState(FALSE, NULL);
+            if (latency) ReleaseSemaphore(latency, 1, NULL);
+        }
         return DXGI_STATUS_OCCLUDED;
     }
     if (flags & DXGI_PRESENT_TEST) return S_OK;
     if (FAILED(device->removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
 
     AcquireSRWLockExclusive(&lock);
+    if (composition && window && !IsWindow(window)) window = NULL;
     UINT slot = 0;
-    HRESULT hr = StartWorker();
+    hr = StartWorker();
     if (SUCCEEDED(hr)) hr = AcquireRecord(&slot);
     if (SUCCEEDED(hr))
     {
@@ -1704,7 +1916,8 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     }
     if (SUCCEEDED(hr))
     {
-        ++present_count;
+        first_frame = false;
+        statistics.Presented(++present_count, true, interval);
         current = (current + 1) % desc.BufferCount;
         if (release_values[current]) hr = queue->Wait(release_fences[current], release_values[current]);
     }
@@ -1716,6 +1929,12 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::ResizeBuffers(UINT count, UINT widt
         DXGI_FORMAT format, UINT flags)
 {
     AcquireSRWLockExclusive(&lock);
+    HRESULT hr = DxgiCheckResize(desc.SwapEffect, desc.Flags, count, format, flags);
+    if (FAILED(hr))
+    {
+        ReleaseSRWLockExclusive(&lock);
+        return hr;
+    }
     StopWorker();
     for (UINT i = 0; i < desc.BufferCount; ++i)
     {
@@ -1725,21 +1944,26 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::ResizeBuffers(UINT count, UINT widt
             return DXGI_ERROR_INVALID_CALL;
         }
     }
-    HRESULT hr = Native12ResizeFlags(desc.Flags, flags);
-    if (FAILED(hr))
-    {
-        ReleaseSRWLockExclusive(&lock);
-        return hr;
-    }
     DXGI_SWAP_CHAIN_DESC1 requested = desc;
     if (count) requested.BufferCount = count;
     if (format != DXGI_FORMAT_UNKNOWN) requested.Format = format;
     requested.Flags = flags;
+    if (composition && (!width || !height))
+    {
+        ReleaseSRWLockExclusive(&lock);
+        return E_INVALIDARG;
+    }
     RECT client = {};
-    GetClientRect(window, &client);
-    requested.Width = width ? width : max(1, client.right - client.left);
-    requested.Height = height ? height : max(1, client.bottom - client.top);
+    if (!composition) GetClientRect(window, &client);
+    if (!width || !height)
+    {
+        width = client.right > client.left ? client.right - client.left : 8;
+        height = client.bottom > client.top ? client.bottom - client.top : 8;
+    }
+    requested.Width = width;
+    requested.Height = height;
     hr = AllocateBuffers(requested);
+    if (SUCCEEDED(hr)) first_frame = true;
     ReleaseSRWLockExclusive(&lock);
     return hr;
 }
@@ -1751,7 +1975,6 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::create_swapchain(IDXGIFactory *f
     if (!out) return E_INVALIDARG;
     *out = NULL;
     if (!factory || !desc) return E_INVALIDARG;
-    if (!window) return DXGI_ERROR_UNSUPPORTED;
     if (output) FIXME("Restricting presentation to output %p is not supported.\n", output);
     if (this->desc.Type != D3D12_COMMAND_LIST_TYPE_DIRECT) return DXGI_ERROR_INVALID_CALL;
     if (desc->Flags & (DXGI_SWAP_CHAIN_FLAG_NONPREROTATED | DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE
@@ -1759,36 +1982,46 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::create_swapchain(IDXGIFactory *f
             | DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY | DXGI_SWAP_CHAIN_FLAG_FOREGROUND_LAYER
             | DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO | DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO)) return DXGI_ERROR_INVALID_CALL;
 
+    if (!window && (!desc->Width || !desc->Height || (fullscreen_desc && !fullscreen_desc->Windowed)))
+        return DXGI_ERROR_INVALID_CALL;
+
     Native12SwapChain *swapchain = new Native12SwapChain(this, factory, window);
     if (!swapchain) return E_OUTOFMEMORY;
+    swapchain->composition = !window;
     if (fullscreen_desc) swapchain->fullscreen_desc = *fullscreen_desc;
     swapchain->fullscreen_desc.Windowed = TRUE;
-    GetWindowRect(window, &swapchain->windowed_rect);
+    if (window) GetWindowRect(window, &swapchain->windowed_rect);
     DXGI_SWAP_CHAIN_DESC1 requested = *desc;
     RECT client = {};
-    GetClientRect(window, &client);
-    if (fullscreen_desc && !fullscreen_desc->Windowed)
+    if (window) GetClientRect(window, &client);
+    if (window && fullscreen_desc && !fullscreen_desc->Windowed)
     {
         MONITORINFO monitor = {};
         monitor.cbSize = sizeof(monitor);
         if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &monitor)) client = monitor.rcMonitor;
     }
-    if (!requested.Width) requested.Width = client.right - client.left > 0 ? client.right - client.left : 8;
-    if (!requested.Height) requested.Height = client.bottom - client.top > 0 ? client.bottom - client.top : 8;
+    if (!requested.Width || !requested.Height)
+    {
+        requested.Width = client.right > client.left ? client.right - client.left : 8;
+        requested.Height = client.bottom > client.top ? client.bottom - client.top : 8;
+    }
     HRESULT hr = swapchain->AllocateBuffers(requested);
+    swapchain->statistics.Start(true);
+    if (SUCCEEDED(hr) && swapchain->composition)
+        hr = swapchain->EnsureDCompSurface();
     if (SUCCEEDED(hr) && (requested.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
     {
-        swapchain->latency = CreateSemaphoreW(NULL, 1, DXGI_MAX_SWAP_CHAIN_BUFFERS, NULL);
+        swapchain->latency = CreateSemaphoreW(NULL, 1, LONG_MAX, NULL);
         if (!swapchain->latency) hr = HRESULT_FROM_WIN32(GetLastError());
     }
-    if (SUCCEEDED(hr) && fullscreen_desc && !fullscreen_desc->Windowed)
+    if (SUCCEEDED(hr) && window && fullscreen_desc && !fullscreen_desc->Windowed)
         hr = swapchain->SetFullscreenState(TRUE, NULL);
     if (FAILED(hr))
     {
         swapchain->Release();
         return hr;
     }
-    swapchain->RegisterAltEnter();
+    if (window) swapchain->RegisterAltEnter();
     *out = swapchain;
     return S_OK;
 }

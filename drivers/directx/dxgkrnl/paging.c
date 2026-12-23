@@ -469,7 +469,7 @@ DxgkPagingOperationSupported(
  * miniport prepared them for whenever the adapter declares a non-zero paging
  * node.  An operation that names a node explicitly keeps it.
  */
-static ULONG
+ULONG
 DxgkpPagingNode(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ ULONG RequestedNode)
@@ -482,6 +482,49 @@ DxgkpPagingNode(
         return RequestedNode;
     }
     return Adapter->PhysicalAdapterCaps.PagingNodeIndex;
+}
+
+/*
+ * DxgkDdiBuildPagingBuffer may configure the aperture while it builds the
+ * packet, so a map that never reaches the GPU can still be in effect.
+ */
+static VOID
+DxgkpPagingUndoApertureMaps(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_(OperationCount) CONST DXGKRNL_PAGING_OP *Operations,
+    _In_ ULONG OperationCount)
+{
+    DXGKARG_BUILDPAGINGBUFFER BuildArgs;
+    PDXGKRNL_SEGMENT Segments = (PDXGKRNL_SEGMENT)Adapter->Segments;
+    DXGKRNL_PAGING_OP Unmap;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    /* FIXME: an aperture unmap whose packet is not submitted is not mapped again */
+    while (OperationCount != 0)
+    {
+        CONST DXGKRNL_PAGING_OP *Map = &Operations[--OperationCount];
+
+        if (Map->Type != DxgkPagingOpMapAperture)
+            continue;
+        ASSERT(Segments != NULL);
+        ASSERT(Map->DestinationSegmentId >= 1);
+        ASSERT(Map->DestinationSegmentId <= Adapter->SegmentCount);
+        Unmap = *Map;
+        Unmap.Type = DxgkPagingOpUnmapAperture;
+        Unmap.DummyPage = Segments[Map->DestinationSegmentId - 1].DummyPage;
+        RtlZeroMemory(&BuildArgs, sizeof(BuildArgs));
+        DxgkpPagingFillBuildArgs(Adapter, &Unmap, FALSE, &BuildArgs);
+        if (!DxgkAcquireKmdCall(Adapter))
+            return;
+        DxgkEnterSchedulerClass(Adapter);
+        Status = DXGK_CB_FULL(Adapter, DxgkDdiBuildPagingBuffer)(Adapter->MiniportDeviceContext, &BuildArgs);
+        DxgkLeaveSchedulerClass(Adapter);
+        DxgkReleaseKmdCall(Adapter);
+        if (!NT_SUCCESS(Status))
+            DXGKRNL_ERR("DxgkpPagingUndoApertureMaps: segment %lu page 0x%Ix stays mapped, 0x%08lX\n",
+                        Map->DestinationSegmentId, Map->OffsetInPages, Status);
+    }
 }
 
 /*
@@ -509,6 +552,7 @@ DxgkPagingExecuteBatch(
     _In_ UINT LifetimeAllocationReferenceCount,
     _In_ D3DKMT_HANDLE hSignalSyncObject,
     _In_ ULONG64 SignalFenceValue,
+    _In_opt_ PDXGKRNL_DEVICE SignalDevice,
     _Out_opt_ PULONG OutPagingFenceId,
     _Out_opt_ PBOOLEAN OutQueued)
 {
@@ -525,6 +569,7 @@ DxgkPagingExecuteBatch(
     BOOLEAN Grown = FALSE;
     ULONG LastFenceId = 0;
     ULONG OperationIndex;
+    ULONG BuiltOperations = 0;
     ULONG BytesUsed;
     NTSTATUS Status;
 
@@ -551,7 +596,8 @@ DxgkPagingExecuteBatch(
     }
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
-    if (hSignalSyncObject != 0 &&
+    /* A fence of another device is published when the packet retires. */
+    if (hSignalSyncObject != 0 && SignalDevice == NULL &&
         DxgkpPagingMonitoredFenceSignalSupported(Adapter))
     {
         Status =
@@ -708,7 +754,10 @@ DxgkPagingExecuteBatch(
                 MultipassOffset = BuildArgs.MultipassOffset;
                 Complete = NT_SUCCESS(BuildStatus);
                 if (Complete)
+                {
+                    BuiltOperations = OperationIndex + 1;
                     break;
+                }
 
                 if (Cursor == PreviousCursor &&
                     MultipassOffset == PreviousMultipassOffset)
@@ -716,6 +765,7 @@ DxgkPagingExecuteBatch(
                     RetryLarger = TRUE;
                     break;
                 }
+                BuiltOperations = OperationIndex + 1;
             }
 
             if (!RetryLarger && !Complete)
@@ -835,6 +885,8 @@ DxgkPagingExecuteBatch(
             FinalCursor = Cursor;
             break;
         }
+        DxgkpPagingUndoApertureMaps(Adapter, Operations, BuiltOperations);
+        BuiltOperations = 0;
         DxgkFreeDmaBuffer(DmaBuffer);
         DmaBuffer = NULL;
         if (BufferBytes >= DXGKP_PAGING_MAX_BUFFER_BYTES)
@@ -851,6 +903,22 @@ DxgkPagingExecuteBatch(
     BytesUsed = (ULONG)(FinalCursor - (PUCHAR)DmaBuffer->VirtualAddress);
     if (BytesUsed == 0)
     {
+        /* The owner of the fence learns from the missing fence identifier that nothing signals it. */
+        if (SignalDevice != NULL)
+        {
+            Status = STATUS_SUCCESS;
+            goto Cleanup;
+        }
+        /* The value must not pass one that a queued page-table packet still has to signal. */
+        if (hSignalSyncObject != 0)
+        {
+            ASSERT(Adapter->KmdTransactionOwnerThread != PsGetCurrentThread());
+            Status = DxgkPagingWaitForFence(Adapter,
+                                            (ULONG)InterlockedCompareExchange(&Adapter->QueuedPageTableFenceId, 0, 0),
+                                            DXGKP_PAGING_SYNC_TIMEOUT_MS);
+            if (!NT_SUCCESS(Status))
+                goto Cleanup;
+        }
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
         if (DxgkPagingCoreNoWorkSignalRoute(
                 hSignalSyncObject != 0,
@@ -880,6 +948,7 @@ DxgkPagingExecuteBatch(
     TrackArgs.Device = Device;
     TrackArgs.hSignalSyncObject = hSignalSyncObject;
     TrackArgs.SignalFenceValue = SignalFenceValue;
+    TrackArgs.SignalDevice = SignalDevice;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     TrackArgs.SignalSyncObjectReference =
         SignalSyncObjectReference;
@@ -922,6 +991,8 @@ DxgkPagingExecuteBatch(
     Status = STATUS_SUCCESS;
 
 Cleanup:
+    if (!NT_SUCCESS(Status))
+        DxgkpPagingUndoApertureMaps(Adapter, Operations, BuiltOperations);
     if (DmaBuffer != NULL)
         DxgkFreeDmaBuffer(DmaBuffer);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
@@ -1034,6 +1105,7 @@ DxgkPagingExecute(
     NTSTATUS Status;
     NTSTATUS BuildStatus = STATUS_UNSUCCESSFUL;
     BOOLEAN Complete = FALSE;
+    BOOLEAN Built = FALSE;
     BOOLEAN Idle;
 
     PAGED_CODE();
@@ -1067,6 +1139,7 @@ DxgkPagingExecute(
                    0,
                    hSignalSyncObject,
                    SignalFenceValue,
+                   NULL,
                    OutPagingFenceId,
                    &Queued);
     }
@@ -1135,6 +1208,8 @@ DxgkPagingExecute(
         DxgkPagingNoteBuffer((ULONG)Op->Type, DxgkpPagingNode(Adapter, Op->NodeOrdinal), BytesUsed, DmaBuffer->VirtualAddress);
         MultipassOffset = BuildArgs.MultipassOffset;
         Complete = NT_SUCCESS(BuildStatus);
+        if (Complete || BytesUsed != 0 || MultipassOffset != PreviousMultipassOffset)
+            Built = TRUE;
 
         if (BytesUsed == 0)
         {
@@ -1193,6 +1268,8 @@ DxgkPagingExecute(
         /* The miniport described no hardware work, so the operation is
          * already finished; publish the caller's fence synchronously. */
         Status = hSignalSyncObject != 0 ? DxgkSyncObjectGpuRetireSignal(hSignalSyncObject, SignalFenceValue) : STATUS_SUCCESS;
+        if (!NT_SUCCESS(Status))
+            goto Cleanup;
         if (OutPagingFenceId != NULL)
             *OutPagingFenceId = LastFenceId;
         return Status;
@@ -1213,6 +1290,13 @@ DxgkPagingExecute(
     return STATUS_SUCCESS;
 
 Cleanup:
+    ASSERT(!NT_SUCCESS(Status));
+    if (Built && Op->Type == DxgkPagingOpMapAperture)
+    {
+        /* Passes that were already submitted must not map the pages after this */
+        (VOID)DxgkPagingWaitForFence(Adapter, LastFenceId, DXGKP_PAGING_SYNC_TIMEOUT_MS);
+        DxgkpPagingUndoApertureMaps(Adapter, Op, 1);
+    }
     if (DmaBuffer != NULL)
         DxgkFreeDmaBuffer(DmaBuffer);
     if (PendingBuffer != NULL)

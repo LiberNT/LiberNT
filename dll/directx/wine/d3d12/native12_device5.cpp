@@ -16,6 +16,11 @@ HRESULT STDMETHODCALLTYPE Native12Device::SetEventOnMultipleFenceCompletion(ID3D
 {
     if (flags & ~D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY) return E_INVALIDARG;
     if (!count || !fences || !values) return E_INVALIDARG;
+    if (FAILED(removed_reason))
+    {
+        if (event) SetEvent(event);
+        return S_OK;
+    }
     if (!kernel_callbacks.pfnWaitForSynchronizationObjectFromCpuCb) return E_NOTIMPL;
     D3DKMT_HANDLE *handles = static_cast<D3DKMT_HANDLE *>(HeapAlloc(GetProcessHeap(), 0, count * sizeof(*handles)));
     if (!handles) return E_OUTOFMEMORY;
@@ -325,15 +330,13 @@ HRESULT STDMETHODCALLTYPE Native12Device::EnqueueMakeResident(D3D12_RESIDENCY_FL
     return fence->Signal(value);
 }
 
-HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT, D3D12_COMMAND_LIST_TYPE type,
-        D3D12_COMMAND_LIST_FLAGS flags, REFIID iid, void **out)
+HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT node_mask, D3D12_COMMAND_LIST_TYPE type,
+        D3D12_COMMAND_LIST_FLAGS, REFIID iid, void **out)
 {
-    if (!out) return E_INVALIDARG;
-    *out = NULL;
-    if (flags != D3D12_COMMAND_LIST_FLAG_NONE) return E_INVALIDARG;
+    HRESULT check = d3d12_runtime_check_command_list1(&validation, node_mask, type, out);
+    if (check != S_OK) return check;
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
     {
-        if (!EnsureVideo()) return E_INVALIDARG;
         Native12VideoDecodeCommandList *video = new Native12VideoDecodeCommandList(this);
         if (!video) return E_OUTOFMEMORY;
         HRESULT hr = video->Initialize(NULL);
@@ -343,7 +346,6 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT, D3D12_COMMAND
     }
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS)
     {
-        if (!EnsureVideoProcess()) return E_INVALIDARG;
         Native12VideoProcessCommandList *video = new Native12VideoProcessCommandList(this);
         if (!video) return E_OUTOFMEMORY;
         HRESULT hr = video->Initialize(NULL);
@@ -353,7 +355,6 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT, D3D12_COMMAND
     }
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
     {
-        if (!EnsureVideoEncode()) return E_INVALIDARG;
         Native12VideoEncodeCommandList *video = new Native12VideoEncodeCommandList(this);
         if (!video) return E_OUTOFMEMORY;
         HRESULT hr = video->Initialize(NULL);
@@ -448,7 +449,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateLifetimeTracker(ID3D12LifetimeOw
 
 void STDMETHODCALLTYPE Native12Device::RemoveDevice()
 {
-    if (SUCCEEDED(removed_reason)) removed_reason = DXGI_ERROR_DEVICE_REMOVED;
+    d3d12_runtime_remove_device(&validation, DXGI_ERROR_DEVICE_REMOVED);
 }
 
 HRESULT STDMETHODCALLTYPE Native12Device::EnumerateMetaCommands(UINT *count, D3D12_META_COMMAND_DESC *)
@@ -468,23 +469,4 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateMetaCommand(REFGUID, UINT, const
 {
     if (out) *out = NULL;
     return E_INVALIDARG;
-}
-
-HRESULT STDMETHODCALLTYPE Native12Device::CreateStateObject(const D3D12_STATE_OBJECT_DESC *, REFIID, void **out)
-{
-    if (out) *out = NULL;
-    return E_NOTIMPL;
-}
-
-void STDMETHODCALLTYPE Native12Device::GetRaytracingAccelerationStructurePrebuildInfo(
-        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS *,
-        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO *info)
-{
-    if (info) ZeroMemory(info, sizeof(*info));
-}
-
-D3D12_DRIVER_MATCHING_IDENTIFIER_STATUS STDMETHODCALLTYPE Native12Device::CheckDriverMatchingIdentifier(
-        D3D12_SERIALIZED_DATA_TYPE, const D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER *)
-{
-    return D3D12_DRIVER_MATCHING_IDENTIFIER_UNSUPPORTED_TYPE;
 }

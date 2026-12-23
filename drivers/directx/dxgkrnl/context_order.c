@@ -49,6 +49,7 @@ struct _DXGK_CONTEXT_ORDER_OPERATION
      * the work retires, so later work need not wait behind a stream entry. */
     ULONG RetireSignalCount;
     PDXGKRNL_CONTEXT_SYNC_CAPTURE RetireSignals[DXGK_CONTEXT_ORDER_MAX_RETIRE_SIGNALS];
+    DXGK_DEVICE_WORK_ITEM IdleItem;
     DXGK_CONTEXT_ORDER_MARKER Markers[ANYSIZE_ARRAY];
 };
 
@@ -207,39 +208,63 @@ static VOID DxgkpContextOrderReleaseSync(_Inout_ PDXGK_CONTEXT_ORDER_OPERATION O
     if (!NT_SUCCESS(Operation->TerminalStatus) && Capture->EnqueueEvent != NULL &&
         InterlockedCompareExchange(&Capture->Executed, 0, 0) == 0)
         KeSetEvent(Capture->EnqueueEvent, IO_NO_INCREMENT, FALSE);
+    else if (!NT_SUCCESS(Operation->TerminalStatus))
+        DxgkContextSyncAbandonSignal(Capture);
     DxgkContextSyncRelease(Capture);
     ExFreePoolWithTag(Capture, DXGK_CONTEXT_ORDER_OPERATION_TAG);
 }
 
-/* The caller holds the context's admission mutex. The stream lock orders the
- * attachment against retirement, which unlinks the marker under that lock
- * before it reads the attachments. */
-static BOOLEAN DxgkpContextOrderAttachRetireSignal(_Inout_ PDXGKRNL_CONTEXT Context, _In_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture)
+/* The caller holds the admission mutex of every context, and the contexts are
+ * sorted. The stream locks order the attachment against retirement, which
+ * unlinks a marker under its lock before it reads the attachments. */
+static BOOLEAN DxgkpContextOrderAttachRetireSignal(_In_reads_(ContextCount) PDXGKRNL_CONTEXT const *SortedContexts, _In_ ULONG ContextCount, _In_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture)
 {
-    PDXGK_CONTEXT_ORDER_OPERATION Operation;
-    PDXGK_CONTEXT_ORDER_MARKER Marker;
-    BOOLEAN Attached = FALSE;
+    PDXGK_CONTEXT_ORDER_OPERATION Operations[DXGMMS2_CONTEXT_STREAM_MAX_BROADCAST_CONTEXTS];
+    BOOLEAN Eligible = TRUE;
+    ULONG AttachCount = 0;
+    ULONG Index;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&Context->StreamLock, &OldIrql);
-    if (!IsListEmpty(&Context->StreamOperationList))
+    ASSERT(ContextCount != 0);
+    ASSERT(ContextCount <= DXGMMS2_CONTEXT_STREAM_MAX_BROADCAST_CONTEXTS);
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    for (Index = 0; Index < ContextCount; ++Index)
     {
-        /* Only the newest entry qualifies: a wait, signal or completion
-         * after the work must keep its place ahead of this signal. */
-        Marker = CONTAINING_RECORD(Context->StreamOperationList.Blink, DXGK_CONTEXT_ORDER_MARKER, ContextEntry);
-        Operation = Marker->Operation;
-        if (Operation->Type == DXGK_CONTEXT_ORDER_TYPE_WORK &&
-            Operation->Payload != NULL &&
-            Operation->RetireSignalCount < DXGK_CONTEXT_ORDER_MAX_RETIRE_SIGNALS)
-        {
-            Operation->RetireSignals[Operation->RetireSignalCount++] = Capture;
-            /* Retirement owns and frees the capture once this lock drops. */
-            DxgkContextSyncAdmitSignalState(Capture);
-            Attached = TRUE;
-        }
+        ASSERT(Index == 0 || (ULONG_PTR)SortedContexts[Index - 1] < (ULONG_PTR)SortedContexts[Index]);
+        KeAcquireSpinLockAtDpcLevel(&SortedContexts[Index]->StreamLock);
     }
-    KeReleaseSpinLock(&Context->StreamLock, OldIrql);
-    return Attached;
+    for (Index = 0; Index < ContextCount && Eligible; ++Index)
+    {
+        PLIST_ENTRY List = &SortedContexts[Index]->StreamOperationList;
+        PDXGK_CONTEXT_ORDER_OPERATION Operation;
+
+        /* A context with nothing outstanding has reached the signal already. */
+        if (IsListEmpty(List))
+            continue;
+        /* Entries retire in order, so the newest one stands for all before
+         * it. A signal or a completion has no room for an attachment. */
+        Operation = CONTAINING_RECORD(List->Blink, DXGK_CONTEXT_ORDER_MARKER, ContextEntry)->Operation;
+        Eligible = (Operation->Type == DXGK_CONTEXT_ORDER_TYPE_WORK ||
+                    Operation->Type == DXGK_CONTEXT_ORDER_TYPE_WAIT) &&
+                   Operation->Payload != NULL &&
+                   Operation->RetireSignalCount < DXGK_CONTEXT_ORDER_MAX_RETIRE_SIGNALS;
+        if (Eligible)
+            Operations[AttachCount++] = Operation;
+    }
+    Eligible = Eligible && AttachCount != 0;
+    if (Eligible)
+    {
+        /* Retirement owns and frees the capture once these locks drop. */
+        Capture->PendingRetirements = (LONG)AttachCount;
+        Capture->RetirementCancelled = 0;
+        DxgkContextSyncAdmitSignalState(Capture);
+        for (Index = 0; Index < AttachCount; ++Index)
+            Operations[Index]->RetireSignals[Operations[Index]->RetireSignalCount++] = Capture;
+    }
+    for (Index = ContextCount; Index != 0; --Index)
+        KeReleaseSpinLockFromDpcLevel(&SortedContexts[Index - 1]->StreamLock);
+    KeLowerIrql(OldIrql);
+    return Eligible;
 }
 
 /* Matches a stream signal: it follows completed work whatever that work's
@@ -252,12 +277,22 @@ static VOID DxgkpContextOrderRunRetireSignals(_Inout_ PDXGKRNL_CONTEXT Context, 
     for (Index = 0; Index < Operation->RetireSignalCount; ++Index)
     {
         PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture = Operation->RetireSignals[Index];
-        PDXGKRNL_DEVICE WakeDevice = Capture->Device;
+        PDXGKRNL_DEVICE WakeDevice;
+        LONG Pending;
 
         Operation->RetireSignals[Index] = NULL;
-        if (TerminalStatus != STATUS_CANCELLED &&
-            TerminalStatus != STATUS_DEVICE_REMOVED &&
-            InterlockedCompareExchange(&Context->StreamStopping, 0, 0) == 0)
+        if (TerminalStatus == STATUS_CANCELLED ||
+            TerminalStatus == STATUS_DEVICE_REMOVED ||
+            InterlockedCompareExchange(&Context->StreamStopping, 0, 0) != 0)
+        {
+            InterlockedExchange(&Capture->RetirementCancelled, 1);
+        }
+        Pending = InterlockedDecrement(&Capture->PendingRetirements);
+        ASSERT(Pending >= 0);
+        if (Pending != 0)
+            continue;
+        WakeDevice = Capture->Device;
+        if (InterlockedCompareExchange(&Capture->RetirementCancelled, 0, 0) == 0)
         {
             if (WakeDevice != NULL && !DxgkReferenceDevice(WakeDevice))
                 WakeDevice = NULL;
@@ -272,6 +307,10 @@ static VOID DxgkpContextOrderRunRetireSignals(_Inout_ PDXGKRNL_CONTEXT Context, 
                  InterlockedCompareExchange(&Capture->Executed, 0, 0) == 0)
         {
             KeSetEvent(Capture->EnqueueEvent, IO_NO_INCREMENT, FALSE);
+        }
+        else
+        {
+            DxgkContextSyncAbandonSignal(Capture);
         }
         DxgkContextSyncRelease(Capture);
         ExFreePoolWithTag(Capture, DXGK_CONTEXT_ORDER_OPERATION_TAG);
@@ -831,6 +870,9 @@ NTSTATUS DxgkContextOrderAdmitWait(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_C
         return Status;
     }
     QueuedStateClaimed = TRUE;
+    DxgkDeviceWorkCoreInitializeIdleItem(&Operation->IdleItem, &Context->Device->WorkLedger);
+    /* A device that is already stopped has nobody left to wait for its idle state. */
+    (VOID)DxgkDeviceWorkCoreActivate(&Operation->IdleItem);
 
 RetryAdmission:
     Status = Interface.AdmitWait(Interface.AdapterHandle, Context->Mms2ContextStream, &Info, &Sequence);
@@ -882,6 +924,7 @@ RetryAdmission:
     return STATUS_SUCCESS;
 
 Failure:
+    DxgkDeviceWorkCoreComplete(&Operation->IdleItem);
     if (QueuedStateClaimed)
         DxgkContextSyncCancelWaitState(Capture);
     KeReleaseMutex(&Context->StreamAdmissionMutex, FALSE);
@@ -951,18 +994,29 @@ static NTSTATUS DxgkpContextOrderAdmitSignalOnce(_In_reads_(ContextCount) PDXGKR
         StreamHandles[ContextIndex] = Contexts[ContextIndex]->Mms2ContextStream;
         Sequences[ContextIndex] = 0;
     }
-    /* A signal directly behind unretired work of its only context does not
-     * need a stream entry. Queued there, it would hold every later packet of
-     * the context until that work retired, one GPU job in flight at a time. */
-    if (ContextCount == 1 &&
-        (SignalFlags & DXGK_CONTEXT_SYNC_SIGNAL_AT_SUBMISSION) == 0 &&
-        DxgkpContextOrderAttachRetireSignal(Contexts[0], Capture))
+    Status = DxgkContextSyncAdmitFenceValues(Capture);
+    if (!NT_SUCCESS(Status))
+    {
+        /* The failure of a device raises its fences to their last value; a signal behind it has nothing left to do. */
+        if (InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE &&
+            DxgkDeviceMemoryAvailable(Device))
+        {
+            Status = STATUS_SUCCESS;
+        }
+        goto Failure;
+    }
+    /* A signal directly behind unretired work of its contexts does not need
+     * a stream entry. Queued there, it would hold every later packet of each
+     * context until all of that work retired, one GPU job in flight at a time. */
+    if ((SignalFlags & DXGK_CONTEXT_SYNC_SIGNAL_AT_SUBMISSION) == 0 &&
+        DxgkpContextOrderAttachRetireSignal(SortedContexts, ContextCount, Capture))
     {
         Operation->Payload = NULL;
         while (LockedCount != 0)
             KeReleaseMutex(&SortedContexts[--LockedCount]->StreamAdmissionMutex, FALSE);
         /* The work may already be complete and only awaiting its drain. */
-        DxgkContextOrderScheduleReferenced(Contexts[0]);
+        for (ContextIndex = 0; ContextIndex < ContextCount; ++ContextIndex)
+            DxgkContextOrderScheduleReferenced(Contexts[ContextIndex]);
         DxgkpContextOrderFreeUnpublishedOperation(Operation);
         return STATUS_SUCCESS;
     }
@@ -1615,6 +1669,8 @@ DxgkContextOrderRetire(
         DxgPresentTraceContextEnd(Operation->TraceStream, Context->NodeOrdinal,
                                  Operation->Type == DXGK_CONTEXT_ORDER_TYPE_WAIT ? 1 : 2);
     Marker->Context = NULL;
+    /* The context reference below keeps the ledger's device. */
+    DxgkDeviceWorkCoreComplete(&Operation->IdleItem);
     if (!NT_SUCCESS(Retirement->TerminalStatus) && NT_SUCCESS(Operation->TerminalStatus))
         Operation->TerminalStatus = Retirement->TerminalStatus;
     if (Operation->RetireCallback != NULL)

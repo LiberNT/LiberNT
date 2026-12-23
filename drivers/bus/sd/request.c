@@ -687,16 +687,20 @@ SdBusAdma2AddressReachable(
 
 static ULONG
 SdBusAdma2BoundaryCapacity(
+    _In_ PFDO_EXTENSION FdoExtension,
     _In_ ULONG PhysicalAddress)
 {
     ULONG Offset = PhysicalAddress & (SDHCI_ADMA2_MAX_LENGTH - 1);
+    ULONG Capacity = SDHCI_ADMA2_MAX_LENGTH - Offset;
 
-    if (Offset == 0)
+    if (FdoExtension->Adma2NoZeroLengthDescriptor && Capacity == SDHCI_ADMA2_MAX_LENGTH)
     {
-        return SDHCI_ADMA2_MAX_LENGTH;
+        Capacity = SDHCI_ADMA2_MAX_LENGTH - sizeof(ULONG);
     }
 
-    return SDHCI_ADMA2_MAX_LENGTH - Offset;
+    ASSERT(Capacity > 0);
+    ASSERT(Capacity <= SDHCI_ADMA2_MAX_LENGTH);
+    return Capacity;
 }
 
 static ULONG
@@ -728,7 +732,7 @@ SdBusBuildAdma2TableForPhysicalBuffer(
             return 0;
         }
 
-        BoundaryCap = SdBusAdma2BoundaryCapacity((ULONG)PhysAddr);
+        BoundaryCap = SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr);
         SegLen = Remaining;
         if (SegLen > BoundaryCap)
         {
@@ -823,7 +827,7 @@ SdBusBuildAdma2Table(
         while (PageIndex < PageCount &&
                ChunkLen < Remaining &&
                ChunkLen < SDHCI_ADMA2_MAX_LENGTH &&
-               ChunkLen < SdBusAdma2BoundaryCapacity((ULONG)PhysAddr))
+               ChunkLen < SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr))
         {
             if (PfnArray[PageIndex] != PfnArray[PageIndex - 1] + 1)
             {
@@ -843,7 +847,7 @@ SdBusBuildAdma2Table(
             ULONG SegLen;
             ULONG BoundaryCap;
 
-            BoundaryCap = SdBusAdma2BoundaryCapacity((ULONG)PhysAddr);
+            BoundaryCap = SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr);
             SegLen = ChunkLen;
             if (SegLen > BoundaryCap)
             {
@@ -1006,9 +1010,9 @@ SdBusBuildAdma2TableFromDmaMapping(
             {
                 SegLen = Remaining;
             }
-            if (SegLen > SdBusAdma2BoundaryCapacity((ULONG)PhysAddr64))
+            if (SegLen > SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr64))
             {
-                SegLen = SdBusAdma2BoundaryCapacity((ULONG)PhysAddr64);
+                SegLen = SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr64);
             }
             if (SegLen > SDHCI_ADMA2_MAX_LENGTH)
             {
@@ -1228,12 +1232,35 @@ SdBusSendSdhciCommand(
     /* Build ADMA2 descriptor table for this transfer */
     if (TransferPath == SdTransferPathAdma2)
     {
-        Adma2DescCount = SdBusBuildAdma2Table(FdoExtension,
-                                              Mdl,
-                                              DataLength,
-                                              &Adma2BuildStatus);
+        if (FdoExtension->UseDmaMappingForAdma2 && FdoExtension->Adma2TableFromAdapter)
+        {
+            NTSTATUS MapStatus;
 
-        if (Adma2DescCount == 0 &&
+            MapStatus = SdBusBuildAdma2TableFromDmaMapping(FdoExtension,
+                                                           Mdl,
+                                                           DataLength,
+                                                           WriteToDevice,
+                                                           &Adma2DescCount,
+                                                           &ActiveScatterGatherList,
+                                                           &Adma2BuildStatus);
+            ASSERT(NT_SUCCESS(MapStatus) == (ActiveScatterGatherList != NULL));
+            if (!NT_SUCCESS(MapStatus))
+            {
+                DPRINT1("SdBusSendSdhciCommand: ADMA2 mapping of %lu bytes failed (0x%08lx), using SDMA or PIO\n",
+                        DataLength,
+                        MapStatus);
+            }
+        }
+        else
+        {
+            Adma2DescCount = SdBusBuildAdma2Table(FdoExtension,
+                                                  Mdl,
+                                                  DataLength,
+                                                  &Adma2BuildStatus);
+        }
+
+        if (Adma2DescCount == 0 && ActiveScatterGatherList == NULL &&
+            !FdoExtension->Adma2TableFromAdapter &&
             Adma2BuildStatus == SdAdma2BuildAddressTooHigh)
         {
             if (FdoExtension->DmaBuffer != NULL &&
@@ -1285,7 +1312,8 @@ SdBusSendSdhciCommand(
                 DPRINT1("SdBusSendSdhciCommand: ADMA2 descriptor table too small "
                         "for %lu bytes, falling back\n", DataLength);
             }
-            else if (Adma2BuildStatus == SdAdma2BuildMapFailed)
+            else if (Adma2BuildStatus == SdAdma2BuildMapFailed &&
+                     !FdoExtension->Adma2TableFromAdapter)
             {
                 DPRINT1("SdBusSendSdhciCommand: ADMA2 DMA mapping unavailable, "
                         "disabling ADMA2 for this controller\n");
@@ -1327,7 +1355,7 @@ SdBusSendSdhciCommand(
         }
     }
 
-    if (TransferPath == SdTransferPathAdma2)
+    if (TransferPath == SdTransferPathAdma2 && ActiveScatterGatherList == NULL)
     {
         /* Direct ADMA reaches the caller's pages. This is a no-op on coherent
          * machines and mandatory cache maintenance on non-coherent ARM/ARM64. */

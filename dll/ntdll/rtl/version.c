@@ -339,3 +339,15 @@ RtlConvertDeviceFamilyInfoToString(
 }
 
 /* EOF */
+
+NTSTATUS
+NTAPI
+RtlQueryElevationFlags(
+    _Out_ PULONG Flags)
+{
+    if (Flags == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    *Flags = ((SharedUserData->SharedDataFlags >> 1) & 7) | 8;
+    return STATUS_SUCCESS;
+}

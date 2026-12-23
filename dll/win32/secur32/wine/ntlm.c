@@ -108,7 +108,7 @@ SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleW(
     PNtlmCredentials ntlm_cred = NULL;
     LPWSTR domain = NULL, user = NULL, password = NULL;
     PSEC_WINNT_AUTH_IDENTITY_W auth_data = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SEC_WINNT_AUTH_IDENTITY_W ex_view;
 #endif
 
@@ -134,7 +134,7 @@ SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleW(
         case SECPKG_CRED_OUTBOUND:
         case SECPKG_CRED_BOTH:
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 auth_data = SECUR32_identityView(pAuthData, &ex_view);
 #else
                 auth_data = pAuthData;
@@ -259,7 +259,7 @@ static SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleA(
     
     PSEC_WINNT_AUTH_IDENTITY_W pAuthDataW = NULL;
     PSEC_WINNT_AUTH_IDENTITY_A identity  = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SEC_WINNT_AUTH_IDENTITY_W ex_view;
 #endif
 
@@ -280,7 +280,7 @@ static SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleA(
     
     if(pAuthData != NULL)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         identity = SECUR32_identityView(pAuthData, &ex_view);
 
         if(identity->Flags & SEC_WINNT_AUTH_IDENTITY_ANSI)
@@ -562,6 +562,48 @@ static SECURITY_STATUS ntlm_InitSessionSecurity(PNegoHelper helper)
     return SEC_E_OK;
 }
 
+static SECURITY_STATUS ntlm_HashChannelBindings(PSecBufferDesc pInput, BYTE *hash)
+{
+    const SEC_CHANNEL_BINDINGS *bindings = NULL;
+    const BYTE *base;
+    MD5_CTX ctx;
+    ULONG i, size = 0;
+
+    memset(hash, 0, 16);
+    for (i = 0; i < pInput->cBuffers; i++)
+    {
+        if ((pInput->pBuffers[i].BufferType & ~SECBUFFER_ATTRMASK) == SECBUFFER_CHANNEL_BINDINGS)
+        {
+            bindings = pInput->pBuffers[i].pvBuffer;
+            size = pInput->pBuffers[i].cbBuffer;
+            break;
+        }
+    }
+    if (!bindings)
+        return SEC_E_OK;
+    base = (const BYTE *)bindings;
+    if (size < sizeof(*bindings) ||
+        bindings->dwInitiatorOffset > size || bindings->cbInitiatorLength > size - bindings->dwInitiatorOffset ||
+        bindings->dwAcceptorOffset > size || bindings->cbAcceptorLength > size - bindings->dwAcceptorOffset ||
+        bindings->dwApplicationDataOffset > size ||
+        bindings->cbApplicationDataLength > size - bindings->dwApplicationDataOffset)
+    {
+        return SEC_E_INVALID_TOKEN;
+    }
+    MD5Init(&ctx);
+    MD5Update(&ctx, (const BYTE *)&bindings->dwInitiatorAddrType, sizeof(ULONG));
+    MD5Update(&ctx, (const BYTE *)&bindings->cbInitiatorLength, sizeof(ULONG));
+    MD5Update(&ctx, base + bindings->dwInitiatorOffset, bindings->cbInitiatorLength);
+    MD5Update(&ctx, (const BYTE *)&bindings->dwAcceptorAddrType, sizeof(ULONG));
+    MD5Update(&ctx, (const BYTE *)&bindings->cbAcceptorLength, sizeof(ULONG));
+    MD5Update(&ctx, base + bindings->dwAcceptorOffset, bindings->cbAcceptorLength);
+    MD5Update(&ctx, (const BYTE *)&bindings->cbApplicationDataLength, sizeof(ULONG));
+    MD5Update(&ctx, base + bindings->dwApplicationDataOffset, bindings->cbApplicationDataLength);
+    MD5Final(&ctx);
+    memcpy(hash, ctx.digest, 16);
+    return SEC_E_OK;
+}
+
 /***********************************************************************
  *              InitializeSecurityContextW
  */
@@ -594,7 +636,6 @@ SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextW(
     if(phContext == NULL)
     {
         TRACE("First time in ISC()\n");
-        /* TODO: send the hash of SECBUFFER_CHANNEL_BINDINGS from pInput as MsvAvChannelBindings */
 
         if(!phCredential)
         {
@@ -707,6 +748,9 @@ SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextW(
             ret = SEC_E_INVALID_TOKEN;
             goto isc_end;
         }
+
+        if((ret = ntlm_HashChannelBindings(pInput, helper->channel_bindings)) != SEC_E_OK)
+            goto isc_end;
 
         if((ret = NtlmBuildAuthenticate(helper, pInput->pBuffers[input_token_idx].pvBuffer,
                         pInput->pBuffers[input_token_idx].cbBuffer, bin, NTLM_MAX_BUF,

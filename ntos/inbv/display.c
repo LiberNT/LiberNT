@@ -9,6 +9,7 @@
 #include <ntimage.h>
 #include "inbvp.h"
 #include "inbvgop.h"
+#include <libernt/drivers/bootvid/framebuf.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -28,6 +29,16 @@ static BOOLEAN InbvResetDisplayPending = FALSE;
 
 /* What a display driver asked us to call when it takes the display away */
 static INBV_RESET_DISPLAY_PARAMETERS InbvResetDisplayCallback = NULL;
+
+/* What puts the display driver's own picture back after a stop took the display from it */
+static PINBV_RESTORE_DISPLAY_ROUTINE InbvRestoreDisplayRoutine = NULL;
+
+/* The display was taken from whoever had it, and nobody has asked them to put their picture back yet */
+static LONG InbvDriverDisplayTaken = FALSE;
+
+/* How much of the physical screen the display write routine shows, from its top left corner; 0 is all of it */
+static ULONG InbvShownWidth = 0;
+static ULONG InbvShownHeight = 0;
 
 /* What somebody asked to look at every string before it is drawn */
 static INBV_DISPLAY_STRING_FILTER InbvDisplayFilter = NULL;
@@ -54,6 +65,10 @@ static LOADER_PARAMETER_FRAMEBUFFER_TRANSFORM InbvGopTransform;
 static BOOLEAN InbvGopTransformValid = FALSE;
 static LOADER_PARAMETER_BGRT InbvBgrtInfo;
 static BOOLEAN InbvBgrtInfoValid = FALSE;
+static ULONG InbvGopPciSegment;
+static ULONG InbvGopPciBus;
+static ULONG InbvGopPciAddress;
+static BOOLEAN InbvGopPciLocationValid = FALSE;
 
 /* The resource kind a bitmap is filed under, as a PE files it */
 #define INBV_RESOURCE_TYPE_BITMAP 2
@@ -115,6 +130,73 @@ InbvFindResource(
     return (PUCHAR)Data;
 }
 
+CODE_SEG("INIT")
+static
+VOID
+InbvCaptureGopPciLocation(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    PCONFIGURATION_COMPONENT_DATA Entry = NULL;
+    PCM_PARTIAL_RESOURCE_LIST List;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    PCM_FRAMEBUF_DEVICE_DATA Data;
+    ULONG Length;
+    ULONG DataOffset;
+
+    ASSERT(!InbvGopPciLocationValid);
+
+    if (LoaderBlock->ConfigurationRoot == NULL) return;
+
+    while (TRUE)
+    {
+        Entry = KeFindConfigurationNextEntry(LoaderBlock->ConfigurationRoot,
+                                             ControllerClass,
+                                             DisplayController,
+                                             NULL,
+                                             &Entry);
+        if (Entry == NULL) return;
+        if (Entry->ComponentEntry.Flags & (Output | ConsoleOut)) break;
+    }
+
+    List = Entry->ConfigurationData;
+    Length = Entry->ComponentEntry.ConfigurationDataLength;
+    if (List == NULL ||
+        Length < FIELD_OFFSET(CM_PARTIAL_RESOURCE_LIST, PartialDescriptors) ||
+        List->Count == 0 ||
+        List->Count > (Length - FIELD_OFFSET(CM_PARTIAL_RESOURCE_LIST, PartialDescriptors)) /
+                          sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR))
+    {
+        return;
+    }
+
+    Descriptor = &List->PartialDescriptors[List->Count - 1];
+    DataOffset = (ULONG)((PUCHAR)(Descriptor + 1) - (PUCHAR)List);
+    ASSERT(DataOffset <= Length);
+    if (Descriptor->Type != CmResourceTypeDeviceSpecific ||
+        Descriptor->u.DeviceSpecificData.DataSize < RTL_SIZEOF_THROUGH_FIELD(CM_FRAMEBUF_DEVICE_DATA, PciFunction) ||
+        Length - DataOffset < RTL_SIZEOF_THROUGH_FIELD(CM_FRAMEBUF_DEVICE_DATA, PciFunction))
+    {
+        return;
+    }
+
+    Data = (PCM_FRAMEBUF_DEVICE_DATA)(Descriptor + 1);
+    if (Data->Version != 1 ||
+        Data->Revision < 6 ||
+        !Data->PciLocationValid ||
+        Data->PciSegment > 0xFFFF ||
+        Data->PciBus > 0xFF ||
+        Data->PciDevice > 31 ||
+        Data->PciFunction > 7)
+    {
+        return;
+    }
+
+    InbvGopPciSegment = Data->PciSegment;
+    InbvGopPciBus = Data->PciBus;
+    InbvGopPciAddress = (Data->PciDevice << 16) | Data->PciFunction;
+    InbvGopPciLocationValid = TRUE;
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 CODE_SEG("INIT")
@@ -156,6 +238,9 @@ InbvDriverInitialize(
             InbvBgrtInfoValid = TRUE;
         }
     }
+
+    if (LoaderBlock != NULL && InbvGopFrameBufferValid)
+        InbvCaptureGopPciLocation(LoaderBlock);
 
     for (Attempt = 0; Attempt <= Count; Attempt++)
     {
@@ -284,6 +369,9 @@ InbvAcquireDisplayOwnership(VOID)
     INBV_RESET_DISPLAY_PARAMETERS Callback = InbvResetDisplayCallback;
     VID_DISPLAY_INFO DisplayInfo;
 
+    if (InbvDisplayState == INBV_DISPLAY_STATE_LOST && !KeBugCheckActive)
+        InterlockedExchange(&InbvDriverDisplayTaken, TRUE);
+
     if (Callback != NULL && !KeBugCheckActive)
     {
         if (VidQueryDisplayInfo(&DisplayInfo))
@@ -296,18 +384,24 @@ InbvAcquireDisplayOwnership(VOID)
     InbvSetDisplayOwnership(TRUE);
 }
 
+/* The boot screen is finished and kept for whoever puts it up next */
+static
+VOID
+InbvFinishBootScreen(VOID)
+{
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return;
+
+    InbvGopLogoStop();
+    InbvGopClearStatus();
+    InbvGopCaptureScreen();
+}
+
 VOID
 NTAPI
 InbvNotifyDisplayOwnershipLost(
     _In_ INBV_RESET_DISPLAY_PARAMETERS Callback)
 {
-    /* The boot screen is finished and kept for whoever puts it up next */
-    if (KeGetCurrentIrql() == PASSIVE_LEVEL)
-    {
-        InbvGopLogoStop();
-        InbvGopClearStatus();
-        InbvGopCaptureScreen();
-    }
+    InbvFinishBootScreen();
 
     InbvAcquireLock();
 
@@ -317,11 +411,59 @@ InbvNotifyDisplayOwnershipLost(
     InbvReleaseLock();
 }
 
+/* Says how to take the display back. The boot screen keeps it only while nobody took it. */
+VOID
+NTAPI
+InbvSetResetDisplayRoutine(
+    _In_ INBV_RESET_DISPLAY_PARAMETERS Callback)
+{
+    BOOLEAN DisplayOwned;
+
+    ASSERT(Callback != NULL);
+
+    InbvFinishBootScreen();
+
+    InbvAcquireLock();
+
+    InbvResetDisplayCallback = Callback;
+    DisplayOwned = InbvCheckDisplayOwnership();
+    if (DisplayOwned) InbvSetDisplayOwnership(TRUE);
+    ASSERT(InbvCheckDisplayOwnership() == DisplayOwned);
+
+    InbvReleaseLock();
+}
+
+VOID
+NTAPI
+InbvSetRestoreDisplayRoutine(
+    _In_opt_ PINBV_RESTORE_DISPLAY_ROUTINE Routine)
+{
+    InterlockedExchangePointer((PVOID volatile *)&InbvRestoreDisplayRoutine, (PVOID)Routine);
+}
+
+/* The machine runs again after a stop: a driver that lost its display to the stop is asked to put its picture back */
+VOID
+NTAPI
+InbvRestoreDriverDisplay(VOID)
+{
+    PINBV_RESTORE_DISPLAY_ROUTINE Routine;
+
+    /* A crash keeps the display, and so does a stop that was not given it back */
+    if (KeBugCheckActive || InbvCheckDisplayOwnership()) return;
+
+    if (InterlockedExchange(&InbvDriverDisplayTaken, FALSE) == FALSE) return;
+
+    Routine = (PINBV_RESTORE_DISPLAY_ROUTINE)ReadPointerAcquire((PVOID volatile *)&InbvRestoreDisplayRoutine);
+    if (Routine != NULL) Routine();
+}
+
 VOID
 NTAPI
 InbvNotifyDisplayOwnershipChange(
     _In_ BOOLEAN DisplayOwned)
 {
+    if (!DisplayOwned) InbvFinishBootScreen();
+
     InbvAcquireLock();
     InbvSetDisplayOwnership(DisplayOwned);
     InbvReleaseLock();
@@ -399,8 +541,24 @@ InbvQueryDisplayInfo(
     _Out_ PVID_DISPLAY_INFO DisplayInfo)
 {
     if (!InbvBootDriverInstalled) return FALSE;
+    if (!VidQueryDisplayInfo(DisplayInfo)) return FALSE;
 
-    return VidQueryDisplayInfo(DisplayInfo);
+    /* TODO: a turned screen keeps its whole size, so an output smaller than it cuts text off */
+    if (InbvGopTransformValid && InbvGopTransform.Rotation != LoaderFramebufferRotationIdentity) return TRUE;
+
+    if (InbvShownWidth != 0 && InbvShownWidth < DisplayInfo->PhysicalWidth)
+    {
+        DisplayInfo->Width = (ULONG)((ULONGLONG)DisplayInfo->Width * InbvShownWidth / DisplayInfo->PhysicalWidth);
+        DisplayInfo->PhysicalWidth = InbvShownWidth;
+    }
+
+    if (InbvShownHeight != 0 && InbvShownHeight < DisplayInfo->PhysicalHeight)
+    {
+        DisplayInfo->Height = (ULONG)((ULONGLONG)DisplayInfo->Height * InbvShownHeight / DisplayInfo->PhysicalHeight);
+        DisplayInfo->PhysicalHeight = InbvShownHeight;
+    }
+
+    return TRUE;
 }
 
 /* Narrows the font so more of a line fits across the screen */
@@ -621,6 +779,21 @@ InbvGetGopFrameBufferInfo(
     return TRUE;
 }
 
+BOOLEAN
+NTAPI
+InbvGetGopPciLocation(
+    _Out_ PULONG Segment,
+    _Out_ PULONG BusNumber,
+    _Out_ PULONG Address)
+{
+    if (Segment == NULL || BusNumber == NULL || Address == NULL || !InbvGopPciLocationValid) return FALSE;
+
+    *Segment = InbvGopPciSegment;
+    *BusNumber = InbvGopPciBus;
+    *Address = InbvGopPciAddress;
+    return TRUE;
+}
+
 /* How logical display coordinates sit on that framebuffer, if it is turned */
 BOOLEAN
 NTAPI
@@ -661,6 +834,43 @@ InbvQueryBgrtInfo(
     return TRUE;
 }
 
+static
+NTSTATUS
+InbvStartMemoryDisplay(
+    _In_opt_ PINBV_VIRTUAL_FRAME_BUFFER VirtualFrameBuffer)
+{
+    static LONG Started;
+    LONG WasStarted;
+    NTSTATUS Status;
+
+    if (VirtualFrameBuffer == NULL || InbvGopFrameBufferValid) return STATUS_NOT_IMPLEMENTED;
+    if (VirtualFrameBuffer->Buffer == NULL) return STATUS_INVALID_PARAMETER;
+    if (VirtualFrameBuffer->Size < VID_MEMORY_DISPLAY_SIZE) return STATUS_BUFFER_TOO_SMALL;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    WasStarted = InterlockedCompareExchange(&Started, 1, 0);
+    ASSERT((WasStarted == 0) || (WasStarted == 1));
+    if (WasStarted != 0) return STATUS_ALREADY_INITIALIZED;
+
+    Status = VidSetVirtualFrameBuffer(VirtualFrameBuffer->Buffer);
+    if (!NT_SUCCESS(Status))
+    {
+        WasStarted = InterlockedExchange(&Started, 0);
+        ASSERT(WasStarted == 1);
+        return Status;
+    }
+
+    InbvAcquireLock();
+    ASSERT(!InbvBootDriverInstalled);
+    ASSERT(InbvDisplayState == INBV_DISPLAY_STATE_LOST);
+    InbvBootDriverInstalled = TRUE;
+    InbvDisplayStringEnabled = TRUE;
+    InbvReleaseLock();
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 InbvSetVirtualFrameBuffer(
@@ -670,7 +880,7 @@ InbvSetVirtualFrameBuffer(
     PVOID Buffer = NULL;
     NTSTATUS Status;
 
-    if (!InbvBootDriverInstalled) return STATUS_DEVICE_NOT_READY;
+    if (!InbvBootDriverInstalled) return InbvStartMemoryDisplay(VirtualFrameBuffer);
 
     if (VirtualFrameBuffer != NULL)
     {
@@ -694,14 +904,23 @@ InbvSetVirtualFrameBuffer(
 NTSTATUS
 NTAPI
 InbvSetDisplayWriteRoutine(
-    _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine)
+    _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine,
+    _In_ ULONG ShownWidth,
+    _In_ ULONG ShownHeight)
 {
     NTSTATUS Status;
+
+    ASSERT((Routine != NULL) || (ShownWidth == 0 && ShownHeight == 0));
 
     if (!InbvBootDriverInstalled) return STATUS_DEVICE_NOT_READY;
 
     InbvAcquireLock();
     Status = VidSetDisplayWriteRoutine(Routine);
+    if (NT_SUCCESS(Status))
+    {
+        InbvShownWidth = ShownWidth;
+        InbvShownHeight = ShownHeight;
+    }
     InbvReleaseLock();
 
     return Status;
@@ -770,7 +989,7 @@ NtDisplayString(
 
     Oem.Length = 0;
     Oem.MaximumLength = 0;
-    Oem.Buffer = ExAllocatePoolZero(PagedPool, Length, INBV_TAG);
+    Oem.Buffer = ExAllocatePoolZero(NonPagedPool, Length, INBV_TAG);
 
     if (Oem.Buffer == NULL)
     {

@@ -1076,6 +1076,7 @@ public:
         MOVE(pt.x, pt.y);
         LEFT_UP();
         WaitFor([] { RECT rc; GetWindowRect(s_hwnd2, &rc); return rc.right == s_rcWorkArea.left + 30; }, INTERVAL);
+        WaitFor([this] { return !m_fMoving; }, LONG_INTERVAL);
 
         GetWindowRect(s_hwnd2, &rc2);
         GetWorkArea(&rcWork);
@@ -1112,6 +1113,7 @@ public:
         MOVE(pt.x, pt.y);
         LEFT_UP();
         WaitFor([] { RECT rc; GetWindowRect(s_hwnd2, &rc); return rc.left == s_rcWorkArea.right - 30; }, LONG_INTERVAL);
+        WaitFor([this] { return !m_fMoving; }, LONG_INTERVAL);
 
         GetWindowRect(s_hwnd2, &rc);
         GetWorkArea(&rcWork);

@@ -546,3 +546,17 @@ QuerySecurityAccessMask(
     /* TODO: PROCESS_TRUST_LABEL and ACCESS_FILTER information have no documented right and add none */
     *DesiredAccess = Access;
 }
+
+BOOL
+WINAPI
+IsValidRelativeSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescriptor,
+                                  ULONG SecurityDescriptorLength,
+                                  SECURITY_INFORMATION RequiredInformation)
+{
+    if (!RtlValidRelativeSecurityDescriptor(SecurityDescriptor, SecurityDescriptorLength, RequiredInformation))
+    {
+        SetLastError(ERROR_INVALID_SECURITY_DESCR);
+        return FALSE;
+    }
+    return TRUE;
+}

@@ -3,6 +3,7 @@ spec2def(credui.dll credui.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     credui_main.c
+    cmdline.c
     ${CMAKE_CURRENT_BINARY_DIR}/credui_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/credui.def)
 

@@ -27,9 +27,38 @@ static void Check(bool Condition, const char *Message)
     }
 }
 
+enum class ListWrite { None, Initial, Continuation };
+static ListWrite FailListWrite;
+
+static bool MatchesListWrite(PUCHAR Data, ULONG Length)
+{
+    bool FirstEntry = true;
+    while (Length >= sizeof(AttributeListEx))
+    {
+        AttributeListEx Entry;
+        std::memcpy(&Entry, Data, sizeof(Entry));
+        if ((FirstEntry && Entry.Type != TypeStandardInformation) ||
+            Entry.RecordLength < sizeof(Entry) || Entry.RecordLength > Length)
+            return false;
+        FirstEntry = false;
+        if (Entry.Type == TypeData &&
+            ((FailListWrite == ListWrite::Initial && Entry.FirstVCN == 0) ||
+             (FailListWrite == ListWrite::Continuation && Entry.FirstVCN != 0)))
+            return true;
+        Data += Entry.RecordLength;
+        Length -= Entry.RecordLength;
+    }
+    return false;
+}
+
 extern "C" NTFS_WRITE_VOLUME_ROUTINE __real_NtfsWriteVolumeContext;
 extern "C" NTSTATUS __wrap_NtfsWriteVolumeContext(void *Context, ULONG Sector, ULONGLONG Position, ULONG Length, PUCHAR Data)
 {
+    if (FailListWrite != ListWrite::None && MatchesListWrite(Data, Length))
+    {
+        FailListWrite = ListWrite::None;
+        return STATUS_INVALID_DEVICE_STATE;
+    }
     if (Inject && ++Writes == FailAt)
         return STATUS_INVALID_DEVICE_STATE;
     return __real_NtfsWriteVolumeContext(Context, Sector, Position, Length, Data);
@@ -108,8 +137,54 @@ static void CheckIndex(PWSTR Path, PCWSTR Name, ULONG Characters, ULONG Size)
     NtfsFileRecordDestroy(Parent);
 }
 
+static void CheckFragmentedRollback(const char *Image, ListWrite Failure)
+{
+    WCHAR Path[] = L"\\rollback.bin";
+    Mount(Image);
+    PNtfsFileRecord File = Lookup(Path);
+    PAttribute Data = NtfsFileRecordGetAttribute(File, TypeData, nullptr);
+    Check(Data != nullptr, "initial data");
+    bool NonResident = Data->IsNonResident;
+    ULONGLONG Allocation = NonResident ? Data->NonResident.AllocatedSize : 0;
+    FailListWrite = Failure;
+    NTSTATUS Status = NtfsFileRecordSetFileAllocationSize(File, TypeData, nullptr, 22 * 1024 * 1024);
+    Check(FailListWrite == ListWrite::None && Status == STATUS_INVALID_DEVICE_STATE, "fail selected list write");
+    NtfsFileRecordDestroy(File);
+    Unmount();
+
+    Mount(Image);
+    File = Lookup(Path);
+    Data = NtfsFileRecordGetAttribute(File, TypeData, nullptr);
+    Check(Data && Data->IsNonResident == NonResident, "original data representation after reopening");
+    if (NonResident)
+        Check(Data->NonResident.AllocatedSize == Allocation, "original allocation after reopening");
+    UCHAR Contents[8] = {};
+    ULONG Length = sizeof(Contents);
+    Check(NT_SUCCESS(NtfsFileRecordCopyData(File, TypeData, nullptr, Contents, &Length, 0)) &&
+          Length == 4 && !std::memcmp(Contents, "seed", 4), "original file contents after reopening");
+    if (Failure == ListWrite::Initial)
+    {
+        PAttribute List = NtfsFileRecordGetAttribute(File, TypeAttributeList, nullptr);
+        Check(List && !List->IsNonResident, "reopen partially promoted list");
+    }
+    Check(NT_SUCCESS(NtfsFileRecordSetFileAllocationSize(File, TypeData, nullptr, 22 * 1024 * 1024)),
+          "retry fragmented allocation");
+    NtfsFileRecordDestroy(File);
+    Unmount();
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !std::strcmp(argv[1], "--fragmented"))
+    {
+        CheckFragmentedRollback(argv[2], ListWrite::Continuation);
+        return 0;
+    }
+    if (argc == 3 && !std::strcmp(argv[1], "--fragmented-initial"))
+    {
+        CheckFragmentedRollback(argv[2], ListWrite::Initial);
+        return 0;
+    }
     Check(argc == 2, "expected a disposable NTFS image");
     WCHAR Root[] = L"\\", Dir[] = L"\\dir";
     for (ULONG Failure = 1; ; ++Failure)

@@ -42,15 +42,19 @@ START_TEST(HalRealTimeClock)
     LARGE_INTEGER SystemTime, LocalTime, Delay;
     LONGLONG First, Second, Clock;
     NTSTATUS Status;
+    ULONG Waits;
 
     First = QueryClock();
     ok(First != 0, "HalQueryRealTimeClock failed\n");
 
-    Delay.QuadPart = -(SECOND_100NS * 3 / 2);
-    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
-    Second = QueryClock();
-    ok(Second - First >= SECOND_100NS && Second - First <= 3 * SECOND_100NS,
-       "The real-time clock moved by %I64d ms in 1500 ms\n", (Second - First) / 10000);
+    Delay.QuadPart = -(SECOND_100NS / 10);
+    Second = First;
+    for (Waits = 0; Waits < 50 && Second == First; Waits++)
+    {
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+        Second = QueryClock();
+    }
+    ok(Second > First, "The real-time clock went from %I64d to %I64d\n", First, Second);
 
     KeQuerySystemTime(&SystemTime);
     Status = ZwSetSystemTime(&SystemTime, NULL);

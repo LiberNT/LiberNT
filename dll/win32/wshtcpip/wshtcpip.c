@@ -224,6 +224,10 @@ GetTdiTypeId(
                 *TdiId = AO_OPTION_MCASTTTL;
                 return;
 
+             case IP_MULTICAST_LOOP:
+                *TdiId = AO_OPTION_MCASTLOOP;
+                return;
+
              case IP_ADD_MEMBERSHIP:
                 *TdiId = AO_OPTION_ADD_MCAST;
                 return;
@@ -420,14 +424,16 @@ WSHGetSocketInformation(
     OUT LPINT OptionLength)
 {
     PSOCKET_CONTEXT Context = HelperDllSocketContext;
-    if (Level == IPPROTO_IP && (OptionName == IP_MULTICAST_IF || OptionName == IP_MULTICAST_TTL))
+    if (Level == IPPROTO_IP &&
+        (OptionName == IP_MULTICAST_IF || OptionName == IP_MULTICAST_TTL || OptionName == IP_MULTICAST_LOOP))
     {
         if (Context->SocketType != SOCK_DGRAM && Context->SocketType != SOCK_RAW)
             return WSAENOPROTOOPT;
         if (!OptionLength || !OptionValue || *OptionLength < sizeof(ULONG))
             return WSAEFAULT;
         memcpy(OptionValue, OptionName == IP_MULTICAST_IF ? &Context->MulticastInterface :
-                                                         &Context->MulticastTTL, sizeof(ULONG));
+                            OptionName == IP_MULTICAST_TTL ? &Context->MulticastTTL : &Context->MulticastLoop,
+               sizeof(ULONG));
         *OptionLength = sizeof(ULONG);
         return NO_ERROR;
     }
@@ -1045,6 +1051,8 @@ static HANDLE ConnectionRequestHandle(PTCP_REQUEST_SET_INFORMATION_EX Info, HAND
     return TdiAddressObjectHandle;
 }
 
+static INT SubmitConnectionRequest(PSOCKET_CONTEXT Context, HANDLE TdiAddressObjectHandle, HANDLE TdiConnectionObjectHandle, ULONG TdiId, PVOID Buffer, ULONG BufferSize);
+
 INT
 EXPORT
 WSHIoctl(
@@ -1092,6 +1100,37 @@ WSHIoctl(
                                         OutputBuffer,
                                         OutputBufferLength,
                                         NumberOfBytesReturned);
+    }
+    else if (IoControlCode == SIO_TCP_INITIAL_RTO)
+    {
+        TCP_INITIAL_RTO_PARAMETERS Params;
+        ULONG InitialRto;
+        USHORT Attempts = 0;
+
+        *NumberOfBytesReturned = 0;
+        *NeedsCompletion = FALSE;
+        if (Context->SocketType != SOCK_STREAM || (Context->Protocol && Context->Protocol != IPPROTO_TCP))
+            return WSAEOPNOTSUPP;
+        if (InputBufferLength < sizeof(Params) ||
+            !ReadProcessMemory(GetCurrentProcess(), InputBuffer, &Params, sizeof(Params), NULL))
+            return WSAEFAULT;
+
+        if (Params.Rtt == TCP_INITIAL_RTO_UNSPECIFIED_RTT)
+            Params.Rtt = TCP_INITIAL_RTO_DEFAULT_RTT;
+        if (Params.MaxSynRetransmissions == TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS)
+            Attempts = 1;
+        else if (Params.MaxSynRetransmissions != TCP_INITIAL_RTO_UNSPECIFIED_MAX_SYN_RETRANSMISSIONS &&
+                 Params.MaxSynRetransmissions != TCP_INITIAL_RTO_DEFAULT_MAX_SYN_RETRANSMISSIONS)
+            Attempts = Params.MaxSynRetransmissions + 1;
+
+        InitialRto = MAKELONG(Params.Rtt, Attempts);
+        res = SubmitConnectionRequest(Context, TdiAddressObjectHandle, NULL, TCP_SOCKET_INITIAL_RTO, &InitialRto, sizeof(InitialRto));
+        if (res == NO_ERROR)
+        {
+            *NeedsCompletion = Overlapped != NULL;
+            SetLastError(NO_ERROR);
+        }
+        return res;
     }
     else if (IoControlCode == SIO_KEEPALIVE_VALS || IoControlCode == SIO_UDP_CONNRESET)
     {
@@ -1579,6 +1618,7 @@ WSHOpenSocket2(
     Context->Flags         = Flags;
     Context->SocketState   = SocketStateCreated;
     Context->MulticastTTL  = 1;
+    Context->MulticastLoop = TRUE;
     Context->Ttl           = 128;
     Context->V6Only        = TRUE;
     Context->KeepAliveTime     = 7200 * 1000;
@@ -1805,6 +1845,18 @@ WSHSetSocketInformation(
                     memcpy(&MulticastValue, OptionValue, min(OptionLength, (INT)sizeof(ULONG)));
                     if (MulticastValue > 255)
                         return WSAEINVAL;
+                    OptionValue = (PCHAR)&MulticastValue;
+                    OptionLength = sizeof(ULONG);
+                    break;
+
+                case IP_MULTICAST_LOOP:
+                    if (Context->SocketType != SOCK_DGRAM && Context->SocketType != SOCK_RAW)
+                        return WSAENOPROTOOPT;
+                    if (!OptionValue || OptionLength < 1)
+                        return WSAEFAULT;
+                    MulticastValue = 0;
+                    memcpy(&MulticastValue, OptionValue, min(OptionLength, (INT)sizeof(ULONG)));
+                    MulticastValue = (MulticastValue != 0);
                     OptionValue = (PCHAR)&MulticastValue;
                     OptionLength = sizeof(ULONG);
                     break;
@@ -2039,6 +2091,8 @@ WSHSetSocketInformation(
             memcpy(&Context->MulticastInterface, OptionValue, sizeof(ULONG));
         if (Level == IPPROTO_IP && OptionName == IP_MULTICAST_TTL)
             memcpy(&Context->MulticastTTL, OptionValue, sizeof(ULONG));
+        if (Level == IPPROTO_IP && OptionName == IP_MULTICAST_LOOP)
+            memcpy(&Context->MulticastLoop, OptionValue, sizeof(ULONG));
         if (Level == IPPROTO_IP && OptionName == IP_UNICAST_IF)
             Context->UnicastInterface = ntohl(InterfaceIndex);
         if (Level == IPPROTO_UDP && OptionName == UDP_NOCHECKSUM)
@@ -2071,6 +2125,8 @@ WSHSetSocketInformation(
         memcpy(&Context->MulticastInterface, OptionValue, sizeof(ULONG));
     if (!Status && Level == IPPROTO_IP && OptionName == IP_MULTICAST_TTL)
         memcpy(&Context->MulticastTTL, OptionValue, sizeof(ULONG));
+    if (!Status && Level == IPPROTO_IP && OptionName == IP_MULTICAST_LOOP)
+        memcpy(&Context->MulticastLoop, OptionValue, sizeof(ULONG));
     if (!Status && Level == IPPROTO_IP && OptionName == IP_UNICAST_IF)
         Context->UnicastInterface = ntohl(InterfaceIndex);
     if (!Status && Level == IPPROTO_UDP && OptionName == UDP_NOCHECKSUM)

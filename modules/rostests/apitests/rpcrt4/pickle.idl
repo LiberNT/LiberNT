@@ -1,0 +1,38 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Types serialized with the MIDL type pickling stubs
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+[
+    uuid(6a5f4d6e-2b1e-4c34-9e7a-6a3c8d9b1f20),
+    version(1.0),
+    pointer_default(unique)
+]
+interface TypePickle
+{
+    typedef [encode, decode] struct _PICKLE_SIMPLE
+    {
+        long Number;
+        short Small;
+        char Byte;
+        hyper Big;
+    } PICKLE_SIMPLE;
+
+    typedef [encode, decode] struct _PICKLE_POINTERS
+    {
+        long Count;
+        [size_is(Count)] long *Values;
+        [string] wchar_t *Name;
+        [unique] PICKLE_SIMPLE *Inner;
+    } PICKLE_POINTERS;
+
+    typedef [encode, decode] struct _PICKLE_CONFORMANT
+    {
+        long Count;
+        [size_is(Count)] short Items[];
+    } PICKLE_CONFORMANT;
+
+    void PickleUnused(void);
+}

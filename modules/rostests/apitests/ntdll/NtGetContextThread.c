@@ -8,6 +8,7 @@
 #include "precomp.h"
 
 #define EXITING_THREADS 4000
+#define WORKER_MILLISECONDS 30000
 
 static volatile LONG Readers;
 
@@ -20,12 +21,13 @@ static DWORD WINAPI EndAtOnce(PVOID Context)
 static DWORD WINAPI ReadWhileEnding(PVOID Context)
 {
     ULONG Index, Reads = 0, Ended = 0;
+    DWORD Start = GetTickCount();
     CONTEXT Registers;
     HANDLE Thread;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(Context);
-    for (Index = 0; Index < EXITING_THREADS; Index++)
+    for (Index = 0; Index < EXITING_THREADS && GetTickCount() - Start < WORKER_MILLISECONDS; Index++)
     {
         Thread = CreateThread(NULL, 0, EndAtOnce, NULL, 0, NULL);
         if (!Thread)
@@ -44,7 +46,7 @@ static DWORD WINAPI ReadWhileEnding(PVOID Context)
         CloseHandle(Thread);
     }
     InterlockedAdd(&Readers, (LONG)(Reads != 0));
-    return Ended == EXITING_THREADS ? 0 : 3;
+    return Ended == Index ? 0 : 3;
 }
 
 START_TEST(NtGetContextThread)

@@ -120,7 +120,11 @@ E1000InitializeRxQueue(
     }
 
     /* Program hardware registers for this queue */
-    if (QueueIndex == 0)
+    if (QueueIndex == 0 && Adapter->IsIgc)
+    {
+        RxQueue->Tail = RxQueue->Count - 1;
+    }
+    else if (QueueIndex == 0)
     {
         ULONG RctlValue;
 
@@ -200,6 +204,11 @@ E1000AllocateRxBuffers(
             {
                 i--;
                 RxBuffer = &RxQueue->Buffers[i];
+                if (RxBuffer->Mdl != NULL)
+                {
+                    NdisFreeMdl(RxBuffer->Mdl);
+                    RxBuffer->Mdl = NULL;
+                }
                 NdisMFreeSharedMemory(
                     Adapter->MiniportAdapterHandle,
                     E1000_RX_BUFFER_SIZE,
@@ -215,6 +224,13 @@ E1000AllocateRxBuffers(
         RxBuffer->PhysicalAddress = BufferPa;
         RxBuffer->BufferLength = E1000_RX_BUFFER_SIZE;
         RxBuffer->Flags = 0;
+
+        /* Persistent MDL over this buffer, length-adjusted per indication */
+        RxBuffer->Mdl = NdisAllocateMdl(
+            Adapter->MiniportAdapterHandle,
+            BufferVa,
+            E1000_RX_BUFFER_SIZE
+            );
 
         /* Setup descriptor to point to this buffer */
         RxDesc->Address = BufferPa.QuadPart;
@@ -286,6 +302,12 @@ E1000FreeRxQueue(
                 NdisFreeNetBufferList(RxBuffer->NetBufferList);
                 RxBuffer->NetBufferList = NULL;
             }
+
+            if (RxBuffer->Mdl != NULL)
+            {
+                NdisFreeMdl(RxBuffer->Mdl);
+                RxBuffer->Mdl = NULL;
+            }
         }
 
         NdisFreeMemory(RxQueue->Buffers, sizeof(E1000_RX_BUFFER) * RxQueue->Count, 0);
@@ -342,6 +364,12 @@ E1000IndicateReceive(
     ULONG PacketsReceived = 0;
     ULONG WorkDone = 0;
     NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO ChecksumInfo;
+    volatile E1000_ADV_RECEIVE_DESCRIPTOR *AdvDesc;
+    ULONG StatusError;
+    BOOLEAN Failed;
+    BOOLEAN EndOfPacket;
+    UCHAR ChecksumStatus;
+    UCHAR ChecksumErrors;
 
     /* Ensure budget is at least 1 */
     if (Budget == 0)
@@ -371,33 +399,55 @@ E1000IndicateReceive(
     {
         RxDesc = &RxQueue->Descriptors[Head];
 
-        /* Check if descriptor is done (DD bit set) */
-        if (!(RxDesc->Status & E1000_RXDESC_STAT_DD))
+        if (Adapter->IsIgc)
         {
-            break;  /* No more completed descriptors */
+            AdvDesc = (volatile E1000_ADV_RECEIVE_DESCRIPTOR *)RxDesc;
+            StatusError = AdvDesc->StatusError;
+            if (!(StatusError & E1000_ADV_RXD_STAT_DD))
+                break;
+            KeMemoryBarrier();
+            PacketLength = AdvDesc->Length;
+            Failed = (StatusError & E1000_ADV_RXD_ERR_RXE) != 0;
+            EndOfPacket = (StatusError & E1000_ADV_RXD_STAT_EOP) != 0;
+            /* TODO: report the I225/I226 advanced write-back checksum results */
+            ChecksumStatus = 0;
+            ChecksumErrors = 0;
+        }
+        else
+        {
+            /* Check if descriptor is done (DD bit set) */
+            if (!(RxDesc->Status & E1000_RXDESC_STAT_DD))
+            {
+                break;  /* No more completed descriptors */
+            }
+
+            /*
+             * Read barrier after checking DD status.
+             * Ensures we read packet data only after confirming DD is set.
+             */
+            KeMemoryBarrier();
+
+            PacketLength = RxDesc->Length;
+            Failed = RxDesc->Errors != 0;
+            EndOfPacket = (RxDesc->Status & E1000_RXDESC_STAT_EOP) != 0;
+            ChecksumStatus = RxDesc->Status;
+            ChecksumErrors = RxDesc->Errors;
         }
 
-        /*
-         * Read barrier after checking DD status.
-         * Ensures we read packet data only after confirming DD is set.
-         */
-        KeMemoryBarrier();
-
         RxBuffer = &RxQueue->Buffers[Head];
-        PacketLength = RxDesc->Length;
 
         /* Count this as work done regardless of success/failure */
         WorkDone++;
 
         /* Check for errors */
-        if (RxDesc->Errors != 0)
+        if (Failed)
         {
             RxQueue->ReceiveErrors++;
             goto NextDescriptor;
         }
 
         /* Check for end-of-packet (we don't support multi-descriptor packets) */
-        if (!(RxDesc->Status & E1000_RXDESC_STAT_EOP))
+        if (!EndOfPacket)
         {
             RxQueue->ReceiveErrors++;
             goto NextDescriptor;
@@ -410,18 +460,14 @@ E1000IndicateReceive(
             goto NextDescriptor;
         }
 
-        /* Allocate an NBL for this packet */
-        Mdl = NdisAllocateMdl(
-                Adapter->MiniportAdapterHandle,
-                RxBuffer->VirtualAddress,
-                PacketLength
-                );
-
+        /* Adjust the buffer's persistent MDL for this packet */
+        Mdl = RxBuffer->Mdl;
         if (Mdl == NULL)
         {
             RxQueue->DroppedPackets++;
             goto NextDescriptor;
         }
+        NdisAdjustMdlLength(Mdl, PacketLength);
 
         Nbl = NdisAllocateNetBufferAndNetBufferList(
                 Adapter->RxNblPool,
@@ -434,7 +480,6 @@ E1000IndicateReceive(
 
         if (Nbl == NULL)
         {
-            NdisFreeMdl(Mdl);
             RxQueue->DroppedPackets++;
             goto NextDescriptor;
         }
@@ -446,10 +491,10 @@ E1000IndicateReceive(
         /* Set checksum offload status */
         ChecksumInfo.Value = 0;
 
-        if (RxDesc->Status & E1000_RXDESC_STAT_IPCS)
+        if (ChecksumStatus & E1000_RXDESC_STAT_IPCS)
         {
             /* IP checksum was calculated */
-            if (RxDesc->Errors & E1000_RXDESC_ERR_IPE)
+            if (ChecksumErrors & E1000_RXDESC_ERR_IPE)
             {
                 ChecksumInfo.Receive.IpChecksumFailed = 1;
             }
@@ -459,10 +504,10 @@ E1000IndicateReceive(
             }
         }
 
-        if (RxDesc->Status & E1000_RXDESC_STAT_TCPCS)
+        if (ChecksumStatus & E1000_RXDESC_STAT_TCPCS)
         {
             /* TCP/UDP checksum was calculated */
-            if (RxDesc->Errors & E1000_RXDESC_ERR_TCPE)
+            if (ChecksumErrors & E1000_RXDESC_ERR_TCPE)
             {
                 ChecksumInfo.Receive.TcpChecksumFailed = 1;
             }
@@ -494,9 +539,20 @@ E1000IndicateReceive(
 
 NextDescriptor:
         /* Clear descriptor status for reuse */
-        RxDesc->Status = 0;
-        RxDesc->Errors = 0;
-        RxDesc->Length = 0;
+        if (Adapter->IsIgc)
+        {
+            AdvDesc = (volatile E1000_ADV_RECEIVE_DESCRIPTOR *)RxDesc;
+            AdvDesc->Address = RxBuffer->PhysicalAddress.QuadPart;
+            AdvDesc->StatusError = 0;
+            AdvDesc->Length = 0;
+            AdvDesc->Vlan = 0;
+        }
+        else
+        {
+            RxDesc->Status = 0;
+            RxDesc->Errors = 0;
+            RxDesc->Length = 0;
+        }
 
         /* Advance head */
         Head = (Head + 1) % RxQueue->Count;
@@ -552,11 +608,8 @@ E1000ReturnNetBufferLists(
     PE1000_RX_QUEUE RxQueue = &Adapter->RxQueues[0];  /* Primary queue */
     PNET_BUFFER_LIST CurrentNbl;
     PNET_BUFFER_LIST NextNbl;
-    PNET_BUFFER Nb;
-    PMDL Mdl;
     ULONG RefillCount = 0;
     ULONG Tail;
-    BOOLEAN UpdateRdt = FALSE;
 
     UNREFERENCED_PARAMETER(ReturnFlags);
 
@@ -569,19 +622,7 @@ E1000ReturnNetBufferLists(
     {
         NextNbl = NET_BUFFER_LIST_NEXT_NBL(CurrentNbl);
 
-        /* Get the NET_BUFFER and its MDL */
-        Nb = NET_BUFFER_LIST_FIRST_NB(CurrentNbl);
-        if (Nb != NULL)
-        {
-            Mdl = NET_BUFFER_FIRST_MDL(Nb);
-            if (Mdl != NULL)
-            {
-                /* The MDL was allocated by us, free it */
-                NdisFreeMdl(Mdl);
-            }
-        }
-
-        /* Free the NBL */
+        /* Queue teardown frees the persistent RX buffer MDL. */
         NdisFreeNetBufferList(CurrentNbl);
 
         /* Find the corresponding RX buffer and mark it available */
@@ -613,27 +654,21 @@ E1000ReturnNetBufferLists(
          */
         if (RxQueue->CleanedCount >= E1000_RX_BUFFER_WRITE)
         {
-            UpdateRdt = TRUE;
+            /*
+             * Memory barrier before RDT write.
+             * Ensures all descriptor updates are visible before telling
+             * hardware about new buffers.
+             */
+            KeMemoryBarrier();
+
+            E1000_WRITE_REG(Adapter, E1000_REG_RDT, Tail);
+
+            /* Reset cleaned count after RDT update */
+            RxQueue->CleanedCount = 0;
         }
     }
 
     NdisReleaseSpinLock(&RxQueue->Lock);
-
-    /* Update RDT outside the lock to minimize lock hold time */
-    if (UpdateRdt)
-    {
-        /*
-         * Memory barrier before RDT write.
-         * Ensures all descriptor updates are visible before telling
-         * hardware about new buffers.
-         */
-        KeMemoryBarrier();
-
-        E1000_WRITE_REG(Adapter, E1000_REG_RDT, Tail);
-
-        /* Reset cleaned count after RDT update */
-        InterlockedExchange((LONG*)&RxQueue->CleanedCount, 0);
-    }
 }
 
 

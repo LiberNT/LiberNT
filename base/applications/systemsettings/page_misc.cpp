@@ -6,6 +6,7 @@
  */
 
 #include "settings.h"
+#include "contraststyle.h"
 #include <mmsystem.h>
 #include <setupapi.h>
 #include <devguid.h>
@@ -233,6 +234,50 @@ AddAccessFlag(PageBuilder &page, UINT title, UINT detail, LPCWSTR icon, UINT get
 }
 
 static void
+AddAccessTimeout(PageBuilder &page)
+{
+    ACCESSTIMEOUT timeout = { sizeof(timeout) };
+    bool supported = page.Indexing || SystemParametersInfoW(SPI_GETACCESSTIMEOUT, sizeof(timeout), &timeout, 0);
+    std::vector<DWORD> periods;
+    std::vector<std::wstring> options;
+    int selected = 0;
+
+    periods.push_back(0);
+    options.push_back(Str(IDS_OFF));
+    for (DWORD minutes = 5; minutes <= 30; minutes += 5)
+    {
+        periods.push_back(minutes * 60000);
+        options.push_back(Format(IDS_MINUTES, minutes));
+        if ((timeout.dwFlags & ATF_TIMEOUTON) && timeout.iTimeOutMSec == periods.back())
+            selected = (int)periods.size() - 1;
+    }
+    if ((timeout.dwFlags & ATF_TIMEOUTON) && !selected)
+    {
+        selected = (int)periods.size();
+        periods.push_back(timeout.iTimeOutMSec);
+        options.push_back(Format(IDS_ACCESS_TIMEOUT_MS, timeout.iTimeOutMSec));
+    }
+
+    page.Choice(Str(IDS_ACCESS_TIMEOUT), std::wstring(), NULL, options, selected,
+                [periods](int index)
+                {
+                    ACCESSTIMEOUT current = { sizeof(current) };
+
+                    if (index < 0 || (size_t)index >= periods.size() ||
+                        !SystemParametersInfoW(SPI_GETACCESSTIMEOUT, sizeof(current), &current, 0))
+                        return;
+                    if (index == 0)
+                        current.dwFlags &= ~ATF_TIMEOUTON;
+                    else
+                    {
+                        current.dwFlags |= ATF_TIMEOUTON;
+                        current.iTimeOutMSec = periods[index];
+                    }
+                    SetAccess(SPI_SETACCESSTIMEOUT, current);
+                }).Enabled = supported;
+}
+
+static void
 AddStickyKeys(PageBuilder &page)
 {
     STICKYKEYS sticky = page.Indexing ? STICKYKEYS() : GetAccess<STICKYKEYS>(SPI_GETSTICKYKEYS);
@@ -325,7 +370,9 @@ AddMouseKeys(PageBuilder &page)
 }
 
 #define APPEARANCE_SCHEMES_KEY L"Control Panel\\Appearance\\New Schemes"
+#define SYSTEM_COLORS_KEY L"Control Panel\\Colors"
 #define LIBERNT_SETTINGS_KEY L"Software\\LiberNT\\Settings"
+#define CONTRAST_PALETTE_KEY LIBERNT_SETTINGS_KEY L"\\ContrastPalette"
 #define THEME_MANAGER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager"
 
 static const UINT ContrastSchemes[] = { 4, 5, 6, 7 };
@@ -345,14 +392,232 @@ ContrastSchemeName(UINT scheme)
     return ReadString(HKEY_CURRENT_USER, Printf(APPEARANCE_SCHEMES_KEY L"\\%u", scheme).c_str(), L"LegacyName");
 }
 
-static void
+static BOOL
 SetHighContrast(DWORD flags, LPCWSTR scheme)
 {
     HIGHCONTRASTW contrast = { sizeof(contrast) };
 
     contrast.dwFlags = flags;
     contrast.lpszDefaultScheme = (LPWSTR)scheme;
-    SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(contrast), &contrast, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    return SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(contrast), &contrast, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+
+static bool
+MissingRegistryEntry(LONG status)
+{
+    return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
+}
+
+static bool
+CopyRegistryValue(HKEY source, HKEY destination, LPCWSTR name)
+{
+    DWORD type, size = 0;
+    LONG status = source ? RegQueryValueExW(source, name, NULL, &type, NULL, &size) : ERROR_FILE_NOT_FOUND;
+
+    if (MissingRegistryEntry(status))
+    {
+        status = RegDeleteValueW(destination, name);
+        return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND;
+    }
+    if (status != ERROR_SUCCESS)
+        return false;
+
+    BYTE *data = (BYTE *)HeapAlloc(GetProcessHeap(), 0, size ? size : 1);
+    if (!data)
+        return false;
+    status = RegQueryValueExW(source, name, NULL, &type, data, &size);
+    if (status == ERROR_SUCCESS)
+        status = RegSetValueExW(destination, name, 0, type, data, size);
+    HeapFree(GetProcessHeap(), 0, data);
+    return status == ERROR_SUCCESS;
+}
+
+static bool
+SaveContrastPalette(BOOL themed)
+{
+    HKEY colorsKey = NULL, paletteKey;
+    COLORREF live[_countof(SystemColorNames)];
+    LONG status = RegDeleteKeyW(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY);
+
+    if (status != ERROR_SUCCESS && !MissingRegistryEntry(status))
+        return false;
+    status = RegOpenKeyExW(HKEY_CURRENT_USER, SYSTEM_COLORS_KEY, 0, KEY_QUERY_VALUE, &colorsKey);
+    if (status != ERROR_SUCCESS && !MissingRegistryEntry(status))
+        return false;
+    status = RegCreateKeyExW(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL,
+                             &paletteKey, NULL);
+    if (status == ERROR_SUCCESS)
+    {
+        if (themed)
+        {
+            HKEY themeKey;
+            status = RegOpenKeyExW(HKEY_CURRENT_USER, THEME_MANAGER_KEY, 0, KEY_QUERY_VALUE, &themeKey);
+            if (status == ERROR_SUCCESS)
+            {
+                const LPCWSTR names[] = { L"DllName", L"ColorName", L"SizeName" };
+                for (LPCWSTR name : names)
+                {
+                    if (!CopyRegistryValue(themeKey, paletteKey, name))
+                        status = ERROR_WRITE_FAULT;
+                }
+                RegCloseKey(themeKey);
+            }
+        }
+        for (UINT i = 0; i < _countof(SystemColorNames); i++)
+        {
+            live[i] = GetSysColor(i);
+            if (status != ERROR_SUCCESS || !CopyRegistryValue(colorsKey, paletteKey, SystemColorNames[i]))
+            {
+                status = ERROR_WRITE_FAULT;
+                break;
+            }
+        }
+        DWORD active = themed;
+        if (status == ERROR_SUCCESS)
+            status = RegSetValueExW(paletteKey, L"Themed", 0, REG_DWORD, (const BYTE *)&active, sizeof(active));
+        if (status == ERROR_SUCCESS)
+            status = RegSetValueExW(paletteKey, L"LiveColors", 0, REG_BINARY, (const BYTE *)live, sizeof(live));
+        RegCloseKey(paletteKey);
+    }
+    if (colorsKey)
+        RegCloseKey(colorsKey);
+    return status == ERROR_SUCCESS;
+}
+
+static int
+ExpandContrastStylePath(const wchar_t *input, wchar_t *output, size_t output_cap, void *ctx)
+{
+    DWORD count;
+
+    UNREFERENCED_PARAMETER(ctx);
+    count = ExpandEnvironmentStringsW(input, output, (DWORD)output_cap);
+    return count > 0 && count <= output_cap;
+}
+
+static int
+ApplyContrastVisualStyle(const wchar_t *style, const wchar_t *color, const wchar_t *size, void *ctx)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    return SUCCEEDED(SetSystemVisualStyle(style, color, size, 0));
+}
+
+static bool
+RestoreContrastVisualStyle(const std::wstring &style, const std::wstring &color, const std::wstring &size)
+{
+    WCHAR windows[MAX_PATH];
+    std::wstring fallback;
+
+    if (GetWindowsDirectoryW(windows, _countof(windows)))
+        fallback = std::wstring(windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles";
+    return ContrastRestoreVisualStyleCore(style.c_str(), color.c_str(), size.c_str(),
+                                          fallback.empty() ? NULL : fallback.c_str(),
+                                          ExpandContrastStylePath, ApplyContrastVisualStyle, NULL) != 0;
+}
+
+static bool
+SetContrastRestorePending(bool pending)
+{
+    HKEY key;
+    DWORD value = 1;
+    LONG status = RegOpenKeyExW(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, 0, KEY_SET_VALUE, &key);
+
+    if (status != ERROR_SUCCESS)
+        return MissingRegistryEntry(status);
+    if (pending)
+        status = RegSetValueExW(key, L"RestorePending", 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+    else
+        status = RegDeleteValueW(key, L"RestorePending");
+    RegCloseKey(key);
+    return status == ERROR_SUCCESS || (!pending && status == ERROR_FILE_NOT_FOUND);
+}
+
+static bool
+SaveClassicPalette()
+{
+    HKEY key;
+    COLORREF live[_countof(SystemColorNames)];
+    LONG status = RegOpenKeyExW(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, 0, KEY_SET_VALUE, &key);
+
+    if (status != ERROR_SUCCESS)
+        return false;
+    for (UINT i = 0; i < _countof(live); i++)
+        live[i] = GetSysColor(i);
+    status = RegSetValueExW(key, L"ClassicColors", 0, REG_BINARY, (const BYTE *)live, sizeof(live));
+    RegCloseKey(key);
+    return status == ERROR_SUCCESS;
+}
+
+static bool
+RestoreContrastPalette()
+{
+    HKEY paletteKey, colorsKey;
+    COLORREF live[_countof(SystemColorNames)], classic[_countof(SystemColorNames)];
+    INT elements[_countof(SystemColorNames)];
+    DWORD size = sizeof(live);
+    LONG status = RegOpenKeyExW(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, 0, KEY_QUERY_VALUE, &paletteKey);
+
+    if (MissingRegistryEntry(status))
+    {
+        return RestoreContrastVisualStyle(
+            ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyle"),
+            ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleColor"),
+            ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleSize"));
+    }
+    if (status != ERROR_SUCCESS)
+        return false;
+
+    status = RegGetValueW(paletteKey, NULL, L"LiveColors", RRF_RT_REG_BINARY, NULL, live, &size);
+    if (status != ERROR_SUCCESS || size != sizeof(live))
+    {
+        RegCloseKey(paletteKey);
+        return false;
+    }
+    for (UINT i = 0; i < _countof(elements); i++)
+        elements[i] = (INT)i;
+
+    size = sizeof(classic);
+    status = RegGetValueW(paletteKey, NULL, L"ClassicColors", RRF_RT_REG_BINARY, NULL, classic, &size);
+    if (!MissingRegistryEntry(status) &&
+        (status != ERROR_SUCCESS || size != sizeof(classic) || !SetSysColors(_countof(elements), elements, classic)))
+    {
+        RegCloseKey(paletteKey);
+        return false;
+    }
+
+    if (ReadDword(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"Themed", TRUE))
+    {
+        if (!RestoreContrastVisualStyle(
+                ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"DllName"),
+                ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"ColorName"),
+                ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"SizeName")))
+        {
+            RegCloseKey(paletteKey);
+            return false;
+        }
+    }
+    else if (ReadString(HKEY_CURRENT_USER, THEME_MANAGER_KEY, L"ThemeActive") == L"1")
+    {
+        if (FAILED(SetSystemVisualStyle(NULL, NULL, NULL, 0)))
+        {
+            RegCloseKey(paletteKey);
+            return false;
+        }
+    }
+    status = RegCreateKeyExW(HKEY_CURRENT_USER, SYSTEM_COLORS_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &colorsKey, NULL);
+    if (status == ERROR_SUCCESS)
+    {
+        for (UINT i = 0; i < _countof(elements); i++)
+        {
+            if (!CopyRegistryValue(paletteKey, colorsKey, SystemColorNames[i]))
+                status = ERROR_WRITE_FAULT;
+        }
+        RegCloseKey(colorsKey);
+    }
+    RegCloseKey(paletteKey);
+    if (!SetSysColors(_countof(elements), elements, live) || status != ERROR_SUCCESS)
+        return false;
+    SetContrastRestorePending(false);
+    return RegDeleteKeyW(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY) == ERROR_SUCCESS;
 }
 
 static void
@@ -372,33 +637,27 @@ ApplyContrastScheme(int index)
 
     if (index < 0)
     {
-        std::wstring style, color, size;
-        WCHAR windows[MAX_PATH];
-
-        if (!on)
+        if (on && (!SetContrastRestorePending(true) ||
+                   !SetHighContrast(contrast.dwFlags & ~HCF_HIGHCONTRASTON, NULL)))
             return;
-        SetHighContrast(contrast.dwFlags & ~HCF_HIGHCONTRASTON, NULL);
-        style = ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyle");
-        color = ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleColor");
-        size = ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleSize");
-        if (style.empty() && GetWindowsDirectoryW(windows, _countof(windows)))
-            style = std::wstring(windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles";
-        SetSystemVisualStyle(style.c_str(), color.c_str(), size.c_str(), 0);
+        if (on || ReadDword(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"RestorePending", 0))
+            RestoreContrastPalette();
         return;
     }
 
     if (!on)
     {
-        if (ReadString(HKEY_CURRENT_USER, THEME_MANAGER_KEY, L"ThemeActive") == L"1")
+        if (ReadDword(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"RestorePending", 0) && !RestoreContrastPalette())
+            return;
+        BOOL themed = ReadString(HKEY_CURRENT_USER, THEME_MANAGER_KEY, L"ThemeActive") == L"1";
+        if (!SaveContrastPalette(themed) || !SetContrastRestorePending(true))
+            return;
+
+        if (themed && SUCCEEDED(SetSystemVisualStyle(NULL, NULL, NULL, 0)) && !SaveClassicPalette())
         {
-            WriteString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyle",
-                        ReadString(HKEY_CURRENT_USER, THEME_MANAGER_KEY, L"DllName"));
-            WriteString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleColor",
-                        ReadString(HKEY_CURRENT_USER, THEME_MANAGER_KEY, L"ColorName"));
-            WriteString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleSize",
-                        ReadString(HKEY_CURRENT_USER, THEME_MANAGER_KEY, L"SizeName"));
+            RestoreContrastPalette();
+            return;
         }
-        SetSystemVisualStyle(NULL, NULL, NULL, 0);
     }
 
     key = Printf(APPEARANCE_SCHEMES_KEY L"\\%u\\Sizes\\0", ContrastSchemes[index]);
@@ -408,12 +667,15 @@ ApplyContrastScheme(int index)
 
         elements[i] = (INT)i;
         colors[i] = value & 0x00FFFFFF;
-        WriteString(HKEY_CURRENT_USER, L"Control Panel\\Colors", SystemColorNames[i],
+        WriteString(HKEY_CURRENT_USER, SYSTEM_COLORS_KEY, SystemColorNames[i],
                     Printf(L"%u %u %u", GetRValue(colors[i]), GetGValue(colors[i]), GetBValue(colors[i])));
     }
     SetSysColors(_countof(SystemColorNames), elements, colors);
     name = ContrastSchemeName(ContrastSchemes[index]);
-    SetHighContrast(contrast.dwFlags | HCF_HIGHCONTRASTON, name.c_str());
+    if (SetHighContrast(contrast.dwFlags | HCF_HIGHCONTRASTON, name.c_str()))
+        SetContrastRestorePending(false);
+    else if (!on)
+        RestoreContrastPalette();
 }
 
 static void
@@ -516,6 +778,8 @@ void
 BuildAccessibility(PageBuilder &page)
 {
     DWORD caret = 1;
+    BOOL showSounds = FALSE;
+    bool soundsSupported = page.Indexing || SystemParametersInfoW(SPI_GETSHOWSOUNDS, 0, &showSounds, 0);
     bool caretSupported;
 
     caretSupported = page.Indexing || SystemParametersInfoW(SPI_GETCARETWIDTH, 0, &caret, 0);
@@ -535,6 +799,9 @@ BuildAccessibility(PageBuilder &page)
     AddBoolToggle(page, IDS_CLIENT_ANIMATIONS, IDS_CLIENT_ANIMATIONS_DESC, L"slide_text_20_regular",
                   SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION);
 
+    page.Toggle(Str(IDS_SHOW_SOUNDS), Str(IDS_SHOW_SOUNDS_DESC), NULL, showSounds != FALSE,
+                [](int on) { ApplySpi(SPI_SETSHOWSOUNDS, on != 0, NULL); }).Enabled = soundsSupported;
+
     page.Group(Str(IDS_INTERACTION_KEYBOARD));
     AddBoolToggle(page, IDS_KEYBOARD_CUES, IDS_KEYBOARD_CUES_DESC, L"keyboard_20_regular", SPI_GETKEYBOARDCUES,
                   SPI_SETKEYBOARDCUES);
@@ -546,6 +813,7 @@ BuildAccessibility(PageBuilder &page)
 
     page.Group(Str(IDS_INTERACTION_MOUSE));
     AddMouseKeys(page);
+    AddAccessTimeout(page);
 }
 
 void
@@ -646,6 +914,14 @@ StagedUpdate()
     }
     GetPrivateProfileStringW(L"Upgrade", L"TagName", L"", name, _countof(name), path);
     return name;
+}
+
+std::wstring
+UpdateStatus()
+{
+    std::wstring staged = StagedUpdate();
+
+    return staged.empty() ? Format(IDS_UPDATE_LAST_CHECK, UpdateCheckTime().c_str()) : Str(IDS_UPDATE_RESTART);
 }
 
 void

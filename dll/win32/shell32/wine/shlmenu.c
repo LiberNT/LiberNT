@@ -215,7 +215,7 @@ static int FM_InitMenuPopup(HMENU hmenu, LPCITEMIDLIST pAlternatePidl)
 		    HMENU hMenuPopup = CreatePopupMenu();
 
 		    lpFmMi = calloc(1, sizeof(*lpFmMi));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		    if (!lpFmMi)
 		    	RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -289,7 +289,7 @@ HMENU WINAPI FileMenu_Create (
 	crBorderColor, nBorderWidth, hBorderBmp, nSelHeight, uFlags, hMenu);
 
 	menudata = calloc(1, sizeof(*menudata));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!menudata)
 		RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -923,7 +923,7 @@ UINT WINAPI Shell_MergeMenus (HMENU hmDst, HMENU hmSrc, UINT uInsert, UINT uIDAd
 	for (nItem = GetMenuItemCount(hmSrc) - 1; nItem >= 0; nItem--)
 	{
 	  miiSrc.cbSize = sizeof(MENUITEMINFOW);
-	  miiSrc.fMask =  MIIM_STATE | MIIM_ID | MIIM_SUBMENU | MIIM_CHECKMARKS | MIIM_TYPE | MIIM_DATA;
+	  miiSrc.fMask =  MIIM_STATE | MIIM_ID | MIIM_SUBMENU | MIIM_CHECKMARKS | MIIM_FTYPE | MIIM_STRING | MIIM_BITMAP | MIIM_DATA;
 
 	  /* We need to reset this every time through the loop in case menus DON'T have IDs*/
 	  miiSrc.fType = MFT_STRING;
@@ -1026,7 +1026,7 @@ UINT WINAPI Shell_MergeMenus (HMENU hmDst, HMENU hmSrc, UINT uInsert, UINT uIDAd
 	return(uIDMax);
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 typedef struct
 {
     IContextMenu3 IContextMenu3_iface;
@@ -1339,4 +1339,4 @@ HRESULT WINAPI SHCreateDefaultContextMenu(const DEFCONTEXTMENU *pdcm, REFIID rii
     ILFree(folder_pidl);
     return ret;
 }
-#endif /* !__REACTOS__ */
+#endif /* !__LIBERNT__ */

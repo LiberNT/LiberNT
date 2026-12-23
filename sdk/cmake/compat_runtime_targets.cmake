@@ -10,6 +10,7 @@
 set(COMPAT_RUNTIME_MODULES
     aclui
     activeds
+    adsnt
     actxprxy
     advapi32
     advpack
@@ -17,11 +18,13 @@ set(COMPAT_RUNTIME_MODULES
     apphelp
     appxalluserstore
     atl
+    audioses
     authz
     avicap32
     avifil32
     avrt
     bcp47langs
+    bcp47mrm
     bcrypt
     bcryptprimitives
     bluetoothapis
@@ -77,9 +80,11 @@ set(COMPAT_RUNTIME_MODULES
     dbghelp
     d3d10
     d3d10_1
+    d3d10_1core
     d3d10core
     d3d11
     d3d12
+    d3d12vk
     d3d8
     d3d9
     d2d1
@@ -87,6 +92,7 @@ set(COMPAT_RUNTIME_MODULES
     d3dcompiler_43
     d3dcompiler_47
     d3dumdrt
+    d3dx9_36
     d3dx9_43
     d3dxof
     dciman32
@@ -118,6 +124,7 @@ set(COMPAT_RUNTIME_MODULES
     ddraw
     devmgr
     dhcpcsvc
+    diasymreader
     dinput8
     directmanipulation
     dnsapi
@@ -125,8 +132,10 @@ set(COMPAT_RUNTIME_MODULES
     dui70
     dwmapi
     dwrite
+    dxcore
     dxgi
     dxva2
+    elscore
     esent
     evr
     explorerframe
@@ -178,6 +187,8 @@ set(COMPAT_RUNTIME_MODULES
     libpng
     libtiff
     libxslt
+    lntcmd
+    lnttheme
     loadperf
     logoncli
     lpk
@@ -192,6 +203,7 @@ set(COMPAT_RUNTIME_MODULES
     mciwave
     mf
     mf3216
+    mfaacenc
     mfasfsrcsnk
     mferror
     mfh264enc
@@ -206,12 +218,15 @@ set(COMPAT_RUNTIME_MODULES
     mlang
     mmcshext
     mmdevapi
+    monofusion
+    monohost
     mp3dmod
     mpr
     mprapi
     msacm32
     msacm32.drv
     msadp32.acm
+    msado15
     msafd
     msasn1
     msauddecmft
@@ -278,12 +293,12 @@ set(COMPAT_RUNTIME_MODULES
     netutils
     newdev
     nfs41_np
+    ninput
     normaliz
     nsi
     ntdsapi
     ntlanman
     ntmarta
-    ntobjshex
     objsel
     odbc32
     odbccp32
@@ -299,6 +314,7 @@ set(COMPAT_RUNTIME_MODULES
     powrprof
     printui
     prnfldr
+    prntvpt
     profapi
     propsys
     psapi
@@ -338,6 +354,7 @@ set(COMPAT_RUNTIME_MODULES
     sfc
     sfc_os
     shcore
+    shdoclc
     shdocvw
     shell32
     shfolder
@@ -362,6 +379,7 @@ set(COMPAT_RUNTIME_MODULES
     twinapi
     tzres
     ucrtbase
+    uianimation
     uiautomationcore
     url
     urlmon
@@ -380,6 +398,7 @@ set(COMPAT_RUNTIME_MODULES
     vcruntime140
     verifier
     version
+    virtdisk
     vssapi
     vulkan-1
     wbemdisp
@@ -393,9 +412,11 @@ set(COMPAT_RUNTIME_MODULES
     winscard
     wintypes
     winusb
+    windows_data_pdf
     windows_storage
     windows_ui
     windowscodecs
+    winegstreamer
     winhttp
     wininet
     winlangdb
@@ -411,6 +432,7 @@ set(COMPAT_RUNTIME_MODULES
     wmi
     wmiutils
     wmvcore
+    wofutil
     ws2_32
     ws2help
     wsdapi
@@ -472,11 +494,36 @@ endif()
 
 if(MSVC)
     # TODO: list these again once they build with MSVC
-    list(REMOVE_ITEM COMPAT_RUNTIME_MODULES concrt140 dmime dmsynth msvcp100 msvcp110 msvcp120
+    list(REMOVE_ITEM COMPAT_RUNTIME_MODULES concrt140 dmime dmsynth lnttheme msvcp100 msvcp110 msvcp120
         msvcp120_app msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait msvcp140_codecvt_ids msvcp60
         msvcp70 msvcp71 msvcr100 msvcr110 msvcr120 msvcr120_app msvcr70 msvcr71 msvcrtd vcomp vcomp100
         vcomp110 vcomp120 vcomp140 vcomp90)
 endif()
+
+# Modules that another module loads at run time, where the import checks of the
+# runtimes cannot see them, as "<loading module>=<loaded module>".
+set(COMPAT_RUNTIME_DYNAMIC_MODULES
+    "activeds=adsnt"
+    "uxtheme=lnttheme")
+
+if(MSVC)
+    # FIXME: without lnttheme a compatibility process gets a blank title bar and unthemed controls
+    list(REMOVE_ITEM COMPAT_RUNTIME_DYNAMIC_MODULES "uxtheme=lnttheme")
+endif()
+
+function(compat_runtime_check_dynamic_modules _runtime)
+    set(_packaged ${ARGN})
+    foreach(_dynamic IN LISTS COMPAT_RUNTIME_DYNAMIC_MODULES)
+        string(REPLACE "=" ";" _dynamic "${_dynamic}")
+        list(GET _dynamic 0 _loading)
+        list(GET _dynamic 1 _loaded)
+        if(_loading IN_LIST _packaged AND NOT _loaded IN_LIST _packaged)
+            message(FATAL_ERROR "The ${_runtime} runtime packages '${_loading}' without '${_loaded}', "
+                "which it loads at run time. Add '${_loaded}' to COMPAT_RUNTIME_MODULES in "
+                "sdk/cmake/compat_runtime_targets.cmake")
+        endif()
+    endforeach()
+endfunction()
 
 # These targets share an output basename with a regular module. Package them
 # only under these aliases so they cannot overwrite the regular DLL.

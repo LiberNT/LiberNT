@@ -2136,12 +2136,12 @@ typedef struct _DEVICE_DESCRIPTION {
   DMA_SPEED DmaSpeed;
   ULONG MaximumLength;
   ULONG DmaPort;
-#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__LIBERNT__)
   ULONG DmaAddressWidth;
   ULONG DmaControllerInstance;
   ULONG DmaRequestLine;
   PHYSICAL_ADDRESS DeviceAddress;
-#endif // (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+#endif // (NTDDI_VERSION >= NTDDI_WIN8) || defined(__LIBERNT__)
 } DEVICE_DESCRIPTION, *PDEVICE_DESCRIPTION;
 
 #define DMA_ADAPTER_INFO_VERSION1   1
@@ -6501,6 +6501,22 @@ typedef struct _FILE_FS_FULL_SIZE_INFORMATION {
   ULONG SectorsPerAllocationUnit;
   ULONG BytesPerSector;
 } FILE_FS_FULL_SIZE_INFORMATION, *PFILE_FS_FULL_SIZE_INFORMATION;
+
+typedef struct _FILE_FS_FULL_SIZE_INFORMATION_EX {
+  ULONGLONG ActualTotalAllocationUnits;
+  ULONGLONG ActualAvailableAllocationUnits;
+  ULONGLONG ActualPoolUnavailableAllocationUnits;
+  ULONGLONG CallerTotalAllocationUnits;
+  ULONGLONG CallerAvailableAllocationUnits;
+  ULONGLONG CallerPoolUnavailableAllocationUnits;
+  ULONGLONG UsedAllocationUnits;
+  ULONGLONG TotalReservedAllocationUnits;
+  ULONGLONG VolumeStorageReserveAllocationUnits;
+  ULONGLONG AvailableCommittedAllocationUnits;
+  ULONGLONG PoolAvailableAllocationUnits;
+  ULONG SectorsPerAllocationUnit;
+  ULONG BytesPerSector;
+} FILE_FS_FULL_SIZE_INFORMATION_EX, *PFILE_FS_FULL_SIZE_INFORMATION_EX;
 
 #define SSINFO_FLAGS_ALIGNED_DEVICE                 0x00000001
 #define SSINFO_FLAGS_PARTITION_ALIGNED_ON_DEVICE    0x00000002

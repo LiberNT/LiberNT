@@ -8,6 +8,7 @@
 
 #include "precomp.h"
 #include <libernt/drivers/qosmark.h>
+#include <libernt/drivers/udprecv.h>
 
 TDI_STATUS SetAddressFileInfo(TDIObjectID *ID,
                               PADDRESS_FILE AddrFile,
@@ -16,6 +17,16 @@ TDI_STATUS SetAddressFileInfo(TDIObjectID *ID,
 {
     switch (ID->toi_id)
     {
+      case AO_OPTION_UDP_RECEIVE_WINDOW:
+      {
+         ULONG Window;
+         if (AddrFile->Protocol != IPPROTO_UDP || BufferSize != sizeof(Window))
+             return TDI_INVALID_PARAMETER;
+         RtlCopyMemory(&Window, Buffer, sizeof(Window));
+         InterlockedExchange((volatile LONG *)&AddrFile->ReceiveWindow, (LONG)Window);
+         return TDI_SUCCESS;
+      }
+
       case AO_OPTION_MCASTIF:
       {
          ULONG Selector;
@@ -146,6 +157,16 @@ TDI_STATUS SetAddressFileInfo(TDIObjectID *ID,
          LockObject(AddrFile);
          AddrFile->MulticastTTL = (UCHAR)*(PUINT)Buffer;
          UnlockObject(AddrFile);
+         return TDI_SUCCESS;
+
+      case AO_OPTION_MCASTLOOP:
+         if (BufferSize < sizeof(UINT))
+             return TDI_INVALID_PARAMETER;
+
+         LockObject(AddrFile);
+         AddrFile->MulticastLoop = (*(PUINT)Buffer != 0);
+         UnlockObject(AddrFile);
+
          return TDI_SUCCESS;
 
       case AO_OPTION_TTL:

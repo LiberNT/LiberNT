@@ -56,8 +56,11 @@ typedef struct _SERVICE_IMAGE
     HANDLE hToken;
     HANDLE hProfile;
     ULONG ImageSerial;
+    BOOL bSharedProcess;
     BOOL bProcessWatched;
     BOOL bStopping;
+    BOOL bConnecting;
+    DWORD dwConnectError;
 } SERVICE_IMAGE, *PSERVICE_IMAGE;
 
 
@@ -69,11 +72,13 @@ typedef struct _SERVICE
     PSERVICE_GROUP lpGroup;
     PSERVICE_IMAGE lpImage;
     BOOL bDeleted;
+    BOOL bStartInProgress;
     DWORD dwResumeCount;
     LONG RefCount;
 
     SERVICE_STATUS Status;
     DWORD dwStartType;
+    DWORD dwServiceSidType;
     DWORD dwErrorControl;
     DWORD dwTag;
 
@@ -89,6 +94,7 @@ typedef struct _SERVICE
     BOOLEAN ServiceVisited;
 
     LIST_ENTRY HandleListHead;
+    DWORD dwStartReason;
 
     WCHAR szServiceName[1];
 } SERVICE, *PSERVICE;
@@ -199,6 +205,7 @@ DWORD ScmCreateServiceDatabase(VOID);
 VOID ScmShutdownServiceDatabase(VOID);
 VOID ScmGetBootAndSystemDriverState(VOID);
 VOID ScmAutoStartServices(VOID);
+VOID ScmScheduleDelayedAutoStart(VOID);
 VOID ScmLoadSystemProfile(VOID);
 VOID ScmAutoShutdownServices(VOID);
 DWORD ScmStartService(PSERVICE Service,
@@ -238,6 +245,7 @@ ScmControlServiceEx(
     _In_ DWORD dwControl,
     _In_ DWORD hServiceStatus,
     _In_opt_ DWORD dwServiceTag,
+    _In_ DWORD dwStartReason,
     _In_opt_ DWORD argc,
     _In_reads_opt_(argc) const PCWSTR* argv);
 
@@ -310,6 +318,7 @@ DWORD ScmQueryServiceLockStatusA(OUT LPQUERY_SERVICE_LOCK_STATUSA lpLockStatus,
 VOID ScmStartRpcServer(VOID);
 VOID ScmInitServiceNotify(VOID);
 VOID ScmNotifyServiceStatus(PSERVICE lpService);
+VOID ScmNotifyServiceDatabase(LPCWSTR lpServiceName, DWORD dwEvent);
 extern CRITICAL_SECTION ScmStatusChangeLock;
 extern CONDITION_VARIABLE ScmStatusChanged;
 DWORD ScmReadFailureActions(HKEY hServiceKey,
@@ -321,6 +330,9 @@ DWORD ScmReadFailureActions(HKEY hServiceKey,
 
 DWORD ScmInitializeSecurity(VOID);
 VOID ScmShutdownSecurity(VOID);
+
+PSECURITY_DESCRIPTOR
+ScmGetManagerSD(VOID);
 
 DWORD
 ScmCreateDefaultServiceSD(

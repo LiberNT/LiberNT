@@ -109,7 +109,6 @@ IoIsSystemThread(
     return PsIsSystemThread(Thread);
 }
 
-#ifdef _WIN64
 BOOLEAN
 NTAPI
 IoIs32bitProcess(
@@ -127,7 +126,6 @@ IoIs32bitProcess(
 
     return PsGetProcessWow64Process(Process) != NULL;
 }
-#endif
 
 PVOID
 NTAPI

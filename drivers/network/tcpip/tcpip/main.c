@@ -13,10 +13,26 @@
 #include <ntifs.h>
 #include <ndk/rtlfuncs.h>
 #include <ndk/obfuncs.h>
+#include <ndk/exfuncs.h>
 
 #include <dispatch.h>
 #include <fileobjs.h>
 #include <tcpip_undoc.h>
+
+ULONGLONG
+TiPhysicalMemorySize(VOID)
+{
+    SYSTEM_BASIC_INFORMATION Basic;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ZwQuerySystemInformation(SystemBasicInformation, &Basic, sizeof(Basic), NULL);
+    ASSERT(NT_SUCCESS(Status));
+    if (!NT_SUCCESS(Status))
+        return 0;
+    return (ULONGLONG)Basic.NumberOfPhysicalPages * Basic.PageSize;
+}
 
 PDEVICE_OBJECT TCPDeviceObject   = NULL;
 PDEVICE_OBJECT UDPDeviceObject   = NULL;
@@ -1200,6 +1216,8 @@ VOID NTAPI TiUnload(
     if (GlobalPacketPool)
         NdisFreePacketPool(GlobalPacketPool);
 
+    PacketDataShutdown();
+
     /* Release all device objects */
 
     if (TCPDeviceObject)
@@ -1374,6 +1392,8 @@ DriverEntry(
 
     EntityCount = 0;
     EntityMax   = MAX_TDI_ENTITIES;
+
+    PacketDataInitialize();
 
     /* Allocate NDIS packet descriptors */
     NdisAllocatePacketPoolEx(&NdisStatus, &GlobalPacketPool, 500, 1500, sizeof(PACKET_CONTEXT));

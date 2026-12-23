@@ -8,6 +8,7 @@
  */
 
 #include <mm/nt/mint.h>
+#include <internal/etw.h>
 
 #ifndef MM_USER_STACK_GUARD_PAGES
 #define MM_USER_STACK_GUARD_PAGES 1
@@ -179,6 +180,9 @@ MmAccessFaultEx(
     NTSTATUS Status;
     BOOLEAN AllowExecutableWrite = (PsGetCurrentThread()->ExecutableWriteAllowed != 0);
     BOOLEAN ExecuteData = FALSE;
+    ETWP_KERNEL_TIMING Timing;
+    MI_FAULT_TRACE Trace;
+    BOOLEAN Tracing;
 
     UNREFERENCED_PARAMETER(AddressSpaceLocked);
 
@@ -232,11 +236,11 @@ MmAccessFaultEx(
         }
     }
 
+    Tracing = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
     for (;;)
     {
-        Status = MiFaultWithWriteAllowance(Space, (ULONG64)(ULONG_PTR)Address, Access,
-                                           (BOOLEAN)(Mode != KernelMode),
-                                           AllowExecutableWrite);
+        Status = MiTraceFault(Space, (ULONG64)(ULONG_PTR)Address, Access, Mode != KernelMode,
+                              AllowExecutableWrite, Tracing ? &Trace : NULL);
         if (Status != STATUS_NO_MEMORY)
             break;
 
@@ -249,6 +253,27 @@ MmAccessFaultEx(
     if (NT_SUCCESS(Status) && ExecuteData)
         Status = MiGrantUserExecute(Space, (ULONG64)(ULONG_PTR)Address);
 
+    if (Tracing)
+    {
+        NTSTATUS Kind = Status;
+        if (NT_SUCCESS(Status))
+        {
+            if (Trace.Bytes)
+            {
+                EtwpHardFault(&Timing, Address, Trace.File, Trace.Offset, Trace.Bytes);
+                Kind = STATUS_PAGE_FAULT_PAGING_FILE;
+            }
+            else if (Trace.CopyOnWrite)
+                Kind = STATUS_PAGE_FAULT_COPY_ON_WRITE;
+            else if (Trace.Kind == MiSoftDemandZero)
+                Kind = STATUS_PAGE_FAULT_DEMAND_ZERO;
+            else if (Trace.Kind == MiSoftTransition)
+                Kind = STATUS_PAGE_FAULT_TRANSITION;
+        }
+        EtwpEndFault(&Timing, Kind, Address, TrapInformation ? (PVOID)KeGetTrapFramePc((PKTRAP_FRAME)TrapInformation) : NULL);
+    }
+
+    MI_COUNT_EVENT(MmPageFaultCount, 1);
     if (Process != NULL)
     {
         Process->Vm.Instance.PageFaultCount++;
@@ -304,6 +329,105 @@ MmSetAddressRangeModified(
     return (BOOLEAN)NT_SUCCESS(MiSetRangeModified(MiSpaceForAddress(Address), (ULONG64)(ULONG_PTR)Address, Length));
 }
 
+static ULONG64 MiDbgVa;
+static PMI_PTE MiDbgPte;
+
+VOID
+MiDbgInitializeMapping(VOID)
+{
+    ULONG64 Va = MiReserveSystemPtes(&MiSystem, 1);
+    PMI_PTE Pte;
+
+    ASSERT(MiDbgPte == NULL);
+    if (Va == 0)
+        return;
+    Pte = MiPtLookup(&MiSystem.SystemSpace, Va, NULL);
+    if (Pte == NULL)
+    {
+        MiReleaseSystemPtes(&MiSystem, Va, 1);
+        return;
+    }
+    ASSERT(MiArchPteRead(Pte) == 0);
+    MiDbgVa = Va;
+    MiDbgPte = Pte;
+}
+
+static
+NTSTATUS
+MiDbgCopyVolatile(
+    _In_ PVOID Source,
+    _In_ ULONG64 Address,
+    _Inout_ PVOID Buffer,
+    _In_ ULONG Size,
+    _In_ ULONG Flags)
+{
+    union
+    {
+        UCHAR Byte;
+        USHORT Word;
+        ULONG Long;
+        ULONG64 Quad;
+    } Value;
+
+    if (Address & (Size - 1))
+        return STATUS_INVALID_PARAMETER_3;
+
+    if (Flags & MMDBG_COPY_WRITE)
+        RtlCopyMemory(&Value, Buffer, Size);
+
+    KeMemoryBarrier();
+    if (Flags & MMDBG_COPY_WRITE)
+    {
+        switch (Size)
+        {
+            case 1: *(volatile UCHAR *)Source = Value.Byte; break;
+            case 2: *(volatile USHORT *)Source = Value.Word; break;
+            case 4: *(volatile ULONG *)Source = Value.Long; break;
+            case 8: *(volatile ULONG64 *)Source = Value.Quad; break;
+        }
+    }
+    else
+    {
+        switch (Size)
+        {
+            case 1: Value.Byte = *(volatile UCHAR *)Source; break;
+            case 2: Value.Word = *(volatile USHORT *)Source; break;
+            case 4: Value.Long = *(volatile ULONG *)Source; break;
+            case 8: Value.Quad = *(volatile ULONG64 *)Source; break;
+        }
+    }
+    KeMemoryBarrier();
+
+    if (!(Flags & MMDBG_COPY_WRITE))
+        RtlCopyMemory(Buffer, &Value, Size);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+MiDbgCopyPhysicalUncached(
+    _In_ ULONG64 Physical,
+    _Inout_ PVOID Buffer,
+    _In_ ULONG Size,
+    _In_ ULONG Flags,
+    _In_ ULONG RequestedCache)
+{
+    ULONG LeafFlags = (RequestedCache == MMDBG_COPY_UNCACHED) ? (MI_LEAF_DEVICE | MI_LEAF_NOCACHE) : MI_LEAF_WRITECOMBINE;
+    ULONG Protection = (Flags & MMDBG_COPY_WRITE) ? MI_PROT_READWRITE : MI_PROT_READONLY;
+    NTSTATUS Status;
+
+    ASSERT(RequestedCache == MMDBG_COPY_UNCACHED || RequestedCache == MMDBG_COPY_WRITE_COMBINED);
+    if (MiDbgPte == NULL)
+        return STATUS_UNSUCCESSFUL;
+
+    MiArchPteWrite(MiDbgPte, MiArchPteMakeLeaf(Physical >> PAGE_SHIFT, Protection, LeafFlags));
+    MiArchTlbInvalidate(MiDbgVa, 1, FALSE);
+    Status = MiDbgCopyVolatile((PUCHAR)(ULONG_PTR)MiDbgVa + (Physical & (PAGE_SIZE - 1)), Physical, Buffer, Size, Flags);
+    MiArchPteWrite(MiDbgPte, 0);
+    MiArchTlbInvalidate(MiDbgVa, 1, FALSE);
+    return Status;
+}
+
 /* A user address of another process is translated through that process's own tables and read through the alias */
 NTSTATUS
 NTAPI
@@ -335,6 +459,8 @@ MmDbgCopyProcessMemory(
     if (Flags & MMDBG_COPY_PHYSICAL)
     {
         Physical = Address;
+        if (RequestedCache == MMDBG_COPY_UNCACHED || RequestedCache == MMDBG_COPY_WRITE_COMBINED)
+            return MiDbgCopyPhysicalUncached(Physical, Buffer, Size, Flags, RequestedCache);
     }
     else
     {
@@ -348,6 +474,13 @@ MmDbgCopyProcessMemory(
             if (MI_PROCESS_OF(Process) == NULL || MiSpaceOfProcess(Process)->RootFrame == 0)
                 return STATUS_UNSUCCESSFUL;
             RootFrame = MiSpaceOfProcess(Process)->RootFrame;
+            Foreign = TRUE;
+        }
+        else if (Process != NULL && MmIsSessionAddress((PVOID)(ULONG_PTR)Address))
+        {
+            RootFrame = MiDbgSessionRootFrame(Process);
+            if (RootFrame == 0)
+                return STATUS_UNSUCCESSFUL;
             Foreign = TRUE;
         }
 
@@ -390,48 +523,7 @@ MmDbgCopyProcessMemory(
         return STATUS_UNSUCCESSFUL;
 
     if (CacheFlags != 0)
-    {
-        union
-        {
-            UCHAR Byte;
-            USHORT Word;
-            ULONG Long;
-            ULONG64 Quad;
-        } Value;
-
-        if (Address & (Size - 1))
-            return STATUS_INVALID_PARAMETER_3;
-
-        if (Flags & MMDBG_COPY_WRITE)
-            RtlCopyMemory(&Value, Buffer, Size);
-
-        KeMemoryBarrier();
-        if (Flags & MMDBG_COPY_WRITE)
-        {
-            switch (Size)
-            {
-                case 1: *(volatile UCHAR *)Source = Value.Byte; break;
-                case 2: *(volatile USHORT *)Source = Value.Word; break;
-                case 4: *(volatile ULONG *)Source = Value.Long; break;
-                case 8: *(volatile ULONG64 *)Source = Value.Quad; break;
-            }
-        }
-        else
-        {
-            switch (Size)
-            {
-                case 1: Value.Byte = *(volatile UCHAR *)Source; break;
-                case 2: Value.Word = *(volatile USHORT *)Source; break;
-                case 4: Value.Long = *(volatile ULONG *)Source; break;
-                case 8: Value.Quad = *(volatile ULONG64 *)Source; break;
-            }
-        }
-        KeMemoryBarrier();
-
-        if (!(Flags & MMDBG_COPY_WRITE))
-            RtlCopyMemory(Buffer, &Value, Size);
-        return STATUS_SUCCESS;
-    }
+        return MiDbgCopyVolatile(Source, Address, Buffer, Size, Flags);
 
     if (Flags & MMDBG_COPY_WRITE)
         RtlCopyMemory(Source, Buffer, Size);
@@ -461,29 +553,55 @@ MmCopyMemory(
     _In_ ULONG Flags,
     _Out_ PSIZE_T NumberOfBytesTransferred)
 {
+    ULONG64 Source;
+    ULONG64 Limit;
+    ULONG64 Page;
+    ULONG64 Physical;
     SIZE_T Done = 0;
 
     *NumberOfBytesTransferred = 0;
 
-    if (!(Flags & (MM_COPY_MEMORY_PHYSICAL | MM_COPY_MEMORY_VIRTUAL)))
-        return STATUS_INVALID_PARAMETER;
+    if (Flags != MM_COPY_MEMORY_PHYSICAL && Flags != MM_COPY_MEMORY_VIRTUAL)
+        return STATUS_INVALID_PARAMETER_4;
+
+    if (Flags == MM_COPY_MEMORY_PHYSICAL)
+    {
+        Source = (ULONG64)SourceAddress.PhysicalAddress.QuadPart;
+        Limit = MAXULONG64;
+    }
+    else
+    {
+        Source = (ULONG_PTR)SourceAddress.VirtualAddress;
+        Limit = MAXULONG_PTR;
+    }
+
+    if (NumberOfBytes == 0 || NumberOfBytes - 1 > Limit - Source)
+        return STATUS_CONFLICTING_ADDRESSES;
+
+    if (Flags == MM_COPY_MEMORY_VIRTUAL)
+    {
+        for (Page = Source & ~(ULONG64)(PAGE_SIZE - 1); ; Page += PAGE_SIZE)
+        {
+            if (!MiTranslateCurrentAddress(Page, &Physical, NULL) || !MiFrameIsRam(Physical >> PAGE_SHIFT))
+                return STATUS_PARTIAL_COPY;
+            if (Page == ((Source + NumberOfBytes - 1) & ~(ULONG64)(PAGE_SIZE - 1)))
+                break;
+        }
+    }
 
     while (Done < NumberOfBytes)
     {
-        ULONG64 Physical;
         SIZE_T Chunk;
         PVOID Mapping;
         BOOLEAN Tracked;
 
-        if (Flags & MM_COPY_MEMORY_PHYSICAL)
-        {
-            Physical = (ULONG64)SourceAddress.PhysicalAddress.QuadPart + Done;
-        }
-        else if (!MiTranslateCurrentAddress((ULONG64)(ULONG_PTR)SourceAddress.VirtualAddress + Done,
-                                            &Physical, NULL))
-        {
+        if (Flags == MM_COPY_MEMORY_PHYSICAL)
+            Physical = Source + Done;
+        else if (!MiTranslateCurrentAddress(Source + Done, &Physical, NULL))
             break;
-        }
+
+        if (!MiFrameIsRam(Physical >> PAGE_SHIFT))
+            break;
 
         Chunk = PAGE_SIZE - (SIZE_T)(Physical & (PAGE_SIZE - 1));
         if (Chunk > NumberOfBytes - Done)
@@ -504,7 +622,9 @@ MmCopyMemory(
     }
 
     *NumberOfBytesTransferred = Done;
-    return (Done == NumberOfBytes) ? STATUS_SUCCESS : STATUS_PARTIAL_COPY;
+    if (Done == NumberOfBytes)
+        return STATUS_SUCCESS;
+    return (Flags == MM_COPY_MEMORY_PHYSICAL) ? STATUS_INVALID_ADDRESS : STATUS_PARTIAL_COPY;
 }
 
 NTSTATUS

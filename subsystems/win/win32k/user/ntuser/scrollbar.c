@@ -106,6 +106,9 @@ BOOL FASTCALL
 IntGetScrollBarRect(PWND Wnd, INT nBar, RECTL *lprect)
 {
    BOOL vertical;
+   LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(Wnd, SM_CXBORDER)) : 1;
+   LONG BorderY = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(Wnd, SM_CYBORDER)) : 1;
+
    *lprect = Wnd->rcClient;
 
    RECTL_vOffsetRect(lprect, -Wnd->rcWindow.left, -Wnd->rcWindow.top);
@@ -116,15 +119,15 @@ IntGetScrollBarRect(PWND Wnd, INT nBar, RECTL *lprect)
    {
       case SB_HORZ:
          lprect->top = lprect->bottom;
-         lprect->bottom += UserGetSystemMetrics(SM_CYHSCROLL);
+         lprect->bottom += UserGetWindowSystemMetrics(Wnd, SM_CYHSCROLL);
          if (Wnd->style & WS_BORDER)
          {
-            lprect->left--;
-            lprect->right++;
+            lprect->left -= BorderX;
+            lprect->right += BorderX;
          }
          else if (Wnd->style & WS_VSCROLL)
          {
-            lprect->right++;
+            lprect->right += BorderX;
          }
          vertical = FALSE;
          break;
@@ -133,21 +136,21 @@ IntGetScrollBarRect(PWND Wnd, INT nBar, RECTL *lprect)
          if(Wnd->ExStyle & WS_EX_LEFTSCROLLBAR)
          {
             lprect->right = lprect->left;
-            lprect->left -= UserGetSystemMetrics(SM_CXVSCROLL);
+            lprect->left -= UserGetWindowSystemMetrics(Wnd, SM_CXVSCROLL);
          }
          else
          {
             lprect->left = lprect->right;
-            lprect->right += UserGetSystemMetrics(SM_CXVSCROLL);
+            lprect->right += UserGetWindowSystemMetrics(Wnd, SM_CXVSCROLL);
          }
          if (Wnd->style & WS_BORDER)
          {
-            lprect->top--;
-            lprect->bottom++;
+            lprect->top -= BorderY;
+            lprect->bottom += BorderY;
          }
          else if (Wnd->style & WS_HSCROLL)
          {
-            lprect->bottom++;
+            lprect->bottom += BorderY;
          }
          vertical = TRUE;
          break;
@@ -173,23 +176,23 @@ IntCalculateThumb(PWND Wnd, LONG idObject, PSCROLLBARINFO psbi, PSBDATA pSBData)
    switch(idObject)
    {
       case SB_HORZ:
-         Thumb = UserGetSystemMetrics(SM_CXHSCROLL);
+         Thumb = UserGetWindowSystemMetrics(Wnd, SM_CXHSCROLL);
          cxy = psbi->rcScrollBar.right - psbi->rcScrollBar.left;
          break;
       case SB_VERT:
-         Thumb = UserGetSystemMetrics(SM_CYVSCROLL);
+         Thumb = UserGetWindowSystemMetrics(Wnd, SM_CYVSCROLL);
          cxy = psbi->rcScrollBar.bottom - psbi->rcScrollBar.top;
          break;
       case SB_CTL:
          IntGetClientRect(Wnd, &ClientRect);
          if(Wnd->style & SBS_VERT)
          {
-            Thumb = UserGetSystemMetrics(SM_CYVSCROLL);
+            Thumb = UserGetWindowSystemMetrics(Wnd, SM_CYVSCROLL);
             cxy = ClientRect.bottom - ClientRect.top;
          }
          else
          {
-            Thumb = UserGetSystemMetrics(SM_CXHSCROLL);
+            Thumb = UserGetWindowSystemMetrics(Wnd, SM_CXHSCROLL);
             cxy = ClientRect.right - ClientRect.left;
          }
          break;
@@ -197,6 +200,9 @@ IntCalculateThumb(PWND Wnd, LONG idObject, PSCROLLBARINFO psbi, PSBDATA pSBData)
          return FALSE;
    }
 
+   /* A Kvantum theme without scroll arrows gives the whole bar to the track */
+   if (gspv.lntscroll.bNoArrows)
+      Thumb = 0;
    ThumbPos = Thumb;
    // Calculate Thumb
    if(cxy <= (2 * Thumb))
@@ -216,7 +222,11 @@ IntCalculateThumb(PWND Wnd, LONG idObject, PSCROLLBARINFO psbi, PSBDATA pSBData)
    }
    else
    {
-      ThumbBox = pSBData->page ? MINTRACKTHUMB : UserGetSystemMetrics(SM_CXHTHUMB);
+      UINT TargetDpi = (gpsi && gpsi->dmLogPixels) ? gpsi->dmLogPixels : USER_SYSTEM_DPI_DEFAULT;
+      INT MinThumbScaled = EngMulDiv(MINTRACKTHUMB, TargetDpi, USER_SYSTEM_DPI_DEFAULT);
+
+      ThumbBox = pSBData->page ? MinThumbScaled : UserGetWindowSystemMetrics(Wnd, SM_CXHTHUMB);
+      ThumbBox = max(ThumbBox, EngMulDiv(gspv.lntscroll.iMinThumb, TargetDpi, USER_SYSTEM_DPI_DEFAULT));
       cxy -= (2 * Thumb);
       if(cxy >= ThumbBox)
       {
@@ -555,6 +565,12 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
          pSBData->posMax = lpsi->nMax;
          bChangeParams = TRUE;
       }
+      else
+      {
+         /* A range never set reads as 0..100 while Info holds 0..0: setting 0..0 changes what is read, not the bar */
+         pSBData->posMin = lpsi->nMin;
+         pSBData->posMax = lpsi->nMax;
+      }
    }
 
    // Make sure the page size is valid
@@ -678,7 +694,9 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
             UpdateRect.right -= Window->rcClient.left - Window->rcWindow.left;
             UpdateRect.top -= Window->rcClient.top - Window->rcWindow.top;
             UpdateRect.bottom -= Window->rcClient.top - Window->rcWindow.top;
-            if (bChangeParams || (OldPos != pSBData->pos))
+            /* A caller that says it is the theme engine draws the window's bar itself, at once */
+            if ((nBar == SB_CTL || !(lpsi->fMask & SIF_THEMED)) &&
+                (bChangeParams || (OldPos != pSBData->pos)))
                co_UserRedrawWindow(Window, &UpdateRect, 0, RDW_INVALIDATE | RDW_FRAME);
          }
       }
@@ -729,6 +747,7 @@ co_IntGetScrollBarInfo(PWND Window, LONG idObject, PSCROLLBARINFO psbi)
    IntCalculateThumb(Window, Bar, sbi, pSBData);
 
    RtlCopyMemory(psbi, sbi, sizeof(*psbi));
+   psbi->cbSize = sizeof(*psbi);
 
     // Scrollbar state
     psbi->rgstate[0] = 0;
@@ -1101,8 +1120,10 @@ IntRefeshScrollInterior(PWND pWnd, INT nBar, PSCROLLBARINFO psbi)
    hdc = UserGetDCEx(pWnd, NULL, DCX_CACHE | ((nBar == SB_CTL) ? 0 : DCX_WINDOW));
    if (hdc)
    {
+      INT DpiLevel = (nBar == SB_CTL) ? 0 : UserDpiBeginPhysicalDrawing(pWnd, hdc);
       co_IntGetScrollBarInfo(pWnd, IntScrollGetObjectId(nBar), psbi);
       IntDrawScrollInterior(pWnd, hdc, nBar, Vertical, psbi);
+      UserDpiEndDrawing(hdc, DpiLevel);
       UserReleaseDC(pWnd, hdc, FALSE);
    }
 }

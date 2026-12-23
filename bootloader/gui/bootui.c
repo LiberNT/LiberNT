@@ -1187,6 +1187,8 @@ BootUiDisplayMenu(PCSTR Header, PCSTR Footer, PCSTR Items[], ULONG Count,
                 Result = FALSE;
                 break;
             }
+            if (!Extended && Key == KEY_TAB)
+                BootUiMoveSelection(&Menu, FALSE);
             if (!Extended)
                 continue;
             if (Key == KEY_HOME || Key == KEY_END)

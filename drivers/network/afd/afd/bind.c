@@ -70,7 +70,9 @@ NTSTATUS WarmSocketForBind( PAFD_FCB FCB, ULONG ShareType ) {
 
         if (NT_SUCCESS(Status))
         {
-            Status = AfdRearmDatagram(FCB);
+            Status = AfdApplyDatagramReceiveWindow(FCB);
+            if (NT_SUCCESS(Status))
+                Status = AfdRearmDatagram(FCB);
         }
     }
 

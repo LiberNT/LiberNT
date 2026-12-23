@@ -936,6 +936,25 @@ static void MONTHCAL_PaintTitle(MONTHCAL_INFO *infoPtr, HDC hdc, const PAINTSTRU
   OffsetRect(&infoPtr->calendars[calIdx].titlemonth, shiftX, 0);
 }
 
+#ifdef __LIBERNT__
+/* The month and year areas of a title are found while it is drawn: a hit test draws it off screen to have them */
+static void MONTHCAL_UpdateTitleHitBoxes(MONTHCAL_INFO *infoPtr, INT calIdx)
+{
+  HDC hdcWindow = GetDC(infoPtr->hwndSelf);
+  HDC hdc = CreateCompatibleDC(hdcWindow);
+
+  if (hdc)
+  {
+    HGDIOBJ font = GetCurrentObject(hdc, OBJ_FONT);
+
+    MONTHCAL_PaintTitle(infoPtr, hdc, NULL, calIdx);
+    SelectObject(hdc, font);
+    DeleteDC(hdc);
+  }
+  ReleaseDC(infoPtr->hwndSelf, hdcWindow);
+}
+#endif
+
 static void MONTHCAL_PaintWeeknumbers(const MONTHCAL_INFO *infoPtr, HDC hdc, const PAINTSTRUCT *ps, INT calIdx)
 {
   const SYSTEMTIME *date = &infoPtr->calendars[calIdx].month;
@@ -1597,7 +1616,7 @@ MONTHCAL_SetCurSel(MONTHCAL_INFO *infoPtr, SYSTEMTIME *curSel)
   else
     InvalidateRect(infoPtr->hwndSelf, NULL, FALSE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   UpdateWindow(infoPtr->hwndSelf);
 #endif
   return TRUE;
@@ -1755,7 +1774,7 @@ MONTHCAL_SetToday(MONTHCAL_INFO *infoPtr, const SYSTEMTIME *today)
   if (today)
   {
     /* remember if date was set successfully */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (MONTHCAL_UpdateToday(infoPtr, today))
     {
       infoPtr->todaySet = TRUE;
@@ -1801,7 +1820,11 @@ static inline UINT fill_hittest_info(const MCHITTESTINFO *src, MCHITTESTINFO *de
 }
 
 static LRESULT
+#ifdef __LIBERNT__
+MONTHCAL_HitTest(MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
+#else
 MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
+#endif
 {
   MCHITTESTINFO htinfo;
   SYSTEMTIME *ht_month;
@@ -1826,7 +1849,7 @@ MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
       htinfo.rc = infoPtr->todayrect;
     }
     else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
       htinfo.uHit = MCHT_NOWHERE;
       GetClientRect(infoPtr->hwndSelf, &htinfo.rc);
@@ -1841,6 +1864,9 @@ MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
 
   /* are we in the header? */
   if (PtInRect(&infoPtr->calendars[calIdx].title, lpht->pt)) {
+#ifdef __LIBERNT__
+    MONTHCAL_UpdateTitleHitBoxes(infoPtr, calIdx);
+#endif
     /* FIXME: buttons hittesting could be optimized cause maximum
               two calendars have buttons */
     if (calIdx == 0 && PtInRect(&infoPtr->titlebtnprev, lpht->pt))
@@ -2240,7 +2266,7 @@ MONTHCAL_LButtonDown(MONTHCAL_INFO *infoPtr, LPARAM lParam)
   }
   case MCHT_TODAYLINK:
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ReleaseCapture();
 #endif
     if (infoPtr->dwStyle & MCS_MULTISELECT)
@@ -2576,8 +2602,14 @@ static void MONTHCAL_UpdateSize(MONTHCAL_INFO *infoPtr)
   /* titlemonth->left and right change based upon the current month
      and are recalculated in refresh as the current month may change
      without the control being resized */
+#ifdef __LIBERNT__
+  /* The month and the year are hit over the height of the title text, which is centred in the title */
+  titlemonth->top    = titleyear->top    = title->top + (title->bottom - title->top - infoPtr->textHeight) / 2;
+  titlemonth->bottom = titleyear->bottom = titlemonth->top + infoPtr->textHeight;
+#else
   titlemonth->top    = titleyear->top    = title->top    + (infoPtr->height_increment)/2;
   titlemonth->bottom = titleyear->bottom = title->bottom - (infoPtr->height_increment)/2;
+#endif
 
   /* week numbers */
   weeknumrect->left  = 0;
@@ -2681,7 +2713,7 @@ static LRESULT MONTHCAL_Size(MONTHCAL_INFO *infoPtr, int Width, int Height)
 
   MONTHCAL_UpdateSize(infoPtr);
   InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   UpdateWindow(infoPtr->hwndSelf);
 #endif
 
@@ -2709,7 +2741,7 @@ static LRESULT MONTHCAL_SetFont(MONTHCAL_INFO *infoPtr, HFONT hFont, BOOL redraw
 
     MONTHCAL_UpdateSize(infoPtr);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
     UpdateWindow(infoPtr->hwndSelf);
 #else
@@ -2732,6 +2764,9 @@ static INT MONTHCAL_StyleChanged(MONTHCAL_INFO *infoPtr, WPARAM wStyleType,
     /* make room for week numbers */
     if ((lpss->styleNew ^ lpss->styleOld) & (MCS_WEEKNUMBERS | MCS_SHORTDAYSOFWEEK))
         MONTHCAL_UpdateSize(infoPtr);
+#ifdef __LIBERNT__
+    InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
+#endif
 
     return 0;
 }
@@ -2779,7 +2814,7 @@ MONTHCAL_Create(HWND hwnd, LPCREATESTRUCTW lpcs)
 
   infoPtr->hwndSelf = hwnd;
   infoPtr->hwndNotify = lpcs->hwndParent;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   SendMessageW(infoPtr->hwndNotify, WM_NOTIFYFORMAT, (WPARAM)hwnd, NF_QUERY);
 #endif
   infoPtr->dwStyle = GetWindowLongW(hwnd, GWL_STYLE);
@@ -2816,7 +2851,7 @@ MONTHCAL_Create(HWND hwnd, LPCREATESTRUCTW lpcs)
   infoPtr->calendars[0].month = infoPtr->todaysDate;
   infoPtr->isUnicode = TRUE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   MONTHCAL_SetFont(infoPtr, (HFONT)SendMessageW(infoPtr->hwndNotify, WM_GETFONT, 0, 0), FALSE);
 #endif
 

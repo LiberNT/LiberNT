@@ -13,6 +13,8 @@
 #define IOP_FILE_OBJECT_EXT_PRIORITY_HINT 0x0001
 #define IOP_FILE_OBJECT_EXT_TOP_HINT      0x0002
 #define IOP_FILE_OBJECT_EXT_FILTER        0x0004
+#define IOP_FILE_OBJECT_EXT_IGNORE_SHARING 0x0008
+#define IOP_FILE_OBJECT_EXT_SHADOW_FILE    0x0010
 
 #define IOP_DEVICE_LIST_MASK 0x00000003
 
@@ -78,14 +80,13 @@ typedef struct _IOP_DEVICE_INTERFACE
 {
     LIST_ENTRY ListEntry;
     UNICODE_STRING SymbolicLinkName;
+    UNICODE_STRING LinkObjectName;
     GUID ClassGuid;
     PDEVICE_OBJECT PhysicalDeviceObject;
     BOOLEAN Enabled;
     BOOLEAN Announced;
     BOOLEAN Announcing;
     ULONG Unannounced;
-    ULONG Toggles;
-    ULONG LinkedToggle;
     LIST_ENTRY PendedLinks;
     BOOLEAN Pended;
 } IOP_DEVICE_INTERFACE, *PIOP_DEVICE_INTERFACE;
@@ -142,6 +143,15 @@ extern POBJECT_TYPE IoDeviceHandlerObjectType;
 extern BOOLEAN PnPBootDriversLoaded;
 extern BOOLEAN PnPBootDriversInitialized;
 extern BOOLEAN IopSystemDriversInitialized;
+
+VOID
+IopCompleteSystemStart(VOID);
+
+VOID
+PiQueueSystemStart(VOID);
+
+VOID
+IopReinitializeLoadedDrivers(VOID);
 extern ANSI_STRING IoArcBootDeviceName;
 extern ANSI_STRING IoArcHalDeviceName;
 extern PCHAR IoLoaderArcBootDeviceName;
@@ -171,16 +181,6 @@ NTSTATUS IopSetDeviceSecurityDescriptor(_In_ PDEVICE_OBJECT DeviceObject,
                                         _In_ PULONG BufferLength,
                                         _In_ POOL_TYPE PoolType,
                                         _In_ PGENERIC_MAPPING GenericMapping);
-
-/* devqueue.c */
-
-VOID IopStartNextPacket(_In_ PDEVICE_OBJECT DeviceObject, _In_ BOOLEAN Cancelable);
-VOID IopStartNextPacketByKey(_In_ PDEVICE_OBJECT DeviceObject,
-                             _In_ BOOLEAN Cancelable,
-                             _In_ ULONG Key);
-VOID IopStartNextPacketByKeyEx(_In_ PDEVICE_OBJECT DeviceObject,
-                               _In_ ULONG Key,
-                               _In_ ULONG Flags);
 
 /* iopacket.c */
 
@@ -267,7 +267,7 @@ NTSTATUS IopOpenLinkOrRenameTarget(_Out_ PHANDLE Handle,
 
 /* ioparse.c */
 
-NTSTATUS IopCheckTopDeviceHint(_In_ PEXTENDED_DEVOBJ_EXTENSION DeviceExtension,
+NTSTATUS IopCheckTopDeviceHint(_In_ PDEVICE_OBJECT StackBase,
                                _Inout_ PDEVICE_OBJECT *DeviceObject,
                                _In_ POPEN_PACKET OpenPacket);
 
@@ -298,7 +298,8 @@ NTSTATUS IopQueryAttributesFile(_In_ POBJECT_ATTRIBUTES ObjectAttributes,
                                 _In_ FILE_INFORMATION_CLASS FileInformationClass,
                                 _In_ ULONG FileInformationSize,
                                 _Out_ PVOID FileInformation,
-                                _In_ KPROCESSOR_MODE AccessMode);
+                                _In_ KPROCESSOR_MODE AccessMode,
+                                _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext);
 
 /* iordwr.c */
 
@@ -410,10 +411,8 @@ VOID IopEnsureDeviceDriverKey(_In_ HANDLE InstanceKey);
 
 extern LIST_ENTRY DriverReinitListHead;
 extern KSPIN_LOCK DriverReinitListLock;
-extern PLIST_ENTRY DriverReinitTailEntry;
 extern LIST_ENTRY DriverBootReinitListHead;
 extern KSPIN_LOCK DriverBootReinitListLock;
-extern PLIST_ENTRY DriverBootReinitTailEntry;
 
 /* drvinit.c */
 
@@ -489,6 +488,11 @@ VOID PiEnumerationFinished(_In_opt_ PDEVICE_NODE DeviceNode);
 /* pnpquery.c */
 
 NTSTATUS NTAPI IopInvalidDeviceRequest(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp);
+NTSTATUS NTAPI IoCreateDeviceSecure(_In_ PDRIVER_OBJECT DriverObject, _In_ ULONG DeviceExtensionSize,
+                                    _In_opt_ PUNICODE_STRING DeviceName, _In_ DEVICE_TYPE DeviceType,
+                                    _In_ ULONG DeviceCharacteristics, _In_ BOOLEAN Exclusive,
+                                    _In_ PCUNICODE_STRING DefaultSDDLString, _In_opt_ LPCGUID DeviceClassGuid,
+                                    _Outptr_ PDEVICE_OBJECT *DeviceObject);
 
 /* pnpregutil.c */
 
@@ -514,16 +518,12 @@ USHORT IopGetBusTypeGuidIndex(_In_ LPGUID BusTypeGuid);
 
 extern LIST_ENTRY IopDeviceInterfaceListHead;
 extern KGUARDED_MUTEX IopDeviceInterfaceLock;
-extern KMUTEX IopInterfaceLinkedLock;
+extern PDEVICE_NODE IopDeviceNodeAddingDrivers;
 
 NTSTATUS IopOpenInterfaceClassKey(_In_ CONST GUID *ClassGuid,
                                   _In_ BOOLEAN Create,
                                   _Out_ PHANDLE KeyHandle);
 
-VOID IopWriteInterfaceLinked(_In_ PIOP_DEVICE_INTERFACE Interface,
-                             _In_ PDEVICE_OBJECT PhysicalDeviceObject,
-                             _In_ BOOLEAN Linked,
-                             _In_ ULONG Toggle);
 
 VOID IopDropInterfaceLink(_In_ PIOP_DEVICE_INTERFACE Interface);
 

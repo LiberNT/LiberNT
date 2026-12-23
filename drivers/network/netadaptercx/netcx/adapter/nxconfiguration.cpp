@@ -333,7 +333,7 @@ Arguments:
                 // a string and convert it to ULONG.
                 if (status != STATUS_OBJECT_TYPE_MISMATCH)
                 {
-                    LogError(
+                    LogVerbose(
                         FLAG_CONFIGURATION,
                         "Returning %!STATUS!",
                         status);

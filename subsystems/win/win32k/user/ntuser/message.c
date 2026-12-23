@@ -162,6 +162,7 @@ static MSGMEMORY g_MsgMemory[] =
     { WM_COPYGLOBALDATA, MMS_SIZE_WPARAM, MMS_FLAG_READ },
     { WM_WINDOWPOSCHANGED, sizeof(WINDOWPOS), MMS_FLAG_READ },
     { WM_WINDOWPOSCHANGING, sizeof(WINDOWPOS), MMS_FLAG_READWRITE },
+    { WM_DPICHANGED, sizeof(RECT), MMS_FLAG_READ },
     { WM_SIZING, sizeof(RECT), MMS_FLAG_READWRITE },
     { WM_MOVING, sizeof(RECT), MMS_FLAG_READWRITE },
     { WM_MEASUREITEM, sizeof(MEASUREITEMSTRUCT), MMS_FLAG_READWRITE },
@@ -291,7 +292,8 @@ MsgMemorySize(PMSGMEMORY MsgMemoryEntry, WPARAM wParam, LPARAM lParam)
             case WM_COPYDATA:
                 {
                 COPYDATASTRUCT *cds = (COPYDATASTRUCT *)lParam;
-                Size = sizeof(COPYDATASTRUCT) + (cds->lpData ? cds->cbData : 0);
+                ULONGLONG Bytes = sizeof(COPYDATASTRUCT) + (cds->lpData ? (ULONGLONG)cds->cbData : 0);
+                Size = Bytes > MAXLONG ? MAXLONG : (SIZE_T)Bytes;
                 }
                 break;
 
@@ -352,6 +354,162 @@ UINT lParamMemorySize(UINT Msg, WPARAM wParam, LPARAM lParam)
     return MsgMemorySize(MsgMemoryEntry, wParam, lParam);
 }
 
+BOOL IntMessageLacksData(UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    PMSGMEMORY MsgMemoryEntry;
+
+    if (lParam)
+        return FALSE;
+    MsgMemoryEntry = FindMsgMemory(Msg);
+    if (!MsgMemoryEntry)
+        return FALSE;
+
+    switch (Msg)
+    {
+        case WM_CREATE:
+        case WM_POWERBROADCAST:
+        case WM_GETDLGCODE:
+        case WM_MDIGETACTIVE:
+        case EM_GETSEL:
+        case EM_GETRECT:
+        case EM_SETTABSTOPS:
+        case SBM_GETRANGE:
+        case CB_GETEDITSEL:
+        case CB_GETDROPPEDCONTROLRECT:
+        case LB_SETTABSTOPS:
+            return FALSE;
+        case WM_DEVICECHANGE:
+            return (wParam & 0x8000) != 0;
+        case WM_GETTEXT:
+        case LB_GETSELITEMS:
+            return wParam != 0;
+    }
+    return MsgMemoryEntry->Size != MMS_SIZE_LPARAMSZ && MsgMemoryEntry->Size != MMS_SIZE_1K_WCHARS;
+}
+
+NTSTATUS IntCaptureSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID *ppCopy, SIZE_T *pSize)
+{
+    PMSGMEMORY MsgMemoryEntry = FindMsgMemory(Msg);
+    SIZE_T Size;
+    PBYTE Copy;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    *ppCopy = NULL;
+    *pSize = 0;
+    ASSERT((ULONG_PTR)lParam >= MmUserProbeAddress);
+    if (!MsgMemoryEntry || Msg == WM_CREATE || Msg == WM_NCCREATE)
+        return STATUS_SUCCESS;
+    Size = MsgMemorySize(MsgMemoryEntry, wParam, lParam);
+    if (!Size)
+        return STATUS_SUCCESS;
+    if (Msg == WM_COPYDATA)
+    {
+        COPYDATASTRUCT *cds = (COPYDATASTRUCT *)lParam;
+        ULONGLONG Bytes = sizeof(*cds) + (cds->lpData ? (ULONGLONG)cds->cbData : 0);
+
+        if (Bytes > MAXLONG)
+            return STATUS_INVALID_PARAMETER;
+    }
+    Copy = ExAllocatePoolWithTag(PagedPool, Size, TAG_MSG);
+    if (!Copy)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    _SEH2_TRY
+    {
+        if (Msg == WM_COPYDATA)
+        {
+            COPYDATASTRUCT *Source = (COPYDATASTRUCT *)lParam, *Target = (COPYDATASTRUCT *)Copy;
+
+            ASSERT(Size == sizeof(*Source) + (Source->lpData ? Source->cbData : 0));
+            *Target = *Source;
+            if (Source->lpData)
+            {
+                RtlCopyMemory(Target + 1, Source->lpData, Source->cbData);
+                Target->lpData = Target + 1;
+            }
+        }
+        else if (Msg == WM_NCCALCSIZE && wParam)
+        {
+            NCCALCSIZE_PARAMS *Source = (NCCALCSIZE_PARAMS *)lParam, *Target = (NCCALCSIZE_PARAMS *)Copy;
+
+            ASSERT(Size == sizeof(*Source) + sizeof(WINDOWPOS));
+            *Target = *Source;
+            Target->lppos = (PWINDOWPOS)(Target + 1);
+            if (Source->lppos)
+                *Target->lppos = *Source->lppos;
+            else
+                RtlZeroMemory(Target->lppos, sizeof(WINDOWPOS));
+        }
+        else if (Msg == WM_MDICREATE)
+        {
+            MDICREATESTRUCTW *Source = (MDICREATESTRUCTW *)lParam, *Target = (MDICREATESTRUCTW *)Copy;
+            PWCHAR Strings = (PWCHAR)(Target + 1);
+            SIZE_T Bytes;
+
+            *Target = *Source;
+            if (Source->szClass && !IS_ATOM(Source->szClass))
+            {
+                Bytes = (wcslen(Source->szClass) + 1) * sizeof(WCHAR);
+                RtlCopyMemory(Strings, Source->szClass, Bytes);
+                Target->szClass = Strings;
+                Strings += Bytes / sizeof(WCHAR);
+            }
+            if (Source->szTitle)
+            {
+                Bytes = (wcslen(Source->szTitle) + 1) * sizeof(WCHAR);
+                RtlCopyMemory(Strings, Source->szTitle, Bytes);
+                Target->szTitle = Strings;
+                Strings += Bytes / sizeof(WCHAR);
+            }
+            ASSERT((PBYTE)Strings <= Copy + Size);
+        }
+        else
+        {
+            RtlCopyMemory(Copy, (PVOID)lParam, Size);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Copy, TAG_MSG);
+        return Status;
+    }
+    *ppCopy = Copy;
+    *pSize = Size;
+    return STATUS_SUCCESS;
+}
+
+VOID IntReturnSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID pCopy, SIZE_T Size)
+{
+    ASSERT(pCopy && Size && (ULONG_PTR)lParam >= MmUserProbeAddress);
+    if (!(lParamMemoryFlags(Msg) & MMS_FLAG_WRITE))
+        return;
+    _SEH2_TRY
+    {
+        if (Msg == WM_NCCALCSIZE && wParam)
+        {
+            NCCALCSIZE_PARAMS *Original = (NCCALCSIZE_PARAMS *)lParam, *Result = (NCCALCSIZE_PARAMS *)pCopy;
+
+            RtlCopyMemory(Original->rgrc, Result->rgrc, sizeof(Original->rgrc));
+            if (Original->lppos)
+                *Original->lppos = *Result->lppos;
+        }
+        else
+        {
+            ASSERT(Msg != WM_COPYDATA && Msg != WM_MDICREATE);
+            RtlCopyMemory((PVOID)lParam, pCopy, Size);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+    _SEH2_END;
+}
+
 INT lParamMemoryFlags(UINT Msg)
 {
     PMSGMEMORY MsgMemoryEntry = FindMsgMemory(Msg);
@@ -372,8 +530,11 @@ PackParam(LPARAM *lParamPacked, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL Non
     PCHAR CsData;
     MDICREATESTRUCTW *UnpackedMdi;
     MDICREATESTRUCTW *PackedMdi;
+    NTSTATUS Status;
 
     *lParamPacked = lParam;
+    if (!lParam)
+        return STATUS_SUCCESS;
 
     if (NonPagedPoolNeeded)
         PoolType = NonPagedPool;
@@ -395,7 +556,28 @@ PackParam(LPARAM *lParamPacked, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL Non
         }
         RtlCopyMemory(PackedNcCalcsize, UnpackedNcCalcsize, sizeof(NCCALCSIZE_PARAMS));
         PackedNcCalcsize->lppos = (PWINDOWPOS) (PackedNcCalcsize + 1);
-        RtlCopyMemory(PackedNcCalcsize->lppos, UnpackedNcCalcsize->lppos, sizeof(WINDOWPOS));
+        if (UnpackedNcCalcsize->lppos)
+        {
+            Status = STATUS_SUCCESS;
+            _SEH2_TRY
+            {
+                RtlCopyMemory(PackedNcCalcsize->lppos, UnpackedNcCalcsize->lppos, sizeof(WINDOWPOS));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (!NT_SUCCESS(Status))
+            {
+                ExFreePoolWithTag(PackedNcCalcsize, TAG_MSG);
+                return Status;
+            }
+        }
+        else
+        {
+            RtlZeroMemory(PackedNcCalcsize->lppos, sizeof(WINDOWPOS));
+        }
         *lParamPacked = (LPARAM) PackedNcCalcsize;
     }
     else if (WM_CREATE == Msg || WM_NCCREATE == Msg)
@@ -527,7 +709,17 @@ UnpackParam(LPARAM lParamPacked, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL No
         UnpackedWindowPos = UnpackedParams->lppos;
         RtlCopyMemory(UnpackedParams, PackedParams, sizeof(NCCALCSIZE_PARAMS));
         UnpackedParams->lppos = UnpackedWindowPos;
-        RtlCopyMemory(UnpackedWindowPos, PackedParams + 1, sizeof(WINDOWPOS));
+        if (UnpackedWindowPos)
+        {
+            _SEH2_TRY
+            {
+                RtlCopyMemory(UnpackedWindowPos, PackedParams + 1, sizeof(WINDOWPOS));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+            _SEH2_END;
+        }
         ExFreePool((PVOID) lParamPacked);
 
         return STATUS_SUCCESS;
@@ -728,7 +920,7 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
 
                 _SEH2_TRY
                 {
-                    if (!IS_ATOM(Mdi.szClass))
+                    if (Mdi.szClass && !IS_ATOM(Mdi.szClass))
                         ClassBytes = (wcslen(Mdi.szClass) + 1) * sizeof(WCHAR);
                     if (Mdi.szTitle)
                         TitleBytes = (wcslen(Mdi.szTitle) + 1) * sizeof(WCHAR);
@@ -820,8 +1012,64 @@ CopyFailed:
     return STATUS_SUCCESS;
 }
 
+static BOOL
+IntIsListTextMessage(UINT Msg)
+{
+    return Msg == CB_GETLBTEXT || Msg == LB_GETTEXT;
+}
+
+static BOOL
+IntListHasStrings(PWND Window, UINT Msg)
+{
+    ASSERT(IntIsListTextMessage(Msg));
+    if (!Window)
+        return TRUE;
+    if (Msg == CB_GETLBTEXT)
+        return !(Window->style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) || (Window->style & CBS_HASSTRINGS);
+    return !(Window->style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) || (Window->style & LBS_HASSTRINGS);
+}
+
+static SIZE_T
+IntListValueSize(VOID)
+{
+#ifdef _WIN64
+    if (PsGetCurrentProcessWow64Process())
+        return sizeof(ULONG);
+#endif
+    return sizeof(ULONG_PTR);
+}
+
+/* The value of an item goes to another thread as if it were text: up to its first null, and with a null of its own */
+static SIZE_T
+IntListValueReplySize(PVOID Reply, BOOL OtherThread, BOOL Ansi)
+{
+    SIZE_T Size = IntListValueSize();
+
+    if (!OtherThread)
+        return Size;
+    if (Ansi)
+    {
+        Size = strnlen(Reply, Size);
+        ((PCHAR)Reply)[Size] = ANSI_NULL;
+        return Size + sizeof(CHAR);
+    }
+    Size = wcsnlen(Reply, Size / sizeof(WCHAR));
+    ((PWSTR)Reply)[Size] = UNICODE_NULL;
+    return (Size + 1) * sizeof(WCHAR);
+}
+
+static SIZE_T
+IntListReplySize(PWSTR Reply, BOOL HasStrings, BOOL OtherThread, BOOL Ansi, LRESULT Result)
+{
+    if (Result < 0)
+        return 0;
+    if (!HasStrings)
+        return IntListValueReplySize(Reply, OtherThread, Ansi);
+    return min(wcsnlen(Reply, 1024) + 1, 1024) * sizeof(WCHAR);
+}
+
 static NTSTATUS FASTCALL
-CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize)
+CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T ReplySize)
 {
     NTSTATUS Status;
     PMSGMEMORY MsgMemoryEntry;
@@ -841,7 +1089,20 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize)
             UserModeMsg->message != WM_CREATE &&
             UserModeMsg->message != WM_NCCREATE)
         {
-            Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CapturedSize);
+            SIZE_T CopySize = ReplySize;
+
+            ASSERT(ReplySize <= CapturedSize);
+            if (UserModeMsg->message == WM_GETTEXT ||
+                UserModeMsg->message == WM_ASKCBFORMATNAME)
+            {
+                SIZE_T Length = wcsnlen((PCWSTR)KernelModeMsg->lParam,
+                                        CapturedSize / sizeof(WCHAR));
+
+                CopySize = min((Length + 1) * sizeof(WCHAR), (SIZE_T)CapturedSize);
+            }
+            ASSERT(CopySize <= CapturedSize);
+
+            Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CopySize);
             if (! NT_SUCCESS(Status))
             {
                 ERR("Failed to copy message from kernel: invalid usermode lParam buffer\n");
@@ -1151,7 +1412,16 @@ static LRESULT handle_internal_message( PWND pWnd, UINT msg, WPARAM wparam, LPAR
           return lRes;
        }
        case WM_ASYNC_UPDATEMAXIMIZED:
-          return co_WinPosUpdateMaximized(pWnd);
+          return wparam ? co_WinPosMoveOntoMonitor(pWnd) : co_WinPosUpdateMaximized(pWnd, 0);
+       case WM_ASYNC_UPDATEFRAME:
+          return co_WinPosUpdateFrame(pWnd, (SHORT)LOWORD(wparam), (SHORT)HIWORD(wparam), (INT)lparam);
+       case WM_ASYNC_UPDATEDPI:
+          co_UserDpiFollowMonitor(pWnd);
+          return 0;
+       case WM_ASYNC_FOLLOWMONITOR:
+          return co_WinPosFollowMonitor(pWnd, (LONG)wparam, (LONG)lparam);
+       case WM_ASYNC_RETURNTOMONITOR:
+          return co_UserReturnWindowToMonitor(pWnd);
        case WM_ASYNC_DESTROYWINDOW:
        {
           TRACE("WM_ASYNC_DESTROYWINDOW\n");
@@ -1356,6 +1626,9 @@ co_IntPeekMessage( PMSG Msg,
     BOOL RemoveMessages;
     UINT ProcessMask;
     BOOL Hit = FALSE;
+    BOOL RunEvents;
+    PUSER_MESSAGE Delegated;
+    BOOLEAN Passed;
 
     pti = PsGetCurrentThreadWin32Thread();
 
@@ -1367,6 +1640,9 @@ co_IntPeekMessage( PMSG Msg,
  /* Hint, "If wMsgFilterMin and wMsgFilterMax are both zero, PeekMessage returns
     all available messages (that is, no range filtering is performed)".        */
     if (!ProcessMask) ProcessMask = (QS_ALLPOSTMESSAGE|QS_ALLINPUT);
+
+    RunEvents = Window != PWND_BOTTOM &&
+                (bGMSG || ((ProcessMask & QS_SENDMESSAGE) && (ProcessMask & QS_INPUT)));
 
     IdlePong();
 
@@ -1388,6 +1664,9 @@ co_IntPeekMessage( PMSG Msg,
            if (HIWORD(RemoveMsg) && !bGMSG) Hit = TRUE; // wine does this; ProcessMask = QS_SENDMESSAGE;
         }
         if (Hit) return FALSE;
+
+        if (bGMSG ? RemoveMessages : (Window || pti->pcti->fsWakeBits != 0 || CoreMsgHasRecord()))
+            co_CoreMsgDrainCompletions(pti);
 
         /* Clear changed bits so we can wait on them if we don't find a message */
         if (ProcessMask & QS_POSTMESSAGE)
@@ -1414,14 +1693,18 @@ co_IntPeekMessage( PMSG Msg,
                                Window,
                                0,
                                0,
-                               QS_EVENT,
+                               RunEvents ? QS_EVENT | QS_SENDMESSAGE : QS_EVENT,
                               &eExtraInfo,
                               &dwQEvent,
-                              &eMsg ))
+                              &eMsg,
+                              &Delegated,
+                              &Passed ))
            {
               handle_internal_events( pti, Window, dwQEvent, eExtraInfo, &eMsg);
               continue;
            }
+           if (!RunEvents && (Window || (ProcessMask & (QS_INPUT | QS_SENDMESSAGE))))
+              MsqForgetEvents(pti);
         }
 
         /* Now check for normal messages. */
@@ -1436,9 +1719,21 @@ co_IntPeekMessage( PMSG Msg,
                             ProcessMask,
                             ExtraInfo,
                             0,
-                            Msg ))
+                            Msg,
+                            &Delegated,
+                            &Passed ))
         {
+            if (Delegated)
+            {
+                if (co_DelegateRetrieve(pti, Delegated, RemoveMessages))
+                    goto GotMessage;
+                continue;
+            }
+            if (Passed && !PointerSeenByWindow(pti, Msg, *ExtraInfo, RemoveMessages))
+                continue;
             co_PointerRouteMessage(pti, Msg, *ExtraInfo);
+            if (RemoveMessages)
+                co_CoreMsgPostedRetrieved(pti, Msg);
             goto GotMessage;
         }
 
@@ -1482,6 +1777,11 @@ co_IntPeekMessage( PMSG Msg,
            if (HIWORD(RemoveMsg) && !bGMSG) Hit = TRUE;
         }
         if (Hit) return FALSE;
+
+        if ((bGMSG || !HIWORD(RemoveMsg)) && Window != (PWND)HWND_BOTTOM)
+            co_CoreMsgDispatchNotifications(pti);
+        else if (Window == (PWND)HWND_BOTTOM && IsListEmpty(&pti->SentMessagesListHead))
+            pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE, pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
 
         /* Check for paint messages. */
         if ((ProcessMask & QS_PAINT) &&
@@ -2033,6 +2333,12 @@ co_IntSendMessageTimeoutSingle( HWND hWnd,
         goto Cleanup; // Return FALSE
     }
 
+    if ((LONG)uTimeout < 0)
+    {
+        EngSetLastError(ERROR_TIMEOUT);
+        goto Cleanup; // Return FALSE
+    }
+
     if ((uFlags & SMTO_ABORTIFHUNG) && MsqIsHung(ptiSendTo, 4 * MSQ_HUNG))
     {
         // FIXME: Set window hung and add to a list.
@@ -2179,6 +2485,7 @@ co_IntSendMessageWithCallBack(HWND hWnd,
     LRESULT Ret = FALSE;
     USER_REFERENCE_ENTRY Ref;
     PUSER_SENT_MESSAGE Message;
+    PLIST_ENTRY Entry;
     BOOL DoCallBack = TRUE;
 
     if (!(Window = UserGetWindowObject(hWnd)))
@@ -2332,7 +2639,15 @@ co_IntSendMessageWithCallBack(HWND hWnd,
     Message->flags = SMF_RECEIVERFREE;
 
     if (Msg & 0x80000000) // Higher priority event message!
-        InsertHeadList(&ptiSendTo->SentMessagesListHead, &Message->ListEntry);
+    {
+        Entry = ptiSendTo->SentMessagesListHead.Flink;
+        while (Entry != &ptiSendTo->SentMessagesListHead &&
+               (CONTAINING_RECORD(Entry, USER_SENT_MESSAGE, ListEntry)->Msg.message & 0x80000000))
+        {
+            Entry = Entry->Flink;
+        }
+        InsertTailList(Entry, &Message->ListEntry);
+    }
     else
         InsertTailList(&ptiSendTo->SentMessagesListHead, &Message->ListEntry);
     MsqWakeQueue(ptiSendTo, QS_SENDMESSAGE, TRUE);
@@ -2460,7 +2775,8 @@ co_IntDoSendMessage( HWND hWnd,
                      UINT Msg,
                      WPARAM wParam,
                      LPARAM lParam,
-                     PDOSENDMESSAGE dsm)
+                     PDOSENDMESSAGE dsm,
+                     BOOL Ansi)
 {
     LRESULT Result = TRUE;
     NTSTATUS Status;
@@ -2468,8 +2784,9 @@ co_IntDoSendMessage( HWND hWnd,
     MSG UserModeMsg, KernelModeMsg;
     PMSGMEMORY MsgMemoryEntry;
     PTHREADINFO ptiSendTo;
-    BOOL Capture;
+    BOOL Capture, HasStrings = TRUE;
     UINT CapturedSize = 0;
+    SIZE_T ReplySize;
 
     if (hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST)
     {
@@ -2488,7 +2805,11 @@ co_IntDoSendMessage( HWND hWnd,
 
     /* See if the current thread can handle this message */
     ptiSendTo = IntSendTo(Window, gptiCurrent, Msg);
+    if (IntMessageLacksData(Msg, wParam, lParam) || (Msg == WM_CREATE && !lParam && ptiSendTo))
+        return 0;
     MsgMemoryEntry = FindMsgMemory(Msg);
+    if (IntIsListTextMessage(Msg))
+        HasStrings = IntListHasStrings(Window, Msg);
     Capture = (!Window || ptiSendTo ||
                (MsgMemoryEntry != NULL &&
                 ((Window->state & WNDS_SERVERSIDEWINDOWPROC) ||
@@ -2537,7 +2858,16 @@ co_IntDoSendMessage( HWND hWnd,
 
     if (Capture)
     {
-       Status = CopyMsgToUserMem(&UserModeMsg, &KernelModeMsg, CapturedSize);
+       ReplySize = CapturedSize;
+       if (CapturedSize && IntIsListTextMessage(Msg))
+       {
+          ReplySize = dsm && !Result ? 0 : IntListReplySize((PWSTR)KernelModeMsg.lParam,
+                                                            HasStrings,
+                                                            ptiSendTo != NULL,
+                                                            Ansi,
+                                                            dsm ? (LRESULT)dsm->Result : Result);
+       }
+       Status = CopyMsgToUserMem(&UserModeMsg, &KernelModeMsg, CapturedSize, ReplySize);
        if (!NT_SUCCESS(Status))
        {
           EngSetLastError(ERROR_INVALID_PARAMETER);
@@ -2987,7 +3317,12 @@ NtUserPostMessage(HWND hWnd,
 
     UserEnterExclusive();
 
-    if (hWnd == HWND_BROADCAST || hWnd == HWND_TOPMOST)
+    if (Msg & ~WM_MAXIMUM)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        ret = FALSE;
+    }
+    else if (hWnd == HWND_BROADCAST || hWnd == HWND_TOPMOST)
     {
         if (is_pointer_message(Msg, wParam))
         {
@@ -3026,10 +3361,22 @@ NtUserPostThreadMessage(DWORD idThread,
 
     UserEnterExclusive();
 
+    if (Msg & ~WM_MAXIMUM)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        goto exit;
+    }
+
     Status = PsLookupThreadByThreadId(UlongToHandle(idThread), &peThread);
 
     if ( Status == STATUS_SUCCESS )
     {
+        if (!IntIsThreadInCurrentSession(peThread))
+        {
+            ObDereferenceObject( peThread );
+            EngSetLastError(ERROR_INVALID_THREAD_ID);
+            goto exit;
+        }
         pThread = (PTHREADINFO)peThread->Tcb.Win32Thread;
         if( !pThread ||
             !pThread->MessageQueue ||
@@ -3209,7 +3556,7 @@ NtUserDispatchMessage(PMSG UnsafeMsgInfo)
 
     UserEnterExclusive();
 
-    if (SafeMsg.hwnd && SafeMsg.lParam && is_pointer_message(SafeMsg.message, SafeMsg.wParam))
+    if (SafeMsg.hwnd && is_pointer_message(SafeMsg.message, SafeMsg.wParam))
     {
         PWND Window = UserGetWindowObject(SafeMsg.hwnd);
 
@@ -3338,9 +3685,14 @@ IntSendGetLbText(
     ULONG CopyCharacters, Bytes = 0;
     PWSTR Buffer;
     NTSTATUS Status;
+    BOOL HasStrings, OtherThread;
+    PWND Window;
 
     if (!lParam)
         return CB_ERR;
+    Window = UserGetWindowObject(hWnd);
+    HasStrings = IntListHasStrings(Window, Msg);
+    OtherThread = Window != NULL && IntSendTo(Window, gptiCurrent, Msg) != NULL;
 
     Length = co_IntSendMessage(hWnd,
                                Msg == CB_GETLBTEXT ? CB_GETLBTEXTLEN : LB_GETTEXTLEN,
@@ -3364,7 +3716,11 @@ IntSendGetLbText(
     CopyCharacters = (ULONG)wcsnlen(Buffer, 1024) + 1;
     CopyCharacters = min(CopyCharacters, min((ULONG)Length + 1, 1024));
 
-    if (Ansi)
+    if (!HasStrings)
+    {
+        Status = MmCopyToCaller((PVOID)lParam, Buffer, IntListValueReplySize(Buffer, OtherThread, Ansi));
+    }
+    else if (Ansi)
     {
         Status = IntCopyUnicodeToAnsiCaller(Buffer,
                                             CopyCharacters,
@@ -3388,6 +3744,8 @@ IntSendGetLbText(
         SetLastNtError(Status);
         return CB_ERR;
     }
+    if (!HasStrings)
+        return OtherThread && !Ansi ? Result / sizeof(WCHAR) : Result;
     return min(Result, (LRESULT)CopyCharacters);
 }
 
@@ -3527,7 +3885,7 @@ IntDoSendMessageAnsi(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
             return Result;
 
         default:
-            return co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL);
+            return co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL, FALSE);
     }
 
     SetLastNtError(Status);
@@ -3640,6 +3998,13 @@ NtUserMessageCall( HWND hWnd,
     case FNID_SENDMESSAGEWTOOPTION:
     case FNID_SENDMESSAGECALLBACK:
     case FNID_SENDNOTIFYMESSAGE:
+        if (Msg & ~WM_MAXIMUM)
+        {
+            if (dwType != FNID_SENDMESSAGEFF && dwType != FNID_SENDMESSAGEWTOOPTION)
+                EngSetLastError(ERROR_INVALID_PARAMETER);
+            UserLeave();
+            return FALSE;
+        }
         if (!IntUipiCheckWindow(hWnd, Msg))
         {
             UserLeave();
@@ -3716,15 +4081,12 @@ NtUserMessageCall( HWND hWnd,
        }
     case FNID_DEFWINDOWPROC:
         /* Validate input */
-        if (hWnd)
+        Window = UserGetWindowObject(hWnd);
+        if (!Window)
         {
-           Window = UserGetWindowObject(hWnd);
-           if (!Window)
-           {
-               break;
-           }
-           UserRefObjectCo(Window, &Ref);
+            break;
         }
+        UserRefObjectCo(Window, &Ref);
         lResult = co_IntCallDefWindowProc(Window, Msg, wParam, lParam, Ansi);
         Ret = TRUE;
         if (hWnd)
@@ -3735,318 +4097,7 @@ NtUserMessageCall( HWND hWnd,
         lResult = Ret;
         break;
     case FNID_BROADCASTSYSTEMMESSAGE:
-        {
-            BROADCASTPARM parm, *retparam;
-            DWORD_PTR RetVal = 0;
-
-            if (ResultInfo)
-            {
-                _SEH2_TRY
-                {
-                    ProbeForWrite((PVOID)ResultInfo, sizeof(BROADCASTPARM), 1);
-                    RtlCopyMemory(&parm, (PVOID)ResultInfo, sizeof(BROADCASTPARM));
-                }
-                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                {
-                    _SEH2_YIELD(break);
-                }
-                _SEH2_END;
-            }
-            else
-                break;
-
-            if ( parm.recipients & BSM_ALLDESKTOPS ||
-                 parm.recipients == BSM_ALLCOMPONENTS )
-            {
-               PLIST_ENTRY DesktopEntry;
-               PDESKTOP rpdesk;
-               HWND *List, hwndDenied = NULL;
-               HDESK hDesk = NULL;
-               PWND pwnd, pwndDesk;
-               ULONG i;
-               UINT fuFlags;
-
-               PWINSTATION_OBJECT InputWinSta = UserGetInputWindowStation(PsGetCurrentProcess());
-
-               for (DesktopEntry = InputWinSta->DesktopListHead.Flink;
-                    DesktopEntry != &InputWinSta->DesktopListHead;
-                    DesktopEntry = DesktopEntry->Flink)
-               {
-                  rpdesk = CONTAINING_RECORD(DesktopEntry, DESKTOP, ListEntry);
-                  pwndDesk = rpdesk->pDeskInfo->spwnd;
-                  List = IntWinListChildren(pwndDesk);
-
-                  if (parm.flags & BSF_QUERY)
-                  {
-                     if (List != NULL)
-                     {
-                        if (parm.flags & BSF_FORCEIFHUNG || parm.flags & BSF_NOHANG)
-                        {
-                           fuFlags = SMTO_ABORTIFHUNG;
-                        }
-                        else if (parm.flags & BSF_NOTIMEOUTIFNOTHUNG)
-                        {
-                           fuFlags = SMTO_NOTIMEOUTIFNOTHUNG;
-                        }
-                        else
-                        {
-                           fuFlags = SMTO_NORMAL;
-                        }
-                        co_IntSendMessageTimeout( UserHMGetHandle(pwndDesk),
-                                                  Msg,
-                                                  wParam,
-                                                  lParam,
-                                                  fuFlags,
-                                                  2000,
-                                                 &RetVal);
-                        Ret = TRUE;
-                        for (i = 0; List[i]; i++)
-                        {
-                           pwnd = UserGetWindowObject(List[i]);
-                           if (!pwnd) continue;
-
-                           if ( pwnd->fnid == FNID_MENU ||
-                                pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                              continue;
-
-                           if ( parm.flags & BSF_IGNORECURRENTTASK )
-                           {
-                              if ( pwnd->head.pti == gptiCurrent )
-                                 continue;
-                           }
-                           co_IntSendMessageTimeout( List[i],
-                                                     Msg,
-                                                     wParam,
-                                                     lParam,
-                                                     fuFlags,
-                                                     2000,
-                                                    &RetVal);
-
-                           if (!RetVal && EngGetLastError() == ERROR_TIMEOUT)
-                           {
-                              if (!(parm.flags & BSF_FORCEIFHUNG))
-                                 Ret = FALSE;
-                           }
-                           if (RetVal == BROADCAST_QUERY_DENY)
-                           {
-                              hwndDenied = List[i];
-                              hDesk = UserHMGetHandle(pwndDesk);
-                              Ret = FALSE;
-                           }
-                        }
-                        ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                        _SEH2_TRY
-                        {
-                           retparam = (PBROADCASTPARM) ResultInfo;
-                           retparam->hDesk = hDesk;
-                           retparam->hWnd = hwndDenied;
-                        }
-                        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                        {
-                           _SEH2_YIELD(break);
-                        }
-                        _SEH2_END;
-                        if (!Ret) break; // Have a hit! Let everyone know!
-                     }
-                  }
-                  else if (parm.flags & BSF_POSTMESSAGE)
-                  {
-                     if (List != NULL)
-                     {
-                        UserPostMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
-
-                        for (i = 0; List[i]; i++)
-                        {
-                           pwnd = UserGetWindowObject(List[i]);
-                           if (!pwnd) continue;
-
-                           if ( pwnd->fnid == FNID_MENU ||
-                                pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                              continue;
-
-                           if ( parm.flags & BSF_IGNORECURRENTTASK )
-                           {
-                              if ( pwnd->head.pti == gptiCurrent )
-                                 continue;
-                           }
-                           UserPostMessage(List[i], Msg, wParam, lParam);
-                        }
-                        ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                     }
-                     Ret = TRUE;
-                  }
-                  else
-                  {
-                     if (List != NULL)
-                     {
-                        UserSendNotifyMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
-
-                        for (i = 0; List[i]; i++)
-                        {
-                           pwnd = UserGetWindowObject(List[i]);
-                           if (!pwnd) continue;
-
-                           if ( pwnd->fnid == FNID_MENU ||
-                                pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                              continue;
-
-                           if ( parm.flags & BSF_IGNORECURRENTTASK )
-                           {
-                              if ( pwnd->head.pti == gptiCurrent )
-                                 continue;
-                           }
-                           UserSendNotifyMessage(List[i], Msg, wParam, lParam);
-                        }
-                        ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                     }
-                     if (lParam && !wParam && _wcsicmp((WCHAR*)lParam, L"Environment") == 0)
-                     {
-                         /* Handle Broadcast of WM_SETTINGCHAGE for Environment */
-                         co_IntDoSendMessage(HWND_BROADCAST, WM_SETTINGCHANGE,
-                                             0, (LPARAM)L"Environment", 0);
-                     }
-                     Ret = TRUE;
-                  }
-               }
-            }
-            else if (parm.recipients & BSM_APPLICATIONS)
-            {
-               HWND *List, hwndDenied = NULL;
-               HDESK hDesk = NULL;
-               PWND pwnd, pwndDesk;
-               ULONG i;
-               UINT fuFlags;
-
-               pwndDesk = UserGetDesktopWindow();
-               List = IntWinListChildren(pwndDesk);
-
-               if (parm.flags & BSF_QUERY)
-               {
-                  if (List != NULL)
-                  {
-                     if (parm.flags & BSF_FORCEIFHUNG || parm.flags & BSF_NOHANG)
-                     {
-                        fuFlags = SMTO_ABORTIFHUNG;
-                     }
-                     else if (parm.flags & BSF_NOTIMEOUTIFNOTHUNG)
-                     {
-                        fuFlags = SMTO_NOTIMEOUTIFNOTHUNG;
-                     }
-                     else
-                     {
-                        fuFlags = SMTO_NORMAL;
-                     }
-                     co_IntSendMessageTimeout( UserHMGetHandle(pwndDesk),
-                                               Msg,
-                                               wParam,
-                                               lParam,
-                                               fuFlags,
-                                               2000,
-                                              &RetVal);
-                     Ret = TRUE;
-                     for (i = 0; List[i]; i++)
-                     {
-                        pwnd = UserGetWindowObject(List[i]);
-                        if (!pwnd) continue;
-
-                        if ( pwnd->fnid == FNID_MENU ||
-                             pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                           continue;
-
-                        if ( parm.flags & BSF_IGNORECURRENTTASK )
-                        {
-                           if ( pwnd->head.pti == gptiCurrent )
-                              continue;
-                        }
-                        co_IntSendMessageTimeout( List[i],
-                                                  Msg,
-                                                  wParam,
-                                                  lParam,
-                                                  fuFlags,
-                                                  2000,
-                                                 &RetVal);
-
-                        if (!RetVal && EngGetLastError() == ERROR_TIMEOUT)
-                        {
-                           if (!(parm.flags & BSF_FORCEIFHUNG))
-                              Ret = FALSE;
-                        }
-                        if (RetVal == BROADCAST_QUERY_DENY)
-                        {
-                           hwndDenied = List[i];
-                           hDesk = UserHMGetHandle(pwndDesk);
-                           Ret = FALSE;
-                        }
-                     }
-                     ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                     _SEH2_TRY
-                     {
-                        retparam = (PBROADCASTPARM) ResultInfo;
-                        retparam->hDesk = hDesk;
-                        retparam->hWnd = hwndDenied;
-                     }
-                     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                     {
-                        _SEH2_YIELD(break);
-                     }
-                     _SEH2_END;
-                  }
-               }
-               else if (parm.flags & BSF_POSTMESSAGE)
-               {
-                  if (List != NULL)
-                  {
-                     UserPostMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
-
-                     for (i = 0; List[i]; i++)
-                     {
-                        pwnd = UserGetWindowObject(List[i]);
-                        if (!pwnd) continue;
-
-                        if ( pwnd->fnid == FNID_MENU ||
-                             pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                           continue;
-
-                        if ( parm.flags & BSF_IGNORECURRENTTASK )
-                        {
-                           if ( pwnd->head.pti == gptiCurrent )
-                              continue;
-                        }
-                        UserPostMessage(List[i], Msg, wParam, lParam);
-                     }
-                     ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                  }
-                  Ret = TRUE;
-               }
-               else
-               {
-                  if (List != NULL)
-                  {
-                     UserSendNotifyMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
-
-                     for (i = 0; List[i]; i++)
-                     {
-                        pwnd = UserGetWindowObject(List[i]);
-                        if (!pwnd) continue;
-
-                        if ( pwnd->fnid == FNID_MENU ||
-                             pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                           continue;
-
-                        if ( parm.flags & BSF_IGNORECURRENTTASK )
-                        {
-                           if ( pwnd->head.pti == gptiCurrent )
-                              continue;
-                        }
-                        UserSendNotifyMessage(List[i], Msg, wParam, lParam);
-                     }
-                     ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                  }
-                  Ret = TRUE;
-               }
-            }
-            lResult = Ret;
-        }
+        lResult = co_UserBroadcastSystemMessage(Msg, wParam, lParam, ResultInfo);
         break;
     case FNID_SENDMESSAGECALLBACK:
         {
@@ -4101,12 +4152,12 @@ NtUserMessageCall( HWND hWnd,
 
             if (!Allowed)
                 lResult = 0;
-            else if (Msg == CB_GETLBTEXT || Msg == LB_GETTEXT)
+            else if (IntIsListTextMessage(Msg))
                 lResult = IntSendGetLbText(hWnd, Msg, wParam, lParam, Ansi);
             else if (Ansi)
                 lResult = IntDoSendMessageAnsi(hWnd, Msg, wParam, lParam);
             else
-                lResult = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL);
+                lResult = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL, FALSE);
             Ret = TRUE;
 
             if (ResultInfo)
@@ -4147,14 +4198,14 @@ NtUserMessageCall( HWND hWnd,
 
             if (pdsm)
             {
-                Ret = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, &dsm);
+                Ret = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, &dsm, Ansi);
                 MessageResult = dsm.Result;
                 dsm.Result = Ret;
                 lResult = MessageResult;
             }
             else
             {
-                lResult = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL);
+                lResult = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL, Ansi);
                 Ret = TRUE;
             }
 
@@ -4182,6 +4233,9 @@ NtUserMessageCall( HWND hWnd,
             PTHREADINFO pti;
             PCLIENTINFO ClientInfo;
             PHOOK NextObj, Hook;
+            PMSGMEMORY MsgMemoryEntry;
+            LPARAM HookLParam = lParam;
+            INT cbSaved;
 
             pti = GetW32ThreadInfo();
 
@@ -4210,13 +4264,23 @@ NtUserMessageCall( HWND hWnd,
 
             NextObj->phkNext = IntGetNextHook(NextObj);
 
+            cbSaved = pti->cbCwpHookLParam;
+            MsgMemoryEntry = FindMsgMemory(Msg);
+            if (!Ansi && MsgMemoryEntry && MsgMemoryEntry->Size == MMS_SIZE_LPARAMSZ &&
+                UserModeMsg.lParam && (ULONG_PTR)UserModeMsg.lParam < MmUserProbeAddress)
+            {
+                /* The next hook sees the caller's string, as the first one did */
+                HookLParam = UserModeMsg.lParam;
+                pti->cbCwpHookLParam = -1;
+            }
+
             if (NextObj->HookId == WH_CALLWNDPROC)
             {
                 CWPSTRUCT CWP;
                 CWP.hwnd    = hWnd;
                 CWP.message = Msg;
                 CWP.wParam  = wParam;
-                CWP.lParam  = lParam;
+                CWP.lParam  = HookLParam;
                 TRACE("WH_CALLWNDPROC: Hook %p NextHook %p\n", Hook, NextObj);
 
                 lResult = co_IntCallHookProc( NextObj->HookId,
@@ -4235,7 +4299,7 @@ NtUserMessageCall( HWND hWnd,
                 CWPR.hwnd    = hWnd;
                 CWPR.message = Msg;
                 CWPR.wParam  = wParam;
-                CWPR.lParam  = lParam;
+                CWPR.lParam  = HookLParam;
                 CWPR.lResult = ClientInfo->dwHookData;
 
                 lResult = co_IntCallHookProc( NextObj->HookId,
@@ -4248,6 +4312,7 @@ NtUserMessageCall( HWND hWnd,
                                               NextObj->Ansi,
                                               &NextObj->ModuleName);
             }
+            pti->cbCwpHookLParam = cbSaved;
         }
         break;
     }
@@ -4260,7 +4325,7 @@ NtUserMessageCall( HWND hWnd,
     case FNID_SCROLLBAR:
     case FNID_DESKTOP:
     case FNID_MENU:
-        if (ResultInfo)
+        if (ResultInfo && (dwType != FNID_DEFWINDOWPROC || Ret))
         {
             _SEH2_TRY
             {
@@ -4290,7 +4355,10 @@ NtUserMessageCall( HWND hWnd,
         }
         else
         {
-            CopyMsgToUserMem(&UserModeMsg, &KernelModeMsg, CapturedSize);
+            CopyMsgToUserMem(&UserModeMsg,
+                             &KernelModeMsg,
+                             CapturedSize,
+                             IntIsListTextMessage(Msg) ? 0 : CapturedSize);
         }
     }
 

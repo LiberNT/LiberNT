@@ -53,7 +53,9 @@ NpReadDataQueue(IN PNP_DATA_QUEUE DataQueue,
                                       QueueEntry);
     }
 
-    while ((&DataEntry->QueueEntry != &DataQueue->Queue) && (RemainingSize))
+    /* A zero-length read still examines one message in message mode. */
+    while ((&DataEntry->QueueEntry != &DataQueue->Queue) &&
+           (RemainingSize || (Mode == FILE_PIPE_MESSAGE_MODE && BufferSize == 0)))
     {
         if (!Peek ||
             DataEntry->DataEntryType == Buffered ||

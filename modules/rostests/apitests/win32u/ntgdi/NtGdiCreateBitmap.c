@@ -74,11 +74,23 @@ void Test_NtGdiCreateBitmap_Params(void)
     DeleteObject(hBmp);
 
     /* Test huge size and invalid bits */
-    SetLastError(ERROR_SUCCESS);
-    hBmp = NtGdiCreateBitmap(100000, 100000, 1, 1, (BYTE*)(LONG_PTR)0x80001234);
-    ok(hBmp != NULL, "hBmp was NULL.\n");
-    ok_long(GetLastError(), ERROR_SUCCESS);
-    DeleteObject(hBmp);
+    {
+        /* The 1.25 GB bitmap needs that much commit; Windows fails it too without it */
+        MEMORYSTATUSEX ms = { sizeof(ms) };
+
+        if (GlobalMemoryStatusEx(&ms) && ms.ullAvailPageFile < 100000ull * 100000 / 8 + 0x10000000)
+        {
+            skip("Not enough commit for a 100000 x 100000 bitmap\n");
+        }
+        else
+        {
+            SetLastError(ERROR_SUCCESS);
+            hBmp = NtGdiCreateBitmap(100000, 100000, 1, 1, (BYTE*)(LONG_PTR)0x80001234);
+            ok(hBmp != NULL, "hBmp was NULL.\n");
+            ok_long(GetLastError(), ERROR_SUCCESS);
+            DeleteObject(hBmp);
+        }
+    }
 
     /* Test cPlanes == 0 */
     SetLastError(ERROR_SUCCESS);

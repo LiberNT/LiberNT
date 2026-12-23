@@ -828,7 +828,7 @@ VOID SetupReadWriteTransferPacket(  PTRANSFER_PACKET Pkt,
     Pkt->NumRetries = fdoData->MaxNumberOfIoRetries;
     Pkt->SyncEventPtr = NULL;
     Pkt->CompleteOriginalIrpWhenLastPacketCompletes = TRUE;
-#if !defined(__REACTOS__) && NTDDI_VERSION >= NTDDI_WINBLUE
+#if !defined(__LIBERNT__) && NTDDI_VERSION >= NTDDI_WINBLUE
     Pkt->NumIoTimeoutRetries = fdoData->MaxNumberOfIoRetries;
     Pkt->NumThinProvisioningRetries = 0;
 #endif
@@ -1385,7 +1385,7 @@ VOID SetupModeSenseTransferPacket(TRANSFER_PACKET *Pkt,
         pCdb->MODE_SENSE.OperationCode = SCSIOP_MODE_SENSE;
         pCdb->MODE_SENSE.PageCode = PageMode;
         pCdb->MODE_SENSE.SubPageCode = SubPage;
-        pCdb->MODE_SENSE.Pc = PageControl;
+        pCdb->MODE_SENSE.Pc = (PageControl > 3) ? (PageControl >> 6) : PageControl;
         pCdb->MODE_SENSE.AllocationLength = (UCHAR)ModeSenseBufferLen;
     }
 
@@ -1510,7 +1510,7 @@ VOID SetupDriveCapacityTransferPacket(   TRANSFER_PACKET *Pkt,
 
     Pkt->OriginalIrp = OriginalIrp;
     Pkt->NumRetries = NUM_DRIVECAPACITY_RETRIES;
-#if !defined(__REACTOS__) && NTDDI_VERSION >= NTDDI_WINBLUE
+#if !defined(__LIBERNT__) && NTDDI_VERSION >= NTDDI_WINBLUE
     Pkt->NumIoTimeoutRetries = NUM_DRIVECAPACITY_RETRIES;
 #endif
 

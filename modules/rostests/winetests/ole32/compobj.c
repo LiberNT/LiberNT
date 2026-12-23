@@ -40,7 +40,7 @@
 #include "winternl.h"
 #include "initguid.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The checks only need these waits to time out, so their length does not change the outcome */
 #define COWAIT_TIMEOUT(ms) 5
 
@@ -2598,7 +2598,7 @@ static void test_TreatAsClass(void)
     ok(IsEqualGUID(&out, &deadbeef), "expected to get same clsid back\n");
 
     /* bizarrely, native's CoTreatAsClass takes some time to take effect in CoCreateInstance */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     Sleep(200);
 #endif
 
@@ -2919,7 +2919,7 @@ static void CALLBACK apc_test_proc(ULONG_PTR param)
 static DWORD CALLBACK release_semaphore_thread( LPVOID arg )
 {
     HANDLE handle = arg;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (WaitForSingleObject(handle, 50) == WAIT_TIMEOUT)
 #else
     if (WaitForSingleObject(handle, 200) == WAIT_TIMEOUT)
@@ -2935,10 +2935,12 @@ static DWORD CALLBACK send_message_thread(LPVOID arg)
     return 0;
 }
 
+static HANDLE cowait_dde_done;
+
 static DWORD CALLBACK send_and_post_user_message_thread(void *arg)
 {
     HWND hwnd = arg;
-    Sleep(30);
+    WaitForSingleObject(cowait_dde_done, INFINITE);
     SendMessageA(hwnd, WM_USER, 0, 0);
     PostMessageA(hwnd, WM_USER, 0, 0);
     return 0;
@@ -3006,6 +3008,8 @@ static LRESULT CALLBACK cowait_window_proc(HWND hwnd, UINT msg, WPARAM wparam, L
 {
     if(cowait_msgs_last < ARRAY_SIZE(cowait_msgs))
         cowait_msgs[cowait_msgs_last++] = msg;
+    if(msg == WM_DDE_FIRST+1 && cowait_dde_done)
+        SetEvent(cowait_dde_done);
     if(msg == WM_DDE_FIRST)
         return 6;
     return DefWindowProcA(hwnd, msg, wparam, lparam);
@@ -3130,7 +3134,7 @@ static DWORD CALLBACK test_CoWaitForMultipleHandles_thread(LPVOID arg)
 
 static void test_CoWaitForMultipleHandles(void)
 {
-    HANDLE handles[2], thread;
+    HANDLE handles[2], wait_handles[3], thread;
     DWORD index, tid;
     WNDCLASSEXA wc;
     BOOL success;
@@ -3212,7 +3216,7 @@ static void test_CoWaitForMultipleHandles(void)
     index = 0xdeadbeef;
     thread = CreateThread(NULL, 0, post_message_thread, hWnd, 0, &tid);
     ok(thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     cowait_wait_thread(thread);
 #endif
     hr = CoWaitForMultipleHandles(0, COWAIT_TIMEOUT(100), 2, handles, &index);
@@ -3227,7 +3231,7 @@ static void test_CoWaitForMultipleHandles(void)
     index = 0xdeadbeef;
     thread = CreateThread(NULL, 0, send_message_thread, hWnd, 0, &tid);
     ok(thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     cowait_wait_sent_message();
 #endif
     hr = CoWaitForMultipleHandles(0, COWAIT_TIMEOUT(100), 2, handles, &index);
@@ -3334,11 +3338,19 @@ static void test_CoWaitForMultipleHandles(void)
     PostMessageA(hWnd, WM_DDE_FIRST, 0, 0);
     PostMessageA(hWnd, WM_USER+1, 0, 0);
     PostMessageA(hWnd, WM_DDE_FIRST+1, 0, 0);
+    cowait_dde_done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(cowait_dde_done != NULL, "CreateEventW failed, error %lu\n", GetLastError());
     thread = CreateThread(NULL, 0, send_and_post_user_message_thread, hWnd, 0, &tid);
     ok(thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
 
-    hr = CoWaitForMultipleHandles(0, 100, 2, handles, &index);
-    ok(hr == RPC_S_CALLPENDING, "expected RPC_S_CALLPENDING, got 0x%08lx\n", hr);
+    wait_handles[0] = handles[0];
+    wait_handles[1] = handles[1];
+    wait_handles[2] = thread;
+    hr = CoWaitForMultipleHandles(0, INFINITE, 3, wait_handles, &index);
+    ok(hr == S_OK, "expected S_OK, got 0x%08lx\n", hr);
+    ok(index == 2, "expected index 2, got %lu\n", index);
+    CloseHandle(cowait_dde_done);
+    cowait_dde_done = NULL;
 
     cowait_msgs_expect_notified(WM_DDE_FIRST);
     cowait_msgs_expect_notified(WM_DDE_FIRST+1);
@@ -3369,11 +3381,19 @@ static void test_CoWaitForMultipleHandles(void)
     PostMessageA(hWnd, WM_DDE_FIRST, 0, 0);
     PostMessageA(hWnd, WM_USER+1, 0, 0);
     PostMessageA(hWnd, WM_DDE_FIRST+1, 0, 0);
+    cowait_dde_done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(cowait_dde_done != NULL, "CreateEventW failed, error %lu\n", GetLastError());
     thread = CreateThread(NULL, 0, send_and_post_user_message_thread, hWnd, 0, &tid);
     ok(thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
 
-    hr = CoWaitForMultipleHandles(0, 100, 2, handles, &index);
-    ok(hr == RPC_S_CALLPENDING, "expected RPC_S_CALLPENDING, got 0x%08lx\n", hr);
+    wait_handles[0] = handles[0];
+    wait_handles[1] = handles[1];
+    wait_handles[2] = thread;
+    hr = CoWaitForMultipleHandles(0, INFINITE, 3, wait_handles, &index);
+    ok(hr == S_OK, "expected S_OK, got 0x%08lx\n", hr);
+    ok(index == 2, "expected index 2, got %lu\n", index);
+    CloseHandle(cowait_dde_done);
+    cowait_dde_done = NULL;
 
     cowait_msgs_expect_notified(WM_DDE_FIRST);
     cowait_msgs_expect_notified(WM_DDE_FIRST+1);
@@ -3391,7 +3411,7 @@ static void test_CoWaitForMultipleHandles(void)
     PostMessageA(hWnd, WM_QUIT, 41, 0);
     thread = CreateThread(NULL, 0, post_message_thread, hWnd, 0, &tid);
     ok(thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     cowait_wait_thread(thread);
 #endif
     hr = CoWaitForMultipleHandles(0, COWAIT_TIMEOUT(100), 2, handles, &index);
@@ -3420,7 +3440,7 @@ static void test_CoWaitForMultipleHandles(void)
     PostMessageA(hWnd, WM_QUIT, 42, 0);
     thread = CreateThread(NULL, 0, send_message_thread, hWnd, 0, &tid);
     ok(thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     cowait_wait_sent_message();
 #endif
     hr = CoWaitForMultipleHandles(0, COWAIT_TIMEOUT(500), 2, handles, &index);
@@ -3455,7 +3475,7 @@ static void test_CoWaitForMultipleHandles(void)
         PostQuitMessage(44);
         thread = CreateThread(NULL, 0, post_message_thread, hWnd, 0, &tid);
         ok(thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         cowait_wait_thread(thread);
 #endif
         hr = CoWaitForMultipleHandles(0, COWAIT_TIMEOUT(100), 2, handles, &index);
@@ -3476,7 +3496,7 @@ static void test_CoWaitForMultipleHandles(void)
         PostQuitMessage(45);
         thread = CreateThread(NULL, 0, send_message_thread, hWnd, 0, &tid);
         ok(thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         cowait_wait_sent_message();
 #endif
         hr = CoWaitForMultipleHandles(0, COWAIT_TIMEOUT(100), 2, handles, &index);
@@ -4392,7 +4412,11 @@ static void test_implicit_mta(void)
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
 
     thread = CreateThread(NULL, 0, implicit_mta_proc, NULL, 0, NULL);
+#ifdef __LIBERNT__
+    cowait_wait_thread(thread);
+#else
     ok(!WaitForSingleObject(thread, 1000), "wait failed\n");
+#endif
 
     CoUninitialize();
 }

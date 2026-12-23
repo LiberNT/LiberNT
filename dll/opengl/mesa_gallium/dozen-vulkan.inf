@@ -1,0 +1,6 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; SPDX-FileCopyrightText: 2026 LiberNT Team
+; Mesa Dozen Vulkan-on-D3D12 ICD (Tier 2 fallback for native hardware D3D12 adapters without native Vulkan).
+
+[AddReg]
+HKLM,"SOFTWARE\Khronos\Vulkan\Drivers","%SystemRoot%\System32\dzn_icd.json",0x00010001,0

@@ -111,8 +111,9 @@ START_TEST(profile_appdata)
 
 START_TEST(profile_ntuser)
 {
-    WCHAR Profile[MAX_PATH], File[MAX_PATH], Drive[4], FileSystem[32];
-    DWORD Characters = ARRAYSIZE(Profile), Attributes, Error;
+    static const WCHAR * const Logs[] = { L"NTUSER.DAT.LOG1", L"NTUSER.DAT.LOG2" };
+    WCHAR Profile[MAX_PATH], File[MAX_PATH], Drive[4], FileSystem[32], Fresh[2];
+    DWORD Characters = ARRAYSIZE(Profile), Attributes, Error, i;
     HANDLE Token;
     WCHAR *Cursor, *Component;
     BOOL Query;
@@ -210,6 +211,42 @@ START_TEST(profile_ntuser)
 
     trace("Fixed non-reparse profile, filesystem '%ls', NTUSER.DAT attributes 0x%lx\n", FileSystem, Attributes);
     ok(Attributes & FILE_ATTRIBUTE_HIDDEN, "NTUSER.DAT lacks FILE_ATTRIBUTE_HIDDEN (attributes 0x%lx)\n", Attributes);
+
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_FRESH_PROFILE", Fresh, ARRAYSIZE(Fresh)) != 1 ||
+        Fresh[0] != L'1')
+    {
+        skip("The profile log defaults require a fresh local profile fixture\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAYSIZE(Logs); ++i)
+    {
+        if (FAILED(StringCchPrintfW(File, ARRAYSIZE(File), L"%ls\\%ls", Profile, Logs[i])))
+        {
+            skip("Cannot form the current profile's %ls path\n", Logs[i]);
+            continue;
+        }
+
+        Attributes = GetFileAttributesW(File);
+        if (Attributes == INVALID_FILE_ATTRIBUTES)
+        {
+            Error = GetLastError();
+            if (Error == ERROR_FILE_NOT_FOUND)
+                skip("%ls is absent in this profile\n", Logs[i]);
+            else
+                ok(0, "Cannot query %ls (error %lu)\n", Logs[i], Error);
+            continue;
+        }
+
+        if (Attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+        {
+            skip("%ls is not an ordinary file (attributes 0x%lx)\n", Logs[i], Attributes);
+            continue;
+        }
+
+        ok(Attributes & FILE_ATTRIBUTE_HIDDEN, "%ls lacks FILE_ATTRIBUTE_HIDDEN (attributes 0x%lx)\n",
+           Logs[i], Attributes);
+    }
 }
 
 START_TEST(registry_security)

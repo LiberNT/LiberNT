@@ -26,6 +26,11 @@ typedef struct _RDP_CLIENT
     UINT32 NotifyData[8];
     DWORD NotifyTime[8];
     volatile LONG Key;
+    UINT32 Width;
+    UINT32 Height;
+    BYTE *Frame;
+    HANDLE FrameReady;
+    volatile LONG FrameWanted;
 } RDP_CLIENT, *PRDP_CLIENT;
 
 typedef struct _RDP_TEST_SETUP
@@ -41,9 +46,13 @@ const char *RdpTestPassword(VOID);
 BOOL RdpTestStart(PRDP_TEST_SETUP Setup);
 VOID RdpTestEnd(PRDP_TEST_SETUP Setup);
 BOOL RdpTestAddUser(PCWSTR Name);
+BOOL RdpTestCreateJunction(PCWSTR Directory, PCWSTR NtTarget);
 BOOL RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser);
 BOOL RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password);
+BOOL RdpClientStartSized(PRDP_CLIENT Client, const char *User, UINT32 Width, UINT32 Height);
+BOOL RdpClientStartSizedAs(PRDP_CLIENT Client, const char *User, const char *Password, UINT32 Width, UINT32 Height);
 BOOL RdpClientWaitConnected(PRDP_CLIENT Client);
+BOOL RdpClientCopyFrame(PRDP_CLIENT Client);
 VOID RdpClientStop(PRDP_CLIENT Client);
 VOID RdpClientPressKey(PRDP_CLIENT Client, UINT16 Scancode);
 BOOL RdpClientWaitNotify(PRDP_CLIENT Client, UINT32 Type, DWORD Timeout);

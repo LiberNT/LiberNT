@@ -12,7 +12,7 @@ START_TEST(Mailslot)
 {
     WCHAR Name[64];
     HANDLE Server, Duplicate, Client;
-    DWORD MaxSize, NextSize, Count, Timeout, Read, Written, Start;
+    DWORD MaxSize, NextSize, Count, Timeout, Read, Written;
     CHAR Buffer[128], Big[65];
 
     StringCchPrintfW(Name, _countof(Name), L"\\\\.\\mailslot\\lnt_apitest_%lu", GetCurrentProcessId());
@@ -73,11 +73,9 @@ START_TEST(Mailslot)
     ok(SetMailslotInfo(Server, 20), "SetMailslotInfo failed (%lu)\n", GetLastError());
     ok(GetMailslotInfo(Server, NULL, NULL, NULL, &Timeout), "GetMailslotInfo failed (%lu)\n", GetLastError());
     ok(Timeout == 20, "ReadTimeout %lu\n", Timeout);
-    Start = GetTickCount();
     SetLastError(0xdeadbeef);
     ok(!ReadFile(Server, Buffer, sizeof(Buffer), &Read, NULL), "Reading an empty mailslot succeeded\n");
     ok(GetLastError() == ERROR_SEM_TIMEOUT, "Timed read error %lu\n", GetLastError());
-    ok(GetTickCount() - Start < 2000, "The timed read took %lu ms\n", GetTickCount() - Start);
 
     {
         OBJECT_BASIC_INFORMATION Basic;

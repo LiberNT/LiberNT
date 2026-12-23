@@ -443,15 +443,6 @@ NTSTATUS IPStartup(PUNICODE_STRING RegistryPath)
 	    0);                             /* Depth */
 
     ExInitializeNPagedLookasideList(
-      &IPFragmentList,                /* Lookaside list */
-	    NULL,                           /* Allocate routine */
-	    NULL,                           /* Free routine */
-	    0,                              /* Flags */
-	    sizeof(IP_FRAGMENT),            /* Size of each entry */
-	    DATAGRAM_FRAGMENT_TAG,          /* Tag */
-	    0);                             /* Depth */
-
-    ExInitializeNPagedLookasideList(
       &IPHoleList,                    /* Lookaside list */
 	    NULL,                           /* Allocate routine */
 	    NULL,                           /* Free routine */
@@ -459,6 +450,9 @@ NTSTATUS IPStartup(PUNICODE_STRING RegistryPath)
 	    sizeof(IPDATAGRAM_HOLE),        /* Size of each entry */
 	    DATAGRAM_HOLE_TAG,              /* Tag */
 	    0);                             /* Depth */
+
+    ExInitializeNPagedLookasideList(&IPFragmentContextList, NULL, NULL, 0,
+                                    sizeof(IPFRAGMENT_CONTEXT), IFC_TAG, 0);
 
     /* Start routing subsystem */
     RouterStartup();
@@ -479,6 +473,8 @@ NTSTATUS IPStartup(PUNICODE_STRING RegistryPath)
     /* Initialize reassembly list and protecting lock */
     InitializeListHead(&ReassemblyListHead);
     TcpipInitializeSpinLock(&ReassemblyListLock);
+    ReassemblyLimit = TiPhysicalMemorySize() / 128;
+    ASSERT(ReassemblyLimit != 0);
 
     IPInitialized = TRUE;
 
@@ -510,7 +506,7 @@ NTSTATUS IPShutdown(
     /* Destroy lookaside lists */
     ExDeleteNPagedLookasideList(&IPHoleList);
     ExDeleteNPagedLookasideList(&IPDRList);
-    ExDeleteNPagedLookasideList(&IPFragmentList);
+    ExDeleteNPagedLookasideList(&IPFragmentContextList);
 
     IPInitialized = FALSE;
 

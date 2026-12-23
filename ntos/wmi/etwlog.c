@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #define INITGUID
 #define _WMIKM_
 #include <ntwmi.h>
@@ -26,6 +27,8 @@
                                      EVENT_TRACE_RELOG_MODE | EVENT_TRACE_PRIVATE_IN_PROC | \
                                      EVENT_TRACE_SYSTEM_LOGGER_MODE | EVENT_TRACE_COMPRESSED_MODE)
 #define ETWP_TAG                    'LwtE'
+#define ETWP_KERNEL_FLAGS           (EVENT_TRACE_FLAG_DPC | EVENT_TRACE_FLAG_INTERRUPT | \
+                                     EVENT_TRACE_FLAG_MEMORY_PAGE_FAULTS | EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS)
 
 typedef struct _ETWP_LOGGER
 {
@@ -47,6 +50,7 @@ typedef struct _ETWP_LOGGER
     ULONG MaximumBuffers;
     ULONG MaximumFileSize;
     ULONG LogFileMode;
+    ULONG EnableFlags;
     ULONG FlushTimer;
     ULONG ClockType;
     ULONG NumberOfBuffers;
@@ -66,11 +70,41 @@ typedef struct _ETWP_LOGGER
     KSPIN_LOCK BufferSpinLock;
     KGUARDED_MUTEX BufferMutex;
     PWMI_BUFFER_HEADER HeaderBuffer;
-    PWMI_BUFFER_HEADER CurrentBuffer;
+    ULONG StreamCount;
+    PWMI_BUFFER_HEADER *CurrentBuffers;
     PWMI_BUFFER_HEADER FreeList;
     PWMI_BUFFER_HEADER FlushHead;
     PWMI_BUFFER_HEADER FlushTail;
+    LARGE_INTEGER StartClock;
+    KGUARDED_MUTEX ConsumerLock;
+    LIST_ENTRY Consumers;
+    LIST_ENTRY Backlog;
+    ULONG BacklogBuffers;
+    BOOLEAN RealTimeEnded;
 } ETWP_LOGGER, *PETWP_LOGGER;
+
+typedef struct _ETWP_CONSUMER
+{
+    KEVENT Event;
+    LIST_ENTRY Link;
+    PETWP_LOGGER Logger;
+    LIST_ENTRY Queue;
+    ULONG QueuedBuffers;
+    BOOLEAN Connected;
+    BOOLEAN Ended;
+    BOOLEAN Cancelled;
+} ETWP_CONSUMER, *PETWP_CONSUMER;
+
+C_ASSERT(FIELD_OFFSET(ETWP_CONSUMER, Event) == 0);
+
+typedef struct _ETWP_REALTIME_BUFFER
+{
+    LIST_ENTRY Link;
+    ULONG Size;
+    UCHAR Data[ANYSIZE_ARRAY];
+} ETWP_REALTIME_BUFFER, *PETWP_REALTIME_BUFFER;
+
+static POBJECT_TYPE EtwpConsumerObjectType;
 
 typedef struct DECLSPEC_CACHEALIGN _ETWP_LOGGER_SLOT_LOCK
 {
@@ -80,6 +114,8 @@ typedef struct DECLSPEC_CACHEALIGN _ETWP_LOGGER_SLOT_LOCK
 static EX_PUSH_LOCK EtwpLoggerRegistrationLock;
 static ETWP_LOGGER_SLOT_LOCK EtwpLoggerSlotLocks[MAXLOGGERS];
 static PETWP_LOGGER EtwpLoggers[MAXLOGGERS];
+volatile LONG EtwpKernelLoggerId;
+static volatile LONG EtwpKernelGeneration;
 
 static const struct
 {
@@ -94,7 +130,8 @@ static const struct
 static
 NTSTATUS
 EtwpCheckControlAccess(
-    _In_ KPROCESSOR_MODE PreviousMode)
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _In_ BOOLEAN KernelLogger)
 {
     SECURITY_SUBJECT_CONTEXT SubjectContext;
     PACCESS_TOKEN Token;
@@ -107,10 +144,11 @@ EtwpCheckControlAccess(
     SeLockSubjectContext(&SubjectContext);
     Token = SeQuerySubjectContextToken(&SubjectContext);
     Allowed = SepSidInToken(Token, SeLocalSystemSid) ||
-              SepSidInToken(Token, SeAliasAdminsSid) ||
-              SepSidInToken(Token, SeLocalServiceSid) ||
-              SepSidInToken(Token, SeNetworkServiceSid) ||
-              SepSidInToken(Token, (PSID)&EtwpLoggingUsersSid);
+              SepSidInToken(Token, SeAliasAdminsSid);
+    if (!Allowed && !KernelLogger)
+        Allowed = SepSidInToken(Token, SeLocalServiceSid) ||
+                  SepSidInToken(Token, SeNetworkServiceSid) ||
+                  SepSidInToken(Token, (PSID)&EtwpLoggingUsersSid);
     SeUnlockSubjectContext(&SubjectContext);
     SeReleaseSubjectContext(&SubjectContext);
 
@@ -254,7 +292,7 @@ EtwpInitializeBuffer(
     RtlZeroMemory(Buffer, sizeof(*Buffer));
     Buffer->BufferSize = Logger->BufferSize;
     Buffer->CurrentOffset = sizeof(*Buffer);
-    Buffer->ClientContext.ProcessorNumber = (UCHAR)KeGetCurrentPrcb()->Number;
+    Buffer->ClientContext.ProcessorIndex = 0;
     Buffer->ClientContext.LoggerId = Logger->LoggerId;
     Buffer->State = EtwBufferStateGeneralLogging;
     Buffer->BufferType = BufferType;
@@ -296,8 +334,17 @@ EtwpDereferenceLogger(
         ZwClose(Logger->LogFileHandle);
     if (Logger->HeaderBuffer)
         ExFreePoolWithTag(Logger->HeaderBuffer, ETWP_TAG);
-    if (Logger->CurrentBuffer)
-        ExFreePoolWithTag(Logger->CurrentBuffer, ETWP_TAG);
+    if (Logger->CurrentBuffers)
+    {
+        ULONG Stream;
+
+        for (Stream = 0; Stream < Logger->StreamCount; Stream++)
+        {
+            if (Logger->CurrentBuffers[Stream])
+                ExFreePoolWithTag(Logger->CurrentBuffers[Stream], ETWP_TAG);
+        }
+        ExFreePoolWithTag(Logger->CurrentBuffers, ETWP_TAG);
+    }
     EtwpFreeBufferList(Logger->FreeList);
     EtwpFreeBufferList(Logger->FlushHead);
     if (Logger->LoggerName.Buffer)
@@ -382,17 +429,33 @@ EtwpReferenceLoggerByName(
 }
 
 static
+ULONG
+EtwpCurrentStream(
+    _In_ PETWP_LOGGER Logger)
+{
+    ULONG Stream;
+
+    ASSERT(Logger->StreamCount != 0);
+    Stream = KeGetCurrentPrcb()->Number % Logger->StreamCount;
+    ASSERT(Stream < Logger->StreamCount);
+    return Stream;
+}
+
+static
 PWMI_BUFFER_HEADER
 EtwpTakeFreeBuffer(
-    _In_ PETWP_LOGGER Logger)
+    _In_ PETWP_LOGGER Logger,
+    _In_ ULONG Stream)
 {
     PWMI_BUFFER_HEADER Buffer = Logger->FreeList;
 
+    ASSERT(Stream < Logger->StreamCount && Stream <= MAXUSHORT);
     if (Buffer)
     {
         Logger->FreeList = Buffer->NextBuffer;
         Logger->FreeBuffers--;
         EtwpInitializeBuffer(Logger, Buffer, ETW_BUFFER_TYPE_GENERIC);
+        Buffer->ClientContext.ProcessorIndex = (USHORT)Stream;
     }
 
     return Buffer;
@@ -401,9 +464,15 @@ EtwpTakeFreeBuffer(
 static
 VOID
 EtwpQueueCurrentBuffer(
-    _In_ PETWP_LOGGER Logger)
+    _In_ PETWP_LOGGER Logger,
+    _In_ ULONG Stream)
 {
-    PWMI_BUFFER_HEADER Buffer = Logger->CurrentBuffer;
+    PWMI_BUFFER_HEADER Buffer;
+
+    ASSERT(Stream < Logger->StreamCount);
+    Buffer = Logger->CurrentBuffers[Stream];
+    ASSERT(Buffer != NULL);
+    ASSERT(Buffer->ClientContext.ProcessorIndex == Stream);
 
     Buffer->NextBuffer = NULL;
     if (Logger->FlushTail)
@@ -411,7 +480,7 @@ EtwpQueueCurrentBuffer(
     else
         Logger->FlushHead = Buffer;
     Logger->FlushTail = Buffer;
-    Logger->CurrentBuffer = NULL;
+    Logger->CurrentBuffers[Stream] = NULL;
 }
 
 /*
@@ -425,7 +494,8 @@ EtwpReserveRecord(
     _In_ PETWP_LOGGER Logger,
     _In_ ULONG Reserved,
     _Out_ PWMI_BUFFER_HEADER *OutBuffer,
-    _Out_ PUCHAR *OutRecord)
+    _Out_ PUCHAR *OutRecord,
+    _Out_ PLARGE_INTEGER TimeStamp)
 {
     PWMI_BUFFER_HEADER Buffer, Spare = NULL;
     KIRQL CallerIrql = KeGetCurrentIrql();
@@ -433,10 +503,12 @@ EtwpReserveRecord(
     BOOLEAN Done = FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
     KIRQL OldIrql;
+    ULONG Stream;
 
     while (!Done)
     {
         OldIrql = EtwpLockBuffers(Logger);
+        Stream = EtwpCurrentStream(Logger);
 
         if (Spare)
         {
@@ -446,17 +518,17 @@ EtwpReserveRecord(
             Spare = NULL;
         }
 
-        Buffer = Logger->CurrentBuffer;
+        Buffer = Logger->CurrentBuffers[Stream];
         if (!Logger->StopRequested && Buffer && Buffer->CurrentOffset + Reserved > Logger->BufferSize)
         {
-            EtwpQueueCurrentBuffer(Logger);
+            EtwpQueueCurrentBuffer(Logger, Stream);
             Wake = TRUE;
             Buffer = NULL;
         }
         if (!Logger->StopRequested && !Buffer)
         {
-            Buffer = EtwpTakeFreeBuffer(Logger);
-            Logger->CurrentBuffer = Buffer;
+            Buffer = EtwpTakeFreeBuffer(Logger, Stream);
+            Logger->CurrentBuffers[Stream] = Buffer;
         }
 
         Done = TRUE;
@@ -469,6 +541,7 @@ EtwpReserveRecord(
             *OutBuffer = Buffer;
             *OutRecord = (PUCHAR)Buffer + Buffer->CurrentOffset;
             Buffer->CurrentOffset += Reserved;
+            TimeStamp->QuadPart = EtwpQueryClock(Logger);
             InterlockedIncrement(&Buffer->ReferenceCount);
         }
         else if (Logger->NumberOfBuffers < Logger->MaximumBuffers && CallerIrql <= DISPATCH_LEVEL)
@@ -505,19 +578,642 @@ EtwpReserveRecord(
     return Status;
 }
 
+static const GUID EtwpPerfInfoGuid = { 0xce1dbfb4, 0x137e, 0x4da6, { 0x87, 0xb0, 0x3f, 0x59, 0xaa, 0x10, 0x2c, 0xbc } };
+static const GUID EtwpPageFaultGuid = { 0x3d6fa8d3, 0xfe05, 0x11d0, { 0x9d, 0xda, 0x00, 0xc0, 0x4f, 0xd7, 0xba, 0x7c } };
+
+BOOLEAN
+EtwpBeginKernelEvent(
+    _Out_ PETWP_KERNEL_TIMING Timing)
+{
+    LONG Id = ReadAcquire(&EtwpKernelLoggerId);
+    PETWP_LOGGER Logger;
+
+    if (!Id)
+        return FALSE;
+    Timing->Generation = ReadAcquire(&EtwpKernelGeneration);
+    Logger = EtwpEnterLogger((USHORT)Id);
+    if (!Logger)
+        return FALSE;
+    if (!Logger->EnableFlags)
+    {
+        EtwpLeaveLogger(Logger);
+        return FALSE;
+    }
+
+    ASSERT(Logger->PoolType != PagedPool);
+    Timing->InitialTime = EtwpQueryClock(Logger);
+    EtwpLeaveLogger(Logger);
+    return TRUE;
+}
+
+static
+VOID
+EtwpKernelRecord(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ ULONG Flag,
+    _In_ const GUID *Guid,
+    _In_ UCHAR Type,
+    _In_reads_bytes_(Size) const VOID *Data,
+    _In_ ULONG Size)
+{
+    LONG Id = ReadAcquire(&EtwpKernelLoggerId);
+    ULONG Length = sizeof(EVENT_TRACE_HEADER) + Size;
+    ULONG Reserved = ALIGN_UP_BY(Length, sizeof(ULONGLONG));
+    PEVENT_TRACE_HEADER Header;
+    PWMI_BUFFER_HEADER Buffer;
+    PETWP_LOGGER Logger;
+    LARGE_INTEGER Stamp;
+    LONG Remaining;
+
+    if (!Id)
+        return;
+    Logger = EtwpEnterLogger((USHORT)Id);
+    if (!Logger)
+        return;
+    if ((Logger->EnableFlags & Flag) && Timing->Generation == ReadAcquire(&EtwpKernelGeneration))
+    {
+        ASSERT(Logger->PoolType != PagedPool);
+        ASSERT(Reserved <= MAXUSHORT);
+        ASSERT(Reserved <= Logger->BufferSize - sizeof(WMI_BUFFER_HEADER));
+        if (NT_SUCCESS(EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Header, &Stamp)))
+        {
+            RtlZeroMemory(Header, Reserved);
+            Header->Size = (USHORT)Length;
+            Header->HeaderType = sizeof(PVOID) == sizeof(ULONG) ? TRACE_HEADER_TYPE_FULL_HEADER32 : TRACE_HEADER_TYPE_FULL_HEADER64;
+            Header->MarkerFlags = (TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE) >> 24;
+            Header->Class.Type = Type;
+            Header->Class.Version = 2;
+            Header->ThreadId = HandleToUlong(PsGetCurrentThreadId());
+            Header->ProcessId = HandleToUlong(PsGetCurrentProcessId());
+            Header->TimeStamp = Stamp;
+            Header->Guid = *Guid;
+            RtlCopyMemory(Header + 1, Data, Size);
+            InterlockedIncrement((PLONG)&Logger->EventsLogged);
+            Remaining = InterlockedDecrement(&Buffer->ReferenceCount);
+            ASSERT(Remaining >= 0);
+            UNREFERENCED_PARAMETER(Remaining);
+        }
+    }
+    EtwpLeaveLogger(Logger);
+}
+
+VOID
+EtwpEndDpc(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ UCHAR Type,
+    _In_ PKDEFERRED_ROUTINE Routine)
+{
+    struct
+    {
+        LONGLONG InitialTime;
+        PKDEFERRED_ROUTINE Routine;
+    } Data;
+
+    ASSERT(Type == 66 || Type == 68 || Type == 69);
+    Data.InitialTime = Timing->InitialTime;
+    Data.Routine = Routine;
+    EtwpKernelRecord(Timing, EVENT_TRACE_FLAG_DPC, &EtwpPerfInfoGuid, Type, &Data, sizeof(Data.InitialTime) + sizeof(Routine));
+}
+
+VOID
+EtwpEndInterrupt(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ PKINTERRUPT Interrupt,
+    _In_ BOOLEAN Handled)
+{
+    struct
+    {
+        LONGLONG InitialTime;
+        PKSERVICE_ROUTINE Routine;
+        BOOLEAN Handled;
+        UCHAR Vector;
+        USHORT Reserved;
+    } Data;
+
+    RtlZeroMemory(&Data, sizeof(Data));
+    Data.InitialTime = Timing->InitialTime;
+    Data.Routine = Interrupt->ServiceRoutine;
+    Data.Handled = Handled;
+    Data.Vector = (UCHAR)Interrupt->Vector;
+    EtwpKernelRecord(Timing, EVENT_TRACE_FLAG_INTERRUPT, &EtwpPerfInfoGuid, 67, &Data, sizeof(Data));
+}
+
+VOID
+EtwpEndFault(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ NTSTATUS Kind,
+    _In_ PVOID Address,
+    _In_opt_ PVOID Pc)
+{
+    PVOID Data[2] = { Address, Pc };
+    UCHAR Type;
+
+    switch (Kind)
+    {
+        case STATUS_PAGE_FAULT_TRANSITION: Type = EVENT_TRACE_TYPE_MM_TF; break;
+        case STATUS_PAGE_FAULT_DEMAND_ZERO: Type = EVENT_TRACE_TYPE_MM_DZF; break;
+        case STATUS_PAGE_FAULT_COPY_ON_WRITE: Type = EVENT_TRACE_TYPE_MM_COW; break;
+        case STATUS_GUARD_PAGE_VIOLATION: Type = EVENT_TRACE_TYPE_MM_GPF; break;
+        case STATUS_PAGE_FAULT_PAGING_FILE: Type = EVENT_TRACE_TYPE_MM_HPF; break;
+        case STATUS_ACCESS_VIOLATION: Type = EVENT_TRACE_TYPE_MM_AV; break;
+        default: return;
+    }
+    EtwpKernelRecord(Timing, EVENT_TRACE_FLAG_MEMORY_PAGE_FAULTS, &EtwpPageFaultGuid, Type, Data, sizeof(Data));
+}
+
+VOID
+EtwpHardFault(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ PVOID Address,
+    _In_opt_ PVOID File,
+    _In_ ULONG64 Offset,
+    _In_ ULONG Bytes)
+{
+    struct
+    {
+        LONGLONG InitialTime;
+        ULONG64 ReadOffset;
+        PVOID Address;
+        PVOID FileObject;
+        ULONG ThreadId;
+        ULONG ByteCount;
+    } Data;
+
+    ASSERT(Bytes != 0);
+    Data.InitialTime = Timing->InitialTime;
+    Data.ReadOffset = Offset;
+    Data.Address = Address;
+    Data.FileObject = File;
+    Data.ThreadId = HandleToUlong(PsGetCurrentThreadId());
+    Data.ByteCount = Bytes;
+    EtwpKernelRecord(Timing, EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS, &EtwpPageFaultGuid, 32, &Data, sizeof(Data));
+}
+
+static
+VOID
+EtwpFreeBacklog(
+    _Inout_ PETWP_LOGGER Logger)
+{
+    PETWP_REALTIME_BUFFER Copy;
+
+    while (!IsListEmpty(&Logger->Backlog))
+    {
+        Copy = CONTAINING_RECORD(RemoveHeadList(&Logger->Backlog), ETWP_REALTIME_BUFFER, Link);
+        ASSERT(Logger->BacklogBuffers != 0);
+        Logger->BacklogBuffers--;
+        ExFreePoolWithTag(Copy, ETWP_TAG);
+    }
+    ASSERT(Logger->BacklogBuffers == 0);
+}
+
+static
+VOID
+EtwpFreeConsumerQueue(
+    _Inout_ PETWP_CONSUMER Consumer)
+{
+    PETWP_REALTIME_BUFFER Copy;
+
+    while (!IsListEmpty(&Consumer->Queue))
+    {
+        Copy = CONTAINING_RECORD(RemoveHeadList(&Consumer->Queue), ETWP_REALTIME_BUFFER, Link);
+        ASSERT(Consumer->QueuedBuffers != 0);
+        Consumer->QueuedBuffers--;
+        ExFreePoolWithTag(Copy, ETWP_TAG);
+    }
+    ASSERT(Consumer->QueuedBuffers == 0);
+}
+
+static
+VOID
+NTAPI
+EtwpDeleteConsumer(
+    _In_ PVOID Object)
+{
+    PETWP_CONSUMER Consumer = Object;
+    PETWP_LOGGER Logger = Consumer->Logger;
+
+    PAGED_CODE();
+
+    if (!Logger)
+    {
+        ASSERT(!Consumer->Connected && IsListEmpty(&Consumer->Queue));
+        return;
+    }
+
+    KeAcquireGuardedMutex(&Logger->ConsumerLock);
+    if (Consumer->Connected)
+    {
+        RemoveEntryList(&Consumer->Link);
+        Consumer->Connected = FALSE;
+    }
+    EtwpFreeConsumerQueue(Consumer);
+    KeReleaseGuardedMutex(&Logger->ConsumerLock);
+
+    Consumer->Logger = NULL;
+    EtwpDereferenceLogger(Logger);
+}
+
+NTSTATUS
+NTAPI
+EtwpInitializeConsumers(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"EtwConsumer");
+    OBJECT_TYPE_INITIALIZER Initializer;
+
+    RtlZeroMemory(&Initializer, sizeof(Initializer));
+    Initializer.Length = sizeof(Initializer);
+    Initializer.InvalidAttributes = OBJ_OPENLINK;
+    Initializer.GenericMapping = WmipGenericMapping;
+    Initializer.ValidAccessMask = WMIGUID_ALL_ACCESS;
+    Initializer.PoolType = NonPagedPoolNx;
+    Initializer.DefaultNonPagedPoolCharge = sizeof(ETWP_CONSUMER);
+    Initializer.DeleteProcedure = EtwpDeleteConsumer;
+
+    return ObCreateObjectType(&Name, &Initializer, NULL, &EtwpConsumerObjectType);
+}
+
+static
+BOOLEAN
+EtwpDeliverRealTime(
+    _In_ PETWP_LOGGER Logger,
+    _In_ PWMI_BUFFER_HEADER Buffer)
+{
+    PETWP_REALTIME_BUFFER Copy;
+    PETWP_CONSUMER Consumer;
+    PLIST_ENTRY Entry;
+    BOOLEAN Delivered = FALSE;
+    ULONG Size = Buffer->SavedOffset;
+
+    PAGED_CODE();
+    ASSERT(Logger->LogFileMode & EVENT_TRACE_REAL_TIME_MODE);
+    ASSERT(Size >= sizeof(WMI_BUFFER_HEADER) && Size <= Logger->BufferSize);
+
+    KeAcquireGuardedMutex(&Logger->ConsumerLock);
+    if (IsListEmpty(&Logger->Consumers) && !Logger->RealTimeEnded)
+    {
+        Copy = NULL;
+        if (Logger->BacklogBuffers < Logger->MaximumBuffers)
+            Copy = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(ETWP_REALTIME_BUFFER, Data) + Size, ETWP_TAG);
+        if (Copy)
+        {
+            Copy->Size = Size;
+            RtlCopyMemory(Copy->Data, Buffer, Size);
+            InsertTailList(&Logger->Backlog, &Copy->Link);
+            Logger->BacklogBuffers++;
+        }
+        else
+        {
+            Logger->RealTimeBuffersLost++;
+        }
+    }
+    for (Entry = Logger->Consumers.Flink; Entry != &Logger->Consumers; Entry = Entry->Flink)
+    {
+        Consumer = CONTAINING_RECORD(Entry, ETWP_CONSUMER, Link);
+        ASSERT(Consumer->Connected && !Consumer->Ended && Consumer->Logger == Logger);
+        if (Consumer->Cancelled)
+            continue;
+        if (Consumer->QueuedBuffers >= Logger->MaximumBuffers)
+        {
+            Logger->RealTimeBuffersLost++;
+            continue;
+        }
+        Copy = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(ETWP_REALTIME_BUFFER, Data) + Size, ETWP_TAG);
+        if (!Copy)
+        {
+            Logger->RealTimeBuffersLost++;
+            continue;
+        }
+        Copy->Size = Size;
+        RtlCopyMemory(Copy->Data, Buffer, Size);
+        InsertTailList(&Consumer->Queue, &Copy->Link);
+        Consumer->QueuedBuffers++;
+        KeSetEvent(&Consumer->Event, IO_NO_INCREMENT, FALSE);
+        Delivered = TRUE;
+    }
+    KeReleaseGuardedMutex(&Logger->ConsumerLock);
+
+    return Delivered;
+}
+
+static
+VOID
+EtwpEndRealTime(
+    _In_ PETWP_LOGGER Logger)
+{
+    PETWP_CONSUMER Consumer;
+
+    PAGED_CODE();
+
+    KeAcquireGuardedMutex(&Logger->ConsumerLock);
+    ASSERT(!Logger->RealTimeEnded);
+    Logger->RealTimeEnded = TRUE;
+    EtwpFreeBacklog(Logger);
+    while (!IsListEmpty(&Logger->Consumers))
+    {
+        Consumer = CONTAINING_RECORD(RemoveHeadList(&Logger->Consumers), ETWP_CONSUMER, Link);
+        ASSERT(Consumer->Connected && Consumer->Logger == Logger);
+        Consumer->Connected = FALSE;
+        Consumer->Ended = TRUE;
+        KeSetEvent(&Consumer->Event, IO_NO_INCREMENT, FALSE);
+    }
+    KeReleaseGuardedMutex(&Logger->ConsumerLock);
+}
+
+static
+NTSTATUS
+EtwpCaptureConsumerHandle(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PETWP_CONSUMER *OutConsumer)
+{
+    ULONG64 Handle;
+
+    *OutConsumer = NULL;
+    if (!InBuffer || InBufferLen != sizeof(ULONG64))
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(InBuffer, sizeof(ULONG64), sizeof(ULONG));
+        Handle = *(volatile ULONG64 *)InBuffer;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    return ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Handle, SYNCHRONIZE, EtwpConsumerObjectType, PreviousMode,
+                                     (PVOID *)OutConsumer, NULL);
+}
+
+static
+NTSTATUS
+EtwpRealtimeConnect(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _Out_writes_bytes_opt_(OutBufferLen) PVOID OutBuffer,
+    _In_ ULONG OutBufferLen,
+    _Out_opt_ PULONG ReturnSize,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    ETW_REALTIME_CONNECTION Connection;
+    PETWP_CONSUMER Consumer;
+    PETWP_LOGGER Logger;
+    ULONG LoggerId;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!InBuffer || InBufferLen != sizeof(ULONG) || !OutBuffer || OutBufferLen < sizeof(Connection))
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+        {
+            ProbeForRead(InBuffer, sizeof(ULONG), sizeof(ULONG));
+            ProbeForWrite(OutBuffer, sizeof(Connection), sizeof(ULONG));
+            if (ReturnSize)
+                ProbeForWriteUlong(ReturnSize);
+        }
+        LoggerId = *(volatile ULONG *)InBuffer;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (LoggerId >= MAXLOGGERS)
+        return STATUS_WMI_INSTANCE_NOT_FOUND;
+    Logger = EtwpReferenceLoggerById((USHORT)LoggerId);
+    if (!Logger)
+        return STATUS_WMI_INSTANCE_NOT_FOUND;
+    if (!(Logger->LogFileMode & EVENT_TRACE_REAL_TIME_MODE))
+    {
+        EtwpDereferenceLogger(Logger);
+        return STATUS_WMI_INSTANCE_NOT_FOUND;
+    }
+
+    Status = ObCreateObject(PreviousMode,
+                            EtwpConsumerObjectType,
+                            NULL,
+                            PreviousMode,
+                            NULL,
+                            sizeof(ETWP_CONSUMER),
+                            0,
+                            0,
+                            (PVOID *)&Consumer);
+    if (!NT_SUCCESS(Status))
+    {
+        EtwpDereferenceLogger(Logger);
+        return Status;
+    }
+
+    RtlZeroMemory(Consumer, sizeof(*Consumer));
+    KeInitializeEvent(&Consumer->Event, NotificationEvent, FALSE);
+    InitializeListHead(&Consumer->Queue);
+    InitializeListHead(&Consumer->Link);
+
+    Consumer->Logger = Logger;
+
+    RtlZeroMemory(&Connection, sizeof(Connection));
+    Connection.BufferSize = Logger->BufferSize;
+    Connection.StreamCount = Logger->StreamCount;
+    Connection.ClockType = Logger->ClockType;
+    Connection.CpuSpeedInMHz = KeGetCurrentPrcb()->MHz;
+    Connection.LogFileMode = Logger->LogFileMode;
+    Connection.StartTime = Logger->StartTime;
+    Connection.StartClock = Logger->StartClock;
+    KeQueryPerformanceCounter(&Connection.PerfFreq);
+
+    Status = ObInsertObject(Consumer, NULL, WMIGUID_ALL_ACCESS, 1, (PVOID *)&Consumer, &Handle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    KeAcquireGuardedMutex(&Logger->ConsumerLock);
+    if (Logger->RealTimeEnded)
+    {
+        KeReleaseGuardedMutex(&Logger->ConsumerLock);
+        ObDereferenceObject(Consumer);
+        ObCloseHandle(Handle, PreviousMode);
+        return STATUS_WMI_INSTANCE_NOT_FOUND;
+    }
+    ASSERT(!Consumer->Connected && IsListEmpty(&Consumer->Queue));
+    Consumer->Connected = TRUE;
+    InsertTailList(&Logger->Consumers, &Consumer->Link);
+    while (!IsListEmpty(&Logger->Backlog))
+    {
+        ASSERT(Logger->BacklogBuffers != 0);
+        InsertTailList(&Consumer->Queue, RemoveHeadList(&Logger->Backlog));
+        Logger->BacklogBuffers--;
+        Consumer->QueuedBuffers++;
+        if (!Logger->LogFileHandle && !Logger->LogFileName.Length)
+            Logger->BuffersWritten++;
+    }
+    ASSERT(Logger->BacklogBuffers == 0);
+    if (Consumer->QueuedBuffers != 0)
+        KeSetEvent(&Consumer->Event, IO_NO_INCREMENT, FALSE);
+    KeReleaseGuardedMutex(&Logger->ConsumerLock);
+    ObDereferenceObject(Consumer);
+
+    Connection.ConsumerHandle = (ULONG64)(ULONG_PTR)Handle;
+    _SEH2_TRY
+    {
+        RtlCopyMemory(OutBuffer, &Connection, sizeof(Connection));
+        if (ReturnSize)
+            *ReturnSize = sizeof(Connection);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+        ObCloseHandle(Handle, PreviousMode);
+    return Status;
+}
+
+static
+NTSTATUS
+EtwpRealtimeReceive(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _Out_writes_bytes_opt_(OutBufferLen) PVOID OutBuffer,
+    _In_ ULONG OutBufferLen,
+    _Out_opt_ PULONG ReturnSize,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PETWP_REALTIME_BUFFER Copy = NULL;
+    PETWP_CONSUMER Consumer;
+    PETWP_LOGGER Logger;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!OutBuffer)
+        return STATUS_INVALID_PARAMETER;
+    Status = EtwpCaptureConsumerHandle(InBuffer, InBufferLen, PreviousMode, &Consumer);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Logger = Consumer->Logger;
+    ASSERT(Logger != NULL);
+    if (OutBufferLen < Logger->BufferSize)
+    {
+        ObDereferenceObject(Consumer);
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    KeAcquireGuardedMutex(&Logger->ConsumerLock);
+    if (Consumer->Cancelled)
+    {
+        Status = STATUS_END_OF_FILE;
+    }
+    else if (IsListEmpty(&Consumer->Queue))
+    {
+        ASSERT(Consumer->QueuedBuffers == 0);
+        Status = Consumer->Ended ? STATUS_END_OF_FILE : STATUS_NO_MORE_ENTRIES;
+        if (!Consumer->Ended)
+            KeClearEvent(&Consumer->Event);
+    }
+    else
+    {
+        Copy = CONTAINING_RECORD(RemoveHeadList(&Consumer->Queue), ETWP_REALTIME_BUFFER, Link);
+        ASSERT(Consumer->QueuedBuffers != 0);
+        Consumer->QueuedBuffers--;
+        Status = STATUS_SUCCESS;
+    }
+    KeReleaseGuardedMutex(&Logger->ConsumerLock);
+
+    if (Copy)
+    {
+        ASSERT(Copy->Size >= sizeof(WMI_BUFFER_HEADER) && Copy->Size <= Logger->BufferSize);
+        _SEH2_TRY
+        {
+            if (PreviousMode != KernelMode)
+            {
+                ProbeForWrite(OutBuffer, Copy->Size, sizeof(ULONG));
+                if (ReturnSize)
+                    ProbeForWriteUlong(ReturnSize);
+            }
+            RtlCopyMemory(OutBuffer, Copy->Data, Copy->Size);
+            if (ReturnSize)
+                *ReturnSize = Copy->Size;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        if (NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Copy, ETWP_TAG);
+        }
+        else
+        {
+            KeAcquireGuardedMutex(&Logger->ConsumerLock);
+            InsertHeadList(&Consumer->Queue, &Copy->Link);
+            Consumer->QueuedBuffers++;
+            KeSetEvent(&Consumer->Event, IO_NO_INCREMENT, FALSE);
+            KeReleaseGuardedMutex(&Logger->ConsumerLock);
+        }
+    }
+
+    ObDereferenceObject(Consumer);
+    return Status;
+}
+
+static
+NTSTATUS
+EtwpRealtimeCancel(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PETWP_CONSUMER Consumer;
+    PETWP_LOGGER Logger;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = EtwpCaptureConsumerHandle(InBuffer, InBufferLen, PreviousMode, &Consumer);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Logger = Consumer->Logger;
+    ASSERT(Logger != NULL);
+    KeAcquireGuardedMutex(&Logger->ConsumerLock);
+    Consumer->Cancelled = TRUE;
+    EtwpFreeConsumerQueue(Consumer);
+    KeSetEvent(&Consumer->Event, IO_NO_INCREMENT, FALSE);
+    KeReleaseGuardedMutex(&Logger->ConsumerLock);
+
+    ObDereferenceObject(Consumer);
+    return STATUS_SUCCESS;
+}
+
 static
 VOID
 EtwpSealBuffer(
     _In_ PETWP_LOGGER Logger,
-    _Inout_ PWMI_BUFFER_HEADER Buffer)
+    _Inout_ PWMI_BUFFER_HEADER Buffer,
+    _In_ BOOLEAN FlushMarker)
 {
     ULONG Used = Buffer->CurrentOffset;
 
+    ASSERT(Used >= sizeof(WMI_BUFFER_HEADER) && Used <= Logger->BufferSize);
     Buffer->NextBuffer = NULL;
     Buffer->SavedOffset = Used;
     Buffer->Offset = Used;
     Buffer->State = EtwBufferStateFlush;
-    Buffer->BufferFlag = ETW_BUFFER_FLAG_FLUSH_MARKER | ETW_BUFFER_FLAG_PROC_INDEX;
+    Buffer->BufferFlag = ETW_BUFFER_FLAG_PROC_INDEX | (FlushMarker ? ETW_BUFFER_FLAG_FLUSH_MARKER : 0);
     RtlFillMemory((PUCHAR)Buffer + Used, Logger->BufferSize - Used, 0xFF);
 }
 
@@ -525,22 +1221,27 @@ static
 VOID
 EtwpWriteBuffer(
     _In_ PETWP_LOGGER Logger,
-    _Inout_ PWMI_BUFFER_HEADER Buffer)
+    _Inout_ PWMI_BUFFER_HEADER Buffer,
+    _In_ BOOLEAN FlushMarker)
 {
     IO_STATUS_BLOCK IoStatusBlock;
     LARGE_INTEGER Offset;
     NTSTATUS Status;
+    BOOLEAN Delivered = FALSE;
 
     Buffer->TimeStamp.QuadPart = EtwpQueryClock(Logger);
     Buffer->SequenceNumber = ++Logger->SequenceNumber;
-    EtwpSealBuffer(Logger, Buffer);
+    EtwpSealBuffer(Logger, Buffer, FlushMarker);
+
+    if (Logger->LogFileMode & EVENT_TRACE_REAL_TIME_MODE)
+        Delivered = EtwpDeliverRealTime(Logger, Buffer);
 
     if (!Logger->LogFileHandle)
     {
         if (Logger->LogFileName.Length)
             Logger->LogBuffersLost++;
-        else if (Logger->LogFileMode & EVENT_TRACE_REAL_TIME_MODE)
-            Logger->RealTimeBuffersLost++;
+        else if (Delivered)
+            Logger->BuffersWritten++;
         return;
     }
 
@@ -586,7 +1287,7 @@ EtwpWriteHeaderBuffer(
     IO_STATUS_BLOCK IoStatusBlock;
     LARGE_INTEGER Offset;
 
-    EtwpSealBuffer(Logger, Logger->HeaderBuffer);
+    EtwpSealBuffer(Logger, Logger->HeaderBuffer, TRUE);
     Offset.QuadPart = 0;
     return ZwWriteFile(Logger->LogFileHandle,
                        NULL,
@@ -630,7 +1331,6 @@ EtwpBuildHeaderBuffer(
     }
 
     EtwpInitializeBuffer(Logger, Buffer, ETW_BUFFER_TYPE_HEADER);
-    Buffer->ClientContext.ProcessorNumber = 0;
 
     SystemHeader = (PSYSTEM_TRACE_HEADER)(Buffer + 1);
     RtlZeroMemory(SystemHeader, Size);
@@ -650,7 +1350,7 @@ EtwpBuildHeaderBuffer(
     LogHeader->VersionDetail.SubVersion = 1;
     LogHeader->VersionDetail.SubMinorVersion = 5;
     LogHeader->ProviderVersion = NtBuildNumber & 0xFFFF;
-    LogHeader->NumberOfProcessors = KeProcessorCount;
+    LogHeader->NumberOfProcessors = Logger->StreamCount;
     LogHeader->TimerResolution = KeMaximumIncrement;
     LogHeader->MaximumFileSize = Logger->MaximumFileSize;
     LogHeader->LogFileMode = Logger->LogFileMode & ~EVENT_TRACE_PERSIST_ON_HYBRID_SHUTDOWN;
@@ -703,15 +1403,18 @@ EtwpFlushBuffers(
 {
     PWMI_BUFFER_HEADER Buffer, List;
     KIRQL OldIrql;
+    ULONG Stream;
 
     KeWaitForSingleObject(&Logger->FileLock, Executive, KernelMode, FALSE, NULL);
 
     OldIrql = EtwpLockBuffers(Logger);
-    if (IncludeCurrent &&
-        Logger->CurrentBuffer &&
-        Logger->CurrentBuffer->CurrentOffset > sizeof(WMI_BUFFER_HEADER))
+    for (Stream = 0; IncludeCurrent && Stream < Logger->StreamCount; Stream++)
     {
-        EtwpQueueCurrentBuffer(Logger);
+        if (Logger->CurrentBuffers[Stream] &&
+            Logger->CurrentBuffers[Stream]->CurrentOffset > sizeof(WMI_BUFFER_HEADER))
+        {
+            EtwpQueueCurrentBuffer(Logger, Stream);
+        }
     }
     List = Logger->FlushHead;
     Logger->FlushHead = NULL;
@@ -723,7 +1426,7 @@ EtwpFlushBuffers(
         Buffer = List;
         List = Buffer->NextBuffer;
         EtwpWaitForBufferWriters(Buffer);
-        EtwpWriteBuffer(Logger, Buffer);
+        EtwpWriteBuffer(Logger, Buffer, IncludeCurrent && List == NULL);
 
         OldIrql = EtwpLockBuffers(Logger);
         Buffer->NextBuffer = Logger->FreeList;
@@ -748,6 +1451,11 @@ EtwpUnlinkLogger(
     OldIrql = EtwpLockSlot(Logger->LoggerId);
     if (EtwpLoggers[Logger->LoggerId] == Logger)
     {
+        if (Logger->EnableFlags)
+        {
+            ASSERT(ReadAcquire(&EtwpKernelLoggerId) == Logger->LoggerId);
+            WriteRelease(&EtwpKernelLoggerId, 0);
+        }
         EtwpLoggers[Logger->LoggerId] = NULL;
         Removed = TRUE;
     }
@@ -803,6 +1511,8 @@ EtwpLoggerThread(
     KeWaitForSingleObject(&Logger->FileLock, Executive, KernelMode, FALSE, NULL);
     EtwpFinishLogFile(Logger);
     KeReleaseMutex(&Logger->FileLock, FALSE);
+
+    EtwpEndRealTime(Logger);
 
     if (SelfStop)
         EtwpDereferenceLogger(Logger);
@@ -905,6 +1615,7 @@ EtwpStartLogger(
     _In_ PWMI_LOGGER_INFORMATION Info,
     _In_ PCUNICODE_STRING LoggerName,
     _In_ PCUNICODE_STRING LogFileName,
+    _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PETWP_LOGGER *OutLogger)
 {
     static const UNICODE_STRING KernelLoggerName = RTL_CONSTANT_STRING(KERNEL_LOGGER_NAMEW);
@@ -915,6 +1626,7 @@ EtwpStartLogger(
     HANDLE ThreadHandle;
     CLIENT_ID ClientId;
     ULONG Mode = Info->LogFileMode;
+    BOOLEAN KernelLogger = IsEqualGUID(&Info->Wnode.Guid, &SystemTraceControlGuid);
     ULONG MinimumBuffers, i, Slot;
     NTSTATUS Status;
     KIRQL OldIrql;
@@ -932,9 +1644,20 @@ EtwpStartLogger(
         return STATUS_INVALID_PARAMETER;
     if (!(Mode & (EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_BUFFERING_MODE)) && !LogFileName->Length)
         return STATUS_OBJECT_PATH_INVALID;
-    if ((Mode & ETWP_UNSUPPORTED_MODES) ||
-        IsEqualGUID(&Info->Wnode.Guid, &SystemTraceControlGuid) ||
-        RtlEqualUnicodeString(LoggerName, &KernelLoggerName, TRUE))
+    if (KernelLogger != RtlEqualUnicodeString(LoggerName, &KernelLoggerName, TRUE))
+        return STATUS_INVALID_PARAMETER;
+    if (KernelLogger)
+    {
+        Status = EtwpCheckControlAccess(PreviousMode, TRUE);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (!(Mode & EVENT_TRACE_FILE_MODE_CIRCULAR) ||
+            (Mode & (EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_USE_PAGED_MEMORY)) ||
+            !Info->EnableFlags || (Info->EnableFlags & ~ETWP_KERNEL_FLAGS))
+            return STATUS_NOT_SUPPORTED;
+        Mode &= ~EVENT_TRACE_SYSTEM_LOGGER_MODE;
+    }
+    if (Mode & ETWP_UNSUPPORTED_MODES)
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -949,8 +1672,16 @@ EtwpStartLogger(
     KeInitializeMutex(&Logger->FileLock, 0);
     KeInitializeSpinLock(&Logger->BufferSpinLock);
     KeInitializeGuardedMutex(&Logger->BufferMutex);
+    KeInitializeGuardedMutex(&Logger->ConsumerLock);
+    InitializeListHead(&Logger->Consumers);
+    InitializeListHead(&Logger->Backlog);
 
     Mode &= ETWP_LOGGER_MODE_MASK;
+    if (KernelLogger)
+    {
+        Mode |= EVENT_TRACE_SYSTEM_LOGGER_MODE | EVENT_TRACE_SECURE_MODE | EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN;
+        Logger->EnableFlags = Info->EnableFlags;
+    }
     if (!(Mode & EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN))
         Mode |= EVENT_TRACE_PERSIST_ON_HYBRID_SHUTDOWN;
     Logger->LogFileMode = Mode;
@@ -961,7 +1692,9 @@ EtwpStartLogger(
         Logger->BufferSizeKb = ETWP_MAX_BUFFER_SIZE;
     Logger->BufferSize = Logger->BufferSizeKb << 10;
 
-    MinimumBuffers = 2 * KeProcessorCount;
+    Logger->StreamCount = (Mode & EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING) ? 1 : KeProcessorCount;
+    ASSERT(Logger->StreamCount != 0 && Logger->StreamCount <= MAXUSHORT + 1);
+    MinimumBuffers = 2 * Logger->StreamCount;
     Logger->MinimumBuffers = max(Info->MinimumBuffers, MinimumBuffers);
     Logger->MaximumBuffers = Info->MaximumBuffers ? Info->MaximumBuffers : MinimumBuffers + ETWP_EXTRA_BUFFERS;
     if (Logger->MaximumBuffers < Logger->MinimumBuffers)
@@ -981,6 +1714,7 @@ EtwpStartLogger(
     }
     Logger->InstanceGuid = Info->Wnode.Guid;
     KeQuerySystemTime(&Logger->StartTime);
+    Logger->StartClock.QuadPart = EtwpQueryClock(Logger);
 
     Status = STATUS_SUCCESS;
     if (IsEqualGUID(&Logger->InstanceGuid, &NullGuid))
@@ -994,6 +1728,14 @@ EtwpStartLogger(
         (ULONGLONG)Logger->MinimumBuffers * Logger->BufferSize > (ULONGLONG)MmNumberOfPhysicalPages * PAGE_SIZE)
     {
         Status = STATUS_NO_MEMORY;
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Logger->CurrentBuffers = ExAllocatePoolZero(NonPagedPoolNx,
+                                                    Logger->StreamCount * sizeof(*Logger->CurrentBuffers),
+                                                    ETWP_TAG);
+        if (!Logger->CurrentBuffers)
+            Status = STATUS_NO_MEMORY;
     }
 
     for (i = 0; NT_SUCCESS(Status) && i < Logger->MinimumBuffers; i++)
@@ -1079,6 +1821,13 @@ EtwpStartLogger(
             Logger->LoggerThreadId = ClientId.UniqueThread;
             OldIrql = EtwpLockSlot((USHORT)Slot);
             EtwpLoggers[Slot] = Logger;
+            if (KernelLogger)
+            {
+                ASSERT(!ReadAcquire(&EtwpKernelLoggerId));
+                ASSERT(Logger->PoolType != PagedPool);
+                InterlockedIncrement(&EtwpKernelGeneration);
+                WriteRelease(&EtwpKernelLoggerId, (LONG)Slot);
+            }
             EtwpUnlockSlot((USHORT)Slot, OldIrql);
         }
     }
@@ -1106,6 +1855,7 @@ EtwpStopLogger(
 
     if (!EtwpUnlinkLogger(Logger))
         return STATUS_WMI_INSTANCE_NOT_FOUND;
+    EtwpLoggerStopped(Logger->LoggerId);
 
     OldIrql = EtwpLockBuffers(Logger);
     Logger->StopRequested = TRUE;
@@ -1235,7 +1985,7 @@ EtwpQueryLogger(
     Info->MaximumFileSize = Logger->MaximumFileSize;
     Info->LogFileMode = Logger->LogFileMode;
     Info->FlushTimer = Logger->FlushTimer;
-    Info->EnableFlags = 0;
+    Info->EnableFlags = Logger->StopRequested ? 0 : Logger->EnableFlags;
     Info->AgeLimit = 0;
     Info->LogFileHandle64 = 0;
     Info->NumberOfBuffers = Logger->NumberOfBuffers;
@@ -1459,6 +2209,7 @@ EtwpTraceClassicEvent(
     EVENT_TRACE_HEADER Header;
     PEVENT_TRACE_HEADER Record = NULL;
     PWMI_BUFFER_HEADER Buffer = NULL;
+    LARGE_INTEGER TimeStamp;
     PETWP_LOGGER Logger;
     PETHREAD Thread = PsGetCurrentThread();
     ULONG FieldCount = 0, Total = FieldSize, DataLength, Reserved, i;
@@ -1555,7 +2306,7 @@ EtwpTraceClassicEvent(
     }
     else
     {
-        Status = EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Record);
+        Status = EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Record, &TimeStamp);
     }
 
     if (NT_SUCCESS(Status))
@@ -1578,7 +2329,7 @@ EtwpTraceClassicEvent(
         Record->ThreadId = HandleToUlong(PsGetCurrentThreadId());
         Record->ProcessId = HandleToUlong(PsGetCurrentProcessId());
         /* TODO: keep the caller's time stamp when WNODE_FLAG_USE_TIMESTAMP asks for it */
-        Record->TimeStamp.QuadPart = EtwpQueryClock(Logger);
+        Record->TimeStamp = TimeStamp;
         Record->Guid = Header.Guid;
         Record->KernelTime = Thread->Tcb.KernelTime;
         Record->UserTime = Thread->Tcb.UserTime;
@@ -1598,6 +2349,172 @@ EtwpTraceClassicEvent(
 }
 
 NTSTATUS
+EtwpTraceEventRecord(
+    _In_opt_ HANDLE TraceHandle,
+    _In_ ULONG InfoSize,
+    _In_ PVOID Info,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    ETW_EVENT_WRITE_INFO Header;
+    ETW_EVENT_DATA Data[ETW_EVENT_WRITE_MAX_DATA];
+    PETW_EVENT_HEADER_RECORD Record = NULL;
+    PETW_EVENT_EXTENDED_ITEM Item;
+    PWMI_BUFFER_HEADER Buffer = NULL;
+    LARGE_INTEGER TimeStamp;
+    PETWP_LOGGER Logger;
+    PUCHAR Captured = NULL, Destination;
+    ULONG DataLength = 0, ExtendedLength, Total, Reserved, i;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!Info || InfoSize < FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data))
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(Info, InfoSize, sizeof(ULONG));
+        RtlCopyMemory(&Header, Info, FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data));
+        if (Header.DataCount > ETW_EVENT_WRITE_MAX_DATA ||
+            InfoSize != FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data) + Header.DataCount * sizeof(ETW_EVENT_DATA))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+        }
+        else
+        {
+            RtlCopyMemory(Data, ((PETW_EVENT_WRITE_INFO)Info)->Data, Header.DataCount * sizeof(ETW_EVENT_DATA));
+            for (i = 0; i < Header.DataCount; i++)
+            {
+                if (Data[i].Size > MAXUSHORT || (Data[i].Size && !Data[i].Ptr))
+                {
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+                }
+                DataLength += Data[i].Size;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    ExtendedLength = (Header.Flags & ETW_EVENT_WRITE_RELATED_ACTIVITY) ? sizeof(ETW_EVENT_EXTENDED_ITEM) + sizeof(GUID) : 0;
+    Total = sizeof(ETW_EVENT_HEADER_RECORD) + ExtendedLength + DataLength;
+    Reserved = ALIGN_UP_BY(Total, sizeof(ULONG64));
+    if (DataLength > MAXUSHORT || Reserved > MAXUSHORT)
+        return STATUS_INTEGER_OVERFLOW;
+
+    if (PreviousMode != KernelMode && DataLength)
+    {
+        Captured = ExAllocatePoolWithTag(PagedPool, DataLength, ETWP_TAG);
+        if (!Captured)
+            return STATUS_NO_MEMORY;
+        Destination = Captured;
+        _SEH2_TRY
+        {
+            for (i = 0; i < Header.DataCount; i++)
+            {
+                if (!Data[i].Size)
+                    continue;
+                if (PreviousMode != KernelMode)
+                    ProbeForRead((PVOID)(ULONG_PTR)Data[i].Ptr, Data[i].Size, sizeof(UCHAR));
+                RtlCopyMemory(Destination, (PVOID)(ULONG_PTR)Data[i].Ptr, Data[i].Size);
+                Destination += Data[i].Size;
+            }
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Captured, ETWP_TAG);
+            return Status;
+        }
+        ASSERT(Destination == Captured + DataLength);
+    }
+
+    Logger = EtwpEnterLogger((USHORT)(ULONG_PTR)TraceHandle);
+    if (!Logger)
+    {
+        if (Captured)
+            ExFreePoolWithTag(Captured, ETWP_TAG);
+        return STATUS_INVALID_HANDLE;
+    }
+
+    if (Reserved > Logger->BufferSize - sizeof(WMI_BUFFER_HEADER))
+    {
+        Status = STATUS_BUFFER_OVERFLOW;
+    }
+    else if (Logger->PoolType == PagedPool && KeGetCurrentIrql() > APC_LEVEL)
+    {
+        InterlockedIncrement((PLONG)&Logger->EventsLost);
+        Status = STATUS_NO_MEMORY;
+    }
+    else
+    {
+        Status = EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Record, &TimeStamp);
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        RtlZeroMemory(Record, Reserved);
+        Record->Size = (USHORT)Total;
+        Record->HeaderType = ((Header.Flags & ETW_EVENT_WRITE_NARROW) || sizeof(PVOID) == sizeof(ULONG)) ?
+                             TRACE_HEADER_TYPE_EVENT_HEADER32 : TRACE_HEADER_TYPE_EVENT_HEADER64;
+        Record->MarkerFlags = (TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE) >> 24;
+        Record->Flags = (ExtendedLength ? ETW_EVENT_FLAG_EXTENDED_INFO : 0) |
+                        ((Header.Flags & ETW_EVENT_WRITE_STRING_ONLY) ? ETW_EVENT_FLAG_STRING_ONLY : 0);
+        Record->ThreadId = HandleToUlong(PsGetCurrentThreadId());
+        Record->ProcessId = HandleToUlong(PsGetCurrentProcessId());
+        Record->TimeStamp = TimeStamp;
+        Record->ProviderId = Header.ProviderId;
+        Record->Descriptor = Header.Descriptor;
+        Record->ActivityId = Header.ActivityId;
+        Destination = (PUCHAR)(Record + 1);
+        if (ExtendedLength)
+        {
+            Item = (PETW_EVENT_EXTENDED_ITEM)Destination;
+            Item->Size = (USHORT)ExtendedLength;
+            Item->ExtType = ETW_EVENT_EXT_RELATED_ACTIVITYID;
+            Item->Linkage = 0;
+            Item->DataSize = sizeof(GUID);
+            RtlCopyMemory(Item + 1, &Header.RelatedActivityId, sizeof(GUID));
+            Destination += ExtendedLength;
+        }
+        ASSERT(Captured != NULL || PreviousMode == KernelMode || DataLength == 0);
+        if (Captured)
+        {
+            RtlCopyMemory(Destination, Captured, DataLength);
+            Destination += DataLength;
+        }
+        else
+        {
+            for (i = 0; i < Header.DataCount; i++)
+            {
+                if (!Data[i].Size)
+                    continue;
+                RtlCopyMemory(Destination, (PVOID)(ULONG_PTR)Data[i].Ptr, Data[i].Size);
+                Destination += Data[i].Size;
+            }
+        }
+        ASSERT(Destination == (PUCHAR)Record + Total);
+
+        InterlockedIncrement((PLONG)&Logger->EventsLogged);
+        InterlockedDecrement(&Buffer->ReferenceCount);
+    }
+
+    EtwpLeaveLogger(Logger);
+    if (Captured)
+        ExFreePoolWithTag(Captured, ETWP_TAG);
+    return Status;
+}
+
+NTSTATUS
 NTAPI
 NtTraceEvent(
     _In_opt_ HANDLE TraceHandle,
@@ -1607,6 +2524,8 @@ NtTraceEvent(
 {
     if ((Flags & ETW_NT_TRACE_TYPE_MASK) == ETW_NT_FLAGS_TRACE_HEADER)
         return EtwpTraceClassicEvent(TraceHandle, TraceHeaderLength, TraceHeader, ExGetPreviousMode());
+    if ((Flags & ETW_NT_TRACE_TYPE_MASK) == ETW_NT_FLAGS_TRACE_EVENT)
+        return EtwpTraceEventRecord(TraceHandle, TraceHeaderLength, TraceHeader, ExGetPreviousMode());
 
     UNIMPLEMENTED;
     return STATUS_NOT_IMPLEMENTED;
@@ -1636,6 +2555,32 @@ NtTraceControl(
         return EtwpEnumTraceGuidList(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
     if (FunctionCode == EtwGetTraceGuidInfoCode)
         return EtwpGetTraceGuidInfo(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+    if (FunctionCode == EtwQueryRegistrationStateCode)
+        return EtwpQueryRegistrationState(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+    if (FunctionCode == EtwAckRegistrationStateCode)
+        return EtwpAckRegistrationState(InBuffer, InBufferLen, PreviousMode);
+    if (FunctionCode == EtwQueryProfileSourcesCode)
+        return EtwpQueryProfileSources(OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+    if (FunctionCode == EtwEnableGuidCode || FunctionCode == EtwSetPeriodicCaptureCode)
+    {
+        Status = EtwpCheckControlAccess(PreviousMode, FALSE);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        return (FunctionCode == EtwEnableGuidCode) ? EtwpEnableGuid(InBuffer, InBufferLen, PreviousMode) :
+                                                     EtwpSetPeriodicCapture(InBuffer, InBufferLen, PreviousMode);
+    }
+
+    if (FunctionCode == EtwRealtimeConnectCode)
+    {
+        Status = EtwpCheckControlAccess(PreviousMode, FALSE);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        return EtwpRealtimeConnect(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+    }
+    if (FunctionCode == EtwRealtimeReceiveCode)
+        return EtwpRealtimeReceive(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+    if (FunctionCode == EtwRealtimeCancelCode)
+        return EtwpRealtimeCancel(InBuffer, InBufferLen, PreviousMode);
 
     if (FunctionCode < EtwStartLoggerCode || FunctionCode > EtwFlushLoggerCode)
     {
@@ -1646,7 +2591,7 @@ NtTraceControl(
     if (!InBuffer || InBufferLen < sizeof(Info) || !OutBuffer || OutBufferLen < sizeof(Info))
         return STATUS_INVALID_PARAMETER;
 
-    Status = EtwpCheckControlAccess(PreviousMode);
+    Status = EtwpCheckControlAccess(PreviousMode, FALSE);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -1680,7 +2625,7 @@ NtTraceControl(
 
     if (FunctionCode == EtwStartLoggerCode)
     {
-        Status = EtwpStartLogger(&Info, &LoggerName, &LogFileName, &Logger);
+        Status = EtwpStartLogger(&Info, &LoggerName, &LogFileName, PreviousMode, &Logger);
     }
     else
     {
@@ -1691,6 +2636,10 @@ NtTraceControl(
 
         if (!Logger)
             Status = STATUS_WMI_INSTANCE_NOT_FOUND;
+        else if (Logger->EnableFlags && !NT_SUCCESS(EtwpCheckControlAccess(PreviousMode, TRUE)))
+            Status = STATUS_ACCESS_DENIED;
+        else if (Logger->EnableFlags && FunctionCode == EtwUpdateLoggerCode)
+            Status = STATUS_NOT_SUPPORTED;
         else if (FunctionCode == EtwStopLoggerCode)
             Status = EtwpStopLogger(Logger);
         else if (FunctionCode == EtwUpdateLoggerCode)

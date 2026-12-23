@@ -536,14 +536,15 @@ static BOOL DIALOG_IsAccelerator( HWND hwnd, HWND hwndDlg, WPARAM wParam )
   * The messages that IsDialogMessage sends may not go to the dialog
   * calling IsDialogMessage if that dialog is a child, and it has the
   * WS_EX_CONTROLPARENT style set.
-  * We propagate up until we hit one that does not have WS_EX_CONTROLPARENT, or
-  * whose parent is not a dialog.
+  * We propagate up until we hit one that does not have WS_EX_CONTROLPARENT, is
+  * not a child window, or whose parent is not a dialog.
   *
   * This is undocumented behaviour.
   */
 static HWND DIALOG_FindMsgDestination( HWND hwndDlg )
 {
-    while (GetWindowLongA(hwndDlg, GWL_EXSTYLE) & WS_EX_CONTROLPARENT)
+    while ((GetWindowLongA(hwndDlg, GWL_EXSTYLE) & WS_EX_CONTROLPARENT) &&
+           (GetWindowLongA(hwndDlg, GWL_STYLE) & WS_CHILD))
     {
 #ifndef WOW64_I386_RUNTIME
         PWND pWnd;
@@ -1280,7 +1281,7 @@ static BOOL DEFDLG_SetDefButton( HWND hwndDlg, DIALOGINFO *dlgInfo, HWND hwndNew
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void DEFDLG_Reposition(HWND hwnd)
 {
     HMONITOR hMon;
@@ -1401,7 +1402,7 @@ static LRESULT DEFDLG_Proc( HWND hwnd, UINT msg, WPARAM wParam,
             }
             return 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case DM_REPOSITION:
             DEFDLG_Reposition(hwnd);
             return 0;
@@ -1887,7 +1888,7 @@ DefDlgProcInt(
             case WM_SETFOCUS:
             case DM_SETDEFID:
             case DM_GETDEFID:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             case DM_REPOSITION:
 #endif
             case WM_NEXTDLGCTL:

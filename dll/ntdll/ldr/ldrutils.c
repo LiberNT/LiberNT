@@ -470,6 +470,19 @@ LdrpResolveDllName(PWSTR DllPath,
                                 BufSize,
                                 FullDllName->Buffer,
                                 &BaseDllName->Buffer);
+    if (Length > BufSize && Length < UNICODE_STRING_MAX_BYTES)
+    {
+        RtlFreeHeap(LdrpHeap, 0, FullDllName->Buffer);
+        BufSize = Length;
+        FullDllName->Buffer = RtlAllocateHeap(LdrpHeap, 0, BufSize + sizeof(UNICODE_NULL));
+        if (!FullDllName->Buffer) return FALSE;
+        Length = RtlDosSearchPath_U(DllPath ? DllPath : LdrpDefaultPath.Buffer,
+                                    DllName,
+                                    NULL,
+                                    BufSize + sizeof(UNICODE_NULL),
+                                    FullDllName->Buffer,
+                                    &BaseDllName->Buffer);
+    }
 
     if (!Length || Length > BufSize)
     {
@@ -1309,10 +1322,6 @@ SkipCheck:
     LdrEntry->BaseDllName = BaseDllName;
     LdrEntry->EntryPoint = LdrpFetchAddressOfEntryPoint(LdrEntry->DllBase);
 
-#if defined(_M_ARM64)
-    /* AnyCPU assemblies can carry an i386 bootstrap thunk. It is not ARM64
-     * code: the managed runtime consumes the IL without calling that thunk. */
-    if (NtHeaders->FileHeader.Machine == IMAGE_FILE_MACHINE_I386)
     {
         ULONG CorSize;
         PIMAGE_COR20_HEADER CorHeader;
@@ -1320,13 +1329,12 @@ SkipCheck:
         CorHeader = RtlImageDirectoryEntryToData(ViewBase, TRUE, IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR, &CorSize);
         if (CorHeader && CorSize >= sizeof(*CorHeader) &&
             CorHeader->cb >= sizeof(*CorHeader) &&
-            (CorHeader->Flags & (COMIMAGE_FLAGS_ILONLY | COMIMAGE_FLAGS_32BITREQUIRED | COMIMAGE_FLAGS_NATIVE_ENTRYPOINT)) == COMIMAGE_FLAGS_ILONLY)
+            (CorHeader->Flags & COMIMAGE_FLAGS_ILONLY))
         {
             LdrEntry->Flags |= LDRP_COR_IMAGE;
             LdrEntry->EntryPoint = NULL;
         }
     }
-#endif
 
     /* Show debug message */
     if (ShowSnaps)
@@ -1707,6 +1715,7 @@ LdrpFinalizeAndDeallocateDataTableEntry(IN PLDR_DATA_TABLE_ENTRY Entry)
     /* Release the full dll name string */
     if (Entry->FullDllName.Buffer) LdrpFreeUnicodeString(&Entry->FullDllName);
 
+    LdrpFreePendingImports(Entry);
     LdrpDestroyNode(Entry);
 
     /* Finally free the entry's memory */
@@ -2085,6 +2094,7 @@ LdrpCheckForLoadedDll(IN PWSTR DllPath,
     PLDR_DATA_TABLE_ENTRY CurEntry;
     BOOLEAN FullPath = FALSE;
     PWCHAR wc;
+    /* FIXME: a full path longer than NameBuf is never matched against the loaded modules */
     WCHAR NameBuf[266];
     UNICODE_STRING FullDllName, NtPathName, Wow64Suffix, LoadedSuffix;
     BOOLEAN HasWow64Suffix;
@@ -2109,6 +2119,13 @@ lookinhash:
     if (Flag  /* the second check is a hack */ && !RedirectedDll)
     {
         /* FIXME: if we get redirected dll it means that we also get a full path so we need to find its filename for the hash lookup */
+
+        if (LdrpNtDllDataTableEntry &&
+            RtlEqualUnicodeString(DllName, &LdrpNtDllDataTableEntry->BaseDllName, TRUE))
+        {
+            *LdrEntry = LdrpNtDllDataTableEntry;
+            return TRUE;
+        }
 
         /* Get hash index */
         RtlHashUnicodeString(DllName, TRUE, HASH_STRING_ALGORITHM_X65599, &HashIndex);
@@ -2644,14 +2661,25 @@ LdrpLoadDll(IN BOOLEAN Redirected,
     BOOLEAN GotExtension;
     WCHAR c;
     WCHAR NameBuffer[MAX_PATH + 6];
+    ULONG NameSize;
     UNICODE_STRING RawDllName;
     PLDR_DATA_TABLE_ENTRY LdrEntry;
     BOOLEAN OperationReference = FALSE;
 
     /* Save the Raw DLL Name */
-    if (DllName->Length >= sizeof(NameBuffer)) return STATUS_NAME_TOO_LONG;
-    RtlInitEmptyUnicodeString(&RawDllName, NameBuffer, sizeof(NameBuffer));
+    NameSize = DllName->Length + LdrApiDefaultExtension.Length + sizeof(UNICODE_NULL);
+    if (NameSize > UNICODE_STRING_MAX_BYTES) return STATUS_NAME_TOO_LONG;
+    if (NameSize <= sizeof(NameBuffer))
+    {
+        RtlInitEmptyUnicodeString(&RawDllName, NameBuffer, sizeof(NameBuffer));
+    }
+    else
+    {
+        RtlInitEmptyUnicodeString(&RawDllName, RtlAllocateHeap(RtlGetProcessHeap(), 0, NameSize), (USHORT)NameSize);
+        if (!RawDllName.Buffer) return STATUS_NO_MEMORY;
+    }
     RtlCopyUnicodeString(&RawDllName, DllName);
+    ASSERT(RawDllName.Length == DllName->Length);
 
     /* Find the extension, if present */
     /* NOTE: Access violation is expected here in some cases (Buffer[-1]) */
@@ -2675,8 +2703,8 @@ LdrpLoadDll(IN BOOLEAN Redirected,
     if (!GotExtension)
     {
         /* Check that we have space to add one */
-        if ((DllName->Length + LdrApiDefaultExtension.Length + sizeof(UNICODE_NULL)) >=
-            sizeof(NameBuffer))
+        if ((DllName->Length + LdrApiDefaultExtension.Length + sizeof(UNICODE_NULL)) >
+            RawDllName.MaximumLength)
         {
             /* No space to add the extension */
             DbgPrintEx(DPFLTR_LDR_ID,
@@ -2689,6 +2717,8 @@ LdrpLoadDll(IN BOOLEAN Redirected,
                        DllName,
                        DllName,
                        DllName->Length);
+            if (RawDllName.Buffer != NameBuffer)
+                RtlFreeHeap(RtlGetProcessHeap(), 0, RawDllName.Buffer);
             return STATUS_NAME_TOO_LONG;
         }
 
@@ -2720,7 +2750,7 @@ LdrpLoadDll(IN BOOLEAN Redirected,
             /* Map it */
             Status = LdrpMapDll(DllPath,
                                 DllPath,
-                                NameBuffer,
+                                RawDllName.Buffer,
                                 DllCharacteristics,
                                 Importer,
                                 LoadReason,
@@ -2859,6 +2889,9 @@ Done:
         /* Nothing found */
         *BaseAddress = NULL;
     }
+
+    if (RawDllName.Buffer != NameBuffer)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, RawDllName.Buffer);
 
     /* Return status */
     return Status;

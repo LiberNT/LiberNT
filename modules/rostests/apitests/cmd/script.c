@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test cmd.exe batch scripts: echo-on display, %*, syntax errors, IF redirections, FOR /F code pages and start arguments
+ * PURPOSE:     Test cmd.exe batch scripts: echo-on display, %*, syntax errors, IF redirections, FOR /F code pages, start arguments and NUL bytes
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -22,6 +22,21 @@ static void write_file(const char *name, const char *content)
     if (file == INVALID_HANDLE_VALUE)
         return;
     WriteFile(file, content, lstrlenA(content), &written, NULL);
+    CloseHandle(file);
+}
+
+static void write_bytes(const char *name, const char *content, DWORD size)
+{
+    char path[MAX_PATH];
+    HANDLE file;
+    DWORD written;
+
+    StringCbPrintfA(path, sizeof(path), "%s\\%s", s_dir, name);
+    file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "CreateFileA(%s) failed with %lu\n", path, GetLastError());
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(file, content, size, &written, NULL);
     CloseHandle(file);
 }
 
@@ -289,6 +304,85 @@ static void test_echo_on_noecho_chains(void)
     delete_file("echoon3.cmd");
 }
 
+static void test_set_filter_redirections(void)
+{
+    /* Whitespace left in the command tail before a redirection is not part
+       of the variable name prefix filter: 'set WENVF 2>nul' must still find
+       WENVF. echo, in contrast, keeps that whitespace verbatim. */
+    write_file("setfilter.cmd",
+        "@echo off\r\n"
+        "set WENVF=visible\r\n"
+        "set WENVF 2>nul\r\n"
+        "set WENVF \r\n"
+        "set WENVF 1>sfltr1.out\r\n"
+        "set WENVF >sfltr2.out\r\n"
+        "set WENVF 2>nul 1>sfltr3.out\r\n"
+        "echo echokeep 2>nul\r\n");
+    check_cmd(__LINE__, "cmd /c setfilter.cmd", NULL, 0,
+        "WENVF=visible\r\n"
+        "WENVF=visible\r\n"
+        "echokeep \r\n", TRUE);
+    check_file(__LINE__, "sfltr1.out", "WENVF=visible\r\n");
+    check_file(__LINE__, "sfltr2.out", "WENVF=visible\r\n");
+    check_file(__LINE__, "sfltr3.out", "WENVF=visible\r\n");
+    delete_file("setfilter.cmd");
+}
+
+static void test_digit_redirections(void)
+{
+    write_file("digitredir.cmd",
+        "@echo off\r\n"
+        "echo X0=0>>d0.out\r\n"
+        "echo X1=1>>d1.out\r\n"
+        "echo X2=2>>d2.out\r\n"
+        "echo X7=7>>d7.out\r\n"
+        "echo X17=17>>d17.out\r\n"
+        "echo XS0=0 >>ds0.out\r\n"
+        "echo T0=0>t0.out\r\n"
+        "echo T1=1>t1.out\r\n"
+        "echo T2=2>t2.out\r\n"
+        "echo C0,0>>c0.out\r\n"
+        "echo S0;0>>s0.out\r\n"
+        "echo ED0^=0>>ed0.out\r\n"
+        "echo DC0=^^0>>dc0.out\r\n"
+        "echo EQ^\"0>>eq0.out\r\n"
+        "echo P(0>>p0.out\r\n"
+        "echo RP)0>>rp0.out\r\n"
+        "echo A1=foo1>>a1.out\r\n"
+        "echo E0=^0>>e0.out\r\n");
+    check_cmd(__LINE__, "cmd /c digitredir.cmd", NULL, 0,
+        "X0=\r\n"
+        "X2=\r\n"
+        "X7=\r\n"
+        "T0=\r\n"
+        "T2=\r\n"
+        "C0,\r\n"
+        "S0;\r\n"
+        "ED0=\r\n"
+        "EQ\"\r\n"
+        "P(\r\n"
+        "RP)\r\n", TRUE);
+    check_file(__LINE__, "d0.out", "");
+    check_file(__LINE__, "d1.out", "X1=\r\n");
+    check_file(__LINE__, "d2.out", "");
+    check_file(__LINE__, "d7.out", "");
+    check_file(__LINE__, "d17.out", "X17=17\r\n");
+    check_file(__LINE__, "ds0.out", "XS0=0 \r\n");
+    check_file(__LINE__, "t0.out", "");
+    check_file(__LINE__, "t1.out", "T1=\r\n");
+    check_file(__LINE__, "t2.out", "");
+    check_file(__LINE__, "c0.out", "");
+    check_file(__LINE__, "s0.out", "");
+    check_file(__LINE__, "ed0.out", "");
+    check_file(__LINE__, "dc0.out", "DC0=^0\r\n");
+    check_file(__LINE__, "eq0.out", "");
+    check_file(__LINE__, "p0.out", "");
+    check_file(__LINE__, "rp0.out", "");
+    check_file(__LINE__, "a1.out", "A1=foo1\r\n");
+    check_file(__LINE__, "e0.out", "E0=0\r\n");
+    delete_file("digitredir.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -346,6 +440,19 @@ static void test_syntax_errors(void)
     delete_file("sub.cmd");
 }
 
+static void test_choice_options(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /cs /c XY /t 0 /d Y", NULL, 2, "[X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /z /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c YX /C:XY /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /m Q /M:R /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /d X /D:Y /t 0", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /t 0 /T:0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /N /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /cs /CS /t 0 /d Y", NULL, 255, "", TRUE);
+}
+
 static void test_exit_codes(void)
 {
     write_file("bat1.cmd", "@echo off\r\ndir nonexist >nul 2>&1\r\necho x\r\n");
@@ -389,6 +496,29 @@ static void test_if_redirections(void)
     delete_file("ifredir.cmd");
 }
 
+static void test_redirection_before_block(void)
+{
+    write_file("preredir.cmd",
+        "@echo off\r\n"
+        ">pre.txt (\r\n"
+        "    echo a\r\n"
+        "    echo b\r\n"
+        ")\r\n"
+        "echo after\r\n");
+    check_cmd(__LINE__, "cmd /c preredir.cmd", NULL, 0, "after\r\n", TRUE);
+    check_file(__LINE__, "pre.txt", "a\r\nb\r\n");
+    check_cmd(__LINE__, "cmd /c \">pre2.txt (echo a& echo b)\"", NULL, 0, "", TRUE);
+    check_file(__LINE__, "pre2.txt", "a\r\nb\r\n");
+    write_file("preredir.cmd",
+        "> pre3.txt (\r\n"
+        "echo a\r\n"
+        "echo b\r\n"
+        ")\r\n");
+    check_cmd(__LINE__, "cmd /c preredir.cmd", NULL, 0, "", FALSE);
+    check_file(__LINE__, "pre3.txt", "a\r\nb\r\n");
+    delete_file("preredir.cmd");
+}
+
 /* FOR /F reads a file in the console code page that chcp sets (Windows 11: found under 65001, not under 437) */
 static void test_for_f_code_page(void)
 {
@@ -417,6 +547,38 @@ static void test_for_f_code_page(void)
     delete_file("forf.cmd");
     delete_file("names.txt");
     DeleteFileW(path);
+}
+
+static void test_external_help(void)
+{
+    static const struct
+    {
+        const char *usage, *help;
+    } cases[] =
+    {
+        { "cmd /d /c xcopy /?", "cmd /d /c help xcopy" },
+        { "cmd /d /c attrib /?", "cmd /d /c help AtTrIb" },
+    };
+    static char usage[16384], help[16384];
+    unsigned int i;
+    BOOL ret;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        DWORD code = 0xdeadbeef;
+
+        ret = run_cmd(cases[i].usage, NULL, &code, usage, sizeof(usage));
+        ok(ret, "%s failed with %lu\n", cases[i].usage, GetLastError());
+        if (!ret) continue;
+        ok(code == 0, "%s returned %lu\n", cases[i].usage, code);
+        ok(usage[0] && strlen(usage) < sizeof(usage) - 1, "%s missing or truncated output\n", cases[i].usage);
+
+        ret = run_cmd(cases[i].help, NULL, &code, help, sizeof(help));
+        ok(ret, "%s failed with %lu\n", cases[i].help, GetLastError());
+        if (!ret) continue;
+        ok(code == 1, "%s returned %lu\n", cases[i].help, code);
+        ok(!strcmp(usage, help), "%s output differs from %s\n", cases[i].help, cases[i].usage);
+    }
 }
 
 /* DIR takes a path that starts with two backslashes as it is, not as a path on the current drive */
@@ -516,6 +678,122 @@ static void test_start_passes_arguments_verbatim(void)
            tail + strlen(" script cmdline "), arguments);
 }
 
+static BOOL run_cmd_bounded(const char *cmdline, DWORD *exit_code, char *output, DWORD size)
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char buffer[512], path[MAX_PATH];
+    HANDLE in, out;
+    DWORD got = 0;
+    BOOL ret, exited;
+
+    StringCbPrintfA(path, sizeof(path), "%s\\bounded.txt", s_dir);
+    in = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    out = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in;
+    si.hStdOutput = out;
+    si.hStdError = out;
+    lstrcpynA(buffer, cmdline, sizeof(buffer));
+    ret = CreateProcessA(NULL, buffer, NULL, NULL, TRUE, 0, NULL, s_dir, &si, &pi);
+    CloseHandle(in);
+    CloseHandle(out);
+    if (!ret)
+        return FALSE;
+
+    exited = (WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0);
+    if (!exited)
+    {
+        TerminateProcess(pi.hProcess, 0xdead);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+    }
+    GetExitCodeProcess(pi.hProcess, exit_code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    out = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (out != INVALID_HANDLE_VALUE)
+    {
+        ReadFile(out, output, size - 1, &got, NULL);
+        CloseHandle(out);
+    }
+    output[got] = 0;
+    DeleteFileA(path);
+    return exited;
+}
+
+static void check_nul_batch(int line, const char *data, DWORD size, DWORD expected_code, const char *expected)
+{
+    static char output[4096];
+    DWORD exit_code = 0xdeadbeef;
+    BOOL exited;
+
+    write_bytes("nulbyte.cmd", data, size);
+    exited = run_cmd_bounded("cmd /c nulbyte.cmd", &exit_code, output, sizeof(output));
+    ok_(__FILE__, line)(exited, "cmd did not finish the batch\n");
+    ok_(__FILE__, line)(exit_code == expected_code, "exit code %lu, expected %lu\n", exit_code, expected_code);
+    if (expected)
+        ok_(__FILE__, line)(!strcmp(output, expected), "output '%s', expected '%s'\n", output, expected);
+    delete_file("nulbyte.cmd");
+}
+
+#define NUL_BATCH(data, expected) check_nul_batch(__LINE__, data, sizeof(data) - 1, 0, expected)
+
+static void test_nul_bytes(void)
+{
+    static const char goto_nul[] = "@echo off\r\ngoto end\r\n\0x\r\n:end\r\necho F\r\n";
+    static const char input[] = "x\0y\r\n";
+    static char output[4096];
+    DWORD exit_code = 0xdeadbeef;
+    BOOL exited;
+
+    NUL_BATCH("@echo off\r\necho A\0B\r\necho C\r\necho D\r\n", "Aecho C\r\nD\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\rX\necho C\r\necho D\r\n", "Aecho D\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\r\n\r\necho C\r\necho D\r\n", "A\r\nC\r\nD\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\0C\r\necho D\r\necho E\r\n", "Aecho D\r\nE\r\n");
+    NUL_BATCH("@echo off\r\necho 1\r\n \0x\r\necho E\r\necho F\r\n", "1\r\nE\r\nF\r\n");
+    NUL_BATCH("@echo off\r\necho 1\r\n\0echo D\r\necho E\r\n", "1\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\r\n\0x\r\necho C\r\necho D\r\n", "A\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\necho C\necho D\n", "A\r\n");
+    NUL_BATCH("@echo off\r\necho A\r\necho B\0", "A\r\nB\r\n");
+    NUL_BATCH("@echo off\r\ngoto end\r\necho X\0Y\r\n:end\r\necho F\r\n", "F\r\n");
+    check_nul_batch(__LINE__, goto_nul, sizeof(goto_nul) - 1, 1, NULL);
+
+    write_bytes("nulbyte.txt", input, sizeof(input) - 1);
+    exited = run_cmd_bounded("cmd /v:on /c \"set /p X=<nulbyte.txt& echo [!X!]\"", &exit_code, output, sizeof(output));
+    ok(exited, "set /p did not finish\n");
+    ok(!strcmp(output, "[x]\r\n"), "set /p output '%s'\n", output);
+    delete_file("nulbyte.txt");
+}
+
+static void test_choice_prompt(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /cs /n /m:Q /c XY /t 0 /d Y", NULL, 2, "Q Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \"Q \" /c XY /t 0 /d Y", NULL, 2, "Q Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /m \"Q  \" /c XY /t 0 /d Y", NULL, 2, "Q [X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \" \tA  B\t \" /c XY /t 0 /d Y", NULL, 2, "A  B Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \"   \" /c XY /t 0 /d Y", NULL, 2, " Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m: /c XY /t 0 /d Y", NULL, 2, " Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /m Q /c XY /t 0 /d Y", NULL, 2, "Q [X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /c XY /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+}
+
+static void test_set_p_prompt(void)
+{
+    write_file("sp.txt", "y\r\n");
+    check_cmd(__LINE__, "cmd /v:on /c \"set /p X=<sp.txt & echo [!X!]\"", NULL, 0, "[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"set /p X= <sp.txt& echo [!X!]\"", NULL, 0, "[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p \"X=ab \" & echo [!X!]\"", NULL, 0, "ab [y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p X=ab  & echo [!X!]\"", NULL, 0, "ab  [y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p X=ab<sp.txt & echo [!X!]\"", NULL, 0, "ab [y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p X=  ab& echo [!X!]\"", NULL, 0, "ab[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p \"X=  ab\"& echo [!X!]\"", NULL, 0, "ab[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p X=\tab& echo [!X!]\"", NULL, 0, "ab[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p \"X= \"& echo [!X!]\"", NULL, 0, "[y]\r\n", TRUE);
+    delete_file("sp.txt");
+}
+
 START_TEST(script)
 {
     char temp[MAX_PATH];
@@ -533,17 +811,26 @@ START_TEST(script)
     StringCbPrintfA(s_dir, sizeof(s_dir), "%scmd_script_test", temp);
     CreateDirectoryA(s_dir, NULL);
 
+    check_cmd(__LINE__, "cmd /d /c set /a 6*7", NULL, 0, "42", TRUE);
     test_echo_on_display();
     test_echo_on_redirections_and_keywords();
+    test_set_filter_redirections();
     test_echo_on_noecho_chains();
+    test_digit_redirections();
     test_all_arguments();
     test_syntax_errors();
+    test_choice_options();
     test_exit_codes();
     test_if_redirections();
+    test_redirection_before_block();
     test_for_f_code_page();
+    test_external_help();
     test_dir_double_backslash();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
+    test_nul_bytes();
+    test_choice_prompt();
+    test_set_p_prompt();
 
     RemoveDirectoryA(s_dir);
 }

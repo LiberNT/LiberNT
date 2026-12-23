@@ -799,6 +799,10 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
     HRESULT hr;
     ULONG bytestoread, bytesread;
     LARGE_INTEGER seek;
+#ifdef __LIBERNT__
+    HRESULT read_error = This->packed ? E_FAIL : WINCODEC_ERR_STREAMREAD;
+    HRESULT format_error = This->packed ? E_FAIL : WINCODEC_ERR_UNKNOWNIMAGEFORMAT;
+#endif
 
     if (This->initialized) return WINCODEC_ERR_WRONGSTATE;
 
@@ -811,24 +815,68 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
         BITMAPFILEHEADER bfh;
         hr = IStream_Read(stream, &bfh, sizeof(BITMAPFILEHEADER), &bytesread);
         if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+        /* Windows 11 does not check the "BM" signature */
+        if (bytesread != sizeof(BITMAPFILEHEADER)) return read_error;
+#else
         if (bytesread != sizeof(BITMAPFILEHEADER) ||
             bfh.bfType != 0x4d42 /* "BM" */) return E_FAIL;
+#endif
         This->image_offset = bfh.bfOffBits;
     }
 
     hr = IStream_Read(stream, &This->bih.bV5Size, sizeof(DWORD), &bytesread);
     if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+    if (bytesread != sizeof(DWORD)) return read_error;
+    /* FIXME: Windows 11 refuses the 64-byte header */
+    if (This->bih.bV5Size != sizeof(BITMAPCOREHEADER) &&
+        This->bih.bV5Size != sizeof(BITMAPCOREHEADER2) &&
+        This->bih.bV5Size != sizeof(BITMAPINFOHEADER) &&
+        This->bih.bV5Size != FIELD_OFFSET(BITMAPV4HEADER, bV4CSType) &&
+        This->bih.bV5Size != sizeof(BITMAPV4HEADER) &&
+        This->bih.bV5Size != sizeof(BITMAPV5HEADER)) return format_error;
+#else
     if (bytesread != sizeof(DWORD) ||
         (This->bih.bV5Size != sizeof(BITMAPCOREHEADER) &&
          This->bih.bV5Size != sizeof(BITMAPCOREHEADER2) &&
          This->bih.bV5Size != sizeof(BITMAPINFOHEADER) &&
          This->bih.bV5Size != sizeof(BITMAPV4HEADER) &&
          This->bih.bV5Size != sizeof(BITMAPV5HEADER))) return E_FAIL;
+#endif
 
     bytestoread = This->bih.bV5Size-sizeof(DWORD);
     hr = IStream_Read(stream, &This->bih.bV5Width, bytestoread, &bytesread);
     if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+    if (bytestoread != bytesread) return read_error;
+
+    if (!This->packed)
+    {
+        WORD depth;
+        BOOL refused;
+
+        if (This->bih.bV5Size == sizeof(BITMAPCOREHEADER))
+        {
+            const BITMAPCOREHEADER *bch = (const BITMAPCOREHEADER *)&This->bih;
+            depth = bch->bcBitCount;
+            refused = !bch->bcWidth || !bch->bcHeight;
+        }
+        else
+        {
+            depth = This->bih.bV5BitCount;
+            refused = !This->bih.bV5Width || !This->bih.bV5Height || This->bih.bV5Compression > BI_BITFIELDS;
+        }
+        if (!refused && depth == 2)
+            return WINCODEC_ERR_COMPONENTNOTFOUND;
+        /* FIXME: Windows 11 reads 64 bits per pixel where this decoder reports no format */
+        if (refused || (depth != 1 && depth != 4 && depth != 8 && depth != 16 &&
+                      depth != 24 && depth != 32 && depth != 64))
+            return format_error;
+    }
+#else
     if (bytestoread != bytesread) return E_FAIL;
+#endif
 
     if (This->packed)
         This->palette_offset = This->bih.bV5Size;
@@ -855,7 +903,11 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
     {
         hr = IStream_Read(stream, &This->bih.bV5RedMask, 12, &bytesread);
         if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+        if (bytesread != 12) return read_error;
+#else
         if (bytesread != 12) return E_FAIL;
+#endif
         This->bih.bV5AlphaMask = 0;
         This->palette_offset += 12;
     }
@@ -884,6 +936,14 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
         case 24:
             This->pixelformat = &GUID_WICPixelFormat24bppBGR;
             break;
+#ifdef __LIBERNT__
+        case 16:
+            This->pixelformat = &GUID_WICPixelFormat16bppBGR555;
+            break;
+        case 32:
+            This->pixelformat = &GUID_WICPixelFormat32bppBGR;
+            break;
+#endif
         default:
             This->pixelformat = &GUID_WICPixelFormatUndefined;
             WARN("unsupported bit depth %i for BITMAPCOREHEADER\n", bch->bcBitCount);
@@ -962,6 +1022,30 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
                     break;
                 }
             }
+#ifdef __LIBERNT__
+            /* The masks mean nothing at these depths: Windows 11 reads such a bitmap as an uncompressed one */
+            if (!format->bitcount && This->bih.bV5BitCount == 1)
+            {
+                This->read_data_func = BmpFrameDecode_ReadUncompressed;
+                This->pixelformat = &GUID_WICPixelFormat1bppIndexed;
+            }
+            else if (!format->bitcount && This->bih.bV5BitCount == 4)
+            {
+                This->read_data_func = BmpFrameDecode_ReadUncompressed;
+                This->pixelformat = &GUID_WICPixelFormat4bppIndexed;
+            }
+            else if (!format->bitcount && This->bih.bV5BitCount == 8)
+            {
+                This->read_data_func = BmpFrameDecode_ReadUncompressed;
+                This->pixelformat = &GUID_WICPixelFormat8bppIndexed;
+            }
+            else if (!format->bitcount && This->bih.bV5BitCount == 24)
+            {
+                This->read_data_func = BmpFrameDecode_ReadUncompressed;
+                This->pixelformat = &GUID_WICPixelFormat24bppBGR;
+            }
+            else
+#endif
             if (!format->bitcount)
             {
                 This->read_data_func = BmpFrameDecode_ReadUncompressed;
@@ -980,7 +1064,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         ULONGLONG width, height, rowbytes;
 
@@ -998,6 +1082,29 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
         rowbytes = max((width * This->bitsperpixel + 31) / 32 * 4, width * 4);
         if (height && rowbytes > UINT_MAX / height)
             return WINCODEC_ERR_UNKNOWNIMAGEFORMAT;
+
+        if (!This->packed && This->read_data_func == BmpFrameDecode_ReadUncompressed)
+        {
+            ULONGLONG palette_size = 0, entries;
+            ULARGE_INTEGER stream_size;
+
+            if (This->bitsperpixel <= 8)
+            {
+                entries = 1u << This->bitsperpixel;
+                if (This->bih.bV5Size == sizeof(BITMAPCOREHEADER))
+                    palette_size = sizeof(RGBTRIPLE) * entries;
+                else
+                    palette_size = sizeof(RGBQUAD) * (This->bih.bV5ClrUsed ? min(This->bih.bV5ClrUsed, entries) : entries);
+            }
+            seek.QuadPart = 0;
+            hr = IStream_Seek(stream, seek, STREAM_SEEK_END, &stream_size);
+            if (FAILED(hr)) return hr;
+            if (stream_size.QuadPart < This->palette_offset + palette_size)
+                return WINCODEC_ERR_STREAMREAD;
+            if (stream_size.QuadPart < This->image_offset ||
+                stream_size.QuadPart - This->image_offset < (width * This->bitsperpixel + 31) / 32 * 4 * height)
+                return WINCODEC_ERR_BADIMAGE;
+        }
     }
 
 #endif

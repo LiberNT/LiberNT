@@ -5,7 +5,7 @@
  * PROGRAMMER:      Ahmed ARIF
  */
 
-#include <math.h>
+#include "libm.h"
 
 double fmax(double x, double y)
 {
@@ -13,6 +13,8 @@ double fmax(double x, double y)
         return y;
     if (isnan(y))
         return x;
+    if (x == y)
+        return signbit(x) ? y : x;
     return (x > y) ? x : y;
 }
 
@@ -22,5 +24,7 @@ float fmaxf(float x, float y)
         return y;
     if (isnan(y))
         return x;
+    if (x == y)
+        return signbit(x) ? y : x;
     return (x > y) ? x : y;
 }

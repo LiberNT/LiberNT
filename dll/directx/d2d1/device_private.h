@@ -54,6 +54,7 @@ static inline struct d2d_device_context *impl_from_ID2D1DeviceContext(ID2D1Devic
 }
 
 BOOL d2d_clip_stack_init(struct d2d_clip_stack *stack);
+void d2d_device_context_state_in(struct d2d_device_context *context, ID3D11DeviceContext1 *d3d_context);
 void d2d_device_context_state_out(struct d2d_device_context *context);
 void d2d_device_context_set_error(struct d2d_device_context *context, HRESULT code);
 ULONG STDMETHODCALLTYPE d2d_device_context_AddRef(ID2D1DeviceContext6 *iface);

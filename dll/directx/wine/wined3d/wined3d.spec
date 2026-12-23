@@ -150,6 +150,7 @@
 @ cdecl wined3d_device_context_set_index_buffer(ptr ptr long long)
 @ cdecl wined3d_device_context_set_predication(ptr ptr long)
 @ cdecl wined3d_device_context_set_primitive_type(ptr long long)
+@ cdecl wined3d_device_context_set_resource_min_lod(ptr ptr float)
 @ cdecl wined3d_device_context_set_rasterizer_state(ptr ptr)
 @ cdecl wined3d_device_context_set_render_targets_and_unordered_access_views(ptr long ptr ptr long ptr ptr)
 @ cdecl wined3d_device_context_set_rendertarget_views(ptr long long ptr long)
@@ -319,7 +320,7 @@
 @ cdecl wined3d_swapchain_set_gamma_ramp(ptr long ptr)
 @ cdecl wined3d_swapchain_set_max_frame_latency(ptr long)
 @ cdecl wined3d_swapchain_set_palette(ptr ptr)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 @ cdecl wined3d_swapchain_set_composition(ptr long long long long ptr)
 #endif
 @ cdecl wined3d_swapchain_set_window(ptr ptr)
@@ -350,7 +351,7 @@
 @ cdecl wined3d_texture_release_dc(ptr long ptr)
 @ cdecl wined3d_texture_set_color_key(ptr long ptr)
 @ cdecl wined3d_texture_set_lod(ptr long)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 @ cdecl wined3d_texture_set_planar_memory(ptr long ptr)
 @ cdecl wined3d_texture_set_yuv_color_space(ptr long)
 #endif

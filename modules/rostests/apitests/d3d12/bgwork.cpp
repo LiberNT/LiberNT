@@ -43,13 +43,21 @@ static void RunBackgroundWork(void *)
     ok(hr == E_INVALIDARG, "unknown mode: %#lx\n", hr);
 
     event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(event != NULL, "CreateEvent failed with %lu\n", GetLastError());
+    if (!event)
+    {
+        device6->Release();
+        device->Release();
+        return;
+    }
     hr = device6->SetBackgroundProcessingMode(D3D12_BACKGROUND_PROCESSING_MODE_ALLOWED,
             D3D12_MEASUREMENTS_ACTION_KEEP_ALL, event, NULL);
     ok(hr == E_INVALIDARG, "event with KEEP_ALL: %#lx\n", hr);
     hr = device6->SetBackgroundProcessingMode(D3D12_BACKGROUND_PROCESSING_MODE_ALLOW_INTRUSIVE_MEASUREMENTS,
             D3D12_MEASUREMENTS_ACTION_COMMIT_RESULTS, event, &further);
     ok(hr == S_OK, "ALLOW_INTRUSIVE_MEASUREMENTS, COMMIT_RESULTS: %#lx\n", hr);
-    ok(WaitForSingleObject(event, D3D12_TEST_WAIT) == WAIT_OBJECT_0, "the completion event was not signaled\n");
+    if (hr == S_OK)
+        ok(WaitForSingleObject(event, D3D12_TEST_WAIT) == WAIT_OBJECT_0, "the completion event was not signaled\n");
     if (options.BackgroundProcessingSupported) trace("further measurements desired %d\n", further);
     else ok(further == FALSE, "further measurements desired %d\n", further);
     hr = device6->SetBackgroundProcessingMode(D3D12_BACKGROUND_PROCESSING_MODE_ALLOWED,

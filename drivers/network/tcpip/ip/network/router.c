@@ -551,7 +551,8 @@ VOID RouterRemoveRoutesForInterface(PIP_INTERFACE Interface)
     TcpipReleaseSpinLock(&FIBLock, OldIrql);
 }
 
-NTSTATUS RouterRemoveRoute(PIP_ADDRESS Target, PIP_ADDRESS Router)
+NTSTATUS RouterRemoveRoute(PIP_INTERFACE Interface, PIP_ADDRESS Target,
+                           PIP_ADDRESS Mask, PIP_ADDRESS Router)
 /*
  * FUNCTION: Removes a route from the Forward Information Base (FIB)
  * ARGUMENTS:
@@ -583,8 +584,8 @@ NTSTATUS RouterRemoveRoute(PIP_ADDRESS Target, PIP_ADDRESS Router)
 
         NCE   = Current->Router;
 
-	if( AddrIsEqual( &Current->NetworkAddress, Target ) &&
-	    AddrIsEqual( &NCE->Address, Router ) ) {
+	if (NCE->Interface == Interface && AddrIsEqual(&Current->Netmask, Mask) &&
+            AddrIsEqual(&Current->NetworkAddress, Target) && AddrIsEqual(&NCE->Address, Router)) {
 	    Found = TRUE;
 	    break;
 	}
@@ -605,13 +606,13 @@ NTSTATUS RouterRemoveRoute(PIP_ADDRESS Target, PIP_ADDRESS Router)
     TI_DbgPrint(DEBUG_ROUTER, ("Leaving\n"));
 
     if (!Found)
-        return STATUS_UNSUCCESSFUL;
+        return STATUS_NOT_FOUND;
     TiSignalChange();
     return STATUS_SUCCESS;
 }
 
 
-PFIB_ENTRY RouterCreateRoute(
+NTSTATUS RouterCreateRoute(
     PIP_ADDRESS NetworkAddress,
     PIP_ADDRESS Netmask,
     PIP_ADDRESS RouterAddress,
@@ -625,7 +626,9 @@ PFIB_ENTRY RouterCreateRoute(
  *     RouterAddress  = Address of router to use
  *     Interface      = Network interface
  * RETURNS:
- *     Pointer to FIB entry if the route was created, NULL if not.
+ *     STATUS_SUCCESS if the route was created, STATUS_DUPLICATE_OBJECTID if
+ *     the interface already has a route to the network, otherwise
+ *     STATUS_INSUFFICIENT_RESOURCES.
  *     The FIB entry references the NTE. The caller is responsible
  *     for providing this reference
  */
@@ -652,7 +655,7 @@ PFIB_ENTRY RouterCreateRoute(
         {
             TI_DbgPrint(DEBUG_ROUTER,("Attempting to add duplicate route to %s\n", A2S(NetworkAddress)));
             TcpipReleaseSpinLock(&FIBLock, OldIrql);
-            return NULL;
+            return STATUS_DUPLICATE_OBJECTID;
         }
 
         CurrentEntry = NextEntry;
@@ -665,12 +668,12 @@ PFIB_ENTRY RouterCreateRoute(
 
     if (!NCE) {
         /* Not enough free resources */
-        return NULL;
+        return STATUS_INSUFFICIENT_RESOURCES;
     }
 
     FIBE = RouterAddRoute(NetworkAddress, Netmask, NCE, Metric);
     NBDereferenceNeighbor(NCE);
-    return FIBE;
+    return FIBE ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
 
@@ -782,6 +785,48 @@ NTSTATUS RouterQueryRouteV4(PIP4_ROUTE_INFO Info)
     }
     TcpipReleaseSpinLock(&FIBLock, OldIrql);
 
+    return Status;
+}
+
+
+NTSTATUS RouterSetRouteMetricV4(PIP_INTERFACE Interface, ULONG Destination, ULONG Mask,
+                                ULONG NextHop, ULONG Metric)
+{
+    NTSTATUS Status = STATUS_NOT_FOUND;
+    BOOLEAN Changed = FALSE;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    ASSERT(Interface != NULL);
+    TcpipAcquireSpinLock(&FIBLock, &OldIrql);
+    for (Entry = FIBListHead.Flink; Entry != &FIBListHead; Entry = Entry->Flink)
+    {
+        PFIB_ENTRY Route = CONTAINING_RECORD(Entry, FIB_ENTRY, ListEntry);
+
+        if (Route->Router->Interface != Interface ||
+            Route->NetworkAddress.Address.IPv4Address != Destination ||
+            Route->Netmask.Address.IPv4Address != Mask)
+            continue;
+        if (Route->Router->Address.Address.IPv4Address != NextHop)
+        {
+            ULONG Gateway = Route->Router->Address.Address.IPv4Address;
+            IP_ADDRESS Address;
+
+            if (NextHop && Gateway)
+                continue;
+            AddrInitIPv4(&Address, NextHop ? NextHop : Gateway);
+            if (!IsInterfaceAddress(Interface, &Address))
+                continue;
+        }
+
+        Changed = Route->Metric != Metric;
+        Route->Metric = Metric;
+        Status = STATUS_SUCCESS;
+        break;
+    }
+    TcpipReleaseSpinLock(&FIBLock, OldIrql);
+    if (Changed)
+        TiSignalChange();
     return Status;
 }
 

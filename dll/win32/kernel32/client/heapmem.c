@@ -483,11 +483,10 @@ GlobalAlloc(UINT uFlags,
     RtlLockHeap(BaseHeap);
 
     /*
-     * Disable locking, enable custom flags, and write the
+     * Enable custom flags, and write the
      * movable flag (deprecated)
      */
-    Flags |= HEAP_NO_SERIALIZE |
-             HEAP_SETTABLE_USER_VALUE |
+    Flags |= HEAP_SETTABLE_USER_VALUE |
              BASE_HEAP_FLAG_MOVABLE;
 
     /* Allocate the handle */
@@ -932,9 +931,8 @@ GlobalReAlloc(HGLOBAL hMem,
     /* If this wasn't a movable heap, then we MUST re-alloc in place */
     if (!(uFlags & GMEM_MOVEABLE)) Flags |= HEAP_REALLOC_IN_PLACE_ONLY;
 
-    /* Lock the heap and disable built-in locking in the RTL Heap functions */
+    /* Lock the heap */
     RtlLockHeap(BaseHeap);
-    Flags |= HEAP_NO_SERIALIZE;
 
     /* Check if this is a simple handle-based block */
     if (((ULONG_PTR)hMem & BASE_HEAP_IS_HANDLE_ENTRY))
@@ -1148,7 +1146,7 @@ GlobalReAlloc(HGLOBAL hMem,
         /* Otherwise, this is a simple RTL Managed Heap, so just call it */
         BaseProbeHeapPointer(hMem);
         hMem = RtlReAllocateHeap(BaseHeap,
-                                 Flags | HEAP_NO_SERIALIZE,
+                                 Flags,
                                  hMem,
                                  dwBytes);
         if (!hMem)
@@ -1471,11 +1469,10 @@ LocalAlloc(UINT uFlags,
     RtlLockHeap(BaseHeap);
 
     /*
-     * Disable locking, enable custom flags, and write the
+     * Enable custom flags, and write the
      * movable flag (deprecated)
      */
-    Flags |= HEAP_NO_SERIALIZE |
-             HEAP_SETTABLE_USER_VALUE |
+    Flags |= HEAP_SETTABLE_USER_VALUE |
              BASE_HEAP_FLAG_MOVABLE;
 
     /* Allocate the handle */
@@ -1711,9 +1708,8 @@ LocalReAlloc(HLOCAL hMem,
     /* If this wasn't a movable heap, then we MUST re-alloc in place */
     if (!(uFlags & LMEM_MOVEABLE)) Flags |= HEAP_REALLOC_IN_PLACE_ONLY;
 
-    /* Lock the heap and disable built-in locking in the RTL Heap functions */
+    /* Lock the heap */
     RtlLockHeap(BaseHeap);
-    Flags |= HEAP_NO_SERIALIZE;
 
     /* Check if this is a simple handle-based block */
     if (((ULONG_PTR)hMem & BASE_HEAP_IS_HANDLE_ENTRY))
@@ -1834,7 +1830,7 @@ LocalReAlloc(HLOCAL hMem,
         /* Otherwise, this is a simple RTL Managed Heap, so just call it */
         BaseProbeHeapPointer(hMem);
         hMem = RtlReAllocateHeap(BaseHeap,
-                                 Flags | HEAP_NO_SERIALIZE,
+                                 Flags,
                                  hMem,
                                  dwBytes);
         if (!hMem)

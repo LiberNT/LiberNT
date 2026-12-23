@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <pepfx.h>
 #include <debug.h>
 
 struct _ROS_PO_FX_HANDLE;
@@ -45,6 +46,35 @@ typedef struct _ROS_PO_FX_RELATION
     PVOID RelationContext;
 } ROS_PO_FX_RELATION, *PROS_PO_FX_RELATION;
 
+typedef struct _ROS_PO_FX_DEVICE_RELATION
+{
+    LIST_ENTRY ListEntry;
+    PDEVICE_OBJECT RelatedPdo;
+    GUID ComponentId;
+    ULONG RelationType;
+} ROS_PO_FX_DEVICE_RELATION, *PROS_PO_FX_DEVICE_RELATION;
+
+/* Observed on Windows 11 ARM64: the components start at 0x50, after a 64-bit flags word that 10240's ntosp.h lacks */
+typedef struct _ROS_PO_FX_PRIMARY_DEVICE
+{
+    ULONG Version;
+    ULONG ComponentCount;
+    ULONGLONG Flags;
+    PPO_FX_COMPONENT_ACTIVE_CONDITION_CALLBACK ComponentActiveConditionCallback;
+    PPO_FX_COMPONENT_IDLE_CONDITION_CALLBACK ComponentIdleConditionCallback;
+    PPO_FX_COMPONENT_IDLE_STATE_CALLBACK ComponentIdleStateCallback;
+    PPO_FX_DEVICE_POWER_REQUIRED_CALLBACK DevicePowerRequiredCallback;
+    PPO_FX_DEVICE_POWER_NOT_REQUIRED_CALLBACK DevicePowerNotRequiredCallback;
+    PPO_FX_POWER_CONTROL_CALLBACK PowerControlCallback;
+    PVOID ComponentCriticalTransitionCallback;
+    PVOID DeviceContext;
+    PO_FX_COMPONENT_V1 Components[ANYSIZE_ARRAY];
+} ROS_PO_FX_PRIMARY_DEVICE, *PROS_PO_FX_PRIMARY_DEVICE;
+
+#ifdef _WIN64
+C_ASSERT(FIELD_OFFSET(ROS_PO_FX_PRIMARY_DEVICE, Components) == 0x50);
+#endif
+
 typedef struct _ROS_PO_FX_HANDLE
 {
     ULONG Signature;
@@ -60,6 +90,7 @@ typedef struct _ROS_PO_FX_HANDLE
     PPO_FX_DEVICE_V3 Device;
     KSPIN_LOCK RelationLock;
     LIST_ENTRY RelationList;
+    LIST_ENTRY DeviceRelationList;
     ULONGLONG IdleTimeout;
     ULONG ComponentCount;
     KSPIN_LOCK StateLock;
@@ -81,6 +112,7 @@ typedef struct _ROS_PO_FX_HANDLE
 
 #define ROS_PO_FX_SIGNATURE 'xoFP'
 #define ROS_PO_FX_RELATION_TAG 'roFP'
+#define ROS_PO_FX_DEVICE_RELATION_TAG 'MXFP'
 #define ROS_PO_FX_PERF_TAG 'poFP'
 #define ROS_PO_FX_HANDLE(Handle) ((PROS_PO_FX_HANDLE)(Handle))
 #define ROS_PO_FX_IDLE_STATE_DELAY (500 * 10000ULL)
@@ -519,6 +551,8 @@ PoFxRegisterDevice(
     *Handle = NULL;
     if ((Pdo == NULL) || (Device == NULL))
         return STATUS_INVALID_PARAMETER;
+    if (IopGetDeviceNode(Pdo) == NULL)
+        return STATUS_INVALID_PARAMETER;
 
     Status = PopFxCaptureDevice(Device, &Source);
     if (!NT_SUCCESS(Status))
@@ -630,6 +664,7 @@ PoFxRegisterDevice(
     KeInitializeEvent(&NewHandle->UnregisterReady, NotificationEvent, FALSE);
     KeInitializeSpinLock(&NewHandle->RelationLock);
     InitializeListHead(&NewHandle->RelationList);
+    InitializeListHead(&NewHandle->DeviceRelationList);
     KeInitializeTimer(&NewHandle->IdleTimer);
     KeInitializeDpc(&NewHandle->IdleDpc, PopFxIdleTimerDpc, NewHandle);
     ExInitializeWorkItem(&NewHandle->IdleWorkItem, PopFxIdleWorker, NewHandle);
@@ -691,6 +726,22 @@ PoFxUnregisterDevice(
             Relation = CONTAINING_RECORD(Entry, ROS_PO_FX_RELATION, ListEntry);
             ObDereferenceObject(Relation->RelatedDevice);
             ExFreePoolWithTag(Relation, ROS_PO_FX_RELATION_TAG);
+        }
+        for (;;)
+        {
+            PROS_PO_FX_DEVICE_RELATION DeviceRelation;
+
+            KeAcquireSpinLock(&FxHandle->RelationLock, &OldIrql);
+            if (IsListEmpty(&FxHandle->DeviceRelationList))
+            {
+                KeReleaseSpinLock(&FxHandle->RelationLock, OldIrql);
+                break;
+            }
+            Entry = RemoveHeadList(&FxHandle->DeviceRelationList);
+            KeReleaseSpinLock(&FxHandle->RelationLock, OldIrql);
+            DeviceRelation = CONTAINING_RECORD(Entry, ROS_PO_FX_DEVICE_RELATION, ListEntry);
+            ObDereferenceObject(DeviceRelation->RelatedPdo);
+            ExFreePoolWithTag(DeviceRelation, ROS_PO_FX_DEVICE_RELATION_TAG);
         }
         for (Component = 0; Component != FxHandle->ComponentCount; Component++)
         {
@@ -1254,6 +1305,23 @@ Exit:
     return Status;
 }
 
+static
+VOID
+PopFxCheckPerfStateRequest(
+    _In_ POHANDLE Handle,
+    _In_ PROS_PO_FX_HANDLE FxHandle,
+    _In_ ULONG Flags,
+    _In_ ULONG Component)
+{
+    if (((Flags & PO_FX_FLAG_BLOCKING) && KeGetCurrentIrql() >= DISPATCH_LEVEL) ||
+        (Flags & (PO_FX_FLAG_BLOCKING | PO_FX_FLAG_ASYNC_ONLY)) == (PO_FX_FLAG_BLOCKING | PO_FX_FLAG_ASYNC_ONLY))
+    {
+        KeBugCheckEx(INTERNAL_POWER_ERROR, 0x614, (ULONG_PTR)Handle, Component, 1);
+    }
+    if (Component >= FxHandle->ComponentCount)
+        KeBugCheckEx(INTERNAL_POWER_ERROR, 0x614, (ULONG_PTR)Handle, Component, 2);
+}
+
 VOID
 NTAPI
 PoFxIssueComponentPerfStateChange(
@@ -1270,6 +1338,7 @@ PoFxIssueComponentPerfStateChange(
 
     if (FxHandle == NULL)
         return;
+    PopFxCheckPerfStateRequest(Handle, FxHandle, Flags, Component);
 
     KeAcquireSpinLock(&FxHandle->StateLock, &OldIrql);
     if ((Component < FxHandle->ComponentCount) && !FxHandle->Unregistering)
@@ -1381,4 +1450,417 @@ PoFxPowerOnCrashdumpDevice(
         return STATUS_INVALID_PARAMETER;
 
     return STATUS_UNSUCCESSFUL;
+}
+
+VOID
+NTAPI
+PoFxIssueComponentPerfStateChangeMultiple(
+    _In_ POHANDLE Handle,
+    _In_ ULONG Flags,
+    _In_ ULONG Component,
+    _In_ ULONG PerfChangesCount,
+    _In_ PO_FX_PERF_STATE_CHANGE PerfChanges[],
+    _In_ PVOID Context)
+{
+    PROS_PO_FX_HANDLE FxHandle = PopFxReferenceHandle(Handle);
+    PROS_PO_FX_PERF Perf = NULL;
+    BOOLEAN Succeeded = TRUE;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    if (FxHandle == NULL)
+        return;
+    PopFxCheckPerfStateRequest(Handle, FxHandle, Flags, Component);
+
+    KeAcquireSpinLock(&FxHandle->StateLock, &OldIrql);
+    if ((Component < FxHandle->ComponentCount) && !FxHandle->Unregistering)
+        Perf = FxHandle->ComponentState[Component].Perf;
+    if ((Perf == NULL) || (PerfChanges == NULL) || (PerfChangesCount == 0) || Perf->ChangePending)
+    {
+        ASSERT((Perf == NULL) || !Perf->ChangePending);
+        KeReleaseSpinLock(&FxHandle->StateLock, OldIrql);
+        ExReleaseRundownProtection(&FxHandle->Rundown);
+        return;
+    }
+
+    for (Index = 0; Index < PerfChangesCount && Succeeded; Index++)
+    {
+        PPO_FX_PERF_STATE_CHANGE Change = &PerfChanges[Index];
+        PPO_FX_COMPONENT_PERF_SET Set;
+
+        if (Change->Set >= Perf->Info->PerfStateSetsCount)
+        {
+            Succeeded = FALSE;
+            break;
+        }
+        Set = &Perf->Info->PerfStateSets[Change->Set];
+        if (Set->Type == PoFxPerfStateTypeDiscrete)
+            Succeeded = Change->StateIndex < Set->Discrete.Count;
+        else
+            Succeeded = (Change->StateValue >= Set->Range.Minimum) && (Change->StateValue <= Set->Range.Maximum);
+    }
+
+    if (Succeeded)
+    {
+        for (Index = 0; Index < PerfChangesCount; Index++)
+        {
+            PPO_FX_PERF_STATE_CHANGE Change = &PerfChanges[Index];
+            PPO_FX_COMPONENT_PERF_SET Set = &Perf->Info->PerfStateSets[Change->Set];
+
+            Perf->Current[Change->Set] = (Set->Type == PoFxPerfStateTypeDiscrete) ? Change->StateIndex : Change->StateValue;
+        }
+    }
+
+    Perf->ChangePending = TRUE;
+    Perf->Succeeded = Succeeded;
+    Perf->RequestContext = Context;
+    KeReleaseSpinLock(&FxHandle->StateLock, OldIrql);
+
+    if (Flags & PO_FX_FLAG_ASYNC_ONLY)
+    {
+        ExQueueWorkItem(&Perf->WorkItem, DelayedWorkQueue);
+        return;
+    }
+
+    PopFxCompletePerfChange(FxHandle, Perf);
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+}
+
+VOID
+NTAPI
+PoFxSetComponentWake(
+    _In_ POHANDLE Handle,
+    _In_ ULONG Component,
+    _In_ BOOLEAN WakeHint)
+{
+    PROS_PO_FX_HANDLE FxHandle = PopFxReferenceHandle(Handle);
+
+    UNREFERENCED_PARAMETER(WakeHint);
+
+    if (FxHandle == NULL)
+        return;
+    ASSERT(Component < FxHandle->ComponentCount);
+    /* TODO: the hint does not change which idle state is picked for the component */
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+}
+
+VOID
+NTAPI
+PoFxNotifySurprisePowerOn(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    ASSERT(Pdo != NULL);
+    UNREFERENCED_PARAMETER(Pdo);
+    /* TODO: a device that powered on by itself does not move its components out of their idle states */
+}
+
+NTSTATUS
+NTAPI
+PoFxRegisterCoreDevice(
+    _In_ PCUNICODE_STRING Id,
+    _In_ PPO_FX_CORE_DEVICE Device,
+    _Out_ POHANDLE *Handle)
+{
+    PAGED_CODE();
+
+    if (Handle == NULL)
+        return STATUS_INVALID_PARAMETER;
+    *Handle = NULL;
+    if (Id == NULL || Device == NULL || Device->Version != PO_FX_VERSION_V1 ||
+        Device->ComponentCriticalTransitionCallback == NULL)
+        return STATUS_INVALID_PARAMETER;
+    /* FIXME: the power framework does not manage core system devices */
+    return STATUS_NOT_SUPPORTED;
+}
+
+VOID
+NTAPI
+PoFxRegisterDripsWatchdogCallback(
+    _In_ POHANDLE Handle,
+    _In_ PPO_FX_DRIPS_WATCHDOG_CALLBACK Callback,
+    _In_ BOOLEAN IncludeChildDevices,
+    _In_opt_ PDRIVER_OBJECT MatchingDriverObject)
+{
+    PROS_PO_FX_HANDLE FxHandle = PopFxReferenceHandle(Handle);
+
+    UNREFERENCED_PARAMETER(Callback);
+    UNREFERENCED_PARAMETER(IncludeChildDevices);
+    UNREFERENCED_PARAMETER(MatchingDriverObject);
+
+    if (FxHandle == NULL)
+        return;
+    /* TODO: the system never enters the deepest runtime idle platform state, so the watchdog never fires */
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+}
+
+NTSTATUS
+NTAPI
+PoFxSetTargetDripsDevicePowerState(
+    _In_ POHANDLE Handle,
+    _In_ DEVICE_POWER_STATE TargetState)
+{
+    PROS_PO_FX_HANDLE FxHandle;
+
+    if (TargetState < PowerDeviceD0 || TargetState > PowerDeviceD3)
+        return STATUS_INVALID_PARAMETER;
+    FxHandle = PopFxReferenceHandle(Handle);
+    if (FxHandle == NULL)
+        return STATUS_INVALID_HANDLE;
+    /* TODO: the target only matters when the platform enters its deepest idle state, which it never does */
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+    return STATUS_SUCCESS;
+}
+
+static
+PROS_PO_FX_HANDLE
+PopFxReferenceHandleOfPdo(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    PROS_PO_FX_HANDLE Found = NULL;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&PopFxHandleListLock, &OldIrql);
+    for (Entry = PopFxHandleList.Flink; Entry != &PopFxHandleList; Entry = Entry->Flink)
+    {
+        PROS_PO_FX_HANDLE FxHandle = CONTAINING_RECORD(Entry, ROS_PO_FX_HANDLE, ListEntry);
+
+        if (FxHandle->Pdo == Pdo && ExAcquireRundownProtection(&FxHandle->Rundown))
+        {
+            Found = FxHandle;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&PopFxHandleListLock, OldIrql);
+    return Found;
+}
+
+static
+BOOLEAN
+PopFxHasComponentId(
+    _In_ PROS_PO_FX_HANDLE FxHandle,
+    _In_ LPCGUID ComponentId)
+{
+    ULONG Component;
+
+    for (Component = 0; Component != FxHandle->ComponentCount; Component++)
+    {
+        if (RtlEqualMemory(&FxHandle->Device->Components[Component].Id, ComponentId, sizeof(GUID)))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+NTSTATUS
+NTAPI
+PoFxAddDeviceRelation(
+    _In_ POHANDLE Handle,
+    _In_ PDEVICE_OBJECT RelatedPdo,
+    _In_ LPCGUID ComponentId,
+    _In_ ULONG RelationType)
+{
+    PROS_PO_FX_HANDLE FxHandle;
+    PROS_PO_FX_HANDLE Related;
+    PROS_PO_FX_DEVICE_RELATION Relation;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    if (Handle == NULL)
+        return STATUS_INVALID_PARAMETER_1;
+    if (RelatedPdo == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+
+    Related = PopFxReferenceHandleOfPdo(RelatedPdo);
+    if (Related == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+
+    FxHandle = PopFxReferenceHandle(Handle);
+    if (FxHandle == NULL)
+    {
+        ExReleaseRundownProtection(&Related->Rundown);
+        return STATUS_INVALID_PARAMETER_1;
+    }
+
+    if (Related == FxHandle)
+    {
+        Status = STATUS_INVALID_PARAMETER_2;
+    }
+    else if (!PopFxHasComponentId(Related, ComponentId))
+    {
+        Status = STATUS_INVALID_PARAMETER_3;
+    }
+    else if (RelationType < 2 || RelationType > 4)
+    {
+        Status = STATUS_INVALID_PARAMETER_4;
+    }
+    else
+    {
+        Relation = ExAllocatePoolZero(NonPagedPool, sizeof(*Relation), ROS_PO_FX_DEVICE_RELATION_TAG);
+        if (Relation == NULL)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
+        else
+        {
+            Relation->RelatedPdo = RelatedPdo;
+            Relation->ComponentId = *ComponentId;
+            Relation->RelationType = RelationType;
+            ObReferenceObject(RelatedPdo);
+
+            /* TODO: the relation is recorded; idle transitions do not order the two devices by it */
+            KeAcquireSpinLock(&FxHandle->RelationLock, &OldIrql);
+            InsertTailList(&FxHandle->DeviceRelationList, &Relation->ListEntry);
+            KeReleaseSpinLock(&FxHandle->RelationLock, OldIrql);
+            Status = STATUS_SUCCESS;
+        }
+    }
+
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+    ExReleaseRundownProtection(&Related->Rundown);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+PoFxRemoveDeviceRelation(
+    _In_ POHANDLE Handle,
+    _In_ PDEVICE_OBJECT RelatedPdo,
+    _In_ LPCGUID ComponentId)
+{
+    PROS_PO_FX_HANDLE FxHandle;
+    PROS_PO_FX_HANDLE Related;
+    PROS_PO_FX_DEVICE_RELATION Relation = NULL;
+    PLIST_ENTRY Entry;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    if (Handle == NULL)
+        return STATUS_INVALID_PARAMETER_1;
+    if (RelatedPdo == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+
+    Related = PopFxReferenceHandleOfPdo(RelatedPdo);
+    if (Related == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+
+    FxHandle = PopFxReferenceHandle(Handle);
+    if (FxHandle == NULL)
+    {
+        ExReleaseRundownProtection(&Related->Rundown);
+        return STATUS_INVALID_PARAMETER_1;
+    }
+
+    if (!PopFxHasComponentId(Related, ComponentId))
+    {
+        Status = STATUS_INVALID_PARAMETER_3;
+    }
+    else
+    {
+        Status = STATUS_INVALID_PARAMETER;
+
+        KeAcquireSpinLock(&FxHandle->RelationLock, &OldIrql);
+        for (Entry = FxHandle->DeviceRelationList.Flink; Entry != &FxHandle->DeviceRelationList; Entry = Entry->Flink)
+        {
+            Relation = CONTAINING_RECORD(Entry, ROS_PO_FX_DEVICE_RELATION, ListEntry);
+            if (Relation->RelatedPdo == RelatedPdo && RtlEqualMemory(&Relation->ComponentId, ComponentId, sizeof(GUID)))
+            {
+                RemoveEntryList(Entry);
+                Status = STATUS_SUCCESS;
+                break;
+            }
+        }
+        KeReleaseSpinLock(&FxHandle->RelationLock, OldIrql);
+
+        if (NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(Relation->RelatedPdo);
+            ExFreePoolWithTag(Relation, ROS_PO_FX_DEVICE_RELATION_TAG);
+        }
+    }
+
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+    ExReleaseRundownProtection(&Related->Rundown);
+    return Status;
+}
+
+static
+NTSTATUS
+PopFxRegisterV1Copy(
+    _In_ PDEVICE_OBJECT Pdo,
+    _In_ ULONG ComponentCount,
+    _In_reads_(ComponentCount) PPO_FX_COMPONENT_V1 Components,
+    _In_ PROS_PO_FX_PRIMARY_DEVICE Callbacks,
+    _Out_ POHANDLE *Handle)
+{
+    PPO_FX_DEVICE_V1 Device;
+    SIZE_T Size;
+    NTSTATUS Status;
+
+    Size = FIELD_OFFSET(PO_FX_DEVICE_V1, Components) + (SIZE_T)ComponentCount * sizeof(PO_FX_COMPONENT_V1);
+    Device = ExAllocatePoolZero(NonPagedPool, Size, ROS_PO_FX_DEVICE_RELATION_TAG);
+    if (Device == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Device->Version = PO_FX_VERSION_V1;
+    Device->ComponentCount = ComponentCount;
+    Device->ComponentActiveConditionCallback = Callbacks->ComponentActiveConditionCallback;
+    Device->ComponentIdleConditionCallback = Callbacks->ComponentIdleConditionCallback;
+    Device->ComponentIdleStateCallback = Callbacks->ComponentIdleStateCallback;
+    Device->DevicePowerRequiredCallback = Callbacks->DevicePowerRequiredCallback;
+    Device->DevicePowerNotRequiredCallback = Callbacks->DevicePowerNotRequiredCallback;
+    Device->PowerControlCallback = Callbacks->PowerControlCallback;
+    Device->DeviceContext = Callbacks->DeviceContext;
+    RtlCopyMemory(Device->Components, Components, (SIZE_T)ComponentCount * sizeof(PO_FX_COMPONENT_V1));
+
+    Status = PoFxRegisterDevice(Pdo, (PPO_FX_DEVICE)Device, Handle);
+    ExFreePoolWithTag(Device, ROS_PO_FX_DEVICE_RELATION_TAG);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+PoFxRegisterPrimaryDevice(
+    _In_ PDEVICE_OBJECT Pdo,
+    _In_ PVOID Device,
+    _Out_ POHANDLE *Handle)
+{
+    PROS_PO_FX_PRIMARY_DEVICE Primary = Device;
+
+    PAGED_CODE();
+
+    if (Pdo == NULL || Primary == NULL || Primary->Version != PO_FX_VERSION_V1)
+        return STATUS_INVALID_PARAMETER;
+
+    /* TODO: a primary device's critical transition callback is never called */
+    return PopFxRegisterV1Copy(Pdo, Primary->ComponentCount, Primary->Components, Primary, Handle);
+}
+
+NTSTATUS
+NTAPI
+PoFxEnableDStateReporting(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Out_ POHANDLE *Handle)
+{
+    PO_FX_COMPONENT_IDLE_STATE IdleState;
+    ROS_PO_FX_PRIMARY_DEVICE Callbacks;
+    PO_FX_COMPONENT_V1 Component;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (DeviceObject == NULL || Handle == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    RtlZeroMemory(&IdleState, sizeof(IdleState));
+    RtlZeroMemory(&Callbacks, sizeof(Callbacks));
+    RtlZeroMemory(&Component, sizeof(Component));
+    Component.IdleStateCount = 1;
+    Component.IdleStates = &IdleState;
+
+    /* TODO: the device is registered with one always-on component; its D-states are not reported to a platform extension */
+    Status = PopFxRegisterV1Copy(DeviceObject, 1, &Component, &Callbacks, Handle);
+    if (NT_SUCCESS(Status))
+        PoFxStartDevicePowerManagement(*Handle);
+
+    return Status;
 }

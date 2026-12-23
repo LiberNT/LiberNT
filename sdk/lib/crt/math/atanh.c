@@ -12,23 +12,22 @@ double __cdecl atanh(double x)
 	u.i &= (uint64_t)-1/2;
 	y = u.f;
 
+	if (u.i > 0x7ff0000000000000ULL)
+		return x;
 	if (y > 1)
 	{
 		errno = EDOM;
-		return NAN;
+		return fabs((x-x)/0.0);
 	}
 	if (y == 1)
 	{
 		errno = ERANGE;
-		return s ? -INFINITY : INFINITY;
+		return x/0.0;
 	}
 
 	if (e < 0x3ff - 1) {
 		if (e < 0x3ff - 32) {
 			fp_barrier(y + 0x1p120f);
-			/* handle underflow */
-			if (e == 0)
-				FORCE_EVAL((float)y);
 		} else {
 			/* |x| < 0.5, up to 1.7ulp error */
 			y = 0.5*log1p(2*y + 2*y*y/(1-y));

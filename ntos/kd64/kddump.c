@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include <internal/kdlink.h>
 #include <internal/dump.h>
+#include <ioevent.h>
 #include <ntdddisk.h>
 #include <ntddstor.h>
 #define NDEBUG
@@ -210,12 +211,14 @@ static VOID KdpDisplayCrashDumpProgress(_In_ ULONG Percent)
 #define KDP_DUMP_BREAKIN_POLL_PAGES 256
 
 /* A host that asks for the debugger while the dump is written gets it then; the dump resumes when it continues */
-static VOID KdpPollBreakInDuringDump(_In_ ULONG64 PagesWritten)
+static VOID KdpPollBreakInDuringDump(_In_ ULONG64 PagesBefore, _In_ ULONG64 PagesWritten)
 {
+    ASSERT(PagesBefore < PagesWritten);
 #ifndef _WINKD_
-    if (((PagesWritten % KDP_DUMP_BREAKIN_POLL_PAGES) == 0) && !KdpExternalDebugger() && KdBugCheckBreakInPending())
+    if (((PagesBefore / KDP_DUMP_BREAKIN_POLL_PAGES) != (PagesWritten / KDP_DUMP_BREAKIN_POLL_PAGES)) && !KdpExternalDebugger() && KdBugCheckBreakInPending())
         DbgBreakPointWithStatus(DBG_STATUS_BUGCHECK_FIRST);
 #else
+    UNREFERENCED_PARAMETER(PagesBefore);
     UNREFERENCED_PARAMETER(PagesWritten);
 #endif
 }
@@ -421,6 +424,23 @@ static NTSTATUS KdpWriteDumpFileChunk(_In_ HANDLE FileHandle, _In_ HANDLE EventH
     FileOffset->QuadPart += Length;
     return STATUS_SUCCESS;
 }
+
+/* Direct I/O would lock the frames behind its buffer, which a mapping of arbitrary RAM must not hand out. */
+static NTSTATUS KdpWritePhysicalPages(_In_ HANDLE FileHandle, _In_ HANDLE EventHandle, _In_ PHYSICAL_ADDRESS PhysicalAddress, _In_ ULONG Length, _Out_writes_bytes_(Length) PVOID Buffer, _Inout_ PLARGE_INTEGER FileOffset)
+{
+    MM_COPY_ADDRESS Source;
+    SIZE_T Copied = 0;
+    NTSTATUS Status;
+
+    ASSERT(Buffer != NULL);
+    ASSERT(Length != 0);
+    Source.PhysicalAddress = PhysicalAddress;
+    Status = MmCopyMemory(Buffer, Source, Length, MM_COPY_MEMORY_PHYSICAL, &Copied);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Copied == Length);
+    return KdpWriteDumpFileChunk(FileHandle, EventHandle, Buffer, Length, FileOffset);
+}
 #endif
 
 static VOID KdpQueryCrashControlPolicy(_Out_ PULONG DumpType, _Out_ PBOOLEAN IncludeUserPages)
@@ -432,16 +452,16 @@ static VOID KdpQueryCrashControlPolicy(_Out_ PULONG DumpType, _Out_ PBOOLEAN Inc
     ULONG DefaultFilter = 0;
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"CrashDumpEnabled";
     QueryTable[0].EntryContext = &CrashDumpEnabled;
-    QueryTable[0].DefaultType = REG_DWORD;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[0].DefaultData = &DefaultEnabled;
     QueryTable[0].DefaultLength = sizeof(DefaultEnabled);
-    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[1].Name = L"FilterPages";
     QueryTable[1].EntryContext = &FilterPages;
-    QueryTable[1].DefaultType = REG_DWORD;
+    QueryTable[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[1].DefaultData = &DefaultFilter;
     QueryTable[1].DefaultLength = sizeof(DefaultFilter);
 
@@ -467,9 +487,16 @@ static VOID KdpQueryCrashControlPolicy(_Out_ PULONG DumpType, _Out_ PBOOLEAN Inc
     }
 }
 
+static EX_PUSH_LOCK KdpBootDumpLock;
+static UNICODE_STRING KdpBootDumpDevice;
+static PVOID KdpBootDumpWatch;
+static BOOLEAN KdpBootDumpArmed;
+static BOOLEAN KdpBootDumpHeld;
+
 static VOID KdpCleanupCrashDumpTarget(VOID)
 {
     KdpCrashDumpState.Initialized = FALSE;
+    KdpBootDumpArmed = FALSE;
     if (KdpCrashDumpState.RetrievalPointers != NULL)
         ExFreePoolWithTag(KdpCrashDumpState.RetrievalPointers, TAG_CRASH_DUMP);
     if (KdpCrashDumpState.IoEventHandle != NULL)
@@ -784,7 +811,7 @@ Failure:
     return FALSE;
 }
 
-BOOLEAN NTAPI KdpReleaseCrashDumpFile(VOID)
+static BOOLEAN KdpReleaseCrashDumpFileLocked(VOID)
 {
     PAGED_CODE();
 
@@ -795,6 +822,21 @@ BOOLEAN NTAPI KdpReleaseCrashDumpFile(VOID)
     KdpCrashDumpInitializationStage = "replacing the paging file";
     KdpCrashDumpInitializationStatus = STATUS_DEVICE_NOT_READY;
     return TRUE;
+}
+
+BOOLEAN NTAPI KdpReleaseCrashDumpFile(VOID)
+{
+    BOOLEAN Released;
+
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&KdpBootDumpLock);
+    KdpBootDumpHeld = FALSE;
+    Released = KdpReleaseCrashDumpFileLocked();
+    ExReleasePushLockExclusive(&KdpBootDumpLock);
+    KeLeaveCriticalRegion();
+    return Released;
 }
 
 static NTSTATUS KdpSizeBootDumpFile(_In_ HANDLE FileHandle)
@@ -839,7 +881,7 @@ static NTSTATUS KdpSizeBootDumpFile(_In_ HANDLE FileHandle)
     return STATUS_DISK_FULL;
 }
 
-BOOLEAN NTAPI KdpInitializeBootPageFileCrashDump(_In_ PCUNICODE_STRING BootDeviceName)
+static BOOLEAN KdpArmBootDump(_In_ PCUNICODE_STRING BootDeviceName)
 {
     static const UNICODE_STRING PageFileName = RTL_CONSTANT_STRING(L"\\pagefile.sys");
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -938,6 +980,65 @@ Failure:
     if (FilePath.Buffer != NULL)
         ExFreePoolWithTag(FilePath.Buffer, TAG_CRASH_DUMP);
     return FALSE;
+}
+
+/* The dump file is the kernel's own handle on the boot volume; the startup check needs that volume to itself. */
+static NTSTATUS NTAPI KdpBootDumpVolumeChange(_In_ PVOID NotificationStructure, _Inout_opt_ PVOID Context)
+{
+    PTARGET_DEVICE_CUSTOM_NOTIFICATION Notification = NotificationStructure;
+
+    UNREFERENCED_PARAMETER(Context);
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&KdpBootDumpLock);
+    if (IsEqualGUID(&Notification->Event, &GUID_IO_VOLUME_LOCK))
+    {
+        if (KdpBootDumpArmed && KdpReleaseCrashDumpFileLocked())
+            KdpBootDumpHeld = TRUE;
+    }
+    else if (KdpBootDumpHeld &&
+             (IsEqualGUID(&Notification->Event, &GUID_IO_VOLUME_UNLOCK) ||
+              IsEqualGUID(&Notification->Event, &GUID_IO_VOLUME_LOCK_FAILED)))
+    {
+        KdpBootDumpHeld = FALSE;
+        KdpBootDumpArmed = KdpArmBootDump(&KdpBootDumpDevice);
+    }
+    ASSERT(!KdpBootDumpHeld || !KdpBootDumpArmed);
+    ExReleasePushLockExclusive(&KdpBootDumpLock);
+    KeLeaveCriticalRegion();
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN NTAPI KdpInitializeBootPageFileCrashDump(_In_ PCUNICODE_STRING BootDeviceName)
+{
+    BOOLEAN Armed;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KdpBootDumpWatch == NULL);
+    ASSERT(KdpBootDumpDevice.Buffer == NULL);
+
+    if (KdpCrashDumpState.Initialized)
+        return TRUE;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&KdpBootDumpLock);
+    Armed = KdpArmBootDump(BootDeviceName);
+    if (Armed)
+    {
+        ASSERT(KdpCrashDumpState.FileObject != NULL);
+        Status = RtlDuplicateUnicodeString(0, BootDeviceName, &KdpBootDumpDevice);
+        if (NT_SUCCESS(Status))
+            Status = IoRegisterPlugPlayNotification(EventCategoryTargetDeviceChange, 0, KdpCrashDumpState.FileObject, IopRootDriverObject,
+                                                    KdpBootDumpVolumeChange, NULL, &KdpBootDumpWatch);
+        KdpBootDumpArmed = NT_SUCCESS(Status);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("KD: The crash dump file keeps the boot volume open when it is locked (0x%08lx)\n", Status);
+    }
+    ExReleasePushLockExclusive(&KdpBootDumpLock);
+    KeLeaveCriticalRegion();
+    return Armed;
 }
 
 static NTSTATUS KdpBuildCrashLogPath(_Out_writes_bytes_(PathSize) PWCHAR Path, _In_ SIZE_T PathSize)
@@ -1256,10 +1357,10 @@ BOOLEAN NTAPI KdpInitializeDedicatedCrashDump(_In_ PFILE_OBJECT BootFileObject)
     }
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"DedicatedDumpPartitionType";
     QueryTable[0].EntryContext = &PartitionType;
-    QueryTable[0].DefaultType = REG_DWORD;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[0].DefaultData = &DefaultPartitionType;
     QueryTable[0].DefaultLength = sizeof(DefaultPartitionType);
     RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, L"CrashControl", QueryTable, NULL, NULL);
@@ -1557,6 +1658,7 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
     ULONG RunIndex;
     ULONG Length;
     ULONG Step = 1;
+    ULONG TransferPages;
     ULONG ProgressIndex;
     ULONG64 ProgressPages[KDP_DUMP_DATA_PROGRESS_STEPS];
     ULONG64 PagesWritten = 0;
@@ -1684,6 +1786,8 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
     if (!NT_SUCCESS(Status))
         goto Exit;
 
+    TransferPages = max(KdpCrashDumpState.Storage.MaximumTransferLength >> PAGE_SHIFT, 1UL);
+
     /* Precompute the 5%-through-95% page thresholds before writing pages. */
     for (ProgressIndex = 0; ProgressIndex < RTL_NUMBER_OF(ProgressPages); ProgressIndex++)
         ProgressPages[ProgressIndex] = (TotalPages * (ProgressIndex + 1) + KDP_DUMP_DATA_PROGRESS_STEPS - 1) / KDP_DUMP_DATA_PROGRESS_STEPS;
@@ -1691,19 +1795,24 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
     if (KdpCrashDumpState.DumpType != DUMP_TYPE_FULL)
     {
         ULONG Bit;
+        ULONG Run;
 
-        for (Bit = 0; Bit < KdpCrashDumpState.PageBitmap.SizeOfBitMap; Bit++)
+        for (Bit = 0; Bit < KdpCrashDumpState.PageBitmap.SizeOfBitMap; Bit += Run)
         {
+            Run = 1;
             if (!RtlCheckBit(&KdpCrashDumpState.PageBitmap, Bit))
                 continue;
+            while ((Run < TransferPages) && (Run < KdpCrashDumpState.PageBitmap.SizeOfBitMap - Bit) && RtlCheckBit(&KdpCrashDumpState.PageBitmap, Bit + Run))
+                Run++;
+            ASSERT(Run <= TransferPages);
 
             PhysicalAddress.QuadPart = (ULONG64)Bit << PAGE_SHIFT;
-            Status = KdpWriteStoragePhysical(PhysicalAddress, PAGE_SIZE, &FileOffset);
+            Status = KdpWriteStoragePhysical(PhysicalAddress, Run << PAGE_SHIFT, &FileOffset);
             if (!NT_SUCCESS(Status))
                 goto Exit;
 
-            PagesWritten++;
-            KdpPollBreakInDuringDump(PagesWritten);
+            PagesWritten += Run;
+            KdpPollBreakInDuringDump(PagesWritten - Run, PagesWritten);
             while ((Step <= KDP_DUMP_DATA_PROGRESS_STEPS) && (PagesWritten >= ProgressPages[Step - 1]))
             {
                 ULONG Percent = Step * (100 / KDP_DUMP_PROGRESS_STEPS);
@@ -1721,7 +1830,9 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
 
         while (Remaining)
         {
-            Length = (ULONG)min(Remaining, PAGE_SIZE);
+            Length = (ULONG)min(Remaining, (ULONG64)TransferPages << PAGE_SHIFT);
+            ASSERT(Length != 0);
+            ASSERT((Length % PAGE_SIZE) == 0);
             Status = KdpWriteStoragePhysical(PhysicalAddress, Length, &FileOffset);
             if (!NT_SUCCESS(Status))
                 goto Exit;
@@ -1729,7 +1840,7 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
             PhysicalAddress.QuadPart += Length;
             Remaining -= Length;
             PagesWritten += Length >> PAGE_SHIFT;
-            KdpPollBreakInDuringDump(PagesWritten);
+            KdpPollBreakInDuringDump(PagesWritten - (Length >> PAGE_SHIFT), PagesWritten);
             while ((Step <= KDP_DUMP_DATA_PROGRESS_STEPS) && (PagesWritten >= ProgressPages[Step - 1]))
             {
                 ULONG Percent = Step * (100 / KDP_DUMP_PROGRESS_STEPS);
@@ -1885,7 +1996,7 @@ NTSTATUS NTAPI KdpWriteLiveKernelDump(_In_ PSYSDBG_LIVEDUMP_CONTROL Control, _In
     HANDLE IoEventHandle = NULL;
     LARGE_INTEGER FileOffset;
     PHYSICAL_ADDRESS PhysicalAddress;
-    PVOID MappedAddress;
+    PVOID WriteBuffer = NULL;
     ULONG HeaderSize;
     ULONG SummarySize;
     ULONG BitmapBits;
@@ -1984,7 +2095,8 @@ NTSTATUS NTAPI KdpWriteLiveKernelDump(_In_ PSYSDBG_LIVEDUMP_CONTROL Control, _In
     SummarySize = ALIGN_UP_BY(FIELD_OFFSET(SUMMARY_DUMP64, Buffer) + BitmapBytes, PAGE_SIZE);
     Operation = "allocating the summary dump header";
     Summary = ExAllocatePoolWithTag(NonPagedPool, SummarySize, TAG_LIVE_DUMP);
-    if (!Summary)
+    WriteBuffer = ExAllocatePoolWithTag(NonPagedPool, KDP_LIVE_DUMP_WRITE_SIZE, TAG_LIVE_DUMP);
+    if (!Summary || !WriteBuffer)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
@@ -2052,16 +2164,9 @@ NTSTATUS NTAPI KdpWriteLiveKernelDump(_In_ PSYSDBG_LIVEDUMP_CONTROL Control, _In
 
         PhysicalAddress.QuadPart = (ULONG64)Bit << PAGE_SHIFT;
         Length = BatchPages << PAGE_SHIFT;
-        MappedAddress = MmMapIoSpace(PhysicalAddress, Length, MmCached);
-        if (!MappedAddress)
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Exit;
-        }
-
+        ASSERT(Length <= KDP_LIVE_DUMP_WRITE_SIZE);
         Operation = "writing physical memory";
-        Status = KdpWriteDumpFileChunk(DumpHandle, IoEventHandle, MappedAddress, Length, &FileOffset);
-        MmUnmapIoSpace(MappedAddress, Length);
+        Status = KdpWritePhysicalPages(DumpHandle, IoEventHandle, PhysicalAddress, Length, WriteBuffer, &FileOffset);
         if (!NT_SUCCESS(Status))
             goto Exit;
 
@@ -2075,6 +2180,8 @@ Exit:
     if (!NT_SUCCESS(Status))
         DPRINT1("KD: Live dump failed while %s (0x%08lx)\n", Operation, Status);
 
+    if (WriteBuffer)
+        ExFreePoolWithTag(WriteBuffer, TAG_LIVE_DUMP);
     if (Summary)
         ExFreePoolWithTag(Summary, TAG_LIVE_DUMP);
     if (BitmapBuffer)

@@ -4,8 +4,8 @@
 
 /* Gaussian rectangle coverage; dynamic shadow pixels are evaluated on GPU. */
 static const char *const DwmGpuShadowSource =
-    "uniform vec2 uOwner, uSize, uSigma, uOpacity;\n"
-    "uniform float uScreenHeight, uOffset, uWindowAlpha, uRadius;\n"
+    "uniform vec2 uOwner, uSize, uSigma, uOpacity, uOffset;\n"
+    "uniform float uScreenHeight, uWindowAlpha, uRadius;\n"
     "float cdf(float x) {\n"
     "    float z=abs(x), t=1.0/(1.0+0.2316419*z);\n"
     "    float p=0.39894228*exp(-0.5*z*z)*t*(0.319381530+t*(-0.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))));\n"
@@ -22,8 +22,8 @@ static const char *const DwmGpuShadowSource =
     "    }\n"
     "    float wx=floor(coverage(p.x,uSize.x,uSigma.x)*256.0+0.5);\n"
     "    float tx=floor(coverage(p.x,uSize.x,uSigma.y)*256.0+0.5);\n"
-    "    float wy=floor(coverage(p.y-uOffset,uSize.y,uSigma.x)*uOpacity.x*uWindowAlpha/1000.0);\n"
-    "    float ty=floor(coverage(p.y-uOffset,uSize.y,uSigma.y)*uOpacity.y*uWindowAlpha/1000.0);\n"
+    "    float wy=floor(coverage(p.y-uOffset.x,uSize.y,uSigma.x)*uOpacity.x*uWindowAlpha/1000.0);\n"
+    "    float ty=floor(coverage(p.y-uOffset.y,uSize.y,uSigma.y)*uOpacity.y*uWindowAlpha/1000.0);\n"
     "    float wa=floor(wx*wy/256.0), ta=floor(tx*ty/256.0);\n"
     "    float a=min(wa+ta-floor(wa*ta/256.0),255.0)/256.0;\n"
     "    gl_FragColor=vec4(0.0,0.0,0.0,a);\n"

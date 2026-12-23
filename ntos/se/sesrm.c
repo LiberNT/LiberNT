@@ -20,6 +20,8 @@ typedef struct _SEP_TERMINATION_NOTIFY
 {
     LIST_ENTRY Entry;
     PSE_LOGON_SESSION_TERMINATED_ROUTINE Routine;
+    PSE_LOGON_SESSION_TERMINATED_ROUTINE_EX RoutineEx;
+    PVOID Context;
 } SEP_TERMINATION_NOTIFY, *PSEP_TERMINATION_NOTIFY;
 
 typedef struct _SEP_LSA_NOTICE
@@ -131,7 +133,10 @@ SepNotifyLogonSessionTerminated(
          Entry = Entry->Flink)
     {
         Notify = CONTAINING_RECORD(Entry, SEP_TERMINATION_NOTIFY, Entry);
-        (VOID)Notify->Routine(LogonId);
+        if (Notify->RoutineEx != NULL)
+            (VOID)Notify->RoutineEx(LogonId, PsGetHostSilo(), Notify->Context);
+        else
+            (VOID)Notify->Routine(LogonId);
     }
 
     KeReleaseGuardedMutex(&SepTerminationNotifyLock);
@@ -188,7 +193,11 @@ SepDeleteLogonSession(
 
     if (Notify) SepNotifyLogonSessionTerminated(&Ended);
 
-    if (DeviceMap != NULL) ObfDereferenceDeviceMap(DeviceMap);
+    if (DeviceMap != NULL)
+    {
+        ObpCleanupLogonDeviceMap(DeviceMap);
+        ObfDereferenceDeviceMap(DeviceMap);
+    }
 
     ExFreePoolWithTag(Session, TAG_SE);
 
@@ -685,7 +694,11 @@ SepRmDereferenceLogonSession(
     KeReleaseGuardedMutex(&SepLogonSessionLock);
 
     if (Notify) SepNotifyLogonSessionTerminated(&Ended);
-    if (DeviceMap != NULL) ObfDereferenceDeviceMap(DeviceMap);
+    if (DeviceMap != NULL)
+    {
+        ObpCleanupLogonDeviceMap(DeviceMap);
+        ObfDereferenceDeviceMap(DeviceMap);
+    }
 
     ExFreePoolWithTag(Session, TAG_SE);
 
@@ -777,6 +790,8 @@ SeRegisterLogonSessionTerminatedRoutine(
     if (Notify == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     Notify->Routine = CallbackRoutine;
+    Notify->RoutineEx = NULL;
+    Notify->Context = NULL;
 
     KeAcquireGuardedMutex(&SepTerminationNotifyLock);
     InsertTailList(&SepTerminationNotifyList, &Notify->Entry);
@@ -806,7 +821,7 @@ SeUnregisterLogonSessionTerminatedRoutine(
     {
         Notify = CONTAINING_RECORD(Entry, SEP_TERMINATION_NOTIFY, Entry);
 
-        if (Notify->Routine != CallbackRoutine) continue;
+        if (Notify->RoutineEx != NULL || Notify->Routine != CallbackRoutine) continue;
 
         RemoveEntryList(&Notify->Entry);
         Found = Notify;
@@ -859,6 +874,80 @@ SeGetLogonIdDeviceMap(
 
     KeReleaseGuardedMutex(&SepLogonSessionLock);
 
+    return Status;
+}
+
+static
+PSID
+SepCopySidToPool(
+    _In_ PSID Sid)
+{
+    ULONG Length = RtlLengthSid(Sid);
+    PSID Copy = ExAllocatePoolWithTag(PagedPool, Length, TAG_SE);
+
+    if (Copy != NULL) RtlCopyMemory(Copy, Sid, Length);
+    return Copy;
+}
+
+/* The map of the token's logon session, made for it the first time it is needed */
+NTSTATUS
+NTAPI
+SeGetTokenDeviceMap(
+    _In_ PACCESS_TOKEN Token,
+    _Out_ PDEVICE_MAP *DeviceMap)
+{
+    PTOKEN Subject = (PTOKEN)Token;
+    PSEP_LOGON_SESSION_REFERENCES Session;
+    PDEVICE_MAP Fresh = NULL;
+    PSID User, Group;
+    LUID LogonId;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *DeviceMap = NULL;
+    LogonId = Subject->AuthenticationId;
+
+    Status = SeGetLogonIdDeviceMap(&LogonId, DeviceMap);
+    if (Status != STATUS_OBJECT_NAME_NOT_FOUND) return Status;
+
+    SepAcquireTokenLockShared(Subject);
+    User = SepCopySidToPool(Subject->UserAndGroups[0].Sid);
+    Group = SepCopySidToPool(Subject->PrimaryGroup);
+    SepReleaseTokenLock(Subject);
+
+    if (User == NULL || Group == NULL)
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    else
+        Status = ObpCreateLogonDeviceMap(&LogonId, User, Group, &Fresh);
+
+    if (User != NULL) ExFreePoolWithTag(User, TAG_SE);
+    if (Group != NULL) ExFreePoolWithTag(Group, TAG_SE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    ASSERT(Fresh != NULL);
+
+    KeAcquireGuardedMutex(&SepLogonSessionLock);
+
+    Session = SepFindLogonSession(&LogonId);
+    if (Session == NULL)
+    {
+        Status = STATUS_NO_SUCH_LOGON_SESSION;
+    }
+    else if (Session->pDeviceMap == NULL)
+    {
+        Session->pDeviceMap = Fresh;
+        Fresh = NULL;
+        *DeviceMap = Session->pDeviceMap;
+    }
+    else
+    {
+        *DeviceMap = Session->pDeviceMap;
+    }
+
+    KeReleaseGuardedMutex(&SepLogonSessionLock);
+
+    if (Fresh != NULL) ObfDereferenceDeviceMap(Fresh);
     return Status;
 }
 
@@ -930,3 +1019,74 @@ SepRegQueryHelper(
 }
 
 /* EOF */
+
+NTSTATUS
+NTAPI
+SeMarkLogonSessionForTerminationNotificationEx(
+    _In_ PLUID LogonId,
+    _In_opt_ PESILO pServerSilo)
+{
+    PAGED_CODE();
+
+    if (pServerSilo != PsGetHostSilo())
+        return STATUS_INVALID_PARAMETER;
+    return SeMarkLogonSessionForTerminationNotification(LogonId);
+}
+
+NTSTATUS
+NTAPI
+SeRegisterLogonSessionTerminatedRoutineEx(
+    _In_ PSE_LOGON_SESSION_TERMINATED_ROUTINE_EX CallbackRoutine,
+    _In_ PVOID Context)
+{
+    PSEP_TERMINATION_NOTIFY Notify;
+
+    PAGED_CODE();
+
+    if (CallbackRoutine == NULL) return STATUS_INVALID_PARAMETER;
+
+    Notify = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Notify), TAG_SE);
+    if (Notify == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Notify->Routine = NULL;
+    Notify->RoutineEx = CallbackRoutine;
+    Notify->Context = Context;
+
+    KeAcquireGuardedMutex(&SepTerminationNotifyLock);
+    InsertTailList(&SepTerminationNotifyList, &Notify->Entry);
+    KeReleaseGuardedMutex(&SepTerminationNotifyLock);
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+SeUnregisterLogonSessionTerminatedRoutineEx(
+    _In_ PSE_LOGON_SESSION_TERMINATED_ROUTINE_EX CallbackRoutine,
+    _In_ PVOID Context)
+{
+    PSEP_TERMINATION_NOTIFY Found = NULL;
+    PSEP_TERMINATION_NOTIFY Notify;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    if (CallbackRoutine == NULL) return STATUS_INVALID_PARAMETER;
+
+    KeAcquireGuardedMutex(&SepTerminationNotifyLock);
+    for (Entry = SepTerminationNotifyList.Flink;
+         Entry != &SepTerminationNotifyList;
+         Entry = Entry->Flink)
+    {
+        Notify = CONTAINING_RECORD(Entry, SEP_TERMINATION_NOTIFY, Entry);
+        if (Notify->RoutineEx != CallbackRoutine || Notify->Context != Context) continue;
+        RemoveEntryList(&Notify->Entry);
+        Found = Notify;
+        break;
+    }
+    KeReleaseGuardedMutex(&SepTerminationNotifyLock);
+
+    if (Found == NULL) return STATUS_NOT_FOUND;
+    ExFreePoolWithTag(Found, TAG_SE);
+    return STATUS_SUCCESS;
+}

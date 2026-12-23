@@ -124,6 +124,7 @@ ScmRecoveryThread(PVOID pParam)
             case SC_ACTION_RESTART:
                 if (lpService->dwStartType != SERVICE_DISABLED)
                 {
+                    lpService->dwStartReason = SERVICE_START_REASON_RESTART_ON_FAILURE;
                     dwError = ScmStartService(lpService, 0, NULL);
                     if (dwError != ERROR_SUCCESS && dwError != ERROR_SERVICE_ALREADY_RUNNING)
                         DPRINT1("Recovery restart of %S failed (Error %lu)\n", lpService->lpServiceName, dwError);

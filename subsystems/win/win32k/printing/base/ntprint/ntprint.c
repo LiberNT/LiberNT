@@ -48,7 +48,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 
     switch(fdwReason)
     {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         case DLL_WINE_PREATTACH:
             return FALSE;           /* prefer native version */
 #endif

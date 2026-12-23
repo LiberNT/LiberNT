@@ -28,10 +28,7 @@ CmpMarkValueDataDirty(IN PHHIVE Hive,
         /* If this is a small key, there's no need to have it dirty */
         if (CmpIsKeyValueSmall(&KeySize, Value->DataLength)) return TRUE;
 
-        /* Check if this is a big key */
-        ASSERT_VALUE_BIG(Hive, KeySize);
-
-        /* Normal value, just mark it dirty */
+        /* FIXME: The segments of a big value stay as they are */
         HvMarkCellDirty(Hive, Value->Data, FALSE);
     }
 
@@ -57,10 +54,7 @@ CmpFreeValueData(IN PHHIVE Hive,
         /* Make sure the data cell is allocated */
         //ASSERT(HvIsCellAllocated(Hive, DataCell));
 
-        /* Unsupported value type */
-        ASSERT_VALUE_BIG(Hive, KeySize);
-
-        /* Normal value, just free the data cell */
+        /* FIXME: The segments of a big value stay allocated */
         HvFreeCell(Hive, DataCell);
     }
 
@@ -143,20 +137,28 @@ CmpGetValueData(IN PHHIVE Hive,
     *Buffer = NULL;
     *CellToRelease = HCELL_NIL;
 
-    /* Check if this is a small key */
-    if (CmpIsKeyValueSmall(Length, Value->DataLength))
+    /* Check if this is a small key, or one without data */
+    if (CmpIsKeyValueSmall(Length, Value->DataLength) || *Length == 0)
     {
         /* Return the data immediately */
         *Buffer = &Value->Data;
         return TRUE;
     }
 
-    /* Unsupported at the moment */
-    ASSERT_VALUE_BIG(Hive, *Length);
+    /* TODO: read big values through their segment list */
+    if (CmpIsKeyValueBig(Hive, *Length))
+        return FALSE;
 
     /* Get the data from the cell */
     *Buffer = HvGetCell(Hive, Value->Data);
     if (!(*Buffer)) return FALSE;
+
+    if ((ULONG)HvGetCellSize(Hive, *Buffer) < *Length)
+    {
+        HvReleaseCell(Hive, Value->Data);
+        *Buffer = NULL;
+        return FALSE;
+    }
 
     /* Return success and the cell to be released */
     *CellToRelease = Value->Data;

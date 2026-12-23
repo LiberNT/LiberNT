@@ -196,7 +196,7 @@ static void test_HolographicSpaceStatics(void)
     value = 2;
     hr = IHolographicSpaceStatics2_get_IsSupported( holographicspace_statics2, &value );
     ok( hr == S_OK, "got hr %#lx.\n", hr );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Windows 11 without a holographic display, as in a virtual machine, reports FALSE */
     ok( value == TRUE || broken( value == FALSE ), "got %d.\n", value );
 #else

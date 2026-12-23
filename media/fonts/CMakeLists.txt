@@ -5,9 +5,18 @@ list(APPEND FONT_FILES
     arialbi.ttf
     ariali.ttf
     ariblk.ttf
+    CascadiaCode-Bold.ttf
+    CascadiaCode-BoldItalic.ttf
+    CascadiaCode-Italic.ttf
+    CascadiaCode-Regular.ttf
+    CascadiaMono-Bold.ttf
+    CascadiaMono-BoldItalic.ttf
+    CascadiaMono-Italic.ttf
+    CascadiaMono-Regular.ttf
     comic.ttf
     comicbd.ttf
     cour.ttf
+    coure.fon
     courbd.ttf
     courbi.ttf
     couri.ttf
@@ -26,6 +35,11 @@ list(APPEND FONT_FILES
     lucon.ttf
     Marlett.ttf
     micross.ttf
+    Noto-COLRv1.ttf
+    NotoSans-Bold.ttf
+    NotoSans-BoldItalic.ttf
+    NotoSans-Italic.ttf
+    NotoSans-Regular.ttf
     NotoSansJP-Regular.otf
     NotoSansKR-Regular.otf
     NotoSansSC-Regular.otf
@@ -42,7 +56,7 @@ list(APPEND FONT_FILES
     #ssee1255.fon # to be added (CORE-16165 and CORE-16166)
     #ssee1256.fon # to be added (CORE-16165 and CORE-16166)
     #ssee1257.fon # to be added (CORE-16165 and CORE-16166)
-    #sserife.fon # to be added (CORE-16165 and CORE-16166)
+    sserife.fon
     #sserifeg.fon # to be added (CORE-16165 and CORE-16166)
     #sserifer.fon # to be added (CORE-16165 and CORE-16166)
     #sserifet.fon # to be added (CORE-16165 and CORE-16166)
@@ -68,13 +82,16 @@ list(APPEND FONT_FILES
     verdanaz.ttf
     verdanai.ttf
     verdana.ttf
-    #vgaoem.fon # to be added (CORE-17327)
+    vgaoem.fon
+    vgasys.fon
     wingding.ttf)
 
 foreach(item ${FONT_FILES})
     add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/${item}" DESTINATION reactos/Fonts FOR all)
 endforeach(item)
 
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSans/LICENSE.txt"
+    DESTINATION reactos NAME_ON_CD NotoSans-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansJP/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansJP-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansKR/LICENSE.txt"
@@ -83,3 +100,9 @@ add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansSC/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansSC-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansTC/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansTC-LICENSE.txt NO_CAB FOR all)
+
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoColorEmoji/LICENSE.txt"
+    DESTINATION reactos NAME_ON_CD NotoColorEmoji-LICENSE.txt NO_CAB FOR all)
+
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/Cascadia/OFL.txt"
+    DESTINATION reactos NAME_ON_CD Cascadia-OFL.txt NO_CAB FOR all)

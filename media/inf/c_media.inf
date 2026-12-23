@@ -1,0 +1,76 @@
+; C_MEDIA.INF
+;
+; Class of the sound, video and game controllers
+
+[Version]
+Signature   = "$Windows NT$"
+LayoutFile  = layout.inf
+Class       = MEDIA
+ClassGUID   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider    = %LiberNT%
+DriverVer   = 12/17/2026,10.0.26100.1
+PnPLockdown = 1
+
+[ClassInstall32]
+AddProperty = Class.AddProperty
+AddReg      = Class.AddReg
+
+; 32-bit programs reach the streaming drivers of a 64-bit system through this filter
+[ClassInstall32.NTamd64]
+AddProperty = Class.AddProperty
+AddReg      = Class.AddReg, Class.Thunk.AddReg
+
+[ClassInstall32.NTarm64]
+AddProperty = Class.AddProperty
+AddReg      = Class.AddReg, Class.Thunk.AddReg
+
+[ClassInstall32.NTriscv64]
+AddProperty = Class.AddProperty
+AddReg      = Class.AddReg, Class.Thunk.AddReg
+
+[Class.AddReg]
+HKR,,,, %ClassDesc%
+HKR,, IconPath, 0x00010000, "%%SystemRoot%%\System32\mmsys.cpl,-3004"
+
+[Class.Thunk.AddReg]
+HKR,, UpperFilters, 0x00010008, "ksthunk"
+
+[Class.AddProperty]
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},4,0x11,,1
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},6,0x11,,1
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},13,0x11,,1
+
+[InterfaceInstall32]
+{2EEF81BE-33FA-4800-9670-1CD474972C3F} = AudioCapture.Interface
+{E5323777-F976-4F5B-9B55-B94699C46E44} = VideoCapture.Interface
+
+[AudioCapture.Interface]
+AddReg = AudioCapture.Interface.AddReg
+
+[AudioCapture.Interface.AddReg]
+HKR,,,, %AudioCaptureDesc%
+
+[VideoCapture.Interface]
+AddReg = VideoCapture.Interface.AddReg
+
+[VideoCapture.Interface.AddReg]
+HKR,,,, %VideoCaptureDesc%
+
+[Strings]
+LiberNT = "LiberNT Project"
+ClassDesc = "Sound, video and game controllers"
+AudioCaptureDesc = "Microphone"
+VideoCaptureDesc = "Webcam"
+
+[Strings.0407]
+ClassDesc = "Audio-, Video- und Gamecontroller"
+AudioCaptureDesc = "Mikrofon"
+
+[Strings.040a]
+ClassDesc = "Controladoras de sonido y vídeo y dispositivos de juego"
+AudioCaptureDesc = "Micrófono"
+VideoCaptureDesc = "Cámara web"
+
+[Strings.040c]
+ClassDesc = "Contrôleurs audio, vidéo et jeu"
+VideoCaptureDesc = "Webcam"

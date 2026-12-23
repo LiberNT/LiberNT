@@ -111,6 +111,7 @@ typedef struct _MSAFD_CONNECT_CONTEXT
     SOCKET lpSocket;
     IO_STATUS_BLOCK IoStatusBlock;
     HANDLE Event;
+    BOOLEAN Disconnect;
 } MSAFD_CONNECT_CONTEXT, *PMSAFD_CONNECT_CONTEXT;
 
 
@@ -431,6 +432,17 @@ WSPDisconnectEx(
     IN DWORD dwFlags,
     IN DWORD reserved);
 
+BOOL
+WSPAPI
+WSPTransmitFile(
+    IN SOCKET hSocket,
+    IN HANDLE hFile,
+    IN DWORD nNumberOfBytesToWrite,
+    IN DWORD nNumberOfBytesPerSend,
+    IN LPOVERLAPPED lpOverlapped,
+    IN LPTRANSMIT_FILE_BUFFERS lpTransmitBuffers,
+    IN DWORD dwFlags);
+
 INT
 PASCAL
 WSPRecvMsg(
@@ -529,6 +541,11 @@ VOID SockProcessQueuedAsyncSelect(
 VOID
 SockDereferenceSocket(
 	PSOCKET_INFORMATION Socket
+);
+
+VOID
+SockFreeAsyncData(
+	PASYNC_DATA AsyncData
 );
 
 VOID

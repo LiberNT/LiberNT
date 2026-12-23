@@ -7,5 +7,9 @@ SECTIONS
     KEEP (*(SORT(.test$*)))
     ___test_end__ = . ;
   }
+  ATL BLOCK(__section_alignment__) :
+  {
+    KEEP (*(SORT(ATL$*)))
+  }
 }
 INSERT BEFORE .reloc; /* .reloc is always at the end */

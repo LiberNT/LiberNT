@@ -27,6 +27,12 @@ public:
 HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource *resource,
         const D3D11_UNORDERED_ACCESS_VIEW_DESC *input, ID3D11UnorderedAccessView **out)
 {
+    return CreateAccessView(resource, input, NATIVE_PLANE_OF_FORMAT, out);
+}
+
+HRESULT NativeDevice::CreateAccessView(ID3D11Resource *resource,
+        const D3D11_UNORDERED_ACCESS_VIEW_DESC *input, UINT plane, ID3D11UnorderedAccessView **out)
+{
     if (out) *out = NULL;
     if (!resource) return E_INVALIDARG;
     if (NativeTexture2D *texture = NativeTexture(resource, this))
@@ -48,6 +54,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
             desc.Buffer.NumElements = buffer->desc.ByteWidth / buffer->desc.StructureByteStride;
         }
         if (desc.ViewDimension != D3D11_UAV_DIMENSION_BUFFER) return E_INVALIDARG;
+        plane = 0;
         UINT flags = desc.Buffer.Flags, stride;
         if (flags & ~(D3D11_BUFFER_UAV_FLAG_RAW | D3D11_BUFFER_UAV_FLAG_APPEND | D3D11_BUFFER_UAV_FLAG_COUNTER))
             return E_INVALIDARG;
@@ -60,6 +67,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
         else if (flags & D3D11_BUFFER_UAV_FLAG_RAW)
         {
             if (flags != D3D11_BUFFER_UAV_FLAG_RAW || desc.Format != DXGI_FORMAT_R32_TYPELESS
+                    || desc.Buffer.FirstElement * sizeof(UINT) % D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT
                     || !(buffer->desc.MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS)) return E_INVALIDARG;
             stride = sizeof(UINT);
         }
@@ -96,8 +104,10 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
         }
         if (desc.Format == DXGI_FORMAT_UNKNOWN) desc.Format = info.desc.Format;
         UINT support = 0;
-        if (!NativeViewFormatCompatible(info, desc.Format) || FAILED(CheckFormatSupport(desc.Format, &support))
-                || !(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)) return E_INVALIDARG;
+        if ((!NativeViewFormatCompatible(info, desc.Format) && !NativeWordViewCompatible(info.desc.Format, desc.Format)
+                && !NativeChromaWordView(info.desc.Format, desc.Format)) || FAILED(CheckFormatSupport(desc.Format, &support))
+                || !(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)
+                || !NativeViewPlane(info.desc.Format, desc.Format, plane, &plane)) return E_INVALIDARG;
         UINT mip = desc.Texture2D.MipSlice;
         if (mip >= info.desc.MipLevels) return E_INVALIDARG;
         args.hDrvResource = info.handle;
@@ -120,8 +130,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
                     || desc.ViewDimension == D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
             UINT first = array ? desc.Texture2DArray.FirstArraySlice : 0;
             UINT count = array ? desc.Texture2DArray.ArraySize : 1;
-            if ((!array && info.desc.ArraySize != 1) || !NativeViewSliceRange(first, count, info.desc.ArraySize))
-                return E_INVALIDARG;
+            if (!NativeViewSliceRange(first, count, info.desc.ArraySize)) return E_INVALIDARG;
             if (array) desc.Texture2DArray.ArraySize = count;
             args.ResourceDimension = one ? D3D10DDIRESOURCE_TEXTURE1D : D3D10DDIRESOURCE_TEXTURE2D;
             args.Tex2D.MipSlice = mip;
@@ -132,9 +141,11 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
     args.Format = desc.Format;
     if (!out) return S_FALSE;
     NativeLock guard(this);
+    NativePlaneScope scope(this, plane);
     auto *view = new NativeUnorderedAccessView(this);
     if (!view) return E_OUTOFMEMORY;
     view->texture = resource;
+    view->plane_slice = plane;
     NativeRetainResource(resource);
     view->resource_handle = args.hDrvResource;
     view->desc = desc;
@@ -160,27 +171,31 @@ void NativeContext::RefreshOutputBindings(const UINT *initial)
 {
     if (deferred || !device->functions.pfnSetRenderTargets) return;
     NativeLock guard(device);
+    const UINT uav_slots = device->OutputUavSlots();
     D3D10DDI_HRENDERTARGETVIEW targets[8] = {};
-    D3D11DDI_HUNORDEREDACCESSVIEW uavs[8] = {};
+    D3D11DDI_HUNORDEREDACCESSVIEW uavs[D3D11_1_UAV_SLOT_COUNT] = {};
     D3D10DDI_HDEPTHSTENCILVIEW depth = {};
-    UINT counts[8];
+    UINT counts[D3D11_1_UAV_SLOT_COUNT];
     for (UINT i = 0; i < 8; ++i)
     {
         auto *target = static_cast<NativeRenderTargetView *>(render_targets[i]);
         if (target && target->device == device) targets[i] = target->handle;
+    }
+    for (UINT i = 0; i < D3D11_1_UAV_SLOT_COUNT; ++i)
+    {
         if (pixel_uavs[i]) uavs[i] = static_cast<NativeUnorderedAccessView *>(pixel_uavs[i])->handle;
         counts[i] = initial ? initial[i] : ~0u;
     }
     if (depth_view) depth = static_cast<NativeDepthView *>(depth_view)->handle;
     UINT uav_end = 0;
-    for (UINT i = 0; i < 8; ++i)
+    for (UINT i = 0; i < uav_slots; ++i)
         if (uavs[i].pDrvPrivate) uav_end = i + 1;
     UINT uav_count = max(uav_end, driver_uav_end);
     uav_count = uav_count > render_target_count ? uav_count - render_target_count : 0;
     if (uav_count && render_target_count > driver_target_count)
         device->functions.pfnSetRenderTargets(device->driver_device, targets, render_target_count, 8 - render_target_count,
                 depth, uavs + render_target_count, counts + render_target_count, render_target_count, 0,
-                render_target_count, 8 - render_target_count);
+                render_target_count, uav_slots - render_target_count);
     device->functions.pfnSetRenderTargets(device->driver_device, targets, render_target_count, 8 - render_target_count,
             depth, uavs + render_target_count, counts + render_target_count, render_target_count,
             uav_count, render_target_count, uav_count);
@@ -208,21 +223,22 @@ template<class View> static void NativeUnbindInputs(NativeContext *context, View
                 ID3D11ShaderResourceView *null_view = NULL;
                 context->SetShaderResources(stage, slot, 1, &null_view);
             }
+    NativeUnbindBufferInputs(context, range.resource);
 }
 
 void STDMETHODCALLTYPE NativeContext::CSSetUnorderedAccessViews(UINT start, UINT count,
         ID3D11UnorderedAccessView *const *input, const UINT *initial)
 {
     if (StateCallIgnored()) return;
-    UINT capacity = device->feature_level >= D3D_FEATURE_LEVEL_11_0 ? 8 : 1;
+    UINT capacity = device->ComputeUavSlots();
     if (start > capacity || count > capacity - start || !device->functions.pfnCsSetUnorderedAccessViews) return;
     NativeLock guard(device);
     NativeBindingSnapshot<ID3D11RenderTargetView, 8> old_targets(render_targets);
-    NativeBindingSnapshot<ID3D11UnorderedAccessView, 8> old_pixel_uavs(pixel_uavs);
+    NativeBindingSnapshot<ID3D11UnorderedAccessView, D3D11_1_UAV_SLOT_COUNT> old_pixel_uavs(pixel_uavs);
     NativeBindingSnapshot<ID3D11DepthStencilView, 1> old_depth(&depth_view);
-    NativeBindingSnapshot<ID3D11UnorderedAccessView, 8> old_compute_uavs(compute_uavs);
-    ID3D11UnorderedAccessView *values[8] = {};
-    UINT counts[8];
+    NativeBindingSnapshot<ID3D11UnorderedAccessView, D3D11_1_UAV_SLOT_COUNT> old_compute_uavs(compute_uavs);
+    ID3D11UnorderedAccessView *values[D3D11_1_UAV_SLOT_COUNT] = {};
+    UINT counts[D3D11_1_UAV_SLOT_COUNT];
     for (UINT i = 0; i < count; ++i)
     {
         auto *view = input ? static_cast<NativeUnorderedAccessView *>(input[i]) : NULL;
@@ -245,7 +261,7 @@ void STDMETHODCALLTYPE NativeContext::CSSetUnorderedAccessViews(UINT start, UINT
         if (!values[i]) continue;
         if (!deferred) NativeWaitPendingRelease(static_cast<NativeUnorderedAccessView *>(values[i])->texture, device);
         NativeUnbindInputs(this, values[i]);
-        for (UINT j = 0; j < 8; ++j)
+        for (UINT j = 0, end = NativeSlotEnd(compute_uavs); j < end; ++j)
         {
             if ((j < start || j >= start + count) && NativeViewsOverlap(values[i], compute_uavs[j]))
             {
@@ -254,16 +270,18 @@ void STDMETHODCALLTYPE NativeContext::CSSetUnorderedAccessViews(UINT start, UINT
                 if (!deferred) device->functions.pfnCsSetUnorderedAccessViews(device->driver_device, j, 1, &empty, &keep);
                 ReplaceObject(compute_uavs[j], static_cast<ID3D11UnorderedAccessView *>(NULL));
             }
+        }
+        for (UINT j = 0; j < 8; ++j)
             if (NativeViewsOverlap(values[i], render_targets[j]))
             { ReplaceObject(render_targets[j], static_cast<ID3D11RenderTargetView *>(NULL)); changed_output = true; }
+        for (UINT j = 0, end = NativeSlotEnd(pixel_uavs); j < end; ++j)
             if (NativeViewsOverlap(values[i], pixel_uavs[j]))
             { ReplaceObject(pixel_uavs[j], static_cast<ID3D11UnorderedAccessView *>(NULL)); changed_output = true; }
-        }
         if (NativeViewsOverlap(values[i], depth_view))
         { ReplaceObject(depth_view, static_cast<ID3D11DepthStencilView *>(NULL)); changed_output = true; }
     }
     if (changed_output) RefreshOutputBindings();
-    D3D11DDI_HUNORDEREDACCESSVIEW handles[8] = {};
+    D3D11DDI_HUNORDEREDACCESSVIEW handles[D3D11_1_UAV_SLOT_COUNT] = {};
     for (UINT i = 0; i < count; ++i)
     {
         auto *view = static_cast<NativeUnorderedAccessView *>(values[i]);
@@ -287,39 +305,45 @@ void STDMETHODCALLTYPE NativeContext::OMSetRenderTargetsAndUnorderedAccessViews(
     bool keep_uavs = count == D3D11_KEEP_UNORDERED_ACCESS_VIEWS;
     if (keep_targets && keep_uavs) return;
     if (!keep_targets && (target_count > 8 || (target_count && !targets))) return;
-    if (!keep_uavs && (start > 8 || count > 8 - start || (!keep_targets && count && start < target_count))) return;
+    const UINT uav_slots = device->OutputUavSlots();
+    if (!keep_uavs && (start > uav_slots || count > uav_slots - start)) return;
     if (!device->functions.pfnSetRenderTargets) return;
     NativeLock guard(device);
     NativeBindingSnapshot<ID3D11RenderTargetView, 8> old_targets(render_targets);
-    NativeBindingSnapshot<ID3D11UnorderedAccessView, 8> old_pixel_uavs(pixel_uavs);
+    NativeBindingSnapshot<ID3D11UnorderedAccessView, D3D11_1_UAV_SLOT_COUNT> old_pixel_uavs(pixel_uavs);
     NativeBindingSnapshot<ID3D11DepthStencilView, 1> old_depth(&depth_view);
     ID3D11RenderTargetView *next_targets[8] = {};
-    ID3D11UnorderedAccessView *next_uavs[8] = {};
-    UINT counts[8];
+    ID3D11UnorderedAccessView *next_uavs[D3D11_1_UAV_SLOT_COUNT] = {};
+    UINT counts[D3D11_1_UAV_SLOT_COUNT];
     if (keep_targets) { depth = depth_view; target_count = min(render_target_count, start); }
+    else if (!keep_uavs) target_count = min(target_count, start);
     auto *depth_target = static_cast<NativeDepthView *>(depth);
     if (depth_target && depth_target->device != device) return;
     for (UINT i = 0; i < 8; ++i)
-    {
         if (i < target_count) next_targets[i] = keep_targets ? render_targets[i] : targets[i];
+    for (UINT i = 0; i < D3D11_1_UAV_SLOT_COUNT; ++i)
+    {
         next_uavs[i] = keep_uavs ? pixel_uavs[i] : i >= start && i - start < count && input ? input[i - start] : NULL;
         auto *view = static_cast<NativeUnorderedAccessView *>(next_uavs[i]);
         if (view && view->device != device) return;
         counts[i] = !keep_uavs && initial && i >= start && i - start < count ? initial[i - start] : ~0u;
     }
-    for (UINT i = 0; i < 8; ++i)
+    if (keep_uavs)
+        for (UINT i = 0; i < target_count; ++i) next_uavs[i] = NULL;
+    const UINT uav_end = NativeSlotEnd(next_uavs), check_end = max(uav_end, 8u);
+    for (UINT i = 0; i < check_end; ++i)
     {
-        if (keep_uavs && i < target_count) next_uavs[i] = NULL;
-        for (UINT j = 0; j < 8; ++j)
+        for (UINT j = 0; j < 8 && i < 8; ++j)
+            if (i != j && NativeViewsOverlap(next_targets[i], next_targets[j])) return;
+        for (UINT j = 0; j < uav_end; ++j)
         {
-            if (NativeViewsOverlap(next_targets[i], next_uavs[j]))
+            if (i < 8 && NativeViewsOverlap(next_targets[i], next_uavs[j]))
             {
                 if (keep_targets) next_targets[i] = NULL;
                 else if (keep_uavs) next_uavs[j] = NULL;
                 else return;
             }
-            if (i != j && (NativeViewsOverlap(next_targets[i], next_targets[j])
-                    || NativeViewsOverlap(next_uavs[i], next_uavs[j]))) return;
+            if (i != j && NativeViewsOverlap(next_uavs[i], next_uavs[j])) return;
         }
         if (NativeViewsOverlap(next_uavs[i], depth))
         {
@@ -329,31 +353,33 @@ void STDMETHODCALLTYPE NativeContext::OMSetRenderTargetsAndUnorderedAccessViews(
     }
     /* Retain all new objects before unbinding conflicting old references. */
     NativeCommandArray<ID3D11RenderTargetView *> retained_targets(8, next_targets);
-    NativeCommandArray<ID3D11UnorderedAccessView *> retained_uavs(8, next_uavs);
+    NativeCommandArray<ID3D11UnorderedAccessView *> retained_uavs(uav_slots, next_uavs);
     NativeCommandRef<ID3D11DepthStencilView> retained_depth(depth);
     if (!Captured(retained_targets) || !Captured(retained_uavs)) return;
     if (deferred && !recording_disabled)
     {
-        NativeCommandArray<UINT> copied(8, counts);
+        NativeCommandArray<UINT> copied(uav_slots, counts);
         if (!Captured(copied)) return;
         Record([=](NativeContext *context) {
             context->OMSetRenderTargetsAndUnorderedAccessViews(target_count, retained_targets.Data(), retained_depth.Get(),
-                    target_count, 8 - target_count, retained_uavs.Data() + target_count, copied.Data() + target_count);
+                    target_count, uav_slots - target_count, retained_uavs.Data() + target_count, copied.Data() + target_count);
         });
     }
-    for (UINT i = 0; i < 8; ++i)
+    for (UINT i = 0; i < check_end; ++i)
     {
+        ID3D11RenderTargetView *target = i < 8 ? next_targets[i] : NULL;
         if (!deferred)
         {
-            if (next_targets[i])
-                NativeWaitPendingRelease(static_cast<NativeRenderTargetView *>(next_targets[i])->texture, device);
+            if (target)
+                NativeWaitPendingRelease(static_cast<NativeRenderTargetView *>(target)->texture, device);
             if (next_uavs[i])
                 NativeWaitPendingRelease(static_cast<NativeUnorderedAccessView *>(next_uavs[i])->texture, device);
         }
-        NativeUnbindInputs(this, next_targets[i]);
+        NativeUnbindInputs(this, target);
         NativeUnbindInputs(this, next_uavs[i]);
-        for (UINT j = 0; j < 8; ++j)
-            if (NativeViewsOverlap(compute_uavs[j], next_targets[i]) || NativeViewsOverlap(compute_uavs[j], next_uavs[i])
+        if (!target && !next_uavs[i] && (i || !depth)) continue;
+        for (UINT j = 0, end = NativeSlotEnd(compute_uavs); j < end; ++j)
+            if (NativeViewsOverlap(compute_uavs[j], target) || NativeViewsOverlap(compute_uavs[j], next_uavs[i])
                     || NativeViewsOverlap(compute_uavs[j], depth))
             {
                 ID3D11UnorderedAccessView *empty = NULL;
@@ -368,10 +394,11 @@ void STDMETHODCALLTYPE NativeContext::OMSetRenderTargetsAndUnorderedAccessViews(
                     ID3D11ShaderResourceView *empty = NULL;
                     SetShaderResources(stage, slot, 1, &empty);
                 }
+    for (UINT i = 0; i < D3D11_1_UAV_SLOT_COUNT; ++i)
+        ReplaceObject(pixel_uavs[i], next_uavs[i]);
     for (UINT i = 0; i < 8; ++i)
     {
         ReplaceObject(render_targets[i], next_targets[i]);
-        ReplaceObject(pixel_uavs[i], next_uavs[i]);
         if (!deferred && next_targets[i] && device->functions.pfnResourceReadAfterWriteHazard
                 && static_cast<NativeRenderTargetView *>(next_targets[i])->device == device)
             device->functions.pfnResourceReadAfterWriteHazard(device->driver_device,
@@ -393,7 +420,12 @@ void STDMETHODCALLTYPE NativeContext::OMGetRenderTargetsAndUnorderedAccessViews(
     NativeGetSlots(device, pixel_uavs, start, uav_count, uavs);
 }
 
-#define NATIVE_CLEAR_UAV(Suffix, ValueType) \
+static void NativeClearBits(const UINT values[4], UINT value[4])
+{
+    memcpy(value, values, 4 * sizeof(*value));
+}
+
+#define NATIVE_CLEAR_UAV(Suffix, ValueType, Convert) \
 void STDMETHODCALLTYPE NativeContext::ClearUnorderedAccessView##Suffix(ID3D11UnorderedAccessView *object, const ValueType values[4]) \
 { \
     auto *view = static_cast<NativeUnorderedAccessView *>(object); \
@@ -408,10 +440,12 @@ void STDMETHODCALLTYPE NativeContext::ClearUnorderedAccessView##Suffix(ID3D11Uno
         return; \
     } \
     NativeWaitPendingRelease(view->texture, device); \
-    device->functions.pfnClearUnorderedAccessView##Suffix(device->driver_device, view->handle, values); \
+    ValueType value[4]; \
+    Convert(values, value); \
+    device->functions.pfnClearUnorderedAccessView##Suffix(device->driver_device, view->handle, value); \
 }
-NATIVE_CLEAR_UAV(Uint, UINT)
-NATIVE_CLEAR_UAV(Float, FLOAT)
+NATIVE_CLEAR_UAV(Uint, UINT, NativeClearBits)
+NATIVE_CLEAR_UAV(Float, FLOAT, NativeClearColor)
 #undef NATIVE_CLEAR_UAV
 
 void STDMETHODCALLTYPE NativeContext::Dispatch(UINT x, UINT y, UINT z)
@@ -444,6 +478,7 @@ void STDMETHODCALLTYPE NativeContext::Method(ID3D11Buffer *buffer, UINT offset) 
         Record([=](NativeContext *context) { context->Method(retained.Get(), offset); }); \
         return; \
     } \
+    ApplyGuardRect(); \
     device->functions.pfn##Method(device->driver_device, args->handle, offset); \
 }
 NATIVE_INDIRECT(DispatchIndirect, 3)
@@ -488,7 +523,7 @@ void STDMETHODCALLTYPE NativeContext::SOSetTargets(UINT count, ID3D11Buffer *con
     if (count > 4 || (count && (!buffers || !offsets)) || !device->functions.pfnSoSetTargets) return;
     NativeLock guard(device);
     NativeBindingSnapshot<ID3D11RenderTargetView, 8> old_targets(render_targets);
-    NativeBindingSnapshot<ID3D11UnorderedAccessView, 8> old_pixel_uavs(pixel_uavs);
+    NativeBindingSnapshot<ID3D11UnorderedAccessView, D3D11_1_UAV_SLOT_COUNT> old_pixel_uavs(pixel_uavs);
     NativeBindingSnapshot<ID3D11DepthStencilView, 1> old_depth(&depth_view);
     D3D10DDI_HRESOURCE handles[4] = {};
     for (UINT i = 0; i < count; ++i)
@@ -512,6 +547,7 @@ void STDMETHODCALLTYPE NativeContext::SOSetTargets(UINT count, ID3D11Buffer *con
     for (UINT i = 0; i < count; ++i)
     {
         if (!buffers[i]) continue;
+        NativeUnbindBufferInputs(this, buffers[i]);
         for (UINT stage = 0; stage < 6; ++stage)
             for (UINT slot = 0; slot < 128; ++slot)
                 if (NativeRange(shader_resources[stage][slot]).resource == buffers[i])
@@ -519,7 +555,7 @@ void STDMETHODCALLTYPE NativeContext::SOSetTargets(UINT count, ID3D11Buffer *con
                     ID3D11ShaderResourceView *empty = NULL;
                     SetShaderResources(stage, slot, 1, &empty);
                 }
-        for (UINT j = 0; j < 8; ++j)
+        for (UINT j = 0; j < D3D11_1_UAV_SLOT_COUNT; ++j)
         {
             if (NativeRange(compute_uavs[j]).resource == buffers[i])
             {
@@ -528,9 +564,10 @@ void STDMETHODCALLTYPE NativeContext::SOSetTargets(UINT count, ID3D11Buffer *con
             }
             if (NativeRange(pixel_uavs[j]).resource == buffers[i])
             { ReplaceObject(pixel_uavs[j], static_cast<ID3D11UnorderedAccessView *>(NULL)); changed_output = true; }
+        }
+        for (UINT j = 0; j < 8; ++j)
             if (NativeRange(render_targets[j]).resource == buffers[i])
             { ReplaceObject(render_targets[j], static_cast<ID3D11RenderTargetView *>(NULL)); changed_output = true; }
-        }
     }
     if (changed_output) RefreshOutputBindings();
     if (!deferred) device->functions.pfnSoSetTargets(device->driver_device, count, 4 - count, handles, offsets);
@@ -551,5 +588,6 @@ void STDMETHODCALLTYPE NativeContext::DrawAuto()
         if (!recording_disabled) Record([](NativeContext *context) { context->DrawAuto(); });
         return;
     }
+    ApplyGuardRect();
     device->functions.pfnDrawAuto(device->driver_device);
 }

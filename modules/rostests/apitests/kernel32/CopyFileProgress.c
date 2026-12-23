@@ -16,6 +16,7 @@ typedef struct _COPY_PROGRESS
     LONGLONG Previous;
     LONGLONG FirstDestinationSize;
     ULONG WrongSteps;
+    ULONG WrongStreams;
 } COPY_PROGRESS, *PCOPY_PROGRESS;
 
 static
@@ -35,6 +36,8 @@ Progress(
     PCOPY_PROGRESS State = Data;
     LARGE_INTEGER Size;
 
+    if (StreamNumber != 1)
+        State->WrongStreams++;
     if (State->Calls == 0)
     {
         ok(CallbackReason == CALLBACK_STREAM_SWITCH, "First callback reason %lu\n", CallbackReason);
@@ -85,6 +88,7 @@ START_TEST(CopyFileProgress)
        "The destination is %I64d bytes when the copy starts\n", State.FirstDestinationSize);
     ok(State.Calls == COPY_CHUNKS + 1, "The progress routine was called %lu times\n", State.Calls);
     ok(State.WrongSteps == 0, "%lu progress steps were not one chunk\n", State.WrongSteps);
+    ok(State.WrongStreams == 0, "%lu progress calls did not report stream 1\n", State.WrongStreams);
     ok(State.Previous == (LONGLONG)COPY_CHUNK * COPY_CHUNKS, "The last step reported %I64d bytes\n", State.Previous);
 
     DeleteFileW(Destination);

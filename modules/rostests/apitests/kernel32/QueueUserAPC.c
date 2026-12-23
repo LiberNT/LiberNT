@@ -7,12 +7,12 @@
 #include "precomp.h"
 
 #define MAX_RECORD 30
-#define APC_SETTLE_MS 32
 
 static LONG s_record_count = 0;
 static DWORD s_record[MAX_RECORD + 1] = { 0 };
 static BOOL s_terminate_all = FALSE;
 static HANDLE s_hMainRecorded;
+static HANDLE s_hRecorded;
 
 static const DWORD s_expected[] =
 {
@@ -29,6 +29,17 @@ static void AddValueToRecord(DWORD dwValue)
     LONG next = InterlockedIncrement(&s_record_count) - 1;
     if (next < MAX_RECORD)
         s_record[next] = dwValue;
+    SetEvent(s_hRecorded);
+}
+
+static BOOL WaitForRecordCount(LONG Count)
+{
+    while (InterlockedCompareExchange(&s_record_count, 0, 0) < Count)
+    {
+        if (WaitForSingleObject(s_hRecorded, 5 * 1000) != WAIT_OBJECT_0)
+            return FALSE;
+    }
+    return TRUE;
 }
 
 static VOID CheckRecord(void)
@@ -110,21 +121,21 @@ static void JustDoIt(LPTHREAD_START_ROUTINE fn)
     hThread = CreateThread(NULL, 0, fn, NULL, 0, &dwThreadId);
     ok(hThread != NULL, "hThread was NULL\n");
 
-    Sleep(APC_SETTLE_MS);
+    ok(WaitForRecordCount(2), "the thread did not record 2 values\n");
 
     AddValueToRecord(7);
     ok_long(QueueUserAPC(DoUserAPC1, hThread, 1), 1);
     AddValueToRecord(8);
     ReleaseSemaphore(s_hMainRecorded, 1, NULL);
 
-    Sleep(APC_SETTLE_MS);
+    ok(WaitForRecordCount(7), "the thread did not record 7 values\n");
 
     AddValueToRecord(9);
     ok_long(QueueUserAPC(DoUserAPC2, hThread, 2), 1);
     AddValueToRecord(10);
     ReleaseSemaphore(s_hMainRecorded, 1, NULL);
 
-    Sleep(APC_SETTLE_MS);
+    ok(WaitForRecordCount(12), "the thread did not record 12 values\n");
 
     AddValueToRecord(11);
     ok_long(QueueUserAPC(DoUserAPC3, hThread, 3), 1);
@@ -294,11 +305,14 @@ START_TEST(QueueUserAPC)
 {
     s_hMainRecorded = CreateSemaphoreW(NULL, 0, 3, NULL);
     ok(s_hMainRecorded != NULL, "CreateSemaphoreW failed\n");
+    s_hRecorded = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(s_hRecorded != NULL, "CreateEventW failed\n");
 
     TestForSleepEx();
     TestForWaitForSingleObjectEx();
     TestMultipleUserAPCs();
     TestUserApcWaitRace();
 
+    CloseHandle(s_hRecorded);
     CloseHandle(s_hMainRecorded);
 }

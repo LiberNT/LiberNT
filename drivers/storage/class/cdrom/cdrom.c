@@ -38,7 +38,7 @@ Revision History:
 #include "ioctl.h"
 #include "mmc.h"
 #include "scratch.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <drivers/sanpolicy.h>
 #endif
 
@@ -150,7 +150,7 @@ Return Value:
 
             SET_FLAG(driverExtension->Flags, CDROM_FLAG_WINPE_MODE);
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
         if (SanPolicyIsOfflineAll(CDROM_TAG_STRINGS)) {
 
@@ -487,6 +487,18 @@ Return Value:
                 goto Exit;
             }
 
+#ifdef __LIBERNT__
+            {
+                DECLARE_CONST_UNICODE_STRING(cdromSddl, L"D:(A;;FX;;;WD)(A;;FA;;;SY)(A;;FA;;;BA)(A;;FX;;;RC)(A;;0x13019f;;;IU)");
+
+                status = WdfDeviceInitAssignSDDLString(DeviceInit, &cdromSddl);
+                if (!NT_SUCCESS(status))
+                {
+                    goto Exit;
+                }
+            }
+#endif
+
             status = WdfDeviceCreate(&DeviceInit, &attributes, &device);
 
             deviceNumber++;
@@ -764,7 +776,7 @@ Return Value:
     {
         // If this is a per-session DO, don't register for mount interface so that
         // mountmgr will not automatically assign a drive letter.
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (devicePropertySessionId == INVALID_SESSION &&
             !TEST_FLAG(DriverGetExtension(WdfGetDriver())->Flags, CDROM_FLAG_OFFLINE_ALL))
 #else
@@ -1909,7 +1921,7 @@ Return Value:
 
     case IOCTL_CDROM_RAW_READ:
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (TEST_FLAG(DriverGetExtension(WdfGetDriver())->Flags, CDROM_FLAG_OFFLINE_ALL))
             status = STATUS_DEVICE_OFF_LINE;
         else
@@ -3277,7 +3289,7 @@ Return Value:
                     "Receiving WRITE, Length %Ix\n", (ULONG) Length));
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (TEST_FLAG(DriverGetExtension(WdfGetDriver())->Flags, CDROM_FLAG_OFFLINE_ALL))
     {
         RequestCompletion(deviceExtension, Request, STATUS_DEVICE_OFF_LINE, 0);

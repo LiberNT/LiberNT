@@ -32,7 +32,7 @@
 #include <errno.h>
 #include <direct.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 _CRTIMP void __cdecl __getmainargs(int *, char ***, char ***, int, int *);
 _CRTIMP void __cdecl __wgetmainargs(int *, wchar_t ***, wchar_t ***, int, int *);
 #endif

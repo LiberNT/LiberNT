@@ -39,18 +39,20 @@ FileTimeToDosDateTime(IN CONST FILETIME *lpFileTime,
                       OUT LPWORD lpFatDate,
                       OUT LPWORD lpFatTime)
 {
+    const LONGLONG DosTimeResolution = 20000000;
     LARGE_INTEGER FileTime;
     TIME_FIELDS TimeFields;
 
     FileTime.HighPart = lpFileTime->dwHighDateTime;
     FileTime.LowPart = lpFileTime->dwLowDateTime;
 
-    if (FileTime.QuadPart < 0)
+    if (FileTime.QuadPart < 0 || FileTime.QuadPart > MAXLONGLONG - (DosTimeResolution - 1))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
+    FileTime.QuadPart = ((FileTime.QuadPart + (DosTimeResolution - 1)) / DosTimeResolution) * DosTimeResolution;
     RtlTimeToTimeFields(&FileTime, &TimeFields);
     if ((TimeFields.Year < 1980) || (TimeFields.Year > 2107))
     {

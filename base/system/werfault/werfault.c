@@ -1038,14 +1038,14 @@ WerpRunHangRecovery(
     HWND Dialog = NULL;
     MSG Message;
 
-    if (GetApplicationRecoveryCallback(Target->Process, &Callback, NULL, &PingInterval, NULL) != S_OK ||
+    if (GetApplicationRecoveryCallback(Target->Process, &Callback, NULL, &PingInterval, NULL) != S_OK || !Callback ||
         WerRemoteReadRegistration(Target->Process, &Target->RegistrationAddress, &Target->Registration) != S_OK ||
         !Target->Registration.RemoteRecoveryRoutine)
     {
         return;
     }
 
-    PingInterval = max(PingInterval / 10000, 1);
+    PingInterval = max(PingInterval, 1);
     Events[0] = Target->Process;
     Events[1] = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!Events[1])

@@ -9,9 +9,7 @@
  */
 
 #include "precomp.h"
-
-/* TODO: bound the queue by the socket's SO_RCVBUF; AFD enforces it on what it takes, this caps what waits for its next receive */
-#define DG_QUEUE_LIMIT 0x10000
+#include "udpqueue.h"
 
 typedef struct _DATAGRAM_INFO
 {
@@ -30,6 +28,7 @@ typedef struct _DATAGRAM_QUEUED_DATA
     DATAGRAM_INFO Info;
     NTSTATUS Status;
     ULONG DataSize;
+    ULONG Charge;
     UCHAR Data[ANYSIZE_ARRAY];
 } DATAGRAM_QUEUED_DATA, *PDATAGRAM_QUEUED_DATA;
 
@@ -248,25 +247,38 @@ DGQueueDatagram(
 {
     PDATAGRAM_QUEUED_DATA Queued;
 
-    ASSERT_TCPIP_OBJECT_LOCKED(AddrFile);
+    ULONG AllocationSize, Charge;
 
-    if (DataSize > DG_QUEUE_LIMIT - AddrFile->QueuedBytes)
-    {
-        TI_DbgPrint(MAX_TRACE, ("Receive queue full, discarding datagram.\n"));
+    ASSERT_TCPIP_OBJECT_LOCKED(AddrFile);
+    if (DataSize > MAXULONG - FIELD_OFFSET(DATAGRAM_QUEUED_DATA, Data))
         return;
+    AllocationSize = FIELD_OFFSET(DATAGRAM_QUEUED_DATA, Data) + DataSize;
+    Charge = DataSize;
+    if (AddrFile->Protocol == IPPROTO_UDP)
+    {
+        Charge = UDPReceiveCharge(DataSize);
+        if (!UDPChargeReceiveQueue(&AddrFile->QueuedBytes,
+                                   ReadULongNoFence(&AddrFile->ReceiveWindow), Charge))
+            return;
+    }
+    else
+    {
+        if (Charge > DG_QUEUE_LIMIT - AddrFile->QueuedBytes)
+            return;
+        AddrFile->QueuedBytes += Charge;
     }
 
-    Queued = ExAllocatePoolWithTag(NonPagedPool,
-                                   FIELD_OFFSET(DATAGRAM_QUEUED_DATA, Data) + DataSize,
-                                   DATAGRAM_QUEUE_TAG);
+    Queued = ExAllocatePoolWithTag(NonPagedPool, AllocationSize, DATAGRAM_QUEUE_TAG);
     if (!Queued)
+    {
+        AddrFile->QueuedBytes -= Charge;
         return;
-
+    }
+    Queued->Charge = Charge;
     Queued->Info = *Info;
     Queued->Status = STATUS_SUCCESS;
     Queued->DataSize = DataSize;
     RtlCopyMemory(Queued->Data, Data, DataSize);
-    AddrFile->QueuedBytes += DataSize;
     InsertTailList(&AddrFile->DatagramQueue, &Queued->ListEntry);
 }
 
@@ -280,7 +292,7 @@ DGFreeQueuedDatagrams(
     {
         Queued = CONTAINING_RECORD(RemoveHeadList(&AddrFile->DatagramQueue),
                                    DATAGRAM_QUEUED_DATA, ListEntry);
-        AddrFile->QueuedBytes -= Queued->DataSize;
+        AddrFile->QueuedBytes -= Queued->Charge;
         ExFreePoolWithTag(Queued, DATAGRAM_QUEUE_TAG);
     }
 }
@@ -345,6 +357,7 @@ DGDeliverError(
             Queued->Info = Info;
             Queued->Status = Status;
             Queued->DataSize = 0;
+            Queued->Charge = 0;
             InsertTailList(&AddrFile->DatagramQueue, &Queued->ListEntry);
         }
     }
@@ -408,6 +421,11 @@ DGDeliverData(
     Info.InterfaceIndex = Interface ? Interface->Index : 0;
 
     LockObject(AddrFile);
+    if (AddrFile->Protocol == IPPROTO_UDP && !AddrFile->Sharers)
+    {
+        UnlockObject(AddrFile);
+        return;
+    }
 
     if (AddrFile->Protocol == IPPROTO_UDP && !AddrFile->Raw)
         DataBuffer = IPPacket->Data;
@@ -567,7 +585,7 @@ NTSTATUS DGReceiveDatagram(
     {
         Queued = CONTAINING_RECORD(RemoveHeadList(&AddrFile->DatagramQueue),
                                    DATAGRAM_QUEUED_DATA, ListEntry);
-        AddrFile->QueuedBytes -= Queued->DataSize;
+        AddrFile->QueuedBytes -= Queued->Charge;
         *BytesReceived = DGCopyDatagram(AddrFile, &Queued->Info, Queued->Data, Queued->DataSize,
                                         BufferData, ReceiveLength, ReturnInfo);
         UnlockObject(AddrFile);

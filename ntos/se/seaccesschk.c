@@ -437,6 +437,10 @@ SepCheckEntry(
     {
         *GrantedAccess = AlreadyGranted | Rights.GrantedAccessRights;
 
+        /* A right named beside the most allowed still has to come from the list */
+        if (Rights.RemainingAccessRights & ~Rights.GrantedAccessRights)
+            return STATUS_ACCESS_DENIED;
+
         return (*GrantedAccess != 0) ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
     }
 
@@ -624,8 +628,6 @@ SepPrepareCheck(
         return STATUS_INVALID_SECURITY_DESCR;
     }
 
-    RtlMapGenericMask(Desired, Context->GenericMapping);
-
     /* Two kinds of access are settled by privilege, not by the descriptor */
     return SePrivilegePolicyCheck(Desired,
                                   AlreadyGranted,
@@ -633,6 +635,132 @@ SepPrepareCheck(
                                   Context->Token,
                                   Privileges,
                                   AccessMode);
+}
+
+static
+BOOLEAN
+SepIsValidTrustSid(
+    _In_ PSID Sid)
+{
+    static const SID_IDENTIFIER_AUTHORITY TrustAuthority = {SECURITY_PROCESS_TRUST_AUTHORITY};
+    PISID TrustSid = Sid;
+
+    if (TrustSid->SubAuthorityCount != SECURITY_PROCESS_TRUST_AUTHORITY_RID_COUNT ||
+        TrustSid->Revision != SID_REVISION ||
+        RtlCompareMemory(&TrustSid->IdentifierAuthority, &TrustAuthority, sizeof(TrustAuthority)) !=
+            sizeof(TrustAuthority))
+    {
+        return FALSE;
+    }
+    return *RtlSubAuthoritySid(TrustSid, 0) != 0 || *RtlSubAuthoritySid(TrustSid, 1) == 0;
+}
+
+BOOLEAN
+SepTrustSidDominates(
+    _In_opt_ PSID TokenTrustSid,
+    _In_opt_ PSID LabelSid)
+{
+    PISID Token = TokenTrustSid;
+    PISID Label = LabelSid;
+
+    if (Token != NULL && !SepIsValidTrustSid(Token))
+        return FALSE;
+    if (Label == NULL)
+        return TRUE;
+    if (!SepIsValidTrustSid(Label))
+        return FALSE;
+    if (Token == NULL)
+        return *RtlSubAuthoritySid(Label, 0) == 0;
+    return *RtlSubAuthoritySid(Token, 0) >= *RtlSubAuthoritySid(Label, 0) &&
+           *RtlSubAuthoritySid(Token, 1) >= *RtlSubAuthoritySid(Label, 1);
+}
+
+PACE
+SepGetTrustLabelAce(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor)
+{
+    BOOLEAN Present = FALSE;
+    BOOLEAN Defaulted;
+    PACL Sacl = NULL;
+    ULONG Index;
+    PACE Ace;
+
+    if (!NT_SUCCESS(RtlGetSaclSecurityDescriptor(SecurityDescriptor, &Present, &Sacl, &Defaulted)) ||
+        !Present || Sacl == NULL)
+    {
+        return NULL;
+    }
+
+    for (Index = 0; Index < Sacl->AceCount; Index++)
+    {
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace)))
+            break;
+        if (Ace->Header.AceType == SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE &&
+            !(Ace->Header.AceFlags & INHERIT_ONLY_ACE))
+        {
+            return Ace;
+        }
+    }
+    return NULL;
+}
+
+VOID
+SepCheckAccessFilter(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PTOKEN Token,
+    _Out_ PACCESS_MASK AllowedAccess,
+    _Out_ PBOOLEAN TrustProtected)
+{
+    SEP_CHECK_CONTEXT Context;
+    BOOLEAN Present = FALSE;
+    BOOLEAN Defaulted;
+    PACL Sacl = NULL;
+    ULONG Index;
+    PACE Ace;
+
+    *AllowedAccess = MAXULONG;
+    *TrustProtected = FALSE;
+
+    if (!NT_SUCCESS(RtlGetSaclSecurityDescriptor(SecurityDescriptor, &Present, &Sacl, &Defaulted)) ||
+        !Present || Sacl == NULL)
+    {
+        return;
+    }
+
+    RtlZeroMemory(&Context, sizeof(Context));
+    Context.Descriptor = SecurityDescriptor;
+    Context.Token = Token;
+
+    for (Index = 0; Index < Sacl->AceCount; Index++)
+    {
+        PISID Sid;
+        ACCESS_MASK Mask;
+        ULONG SidLength;
+
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace)))
+            break;
+        if (Ace->Header.AceType != SYSTEM_ACCESS_FILTER_ACE_TYPE ||
+            (Ace->Header.AceFlags & INHERIT_ONLY_ACE))
+        {
+            continue;
+        }
+
+        Sid = (PISID)&((PKNOWN_ACE)Ace)->SidStart;
+        SidLength = RtlLengthRequiredSid(Sid->SubAuthorityCount);
+        Mask = ((PKNOWN_ACE)Ace)->Mask;
+        if ((LONG)Ace->Header.AceSize - (LONG)SidLength - (LONG)FIELD_OFFSET(KNOWN_ACE, SidStart) <= 0 ||
+            (Mask & 0xFF000000))
+        {
+            break;
+        }
+
+        if (SepEvaluateCondition(&Context, Ace) != SepConditionTrue)
+        {
+            *AllowedAccess &= Mask | ACCESS_SYSTEM_SECURITY;
+            if (Ace->Header.AceFlags & TRUST_PROTECTED_FILTER_ACE_FLAG)
+                *TrustProtected = TRUE;
+        }
+    }
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -742,6 +870,198 @@ SeAccessCheck(
     *AccessStatus = STATUS_SUCCESS;
 
     return TRUE;
+}
+
+BOOLEAN
+NTAPI
+SeAccessCheckWithHint(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ ULONG SecurityDescriptorFlags,
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _In_ BOOLEAN SubjectContextLocked,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ACCESS_MASK PreviouslyGrantedAccess,
+    _Outptr_opt_ PPRIVILEGE_SET *Privileges,
+    _In_ PGENERIC_MAPPING GenericMapping,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Out_ PACCESS_MASK GrantedAccess,
+    _Out_ PNTSTATUS AccessStatus)
+{
+    PAGED_CODE();
+
+    /* TODO: the descriptor hints are not used to shorten the check */
+    UNREFERENCED_PARAMETER(SecurityDescriptorFlags);
+
+    return SeAccessCheck(SecurityDescriptor,
+                         SubjectSecurityContext,
+                         SubjectContextLocked,
+                         DesiredAccess,
+                         PreviouslyGrantedAccess,
+                         Privileges,
+                         GenericMapping,
+                         AccessMode,
+                         GrantedAccess,
+                         AccessStatus);
+}
+
+BOOLEAN
+NTAPI
+SeAccessCheckEx(
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _In_ BOOLEAN SubjectContextLocked,
+    _Inout_ PSE_ACCESS_REQUEST Request,
+    _Inout_ PSE_ACCESS_REPLY Reply,
+    _Inout_opt_ PSE_AUDIT_INFO AuditInfo,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    SEP_CHECK_CONTEXT Context;
+    PSECURITY_DESCRIPTOR Descriptor;
+    PPRIVILEGE_SET *Privileges = Reply->Privileges;
+    ACCESS_MASK Wanted = Request->DesiredAccess;
+    ACCESS_MASK Already = Request->PreviouslyGrantedAccess;
+    ACCESS_MASK Granted = 0;
+    NTSTATUS Entry = STATUS_SUCCESS;
+    NTSTATUS Status;
+    BOOLEAN List;
+
+    PAGED_CODE();
+
+    /* TODO: audits and access reasons are not produced */
+    UNREFERENCED_PARAMETER(AuditInfo);
+
+    if (Reply->Size < sizeof(SE_ACCESS_REPLY))
+        return FALSE;
+
+    if (Request->Size < sizeof(SE_ACCESS_REQUEST) ||
+        Request->SeSecurityDescriptor == NULL ||
+        Request->SeSecurityDescriptor->Size < sizeof(SE_SECURITY_DESCRIPTOR))
+    {
+        Reply->AccessStatus[0] = STATUS_INVALID_PARAMETER;
+        return FALSE;
+    }
+
+    /* A list of answers is one per object type, nothing else */
+    List = (Reply->ResultListCount > 1);
+    if (List && Reply->ResultListCount != Request->ObjectTypeListCount)
+    {
+        Reply->GrantedAccess[0] = 0;
+        Reply->AccessStatus[0] = STATUS_INVALID_PARAMETER;
+        return FALSE;
+    }
+
+    if (Privileges != NULL) *Privileges = NULL;
+    Descriptor = Request->SeSecurityDescriptor->SecurityDescriptor;
+
+    if (!SubjectContextLocked) SeLockSubjectContext(SubjectSecurityContext);
+
+    RtlZeroMemory(&Context, sizeof(Context));
+    Context.Descriptor = Descriptor;
+    Context.Token = (PTOKEN)SeQuerySubjectContextToken(SubjectSecurityContext);
+    Context.PrimaryToken = (PTOKEN)SubjectSecurityContext->PrimaryToken;
+    Context.PrincipalSelfSid = Request->PrincipalSelfSid;
+    Context.GenericMapping = Request->GenericMapping;
+    Context.MaximumAllowed = (Wanted & MAXIMUM_ALLOWED) != 0;
+
+    if (AccessMode == KernelMode)
+    {
+        /* The kernel is trusted with whatever it asks of an object */
+        if (Context.MaximumAllowed)
+            Granted = Request->GenericMapping->GenericAll | (Wanted & ~MAXIMUM_ALLOWED) | Already;
+        else
+            Granted = Wanted | Already;
+
+        Status = STATUS_SUCCESS;
+    }
+    else if ((Wanted == 0 && Already == 0) || Descriptor == NULL)
+    {
+        Status = STATUS_ACCESS_DENIED;
+    }
+    else if (SubjectSecurityContext->ClientToken != NULL &&
+             SubjectSecurityContext->ImpersonationLevel < SecurityImpersonation)
+    {
+        Status = STATUS_BAD_IMPERSONATION_LEVEL;
+    }
+    else
+    {
+        Status = SeCaptureObjectTypeList(Request->ObjectTypeList,
+                                         Request->ObjectTypeListCount,
+                                         KernelMode,
+                                         &Context.ObjectTypeList);
+        if (NT_SUCCESS(Status))
+        {
+            Context.ObjectTypeListLength = (Context.ObjectTypeList != NULL) ? Request->ObjectTypeListCount : 0;
+            Status = SepPrepareCheck(&Context, &Wanted, &Already, SubjectSecurityContext, Privileges, AccessMode);
+        }
+
+        if (NT_SUCCESS(Status))
+        {
+            Status = SepCheckList(&Context, Wanted, Already, 1, &Granted, &Entry);
+            if (NT_SUCCESS(Status)) Status = Entry;
+        }
+
+        /* What owning the object gives is handed back to the caller as already granted */
+        if (Context.CallerIsOwner)
+        {
+            BOOLEAN Present, Defaulted;
+            PACL Dacl = NULL;
+            ACCESS_MASK Owned;
+
+            if (NT_SUCCESS(RtlGetDaclSecurityDescriptor(Descriptor, &Present, &Dacl, &Defaulted)) &&
+                Present && Dacl != NULL && !SepDaclNamesOwnerRights(Dacl))
+            {
+                if (Context.MaximumAllowed)
+                {
+                    Owned = READ_CONTROL | WRITE_DAC;
+                }
+                else
+                {
+                    Owned = Request->DesiredAccess & (READ_CONTROL | WRITE_DAC);
+                    Request->DesiredAccess &= ~Owned;
+                }
+
+                Request->PreviouslyGrantedAccess |= Owned;
+            }
+        }
+
+        if (Context.ObjectTypeList != NULL)
+            SeReleaseObjectTypeList(Context.ObjectTypeList, KernelMode);
+    }
+
+    if (!SubjectContextLocked) SeUnlockSubjectContext(SubjectSecurityContext);
+
+    if (!NT_SUCCESS(Status))
+    {
+        Reply->GrantedAccess[0] = 0;
+        Reply->AccessStatus[0] = Status;
+
+        if (Privileges != NULL && *Privileges != NULL)
+        {
+            SeFreePrivileges(*Privileges);
+            *Privileges = NULL;
+        }
+
+        return FALSE;
+    }
+
+    Reply->GrantedAccess[0] = Granted;
+    Reply->AccessStatus[0] = STATUS_SUCCESS;
+    return TRUE;
+}
+
+BOOLEAN
+NTAPI
+SeSrpAccessCheck(
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _In_ BOOLEAN SubjectContextLocked,
+    _Inout_ PSE_ACCESS_REQUEST Request,
+    _Inout_ PSE_ACCESS_REPLY Reply,
+    _Inout_opt_ PSE_AUDIT_INFO AuditInfo,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    PAGED_CODE();
+
+    /* TODO: the software restriction form of the check is the plain one here */
+    return SeAccessCheckEx(SubjectSecurityContext, SubjectContextLocked, Request, Reply, AuditInfo, AccessMode);
 }
 
 /*

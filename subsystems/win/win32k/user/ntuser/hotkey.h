@@ -22,9 +22,16 @@ typedef struct _HOT_KEY
 #define IDHK_SNAP_UP     -12
 #define IDHK_SNAP_DOWN   -13
 
+/* Input Language Hot Keys */
+#define IDHK_LANG_NEXT   -14
+#define IDHK_LANG_PREV   -15
+
 VOID FASTCALL UnregisterWindowHotKeys(PWND Window);
 VOID FASTCALL UnregisterThreadHotKeys(PTHREADINFO pti);
-BOOL NTAPI co_UserProcessHotKeys(WORD wVk, BOOL bIsDown);
+UINT FASTCALL UserGetModifiers(PBYTE pKeyState);
+UINT FASTCALL UserModifierFromVk(WORD wVk);
+BOOL FASTCALL UserIsSecureHotKey(UINT fsModifiers, WORD wVk);
+BOOL NTAPI co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, UINT fModifiers);
 UINT FASTCALL DefWndGetHotKey(PWND pWnd);
 INT FASTCALL DefWndSetHotKey(PWND pWnd, WPARAM wParam);
 VOID FASTCALL SetDebugHotKeys(VOID);

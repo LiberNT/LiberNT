@@ -15,6 +15,7 @@
 
 #include <conutils.h>
 
+#include <tscounter.h>
 #include "resource.h"
 
 #define NAME_WIDTH 26
@@ -38,13 +39,44 @@ LocalServer(
     return GetComputerNameW(Computer, &Size) && !_wcsicmp(Name, Computer);
 }
 
-/* FIXME: the line, flow and connection settings, the counters and the sessions of virtual machines are not shown */
-static BOOL
-SettingsOption(
+#define SHOW_MODE    0x01
+#define SHOW_FLOW    0x02
+#define SHOW_CONNECT 0x04
+#define SHOW_COUNTER 0x08
+#define SHOW_VM      0x10
+
+static ULONG
+ShowOption(
     _In_ PCWSTR Option)
 {
-    return !_wcsicmp(Option, L"mode") || !_wcsicmp(Option, L"flow") || !_wcsicmp(Option, L"connect") ||
-           !_wcsicmp(Option, L"counter") || !_wcsicmp(Option, L"vm");
+    if (!_wcsicmp(Option, L"mode"))
+        return SHOW_MODE;
+    if (!_wcsicmp(Option, L"flow"))
+        return SHOW_FLOW;
+    if (!_wcsicmp(Option, L"connect"))
+        return SHOW_CONNECT;
+    if (!_wcsicmp(Option, L"counter"))
+        return SHOW_COUNTER;
+    if (!_wcsicmp(Option, L"vm"))
+        return SHOW_VM;
+    return 0;
+}
+
+static UINT
+HeaderOf(
+    _In_ ULONG Show)
+{
+    if (Show & SHOW_VM)
+        return IDS_HEADER_VM;
+    if (Show & SHOW_MODE)
+        return IDS_HEADER_MODE;
+    if ((Show & (SHOW_FLOW | SHOW_CONNECT)) == (SHOW_FLOW | SHOW_CONNECT))
+        return IDS_HEADER_FLOW_CONNECT;
+    if (Show & SHOW_FLOW)
+        return IDS_HEADER_FLOW;
+    if (Show & SHOW_CONNECT)
+        return IDS_HEADER_CONNECT;
+    return IDS_HEADER;
 }
 
 static VOID
@@ -60,21 +92,64 @@ PrintError(
 static VOID
 PrintSession(
     _In_ const WTS_SESSION_INFOW *Session,
-    _In_ BOOL Current)
+    _In_ DWORD Row,
+    _In_ BOOL Current,
+    _In_ ULONG Show)
 {
-    WCHAR Name[NAME_WIDTH + 1];
+    WCHAR Name[NAME_WIDTH + 1], Mark = Current ? L'>' : L' ';
+    PCWSTR State = (ULONG)Session->State < ARRAYSIZE(States) ? States[Session->State] : L"";
     LPWSTR User = NULL;
     DWORD Size;
 
     lstrcpynW(Name, Session->pWinStationName ? Session->pWinStationName : L"", ARRAYSIZE(Name));
-    _wcslwr(Name);
-    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, Session->SessionId, WTSUserName, &User, &Size))
-        User = NULL;
-    ConPrintf(StdOut, L"%c%-26s%-20.20s%7lu  %-8s%-12s%-8s\n", Current ? L'>' : L' ', Name, User ? User : L"",
-              Session->SessionId,
-              (ULONG)Session->State < ARRAYSIZE(States) ? States[Session->State] : L"", L"", L"");
+    if (!(Show & SHOW_VM))
+        _wcslwr(Name);
+    if ((Show & SHOW_VM) || !(Show & (SHOW_MODE | SHOW_FLOW | SHOW_CONNECT)))
+    {
+        if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, Session->SessionId, WTSUserName, &User, &Size))
+            User = NULL;
+    }
+    if (Show & SHOW_VM)
+        ConPrintf(StdOut, L"%4lu  %-26s%-20.20s%7lu   %-19s\n", Row, Name, User ? User : L"", Session->SessionId, State);
+    else if (Show & SHOW_MODE)
+    {
+        ConPrintf(StdOut, L"%c%-26s%-8s%33snone%13s1\n", Mark, Name, State, L"", L"");
+        if (Show & SHOW_FLOW)
+            ConPrintf(StdOut, L"%33sflow:%36s\n", L"", L"");
+        if (Show & SHOW_CONNECT)
+            ConPrintf(StdOut, L"%33sconnect:%6scts%19s\n", L"", L"", L"");
+    }
+    else if ((Show & (SHOW_FLOW | SHOW_CONNECT)) == (SHOW_FLOW | SHOW_CONNECT))
+        ConPrintf(StdOut, L"%c%-26s%37scts%19s\n", Mark, Name, L"", L"");
+    else if (Show & SHOW_FLOW)
+        ConPrintf(StdOut, L"%c%-26s%-8s%52s\n", Mark, Name, State, L"");
+    else if (Show & SHOW_CONNECT)
+        ConPrintf(StdOut, L"%c%-26s%-8s%25scts%19s\n", Mark, Name, State, L"", L"");
+    else
+        ConPrintf(StdOut, L"%c%-26s%-20.20s%7lu  %-8s%-12s%-8s\n", Mark, Name, User ? User : L"", Session->SessionId,
+                  State, L"", L"");
     if (User)
         WTSFreeMemory(User);
+}
+
+static VOID
+PrintCounters(VOID)
+{
+    BOOLEAN (WINAPI *GetCounters)(HANDLE, ULONG, PTS_COUNTER);
+    TS_COUNTER Counters[3];
+    HMODULE Winsta;
+    ULONG Index;
+
+    RtlZeroMemory(Counters, sizeof(Counters));
+    for (Index = 0; Index < ARRAYSIZE(Counters); Index++)
+        Counters[Index].counterHead.dwCounterID = TERMSRV_TOTAL_SESSIONS + Index;
+    Winsta = LoadLibraryW(L"winsta.dll");
+    GetCounters = Winsta ? (void *)GetProcAddress(Winsta, "WinStationGetTermSrvCountersValue") : NULL;
+    if (!GetCounters || !GetCounters(NULL, ARRAYSIZE(Counters), Counters))
+        return;
+    ConResPrintf(StdOut, IDS_COUNTER_CREATED, Counters[0].dwValue);
+    ConResPrintf(StdOut, IDS_COUNTER_DISCONNECTED, Counters[1].dwValue);
+    ConResPrintf(StdOut, IDS_COUNTER_RECONNECTED, Counters[2].dwValue);
 }
 
 static BOOL
@@ -106,8 +181,8 @@ int wmain(int argc, WCHAR *argv[])
 {
     PCWSTR Filter = NULL, Server = NULL, Option;
     WTS_SESSION_INFOW *Sessions;
-    DWORD Count, Index, Current = MAXDWORD;
-    BOOL Shown = FALSE;
+    DWORD Count, Index, Current = MAXDWORD, Row = 0;
+    ULONG Show = 0, Flag;
     int Arg;
 
     ConInitStdStreams();
@@ -129,7 +204,9 @@ int wmain(int argc, WCHAR *argv[])
         }
         if (!_wcsnicmp(Option, L"server:", 7) && Option[7])
             Server = Option + 7;
-        else if (!SettingsOption(Option))
+        else if ((Flag = ShowOption(Option)) != 0)
+            Show |= Flag;
+        else
             goto invalid;
     }
 
@@ -151,13 +228,14 @@ int wmain(int argc, WCHAR *argv[])
     {
         if (!Matches(&Sessions[Index], Filter))
             continue;
-        if (!Shown)
-            ConResPuts(StdOut, IDS_HEADER);
-        Shown = TRUE;
-        PrintSession(&Sessions[Index], Sessions[Index].SessionId == Current);
+        if (!Row)
+            ConResPuts(StdOut, HeaderOf(Show));
+        PrintSession(&Sessions[Index], Row++, Sessions[Index].SessionId == Current && !(Show & SHOW_VM), Show);
     }
     WTSFreeMemory(Sessions);
-    if (!Shown && Filter)
+    if (Show & SHOW_COUNTER)
+        PrintCounters();
+    if (!Row && Filter)
         ConResPrintf(StdOut, IDS_NO_SESSION, Filter);
     return 0;
 

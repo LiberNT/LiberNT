@@ -905,6 +905,8 @@ SdBusHardwareAttach(
     static const PCWSTR StarfiveJh7110Ids[] = { L"starfive_jh7110-mmc" };
     static const PCWSTR Bcm2835SdHostIds[] = { L"BCM2855", L"brcm_bcm2835-sdhost" };
     static const PCWSTR BrcmstbIds[] = { L"BRCM5D12", L"80860F16" };
+    static const PCWSTR Bcm2711Emmc2Ids[] = { L"BRCME88C" };
+    static const PCWSTR Tegra3Ids[] = { L"NVDA0112" };
     static const PCWSTR Bcm2847Ids[] = { L"BCM2847", L"brcm_bcm2835-sdhci" };
     static const PCWSTR GenesysGl975xIds[] = { L"VEN_17A0&DEV_9750", L"VEN_17A0&DEV_9755" };
     PDEVICE_OBJECT Pdo;
@@ -923,12 +925,13 @@ SdBusHardwareAttach(
     }
 
     {
-        BUS_INTERFACE_STANDARD Bus;
+        GUID BusType;
+        ULONG Length;
 
-        if (NT_SUCCESS(SdBusQueryPciBusInterface(FdoExtension, &Bus)))
+        if (NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusTypeGuid, sizeof(BusType), &BusType, &Length)) &&
+            IsEqualGUID(&BusType, &GUID_BUS_TYPE_PCI))
         {
             FdoExtension->PciDevice = TRUE;
-            Bus.InterfaceDereference(Bus.Context);
         }
     }
 
@@ -963,6 +966,22 @@ SdBusHardwareAttach(
         {
             DPRINT("SdBusHardwareAttach: BCM2847 hardware ops attached\n");
         }
+        return STATUS_SUCCESS;
+    }
+
+    if (SdBusDeviceMatchesAnyId(Pdo, Bcm2711Emmc2Ids, RTL_NUMBER_OF(Bcm2711Emmc2Ids)))
+    {
+        ASSERT(!FdoExtension->PciDevice);
+        FdoExtension->Adma2ViaAdapter = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    if (SdBusDeviceMatchesAnyId(Pdo, Tegra3Ids, RTL_NUMBER_OF(Tegra3Ids)))
+    {
+        ASSERT(!FdoExtension->PciDevice);
+        FdoExtension->Adma2ViaAdapter = TRUE;
+        /* Tegra 3 SDHCI fails a 64 KiB ADMA2 descriptor, which the spec encodes as length 0. */
+        FdoExtension->Adma2NoZeroLengthDescriptor = TRUE;
         return STATUS_SUCCESS;
     }
 

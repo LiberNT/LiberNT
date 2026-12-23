@@ -140,6 +140,7 @@ enum wined3d_cs_op
     WINED3D_CS_OP_CLEAR_UNORDERED_ACCESS_VIEW,
     WINED3D_CS_OP_COPY_UAV_COUNTER,
     WINED3D_CS_OP_GENERATE_MIPMAPS,
+    WINED3D_CS_OP_SET_RESOURCE_MIN_LOD,
     WINED3D_CS_OP_DECODE,
     WINED3D_CS_OP_EXECUTE_COMMAND_LIST,
     WINED3D_CS_OP_STOP,
@@ -494,7 +495,7 @@ struct wined3d_cs_blt_sub_resource
     uint32_t flags;
     struct wined3d_blt_fx fx;
     enum wined3d_texture_filter_type filter;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wined3d_swapchain *throttled_swapchain;
 #endif
 };
@@ -536,6 +537,13 @@ struct wined3d_cs_generate_mipmaps
 {
     enum wined3d_cs_op opcode;
     struct wined3d_shader_resource_view *view;
+};
+
+struct wined3d_cs_set_resource_min_lod
+{
+    enum wined3d_cs_op opcode;
+    struct wined3d_resource *resource;
+    float min_lod;
 };
 
 struct wined3d_cs_decode
@@ -640,6 +648,7 @@ static const char *debug_cs_op(enum wined3d_cs_op op)
         WINED3D_TO_STR(WINED3D_CS_OP_CLEAR_UNORDERED_ACCESS_VIEW);
         WINED3D_TO_STR(WINED3D_CS_OP_COPY_UAV_COUNTER);
         WINED3D_TO_STR(WINED3D_CS_OP_GENERATE_MIPMAPS);
+        WINED3D_TO_STR(WINED3D_CS_OP_SET_RESOURCE_MIN_LOD);
         WINED3D_TO_STR(WINED3D_CS_OP_DECODE);
         WINED3D_TO_STR(WINED3D_CS_OP_EXECUTE_COMMAND_LIST);
         WINED3D_TO_STR(WINED3D_CS_OP_STOP);
@@ -687,7 +696,7 @@ static void wined3d_cs_exec_present(struct wined3d_cs *cs, const void *data)
     swapchain = op->swapchain;
     desc = &swapchain->state.desc;
     back_buffer = swapchain->back_buffers[0];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A DirectComposition target owns the destination HWND. Present packets
      * use a NULL override for composition swapchains; interpreting that as
      * the device window would detach every committed visual again. */
@@ -2742,7 +2751,7 @@ static void wined3d_cs_exec_blt_sub_resource(struct wined3d_cs *cs, const void *
                 &op->dst_box, texture_from_resource(op->src_resource), op->src_sub_resource_idx,
                 &op->src_box, op->flags, &op->fx, op->filter)))
             FIXME("Blit failed.\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (op->throttled_swapchain)
             ReleaseSemaphore(op->throttled_swapchain->frame_latency_semaphore, 1, NULL);
 #endif
@@ -2755,7 +2764,7 @@ void wined3d_device_context_emit_blt_sub_resource(struct wined3d_device_context 
         unsigned int flags, const struct wined3d_blt_fx *fx, enum wined3d_texture_filter_type filter)
 {
     struct wined3d_cs_blt_sub_resource *op;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wined3d_swapchain *throttled_swapchain = NULL;
 
     if (context == &context->device->cs->c && dst_resource->type == WINED3D_RTYPE_TEXTURE_2D)
@@ -2788,7 +2797,7 @@ void wined3d_device_context_emit_blt_sub_resource(struct wined3d_device_context 
     else
         memset(&op->fx, 0, sizeof(op->fx));
     op->filter = filter;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     op->throttled_swapchain = throttled_swapchain;
 #endif
 
@@ -2797,7 +2806,7 @@ void wined3d_device_context_emit_blt_sub_resource(struct wined3d_device_context 
         wined3d_device_context_reference_resource(context, src_resource);
 
     wined3d_device_context_submit(context, WINED3D_CS_QUEUE_DEFAULT);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Front buffer updates count against the frame latency like presents */
     if (throttled_swapchain)
         WaitForSingleObject(throttled_swapchain->frame_latency_semaphore, INFINITE);
@@ -3009,6 +3018,32 @@ void wined3d_device_context_emit_generate_mipmaps(struct wined3d_device_context 
     wined3d_device_context_submit(context, WINED3D_CS_QUEUE_DEFAULT);
 }
 
+static void wined3d_cs_exec_set_resource_min_lod(struct wined3d_cs *cs, const void *data)
+{
+    const struct wined3d_cs_set_resource_min_lod *op = data;
+
+    assert(op->resource->type != WINED3D_RTYPE_BUFFER);
+    texture_from_resource(op->resource)->min_lod = op->min_lod;
+    device_invalidate_state(cs->c.device, STATE_GRAPHICS_SHADER_RESOURCE_BINDING);
+    device_invalidate_state(cs->c.device, STATE_COMPUTE_SHADER_RESOURCE_BINDING);
+}
+
+void wined3d_device_context_emit_set_resource_min_lod(struct wined3d_device_context *context,
+        struct wined3d_resource *resource, float min_lod)
+{
+    struct wined3d_cs_set_resource_min_lod *op;
+
+    assert(resource->type != WINED3D_RTYPE_BUFFER);
+    op = wined3d_device_context_require_space(context, sizeof(*op), WINED3D_CS_QUEUE_DEFAULT);
+    op->opcode = WINED3D_CS_OP_SET_RESOURCE_MIN_LOD;
+    op->resource = resource;
+    op->min_lod = min_lod;
+
+    wined3d_device_context_reference_resource(context, resource);
+
+    wined3d_device_context_submit(context, WINED3D_CS_QUEUE_DEFAULT);
+}
+
 static void wined3d_cs_exec_decode(struct wined3d_cs *cs, const void *data)
 {
     const struct wined3d_cs_decode *op = data;
@@ -3115,6 +3150,7 @@ static void (* const wined3d_cs_op_handlers[])(struct wined3d_cs *cs, const void
     /* WINED3D_CS_OP_CLEAR_UNORDERED_ACCESS_VIEW */ wined3d_cs_exec_clear_unordered_access_view,
     /* WINED3D_CS_OP_COPY_UAV_COUNTER            */ wined3d_cs_exec_copy_uav_counter,
     /* WINED3D_CS_OP_GENERATE_MIPMAPS            */ wined3d_cs_exec_generate_mipmaps,
+    /* WINED3D_CS_OP_SET_RESOURCE_MIN_LOD        */ wined3d_cs_exec_set_resource_min_lod,
     /* WINED3D_CS_OP_DECODE                      */ wined3d_cs_exec_decode,
     /* WINED3D_CS_OP_EXECUTE_COMMAND_LIST        */ wined3d_cs_exec_execute_command_list,
 };
@@ -3591,7 +3627,7 @@ static void wined3d_cs_exec_execute_command_list(struct wined3d_cs *cs, const vo
 
     TRACE("Executing command list %p.\n", op->list);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     queue = cs->queue ? &cs->queue[WINED3D_CS_QUEUE_MAP] : NULL;
 #else
     queue = &cs->queue[WINED3D_CS_QUEUE_MAP];
@@ -3601,7 +3637,7 @@ static void wined3d_cs_exec_execute_command_list(struct wined3d_cs *cs, const vo
         const struct wined3d_cs_packet *packet;
         enum wined3d_cs_op opcode;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         while (queue && !wined3d_cs_queue_is_empty(cs, queue))
 #else
         while (!wined3d_cs_queue_is_empty(cs, queue))
@@ -3745,7 +3781,7 @@ struct wined3d_cs *wined3d_cs_create(struct wined3d_device *device,
     {
         cs->c.ops = &wined3d_cs_mt_ops;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!(cs->queue = calloc(WINED3D_CS_QUEUE_COUNT, sizeof(*cs->queue))))
         {
             ERR("Failed to allocate command stream queues.\n");
@@ -3794,7 +3830,7 @@ struct wined3d_cs *wined3d_cs_create(struct wined3d_device *device,
     return cs;
 
 fail:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(cs->queue);
 #endif
     wined3d_state_destroy(cs->c.state);
@@ -3816,7 +3852,7 @@ void wined3d_cs_destroy(struct wined3d_cs *cs)
     wined3d_state_destroy(cs->c.state);
     state_cleanup(&cs->state);
     free(cs->data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(cs->queue);
 #endif
     free(cs);
@@ -4066,6 +4102,15 @@ static void wined3d_cs_packet_decref_objects(const struct wined3d_cs_packet *pac
             break;
         }
 
+        case WINED3D_CS_OP_SET_RESOURCE_MIN_LOD:
+        {
+            struct wined3d_cs_set_resource_min_lod *op;
+
+            op = (struct wined3d_cs_set_resource_min_lod *)packet->data;
+            wined3d_resource_decref(op->resource);
+            break;
+        }
+
         default:
             break;
     }
@@ -4312,6 +4357,15 @@ static void wined3d_cs_packet_incref_objects(struct wined3d_cs_packet *packet)
 
             op = (struct wined3d_cs_generate_mipmaps *)packet->data;
             wined3d_shader_resource_view_incref(op->view);
+            break;
+        }
+
+        case WINED3D_CS_OP_SET_RESOURCE_MIN_LOD:
+        {
+            struct wined3d_cs_set_resource_min_lod *op;
+
+            op = (struct wined3d_cs_set_resource_min_lod *)packet->data;
+            wined3d_resource_incref(op->resource);
             break;
         }
 

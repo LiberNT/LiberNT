@@ -6,6 +6,8 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/_dclass.c
     math/_dsign.c
     math/_dtest.c
+    math/_dpcomp.c
+    math/_dnorm.c
     math/_fdclass.c
     math/_fdsign.c
     math/_fdtest.c
@@ -24,8 +26,6 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/nextafter.c
     math/nextafterf.c
     math/nexttowardf.c
-    math/round.c
-    math/roundf.c
     math/scalbn.c
     math/scalbnf.c
     math/sincos.c
@@ -34,7 +34,9 @@ list(APPEND LIBCNTPR_MATH_SOURCE
 if(ARCH STREQUAL "i386")
     list(APPEND LIBCNTPR_MATH_SOURCE
         math/fabs.c
-        math/fabsf.c
+        math/i386/fabsf.c
+        math/round.c
+        math/roundf.c
         math/i386/ci.c
         math/i386/cicos.c
         math/i386/cilog.c
@@ -43,7 +45,7 @@ if(ARCH STREQUAL "i386")
         math/i386/cisqrt.c
         math/i386/ldexp.c
         math/i386/libm_sse2.c
-        math/amd64/_set_statfp.c
+        math/i386/set_statfp.c
         math/libm_sse2/_handle_error.c
         math/libm_sse2/acos.c
         math/libm_sse2/asin.c
@@ -54,6 +56,8 @@ if(ARCH STREQUAL "i386")
         math/log10.c
         math/pow.c
         math/trig.c
+        math/trunc.c
+        math/truncf.c
     )
     set_source_files_properties(math/libm_sse2/acos.c PROPERTIES COMPILE_DEFINITIONS acos=__libm_sse2_core_acos)
     set_source_files_properties(math/libm_sse2/asin.c PROPERTIES COMPILE_DEFINITIONS asin=__libm_sse2_core_asin)
@@ -65,7 +69,7 @@ if(ARCH STREQUAL "i386")
     set_source_files_properties(math/trig.c PROPERTIES COMPILE_DEFINITIONS "sin=__libm_sse2_core_sin;cos=__libm_sse2_core_cos;tan=__libm_sse2_core_tan")
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
         set_source_files_properties(
-            math/amd64/_set_statfp.c math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
+            math/i386/set_statfp.c math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
             math/libm_sse2/asin.c math/libm_sse2/atan.c math/libm_sse2/remainder_piby2.c
             math/exp.c math/log.c math/log10.c math/pow.c math/trig.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
@@ -96,16 +100,18 @@ if(ARCH STREQUAL "i386")
         math/i386/pow_asm.s
         math/i386/sin_asm.s
         math/i386/sqrt_asm.s
+        math/i386/statfp87_asm.s
         math/i386/tan_asm.s
     )
     list(APPEND CRT_MATH_ASM_SOURCE
         math/i386/ceilf.S
         math/i386/floorf.S
-        math/i386/fmod_asm.s
-        math/i386/fmodf_asm.s
+        math/i386/trigx87_asm.s
     )
     list(APPEND CRT_MATH_SOURCE
         math/_hypotf.c
+        math/fmod.c
+        math/fmodf.c
         math/i386/libm_crt.c
         math/ldexp.c
         math/logb.c
@@ -114,15 +120,16 @@ if(ARCH STREQUAL "i386")
         set_source_files_properties(
             math/i386/libm_crt.c math/ldexp.c
             math/ieee754/j0_y0.c math/ieee754/j1_y1.c math/ieee754/jn_yn.c
-            math/j0_y0.c math/j1_y1.c math/jn_yn.c
+            math/bessel01.c math/jn_yn.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
     endif()
 elseif(ARCH STREQUAL "amd64")
-    list(REMOVE_ITEM LIBCNTPR_MATH_SOURCE math/round.c math/roundf.c)
     list(APPEND LIBCNTPR_MATH_SOURCE
         math/amd64/_set_statfp.c
         math/amd64/round.c
         math/amd64/roundf.c
+        math/amd64/trunc.c
+        math/amd64/truncf.c
         # math/libm_sse2/_chgsign.c
         # math/libm_sse2/_chgsignf.c
         # math/libm_sse2/_copysign.c
@@ -222,30 +229,40 @@ else()
         math/log10.c
         math/pow.c
         math/libm_sse2/remainder_piby2.c
+        math/round.c
+        math/roundf.c
         math/sqrt.c
         math/trig.c
+        math/trunc.c
+        math/truncf.c
         math/cosf.c
         math/powf.c
         math/sinf.c
         math/sqrtf.c
     )
     list(APPEND CRT_MATH_SOURCE
-        math/_hypotf.c
         math/acosf.c
         math/asinf.c
         math/atan2f.c
         math/atanf.c
         math/ceilf.c
-        math/coshf.c
+        math/libm_sse2/cosh.c
+        math/libm_sse2/coshf.c
         math/expf.c
         math/fabsf.c
         math/floorf.c
         math/fmodf.c
+        math/libm_sse2/hypot.c
+        math/libm_sse2/hypotf.c
         math/ldexp.c
         math/modff.c
-        math/sinhf.c
+        math/libm_sse2/sinh.c
+        math/libm_sse2/sinhf.c
         math/tanf.c
-        math/tanhf.c
+        math/libm_sse2/tanh.c
+        math/libm_sse2/tanhf.c
+        math/libm_sse2/two_to_jby64_head_tail_table.c
+        math/libm_sse2/two_to_jby64_table.c
     )
 endif()
 
@@ -266,20 +283,36 @@ if(NOT ARCH STREQUAL "amd64")
     list(APPEND CRT_MATH_SOURCE
         math/acos.c
         math/asin.c
-        math/cosh.c
         math/cosf.c
         math/exp2.c
-        math/hypot.c
         math/modf.c
         math/s_modf.c
-        math/sinh.c
-        math/tanh.c
     )
+endif()
+
+if(ARCH STREQUAL "i386")
+    list(APPEND CRT_MATH_SOURCE
+        math/hypot.c
+        math/libm_sse2/cosh.c
+        math/libm_sse2/coshf.c
+        math/libm_sse2/sinh.c
+        math/libm_sse2/sinhf.c
+        math/libm_sse2/tanh.c
+        math/libm_sse2/tanhf.c
+    )
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        set_source_files_properties(
+            math/libm_sse2/cosh.c math/libm_sse2/coshf.c
+            math/libm_sse2/sinh.c math/libm_sse2/sinhf.c
+            math/libm_sse2/tanh.c math/libm_sse2/tanhf.c
+            PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
+    endif()
 endif()
 
 list(APPEND CRT_MATH_SOURCE
     ${LIBCNTPR_MATH_SOURCE}
     math/adjust.c
+    math/bessel01.c
     math/cabs.c
     math/fdivbug.c
     math/fma.c
@@ -289,14 +322,10 @@ list(APPEND CRT_MATH_SOURCE
     math/ieee754/j0_y0.c
     math/ieee754/j1_y1.c
     math/ieee754/jn_yn.c
-    math/j0_y0.c
-    math/j1_y1.c
     math/jn_yn.c
     math/ldiv.c
     math/logf.c
     math/powf.c
-    math/trunc.c
-    math/truncf.c
 )
 list(REMOVE_DUPLICATES CRT_MATH_SOURCE)
 
@@ -332,6 +361,18 @@ else()
         math/libm_sse2/_handle_error.c
         math/libm_sse2/atan2.c)
 endif()
+
+if(ARCH STREQUAL "i386")
+    set(sinh_overflow_flags "AMD_F_INEXACT|AMD_F_OVERFLOW")
+    set(tanh_saturated_flags "AMD_F_INEXACT")
+else()
+    set(sinh_overflow_flags "AMD_F_OVERFLOW")
+    set(tanh_saturated_flags "0")
+endif()
+set_source_files_properties(math/libm_sse2/sinh.c
+    PROPERTIES COMPILE_DEFINITIONS "SINH_OVERFLOW_FLAGS=${sinh_overflow_flags}")
+set_source_files_properties(math/libm_sse2/tanh.c
+    PROPERTIES COMPILE_DEFINITIONS "TANH_SATURATED_FLAGS=${tanh_saturated_flags}")
 
 add_asm_files(atan2_asm ${ATAN2_ASM_SOURCE})
 add_library(atan2 ${ATAN2_SOURCE} ${atan2_asm})

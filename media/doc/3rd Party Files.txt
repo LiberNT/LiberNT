@@ -11,11 +11,10 @@ Path: base/applications/cmdutils/glmark2
 Used Version: 2023.01 (22c527cb0556f3a1ac4445aaa52cc532760928d5)
 License: GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later.html), SGI notice for src/scene-ideas (COPYING.SGI)
 URL: https://github.com/glmark2/glmark2
-Modifications: dropped android, doc, fastlane, meson and the bundled libjpeg-turbo; executable-relative data path and 5 second default scene duration under __REACTOS__
+Modifications: dropped android, doc, fastlane, meson and the bundled libjpeg-turbo; executable-relative data path and 5 second default scene duration under __LIBERNT__
 
 Title: rdesktop
 Path: base/applications/mstsc
-Path: modules/rosapps/applications/net/tsclient
 Used Version: 1.8.3
 License: GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later.html)
 URL: https://github.com/rdesktop/rdesktop
@@ -208,23 +207,11 @@ Used Version: git commit 3428c5f
 License: MS-PL (https://spdx.org/licenses/MS-PL.html)
 URL: https://github.com/microsoft/Windows-driver-samples/tree/master/storage/class/disk
 
-Title: Microsoft SCSI Floppy (sfloppy) Storage Class Driver
-Path: drivers/storage/class/sfloppy
-Used Version: git commit 8fb512a
-License: MS-PL (https://spdx.org/licenses/MS-PL.html)
-URL: https://github.com/microsoft/Windows-driver-samples/tree/master/storage/sfloppy
-
 Title: Universal ATA driver for Windows
 Path: drivers/storage/ide/uniata
 Used Version: 0.47b
 License: BSD-like
 URL: https://alter.org.ua/soft/win/uni_ata/
-
-Title: Miniport driver for the Buslogic BT 958 SCSI Controller
-Path: drivers/storage/port/buslogic
-Used Version: 1.2.0.4 (2005-08-17)
-License: GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later.html)
-URL: https://customerconnect.vmware.com/downloads/details?productId=23&downloadGroup=SERVER-SCSI-OS
 
 Title: AC97 Sample Driver
 Path: drivers/wdm/audio/drivers/ac97
@@ -306,12 +293,6 @@ Used Version: 1.0 REV 5
 License: GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later.html)
 URL: http://www.gnu.org/software/adns/, http://adns.jgaa.com
 
-Title: CardLib
-Path: sdk/lib/3rdparty/cardlib
-Used Version: 2005-07-14
-License: "Public Domain"
-URL: https://www.catch22.net/tuts/cards/cardlib/
-
 Title: lwIP - A Lightweight TCP/IP stack
 Path: drivers/network/tcpip/lwip
 Used Version: 2.2.0
@@ -338,7 +319,7 @@ Path: sdk/lib/3rdparty/freerdp
 Used Version: 3.32.0 (git tag 3.32.0)
 License: Apache-2.0 (https://spdx.org/licenses/Apache-2.0.html)
 URL: https://github.com/FreeRDP/FreeRDP
-Modifications: submodules/freerdp-libernt.patch: RDPDR read and write requests keep 64-bit offsets and a write acknowledgement is read as a length; bitmapLength of TS_BITMAP_DATA counts the TS_CD_HEADER (MS-RDPBCGR 2.2.9.1.1.3.1.2.2); zgfx_compress_segment implements RDP 8.0 bulk compression (MS-RDPEGFX 3.1.9.1) instead of sending raw segments; the graphics pipeline server gathers the PDUs of a frame into one compressed message; the password read from the Client Info PDU and from the CredSSP credentials is cleared from memory once copied; Windows SDK paths instead of the MinGW-w64 ones, an fgetpos _ftelli64, NAN for nan(""), memmove_s for wmemmove_s and an empty FREERDP_API under __REACTOS__. Only the WinPR, core library and server sources the RDP server uses are built, with the headers CMake generates for LiberNT in sdk/lib/3rdparty/freerdp
+Modifications: submodules/freerdp-libernt.patch: RDPDR read and write requests keep 64-bit offsets and a write acknowledgement is read as a length; bitmapLength of TS_BITMAP_DATA counts the TS_CD_HEADER (MS-RDPBCGR 2.2.9.1.1.3.1.2.2); zgfx_compress_segment implements RDP 8.0 bulk compression (MS-RDPEGFX 3.1.9.1) instead of sending raw segments; the graphics pipeline server gathers the PDUs of a frame into one compressed message; the password read from the Client Info PDU and from the CredSSP credentials is cleared from memory once copied; Windows SDK paths instead of the MinGW-w64 ones, an fgetpos _ftelli64, NAN for nan(""), memmove_s for wmemmove_s and an empty FREERDP_API under __LIBERNT__. Only the WinPR, core library and server sources the RDP server uses are built, with the headers CMake generates for LiberNT in sdk/lib/3rdparty/freerdp
 
 Title: FreeType
 Path: sdk/lib/3rdparty/freetype
@@ -403,6 +384,13 @@ License: Apache-2.0 (https://spdx.org/licenses/Apache-2.0.html)
 URL: https://github.com/openssl/openssl
 Modifications: none; only libcrypto and libssl are built, from a no-asm, no-shared, no-module MinGW configuration without the algorithms and protocols the RDP server does not use, generated at configure time
 
+Title: DirectX Shader Compiler (headers)
+Path: sdk/lib/3rdparty/dxc
+Used Version: 1.10.2605.37 (c4d8f4f99aa221da58cd540bf2099a2889632ab6)
+License: NCSA (https://spdx.org/licenses/NCSA.html)
+URL: https://github.com/microsoft/DirectXShaderCompiler
+Modifications: none; only the headers of the view ID validator
+
 Title: STLport
 Path: sdk/lib/3rdparty/stlport
 Used Version: 5.2.1
@@ -447,14 +435,6 @@ Used Version: git commit 6121d02
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/amd/win-libm
 
-Title: Virtual Floppy Drive
-Path: modules/rosapps/applications/cmdutils/vfdcmd
-Path: modules/rosapps/drivers/vfd
-Path: modules/rosapps/lib/vfdlib
-Used Version: 2.1.2008.206
-License: GPL-2.0 (https://spdx.org/licenses/GPL-2.0.html)
-URL: https://vfd.sourceforge.net/
-
 Title: libdxg - WDDM Headers
 Path: sdk/include/psdk/d3dukmdt.h
 Path: sdk/include/psdk/d3dkmdt.h
@@ -484,26 +464,28 @@ Path: sdk/lib/3rdparty/plutovg
 Used Version: 1.3.3
 License: MIT (https://spdx.org/licenses/MIT.html); FreeType rasterizer parts: FTL (https://spdx.org/licenses/FTL.html)
 URL: https://github.com/sammycage/plutovg
+Modifications: fills flatten Bezier curves in user space to a quarter device pixel before rasterizing; scaled plain textures sample the edge texel at their anti-aliased edges; paths keep double-precision points; matrices and transform parsing use double precision; strokes of a device pixel or less use a hairline rasterizer and wider strokes a double-precision outline stroker, both drawing as KDE does; SVG gradients use a 16-bit colour table with opacity applied separately; a gradient paint can carry its own opacity; path data rejects malformed commands as KDE does and accepts a repeated close
 
 Title: lunasvg
 Path: sdk/lib/3rdparty/lunasvg
 Used Version: 3.5.0
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/sammycage/lunasvg
+Modifications: a rect whose rx or ry is given as 0 keeps square corners; numbers, lengths, points, rectangles and transforms use double precision; rects, circles and ellipses are built as KDE builds them; bounding boxes ignore empty children and include exact stroke and curve extents; opacity is applied per fill and stroke, with a layer only where KDE uses one; drawing an element applies its ancestors' opacity; children of unknown elements are kept; a path whose data KDE rejects is dropped with its id; the last element with an id wins, the first paint server with an id wins; filter elements with Gaussian blur primitives blur the element as KDE does
 
 Title: linkedom (bundled with the packages it uses and the core-js URL polyfill)
 Path: sdk/lib/3rdparty/linkedom
 Used Version: linkedom 0.18.15, core-js 3.51.0, htmlparser2 10.1.0, css-select 7.0.0, css-what 8.0.0, cssomnom 0.1.12, dom-serializer 3.1.1, domelementtype 3.0.0, domhandler 6.0.1, domutils 4.0.2, entities 8.1.0, nth-check 3.0.1, boolbase 2.0.0, uhyphen 0.2.0
 License: ISC, MIT, BSD-2-Clause and Apache-2.0; each package's text is in LICENSES.txt
 URL: https://github.com/WebReflection/linkedom
-Modifications: linkedom.js is generated from entry.mjs with "esbuild entry.mjs --bundle --minify --legal-comments=none --format=iife --platform=neutral --target=es2020 --main-fields=module,main --external:canvas"
+Modifications: linkedom.js is generated from entry.mjs with "esbuild entry.mjs --bundle --minify --legal-comments=none --format=iife --platform=neutral --target=es2020 --main-fields=module,main --external:canvas"; then edited in place: the URL class and JSON.stringify are kept in private variables, the document type and the document of parseHTML get their parent and siblings, a change of the style attribute records a mutation and keeps the style writes that follow it, and insertBefore, removeChild and replaceChild detach nodes without invoking a page-defined remove method
 
 Title: QuickJS-ng
 Path: sdk/lib/3rdparty/quickjs
 Used Version: 0.18.0
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/quickjs-ng/quickjs
-Modifications: library sources only (no qjs, qjsc or quickjs-libc); quickjs_libernt.h is force-included through CMake for the Windows and C99 math declarations
+Modifications: library sources only (no qjs, qjsc or quickjs-libc); quickjs_libernt.h is force-included through CMake for the Windows and C99 math declarations and for C99 snprintf results; quickjs.c and quickjs.h carry the switches and hooks lntweb needs for the document modes of Internet Explorer (host objects, JScript functions and arguments, typeof unknown, indirect eval, delete hook, caller, discarded results, method reads), for-in over the keys a Proxy adds, and the error texts of a missing method and of a property that is not writable
 
 Title: Brotli (decoder only)
 Path: sdk/lib/3rdparty/brotli
@@ -518,3 +500,43 @@ Used Version: 1.0.2
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/google/woff2
 Modifications: decoder sources and headers only; woff2_libernt.h is force-included through CMake for the byte swaps
+
+Title: bhyve (vmm)
+Path: ntos/hypervisor/amd64, ntos/hypervisor/compat, ntos/io/iommu/amdvi.c, ntos/io/iommu/dmaremap.c, ntos/io/iommu/vtd.c
+Used Version: FreeBSD f906e143da1 (2026-12-12), sys/amd64/vmm
+License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
+URL: https://cgit.freebsd.org/src/tree/sys/amd64/vmm
+Modifications: changes are under __LIBERNT__; files that start with hv are LiberNT's own. The compat headers replace the FreeBSD kernel interface, and the files in ntos/io/iommu are rewritten for the IOMMU interface of the I/O manager
+
+Title: mingw-w64 Windows Hypervisor Platform headers
+Path: sdk/include/psdk/winhvplatform.h, sdk/include/psdk/winhvplatformdefs.h
+License: Public Domain
+URL: https://www.mingw-w64.org
+
+Title: WinUI 3
+Path: submodules/winui (feed)
+Used Version: git commit 19b8658 (main, for Windows App SDK 2.7.2)
+License: MIT (https://spdx.org/licenses/MIT.html)
+URL: https://github.com/microsoft/microsoft-ui-xaml
+Modifications: none. The source is not built yet: it needs Windows App SDK libraries that Microsoft only publishes as binaries
+
+Title: FreeBSD HD Audio codec driver (hdaa)
+Path: drivers/wdm/audio/drivers/hdaudio/freebsd
+Used Version: FreeBSD 3fd55be (2026-12-15), sys/dev/sound/pci/hda: hdaa.c, hdaa.h, hdaa_patches.c, hda_reg.h, hdac.h, pin_patch.h, pin_patch_realtek.h
+License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
+URL: https://cgit.freebsd.org/src/tree/sys/dev/sound/pci/hda
+Modifications: none; the files are copied unchanged. drivers/wdm/audio/drivers/hdaudio/compat provides the FreeBSD kernel interfaces they use, hdacodec.c runs them on one audio function group, and hdacodec_level.c (BSD-2-Clause) sets a level in quarter decibels the way hdaa_audio_ctl_dev_volume does
+
+Title: Unicode CLDR time zone data
+Path: dll/win32/windows.globalization/time_zone_names.h
+Used Version: CLDR 48
+License: Unicode-3.0 (https://spdx.org/licenses/Unicode-3.0.html)
+URL: https://cldr.unicode.org
+Modifications: a table generated from the Windows zone mapping and the time zone aliases
+
+Title: Fluent UI System Icons
+Path: media/fonts/segmdl2.ttf
+Used Version: git commit b9d852d0c2
+License: MIT (https://spdx.org/licenses/MIT.html)
+URL: https://github.com/microsoft/fluentui-system-icons
+Modifications: media/fonts/segmdl2.py puts the icons listed in media/fonts/segmdl2.map at the codes of the Windows symbol font, without the padding around them

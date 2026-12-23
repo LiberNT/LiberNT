@@ -18,6 +18,10 @@ START_TEST(strtof_hex)
         { "  +0x1p-149x", 11, 0x1p-149f },
         { "0x1.000001p+0,", 13, 1.0f },
         { "0X1.FFFFFEP+127/", 15, FLT_MAX },
+        { "0x1.8p+!", 5, 1.5f },
+        { "-0x1p-?", 4, -1.0f },
+        { "+0X.8P/", 5, 0.5f },
+        { "-0x0P+?", 4, -0.0f },
     };
     static const char Overflow[] = "0x1p128!";
     unsigned int Index;

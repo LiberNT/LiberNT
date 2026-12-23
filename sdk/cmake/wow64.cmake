@@ -15,12 +15,22 @@ set(WOW64_I386_TARGETS ${WOW64_I386_MODULES} ${WOW64_I386_AUXILIARY_MODULES} ${W
 # ARM64EC ICDs cannot be loaded into an i386 process.
 set(WOW64_I386_MESA_FILE)
 set(WOW64_I386_MESA_D3D_FILE)
+set(WOW64_I386_MESA_D3D10ZINK_FILE)
 if(TARGET mesa_gallium)
     set(WOW64_I386_MESA_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll")
+    set(WOW64_I386_MESA_D3D10ZINK_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/d3d10zink.dll")
     if(ARCH STREQUAL "arm64")
         set(WOW64_I386_MESA_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/rpi5vc4d3d.dll")
     endif()
     list(APPEND WOW64_I386_TARGETS mesa_gallium)
+endif()
+set(_wow_swcore_source OFF)
+if(_mesa_swcore_source AND NOT MESA_LLVMPIPE_WOW64_PAYLOAD)
+    set(_wow_swcore_source ON)
+    set(_wow_payload "${WOW64_I386_BINARY_DIR}/submodules/mesa-llvmpipe-payload")
+    mesa_stage_swcore("${_wow_payload}/source" SysWOW64 "${_wow_payload}/source/mesa-llvmpipe-wow64-licenses.zip"
+                      _wow_swcore_outputs TARGET wow64_i386)
+    list(APPEND WOW64_I386_TARGETS mesa-llvmpipe)
 endif()
 
 # dxilconv.dll is loaded by the Direct3D 12 runtime of 32-bit processes too.
@@ -83,6 +93,8 @@ foreach(_target IN LISTS WOW64_I386_TARGETS)
     _wow64_collect_linked_modules("${_target}")
 endforeach()
 
+compat_runtime_check_dynamic_modules("i386 WoW64" ${WOW64_I386_TARGETS})
+
 # The manifest must cover the static link closure of everything it lists;
 # fail with the exact names to add so the list cannot silently rot.
 get_property(_wow64_linked_modules GLOBAL PROPERTY WOW64_I386_LINKED_MODULES)
@@ -143,11 +155,25 @@ if(WOW64_I386_DXILCONV_FILE)
 endif()
 if(WOW64_I386_MESA_FILE)
     list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_FILE}")
-    add_optional_registry_inf(INF "${REACTOS_SOURCE_DIR}/dll/opengl/mesa_gallium/mesa-gallium-wow64.inf"
-                              REQUIRES "${WOW64_I386_MESA_FILE}")
+    if(NOT MESA_SWCORE_WOW64)
+        add_optional_registry_inf(INF "${REACTOS_SOURCE_DIR}/dll/opengl/mesa_gallium/mesa-gallium-wow64.inf"
+                                  REQUIRES "${WOW64_I386_MESA_FILE}")
+    endif()
+    if(WOW64_I386_MESA_D3D10ZINK_FILE)
+        list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_D3D10ZINK_FILE}")
+    endif()
     if(WOW64_I386_MESA_D3D_FILE)
         list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_D3D_FILE}")
     endif()
+endif()
+if(MESA_SWCORE_WOW64)
+    set(_wow_icd_inf "${REACTOS_SOURCE_DIR}/submodules/mesa-llvmpipe-payload.inf")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_wow_icd_inf}")
+    file(READ "${_wow_icd_inf}" _wow_icd)
+    string(REPLACE "SOFTWARE\\Microsoft" "SOFTWARE\\Wow6432Node\\Microsoft" _wow_icd "${_wow_icd}")
+    set(_wow_icd_inf "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe-wow64.inf")
+    file(CONFIGURE OUTPUT "${_wow_icd_inf}" CONTENT "${_wow_icd}" @ONLY NEWLINE_STYLE CRLF)
+    add_registry_inf("${_wow_icd_inf}")
 endif()
 
 set(WOW64_I386_VALIDATION_FILES ${WOW64_I386_FILES} ${WOW64_I386_OPTIONAL_FILES})
@@ -196,12 +222,13 @@ set(_wow64_i386_cmake_args
     -DPCH:BOOL=${PCH}
     -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
     -DREACTOS_TARGET_NT:STRING=${REACTOS_TARGET_NT}
-    -DROSCONFIG_PROFILE:STRING=generic
-    -DROSCONFIG_SKIP_OVERRIDES:BOOL=ON
+    -DLNTCONFIG_PROFILE:STRING=generic
+    -DLNTCONFIG_SKIP_OVERRIDES:BOOL=ON
     -DSEPARATE_DBG:BOOL=${SEPARATE_DBG}
     -DUSE_DUMMY_PSEH:BOOL=${USE_DUMMY_PSEH}
     -DWITH_DEBUG_SYMBOLS:BOOL=${WITH_DEBUG_SYMBOLS}
     -DENABLE_ROSTESTS:BOOL=${ENABLE_ROSTESTS}
+    -DENABLE_LNTWEB:BOOL=${ENABLE_LNTWEB}
     -DENABLE_APPSMOKE_TESTS:BOOL=${ENABLE_APPSMOKE_TESTS})
 
 if(MSVC)
@@ -213,14 +240,27 @@ if(WOW64_I386_DXILCONV_FILE)
 else()
     list(APPEND _wow64_i386_cmake_args -DENABLE_DXILCONV:BOOL=OFF)
 endif()
-if(WOW64_I386_MESA_FILE)
+list(APPEND _wow64_i386_cmake_args
+    -DENABLE_MESA_LLVMPIPE:BOOL=${_wow_swcore_source}
+    -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=${_wow_swcore_source}
+    -DMESA_GALLIUM_FROM_SOURCE:BOOL=${MESA_GALLIUM_FROM_SOURCE})
+if(_wow_swcore_source)
+    set(MESA_I386_LLVM_ROOT "" CACHE PATH "Prebuilt Windows i386 LLVM installation for WoW64")
+    set(MESA_I386_LLVM_LICENSE_FILE "" CACHE FILEPATH "License for the i386 LLVM installation")
     list(APPEND _wow64_i386_cmake_args
-        -DMESA_GALLIUM_FROM_SOURCE:BOOL=ON
+        -DMESA_LLVM_ROOT:PATH=${MESA_I386_LLVM_ROOT}
+        -DMESA_LLVM_LICENSE_FILE:FILEPATH=${MESA_I386_LLVM_LICENSE_FILE}
+        -DMESA_DIRECTX_HEADERS_ROOT:PATH=${MESA_DIRECTX_HEADERS_ROOT})
+endif()
+if(WOW64_I386_MESA_FILE OR _wow_swcore_source)
+    list(APPEND _wow64_i386_cmake_args
         -DMESA_BISON:FILEPATH=${MESA_BISON}
         -DMESA_FLEX:FILEPATH=${MESA_FLEX}
         -DMESA_PYTHON:FILEPATH=${MESA_PYTHON})
-else()
-    list(APPEND _wow64_i386_cmake_args -DMESA_GALLIUM_FROM_SOURCE:BOOL=OFF)
+    if(MESA_GLSLANG_VALIDATOR)
+        list(APPEND _wow64_i386_cmake_args
+            -DMESA_GLSLANG_VALIDATOR:FILEPATH=${MESA_GLSLANG_VALIDATOR})
+    endif()
 endif()
 
 # Reconfigure the i386 rules only when their configuration inputs change. Once
@@ -288,7 +328,7 @@ add_custom_target(wow64_i386 ALL
     ${_wow64_i386_heal}
     COMMAND ${_wow64_i386_env} ${REACTOS_NESTED_BUILD} "${WOW64_I386_BINARY_DIR}" --target ${WOW64_I386_TARGETS}
     ${_wow64_i386_validate}
-    BYPRODUCTS ${WOW64_I386_VALIDATION_FILES}
+    BYPRODUCTS ${WOW64_I386_VALIDATION_FILES} ${_wow_swcore_outputs}
     COMMENT "Building ${_wow64_i386_target_count} i386 WoW64 targets"
     USES_TERMINAL
     VERBATIM)
@@ -321,13 +361,6 @@ add_cd_file(TARGET wow64_i386 FILE ${_wow64_gdiplus_file} DESTINATION reactos/wi
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_gdiplus_file} DESTINATION reactos/winsxs/x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.14393.0_none_deadbeef FOR all)
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_msvcr80_file} ${_wow64_msvcp80_file} ${_wow64_msvcm80_file} DESTINATION reactos/winsxs/x86_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.9680_none_deadbeef FOR all)
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_msvcr90_file} ${_wow64_msvcp90_file} ${_wow64_msvcm90_file} DESTINATION reactos/winsxs/x86_microsoft.vc90.crt_1fc8b3b9a1e18e3b_9.0.30729.6161_none_deadbeef FOR all)
-_wow64_get_target_file(fusion _wow64_fusion_file)
-_wow64_get_target_file(fusion_1_1 _wow64_fusion_1_1_file)
-_wow64_get_target_file(fusion_2_0 _wow64_fusion_2_0_file)
-add_cd_file(TARGET wow64_i386 FILE ${_wow64_fusion_file} DESTINATION reactos/Microsoft.NET/Framework/v1.0.3705 FOR all)
-add_cd_file(TARGET wow64_i386 FILE ${_wow64_fusion_1_1_file} DESTINATION reactos/Microsoft.NET/Framework/v1.1.4322 FOR all)
-add_cd_file(TARGET wow64_i386 FILE ${_wow64_fusion_file} DESTINATION reactos/Microsoft.NET/Framework/v4.0.30319 FOR all)
-add_cd_file(TARGET wow64_i386 FILE ${_wow64_fusion_2_0_file} DESTINATION reactos/Microsoft.NET/Framework/v2.0.50727 FOR all)
 add_cd_file(FILE
     ${REACTOS_SOURCE_DIR}/dll/win32/comctl32/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.2600.2982_none_deadbeef.manifest
     ${REACTOS_SOURCE_DIR}/dll/win32/comctl32/x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef.manifest

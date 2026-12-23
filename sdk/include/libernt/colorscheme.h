@@ -13,9 +13,12 @@
 #define REACTOS_PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 
 #define REACTOS_DWM_COLOR_SCHEME L"ColorScheme"
+#define DWM_NOTIFICATION_CLASS L"LiberNT.Dwm.Notification"
 
 #define DWM_COLOR_SCHEME_LIGHT 0u
 #define DWM_COLOR_SCHEME_DARK  1u
+
+#define UXTHEME_PROP_STABLE_DARK_FRAME L"LiberNT.Settings.StableDarkFrame"
 
 #define DWM_SHELL_MATERIAL_APP(Scheme) \
     ((Scheme) == DWM_COLOR_SCHEME_LIGHT ? L"TaskbarLight" : L"Taskbar")
@@ -80,10 +83,17 @@ DwmSettingsWriteColorScheme(DWORD Scheme)
 }
 
 static __inline void
+DwmSettingsNotifyThemeChange(void)
+{
+    HWND Dwm = FindWindowW(DWM_NOTIFICATION_CLASS, NULL);
+
+    if (Dwm)
+        SendMessageTimeoutW(Dwm, WM_THEMECHANGED, 0, 0, SMTO_ABORTIFHUNG, 2000, NULL);
+}
+
+static __inline void
 DwmSettingsBroadcastColorScheme(void)
 {
-    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet",
-                        SMTO_NORMAL, 2000, NULL);
-    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)REACTOS_DWM_SETTINGS_KEY,
-                        SMTO_NORMAL, 2000, NULL);
+    SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet");
+    SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)REACTOS_DWM_SETTINGS_KEY);
 }

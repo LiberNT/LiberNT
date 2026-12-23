@@ -50,9 +50,12 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/halarm64.c
         ${_arm_hal_common_dir}/halarm64_acpi_int.c
         ${_arm_hal_common_dir}/halext.c
+        ${_arm_hal_common_dir}/pciroutecache.c
         ${_arm_hal_common_dir}/sysinfo.c
+        ${_arm_hal_common_dir}/timer.c
         ${_arm_hal_common_dir}/devtree.c
         ${_arm_hal_common_dir}/smp.c
+        ${_arm_hal_arch_dir}/firmware.c
         ${_arm_hal_arch_dir}/psci.c
         ${_arm_hal_arch_dir}/start.c
         ${_arm_hal_common_dir}/kernstubs.c
@@ -61,10 +64,8 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/gic/gic_its.c
         ${_arm_hal_common_dir}/gic/gic_redist.c
         ${_arm_hal_common_dir}/gic/gicv2.c
-        ${_arm_hal_common_dir}/gic/gicv3.c)
-    if(ARCH STREQUAL "arm")
-        list(APPEND _arm_hal_sources ${_arm_hal_arch_dir}/pciconfig.c)
-    endif()
+        ${_arm_hal_common_dir}/gic/gicv3.c
+        ${_arm_hal_common_dir}/pciconfig.c)
     set_property(SOURCE ${_arm_hal_sources} PROPERTY SKIP_PRECOMPILE_HEADERS ON)
     set_property(SOURCE ${_arm_hal_sources} APPEND PROPERTY COMPILE_DEFINITIONS _NTHAL_)
     set_property(SOURCE ${_arm_hal_sources} APPEND PROPERTY INCLUDE_DIRECTORIES
@@ -116,6 +117,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/wddm.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/wnf.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exatom.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exbootdev.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/excallback.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exdbgctrl.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exevent.c
@@ -131,9 +133,14 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/exlocale.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exlookaside.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exprofile.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/expushauto.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/expushcache.c
+    ${REACTOS_SOURCE_DIR}/ntos/em/em.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/expushlock.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exresource.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exrundown.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exsecpool.c
+    ${REACTOS_SOURCE_DIR}/ntos/whea/wheaapi.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exsemaphore.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exshutdown.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exsyshandle.c
@@ -161,6 +168,8 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/exception.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fastpath.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/filesize.c
+    ${REACTOS_SOURCE_DIR}/ntos/fsrtl/eoflock.c
+    ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsrtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/kernelea.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsfilterctrl.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsinit.c
@@ -214,9 +223,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioecp.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioerrlog.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioevents.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/copychunk.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iofileinfo.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioinit.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iointr.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioextras.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iomisc.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iopacket.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioparse.c
@@ -237,8 +248,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/devinterface.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/devprop.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdetect.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcompletion.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcontrol.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdevapi.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpevent.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdepend.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnode.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnotif.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpquery.c
@@ -267,7 +281,9 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/kd64/kdlog.c
     ${REACTOS_SOURCE_DIR}/ntos/kd64/kdlink.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/passint.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/kercu.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/procgrp.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/timer2.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/smpdbg.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/apcobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/arcconfig.c
@@ -320,14 +336,17 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/po/pep.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pobutton.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pofx.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/epm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/powerlimit.c
     ${REACTOS_SOURCE_DIR}/ntos/po/hiber.c
     ${REACTOS_SOURCE_DIR}/ntos/po/sleep.c
     ${REACTOS_SOURCE_DIR}/ntos/po/standby.c
     ${REACTOS_SOURCE_DIR}/ntos/po/thermal.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/thermzone.c
     ${REACTOS_SOURCE_DIR}/ntos/po/ttm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/podevice.c
     ${REACTOS_SOURCE_DIR}/ntos/po/poshutdown.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/pocoalesce.c
     ${REACTOS_SOURCE_DIR}/ntos/po/posystem.c
     ${REACTOS_SOURCE_DIR}/ntos/po/popowerreq.c
     ${REACTOS_SOURCE_DIR}/ntos/po/povolumes.c
@@ -339,6 +358,8 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ps/property.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/tls.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/psaccessors.c
+    ${REACTOS_SOURCE_DIR}/ntos/ps/psavailcpus.c
+    ${REACTOS_SOURCE_DIR}/ntos/ps/pssilo.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/pscallback.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/pscid.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/pscpuset.c
@@ -362,6 +383,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ps/psw32callout.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/avltree.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/guid.c
+    ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlsupp.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/locale.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/misc.c
@@ -375,6 +397,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/seaccesschk.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seacl.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seclient.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/seextras.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seobjtype.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seprivilege.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesd.c
@@ -395,6 +418,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/tm/tm.c
     ${REACTOS_SOURCE_DIR}/ntos/tm/tx.c
     ${REACTOS_SOURCE_DIR}/ntos/vf/vfddi.c
+    ${REACTOS_SOURCE_DIR}/ntos/wmi/etwenable.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/etwlog.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/etwreg.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/pcw.c
@@ -470,9 +494,13 @@ elseif(ARCH STREQUAL "amd64")
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/trap.S
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/usercall_asm.S)
     list(APPEND SOURCE
+        ${REACTOS_SOURCE_DIR}/ntos/io/iommu/amdvi.c
+        ${REACTOS_SOURCE_DIR}/ntos/io/iommu/dmaremap.c
+        ${REACTOS_SOURCE_DIR}/ntos/io/iommu/vtd.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/zeropage.c
         ${REACTOS_SOURCE_DIR}/ntos/kd64/amd64/kdx64.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/context.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/boundcb.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/cpu.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/except.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/freeze.c
@@ -600,6 +628,7 @@ elseif(ARCH STREQUAL "arm")
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/console.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/context.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/cpu.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/arm/firmware.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/interrupt.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/irql.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/kiinit.c
@@ -742,4 +771,43 @@ endif()
 else()
     add_definitions(-D_WINKD_)
     list(APPEND SOURCE ${REACTOS_SOURCE_DIR}/ntos/kd64/kdwinkd.c)
+endif()
+
+# The hypervisor. Its engine comes from FreeBSD's bhyve and needs GNU assembler syntax. The guest's
+# floating point state stays loaded while its code runs, so none of it may use those registers.
+if(ARCH STREQUAL "amd64" AND NOT MSVC)
+    set(_hypervisor_dir ${REACTOS_SOURCE_DIR}/ntos/hypervisor)
+    set(_hypervisor_source
+        ${_hypervisor_dir}/hvdev.c
+        ${_hypervisor_dir}/hvmem.c
+        ${_hypervisor_dir}/hvpci.c
+        ${_hypervisor_dir}/hvplat.c
+        ${_hypervisor_dir}/amd64/hventl.c
+        ${_hypervisor_dir}/amd64/hvregs.c
+        ${_hypervisor_dir}/amd64/hvslat.c
+        ${_hypervisor_dir}/amd64/hvvp.c
+        ${_hypervisor_dir}/amd64/vmm.c
+        ${_hypervisor_dir}/amd64/vmm_host.c
+        ${_hypervisor_dir}/amd64/vmm_instruction_emul.c
+        ${_hypervisor_dir}/amd64/vmm_lapic.c
+        ${_hypervisor_dir}/amd64/x86.c
+        ${_hypervisor_dir}/amd64/amd/hvsvm.c
+        ${_hypervisor_dir}/amd64/amd/svm.c
+        ${_hypervisor_dir}/amd64/amd/svm_msr.c
+        ${_hypervisor_dir}/amd64/amd/vmcb.c
+        ${_hypervisor_dir}/amd64/intel/hvvmcs.c
+        ${_hypervisor_dir}/amd64/intel/vmcs.c
+        ${_hypervisor_dir}/amd64/intel/vmx.c
+        ${_hypervisor_dir}/amd64/intel/vmx_msr.c
+        ${_hypervisor_dir}/amd64/io/vlapic.c)
+    set_source_files_properties(${_hypervisor_source} PROPERTIES
+        SKIP_PRECOMPILE_HEADERS ON
+        COMPILE_OPTIONS "-O2;-fno-sanitize=all;-mgeneral-regs-only;-Wno-unused-variable;-Wno-unused-but-set-variable;-I${_hypervisor_dir};-I${_hypervisor_dir}/compat;-I${_hypervisor_dir}/amd64;-I${_hypervisor_dir}/amd64/io;-I${_hypervisor_dir}/amd64/intel;-I${_hypervisor_dir}/amd64/amd")
+    set(_hypervisor_asm
+        ${_hypervisor_dir}/amd64/amd/svm_support.S
+        ${_hypervisor_dir}/amd64/intel/vmx_support.S)
+    list(APPEND SOURCE ${_hypervisor_source})
+    list(APPEND ASM_SOURCE ${_hypervisor_asm})
+else()
+    list(APPEND SOURCE ${REACTOS_SOURCE_DIR}/ntos/hypervisor/hvnone.c)
 endif()

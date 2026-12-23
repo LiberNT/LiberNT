@@ -82,14 +82,12 @@ typedef struct _IOP_SD_ENTRY
     ACCESS_MASK Access;
 } IOP_SD_ENTRY;
 
-#define IOP_READ_WRITE_EXECUTE \
-    (GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE)
-
 static const IOP_SD_ENTRY IopRestrictedPublicAces[] =
 {
     {&SeLocalSystemSid, GENERIC_ALL},
     {&SeAliasAdminsSid, GENERIC_ALL},
-    {&SeWorldSid, GENERIC_READ | GENERIC_EXECUTE}
+    {&SeWorldSid, GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE},
+    {&SeRestrictedSid, GENERIC_READ | GENERIC_EXECUTE}
 };
 
 static const IOP_SD_ENTRY IopUnrestrictedPublicAces[] =
@@ -101,10 +99,10 @@ static const IOP_SD_ENTRY IopUnrestrictedPublicAces[] =
 
 static const IOP_SD_ENTRY IopRestrictedPublicOpenAces[] =
 {
+    {&SeWorldSid, GENERIC_EXECUTE},
     {&SeLocalSystemSid, GENERIC_ALL},
     {&SeAliasAdminsSid, GENERIC_ALL},
-    {&SeWorldSid, IOP_READ_WRITE_EXECUTE},
-    {&SeRestrictedSid, GENERIC_READ | GENERIC_EXECUTE}
+    {&SeRestrictedSid, GENERIC_EXECUTE}
 };
 
 static const IOP_SD_ENTRY IopUnrestrictedPublicOpenAces[] =
@@ -341,6 +339,8 @@ NTSTATUS
 IopBuildSecurityDescriptor(
     _In_reads_(Count) const IOP_SD_ENTRY *Aces,
     _In_ ULONG Count,
+    _In_ PSID Owner,
+    _In_opt_ PSID Group,
     _Out_ PSECURITY_DESCRIPTOR *Descriptor)
 {
     PSECURITY_DESCRIPTOR Absolute;
@@ -401,7 +401,9 @@ IopBuildSecurityDescriptor(
         return Status;
     }
 
-    Status = RtlSetOwnerSecurityDescriptor(Absolute, SeLocalSystemSid, FALSE);
+    Status = RtlSetOwnerSecurityDescriptor(Absolute, Owner, FALSE);
+    if (NT_SUCCESS(Status) && Group != NULL)
+        Status = RtlSetGroupSecurityDescriptor(Absolute, Group, FALSE);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Absolute, TAG_SD);
@@ -445,26 +447,36 @@ IopCreateSecurityDescriptors(VOID)
 
     Status = IopBuildSecurityDescriptor(IopRestrictedPublicAces,
                                         RTL_NUMBER_OF(IopRestrictedPublicAces),
+                                        SeAliasAdminsSid,
+                                        NULL,
                                         &IopRestrictedPublicSd);
     if (!NT_SUCCESS(Status)) return FALSE;
 
     Status = IopBuildSecurityDescriptor(IopUnrestrictedPublicAces,
                                         RTL_NUMBER_OF(IopUnrestrictedPublicAces),
+                                        SeLocalSystemSid,
+                                        NULL,
                                         &IopUnrestrictedPublicSd);
     if (!NT_SUCCESS(Status)) return FALSE;
 
     Status = IopBuildSecurityDescriptor(IopRestrictedPublicOpenAces,
                                         RTL_NUMBER_OF(IopRestrictedPublicOpenAces),
+                                        SeAliasAdminsSid,
+                                        SeLocalSystemSid,
                                         &IopRestrictedPublicOpenSd);
     if (!NT_SUCCESS(Status)) return FALSE;
 
     Status = IopBuildSecurityDescriptor(IopUnrestrictedPublicOpenAces,
                                         RTL_NUMBER_OF(IopUnrestrictedPublicOpenAces),
+                                        SeLocalSystemSid,
+                                        NULL,
                                         &IopUnrestrictedPublicOpenSd);
     if (!NT_SUCCESS(Status)) return FALSE;
 
     Status = IopBuildSecurityDescriptor(IopSystemDefaultAces,
                                         RTL_NUMBER_OF(IopSystemDefaultAces),
+                                        SeLocalSystemSid,
+                                        NULL,
                                         &IopSystemDefaultSd);
     return NT_SUCCESS(Status);
 }
@@ -520,6 +532,7 @@ IopCreateDefaultDeviceSecurityDescriptor(
     ULONG Length;
 
     UNREFERENCED_PARAMETER(Buffer);
+    UNREFERENCED_PARAMETER(HasName);
 
     if (DefaultSdPresent != NULL) *DefaultSdPresent = FALSE;
     *Descriptor = NULL;
@@ -542,10 +555,6 @@ IopCreateDefaultDeviceSecurityDescriptor(
     {
         Type = UnrestrictedPublic;
     }
-    else if (!HasName)
-    {
-        Type = SystemDefault;
-    }
     else
     {
         Type = RestrictedPublic;
@@ -553,6 +562,8 @@ IopCreateDefaultDeviceSecurityDescriptor(
 
     Status = IopCreateSecurityDescriptorPerType(Type, &Source);
     if (!NT_SUCCESS(Status)) return Status;
+    ASSERT(Source != NULL);
+    ASSERT(RtlValidSecurityDescriptor(Source));
 
     Length = RtlLengthSecurityDescriptor(Source);
     if (Length > SIZE_OF_SUBSET_SD) return STATUS_BUFFER_TOO_SMALL;
@@ -611,6 +622,226 @@ IopIsBootLogRequested(
 }
 
 /* User mode learns the safe-boot mode from this volatile key, which only a safe boot creates */
+#define IOP_SERVICES_KEY L"\\Registry\\Machine\\System\\CurrentControlSet\\Services"
+
+CODE_SEG("INIT")
+static
+NTSTATUS
+IopQueryRecoveryValue(
+    _In_ HANDLE Key,
+    _In_z_ PCWSTR Name,
+    _Out_writes_bytes_(Size) PKEY_VALUE_PARTIAL_INFORMATION Information,
+    _In_ ULONG Size)
+{
+    UNICODE_STRING ValueName;
+    ULONG Length;
+
+    RtlInitUnicodeString(&ValueName, Name);
+    RtlZeroMemory(Information, Size);
+    return ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Information, Size - sizeof(WCHAR), &Length);
+}
+
+CODE_SEG("INIT")
+static
+BOOLEAN
+IopServiceRunsImage(
+    _In_ HANDLE ServicesKey,
+    _In_ PUNICODE_STRING ServiceName,
+    _In_ PCUNICODE_STRING Driver,
+    _Out_ PHANDLE ServiceKey)
+{
+    UCHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 520 * sizeof(WCHAR)];
+    PKEY_VALUE_PARTIAL_INFORMATION Information = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING Image, Expected;
+    WCHAR ExpectedBuffer[KE_BOOT_CRASH_DRIVER_CHARS + 4];
+    USHORT Index;
+    HANDLE Key;
+
+    *ServiceKey = NULL;
+    InitializeObjectAttributes(&ObjectAttributes, ServiceName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, ServicesKey, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&Key, KEY_QUERY_VALUE | KEY_SET_VALUE, &ObjectAttributes)))
+        return FALSE;
+
+    if (NT_SUCCESS(IopQueryRecoveryValue(Key, L"ImagePath", Information, sizeof(Buffer))) &&
+        (Information->Type == REG_SZ || Information->Type == REG_EXPAND_SZ) &&
+        Information->DataLength >= sizeof(WCHAR))
+    {
+        Image.Buffer = (PWCH)Information->Data;
+        Image.Length = (USHORT)wcsnlen(Image.Buffer, Information->DataLength / sizeof(WCHAR)) * sizeof(WCHAR);
+        for (Index = Image.Length / sizeof(WCHAR); Index > 0 && Image.Buffer[Index - 1] != L'\\'; Index--)
+            ;
+        Image.Buffer += Index;
+        Image.Length -= Index * sizeof(WCHAR);
+        Image.MaximumLength = Image.Length;
+    }
+    else
+    {
+        RtlInitEmptyUnicodeString(&Expected, ExpectedBuffer, sizeof(ExpectedBuffer));
+        if (!NT_SUCCESS(RtlAppendUnicodeStringToString(&Expected, ServiceName)) ||
+            !NT_SUCCESS(RtlAppendUnicodeToString(&Expected, L".sys")))
+        {
+            ZwClose(Key);
+            return FALSE;
+        }
+        Image = Expected;
+    }
+
+    if (!RtlEqualUnicodeString(&Image, Driver, TRUE))
+    {
+        ZwClose(Key);
+        return FALSE;
+    }
+
+    *ServiceKey = Key;
+    return TRUE;
+}
+
+CODE_SEG("INIT")
+static
+BOOLEAN
+IopIsSafeModeService(
+    _In_ PUNICODE_STRING ServiceName)
+{
+    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\SafeBoot\\Minimal");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE Minimal, Key;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&Minimal, KEY_READ, &ObjectAttributes)))
+        return FALSE;
+
+    InitializeObjectAttributes(&ObjectAttributes, ServiceName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, Minimal, NULL);
+    Status = ZwOpenKey(&Key, KEY_READ, &ObjectAttributes);
+    if (NT_SUCCESS(Status))
+        ZwClose(Key);
+    ZwClose(Minimal);
+    return NT_SUCCESS(Status);
+}
+
+CODE_SEG("INIT")
+static
+VOID
+IopPublishDisabledDriver(
+    _In_ PUNICODE_STRING ServiceName,
+    _In_ PCUNICODE_STRING Driver,
+    _In_ ULONG StartType,
+    _In_ ULONG BugCheckCode)
+{
+    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\BootRecovery");
+    UNICODE_STRING ValueName;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    WCHAR Name[KE_BOOT_CRASH_DRIVER_CHARS];
+    HANDLE Key;
+
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateKey(&Key, KEY_SET_VALUE, &ObjectAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL)))
+        return;
+
+    RtlZeroMemory(Name, sizeof(Name));
+    RtlCopyMemory(Name, ServiceName->Buffer, min(ServiceName->Length, sizeof(Name) - sizeof(WCHAR)));
+    RtlInitUnicodeString(&ValueName, L"DisabledService");
+    ZwSetValueKey(Key, &ValueName, 0, REG_SZ, Name, (ULONG)(wcslen(Name) + 1) * sizeof(WCHAR));
+
+    ASSERT(Driver->Length < sizeof(Name));
+    RtlZeroMemory(Name, sizeof(Name));
+    RtlCopyMemory(Name, Driver->Buffer, Driver->Length);
+    RtlInitUnicodeString(&ValueName, L"DisabledDriver");
+    ZwSetValueKey(Key, &ValueName, 0, REG_SZ, Name, Driver->Length + sizeof(WCHAR));
+
+    RtlInitUnicodeString(&ValueName, L"PreviousStart");
+    ZwSetValueKey(Key, &ValueName, 0, REG_DWORD, &StartType, sizeof(StartType));
+    RtlInitUnicodeString(&ValueName, L"BugCheckCode");
+    ZwSetValueKey(Key, &ValueName, 0, REG_DWORD, &BugCheckCode, sizeof(BugCheckCode));
+    ZwClose(Key);
+}
+
+/*
+ * A start that never reached a logon and stopped in a driver: that driver is
+ * not started again unless the system needs it to start, even in Safe mode.
+ */
+CODE_SEG("INIT")
+static
+VOID
+IopDisableBootCrashDriver(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(IOP_SERVICES_KEY);
+    UCHAR Buffer[sizeof(KEY_BASIC_INFORMATION) + 256 * sizeof(WCHAR)];
+    UCHAR ValueBuffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG) + sizeof(WCHAR)];
+    PKEY_BASIC_INFORMATION Basic = (PKEY_BASIC_INFORMATION)Buffer;
+    PKEY_VALUE_PARTIAL_INFORMATION Value = (PKEY_VALUE_PARTIAL_INFORMATION)ValueBuffer;
+    WCHAR DriverBuffer[KE_BOOT_CRASH_DRIVER_CHARS];
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING Driver, ServiceName, StartName = RTL_CONSTANT_STRING(L"Start");
+    HANDLE ServicesKey, ServiceKey = NULL;
+    ULONG BugCheckCode, StartType, Disabled = SERVICE_DISABLED, Index, Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!KeTakeBootCrashDriver(DriverBuffer, &BugCheckCode))
+        return;
+
+    RtlInitUnicodeString(&Driver, DriverBuffer);
+    if ((LoaderBlock->LoadOptions == NULL) || (strstr(LoaderBlock->LoadOptions, "LASTSTARTFAILED") == NULL))
+    {
+        DPRINT1("I/O: the previous start was accepted after stop 0x%08lx in %wZ; nothing is disabled\n", BugCheckCode, &Driver);
+        return;
+    }
+
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&ServicesKey, KEY_ENUMERATE_SUB_KEYS, &ObjectAttributes)))
+        return;
+
+    for (Index = 0; ServiceKey == NULL; Index++)
+    {
+        RtlZeroMemory(Buffer, sizeof(Buffer));
+        Status = ZwEnumerateKey(ServicesKey, Index, KeyBasicInformation, Basic, sizeof(Buffer), &Length);
+        if (Status == STATUS_NO_MORE_ENTRIES)
+            break;
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        ServiceName.Buffer = Basic->Name;
+        ServiceName.Length = ServiceName.MaximumLength = (USHORT)Basic->NameLength;
+        IopServiceRunsImage(ServicesKey, &ServiceName, &Driver, &ServiceKey);
+    }
+    ZwClose(ServicesKey);
+
+    if (ServiceKey == NULL)
+    {
+        DPRINT1("I/O: stop 0x%08lx in %wZ, which no service starts\n", BugCheckCode, &Driver);
+        return;
+    }
+
+    StartType = SERVICE_BOOT_START;
+    if (NT_SUCCESS(IopQueryRecoveryValue(ServiceKey, L"Start", Value, sizeof(ValueBuffer))) &&
+        Value->Type == REG_DWORD && Value->DataLength == sizeof(ULONG))
+    {
+        StartType = *(PULONG)Value->Data;
+    }
+
+    if (StartType == SERVICE_BOOT_START || StartType == SERVICE_DISABLED || IopIsSafeModeService(&ServiceName))
+    {
+        DPRINT1("I/O: stop 0x%08lx in %wZ (%wZ), which the system needs to start; it stays enabled\n",
+                BugCheckCode, &Driver, &ServiceName);
+        ZwClose(ServiceKey);
+        return;
+    }
+
+    Status = ZwSetValueKey(ServiceKey, &StartName, 0, REG_DWORD, &Disabled, sizeof(Disabled));
+    ZwClose(ServiceKey);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    DPRINT1("I/O: the previous start stopped (0x%08lx) in %wZ; service %wZ is disabled\n", BugCheckCode, &Driver, &ServiceName);
+    IopPublishDisabledDriver(&ServiceName, &Driver, StartType, BugCheckCode);
+}
+
 CODE_SEG("INIT")
 static
 VOID
@@ -694,11 +925,7 @@ IoInitSystem(
     InitializeListHead(&IopDeviceActionRequestList);
     InitializeListHead(&IopDeviceInterfaceListHead);
 
-    DriverReinitTailEntry = NULL;
-    DriverBootReinitTailEntry = NULL;
-
     KeInitializeGuardedMutex(&IopDeviceInterfaceLock);
-    KeInitializeMutex(&IopInterfaceLinkedLock, 0);
 
     ExInitializeResourceLite(&IopDatabaseResource);
     ExInitializeResourceLite(&IopSecurityResource);
@@ -795,6 +1022,7 @@ IoInitSystem(
     }
 
     IopPublishSafeBootMode(LoaderBlock);
+    IopDisableBootCrashDriver(LoaderBlock);
 
     IopInitializeBootDrivers();
 
@@ -841,5 +1069,8 @@ IoInitSystem(
     IoPublishCrashDumpArtifacts();
 
     IopLoaderBlock = NULL;
+
+    /* No virtualization is no reason to stop */
+    HvInitializeSystem();
     return TRUE;
 }

@@ -658,7 +658,15 @@ NTSTATUS NTAPI AdapterClassInitializeDevice(PADAPTER_MINIPORT_INFO MiniportInfo,
 NTSTATUS NTAPI AdapterClassStatusNotify(PVOID ClassData);
 NTSTATUS NTAPI AdapterClassUnload(PVOID ClassData);
 NTSTATUS NTAPI BatteryClassPeakPowerNotify(PVOID ClassData);
-NTSTATUS NTAPI BatteryClassUpdateData(PVOID ClassData, PBATTERY_MINIPORT_UPDATE_DATA UpdateData);
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+_Check_return_
+BCLASSAPI
+NTSTATUS
+NTAPI
+BatteryClassUpdateData(
+  _In_ PVOID ClassData,
+  _In_ PBATTERY_MINIPORT_UPDATE_DATA UpdateData);
 #endif
 
 #ifdef __cplusplus

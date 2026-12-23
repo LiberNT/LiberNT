@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Mostra Accesso rapido"
     IDS_CAB_TITLE "Esplora file"
     IDS_CAB_TITLE_FORMAT "%s - Esplora file"
+    IDS_CAB_HOME "Home"
+    IDS_CAB_PINNED "Aggiunti"
+    IDS_CAB_LOCATION "Percorso"
+    IDS_CAB_NEW_FOLDER "Nuova cartella"
 END

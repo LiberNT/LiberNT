@@ -32,6 +32,8 @@
 
 # Files with these extensions must always have LF (Unix) line endings.
 *.sh text eol=lf
+scripts/feeds text eol=lf
+feeds.conf.default text eol=lf
 
 # Files with these extensions end up in the built ReactOS system, so they
 # need to have CRLF line endings.
@@ -80,6 +82,9 @@
 *.ttf binary
 *.wav binary
 *.xcf binary
+
+# UTF-16 test data, which a line ending conversion would damage
+modules/rostests/winetests/mshtml/utf16*.js binary
 
 # All other extensions not explicitly mentioned here are left for Git to
 # handle automatically.

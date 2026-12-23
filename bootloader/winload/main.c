@@ -143,6 +143,9 @@ OslSelectEntry(VOID)
         else if (i - Start == RTL_NUMBER_OF(BM_UNDO_UPDATE_OPTION) - 1 &&
                  _wcsnicmp(&Options[Start], BM_UNDO_UPDATE_OPTION, i - Start) == 0)
             OslStartup.UndoUpdate = TRUE;
+        else if (i - Start == RTL_NUMBER_OF(BM_LAST_START_FAILED_OPTION) - 1 &&
+                 _wcsnicmp(&Options[Start], BM_LAST_START_FAILED_OPTION, i - Start) == 0)
+            OslStartup.LastStartFailed = TRUE;
     }
 
     if (StorePath[0] != UNICODE_NULL)
@@ -162,6 +165,7 @@ OslSelectEntry(VOID)
         if (BcdOpenObject(Id, &OslEntries[0].Object) &&
             OslEntries[0].Object.Type == BCD_OBJECT_OSLOADER)
         {
+            RtlStringCchCopyW(OslEntries[0].Id, RTL_NUMBER_OF(OslEntries[0].Id), Id);
             OslEntries[0].EditedOptions = Override;
             return &OslEntries[0];
         }
@@ -404,11 +408,24 @@ OslLoadCoreImage(
 }
 
 static
+BOOLEAN
+OslUsesFrameBufferVideo(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    ASSERT(LoaderBlock != NULL);
+
+    return (FrameBufferData != NULL) || (LoaderBlock->FirmwareInformation.FirmwareTypeEfi != 0);
+}
+
+static
 VOID
 OslMain(VOID)
 {
     CHAR SystemRoot[OSL_PATH_CHARS], Directory[OSL_PATH_CHARS], Options[OSL_OPTIONS_CHARS];
-    CHAR Url[OSL_PATH_CHARS], Address[OSL_ADDRESS_CHARS], Hash[OSL_HASH_CHARS];
+    CHAR Url[OSL_PATH_CHARS], Hash[OSL_HASH_CHARS];
+#if DBG
+    CHAR Address[OSL_ADDRESS_CHARS];
+#endif
     PVOID Image = NULL;
     ULONG ImageSize = 0;
     PLOADER_PARAMETER_BLOCK LoaderBlock;
@@ -416,6 +433,7 @@ OslMain(VOID)
     PBM_ENTRY Entry;
     KD_BOOT_DEBUGGER Debugger;
     DK_DEVICE OsDevice;
+    UNICODE_STRING EntryId;
     SIZE_T Length;
 
     OslTrace("OS loader: selecting the boot entry");
@@ -474,16 +492,22 @@ OslMain(VOID)
 
     OslTrace("OS loader: system root %s, options %s", SystemRoot, Debugger == KdBootWinDbgNet ? "(KDNET)" : Options);
 
+    FwPrepareNetworkAdapters();
+
     if (OslParameters.OsDevice.Ramdisk)
     {
+#if DBG
         if (OslGetOption(Options, OSL_DOWNLOAD_URL_OPTION, Url, sizeof(Url)))
         {
             Image = FwDownloadFile(Url,
                                    OslGetOption(Options, OSL_DOWNLOAD_ADDRESS_OPTION, Address, sizeof(Address))
                                        ? Address : NULL,
                                    TRUE,
+                                   NULL,
+                                   NULL,
                                    &ImageSize);
         }
+#endif
 
         if (!OslBuildRamdisk(&OslParameters.OsDevice,
                              Image,
@@ -501,6 +525,7 @@ OslMain(VOID)
     }
     else
     {
+#if DBG
         if (OslGetOption(Options, OSL_SYNC_URL_OPTION, Url, sizeof(Url)))
         {
             OslHttpSync(&OsDevice,
@@ -508,6 +533,7 @@ OslMain(VOID)
                         OslGetOption(Options, OSL_DOWNLOAD_ADDRESS_OPTION, Address, sizeof(Address))
                             ? Address : NULL);
         }
+#endif
 
         OslResumeFromHibernation(&OsDevice);
 
@@ -530,6 +556,10 @@ OslMain(VOID)
         FwPrint(L"Not enough memory for the loader block.\r\n");
         return;
     }
+
+    RtlInitUnicodeString(&EntryId, Entry->Id);
+    if (!NT_SUCCESS(RtlGUIDFromString(&EntryId, &LoaderBlock->Extension->BootIdentifier)))
+        OslTrace("OS loader: the boot entry %ls has no GUID identifier", Entry->Id);
 
     LoaderBlock->ConfigurationRoot = OslBuildConfigurationTree(LoaderBlock);
 
@@ -563,7 +593,7 @@ OslMain(VOID)
         OslLoadDebugTransport(LoaderBlock, &OsDevice, Directory, TRUE);
 
     if (!Hal ||
-        (FrameBufferData &&
+        (OslUsesFrameBufferVideo(LoaderBlock) &&
          !PeLoadModule(&LoaderBlock->LoadOrderListHead,
                        &OsDevice,
                        Directory,

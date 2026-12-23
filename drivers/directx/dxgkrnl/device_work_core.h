@@ -18,6 +18,7 @@ typedef struct _DXGK_DEVICE_WORK_TERMINAL_STATE
     volatile LONG *Destroying;
     volatile LONG *ExecutionState;
     LONG ActiveExecutionState;
+    LONG StoppedExecutionState;
     NTSTATUS TerminalStatus;
     PDXGK_DEVICE_WORK_TERMINAL_QUERY Query;
     PVOID QueryContext;
@@ -27,10 +28,23 @@ typedef struct _DXGK_DEVICE_WORK_LEDGER
 {
     KSPIN_LOCK Lock;
     LIST_ENTRY OutstandingList;
+    LIST_ENTRY MarkerList;
     ULONGLONG LastAssignedSequence;
     KEVENT ProgressEvent;
     DXGK_DEVICE_WORK_TERMINAL_STATE Terminal;
 } DXGK_DEVICE_WORK_LEDGER, *PDXGK_DEVICE_WORK_LEDGER;
+
+/* Runs once, with Ledger->Lock held at DISPATCH_LEVEL, and may free the marker. */
+typedef VOID (NTAPI *PDXGK_DEVICE_WORK_REACHED)(_In_ PVOID Context);
+
+/* Stands behind all work accepted so far and is reached when that work has ended or the ledger is terminal. */
+typedef struct _DXGK_DEVICE_WORK_MARKER
+{
+    LIST_ENTRY ListEntry;
+    ULONGLONG TargetSequence;
+    PDXGK_DEVICE_WORK_REACHED Reached;
+    PVOID Context;
+} DXGK_DEVICE_WORK_MARKER, *PDXGK_DEVICE_WORK_MARKER;
 
 typedef enum _DXGK_DEVICE_WORK_ITEM_STATE
 {
@@ -45,6 +59,8 @@ typedef struct _DXGK_DEVICE_WORK_ITEM
     PDXGK_DEVICE_WORK_LEDGER Ledger;
     ULONGLONG Sequence;
     volatile LONG State;
+    BOOLEAN IdleOnly;
+    BOOLEAN MemoryWork;
 } DXGK_DEVICE_WORK_ITEM, *PDXGK_DEVICE_WORK_ITEM;
 
 typedef struct _DXGK_DEVICE_WORK_SNAPSHOT
@@ -55,6 +71,10 @@ typedef struct _DXGK_DEVICE_WORK_SNAPSHOT
 
 VOID DxgkDeviceWorkCoreInitializeLedger(_Out_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_opt_ const DXGK_DEVICE_WORK_TERMINAL_STATE *Terminal);
 VOID DxgkDeviceWorkCoreInitializeItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger);
+/* Counts for an idle wait only: it holds no memory, and a snapshot waiter may be the one that has to release it. */
+VOID DxgkDeviceWorkCoreInitializeIdleItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger);
+/* Moves or fills the owner's memory: accepted after the owner failed, until it is stopped or destroyed. */
+VOID DxgkDeviceWorkCoreInitializeMemoryItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger);
 NTSTATUS DxgkDeviceWorkCoreActivate(_Inout_ PDXGK_DEVICE_WORK_ITEM Item);
 VOID DxgkDeviceWorkCoreComplete(_Inout_opt_ PDXGK_DEVICE_WORK_ITEM Item);
 VOID DxgkDeviceWorkCoreNotifyStateChange(_Inout_opt_ PDXGK_DEVICE_WORK_LEDGER Ledger);
@@ -67,6 +87,8 @@ NTSTATUS DxgkDeviceWorkCoreWaitForSnapshot(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledg
 NTSTATUS DxgkDeviceWorkCoreWaitForSnapshotUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ const DXGK_DEVICE_WORK_SNAPSHOT *Snapshot, _In_opt_ PLARGE_INTEGER Deadline);
 NTSTATUS DxgkDeviceWorkCoreWaitForIdle(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _Inout_opt_ PKEVENT ArmedEvent);
 NTSTATUS DxgkDeviceWorkCoreWaitForItemUntil(_Inout_ PDXGK_DEVICE_WORK_ITEM Item, _In_opt_ PLARGE_INTEGER Deadline);
+/* Returns FALSE without placing the marker when there is nothing to stand behind. */
+BOOLEAN DxgkDeviceWorkCorePlaceMarker(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _Out_ PDXGK_DEVICE_WORK_MARKER Marker, _In_ PDXGK_DEVICE_WORK_REACHED Reached, _In_opt_ PVOID Context);
 BOOLEAN DxgkDeviceWorkCoreIsEmpty(_Inout_opt_ PDXGK_DEVICE_WORK_LEDGER Ledger);
 
 VOID

@@ -1105,7 +1105,11 @@
           goto Exit;
 
 #ifdef GRID_FIT_METRICS
-        if ( !( load_flags & FT_LOAD_NO_HINTING ) )
+        if ( !( load_flags & FT_LOAD_NO_HINTING )
+#ifdef __LIBERNT__
+             && !( load_flags & FT_LOAD_TT_HINT_ADVANCE_DELTA )
+#endif
+           )
           ft_glyphslot_grid_fit_metrics(
             slot,
             FT_BOOL( load_flags & FT_LOAD_VERTICAL_LAYOUT ) );
@@ -5340,8 +5344,8 @@
 
     FT_Service_Properties  service;
 
-#if ( defined(__REACTOS__) && defined(FT_DEBUG_LEVEL_TRACE) ) || \
-    ( !defined(__REACTOS__) && defined(FT_DEBUG_LEVEL_ERROR) )
+#if ( defined(__LIBERNT__) && defined(FT_DEBUG_LEVEL_TRACE) ) || \
+    ( !defined(__LIBERNT__) && defined(FT_DEBUG_LEVEL_ERROR) )
     const FT_String*  set_name  = "FT_Property_Set";
     const FT_String*  get_name  = "FT_Property_Get";
     const FT_String*  func_name = set ? set_name : get_name;

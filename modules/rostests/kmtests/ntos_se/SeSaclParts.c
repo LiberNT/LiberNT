@@ -60,8 +60,8 @@ BuildFullSacl(
     ok_eq_hex(Status, STATUS_SUCCESS);
     Status = RtlAddAuditAccessAceEx(Acl, ACL_REVISION, SUCCESSFUL_ACCESS_ACE_FLAG, GENERIC_ALL, World, TRUE, FALSE);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    Status = RtlAddMandatoryAce(Acl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
-                                SYSTEM_MANDATORY_LABEL_ACE_TYPE, Low);
+    Status = RtlAddMandatoryAce(Acl, ACL_REVISION, 0, Low,
+                                SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
     ok_eq_hex(Status, STATUS_SUCCESS);
     Status = AddRawAce(Acl, SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE, 0, AttributeMask, World, 8);
     ok_eq_hex(Status, STATUS_SUCCESS);

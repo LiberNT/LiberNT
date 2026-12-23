@@ -5,6 +5,7 @@ list(APPEND SOURCE
     Network.c
     SmartCard.c
     Hid.c
+    UsbdDescriptors.c
     testlist.c)
 
 add_executable(usbclass_apitest ${SOURCE})
