@@ -368,6 +368,77 @@ TestRecordDelimiters(VOID)
 
 #undef RECORD_CASE
 
+static VOID
+CheckRecordCount(ULONG Index, BOOL Unicode, DWORD Expected)
+{
+    static const CHAR NarrowEnd[] = { '\r', '\n' };
+    static const WCHAR WideEnd[] = { '\r', '\n' };
+    const VOID *End = Unicode ? (const VOID *)WideEnd : NarrowEnd;
+    DWORD Unit = Unicode ? sizeof(WCHAR) : sizeof(CHAR);
+    DWORD Position, Count = 0;
+
+    for (Position = 0; Position + 2 * Unit <= OutputLength; Position += Unit)
+    {
+        if (!memcmp(Output + Position, End, 2 * Unit))
+            ++Count;
+    }
+    ok(Count == Expected, "decoded delimiters %lu: %lu records, expected %lu\n", Index, Count, Expected);
+}
+
+static VOID
+TestDecodedRecordDelimiters(VOID)
+{
+    static const BYTE Nulls[4] = { 0 };
+    static const DWORD Sizes[] = { 1, 2, 4 };
+    static const CHAR EmptyLines[] = "\r\n\r\n\r\n\r\n";
+    static const WCHAR WideEmptyLines[] = L"\r\n\r\n\r\n\r\n";
+    WCHAR Input[309], WideExpected[309];
+    CHAR Expected[309];
+    DWORD Index, Character, Result, Size;
+
+    Input[0] = 0xFEFF;
+    for (Character = 1; Character <= 300; ++Character)
+        Input[Character] = L'z';
+    Input[301] = UNICODE_NULL;
+    memcpy(Input + 302, L"alpha\r\n", 7 * sizeof(WCHAR));
+    memcpy(Expected, "alpha\r\n", 7);
+    memset(Expected + 7, 'z', 300);
+    memcpy(Expected + 307, "\r\n", 2);
+    for (Character = 0; Character < ARRAYSIZE(Expected); ++Character)
+        WideExpected[Character] = (UCHAR)Expected[Character];
+
+    ok(IsTextUnicode(Input, sizeof(Input), NULL), "The decoded record fixture was not detected as UTF-16\n");
+    WriteBytes(L"decoded.txt", Input, sizeof(Input));
+    Result = RunTool(L"sort", L"decoded.txt", NULL);
+    CheckRecordResult(0, L"decoded.txt", Result, 0, Expected, sizeof(Expected), "");
+    CheckRecordCount(0, FALSE, 2);
+    Result = RunTool(L"sort", L"/U decoded.txt", NULL);
+    CheckRecordResult(0, L"/U decoded.txt", Result, 0, WideExpected, sizeof(WideExpected), "");
+    CheckRecordCount(0, TRUE, 2);
+
+    Size = 302 * sizeof(WCHAR);
+    ok(IsTextUnicode(Input, Size, NULL), "The trailing delimiter fixture was not detected as UTF-16\n");
+    WriteBytes(L"decoded.txt", Input, Size);
+    Result = RunTool(L"sort", L"decoded.txt", NULL);
+    CheckRecordResult(1, L"decoded.txt", Result, 0, Expected + 7, sizeof(Expected) - 7, "");
+    CheckRecordCount(1, FALSE, 1);
+    Result = RunTool(L"sort", L"/U decoded.txt", NULL);
+    CheckRecordResult(1, L"/U decoded.txt", Result, 0, WideExpected + 7, sizeof(WideExpected) - 7 * sizeof(WCHAR), "");
+    CheckRecordCount(1, TRUE, 1);
+
+    for (Index = 0; Index < ARRAYSIZE(Sizes); ++Index)
+    {
+        Size = Sizes[Index];
+        WriteBytes(L"nullsonly.txt", Nulls, Size);
+        Result = RunTool(L"sort", L"nullsonly.txt", NULL);
+        CheckRecordResult(Size, L"nullsonly.txt", Result, 0, EmptyLines, Size * 2, "");
+        CheckRecordCount(Size, FALSE, Size);
+        Result = RunTool(L"sort", L"/U nullsonly.txt", NULL);
+        CheckRecordResult(Size, L"/U nullsonly.txt", Result, 0, WideEmptyLines, Size * 2 * sizeof(WCHAR), "");
+        CheckRecordCount(Size, TRUE, Size);
+    }
+}
+
 START_TEST(sort)
 {
     static const SORT_TEST Tests[] =
@@ -533,6 +604,7 @@ START_TEST(sort)
     TestReadFailure();
     TestUnicode();
     TestRecordDelimiters();
+    TestDecodedRecordDelimiters();
 
     LeaveTestFolder();
     DeleteTestFolder(Folder);
