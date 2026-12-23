@@ -378,17 +378,18 @@ SHExplorerParseCmdLine(_Out_ PEXPLORER_CMDLINE_PARSE_RESULTS pInfo)
             else
             {
                 // Or just a plain old string.
+                BOOL slow = LntIsSlowPath(strField);
 
-                if (PathIsDirectoryW(strField))
+                if (!slow && PathIsDirectoryW(strField))
                     PathAddBackslash(strField);
 
                 WCHAR szPath[MAX_PATH];
                 DWORD result = GetFullPathNameW(strField, _countof(szPath), szPath, NULL);
 
-                if (result != 0 && result <= _countof(szPath) && PathFileExistsW(szPath))
+                if (!slow && result != 0 && result <= _countof(szPath) && PathFileExistsW(szPath))
                     StringCchCopyW(strField, _countof(strField), szPath);
 
-                LPITEMIDLIST pidlPath = ILCreateFromPathW(strField);
+                LPITEMIDLIST pidlPath = slow ? NULL : ILCreateFromPathW(strField);
 
                 pInfo->pidlPath = pidlPath;
 

@@ -223,6 +223,7 @@ CCabinetWindow::CCabinetWindow() :
 {
     m_SearchQuery[0] = UNICODE_NULL;
     m_ReadyEvent[0] = UNICODE_NULL;
+    m_ShowPending = -1;
     ZeroMemory(m_Images, sizeof(m_Images));
     ZeroMemory(m_NavigationRoots, sizeof(m_NavigationRoots));
     ZeroMemory(m_Tabs, sizeof(m_Tabs));
@@ -2682,12 +2683,10 @@ CCabinetWindow::ShowTabMenu(int index, POINT screen)
 }
 
 HRESULT
-CCabinetWindow::Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent)
+CCabinetWindow::Create(PCWSTR readyEvent)
 {
     WNDCLASSEXW wc = { sizeof(wc) };
-    WINDOWPLACEMENT placement = { sizeof(placement) };
-    DWORD size = sizeof(placement);
-    WCHAR name[32], title[64];
+    WCHAR title[64];
 
     if (!GetClassInfoExW(g_hInstance, CABINET_CLASS, &wc))
     {
@@ -2704,6 +2703,18 @@ CCabinetWindow::Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd
     if (!CreateWindowExW(WS_EX_WINDOWEDGE, CABINET_CLASS, title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                          CW_USEDEFAULT, CW_USEDEFAULT, Scale(1000), Scale(680), NULL, NULL, g_hInstance, this))
         return HRESULT_FROM_WIN32(GetLastError());
+    if (readyEvent)
+        StringCchCopyW(m_ReadyEvent, _countof(m_ReadyEvent), readyEvent);
+    return S_OK;
+}
+
+void
+CCabinetWindow::ShowFirst(int showCmd)
+{
+    WINDOWPLACEMENT placement = { sizeof(placement) };
+    DWORD size = sizeof(placement);
+    WCHAR name[32];
+
     StringCchPrintfW(name, _countof(name), L"Placement%u", GetDpiForWindow(m_hwnd));
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Explorer", name, RRF_RT_REG_BINARY, NULL,
                      &placement, &size) == ERROR_SUCCESS && size == sizeof(placement) &&
@@ -2728,8 +2739,47 @@ CCabinetWindow::Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd
                          &size) == ERROR_SUCCESS)
             SetPane(pane == 1, pane == 2);
     }
-    if (readyEvent)
-        StringCchCopyW(m_ReadyEvent, _countof(m_ReadyEvent), readyEvent);
+}
+
+void
+CCabinetWindow::ShowPending()
+{
+    int showCmd = m_ShowPending;
+
+    if (showCmd < 0)
+        return;
+    m_ShowPending = -1;
+    ShowFirst(showCmd);
+}
+
+/* A quick answer shows the window with the folder in it, or no window where the path is a file */
+HRESULT
+CCabinetWindow::OpenPath(PCWSTR path, BOOL select, int showCmd, PCWSTR readyEvent)
+{
+    HRESULT hr = Create(readyEvent);
+
+    if (FAILED(hr))
+        return hr;
+    m_ShowPending = showCmd;
+    if (AddTab(NULL, TRUE, path) < 0)
+    {
+        DestroyWindow(m_hwnd);
+        return E_FAIL;
+    }
+    ActiveTab()->OpenSelect = select;
+    if (ActiveTab()->Wait.State != FolderWaitQuiet)
+        ShowPending();
+    return S_OK;
+}
+
+HRESULT
+CCabinetWindow::Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent)
+{
+    HRESULT hr = Create(readyEvent);
+
+    if (FAILED(hr))
+        return hr;
+    ShowFirst(showCmd);
     if (AddTab(pidl, TRUE) < 0)
     {
         DestroyWindow(m_hwnd);
@@ -3224,7 +3274,7 @@ CCabinetWindow::GlassKey()
 }
 
 int
-CCabinetWindow::AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate)
+CCabinetWindow::AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate, PCWSTR path)
 {
     CabinetTab *tab;
     FOLDERSETTINGS settings = { (UINT)FVM_AUTO, FWF_NOWEBVIEW | FWF_AUTOARRANGE };
@@ -3270,7 +3320,7 @@ CCabinetWindow::AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate)
         m_ActiveTab = index;
     SyncTabs();
     PlaceBrowsers();
-    if (FAILED(BrowseTab(tab, pidl)))
+    if (FAILED(path ? OpenSlowFolder(tab, NULL, path, -1) : BrowseTab(tab, pidl)))
     {
         CloseTab(index);
         return -1;
@@ -3616,6 +3666,7 @@ CCabinetWindow::OpenDelayPassed()
     for (int i = 0; i < m_TabCount; i++)
         FolderWaitDelayPassed(&m_Tabs[i].Wait, m_Tabs[i].Wait.Ticket);
     UpdateFolderPage();
+    ShowPending();
 }
 
 void
@@ -3646,6 +3697,7 @@ CCabinetWindow::LeaveOpening(CabinetTab *tab)
     FreeIdList(&tab->OpenPidl);
     CoTaskMemFree(tab->OpenText);
     tab->OpenText = NULL;
+    tab->OpenSelect = FALSE;
     if (page)
     {
         UpdateFolderPage();
@@ -3660,13 +3712,16 @@ CCabinetWindow::RetryOpening()
     CabinetTab *tab = ActiveTab();
     PIDLIST_ABSOLUTE pidl;
     PWSTR text = NULL;
+    BOOL select;
 
     if (!tab || (!tab->OpenPidl && !tab->OpenText))
         return;
+    select = tab->OpenSelect;
     pidl = tab->OpenPidl ? ILClone(tab->OpenPidl) : NULL;
     if (tab->OpenText)
         SHStrDupW(tab->OpenText, &text);
     OpenSlowFolder(tab, pidl, text, tab->OpenHistory);
+    tab->OpenSelect = select;
     m_FolderPage.Focus();
     ILFree(pidl);
     CoTaskMemFree(text);
@@ -3679,6 +3734,7 @@ CCabinetWindow::OnFolderOpened(ULONG ticket, CFolderOpen *open)
     PIDLIST_ABSOLUTE pidl;
     PWSTR text;
     WCHAR directory[MAX_PATH];
+    BOOL select;
     int history;
 
     if (!tab)
@@ -3689,21 +3745,32 @@ CCabinetWindow::OnFolderOpened(ULONG ticket, CFolderOpen *open)
         tab->Opening = NULL;
         UpdateFolderPage();
         UpdateCommands();
+        ShowPending();
         if (tab == ActiveTab() && GetActiveWindow() == m_hwnd && GetFocus() == m_FolderPage.Window())
             m_FolderPage.Focus();
         return;
     }
     history = tab->OpenHistory;
+    select = tab->OpenSelect;
     pidl = ILClone(open->Location());
     text = tab->OpenText;
     tab->OpenText = NULL;
     LeaveOpening(tab);
     UpdateFolderPage();
-    if (!open->IsFolder())
+    if (select && ILRemoveLastID(pidl))
+    {
+        FreeViewState(&tab->PendingView);
+        tab->PendingView.Focus = ILClone(open->Location());
+        ShowPending();
+        BrowseNow(tab, pidl);
+    }
+    else if (!open->IsFolder())
     {
         m_AddressBand->EndEdit();
         FocusView();
         ShellExecuteW(m_hwnd, NULL, text, NULL, WorkingDirectory(tab, directory), SW_SHOWNORMAL);
+        if (!tab->Pidl)
+            CloseTab((int)(tab - m_Tabs));
     }
     else if (history >= 0 && history < tab->HistoryCount)
     {
@@ -3715,6 +3782,7 @@ CCabinetWindow::OnFolderOpened(ULONG ticket, CFolderOpen *open)
     }
     else
     {
+        ShowPending();
         BrowseNow(tab, pidl);
     }
     ILFree(pidl);

@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
+#define WIN32_LEAN_AND_MEAN
 #include "dll/win32/explorerframe/cabinet/folderwait.c"
 #include <hostcheck.h>
 

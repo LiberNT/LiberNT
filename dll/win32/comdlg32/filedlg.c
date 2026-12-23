@@ -840,7 +840,7 @@ void COMDLG32_GetCanonicalPath(PCIDLIST_ABSOLUTE pidlAbsCurrent,
   else
   {
     /* does the path have a drive letter? */
-    if (PathGetDriveNumberW(lpstrFile) == -1)
+    if (PathGetDriveNumberW(lpstrFile) == -1 && !PathIsUNCW(lpstrFile))
       lstrcpyW(lpstrPathAndFile+2, lpstrFile);
     else
       lstrcpyW(lpstrPathAndFile, lpstrFile);

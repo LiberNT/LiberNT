@@ -35,6 +35,7 @@
 #include <undocshell.h>
 #include <shellutils.h>
 #include <browseui_undoc.h>
+#include <libernt/netfolder.h>
 #include <wine/debug.h>
 
 #include "resource.h"

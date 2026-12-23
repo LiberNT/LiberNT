@@ -169,6 +169,7 @@ extern LRESULT SendCustomDlgNotificationMessage(HWND hwndParentDlg, UINT uCode);
 #ifdef __LIBERNT__
 BOOL FILEDLG_UseItemDialog(const OPENFILENAMEW *ofn);
 BOOL FILEDLG_ItemDialog(FileOpenDlgInfos *info, BOOL save);
+HRESULT FILEDLG_SetSlowFolder(IFileDialog *dialog, LPCWSTR folder);
 #endif
 
 #endif /*SHBROWSER_H*/

@@ -70,6 +70,7 @@ struct CabinetTab
     PIDLIST_ABSOLUTE OpenPidl;
     PWSTR OpenText;
     int OpenHistory;
+    BOOL OpenSelect;
 };
 
 enum class CabinetCommand
@@ -113,6 +114,7 @@ public:
     ~CCabinetWindow();
 
     HRESULT Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent);
+    HRESULT OpenPath(PCWSTR path, BOOL select, int showCmd, PCWSTR readyEvent);
     BOOL TranslateAcceleratorMessage(MSG *msg);
     HWND Hwnd() const { return m_hwnd; }
     PCIDLIST_ABSOLUTE TabLocation(IExplorerBrowser *browser);
@@ -156,7 +158,10 @@ private:
     int Scale(int value) const;
 
     CabinetTab *ActiveTab() { return m_ActiveTab >= 0 ? &m_Tabs[m_ActiveTab] : NULL; }
-    int AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate);
+    HRESULT Create(PCWSTR readyEvent);
+    void ShowFirst(int showCmd);
+    void ShowPending();
+    int AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate, PCWSTR path = NULL);
     void CloseTab(int index);
     void ActivateTab(int index);
     void PlaceBrowsers();
@@ -390,11 +395,13 @@ private:
     int m_SearchPathCount;
     BOOL m_SearchActive;
     WCHAR m_ReadyEvent[32];
+    int m_ShowPending;
 };
 
 HRESULT CabinetNavigation_Create(CCabinetWindow *window, IUnknown **events);
 HRESULT CabinetViewEvents_Create(CCabinetWindow *window, IUnknown **events);
 HRESULT Cabinet_GetDefaultFolder(PIDLIST_ABSOLUTE *pidl);
 HRESULT ShellFind_StartSearch(HWND hwndView, PCWSTR *rgszPaths, SIZE_T cPaths, PCWSTR pszQuery);
-HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent);
+HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent,
+                          PCWSTR slowPath, BOOL selectSlow);
 HRESULT Cabinet_OpenWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);
