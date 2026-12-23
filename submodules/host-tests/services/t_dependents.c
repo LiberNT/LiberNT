@@ -107,6 +107,47 @@ LONG WINAPI RegQueryValueExW(HKEY Key, LPCWSTR Name, LPDWORD Reserved, LPDWORD T
     return ERROR_SUCCESS;
 }
 
+static DWORD AcpBytes(WCHAR Char)
+{
+    return Char < 0x80 ? 1 : Char < 0x800 ? 2 : 3;
+}
+
+int WINAPI WideCharToMultiByte(UINT CodePage, DWORD Flags, LPCWCH Wide, int WideLength, LPSTR Buffer, int Size,
+                               LPCCH Default, LPBOOL Used)
+{
+    int Needed = 0, i = 0, j;
+
+    CHECK(WideLength == -1);
+    do
+    {
+        Needed += AcpBytes(Wide[i]);
+    } while (Wide[i++]);
+    if (Size == 0)
+        return Needed;
+    if (Size < Needed)
+        return 0;
+    for (j = 0; j < Needed; j++)
+        Buffer[j] = j == Needed - 1 ? 0 : 'a';
+    return Needed;
+}
+
+static void CheckAnsi(const WCHAR *Display, DWORD NameBytes, DWORD Required)
+{
+    PSERVICE List[1] = { &Services[1] };
+    BYTE Buffer[256];
+    DWORD Needed = 0, Returned = 0;
+    ENUM_SERVICE_STATUS_WIRE *Wire = (ENUM_SERVICE_STATUS_WIRE *)Buffer;
+
+    Services[1].lpDisplayName = (LPWSTR)Display;
+    CHECK(ScmPackDependentServices(List, 1, Buffer, Required - 1, FALSE, &Needed, &Returned) == ERROR_MORE_DATA);
+    CHECK(Needed == Required);
+    CHECK(Returned == 0);
+    CHECK(ScmPackDependentServices(List, 1, Buffer, Needed, FALSE, &Needed, &Returned) == ERROR_SUCCESS);
+    CHECK(Returned == 1);
+    CHECK(Wire->dwDisplayNameOffset == sizeof(*Wire));
+    CHECK(Wire->dwServiceNameOffset == sizeof(*Wire) + NameBytes);
+}
+
 static DWORD Search(PSERVICE Service, DWORD State, PSERVICE **Found, PDWORD Count)
 {
     DWORD Error;
@@ -185,6 +226,12 @@ int main(void)
     Case = "service without a key";
     MissingKey[3] = TRUE;
     CheckChain();
+
+    Case = "names that the code page makes longer than UTF-16";
+    CheckAnsi(L"\x65e5\x672c\x8a9e\x306e\x30b5\x30fc\x30d3\x30b9", 25, sizeof(ENUM_SERVICE_STATUS_WIRE) + 25 + 14);
+
+    Case = "names that stay shorter in the code page";
+    CheckAnsi(L"Display", 8, sizeof(ENUM_SERVICE_STATUS_WIRE) + 16 + 14);
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
