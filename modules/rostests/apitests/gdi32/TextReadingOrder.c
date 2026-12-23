@@ -69,6 +69,155 @@ Test_Positions(PCWSTR Text, PCWSTR Seen)
     ScriptStringFree(&Analysis);
 }
 
+/* Moves what is drawn to the left edge */
+static void
+MoveLeft(DWORD *Pixels)
+{
+    INT x, y, First = CX;
+
+    for (y = 0; y < CY; y++)
+        for (x = 0; x < First; x++)
+            if ((Pixels[y * CX + x] & 0xffffff) != 0xffffff)
+                First = x;
+    for (y = 0; y < CY; y++)
+        for (x = 0; x < CX; x++)
+            Pixels[y * CX + x] = x + First < CX ? Pixels[y * CX + x + First] : 0xffffff;
+}
+
+static void
+DrawAnalysis(PCWSTR Text, BOOL FromRight)
+{
+    SCRIPT_STRING_ANALYSIS Analysis;
+    INT Length = lstrlenW(Text);
+    HRESULT Result;
+
+    Result = ScriptStringAnalyse(MemoryDc, Text, Length, 3 * Length / 2 + 16, -1,
+                                 SSA_GLYPHS | SSA_FALLBACK | (FromRight ? SSA_RTL : 0), 0, NULL, NULL, NULL, NULL, NULL, &Analysis);
+    ok(Result == S_OK, "%s: 0x%lx\n", wine_dbgstr_w(Text), Result);
+    if (Result != S_OK)
+        return;
+    Result = ScriptStringOut(Analysis, 0, 0, 0, NULL, 0, 0, FALSE);
+    ok(Result == S_OK, "%s: 0x%lx\n", wine_dbgstr_w(Text), Result);
+    ScriptStringFree(&Analysis);
+}
+
+static void
+DrawFrom(UINT Way, PCWSTR Text, BOOL Mirrored, BOOL FromRight, DWORD *Pixels)
+{
+    RECT Rect = { 0, 0, CX, CY };
+
+    SetLayout(MemoryDc, 0);
+    SetTextAlign(MemoryDc, TA_LEFT);
+    FillRect(MemoryDc, &Rect, GetStockObject(WHITE_BRUSH));
+    SetBkMode(MemoryDc, TRANSPARENT);
+    SetLayout(MemoryDc, Mirrored ? LAYOUT_RTL : 0);
+    if (Way == 1)
+        SetTextAlign(MemoryDc, FromRight ? TA_RTLREADING : TA_LEFT);
+    if (Way < 2)
+        ExtTextOutW(MemoryDc, 0, 0, !Way && FromRight ? ETO_RTLREADING : 0, NULL, Text, lstrlenW(Text), NULL);
+    else if (Way == 2)
+        DrawTextW(MemoryDc, Text, -1, &Rect, DT_SINGLELINE | (FromRight ? DT_RTLREADING : 0));
+    else
+        DrawAnalysis(Text, FromRight);
+    SetLayout(MemoryDc, 0);
+    SetTextAlign(MemoryDc, TA_LEFT);
+    GdiFlush();
+    memcpy(Pixels, Bits, CX * CY * sizeof(DWORD));
+    MoveLeft(Pixels);
+}
+
+/* What one picture shows and the other one does not show near the same place, as letters can move a little on a mirrored surface */
+static UINT
+CountOther(const DWORD *First, const DWORD *Second)
+{
+    INT x, y, Near;
+    UINT Count = 0;
+
+    for (y = 0; y < CY; y++)
+    {
+        for (x = 0; x < CX; x++)
+        {
+            if ((First[y * CX + x] & 0xffffff) == 0xffffff)
+                continue;
+            for (Near = max(x - 1, 0); Near <= min(x + 1, CX - 1) && (Second[y * CX + Near] & 0xffffff) == 0xffffff; Near++)
+                ;
+            Count += Near > min(x + 1, CX - 1);
+        }
+    }
+    return Count;
+}
+
+/* A mirrored surface turns the reading order of the caller around */
+static void
+Test_Mirrored(void)
+{
+    static const char * const Ways[] = { "ExtTextOut", "TA_RTLREADING", "DrawText", "ScriptStringOut" };
+    static const PCWSTR Texts[] =
+    {
+        L"nas:", L"a.b!", L"\x5D0\x5D9.,", L"Wi \x5D0\x5D9", L"\x5D0\x5D9 Wi", L"Wi 12 \x5D0\x5D9 a", L"W&i..", L"\x5D0&\x5D9..", L"Wi &\x5D0\x5D9"
+    };
+    static DWORD Plain[2][CX * CY], Mirrored[CX * CY];
+    UINT Way, i, FromRight, Turned, Same;
+
+    for (Way = 0; Way < ARRAYSIZE(Ways); Way++)
+    {
+        for (i = 0; i < ARRAYSIZE(Texts); i++)
+        {
+            DrawFrom(Way, Texts[i], FALSE, FALSE, Plain[0]);
+            DrawFrom(Way, Texts[i], FALSE, TRUE, Plain[1]);
+            ok(CountOther(Plain[0], Plain[1]) != 0, "%s, %s: looks the same in both reading orders\n", Ways[Way], wine_dbgstr_w(Texts[i]));
+            for (FromRight = 0; FromRight < 2; FromRight++)
+            {
+                DrawFrom(Way, Texts[i], TRUE, FromRight, Mirrored);
+                Turned = CountOther(Plain[!FromRight], Mirrored) + CountOther(Mirrored, Plain[!FromRight]);
+                Same = CountOther(Plain[FromRight], Mirrored) + CountOther(Mirrored, Plain[FromRight]);
+                ok(Turned < Same, "%s, %s read from the %s: not turned around on a mirrored surface, %u and %u pixels differ\n",
+                   Ways[Way], wine_dbgstr_w(Texts[i]), FromRight ? "right" : "left", Turned, Same);
+            }
+        }
+    }
+}
+
+static void
+Test_Placement(void)
+{
+    static const struct
+    {
+        PCWSTR Text;
+        UINT Order[2][5];
+    } Tests[] =
+    {
+        { L"WW..", { { 0, 1, 2, 3 }, { 2, 3, 1, 0 } } },
+        { L"\x5D0\x5D0..", { { 1, 0, 2, 3 }, { 3, 2, 1, 0 } } },
+        { L"WW \x5D0\x5D0", { { 0, 1, 2, 4, 3 }, { 3, 4, 2, 1, 0 } } },
+        { L"\x5D0\x5D0 WW", { { 1, 0, 2, 3, 4 }, { 4, 3, 2, 0, 1 } } },
+    };
+    UINT i, j, Mirrored, Length;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        Length = lstrlenW(Tests[i].Text);
+        for (Mirrored = 0; Mirrored < 2; Mirrored++)
+        {
+            WCHAR Out[8] = L"";
+            UINT Order[8] = { 0 };
+            GCP_RESULTSW Results = { sizeof(Results) };
+
+            Results.lpOutString = Out;
+            Results.lpOrder = Order;
+            Results.nGlyphs = ARRAYSIZE(Order);
+            SetLayout(MemoryDc, Mirrored ? LAYOUT_RTL : 0);
+            ok(GetCharacterPlacementW(MemoryDc, Tests[i].Text, Length, 0, &Results, GCP_REORDER) != 0, "failed, error %lu\n", GetLastError());
+            SetLayout(MemoryDc, 0);
+            for (j = 0; j < Length; j++)
+            {
+                ok(Order[j] == Tests[i].Order[Mirrored][j], "%s, mirrored %u: character %u is at %u instead of %u\n",
+                   wine_dbgstr_w(Tests[i].Text), Mirrored, j, Order[j], Tests[i].Order[Mirrored][j]);
+            }
+        }
+    }
+}
+
 START_TEST(TextReadingOrder)
 {
     static const struct
@@ -134,6 +283,9 @@ START_TEST(TextReadingOrder)
                memcmp(Marked, Plain, sizeof(Marked)) ? "another picture" : "read from the left");
         }
     }
+    SetTextAlign(MemoryDc, TA_LEFT);
+    Test_Mirrored();
+    Test_Placement();
     SelectObject(MemoryDc, OldFont);
     SelectObject(MemoryDc, OldBitmap);
     DeleteObject(Bitmap);

@@ -2289,8 +2289,8 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
     else
         memset(&sState, 0, sizeof(SCRIPT_STATE));
 #ifdef __LIBERNT__
-    /* Windows 11 takes the direction from the flag alone, whatever level the state has */
-    sState.uBidiLevel = (dwFlags & SSA_RTL) != 0;
+    /* Windows 11 takes the direction from the flag alone, whatever level the state has, and a mirrored DC turns it around */
+    sState.uBidiLevel = ((dwFlags & SSA_RTL) != 0) != (hdc && (GetLayout(hdc) & LAYOUT_RTL));
 #endif
 
     if (psControl)
@@ -2727,6 +2727,40 @@ HRESULT WINAPI ScriptStringOut(SCRIPT_STRING_ANALYSIS ssa,
 
     if (!(analysis = ssa)) return E_INVALIDARG;
     if (!(analysis->ssa_flags & SSA_GLYPHS)) return E_INVALIDARG;
+
+#ifdef __LIBERNT__
+    /* The analysis is turned around for a mirrored DC already, so its parts go from left to right there too */
+    if (GetLayout(analysis->hdc) & LAYOUT_RTL)
+    {
+        const SIZE *size = ScriptString_pSize(ssa);
+        POINT text[2] = {{iX, iY}, {iX, iY}};
+        RECT rect;
+        DWORD layout;
+
+        if (!size) return E_OUTOFMEMORY;
+        text[1].x += size->cx;
+        LPtoDP(analysis->hdc, text, 2);
+        if (prc)
+        {
+            rect = *prc;
+            LPtoDP(analysis->hdc, (POINT *)&rect, 2);
+        }
+        layout = SetLayout(analysis->hdc, 0);
+        DPtoLP(analysis->hdc, text, 2);
+        if (prc)
+        {
+            LONG left;
+
+            DPtoLP(analysis->hdc, (POINT *)&rect, 2);
+            left = rect.right + 1;
+            rect.right = rect.left + 1;
+            rect.left = left;
+        }
+        hr = ScriptStringOut(ssa, text[1].x + 1, text[1].y, uOptions, prc ? &rect : NULL, iMinSel, iMaxSel, fDisabled);
+        SetLayout(analysis->hdc, layout);
+        return hr;
+    }
+#endif
 
     for (item = 0; item < analysis->numItems; item++)
     {
