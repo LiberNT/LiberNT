@@ -280,5 +280,22 @@ START_TEST(math_edge)
                "fmaf row %d bits\n", Index);
             ok(errno == 7, "fmaf row %d errno %d expected unchanged\n", Index, errno);
         }
+
+        CHECK_D("fmainvstatus", fma(Inf, Bits64(0x8000000000000000ULL), 1.0),
+                0xfff8000000000000, 7, _SW_INVALID);
+        CHECK_D("fmainvqnanstatus", fma(Inf, Bits64(0x8000000000000000ULL), Bits64(0xfff8000000000022ULL)),
+                0xfff8000000000022, 7, 0x0);
+        CHECK_D("fmaxnanpayload", fma(Bits64(0x7ff8000000000011ULL), 1.0, Bits64(0xfff8000000000022ULL)),
+                0x7ff8000000000011, 7, 0x0);
+        CHECK_D("fmaynanpayload", fma(1.0, Bits64(0x7ff8000000000011ULL), Bits64(0xfff8000000000022ULL)),
+                0x7ff8000000000011, 7, 0x0);
+        CHECK_F("fmafinvstatus", fmaf(FloatInf, Bits32(0x80000000U), 1.0f),
+                0xffc00000, 7, _SW_INVALID);
+        CHECK_F("fmafinvqnanstatus", fmaf(FloatInf, Bits32(0x80000000U), Bits32(0xffc00022U)),
+                0xffc00022, 7, 0x0);
+        CHECK_F("fmafxnanpayload", fmaf(Bits32(0x7fc00011U), 1.0f, Bits32(0xffc00022U)),
+                0x7fc00011, 7, 0x0);
+        CHECK_F("fmafynanpayload", fmaf(1.0f, Bits32(0x7fc00011U), Bits32(0xffc00022U)),
+                0x7fc00011, 7, 0x0);
     }
 }
