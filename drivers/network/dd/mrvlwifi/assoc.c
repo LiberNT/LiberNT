@@ -253,6 +253,54 @@ MrvlAssocCommonRates(
     return Count;
 }
 
+BOOLEAN
+MrvlAssocSpectrumManagement(
+    _In_ const MRVL_BSS_ENTRY *Bss)
+{
+    ASSERT(Bss != NULL);
+
+    return (Bss->Capability & MRVL_ASSOC_CAP_SPECTRUM_MGMT) != 0;
+}
+
+static
+ULONG
+MrvlAssocSubbands(
+    _In_ UCHAR Band,
+    _Out_writes_opt_(MRVL_SCAN_CHANNEL_COUNT * 2) PUCHAR Subbands)
+{
+    UCHAR Step = Band == MRVL_SCAN_BAND_5GHZ ? 4 : 1;
+    ULONG Count = 0;
+    ULONG i;
+
+    for (i = 0; i < MRVL_SCAN_CHANNEL_COUNT; i++)
+    {
+        const MRVL_SCAN_CHANNEL *Channel = &MrvlScanChannels[i];
+
+        if (Channel->Band != Band)
+        {
+            continue;
+        }
+        if (Count != 0 &&
+            Channel->Number == (UCHAR)(MrvlScanChannels[i - 1].Number + Step) &&
+            MrvlScanChannels[i - 1].Band == Band)
+        {
+            if (Subbands != NULL)
+            {
+                Subbands[2 * (Count - 1) + 1]++;
+            }
+            continue;
+        }
+        if (Subbands != NULL)
+        {
+            Subbands[2 * Count] = Channel->Number;
+            Subbands[2 * Count + 1] = 1;
+        }
+        Count++;
+    }
+    ASSERT(Count <= MRVL_SCAN_CHANNEL_COUNT);
+    return Count * 2;
+}
+
 NTSTATUS
 MrvlAssocBuild(
     _Out_writes_bytes_(BufferLength) PUCHAR Buffer,
@@ -269,6 +317,10 @@ MrvlAssocBuild(
     ULONG RateCount;
     ULONG Needed;
     ULONG Offset;
+    ULONG SubbandLength = 0;
+    UCHAR Band;
+    const UCHAR *Constraint;
+    BOOLEAN Spectrum;
     BOOLEAN Wmm;
     BOOLEAN Ht;
 
@@ -314,6 +366,15 @@ MrvlAssocBuild(
     {
         Needed += MRVL_TLV_HDR_LEN + MRVL_WMM_INFO_LENGTH;
     }
+    Band = Bss->Channel > MRVL_ASSOC_BAND_2GHZ_LAST_CH ? MRVL_SCAN_BAND_5GHZ : MRVL_SCAN_BAND_2GHZ;
+    Spectrum = MrvlAssocSpectrumManagement(Bss);
+    if (Spectrum)
+    {
+        SubbandLength = MrvlAssocSubbands(Band, NULL);
+        ASSERT(SubbandLength != 0);
+        ASSERT(SubbandLength <= MAXUCHAR);
+        Needed += MRVL_ASSOC_11H_TLVS_LEN + SubbandLength;
+    }
     if (Needed > MRVL_CMD_MAX_BODY)
     {
         return STATUS_INVALID_PARAMETER;
@@ -356,8 +417,7 @@ MrvlAssocBuild(
 
     MrvlAssocPutLe16(Buffer + Offset, MRVL_TLV_CHANLIST);
     MrvlAssocPutLe16(Buffer + Offset + 2, MRVL_SCAN_CHAN_ENTRY_LEN);
-    Buffer[Offset + MRVL_TLV_HDR_LEN] =
-        Bss->Channel > MRVL_ASSOC_BAND_2GHZ_LAST_CH ? MRVL_SCAN_BAND_5GHZ : MRVL_SCAN_BAND_2GHZ;
+    Buffer[Offset + MRVL_TLV_HDR_LEN] = Band;
     Buffer[Offset + MRVL_TLV_HDR_LEN + 1] = Bss->Channel;
     Offset += MRVL_TLV_HDR_LEN + MRVL_SCAN_CHAN_ENTRY_LEN;
 
@@ -383,6 +443,27 @@ MrvlAssocBuild(
         MrvlAssocPutLe16(Buffer + Offset + 2, MRVL_WMM_INFO_LENGTH);
         RtlCopyMemory(Buffer + Offset + MRVL_TLV_HDR_LEN, WmmInfo, sizeof(WmmInfo));
         Offset += MRVL_TLV_HDR_LEN + MRVL_WMM_INFO_LENGTH;
+    }
+
+    if (Spectrum)
+    {
+        MrvlAssocPutLe16(Buffer + Offset, MRVL_IE_POWER_CAPABILITY);
+        MrvlAssocPutLe16(Buffer + Offset + 2, 2);
+        Offset += MRVL_TLV_HDR_LEN + 2;
+
+        Constraint = MrvlAssocBssIe(Bss, MRVL_IE_POWER_CONSTRAINT, 1);
+        MrvlAssocPutLe16(Buffer + Offset, MRVL_IE_POWER_CONSTRAINT);
+        MrvlAssocPutLe16(Buffer + Offset + 2, 2);
+        Buffer[Offset + MRVL_TLV_HDR_LEN] = Bss->Channel;
+        Buffer[Offset + MRVL_TLV_HDR_LEN + 1] = Constraint != NULL ? Constraint[0] : 0;
+        Offset += MRVL_TLV_HDR_LEN + 2;
+
+        MrvlAssocPutLe16(Buffer + Offset, MRVL_TLV_PASSTHROUGH);
+        MrvlAssocPutLe16(Buffer + Offset + 2, (USHORT)(2 + SubbandLength));
+        Buffer[Offset + MRVL_TLV_HDR_LEN] = MRVL_IE_SUPPORTED_CHANNELS;
+        Buffer[Offset + MRVL_TLV_HDR_LEN + 1] = (UCHAR)SubbandLength;
+        (VOID)MrvlAssocSubbands(Band, Buffer + Offset + MRVL_TLV_HDR_LEN + 2);
+        Offset += MRVL_TLV_HDR_LEN + 2 + SubbandLength;
     }
 
     ASSERT(Offset == Needed);

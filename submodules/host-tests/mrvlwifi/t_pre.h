@@ -21,6 +21,7 @@
 #define _Out_writes_bytes_(x)
 #define _Out_writes_bytes_opt_(x)
 #define _Out_writes_(x)
+#define _Out_writes_opt_(x)
 #define _Out_writes_to_(x, y)
 #define _Inout_updates_bytes_(x)
 #define _Outptr_result_bytebuffer_(x)

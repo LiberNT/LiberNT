@@ -21,6 +21,7 @@
 #define MRVL_CMD_GET_HW_SPEC            0x0003
 #define MRVL_CMD_802_11_SCAN            0x0006
 #define MRVL_CMD_MAC_MULTICAST_ADR      0x0010
+#define MRVL_CMD_802_11_SNMP_MIB        0x0016
 #define MRVL_CMD_802_11_ASSOCIATE       0x0012
 #define MRVL_CMD_802_11_DEAUTHENTICATE  0x0024
 #define MRVL_CMD_MAC_CONTROL            0x0028
@@ -31,6 +32,10 @@
 #define MRVL_CMD_FUNC_INIT              0x00A9
 #define MRVL_CMD_11N_CFG                0x00CD
 #define MRVL_CMD_802_11_PS_MODE_ENH     0x00E4
+
+#define MRVL_CMD_ACT_SET                0x0001
+#define MRVL_SNMP_OID_DOT11H            10
+#define MRVL_SNMP_SET_BODY_LEN          8
 
 #define MRVL_CMD_MAX_BODY \
     (MRVL_FW_UPLD_SIZE - MRVL_SDIO_HDR_LEN - MRVL_HOSTCMD_HDR_LEN)

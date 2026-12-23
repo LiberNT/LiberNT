@@ -176,6 +176,7 @@ MrvlIoHandleEvent(
         case MRVL_EVENT_LINK_LOST:
         case MRVL_EVENT_DEAUTHENTICATED:
         case MRVL_EVENT_DISASSOCIATED:
+        case MRVL_EVENT_CHANNEL_SWITCH:
             DPRINT("MRVL: event %lu, connection lost\n", EventId);
             NdisAcquireSpinLock(&Adapter->Lock);
             if (Adapter->Associated)

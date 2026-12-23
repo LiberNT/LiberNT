@@ -101,6 +101,7 @@ extern const MRVL_SDIO_OPS MrvlSdioOps;
 #define MRVL_EVENT_LINK_LOST        3
 #define MRVL_EVENT_DEAUTHENTICATED  8
 #define MRVL_EVENT_DISASSOCIATED    9
+#define MRVL_EVENT_CHANNEL_SWITCH   0x50
 #define MRVL_EVT_DISCONNECT         0x1
 #define MRVL_EVT_BLOCK_ACK          0x2
 #define MRVL_BA_PENDING_MAX         8

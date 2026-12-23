@@ -11,11 +11,15 @@
 #define MRVL_TLV_CF                     4
 #define MRVL_TLV_SUPPORTED_RATES        1
 #define MRVL_TLV_AUTH_TYPE              0x011F
+#define MRVL_TLV_PASSTHROUGH            0x010A
 
 #define MRVL_IE_SUPPORTED_RATES         1
 #define MRVL_IE_EXTENDED_RATES          50
 #define MRVL_IE_RSN                     48
 #define MRVL_IE_HT_CAPABILITIES         45
+#define MRVL_IE_POWER_CONSTRAINT        32
+#define MRVL_IE_POWER_CAPABILITY        33
+#define MRVL_IE_SUPPORTED_CHANNELS      36
 #define MRVL_IE_VENDOR                  221
 
 #define MRVL_HT_CAP_LENGTH              26
@@ -53,6 +57,8 @@
 #define MRVL_ASSOC_AUTH_OPEN            0
 #define MRVL_ASSOC_AID_MASK             0x3FFF
 #define MRVL_ASSOC_BAND_2GHZ_LAST_CH    14
+#define MRVL_ASSOC_CAP_SPECTRUM_MGMT    0x0100
+#define MRVL_ASSOC_11H_TLVS_LEN         (MRVL_TLV_HDR_LEN + 2 + MRVL_TLV_HDR_LEN + 2 + MRVL_TLV_HDR_LEN + 2)
 
 #define MRVL_RSN_IE_LENGTH              22
 #define MRVL_RSN_SUITE_TKIP             2
@@ -75,6 +81,10 @@ MrvlAssocBuildHtCap(
     _In_ ULONG Dot11nDevCap,
     _In_ UCHAR DevMcsSupport,
     _Out_writes_bytes_(MRVL_HT_CAP_LENGTH) PUCHAR HtCap);
+
+BOOLEAN
+MrvlAssocSpectrumManagement(
+    _In_ const MRVL_BSS_ENTRY *Bss);
 
 NTSTATUS
 MrvlAssocBuild(

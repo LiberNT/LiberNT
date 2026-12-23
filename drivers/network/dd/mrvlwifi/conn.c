@@ -239,6 +239,27 @@ MrvlConnectBuildAssoc(
 }
 
 static
+NTSTATUS
+MrvlConnectSet11h(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ BOOLEAN Enable)
+{
+    UCHAR Body[MRVL_SNMP_SET_BODY_LEN];
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    Body[0] = (UCHAR)MRVL_CMD_ACT_SET;
+    Body[1] = 0;
+    Body[2] = MRVL_SNMP_OID_DOT11H;
+    Body[3] = 0;
+    Body[4] = 2;
+    Body[5] = 0;
+    Body[6] = Enable ? 1 : 0;
+    Body[7] = 0;
+    return MrvlCmdExchange(Adapter, MRVL_CMD_802_11_SNMP_MIB, Body, sizeof(Body), NULL, 0, NULL);
+}
+
+static
 VOID
 NTAPI
 MrvlConnectWorker(
@@ -325,6 +346,10 @@ MrvlConnectWorker(
     Status = MrvlConnectBuildAssoc(Adapter, Bss, Secure ? Rsn : NULL, RsnLength, Body, &BodyLength, &LinkSpeed);
     if (NT_SUCCESS(Status))
     {
+        Status = MrvlConnectSet11h(Adapter, MrvlAssocSpectrumManagement(Bss));
+    }
+    if (NT_SUCCESS(Status))
+    {
         DPRINT("MRVL: associating with %02x:%02x:%02x:%02x:%02x:%02x channel %u (%s)\n",
                Bss->Bssid[0], Bss->Bssid[1], Bss->Bssid[2], Bss->Bssid[3], Bss->Bssid[4], Bss->Bssid[5],
                Bss->Channel, Secure ? "secure" : "open");
@@ -406,11 +431,29 @@ MrvlConnectRequest(
     return NDIS_STATUS_PENDING;
 }
 
+static
+VOID
+MrvlDeauthenticate(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_reads_(MRVL_ADDRESS_LENGTH) const UCHAR *Bssid)
+{
+    UCHAR Body[MRVL_ADDRESS_LENGTH + 2];
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    RtlCopyMemory(Body, Bssid, MRVL_ADDRESS_LENGTH);
+    Body[MRVL_ADDRESS_LENGTH] = MRVL_REASON_LEAVING;
+    Body[MRVL_ADDRESS_LENGTH + 1] = 0;
+    if (!NT_SUCCESS(MrvlCmdExchange(Adapter, MRVL_CMD_802_11_DEAUTHENTICATE, Body, sizeof(Body), NULL, 0, NULL)))
+    {
+        DPRINT1("MRVL: deauthenticate command failed\n");
+    }
+}
+
 NDIS_STATUS
 MrvlDisconnectRequest(
     _Inout_ PMRVL_ADAPTER Adapter)
 {
-    UCHAR Body[MRVL_ADDRESS_LENGTH + 2];
     UCHAR Bssid[MRVL_ADDRESS_LENGTH];
 
     NdisAcquireSpinLock(&Adapter->Lock);
@@ -424,13 +467,7 @@ MrvlDisconnectRequest(
     NdisReleaseSpinLock(&Adapter->Lock);
     MrvlIoResetReorder(Adapter);
 
-    RtlCopyMemory(Body, Bssid, sizeof(Bssid));
-    Body[MRVL_ADDRESS_LENGTH] = MRVL_REASON_LEAVING;
-    Body[MRVL_ADDRESS_LENGTH + 1] = 0;
-    if (!NT_SUCCESS(MrvlCmdExchange(Adapter, MRVL_CMD_802_11_DEAUTHENTICATE, Body, sizeof(Body), NULL, 0, NULL)))
-    {
-        DPRINT1("MRVL: deauthenticate command failed\n");
-    }
+    MrvlDeauthenticate(Adapter, Bssid);
     MrvlIndicateDisassociation(Adapter, Bssid, DOT11_ASSOC_STATUS_DISASSOCIATED_BY_OS);
     MrvlIndicateLinkState(Adapter, FALSE);
     return NDIS_STATUS_SUCCESS;
@@ -442,14 +479,20 @@ MrvlConnectionLost(
 {
     UCHAR Bssid[MRVL_ADDRESS_LENGTH];
     ULONG Reason;
+    ULONG Event;
 
     NdisAcquireSpinLock(&Adapter->Lock);
     RtlCopyMemory(Bssid, Adapter->ConnectedBssid, sizeof(Bssid));
-    Reason = Adapter->DisconnectEvent == MRVL_EVENT_DEAUTHENTICATED ? DOT11_ASSOC_STATUS_PEER_DEAUTHENTICATED | Adapter->DisconnectReason :
-             Adapter->DisconnectEvent == MRVL_EVENT_DISASSOCIATED ? DOT11_ASSOC_STATUS_PEER_DISASSOCIATED | Adapter->DisconnectReason :
+    Event = Adapter->DisconnectEvent;
+    Reason = Event == MRVL_EVENT_DEAUTHENTICATED ? DOT11_ASSOC_STATUS_PEER_DEAUTHENTICATED | Adapter->DisconnectReason :
+             Event == MRVL_EVENT_DISASSOCIATED ? DOT11_ASSOC_STATUS_PEER_DISASSOCIATED | Adapter->DisconnectReason :
              DOT11_ASSOC_STATUS_UNREACHABLE;
     NdisReleaseSpinLock(&Adapter->Lock);
 
+    if (Event == MRVL_EVENT_CHANNEL_SWITCH)
+    {
+        MrvlDeauthenticate(Adapter, Bssid);
+    }
     MrvlIndicateDisassociation(Adapter, Bssid, Reason);
     MrvlIndicateLinkState(Adapter, FALSE);
 }

@@ -460,6 +460,76 @@ static void TestEvents(void)
     CHECK(Disassociations == 0);
 }
 
+/* A channel switch announcement (firmware event 0x50, sent with 802.11h active) moves the AP to a channel the
+ * station has not checked: like mwifiex, the driver deauthenticates from the AP with reason 3 and reports it
+ * unreachable, once, so the OS scans and joins again (mwifiex sta_event.c, facts only). */
+static void TestChannelSwitch(void)
+{
+    UCHAR Packet[16];
+
+    Reset(TRUE);
+    HandleEvent(Packet, MakeEvent(Packet, MRVL_EVENT_CHANNEL_SWITCH));
+    CHECK(Adapter.Associated == FALSE);
+    CHECK(Adapter.EventFlags == MRVL_EVT_DISCONNECT);
+    CHECK(Wakes == 1);
+    CHECK(Commands == 0);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(Commands == 1);
+    CHECK(LastCmd == MRVL_CMD_802_11_DEAUTHENTICATE);
+    CHECK(LastBodyLength == 8);
+    CHECK(memcmp(LastBody, Bssid, 6) == 0);
+    CHECK(LastBody[6] == MRVL_REASON_LEAVING && LastBody[7] == 0);
+    CHECK(Disassociations == 1);
+    CHECK(LastReason == DOT11_ASSOC_STATUS_UNREACHABLE);
+    CHECK(memcmp(LastMac, Bssid, 6) == 0);
+    CHECK(LinkDowns == 1);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(Commands == 1);
+    CHECK(Disassociations == 1);
+
+    /* A deauthentication the firmware refuses still ends the connection on the host side. */
+    Reset(TRUE);
+    CommandResult = STATUS_UNSUCCESSFUL;
+    HandleEvent(Packet, MakeEvent(Packet, MRVL_EVENT_CHANNEL_SWITCH));
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(Disassociations == 1);
+    CHECK(LinkDowns == 1);
+
+    /* Not associated: nothing is sent or indicated. */
+    Reset(FALSE);
+    HandleEvent(Packet, MakeEvent(Packet, MRVL_EVENT_CHANNEL_SWITCH));
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(Commands == 0);
+    CHECK(Disassociations == 0);
+
+    /* The other disconnect events never send a deauthentication: the firmware has already left the BSS. */
+    Reset(TRUE);
+    HandleEvent(Packet, MakeEvent(Packet, MRVL_EVENT_LINK_LOST));
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(Commands == 0);
+    CHECK(Disassociations == 1);
+}
+
+/* 802.11h in the firmware follows the BSS being joined: SNMP_MIB (0x0016) set (action 1), oid 10 (dot11h), a 2-byte
+ * value 1 or 0 (mwifiex fw.h and sta_cmd.c, facts only). A failure is returned to the caller. */
+static void TestSet11h(void)
+{
+    static const UCHAR On[] = { 1, 0, 10, 0, 2, 0, 1, 0 };
+    static const UCHAR Off[] = { 1, 0, 10, 0, 2, 0, 0, 0 };
+
+    Reset(FALSE);
+    CHECK(MrvlConnectSet11h(&Adapter, TRUE) == STATUS_SUCCESS);
+    CHECK(Commands == 1);
+    CHECK(LastCmd == MRVL_CMD_802_11_SNMP_MIB);
+    CHECK(LastBodyLength == sizeof(On) && memcmp(LastBody, On, sizeof(On)) == 0);
+    CHECK(MrvlConnectSet11h(&Adapter, FALSE) == STATUS_SUCCESS);
+    CHECK(Commands == 2);
+    CHECK(LastBodyLength == sizeof(Off) && memcmp(LastBody, Off, sizeof(Off)) == 0);
+    CommandResult = STATUS_UNSUCCESSFUL;
+    CHECK(MrvlConnectSet11h(&Adapter, TRUE) == STATUS_UNSUCCESSFUL);
+    CHECK(Adapter.Lock.Held == 0);
+}
+
 /* OID disconnect: deauthenticate the connected BSS with reason 3, indicate once; a firmware event that follows the
  * OID adds nothing; disconnecting while not associated fails with no side effect. */
 static void TestDisconnect(void)
@@ -956,6 +1026,8 @@ int main(void)
     TestReset();
     TestResetAfterEvent();
     TestBlockAck();
+    TestChannelSwitch();
+    TestSet11h();
     printf("mrvlwifi conn: %d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
 }

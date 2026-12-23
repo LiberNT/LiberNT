@@ -14,8 +14,10 @@
 #define RtlFillMemory(d, n, v) memset((d), (v), (n))
 #define RtlEqualMemory(a, b, n) (memcmp((a), (b), (n)) == 0)
 #define max(a, b) ((a) > (b) ? (a) : (b))
+#define MAXUCHAR 0xFF
 
 static const UCHAR MrvlAssocCardRates[] = MRVL_SCAN_RATES_INIT;
+#include "mrvlwifi_assoc_chan.h"
 #include "mrvlwifi_assoc_code.h"
 
 typedef struct _MRVL_ADAPTER
@@ -245,6 +247,76 @@ static void TestHtWmm(void)
     CHECK(S == STATUS_SUCCESS && Len == BASE_LEN + 24 + 41);
 }
 
+/* A BSS that requires spectrum management (capability bit 8, as the home AP's 5 GHz BSS on channel 56 sets it) is
+ * joined as an 802.11h station: the capability bit stays set and the request carries Power Capability (element 33),
+ * the firmware's local power constraint TLV (32: channel, the AP's constraint) and Supported Channels (element 36,
+ * passed through in TLV 0x010A) listing the driver's subbands of that band (IEEE 802.11 elements 33 and 36;
+ * mwifiex 11h.c, facts only). They come after every other TLV. A BSS without the bit gets none of them, even when it
+ * sends a power constraint element, as the 2.4 GHz BSS of the same AP does. */
+static void TestSpectrum(void)
+{
+    static MRVL_BSS_ENTRY Bss;
+    static const UCHAR PowerConstraint[] = { 32, 1, 3 };
+    static const UCHAR Tlvs5[] = { 33, 0, 2, 0, 0, 0, 32, 0, 2, 0, 56, 3, 0x0A, 0x01, 8, 0, 36, 6, 36, 8, 100, 11, 149, 5 };
+    static const UCHAR Tlvs24[] = { 33, 0, 2, 0, 0, 0, 32, 0, 2, 0, 6, 0, 0x0A, 0x01, 4, 0, 36, 2, 1, 11 };
+    UCHAR Buf[512], Ht[MRVL_HT_CAP_LENGTH], Rsn[64];
+    ULONG Len, RsnLen;
+
+    memset(&Bss, 0, sizeof(Bss));
+    memcpy(Bss.Bssid, "\x24\x79\xef\x42\x77\x03", 6);
+    Bss.BeaconPeriod = 100;
+    Bss.Capability = 0x1931;
+    Bss.Channel = 56;
+    Bss.SsidLength = 3;
+    memcpy(Bss.Ssid, "abc", 3);
+    SetIes(&Bss, PowerConstraint, sizeof(PowerConstraint), NULL, 0, NULL, 0);
+
+    CHECK(MrvlAssocSpectrumManagement(&Bss));
+    CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, NULL, 0, NULL, &Len) == STATUS_SUCCESS);
+    CHECK(Len == BASE_LEN + sizeof(Tlvs5));
+    CHECK(Le16(Buf + 6) == 0x0131);
+    CHECK(Buf[BASE_LEN - 7] == MRVL_SCAN_BAND_5GHZ && Buf[BASE_LEN - 6] == 56);
+    CHECK(memcmp(Buf + BASE_LEN, Tlvs5, sizeof(Tlvs5)) == 0);
+
+    /* The exact length fits; one byte less does not, and nothing is reported. */
+    CHECK(MrvlAssocBuild(Buf, BASE_LEN + sizeof(Tlvs5), &Bss, NULL, 0, NULL, &Len) == STATUS_SUCCESS);
+    CHECK(MrvlAssocBuild(Buf, BASE_LEN + sizeof(Tlvs5) - 1, &Bss, NULL, 0, NULL, &Len) == STATUS_BUFFER_TOO_SMALL && Len == 0);
+
+    /* No power constraint element: constraint 0. */
+    SetIes(&Bss, NULL, 0, NULL, 0, NULL, 0);
+    CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, NULL, 0, NULL, &Len) == STATUS_SUCCESS);
+    CHECK(Len == BASE_LEN + sizeof(Tlvs5) && Buf[BASE_LEN + 11] == 0);
+
+    /* RSN, HT and WMM come first, the 802.11h TLVs last. */
+    SetIes(&Bss, HtIe, sizeof(HtIe), WmmParamIe, sizeof(WmmParamIe), PowerConstraint, sizeof(PowerConstraint));
+    CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033, 0x22, Ht) == STATUS_SUCCESS);
+    CHECK(MrvlAssocBuildRsnIe(Rsn, sizeof(Rsn), MRVL_RSN_SUITE_CCMP, MRVL_RSN_SUITE_CCMP, MRVL_RSN_AKM_PSK, &RsnLen) == STATUS_SUCCESS);
+    CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, Rsn, RsnLen, Ht, &Len) == STATUS_SUCCESS);
+    CHECK(Len == BASE_LEN + 24 + 30 + 11 + sizeof(Tlvs5));
+    CHECK(Le16(Buf + BASE_LEN) == 48 && Le16(Buf + BASE_LEN + 24) == 45 && Le16(Buf + BASE_LEN + 54) == 221);
+    CHECK(memcmp(Buf + BASE_LEN + 65, Tlvs5, sizeof(Tlvs5)) == 0);
+
+    /* A 2.4 GHz BSS with the bit lists the 2.4 GHz subband. */
+    Bss.Channel = 6;
+    SetIes(&Bss, NULL, 0, NULL, 0, NULL, 0);
+    CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, NULL, 0, NULL, &Len) == STATUS_SUCCESS);
+    CHECK(Len == BASE_LEN + sizeof(Tlvs24));
+    CHECK(memcmp(Buf + BASE_LEN, Tlvs24, sizeof(Tlvs24)) == 0);
+
+    /* No spectrum management bit: no 802.11h TLV and the bit stays clear, power constraint element or not. */
+    Bss.Capability = 0x1C31;
+    Bss.Channel = 5;
+    SetIes(&Bss, PowerConstraint, sizeof(PowerConstraint), NULL, 0, NULL, 0);
+    CHECK(!MrvlAssocSpectrumManagement(&Bss));
+    CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, NULL, 0, NULL, &Len) == STATUS_SUCCESS);
+    CHECK(Len == BASE_LEN);
+    CHECK(Le16(Buf + 6) == (0x1C31 & 0x25FF));
+    Bss.Capability = 0x0031;
+    Bss.Channel = 36;
+    CHECK(!MrvlAssocSpectrumManagement(&Bss));
+    CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, NULL, 0, NULL, &Len) == STATUS_SUCCESS && Len == BASE_LEN);
+}
+
 int main(void)
 {
     static MRVL_BSS_ENTRY Bss;
@@ -257,7 +329,7 @@ int main(void)
 
     memset(&Bss, 0, sizeof(Bss));
     memcpy(Bss.Bssid, "\x24\x79\xef\x42\x77\x02", 6);
-    Bss.Capability = 0xFFFF;
+    Bss.Capability = 0xFEFF;
     Bss.BeaconPeriod = 100;
     Bss.Channel = 6;
     Bss.SsidLength = 3;
@@ -286,7 +358,7 @@ int main(void)
     S = MrvlAssocBuild(Buf, sizeof(Buf), &Bss, NULL, 0, NULL, &Len);
     CHECK(S == STATUS_SUCCESS);
     CHECK(memcmp(Buf, Bss.Bssid, 6) == 0);
-    CHECK(Le16(Buf + 6) == (0xFFFF & 0x25FF));
+    CHECK(Le16(Buf + 6) == (0xFEFF & 0x25FF));
     CHECK(Le16(Buf + 8) == 10 && Le16(Buf + 10) == 100 && Buf[12] == 0);
     Off = 13;
     CHECK(Le16(Buf + Off) == 0 && Le16(Buf + Off + 2) == 3 && memcmp(Buf + Off + 4, "abc", 3) == 0);
@@ -354,6 +426,7 @@ int main(void)
     TestHtWmm();
     TestConnectWiring();
     TestLinkSpeed();
+    TestSpectrum();
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures ? 1 : 0;

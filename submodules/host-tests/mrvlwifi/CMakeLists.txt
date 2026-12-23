@@ -25,6 +25,7 @@ target_include_directories(mrvlwifi_port PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${R
 add_test(NAME mrvlwifi.port COMMAND mrvlwifi_port)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_scan_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/scan.c
+    BLOCKS "const MRVL_SCAN_CHANNEL MrvlScanChannels" "};"
     FUNCTIONS MrvlScanPutLe16 MrvlScanGetLe16 MrvlScanBuild MrvlScanCopyIes MrvlScanParse)
 add_executable(mrvlwifi_scan t_scan.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_scan_code.h)
 target_compile_options(mrvlwifi_scan PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
@@ -34,10 +35,14 @@ add_test(NAME mrvlwifi.scan COMMAND mrvlwifi_scan)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/assoc.c
     BLOCKS "static const USHORT MrvlAssocHtRate20" "static const USHORT MrvlAssocHtRate20"
     FUNCTIONS MrvlAssocPutLe16 MrvlAssocGetLe16 MrvlAssocBuildRsnIe MrvlAssocCardHasRate MrvlAssocBuildHtCap MrvlAssocBssHasIe
-    MrvlAssocBssIe MrvlAssocUseHt MrvlAssocCommonRates MrvlAssocBuild MrvlAssocLinkSpeed MrvlAssocParse)
+    MrvlAssocBssIe MrvlAssocUseHt MrvlAssocCommonRates MrvlAssocSpectrumManagement MrvlAssocSubbands MrvlAssocBuild
+    MrvlAssocLinkSpeed MrvlAssocParse)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_conn.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/conn.c
     FUNCTIONS MrvlConnectBuildAssoc)
-add_executable(mrvlwifi_assoc t_assoc.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_code.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_conn.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_chan.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/scan.c
+    BLOCKS "const MRVL_SCAN_CHANNEL MrvlScanChannels" "};")
+add_executable(mrvlwifi_assoc t_assoc.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_code.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_conn.h
+    ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_chan.h)
 target_compile_options(mrvlwifi_assoc PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(mrvlwifi_assoc PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)
 add_test(NAME mrvlwifi.assoc COMMAND mrvlwifi_assoc)
@@ -73,7 +78,8 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_frame.h SOURCE ${REACTOS_
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_key.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/key.c
     FUNCTIONS MrvlKeyPutLe16 MrvlKeyBuild)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_conn.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/conn.c
-    FUNCTIONS MrvlIndicateLinkState MrvlIndicateDisassociation MrvlConnectRequest MrvlDisconnectRequest MrvlConnectionLost MrvlSetKey)
+    FUNCTIONS MrvlIndicateLinkState MrvlIndicateDisassociation MrvlConnectSet11h MrvlConnectRequest MrvlDeauthenticate
+    MrvlDisconnectRequest MrvlConnectionLost MrvlSetKey)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/io.c
     FUNCTIONS MrvlIoReorderUpdated MrvlIoResetReorderLocked MrvlIoResetReorder MrvlIoHandleBlockAckEvent MrvlIoHandleEvent
     MrvlIoProcessBlockAck MrvlIoProcessEvents)

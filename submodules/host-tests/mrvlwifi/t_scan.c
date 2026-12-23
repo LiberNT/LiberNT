@@ -46,6 +46,68 @@ static int Checks;
 static const UCHAR MrvlScanRates[] = MRVL_SCAN_RATES_INIT;
 #include "mrvlwifi_scan_code.h"
 
+static int InRange(UCHAR Ch, UCHAR First, UCHAR Last)
+{
+    return Ch >= First && Ch <= Last && (Ch - First) % 4 == 0;
+}
+
+/* The channel table: 2.4 GHz 1-11 and the non-DFS 5 GHz channels as before, active; every 20 MHz DFS channel of
+ * 5250-5350 and 5470-5725 MHz (52-64, 100-140) passive, since a station may not transmit there before it has heard
+ * the AP (ETSI EN 301 893 4.2.6). */
+static void TestChannelTable(void)
+{
+    ULONG i, Count24 = 0, Count5 = 0, Passive = 0;
+
+    CHECK(MRVL_SCAN_CHANNEL_COUNT == 35);
+    CHECK(sizeof(MrvlScanChannels) / sizeof(MrvlScanChannels[0]) == MRVL_SCAN_CHANNEL_COUNT);
+    for (i = 0; i < MRVL_SCAN_CHANNEL_COUNT; i++)
+    {
+        const MRVL_SCAN_CHANNEL *C = &MrvlScanChannels[i];
+        int Dfs = InRange(C->Number, 52, 64) || InRange(C->Number, 100, 140);
+
+        if (C->Band == MRVL_SCAN_BAND_2GHZ)
+        {
+            Count24++;
+            CHECK(C->Number == Count24);
+            CHECK(!C->Passive);
+        }
+        else
+        {
+            CHECK(C->Band == MRVL_SCAN_BAND_5GHZ);
+            CHECK(Dfs || InRange(C->Number, 36, 48) || InRange(C->Number, 149, 165));
+            CHECK(C->Passive == Dfs);
+            CHECK(Count5 == 0 || C->Number > MrvlScanChannels[i - 1].Number);
+            Count5++;
+        }
+        Passive += C->Passive != 0;
+    }
+    CHECK(Count24 == 11);
+    CHECK(Count5 == 24);
+    CHECK(Passive == 15);
+}
+
+/* A passive channel entry sets scan mode bit 0 and dwells 110 ms, a beacon interval of 100 TU plus margin (mwifiex
+ * MWIFIEX_PASSIVE_SCAN_CHAN_TIME); an active one keeps 40 ms. */
+static void TestPassiveEntry(void)
+{
+    UCHAR Buf[256];
+    ULONG Len;
+    MRVL_SCAN_CHANNEL Ch[3] = { { MRVL_SCAN_BAND_5GHZ, 52, TRUE }, { MRVL_SCAN_BAND_5GHZ, 36, FALSE }, { MRVL_SCAN_BAND_5GHZ, 140, TRUE } };
+
+    CHECK(MrvlScanBuild(Buf, sizeof(Buf), NULL, 0, Ch, 3, &Len) == STATUS_SUCCESS);
+    CHECK(Buf[11] == 1 && Buf[12] == 52 && Buf[13] == (MRVL_SCAN_MODE_PASSIVE | MRVL_SCAN_MODE_DISABLE_FILT));
+    CHECK(Buf[14] == 0 && Buf[15] == 0 && Buf[16] == 110 && Buf[17] == 0);
+    CHECK(Buf[18] == 1 && Buf[19] == 36 && Buf[20] == MRVL_SCAN_MODE_DISABLE_FILT);
+    CHECK(Buf[23] == 40 && Buf[24] == 0);
+    CHECK(Buf[25] == 1 && Buf[26] == 140 && Buf[27] == (MRVL_SCAN_MODE_PASSIVE | MRVL_SCAN_MODE_DISABLE_FILT));
+    CHECK(Buf[30] == 110 && Buf[31] == 0);
+
+    /* A directed scan does not make a passive channel active. */
+    CHECK(MrvlScanBuild(Buf, sizeof(Buf), (const UCHAR *)"Net", 3, Ch, 1, &Len) == STATUS_SUCCESS);
+    CHECK(Buf[19] == 1 && Buf[20] == 52 && Buf[21] == (MRVL_SCAN_MODE_PASSIVE | MRVL_SCAN_MODE_DISABLE_FILT));
+    CHECK(Buf[24] == 110 && Buf[25] == 0);
+}
+
 static ULONG AddBss(UCHAR *B, ULONG Off, const UCHAR *Bssid, UCHAR Rssi, USHORT Beacon, USHORT Cap, const UCHAR *Ie, ULONG IeLen)
 {
     ULONG Size = 19 + IeLen;
@@ -64,7 +126,7 @@ int main(void)
 {
     UCHAR Buf[2400];
     ULONG Len, Count, Total, i;
-    MRVL_SCAN_CHANNEL Ch[4] = { {0, 1}, {0, 6}, {0, 11}, {1, 36} };
+    MRVL_SCAN_CHANNEL Ch[4] = { {0, 1, FALSE}, {0, 6, FALSE}, {0, 11, FALSE}, {1, 36, FALSE} };
     NTSTATUS S;
     static MRVL_BSS_ENTRY E[4];
     UCHAR Ie1[] = { 0, 4, 'T', 'e', 's', 't', 1, 2, 0x82, 0x84, 3, 1, 6 };
@@ -162,6 +224,9 @@ int main(void)
         CHECK(E[0].IeLength == 15 * 34);
         CHECK(memcmp(E[0].Ie, Big, E[0].IeLength) == 0);
     }
+
+    TestChannelTable();
+    TestPassiveEntry();
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures ? 1 : 0;

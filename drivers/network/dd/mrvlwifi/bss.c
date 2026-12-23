@@ -13,17 +13,6 @@
 #define MRVL_SCAN_CHUNK         4
 #define MRVL_SCAN_RESPONSE_SIZE (MRVL_FW_UPLD_SIZE)
 
-static const MRVL_SCAN_CHANNEL MrvlScanChannels[] =
-{
-    { MRVL_SCAN_BAND_2GHZ, 1 }, { MRVL_SCAN_BAND_2GHZ, 2 }, { MRVL_SCAN_BAND_2GHZ, 3 },
-    { MRVL_SCAN_BAND_2GHZ, 4 }, { MRVL_SCAN_BAND_2GHZ, 5 }, { MRVL_SCAN_BAND_2GHZ, 6 },
-    { MRVL_SCAN_BAND_2GHZ, 7 }, { MRVL_SCAN_BAND_2GHZ, 8 }, { MRVL_SCAN_BAND_2GHZ, 9 },
-    { MRVL_SCAN_BAND_2GHZ, 10 }, { MRVL_SCAN_BAND_2GHZ, 11 },
-    { MRVL_SCAN_BAND_5GHZ, 36 }, { MRVL_SCAN_BAND_5GHZ, 40 }, { MRVL_SCAN_BAND_5GHZ, 44 },
-    { MRVL_SCAN_BAND_5GHZ, 48 }, { MRVL_SCAN_BAND_5GHZ, 149 }, { MRVL_SCAN_BAND_5GHZ, 153 },
-    { MRVL_SCAN_BAND_5GHZ, 157 }, { MRVL_SCAN_BAND_5GHZ, 161 }, { MRVL_SCAN_BAND_5GHZ, 165 },
-};
-
 VOID
 MrvlIndicateDot11Status(
     _In_ PMRVL_ADAPTER Adapter,
@@ -164,6 +153,7 @@ MrvlRunScan(
         ULONG BodyLength;
         ULONG ResponseLength;
         ULONG Parsed;
+        ULONG TimeoutMs = MRVL_CMD_TIMEOUT_MS;
         ULONG i;
 
         if (InterlockedCompareExchange(&Adapter->Halting, 0, 0) != 0)
@@ -172,10 +162,15 @@ MrvlRunScan(
             goto Done;
         }
 
+        for (i = 0; i < ChannelCount; i++)
+        {
+            TimeoutMs += MrvlScanChannels[Index + i].Passive ? MRVL_SCAN_PASSIVE_TIME_MS : MRVL_SCAN_ACTIVE_TIME_MS;
+        }
         Status = MrvlScanBuild(Body, MRVL_CMD_MAX_BODY, NULL, 0, &MrvlScanChannels[Index], ChannelCount, &BodyLength);
         if (NT_SUCCESS(Status))
         {
-            Status = MrvlCmdExchange(Adapter, MRVL_CMD_802_11_SCAN, Body, BodyLength, Response, MRVL_SCAN_RESPONSE_SIZE, &ResponseLength);
+            Status = MrvlCmdExchangeTimeout(Adapter, MRVL_CMD_802_11_SCAN, Body, BodyLength, Response, MRVL_SCAN_RESPONSE_SIZE,
+                                            &ResponseLength, TimeoutMs);
         }
         if (NT_SUCCESS(Status))
         {
