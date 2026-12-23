@@ -113,12 +113,14 @@ public:
 
 static CTestExplorerCommand g_Command;
 
+HRESULT GetTestIconHandlerClass(REFCLSID rclsid, REFIID riid, void **ppv);
+
 extern "C" HRESULT WINAPI
 DllGetClassObject(REFCLSID rclsid, REFIID riid, void **ppv)
 {
     *ppv = NULL;
     if (rclsid != g_CommandClsid)
-        return CLASS_E_CLASSNOTAVAILABLE;
+        return GetTestIconHandlerClass(rclsid, riid, ppv);
     return static_cast<IClassFactory *>(&g_Command)->QueryInterface(riid, ppv);
 }
 
