@@ -124,12 +124,14 @@ list(APPEND SOURCE
     SHSetUnreadMailCountW.cpp
     StrRStr.cpp
     Thumbnails.cpp
+    UncChangeNotify.cpp
     UsersFilesFolder.cpp
     menu.cpp
     shelltest.cpp)
 
 list(APPEND PCH_SKIP_SOURCE
     LargeFileSize.c
+    DirectoryWatcherRename.cpp
     DeleteLongPath.c
     ProgressDialog.c
     ModernShell.c
