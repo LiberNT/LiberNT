@@ -16,6 +16,7 @@ extern void func_lntstartpins(void);
 extern void func_lntstartrefresh(void);
 extern void func_lntpacked(void);
 extern void func_lntreads(void);
+extern void func_lntbroadcast(void);
 extern void func_lntbusywindow(void);
 extern void func_lntchildwindow(void);
 extern void func_lntcaptionwidth(void);
@@ -24,7 +25,6 @@ extern void func_lntreload(void);
 extern void func_lntscheme(void);
 extern void func_lntschemebusy(void);
 extern void func_lntschemereceiver(void);
-extern void func_lntschemeslow(void);
 
 const struct test winetest_testlist[] =
 {
@@ -43,6 +43,7 @@ const struct test winetest_testlist[] =
     { "lntstartrefresh", func_lntstartrefresh },
     { "lntpacked", func_lntpacked },
     { "lntreads", func_lntreads },
+    { "lntbroadcast", func_lntbroadcast },
     { "lntbusywindow", func_lntbusywindow },
     { "lntchildwindow", func_lntchildwindow },
     { "lntcaptionwidth", func_lntcaptionwidth },
@@ -51,6 +52,5 @@ const struct test winetest_testlist[] =
     { "lntscheme", func_lntscheme },
     { "lntschemebusy", func_lntschemebusy },
     { "lntschemereceiver", func_lntschemereceiver },
-    { "lntschemeslow", func_lntschemeslow },
     { 0, 0 }
 };

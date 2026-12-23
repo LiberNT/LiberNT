@@ -16,9 +16,6 @@
 #define BUSY_CLASS L"LntSchemeBusy"
 #define BUSY_READY_CLASS L"LntSchemeBusyReady"
 #define BUSY_WINDOWS 6
-#define SLOW_CLASS L"LntSchemeSlow"
-/* A slow program takes this long for each message, which is most of the time a window may use for both */
-#define SLOW_MS 450
 #define MSG_QUERY (WM_APP + 1)
 #define START_LIMIT 15000
 #ifndef DWM_BROADCAST_TOTAL_MS
@@ -26,8 +23,6 @@
 #endif
 /* Windows that do not answer may hold the broadcast up for this long, and no longer */
 #define BUSY_LIMIT (DWM_BROADCAST_TOTAL_MS + 1500)
-/* One window that takes SLOW_MS for each of the two messages: the first fits in its time, the second only in part */
-#define SLOW_LIMIT 800
 
 static UINT Told;
 static DWORD Mode;
@@ -56,18 +51,6 @@ ReceiverProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
-static LRESULT CALLBACK
-SlowProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
-{
-    if (Message == WM_SETTINGCHANGE)
-        Sleep(SLOW_MS);
-    else if (Message == WM_CLOSE)
-        DestroyWindow(Window);
-    else if (Message == WM_DESTROY)
-        PostQuitMessage(0);
-    return DefWindowProcW(Window, Message, wParam, lParam);
-}
-
 static BOOL
 Register(PCWSTR Name, WNDPROC Proc)
 {
@@ -91,17 +74,6 @@ START_TEST(lntschemereceiver)
     MSG Msg;
 
     if (!Register(RECEIVER_CLASS, ReceiverProc) || !Create(RECEIVER_CLASS))
-        return;
-    while (GetMessageW(&Msg, NULL, 0, 0) > 0)
-        DispatchMessageW(&Msg);
-}
-
-/* A program that answers, but slowly */
-START_TEST(lntschemeslow)
-{
-    MSG Msg;
-
-    if (!Register(SLOW_CLASS, SlowProc) || !Create(SLOW_CLASS))
         return;
     while (GetMessageW(&Msg, NULL, 0, 0) > 0)
         DispatchMessageW(&Msg);
@@ -171,8 +143,8 @@ START_TEST(lntscheme)
     HRESULT (WINAPI *pClear)(VOID) = Engine ? (PVOID)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
     WCHAR Previous[MAX_PATH] = L"";
     DWORD Size = sizeof(Previous);
-    HANDLE Receiver, Busy, Slow;
-    HWND Window, Ready, Slower;
+    HANDLE Receiver, Busy;
+    HWND Window, Ready;
     HRESULT Result;
     UINT i;
 
@@ -199,20 +171,6 @@ START_TEST(lntscheme)
     {
         TerminateProcess(Busy, 0);
         CloseHandle(Busy);
-    }
-
-    /* A slow window leaves only part of its time for the second message, and the broadcast must not give it more */
-    Slow = Start(L"lntschemeslow", SLOW_CLASS, &Slower);
-    if (Slow && Slower)
-    {
-        const ULONGLONG Begin = GetTickCount64(), Elapsed = (DwmSettingsBroadcastColorScheme(), GetTickCount64() - Begin);
-
-        ok(Elapsed <= SLOW_LIMIT, "A slow window held the broadcast up for %I64u ms\n", Elapsed);
-    }
-    if (Slow)
-    {
-        TerminateProcess(Slow, 0);
-        CloseHandle(Slow);
     }
 
     for (i = 0; Receiver && Window && i < ARRAYSIZE(Steps); i++)
