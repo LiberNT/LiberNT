@@ -470,6 +470,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MKHIVE AND NOT CMAKE_HOST_WIN32)
     add_subdirectory(mkhive)
+    add_subdirectory(config)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NTFSWIM AND NOT CMAKE_HOST_WIN32)
