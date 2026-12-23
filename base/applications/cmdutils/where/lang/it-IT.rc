@@ -47,6 +47,8 @@ Esempi:\n\
     IDS_BAD_ARG "ERRORE: argomento non valido - '%ls'.\n"
     IDS_NOT_FOUND "INFO: Impossibile trovare i file per i criteri specificati.\n"
     IDS_FILE_INFO "%10I64u  %-12ls %-12ls %ls\n"
+    IDS_EMPTY_RECURSIVE "ERRORE: Il valore dell'opzione '%ls' non può essere vuoto.\n"
+    IDS_EMPTY_DEFAULT "ERRORE: Il valore dell'opzione predefinita non può essere vuoto.\n"
     IDS_WANT_VALUE "ERRORE: Valore necessario per '%ls'.\n"
     IDS_TYPE_HELP "Digitare ""WHERE /?"" per la guida di utilizzo.\n"
     IDS_ENVPAT_WITH_R "ERRORE: ""$env:pattern"" non utilizzabile con /R.\n"

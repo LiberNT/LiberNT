@@ -17,6 +17,7 @@ list(APPEND SOURCE
     takeown.c
     timeout.c
     testlist.c
+    where_option_errors.c
     tzutil.c
     wmic.c
     xcopy.c)

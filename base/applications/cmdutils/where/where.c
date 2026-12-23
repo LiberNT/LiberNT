@@ -400,6 +400,44 @@ SetFlag(BOOL *Flag, PCWSTR Option)
     return TRUE;
 }
 
+static PWSTR
+TrimArgument(PWSTR Argument)
+{
+    SIZE_T Length;
+
+    Argument += wcsspn(Argument, L" \t");
+    Length = wcslen(Argument);
+    while (Length && (Argument[Length - 1] == L' ' || Argument[Length - 1] == L'\t'))
+        Length--;
+    Argument[Length] = UNICODE_NULL;
+    return Argument;
+}
+
+static BOOL
+CheckEmptyArguments(INT argc, WCHAR **argv)
+{
+    PCWSTR RecursiveOption = NULL;
+    INT Index;
+
+    for (Index = 1; Index < argc; Index++)
+    {
+        PCWSTR Argument = argv[Index];
+
+        if (!Argument[wcsspn(Argument, L" \t")])
+        {
+            if (RecursiveOption)
+                ConResPrintf(StdErr, IDS_EMPTY_RECURSIVE, RecursiveOption);
+            else
+                ConResPuts(StdErr, IDS_EMPTY_DEFAULT);
+            ConResPuts(StdErr, IDS_TYPE_HELP);
+            return FALSE;
+        }
+        RecursiveOption = !RecursiveOption && !_wcsicmp(Argument, L"/R") ? Argument : NULL;
+    }
+
+    return TRUE;
+}
+
 static BOOL
 ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
 {
@@ -412,6 +450,7 @@ ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
 
         if ((Argument[0] != L'/' && Argument[0] != L'-') || !Argument[1] || Argument[2])
         {
+            Argument = TrimArgument(argv[Index]);
             if (Argument[0] == L'/' || Argument[0] == L'-')
             {
                 ConResPrintf(StdErr, IDS_BAD_ARG, Argument);
@@ -453,7 +492,7 @@ ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
                     ConResPuts(StdErr, IDS_TYPE_HELP);
                     return FALSE;
                 }
-                RecursiveRoot = argv[++Index];
+                RecursiveRoot = TrimArgument(argv[++Index]);
                 break;
             default:
                 ConResPrintf(StdErr, IDS_BAD_ARG, Argument);
@@ -536,7 +575,7 @@ RunWhere(INT argc, WCHAR **argv)
     PVOID Redirection;
     ULONG Index;
 
-    if (!ParseArguments(argc, argv, &Help))
+    if (!CheckEmptyArguments(argc, argv) || !ParseArguments(argc, argv, &Help))
         return WhereFailed;
     if (Help || !Patterns.Count)
     {

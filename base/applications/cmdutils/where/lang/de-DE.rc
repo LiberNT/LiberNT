@@ -39,6 +39,8 @@ Beispiele:\n\
     IDS_BAD_ARG "FEHLER: Ungültige Option - '%ls'.\n"
     IDS_NOT_FOUND "HINWEIS: Es konnten keine Dateien/Ordner für das angegebene Suchmuster gefunden werden.\n"
     IDS_FILE_INFO "%10I64u  %-12ls %-12ls %ls\n"
+    IDS_EMPTY_RECURSIVE "FEHLER: Der Wert für die Option '%ls' darf nicht leer sein.\n"
+    IDS_EMPTY_DEFAULT "FEHLER: Der Wert für die Standardoption darf nicht leer sein.\n"
     IDS_WANT_VALUE "FEHLER: Ein Wert wird für '%ls' benötigt.\n"
     IDS_TYPE_HELP "Tippen Sie ""WHERE /?"" für eine Benutzungshilfe.\n"
     IDS_ENVPAT_WITH_R "FEHLER: ""$env:pattern""kann nicht mit /R benutzt werden.\n"
