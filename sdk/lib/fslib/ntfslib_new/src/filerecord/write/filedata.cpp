@@ -3353,6 +3353,7 @@ FileRecord::SetFileAllocationSize(
     PFileRecord AttributeOwner;
     PStandardInformationEx Standard;
     ULONG ResidentDataLength;
+    ULONGLONG RecordSize;
     BOOLEAN Unnamed;
     NTSTATUS Status;
 
@@ -3362,6 +3363,8 @@ FileRecord::SetFileAllocationSize(
         return STATUS_ACCESS_DENIED;
     if (AttrType != TypeData)
         return STATUS_INVALID_PARAMETER;
+    if (NewAllocationSize > ~(ULONGLONG)0 - BytesPerCluster(DiskVolume))
+        return STATUS_DISK_FULL;
 
     if (!StreamName || StreamName[0] == 0)
     {
@@ -3379,6 +3382,28 @@ FileRecord::SetFileAllocationSize(
     AttributeOwner = GetAttributeOwner(TargetAttribute);
     if (!AttributeOwner)
         return STATUS_FILE_CORRUPT_ERROR;
+    if (!TargetAttribute->IsNonResident)
+    {
+        /* data in the file record counts in units of the record and stays there */
+        RecordSize = ALIGN_UP_BY(NewAllocationSize, (ULONGLONG)sizeof(ULONGLONG));
+        if (RecordSize < TargetAttribute->Resident.DataLength)
+            return SetFileDataSize(AttrType, StreamName, RecordSize);
+        if (NewAllocationSize <= TargetAttribute->Resident.DataLength)
+            return STATUS_SUCCESS;
+    }
+    NewAllocationSize = ALIGN_UP_BY(NewAllocationSize, (ULONGLONG)BytesPerCluster(DiskVolume));
+    if (TargetAttribute->AttributeType == TypeData &&
+        TargetAttribute->Flags == ATTR_COMPRESSED)
+    {
+        ULONGLONG DataSize = TargetAttribute->IsNonResident
+            ? TargetAttribute->NonResident.DataSize
+            : TargetAttribute->Resident.DataLength;
+
+        /* TODO: clusters past the end of a compressed stream are not reserved */
+        return NewAllocationSize < DataSize
+            ? SetFileDataSize(AttrType, StreamName, NewAllocationSize)
+            : STATUS_SUCCESS;
+    }
     if (TargetAttribute->AttributeType != TypeData ||
         (TargetAttribute->Flags & ~ATTR_SPARSE) != 0)
     {
