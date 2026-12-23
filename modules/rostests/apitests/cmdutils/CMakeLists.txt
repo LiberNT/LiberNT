@@ -20,6 +20,7 @@ list(APPEND SOURCE
     subst.c
     takeown.c
     where_environment.c
+    where_detail_format.c
     timeout.c
     tree.c
     testlist.c

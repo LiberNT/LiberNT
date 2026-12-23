@@ -40,7 +40,7 @@ BEGIN
 
     IDS_BAD_ARG "错误: 参数或选项无效 - '%ls'。\n键入 ""WHERE /?"" 以了解用法。\n"
     IDS_NOT_FOUND "信息: 用提供的模式无法找到文件。\n"
-    IDS_FILE_INFO "%10I64u  %-12ls %-12ls %ls\n"
+    IDS_FILE_INFO "%10I64u   %9ls   %11ls  %ls\n"
     IDS_EMPTY_RECURSIVE "错误: '%ls' 选项的值不能为空。\n"
     IDS_EMPTY_DEFAULT "错误: 默认选项的值不能为空。\n"
     IDS_WANT_VALUE "错误: 语法无效。应为 '%ls' 指定一个值。\n"

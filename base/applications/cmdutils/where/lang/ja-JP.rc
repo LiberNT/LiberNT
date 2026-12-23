@@ -41,7 +41,7 @@ BEGIN
 
     IDS_BAD_ARG "エラー: 無効な引数またはオプション - '%ls'。\n使用法を表示するには ""WHERE /?"" と入力してください。\n"
     IDS_NOT_FOUND "情報: 指定されたパターンのファイルが見つかりませんでした。\n"
-    IDS_FILE_INFO "%10I64u  %-12ls %-12ls %ls\n"
+    IDS_FILE_INFO "%10I64u   %9ls   %11ls  %ls\n"
     IDS_EMPTY_RECURSIVE "エラー: オプション '%ls' の値を空にすることはできません。\n"
     IDS_EMPTY_DEFAULT "エラー: 既定のオプションの値を空にすることはできません。\n"
     IDS_WANT_VALUE "エラー: 構文が無効です。'%ls' には値が必要です。\n"

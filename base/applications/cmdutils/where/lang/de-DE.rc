@@ -38,7 +38,7 @@ Beispiele:\n\
 
     IDS_BAD_ARG "FEHLER: Ungültiges Argument oder ungültige Option - '%ls'.\nTippen Sie ""WHERE /?"" für eine Benutzungshilfe.\n"
     IDS_NOT_FOUND "HINWEIS: Es konnten keine Dateien/Ordner für das angegebene Suchmuster gefunden werden.\n"
-    IDS_FILE_INFO "%10I64u  %-12ls %-12ls %ls\n"
+    IDS_FILE_INFO "%10I64u   %9ls   %11ls  %ls\n"
     IDS_EMPTY_RECURSIVE "FEHLER: Der Wert für die Option '%ls' darf nicht leer sein.\n"
     IDS_EMPTY_DEFAULT "FEHLER: Der Wert für die Standardoption darf nicht leer sein.\n"
     IDS_WANT_VALUE "FEHLER: Ungültige Syntax. Für '%ls' wird ein Wert erwartet.\n"
