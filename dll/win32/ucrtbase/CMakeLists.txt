@@ -46,9 +46,14 @@ add_library(ucrtbase SHARED
 )
 
 # The Windows 11 UCRT returns a positive quiet NaN for remainder domain errors on
-# every architecture. For remainderf it returns the positive quiet NaN on i386 and
-# the negative indefinite NaN on the other architectures.
-set(remainder_domain_nan QNANBITPATT_DP64)
+# i386 and amd64, and the negative indefinite NaN on ARM64. For remainderf it
+# returns the positive quiet NaN on i386 and the negative indefinite NaN on the
+# other architectures.
+if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
+    set(remainder_domain_nan QNANBITPATT_DP64)
+else()
+    set(remainder_domain_nan INDEFBITPATT_DP64)
+endif()
 if(ARCH STREQUAL "i386")
     set(remainderf_domain_nan QNANBITPATT_SP32)
 else()
