@@ -241,6 +241,7 @@ ULONG SmbcOpensSnapshot(const LUID *LogonId, WCHAR Drive, PSMBC_OPEN *Opens, ULO
 PSMBC_OPEN SmbcOpenAcquire(ULONGLONG Id);
 VOID SmbcOpenRelease(PSMBC_OPEN Open);
 BOOL SmbcOpenRemove(PSMBC_OPEN Open);
+PSTR SmbcOpenRename(PSMBC_OPEN Open, PSTR Path);
 PSMBC_DATA SmbcOpensData(PSMBC_SESSION Session, const UCHAR *LeaseKey);
 VOID SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, ULONG State, PUINT32 TreeId);
 PSMBC_OPEN SmbcOpensStale(PSMBC_SESSION Session);

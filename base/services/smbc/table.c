@@ -620,6 +620,19 @@ SmbcOpenRelease(PSMBC_OPEN Open)
     free(Open);
 }
 
+/* The path of an open changes under Session->Lock and g_TablesLock: who has one of them can read it. Returns the old path. */
+PSTR
+SmbcOpenRename(PSMBC_OPEN Open, PSTR Path)
+{
+    PSTR Old;
+
+    EnterCriticalSection(&g_TablesLock);
+    Old = Open->Path;
+    Open->Path = Path;
+    LeaveCriticalSection(&g_TablesLock);
+    return Old;
+}
+
 /* Session->Held changes under Session->Lock and g_TablesLock: who only counts needs no session's lock */
 VOID
 SmbcHeldInsert(PSMBC_SESSION Session, PSMBC_HELD Held)

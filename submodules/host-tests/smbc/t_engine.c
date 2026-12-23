@@ -162,8 +162,11 @@ VOID WINAPI InitializeCriticalSection(LPCRITICAL_SECTION Lock) { RtlZeroMemory(L
 VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION Lock) { HOST_CHECK(Lock->RecursionCount == 0); }
 DWORD WINAPI GetCurrentThreadId(VOID) { return 7; }
 
+static VOID PathWatch(LPCRITICAL_SECTION Lock, BOOL Entered);
+
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock)
 {
+    PathWatch(Lock, TRUE);
     Lock->OwningThread = (HANDLE)7;
     if (Lock->RecursionCount++ == 0)
         LocksHeld++;
@@ -172,6 +175,7 @@ VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock)
 VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock)
 {
     HOST_CHECK(Lock->RecursionCount > 0);
+    PathWatch(Lock, FALSE);
     if (--Lock->RecursionCount == 0)
     {
         Lock->OwningThread = NULL;
@@ -2419,6 +2423,20 @@ static void TestCreateSecurity(void)
 
 /* nothing is kept that would stand in the way of a change made here */
 /* a name without a folder stays in the one that the file is in, which an earlier rename may have changed */
+static PSMBC_OPEN Watched;
+static PSTR WatchedPath;
+static ULONG FreeChanges;
+
+/* who counts the open files has the lock of the tables only */
+static VOID PathWatch(LPCRITICAL_SECTION Lock, BOOL Entered)
+{
+    if (Watched == NULL || Lock != &g_TablesLock)
+        return;
+    if (Entered && Lock->RecursionCount == 0 && Watched->Path != WatchedPath)
+        FreeChanges++;
+    WatchedPath = Watched->Path;
+}
+
 static void TestRenameTwice(void)
 {
     static const struct { const char *Name; ULONG Class, Flags; const char *Sent, *Path; } Steps[] =
@@ -2440,6 +2458,11 @@ static void TestRenameTwice(void)
     HOST_CHECK(OpenAs("dir\\a", DELETE | SYNCHRONIZE, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
     Rename.Header.Handle = Handle;
     Rename.Header.Path.Offset = FIELD_OFFSET(__typeof__(Rename), Text);
+    HOST_CHECK(SmbcOpenEnter(&(SMB2_UPCALL_HEADER){ .Handle = Handle }, &Open) == SMBC_STATUS_SUCCESS);
+    FreeChanges = 0;
+    WatchedPath = Open->Path;
+    Watched = Open;
+    SmbcOpenLeave(Open);
     for (i = 0; i < ARRAYSIZE(Steps); i++)
     {
         char Name[64] = "";
@@ -2457,6 +2480,8 @@ static void TestRenameTwice(void)
         HOST_CHECK_MSG(strcmp(Open->Path, Steps[i].Path) == 0, "step %u: the file is \"%s\"", i, Open->Path);
         SmbcOpenLeave(Open);
     }
+    Watched = NULL;
+    HOST_CHECK_MSG(FreeChanges == 0, "%u names changed without the lock of the tables", (unsigned)FreeChanges);
     CloseHandleOf(Handle);
     Stop();
 }
