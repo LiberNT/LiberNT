@@ -107,9 +107,8 @@ static HRESULT LPK_AnalyseWithFallback(HDC hdc, LPCWSTR str, int count, BOOL rtl
     SCRIPT_CONTROL control = {0};
     SCRIPT_STATE state = {0};
 
-    state.uBidiLevel = rtl ? 1 : 0;
-    return ScriptStringAnalyse(hdc, str, count, 3 * count / 2 + 16, -1, SSA_GLYPHS | SSA_FALLBACK, 0, &control, &state,
-                               dx, NULL, NULL, ssa);
+    return ScriptStringAnalyse(hdc, str, count, 3 * count / 2 + 16, -1, SSA_GLYPHS | SSA_FALLBACK | (rtl ? SSA_RTL : 0),
+                               0, &control, &state, dx, NULL, NULL, ssa);
 }
 
 static BOOL LPK_DrawWithFallback(HDC hdc, int x, int y, UINT options, const RECT *rect, LPCWSTR str, int count,

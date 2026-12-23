@@ -1578,6 +1578,11 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                 /* Merge the neutrals */
                 for (i = 0; i < cInChars; i++)
                 {
+#ifdef __LIBERNT__
+                    /* A control character is an item of its own: nothing is merged with it */
+                    if (scripts[i] == Script_Control)
+                        continue;
+#endif
                     if (strength[i] == BIDI_NEUTRAL || strength[i] == BIDI_WEAK)
                     {
                         int j;
@@ -1585,6 +1590,10 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         {
                             if (levels[i] != levels[j])
                                 break;
+#ifdef __LIBERNT__
+                            if (scripts[j] == Script_Control)
+                                continue;
+#endif
                             if ((strength[j] == BIDI_STRONG) || (strength[i] == BIDI_NEUTRAL && strength[j] == BIDI_WEAK))
                             {
                                 scripts[i] = scripts[j];
@@ -1601,6 +1610,10 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                         {
                             if (levels[i] != levels[j])
                                 break;
+#ifdef __LIBERNT__
+                            if (scripts[j] == Script_Control)
+                                continue;
+#endif
                             if ((strength[j] == BIDI_STRONG) || (strength[i] == BIDI_NEUTRAL && strength[j] == BIDI_WEAK))
                             {
                                 scripts[i] = scripts[j];
@@ -1623,6 +1636,10 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
         cnt = 0;
         New_Script = scripts[cnt];
     }
+#ifdef __LIBERNT__
+    if (scripts[cnt] == Script_Control)
+        cnt = 0;
+#endif
 
     pItems[index].iCharPos = 0;
     pItems[index].a = scriptInformation[scripts[cnt]].a;
@@ -1694,6 +1711,23 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             else
                 New_Script = scripts[cnt];
         }
+#ifdef __LIBERNT__
+        /* A space is never a part of the control characters next to it: those have no width */
+        if (pwcInChars[cnt] == Numeric_space &&
+            (New_Script == Script_Control || (New_Script == -1 && pItems[index].a.eScript == Script_Control)))
+        {
+            int j = cnt + 1;
+
+            while (j < cInChars && pwcInChars[j] == Numeric_space)
+                j++;
+            if (pItems[index].a.eScript != Script_Control && (!levels || levels[cnt] == pItems[index].a.s.uBidiLevel))
+                New_Script = pItems[index].a.eScript;
+            else if (!levels && psState && psControl && j < cInChars && scripts[j] != Script_Control)
+                New_Script = scripts[j];
+            else
+                New_Script = Script_CR;
+        }
+#endif
 
         new_run = FALSE;
         /* merge space strengths*/
@@ -1716,7 +1750,12 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             new_run = TRUE;
         }
         /* changes in script */
+#ifdef __LIBERNT__
+        else if (((pwcInChars[cnt] != Numeric_space || pItems[index].a.eScript == Script_Control) && (New_Script != -1) &&
+                  (New_Script != pItems[index].a.eScript)) || (New_Script == Script_Control))
+#else
         else if (((pwcInChars[cnt] != Numeric_space) && (New_Script != -1) && (New_Script != pItems[index].a.eScript)) || (New_Script == Script_Control))
+#endif
         {
             TRACE("Script break(%i/%i)\n",pItems[index].a.eScript,New_Script);
             new_run = TRUE;
@@ -2249,6 +2288,10 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
         sState = *psState;
     else
         memset(&sState, 0, sizeof(SCRIPT_STATE));
+#ifdef __LIBERNT__
+    /* Windows 11 takes the direction from the flag alone, whatever level the state has */
+    sState.uBidiLevel = (dwFlags & SSA_RTL) != 0;
+#endif
 
     if (psControl)
         sControl = *psControl;
@@ -2449,7 +2492,12 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
             BidiLevel[i] = analysis->pItem[i].a.s.uBidiLevel;
     }
 
+#ifdef __LIBERNT__
+    /* The item at each place on the screen, whatever the name of the array says */
+    ScriptLayout(analysis->numItems, BidiLevel, analysis->logical2visual, NULL);
+#else
     ScriptLayout(analysis->numItems, BidiLevel, NULL, analysis->logical2visual);
+#endif
     free(BidiLevel);
 
     *pssa = analysis;
@@ -2800,8 +2848,12 @@ HRESULT WINAPI ScriptStringXtoCP(SCRIPT_STRING_ANALYSIS ssa, int iX, int* piCh, 
         int i;
         int CP;
 
+#ifdef __LIBERNT__
+        i = analysis->logical2visual[item];
+#else
         for (i = 0; i < analysis->numItems && analysis->logical2visual[i] != item; i++)
         /* nothing */;
+#endif
 
         CP = analysis->pItem[i+1].iCharPos - analysis->pItem[i].iCharPos;
         /* initialize max extents for uninitialized runs */
