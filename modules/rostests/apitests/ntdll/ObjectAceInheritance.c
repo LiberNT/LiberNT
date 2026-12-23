@@ -345,7 +345,7 @@ TestInheritedEntries(VOID)
     ACCESS_MASK Access;
     HANDLE Root, Directory;
     BOOLEAN Audit, Enabled = FALSE, Privilege;
-    UCHAR Buffer[1024];
+    ULONG Buffer[256];
     PWSTR Text, Found;
     NTSTATUS Status;
     ULONG Length, i;
