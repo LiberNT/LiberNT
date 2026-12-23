@@ -108,35 +108,6 @@ ReadFlag(
         *Character &= ~Flag;
 }
 
-static
-VOID
-NormalizeOperStatus(
-    _In_ const MIB_IFROW *IfEntry,
-    _Inout_ NETCON_PROPERTIES *Properties)
-{
-    switch (IfEntry->dwOperStatus)
-    {
-        case MIB_IF_OPER_STATUS_NON_OPERATIONAL:
-            Properties->Status = NCS_HARDWARE_DISABLED;
-            break;
-        case MIB_IF_OPER_STATUS_UNREACHABLE:
-            Properties->Status = NCS_DISCONNECTED;
-            break;
-        case MIB_IF_OPER_STATUS_DISCONNECTED:
-            Properties->Status = NCS_MEDIA_DISCONNECTED;
-            break;
-        case MIB_IF_OPER_STATUS_CONNECTING:
-            Properties->Status = NCS_CONNECTING;
-            break;
-        case MIB_IF_OPER_STATUS_CONNECTED:
-        case MIB_IF_OPER_STATUS_OPERATIONAL:
-            Properties->Status = NCS_CONNECTED;
-            break;
-        default:
-            break;
-    }
-}
-
 static BOOL
 FindNetworkAdapter(HDEVINFO hInfo, SP_DEVINFO_DATA *pDevInfo, LPCWSTR pGuid)
 {
@@ -260,37 +231,28 @@ SetNetworkAdapterState(const GUID *pGuid, DWORD StateChange, DWORD ConfigFlags)
     return HRESULT_FROM_WIN32(error);
 }
 
-static BOOL
-GuidFromAdapterName(LPCSTR pszName, GUID *pGuid)
+static
+PWSTR
+QueryDeviceName(
+    _In_ HDEVINFO Devices,
+    _In_ PSP_DEVINFO_DATA Device)
 {
-    WCHAR szWide[64];
-    ULONG h1 = 2166136261u, h2 = 0x9747b28cu;
-    const char *p;
+    WCHAR Name[LINE_LEN];
+    PBYTE Buffer = reinterpret_cast<PBYTE>(Name);
 
-    ZeroMemory(pGuid, sizeof(*pGuid));
-    if (!pszName || !pszName[0])
-        return FALSE;
-    if (MultiByteToWideChar(CP_ACP, 0, pszName, -1, szWide, _countof(szWide)) &&
-        szWide[0] == L'{' && SUCCEEDED(CLSIDFromString(szWide, pGuid)))
-        return TRUE;
-    for (p = pszName; *p; p++)
+    if ((SetupDiGetDeviceRegistryPropertyW(Devices, Device, SPDRP_FRIENDLYNAME, NULL, Buffer, sizeof(Name), NULL) &&
+         Name[0]) ||
+        (SetupDiGetDeviceRegistryPropertyW(Devices, Device, SPDRP_DEVICEDESC, NULL, Buffer, sizeof(Name), NULL) &&
+         Name[0]))
     {
-        h1 = (h1 ^ (UCHAR)*p) * 16777619u;
-        h2 = (h2 ^ (UCHAR)*p) * 0x01000193u;
+        return DuplicateString(Name);
     }
-    pGuid->Data1 = h1;
-    pGuid->Data2 = (USHORT)(h2 >> 16);
-    pGuid->Data3 = (USHORT)(h2 & 0xFFFF);
-    pGuid->Data4[0] = (UCHAR)(h1 >> 24); pGuid->Data4[1] = (UCHAR)(h1 >> 16);
-    pGuid->Data4[2] = (UCHAR)(h1 >> 8);  pGuid->Data4[3] = (UCHAR)h1;
-    pGuid->Data4[4] = (UCHAR)(h2 >> 24); pGuid->Data4[5] = (UCHAR)(h2 >> 16);
-    pGuid->Data4[6] = (UCHAR)(h2 >> 8);  pGuid->Data4[7] = (UCHAR)h2;
-    return TRUE;
+    return DuplicateString(L"Network adapter");
 }
 
-CNetConnection::CNetConnection() :
-    m_Index(0)
+CNetConnection::CNetConnection()
 {
+    m_InstanceId[0] = UNICODE_NULL;
     ZeroMemory(&m_Properties, sizeof(m_Properties));
 }
 
@@ -302,18 +264,34 @@ CNetConnection::~CNetConnection()
 
 HRESULT
 CNetConnection::Initialize(
-    _In_ const IP_ADAPTER_ADDRESSES *Adapter,
-    _In_ const MIB_IFROW *IfEntry)
+    _In_ HDEVINFO Devices,
+    _In_ PSP_DEVINFO_DATA Device)
 {
-    WCHAR Name[256], Description[MAXLEN_IFDESCR];
-    PCWSTR Device = L"Network adapter";
-    DWORD Size = sizeof(Name);
+    DWORD Characteristics = 0, Type = IF_TYPE_ETHERNET_CSMACD, Size;
+    WCHAR Name[256];
+    LONG Error;
     HKEY Key;
 
-    m_Index = Adapter->IfIndex;
-    GuidFromAdapterName(Adapter->AdapterName, &m_Properties.guidId);
-    NormalizeOperStatus(IfEntry, &m_Properties);
-    m_Properties.MediaType = IfEntry->dwType == IF_TYPE_IEEE80211 ? NCM_SHAREDACCESSHOST_RAS : NCM_LAN;
+    if (!SetupDiGetDeviceInstanceIdW(Devices, Device, m_InstanceId, _countof(m_InstanceId), NULL))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    Key = SetupDiOpenDevRegKey(Devices, Device, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
+    if (Key == INVALID_HANDLE_VALUE)
+        return S_FALSE;
+    Size = sizeof(Name);
+    Error = RegGetValueW(Key, NULL, L"NetCfgInstanceId", RRF_RT_REG_SZ, NULL, Name, &Size);
+    Size = sizeof(Characteristics);
+    RegGetValueW(Key, NULL, L"Characteristics", RRF_RT_REG_DWORD, NULL, &Characteristics, &Size);
+    Size = sizeof(Type);
+    RegGetValueW(Key, NULL, L"*IfType", RRF_RT_REG_DWORD, NULL, &Type, &Size);
+    RegCloseKey(Key);
+    if (Error != ERROR_SUCCESS || (Characteristics & NCF_HIDDEN) ||
+        FAILED(CLSIDFromString(Name, &m_Properties.guidId)))
+    {
+        return S_FALSE;
+    }
+
+    m_Properties.MediaType = Type == IF_TYPE_IEEE80211 ? NCM_SHAREDACCESSHOST_RAS : NCM_LAN;
     m_Properties.dwCharacter = NCCF_ALL_USERS | NCCF_ALLOW_RENAME | NCCF_HOMENET_CAPABLE | NCCF_SHOW_ICON;
     m_Properties.clsidThisObject = CLSID_LanConnection;
     m_Properties.clsidUiObject = CLSID_LanConnectionUi;
@@ -321,32 +299,46 @@ CNetConnection::Initialize(
     Name[0] = UNICODE_NULL;
     if (OpenConnectionKey(m_Properties.guidId, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
     {
+        Size = sizeof(Name);
         if (RegGetValueW(Key, NULL, L"Name", RRF_RT_REG_SZ, NULL, Name, &Size) != ERROR_SUCCESS)
             Name[0] = UNICODE_NULL;
         RegCloseKey(Key);
     }
     if (Name[0])
         m_Properties.pszwName = DuplicateString(Name);
-    else if (Adapter->FriendlyName && Adapter->FriendlyName[0])
-        m_Properties.pszwName = DuplicateString(Adapter->FriendlyName);
-    else if (IfEntry->dwType == IF_TYPE_IEEE80211)
+    else if (Type == IF_TYPE_IEEE80211)
         m_Properties.pszwName = DuplicateString(L"Wireless Network Connection");
     else
         m_Properties.pszwName = DuplicateString(L"Local Area Connection");
-
-    if (Adapter->Description && Adapter->Description[0])
-    {
-        Device = Adapter->Description;
-    }
-    else if (IfEntry->bDescr[0] &&
-             MultiByteToWideChar(CP_ACP, 0, reinterpret_cast<PCSTR>(IfEntry->bDescr), -1,
-                                 Description, _countof(Description)))
-    {
-        Device = Description;
-    }
-    m_Properties.pszwDeviceName = DuplicateString(Device);
+    m_Properties.pszwDeviceName = QueryDeviceName(Devices, Device);
 
     return m_Properties.pszwName && m_Properties.pszwDeviceName ? S_OK : E_OUTOFMEMORY;
+}
+
+NETCON_STATUS
+CNetConnection::QueryStatus() const
+{
+    WCHAR InstanceId[MAX_DEVICE_ID_LEN];
+    ULONG Status, Problem;
+    MIB_IF_ROW2 Row;
+    DEVINST Device;
+
+    CopyMemory(InstanceId, m_InstanceId, sizeof(InstanceId));
+    if (CM_Locate_DevNodeW(&Device, InstanceId, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS ||
+        CM_Get_DevNode_Status(&Status, &Problem, Device, 0) != CR_SUCCESS)
+    {
+        return NCS_HARDWARE_NOT_PRESENT;
+    }
+    if ((Status & DN_HAS_PROBLEM) && Problem == CM_PROB_DISABLED)
+        return NCS_DISCONNECTED;
+
+    ZeroMemory(&Row, sizeof(Row));
+    if (ConvertInterfaceGuidToLuid(&m_Properties.guidId, &Row.InterfaceLuid) == NO_ERROR &&
+        GetIfEntry2(&Row) == NO_ERROR && Row.OperStatus == IfOperStatusUp)
+    {
+        return NCS_CONNECTED;
+    }
+    return NCS_MEDIA_DISCONNECTED;
 }
 
 STDMETHODIMP
@@ -388,7 +380,6 @@ CNetConnection::GetProperties(
     NETCON_PROPERTIES **Properties)
 {
     NETCON_PROPERTIES *Copy;
-    MIB_IFROW IfEntry;
     WCHAR Name[256];
     DWORD Size = sizeof(Name);
     HKEY Key;
@@ -427,13 +418,7 @@ CNetConnection::GetProperties(
         return E_OUTOFMEMORY;
     }
 
-    ZeroMemory(&IfEntry, sizeof(IfEntry));
-    IfEntry.dwIndex = m_Index;
-    if (GetIfEntry(&IfEntry) == NO_ERROR)
-        NormalizeOperStatus(&IfEntry, Copy);
-    else
-        Copy->Status = NCS_DISCONNECTED;
-
+    Copy->Status = QueryStatus();
     *Properties = Copy;
     return S_OK;
 }

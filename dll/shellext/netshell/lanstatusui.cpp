@@ -339,6 +339,18 @@ NetShellConnectionsChanged(PVOID CallerContext, PMIB_IPINTERFACE_ROW Row, MIB_NO
         PostMessageW((HWND)CallerContext, WM_NETCONNECTIONSCHANGED, 0, 0);
 }
 
+static
+VOID
+RefreshConnectionsFolder()
+{
+    PIDLIST_ABSOLUTE Folder;
+
+    if (SHGetSpecialFolderLocation(NULL, CSIDL_CONNECTIONS, &Folder) != S_OK)
+        return;
+    SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, Folder, NULL);
+    ILFree(Folder);
+}
+
 LRESULT CALLBACK
 CLanStatus::WatchWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -367,7 +379,10 @@ CLanStatus::WatchWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
         case WM_TIMER:
             if (wParam == NETSHELL_REFRESH_TIMER)
+            {
                 KillTimer(hwnd, NETSHELL_REFRESH_TIMER);
+                RefreshConnectionsFolder();
+            }
             pThis->InitializeNetTaskbarNotifications();
             return 0;
     }
@@ -555,6 +570,11 @@ UpdateLanStatus(HWND hwndDlg, LANSTATUSUI_CONTEXT * pContext)
         return;
     }
     pContext->dwIfType = IfEntry.dwType;
+    if (pContext->dwOperStatus != IfEntry.dwOperStatus)
+    {
+        pContext->dwOperStatus = IfEntry.dwOperStatus;
+        RefreshConnectionsFolder();
+    }
 
     if (pContext->Status == (UINT)-1)
     {
@@ -1315,9 +1335,7 @@ VOID ShowNetworkIconContextMenu(
     HRESULT hr = pContext->pNet->GetProperties(&pProps);
     if (SUCCEEDED(hr) && pProps)
     {
-        if (pProps->Status == NCS_HARDWARE_DISABLED ||
-            pProps->Status == NCS_MEDIA_DISCONNECTED ||
-            pProps->Status == NCS_DISCONNECTED)
+        if (pProps->Status == NCS_HARDWARE_DISABLED || pProps->Status == NCS_DISCONNECTED)
         {
             MenuItems[0].uID = IDS_NET_ACTIVATE;
             MenuItems[0].uFlags = MF_ENABLED | MFS_DEFAULT;
@@ -1719,6 +1737,11 @@ CLanStatus::EnumerateTrayConnections()
 
         if (FAILED(AllowImpersonation(pNetCon)) || FAILED(pNetCon->GetProperties(&pProps)))
             continue;
+        if (pProps->Status == NCS_DISCONNECTED)
+        {
+            NcFreeNetconProperties(pProps);
+            continue;
+        }
 
         pItem = FindTrayConnection(&pProps->guidId);
         if (pItem)

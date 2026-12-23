@@ -313,6 +313,138 @@ static void TestManager(void)
     INetConnectionManager_Release(Manager);
 }
 
+static BOOL FindConnection(INetConnectionManager *Manager, const GUID *Id, NETCON_STATUS *Status)
+{
+    NETCON_PROPERTIES *Properties;
+    IEnumNetConnection *Enum = NULL;
+    INetConnection *Connection;
+    BOOL Found = FALSE;
+    ULONG Fetched;
+    HRESULT hr;
+
+    hr = INetConnectionManager_EnumConnections(Manager, NCME_DEFAULT, &Enum);
+    ok(hr == S_OK, "EnumConnections returned 0x%lx\n", hr);
+    if (hr != S_OK)
+        return FALSE;
+
+    while (!Found && IEnumNetConnection_Next(Enum, 1, &Connection, &Fetched) == S_OK)
+    {
+        Properties = NULL;
+        if (INetConnection_GetProperties(Connection, &Properties) == S_OK && Properties)
+        {
+            Found = IsEqualGUID(&Properties->guidId, Id);
+            *Status = Properties->Status;
+            FreeProperties(Properties);
+        }
+        INetConnection_Release(Connection);
+    }
+    IEnumNetConnection_Release(Enum);
+    return Found;
+}
+
+static void TestState(INetConnectionManager *Manager, INetConnection *Connection, const GUID *Id, BOOL Enabled)
+{
+    NETCON_PROPERTIES *Properties = NULL;
+    NETCON_STATUS Status = NCS_CONNECTING;
+    HRESULT hr;
+
+    hr = INetConnection_GetProperties(Connection, &Properties);
+    ok(hr == S_OK, "GetProperties returned 0x%lx\n", hr);
+    if (hr == S_OK && Properties)
+    {
+        Status = Properties->Status;
+        if (Enabled)
+            ok(Status == NCS_CONNECTED || Status == NCS_MEDIA_DISCONNECTED, "the status is %d\n", Status);
+        else
+            ok(Status == NCS_DISCONNECTED, "the status is %d\n", Status);
+        FreeProperties(Properties);
+    }
+
+    Status = NCS_CONNECTING;
+    ok(FindConnection(Manager, Id, &Status), "the connection is not in the list\n");
+    if (Enabled)
+        ok(Status == NCS_CONNECTED || Status == NCS_MEDIA_DISCONNECTED, "the status in the list is %d\n", Status);
+    else
+        ok(Status == NCS_DISCONNECTED, "the status in the list is %d\n", Status);
+}
+
+static void TestDisable(INetConnectionManager *Manager)
+{
+    NETCON_PROPERTIES *Properties = NULL;
+    IEnumNetConnection *Enum = NULL;
+    INetConnection *Connection = NULL;
+    ULONG Fetched;
+    HRESULT hr;
+
+    hr = INetConnectionManager_EnumConnections(Manager, NCME_DEFAULT, &Enum);
+    ok(hr == S_OK, "EnumConnections returned 0x%lx\n", hr);
+    if (hr != S_OK)
+        return;
+    hr = IEnumNetConnection_Next(Enum, 1, &Connection, &Fetched);
+    IEnumNetConnection_Release(Enum);
+    if (hr != S_OK)
+    {
+        skip("There is no network connection\n");
+        return;
+    }
+
+    hr = INetConnection_GetProperties(Connection, &Properties);
+    ok(hr == S_OK, "GetProperties returned 0x%lx\n", hr);
+    if (hr == S_OK && Properties)
+    {
+        if (Properties->Status == NCS_CONNECTED || Properties->Status == NCS_MEDIA_DISCONNECTED)
+        {
+            hr = CoSetProxyBlanket((IUnknown *)Connection, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, NULL,
+                                   RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_NONE);
+            ok(hr == S_OK, "CoSetProxyBlanket returned 0x%lx\n", hr);
+
+            hr = INetConnection_Disconnect(Connection);
+            ok(hr == S_OK, "Disconnect returned 0x%lx\n", hr);
+            TestState(Manager, Connection, &Properties->guidId, FALSE);
+            hr = INetConnection_Rename(Connection, Properties->pszwName);
+            ok(hr == S_OK, "Rename of a disabled connection returned 0x%lx\n", hr);
+            hr = INetConnection_Connect(Connection);
+            ok(hr == S_OK, "Connect returned 0x%lx\n", hr);
+            TestState(Manager, Connection, &Properties->guidId, TRUE);
+        }
+        else
+        {
+            skip("The first connection has status %d\n", Properties->Status);
+        }
+        FreeProperties(Properties);
+    }
+    INetConnection_Release(Connection);
+}
+
+START_TEST(DisabledConnection)
+{
+    INetConnectionManager *Manager = NULL;
+    HRESULT hr;
+
+    if (!IsElevated())
+    {
+        skip("Only an administrator can disable a connection\n");
+        return;
+    }
+
+    FreeProperties = (FREE_PROPERTIES)GetProcAddress(LoadLibraryW(L"netshell.dll"), "NcFreeNetconProperties");
+    ok(FreeProperties != NULL, "NcFreeNetconProperties is missing\n");
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx returned 0x%lx\n", hr);
+    if (hr != S_OK)
+        return;
+
+    hr = CoCreateInstance(&CLSID_TestManager, NULL, CLSCTX_ALL, &IID_TestManager, (void **)&Manager);
+    ok(hr == S_OK, "CoCreateInstance returned 0x%lx\n", hr);
+    if (hr == S_OK && Manager)
+    {
+        if (FreeProperties)
+            TestDisable(Manager);
+        INetConnectionManager_Release(Manager);
+    }
+    CoUninitialize();
+}
+
 START_TEST(ConnectionManager)
 {
     HRESULT hr;

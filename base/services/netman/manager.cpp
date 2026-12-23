@@ -7,31 +7,6 @@
 
 #include "netman.h"
 
-static
-HRESULT
-QueryAdapters(
-    _Outptr_result_maybenull_ PIP_ADAPTER_ADDRESSES *Adapters)
-{
-    ULONG Flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-    ULONG Error = ERROR_BUFFER_OVERFLOW, Size = 16 * 1024;
-
-    *Adapters = NULL;
-    while (Error == ERROR_BUFFER_OVERFLOW)
-    {
-        CoTaskMemFree(*Adapters);
-        *Adapters = static_cast<PIP_ADAPTER_ADDRESSES>(CoTaskMemAlloc(Size));
-        if (!*Adapters)
-            return E_OUTOFMEMORY;
-        Error = GetAdaptersAddresses(AF_UNSPEC, Flags, NULL, *Adapters, &Size);
-    }
-    if (Error == ERROR_SUCCESS)
-        return S_OK;
-
-    CoTaskMemFree(*Adapters);
-    *Adapters = NULL;
-    return Error == ERROR_NO_DATA ? S_OK : HRESULT_FROM_WIN32(Error);
-}
-
 CEnumNetConnection::CEnumNetConnection() :
     m_Connections(NULL),
     m_Count(0),
@@ -61,42 +36,35 @@ CEnumNetConnection::Allocate(
 HRESULT
 CEnumNetConnection::Initialize()
 {
-    PIP_ADAPTER_ADDRESSES Adapters, Adapter;
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
     CComObject<CNetConnection> *Connection;
-    MIB_IFROW IfEntry;
-    ULONG Count = 0;
+    HDEVINFO Devices;
+    ULONG Count = 0, i;
     HRESULT hr;
 
-    hr = QueryAdapters(&Adapters);
-    if (FAILED(hr))
-        return hr;
+    Devices = SetupDiGetClassDevsW(&GUID_DEVCLASS_NET, NULL, NULL, DIGCF_PRESENT);
+    if (Devices == INVALID_HANDLE_VALUE)
+        return HRESULT_FROM_WIN32(GetLastError());
 
-    for (Adapter = Adapters; Adapter; Adapter = Adapter->Next)
+    while (SetupDiEnumDeviceInfo(Devices, Count, &Device))
         Count++;
     hr = Allocate(Count);
 
-    for (Adapter = Adapters; Adapter && SUCCEEDED(hr); Adapter = Adapter->Next)
+    for (i = 0; i < Count && SUCCEEDED(hr) && SetupDiEnumDeviceInfo(Devices, i, &Device); i++)
     {
-        if (Adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK || Adapter->IfType == IF_TYPE_TUNNEL)
-            continue;
-        ZeroMemory(&IfEntry, sizeof(IfEntry));
-        IfEntry.dwIndex = Adapter->IfIndex;
-        if (GetIfEntry(&IfEntry) != NO_ERROR)
-            continue;
-
         hr = CComObject<CNetConnection>::CreateInstance(&Connection);
         if (FAILED(hr))
             break;
         Connection->AddRef();
-        hr = Connection->Initialize(Adapter, &IfEntry);
-        if (SUCCEEDED(hr))
+        hr = Connection->Initialize(Devices, &Device);
+        if (hr == S_OK)
             m_Connections[m_Count++] = Connection;
         else
             Connection->Release();
     }
 
-    CoTaskMemFree(Adapters);
-    return hr;
+    SetupDiDestroyDeviceInfoList(Devices);
+    return FAILED(hr) ? hr : S_OK;
 }
 
 STDMETHODIMP

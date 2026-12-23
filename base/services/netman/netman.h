@@ -20,9 +20,12 @@
 #include <winsock2.h>
 #include <ws2ipdef.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 #include <setupapi.h>
+#include <cfgmgr32.h>
 #include <devguid.h>
 #include <netcon.h>
+#include <netcfgx.h>
 #include <strsafe.h>
 #include <shlguid_undoc.h>
 
@@ -38,7 +41,7 @@ class CNetConnection :
 public:
     CNetConnection();
     ~CNetConnection();
-    HRESULT Initialize(_In_ const IP_ADAPTER_ADDRESSES *Adapter, _In_ const MIB_IFROW *IfEntry);
+    HRESULT Initialize(_In_ HDEVINFO Devices, _In_ PSP_DEVINFO_DATA Device);
 
     STDMETHOD(Connect)() override;
     STDMETHOD(Disconnect)() override;
@@ -56,8 +59,10 @@ public:
     END_COM_MAP()
 
 private:
+    NETCON_STATUS QueryStatus() const;
+
     NETCON_PROPERTIES m_Properties;
-    DWORD m_Index;
+    WCHAR m_InstanceId[MAX_DEVICE_ID_LEN];
 };
 
 class CEnumNetConnection :

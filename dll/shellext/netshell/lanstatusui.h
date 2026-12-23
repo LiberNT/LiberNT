@@ -28,6 +28,7 @@ typedef struct
     HWND hwndDlg;               /* status dialog window */
     DWORD dwAdapterIndex;
     DWORD dwIfType;
+    DWORD dwOperStatus;
     UINT_PTR nIDEvent;
     HANDLE hInterfaceNotify;
     HANDLE hAddressNotify;
