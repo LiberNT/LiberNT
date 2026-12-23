@@ -47,6 +47,7 @@ Przykłady:\n\
     IDS_EMPTY_DEFAULT "BŁĄD: Wartość opcji domyślnej nie może być pusta.\n"
     IDS_WANT_VALUE "BŁĄD: Nieprawidłowa składnia. Oczekiwano wartości dla '%ls'.\n"
     IDS_TYPE_HELP "Wpisz ""WHERE /?"" aby uzyskać pomoc.\n"
+    IDS_PATTERN_NOT_FOUND "INFO: Nie znaleziono ""%ls"".\n"
     IDS_ENVPAT_WITH_R "BŁĄD: ""$env:pattern"" nie może być użyty z /R.\n"
     IDS_PATHPAT_WITH_R "BŁĄD: ""path:pattern"" nie może być użyty z /R.\n"
     IDS_BAD_PATHPAT "BŁĄD: Określono nieprawidłowy wzorzec w ""path:pattern"".\n"
