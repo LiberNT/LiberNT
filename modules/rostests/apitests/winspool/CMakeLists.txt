@@ -29,8 +29,6 @@ set_module_type(winspool_apitest win32cui)
 add_importlibs(winspool_apitest winspool gdi32 user32 advapi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET winspool_apitest)
 
-# Printing output-contract probe: a standalone executable (not a winetest
-# binary) shared unmodified between Windows 11 and LiberNT runs.
 add_executable(prtprobe
     prtprobe.c
     prtfixture.c

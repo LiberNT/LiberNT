@@ -28,3 +28,8 @@ add_test(NAME winprint.close COMMAND winprint_close)
 
 add_executable(winprint_retry t_retry.c)
 add_test(NAME winprint.retry COMMAND winprint_retry)
+
+add_executable(winprint_dispatch t_dispatch.c)
+target_include_directories(winprint_dispatch PRIVATE
+    ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/printing/providers/localspl)
+add_test(NAME winprint.dispatch COMMAND winprint_dispatch)

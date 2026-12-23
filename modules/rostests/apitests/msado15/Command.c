@@ -1,0 +1,147 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     ADO Command configuration
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#define COBJMACROS
+#include <apitest.h>
+#include <ole2.h>
+#include <ocidl.h>
+#include <limits.h>
+
+#define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
+
+static const CLSID CLSID_Command = {0x00000507, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
+
+static void
+InvokeCommand(IDispatch *Command, PWSTR Name, WORD Flags, VARIANT *Arg, VARIANT *Result, HRESULT Expected)
+{
+    DISPID Id, PutId = DISPID_PROPERTYPUT;
+    DISPPARAMS Params = {0};
+    EXCEPINFO Exception = {0};
+    HRESULT hr;
+
+    hr = IDispatch_GetIDsOfNames(Command, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
+    ok(hr == S_OK, "Lookup of %s returned %#lx\n", wine_dbgstr_w(Name), hr);
+    if (FAILED(hr))
+        return;
+
+    if (Arg)
+    {
+        Params.rgvarg = Arg;
+        Params.rgdispidNamedArgs = &PutId;
+        Params.cArgs = Params.cNamedArgs = 1;
+    }
+
+    hr = IDispatch_Invoke(Command, Id, &IID_NULL, LOCALE_USER_DEFAULT, Flags, &Params, Result, &Exception, NULL);
+    ok(hr == (FAILED(Expected) ? DISP_E_EXCEPTION : Expected), "%s returned %#lx\n", wine_dbgstr_w(Name), hr);
+    if (hr == DISP_E_EXCEPTION && FAILED(Expected))
+    {
+        if (Exception.pfnDeferredFillIn)
+            Exception.pfnDeferredFillIn(&Exception);
+        ok(Exception.scode == Expected, "%s reported %#lx, expected %#lx\n",
+           wine_dbgstr_w(Name), Exception.scode, Expected);
+    }
+    SysFreeString(Exception.bstrSource);
+    SysFreeString(Exception.bstrDescription);
+    SysFreeString(Exception.bstrHelpFile);
+}
+
+static void
+CheckLong(IDispatch *Command, PWSTR Name, LONG Expected)
+{
+    VARIANT Result;
+    VariantInit(&Result);
+    InvokeCommand(Command, Name, DISPATCH_PROPERTYGET, NULL, &Result, S_OK);
+    ok(V_VT(&Result) == VT_I4, "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
+    if (V_VT(&Result) == VT_I4)
+        ok(V_I4(&Result) == Expected, "%s is %ld, expected %ld\n", wine_dbgstr_w(Name), V_I4(&Result), Expected);
+    VariantClear(&Result);
+}
+
+static void
+TestTimeout(IDispatch *Command)
+{
+    static const LONG Timeouts[] = {17, 0, LONG_MAX};
+    VARIANT Arg;
+    UINT i;
+
+    CheckLong(Command, L"CommandTimeout", 30);
+    V_VT(&Arg) = VT_I4;
+    for (i = 0; i < ARRAY_SIZE(Timeouts); ++i)
+    {
+        V_I4(&Arg) = Timeouts[i];
+        InvokeCommand(Command, L"CommandTimeout", DISPATCH_PROPERTYPUT, &Arg, NULL, S_OK);
+        CheckLong(Command, L"CommandTimeout", Timeouts[i]);
+    }
+
+    V_I4(&Arg) = -1;
+    InvokeCommand(Command, L"CommandTimeout", DISPATCH_PROPERTYPUT, &Arg, NULL, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Command, L"CommandTimeout", LONG_MAX);
+}
+
+static void
+CheckBoolean(IDispatch *Command, PWSTR Name, VARIANT_BOOL Expected)
+{
+    VARIANT Result;
+    VariantInit(&Result);
+    InvokeCommand(Command, Name, DISPATCH_PROPERTYGET, NULL, &Result, S_OK);
+    ok(V_VT(&Result) == VT_BOOL, "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
+    if (V_VT(&Result) == VT_BOOL)
+        ok(V_BOOL(&Result) == Expected, "%s is %d, expected %d\n",
+           wine_dbgstr_w(Name), V_BOOL(&Result), Expected);
+    VariantClear(&Result);
+}
+
+static void
+TestBoolean(IDispatch *Command, PWSTR Name)
+{
+    static const VARIANT_BOOL Values[] = {VARIANT_TRUE, 1, VARIANT_FALSE};
+    VARIANT Arg;
+    UINT i;
+
+    CheckBoolean(Command, Name, VARIANT_FALSE);
+    V_VT(&Arg) = VT_BOOL;
+    for (i = 0; i < ARRAY_SIZE(Values); ++i)
+    {
+        V_BOOL(&Arg) = Values[i];
+        InvokeCommand(Command, Name, DISPATCH_PROPERTYPUT, &Arg, NULL, S_OK);
+        CheckBoolean(Command, Name, Values[i] ? VARIANT_TRUE : VARIANT_FALSE);
+    }
+}
+
+START_TEST(Command)
+{
+    IDispatch *Command, *Other;
+    HRESULT hr;
+
+    hr = CoInitialize(NULL);
+    ok(SUCCEEDED(hr), "CoInitialize returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = CoCreateInstance(&CLSID_Command, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Command);
+    ok(hr == S_OK, "Creating a Command returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        CheckLong(Command, L"State", 0);
+        TestTimeout(Command);
+        TestBoolean(Command, L"Prepared");
+        TestBoolean(Command, L"NamedParameters");
+        InvokeCommand(Command, L"Cancel", DISPATCH_METHOD, NULL, NULL, S_OK);
+        CheckLong(Command, L"State", 0);
+        CheckLong(Command, L"CommandTimeout", LONG_MAX);
+
+        hr = CoCreateInstance(&CLSID_Command, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Other);
+        ok(hr == S_OK, "Creating another Command returned %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            CheckLong(Other, L"CommandTimeout", 30);
+            IDispatch_Release(Other);
+        }
+        IDispatch_Release(Command);
+    }
+    CoUninitialize();
+}

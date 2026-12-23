@@ -1897,10 +1897,10 @@ RETURN_CODE WCMD_give_help(WCHAR *args)
             WCMD_output_asis(WCMD_LoadMessage(i));
         else if ((i = find_in_array(externals, ARRAY_SIZE(externals), help_on)) >= 0)
         {
-            WCHAR cmd[128];
-            lstrcpyW(cmd, help_on);
+            WCHAR cmd[ARRAY_SIZE(externals[0]) + 3];
+            lstrcpyW(cmd, externals[i]);
             lstrcatW(cmd, L" /?");
-            WCMD_run_builtin_command(WCMD_HELP, cmd);
+            WCMD_call_command(cmd);
         }
         else
         {

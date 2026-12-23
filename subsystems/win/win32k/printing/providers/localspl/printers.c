@@ -6,6 +6,8 @@
  */
 
 #include "precomp.h"
+#include "outputpath.h"
+#include "jobstate.h"
 
 // Global Variables
 SKIPLIST PrinterList;
@@ -737,7 +739,10 @@ _RequestUnreferencedJobDeletionLocked(PLOCAL_PRINTER pPrinter)
         pJob = (PLOCAL_JOB)pNode->Element;
         InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETING);
         if (!InterlockedCompareExchange(&pJob->dwJobHandleCount, 0, 0))
+        {
             InterlockedOr(&pJob->dwDeleteRequested, 1);
+            LntSignalJobState(pJob);
+        }
     }
 }
 
@@ -2255,30 +2260,6 @@ _LocalDiscardStartedDoc(PLOCAL_PRINTER_HANDLE pPrinterHandle)
     pPrinterHandle->bStartedDoc = FALSE;
 }
 
-static BOOL
-IsOutputPathValid(PCWSTR Path)
-{
-    DWORD Attributes;
-    WCHAR Parent[MAX_PATH];
-    PWSTR Slash;
-
-    if (!Path || wcslen(Path) >= ARRAYSIZE(Parent))
-        return TRUE;
-
-    wcscpy(Parent, Path);
-    Slash = wcsrchr(Parent, L'\\');
-    if (Slash && Slash != Parent)
-    {
-        *Slash = 0;
-        Attributes = GetFileAttributesW(Parent);
-        if (Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY))
-            return FALSE;
-    }
-
-    Attributes = GetFileAttributesW(Path);
-    return Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 DWORD WINAPI
 LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
 {
@@ -2370,7 +2351,7 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
         goto Cleanup;
     }
 
-    if (!IsOutputPathValid(pDocInfo1->pOutputFile))
+    if (!LntIsOutputPathValid(pDocInfo1->pOutputFile))
     {
         SetLastError(ERROR_PATH_NOT_FOUND);
         return 0;
@@ -2722,6 +2703,7 @@ _LocalClosePrinterHandle(PLOCAL_PRINTER_HANDLE pPrinterHandle)
         if (!InterlockedCompareExchange(&pJob->dwJobHandleCount, 0, 0) && pPrinter->bDeletePending)
         {
             InterlockedOr(&pJob->dwDeleteRequested, 1);
+            LntSignalJobState(pJob);
 
             if (!pPrinter->bDeleteFinalized && !CountVisibleJobs(pPrinter))
             {

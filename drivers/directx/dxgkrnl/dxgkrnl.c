@@ -149,7 +149,6 @@ DxgkBeginKmdTransactionAfterReset(
     return TRUE;
 }
 
-/* An engine reset closes admission for a bounded time: wait for it with nothing held, and only for it. */
 BOOLEAN
 DxgkBeginKmdTransactionAcrossEngineReset(
     _In_ PDXGKRNL_ADAPTER Adapter)

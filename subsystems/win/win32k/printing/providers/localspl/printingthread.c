@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
 
 static VOID
 _ClosePrintProcessorHandle(PLOCAL_JOB pJob, PLOCAL_PRINT_PROCESSOR pPrintProcessor, HANDLE hPrintProcessor)
@@ -90,28 +91,6 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, hPrintProcessor);
     LeaveCriticalSection(&PrinterListLock);
 
-    if (JobDeleteRequested(pJob))
-    {
-        dwErrorCode = ERROR_PRINT_CANCELLED;
-        goto Cleanup;
-    }
-
-    /* A job paused before its printing started waits here. Cancellation
-     * breaks the wait; resuming lets it print.  Read the status with an
-     * interlocked operation: writers update it interlocked, and a plain load
-     * has no ordering guarantees on weakly ordered architectures. */
-    while ((InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_PAUSED) &&
-           !JobDeleteRequested(pJob))
-    {
-        Sleep(100);
-    }
-
-    if (JobDeleteRequested(pJob))
-    {
-        dwErrorCode = ERROR_PRINT_CANCELLED;
-        goto Cleanup;
-    }
-
     // Prepare the pDocumentName parameter.
     cchPrinterName = wcslen(OpenData.pPrinterName);
     pwszPrinterAndJob = DllAllocSplMem((cchPrinterName + cchJobAppendix + cchMaxJobIdDigits + 1) * sizeof(WCHAR));
@@ -126,8 +105,11 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     CopyMemory(&pwszPrinterAndJob[cchPrinterName], wszJobAppendix, cchJobAppendix * sizeof(WCHAR));
     _ultow(OpenData.JobId, &pwszPrinterAndJob[cchPrinterName + cchJobAppendix], 10);
 
-    // Printing starts here.
-    InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PRINTING);
+    if (!LntStartJobPrinting(pJob))
+    {
+        dwErrorCode = ERROR_PRINT_CANCELLED;
+        goto Cleanup;
+    }
     NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
 
     // Print the document. The port monitor may complete and remove the job

@@ -32,7 +32,7 @@ static const ULTOA_CASE Cases[] =
 
 START_TEST(_ultoa)
 {
-    HMODULE Msvcrt = GetModuleHandleA("msvcrt.dll");
+    HMODULE Msvcrt = GetModuleHandleA(TEST_DLL_NAME);
     PFN_ULTOA p_ultoa = (PFN_ULTOA)GetProcAddress(Msvcrt, "_ultoa");
     PFN_ULTOW p_ultow = (PFN_ULTOW)GetProcAddress(Msvcrt, "_ultow");
 

@@ -833,6 +833,11 @@ NtUnloadDriver(
     _In_ PUNICODE_STRING DriverServiceName
 );
 
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
+NtSerializeBoot(VOID);
+
 __kernel_entry
 NTSYSCALLAPI
 NTSTATUS

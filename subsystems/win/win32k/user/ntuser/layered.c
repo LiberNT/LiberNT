@@ -715,15 +715,66 @@ IntLayeredOnWindowDestroy(PWND pWnd)
 }
 
 BOOL FASTCALL
-IntLayeredIsInputTransparent(PWND pWnd)
+IntLayeredIsInputTransparent(PWND pWnd, LONG x, LONG y)
 {
    PLRD_PROP pLrdProp;
+   PSURFACE Surface;
+   BOOL Composed, ColorKey, Transparent = FALSE;
 
+   ASSERT(pWnd != NULL);
    if (!(pWnd->ExStyle & WS_EX_LAYERED))
       return FALSE;
+   if (pWnd->ExStyle & WS_EX_TRANSPARENT)
+      return TRUE;
 
+   ASSERT(UserIsEntered());
+   ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
    pLrdProp = UserGetProp(pWnd, AtomLayer, TRUE);
-   return pLrdProp && pLrdProp->InputTransparent;
+   if (!pLrdProp)
+      return FALSE;
+   if (pLrdProp->InputTransparent)
+      return TRUE;
+   if (!pLrdProp->UpdateLayered)
+      return FALSE;
+   ColorKey = !!(pLrdProp->Flags & ULW_COLORKEY);
+   if (!ColorKey && !pLrdProp->PixelAlpha)
+      return FALSE;
+
+   ASSERT(pLrdProp->pWnd == pWnd);
+   ASSERT(!pLrdProp->PixelAlpha || (pLrdProp->Flags & ULW_ALPHA));
+   Composed = IntLayeredIsComposed(pWnd);
+   if (Composed)
+      Surface = IntCompositionGetRedirectSurface(pWnd);
+   else if (pLrdProp->hbmPicture)
+      Surface = SURFACE_ShareLockSurface(pLrdProp->hbmPicture);
+   else
+      return FALSE;
+   if (!Surface)
+      return FALSE;
+
+   if (UserDpiIsVirtualWindow(pWnd))
+   {
+      x = UserDpiToLogical(x) - UserDpiToLogical(pWnd->rcWindow.left);
+      y = UserDpiToLogical(y) - UserDpiToLogical(pWnd->rcWindow.top);
+   }
+   else
+   {
+      x -= pWnd->rcWindow.left;
+      y -= pWnd->rcWindow.top;
+   }
+   if (Surface->SurfObj.iBitmapFormat == BMF_32BPP && Surface->SurfObj.pvScan0 &&
+       x >= 0 && x < Surface->SurfObj.sizlBitmap.cx &&
+       y >= 0 && y < Surface->SurfObj.sizlBitmap.cy)
+   {
+      const ULONG *Row = (const ULONG *)((PBYTE)Surface->SurfObj.pvScan0 + (LONG_PTR)y * Surface->SurfObj.lDelta);
+      ULONG Pixel = Row[x];
+      COLORREF Key = pLrdProp->Key;
+      Transparent = (pLrdProp->PixelAlpha && !(Pixel & 0xff000000)) ||
+                    (ColorKey && (Pixel & 0x00ffffff) == RGB(GetBValue(Key), GetGValue(Key), GetRValue(Key)));
+   }
+   if (!Composed)
+      SURFACE_ShareUnlockSurface(Surface);
+   return Transparent;
 }
 
 BOOL FASTCALL

@@ -42,7 +42,6 @@ DxgkReleaseKmdCall(PDXGKRNL_ADAPTER CallAdapter)
     InterlockedDecrement(&Adapter.KmdActiveCalls);
 }
 
-/* The exclusive owner holds the mutex; each slice of the wait times out until it lets go */
 NTSTATUS NTAPI
 KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {

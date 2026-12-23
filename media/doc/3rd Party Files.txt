@@ -384,6 +384,13 @@ License: Apache-2.0 (https://spdx.org/licenses/Apache-2.0.html)
 URL: https://github.com/openssl/openssl
 Modifications: none; only libcrypto and libssl are built, from a no-asm, no-shared, no-module MinGW configuration without the algorithms and protocols the RDP server does not use, generated at configure time
 
+Title: DirectX Shader Compiler (headers)
+Path: sdk/lib/3rdparty/dxc
+Used Version: 1.10.2605.37 (c4d8f4f99aa221da58cd540bf2099a2889632ab6)
+License: NCSA (https://spdx.org/licenses/NCSA.html)
+URL: https://github.com/microsoft/DirectXShaderCompiler
+Modifications: none; only the headers of the view ID validator
+
 Title: STLport
 Path: sdk/lib/3rdparty/stlport
 Used Version: 5.2.1

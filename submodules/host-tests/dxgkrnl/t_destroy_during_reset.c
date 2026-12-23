@@ -29,7 +29,6 @@ DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a)
     return TRUE;
 }
 
-/* The reset of another device's engine ends while the caller waits, unless the adapter goes away */
 BOOLEAN
 DxgkBeginKmdTransactionAcrossEngineReset(PDXGKRNL_ADAPTER a)
 {
@@ -140,7 +139,6 @@ DeviceAcrossReset(PCSTR Name, BOOLEAN Reset)
     Finish();
 }
 
-/* An adapter that goes away during the reset keeps the destroy pending, as before */
 static VOID
 AdapterGoesAway(VOID)
 {

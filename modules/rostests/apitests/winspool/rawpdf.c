@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Deterministic reference PDF generator for RAW passthrough tests
- * COPYRIGHT:   Copyright 2026 LiberNT printing campaign
+ * COPYRIGHT:   Copyright 2026 LiberNT
  *
  * Builds a small but valid PDF 1.4 file with two distinguishable vector
  * pages. Byte-exact determinism matters: the output contract for RAW

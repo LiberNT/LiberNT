@@ -38,3 +38,12 @@ target_include_directories(tcpip_connect_timeout PRIVATE
 target_compile_definitions(tcpip_connect_timeout PRIVATE NO_SYS=1 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0)
 target_compile_features(tcpip_connect_timeout PRIVATE c_std_11)
 add_test(NAME tcpip.connect_timeout COMMAND tcpip_connect_timeout)
+
+set(route "${CMAKE_CURRENT_BINARY_DIR}/route-create.h")
+host_extract("${route}.router" SOURCE "${tcpip}/ip/network/router.c" FUNCTIONS RouterCreateRoute)
+host_extract("${route}.info" SOURCE "${tcpip}/tcpip/ninfo.c" FUNCTIONS InfoTdiSetRoute)
+file(GENERATE OUTPUT "${route}" CONTENT "#include \"route-create.h.router\"\n#include \"route-create.h.info\"\n")
+add_executable(tcpip_route_create route-create.c "${route}.router" "${route}.info")
+target_include_directories(tcpip_route_create PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_features(tcpip_route_create PRIVATE c_std_11)
+add_test(NAME tcpip.route_create COMMAND tcpip_route_create)

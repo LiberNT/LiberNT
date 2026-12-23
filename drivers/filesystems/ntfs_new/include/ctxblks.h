@@ -193,6 +193,11 @@ NtfsFlushVolume(_In_ PVolumeContextBlock VolCB,
 VOID
 NtfsReleaseDismountedVolume(_In_ PDEVICE_OBJECT VolumeDeviceObject);
 
+NTSTATUS
+NtfsLockOrUnlockVolume(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                       _In_ PIO_STACK_LOCATION IrpSp,
+                       _In_ BOOLEAN Lock);
+
 PNtfsCachedRecord
 NtfsAcquireCachedRecord(_In_ PVolumeContextBlock VolCB,
                         _In_reads_(Length) PCWSTR Name,

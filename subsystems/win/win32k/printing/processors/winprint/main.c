@@ -6,12 +6,14 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
 
 // Local Constants
 static PCWSTR _pwszDatatypes[] = {
     L"RAW",
     0
 };
+
 
 /**
  * @name ClosePrintProcessor
@@ -56,7 +58,7 @@ ClosePrintProcessor(HANDLE hPrintProcessor)
         DllFreeSplStr(pHandle->pwszPrinterPort);
 
     // Finally free the WINSPOOL_HANDLE structure itself.
-    DllFreeSplMem(pHandle);
+    LntWinprintFreeJob(pHandle);
     dwErrorCode = ERROR_SUCCESS;
 
 Cleanup:
@@ -77,26 +79,7 @@ ControlPrintProcessor(HANDLE hPrintProcessor, DWORD Command)
         return FALSE;
     }
 
-    if (Command == JOB_CONTROL_CANCEL || Command == JOB_CONTROL_DELETE)
-    {
-        InterlockedExchange(&pHandle->lCancelled, 1);
-        return TRUE;
-    }
-
-    if (Command == JOB_CONTROL_PAUSE)
-    {
-        InterlockedExchange(&pHandle->lPaused, 1);
-        return TRUE;
-    }
-
-    if (Command == JOB_CONTROL_RESUME)
-    {
-        InterlockedExchange(&pHandle->lPaused, 0);
-        return TRUE;
-    }
-
-    SetLastError(ERROR_INVALID_PARAMETER);
-    return FALSE;
+    return LntWinprintControlJob(pHandle, Command);
 }
 
 /**
@@ -185,6 +168,7 @@ EnumPrintProcessorDatatypesW(PWSTR pName, PWSTR pPrintProcessorName, DWORD Level
     return TRUE;
 }
 
+
 DWORD WINAPI
 GetPrintProcessorCapabilities(PWSTR pValueName, DWORD dwAttributes, PBYTE pData, DWORD nSize, PDWORD pcbNeeded)
 {
@@ -227,7 +211,9 @@ OpenPrintProcessor(PWSTR pPrinterName, PPRINTPROCESSOROPENDATA pPrintProcessorOp
     }
 
     // Create a new WINPRINT_HANDLE structure and fill the relevant fields.
-    pHandle = DllAllocSplMem(sizeof(WINPRINT_HANDLE));
+    pHandle = LntWinprintAllocateJob();
+    if (!pHandle)
+        return NULL;
 
     // Check what datatype was given.
     if (_wcsicmp(pPrintProcessorOpenData->pDatatype, L"RAW") == 0)
@@ -254,7 +240,7 @@ OpenPrintProcessor(PWSTR pPrinterName, PPRINTPROCESSOROPENDATA pPrintProcessorOp
 
 Cleanup:
     if (pHandle)
-        DllFreeSplMem(pHandle);
+        LntWinprintFreeJob(pHandle);
 
     SetLastError(dwErrorCode);
     return hReturnValue;

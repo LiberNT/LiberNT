@@ -192,7 +192,7 @@ VOID FASTCALL IntLayeredPaintBegin(PWND pWnd);
 VOID FASTCALL IntLayeredPaintEnd(HWND hWnd);
 VOID FASTCALL IntLayeredOnWindowDestroy(PWND pWnd);
 VOID FASTCALL IntLayeredOnStyleChange(PWND pWnd);
-BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd);
+BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd, LONG x, LONG y);
 
 /************** INPUT CONTEXT **************/
 
