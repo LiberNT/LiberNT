@@ -249,6 +249,8 @@ struct smb2_context {
         uint8_t enc_keys_ready:1;
         /* the server logged the user on as its guest */
         uint8_t guest:1;
+        /* the server logged nobody in particular on */
+        uint8_t nobody:1;
         /* server: the client's NEGOTIATE had an encryption context */
         uint8_t enc_cap_offered:1;
         uint8_t signing_key[SMB2_KEY_SIZE];

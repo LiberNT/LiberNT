@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The library on the wire: a server takes back a lease or an oplock, and a client comes back after a lost connection
+ * PURPOSE:     The library on the wire: a server takes back a lease or an oplock, a client comes back after a lost connection,
+ *              and a guest asks for a share
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -268,8 +269,35 @@ static void TestComesBack(uint64_t Previous)
     smb2_destroy_context(Ctx);
 }
 
+/* MS-SMB2 3.2.4.2.4: with SMB 3.1.1 the request for a share is signed, but not for a guest or nobody, who have no key */
+static void TestShareRequest(int Guest, int Nobody)
+{
+    static const uint16_t Path[] = { '\\', '\\', 's', '\\', 'd' };
+    struct smb2_tree_connect_request Request = { 0, 0, sizeof(Path), (uint16_t *)Path };
+    uint8_t Bytes[200];
+    struct smb2_context *Ctx;
+    struct smb2_pdu *Pdu;
+    int Server, Signed;
+
+    Ctx = Connect(&Server, 0);
+    Ctx->sign = 0;
+    Ctx->guest = Guest;
+    Ctx->nobody = Nobody;
+    Pdu = smb2_cmd_tree_connect_async(Ctx, &Request, OnEcho, NULL);
+    HOST_CHECK(Pdu != NULL);
+    smb2_queue_pdu(Ctx, Pdu);
+    HOST_CHECK(smb2_service(Ctx, POLLOUT) == 0);
+    HOST_CHECK(read(Server, Bytes, sizeof(Bytes)) > 4 + HEADER && Bytes[4 + 12] == SMB2_TREE_CONNECT);
+    Signed = (Bytes[4 + 16] & SMB2_FLAGS_SIGNED) != 0;
+    HOST_CHECK_MSG(Signed == (!Guest && !Nobody), "guest %d, nobody %d: signed %d", Guest, Nobody, Signed);
+    Close(Ctx, Server);
+}
+
 int main(void)
 {
+    TestShareRequest(0, 0);
+    TestShareRequest(1, 0);
+    TestShareRequest(0, 1);
     TestComesBack(0);
     TestComesBack(0x1122334455667788ull);
     TestBehindNotice(0);

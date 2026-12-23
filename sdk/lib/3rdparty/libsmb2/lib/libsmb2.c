@@ -983,6 +983,7 @@ session_setup_cb(struct smb2_context *smb2, int status,
 
         /* MS-SMB2 3.2.5.3.1: a guest session has no key to sign with */
         smb2->guest = !!(rep->session_flags & SMB2_SESSION_FLAG_IS_GUEST);
+        smb2->nobody = !!(rep->session_flags & SMB2_SESSION_FLAG_IS_NULL);
         if (smb2->guest && smb2->sign) {
                 smb2_close_context(smb2);
                 smb2_set_nterror(smb2, (int)0xC05D0002, "The server logged the "
