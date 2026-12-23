@@ -113,6 +113,27 @@ START_TEST(choice)
     ok(!Errors[0], "got '%s'\n", Errors);
 }
 
+static VOID
+CheckChoiceValues(const TOOL_TEST *Tests, ULONG Count)
+{
+    ULONG Index;
+    DWORD Result;
+    size_t Length;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Result = RunTool(L"choice", Tests[Index].Arguments, NULL);
+        ok(Result == Tests[Index].Result, "case %lu returned %lu, expected %lu\n", Index, Result, Tests[Index].Result);
+        if (!IsEnglish())
+            continue;
+        Length = strlen(Tests[Index].Output);
+        ok(OutputLength == Length && !memcmp(Output, Tests[Index].Output, Length),
+           "case %lu wrote '%s', expected '%s'\n", Index, Output, Tests[Index].Output);
+        ok(!strcmp(Errors, Tests[Index].Errors), "case %lu reported '%s', expected '%s'\n",
+           Index, Errors, Tests[Index].Errors);
+    }
+}
+
 START_TEST(choice_timeout_values)
 {
     static const TOOL_TEST Tests[] =
@@ -143,7 +164,7 @@ START_TEST(choice_timeout_values)
         { L"/T \"\"", 255, "", "ERROR: Invalid syntax. /T can be specified only when /D is specified.\r\n" HINT },
     };
 
-    CheckTool(L"choice", Tests, ARRAYSIZE(Tests));
+    CheckChoiceValues(Tests, ARRAYSIZE(Tests));
 }
 
 START_TEST(choice_extended_keys)
@@ -191,5 +212,5 @@ START_TEST(choice_extended_keys)
         return;
     }
 
-    CheckTool(L"choice", Tests, ARRAYSIZE(Tests));
+    CheckChoiceValues(Tests, ARRAYSIZE(Tests));
 }
