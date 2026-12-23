@@ -16,6 +16,7 @@ extern void func_sort(void);
 extern void func_subst(void);
 extern void func_takeown(void);
 extern void func_timeout(void);
+extern void func_tree(void);
 extern void func_tzutil(void);
 extern void func_wmic(void);
 extern void func_xcopy(void);
@@ -37,6 +38,7 @@ const struct test winetest_testlist[] =
     { "subst", func_subst },
     { "takeown", func_takeown },
     { "timeout", func_timeout },
+    { "tree", func_tree },
     { "tzutil", func_tzutil },
     { "wmic", func_wmic },
     { "xcopy", func_xcopy },
