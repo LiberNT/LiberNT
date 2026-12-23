@@ -541,7 +541,7 @@ private:
     void ClearPendingQueue();
     void TrackPendingSession(_In_ ITfContext *pContext, _In_ const LIBERPY_CORE *pPredicted);
     const LIBERPY_CORE *GetEffectiveCore(_In_opt_ ITfContext *pic, _Out_ LIBERPY_CORE *pTemp) const;
-    HRESULT DetachAndCancelActiveComposition();
+    HRESULT DetachAndCancelActiveComposition(_In_opt_ ITfThreadMgr *pThreadMgr, _In_ TfClientId tid);
     HRESULT RequestLayoutRefresh(_In_ ITfContext *pContext, _In_opt_ ITfContextView *pViewOpt);
     HRESULT HandleKey(_In_ ITfContext *pic, _In_ WPARAM wParam, _In_ LPARAM lParam, _In_ BOOL bKeyUp, _Out_ BOOL *pfEaten);
     void ApplyDisplayAttribute(_In_ TfEditCookie ec, _In_ ITfContext *pContext, _In_ ITfRange *pRange);
@@ -1026,63 +1026,68 @@ Fail:
 
 STDMETHODIMP CLiberPyTextService::Deactivate()
 {
+    ITfThreadMgr *pThreadMgr;
+    TfClientId tid;
+    DWORD dwThreadMgrEventSinkCookie;
+    DWORD dwThreadFocusSinkCookie;
+    BOOL bKeySinkAdvised;
+    BOOL bPreservedKey;
+    BOOL bDictAcquired;
     ITfSource *pSource = NULL;
     ITfKeystrokeMgr *pKeyMgr = NULL;
 
     ++m_ulGeneration;
     ++m_ulShiftEpoch;
-    ClearPendingQueue();
-    DetachAndCancelActiveComposition();
-    LiberPyCoreCancelShiftTap(&m_Core);
-    LiberPyUiDestroy(&m_Ui);
-    DetachFocusContext();
 
-    if (m_pThreadMgr)
-    {
-        if (SUCCEEDED(m_pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&pKeyMgr)) && pKeyMgr)
-        {
-            if (m_bPreservedKey)
-            {
-                pKeyMgr->UnpreserveKey(GUID_LiberPyToggleModeKey, &s_ToggleModeKey);
-                m_bPreservedKey = FALSE;
-            }
-            if (m_bKeySinkAdvised)
-            {
-                pKeyMgr->UnadviseKeyEventSink(m_tid);
-                m_bKeySinkAdvised = FALSE;
-            }
-            pKeyMgr->Release();
-        }
-
-        if (SUCCEEDED(m_pThreadMgr->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
-        {
-            if (m_dwThreadFocusSinkCookie != TF_INVALID_COOKIE)
-            {
-                pSource->UnadviseSink(m_dwThreadFocusSinkCookie);
-                m_dwThreadFocusSinkCookie = TF_INVALID_COOKIE;
-            }
-            if (m_dwThreadMgrEventSinkCookie != TF_INVALID_COOKIE)
-            {
-                pSource->UnadviseSink(m_dwThreadMgrEventSinkCookie);
-                m_dwThreadMgrEventSinkCookie = TF_INVALID_COOKIE;
-            }
-            pSource->Release();
-        }
-
-        m_pThreadMgr->Release();
-        m_pThreadMgr = NULL;
-    }
-
+    pThreadMgr = m_pThreadMgr;
+    m_pThreadMgr = NULL;
+    tid = m_tid;
     m_tid = TF_CLIENTID_NULL;
+    dwThreadMgrEventSinkCookie = m_dwThreadMgrEventSinkCookie;
+    m_dwThreadMgrEventSinkCookie = TF_INVALID_COOKIE;
+    dwThreadFocusSinkCookie = m_dwThreadFocusSinkCookie;
+    m_dwThreadFocusSinkCookie = TF_INVALID_COOKIE;
+    bKeySinkAdvised = m_bKeySinkAdvised;
+    m_bKeySinkAdvised = FALSE;
+    bPreservedKey = m_bPreservedKey;
+    m_bPreservedKey = FALSE;
+    bDictAcquired = m_bDictAcquired;
+    m_bDictAcquired = FALSE;
     m_gaDisplayAttrInput = TF_INVALID_GUIDATOM;
     m_bThreadFocused = FALSE;
     m_bKeyForeground = FALSE;
 
-    if (m_bDictAcquired)
+    ClearPendingQueue();
+    DetachAndCancelActiveComposition(pThreadMgr, tid);
+    LiberPyCoreCancelShiftTap(&m_Core);
+    LiberPyUiDestroy(&m_Ui);
+    DetachFocusContext();
+
+    if (pThreadMgr)
     {
-        LiberPyDictRelease();
-        m_bDictAcquired = FALSE;
+        if (SUCCEEDED(pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&pKeyMgr)) && pKeyMgr)
+        {
+            if (bPreservedKey)
+                pKeyMgr->UnpreserveKey(GUID_LiberPyToggleModeKey, &s_ToggleModeKey);
+            if (bKeySinkAdvised)
+                pKeyMgr->UnadviseKeyEventSink(tid);
+            pKeyMgr->Release();
+        }
+
+        if (SUCCEEDED(pThreadMgr->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
+        {
+            if (dwThreadFocusSinkCookie != TF_INVALID_COOKIE)
+                pSource->UnadviseSink(dwThreadFocusSinkCookie);
+            if (dwThreadMgrEventSinkCookie != TF_INVALID_COOKIE)
+                pSource->UnadviseSink(dwThreadMgrEventSinkCookie);
+            pSource->Release();
+        }
+
+        pThreadMgr->Release();
     }
+
+    if (bDictAcquired)
+        LiberPyDictRelease();
 
     return S_OK;
 }
@@ -1189,20 +1194,24 @@ const LIBERPY_CORE *CLiberPyTextService::GetEffectiveCore(
 
 void CLiberPyTextService::DetachFocusContext()
 {
-    if (m_pFocusContext)
+    ITfContext *pFocusContext = m_pFocusContext;
+    DWORD dwCookie = m_dwTextLayoutSinkCookie;
+
+    m_pFocusContext = NULL;
+    m_dwTextLayoutSinkCookie = TF_INVALID_COOKIE;
+
+    if (pFocusContext)
     {
-        if (m_dwTextLayoutSinkCookie != TF_INVALID_COOKIE)
+        if (dwCookie != TF_INVALID_COOKIE)
         {
             ITfSource *pSource = NULL;
-            if (SUCCEEDED(m_pFocusContext->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
+            if (SUCCEEDED(pFocusContext->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
             {
-                pSource->UnadviseSink(m_dwTextLayoutSinkCookie);
+                pSource->UnadviseSink(dwCookie);
                 pSource->Release();
             }
-            m_dwTextLayoutSinkCookie = TF_INVALID_COOKIE;
         }
-        m_pFocusContext->Release();
-        m_pFocusContext = NULL;
+        pFocusContext->Release();
     }
 }
 
@@ -1243,7 +1252,9 @@ BOOL CLiberPyTextService::IsContextReadOnly(_In_ ITfContext *pContext)
     return FALSE;
 }
 
-HRESULT CLiberPyTextService::DetachAndCancelActiveComposition()
+HRESULT CLiberPyTextService::DetachAndCancelActiveComposition(
+    _In_opt_ ITfThreadMgr *pThreadMgr,
+    _In_ TfClientId tid)
 {
     ITfContext *pOldCtx = m_pCompContext;
     ITfComposition *pOldComp = m_pComposition;
@@ -1272,13 +1283,13 @@ HRESULT CLiberPyTextService::DetachAndCancelActiveComposition()
     }
 
     IUnknown *pCompId = GetComIdentity(pOldComp);
-    if (m_pThreadMgr && m_tid != TF_CLIENTID_NULL && pCompId)
+    if (pThreadMgr && tid != TF_CLIENTID_NULL && pCompId)
     {
         CLiberPyCancelSession *pSession = new CLiberPyCancelSession(pOldCtx, pCompId, pwszRestore, cchRestore);
         if (pSession)
         {
             HRESULT hrSession = S_OK;
-            hr = pOldCtx->RequestEditSession(m_tid,
+            hr = pOldCtx->RequestEditSession(tid,
                                              pSession,
                                              TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
                                              &hrSession);
@@ -1981,7 +1992,7 @@ HRESULT CLiberPyTextService::HandleKey(
     }
 
     if (bDifferentCompContext)
-        DetachAndCancelActiveComposition();
+        DetachAndCancelActiveComposition(m_pThreadMgr, m_tid);
 
     if (!bHasPendingOnPic && !m_Core.bComposing && IsContextReadOnly(pic) && IsDocEditAction(PreviewRes.uActions))
         return S_OK;
