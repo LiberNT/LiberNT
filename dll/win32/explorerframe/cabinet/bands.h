@@ -77,6 +77,8 @@ private:
     ShellFrame::TabBand m_Band;
 };
 
+class CCrumbMenuJob;
+
 class CCabinetAddressBand : public CCabinetBand
 {
 public:
@@ -101,7 +103,9 @@ private:
     void Layout();
     void AnimateChevron(UINT id, BOOL open);
     void NoteMenuDismiss(UINT id);
-    void ShowChildren(int index);
+    void AskChildren(int index);
+    void CancelChildren();
+    void ShowChildren(CCrumbMenuJob *job);
     void ShowOverflow();
     RECT ButtonScreenRect(UINT id);
 
@@ -116,6 +120,8 @@ private:
     HBRUSH m_BoxBrush;
     UINT m_DismissId;
     DWORD m_DismissTick;
+    CCrumbMenuJob *m_ChildrenJob;
+    ULONG m_ChildrenTicket;
 };
 
 class CCabinetSearchBox : public CCabinetBand

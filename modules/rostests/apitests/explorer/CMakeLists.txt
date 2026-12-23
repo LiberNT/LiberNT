@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     AddressCommand.c
     Autostart.c
+    BreadcrumbWait.c
     CommandLineWait.c
     ExplorerPin.c
     DockRunningDots.c
@@ -37,6 +38,7 @@ list(APPEND SOURCE
     TrayPanelFullScreen.c
     VolumeOsd.c
     ZoomedWorkArea.c
+    WindowTexts.c
     testlist.c)
 
 add_executable(explorer_apitest ${SOURCE})
@@ -50,3 +52,11 @@ set_module_type(explorer_apitest_window win32gui UNICODE)
 add_importlibs(explorer_apitest_window user32 msvcrt kernel32)
 add_rostests_file(TARGET explorer_apitest_window)
 add_dependencies(explorer_apitest explorer_apitest_window)
+
+spec2def(heldfolder.dll heldfolder.spec)
+add_library(heldfolder MODULE heldfolder.cpp ${CMAKE_CURRENT_BINARY_DIR}/heldfolder.def)
+target_link_libraries(heldfolder cpprt uuid)
+set_module_type(heldfolder win32dll UNICODE)
+add_importlibs(heldfolder shell32 shlwapi ole32 msvcrt kernel32)
+add_rostests_file(TARGET heldfolder)
+add_dependencies(explorer_apitest heldfolder)

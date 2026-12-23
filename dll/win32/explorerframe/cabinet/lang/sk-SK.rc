@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Pripnuté"
     IDS_CAB_LOCATION "Umiestnenie"
     IDS_CAB_NEW_FOLDER "Nový priečinok"
+    IDS_CAB_MAP_DRIVE "Pripojiť sieťovú jednotku"
+    IDS_CAB_DISCONNECT_DRIVE "Odpojiť sieťovú jednotku"
+    IDS_CAB_CONNECTING "Pripája sa k %s..."
+    IDS_CAB_CANNOT_OPEN "%s sa nedá otvoriť"
+    IDS_CAB_STOPPED "Otváranie %s sa zastavilo"
+    IDS_CAB_TRY_AGAIN "Skúsiť znova"
 END

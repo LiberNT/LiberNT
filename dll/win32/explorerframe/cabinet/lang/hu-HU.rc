@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Rögzítettek"
     IDS_CAB_LOCATION "Hely"
     IDS_CAB_NEW_FOLDER "Új mappa"
+    IDS_CAB_MAP_DRIVE "Hálózati meghajtó csatlakoztatása"
+    IDS_CAB_DISCONNECT_DRIVE "Hálózati meghajtó leválasztása"
+    IDS_CAB_CONNECTING "Kapcsolódás: %s..."
+    IDS_CAB_CANNOT_OPEN "Nem nyitható meg: %s"
+    IDS_CAB_STOPPED "A megnyitás leállt: %s"
+    IDS_CAB_TRY_AGAIN "Újra"
 END
