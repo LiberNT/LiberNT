@@ -392,6 +392,143 @@ TestDefaultProvider(VOID)
 #define TEXT_UTF8 CP_UTF8
 #define TEXT_UTF16 1200
 
+/* B, E and D are the first, last and data line of a signature, S is a whole one, R is CR LF, N is LF and C is CR. */
+static DWORD
+ExpandLayout(PSTR Output, PCSTR Layout, PCSTR Prefix, PCSTR Suffix)
+{
+    PSTR Position = Output;
+
+    for (; *Layout; Layout++)
+    {
+        switch (*Layout)
+        {
+            case 'B': Position += sprintf(Position, "%sSIG # Begin signature block%s", Prefix, Suffix); break;
+            case 'E': Position += sprintf(Position, "%sSIG # End signature block%s", Prefix, Suffix); break;
+            case 'D': Position += sprintf(Position, "%sAQIDBAUG%s", Prefix, Suffix); break;
+            case 'S': Position += ExpandLayout(Position, "RBRDRER", Prefix, Suffix); break;
+            case 'R': *Position++ = '\r'; *Position++ = '\n'; break;
+            case 'N': *Position++ = '\n'; break;
+            case 'C': *Position++ = '\r'; break;
+            default: *Position++ = *Layout; break;
+        }
+    }
+    *Position = ANSI_NULL;
+    return (DWORD)(Position - Output);
+}
+
+static VOID
+TestLayout(PCSTR Input, PCSTR Content, DWORD DigestError, DWORD MessageSize, DWORD MessageError)
+{
+    static const struct
+    {
+        PCWSTR Name;
+        PCSTR Prefix;
+        PCSTR Suffix;
+        BOOL Wide;
+    } Forms[] =
+    {
+        { L"layout.ps1", "# ", "", FALSE },
+        { L"layoutw.ps1", "# ", "", TRUE },
+        { L"layout.ps1xml", "<!-- ", " -->", FALSE },
+        { L"layout.mof", "/* ", " */", FALSE },
+    };
+    static const BYTE Message[] = { 1, 2, 3, 4, 5, 6 };
+    static CHAR Text[1024], Kept[1024];
+    static WCHAR WideText[1024], WideKept[1024];
+    WCHAR Path[MAX_PATH];
+    SIP_SUBJECTINFO Subject;
+    DWORD Form, Index, Size, KeptSize;
+    BOOL Success;
+
+    for (Form = 0; Form < ARRAYSIZE(Forms); Form++)
+    {
+        /* The byte order mark counts as a character in front of the line break. */
+        if (Forms[Form].Wide && *Input == 'N')
+            continue;
+        Size = ExpandLayout(Text, Input, Forms[Form].Prefix, Forms[Form].Suffix);
+        KeptSize = ExpandLayout(Kept, Content, Forms[Form].Prefix, Forms[Form].Suffix);
+        WideText[0] = WideKept[0] = 0xFEFF;
+        for (Index = 0; Index < Size; Index++)
+            WideText[Index + 1] = (UCHAR)Text[Index];
+        for (Index = 0; Index < KeptSize; Index++)
+            WideKept[Index + 1] = (UCHAR)Kept[Index];
+
+        winetest_push_context("%s in %ls", Input, Forms[Form].Name);
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", TempDir, Forms[Form].Name);
+        if (Forms[Form].Wide)
+            WriteBytes(Path, WideText, (Size + 1) * sizeof(WCHAR));
+        else
+            WriteBytes(Path, Text, Size);
+        InitSubject(&Subject, Path, INVALID_HANDLE_VALUE, szOID_NIST_sha256);
+        if (DigestError)
+            CheckNoDigest(__LINE__, &Subject, DigestError);
+        else if (Forms[Form].Wide)
+            CheckDigest(__LINE__, &Subject, CALG_SHA_256, WideKept, KeptSize + 1);
+        else
+            CheckDigest(__LINE__, &Subject, CALG_SHA_256, WideKept + 1, KeptSize);
+        CheckMessage(__LINE__, &Subject, Message, MessageSize, MessageError);
+        /* Windows 11 crashes when it removes a signature from the start of a file. */
+        if (KeptSize > 2 || is_reactos())
+        {
+            Success = Sip.pfRemove(&Subject, 0);
+            ok(Success, "Removing the message failed with %lx\n", GetLastError());
+            if (Forms[Form].Wide)
+                CheckBytes(__LINE__, Path, (const BYTE *)WideKept, (KeptSize + 1) * sizeof(WCHAR));
+            else
+                CheckBytes(__LINE__, Path, (const BYTE *)Kept, KeptSize);
+        }
+        DeleteFileW(Path);
+        winetest_pop_context();
+    }
+}
+
+static VOID
+TestLayouts(VOID)
+{
+    TestLayout("abcdS", "abcd", 0, 6, 0);
+    TestLayout("RBRDRER", "", 0, 6, 0);
+    TestLayout("NBRDRER", "N", 0, 0, 0);
+    TestLayout("abcdRBNxyS", "abcd", TRUST_E_BAD_DIGEST, 6, 0);
+    TestLayout("abcdRBCxyS", "abcd", TRUST_E_BAD_DIGEST, 6, 0);
+    TestLayout("abcdNBRxyS", "abc", TRUST_E_BAD_DIGEST, 6, 0);
+    TestLayout("abcdCBRxyS", "abc", TRUST_E_BAD_DIGEST, 6, 0);
+    TestLayout("abcdRBRxyS", "abcd", TRUST_E_BAD_DIGEST, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRxyRER", "abcd", TRUST_E_BAD_DIGEST, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRDRxyER", "abcd", TRUST_E_BAD_DIGEST, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRDRxyBRDRER", "abcd", TRUST_E_BAD_DIGEST, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRDRExyRDRER", "abcd", TRUST_E_BAD_DIGEST, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRDRERDRER", "abcd", TRUST_E_BAD_DIGEST, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRDRER ", "abcd", TRUST_E_BAD_DIGEST, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRERS", "abcd", TRUST_E_BAD_DIGEST, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdSS", "abcd", TRUST_E_BAD_DIGEST, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcd BRxyS", "abcd BRxy", 0, 6, 0);
+    TestLayout("abcdBS", "abcdB", 0, 6, 0);
+    TestLayout("abcd B tail", "abcd B tail", 0, 0, 0);
+    TestLayout("abcdBRDRER", "abcdBRDRER", 0, 0, 0);
+    TestLayout("abcdRERxyS", "abcdRERxy", 0, 6, 0);
+    TestLayout("abcdRERS", "abcdRER", 0, 6, 0);
+    TestLayout("abcd DS", "abcd D", 0, 6, 0);
+    TestLayout("abcdE", "abcdE", 0, 0, 0);
+    TestLayout("abcdRBRDREN", "abcd", 0, 6, 0);
+    TestLayout("abcdRBRDRE", "abcd", 0, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRDRERR", "abcd", 0, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRRDRER", "abcd", 0, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRDNER", "abcd", 0, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBRS", "abcd", 0, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRBS", "abcd", 0, 0, ERROR_INVALID_DATA);
+    TestLayout("abcdRBRDRBRDRER", "abcd", 0, 0, ERROR_INVALID_DATA);
+    TestLayout("abcdRB RDRER", "abcd", 0, 0, 0);
+    TestLayout("abcdRBNDRER", "abcd", 0, 0, 0);
+    TestLayout("abcdNBRDRER", "abc", 0, 0, 0);
+    TestLayout("abcdNBNDNEN", "abc", 0, 0, 0);
+    TestLayout("abcdRBRD ER", "abcd", ERROR_BAD_FORMAT, 0, ERROR_BAD_FORMAT);
+    TestLayout("abcdRB", "abcd", ERROR_BAD_FORMAT, 0, 0);
+    TestLayout("abcdRBR", "abcd", ERROR_BAD_FORMAT, 0, ERROR_BAD_FORMAT);
+    /* LiberNT refuses text in the first line of the signature that is not part of it. */
+    if (is_reactos())
+        TestLayout("abcdRBxyS", "abcd", TRUST_E_BAD_DIGEST, 6, 0);
+}
+
 static VOID
 CheckEncoding(int Line, const BYTE *Data, DWORD Size, UINT FileText, UINT MemoryText)
 {
@@ -690,6 +827,7 @@ START_TEST(PowerShellSip)
                 "abcd\r\n# sig # begin signature block\r\n# AQIDBAUG\r\n# sig # end signature block\r\n", 0, 0, 0,
                 "abcd\r\n# sig # begin signature block\r\n# AQIDBAUG\r\n# sig # end signature block\r\n");
 
+        TestLayouts();
         TestSecondSignature();
         TestDefaultProvider();
         TestSubjects();
