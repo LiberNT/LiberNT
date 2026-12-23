@@ -204,12 +204,12 @@ static double lgamma_core(double x, int *signgamp)
 	*signgamp = 1;
 	sign = u.i>>63;
 	ix = u.i>>32 & 0x7fffffff;
-	/* Windows 11 raises the underflow exception for subnormal inputs on both
-	   architectures — an artifact of its internal evaluation order — in
-	   addition to the denormal exception the subnormal operand itself raises
-	   (measured x271 on the smallest subnormal). */
-	if (ix == 0 && (uint32_t)u.i != 0)
-		raise_fp_flags(FE_UNDERFLOW);
+	/* Windows 11 leaves denormal, underflow and inexact raised through the
+	   first normal input — an artifact of its internal evaluation order
+	   (measured x271 and the lane-M boundary probe). */
+	if ((u.i & 0x7fffffffffffffffULL) != 0 &&
+		(u.i & 0x7fffffffffffffffULL) <= 0x0010000000000000ULL)
+		raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
 	if (ix >= 0x7ff00000) {
 		/* Windows 11 passes NaN inputs through bit-exact: sign, payload and
 		   signaling-ness all preserved, no exception flags, errno untouched
@@ -350,5 +350,12 @@ double __cdecl lgamma(double x)
 
 float __cdecl lgammaf(float x)
 {
+	uint32_t bits = __FLOAT_BITS(x);
+	uint32_t mag = bits & 0x7fffffffU;
+
+	if (mag > 0x7f800000U && GAMMA_FLOAT_NAN_INPUT_PASSTHROUGH)
+		return x;
+	if (mag != 0 && mag <= 0x00800000U)
+		raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
 	return (float)lgamma(x);
 }

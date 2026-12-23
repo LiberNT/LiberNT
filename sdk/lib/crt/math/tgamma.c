@@ -254,12 +254,12 @@ double __cdecl tgamma(double x)
 	uint32_t ix = u.i>>32 & 0x7fffffff;
 	int sign = u.i>>63;
 
-	/* Windows 11 raises the underflow exception for subnormal inputs on both
-	   architectures — an artifact of its internal evaluation order — in
-	   addition to the denormal exception the subnormal operand itself raises
-	   (measured x271 on the smallest subnormal). */
-	if (ix == 0 && (uint32_t)u.i != 0)
-		raise_fp_flags(FE_UNDERFLOW);
+	/* Windows 11 leaves denormal, underflow and inexact raised through the
+	   first normal input — an artifact of its internal evaluation order
+	   (measured x271 and the lane-M boundary probe). */
+	if ((u.i & 0x7fffffffffffffffULL) != 0 &&
+		(u.i & 0x7fffffffffffffffULL) <= 0x0010000000000000ULL)
+		raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
 
 	/* special cases */
 	if (ix >= 0x7ff00000) {
@@ -355,8 +355,17 @@ double __cdecl tgamma(double x)
 
 float __cdecl tgammaf(float x)
 {
-	double y = tgamma(x);
-	float r = (float)y;
+	uint32_t bits = __FLOAT_BITS(x);
+	uint32_t mag = bits & 0x7fffffffU;
+	double y;
+	float r;
+
+	if (mag > 0x7f800000U && GAMMA_FLOAT_NAN_INPUT_PASSTHROUGH)
+		return x;
+	if (mag != 0 && mag <= 0x00800000U)
+		raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
+	y = tgamma(x);
+	r = (float)y;
 	if (isinf(r) && isfinite(y))
 		/* the finite double-precision result overflows float range */
 		errno = ERANGE;
