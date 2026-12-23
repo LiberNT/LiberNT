@@ -179,9 +179,7 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
         Open->Changed = TRUE;
         if (Params->FileInformationClass == SMBC_FILE_RENAME_INFORMATION)
         {
-            free(Open->Path);
-            Open->Path = NewPath;
-            NewPath = NULL;
+            NewPath = SmbcOpenRename(Open, NewPath);
         }
     }
     SmbcOpenLeave(Open);
