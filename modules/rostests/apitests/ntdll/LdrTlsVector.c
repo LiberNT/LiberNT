@@ -173,6 +173,79 @@ OverwriteFreeHeapBlocks(VOID)
     HeapFree(GetProcessHeap(), 0, Blocks);
 }
 
+typedef struct _OBSERVER
+{
+    HANDLE Thread;
+    HANDLE Loaded;
+    HANDLE Seen;
+    const ULONG *Indices;
+    PVOID *Vectors[MODULE_COUNT];
+    PVOID TlsBlocks[MODULE_COUNT];
+    ULONG Count;
+} OBSERVER;
+
+static
+DWORD WINAPI
+ObserverThread(
+    _In_ PVOID Parameter)
+{
+    OBSERVER *Observer = Parameter;
+    ULONG i;
+
+    for (;;)
+    {
+        WaitForSingleObject(Observer->Loaded, INFINITE);
+        if (Observer->Count == MODULE_COUNT || !Observer->Indices[Observer->Count])
+            break;
+        i = Observer->Count++;
+        Observer->Vectors[i] = NtCurrentTeb()->ThreadLocalStoragePointer;
+        Observer->TlsBlocks[i] = Observer->Vectors[i] ? Observer->Vectors[i][Observer->Indices[i]] : NULL;
+        SetEvent(Observer->Seen);
+    }
+    return 0;
+}
+
+static
+VOID
+CheckVectors(
+    _In_ PCSTR Thread,
+    _In_ PVOID **Vectors,
+    _In_ PVOID *TlsBlocks,
+    _In_ const ULONG *Indices,
+    _In_ ULONG Count)
+{
+    ULONG i, j;
+
+    for (i = 0; i < Count; i++)
+    {
+        for (j = 0; Vectors[i] && j <= i; j++)
+        {
+            ok(Vectors[i][Indices[j]] == TlsBlocks[j],
+               "%s vector %lu has %p for module %lu, expected %p\n",
+               Thread, i, Vectors[i][Indices[j]], j, TlsBlocks[j]);
+        }
+    }
+}
+
+static
+DWORD WINAPI
+LateThread(
+    _In_ PVOID Parameter)
+{
+    const ULONG *Indices = Parameter;
+    PVOID *Vector = NtCurrentTeb()->ThreadLocalStoragePointer;
+    ULONG i;
+
+    ok(Vector != NULL, "A new thread has no TLS vector\n");
+    for (i = 0; Vector && i < MODULE_COUNT && Indices[i]; i++)
+    {
+        ok(Vector[Indices[i]] != NULL, "A new thread has no TLS block for module %lu\n", i);
+        if (Vector[Indices[i]])
+            ok_str((PCSTR)Vector[Indices[i]], "tls data");
+    }
+    return 0;
+}
+
 START_TEST(LdrTlsVector)
 {
     WCHAR TempPath[MAX_PATH], FileNames[MODULE_COUNT][MAX_PATH];
@@ -180,14 +253,24 @@ START_TEST(LdrTlsVector)
     PVOID *Vectors[MODULE_COUNT] = { NULL };
     PVOID TlsBlocks[MODULE_COUNT] = { NULL };
     ULONG Indices[MODULE_COUNT] = { 0 };
+    OBSERVER Observer = { NULL };
     PTLS_SECTION Tls;
-    ULONG i, j, Loaded, Moves = 0;
+    ULONG Loaded, Moves = 0;
+    HANDLE Thread;
 
     GetTempPathW(_countof(TempPath), TempPath);
 
+    Observer.Indices = Indices;
+    Observer.Loaded = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Observer.Seen = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Observer.Thread = CreateThread(NULL, 0, ObserverThread, &Observer, 0, NULL);
+    ok(Observer.Loaded && Observer.Seen && Observer.Thread, "No observer thread: %lu\n", GetLastError());
+    if (!Observer.Loaded || !Observer.Seen || !Observer.Thread)
+        return;
+
     for (Loaded = 0; Loaded < MODULE_COUNT; Loaded++)
     {
-        StringCchPrintfW(FileNames[Loaded], MAX_PATH, L"%lstlsvector%lu.dll", TempPath, Loaded);
+        StringCchPrintfW(FileNames[Loaded], MAX_PATH, L"%lstlsvector%lu-%lu.dll", TempPath, GetCurrentProcessId(), Loaded);
         if (!WriteTlsModule(FileNames[Loaded]))
         {
             ok(FALSE, "Writing %ls failed with %lu\n", FileNames[Loaded], GetLastError());
@@ -219,20 +302,33 @@ START_TEST(LdrTlsVector)
             ok_str((PCSTR)TlsBlocks[Loaded], "tls data");
         if (Loaded && Vectors[Loaded] != Vectors[Loaded - 1])
             Moves++;
+
+        SetEvent(Observer.Loaded);
+        WaitForSingleObject(Observer.Seen, INFINITE);
+        ok(Observer.TlsBlocks[Loaded] != NULL && Observer.TlsBlocks[Loaded] != TlsBlocks[Loaded],
+           "Another thread has block %p for module %lu\n", Observer.TlsBlocks[Loaded], Loaded);
     }
 
     ok(Moves != 0, "The TLS vector never moved\n");
     OverwriteFreeHeapBlocks();
 
-    for (i = 0; i < Loaded; i++)
+    CheckVectors("Loading thread", Vectors, TlsBlocks, Indices, Loaded);
+    CheckVectors("Other thread", Observer.Vectors, Observer.TlsBlocks, Indices, Observer.Count);
+
+    Thread = CreateThread(NULL, 0, LateThread, Indices, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (Thread)
     {
-        for (j = 0; j <= i; j++)
-        {
-            ok(Vectors[i][Indices[j]] == TlsBlocks[j],
-               "Vector %lu has %p for module %lu, expected %p\n",
-               i, Vectors[i][Indices[j]], j, TlsBlocks[j]);
-        }
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
     }
+
+    Observer.Count = MODULE_COUNT;
+    SetEvent(Observer.Loaded);
+    WaitForSingleObject(Observer.Thread, INFINITE);
+    CloseHandle(Observer.Thread);
+    CloseHandle(Observer.Loaded);
+    CloseHandle(Observer.Seen);
 
     while (Loaded--)
     {
