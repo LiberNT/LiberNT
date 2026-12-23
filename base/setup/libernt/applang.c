@@ -11,6 +11,38 @@
 #include "oobe.h"
 #endif
 
+static BOOL
+IsOobeAppLanguage(
+    _In_ const OOBE_APP* App,
+    _In_ LANGID LangId)
+{
+    ULONG Index;
+
+    ASSERT(App->LanguageCount <= ARRAYSIZE(App->Languages));
+    for (Index = 0; Index < App->LanguageCount; Index++)
+    {
+        if (App->Languages[Index] == LangId)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+VOID
+SelectOobeAppsForLanguage(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ LANGID LangId)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Apps[Index].LanguageCount == 0 || Apps[Index].SelectionChanged)
+            continue;
+        Apps[Index].Selected = !Apps[Index].Present && IsOobeAppLanguage(&Apps[Index], LangId);
+    }
+}
+
 LANGID
 ParseOobeTipLanguage(
     _In_opt_ PCWSTR ChoiceId)

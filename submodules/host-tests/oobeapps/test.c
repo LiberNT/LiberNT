@@ -67,6 +67,26 @@ main(void)
     CHECK(Plan.SecondaryProfile[0] == L'\0');
 
     memset(Apps, 0, sizeof(Apps));
+    Apps[0].LanguageCount = 1;
+    Apps[0].Languages[0] = 0x0411;
+    Apps[1].Selected = TRUE;
+    SelectOobeAppsForLanguage(Apps, 2, 0x0411);
+    CHECK(Apps[0].Selected);
+    CHECK(Apps[1].Selected);
+    SelectOobeAppsForLanguage(Apps, 2, 0x0409);
+    CHECK(!Apps[0].Selected);
+    Apps[0].Present = TRUE;
+    SelectOobeAppsForLanguage(Apps, 2, 0x0411);
+    CHECK(!Apps[0].Selected);
+    Apps[0].Present = FALSE;
+    Apps[0].SelectionChanged = TRUE;
+    SelectOobeAppsForLanguage(Apps, 2, 0x0411);
+    CHECK(!Apps[0].Selected);
+    Apps[0].Selected = TRUE;
+    SelectOobeAppsForLanguage(Apps, 2, 0x0409);
+    CHECK(Apps[0].Selected);
+
+    memset(Apps, 0, sizeof(Apps));
     CHECK(!IsSoftwareGraphicsCleared(Apps, 2));
     Apps[1].SoftwareGraphics = TRUE;
     Apps[1].Selected = TRUE;

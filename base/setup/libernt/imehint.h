@@ -24,7 +24,7 @@ IsEastAsianImeLanguage(
 
 static inline BOOL
 ShouldShowOobeImeHint(
-    _In_ BOOL HasOptionalApps,
+    _In_ BOOL HasOptionalIme,
     _In_ LANGID SelectedLang,
     _In_reads_opt_(ChoiceCount) const SETUP_CHOICE* Choices,
     _In_ ULONG ChoiceCount)
@@ -32,7 +32,7 @@ ShouldShowOobeImeHint(
     ULONG Index;
     BOOL HasAnyTip = FALSE;
 
-    if (!HasOptionalApps)
+    if (!HasOptionalIme)
         return FALSE;
 
     if (Choices)

@@ -253,13 +253,13 @@ static void
 CheckDownloadableImeDefaults(void)
 {
     static const char *ArchSections[] = { "Apps.amd64", "Apps.arm64" };
-    int Gji = FindSection("GJI.x64"), Index;
+    int Gji = FindSection("GJI.x64");
     const char *Preselected = Gji < 0 ? NULL : SectionValue(Gji, "Preselected");
     size_t Arch;
 
     if (Gji < 0 || !Preselected || strcmp(Preselected, "no") != 0 || SectionHasKey(Gji, "Unattended"))
     {
-        printf("GJI.x64: downloadable IME must not be preselected or unattended\n");
+        printf("GJI.x64: downloadable IME must default to off outside interactive language selection\n");
         Failures++;
     }
     for (Arch = 0; Arch < sizeof(ArchSections) / sizeof(ArchSections[0]); Arch++)
@@ -272,13 +272,10 @@ CheckDownloadableImeDefaults(void)
             Failures++;
         }
     }
-    for (Index = 0; Index < LineCount; Index++)
+    if (Gji < 0 || !FieldEquals(Gji, "Languages", "0411"))
     {
-        if (Lines[Index][0] == '[' && SectionHasKey(Index, "Languages"))
-        {
-            printf("%s: uses retired Languages auto-selection key\n", Lines[Index]);
-            Failures++;
-        }
+        printf("GJI.x64: recommend only for the Japanese display language\n");
+        Failures++;
     }
 }
 

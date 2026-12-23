@@ -222,7 +222,8 @@ LoadOobeApps(
     WCHAR Space[16];
     WCHAR Unattended[8];
     WCHAR SoftwareGraphics[8];
-    INFCONTEXT Context;
+    WCHAR Language[8];
+    INFCONTEXT Context, LangContext;
     POOBE_APP Items = NULL, NewItems;
     ULONG Count = 0;
     PWSTR Name;
@@ -281,6 +282,16 @@ LoadOobeApps(
                 App->Unattended = (_wcsicmp(Unattended, L"yes") == 0);
             if (GetInfString(hInf, AppSection, L"SoftwareGraphics", SoftwareGraphics, ARRAYSIZE(SoftwareGraphics)))
                 App->SoftwareGraphics = (_wcsicmp(SoftwareGraphics, L"yes") == 0);
+            if (SetupFindFirstLineW(hInf, AppSection, L"Languages", &LangContext))
+            {
+                DWORD Field, Fields = SetupGetFieldCount(&LangContext);
+
+                for (Field = 1; Field <= Fields && App->LanguageCount < ARRAYSIZE(App->Languages); Field++)
+                {
+                    if (SetupGetStringFieldW(&LangContext, Field, Language, ARRAYSIZE(Language), NULL) && Language[0])
+                        App->Languages[App->LanguageCount++] = (LANGID)wcstoul(Language, NULL, 16);
+                }
+            }
             if (!App->Signer[0] && !App->Sha256[0])
             {
                 DPRINT1("Component %S has neither a signer nor a hash\n", AppSection);
@@ -482,8 +493,12 @@ AppsPageProc(
     {
         case WM_INITDIALOG:
         {
-            SetWindowLongPtrW(hwndDlg, DWLP_USER, lParam);
+            PSETUPDATA Data = (PSETUPDATA)lParam;
+
+            if (Data->HasOptionalIme)
+                SelectOobeAppsForLanguage(OobeApps, OobeAppCount, LANGIDFROMLCID(wcstoul(Data->DefaultLanguage, NULL, 16)));
             FillAppList(hList);
+            SetWindowLongPtrW(hwndDlg, DWLP_USER, lParam);
             ShowAppSpace(hwndDlg);
             return FALSE;
         }
@@ -498,9 +513,18 @@ AppsPageProc(
                 LPNMLISTVIEW Change = (LPNMLISTVIEW)lParam;
 
                 if ((Change->uChanged & LVIF_STATE) &&
-                    (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))
+                    ((Change->uOldState ^ Change->uNewState) & LVIS_STATEIMAGEMASK))
                 {
-                    ClearRivalApps(hList, (ULONG)Change->lParam);
+                    ULONG Index = (ULONG)Change->lParam;
+                    BOOL Checked = (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2);
+
+                    if (GetWindowLongPtrW(hwndDlg, DWLP_USER) && Index < OobeAppCount && OobeApps[Index].LanguageCount)
+                    {
+                        OobeApps[Index].SelectionChanged = TRUE;
+                        OobeApps[Index].Selected = Checked;
+                    }
+                    if (Checked)
+                        ClearRivalApps(hList, Index);
                 }
                 ShowAppSpace(hwndDlg);
             }

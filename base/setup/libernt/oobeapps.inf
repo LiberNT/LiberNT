@@ -250,3 +250,4 @@ Arguments = "/silent /install"
 Signer = "Google LLC"
 Detect = "%16426%\Google\Google Japanese Input\GoogleIMEJaConverter.exe"
 Preselected = no
+Languages = 0411

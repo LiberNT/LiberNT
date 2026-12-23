@@ -25,6 +25,9 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL SelectionChanged;
+    ULONG LanguageCount;
+    LANGID Languages[8];
     BOOL SoftwareGraphics;
     DWORD Result;
     ULONG RemoveCount;
@@ -50,6 +53,12 @@ ULONG
 LoadOobeApps(
     _Out_ POOBE_APP* Apps,
     _In_ BOOL IncludePresent);
+
+VOID
+SelectOobeAppsForLanguage(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ LANGID LangId);
 
 LANGID
 ParseOobeTipLanguage(

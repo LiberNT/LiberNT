@@ -1691,7 +1691,7 @@ wWinMain(
 {
     INITCOMMONCONTROLSEX iccx;
     HRESULT hrCom;
-    ULONG FirstPage;
+    ULONG FirstPage, Index;
     DWORD cchName = ARRAYSIZE(SetupData.ComputerName);
 
     ComponentsOnly = (wcsstr(lpszCmdLine, L"/components") != NULL);
@@ -1737,7 +1737,14 @@ wWinMain(
     GetTimeZoneListIndex(&SetupData.TimeZoneIndex);
     SetupData.AutoDaylight = TRUE;
     OobeAppCount = LoadOobeApps(&OobeApps, ComponentsOnly);
-    SetupData.HasOptionalApps = (OobeAppCount != 0);
+    for (Index = 0; !ComponentsOnly && Index < OobeAppCount; Index++)
+    {
+        if (OobeApps[Index].LanguageCount)
+        {
+            SetupData.HasOptionalIme = TRUE;
+            break;
+        }
+    }
     DPRINT1("First-boot setup lists %lu components\n", OobeAppCount);
 
     if (!ComponentsOnly && UpgradeInstalledCopy())

@@ -421,7 +421,7 @@ UpdateLanguageHints(
     TargetLang = Locale ? LANGIDFROMLCID(wcstoul(Locale->Id, NULL, 16))
                         : LANGIDFROMLCID(wcstoul(pSetupData->DefaultLanguage, NULL, 16));
 
-    if (!ShouldShowOobeImeHint(pSetupData->HasOptionalApps, TargetLang, pSetupData->Layouts, pSetupData->LayoutCount))
+    if (!ShouldShowOobeImeHint(pSetupData->HasOptionalIme, TargetLang, pSetupData->Layouts, pSetupData->LayoutCount))
     {
         ShowWindow(hImeHint, SW_HIDE);
         return;

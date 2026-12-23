@@ -55,6 +55,9 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL SelectionChanged;
+    ULONG LanguageCount;
+    LANGID Languages[8];
     BOOL SoftwareGraphics;
     DWORD Result;
     BOOL ProductsRemoved;
@@ -71,6 +74,12 @@ typedef struct _SETUP_CHOICE
     WCHAR Id[96];
     WCHAR Name[128];
 } SETUP_CHOICE, *PSETUP_CHOICE;
+
+VOID
+SelectOobeAppsForLanguage(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ LANGID LangId);
 
 LANGID
 ParseOobeTipLanguage(

@@ -126,7 +126,7 @@ typedef struct _SETUPDATA
     WCHAR DefaultLanguage[20];   // Copy of string inside LanguageList
     WCHAR DefaultKBLayout[96];
     WCHAR SecondKBLayout[96];
-    BOOL HasOptionalApps;
+    BOOL HasOptionalIme;
     PSETUP_CHOICE Locales;
     ULONG LocaleCount;
     PSETUP_CHOICE Layouts;
