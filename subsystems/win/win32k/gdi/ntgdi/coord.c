@@ -1165,6 +1165,15 @@ NtGdiSetWindowOrgEx(
     return TRUE;
 }
 
+static LONG
+DC_lDeviceWidth(PDC dc)
+{
+    /* The surface of a window DC can be that of its top level window or the screen */
+    if (dc->dctype == DCTYPE_MEMORY)
+        return dc->dclevel.pSurface ? dc->dclevel.pSurface->SurfObj.sizlBitmap.cx : 1;
+    return dc->erclWindow.right - dc->erclWindow.left;
+}
+
 //
 // Mirror Window function.
 //
@@ -1189,13 +1198,7 @@ IntMirrorWindowOrg(PDC dc)
     //
     // WOrgx = wox - (Width - 1) * WExtx / VExtx
     //
-    /* Use the surface width for memory DCs; erclWindow only tracks
-       display DCs */
-    if (dc->dclevel.pSurface)
-        X = dc->dclevel.pSurface->SurfObj.sizlBitmap.cx - 1;
-    else
-        X = (dc->erclWindow.right - dc->erclWindow.left) - 1; // Get device width - 1
-
+    X = DC_lDeviceWidth(dc) - 1;
     X = (X * pdcattr->szlWindowExt.cx) / cx;
 
     pdcattr->ptlWindowOrg.x = pdcattr->lWindowOrgx - X; // Now set the inverted win origion.
@@ -1298,10 +1301,7 @@ NtGdiGetDeviceWidth(
         EngSetLastError(ERROR_INVALID_HANDLE);
         return 0;
     }
-    if (dc->dclevel.pSurface)
-        Ret = dc->dclevel.pSurface->SurfObj.sizlBitmap.cx;
-    else
-        Ret = dc->erclWindow.right - dc->erclWindow.left;
+    Ret = DC_lDeviceWidth(dc);
     DC_UnlockDc(dc);
     return Ret;
 }
