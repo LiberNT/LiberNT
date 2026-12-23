@@ -517,6 +517,30 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
 }
 
 static
+VOID
+NtfsUpdateStreamCache(_In_ PFileContextBlock FileCB, _In_ PFILE_OBJECT FileObj,
+                      _In_ PLARGE_INTEGER ByteOffset, _In_ PVOID Buffer, _In_ ULONG Length)
+{
+    LARGE_INTEGER Offset = *ByteOffset;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
+    ASSERT(Offset.QuadPart >= 0);
+
+    _SEH2_TRY
+    {
+        if (FileObj->PrivateCacheMap == NULL)
+            NtfsInitializeStreamCache(FileCB, FileObj);
+        (void)CcCopyWrite(FileObj, &Offset, Length, TRUE, Buffer);
+    }
+    _SEH2_EXCEPT(FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
+                 EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+    }
+    _SEH2_END;
+}
+
+static
 NTSTATUS
 NtfsFlushWriteThroughRecord(_In_ PVolumeContextBlock VolCB, _In_ PFileContextBlock FileCB, _In_ BOOLEAN VolumeMetadata)
 {
@@ -1279,8 +1303,14 @@ WriteDone:
     {
         if (!PagingIo && !ThroughRuns)
             NtfsRefreshFileSizes(VolCB, FileCB, FileObj);
-        if (!PagingIo && Length != 0 && RequestedType == TypeData)
-            NtfsPurgeStreamCache(FileCB, FileObj, &ByteOffset, Length);
+        if (!PagingIo && Length != 0 && RequestedType == TypeData &&
+            !NtfsPurgeStreamCache(FileCB, FileObj, &ByteOffset, Length) &&
+            WriteThrough &&
+            !BooleanFlagOn(Irp->Flags, IRP_NOCACHE) &&
+            !BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING))
+        {
+            NtfsUpdateStreamCache(FileCB, FileObj, &ByteOffset, Buffer, Length);
+        }
         InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
         if (!PagingIo)
             FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;

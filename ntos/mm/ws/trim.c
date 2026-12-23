@@ -254,9 +254,17 @@ MiReleaseViewRange(
     while (Va < End)
     {
         ULONG TableFrame;
-        PMI_PTE Slot = MiPtLookup(Space, Va, &TableFrame);
+        PMI_PTE Slot;
+        ULONG64 Next;
         MI_PTE Pte;
 
+        if (Space->LockRangeCount != 0 && MiLockRangeLocked(Space, Va, &Next))
+        {
+            Va = (Next < End) ? Next : End;
+            continue;
+        }
+
+        Slot = MiPtLookup(Space, Va, &TableFrame);
         if (Slot == NULL)
         {
             Va = MiPtNextTableBoundary(Space, Va);
