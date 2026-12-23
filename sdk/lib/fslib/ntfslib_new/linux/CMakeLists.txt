@@ -196,6 +196,12 @@ if(BUILD_TESTING)
     target_link_libraries(ntfslib_damaged_sizes_test PRIVATE ntfslib_linux ntfslib_format_host)
     add_test(NAME ntfslib_linux_damaged_sizes COMMAND ntfslib_damaged_sizes_test)
 
+    add_executable(ntfslib_extension_run_cache_test tests/extension_run_cache.cpp)
+    target_include_directories(ntfslib_extension_run_cache_test PRIVATE
+        "${NTFSLIB_ROOT}/include/internal")
+    target_link_libraries(ntfslib_extension_run_cache_test PRIVATE ntfslib_linux ntfslib_format_host)
+    add_test(NAME ntfslib_linux_extension_run_cache COMMAND ntfslib_extension_run_cache_test)
+
     add_executable(ntfslib_format_image
         tests/format_image.cpp
     )

@@ -3103,6 +3103,9 @@ FileRecord::SetFileDataSize(_In_ AttributeType AttrType,
         }
         ULONGLONG Allocation = NewSize < AllocationFloor ? AllocationFloor : NewSize;
         Status = AttributeOwner->ResizeNonResidentStream(TargetAttribute, NewSize, Allocation);
+        /* This record also caches the runs, by the address of the attribute, which the resize did not change */
+        if (AttributeOwner != this)
+            ClearDataRunCache();
         if (NT_SUCCESS(Status) &&
             AttributeOwner != this &&
             Unnamed)
@@ -3416,6 +3419,8 @@ FileRecord::SetFileAllocationSize(
                 TargetAttribute,
                 NewDataSize,
                 NewAllocationSize);
+        if (AttributeOwner != this)
+            ClearDataRunCache();
         if (NT_SUCCESS(Status) &&
             AttributeOwner != this &&
             (NewDataSize != OldDataSize ||
