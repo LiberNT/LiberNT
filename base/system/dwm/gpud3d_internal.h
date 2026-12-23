@@ -81,6 +81,7 @@ struct DwmGpuBlurResult
 };
 
 BOOL DwmGpuInternalIsActive(void);
+BOOL DwmGpuInternalIsSoftware(void);
 BOOL DwmGpuInternalCapturingSnapshot(void);
 LONG DwmGpuInternalCanvasWidth(void);
 LONG DwmGpuInternalCanvasHeight(void);

@@ -348,7 +348,8 @@ DwmBackdropCaptureWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     DwmBackdropEvaluatePlan(Window, ExplicitBlurRadius, &Plan);
     if (Plan.Policy != DwmBackdropPolicyFullBlur ||
         Plan.Source != DwmBackdropSourceLowerScene ||
-        Plan.BlurRadius == 0)
+        Plan.BlurRadius == 0 ||
+        DwmGpuInternalIsSoftware())
     {
         return TRUE;
     }
@@ -412,7 +413,8 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             return TRUE;
         SetBrushColor(Data.Brush, ResolveSolidFallbackColor(Window), 1.0f);
     }
-    else if (Plan.Effect == DwmBackdropEffectSolidFallback)
+    else if (Plan.Effect == DwmBackdropEffectSolidFallback ||
+             (DwmGpuInternalIsSoftware() && Plan.Source == DwmBackdropSourceLowerScene))
     {
         SetBrushColor(Data.Brush, ResolveSolidFallbackColor(Window), 1.0f);
     }
