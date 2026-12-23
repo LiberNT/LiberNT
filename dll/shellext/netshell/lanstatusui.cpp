@@ -325,6 +325,7 @@ CLanStatus::CLanStatus() :
     m_lpNetMan(NULL),
     m_pHead(NULL),
     m_hwndWatch(NULL),
+    m_Enumerating(FALSE),
     m_hInterfaceNotify(NULL)
 {
 }
@@ -399,7 +400,16 @@ CLanStatus::InitializeNetTaskbarNotifications()
     HRESULT hr;
 
     StartWatch();
+    if (m_Enumerating)
+    {
+        if (m_hwndWatch)
+            SetTimer(m_hwndWatch, NETSHELL_REFRESH_TIMER, NETSHELL_REFRESH_DELAY, NULL);
+        return S_OK;
+    }
+
+    m_Enumerating = TRUE;
     hr = EnumerateTrayConnections();
+    m_Enumerating = FALSE;
     if (!m_pHead)
     {
         TRACE("LanStatus: no network connections enumerated (hr %08x), retrying later\n", hr);
@@ -1401,9 +1411,9 @@ NetShellCancelNotify(PHANDLE phNotify)
     }
 }
 
+static
 INT_PTR
-CALLBACK
-LANStatusDlg(
+HandleLanStatusMessage(
     HWND hwndDlg,
     UINT uMsg,
     WPARAM wParam,
@@ -1569,6 +1579,26 @@ LANStatusDlg(
     return FALSE;
 }
 
+INT_PTR
+CALLBACK
+LANStatusDlg(
+    HWND hwndDlg,
+    UINT uMsg,
+    WPARAM wParam,
+    LPARAM lParam)
+{
+    LANSTATUSUI_CONTEXT *pContext = (LANSTATUSUI_CONTEXT *)GetWindowLongPtrW(hwndDlg, DWLP_USER);
+    INT_PTR Result;
+
+    if (!pContext)
+        return HandleLanStatusMessage(hwndDlg, uMsg, wParam, lParam);
+
+    pContext->Busy++;
+    Result = HandleLanStatusMessage(hwndDlg, uMsg, wParam, lParam);
+    pContext->Busy--;
+    return Result;
+}
+
 NOTIFICATION_ITEM *
 CLanStatus::FindTrayConnection(const GUID *pGuid)
 {
@@ -1607,6 +1637,12 @@ CLanStatus::RemoveTrayConnection(NOTIFICATION_ITEM *pItem)
     pContext = reinterpret_cast<LANSTATUSUI_CONTEXT *>(GetWindowLongPtrW(pItem->hwndDlg, DWLP_USER));
     if (pContext && pContext->hwndDlg)
         return FALSE;
+    if (pContext && pContext->Busy)
+    {
+        if (m_hwndWatch)
+            SetTimer(m_hwndWatch, NETSHELL_REFRESH_TIMER, NETSHELL_REFRESH_DELAY, NULL);
+        return FALSE;
+    }
 
     ZeroMemory(&nid, sizeof(nid));
     nid.cbSize = sizeof(nid);
