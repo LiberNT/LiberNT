@@ -12,20 +12,30 @@
 
 #define TEST_ICON (-17)
 
-/* A handler for files whose names start with "held" answers only once g_Release is set */
+/* The lookup of a file's icon signals LookedUp. Outside the window's thread it answers only once Release is set */
+static struct TEST_FILE
+{
+    PCWSTR Name;
+    HANDLE LookedUp;
+    HANDLE Release;
+} g_Held = { L"held.lntico" }, g_Other = { L"other.lntico" }, g_Later = { L"later.lntico" };
+static TEST_FILE *const g_Files[] = { &g_Held, &g_Other, &g_Later };
 static CLSID g_HandlerClsid;
 static DWORD g_WindowThread;
-static HANDLE g_Held, g_Other, g_Release, g_Idle;
+static SRWLOCK g_HandlersLock = SRWLOCK_INIT;
+static HANDLE g_Idle;
 static LONG g_Lookups, g_WindowLookups, g_Handlers;
 static WCHAR g_IconFile[MAX_PATH];
 
 class CTestIconHandler final : public IPersistFile, public IExtractIconW
 {
 public:
-    CTestIconHandler() : m_Refs(1), m_Hold(FALSE)
+    CTestIconHandler() : m_Refs(1), m_File(NULL)
     {
-        if (InterlockedIncrement(&g_Handlers) == 1)
+        AcquireSRWLockExclusive(&g_HandlersLock);
+        if (++g_Handlers == 1)
             ResetEvent(g_Idle);
+        ReleaseSRWLockExclusive(&g_HandlersLock);
     }
 
     STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
@@ -53,8 +63,10 @@ public:
         if (!Refs)
         {
             delete this;
-            if (!InterlockedDecrement(&g_Handlers))
+            AcquireSRWLockExclusive(&g_HandlersLock);
+            if (!--g_Handlers)
                 SetEvent(g_Idle);
+            ReleaseSRWLockExclusive(&g_HandlersLock);
         }
         return Refs;
     }
@@ -70,8 +82,12 @@ public:
     }
     STDMETHODIMP Load(LPCOLESTR pszFileName, DWORD) override
     {
-        m_Hold = !StrCmpNIW(PathFindFileNameW(pszFileName), L"held", 4);
-        return S_OK;
+        for (UINT i = 0; i < _countof(g_Files); i++)
+        {
+            if (!lstrcmpiW(PathFindFileNameW(pszFileName), g_Files[i]->Name))
+                m_File = g_Files[i];
+        }
+        return m_File ? S_OK : E_INVALIDARG;
     }
     STDMETHODIMP Save(LPCOLESTR, BOOL) override
     {
@@ -89,22 +105,14 @@ public:
 
     STDMETHODIMP GetIconLocation(UINT, PWSTR pszIconFile, UINT cchMax, int *piIndex, UINT *pwFlags) override
     {
+        if (!m_File)
+            return E_UNEXPECTED;
         InterlockedIncrement(&g_Lookups);
         if (GetCurrentThreadId() == g_WindowThread)
-        {
             InterlockedIncrement(&g_WindowLookups);
-            SetEvent(g_Held);
-            SetEvent(g_Other);
-        }
-        else if (m_Hold)
-        {
-            SetEvent(g_Held);
-            WaitForSingleObject(g_Release, INFINITE);
-        }
-        else
-        {
-            SetEvent(g_Other);
-        }
+        SetEvent(m_File->LookedUp);
+        if (GetCurrentThreadId() != g_WindowThread && WaitForSingleObject(m_File->Release, INFINITE) != WAIT_OBJECT_0)
+            return E_UNEXPECTED;
         *piIndex = TEST_ICON;
         *pwFlags = GIL_PERINSTANCE;
         return StringCchCopyW(pszIconFile, cchMax, g_IconFile);
@@ -116,7 +124,7 @@ public:
 
 private:
     LONG m_Refs;
-    BOOL m_Hold;
+    TEST_FILE *m_File;
 };
 
 static class CTestIconHandlerFactory : public IClassFactory
@@ -268,12 +276,15 @@ RemoveTestFolder(TEST_FOLDER *Folder)
     RemoveDirectoryW(Folder->Path);
 }
 
-static void
+/* FALSE if the wait failed */
+static BOOL
 DispatchUntil(HANDLE Event)
 {
     MSG Message;
+    DWORD Wait;
 
-    while (MsgWaitForMultipleObjectsEx(1, &Event, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+    while ((Wait = MsgWaitForMultipleObjectsEx(1, &Event, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)) ==
+           WAIT_OBJECT_0 + 1)
     {
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
         {
@@ -281,6 +292,7 @@ DispatchUntil(HANDLE Event)
             DispatchMessageW(&Message);
         }
     }
+    return Wait == WAIT_OBJECT_0;
 }
 
 static INT
@@ -291,7 +303,8 @@ GetItemImage(HWND List)
     return SendMessageW(List, LVM_GETITEMW, 0, (LPARAM)&Item) ? Item.iImage : -2;
 }
 
-static void
+/* FALSE if the messages ended before the item had another image */
+static BOOL
 DispatchUntilOtherImage(HWND List, INT Image)
 {
     MSG Message;
@@ -300,35 +313,35 @@ DispatchUntilOtherImage(HWND List, INT Image)
     while ((Current = GetItemImage(List)) < 0 || Current == Image)
     {
         if (GetMessageW(&Message, NULL, 0, 0) <= 0)
-            break;
+            return FALSE;
         TranslateMessage(&Message);
         DispatchMessageW(&Message);
     }
+    return TRUE;
 }
 
 static void
 TestFolders(void)
 {
-    TEST_FOLDER Held, Other;
-    INT First = -1, Later = -1;
+    TEST_FOLDER Held, Other, Later;
+    INT First = -1, Image = -1;
 
-    if (OpenTestFolder(&Held, L"held.lntico"))
+    if (OpenTestFolder(&Held, g_Held.Name))
     {
-        DispatchUntil(g_Held);
-        ok(g_Lookups > 0, "Nobody asked for the icon\n");
+        ok(DispatchUntil(g_Held.LookedUp), "Waiting for the lookup failed: %lu\n", GetLastError());
         ok(!g_WindowLookups, "The window's thread looked up the icon itself\n");
         ok(Held.List != NULL, "The folder has no list\n");
         First = GetItemImage(Held.List);
 
         /* The icon is still being looked up. Another folder looks up its icons, this one refreshes and closes.
-           Windows 11 can show a new icon long after its lookup */
-        if (OpenTestFolder(&Other, L"other.lntico"))
+           Windows 11 can show a new icon long after its lookup, so only LiberNT is asked for the image */
+        if (OpenTestFolder(&Other, g_Other.Name))
         {
-            DispatchUntil(g_Other);
+            ok(DispatchUntil(g_Other.LookedUp), "Waiting for the other lookup failed: %lu\n", GetLastError());
             if (!g_WindowLookups && is_reactos())
             {
-                DispatchUntilOtherImage(Other.List, First);
-                Later = GetItemImage(Other.List);
+                ok(DispatchUntilOtherImage(Other.List, First), "The other folder kept the first image\n");
+                Image = GetItemImage(Other.List);
             }
         }
         else
@@ -339,45 +352,82 @@ TestFolders(void)
         CloseTestFolder(&Held);
         CloseTestFolder(&Other);
         RemoveTestFolder(&Other);
-        SetEvent(g_Release);
     }
     else
     {
         ok(FALSE, "Could not open the folder: %lu\n", GetLastError());
     }
+    ok(SetEvent(g_Held.Release), "SetEvent failed: %lu\n", GetLastError());
     CloseTestFolder(&Held);
     RemoveTestFolder(&Held);
 
     /* An icon that comes later replaces the first one */
-    ResetEvent(g_Held);
-    ResetEvent(g_Release);
-    if (OpenTestFolder(&Held, L"held2.lntico"))
+    if (OpenTestFolder(&Later, g_Later.Name))
     {
-        DispatchUntil(g_Held);
-        SetEvent(g_Release);
+        ok(DispatchUntil(g_Later.LookedUp), "Waiting for the later lookup failed: %lu\n", GetLastError());
+        ok(SetEvent(g_Later.Release), "SetEvent failed: %lu\n", GetLastError());
         if (!g_WindowLookups && is_reactos())
         {
-            DispatchUntilOtherImage(Held.List, First);
-            ok_int(GetItemImage(Held.List), Later);
+            ok(DispatchUntilOtherImage(Later.List, First), "The folder kept the first image\n");
+            ok_int(GetItemImage(Later.List), Image);
         }
-        CloseTestFolder(&Held);
+        CloseTestFolder(&Later);
     }
-    RemoveTestFolder(&Held);
+    else
+    {
+        ok(FALSE, "Could not open the later folder: %lu\n", GetLastError());
+        SetEvent(g_Later.Release);
+    }
+    RemoveTestFolder(&Later);
     ok(!g_WindowLookups, "The window's thread looked up %ld icons itself\n", g_WindowLookups);
+}
+
+static BOOL
+CreateTestEvents(void)
+{
+    BOOL Created;
+
+    g_Idle = CreateEventW(NULL, TRUE, TRUE, NULL);
+    Created = g_Idle != NULL;
+    for (UINT i = 0; i < _countof(g_Files); i++)
+    {
+        g_Files[i]->LookedUp = CreateEventW(NULL, TRUE, FALSE, NULL);
+        g_Files[i]->Release = CreateEventW(NULL, TRUE, g_Files[i] == &g_Other, NULL);
+        Created = Created && g_Files[i]->LookedUp && g_Files[i]->Release;
+    }
+    return Created;
+}
+
+static BOOL
+CloseTestEvents(void)
+{
+    BOOL Closed = CloseHandle(g_Idle);
+
+    for (UINT i = 0; i < _countof(g_Files); i++)
+    {
+        Closed = CloseHandle(g_Files[i]->LookedUp) && Closed;
+        Closed = CloseHandle(g_Files[i]->Release) && Closed;
+    }
+    return Closed;
 }
 
 START_TEST(FolderViewIconLoading)
 {
     WCHAR Clsid[64], ClsidKey[128], Module[MAX_PATH];
     HRESULT hrInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    BOOL Registered = FALSE;
+    LONG Error;
     static const WCHAR ClassKey[] = L"Software\\Classes\\lnticofile\\shellex\\IconHandler";
 
     ok(SUCCEEDED(hrInit), "CoInitializeEx failed with 0x%lx\n", hrInit);
     g_WindowThread = GetCurrentThreadId();
-    g_Held = CreateEventW(NULL, TRUE, FALSE, NULL);
-    g_Other = CreateEventW(NULL, TRUE, FALSE, NULL);
-    g_Release = CreateEventW(NULL, TRUE, FALSE, NULL);
-    g_Idle = CreateEventW(NULL, TRUE, TRUE, NULL);
+    if (!CreateTestEvents())
+    {
+        ok(FALSE, "CreateEventW failed: %lu\n", GetLastError());
+        if (SUCCEEDED(hrInit))
+            CoUninitialize();
+        return;
+    }
     GetSystemDirectoryW(g_IconFile, _countof(g_IconFile));
     StringCchCatW(g_IconFile, _countof(g_IconFile), L"\\shell32.dll");
     GetModuleFileNameW(NULL, Module, _countof(Module));
@@ -396,13 +446,19 @@ START_TEST(FolderViewIconLoading)
     {
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, NULL, NULL);
         TestFolders();
-        DispatchUntil(g_Idle);
+        ok(DispatchUntil(g_Idle), "Waiting for the handlers failed: %lu\n", GetLastError());
+        ok(!g_Handlers, "%ld handlers are left\n", g_Handlers);
+        Registered = TRUE;
     }
 
-    SHDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Classes\\.lntico");
-    SHDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Classes\\lnticofile");
+    Error = SHDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Classes\\.lntico");
+    ok(!Registered || !Error, "Deleting the extension failed: %ld\n", Error);
+    Error = SHDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Classes\\lnticofile");
+    ok(!Registered || !Error, "Deleting the file type failed: %ld\n", Error);
     StringCchPrintfW(ClsidKey, _countof(ClsidKey), L"Software\\Classes\\CLSID\\%s", Clsid);
-    SHDeleteKeyW(HKEY_CURRENT_USER, ClsidKey);
+    Error = SHDeleteKeyW(HKEY_CURRENT_USER, ClsidKey);
+    ok(!Registered || !Error, "Deleting the class failed: %ld\n", Error);
+    ok(CloseTestEvents(), "CloseHandle failed: %lu\n", GetLastError());
     if (SUCCEEDED(hrInit))
         CoUninitialize();
 }
