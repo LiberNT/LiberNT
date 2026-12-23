@@ -1959,6 +1959,7 @@ Ndis6WdiBuildConnectParameters(
     Ndis6WdiTlvAppend32(Tlvs, RoamReason);
     Ndis6WdiTlvAppend32(Tlvs, RoamTrigger);
     Ndis6WdiTlvAppend8(Tlvs, Wdi->BssTransitionSupported);
+    /* TODO: these four WiFiCx fields were checked only with Intel's BE200. Other cards may need other values; choose them from the card's WDI version and capabilities. */
     if (Wdi->Wdi == &Wdi->EngineWdi)
     {
         Ndis6WdiTlvAppend8(Tlvs, FALSE);
