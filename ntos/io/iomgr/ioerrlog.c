@@ -171,6 +171,20 @@ IopSendLogEntry(
     return Status;
 }
 
+static
+VOID
+IopFreeLogEntry(
+    _In_ PERROR_LOG_ENTRY Entry)
+{
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Entry->DriverObject != NULL);
+
+    if (Entry->DeviceObject != NULL) ObDereferenceObject(Entry->DeviceObject);
+    ObDereferenceObject(Entry->DriverObject);
+
+    ExFreePoolWithTag(Entry, TAG_ERROR_LOG);
+}
+
 VOID
 NTAPI
 IopLogWorker(
@@ -200,7 +214,7 @@ IopLogWorker(
 
         Status = IopSendLogEntry(Entry);
 
-        ExFreePoolWithTag(Entry, TAG_ERROR_LOG);
+        IopFreeLogEntry(Entry);
 
         if (NT_SUCCESS(Status)) continue;
 
@@ -327,14 +341,11 @@ IoFreeErrorLogEntry(
 
     Entry = (PERROR_LOG_ENTRY)ElEntry - 1;
 
-    if (Entry->DeviceObject != NULL) ObDereferenceObject(Entry->DeviceObject);
-    if (Entry->DriverObject != NULL) ObDereferenceObject(Entry->DriverObject);
-
     KeAcquireSpinLock(&IopLogListLock, &OldIrql);
     IopTotalLogSize -= Entry->Size;
     KeReleaseSpinLock(&IopLogListLock, OldIrql);
 
-    ExFreePoolWithTag(Entry, TAG_ERROR_LOG);
+    IopFreeLogEntry(Entry);
 }
 
 VOID
