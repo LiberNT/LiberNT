@@ -956,6 +956,16 @@ NTSTATUS SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered
     return SmbcConnectionStart(Session);
 }
 
+/* the servers that were lent an account, and its user */
+static char Lent[128];
+static const LUID Luid = { 5, 0 };
+VOID SmbcLogonLend(PCWSTR Server, const LUID *LogonId, const SMBC_CRED_RECORD *Account)
+{
+    size_t Used = strlen(Lent);
+
+    HOST_CHECK(LocksHeld == 0 && LogonId->LowPart == Luid.LowPart);
+    snprintf(Lent + Used, sizeof(Lent) - Used, "%c%u:%s ", (char)Server[0], (unsigned)wcslen(Server), Account->User);
+}
 
 BOOL SmbcLogonExpire(PSMBC_SESSION Session)
 {
@@ -970,7 +980,6 @@ BOOL SmbcLogonExpire(PSMBC_SESSION Session)
 
 static struct { SMB2_UPCALL_HEADER Header; WCHAR Text[400]; } Record;
 static PSMB2_UPCALL_HEADER const Upcall = &Record.Header;
-static const LUID Luid = { 5, 0 };
 
 static void Region(SMB2_REGION *Place, PULONG Used, const char *Text)
 {
@@ -1839,6 +1848,22 @@ static void TestDfs(void)
     DeadServer = NULL;
     Stop();
 
+    /* the servers of a link are asked with the account of the server that has it, each time the link is used */
+    Start();
+    IsDfs = TRUE;
+    HOST_CHECK(Open("server", "data", "f", &Handle) == SMBC_STATUS_SUCCESS);
+    Only()->HaveCred = TRUE;
+    strcpy(Only()->Cred.User, "nas");
+    StartReferral(16);
+    PutReferral(4, 0, 60, L"\\other\\share");
+    Lent[0] = 0;
+    HOST_CHECK(OpenDfs("dfs", "link\\f", NotCovered, Where) == Elsewhere);
+    HOST_CHECK_MSG(!strcmp(Lent, "o5:nas "), "lent to \"%s\"", Lent);
+    HOST_CHECK(OpenDfs("dfs", "link\\g", 0, Where) == Elsewhere);
+    HOST_CHECK_MSG(!strcmp(Lent, "o5:nas o5:nas "), "lent to \"%s\"", Lent);
+    HOST_CHECK(OpenDfs("dfs", "links", 0, Where) == SMBC_STATUS_SUCCESS && !strcmp(Lent, "o5:nas o5:nas "));
+    Stop();
+
     /* what does not hold together is no referral */
     for (i = 0; i < 6; i++)
     {
@@ -2080,12 +2105,18 @@ static void Leases(void)
 /* everything on its way to the server gets there and is answered */
 static void Settle(void)
 {
-    EnterCriticalSection(&Only()->Lock);
-    if (Server != NULL)
-        smb2_service_fd(Server, 0, 0);
-    LeaveCriticalSection(&Only()->Lock);
-    while (Server != NULL && Answer(Server))
-        ;
+    BOOL More = TRUE;
+
+    /* an answer can be the reason of another request */
+    while (More)
+    {
+        EnterCriticalSection(&Only()->Lock);
+        if (Server != NULL)
+            smb2_service_fd(Server, 0, 0);
+        LeaveCriticalSection(&Only()->Lock);
+        for (More = FALSE; Server != NULL && Answer(Server); More = TRUE)
+            ;
+    }
 }
 
 static void Break(const uint8_t *Key, uint32_t From, uint32_t To, BOOL Wait)
@@ -2412,6 +2443,32 @@ static void TestHeldBreak(void)
     Journal[0] = 0;
     Break(Key, 1, 0, FALSE);
     SAW("-close ");
+    Stop();
+
+    /* a server works on several requests at a time: it hears "go on" when it has closed all of them, not before */
+    Leases();
+    ReadAndClose("f");
+    memcpy(Key, Asked.LeaseKey, 16);
+    CloseHandleOf(Handle = Reader("f"));
+    HOST_CHECK(Only()->HeldCount == 1);
+    Silent[Close] = TRUE;
+    Journal[0] = 0;
+    Break(Key, 3, 0, TRUE);
+    SAW("-close ");
+    HOST_CHECK(Only()->HeldCount == 0);
+    Silent[Close] = FALSE;
+    Settle();
+    SAW("-close -answer ");
+    HOST_CHECK(Acknowledged.lease_state == 0 && memcmp(Acknowledged.lease_key, Key, 16) == 0);
+
+    /* a connection that ends takes the answer with it */
+    ReadAndClose("f");
+    Silent[Close] = TRUE;
+    Journal[0] = 0;
+    Break(Key, 3, 0, TRUE);
+    DropAll("the cable is out");
+    Silent[Close] = FALSE;
+    HOST_CHECK(strstr(Journal, "answer") == NULL);
     Stop();
 }
 

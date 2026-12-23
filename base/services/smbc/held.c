@@ -162,9 +162,30 @@ SmbcDurableGranted(const struct smb2_create_reply *Reply)
     return SmbcReplyContext(Reply, "DH2Q", 8) != NULL || SmbcReplyContext(Reply, "DHnQ", 8) != NULL;
 }
 
+/* The answer to a lease break. A server may work on it before it has worked on a CLOSE that was sent earlier, and then
+ * the file is still open for whoever waits for it: the answer is sent when the last CLOSE was answered. */
+typedef struct _SMBC_YIELD {
+    ULONG Closes;
+    BOOL Send;
+    UINT32 TreeId;
+    struct smb2_lease_break_acknowledgement Answer;
+} SMBC_YIELD, *PSMBC_YIELD;
+
+static VOID
+SmbcYieldClosed(PSMBC_SESSION Session, PSMBC_YIELD Yield)
+{
+    assert(Yield->Closes != 0);
+    if (--Yield->Closes != 0)
+        return;
+    if (Yield->Send && Session->Connected)
+        SmbcLeaseAnswer(Session, Yield->TreeId, &Yield->Answer);
+    free(Yield);
+}
+
 VOID
 SmbcHeldRelease(PSMBC_HELD Held)
 {
+    assert(Held->Yield == NULL);
     SmbcDataDrop(&Held->Data);
     free(Held->Path);
     free(Held->Share);
@@ -176,9 +197,13 @@ static VOID
 SmbcHeldAnswered(struct smb2_context *Ctx, int Status, void *Data, void *Context)
 {
     PSMBC_HELD Held = Context;
+    PSMBC_YIELD Yield = Held->Yield;
 
     UNREFERENCED_PARAMETER(Ctx);
     UNREFERENCED_PARAMETER(Data);
+    Held->Yield = NULL;
+    if (Yield != NULL)
+        SmbcYieldClosed(Held->Session, Yield);
     if (Status == (int)SMB2_STATUS_SHUTDOWN && Held->Durable)
         SmbcLostPush(Held->Session, Held);
     else
@@ -227,6 +252,11 @@ SmbcHeldClose(PSMBC_SESSION Session, PSMBC_HELD Held)
             smb2_queue_pdu(Session->Ctx, Pdu);
             return;
         }
+    }
+    if (Held->Yield != NULL)
+    {
+        SmbcYieldClosed(Session, Held->Yield);
+        Held->Yield = NULL;
     }
     SmbcHeldRelease(Held);
 }
@@ -406,6 +436,7 @@ SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_leas
     struct smb2_lease_break_acknowledgement Answer;
     PSMBC_HELD Held, Next;
     PSMBC_LEASING Leasing;
+    PSMBC_YIELD Yield;
     PSMBC_OPEN Alone;
     UINT32 TreeId = 0;
     BOOL Wait, Reads;
@@ -420,6 +451,10 @@ SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_leas
     /* the other one reads: what is known here stays true, and what is open may stay open */
     Reads = (New & (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING)) ==
             (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING);
+    /* the reference of this function keeps it until all is known; without memory the answer is just sent */
+    Yield = Reads ? NULL : calloc(1, sizeof(*Yield));
+    if (Yield != NULL)
+        Yield->Closes = 1;
     for (Held = Session->Held; Held != NULL; Held = Next)
     {
         Next = Held->Next;
@@ -428,7 +463,14 @@ SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_leas
             TreeId = Held->TreeId;
             Held->Alone = FALSE;
             if (!Reads)
+            {
+                if (Yield != NULL)
+                {
+                    Held->Yield = Yield;
+                    Yield->Closes++;
+                }
                 SmbcHeldClose(Session, Held);
+            }
         }
     }
     for (Leasing = Session->Leasings; Leasing != NULL; Leasing = Leasing->Next)
@@ -447,6 +489,13 @@ SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_leas
             Wait = FALSE;
         SmbcOpenRelease(Alone);
     }
-    if (Wait)
+    if (Yield != NULL)
+    {
+        Yield->TreeId = TreeId;
+        Yield->Answer = Answer;
+        Yield->Send = Wait;
+        SmbcYieldClosed(Session, Yield);
+    }
+    else if (Wait)
         SmbcLeaseAnswer(Session, TreeId, &Answer);
 }

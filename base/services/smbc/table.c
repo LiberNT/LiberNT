@@ -91,6 +91,7 @@ SmbcSessionRelease(PSMBC_SESSION Session)
     free(Session->Trees);
     SecureZeroMemory(&Session->Cred, sizeof(Session->Cred));
     SecureZeroMemory(&Session->Refused, sizeof(Session->Refused));
+    SecureZeroMemory(&Session->Lent, sizeof(Session->Lent));
     free(Session);
 }
 

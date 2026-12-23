@@ -226,18 +226,24 @@ SmbcReferralAsk(PSMBC_SESSION Session, PCWSTR Path, DWORD TimeoutMs, PUCHAR *Rep
 }
 
 static BOOL
-SmbcReferralAnswers(PCWSTR Target, const LUID *LogonId, DWORD TimeoutMs)
+SmbcReferralServer(PCWSTR Target, PWSTR Server)
 {
-    WCHAR Server[SMBC_MAX_NAME + 1];
     PCWSTR End = wcschr(Target + 1, '\\');
     SIZE_T Chars = End != NULL ? (SIZE_T)(End - Target) - 1 : wcslen(Target + 1);
-    PSMBC_SESSION Session;
-    NTSTATUS Status;
 
     if (Chars > SMBC_MAX_NAME)
         return FALSE;
     memcpy(Server, Target + 1, Chars * sizeof(WCHAR));
     Server[Chars] = 0;
+    return TRUE;
+}
+
+static BOOL
+SmbcReferralAnswers(PCWSTR Server, const LUID *LogonId, DWORD TimeoutMs)
+{
+    PSMBC_SESSION Session;
+    NTSTATUS Status;
+
     Session = SmbcSessionAcquire(Server, LogonId);
     if (Session == NULL)
         return FALSE;
@@ -250,11 +256,12 @@ SmbcReferralAnswers(PCWSTR Target, const LUID *LogonId, DWORD TimeoutMs)
 
 /* Path on the first of the servers that answers, as the data of a link that stops an open; no lock is held */
 NTSTATUS
-SmbcReferralLink(const UCHAR *Reply, ULONG ReplyLength, PCWSTR Path, const LUID *LogonId, DWORD TimeoutMs,
-                 PUCHAR Buffer, ULONG Capacity, PULONG Length)
+SmbcReferralLink(const UCHAR *Reply, ULONG ReplyLength, PCWSTR Path, const LUID *LogonId,
+                 const SMBC_CRED_RECORD *Account, DWORD TimeoutMs, PUCHAR Buffer, ULONG Capacity, PULONG Length)
 {
     static const WCHAR Prefix[] = L"\\??\\UNC";
     ULONG Covers = SmbcReferralCovers(Reply, ReplyLength, Path), Count, Seconds, Chars, i;
+    WCHAR Server[SMBC_MAX_NAME + 1];
     PCWSTR Target = NULL, Other;
     PSMBC_LINK_DATA Link;
     PWCHAR Name;
@@ -269,7 +276,11 @@ SmbcReferralLink(const UCHAR *Reply, ULONG ReplyLength, PCWSTR Path, const LUID 
             continue;
         if (Target == NULL)
             Target = Other;
-        if (Count == 1 || SmbcReferralAnswers(Other, LogonId, TimeoutMs / Count))
+        if (!SmbcReferralServer(Other, Server))
+            continue;
+        if (Account != NULL)
+            SmbcLogonLend(Server, LogonId, Account);
+        if (Count == 1 || SmbcReferralAnswers(Server, LogonId, TimeoutMs / Count))
         {
             Target = Other;
             break;
