@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_DriveGone(void);
 extern void func_AddressCommand(void);
 extern void func_AutostartUser(void);
 extern void func_BreadcrumbWait(void);
@@ -77,6 +78,7 @@ extern void func_WindowTexts(void);
 
 const struct test winetest_testlist[] =
 {
+    { "DriveGone", func_DriveGone },
     { "AddressCommand", func_AddressCommand },
     { "BreadcrumbWait", func_BreadcrumbWait },
     { "CommandLineWait", func_CommandLineWait },

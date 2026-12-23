@@ -101,6 +101,7 @@ list(APPEND SOURCE
     #ShellExecCmdLine.cpp # Broke on Windows
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
+    DriveReach.cpp
     FolderCallsSlow.cpp
     ShellExecuteSlow.cpp
     TimeDateApplet.c

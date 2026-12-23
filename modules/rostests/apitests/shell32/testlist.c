@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func_DriveReach(void);
 extern void func_WindowPropertyStore(void);
 extern void func_AddCommas(void);
 extern void func_AssocCreateElement(void);
@@ -188,6 +189,7 @@ extern void func_RunFileDlgHistorySpaces(void);
 
 const struct test winetest_testlist[] =
 {
+    { "DriveReach", func_DriveReach },
     { "LargeFileSize", func_LargeFileSize },
     { "ProgressDialog", func_ProgressDialog },
     { "DeleteLongPath", func_DeleteLongPath },
