@@ -113,6 +113,9 @@ Nothing else in an imported file differs from the revision above.
   logs the user on as its guest says so in the session flags. `smb2_is_guest()` returns
   it. When signing is required the logon ends with the NT status
   `STATUS_SMB_GUEST_LOGON_BLOCKED` instead of a missing signature.
+- `lib/pdu.c`, `lib/libsmb2.c`, `include/libsmb2-private.h`: with SMB 3.1.1 the request for a
+  share is not signed in the session of a guest or of nobody, which have no key (MS-SMB2
+  3.2.4.2.4). Samba refused the signature with "access denied".
 
 - `lib/smb2-cmd-query-info.c`, `include/libsmb2-private.h`, `include/smb2/libsmb2-raw.h`:
   `smb2_cmd_query_info_raw_async()` returns the bytes the server sent. The redirector's
