@@ -68,10 +68,9 @@ SmbcConsoleServers(VOID)
 /* a connection of its own to the server, with the account that the session has: the library lists the shares with
  * several commands and waits for each of them itself */
 static struct smb2_context *
-SmbcSharesConnect(PCWSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, NTSTATUS *Status)
+SmbcSharesConnect(PCSTR Host, const SMBC_CRED_RECORD *Account, BOOL Sign, NTSTATUS *Status)
 {
     struct smb2_context *Ctx = smb2_init_context();
-    char Host[SMBC_MAX_NAME * 3 + 1];
     SMBC_CB Cb;
     int Result;
 
@@ -79,7 +78,6 @@ SmbcSharesConnect(PCWSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, NTS
     if (Ctx == NULL)
         return NULL;
     RtlZeroMemory(&Cb, sizeof(Cb));
-    WideCharToMultiByte(CP_UTF8, 0, Target, -1, Host, sizeof(Host), NULL, NULL);
     smb2_set_sign(Ctx, Sign);
     smb2_set_timeout(Ctx, SMBC_SHARES_CONNECT_MS / 1000);
     smb2_set_user(Ctx, Account->User);
@@ -100,7 +98,7 @@ SmbcSharesConnect(PCWSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, NTS
 static NTSTATUS
 SmbcSharesList(const LUID *LogonId, PCWSTR Server, struct smb2_context **Ctx, struct smb2_share_enum_reply **Reply)
 {
-    WCHAR Target[SMBC_MAX_NAME + 1];
+    char Host[SMBC_MAX_NAME * 3 + 1];
     SMBC_CRED_RECORD Account;
     PSMBC_SESSION Session;
     NTSTATUS Status;
@@ -119,9 +117,10 @@ SmbcSharesList(const LUID *LogonId, PCWSTR Server, struct smb2_context **Ctx, st
     SmbcSessionRelease(Session);
     if (Status == SMBC_STATUS_SUCCESS)
     {
-        if (!SmbcServersAddress(Server, Target, ARRAYSIZE(Target)))
-            lstrcpynW(Target, Server, ARRAYSIZE(Target));
-        *Ctx = SmbcSharesConnect(Target, &Account, Sign, &Status);
+        if (SmbcServersHost(Server, Host, sizeof(Host)))
+            *Ctx = SmbcSharesConnect(Host, &Account, Sign, &Status);
+        else
+            Status = SMBC_STATUS_INVALID_PARAMETER;
     }
     SecureZeroMemory(&Account, sizeof(Account));
     if (*Ctx == NULL)

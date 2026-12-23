@@ -17,7 +17,10 @@
 #define LIMIT           30000
 #define MARKERS         100
 
-static WCHAR Watched[MAX_PATH], Heard[2048], Awaited[MAX_PATH];
+/* the same share by another name of its server, which to the server is another client */
+#define UNC_OTHER_ENV L"APITEST_UNC_OTHER"
+
+static WCHAR Watched[MAX_PATH], Changed[MAX_PATH], Heard[2048], Awaited[MAX_PATH];
 static BOOL Arrived;
 static UINT DesktopRenames;
 
@@ -36,7 +39,10 @@ Add(_In_ PCWSTR Event, _In_opt_ PCIDLIST_ABSOLUTE First, _In_opt_ PCIDLIST_ABSOL
 {
     WCHAR Path1[MAX_PATH], Path2[MAX_PATH], Text[2 * MAX_PATH];
 
-    StringCchPrintfW(Text, _countof(Text), Second ? L"%s %s > %s;" : L"%s %s;", Event, NameOf(First, Path1), Second ? NameOf(Second, Path2) : L"");
+    if (Second)
+        StringCchPrintfW(Text, _countof(Text), L"%s %s > %s;", Event, NameOf(First, Path1), NameOf(Second, Path2));
+    else
+        StringCchPrintfW(Text, _countof(Text), L"%s %s;", Event, NameOf(First, Path1));
     StringCchCatW(Heard, _countof(Heard), Text);
 }
 
@@ -77,7 +83,7 @@ WindowProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 static PCWSTR
 In(_In_ PCWSTR Name, _Out_writes_(MAX_PATH) PWSTR Path)
 {
-    StringCchPrintfW(Path, MAX_PATH, L"%s\\%s", Watched, Name);
+    StringCchPrintfW(Path, MAX_PATH, L"%s\\%s", Changed, Name);
     return Path;
 }
 
@@ -123,18 +129,24 @@ Clean(VOID)
         DeleteFileW(In(Names[i], Path));
         RemoveDirectoryW(Path);
     }
-    for (i = 0; i < MARKERS + 2; i++)
+    for (i = 0; i < MARKERS + 4; i++)
     {
         StringCchPrintfW(Name, _countof(Name), L"marker%lu.txt", i);
         DeleteFileW(In(Name, Path));
     }
-    RemoveDirectoryW(Watched);
+    RemoveDirectoryW(Changed);
 }
 
 static VOID
 Rename(_In_ PCWSTR Old, _In_ PCWSTR New, _In_ UINT Marker, _In_ PCWSTR Expected, _In_ PCWSTR Expected2)
 {
     WCHAR Path1[MAX_PATH], Path2[MAX_PATH];
+    ULONG i;
+
+    /* looking for files that are not there makes a client remember which ones are */
+    StringCchPrintfW(Path1, _countof(Path1), L"%s\\missing.txt", Watched);
+    for (i = 0; i < 3; i++)
+        ok(GetFileAttributesW(Path1) == INVALID_FILE_ATTRIBUTES, "%ls is there\n", Path1);
 
     Heard[0] = UNICODE_NULL;
     ok(MoveFileW(In(Old, Path1), In(New, Path2)), "%ls: error %lu\n", Old, GetLastError());
@@ -166,6 +178,7 @@ START_TEST(UncChangeNotify)
     }
 
     StringCchPrintfW(Watched, _countof(Watched), L"%s\\%snotify", Root, UNC_SCRATCH_PREFIX);
+    StringCchCopyW(Changed, _countof(Changed), Watched);
     Clean();
     ok(CreateDirectoryW(Watched, NULL), "error %lu\n", GetLastError());
     MakeFile(L"old.txt");
@@ -201,6 +214,18 @@ START_TEST(UncChangeNotify)
         /* Windows 11 announces a folder both ways */
         Rename(L"old folder", L"new folder", MARKERS + 1, L"rename folder old folder > new folder;",
                L"rename folder old folder > new folder;rename old folder > new folder;");
+        if (GetEnvironmentVariableW(UNC_OTHER_ENV, Path, _countof(Path)))
+        {
+            StringCchPrintfW(Changed, _countof(Changed), L"%s\\%snotify", Path, UNC_SCRATCH_PREFIX);
+            Rename(L"new.txt", L"old.txt", MARKERS + 2, L"rename new.txt > old.txt;", L"");
+            Rename(L"new folder", L"old folder", MARKERS + 3, L"rename folder new folder > old folder;",
+                   L"rename folder new folder > old folder;rename new folder > old folder;");
+            StringCchCopyW(Changed, _countof(Changed), Watched);
+        }
+        else
+        {
+            skip("APITEST_UNC_OTHER does not name the share a second time\n");
+        }
         ok(DesktopRenames == 0, "%u renames on the desktop\n", DesktopRenames);
     }
 

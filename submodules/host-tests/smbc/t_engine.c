@@ -2752,6 +2752,32 @@ static void TestNames(void)
     Stop();
 }
 
+/* another PC makes a file; the program that is told of it by its watch looks for the file at once */
+static void TestNamesWatched(void)
+{
+    static const char *const Later[] = { "dir", "dir\\theirs.txt", NULL };
+    static const int Told[] = { SMBC_STATUS_SUCCESS, SMBC_STATUS_NOTIFY_ENUM_DIR };
+    ULONG i, Returned;
+
+    for (i = 0; i < ARRAYSIZE(Told); i++)
+    {
+        Names(1);
+        HOST_CHECK(Open("server", "data", "dir", &First) == SMBC_STATUS_SUCCESS);
+        HOST_CHECK(Look("dir\\theirs.txt") == GONE && Look("dir\\theirs.txt") == GONE && Sent[Directory] != 0);
+        Files = Later;
+        Silent[Notify] = TRUE;
+        Meanwhile = CancelFirst;
+        HOST_CHECK(Watch(First, 11, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED);
+        Silent[Notify] = FALSE;
+        Sent[Create] = 0;
+        HOST_CHECK(Look("dir\\theirs.txt") == GONE && Sent[Create] == 0);
+        Answers[Notify] = Told[i];
+        HOST_CHECK(Watch(First, 10, &Returned) == Told[i]);
+        HOST_CHECK_MSG(Look("dir\\theirs.txt") == SMBC_STATUS_SUCCESS && Sent[Create] == 1, "answer %u", i);
+        Stop();
+    }
+}
+
 static VOID MakeFile(VOID)
 {
     ULONGLONG Handle;
@@ -4430,6 +4456,7 @@ int main(void)
     TestLocks();
     TestLockedWrites();
     TestNames();
+    TestNamesWatched();
     TestNamesWrong();
     TestDrive();
     TestIdle();

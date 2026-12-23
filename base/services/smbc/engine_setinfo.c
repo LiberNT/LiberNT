@@ -295,6 +295,9 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     Status = SmbcConnectionCommand(Open->Session,
                                    smb2_cmd_change_notify_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
                                    &Cb, INFINITE, TRUE);
+    /* who is told of a change looks at it next */
+    if (Status == SMBC_STATUS_SUCCESS || Status == SMBC_STATUS_NOTIFY_ENUM_DIR)
+        SmbcNamesForget(Open->Session);
     SmbcOpenLeave(Open);
     if (Status == SMBC_STATUS_SUCCESS)
         *Returned = Cb.CopyBufferLength;
