@@ -489,18 +489,29 @@ SettingsWindow::StoreProfile()
 
     if (!profile || m_Loading)
         return;
+
+    const auto update = [profile](auto &field, const auto &value)
+    {
+        if (field != value)
+        {
+            field = value;
+            profile->AutoDiscovered = false;
+        }
+    };
+
     oldName = profile->Name;
-    profile->Name = ControlText(GetDlgItem(m_Page, IdName));
-    profile->CommandLine = ControlText(GetDlgItem(m_Page, IdCommand));
-    profile->StartingDirectory = ControlText(GetDlgItem(m_Page, IdDirectory));
-    profile->TabTitle = ControlText(GetDlgItem(m_Page, IdTabTitle));
-    profile->FontFace = ControlText(GetDlgItem(m_Page, IdFont));
-    profile->FontSize = ControlNumber(GetDlgItem(m_Page, IdFontSize), profile->FontSize, 6, 72);
+    update(profile->Name, ControlText(GetDlgItem(m_Page, IdName)));
+    update(profile->CommandLine, ControlText(GetDlgItem(m_Page, IdCommand)));
+    update(profile->StartingDirectory, ControlText(GetDlgItem(m_Page, IdDirectory)));
+    update(profile->TabTitle, ControlText(GetDlgItem(m_Page, IdTabTitle)));
+    update(profile->FontFace, ControlText(GetDlgItem(m_Page, IdFont)));
+    update(profile->FontSize, ControlNumber(GetDlgItem(m_Page, IdFontSize), profile->FontSize, 6, 72));
     cursor = (int)SendDlgItemMessageW(m_Page, IdCursor, CB_GETCURSEL, 0, 0);
-    profile->Cursor = cursor == 1 ? Vt::CursorShape::Block : cursor == 2 ? Vt::CursorShape::Underline : Vt::CursorShape::Bar;
-    profile->ScrollbackLines = ControlNumber(GetDlgItem(m_Page, IdHistory), profile->ScrollbackLines, 0, 1000000);
-    profile->Padding = ControlNumber(GetDlgItem(m_Page, IdPadding), profile->Padding, 0, 64);
-    profile->OnExit = (CloseOnExit)SendDlgItemMessageW(m_Page, IdOnExit, CB_GETCURSEL, 0, 0);
+    update(profile->Cursor, cursor == 1 ? Vt::CursorShape::Block :
+                            cursor == 2 ? Vt::CursorShape::Underline : Vt::CursorShape::Bar);
+    update(profile->ScrollbackLines, ControlNumber(GetDlgItem(m_Page, IdHistory), profile->ScrollbackLines, 0, 1000000));
+    update(profile->Padding, ControlNumber(GetDlgItem(m_Page, IdPadding), profile->Padding, 0, 64));
+    update(profile->OnExit, (CloseOnExit)SendDlgItemMessageW(m_Page, IdOnExit, CB_GETCURSEL, 0, 0));
     if (oldName != profile->Name)
     {
         if (!_wcsicmp(m_Edit.DefaultProfile.c_str(), oldName.c_str()))
@@ -1104,8 +1115,11 @@ SettingsWindow::OnClick(POINT pt)
 
         if (!PtInRect(&m_Tiles[i], pt))
             continue;
-        if (profile)
+        if (profile && profile->ColorScheme != m_Edit.Schemes[i].Name)
+        {
             profile->ColorScheme = m_Edit.Schemes[i].Name;
+            profile->AutoDiscovered = false;
+        }
         m_Scheme = (int)i;
         LoadScheme();
         InvalidateRect(m_Page, NULL, FALSE);
@@ -1198,6 +1212,7 @@ SettingsWindow::OnCommand(int id, int code)
                 StoreProfile();
                 copy.Name = LoadStr(IDS_PROFILE_NEW);
                 copy.Hidden = false;
+                copy.AutoDiscovered = false;
                 m_Edit.Profiles.push_back(copy);
                 m_Profile = (int)m_Edit.Profiles.size() - 1;
                 FillProfileCombo();
@@ -1247,8 +1262,11 @@ SettingsWindow::OnCommand(int id, int code)
                 copy.Name = LoadStr(IDS_SCHEME_NEW);
                 m_Edit.Schemes.push_back(copy);
                 m_Scheme = (int)m_Edit.Schemes.size() - 1;
-                if (CurrentProfile())
-                    CurrentProfile()->ColorScheme = copy.Name;
+                if (Profile *profile = CurrentProfile())
+                {
+                    profile->ColorScheme = copy.Name;
+                    profile->AutoDiscovered = false;
+                }
                 LayoutSection(m_Section, true);
                 LoadScheme();
                 InvalidateRect(m_Page, NULL, FALSE);

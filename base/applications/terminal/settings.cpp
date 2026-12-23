@@ -201,6 +201,24 @@ bool FileExistsInSystem(const wchar_t *name)
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
+std::wstring FindInstalledPowerShell()
+{
+    PWSTR directory = NULL;
+    HRESULT result = SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, NULL, &directory);
+    std::wstring executable;
+
+    if (SUCCEEDED(result) && directory)
+        executable = std::wstring(directory) + L"\\PowerShell\\7\\pwsh.exe";
+    CoTaskMemFree(directory);
+    if (executable.empty())
+        return std::wstring();
+
+    DWORD attributes = GetFileAttributesW(executable.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return std::wstring();
+    return executable;
+}
+
 const wchar_t *CursorName(Vt::CursorShape shape)
 {
     switch (shape)
@@ -476,11 +494,10 @@ static void CreateParentDirectories(const std::wstring &path)
     }
 }
 
-Settings
-Load(std::wstring *error)
+static Settings
+LoadSettingsFile(const std::wstring &path, const Settings &defaults, std::wstring *error)
 {
-    Settings defaults = Defaults(), settings;
-    std::wstring path = FilePath();
+    Settings settings;
     std::string text;
     Json::Value root;
     int line = 0;
@@ -489,7 +506,7 @@ Load(std::wstring *error)
         error->clear();
     if (!ReadFileText(path, text))
     {
-        Save(defaults, NULL);
+        SaveToPath(path, defaults, NULL);
         return defaults;
     }
     if (!Json::Parse(text, root, &line) || !root.IsObject())
@@ -594,15 +611,42 @@ Load(std::wstring *error)
     return settings;
 }
 
+void
+MergePowerShellProfile(Settings &settings, const Profile &base, const std::wstring &executable)
+{
+    if (executable.empty() || executable.find(L'%') != std::wstring::npos || settings.FindProfile(L"PowerShell"))
+        return;
+
+    Profile powershell = base;
+    powershell.Name = L"PowerShell";
+    powershell.CommandLine = L"\"" + executable + L"\"";
+    powershell.AutoDiscovered = true;
+    settings.Profiles.push_back(powershell);
+}
+
+Settings
+LoadFromPath(const std::wstring &path, const std::wstring &powerShellExecutable, std::wstring *error)
+{
+    const Settings defaults = Defaults();
+    Settings settings = LoadSettingsFile(path, defaults, error);
+    MergePowerShellProfile(settings, defaults.Profiles.front(), powerShellExecutable);
+    return settings;
+}
+
+Settings
+Load(std::wstring *error)
+{
+    return LoadFromPath(FilePath(), FindInstalledPowerShell(), error);
+}
+
 bool
-Save(const Settings &settings, std::wstring *error)
+SaveToPath(const std::wstring &path, const Settings &settings, std::wstring *error)
 {
     Json::Value root = Json::Value::MakeObject();
     Json::Value profiles = Json::Value::MakeArray();
     Json::Value schemes = Json::Value::MakeArray();
     Json::Value actions = Json::Value::MakeArray();
-    std::wstring path = FilePath(), temporary;
-    std::string text;
+    std::wstring temporary;
     HANDLE file;
     DWORD written = 0;
     BOOL ok;
@@ -617,7 +661,10 @@ Save(const Settings &settings, std::wstring *error)
     root.Set(U"wordDelimiters", Str(settings.WordDelimiters));
 
     for (const Profile &profile : settings.Profiles)
-        profiles.Append(WriteProfile(profile));
+    {
+        if (!profile.AutoDiscovered)
+            profiles.Append(WriteProfile(profile));
+    }
     root.Set(U"profiles", profiles);
 
     for (const ColorScheme &scheme : settings.Schemes)
@@ -647,7 +694,7 @@ Save(const Settings &settings, std::wstring *error)
     }
     root.Set(U"actions", actions);
 
-    text = Json::Write(root);
+    std::string text = Json::Write(root);
     CreateParentDirectories(path);
     temporary = path + L".tmp";
     file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -667,6 +714,12 @@ Save(const Settings &settings, std::wstring *error)
         return false;
     }
     return true;
+}
+
+bool
+Save(const Settings &settings, std::wstring *error)
+{
+    return SaveToPath(FilePath(), settings, error);
 }
 
 std::wstring
