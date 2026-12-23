@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     List of the aclui API tests
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#define STANDALONE
+#include <apitest.h>
+
+extern void func_SelectNames(void);
+
+const struct test winetest_testlist[] =
+{
+    { "SelectNames", func_SelectNames },
+    { 0, 0 }
+};
