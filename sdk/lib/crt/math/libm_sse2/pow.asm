@@ -808,7 +808,7 @@ Lpow_sse2:
     mov         r10, QWORD PTR __exp_mask
     and         r10, r8
     cmp         r10, QWORD PTR __ay_max_bound
-    jg          Lpow_sse2_ay_is_very_large
+    jge         Lpow_sse2_ay_is_very_large
 
     mov         r10, QWORD PTR __exp_mask
     and         r10, r8
@@ -1175,7 +1175,7 @@ Lpow_sse2_x_is_neg:
     mov         r10, QWORD PTR __exp_mask
     and         r10, r8
     cmp         r10, QWORD PTR __ay_max_bound
-    jg          Lpow_sse2_ay_is_very_large
+    jge         Lpow_sse2_ay_is_very_large
 
     ; determine if y is an integer
     mov         r10, QWORD PTR __exp_mant_mask
@@ -1630,7 +1630,7 @@ Lpow_fma3:
     mov          r10, QWORD PTR __exp_mask
     and          r10, r8
     cmp          r10, QWORD PTR __ay_max_bound
-    jg           Lpow_fma3_ay_is_very_large
+    jge          Lpow_fma3_ay_is_very_large
 
     mov          r10, QWORD PTR __exp_mask
     and          r10, r8
@@ -2002,7 +2002,7 @@ Lpow_fma3_x_is_neg:
     mov          r10, QWORD PTR __exp_mask
     and          r10, r8
     cmp          r10, QWORD PTR __ay_max_bound
-    jg           Lpow_fma3_ay_is_very_large
+    jge          Lpow_fma3_ay_is_very_large
 
     ; determine if y is an integer
     mov          r10, QWORD PTR __exp_mant_mask
