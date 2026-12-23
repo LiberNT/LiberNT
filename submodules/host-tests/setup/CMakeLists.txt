@@ -7,6 +7,7 @@ host_c_test(NAME setup.windows_license SOURCE t_windows_license.c COMPONENT oobe
 host_c_test(NAME setup.efi_drivers SOURCE t_efi_drivers.c COMPONENT setuplib_static)
 host_c_test(NAME setup.component_list SOURCE t_component_list.c COMPONENT oobe INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include)
 host_c_test(NAME setup.dotnet_choice SOURCE t_dotnet_choice.c COMPONENT oobe INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include)
+host_c_test(NAME setup.publisher_terms SOURCE t_publisher_terms.c COMPONENT oobe INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include)
 host_c_test(NAME setup.live_boot_ok SOURCE t_live_boot_ok.c COMPONENT winlogon)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/live_setup_head.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/syssetup/install.c
     BLOCKS "#include \"precomp.h\"" "#include \"precomp.h\"")

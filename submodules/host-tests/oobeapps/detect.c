@@ -151,6 +151,43 @@ CheckPackageSpace(void)
     }
 }
 
+/* Microsoft's packages install silently, so Setup shows their terms from the folder next to the list. */
+static void
+CheckTerms(const char *ListPath)
+{
+    const char *Slash = strrchr(ListPath, '/');
+    int Index, Section = -1, Packages = 0;
+
+    for (Index = 0; Index < LineCount; Index++)
+    {
+        const char *Terms;
+        char Path[4096], Start[6] = "";
+        FILE *File;
+
+        if (Lines[Index][0] == '[')
+            Section = Index;
+        if (Section < 0 || strcmp(Lines[Index], "Signer = \"Microsoft Corporation\"") != 0)
+            continue;
+        Packages++;
+        Terms = SectionValue(Section, "Terms");
+        snprintf(Path, sizeof(Path), "%.*sterms/1033/%.*s", Slash ? (int)(Slash - ListPath) + 1 : 0, ListPath,
+                 Terms ? (int)strcspn(Terms, "\"") : 0, Terms ? Terms : "");
+        File = Terms ? fopen(Path, "rb") : NULL;
+        if (!File || fread(Start, 1, 5, File) != 5 || strcmp(Start, "{\\rtf") != 0)
+        {
+            printf("%s has no license terms to show\n", Lines[Section]);
+            Failures++;
+        }
+        if (File)
+            fclose(File);
+    }
+    if (!Packages)
+    {
+        printf("no Microsoft package was found\n");
+        Failures++;
+    }
+}
+
 /* The WebView2 Runtime license forbids giving a third party a download of it and offering it on its own. */
 static void
 CheckNoWebView2(void)
@@ -258,6 +295,7 @@ main(int argc, char **argv)
     CheckPackageSpace();
     CheckDotNetChoice();
     CheckNoWebView2();
+    CheckTerms(argv[1]);
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

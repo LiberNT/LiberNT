@@ -64,6 +64,7 @@ add_delay_importlibs(oobe shell32 uxtheme)
 add_importlibs(oobe advapi32 gdi32 user32 comctl32 dwmapi setupapi ole32 oleaut32 msi wintrust crypt32 bcrypt netapi32 samlib userenv syssetup msvcrt kernel32 ntdll)
 add_cd_file(TARGET oobe DESTINATION reactos/system32/oobe FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/oobeapps.inf" DESTINATION reactos/system32/oobe FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/terms/1033/vcredist.rtf" DESTINATION reactos/system32/oobe/terms/1033 FOR all)
 
 list(APPEND UPDATE_SOURCE
     frame.c

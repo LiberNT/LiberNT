@@ -303,6 +303,8 @@ BEGIN
     IDS_LICENSE_CONFIRM "لدي ترخيص Windows وأوافق على هذه الشروط"
     IDS_LICENSE_ACCEPT "موافق"
     IDS_LICENSE_DECLINE "غير موافق"
+    IDS_TERMS_INTRO "اقرأ شروط ترخيص الناشر ووافق عليها لتثبيت: %s"
+    IDS_TERMS_CONFIRM "أوافق على هذه الشروط"
     IDS_OOBE_APP_SUBSTITUTED "لم يتم تثبيت %s. تم تثبيت %s بدلاً منه."
 END
 
