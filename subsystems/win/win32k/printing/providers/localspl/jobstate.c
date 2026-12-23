@@ -100,8 +100,10 @@ LntControlJobState(PLOCAL_JOB pJob, DWORD Command)
          * printing flag can never proceed to print after being reclaimed
          * here.  A job that is still spooling keeps deferring to the
          * reclaim in ScheduleSpooledJob, because its client continues to
-         * write the spool file. */
-        if (!(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) &
+         * write the spool file. JobDeleteRequested also keeps a deleting
+         * printer's pinned jobs visible until the last job handle closes. */
+        if (JobDeleteRequested(pJob) &&
+            !(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) &
               (JOB_STATUS_SPOOLING | JOB_STATUS_PRINTING)))
         {
             RemoveJob(pJob);

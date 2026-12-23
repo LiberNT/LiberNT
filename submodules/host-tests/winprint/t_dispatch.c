@@ -21,11 +21,12 @@ typedef struct _NODE { struct _NODE *Next[1]; void *Element; } NODE, *PSKIPLIST_
 typedef struct
 {
     DWORD dwStatus;
+    BOOL bDeletePending;
     struct { NODE Head; } JobList;
 } LOCAL_PRINTER, *PLOCAL_PRINTER;
 typedef struct
 {
-    LONG dwStatus, dwDeleteRequested;
+    LONG dwStatus, dwDeleteRequested, dwJobHandleCount;
     PLOCAL_PRINTER pPrinter;
     PROCESSOR *pPrintProcessor;
     HANDLE hPrintProcessor;
@@ -49,7 +50,8 @@ static PLOCAL_JOB Job;
 #define InterlockedAnd(slot, mask) __atomic_fetch_and(slot, mask, __ATOMIC_SEQ_CST)
 #define InterlockedCompareExchange(slot, value, expected) __atomic_load_n(slot, __ATOMIC_SEQ_CST)
 #define RemoveJob(job) do { HOST_CHECK(Locked && (job) == Job); ++Removed; } while (0)
-#define JobDeleteRequested(job) ((job)->dwDeleteRequested != 0)
+#define JobDeleteRequested(job) ((job)->dwDeleteRequested && \
+    !((job)->pPrinter->bDeletePending && (job)->dwJobHandleCount))
 static int WaitForSingleObject(HANDLE Event, int Timeout);
 #include "jobstate.c"
 
@@ -100,11 +102,39 @@ static void Run(DWORD Command)
     LntFreeJobWithState(Job);
 }
 
+static void TestPinnedCancellation(DWORD Command)
+{
+    LOCAL_PRINTER Printer = {0};
+    Job = LntAllocateJobWithState();
+    if (!Job)
+        abort();
+    Job->pPrinter = &Printer;
+    Printer.bDeletePending = TRUE;
+    Job->dwStatus = JOB_STATUS_PAUSED | JOB_STATUS_DELETING;
+    Job->dwJobHandleCount = 2;
+    Removed = 0;
+    EnterCriticalSection(&PrinterListLock);
+    HOST_CHECK(LntControlJobState(Job, Command));
+    HOST_CHECK(Job->dwDeleteRequested && !Removed);
+    if (Command == JOB_CONTROL_CANCEL)
+        HOST_CHECK(Job->dwStatus & JOB_STATUS_PRINTED);
+    --Job->dwJobHandleCount;
+    HOST_CHECK(LntControlJobState(Job, Command));
+    HOST_CHECK(!Removed);
+    --Job->dwJobHandleCount;
+    HOST_CHECK(LntControlJobState(Job, Command));
+    HOST_CHECK(Removed == 1);
+    LeaveCriticalSection(&PrinterListLock);
+    LntFreeJobWithState(Job);
+}
+
 int main(void)
 {
     Run(JOB_CONTROL_RESUME);
     Run(JOB_CONTROL_CANCEL);
     Run(JOB_CONTROL_DELETE);
     Run(ResumeQueue);
+    TestPinnedCancellation(JOB_CONTROL_CANCEL);
+    TestPinnedCancellation(JOB_CONTROL_DELETE);
     return HOST_CHECK_DONE();
 }
