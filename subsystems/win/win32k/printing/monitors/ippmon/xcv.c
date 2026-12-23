@@ -15,7 +15,6 @@ typedef struct _IPPMON_PROBE_RESULT
     DWORD IppStatus;
     DWORD DocumentFormatCount;
     DWORD MediaSupportedCount;
-    CHAR DefaultMedia[128];
     DWORD MediaIntersectCount;
     DWORD PrinterStateReasonCount;
     DWORD DocumentFormatsOffset;
