@@ -42,6 +42,8 @@ static jmp_buf Exit;
 static int Lookups;
 static void (*DuringLookup)(void);
 static CIconLoader *Loader;
+static BOOL FullQueue;
+static int Posted;
 
 class CFolder : public IShellFolder
 {
@@ -95,7 +97,16 @@ WINBASEAPI BOOL WINAPI FreeLibrary(HMODULE) { return TRUE; }
 WINBASEAPI DECLSPEC_NORETURN VOID WINAPI FreeLibraryAndExitThread(HMODULE, DWORD) { longjmp(Exit, 1); }
 HRESULT WINAPI CoInitializeEx(LPVOID, DWORD) { return S_OK; }
 void WINAPI CoUninitialize(void) { }
-WINUSERAPI BOOL WINAPI PostMessageW(HWND, UINT, WPARAM, LPARAM) { return TRUE; }
+WINUSERAPI BOOL WINAPI PostMessageW(HWND, UINT, WPARAM, LPARAM)
+{
+    if (FullQueue)
+    {
+        FullQueue = FALSE;
+        return FALSE;
+    }
+    Posted++;
+    return TRUE;
+}
 HRESULT WINAPI SHBindToObject(IShellFolder *, PCUIDLIST_RELATIVE, IBindCtx *, REFIID, void **Object)
 {
     *Object = static_cast<IShellFolder *>(&TestFolder);
@@ -209,6 +220,16 @@ int main(void)
     RunThreads();
     HOST_CHECK(Lookups == 2);
     Answers(&Image);
+
+    Posted = 0;
+    FullQueue = TRUE;
+    HOST_CHECK(RequestIcon(Loader, ITEM(First), 1));
+    RunThreads();
+    HOST_CHECK(!Posted);
+    Repaint();
+    RunThreads();
+    HOST_CHECK_MSG(Posted == 1, "the window was told %d times about the icon it lost the message for", Posted);
+    HOST_CHECK(Answers(&Image) >= 1);
 
     CloseIconLoader(Loader);
     return HOST_CHECK_DONE();
