@@ -1219,6 +1219,7 @@ DriverUnload(IN PDRIVER_OBJECT DriverObject)
     IntReleaseSessionCursors();
     IntReleaseInputDesktop();
     DceEmptyCache();
+    UserReleaseKeyboardImages();
     UserLeave();
 
     GDIOBJ_vDeleteSessionObjects(GDIObjType_DC_TYPE);
