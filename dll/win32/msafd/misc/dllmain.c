@@ -2229,6 +2229,46 @@ WSPAccept(
     return AcceptSocket;
 }
 
+/* the driver knows of a refused connection before the worker that waits for it */
+static INT
+MsafdGetConnectError(
+    _In_ PSOCKET_INFORMATION Socket)
+{
+    AFD_POLL_INFO PollInfo;
+    IO_STATUS_BLOCK IoStatusBlock;
+    HANDLE Event;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&PollInfo, sizeof(PollInfo));
+    PollInfo.HandleCount = 1;
+    PollInfo.Handles[0].Handle = Socket->Handle;
+    PollInfo.Handles[0].Events = AFD_EVENT_CONNECT_FAIL;
+
+    Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+        return NO_ERROR;
+    Status = NtDeviceIoControlFile((HANDLE)Socket->Handle,
+                                   Event,
+                                   NULL,
+                                   NULL,
+                                   &IoStatusBlock,
+                                   IOCTL_AFD_SELECT,
+                                   &PollInfo,
+                                   sizeof(PollInfo),
+                                   &PollInfo,
+                                   sizeof(PollInfo));
+    if (Status == STATUS_PENDING)
+    {
+        MsafdWaitForAlert(Event);
+        Status = IoStatusBlock.Status;
+    }
+    NtClose(Event);
+
+    if (Status != STATUS_SUCCESS || !(PollInfo.Handles[0].Events & AFD_EVENT_CONNECT_FAIL))
+        return NO_ERROR;
+    return TranslateNtStatusError(PollInfo.Handles[0].Status);
+}
+
 static VOID
 MsafdCompleteConnect(
     _In_ PMSAFD_CONNECT_CONTEXT Context)
@@ -2543,7 +2583,7 @@ WSPConnect(SOCKET Handle,
             Status = IOSB->Status;
         }
 
-        Socket->SharedData->SocketLastError = TranslateNtStatusError(Status);
+        Socket->SharedData->SocketLastError = NO_ERROR;
         if (Status != STATUS_SUCCESS)
             goto Leave;
 
@@ -3680,6 +3720,11 @@ WSPGetSockOpt(IN SOCKET Handle,
                     break;
 
                 case SO_ERROR:
+                    if (Socket->SharedData->SocketLastError == NO_ERROR && Socket->SharedData->NonBlocking &&
+                        Socket->SharedData->State != SocketConnected)
+                    {
+                        Socket->SharedData->SocketLastError = MsafdGetConnectError(Socket);
+                    }
                     Buffer = &Socket->SharedData->SocketLastError;
                     BufferSize = sizeof(INT);
                     break;
