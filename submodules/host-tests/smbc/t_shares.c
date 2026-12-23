@@ -91,29 +91,27 @@ static void CheckAll(ULONG Count)
     HOST_CHECK_MSG(Buffers == 0, "%u buffers are left", (unsigned)Buffers);
 }
 
-static void CheckPieces(ULONG Count, DWORD Level, DWORD Preferred)
+/* The size that a caller prefers changes nothing: Windows 11 has the whole list for 0 and 1 byte as well */
+static void CheckPreferred(ULONG Count, DWORD Level, DWORD Preferred)
 {
-    DWORD Read, Total, Resume = 0, Error, Seen = 0, Rounds = 0, i;
+    DWORD Read = 0, Total = 0, Resume = 0, Error, i;
+    LPBYTE Buffer = NULL;
     WCHAR Name[24];
-    LPBYTE Buffer;
 
     ShareCount = Count;
-    do
+    Error = NetShareEnumFromEngine(L"nas", Level, &Buffer, Preferred, &Read, &Total, &Resume);
+    HOST_CHECK_MSG(Error == NERR_Success && Read == Count && Total == Count && Resume == 0,
+                   "%u bytes: error %u, %u of %u shares, resume %u", (unsigned)Preferred, (unsigned)Error, (unsigned)Read,
+                   (unsigned)Total, (unsigned)Resume);
+    for (i = 0; Error == NERR_Success && i < Read; i++)
     {
-        Buffer = NULL;
-        Error = NetShareEnumFromEngine(L"nas", Level, &Buffer, Preferred, &Read, &Total, &Resume);
-        HOST_CHECK(Total == Count - Seen && Read > 0 && Read <= Total);
-        for (i = 0; i < Read; i++)
-        {
-            MultiByteToWideChar(CP_UTF8, 0, Names[Seen + i], -1, Name, ARRAYSIZE(Name));
-            HOST_CHECK(!wcscmp(Level == 0 ? ((SHARE_INFO_0 *)Buffer)[i].shi0_netname
-                                          : ((SHARE_INFO_1 *)Buffer)[i].shi1_netname, Name));
-        }
-        Seen += Read;
+        MultiByteToWideChar(CP_UTF8, 0, Names[i], -1, Name, ARRAYSIZE(Name));
+        HOST_CHECK(!wcscmp(Level == 0 ? ((SHARE_INFO_0 *)Buffer)[i].shi0_netname
+                                      : ((SHARE_INFO_1 *)Buffer)[i].shi1_netname, Name));
+    }
+    if (Error == NERR_Success)
         NetApiBufferFree(Buffer);
-        HOST_CHECK(Error == (Seen == Count ? NERR_Success : ERROR_MORE_DATA) && Resume == (Seen == Count ? 0 : Seen));
-    } while (Error == ERROR_MORE_DATA && ++Rounds < Count);
-    HOST_CHECK(Seen == Count && Buffers == 0);
+    HOST_CHECK(Buffers == 0);
 }
 
 static void CheckError(DWORD Channel, DWORD Server, NET_API_STATUS Expected)
@@ -148,8 +146,11 @@ int main(void)
     Calls = 0;
     CheckAll(3);
     HOST_CHECK(Calls == 1);
-    CheckPieces(20, 1, 400);
-    CheckPieces(20, 0, 200);
+    CheckPreferred(20, 1, 400);
+    CheckPreferred(20, 0, 200);
+    CheckPreferred(20, 0, 0);
+    CheckPreferred(20, 1, 1);
+    CheckPreferred(1, 0, 1);
     CheckError(ERROR_NO_NETWORK, NO_ERROR, ERROR_GEN_FAILURE);
     CheckError(NO_ERROR, ERROR_LOGON_FAILURE, ERROR_ACCESS_DENIED);
     CheckError(NO_ERROR, ERROR_ACCESS_DENIED, ERROR_ACCESS_DENIED);

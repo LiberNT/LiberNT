@@ -35,7 +35,8 @@ START_TEST(NetShareEnum)
     PSHARE_INFO_0 Info0;
     PSHARE_INFO_1 Info1;
     LPWSTR Separator;
-    DWORD Error, Read, Total, i;
+    static const DWORD Sizes[] = { 0, 1, 8, 64, 200, 4096 };
+    DWORD Error, Read, Total, All, i;
     BOOL Found;
 
     if (!UncHaveShare(Root, _countof(Root)))
@@ -93,6 +94,8 @@ START_TEST(NetShareEnum)
         NetApiBufferFree(Info1);
     }
 
+    All = Total;
+
     /* srvsvc: a level that does not exist is ERROR_INVALID_LEVEL (124) */
     Info1 = NULL;
     Error = NetShareEnum(Server, 99, (LPBYTE *)&Info1, MAX_PREFERRED_LENGTH, &Read, &Total, NULL);
@@ -100,13 +103,18 @@ START_TEST(NetShareEnum)
     if (Error == NERR_Success)
         NetApiBufferFree(Info1);
 
-    /* srvsvc: a small buffer with the prefer-maximum flag is not required: ERROR_MORE_DATA or success */
-    Info0 = NULL;
-    Read = Total = 0;
-    Error = NetShareEnum(Server, 0, (LPBYTE *)&Info0, 1, &Read, &Total, NULL);
-    trace("NetShareEnum(level 0, one-byte buffer) returned %lu, read %lu, total %lu\n", Error, Read, Total);
-    ok(Error == ERROR_MORE_DATA || Error == NERR_Success, "NetShareEnum with a one-byte buffer returned %lu, expected ERROR_MORE_DATA or NERR_Success\n", Error);
-    ok(Total >= 1, "NetShareEnum reports %lu shares in total\n", Total);
-    if (Error == NERR_Success || Error == ERROR_MORE_DATA)
-        NetApiBufferFree(Info0);
+    /* The size that a caller prefers changes nothing: the whole list comes back */
+    for (i = 0; i < _countof(Sizes); i++)
+    {
+        DWORD Resume = 0;
+
+        Info0 = NULL;
+        Read = Total = 0;
+        Error = NetShareEnum(Server, i % 2, (LPBYTE *)&Info0, Sizes[i], &Read, &Total, &Resume);
+        ok(Error == NERR_Success, "%lu bytes: %lu\n", Sizes[i], Error);
+        ok(Read == Total && Total == All, "%lu bytes: %lu of %lu shares, there are %lu\n", Sizes[i], Read, Total, All);
+        ok(Resume == 0, "%lu bytes: resume %lu\n", Sizes[i], Resume);
+        if (Error == NERR_Success)
+            NetApiBufferFree(Info0);
+    }
 }

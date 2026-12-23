@@ -29,12 +29,19 @@
 #include "precomp.h"
 
 #include "lmerr.h"
+#include <lmuseflg.h>
 #include "mapping_control.h"
+#include "logon.h"
 #include "mapping_client.h"
 #include "mapping_record.h"
 
 #ifndef USE_DISKDEV
 #define USE_DISKDEV 0   /* lmuse.h: the IDL header defines the USE_INFO structs already */
+#define USE_IPC 3
+#define USE_WILDCARD ((DWORD)-1)
+#define USE_LOCAL_PARMNUM 1
+#define USE_REMOTE_PARMNUM 2
+#define USE_USERNAME_PARMNUM 5
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wkssvc);
@@ -1027,17 +1034,104 @@ WkstaUseParse(PWSTR Line, PWKSTA_USE Use)
            SmbcMappingGetDecimal(Fields[6], &Use->Connections);
 }
 
+/* USE_IPC is a server's IPC$, everything else that the client connects holds files */
+static
+BOOL
+WkstaUseIsPipes(PCWSTR Remote)
+{
+    size_t Length = wcslen(Remote);
+
+    return Length > 5 && _wcsicmp(Remote + Length - 5, L"\\IPC$") == 0;
+}
+
 static
 VOID
 WkstaUseInfo1(const WKSTA_USE *Use, PUSE_INFO_1 Info)
 {
     Info->ui1_local = WkstaUseString(Use->Local);
     Info->ui1_remote = WkstaUseString(Use->Remote);
-    Info->ui1_password = WkstaUseString(L"");
+    Info->ui1_password = NULL;
     Info->ui1_status = Use->Status;
-    Info->ui1_asg_type = USE_DISKDEV;
+    Info->ui1_asg_type = WkstaUseIsPipes(Use->Remote) ? USE_IPC : USE_DISKDEV;
     Info->ui1_refcount = Use->Opens;
     Info->ui1_usecount = Use->Connections;
+}
+
+/* an account without a domain is one of this computer, as Windows 11 tells it */
+static
+VOID
+WkstaUseAccount(const WKSTA_USE *Use, PUSE_INFO_2 Info)
+{
+    WCHAR Domain[SMBC_MAPPING_USER_CHARS] = L"";
+    PCWSTR User = wcschr(Use->User, L'\\');
+    DWORD Length = ARRAYSIZE(Domain);
+
+    if (User != NULL)
+        CopyMemory(Domain, Use->User, (User - Use->User) * sizeof(WCHAR));
+    else if (Use->User[0] != 0 && !GetComputerNameW(Domain, &Length))
+        Domain[0] = 0;
+    Info->ui2_username = WkstaUseString(User != NULL ? User + 1 : Use->User);
+    Info->ui2_domainname = WkstaUseString(Domain);
+}
+
+/* the caller's own account opens the share; its error is the answer and undoes the use */
+static
+DWORD
+WkstaUseCheckShare(PCWSTR Local, PCWSTR Remote)
+{
+    WCHAR Request[SMBC_MAPPING_REMOTE_CHARS + 32], Reply[SMBC_CTL_PAYLOAD_CHARS + 1];
+    DWORD Error;
+
+    if (WkstaUseIsPipes(Remote))
+        return NO_ERROR;
+    Error = RpcImpersonateClient(NULL);
+    if (Error == RPC_S_OK)
+    {
+        if (GetFileAttributesW(Remote) == INVALID_FILE_ATTRIBUTES)
+            Error = GetLastError();
+        RpcRevertToSelf();
+    }
+    if (Error != NO_ERROR)
+    {
+        _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|1", SMBC_CTL_CMD_UNMAP, Local[0] != 0 ? Local : Remote);
+        Request[ARRAYSIZE(Request) - 1] = 0;
+        WkstaUseCommand(Request, Reply);
+    }
+    return Error;
+}
+
+/* the server is asked for the logon first, so that a refused account is the answer */
+static
+DWORD
+WkstaUseLogOn(PCWSTR Remote, PCWSTR Domain, PCWSTR User, PCWSTR Password)
+{
+    WCHAR Request[SMBC_LOGON_SERVER_CHARS + SMBC_LOGON_USER_CHARS + SMBC_LOGON_PASSWORD_CHARS + 32];
+    WCHAR Reply[SMBC_CTL_PAYLOAD_CHARS + 1], Server[SMBC_LOGON_SERVER_CHARS], Account[SMBC_LOGON_USER_CHARS];
+    PCWSTR End = wcschr(Remote + 2, L'\\');
+    DWORD Error, ReplyChars;
+    INT Length;
+
+    if (End == NULL || End - (Remote + 2) >= ARRAYSIZE(Server))
+        return ERROR_BAD_NETPATH;
+    CopyMemory(Server, Remote + 2, (End - (Remote + 2)) * sizeof(WCHAR));
+    Server[End - (Remote + 2)] = 0;
+    if (User != NULL)
+    {
+        Length = _snwprintf(Account, ARRAYSIZE(Account), L"%s%s%s", Domain != NULL ? Domain : L"",
+                            Domain != NULL && Domain[0] != 0 ? L"\\" : L"", User);
+        if (Length < 0 || Length >= ARRAYSIZE(Account))
+            return ERROR_INVALID_PARAMETER;
+    }
+    if (SmbcLogonEncode(Server, User != NULL ? Account : NULL, Password, Request, ARRAYSIZE(Request)) == 0)
+        return ERROR_INVALID_PARAMETER;
+    Error = RpcImpersonateClient(NULL);
+    if (Error == RPC_S_OK)
+    {
+        Error = SmbcCtlExecuteWait(Request, Reply, ARRAYSIZE(Reply), &ReplyChars, SMBC_LOGON_TIMEOUT_MS);
+        RpcRevertToSelf();
+    }
+    SecureZeroMemory(Request, sizeof(Request));
+    return Error != NO_ERROR ? Error : WkstaUseStatus(Reply);
 }
 
 /* Function 8 */
@@ -1051,46 +1145,57 @@ NetrUseAdd(
 {
     WCHAR Request[SMBC_CTL_PAYLOAD_CHARS], Reply[SMBC_CTL_PAYLOAD_CHARS + 1];
     WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], Remote[SMBC_MAPPING_REMOTE_CHARS];
-    PCWSTR LocalIn, RemoteIn, UserIn;
+    PCWSTR User = NULL, Domain = NULL;
+    PUSE_INFO_1 Info;
+    DWORD Error, BadParameter = 0;
 
     UNREFERENCED_PARAMETER(ServerName);
-    if (ErrorParameter != NULL)
-        *ErrorParameter = 0;
-    if (InfoStruct == NULL)
+    if (Level == 0)
+        return ERROR_INVALID_LEVEL;
+    /* TODO: levels 3 to 5 of Windows 11 */
+    if (Level > 2)
+        BadParameter = PARM_ERROR_UNKNOWN;
+    if (BadParameter == 0 && (InfoStruct == NULL || InfoStruct->UseInfo1 == NULL))
         return ERROR_INVALID_PARAMETER;
-    switch (Level)
+    if (BadParameter == 0)
     {
-        case 0:
-            LocalIn = InfoStruct->UseInfo0->ui0_local;
-            RemoteIn = InfoStruct->UseInfo0->ui0_remote;
-            UserIn = L"";
-            break;
-        case 1:
-            LocalIn = InfoStruct->UseInfo1->ui1_local;
-            RemoteIn = InfoStruct->UseInfo1->ui1_remote;
-            UserIn = L"";   /* ui1_password: accepted, never sent (decisions D5) */
-            break;
-        case 2:
-            LocalIn = InfoStruct->UseInfo2->ui2_useinfo.ui1_local;
-            RemoteIn = InfoStruct->UseInfo2->ui2_useinfo.ui1_remote;
-            UserIn = InfoStruct->UseInfo2->ui2_username != NULL ? InfoStruct->UseInfo2->ui2_username : L"";
-            break;
-        default:
-            return ERROR_INVALID_LEVEL;
+        Info = InfoStruct->UseInfo1;
+        if (Level == 2)
+        {
+            Info = &InfoStruct->UseInfo2->ui2_useinfo;
+            User = InfoStruct->UseInfo2->ui2_username;
+            Domain = InfoStruct->UseInfo2->ui2_domainname;
+            if (User != NULL && User[0] == 0)
+                User = NULL;
+        }
+        if (Info->ui1_asg_type != USE_WILDCARD && Info->ui1_asg_type > USE_IPC)
+            return NERR_BadAsgType;
+        if (Info->ui1_remote == NULL || !SmbcMappingIsRemoteName(Info->ui1_remote))
+            BadParameter = USE_REMOTE_PARMNUM;
+        else if (Info->ui1_local != NULL && Info->ui1_local[0] != 0 &&
+                 (!SmbcMappingIsLocalName(Info->ui1_local) || Info->ui1_local[1] != L':' ||
+                  Info->ui1_asg_type != USE_DISKDEV))
+            BadParameter = USE_LOCAL_PARMNUM;
+        else if (User != NULL && (SmbcMappingStrLen(User) >= SMBC_MAPPING_USER_CHARS || wcschr(User, L'|') != NULL))
+            BadParameter = USE_USERNAME_PARMNUM;
     }
-    if (RemoteIn == NULL || !SmbcMappingIsRemoteName(RemoteIn))
-        return ERROR_BAD_NET_NAME;
-    if (LocalIn != NULL && !SmbcMappingIsLocalName(LocalIn))
-        return ERROR_BAD_DEVICE;
-    if (SmbcMappingStrLen(UserIn) >= SMBC_MAPPING_USER_CHARS)
+    if (BadParameter != 0)
+    {
+        if (ErrorParameter != NULL)
+            *ErrorParameter = BadParameter;
         return ERROR_INVALID_PARAMETER;
+    }
 
-    SmbcMappingNormalizeLocal(LocalIn != NULL ? LocalIn : L"", Local);
-    SmbcMappingNormalizeRemote(RemoteIn, Remote);
-    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%s|%s|%lu", SMBC_CTL_CMD_MAP, Local, Remote, UserIn,
-               (ULONG)0);
+    SmbcMappingNormalizeLocal(Info->ui1_local != NULL ? Info->ui1_local : L"", Local);
+    SmbcMappingNormalizeRemote(Info->ui1_remote, Remote);
+    Error = WkstaUseLogOn(Remote, Domain, User, Info->ui1_password);
+    if (Error != NO_ERROR)
+        return Error;
+    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%s|%s|%lu", SMBC_CTL_CMD_MAP, Local, Remote,
+               User != NULL ? User : L"", (ULONG)0);
     Request[ARRAYSIZE(Request) - 1] = 0;
-    return WkstaUseCommand(Request, Reply);
+    Error = WkstaUseCommand(Request, Reply);
+    return Error != NO_ERROR ? Error : WkstaUseCheckShare(Local, Remote);
 }
 
 
@@ -1113,15 +1218,17 @@ NetrUseGetInfo(
     if (Level != 0 && Level != 1 && Level != 2)
         return ERROR_INVALID_LEVEL;
     if ((!SmbcMappingIsLocalName(UseName) || UseName[0] == 0) && !SmbcMappingIsRemoteName(UseName))
-        return ERROR_BAD_NET_NAME;
+        return NERR_UseNotFound;
 
     _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s", SMBC_CTL_CMD_GET, UseName);
     Request[ARRAYSIZE(Request) - 1] = 0;
     Error = WkstaUseExecute(Request, Reply, ARRAYSIZE(Reply), &ReplyChars);
     if (Error != NO_ERROR)
         return Error;
+    if (SmbcCtlParseStatus(Reply, &Error))
+        return Error;
     if (!WkstaUseParse(Reply, &Use))
-        return WkstaUseStatus(Reply);
+        return ERROR_INVALID_DATA;
 
     if (Level == 0)
     {
@@ -1149,8 +1256,7 @@ NetrUseGetInfo(
         if (Info == NULL)
             return ERROR_NOT_ENOUGH_MEMORY;
         WkstaUseInfo1(&Use, &Info->ui2_useinfo);
-        Info->ui2_username = WkstaUseString(Use.User);
-        Info->ui2_domainname = WkstaUseString(L"");
+        WkstaUseAccount(&Use, Info);
         InfoStruct->UseInfo2 = Info;
     }
     return NERR_Success;
@@ -1168,10 +1274,12 @@ NetrUseDel(
     WCHAR Request[SMBC_MAPPING_REMOTE_CHARS + 32], Reply[SMBC_CTL_PAYLOAD_CHARS + 1];
 
     UNREFERENCED_PARAMETER(ServerName);
-    if (UseName == NULL || ((!SmbcMappingIsLocalName(UseName) || UseName[0] == 0) && !SmbcMappingIsRemoteName(UseName)))
-        return ERROR_BAD_NET_NAME;
+    if (UseName == NULL || ForceLevel > USE_LOTS_OF_FORCE)
+        return ERROR_INVALID_PARAMETER;
+    if ((!SmbcMappingIsLocalName(UseName) || UseName[0] == 0) && !SmbcMappingIsRemoteName(UseName))
+        return NERR_UseNotFound;
     _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%lu", SMBC_CTL_CMD_UNMAP, UseName,
-               (ULONG)(ForceLevel != 0));
+               (ULONG)(ForceLevel == USE_LOTS_OF_FORCE));
     Request[ARRAYSIZE(Request) - 1] = 0;
     return WkstaUseCommand(Request, Reply);
 }
@@ -1297,8 +1405,7 @@ NetrUseEnum(
             PUSE_INFO_2 Info = &((PUSE_INFO_2)Buffer)[Index];
 
             WkstaUseInfo1(&Uses[Index], &Info->ui2_useinfo);
-            Info->ui2_username = WkstaUseString(Uses[Index].User);
-            Info->ui2_domainname = WkstaUseString(L"");
+            WkstaUseAccount(&Uses[Index], Info);
         }
     }
     if (Uses != NULL)
