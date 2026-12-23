@@ -721,7 +721,6 @@ encode_ntlm_auth(struct smb2_context *smb2, time_t ti,
                  struct auth_data *auth_data, char *server_challenge)
 {
         int ret = -1;
-        unsigned char lm_buf[16] _U_;
         unsigned char *NTChallengeResponse_buf = NULL;
         unsigned char ResponseKeyNT[16];
         struct smb2_utf16 *utf16_domain = NULL;

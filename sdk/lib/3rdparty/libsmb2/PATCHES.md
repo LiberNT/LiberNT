@@ -84,6 +84,10 @@ header.
    freeing the `struct connect_data` the function had just allocated; it now calls `free_c_data()`, as
    the error paths around it do. clang's static analyzer reported the leak. The branch is not reached in
    practice, because `smb2_init_context()` always sets a user.
+6. `lib/compat.h`: with `SMB2_EXTERNAL_UIO` the Winsock build declares `readv()` and `writev()` instead of
+   defining them `inline`. Reason: an optimized build took the inline ones, which leave `errno` alone, so
+   `socket.c` ended the connection when the send buffer was full; and MSVC gives such a function an external
+   definition, the second one next to `port/smb2_uio.c`. `CMakeLists.txt` defines the name.
 
 Nothing else in an imported file differs from the revision above.
 
@@ -97,9 +101,8 @@ Nothing else in an imported file differs from the revision above.
   the spec keeps the first, so it has 197 lines. Regenerate it from the `.syms` file
   when importing a newer revision.
 - `port/smb2_uio.c`: `readv` and `writev` over `WSARecv` and `WSASend`. LiberNT's
-  CRT has neither function, and libsmb2's `lib/compat.h` provides them for Winsock
-  only as C99 `inline` definitions, which give an unoptimized build no external
-  definition to call. Upstream's `NEED_READV`/`NEED_WRITEV` fallbacks in
+  CRT has neither function, and the `inline` ones of libsmb2's `lib/compat.h` are
+  switched off with `SMB2_EXTERNAL_UIO` (6. above). Upstream's `NEED_READV`/`NEED_WRITEV` fallbacks in
   `lib/compat.c` are no alternative: they go through `read()` and `write()`, which
   on a Winsock socket are the wrong kind of handle. The shim copies up to
   `SMB2_MAX_VECTORS` (256) vectors into `WSABUF` arrays and fails instead of

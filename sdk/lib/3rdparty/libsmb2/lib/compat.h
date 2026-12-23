@@ -238,7 +238,7 @@ void smb2_freeaddrinfo(struct addrinfo *res);
 
 #endif
 
-#ifdef __USE_WINSOCK__
+#if defined(__USE_WINSOCK__) || defined(SMB2_EXTERNAL_UIO)
 
 ssize_t writev(t_socket fd, const struct iovec* vector, int count);
 ssize_t readv(t_socket fd, const struct iovec* vector, int count);
