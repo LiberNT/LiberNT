@@ -80,8 +80,8 @@ SmbcSessionRelease(PSMBC_SESSION Session)
     assert(Session->ReadAheads.Flink == &Session->ReadAheads);
     assert(!Session->Listed);
     assert(Session->Ctx == NULL);
-    assert(Session->Held == NULL && Session->HeldCount == 0 && Session->Names == NULL);
-    assert(Session->Leasings == NULL);
+    assert(Session->Held == NULL && Session->HeldCount == 0 && Session->Closing == NULL && Session->Names == NULL);
+    assert(Session->Leasings == NULL && Session->Endings == NULL);
     assert(!Session->Restorer && !Session->LostBusy);
     SmbcLostForget(Session);
     SmbcConnectionForget(Session);
@@ -422,7 +422,7 @@ SmbcOpenLocksTake(PSMBC_OPEN Open, SMB2_LOCK_ELEMENT *Elements)
 
 /* the caller holds Session->Lock: the open of the file that keeps its locks here, with a reference */
 PSMBC_OPEN
-SmbcOpensAlone(PSMBC_SESSION Session, const UCHAR *LeaseKey)
+SmbcOpensAlone(PSMBC_SESSION Session, const UCHAR *LeaseKey, PCWSTR Share, PCSTR Path)
 {
     PSMBC_OPEN Alone = NULL;
     PLIST_ENTRY Entry;
@@ -434,14 +434,42 @@ SmbcOpensAlone(PSMBC_SESSION Session, const UCHAR *LeaseKey)
         {
             PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
 
-            if (!Open->Alone || Open->Session != Session || memcmp(Open->LeaseKey, LeaseKey, sizeof(Open->LeaseKey)) != 0)
+            if (!Open->Alone || Open->Session != Session ||
+                (LeaseKey != NULL ? memcmp(Open->LeaseKey, LeaseKey, sizeof(Open->LeaseKey)) != 0 :
+                                    !SmbcSameFile(Open->Share, Open->Path, Share, Path)))
                 continue;
-            assert(Alone == NULL);
+            assert(Alone == NULL || LeaseKey == NULL);
+            if (Alone != NULL)
+                continue;
             InterlockedIncrement(&Open->References);
             Alone = Open;
         }
     LeaveCriticalSection(&g_TablesLock);
     return Alone;
+}
+
+/* the caller holds Session->Lock: the key of an open that the server still has under it, or will have again */
+BOOL
+SmbcOpensLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR LeaseKey)
+{
+    BOOL Found = FALSE;
+    PLIST_ENTRY Entry;
+    ULONG i;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS && !Found; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i] && !Found; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            Found = Open->Session == Session && Open->LeaseAsked && !Open->Closing &&
+                    (Open->Durable || Open->Generation == Session->Generation) &&
+                    SmbcSameFile(Open->Share, Open->Path, Share, Path);
+            if (Found)
+                memcpy(LeaseKey, Open->LeaseKey, sizeof(Open->LeaseKey));
+        }
+    LeaveCriticalSection(&g_TablesLock);
+    return Found;
 }
 
 /* the caller holds Session->Lock: the file is open here once more, or is being opened */
@@ -454,7 +482,7 @@ SmbcOpensOthers(PSMBC_OPEN Open)
     ULONG i;
 
     for (Leasing = Open->Session->Leasings; Leasing != NULL && !Others; Leasing = Leasing->Next)
-        Others = memcmp(Leasing->Key, Open->LeaseKey, sizeof(Leasing->Key)) == 0;
+        Others = Leasing->Path != NULL && SmbcSameFile(Leasing->Share, Leasing->Path, Open->Share, Open->Path);
     EnterCriticalSection(&g_TablesLock);
     for (i = 0; i < SMBC_OPEN_BUCKETS && !Others; i++)
         for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i] && !Others; Entry = Entry->Flink)
@@ -462,7 +490,7 @@ SmbcOpensOthers(PSMBC_OPEN Open)
             PSMBC_OPEN Other = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
 
             Others = Other != Open && Other->Session == Open->Session &&
-                     memcmp(Other->LeaseKey, Open->LeaseKey, sizeof(Open->LeaseKey)) == 0;
+                     SmbcSameFile(Other->Share, Other->Path, Open->Share, Open->Path);
         }
     LeaveCriticalSection(&g_TablesLock);
     return Others;

@@ -35,9 +35,18 @@ typedef struct _SMBC_DATA SMBC_DATA, *PSMBC_DATA;
 /* the lease of a CREATE that nobody has taken the answer of yet */
 typedef struct _SMBC_LEASING {
     struct _SMBC_LEASING *Next;
+    PCWSTR Share;
+    PCSTR Path;
+    BOOL Asked;
     UCHAR Key[16];
     ULONG State;
 } SMBC_LEASING, *PSMBC_LEASING;
+
+/* an open with a lease that nobody uses any more, until the server has answered its CLOSE */
+typedef struct _SMBC_ENDING {
+    struct _SMBC_ENDING *Next;
+    struct _SMBC_OPEN *Open;
+} SMBC_ENDING, *PSMBC_ENDING;
 
 /* a file nobody has open here and the server keeps open (held.c) */
 typedef struct _SMBC_HELD {
@@ -120,7 +129,10 @@ typedef struct _SMBC_SESSION {
     ULONGLONG UsedAt;
     PSMBC_HELD Held;
     ULONG HeldCount;
+    PSMBC_HELD Closing;             /* files that were kept, until the server has answered their CLOSE */
     PSMBC_LEASING Leasings;
+    PSMBC_ENDING Endings;
+    ULONGLONG LeaseNumber;          /* makes each lease key a new one */
     ULONGLONG HeardAt;              /* when the last command was asked that the server has answered */
     ULONGLONG ReceivedAt;           /* the last bytes of the server */
     LIST_ENTRY DataRecent;          /* the blocks of data.c, the one that was not used for the longest time first */
@@ -168,6 +180,7 @@ typedef struct _SMBC_OPEN {
     SMB2_CREATE_PARAMS Params;
     BOOL Leased;
     UCHAR LeaseKey[16];
+    BOOL LeaseAsked;                /* the server knows the open by the key */
     BOOL Durable;                   /* the server keeps it for a minute when the connection is lost */
     BOOL Restoring;
     UCHAR CreateGuid[16];
@@ -223,7 +236,8 @@ VOID SmbcOpenLocksFree(PSMBC_LOCK Locks);
 VOID SmbcOpenLocksDone(PSMBC_OPEN Open, const struct _SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare);
 BOOL SmbcOpenLocksHere(PSMBC_OPEN Open, const struct _SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare);
 ULONG SmbcOpenLocksTake(PSMBC_OPEN Open, struct _SMB2_LOCK_ELEMENT *Elements);
-PSMBC_OPEN SmbcOpensAlone(PSMBC_SESSION Session, const UCHAR *LeaseKey);
+PSMBC_OPEN SmbcOpensAlone(PSMBC_SESSION Session, const UCHAR *LeaseKey, PCWSTR Share, PCSTR Path);
+BOOL SmbcOpensLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR LeaseKey);
 BOOL SmbcOpensOthers(PSMBC_OPEN Open);
 VOID SmbcOpensGiveUp(PSMBC_SESSION Session);
 VOID SmbcOpensChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
@@ -243,7 +257,7 @@ DWORD SmbcCommandBudget(PSMB2_UPCALL_HEADER Upcall);
 /* locks.c: the caller holds Session->Lock */
 struct smb2_lease_break_acknowledgement;
 NTSTATUS SmbcLocksSend(PSMBC_OPEN Open, DWORD TimeoutMs);
-NTSTATUS SmbcLocksYield(PSMBC_SESSION Session, const UCHAR *LeaseKey, DWORD TimeoutMs);
+NTSTATUS SmbcLocksYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, DWORD TimeoutMs);
 BOOL SmbcLocksBreak(PSMBC_OPEN Open, const struct smb2_lease_break_acknowledgement *Answer);
 VOID SmbcLeaseAnswer(PSMBC_SESSION Session, UINT32 TreeId, const struct smb2_lease_break_acknowledgement *Answer);
 

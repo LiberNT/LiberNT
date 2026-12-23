@@ -26,7 +26,10 @@ struct smb2_oplock_or_lease_break_reply;
 /* held.c: the caller holds Session->Lock */
 BOOL SmbcMayChange(const SMB2_CREATE_PARAMS *Params);
 BOOL SmbcPathBelow(PCSTR Path, PCSTR Above);
-VOID SmbcLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key);
+BOOL SmbcSameFile(PCWSTR FirstShare, PCSTR FirstPath, PCWSTR SecondShare, PCSTR SecondPath);
+BOOL SmbcLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key);
+VOID SmbcLeaseNew(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key);
+BOOL SmbcLeaseEnds(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
 BOOL SmbcLeaseWanted(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, PCSTR Path);
 ULONG SmbcLeaseGranted(const struct smb2_create_reply *Reply, const UCHAR *Key);
 BOOL SmbcDurableGranted(const struct smb2_create_reply *Reply);
@@ -36,6 +39,8 @@ VOID SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or
 BOOL SmbcHeldKeep(PSMBC_OPEN Open);
 BOOL SmbcHeldTake(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params, PSMBC_HELD Taken);
 VOID SmbcHeldYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params);
+BOOL SmbcHeldInTheWay(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params);
+BOOL SmbcHeldWait(PSMBC_SESSION Session, ULONGLONG Until);
 PSMBC_DATA SmbcHeldData(PSMBC_SESSION Session, const UCHAR *LeaseKey);
 VOID SmbcHeldRelease(PSMBC_HELD Held);
 VOID SmbcLostPush(PSMBC_SESSION Session, PSMBC_HELD Lost);

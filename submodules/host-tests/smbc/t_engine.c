@@ -90,6 +90,14 @@ static uint64_t NextId = 1, NextFile = 1;
 static uint32_t NextTree;
 static int Answers[Commands];
 static BOOL Silent[Commands];
+#define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+static ULONGLONG Writer(const char *Path);
+static void Keeping(void);
+static void StopKeeping(void);
+static ULONG RunOthers(void);
+static NTSTATUS WriteTo(ULONGLONG Handle, PULONG Written);
+static BOOL ClosesLast;                 /* the server works on what comes after a CLOSE first, and the file is still open then */
+static ULONG InTheWay;
 static VOID (*Meanwhile)(VOID);
 static VOID (*Answered)(VOID);         /* runs between an answer and the thread that waits for it */
 static VOID (*DirectoryAnswer)(struct smb2_pdu *Pdu, struct smb2_query_directory_reply *Reply);
@@ -309,6 +317,60 @@ int WSAAPI WSAPoll(LPWSAPOLLFD Fds, ULONG Count, INT Timeout)
 
 /* ---- the server ---- */
 
+/* The leases of the server. A file that this client has open under one key loses the lease when it is opened under another
+ * (MS-SMB2 3.3.5.9.8), and a key is over when the last CLOSE of its files is on the way. */
+static struct { struct smb2_pdu *Create; uint64_t File; char Name[64]; UCHAR Key[16]; BOOL Open, Closing; } Leased[256];
+static ULONG LeasedCount, OwnBreaks, OldKeys;
+
+static void LeaseAsked(struct smb2_pdu *Pdu)
+{
+    BOOL Known = FALSE, Lives = FALSE;
+    ULONG i;
+
+    if (Pdu->LeaseState == 0 || Pdu->Durable[3] == 'C' || LeasedCount == ARRAYSIZE(Leased))
+        return;
+    for (i = 0; i < LeasedCount; i++)
+    {
+        BOOL Same = memcmp(Leased[i].Key, Pdu->LeaseKey, 16) == 0;
+
+        OwnBreaks += !Same && Leased[i].Open && strcasecmp(Leased[i].Name, Pdu->Name) == 0;
+        Known |= Same;
+        Lives |= Same && Leased[i].Open && !Leased[i].Closing;
+    }
+    OldKeys += Known && !Lives;
+    Leased[LeasedCount].Create = Pdu;
+    Leased[LeasedCount].Open = TRUE;
+    Leased[LeasedCount].Closing = FALSE;
+    memcpy(Leased[LeasedCount].Key, Pdu->LeaseKey, 16);
+    strcpy(Leased[LeasedCount++].Name, Pdu->Name);
+}
+
+static void LeaseAnswered(struct smb2_pdu *Pdu, int Status, const uint8_t *File)
+{
+    ULONG i;
+
+    for (i = 0; i < LeasedCount; i++)
+        if (Leased[i].Create == Pdu)
+        {
+            Leased[i].Create = NULL;
+            Leased[i].Open = Status == 0;
+            if (Status == 0)
+                memcpy(&Leased[i].File, File, 8);
+        }
+}
+
+static void LeaseClosing(const uint8_t *File, BOOL Closed)
+{
+    ULONG i;
+
+    for (i = 0; i < LeasedCount; i++)
+        if (Leased[i].Create == NULL && Leased[i].Open && memcmp(&Leased[i].File, File, 8) == 0)
+        {
+            Leased[i].Closing = TRUE;
+            Leased[i].Open = !Closed;
+        }
+}
+
 static struct smb2_context *Server;
 
 static uint8_t Content(uint64_t Offset) { return (uint8_t)(Offset * 31 + (Offset >> 12)); }
@@ -408,9 +470,24 @@ static BOOL Answer(struct smb2_context *Ctx)
         ;
     if (Pdu == NULL)
         return FALSE;
+    if (ClosesLast && Pdu->Command == Close)
+    {
+        for (Target = Pdu->Next; Target != NULL && (!Target->Sent || (Target->Command != Other &&
+                                                            (Target->Command != Create || Target->Share == SHARE_ALL)));
+             Target = Target->Next)
+            ;
+        if (Target != NULL)
+        {
+            Pdu = Target;
+            Answers[Pdu->Command] = (int)0xC0000043;
+            InTheWay++;
+        }
+    }
     RtlZeroMemory(&Reply, sizeof(Reply));
     Status = Answers[Pdu->Command];
     Answers[Pdu->Command] = 0;
+    if (Pdu->Command == Close)
+        LeaseClosing(Pdu->File, TRUE);
     if (Keeps && Status == 0 && (Pdu->Command == Read || Pdu->Command == Write || Pdu->Command == Query ||
                                  Pdu->Command == Close || Pdu->Command == Other))
     {
@@ -475,6 +552,7 @@ static BOOL Answer(struct smb2_context *Ctx)
         NextFile++;
         if (Keeps && Status == 0)
             Status = KeptCreate(Ctx, Pdu, &Reply.Create);
+        LeaseAnswered(Pdu, Status, Reply.Create.file_id);
         Finish(Ctx, Pdu, Status, Status == 0 ? (void *)&Reply : Status == (int)SMBC_STATUS_STOPPED_ON_SYMLINK ? &LinkReply : NULL);
         break;
     case Read:
@@ -773,12 +851,14 @@ struct smb2_pdu *smb2_cmd_create_async(struct smb2_context *Ctx, struct smb2_cre
     ContextsPut(New, Request->create_context, Request->create_context_length);
     HOST_CHECK((New->Oplock == SMB2_OPLOCK_LEVEL_LEASE) == (New->LeaseState != 0));
     Asked = *New;
+    LeaseAsked(New);
     return New;
 }
 
 struct smb2_pdu *smb2_cmd_close_async(struct smb2_context *Ctx, struct smb2_close_request *Request,
                                       smb2_command_cb Callback, void *Context)
 {
+    LeaseClosing(Request->file_id, FALSE);
     return Pdu(Ctx, Close, Request->file_id, Callback, Context);
 }
 
@@ -1087,6 +1167,8 @@ static void Start(void)
 {
     RtlZeroMemory(Answers, sizeof(Answers));
     RtlZeroMemory(Silent, sizeof(Silent));
+    ClosesLast = FALSE;
+    InTheWay = 0;
     RtlZeroMemory(Sent, sizeof(Sent));
     ConnectStatus = SMBC_STATUS_SUCCESS;
     Meanwhile = Answered = NULL;
@@ -1099,6 +1181,7 @@ static void Start(void)
     Keeps = FALSE;
     RtlZeroMemory(Kept, sizeof(Kept));
     Claims = Refused = OldFiles = Stopped = LockRequests = 0;
+    LeasedCount = OwnBreaks = OldKeys = 0;
     IsDfs = FALSE;
     ReferralLength = DfsNames = 0;
     Journal[0] = 0;
@@ -2059,7 +2142,6 @@ static void TestFileInformation(void)
 
 /* ---- files that are kept open under a lease ---- */
 
-#define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 #define CHANGE    (FILE_WRITE_DATA | SYNCHRONIZE)
 
 static NTSTATUS OpenAs(const char *Path, ULONG Access, ULONG Share, ULONG Disposition, ULONG Options, ULONGLONG *Handle)
@@ -2441,7 +2523,7 @@ static void TestHeldBreak(void)
     ReadAndClose("f");
     HOST_CHECK(Only()->HeldCount == 2);
     Journal[0] = 0;
-    Break(Key, 1, 0, FALSE);
+    Break(Asked.LeaseKey, 1, 0, FALSE);
     SAW("-close ");
     Stop();
 
@@ -2465,11 +2547,272 @@ static void TestHeldBreak(void)
     ReadAndClose("f");
     Silent[Close] = TRUE;
     Journal[0] = 0;
-    Break(Key, 3, 0, TRUE);
+    Break(Asked.LeaseKey, 3, 0, TRUE);
     DropAll("the cable is out");
     Silent[Close] = FALSE;
     HOST_CHECK(strstr(Journal, "answer") == NULL);
     Stop();
+}
+
+static uint8_t OtherKeys[2][16];
+static VOID OpenAnother(VOID)
+{
+    memcpy(OtherKeys[0], Asked.LeaseKey, 16);
+    Second = Reader("h");
+    memcpy(OtherKeys[1], Asked.LeaseKey, 16);
+}
+static VOID ReadAgain(VOID) { ReadAndClose("f"); }
+
+/* a server may work on an open before it has worked on a CLOSE that was sent earlier (MS-SMB2 3.3.5.1) */
+static void TestHeldInTheWay(void)
+{
+    struct { SMB2_UPCALL_HEADER Header; WCHAR Text[16]; } Rename = { { 0 } };
+    SMB2_SET_INFO_PARAMS Params = { 0 };
+    ULONGLONG Handle;
+    ULONG i;
+
+    Leases();
+    ClosesLast = TRUE;
+    ReadAndClose("f");
+    HOST_CHECK(Only()->HeldCount == 1);
+    HOST_CHECK(OpenAs("f", FILE_GENERIC_WRITE, 0, FILE_OVERWRITE_IF, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(InTheWay == 0, "%u opens met a file that was being closed", InTheWay);
+    CloseHandleOf(Handle);
+
+    /* the kept file is closed for its age, and the next program comes at once */
+    ReadAndClose("f");
+    EnterCriticalSection(&Only()->Lock);
+    Only()->Held->Until = 0;
+    SmbcHeldExpire(Only());
+    LeaveCriticalSection(&Only()->Lock);
+    HOST_CHECK(Only()->HeldCount == 0);
+    HOST_CHECK(OpenAs("f", FILE_GENERIC_WRITE, 0, FILE_OVERWRITE_IF, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(InTheWay == 0, "%u opens met a file that was being closed", InTheWay);
+    CloseHandleOf(Handle);
+
+    /* somebody reads the file again while this one waits for the CLOSE */
+    ReadAndClose("f");
+    Meanwhile = ReadAgain;
+    HOST_CHECK(OpenAs("f", FILE_GENERIC_WRITE, 0, FILE_OVERWRITE_IF, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(InTheWay == 0, "%u opens met a file that was being closed", InTheWay);
+    CloseHandleOf(Handle);
+
+    /* a file that does not stand in the way is not waited for */
+    ReadAndClose("f");
+    ReadAndClose("g");
+    Journal[0] = 0;
+    HOST_CHECK(OpenAs("f", CHANGE, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    SAW("-close f ");
+    HOST_CHECK(Only()->HeldCount == 1);
+    CloseHandleOf(Handle);
+    Stop();
+
+    Leases();
+    ClosesLast = TRUE;
+    ReadAndClose("target");
+    HOST_CHECK(OpenAs("source", DELETE | SYNCHRONIZE, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    Rename.Header.Handle = Handle;
+    Rename.Header.Path.Offset = FIELD_OFFSET(__typeof__(Rename), Text);
+    Rename.Header.Path.Length = 6 * sizeof(WCHAR);
+    for (i = 0; i < 6; i++)
+        Rename.Text[i] = "target"[i];
+    Params.FileInformationClass = SMBC_FILE_RENAME_INFORMATION;
+    Params.Flags = SMB2_SET_INFO_FLAG_REPLACE_IF_EXISTS;
+    HOST_CHECK(SmbcEngineSetInfo(&Rename.Header, &Params) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(InTheWay == 0, "%u renames met a file that was being closed", InTheWay);
+    Stop();
+
+    /* the connection ends while the open waits */
+    Leases();
+    ReadAndClose("f");
+    Silent[Close] = TRUE;
+    Meanwhile = LoseServer;
+    OpenAs("f", FILE_GENERIC_WRITE, 0, FILE_OVERWRITE_IF, 0, &Handle);
+    Silent[Close] = FALSE;
+    Stop();
+}
+
+/* A server may still be busy with the lease of the last open when it has answered that one. Every open of a file names one
+ * key, and a file that nobody has open any more gets a new one (MS-SMB2 3.2.4.3, 3.2.5.7). */
+static void TestLeaseKeys(void)
+{
+    uint8_t Key[16];
+    ULONGLONG Handle;
+
+    Leases();
+    Answers[Create] = (int)SMBC_STATUS_STOPPED_ON_SYMLINK;
+    HOST_CHECK(OpenAs("f", FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, 0, &Handle) != SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Asked.LeaseState != 0);
+    memcpy(Key, Asked.LeaseKey, 16);
+    First = Reader("f");
+    HOST_CHECK_MSG(memcmp(Key, Asked.LeaseKey, 16) != 0, "the key of an open that failed is used again");
+    memcpy(Key, Asked.LeaseKey, 16);
+
+    /* while the file is open, by any spelling of its name */
+    Second = Writer("F");
+    HOST_CHECK(memcmp(Key, Asked.LeaseKey, 16) == 0);
+    CloseHandleOf(First);
+    First = Reader("f");
+    HOST_CHECK(memcmp(Key, Asked.LeaseKey, 16) == 0);
+    Handle = Reader("g");
+    HOST_CHECK(memcmp(Key, Asked.LeaseKey, 16) != 0);
+    CloseHandleOf(Handle);
+    CloseHandleOf(Second);
+    CloseHandleOf(First);
+    HOST_CHECK(Only()->HeldCount == 1);
+
+    /* nobody has it open any more */
+    First = Reader("f");
+    HOST_CHECK_MSG(memcmp(Key, Asked.LeaseKey, 16) != 0, "the key of a closed file is used again");
+    memcpy(Key, Asked.LeaseKey, 16);
+    CloseHandleOf(First);
+
+    /* a file that is kept open here has its key still */
+    HOST_CHECK(Only()->HeldCount == 2);
+    HOST_CHECK(OpenAs("f", FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(memcmp(Key, Asked.LeaseKey, 16) == 0);
+
+    /* two threads open it at the same time */
+    CloseHandleOf(Handle);
+    EnterCriticalSection(&Only()->Lock);
+    SmbcHeldCloseAll(Only());
+    LeaveCriticalSection(&Only()->Lock);
+    Settle();
+    Meanwhile = OpenAnother;
+    First = Reader("h");
+    HOST_CHECK_MSG(memcmp(OtherKeys[0], OtherKeys[1], 16) == 0, "two opens of one file have two keys");
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    Stop();
+}
+
+static void ONE_KEY(int Line, const char *What)
+{
+    HOST_CHECK_MSG(OwnBreaks == 0, "line %d, %s: %u opens broke a lease of this client", Line, What, OwnBreaks);
+    HOST_CHECK_MSG(OldKeys == 0, "line %d, %s: %u opens named a key that was over", Line, What, OldKeys);
+    OwnBreaks = OldKeys = 0;
+}
+
+static void RenameTo(ULONGLONG Handle, const char *Name)
+{
+    struct { SMB2_UPCALL_HEADER Header; WCHAR Text[16]; } Rename = { { 0 } };
+    SMB2_SET_INFO_PARAMS Params = { 0 };
+    ULONG i;
+
+    Rename.Header.Handle = Handle;
+    Rename.Header.Path.Offset = FIELD_OFFSET(__typeof__(Rename), Text);
+    for (i = 0; Name[i] != 0; i++)
+        Rename.Text[i] = Name[i];
+    Rename.Header.Path.Length = i * sizeof(WCHAR);
+    Params.FileInformationClass = SMBC_FILE_RENAME_INFORMATION;
+    HOST_CHECK(SmbcEngineSetInfo(&Rename.Header, &Params) == SMBC_STATUS_SUCCESS);
+}
+
+static VOID OpenDuringClose(VOID) { Second = Reader("f"); }
+
+/* the key of a file lives as long as the server has the file open for this client, whatever it is called by then */
+static void TestLeaseKeyLives(void)
+{
+    uint8_t Key[16];
+    ULONGLONG Handle, Third;
+    ULONG Done;
+
+    /* two opens at once, and one more */
+    Leases();
+    Meanwhile = OpenDuringClose;
+    First = Reader("f");
+    Third = Writer("f");
+    ONE_KEY(__LINE__, "opens at once");
+    CloseHandleOf(Third);
+    CloseHandleOf(Second);
+    CloseHandleOf(First);
+
+    /* the kept file is being closed for its age when it is read again */
+    ReadAndClose("f");
+    HOST_CHECK(Only()->HeldCount == 1);
+    EnterCriticalSection(&Only()->Lock);
+    Only()->Held->Until = 0;
+    SmbcHeldExpire(Only());
+    LeaveCriticalSection(&Only()->Lock);
+    HOST_CHECK(Only()->HeldCount == 0);
+    First = Reader("f");
+    ONE_KEY(__LINE__, "an open during the delayed close");
+
+    /* and after the server has confirmed it */
+    CloseHandleOf(First);
+    HOST_CHECK(Only()->HeldCount == 1);
+    EnterCriticalSection(&Only()->Lock);
+    SmbcHeldCloseAll(Only());
+    LeaveCriticalSection(&Only()->Lock);
+    Settle();
+    First = Reader("f");
+    ONE_KEY(__LINE__, "an open after the close");
+    CloseHandleOf(First);
+
+    /* a file that is not kept, and another thread */
+    First = Writer("f");
+    Meanwhile = OpenDuringClose;
+    CloseHandleOf(First);
+    ONE_KEY(__LINE__, "an open during a close");
+    CloseHandleOf(Second);
+    Stop();
+
+    /* an open without a lease keeps no key alive */
+    Leases();
+    HOST_CHECK(OpenAs("f", FILE_GENERIC_READ | DELETE, SHARE_ALL, FILE_OPEN, FILE_DELETE_ON_CLOSE, &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Asked.LeaseState == 0);
+    First = Writer("f");
+    CloseHandleOf(First);
+    First = Writer("f");
+    ONE_KEY(__LINE__, "an open without a lease");
+    CloseHandleOf(First);
+    CloseHandleOf(Handle);
+    Stop();
+
+    /* nor does a file of a drive that was disconnected by force */
+    Leases();
+    Drive = 'X';
+    HOST_CHECK(Open("server", "data", "f", &First) == SMBC_STATUS_SUCCESS && Asked.LeaseState != 0);
+    Drive = 0;
+    SmbcOpensRevoke(&Luid, L'X');
+    HOST_CHECK(Sent[Close] == 1);
+    Second = Writer("f");
+    ONE_KEY(__LINE__, "a drive that is gone");
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    Stop();
+
+    /* the key moves with a file that gets another name, and does not stay with the old one */
+    Leases();
+    HOST_CHECK(OpenAs("f", CHANGE | DELETE, SHARE_ALL, FILE_OPEN, 0, &First) == SMBC_STATUS_SUCCESS);
+    memcpy(Key, Asked.LeaseKey, 16);
+    RenameTo(First, "moved");
+    Second = Writer("moved");
+    HOST_CHECK_MSG(Asked.LeaseState != 0 && memcmp(Key, Asked.LeaseKey, 16) == 0, "a renamed file has another key");
+    Third = Writer("f");
+    HOST_CHECK_MSG(Asked.LeaseState != 0 && memcmp(Key, Asked.LeaseKey, 16) != 0, "a new file has the key of the renamed one");
+    CloseHandleOf(Third);
+    CloseHandleOf(Second);
+    CloseHandleOf(First);
+    Stop();
+
+    /* a file that comes back after the connection was lost */
+    Keeping();
+    HOST_CHECK(OpenAs("f", CHANGE | DELETE, SHARE_ALL, FILE_OPEN, 0, &First) == SMBC_STATUS_SUCCESS);
+    memcpy(Key, Asked.LeaseKey, 16);
+    RenameTo(First, "moved");
+    DropAll("the cable is out");
+    HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Claims == 1 && Refused == 0 && memcmp(Key, Asked.LeaseKey, 16) == 0);
+    Second = Writer("moved");
+    HOST_CHECK_MSG(memcmp(Key, Asked.LeaseKey, 16) == 0, "a file that came back has another key");
+    CloseHandleOf(Second);
+    CloseHandleOf(First);
+    Second = Writer("moved");
+    HOST_CHECK_MSG(memcmp(Key, Asked.LeaseKey, 16) != 0, "the key of a closed file is used again");
+    CloseHandleOf(Second);
+    RunOthers();
+    StopKeeping();
 }
 
 static NTSTATUS LockAs(ULONGLONG Handle, ULONGLONG Offset, ULONGLONG Length, ULONG Flags)
@@ -4452,6 +4795,9 @@ int main(void)
     TestHeldChange();
     TestRenameTwice();
     TestHeldBreak();
+    TestHeldInTheWay();
+    TestLeaseKeys();
+    TestLeaseKeyLives();
     TestHeldEnd();
     TestLocks();
     TestLockedWrites();
