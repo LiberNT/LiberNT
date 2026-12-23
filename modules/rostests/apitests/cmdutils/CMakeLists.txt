@@ -30,6 +30,7 @@ list(APPEND SOURCE
     where.c
     where_absolute.c
     where_relative.c
+    where_qualified.c
     xcopy.c)
 
 add_executable(cmdutils_apitest ${SOURCE})

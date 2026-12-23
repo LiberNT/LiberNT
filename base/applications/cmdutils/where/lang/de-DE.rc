@@ -47,6 +47,7 @@ Beispiele:\n\
     IDS_ENVPAT_WITH_R "FEHLER: ""$env:pattern""kann nicht mit /R benutzt werden.\n"
     IDS_PATHPAT_WITH_R "FEHLER: ""path:pattern"" Format kann nicht mit /R benutzt werden.\n"
     IDS_BAD_PATHPAT "FEHLER: Ungültiges Suchmuster ist in ""path:pattern"" angegeben.\n"
+    IDS_MISSING_PATTERN "FEHLER: Suchmuster fehlt in ""%ls"".\n"
     IDS_OUTOFMEMORY "FEHLER: Ungenügender Speicher.\n"
     IDS_BAD_ENVVAR "FEHLER: Umgebungsvariable ""%ls"" wurde nicht gefunden.\n"
     IDS_CANT_FOUND "FEHLER: Das System konnte die angegebene Datei nicht finden.\n"

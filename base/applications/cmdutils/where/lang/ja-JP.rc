@@ -50,6 +50,7 @@ BEGIN
     IDS_ENVPAT_WITH_R "エラー: ""$env:pattern"" は /R と一緒に使用できません。\n"
     IDS_PATHPAT_WITH_R "エラー: ""path:pattern"" 形式は /R と一緒に使用できません。\n"
     IDS_BAD_PATHPAT "エラー: ""path:pattern"" に無効なパターンが指定されています。\n"
+    IDS_MISSING_PATTERN "エラー: ""%ls"" にパターンがありません。\n"
     IDS_OUTOFMEMORY "エラー: メモリが不足しています。\n"
     IDS_BAD_ENVVAR "エラー: 環境変数 ""%ls"" が見つかりません。\n"
     IDS_CANT_FOUND "エラー: 指定されたファイルが見つかりません。\n"

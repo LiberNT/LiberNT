@@ -51,6 +51,7 @@ Przykłady:\n\
     IDS_ENVPAT_WITH_R "BŁĄD: ""$env:pattern"" nie może być użyty z /R.\n"
     IDS_PATHPAT_WITH_R "BŁĄD: ""path:pattern"" nie może być użyty z /R.\n"
     IDS_BAD_PATHPAT "BŁĄD: Określono nieprawidłowy wzorzec w ""path:pattern"".\n"
+    IDS_MISSING_PATTERN "BŁĄD: Brak wzorca w ""%ls"".\n"
     IDS_OUTOFMEMORY "BŁĄD: Brak pamięci.\n"
     IDS_BAD_ENVVAR "BŁĄD: Nie znaleziono zmiennej środowiskowej ""%ls"".\n"
     IDS_CANT_FOUND "BŁĄD: System nie mógł znaleźć określonego pliku.\n"

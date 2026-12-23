@@ -637,26 +637,14 @@ ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
 }
 
 static BOOL
-SearchPattern(PWSTR Pattern, BOOL *Failed, BOOL *Reported)
+SearchPattern(PWSTR Pattern, BOOL *Reported)
 {
     PWSTR Separator = wcsrchr(Pattern, L':');
 
-    if (Separator && Separator != Pattern + 1)
+    if (Separator)
     {
         BOOL Success;
 
-        if (RecursiveRoot)
-        {
-            ReportError(Pattern[0] == L'$' ? IDS_ENVPAT_WITH_R : IDS_PATHPAT_WITH_R);
-            *Failed = TRUE;
-            return TRUE;
-        }
-        if (!Separator[1])
-        {
-            ReportError(IDS_BAD_PATHPAT);
-            *Failed = TRUE;
-            return TRUE;
-        }
         if (wcspbrk(Separator + 1, L"\\/"))
             return TRUE;
 
@@ -710,7 +698,7 @@ RunWhere(INT argc, WCHAR **argv)
 {
     typedef BOOL (WINAPI *PFN_DISABLE_REDIRECTION)(PVOID *);
     PFN_DISABLE_REDIRECTION DisableRedirection;
-    BOOL Help = FALSE, Failed = FALSE, Found = FALSE;
+    BOOL Help = FALSE, Found = FALSE;
     PVOID Redirection;
     ULONG Index;
 
@@ -727,12 +715,25 @@ RunWhere(INT argc, WCHAR **argv)
     for (Index = 0; Index < Patterns.Count; Index++)
     {
         PCWSTR Pattern = Patterns.Items[Index];
+        PCWSTR Separator = wcsrchr(Pattern, L':');
         WCHAR Drive = towupper(Pattern[0]);
 
-        if (Drive >= L'A' && Drive <= L'Z' &&
-            wcsrchr(Pattern, L':') == Pattern + 1 && Pattern[2] == L'\\')
+        if (!Separator)
+            continue;
+        if (RecursiveRoot)
         {
-            ConResPuts(StdErr, RecursiveRoot ? IDS_PATHPAT_WITH_R : IDS_BAD_PATHPAT);
+            ConResPuts(StdErr, Pattern[0] == L'$' ? IDS_ENVPAT_WITH_R : IDS_PATHPAT_WITH_R);
+            return WhereFailed;
+        }
+        if (!Separator[1])
+        {
+            ConResPrintf(StdErr, IDS_MISSING_PATTERN, Pattern[0] == L'$' ? L"$env:pattern" : L"path:pattern");
+            return WhereFailed;
+        }
+        if (Drive >= L'A' && Drive <= L'Z' &&
+            Separator == Pattern + 1 && (Separator[1] == L'\\' || Separator[1] == L'/'))
+        {
+            ConResPuts(StdErr, IDS_BAD_PATHPAT);
             return WhereFailed;
         }
     }
@@ -752,8 +753,8 @@ RunWhere(INT argc, WCHAR **argv)
         PWSTR Pattern = Patterns.Items[Index];
         BOOL Reported = FALSE;
 
-        if (!SearchPattern(Pattern, &Failed, &Reported) ||
-            (!Results.Count && !Reported && !Failed && !Quiet && !ListAdd(&Missing, Pattern, wcslen(Pattern))))
+        if (!SearchPattern(Pattern, &Reported) ||
+            (!Results.Count && !Reported && !Quiet && !ListAdd(&Missing, Pattern, wcslen(Pattern))))
         {
             ReportError(IDS_OUTOFMEMORY);
             return WhereFailed;
@@ -762,8 +763,6 @@ RunWhere(INT argc, WCHAR **argv)
         ListFree(&Results);
     }
 
-    if (Failed)
-        return WhereFailed;
     if (Found)
     {
         for (Index = 0; Index < Missing.Count; Index++)
