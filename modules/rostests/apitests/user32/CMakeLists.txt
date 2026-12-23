@@ -92,6 +92,7 @@ list(APPEND SOURCE
     EmptyClipboard.c
     EditCreationTitle.c
     EditMirroring.c
+    MirroredScrollLook.c
     MirroredScrollBar.c
     EnableScrollBar.c
     EnumDisplaySettings.c
