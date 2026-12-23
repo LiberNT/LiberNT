@@ -508,6 +508,8 @@ IppMonParseResponse(const BYTE *Data, DWORD Length, PIPPMON_RESPONSE Response)
 
         if (NameLength)
         {
+            if (memchr(Name, 0, NameLength))
+                goto Invalid;
             CurrentNameLength = min(NameLength, sizeof(CurrentName) - 1);
             CopyMemory(CurrentName, Name, CurrentNameLength);
             CurrentName[CurrentNameLength] = 0;
@@ -535,7 +537,7 @@ IppMonParseResponse(const BYTE *Data, DWORD Length, PIPPMON_RESPONSE Response)
                 if (IppReadU32(Value) == 128)
                     Response->Pclm128 = TRUE;
             }
-            if (!_stricmp(CurrentName, "document-format-supported") &&
+            if (Tag == IPP_TAG_MIME_MEDIA_TYPE && !_stricmp(CurrentName, "document-format-supported") &&
                 !IppListAppend(&Formats, Value, ValueLength))
                 goto NoMemory;
             if (!_stricmp(CurrentName, "media-default") && ValueLength < sizeof(Response->DefaultMedia))
@@ -543,7 +545,7 @@ IppMonParseResponse(const BYTE *Data, DWORD Length, PIPPMON_RESPONSE Response)
                 CopyMemory(Response->DefaultMedia, Value, ValueLength);
                 Response->DefaultMedia[ValueLength] = 0;
             }
-            if (!_stricmp(CurrentName, "media-supported") &&
+            if (Tag == IPP_TAG_KEYWORD && !_stricmp(CurrentName, "media-supported") &&
                 !IppListAppend(&Media, Value, ValueLength))
                 goto NoMemory;
             if (!_stricmp(CurrentName, "printer-state-reasons") &&

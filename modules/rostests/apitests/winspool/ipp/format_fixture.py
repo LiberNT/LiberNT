@@ -18,19 +18,23 @@ def attribute(tag, key, value):
 
 def capabilities(profile):
     """Return the format list and the advertised raster constraints."""
+    format_tag = 0x44 if profile == 10 else 0x49
+    format_name = "document-format-supported"
+    if profile == 11:
+        format_name += "\x00x"
     formats = [b"application/PCLm"]
     if profile == 2:
         formats.append(b"application/pdf")
     if profile == 5:
         formats = [b"application/pdf"]
-    if profile >= 6:
+    if profile in (6, 7, 8, 9, 12):
         formats = [b"image/pwg-raster"]
         if profile == 7:
             formats.append(b"application/pdf")
-    data = attribute(0x49, "document-format-supported", formats[0])
+    data = attribute(format_tag, format_name, formats[0])
     for value in formats[1:]:
         data += attribute(0x49, "", value)
-    if profile >= 6:
+    if profile in (6, 7, 8, 9, 12):
         dpi = 600 if profile == 8 else 300
         data += attribute(0x32, "pwg-raster-document-resolution-supported", struct.pack(">IIB", dpi, dpi, 3))
         data += attribute(0x44, "pwg-raster-document-type-supported", b"black_1" if profile == 9 else b"sgray_8")
@@ -41,14 +45,14 @@ def capabilities(profile):
         data += attribute(0x44, "pclm-compression-method-preferred", b"rle")
         dpi = 300 if profile == 4 else 600
         data += attribute(0x32, "pclm-source-resolution-supported", struct.pack(">IIB", dpi, dpi, 3))
-    data += attribute(0x44, "media-supported", b"na_letter_8.5x11in")
+    data += attribute(0x41 if profile == 12 else 0x44, "media-supported", b"na_letter_8.5x11in")
     data += attribute(0x44, "media-default", b"na_letter_8.5x11in")
     return data + attribute(0x44, "printer-state-reasons", b"none")
 
 
 def validate_document(profile, body):
     """Reject incompatible, mislabelled or duplicate submissions."""
-    if profile in (4, 8, 9):
+    if profile >= 10 or profile in (4, 8, 9):
         return False
     mime = b"application/pdf" if profile in (2, 5, 7) else b"application/PCLm"
     if profile == 6:
@@ -81,13 +85,13 @@ def validate_document(profile, body):
 
 
 class Printer(BaseHTTPRequestHandler):
-    """Expose nine local queues on one IPP listener."""
+    """Expose local queues on one IPP listener."""
 
     def do_POST(self):
-        if self.path not in {f"/ipp/{i}" for i in range(1, 10)}:
+        if self.path not in {f"/ipp/{i}" for i in range(1, 13)}:
             self.send_error(404)
             return
-        profile = int(self.path[-1])
+        profile = int(self.path.split("/")[-1])
         length = int(self.headers.get("Content-Length", "0"))
         if not 8 <= length <= 64 * 1024 * 1024:
             self.send_error(400)
