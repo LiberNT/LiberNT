@@ -1,0 +1,11 @@
+spec2def(usbmon.dll usbmon.spec)
+add_library(usbmon MODULE device.c monitor.c ${CMAKE_CURRENT_BINARY_DIR}/usbmon.def)
+set_module_type(usbmon win32dll UNICODE)
+add_importlibs(usbmon winspool winusb setupapi advapi32 msvcrt kernel32 ntdll)
+add_cd_file(TARGET usbmon DESTINATION reactos/system32 FOR all)
+add_driver_inf(usbmon usbprint.inf)
+
+add_executable(usbsetup setup.c device.c)
+set_module_type(usbsetup win32cui UNICODE)
+add_importlibs(usbsetup winusb setupapi advapi32 winspool msvcrt kernel32 ntdll)
+add_cd_file(TARGET usbsetup DESTINATION reactos/system32 FOR all)
