@@ -199,7 +199,7 @@ JoinPath(PCWSTR Directory, PCWSTR Name, PCWSTR Suffix)
     return Path;
 }
 
-static VOID
+static BOOL
 PrintMatch(PCWSTR Path, PWIN32_FIND_DATAW Data)
 {
     WCHAR Date[64], Time[64];
@@ -231,6 +231,7 @@ PrintMatch(PCWSTR Path, PWIN32_FIND_DATAW Data)
     {
         ConPrintf(StdOut, Quote ? L"\"%s\"\n" : L"%s\n", Path);
     }
+    return TRUE;
 }
 
 static PWHERE_DIRECTORY_MATCH
@@ -294,8 +295,8 @@ EmitDirectoryMatch(PCWSTR Directory, PWHERE_DIRECTORY_MATCH Match)
             Success = ListAdd(&Results, Path, wcslen(Path));
             if (Success && !Quiet)
             {
-                for (Index = 0; Index < Match->Copies; Index++)
-                    PrintMatch(Path, &Match->Data);
+                for (Index = 0; Success && Index < Match->Copies; Index++)
+                    Success = PrintMatch(Path, &Match->Data);
             }
         }
         free(Path);
