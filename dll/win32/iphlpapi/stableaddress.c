@@ -28,6 +28,7 @@ NotifyStableUnicastIpAddressTable(
 
     if (NotificationHandle == NULL)
         return ERROR_INVALID_PARAMETER;
+    *NotificationHandle = NULL;
     /* TODO: wait for tentative addresses and call the callback, they are returned as they are now */
     return GetUnicastIpAddressTable(Family, Table);
 }
