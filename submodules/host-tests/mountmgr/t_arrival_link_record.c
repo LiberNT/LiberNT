@@ -113,6 +113,8 @@ NTSTATUS NTAPI IoCreateSymbolicLink(PUNICODE_STRING SymbolicLinkName, PUNICODE_S
 NTSTATUS NTAPI IoDeleteSymbolicLink(PUNICODE_STRING SymbolicLinkName)
 {
     DeleteCalls++;
+    LinkObjectExists = FALSE;
+    LinkTargetDevice = NULL;
     return STATUS_SUCCESS;
 }
 
@@ -425,6 +427,22 @@ int main(void)
     HOST_CHECK(CreateCalls == 1 && DeleteCalls == 0);
     TeardownDevice(DeviceInformation);
     HOST_CHECK_MSG(LiveAllocations == Balance, "a created link leaks %ld allocations", (long)(LiveAllocations - Balance));
+
+    NewExtension();
+    Balance = LiveAllocations;
+    Saved = MakeSavedLink(VolumeLinkBuffer);
+    InsertTailList(&Extension.SavedLinksListHead, &Saved->SavedLinksListEntry);
+    Status = Arrive();
+    HOST_CHECK(Status == STATUS_SUCCESS);
+    DeviceInformation = OnlyDevice();
+    HOST_CHECK(DeviceInformation != NULL);
+    Recorded = CountLinks(DeviceInformation, &Online);
+    HOST_CHECK(Recorded == 1 && Online);
+    HOST_CHECK(LinkCreatedNotifications == 1);
+    HOST_CHECK(LinkObjectExists && LinkTargetDevice == &VolumeDevice);
+    HOST_CHECK(IsListEmpty(&Extension.SavedLinksListHead));
+    TeardownDevice(DeviceInformation);
+    HOST_CHECK(LiveAllocations == Balance);
 
     /* Creation fails, a saved link matches and its recreation succeeds: the redirection is recorded. */
     NewExtension();
