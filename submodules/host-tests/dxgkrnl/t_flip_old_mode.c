@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A flip of a compositor that claimed its source for the mode before a mode set does not reach the driver
+ * PURPOSE:     A compositor's flip for the mode before a mode set stays from the driver, and a lost flip ends with its claim
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -430,6 +430,31 @@ static VOID Flip(VOID)
     DxgkpReleasePresentEntry(&Entry);
 }
 
+/* The driver takes the flip and no v-sync ever shows it */
+static VOID FlipIsLost(VOID)
+{
+    ULONG Before = Addresses;
+
+    FlipStatus = STATUS_PENDING;
+    RunOther(Flip);
+    HOST_CHECK_MSG(Addresses - Before == 1 && OtherRuns, "%s: the lost flip ends with 0x%08X", Case, FlipStatus);
+    HostSetInterruptTime(KeQueryInterruptTime() + DXGK_MMIO_FLIP_TIMEOUT_100NS);
+    if (OtherRuns)
+        ResumeOther();
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_IO_TIMEOUT, "%s: the lost flip ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(Queue(0)->MmioFault.Status == STATUS_IO_TIMEOUT, "%s: the lost flip leaves the queue open", Case);
+}
+
+static VOID FlipIsRefused(VOID)
+{
+    ULONG Before = Addresses;
+
+    FlipStatus = STATUS_PENDING;
+    RunOther(Flip);
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_IO_TIMEOUT, "%s: the refused flip ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(Addresses == Before, "%s: the refused flip reaches the driver", Case);
+}
+
 static VOID FlipIs(BOOLEAN Shown)
 {
     ULONG Before = Addresses;
@@ -474,6 +499,8 @@ static VOID ToSmallerMode(VOID) { Commit(6, 4); }
 
 int main(void)
 {
+    ULONG i;
+
     Start("a flip in the mode of the claim");
     Commit(8, 4);
     Claim(8, 4);
@@ -541,6 +568,35 @@ int main(void)
     FlipIs(TRUE);
     Commit(8, 6);
     FlipIs(FALSE);
+    Finish(TRUE);
+
+    Start("a flip after a lost one");
+    Commit(8, 4);
+    Claim(8, 4);
+    FlipIs(TRUE);
+    FlipIsLost();
+    FlipIsRefused();
+    HOST_CHECK_MSG(Pins == 2, "%s: %d buffers are pinned, expected the shown and the lost one", Case, Pins);
+    Release();
+    Claim(8, 4);
+    FlipIs(TRUE);
+    HOST_CHECK_MSG(Pins == 1, "%s: %d buffers are pinned once a flip is shown", Case, Pins);
+    Finish(TRUE);
+
+    Start("claims that lose every flip");
+    Commit(8, 4);
+    for (i = 0; i <= DXGKP_MMIO_RECLAIM_LIMIT; i++)
+    {
+        Claim(8, 4);
+        FlipIsLost();
+        Release();
+    }
+    Claim(8, 4);
+    FlipIsRefused();
+    HOST_CHECK_MSG(Pins == DXGKP_MMIO_RECLAIM_LIMIT + 1, "%s: %d buffers are pinned", Case, Pins);
+    Commit(8, 4);
+    FlipIs(TRUE);
+    HOST_CHECK_MSG(Pins == 1, "%s: %d buffers are pinned once a flip is shown", Case, Pins);
     Finish(TRUE);
     return HOST_CHECK_DONE();
 }
