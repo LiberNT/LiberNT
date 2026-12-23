@@ -112,3 +112,36 @@ START_TEST(choice)
     ok(!strncmp(Output, "\r\nCHOICE [/C ", 13), "got '%.40s'\n", Output);
     ok(!Errors[0], "got '%s'\n", Errors);
 }
+
+START_TEST(choice_timeout_values)
+{
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/T 0 /D Y", 1, "[Y,N]?Y\r\n", "" },
+        { L"/T +0 /D Y", 1, "[Y,N]?Y\r\n", "" },
+        { L"/T -0 /D Y", 1, "[Y,N]?Y\r\n", "" },
+        { L"/T \"0 \" /D Y", 1, "[Y,N]?Y\r\n", "" },
+        { L"/T \" 0 \" /D Y", 1, "[Y,N]?Y\r\n", "" },
+        { L"/T \"\t0\" /D Y", 1, "[Y,N]?Y\r\n", "" },
+        { L"/T \"0 \t\" /D Y", 1, "[Y,N]?Y\r\n", "" },
+        { L"/T \"-0 \" /D Y", 1, "[Y,N]?Y\r\n", "" },
+        { L"/T 0000000000000000000000 /D Y", 1, "[Y,N]?Y\r\n", "" },
+        { L"/T \"\" /D Y", 255, "", "ERROR: The timeout factor cannot be empty.\r\n" },
+        { L"/T \" \" /D Y", 255, "", "ERROR: The timeout factor cannot be empty.\r\n" },
+        { L"/T \"\t\" /D Y", 255, "", "ERROR: The timeout factor cannot be empty.\r\n" },
+        { L"/T \"  \t \" /D Y", 255, "", "ERROR: The timeout factor cannot be empty.\r\n" },
+        { L"/T 0x0 /D Y", 255, "", "ERROR: The timeout factor is invalid.\r\n" },
+        { L"/T \"+ 0\" /D Y", 255, "", "ERROR: The timeout factor is invalid.\r\n" },
+        { L"/T \"0 x\" /D Y", 255, "", "ERROR: The timeout factor is invalid.\r\n" },
+        { L"/T \"0\t0\" /D Y", 255, "", "ERROR: The timeout factor is invalid.\r\n" },
+        { L"/T \"\x00a0\" /D Y", 255, "", "ERROR: The timeout factor is invalid.\r\n" },
+        { L"/T \"0\x00a0\" /D Y", 255, "", "ERROR: The timeout factor is invalid.\r\n" },
+        { L"/T \"\x2003\" /D Y", 255, "", "ERROR: The timeout factor is invalid.\r\n" },
+        { L"/T \"0\x2003\" /D Y", 255, "", "ERROR: The timeout factor is invalid.\r\n" },
+        { L"/T -1 /D Y", 255, "", "ERROR: Invalid syntax. Valid range for /T is 0 - 9999.\r\n" HINT },
+        { L"/T 10000 /D Y", 255, "", "ERROR: Invalid syntax. Valid range for /T is 0 - 9999.\r\n" HINT },
+        { L"/T \"\"", 255, "", "ERROR: Invalid syntax. /T can be specified only when /D is specified.\r\n" HINT },
+    };
+
+    CheckTool(L"choice", Tests, ARRAYSIZE(Tests));
+}

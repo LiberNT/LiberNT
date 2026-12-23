@@ -119,9 +119,13 @@ CheckTimeout(_Out_ PLONG Seconds)
     if (!Options[OptionTimeout].Present)
         return Fail(IDS_DEFAULT_ALONE, TRUE);
 
+    Text += wcsspn(Text, L" \t");
+    if (!*Text)
+        return Fail(IDS_TIMEOUT_EMPTY, FALSE);
+
     _set_errno(0);
     *Seconds = wcstol(Text, &End, 10);
-    if (End == Text || *End || errno == ERANGE)
+    if (End == Text || errno == ERANGE || End[wcsspn(End, L" \t")])
         return Fail(IDS_TIMEOUT_INVALID, FALSE);
     if (*Seconds < 0 || *Seconds > MAX_SECONDS)
         return Fail(IDS_TIMEOUT_RANGE, TRUE);
