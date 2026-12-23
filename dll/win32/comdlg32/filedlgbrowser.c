@@ -38,6 +38,7 @@
 #include "shlguid.h"
 #include "servprov.h"
 #include "wine/debug.h"
+#include <libernt/netfolder.h>
 #ifdef __LIBERNT__
 EXTERN_C HRESULT DoUpdateAutoCompleteWithCWD(const FileOpenDlgInfos *info, LPCITEMIDLIST pidl);
 #endif
@@ -124,7 +125,8 @@ static void COMDLG32_DumpSBSPFlags(UINT uflags)
     }
 }
 
-static void COMDLG32_UpdateCurrentDir(const FileOpenDlgInfos *fodInfos)
+/* a folder of another computer becomes the current directory once a file in it is chosen */
+void COMDLG32_UpdateCurrentDir(const FileOpenDlgInfos *fodInfos, BOOL chosen)
 {
     LPSHELLFOLDER psfDesktop;
     STRRET strret;
@@ -140,7 +142,7 @@ static void COMDLG32_UpdateCurrentDir(const FileOpenDlgInfos *fodInfos)
         WCHAR wszCurrentDir[MAX_PATH];
         
         res = StrRetToBufW(&strret, fodInfos->ShellInfos.pidlAbsCurrent, wszCurrentDir, MAX_PATH);
-        if (SUCCEEDED(res))
+        if (SUCCEEDED(res) && (chosen || !LntIsSlowPath(wszCurrentDir)))
             SetCurrentDirectoryW(wszCurrentDir);
     }
 #ifdef __LIBERNT__
@@ -415,7 +417,7 @@ static HRESULT WINAPI IShellBrowserImpl_BrowseObject(IShellBrowser *iface,
     ILFree(fodInfos->ShellInfos.pidlAbsCurrent);
     fodInfos->ShellInfos.pidlAbsCurrent = pidlTmp;
 
-    COMDLG32_UpdateCurrentDir(fodInfos);
+    COMDLG32_UpdateCurrentDir(fodInfos, FALSE);
 
 #ifndef __LIBERNT__
     GetWindowRect(GetDlgItem(This->hwndOwner, IDC_SHELLSTATIC), &rectView);

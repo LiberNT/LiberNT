@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2021 Katayama Hirofumi MZ <katayama.hirofumi.mz@gmail.com>
  */
 #include "precomp.h"
+#include <libernt/netfolder.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(commdlg);
 
@@ -84,7 +85,8 @@ DoUpdateAutoCompleteWithCWD(const FileOpenDlgInfos *info, LPCITEMIDLIST pidl)
         pCWD->SetDirectory(szPath);
     if (pDropDown)
         pDropDown->ResetEnumerator();
-    if (pACList)
+    /* the completion lists a folder of another computer itself, on its own thread, once a name is typed */
+    if (pACList && !LntIsSlowPath(szPath))
         pACList->Expand(L"");
 
     return S_OK;

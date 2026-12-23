@@ -35,6 +35,7 @@ static const struct
     { "cut", { 'F', CONTROL | 'X' } },
     { "the menu of a file", { 'F', SHIFT | VK_F10, VK_ESCAPE, VK_ESCAPE } },
     { "the menu of a program", { 'P', SHIFT | VK_F10, VK_ESCAPE, VK_ESCAPE } },
+    { "the menu of a shortcut", { 'S', SHIFT | VK_F10, VK_ESCAPE, VK_ESCAPE } },
     { "the menu of a folder", { 'D', SHIFT | VK_F10, VK_ESCAPE, VK_ESCAPE } },
     { "the menu of the background", { SHIFT | VK_F10, VK_ESCAPE, VK_ESCAPE } },
     { "open a folder", { 'D', VK_RETURN } },
