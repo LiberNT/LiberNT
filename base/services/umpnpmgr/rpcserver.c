@@ -4696,12 +4696,12 @@ PNP_HwProfFlags(
     if (ulConfig == 0)
     {
         wcscpy(szKeyName,
-               L"System\\CurrentControlSet\\HardwareProfiles\\Current\\System\\CurrentControlSet\\Enum");
+               L"System\\CurrentControlSet\\Hardware Profiles\\Current");
     }
     else
     {
         _swprintf(szKeyName,
-                  L"System\\CurrentControlSet\\HardwareProfiles\\%04lu\\System\\CurrentControlSet\\Enum",
+                  L"System\\CurrentControlSet\\Hardware Profiles\\%04lu",
                   ulConfig);
     }
 
@@ -4714,8 +4714,10 @@ PNP_HwProfFlags(
 
     if (ulAction == PNP_GET_HWPROFFLAGS)
     {
+        _snwprintf(szKeyName, _countof(szKeyName), L"System\\CurrentControlSet\\Enum\\%s", pDeviceID);
+        szKeyName[_countof(szKeyName) - 1] = UNICODE_NULL;
         if (RegOpenKeyExW(hKey,
-                          pDeviceID,
+                          szKeyName,
                           0,
                           KEY_QUERY_VALUE,
                           &hDeviceKey) != ERROR_SUCCESS)
