@@ -22,8 +22,50 @@ static struct
     INT Answer;     /* a button, or 0 to close the window */
     UINT Asked;
     BOOL Entered;
+    UINT Marks;
+    BOOL Listed;
     WCHAR Text[1024];
 } Question;
+
+static
+UINT
+DirectionMarks(
+    _In_ PCWSTR Text)
+{
+    UINT Count = 0;
+
+    for (; *Text != 0; Text++)
+        Count += (*Text >= 0x202A && *Text <= 0x202E) || (*Text >= 0x2066 && *Text <= 0x2069);
+    return Count;
+}
+
+static
+BOOL CALLBACK
+ReadControl(
+    _In_ HWND Control,
+    _In_ LPARAM lParam)
+{
+    WCHAR Class[32] = L"", Text[1024] = L"";
+    LRESULT Count, i;
+
+    GetClassNameW(Control, Class, _countof(Class));
+    if (_wcsicmp(Class, L"ListBox") != 0)
+    {
+        SendMessageW(Control, WM_GETTEXT, _countof(Text), (LPARAM)Text);
+        Question.Marks += DirectionMarks(Text);
+        return TRUE;
+    }
+    Count = SendMessageW(Control, LB_GETCOUNT, 0, 0);
+    for (i = 0; i < Count; i++)
+    {
+        if (SendMessageW(Control, LB_GETTEXTLEN, i, 0) >= (LRESULT)_countof(Text))
+            continue;
+        SendMessageW(Control, LB_GETTEXT, i, (LPARAM)Text);
+        Question.Marks += DirectionMarks(Text);
+        Question.Listed = TRUE;
+    }
+    return TRUE;
+}
 
 /* Answers every window that a call on this thread shows, as soon as it is there. Windows 11 shows a wizard to connect a
  * drive: its default button is there once its first control gets the focus. */
@@ -47,6 +89,7 @@ AnswerHook(
             SetPropW(Window, L"Answered", Window);
             Question.Asked++;
             GetDlgItemTextW(Window, 0xFFFF, Question.Text, _countof(Question.Text));
+            EnumChildWindows(Window, ReadControl, 0);
             if (Question.Answer == 0)
                 PostMessageW(Window, WM_CLOSE, 0, 0);
             else if (!Wizard)
@@ -97,6 +140,7 @@ TestCancel(VOID)
     ok(Error == (DWORD)-1, "a closed window: %lu\n", Error);
     ok(Question.Asked == 1, "%u windows\n", Question.Asked);
     ok(Connect.dwDevNum == 99, "drive number %lu\n", Connect.dwDevNum);
+    ok(Question.Marks == 0, "%u direction marks in a window that is read from the left\n", Question.Marks);
 
     ZeroMemory(&Disconnect, sizeof(Disconnect));
     Disconnect.cbStructure = sizeof(Disconnect);
@@ -241,9 +285,108 @@ TestConnect(VOID)
     }
 }
 
+/* a letter keeps its colon in a sentence that is read from the right */
+static
+VOID
+TestList(VOID)
+{
+    WCHAR Share[MAX_PATH], Letter[3] = L"Z:";
+    DWORD Error, Drives = GetLogicalDrives();
+    NETRESOURCEW Resource;
+
+    if (!UncShareRoot(Share, _countof(Share)))
+    {
+        skip("APITEST_UNC_SHARE is not set\n");
+        return;
+    }
+    while (Letter[0] > L'C' && (Drives & (1u << (Letter[0] - L'A'))))
+        Letter[0]--;
+    ZeroMemory(&Resource, sizeof(Resource));
+    Resource.dwType = RESOURCETYPE_DISK;
+    Resource.lpLocalName = Letter;
+    Resource.lpRemoteName = Share;
+    Error = WNetAddConnection2W(&Resource, NULL, NULL, CONNECT_TEMPORARY);
+    ok(Error == NO_ERROR, "WNetAddConnection2W: %lu\n", Error);
+    AnswerWith(0);
+    WNetDisconnectDialog(NULL, RESOURCETYPE_DISK);
+    UnhookWindowsHookEx(Question.Hook);
+    ok(Question.Listed || Question.Asked == 0, "the list is empty\n");
+    ok(Question.Marks == 0, "%u direction marks in a list that is read from the left\n", Question.Marks);
+    Error = WNetCancelConnection2W(Letter, 0, TRUE);
+    ok(Error == NO_ERROR, "WNetCancelConnection2W: %lu\n", Error);
+}
+
+static
+VOID
+TestLetterInText(VOID)
+{
+    static const LANGID Languages[] =
+    {
+        MAKELANGID(LANG_HEBREW, SUBLANG_DEFAULT),
+        MAKELANGID(LANG_ARABIC, SUBLANG_DEFAULT),
+    };
+    WCHAR Share[MAX_PATH], File[MAX_PATH], Letter[3] = L"Z:";
+    DWORD Error, Drives = GetLogicalDrives(), i;
+    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
+    LANGID (WINAPI *GetLanguage)(VOID) = (PVOID)GetProcAddress(Kernel32, "GetThreadUILanguage");
+    LANGID (WINAPI *SetLanguage)(LANGID) = (PVOID)GetProcAddress(Kernel32, "SetThreadUILanguage");
+    LANGID Before;
+    DISCDLGSTRUCTW Disconnect;
+    NETRESOURCEW Resource;
+    HANDLE Handle;
+    PWSTR Found;
+
+    if (!UncShareRoot(Share, _countof(Share)))
+    {
+        skip("APITEST_UNC_SHARE is not set\n");
+        return;
+    }
+    ok(GetLanguage != NULL && SetLanguage != NULL, "the language of a thread cannot be set\n");
+    if (GetLanguage == NULL || SetLanguage == NULL)
+        return;
+    Before = GetLanguage();
+    while (Letter[0] > L'C' && (Drives & (1u << (Letter[0] - L'A'))))
+        Letter[0]--;
+    ZeroMemory(&Resource, sizeof(Resource));
+    Resource.dwType = RESOURCETYPE_DISK;
+    Resource.lpLocalName = Letter;
+    Resource.lpRemoteName = Share;
+    Error = WNetAddConnection2W(&Resource, NULL, NULL, CONNECT_TEMPORARY);
+    ok(Error == NO_ERROR, "WNetAddConnection2W: %lu\n", Error);
+    StringCchPrintfW(File, _countof(File), L"%s\\hello.txt", Letter);
+    Handle = CreateFileW(File, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "CreateFileW: %lu\n", GetLastError());
+    for (i = 0; i < _countof(Languages); i++)
+    {
+        winetest_push_context("language %04x", Languages[i]);
+        SetLanguage(Languages[i]);
+        ZeroMemory(&Disconnect, sizeof(Disconnect));
+        Disconnect.cbStructure = sizeof(Disconnect);
+        Disconnect.lpLocalName = Letter;
+        AnswerWith(IDNO);
+        Error = WNetDisconnectDialog1W(&Disconnect);
+        UnhookWindowsHookEx(Question.Hook);
+        SetLanguage(Before);
+        ok(Error == ERROR_CANCELLED, "result %lu\n", Error);
+        Found = wcsstr(Question.Text, Letter);
+        ok(Found != NULL, "no drive in %s\n", wine_dbgstr_w(Question.Text));
+        if (Found != NULL && wcspbrk(Question.Text, L"\x5D0\x5DD\x627\x644") != NULL)
+        {
+            ok(Found != Question.Text && Found[-1] == 0x202A && Found[2] == 0x202C, "the drive in %s\n",
+               wine_dbgstr_w(Question.Text));
+        }
+        winetest_pop_context();
+    }
+    if (Handle != INVALID_HANDLE_VALUE)
+        CloseHandle(Handle);
+    WNetCancelConnection2W(Letter, 0, TRUE);
+}
+
 START_TEST(WNetDialog)
 {
     TestCancel();
     TestConnect();
     TestOpenFiles();
+    TestList();
+    TestLetterInText();
 }

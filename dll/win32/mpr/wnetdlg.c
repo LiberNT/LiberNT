@@ -132,13 +132,17 @@ static INT
 MprMessage(HWND Owner, UINT TitleId, UINT Id, PCWSTR Name, DWORD Error, UINT Type)
 {
     WCHAR Title[128], Format[512], Line[NET_PATH_CHARS + 512], Text[NET_PATH_CHARS + 1024], Why[512];
+    WCHAR Whole[NET_PATH_CHARS + 2];
     /* FIXME: user32 ignores MB_RTLREADING, so every paragraph says itself that it is read from the right */
     PCWSTR Start = MprFromRight() ? L"\x202B" : L"";
 
     MprText(TitleId, Title, _countof(Title));
     MprText(Id, Format, _countof(Format));
     if (Name != NULL)
-        StringCchPrintfW(Line, _countof(Line), Format, Name);
+    {
+        StringCchPrintfW(Whole, _countof(Whole), Start[0] != 0 ? L"\x202A%s\x202C" : L"%s", Name);
+        StringCchPrintfW(Line, _countof(Line), Format, Whole);
+    }
     else
         StringCchCopyW(Line, _countof(Line), Format);
     StringCchPrintfW(Text, _countof(Text), L"%s%s", Start, Line);
@@ -269,7 +273,8 @@ MapInitialize(HWND Dialog, PMAP_DRIVE Map)
         MprLabel(Dialog, Labels[i].Control, Labels[i].Id);
     MprText(IDS_MAP_EXAMPLE, Format, _countof(Format));
     /* the marks keep the name in one piece where the text around it is read from the right */
-    StringCchPrintfW(Example, _countof(Example), Format, L"\x202A\\\\server\\share\x202C");
+    StringCchPrintfW(Example, _countof(Example), Format,
+                     MprFromRight() ? L"\x202A\\\\server\\share\x202C" : L"\\\\server\\share");
     SetDlgItemTextW(Dialog, IDC_MAP_EXAMPLE, Example);
     for (; Letter[0] >= L'A'; Letter[0]--)
     {
@@ -391,6 +396,7 @@ static VOID
 DisconnectFill(HWND Dialog)
 {
     HWND List = GetDlgItem(Dialog, IDC_DISC_LIST);
+    PCWSTR Format = MprFromRight() ? L"\x202A%s  %s\x202C" : L"%s  %s";
     WCHAR Letter[3] = L"A:", Remote[NET_PATH_CHARS], Line[NET_PATH_CHARS + 16];
     DWORD Chars, Error;
     LRESULT Index;
@@ -402,7 +408,7 @@ DisconnectFill(HWND Dialog)
         Error = WNetGetConnectionW(Letter, Remote, &Chars);
         if (Error != NO_ERROR && Error != ERROR_CONNECTION_UNAVAIL)
             continue;
-        StringCchPrintfW(Line, _countof(Line), L"\x202A%s  %s\x202C", Letter, Remote);
+        StringCchPrintfW(Line, _countof(Line), Format, Letter, Remote);
         Index = SendMessageW(List, LB_ADDSTRING, 0, (LPARAM)Line);
         SendMessageW(List, LB_SETITEMDATA, Index, Letter[0]);
     }
