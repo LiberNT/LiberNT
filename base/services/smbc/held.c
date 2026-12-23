@@ -88,9 +88,42 @@ SmbcHash(uint64_t Hash, const void *Data, size_t Length)
     return Hash;
 }
 
-/* every open of a file on this connection names the same key, or its leases would break each other */
-VOID
+BOOL
+SmbcSameFile(PCWSTR FirstShare, PCSTR FirstPath, PCWSTR SecondShare, PCSTR SecondPath)
+{
+    size_t Length = strlen(FirstPath);
+
+    return Length == strlen(SecondPath) && SmbcSamePath(FirstPath, SecondPath, Length) &&
+           _wcsicmp(FirstShare, SecondShare) == 0;
+}
+
+/* Every open of a file on this connection names the same key, or its leases would break each other. FALSE: the file is not
+ * open here with a lease. */
+BOOL
 SmbcLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key)
+{
+    PSMBC_LEASING Leasing;
+    PSMBC_HELD Held;
+
+    for (Leasing = Session->Leasings; Leasing != NULL; Leasing = Leasing->Next)
+        if (Leasing->Asked && SmbcSameFile(Leasing->Share, Leasing->Path, Share, Path))
+        {
+            memcpy(Key, Leasing->Key, sizeof(Leasing->Key));
+            return TRUE;
+        }
+    for (Held = Session->Held; Held != NULL; Held = Held->Next)
+        if (SmbcSameFile(Held->Share, Held->Path, Share, Path))
+        {
+            memcpy(Key, Held->LeaseKey, sizeof(Held->LeaseKey));
+            return TRUE;
+        }
+    return SmbcOpensLeaseKey(Session, Share, Path, Key);
+}
+
+/* A file that is not open here gets a key that was never used (MS-SMB2 3.2.4.3): a Windows server that is not done with the
+ * last lease of a key can answer that the file does not exist. */
+VOID
+SmbcLeaseNew(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key)
 {
     uint64_t Halves[2] = { 0xCBF29CE484222325ull, 0x84222325CBF29CE4ull };
     ULONG i;
@@ -101,7 +134,24 @@ SmbcLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key)
         Halves[i] = SmbcHash(Halves[i], Share, (wcslen(Share) + 1) * sizeof(WCHAR));
         Halves[i] = SmbcHash(Halves[i], Path, strlen(Path));
     }
+    Halves[1] += Session->LeaseNumber++;
     memcpy(Key, Halves, sizeof(Halves));
+}
+
+/* the server has not answered the CLOSE of the file yet: a new key would break the lease that ends */
+BOOL
+SmbcLeaseEnds(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path)
+{
+    PSMBC_ENDING Ending;
+    PSMBC_HELD Held;
+
+    for (Held = Session->Closing; Held != NULL; Held = Held->Next)
+        if (SmbcSameFile(Held->Share, Held->Path, Share, Path))
+            return TRUE;
+    for (Ending = Session->Endings; Ending != NULL; Ending = Ending->Next)
+        if (SmbcSameFile(Ending->Open->Share, Ending->Open->Path, Share, Path))
+            return TRUE;
+    return FALSE;
 }
 
 /* the data of a file is used through it */
@@ -196,11 +246,18 @@ SmbcHeldRelease(PSMBC_HELD Held)
 static VOID
 SmbcHeldAnswered(struct smb2_context *Ctx, int Status, void *Data, void *Context)
 {
-    PSMBC_HELD Held = Context;
+    PSMBC_HELD Held = Context, *Link = &Held->Session->Closing;
     PSMBC_YIELD Yield = Held->Yield;
 
     UNREFERENCED_PARAMETER(Ctx);
     UNREFERENCED_PARAMETER(Data);
+    while (*Link != Held)
+    {
+        assert(*Link != NULL);
+        Link = &(*Link)->Next;
+    }
+    *Link = Held->Next;
+    WakeAllConditionVariable(&Held->Session->Restored);
     Held->Yield = NULL;
     if (Yield != NULL)
         SmbcYieldClosed(Held->Session, Yield);
@@ -232,7 +289,7 @@ SmbcHeldFree(PSMBC_SESSION Session, PSMBC_HELD Held)
     SmbcHeldRelease(Held);
 }
 
-/* nobody waits for the answer; what the caller asks of the server next comes after it on the connection */
+/* A server may work on what comes next before it has worked on this: who needs the file closed waits (SmbcHeldWait) */
 static VOID
 SmbcHeldClose(PSMBC_SESSION Session, PSMBC_HELD Held)
 {
@@ -249,6 +306,8 @@ SmbcHeldClose(PSMBC_SESSION Session, PSMBC_HELD Held)
         Pdu = smb2_cmd_close_async(Session->Ctx, &Request, SmbcHeldAnswered, Held);
         if (Pdu != NULL)
         {
+            Held->Next = Session->Closing;
+            Session->Closing = Held;
             smb2_queue_pdu(Session->Ctx, Pdu);
             return;
         }
@@ -343,27 +402,51 @@ SmbcSharingAllows(ACCESS_MASK Access, ULONG Share)
            !((Access & DELETE) && !(Share & FILE_SHARE_DELETE));
 }
 
+static BOOL
+SmbcHeldHinders(const SMBC_HELD *Held, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params)
+{
+    return _wcsicmp(Held->Share, Share) == 0 && SmbcPathBelow(Held->Path, Path) &&
+           (SmbcMayChange(Params) ||
+            (strlen(Held->Path) == strlen(Path) &&
+             (!SmbcSharingAllows(SmbcSpecificAccess(Params->DesiredAccess), Held->Params.ShareAccess) ||
+              !SmbcSharingAllows(SmbcSpecificAccess(Held->Params.DesiredAccess), Params->ShareAccess))));
+}
+
 /* The caller is about to open Path on the server: a file that nobody has open here must not stand in its way. An open
  * that can change a folder may move or delete everything below it. */
 VOID
 SmbcHeldYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params)
 {
-    ACCESS_MASK Wanted = SmbcSpecificAccess(Params->DesiredAccess);
-    BOOL Change = SmbcMayChange(Params);
     PSMBC_HELD Held, Next;
 
-    if (Change)
+    if (SmbcMayChange(Params))
         SmbcOpensChange(Session, Share, Path);
     for (Held = Session->Held; Held != NULL; Held = Next)
     {
         Next = Held->Next;
-        if (_wcsicmp(Held->Share, Share) != 0 || !SmbcPathBelow(Held->Path, Path))
-            continue;
-        if (Change || (strlen(Held->Path) == strlen(Path) &&
-                       (!SmbcSharingAllows(Wanted, Held->Params.ShareAccess) ||
-                        !SmbcSharingAllows(SmbcSpecificAccess(Held->Params.DesiredAccess), Params->ShareAccess))))
+        if (SmbcHeldHinders(Held, Share, Path, Params))
             SmbcHeldClose(Session, Held);
     }
+}
+
+/* the server still has a file open that nobody has open here */
+BOOL
+SmbcHeldInTheWay(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params)
+{
+    PSMBC_HELD Held;
+
+    for (Held = Session->Closing; Held != NULL; Held = Held->Next)
+        if (SmbcHeldHinders(Held, Share, Path, Params))
+            return TRUE;
+    return FALSE;
+}
+
+/* Waits for an answer with the lock free: the caller looks at everything anew. FALSE: the time is over. */
+BOOL
+SmbcHeldWait(PSMBC_SESSION Session, ULONGLONG Until)
+{
+    SmbcConnectionFlush(Session);
+    return (Session->Closing == NULL && Session->Endings == NULL) || SmbcRestoredWait(Session, Until);
 }
 
 BOOL
@@ -481,7 +564,7 @@ SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_leas
     RtlZeroMemory(&Answer, sizeof(Answer));
     memcpy(Answer.lease_key, Break->lock.lease.lease_key, sizeof(Answer.lease_key));
     Answer.lease_state = New;
-    Alone = SmbcOpensAlone(Session, Break->lock.lease.lease_key);
+    Alone = SmbcOpensAlone(Session, Break->lock.lease.lease_key, NULL, NULL);
     if (Alone != NULL)
     {
         /* the server hears of the locks first */

@@ -87,6 +87,7 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     PSTR NewPath = NULL;
     ULONG InputLength, Expected;
     BOOL Rename = FALSE;
+    ULONGLONG Until;
     NTSTATUS Status;
 
     Input = (PUCHAR)Upcall + Upcall->Data.Offset;
@@ -141,6 +142,17 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
             goto out;
         }
         Input = RenameBuffer;
+        /* the new name may be the one of a file that is kept open here */
+        Until = GetTickCount64() + SmbcCommandBudget(Upcall);
+        do
+            SmbcHeldCloseAll(Open->Session);
+        while (Open->Session->Closing != NULL && SmbcHeldWait(Open->Session, Until));
+        Status = Open->Session->Closing != NULL ? SMBC_STATUS_IO_TIMEOUT : SmbcConnectionSelect(Open);
+        if (Status != SMBC_STATUS_SUCCESS)
+        {
+            SmbcOpenLeave(Open);
+            goto out;
+        }
     }
     RtlZeroMemory(&Request, sizeof(Request));
     Request.info_type = Params->InfoType == SMB2_INFO_SECURITY ? SMB2_0_INFO_SECURITY : SMB2_0_INFO_FILE;
@@ -154,12 +166,6 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     Request.input_data = Input;
     RtlZeroMemory(&Cb, sizeof(Cb));
 
-    /* the new name may be the one of a file that is kept open here */
-    if (RenameBuffer != NULL)
-    {
-        SmbcHeldCloseAll(Open->Session);
-        smb2_select_tree_id(Open->Session->Ctx, Open->TreeId);
-    }
     /* the raw buffer goes out as it is: the mode is the context's, and only this command is encoded in it */
     smb2_set_passthrough(Open->Session->Ctx, 1);
     Pdu = smb2_cmd_set_info_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb);

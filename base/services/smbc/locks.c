@@ -39,13 +39,13 @@ SmbcLocksSend(PSMBC_OPEN Open, DWORD TimeoutMs)
 /* The caller is about to open the file once more. The server gives both opens one lease, and does not say when the locks of
  * one matter to the other. */
 NTSTATUS
-SmbcLocksYield(PSMBC_SESSION Session, const UCHAR *LeaseKey, DWORD TimeoutMs)
+SmbcLocksYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, DWORD TimeoutMs)
 {
     SMB2_LOCK_ELEMENT Forgotten[SMBC_LOCKS_HERE];
     PSMBC_OPEN Open;
     NTSTATUS Status;
 
-    while ((Open = SmbcOpensAlone(Session, LeaseKey)) != NULL)
+    while ((Open = SmbcOpensAlone(Session, NULL, Share, Path)) != NULL)
     {
         Status = Open->Durable && Open->Generation != Session->Generation ? SmbcOpenRestore(Open, TimeoutMs) :
                                                                             SMBC_STATUS_SUCCESS;
