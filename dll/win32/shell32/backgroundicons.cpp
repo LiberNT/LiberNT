@@ -131,7 +131,7 @@ BOOL CIconLoader::IsOnItsWay(const ICON_REQUEST *Wanted) const
         if (m_Running[i] && !m_Running[i]->Outdated && IsSameRequest(m_Running[i], Wanted))
             return TRUE;
     }
-    return m_Requests.Holds(Wanted) || m_Answers.Holds(Wanted);
+    return m_Requests.Holds(Wanted) || (m_Told && m_Answers.Holds(Wanted));
 }
 
 /* under m_Lock */
