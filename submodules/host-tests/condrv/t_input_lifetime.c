@@ -261,8 +261,8 @@ static VOID Disconnect(VOID)
     Next(FALSE, 0, FALSE);
     Mirror(NULL);
     Stop();
-    HOST_CHECK(First->IoStatus.Status == STATUS_CANCELLED);
-    HOST_CHECK(Second->IoStatus.Status == STATUS_CANCELLED);
+    HOST_CHECK(First->IoStatus.Status == STATUS_PIPE_DISCONNECTED);
+    HOST_CHECK(Second->IoStatus.Status == STATUS_PIPE_DISCONNECTED);
     free(Second);
     free(First);
 }
