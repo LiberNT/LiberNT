@@ -2913,6 +2913,14 @@ DxgkpReadBlockList(
     _In_ BOOLEAN Kernel);
 
 BOOLEAN
+DxgkReserveKmdCall(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkReleaseReservedKmdCall(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+BOOLEAN
 DxgkAcquireKmdCall(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
