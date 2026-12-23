@@ -51,9 +51,9 @@ static int InRange(UCHAR Ch, UCHAR First, UCHAR Last)
     return Ch >= First && Ch <= Last && (Ch - First) % 4 == 0;
 }
 
-/* The channel table: 2.4 GHz 1-11 and the non-DFS 5 GHz channels as before, active; every 20 MHz DFS channel of
- * 5250-5350 and 5470-5725 MHz (52-64, 100-140) passive, since a station may not transmit there before it has heard
- * the AP (ETSI EN 301 893 4.2.6). */
+/* The channel table: 2.4 GHz 1-11 active; every 5 GHz channel passive. The driver knows no country, so it follows
+ * the world regulatory domain (wireless-regdb country 00: all of 5170-5835 MHz NO-IR), which also keeps it silent on
+ * the DFS channels 52-64 and 100-140 until it has heard the AP (ETSI EN 301 893 4.2.6). */
 static void TestChannelTable(void)
 {
     ULONG i, Count24 = 0, Count5 = 0, Passive = 0;
@@ -75,7 +75,7 @@ static void TestChannelTable(void)
         {
             CHECK(C->Band == MRVL_SCAN_BAND_5GHZ);
             CHECK(Dfs || InRange(C->Number, 36, 48) || InRange(C->Number, 149, 165));
-            CHECK(C->Passive == Dfs);
+            CHECK(C->Passive);
             CHECK(Count5 == 0 || C->Number > MrvlScanChannels[i - 1].Number);
             Count5++;
         }
@@ -83,7 +83,7 @@ static void TestChannelTable(void)
     }
     CHECK(Count24 == 11);
     CHECK(Count5 == 24);
-    CHECK(Passive == 15);
+    CHECK(Passive == 24);
 }
 
 /* A passive channel entry sets scan mode bit 0 and dwells 110 ms, a beacon interval of 100 TU plus margin (mwifiex
