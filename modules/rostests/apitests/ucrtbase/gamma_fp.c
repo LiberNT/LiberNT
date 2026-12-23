@@ -293,6 +293,97 @@ static const GAMMA_ROW Rows[] =
       1 },
 };
 
+#if defined(_M_IX86) || defined(_M_AMD64)
+typedef struct
+{
+    const char *Name;
+    unsigned long long Input;
+    unsigned long long LgammaBits;
+    int LgammaErrno;
+    unsigned int LgammaFp;
+    unsigned long long TgammaBits;
+    int TgammaErrno;
+    unsigned int TgammaFp;
+} GAMMA_DOUBLE_BOUNDARY_ROW;
+
+static const GAMMA_DOUBLE_BOUNDARY_ROW DoubleBoundaryRows[] =
+{
+    { "sub-min", 0x0000000000000001ull,
+      0x40874385446d71c3ull, 7, 0x80003u,
+      0x7ff0000000000000ull, 34, 0x80007u },
+    { "sub-lowmax", 0x00000000ffffffffull,
+      0x408692132c75a7f4ull, 7, 0x80003u,
+      0x7ff0000000000000ull, 34, 0x80007u },
+    { "sub-high", 0x0000000100000000ull,
+      0x408692132c759ff4ull, 7, 0x80003u,
+      0x7ff0000000000000ull, 34, 0x80007u },
+    { "sub-max", 0x000fffffffffffffull,
+      0x4086232bdd7abcd2ull, 7, 0x80003u,
+      0x7fd0000000000001ull, 7, 0x80003u },
+    { "normal-min", 0x0010000000000000ull,
+      0x4086232bdd7abcd2ull, 7, 0x80003u,
+      0x7fd0000000000000ull, 7, 0x80003u },
+    { "neg-sub-high", 0x8000000100000000ull,
+      0x408692132c759ff4ull, 7, 0x80003u,
+      0xfff0000000000000ull, 34, 0x80007u },
+    { "neg-sub-max", 0x800fffffffffffffull,
+      0x4086232bdd7abcd2ull, 7, 0x80003u,
+      0xffd0000000000001ull, 7, 0x80003u },
+    { "neg-normal-min", 0x8010000000000000ull,
+      0x4086232bdd7abcd2ull, 7, 0x80003u,
+      0xffd0000000000000ull, 7, 0x80003u },
+};
+
+typedef struct
+{
+    const char *Name;
+    unsigned int Input;
+    unsigned int LgammaBits64;
+    unsigned int LgammaBits32;
+    int LgammaErrno;
+    unsigned int LgammaFp;
+    unsigned int LgammaFp32;
+    unsigned int LgammaUlp;
+    unsigned int TgammaBits64;
+    unsigned int TgammaBits32;
+    int TgammaErrno;
+    unsigned int TgammaFp;
+    unsigned int TgammaFp32;
+    unsigned int TgammaUlp;
+} GAMMA_FLOAT_ROW;
+
+static const GAMMA_FLOAT_ROW FloatRows[] =
+{
+    { "psnan", 0x7f800001u,
+      0x7f800001u, 0x7fc00001u, 7, 0x0u, 0x10u, 0,
+      0x7f800001u, 0x7fc00001u, 7, 0x0u, 0x10u, 0 },
+    { "nsnan", 0xff800001u,
+      0xff800001u, 0xffc00001u, 7, 0x0u, 0x10u, 0,
+      0xff800001u, 0xffc00001u, 7, 0x0u, 0x10u, 0 },
+    { "psnan-highpay", 0x7fa00000u,
+      0x7fa00000u, 0x7fe00000u, 7, 0x0u, 0x10u, 0,
+      0x7fa00000u, 0x7fe00000u, 7, 0x0u, 0x10u, 0 },
+    { "pqnan-payload", 0x7fc00123u,
+      0x7fc00123u, 0x7fc00123u, 7, 0x0u, 0x0u, 0,
+      0x7fc00123u, 0x7fc00123u, 7, 0x0u, 0x0u, 0 },
+    { "nqnan-payload", 0xffc00123u,
+      0xffc00123u, 0xffc00123u, 7, 0x0u, 0x0u, 0,
+      0xffc00123u, 0xffc00123u, 7, 0x0u, 0x0u, 0 },
+    { "sub-min", 0x00000001u,
+      0x42ce8ecfu, 0x42ce8ecfu, 7, 0x80003u, 0x80003u, 1,
+      0x7f800000u, 0x7f800000u, 34, 0x80007u, 0x80007u, 0 },
+    { "sub-max", 0x007fffffu,
+      0x42aeac50u, 0x42aeac50u, 7, 0x80003u, 0x80003u, 0,
+      0x7e800001u, 0x7e800001u, 7, 0x80003u, 0x80003u, 0 },
+    { "normal-min", 0x00800000u,
+      0x42aeac4fu, 0x42aeac4fu, 7, 0x80003u, 0x80003u, 1,
+      0x7e800000u, 0x7e800000u, 7, 0x80003u, 0x80003u, 0 },
+    { "neg-sub-max", 0x807fffffu,
+      0x42aeac50u, 0x42aeac50u, 7, 0x80003u, 0x80003u, 0,
+      0xfe800001u, 0xfe800001u, 7, 0x80003u, 0x80003u, 0 },
+};
+#endif
+
 START_TEST(gamma_fp)
 {
     unsigned int i;
@@ -365,4 +456,82 @@ START_TEST(gamma_fp)
         ok(Error == Row->TgammafErrno, "tgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->TgammafErrno);
         ok(Fp == Row->TgammafFp, "tgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammafFp);
     }
+
+#if defined(_M_IX86) || defined(_M_AMD64)
+    for (i = 0; i < ARRAYSIZE(DoubleBoundaryRows); i++)
+    {
+        const GAMMA_DOUBLE_BOUNDARY_ROW *Row = &DoubleBoundaryRows[i];
+        double x = DoubleBits(Row->Input);
+        unsigned long long Bits;
+        int Error;
+        unsigned int Fp;
+
+        errno = 7;
+        _clearfp();
+        Bits = DoubleUnbits(lgamma(x));
+        Error = errno;
+        Fp = _statusfp();
+        ok(Bits == Row->LgammaBits, "lgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Row->LgammaBits);
+        ok(Error == Row->LgammaErrno, "lgamma %s errno %d, expected %d\n", Row->Name, Error, Row->LgammaErrno);
+        ok(Fp == Row->LgammaFp, "lgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammaFp);
+
+        errno = 7;
+        _clearfp();
+        Bits = DoubleUnbits(tgamma(x));
+        Error = errno;
+        Fp = _statusfp();
+        ok(Bits == Row->TgammaBits, "tgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Row->TgammaBits);
+        ok(Error == Row->TgammaErrno, "tgamma %s errno %d, expected %d\n", Row->Name, Error, Row->TgammaErrno);
+        ok(Fp == Row->TgammaFp, "tgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammaFp);
+    }
+
+    for (i = 0; i < ARRAYSIZE(FloatRows); i++)
+    {
+        const GAMMA_FLOAT_ROW *Row = &FloatRows[i];
+        float x;
+        unsigned int Bits, Expected, ExpectedFp;
+        int Error;
+        unsigned int Fp;
+
+        memcpy(&x, &Row->Input, sizeof(x));
+        errno = 7;
+        _clearfp();
+        Bits = FloatUnbits(lgammaf(x));
+        Error = errno;
+        Fp = _statusfp();
+#ifdef _M_IX86
+        Expected = Row->LgammaBits32;
+        ExpectedFp = Row->LgammaFp32;
+#else
+        Expected = Row->LgammaBits64;
+        ExpectedFp = Row->LgammaFp;
+#endif
+        if (!Row->LgammaUlp)
+            ok(Bits == Expected, "lgammaf %s returned bits 0x%x, expected 0x%x\n", Row->Name, Bits, Expected);
+        else
+            ok(FloatBitsWithinUlp(Bits, Expected, Row->LgammaUlp), "lgammaf %s returned bits 0x%x, expected within %u ulp of 0x%x\n", Row->Name, Bits, Row->LgammaUlp, Expected);
+        ok(Error == Row->LgammaErrno, "lgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->LgammaErrno);
+        ok(Fp == ExpectedFp, "lgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, ExpectedFp);
+
+        memcpy(&x, &Row->Input, sizeof(x));
+        errno = 7;
+        _clearfp();
+        Bits = FloatUnbits(tgammaf(x));
+        Error = errno;
+        Fp = _statusfp();
+#ifdef _M_IX86
+        Expected = Row->TgammaBits32;
+        ExpectedFp = Row->TgammaFp32;
+#else
+        Expected = Row->TgammaBits64;
+        ExpectedFp = Row->TgammaFp;
+#endif
+        if (!Row->TgammaUlp)
+            ok(Bits == Expected, "tgammaf %s returned bits 0x%x, expected 0x%x\n", Row->Name, Bits, Expected);
+        else
+            ok(FloatBitsWithinUlp(Bits, Expected, Row->TgammaUlp), "tgammaf %s returned bits 0x%x, expected within %u ulp of 0x%x\n", Row->Name, Bits, Row->TgammaUlp, Expected);
+        ok(Error == Row->TgammaErrno, "tgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->TgammaErrno);
+        ok(Fp == ExpectedFp, "tgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, ExpectedFp);
+    }
+#endif
 }
