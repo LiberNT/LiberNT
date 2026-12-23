@@ -335,6 +335,7 @@ extern void func_WriteFileSeekBack(void);
 extern void func_XState(void);
 
 extern void func_FileSecurityCache(void);
+extern void func_FragmentedFileGrowth(void);
 
 extern void func_CheckForReadOnlyResource(void);
 extern void func_CreateProcessParameters(void);
@@ -646,6 +647,7 @@ const struct test winetest_testlist[] =
     { "TimeZoneKeepsTime",           func_TimeZoneKeepsTime },
     { "TimeZoneKeyNameType",         func_TimeZoneKeyNameType },
     { "FileTimeOrdering",             func_FileTimeOrdering },
+    { "FragmentedFileGrowth", func_FragmentedFileGrowth },
     { "CalendarInfoOutput",           func_CalendarInfoOutput },
     { "LocalFileTimeConversion",      func_LocalFileTimeConversion },
     { "ProcessPowerThrottling",      func_ProcessPowerThrottling },
