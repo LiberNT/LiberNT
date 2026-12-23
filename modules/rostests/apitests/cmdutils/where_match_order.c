@@ -8,6 +8,9 @@
 #include "run.h"
 
 #define NO_MATCHES "INFO: Could not find files for the given pattern(s).\r\n"
+#define GROW_BASE_FILES 64
+#define GROW_SUFFIX_FILES 16
+#define GROW_FILES (GROW_BASE_FILES + GROW_SUFFIX_FILES)
 
 typedef struct _MATCH_EXPECTATION
 {
@@ -87,7 +90,7 @@ AppendExpected(PCWSTR Folder, const DIRECTORY_EXPECTATION *Directory, PSTR Text,
     WCHAR Path[MAX_PATH], Search[MAX_PATH], Full[MAX_PATH];
     CHAR Encoded[4 * MAX_PATH];
     WIN32_FIND_DATAW Data;
-    BOOL Seen[ARRAYSIZE(AllFiles)] = { FALSE };
+    BOOL Seen[GROW_FILES] = { FALSE };
     HANDLE Find;
     ULONG Index, Copy;
     SIZE_T Used = strlen(Text);
@@ -151,7 +154,7 @@ AppendExpected(PCWSTR Folder, const DIRECTORY_EXPECTATION *Directory, PSTR Text,
 static VOID
 CheckDirectories(PCWSTR Folder, PCWSTR Arguments, const DIRECTORY_EXPECTATION *Directories, ULONG Count)
 {
-    CHAR Expected[32 * (4 * MAX_PATH + 4)] = "";
+    CHAR Expected[(GROW_FILES + GROW_SUFFIX_FILES) * (4 * MAX_PATH + 4) + 1] = "";
     TOOL_TEST Test = { Arguments, 0, Expected, "" };
     ULONG Index;
 
@@ -337,6 +340,30 @@ TestSuffixes(PCWSTR Folder)
         CheckRoot(Folder, L"/f where-order-a", TextOnly, ARRAYSIZE(TextOnly));
 }
 
+static VOID
+TestGrowth(PCWSTR Folder)
+{
+    WCHAR Names[GROW_FILES][32];
+    MATCH_EXPECTATION Files[GROW_FILES];
+    ULONG Index, Number;
+
+    if (!SetVariable(L"PATH", L".") || !SetVariable(L"PATHEXT", L".TXT;.txt"))
+        return;
+    for (Index = ARRAYSIZE(Files); Index-- > 0; )
+    {
+        Number = Index < GROW_BASE_FILES ? Index : Index - GROW_SUFFIX_FILES;
+        _snwprintf(Names[Index], ARRAYSIZE(Names[Index]), L"where-grow-%02lu%ls", Number,
+                   Index < GROW_BASE_FILES ? L"" : L".txt");
+        Files[Index].Name = Names[Index];
+        Files[Index].Copies = Index < GROW_BASE_FILES ? 1 : 2;
+        CreateTestFile(Folder, Names[Index], "growth fixture");
+    }
+    CheckRoot(Folder, L"/f where-grow-??", Files, ARRAYSIZE(Files));
+    for (Index = 0; Index < ARRAYSIZE(Files); Index++)
+        Files[Index].Copies = 1;
+    CheckRoot(Folder, L"/f where-grow-*", Files, ARRAYSIZE(Files));
+}
+
 START_TEST(where_match_order)
 {
     static const PCWSTR Variables[] = { L"PATH", L"PATHEXT" };
@@ -374,6 +401,7 @@ START_TEST(where_match_order)
     EnterTestFolder(Folder);
     TestOrder(Folder);
     TestSuffixes(Folder);
+    TestGrowth(Folder);
     LeaveTestFolder();
     for (Index = 0; Index < ARRAYSIZE(Variables); Index++)
         SetVariable(Variables[Index], Saved[Index]);
