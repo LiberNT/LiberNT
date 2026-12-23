@@ -65,6 +65,8 @@ list(APPEND SOURCE
     shlfileop.cpp
     backgroundicons.cpp
     CDefView.cpp
+    backgroundenum.cpp
+    backgroundenum.h
     CDefViewUtil.cpp
     CDefViewDual.cpp
     CDefViewBckgrndMenu.cpp

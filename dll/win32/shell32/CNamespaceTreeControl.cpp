@@ -10,8 +10,11 @@
 #include <commoncontrols.h>
 #include <uxtheme.h>
 #include <shellframe.h>
+#include <libernt/netfolder.h>
+#include "backgroundenum.h"
 
 #define NAMESPACE_TREE_CLASS L"ReactOS Namespace Tree Control"
+#define WM_TREE_LISTED (WM_USER + 1)
 
 class CNamespaceShellItemArray :
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
@@ -182,9 +185,10 @@ private:
         NSTCITEMSTATE State;
         INT CustomState;
         BOOL Enumerated;
+        BOOL ExpandWanted;
         BOOL IsRoot;
 
-        TreeItemData() : Root(NULL), State(NSTCIS_NONE), CustomState(0), Enumerated(FALSE), IsRoot(FALSE)
+        TreeItemData() : Root(NULL), State(NSTCIS_NONE), CustomState(0), Enumerated(FALSE), ExpandWanted(FALSE), IsRoot(FALSE)
         {
         }
     };
@@ -200,7 +204,19 @@ private:
         }
     };
 
+    /* the children of an item that are still on their way */
+    struct Listing
+    {
+        LPARAM Id;
+        RootEntry *Root;
+        HTREEITEM Parent;
+        CComPtr<IEnumIDList> Items;
+    };
+
     HWND m_Tree;
+    CAtlList<Listing> m_Listings;
+    LPARAM m_LastListing;
+    CComHeapPtr<ITEMIDLIST> m_Awaited;
     CComPtr<IImageList> m_ImageList;
     CAtlList<RootEntry *> m_Roots;
     CAtlList<EventEntry> m_Events;
@@ -435,6 +451,7 @@ private:
         IShellItem *Item,
         PCIDLIST_ABSOLUTE Pidl,
         BOOL IsRoot,
+        BOOL IsSlow,
         HTREEITEM *Inserted)
     {
         CComHeapPtr<WCHAR> DisplayName;
@@ -472,10 +489,18 @@ private:
         Data->Item = Item;
         Data->Root = Root;
         Data->IsRoot = IsRoot;
-        Item->GetAttributes(Attributes, &Attributes);
-
-        SHGetFileInfoW(reinterpret_cast<LPCWSTR>(Pidl), 0, &FileInfo, sizeof(FileInfo),
-                       SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
+        if (IsSlow)
+        {
+            Attributes = SFGAO_FOLDER | SFGAO_HASSUBFOLDER;
+            SHGetFileInfoW(L"folder", FILE_ATTRIBUTE_DIRECTORY, &FileInfo, sizeof(FileInfo),
+                           SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
+        }
+        else
+        {
+            Item->GetAttributes(Attributes, &Attributes);
+            SHGetFileInfoW(reinterpret_cast<LPCWSTR>(Pidl), 0, &FileInfo, sizeof(FileInfo),
+                           SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
+        }
 
         Insert.hParent = Parent;
         Insert.hInsertAfter = InsertAfter;
@@ -514,6 +539,150 @@ private:
         return SHBindToObject(NULL, Pidl, NULL, IID_PPV_ARG(IShellFolder, Folder));
     }
 
+    static BOOL IsSlowFolder(PCIDLIST_ABSOLUTE Pidl)
+    {
+        CComHeapPtr<WCHAR> Name;
+
+        return SUCCEEDED(SHGetNameFromIDList(Pidl, SIGDN_DESKTOPABSOLUTEPARSING, &Name)) && LntIsSlowPath(Name);
+    }
+
+    /* a server or a share is known by its name alone, a folder in a share is not */
+    static BOOL IsSlowItem(PCIDLIST_ABSOLUTE Pidl)
+    {
+        CComHeapPtr<WCHAR> Name;
+
+        return SUCCEEDED(SHGetNameFromIDList(Pidl, SIGDN_DESKTOPABSOLUTEPARSING, &Name)) && LntIsSlowPath(Name) &&
+               !PathIsUNCServerW(Name);
+    }
+
+    HRESULT InsertChild(RootEntry *Root, HTREEITEM Parent, PCIDLIST_ABSOLUTE ParentPidl, PCUITEMID_CHILD Child, BOOL IsSlow)
+    {
+        CComHeapPtr<ITEMIDLIST> Pidl(ILCombine(ParentPidl, Child));
+        CComPtr<IShellItem> Item;
+        HRESULT hr;
+
+        if (!Pidl)
+            return E_OUTOFMEMORY;
+        hr = SHCreateItemFromIDList(Pidl, IID_PPV_ARG(IShellItem, &Item));
+        return SUCCEEDED(hr) ? InsertTreeItem(Root, Parent, TVI_LAST, Item, Pidl, FALSE, IsSlow, NULL) : hr;
+    }
+
+    HRESULT StartListing(RootEntry *Root, HTREEITEM Parent, PCIDLIST_ABSOLUTE ParentPidl, SHCONTF EnumFlags)
+    {
+        Listing New;
+        HRESULT hr;
+
+        New.Id = ++m_LastListing;
+        New.Root = Root;
+        New.Parent = Parent;
+        hr = CreateBackgroundEnum(ParentPidl, EnumFlags, m_hWnd, WM_TREE_LISTED, New.Id, &New.Items);
+        if (SUCCEEDED(hr))
+            m_Listings.AddTail(New);
+        return hr;
+    }
+
+    POSITION FindListing(LPARAM Id)
+    {
+        for (POSITION Position = m_Listings.GetHeadPosition(); Position;)
+        {
+            POSITION Current = Position;
+
+            if (m_Listings.GetNext(Position).Id == Id)
+                return Current;
+        }
+        return NULL;
+    }
+
+    void DropListings(RootEntry *Root, HTREEITEM Parent)
+    {
+        for (POSITION Position = m_Listings.GetHeadPosition(); Position;)
+        {
+            POSITION Current = Position;
+            const Listing &Entry = m_Listings.GetNext(Position);
+
+            if ((Root && Entry.Root == Root) || (Parent && Entry.Parent == Parent))
+                m_Listings.RemoveAt(Current);
+        }
+    }
+
+    LRESULT OnListed(UINT, WPARAM, LPARAM Id, BOOL&)
+    {
+        POSITION Position = FindListing(Id);
+        HRESULT hr;
+
+        if (!Position)
+            return 0;
+
+        /* what hears of a new item can close this listing */
+        Listing Entry = m_Listings.GetAt(Position);
+        TreeItemData *Data = GetTreeItemData(Entry.Parent == TVI_ROOT ? NULL : Entry.Parent);
+        CComHeapPtr<ITEMIDLIST> ParentPidl(ILClone(Data ? Data->Pidl : Entry.Root->Pidl));
+        BOOL IsSlow = ParentPidl && IsSlowItem(ParentPidl);
+
+        ASSERT(Data || Entry.Parent == TVI_ROOT);
+        for (;;)
+        {
+            CComHeapPtr<ITEMIDLIST> Child;
+            ULONG Fetched;
+
+            hr = Entry.Items->Next(1, &Child, &Fetched);
+            if (hr != S_OK)
+                break;
+            if (ParentPidl)
+                InsertChild(Entry.Root, Entry.Parent, ParentPidl, Child, IsSlow);
+            if (!FindListing(Id))
+                return 0;
+        }
+        if (hr != E_PENDING)
+        {
+            DropListings(NULL, Entry.Parent);
+            EndListing(Entry.Parent, hr);
+        }
+        return 0;
+    }
+
+    void EndListing(HTREEITEM Parent, HRESULT Result)
+    {
+        CComHeapPtr<ITEMIDLIST> Awaited;
+
+        if (Parent != TVI_ROOT)
+        {
+            TreeItemData *Data = GetTreeItemData(Parent);
+
+            if (FAILED(Result))
+            {
+                /* the next time that it is expanded asks for all of them again */
+                while (HTREEITEM Child = TreeView_GetChild(m_Tree, Parent))
+                    TreeView_DeleteItem(m_Tree, Child);
+                Data->Enumerated = FALSE;
+            }
+            else
+            {
+                SetHasChildren(Parent, TreeView_GetChild(m_Tree, Parent) != NULL);
+            }
+            if (Data->ExpandWanted && SUCCEEDED(Result))
+                TreeView_Expand(m_Tree, Parent, TVE_EXPAND);
+            NotifyAfterExpand(Data->Item);
+        }
+        if (m_Awaited && SUCCEEDED(Result))
+        {
+            Awaited.Attach(m_Awaited.Detach());
+            ShowPidl(Awaited);
+        }
+    }
+
+    void SetHasChildren(HTREEITEM Parent, BOOL HasChildren)
+    {
+        TVITEMW Item = {0};
+
+        Item.mask = TVIF_CHILDREN;
+        Item.hItem = Parent;
+        Item.cChildren = HasChildren;
+        TreeView_SetItem(m_Tree, &Item);
+        if (HasChildren)
+            TreeView_SortChildren(m_Tree, Parent, FALSE);
+    }
+
     HRESULT EnumerateChildren(RootEntry *Root, HTREEITEM Parent, PCIDLIST_ABSOLUTE ParentPidl)
     {
         CComPtr<IShellFolder> Folder;
@@ -524,10 +693,6 @@ private:
         HRESULT hr;
         UINT Count = 0;
 
-        hr = BindToFolder(ParentPidl, &Folder);
-        if (FAILED(hr))
-            return hr;
-
         if (Root->Filter)
         {
             CComPtr<IShellItem> ParentItem;
@@ -535,6 +700,12 @@ private:
                 Root->Filter->GetEnumFlagsForItem(ParentItem, &EnumFlags);
         }
 
+        if (IsSlowFolder(ParentPidl))
+            return StartListing(Root, Parent, ParentPidl, EnumFlags);
+
+        hr = BindToFolder(ParentPidl, &Folder);
+        if (FAILED(hr))
+            return hr;
         hr = Folder->EnumObjects(m_hWnd, EnumFlags, &Enumerator);
         if (hr == S_FALSE)
             return S_OK;
@@ -544,23 +715,9 @@ private:
         SendMessageW(m_Tree, WM_SETREDRAW, FALSE, 0);
         while ((hr = Enumerator->Next(1, &RelativePidl, &Fetched)) == S_OK)
         {
-            CComHeapPtr<ITEMIDLIST> AbsolutePidl(ILCombine(ParentPidl, RelativePidl));
-            CComPtr<IShellItem> Item;
-
-            if (!AbsolutePidl)
-            {
-                hr = E_OUTOFMEMORY;
-                break;
-            }
-
-            hr = SHCreateItemFromIDList(AbsolutePidl, IID_PPV_ARG(IShellItem, &Item));
-            if (SUCCEEDED(hr))
-            {
-                hr = InsertTreeItem(Root, Parent, TVI_LAST, Item, AbsolutePidl, FALSE, NULL);
-                if (hr == S_OK)
-                    ++Count;
-            }
-
+            hr = InsertChild(Root, Parent, ParentPidl, RelativePidl, FALSE);
+            if (hr == S_OK)
+                ++Count;
             RelativePidl.Free();
             if (hr == E_OUTOFMEMORY)
                 break;
@@ -569,16 +726,18 @@ private:
         SendMessageW(m_Tree, WM_SETREDRAW, TRUE, 0);
 
         if (Parent && Parent != TVI_ROOT)
-        {
-            TVITEMW Item = {0};
-            Item.mask = TVIF_CHILDREN;
-            Item.hItem = Parent;
-            Item.cChildren = Count != 0;
-            TreeView_SetItem(m_Tree, &Item);
-            if (Count)
-                TreeView_SortChildren(m_Tree, Parent, FALSE);
-        }
+            SetHasChildren(Parent, Count != 0);
         return FAILED(hr) ? hr : S_OK;
+    }
+
+    BOOL IsListing(HTREEITEM Parent)
+    {
+        for (POSITION Position = m_Listings.GetHeadPosition(); Position;)
+        {
+            if (m_Listings.GetNext(Position).Parent == Parent)
+                return TRUE;
+        }
+        return FALSE;
     }
 
     HRESULT PopulateTreeItem(HTREEITEM TreeItem)
@@ -592,10 +751,12 @@ private:
         if (!Data->Enumerated)
         {
             NotifyBeforeExpand(Data->Item);
-            hr = EnumerateChildren(Data->Root, TreeItem, Data->Pidl);
             Data->Enumerated = TRUE;
-            NotifyAfterExpand(Data->Item);
+            hr = EnumerateChildren(Data->Root, TreeItem, Data->Pidl);
+            if (!IsListing(TreeItem))
+                NotifyAfterExpand(Data->Item);
         }
+        Data->ExpandWanted = TRUE;
 
         return hr;
     }
@@ -692,8 +853,32 @@ private:
         return NULL;
     }
 
+    HRESULT ShowPidl(PCIDLIST_ABSOLUTE Pidl)
+    {
+        HTREEITEM TreeItem;
+
+        m_Awaited.Free();
+        TreeItem = FindTreeItem(Pidl);
+        if (!TreeItem)
+            TreeItem = FindAndExpandToPidl(Pidl);
+        if (!TreeItem)
+        {
+            /* it can be among the items that are still on their way */
+            if (!m_Listings.IsEmpty())
+                m_Awaited.Attach(ILClone(Pidl));
+            return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        }
+
+        TreeView_EnsureVisible(m_Tree, TreeItem);
+        ++m_SuppressSelection;
+        TreeView_SelectItem(m_Tree, TreeItem);
+        --m_SuppressSelection;
+        return S_OK;
+    }
+
     void DeleteRootTreeItems(RootEntry *Root)
     {
+        DropListings(Root, NULL);
         if (Root->TreeItem)
         {
             TreeView_DeleteItem(m_Tree, Root->TreeItem);
@@ -714,6 +899,8 @@ private:
 
     void DeleteAllRoots()
     {
+        m_Listings.RemoveAll();
+        m_Awaited.Free();
         if (m_Tree)
             TreeView_DeleteAllItems(m_Tree);
 
@@ -997,6 +1184,8 @@ private:
                 NMTREEVIEWW *Notify = reinterpret_cast<NMTREEVIEWW *>(lParam);
                 if (Notify->action == TVE_EXPAND)
                     PopulateTreeItem(Notify->itemNew.hItem);
+                else if (TreeItemData *Data = GetTreeItemData(Notify->itemNew.hItem))
+                    Data->ExpandWanted = FALSE;
                 break;
             }
 
@@ -1013,6 +1202,7 @@ private:
             {
                 NMTREEVIEWW *Notify = reinterpret_cast<NMTREEVIEWW *>(lParam);
                 TreeItemData *Data = reinterpret_cast<TreeItemData *>(Notify->itemOld.lParam);
+                DropListings(NULL, Notify->itemOld.hItem);
                 if (Data)
                 {
                     if (Data->IsRoot && Data->Root)
@@ -1075,6 +1265,7 @@ private:
 public:
     CNamespaceTreeControl() :
         m_Tree(NULL),
+        m_LastListing(0),
         m_NextCookie(0),
         m_Style((NSTCSTYLE)0),
         m_Style2(NSTCS2_DEFAULT),
@@ -1105,6 +1296,7 @@ public:
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
         MESSAGE_HANDLER(WM_SIZE, OnSize)
         MESSAGE_HANDLER(WM_NOTIFY, OnNotify)
+        MESSAGE_HANDLER(WM_TREE_LISTED, OnListed)
     END_MSG_MAP()
 
     STDMETHODIMP Initialize(HWND Parent, RECT *Rect, NSTCSTYLE Style) override
@@ -1226,7 +1418,7 @@ public:
         else
         {
             hr = InsertTreeItem(Root, TVI_ROOT, FindVisibleRootInsertAfter(Root), RootItem,
-                                Root->Pidl, TRUE, &Root->TreeItem);
+                                Root->Pidl, TRUE, IsSlowItem(Root->Pidl), &Root->TreeItem);
             if (SUCCEEDED(hr) && (RootStyle & NSTCRS_EXPANDED))
                 hr = EnsureTreeItemExpanded(Root->TreeItem);
         }
@@ -1316,7 +1508,10 @@ public:
             if (NewState & NSTCIS_EXPANDED)
                 EnsureTreeItemExpanded(TreeItem);
             else
+            {
+                Data->ExpandWanted = FALSE;
                 TreeView_Expand(m_Tree, TreeItem, TVE_COLLAPSE);
+            }
         }
 
         if (Mask & (NSTCIS_SELECTED | NSTCIS_SELECTEDNOEXPAND))
@@ -1428,24 +1623,12 @@ public:
     STDMETHODIMP EnsureItemVisible(IShellItem *Item) override
     {
         CComHeapPtr<ITEMIDLIST> Pidl;
-        HTREEITEM TreeItem;
         HRESULT hr;
 
         hr = GetItemPidl(Item, Pidl);
         if (FAILED(hr))
             return hr;
-
-        TreeItem = FindTreeItem(Pidl);
-        if (!TreeItem)
-            TreeItem = FindAndExpandToPidl(Pidl);
-        if (!TreeItem)
-            return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
-
-        TreeView_EnsureVisible(m_Tree, TreeItem);
-        ++m_SuppressSelection;
-        TreeView_SelectItem(m_Tree, TreeItem);
-        --m_SuppressSelection;
-        return S_OK;
+        return ShowPidl(Pidl);
     }
 
     STDMETHODIMP SetTheme(LPCWSTR Theme) override

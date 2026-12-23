@@ -72,6 +72,10 @@ BEGIN
     IDS_CAB_NEW_FOLDER "New folder"
     IDS_CAB_MAP_DRIVE "Map network drive"
     IDS_CAB_DISCONNECT_DRIVE "Disconnect network drive"
+    IDS_CAB_CONNECTING "Connecting to %s..."
+    IDS_CAB_CANNOT_OPEN "Can't open %s"
+    IDS_CAB_STOPPED "Stopped opening %s"
+    IDS_CAB_TRY_AGAIN "Try again"
 END
 
 #pragma code_page(65001)

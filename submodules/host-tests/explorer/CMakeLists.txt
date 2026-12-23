@@ -22,6 +22,8 @@ host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONE
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+host_c_test(NAME explorer.folder_wait SOURCE t_folderwait.c COMPONENT explorer)
+
 add_executable(systemsettings_network_rows t_network_rows.cpp)
 add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
 

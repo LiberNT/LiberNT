@@ -1339,6 +1339,12 @@ ULONGLONG CFSFolder::_GetItemSize(PCUITEMID_CHILD pidl)
 
     if (!(_ILGetFSType(pidl) & PT_FS_FILE_FLAG))
         return 0;
+    if (m_sPathTarget && LntIsSlowPath(m_sPathTarget))
+    {
+        const FileStructW *pFile = _ILGetFileStructW(pidl);
+
+        return (pFile ? (ULONGLONG)pFile->dwFileSizeHigh << 32 : 0) | _ILGetFileSize(pidl, NULL, 0);
+    }
     pszName = GetItemFileName(pidl, szName, _countof(szName));
     if (m_sPathTarget && pszName && PathCombineW(szPath, m_sPathTarget, pszName) &&
         GetFileAttributesExW(szPath, GetFileExInfoStandard, &Data))
@@ -2514,6 +2520,9 @@ HRESULT WINAPI CFSFolder::MessageSFVCB(UINT uMsg, WPARAM wParam, LPARAM lParam)
     HRESULT hr = E_NOTIMPL;
     switch (uMsg)
     {
+    case SFVM_BACKGROUNDENUM:
+        hr = m_sPathTarget && LntIsSlowPath(m_sPathTarget) ? S_OK : S_FALSE;
+        break;
     case SFVM_GET_CUSTOMVIEWINFO:
         hr = GetCustomViewInfo((ULONG)wParam, (SFVM_CUSTOMVIEWINFO_DATA *)lParam);
         break;

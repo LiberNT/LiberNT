@@ -10,6 +10,7 @@
 #define SECURITY_WIN32
 #include <security.h>
 #include <libernt/logonprompt.h>
+#include <libernt/netfolder.h>
 
 static BOOL
 NetIsLogonError(DWORD Error)
@@ -46,7 +47,7 @@ NetErrorDialogProc(HWND Window, UINT Message, WPARAM, LPARAM, LONG_PTR)
     return S_OK;
 }
 
-static void
+void
 NetErrorText(DWORD Error, PWSTR Text, DWORD Chars)
 {
     HMODULE CredUi = LoadLibraryW(L"credui.dll");
@@ -205,13 +206,42 @@ NetDriveUser(PCWSTR Local, PWSTR User, DWORD Chars)
            !(GetUserNameExW(NameSamCompatible, Own, &OwnChars) && !lstrcmpiW(Own, User));
 }
 
+static HWND WINAPI
+NetGivenOwner(PVOID Context)
+{
+    return (HWND)Context;
+}
+
+static DWORD
+NetReachServer(PCWSTR Server, PLNT_NETWORK_OWNER GetOwner, PVOID Context)
+{
+    PSHARE_INFO_1 Shares;
+    DWORD Count, Error = NetListShares(NULL, Server, &Shares, &Count);
+    HWND Owner;
+
+    if (Error != NO_ERROR && Error != ERROR_MORE_DATA)
+    {
+        /* the reason that the list keeps to itself */
+        Error = NetFindServer(Server);
+        if (Error == NO_ERROR)
+        {
+            Owner = GetOwner(Context);
+            Error = Owner ? NetListShares(Owner, Server, &Shares, &Count) : ERROR_CANCELLED;
+        }
+    }
+    if (Shares)
+        NetApiBufferFree(Shares);
+    return Error == ERROR_MORE_DATA ? NO_ERROR : Error;
+}
+
 EXTERN_C DWORD WINAPI
-LntConnectNetworkFolder(HWND Owner, PCWSTR Path)
+LntReachNetworkFolder(PCWSTR Path, PLNT_NETWORK_OWNER GetOwner, PVOID Context)
 {
     WCHAR Remote[MAX_PATH], Root[MAX_PATH], User[UNLEN + DNLEN + 2];
-    BOOL HaveUser = FALSE;
+    BOOL HaveUser = FALSE, HaveRoot;
     PCWSTR Rest;
     DWORD Error, Chars = _countof(Remote);
+    HWND Owner;
 
     if (PathIsUNCW(Path))
     {
@@ -227,16 +257,29 @@ LntConnectNetworkFolder(HWND Owner, PCWSTR Path)
             return NO_ERROR;
         HaveUser = NetDriveUser(Local, User, _countof(User));
     }
+    HaveRoot = NetSplitName(Remote, Root, _countof(Root), &Rest);
+    if (HaveRoot && NetIsServerName(Root))
+        return NetReachServer(Root, GetOwner, Context);
     if (GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
         return NO_ERROR;
     Error = GetLastError();
-    if (NetIsLogonError(Error) && NetSplitName(Remote, Root, _countof(Root), &Rest) && !NetIsServerName(Root))
-    {
-        Error = NetConnect(Owner, Root, HaveUser ? User : NULL, RESOURCETYPE_DISK, CONNECT_INTERACTIVE | CONNECT_TEMPORARY);
-        /* the share can be open to an account that the folder is not */
-        if (Error == NO_ERROR && GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
-            Error = GetLastError();
-    }
+    if (!NetIsLogonError(Error) || !HaveRoot)
+        return Error;
+    Owner = GetOwner(Context);
+    if (!Owner)
+        return ERROR_CANCELLED;
+    Error = NetConnect(Owner, Root, HaveUser ? User : NULL, RESOURCETYPE_DISK, CONNECT_INTERACTIVE | CONNECT_TEMPORARY);
+    /* the share can be open to an account that the folder is not */
+    if (Error == NO_ERROR && GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
+        Error = GetLastError();
+    return Error;
+}
+
+EXTERN_C DWORD WINAPI
+LntConnectNetworkFolder(HWND Owner, PCWSTR Path)
+{
+    DWORD Error = LntReachNetworkFolder(Path, NetGivenOwner, Owner);
+
     if (Error != NO_ERROR && Error != ERROR_CANCELLED)
         NetShowError(Owner, Path, Error);
     return Error;

@@ -720,6 +720,8 @@ HRESULT WINAPI CNetFolder::GetCurFolder(PIDLIST_ABSOLUTE *pidl)
 
 HRESULT WINAPI CNetFolderViewCB::MessageSFVCB(UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
+    if (uMsg == SFVM_BACKGROUNDENUM)
+        return S_OK;
     if (uMsg != SFVM_DEFVIEWMODE)
         return E_NOTIMPL;
     *((FOLDERVIEWMODE*)lParam) = FVM_ICON;

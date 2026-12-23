@@ -219,7 +219,7 @@ typedef struct tagFileStructW {
     WORD uCreationTime;
     WORD uLastAccessDate;
     WORD uLastAccessTime;
-    BYTE dummy2[4];
+    DWORD dwFileSizeHigh;
     WCHAR wszName[1];
 } FileStructW;
 

@@ -37,6 +37,8 @@ TODO:
 #include "precomp.h"
 #include "backgroundicons.h"
 #include <libernt/lnttheme.h>
+#include "backgroundenum.h"
+#include "netconnect.h"
 #include "prop.h"
 #include <propkey.h>
 
@@ -366,6 +368,7 @@ private:
     BOOL                      m_HostGridTracking;
     LPARAM                    m_HostGridHot;
     BOOL                      m_FillComplete;
+    HRESULT                   m_FillResult;
     INT                       m_HeaderHot;
     HIMAGELIST                m_ViewImageList;
     INT                       m_ViewImageListSlot;
@@ -450,6 +453,7 @@ private:
     BOOL  m_FillListIsRefresh;
     ULONG m_FillListGeneration;
     BOOL m_ChangeAddedDuringFill;
+    BOOL m_FillListInBackground;
     DWORD m_dwPositionCookie;
     struct ITEM_POSITION
     {
@@ -926,6 +930,7 @@ CDefView::CDefView() :
     m_HostGridTracking(FALSE),
     m_HostGridHot(0),
     m_FillComplete(FALSE),
+    m_FillResult(S_OK),
     m_HeaderHot(-1),
     m_ViewImageList(NULL),
     m_ViewImageListSlot(LVSIL_NORMAL),
@@ -964,6 +969,7 @@ CDefView::CDefView() :
     m_FillListIsRefresh(FALSE),
     m_FillListGeneration(0),
     m_ChangeAddedDuringFill(FALSE),
+    m_FillListInBackground(FALSE),
     m_dwPositionCookie(0)
 {
     ZeroMemory(&m_FolderSettings, sizeof(m_FolderSettings));
@@ -3341,7 +3347,7 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
     ULONG BatchCount = 0;
     DWORD BatchStart;
     HRESULT hr = S_OK;
-    BOOL Complete = FALSE;
+    BOOL Complete = FALSE, Pending = FALSE;
 
     if (Generation != m_FillListGeneration || !m_pEnumIDList ||
         m_Destroyed || !m_ListView)
@@ -3357,6 +3363,11 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
         pidl = NULL;
         Fetched = 0;
         hr = Enumerator->Next(1, &pidl, &Fetched);
+        if (hr == E_PENDING)
+        {
+            Pending = TRUE;
+            break;
+        }
         if (hr != S_OK || Fetched == 0)
         {
             Complete = TRUE;
@@ -3392,9 +3403,14 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
     if (Complete)
     {
         m_pEnumIDList.Release();
+        m_FillResult = hr;
         FinishFillList();
+        if (m_FillListInBackground)
+            _DoFolderViewCB(SFVM_BACKGROUNDENUMDONE, 0, 0);
         return hr == S_FALSE ? S_OK : hr;
     }
+    if (Pending)
+        return S_OK;
 
     if (!PostMessage(SHV_FILL_LIST, 0, Generation))
     {
@@ -3416,6 +3432,7 @@ HRESULT CDefView::FillList(BOOL IsRefreshCommand)
     CancelFillList();
     ClearComputerTiles();
     m_FillComplete = FALSE;
+    m_FillResult = S_OK;
     m_FillListIsRefresh = IsRefreshCommand;
     if (IsComputerTileView())
         m_ComputerNeedsFinalArrange = true;
@@ -3434,6 +3451,16 @@ HRESULT CDefView::FillList(BOOL IsRefreshCommand)
     {
         dFlags |= SHCONTF_INCLUDESUPERHIDDEN;
         m_ListView.SendMessageW(LVM_SETCALLBACKMASK, LVIS_CUT, 0);
+    }
+
+    m_FillListInBackground = _DoFolderViewCB(SFVM_BACKGROUNDENUM, 0, 0) == S_OK &&
+                             SUCCEEDED(CreateBackgroundEnum(m_pSFParent, dFlags, m_hWnd, SHV_FILL_LIST,
+                                                            m_FillListGeneration, &Enumerator));
+    if (m_FillListInBackground)
+    {
+        m_pEnumIDList = Enumerator;
+        m_ChangeAddedDuringFill = FALSE;
+        return S_OK;
     }
 
     // get the itemlist from the shfolder
@@ -6734,14 +6761,16 @@ void CDefView::PaintHostEmptyState(HDC Target, const RECT &Client)
     const BOOL Dark = GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114 < 128000;
     HWND Header = ListView_GetHeader(m_ListView.m_hWnd);
     RECT Area = Client, Label;
-    WCHAR Message[128], Module[MAX_PATH];
+    WCHAR Message[512] = L"", Module[MAX_PATH];
     HICON Icon = NULL;
     HFONT ListFont = (HFONT)m_ListView.SendMessageW(WM_GETFONT, 0, 0), Body = NULL;
     LOGFONTW Face;
     HGDIOBJ OldFont;
     INT Top;
 
-    if (!LoadStringW(shell32_hInstance, IDS_FOLDER_EMPTY, Message, _countof(Message)))
+    if (HRESULT_FACILITY(m_FillResult) == FACILITY_WIN32 && FAILED(m_FillResult))
+        NetErrorText(HRESULT_CODE(m_FillResult), Message, _countof(Message));
+    if (!Message[0] && !LoadStringW(shell32_hInstance, IDS_FOLDER_EMPTY, Message, _countof(Message)))
         return;
     if (Header && ::IsWindowVisible(Header))
     {
