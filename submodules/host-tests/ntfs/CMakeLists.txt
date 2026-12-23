@@ -20,31 +20,6 @@ add_executable(ntfs_settable_fixture t_settable_fixture.c "${fixture}")
 target_include_directories(ntfs_settable_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME ntfs.settable_fixture COMMAND ntfs_settable_fixture)
 
-set(backing "${CMAKE_CURRENT_BINARY_DIR}/backing.h")
-host_extract("${backing}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
-    BLOCKS "    if (!(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY) &&" "    }")
-set(overwrite "${CMAKE_CURRENT_BINARY_DIR}/overwrite.h")
-host_extract("${overwrite}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
-    BLOCKS "        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB)"
-           "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
-host_c_test(NAME ntfs.overwrite_attributes SOURCE t_overwrite_attributes.c COMPONENT ntfs
-    SOURCES "${backing}" "${overwrite}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
-
-set(overwrite_streams "${CMAKE_CURRENT_BINARY_DIR}/overwrite_streams.h")
-host_extract("${overwrite_streams}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
-    BLOCKS "        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB)"
-           "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
-host_c_test(NAME ntfs.overwrite_streams_failure SOURCE t_overwrite_streams_failure.c COMPONENT ntfs
-    SOURCES "${overwrite_streams}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
-
-set(oplock "${CMAKE_CURRENT_BINARY_DIR}/oplock.h")
-host_extract("${oplock}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/OverwriteAttributes.c"
-    BLOCKS "typedef struct _OVERWRITE_RACE" "} OVERWRITE_RACE"
-           "typedef struct _OVERWRITE_BREAK_TEST" "} OVERWRITE_BREAK_TEST"
-    FUNCTIONS TestAttributeDuringBreak)
-host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES _POSIX_C_SOURCE=200809L
-    SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
-
 # ntfs.set_disposition compiles NtfsSetDisposition extracted verbatim from the
 # production fileinfo.c, so the test always exercises the current source.
 set(disposition "${CMAKE_CURRENT_BINARY_DIR}/setdisposition_extracted.inc")
@@ -82,3 +57,28 @@ target_compile_options(ntfs_posix_delete_lifetime PRIVATE -fshort-wchar -Wall -W
 target_link_options(ntfs_posix_delete_lifetime PRIVATE -fsanitize=address,undefined)
 add_test(NAME ntfs.posix_delete_lifetime COMMAND ntfs_posix_delete_lifetime)
 set_tests_properties(ntfs.posix_delete_lifetime PROPERTIES TIMEOUT 20)
+
+set(backing "${CMAKE_CURRENT_BINARY_DIR}/backing.h")
+host_extract("${backing}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
+    BLOCKS "    if (!(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY) &&" "    }")
+set(overwrite "${CMAKE_CURRENT_BINARY_DIR}/overwrite.h")
+host_extract("${overwrite}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
+    BLOCKS "        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB)"
+           "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
+host_c_test(NAME ntfs.overwrite_attributes SOURCE t_overwrite_attributes.c COMPONENT ntfs
+    SOURCES "${backing}" "${overwrite}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+set(overwrite_streams "${CMAKE_CURRENT_BINARY_DIR}/overwrite_streams.h")
+host_extract("${overwrite_streams}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
+    BLOCKS "        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB)"
+           "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
+host_c_test(NAME ntfs.overwrite_streams_failure SOURCE t_overwrite_streams_failure.c COMPONENT ntfs
+    SOURCES "${overwrite_streams}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+set(oplock "${CMAKE_CURRENT_BINARY_DIR}/oplock.h")
+host_extract("${oplock}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/OverwriteAttributes.c"
+    BLOCKS "typedef struct _OVERWRITE_RACE" "} OVERWRITE_RACE"
+           "typedef struct _OVERWRITE_BREAK_TEST" "} OVERWRITE_BREAK_TEST"
+    FUNCTIONS TestAttributeDuringBreak)
+host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES _POSIX_C_SOURCE=200809L
+    SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")

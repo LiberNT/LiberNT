@@ -29,6 +29,7 @@ typedef size_t SIZE_T;
 #define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034L)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
 #define STATUS_NAME_TOO_LONG ((NTSTATUS)0xC0000106L)
+#define STATUS_VOLUME_DISMOUNTED ((NTSTATUS)0xC000026EL)
 #define PagedPool 0
 #define TAG_NTFS 0x23534E54u
 #define FR_IS_DIRECTORY 2u
@@ -140,6 +141,7 @@ typedef struct FileContextBlockShim
 typedef struct VolumeContextBlockShim
 {
     ResourceShim MetadataResource;
+    BOOLEAN Dismounted;
     LONG DirGeneration;
     void *DiskVolume;
 } VolumeContextBlockShim, *PVolumeContextBlock;
@@ -216,7 +218,8 @@ static VOID NtfsReleaseMetadata(PVolumeContextBlock VolCB)
 
 static BOOLEAN ReadBooleanAcquire(BOOLEAN const volatile *Source)
 {
-    if (StreamBucketLockCount == 0)
+    if (StreamBucketLockCount == 0 &&
+        (Source == &MockBaseStream->Unlinked || Source == &MockPrepareStreams[1]->Unlinked))
         UnlockedUnlinkedReads++;
     return *Source;
 }
