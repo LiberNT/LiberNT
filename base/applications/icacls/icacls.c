@@ -373,6 +373,7 @@ FindSid(PCWSTR Name)
     DWORD SidLength = SECURITY_MAX_SID_SIZE, AccountLength = _countof(Account), DomainLength = _countof(Domain);
     SID_NAME_USE Use;
     PSID Sid = Allocate(SidLength), Parsed;
+    DWORD Error;
     BOOL Found;
 
     if (Name[0] == L'*')
@@ -391,7 +392,9 @@ FindSid(PCWSTR Name)
     }
     if (Found)
         return Sid;
+    Error = GetLastError();
     Release(Sid);
+    SetLastError(Error);
     return NULL;
 }
 
@@ -1317,7 +1320,9 @@ RestoreFiles(PCWSTR Directory)
     Error = ReadSaved(&Text);
     if (Error != ERROR_SUCCESS)
     {
-        CountFile(VerbArgument, Error);
+        ConPuts(StdErr, _wcserror(Error == ERROR_ACCESS_DENIED ? EACCES : ENOENT));
+        ConPuts(StdErr, L"\n");
+        ExitCode = ERROR_FILE_NOT_FOUND;
         return;
     }
 
@@ -1334,32 +1339,36 @@ RestoreFiles(PCWSTR Directory)
     Release(Text);
 }
 
-static BOOL
+static DWORD
 FindSids(VOID)
 {
     PSUBSTITUTE Substitute;
     PEDIT Edit;
+    DWORD Error;
 
     LIST_FOR_EACH_ENTRY(Edit, &Edits, EDIT, Entry)
     {
         Edit->Sid = FindSid(Edit->Name);
         if (Edit->Sid)
             continue;
+        Error = GetLastError();
         if (IsRightsEdit(Edit->Kind))
         {
             Failed++;
-            PrintSystemError(Edit->Name, ERROR_NONE_MAPPED);
+            PrintSystemError(Edit->Name, Error);
         }
-        return FALSE;
+        return Error;
     }
     LIST_FOR_EACH_ENTRY(Substitute, &Substitutes, SUBSTITUTE, Entry)
     {
         Substitute->OldSid = FindSid(Substitute->OldName);
-        Substitute->NewSid = FindSid(Substitute->NewName);
-        if (!Substitute->OldSid || !Substitute->NewSid)
+        if (Substitute->OldSid)
+            Substitute->NewSid = FindSid(Substitute->NewName);
+        if (!Substitute->NewSid)
         {
-            PrintSystemError(NULL, ERROR_NONE_MAPPED);
-            return FALSE;
+            Error = GetLastError();
+            PrintSystemError(NULL, Error);
+            return Error;
         }
     }
     if (Verb == VerbSetOwner || Verb == VerbFindSid)
@@ -1367,11 +1376,15 @@ FindSids(VOID)
         VerbSid = FindSid(VerbArgument);
         if (!VerbSid)
         {
-            PrintSystemError(NULL, ERROR_NONE_MAPPED);
-            return FALSE;
+            Error = GetLastError();
+            if (Verb == VerbFindSid)
+                ConResPuts(StdOut, IDS_SID_NOT_FOUND);
+            else
+                PrintSystemError(NULL, Error);
+            return Error;
         }
     }
-    return TRUE;
+    return ERROR_SUCCESS;
 }
 
 static BOOL
@@ -1411,11 +1424,9 @@ Run(PCWSTR Name)
 {
     int i;
 
-    if (!FindSids())
-    {
-        ExitCode = ERROR_NONE_MAPPED;
+    ExitCode = FindSids();
+    if (ExitCode != ERROR_SUCCESS)
         return;
-    }
     for (i = 0; i < LevelCount; i++)
     {
         if (FindLevel(LevelNames[i]))
