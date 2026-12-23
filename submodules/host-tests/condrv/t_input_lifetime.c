@@ -59,6 +59,7 @@ static VOID Start(VOID)
     InitializeListHead(&Server.ReadQueue);
     InitializeListHead(&Server.ReadIoIrps);
     InitializeListHead(&Server.Pending);
+    InitializeListHead(&Server.Titles);
     InitializeListHead(&Console.Files);
     InitializeListHead(&Console.Screens);
     Server.Legacy = TRUE;

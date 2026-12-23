@@ -7,6 +7,7 @@
 
 #include "drivers/base/condrv/condrv.c"
 #include <hostrt.h>
+#include <ucontext.h>
 
 #define MARKER 0x4d41524b
 #define TITLE_ALLOCATION 2
@@ -137,6 +138,7 @@ static VOID Start(BOOLEAN Legacy)
     InitializeListHead(&Server->ReadQueue);
     InitializeListHead(&Server->ReadIoIrps);
     InitializeListHead(&Server->Pending);
+    InitializeListHead(&Server->Titles);
     Server->FileObject = &ServerFileObject;
     Server->Legacy = Legacy;
     RtlZeroMemory(&ConsoleFile, sizeof(ConsoleFile));
@@ -219,6 +221,76 @@ static VOID RefuseFirst(VOID)
     PCD_REQUEST Request = CONTAINING_RECORD(Server->Queue.Flink, CD_REQUEST, Entry);
 
     HOST_CHECK(Request->Code == CD_IO_CONNECT);
+    RemoveEntryList(&Request->Entry);
+    CdFinishFastRequest(Request, STATUS_ACCESS_DENIED, 0);
+}
+
+static ucontext_t MainContext, FirstContext;
+static NTSTATUS FirstStatus;
+static UCHAR FirstStack[256 * 1024];
+
+static VOID LeaveFirst(VOID)
+{
+    swapcontext(&FirstContext, &MainContext);
+}
+
+static void RunFirst(void)
+{
+    OnWait = LeaveFirst;
+    FirstStatus = Create(&First, L"first");
+}
+
+static VOID StartFirst(VOID)
+{
+    PEPROCESS Previous = CurrentProcess;
+
+    FirstStatus = STATUS_PENDING;
+    getcontext(&FirstContext);
+    FirstContext.uc_stack.ss_sp = FirstStack;
+    FirstContext.uc_stack.ss_size = sizeof(FirstStack);
+    FirstContext.uc_link = &MainContext;
+    makecontext(&FirstContext, RunFirst, 0);
+    swapcontext(&MainContext, &FirstContext);
+    CurrentProcess = Previous;
+    HOST_CHECK(FirstStatus == STATUS_PENDING);
+}
+
+static VOID ResumeFirst(VOID)
+{
+    PEPROCESS Previous = CurrentProcess;
+
+    swapcontext(&MainContext, &FirstContext);
+    CurrentProcess = Previous;
+    HOST_CHECK(FirstStatus != STATUS_PENDING);
+}
+
+static VOID RefuseFirstStartLegacy(VOID)
+{
+    RefuseFirst();
+    ResumeFirst();
+    StartLegacy();
+}
+
+static VOID RefuseFirstStartWindows(VOID)
+{
+    RefuseFirst();
+    ResumeFirst();
+    StartWindows();
+}
+
+static VOID RefuseBoth(VOID)
+{
+    RefuseFirst();
+    ResumeFirst();
+    RefuseFirst();
+}
+
+static VOID RefuseSecond(VOID)
+{
+    PCD_REQUEST Request = CONTAINING_RECORD(Server->Queue.Blink, CD_REQUEST, Entry);
+
+    HOST_CHECK(Request->Code == CD_IO_CONNECT);
+    HOST_CHECK(Server->Queue.Flink != Server->Queue.Blink);
     RemoveEntryList(&Request->Entry);
     CdFinishFastRequest(Request, STATUS_ACCESS_DENIED, 0);
 }
@@ -356,6 +428,60 @@ static VOID TestFirstOnWindows(VOID)
     Finish("first connection to a server of the Windows protocol");
 }
 
+static VOID TestTwoWaiting(VOID)
+{
+    Start(FALSE);
+    StartFirst();
+    OnWait = RefuseFirstStartLegacy;
+    HOST_CHECK(Create(&Second, L"second") == STATUS_SUCCESS);
+    HOST_CHECK(FirstStatus == STATUS_ACCESS_DENIED);
+    HOST_CHECK_MSG(TakeTitle(L"second"), "a refused connection left the waiting one without its title");
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("first of two waiting connections refused");
+
+    Start(FALSE);
+    StartFirst();
+    OnWait = RefuseFirstStartWindows;
+    HOST_CHECK(Create(&Second, L"second") == STATUS_SUCCESS);
+    HOST_CHECK(FirstStatus == STATUS_ACCESS_DENIED);
+    HOST_CHECK_MSG(IsListEmpty(&Server->Queue), "a server of the Windows protocol got a title request");
+    Finish("first of two waiting connections refused by a Windows server");
+
+    Start(FALSE);
+    StartFirst();
+    OnWait = RefuseBoth;
+    HOST_CHECK(Create(&Second, L"second") == STATUS_ACCESS_DENIED);
+    HOST_CHECK(FirstStatus == STATUS_ACCESS_DENIED);
+    Second.File.FsContext = NULL;
+    OnWait = StartLegacy;
+    HOST_CHECK(Create(&Second, L"third") == STATUS_SUCCESS);
+    HOST_CHECK_MSG(TakeTitle(L"third"), "two refused connections kept the title from the next one");
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("both waiting connections refused");
+
+    Start(FALSE);
+    StartFirst();
+    OnWait = RefuseSecond;
+    HOST_CHECK(Create(&Second, L"second") == STATUS_ACCESS_DENIED);
+    StartLegacy();
+    ResumeFirst();
+    HOST_CHECK(FirstStatus == STATUS_SUCCESS);
+    HOST_CHECK_MSG(TakeTitle(L"first"), "a refused later connection took the first title away");
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("second of two waiting connections refused");
+
+    Start(FALSE);
+    StartFirst();
+    OnWait = Disconnect;
+    HOST_CHECK(Create(&Second, L"second") == STATUS_PIPE_DISCONNECTED);
+    ResumeFirst();
+    HOST_CHECK(FirstStatus == STATUS_PIPE_DISCONNECTED);
+    Finish("server that goes away from two waiting connections");
+}
+
 int main(void)
 {
     Start(TRUE);
@@ -436,6 +562,7 @@ int main(void)
     HOST_CHECK(Create(&First, L"first") == STATUS_PIPE_DISCONNECTED);
     Finish("server that goes away");
 
+    TestTwoWaiting();
     TestEachAllocation(TRUE);
     TestEachAllocation(FALSE);
     TestUnneededTitle(FALSE);
