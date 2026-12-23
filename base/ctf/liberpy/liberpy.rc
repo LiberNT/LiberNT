@@ -1,0 +1,61 @@
+/*
+ * PROJECT:     LiberNT Simplified Chinese Pinyin TIP
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Version and localization resources for liberpy.dll
+ * COPYRIGHT:   Copyright 2026 Chenghao Liu <linkmecry@gmail.com>
+ *              Copyright 2026 LiberNT
+ */
+
+#include <windef.h>
+#include <winver.h>
+#include <version.h>
+#include <buildno.h>
+#include <ntverp.h>
+
+#pragma code_page(65001)
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION    VER_PRODUCTVERSION
+ PRODUCTVERSION VER_PRODUCTVERSION
+ FILEFLAGSMASK  0x3fL
+#ifdef _DEBUG
+ FILEFLAGS      VS_FF_DEBUG
+#else
+ FILEFLAGS      0x0L
+#endif
+ FILEOS         VOS_NT_WINDOWS32
+ FILETYPE       VFT_DLL
+ FILESUBTYPE    VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName",      "LiberNT Project\0"
+            VALUE "FileDescription",  "LiberNT 简体中文拼音输入法 (TSF TIP)\0"
+            VALUE "FileVersion",      VER_PRODUCTVERSION_STR "\0"
+            VALUE "InternalName",     "liberpy\0"
+            VALUE "LegalCopyright",   "(C) LiberNT Contributors\0"
+            VALUE "OriginalFilename", "liberpy.dll\0"
+            VALUE "ProductName",      "LiberNT Operating System\0"
+            VALUE "ProductVersion",   VER_PRODUCTVERSION_STR "\0"
+        END
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "LiberNT Project\0"
+            VALUE "FileDescription",  "LiberNT Simplified Chinese Pinyin TIP\0"
+            VALUE "FileVersion",      VER_PRODUCTVERSION_STR "\0"
+            VALUE "InternalName",     "liberpy\0"
+            VALUE "LegalCopyright",   "(C) LiberNT Contributors\0"
+            VALUE "OriginalFilename", "liberpy.dll\0"
+            VALUE "ProductName",      "LiberNT Operating System\0"
+            VALUE "ProductVersion",   VER_PRODUCTVERSION_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200, 0x0409, 1200
+    END
+END

@@ -1,0 +1,6 @@
+host_c_test(NAME liberpy.dictionary SOURCE t_dictionary.c COMPONENT liberpy)
+host_c_test(NAME liberpy.core SOURCE t_core.c COMPONENT liberpy)
+host_c_test(NAME liberpy.ui SOURCE t_ui.c COMPONENT liberpy)
+if(NOT CMAKE_HOST_WIN32)
+    host_c_test(NAME liberpy.stress SOURCE t_stress.c COMPONENT liberpy LIBS pthread)
+endif()

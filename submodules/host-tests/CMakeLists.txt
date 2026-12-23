@@ -38,6 +38,7 @@ option(HOST_TEST_MKHIVE "Build native registry hive maker tests" ON)
 option(HOST_TEST_NTFSWIM "Build native WIM backed NTFS volume tests" ON)
 option(HOST_TEST_RDSCRATCH "Build native boot RAM volume write space tests" ON)
 option(HOST_TEST_WIMEXTRACT "Build native WIM image extraction tests" ON)
+option(HOST_TEST_LIBERPY "Build native Pinyin input method tests" ON)
 option(HOST_TEST_I8042 "Build native PS/2 controller tests" ON)
 option(HOST_TEST_ACPI "Build native firmware table tests" ON)
 option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
@@ -431,6 +432,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MBEDTLS)
     add_subdirectory(mbedtls)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_LIBERPY)
+    add_subdirectory(liberpy)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_I8042)

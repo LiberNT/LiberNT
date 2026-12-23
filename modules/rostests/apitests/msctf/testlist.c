@@ -11,6 +11,7 @@ extern void func_keyroute(void);
 extern void func_langbar(void);
 extern void func_langbarmgr(void);
 extern void func_layouttip(void);
+extern void func_liberpy(void);
 extern void func_mtaproxy(void);
 extern void func_notify(void);
 extern void func_owner(void);
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
     { "langbar", func_langbar },
     { "langbarmgr", func_langbarmgr },
     { "layouttip", func_layouttip },
+    { "liberpy", func_liberpy },
     { "mtaproxy", func_mtaproxy },
     { "notify", func_notify },
     { "owner", func_owner },
