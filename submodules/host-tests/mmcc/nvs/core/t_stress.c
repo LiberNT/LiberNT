@@ -21,6 +21,7 @@
 #endif
 
 #define STRESS_REGIONS     12
+#define STRESS_IDLE_ROUNDS 4096
 #define STRESS_SHARED_PAGES 64
 
 typedef struct _STRESS_SHARED
@@ -33,6 +34,7 @@ typedef struct _STRESS_SHARED
     volatile LONG Stop;
     volatile LONG64 Trimmed;
     volatile LONG64 Written;
+    volatile LONG IdleRounds;
 } STRESS_SHARED;
 
 typedef struct _STRESS_THREAD
@@ -41,25 +43,32 @@ typedef struct _STRESS_THREAD
     ULONG Index;
     MI_ADDRESS_SPACE Space;
     ULONG64 Operations;
-    ULONG64 Retries;
+    volatile LONG64 Retries;
 } STRESS_THREAD;
+
+/* Memory is gone only when the reclaimer finds nothing more to free. A refused thread on a busy host just waits its turn. */
+static
+BOOLEAN
+StressMayRetry(STRESS_THREAD *Thread)
+{
+    if (__atomic_load_n(&Thread->Shared->IdleRounds, __ATOMIC_SEQ_CST) >= STRESS_IDLE_ROUNDS)
+        return FALSE;
+
+    __sync_fetch_and_add(&Thread->Retries, 1);
+    sched_yield();
+    return TRUE;
+}
 
 static
 NTSTATUS
 StressWrite(STRESS_THREAD *Thread, ULONG64 Va, ULONG64 Value)
 {
     NTSTATUS Status;
-    ULONG Attempt;
 
-    for (Attempt = 0; Attempt < 100000; Attempt++)
+    do
     {
         Status = UserWrite64(Thread->Shared->World, Thread->Index, Va, Value);
-        if (Status != STATUS_NO_MEMORY)
-            return Status;
-
-        Thread->Retries++;
-        sched_yield();
-    }
+    } while (Status == STATUS_NO_MEMORY && StressMayRetry(Thread));
 
     return Status;
 }
@@ -68,18 +77,12 @@ static
 ULONG64
 StressRead(STRESS_THREAD *Thread, ULONG64 Va, NTSTATUS *Status)
 {
-    ULONG64 Value = 0;
-    ULONG Attempt;
+    ULONG64 Value;
 
-    for (Attempt = 0; Attempt < 100000; Attempt++)
+    do
     {
         Value = UserRead64(Thread->Shared->World, Thread->Index, Va, Status);
-        if (*Status != STATUS_NO_MEMORY)
-            return Value;
-
-        Thread->Retries++;
-        sched_yield();
-    }
+    } while (*Status == STATUS_NO_MEMORY && StressMayRetry(Thread));
 
     return Value;
 }
@@ -230,19 +233,104 @@ StressReclaimer(void *Argument)
     while (!__atomic_load_n(&Shared->Stop, __ATOMIC_SEQ_CST))
     {
         PMI_ADDRESS_SPACE Space = __atomic_load_n(&Shared->Spaces[Round++ % STRESS_THREADS], __ATOMIC_SEQ_CST);
+        ULONG Trimmed = 0;
+        ULONG Written;
 
         if (Space != NULL && MiPfnAvailablePages(&Shared->World->System.Pfn) < STRESS_FRAMES / 4)
-            __sync_fetch_and_add(&Shared->Trimmed, MiTrimAddressSpace(Space, 64, (BOOLEAN)(Round & 1)));
+            Trimmed = MiTrimAddressSpace(Space, 64, (BOOLEAN)(Round & 1));
 
-        __sync_fetch_and_add(&Shared->Written, MiWriteModifiedPages(&Shared->World->System, 64));
+        Written = MiWriteModifiedPages(&Shared->World->System, 64);
+        __sync_fetch_and_add(&Shared->Trimmed, Trimmed);
+        __sync_fetch_and_add(&Shared->Written, Written);
 
-        if ((Round & 63) == 0)
+        if (Shared->FileSegment != NULL && (Round & 63) == 0)
             MiSegmentFlush(Shared->FileSegment, 0, (ULONG64)STRESS_SHARED_PAGES * PAGE_SIZE);
+
+        if (Trimmed != 0 || Written != 0 || MiPfnAvailablePages(&Shared->World->System.Pfn) != 0)
+            __atomic_store_n(&Shared->IdleRounds, 0, __ATOMIC_SEQ_CST);
+        else
+            __sync_fetch_and_add(&Shared->IdleRounds, 1);
 
         sched_yield();
     }
 
     return NULL;
+}
+
+typedef struct _LATE_RECLAIM
+{
+    STRESS_THREAD Thread;
+    ULONG64 Base;
+    ULONG Written;
+    volatile LONG Done;
+} LATE_RECLAIM;
+
+static
+void *
+LateReclaimWorker(void *Argument)
+{
+    LATE_RECLAIM *Late = Argument;
+
+    MiHostCpu = 0;
+    WorldAttach(Late->Thread.Shared->World, 0, &Late->Thread.Space);
+
+    while (Late->Written < STRESS_FRAMES &&
+           NT_SUCCESS(StressWrite(&Late->Thread, Late->Base + (ULONG64)Late->Written * PAGE_SIZE, Late->Written)))
+    {
+        Late->Written++;
+    }
+
+    WorldAttach(Late->Thread.Shared->World, 0, NULL);
+    __atomic_store_n(&Late->Done, 1, __ATOMIC_SEQ_CST);
+    return NULL;
+}
+
+/* The reclaimer gets the processor only after a writer was refused many times, as on a busy host */
+static
+void
+StressLateReclaim(void)
+{
+    static TEST_WORLD World;
+    static LATE_RECLAIM Late;
+    STRESS_SHARED Shared;
+    pthread_t Worker;
+    pthread_t Reclaimer;
+    ULONG64 Size = (ULONG64)STRESS_FRAMES * PAGE_SIZE;
+
+    memset(&Shared, 0, sizeof(Shared));
+    memset(&Late, 0, sizeof(Late));
+    WorldCreate(&World, STRESS_FRAMES, MACHINE_MAX_CPUS, 1000000);
+    World.Machine.StrictTlb = FALSE;
+    WorldAttachPageFile(&World, 16384);
+    Shared.World = &World;
+    Late.Thread.Shared = &Shared;
+    CHECK(NT_SUCCESS(MiAddressSpaceCreate(&World.System, &Late.Thread.Space)));
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Late.Thread.Space, &Late.Base, &Size, MI_MEM_RESERVE | MI_MEM_COMMIT,
+                                             MI_PROT_READWRITE)));
+    Shared.Spaces[0] = &Late.Thread.Space;
+
+    pthread_create(&Worker, NULL, LateReclaimWorker, &Late);
+    while (!__atomic_load_n(&Late.Done, __ATOMIC_SEQ_CST) &&
+           __atomic_load_n(&Late.Thread.Retries, __ATOMIC_SEQ_CST) < 200000)
+    {
+        sched_yield();
+    }
+
+    CHECK(!__atomic_load_n(&Late.Done, __ATOMIC_SEQ_CST));
+    pthread_create(&Reclaimer, NULL, StressReclaimer, &Shared);
+    pthread_join(Worker, NULL);
+    __atomic_store_n(&Shared.Stop, 1, __ATOMIC_SEQ_CST);
+    pthread_join(Reclaimer, NULL);
+    CHECK(Late.Written == STRESS_FRAMES);
+
+    MiHostCpu = 0;
+    MiCleanAddressSpace(&Late.Thread.Space);
+    MiAddressSpaceDestroy(&Late.Thread.Space);
+    while (MiWriteModifiedPages(&World.System, 1024) != 0)
+        ;
+
+    WorldExpectClean(&World, STRESS_FRAMES);
+    WorldDestroy(&World);
 }
 
 #if defined(TEST_LIGHT)
@@ -507,6 +595,7 @@ TestStress(void)
     WorldDestroy(&World);
 
     StressSharedSpace();
+    StressLateReclaim();
 }
 
 typedef struct _BENCH_THREAD
