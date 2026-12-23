@@ -1,0 +1,3 @@
+#ifndef HOSTSHIM_NDK_RTLFUNCS_H
+#define HOSTSHIM_NDK_RTLFUNCS_H
+#endif

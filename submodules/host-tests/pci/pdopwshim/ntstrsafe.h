@@ -1,0 +1,3 @@
+#ifndef HOSTSHIM_NTSTRSAFE_H
+#define HOSTSHIM_NTSTRSAFE_H
+#endif
