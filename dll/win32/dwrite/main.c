@@ -1187,12 +1187,19 @@ static HRESULT WINAPI dwritefactory_CreateCustomFontFileReference(IDWriteFactory
     void const *reference_key, UINT32 key_size, IDWriteFontFileLoader *loader, IDWriteFontFile **font_file)
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
+    BOOL registered;
 
     TRACE("%p, %p, %u, %p, %p.\n", iface, reference_key, key_size, loader, font_file);
 
     *font_file = NULL;
 
-    if (!loader || !(factory_get_file_loader(factory, loader) || factory->localfontfileloader == loader))
+    if (!loader)
+        return E_INVALIDARG;
+
+    EnterCriticalSection(&factory->cs);
+    registered = factory->localfontfileloader == loader || factory_get_file_loader(factory, loader);
+    LeaveCriticalSection(&factory->cs);
+    if (!registered)
         return E_INVALIDARG;
 
     return create_font_file(loader, reference_key, key_size, font_file);
@@ -1237,7 +1244,11 @@ HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct lis
         IDWriteFontFileLoader_Release(loader);
     }
     else {
-        struct fileloader *fileloader = factory_get_file_loader(factory, loader);
+        struct fileloader *fileloader;
+
+        EnterCriticalSection(&factory->cs);
+        fileloader = factory_get_file_loader(factory, loader);
+        LeaveCriticalSection(&factory->cs);
         IDWriteFontFileLoader_Release(loader);
 #ifdef __LIBERNT__
         /* A file whose loader belongs to another factory still makes a face, just not a cached one */
@@ -1487,14 +1498,12 @@ static HRESULT WINAPI dwritefactory_RegisterFontFileLoader(IDWriteFactory7 *ifac
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     struct fileloader *entry;
+    BOOL registered;
 
     TRACE("%p, %p.\n", iface, loader);
 
     if (!loader)
         return E_INVALIDARG;
-
-    if (factory_get_file_loader(factory, loader))
-        return DWRITE_E_ALREADYREGISTERED;
 
     if (!(entry = malloc(sizeof(*entry))))
         return E_OUTOFMEMORY;
@@ -1502,7 +1511,19 @@ static HRESULT WINAPI dwritefactory_RegisterFontFileLoader(IDWriteFactory7 *ifac
     entry->loader = loader;
     list_init(&entry->fontfaces);
     IDWriteFontFileLoader_AddRef(loader);
-    list_add_tail(&factory->file_loaders, &entry->entry);
+
+    EnterCriticalSection(&factory->cs);
+    registered = !!factory_get_file_loader(factory, loader);
+    if (!registered)
+        list_add_tail(&factory->file_loaders, &entry->entry);
+    LeaveCriticalSection(&factory->cs);
+
+    if (registered)
+    {
+        IDWriteFontFileLoader_Release(loader);
+        free(entry);
+        return DWRITE_E_ALREADYREGISTERED;
+    }
 
     return S_OK;
 }
@@ -1517,11 +1538,18 @@ static HRESULT WINAPI dwritefactory_UnregisterFontFileLoader(IDWriteFactory7 *if
     if (!loader)
         return E_INVALIDARG;
 
-    found = factory_get_file_loader(factory, loader);
+    EnterCriticalSection(&factory->cs);
+    if ((found = factory_get_file_loader(factory, loader)))
+    {
+        list_remove(&found->entry);
+        release_fontface_cache(&found->fontfaces);
+    }
+    LeaveCriticalSection(&factory->cs);
     if (!found)
         return E_INVALIDARG;
 
-    release_fileloader(found);
+    IDWriteFontFileLoader_Release(found->loader);
+    free(found);
     return S_OK;
 }
 
@@ -1563,16 +1591,22 @@ static HRESULT WINAPI dwritefactory_CreateTypography(IDWriteFactory7 *iface, IDW
 static HRESULT WINAPI dwritefactory_GetGdiInterop(IDWriteFactory7 *iface, IDWriteGdiInterop **gdi_interop)
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
+    IDWriteGdiInterop1 *interop;
     HRESULT hr = S_OK;
 
     TRACE("%p, %p.\n", iface, gdi_interop);
 
-    if (factory->gdiinterop)
-        IDWriteGdiInterop1_AddRef(factory->gdiinterop);
-    else
-        hr = create_gdiinterop(iface, &factory->gdiinterop);
+    EnterCriticalSection(&factory->cs);
+    interop = factory->gdiinterop;
+    if (!interop || !gdiinterop_addref_if_alive(interop))
+    {
+        hr = create_gdiinterop(iface, &interop);
+        if (SUCCEEDED(hr))
+            factory->gdiinterop = interop;
+    }
+    LeaveCriticalSection(&factory->cs);
 
-    *gdi_interop = (IDWriteGdiInterop *)factory->gdiinterop;
+    *gdi_interop = (IDWriteGdiInterop *)interop;
 
     return hr;
 }
@@ -2855,7 +2889,11 @@ void factory_detach_fontcollection(IDWriteFactory7 *iface, IDWriteFontCollection
 void factory_detach_gdiinterop(IDWriteFactory7 *iface, IDWriteGdiInterop1 *interop)
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
-    factory->gdiinterop = NULL;
+
+    EnterCriticalSection(&factory->cs);
+    if (factory->gdiinterop == interop)
+        factory->gdiinterop = NULL;
+    LeaveCriticalSection(&factory->cs);
     IDWriteFactory7_Release(iface);
 }
 

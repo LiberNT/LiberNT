@@ -10,6 +10,7 @@ extern void func_FontFallbackSource(void);
 extern void func_FontListOrder(void);
 extern void func_FontNameLength(void);
 extern void func_FontSetMatchingFonts(void);
+extern void func_GdiInteropLifetime(void);
 extern void func_GlyphJustification(void);
 extern void func_GlyphRunSizes(void);
 extern void func_HasVariations(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "FontListOrder", func_FontListOrder },
     { "FontNameLength", func_FontNameLength },
     { "FontSetMatchingFonts", func_FontSetMatchingFonts },
+    { "GdiInteropLifetime", func_GdiInteropLifetime },
     { "GlyphJustification", func_GlyphJustification },
     { "GlyphRunSizes", func_GlyphRunSizes },
     { "HasVariations", func_HasVariations },
