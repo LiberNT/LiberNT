@@ -15,7 +15,7 @@
 /* A handler for files whose names start with "held" answers only once g_Release is set */
 static CLSID g_HandlerClsid;
 static DWORD g_WindowThread;
-static HANDLE g_Held, g_Release, g_Idle;
+static HANDLE g_Held, g_Other, g_Release, g_Idle;
 static LONG g_Lookups, g_WindowLookups, g_Handlers;
 static WCHAR g_IconFile[MAX_PATH];
 
@@ -94,11 +94,16 @@ public:
         {
             InterlockedIncrement(&g_WindowLookups);
             SetEvent(g_Held);
+            SetEvent(g_Other);
         }
         else if (m_Hold)
         {
             SetEvent(g_Held);
             WaitForSingleObject(g_Release, INFINITE);
+        }
+        else
+        {
+            SetEvent(g_Other);
         }
         *piIndex = TEST_ICON;
         *pwFlags = GIL_PERINSTANCE;
@@ -315,10 +320,12 @@ TestFolders(void)
         ok(Held.List != NULL, "The folder has no list\n");
         First = GetItemImage(Held.List);
 
-        /* The icon is still being looked up. Another folder gets its icons, this one refreshes and closes */
+        /* The icon is still being looked up. Another folder looks up its icons, this one refreshes and closes.
+           Windows 11 can show a new icon long after its lookup */
         if (OpenTestFolder(&Other, L"other.lntico"))
         {
-            if (!g_WindowLookups)
+            DispatchUntil(g_Other);
+            if (!g_WindowLookups && is_reactos())
             {
                 DispatchUntilOtherImage(Other.List, First);
                 Later = GetItemImage(Other.List);
@@ -348,7 +355,7 @@ TestFolders(void)
     {
         DispatchUntil(g_Held);
         SetEvent(g_Release);
-        if (!g_WindowLookups)
+        if (!g_WindowLookups && is_reactos())
         {
             DispatchUntilOtherImage(Held.List, First);
             ok_int(GetItemImage(Held.List), Later);
@@ -368,6 +375,7 @@ START_TEST(FolderViewIconLoading)
     ok(SUCCEEDED(hrInit), "CoInitializeEx failed with 0x%lx\n", hrInit);
     g_WindowThread = GetCurrentThreadId();
     g_Held = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_Other = CreateEventW(NULL, TRUE, FALSE, NULL);
     g_Release = CreateEventW(NULL, TRUE, FALSE, NULL);
     g_Idle = CreateEventW(NULL, TRUE, TRUE, NULL);
     GetSystemDirectoryW(g_IconFile, _countof(g_IconFile));
