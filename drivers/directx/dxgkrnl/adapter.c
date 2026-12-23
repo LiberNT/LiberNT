@@ -14806,6 +14806,9 @@ DxgkpCompleteAdapterStart(
     DxgkpCompletePostDisplayHandoff(Adapter, Status, Restartable);
     if (QueueHotPlug)
     {
+        Status = DxgkPnpEnumerateStartedAdapter(Adapter);
+        if (!NT_SUCCESS(Status))
+            DXGKRNL_WARN("DxgkpCompleteAdapterStart: the children of adapter %p wait for the PnP manager, 0x%08lX\n", Adapter, Status);
         if (DxgkVidPnHasHotPlugWork(Adapter))
             (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
         else
