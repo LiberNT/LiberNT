@@ -114,6 +114,7 @@ static void TestConnectWiring(void)
     UCHAR Buf[MRVL_CMD_MAX_BODY], Ht[MRVL_HT_CAP_LENGTH], Ht20Cap[MRVL_HT_CAP_LENGTH];
     ULONG Len;
     ULONG64 Speed;
+    BOOLEAN UseHt;
 
     memset(&Bss, 0, sizeof(Bss));
     Bss.Channel = 6;
@@ -122,22 +123,24 @@ static void TestConnectWiring(void)
     SetIes(&Bss, HtIe, sizeof(HtIe), WmmParamIe, sizeof(WmmParamIe), NULL, 0);
     CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033, 0x22, Ht) == STATUS_SUCCESS);
 
-    /* The association carries the HT capability built from the card's own GET_HW_SPEC caps. */
+    /* The association carries the HT capability built from the card's own GET_HW_SPEC caps, and says it is HT. */
     Adapter.FwCapInfo = 0x00000FA3;
     Adapter.Dot11nDevCap = 0x25830033;
     Adapter.DevMcsSupport = 0x22;
     Len = 0;
     Speed = 0;
-    CHECK(MrvlConnectBuildAssoc(&Adapter, &Bss, NULL, 0, Buf, &Len, &Speed) == STATUS_SUCCESS);
-    CHECK(Len == BASE_LEN + 41);
+    UseHt = FALSE;
+    CHECK(MrvlConnectBuildAssoc(&Adapter, &Bss, NULL, 0, Buf, &Len, &Speed, &UseHt) == STATUS_SUCCESS);
+    CHECK(Len == BASE_LEN + 41 && UseHt);
     CHECK(Speed == 130000000ULL);
     Ht20(Ht, Ht20Cap);
     CHECK(Le16(Buf + BASE_LEN) == 45 && memcmp(Buf + BASE_LEN + 4, Ht20Cap, sizeof(Ht20Cap)) == 0);
 
     /* Firmware without 11n: WMM only. */
     Adapter.FwCapInfo = 0x00000FA3 & ~(1UL << 11);
-    CHECK(MrvlConnectBuildAssoc(&Adapter, &Bss, NULL, 0, Buf, &Len, &Speed) == STATUS_SUCCESS);
-    CHECK(Len == BASE_LEN + 11 && Le16(Buf + BASE_LEN) == 221);
+    UseHt = TRUE;
+    CHECK(MrvlConnectBuildAssoc(&Adapter, &Bss, NULL, 0, Buf, &Len, &Speed, &UseHt) == STATUS_SUCCESS);
+    CHECK(Len == BASE_LEN + 11 && Le16(Buf + BASE_LEN) == 221 && !UseHt);
     CHECK(Speed == 54000000ULL);
 }
 

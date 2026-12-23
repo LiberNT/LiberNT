@@ -228,12 +228,14 @@ MrvlConnectBuildAssoc(
     _In_ ULONG RsnLength,
     _Out_writes_bytes_(MRVL_CMD_MAX_BODY) PUCHAR Body,
     _Out_ PULONG BodyLength,
-    _Out_ PULONG64 LinkSpeed)
+    _Out_ PULONG64 LinkSpeed,
+    _Out_ PBOOLEAN UseHt)
 {
     UCHAR HtCap[MRVL_HT_CAP_LENGTH];
     BOOLEAN Ht;
 
     Ht = NT_SUCCESS(MrvlAssocBuildHtCap(Adapter->FwCapInfo, Adapter->Dot11nDevCap, Adapter->DevMcsSupport, HtCap));
+    *UseHt = MrvlAssocUseHt(Bss, RsnIe, RsnLength, Ht ? HtCap : NULL);
     *LinkSpeed = MrvlAssocLinkSpeed(Bss, RsnIe, RsnLength, Ht ? HtCap : NULL);
     return MrvlAssocBuild(Body, MRVL_CMD_MAX_BODY, Bss, RsnIe, RsnLength, Ht ? HtCap : NULL, BodyLength);
 }
@@ -289,6 +291,7 @@ MrvlConnectWorker(
     const UCHAR *Ie;
     BOOLEAN HasBssid;
     BOOLEAN Secure;
+    BOOLEAN UseHt = FALSE;
     NDIS_STATUS Result = NDIS_STATUS_FAILURE;
     NTSTATUS Status;
 
@@ -343,7 +346,7 @@ MrvlConnectWorker(
     }
 
     MrvlIndicateAssocStart(Adapter, Bss);
-    Status = MrvlConnectBuildAssoc(Adapter, Bss, Secure ? Rsn : NULL, RsnLength, Body, &BodyLength, &LinkSpeed);
+    Status = MrvlConnectBuildAssoc(Adapter, Bss, Secure ? Rsn : NULL, RsnLength, Body, &BodyLength, &LinkSpeed, &UseHt);
     if (NT_SUCCESS(Status))
     {
         Status = MrvlConnectSet11h(Adapter, MrvlAssocSpectrumManagement(Bss));
@@ -370,6 +373,7 @@ MrvlConnectWorker(
         goto Done;
     }
 
+    MrvlIoStartTxBa(Adapter, UseHt);
     NdisAcquireSpinLock(&Adapter->Lock);
     RtlCopyMemory(Adapter->ConnectedBssid, Bss->Bssid, MRVL_ADDRESS_LENGTH);
     Adapter->ConnectedChannel = Bss->Channel;

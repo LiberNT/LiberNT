@@ -10,6 +10,7 @@
 
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
+#define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5)
 #define RtlEqualMemory(a, b, n) (memcmp((a), (b), (n)) == 0)
 #define MAXULONG 0xFFFFFFFFU
 #define min(a, b) ((a) < (b) ? (a) : (b))
@@ -369,6 +370,139 @@ static void TestBaBodies(void)
     CHECK((Del[7] | (Del[8] << 8)) == ((6 << 12) | 0x0800));
 }
 
+static void TxBaRsp(UCHAR *Rsp, UCHAR Result, USHORT Status, ULONG Tid)
+{
+    memset(Rsp, 0, MRVL_BA_ADDBA_RSP_LENGTH);
+    Rsp[0] = Result;
+    Rsp[8] = (UCHAR)Status;
+    Rsp[9] = (UCHAR)(Status >> 8);
+    Rsp[10] = (UCHAR)((64 << 6) | (Tid << 2) | 0x2);
+    Rsp[11] = (UCHAR)(((64 << 6) | (Tid << 2) | 0x2) >> 8);
+}
+
+static ULONG TxBaCountTo(MRVL_TX_BA *T, ULONG Tid, ULONG Packets)
+{
+    ULONG i, Fired = 0;
+
+    for (i = 0; i < Packets; i++)
+        if (MrvlTxBaCount(T, Tid))
+            Fired++;
+    return Fired;
+}
+
+/* Transmit block ack as originator (mwifiex 11n.c/wmm.c, facts only): a TID asks for a stream after 16 frames, at
+ * most 2 streams, never TID 6; the request carries window 64, immediate policy, timeout 0xFFFF and SSN 0. The
+ * firmware's reply: result 2 is a timeout and may be retried, any other refusal ends the TID for the association. */
+static void TestTxBa(void)
+{
+    static const UCHAR Peer[6] = { 0x24, 0x79, 0xef, 0x42, 0x77, 0x02 };
+    MRVL_TX_BA T;
+    UCHAR Body[MRVL_BA_ADDBA_REQ_LENGTH], Rsp[MRVL_BA_ADDBA_RSP_LENGTH];
+    ULONG Tid, i;
+
+    memset(&T, 0xCC, sizeof(T));
+    MrvlTxBaReset(&T, FALSE);
+    CHECK(TxBaCountTo(&T, 0, 100) == 0);
+    for (i = 0; i < MRVL_BA_MAX_TID; i++) CHECK(T.State[i] == MrvlTxBaIdle);
+    CHECK(!MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+
+    MrvlTxBaReset(&T, TRUE);
+    CHECK(TxBaCountTo(&T, 0, 15) == 0 && T.State[0] == MrvlTxBaIdle);
+    CHECK(MrvlTxBaCount(&T, 0) && T.State[0] == MrvlTxBaWanted);
+    CHECK(TxBaCountTo(&T, 0, 50) == 0 && T.State[0] == MrvlTxBaWanted);
+    CHECK(TxBaCountTo(&T, 6, 100) == 0 && T.State[6] == MrvlTxBaIdle);
+    CHECK(TxBaCountTo(&T, 8, 100) == 0);
+
+    memset(Body, 0xCC, sizeof(Body));
+    CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 0 && T.State[0] == MrvlTxBaRequested);
+    CHECK(Body[0] == 0 && memcmp(Body + 1, Peer, 6) == 0 && Body[7] != 0);
+    CHECK((Body[8] | (Body[9] << 8)) == ((64 << 6) | (0 << 2) | 0x2));
+    CHECK(Body[10] == 0xFF && Body[11] == 0xFF && Body[12] == 0 && Body[13] == 0);
+    CHECK(!MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+
+    /* A reply for another TID, or a short one, is a refusal; a stale reply after the state moved on changes nothing. */
+    TxBaRsp(Rsp, 0, 0, 0);
+    MrvlTxBaRequestDone(&T, 0, STATUS_SUCCESS, Rsp, sizeof(Rsp));
+    CHECK(T.State[0] == MrvlTxBaActive);
+    MrvlTxBaRequestDone(&T, 0, STATUS_IO_TIMEOUT, NULL, 0);
+    CHECK(T.State[0] == MrvlTxBaActive);
+    CHECK(TxBaCountTo(&T, 0, 100) == 0);
+
+    /* Second stream on TID 5; a third (TID 3) waits for a free slot. */
+    CHECK(TxBaCountTo(&T, 5, 16) == 1);
+    CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 5);
+    CHECK((Body[8] | (Body[9] << 8)) == ((64 << 6) | (5 << 2) | 0x2));
+    TxBaRsp(Rsp, 0, 0, 5);
+    MrvlTxBaRequestDone(&T, 5, STATUS_SUCCESS, Rsp, sizeof(Rsp));
+    CHECK(T.State[5] == MrvlTxBaActive);
+    CHECK(TxBaCountTo(&T, 3, 40) == 0 && T.State[3] == MrvlTxBaIdle);
+
+    /* The recipient ends TID 5: the slot frees and TID 3 gets it on its next frame. */
+    MrvlTxBaStop(&T, 5);
+    CHECK(T.State[5] == MrvlTxBaIdle);
+    CHECK(MrvlTxBaCount(&T, 3) && T.State[3] == MrvlTxBaWanted);
+
+    /* Timeout reply (result 2), or no reply at all: back to idle, asked again after 16 more frames. */
+    CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 3);
+    TxBaRsp(Rsp, 2, 0, 3);
+    MrvlTxBaRequestDone(&T, 3, STATUS_SUCCESS, Rsp, sizeof(Rsp));
+    CHECK(T.State[3] == MrvlTxBaIdle);
+    CHECK(TxBaCountTo(&T, 3, 15) == 0 && MrvlTxBaCount(&T, 3));
+    CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 3);
+    MrvlTxBaRequestDone(&T, 3, STATUS_IO_TIMEOUT, NULL, 0);
+    CHECK(T.State[3] == MrvlTxBaIdle);
+
+    /* The peer declines (status 37), the firmware fails the command, or the reply is malformed: no retry. */
+    CHECK(TxBaCountTo(&T, 3, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+    TxBaRsp(Rsp, 0, 37, 3);
+    MrvlTxBaRequestDone(&T, 3, STATUS_SUCCESS, Rsp, sizeof(Rsp));
+    CHECK(T.State[3] == MrvlTxBaRefused && TxBaCountTo(&T, 3, 100) == 0);
+    MrvlTxBaStop(&T, 3);
+    CHECK(T.State[3] == MrvlTxBaRefused);
+    CHECK(TxBaCountTo(&T, 1, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 1);
+    MrvlTxBaRequestDone(&T, 1, STATUS_UNSUCCESSFUL, NULL, 0);
+    CHECK(T.State[1] == MrvlTxBaRefused);
+    CHECK(TxBaCountTo(&T, 2, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 2);
+    TxBaRsp(Rsp, 0, 0, 4);
+    MrvlTxBaRequestDone(&T, 2, STATUS_SUCCESS, Rsp, sizeof(Rsp));
+    CHECK(T.State[2] == MrvlTxBaRefused);
+    CHECK(TxBaCountTo(&T, 4, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 4);
+    TxBaRsp(Rsp, 0, 0, 4);
+    MrvlTxBaRequestDone(&T, 4, STATUS_SUCCESS, Rsp, sizeof(Rsp) - 1);
+    CHECK(T.State[4] == MrvlTxBaRefused);
+
+    /* Our stream timed out: only an active stream is torn down, once, then counts from zero again. */
+    CHECK(!MrvlTxBaTimeout(&T, 5));
+    CHECK(!MrvlTxBaTimeout(&T, 9));
+    CHECK(MrvlTxBaTimeout(&T, 0) && T.State[0] == MrvlTxBaTeardown);
+    CHECK(!MrvlTxBaTimeout(&T, 0));
+    CHECK(TxBaCountTo(&T, 0, 100) == 0);
+    CHECK(MrvlTxBaNextTeardown(&T, &Tid) && Tid == 0 && T.State[0] == MrvlTxBaIdle);
+    CHECK(!MrvlTxBaNextTeardown(&T, &Tid));
+    CHECK(TxBaCountTo(&T, 0, 15) == 0 && MrvlTxBaCount(&T, 0));
+
+    /* Dialog tokens differ per request and skip 0 when they wrap. */
+    {
+        UCHAR Last;
+
+        MrvlTxBaReset(&T, TRUE);
+        T.DialogToken = 0xFF;
+        CHECK(TxBaCountTo(&T, 0, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+        CHECK(Body[7] == 1);
+        Last = Body[7];
+        MrvlTxBaRequestDone(&T, 0, STATUS_IO_TIMEOUT, NULL, 0);
+        CHECK(TxBaCountTo(&T, 0, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+        CHECK(Body[7] == Last + 1);
+    }
+
+    /* A new association clears every TID, refusals included, and keeps the token running. */
+    T.State[3] = MrvlTxBaRefused;
+    i = T.DialogToken;
+    MrvlTxBaReset(&T, TRUE);
+    CHECK(T.DialogToken == i);
+    for (i = 0; i < MRVL_BA_MAX_TID; i++) CHECK(T.State[i] == MrvlTxBaIdle && T.Packets[i] == 0);
+}
+
 int main(void)
 {
     TestNoStream();
@@ -379,6 +513,7 @@ int main(void)
     TestExpire();
     TestStopResetRestart();
     TestBaBodies();
+    TestTxBa();
     printf("mrvlwifi reorder: %d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
 }

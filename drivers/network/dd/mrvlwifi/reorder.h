@@ -14,6 +14,7 @@
 #define MRVL_BA_SEQ_HALF                2048
 #define MRVL_BA_TIMEOUT_100NS           (100 * 10000ULL)
 
+#define MRVL_CMD_11N_ADDBA_REQ          0x00CE
 #define MRVL_CMD_11N_ADDBA_RSP          0x00CF
 #define MRVL_CMD_11N_DELBA              0x00D0
 #define MRVL_EVENT_ADDBA                0x33
@@ -25,6 +26,7 @@
 #define MRVL_BA_DELBA_LENGTH            12
 #define MRVL_BA_TIMEOUT_EVENT_LENGTH    8
 #define MRVL_BA_PARAM_AMSDU             0x0001
+#define MRVL_BA_PARAM_IMMEDIATE         0x0002
 #define MRVL_BA_PARAM_TID_SHIFT         2
 #define MRVL_BA_PARAM_TID_MASK          0x003C
 #define MRVL_BA_PARAM_WIN_SHIFT         6
@@ -34,6 +36,12 @@
 #define MRVL_BA_STATUS_SUCCESS          0
 #define MRVL_BA_STATUS_DECLINED         37
 #define MRVL_BA_REASON_TIMEOUT          39
+#define MRVL_BA_RESULT_TIMEOUT          2
+#define MRVL_BA_TX_WIN_SIZE             64
+#define MRVL_BA_TX_TIMEOUT              0xFFFF
+#define MRVL_BA_TX_STREAMS_MAX          2
+#define MRVL_BA_TX_PACKET_THRESHOLD     16
+#define MRVL_BA_TX_TID_VOICE            6
 
 typedef
 VOID
@@ -70,6 +78,24 @@ typedef struct _MRVL_BA_REQUEST
     USHORT Timeout;
     USHORT Ssn;
 } MRVL_BA_REQUEST, *PMRVL_BA_REQUEST;
+
+typedef enum _MRVL_TX_BA_STATE
+{
+    MrvlTxBaIdle,
+    MrvlTxBaWanted,
+    MrvlTxBaRequested,
+    MrvlTxBaActive,
+    MrvlTxBaTeardown,
+    MrvlTxBaRefused
+} MRVL_TX_BA_STATE;
+
+typedef struct _MRVL_TX_BA
+{
+    BOOLEAN Enabled;
+    UCHAR DialogToken;
+    UCHAR State[MRVL_BA_MAX_TID];
+    USHORT Packets[MRVL_BA_MAX_TID];
+} MRVL_TX_BA, *PMRVL_TX_BA;
 
 VOID
 MrvlReorderInit(
@@ -152,3 +178,43 @@ MrvlBaBuildDelba(
     _In_ BOOLEAN Initiator,
     _In_ USHORT Reason,
     _Out_writes_bytes_(MRVL_BA_DELBA_LENGTH) PUCHAR Body);
+
+VOID
+MrvlTxBaReset(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ BOOLEAN Enabled);
+
+BOOLEAN
+MrvlTxBaCount(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ ULONG Tid);
+
+BOOLEAN
+MrvlTxBaNextRequest(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_reads_bytes_(MRVL_ADDRESS_LENGTH) const UCHAR *Peer,
+    _Out_ PULONG Tid,
+    _Out_writes_bytes_(MRVL_BA_ADDBA_REQ_LENGTH) PUCHAR Body);
+
+VOID
+MrvlTxBaRequestDone(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ ULONG Tid,
+    _In_ NTSTATUS Status,
+    _In_reads_bytes_opt_(Length) const UCHAR *Response,
+    _In_ ULONG Length);
+
+VOID
+MrvlTxBaStop(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ ULONG Tid);
+
+BOOLEAN
+MrvlTxBaTimeout(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ ULONG Tid);
+
+BOOLEAN
+MrvlTxBaNextTeardown(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _Out_ PULONG Tid);

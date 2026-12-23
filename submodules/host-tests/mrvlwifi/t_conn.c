@@ -16,6 +16,7 @@
 #define DPRINT(...) ((void)0)
 #define DPRINT1(...) ((void)0)
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
+#define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5)
 #define RtlSecureZeroMemory(d, n) memset((d), 0, (n))
 #define RtlEqualMemory(a, b, n) (memcmp((a), (b), (n)) == 0)
 #define InterlockedOr(p, v) __atomic_fetch_or((p), (v), __ATOMIC_SEQ_CST)
@@ -150,6 +151,8 @@ typedef struct _MRVL_ADAPTER
     ULONG PendingAddbaCount;
     UCHAR PendingDelba;
     UCHAR PendingDelbaPeer[MRVL_BA_MAX_TID][MRVL_ADDRESS_LENGTH];
+    MRVL_TX_BA TxBa;
+    PUCHAR TxWire;
     ULONG64 LinkSpeed;
     volatile LONG PsState;
     ULONG PowerSavingLevel;
@@ -250,6 +253,13 @@ static VOID MrvlIndicateDot11Status(PMRVL_ADAPTER A, NDIS_STATUS Code, PVOID Buf
 static UCHAR AddbaRspResult;
 static ULONG AddbaRsps, Delbas;
 static UCHAR AddbaRspBody[MRVL_BA_MAX_TID * 2][MRVL_BA_ADDBA_RSP_LENGTH];
+static ULONG AddbaReqs;
+static UCHAR AddbaReqBody[MRVL_BA_ADDBA_REQ_LENGTH];
+static UCHAR AddbaReqResult;
+static USHORT AddbaReqStatus;
+static NTSTATUS AddbaReqCommandResult;
+static int DisconnectDuringAddbaReq;
+static void DeauthDuringCommand(void);
 static NTSTATUS MrvlCmdExchange(PMRVL_ADAPTER A, USHORT CmdId, const UCHAR *Body, ULONG BodyLength,
                                 PUCHAR Response, ULONG ResponseCapacity, PULONG ResponseLength)
 {
@@ -268,6 +278,27 @@ static NTSTATUS MrvlCmdExchange(PMRVL_ADAPTER A, USHORT CmdId, const UCHAR *Body
     else if (CmdId == MRVL_CMD_11N_DELBA)
     {
         Delbas++;
+    }
+    else if (CmdId == MRVL_CMD_11N_ADDBA_REQ)
+    {
+        USHORT Param = (USHORT)(Body[8] | (Body[9] << 8));
+
+        CHECK(BodyLength == MRVL_BA_ADDBA_REQ_LENGTH && ResponseCapacity >= MRVL_BA_ADDBA_RSP_LENGTH && ResponseLength != NULL);
+        AddbaReqs++;
+        memcpy(AddbaReqBody, Body, MRVL_BA_ADDBA_REQ_LENGTH);
+        if (DisconnectDuringAddbaReq)
+            DeauthDuringCommand();
+        memset(Response, 0, MRVL_BA_ADDBA_RSP_LENGTH);
+        Response[0] = AddbaReqResult;
+        memcpy(Response + 1, Body + 1, 7);
+        Response[8] = (UCHAR)AddbaReqStatus;
+        Response[9] = (UCHAR)(AddbaReqStatus >> 8);
+        Response[10] = (UCHAR)Param;
+        Response[11] = (UCHAR)(Param >> 8);
+        *ResponseLength = MRVL_BA_ADDBA_RSP_LENGTH;
+        Commands++;
+        LastCmd = CmdId;
+        return AddbaReqCommandResult;
     }
     CHECK(BodyLength <= sizeof(LastBody));
     Commands++;
@@ -324,6 +355,8 @@ static void HandleEvent(const UCHAR *Packet, ULONG Length)
 static const UCHAR Bssid[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
 static const UCHAR Station[6] = { 0x02, 0x66, 0x77, 0x88, 0x99, 0xAA };
 
+static UCHAR TxWire[MRVL_SDIO_HDR_LEN + MRVL_TXPD_LEN];
+
 static void Reset(BOOLEAN Associated)
 {
     memset(&Adapter, 0, sizeof(Adapter));
@@ -331,8 +364,13 @@ static void Reset(BOOLEAN Associated)
     pthread_mutex_init(&Adapter.CmdLock.M, NULL);
     Adapter.CmdLock.IsCmd = 1;
     MrvlReorderInit(&Adapter.Reorder, TestDeliver, TestDiscard, &Adapter);
-    RxDelivered = RxDiscarded = AddbaRsps = Delbas = 0;
-    AddbaRspResult = 0;
+    RxDelivered = RxDiscarded = AddbaRsps = Delbas = AddbaReqs = 0;
+    AddbaRspResult = AddbaReqResult = 0;
+    AddbaReqStatus = 0;
+    AddbaReqCommandResult = STATUS_SUCCESS;
+    DisconnectDuringAddbaReq = 0;
+    Adapter.TxWire = TxWire;
+    memset(TxWire, 0, sizeof(TxWire));
     Adapter.Associated = Associated;
     Adapter.DesiredSsidLength = 4;
     memcpy(Adapter.ConnectedBssid, Bssid, 6);
@@ -1016,6 +1054,141 @@ static void TestBlockAck(void)
     CHECK(CmdLockDepth == 0);
 }
 
+static void DeauthDuringCommand(void)
+{
+    UCHAR Packet[16];
+
+    HandleEvent(Packet, MakeEventReason(Packet, MRVL_EVENT_DEAUTHENTICATED, 0x0007));
+}
+
+static void SendFrames(ULONG Count, UCHAR Priority, USHORT EtherType)
+{
+    ULONG i;
+
+    TxWire[MRVL_SDIO_HDR_LEN + MRVL_TXPD_PRIORITY_OFFSET] = Priority;
+    for (i = 0; i < Count; i++)
+    {
+        WaitMutex(&Adapter.CmdLock);
+        MrvlIoCountTx(&Adapter, EtherType);
+        KeReleaseMutex(&Adapter.CmdLock, FALSE);
+    }
+}
+
+/* Transmit block ack as originator: data frames (EAPOL excepted) on an HT association ask for a stream on their
+ * TxPD priority, the ADDBA request goes out from the event processing with the AP as peer, and the recipient's DELBA,
+ * our stream's timeout and every disconnect end it. */
+static void TestTxBlockAck(void)
+{
+    UCHAR Packet[64], Body[16];
+
+    /* Legacy association: no stream is ever asked for. */
+    Reset(TRUE);
+    MrvlIoStartTxBa(&Adapter, FALSE);
+    SendFrames(100, 0, 0x0800);
+    CHECK(Adapter.EventFlags == 0);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 0 && Commands == 0);
+
+    /* HT: the 4-way handshake does not count, the 16th IP frame does. */
+    Reset(TRUE);
+    MrvlIoStartTxBa(&Adapter, TRUE);
+    SendFrames(100, 0, MRVL_ETHERTYPE_EAPOL);
+    SendFrames(15, 0, 0x0800);
+    CHECK(Adapter.EventFlags == 0);
+    SendFrames(1, 0, 0x0800);
+    CHECK((Adapter.EventFlags & MRVL_EVT_BLOCK_ACK) != 0 && AddbaReqs == 0);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 1 && LastCmd == MRVL_CMD_11N_ADDBA_REQ && Adapter.EventFlags == 0);
+    CHECK(memcmp(AddbaReqBody + 1, Bssid, 6) == 0);
+    CHECK((AddbaReqBody[8] | (AddbaReqBody[9] << 8)) == ((64 << 6) | (0 << 2) | 0x2));
+    CHECK(Adapter.TxBa.State[0] == MrvlTxBaActive && CmdLockDepth == 0);
+    SendFrames(100, 0, 0x0800);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 1);
+
+    /* The recipient's DELBA (initiator bit clear) ends our stream; a DELBA for its own stream leaves ours alone. */
+    memset(Body, 0, sizeof(Body));
+    memcpy(Body + 1, Bssid, 6);
+    Body[8] = 0x08;
+    HandleEvent(Packet, MakeBaEvent(Packet, MRVL_EVENT_DELBA, Body, MRVL_BA_DELBA_LENGTH));
+    CHECK(Adapter.TxBa.State[0] == MrvlTxBaActive);
+    Body[8] = 0x00;
+    HandleEvent(Packet, MakeBaEvent(Packet, MRVL_EVENT_DELBA, Body, MRVL_BA_DELBA_LENGTH));
+    CHECK(Adapter.TxBa.State[0] == MrvlTxBaIdle);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(Delbas == 0 && AddbaReqs == 1);
+    SendFrames(16, 0, 0x0800);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 2 && Adapter.TxBa.State[0] == MrvlTxBaActive);
+    CHECK(AddbaReqBody[7] != 0);
+
+    /* Our stream timed out: a DELBA as initiator with reason 39 goes out from the event processing. */
+    memset(Body, 0, sizeof(Body));
+    Body[0] = 0;
+    memcpy(Body + 1, Bssid, 6);
+    Body[7] = 1;
+    HandleEvent(Packet, MakeBaEvent(Packet, MRVL_EVENT_BA_STREAM_TIMEOUT, Body, MRVL_BA_TIMEOUT_EVENT_LENGTH));
+    CHECK(Adapter.TxBa.State[0] == MrvlTxBaTeardown && Delbas == 0);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(Delbas == 1 && LastCmd == MRVL_CMD_11N_DELBA && LastBodyLength == MRVL_BA_DELBA_LENGTH);
+    CHECK(memcmp(LastBody + 1, Bssid, 6) == 0 && LastBody[7] == 0 && LastBody[8] == 0x08 && LastBody[9] == 39);
+    CHECK(Adapter.TxBa.State[0] == MrvlTxBaIdle && CmdLockDepth == 0);
+
+    /* The AP declines: that TID is not asked again on this association, the next association asks again. */
+    Reset(TRUE);
+    MrvlIoStartTxBa(&Adapter, TRUE);
+    AddbaReqStatus = 37;
+    SendFrames(16, 0, 0x0800);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 1 && Adapter.TxBa.State[0] == MrvlTxBaRefused);
+    SendFrames(100, 0, 0x0800);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 1);
+    MrvlIoStartTxBa(&Adapter, TRUE);
+    AddbaReqStatus = 0;
+    SendFrames(16, 0, 0x0800);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 2 && Adapter.TxBa.State[0] == MrvlTxBaActive);
+
+    /* The command times out: idle, asked again after more traffic. */
+    Reset(TRUE);
+    MrvlIoStartTxBa(&Adapter, TRUE);
+    AddbaReqCommandResult = STATUS_IO_TIMEOUT;
+    SendFrames(16, 5, 0x0800);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 1 && Adapter.TxBa.State[5] == MrvlTxBaIdle);
+    CHECK((AddbaReqBody[8] | (AddbaReqBody[9] << 8)) == ((64 << 6) | (5 << 2) | 0x2));
+    AddbaReqCommandResult = STATUS_SUCCESS;
+    SendFrames(16, 5, 0x0800);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 2 && Adapter.TxBa.State[5] == MrvlTxBaActive);
+
+    /* A disconnect ends every stream and stops the counting until the next association. */
+    HandleEvent(Packet, MakeEventReason(Packet, MRVL_EVENT_DEAUTHENTICATED, 0x0007));
+    CHECK(Adapter.TxBa.State[5] == MrvlTxBaIdle && !Adapter.TxBa.Enabled);
+    MrvlIoProcessEvents(&Adapter);
+    SendFrames(100, 5, 0x0800);
+    CHECK(Adapter.EventFlags == 0 && AddbaReqs == 2);
+
+    /* The AP drops us while the request is out: its reply opens no stream on the dead association. */
+    Reset(TRUE);
+    MrvlIoStartTxBa(&Adapter, TRUE);
+    DisconnectDuringAddbaReq = 1;
+    SendFrames(16, 0, 0x0800);
+    MrvlIoProcessEvents(&Adapter);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 1 && Disassociations == 1);
+    CHECK(Adapter.TxBa.State[0] == MrvlTxBaIdle && !Adapter.TxBa.Enabled);
+
+    /* So does a disconnect the OS asks for, before the request goes out. */
+    Reset(TRUE);
+    MrvlIoStartTxBa(&Adapter, TRUE);
+    SendFrames(16, 0, 0x0800);
+    CHECK(MrvlDisconnectRequest(&Adapter) == NDIS_STATUS_SUCCESS);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(AddbaReqs == 0 && Adapter.TxBa.State[0] == MrvlTxBaIdle && CmdLockDepth == 0);
+}
+
 int main(void)
 {
     TestEvents();
@@ -1026,6 +1199,7 @@ int main(void)
     TestReset();
     TestResetAfterEvent();
     TestBlockAck();
+    TestTxBlockAck();
     TestChannelSwitch();
     TestSet11h();
     printf("mrvlwifi conn: %d checks, %d failures\n", Checks, Failures);

@@ -185,6 +185,7 @@ typedef struct _MRVL_ADAPTER
     ULONG PendingAddbaCount;
     UCHAR PendingDelba;
     UCHAR PendingDelbaPeer[MRVL_BA_MAX_TID][MRVL_ADDRESS_LENGTH];
+    MRVL_TX_BA TxBa;
     KMUTEX EventLock;
     ULONG DisconnectEvent;
     USHORT DisconnectReason;
@@ -303,6 +304,11 @@ MRVL_REORDER_RELEASE MrvlIoDiscardRx;
 VOID
 MrvlIoResetReorder(
     _Inout_ PMRVL_ADAPTER Adapter);
+
+VOID
+MrvlIoStartTxBa(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ BOOLEAN Ht);
 
 BOOLEAN
 MrvlPsCardAwake(

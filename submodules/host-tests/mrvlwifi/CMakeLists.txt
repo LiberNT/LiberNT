@@ -81,13 +81,14 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_conn.h SOURCE ${REACTOS_H
     FUNCTIONS MrvlIndicateLinkState MrvlIndicateDisassociation MrvlConnectSet11h MrvlConnectRequest MrvlDeauthenticate
     MrvlDisconnectRequest MrvlConnectionLost MrvlSetKey)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/io.c
-    FUNCTIONS MrvlIoReorderUpdated MrvlIoResetReorderLocked MrvlIoResetReorder MrvlIoHandleBlockAckEvent MrvlIoHandleEvent
-    MrvlIoProcessBlockAck MrvlIoProcessEvents)
+    FUNCTIONS MrvlIoReorderUpdated MrvlIoResetReorderLocked MrvlIoResetReorder MrvlIoStartTxBa MrvlIoHandleBlockAckEvent
+    MrvlIoHandleEvent MrvlIoCountTx MrvlIoProcessBlockAck MrvlIoProcessEvents)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_reorder.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/reorder.c
     BLOCKS "#define MRVL_BA_DELBA_PARAM_END" "#define MRVL_BA_DELBA_PARAM_END"
     FUNCTIONS MrvlBaGetLe16 MrvlBaPutLe16 MrvlReorderInit MrvlReorderTake MrvlReorderAdvance MrvlReorderReleaseInOrder MrvlReorderEnd
     MrvlReorderStart MrvlReorderStop MrvlReorderReset MrvlReorderRx MrvlReorderBar MrvlReorderExpire
-    MrvlBaParseAddba MrvlBaBuildAddbaRsp MrvlBaParseAddbaRsp MrvlBaParseDelba MrvlBaParseTimeout MrvlBaBuildDelba)
+    MrvlBaParseAddba MrvlBaBuildAddbaRsp MrvlBaParseAddbaRsp MrvlBaParseDelba MrvlBaParseTimeout MrvlBaBuildDelba
+    MrvlTxBaReset MrvlTxBaStreams MrvlTxBaCount MrvlTxBaNextRequest MrvlTxBaRequestDone MrvlTxBaStop MrvlTxBaTimeout MrvlTxBaNextTeardown)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_ps.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/ps.c
     FUNCTIONS MrvlPsPutLe16 MrvlPsValidLevel MrvlPsBuildMode MrvlPsHandleEvent MrvlPsSetLevel)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_oid.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/oid.c
@@ -131,7 +132,8 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_reorder_code.h SOURCE ${REACTO
     BLOCKS "#define MRVL_BA_DELBA_PARAM_END" "#define MRVL_BA_DELBA_PARAM_END"
     FUNCTIONS MrvlBaGetLe16 MrvlBaPutLe16 MrvlReorderInit MrvlReorderTake MrvlReorderAdvance MrvlReorderReleaseInOrder MrvlReorderEnd
     MrvlReorderStart MrvlReorderStop MrvlReorderReset MrvlReorderRx MrvlReorderBar MrvlReorderExpire
-    MrvlBaParseAddba MrvlBaBuildAddbaRsp MrvlBaParseAddbaRsp MrvlBaParseDelba MrvlBaParseTimeout MrvlBaBuildDelba)
+    MrvlBaParseAddba MrvlBaBuildAddbaRsp MrvlBaParseAddbaRsp MrvlBaParseDelba MrvlBaParseTimeout MrvlBaBuildDelba
+    MrvlTxBaReset MrvlTxBaStreams MrvlTxBaCount MrvlTxBaNextRequest MrvlTxBaRequestDone MrvlTxBaStop MrvlTxBaTimeout MrvlTxBaNextTeardown)
 add_executable(mrvlwifi_reorder t_reorder.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_reorder_code.h)
 target_compile_options(mrvlwifi_reorder PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(mrvlwifi_reorder PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)

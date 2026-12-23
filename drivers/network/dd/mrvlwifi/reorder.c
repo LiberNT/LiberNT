@@ -440,3 +440,194 @@ MrvlBaBuildDelba(
     MrvlBaPutLe16(Body + 7, (USHORT)((Tid << MRVL_BA_DELBA_TID_SHIFT) | (Initiator ? MRVL_BA_DELBA_INITIATOR : 0)));
     MrvlBaPutLe16(Body + 9, Reason);
 }
+
+VOID
+MrvlTxBaReset(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ BOOLEAN Enabled)
+{
+    UCHAR DialogToken;
+
+    ASSERT(TxBa != NULL);
+
+    DialogToken = TxBa->DialogToken;
+    RtlZeroMemory(TxBa, sizeof(*TxBa));
+    TxBa->Enabled = Enabled;
+    TxBa->DialogToken = DialogToken;
+}
+
+static
+ULONG
+MrvlTxBaStreams(
+    _In_ const MRVL_TX_BA *TxBa)
+{
+    ULONG Count = 0;
+    ULONG Tid;
+
+    for (Tid = 0; Tid < MRVL_BA_MAX_TID; Tid++)
+    {
+        ASSERT(TxBa->State[Tid] <= MrvlTxBaRefused);
+        if (TxBa->State[Tid] != MrvlTxBaIdle && TxBa->State[Tid] != MrvlTxBaRefused)
+        {
+            Count++;
+        }
+    }
+    ASSERT(Count <= MRVL_BA_TX_STREAMS_MAX);
+    return Count;
+}
+
+BOOLEAN
+MrvlTxBaCount(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ ULONG Tid)
+{
+    ASSERT(TxBa != NULL);
+
+    if (!TxBa->Enabled || Tid >= MRVL_BA_MAX_TID || Tid == MRVL_BA_TX_TID_VOICE || TxBa->State[Tid] != MrvlTxBaIdle)
+    {
+        return FALSE;
+    }
+    ASSERT(TxBa->Packets[Tid] <= MRVL_BA_TX_PACKET_THRESHOLD);
+    if (TxBa->Packets[Tid] < MRVL_BA_TX_PACKET_THRESHOLD)
+    {
+        TxBa->Packets[Tid]++;
+    }
+    if (TxBa->Packets[Tid] < MRVL_BA_TX_PACKET_THRESHOLD || MrvlTxBaStreams(TxBa) == MRVL_BA_TX_STREAMS_MAX)
+    {
+        return FALSE;
+    }
+    TxBa->State[Tid] = MrvlTxBaWanted;
+    return TRUE;
+}
+
+BOOLEAN
+MrvlTxBaNextRequest(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_reads_bytes_(MRVL_ADDRESS_LENGTH) const UCHAR *Peer,
+    _Out_ PULONG Tid,
+    _Out_writes_bytes_(MRVL_BA_ADDBA_REQ_LENGTH) PUCHAR Body)
+{
+    ULONG i;
+
+    ASSERT(TxBa != NULL);
+    ASSERT(Peer != NULL);
+    ASSERT(Tid != NULL);
+    ASSERT(Body != NULL);
+
+    *Tid = 0;
+    for (i = 0; i < MRVL_BA_MAX_TID; i++)
+    {
+        if (TxBa->State[i] == MrvlTxBaWanted)
+        {
+            break;
+        }
+    }
+    if (i == MRVL_BA_MAX_TID)
+    {
+        return FALSE;
+    }
+    ASSERT(TxBa->Enabled);
+    ASSERT(i != MRVL_BA_TX_TID_VOICE);
+
+    TxBa->State[i] = MrvlTxBaRequested;
+    if (++TxBa->DialogToken == 0)
+    {
+        TxBa->DialogToken = 1;
+    }
+    RtlZeroMemory(Body, MRVL_BA_ADDBA_REQ_LENGTH);
+    RtlCopyMemory(Body + 1, Peer, MRVL_ADDRESS_LENGTH);
+    Body[7] = TxBa->DialogToken;
+    MrvlBaPutLe16(Body + 8, (USHORT)((MRVL_BA_TX_WIN_SIZE << MRVL_BA_PARAM_WIN_SHIFT) |
+                                     (i << MRVL_BA_PARAM_TID_SHIFT) | MRVL_BA_PARAM_IMMEDIATE));
+    MrvlBaPutLe16(Body + 10, MRVL_BA_TX_TIMEOUT);
+    *Tid = i;
+    return TRUE;
+}
+
+VOID
+MrvlTxBaRequestDone(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ ULONG Tid,
+    _In_ NTSTATUS Status,
+    _In_reads_bytes_opt_(Length) const UCHAR *Response,
+    _In_ ULONG Length)
+{
+    BOOLEAN Complete;
+
+    ASSERT(TxBa != NULL);
+    ASSERT(Tid < MRVL_BA_MAX_TID);
+    ASSERT(Length == 0 || Response != NULL);
+
+    if (TxBa->State[Tid] != MrvlTxBaRequested)
+    {
+        return;
+    }
+    Complete = NT_SUCCESS(Status) && Length >= MRVL_BA_ADDBA_RSP_LENGTH;
+    if (Complete && Response[0] == MRVL_BA_STATUS_SUCCESS && MrvlBaGetLe16(Response + 8) == MRVL_BA_STATUS_SUCCESS &&
+        ((MrvlBaGetLe16(Response + 10) & MRVL_BA_PARAM_TID_MASK) >> MRVL_BA_PARAM_TID_SHIFT) == Tid)
+    {
+        TxBa->State[Tid] = MrvlTxBaActive;
+    }
+    else if (Status == STATUS_IO_TIMEOUT || (Complete && Response[0] == MRVL_BA_RESULT_TIMEOUT))
+    {
+        TxBa->State[Tid] = MrvlTxBaIdle;
+        TxBa->Packets[Tid] = 0;
+    }
+    else
+    {
+        TxBa->State[Tid] = MrvlTxBaRefused;
+    }
+}
+
+VOID
+MrvlTxBaStop(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ ULONG Tid)
+{
+    ASSERT(TxBa != NULL);
+
+    if (Tid < MRVL_BA_MAX_TID && (TxBa->State[Tid] == MrvlTxBaActive || TxBa->State[Tid] == MrvlTxBaTeardown))
+    {
+        TxBa->State[Tid] = MrvlTxBaIdle;
+        TxBa->Packets[Tid] = 0;
+    }
+}
+
+BOOLEAN
+MrvlTxBaTimeout(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _In_ ULONG Tid)
+{
+    ASSERT(TxBa != NULL);
+
+    if (Tid >= MRVL_BA_MAX_TID || TxBa->State[Tid] != MrvlTxBaActive)
+    {
+        return FALSE;
+    }
+    TxBa->State[Tid] = MrvlTxBaTeardown;
+    return TRUE;
+}
+
+BOOLEAN
+MrvlTxBaNextTeardown(
+    _Inout_ PMRVL_TX_BA TxBa,
+    _Out_ PULONG Tid)
+{
+    ULONG i;
+
+    ASSERT(TxBa != NULL);
+    ASSERT(Tid != NULL);
+
+    *Tid = 0;
+    for (i = 0; i < MRVL_BA_MAX_TID; i++)
+    {
+        if (TxBa->State[i] == MrvlTxBaTeardown)
+        {
+            TxBa->State[i] = MrvlTxBaIdle;
+            TxBa->Packets[i] = 0;
+            *Tid = i;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}

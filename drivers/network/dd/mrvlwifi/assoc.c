@@ -246,7 +246,6 @@ MrvlAssocBssIe(
     return NULL;
 }
 
-static
 BOOLEAN
 MrvlAssocUseHt(
     _In_ const MRVL_BSS_ENTRY *Bss,

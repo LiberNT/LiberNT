@@ -72,6 +72,7 @@ MrvlIoResetReorderLocked(
     ASSERT(MRVL_CMD_LOCK_HELD(Adapter));
 
     MrvlReorderReset(&Adapter->Reorder);
+    MrvlTxBaReset(&Adapter->TxBa, FALSE);
     Adapter->PendingAddbaCount = 0;
     Adapter->PendingDelba = 0;
     MrvlIoReorderUpdated(Adapter);
@@ -85,6 +86,18 @@ MrvlIoResetReorder(
 
     KeWaitForSingleObject(&Adapter->CmdLock, Executive, KernelMode, FALSE, NULL);
     MrvlIoResetReorderLocked(Adapter);
+    KeReleaseMutex(&Adapter->CmdLock, FALSE);
+}
+
+VOID
+MrvlIoStartTxBa(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ BOOLEAN Ht)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    KeWaitForSingleObject(&Adapter->CmdLock, Executive, KernelMode, FALSE, NULL);
+    MrvlTxBaReset(&Adapter->TxBa, Ht);
     KeReleaseMutex(&Adapter->CmdLock, FALSE);
 }
 
@@ -129,6 +142,10 @@ MrvlIoHandleBlockAckEvent(
             {
                 MrvlReorderStop(&Adapter->Reorder, Tid);
             }
+            else
+            {
+                MrvlTxBaStop(&Adapter->TxBa, Tid);
+            }
             MrvlIoReorderUpdated(Adapter);
             return;
         case MRVL_EVENT_BA_STREAM_TIMEOUT:
@@ -137,9 +154,17 @@ MrvlIoHandleBlockAckEvent(
                 DPRINT1("MRVL: malformed block ack timeout event\n");
                 return;
             }
-            if (Flag || Tid >= MRVL_BA_MAX_TID)
+            if (Tid >= MRVL_BA_MAX_TID)
             {
                 return;
+            }
+            if (Flag)
+            {
+                if (!MrvlTxBaTimeout(&Adapter->TxBa, Tid))
+                {
+                    return;
+                }
+                break;
             }
             MrvlReorderStop(&Adapter->Reorder, Tid);
             MrvlIoReorderUpdated(Adapter);
@@ -663,11 +688,27 @@ MrvlIoReturnNbls(
 
 static
 VOID
+MrvlIoCountTx(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ USHORT EtherType)
+{
+    ASSERT(MRVL_CMD_LOCK_HELD(Adapter));
+
+    if (EtherType != MRVL_ETHERTYPE_EAPOL &&
+        MrvlTxBaCount(&Adapter->TxBa, Adapter->TxWire[MRVL_SDIO_HDR_LEN + MRVL_TXPD_PRIORITY_OFFSET]))
+    {
+        InterlockedOr(&Adapter->EventFlags, MRVL_EVT_BLOCK_ACK);
+    }
+}
+
+static
+VOID
 MrvlIoProcessBlockAck(
     _Inout_ PMRVL_ADAPTER Adapter)
 {
     UCHAR Body[MRVL_BA_ADDBA_RSP_LENGTH];
     UCHAR Response[MRVL_BA_ADDBA_RSP_LENGTH];
+    UCHAR Peer[MRVL_ADDRESS_LENGTH];
     MRVL_BA_REQUEST Request;
     ULONG ResponseLength;
     ULONG Tid;
@@ -698,10 +739,51 @@ MrvlIoProcessBlockAck(
             }
             continue;
         }
+        if (MrvlTxBaNextTeardown(&Adapter->TxBa, &Tid))
+        {
+            NdisAcquireSpinLock(&Adapter->Lock);
+            RtlCopyMemory(Peer, Adapter->ConnectedBssid, sizeof(Peer));
+            NdisReleaseSpinLock(&Adapter->Lock);
+            MrvlBaBuildDelba(Tid, Peer, TRUE, MRVL_BA_REASON_TIMEOUT, Body);
+            KeReleaseMutex(&Adapter->CmdLock, FALSE);
+
+            DPRINT("MRVL: transmit block ack TID %lu timed out\n", Tid);
+            Status = MrvlCmdExchange(Adapter, MRVL_CMD_11N_DELBA, Body, MRVL_BA_DELBA_LENGTH, NULL, 0, NULL);
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("MRVL: DELBA TID %lu failed (0x%08lx)\n", Tid, Status);
+            }
+            continue;
+        }
         if (Adapter->PendingAddbaCount == 0)
         {
+            NdisAcquireSpinLock(&Adapter->Lock);
+            RtlCopyMemory(Peer, Adapter->ConnectedBssid, sizeof(Peer));
+            Associated = Adapter->Associated;
+            NdisReleaseSpinLock(&Adapter->Lock);
+            if (!Associated || !MrvlTxBaNextRequest(&Adapter->TxBa, Peer, &Tid, Body))
+            {
+                KeReleaseMutex(&Adapter->CmdLock, FALSE);
+                break;
+            }
             KeReleaseMutex(&Adapter->CmdLock, FALSE);
-            break;
+
+            Status = MrvlCmdExchange(Adapter, MRVL_CMD_11N_ADDBA_REQ, Body, MRVL_BA_ADDBA_REQ_LENGTH,
+                                     Response, sizeof(Response), &ResponseLength);
+            if (!NT_SUCCESS(Status))
+            {
+                ResponseLength = 0;
+            }
+            KeWaitForSingleObject(&Adapter->CmdLock, Executive, KernelMode, FALSE, NULL);
+            MrvlTxBaRequestDone(&Adapter->TxBa, Tid, Status, Response, ResponseLength);
+            if (Adapter->TxBa.State[Tid] != MrvlTxBaActive)
+            {
+                DPRINT1("MRVL: transmit block ack TID %lu not set up (0x%08lx), result %u, status %u\n", Tid, Status,
+                        ResponseLength >= MRVL_BA_ADDBA_RSP_LENGTH ? Response[0] : 0,
+                        ResponseLength >= MRVL_BA_ADDBA_RSP_LENGTH ? Response[8] | (Response[9] << 8) : 0);
+            }
+            KeReleaseMutex(&Adapter->CmdLock, FALSE);
+            continue;
         }
         Request = Adapter->PendingAddba[0];
         Adapter->PendingAddbaCount--;
@@ -817,6 +899,7 @@ MrvlIoSendOne(
         MrvlPortsReleaseWrPort(&Adapter->Ports, Port);
         return NDIS_STATUS_FAILURE;
     }
+    MrvlIoCountTx(Adapter, EtherType);
     return NDIS_STATUS_SUCCESS;
 }
 

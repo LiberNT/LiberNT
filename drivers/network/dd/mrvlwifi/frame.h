@@ -8,6 +8,7 @@
 #pragma once
 
 #define MRVL_TXPD_LEN               20
+#define MRVL_TXPD_PRIORITY_OFFSET   12
 #define MRVL_RXPD_LEN               19
 #define MRVL_DOT11_HDR_LEN          24
 #define MRVL_SNAP_LEN               8
