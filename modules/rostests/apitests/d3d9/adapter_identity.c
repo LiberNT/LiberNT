@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Direct3D 9 names the basic renderer on a display whose adapter cannot render
- * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #define COBJMACROS

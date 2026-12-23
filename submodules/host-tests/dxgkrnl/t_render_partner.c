@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     A display-only device keeps one partner on BasicRender when several threads ask for it first
- * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #ifndef __MINGW_ATTRIB_UNUSED

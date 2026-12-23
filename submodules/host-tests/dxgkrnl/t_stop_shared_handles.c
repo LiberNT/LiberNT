@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     A program's shared resource handle does not keep a stopping adapter waiting
- * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "drivers/directx/dxgkrnl/vidmm.c"
@@ -73,6 +73,8 @@ BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER Adapter) { return Adapter->Mini
 VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; }
 BOOLEAN DxgkAcquireKmdCall(PDXGKRNL_ADAPTER Adapter) { return Adapter->MiniportContext != NULL; }
 VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; }
+BOOLEAN DxgkReserveKmdCall(PDXGKRNL_ADAPTER Adapter) { return DxgkAcquireKmdCall(Adapter); }
+VOID DxgkReleaseReservedKmdCall(PDXGKRNL_ADAPTER Adapter) { DxgkReleaseKmdCall(Adapter); }
 
 VOID DxgkRetireCompletedDmaBuffers(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; }
 
