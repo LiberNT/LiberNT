@@ -281,7 +281,7 @@ BOOL Confirm(DWORD Id)
     return Answer[0] != 0 && towupper(Answer[0]) == towupper(Yes[0]);
 }
 
-static INT Disconnect(PWSTR Name, BOOL Yes)
+static INT Disconnect(PWSTR Name, BOOL Yes, BOOL No)
 {
     DWORD Error;
 
@@ -290,6 +290,8 @@ static INT Disconnect(PWSTR Name, BOOL Yes)
     {
         PrintMessageStringV(3691, Name);
         ConPuts(StdOut, L"\n");
+        if (No)
+            return 2;
         if (!Yes && !Confirm(5289))
             return -1;
         Error = WNetCancelConnection2W(Name, CONNECT_UPDATE_PROFILE, TRUE);
@@ -301,7 +303,7 @@ static INT Disconnect(PWSTR Name, BOOL Yes)
     return 0;
 }
 
-static INT DisconnectAll(BOOL Yes)
+static INT DisconnectAll(BOOL Yes, BOOL No)
 {
     PUSE_LIST List;
     DWORD Error, Index, Result = NO_ERROR;
@@ -322,10 +324,10 @@ static INT DisconnectAll(BOOL Yes)
         ConPrintf(StdOut, L"    %-16s%s\n", List->Entries[Index].Local, List->Entries[Index].Remote);
     PrintMessageString(3671);
     ConPuts(StdOut, L"\n");
-    if (!Yes && !Confirm(5284))
+    if (No || (!Yes && !Confirm(5284)))
     {
         HeapFree(GetProcessHeap(), 0, List);
-        return -1;
+        return No ? 2 : -1;
     }
     for (Index = 0; Index < List->Count; Index++)
     {
@@ -380,7 +382,7 @@ static BOOL IsDrive(PCWSTR Name)
 INT cmdUse(INT argc, WCHAR **argv)
 {
     PWSTR Names[3] = { NULL }, Local = NULL, Remote, Password, User = NULL;
-    BOOL Delete = FALSE, Yes = FALSE, SaveLogon = FALSE, Remember = RememberConnections(), SetRemember = FALSE;
+    BOOL Delete = FALSE, Yes = FALSE, No = FALSE, SaveLogon = FALSE, Remember = RememberConnections(), SetRemember = FALSE;
     INT Count = 0, Index;
     DWORD Error;
 
@@ -407,7 +409,7 @@ INT cmdUse(INT argc, WCHAR **argv)
         else if (_wcsicmp(Argument, L"/yes") == 0 || _wcsicmp(Argument, L"/y") == 0)
             Yes = TRUE;
         else if (_wcsicmp(Argument, L"/no") == 0 || _wcsicmp(Argument, L"/n") == 0)
-            Yes = FALSE;
+            No = TRUE;
         else if (_wcsicmp(Argument, L"/savecred") == 0)
             SaveLogon = TRUE;
         else if (_wcsnicmp(Argument, L"/user:", 6) == 0)
@@ -421,13 +423,15 @@ INT cmdUse(INT argc, WCHAR **argv)
             return Syntax(_wcsupr(Argument));
     }
 
+    if (Yes && No)
+        return Finish(3510);
     if (Delete)
     {
         if (Count != 1)
             return Syntax(NULL);
         if (wcscmp(Names[0], L"*") == 0)
-            return DisconnectAll(Yes);
-        return Disconnect(Names[0], Yes);
+            return DisconnectAll(Yes, No);
+        return Disconnect(Names[0], Yes, No);
     }
     if (SetRemember)
     {

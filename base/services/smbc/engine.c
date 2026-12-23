@@ -785,6 +785,8 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
         return Status;
     if (_wcsicmp(Share, L"IPC$") == 0)
         return SmbcCreatePipe(Session, Params, Share, Path, TreeId, TimeoutMs, Result);
+    if (Path[0] != 0)
+        SmbcShareUse(Session, Share);
     Generation = Session->Generation;
     RtlZeroMemory(&Cb, sizeof(Cb));
     Until = GetTickCount64() + TimeoutMs;
@@ -1079,9 +1081,9 @@ SmbcEngineCloseHandle(ULONGLONG Handle)
 }
 
 ULONG
-SmbcOpensCount(const LUID *LogonId, PCWSTR Remote, WCHAR Drive)
+SmbcOpensCount(const LUID *LogonId, WCHAR Drive)
 {
-    return SmbcOpensSnapshot(LogonId, Remote, Drive, NULL, 0);
+    return SmbcOpensSnapshot(LogonId, Drive, NULL, 0);
 }
 
 /* the files a forced disconnect of a drive leaves behind: closed on the server, dead for their owners */
@@ -1094,7 +1096,7 @@ SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive)
 
     do
     {
-        Count = SmbcOpensSnapshot(LogonId, NULL, Drive, Opens, ARRAYSIZE(Opens));
+        Count = SmbcOpensSnapshot(LogonId, Drive, Opens, ARRAYSIZE(Opens));
         for (i = 0; i < Count && i < ARRAYSIZE(Opens); i++)
         {
             PSMBC_SESSION Session = Opens[i]->Session;
@@ -1536,6 +1538,7 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
         free(Filter);
         return Status;
     }
+    SmbcShareUse(Open->Session, Open->Share);
     /* the entries that an earlier single-entry call left over go first, unless the listing starts over */
     if (Params->Flags & SL_RESTART_SCAN)
         SmbcDirQueueFree(Open);

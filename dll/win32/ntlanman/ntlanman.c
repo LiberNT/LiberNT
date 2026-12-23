@@ -366,16 +366,32 @@ NpIsLogonError(DWORD Error)
     }
 }
 
+static
+DWORD
+NpPromptReason(DWORD Error)
+{
+    return Error == ERROR_INVALID_PASSWORD ? ERROR_LOGON_FAILURE : Error;
+}
+
 /* the server is asked before the share is mapped, so that its reason is the answer and not that of the first open */
 static
 DWORD
-NpLogOn(PCWSTR Server, PCWSTR User, PCWSTR Password)
+NpLogOn(PCWSTR Remote, PCWSTR User, PCWSTR Password)
 {
-    WCHAR Request[SMBC_LOGON_SERVER_CHARS + SMBC_LOGON_USER_CHARS + SMBC_LOGON_PASSWORD_CHARS + 32];
+    WCHAR Target[SMBC_LOGON_TARGET_CHARS], Request[SMBC_LOGON_TARGET_CHARS + SMBC_LOGON_USER_CHARS + SMBC_LOGON_PASSWORD_CHARS + 32];
     WCHAR Reply[NP_REPLY_CHARS];
+    PCWSTR End = wcschr(Remote + 2, L'\\');
     DWORD Error, ReplyChars;
 
-    if (SmbcLogonEncode(Server, User, Password, Request, ARRAYSIZE(Request)) == 0)
+    if (End != NULL)
+        End = wcschr(End + 1, L'\\');
+    if (End == NULL)
+        End = Remote + wcslen(Remote);
+    if (End - (Remote + 2) >= ARRAYSIZE(Target))
+        return WN_BAD_NETNAME;
+    CopyMemory(Target, Remote + 2, (End - (Remote + 2)) * sizeof(WCHAR));
+    Target[End - (Remote + 2)] = 0;
+    if (SmbcLogonEncode(Target, User, Password, Request, ARRAYSIZE(Request)) == 0)
         return WN_BAD_VALUE;
     Error = SmbcCtlExecuteWait(Request, Reply, ARRAYSIZE(Reply), &ReplyChars, SMBC_LOGON_TIMEOUT_MS);
     SecureZeroMemory(Request, sizeof(Request));
@@ -387,11 +403,11 @@ NpLogOn(PCWSTR Server, PCWSTR User, PCWSTR Password)
 
 static
 DWORD
-NpConnect(PCWSTR Server, PCWSTR Local, PCWSTR Remote, PCWSTR User, PCWSTR Password, DWORD Flags)
+NpConnect(PCWSTR Local, PCWSTR Remote, PCWSTR User, PCWSTR Password, DWORD Flags)
 {
     WCHAR Request[SMBC_CTL_PAYLOAD_CHARS], Reply[NP_REPLY_CHARS];
     BOOL Deferred = (Flags & CONNECT_DEFERRED) != 0;
-    DWORD Error = Deferred ? WN_SUCCESS : NpLogOn(Server, User, Password);
+    DWORD Error = Deferred ? WN_SUCCESS : NpLogOn(Remote, User, Password);
 
     if (Error != WN_SUCCESS)
         return Error;
@@ -407,14 +423,6 @@ NpConnect(PCWSTR Server, PCWSTR Local, PCWSTR Remote, PCWSTR User, PCWSTR Passwo
     if (Error == WN_SUCCESS && Local[0] != 0)
         NpAnnounceLetter(Local, FALSE);
     return Error;
-}
-
-/* a connection that is to stay reports a refused logon as a wrong password, a temporary one as it is */
-static
-DWORD
-NpConnectError(DWORD Error, DWORD Flags)
-{
-    return Error == ERROR_LOGON_FAILURE && !(Flags & CONNECT_TEMPORARY) ? ERROR_INVALID_PASSWORD : Error;
 }
 
 static
@@ -476,7 +484,7 @@ NpAttempt(PVOID Context, PCWSTR User, PCWSTR Password, BOOL Save, BOOL *Retry)
         *Retry = TRUE;
         return ERROR_LOGON_FAILURE;
     }
-    Error = NpConnect(Attempt->Server, Attempt->Local, Attempt->Remote, User, Password, Attempt->Flags);
+    Error = NpConnect(Attempt->Local, Attempt->Remote, User, Password, Attempt->Flags);
     *Retry = NpIsLogonError(Error);
     if (Error == WN_SUCCESS)
     {
@@ -486,6 +494,15 @@ NpAttempt(PVOID Context, PCWSTR User, PCWSTR Password, BOOL Save, BOOL *Retry)
         Attempt->Connected = TRUE;
     }
     return Error;
+}
+
+/* the window has the same text for a wrong password and a failed logon */
+static
+DWORD
+CALLBACK
+NpWindowAttempt(PVOID Context, PCWSTR User, PCWSTR Password, BOOL Save, BOOL *Retry)
+{
+    return NpPromptReason(NpAttempt(Context, User, Password, Save, Retry));
 }
 
 static
@@ -519,7 +536,7 @@ NpPrompt(HWND Owner, BOOL Console, DWORD Reason, PCWSTR User, PNP_ATTEMPT Attemp
     {
         Window = (PLNT_LOGON_PROMPT)GetProcAddress(CredUi, LNT_LOGON_PROMPT_ENTRY);
         if (Window != NULL)
-            Error = Window(Owner, Attempt->Server, User, Reason, FALSE, NpAttempt, Attempt);
+            Error = Window(Owner, Attempt->Server, User, Reason, FALSE, NpWindowAttempt, Attempt);
     }
     FreeLibrary(CredUi);
     return Error;
@@ -566,10 +583,10 @@ NPAddConnection3(HWND hwndOwner,
 
     if (!Interactive || !(dwFlags & CONNECT_PROMPT))
     {
-        Error = NpConnect(Server, Local, Remote, lpUserName, lpPassword, dwFlags);
+        Error = NpConnect(Local, Remote, lpUserName, lpPassword, dwFlags);
         if (!Interactive || !NpIsLogonError(Error) || (Console && lpPassword != NULL))
-            return NpConnectError(Error, dwFlags);
-        Reason = Error;
+            return Error;
+        Reason = NpPromptReason(Error);
     }
     /* The window is about the account it shows: a refusal of the sign-in account, tried unasked, is not mentioned */
     if (lpUserName == NULL && !Console && !NpSavedUser(Server, User) && Reason == ERROR_LOGON_FAILURE)
@@ -585,7 +602,7 @@ NPAddConnection3(HWND hwndOwner,
     if (Error != WN_SUCCESS && Attempt.Connected)
         NPCancelConnection(Local[0] != 0 ? Local : Remote, TRUE);
     SecureZeroMemory(&Attempt, sizeof(Attempt));
-    return Error == ERROR_CANCELLED ? WN_CANCEL : NpConnectError(Error, dwFlags);
+    return Error == ERROR_CANCELLED ? WN_CANCEL : Error;
 }
 
 DWORD
@@ -627,16 +644,20 @@ NPCancelConnection(LPWSTR lpName,
     return Error;
 }
 
-/* the engine's record of a drive letter; Fields point into Reply */
+/* the engine's record of a drive letter, or of a share that is connected without one; Fields point into Reply */
 static DWORD
-NpGetMapping(LPCWSTR LocalName, PWSTR Reply, PWSTR *Fields)
+NpGetMapping(LPCWSTR Name, PWSTR Reply, PWSTR *Fields)
 {
-    WCHAR Request[64], Local[SMBC_MAPPING_LOCAL_CHARS];
+    WCHAR Request[SMBC_MAPPING_REMOTE_CHARS + 16], Local[SMBC_MAPPING_LOCAL_CHARS];
     DWORD Error;
     ULONG Count;
 
-    SmbcMappingNormalizeLocal(LocalName, Local);
-    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s", SMBC_CTL_CMD_GET, Local);
+    if (SmbcMappingIsLocalName(Name))
+    {
+        SmbcMappingNormalizeLocal(Name, Local);
+        Name = Local;
+    }
+    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s", SMBC_CTL_CMD_GET, Name);
     Request[ARRAYSIZE(Request) - 1] = 0;
     Error = NpExecute(Request, Reply);
     if (Error != WN_SUCCESS)
@@ -898,12 +919,14 @@ NPGetUser(LPWSTR lpName,
 
     if (lpName == NULL || lpBufferSize == NULL)
         return WN_BAD_POINTER;
-    if (!SmbcMappingIsLocalName(lpName) || lpName[0] == 0)
+    if (lpName[0] == 0 || (!SmbcMappingIsLocalName(lpName) && !SmbcMappingIsRemoteName(lpName)))
         return WN_NOT_CONNECTED;
 
     Error = NpGetMapping(lpName, Reply, Fields);
     if (Error != WN_SUCCESS)
         return Error;
+    if (!SmbcMappingIsLocalName(lpName) && _wcsicmp(Fields[1], lpName) != 0)
+        return WN_NOT_CONNECTED;
     User = Fields[2];
     if (User[0] == 0)
     {
@@ -918,9 +941,8 @@ NPGetUser(LPWSTR lpName,
         *lpBufferSize = Chars;
         return WN_MORE_DATA;
     }
-    if (lpUserName == NULL)
-        return WN_BAD_POINTER;
-    CopyMemory(lpUserName, User, Chars * sizeof(WCHAR));
+    if (lpUserName != NULL)
+        CopyMemory(lpUserName, User, Chars * sizeof(WCHAR));
     return WN_SUCCESS;
 }
 

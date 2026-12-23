@@ -268,21 +268,6 @@ SmbcHeldAnswered(struct smb2_context *Ctx, int Status, void *Data, void *Context
 }
 
 static VOID
-SmbcHeldUnlink(PSMBC_SESSION Session, PSMBC_HELD Held)
-{
-    PSMBC_HELD *Link = &Session->Held;
-
-    while (*Link != Held)
-    {
-        assert(*Link != NULL);
-        Link = &(*Link)->Next;
-    }
-    *Link = Held->Next;
-    assert(Session->HeldCount != 0);
-    Session->HeldCount--;
-}
-
-static VOID
 SmbcHeldFree(PSMBC_SESSION Session, PSMBC_HELD Held)
 {
     SmbcHeldUnlink(Session, Held);
@@ -355,9 +340,8 @@ SmbcHeldKeep(PSMBC_OPEN Open)
     Open->Data = NULL;
     Held->CreatedAt = Open->CreatedAt;
     Held->Until = GetTickCount64() + SMBC_HELD_MS;
-    Held->Next = Session->Held;
-    Session->Held = Held;
-    if (++Session->HeldCount > SMBC_HELD_MAX)
+    SmbcHeldInsert(Session, Held);
+    if (Session->HeldCount > SMBC_HELD_MAX)
     {
         for (Oldest = Held; Oldest->Next != NULL; Oldest = Oldest->Next)
             ;

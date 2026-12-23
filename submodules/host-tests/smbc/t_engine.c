@@ -1357,10 +1357,10 @@ static void TestDrive(void)
         Good += Open("nas", "data", "a", &Handles[i]) == SMBC_STATUS_SUCCESS;
     Drive = 0;
     HOST_CHECK(Good == ARRAYSIZE(Handles));
-    HOST_CHECK(SmbcOpensCount(&Luid, NULL, L'X') == 41 && SmbcOpensCount(&Luid, NULL, L'Y') == 1);
-    HOST_CHECK(SmbcOpensCount(&Luid, L"\\\\NAS\\data", 0) == 42 && SmbcOpensCount(&Luid, L"\\\\nas\\other", 0) == 1);
-    HOST_CHECK(SmbcOpensCount(&Luid, L"\\\\nas\\dat", 0) == 0 && SmbcOpensCount(&Luid, L"\\\\na\\data", 0) == 0);
-    HOST_CHECK(SmbcOpensCount(&Other, NULL, L'X') == 0 && SmbcOpensCount(&Other, L"\\\\nas\\data", 0) == 0);
+    HOST_CHECK(SmbcOpensCount(&Luid, L'X') == 41 && SmbcOpensCount(&Luid, L'Y') == 1);
+    HOST_CHECK(SmbcFilesCount(&Luid, L"\\\\NAS\\data") == 1 && SmbcFilesCount(&Luid, L"\\\\nas\\other") == 1);
+    HOST_CHECK(SmbcFilesCount(&Luid, L"\\\\nas\\dat") == 0 && SmbcFilesCount(&Luid, L"\\\\na\\data") == 0);
+    HOST_CHECK(SmbcOpensCount(&Other, L'X') == 0 && SmbcFilesCount(&Other, L"\\\\nas\\data") == 0);
 
     /* one of them is closed by its owner while the server answers the first close */
     Second = Handles[39];
@@ -1368,7 +1368,7 @@ static void TestDrive(void)
     SmbcOpensRevoke(&Luid, L'X');
     HOST_CHECK(Meanwhile == NULL && OtherStatus == SMBC_STATUS_SUCCESS);
     HOST_CHECK_MSG(Sent[Close] == 41, "%u files closed on the server", Sent[Close]);
-    HOST_CHECK(SmbcOpensCount(&Luid, NULL, L'X') == 0 && SmbcOpensCount(&Luid, L"\\\\nas\\data", 0) == 2);
+    HOST_CHECK(SmbcOpensCount(&Luid, L'X') == 0 && SmbcFilesCount(&Luid, L"\\\\nas\\data") == 1);
     HOST_CHECK(ReadAt(Handles[0], 0, 4, &Returned) == SMBC_STATUS_UNEXPECTED_NETWORK_ERROR);
     HOST_CHECK(ReadAt(ByName, 0, 4, &Returned) == SMBC_STATUS_SUCCESS && Returned == 4);
     HOST_CHECK(ReadAt(OtherDrive, 0, 4, &Returned) == SMBC_STATUS_SUCCESS && Returned == 4);
@@ -1614,6 +1614,37 @@ static NTSTATUS List(ULONG Flags, PUCHAR Buffer, PULONG Returned)
 
     Header.Handle = First;
     return SmbcEngineQueryDirectory(&Header, &Params, Buffer, 512, Returned);
+}
+
+/* a look at the share itself, as when a drive is made, is no use of it, and a file that is not there is one */
+static void TestUsed(void)
+{
+    ULONGLONG Handle;
+    UCHAR Buffer[1024];
+    ULONG Returned;
+
+    Start();
+    HOST_CHECK(Open("NAS", "data", "", &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(!SmbcShareWasUsed(Only(), L"data"));
+    DirectoryAnswer = DotsThenTwo;
+    First = Handle;
+    HOST_CHECK(List(0, Buffer, &Returned) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SmbcShareWasUsed(Only(), L"DATA") && !SmbcShareWasUsed(Only(), L"other"));
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    Stop();
+
+    Start();
+    HOST_CHECK(Open("NAS", "data", "f", &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SmbcShareWasUsed(Only(), L"data"));
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SmbcShareWasUsed(Only(), L"data") && !SmbcShareWasUsed(Only(), L"other"));
+    HOST_CHECK(Open("NAS", "other", "", &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(!SmbcShareWasUsed(Only(), L"other"));
+    HOST_CHECK(Open("NAS", "Data", "g", &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Only()->UsedShares != NULL && Only()->UsedShares->Next == NULL);
+    Stop();
 }
 
 static void TestDirectory(void)
@@ -2220,6 +2251,36 @@ static void Break(const uint8_t *Key, uint32_t From, uint32_t To, BOOL Wait)
 }
 
 #define SAW(Text) HOST_CHECK_MSG(strcmp(Journal, Text) == 0, "line %d: the server saw \"%s\", not \"%s\"", __LINE__, Journal, Text)
+
+/* a file counts once, however often it is open, and also while it is kept; a drive that goes away asks for the open ones */
+static void TestFilesCount(void)
+{
+    static const PCWSTR Data = L"\\\\server\\data";
+    ULONGLONG Handle, Again, Other, Root;
+
+    Leases();
+    HOST_CHECK(SmbcFilesCount(&Luid, Data) == 0);
+    Drive = 'X';
+    Handle = Reader("f");
+    HOST_CHECK(SmbcFilesCount(&Luid, Data) == 1);
+    Drive = 0;
+    Again = Reader("F");
+    HOST_CHECK(SmbcFilesCount(&Luid, Data) == 1);
+    Other = Reader("dir\\f");
+    HOST_CHECK(SmbcFilesCount(&Luid, Data) == 2);
+    HOST_CHECK(CloseHandleOf(Again) == SMBC_STATUS_SUCCESS && Only()->HeldCount == 1);
+    HOST_CHECK(SmbcFilesCount(&Luid, Data) == 2);
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS && Only()->HeldCount == 2);
+    HOST_CHECK(SmbcFilesCount(&Luid, Data) == 2 && SmbcOpensCount(&Luid, 'X') == 0);
+    HOST_CHECK(CloseHandleOf(Other) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SmbcFilesCount(&Luid, Data) == 2 && Only()->OpenCount == 0);
+    HOST_CHECK(OpenAs("", FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE, &Root) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SmbcFilesCount(&Luid, Data) == 3);
+    HOST_CHECK(CloseHandleOf(Root) == SMBC_STATUS_SUCCESS && SmbcFilesCount(&Luid, Data) == 2);
+    DropAll("the cable is out");
+    HOST_CHECK(SmbcFilesCount(&Luid, Data) == 0);
+    Stop();
+}
 
 static void TestHeldReopen(void)
 {
@@ -4790,6 +4851,7 @@ int main(void)
     TestAttributesRight();
     TestPipe();
     TestPipeDeafToCancel();
+    TestFilesCount();
     TestHeldReopen();
     TestHeldMatch();
     TestHeldChange();
@@ -4806,6 +4868,7 @@ int main(void)
     TestNamesWrong();
     TestDrive();
     TestIdle();
+    TestUsed();
     TestWatch();
     TestLimits();
     TestLongPath();

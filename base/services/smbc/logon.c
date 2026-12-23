@@ -238,7 +238,8 @@ SmbcLogonCheck(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account)
 }
 
 /* A server gets one account from a logon session at a time. The account changes as long as nothing uses the old
- * one: an open file or a mapped share does. */
+ * one: an open file or a mapped share does. As on Windows 11, a refusal is a wrong password until the share was used
+ * and a failed logon from then on. Without a share, or for IPC$, it always is a failed logon. */
 NTSTATUS
 SmbcLogonCommand(const LUID *LogonId, PCWSTR Command)
 {
@@ -279,6 +280,9 @@ SmbcLogonCommand(const LUID *LogonId, PCWSTR Command)
     if (Status == SMBC_STATUS_SUCCESS)
         Session->UsedAt = GetTickCount64();
 leave:
+    if (Status == SMBC_STATUS_LOGON_FAILURE && !Logon.Check && Logon.Share[0] != 0 &&
+        _wcsicmp(Logon.Share, L"IPC$") != 0 && !SmbcShareWasUsed(Session, Logon.Share))
+        Status = SMBC_STATUS_WRONG_PASSWORD;
     LeaveCriticalSection(&Session->Lock);
     SmbcSessionRelease(Session);
 out:

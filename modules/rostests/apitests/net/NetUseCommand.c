@@ -132,6 +132,8 @@ static void TestWithoutServer(void)
     CHECK_ERROR("use QQ: \\\\127.0.0.1\\data", ERROR_BAD_NET_NAME);
     CHECK_ERROR("use Q: \\\\127.0.0.1", ERROR_BAD_NET_NAME);
     CHECK_ERROR("use Q: \\\\127.0.0.1\\data x /user:y /savecred", 3510);
+    CHECK_ERROR("use Q: /delete /y /n", 3510);
+    CHECK_ERROR("use Q: /delete /n /y", 3510);
 
     EXPECT("%s\r\n%s\r\n", NET1(3506, "/FOO"), NET(4381));
     ok(Run("use /foo") == 1, "an unknown option\n");
@@ -170,11 +172,11 @@ static void TestServer(const char *Server, const char *User, const char *Passwor
     StringCchPrintfA(Ro, sizeof(Ro), "\\\\%s\\ro", Server);
 
     /* a logon that is refused ends the one a test before this one left */
-    StringCchPrintfA(Command, sizeof(Command), "use %s wrong /user:nobody1", Data);
+    StringCchPrintfA(Command, sizeof(Command), "use \\\\%s\\neverused wrong /user:nobody1", Server);
     CHECK_ERROR(Command, ERROR_INVALID_PASSWORD);
     StringCchPrintfA(Command, sizeof(Command), "view \\\\%s", Server);
     CHECK_ERROR(Command, ERROR_ACCESS_DENIED);
-    StringCchPrintfA(Command, sizeof(Command), "use %s wrong /user:%s", Data, User);
+    StringCchPrintfA(Command, sizeof(Command), "use \\\\%s\\neverused wrong /user:%s", Server, User);
     CHECK_ERROR(Command, ERROR_INVALID_PASSWORD);
     StringCchPrintfA(Command, sizeof(Command), "use \\\\%s\\nosuch %s /user:%s", Server, Password, User);
     CHECK_ERROR(Command, ERROR_BAD_NET_NAME);
@@ -223,6 +225,9 @@ static void TestServer(const char *Server, const char *User, const char *Passwor
     SetFilePointer(File, 0, NULL, FILE_BEGIN);
     EXPECT("%s\r\n%s\r\n%s", NET1(3691, "Y:"), NET1(5289, NET(4341)), NET(3757));
     CHECK("use Y: /delete", (DWORD)-1);
+    EXPECT("%s\r\n", NET1(3691, "Y:"));
+    CHECK("use Y: /delete /n", 2);
+    CHECK("use Y: /delete /no", 2);
     EXPECT("%s\r\n%s\r\n", NET1(3691, "y:"), NET1(4650, "y:"));
     CHECK("use y: /delete /y", 0);
     SetLastError(ERROR_SUCCESS);
@@ -253,6 +258,8 @@ static void TestServer(const char *Server, const char *User, const char *Passwor
     EXPECT("%s\r\n    %-16s%s\r\n%20s%s\r\n%s\r\n%s\r\n%s", NET(3670), "Y:", Ro, "", Data, NET(3671), NET1(5284, NET(4341)),
            NET(3757));
     CHECK("use * /delete", (DWORD)-1);
+    EXPECT("%s\r\n    %-16s%s\r\n%20s%s\r\n%s\r\n", NET(3670), "Y:", Ro, "", Data, NET(3671));
+    CHECK("use * /delete /n", 2);
     EXPECT("%s\r\n", NET1(4650, "Y:"));
     CHECK("use Y: /delete", 0);
     EXPECT("%s\r\n", NET1(4650, Data));

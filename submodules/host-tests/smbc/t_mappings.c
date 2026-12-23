@@ -98,16 +98,16 @@ BOOL SmbcSessionTraffic(PCWSTR Server, const LUID *LogonId, ULONGLONG *Received,
 
 BOOL SmbcSessionIsConnected(PCWSTR Remote, const LUID *LogonId) { return !Away; }
 
-ULONG SmbcOpensCount(const LUID *LogonId, PCWSTR Remote, WCHAR Drive)
+ULONG SmbcOpensCount(const LUID *LogonId, WCHAR Drive)
+{
+    return LogonId->LowPart == Alice.LowPart ? OpenThrough[Drive - L'A'] : 0;
+}
+
+ULONG SmbcFilesCount(const LUID *LogonId, PCWSTR Remote)
 {
     ULONG i, Count = OpenByName;
 
-    HOST_CHECK((Remote != NULL) != (Drive != 0));
-    if (LogonId->LowPart != Alice.LowPart)
-        return 0;
-    if (Drive != 0)
-        return OpenThrough[Drive - L'A'];
-    if (_wcsicmp(Remote, L"\\\\nas\\data") != 0)
+    if (LogonId->LowPart != Alice.LowPart || _wcsicmp(Remote, L"\\\\nas\\data") != 0)
         return 0;
     for (i = 0; i < 26; i++)
         Count += OpenThrough[i];
