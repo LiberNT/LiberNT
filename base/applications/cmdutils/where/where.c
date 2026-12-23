@@ -93,8 +93,6 @@ ReportSystemError(DWORD Error)
     PCWSTR In;
     DWORD Length;
 
-    if (Quiet)
-        return;
     Length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS,
                             NULL, Error, LANG_USER_DEFAULT, (PWSTR)&Message, 0, NULL);
     ConPuts(StdErr, L"ERROR: ");
@@ -547,11 +545,6 @@ CheckRecursiveRoot(VOID)
 {
     DWORD Attributes;
 
-    if (wcschr(RecursiveRoot, L';'))
-    {
-        ReportError(IDS_BAD_NAME);
-        return FALSE;
-    }
     Attributes = GetFileAttributesW(RecursiveRoot);
     if (Attributes == INVALID_FILE_ATTRIBUTES)
     {
@@ -560,7 +553,7 @@ CheckRecursiveRoot(VOID)
     }
     if (!(Attributes & FILE_ATTRIBUTE_DIRECTORY))
     {
-        ReportError(IDS_BAD_DIR);
+        ConResPuts(StdErr, IDS_BAD_DIR);
         return FALSE;
     }
     return TRUE;

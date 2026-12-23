@@ -55,6 +55,5 @@ NOT: Bu araç, arama başarılı olursa 0, dosya bulunamazsa 1 ve bir hata\n\
     IDS_BAD_ENVVAR "HATA: ""%ls"" ortam değişkeni bulunamadı.\n"
     IDS_CANT_FOUND "HATA: Sistem belirtilen dosyayı bulamadı.\n"
     IDS_BAD_DIR "HATA: Geçersiz dizin belirtildi.\n"
-    IDS_BAD_NAME "HATA: Dosya adı, dizin adı veya birim etiketi sözdizimi yanlış.\n"
     IDS_TOO_MANY "HATA: '%ls' seçeneğine '%u' kezden daha fazla izin verilmez.\n"
 END

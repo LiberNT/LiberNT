@@ -58,6 +58,5 @@ Esempi:\n\
     IDS_BAD_ENVVAR "ERRORE: variabile d'ambiente ""%ls"" non trovata.\n"
     IDS_CANT_FOUND "ERRORE: il sistema non ha trovato il file specificato.\n"
     IDS_BAD_DIR "ERRORE: percorso specificato non valido.\n"
-    IDS_BAD_NAME "ERRORE: il nome del file, il nome della directory o la sintassi del nome del volume sono errati.\n"
     IDS_TOO_MANY "ERRORE: opzione '%ls' non consentita oltre '%u' volte.\n"
 END

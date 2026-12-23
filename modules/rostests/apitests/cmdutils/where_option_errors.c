@@ -9,6 +9,9 @@
 
 #define EMPTY_PATTERN "ERROR: Value for default option cannot be empty.\r\nType \"WHERE /?\" for usage.\r\n"
 #define EMPTY_RECURSIVE "ERROR: Value for '/R' option cannot be empty.\r\nType \"WHERE /?\" for usage.\r\n"
+#define FILE_NOT_FOUND "ERROR: The system cannot find the file specified.\r\r\n"
+#define PATH_NOT_FOUND "ERROR: The system cannot find the path specified.\r\r\n"
+#define INVALID_DIRECTORY "ERROR: Invalid directory specified.\r\n"
 
 START_TEST(where_option_errors)
 {
@@ -32,14 +35,27 @@ START_TEST(where_option_errors)
         { L"/Q \" where-option-fixture.txt\"", 0, "", "" },
         { L"/Q \"where-option-fixture.txt \"", 0, "", "" },
         { L"/Q where-option-fixture.txt", 0, "", "" },
+        { L"/Q /R does-not-exist where-option-fixture.txt", 2, "", FILE_NOT_FOUND },
+        { L"/R does-not-exist where-option-fixture.txt", 2, "", FILE_NOT_FOUND },
+        { L"/Q /R does-not-exist $PATH:where-option-fixture.txt", 2, "", FILE_NOT_FOUND },
+        { L"/Q /R no-such-dir\\no-such-child where-option-fixture.txt", 2, "", PATH_NOT_FOUND },
+        { L"/Q /R where-option-fixture.txt where-option-fixture.txt", 2, "", INVALID_DIRECTORY },
+        { L"/Q /R \" where-option-fixture.txt \" where-option-fixture.txt", 2, "", INVALID_DIRECTORY },
+        { L"/Q /R \"missing;dir\" where-option-fixture.txt", 2, "", FILE_NOT_FOUND },
+        { L"/Q /R \"semi;dir\" where-option-semi.txt", 0, "", "" },
+        { L"/Q /R . where-option-fixture.txt", 0, "", "" },
     };
     WCHAR Folder[MAX_PATH];
 
     if (!CreateTestFolder(Folder))
         return;
     CreateTestFile(Folder, L"where-option-fixture.txt", "match");
+    CreateTestFile(Folder, L"semi;dir", NULL);
+    CreateTestFile(Folder, L"semi;dir\\where-option-semi.txt", "match");
     EnterTestFolder(Folder);
     CheckTool(L"where", Tests, ARRAYSIZE(Tests));
+    ok(DeleteFileW(L"semi;dir\\where-option-semi.txt"), "Could not delete test file: %lu\n", GetLastError());
+    ok(RemoveDirectoryW(L"semi;dir"), "Could not remove test directory: %lu\n", GetLastError());
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }

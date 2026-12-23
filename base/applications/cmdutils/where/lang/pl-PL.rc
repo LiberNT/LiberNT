@@ -54,6 +54,5 @@ Przykłady:\n\
     IDS_BAD_ENVVAR "BŁĄD: Nie znaleziono zmiennej środowiskowej ""%ls"".\n"
     IDS_CANT_FOUND "BŁĄD: System nie mógł znaleźć określonego pliku.\n"
     IDS_BAD_DIR "BŁĄD: Określony folder jest nieprawidłowy.\n"
-    IDS_BAD_NAME "BŁĄD: Nazwa pliku, folderu lub etykieta woluminu jest niepoprawna.\n"
     IDS_TOO_MANY "BŁĄD: Opcja '%ls' nie jest dozwolona więcej niż '%u' razy.\n"
 END

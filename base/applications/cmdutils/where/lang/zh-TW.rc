@@ -52,6 +52,5 @@ BEGIN
     IDS_BAD_ENVVAR "錯誤: 找不到環境變數 ""%ls""。\n"
     IDS_CANT_FOUND "錯誤: 系統找不到指定的檔案。\n"
     IDS_BAD_DIR "錯誤: 指定了無效的目錄。\n"
-    IDS_BAD_NAME "錯誤: 錯誤的檔案名稱、目錄名稱或磁碟區標籤。\n"
     IDS_TOO_MANY "錯誤: 選項 '%ls' 不允許使用多於 '%u' 次。\n"
 END
