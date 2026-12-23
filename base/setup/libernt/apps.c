@@ -72,35 +72,6 @@ GetInfString(
 }
 
 static BOOL
-IsInstalledVersion32(_In_ PCWSTR Path, _In_ PCWSTR Value)
-{
-    WCHAR Version[64];
-    DWORD Size = sizeof(Version);
-    PCWSTR p = Version;
-    ULONG Part;
-    BOOL Nonzero = FALSE;
-
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, Path, Value, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY,
-                     NULL, Version, &Size) != ERROR_SUCCESS)
-        return FALSE;
-
-    for (Part = 0; Part < 4; Part++)
-    {
-        if (Part && *p++ != L'.')
-            return FALSE;
-        if (*p < L'0' || *p > L'9')
-            return FALSE;
-        do
-        {
-            if (*p != L'0')
-                Nonzero = TRUE;
-            p++;
-        } while (*p >= L'0' && *p <= L'9');
-    }
-    return Nonzero && !*p;
-}
-
-static BOOL
 IsOobeAppPresent(
     _In_ HINF hInf,
     _In_ PCWSTR Section)
@@ -153,13 +124,6 @@ IsOobeAppPresent(
                         GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES; ++Index);
         if (Index > SetupGetFieldCount(&Context) && Index > 1)
             return TRUE;
-    }
-
-    if (SetupFindFirstLineW(hInf, Section, L"DetectVersion32", &Context))
-    {
-        return SetupGetStringFieldW(&Context, 1, Path, ARRAYSIZE(Path), NULL) &&
-               SetupGetStringFieldW(&Context, 2, Value, ARRAYSIZE(Value), NULL) &&
-               IsInstalledVersion32(Path, Value);
     }
 
     if (!SetupFindFirstLineW(hInf, Section, L"DetectRegistry", &Context) ||
@@ -274,6 +238,7 @@ LoadOobeApps(
             GetInfString(hInf, AppSection, L"Extract", App->Extract, ARRAYSIZE(App->Extract));
             GetInfString(hInf, AppSection, L"Package", App->Package, ARRAYSIZE(App->Package));
             GetInfString(hInf, AppSection, L"WindowsLicense", App->WindowsLicense, ARRAYSIZE(App->WindowsLicense));
+            GetInfString(hInf, AppSection, L"Terms", App->Terms, ARRAYSIZE(App->Terms));
             GetInfString(hInf, AppSection, L"Signer", App->Signer, ARRAYSIZE(App->Signer));
             GetInfString(hInf, AppSection, L"Sha256", App->Sha256, ARRAYSIZE(App->Sha256));
             if (GetInfString(hInf, AppSection, L"Space", Space, ARRAYSIZE(Space)))
@@ -448,6 +413,23 @@ ApplyAppLanguage(
 }
 
 static VOID
+ShowSelectedApps(
+    _In_ HWND hList)
+{
+    INT iItem, Items = ListView_GetItemCount(hList);
+    LVITEMW Item;
+
+    for (iItem = 0; iItem < Items; iItem++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = iItem;
+        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount)
+            ListView_SetCheckState(hList, iItem, OobeApps[Item.lParam].Selected);
+    }
+}
+
+static VOID
 ClearRivalApps(
     _In_ HWND hList,
     _In_ ULONG Chosen)
@@ -583,6 +565,12 @@ AppsPageProc(
                 SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_YES_BUTTON | TDCBF_NO_BUTTON, IDNO,
                              MAKEINTRESOURCEW(IDS_OOBE_NO_SOFTGPU), MAKEINTRESOURCEW(IDS_OOBE_NO_SOFTGPU_TEXT)) != IDYES)
             {
+                SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
+                return TRUE;
+            }
+            if (!AskOobeAppTerms(GetParent(hwndDlg), OobeApps, OobeAppCount))
+            {
+                ShowSelectedApps(hList);
                 SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
                 return TRUE;
             }
@@ -961,6 +949,8 @@ IsLicenseAccepted(
     License.Name = App->Name;
     License.Folder = Folder;
     License.File = App->WindowsLicense;
+    License.IntroText = IDS_LICENSE_INTRO;
+    License.ConfirmText = IDS_LICENSE_CONFIRM;
     License.Accepted = FALSE;
     if (Notify)
         SendMessageW(Notify, PM_COMPONENT_LICENSE, 0, (LPARAM)&License);
@@ -980,6 +970,7 @@ RunPackage(
     DWORD Error;
 
     ASSERT(!App->WindowsLicense[0] || App->Extract[0]);
+    ASSERT(!App->Terms[0] || App->TermsAccepted);
     if (!App->Extract[0])
         return App->Msi ? InstallMsi(App, Path) : RunProcess(Path, App->Arguments);
 
@@ -1049,6 +1040,11 @@ DownloadOobeApp(
     HRESULT hr;
     DWORD Error;
 
+    if (App->Terms[0] && !App->TermsAccepted)
+    {
+        DPRINT1("Component %S is not downloaded, its terms were not accepted\n", App->Name);
+        return App->Result = ERROR_INSTALL_USEREXIT;
+    }
     if (GetSystemDriveSpace(NULL, &FreeMb) && App->SpaceMb > FreeMb)
     {
         DPRINT1("Component %S needs %lu MB, drive has %I64u MB free\n", App->Name, App->SpaceMb, FreeMb);

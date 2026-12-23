@@ -58,6 +58,7 @@ extern void func_ConsoleAlias(void);
 extern void func_ConsoleAllocHandles(void);
 extern void func_ConsoleAttachAccess(void);
 extern void func_ConsoleCharInput(void);
+extern void func_ConsoleCloseEvent(void);
 extern void func_ConsoleCommandHistory(void);
 extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
@@ -116,6 +117,7 @@ extern void func_DateTimeBufferSizes(void);
 extern void func_DateTimeFormatFlags(void);
 extern void func_EnumDateTimeFormats(void);
 extern void func_EnumSystemCodePages(void);
+extern void func_EventLogMessages(void);
 extern void func_FindActCtxSectionStringW(void);
 extern void func_FileStorageInfo(void);
 extern void func_FileIoOverlappedRange(void);
@@ -155,6 +157,7 @@ extern void func_GetThreadTimes(void);
 extern void func_GetUILanguageInfo(void);
 extern void func_GetVolumeInformation(void);
 extern void func_GetWsChangesEx(void);
+extern void func_HardwareDescription(void);
 extern void func_HeapLowFragmentation(void);
 extern void func_HighResolutionTimerClock(void);
 extern void func_HeapSummary(void);
@@ -226,6 +229,7 @@ extern void func_PseudoConsoleCtrlC(void);
 extern void func_PseudoConsoleDuplexPipe(void);
 extern void func_PseudoConsoleLifetime(void);
 extern void func_PseudoConsoleNamedPipe(void);
+extern void func_PseudoConsoleTitle(void);
 extern void func_PseudoConsoleVtInput(void);
 extern void func_PseudoConsoleVtOutput(void);
 extern void func_PssSnapshot(void);
@@ -335,6 +339,8 @@ extern void func_CheckForReadOnlyResource(void);
 extern void func_CreateProcessParameters(void);
 extern void func_IsValidRelativeSecurityDescriptor(void);
 extern void func_LoadStringBase(void);
+extern void func_MappedFileCoherency(void);
+extern void func_MappedFileEdges(void);
 extern void func_NamedPipeAttribute(void);
 extern void func_ObjectCreation(void);
 extern void func_ReplacePartitionUnit(void);
@@ -399,6 +405,7 @@ const struct test winetest_testlist[] =
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
     { "ConsoleCharInput",            func_ConsoleCharInput },
     { "ExportStubs", func_ExportStubs },
+    { "ConsoleCloseEvent",           func_ConsoleCloseEvent },
     { "ConsoleCommandHistory",     func_ConsoleCommandHistory },
     { "ConsoleCP",                   func_ConsoleCP },
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
@@ -457,6 +464,7 @@ const struct test winetest_testlist[] =
     { "DateTimeFormatFlags",         func_DateTimeFormatFlags },
     { "EnumDateTimeFormats",         func_EnumDateTimeFormats },
     { "EnumSystemCodePages",         func_EnumSystemCodePages },
+    { "EventLogMessages",            func_EventLogMessages },
     { "FindActCtxSectionStringW",    func_FindActCtxSectionStringW },
     { "FileStorageInfo",             func_FileStorageInfo },
     { "FileIoOverlappedRange",       func_FileIoOverlappedRange },
@@ -496,6 +504,7 @@ const struct test winetest_testlist[] =
     { "GetUILanguageInfo",           func_GetUILanguageInfo },
     { "GetVolumeInformation",        func_GetVolumeInformation },
     { "GetWsChangesEx",              func_GetWsChangesEx },
+    { "HardwareDescription",         func_HardwareDescription },
     { "HeapLowFragmentation",        func_HeapLowFragmentation },
     { "HighResolutionTimerClock",    func_HighResolutionTimerClock },
     { "HeapSummary",                 func_HeapSummary },
@@ -567,6 +576,7 @@ const struct test winetest_testlist[] =
     { "PseudoConsoleDuplexPipe",     func_PseudoConsoleDuplexPipe },
     { "PseudoConsoleLifetime",       func_PseudoConsoleLifetime },
     { "PseudoConsoleNamedPipe",      func_PseudoConsoleNamedPipe },
+    { "PseudoConsoleTitle",          func_PseudoConsoleTitle },
     { "PseudoConsoleVtInput",        func_PseudoConsoleVtInput },
     { "PseudoConsoleVtOutput",        func_PseudoConsoleVtOutput },
     { "PssSnapshot",                 func_PssSnapshot },
@@ -672,6 +682,8 @@ const struct test winetest_testlist[] =
     { "CreateProcessParameters",     func_CreateProcessParameters },
     { "IsValidRelativeSecurityDescriptor", func_IsValidRelativeSecurityDescriptor },
     { "LoadStringBase", func_LoadStringBase },
+    { "MappedFileCoherency", func_MappedFileCoherency },
+    { "MappedFileEdges", func_MappedFileEdges },
     { "NamedPipeAttribute", func_NamedPipeAttribute },
     { "ObjectCreation", func_ObjectCreation },
     { "ReplacePartitionUnit", func_ReplacePartitionUnit },

@@ -290,6 +290,7 @@ static const BYTE oid_x509_cert[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x09,0x1
 static const BYTE oid_pbe_sha1_3des[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x01,0x03};
 static const BYTE oid_pbe_sha1_rc2_40[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x0c,0x01,0x06};
 static const BYTE oid_rsa_encryption[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01};
+static const BYTE oid_key_usage[] = {0x55,0x1d,0x0f};
 static const BYTE oid_sha1[] = {0x2b,0x0e,0x03,0x02,0x1a};
 static const BYTE oid_sha256[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01};
 
@@ -532,6 +533,22 @@ static BOOL add_store_cert(struct reactos_cert_store_data *data, const BYTE *cer
     return TRUE;
 }
 
+static ALG_ID private_key_algorithm(struct der_view attributes)
+{
+    const BYTE exchange_usage = CERT_KEY_ENCIPHERMENT_KEY_USAGE | CERT_DATA_ENCIPHERMENT_KEY_USAGE;
+    struct der_view set, attribute, oid, values, usage;
+
+    if (!der_read(&attributes, 0xa0, &set)) return CALG_RSA_KEYX;
+    while (der_read(&set, 0x30, &attribute))
+    {
+        if (!der_read(&attribute, 0x06, &oid) || !der_oid_is(&oid, oid_key_usage, sizeof(oid_key_usage))) continue;
+        if (!der_read(&attribute, 0x31, &values) || !der_read(&values, 0x03, &usage) || usage.size < 2) continue;
+        if ((usage.data[1] & CERT_DIGITAL_SIGNATURE_KEY_USAGE) && !(usage.data[1] & exchange_usage))
+            return CALG_RSA_SIGN;
+    }
+    return CALG_RSA_KEYX;
+}
+
 static BOOL import_private_key_info(struct reactos_cert_store_data *data, const BYTE *encoded, DWORD encoded_size)
 {
     struct der_view input = {encoded, encoded_size}, sequence, algorithm, oid, private_key;
@@ -553,6 +570,8 @@ static BOOL import_private_key_info(struct reactos_cert_store_data *data, const 
     }
     memcpy(data->key, key, size);
     data->key_size = size;
+    assert(size >= sizeof(BLOBHEADER) + sizeof(RSAPUBKEY));
+    ((BLOBHEADER *)data->key)->aiKeyAlg = private_key_algorithm(sequence);
     LocalFree(key);
     return TRUE;
 }

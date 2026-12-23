@@ -213,10 +213,12 @@ set(COMPAT_RUNTIME_MODULES
     mfreadwrite
     mfsrcsnk
     mgmtapi
+    mi
     midimap
     mlang
     mmcshext
     mmdevapi
+    mofd
     monofusion
     monohost
     mp3dmod
@@ -308,6 +310,10 @@ set(COMPAT_RUNTIME_MODULES
     opcservices
     opengl32
     pdh
+    perfctrs
+    perfdisk
+    perfos
+    perfproc
     photometadatahandler
     portabledevicetypes
     powrprof

@@ -8732,7 +8732,7 @@ public:
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
         if (output) output->AddRef();
-        else if (FAILED(hr = GetContainingOutput(&output))) return hr;
+        else if (FAILED(hr = GetContainingOutput(&output))) return !fullscreen && fullscreen_desc.Windowed ? S_OK : hr;
         if (InterlockedExchange(&in_set_fullscreen_state, 1))
         {
             output->Release();

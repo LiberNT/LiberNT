@@ -30,11 +30,13 @@
 #include "wbemprox_private.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wbemprox);
+#ifndef __LIBERNT__
 
 #ifdef __LIBERNT__
 #ifndef RRF_SUBKEY_WOW6464KEY
 #define RRF_SUBKEY_WOW6464KEY 0x00010000
 #define RRF_SUBKEY_WOW6432KEY 0x00020000
+#endif
 #endif
 #endif
 
@@ -82,7 +84,11 @@ static HRESULT to_i4_array( DWORD *values, DWORD count, VARIANT *var )
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+unsigned int get_access_mask( IWbemContext *context )
+#else
 static unsigned int get_access_mask( IWbemContext *context )
+#endif
 {
     VARIANT value;
 
@@ -115,12 +121,17 @@ static HRESULT create_key( HKEY root, const WCHAR *subkey, IWbemContext *context
 
     res = RegCreateKeyExW( root, subkey, 0, NULL, 0, KEY_ENUMERATE_SUB_KEYS | get_access_mask( context ), NULL, &hkey, NULL );
     set_variant( VT_UI4, res, NULL, retval );
+#ifdef __LIBERNT__
+    if (!res) RegCloseKey( hkey );
+    return S_OK;
+#else
     if (!res)
     {
         RegCloseKey( hkey );
         return S_OK;
     }
     return HRESULT_FROM_WIN32( res );
+#endif
 }
 
 HRESULT reg_create_key( IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out )
@@ -200,7 +211,11 @@ static HRESULT enum_key( HKEY root, const WCHAR *subkey, VARIANT *names, IWbemCo
         }
         if ((res = RegEnumKeyW( hkey, i, buf, len )) == ERROR_NO_MORE_ITEMS)
         {
+#ifdef __LIBERNT__
+            res = ERROR_SUCCESS;
+#else
             if (i) res = ERROR_SUCCESS;
+#endif
             break;
         }
         if (res) break;
@@ -212,7 +227,11 @@ static HRESULT enum_key( HKEY root, const WCHAR *subkey, VARIANT *names, IWbemCo
         }
         i++;
     }
+#ifdef __LIBERNT__
+    if (hr == S_OK && !res && i)
+#else
     if (hr == S_OK && !res)
+#endif
     {
         hr = to_bstr_array( strings, i, names );
         free_bstr_array( strings, i );
@@ -257,7 +276,11 @@ HRESULT reg_enum_key( IWbemClassObject *obj, IWbemContext *context, IWbemClassOb
     if (hr != S_OK) goto done;
     if (out_params)
     {
+#ifdef __LIBERNT__
+        if (!V_UI4( &retval ) && V_VT( &names ) != VT_EMPTY)
+#else
         if (!V_UI4( &retval ))
+#endif
         {
             hr = IWbemClassObject_Put( out_params, L"sNames", 0, &names, CIM_STRING|CIM_FLAG_ARRAY );
             if (hr != S_OK) goto done;
@@ -306,7 +329,11 @@ static HRESULT enum_values( HKEY root, const WCHAR *subkey, VARIANT *names, VARI
         res = RegEnumValueW( hkey, i, buf, &len, NULL, &value_types[i], NULL, NULL );
         if (res == ERROR_NO_MORE_ITEMS)
         {
+#ifdef __LIBERNT__
+            res = ERROR_SUCCESS;
+#else
             if (i) res = ERROR_SUCCESS;
+#endif
             break;
         }
         if (res) break;
@@ -318,7 +345,11 @@ static HRESULT enum_values( HKEY root, const WCHAR *subkey, VARIANT *names, VARI
         }
         i++;
     }
+#ifdef __LIBERNT__
+    if (hr == S_OK && !res && i)
+#else
     if (hr == S_OK && !res)
+#endif
     {
         hr = to_bstr_array( value_names, i, names );
         free_bstr_array( value_names, i );
@@ -369,7 +400,11 @@ HRESULT reg_enum_values( IWbemClassObject *obj, IWbemContext *context, IWbemClas
     if (hr != S_OK) goto done;
     if (out_params)
     {
+#ifdef __LIBERNT__
+        if (!V_UI4( &retval ) && V_VT( &names ) != VT_EMPTY)
+#else
         if (!V_UI4( &retval ))
+#endif
         {
             hr = IWbemClassObject_Put( out_params, L"sNames", 0, &names, CIM_STRING|CIM_FLAG_ARRAY );
             if (hr != S_OK) goto done;
@@ -382,6 +417,7 @@ HRESULT reg_enum_values( IWbemClassObject *obj, IWbemContext *context, IWbemClas
 done:
     VariantClear( &types );
     VariantClear( &names );
+#ifndef __LIBERNT__
     VariantClear( &subkey );
     IWbemClassObject_Release( sig );
     if (hr == S_OK && out)
@@ -743,6 +779,7 @@ HRESULT reg_set_dwordvalue( IWbemClassObject *obj, IWbemContext *context, IWbemC
         hr = IWbemClassObject_Put( out_params, L"ReturnValue", 0, &retval, CIM_UINT32 );
 
     VariantClear( &name );
+#endif
     VariantClear( &subkey );
     IWbemClassObject_Release( sig );
     if (hr == S_OK && out)

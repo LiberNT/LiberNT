@@ -151,45 +151,54 @@ CheckPackageSpace(void)
     }
 }
 
-static int
-FieldEquals(int Section, const char *Key, const char *Expected)
+/* Microsoft's packages install silently, so Setup shows their terms from the folder next to the list. */
+static void
+CheckTerms(const char *ListPath)
 {
-    const char *Value = SectionValue(Section, Key);
-    size_t Length = strlen(Expected);
+    const char *Slash = strrchr(ListPath, '/');
+    int Index, Section = -1, Packages = 0;
 
-    return Value && !strncmp(Value, Expected, Length) &&
-           (!Value[Length] || !strcmp(Value + Length, "\""));
+    for (Index = 0; Index < LineCount; Index++)
+    {
+        const char *Terms;
+        char Path[4096], Start[6] = "";
+        FILE *File;
+
+        if (Lines[Index][0] == '[')
+            Section = Index;
+        if (Section < 0 || strcmp(Lines[Index], "Signer = \"Microsoft Corporation\"") != 0)
+            continue;
+        Packages++;
+        Terms = SectionValue(Section, "Terms");
+        snprintf(Path, sizeof(Path), "%.*sterms/1033/%.*s", Slash ? (int)(Slash - ListPath) + 1 : 0, ListPath,
+                 Terms ? (int)strcspn(Terms, "\"") : 0, Terms ? Terms : "");
+        File = Terms ? fopen(Path, "rb") : NULL;
+        if (!File || fread(Start, 1, 5, File) != 5 || strcmp(Start, "{\\rtf") != 0)
+        {
+            printf("%s has no license terms to show\n", Lines[Section]);
+            Failures++;
+        }
+        if (File)
+            fclose(File);
+    }
+    if (!Packages)
+    {
+        printf("no Microsoft package was found\n");
+        Failures++;
+    }
 }
 
+/* The WebView2 Runtime license forbids giving a third party a download of it and offering it on its own. */
 static void
-CheckWebView2(const char *Architecture, const char *Component, const char *File, const char *Url)
+CheckNoWebView2(void)
 {
-    int Apps = FindSection(Architecture);
-    int Section = FindSection(Component);
-    int Index, Count = 0;
+    int Index;
 
-    if (Apps >= 0)
+    for (Index = 0; Index < LineCount; Index++)
     {
-        for (Index = Apps + 1; Index < LineCount && Lines[Index][0] != '['; Index++)
-        {
-            if (strncmp(Lines[Index], "WebView2.", 9) != 0)
-                continue;
-            if (strcmp(Lines[Index], Component) != 0)
-            {
-                printf("%s: wrong installer %s\n", Architecture, Lines[Index]);
-                Failures++;
-            }
-            Count++;
-        }
-    }
-    if (Count != 1 || Section < 0 ||
-        !FieldEquals(Section, "File", File) || !FieldEquals(Section, "Url", Url) ||
-        !FieldEquals(Section, "Type", "exe") || !FieldEquals(Section, "Signer", "Microsoft Corporation") ||
-        !FieldEquals(Section, "Arguments", "/silent /install") || !FieldEquals(Section, "Preselected", "no") ||
-        !ParseSpace(SectionValue(Section, "Space")) ||
-        !FieldEquals(Section, "DetectVersion32", "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}\", \"pv"))
-    {
-        printf("%s: missing or incorrect WebView2 Runtime installer\n", Architecture);
+        if (!strstr(Lines[Index], "WebView2"))
+            continue;
+        printf("the WebView2 Runtime is offered: %s\n", Lines[Index]);
         Failures++;
     }
 }
@@ -269,10 +278,9 @@ main(int argc, char **argv)
                 printf("%s: section %s is missing\n", Lines[Index], Lines[Entry]);
                 Failures++;
             }
-            else if (!SectionHasKey(Section, "Detect") && !SectionHasKey(Section, "DetectRegistry") &&
-                     !SectionHasKey(Section, "DetectVersion32"))
+            else if (!SectionHasKey(Section, "Detect") && !SectionHasKey(Section, "DetectRegistry"))
             {
-                printf("%s: %s has no installation detector\n", Lines[Index], Lines[Entry]);
+                printf("%s: %s has no Detect or DetectRegistry entry\n", Lines[Index], Lines[Entry]);
                 Failures++;
             }
         }
@@ -286,9 +294,8 @@ main(int argc, char **argv)
     CheckSoftwareGraphicsPackage();
     CheckPackageSpace();
     CheckDotNetChoice();
-    CheckWebView2("Apps.amd64", "WebView2.x64", "MicrosoftEdgeWebView2RuntimeInstallerX64.exe", "https://go.microsoft.com/fwlink/?linkid=2124701");
-    CheckWebView2("Apps.x86", "WebView2.x86", "MicrosoftEdgeWebView2RuntimeInstallerX86.exe", "https://go.microsoft.com/fwlink/?linkid=2099617");
-    CheckWebView2("Apps.arm64", "WebView2.arm64", "MicrosoftEdgeWebView2RuntimeInstallerARM64.exe", "https://go.microsoft.com/fwlink/?linkid=2099616");
+    CheckNoWebView2();
+    CheckTerms(argv[1]);
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

@@ -88,6 +88,7 @@ option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
 option(HOST_TEST_COMPOSITION "Build native window surface tests" ON)
 option(HOST_TEST_D3D11 "Build native Direct3D 11 runtime tests" ON)
 option(HOST_TEST_D3D12 "Build native Direct3D 12 runtime tests" ON)
+option(HOST_TEST_SERVICES "Build native service manager tests" ON)
 option(HOST_TEST_BEEP "Build native beep driver tests" ON)
 option(HOST_TEST_RAMDISK "Build native RAM disk driver tests" ON)
 option(HOST_TEST_PARTMGR "Build native partition manager tests" ON)
@@ -112,6 +113,7 @@ option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
 option(HOST_TEST_BTRFS "Build native Btrfs driver tests" ON)
 option(HOST_TEST_RDBSS "Build native RDBSS library tests" ON)
 option(HOST_TEST_SYSTEMSETTINGS "Build native Settings UI tests" ON)
+option(HOST_TEST_SHELL32 "Build native shell tests" ON)
 option(HOST_TEST_CALC "Build native calculator tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
@@ -136,6 +138,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_EXPLORER)
     add_subdirectory(explorer)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SHELL32)
+    add_subdirectory(shell32)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CDD)
@@ -281,6 +287,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_D3D12)
     add_subdirectory(d3d12)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SERVICES)
+    add_subdirectory(services)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BEEP)
@@ -465,6 +475,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MKHIVE AND NOT CMAKE_HOST_WIN32)
     add_subdirectory(mkhive)
+    add_subdirectory(config)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NTFSWIM AND NOT CMAKE_HOST_WIN32)

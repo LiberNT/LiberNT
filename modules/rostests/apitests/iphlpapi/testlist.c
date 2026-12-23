@@ -27,6 +27,7 @@ extern void func_IcmpRequestFlags(void);
 extern void func_icmp(void);
 extern void func_icmp_echo(void);
 extern void func_icmp6_echo(void);
+extern void func_IcmpReplyData(void);
 extern void func_IcmpReplyFlags(void);
 extern void func_InitializeIpInterfaceEntry(void);
 extern void func_IpRenewAddress(void);
@@ -34,6 +35,7 @@ extern void func_IpconfigOutput(void);
 extern void func_LoopbackInterface(void);
 extern void func_NotifyIpInterfaceChange(void);
 extern void func_SendARP(void);
+extern void func_StableUnicastTable(void);
 extern void func_TcpTableAccepted(void);
 extern void func_UnicastIpAddressChange(void);
 extern void func_UnicastIpAddressTimeChange(void);
@@ -66,6 +68,7 @@ const struct test winetest_testlist[] =
     { "icmp",                       func_icmp },
     { "icmp_echo",                  func_icmp_echo },
     { "icmp6_echo",                 func_icmp6_echo },
+    { "IcmpReplyData", func_IcmpReplyData },
     { "IcmpReplyFlags",             func_IcmpReplyFlags },
     { "InitializeIpInterfaceEntry", func_InitializeIpInterfaceEntry },
     { "IpRenewAddress",            func_IpRenewAddress },
@@ -73,6 +76,7 @@ const struct test winetest_testlist[] =
     { "LoopbackInterface",          func_LoopbackInterface },
     { "NotifyIpInterfaceChange",    func_NotifyIpInterfaceChange },
     { "SendARP",                    func_SendARP },
+    { "StableUnicastTable", func_StableUnicastTable },
     { "TcpTableAccepted",           func_TcpTableAccepted },
     { "UnicastIpAddressChange",     func_UnicastIpAddressChange },
     { "UnicastIpAddressTimeChange", func_UnicastIpAddressTimeChange },

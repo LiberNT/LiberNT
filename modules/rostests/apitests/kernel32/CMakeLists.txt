@@ -20,6 +20,8 @@ list(APPEND SOURCE
     ExportForwarders.c
     IsValidRelativeSecurityDescriptor.c
     LoadStringBase.c
+    MappedFileCoherency.c
+    MappedFileEdges.c
     NamedPipeAttribute.c
     ObjectCreation.c
     OfferVirtualMemory.c
@@ -61,6 +63,7 @@ list(APPEND SOURCE
     PrefetchVirtualMemory.c
     ProcessActCtxDependency.c
     ProcessAddressSpaceIsolation.c
+    ConsoleCloseEvent.c
     ConsoleCommandHistory.c
     ConsoleCP.c
     ConsoleCtrlCRead.c
@@ -124,6 +127,7 @@ list(APPEND SOURCE
     WriteProcessMemoryAccess.c
     EnumDateTimeFormats.c
     EnumSystemCodePages.c
+    EventLogMessages.c
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
@@ -161,6 +165,7 @@ list(APPEND SOURCE
     GetUILanguageInfo.c
     GetVolumeInformation.c
     GetWsChangesEx.c
+    HardwareDescription.c
     HeapLowFragmentation.c
     HighResolutionTimerClock.c
     HeapSummary.c
@@ -239,6 +244,7 @@ list(APPEND SOURCE
     PseudoConsoleDuplexPipe.c
     PseudoConsoleLifetime.c
     PseudoConsoleNamedPipe.c
+    PseudoConsoleTitle.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
     PssSnapshot.c

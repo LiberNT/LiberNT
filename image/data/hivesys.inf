@@ -2031,7 +2031,8 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\DOS Devices","PRN",0x0000
 ; System environment settings
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","ComSpec",0x00020002,"%SystemRoot%\system32\cmd.exe"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","Path",0x00020002,"%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem"
-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PATHEXT",0x00000002,".COM;.EXE;.BAT;.CMD"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PATHEXT",0x00000002,".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PSModulePath",0x00020002,"%ProgramFiles%\WindowsPowerShell\Modules;%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","TEMP",0x00020002,"%SystemRoot%\TEMP"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","TMP",0x00020002,"%SystemRoot%\TEMP"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","windir",0x00020002,"%SystemRoot%"
@@ -2179,6 +2180,8 @@ HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application",,0x00000010
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application","File",0x00020000,"%SystemRoot%\system32\config\AppEvent.Evt"
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application","MaxSize",0x00010003,5242880
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application","Retention",0x00010003,0
+HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application","CategoryCount",0x00010001,7
+HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application","CategoryMessageFile",0x00020000,"%SystemRoot%\system32\wevtapi.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application Error","EventMessageFile",0x00020000,"%SystemRoot%\system32\wer.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application Error","ProviderGuid",0x00000000,"{a0e9b465-b939-57d7-b27d-95d8e925ff57}"
 
@@ -2739,11 +2742,26 @@ HKLM,"SYSTEM\CurrentControlSet\Services\Pci\Parameters","10DE002F",0x00030003,00
 HKLM,"SYSTEM\CurrentControlSet\Services\Pci\Parameters","101300D6101880D6",0x00030003,00,00,00,00,00,00,00,00
 
 ; Plug and Play manager
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Library",0x00020000,"%SystemRoot%\System32\perfdisk.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Open",0x00000000,"OpenDiskObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Collect",0x00000000,"CollectDiskObjectData"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Close",0x00000000,"CloseDiskObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Object List",0x00000000,"234 236"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Library",0x00020000,"%SystemRoot%\System32\perfos.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Open",0x00000000,"OpenOSObject"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Collect",0x00000000,"CollectOSObjectData"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Close",0x00000000,"CloseOSObject"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Object List",0x00000000,"2 4 238 2738"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Library",0x00020000,"%SystemRoot%\System32\perfproc.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Open",0x00000000,"OpenSysProcessObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Collect",0x00000000,"CollectSysProcessObjectData"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Close",0x00000000,"CloseSysProcessObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Object List",0x00000000,"230 232"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Library",0x00020000,"%SystemRoot%\System32\perfctrs.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Open",0x00000000,"OpenTcpIpPerformanceData"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Collect",0x00000000,"CollectTcpIpPerformanceData"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Close",0x00000000,"CloseTcpIpPerformanceData"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Object List",0x00000000,"510 1820"
 
 HKLM,"SYSTEM\CurrentControlSet\Services\PlugPlay","DisplayName",0x00000000,%PLUGPLAY_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\PlugPlay","Description",0x00000000,%PLUGPLAY_SERVICE_DESCRIPTION%

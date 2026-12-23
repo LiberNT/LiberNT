@@ -277,7 +277,7 @@ void Native12Device::ReportError(HRESULT hr)
     for (creation = creation_errors; creation && creation->thread != thread; creation = creation->next);
     if (creation && SUCCEEDED(creation->error)) creation->error = hr;
     ReleaseSRWLockShared(&creation_lock);
-    if (hr != E_OUTOFMEMORY)
+    if (hr != E_OUTOFMEMORY && SUCCEEDED(RefreshRemovedReason()))
         InterlockedCompareExchange(reinterpret_cast<LONG *>(&removed_reason), hr, S_OK);
 }
 
@@ -1077,8 +1077,8 @@ HRESULT Native12Device::RefreshRemovedReason()
         state.hDevice = km_device;
         state.StateType = D3DKMT_DEVICESTATE_EXECUTION;
         state.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
-        D3DKMTGetDeviceState(&state);
-        if (state.ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE)
+        NTSTATUS status = D3DKMTGetDeviceState(&state);
+        if (status == STATUS_DEVICE_REMOVED || state.ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE)
             InterlockedCompareExchange(reinterpret_cast<LONG *>(&removed_reason), DXGI_ERROR_DEVICE_REMOVED, S_OK);
     }
     return removed_reason;
