@@ -778,6 +778,8 @@ typedef struct _MI_SEGMENT
     LIST_ENTRY ReadDrains;
     ULONG PendingReadCount;
     ULONG64 ReadGeneration;
+    MI_SPINLOCK ReadsLock;
+    LIST_ENTRY Reads;
     PMI_CHUNK_INDEX ChunkIndex;
     MI_MUTEX ResetLock;
     MI_VAD_ROOT ResetRoot;
