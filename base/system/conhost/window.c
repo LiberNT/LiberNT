@@ -2599,6 +2599,33 @@ static void resize_window( struct console *console, int width, int height )
     apply_config( console, &config );
 }
 
+#ifdef __LIBERNT__
+BOOL fit_buffer_to_window( struct screen_buffer *screen_buffer )
+{
+    struct console *console = screen_buffer->console;
+    int width, height;
+    RECT client;
+    DWORD style;
+
+    if (!console->window || console->active != screen_buffer || IsIconic( console->win ) ||
+        !screen_buffer->font.width || !screen_buffer->font.height)
+        return FALSE;
+
+    GetClientRect( console->win, &client );
+    style = GetWindowLongW( console->win, GWL_STYLE );
+    if (style & WS_HSCROLL) client.bottom += GetSystemMetrics( SM_CYHSCROLL );
+    if (style & WS_VSCROLL) client.right += GetSystemMetrics( SM_CXVSCROLL );
+    height = max( client.bottom / (int)screen_buffer->font.height, 20 );
+    if ((int)screen_buffer->height > height) client.right -= GetSystemMetrics( SM_CXVSCROLL );
+    width = max( client.right / (int)screen_buffer->font.width, 20 );
+
+    console->window->size_from_window = TRUE;
+    resize_window( console, width, height );
+    console->window->size_from_window = FALSE;
+    return TRUE;
+}
+#endif
+
 /* grays / ungrays the menu items according to their state */
 static void set_menu_details( struct console *console, HMENU menu )
 {
