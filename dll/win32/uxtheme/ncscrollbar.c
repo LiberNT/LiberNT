@@ -288,14 +288,14 @@ static void SCROLL_DrawInterior( PDRAW_CONTEXT pcontext, SCROLLBARINFO* psbi,
     if (vertical)
     {
         if (thumb)
-            thumbPos += pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
+            thumbPos += psbi->rcScrollBar.top;
         r.top    += psbi->dxyLineButton;
         r.bottom -= (psbi->dxyLineButton);
     }
     else
     {
         if (thumb)
-            thumbPos += pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
+            thumbPos += psbi->rcScrollBar.left;
         r.left  += psbi->dxyLineButton;
         r.right -= psbi->dxyLineButton;
     }
