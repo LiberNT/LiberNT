@@ -547,6 +547,7 @@ CCabinetAddressBand::CCabinetAddressBand() :
     m_Images(NULL),
     m_Font(NULL),
     m_CrumbCount(0),
+    m_Text(),
     m_FirstVisible(0),
     m_Editing(FALSE),
     m_BoxBrush(NULL),
@@ -653,7 +654,7 @@ CCabinetAddressBand::FreeCrumbs()
 }
 
 void
-CCabinetAddressBand::SetLocation(PCIDLIST_ABSOLUTE pidl)
+CCabinetAddressBand::SetLocation(PCIDLIST_ABSOLUTE pidl, PCWSTR text)
 {
     PIDLIST_ABSOLUTE chain[CABINET_MAX_CRUMBS];
     PIDLIST_ABSOLUTE walk;
@@ -661,6 +662,7 @@ CCabinetAddressBand::SetLocation(PCIDLIST_ABSOLUTE pidl)
 
     CancelChildren();
     FreeCrumbs();
+    StringCchCopyW(m_Text, _countof(m_Text), text ? text : L"");
     if (pidl)
     {
         walk = ILClone(pidl);
@@ -806,6 +808,16 @@ CCabinetAddressBand::Layout()
         if (width <= available || m_FirstVisible + 1 >= m_CrumbCount)
             break;
     }
+    if (!m_CrumbCount && m_Text[0])
+    {
+        ZeroMemory(&button, sizeof(button));
+        button.iBitmap = I_IMAGENONE;
+        button.idCommand = IDC_CRUMB(0);
+        button.fsStyle = BTNS_BUTTON | BTNS_SHOWTEXT | BTNS_NOPREFIX | BTNS_AUTOSIZE;
+        button.iString = (INT_PTR)m_Text;
+        SendMessageW(m_Toolbar, TB_ADDBUTTONSW, 1, (LPARAM)&button);
+        SendMessageW(m_Toolbar, TB_AUTOSIZE, 0, 0);
+    }
     {
         SIZE size = { 0, 0 };
         SendMessageW(m_Toolbar, TB_GETMAXSIZE, 0, (LPARAM)&size);
@@ -832,6 +844,10 @@ CCabinetAddressBand::BeginEdit()
         {
             SetWindowTextW(m_Edit, text);
             CoTaskMemFree(text);
+        }
+        else if (!m_CrumbCount)
+        {
+            SetWindowTextW(m_Edit, m_Text);
         }
         Layout();
         InvalidateRect(m_hwnd, NULL, TRUE);
@@ -1117,6 +1133,10 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                         m_Host->OnAddressNavigate(target);
                         ILFree(target);
                     }
+                }
+                else
+                {
+                    BeginEdit();
                 }
             }
             else if (command >= IDC_CRUMB_CHEVRON(0) && command < IDC_CRUMB_CHEVRON(CABINET_MAX_CRUMBS))

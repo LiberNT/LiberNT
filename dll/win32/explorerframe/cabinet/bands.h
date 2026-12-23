@@ -86,7 +86,7 @@ public:
     ~CCabinetAddressBand();
 
     BOOL Create(HWND parent, ICabinetBandHost *host, HFONT font);
-    void SetLocation(PCIDLIST_ABSOLUTE pidl);
+    void SetLocation(PCIDLIST_ABSOLUTE pidl, PCWSTR text);
     void BeginEdit();
     void EndEdit();
     BOOL IsEditing() const { return m_Editing; }
@@ -115,6 +115,7 @@ private:
     HFONT m_Font;
     PIDLIST_ABSOLUTE m_Crumbs[CABINET_MAX_CRUMBS];
     int m_CrumbCount;
+    WCHAR m_Text[MAX_PATH]; // of a folder that is not open yet, where there are no crumbs
     int m_FirstVisible;
     BOOL m_Editing;
     HBRUSH m_BoxBrush;
