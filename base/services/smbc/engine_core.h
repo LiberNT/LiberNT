@@ -59,8 +59,8 @@ C_ASSERT(FIELD_OFFSET(SMBC_LINK_DATA, Names) == 20);
 /* dfs.c */
 BOOL SmbcReferralFind(PSMBC_SESSION Session, PCWSTR Path, PUCHAR *Reply, PULONG Length);
 NTSTATUS SmbcReferralAsk(PSMBC_SESSION Session, PCWSTR Path, DWORD TimeoutMs, PUCHAR *Reply, PULONG Length);
-NTSTATUS SmbcReferralLink(const UCHAR *Reply, ULONG ReplyLength, PCWSTR Path, const LUID *LogonId, DWORD TimeoutMs,
-                          PUCHAR Buffer, ULONG Capacity, PULONG Length);
+NTSTATUS SmbcReferralLink(const UCHAR *Reply, ULONG ReplyLength, PCWSTR Path, const LUID *LogonId,
+                          const SMBC_CRED_RECORD *Account, DWORD TimeoutMs, PUCHAR Buffer, ULONG Capacity, PULONG Length);
 
 /* engine_control.c */
 typedef struct _SMBC_CONTROL_CB {

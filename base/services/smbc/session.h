@@ -56,6 +56,7 @@ typedef struct _SMBC_HELD {
     BOOL Durable;
     BOOL Alone;
     UCHAR CreateGuid[16];
+    struct _SMBC_YIELD *Yield;          /* what the server is told when this and others are closed */
 } SMBC_HELD, *PSMBC_HELD;
 
 /* a folder a file was missing in (names.c) */
@@ -101,6 +102,8 @@ typedef struct _SMBC_SESSION {
     SMBC_CRED_RECORD Refused;
     NTSTATUS RefusedStatus;
     ULONGLONG RefusedUntil;
+    SMBC_CRED_RECORD Lent;          /* of the server whose link leads here, until LentUntil */
+    ULONGLONG LentUntil;
     ULONG MaxReadSize;
     ULONG TreeCount;
     ULONG TreeCapacity;

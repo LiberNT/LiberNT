@@ -856,6 +856,8 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, P
     PWSTR DfsPath = NULL;
     PUCHAR Referral = NULL;
     ULONG ReferralLength;
+    SMBC_CRED_RECORD Account;
+    BOOL HaveAccount = FALSE;
     PSMBC_SESSION Session;
     NTSTATUS Status;
     PSTR Path;
@@ -900,11 +902,18 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, P
         if (Status == (NTSTATUS)SMBC_STATUS_PATH_NOT_COVERED && Asked != SMBC_STATUS_SUCCESS)
             Status = Asked;
     }
+    if (Referral != NULL && Session->HaveCred)
+    {
+        Account = Session->Cred;
+        HaveAccount = TRUE;
+    }
     LeaveCriticalSection(&Session->Lock);
     SmbcSessionRelease(Session);
     if (Referral != NULL)
-        Status = SmbcReferralLink(Referral, ReferralLength, DfsPath, &Upcall->LogonId, SmbcCommandBudget(Upcall), Buffer,
-                                  Capacity, Length);
+        Status = SmbcReferralLink(Referral, ReferralLength, DfsPath, &Upcall->LogonId, HaveAccount ? &Account : NULL,
+                                  SmbcCommandBudget(Upcall), Buffer, Capacity, Length);
+    if (HaveAccount)
+        SecureZeroMemory(&Account, sizeof(Account));
     free(Referral);
     free(DfsPath);
     free(Path);

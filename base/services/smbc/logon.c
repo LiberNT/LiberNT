@@ -95,6 +95,8 @@ SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitM
     if (Account != &Session->Cred)
         Session->Cred = *Account;
     Session->HaveCred = TRUE;
+    SecureZeroMemory(&Session->Lent, sizeof(Session->Lent));
+    Session->LentUntil = 0;
     Session->UsedAt = GetTickCount64();
     Session->Sign = Sign;
     SmbcConnectionPeer(Session, Peer, ARRAYSIZE(Peer));
@@ -112,11 +114,13 @@ SmbcLogonForget(PSMBC_SESSION Session)
 }
 
 /* The caller holds Session->Lock. A logon lasts as long as a mapped share or an open file uses it, and a little
- * longer; after that the next open logs on anew, with an account of its own. */
+ * longer; after that the next open logs on anew, with an account of its own. The files that the server still has to
+ * close are closed with the account that opened them. */
 BOOL
 SmbcLogonExpire(PSMBC_SESSION Session)
 {
-    if (Session->OpenCount != 0 || Session->Commands != 0 || GetTickCount64() - Session->UsedAt < SMBC_IDLE_MS ||
+    if (Session->OpenCount != 0 || Session->Commands != 0 || Session->Held != NULL || Session->Restorer ||
+        GetTickCount64() - Session->UsedAt < SMBC_IDLE_MS ||
         SmbcMappingsUseServer(Session->Server, &Session->LogonId))
     {
         return FALSE;
@@ -127,7 +131,7 @@ SmbcLogonExpire(PSMBC_SESSION Session)
 }
 
 /* Offered is the account of a LOGON command, NULL for every other connect: then the account the session had, the
- * one the user saved for the server, or the user's own name decides. An account that was just refused is not sent
+ * one the user saved for the server, the one of the link that led here, or the user's own name decides. An account that was just refused is not sent
  * again and again: a server locks an account after a few wrong passwords. */
 NTSTATUS
 SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs)
@@ -147,7 +151,12 @@ SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD W
         SmbcLogonForget(Session);
     }
     if (!SmbcStoreFind(&Session->LogonId, Session->Server, &Account))
-        SmbcStoreOwnAccount(&Session->LogonId, Session->Server, &Account);
+    {
+        if (GetTickCount64() < Session->LentUntil)
+            Account = Session->Lent;
+        else
+            SmbcStoreOwnAccount(&Session->LogonId, Session->Server, &Account);
+    }
     if (GetTickCount64() < Session->RefusedUntil && SmbcLogonSameAccount(&Account, &Session->Refused))
         Status = Session->RefusedStatus;
     else
@@ -163,6 +172,25 @@ SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD W
     }
     SecureZeroMemory(&Account, sizeof(Account));
     return Status;
+}
+
+/* An open goes on at Server, where a link of another server sent it: it logs on with the account that server knows. */
+VOID
+SmbcLogonLend(PCWSTR Server, const LUID *LogonId, const SMBC_CRED_RECORD *Account)
+{
+    PSMBC_SESSION Session = SmbcSessionAcquire(Server, LogonId);
+
+    if (Session == NULL)
+        return;
+    EnterCriticalSection(&Session->Lock);
+    if (!Session->HaveCred || SmbcLogonExpire(Session))
+    {
+        Session->Lent = *Account;
+        if (WideCharToMultiByte(CP_UTF8, 0, Server, -1, Session->Lent.Server, sizeof(Session->Lent.Server), NULL, NULL) != 0)
+            Session->LentUntil = GetTickCount64() + SMBC_IDLE_MS;
+    }
+    LeaveCriticalSection(&Session->Lock);
+    SmbcSessionRelease(Session);
 }
 
 /* The account the command names; the caller holds Session->Lock. What it leaves out comes from the user's own name, and

@@ -213,6 +213,10 @@ static VOID Codec(VOID)
 
 int main(void)
 {
+    LUID LogonId = { 1, 0 };
+    SMBC_CRED_RECORD Account;
+    SMBC_HELD Held = { 0 };
+
     Codec();
 
     /* nothing is known about the server: the user's own name, and a refusal is the answer */
@@ -254,6 +258,38 @@ int main(void)
     EXPECT(Open(), REFUSED, 1, "nas:old");
     SavedPassword = "right";
     EXPECT(Open(), OK, 2, "nas:right");
+
+    /* where a link of another server leads, the account of that server is used, unless the user has one there */
+    Reset();
+    SmbcStoreSetRecord(L"FIRST", L"nas", L"right", 5, &Account);
+    SmbcLogonLend(L"NAS", &LogonId, &Account);
+    HOST_CHECK(Attempts == 0);
+    EXPECT(Open(), OK, 1, "nas:right");
+    HOST_CHECK(strcmp(Session.Cred.Server, "NAS") == 0 && Session.Lent.Password[0] == 0);
+    Session.Connected = FALSE;
+    EXPECT(Open(), OK, 2, "nas:right");
+    strcpy(Account.User, "other");
+    SmbcLogonLend(L"NAS", &LogonId, &Account);
+    Session.Connected = FALSE;
+    EXPECT(Open(), OK, 3, "nas:right");
+    /* also when the logon that was there is over */
+    Clock += IDLE_MS;
+    SmbcLogonLend(L"NAS", &LogonId, &Account);
+    EXPECT(Open(), OK, 4, "other:right");
+    Reset();
+    SavedUser = "nas";
+    SavedPassword = "right";
+    SmbcLogonLend(L"NAS", &LogonId, &Account);
+    EXPECT(Open(), OK, 1, "nas:right");
+    /* and only for the open that comes from the link, also after the user's own name was refused */
+    Reset();
+    EXPECT(Open(), REFUSED, 1, "me:");
+    SmbcLogonLend(L"NAS", &LogonId, &Account);
+    EXPECT(Open(), OK, 2, "other:right");
+    Reset();
+    SmbcLogonLend(L"NAS", &LogonId, &Account);
+    Clock += IDLE_MS;
+    EXPECT(Open(), REFUSED, 1, "me:");
 
     /* a name without a password means the saved one, or a refusal without a word to the server */
     Reset();
@@ -333,6 +369,19 @@ int main(void)
     Session.OpenCount = 0;
     Session.Commands = 1;
     HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
+    Session.Commands = 0;
+    /* the server is told that nobody uses a file any more with the account that opened it */
+    Session.Held = &Held;
+    HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
+    Session.Held = NULL;
+    Session.Connected = FALSE;
+    Session.Restorer = TRUE;
+    EXPECT(Open(), OK, 2, "nas:right");
+    Clock += IDLE_MS;
+    HOST_CHECK(!SmbcLogonExpire(&Session) && Session.Connected);
+    Session.Restorer = FALSE;
+    Session.Commands = 1;
+    Attempts = 1;
     Session.Commands = 0;
     HOST_CHECK(SmbcLogonExpire(&Session) && !Session.Connected && Drops == 1);
     HOST_CHECK(!Session.HaveCred && Session.Cred.User[0] == 0 && Session.Cred.Password[0] == 0);
