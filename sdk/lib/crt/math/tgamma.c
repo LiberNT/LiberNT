@@ -109,11 +109,12 @@ ks6 =  1.58969099521155010221e-10; /* 0x3DE5D93A, 0x5ACFD57C */
 
 static double gamma_ksin(double x, double y, int iy)
 {
-	double z, r, v;
+	double_t z, r, v, w;
 
 	z = x * x;
+	w = z * z;
+	r = ks2 + z * (ks3 + z * ks4) + z * w * (ks5 + z * ks6);
 	v = z * x;
-	r = ks2 + z * (ks3 + z * (ks4 + z * (ks5 + z * ks6)));
 	if (iy == 0)
 		return x + v * (ks1 + z * r);
 	return x - ((z * (0.5 * y - v * r) - y) - v * ks1);
@@ -129,15 +130,14 @@ kc6 = -1.13596475577881948265e-11; /* 0xBDA8FAE9, 0xBE8838D4 */
 
 static double gamma_kcos(double x, double y)
 {
-	double z, hz, r, qx;
+	double_t hz, z, r, w;
 
 	z = x * x;
-	r = z * (kc1 + z * (kc2 + z * (kc3 + z * (kc4 + z * (kc5 + z * kc6)))));
-	if (z < 0.3 * 0.3)
-		return 1.0 - (0.5 * z - (z * r - x * y));
+	w = z * z;
+	r = z * (kc1 + z * (kc2 + z * kc3)) + w * w * (kc4 + z * (kc5 + z * kc6));
 	hz = 0.5 * z;
-	qx = (z > 0.78125 * 0.78125) ? 0.28125 : hz / 4;
-	return 1.0 - (hz - (z * r - x * y - qx));
+	w = 1.0 - hz;
+	return w + (((1.0 - w) - hz) + (z * r - x * y));
 }
 
 static const double pi = 3.141592653589793238462643383279502884;
