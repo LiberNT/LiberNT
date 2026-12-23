@@ -496,8 +496,9 @@ FillInput(VOID)
 static BOOL
 ReadLine(size_t *Length)
 {
+    ULONGLONG Start = Input.Consumed;
     size_t Raw = 0;
-    BOOL Any = FALSE, Ended = FALSE;
+    BOOL Ended = FALSE;
     PBYTE Bytes;
     PWSTR Text;
     int Converted;
@@ -509,7 +510,6 @@ ReadLine(size_t *Length)
             BYTE Byte = Input.Buffer[Input.Used++];
 
             ++Input.Consumed;
-            Any = TRUE;
             if (!Reserve(&RawLine, Raw + 1))
                 return FALSE;
             Bytes = RawLine.Data;
@@ -531,7 +531,7 @@ ReadLine(size_t *Length)
             }
         }
     }
-    if (!Any)
+    if (Input.Consumed == Start)
         return FALSE;
     Bytes = RawLine.Data;
     if (Input.Unicode)

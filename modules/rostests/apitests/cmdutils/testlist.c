@@ -9,6 +9,7 @@ extern void func_find(void);
 extern void func_forfiles(void);
 extern void func_hostname(void);
 extern void func_more(void);
+extern void func_more_bom_only(void);
 extern void func_reg(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
@@ -30,6 +31,7 @@ const struct test winetest_testlist[] =
     { "forfiles", func_forfiles },
     { "hostname", func_hostname },
     { "more", func_more },
+    { "more_bom_only", func_more_bom_only },
     { "reg", func_reg },
     { "robocopy", func_robocopy },
     { "setx", func_setx },
