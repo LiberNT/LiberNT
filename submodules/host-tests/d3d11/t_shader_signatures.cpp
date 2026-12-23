@@ -105,12 +105,60 @@ CheckShader(UINT InputTag, UINT InputDwords, UINT OutputTag, UINT OutputDwords, 
                  PatchDwords == 8);
 }
 
+/* Outputs 1 and 3 belong to the given stream, the others to stream 0. */
+static void
+CheckStream(UINT Stream, UINT Kept, UINT ExpectedCount)
+{
+    UINT Code[128] = { TAG('D', 'X', 'B', 'C'), 0, 0, 0, 0, 1, 0, 2 };
+    UINT At = 10, Found = 0;
+    NativeShaderBytecode Bytecode;
+
+    Code[8] = At * sizeof(UINT);
+    At += AddSignature(&Code[At], TAG('O', 'S', 'G', '5'), 7);
+    for (UINT i = 1; i < ARRAYSIZE(Entries); i += 2)
+        Code[10 + 4 + i * 7] = Stream;
+    Code[9] = At * sizeof(UINT);
+    Code[At++] = TAG('S', 'H', 'E', 'X');
+    Code[At++] = 2 * sizeof(UINT);
+    Code[At++] = 0x20050;
+    Code[At++] = 2;
+    Code[6] = At * sizeof(UINT);
+
+    const HRESULT Hr = Bytecode.Parse(Code, Code[6], 2);
+    CHECK(Hr == S_OK);
+    if (Hr != S_OK)
+        return;
+    Bytecode.KeepOutputStream(Kept);
+    CHECK(Bytecode.modern_signatures.NumOutputSignatureEntries == ExpectedCount);
+    CHECK(Bytecode.signatures.NumOutputSignatureEntries == ExpectedCount);
+    if (Bytecode.modern_signatures.NumOutputSignatureEntries != ExpectedCount
+        || Bytecode.signatures.NumOutputSignatureEntries != ExpectedCount)
+        return;
+    for (UINT i = 0; i < ARRAYSIZE(Entries); i++)
+    {
+        if (((i & 1) ? Stream : 0) != Kept)
+            continue;
+        CHECK(Bytecode.modern_signatures.pOutputSignature[Found].Register == Entries[i].Register);
+        CHECK(Bytecode.modern_signatures.pOutputSignature[Found].Stream == Kept);
+        CHECK(Bytecode.signatures.pOutputSignature[Found].Register == Entries[i].Register);
+        Found++;
+    }
+    CHECK(Found == ExpectedCount);
+}
+
 int
 main(void)
 {
     CheckShader(TAG('I', 'S', 'G', 'N'), 6, TAG('O', 'S', 'G', 'N'), 6, TAG('P', 'C', 'S', 'G'), 6);
     CheckShader(TAG('I', 'S', 'G', 'N'), 6, TAG('O', 'S', 'G', '5'), 7, TAG('P', 'C', 'S', 'G'), 6);
     CheckShader(TAG('I', 'S', 'G', '1'), 8, TAG('O', 'S', 'G', '1'), 8, TAG('P', 'S', 'G', '1'), 8);
+
+    CheckStream(3, 3, 2);
+    CheckStream(3, 0, 2);
+    CheckStream(1, 1, 2);
+    CheckStream(1, 2, 0);
+    CheckStream(1, D3D11_SO_NO_RASTERIZED_STREAM, 0);
+    CheckStream(0, 0, 4);
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures != 0;

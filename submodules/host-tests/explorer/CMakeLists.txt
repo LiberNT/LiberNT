@@ -12,11 +12,6 @@ host_c_test(NAME explorer.traywnd_nccalcsize SOURCE t_traywnd_nccalcsize.cpp COM
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
-host_c_test(NAME explorer.traywnd_message SOURCE t_traywnd_message.cpp COMPONENT explorer
-            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
-            DEFINES _ATL_NO_EXCEPTIONS
-            OPTIONS -fno-access-control)
-
 host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS

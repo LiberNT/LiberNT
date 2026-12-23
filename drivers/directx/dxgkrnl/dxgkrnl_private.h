@@ -1584,12 +1584,8 @@ struct _DXGKRNL_ADAPTER
     PDXGKRNL_CONTEXT            PagingSystemContext;
 
     FAST_MUTEX                  PageTablePoolLock;
-    RTL_BITMAP                  PageTablePoolBitmap;
-    PULONG                      PageTablePoolBitmapBuffer;
+    struct _DXGKP_GPUVA_TABLE_POOL * volatile PageTablePools;
     ULONG                       PageTablePoolSegmentId;
-    ULONGLONG                   PageTablePoolOffset;
-    ULONGLONG                   PageTablePoolSize;
-    D3DGPU_VIRTUAL_ADDRESS      PageTablePoolVa;
     BOOLEAN                     PagingProcessInitializing;
     volatile LONG               PagingVirtualReady;
     volatile LONG               PagingApertureReady;
@@ -4908,6 +4904,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     D3DDDI_FLIPINTERVAL_TYPE          FlipInterval;
     PDXGKRNL_DMA_BUFFER             DmaBuffer;
     PDXGKRNL_DEVICE                 Device;
+    BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
@@ -5248,6 +5245,7 @@ DxgkPagingAllocationReadyForSubmission(
 NTSTATUS
 DxgkDeviceWorkCreate(
     _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN MemoryWork,
     _Outptr_ PDXGKRNL_DEVICE_WORK *OutWork);
 
 NTSTATUS
@@ -5315,6 +5313,10 @@ DxgkProcessPlaceWorkMarkers(
 
 VOID
 DxgkDeviceBeginDestroy(
+    _In_ PDXGKRNL_DEVICE Device);
+
+BOOLEAN
+DxgkDeviceMemoryAvailable(
     _In_ PDXGKRNL_DEVICE Device);
 
 VOID

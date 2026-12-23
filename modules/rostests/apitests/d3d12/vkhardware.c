@@ -11,6 +11,7 @@
 
 static LUID HardwareLuid;
 static BOOL RefuseInstances;
+static HWND SurfaceWindow;
 
 static FARPROC
 RealFunction(const char *Name)
@@ -55,6 +56,59 @@ HardwareProperties2(VkPhysicalDevice Device, VkPhysicalDeviceProperties2 *Proper
 }
 
 static VkResult VKAPI_PTR
+WindowSurface(VkInstance Instance, const VkWin32SurfaceCreateInfoKHR *Info, const VkAllocationCallbacks *Allocator,
+              VkSurfaceKHR *Surface)
+{
+    PFN_vkCreateWin32SurfaceKHR Real = (PFN_vkCreateWin32SurfaceKHR)RealFunction("vkCreateWin32SurfaceKHR");
+
+    SurfaceWindow = Info->hwnd;
+    return Real(Instance, Info, Allocator, Surface);
+}
+
+/* A Win32 surface has only the extent of its window, also when that is empty */
+static VkResult VKAPI_PTR
+WindowCapabilities(VkPhysicalDevice Device, VkSurfaceKHR Surface, VkSurfaceCapabilitiesKHR *Capabilities)
+{
+    PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR Real =
+        (PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)RealFunction("vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    VkResult Result = Real(Device, Surface, Capabilities);
+    RECT Client;
+
+    if (Result != VK_SUCCESS)
+        return Result;
+    if (!GetClientRect(SurfaceWindow, &Client))
+        return VK_ERROR_SURFACE_LOST_KHR;
+    Capabilities->currentExtent.width = Client.right;
+    Capabilities->currentExtent.height = Client.bottom;
+    Capabilities->minImageExtent = Capabilities->currentExtent;
+    Capabilities->maxImageExtent = Capabilities->currentExtent;
+    return VK_SUCCESS;
+}
+
+static VkResult VKAPI_PTR
+WindowSwapchain(VkDevice Device, const VkSwapchainCreateInfoKHR *Info, const VkAllocationCallbacks *Allocator,
+                VkSwapchainKHR *Swapchain)
+{
+    PFN_vkCreateSwapchainKHR Real = (PFN_vkCreateSwapchainKHR)RealFunction("vkCreateSwapchainKHR");
+
+    if (!Info->imageExtent.width || !Info->imageExtent.height)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    return Real(Device, Info, Allocator, Swapchain);
+}
+
+static PFN_vkVoidFunction VKAPI_PTR
+DeviceFunction(VkDevice Device, const char *Name)
+{
+    PFN_vkGetDeviceProcAddr Real = (PFN_vkGetDeviceProcAddr)RealFunction("vkGetDeviceProcAddr");
+
+    if (!strcmp(Name, "vkGetDeviceProcAddr"))
+        return (PFN_vkVoidFunction)DeviceFunction;
+    if (!strcmp(Name, "vkCreateSwapchainKHR"))
+        return (PFN_vkVoidFunction)WindowSwapchain;
+    return Real(Device, Name);
+}
+
+static VkResult VKAPI_PTR
 NoInstance(const VkInstanceCreateInfo *Info, const VkAllocationCallbacks *Allocator, VkInstance *Instance)
 {
     return VK_ERROR_INITIALIZATION_FAILED;
@@ -85,5 +139,13 @@ vkGetInstanceProcAddr(VkInstance Instance, const char *Name)
         return (PFN_vkVoidFunction)HardwareProperties;
     if (!strcmp(Name, "vkGetPhysicalDeviceProperties2") || !strcmp(Name, "vkGetPhysicalDeviceProperties2KHR"))
         return (PFN_vkVoidFunction)HardwareProperties2;
+    if (!strcmp(Name, "vkGetDeviceProcAddr"))
+        return (PFN_vkVoidFunction)DeviceFunction;
+    if (!strcmp(Name, "vkCreateSwapchainKHR"))
+        return (PFN_vkVoidFunction)WindowSwapchain;
+    if (!strcmp(Name, "vkCreateWin32SurfaceKHR"))
+        return (PFN_vkVoidFunction)WindowSurface;
+    if (!strcmp(Name, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"))
+        return (PFN_vkVoidFunction)WindowCapabilities;
     return Real ? Real(Instance, Name) : NULL;
 }

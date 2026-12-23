@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_CommReadTimeout(void);
+extern void func_DelayLoadFailureHook(void);
 extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
 extern void func_OfferVirtualMemory(void);
@@ -316,6 +317,7 @@ extern void func_WerCrashPrompt(void);
 extern void func_WerCrashReport(void);
 extern void func_WerHangReport(void);
 extern void func_WerReport(void);
+extern void func_UnknownLocale(void);
 extern void func_WideCharToMultiByte(void);
 extern void func_WorkingSetPressure(void);
 extern void func_WinSaferRestrictions(void);
@@ -342,6 +344,7 @@ const struct test winetest_testlist[] =
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
+    { "DelayLoadFailureHook", func_DelayLoadFailureHook },
     { "IsDeveloperModeEnabled", func_IsDeveloperModeEnabled },
     { "OfferVirtualMemory", func_OfferVirtualMemory },
     { "PackageInfo", func_PackageInfo },
@@ -652,6 +655,7 @@ const struct test winetest_testlist[] =
     { "WerCrashReport",              func_WerCrashReport },
     { "WerHangReport",               func_WerHangReport },
     { "WerReport",                   func_WerReport },
+    { "UnknownLocale", func_UnknownLocale },
     { "WideCharToMultiByte",         func_WideCharToMultiByte },
     { "WorkingSetPressure",          func_WorkingSetPressure },
     { "WinSaferRestrictions",        func_WinSaferRestrictions },

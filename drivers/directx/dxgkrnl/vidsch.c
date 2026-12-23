@@ -77,6 +77,15 @@ VidSchpDeviceWorkFailStatus(
                ? STATUS_DEVICE_REMOVED
                : STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE;
 }
+
+static BOOLEAN
+VidSchpPacketMustFail(
+    _In_ PVIDSCH_DMA_PACKET Packet)
+{
+    /* Paging work belongs to the memory manager: a failed device keeps its memory */
+    return Packet->Device != NULL && (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) == 0 &&
+           VidSchpDeviceWorkMustFail(Packet->Device);
+}
 #endif
 
 static VOID
@@ -453,7 +462,7 @@ VidSchpAdmitPacket(
     Info.Priority = Packet->Priority;
     Info.PacketCookie = (ULONGLONG)(ULONG_PTR)Packet;
     Info.OwnerCookie = (ULONGLONG)(ULONG_PTR)
-        VidSchPolicyOwnerCookie(Packet->Context, Packet->Device);
+        VidSchPolicyOwnerCookie(Packet->Context, (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0 ? NULL : Packet->Device);
     if (Packet->SubmissionFenceId != 0)
     {
         Info.Flags |= DXGMMS2_SCHEDULER_ADMIT_PREFENCED;
@@ -779,8 +788,7 @@ VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
                 VidSchpUnpublishTerminalPacket(Packet, &FaultStatus);
             if (!Faulted &&
                 Records[Index].Reason == Dxgmms2RetireCompleted &&
-                Packet->Device != NULL &&
-                VidSchpDeviceWorkMustFail(Packet->Device))
+                VidSchpPacketMustFail(Packet))
             {
                 Faulted = TRUE;
                 FaultStatus =
@@ -2698,8 +2706,7 @@ VidSchpSubmitVirtualPacket(
     if (Packet != NULL && Packet->SchedulerClaimToken != 0 && Packet->VirtualAddressing && (Packet->ContextOrderOperation == NULL || InterlockedCompareExchange(&Packet->ContextOrderState, 0, 0) == VIDSCH_CONTEXT_ORDER_DISPATCHING || (InterlockedCompareExchange(&Packet->ContextOrderState, 0, 0) == VIDSCH_CONTEXT_ORDER_SUBMITTED && InterlockedCompareExchange(&Packet->ContextOrderResubmissionPending, 0, 0) != 0)))
     {
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
-        if (Packet->Device != NULL &&
-            VidSchpDeviceWorkMustFail(Packet->Device))
+        if (VidSchpPacketMustFail(Packet))
         {
             Status =
                 VidSchpDeviceWorkFailStatus(Packet->Device);
@@ -3045,8 +3052,7 @@ VidSchpKickEngine(
             return DispatchedAny;
         }
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
-        if (Packet->Device != NULL &&
-            VidSchpDeviceWorkMustFail(Packet->Device))
+        if (VidSchpPacketMustFail(Packet))
         {
             NTSTATUS FaultStatus =
                 VidSchpDeviceWorkFailStatus(Packet->Device);
@@ -3932,7 +3938,7 @@ VidSchSubmitCommandVirtual(
     Packet->UnboundFence = TRUE;
     Packet->SubmitFlags = (NullRendering ? VIDSCH_SUBMITFLAG_NULLRENDERING : 0u) |
                           (RedirectedPresent ? VIDSCH_SUBMITFLAG_REDIRECTEDPRESENT : 0u);
-    Status = DxgkDeviceWorkCreate(Context->Device, &Packet->DeviceWork);
+    Status = DxgkDeviceWorkCreate(Context->Device, FALSE, &Packet->DeviceWork);
     if (!NT_SUCCESS(Status))
     {
         VidSchpDereferencePacket(Packet);
@@ -4182,6 +4188,7 @@ VidSchSubmitCommandTrackedMeasured(
     LocalTrackArgs.NodeOrdinal = NodeOrdinal;
     LocalTrackArgs.EngineOrdinal = EngineOrdinal;
     LocalTrackArgs.DmaBuffer = DmaBuffer;
+    LocalTrackArgs.MemoryWork = (SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0;
     PacketDevice = TrackArgs->Device;
     if (PacketDevice != NULL &&
         PacketDevice->Adapter != Adapter)

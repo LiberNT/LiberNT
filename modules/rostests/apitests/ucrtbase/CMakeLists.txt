@@ -24,6 +24,7 @@ list(APPEND SOURCE
     fenv_rounding.c
     math_edge.c
     fpflags.c
+    trig_x87.c
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
@@ -416,6 +417,7 @@ search_lfind.c
 if(ARCH STREQUAL "i386")
     add_asm_files(ucrtbase_apitest_asm
         i386/fabs_bits.s
+        i386/trig_regs.s
         ../crt/i386/setjmp_helper.s
     )
 elseif(ARCH STREQUAL "amd64")

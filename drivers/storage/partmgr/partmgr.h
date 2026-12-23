@@ -39,6 +39,22 @@ typedef struct _DISK_GEOMETRY_EX_INTERNAL
 // as an array of bytes.
 #include <drivers/basicvol.h>
 
+typedef struct _PARTMGR_COUNTERS
+{
+    KSPIN_LOCK Lock;
+    NPAGED_LOOKASIDE_LIST Requests;
+    LONG ReferenceCount;
+    LONG OutstandingRequests;
+    ULONGLONG IdleStartTime;
+    LONGLONG IdleTime;
+    LONGLONG BytesRead;
+    LONGLONG BytesWritten;
+    LONGLONG ReadTime;
+    LONGLONG WriteTime;
+    ULONG ReadCount;
+    ULONG WriteCount;
+} PARTMGR_COUNTERS, *PPARTMGR_COUNTERS;
+
 typedef struct _FDO_EXTENSION
 {
     BOOLEAN IsFDO;
@@ -76,29 +92,8 @@ typedef struct _FDO_EXTENSION
     } DiskData;
     UNICODE_STRING DiskInterfaceName;
 
-    // IOCTL_DISK_PERFORMANCE counters; everything except the lookaside
-    // list is guarded by Lock. The device-wide RemoveLock also protects
-    // requests when these optional counters are disabled.
-    struct {
-        KSPIN_LOCK Lock;
-        NPAGED_LOOKASIDE_LIST ContextLookaside;
-        LONG ReferenceCount;
-        LONG OutstandingRequests;
-        ULONGLONG IdleStartTime;
-        LONGLONG IdleTime;
-        LONGLONG BytesRead;
-        LONGLONG BytesWritten;
-        LONGLONG ReadTime;
-        LONGLONG WriteTime;
-        ULONG ReadCount;
-        ULONG WriteCount;
-    } Perf;
+    PARTMGR_COUNTERS Counters;
 } FDO_EXTENSION, *PFDO_EXTENSION;
-
-typedef struct _PARTMGR_PERFORMANCE_CONTEXT
-{
-    ULONGLONG StartTime;
-} PARTMGR_PERFORMANCE_CONTEXT, *PPARTMGR_PERFORMANCE_CONTEXT;
 
 typedef struct _PARTITION_EXTENSION
 {
@@ -147,10 +142,12 @@ typedef struct _PARTITION_EXTENSION
     KTIMER HoldTimer;
     KDPC HoldDpc;
     WORK_QUEUE_ITEM HoldWorkItem;
+    PARTMGR_COUNTERS Counters;
 } PARTITION_EXTENSION, *PPARTITION_EXTENSION;
 
 #define PARTMGR_HOLD_TIMEOUT_SECONDS 20
 
+C_ASSERT(FIELD_OFFSET(FDO_EXTENSION, LowerDevice) == FIELD_OFFSET(PARTITION_EXTENSION, LowerDevice));
 C_ASSERT(FIELD_OFFSET(FDO_EXTENSION, RemoveLock) == FIELD_OFFSET(PARTITION_EXTENSION, RemoveLock));
 C_ASSERT(FIELD_OFFSET(FDO_EXTENSION, Removed) == FIELD_OFFSET(PARTITION_EXTENSION, Removed));
 
@@ -283,5 +280,31 @@ PartMgrReleaseLayoutLock(
 
     KeSetEvent(&FDOExtension->SyncEvent, IO_NO_INCREMENT, FALSE);
 }
+
+VOID
+CountersInitialize(
+    _Out_ PPARTMGR_COUNTERS Counters);
+
+VOID
+CountersDelete(
+    _Inout_ PPARTMGR_COUNTERS Counters);
+
+NTSTATUS
+CountersQuery(
+    _Inout_ PPARTMGR_COUNTERS Counters,
+    _In_ PIRP Irp,
+    _In_ ULONG DeviceNumber,
+    _In_reads_(8) PCWSTR ManagerName);
+
+NTSTATUS
+CountersDisable(
+    _Inout_ PPARTMGR_COUNTERS Counters,
+    _In_ PIRP Irp);
+
+NTSTATUS
+CountersForwardRequest(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PPARTMGR_COUNTERS Counters,
+    _In_ PIRP Irp);
 
 #endif // _PARTMGR_H_
