@@ -492,8 +492,7 @@ struct _CD_SERVER
     PIO_WORKITEM WorkItem;
     LIST_ENTRY ReadIoIrps;
     LIST_ENTRY Pending;
-    struct _CD_REQUEST *Title;
-    PFILE_OBJECT TitleConnection;
+    LIST_ENTRY Titles;
 };
 
 typedef struct _CD_INPUT CD_INPUT, *PCD_INPUT;
@@ -539,6 +538,7 @@ typedef struct _CD_REQUEST
     ULONG_PTR WinProcess;
     ULONG_PTR WinObject;
     PCD_WIN_STATE Win;
+    PFILE_OBJECT Connection;
 } CD_REQUEST, *PCD_REQUEST;
 
 struct _CD_INPUT
@@ -1714,9 +1714,10 @@ CdQueueNotify(
 static
 PCD_REQUEST
 CdAllocateTitle(
-    _In_ PCONDRV_CONNECT_MESSAGE Message)
+    _In_opt_ PCONDRV_CONNECT_MESSAGE Message,
+    _In_ PFILE_OBJECT Connection)
 {
-    ULONG Size = min(Message->TitleLength, sizeof(Message->Title)) & ~(ULONG)(sizeof(WCHAR) - 1);
+    ULONG Size = Message ? min(Message->TitleLength, sizeof(Message->Title)) & ~(ULONG)(sizeof(WCHAR) - 1) : 0;
     PCD_REQUEST Request;
 
     Request = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Request) + Size, CD_TAG);
@@ -1724,10 +1725,29 @@ CdAllocateTitle(
         return NULL;
     RtlZeroMemory(Request, sizeof(*Request));
     Request->Code = IOCTL_CONDRV_INIT_TITLE;
-    Request->InData = Request + 1;
-    Request->InSize = Size;
-    RtlCopyMemory(Request->InData, Message->Title, Size);
+    Request->Connection = Connection;
+    if (Message)
+    {
+        Request->InData = Request + 1;
+        Request->InSize = Size;
+        RtlCopyMemory(Request->InData, Message->Title, Size);
+    }
     return Request;
+}
+
+static
+VOID
+CdDropTitles(
+    _In_ PCD_SERVER Server)
+{
+    PCD_REQUEST Request;
+
+    while (!IsListEmpty(&Server->Titles))
+    {
+        Request = CONTAINING_RECORD(RemoveHeadList(&Server->Titles), CD_REQUEST, Entry);
+        ASSERT(Request->Code == IOCTL_CONDRV_INIT_TITLE);
+        CdFreeRequest(Request);
+    }
 }
 
 static
@@ -1735,30 +1755,22 @@ VOID
 CdQueueTitle(
     _In_ PCD_SERVER Server)
 {
-    PCD_REQUEST Request = Server->Title;
+    PCD_REQUEST Request;
 
     ASSERT(Server->Legacy);
     ASSERT(!Server->Windows);
-    Server->Title = NULL;
-    Server->TitleConnection = NULL;
-    if (!Request)
+    if (IsListEmpty(&Server->Titles))
         return;
+    Request = CONTAINING_RECORD(Server->Titles.Flink, CD_REQUEST, Entry);
     ASSERT(Request->Code == IOCTL_CONDRV_INIT_TITLE);
-    InsertTailList(&Server->Queue, &Request->Entry);
-    CdUpdateServerEvent(Server);
-}
-
-static
-VOID
-CdDropTitle(
-    _In_ PCD_SERVER Server)
-{
-    PCD_REQUEST Request = Server->Title;
-
-    Server->Title = NULL;
-    Server->TitleConnection = NULL;
-    if (Request)
-        CdFreeRequest(Request);
+    if (Request->InData)
+    {
+        RemoveEntryList(&Request->Entry);
+        Request->Connection = NULL;
+        InsertTailList(&Server->Queue, &Request->Entry);
+        CdUpdateServerEvent(Server);
+    }
+    CdDropTitles(Server);
 }
 
 static
@@ -1768,22 +1780,34 @@ CdFinishFailedConnect(
     _In_ PFILE_OBJECT Connection,
     _In_ NTSTATUS Status)
 {
+    PCD_SERVER Server;
+    PLIST_ENTRY Entry;
+    PCD_REQUEST Request;
     KIRQL OldIrql;
 
     ASSERT(!NT_SUCCESS(Status));
     ASSERT(Console->RefCount > 0);
     OldIrql = ExAcquireSpinLockExclusive(&CdLock);
-    if (Console->Server && Console->Server->Legacy)
+    Server = Console->Server;
+    if (Server && Server->Legacy)
     {
-        ASSERT(!Console->Server->Windows);
-        ASSERT(!Console->Server->Title);
+        ASSERT(!Server->Windows);
+        ASSERT(IsListEmpty(&Server->Titles));
         Status = STATUS_SUCCESS;
     }
-    else if (Console->Server && Console->Server->TitleConnection == Connection)
+    else if (Server)
     {
-        ASSERT(Console->Connected);
-        CdDropTitle(Console->Server);
-        Console->Connected = FALSE;
+        for (Entry = Server->Titles.Flink; Entry != &Server->Titles; Entry = Entry->Flink)
+        {
+            Request = CONTAINING_RECORD(Entry, CD_REQUEST, Entry);
+            if (Request->Connection != Connection)
+                continue;
+            ASSERT(Console->Connected);
+            RemoveEntryList(&Request->Entry);
+            CdFreeRequest(Request);
+            Console->Connected = !IsListEmpty(&Server->Titles);
+            break;
+        }
     }
     ExReleaseSpinLockExclusive(&CdLock, OldIrql);
     return Status;
@@ -1896,7 +1920,7 @@ CdDisconnectServer(
     PCD_CONSOLE Console = Server->Console;
     ULONG Pending = 0;
 
-    CdDropTitle(Server);
+    CdDropTitles(Server);
     while (!IsListEmpty(&Server->Queue))
     {
         PCD_REQUEST Request = CONTAINING_RECORD(RemoveHeadList(&Server->Queue), CD_REQUEST, Entry);
@@ -3697,7 +3721,7 @@ CdWinStartServer(
         if (!Server->Windows)
             InterlockedAnd((PLONG)&Stack->FileObject->Flags, ~(LONG)FO_SKIP_SET_EVENT);
         Server->Windows = TRUE;
-        CdDropTitle(Server);
+        CdDropTitles(Server);
         Server->Process = PsGetCurrentProcess();
         if (Event)
         {
@@ -3799,7 +3823,7 @@ CdStartLegacyServer(
         CdUpdateServerEvent(Server);
     }
     ASSERT(Server->Windows != Server->Legacy);
-    ASSERT(!Server->Title);
+    ASSERT(IsListEmpty(&Server->Titles));
     ExReleaseSpinLockExclusive(&CdLock, OldIrql);
 }
 
@@ -4288,6 +4312,7 @@ CdDispatchCreate(
         InitializeListHead(&Server->ReadQueue);
         InitializeListHead(&Server->ReadIoIrps);
         InitializeListHead(&Server->Pending);
+        InitializeListHead(&Server->Titles);
         Server->FileObject = FileObject;
         Server->Process = Process;
     }
@@ -4297,8 +4322,8 @@ CdDispatchCreate(
     if (Access & GENERIC_WRITE)
         Access |= FILE_WRITE_DATA;
 
-    if (Related && Related->Type == CdFileConsole && Kind == &CdNameRelConnection && File->ConnectMessage)
-        Title = CdAllocateTitle(File->ConnectMessage);
+    if (Related && Related->Type == CdFileConsole && Kind == &CdNameRelConnection)
+        Title = CdAllocateTitle(File->ConnectMessage, FileObject);
 
     CdInitDeferred(&Deferred);
     OldIrql = ExAcquireSpinLockExclusive(&CdLock);
@@ -4337,22 +4362,21 @@ CdDispatchCreate(
         else if (Related->Type == CdFileConsole && Kind == &CdNameRelConnection)
         {
             PCD_SERVER ConsoleServer = Related->Console->Server;
-            BOOLEAN OwnsTitle = !Related->Console->Connected && ConsoleServer && !ConsoleServer->Windows;
+            BOOLEAN KeepsTitle = ConsoleServer && !ConsoleServer->Windows &&
+                                 (!ConsoleServer->Legacy || !Related->Console->Connected);
 
             File->Type = CdFileConnection;
-            if (OwnsTitle && File->ConnectMessage && !Title)
+            if (KeepsTitle && !Title)
                 Status = STATUS_NO_MEMORY;
             else
                 Status = CdAttachProcess(Process, Related->Console, FileObject);
-            if (NT_SUCCESS(Status) && !Related->Console->Connected)
+            if (NT_SUCCESS(Status))
             {
                 Related->Console->Connected = TRUE;
-                if (OwnsTitle)
+                if (KeepsTitle)
                 {
-                    ASSERT(!ConsoleServer->Title);
-                    ASSERT(Title || !File->ConnectMessage);
-                    ConsoleServer->Title = Title;
-                    ConsoleServer->TitleConnection = FileObject;
+                    ASSERT(!ConsoleServer->Legacy || IsListEmpty(&ConsoleServer->Titles));
+                    InsertTailList(&ConsoleServer->Titles, &Title->Entry);
                     Title = NULL;
                     if (ConsoleServer->Legacy)
                         CdQueueTitle(ConsoleServer);
