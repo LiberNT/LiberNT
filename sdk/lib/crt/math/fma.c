@@ -22,6 +22,9 @@ static inline int a_clz_64(uint64_t x)
 
 #define ASUINT64(x) ((union {double f; uint64_t i;}){x}).i
 #define ZEROINFNAN (0x7ff-0x3ff-52-1)
+#ifndef FMA_SECOND_QUIET_NAN_PRECEDENCE
+#define FMA_SECOND_QUIET_NAN_PRECEDENCE 0
+#endif
 
 static inline int fma_quiet_nan(double x)
 {
@@ -85,20 +88,22 @@ double __cdecl fma(double x, double y, double z)
 	nz = normalize(z);
 
 	if (nx.e >= ZEROINFNAN || ny.e >= ZEROINFNAN) {
-		if (fma_quiet_nan(z) && !fma_signaling_nan(x) && !fma_signaling_nan(y)) {
-			if (fma_quiet_nan(x))
-				return x;
-			if (fma_quiet_nan(y))
-				return y;
-			if ((isinf(x) && y == 0.0) || (x == 0.0 && isinf(y)))
-				return z;
-		}
+		if (fma_quiet_nan(x) && fma_quiet_nan(y) && !fma_signaling_nan(z))
+			return FMA_SECOND_QUIET_NAN_PRECEDENCE ? y : x;
+		if (fma_quiet_nan(z) && !fma_signaling_nan(x) && !fma_signaling_nan(y) &&
+			((isinf(x) && y == 0.0) || (x == 0.0 && isinf(y))))
+			return z;
 		double xy = x * y;
-		/* Windows propagates z's NaN over the invalid product's NaN on every
-		 * architecture; select it explicitly rather than depending on the
-		 * compiled operand order of x*y+z. */
-		if (isnan(z) && isnan(xy))
-			return z + 0.0;
+		if (isnan(xy)) {
+			/* A NaN multiplicand already chose xy; do not let z replace it. */
+			if ((isnan(x) || isnan(y)) && !fma_signaling_nan(z))
+				return xy;
+			/* Windows propagates z's NaN over the invalid product's NaN on every
+			 * architecture; select it explicitly rather than depending on the
+			 * compiled operand order of x*y+z. */
+			if (isnan(z))
+				return z + 0.0;
+		}
 		return xy + z;
 	}
 	if (nz.e >= ZEROINFNAN) {
