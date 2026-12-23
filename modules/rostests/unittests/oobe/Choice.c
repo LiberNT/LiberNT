@@ -30,6 +30,53 @@ Expect(HWND hwndList, BOOL Other, BOOL Replaced, BOOL Replacing)
 }
 
 static VOID
+TestJapaneseLabels(HWND Owner)
+{
+    HMODULE Module = GetModuleHandleW(NULL);
+    HRSRC Resource = FindResourceExW(Module, RT_DIALOG, MAKEINTRESOURCEW(IDD_LANGUAGEPAGE),
+                                     MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT));
+    HGLOBAL Template = Resource ? LoadResource(Module, Resource) : NULL;
+    HWND Page, Label;
+    HDC Dc;
+    HFONT Font, Previous;
+    RECT Bounds, Text = { 0 };
+    WCHAR Caption[256];
+
+    if (!Template)
+    {
+        skip("Japanese language page not included\n");
+        return;
+    }
+    Page = CreateDialogIndirectParamW(Module, LockResource(Template), Owner, NULL, 0);
+    ok(Page != NULL, "Creating Japanese language page failed with %lu\n", GetLastError());
+    if (!Page)
+        return;
+    Dc = GetDC(Page);
+    Font = CreateFontW(-MulDiv(8, GetDeviceCaps(Dc, LOGPIXELSY), 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                       DEFAULT_PITCH, L"Yu Gothic UI");
+    ok(Font != NULL, "Creating setup font failed with %lu\n", GetLastError());
+    Previous = SelectObject(Dc, Font);
+    Label = GetDlgItem(Page, IDC_SECONDLAYOUTLABEL);
+    GetClientRect(Label, &Bounds);
+    GetWindowTextW(Label, Caption, ARRAYSIZE(Caption));
+    DrawTextW(Dc, Caption, -1, &Text, DT_SINGLELINE | DT_CALCRECT);
+    ok(Text.right > 0 && Text.right <= Bounds.right, "Second keyboard label needs %ld pixels, has %ld\n",
+       Text.right, Bounds.right);
+    Label = GetDlgItem(Page, IDC_IMEHINT);
+    GetClientRect(Label, &Bounds);
+    Text = Bounds;
+    GetWindowTextW(Label, Caption, ARRAYSIZE(Caption));
+    DrawTextW(Dc, Caption, -1, &Text, DT_WORDBREAK | DT_CALCRECT);
+    ok(Text.bottom > 0 && Text.bottom <= Bounds.bottom, "IME hint needs %ld pixels, has %ld\n",
+       Text.bottom, Bounds.bottom);
+    SelectObject(Dc, Previous);
+    DeleteObject(Font);
+    ReleaseDC(Page, Dc);
+    DestroyWindow(Page);
+}
+
+static VOID
 TestLanguageChoice(HWND Owner)
 {
     static OOBE_APP Apps[2];
@@ -126,5 +173,6 @@ START_TEST(Choice)
 
     DestroyWindow(hwndDlg);
     TestLanguageChoice(hwndOwner);
+    TestJapaneseLabels(hwndOwner);
     DestroyWindow(hwndOwner);
 }
