@@ -711,6 +711,19 @@ RunWhere(INT argc, WCHAR **argv)
     if (RecursiveRoot && !CheckRecursiveRoot())
         return WhereFailed;
 
+    for (Index = 0; Index < Patterns.Count; Index++)
+    {
+        PCWSTR Pattern = Patterns.Items[Index];
+        WCHAR Drive = towupper(Pattern[0]);
+
+        if (Drive >= L'A' && Drive <= L'Z' &&
+            wcsrchr(Pattern, L':') == Pattern + 1 && Pattern[2] == L'\\')
+        {
+            ConResPuts(StdErr, RecursiveRoot ? IDS_PATHPAT_WITH_R : IDS_BAD_PATHPAT);
+            return WhereFailed;
+        }
+    }
+
     DisableRedirection = (PFN_DISABLE_REDIRECTION)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
                                                                  "Wow64DisableWow64FsRedirection");
     if (DisableRedirection)

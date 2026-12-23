@@ -28,6 +28,7 @@ list(APPEND SOURCE
     wevtutil.c
     wmic.c
     where.c
+    where_absolute.c
     xcopy.c)
 
 add_executable(cmdutils_apitest ${SOURCE})
