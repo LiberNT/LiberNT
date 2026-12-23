@@ -55,9 +55,13 @@ NTSTATUS DxgkMonitoredFenceCoreCanWait(_In_ const DXGK_MONITORED_FENCE *Fence);
 NTSTATUS DxgkMonitoredFenceCoreCanSignal(_In_ const DXGK_MONITORED_FENCE *Fence);
 
 /*
- * WDDM 2.2 regular monitored-fence interrupt handoff.  The KMD reports an
- * engine identity, and the ISR coalesces repeated reports into one node bit
- * for the DPC to consume.  This runtime implements one engine per node.
+ * Regular monitored-fence interrupt handoff.  The KMD reports an engine
+ * identity, and the ISR coalesces repeated reports into one node bit for the
+ * DPC to consume.  This runtime implements one engine per node.
+ *
+ * Monitored fences exist since WDDM 2.0.  A WDDM 2.0 or 2.1 miniport may only
+ * report DMA completions, which must evaluate the fences as well: nothing else
+ * wakes a CPU wait on a value that the engine wrote.
  */
 BOOLEAN
 DxgkMonitoredInterruptCoreSupported(
