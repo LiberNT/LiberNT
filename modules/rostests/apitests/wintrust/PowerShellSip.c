@@ -330,6 +330,61 @@ TestSubjects(VOID)
     CheckNoDigest(__LINE__, &Subject, ERROR_INVALID_PARAMETER);
 }
 
+static VOID
+TestSecondSignature(VOID)
+{
+    static const CHAR Expected[] = "abcd" HASH_BLOCK HASH_BLOCK;
+    WCHAR Path[MAX_PATH];
+    BYTE Message[MESSAGE_LENGTH];
+    SIP_SUBJECTINFO Subject;
+    DWORD Index;
+    BOOL Success;
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\twice.ps1", TempDir);
+    WriteBytes(Path, "abcd", 4);
+    InitSubject(&Subject, Path, INVALID_HANDLE_VALUE, szOID_NIST_sha256);
+    FillMessage(Message);
+    for (Index = 0; Index < 2; Index++)
+    {
+        DWORD Stored = 0xdeadbeef;
+
+        Success = Sip.pfPut(&Subject, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, &Stored, sizeof(Message), Message);
+        ok(Success && !Stored, "Storing message %lu gave %d, error %lx, index %lu\n", Index, Success, GetLastError(), Stored);
+    }
+    CheckBytes(__LINE__, Path, Expected, sizeof(Expected) - 1);
+    CheckNoDigest(__LINE__, &Subject, TRUST_E_BAD_DIGEST);
+    Success = Sip.pfRemove(&Subject, 0);
+    ok(Success, "Removing the messages failed with %lx\n", GetLastError());
+    CheckBytes(__LINE__, Path, "abcd", 4);
+    DeleteFileW(Path);
+}
+
+static VOID
+TestDefaultProvider(VOID)
+{
+    static const struct { PCSTR Oid; ALG_ID Algorithm; } Algorithms[] =
+    {
+        { szOID_RSA_MD5, CALG_MD5 }, { szOID_OIWSEC_sha1, CALG_SHA1 }, { szOID_NIST_sha256, CALG_SHA_256 },
+        { szOID_NIST_sha384, CALG_SHA_384 }, { szOID_NIST_sha512, CALG_SHA_512 },
+    };
+    WCHAR Path[MAX_PATH];
+    SIP_SUBJECTINFO Subject;
+    DWORD Index;
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\default.ps1", TempDir);
+    WriteBytes(Path, "abcd", 4);
+    for (Index = 0; Index < ARRAYSIZE(Algorithms); Index++)
+    {
+        winetest_push_context("%s", Algorithms[Index].Oid);
+        InitSubject(&Subject, Path, INVALID_HANDLE_VALUE, Algorithms[Index].Oid);
+        CheckDigest(__LINE__, &Subject, Algorithms[Index].Algorithm, L"abcd", 4);
+        Subject.hProv = 0;
+        CheckDigest(__LINE__, &Subject, Algorithms[Index].Algorithm, L"abcd", 4);
+        winetest_pop_context();
+    }
+    DeleteFileW(Path);
+}
+
 #define TEXT_ANSI CP_ACP
 #define TEXT_UTF8 CP_UTF8
 #define TEXT_UTF16 1200
@@ -604,6 +659,10 @@ START_TEST(PowerShellSip)
         ROUNDTRIP(L"a.psm1", "a\r\nb\r\n", L"a\r\nb\r\n", HASH_BLOCK, FALSE);
         ROUNDTRIP(L"a.psd1", "a\nb\n", L"a\nb\n", HASH_BLOCK, FALSE);
         ROUNDTRIP(L"short.ps1", "ab", L"ab", HASH_BLOCK, FALSE);
+        ROUNDTRIP(L"empty.ps1", "", L"", HASH_BLOCK, FALSE);
+        ROUNDTRIP(L"one.ps1", "a", L"a", HASH_BLOCK, FALSE);
+        ROUNDTRIP(L"mark.ps1", "\xEF\xBB\xBF", L"\xFEFF", HASH_BLOCK, FALSE);
+        ROUNDTRIP(L"utf16mark.ps1", "\xFF\xFE", L"\xFEFF", HASH_BLOCK, TRUE);
         ROUNDTRIP(L"utf8bom.ps1", "\xEF\xBB\xBF" "a \xC3\xA9\r\n", L"\xFEFF" L"a \x00E9\r\n", HASH_BLOCK, FALSE);
         ROUNDTRIP(L"utf8.ps1", "a \xC3\xA9 b\r\n", L"a \x00E9 b\r\n", HASH_BLOCK, FALSE);
         if (GetACP() == 1252)
@@ -626,6 +685,8 @@ START_TEST(PowerShellSip)
                 "abcd\r\n# sig # begin signature block\r\n# AQIDBAUG\r\n# sig # end signature block\r\n", 0, 0, 0,
                 "abcd\r\n# sig # begin signature block\r\n# AQIDBAUG\r\n# sig # end signature block\r\n");
 
+        TestSecondSignature();
+        TestDefaultProvider();
         TestSubjects();
         TestEncodings();
         TestTrust();
