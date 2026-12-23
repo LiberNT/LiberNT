@@ -400,6 +400,50 @@ static void test_arguments(void)
     delete_file(L"\x05D0.ps1");
 }
 
+static void test_short_switches(void)
+{
+    static const WCHAR command[] =
+        L"cABhAHIAYQBtACgAJABhACwAJABiACkAIAAiADwAJABhAD4APAAkAGIAPgAiADsAIABlAHgAaQB0ACAAMQAxAA==";
+    static const WCHAR values[] =
+        L"PABPAGIAagBzACAAVgBlAHIAcwBpAG8AbgA9ACIAMQAuADEALgAwAC4AMQAiACAAeABtAGwAbgBzAD0AIgBoAHQAdABwADoALwAv"
+        L"AHMAYwBoAGUAbQBhAHMALgBtAGkAYwByAG8AcwBvAGYAdAAuAGMAbwBtAC8AcABvAHcAZQByAHMAaABlAGwAbAAvADIAMAAwADQA"
+        L"LwAwADQAIgA+ADwATwBiAGoAIABSAGUAZgBJAGQAPQAiADAAIgA+ADwAVABOACAAUgBlAGYASQBkAD0AIgAwACIAPgA8AFQAPgBT"
+        L"AHkAcwB0AGUAbQAuAEMAbwBsAGwAZQBjAHQAaQBvAG4AcwAuAEEAcgByAGEAeQBMAGkAcwB0ADwALwBUAD4APABUAD4AUwB5AHMA"
+        L"dABlAG0ALgBPAGIAagBlAGMAdAA8AC8AVAA+ADwALwBUAE4APgA8AEwAUwBUAD4APABJADMAMgA+ADUAPAAvAEkAMwAyAD4APABT"
+        L"AD4AYgAgAGMAPAAvAFMAPgA8AC8ATABTAFQAPgA8AC8ATwBiAGoAPgA8AC8ATwBiAGoAcwA+AA==";
+    WCHAR arguments[2048];
+
+    check_streams(L"-NoProfile -NonInteractive -ep Bypass -Command \"Get-ExecutionPolicy\"", NULL, 0, "Bypass\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -if Text -of Text -Command \"exit 13\"", NULL, 13, "", STDERR_ANY);
+    check_streams(L"\x2013NoProfile \x2014NonInteractive \x2015" L"Command \"exit 14\"", NULL, 14, "", STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -wd C:\\ -Command \"(Get-Location).Path -eq 'C:\\'\"", NULL, 0, "False\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -WorkingDirectory C:\\ -Command \"(Get-Location).Path -eq 'C:\\'\"", NULL, 0, "False\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -ea x -Command \"exit 15\"", NULL, 0xfffd0000, NULL, STDERR_ANY);
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ec %s -ea %s", command, values);
+    check_streams(arguments, NULL, 11, "<5><b c>\r\n", STDERR_ANY);
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -encodedArguments %s -ec %s", values, command);
+    check_streams(arguments, NULL, 11, "<5><b c>\r\n", STDERR_ANY);
+}
+
+static void test_file_names(void)
+{
+    WCHAR arguments[512], path[MAX_PATH];
+
+    check_streams(L"-NoProfile -NonInteractive -File -", "exit 6\r\n", 6, NULL, STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -ExecutionPolicy Restricted -File - a b", "exit 7\r\n", 7, NULL, STDERR_ANY);
+
+    write_file(L"blank.ps1", "exit 5\r\n");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\\blank.ps1 \"", s_dir);
+    check_streams(arguments, NULL, 5, "", STDERR_ANY);
+    delete_file(L"blank.ps1");
+
+    StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\folder.ps1", s_dir);
+    ok(CreateDirectoryW(path, NULL), "CreateDirectoryW failed with %lu\n", GetLastError());
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\"", path);
+    check_streams(arguments, NULL, 0xfffd0000, NULL, STDERR_TEXT);
+    ok(RemoveDirectoryW(path), "RemoveDirectoryW failed with %lu\n", GetLastError());
+}
+
 static void test_script_files(void)
 {
     WCHAR arguments[512];
@@ -875,7 +919,7 @@ START_TEST(launcher)
         static void (*const tests[])(void) =
         {
             test_command_line, test_streams, test_native_commands, test_arguments,
-            test_script_files, test_execution_policy, test_machine_policy, test_settings_file, test_other_view, test_terminated
+            test_script_files, test_short_switches, test_file_names, test_execution_policy, test_machine_policy, test_settings_file, test_other_view, test_terminated
         };
 
         for (index = 0; index < ARRAYSIZE(tests) && !s_reader_stuck; index++)

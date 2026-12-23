@@ -518,6 +518,7 @@ wmain(void)
     PWSTR Translated;
     SIZE_T Length;
     PS_TRANSLATE_STATUS Status;
+    DWORD Attributes;
     DWORD ExitCode;
 
     ConInitStdStreams();
@@ -536,7 +537,8 @@ wmain(void)
         return Status == PsTranslateBadPolicy ? 1 : (int)PS_COMMAND_LINE_ERROR;
     }
 
-    if (File[0] && GetFileAttributesW(File) == INVALID_FILE_ATTRIBUTES)
+    Attributes = File[0] ? GetFileAttributesW(File) : 0;
+    if (Attributes == INVALID_FILE_ATTRIBUTES || (Attributes & FILE_ATTRIBUTE_DIRECTORY))
     {
         ConResPrintf(StdErr, IDS_FILE_NOT_FOUND, File);
         HeapFree(GetProcessHeap(), 0, Translated);

@@ -58,10 +58,15 @@ get PowerShell 7 with their command line translated:
   64-bit PowerShell 7 only when no 32-bit one is installed. With no PowerShell
   7 at all, it prints that PowerShell 7 is needed and exits with 1.
 - The Windows PowerShell 5.1 parameters and their abbreviations are mapped to
-  the PowerShell 7 ones. `-Version` is ignored. `-PSConsoleFile` is refused,
-  as are a `-File` without a `.ps1` file, a `-EncodedCommand` that is not
-  Base64 and an unknown `-ExecutionPolicy`, with the exit code Windows
-  PowerShell uses.
+  the PowerShell 7 ones. `-Version` and `-WorkingDirectory` are ignored. `-PSConsoleFile` is refused,
+  as are a `-File` without a `.ps1` file, an `-EncodedCommand` or
+  `-EncodedArguments` that is not Base64 and an unknown `-ExecutionPolicy`,
+  with the exit code Windows PowerShell uses. PowerShell 7 itself refuses other
+  bad values, such as an unknown `-WindowStyle`, and exits with 64 instead of
+  -196608.
+- `-File -` reads the commands from the standard input, like Windows PowerShell.
+- PowerShell 7 ends with `powershell.exe`, except when the console is closed:
+  it then runs its exit handlers first. The programs it started keep running.
 - The machine execution policy is the one Windows PowerShell keeps under
   `HKLM\SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell`,
   which PowerShell 7 does not read. The launcher copies the
