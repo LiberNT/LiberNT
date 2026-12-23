@@ -42,6 +42,7 @@ Example:\n\
     IDS_EMPTY_DEFAULT "ERROR: Value for default option cannot be empty.\n"
     IDS_WANT_VALUE "ERROR: Invalid syntax. Value expected for '%ls'.\n"
     IDS_TYPE_HELP "Type ""WHERE /?"" for usage.\n"
+    IDS_PATTERN_NOT_FOUND "INFO: Could not find ""%ls"".\n"
     IDS_ENVPAT_WITH_R "ERROR: ""$env:pattern"" cannot be used with /R.\n"
     IDS_PATHPAT_WITH_R "ERROR: ""path:pattern"" format cannot be used with /R.\n"
     IDS_BAD_PATHPAT "ERROR: Invalid pattern is specified in ""path:pattern"".\n"

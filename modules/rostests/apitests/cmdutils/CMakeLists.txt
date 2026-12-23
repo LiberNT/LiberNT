@@ -29,6 +29,7 @@ list(APPEND SOURCE
     wmic.c
     where.c
     where_absolute.c
+    where_relative.c
     xcopy.c)
 
 add_executable(cmdutils_apitest ${SOURCE})

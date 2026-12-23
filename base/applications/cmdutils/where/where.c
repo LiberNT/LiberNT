@@ -50,6 +50,7 @@ static PCWSTR RecursiveRoot;
 static WHERE_LIST Patterns;
 static WHERE_LIST Extensions;
 static WHERE_LIST Results;
+static WHERE_LIST Missing;
 
 static BOOL
 ListAdd(PWHERE_LIST List, PCWSTR Text, SIZE_T Length)
@@ -461,7 +462,7 @@ SearchDirectoryList(PCWSTR List, PCWSTR Pattern, BOOL CurrentFirst)
 }
 
 static BOOL
-SearchVariable(PCWSTR Name, PCWSTR Pattern, BOOL CurrentFirst)
+SearchVariable(PCWSTR Name, PCWSTR Pattern, BOOL CurrentFirst, BOOL *Reported)
 {
     DWORD Length = GetEnvironmentVariableW(Name, NULL, 0);
     PWSTR Value;
@@ -471,6 +472,7 @@ SearchVariable(PCWSTR Name, PCWSTR Pattern, BOOL CurrentFirst)
     {
         if (!Quiet)
             ConResPrintf(StdErr, IDS_BAD_ENVVAR, Name);
+        *Reported = TRUE;
         return CurrentFirst ? SearchDirectoryList(L"", Pattern, TRUE) : TRUE;
     }
     Value = malloc(Length * sizeof(WCHAR));
@@ -595,7 +597,7 @@ ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
                 ConResPrintf(StdErr, IDS_BAD_ARG, Argument);
                 return FALSE;
             }
-            if (!ListAdd(&Patterns, Argument, wcslen(Argument)))
+            if (!ListContains(&Patterns, Argument) && !ListAdd(&Patterns, Argument, wcslen(Argument)))
             {
                 ConResPuts(StdErr, IDS_OUTOFMEMORY);
                 return FALSE;
@@ -635,29 +637,40 @@ ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
 }
 
 static BOOL
-SearchPattern(PWSTR Pattern, BOOL *Failed)
+SearchPattern(PWSTR Pattern, BOOL *Failed, BOOL *Reported)
 {
     PWSTR Separator = wcsrchr(Pattern, L':');
 
     if (Separator && Separator != Pattern + 1)
     {
-        *Separator++ = UNICODE_NULL;
+        BOOL Success;
+
         if (RecursiveRoot)
         {
             ReportError(Pattern[0] == L'$' ? IDS_ENVPAT_WITH_R : IDS_PATHPAT_WITH_R);
             *Failed = TRUE;
             return TRUE;
         }
-        if (!*Separator || wcschr(Separator, L'\\'))
+        if (!Separator[1])
         {
             ReportError(IDS_BAD_PATHPAT);
             *Failed = TRUE;
             return TRUE;
         }
+        if (wcspbrk(Separator + 1, L"\\/"))
+            return TRUE;
+
+        *Separator = UNICODE_NULL;
         if (Pattern[0] == L'$')
-            return SearchVariable(Pattern + 1, Separator, FALSE);
-        return SearchDirectoryList(Pattern, Separator, FALSE);
+            Success = SearchVariable(Pattern + 1, Separator + 1, FALSE, Reported);
+        else
+            Success = SearchDirectoryList(Pattern, Separator + 1, FALSE);
+        *Separator = L':';
+        return Success;
     }
+
+    if (wcspbrk(Pattern, L"\\/"))
+        return TRUE;
 
     if (RecursiveRoot)
     {
@@ -670,7 +683,7 @@ SearchPattern(PWSTR Pattern, BOOL *Failed)
         free(Root);
         return Success;
     }
-    return SearchVariable(L"PATH", Pattern, TRUE);
+    return SearchVariable(L"PATH", Pattern, TRUE, Reported);
 }
 
 static BOOL
@@ -697,7 +710,7 @@ RunWhere(INT argc, WCHAR **argv)
 {
     typedef BOOL (WINAPI *PFN_DISABLE_REDIRECTION)(PVOID *);
     PFN_DISABLE_REDIRECTION DisableRedirection;
-    BOOL Help = FALSE, Failed = FALSE;
+    BOOL Help = FALSE, Failed = FALSE, Found = FALSE;
     PVOID Redirection;
     ULONG Index;
 
@@ -736,17 +749,27 @@ RunWhere(INT argc, WCHAR **argv)
     }
     for (Index = 0; Index < Patterns.Count; Index++)
     {
-        if (!SearchPattern(Patterns.Items[Index], &Failed))
+        PWSTR Pattern = Patterns.Items[Index];
+        BOOL Reported = FALSE;
+
+        if (!SearchPattern(Pattern, &Failed, &Reported) ||
+            (!Results.Count && !Reported && !Failed && !Quiet && !ListAdd(&Missing, Pattern, wcslen(Pattern))))
         {
             ReportError(IDS_OUTOFMEMORY);
             return WhereFailed;
         }
+        Found |= Results.Count != 0;
+        ListFree(&Results);
     }
 
     if (Failed)
         return WhereFailed;
-    if (Results.Count)
+    if (Found)
+    {
+        for (Index = 0; Index < Missing.Count; Index++)
+            ConResPrintf(StdErr, IDS_PATTERN_NOT_FOUND, Missing.Items[Index]);
         return WhereFound;
+    }
     ReportError(IDS_NOT_FOUND);
     return WhereNotFound;
 }
@@ -759,6 +782,7 @@ wmain(INT argc, WCHAR **argv)
     ConInitStdStreams();
     Exit = RunWhere(argc, argv);
     ListFree(&Results);
+    ListFree(&Missing);
     ListFree(&Patterns);
     ListFree(&Extensions);
     return Exit;

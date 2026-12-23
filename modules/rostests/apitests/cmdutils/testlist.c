@@ -28,6 +28,7 @@ extern void func_wevtutil(void);
 extern void func_wmic(void);
 extern void func_where(void);
 extern void func_where_absolute(void);
+extern void func_where_relative(void);
 extern void func_xcopy(void);
 extern void func_where_match_order(void);
 
@@ -60,6 +61,7 @@ const struct test winetest_testlist[] =
     { "wmic", func_wmic },
     { "where", func_where },
     { "where_absolute", func_where_absolute },
+    { "where_relative", func_where_relative },
     { "xcopy", func_xcopy },
     { "where_match_order", func_where_match_order },
     { 0, 0 }

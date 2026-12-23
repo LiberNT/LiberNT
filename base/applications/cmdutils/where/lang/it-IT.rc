@@ -51,6 +51,7 @@ Esempi:\n\
     IDS_EMPTY_DEFAULT "ERRORE: Il valore dell'opzione predefinita non può essere vuoto.\n"
     IDS_WANT_VALUE "ERRORE: Sintassi non valida. Valore previsto per '%ls'.\n"
     IDS_TYPE_HELP "Digitare ""WHERE /?"" per la guida di utilizzo.\n"
+    IDS_PATTERN_NOT_FOUND "INFO: Impossibile trovare ""%ls"".\n"
     IDS_ENVPAT_WITH_R "ERRORE: ""$env:pattern"" non utilizzabile con /R.\n"
     IDS_PATHPAT_WITH_R "ERRORE: formato ""path:pattern"" non utilizzabile con /R.\n"
     IDS_BAD_PATHPAT "ERRORE: criteri errati specificati in ""path:pattern"".\n"
