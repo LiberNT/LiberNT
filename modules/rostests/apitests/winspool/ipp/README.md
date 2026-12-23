@@ -18,3 +18,19 @@ Check each queue-N.bin with `qpdf --check` and render the page with
 `pdftoppm` to verify the marker. The server checks MIME and framing,
 rejects a PDF-filtered attribute query and refuses duplicate captures.
 It does not emulate a job lifecycle or independently decode the image.
+
+## Probe queue eligibility
+
+Build the standalone probe with MinGW using
+`x86_64-w64-mingw32-gcc -municode format_probe.c -o format_probe.exe -lwinspool`.
+Start the fixture as above and run this command as an administrator in LiberNT.
+
+```bat
+format_probe.exe "Internet Printing Port" ipp://10.0.2.2:28639/ipp/ 1 2 3 4 5 10 11
+```
+
+The probe calls the LiberNT monitor's `IppMonProbeUri` command without adding
+ports or printing. Each eligible queue must return a nonempty response.
+Profile 10 sends the PCLm MIME value as a keyword and must return
+`ERROR_UNSUPPORTED_TYPE`. Profile 11 appends a NUL and an extra byte to the
+format attribute name and must return `ERROR_INVALID_DATA`.

@@ -460,6 +460,8 @@ IppMonParseResponse(const BYTE *Data, DWORD Length, PIPPMON_RESPONSE Response)
 
         if (NameLength)
         {
+            if (memchr(Name, 0, NameLength))
+                goto Invalid;
             CurrentNameLength = min(NameLength, sizeof(CurrentName) - 1);
             CopyMemory(CurrentName, Name, CurrentNameLength);
             CurrentName[CurrentNameLength] = 0;
@@ -486,7 +488,7 @@ IppMonParseResponse(const BYTE *Data, DWORD Length, PIPPMON_RESPONSE Response)
                 if (IppReadU32(Value) == 128)
                     Response->Pclm128 = TRUE;
             }
-            if (!_stricmp(CurrentName, "document-format-supported") &&
+            if (Tag == IPP_TAG_MIME_MEDIA_TYPE && !_stricmp(CurrentName, "document-format-supported") &&
                 !IppListAppend(&Formats, Value, ValueLength))
                 goto NoMemory;
             if (!_stricmp(CurrentName, "media-default") && ValueLength < sizeof(Response->DefaultMedia))

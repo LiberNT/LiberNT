@@ -18,12 +18,16 @@ def attribute(tag, key, value):
 
 def capabilities(profile):
     """Return the format list and the advertised raster constraints."""
+    format_tag = 0x44 if profile == 10 else 0x49
+    format_name = "document-format-supported"
+    if profile == 11:
+        format_name += "\x00x"
     formats = [b"application/PCLm"]
     if profile == 2:
         formats.append(b"application/pdf")
     if profile == 5:
         formats = [b"application/pdf"]
-    data = attribute(0x49, "document-format-supported", formats[0])
+    data = attribute(format_tag, format_name, formats[0])
     for value in formats[1:]:
         data += attribute(0x49, "", value)
     if profile != 5:
@@ -39,7 +43,7 @@ def capabilities(profile):
 
 def validate_document(profile, body):
     """Reject incompatible, mislabelled or duplicate submissions."""
-    if profile == 4:
+    if profile >= 10 or profile == 4:
         return False
     mime = b"application/pdf" if profile in (2, 5) else b"application/PCLm"
     if attribute(0x49, "document-format", mime) not in body:
@@ -65,13 +69,13 @@ def validate_document(profile, body):
 
 
 class Printer(BaseHTTPRequestHandler):
-    """Expose five local queues on one IPP listener."""
+    """Expose local queues on one IPP listener."""
 
     def do_POST(self):
-        if self.path not in {f"/ipp/{i}" for i in range(1, 6)}:
+        if self.path not in {f"/ipp/{i}" for i in (*range(1, 6), 10, 11)}:
             self.send_error(404)
             return
-        profile = int(self.path[-1])
+        profile = int(self.path.split("/")[-1])
         length = int(self.headers.get("Content-Length", "0"))
         if not 8 <= length <= 64 * 1024 * 1024:
             self.send_error(400)
