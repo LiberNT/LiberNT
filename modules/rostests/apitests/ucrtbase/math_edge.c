@@ -177,12 +177,13 @@ START_TEST(math_edge)
     CHECK_D("scalbsubmaxpos", _scalb(Bits64(0x000fffffffffffffULL),1), 0x1ffffffffffffe, 7, 0x0);
     CHECK_D("scalb1m1075", _scalb(1.0,-1075), 0x0, 7, 0x0);
 #endif
-#if defined(_M_IX86)
+#if defined(_M_IX86) || defined(_M_X64)
     CHECK_D_WITH_OVERFLOW("scalbflagnorm", _scalb(1.0,1), 0x4000000000000000, 7, 0x5);
+#if defined(_M_IX86)
     CHECK_D_WITH_OVERFLOW("scalbflagsub", _scalb(1.0,-1074), 0x1, 7, 0x80007);
 #else
-    CHECK_D_WITH_OVERFLOW("scalbflagnorm", _scalb(1.0,1), 0x4000000000000000, 7, 0x5);
     CHECK_D_WITH_OVERFLOW("scalbflagsub", _scalb(1.0,-1074), 0x1, 7, 0x5);
+#endif
 #endif
     CHECK_D("scalbinf", _scalb(Inf,1), 0x7ff0000000000000, 7, 0x0);
     CHECK_D("scalbnan", _scalb(Nan,1), 0x7ff8000000000001, 7, 0x0);
