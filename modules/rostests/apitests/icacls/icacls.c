@@ -15,6 +15,8 @@
 #define FILE_DONE "processed file: m.txt\n" DONE(1, 0)
 #define DIR_DONE "processed file: d\n" DONE(1, 0)
 #define NOT_MAPPED "No mapping between account names and security IDs was done.\n"
+#define BAD_SID "The security ID structure is invalid.\n"
+#define NO_SID "No files with a matching SID was found\n"
 #define NOT_FOUND "The system cannot find the file specified.\n"
 
 typedef struct _COMMAND
@@ -198,6 +200,12 @@ static void Test_Parameters(void)
         { "m.txt /grant *S-1-5-21-1-2-3-4:R", 1332, DONE(0, 1), "*S-1-5-21-1-2-3-4: " NOT_MAPPED },
         { "m.txt /remove nosuch1", 1332, DONE(0, 0), "" },
         { "m.txt /setowner nosuch1", 1332, DONE(0, 0), NOT_MAPPED },
+        { "m.txt /findsid *S-1-5-21-1-2-3-4", 1332, NO_SID DONE(0, 0), "" },
+        { "d /findsid nosuch1 /T", 1332, NO_SID DONE(0, 0), "" },
+        { "m.txt /findsid *bogus", 1337, NO_SID DONE(0, 0), "" },
+        { "m.txt /grant *bogus:R", 1337, DONE(0, 1), "*bogus: " BAD_SID },
+        { "m.txt /remove *bogus", 1337, DONE(0, 0), "" },
+        { "m.txt /setowner *bogus", 1337, DONE(0, 0), BAD_SID },
         { "m.txt /setintegritylevel M X", 87, DONE(0, 1), "X: The parameter is incorrect.\n" },
         { "m.txt /save nodir\\a", 87, DONE(0, 0), "No such file or directory\n" },
         { "nosuch", 2, DONE(0, 1), "nosuch: " NOT_FOUND },
@@ -397,6 +405,9 @@ static void Test_SaveRestore(void)
         { ". /restore saved /Q", 0, DONE(7, 0), "", "d\\a.txt", "D:PAI(A;;FR;;;AN)(A;;FA;;;WD)(A;;FA;;;BU)" },
         { ". /substitute *S-1-5-7 *S-1-5-11 /restore saved /Q", 0, DONE(7, 0), "",
           "d\\a.txt", "D:PAI(A;;FR;;;AU)(A;;FA;;;WD)(A;;FA;;;BU)" },
+        { ". /restore nosuch1", 2, DONE(0, 0), "No such file or directory\n" },
+        { ". /restore nosuch1\\saved /C", 2, DONE(0, 0), "No such file or directory\n" },
+        { ". /restore d", 2, DONE(0, 0), "Permission denied\n" },
     };
     static const WCHAR Short[] = L"s\r\nD:AI(A;OICIID;FA;;;WD)(A;OICIID;FA;;;BU)\r\n";
     WCHAR Saved[1024];
