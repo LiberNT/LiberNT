@@ -407,6 +407,7 @@ extern void func_UncPreviousVersions(void);
 extern void func_UncRelative(void);
 extern void func_UncServerCopy(void);
 extern void func_UncSetFilePointerEx(void);
+extern void func_UncTwoHandles(void);
 extern void func_UncWriteFile(void);
 extern void func_VolumeMountPoints(void);
 extern void func_WaitFileHandle(void);
@@ -850,6 +851,7 @@ const struct test winetest_testlist[] =
     { "UncRelative", func_UncRelative },
     { "UncServerCopy", func_UncServerCopy },
     { "UncSetFilePointerEx", func_UncSetFilePointerEx },
+    { "UncTwoHandles", func_UncTwoHandles },
     { "UncWriteFile", func_UncWriteFile },
     { "VolumeMountPoints",           func_VolumeMountPoints },
     { "WaitFileHandle",              func_WaitFileHandle },

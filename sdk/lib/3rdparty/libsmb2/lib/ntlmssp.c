@@ -285,6 +285,7 @@ ntlmssp_init_context(const char *user,
         free(auth_data->domain);
         free(auth_data->workstation);
         free(auth_data->client_challenge);
+        free(auth_data);
         return NULL;
 }
 

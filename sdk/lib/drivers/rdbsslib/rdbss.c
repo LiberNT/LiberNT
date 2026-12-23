@@ -3772,18 +3772,15 @@ RxCommonRead(
             }
         }
 
-        /* Validate byteoffset vs length. A read at or beyond the known end of file
-         * ends there whether or not the data is cached: an asynchronous handle needs
-         * STATUS_END_OF_FILE now, not a pending request the mini-redirector never sees.
-         * The size is the server's as of the open and of this client's own writes. */
-        if (!IsPipe && ByteOffset.QuadPart >= FileSize)
-        {
-            Status = STATUS_END_OF_FILE;
-            _SEH2_LEAVE;
-        }
-
+        /* Validate byteoffset vs length */
         if (BooleanFlagOn(Fcb->FcbState, FCB_STATE_READCACHING_ENABLED))
         {
+            if (ByteOffset.QuadPart >= FileSize)
+            {
+                Status = STATUS_END_OF_FILE;
+                _SEH2_LEAVE;
+            }
+
             if (ReadLength > FileSize - ByteOffset.QuadPart)
             {
                 ReadLength = FileSize - ByteOffset.QuadPart;
@@ -3878,8 +3875,9 @@ RxCommonRead(
                 ClearFlag(Fcb->FcbState, FCB_STATE_READAHEAD_DEFERRED);
             }
 
-            /* If it's consistent, forward to mini-rdr */
-            if (Fcb->CachedNetRootType != NET_ROOT_DISK || BooleanFlagOn(Fcb->FcbState, FCB_STATE_READAHEAD_DEFERRED) ||
+            /* If it's consistent, forward to mini-rdr. Without caching only the server knows where the file ends now */
+            if (Fcb->CachedNetRootType != NET_ROOT_DISK || !BooleanFlagOn(Fcb->FcbState, FCB_STATE_READCACHING_ENABLED) ||
+                BooleanFlagOn(Fcb->FcbState, FCB_STATE_READAHEAD_DEFERRED) ||
                 ByteOffset.QuadPart < Fcb->Header.ValidDataLength.QuadPart)
             {
                 LowIoContext->ParamsFor.ReadWrite.ByteCount = ReadLength;
