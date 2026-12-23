@@ -83,7 +83,7 @@ static NTSTATUS DxgkpVidMmFillAperturePagingOperation(_In_ PDXGKVMM_ALLOCATION A
 static NTSTATUS DxgkpVidMmUnmapUserMappings(
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _In_ BOOLEAN IncludeActive);
-static NTSTATUS DxgkpVidMmUnmapAllocationUserProcess(_In_ PDXGKVMM_ALLOCATION Allocation, _In_ PEPROCESS Process, _In_ BOOLEAN Force, _In_ BOOLEAN IncludeActive);
+static NTSTATUS DxgkpVidMmUnmapAllocationUserProcess(_In_ PDXGKVMM_ALLOCATION Allocation, _In_ PEPROCESS Process, _In_ BOOLEAN ReadOnly, _In_ BOOLEAN Force, _In_ BOOLEAN IncludeActive);
 static NTSTATUS DxgkpVidMmLockResidencyForExternalOperation(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmReleaseSwizzleRange(_Inout_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmReleaseSegmentPlacement(_In_ PDXGKVMM_ALLOCATION Allocation);
@@ -1755,6 +1755,22 @@ DxgkVidMmFreeVirtualDmaBufferBacking(
     ExFreePoolWithTag(Backing, TAG_VIDMM_ALLOC);
 }
 
+static NTSTATUS
+DxgkpVidMmCheckGpuVaAccess(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Binding,
+    _In_ PDXGKVMM_ALLOCATION Backing,
+    _In_ BOOLEAN Write)
+{
+    if (Write && (Binding->ReadOnly || Backing->ReadOnly))
+        return STATUS_ACCESS_DENIED;
+    /* A source-only Present binding on writable storage requests a read, not a resource access restriction. */
+    if ((Backing->ReadOnly || (Binding->Resource != NULL && Binding->ReadOnly)) &&
+        (!Adapter->GpuMmuCapsValid || !Adapter->GpuMmuCaps.ReadOnlyMemorySupported))
+        return STATUS_NOT_SUPPORTED;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 DxgkVidMmMapVirtualPresentAllocation(
     _In_ PDXGKVMM_VIRTUAL_DMA_BACKING Backing,
@@ -1777,6 +1793,10 @@ DxgkVidMmMapVirtualPresentAllocation(
     if (Binding == NULL || Binding->Device != Device ||
         Allocation == NULL || OutAddress == NULL)
         return STATUS_INVALID_PARAMETER;
+
+    Status = DxgkpVidMmCheckGpuVaAccess(Device->Adapter, Binding, Allocation, Write);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Borrowed = UserAllocationHandle != NULL &&
                DxgkGpuVaFindAllocationMapping(Device->ProcessRecord,
@@ -2616,6 +2636,18 @@ DxgkVidMmReferenceAllocation(
     _In_opt_ PDXGKRNL_DEVICE ExpectedDevice,
     _Out_ PDXGKVMM_ALLOCATION *OutAllocation)
 {
+    return DxgkVidMmReferenceAllocationAccess(Handle, ExpectedAdapter, ExpectedDevice, FALSE, NULL, OutAllocation);
+}
+
+NTSTATUS
+DxgkVidMmReferenceAllocationAccess(
+    _In_opt_ HANDLE Handle,
+    _In_opt_ PDXGKRNL_ADAPTER ExpectedAdapter,
+    _In_opt_ PDXGKRNL_DEVICE ExpectedDevice,
+    _In_ BOOLEAN Write,
+    _Out_opt_ PBOOLEAN ReadOnly,
+    _Out_ PDXGKVMM_ALLOCATION *OutAllocation)
+{
     PDXGKVMM_ALLOCATION Allocation;
     PDXGKVMM_ALLOCATION ReferencedAllocation;
     NTSTATUS Status = STATUS_INVALID_PARAMETER;
@@ -2632,9 +2664,18 @@ DxgkVidMmReferenceAllocation(
     ReferencedAllocation = Allocation != NULL && Allocation->BackingAllocation != NULL ? Allocation->BackingAllocation : Allocation;
     if (Allocation != NULL && ReferencedAllocation != NULL && !Allocation->Initializing && InterlockedCompareExchange(&Allocation->Destroying, 0, 0) == 0 && InterlockedCompareExchange(&ReferencedAllocation->ReferenceCount, 0, 0) > 0 && (ExpectedAdapter == NULL || Allocation->Adapter == ExpectedAdapter) && (ExpectedDevice == NULL || Allocation->Device == ExpectedDevice))
     {
-        InterlockedIncrement(&ReferencedAllocation->ReferenceCount);
-        *OutAllocation = ReferencedAllocation;
-        Status = STATUS_SUCCESS;
+        BOOLEAN Restricted = Allocation->ReadOnly || ReferencedAllocation->ReadOnly;
+
+        if (Write && Restricted)
+            Status = STATUS_ACCESS_DENIED;
+        else
+        {
+            if (ReadOnly != NULL)
+                *ReadOnly = Restricted;
+            InterlockedIncrement(&ReferencedAllocation->ReferenceCount);
+            *OutAllocation = ReferencedAllocation;
+            Status = STATUS_SUCCESS;
+        }
     }
     ExReleaseFastMutex(&DxgkVidMmAllocationListLock);
     return Status;
@@ -2814,6 +2855,8 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     Adapter = Device->Adapter;
     if (BackingAllocation->Adapter != Adapter || DXGK_CB_FULL(Adapter, DxgkDdiOpenAllocation) == NULL || DXGK_CB_FULL(Adapter, DxgkDdiCloseAllocation) == NULL)
         return STATUS_NOT_SUPPORTED;
+    if (!ReadOnly && BackingAllocation->ReadOnly)
+        return STATUS_ACCESS_DENIED;
 
     Binding = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Binding), TAG_VIDMM_ALLOC);
     OpenBindingGroup = DxgkpVidMmCreateOpenBindingGroup(1);
@@ -2913,6 +2956,7 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     OpenArgs.pOpenAllocation = &OpenInfo;
     OpenArgs.pPrivateDriverData = ResourcePrivateCopy;
     OpenArgs.PrivateDriverSize = ResourcePrivateSize;
+    Binding->ReadOnly = ReadOnly;
     OpenArgs.Flags.ReadOnly = ReadOnly;
     OpenArgs.Flags.Create = DxgkPresentCoreBindingCreatesOpen(BackingAllocation->Device != NULL, CddOwner);
     ASSERT(!OpenArgs.Flags.Create || BackingAllocation->Device == NULL);
@@ -3031,6 +3075,7 @@ DxgkVidMmAcquireGpuVaBindingReferences(
     _In_ HANDLE Handle,
     _In_ PDXGKRNL_ADAPTER ExpectedAdapter,
     _In_ PDXGKRNL_PROCESS ExpectedProcess,
+    _In_ BOOLEAN Write,
     _Out_ PDXGKVMM_ALLOCATION *OutLogicalAllocation,
     _Out_ PDXGKVMM_ALLOCATION *OutBackingAllocation)
 {
@@ -3049,11 +3094,14 @@ DxgkVidMmAcquireGpuVaBindingReferences(
     BackingAllocation = LogicalAllocation != NULL && LogicalAllocation->BackingAllocation != NULL ? LogicalAllocation->BackingAllocation : LogicalAllocation;
     if (LogicalAllocation != NULL && BackingAllocation != NULL && !LogicalAllocation->Initializing && InterlockedCompareExchange(&LogicalAllocation->Destroying, 0, 0) == 0 && LogicalAllocation->Adapter == ExpectedAdapter && LogicalAllocation->Device != NULL && LogicalAllocation->Device->ProcessRecord == ExpectedProcess && InterlockedCompareExchange(&LogicalAllocation->LogicalReferenceCount, 0, 0) > 0 && InterlockedCompareExchange(&BackingAllocation->ReferenceCount, 0, 0) > 0)
     {
-        InterlockedIncrement(&LogicalAllocation->LogicalReferenceCount);
-        InterlockedIncrement(&BackingAllocation->ReferenceCount);
-        *OutLogicalAllocation = LogicalAllocation;
-        *OutBackingAllocation = BackingAllocation;
-        Status = STATUS_SUCCESS;
+        Status = DxgkpVidMmCheckGpuVaAccess(ExpectedAdapter, LogicalAllocation, BackingAllocation, Write);
+        if (NT_SUCCESS(Status))
+        {
+            InterlockedIncrement(&LogicalAllocation->LogicalReferenceCount);
+            InterlockedIncrement(&BackingAllocation->ReferenceCount);
+            *OutLogicalAllocation = LogicalAllocation;
+            *OutBackingAllocation = BackingAllocation;
+        }
     }
     ExReleaseFastMutex(&DxgkVidMmAllocationListLock);
     return Status;
@@ -3803,6 +3851,7 @@ NTSTATUS
 DxgkVidMmCreateOpenResource(
     _In_ PDXGKRNL_DEVICE Device,
     _In_ PDXGKVMM_RESOURCE BackingResource,
+    _In_ BOOLEAN ReadOnlyOpen,
     _In_reads_(AllocationCount) PDXGKVMM_ALLOCATION const *BackingAllocations,
     _In_ UINT AllocationCount,
     _In_reads_bytes_opt_(ResourcePrivateDriverDataSize) PVOID ResourcePrivateDriverData,
@@ -3827,6 +3876,7 @@ DxgkVidMmCreateOpenResource(
     BOOLEAN OpenSucceeded = FALSE;
     BOOLEAN KmdTransactionStarted = FALSE;
     BOOLEAN MiniportBindings;
+    BOOLEAN ReadOnly = FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -3869,6 +3919,7 @@ DxgkVidMmCreateOpenResource(
     Resource->Device = Device;
     Resource->Adapter = Adapter;
     Resource->BackingResource = BackingResource;
+    Resource->ReadOnlyOpen = ReadOnlyOpen;
     Resource->Handle = DxgkpVidMmAllocateHandle(&DxgkVidMmNextResourceHandle, DxgkVidMmResourceHandleCookie);
     Resource->OpenAllocationCapacity = AllocationCount;
     Resource->OpenAllocations = ExAllocatePoolWithTag(NonPagedPool, (SIZE_T)AllocationCount * sizeof(*Resource->OpenAllocations), TAG_VIDMM_RESOURCE);
@@ -3918,6 +3969,9 @@ DxgkVidMmCreateOpenResource(
         Allocation->Device = Device;
         Allocation->MiniportDeviceHandle = Device->hMiniportDevice;
         Allocation->BackingAllocation = BackingAllocation;
+        Allocation->ReadOnly = ReadOnlyOpen || BackingAllocation->ReadOnly;
+        if (Allocation->ReadOnly)
+            ReadOnly = TRUE;
         Allocation->Resource = Resource;
         Allocation->OpenBindingIndex = Index;
         Allocation->Initializing = TRUE;
@@ -3962,6 +4016,7 @@ DxgkVidMmCreateOpenResource(
         OpenArgs.pOpenAllocation = OpenInfo;
         OpenArgs.pPrivateDriverData = ResourcePrivateDriverData;
         OpenArgs.PrivateDriverSize = ResourcePrivateDriverDataSize;
+        OpenArgs.Flags.ReadOnly = ReadOnly;
         if (!DxgkAcquireMiniportCallback(Adapter))
         {
             Status = STATUS_DEVICE_NOT_READY;
@@ -5884,6 +5939,7 @@ DxgkVidMmInitializeAdapter(
     ASSERT(Adapter != NULL);
     ASSERT(Adapter->MiniportDeviceContext != NULL);
     ASSERT(Adapter->MiniportContext != NULL);
+    InterlockedExchange(&Adapter->PagingScratchUnsupported, 0);
     InterlockedExchange(&Adapter->VidMmBackingCount, 0);
     KeInitializeEvent(&Adapter->VidMmBackingsDrainedEvent, NotificationEvent, TRUE);
     InterlockedExchange(&Adapter->VidMmDestroyWorkerCount, 0);
@@ -9784,6 +9840,7 @@ DxgkpVidMmOpenCreatorAllocations(
     OpenArgs.pPrivateDriverData = ResourcePrivateData;
     OpenArgs.PrivateDriverSize = CreateAllocation->PrivateDriverDataSize;
     OpenArgs.Flags.Create = 1;
+    OpenArgs.Flags.ReadOnly = CreateAllocation->Flags.ReadOnly;
     if (!DxgkBeginKmdTransaction(Adapter))
     {
         Status = STATUS_DEVICE_NOT_READY;
@@ -9978,6 +10035,7 @@ DxgkpVidMmCommitInitializingAllocations(
 
             DxgkpReadAllocationInfo(CreateAllocation, InfoVersion, Index, &AllocationInfo);
             Allocation = DxgkpVidMmLookupAllocationLocked(AllocationInfo.hAllocation);
+            Allocation->ReadOnly = CreateAllocation->Flags.ReadOnly != 0;
             Allocation->Initializing = FALSE;
         }
     }
@@ -10538,7 +10596,7 @@ DxgkpCreateAllocationCaptured(
         D3DDDIGPUVIRTUALADDRESS_PROTECTION_TYPE Protection;
 
         Protection.Value = 0;
-        Protection.Write = 1;
+        Protection.Write = !pCreateAllocation->Flags.ReadOnly;
         Protection.Execute = 1;
         for (MapIndex = 0;
              MapIndex < pCreateAllocation->NumAllocations;
@@ -16076,10 +16134,12 @@ DxgkpVidMmTransferVirtual(
     D3DGPU_VIRTUAL_ADDRESS SegmentVa = 0, SegmentTable = 0;
     D3DGPU_VIRTUAL_ADDRESS SystemVa = 0, SystemTable = 0;
     ULONG MdlOffset = MmGetMdlByteOffset(Mdl);
+    LONG ScratchOp = ToSegment ? DXGKRNL_SCRATCH_UPLOAD : DXGKRNL_SCRATCH_DOWNLOAD;
     DXGKRNL_PAGING_OP Op;
     NTSTATUS Status;
 
     if (!DxgkPagingOperationSupported(Adapter, DxgkPagingOpTransferVirtual) ||
+        (InterlockedCompareExchange(&Adapter->PagingScratchUnsupported, 0, 0) & ScratchOp) != 0 ||
         !DxgkGpuVaPagingScratchAvailable(Adapter) ||
         Adapter->PagingSystemDevice->hMiniportDevice == NULL ||
         (Allocation->SegmentOffset & (PAGE_SIZE - 1)) != 0)
@@ -16258,6 +16318,7 @@ DxgkpVidMmZeroFillPlacement(
     Op.FillPattern = 0;
     Status = STATUS_NOT_SUPPORTED;
     if (DxgkPagingOperationSupported(Adapter, DxgkPagingOpFillVirtual) &&
+        (InterlockedCompareExchange(&Adapter->PagingScratchUnsupported, 0, 0) & DXGKRNL_SCRATCH_FILL) == 0 &&
         DxgkGpuVaPagingScratchAvailable(Adapter) &&
         Adapter->PagingSystemDevice->hMiniportDevice != NULL &&
         NT_SUCCESS(DxgkGpuVaMapPagingScratch(Adapter, Allocation->SegmentId, Allocation->SegmentOffset,
@@ -16389,6 +16450,7 @@ DxgkpVidMmUnmapUserMappings(
         PLIST_ENTRY Entry;
         PDXGKVMM_USER_MAPPING Mapping;
         PEPROCESS Process;
+        BOOLEAN ReadOnly;
         NTSTATUS Status;
 
         (VOID)KeWaitForSingleObject(&Allocation->UserModeLock,
@@ -16425,11 +16487,13 @@ DxgkpVidMmUnmapUserMappings(
             return STATUS_INVALID_DEVICE_STATE;
         }
         Process = Mapping->Process;
+        ReadOnly = Mapping->ReadOnly;
         ObReferenceObject(Process);
         KeReleaseMutex(&Allocation->UserModeLock, FALSE);
 
         Status = DxgkpVidMmUnmapAllocationUserProcess(Allocation,
                                                        Process,
+                                                       ReadOnly,
                                                        TRUE,
                                                        IncludeActive);
         ObDereferenceObject(Process);
@@ -17185,7 +17249,8 @@ DxgkpVidMmBuildAllocationUserMdl(
 static PDXGKVMM_USER_MAPPING
 DxgkpVidMmFindUserMappingLocked(
     _In_ PDXGKVMM_ALLOCATION Allocation,
-    _In_ PEPROCESS Process)
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN ReadOnly)
 {
     PLIST_ENTRY Entry;
 
@@ -17198,7 +17263,7 @@ DxgkpVidMmFindUserMappingLocked(
         PDXGKVMM_USER_MAPPING Mapping;
 
         Mapping = CONTAINING_RECORD(Entry, DXGKVMM_USER_MAPPING, Entry);
-        if (Mapping->Process == Process)
+        if (Mapping->Process == Process && Mapping->ReadOnly == ReadOnly)
             return Mapping;
     }
     return NULL;
@@ -17250,6 +17315,7 @@ NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION   Allocation,
     _In_  D3DKMT_HANDLE         DeviceHandle,
+    _In_  BOOLEAN               ReadOnly,
     _Out_ PVOID                *OutVa)
 {
     PDXGKVMM_USER_MAPPING Mapping;
@@ -17267,6 +17333,7 @@ DxgkVidMmMapAllocationUser(
     ASSERT(OutVa != NULL);
 
     *OutVa = NULL;
+    ReadOnly = ReadOnly || Allocation->ReadOnly;
     Process = PsGetCurrentProcess();
 
     if (!InterlockedCompareExchange(&Allocation->UserModeMappingRegistered, 0, 0))
@@ -17283,7 +17350,7 @@ DxgkVidMmMapAllocationUser(
 
     (VOID)KeWaitForSingleObject(&Allocation->UserModeLock, Executive, KernelMode, FALSE, NULL);
 
-    Mapping = DxgkpVidMmFindUserMappingLocked(Allocation, Process);
+    Mapping = DxgkpVidMmFindUserMappingLocked(Allocation, Process, ReadOnly);
     if (Mapping != NULL && Mapping->LockCount != 0)
     {
         if (Mapping->LockCount == MAXULONG)
@@ -17310,7 +17377,7 @@ DxgkVidMmMapAllocationUser(
                                 KernelMode,
                                 FALSE,
                                 NULL);
-    Mapping = DxgkpVidMmFindUserMappingLocked(Allocation, Process);
+    Mapping = DxgkpVidMmFindUserMappingLocked(Allocation, Process, ReadOnly);
     if (Mapping != NULL && Mapping->LockCount != 0)
     {
         if (Mapping->LockCount == MAXULONG)
@@ -17401,7 +17468,8 @@ DxgkVidMmMapAllocationUser(
                                                    CacheType,
                                                    NULL,
                                                    FALSE,
-                                                   NormalPagePriority);
+                                                   NormalPagePriority |
+                                                   (ReadOnly ? MdlMappingNoWrite : 0));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -17430,6 +17498,7 @@ DxgkVidMmMapAllocationUser(
     Mapping->Address = UserVa;
     Mapping->Mdl = Mdl;
     Mapping->Process = Process;
+    Mapping->ReadOnly = ReadOnly;
     Mapping->DeviceHandle = DeviceHandle;
     Mapping->LockCount = 1;
     Mapping->Resident = Allocation->Resident;
@@ -17997,6 +18066,7 @@ static NTSTATUS
 DxgkpVidMmUnmapAllocationUserProcess(
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _In_ PEPROCESS Process,
+    _In_ BOOLEAN ReadOnly,
     _In_ BOOLEAN Force,
     _In_ BOOLEAN IncludeActive)
 {
@@ -18013,7 +18083,7 @@ DxgkpVidMmUnmapAllocationUserProcess(
     ASSERT(Process != NULL);
 
     (VOID)KeWaitForSingleObject(&Allocation->UserModeLock, Executive, KernelMode, FALSE, NULL);
-    Mapping = DxgkpVidMmFindUserMappingLocked(Allocation, Process);
+    Mapping = DxgkpVidMmFindUserMappingLocked(Allocation, Process, ReadOnly);
     if (Mapping == NULL)
     {
         KeReleaseMutex(&Allocation->UserModeLock, FALSE);
@@ -18093,11 +18163,13 @@ DxgkpVidMmUnmapAllocationUserProcess(
 
 BOOLEAN
 DxgkVidMmUnmapAllocationUser(
-    _In_ PDXGKVMM_ALLOCATION Allocation)
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN ReadOnly)
 {
     return NT_SUCCESS(DxgkpVidMmUnmapAllocationUserProcess(
                           Allocation,
                           PsGetCurrentProcess(),
+                          ReadOnly || Allocation->ReadOnly,
                           FALSE,
                           FALSE));
 }
@@ -18126,10 +18198,8 @@ DxgkVidMmProcessCleanup(
 
         Allocation = CONTAINING_RECORD(Entry, DXGKVMM_ALLOCATION,
                                        UserModeMappingGlobalEntry);
-        (VOID)DxgkpVidMmUnmapAllocationUserProcess(Allocation,
-                                                 Process,
-                                                 TRUE,
-                                                 TRUE);
+        (VOID)DxgkpVidMmUnmapAllocationUserProcess(Allocation, Process, FALSE, TRUE, TRUE);
+        (VOID)DxgkpVidMmUnmapAllocationUserProcess(Allocation, Process, TRUE, TRUE, TRUE);
     }
     DxgkpVidMmDropKeptMappingsLocked(Process, 0);
     ExReleaseFastMutex(&DxgkVidMmUserMappingListLock);

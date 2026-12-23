@@ -3305,7 +3305,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
     BOOLEAN InheritedTimingPinned = FALSE;
     BOOLEAN DesktopEnumeratedAlone = FALSE;
     BOOLEAN VidPnAccepted = TRUE;
-    BOOLEAN FullMiniportNegotiatesModes;
+    BOOLEAN FullMiniportNegotiatesModes, CenteredSource;
 
     PAGED_CODE();
 
@@ -3788,7 +3788,9 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                 DesiredHeight = TargetWidth;
             }
         }
-        if (FullMiniportNegotiatesModes &&
+        CenteredSource = Adapter->MiniportContext && Adapter->MiniportContext->IsBasicDisplayFallback &&
+                         VidPn->Paths[0].ContentTransformation.Scaling == D3DKMDT_VPPS_CENTERED;
+        if ((FullMiniportNegotiatesModes || CenteredSource) &&
             VidPn->SourceModeSets[ActiveSourceId] != NULL)
         {
             PDXGKP_VIDPN_SOURCE_MODESET SrcSet = VidPn->SourceModeSets[ActiveSourceId];
@@ -3906,7 +3908,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
 
         /* POST is a fallback for adapters without full mode negotiation.
          * It must not replace an EDID source mode already used as a pivot. */
-        if (!FullMiniportNegotiatesModes && DodDesktopW == 0 &&
+        if (!FullMiniportNegotiatesModes && !CenteredSource && DodDesktopW == 0 &&
             Adapter->PostDisplayWidth > 0 &&
             Adapter->PostDisplayHeight > 0 &&
             VidPn->SourceModeSets[ActiveSourceId] != NULL)

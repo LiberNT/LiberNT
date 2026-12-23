@@ -28,6 +28,7 @@
 #include <d3dkmthk.h>
 #include <libernt/rddm/rxgkinterface.h>
 #include <libernt/rddm/rxgkioctl.h>
+#include "../../../../../drivers/directx/dxgkrnl/sharedopen.h"
 #include <libernt/ntdcomp.h>
 
 struct _D3DKMT_ISFEATUREENABLED;
@@ -1780,9 +1781,15 @@ D3dkmtBridgeReturnOpenEntries(
 }
 
 static NTSTATUS
+D3dkmtBridgeOpenNtBundle(
+    _Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open,
+    _Inout_ D3DKMT_OPENRESOURCE *Resource);
+
+static NTSTATUS
 D3dkmtBridgeOpenResource(
     _Inout_ D3DKMT_OPENRESOURCE *pData,
-    _In_ SIZE_T EntrySize)
+    _In_ SIZE_T EntrySize,
+    _Inout_opt_ D3DKMT_OPENRESOURCEFROMNTHANDLE *NtOpen)
 {
     D3DKMT_OPENRESOURCE Captured;
     D3DDDI_OPENALLOCATIONINFO *OpenAllocationInfo = NULL;
@@ -1852,11 +1859,14 @@ D3dkmtBridgeOpenResource(
     if (!NT_SUCCESS(Status))
         goto Cleanup;
 
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_OPENRESOURCE, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
+    if (NtOpen != NULL)
+        Status = D3dkmtBridgeOpenNtBundle(NtOpen, &Captured);
+    else
+        Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_OPENRESOURCE, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
     KernelOpenSucceeded = TRUE;
-    if (Information != sizeof(Captured))
+    if (NtOpen == NULL && Information != sizeof(Captured))
     {
         Status = STATUS_INFO_LENGTH_MISMATCH;
         goto Cleanup;
@@ -1952,14 +1962,14 @@ APIENTRY
 D3DKMTOpenResource(
     _Inout_ D3DKMT_OPENRESOURCE *pData)
 {
-    return D3dkmtBridgeOpenResource(pData, sizeof(D3DDDI_OPENALLOCATIONINFO));
+    return D3dkmtBridgeOpenResource(pData, sizeof(D3DDDI_OPENALLOCATIONINFO), NULL);
 }
 
 NTSTATUS
 D3dkmtBridgeOpenResourceEntries2(
     _Inout_ D3DKMT_OPENRESOURCE *pData)
 {
-    return D3dkmtBridgeOpenResource(pData, sizeof(D3DDDI_OPENALLOCATIONINFO2));
+    return D3dkmtBridgeOpenResource(pData, sizeof(D3DDDI_OPENALLOCATIONINFO2), NULL);
 }
 
 #if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
@@ -5348,18 +5358,17 @@ D3DKMTOpenKeyedMutex2(
 
 /* Opens the keyed mutex and synchronization object Open->hNtHandle carries next to its resource.
  * Open is a kernel copy whose private data pointer still belongs to the caller. */
-NTSTATUS
-WddmBridgeOpenSharedBundle(
-    _Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open)
+static NTSTATUS
+D3dkmtBridgeOpenNtBundle(
+    _Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open,
+    _Inout_ D3DKMT_OPENRESOURCE *Resource)
 {
-    RXGK_OPENSHAREDBUNDLE_PACKET Packet;
+    DXGK_SHARED_OPEN Packet;
     PVOID PrivateData = NULL;
     ULONG_PTR Information = 0;
     NTSTATUS Status;
 
     ASSERT((PVOID)Open > MmHighestUserAddress);
-    Open->hKeyedMutex = 0;
-    Open->hSyncObject = 0;
     Status = WddmBridgeCaptureRuntimeData(Open->pKeyedMutexPrivateRuntimeData, Open->KeyedMutexPrivateRuntimeDataSize, &PrivateData);
     if (Status == STATUS_INSUFFICIENT_RESOURCES)
         return Status;
@@ -5367,22 +5376,35 @@ WddmBridgeOpenSharedBundle(
         PrivateData = NULL;
 
     RtlZeroMemory(&Packet, sizeof(Packet));
-    Packet.Size = RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE;
-    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
-    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)Open->hNtHandle;
-    Packet.hDevice = Open->hDevice;
-    Packet.PrivateRuntimeData = (ULONGLONG)(ULONG_PTR)PrivateData;
-    Packet.PrivateRuntimeDataSize = Open->KeyedMutexPrivateRuntimeDataSize;
+    Packet.Resource = *Resource;
+    Packet.Bundle.Size = sizeof(Packet);
+    Packet.Bundle.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.Bundle.NtHandle = (ULONGLONG)(ULONG_PTR)Open->hNtHandle;
+    Packet.Bundle.hDevice = Open->hDevice;
+    Packet.Bundle.PrivateRuntimeData = (ULONGLONG)(ULONG_PTR)PrivateData;
+    Packet.Bundle.PrivateRuntimeDataSize = Open->KeyedMutexPrivateRuntimeDataSize;
     Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_OPENSHAREDBUNDLE, &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
     if (PrivateData != NULL)
         ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
     if (!NT_SUCCESS(Status))
         return Status;
-    ASSERT(Information == sizeof(Packet));
-    ASSERT((Packet.hKeyedMutex == 0) == (Packet.hSyncObject == 0));
-    Open->hKeyedMutex = Packet.hKeyedMutex;
-    Open->hSyncObject = Packet.hSyncObject;
+    if (Information != sizeof(Packet))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    *Resource = Packet.Resource;
+    ASSERT((Packet.Bundle.hKeyedMutex == 0) == (Packet.Bundle.hSyncObject == 0));
+    Open->hKeyedMutex = Packet.Bundle.hKeyedMutex;
+    Open->hSyncObject = Packet.Bundle.hSyncObject;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+WddmBridgeOpenSharedBundle(
+    _Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open,
+    _Inout_ D3DKMT_OPENRESOURCE *Resource)
+{
+    Open->hKeyedMutex = 0;
+    Open->hSyncObject = 0;
+    return D3dkmtBridgeOpenResource(Resource, sizeof(D3DDDI_OPENALLOCATIONINFO2), Open);
 }
 
 NTSTATUS

@@ -366,6 +366,10 @@ D3DKMTCheckVidPnExclusiveOwnership(
 
 NTSTATUS
 APIENTRY
+D3DKMTDestroyAllocation(_In_ CONST D3DKMT_DESTROYALLOCATION *pData);
+
+NTSTATUS
+APIENTRY
 D3DKMTDestroyAllocation2(
     _In_ CONST struct _D3DKMT_DESTROYALLOCATION2 *pData);
 
@@ -2026,7 +2030,6 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
 {
     D3DKMT_OPENRESOURCEFROMNTHANDLE Captured;
     D3DKMT_OPENRESOURCE OpenResource;
-    D3DKMT_HANDLE GlobalShareHandle;
     WDDM_BRIDGE_TRUSTED_BUFFER Trusted;
     NTSTATUS Status;
 
@@ -2052,14 +2055,8 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
     }
     _SEH2_END;
 
-    Status = D3dkmtResolveSharedResourceNtHandle(
-                 Captured.hNtHandle, &GlobalShareHandle);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
     RtlZeroMemory(&OpenResource, sizeof(OpenResource));
     OpenResource.hDevice = Captured.hDevice;
-    OpenResource.hGlobalShare = GlobalShareHandle;
     OpenResource.NumAllocations = Captured.NumAllocations;
     OpenResource.pOpenAllocationInfo2 = Captured.pOpenAllocationInfo2;
     OpenResource.pPrivateRuntimeData = Captured.pPrivateRuntimeData;
@@ -2073,11 +2070,8 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
     OpenResource.TotalPrivateDriverDataBufferSize =
         Captured.TotalPrivateDriverDataBufferSize;
 
-    Status = WddmBridgeOpenSharedBundle(&Captured);
-    if (!NT_SUCCESS(Status))
-        return Status;
     WddmBridgeTrustKernelBuffer(&Trusted, &OpenResource, sizeof(OpenResource));
-    Status = D3dkmtBridgeOpenResourceEntries2(&OpenResource);
+    Status = WddmBridgeOpenSharedBundle(&Captured, &OpenResource);
     WddmBridgeDistrustKernelBuffer(&Trusted);
     if (!NT_SUCCESS(Status))
     {
@@ -2102,6 +2096,17 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        D3DKMT_DESTROYALLOCATION Rollback = {0};
+
+        Rollback.hDevice = Captured.hDevice;
+        Rollback.hResource = Captured.hResource;
+        WddmBridgeTrustKernelBuffer(&Trusted, &Rollback, sizeof(Rollback));
+        (VOID)D3DKMTDestroyAllocation(&Rollback);
+        WddmBridgeDistrustKernelBuffer(&Trusted);
+        D3dkmtCloseSharedBundle(&Captured);
+    }
 
     return Status;
 }

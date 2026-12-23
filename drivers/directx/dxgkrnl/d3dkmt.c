@@ -31,6 +31,7 @@
 #include "vidsch.h"
 #include "d3dkmt.h"
 #include "keyedmutex.h"
+#include "sharedopen.h"
 #include "vidpn.h"
 #include "present.h"
 #include "pnp.h"
@@ -316,6 +317,7 @@ typedef struct _DXGKRNL_SHARED_RESOURCE_OBJECT
     /* The handle keeps the contents alive after the creator destroys the resource. */
     PDXGKVMM_ALLOCATION *Allocations;
     UINT AllocationCount;
+    BOOLEAN ReadOnlyOpen;
     /* Both or neither. */
     PDXGKRNL_KEYED_MUTEX KeyedMutex;
     PDXGKRNL_SYNC_OBJECT SyncObject;
@@ -494,6 +496,7 @@ DxgkpShareObjects(
     UINT AllocationCount;
     UINT PrivateDriverDataSize;
     HANDLE SharedNtHandle;
+    BOOLEAN ReadOnlyOpen;
     NTSTATUS Status;
 
     if (Packet == NULL ||
@@ -540,6 +543,12 @@ DxgkpShareObjects(
         return STATUS_INVALID_PARAMETER;
     }
     /* An opened resource shares the one it was opened from. */
+    ReadOnlyOpen = Resource->ReadOnlyOpen;
+    if (ReadOnlyOpen && (Packet->DesiredAccess & (SHARED_ALLOCATION_WRITE | GENERIC_WRITE | GENERIC_ALL)))
+    {
+        DxgkVidMmDereferenceResource(Resource);
+        return STATUS_ACCESS_DENIED;
+    }
     Backing = DxgkVidMmReferenceBackingResource(Resource);
     DxgkVidMmDereferenceResource(Resource);
     Resource = Backing;
@@ -582,6 +591,7 @@ DxgkpShareObjects(
     SharedObject->KeyedMutex = KeyedMutex;
     SharedObject->SyncObject = SyncObject;
     SharedObject->Resource = Resource;
+    SharedObject->ReadOnlyOpen = ReadOnlyOpen;
     SharedObject->Allocations = Allocations;
     SharedObject->AllocationCount = AllocationCount;
 
@@ -651,31 +661,39 @@ DxgkpResolveSharedResourceNtHandle(
 static NTSTATUS
 DxgkpOpenSharedBundle(
     _Inout_ PRXGK_OPENSHAREDBUNDLE_PACKET Packet,
+    _Inout_opt_ D3DKMT_OPENRESOURCE *Open,
     _In_ KPROCESSOR_MODE EmbeddedBufferMode)
 {
     PDXGKRNL_SHARED_RESOURCE_OBJECT SharedObject = NULL;
+    OBJECT_HANDLE_INFORMATION Information = {0};
     D3DKMT_DESTROYKEYEDMUTEX Destroy;
     D3DKMT_HANDLE KeyedMutex = 0;
     D3DKMT_HANDLE SyncObject = 0;
     NTSTATUS Status;
 
     ASSERT(Packet->PrivateRuntimeData == 0 || (PVOID)(ULONG_PTR)Packet->PrivateRuntimeData > MmHighestUserAddress);
-    if (Packet->Size != RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE ||
+    if (Packet->Size != (Open != NULL ? sizeof(DXGK_SHARED_OPEN) : RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE) ||
         Packet->Version != RXGK_WDDM_PACKET_VERSION_1 ||
         Packet->NtHandle == 0 ||
         Packet->NtHandle > (ULONGLONG)(ULONG_PTR)-1 ||
         Packet->PrivateRuntimeData > (ULONGLONG)(ULONG_PTR)-1 ||
         Packet->hKeyedMutex != 0 ||
-        Packet->hSyncObject != 0)
+        Packet->hSyncObject != 0 ||
+        (Open != NULL && (Open->hGlobalShare != 0 || Open->hDevice != Packet->hDevice)))
     {
         return STATUS_INVALID_PARAMETER;
     }
     if (DxgkSharedResourceObjectType == NULL)
         return STATUS_DEVICE_NOT_READY;
     Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Packet->NtHandle, 0, DxgkSharedResourceObjectType, UserMode,
-                                       (PVOID *)&SharedObject, NULL);
+                                       (PVOID *)&SharedObject, &Information);
     if (!NT_SUCCESS(Status))
         return Status;
+    if (SharedObject->Resource == NULL || !SharedObject->Resource->NtSecuritySharing)
+    {
+        ObDereferenceObject(SharedObject);
+        return STATUS_INVALID_HANDLE;
+    }
 
     ASSERT((SharedObject->KeyedMutex == NULL) == (SharedObject->SyncObject == NULL));
     if (SharedObject->KeyedMutex != NULL)
@@ -690,6 +708,21 @@ DxgkpOpenSharedBundle(
                 Destroy.hKeyedMutex = KeyedMutex;
                 (VOID)DxgkDestroyKeyedMutex(&Destroy);
             }
+        }
+    }
+    if (NT_SUCCESS(Status) && Open != NULL)
+    {
+        BOOLEAN ReadOnly = SharedObject->ReadOnlyOpen || !(Information.GrantedAccess & SHARED_ALLOCATION_WRITE);
+
+        Status = DxgkOpenResourceWithAccess(Open, SharedObject->Resource, ReadOnly);
+        if (!NT_SUCCESS(Status) && SyncObject != 0)
+        {
+            D3DKMT_DESTROYSYNCHRONIZATIONOBJECT DestroySync;
+
+            DestroySync.hSyncObject = SyncObject;
+            (VOID)DxgkDestroySynchronizationObject(&DestroySync);
+            Destroy.hKeyedMutex = KeyedMutex;
+            (VOID)DxgkDestroyKeyedMutex(&Destroy);
         }
     }
     ObDereferenceObject(SharedObject);
@@ -1011,20 +1044,22 @@ static BOOLEAN
 DxgkpAdapterSupportsRender(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    /* Render support means a public D3DKMTRender stream reaches the complete
-     * Render/Patch/SubmitCommand path, so every callback that path uses must
-     * exist on a full (non display-only) miniport. */
-    if (Adapter == NULL || Adapter->MiniportContext == NULL)
+    BOOLEAN Physical, Virtual;
+
+    if (!Adapter || !Adapter->MiniportContext || Adapter->MiniportContext->UseDodLayout ||
+        Adapter->MiniportContext->IsDisplayOnlyDriver || Adapter->MiniportContext->IsBasicDisplayFallback ||
+        !DXGK_CB_FULL(Adapter, DxgkDdiCreateContext))
         return FALSE;
-    if (Adapter->MiniportContext->UseDodLayout ||
-        Adapter->MiniportContext->IsDisplayOnlyDriver ||
-        Adapter->MiniportContext->IsBasicDisplayFallback)
-        return FALSE;
-    return DXGK_CB_FULL(Adapter, DxgkDdiRender) != NULL &&
-           DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL &&
-           DXGK_CB_FULL(Adapter, DxgkDdiSubmitCommand) != NULL &&
-           DXGK_CB_FULL(Adapter, DxgkDdiCreateContext) != NULL &&
-           DxgkAdapterHasUserModeDriver(Adapter);
+    Physical = DXGK_CB_FULL(Adapter, DxgkDdiRender) && DXGK_CB_FULL(Adapter, DxgkDdiPatch) &&
+               DXGK_CB_FULL(Adapter, DxgkDdiSubmitCommand);
+    Virtual = Adapter->GpuMmuCapsValid && Adapter->PageTableLevelsValid &&
+              DxgkCapsCoreInterfaceVersionAtLeast(Adapter->MiniportContext->InitData.s.Version,
+                                                  DXGK_CAPS_CORE_LEVEL_WDDM_2_0) &&
+              DXGK_CB_FULL(Adapter, DxgkDdiCreateProcess) && DXGK_CB_FULL(Adapter, DxgkDdiDestroyProcess) &&
+              DXGK_CB_FULL(Adapter, DxgkDdiBuildPagingBuffer) && DXGK_CB_FULL(Adapter, DxgkDdiSetRootPageTable) &&
+              (Adapter->GpuMmuCaps.PageTableLevelCount != 2 || DXGK_CB_FULL(Adapter, DxgkDdiGetRootPageTableSize)) &&
+              DXGK_CB_FULL(Adapter, DxgkDdiSubmitCommandVirtual);
+    return (Physical || Virtual) && DxgkAdapterHasUserModeDriver(Adapter);
 }
 
 static VOID
@@ -13275,6 +13310,7 @@ DxgkpDispatchBufferedIoctlWorker(
             PVOID LockVa = NULL;
             BOOLEAN UserMappingCaller;
             BOOLEAN SwizzlePrepared;
+            BOOLEAN ReadOnly;
 
             if (InputLength < sizeof(D3DKMT_LOCK) || SystemBuffer == NULL)
                 return STATUS_BUFFER_TOO_SMALL;
@@ -13293,12 +13329,13 @@ DxgkpDispatchBufferedIoctlWorker(
                 return STATUS_DEVICE_REMOVED;
             }
 
-            Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)pLock->hAllocation, LockAdapter, LockDevice, &LockAlloc);
+            Status = DxgkVidMmReferenceAllocationAccess((HANDLE)(ULONG_PTR)pLock->hAllocation, LockAdapter, LockDevice,
+                                                        pLock->Flags.WriteOnly || pLock->Flags.Discard, &ReadOnly, &LockAlloc);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_WARN("D3DKMTLock: invalid alloc 0x%X\n", pLock->hAllocation);
                 DxgkDereferenceDevice(LockDevice);
-                return STATUS_INVALID_PARAMETER;
+                return Status;
             }
 
             /*
@@ -13328,7 +13365,7 @@ DxgkpDispatchBufferedIoctlWorker(
                 return Status;
             }
             if (UserMappingCaller)
-                Status = DxgkVidMmMapAllocationUser(LockAlloc, pLock->hDevice, &LockVa);
+                Status = DxgkVidMmMapAllocationUser(LockAlloc, pLock->hDevice, ReadOnly, &LockVa);
             else
                 Status = DxgkVidMmMapAllocationCpu(LockAlloc, &LockVa);
             DxgkEndKmdTransaction(LockAdapter);
@@ -13386,10 +13423,11 @@ DxgkpDispatchBufferedIoctlWorker(
                 {
                     PDXGKVMM_ALLOCATION UnlockAlloc;
                     D3DKMT_HANDLE UnlockHandle;
-                    BOOLEAN Locked;
+                    BOOLEAN Locked, ReadOnly;
 
                     UnlockHandle = pUnlock->phAllocations[ui];
-                    Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)UnlockHandle, UnlockAdapter, UnlockDevice, &UnlockAlloc);
+                    Status = DxgkVidMmReferenceAllocationAccess((HANDLE)(ULONG_PTR)UnlockHandle, UnlockAdapter, UnlockDevice,
+                                                                FALSE, &ReadOnly, &UnlockAlloc);
                     if (!NT_SUCCESS(Status))
                     {
                         Status = STATUS_INVALID_PARAMETER;
@@ -13399,7 +13437,7 @@ DxgkpDispatchBufferedIoctlWorker(
 
                     if (UserMappingCaller)
                     {
-                        Locked = DxgkVidMmUnmapAllocationUser(UnlockAlloc);
+                        Locked = DxgkVidMmUnmapAllocationUser(UnlockAlloc, ReadOnly);
                         Status = Locked ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
                     }
                     else if (UnlockAlloc->CpuAddress == NULL)
@@ -14906,9 +14944,22 @@ DxgkpDispatchBufferedIoctlWorker(
             {
                 return STATUS_BUFFER_TOO_SMALL;
             }
-            Status = DxgkpOpenSharedBundle((PRXGK_OPENSHAREDBUNDLE_PACKET)SystemBuffer, EmbeddedBufferMode);
-            if (NT_SUCCESS(Status))
-                KmtRequest->Information = RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE;
+            if (InputLength == sizeof(DXGK_SHARED_OPEN) && OutputLength == sizeof(DXGK_SHARED_OPEN))
+            {
+                PDXGK_SHARED_OPEN Open = SystemBuffer;
+
+                Status = DxgkpOpenSharedBundle(&Open->Bundle, &Open->Resource, EmbeddedBufferMode);
+                if (NT_SUCCESS(Status))
+                    KmtRequest->Information = sizeof(*Open);
+            }
+            else if (InputLength == RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE && OutputLength == InputLength)
+            {
+                Status = DxgkpOpenSharedBundle(SystemBuffer, NULL, EmbeddedBufferMode);
+                if (NT_SUCCESS(Status))
+                    KmtRequest->Information = RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE;
+            }
+            else
+                Status = STATUS_INFO_LENGTH_MISMATCH;
             return Status;
 
         case IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER:
