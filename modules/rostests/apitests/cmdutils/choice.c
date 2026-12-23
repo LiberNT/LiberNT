@@ -145,3 +145,51 @@ START_TEST(choice_timeout_values)
 
     CheckTool(L"choice", Tests, ARRAYSIZE(Tests));
 }
+
+START_TEST(choice_extended_keys)
+{
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/C \"A\x007e\" /T 0 /D A", 255, "", BAD_CHARACTER },
+        { L"/C \"A\x007f\" /T 0 /D A", 1, "[A,\x7f]?A\r\n", "" },
+        { L"/C \"A\x0080\" /T 0 /D A", 1, "[A,?]?A\r\n", "" },
+        { L"/C \"A\x0085\" /T 0 /D A", 1, "[A,?]?A\r\n", "" },
+        { L"/C \"A\x009f\" /T 0 /D A", 1, "[A,?]?A\r\n", "" },
+        { L"/C \"A\x00a0\" /T 0 /D A", 255, "", BAD_CHARACTER },
+        { L"/C \"A\x00a1\" /T 0 /D A", 1, "[A,\xad]?A\r\n", "" },
+        { L"/C \"A\x00e9\" /T 0 /D A", 1, "[A,\x82]?A\r\n", "" },
+        { L"/C \"A\x00fe\" /T 0 /D A", 1, "[A,_]?A\r\n", "" },
+        { L"/C \"A\x00ff\" /T 0 /D A", 1, "[A,\x98]?A\r\n", "" },
+        { L"/C \"A\x1680\" /T 0 /D A", 1, "[A,?]?A\r\n", "" },
+        { L"/C \"A\x2003\" /T 0 /D A", 1, "[A, ]?A\r\n", "" },
+        { L"/C \"A\x2500\" /T 0 /D A", 1, "[A,\xc4]?A\r\n", "" },
+        { L"/C \"A\x25a0\" /T 0 /D A", 1, "[A,\xfe]?A\r\n", "" },
+        { L"/C \"A\x4e2d\" /T 0 /D A", 1, "[A,?]?A\r\n", "" },
+        { L"/C \"A\x00e9\" /T 0 /D \x00e9", 2, "[A,\x82]?\x82\r\n", "" },
+        { L"/C \"A\x00e9\" /T 0 /D \x00c9", 255, "",
+          "ERROR: Invalid syntax. Default choice is not found in the specified choices.\r\n" HINT },
+        { L"/C \"A\x00e9\" /CS /T 0 /D \x00e9", 2, "[A,\x82]?\x82\r\n", "" },
+        { L"/C \"A\x00e9\" /CS /T 0 /D \x00c9", 255, "",
+          "ERROR: Invalid syntax. Default choice is not found in the specified choices.\r\n" HINT },
+        { L"/C \"\x00e9\x00c9\" /T 0 /D \x00e9", 1, "[\x82,\x90]?\x82\r\n", "" },
+        { L"/C \"\x00e9\x00c9\" /CS /T 0 /D \x00c9", 2, "[\x82,\x90]?\x90\r\n", "" },
+        { L"/C \"A\x00e9\x00e9\" /T 0 /D A", 255, "", "ERROR: Duplicate choices are not allowed.\r\n" },
+        { L"/C \"A\x00e6\" /T 0 /D \x00e6", 2, "[A,\x91]?\x91\r\n", "" },
+        { L"/C \"A\x03b1\" /T 0 /D \x03b1", 2, "[A,\xe0]?\xe0\r\n", "" },
+        { L"/C \"A\x03b1\" /T 0 /D \x0391", 255, "",
+          "ERROR: Invalid syntax. Default choice is not found in the specified choices.\r\n" HINT },
+        { L"/C \"A\x017f\" /T 0 /D S", 255, "",
+          "ERROR: Invalid syntax. Default choice is not found in the specified choices.\r\n" HINT },
+        { L"/C AY /T 0 /D y", 2, "[A,Y]?Y\r\n", "" },
+        { L"/C AY /CS /T 0 /D y", 255, "",
+          "ERROR: Invalid syntax. Default choice is not found in the specified choices.\r\n" HINT },
+    };
+
+    if (GetOEMCP() != 437)
+    {
+        skip("Extended choice output requires OEM code page 437\n");
+        return;
+    }
+
+    CheckTool(L"choice", Tests, ARRAYSIZE(Tests));
+}

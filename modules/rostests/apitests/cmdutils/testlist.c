@@ -4,6 +4,7 @@
 extern void func_where_option_errors(void);
 extern void func_attrib(void);
 extern void func_choice(void);
+extern void func_choice_extended_keys(void);
 extern void func_choice_timeout_values(void);
 extern void func_clip(void);
 extern void func_comp(void);
@@ -39,6 +40,7 @@ const struct test winetest_testlist[] =
     { "where_option_errors", func_where_option_errors },
     { "attrib", func_attrib },
     { "choice", func_choice },
+    { "choice_extended_keys", func_choice_extended_keys },
     { "choice_timeout_values", func_choice_timeout_values },
     { "clip", func_clip },
     { "comp", func_comp },
