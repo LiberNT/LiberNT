@@ -1,0 +1,269 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     An NDIS 6 miniport gets its regular OID requests one at a time
+ * COPYRIGHT:   Copyright 2026 Rivaldo Freitas de Carvalho
+ *
+ * MINIPORT_OID_REQUEST: if the function returns NDIS_STATUS_PENDING, NDIS does not call it again for the adapter
+ * until the pending request is complete.
+ */
+
+#include "drivers/network/ndis/ndis/60adapter.c"
+#include "drivers/network/ndis/ndis/60filter.c"
+#include "drivers/network/ndis/ndis/60oid.c"
+#include <hostrt.h>
+
+#define FIRST_STATUS ((NDIS_STATUS)0x7E570000)
+
+typedef enum { MiniportPends, MiniportCompletesThenPends, MiniportReturns } MINIPORT_MODE;
+
+typedef struct
+{
+    NDIS_OID_REQUEST Request;
+    NDIS6_OID_WAITER Waiter;
+    NDIS6_PROTOCOL_PENDING_OID Pending;
+    ULONG Calls;
+} TEST_REQUEST;
+
+ERESOURCE AdapterListResource;
+KSPIN_LOCK AdapterListLock;
+
+static DEVICE_OBJECT Pdo, Fdo, LowerDevice;
+static LOGICAL_ADAPTER Adapter;
+static PNDIS6_ADAPTER_EXT Ext;
+static NDIS6_DRIVER_BLOCK Block;
+static NDIS6_PROTOCOL_BINDING Binding;
+static TEST_REQUEST Requests[4];
+static TEST_REQUEST *InMiniport;
+static MINIPORT_MODE Mode;
+static NDIS_STATUS ReturnStatus;
+static ULONG Overlaps, Calls, Cancels;
+static BOOLEAN Completing, InWorker;
+
+static NDIS_STATUS NTAPI FakeOidRequest(NDIS_HANDLE MiniportAdapterContext, PNDIS_OID_REQUEST OidRequest)
+{
+    TEST_REQUEST *Test = CONTAINING_RECORD(OidRequest, TEST_REQUEST, Request);
+
+    (void)MiniportAdapterContext;
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    HOST_CHECK_MSG(!Completing, "a request entered the miniport from its own completion\n");
+    if (InWorker)
+        HOST_CHECK_MSG(Ext->LegacyRequestRundown.Count != 0, "HaltEx does not wait for the call of a request that waited\n");
+    if (InMiniport != NULL)
+        Overlaps++;
+    Calls++;
+    Test->Calls++;
+    if (Mode == MiniportReturns)
+        return ReturnStatus;
+    InMiniport = Test;
+    if (Mode == MiniportCompletesThenPends)
+    {
+        InMiniport = NULL;
+        NdisMOidRequestComplete(&Adapter, OidRequest, ReturnStatus);
+    }
+    return NDIS_STATUS_PENDING;
+}
+
+static VOID NTAPI FakeCancelOidRequest(NDIS_HANDLE MiniportAdapterContext, PVOID RequestId)
+{
+    (void)MiniportAdapterContext; (void)RequestId;
+    Cancels++;
+}
+
+/* What the adapter's initialization takes from the rest of NDIS */
+VOID NTAPI MiniportHangDpc(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2) { (void)Dpc; (void)Context; (void)Argument1; (void)Argument2; }
+BOOLEAN Ndis6WdiOidRequestComplete(PLOGICAL_ADAPTER LogicalAdapter, PNDIS_OID_REQUEST OidRequest, NDIS_STATUS Status) { (void)LogicalAdapter; (void)OidRequest; (void)Status; return FALSE; }
+BOOLEAN Ndis6IsNetLuidIndexAllocated(NET_IFTYPE IfType, UINT32 Index) { (void)IfType; (void)Index; return FALSE; }
+NDIS_HANDLE NTAPI NdisAllocateNetBufferListPool(NDIS_HANDLE Handle, PNET_BUFFER_LIST_POOL_PARAMETERS Parameters) { (void)Handle; (void)Parameters; return NULL; }
+VOID NTAPI NdisAllocateBufferPool(PNDIS_STATUS Status, PNDIS_HANDLE Pool, UINT Count) { (void)Pool; (void)Count; *Status = NDIS_STATUS_RESOURCES; }
+VOID NTAPI NdisAllocatePacketPool(PNDIS_STATUS Status, PNDIS_HANDLE Pool, UINT Count, UINT Length) { (void)Pool; (void)Count; (void)Length; *Status = NDIS_STATUS_RESOURCES; }
+VOID NTAPI MiniRequestComplete(NDIS_HANDLE Handle, NDIS_STATUS Status) { (void)Handle; (void)Status; }
+NTSTATUS NTAPI IoGetDeviceProperty(PDEVICE_OBJECT DeviceObject, DEVICE_REGISTRY_PROPERTY Property, ULONG Length, PVOID Buffer, PULONG ResultLength) { (void)DeviceObject; (void)Property; (void)Length; (void)Buffer; (void)ResultLength; return STATUS_UNSUCCESSFUL; }
+NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT DeviceObject, CONST GUID *Class, PUNICODE_STRING Reference, PUNICODE_STRING Link) { (void)DeviceObject; (void)Class; (void)Reference; (void)Link; return STATUS_UNSUCCESSFUL; }
+NTSTATUS NTAPI IoOpenDeviceRegistryKey(PDEVICE_OBJECT DeviceObject, ULONG DevInstKeyType, ACCESS_MASK DesiredAccess, PHANDLE DevInstRegKey) { (void)DeviceObject; (void)DevInstKeyType; (void)DesiredAccess; (void)DevInstRegKey; return STATUS_UNSUCCESSFUL; }
+VOID MiniInsertAdapter(PLOGICAL_ADAPTER LogicalAdapter) { (void)LogicalAdapter; }
+
+static VOID Start(MINIPORT_MODE NewMode)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\{0}");
+    ULONG i;
+
+    RtlZeroMemory(&Block, sizeof(Block));
+    RtlZeroMemory(Requests, sizeof(Requests));
+    Block.Characteristics.OidRequestHandler = FakeOidRequest;
+    Block.Characteristics.CancelOidRequestHandler = FakeCancelOidRequest;
+    HOST_CHECK(Ndis6InitializeLogicalAdapter(&Block, &Pdo, &Fdo, &LowerDevice, &Name, TRUE, &Block, &Adapter) == NDIS_STATUS_SUCCESS);
+    Ext = NDIS6_EXT(&Adapter);
+    Ext->Initialized = TRUE;
+    for (i = 0; i < RTL_NUMBER_OF(Requests); i++)
+    {
+        Requests[i].Request.RequestType = NdisRequestSetInformation;
+        Requests[i].Request.DATA.SET_INFORMATION.Oid = OID_GEN_CURRENT_LOOKAHEAD;
+        Requests[i].Request.RequestId = &Requests[i].Waiter;
+        Requests[i].Pending.Signature = NDIS6_PROTOCOL_PENDING_OID_SIGNATURE;
+        Requests[i].Pending.Binding = &Binding;
+        Ndis6SetPendingOidContext(&Requests[i].Request, &Requests[i].Pending);
+        Requests[i].Waiter.CompletionStatus = NDIS_STATUS_PENDING;
+        KeInitializeEvent(&Requests[i].Waiter.Event, NotificationEvent, FALSE);
+        InsertTailList(&Ext->OidWaiters, &Requests[i].Waiter.ListEntry);
+    }
+    InMiniport = NULL;
+    Mode = NewMode;
+    Overlaps = Calls = Cancels = 0;
+}
+
+static NDIS_STATUS Send(ULONG Index)
+{
+    return Ndis6FilterDispatchOidRequest(&Adapter, &Requests[Index].Request);
+}
+
+static VOID Complete(ULONG Index, NDIS_STATUS Status)
+{
+    HOST_CHECK_MSG(InMiniport == &Requests[Index], "request %lu is not the one in the miniport\n", Index);
+    InMiniport = NULL;
+    Completing = TRUE;
+    NdisMOidRequestComplete(&Adapter, &Requests[Index].Request, Status);
+    Completing = FALSE;
+}
+
+static VOID RunQueue(VOID)
+{
+    InWorker = TRUE;
+    HostRunWorkItems();
+    InWorker = FALSE;
+}
+
+/* Every request is done, and nothing of it is left */
+static VOID Finish(VOID)
+{
+    HOST_CHECK_MSG(Overlaps == 0, "%lu requests entered the miniport while another was pending\n", Overlaps);
+    HOST_CHECK(HostQueuedWorkItems() == 0);
+    HOST_CHECK(IsListEmpty(&Ext->FilterOidContextList));
+    ExWaitForRundownProtectionRelease(&Ext->LegacyRequestRundown);
+    ExWaitForRundownProtectionRelease(&Ext->LifecycleRundown);
+    ExFreePoolWithTag(Ext, NDIS6_ADAPTER_TAG);
+    HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%lu allocations, %lu frees\n", HostPoolAllocations, HostPoolFrees);
+}
+
+static VOID TestOrder(VOID)
+{
+    ULONG i;
+
+    Start(MiniportPends);
+    for (i = 0; i < 4; i++)
+        HOST_CHECK(Send(i) == NDIS_STATUS_PENDING);
+    HOST_CHECK_MSG(Calls == 1, "the miniport has %lu requests\n", Calls);
+    for (i = 0; i < 4; i++)
+    {
+        HOST_CHECK_MSG(Calls == i + 1, "the miniport saw %lu requests before the completion of %lu\n", Calls, i);
+        InMiniport = &Requests[i];
+        HOST_CHECK(Requests[i].Calls == 1);
+        HOST_CHECK(Requests[i].Waiter.CompletionStatus == NDIS_STATUS_PENDING);
+        Complete(i, FIRST_STATUS + i);
+        HOST_CHECK(Requests[i].Waiter.CompletionStatus == FIRST_STATUS + (NDIS_STATUS)i);
+        RunQueue();
+    }
+    Finish();
+}
+
+static VOID TestCompletionInsideHandler(VOID)
+{
+    Start(MiniportCompletesThenPends);
+    ReturnStatus = FIRST_STATUS;
+    HOST_CHECK(Send(0) == NDIS_STATUS_PENDING);
+    HOST_CHECK(Requests[0].Waiter.CompletionStatus == FIRST_STATUS);
+    HOST_CHECK(Send(1) == NDIS_STATUS_PENDING);
+    HOST_CHECK_MSG(Requests[1].Calls == 1 && HostQueuedWorkItems() == 0, "the miniport is idle and the request waits\n");
+
+    Mode = MiniportPends;
+    HOST_CHECK(Send(2) == NDIS_STATUS_PENDING);
+    HOST_CHECK(Send(3) == NDIS_STATUS_PENDING);
+    Mode = MiniportCompletesThenPends;
+    InMiniport = &Requests[2];
+    Complete(2, FIRST_STATUS);
+    RunQueue();
+    HOST_CHECK(Requests[3].Calls == 1 && Requests[3].Waiter.CompletionStatus == FIRST_STATUS);
+    Finish();
+}
+
+static VOID TestSynchronousStatus(VOID)
+{
+    Start(MiniportReturns);
+    ReturnStatus = FIRST_STATUS;
+    HOST_CHECK(Send(0) == FIRST_STATUS);
+    ReturnStatus = NDIS_STATUS_SUCCESS;
+    HOST_CHECK(Send(1) == NDIS_STATUS_SUCCESS);
+
+    Mode = MiniportPends;
+    HOST_CHECK(Send(2) == NDIS_STATUS_PENDING);
+    HOST_CHECK(Send(3) == NDIS_STATUS_PENDING);
+    Mode = MiniportReturns;
+    ReturnStatus = NDIS_STATUS_NOT_ACCEPTED;
+    InMiniport = &Requests[2];
+    Complete(2, NDIS_STATUS_SUCCESS);
+    RunQueue();
+    HOST_CHECK_MSG(Requests[3].Waiter.CompletionStatus == NDIS_STATUS_NOT_ACCEPTED,
+                   "the origin of a request that waited got 0x%08lx\n", (ULONG)Requests[3].Waiter.CompletionStatus);
+    Finish();
+}
+
+static VOID TestCancel(VOID)
+{
+    Start(MiniportPends);
+    HOST_CHECK(Send(0) == NDIS_STATUS_PENDING);
+    HOST_CHECK(Send(1) == NDIS_STATUS_PENDING);
+    HOST_CHECK(Send(2) == NDIS_STATUS_PENDING);
+    HOST_CHECK(Send(3) == NDIS_STATUS_PENDING);
+
+    /* A request that waits is over at once, and the miniport hears nothing of it */
+    Ndis6FilterCancelOidRequestFromProtocol(&Adapter, &Binding, &Requests[1].Waiter, FALSE);
+    HOST_CHECK(Requests[1].Calls == 0 && Cancels == 0);
+    HOST_CHECK(Requests[1].Waiter.CompletionStatus == NDIS_STATUS_REQUEST_ABORTED);
+    HOST_CHECK(Requests[0].Waiter.CompletionStatus == NDIS_STATUS_PENDING);
+
+    /* The request in the miniport is the miniport's to cancel */
+    Ndis6FilterCancelOidRequestFromProtocol(&Adapter, &Binding, &Requests[0].Waiter, FALSE);
+    HOST_CHECK(Cancels == 1);
+
+    /* Canceled between its turn and its call */
+    InMiniport = &Requests[0];
+    Complete(0, NDIS_STATUS_REQUEST_ABORTED);
+    Ndis6FilterCancelOidRequestFromProtocol(&Adapter, &Binding, &Requests[2].Waiter, FALSE);
+    RunQueue();
+    HOST_CHECK(Requests[2].Calls == 0);
+    HOST_CHECK(Requests[2].Waiter.CompletionStatus == NDIS_STATUS_REQUEST_ABORTED);
+
+    HOST_CHECK(Requests[3].Calls == 1);
+    InMiniport = &Requests[3];
+    Complete(3, NDIS_STATUS_SUCCESS);
+    HOST_CHECK(Requests[3].Waiter.CompletionStatus == NDIS_STATUS_SUCCESS);
+    Finish();
+}
+
+static VOID TestAdapterGone(VOID)
+{
+    Start(MiniportPends);
+    HOST_CHECK(Send(0) == NDIS_STATUS_PENDING);
+    HOST_CHECK(Send(1) == NDIS_STATUS_PENDING);
+    HOST_CHECK(Send(2) == NDIS_STATUS_PENDING);
+    Ext->Initialized = FALSE;
+    InMiniport = &Requests[0];
+    Complete(0, NDIS_STATUS_SUCCESS);
+    RunQueue();
+    HOST_CHECK(Requests[1].Calls == 0 && Requests[2].Calls == 0);
+    HOST_CHECK(Requests[1].Waiter.CompletionStatus == NDIS_STATUS_ADAPTER_NOT_READY);
+    HOST_CHECK(Requests[2].Waiter.CompletionStatus == NDIS_STATUS_ADAPTER_NOT_READY);
+    HOST_CHECK(Send(3) == NDIS_STATUS_ADAPTER_NOT_READY);
+    Finish();
+}
+
+int main(void)
+{
+    HostIrql = PASSIVE_LEVEL;
+    TestOrder();
+    TestCompletionInsideHandler();
+    TestSynchronousStatus();
+    TestCancel();
+    TestAdapterGone();
+    return HOST_CHECK_DONE();
+}
