@@ -18,6 +18,7 @@ list(APPEND SOURCE
     timeout.c
     testlist.c
     tzutil.c
+    where.c
     wmic.c
     xcopy.c)
 
