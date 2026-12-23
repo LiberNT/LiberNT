@@ -6419,6 +6419,12 @@ DxgkpExecuteMmioFlipOnce(
         Status = STATUS_DEVICE_REMOVED;
         goto Cleanup;
     }
+    /* The driver never shows a buffer of the mode before, and the wait for it would cost the device */
+    if (Entry->CompositorGeneration != 0 && !DxgkVidPnCompositorModeKept(Adapter, Entry->VidPnSourceId))
+    {
+        Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
+        goto Cleanup;
+    }
     ModeSetGeneration = InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[Queue->VidPnSourceId], 0, 0);
     Queue->MmioPendingAllocation = Allocation;
     Queue->MmioPendingHandle = Entry->hSource;
