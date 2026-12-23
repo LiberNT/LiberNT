@@ -580,6 +580,7 @@ public:
     void LV_RefreshItem(INT iItem);
     BOOL LoadsIconsInBackground();
     BOOL LoadItemIcon(PCUITEMID_CHILD pidl);
+    void ForgetItemIcon(PCUITEMID_CHILD pidl);
     INT PeekItemImage(INT iItem);
     INT GetPlaceholderImage(PCUITEMID_CHILD pidl);
     void LV_RefreshItems();
@@ -2642,6 +2643,7 @@ BOOLEAN CDefView::LV_RenameItem(PCUITEMID_CHILD pidlOld, PCUITEMID_CHILD pidlNew
         // Store old pidl until new item is replaced
         LPVOID oldPidl = reinterpret_cast<LPVOID>(lvItem.lParam);
 
+        ForgetItemIcon(static_cast<PCUITEMID_CHILD>(oldPidl));
         const BOOL background = PeekItemImage(nItem) != I_IMAGECALLBACK && LoadsIconsInBackground();
         lvItem.mask = LVIF_PARAM | LVIF_TEXT | (background ? 0 : LVIF_IMAGE);
         lvItem.iItem = nItem;
@@ -2673,6 +2675,7 @@ BOOL CDefView::LV_UpdateItem(INT nItem, PCUITEMID_CHILD pidl)
     {
         _DoFolderViewCB(SFVM_UPDATINGOBJECT, nItem, (LPARAM)pidl);
 
+        ForgetItemIcon(_PidlByItem(nItem));
         const BOOL background = PeekItemImage(nItem) != I_IMAGECALLBACK && LoadsIconsInBackground();
         lvItem.mask = background ? 0 : LVIF_IMAGE;
         lvItem.iItem = nItem;
@@ -2727,6 +2730,12 @@ BOOL CDefView::LoadItemIcon(PCUITEMID_CHILD pidl)
     return pidl && LoadsIconsInBackground() && RequestIcon(m_IconLoader, pidl, reinterpret_cast<LPARAM>(pidl));
 }
 
+void CDefView::ForgetItemIcon(PCUITEMID_CHILD pidl)
+{
+    if (m_IconLoader && pidl)
+        ForgetIcon(m_IconLoader, reinterpret_cast<LPARAM>(pidl));
+}
+
 INT CDefView::PeekItemImage(INT iItem)
 {
     LVITEMW lvItem = { LVIF_IMAGE, iItem };
@@ -2776,6 +2785,7 @@ void CDefView::LV_RefreshItem(INT iItem)
 {
     ASSERT(m_ListView);
 
+    ForgetItemIcon(_PidlByItem(iItem));
     if (PeekItemImage(iItem) == I_IMAGECALLBACK || !LoadItemIcon(_PidlByItem(iItem)))
     {
         LVITEMW lvItem = { LVIF_IMAGE };
