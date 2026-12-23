@@ -23,10 +23,19 @@ def capabilities(profile):
         formats.append(b"application/pdf")
     if profile == 5:
         formats = [b"application/pdf"]
+    if profile >= 6:
+        formats = [b"image/pwg-raster"]
+        if profile == 7:
+            formats.append(b"application/pdf")
     data = attribute(0x49, "document-format-supported", formats[0])
     for value in formats[1:]:
         data += attribute(0x49, "", value)
-    if profile != 5:
+    if profile >= 6:
+        dpi = 600 if profile == 8 else 300
+        data += attribute(0x32, "pwg-raster-document-resolution-supported", struct.pack(">IIB", dpi, dpi, 3))
+        data += attribute(0x44, "pwg-raster-document-type-supported", b"black_1" if profile == 9 else b"sgray_8")
+        data += attribute(0x44, "sides-supported", b"one-sided")
+    elif profile != 5:
         height = 64 if profile == 3 else 128
         data += attribute(0x21, "pclm-strip-height-supported", struct.pack(">I", height))
         data += attribute(0x44, "pclm-compression-method-preferred", b"rle")
@@ -39,16 +48,23 @@ def capabilities(profile):
 
 def validate_document(profile, body):
     """Reject incompatible, mislabelled or duplicate submissions."""
-    if profile == 4:
+    if profile in (4, 8, 9):
         return False
-    mime = b"application/pdf" if profile in (2, 5) else b"application/PCLm"
+    mime = b"application/pdf" if profile in (2, 5, 7) else b"application/PCLm"
+    if profile == 6:
+        mime = b"image/pwg-raster"
     if attribute(0x49, "document-format", mime) not in body:
         return False
-    start = body.find(b"\x03%PDF-")
+    start = body.find(b"\x03RaS2" if profile == 6 else b"\x03%PDF-")
     if start < 0:
         return False
     document = body[start + 1:]
-    if mime == b"application/PCLm":
+    if profile == 6:
+        if attribute(0x44, "media", b"na_letter_8.5x11in") not in body[:start]:
+            return False
+        if attribute(0x44, "sides", b"one-sided") not in body[:start]:
+            return False
+    elif mime == b"application/PCLm":
         height = b"64" if profile == 3 else b"128"
         if not document.startswith(b"%PDF-1.7\n%PCLm 1.0\n"):
             return False
@@ -65,10 +81,10 @@ def validate_document(profile, body):
 
 
 class Printer(BaseHTTPRequestHandler):
-    """Expose five local queues on one IPP listener."""
+    """Expose nine local queues on one IPP listener."""
 
     def do_POST(self):
-        if self.path not in {f"/ipp/{i}" for i in range(1, 6)}:
+        if self.path not in {f"/ipp/{i}" for i in range(1, 10)}:
             self.send_error(404)
             return
         profile = int(self.path[-1])

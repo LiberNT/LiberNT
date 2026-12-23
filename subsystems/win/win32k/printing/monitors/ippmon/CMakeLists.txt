@@ -2,6 +2,7 @@ spec2def(ippmon.dll ippmon.spec)
 
 add_library(ippmon MODULE
     ../pclm/pclm.c
+    ../pclm/pwg.c
     config.c
     ipp.c
     main.c

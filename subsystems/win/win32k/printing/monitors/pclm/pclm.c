@@ -4,7 +4,7 @@
  * PURPOSE:     Convert the fixed 300 dpi LntFile raster layout to monochrome PCLm
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#include "pclm.h"
+#include "raster.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,8 +12,8 @@
 #include <zlib.h>
 
 #define MAX_BYTES ((size_t)64 * 1024 * 1024)
-#define MAX_PAGES 64
-#define MAX_SIDE 4200
+#define MAX_PAGES RASTER_MAX_PAGES
+#define MAX_SIDE RASTER_MAX_SIDE
 #define ROWS 16
 #define MAX_OBJECTS (3 + MAX_PAGES * (2 + (MAX_SIDE + ROWS - 1) / ROWS))
 
@@ -130,30 +130,56 @@ ReadPage(RASTER_JOB *Job)
            Expect(Job, Page + 3) && Take(Job, " 0 R >>\nstream\n");
 }
 
+/* A cursor can be copied at a row boundary even within a PDF run. */
+int
+RasterRead(RASTER_CURSOR *Cursor, unsigned char *Dest, unsigned int Size)
+{
+    while (Size)
+    {
+        unsigned int N;
+        if (!Cursor->Left)
+        {
+            unsigned int Tag;
+            if (Cursor->Next == Cursor->End || *Cursor->Next == 128)
+                return 0;
+            Tag = *Cursor->Next++;
+            Cursor->Repeat = Tag > 128;
+            Cursor->Left = Cursor->Repeat ? 257 - Tag : Tag + 1;
+            if ((size_t)(Cursor->End - Cursor->Next) < (Cursor->Repeat ? 1 : Cursor->Left))
+                return 0;
+        }
+        N = Size < Cursor->Left ? Size : Cursor->Left;
+        Cursor->Left -= N;
+        if (Cursor->Repeat)
+        {
+            if (Dest)
+                memset(Dest, *Cursor->Next, N);
+            if (!Cursor->Left)
+                ++Cursor->Next;
+        }
+        else
+        {
+            if (Dest)
+                memcpy(Dest, Cursor->Next, N);
+            Cursor->Next += N;
+        }
+        if (Dest)
+            Dest += N;
+        Size -= N;
+    }
+    return 1;
+}
+
 static int
 DecodeStrip(RASTER_JOB *Job, unsigned int Lines)
 {
-    unsigned int N, Pixel, Size = Lines * Job->Width;
+    unsigned int Pixel, Size = Lines * Job->Width;
     unsigned char *Dest = Job->Pixels;
     const unsigned char *Src;
-    for (N = 0; N < Size * 3;)
-    {
-        unsigned int Tag, Run;
-        if (Job->Next == Job->End || *Job->Next == 128)
-            return 0;
-        Tag = *Job->Next++;
-        Run = Tag < 128 ? Tag + 1 : 257 - Tag;
-        if (Run > Size * 3 - N || (size_t)(Job->End - Job->Next) < (Tag < 128 ? Run : 1))
-            return 0;
-        if (Tag < 128)
-        {
-            memcpy(Dest + N, Job->Next, Run);
-            Job->Next += Run;
-        }
-        else
-            memset(Dest + N, *Job->Next++, Run);
-        N += Run;
-    }
+    RASTER_CURSOR Cursor = {Job->Next, Job->End, 0, 0};
+    if (!RasterRead(&Cursor, Dest, Size * 3) || Cursor.Left)
+        return 0;
+    Job->Next = Cursor.Next;
     for (Pixel = 0, Src = Dest; Pixel < Size; ++Pixel, Src += 3)
         Dest[Pixel] = (unsigned char)((77 * Src[0] + 150 * Src[1] + 29 * Src[2] + 128) >> 8);
     return 1;
@@ -354,12 +380,9 @@ Done:
 }
 
 static int
-ConvertPage(RASTER_JOB *Job, PRINT_BUFFER *Out, unsigned int StripHeight)
+EndImage(RASTER_JOB *Job, const unsigned char *Start)
 {
-    const unsigned char *Start = Job->Next;
     unsigned int I;
-    if (StripHeight ? !WriteTicketPage(Job, Out, StripHeight) : !WritePage(Job, Out))
-        return 0;
     if (!Take(Job, "\200"))
         return 0;
     I = (unsigned int)(Job->Next - Start);
@@ -372,11 +395,11 @@ Finish(RASTER_JOB *Job, PRINT_BUFFER *Out)
 {
     unsigned int I, Xref, Objects = 3 + 4 * Job->Count;
     if (!Job->Count || !Take(Job, " 0 obj\n<< /Type /Pages /Kids [") ||
-        !BeginObject(Job, Out, 2) || !WriteText(Out, "<< /Type /Pages /Kids ["))
+        (Out && (!BeginObject(Job, Out, 2) || !WriteText(Out, "<< /Type /Pages /Kids ["))))
         return 0;
     for (I = 0; I < Job->Count; ++I)
         if (!Take(Job, " ") || !Expect(Job, 3 + 4 * I) || !Take(Job, " 0 R") ||
-            !WriteText(Out, " %u 0 R", Job->Pages[I]))
+            (Out && !WriteText(Out, " %u 0 R", Job->Pages[I])))
             return 0;
     if (!Take(Job, " ] /Count ") || !Expect(Job, Job->Count) ||
         !Take(Job, " >>\nendobj\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\nxref\n0 ") ||
@@ -387,8 +410,11 @@ Finish(RASTER_JOB *Job, PRINT_BUFFER *Out)
             return 0;
     if (!Take(Job, "trailer\n<< /Size ") || !Expect(Job, Objects) ||
         !Take(Job, " /Root 1 0 R >>\nstartxref\n") || !Number(Job, &Xref) ||
-        !Take(Job, "\n%%EOF\n") || Job->Next != Job->End ||
-        !WriteText(Out, " ] /Count %u >>\nendobj\n", Job->Count) || !BeginObject(Job, Out, 1) ||
+        !Take(Job, "\n%%EOF\n") || Job->Next != Job->End)
+        return 0;
+    if (!Out)
+        return 1;
+    if (!WriteText(Out, " ] /Count %u >>\nendobj\n", Job->Count) || !BeginObject(Job, Out, 1) ||
         !WriteText(Out, "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"))
         return 0;
     Xref = (unsigned int)Out->Length;
@@ -418,7 +444,12 @@ PclmConvert(const PRINT_BUFFER *Input, PRINT_BUFFER *Output, unsigned int StripH
         goto Done;
     while (Job->End - Job->Next >= 2 && memcmp(Job->Next, "2 ", 2) != 0)
     {
-        if (Job->Count == MAX_PAGES || !ReadPage(Job) || !ConvertPage(Job, Output, StripHeight))
+        const unsigned char *Start;
+        if (Job->Count == MAX_PAGES || !ReadPage(Job))
+            goto Done;
+        Start = Job->Next;
+        if (!(StripHeight ? WriteTicketPage(Job, Output, StripHeight) : WritePage(Job, Output)) ||
+            !EndImage(Job, Start))
             goto Done;
         ++Job->Count;
     }
@@ -426,6 +457,50 @@ PclmConvert(const PRINT_BUFFER *Input, PRINT_BUFFER *Output, unsigned int StripH
 Done:
     if (!Ok)
         Output->Length = 0;
+    free(Job);
+    return Ok;
+}
+
+int
+RasterVisit(const PRINT_BUFFER *Input, RASTER_PAGE_FN Page, void *Context)
+{
+    RASTER_JOB *Job;
+    RASTER_CURSOR *Rows;
+    int Ok = 0;
+    if (!Input->Length || Input->Length > MAX_BYTES)
+        return 0;
+    Job = calloc(1, sizeof(*Job));
+    Rows = malloc(MAX_SIDE * sizeof(*Rows));
+    if (!Job || !Rows)
+        goto Done;
+    Job->Next = Input->Data;
+    Job->End = Job->Next + Input->Length;
+    if (!Take(Job, "%PDF-1.4\n%\342\343\317\323\n"))
+        goto Done;
+    while (Job->End - Job->Next >= 2 && memcmp(Job->Next, "2 ", 2) != 0)
+    {
+        unsigned int Y;
+        RASTER_CURSOR Cursor = {0};
+        const unsigned char *Start;
+        if (Job->Count == MAX_PAGES || !ReadPage(Job))
+            goto Done;
+        Start = Cursor.Next = Job->Next;
+        Cursor.End = Job->End;
+        for (Y = 0; Y < Job->Height; ++Y)
+        {
+            Rows[Y] = Cursor;
+            if (!RasterRead(&Cursor, NULL, 3 * Job->Width))
+                goto Done;
+        }
+        Job->Next = Cursor.Next;
+        if (Cursor.Left || !EndImage(Job, Start) ||
+            !Page(Context, Job->Count, Job->Width, Job->Height, Rows))
+            goto Done;
+        ++Job->Count;
+    }
+    Ok = Expect(Job, 2) && Finish(Job, NULL);
+Done:
+    free(Rows);
     free(Job);
     return Ok;
 }

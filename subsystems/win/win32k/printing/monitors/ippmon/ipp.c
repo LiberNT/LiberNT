@@ -7,7 +7,7 @@
 
 #include "precomp.h"
 #include "retry.h"
-#include "pclm.h"
+#include "pwg.h"
 
 #define IPP_TAG_OPERATION_ATTRIBUTES 0x01
 #define IPP_TAG_JOB_ATTRIBUTES 0x02
@@ -249,6 +249,10 @@ IppMonBuildGetAttributesRequest(PCSTR PrinterUri, DWORD RequestId, PBYTE *Data, 
     static PCSTR const Requested[] =
     {
         "document-format-supported",
+        "pwg-raster-document-resolution-supported",
+        "pwg-raster-document-type-supported",
+        "pwg-raster-document-sheet-back",
+        "sides-supported",
         "pclm-source-resolution-supported",
         "pclm-compression-method-preferred",
         "pclm-strip-height-supported",
@@ -275,6 +279,7 @@ IppMonBuildGetAttributesRequest(PCSTR PrinterUri, DWORD RequestId, PBYTE *Data, 
 
 static DWORD
 IppMonBuildPrintJobRequest(PCSTR PrinterUri, DWORD RequestId, PCSTR JobNameUtf8, PCSTR Format,
+                           const PWG_PROFILE *Pwg,
                            PBYTE *Data, PDWORD Length)
 {
     IPP_WRITER Writer;
@@ -289,6 +294,13 @@ IppMonBuildPrintJobRequest(PCSTR PrinterUri, DWORD RequestId, PCSTR JobNameUtf8,
     IppWriteStringAttribute(&Writer, IPP_TAG_NAME_WITHOUT_LANGUAGE, "job-name", JobNameUtf8);
     IppWriteStringAttribute(&Writer, IPP_TAG_MIME_MEDIA_TYPE, "document-format", Format);
     IppWriteBooleanAttribute(&Writer, "ipp-attribute-fidelity", TRUE);
+    if (Pwg->Media)
+    {
+        static PCSTR const Sides[] = {"one-sided", "two-sided-long-edge", "two-sided-short-edge"};
+        IppWriteU8(&Writer, IPP_TAG_JOB_ATTRIBUTES);
+        IppWriteStringAttribute(&Writer, IPP_TAG_KEYWORD, "media", Pwg->Media);
+        IppWriteStringAttribute(&Writer, IPP_TAG_KEYWORD, "sides", Sides[Pwg->Sides]);
+    }
 
     return IppMonFinishRequest(&Writer, Data, Length);
 }
@@ -402,6 +414,42 @@ IppMonAsciiToWide(PCSTR Value)
     return Wide;
 }
 
+static VOID
+IppMonReadPwg(PIPPMON_RESPONSE Response, PCSTR Name, BYTE Tag, const BYTE *Value, WORD Length)
+{
+    CHAR Keyword[32];
+    if (!_stricmp(Name, "pwg-raster-document-resolution-supported") &&
+        Tag == IPP_TAG_RESOLUTION && Length == 9 && Value[8] == 3 &&
+        IppReadU32(Value) == 300 && IppReadU32(Value + 4) == 300)
+        Response->Pwg300 = TRUE;
+    if (Tag != IPP_TAG_KEYWORD || Length >= sizeof(Keyword) || memchr(Value, 0, Length))
+        return;
+    CopyMemory(Keyword, Value, Length);
+    Keyword[Length] = 0;
+    if (!_stricmp(Name, "pwg-raster-document-type-supported"))
+    {
+        Response->PwgGray |= !strcmp(Keyword, "sgray_8");
+        Response->PwgRgb |= !strcmp(Keyword, "srgb_8");
+    }
+    else if (!_stricmp(Name, "sides-supported"))
+    {
+        Response->Simplex |= !strcmp(Keyword, "one-sided");
+        Response->LongEdge |= !strcmp(Keyword, "two-sided-long-edge");
+        Response->ShortEdge |= !strcmp(Keyword, "two-sided-short-edge");
+    }
+    else if (!_stricmp(Name, "pwg-raster-document-sheet-back"))
+    {
+        static PCSTR const Back[] = {"normal", "flipped", "rotated", "manual-tumble"};
+        DWORD I;
+        for (I = 0; I < ARRAYSIZE(Back); ++I)
+            if (!strcmp(Keyword, Back[I]))
+            {
+                Response->Back = I;
+                Response->HaveBack = TRUE;
+            }
+    }
+}
+
 static DWORD
 IppMonParseResponse(const BYTE *Data, DWORD Length, PIPPMON_RESPONSE Response)
 {
@@ -471,6 +519,7 @@ IppMonParseResponse(const BYTE *Data, DWORD Length, PIPPMON_RESPONSE Response)
 
         if (CurrentGroup == IPP_TAG_PRINTER_ATTRIBUTES)
         {
+            IppMonReadPwg(Response, CurrentName, Tag, Value, ValueLength);
             if (!_stricmp(CurrentName, "pclm-source-resolution-supported") &&
                 Tag == IPP_TAG_RESOLUTION && ValueLength == 9 && Value[8] == 3 &&
                 IppReadU32(Value) == 600 && IppReadU32(Value + 4) == 600)
@@ -1409,12 +1458,73 @@ IppMonGetJobAttributes(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
     return IppMonJobOperation(Monitor, Address, IPP_OP_GET_JOB_ATTRIBUTES, JobId, Response);
 }
 
+static DWORD
+IppMonPwgMedia(PIPPMON_RESPONSE Response)
+{
+    DWORD Mask = 0;
+    PCSTR Values = Response->MediaSupported;
+    DWORD Count = Response->MediaSupportedCount;
+    if (!Response->Pwg300 || (!Response->PwgGray && !Response->PwgRgb) || !Response->Simplex ||
+        !IppMonAsciiListContains(Response->DocumentFormats, Response->DocumentFormatCount, "image/pwg-raster"))
+        return 0;
+    if (IppMonAsciiListContains(Values, Count, "iso_a4_210x297mm"))
+        Mask |= PWG_A4;
+    if (IppMonAsciiListContains(Values, Count, "na_letter_8.5x11in"))
+        Mask |= PWG_LETTER;
+    if (IppMonAsciiListContains(Values, Count, "na_legal_8.5x14in"))
+        Mask |= PWG_LEGAL;
+    return Mask;
+}
+
+static DWORD
+IppMonPwgSettings(PIPPMON_PORT Port, PIPPMON_RESPONSE Caps, PWG_PROFILE *Pwg)
+{
+    DWORD Needed = 0, Error = ERROR_SUCCESS;
+    PJOB_INFO_2W Job;
+    PDEVMODEW Mode;
+    Pwg->MediaMask = IppMonPwgMedia(Caps);
+    Pwg->Channels = Caps->PwgRgb ? 3 : 1;
+    Pwg->Back = Caps->Back;
+    GetJobW(Port->Printer, Port->JobId, 2, NULL, 0, &Needed);
+    if (!Needed || Needed > 1024 * 1024)
+        return ERROR_INVALID_DATA;
+    Job = malloc(Needed);
+    if (!Job)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    if (!GetJobW(Port->Printer, Port->JobId, 2, (PBYTE)Job, Needed, &Needed))
+        Error = GetLastError();
+    else if (Job->pDevMode)
+    {
+        Mode = Job->pDevMode;
+        if (Mode->dmFields & DM_COLOR)
+        {
+            if (Mode->dmColor == DMCOLOR_MONOCHROME && Caps->PwgGray)
+                Pwg->Channels = 1;
+            else if (Mode->dmColor != DMCOLOR_COLOR || !Caps->PwgRgb)
+                Error = ERROR_UNSUPPORTED_TYPE;
+        }
+        if ((Mode->dmFields & DM_DUPLEX) && Mode->dmDuplex != DMDUP_SIMPLEX)
+        {
+            if (Caps->HaveBack && Mode->dmDuplex == DMDUP_VERTICAL && Caps->LongEdge)
+                Pwg->Sides = PWG_LONG;
+            else if (Caps->HaveBack && Mode->dmDuplex == DMDUP_HORIZONTAL && Caps->ShortEdge)
+                Pwg->Sides = PWG_SHORT;
+            else
+                Error = ERROR_UNSUPPORTED_TYPE;
+        }
+    }
+    free(Job);
+    return Error;
+}
+
 DWORD
 IppMonSelectFormat(PIPPMON_RESPONSE Response, PDWORD StripHeight)
 {
     if (StripHeight)
         *StripHeight = 0;
     if (IppMonAsciiListContains(Response->DocumentFormats, Response->DocumentFormatCount, "application/pdf"))
+        return ERROR_SUCCESS;
+    if (IppMonPwgMedia(Response))
         return ERROR_SUCCESS;
     if (!Response->Pclm600 || !Response->PclmRle || (!Response->Pclm64 && !Response->Pclm128) ||
         !IppMonAsciiListContains(Response->DocumentFormats, Response->DocumentFormatCount, "application/PCLm"))
@@ -1426,7 +1536,7 @@ IppMonSelectFormat(PIPPMON_RESPONSE Response, PDWORD StripHeight)
 
 /* Replace only the monitor's private document. Retries then rewind the same bytes. */
 static DWORD
-IppMonConvertPclm(HANDLE File, PULONGLONG Size, DWORD StripHeight)
+IppMonConvertRaster(HANDLE File, PULONGLONG Size, DWORD StripHeight, PWG_PROFILE *Pwg)
 {
     PRINT_BUFFER Input = {0}, Output = {0};
     LARGE_INTEGER Zero = {0};
@@ -1441,7 +1551,8 @@ IppMonConvertPclm(HANDLE File, PULONGLONG Size, DWORD StripHeight)
     if (!SetFilePointerEx(File, Zero, NULL, FILE_BEGIN) ||
         !ReadFile(File, Input.Data, (DWORD)Input.Length, &Bytes, NULL))
         Error = GetLastError();
-    else if (Bytes != Input.Length || !PclmConvert(&Input, &Output, StripHeight))
+    else if (Bytes != Input.Length ||
+             !(StripHeight ? PclmConvert(&Input, &Output, StripHeight) : PwgConvert(&Input, &Output, Pwg)))
         Error = ERROR_INVALID_DATA;
     else if (!SetFilePointerEx(File, Zero, NULL, FILE_BEGIN) ||
              !WriteFile(File, Output.Data, (DWORD)Output.Length, &Bytes, NULL))
@@ -1469,21 +1580,25 @@ IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
     DWORD Error;
 
     DWORD StripHeight = 0;
+    PWG_PROFILE Pwg = {0};
 
-    if (Port && Port->ProbePclm)
+    if (Port && Port->ProbeRaster)
     {
         IPPMON_RESPONSE Capabilities = {0};
         Error = IppMonProbeEndpoint(Monitor, Port->PrinterUri, &Capabilities);
         if (!Error)
             Error = IppMonSelectFormat(&Capabilities, &StripHeight);
+        if (!Error && !StripHeight &&
+            !IppMonAsciiListContains(Capabilities.DocumentFormats, Capabilities.DocumentFormatCount, "application/pdf"))
+            Error = IppMonPwgSettings(Port, &Capabilities, &Pwg);
         IppMonFreeResponse(&Capabilities);
         if (Error)
             return Error;
-        if (StripHeight)
+        if (StripHeight || Pwg.MediaMask)
         {
             if (IppMonJobStopRequested(Port))
                 return ERROR_PRINT_CANCELLED;
-            Error = IppMonConvertPclm(DocumentFile, &DocumentSize, StripHeight);
+            Error = IppMonConvertRaster(DocumentFile, &DocumentSize, StripHeight, &Pwg);
             if (Error)
                 return Error;
         }
@@ -1495,7 +1610,8 @@ IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
 
     RequestId = IppMonNextRequestId(Monitor);
     Error = IppMonBuildPrintJobRequest(Address->PrinterUriA, RequestId, JobNameUtf8,
-                                       StripHeight ? "application/PCLm" : "application/pdf",
+                                       Pwg.Media ? "image/pwg-raster" : StripHeight ? "application/PCLm" : "application/pdf",
+                                       &Pwg,
                                        &Request, &RequestLength);
     if (Error == ERROR_SUCCESS)
     {
