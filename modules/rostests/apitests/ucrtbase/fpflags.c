@@ -555,4 +555,3 @@ START_TEST(fpflags)
            (unsigned long long)want, fp, wantfp, en, wanten);
     }
 }
-
