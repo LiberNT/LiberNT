@@ -13,7 +13,8 @@
 #define NDEBUG
 #include <libernt/debug.h>
 
-#define MAX_FILTER_DEPTH 32
+#define MAX_FILTER_NESTING 27
+#define MAX_FILTER_DEPTH 26
 
 typedef enum _TERM_KIND
 {
@@ -59,6 +60,7 @@ struct _TERM
 {
     TERM_KIND Kind;
     COMPARISON Compare;
+    ULONG Depth;
     LITERAL Literal;
     LITERAL Argument;
     PSTEP Steps;
@@ -76,7 +78,8 @@ typedef struct _PARSER
 {
     PCWSTR Start;
     PCWSTR Text;
-    ULONG Depth;
+    ULONG Nesting;
+    BOOL TooDeep;
     DWORD Error;
 } PARSER, *PPARSER;
 
@@ -134,6 +137,14 @@ FailWith(PPARSER Parser, DWORD Reason, LONG Position)
         SetQueryStatus(Reason, Position);
     }
     return FALSE;
+}
+
+static ULONG
+AddDepth(PPARSER Parser, ULONG Depth)
+{
+    if (Depth >= MAX_FILTER_DEPTH)
+        Parser->TooDeep = TRUE;
+    return min(Depth, MAX_FILTER_DEPTH) + 1;
 }
 
 static BOOL
@@ -319,11 +330,12 @@ ParseComparison(PPARSER Parser, PTERM Term)
     }
     else
         return TRUE;
+    Term->Depth = AddDepth(Parser, Term->Depth);
     return ParseLiteral(Parser, &Term->Literal);
 }
 
 static BOOL
-ParsePredicates(PPARSER Parser, PSTEP Step)
+ParsePredicates(PPARSER Parser, PSTEP Step, PULONG Depth)
 {
     PTERM *Tail = &Step->Predicates;
 
@@ -337,6 +349,7 @@ ParsePredicates(PPARSER Parser, PSTEP Step)
                 return FALSE;
             (*Tail)->Kind = TermPosition;
             (*Tail)->Compare = CompareEqual;
+            (*Tail)->Depth = 1;
             if (!ParseLiteral(Parser, &(*Tail)->Literal))
                 return FALSE;
         }
@@ -346,6 +359,7 @@ ParsePredicates(PPARSER Parser, PSTEP Step)
             if (*Tail == NULL)
                 return FALSE;
         }
+        *Depth = AddDepth(Parser, max(*Depth, (*Tail)->Depth));
         Tail = &(*Tail)->NextPredicate;
         if (!Accept(Parser, L']'))
             return Fail(Parser);
@@ -354,11 +368,12 @@ ParsePredicates(PPARSER Parser, PSTEP Step)
 }
 
 static BOOL
-ParseSteps(PPARSER Parser, PSTEP *Steps)
+ParseSteps(PPARSER Parser, PSTEP *Steps, PULONG Depth)
 {
     ULONG Length;
     PSTEP Step;
 
+    *Depth = 0;
     do
     {
         SkipSpace(Parser);
@@ -369,6 +384,7 @@ ParseSteps(PPARSER Parser, PSTEP *Steps)
             return FALSE;
         *Steps = Step;
         Steps = &Step->Next;
+        *Depth = AddDepth(Parser, *Depth);
         Step->Attribute = Accept(Parser, L'@');
         if (*Parser->Text == L'*')
             Parser->Text++;
@@ -382,7 +398,7 @@ ParseSteps(PPARSER Parser, PSTEP *Steps)
                 return FALSE;
             Parser->Text += Length;
         }
-        if (!ParsePredicates(Parser, Step))
+        if (!ParsePredicates(Parser, Step, Depth))
             return FALSE;
         SkipSpace(Parser);
         if (Step->Attribute && *Parser->Text == L'/')
@@ -428,8 +444,9 @@ ParseFunction(PPARSER Parser, PTERM Term)
 
     if (!Accept(Parser, L'('))
         return Fail(Parser);
-    if (Term->Kind != TermPosition && !ParseSteps(Parser, &Term->Steps))
+    if (Term->Kind != TermPosition && !ParseSteps(Parser, &Term->Steps, &Term->Depth))
         return FALSE;
+    Term->Depth = AddDepth(Parser, Term->Depth);
     if (Accept(Parser, L','))
     {
         if (Term->Kind == TermPosition || !ParseLiteral(Parser, &Term->Argument))
@@ -485,7 +502,7 @@ ParsePrimary(PPARSER Parser)
     else
     {
         Term->Kind = TermPath;
-        Parsed = ParseSteps(Parser, &Term->Steps) && ParseComparison(Parser, Term);
+        Parsed = ParseSteps(Parser, &Term->Steps, &Term->Depth) && ParseComparison(Parser, Term);
     }
     if (!Parsed)
     {
@@ -518,7 +535,16 @@ ParseList(PPARSER Parser, TERM_KIND Kind)
             FreeTerm(Term);
             return NULL;
         }
-        Left = Term;
+        Term->Depth = AddDepth(Parser, max(Left->Depth, Term->Right->Depth));
+        if (Term->Depth <= MAX_FILTER_DEPTH)
+        {
+            Left = Term;
+            continue;
+        }
+        ASSERT(Parser->TooDeep);
+        Left = Term->Right;
+        Term->Right = NULL;
+        FreeTerm(Term);
     }
     return Left;
 }
@@ -528,14 +554,14 @@ ParseOr(PPARSER Parser)
 {
     PTERM Term;
 
-    if (Parser->Depth == MAX_FILTER_DEPTH)
+    if (Parser->Nesting == MAX_FILTER_NESTING)
     {
-        Parser->Error = ERROR_EVT_INVALID_QUERY;
+        FailWith(Parser, ERROR_EVT_FILTER_PARSEERR, -1);
         return NULL;
     }
-    Parser->Depth++;
+    Parser->Nesting++;
     Term = ParseList(Parser, TermOr);
-    Parser->Depth--;
+    Parser->Nesting--;
     ASSERT((Term != NULL) == (Parser->Error == ERROR_SUCCESS));
     return Term;
 }
@@ -545,7 +571,7 @@ CompileEventFilter(
     _In_ PCWSTR Text,
     _Outptr_ PEVENT_FILTER *Filter)
 {
-    PARSER Parser = { Text, Text, 0, ERROR_SUCCESS };
+    PARSER Parser = { Text, Text, 0, FALSE, ERROR_SUCCESS };
     PEVENT_FILTER New;
 
     ASSERT(Text != NULL);
@@ -566,12 +592,15 @@ CompileEventFilter(
         else
             Fail(&Parser);
     }
+    if (Parser.TooDeep)
+        FailWith(&Parser, ERROR_EVT_FILTER_UNSUPPORTEDOP, 0);
     if (Parser.Error != ERROR_SUCCESS)
     {
         FreeEventFilter(New);
         return Parser.Error;
     }
-    ASSERT(Parser.Depth == 0);
+    ASSERT(Parser.Nesting == 0);
+    ASSERT(New->Term->Depth <= MAX_FILTER_DEPTH);
     *Filter = New;
     return ERROR_SUCCESS;
 }
