@@ -38,6 +38,31 @@ static int sock_send(int fd, const void *msg, size_t len, WSAOVERLAPPED *ovr)
     DWORD size;
     int err;
 
+#ifdef __LIBERNT__
+    if (!ovr)
+    {
+        if (len > INT_MAX)
+        {
+            WSASetLastError( WSAEMSGSIZE );
+            return -1;
+        }
+        wsabuf.len = len;
+        wsabuf.buf = (void *)msg;
+        while (wsabuf.len)
+        {
+            if (WSASend( (SOCKET)fd, &wsabuf, 1, &size, 0, NULL, NULL )) return -1;
+            if (!size || size > wsabuf.len)
+            {
+                WSASetLastError( WSAECONNRESET );
+                return -1;
+            }
+            wsabuf.buf += size;
+            wsabuf.len -= size;
+        }
+        return len;
+    }
+#endif
+
     wsabuf.len = len;
     wsabuf.buf = (void *)msg;
 

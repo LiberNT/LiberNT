@@ -33,3 +33,10 @@ add_executable(winprint_dispatch t_dispatch.c)
 target_include_directories(winprint_dispatch PRIVATE
     ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/printing/providers/localspl)
 add_test(NAME winprint.dispatch COMMAND winprint_dispatch)
+
+set(send_source "${CMAKE_CURRENT_BINARY_DIR}/sock_send.inc")
+host_extract("${send_source}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/winhttp/net.c" FUNCTIONS sock_send)
+add_executable(winprint_send t_send.c "${send_source}")
+target_include_directories(winprint_send PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME winprint.send COMMAND winprint_send)
+set_tests_properties(winprint.send PROPERTIES TIMEOUT 10)
