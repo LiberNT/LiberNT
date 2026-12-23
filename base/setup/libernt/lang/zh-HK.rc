@@ -311,6 +311,8 @@ BEGIN
     IDS_LICENSE_CONFIRM "我有 Windows 授權，並接受呢啲條款"
     IDS_LICENSE_ACCEPT "接受"
     IDS_LICENSE_DECLINE "不接受"
+    IDS_TERMS_INTRO "請睇完並接受發行者嘅授權條款先安裝：%s"
+    IDS_TERMS_CONFIRM "我接受呢啲條款"
     IDS_OOBE_APP_SUBSTITUTED "未安裝 %s，已改為安裝 %s。"
 END
 
