@@ -17,6 +17,7 @@ extern void func_GlobalMemoryStatusVirtual(void);
 extern void func_ActCtxWithXmlNamespaces(void);
 extern void func_ActCtxDependencyVersions(void);
 extern void func_AlternateComputerNames(void);
+extern void func_UncachedReadAfterGrowth(void);
 extern void func_UniversalThunks(void);
 extern void func_LoadAppInitDlls(void);
 extern void func_ComPlusPackageInstallStatus(void);
@@ -366,6 +367,7 @@ const struct test winetest_testlist[] =
     { "ActCtxDependencyVersions",    func_ActCtxDependencyVersions },
     { "AlternateComputerNames",      func_AlternateComputerNames },
     { "TerminateProcessOnMemoryExhaustion", func_TerminateProcessOnMemoryExhaustion },
+    { "UncachedReadAfterGrowth",     func_UncachedReadAfterGrowth },
     { "UniversalThunks",              func_UniversalThunks },
     { "LoadAppInitDlls",              func_LoadAppInitDlls },
     { "ComPlusPackageInstallStatus",  func_ComPlusPackageInstallStatus },
