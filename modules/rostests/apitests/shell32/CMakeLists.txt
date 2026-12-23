@@ -102,6 +102,7 @@ list(APPEND SOURCE
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
     DriveReach.cpp
+    BrowseSlow.cpp
     FolderCallsSlow.cpp
     ShellExecuteSlow.cpp
     TimeDateApplet.c

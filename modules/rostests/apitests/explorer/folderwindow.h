@@ -71,7 +71,7 @@ static void AwaitWindow(PCWSTR Name)
         SetEvent(TitleEvent);
 }
 
-static DWORD WINAPI CallWindowThread(PVOID Parameter)
+static inline DWORD WINAPI CallWindowThread(PVOID Parameter)
 {
     WINDOW_CALL *Call = Parameter;
 

@@ -7,6 +7,7 @@
  */
 
 #include "precomp.h"
+#include "folderchange.h"
 #include <compat_undoc.h>
 #include <menuglyphs.h>
 
@@ -1503,63 +1504,16 @@ CDefaultContextMenu::DoUndo(LPCMINVOKECOMMANDINFOEX lpcmi)
     return E_NOTIMPL;
 }
 
-// This code is taken from CNewMenu and should be shared between the 2 classes
 HRESULT
 CDefaultContextMenu::DoCreateNewFolder(
     LPCMINVOKECOMMANDINFOEX lpici)
 {
-    WCHAR wszPath[MAX_PATH];
-    WCHAR wszName[MAX_PATH];
-    WCHAR wszNewFolder[25];
-    HRESULT hr;
+    WCHAR wszPath[MAX_PATH], wszNewFolder[25];
+    NEW_FOLDER_ITEM New = { TRUE, TRUE, wszNewFolder };
 
-    /* Get folder path */
-    hr = SHGetPathFromIDListW(m_pidlFolder, wszPath);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    if (!LoadStringW(shell32_hInstance, IDS_NEWFOLDER, wszNewFolder, _countof(wszNewFolder)))
+    if (!SHGetPathFromIDListW(m_pidlFolder, wszPath) || !LoadStringW(shell32_hInstance, IDS_NEWFOLDER, wszNewFolder, _countof(wszNewFolder)))
         return E_FAIL;
-
-    /* Create the name of the new directory */
-    if (!PathYetAnotherMakeUniqueName(wszName, wszPath, NULL, wszNewFolder))
-        return E_FAIL;
-
-    /* Create the new directory and show the appropriate dialog in case of error */
-    if (SHCreateDirectory(lpici->hwnd, wszName) != ERROR_SUCCESS)
-        return E_FAIL;
-
-    /* Show and select the new item in the def view */
-    LPITEMIDLIST pidl;
-    PITEMID_CHILD pidlNewItem;
-    CComPtr<IShellView> psv;
-
-    /* Notify the view object about the new item */
-    SHChangeNotify(SHCNE_MKDIR, SHCNF_PATHW | SHCNF_FLUSH, (LPCVOID)wszName, NULL);
-
-    if (!m_site)
-        return S_OK;
-
-    /* Get a pointer to the shell view */
-    hr = IUnknown_QueryService(m_site, SID_SFolderView, IID_PPV_ARG(IShellView, &psv));
-    if (FAILED_UNEXPECTEDLY(hr))
-        return S_OK;
-
-    /* Attempt to get the pidl of the new item */
-    hr = SHILCreateFromPathW(wszName, &pidl, NULL);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    pidlNewItem = ILFindLastID(pidl);
-
-    hr = psv->SelectItem(pidlNewItem, SVSI_DESELECTOTHERS | SVSI_EDIT | SVSI_ENSUREVISIBLE |
-                          SVSI_FOCUSED | SVSI_SELECT);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-
-    SHFree(pidl);
-
-    return S_OK;
+    return CreateFolderItem(lpici->hwnd, m_site, wszPath, &New);
 }
 
 PDynamicShellEntry CDefaultContextMenu::GetDynamicEntry(UINT idCmd)

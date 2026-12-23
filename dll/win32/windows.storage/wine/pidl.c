@@ -2632,6 +2632,7 @@ LPITEMIDLIST* _ILCopyCidaToaPidl(LPITEMIDLIST* pidl, const CIDA * cida)
 #include "pidl.h"
 #include "shell32_main.h"
 #include "shresdef.h"
+#include <libernt/netfolder.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(pidl);
 WINE_DECLARE_DEBUG_CHANNEL(shell);
@@ -3960,7 +3961,7 @@ ILGetFileSizeFromDisk(LPSHELLFOLDER psf, LPCITEMIDLIST pidl, DWORD *SizeHigh, DW
         return;
     if (SUCCEEDED(IShellFolder_GetDisplayNameOf(psf, pidl, SHGDN_FORPARSING, &str)) &&
         SUCCEEDED(StrRetToBufW(&str, pidl, path, _countof(path))) &&
-        GetFileAttributesExW(path, GetFileExInfoStandard, &data))
+        !LntIsSlowPath(path) && GetFileAttributesExW(path, GetFileExInfoStandard, &data))
     {
         *SizeHigh = data.nFileSizeHigh;
         *SizeLow = data.nFileSizeLow;

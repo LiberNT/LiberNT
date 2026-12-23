@@ -142,6 +142,7 @@
 #include <appmgmt.h>
 #include <propvarutil.h>
 #include <propkey.h>
+#include <libernt/netfolder.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -500,6 +501,32 @@ static HRESULT Stream_LoadString(IStream* stm, BOOL unicode, LPWSTR *pstr)
 }
 
 
+/* What the item list says of a file that another computer may take long to describe, and what the disk says of any other */
+static void GetTargetData(PCIDLIST_ABSOLUTE pidl, PCWSTR path, WIN32_FIND_DATAW *data)
+{
+    CComPtr<IShellFolder> parent;
+    PCUITEMID_CHILD child;
+    HRESULT hr = E_FAIL;
+
+    if (LntIsSlowPath(path))
+    {
+        if (pidl && SUCCEEDED(SHBindToParent(pidl, IID_PPV_ARG(IShellFolder, &parent), &child)))
+            hr = SHGetDataFromIDListW(parent, child, SHGDFIL_FINDDATA, data, sizeof(*data));
+    }
+    else
+    {
+        HANDLE find = FindFirstFileW(path, data);
+
+        if (find != INVALID_HANDLE_VALUE)
+        {
+            FindClose(find);
+            hr = S_OK;
+        }
+    }
+    if (FAILED(hr))
+        ZeroMemory(data, sizeof(*data));
+}
+
 /*
  * NOTE: The following 5 functions are part of LINKINFO.DLL
  */
@@ -508,7 +535,7 @@ static BOOL ShellLink_GetVolumeInfo(LPCWSTR path, CShellLink::volume_info *volum
     WCHAR drive[4] = { path[0], ':', '\\', 0 };
 
     volume->type = GetDriveTypeW(drive);
-    BOOL bRet = GetVolumeInformationW(drive, volume->label, _countof(volume->label), &volume->serial, NULL, NULL, NULL, 0);
+    BOOL bRet = volume->type != DRIVE_REMOTE && GetVolumeInformationW(drive, volume->label, _countof(volume->label), &volume->serial, NULL, NULL, NULL, 0);
     TRACE("ret = %d type %d serial %08x name %s\n", bRet,
           volume->type, volume->serial, debugstr_w(volume->label));
     return bRet;
@@ -955,12 +982,8 @@ HRESULT STDMETHODCALLTYPE CShellLink::Save(IStream *stm, BOOL fClearDirty)
     /* Store target attributes */
     WIN32_FIND_DATAW wfd = {};
     WCHAR FsTarget[MAX_PATH];
-    if (GetPath(FsTarget, _countof(FsTarget), NULL, 0) == S_OK && PathFileExistsW(FsTarget))
-    {
-        HANDLE hFind = FindFirstFileW(FsTarget, &wfd);
-        if (hFind != INVALID_HANDLE_VALUE)
-            FindClose(hFind);
-    }
+    if (GetPath(FsTarget, _countof(FsTarget), NULL, 0) == S_OK)
+        GetTargetData(m_pPidl, FsTarget, &wfd);
     m_Header.dwFileAttributes = wfd.dwFileAttributes;
     m_Header.ftCreationTime = wfd.ftCreationTime;
     m_Header.ftLastAccessTime = wfd.ftLastAccessTime;
@@ -1630,10 +1653,13 @@ HRESULT STDMETHODCALLTYPE CShellLink::GetPath(LPWSTR pszFile, INT cchMaxPath, WI
              * Build temporarily a short path in pfd->cFileName (of size MAX_PATH),
              * then extract and store the short file name in pfd->cAlternateFileName.
              */
-            GetShortPathNameW(buffer, pfd->cFileName, _countof(pfd->cFileName));
-            lstrcpynW(pfd->cAlternateFileName,
-                      PathFindFileNameW(pfd->cFileName),
-                      _countof(pfd->cAlternateFileName));
+            if (!LntIsSlowPath(buffer))
+            {
+                GetShortPathNameW(buffer, pfd->cFileName, _countof(pfd->cFileName));
+                lstrcpynW(pfd->cAlternateFileName,
+                          PathFindFileNameW(pfd->cFileName),
+                          _countof(pfd->cAlternateFileName));
+            }
 
             /* Now extract and store the long file name in pfd->cFileName */
             lstrcpynW(pfd->cFileName,
@@ -2388,11 +2414,7 @@ HRESULT CShellLink::SetTargetFromPIDLOrPath(LPCITEMIDLIST pidl, LPCWSTR pszFile)
     WCHAR szTarget[MAX_PATH];
     if (m_pPidl && SHGetPathFromIDListW(m_pPidl, szTarget))
     {
-        HANDLE hFind = FindFirstFileW(szTarget, &wfd);
-        if (hFind != INVALID_HANDLE_VALUE)
-            FindClose(hFind);
-        else
-            ZeroMemory(&wfd, sizeof(wfd));
+        GetTargetData(m_pPidl, szTarget, &wfd);
     }
     m_Header.dwFileAttributes = wfd.dwFileAttributes;
     m_Header.ftCreationTime = wfd.ftCreationTime;
@@ -2703,7 +2725,8 @@ HRESULT CShellLink::DoOpenFileLocation()
     if (m_pPidl)
         return SHOpenFolderAndSelectItems(m_pPidl, 0, NULL, 0);
     CComHeapPtr<ITEMIDLIST> pidl;
-    pidl.Attach(m_sPath ? ILCreateFromPathW(m_sPath) : NULL);
+    if (m_sPath)
+        pidl.Attach(LntIsSlowPath(m_sPath) ? SHELL32_CreateSimpleIDListFromPath(m_sPath, 0) : ILCreateFromPathW(m_sPath));
     return pidl ? SHOpenFolderAndSelectItems(pidl, 0, NULL, 0) : HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 }
 

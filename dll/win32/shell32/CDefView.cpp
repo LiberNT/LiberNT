@@ -38,6 +38,8 @@ TODO:
 #include "backgroundicons.h"
 #include <libernt/lnttheme.h>
 #include "backgroundenum.h"
+#include "folderchange.h"
+#include <libernt/netfolder.h>
 #include "netconnect.h"
 #include "prop.h"
 #include <propkey.h>
@@ -815,6 +817,7 @@ public:
     LRESULT OnUpdateStatusbar(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnFillList(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnFillBackgroundMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnFolderChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnArrangeComputer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnMenuMessage(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
@@ -871,6 +874,7 @@ public:
     MESSAGE_HANDLER(SHV_ICONS_LOADED, OnIconsLoaded)
     MESSAGE_HANDLER(SHV_ARRANGE_COMPUTER, OnArrangeComputer)
     MESSAGE_HANDLER(SHV_FILL_BACKGROUND_MENU, OnFillBackgroundMenu)
+    MESSAGE_HANDLER(SHV_FOLDER_CHANGED, OnFolderChanged)
     MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
     MESSAGE_HANDLER(WM_DRAWITEM, OnMenuMessage)
     MESSAGE_HANDLER(WM_MEASUREITEM, OnMenuMessage)
@@ -3525,6 +3529,7 @@ LRESULT CDefView::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
         }
         ClearExplorerContentBackdrop(true);
         CancelFillList();
+        CFolderChange::DeleteLate(m_hWnd);
         ClearComputerTiles();
         RevokeDragDrop(m_hWnd);
         SHChangeNotifyDeregister(m_hNotify);
@@ -3544,6 +3549,35 @@ LRESULT CDefView::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
         m_pidlParent = NULL;
     }
     bHandled = FALSE;
+    return 0;
+}
+
+/* The user may be elsewhere by now: only a list that still has the focus begins to edit a name */
+LRESULT CDefView::OnFolderChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    CFolderChange *Change = (CFolderChange *)lParam;
+    BOOL Focused = m_ListView && ::GetFocus() == m_ListView;
+
+    if (Change->m_IsNew && SUCCEEDED(Change->m_Result) && Focused)
+    {
+        SelectItem(ILFindLastID(Change->m_Item), SVSI_DESELECTOTHERS | SVSI_ENSUREVISIBLE | SVSI_FOCUSED | SVSI_SELECT | (Change->m_Edit ? SVSI_EDIT : 0));
+    }
+    else if (Change->m_IsNew && FAILED(Change->m_Result) && ::IsWindowVisible(m_hWnd))
+    {
+        Change->TellNotCreated(m_hWnd);
+    }
+    else if (!Change->m_IsNew && SUCCEEDED(Change->m_Result))
+    {
+        OnStateChange(CDBOSC_RENAME);
+    }
+    else if (!Change->m_IsNew && Focused)
+    {
+        int Item = LV_FindItemByPidl(ILFindLastID(Change->m_Item));
+
+        if (Item >= 0)
+            m_ListView.EditLabel(Item);
+    }
+    delete Change;
     return 0;
 }
 
@@ -5104,6 +5138,12 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
             if (!pidlOld)
             {
                 SHELL_ErrorBox(lpdi->hdr.hwndFrom, E_OUTOFMEMORY);
+                return FALSE;
+            }
+            WCHAR szFolder[MAX_PATH];
+            if (m_pidlParent && SHGetPathFromIDListW(m_pidlParent, szFolder) && LntIsSlowPath(szFolder))
+            {
+                CFolderChange::Rename(m_hWnd, m_pidlParent, ILFindLastID(pidlOld), lpdi->item.pszText);
                 return FALSE;
             }
             PITEMID_CHILD pidlNew = NULL;

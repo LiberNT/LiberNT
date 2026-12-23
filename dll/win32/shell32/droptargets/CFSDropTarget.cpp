@@ -22,6 +22,7 @@
 
 #include <precomp.h>
 #include <menuglyphs.h>
+#include <libernt/netfolder.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL (shell);
 
@@ -107,6 +108,18 @@ static DWORD WINAPI PerformClipboardFileOperation(void *parameter)
     return 0;
 }
 
+/* Whether a thread can finish its work after the window that started it is gone */
+static bool HoldProcess(IUnknown **processReference)
+{
+    DWORD shellProcess = 0;
+
+    *processReference = NULL;
+    if (SUCCEEDED(GetProcessReference(processReference)))
+        return true;
+    GetWindowThreadProcessId(GetShellWindow(), &shellProcess);
+    return shellProcess == GetCurrentProcessId();
+}
+
 static bool QueueClipboardFileOperation(const SHFILEOPSTRUCTW &operation, const WCHAR (&destination)[MAX_PATH + 1])
 {
     ClipboardFileOperation *data = static_cast<ClipboardFileOperation *>(
@@ -114,16 +127,10 @@ static bool QueueClipboardFileOperation(const SHFILEOPSTRUCTW &operation, const 
     if (!data)
         return false;
 
-    data->processReference = NULL;
-    if (FAILED(GetProcessReference(&data->processReference)))
+    if (!HoldProcess(&data->processReference))
     {
-        DWORD shellProcess = 0;
-        GetWindowThreadProcessId(GetShellWindow(), &shellProcess);
-        if (shellProcess != GetCurrentProcessId())
-        {
-            HeapFree(GetProcessHeap(), 0, data);
-            return false;
-        }
+        HeapFree(GetProcessHeap(), 0, data);
+        return false;
     }
     data->operation = operation;
     data->operation.hwnd = NULL;
@@ -1026,6 +1033,57 @@ HRESULT WINAPI CFSDropTarget::Drop(IDataObject *data, DWORD keyState, POINTL poi
     return _Drop(data, keyState, point, effect, false);
 }
 
+BOOL CFSDropTarget::_StartDropThread(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD dwEffect)
+{
+    _DoDropData *data = static_cast<_DoDropData*>(HeapAlloc(GetProcessHeap(), 0, sizeof(_DoDropData)));
+
+    if (!data)
+        return FALSE;
+    if (FAILED(CoMarshalInterThreadInterfaceInStream(IID_IDataObject, pDataObject, &data->pStream)))
+    {
+        HeapFree(GetProcessHeap(), 0, data);
+        return FALSE;
+    }
+    // The window may be closed before the thread ends, and a target for a folder in it exists only while something is dropped.
+    AddRef();
+    data->This = this;
+    data->dwKeyState = dwKeyState;
+    data->pt = pt;
+    data->pdwEffect = dwEffect;
+    if (SHCreateThread(CFSDropTarget::_DoDropThreadProc, data, CTF_COINIT | CTF_PROCESS_REF, NULL))
+        return TRUE;
+    CoReleaseMarshalData(data->pStream);
+    data->pStream->Release();
+    HeapFree(GetProcessHeap(), 0, data);
+    Release();
+    return FALSE;
+}
+
+/* The source is free to go once Drop returns, unless it offers IAsyncOperation */
+HRESULT CFSDropTarget::_CopyDataObject(IDataObject *pDataObject, IDataObject **ppCopy)
+{
+    CDataObjectHIDA lpcida(pDataObject);
+    PIDLIST_ABSOLUTE pidl;
+    PITEMID_CHILD *apidl;
+    HRESULT hr;
+
+    if (FAILED(lpcida.hr()))
+        return lpcida.hr();
+    apidl = _ILCopyCidaToaPidl(&pidl, lpcida);
+    if (!apidl)
+        return E_OUTOFMEMORY;
+    hr = SHCreateDataObject(pidl, lpcida->cidl, const_cast<PCUITEMID_CHILD_ARRAY>(apidl), NULL, IID_PPV_ARG(IDataObject, ppCopy));
+    if (SUCCEEDED(hr))
+    {
+        DWORD flags = GetDefaultFileOpFlags(pDataObject);
+
+        hr = DataObj_SetDWORD(*ppCopy, g_cf_FileOpFlags, flags);
+    }
+    SHFree(pidl);
+    _ILFreeaPidl(apidl, lpcida->cidl);
+    return hr;
+}
+
 HRESULT CFSDropTarget::_Drop(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD *pdwEffect,
                              bool fromClipboard)
 {
@@ -1076,18 +1134,23 @@ HRESULT CFSDropTarget::_Drop(IDataObject *pDataObject, DWORD dwKeyState, POINTL 
     {
         if (SUCCEEDED(pAsyncOperation->GetAsyncMode(&fIsOpAsync)) && fIsOpAsync)
         {
-            _DoDropData *data = static_cast<_DoDropData*>(HeapAlloc(GetProcessHeap(), 0, sizeof(_DoDropData)));
-            data->This = this;
-            // Need to maintain this class in case the window is closed or the class exists temporarily (when dropping onto a folder).
-            pDataObject->AddRef();
             pAsyncOperation->StartOperation(NULL);
-            CoMarshalInterThreadInterfaceInStream(IID_IDataObject, pDataObject, &data->pStream);
-            this->AddRef();
-            data->dwKeyState = dwKeyState;
-            data->pt = pt;
-            // Need to dereference as pdweffect gets freed.
-            data->pdwEffect = *pdwEffect;
-            SHCreateThread(CFSDropTarget::_DoDropThreadProc, data, CTF_COINIT | CTF_PROCESS_REF, NULL);
+            if (_StartDropThread(pDataObject, dwKeyState, pt, *pdwEffect))
+                return S_OK;
+            pAsyncOperation->EndOperation(E_FAIL, NULL, DROPEFFECT_NONE);
+        }
+    }
+
+    CComPtr<IUnknown> processReference;
+    if (LntIsSlowPath(m_sPathTarget) && !_HasFileContents(pDataObject) && HoldProcess(&processReference))
+    {
+        CComPtr<IDataObject> pCopy;
+
+        if (SUCCEEDED(_CopyDataObject(pDataObject, &pCopy)) && _StartDropThread(pCopy, dwKeyState, pt, *pdwEffect))
+        {
+            /* the source has nothing left to delete */
+            if (*pdwEffect & DROPEFFECT_MOVE)
+                *pdwEffect = DROPEFFECT_NONE;
             return S_OK;
         }
     }
@@ -1320,9 +1383,9 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
         operation.hwnd = m_hwndSite;
         operation.wFunc = bCopy ? FO_COPY : FO_MOVE;
         operation.fFlags = GetDefaultFileOpFlags(pDataObject);
-        bool useWorker = fromClipboard && !bLinking;
+        bool useWorker = !bLinking && (fromClipboard || LntIsSlowPath(m_sPathTarget));
         hr = RunFileDrop(operation, destination, useWorker);
-        if (hr == S_OK && !bCopy && !useWorker && pdwEffect)
+        if (hr == S_OK && !bCopy && !fromClipboard && pdwEffect)
             *pdwEffect = DROPEFFECT_NONE;
         return hr;
     }

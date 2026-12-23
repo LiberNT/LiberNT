@@ -19,10 +19,39 @@ typedef struct _CALL
     void (*Ask)(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item);
 } CALL;
 
+/* set when no thread of the shell holds this process any more */
+static HANDLE WorkDone;
+
+class CProcessHold : public IUnknown
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        *ppv = riid == IID_IUnknown ? this : NULL;
+        if (!*ppv)
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG Refs = InterlockedDecrement(&m_Refs);
+
+        if (!Refs)
+            SetEvent(WorkDone);
+        return Refs;
+    }
+
+private:
+    LONG m_Refs = 1;
+};
+
 /* a directory with attributes that make the shell look for its desktop.ini */
 class CUnaskedDirectory : public IFileSystemBindData
 {
 public:
+    CUnaskedDirectory(DWORD Attributes = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY) : m_Attributes(Attributes) {}
     STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
     {
         *ppv = riid == IID_IUnknown || riid == IID_IFileSystemBindData ? static_cast<IFileSystemBindData *>(this) : NULL;
@@ -34,9 +63,12 @@ public:
     STDMETHODIMP GetFindData(WIN32_FIND_DATAW *Data) override
     {
         ZeroMemory(Data, sizeof(*Data));
-        Data->dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY;
+        Data->dwFileAttributes = m_Attributes;
         return S_OK;
     }
+
+private:
+    DWORD m_Attributes;
 };
 
 static void AskName(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item)
@@ -135,6 +167,103 @@ static void AskIcon(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLU
         ok_hr(Icon->GetIconLocation(GIL_FORSHELL, File, _countof(File), &Index, &Flags), S_OK);
 }
 
+static void AskMenu(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item)
+{
+    CComPtr<IContextMenu> Menu;
+    HMENU Popup = CreatePopupMenu();
+
+    ok_hr(Parent->GetUIObjectOf(NULL, 1, &Child, IID_NULL_PPV_ARG(IContextMenu, &Menu)), S_OK);
+    if (Menu)
+        ok(SUCCEEDED(Menu->QueryContextMenu(Popup, 0, 1, 0x7fff, CMF_NORMAL)), "The menu failed\n");
+    DestroyMenu(Popup);
+}
+
+/* the menu of a program and of a shortcut look for more than the menu of a folder does */
+static void AskFileMenu(PCIDLIST_ABSOLUTE Folder, PCWSTR Name)
+{
+    CUnaskedDirectory Data(FILE_ATTRIBUTE_ARCHIVE);
+    CComPtr<IShellFolder> Parent;
+    CComPtr<IBindCtx> Context;
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> File;
+    PCUITEMID_CHILD Child;
+    WCHAR Path[MAX_PATH];
+
+    ok(SHGetPathFromIDListW(Folder, Path) && PathAppendW(Path, Name), "The folder has no path\n");
+    ok_hr(CreateBindCtx(0, &Context), S_OK);
+    ok_hr(Context->RegisterObjectParam((LPOLESTR)STR_FILE_SYS_BIND_DATA, &Data), S_OK);
+    ok_hr(SHParseDisplayName(Path, Context, &File, 0, NULL), S_OK);
+    ok_hr(SHBindToParent(File, IID_PPV_ARG(IShellFolder, &Parent), &Child), S_OK);
+    if (Parent)
+        AskMenu(Parent, Child, File);
+}
+
+static void AskProgramMenu(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item)
+{
+    AskFileMenu(Item, L"program.exe");
+}
+
+/* once pins the folder, and once more takes it away again */
+static void AskPin(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item)
+{
+    for (int i = 0; i < 2; i++)
+    {
+        CComPtr<IContextMenu> Menu;
+        HMENU Popup = CreatePopupMenu();
+        CMINVOKECOMMANDINFO Info = { sizeof(Info), CMIC_MASK_FLAG_NO_UI, NULL, "pintohome" };
+
+        ok_hr(Parent->GetUIObjectOf(NULL, 1, &Child, IID_NULL_PPV_ARG(IContextMenu, &Menu)), S_OK);
+        ok(SUCCEEDED(Menu->QueryContextMenu(Popup, 0, 1, 0x7fff, CMF_NORMAL)), "The menu failed\n");
+        ok_hr(Menu->InvokeCommand(&Info), S_OK);
+        DestroyMenu(Popup);
+    }
+}
+
+static void AskLink(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item)
+{
+    CComPtr<IShellLinkW> Link;
+    CComPtr<IPersistStream> Persist;
+    CComPtr<IStream> Stream;
+    WCHAR Path[MAX_PATH], Expected[MAX_PATH];
+    WIN32_FIND_DATAW Found;
+
+    ok_hr(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &Link)), S_OK);
+    ok_hr(Link->SetIDList(Item), S_OK);
+    ok(SHGetPathFromIDListW(Item, Expected), "The item has no path\n");
+    ok_hr(Link->GetPath(Path, _countof(Path), &Found, 0), S_OK);
+    ok_wstr(Path, Expected);
+    ok(Found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY, "Attributes 0x%lx\n", Found.dwFileAttributes);
+    ok_hr(CreateStreamOnHGlobal(NULL, TRUE, &Stream), S_OK);
+    ok_hr(Link->QueryInterface(IID_PPV_ARG(IPersistStream, &Persist)), S_OK);
+    ok_hr(Persist->Save(Stream, TRUE), S_OK);
+}
+
+/* the copy waits for the server on a thread of its own */
+static void AskCopy(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item)
+{
+    CComPtr<IDropTarget> Target;
+    CComPtr<IDataObject> Data;
+    DWORD Effect = DROPEFFECT_COPY, *Flags;
+    FORMATETC Format = { (CLIPFORMAT)RegisterClipboardFormatW(L"FileOpFlags"), NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    STGMEDIUM Medium = { TYMED_HGLOBAL };
+    WCHAR Path[MAX_PATH];
+    PIDLIST_ABSOLUTE File;
+    POINTL Point = {};
+
+    GetModuleFileNameW(NULL, Path, _countof(Path));
+    File = ILCreateFromPathW(Path);
+    ok_hr(SHCreateDataObject(NULL, 1, (PCUITEMID_CHILD_ARRAY)&File, NULL, IID_PPV_ARG(IDataObject, &Data)), S_OK);
+    ILFree(File);
+    Medium.hGlobal = GlobalAlloc(GMEM_MOVEABLE, sizeof(*Flags));
+    Flags = (DWORD *)GlobalLock(Medium.hGlobal);
+    *Flags = FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI | FOF_SILENT;
+    GlobalUnlock(Medium.hGlobal);
+    ok_hr(Data->SetData(&Format, &Medium, TRUE), S_OK);
+    ok_hr(Parent->GetUIObjectOf(NULL, 1, &Child, IID_NULL_PPV_ARG(IDropTarget, &Target)), S_OK);
+    ok_hr(Target->DragEnter(Data, MK_LBUTTON, Point, &Effect), S_OK);
+    ok_hr(Target->Drop(Data, MK_LBUTTON, Point, &Effect), S_OK);
+    ok(Effect == DROPEFFECT_COPY, "Effect %lu\n", Effect);
+}
+
 static void AskNameLength(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item)
 {
     CComPtr<IItemNameLimits> Limits;
@@ -167,7 +296,8 @@ static DWORD WINAPI AskThread(PVOID Parameter)
     return 0;
 }
 
-static void TestCall(PCSTR What, UCHAR Number, BOOL Drive, void (*Ask)(IShellFolder *, PCUITEMID_CHILD, PCIDLIST_ABSOLUTE))
+static void TestCall(PCSTR What, UCHAR Number, BOOL Drive, void (*Ask)(IShellFolder *, PCUITEMID_CHILD, PCIDLIST_ABSOLUTE),
+                     BOOL MayAsk = FALSE)
 {
     WCHAR Path[MAX_PATH], Target[MAX_PATH];
     CALL Call = { L"Q:\\", NULL, Ask };
@@ -193,10 +323,10 @@ static void TestCall(PCSTR What, UCHAR Number, BOOL Drive, void (*Ask)(IShellFol
         HeldServerPath(Number, L"\\lntheld\\folder", Path, _countof(Path));
         Call.Child = Path;
     }
-    Events[1] = Server.Asked;
+    Events[1] = MayAsk ? Server.Left : Server.Asked;
     Events[0] = CreateThread(NULL, 0, AskThread, &Call, 0, NULL);
     First = WaitForMultipleObjects(2, Events, FALSE, INFINITE);
-    ok(First == WAIT_OBJECT_0, "The server was asked\n");
+    ok(First == WAIT_OBJECT_0, MayAsk ? "The caller waited until the client gave up\n" : "The server was asked\n");
     EndHeldServer(&Server);
     WaitForSingleObject(Events[0], INFINITE);
     CloseHandle(Events[0]);
@@ -278,6 +408,21 @@ START_TEST(FolderCallsSlow)
     TestCall("Drive drop", 65, TRUE, AskDrop);
     TestCall("Drive folder", 66, TRUE, AskFolder);
     TestCall("Drive icon", 67, TRUE, AskIcon);
+    TestCall("Menu", 151, FALSE, AskMenu);
+    TestCall("Program menu", 152, FALSE, AskProgramMenu);
+    TestCall("Quick access", 153, FALSE, AskPin);
+    TestCall("Link", 154, FALSE, AskLink);
+    TestCall("Drive menu", 155, TRUE, AskMenu);
+    TestCall("Drive program menu", 156, TRUE, AskProgramMenu);
+
+    CProcessHold Hold;
+    WorkDone = CreateEventW(NULL, TRUE, FALSE, NULL);
+    SHSetInstanceExplorer(&Hold);
+    TestCall("Copy", 157, FALSE, AskCopy, TRUE);
+    SHSetInstanceExplorer(NULL);
+    Hold.Release();
+    WaitForSingleObject(WorkDone, INFINITE);
+    CloseHandle(WorkDone);
     WSACleanup();
     TestDesktopIni();
 }

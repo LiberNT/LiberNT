@@ -15,6 +15,7 @@
 #include <shldisp.h>
 #include <wincodec.h>
 #include <windowsx.h>
+#include <libernt/browseui_undoc.h>
 #include <libernt/dwmframe.h>
 #include <libernt/netfolder.h>
 #include <limits.h>
@@ -4760,18 +4761,40 @@ CCabinetWindow::OnNavigationItem(IShellItem *item, BOOL newTab)
 {
     PIDLIST_ABSOLUTE pidl = NULL, home = NULL, target = NULL;
     PWSTR name = NULL;
+    BOOL slow;
 
     if (FAILED(SHGetIDListFromObject(item, &pidl)))
         return;
-    if (SUCCEEDED(SHParseDisplayName(CABINET_QUICK_ACCESS, NULL, &home, 0, NULL)) && ILIsParent(home, pidl, FALSE) &&
-        SUCCEEDED(item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &name)) &&
-        SUCCEEDED(SHParseDisplayName(name, NULL, &target, 0, NULL)))
+    if (SUCCEEDED(SHParseDisplayName(CABINET_QUICK_ACCESS, NULL, &home, 0, NULL)) && ILIsParent(home, pidl, FALSE))
+        item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &name);
+    slow = name && LntIsSlowPath(name);
+    if (slow && (m_Styled || !newTab))
+    {
+        if (newTab)
+            AddTab(NULL, FALSE, name);
+        else if (CabinetTab *tab = ActiveTab())
+            OpenSlowFolder(tab, NULL, name, -1);
+    }
+    else if (slow)
+    {
+        EXPLORER_CMDLINE_PARSE_RESULTS results = { name };
+
+        results.dwFlags = SH_EXPLORER_CMDLINE_FLAG_STRING;
+        results.nCmdShow = SW_SHOWNORMAL;
+        SHCreateFromDesktop(&results);
+    }
+    else if (name && SUCCEEDED(SHParseDisplayName(name, NULL, &target, 0, NULL)))
     {
         ILFree(pidl);
         pidl = target;
     }
     CoTaskMemFree(name);
     ILFree(home);
+    if (slow)
+    {
+        ILFree(pidl);
+        return;
+    }
     if (newTab && m_Styled)
         AddTab(pidl, FALSE);
     else if (newTab)
