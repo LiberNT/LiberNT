@@ -50,6 +50,25 @@ CBackgroundJob::Release()
         delete this;
 }
 
+void
+CBackgroundJob::ReleaseLate(HWND window, UINT first, UINT last)
+{
+    MSG late;
+
+    while (PeekMessageW(&late, window, first, last, PM_REMOVE))
+    {
+        /* WM_QUIT passes every filter, after all other messages */
+        if (late.message == WM_QUIT)
+        {
+            PostQuitMessage((int)late.wParam);
+            break;
+        }
+        ASSERT(late.message >= first && late.message <= last);
+        ASSERT(late.lParam);
+        ((CBackgroundJob *)late.lParam)->Release();
+    }
+}
+
 /* the thread stops at its next step where the server cannot be asked to forget the call */
 void
 CBackgroundJob::Cancel()
