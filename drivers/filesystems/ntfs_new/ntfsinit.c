@@ -424,6 +424,7 @@ NtfsPrepareFileDeletion(_In_ PVolumeContextBlock VolCB,
         }
     }
     NtfsUnlockStreamBucket(VolCB, FileStream->FileReference);
+    ASSERT(Index == Count);
     *DeleteStreams = Streams;
     *DeleteStreamCount = Count;
     return STATUS_SUCCESS;
@@ -488,7 +489,7 @@ NtfsUnlinkOpenFile(_In_ PVolumeContextBlock VolCB,
         PStreamContextBlock Stream = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
 
         if (Stream->FileReference == BaseStream->FileReference)
-            Stream->Unlinked = TRUE;
+            WriteBooleanRelease(&Stream->Unlinked, TRUE);
     }
     NtfsUnlockStreamBucket(VolCB, BaseStream->FileReference);
 
@@ -496,7 +497,6 @@ NtfsUnlinkOpenFile(_In_ PVolumeContextBlock VolCB,
         NtfsDetachDeletedLink(Lcb);
 }
 
-static
 VOID
 NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                           _In_ PFileContextBlock FileCB,
@@ -521,6 +521,7 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
     BOOLEAN FileDeletion;
     BOOLEAN StreamOnly;
     BOOLEAN Unlinked;
+    BOOLEAN PosixSemantics;
     BOOLEAN PathVerified = FALSE;
     LONG VerifiedGeneration = 0;
 
@@ -536,6 +537,7 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
         return;
     }
     ExAcquireResourceExclusiveLite(&BaseStream->MainResource, TRUE);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&BaseStream->MainResource));
     if (BaseStream->Deleted || (FileCB->StreamCB && FileCB->StreamCB->Deleted))
     {
         ExReleaseResourceLite(&BaseStream->MainResource);
@@ -543,7 +545,19 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
         KeLeaveCriticalRegion();
         return;
     }
-    Unlinked = BaseStream->Unlinked || (FileCB->StreamCB && FileCB->StreamCB->Unlinked);
+    if (BaseStream->FinalizingDelete)
+    {
+        ExReleaseResourceLite(&BaseStream->MainResource);
+        NtfsDereferenceStreamContext(VolCB, BaseStream);
+        KeLeaveCriticalRegion();
+        return;
+    }
+    BaseStream->FinalizingDelete = TRUE;
+    NtfsLockStreamBucket(VolCB, BaseStream->FileReference);
+    Unlinked = ReadBooleanAcquire(&BaseStream->Unlinked) ||
+               (FileCB->StreamCB && ReadBooleanAcquire(&FileCB->StreamCB->Unlinked));
+    NtfsUnlockStreamBucket(VolCB, BaseStream->FileReference);
+    PosixSemantics = Unlinked || (DeleteLink && FileCB->PosixDelete);
     if (Unlinked)
         DeleteLink = FALSE;
     FileDeletion = BaseStream->DeletePending || Unlinked;
@@ -621,6 +635,17 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                                                    StreamOnly ? FileCB->StreamCB : BaseStream,
                                                    !StreamOnly,
                                                    &DeleteStreams, &DeleteStreamCount);
+            if (NT_SUCCESS(DeleteStatus) && PosixSemantics)
+            {
+                for (StreamIndex = 0; StreamIndex < DeleteStreamCount; StreamIndex++)
+                {
+                    if (!MmCanFileBeTruncated(&DeleteStreams[StreamIndex]->SectionObjectPointers, NULL))
+                    {
+                        DeleteStatus = STATUS_PENDING;
+                        break;
+                    }
+                }
+            }
             if (DeleteStatus == STATUS_PENDING)
             {
                 if (DeleteLink && FileCB->PosixDelete)
@@ -629,6 +654,12 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                                        DeletePath, DeletePathLength, IsDirectory);
                 }
                 NtfsReleaseMetadata(VolCB);
+                for (StreamIndex = 0; StreamIndex < DeleteStreamCount; StreamIndex++)
+                    NtfsDereferenceStreamContext(VolCB, DeleteStreams[StreamIndex]);
+                if (DeleteStreams)
+                    ExFreePoolWithTag(DeleteStreams, TAG_NTFS);
+                ASSERT(BaseStream->FinalizingDelete);
+                BaseStream->FinalizingDelete = FALSE;
                 ExReleaseResourceLite(&BaseStream->MainResource);
                 NtfsDereferenceStreamContext(VolCB, BaseStream);
                 KeLeaveCriticalRegion();
@@ -861,6 +892,8 @@ DeleteDone:
     }
     if (DeleteStreams)
         ExFreePoolWithTag(DeleteStreams, TAG_NTFS);
+    ASSERT(BaseStream->FinalizingDelete);
+    BaseStream->FinalizingDelete = FALSE;
     ExReleaseResourceLite(&BaseStream->MainResource);
     NtfsDereferenceStreamContext(VolCB, BaseStream);
     KeLeaveCriticalRegion();

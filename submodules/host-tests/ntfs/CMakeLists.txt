@@ -58,3 +58,27 @@ target_compile_options(ntfs_set_disposition PRIVATE -fshort-wchar -Wall -Wno-unu
 target_link_options(ntfs_set_disposition PRIVATE -fsanitize=address,undefined)
 add_test(NAME ntfs.set_disposition COMMAND ntfs_set_disposition)
 set_tests_properties(ntfs.set_disposition PROPERTIES TIMEOUT 20)
+
+set(close_extract "${CMAKE_CURRENT_BINARY_DIR}/close_extracted.inc")
+host_extract("${close_extract}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/close.c"
+    FUNCTIONS NtfsCloseFileContext)
+add_executable(ntfs_posix_close_finalize t_posix_close_finalize.c "${close_extract}")
+target_include_directories(ntfs_posix_close_finalize PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_features(ntfs_posix_close_finalize PRIVATE c_std_11)
+target_compile_options(ntfs_posix_close_finalize PRIVATE -fshort-wchar -Wall -Wno-unused-function -g
+    -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(ntfs_posix_close_finalize PRIVATE -fsanitize=address,undefined)
+add_test(NAME ntfs.posix_close_finalize COMMAND ntfs_posix_close_finalize)
+set_tests_properties(ntfs.posix_close_finalize PROPERTIES TIMEOUT 20)
+
+set(finalizer_extract "${CMAKE_CURRENT_BINARY_DIR}/finalizer_extracted.inc")
+host_extract("${finalizer_extract}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c"
+    FUNCTIONS NtfsFinalizePendingDelete)
+add_executable(ntfs_posix_delete_lifetime t_posix_delete_lifetime.c "${finalizer_extract}")
+target_include_directories(ntfs_posix_delete_lifetime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_features(ntfs_posix_delete_lifetime PRIVATE c_std_11)
+target_compile_options(ntfs_posix_delete_lifetime PRIVATE -fshort-wchar -Wall -Wno-unused-function -g
+    -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(ntfs_posix_delete_lifetime PRIVATE -fsanitize=address,undefined)
+add_test(NAME ntfs.posix_delete_lifetime COMMAND ntfs_posix_delete_lifetime)
+set_tests_properties(ntfs.posix_delete_lifetime PROPERTIES TIMEOUT 20)

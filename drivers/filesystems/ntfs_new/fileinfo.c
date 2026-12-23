@@ -2312,8 +2312,8 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
 
             if (StreamCB->FileReference == TargetReference)
             {
-                StreamCB->Unlinked = TRUE;
                 StreamCB->DeletePending = TRUE;
+                WriteBooleanRelease(&StreamCB->Unlinked, TRUE);
             }
         }
         NtfsUnlockStreamBucket(VolCB, TargetReference);
