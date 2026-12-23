@@ -54,3 +54,9 @@ add_executable(tcpip_loopback_destination loopback-destination.c "${destination}
 target_include_directories(tcpip_loopback_destination PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_features(tcpip_loopback_destination PRIVATE c_std_11)
 add_test(NAME tcpip.loopback_destination COMMAND tcpip_loopback_destination)
+set(stats "${CMAKE_CURRENT_BINARY_DIR}/interface-stats.h")
+host_extract("${stats}" SOURCE "${tcpip}/include/ip.h"
+    BLOCKS "typedef struct _SEND_RECV_STATS" "} SEND_RECV_STATS")
+add_executable(tcpip_octets octets.c "${stats}")
+target_include_directories(tcpip_octets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME tcpip.octets COMMAND tcpip_octets)

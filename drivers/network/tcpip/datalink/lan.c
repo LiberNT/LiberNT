@@ -393,8 +393,8 @@ VOID LanReceiveWorker( PVOID Context ) {
     PacketType = PC(IPPacket.NdisPacket)->PacketType;
 
     /* Update interface stats */
-    InterlockedExchangeAdd((volatile LONG *)&Interface->Stats.InBytes,
-                           (LONG)(IPPacket.TotalSize + Adapter->HeaderSize));
+    InterlockedExchangeAdd64(&Interface->Stats.InBytes,
+                             (LONG64)IPPacket.TotalSize + Adapter->HeaderSize);
 
     /* NDIS packet is freed in all of these cases */
     switch (PacketType) {
@@ -1238,7 +1238,7 @@ VOID LANTransmit(
 	}
 
     /* Update interface stats */
-    InterlockedExchangeAdd((volatile LONG *)&Interface->Stats.OutBytes, (LONG)Size);
+    InterlockedExchangeAdd64(&Interface->Stats.OutBytes, Size);
     InterlockedIncrement((volatile LONG *)(LinkAddress && !(((PUCHAR)LinkAddress)[0] & 1) ? &Interface->Stats.OutUnicast
                                                                                           : &Interface->Stats.OutNUnicast));
 
