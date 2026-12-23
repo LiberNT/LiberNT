@@ -106,6 +106,7 @@ if(ARCH STREQUAL "i386")
     list(APPEND CRT_MATH_ASM_SOURCE
         math/i386/ceilf.S
         math/i386/floorf.S
+        math/i386/trigx87_asm.s
     )
     list(APPEND CRT_MATH_SOURCE
         math/_hypotf.c
