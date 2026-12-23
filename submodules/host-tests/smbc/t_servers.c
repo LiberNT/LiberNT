@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A server is reached again at the address it was reached at before, whatever kind of address that is
+ * PURPOSE:     A server is reached again at its last address, of any kind, and 32-bit programs see the same list
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 #include <windows.h>
@@ -38,6 +38,7 @@ VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME Time)
 LONG WINAPI RegCreateKeyExW(HKEY Key, LPCWSTR Name, DWORD Reserved, LPWSTR Class, DWORD Options, REGSAM Access,
                             const LPSECURITY_ATTRIBUTES Security, PHKEY Result, LPDWORD Disposition)
 {
+    HOST_CHECK(Access & KEY_WOW64_64KEY);
     if (Key == ROOT)
         wcscpy(KeyName, Name);
     *Result = Key == ROOT ? SERVER : ROOT;
@@ -46,6 +47,8 @@ LONG WINAPI RegCreateKeyExW(HKEY Key, LPCWSTR Name, DWORD Reserved, LPWSTR Class
 
 LONG WINAPI RegOpenKeyExW(HKEY Key, LPCWSTR Name, DWORD Options, REGSAM Access, PHKEY Result)
 {
+    /* the service writes the list, and a 32-bit program without this flag looks in a key of its own */
+    HOST_CHECK(Access & KEY_WOW64_64KEY);
     *Result = SERVER;
     return KeyName[0] != 0 && wcscmp(wcsrchr(Name, '\\') + 1, KeyName) == 0 ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
 }
@@ -116,7 +119,9 @@ Reached(PCWSTR Name, PCWSTR At, const char *Expected)
 int main(void)
 {
     WCHAR Plain[SMBC_SERVER_NAME_MAX];
+    SMBC_SERVER_ENTRY Entry;
     char Small[8];
+    ULONG Total;
 
     Reached(L"nas", NULL, "nas");
     Reached(L"nas", L"192.168.1.10", "192.168.1.10");
@@ -142,5 +147,6 @@ int main(void)
     /* a server that was not seen for a week may have another address by now */
     Seconds += 8 * 86400;
     HOST_CHECK(!SmbcServersAddress(L"nas", Plain, ARRAYSIZE(Plain)));
+    HOST_CHECK(SmbcServersSnapshot(&Entry, 1, &Total) == 0 && Total == 0);
     return HOST_CHECK_DONE();
 }
