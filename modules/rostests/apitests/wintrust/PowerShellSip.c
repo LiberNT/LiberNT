@@ -379,7 +379,10 @@ TestDefaultProvider(VOID)
         InitSubject(&Subject, Path, INVALID_HANDLE_VALUE, Algorithms[Index].Oid);
         CheckDigest(__LINE__, &Subject, Algorithms[Index].Algorithm, L"abcd", 4);
         Subject.hProv = 0;
-        CheckDigest(__LINE__, &Subject, Algorithms[Index].Algorithm, L"abcd", 4);
+        if (Algorithms[Index].Algorithm == CALG_MD5 || Algorithms[Index].Algorithm == CALG_SHA1)
+            CheckDigest(__LINE__, &Subject, Algorithms[Index].Algorithm, L"abcd", 4);
+        else
+            CheckNoDigest(__LINE__, &Subject, NTE_BAD_ALGID);
         winetest_pop_context();
     }
     DeleteFileW(Path);
@@ -659,7 +662,9 @@ START_TEST(PowerShellSip)
         ROUNDTRIP(L"a.psm1", "a\r\nb\r\n", L"a\r\nb\r\n", HASH_BLOCK, FALSE);
         ROUNDTRIP(L"a.psd1", "a\nb\n", L"a\nb\n", HASH_BLOCK, FALSE);
         ROUNDTRIP(L"short.ps1", "ab", L"ab", HASH_BLOCK, FALSE);
-        ROUNDTRIP(L"empty.ps1", "", L"", HASH_BLOCK, FALSE);
+        /* Windows 11 corrupts its heap when it signs an empty file. */
+        if (is_reactos())
+            ROUNDTRIP(L"empty.ps1", "", L"", HASH_BLOCK, FALSE);
         ROUNDTRIP(L"one.ps1", "a", L"a", HASH_BLOCK, FALSE);
         ROUNDTRIP(L"mark.ps1", "\xEF\xBB\xBF", L"\xFEFF", HASH_BLOCK, FALSE);
         ROUNDTRIP(L"utf16mark.ps1", "\xFF\xFE", L"\xFEFF", HASH_BLOCK, TRUE);
