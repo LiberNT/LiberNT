@@ -3121,7 +3121,7 @@ MiDetachMappedView(
 
     MiAdjustSegmentCount(&Segment->MappedViews, -1);
     if (!Vad->CacheView)
-        MiAdjustSegmentCount(&Segment->TruncationViews, -1);
+        MiAdjustTruncationViews(Segment, -1);
     if (Vad->WritableUser)
         MiAdjustSegmentCount(&Segment->WritableUserViews, -1);
     return Segment;
@@ -3399,7 +3399,7 @@ MiMapViewInternal(
     }
 
     if (!CacheView)
-        MiAdjustSegmentCount(&Segment->TruncationViews, 1);
+        MiAdjustTruncationViews(Segment, 1);
     if (Vad->WritableUser)
         MiAdjustSegmentCount(&Segment->WritableUserViews, 1);
 
@@ -3746,11 +3746,13 @@ MiSetRangeModifiedFlush(
         MiPfnSetModified(&Space->System->Pfn, Frames[i]);
 }
 
-NTSTATUS
-MiSetRangeModified(
+static
+VOID
+MiSetRangeModifiedLocked(
     _Inout_ PMI_ADDRESS_SPACE Space,
     _In_ ULONG64 BaseAddress,
-    _In_ ULONG64 Length)
+    _In_ ULONG64 Length,
+    _In_ BOOLEAN CleanPages)
 {
     PMI_SYSTEM System = Space->System;
     ULONG64 End = MI_PAGE_ALIGN_UP(BaseAddress + Length);
@@ -3759,8 +3761,6 @@ MiSetRangeModified(
     ULONG64 FlushLast = 0;
     ULONG Frames[MI_SET_MODIFIED_BATCH];
     ULONG Count = 0;
-
-    MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
 
     while (Va < End)
     {
@@ -3778,7 +3778,8 @@ MiSetRangeModified(
         Pte = MiArchPteRead(Slot);
         if (MiArchPteIsValid(Pte) && !MiArchPteIsDirty(Pte))
         {
-            MiPfnSetModified(&System->Pfn, (ULONG)MiArchPteFrame(Pte));
+            if (CleanPages)
+                MiPfnSetModified(&System->Pfn, (ULONG)MiArchPteFrame(Pte));
         }
         else if (MiArchPteIsValid(Pte))
         {
@@ -3800,7 +3801,25 @@ MiSetRangeModified(
 
     if (Count != 0)
         MiSetRangeModifiedFlush(Space, FlushStart, FlushLast, Frames, Count);
+}
 
+VOID
+MiCollectRangeModifiedLocked(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 BaseAddress,
+    _In_ ULONG64 Length)
+{
+    MiSetRangeModifiedLocked(Space, BaseAddress, Length, FALSE);
+}
+
+NTSTATUS
+MiSetRangeModified(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 BaseAddress,
+    _In_ ULONG64 Length)
+{
+    MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
+    MiSetRangeModifiedLocked(Space, BaseAddress, Length, TRUE);
     MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
     return STATUS_SUCCESS;
 }
@@ -3845,7 +3864,9 @@ MiFlushVirtualMemory(
 
     if (Writable)
     {
-        MiSetRangeModified(Space, Start, End - Start);
+        MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
+        MiCollectRangeModifiedLocked(Space, Start, End - Start);
+        MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
 
         /* The cache manager flushes its views with the file already held. */
         AcquireFile = (BOOLEAN)(AcquireFile && Segment->FileOps.AcquireForFlush != NULL);
@@ -4108,13 +4129,15 @@ MiSegmentPurgeInternal(
     _Inout_ PMI_SEGMENT Segment,
     _In_ ULONG64 Offset,
     _In_ ULONG64 Length,
-    _In_ BOOLEAN PreserveModified)
+    _In_ BOOLEAN PreserveModified,
+    _Out_ PBOOLEAN Preserved)
 {
     BOOLEAN Complete = TRUE;
     ULONG64 First = MI_PAGE_ALIGN_UP(Offset) >> PAGE_SHIFT;
     ULONG64 Last;
     ULONG64 Page;
 
+    *Preserved = FALSE;
     MI_MUTEX_ACQUIRE(&Segment->Lock);
     Segment->ReadGeneration++;
 
@@ -4162,6 +4185,8 @@ MiSegmentPurgeInternal(
 
             if (Discard)
                 MiSegmentDiscardPage(Segment, Proto);
+            else
+                *Preserved = TRUE;
         }
     }
 
@@ -4175,7 +4200,21 @@ MiSegmentPurge(
     _In_ ULONG64 Offset,
     _In_ ULONG64 Length)
 {
-    return MiSegmentPurgeInternal(Segment, Offset, Length, FALSE);
+    BOOLEAN Preserved;
+
+    return MiSegmentPurgeInternal(Segment, Offset, Length, FALSE, &Preserved);
+}
+
+BOOLEAN
+MiSegmentPurgeUnmodified(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length)
+{
+    BOOLEAN Preserved;
+    BOOLEAN Complete = MiSegmentPurgeInternal(Segment, Offset, Length, TRUE, &Preserved);
+
+    return (BOOLEAN)(Complete && !Preserved);
 }
 
 BOOLEAN
@@ -4184,7 +4223,9 @@ MiSegmentPurgeTruncation(
     _In_ ULONG64 Offset,
     _In_ ULONG64 Length)
 {
-    return MiSegmentPurgeInternal(Segment, Offset, Length, TRUE);
+    BOOLEAN Preserved;
+
+    return MiSegmentPurgeInternal(Segment, Offset, Length, TRUE, &Preserved);
 }
 
 BOOLEAN

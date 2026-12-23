@@ -237,6 +237,120 @@ MiTrimRange(
     return Trimmed;
 }
 
+static
+VOID
+MiReleaseViewRange(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ PMI_VAD Vad,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End)
+{
+    ULONG64 Va = Start;
+
+    MI_ASSERT(Start < End);
+    MI_ASSERT((Start >> PAGE_SHIFT) >= Vad->Node.StartingVpn);
+    MI_ASSERT(((End - 1) >> PAGE_SHIFT) <= Vad->Node.EndingVpn);
+    MI_ASSERT(((Start | End) & (PAGE_SIZE - 1)) == 0);
+    while (Va < End)
+    {
+        ULONG TableFrame;
+        PMI_PTE Slot = MiPtLookup(Space, Va, &TableFrame);
+        MI_PTE Pte;
+
+        if (Slot == NULL)
+        {
+            Va = MiPtNextTableBoundary(Space, Va);
+            continue;
+        }
+
+        Pte = MiArchPteRead(Slot);
+        if (MiArchPteIsValid(Pte) && MiPfnTracked(&Space->System->Pfn, MiArchPteFrame(Pte)) &&
+            (MI_PFN_FLAGS(&Space->System->Pfn.Pfn[MiArchPteFrame(Pte)]) & MI_PFN_FLAG_PROTOTYPE))
+        {
+            MiTrimPage(Space, Vad, Va, Slot, TableFrame, NULL);
+        }
+        Va += PAGE_SIZE;
+    }
+}
+
+static
+LONG
+MiVisitSegmentViewsLocked(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 End,
+    _In_ BOOLEAN Search,
+    _In_ BOOLEAN Release)
+{
+    PMI_VAD_NODE Node;
+    LONG Views = 0;
+
+    for (Node = MiVadFirst(&Space->VadRoot); Node != NULL; Node = MiVadNext(Node))
+    {
+        PMI_VAD Vad = CONTAINING_RECORD(Node, MI_VAD, Node);
+        ULONG64 Base = Node->StartingVpn << PAGE_SHIFT;
+        ULONG64 ViewStart;
+        ULONG64 ViewEnd;
+        ULONG64 Start;
+
+        if (Vad->Segment != Segment || Vad->CacheView)
+            continue;
+
+        Views++;
+        if (Search)
+            break;
+        if (MI_VAD_IS_DIRECT(Vad) || (!Release && (Vad->CopyOnWrite || !MI_PROT_IS_WRITABLE(Vad->Protection))))
+            continue;
+
+        ViewStart = Vad->SegmentPageOffset << PAGE_SHIFT;
+        ViewEnd = ViewStart + ((Node->EndingVpn + 1 - Node->StartingVpn) << PAGE_SHIFT);
+        MI_ASSERT(ViewStart < ViewEnd);
+        Start = (ViewStart > Offset) ? ViewStart : Offset;
+        if (ViewEnd > End)
+            ViewEnd = End;
+        if (Start >= ViewEnd)
+            continue;
+
+        ViewEnd = Base + (ViewEnd - ViewStart);
+        Start = Base + (Start - ViewStart);
+        if (Release)
+            MiReleaseViewRange(Space, Vad, Start, ViewEnd);
+        else
+            MiCollectRangeModifiedLocked(Space, Start, ViewEnd - Start);
+    }
+
+    return Views;
+}
+
+LONG
+MiVisitSegmentViews(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length,
+    _In_ BOOLEAN Release)
+{
+    ULONG64 End = (Length == 0) ? ~(ULONG64)(PAGE_SIZE - 1) : Offset + Length;
+    LONG Views;
+
+    MI_ASSERT(Segment->Kind == MiSegmentDataFile);
+    MI_ASSERT(Length == 0 || Offset + Length > Offset);
+    MI_RW_ACQUIRE_SHARED(&Space->Lock);
+    Views = MiVisitSegmentViewsLocked(Space, Segment, 0, 0, TRUE, FALSE);
+    MI_RW_RELEASE_SHARED(&Space->Lock);
+    if (Views == 0)
+        return 0;
+
+    MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
+    if (Release)
+        MiPtFlushEmpty(Space);
+    Views = MiVisitSegmentViewsLocked(Space, Segment, Offset & ~(ULONG64)(PAGE_SIZE - 1),
+                                      (End + PAGE_SIZE - 1) & ~(ULONG64)(PAGE_SIZE - 1), FALSE, Release);
+    MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+    return Views;
+}
+
 #if DBG || defined(MM_HOST_TEST)
 static
 VOID
