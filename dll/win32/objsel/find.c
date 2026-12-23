@@ -413,8 +413,16 @@ JobAnswers(PPICKER_JOB Job)
 VOID
 JobClose(PPICKER_JOB Job)
 {
+    HWND Window = Job->Window;
+    MSG Answer;
+
+    ASSERT(Window != NULL);
+    ASSERT(GetWindowThreadProcessId(Window, NULL) == GetCurrentThreadId());
     EnterCriticalSection(&Job->Lock);
     Job->Window = NULL;
     LeaveCriticalSection(&Job->Lock);
+    /* an answer that is on its way would be taken for that of a later job at the same address */
+    while (PeekMessageW(&Answer, Window, Job->Message, Job->Message, PM_REMOVE | PM_NOYIELD))
+        ;
     JobRelease(Job);
 }

@@ -9,6 +9,7 @@
 #define COBJMACROS
 #include <winuser.h>
 #include <commctrl.h>
+#include <shlwapi.h>
 #include <richedit.h>
 #include <richole.h>
 #include <objbase.h>
@@ -27,6 +28,10 @@
 #define ID_REMOVE 200
 #define ID_CORRECTED 199
 #define ID_MATCHES 154
+#define ID_ADVANCED 236
+#define ID_FIND_NOW 259
+#define ID_STOP 260
+#define ID_RESULTS 282
 #define ID_MESSAGE_TEXT 183
 
 #define WM_OPENED (WM_APP + 1)
@@ -93,7 +98,7 @@ static const CASE *Now;
 static HWND Driver, MainWindow, Owner;
 static WCHAR Seen[16], Text[1024], Computer[MAX_COMPUTERNAME_LENGTH + 1];
 static UINT SeenCount, AnswerCount;
-static BOOL GiveUp, PressAgain;
+static BOOL GiveUp, PressAgain, Stopping;
 
 static KIND KindOf(HWND Window)
 {
@@ -148,11 +153,28 @@ static VOID Press(HWND Window, int Id)
     PostMessageW(Window, WM_COMMAND, MAKEWPARAM(Id, BN_CLICKED), (LPARAM)GetDlgItem(Window, Id));
 }
 
+static BOOL CALLBACK CheckButton(HWND Control, LPARAM lParam)
+{
+    WCHAR Class[16] = L"";
+    DLLGETVERSIONPROC GetVersion;
+    DLLVERSIONINFO Version = { sizeof(Version) };
+
+    GetClassNameW(Control, Class, _countof(Class));
+    if (wcscmp(Class, L"Button"))
+        return TRUE;
+    GetVersion = (DLLGETVERSIONPROC)GetProcAddress((HMODULE)GetClassLongPtrW(Control, GCLP_HMODULE), "DllGetVersion");
+    if (GetVersion != NULL)
+        GetVersion(&Version);
+    ok(Version.dwMajorVersion == 6, "'%S': button %d has version %lu\n", Now->Names, GetDlgCtrlID(Control), Version.dwMajorVersion);
+    return TRUE;
+}
+
 static VOID AnswerMain(HWND Window)
 {
     WCHAR Names[512];
 
     MainWindow = Window;
+    EnumChildWindows(Window, CheckButton, 0);
     if (!wcsncmp(Now->Names, L"%COMPUTER%", 10))
         StringCchPrintfW(Names, _countof(Names), L"%s%s", Computer, Now->Names + 10);
     else
@@ -186,6 +208,8 @@ static VOID AnswerOther(HWND Window, KIND Kind)
 
     if (Answer != UNICODE_NULL)
         AnswerCount++;
+    if (Kind == NotFound || Kind == Multiple)
+        EnumChildWindows(Window, CheckButton, 0);
     Seen[SeenCount++] = L"?.NSM?"[Kind];
     GiveUp = SeenCount == _countof(Seen) - 1;
     if (Kind == NotFound)
@@ -219,10 +243,41 @@ static VOID AnswerOther(HWND Window, KIND Kind)
     }
 }
 
+/* stops a search whose answer is already in the message queue */
+static VOID StopSearch(HWND Advanced)
+{
+    MSG Waiting;
+
+    SendMessageW(Advanced, WM_COMMAND, MAKEWPARAM(ID_FIND_NOW, BN_CLICKED), (LPARAM)GetDlgItem(Advanced, ID_FIND_NOW));
+    ok(IsWindowEnabled(GetDlgItem(Advanced, ID_STOP)), "nothing to stop\n");
+    while (!PeekMessageW(&Waiting, Advanced, WM_APP, 0xBFFF, PM_NOREMOVE))
+        MsgWaitForMultipleObjects(0, NULL, FALSE, INFINITE, QS_POSTMESSAGE);
+    SendMessageW(Advanced, WM_COMMAND, MAKEWPARAM(ID_STOP, BN_CLICKED), (LPARAM)GetDlgItem(Advanced, ID_STOP));
+    ok(!PeekMessageW(&Waiting, Advanced, WM_APP, 0xBFFF, PM_NOREMOVE), "the answer of the stopped search still comes, message %#x\n", Waiting.message);
+    ok(ListView_GetItemCount(GetDlgItem(Advanced, ID_RESULTS)) == 0, "%d results\n", ListView_GetItemCount(GetDlgItem(Advanced, ID_RESULTS)));
+    ok(!IsWindowEnabled(GetDlgItem(Advanced, ID_STOP)), "Stop is still on\n");
+    ok(IsWindowEnabled(GetDlgItem(Advanced, ID_FIND_NOW)), "Find Now is off\n");
+    PostMessageW(Advanced, WM_COMMAND, IDCANCEL, 0);
+    PostMessageW(MainWindow, WM_COMMAND, IDCANCEL, 0);
+}
+
 static LRESULT CALLBACK DriverProc(HWND Window, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
     KIND Kind;
 
+    if (Msg == WM_OPENED && Stopping)
+    {
+        if (KindOf((HWND)wParam) == Main)
+        {
+            MainWindow = (HWND)wParam;
+            PostMessageW(MainWindow, WM_COMMAND, MAKEWPARAM(ID_ADVANCED, BN_CLICKED), (LPARAM)GetDlgItem(MainWindow, ID_ADVANCED));
+        }
+        else
+        {
+            StopSearch((HWND)wParam);
+        }
+        return 0;
+    }
     if (Msg == WM_OPENED)
     {
         Kind = KindOf((HWND)wParam);
@@ -356,10 +411,68 @@ static VOID TestNames(const CASE *Case)
     Picker->lpVtbl->Release(Picker);
 }
 
+static VOID TestOwner(VOID)
+{
+    DSOP_SCOPE_INIT_INFO Scope = { sizeof(Scope), DSOP_SCOPE_TYPE_TARGET_COMPUTER, DSOP_SCOPE_FLAG_STARTING_SCOPE };
+    DSOP_INIT_INFO Init = { sizeof(Init) };
+    IDsObjectPicker *Picker;
+    IDataObject *Data = NULL;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_DsObjectPicker, NULL, CLSCTX_INPROC_SERVER, &IID_IDsObjectPicker, (PVOID *)&Picker);
+    ok(hr == S_OK, "CoCreateInstance gives 0x%08lx\n", hr);
+    if (hr != S_OK)
+        return;
+    hr = Picker->lpVtbl->InvokeDialog(Picker, Owner, &Data);
+    ok(hr == E_UNEXPECTED, "Not initialized: 0x%08lx\n", hr);
+    hr = Picker->lpVtbl->InvokeDialog(Picker, NULL, &Data);
+    ok(hr == E_INVALIDARG, "Not initialized and no owner: 0x%08lx\n", hr);
+    Scope.FilterFlags.flDownlevel = DOWN_ACCOUNTS;
+    Init.cDsScopeInfos = 1;
+    Init.aDsScopeInfos = &Scope;
+    hr = Picker->lpVtbl->Initialize(Picker, &Init);
+    ok(hr == S_OK, "Initialize gives 0x%08lx\n", hr);
+    hr = Picker->lpVtbl->InvokeDialog(Picker, NULL, &Data);
+    ok(hr == E_INVALIDARG, "No owner: 0x%08lx\n", hr);
+    ok(Data == NULL, "No owner: the selection is %p\n", Data);
+    Picker->lpVtbl->Release(Picker);
+}
+
+static VOID TestStop(VOID)
+{
+    DSOP_SCOPE_INIT_INFO Scope = { sizeof(Scope), DSOP_SCOPE_TYPE_TARGET_COMPUTER, DSOP_SCOPE_FLAG_STARTING_SCOPE };
+    DSOP_INIT_INFO Init = { sizeof(Init) };
+    IDsObjectPicker *Picker;
+    IDataObject *Data = NULL;
+    HRESULT hr;
+
+    if (!is_reactos())
+    {
+        skip("The messages inside the window of Windows 11 are its own\n");
+        return;
+    }
+    hr = CoCreateInstance(&CLSID_DsObjectPicker, NULL, CLSCTX_INPROC_SERVER, &IID_IDsObjectPicker, (PVOID *)&Picker);
+    ok(hr == S_OK, "CoCreateInstance gives 0x%08lx\n", hr);
+    if (hr != S_OK)
+        return;
+    Scope.FilterFlags.flDownlevel = DOWN_ACCOUNTS;
+    Init.cDsScopeInfos = 1;
+    Init.aDsScopeInfos = &Scope;
+    hr = Picker->lpVtbl->Initialize(Picker, &Init);
+    ok(hr == S_OK, "Initialize gives 0x%08lx\n", hr);
+    Now = &Cases[0];
+    Stopping = TRUE;
+    hr = Picker->lpVtbl->InvokeDialog(Picker, Owner, &Data);
+    ok(hr == S_FALSE, "InvokeDialog gives 0x%08lx\n", hr);
+    Stopping = FALSE;
+    Picker->lpVtbl->Release(Picker);
+}
+
 START_TEST(SelectNames)
 {
     WNDCLASSW Class = { 0, DriverProc };
     DWORD Length = _countof(Computer);
+    HANDLE Before = NULL, After = NULL;
     HHOOK Hook;
     UINT Index;
 
@@ -371,8 +484,13 @@ START_TEST(SelectNames)
     Owner = CreateWindowExW(0, L"Static", L"Owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, 300, 200, NULL, NULL, NULL, NULL);
     Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, WatchDialogs, NULL, GetCurrentThreadId());
     ok(Hook != NULL, "SetWindowsHookExW failed with error %lu\n", GetLastError());
+    GetCurrentActCtx(&Before);
     for (Index = 0; Hook != NULL && Index < _countof(Cases); Index++)
         TestNames(&Cases[Index]);
+    GetCurrentActCtx(&After);
+    ok(Before == After, "The activation context was %p and is %p\n", Before, After);
+    TestOwner();
+    TestStop();
     UnhookWindowsHookEx(Hook);
     DestroyWindow(Owner);
     DestroyWindow(Driver);

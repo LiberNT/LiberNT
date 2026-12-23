@@ -111,6 +111,8 @@ PickerInvoke(PPICKER Picker, HWND Owner, IDataObject **Data)
     if (Data == NULL)
         return E_POINTER;
     *Data = NULL;
+    if (Owner == NULL)
+        return E_INVALIDARG;
     if (!Picker->Ready)
         return E_UNEXPECTED;
     InitializeListHead(&Accounts);
