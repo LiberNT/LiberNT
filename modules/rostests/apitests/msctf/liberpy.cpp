@@ -579,6 +579,226 @@ TestComLifecycle(_In_ HMODULE hMod)
     ok_hr(pfnCanUnload(), S_OK);
 }
 
+class CReentrantThreadMgr final : public ITfThreadMgr, public ITfSource, public ITfKeystrokeMgr
+{
+public:
+    explicit CReentrantThreadMgr(BOOL bReenterOnUnadvise, BOOL bFailKeySink)
+        : m_cRefs(1)
+        , m_bReenterOnUnadvise(bReenterOnUnadvise)
+        , m_bFailKeySink(bFailKeySink)
+        , m_bReentered(FALSE)
+        , m_pTipToReenter(NULL)
+        , m_pMgrSink(NULL)
+        , m_pFocusSink(NULL)
+        , m_pKeySink(NULL)
+        , m_cUnadvise(0)
+        , m_cUnadviseKey(0)
+    {
+    }
+
+    ~CReentrantThreadMgr()
+    {
+        if (m_pKeySink) m_pKeySink->Release();
+        if (m_pFocusSink) m_pFocusSink->Release();
+        if (m_pMgrSink) m_pMgrSink->Release();
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = NULL;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfThreadMgr))
+            *ppv = static_cast<ITfThreadMgr *>(this);
+        else if (IsEqualIID(riid, IID_ITfSource))
+            *ppv = static_cast<ITfSource *>(this);
+        else if (IsEqualIID(riid, IID_ITfKeystrokeMgr))
+            *ppv = static_cast<ITfKeystrokeMgr *>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&m_cRefs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        ULONG c = (ULONG)InterlockedDecrement(&m_cRefs);
+        if (!c) delete this;
+        return c;
+    }
+
+    /* ITfThreadMgr */
+    STDMETHODIMP Activate(TfClientId *) override { return E_NOTIMPL; }
+    STDMETHODIMP Deactivate() override { return S_OK; }
+    STDMETHODIMP CreateDocumentMgr(ITfDocumentMgr **) override { return E_NOTIMPL; }
+    STDMETHODIMP EnumDocumentMgrs(IEnumTfDocumentMgrs **) override { return E_NOTIMPL; }
+    STDMETHODIMP GetFocus(ITfDocumentMgr **ppdim) override { if (ppdim) *ppdim = NULL; return S_OK; }
+    STDMETHODIMP SetFocus(ITfDocumentMgr *) override { return S_OK; }
+    STDMETHODIMP AssociateFocus(HWND, ITfDocumentMgr *, ITfDocumentMgr **) override { return E_NOTIMPL; }
+    STDMETHODIMP IsThreadFocus(BOOL *pf) override { if (pf) *pf = TRUE; return S_OK; }
+    STDMETHODIMP GetFunctionProvider(REFCLSID, ITfFunctionProvider **) override { return E_NOTIMPL; }
+    STDMETHODIMP EnumFunctionProviders(IEnumTfFunctionProviders **) override { return E_NOTIMPL; }
+    STDMETHODIMP GetGlobalCompartment(ITfCompartmentMgr **) override { return E_NOTIMPL; }
+
+    /* ITfSource */
+    STDMETHODIMP AdviseSink(REFIID riid, IUnknown *punk, DWORD *pdwCookie) override
+    {
+        if (!punk || !pdwCookie) return E_INVALIDARG;
+        if (IsEqualIID(riid, IID_ITfThreadMgrEventSink))
+        {
+            if (m_pMgrSink) return E_UNEXPECTED;
+            m_pMgrSink = punk;
+            m_pMgrSink->AddRef();
+            *pdwCookie = 1;
+            return S_OK;
+        }
+        if (IsEqualIID(riid, IID_ITfThreadFocusSink))
+        {
+            if (m_pFocusSink) return E_UNEXPECTED;
+            m_pFocusSink = punk;
+            m_pFocusSink->AddRef();
+            *pdwCookie = 2;
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+
+    STDMETHODIMP UnadviseSink(DWORD dwCookie) override
+    {
+        ++m_cUnadvise;
+        if (dwCookie == 1 && m_pMgrSink)
+        {
+            IUnknown *p = m_pMgrSink;
+            m_pMgrSink = NULL;
+            if (m_bReenterOnUnadvise && !m_bReentered && m_pTipToReenter)
+            {
+                m_bReentered = TRUE;
+                m_pTipToReenter->Deactivate();
+            }
+            p->Release();
+            return S_OK;
+        }
+        if (dwCookie == 2 && m_pFocusSink)
+        {
+            IUnknown *p = m_pFocusSink;
+            m_pFocusSink = NULL;
+            p->Release();
+            return S_OK;
+        }
+        return E_INVALIDARG;
+    }
+
+    /* ITfKeystrokeMgr */
+    STDMETHODIMP AdviseKeyEventSink(TfClientId, ITfKeyEventSink *pSink, BOOL) override
+    {
+        if (m_bFailKeySink) return E_FAIL;
+        if (!pSink) return E_INVALIDARG;
+        if (m_pKeySink) m_pKeySink->Release();
+        m_pKeySink = pSink;
+        m_pKeySink->AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP UnadviseKeyEventSink(TfClientId) override
+    {
+        ++m_cUnadviseKey;
+        if (m_pKeySink)
+        {
+            ITfKeyEventSink *p = m_pKeySink;
+            m_pKeySink = NULL;
+            p->Release();
+        }
+        return S_OK;
+    }
+    STDMETHODIMP GetForeground(CLSID *pclsid) override { if (pclsid) *pclsid = CLSID_NULL; return S_OK; }
+    STDMETHODIMP TestKeyDown(WPARAM, LPARAM, BOOL *pf) override { if (pf) *pf = FALSE; return S_OK; }
+    STDMETHODIMP TestKeyUp(WPARAM, LPARAM, BOOL *pf) override { if (pf) *pf = FALSE; return S_OK; }
+    STDMETHODIMP KeyDown(WPARAM, LPARAM, BOOL *pf) override { if (pf) *pf = FALSE; return S_OK; }
+    STDMETHODIMP KeyUp(WPARAM, LPARAM, BOOL *pf) override { if (pf) *pf = FALSE; return S_OK; }
+    STDMETHODIMP GetPreservedKey(ITfContext *, const TF_PRESERVEDKEY *, GUID *) override { return E_NOTIMPL; }
+    STDMETHODIMP IsPreservedKey(REFGUID, const TF_PRESERVEDKEY *, BOOL *pf) override { if (pf) *pf = FALSE; return S_OK; }
+    STDMETHODIMP PreserveKey(TfClientId, REFGUID, const TF_PRESERVEDKEY *, const WCHAR *, ULONG) override { return S_OK; }
+    STDMETHODIMP UnpreserveKey(REFGUID, const TF_PRESERVEDKEY *) override { return S_OK; }
+    STDMETHODIMP SetPreservedKeyDescription(REFGUID, const WCHAR *, ULONG) override { return S_OK; }
+    STDMETHODIMP GetPreservedKeyDescription(REFGUID, BSTR *) override { return E_NOTIMPL; }
+    STDMETHODIMP SimulatePreservedKey(ITfContext *, REFGUID, BOOL *pf) override { if (pf) *pf = FALSE; return S_OK; }
+
+    LONG m_cRefs;
+    BOOL m_bReenterOnUnadvise;
+    BOOL m_bFailKeySink;
+    BOOL m_bReentered;
+    ITfTextInputProcessor *m_pTipToReenter;
+    IUnknown *m_pMgrSink;
+    IUnknown *m_pFocusSink;
+    ITfKeyEventSink *m_pKeySink;
+    ULONG m_cUnadvise;
+    ULONG m_cUnadviseKey;
+};
+
+static void
+TestReentrantDeactivate(_In_ HMODULE hMod)
+{
+    FN_DLLGETCLASSOBJECT pfnGetClassObj =
+        (FN_DLLGETCLASSOBJECT)GetProcAddress(hMod, "DllGetClassObject");
+    FN_DLLCANUNLOADNOW pfnCanUnload =
+        (FN_DLLCANUNLOADNOW)GetProcAddress(hMod, "DllCanUnloadNow");
+    IClassFactory *pFactory = NULL;
+    ITfTextInputProcessor *pTip = NULL;
+
+    if (!pfnGetClassObj || !pfnCanUnload)
+        return;
+
+    ok_hr(pfnGetClassObj(s_ClsidLiberPy, IID_IClassFactory, (void **)&pFactory), S_OK);
+    if (!pFactory)
+        return;
+
+    /* Case A: Reentrant Deactivate() inside ITfSource::UnadviseSink must not crash or double-release */
+    if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+    {
+        CReentrantThreadMgr *pTm = new CReentrantThreadMgr(TRUE, FALSE);
+        pTm->m_pTipToReenter = pTip;
+        ok_hr(pTip->Activate(pTm, 1), S_OK);
+        ok_hr(pTip->Deactivate(), S_OK);
+        ok(pTm->m_bReentered, "Expected reentrant Deactivate callback\n");
+        ok_long(pTm->m_cUnadvise, 2);
+        ok_long(pTm->m_cUnadviseKey, 1);
+        ok_long(pTm->m_cRefs, 1);
+        pTip->Release();
+        pTip = NULL;
+        pTm->Release();
+    }
+
+    /* Case B: Activate() rollback path with reentrant Deactivate() during UnadviseSink */
+    if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+    {
+        CReentrantThreadMgr *pTm = new CReentrantThreadMgr(TRUE, TRUE);
+        pTm->m_pTipToReenter = pTip;
+        ok_hr(pTip->Activate(pTm, 1), E_FAIL);
+        ok(pTm->m_bReentered, "Expected reentrant Deactivate callback on Activate rollback\n");
+        ok_long(pTm->m_cUnadvise, 2);
+        ok_long(pTm->m_cUnadviseKey, 0);
+        ok_long(pTm->m_cRefs, 1);
+        pTip->Release();
+        pTip = NULL;
+        pTm->Release();
+    }
+
+    /* Case C: UnadviseSink releasing the last reference to the TIP while Deactivate() is unwinding */
+    if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+    {
+        CReentrantThreadMgr *pTm = new CReentrantThreadMgr(FALSE, FALSE);
+        ok_hr(pTip->Activate(pTm, 1), S_OK);
+        pTip->Release();
+        ok_hr(pTip->Deactivate(), S_OK);
+        ok_long(pTm->m_cUnadvise, 2);
+        ok_long(pTm->m_cUnadviseKey, 1);
+        ok_long(pTm->m_cRefs, 1);
+        pTip = NULL;
+        pTm->Release();
+    }
+
+    pFactory->Release();
+    ok_hr(pfnCanUnload(), S_OK);
+}
+
 static BOOL
 TestRegistrationIsolation(_In_ FN_DLLREGISTERSERVER pfnReg, _In_ FN_DLLUNREGISTERSERVER pfnUnreg)
 {
@@ -1768,6 +1988,7 @@ START_TEST(liberpy)
     }
 
     TestComLifecycle(hMod);
+    TestReentrantDeactivate(hMod);
     TestRegistrationRollback();
     VerifyProdSnapshotUnchanged(&prodBefore, "after-rollback");
 
