@@ -101,13 +101,23 @@ static BOOL LPK_FontCanShape(HDC hdc, LPCWSTR str, int count)
     return can_shape;
 }
 
+/* A mirrored DC turns the reading direction around, so with text read right to left it is left to right again */
+static BOOL LPK_IsReadRightToLeft(HDC hdc, UINT options)
+{
+    BOOL mirrored = (GetLayout(hdc) & LAYOUT_RTL) != 0;
+    BOOL reading = (options & ETO_RTLREADING) || (GetTextAlign(hdc) & TA_RTLREADING);
+
+    return reading != mirrored;
+}
+
 static HRESULT LPK_AnalyseWithFallback(HDC hdc, LPCWSTR str, int count, BOOL rtl, const INT *dx,
                                        SCRIPT_STRING_ANALYSIS *ssa)
 {
     SCRIPT_CONTROL control = {0};
     SCRIPT_STATE state = {0};
+    BOOL mirrored = (GetLayout(hdc) & LAYOUT_RTL) != 0;
 
-    return ScriptStringAnalyse(hdc, str, count, 3 * count / 2 + 16, -1, SSA_GLYPHS | SSA_FALLBACK | (rtl ? SSA_RTL : 0),
+    return ScriptStringAnalyse(hdc, str, count, 3 * count / 2 + 16, -1, SSA_GLYPHS | SSA_FALLBACK | (rtl != mirrored ? SSA_RTL : 0),
                                0, &control, &state, dx, NULL, NULL, ssa);
 }
 
@@ -202,6 +212,7 @@ static BOOL LPK_DrawWithFallback(HDC hdc, int x, int y, UINT options, const RECT
 static void LPK_DrawUnderscore(HDC hdc, int x, int y, LPCWSTR str, int count, int offset)
 {
     SCRIPT_STRING_ANALYSIS ssa;
+    BOOL rtl = LPK_IsReadRightToLeft(hdc, 0);
     int prefix_x;
     int prefix_end;
     int pos;
@@ -213,11 +224,8 @@ static void LPK_DrawUnderscore(HDC hdc, int x, int y, LPCWSTR str, int count, in
     if (offset == -1)
         return;
 
-    if (ScriptIsComplex(str, count, SIC_COMPLEX) == S_OK)
-    {
-        hr = LPK_AnalyseWithFallback(hdc, str, count,
-                                     GetLayout(hdc) & LAYOUT_RTL || GetTextAlign(hdc) & TA_RTLREADING, NULL, &ssa);
-    }
+    if (rtl || ScriptIsComplex(str, count, SIC_COMPLEX) == S_OK)
+        hr = LPK_AnalyseWithFallback(hdc, str, count, rtl, NULL, &ssa);
 
     if (hr == S_OK)
     {
@@ -225,6 +233,13 @@ static void LPK_DrawUnderscore(HDC hdc, int x, int y, LPCWSTR str, int count, in
         prefix_x = x + pos;
         ScriptStringCPtoX(ssa, offset, TRUE, &pos);
         prefix_end = x + pos;
+        if (GetLayout(hdc) & LAYOUT_RTL)
+        {
+            const SIZE *extent = ScriptString_pSize(ssa);
+
+            prefix_x = 2 * x + extent->cx - prefix_x;
+            prefix_end = 2 * x + extent->cx - prefix_end;
+        }
         ScriptStringFree(&ssa);
     }
     else
@@ -390,8 +405,10 @@ LpkExtTextOut(
     fuOptions |= ETO_IGNORELANGUAGE;
 
     /* Check text direction */
-    if ((GetLayout(hdc) & LAYOUT_RTL) || (GetTextAlign(hdc) & TA_RTLREADING))
+    if (LPK_IsReadRightToLeft(hdc, fuOptions))
         fuOptions |= ETO_RTLREADING;
+    else
+        fuOptions &= ~ETO_RTLREADING;
 
     /* Text read right to left is always reordered, whatever its characters are */
     bComplex = ScriptIsComplex(lpString, uCount, SIC_COMPLEX) == S_OK ||
@@ -474,7 +491,8 @@ LpkGetCharacterPlacement(
         nSet = lpResults->nGlyphs;
 
     cGlyphs = (INT)nSet;
-    BIDI_Reorder(hdc, lpString, uCount, dwFlags, WINE_GCPW_FORCE_LTR, lpResults->lpOutString,
+    BIDI_Reorder(hdc, lpString, uCount, dwFlags,
+                 LPK_IsReadRightToLeft(hdc, 0) ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR, lpResults->lpOutString,
                  nSet, lpResults->lpOrder, &lpGlyphs, &cGlyphs);
 
     lpResults->nGlyphs = (UINT)cGlyphs;
@@ -521,7 +539,8 @@ LpkGetCharacterPlacement(
     {
         int pos = 0;
 
-        hr = ScriptStringAnalyse(hdc, lpString, nSet, (3 * nSet / 2 + 16), -1, SSA_GLYPHS, -1,
+        hr = ScriptStringAnalyse(hdc, lpString, nSet, (3 * nSet / 2 + 16), -1,
+                                 SSA_GLYPHS | ((GetTextAlign(hdc) & TA_RTLREADING) ? SSA_RTL : 0), -1,
                                  NULL, NULL, NULL, NULL, NULL, &ssa);
         if (hr == S_OK)
         {
