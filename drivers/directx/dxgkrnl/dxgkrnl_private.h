@@ -4904,6 +4904,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     D3DDDI_FLIPINTERVAL_TYPE          FlipInterval;
     PDXGKRNL_DMA_BUFFER             DmaBuffer;
     PDXGKRNL_DEVICE                 Device;
+    BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
@@ -5244,6 +5245,7 @@ DxgkPagingAllocationReadyForSubmission(
 NTSTATUS
 DxgkDeviceWorkCreate(
     _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN MemoryWork,
     _Outptr_ PDXGKRNL_DEVICE_WORK *OutWork);
 
 NTSTATUS
@@ -5311,6 +5313,10 @@ DxgkProcessPlaceWorkMarkers(
 
 VOID
 DxgkDeviceBeginDestroy(
+    _In_ PDXGKRNL_DEVICE Device);
+
+BOOLEAN
+DxgkDeviceMemoryAvailable(
     _In_ PDXGKRNL_DEVICE Device);
 
 VOID

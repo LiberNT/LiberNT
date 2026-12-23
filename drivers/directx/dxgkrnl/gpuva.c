@@ -5547,7 +5547,10 @@ DxgkGpuVaMap(
     }
     else
     {
-        ActualAddress = GpuVaFindUserRegion(Process, MinAddress, MaxAddress, SizeInBytes, GPUVA_RESERVATION_ALIGNMENT);
+        const ULONGLONG Alignment = Allocation != NULL ? max(GPUVA_RESERVATION_ALIGNMENT, (ULONGLONG)Allocation->Alignment) : GPUVA_RESERVATION_ALIGNMENT;
+
+        ActualAddress = GpuVaFindUserRegion(Process, MinAddress, MaxAddress, SizeInBytes, Alignment);
+        ASSERT((ActualAddress & (Alignment - 1)) == 0);
         if (ActualAddress == 0)
         {
             ExReleaseFastMutex(&Process->GpuVaLock);
