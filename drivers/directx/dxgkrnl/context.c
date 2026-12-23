@@ -71,6 +71,16 @@ static BOOLEAN DxgkProcessNotifyRegistered = FALSE;
 static FAST_MUTEX DxgkProcessListLock;
 static LIST_ENTRY DxgkProcessListHead;
 
+BOOLEAN
+DxgkIsProcessExiting(
+    _In_ PEPROCESS Process)
+{
+    ASSERT(Process != NULL);
+    if (Process == IoThreadToProcess(PsGetCurrentThread()))
+        return PsIsThreadTerminating(PsGetCurrentThread());
+    return PsGetProcessExitStatus(Process) != STATUS_PENDING;
+}
+
 /* Forward declaration — defined later in this file. */
 VOID
 NTAPI
@@ -87,6 +97,7 @@ static NTSTATUS DxgkpDestroyDetachedDevice(_In_ PDXGKRNL_DEVICE Device, _In_ BOO
 NTSTATUS
 DxgkDeviceWorkCreate(
     _In_ PDXGKRNL_DEVICE Device,
+    _In_ BOOLEAN MemoryWork,
     _Outptr_ PDXGKRNL_DEVICE_WORK *OutWork)
 {
     PDXGKRNL_DEVICE_WORK Work;
@@ -98,7 +109,10 @@ DxgkDeviceWorkCreate(
     if (Work == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Work, sizeof(*Work));
-    DxgkDeviceWorkCoreInitializeItem(&Work->CoreItem, &Device->WorkLedger);
+    if (MemoryWork)
+        DxgkDeviceWorkCoreInitializeMemoryItem(&Work->CoreItem, &Device->WorkLedger);
+    else
+        DxgkDeviceWorkCoreInitializeItem(&Work->CoreItem, &Device->WorkLedger);
     Work->Device = Device;
     Work->ReferenceCount = 1;
     Work->CompletionStatus = STATUS_PENDING;
@@ -468,6 +482,15 @@ DxgkDeviceBeginDestroy(
     DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
 }
 
+BOOLEAN
+DxgkDeviceMemoryAvailable(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    ASSERT(Device != NULL);
+    /* A device in error keeps its memory and may create fences; only a stopped adapter takes them away */
+    return InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_STOPPED;
+}
+
 VOID
 DxgkDeviceSetExecutionState(
     _In_ PDXGKRNL_DEVICE Device,
@@ -487,9 +510,29 @@ DxgkDeviceSetExecutionState(
     DxgkDeviceWorkCoreTransitionTerminal(&Device->WorkLedger, &Device->ExecutionState, ExecutionState);
     if (ExecutionState == D3DKMT_DEVICEEXECUTION_STOPPED)
         DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
+    else if (ExecutionState == D3DKMT_DEVICEEXECUTION_HUNG)
+        DxgkTdrResetDeviceSynchronizationObjects(Device);
 }
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID
+DxgkDeviceCompleteHungRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    LONG ExecutionState;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Device != NULL);
+    ASSERT(Device->Adapter == Adapter);
+    ExecutionState = InterlockedCompareExchange(&Device->ExecutionState, 0, 0);
+    ASSERT(ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE);
+    ASSERT(ExecutionState != D3DKMT_DEVICEEXECUTION_RESET);
+    VidSchCancelDevicePackets(Adapter, Device, STATUS_DEVICE_REMOVED);
+    DxgkTdrResetDeviceSynchronizationObjects(Device);
+}
+
 static BOOLEAN
 DxgkpDeviceSetFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device,
@@ -876,6 +919,69 @@ DxgkMarkAdapterProcessTablesLost(
 }
 #endif
 
+VOID
+DxgkRefreshAllocationMappings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN Flush)
+{
+    PDXGKRNL_PROCESS Previous = NULL;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Allocation != NULL);
+    ASSERT(Allocation->Adapter == Adapter);
+
+    for (;;)
+    {
+        PDXGKRNL_PROCESS ProcessRecord = NULL;
+        PLIST_ENTRY Entry;
+
+        ExAcquireFastMutex(&DxgkProcessListLock);
+        ASSERT(Previous == NULL || !IsListEmpty(&Previous->GlobalProcessListEntry));
+        for (Entry = Previous != NULL ? Previous->GlobalProcessListEntry.Flink : DxgkProcessListHead.Flink;
+             Entry != &DxgkProcessListHead;
+             Entry = Entry->Flink)
+        {
+            PDXGKRNL_PROCESS Candidate =
+                CONTAINING_RECORD(Entry,
+                                  DXGKRNL_PROCESS,
+                                  GlobalProcessListEntry);
+            DXGK_PROCESS_LIFETIME_ACQUIRE AcquireResult;
+
+            if (Candidate->Adapter != Adapter ||
+                Candidate->PagingProcess ||
+                Candidate->Lifetime.State != DxgkProcessLifetimeReady)
+            {
+                continue;
+            }
+            AcquireResult =
+                DxgkProcessLifetimeAcquire(&Candidate->Lifetime,
+                                           PsGetCurrentThread());
+            ASSERT(AcquireResult == DxgkProcessLifetimeAcquireReady);
+            UNREFERENCED_PARAMETER(AcquireResult);
+            ProcessRecord = Candidate;
+            break;
+        }
+        ExReleaseFastMutex(&DxgkProcessListLock);
+        DxgkDereferenceProcessRecord(Previous);
+        if (ProcessRecord == NULL)
+            return;
+
+        if (DxgkGpuVaRefreshAllocation(Adapter, ProcessRecord, Allocation) && Flush)
+        {
+            NTSTATUS Status = DxgkGpuVaFlushPageTableUpdates(ProcessRecord);
+
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("DxgkRefreshAllocationMappings: page tables of process %p not flushed after allocation %p moved 0x%08lx\n",
+                        ProcessRecord, Allocation, Status);
+            }
+        }
+        Previous = ProcessRecord;
+    }
+}
+
 /*
  * Validate the opaque hDxgkProcess token passed to the miniport without ever
  * dereferencing an untrusted pointer.  The CreateProcess owner retains the
@@ -968,7 +1074,7 @@ DxgkpAcquireProcessRecordKind(
 
     for (;;)
     {
-        if (PsGetProcessExitStatus(Process) != STATUS_PENDING)
+        if (DxgkIsProcessExiting(Process))
             return STATUS_PROCESS_IS_TERMINATING;
 
         ExAcquireFastMutex(&DxgkProcessListLock);
@@ -1065,7 +1171,7 @@ DxgkpAcquireProcessRecordKind(
          * issuing a duplicate CreateProcess callback.
          */
         ExAcquireFastMutex(&DxgkProcessListLock);
-        if (PsGetProcessExitStatus(Process) != STATUS_PENDING)
+        if (DxgkIsProcessExiting(Process))
         {
             ExReleaseFastMutex(&DxgkProcessListLock);
             ObDereferenceObject(Process);
@@ -1552,7 +1658,7 @@ DxgkpDestroyMiniportContext(
         return STATUS_SUCCESS;
     /* DestroyContext can call back to free context allocations and flush PTEs.
      * Follow the same transaction -> miniport order as paging submission. */
-    if (!DxgkBeginKmdTransaction(Adapter))
+    if (!DxgkBeginKmdTransactionAcrossEngineReset(Adapter))
         return STATUS_DEVICE_NOT_READY;
     if (!DxgkAcquireMiniportCallback(Adapter))
     {
@@ -1574,7 +1680,7 @@ DxgkpDestroyMiniportDevice(
 
     if (MiniportDevice == NULL || DXGK_CB_FULL(Adapter, DxgkDdiDestroyDevice) == NULL || Adapter->MiniportDeviceStopped || InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0)
         return STATUS_SUCCESS;
-    if (!DxgkBeginKmdTransaction(Adapter))
+    if (!DxgkBeginKmdTransactionAcrossEngineReset(Adapter))
         return STATUS_DEVICE_NOT_READY;
     if (!DxgkAcquireMiniportCallback(Adapter))
     {
@@ -1719,9 +1825,11 @@ DxgkCreatePagingSystemContext(
     WorkTerminal.Destroying = &Device->Destroying;
     WorkTerminal.ExecutionState = &Device->ExecutionState;
     WorkTerminal.ActiveExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    WorkTerminal.StoppedExecutionState = D3DKMT_DEVICEEXECUTION_STOPPED;
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
+    DxgkGpuVaUpdateQueueInitialize(&Device->GpuVaUpdateQueue);
     KeInitializeEvent(&Device->RetirementEvent, NotificationEvent, FALSE);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);
@@ -2289,9 +2397,11 @@ DxgkpCreateDevice(
     WorkTerminal.Destroying = &Device->Destroying;
     WorkTerminal.ExecutionState = &Device->ExecutionState;
     WorkTerminal.ActiveExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    WorkTerminal.StoppedExecutionState = D3DKMT_DEVICEEXECUTION_STOPPED;
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
+    DxgkGpuVaUpdateQueueInitialize(&Device->GpuVaUpdateQueue);
     KeInitializeEvent(&Device->RetirementEvent, NotificationEvent, FALSE);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);
@@ -2697,7 +2807,6 @@ DxgkCleanupAdapterDevices(
     Adapter->CddPrimaryBindingHandle = 0;
     Adapter->CddBindingGeneration = 0;
     DxgkpForgetCddCapture(Adapter);
-    DxgkForgetGdiBltTextures(Adapter);
     (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
     while (!IsListEmpty(&Adapter->DeviceListHead))
     {

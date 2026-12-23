@@ -367,6 +367,23 @@ static BOOL session_set_option( struct object_header *hdr, DWORD option, void *b
         FIXME( "WINHTTP_OPTION_IPV6_FAST_FALLBACK: %d\n", *(BOOL *)buffer );
         return TRUE;
 
+    case WINHTTP_OPTION_AUTOLOGON_POLICY:
+    {
+        if (buflen != sizeof(hdr->logon_policy))
+        {
+            SetLastError( ERROR_INSUFFICIENT_BUFFER );
+            return FALSE;
+        }
+        if (*(DWORD *)buffer > WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+        hdr->logon_policy = *(DWORD *)buffer;
+        TRACE( "logon_policy %#lx\n", hdr->logon_policy );
+        return TRUE;
+    }
+
     default:
         FIXME( "unimplemented option %lu\n", option );
         SetLastError( ERROR_WINHTTP_INVALID_OPTION );
@@ -1195,6 +1212,11 @@ static BOOL request_set_option( struct object_header *hdr, DWORD option, void *b
             SetLastError( ERROR_INSUFFICIENT_BUFFER );
             return FALSE;
         }
+        if (*(DWORD *)buffer > WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
         hdr->logon_policy = *(DWORD *)buffer;
         TRACE( "logon_policy %#lx\n", hdr->logon_policy );
         return TRUE;
@@ -1575,6 +1597,7 @@ HINTERNET WINAPI WinHttpOpenRequest( HINTERNET hconnect, const WCHAR *verb, cons
     request->hdr.context = connect->hdr.context;
     request->hdr.redirect_policy = connect->hdr.redirect_policy;
     request->hdr.decompression = connect->hdr.decompression;
+    request->hdr.logon_policy = connect->session->hdr.logon_policy;
     init_queue( &request->queue );
 
     addref_object( &connect->hdr );
@@ -1679,6 +1702,19 @@ static BOOL query_option( struct object_header *hdr, DWORD option, void *buffer,
         if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
 
         *(DWORD *)buffer = 0;
+        *buflen = sizeof(DWORD);
+        return TRUE;
+    }
+    case WINHTTP_OPTION_AUTOLOGON_POLICY:
+    {
+        if (hdr->type == WINHTTP_HANDLE_TYPE_CONNECT)
+        {
+            SetLastError( ERROR_WINHTTP_INCORRECT_HANDLE_TYPE );
+            return FALSE;
+        }
+        if (!validate_buffer( buffer, buflen, sizeof(DWORD) )) return FALSE;
+
+        *(DWORD *)buffer = hdr->logon_policy;
         *buflen = sizeof(DWORD);
         return TRUE;
     }

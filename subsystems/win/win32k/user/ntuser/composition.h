@@ -84,6 +84,7 @@ typedef struct _WND_REDIRECT
     ULONG     DxGeneration;
     LUID      DxAdapterLuid;
     ULONGLONG DxWindow;      /* HWND whose client owns the shared allocation */
+    PEPROCESS DxProcess;     /* process that presented it; compared only */
     LONG      DxClientX;     /* source client origin in top-level backing    */
     LONG      DxClientY;
     ULONG     DxDrawWidth;
@@ -205,6 +206,7 @@ VOID IntCompositionContentTaken(VOID);
 VOID IntCompositionAnimateMove(_In_opt_ PWND Wnd, _In_opt_ const RECTL *From);
 VOID IntCompositionDamageWindowMetadata(_In_opt_ PWND Wnd);
 VOID IntCompositionFramePropChanged(_In_ PWND Wnd, _In_ ATOM Atom);
+VOID IntCompositionOnLayeredStyleChange(_In_ PWND Wnd);
 BOOLEAN IntCompositionIsFrameAtom(_In_ ATOM Atom);
 
 /* Damage from the GDI blit path (DC_vFinishBlit): a backing surface was drawn

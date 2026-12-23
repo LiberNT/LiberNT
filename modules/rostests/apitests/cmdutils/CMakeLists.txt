@@ -3,12 +3,17 @@ list(APPEND SOURCE
     attrib.c
     choice.c
     comp.c
+    fc.c
+    find.c
     forfiles.c
+    hostname.c
+    more.c
     reg.c
     robocopy.c
     run.c
     setx.c
     sort.c
+    subst.c
     takeown.c
     timeout.c
     testlist.c

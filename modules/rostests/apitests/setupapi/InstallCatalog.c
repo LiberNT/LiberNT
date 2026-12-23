@@ -9,6 +9,7 @@
 #include <wincrypt.h>
 #include <wintrust.h>
 #include <mscat.h>
+#include <softpub.h>
 #include <setupapi.h>
 #include <wine/test.h>
 
@@ -368,12 +369,58 @@ TestCopyOEMInf(DWORD CopyStyle, const char *Stage)
     DeleteSigner(Prov, Signer);
 }
 
+static void
+TestReplaceCatalog(const GUID *Subsystem, const WCHAR *Source, DWORD SourceAttributes)
+{
+    static WCHAR Name[] = L"lnt_replace.cat";
+    CATALOG_INFO Info = { sizeof(Info) };
+    HCATADMIN Admin;
+    HCATINFO Catalog;
+    HANDLE File;
+    ULONG Round, Error;
+
+    ok(CryptCATAdminAcquireContext(&Admin, Subsystem, 0), "No context, error %lu\n", GetLastError());
+    for (Round = 0; Round < 3; Round++)
+    {
+        SetFileAttributesW(Source, SourceAttributes);
+        Catalog = CryptCATAdminAddCatalog(Admin, (PWSTR)Source, Name, 0);
+        ok(Catalog != NULL, "Round %lu: error %lu\n", Round, GetLastError());
+        if (!Catalog)
+            continue;
+        ok(CryptCATCatalogInfoFromContext(Catalog, &Info, 0), "Round %lu: error %lu\n", Round, GetLastError());
+        ok(GetFileAttributesW(Info.wszCatalogFile) == FILE_ATTRIBUTE_SYSTEM, "Round %lu, source 0x%lx: attributes 0x%lx\n",
+           Round, SourceAttributes, GetFileAttributesW(Info.wszCatalogFile));
+        CryptCATAdminReleaseCatalogContext(Admin, Catalog, 0);
+    }
+    File = CreateFileW(Info.wszCatalogFile, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "The installed catalog was not opened, error %lu\n", GetLastError());
+    Catalog = CryptCATAdminAddCatalog(Admin, (PWSTR)Source, Name, 0);
+    Error = GetLastError();
+    ok(Catalog == NULL && Error == ERROR_SHARING_VIOLATION, "Catalog in use: %p, error %lu\n", Catalog, Error);
+    CloseHandle(File);
+    ok(GetFileAttributesW(Info.wszCatalogFile) == FILE_ATTRIBUTE_SYSTEM, "Attributes after the refused copy 0x%lx\n",
+       GetFileAttributesW(Info.wszCatalogFile));
+    SetFileAttributesW(Info.wszCatalogFile, FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_READONLY);
+    Catalog = CryptCATAdminAddCatalog(Admin, (PWSTR)Source, Name, 0);
+    ok(Catalog != NULL, "Over a read-only system file: error %lu\n", GetLastError());
+    if (Catalog)
+        CryptCATAdminReleaseCatalogContext(Admin, Catalog, 0);
+    ok(GetFileAttributesW(Info.wszCatalogFile) == FILE_ATTRIBUTE_SYSTEM, "Attributes 0x%lx\n",
+       GetFileAttributesW(Info.wszCatalogFile));
+    SetFileAttributesW(Source, FILE_ATTRIBUTE_NORMAL);
+    ok(CryptCATAdminRemoveCatalog(Admin, Name, 0), "Not removed, error %lu\n", GetLastError());
+    CryptCATAdminReleaseContext(Admin, 0);
+}
+
 START_TEST(InstallCatalog)
 {
     static const WCHAR Name[] = L"lnt_installcatalog_test.cat";
     PFN_INSTALL_CATALOG InstallCatalog;
     WCHAR Source[MAX_PATH], Expected[MAX_PATH], Installed[MAX_PATH];
     DWORD Error;
+    HANDLE File;
+    static const GUID Verify = DRIVER_ACTION_VERIFY;
+    static const GUID Other = { 0xdeadbeef, 0xdead, 0xbeef, { 0xde, 0xad, 0xbe, 0xef, 0xde, 0xad, 0xbe, 0xef } };
 
     InstallCatalog = (PFN_INSTALL_CATALOG)GetProcAddress(LoadLibraryW(L"setupapi.dll"), "pSetupInstallCatalog");
     ok(InstallCatalog != NULL, "pSetupInstallCatalog is not exported\n");
@@ -383,6 +430,11 @@ START_TEST(InstallCatalog)
     GetTempPathW(ARRAYSIZE(Source), Source);
     lstrcatW(Source, L"lnt_source.cat");
     ok(WriteCatalog(Source), "The catalog was not written, error 0x%lx\n", GetLastError());
+
+    TestReplaceCatalog(&Verify, Source, FILE_ATTRIBUTE_ARCHIVE);
+    TestReplaceCatalog(&Verify, Source, FILE_ATTRIBUTE_READONLY);
+    TestReplaceCatalog(&Other, Source, FILE_ATTRIBUTE_ARCHIVE);
+    TestReplaceCatalog(&Other, Source, FILE_ATTRIBUTE_READONLY);
 
     GetCatalogPath(Expected, Name);
 
@@ -394,6 +446,7 @@ START_TEST(InstallCatalog)
     ok(Error == NO_ERROR, "Install: got %lu\n", Error);
     ok(!lstrcmpiW(Installed, Expected), "Installed as %s\n", wine_dbgstr_w(Installed));
     ok(GetFileAttributesW(Expected) != INVALID_FILE_ATTRIBUTES, "%s does not exist\n", wine_dbgstr_w(Expected));
+    ok(GetFileAttributesW(Expected) == FILE_ATTRIBUTE_ARCHIVE, "First install: attributes 0x%lx\n", GetFileAttributesW(Expected));
 
     Installed[0] = UNICODE_NULL;
     Error = InstallCatalog(Source, Name, Installed);
@@ -402,6 +455,20 @@ START_TEST(InstallCatalog)
 
     Error = InstallCatalog(Source, Name, NULL);
     ok(Error == NO_ERROR, "No buffer: got %lu\n", Error);
+    ok(GetFileAttributesW(Expected) == FILE_ATTRIBUTE_ARCHIVE, "Attributes 0x%lx\n", GetFileAttributesW(Expected));
+
+    File = CreateFileW(Expected, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "The installed catalog was not opened, error %lu\n", GetLastError());
+    Error = InstallCatalog(Source, Name, NULL);
+    ok(Error == ERROR_SHARING_VIOLATION, "Catalog in use: got %lu\n", Error);
+    CloseHandle(File);
+    ok(GetFileAttributesW(Expected) == FILE_ATTRIBUTE_NORMAL, "Attributes after the refused copy 0x%lx\n",
+       GetFileAttributesW(Expected));
+
+    SetFileAttributesW(Expected, FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_READONLY);
+    Error = InstallCatalog(Source, Name, NULL);
+    ok(Error == NO_ERROR, "Over a read-only system file: got %lu\n", Error);
+    ok(GetFileAttributesW(Expected) == FILE_ATTRIBUTE_ARCHIVE, "Attributes 0x%lx\n", GetFileAttributesW(Expected));
 
     SetFileAttributesW(Expected, FILE_ATTRIBUTE_NORMAL);
     DeleteFileW(Expected);

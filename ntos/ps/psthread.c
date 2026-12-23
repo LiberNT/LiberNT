@@ -199,6 +199,7 @@ PspReportThreadCreation(
 
         RtlZeroMemory(&Info, sizeof(Info));
         Info.Size = sizeof(Info);
+        Info.IsSubsystemProcess = Process->PicoCreated;
         Info.ParentProcessId = Process->InheritedFromUniqueProcessId;
         Info.CreatingThreadId = PsGetCurrentThread()->Cid;
         Info.FileObject = FileObject;

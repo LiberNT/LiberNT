@@ -3771,6 +3771,7 @@ Return Value:
     //
 
     geometryEx = (PDISK_GEOMETRY_EX_INTERNAL)Irp->AssociatedIrp.SystemBuffer;
+    RtlZeroMemory(geometryEx, min(OutputBufferLength, sizeof(DISK_GEOMETRY_EX_INTERNAL)));
     geometryEx->Geometry = fdoExtension->DiskGeometry;
     if (geometryEx->Geometry.BytesPerSector == 0) {
         geometryEx->Geometry.BytesPerSector = 512;

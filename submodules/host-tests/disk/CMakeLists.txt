@@ -3,6 +3,12 @@
 # PURPOSE:     Disk class driver host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
+host_c_test(NAME disk.geometry_ex_output SOURCE t_geometry_ex_output.c COMPONENT disk)
+if(TARGET disk_geometry_ex_output)
+    target_compile_options(disk_geometry_ex_output PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(disk_geometry_ex_output PRIVATE -fsanitize=address,undefined)
+endif()
+
 host_c_test(NAME disk.mode_page_bounds SOURCE t_mode_page_bounds.c COMPONENT disk
     SOURCES diskpart.c classpart.c)
 if(TARGET disk_mode_page_bounds)

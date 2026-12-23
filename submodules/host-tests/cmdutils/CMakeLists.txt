@@ -6,7 +6,7 @@
 set(runner "${CMAKE_CURRENT_BINARY_DIR}/runner.h")
 host_extract("${runner}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/cmdutils/run.c"
     BLOCKS "#define TOOL_BOUND_MS" "#define TOOL_BOUND_MS"
-    FUNCTIONS RunToolBounded)
+    FUNCTIONS ReadStream RunToolBoundedOn RunToolBounded CaptureStream RunToolClosedOutput CheckClosedOutput)
 add_executable(cmdutils_capture capture.c "${runner}")
 target_include_directories(cmdutils_capture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME cmdutils.capture COMMAND cmdutils_capture)
@@ -27,3 +27,33 @@ foreach(entry IN LISTS answers messages)
     target_compile_definitions(cmdutils_prompt PRIVATE "${definition}")
 endforeach()
 add_test(NAME cmdutils.prompt COMMAND cmdutils_prompt)
+
+set(cmdtests "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/cmdutils")
+set(folder "${CMAKE_CURRENT_BINARY_DIR}/folder.h")
+set(groups "${CMAKE_CURRENT_BINARY_DIR}/groups.h")
+host_extract("${folder}" SOURCE "${cmdtests}/run.c" FUNCTIONS CreateTestFolder)
+host_extract("${groups}" SOURCE "${cmdtests}/comp.c"
+    BLOCKS "typedef struct _COMP_TEST" "static WCHAR Folder"
+    FUNCTIONS TestCompare TestSetsAndAnswers TestCountsAndLineEnds TestRepeatedSwitches
+              TestLineTotalsAndNames TestPromptOptions TestCodePages
+    FROM "START_TEST(comp)")
+add_executable(cmdutils_comp_fixture comp_fixture.c "${folder}" "${groups}")
+target_include_directories(cmdutils_comp_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.comp_fixture COMMAND cmdutils_comp_fixture)
+
+set(fc_output "${CMAKE_CURRENT_BINARY_DIR}/fc_output.h")
+host_extract("${fc_output}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/fc/fc.c"
+    BLOCKS "#define FC_PATH_LENGTH" "#define FC_MESSAGE_LENGTH" "static CHAR Bytes" "static CHAR Bytes"
+    FUNCTIONS WriteText)
+add_executable(cmdutils_fc_output fc_output.c "${fc_output}")
+target_include_directories(cmdutils_fc_output PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.fc_output COMMAND cmdutils_fc_output)
+
+set(fc_sets "${CMAKE_CURRENT_BINARY_DIR}/fc_sets.h")
+host_extract("${fc_sets}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/fc/fc.c"
+    BLOCKS "#define FC_READ_SIZE" "#define FC_READ_SIZE" "#define FC_SAME" "#define FC_ERROR"
+           "typedef struct _FC_OPTIONS" "} FC_FILE" "static FC_FILE Files" "static FC_FILE Files"
+    FUNCTIONS FreeLine DropLines CloseFiles CompareSets)
+add_executable(cmdutils_fc_sets fc_sets.c "${fc_sets}")
+target_include_directories(cmdutils_fc_sets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.fc_sets COMMAND cmdutils_fc_sets)

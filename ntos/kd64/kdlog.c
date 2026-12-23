@@ -860,6 +860,7 @@ VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
     KeInitializeEvent(&KdpBootLogWake, SynchronizationEvent, FALSE);
     KeInitializeEvent(&KdpBootLogStopped, NotificationEvent, FALSE);
     KeInitializeEvent(&KdpBootLogVolumeReleased, NotificationEvent, TRUE);
+    KdpGrowPrintLog();
     Status = PsCreateSystemThread(&ThreadHandle, THREAD_ALL_ACCESS, NULL, NULL, NULL, KdpBootLogThread, NULL);
     if (!NT_SUCCESS(Status))
     {

@@ -12,6 +12,7 @@ add_message_headers(ANSI FormatMessage.mc)
 list(APPEND SOURCE
     CheckForReadOnlyResource.c
     CommReadTimeout.c
+    DelayLoadFailureHook.c
     HeapGrowInPlace.c
     IsDeveloperModeEnabled.c
     LoadStringByReference.c
@@ -77,6 +78,7 @@ list(APPEND SOURCE
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
     ConsoleReadSharedInput.c
+    ConsoleReadRemainder.c
     ConsoleScrollFill.c
     ConsoleVirtualTerminal.c
     CopyContext.c
@@ -92,6 +94,7 @@ list(APPEND SOURCE
     CreateDirectoryReparse.c
     CreateDirectoryRoot.c
     CreateFileDirectory.c
+    CreateFileTruncate.c
     CreateProcess.c
     CreateProcessProtection.c
     FatFileSecurity.c
@@ -182,6 +185,7 @@ list(APPEND SOURCE
     LockFileClose.c
     LockFileEx.c
     OpenFileByIdRename.c
+    OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
     ProcessMitigationPolicy.c
@@ -314,6 +318,7 @@ list(APPEND SOURCE
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c
+    UnknownLocale.c
     WideCharToMultiByte.c
     WorkingSetPressure.c
     WinSaferRestrictions.c
