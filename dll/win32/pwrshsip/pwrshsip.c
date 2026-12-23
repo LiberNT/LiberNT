@@ -55,6 +55,7 @@ static const PS_FILE_TYPE PsFileTypes[] =
 
 static const CHAR PsBegin[] = "SIG # Begin signature block";
 static const CHAR PsEnd[] = "SIG # End signature block";
+static const CHAR PsBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/= ";
 
 static const BYTE PsSipInfo[] =
 {
@@ -121,36 +122,54 @@ PsMatchMarker(
            PsMatch(Script, Position, Script->Type->Suffix);
 }
 
-static SIZE_T
-PsFindMarker(
+static BOOLEAN
+PsIsLineBreak(
     _In_ const PS_SCRIPT *Script,
-    _In_ SIZE_T Position,
-    _In_ PCSTR Marker,
-    _Out_ PSIZE_T After)
+    _In_ SIZE_T Index)
 {
-    for (; Position < Script->Units; Position++)
-    {
-        *After = Position;
-        if (PsMatchMarker(Script, After, Marker))
-            return Position;
-    }
-    return PS_NOT_FOUND;
+    return PsUnit(Script, Index) == L'\r' || PsUnit(Script, Index) == L'\n';
 }
 
-/* The signature block takes the line break in front of it with it. Windows counts two characters there whatever they are. */
+/* The signature takes the line break in front of it with it. Windows counts two characters there whatever they are. */
 static SIZE_T
 PsContentUnits(
     _In_ const PS_SCRIPT *Script,
     _Out_ PSIZE_T AfterBegin)
 {
-    SIZE_T Begin = PsFindMarker(Script, 0, PsBegin, AfterBegin);
+    SIZE_T Begin;
 
-    if (Begin == PS_NOT_FOUND)
+    for (Begin = 0; Begin < Script->Units; Begin++)
     {
-        *AfterBegin = PS_NOT_FOUND;
-        return Script->Units;
+        *AfterBegin = Begin;
+        if ((!Begin || PsIsLineBreak(Script, Begin - 1)) && PsMatchMarker(Script, AfterBegin, PsBegin))
+        {
+            ASSERT(*AfterBegin > Begin && *AfterBegin <= Script->Units);
+            return Begin >= 2 ? Begin - 2 : Begin;
+        }
     }
-    return Begin >= 2 ? Begin - 2 : 0;
+    *AfterBegin = PS_NOT_FOUND;
+    return Script->Units;
+}
+
+/* The message is read from the first signature that has CR LF on both sides of its first line. */
+static SIZE_T
+PsFindBlock(
+    _In_ const PS_SCRIPT *Script,
+    _Out_ PSIZE_T FirstLine)
+{
+    SIZE_T Position;
+
+    for (Position = 0; Position < Script->Units; Position++)
+    {
+        *FirstLine = Position;
+        if (PsMatch(Script, FirstLine, "\r\n") && PsMatchMarker(Script, FirstLine, PsBegin) &&
+            PsMatch(Script, FirstLine, "\r\n"))
+        {
+            return Position;
+        }
+    }
+    *FirstLine = PS_NOT_FOUND;
+    return PS_NOT_FOUND;
 }
 
 static BOOLEAN
@@ -375,23 +394,50 @@ PsHashContent(
     return Success;
 }
 
+/* Everything behind the hashed content has to be the signature that the message is read from. */
 static BOOL
 PsCheckTail(
     _In_ const PS_SCRIPT *Script,
-    _In_ SIZE_T AfterBegin)
+    _In_ SIZE_T Units,
+    _In_ SIZE_T Position)
 {
-    SIZE_T Position;
-    WCHAR Unit;
+    SIZE_T Block;
+    SIZE_T Next;
 
-    if (PsFindMarker(Script, AfterBegin, PsEnd, &Position) == PS_NOT_FOUND)
+    ASSERT(Units < Position);
+    ASSERT(Position <= Script->Units);
+    Block = PsFindBlock(Script, &Next);
+    if (Block != PS_NOT_FOUND && Block != Units)
     {
-        SetLastError(ERROR_BAD_FORMAT);
+        ASSERT(Block > Units);
+        SetLastError(TRUST_E_BAD_DIGEST);
         return FALSE;
     }
-    for (; Position < Script->Units; Position++)
+
+    for (;;)
     {
-        Unit = PsUnit(Script, Position);
-        if (Unit != L' ' && Unit != L'\t' && Unit != L'\r' && Unit != L'\n')
+        while (Position < Script->Units && !PsIsLineBreak(Script, Position))
+            Position++;
+        while (Position < Script->Units && PsIsLineBreak(Script, Position))
+            Position++;
+        if (Position == Script->Units)
+        {
+            SetLastError(ERROR_BAD_FORMAT);
+            return FALSE;
+        }
+        Next = Position;
+        if (PsMatchMarker(Script, &Next, PsEnd))
+            break;
+        Next = Position;
+        if (!PsMatch(Script, &Next, Script->Type->Prefix))
+        {
+            SetLastError(TRUST_E_BAD_DIGEST);
+            return FALSE;
+        }
+    }
+    for (; Next < Script->Units; Next++)
+    {
+        if (!PsIsLineBreak(Script, Next))
         {
             SetLastError(TRUST_E_BAD_DIGEST);
             return FALSE;
@@ -413,7 +459,7 @@ PsHashSubject(
     if (!PsLoadScript(Subject, &Script))
         return FALSE;
     Units = PsContentUnits(&Script, &AfterBegin);
-    Success = (AfterBegin == PS_NOT_FOUND || PsCheckTail(&Script, AfterBegin)) &&
+    Success = (AfterBegin == PS_NOT_FOUND || PsCheckTail(&Script, Units, AfterBegin)) &&
               PsHashContent(&Script, Units, Hash);
     PsFreeScript(&Script);
     return Success;
@@ -618,20 +664,14 @@ PsExtractBlock(
     _In_ const PS_SCRIPT *Script,
     _Out_ PSTR *Base64)
 {
-    SIZE_T Position;
     SIZE_T Line;
     SIZE_T Next;
     SIZE_T Length = 0;
     PSTR Text;
+    DWORD Error = ERROR_BAD_FORMAT;
 
     *Base64 = NULL;
-    for (Position = 0; Position < Script->Units; Position++)
-    {
-        Line = Position;
-        if (PsMatch(Script, &Line, "\r\n") && PsMatchMarker(Script, &Line, PsBegin) && PsMatch(Script, &Line, "\r\n"))
-            break;
-    }
-    if (Position == Script->Units)
+    if (PsFindBlock(Script, &Line) == PS_NOT_FOUND)
         return TRUE;
 
     Text = HeapAlloc(GetProcessHeap(), 0, Script->Units - Line + 1);
@@ -643,16 +683,23 @@ PsExtractBlock(
     do
     {
         Next = Line;
-        if (PsMatchMarker(Script, &Next, PsEnd) && PsMatch(Script, &Next, "\r\n") && Next == Script->Units)
+        if (PsMatchMarker(Script, &Next, PsEnd))
         {
+            if ((!PsMatch(Script, &Next, "\r\n") && !PsMatch(Script, &Next, "\n")) || Next != Script->Units)
+                break;
             Text[Length] = ANSI_NULL;
-            *Base64 = Text;
-            return TRUE;
+            if (strspn(Text, PsBase64) == Length)
+            {
+                *Base64 = Text;
+                return TRUE;
+            }
+            Error = ERROR_INVALID_DATA;
+            break;
         }
     } while (PsReadBlockLine(Script, &Line, Text, &Length));
 
     HeapFree(GetProcessHeap(), 0, Text);
-    SetLastError(ERROR_BAD_FORMAT);
+    SetLastError(Error);
     return FALSE;
 }
 
