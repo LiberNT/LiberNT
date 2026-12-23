@@ -11,6 +11,7 @@
  * the snapshot reads it back for any module (WNetEnumResource, `smbc --servers`, `net view`),
  * so a server learned in one session is listed in the next. A server not seen for a week is
  * not listed (a device that left); an entry without a LastSeen (written by hand) always is.
+ * The key is the one of 64-bit programs, for 32-bit ones too: that is where the service writes.
  */
 #include <windows.h>
 #include <stdlib.h>
@@ -91,9 +92,9 @@ SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learne
 
     if (!SmbcServersValidName(Name))
         return FALSE;
-    Status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, NULL, 0, KEY_WRITE, NULL, &Root, NULL);
+    Status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, NULL, 0, KEY_WRITE | KEY_WOW64_64KEY, NULL, &Root, NULL);
     if (Status == ERROR_SUCCESS)
-        Status = RegCreateKeyExW(Root, Name, 0, NULL, 0, KEY_WRITE, NULL, &Key, NULL);
+        Status = RegCreateKeyExW(Root, Name, 0, NULL, 0, KEY_WRITE | KEY_WOW64_64KEY, NULL, &Key, NULL);
     if (Root != NULL)
         RegCloseKey(Root);
     if (Status != ERROR_SUCCESS)
@@ -121,7 +122,7 @@ SmbcServersRead(const WCHAR *Name, ULONGLONG Now, PSMBC_SERVER_ENTRY Entry)
     memset(Entry, 0, sizeof(*Entry));
     if (!SmbcServersValidName(Name) || !SmbcServersPath(Name, Path, ARRAYSIZE(Path)))
         return FALSE;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &Key) != ERROR_SUCCESS)
         return FALSE;
     wcscpy(Entry->Name, Name);
     SmbcServersGetString(Key, SMBC_SERVER_VALUE_ADDRESS, Entry->Address, ARRAYSIZE(Entry->Address));
@@ -179,7 +180,7 @@ SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total)
     ULONGLONG Now = SmbcServersNow();
 
     *Total = 0;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, KEY_READ, &Root) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &Root) != ERROR_SUCCESS)
         return 0;
     if (RegQueryInfoKeyW(Root, NULL, NULL, NULL, &SubKeys, &MaxName, NULL, NULL, NULL, NULL, NULL, NULL) != ERROR_SUCCESS ||
         SubKeys == 0)
