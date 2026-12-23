@@ -228,7 +228,6 @@ LRESULT
 CFolderGate::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 {
     RECT client;
-    MSG late;
 
     switch (msg)
     {
@@ -264,8 +263,7 @@ CFolderGate::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             return 0;
         case WM_DESTROY:
             Leave();
-            while (PeekMessageW(&late, m_hwnd, WM_CABINET_OPENED, WM_CABINET_OPENED, PM_REMOVE))
-                ((CFolderOpen *)late.lParam)->Release();
+            CBackgroundJob::ReleaseLate(m_hwnd, WM_CABINET_OPENED, WM_CABINET_OPENED);
             return 0;
     }
     return DefWindowProcW(m_hwnd, msg, wParam, lParam);

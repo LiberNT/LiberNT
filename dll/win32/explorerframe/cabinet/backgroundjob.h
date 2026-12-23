@@ -15,6 +15,7 @@ public:
     BOOL Start();
     void Cancel();
     void Release();
+    static void ReleaseLate(HWND window, UINT first, UINT last);
 
 protected:
     CBackgroundJob(HWND window, UINT message, ULONG ticket);

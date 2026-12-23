@@ -2337,13 +2337,10 @@ CCabinetWindow::OnPreviewReady(CPreviewJob *job)
 void
 CCabinetWindow::CancelPaneJobs()
 {
-    MSG late;
-
     DropJob(&m_DetailsJob);
     ClearPreview();
     FreeIdList(&m_DetailsPidl);
-    while (PeekMessageW(&late, m_hwnd, WM_CABINET_DETAILS, WM_CABINET_PREVIEW, PM_REMOVE))
-        ((CBackgroundJob *)late.lParam)->Release();
+    CBackgroundJob::ReleaseLate(m_hwnd, WM_CABINET_DETAILS, WM_CABINET_PREVIEW);
 }
 
 
@@ -6691,11 +6688,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CloseTab(0);
             return 0;
         case WM_DESTROY:
-        {
-            MSG late;
-
-            while (PeekMessageW(&late, m_hwnd, WM_CABINET_OPENED, WM_CABINET_OPENED, PM_REMOVE))
-                ((CBackgroundJob *)late.lParam)->Release();
+            CBackgroundJob::ReleaseLate(m_hwnd, WM_CABINET_OPENED, WM_CABINET_OPENED);
             CancelPaneJobs();
             RevokeNavigationPinDrop();
             for (int i = 0; i < m_TabCount; i++)
@@ -6717,7 +6710,6 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             }
             PostQuitMessage(0);
             break;
-        }
     }
     return DefWindowProcW(m_hwnd, msg, wParam, lParam);
 }

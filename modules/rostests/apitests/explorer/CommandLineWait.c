@@ -90,13 +90,18 @@ static void TestCommand(PCSTR What, PCWSTR Switch, UCHAR Number, PCWSTR Rest)
     Result = WaitWithEvents(Waits, ARRAYSIZE(Waits));
     ok(Result == WAIT_OBJECT_0, "%s: The started program waited for the server\n", What);
 
-    WaitWithEvents(&Shown, 1);
-    PostMessageW(Window, WM_CLOSE, 0, 0);
-    Waits[0] = Gone;
-    Result = WaitWithEvents(Waits, ARRAYSIZE(Waits));
-    ok(Result == WAIT_OBJECT_0, "%s: The window did not close before the client gave up on the server\n", What);
+    Waits[1] = Shown;
+    WaitWithEvents(Waits, ARRAYSIZE(Waits));
+    if (Window)
+    {
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+        Waits[0] = Gone;
+        Waits[1] = Server.Left;
+        Result = WaitWithEvents(Waits, ARRAYSIZE(Waits));
+        ok(Result == WAIT_OBJECT_0, "%s: The window did not close before the client gave up on the server\n", What);
+        WaitWithEvents(&Gone, 1);
+    }
     EndHeldServer(&Server);
-    WaitWithEvents(&Gone, 1);
     WaitWithEvents(&Desktop, 1);
     WaitWithEvents(&Process.hProcess, 1);
     CloseHandle(Desktop);

@@ -33,6 +33,7 @@ static LRESULT CALLBACK CbtProc(int Code, WPARAM wParam, LPARAM lParam)
     if (Dialog && (HWND)wParam != Dialog)
     {
         PostMessageW((HWND)wParam, WM_CLOSE, 0, 0);
+        PostMessageW(Dialog, WM_COMMAND, IDCANCEL, 0);
         SetEvent(Complained);
     }
     else if (!Dialog)
