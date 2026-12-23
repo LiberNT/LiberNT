@@ -580,5 +580,6 @@ NTSTATUS PpSetCustomTargetEvent(
 NTSTATUS IopCreateArcName(_In_ PUNICODE_STRING ArcName,
                           _In_ PUNICODE_STRING DeviceName);
 VOID IopMarkBootPartition(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock);
+NTSTATUS IopAnnounceBootDevice(_In_ PDEVICE_OBJECT DeviceObject);
 
 #endif /* _IOINT_H */
