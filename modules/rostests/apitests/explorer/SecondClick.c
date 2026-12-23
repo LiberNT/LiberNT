@@ -451,7 +451,8 @@ START_TEST(TrayIconSecondClick)
     SetCursorPos(Original.x, Original.y);
 }
 
-/* The windows that the queued messages of a type are for, in queue order. The messages are taken out. */
+/* The windows that the queued messages of a type are for, in queue order. The messages are taken out; one that a hook
+   dropped is not counted. */
 static UINT
 DrainQueue(UINT Message, HWND *Windows, UINT Limit)
 {
@@ -460,6 +461,8 @@ DrainQueue(UINT Message, HWND *Windows, UINT Limit)
 
     while (PeekMessageW(&Msg, NULL, Message, Message, PM_REMOVE | PM_NOYIELD))
     {
+        if (Msg.message != Message)
+            continue;
         if (Count < Limit)
             Windows[Count] = Msg.hwnd;
         Count++;
@@ -477,8 +480,8 @@ EmptyQueue(VOID)
         ;
 }
 
-/* Another window of the thread, or a child window of the button's own, has a release queued before the button's: only the
-   release of the button's own window is the one that belongs to the press */
+/* Other windows of the thread, or child windows of the button's own, have releases queued before the button's: only the
+   release of the button's own window is the one that belongs to the press, and the others stay in their order */
 START_TEST(SecondClickQueue)
 {
     static const struct
@@ -492,24 +495,15 @@ START_TEST(SecondClickQueue)
         { "non-client left", WM_NCLBUTTONDOWN, WM_NCLBUTTONUP },
         { "non-client right", WM_NCRBUTTONDOWN, WM_NCRBUTTONUP },
     };
-    const RECT Button = { 100, 100, 200, 140 };
-    const POINT Inside = { 150, 120 };
     WNDCLASSW Class = { 0 };
     HWND Menu, Other, Child;
-    POINT Original;
-    UINT i, j;
+    UINT i, j, k;
 
-    if (!GetCursorPos(&Original))
-    {
-        skip("There is no pointer\n");
-        return;
-    }
     Class.lpfnWndProc = DefWindowProcW;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"SecondClickQueue";
     ok(RegisterClassW(&Class) != 0, "The window class was not registered: %lu\n", GetLastError());
-    Menu = CreateWindowExW(0, Class.lpszClassName, L"", WS_POPUP, Button.left, Button.top, 100, 40, NULL, NULL,
-                           Class.hInstance, NULL);
+    Menu = CreateWindowExW(0, Class.lpszClassName, L"", WS_POPUP, 100, 100, 100, 40, NULL, NULL, Class.hInstance, NULL);
     Other = CreateWindowExW(0, Class.lpszClassName, L"", WS_POPUP, 400, 400, 100, 40, NULL, NULL, Class.hInstance,
                             NULL);
     Child = Menu ? CreateWindowExW(0, Class.lpszClassName, L"", WS_CHILD, 10, 10, 40, 20, Menu, NULL, Class.hInstance,
@@ -517,29 +511,55 @@ START_TEST(SecondClickQueue)
     ok(Menu && Other && Child, "The windows were not created: %lu\n", GetLastError());
     for (i = 0; Menu && Other && Child && i < ARRAYSIZE(Cases); i++)
     {
-        for (j = 0; j < 2; j++)
+        /* The releases of the other windows are queued before the button's, in this order */
+        const struct
         {
-            /* The release of the other window is at the button too: only the window tells them apart */
-            HWND Unrelated = j ? Child : Other, Left[4];
-            const char *Kind = j ? "child window" : "other window";
+            const char *Kind;
+            HWND Unrelated[2];
+            UINT Count;
+        } Orders[] =
+        {
+            { "other window", { Other }, 1 },
+            { "child window", { Child }, 1 },
+            { "child window, then other window", { Child, Other }, 2 },
+        };
+
+        for (j = 0; j < ARRAYSIZE(Orders); j++)
+        {
+            HWND Left[4];
+            RECT Button;
             UINT Count;
             MSG Msg;
 
             EmptyQueue();
-            ok(SetCursorPos(Inside.x, Inside.y), "The pointer did not move: %lu\n", GetLastError());
             ok(PostMessageW(Menu, Cases[i].Press, 0, 0), "%s: the press was not posted\n", Cases[i].Name);
-            ok(PostMessageW(Unrelated, Cases[i].Release, 0, 0), "%s: the release was not posted\n", Cases[i].Name);
+            for (k = 0; k < Orders[j].Count; k++)
+                ok(PostMessageW(Orders[j].Unrelated[k], Cases[i].Release, 0, 0), "%s: the release was not posted\n",
+                   Cases[i].Name);
             ok(PostMessageW(Menu, Cases[i].Release, 0, 0), "%s: the release was not posted\n", Cases[i].Name);
+
+            /* A posted message carries no position of its own: the button is where the press says it is, and the
+               releases are there too, so only the window tells them apart */
+            if (!PeekMessageW(&Msg, NULL, Cases[i].Press, Cases[i].Press, PM_NOREMOVE))
+            {
+                ok(FALSE, "%s, %s: the press is not queued\n", Cases[i].Name, Orders[j].Kind);
+                continue;
+            }
+            SetRect(&Button, Msg.pt.x - 1, Msg.pt.y - 1, Msg.pt.x + 1, Msg.pt.y + 1);
 
             LntSkipButtonPress(&Button);
 
             ok(!PeekMessageW(&Msg, NULL, Cases[i].Press, Cases[i].Press, PM_NOREMOVE),
-               "%s, %s: the press of the button is still queued for %p (at %ld,%ld)\n", Cases[i].Name, Kind, Msg.hwnd,
-               Msg.pt.x, Msg.pt.y);
+               "%s, %s: the press of the button is still queued for %p (at %ld,%ld)\n", Cases[i].Name, Orders[j].Kind,
+               Msg.hwnd, Msg.pt.x, Msg.pt.y);
             Count = DrainQueue(Cases[i].Release, Left, ARRAYSIZE(Left));
-            ok(Count == 1 && Left[0] == Unrelated,
-               "%s, %s: %u releases are left, the first for %p instead of %p only\n", Cases[i].Name, Kind, Count,
-               Count ? Left[0] : NULL, Unrelated);
+            ok(Count == Orders[j].Count, "%s, %s: %u releases are left instead of %u\n", Cases[i].Name,
+               Orders[j].Kind, Count, Orders[j].Count);
+            for (k = 0; k < Orders[j].Count && k < Count; k++)
+                ok(Left[k] == Orders[j].Unrelated[k], "%s, %s: release %u is for %p instead of %p\n", Cases[i].Name,
+                   Orders[j].Kind, k + 1, Left[k], Orders[j].Unrelated[k]);
+            ok(LntSkippedRelease()->Hook == NULL, "%s, %s: the hook is still waiting for the release\n",
+               Cases[i].Name, Orders[j].Kind);
         }
     }
     EmptyQueue();
@@ -548,5 +568,4 @@ START_TEST(SecondClickQueue)
     if (Other)
         DestroyWindow(Other);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
-    SetCursorPos(Original.x, Original.y);
 }

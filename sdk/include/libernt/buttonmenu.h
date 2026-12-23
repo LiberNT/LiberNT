@@ -35,10 +35,63 @@ LntButtonAt(POINT Point, RECT *Button)
     return TRUE;
 }
 
+/* The release that LntSkipButtonPress leaves in the queue for a hook to take out as it is read. Each source file
+   that includes this has its own: a second skip from there, on any thread, replaces one that is still waiting. */
+typedef struct _LNT_SKIPPED_RELEASE
+{
+    HHOOK Hook;
+    HWND Target;
+    UINT Release;
+} LNT_SKIPPED_RELEASE;
+
+static inline LNT_SKIPPED_RELEASE *
+LntSkippedRelease(VOID)
+{
+    static LNT_SKIPPED_RELEASE Skipped;
+    return &Skipped;
+}
+
+static inline BOOL
+LntIsButtonPress(UINT Message)
+{
+    return Message == WM_LBUTTONDOWN || Message == WM_RBUTTONDOWN || Message == WM_MBUTTONDOWN ||
+           Message == WM_XBUTTONDOWN || Message == WM_NCLBUTTONDOWN || Message == WM_NCRBUTTONDOWN ||
+           Message == WM_NCMBUTTONDOWN || Message == WM_NCXBUTTONDOWN;
+}
+
+/* Turns the skipped release into WM_NULL when it is taken out of the queue. Gives up at the next press, or when the window
+   is gone, because then the release is not coming. */
+static inline LRESULT CALLBACK
+LntSkipReleaseHook(INT Code, WPARAM Remove, LPARAM Param)
+{
+    LNT_SKIPPED_RELEASE *Skipped = LntSkippedRelease();
+    HHOOK Hook = Skipped->Hook;
+    MSG *Msg = (MSG *)Param;
+    BOOL Done = FALSE;
+    LRESULT Result;
+
+    if (Code == HC_ACTION && (Remove & PM_REMOVE) && Msg)
+    {
+        if (Msg->hwnd == Skipped->Target && Msg->message == Skipped->Release)
+        {
+            Msg->message = WM_NULL;
+            Done = TRUE;
+        }
+        else
+        {
+            Done = LntIsButtonPress(Msg->message) || !IsWindow(Skipped->Target);
+        }
+    }
+    Result = CallNextHookEx(Hook, Code, Remove, Param);
+    if (Done && Hook && InterlockedCompareExchangePointer((PVOID *)&Skipped->Hook, NULL, Hook) == Hook)
+        UnhookWindowsHookEx(Hook);
+    return Result;
+}
+
 /* A click outside a menu closes it and then goes to the window under the mouse. When that is the button that opened the
-   menu, the click would open it again, so it is taken out of the queue together with its release. The release is the
-   one for the window that got the press: releases for other windows of the thread, and for its child windows, stay in
-   the queue. */
+   menu, the click would open it again, so the press is taken out of the queue, and its release is dropped when it is read.
+   The release is the one for the window that got the press. Nothing else is taken out or posted again, so releases for
+   other windows of the thread, and for its child windows, keep their place in the queue. */
 static inline VOID
 LntSkipButtonPress(const RECT *Button)
 {
@@ -46,15 +99,16 @@ LntSkipButtonPress(const RECT *Button)
         { WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP },
         { WM_RBUTTONDOWN, WM_RBUTTONUP, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP },
     };
+    LNT_SKIPPED_RELEASE *Skipped = LntSkippedRelease();
     UINT i, j;
     MSG Msg;
 
     for (i = 0; i < ARRAYSIZE(Presses); i++)
     {
         const INT Key = (i == 0) == !GetSystemMetrics(SM_SWAPBUTTON) ? VK_LBUTTON : VK_RBUTTON;
-        MSG Other[8];
-        UINT Held = 0, Release = 0;
+        UINT Release = 0;
         HWND Target = NULL;
+        HHOOK Old;
 
         for (j = 0; j < 4 && !Target; j += 2)
         {
@@ -83,19 +137,13 @@ LntSkipButtonPress(const RECT *Button)
                 DispatchMessageW(&Msg);
             }
         }
-        /* Filtering by a window also returns the messages of its child windows. Those are put back in the same order, but
-           after the messages that are queued now. */
-        while (PeekMessageW(&Msg, Target, Release, Release, PM_REMOVE) && Msg.hwnd != Target)
-        {
-            if (Held == ARRAYSIZE(Other))
-            {
-                PostMessageW(Msg.hwnd, Msg.message, Msg.wParam, Msg.lParam);
-                break;
-            }
-            Other[Held++] = Msg;
-        }
-        for (j = 0; j < Held; j++)
-            PostMessageW(Other[j].hwnd, Other[j].message, Other[j].wParam, Other[j].lParam);
+        /* The button is up, so its release is queued */
+        Old = (HHOOK)InterlockedExchangePointer((PVOID *)&Skipped->Hook, NULL);
+        if (Old)
+            UnhookWindowsHookEx(Old);
+        Skipped->Target = Target;
+        Skipped->Release = Release;
+        Skipped->Hook = SetWindowsHookExW(WH_GETMESSAGE, LntSkipReleaseHook, NULL, GetCurrentThreadId());
         return;
     }
 }
