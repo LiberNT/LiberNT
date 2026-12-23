@@ -215,7 +215,6 @@ StressWorker(void *Argument)
               Value == *(ULONG64 *)(Shared->File->Data + (ULONG64)i * PAGE_SIZE + Thread->Index * 16));
     }
 
-    __atomic_store_n(&Shared->Spaces[Thread->Index], NULL, __ATOMIC_SEQ_CST);
     return NULL;
 }
 
