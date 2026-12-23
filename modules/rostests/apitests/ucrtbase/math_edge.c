@@ -252,5 +252,60 @@ START_TEST(math_edge)
                 0x7fc00011, 7, 0x0);
         CHECK_F("fmafynanpayload", fmaf(1.0f, Bits32(0x7fc00011U), Bits32(0xffc00022U)),
                 0x7fc00011, 7, 0x0);
+
+#if defined(_M_IX86) || defined(_M_AMD64)
+#if defined(_M_AMD64)
+        CHECK_D("fmaqxyzpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), Bits64(0x7ff8000000000033ULL)),
+                0x7ff8000000000022, 7, 0x0);
+        CHECK_D("fmaqxyypayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), 1.0),
+                0x7ff8000000000022, 7, 0x0);
+#else
+        CHECK_D("fmaqxyzpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), Bits64(0x7ff8000000000033ULL)),
+                0x7ff8000000000011, 7, 0x0);
+        CHECK_D("fmaqxyypayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), 1.0),
+                0x7ff8000000000011, 7, 0x0);
+#endif
+#endif
+        CHECK_D("fmaqxzpayload", fma(Bits64(0x7ff8000000000011ULL), 1.0, Bits64(0x7ff8000000000033ULL)),
+                0x7ff8000000000011, 7, 0x0);
+        CHECK_D("fmaqyzpayload", fma(1.0, Bits64(0x7ff8000000000022ULL), Bits64(0x7ff8000000000033ULL)),
+                0x7ff8000000000022, 7, 0x0);
+        CHECK_D("fmaqzpayload", fma(1.0, 1.0, Bits64(0x7ff8000000000033ULL)),
+                0x7ff8000000000033, 7, 0x0);
+        CHECK_D("fmasxqzpayload", fma(Bits64(0x7ff0000000000011ULL), 1.0, Bits64(0x7ff8000000000033ULL)),
+                0x7ff8000000000011, 7, _SW_INVALID);
+        CHECK_D("fmasyqzpayload", fma(1.0, Bits64(0x7ff0000000000022ULL), Bits64(0x7ff8000000000033ULL)),
+                0x7ff8000000000022, 7, _SW_INVALID);
+        CHECK_D("fmasxfinpayload", fma(Bits64(0x7ff0000000000011ULL), 1.0, 1.0),
+                0x7ff8000000000011, 7, _SW_INVALID);
+        CHECK_D("fmasyfinpayload", fma(1.0, Bits64(0x7ff0000000000022ULL), 1.0),
+                0x7ff8000000000022, 7, _SW_INVALID);
+#if defined(_M_IX86) || defined(_M_AMD64)
+#if defined(_M_AMD64)
+        CHECK_F("fmafqxyzpayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), Bits32(0x7fc00033U)),
+                0x7fc00022, 7, 0x0);
+        CHECK_F("fmafqxyypayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), 1.0f),
+                0x7fc00022, 7, 0x0);
+#else
+        CHECK_F("fmafqxyzpayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), Bits32(0x7fc00033U)),
+                0x7fc00011, 7, 0x0);
+        CHECK_F("fmafqxyypayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), 1.0f),
+                0x7fc00011, 7, 0x0);
+#endif
+#endif
+        CHECK_F("fmafqxzpayload", fmaf(Bits32(0x7fc00011U), 1.0f, Bits32(0x7fc00033U)),
+                0x7fc00011, 7, 0x0);
+        CHECK_F("fmafqyzpayload", fmaf(1.0f, Bits32(0x7fc00022U), Bits32(0x7fc00033U)),
+                0x7fc00022, 7, 0x0);
+        CHECK_F("fmafqzpayload", fmaf(1.0f, 1.0f, Bits32(0x7fc00033U)),
+                0x7fc00033, 7, 0x0);
+        CHECK_F("fmafsxqzpayload", fmaf(Bits32(0x7f800011U), 1.0f, Bits32(0x7fc00033U)),
+                0x7fc00011, 7, _SW_INVALID);
+        CHECK_F("fmafsyqzpayload", fmaf(1.0f, Bits32(0x7f800022U), Bits32(0x7fc00033U)),
+                0x7fc00022, 7, _SW_INVALID);
+        CHECK_F("fmafsxfinpayload", fmaf(Bits32(0x7f800011U), 1.0f, 1.0f),
+                0x7fc00011, 7, _SW_INVALID);
+        CHECK_F("fmafsyfinpayload", fmaf(1.0f, Bits32(0x7f800022U), 1.0f),
+                0x7fc00022, 7, _SW_INVALID);
     }
 }
