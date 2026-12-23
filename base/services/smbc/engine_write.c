@@ -61,7 +61,6 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
         Request.offset = Params->ByteOffset.QuadPart;
         Request.buf = (const uint8_t *)Upcall + Upcall->Data.Offset;
         memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
-        Request.flags = (Params->Flags & SMB2_WRITE_FLAG_WRITE_THROUGH) ? SMB2_WRITEFLAG_WRITE_THROUGH : 0;
         if (Open->Pipe)
         {
             Status = SmbcPipeWrite(Open, &Request, Written);

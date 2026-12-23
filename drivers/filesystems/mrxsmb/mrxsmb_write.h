@@ -31,11 +31,8 @@ typedef struct _SMB2_WRITE_PARAMS {
     LARGE_INTEGER ByteOffset;
     ULONG Length;              /* bytes in the data section */
     ULONG Key;
-    ULONG Flags;               /* SMB2_WRITE_FLAG_WRITE_THROUGH */
-    ULONG Reserved;
+    ULONG Reserved[2];
 } SMB2_WRITE_PARAMS, *PSMB2_WRITE_PARAMS;   /* 20 bytes; the completion's data: a ULONG, the bytes written */
-
-#define SMB2_WRITE_FLAG_WRITE_THROUGH 0x00000001
 
 typedef struct _SMB2_SET_INFO_PARAMS {
     ULONG FileInformationClass;  /* the NT class; the SMB2 FILE_* value is the same number */

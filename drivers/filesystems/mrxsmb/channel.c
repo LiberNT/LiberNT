@@ -434,6 +434,30 @@ Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner, NTSTATUS Status)
     }
 }
 
+static NTSTATUS NTAPI
+MrxsmbCallerCancel(PRX_CONTEXT RxContext)
+{
+    MrxsmbGetDeviceExtension(RxContext, DevExt);
+
+    ASSERT(BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_CANCELLED));
+    Smb2ChannelCancelOwner(&DevExt->Channel, RxContext, STATUS_CANCELLED);
+    return STATUS_SUCCESS;
+}
+
+/* The upcall ends when the caller cancels its request. For a request that the server may answer to nobody: the engine
+ * closes a file that is opened too late. */
+VOID
+MrxsmbCancelWithCaller(PSMB2_UPCALL_REQUEST Request, PRX_CONTEXT RxContext)
+{
+    ASSERT(Request->Owner == NULL);
+    Request->Owner = RxContext;
+    Request->OwnerFlags = &RxContext->Flags;
+    Request->OwnerCancelled = RX_CONTEXT_FLAG_CANCELLED;
+    RxContext->MRxCancelRoutine = MrxsmbCallerCancel;
+    /* pairs with RDBSS, which sets the flag before it looks at the routine */
+    KeMemoryBarrier();
+}
+
 /* the caller's logon LUID, as nfs41 gets it (nfs41_driver.c:2972-2992) */
 NTSTATUS
 Smb2GetLogonId(PLUID LogonId)

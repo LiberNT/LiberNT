@@ -22,7 +22,7 @@ static struct
 } Device;
 static UCHAR Record[SMB2_RDR_MAX_RECORD], Source[MAX_WRITE], File[MAX_WRITE + 8];
 static UNICODE_STRING Server = RTL_CONSTANT_STRING(L"server");
-static ULONG EngineLimit;
+static ULONG EngineLimit, End;
 
 PVOID RxNewMapUserBuffer(PRX_CONTEXT RxContext)
 {
@@ -51,6 +51,8 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
 
     HOST_CHECK(Smb2ChannelRead(&Device.Extension.Channel, Record, sizeof(Record), &Returned) == STATUS_SUCCESS);
     HOST_CHECK(Header->Opcode == SMB2_OP_WRITE && Header->Data.Length == Write->Length);
+    HOST_CHECK_MSG(Write->ByteOffset.QuadPart + Write->Length == End || Write->Length % PAGE_SIZE == 0,
+                   "a part of a write has %u bytes", (unsigned)Write->Length);
     Count = Write->Length < EngineLimit ? Write->Length : EngineLimit;
     RtlCopyMemory(File + Write->ByteOffset.QuadPart, Record + Header->Data.Offset, Count);
     HOST_CHECK(Smb2ChannelComplete(&Device.Extension.Channel, Header->Xid, STATUS_SUCCESS, Count, &Count,
@@ -74,6 +76,7 @@ static VOID Write(ULONG Length, ULONG Expected)
     Context.pRelevantSrvOpen = (PMRX_SRV_OPEN)&SrvOpen;
     Context.LowIoContext.ParamsFor.ReadWrite.ByteCount = Length;
     Context.LowIoContext.ParamsFor.ReadWrite.ByteOffset = 5;
+    End = 5 + Length;
     Status = MrxsmbWrite(&Context);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && Context.IoStatusBlock.Information == Expected,
                    "a write of %u bytes returned 0x%08X and %u bytes", (unsigned)Length, (unsigned)Status,

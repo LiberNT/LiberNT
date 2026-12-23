@@ -354,6 +354,7 @@ NTSTATUS Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Req
 NTSTATUS Smb2ChannelSend(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request, PSMB2_UPCALL_COMPLETION Completion,
                          PVOID Context);
 ULONG Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner, NTSTATUS Status);
+VOID MrxsmbCancelWithCaller(PSMB2_UPCALL_REQUEST Request, PRX_CONTEXT RxContext);
 
 /* ops.c */
 NTSTATUS MrxsmbCopyName(PCUNICODE_STRING Name, PUNICODE_STRING Copy, PWCH Buffer, ULONG BufferChars);

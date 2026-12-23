@@ -19,6 +19,7 @@ host_c_test(NAME smbc.rdbss SOURCE t_rdbss.c COMPONENT rdbsslib)
 host_c_test(NAME smbc.write SOURCE t_write.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.volume SOURCE t_volume.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.security SOURCE t_security.c COMPONENT mrxsmb)
+host_c_test(NAME smbc.open SOURCE t_open.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.control SOURCE t_control.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.pipe SOURCE t_pipe.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.engine SOURCE t_engine.c INCLUDES ${SmbIncludes}
