@@ -58,6 +58,7 @@ extern void func_RemoteDisplayModeRemoval(void);
 extern void func_RemoteDisplayContent(void);
 extern void func_RemoteDisplayResize(void);
 extern void func_CreateIconFromResourceEx(void);
+extern void func_IconResourceScale(void);
 extern void func_CoveredWindow(void);
 extern void func_CreateWindowEx(void);
 extern void func_CreateWindowThreadExit(void);
@@ -115,6 +116,7 @@ extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_MouseLLNoMotion(void);
 extern void func_MouseMoveOnWindowChange(void);
+extern void func_MoveSizeCapture(void);
 extern void func_KeyboardTypeAhead(void);
 extern void func_GetMessageTime(void);
 extern void func_GetPeekMessage(void);
@@ -153,6 +155,8 @@ extern void func_LntScrollMetrics(void);
 extern void func_LoadImage(void);
 extern void func_LoadImageGCC(void);
 extern void func_LookupIconIdFromDirectoryEx(void);
+extern void func_LookupIconSize(void);
+extern void func_LookupIconDepth(void);
 extern void func_MainDisplaySettings(void);
 extern void func_MaximizedCaptionClick(void);
 extern void func_MaximizedCaptionDrag(void);
@@ -341,6 +345,7 @@ const struct test winetest_testlist[] =
     { "RemoteDisplayContent", func_RemoteDisplayContent },
     { "RemoteDisplayResize", func_RemoteDisplayResize },
     { "CreateIconFromResourceEx", func_CreateIconFromResourceEx },
+    { "IconResourceScale", func_IconResourceScale },
     { "CoveredWindow", func_CoveredWindow },
     { "CreateWindowEx", func_CreateWindowEx },
     { "CreateWindowThreadExit", func_CreateWindowThreadExit },
@@ -398,6 +403,7 @@ const struct test winetest_testlist[] =
     { "GetKeyState", func_GetKeyState },
     { "MouseLLNoMotion", func_MouseLLNoMotion },
     { "MouseMoveOnWindowChange", func_MouseMoveOnWindowChange },
+    { "MoveSizeCapture", func_MoveSizeCapture },
     { "KeyboardTypeAhead", func_KeyboardTypeAhead },
     { "GetMessageTime", func_GetMessageTime },
     { "GetPeekMessage", func_GetPeekMessage },
@@ -436,6 +442,8 @@ const struct test winetest_testlist[] =
     { "LoadImage", func_LoadImage },
     { "LoadImageGCC", func_LoadImageGCC },
     { "LookupIconIdFromDirectoryEx", func_LookupIconIdFromDirectoryEx },
+    { "LookupIconSize", func_LookupIconSize },
+    { "LookupIconDepth", func_LookupIconDepth },
     { "MainDisplaySettings", func_MainDisplaySettings },
     { "MaximizedCaptionClick", func_MaximizedCaptionClick },
     { "MaximizedCaptionDrag", func_MaximizedCaptionDrag },

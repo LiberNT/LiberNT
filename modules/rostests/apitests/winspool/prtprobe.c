@@ -1,10 +1,10 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Printing output-contract probe: enumeration, GDI fixture printing,
  *              RAW passthrough, cancellation, refusal and DEVMODE probes.
  *              Runs unmodified on Windows 11 and LiberNT; output is machine-readable.
- * COPYRIGHT:   Copyright 2026 LiberNT printing campaign
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #define WIN32_NO_STATUS
@@ -29,7 +29,6 @@
 #endif
 
 #define PRTP_WAIT_MS     45000
-#define PRTP_POLL_MS     100
 
 static void
 prtp_line(const char* pszKey, const char* pszFmt, ...)
@@ -75,12 +74,20 @@ static BOOL
 prtp_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs, char* pszChain, size_t cbChain, DWORD* pdwLastStatus, long* plElapsedMs)
 {
     DWORD dwStart = GetTickCount();
+    HANDLE hChange = FindFirstPrinterChangeNotification(hPrinter, PRINTER_CHANGE_JOB, 0, NULL);
+    BOOL Result = FALSE;
     DWORD dwLastReported = 0xFFFFFFFF;
     char* pszEnd = pszChain;
     size_t cbLeft = cbChain;
 
     pszChain[0] = 0;
     *pdwLastStatus = 0;
+
+    if (hChange == INVALID_HANDLE_VALUE)
+    {
+        *plElapsedMs = -1;
+        return FALSE;
+    }
 
     for (;;)
     {
@@ -115,20 +122,29 @@ prtp_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs, char* pszChain,
             if (Error != ERROR_INVALID_PARAMETER && Error != ERROR_FILE_NOT_FOUND)
             {
                 *plElapsedMs = -1;
-                return FALSE;
+                break;
             }
             *plElapsedMs = (long)(GetTickCount() - dwStart);
-            return TRUE;
+            Result = TRUE;
+            break;
         }
 
-        if ((long)(GetTickCount() - dwStart) > (long)dwTimeoutMs)
+        DWORD dwElapsed = GetTickCount() - dwStart;
+        if (dwElapsed >= dwTimeoutMs)
         {
             *plElapsedMs = -1;
-            return FALSE;
+            break;
         }
 
-        Sleep(PRTP_POLL_MS);
+        if (WaitForSingleObject(hChange, dwTimeoutMs - dwElapsed) != WAIT_OBJECT_0 ||
+            !FindNextPrinterChangeNotification(hChange, NULL, NULL, NULL))
+        {
+            *plElapsedMs = -1;
+            break;
+        }
     }
+    FindClosePrinterChangeNotification(hChange);
+    return Result;
 }
 
 static long long

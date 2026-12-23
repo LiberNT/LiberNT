@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
 
 /**
  * @name PrintRawJob
@@ -73,7 +74,7 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
 
     for (;;)
     {
-        if (pHandle->lCancelled)
+        if (LntWinprintJobResult(pHandle) == ERROR_PRINT_CANCELLED)
         {
             dwErrorCode = ERROR_PRINT_CANCELLED;
             goto Cleanup;
@@ -89,10 +90,7 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         if (!cbRead)
             break;
 
-        while (pHandle->lPaused && !pHandle->lCancelled)
-            Sleep(100);
-
-        if (pHandle->lCancelled)
+        if (LntWinprintJobCancelledAfterPause(pHandle))
         {
             dwErrorCode = ERROR_PRINT_CANCELLED;
             goto Cleanup;
@@ -113,7 +111,7 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         }
     }
 
-    if (pHandle->lCancelled)
+    if (LntWinprintJobResult(pHandle) == ERROR_PRINT_CANCELLED)
     {
         dwErrorCode = ERROR_PRINT_CANCELLED;
         goto Cleanup;

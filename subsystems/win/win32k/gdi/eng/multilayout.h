@@ -366,6 +366,26 @@ MultiLayoutClose(RECTL *Displays, ULONG Count)
     }
 }
 
+/* When a device goes and no other display has a monitor, the present display nearest the origin keeps the desktop */
+static __inline VOID
+MultiLayoutKeepPresent(const RECTL *Displays, ULONG Count, const BOOL *Removed, BOOL *Leaving)
+{
+    ULONG i, Keep = Count;
+    BOOL bRemoved = FALSE;
+
+    for (i = 0; i < Count; i++)
+    {
+        if (!Leaving[i])
+            return;
+        if (Removed[i])
+            bRemoved = TRUE;
+        else if (Keep == Count || MultiLayoutDistance(&Displays[i]) < MultiLayoutDistance(&Displays[Keep]))
+            Keep = i;
+    }
+    if (bRemoved && Keep != Count)
+        Leaving[Keep] = FALSE;
+}
+
 /* Displays whose monitor went away leave the desktop; the others keep or get a valid layout. Returns how many stay. */
 static __inline ULONG
 MultiLayoutWithout(RECTL *Displays, ULONG Count, const BOOL *Leaving)

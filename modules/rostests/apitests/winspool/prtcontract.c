@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Shared printing output-contract helpers implementation
- * COPYRIGHT:   Copyright 2026 LiberNT printing campaign
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "prtcontract.h"
@@ -15,6 +15,8 @@ PrtContract_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs,
                      char* pszChain, size_t cbChain)
 {
     DWORD dwStart = GetTickCount();
+    HANDLE hChange = FindFirstPrinterChangeNotification(hPrinter, PRINTER_CHANGE_JOB, 0, NULL);
+    BOOL Result = FALSE;
     DWORD dwLastReported = 0xFFFFFFFF;
     BOOL bThere;
     char* pszEnd = pszChain;
@@ -23,6 +25,12 @@ PrtContract_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs,
     if (pszChain)
         pszChain[0] = 0;
     *pdwLastStatus = 0;
+
+    if (hChange == INVALID_HANDLE_VALUE)
+    {
+        *plElapsedMs = -1;
+        return FALSE;
+    }
 
     for (;;)
     {
@@ -59,20 +67,29 @@ PrtContract_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs,
             if (Error != ERROR_INVALID_PARAMETER && Error != ERROR_FILE_NOT_FOUND)
             {
                 *plElapsedMs = -1;
-                return FALSE;
+                break;
             }
             *plElapsedMs = (long)(GetTickCount() - dwStart);
-            return TRUE;
+            Result = TRUE;
+            break;
         }
 
-        if ((long)(GetTickCount() - dwStart) > (long)dwTimeoutMs)
+        DWORD dwElapsed = GetTickCount() - dwStart;
+        if (dwElapsed >= dwTimeoutMs)
         {
             *plElapsedMs = -1;
-            return FALSE;
+            break;
         }
 
-        Sleep(100);
+        if (WaitForSingleObject(hChange, dwTimeoutMs - dwElapsed) != WAIT_OBJECT_0 ||
+            !FindNextPrinterChangeNotification(hChange, NULL, NULL, NULL))
+        {
+            *plElapsedMs = -1;
+            break;
+        }
     }
+    FindClosePrinterChangeNotification(hChange);
+    return Result;
 }
 
 long long

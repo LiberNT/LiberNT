@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_CommReadTimeout(void);
+extern void func_DelayLoadFailureHook(void);
 extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
 extern void func_OfferVirtualMemory(void);
@@ -74,6 +75,7 @@ extern void func_ConsoleInsertMode(void);
 extern void func_ConsoleCtrlCRead(void);
 extern void func_ConsoleProcessInheritance(void);
 extern void func_ConsoleReadSharedInput(void);
+extern void func_ConsoleReadRemainder(void);
 extern void func_ConsoleScrollFill(void);
 extern void func_ConsoleVirtualTerminal(void);
 extern void func_CopyContext(void);
@@ -315,6 +317,7 @@ extern void func_WerCrashPrompt(void);
 extern void func_WerCrashReport(void);
 extern void func_WerHangReport(void);
 extern void func_WerReport(void);
+extern void func_UnknownLocale(void);
 extern void func_WideCharToMultiByte(void);
 extern void func_WorkingSetPressure(void);
 extern void func_WinSaferRestrictions(void);
@@ -341,6 +344,7 @@ const struct test winetest_testlist[] =
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
+    { "DelayLoadFailureHook", func_DelayLoadFailureHook },
     { "IsDeveloperModeEnabled", func_IsDeveloperModeEnabled },
     { "OfferVirtualMemory", func_OfferVirtualMemory },
     { "PackageInfo", func_PackageInfo },
@@ -412,6 +416,7 @@ const struct test winetest_testlist[] =
     { "ConsoleCtrlCRead",            func_ConsoleCtrlCRead },
     { "ConsoleProcessInheritance",   func_ConsoleProcessInheritance },
     { "ConsoleReadSharedInput",      func_ConsoleReadSharedInput },
+    { "ConsoleReadRemainder",        func_ConsoleReadRemainder },
     { "ConsoleScrollFill",           func_ConsoleScrollFill },
     { "ConsoleVirtualTerminal",      func_ConsoleVirtualTerminal },
     { "CopyContext",                 func_CopyContext },
@@ -650,6 +655,7 @@ const struct test winetest_testlist[] =
     { "WerCrashReport",              func_WerCrashReport },
     { "WerHangReport",               func_WerHangReport },
     { "WerReport",                   func_WerReport },
+    { "UnknownLocale", func_UnknownLocale },
     { "WideCharToMultiByte",         func_WideCharToMultiByte },
     { "WorkingSetPressure",          func_WorkingSetPressure },
     { "WinSaferRestrictions",        func_WinSaferRestrictions },

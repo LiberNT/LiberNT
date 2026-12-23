@@ -70,11 +70,6 @@ set(_mesa_llvmpipe_from_source OFF)
 if(ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE)
     set(_mesa_llvmpipe_from_source ON)
 endif()
-# The Basic Render Direct3D drivers run on LLVMpipe, with or without the OpenGL ICD
-set(_mesa_softgpu_d3d ${_mesa_llvmpipe_from_source})
-if(MESA_SOFTGPU_D3D)
-    set(_mesa_softgpu_d3d ON)
-endif()
 set(_mesa_lavapipe_enabled OFF)
 set(_mesa_zink_enabled OFF)
 if(ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME)
@@ -97,14 +92,17 @@ else()
     set(MESA_LLVM_PREFIX "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install")
 endif()
 list(APPEND _mesa_features
-    -DMESA_LLVMPIPE:BOOL=${_mesa_softgpu_d3d}
+    -DMESA_LLVMPIPE:BOOL=${_mesa_llvmpipe_from_source}
     -DMESA_LAVAPIPE:BOOL=${_mesa_lavapipe_enabled}
     -DMESA_ZINK:BOOL=${_mesa_zink_enabled}
     -DMESA_DOZEN:BOOL=${_mesa_dozen_enabled}
     -DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX})
 if(_mesa_lavapipe_enabled)
-    list(APPEND _mesa_features
-        -DMESA_DIRECTX_HEADERS_ROOT:PATH=${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/directx-headers-install)
+    set(_headers "${MESA_DIRECTX_HEADERS_ROOT}")
+    if(NOT _headers)
+        set(_headers "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/directx-headers-source")
+    endif()
+    list(APPEND _mesa_features -DMESA_DIRECTX_HEADERS_ROOT:PATH=${_headers})
     find_program(MESA_GLSLANG_VALIDATOR NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
     if(NOT MESA_GLSLANG_VALIDATOR)
         message(FATAL_ERROR "Lavapipe needs glslangValidator to compile its shaders: install glslang-tools (Debian/Ubuntu), glslang (Homebrew) or the Vulkan SDK (Windows), or set MESA_GLSLANG_VALIDATOR to its path.")
@@ -150,12 +148,6 @@ if(MESA_GALLIUM_FROM_SOURCE)
     list(APPEND _mesa_build_targets mesa_gallium)
     list(APPEND _mesa_build_byproducts "${MESA_WGL_DLL}")
 endif()
-if(_mesa_softgpu_d3d)
-    set(MESA_SOFTGPU_D3D_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d10umd/softgpud3d.dll")
-    set(MESA_SOFTGPU_D3D12_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d12umd/softgpud3d12.dll")
-    list(APPEND _mesa_build_targets softgpud3d softgpud3d12)
-    list(APPEND _mesa_build_byproducts "${MESA_SOFTGPU_D3D_DLL}" "${MESA_SOFTGPU_D3D12_DLL}")
-endif()
 if(_mesa_d3d_umd_name AND NOT MESA_GALLIUM_FROM_SOURCE)
     set(_mesa_d3d_umd_name)
 endif()
@@ -185,12 +177,6 @@ if(ARCH STREQUAL "riscv64")
     set(MESA_PVR_MANIFEST "${MESA_BINARY_DIR}/src/imagination/vulkan/powervr_mesa_icd.json")
     list(APPEND _mesa_build_targets vulkan_powervr_mesa powervr_icd)
     list(APPEND _mesa_build_byproducts "${MESA_PVR_DLL}" "${MESA_PVR_MANIFEST}")
-endif()
-if(_mesa_lavapipe_enabled)
-    list(APPEND _mesa_build_targets vulkan_lvp lvp_icd)
-    list(APPEND _mesa_build_byproducts
-        "${MESA_BINARY_DIR}/src/gallium/targets/lavapipe/vulkan_lvp.dll"
-        "${MESA_BINARY_DIR}/src/gallium/targets/lavapipe/lvp_icd.json")
 endif()
 
 # OpenGL through a native D3D12 driver, for a GPU whose driver package ships no OpenGL ICD.
@@ -266,7 +252,7 @@ ExternalProject_Add_StepDependencies(mesa_gallium_build configure mesa_libernt_s
 if(_mesa_d3d12_headers_target)
     ExternalProject_Add_StepDependencies(mesa_gallium_build configure ${_mesa_d3d12_headers_target})
 endif()
-if(_mesa_softgpu_d3d)
+if(_mesa_llvmpipe_from_source)
     # These producers are declared later under submodules/. Attach them here,
     # where ExternalProject's configure-step custom command is scoped.
     set(_mesa_configure_dependencies)
@@ -353,17 +339,9 @@ endfunction()
 
 if(MESA_GALLIUM_FROM_SOURCE)
     mesa_stage_dll(mesa_gallium "${MESA_WGL_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-icd" REQUIRED)
-    if(NOT _mesa_lavapipe_enabled)
+    if(NOT MESA_SWCORE_BUILTIN AND NOT _mesa_lavapipe_enabled)
         add_optional_registry_inf(INF mesa-gallium.inf REQUIRES "${_mesa_stage}")
     endif()
-endif()
-if(_mesa_softgpu_d3d)
-    mesa_stage_dll(mesa_softgpud3d_umd "${MESA_SOFTGPU_D3D_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d" REQUIRED)
-    mesa_stage_dll(mesa_softgpud3d12_umd "${MESA_SOFTGPU_D3D12_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d" REQUIRED)
-    if(TARGET mesa_gallium)
-        add_dependencies(mesa_gallium mesa_softgpud3d_umd mesa_softgpud3d12_umd)
-    endif()
-    # TODO: 32-bit applications have no WARP device unless the WoW64 build carries the OpenGL ICD as well
 endif()
 if(_mesa_d3d_umd_name)
     mesa_stage_dll(mesa_d3d_umd "${MESA_D3D_UMD_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d")

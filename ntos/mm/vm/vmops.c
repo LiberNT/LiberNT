@@ -2003,10 +2003,19 @@ MiQueryVirtualMemory(
     while (Va < MI_VAD_END(Vad))
     {
         ULONG64 TableEnd = MiPtNextTableBoundary(Space, Va);
+        ULONG64 UncommittedEnd = Committed ? Va : MiViewUncommittedEnd(Vad, Va);
         ULONG TableFrame = 0;
-        PMI_PTE Slot = MiPtLookup(Space, Va, &TableFrame);
+        PMI_PTE Slot;
         BOOLEAN Clones;
         BOOLEAN Memo;
+
+        if (UncommittedEnd != Va)
+        {
+            Va = UncommittedEnd;
+            continue;
+        }
+
+        Slot = MiPtLookup(Space, Va, &TableFrame);
 
         if (TableEnd > MI_VAD_END(Vad))
             TableEnd = MI_VAD_END(Vad);

@@ -438,6 +438,126 @@ TestSystemPrng(VOID)
     ok(RtlCompareMemory(Second, Filler, sizeof(Second)) != sizeof(Second), "SystemPrng at DISPATCH_LEVEL left the buffer untouched\n");
 }
 
+static
+VOID
+HashInput(
+    _In_ BCRYPT_ALG_HANDLE Algorithm,
+    _In_ PUCHAR Input,
+    _In_ ULONG Length,
+    _In_ NTSTATUS ExpectedStatus,
+    _Out_writes_bytes_(32) PUCHAR Digest)
+{
+    BCRYPT_HASH_HANDLE Hash = NULL;
+    NTSTATUS Status;
+
+    RtlFillMemory(Digest, 32, 0x55);
+    Status = BCryptCreateHash(Algorithm, &Hash, NULL, 0, NULL, 0, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    _SEH2_TRY
+    {
+        Status = BCryptHashData(Hash, Input, Length, 0);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    ok_eq_hex(Status, ExpectedStatus);
+
+    if (NT_SUCCESS(Status))
+    {
+        Status = BCryptFinishHash(Hash, Digest, 32, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+
+    Status = BCryptDestroyHash(Hash);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+}
+
+/* Memory that no one has touched has no page behind it yet: the access brings it in */
+static
+VOID
+TestPageableInput(VOID)
+{
+    const SIZE_T Length = 4 * PAGE_SIZE;
+    BCRYPT_ALG_HANDLE Algorithm = NULL;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    LARGE_INTEGER SectionSize;
+    HANDLE Section = NULL;
+    UCHAR Expected[32], Digest[32];
+    PUCHAR Resident;
+    PVOID Base;
+    SIZE_T Size;
+    NTSTATUS Status;
+
+    Resident = ExAllocatePoolWithTag(NonPagedPoolNx, Length, TEST_TAG);
+    ok(Resident != NULL, "No pool\n");
+    if (Resident == NULL)
+        return;
+    RtlZeroMemory(Resident, Length);
+
+    Status = BCryptOpenAlgorithmProvider(&Algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Resident, TEST_TAG);
+        return;
+    }
+    HashInput(Algorithm, Resident, (ULONG)Length, STATUS_SUCCESS, Expected);
+
+    /* Private memory: nothing is resident */
+    Base = NULL;
+    Size = Length;
+    Status = ZwAllocateVirtualMemory(ZwCurrentProcess(), &Base, 0, &Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok_bool_false(MmIsAddressValid(Base), "MmIsAddressValid before the hash returned");
+        HashInput(Algorithm, Base, (ULONG)Length, STATUS_SUCCESS, Digest);
+        ok(RtlEqualMemory(Digest, Expected, sizeof(Digest)), "Wrong digest of untouched memory\n");
+        Size = 0;
+        ZwFreeVirtualMemory(ZwCurrentProcess(), &Base, &Size, MEM_RELEASE);
+    }
+
+    /* A view of a section */
+    InitializeObjectAttributes(&ObjectAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    SectionSize.QuadPart = Length;
+    Status = ZwCreateSection(&Section, SECTION_ALL_ACCESS, &ObjectAttributes, &SectionSize, PAGE_READWRITE, SEC_COMMIT, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Base = NULL;
+        Size = 0;
+        Status = ZwMapViewOfSection(Section, ZwCurrentProcess(), &Base, 0, 0, NULL, &Size, ViewUnmap, 0, PAGE_READONLY);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            HashInput(Algorithm, Base, (ULONG)Length, STATUS_SUCCESS, Digest);
+            ok(RtlEqualMemory(Digest, Expected, sizeof(Digest)), "Wrong digest of an untouched view\n");
+            ZwUnmapViewOfSection(ZwCurrentProcess(), Base);
+        }
+        ZwClose(Section);
+    }
+
+    /* Memory that is not there at all faults in the caller */
+    Base = NULL;
+    Size = Length;
+    Status = ZwAllocateVirtualMemory(ZwCurrentProcess(), &Base, 0, &Size, MEM_RESERVE, PAGE_READWRITE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        HashInput(Algorithm, Base, (ULONG)Length, STATUS_ACCESS_VIOLATION, Digest);
+        Size = 0;
+        ZwFreeVirtualMemory(ZwCurrentProcess(), &Base, &Size, MEM_RELEASE);
+    }
+
+    BCryptCloseAlgorithmProvider(Algorithm, 0);
+    ExFreePoolWithTag(Resident, TEST_TAG);
+}
+
 START_TEST(KsecBcrypt)
 {
     LONG SuccessesBefore = ResultBuffer->Successes;
@@ -453,6 +573,7 @@ START_TEST(KsecBcrypt)
     TestRandomAtDispatch();
     TestDispatchProvider();
     TestSystemPrng();
+    TestPageableInput();
 
     if (ResultBuffer->Failures == FailuresBefore)
     {

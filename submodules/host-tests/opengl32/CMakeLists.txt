@@ -5,3 +5,4 @@
 
 host_c_test(NAME opengl32.gdi_blt_via_gdi SOURCE t_gdi_blt_via_gdi.c COMPONENT opengl32)
 host_c_test(NAME opengl32.icd_loader SOURCE t_icd_loader.c COMPONENT opengl32)
+host_c_test(NAME opengl32.font_display_lists SOURCE t_font_display_lists.c COMPONENT opengl32 LIBS m)

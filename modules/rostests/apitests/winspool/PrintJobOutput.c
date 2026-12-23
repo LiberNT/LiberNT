@@ -1,12 +1,12 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Printing output-contract tests: RAW byte exactness, GDI page
  *              count/document boundaries, cancellation, output-path refusal
  *              and DEVMODE fidelity including the A4/Letter mismatch.
  *              Runs unmodified on Windows 11 and LiberNT; all checks compare
  *              per-check against the Windows 11 reference run.
- * COPYRIGHT:   Copyright 2026 LiberNT printing campaign
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
