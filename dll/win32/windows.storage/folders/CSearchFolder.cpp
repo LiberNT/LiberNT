@@ -273,9 +273,10 @@ public:
                     continue;
                 if (FindData.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)
                 {
-                    DWORD Required = (FindData.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) ?
-                                     SHCONTF_INCLUDESUPERHIDDEN : SHCONTF_INCLUDEHIDDEN;
-                    if (!(grfFlags & Required))
+                    if (!(grfFlags & SHCONTF_INCLUDEHIDDEN))
+                        continue;
+                    if ((FindData.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) &&
+                        !(grfFlags & SHCONTF_INCLUDESUPERHIDDEN))
                         continue;
                 }
 

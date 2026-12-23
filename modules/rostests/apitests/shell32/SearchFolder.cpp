@@ -183,8 +183,10 @@ TestSearchVisibility(IShellItem *Results)
                 CoTaskMemFree(Child);
             }
             /* The visible nested match must occur exactly once. */
-            DWORD Required = (Attr & FILE_ATTRIBUTE_SYSTEM) ? SHCONTF_INCLUDESUPERHIDDEN : SHCONTF_INCLUDEHIDDEN;
-            ULONG Expected = (!(Attr & FILE_ATTRIBUTE_HIDDEN) || (Flag & Required)) ? 2 : 1;
+            DWORD Required = SHCONTF_INCLUDEHIDDEN;
+            if (Attr & FILE_ATTRIBUTE_SYSTEM)
+                Required |= SHCONTF_INCLUDESUPERHIDDEN;
+            ULONG Expected = (!(Attr & FILE_ATTRIBUTE_HIDDEN) || (Flag & Required) == Required) ? 2 : 1;
             ok(Count == Expected, "attributes %#lx flags %#lx: got %lu, expected %lu\n",
                Attr, Flag, Count, Expected);
         }
