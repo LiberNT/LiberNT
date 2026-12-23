@@ -4,9 +4,9 @@
  * PURPOSE:     The servers the client knows: WS-Discovery, the cache, the console modes
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
- * The discovery side of the engine (milestone M1f): discovery.c is the WS-Discovery client
+ * The discovery side of the engine: discovery.c is the WS-Discovery client
  * (its messages are in discovery_core.h), smbc_servers.c the known-servers cache in the
- * registry and the snapshot other modules read (lanes integrate: WNetEnumResource lists the
+ * registry and the snapshot other modules read (WNetEnumResource lists the
  * same names through SmbcServersSnapshot), smbc_console.c the `smbc --servers`, `--shares`
  * and `--probe` modes. Only windows.h here: the cache file compiles into any module.
  */
@@ -54,7 +54,7 @@ SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learne
 ULONG
 SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total);
 
-/* the address the cache knows for a name (round 2, E5: the cache is the name resolver before
+/* the address the cache knows for a name (the cache is the name resolver before
  * the system resolver): TRUE with the address text in Address when a fresh entry has one,
  * FALSE when the name is unknown, stale or has no address (the resolver is asked then) */
 BOOL

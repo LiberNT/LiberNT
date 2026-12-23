@@ -6,8 +6,8 @@
  */
 
 /*
- * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
- *   lane A (M1b, write path) - every check in this file. The file is created
+ * Runs unchanged on Windows 11 and on LiberNT.
+ *   The file is created
  *   in the share root, written, truncated, extended past the end, read back
  *   and deleted. The test skips when the share is read-only.
  */
@@ -48,7 +48,7 @@ START_TEST(UncWriteFile)
     for (i = 0; i < PATTERN_SIZE; i++)
         Buffer[i] = Pattern(i);
 
-    /* lane A: CREATE_ALWAYS makes an empty file */
+    /* CREATE_ALWAYS makes an empty file */
     SetLastError(0xdeadbeef);
     File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW(CREATE_ALWAYS) failed: %lu\n", GetLastError());
@@ -61,7 +61,7 @@ START_TEST(UncWriteFile)
     if (Result)
         ok(Information.nFileSizeHigh == 0 && Information.nFileSizeLow == 0, "new file size %lu:%lu, expected 0\n", Information.nFileSizeHigh, Information.nFileSizeLow);
 
-    /* lane A: a 4 KiB write */
+    /* a 4 KiB write */
     Written = 0xdeadbeef;
     SetLastError(0xdeadbeef);
     Result = WriteFile(File, Buffer, PATTERN_SIZE, &Written, NULL);
@@ -69,14 +69,14 @@ START_TEST(UncWriteFile)
     ok(Result != FALSE, "WriteFile failed: %lu\n", Error);
     ok(Written == PATTERN_SIZE, "WriteFile wrote %lu, expected %lu\n", Written, (DWORD)PATTERN_SIZE);
 
-    /* lane A: the size follows the write */
+    /* the size follows the write */
     ZeroMemory(&Information, sizeof(Information));
     Result = GetFileInformationByHandle(File, &Information);
     ok(Result != FALSE, "GetFileInformationByHandle(after write) failed: %lu\n", GetLastError());
     if (Result)
         ok(Information.nFileSizeLow == PATTERN_SIZE, "size after the write %lu:%lu, expected %lu\n", Information.nFileSizeHigh, Information.nFileSizeLow, (DWORD)PATTERN_SIZE);
 
-    /* lane A: read the written bytes back through the same handle */
+    /* read the written bytes back through the same handle */
     Position.QuadPart = 0;
     Result = SetFilePointerEx(File, Position, NULL, FILE_BEGIN);
     ok(Result != FALSE, "SetFilePointerEx(0) failed: %lu\n", GetLastError());
@@ -94,7 +94,7 @@ START_TEST(UncWriteFile)
     }
     ok(i == PATTERN_SIZE, "read-back differs from the written pattern at byte %lu\n", i);
 
-    /* lane A: SetEndOfFile at the current position truncates to 100 bytes */
+    /* SetEndOfFile at the current position truncates to 100 bytes */
     Position.QuadPart = 100;
     Result = SetFilePointerEx(File, Position, NULL, FILE_BEGIN);
     ok(Result != FALSE, "SetFilePointerEx(100) failed: %lu\n", GetLastError());
@@ -108,7 +108,7 @@ START_TEST(UncWriteFile)
     if (Result)
         ok(Information.nFileSizeHigh == 0 && Information.nFileSizeLow == 100, "size after SetEndOfFile %lu:%lu, expected 100\n", Information.nFileSizeHigh, Information.nFileSizeLow);
 
-    /* lane A: the kept bytes are the first 100 of the pattern */
+    /* the kept bytes are the first 100 of the pattern */
     Position.QuadPart = 0;
     ok(SetFilePointerEx(File, Position, NULL, FILE_BEGIN) != FALSE, "SetFilePointerEx(0) failed: %lu\n", GetLastError());
     memset(Buffer, 0xAA, PATTERN_SIZE);
@@ -122,7 +122,7 @@ START_TEST(UncWriteFile)
     }
     ok(i == 100, "the kept bytes differ from the pattern at byte %lu\n", i);
 
-    /* lane A: a write past the end of file extends it with zeros in between */
+    /* a write past the end of file extends it with zeros in between */
     Position.QuadPart = 1000;
     Result = SetFilePointerEx(File, Position, NULL, FILE_BEGIN);
     ok(Result != FALSE, "SetFilePointerEx(1000) failed: %lu\n", GetLastError());
@@ -152,12 +152,12 @@ START_TEST(UncWriteFile)
     }
     ok(i == 1010, "the bytes written past the end differ at byte %lu\n", i);
 
-    /* lane A: a write of zero bytes is a no-op */
+    /* a write of zero bytes is a no-op */
     Written = 0xdeadbeef;
     Result = WriteFile(File, Buffer, 0, &Written, NULL);
     ok(Result != FALSE && Written == 0, "WriteFile of zero bytes: result %d, written %lu, expected 0\n", Result, Written);
 
-    /* lane A: CREATE_ALWAYS on the existing name truncates it */
+    /* CREATE_ALWAYS on the existing name truncates it */
     CloseHandle(File);
     File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW(CREATE_ALWAYS, existing) failed: %lu\n", GetLastError());
@@ -167,7 +167,7 @@ START_TEST(UncWriteFile)
         GetFileInformationByHandle(File, &Information);
         ok(Information.nFileSizeHigh == 0 && Information.nFileSizeLow == 0, "size after CREATE_ALWAYS %lu:%lu, expected 0\n", Information.nFileSizeHigh, Information.nFileSizeLow);
 
-        /* lane A: CREATE_NEW on the existing name is ERROR_FILE_EXISTS */
+        /* CREATE_NEW on the existing name is ERROR_FILE_EXISTS */
         SetLastError(0xdeadbeef);
         CloseHandle(File);
         File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -178,7 +178,7 @@ START_TEST(UncWriteFile)
             CloseHandle(File);
     }
 
-    /* lane A: the file is gone after DeleteFileW */
+    /* the file is gone after DeleteFileW */
     SetLastError(0xdeadbeef);
     Result = DeleteFileW(Path);
     Error = GetLastError();

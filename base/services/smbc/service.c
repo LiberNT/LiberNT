@@ -14,10 +14,10 @@
  * takes the SCM's service database exclusively, rpcserver.c:1955, while the SCM waits for the
  * handler to return). On a synchronous device handle the I/O manager serializes the requests of
  * one file object, so the STOP IOCTL sent from the handler waited behind the reader's pending
- * READ — the 1053 of rounds M1a-1 and M1a-2 (design note, section 21). The device is therefore
+ * READ, and the service did not stop in time. The device is therefore
  * opened FILE_FLAG_OVERLAPPED, every request waits on its own OVERLAPPED, and the handler only
  * sets the stop event and starts a helper thread that sends the STOP IOCTL on a handle of its
- * own. The statuses and the stop sequence are design sections 6, 7 and 21.
+ * own.
  */
 #include <windows.h>
 #include <stdio.h>
@@ -26,7 +26,7 @@
 #include <string.h>
 
 #include "smbc.h"
-#include "mappings.h" /* INTEGRATION HOOK (lane B): the drive mapping table */
+#include "mappings.h"
 #include "servers.h"
 #include "workers.h"
 
@@ -94,8 +94,8 @@ ReportStatus(DWORD State, DWORD Win32ExitCode, DWORD WaitHint)
 
 /* the device is opened FILE_FLAG_OVERLAPPED: on a synchronous handle the I/O manager holds the
  * file object's lock for the duration of each request, so a READ pending in the driver blocked
- * every WRITE and STOP on the same handle until it returned (the 45 s of run 6 and the 1053 of
- * M1a-1); every request here carries its own OVERLAPPED and waits on it instead */
+ * every WRITE and STOP on the same handle until it returned;
+ * every request here carries its own OVERLAPPED and waits on it instead */
 static BOOL
 SmbcIoControl(DWORD Code, const VOID *Input, ULONG InputLength, PVOID Output, ULONG OutputLength,
               PULONG Returned)
@@ -280,7 +280,7 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
                   Params->QueryDirectory.FileInformationClass, Params->QueryDirectory.Flags);
         break;
     default:
-        /* Integration hook (the write path): WRITE, SET_INFO, LOCK, FLUSH and NOTIFY, the
+        /* The write path: WRITE, SET_INFO, LOCK, FLUSH and NOTIFY, the
          * opcodes this switch does not know (engine_setinfo.c) */
         Status = SmbcEngineWritePath(Upcall, Params, Buffer, Capacity, &DataLength, &Information,
                                      Text, sizeof(Text));
@@ -393,7 +393,7 @@ EngineLoop(VOID)
                 continue;
             else
             {
-                /* the channel test (design section 9): the payload back */
+                /* the channel test: the payload back */
                 SmbcWriteCompletion(Upcall->Xid, SMBC_STATUS_SUCCESS, Length, Payload, Length);
                 SmbcEngineRingAdd(Upcall->Xid, Upcall->Opcode, SMBC_STATUS_SUCCESS, Length, "echo");
             }
@@ -435,7 +435,7 @@ ServiceCtrlHandler(DWORD Code, DWORD EventType, PVOID EventData, PVOID Context)
     /* Nothing that can block here, and no SetServiceStatus: the SCM holds its database lock until
      * this returns (rpcserver.c:1443-1460) and RSetServiceStatus takes the same lock (:1955).
      * The STOP IOCTL goes from a thread of its own on a handle of its own: on the reader's
-     * synchronous handle it waited behind the pending READ (section 21 of the design note). */
+     * synchronous handle it waited behind the pending READ. */
     UNREFERENCED_PARAMETER(EventType);
     UNREFERENCED_PARAMETER(EventData);
     UNREFERENCED_PARAMETER(Context);
@@ -488,7 +488,7 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
     if (g_CallSlot == TLS_OUT_OF_INDEXES || !SmbcEngineStart())
         goto out;
     SmbcDiscoveryStart();
-    SmbcLinkStart();   /* lane C: the interface change notifications */
+    SmbcLinkStart();   /* the interface change notifications */
 
     SmbcLog("smbc: starting the redirector, protocol version %lu\n", Version);
     if (!SmbcIoControl(IOCTL_SMB2_START, &Version, sizeof(Version), NULL, 0, &Returned))

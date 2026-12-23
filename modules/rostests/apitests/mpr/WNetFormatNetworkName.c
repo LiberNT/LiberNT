@@ -8,8 +8,8 @@
 /*
  * Runs unchanged on Windows 11 and on LiberNT. The provider DLL is loaded
  * from the LanmanWorkstation NetworkProvider\ProviderPath registry value, so
- * the test does not name it. Lane needed for each check group:
- *   - lane B (M1c, the provider's display names): NPFormatNetworkName returns
+ * the test does not name it.
+ *   - NPFormatNetworkName returns
  *     the name unchanged with no flags, abbreviates a path below the share to
  *     "\\server\share\..." with WNFMT_ABBREVIATED, and reports the needed
  *     size with ERROR_MORE_DATA. The checks skip with a logged reason when
@@ -76,11 +76,11 @@ START_TEST(WNetFormatNetworkName)
     FormatNetworkName = LoadProvider(Root);
     if (FormatNetworkName == NULL)
     {
-        skip("NPFormatNetworkName needs lane B (M1c): the network provider is not registered or does not export it\n");
+        skip("The network provider is not registered or does not export it\n");
         return;
     }
 
-    /* lane B: a share name is returned unchanged with no flags */
+    /* a share name is returned unchanged with no flags */
     Length = _countof(Output);
     wcscpy(Output, L"unchanged");
     SetLastError(0xdeadbeef);
@@ -88,7 +88,7 @@ START_TEST(WNetFormatNetworkName)
     trace("NPFormatNetworkName(\"%ls\", no flags) returned %lu, length %lu, \"%ls\"\n", Root, Error, Length, Output);
     if (Error != NO_ERROR || wcscmp(Output, L"unchanged") == 0)
     {
-        skip("NPFormatNetworkName needs lane B (M1c): it returned %lu without a name\n", Error);
+        skip("NPFormatNetworkName returned %lu without a name\n", Error);
         return;
     }
     ok(Error == NO_ERROR, "NPFormatNetworkName(no flags) returned %lu, expected NO_ERROR\n", Error);
@@ -103,7 +103,7 @@ START_TEST(WNetFormatNetworkName)
     ok(Error == NO_ERROR, "NPFormatNetworkName(WNFMT_ABBREVIATED) returned %lu, expected NO_ERROR\n", Error);
     ok(_wcsicmp(Output, Path) == 0, "NPFormatNetworkName(WNFMT_ABBREVIATED) returned \"%ls\", expected \"%ls\"\n", Output, Path);
 
-    /* lane B: a buffer that is too small is ERROR_MORE_DATA with the needed size */
+    /* a buffer that is too small is ERROR_MORE_DATA with the needed size */
     Length = 1;
     wcscpy(Output, L"");
     Error = FormatNetworkName(Root, Output, &Length, 0, 0);

@@ -10,7 +10,7 @@
  * STATUS_NOT_IMPLEMENTED for a NULL entry, rxcontx.h:389-395) or MrxsmbUnimplemented;
  * only the entries RDBSS calls without a NULL check, MRxCreateVNetRoot (which must
  * answer STATUS_PENDING after its callback, rxce.c:1215-1258) and the open path of
- * ops.c are real. Design: M1a-channel-design.md, sections 2, 2.1 and 8.
+ * ops.c are real.
  */
 #define MINIRDR__NAME "Value is ignored, only fact of definition"
 #include <rx.h>
@@ -19,7 +19,7 @@
 
 #define MRXSMB_KERNEL
 #include "mrxsmb.h"
-#include "mrxsmb_write.h" /* Integration hook: the write path's opcodes and callbacks */
+#include "mrxsmb_write.h"
 
 #define NTC_SMB2_DEVICE_EXTENSION ((NODE_TYPE_CODE)0xFC10)
 
@@ -61,7 +61,7 @@ MrxsmbStop(PRX_CONTEXT RxContext, PRDBSS_DEVICE_OBJECT Device)
 }
 
 /*
- * The CONNECT upcall of MRxCreateSrvCall (design section 8): the server and the
+ * The CONNECT upcall of MRxCreateSrvCall: the server and the
  * create's logon LUID go to the engine, which builds the session; the result
  * is the session handle every later upcall of this server is stamped with. RDBSS
  * waits for the callback (rxce.c:1352-1356) and hands the callback status to the
@@ -297,7 +297,7 @@ MrxsmbCleanupFobx(PRX_CONTEXT RxContext)
     return STATUS_SUCCESS;
 }
 
-/* design section 2.2: '\\share' out of [\;X:<id>][\][\]server[\share[\path]] */
+/* '\\share' out of [\;X:<id>][\][\]server[\share[\path]] */
 static VOID NTAPI
 MrxsmbExtractNetRootName(IN PUNICODE_STRING FilePathName,
                          IN PMRX_SRV_CALL SrvCall,
@@ -425,7 +425,7 @@ MrxsmbInitDispatch(VOID)
     for (i = 0; i <= LOWIO_OP_MAXIMUM; i++)
         if (MrxsmbDispatch.MRxLowIOSubmit[i] == NULL)
             MrxsmbDispatch.MRxLowIOSubmit[i] = MrxsmbUnimplemented;
-    MrxsmbInitWritePathDispatch(); /* Integration hook: the write path (the tail of this file) */
+    MrxsmbInitWritePathDispatch();
 
     /* the rest stays NULL: every caller is a guarded MINIRDR_CALL (rxcontx.h:389-395) */
 }
@@ -531,8 +531,7 @@ MrxsmbUnload(IN PDRIVER_OBJECT DriverObject)
 /*
  * The write path's entries of the dispatch table (ops_write.c, ops_setinfo.c, ops_lock.c,
  * ops_flush.c, ops_notify.c): WRITE and the lock and notify operations, FLUSH, the set-file
- * callbacks. Called from MrxsmbInitDispatch after the read path's entries and the defaults
- * (Integration hook: the call is the one line this adds there).
+ * callbacks. Called from MrxsmbInitDispatch after the read path's entries and the defaults.
  */
 VOID
 MrxsmbInitWritePathDispatch(VOID)

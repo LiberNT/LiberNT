@@ -4,7 +4,7 @@
  * PURPOSE:     Terminate the SMB client engine (smbc.exe, a SYSTEM service) by image name
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
- * taskkill on this image cannot end the engine (M1a-2 INFO 16): the engine is a SYSTEM
+ * taskkill on this image cannot end the engine: the engine is a SYSTEM
  * service, and the logon user's OpenProcess(PROCESS_TERMINATE) is denied. ReactOS grants
  * the desired access to a caller whose SeDebugPrivilege is enabled (pssecurity.c:938), so
  * this tool enables every privilege the token holds and lists them, then opens the process
@@ -12,7 +12,7 @@
  * does, NtQuerySystemInformation(SystemProcessInformation) (tasklist.c:330-397), by the base
  * name, case-insensitively. With --list it only prints every process whose name contains the
  * argument in both views (the system information's ImageName and the toolhelp snapshot's
- * szExeFile). Design: M1a-channel-design.md, section 27.
+ * szExeFile).
  */
 #include <stdio.h>
 #include <stdlib.h>

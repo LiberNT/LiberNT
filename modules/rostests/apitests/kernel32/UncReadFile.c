@@ -6,8 +6,8 @@
  */
 
 /*
- * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
- *   M1a (read path)  - every check in this file: files are only read.
+ * Runs unchanged on Windows 11 and on LiberNT.
+ *   Files are only read.
  *   The checks are: a full read, the end-of-file behaviour of synchronous
  *   and overlapped handles, a name with spaces, a 1 MiB file read in chunks,
  *   and that ReadFile leaves the buffer beyond the bytes read untouched.
@@ -59,7 +59,7 @@ START_TEST(UncReadFile)
     if (!UncHaveShare(Root, _countof(Root)))
         return;
 
-    /* M1a: hello.txt reads 39 bytes and then reports end of file */
+    /* hello.txt reads 39 bytes and then reports end of file */
     ok(UncJoin(Path, _countof(Path), L"hello.txt"), "build the path of hello.txt\n");
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -82,7 +82,7 @@ START_TEST(UncReadFile)
         ok(Result != FALSE, "ReadFile(hello.txt) at end of file failed: %lu\n", Error);
         ok(Read == 0, "ReadFile(hello.txt) at end of file read %lu, expected 0\n", Read);
 
-        /* M1a: a synchronous handle accepts a NULL byte count */
+        /* a synchronous handle accepts a NULL byte count */
         SetLastError(0xdeadbeef);
         Result = ReadFile(File, Buffer, 1, NULL, NULL);
         Error = GetLastError();
@@ -104,7 +104,7 @@ START_TEST(UncReadFile)
         CloseHandle(File);
     }
 
-    /* M1a: a name with spaces opens and reads */
+    /* a name with spaces opens and reads */
     ok(UncJoin(Path, _countof(Path), L"with spaces.txt"), "build the path of with spaces.txt\n");
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -120,7 +120,7 @@ START_TEST(UncReadFile)
         CloseHandle(File);
     }
 
-    /* M1a: a 1 MiB file reads completely in 64 KiB chunks */
+    /* a 1 MiB file reads completely in 64 KiB chunks */
     ok(UncJoin(Path, _countof(Path), L"random-1m.bin"), "build the path of random-1m.bin\n");
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                        OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
@@ -145,7 +145,7 @@ START_TEST(UncReadFile)
         CloseHandle(File);
     }
 
-    /* M1a: the subdirectory file opens and reads through its parent */
+    /* the subdirectory file opens and reads through its parent */
     ok(UncJoin(Path, _countof(Path), L"sub\\note.txt"), "build the path of sub\\note.txt\n");
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);

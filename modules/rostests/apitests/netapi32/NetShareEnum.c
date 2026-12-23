@@ -7,13 +7,12 @@
 
 /*
  * Runs unchanged on Windows 11 and on LiberNT. The server comes from
- * APITEST_UNC_SHARE (see uncshare.h). Lane needed for each check group:
- *   - srvsvc over IPC$ (M1e/M1f): every check in this file. NetShareEnum
+ * APITEST_UNC_SHARE (see uncshare.h).
+ *   - NetShareEnum
  *     needs the server service pipe; when the call fails the checks skip
  *     with a logged reason. The checks are levels 0 and 1, the known share's
  *     name and type, the read/total counts, ERROR_INVALID_LEVEL and
  *     NetApiBufferFree.
- *   NetServerEnum (the browse list) is lane E (M1f) and is tested there.
  */
 
 #include <apitest.h>
@@ -56,7 +55,7 @@ START_TEST(NetShareEnum)
     trace("NetShareEnum(level 0) returned %lu, read %lu, total %lu\n", Error, Read, Total);
     if (Error != NERR_Success)
     {
-        skip("NetShareEnum needs srvsvc over IPC$ (M1f): it returned %lu\n", Error);
+        skip("NetShareEnum returned %lu\n", Error);
         return;
     }
     ok(Read == Total, "NetShareEnum(level 0) read %lu of %lu, expected all\n", Read, Total);

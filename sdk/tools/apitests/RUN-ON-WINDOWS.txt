@@ -98,9 +98,8 @@ Steps
 
 Reading the result
 ------------------
-- "Tests skipped: needs lane X" on LiberNT means the feature that check needs
-  is not in that image yet; on Windows 11 the same check runs. Until the lane
-  lands those checks show as differences (ok/skipped), the lane report lists
-  which check needs which lane.
+- "Tests skipped" on LiberNT means that the server or the image lacks the feature
+  that check needs; where Windows 11 runs the same check it shows as a difference
+  (ok/skipped).
 - A test that crashed stops without its summary line; pass its name with
   --test NAME to compare.py so its lines are still compared.

@@ -6,8 +6,8 @@
  */
 
 /*
- * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
- *   M1a (read path)  - every check in this file: directories are only listed.
+ * Runs unchanged on Windows 11 and on LiberNT.
+ *   Directories are only listed.
  *   The checks are: the names, sizes and attributes in the share root, a
  *   subdirectory, an empty subdirectory (ERROR_FILE_NOT_FOUND), a wildcard
  *   listing, an exact name, the end of the listing (ERROR_NO_MORE_FILES)
@@ -64,7 +64,7 @@ KnowEntry(
     FindEntry(Entries, Count, Name);
 }
 
-/* M1a: checks a listed file entry */
+/* checks a listed file entry */
 static
 VOID
 ExpectEntry(
@@ -87,7 +87,7 @@ ExpectEntry(
         ok(Entry->Size == Size, "%ls: %ls size %lu, expected %lu\n", Display, Name, Entry->Size, Size);
 }
 
-/* M1a: checks a listed directory entry */
+/* checks a listed directory entry */
 static
 VOID
 ExpectDirectory(
@@ -153,7 +153,7 @@ ListDirectory(
         }
     } while (FindNextFileW(Find, &Data));
 
-    /* M1a: the listing ends with ERROR_NO_MORE_FILES */
+    /* the listing ends with ERROR_NO_MORE_FILES */
     Error = GetLastError();
     ok(Error == ERROR_NO_MORE_FILES, "FindNextFileW(%ls) ended with error %lu, expected ERROR_NO_MORE_FILES(18)\n", Display, Error);
 
@@ -181,7 +181,7 @@ START_TEST(UncFindFirstFileW)
     if (!UncHaveShare(Root, _countof(Root)))
         return;
 
-    /* M1a: the share root lists the known entries with their sizes */
+    /* the share root lists the known entries with their sizes */
     ZeroMemory(Entries, sizeof(Entries));
     for (i = 0; i < _countof(Known); i++)
         KnowEntry(Entries, _countof(Entries), Known[i].Name);
@@ -200,7 +200,7 @@ START_TEST(UncFindFirstFileW)
         ok(Total >= _countof(Known), "share root listed %lu entries, expected at least %lu\n", Total, (DWORD)_countof(Known));
     }
 
-    /* M1a: a wildcard lists only the matching names */
+    /* a wildcard lists only the matching names */
     ZeroMemory(Entries, sizeof(Entries));
     KnowEntry(Entries, _countof(Entries), L"hello.txt");
     KnowEntry(Entries, _countof(Entries), L"with spaces.txt");
@@ -219,7 +219,7 @@ START_TEST(UncFindFirstFileW)
         ok(Total == 2, "share root *.txt listed %lu entries, expected 2\n", Total);
     }
 
-    /* M1a: an exact name lists that entry alone */
+    /* an exact name lists that entry alone */
     ZeroMemory(&Data, sizeof(Data));
     StringCchPrintfW(Path, _countof(Path), L"%s\\hello.txt", Root);
     SetLastError(0xdeadbeef);
@@ -254,7 +254,7 @@ START_TEST(UncFindFirstFileW)
     Listed = ListDirectory(Path, L"empty-dir\\*", L"empty-dir", Entries, _countof(Entries), &Dots, &Total);
     ok(Listed && Dots == 2 && Total == 2, "empty-dir listed %lu entries, %lu of them dots\n", Total, Dots);
 
-    /* M1a: a missing directory is ERROR_PATH_NOT_FOUND (3) */
+    /* a missing directory is ERROR_PATH_NOT_FOUND (3) */
     StringCchPrintfW(Path, _countof(Path), L"%s\\apitest-no-such-dir\\*", Root);
     SetLastError(0xdeadbeef);
     Find = FindFirstFileW(Path, &Data);
@@ -264,7 +264,7 @@ START_TEST(UncFindFirstFileW)
     if (Find != INVALID_HANDLE_VALUE)
         FindClose(Find);
 
-    /* M1a: a missing name is ERROR_FILE_NOT_FOUND (2) */
+    /* a missing name is ERROR_FILE_NOT_FOUND (2) */
     StringCchPrintfW(Path, _countof(Path), L"%s\\apitest-no-such-file.txt", Root);
     SetLastError(0xdeadbeef);
     Find = FindFirstFileW(Path, &Data);

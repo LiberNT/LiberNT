@@ -6,8 +6,8 @@
  */
 
 /*
- * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
- *   M1a (read path)  - every check in this file: the files are only queried.
+ * Runs unchanged on Windows 11 and on LiberNT.
+ *   The files are only queried.
  *   The checks are: the BY_HANDLE_FILE_INFORMATION of a file, a subdirectory
  *   and the share root; the Ex classes FileBasicInfo, FileStandardInfo,
  *   FileNameInfo and FileAttributeTagInfo. The volume serial number and the
@@ -112,7 +112,7 @@ TestFile(
     if (File == INVALID_HANDLE_VALUE)
         return;
 
-    /* M1a: BY_HANDLE_FILE_INFORMATION */
+    /* BY_HANDLE_FILE_INFORMATION */
     ZeroMemory(&Information, sizeof(Information));
     SetLastError(0xdeadbeef);
     Result = GetFileInformationByHandle(File, &Information);
@@ -134,7 +134,7 @@ TestFile(
               Information.nFileSizeLow, Information.nNumberOfLinks);
     }
 
-    /* M1a: FileBasicInfo repeats the attributes and the times */
+    /* FileBasicInfo repeats the attributes and the times */
     ZeroMemory(&Basic, sizeof(Basic));
     Result = GetFileInformationByHandleEx(File, FileBasicInfo, &Basic, sizeof(Basic));
     ok(Result != FALSE, "GetFileInformationByHandleEx(FileBasicInfo) failed: %lu\n", GetLastError());
@@ -145,7 +145,7 @@ TestFile(
            "FileBasicInfo last write time %I64d differs from the BY_HANDLE value\n", Basic.LastWriteTime.QuadPart);
     }
 
-    /* M1a: FileStandardInfo */
+    /* FileStandardInfo */
     ZeroMemory(&Standard, sizeof(Standard));
     Result = GetFileInformationByHandleEx(File, FileStandardInfo, &Standard, sizeof(Standard));
     ok(Result != FALSE, "GetFileInformationByHandleEx(FileStandardInfo) failed: %lu\n", GetLastError());
@@ -161,7 +161,7 @@ TestFile(
     CheckNames(File, Path);
     CheckProtocol(File, Path);
 
-    /* M1a: FileAttributeTagInfo */
+    /* FileAttributeTagInfo */
     ZeroMemory(&Tag, sizeof(Tag));
     Result = GetFileInformationByHandleEx(File, FileAttributeTagInfo, &Tag, sizeof(Tag));
     ok(Result != FALSE, "GetFileInformationByHandleEx(FileAttributeTagInfo) failed: %lu\n", GetLastError());
@@ -192,7 +192,7 @@ TestDirectory(
     if (Directory == INVALID_HANDLE_VALUE)
         return;
 
-    /* M1a: a directory reports FILE_ATTRIBUTE_DIRECTORY and Directory == TRUE */
+    /* a directory reports FILE_ATTRIBUTE_DIRECTORY and Directory == TRUE */
     ZeroMemory(&Information, sizeof(Information));
     Result = GetFileInformationByHandle(Directory, &Information);
     ok(Result != FALSE, "GetFileInformationByHandle(%ls) failed: %lu\n", Display, GetLastError());
@@ -274,7 +274,7 @@ START_TEST(UncGetFileInformationByHandle)
     if (!UncHaveShare(Root, _countof(Root)))
         return;
 
-    /* M1a: files */
+    /* files */
     TestFile(Root, L"hello.txt", UNC_HELLO_SIZE);
     TestFile(Root, L"with spaces.txt", UNC_SIZE_UNKNOWN);
     TestFile(Root, L"random-1m.bin", UNC_RANDOM_1M_SIZE);
@@ -283,7 +283,7 @@ START_TEST(UncGetFileInformationByHandle)
     /* the file index: the server's, not the FCB's */
     TestFileIndex(Root);
 
-    /* M1a: directories */
+    /* directories */
     ok(UncJoin(Path, _countof(Path), L"sub"), "build the path of sub\n");
     TestDirectory(L"sub", Path);
     ok(UncJoin(Path, _countof(Path), L"sub\\empty-dir"), "build the path of sub\\empty-dir\n");

@@ -13,7 +13,7 @@
  *
  * readahead.c is this state machine alone, with no system calls, so it builds and is tested on
  * the host (t_readahead.c). pipeline.c drives it from the engine: the table of windows, the
- * asynchronous reads, the event loop and the per-transfer log line. Plan B4, milestone M1g.
+ * asynchronous reads, the event loop and the per-transfer log line.
  */
 #ifndef SMBC_READAHEAD_H
 #define SMBC_READAHEAD_H

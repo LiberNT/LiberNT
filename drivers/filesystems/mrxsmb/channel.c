@@ -8,7 +8,7 @@
  * them with IOCTL_SMB2_WRITE; a caller in the driver queues an upcall and
  * waits for its completion for at most the budget. Modelled on nfs41_upcall
  * and nfs41_downcall (nfs41_driver.c:1536-1576, 1828-1860) and on
- * nfs41_UpcallWaitForReply (:1469-1534). Design: M1a-channel-design.md 4-7.
+ * nfs41_UpcallWaitForReply (:1469-1534).
  */
 #define MINIRDR__NAME "Value is ignored, only fact of definition"
 #include <rx.h>

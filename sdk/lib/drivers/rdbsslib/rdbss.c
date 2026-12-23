@@ -3674,7 +3674,7 @@ RxCommonRead(
              * section must not acquire it a second time. Acquiring again left the FCB held by
              * the thread after the request and the context's FCB tracker at one, which asserts
              * at the request's completion (RxDereferenceAndDeleteRxContext_Real, RDBSS_TRACKER):
-             * the SMB mini-redirector's uncached reads hit it on every request (M1a-3, diag9). */
+             * the SMB mini-redirector's uncached reads hit it on every request. */
             FlushAcquiredFcb = TRUE;
             ExAcquireResourceSharedLite(Fcb->Header.PagingIoResource, TRUE);
             CcFlushCache(FileObject->SectionObjectPointer, &ByteOffset, ReadLength, &Irp->IoStatus);

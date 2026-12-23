@@ -97,19 +97,18 @@ START_TEST(WNetConnection)
     Error = WNetAddConnection2W(&Resource, WrongPassword, L"nobody1", 0);
     trace("an unknown account: %lu\n", Error);
 
-    /* lane B: connections go through the LANMAN provider; without it (not yet registered on the
-       system) the checks below would only measure another provider's refusal */
+    /* connections go through the LANMAN provider; without it the checks below would only measure another provider's refusal */
     Buffer[0] = 0;
     Size = _countof(Buffer);
     Error = WNetGetProviderNameW(WNNC_NET_LANMAN, Buffer, &Size);
     trace("WNetGetProviderNameW(WNNC_NET_LANMAN) returned %lu, \"%ls\"\n", Error, Buffer);
     if (Error != NO_ERROR)
     {
-        skip("Connections need lane B (M1c): the Microsoft Windows Network provider is not registered (WNetGetProviderNameW returned %lu)\n", Error);
+        skip("The Microsoft Windows Network provider is not registered (WNetGetProviderNameW returned %lu)\n", Error);
     }
     else
     {
-    /* lane C / round 4: a wrong password for a known account is ERROR_LOGON_FAILURE (1326). This runs
+    /* a wrong password for a known account is ERROR_LOGON_FAILURE (1326). This runs
      * FIRST: the engine keeps one session per (server, logon session), and with a live session a second
      * set of credentials is ERROR_SESSION_CREDENTIAL_CONFLICT (1219) instead (checked below) */
     Size = GetEnvironmentVariableW(UNC_USER_ENV, Buffer, _countof(Buffer));
@@ -128,13 +127,13 @@ START_TEST(WNetConnection)
         {
             /* No credential check on this system: the connection is the plain one */
             WNetCancelConnection2W(Root, 0, FALSE);
-            skip("Password validation needs lane C (M1d): a wrong password was accepted\n");
+            skip("A wrong password was accepted\n");
         }
         else
         {
             ok(Error == ERROR_INVALID_PASSWORD, "WNetAddConnection2W with a wrong password returned %lu\n", Error);
 
-            /* lane C: WNetGetLastErrorW describes the provider error */
+            /* WNetGetLastErrorW describes the provider error */
             ProviderBuffer = Buffer + 512;
             ProviderSize = 512;
             Size = 256;
@@ -149,7 +148,7 @@ START_TEST(WNetConnection)
         }
     }
 
-    /* lane B: a deviceless connection to the share is established and cancelled */
+    /* a deviceless connection to the share is established and cancelled */
     FillResource(&Resource, Root, NULL);
     SetLastError(0xdeadbeef);
     Error = WNetAddConnection2W(&Resource, Password, Account, 0);
@@ -158,7 +157,7 @@ START_TEST(WNetConnection)
     Error = WNetCancelConnection2W(Root, 0, FALSE);
     ok(Error == NO_ERROR, "WNetCancelConnection2W(%ls) returned %lu, expected NO_ERROR\n", Root, Error);
 
-    /* lane B: a missing share is ERROR_BAD_NET_NAME (67) */
+    /* a missing share is ERROR_BAD_NET_NAME (67) */
     ok(UncServer(Server, _countof(Server)), "build the server part\n");
     StringCchPrintfW(Buffer, _countof(Buffer), L"%s\\apitest-no-such-share-%lu", Server, (DWORD)GetCurrentProcessId());
     FillResource(&Resource, Buffer, NULL);
@@ -169,7 +168,7 @@ START_TEST(WNetConnection)
         WNetCancelConnection2W(Buffer, 0, FALSE);
     }
 
-    /* lane B: a connection with a drive letter */
+    /* a connection with a drive letter */
     Drive = FreeDriveLetter();
     if (Drive == 0)
     {
@@ -186,14 +185,14 @@ START_TEST(WNetConnection)
     {
         if (Error == NO_ERROR)
             WNetCancelConnection2W(Local, 0, FALSE);
-        skip("Drive letters need lane B (M1c): the letter does not show the share (WNetAddConnection2W returned %lu)\n", Error);
+        skip("The letter does not show the share (WNetAddConnection2W returned %lu)\n", Error);
         return;
     }
 
-    /* lane B: the drive shows the share's files and directories */
+    /* the drive shows the share's files and directories */
     ok(Mapped, "the drive does not show the share\n");
 
-    /* round 4: a live session and other credentials for the same server: ERROR_SESSION_CREDENTIAL_CONFLICT (1219) */
+    /* a live session and other credentials for the same server: ERROR_SESSION_CREDENTIAL_CONFLICT (1219) */
     if (UserName[0] != 0)
     {
         FillResource(&Resource, Root, NULL);
@@ -204,7 +203,7 @@ START_TEST(WNetConnection)
             WNetCancelConnection2W(Root, 0, FALSE);
     }
 
-    /* lane B: WNetGetConnectionW names the remote resource behind the letter */
+    /* WNetGetConnectionW names the remote resource behind the letter */
     Size = _countof(Buffer);
     ZeroMemory(Buffer, sizeof(Buffer));
     SetLastError(0xdeadbeef);
@@ -212,13 +211,13 @@ START_TEST(WNetConnection)
     ok(Error == NO_ERROR, "WNetGetConnectionW(%ls) returned %lu, expected NO_ERROR\n", Local, Error);
     ok(_wcsicmp(Buffer, Root) == 0, "WNetGetConnectionW(%ls) returned \"%ls\", expected \"%ls\"\n", Local, Buffer, Root);
 
-    /* lane B: a buffer that is too small is ERROR_MORE_DATA and reports the size */
+    /* a buffer that is too small is ERROR_MORE_DATA and reports the size */
     Size = 1;
     Error = WNetGetConnectionW(Local, Buffer, &Size);
     ok(Error == ERROR_MORE_DATA, "WNetGetConnectionW with a one-character buffer returned %lu, expected ERROR_MORE_DATA(234)\n", Error);
     ok(Size == wcslen(Root) + 1, "WNetGetConnectionW needs %lu characters, expected %lu\n", Size, (DWORD)(wcslen(Root) + 1));
 
-    /* lane B: WNetGetConnectionW on a letter that is not connected fails */
+    /* WNetGetConnectionW on a letter that is not connected fails */
     Error = WNetCancelConnection2W(Local, 0, FALSE);
     ok(Error == NO_ERROR, "WNetCancelConnection2W(%ls) returned %lu, expected NO_ERROR\n", Local, Error);
     ok(GetDriveTypeW(Local) == DRIVE_NO_ROOT_DIR, "GetDriveTypeW(%ls) returned %lu after the cancel, expected DRIVE_NO_ROOT_DIR\n", Local, (DWORD)GetDriveTypeW(Local));
@@ -227,7 +226,7 @@ START_TEST(WNetConnection)
     ok(Error != NO_ERROR, "WNetGetConnectionW(%ls) succeeded after the cancel\n", Local);
     trace("WNetGetConnectionW after the cancel returned %lu\n", Error);
 
-    /* lane B: WNetUseConnectionW with CONNECT_UPDATE_PROFILE makes the letter persistent */
+    /* WNetUseConnectionW with CONNECT_UPDATE_PROFILE makes the letter persistent */
     FillResource(&Resource, Root, Local);
     Access[0] = _countof(Name);
     Name[0] = 0;
@@ -238,13 +237,13 @@ START_TEST(WNetConnection)
     {
         if (Error == NO_ERROR)
             WNetCancelConnection2W(Local, 0, FALSE);
-        skip("WNetUseConnectionW needs lane B (M1c): it returned %lu\n", Error);
+        skip("WNetUseConnectionW returned %lu\n", Error);
         return;
     }
     ok(Error == NO_ERROR, "WNetUseConnectionW returned %lu, expected NO_ERROR\n", Error);
     ok(_wcsicmp(Name, Local) == 0, "WNetUseConnectionW reported the local name \"%ls\", expected \"%ls\"\n", Name, Local);
 
-    /* lane B: the letter resolves through the kernel32 path and WNetGetUniversalNameW */
+    /* the letter resolves through the kernel32 path and WNetGetUniversalNameW */
     StringCchPrintfW(Path, _countof(Path), L"%c:\\hello.txt", Drive);
     StringCchPrintfW(Expected, _countof(Expected), L"%s\\hello.txt", Root);
     ok(DriveWorks(Drive), "the drive does not show the share after WNetUseConnectionW\n");
@@ -275,12 +274,12 @@ START_TEST(WNetConnection)
         ok(_wcsicmp(RemoteInfo->lpRemainingPath, L"\\hello.txt") == 0, "lpRemainingPath \"%ls\", expected \"\\hello.txt\"\n", RemoteInfo->lpRemainingPath);
     }
 
-    /* lane B: the persistent letter is removed again, profile included */
+    /* the persistent letter is removed again, profile included */
     Error = WNetCancelConnection2W(Local, CONNECT_UPDATE_PROFILE, FALSE);
     ok(Error == NO_ERROR, "WNetCancelConnection2W(%ls, CONNECT_UPDATE_PROFILE) returned %lu, expected NO_ERROR\n", Local, Error);
     ok(!DriveWorks(Drive), "the drive still shows the share after the cancel\n");
 
-    /* M1a: a connection with a local name that is not a drive is refused */
+    /* a connection with a local name that is not a drive is refused */
     FillResource(&Resource, Root, (LPWSTR)L"apitest-no-such-device");
     SetLastError(0xdeadbeef);
     Error = WNetAddConnection2W(&Resource, Password, Account, 0);

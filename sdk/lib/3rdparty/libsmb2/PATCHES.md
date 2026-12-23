@@ -23,7 +23,7 @@ header.
 
 - `libdcerpc/` (BSD-2-Clause, its own library): nothing in `lib/` or `include/`
   includes its headers; the srvsvc `NetrShareEnum` that share enumeration needs is
-  encoded inside `lib/smb2-share-enum.c`. It comes back if a later milestone needs
+  encoded inside `lib/smb2-share-enum.c`. It comes back if something needs
   the other RPC interfaces it offers (lsa, samr, winreg, netlogon).
 - Upstream's build systems (`lib/CMakeLists.txt`, `lib/Makefile.*`, `cmake/`,
   `bootstrap`, `configure.ac`, `Makefile.*`), the platform `config.h` files under

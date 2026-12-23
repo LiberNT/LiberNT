@@ -6,13 +6,12 @@
  */
 
 /*
- * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
- *   M1a (read path)       - copying from the share to the local disk and the
- *                           missing-source error path.
- *   lane A (M1b, write)   - copying a local file to the share, the
- *                           bFailIfExists check there, and a copy within the
- *                           share. Those checks skip when the share is
- *                           read-only.
+ * Runs unchanged on Windows 11 and on LiberNT.
+ *   Reading - copying from the share to the local disk and the missing-source
+ *             error path.
+ *   Writing - copying a local file to the share, the bFailIfExists check
+ *             there, and a copy within the share. Those checks skip when the
+ *             share is read-only.
  */
 
 #include "precomp.h"
@@ -49,7 +48,7 @@ START_TEST(UncCopyFileW)
     StringCchPrintfW(Local, _countof(Local), L"%sapitest-unc-copy-%lu-%lu.tmp", LocalDir,
                      (DWORD)GetCurrentProcessId(), (DWORD)GetTickCount());
 
-    /* M1a: copy hello.txt from the share to the local disk */
+    /* copy hello.txt from the share to the local disk */
     ok(UncJoin(Remote, _countof(Remote), L"hello.txt"), "build the path of hello.txt\n");
     SetLastError(0xdeadbeef);
     Result = CopyFileW(Remote, Local, TRUE);
@@ -57,7 +56,7 @@ START_TEST(UncCopyFileW)
     ok(Result != FALSE, "CopyFileW(hello.txt to local) failed: %lu\n", Error);
     ok(FileSize(Local) == UNC_HELLO_SIZE, "the local copy is %lu bytes, expected %lu\n", FileSize(Local), (DWORD)UNC_HELLO_SIZE);
 
-    /* M1a: the copy has the content of the original */
+    /* the copy has the content of the original */
     File = CreateFileW(Local, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW(local copy) failed: %lu\n", GetLastError());
     if (File != INVALID_HANDLE_VALUE)
@@ -68,7 +67,7 @@ START_TEST(UncCopyFileW)
         CloseHandle(File);
     }
 
-    /* M1a: a missing source is ERROR_FILE_NOT_FOUND (2) */
+    /* a missing source is ERROR_FILE_NOT_FOUND (2) */
     ok(UncJoin(Remote, _countof(Remote), L"apitest-no-such-file.txt"), "build the path of a missing file\n");
     SetLastError(0xdeadbeef);
     Result = CopyFileW(Remote, Local, TRUE);
@@ -90,7 +89,7 @@ START_TEST(UncCopyFileW)
         return;
     }
 
-    /* lane A: copy the local file to the share */
+    /* copy the local file to the share */
     ok(UncScratchPath(Remote, _countof(Remote), L"copy-in"), "build the remote target path\n");
     SetLastError(0xdeadbeef);
     Result = CopyFileW(Local, Remote, TRUE);
@@ -104,7 +103,7 @@ START_TEST(UncCopyFileW)
     ok(Result == FALSE, "CopyFileW onto an existing remote file succeeded\n");
     ok(Error == ERROR_FILE_EXISTS, "CopyFileW onto an existing remote file returned error %lu, expected ERROR_FILE_EXISTS(80)\n", Error);
 
-    /* lane A: a 200 byte local file written to the share copies byte for byte */
+    /* a 200 byte local file written to the share copies byte for byte */
     for (i = 0; i < sizeof(Buffer); i++)
         Buffer[i] = (BYTE)(i * 5 + 2);
     File = CreateFileW(Local, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -137,7 +136,7 @@ START_TEST(UncCopyFileW)
         CloseHandle(File);
     }
 
-    /* lane A: copy within the share */
+    /* copy within the share */
     ok(UncScratchPath(Temp, _countof(Temp), L"copy-within"), "build the second remote path\n");
     SetLastError(0xdeadbeef);
     Result = CopyFileW(Remote, Temp, TRUE);

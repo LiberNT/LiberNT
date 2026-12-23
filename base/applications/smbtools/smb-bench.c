@@ -9,8 +9,7 @@
  * bytes) and prints the rate by GetTickCount; then writes the file back as <file>.bench in the
  * same chunks and prints that rate too. With several passes the first one reads only, so its clock
  * is the read's alone. Every line also goes to the debug channel: the serial log of an emulated
- * machine stamps it with the host's clock, the one wall clock there. The development proof of
- * plan B4 (milestone M1g), a tool of the image like smbc-echo:
+ * machine stamps it with the host's clock, the one wall clock there.
  *   smb-bench \\server\share\file [--chunk bytes] [--pass n] [--no-write]
  *   smb-bench read \\server\share\file [--chunk bytes] [--pass n]
  *   smb-bench write \\server\share\file <bytes> [--chunk bytes]

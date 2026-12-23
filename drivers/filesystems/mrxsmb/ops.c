@@ -5,9 +5,9 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
  * Every callback raises one upcall through the channel and waits for it with the
- * bounded wait of channel.c (design section 6): the NT parameters travel 1:1 in the
+ * bounded wait of channel.c: the NT parameters travel 1:1 in the
  * record's parameters section, the path relative to the share in the Path string,
- * and the completion's data section carries the result (design sections 15 to 19).
+ * and the completion's data section carries the result.
  * Modelled on nfs41_Create, nfs41_CloseSrvCall, nfs41_Read and
  * nfs41_QueryFileInformation (nfs41_driver.c:3747, 4210, 6048, 5470).
  */
@@ -149,7 +149,7 @@ MrxsmbCloseUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Open)
 }
 
 /* the server's logon again: the engine was restarted and keeps no session, so the one RDBSS
- * stamped at MRxCreateSrvCall is unknown to it; a create reconnects once (design section 27) */
+ * stamped at MRxCreateSrvCall is unknown to it; a create reconnects once */
 static NTSTATUS
 MrxsmbReconnect(PSMB2_CHANNEL Channel, PMRX_V_NET_ROOT VNetRoot)
 {
@@ -177,7 +177,7 @@ MrxsmbReconnect(PSMB2_CHANNEL Channel, PMRX_V_NET_ROOT VNetRoot)
     return STATUS_SUCCESS;
 }
 
-/* MRxCreate: the CREATE upcall (design section 16) */
+/* MRxCreate: the CREATE upcall */
 static NTSTATUS
 MrxsmbAskCreate(PSMB2_CHANNEL Channel, PMRX_SRV_OPEN SrvOpen, SMB2_UPCALL_REQUEST *Request, PVOID Answer, ULONG Capacity,
                 PULONG Returned)
@@ -338,7 +338,7 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
     return STATUS_SUCCESS;
 }
 
-/* MRxCloseSrvOpen: the CLOSE upcall (design section 17) */
+/* MRxCloseSrvOpen: the CLOSE upcall */
 NTSTATUS NTAPI
 MrxsmbCloseSrvOpen(PRX_CONTEXT RxContext)
 {
@@ -356,7 +356,7 @@ MrxsmbCloseSrvOpen(PRX_CONTEXT RxContext)
     return status;
 }
 
-/* MRxLowIOSubmit[LOWIO_OP_READ]: READ upcalls of at most the record's data section (design section 18) */
+/* MRxLowIOSubmit[LOWIO_OP_READ]: READ upcalls of at most the record's data section */
 NTSTATUS NTAPI
 MrxsmbRead(PRX_CONTEXT RxContext)
 {
@@ -424,7 +424,7 @@ MrxsmbRead(PRX_CONTEXT RxContext)
     return status;
 }
 
-/* MRxQueryFileInfo: QUERY_INFO with the NT class passed through (design section 19) */
+/* MRxQueryFileInfo: QUERY_INFO with the NT class passed through */
 NTSTATUS NTAPI
 MrxsmbQueryFileInfo(PRX_CONTEXT RxContext)
 {
@@ -454,7 +454,7 @@ MrxsmbQueryFileInfo(PRX_CONTEXT RxContext)
     return status;
 }
 
-/* MRxQueryDirectory: QUERY_DIRECTORY with the NT class and the filter passed through (design section 19) */
+/* MRxQueryDirectory: QUERY_DIRECTORY with the NT class and the filter passed through */
 NTSTATUS NTAPI
 MrxsmbQueryDirectory(PRX_CONTEXT RxContext)
 {
@@ -496,6 +496,6 @@ MrxsmbQueryDirectory(PRX_CONTEXT RxContext)
     return status;
 }
 
-/* Integration hook (the write path): the one line the write path's callbacks need to reach
+/* What the write path's callbacks need to reach
  * this file's static helpers (ops_core.inc holds the wrappers) */
 #include "ops_core.inc"
