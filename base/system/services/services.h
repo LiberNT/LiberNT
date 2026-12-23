@@ -214,6 +214,16 @@ ScmGetDependentServices(
     _In_ DWORD ServiceState,
     _Outptr_result_maybenull_ PSERVICE **Services,
     _Out_ PDWORD ServiceCount);
+
+DWORD
+ScmPackDependentServices(
+    _In_reads_(Count) PSERVICE *Services,
+    _In_ DWORD Count,
+    _Out_writes_bytes_opt_(BufferSize) LPBYTE Buffer,
+    _In_ DWORD BufferSize,
+    _In_ BOOL Unicode,
+    _Inout_ LPDWORD BytesNeeded,
+    _Inout_ LPDWORD Returned);
 BOOL
 ScmReadDelayedAutoStart(
     _In_ HKEY ServiceKey);

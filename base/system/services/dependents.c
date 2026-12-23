@@ -7,6 +7,8 @@
 
 #include "services.h"
 
+#include <winnls.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -166,4 +168,72 @@ ScmGetDependentServices(
     }
     HeapFree(GetProcessHeap(), 0, Entries);
     return Error;
+}
+
+static DWORD
+ScmDependentNameSize(
+    _In_ LPCWSTR Name,
+    _In_ BOOL Unicode)
+{
+    const DWORD Size = (DWORD)((wcslen(Name) + 1) * sizeof(WCHAR));
+
+    if (Unicode)
+        return Size;
+    return max(Size, (DWORD)WideCharToMultiByte(CP_ACP, 0, Name, -1, NULL, 0, NULL, NULL));
+}
+
+DWORD
+ScmPackDependentServices(
+    _In_reads_(Count) PSERVICE *Services,
+    _In_ DWORD Count,
+    _Out_writes_bytes_opt_(BufferSize) LPBYTE Buffer,
+    _In_ DWORD BufferSize,
+    _In_ BOOL Unicode,
+    _Inout_ LPDWORD BytesNeeded,
+    _Inout_ LPDWORD Returned)
+{
+    LPENUM_SERVICE_STATUS_WIRE Wire = (LPENUM_SERVICE_STATUS_WIRE)Buffer;
+    DWORD Offsets[2], Offset, Required = 0, i, j;
+    LPCWSTR Names[2];
+
+    for (i = 0; i < Count; i++)
+    {
+        Required += sizeof(ENUM_SERVICE_STATUS_WIRE);
+        Required += ScmDependentNameSize(Services[i]->lpDisplayName, Unicode);
+        Required += ScmDependentNameSize(Services[i]->lpServiceName, Unicode);
+    }
+
+    if (BufferSize < Required)
+    {
+        *BytesNeeded = Required;
+        return ERROR_MORE_DATA;
+    }
+
+    Offset = Count * sizeof(ENUM_SERVICE_STATUS_WIRE);
+    for (i = 0; i < Count; i++)
+    {
+        Names[0] = Services[i]->lpDisplayName;
+        Names[1] = Services[i]->lpServiceName;
+        for (j = 0; j < ARRAYSIZE(Names); j++)
+        {
+            Offsets[j] = Offset;
+            if (Unicode)
+            {
+                wcscpy((LPWSTR)(Buffer + Offset), Names[j]);
+                Offset += (DWORD)((wcslen(Names[j]) + 1) * sizeof(WCHAR));
+            }
+            else
+            {
+                Offset += WideCharToMultiByte(CP_ACP, 0, Names[j], -1, (LPSTR)(Buffer + Offset),
+                                              BufferSize - Offset, NULL, NULL);
+            }
+            ASSERT(Offset > Offsets[j]);
+            ASSERT(Offset <= BufferSize);
+        }
+        Wire[i].dwDisplayNameOffset = Offsets[0];
+        Wire[i].dwServiceNameOffset = Offsets[1];
+        RtlCopyMemory(&Wire[i].ServiceStatus, &Services[i]->Status, sizeof(SERVICE_STATUS));
+    }
+    *Returned = Count;
+    return ERROR_SUCCESS;
 }

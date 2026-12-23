@@ -2963,12 +2963,9 @@ ScmEnumDependentServices(
     LPBOUNDED_DWORD_256K lpServicesReturned,
     BOOL bUnicode)
 {
-    LPENUM_SERVICE_STATUS_WIRE lpWire = (LPENUM_SERVICE_STATUS_WIRE)lpServices;
     PSERVICE *lpDependents;
     PSERVICE_HANDLE hSvc;
-    LPCWSTR lpNames[2];
-    DWORD dwDependents, dwOffsets[2], dwOffset, dwError, i, j;
-    DWORD dwRequired = 0;
+    DWORD dwDependents, dwError;
 
     *pcbBytesNeeded = 0;
     *lpServicesReturned = 0;
@@ -2998,47 +2995,8 @@ ScmEnumDependentServices(
         return dwError;
     }
 
-    for (i = 0; i < dwDependents; i++)
-    {
-        dwRequired += (DWORD)(sizeof(ENUM_SERVICE_STATUS_WIRE) +
-                              (wcslen(lpDependents[i]->lpDisplayName) + 1) * sizeof(WCHAR) +
-                              (wcslen(lpDependents[i]->lpServiceName) + 1) * sizeof(WCHAR));
-    }
-
-    if (cbBufSize < dwRequired)
-    {
-        *pcbBytesNeeded = dwRequired;
-        dwError = ERROR_MORE_DATA;
-    }
-    else
-    {
-        dwOffset = dwDependents * sizeof(ENUM_SERVICE_STATUS_WIRE);
-        for (i = 0; i < dwDependents; i++)
-        {
-            lpNames[0] = lpDependents[i]->lpDisplayName;
-            lpNames[1] = lpDependents[i]->lpServiceName;
-            for (j = 0; j < ARRAYSIZE(lpNames); j++)
-            {
-                dwOffsets[j] = dwOffset;
-                if (bUnicode)
-                {
-                    wcscpy((LPWSTR)(lpServices + dwOffset), lpNames[j]);
-                    dwOffset += (DWORD)((wcslen(lpNames[j]) + 1) * sizeof(WCHAR));
-                }
-                else
-                {
-                    dwOffset += WideCharToMultiByte(CP_ACP, 0, lpNames[j], -1, (LPSTR)(lpServices + dwOffset),
-                                                    cbBufSize - dwOffset, NULL, NULL);
-                }
-                ASSERT(dwOffset > dwOffsets[j]);
-                ASSERT(dwOffset <= cbBufSize);
-            }
-            lpWire[i].dwDisplayNameOffset = dwOffsets[0];
-            lpWire[i].dwServiceNameOffset = dwOffsets[1];
-            RtlCopyMemory(&lpWire[i].ServiceStatus, &lpDependents[i]->Status, sizeof(SERVICE_STATUS));
-        }
-        *lpServicesReturned = dwDependents;
-    }
+    dwError = ScmPackDependentServices(lpDependents, dwDependents, lpServices, cbBufSize, bUnicode,
+                                       pcbBytesNeeded, lpServicesReturned);
 
     ScmUnlockDatabase();
     HeapFree(GetProcessHeap(), 0, lpDependents);
