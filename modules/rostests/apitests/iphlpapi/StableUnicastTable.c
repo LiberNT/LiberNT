@@ -41,7 +41,7 @@ static void
 CheckFamily(PNOTIFY_STABLE NotifyStable, ADDRESS_FAMILY Family, HANDLE Event)
 {
     PMIB_UNICASTIPADDRESS_TABLE Table = NULL, Plain = NULL;
-    HANDLE Handle = NULL;
+    HANDLE Handle = (HANDLE)0x1234;
     ULONG Status, i;
 
     Status = NotifyStable(Family, &Table, Callback, Event, &Handle);
