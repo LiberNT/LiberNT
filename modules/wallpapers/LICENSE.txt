@@ -113,3 +113,14 @@ Clearance note: shipping this file as one of several desktop backgrounds in an
          wallpapers, so a public release should confirm it.
 Processing: Lanczos resampling to 1920 x 1280; progressive JPEG quality 82
             with Huffman optimization and metadata stripped
+
+AI-generated asset record
+-------------------------
+
+File: LiberNT Waves.png
+Source: AI-generated background with the LiberNT logo placed on it in Figma,
+        supplied by the contributor
+Generator, account tier and terms: Not recorded
+Logo: The LiberNT logo is not covered by the GPL; see TRADEMARK.md
+Processing: background enlarged from 1280 x 721; exported as a 2560 x 1440 PNG;
+            alpha channel (fully opaque) and metadata removed
