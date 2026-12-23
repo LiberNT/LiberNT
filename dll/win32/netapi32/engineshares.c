@@ -121,19 +121,20 @@ EngineShareText(PCWSTR Server, PWSTR *Text, PDWORD Lines)
     return NERR_Success;
 }
 
-/* SHARE_INFO_0 or SHARE_INFO_1 records and their strings in one buffer. Without MAX_PREFERRED_LENGTH, the records that
- * fit in prefmaxlen from *resume_handle on, and ERROR_MORE_DATA while there are more */
+/* SHARE_INFO_0 or SHARE_INFO_1 records and their strings in one buffer, from *resume_handle on. prefmaxlen is only a
+ * wish: Windows 11 returns the whole list for 0 and 1 byte too */
 static NET_API_STATUS
 NetShareEnumFromEngine(PCWSTR servername, DWORD level, LPBYTE *bufptr, DWORD prefmaxlen, LPDWORD entriesread,
                        LPDWORD totalentries, LPDWORD resume_handle)
 {
     DWORD Lines, Index, First = resume_handle != NULL ? *resume_handle : 0, Fitted = 0;
     DWORD RecordSize = level == 0 ? sizeof(SHARE_INFO_0) : sizeof(SHARE_INFO_1);
-    size_t Bytes = 0, NameBytes, RemarkBytes;
+    size_t NameBytes, RemarkBytes;
     PWSTR Text = NULL, Cursor, Strings, Fields[3];
     NET_API_STATUS Status;
     LPBYTE Buffer;
 
+    UNREFERENCED_PARAMETER(prefmaxlen);
     Status = EngineShareText(servername, &Text, &Lines);
     if (Status != NERR_Success)
         return Status;
@@ -156,9 +157,6 @@ NetShareEnumFromEngine(PCWSTR servername, DWORD level, LPBYTE *bufptr, DWORD pre
             continue;
         NameBytes = (wcslen(Fields[0]) + 1) * sizeof(WCHAR);
         RemarkBytes = level == 0 ? 0 : (wcslen(Fields[2]) + 1) * sizeof(WCHAR);
-        Bytes += RecordSize + NameBytes + RemarkBytes;
-        if (prefmaxlen != MAX_PREFERRED_LENGTH && Bytes > prefmaxlen)
-            break;
         if (level == 0)
         {
             ((PSHARE_INFO_0)Buffer)[Fitted].shi0_netname = Strings;
@@ -176,13 +174,8 @@ NetShareEnumFromEngine(PCWSTR servername, DWORD level, LPBYTE *bufptr, DWORD pre
     }
     LocalFree(Text);
     *entriesread = Fitted;
-    if (Fitted == 0)
-    {
-        NetApiBufferFree(Buffer);
-        return NERR_BufTooSmall;
-    }
     *bufptr = Buffer;
     if (resume_handle != NULL)
-        *resume_handle = Fitted == *totalentries ? 0 : First + Fitted;
-    return Fitted == *totalentries ? NERR_Success : ERROR_MORE_DATA;
+        *resume_handle = 0;
+    return NERR_Success;
 }
