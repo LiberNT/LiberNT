@@ -33,10 +33,10 @@ target_include_directories(mrvlwifi_scan PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${R
 add_test(NAME mrvlwifi.scan COMMAND mrvlwifi_scan)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/assoc.c
-    BLOCKS "static const USHORT MrvlAssocHtRate20" "static const USHORT MrvlAssocHtRate20"
+    BLOCKS "static const USHORT MrvlAssocHtRate20" "static const USHORT MrvlAssocHtRate40"
     FUNCTIONS MrvlAssocPutLe16 MrvlAssocGetLe16 MrvlAssocBuildRsnIe MrvlAssocCardHasRate MrvlAssocBuildHtCap MrvlAssocBssHasIe
-    MrvlAssocBssIe MrvlAssocUseHt MrvlAssocCommonRates MrvlAssocSpectrumManagement MrvlAssocSubbands MrvlAssocBuild
-    MrvlAssocLinkSpeed MrvlAssocParse)
+    MrvlAssocBssIe MrvlAssocUseHt MrvlAssocHasChannel MrvlAssocSecondaryChannel MrvlAssocCommonRates MrvlAssocSpectrumManagement
+    MrvlAssocSubbands MrvlAssocBuild MrvlAssocLinkSpeed MrvlAssocParse MrvlAssocHtTxConfig)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_conn.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/conn.c
     FUNCTIONS MrvlConnectBuildAssoc)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_chan.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/scan.c

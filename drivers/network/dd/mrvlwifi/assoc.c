@@ -9,6 +9,7 @@
 
 static const UCHAR MrvlAssocCardRates[] = MRVL_SCAN_RATES_INIT;
 static const USHORT MrvlAssocHtRate20[8] = { 65, 130, 195, 260, 390, 520, 585, 650 };
+static const USHORT MrvlAssocHtRate40[8] = { 135, 270, 405, 540, 810, 1080, 1215, 1350 };
 
 static
 VOID
@@ -129,12 +130,55 @@ MrvlAssocBuildHtCap(
     {
         CapInfo |= MRVL_HT_CAP_RX_STBC_1;
     }
+    if (Dot11nDevCap & MRVL_DEV_CAP_WIDTH_40)
+    {
+        CapInfo |= MRVL_HT_CAP_WIDTH_40;
+        if (Dot11nDevCap & MRVL_DEV_CAP_SHORT_GI_40)
+        {
+            CapInfo |= MRVL_HT_CAP_SGI_40;
+        }
+    }
 
+    ASSERT((CapInfo & MRVL_HT_CAP_SGI_40) == 0 || (CapInfo & MRVL_HT_CAP_WIDTH_40) != 0);
     MrvlAssocPutLe16(HtCap, CapInfo);
     HtCap[2] = MRVL_HT_AMPDU_64K;
     RtlFillMemory(HtCap + MRVL_HT_MCS_OFFSET, Streams, 0xFF);
+    if (CapInfo & MRVL_HT_CAP_WIDTH_40)
+    {
+        HtCap[MRVL_HT_MCS32_OFFSET] |= MRVL_HT_MCS32;
+    }
     HtCap[MRVL_HT_MCS_TX_PARAMS_OFFSET] = MRVL_HT_MCS_TX_DEFINED;
     return STATUS_SUCCESS;
+}
+
+USHORT
+MrvlAssocHtTxConfig(
+    _In_ ULONG FwCapInfo,
+    _In_ ULONG Dot11nDevCap)
+{
+    USHORT Config = 0;
+
+    if ((FwCapInfo & MRVL_FW_CAP_11N) == 0)
+    {
+        return 0;
+    }
+    if (Dot11nDevCap & MRVL_DEV_CAP_WIDTH_40)
+    {
+        Config |= MRVL_HT_TX_CFG_WIDTH_40;
+        if (Dot11nDevCap & MRVL_DEV_CAP_SHORT_GI_40)
+        {
+            Config |= MRVL_HT_TX_CFG_SGI_40;
+        }
+    }
+    if (Dot11nDevCap & MRVL_DEV_CAP_GREENFIELD)
+    {
+        Config |= MRVL_HT_TX_CFG_GREENFIELD;
+    }
+    if (Dot11nDevCap & MRVL_DEV_CAP_SHORT_GI_20)
+    {
+        Config |= MRVL_HT_TX_CFG_SGI_20;
+    }
+    return Config;
 }
 
 static
@@ -215,6 +259,62 @@ MrvlAssocUseHt(
            MrvlAssocBssHasIe(Bss, MRVL_IE_HT_CAPABILITIES, FALSE) &&
            (RsnLength == 0 || (RsnLength > MRVL_RSN_PAIRWISE_SUITE_OFFSET &&
                                RsnIe[MRVL_RSN_PAIRWISE_SUITE_OFFSET] == MRVL_RSN_SUITE_CCMP));
+}
+
+static
+BOOLEAN
+MrvlAssocHasChannel(
+    _In_ UCHAR Band,
+    _In_ ULONG Number)
+{
+    ULONG i;
+
+    for (i = 0; i < MRVL_SCAN_CHANNEL_COUNT; i++)
+    {
+        if (MrvlScanChannels[i].Band == Band && MrvlScanChannels[i].Number == Number)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static
+UCHAR
+MrvlAssocSecondaryChannel(
+    _In_ const MRVL_BSS_ENTRY *Bss,
+    _In_reads_bytes_(MRVL_HT_CAP_LENGTH) const UCHAR *HtCap)
+{
+    const UCHAR *Operation;
+    UCHAR Secondary;
+    ULONG Number;
+
+    ASSERT(Bss != NULL);
+    ASSERT(HtCap != NULL);
+
+    if ((MrvlAssocGetLe16(HtCap) & MRVL_HT_CAP_WIDTH_40) == 0 || Bss->Channel <= MRVL_ASSOC_BAND_2GHZ_LAST_CH)
+    {
+        return 0;
+    }
+    Operation = MrvlAssocBssIe(Bss, MRVL_IE_HT_OPERATION, MRVL_HT_OPER_LENGTH);
+    if (Operation == NULL || Operation[0] != Bss->Channel || (Operation[1] & MRVL_HT_OPER_WIDTH_ANY) == 0)
+    {
+        return 0;
+    }
+    Secondary = Operation[1] & MRVL_HT_OPER_SECONDARY_MASK;
+    if (Secondary == MRVL_HT_OPER_SECONDARY_ABOVE)
+    {
+        Number = (ULONG)Bss->Channel + MRVL_HT_40_SECONDARY_DISTANCE;
+    }
+    else if (Secondary == MRVL_HT_OPER_SECONDARY_BELOW)
+    {
+        Number = (ULONG)Bss->Channel - MRVL_HT_40_SECONDARY_DISTANCE;
+    }
+    else
+    {
+        return 0;
+    }
+    return MrvlAssocHasChannel(MRVL_SCAN_BAND_5GHZ, Number) ? Secondary : 0;
 }
 
 static
@@ -319,6 +419,7 @@ MrvlAssocBuild(
     ULONG Offset;
     ULONG SubbandLength = 0;
     UCHAR Band;
+    UCHAR Secondary = 0;
     const UCHAR *Constraint;
     BOOLEAN Spectrum;
     BOOLEAN Wmm;
@@ -361,12 +462,15 @@ MrvlAssocBuild(
     if (Ht)
     {
         Needed += MRVL_TLV_HDR_LEN + MRVL_HT_CAP_LENGTH;
+        Secondary = MrvlAssocSecondaryChannel(Bss, HtCap);
     }
+    ASSERT(Secondary == 0 || Secondary == MRVL_HT_OPER_SECONDARY_ABOVE || Secondary == MRVL_HT_OPER_SECONDARY_BELOW);
     if (Wmm)
     {
         Needed += MRVL_TLV_HDR_LEN + MRVL_WMM_INFO_LENGTH;
     }
     Band = Bss->Channel > MRVL_ASSOC_BAND_2GHZ_LAST_CH ? MRVL_SCAN_BAND_5GHZ : MRVL_SCAN_BAND_2GHZ;
+    ASSERT(Secondary == 0 || Band == MRVL_SCAN_BAND_5GHZ);
     Spectrum = MrvlAssocSpectrumManagement(Bss);
     if (Spectrum)
     {
@@ -417,7 +521,7 @@ MrvlAssocBuild(
 
     MrvlAssocPutLe16(Buffer + Offset, MRVL_TLV_CHANLIST);
     MrvlAssocPutLe16(Buffer + Offset + 2, MRVL_SCAN_CHAN_ENTRY_LEN);
-    Buffer[Offset + MRVL_TLV_HDR_LEN] = Band;
+    Buffer[Offset + MRVL_TLV_HDR_LEN] = (UCHAR)(Band | (Secondary << MRVL_ASSOC_RADIO_SECONDARY_SHIFT));
     Buffer[Offset + MRVL_TLV_HDR_LEN + 1] = Bss->Channel;
     Offset += MRVL_TLV_HDR_LEN + MRVL_SCAN_CHAN_ENTRY_LEN;
 
@@ -434,6 +538,11 @@ MrvlAssocBuild(
         MrvlAssocPutLe16(Buffer + Offset, MRVL_IE_HT_CAPABILITIES);
         MrvlAssocPutLe16(Buffer + Offset + 2, MRVL_HT_CAP_LENGTH);
         RtlCopyMemory(Buffer + Offset + MRVL_TLV_HDR_LEN, HtCap, MRVL_HT_CAP_LENGTH);
+        if (Secondary == 0)
+        {
+            Buffer[Offset + MRVL_TLV_HDR_LEN] &= (UCHAR)~(MRVL_HT_CAP_WIDTH_40 | MRVL_HT_CAP_SGI_40);
+            Buffer[Offset + MRVL_TLV_HDR_LEN + MRVL_HT_MCS32_OFFSET] &= (UCHAR)~MRVL_HT_MCS32;
+        }
         Offset += MRVL_TLV_HDR_LEN + MRVL_HT_CAP_LENGTH;
     }
 
@@ -480,6 +589,7 @@ MrvlAssocLinkSpeed(
 {
     UCHAR Rates[MRVL_ASSOC_MAX_RATES];
     const UCHAR *ApHtCap;
+    const USHORT *HtRates;
     ULONG64 Best = 0;
     ULONG Count;
     ULONG i;
@@ -492,13 +602,14 @@ MrvlAssocLinkSpeed(
               MrvlAssocBssIe(Bss, MRVL_IE_HT_CAPABILITIES, MRVL_HT_CAP_LENGTH) : NULL;
     if (ApHtCap != NULL)
     {
+        HtRates = MrvlAssocSecondaryChannel(Bss, HtCap) != 0 ? MrvlAssocHtRate40 : MrvlAssocHtRate20;
         for (i = 0; i < MRVL_HT_MCS_RX_MASK_MAX * 8; i++)
         {
             UCHAR Bit = (UCHAR)(1 << (i % 8));
 
             if ((HtCap[MRVL_HT_MCS_OFFSET + i / 8] & ApHtCap[MRVL_HT_MCS_OFFSET + i / 8] & Bit) != 0)
             {
-                Best = max(Best, (ULONG64)MrvlAssocHtRate20[i % 8] * (i / 8 + 1) * 100000);
+                Best = max(Best, (ULONG64)HtRates[i % 8] * (i / 8 + 1) * 100000);
             }
         }
         if (Best != 0)

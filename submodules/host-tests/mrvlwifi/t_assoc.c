@@ -38,6 +38,14 @@ static const UCHAR WpaIe[] = { 221, 6, 0x00, 0x50, 0xF2, 1, 1, 0 };
 static const UCHAR WmmWrongVersionIe[] = { 221, 7, 0x00, 0x50, 0xF2, 2, 0, 2, 0 };
 static const UCHAR WmmInfoTlv[] = { 221, 0, 7, 0, 0x00, 0x50, 0xF2, 2, 0, 1, 0 };
 
+/* The HT capability a 20 MHz association carries: the card's, without 20/40 MHz, the 40 MHz short GI and MCS 32. */
+static void Ht20(const UCHAR *Ht, UCHAR *Out)
+{
+    memcpy(Out, Ht, MRVL_HT_CAP_LENGTH);
+    Out[0] &= (UCHAR)~(0x02 | 0x40);
+    Out[3 + 4] &= (UCHAR)~0x01;
+}
+
 static void SetIes(MRVL_BSS_ENTRY *Bss, const UCHAR *A, ULONG ALen, const UCHAR *B, ULONG BLen, const UCHAR *C, ULONG CLen)
 {
     memcpy(Bss->Ie, BaseIes, sizeof(BaseIes));
@@ -58,10 +66,11 @@ static void TestHtCap(void)
     /* Surface RT 88W8797 GET_HW_SPEC: fw_cap_info 0x0FA3, dot11n_dev_cap 0x25830033, dev_mcs_support 0x22 (2x2). */
     memset(Ht, 0xCC, sizeof(Ht));
     CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033, 0x22, Ht) == STATUS_SUCCESS);
-    CHECK(Le16(Ht) == 0x013C);
+    CHECK(Le16(Ht) == 0x017E);
     CHECK(Ht[2] == 0x03);
     CHECK(Ht[3] == 0xFF && Ht[4] == 0xFF);
-    for (i = 5; i < 15; i++) CHECK(Ht[i] == 0);
+    CHECK(Ht[5] == 0 && Ht[6] == 0 && Ht[7] == 0x01);
+    for (i = 8; i < 15; i++) CHECK(Ht[i] == 0);
     CHECK(Ht[15] == 0x01);
     for (i = 16; i < MRVL_HT_CAP_LENGTH; i++) CHECK(Ht[i] == 0);
 
@@ -69,7 +78,12 @@ static void TestHtCap(void)
     CHECK(MrvlAssocBuildHtCap(1 << 11, 1UL << 22, 0x11, Ht) == STATUS_SUCCESS && Le16(Ht) == (0x000C | 0x0001));
     CHECK(Ht[3] == 0xFF && Ht[4] == 0);
     CHECK(MrvlAssocBuildHtCap(1 << 11, 1UL << 25, 0x11, Ht) == STATUS_SUCCESS && Le16(Ht) == (0x000C | 0x0080));
-    CHECK(MrvlAssocBuildHtCap(1 << 11, (1UL << 17) | (1UL << 24) | (1UL << 30), 0x11, Ht) == STATUS_SUCCESS && Le16(Ht) == 0x000C);
+    CHECK(MrvlAssocBuildHtCap(1 << 11, 1UL << 30, 0x11, Ht) == STATUS_SUCCESS && Le16(Ht) == 0x000C && Ht[7] == 0);
+
+    /* 40 MHz (dev cap bit 17) adds 20/40 MHz and MCS 32; the 40 MHz short GI (bit 24) only comes with it. */
+    CHECK(MrvlAssocBuildHtCap(1 << 11, 1UL << 17, 0x11, Ht) == STATUS_SUCCESS && Le16(Ht) == (0x000C | 0x0002) && Ht[7] == 0x01);
+    CHECK(MrvlAssocBuildHtCap(1 << 11, (1UL << 17) | (1UL << 24), 0x11, Ht) == STATUS_SUCCESS && Le16(Ht) == (0x000C | 0x0002 | 0x0040));
+    CHECK(MrvlAssocBuildHtCap(1 << 11, 1UL << 24, 0x11, Ht) == STATUS_SUCCESS && Le16(Ht) == 0x000C && Ht[7] == 0);
     CHECK(MrvlAssocBuildHtCap(1 << 11, 0, 0x0F, Ht) == STATUS_SUCCESS && Ht[3] == 0xFF && Ht[6] == 0xFF && Ht[7] == 0);
 
     /* No 11n firmware, or no receive stream: no HT capability, and an all-zero element. */
@@ -79,11 +93,25 @@ static void TestHtCap(void)
     CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033, 0x20, Ht) == STATUS_NOT_SUPPORTED);
 }
 
+/* The firmware's HT transmit configuration (11N_CFG ht_tx_cap: bit 1 20/40 MHz, bit 4 greenfield, bit 5 short GI
+ * at 20 MHz, bit 6 short GI at 40 MHz; mwifiex fw.h, facts only) enables what the association advertises. */
+static void TestHtTxConfig(void)
+{
+    CHECK(MrvlAssocHtTxConfig(0x00000FA3, 0x25830033) == 0x0072);
+    CHECK(MrvlAssocHtTxConfig(1 << 11, 1UL << 17) == 0x0002);
+    CHECK(MrvlAssocHtTxConfig(1 << 11, 1UL << 29) == 0x0010);
+    CHECK(MrvlAssocHtTxConfig(1 << 11, 1UL << 23) == 0x0020);
+    CHECK(MrvlAssocHtTxConfig(1 << 11, (1UL << 17) | (1UL << 24)) == 0x0042);
+    CHECK(MrvlAssocHtTxConfig(1 << 11, 1UL << 24) == 0);
+    CHECK(MrvlAssocHtTxConfig(1 << 11, (1UL << 22) | (1UL << 25) | (1UL << 26) | (1UL << 30)) == 0);
+    CHECK(MrvlAssocHtTxConfig(0x00000FA3 & ~(1UL << 11), 0x25830033) == 0);
+}
+
 static void TestConnectWiring(void)
 {
     static MRVL_BSS_ENTRY Bss;
     static MRVL_ADAPTER Adapter;
-    UCHAR Buf[MRVL_CMD_MAX_BODY], Ht[MRVL_HT_CAP_LENGTH];
+    UCHAR Buf[MRVL_CMD_MAX_BODY], Ht[MRVL_HT_CAP_LENGTH], Ht20Cap[MRVL_HT_CAP_LENGTH];
     ULONG Len;
     ULONG64 Speed;
 
@@ -103,7 +131,8 @@ static void TestConnectWiring(void)
     CHECK(MrvlConnectBuildAssoc(&Adapter, &Bss, NULL, 0, Buf, &Len, &Speed) == STATUS_SUCCESS);
     CHECK(Len == BASE_LEN + 41);
     CHECK(Speed == 130000000ULL);
-    CHECK(Le16(Buf + BASE_LEN) == 45 && memcmp(Buf + BASE_LEN + 4, Ht, sizeof(Ht)) == 0);
+    Ht20(Ht, Ht20Cap);
+    CHECK(Le16(Buf + BASE_LEN) == 45 && memcmp(Buf + BASE_LEN + 4, Ht20Cap, sizeof(Ht20Cap)) == 0);
 
     /* Firmware without 11n: WMM only. */
     Adapter.FwCapInfo = 0x00000FA3 & ~(1UL << 11);
@@ -173,7 +202,7 @@ static void TestLinkSpeed(void)
 static void TestHtWmm(void)
 {
     static MRVL_BSS_ENTRY Bss;
-    UCHAR Buf[512], Ht[MRVL_HT_CAP_LENGTH], Rsn[64];
+    UCHAR Buf[512], Ht[MRVL_HT_CAP_LENGTH], Ht20Cap[MRVL_HT_CAP_LENGTH], Rsn[64];
     ULONG Len, RsnLen;
     NTSTATUS S;
 
@@ -195,7 +224,8 @@ static void TestHtWmm(void)
     S = MrvlAssocBuild(Buf, sizeof(Buf), &Bss, NULL, 0, Ht, &Len);
     CHECK(S == STATUS_SUCCESS && Len == BASE_LEN + 4 + 26 + 11);
     CHECK(Le16(Buf + BASE_LEN) == 45 && Le16(Buf + BASE_LEN + 2) == 26);
-    CHECK(memcmp(Buf + BASE_LEN + 4, Ht, 26) == 0);
+    Ht20(Ht, Ht20Cap);
+    CHECK(memcmp(Buf + BASE_LEN + 4, Ht20Cap, 26) == 0);
     CHECK(memcmp(Buf + BASE_LEN + 30, WmmInfoTlv, sizeof(WmmInfoTlv)) == 0);
 
     /* The exact length fits; one byte less does not, and nothing is reported. */
@@ -317,6 +347,121 @@ static void TestSpectrum(void)
     CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, NULL, 0, NULL, &Len) == STATUS_SUCCESS && Len == BASE_LEN);
 }
 
+/* 40 MHz, 5 GHz only, as the Windows RT driver of the same card runs (2.4GhzAutoUse40MHz 0, 5GhzAutoUse40MHz 1). The
+ * association keeps the card's 20/40 MHz capability, 40 MHz short GI and MCS 32 only for a 5 GHz BSS whose HT
+ * Operation element (61, 22 bytes) names the BSS channel as primary, allows any STA channel width (HT parameters bit
+ * 2) and puts the secondary channel (bits 0-1: 1 above, 3 below) on a channel of the driver's list; it then sets
+ * that offset in bits 4-5 of the channel TLV's radio type (IEEE 802.11-2012 8.4.2.59; mwifiex 11n.c and fw.h
+ * SET_SECONDARYCHAN, facts only). Anything else joins at 20 MHz with those three bits cleared. The link speed is the
+ * highest common MCS at 40 MHz with the 800 ns guard interval (IEEE 802.11-2012 tables 20-30 to 20-33): MCS 15,
+ * 270 Mbit/s, for the 2x2 card. The home AP's 5 GHz BSS is on channel 56 with its secondary below. */
+static void TestHt40(void)
+{
+    static MRVL_BSS_ENTRY Bss;
+    static const UCHAR PowerConstraint[] = { 32, 1, 0 };
+    UCHAR Buf[512], Ht[MRVL_HT_CAP_LENGTH], Ht20Cap[MRVL_HT_CAP_LENGTH], Ht1[MRVL_HT_CAP_LENGTH], Rsn[64];
+    UCHAR Oper[2 + 22];
+    ULONG Len, RsnLen;
+
+    memset(&Bss, 0, sizeof(Bss));
+    memcpy(Bss.Bssid, "\x24\x79\xef\x42\x77\x03", 6);
+    Bss.BeaconPeriod = 100;
+    Bss.Capability = 0x0031;
+    Bss.SsidLength = 3;
+    memcpy(Bss.Ssid, "abc", 3);
+    CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033, 0x22, Ht) == STATUS_SUCCESS);
+    CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033, 0x11, Ht1) == STATUS_SUCCESS);
+    Ht20(Ht, Ht20Cap);
+    memset(Oper, 0, sizeof(Oper));
+    Oper[0] = 61;
+    Oper[1] = 22;
+
+#define OPER(Primary, Param) (Oper[2] = (Primary), Oper[3] = (Param), \
+                              SetIes(&Bss, HtIe, sizeof(HtIe), WmmParamIe, sizeof(WmmParamIe), Oper, sizeof(Oper)))
+#define JOINS(Radio, Cap, Speed) \
+    (MrvlAssocBuild(Buf, sizeof(Buf), &Bss, NULL, 0, Ht, &Len) == STATUS_SUCCESS && Len == BASE_LEN + 41 && \
+     Buf[BASE_LEN - 7] == (Radio) && Buf[BASE_LEN - 6] == Bss.Channel && \
+     Le16(Buf + BASE_LEN) == 45 && memcmp(Buf + BASE_LEN + 4, (Cap), MRVL_HT_CAP_LENGTH) == 0 && \
+     MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht) == (Speed))
+
+    /* Channel 56, secondary below; channel 36, secondary above. */
+    Bss.Channel = 56;
+    OPER(56, 0x07);
+    CHECK(JOINS(0x31, Ht, 270000000ULL));
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht1) == 135000000ULL);
+    Bss.Channel = 36;
+    OPER(36, 0x05);
+    CHECK(JOINS(0x11, Ht, 270000000ULL));
+    Bss.Channel = 153;
+    OPER(153, 0x07);
+    CHECK(JOINS(0x31, Ht, 270000000ULL));
+
+    /* CCMP keeps it, with the RSN TLV first; the 802.11h TLVs of a DFS BSS follow it. */
+    Bss.Channel = 56;
+    OPER(56, 0x07);
+    CHECK(MrvlAssocBuildRsnIe(Rsn, sizeof(Rsn), MRVL_RSN_SUITE_CCMP, MRVL_RSN_SUITE_CCMP, MRVL_RSN_AKM_PSK, &RsnLen) == STATUS_SUCCESS);
+    CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, Rsn, RsnLen, Ht, &Len) == STATUS_SUCCESS && Len == BASE_LEN + 24 + 41);
+    CHECK(Buf[BASE_LEN - 7] == 0x31 && memcmp(Buf + BASE_LEN + 28, Ht, MRVL_HT_CAP_LENGTH) == 0);
+    CHECK(MrvlAssocLinkSpeed(&Bss, Rsn, RsnLen, Ht) == 270000000ULL);
+    Bss.Capability = 0x0131;
+    SetIes(&Bss, HtIe, sizeof(HtIe), WmmParamIe, sizeof(WmmParamIe), Oper, sizeof(Oper));
+    memcpy(Bss.Ie + Bss.IeLength, PowerConstraint, sizeof(PowerConstraint));
+    Bss.IeLength += sizeof(PowerConstraint);
+    CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, Rsn, RsnLen, Ht, &Len) == STATUS_SUCCESS);
+    CHECK(Buf[BASE_LEN - 7] == 0x31 && memcmp(Buf + BASE_LEN + 28, Ht, MRVL_HT_CAP_LENGTH) == 0);
+    CHECK(Le16(Buf + BASE_LEN + 65) == 33);
+    Bss.Capability = 0x0031;
+
+    /* 20 MHz: the AP allows only 20 MHz, names no secondary, or names one the driver does not list (32, 144, 169). */
+    OPER(56, 0x03);
+    CHECK(JOINS(0x01, Ht20Cap, 130000000ULL));
+    OPER(56, 0x04);
+    CHECK(JOINS(0x01, Ht20Cap, 130000000ULL));
+    OPER(56, 0x06);
+    CHECK(JOINS(0x01, Ht20Cap, 130000000ULL));
+    Bss.Channel = 36;
+    OPER(36, 0x07);
+    CHECK(JOINS(0x01, Ht20Cap, 130000000ULL));
+    Bss.Channel = 140;
+    OPER(140, 0x05);
+    CHECK(JOINS(0x01, Ht20Cap, 130000000ULL));
+    Bss.Channel = 165;
+    OPER(165, 0x05);
+    CHECK(JOINS(0x01, Ht20Cap, 130000000ULL));
+
+    /* 20 MHz: the element names another primary channel, is truncated, or is missing. */
+    Bss.Channel = 56;
+    OPER(60, 0x07);
+    CHECK(JOINS(0x01, Ht20Cap, 130000000ULL));
+    Oper[2] = 56;
+    Oper[1] = 21;
+    SetIes(&Bss, HtIe, sizeof(HtIe), WmmParamIe, sizeof(WmmParamIe), Oper, sizeof(Oper) - 1);
+    CHECK(JOINS(0x01, Ht20Cap, 130000000ULL));
+    Oper[1] = 22;
+    SetIes(&Bss, HtIe, sizeof(HtIe), WmmParamIe, sizeof(WmmParamIe), NULL, 0);
+    CHECK(JOINS(0x01, Ht20Cap, 130000000ULL));
+
+    /* 2.4 GHz stays at 20 MHz, as on the home AP's channel 5 BSS, which allows 40 MHz below. */
+    Bss.Channel = 5;
+    OPER(5, 0x07);
+    CHECK(JOINS(0x00, Ht20Cap, 130000000ULL));
+
+    /* A card without 40 MHz joins channel 56 at 20 MHz with its own capability unchanged. */
+    Bss.Channel = 56;
+    OPER(56, 0x07);
+    CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033 & ~(1UL << 17), 0x22, Ht) == STATUS_SUCCESS);
+    CHECK(JOINS(0x01, Ht, 130000000ULL));
+
+    /* No HT association (TKIP pairwise): no HT TLV, no offset, legacy speed. */
+    CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033, 0x22, Ht) == STATUS_SUCCESS);
+    CHECK(MrvlAssocBuildRsnIe(Rsn, sizeof(Rsn), MRVL_RSN_SUITE_TKIP, MRVL_RSN_SUITE_TKIP, MRVL_RSN_AKM_PSK, &RsnLen) == STATUS_SUCCESS);
+    CHECK(MrvlAssocBuild(Buf, sizeof(Buf), &Bss, Rsn, RsnLen, Ht, &Len) == STATUS_SUCCESS && Len == BASE_LEN + 24 + 11);
+    CHECK(Buf[BASE_LEN - 7] == 0x01);
+    CHECK(MrvlAssocLinkSpeed(&Bss, Rsn, RsnLen, Ht) == 54000000ULL);
+#undef OPER
+#undef JOINS
+}
+
 int main(void)
 {
     static MRVL_BSS_ENTRY Bss;
@@ -423,10 +568,12 @@ int main(void)
     }
 
     TestHtCap();
+    TestHtTxConfig();
     TestHtWmm();
     TestConnectWiring();
     TestLinkSpeed();
     TestSpectrum();
+    TestHt40();
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures ? 1 : 0;

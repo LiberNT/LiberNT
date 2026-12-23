@@ -269,6 +269,27 @@ MrvlGetHardwareSpec(
 }
 
 static
+NTSTATUS
+MrvlSetHtTxConfig(
+    _Inout_ PMRVL_ADAPTER Adapter)
+{
+    UCHAR Body[MRVL_HT_TX_CFG_BODY_LENGTH] = {0};
+    USHORT Config;
+
+    ASSERT(Adapter != NULL);
+
+    if ((Adapter->FwCapInfo & MRVL_FW_CAP_11N) == 0)
+    {
+        return STATUS_SUCCESS;
+    }
+    Config = MrvlAssocHtTxConfig(Adapter->FwCapInfo, Adapter->Dot11nDevCap);
+    Body[0] = (UCHAR)MRVL_CMD_ACT_SET;
+    Body[2] = (UCHAR)Config;
+    Body[3] = (UCHAR)(Config >> 8);
+    return MrvlCmdExchange(Adapter, MRVL_CMD_11N_CFG, Body, sizeof(Body), NULL, 0, NULL);
+}
+
+static
 VOID
 MrvlChipDisableInterrupts(
     _Inout_ PMRVL_ADAPTER Adapter)
@@ -422,6 +443,11 @@ MrvlChipBringUp(
     {
         Stage = "GET_HW_SPEC";
         Status = MrvlGetHardwareSpec(Adapter);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Stage = "11N_CFG";
+        Status = MrvlSetHtTxConfig(Adapter);
     }
     if (NT_SUCCESS(Status))
     {
