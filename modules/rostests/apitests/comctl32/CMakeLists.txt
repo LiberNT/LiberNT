@@ -40,6 +40,7 @@ list(APPEND SOURCE
     PropSheetTitle.c
     PropSheetWizardInit.c
     RebarColors.c
+    RtlReading.c
     ScrollBarControl.c
     TabControlKeys.c
     StatusBarResize.c
