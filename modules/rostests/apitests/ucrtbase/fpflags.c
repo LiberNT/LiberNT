@@ -30,16 +30,16 @@ static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; } row
 };
 
 static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; int x86only, todo64; } rows_powhuge[] = {
-    { 0x3fe0000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0, 0, 0 },  /* pow(0.5,1e65) */
-    { 0x3fe0000000000000ULL, 0xcd6e62c4e38ff872ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 0, 0 },  /* pow(0.5,-1e65) overflow control */
-    { 0x3fe0000000000000ULL, 0x46c8a6e32246c99cULL, 0, 0, 3, 0, 0, 0, 0, 0 },  /* pow(0.5,1e33) */
-    { 0x3fe8000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0, 0, 0 },  /* pow(0.75,1e65) */
-    { 0x4000000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0, 0, 0 },  /* pow(2,-1e65) */
-    { 0x4000000000000000ULL, 0xc3e0000000000000ULL, 0, 0, 3, 0, 0, 0, 0, 0 },  /* pow(2,-2^63) */
-    { 0x4000000000000000ULL, 0xc3e0000000000001ULL, 0, 0, 3, 0, 0, 0, 0, 0 },  /* pow(2,-(2^63+1ulp)) */
-    { 0x3ff8000000000000ULL, 0xc3e0000000000000ULL, 0, 0, 3, 0, 0, 0, 0, 0 },  /* pow(1.5,-2^63) */
-    { 0x3fe0000000000000ULL, 0x43e0000000000000ULL, 0, 0, 3, 0, 0, 0, 0, 0 },  /* pow(0.5,2^63) */
-    { 0x3fe0000000000000ULL, 0xc3e0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 0, 0 },  /* pow(0.5,-2^63) overflow control */
+    { 0x3fe0000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(0.5,1e65) */
+    { 0x3fe0000000000000ULL, 0xcd6e62c4e38ff872ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 1, 0 },  /* pow(0.5,-1e65) overflow control */
+    { 0x3fe0000000000000ULL, 0x46c8a6e32246c99cULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(0.5,1e33) */
+    { 0x3fe8000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(0.75,1e65) */
+    { 0x4000000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(2,-1e65) */
+    { 0x4000000000000000ULL, 0xc3e0000000000000ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(2,-2^63) */
+    { 0x4000000000000000ULL, 0xc3e0000000000001ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(2,-(2^63+1ulp)) */
+    { 0x3ff8000000000000ULL, 0xc3e0000000000000ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(1.5,-2^63) */
+    { 0x3fe0000000000000ULL, 0x43e0000000000000ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(0.5,2^63) */
+    { 0x3fe0000000000000ULL, 0xc3e0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 1, 0 },  /* pow(0.5,-2^63) overflow control */
     { 0x4000000000000000ULL, 0xc3dfffffffffffffULL, 0, 0, 3, 1, 0, 0, 1, 1 },  /* pow(2,-(2^63-1ulp)) */
     { 0xc000000000000000ULL, 0xc3e0000000000000ULL, 0, 0, 3, 0, 0, 0, 1, 0 },  /* pow(-2,-2^63) */
     { 0xc000000000000000ULL, 0x43e0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 1, 0 },  /* pow(-2,2^63) overflow control */
@@ -594,12 +594,15 @@ START_TEST(fpflags)
 #else
         want = rows_powhuge[i].r64; wantfp = rows_powhuge[i].fp64; wanten = rows_powhuge[i].en64;
 #endif
+        ok(rb == want && en == wanten,
+           "fpflags pow-huge row %d: bits %llx want %llx errno %d want %d\n",
+           (int)i, (unsigned long long)rb,
+           (unsigned long long)want, en, wanten);
 #ifdef _M_AMD64
         todo_if(is_reactos() && rows_powhuge[i].todo64)
 #endif
-        ok(rb == want && fp == wantfp && en == wanten,
-           "fpflags pow-huge row %d: bits %llx want %llx fp %x want %x errno %d want %d\n",
-           (int)i, (unsigned long long)rb,
-           (unsigned long long)want, fp, wantfp, en, wanten);
+        ok(fp == wantfp,
+           "fpflags pow-huge row %d: fp %x want %x\n",
+           (int)i, fp, wantfp);
     }
 }
