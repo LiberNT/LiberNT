@@ -1211,7 +1211,7 @@ NtfsRefreshFileSizes(_In_ PVolumeContextBlock VolCB,
  * bytes. Purging synchronizes against paging I/O; callers hold MainResource
  * at most, so acquiring PagingIoResource here preserves lock order.
  */
-VOID
+BOOLEAN
 NtfsPurgeStreamCache(_In_ PFileContextBlock FileCB,
                      _In_ PFILE_OBJECT FileObject,
                      _In_opt_ PLARGE_INTEGER Offset,
@@ -1219,9 +1219,10 @@ NtfsPurgeStreamCache(_In_ PFileContextBlock FileCB,
 {
     LARGE_INTEGER PageOffset;
     ULONG PageLength = 0;
+    BOOLEAN Purged;
 
     if (!FileObject->SectionObjectPointer)
-        return;
+        return TRUE;
 
     if (Offset)
     {
@@ -1232,9 +1233,10 @@ NtfsPurgeStreamCache(_In_ PFileContextBlock FileCB,
 
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
-    CcPurgeCacheSection(FileObject->SectionObjectPointer, Offset ? &PageOffset : NULL, PageLength, FALSE);
+    Purged = CcPurgeCacheSection(FileObject->SectionObjectPointer, Offset ? &PageOffset : NULL, PageLength, FALSE);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     KeLeaveCriticalRegion();
+    return Purged;
 }
 
 static

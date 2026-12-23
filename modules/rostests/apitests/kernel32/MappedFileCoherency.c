@@ -163,6 +163,22 @@ TestOtherViews(_In_ const WRITE_MODE *Mode)
     Holds(OtherName, FILE_BYTES, 'B', Mode->Name);
 }
 
+static BOOL
+InWorkingSet(_In_ PVOID Address)
+{
+    static BOOL (WINAPI *Query)(HANDLE, PVOID, DWORD);
+    struct
+    {
+        PVOID Address;
+        ULONG_PTR Attributes;
+    } Page = { Address, 0 };
+
+    if (!Query)
+        Query = (PVOID)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32QueryWorkingSetEx");
+    ok(Query && Query(GetCurrentProcess(), &Page, sizeof(Page)), "K32QueryWorkingSetEx failed: %lu\n", GetLastError());
+    return (BOOL)(Page.Attributes & 1);
+}
+
 static VOID
 TestLockedPage(_In_ const WRITE_MODE *Mode)
 {
@@ -173,13 +189,17 @@ TestLockedPage(_In_ const WRITE_MODE *Mode)
     ok(VirtualLock(View, 0x3000), "VirtualLock failed: %lu\n", GetLastError());
     View[0] = 'X';
     Put(Writer, First, Mode->Length, 'B');
+    ok(InWorkingSet(View), "%s: the first locked page left the working set\n", Mode->Name);
+    ok(InWorkingSet(View + First), "%s: the written locked page left the working set\n", Mode->Name);
     ok_view(View, 0, 'X');
+    ok_view(View, First, Mode->Flags & FILE_FLAG_NO_BUFFERING ? 'a' : 'B');
     View[First + Mode->Length] = 'Y';
     ok(VirtualUnlock(View, 0x3000), "%s: VirtualUnlock failed: %lu\n", Mode->Name, GetLastError());
     UnmapViewOfFile(View);
     CloseHandle(Writer);
     CloseHandle(File);
     Holds(OtherName, 0, 'X', Mode->Name);
+    Holds(OtherName, First, Mode->Flags & FILE_FLAG_NO_BUFFERING ? 'a' : 'B', Mode->Name);
     Holds(OtherName, First + Mode->Length, 'Y', Mode->Name);
 }
 
