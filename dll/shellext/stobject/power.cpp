@@ -165,41 +165,51 @@ static BOOL Power_HasBattery(void)
 
 static HRESULT Power_HideIcon(_In_ CSysTray * pSysTray)
 {
-    HICON hOld = g_hIconBattery;
     HRESULT hr;
 
     if (!g_bPowerIconShown)
         return S_OK;
 
-    g_bPowerIconShown = FALSE;
-    g_hIconBattery = NULL;
     hr = pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
-    if (hOld)
-        DestroyIcon(hOld);
+    if (FAILED(hr))
+        return hr;
+
+    if (g_hIconBattery)
+        DestroyIcon(g_hIconBattery);
+    g_hIconBattery = NULL;
+    g_bPowerIconShown = FALSE;
     return hr;
 }
 
 static HRESULT Power_SyncIcon(_In_ CSysTray * pSysTray)
 {
-    HICON hOld = g_hIconBattery;
-    int Code = g_bPowerIconShown ? NIM_MODIFY : NIM_ADD;
+    HICON hIcon;
     HRESULT hr;
 
     if (!Power_HasBattery())
         return Power_HideIcon(pSysTray);
 
-    g_hIconBattery = DynamicLoadIcon(g_hInstance);
+    hIcon = DynamicLoadIcon(g_hInstance);
+    hr = pSysTray->NotifyIcon(g_bPowerIconShown ? NIM_MODIFY : NIM_ADD, ID_ICON_POWER, hIcon, g_strTooltip);
+    if (FAILED(hr) && g_bPowerIconShown)
+        hr = pSysTray->NotifyIcon(NIM_ADD, ID_ICON_POWER, hIcon, g_strTooltip);
+    if (FAILED(hr))
+    {
+        if (hIcon)
+            DestroyIcon(hIcon);
+        return hr;
+    }
+
+    if (g_hIconBattery)
+        DestroyIcon(g_hIconBattery);
+    g_hIconBattery = hIcon;
     g_bPowerIconShown = TRUE;
-    hr = pSysTray->NotifyIcon(Code, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
-    if (hOld)
-        DestroyIcon(hOld);
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE Power_Init(_In_ CSysTray * pSysTray)
 {
     TRACE("Power_Init\n");
-    g_bPowerIconShown = FALSE;
     return Power_SyncIcon(pSysTray);
 }
 

@@ -13,6 +13,7 @@
 #define FALSE 0
 #define S_OK 0
 #define E_FAIL ((HRESULT)0x80004005)
+#define FAILED(hr) ((hr) < 0)
 #define NIM_ADD 0
 #define NIM_MODIFY 1
 #define NIM_DELETE 2
@@ -52,9 +53,11 @@ static BOOL DestroyIcon(HICON Icon)
     return TRUE;
 }
 
+/* As the notification area does, refuse to add an icon twice and to change or remove one that is not there */
 struct CSysTray
 {
     HRESULT Result = S_OK;
+    bool Present = false;
     int LastCode = -1;
     unsigned Calls = 0;
 
@@ -64,9 +67,11 @@ struct CSysTray
         LastCode = Code;
         if (Code != NIM_DELETE)
             CHECK(IsLive(Icon));
-        if (Result == S_OK)
-            Shown = (Code == NIM_DELETE) ? NULL : Icon;
-        return Result;
+        if (Result != S_OK || Present == (Code == NIM_ADD))
+            return E_FAIL;
+        Present = Code != NIM_DELETE;
+        Shown = Present ? Icon : NULL;
+        return S_OK;
     }
 };
 
@@ -91,6 +96,58 @@ static HICON DynamicLoadIcon(HINSTANCE Instance)
 }
 
 #include "power_icon_code.h"
+
+static void TestRefused()
+{
+    CSysTray Tray;
+    HICON Previous;
+
+    HasBattery = TRUE;
+    Tray.Result = E_FAIL;
+    CHECK(FAILED(Power_Init(&Tray)) && Tray.LastCode == NIM_ADD);
+    CHECK(FAILED(Power_Update(&Tray)) && Tray.LastCode == NIM_ADD);
+    CHECK(LiveCount == 0);
+    Tray.Result = S_OK;
+    CHECK(Power_Update(&Tray) == S_OK && Tray.LastCode == NIM_ADD);
+    CHECK(LiveCount == 1 && IsLive(Shown));
+
+    Previous = Shown;
+    Tray.Result = E_FAIL;
+    CHECK(FAILED(Power_Update(&Tray)));
+    CHECK(LiveCount == 1 && Shown == Previous && IsLive(Previous));
+    Tray.Result = S_OK;
+    CHECK(Power_Update(&Tray) == S_OK && Tray.LastCode == NIM_MODIFY);
+    CHECK(LiveCount == 1 && Shown != Previous && IsLive(Shown));
+
+    Previous = Shown;
+    CHECK(Power_Init(&Tray) == S_OK && Shown != Previous);
+    CHECK(Power_Update(&Tray) == S_OK && LiveCount == 1 && IsLive(Shown));
+
+    Tray.Present = false;
+    Shown = NULL;
+    CHECK(Power_Update(&Tray) == S_OK && Tray.Present && LiveCount == 1 && IsLive(Shown));
+    Tray.Present = false;
+    Shown = NULL;
+    CHECK(FAILED(Power_Shutdown(&Tray)) && LiveCount == 1);
+    CHECK(Power_Init(&Tray) == S_OK && Tray.Present && LiveCount == 1 && IsLive(Shown));
+
+    Previous = Shown;
+    HasBattery = FALSE;
+    Tray.Result = E_FAIL;
+    CHECK(FAILED(Power_Update(&Tray)) && Tray.LastCode == NIM_DELETE);
+    CHECK(LiveCount == 1 && Shown == Previous && IsLive(Previous));
+    Tray.Calls = 0;
+    Tray.Result = S_OK;
+    CHECK(Power_Update(&Tray) == S_OK && Tray.Calls == 1 && Tray.LastCode == NIM_DELETE);
+    CHECK(LiveCount == 0 && !Tray.Present);
+
+    HasBattery = TRUE;
+    CHECK(Power_Update(&Tray) == S_OK && Tray.LastCode == NIM_ADD);
+    Tray.Result = E_FAIL;
+    CHECK(FAILED(Power_Shutdown(&Tray)) && LiveCount == 1 && IsLive(Shown));
+    Tray.Result = S_OK;
+    CHECK(Power_Shutdown(&Tray) == S_OK && LiveCount == 0 && !Tray.Present);
+}
 
 int main()
 {
@@ -118,6 +175,8 @@ int main()
     CHECK(LiveCount == 0);
     Tray.Calls = 0;
     CHECK(Power_Shutdown(&Tray) == S_OK && Tray.Calls == 0);
+
+    TestRefused();
 
     CHECK(BadDestroys == 0);
     printf("%u checks, %u failures\n", Checks, Failures);
