@@ -18,6 +18,10 @@ static ULONG Blocks, FailAfter = MAXULONG, LastError;
 
 VOID CHECK_PAGED_CODE_RTL(char *File, int Line) { }
 
+#define LocalAlloc   TestAlloc
+#define LocalFree    TestFree
+#define GetLastError TestLastError
+
 static PVOID LocalAlloc(UINT Flags, SIZE_T Size) { if (FailAfter-- == 0) return NULL; Blocks++; return malloc(Size); }
 static PVOID LocalFree(PVOID Block) { if (Block != NULL) Blocks--; free(Block); return NULL; }
 static ULONG GetLastError(VOID) { return LastError; }
