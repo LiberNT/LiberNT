@@ -8,7 +8,6 @@ ICU.x86
 VCRedist.x64
 VCRedist.x86
 WineMono.x86
-WebView2.x64
 Chrome.x64
 Firefox.x64
 Steam.x64
@@ -22,7 +21,6 @@ VCRedist.arm64
 VCRedist.x64
 VCRedist.x86
 WineMono.arm64
-WebView2.arm64
 Chrome.arm64
 Firefox.arm64
 GJI.x64
@@ -33,7 +31,6 @@ GJI.x64
 ICU.x86
 VCRedist.x86
 WineMono.x86
-WebView2.x86
 Chrome.x86
 Firefox.x86
 
@@ -136,39 +133,6 @@ Space = 41
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
 DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64", "Installed"
-
-[WebView2.x64]
-Name = "Microsoft Edge WebView2 Runtime (x64)"
-Url = "https://go.microsoft.com/fwlink/?linkid=2124701"
-File = "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
-Type = "exe"
-Space = 2048
-Arguments = "/silent /install"
-Signer = "Microsoft Corporation"
-Preselected = no
-DetectVersion32 = "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv"
-
-[WebView2.arm64]
-Name = "Microsoft Edge WebView2 Runtime (arm64)"
-Url = "https://go.microsoft.com/fwlink/?linkid=2099616"
-File = "MicrosoftEdgeWebView2RuntimeInstallerARM64.exe"
-Type = "exe"
-Space = 2048
-Arguments = "/silent /install"
-Signer = "Microsoft Corporation"
-Preselected = no
-DetectVersion32 = "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv"
-
-[WebView2.x86]
-Name = "Microsoft Edge WebView2 Runtime (x86)"
-Url = "https://go.microsoft.com/fwlink/?linkid=2099617"
-File = "MicrosoftEdgeWebView2RuntimeInstallerX86.exe"
-Type = "exe"
-Space = 2048
-Arguments = "/silent /install"
-Signer = "Microsoft Corporation"
-Preselected = no
-DetectVersion32 = "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv"
 
 [Chrome.x64]
 Name = "Google Chrome"
