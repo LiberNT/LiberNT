@@ -623,8 +623,6 @@ extern BOOLEAN CmpProfileLoaded;
 
 extern PCMHIVE CmiVolatileHive;
 
-extern BOOLEAN CmpHoldLazyFlush;
-
 extern ULONG CmpLazyFlushIntervalInSeconds;
 
 extern ULONG CmpLazyFlushHiveCount;
@@ -921,7 +919,8 @@ CmpInitHiveFromFile(
     _In_ ULONG HiveFlags,
     _Out_ PCMHIVE *Hive,
     _Inout_ PBOOLEAN New,
-    _In_ ULONG CheckFlags);
+    _In_ ULONG CheckFlags,
+    _In_ BOOLEAN ForceAccessCheck);
 
 VOID
 NTAPI
@@ -969,6 +968,7 @@ CmpOpenHiveFiles(
     _In_ BOOLEAN CreateAllowed,
     _In_ BOOLEAN MarkAsSystemHive,
     _In_ BOOLEAN NoBuffering,
+    _In_ BOOLEAN ForceAccessCheck,
     _Out_opt_ PULONG ClusterSize);
 
 VOID

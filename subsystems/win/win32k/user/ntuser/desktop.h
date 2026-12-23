@@ -119,6 +119,12 @@ PWND FASTCALL
 UserGetDesktopWindow(VOID);
 
 HWND FASTCALL
+IntGetInputDesktopWindow(VOID);
+
+PWND FASTCALL
+UserGetInputDesktopWindow(VOID);
+
+HWND FASTCALL
 IntGetCurrentThreadDesktopWindow(VOID);
 
 PUSER_MESSAGE_QUEUE FASTCALL
@@ -132,9 +138,6 @@ IntGetActiveDesktop(VOID);
 
 NTSTATUS FASTCALL
 co_IntShowDesktop(PDESKTOP Desktop, ULONG Width, ULONG Height, BOOL Redraw);
-
-NTSTATUS FASTCALL
-IntHideDesktop(PDESKTOP Desktop);
 
 BOOL IntSetThreadDesktop(IN HDESK hDesktop,
                          IN BOOL FreeOnFailure);
@@ -175,6 +178,7 @@ IntCreateDesktop(
     IN ACCESS_MASK dwDesiredAccess);
 
 VOID APIENTRY UserRedrawDesktop(VOID);
+VOID APIENTRY UserRedrawDesktopPicture(VOID);
 VOID FASTCALL UserNotifyDesktopDisplayChange(PDESKTOP pdesk);
 VOID FASTCALL UserReleaseBootDisplay(VOID);
 BOOL IntRegisterShellHookWindow(HWND hWnd);
@@ -350,6 +354,7 @@ DesktopHeapAddressToUser(PVOID lpMem)
 PWND FASTCALL IntGetThreadDesktopWindow(PTHREADINFO);
 PWND FASTCALL co_GetDesktopWindow(PWND);
 BOOL FASTCALL IntPaintDesktop(HDC);
+VOID FASTCALL IntInvalidateWallpaperDim(VOID);
 BOOL FASTCALL DesktopWindowProc(PWND, UINT, WPARAM, LPARAM, LRESULT *);
 BOOL FASTCALL UserMessageWindowProc(PWND pwnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *lResult);
 VOID NTAPI DesktopThreadMain(VOID);

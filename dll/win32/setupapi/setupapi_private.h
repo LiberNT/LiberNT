@@ -57,13 +57,13 @@
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(setupapi);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
 #endif
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef __WINESRC__
 #endif
 
@@ -276,7 +276,7 @@ struct FileLog /* HSPFILELOG */
 };
 
 extern HINSTANCE hInstance;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define SETUPAPI_hInstance hInstance
 #endif
 extern OSVERSIONINFOEXW OsVersionInfo;
@@ -431,6 +431,8 @@ SETUPAPI_RecordDriverDatabasePackage(
     IN PCWSTR InfName,
     IN PCWSTR OemPath OPTIONAL);
 
+DWORD WINAPI pSetupInstallCatalog(LPCWSTR catalog, LPCWSTR basename, LPWSTR fullname);
+
 BOOL
 SETUPAPI_GetInfCatalogFile(
     IN HINF hInf,
@@ -484,6 +486,15 @@ CreateSymbolicLink(
 BOOL
 DestroyDeviceInterface(
     struct DeviceInterface* deviceInterface);
+
+PWSTR
+SETUP_GetPresentInterfaces(
+    CONST GUID *InterfaceGuid);
+
+BOOL
+SETUP_IsInterfacePresent(
+    PCWSTR Present,
+    PCWSTR SymbolicLink);
 
 LONG
 SETUP_CreateInterfaceList(

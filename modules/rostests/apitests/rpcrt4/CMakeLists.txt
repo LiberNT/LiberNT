@@ -8,14 +8,17 @@ add_rpc_files(client pickle.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
 list(APPEND SOURCE
+    AsyncCall.c
     CertPrincipal.c
     ClientLocal.c
     ContextBinding.c
+    CustomMarshal.c
     EndpointSecurity.c
     EmbeddedPointers.c
     ErrorRecords.c
     InterfaceGroup.c
     Ndr64Exports.c
+    ProxyFactory.c
     RpcMisc.c
     RpcSsAllocate.c
     ServerRestart.c
@@ -28,7 +31,7 @@ list(APPEND SOURCE
     ${CMAKE_CURRENT_BINARY_DIR}/pickle_c.c)
 
 add_executable(rpcrt4_apitest ${SOURCE})
-target_link_libraries(rpcrt4_apitest wine ${PSEH_LIB})
+target_link_libraries(rpcrt4_apitest uuid wine ${PSEH_LIB})
 set_module_type(rpcrt4_apitest win32cui)
-add_importlibs(rpcrt4_apitest rpcrt4 advapi32 msvcrt kernel32 ntdll)
+add_importlibs(rpcrt4_apitest ole32 rpcrt4 advapi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET rpcrt4_apitest)

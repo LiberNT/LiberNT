@@ -201,19 +201,6 @@ bool Native12Device::EnsureVideo()
                     memset(&video_areas, 0, sizeof(video_areas));
             }
         }
-        for (UINT node = 0; video_version && node < 64 && !video_decode_engine; ++node)
-        {
-            D3DKMT_NODEMETADATA metadata = {};
-            D3DKMT_QUERYADAPTERINFO query = {};
-
-            metadata.NodeOrdinalAndAdapterIndex = node;
-            query.hAdapter = km_adapter;
-            query.Type = KMTQAITYPE_NODEMETADATA;
-            query.pPrivateDriverData = &metadata;
-            query.PrivateDriverDataSize = sizeof(metadata);
-            if (D3DKMTQueryAdapterInfo(&query) < 0) break;
-            video_decode_engine = metadata.NodeData.EngineType == DXGK_ENGINE_TYPE_VIDEO_DECODE;
-        }
         TRACE("Video feature version %u, hr %#lx.\n", video_version, hr);
     }
     ready = video_version != 0;
@@ -820,7 +807,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE_VIDE
             caps->MotionVectorHeapMemoryPoolL0Size = caps->MotionVectorHeapMemoryPoolL1Size = 0;
             caps->MotionEstimatorMemoryPoolL0Size = caps->MotionEstimatorMemoryPoolL1Size = 0;
             if (!video_areas.VideoEncodeSupport || caps->InputFormat != DXGI_FORMAT_NV12) return S_OK;
-            query.NodeMask = caps->NodeIndex;
+            query.NodeMask = 1u << caps->NodeIndex;
             query.InputFormat = caps->InputFormat;
             query.BlockSize = caps->BlockSize ? D3D12DDI_VIDEO_MOTION_ESTIMATOR_SEARCH_BLOCK_SIZE_0053_16X16
                     : D3D12DDI_VIDEO_MOTION_ESTIMATOR_SEARCH_BLOCK_SIZE_0053_8X8;
@@ -1694,10 +1681,14 @@ void Native12VideoListCore::CoreSetPredication(ID3D12Resource *buffer, UINT64 of
 void Native12VideoListCore::CoreWriteBufferImmediate(UINT count, const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *parameters,
         const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes)
 {
+    if (recording && !(owner->ImmediateWriteLists() & (1u << list_type)))
+    {
+        if (SUCCEEDED(error)) error = E_INVALIDARG;
+        return;
+    }
     if (!count || !parameters || !table.write_buffer_immediate) return;
-    table.write_buffer_immediate(driver, count,
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters),
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *>(modes));
+    const HRESULT hr = Native12WriteBufferImmediate(table.write_buffer_immediate, driver, count, parameters, modes);
+    if (FAILED(hr) && SUCCEEDED(error)) error = hr;
 }
 
 HRESULT Native12VideoDecodeCommandList::Initialize(Native12CommandAllocator *pool)

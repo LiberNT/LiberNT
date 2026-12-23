@@ -964,15 +964,8 @@ HRESULT WINAPI CDesktopFolder::GetDefaultColumnState(UINT iColumn, SHCOLSTATEF *
         return E_INVALIDARG;
 
     hr = CFSFolder::GetDefaultFSColumnState(iColumn, *pcsFlags);
-    /*
-    // CDesktopFolder may override the flags if desired (future)
-    switch(iColumn)
-    {
-    case SHFSF_COL_FATTS:
+    if (SUCCEEDED(hr) && iColumn == SHFSF_COL_FATTS)
         *pcsFlags &= ~SHCOLSTATE_ONBYDEFAULT;
-        break;
-    }
-    */
     return hr;
 }
 
@@ -1067,27 +1060,14 @@ HRESULT WINAPI CDesktopFolder::GetCurFolder(PIDLIST_ABSOLUTE * pidl)
 
 HRESULT WINAPI CDesktopFolder::CallBack(IShellFolder *psf, HWND hwndOwner, IDataObject *pdtobj, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-    enum { IDC_PROPERTIES };
-    if (uMsg == DFM_INVOKECOMMAND && wParam == (pdtobj ? DFM_CMD_PROPERTIES : IDC_PROPERTIES))
+    if (uMsg == DFM_INVOKECOMMAND && pdtobj && wParam == DFM_CMD_PROPERTIES)
     {
-        if (pdtobj)
-        {
-            PIDLIST_ABSOLUTE pidl = SHELL_DataObject_ILCloneFullItem(pdtobj, 0);
-            BOOL bIsSelf = _ILIsDesktop(pidl); // Context menu on Desktop item in the shell tree?
-            ILFree(pidl);
-            if (!bIsSelf)
-                return SHELL32_ShowPropertiesDialog(pdtobj); // File selection
-        }
-        return SHELL_ExecuteControlPanelCPL(hwndOwner, L"desk.cpl") ? S_OK : E_FAIL; // Background
-    }
-    else if (uMsg == DFM_MERGECONTEXTMENU && !pdtobj) // Add Properties item when called for directory background
-    {
-        QCMINFO *pqcminfo = (QCMINFO *)lParam;
-        HMENU hpopup = CreatePopupMenu();
-        _InsertMenuItemW(hpopup, 0, TRUE, IDC_PROPERTIES, MFT_STRING, MAKEINTRESOURCEW(IDS_PROPERTIES), MFS_ENABLED);
-        pqcminfo->idCmdFirst = Shell_MergeMenus(pqcminfo->hmenu, hpopup, pqcminfo->indexMenu, pqcminfo->idCmdFirst, pqcminfo->idCmdLast, MM_ADDSEPARATOR);
-        DestroyMenu(hpopup);
-        return S_OK;
+        PIDLIST_ABSOLUTE pidl = SHELL_DataObject_ILCloneFullItem(pdtobj, 0);
+        BOOL bIsSelf = _ILIsDesktop(pidl); // Context menu on Desktop item in the shell tree?
+        ILFree(pidl);
+        if (!bIsSelf)
+            return SHELL32_ShowPropertiesDialog(pdtobj); // File selection
+        return SHELL_ExecuteControlPanelCPL(hwndOwner, L"desk.cpl") ? S_OK : E_FAIL;
     }
     return SHELL32_DefaultContextMenuCallBack(psf, pdtobj, uMsg);
 }

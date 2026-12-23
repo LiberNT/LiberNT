@@ -22,6 +22,8 @@ list(APPEND SOURCE
     CIDLDataObj.cpp
     CNamespaceTreeControl.cpp
     changenotify.cpp
+    notifyclient.cpp
+    updateitem.cpp
     windowpropertystore.cpp
     dialogs/dialogs.cpp
     dialogs/drive.cpp
@@ -36,6 +38,7 @@ list(APPEND SOURCE
     dialogs/view.cpp
     CDropTargetHelper.cpp
     CExtractIcon.cpp
+    classicicons.cpp
     CRecycleBinCleaner.cpp
     folders.cpp
     iconcache.cpp
@@ -83,6 +86,7 @@ list(APPEND SOURCE
     CStartMenuPin.cpp
     CTextPreviewHandler.cpp
     CFileOperation.cpp
+    CDesktopWallpaper.cpp
     CShellDispatch.cpp
     CFolder.cpp
     CFolderItems.cpp
@@ -177,7 +181,7 @@ endif()
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
     target_compile_options(shell32 PRIVATE -Wno-single-bit-bitfield-constant-conversion)
 endif()
-target_link_libraries(shell32 shellmenu shelldesktop shell32_shared wine uuid recyclebin cpprt atl_classes oldnames)
+target_link_libraries(shell32 shellmenu shelldesktop shell32_shared shellframe wine uuid recyclebin cpprt atl_classes oldnames)
 target_link_libraries(shell32 evalcmd)
 add_delay_importlibs(shell32 dwmapi powrprof shdocvw devmgr winspool.drv winmm mpr uxtheme ole32 oleaut32 userenv explorerframe version fmifs netapi32 secur32 gdiplus iphlpapi propsys oleacc windows.storage comctl32)
 add_importlibs(shell32 advapi32 gdi32 user32 comdlg32 shlwapi shcore msvcrt kernel32 ntdll)

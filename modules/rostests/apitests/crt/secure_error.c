@@ -70,10 +70,24 @@ static const char *const expected_syserr[] =
 
 static void bytes(char *d) { memset(d, 0x66, ERRBUF_SIZE); }
 static void words(wchar_t *d) { memset(d, 0x66, ERRBUF_SIZE * sizeof(*d)); }
+static int tail8(const char *d, size_t start)
+{
+    size_t i;
+    for (i = start; i < start + 4; i++)
+        if ((unsigned char)d[i] != 0x66) return 0;
+    return 1;
+}
+static int tailw(const wchar_t *d, size_t start)
+{
+    size_t i;
+    for (i = start; i < start + 4; i++)
+        if ((unsigned int)d[i] != 0x6666) return 0;
+    return 1;
+}
 static void check8(const char *tag, size_t size, int num, int expectret, int experrno, const char *expect)
 {
     char d[ERRBUF_SIZE]; int r, e; size_t n;
-    bytes(d); errno = 0; r = pstrerror_s(d, size, num); e = errno;
+    bytes(d); errno = 7; r = pstrerror_s(d, size, num); e = errno;
     ok(r == expectret, "sys8-%s ret=%d expected=%d\n", tag, r, expectret);
     ok(e == experrno, "sys8-%s errno=%d expected=%d\n", tag, e, experrno);
     if (!memchr(d, 0, ERRBUF_SIZE))
@@ -83,7 +97,7 @@ static void check8(const char *tag, size_t size, int num, int expectret, int exp
     else
         ok(!strcmp(d, expect), "sys8-%s got=%s expected=%s\n", tag, d, expect);
     n = strlen(expect);
-    ok((unsigned char)d[n + 1] == 0x66, "sys8-%s sentinel=%02x\n", tag, (unsigned char)d[n + 1]);
+    ok(tail8(d, n + 1), "sys8-%s tail not preserved\n", tag);
 }
 static void checkuser(const char *tag, size_t size, int start_errno, const char *msg, int expectret, int experrno, const char *expect)
 {
@@ -98,12 +112,12 @@ static void checkuser(const char *tag, size_t size, int start_errno, const char 
     else
         ok(!strcmp(d, expect), "user8-%s got=%s expected=%s\n", tag, d, expect);
     n = strlen(expect);
-    ok((unsigned char)d[n + 1] == 0x66, "user8-%s sentinel=%02x\n", tag, (unsigned char)d[n + 1]);
+    ok(tail8(d, n + 1), "user8-%s tail not preserved\n", tag);
 }
 static void checkw(const char *tag, size_t size, int num, int expectret, int experrno, const wchar_t *expect)
 {
     wchar_t d[ERRBUF_SIZE]; int r, e; size_t n;
-    words(d); errno = 0; r = p_wcserror_s(d, size, num); e = errno;
+    words(d); errno = 7; r = p_wcserror_s(d, size, num); e = errno;
     ok(r == expectret, "sysw-%s ret=%d expected=%d\n", tag, r, expectret);
     ok(e == experrno, "sysw-%s errno=%d expected=%d\n", tag, e, experrno);
     {
@@ -117,7 +131,7 @@ static void checkw(const char *tag, size_t size, int num, int expectret, int exp
             ok(!wcscmp(d, expect), "sysw-%s wide value differs\n", tag);
     }
     n = wcslen(expect);
-    ok((unsigned int)d[n + 1] == 0x6666, "sysw-%s sentinel=%04x\n", tag, (unsigned int)d[n + 1]);
+    ok(tailw(d, n + 1), "sysw-%s tail not preserved\n", tag);
 }
 static int load(void)
 {
@@ -137,31 +151,31 @@ START_TEST(secure_error)
 
     if (pstrerror_s)
     {
-        check8("einval", 48, EINVAL, 0, 0, "Invalid argument");
-        check8("einval-exact", 17, EINVAL, 0, 0, "Invalid argument");
-        check8("einval-short1", 16, EINVAL, 0, 0, "Invalid argumen");
-        check8("einval-5", 5, EINVAL, 0, 0, "Inva");
-        check8("einval-1", 1, EINVAL, 0, 0, "");
-        check8("enoent", 30, ENOENT, 0, 0, "No such file or directory");
-        check8("erange", 30, ERANGE, 0, 0, "Result too large");
-        check8("zero", 30, 0, 0, 0, "No error");
-        check8("negative", 30, -1, 0, 0, "Unknown error");
-        check8("large", 30, 9999, 0, 0, "Unknown error");
+        check8("einval", 48, EINVAL, 0, 7, "Invalid argument");
+        check8("einval-exact", 17, EINVAL, 0, 7, "Invalid argument");
+        check8("einval-short1", 16, EINVAL, 0, 7, "Invalid argumen");
+        check8("einval-5", 5, EINVAL, 0, 7, "Inva");
+        check8("einval-1", 1, EINVAL, 0, 7, "");
+        check8("enoent", 30, ENOENT, 0, 7, "No such file or directory");
+        check8("erange", 30, ERANGE, 0, 7, "Result too large");
+        check8("zero", 30, 0, 0, 7, "No error");
+        check8("negative", 30, -1, 0, 7, "Unknown error");
+        check8("large", 30, 9999, 0, 7, "Unknown error");
     {
         int i;
         for (i = 0; i <= 43; i++)
         {
             char tag[12];
             sprintf(tag, "table-%d", i);
-            check8(tag, 80, i, 0, 0, expected_syserr[i]);
+            check8(tag, 80, i, 0, 7, expected_syserr[i]);
         }
     }
 
-        bytes(d); errno = 0; r = pstrerror_s(NULL, 30, EINVAL); e = errno;
+        bytes(d); errno = 7; r = pstrerror_s(NULL, 30, EINVAL); e = errno;
         ok(r == EINVAL, "sys8-null ret=%d\n", r); ok(e == EINVAL, "sys8-null errno=%d\n", e);
-        bytes(d); errno = 0; r = pstrerror_s(d, 0, EINVAL); e = errno;
+        bytes(d); errno = 7; r = pstrerror_s(d, 0, EINVAL); e = errno;
         ok(r == EINVAL, "sys8-zero ret=%d\n", r); ok(e == EINVAL, "sys8-zero errno=%d\n", e);
-        ok((unsigned char)d[0] == 0x66, "sys8-zero first=%02x\n", (unsigned char)d[0]);
+        ok(tail8(d, 0), "sys8-zero output changed\n");
     }
     else skip("strerror_s missing\n");
 
@@ -175,31 +189,31 @@ START_TEST(secure_error)
         checkuser("prefix-5", 5, EINVAL, "prefix", 0, ERANGE, ": Re");
         checkuser("enoent", 48, ENOENT, "open", 0, ENOENT, "open: No such file or directory");
         checkuser("long-prefix", 48, EINVAL, "abcdefghijklmnop", 0, EINVAL, "abcdefghijklmnop: Invalid argument");
-        errno = 0; bytes(d); r = p_strerror_s(NULL, 48, "prefix"); e = errno;
+        errno = 7; bytes(d); r = p_strerror_s(NULL, 48, "prefix"); e = errno;
         ok(r == EINVAL, "user8-null ret=%d\n", r); ok(e == EINVAL, "user8-null errno=%d\n", e);
-        errno = 0; bytes(d); r = p_strerror_s(d, 0, "prefix"); e = errno;
+        errno = 7; bytes(d); r = p_strerror_s(d, 0, "prefix"); e = errno;
         ok(r == EINVAL, "user8-zero ret=%d\n", r); ok(e == EINVAL, "user8-zero errno=%d\n", e);
-        ok((unsigned char)d[0] == 0x66, "user8-zero first=%02x\n", (unsigned char)d[0]);
+        ok(tail8(d, 0), "user8-zero output changed\n");
     }
     else skip("_strerror_s missing\n");
 
     if (p_wcserror_s)
     {
-        checkw("einval", 48, EINVAL, 0, 0, L"Invalid argument");
-        checkw("einval-exact", 17, EINVAL, 0, 0, L"Invalid argument");
-        checkw("einval-short1", 16, EINVAL, 0, 0, L"Invalid argumen");
-        checkw("einval-5", 5, EINVAL, 0, 0, L"Inva");
-        checkw("einval-1", 1, EINVAL, 0, 0, L"");
-        checkw("enoent", 30, ENOENT, 0, 0, L"No such file or directory");
-        checkw("erange", 30, ERANGE, 0, 0, L"Result too large");
-        checkw("zero", 30, 0, 0, 0, L"No error");
-        checkw("negative", 30, -1, 0, 0, L"Unknown error");
-        checkw("large", 30, 9999, 0, 0, L"Unknown error");
-        errno = 0; r = p_wcserror_s(NULL, 30, EINVAL); e = errno;
+        checkw("einval", 48, EINVAL, 0, 7, L"Invalid argument");
+        checkw("einval-exact", 17, EINVAL, 0, 7, L"Invalid argument");
+        checkw("einval-short1", 16, EINVAL, 0, 7, L"Invalid argumen");
+        checkw("einval-5", 5, EINVAL, 0, 7, L"Inva");
+        checkw("einval-1", 1, EINVAL, 0, 7, L"");
+        checkw("enoent", 30, ENOENT, 0, 7, L"No such file or directory");
+        checkw("erange", 30, ERANGE, 0, 7, L"Result too large");
+        checkw("zero", 30, 0, 0, 7, L"No error");
+        checkw("negative", 30, -1, 0, 7, L"Unknown error");
+        checkw("large", 30, 9999, 0, 7, L"Unknown error");
+        errno = 7; r = p_wcserror_s(NULL, 30, EINVAL); e = errno;
         ok(r == EINVAL, "sysw-null ret=%d\n", r); ok(e == EINVAL, "sysw-null errno=%d\n", e);
-        errno = 0; words(w); r = p_wcserror_s(w, 0, EINVAL); e = errno;
+        errno = 7; words(w); r = p_wcserror_s(w, 0, EINVAL); e = errno;
         ok(r == EINVAL, "sysw-zero ret=%d\n", r); ok(e == EINVAL, "sysw-zero errno=%d\n", e);
-        ok((unsigned int)w[0] == 0x6666, "sysw-zero first=%04x\n", (unsigned int)w[0]);
+        ok(tailw(w, 0), "sysw-zero output changed\n");
     }
     else skip("_wcserror_s missing\n");
 }

@@ -19,6 +19,7 @@ static DWORD SecondDestroyError;
 
 static HANDLE DestroyParentNow;
 static HANDLE ParentDestroyed;
+static BOOL HoldUntilParentFreed;
 
 static LRESULT CALLBACK
 ChildProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
@@ -29,7 +30,14 @@ ChildProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 
         SetEvent(DestroyParentNow);
         while (MsgWaitForMultipleObjects(1, &ParentDestroyed, FALSE, 5000, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1)
+        {
             PeekMessageW(&Msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+            if (HoldUntilParentFreed && ProcDestroy >= 2)
+            {
+                WaitForSingleObject(ParentDestroyed, 10000);
+                break;
+            }
+        }
     }
     else if (Message == WM_NCDESTROY)
         InterlockedIncrement(&ProcNcDestroy);
@@ -132,6 +140,51 @@ test_parent_destroyed_during_child_destroy(void)
     if (Hook)
         UnhookWindowsHookEx(Hook);
     CloseHandle(Thread);
+    CloseHandle(DestroyParentNow);
+    CloseHandle(ParentDestroyed);
+    DestroyParentNow = ParentDestroyed = NULL;
+}
+
+static DWORD WINAPI
+FreshChildThread(PVOID Param)
+{
+    HHOOK Hook;
+
+    Hook = SetWindowsHookExW(WH_CALLWNDPROC, CallWndHook, NULL, GetCurrentThreadId());
+    Child = CreateWindowExW(0, L"CrossThreadChild", L"", WS_CHILD | WS_VISIBLE, 0, 0, 100, 100,
+                            Parent, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Child != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    pump(50);
+    DestroyWindow(Child);
+    pump(100);
+    if (Hook)
+        UnhookWindowsHookEx(Hook);
+    return 0;
+}
+
+static void
+test_parent_freed_during_child_destroy(void)
+{
+    HANDLE Threads[2];
+
+    ProcDestroy = ProcNcDestroy = HookDestroy = 0;
+    ResetEvent(ChildReady);
+    DestroyParentNow = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ParentDestroyed = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HoldUntilParentFreed = TRUE;
+    Threads[0] = CreateThread(NULL, 0, DestroyingParentThread, NULL, 0, NULL);
+    WaitForSingleObject(ChildReady, 10000);
+    Threads[1] = CreateThread(NULL, 0, FreshChildThread, NULL, 0, NULL);
+    WaitForMultipleObjects(2, Threads, TRUE, 20000);
+
+    ok(!IsWindow(Child), "the child window outlived its own destruction\n");
+    ok(ProcDestroy == 2, "parent freed: the child window got %ld WM_DESTROY, expected 2\n", ProcDestroy);
+    ok(ProcNcDestroy == 1, "parent freed: the child window got %ld WM_NCDESTROY, expected 1\n", ProcNcDestroy);
+    ok(HookDestroy == 2, "parent freed: the WH_CALLWNDPROC hook saw %ld WM_DESTROY, expected 2\n", HookDestroy);
+
+    HoldUntilParentFreed = FALSE;
+    CloseHandle(Threads[0]);
+    CloseHandle(Threads[1]);
     CloseHandle(DestroyParentNow);
     CloseHandle(ParentDestroyed);
     DestroyParentNow = ParentDestroyed = NULL;
@@ -258,6 +311,7 @@ START_TEST(CrossThreadChildDestroy)
 
     test_cross_process();
     test_parent_destroyed_during_child_destroy();
+    test_parent_freed_during_child_destroy();
     CloseHandle(ChildReady);
 
     UnregisterClassW(L"CrossThreadChild", GetModuleHandleW(NULL));

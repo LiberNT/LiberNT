@@ -209,10 +209,6 @@ KdDisplayTransportKey(
 
 BOOLEAN
 NTAPI
-KdBugCheckDebuggerRequested(VOID);
-
-BOOLEAN
-NTAPI
 KdBugCheckBreakInPending(VOID);
 
 VOID
@@ -430,6 +426,10 @@ KdLogDbgPrint(
 VOID
 NTAPI
 KdStartPrintWriter(VOID);
+
+VOID
+NTAPI
+KdpGrowPrintLog(VOID);
 
 VOID
 NTAPI

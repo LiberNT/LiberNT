@@ -11,7 +11,10 @@ extern void func_wgl_fence_readback(void);
 extern void func_wgl_hidden_present(void);
 extern void func_wgl_context_rebind(void);
 extern void func_wgl_icd_adapter(void);
+extern void func_wgl_registered_icd(void);
 extern void func_wgl_flat_shading(void);
+extern void func_wgl_font_bitmaps(void);
+extern void func_wgl_font_outlines(void);
 extern void func_wgl_close_midrender(void);
 extern void func_wgl_gears_exit(void);
 extern void func_wgl_front_facing(void);
@@ -23,7 +26,11 @@ extern void func_wgl_gears(void);
 extern void func_wgl_monitor_off(void);
 extern void func_wgl_quiet_init(void);
 extern void func_wgl_destroyed_window(void);
+extern void func_wgl_window_offset(void);
 extern void func_wgl_resize(void);
+extern void func_wgl_compose_present(void);
+extern void func_wgl_share_lists(void);
+extern void func_wgl_swap_layers(void);
 
 const struct test winetest_testlist[] =
 {
@@ -36,7 +43,10 @@ const struct test winetest_testlist[] =
     { "wgl_hidden_present", func_wgl_hidden_present },
     { "wgl_context_rebind", func_wgl_context_rebind },
     { "wgl_icd_adapter", func_wgl_icd_adapter },
+    { "wgl_registered_icd", func_wgl_registered_icd },
     { "wgl_flat_shading", func_wgl_flat_shading },
+    { "wgl_font_bitmaps", func_wgl_font_bitmaps },
+    { "wgl_font_outlines", func_wgl_font_outlines },
     { "wgl_close_midrender", func_wgl_close_midrender },
     { "wgl_gears_exit", func_wgl_gears_exit },
     { "wgl_front_facing", func_wgl_front_facing },
@@ -48,7 +58,11 @@ const struct test winetest_testlist[] =
     { "wgl_monitor_off", func_wgl_monitor_off },
     { "wgl_quiet_init", func_wgl_quiet_init },
     { "wgl_destroyed_window", func_wgl_destroyed_window },
+    { "wgl_window_offset", func_wgl_window_offset },
     { "wgl_resize", func_wgl_resize },
+    { "wgl_compose_present", func_wgl_compose_present },
+    { "wgl_share_lists", func_wgl_share_lists },
+    { "wgl_swap_layers", func_wgl_swap_layers },
 
     { 0, 0 }
 };

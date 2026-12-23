@@ -401,9 +401,10 @@ Ndis6ReadExportName(
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
     QueryTable[0].Flags        = RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_DIRECT |
-                                 RTL_QUERY_REGISTRY_NOEXPAND;
+                                 RTL_QUERY_REGISTRY_NOEXPAND | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name         = L"Export";
     QueryTable[0].EntryContext = ExportName;
+    QueryTable[0].DefaultType  = (REG_MULTI_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     Status = RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, LinkageKeyBuffer,
                                     QueryTable, NULL, NULL);
@@ -651,7 +652,6 @@ Ndis6InitializeLogicalAdapter(
     _Inout_ PLOGICAL_ADAPTER Adapter)
 {
     PNDIS6_ADAPTER_EXT  Ext;
-    KIRQL               OldIrql;
     extern LIST_ENTRY   AdapterListHead;
     extern KSPIN_LOCK   AdapterListLock;
 
@@ -850,9 +850,7 @@ Ndis6InitializeLogicalAdapter(
 
     /* Insert into the global adapter list so legacy NdisOpenAdapter
      * (which calls MiniLocateDevice) can find this adapter by name. */
-    KeAcquireSpinLock(&AdapterListLock, &OldIrql);
-    InsertTailList(&AdapterListHead, &Adapter->ListEntry);
-    KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    MiniInsertAdapter(Adapter);
 
     return NDIS_STATUS_SUCCESS;
 }
@@ -884,6 +882,7 @@ Ndis6CreateLogicalAdapter(
      * The device object IS named — it's \Device\{GUID} — so that
      * ObReferenceObjectByName in the legacy NdisOpenAdapter path
      * can open it in addition to MiniLocateDevice finding it. */
+    /* TODO: link \DosDevices\{GUID} to the adapter so user mode can open \\.\{GUID} */
     Status = IoCreateDevice(
         DriverBlock->DriverObject,
         sizeof(LOGICAL_ADAPTER),
@@ -1015,6 +1014,74 @@ Ndis6CreateWdfLogicalAdapter(
     return NDIS_STATUS_SUCCESS;
 }
 
+static VOID NTAPI
+Ndis6ShutdownOnBugCheck(
+    _In_ PVOID Buffer,
+    _In_ ULONG Length)
+{
+    UNREFERENCED_PARAMETER(Length);
+    Ndis6CallMiniportShutdownEx((PLOGICAL_ADAPTER)Buffer, NdisShutdownBugCheck);
+}
+
+static VOID
+Ndis6ArmMiniportShutdown(
+    _In_ PLOGICAL_ADAPTER Adapter)
+{
+    PNDIS6_ADAPTER_EXT Ext = NDIS6_EXT(Adapter);
+    LONG Previous;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Ext->ShutdownBugCheckRegistered);
+    Previous = InterlockedExchange(&Ext->ShutdownState, NDIS6_SHUTDOWN_ARMED);
+    ASSERT(Previous == NDIS6_SHUTDOWN_NONE);
+    KeInitializeCallbackRecord(&Ext->ShutdownBugCheckRecord);
+    Ext->ShutdownBugCheckRegistered = KeRegisterBugCheckCallback(&Ext->ShutdownBugCheckRecord,
+                                                                 Ndis6ShutdownOnBugCheck,
+                                                                 Adapter,
+                                                                 sizeof(*Adapter),
+                                                                 (PUCHAR)"NDIS");
+}
+
+static VOID
+Ndis6DisarmMiniportShutdown(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Ext->ShutdownBugCheckRegistered)
+        return;
+    NT_VERIFY(KeDeregisterBugCheckCallback(&Ext->ShutdownBugCheckRecord));
+    Ext->ShutdownBugCheckRegistered = FALSE;
+}
+
+VOID
+Ndis6CallMiniportShutdownEx(
+    _In_ PLOGICAL_ADAPTER Adapter,
+    _In_ NDIS_SHUTDOWN_ACTION ShutdownAction)
+{
+    PNDIS6_ADAPTER_EXT Ext;
+    LONG Previous;
+
+    ASSERT(ShutdownAction == NdisShutdownPowerOff || ShutdownAction == NdisShutdownBugCheck);
+    ASSERT(ShutdownAction != NdisShutdownPowerOff || KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Adapter == NULL || !Adapter->IsNdis6)
+        return;
+    Ext = NDIS6_EXT(Adapter);
+    if (Ext == NULL || Ext->DriverBlock == NULL)
+        return;
+
+    Previous = InterlockedCompareExchange(&Ext->ShutdownState, NDIS6_SHUTDOWN_DONE, NDIS6_SHUTDOWN_ARMED);
+    if (Previous != NDIS6_SHUTDOWN_ARMED)
+        return;
+
+    if (ShutdownAction == NdisShutdownPowerOff)
+        MiniStopHangTimer(Adapter);
+
+    ASSERT(Ext->MiniportAdapterContext != NULL);
+    ASSERT(Ext->DriverBlock->Characteristics.ShutdownHandlerEx != NULL);
+    Ext->DriverBlock->Characteristics.ShutdownHandlerEx(Ext->MiniportAdapterContext, ShutdownAction);
+}
+
 /* ============================================================================
  *  Ndis6CallMiniportInitializeEx
  *
@@ -1113,6 +1180,9 @@ Ndis6CallMiniportInitializeEx(
             Adapter->NdisMiniportBlock.CheckForHangSeconds = 2;
         MiniStartHangTimer(Adapter);
     }
+
+    if (Status == NDIS_STATUS_SUCCESS)
+        Ndis6ArmMiniportShutdown(Adapter);
 
     return Status;
 }
@@ -1214,7 +1284,9 @@ Ndis6CallMiniportHaltEx(
     ExWaitForRundownProtectionRelease(&Ext->LegacyRequestRundown);
     Ext->LegacyRequestsClosed = TRUE;
 
-    if (Ext->DriverBlock->Characteristics.HaltHandlerEx != NULL &&
+    Ndis6DisarmMiniportShutdown(Ext);
+    if (InterlockedCompareExchange(&Ext->ShutdownState, NDIS6_SHUTDOWN_NONE, NDIS6_SHUTDOWN_ARMED) == NDIS6_SHUTDOWN_ARMED &&
+        Ext->DriverBlock->Characteristics.HaltHandlerEx != NULL &&
         Ext->MiniportAdapterContext != NULL)
     {
         Ext->DriverBlock->Characteristics.HaltHandlerEx(
@@ -1622,6 +1694,8 @@ Ndis6DestroyLogicalAdapter(
      * wait for snapshots already using it. This has to precede protocol and
      * filter callbacks: both registration paths drop AdapterListLock before
      * calling drivers and therefore need a real lifetime reference. */
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&AdapterListResource, TRUE);
     KeAcquireSpinLock(&AdapterListLock, &OldIrql);
     if (Adapter->ListEntry.Flink && Adapter->ListEntry.Blink &&
         Adapter->ListEntry.Flink != &Adapter->ListEntry)
@@ -1631,9 +1705,14 @@ Ndis6DestroyLogicalAdapter(
         Adapter->ListEntry.Blink = NULL;
     }
     KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    ExReleaseResourceLite(&AdapterListResource);
+    KeLeaveCriticalRegion();
 
     if (Ext)
+    {
         ExWaitForRundownProtectionRelease(&Ext->LifecycleRundown);
+        ASSERT(!Ext->ShutdownBugCheckRegistered);
+    }
 
     /* The normal halt path already emptied these lists. Keep destruction
      * symmetric for partial initialization and failed-start paths too. */
@@ -1740,7 +1819,6 @@ Ndis6CreateImInstance(
     PDEVICE_OBJECT      Fdo;
     NTSTATUS            Status;
     UNICODE_STRING      AdapterName;
-    KIRQL               OldIrql;
     extern LIST_ENTRY   AdapterListHead;
     extern KSPIN_LOCK   AdapterListLock;
 
@@ -1750,8 +1828,8 @@ Ndis6CreateImInstance(
 
     *AdapterOut = NULL;
 
-    /* Duplicate the supplied (NUL-terminated) device name for the FDO. */
-    if (!RtlCreateUnicodeString(&AdapterName, DeviceName->Buffer))
+    /* Duplicate the supplied device name for the FDO. */
+    if (!NT_SUCCESS(RtlDuplicateUnicodeString(RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE, DeviceName, &AdapterName)))
         return NDIS_STATUS_RESOURCES;
 
     Status = IoCreateDevice(DriverObject, sizeof(LOGICAL_ADAPTER),
@@ -1870,9 +1948,7 @@ Ndis6CreateImInstance(
     Fdo->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
     Fdo->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    KeAcquireSpinLock(&AdapterListLock, &OldIrql);
-    InsertTailList(&AdapterListHead, &Adapter->ListEntry);
-    KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    MiniInsertAdapter(Adapter);
 
     *AdapterOut = Adapter;
     return NDIS_STATUS_SUCCESS;
@@ -1992,7 +2068,8 @@ Ndis6ReadLwmInterface(
 
         HivePrefix = Hive == 0 ? L"\\Registry\\Machine\\System\\CurrentControlSet\\" :
                      Hive == 1 ? L"\\Registry\\Machine\\DEVICES\\" : NULL;
-        if (HivePrefix != NULL && PathLength != 0)
+        if (HivePrefix != NULL && PathLength != 0 &&
+            (wcslen(HivePrefix) + PathLength + 1) * sizeof(WCHAR) <= UNICODE_STRING_MAX_BYTES)
         {
             USHORT Size = (USHORT)((wcslen(HivePrefix) + PathLength + 1) * sizeof(WCHAR));
 

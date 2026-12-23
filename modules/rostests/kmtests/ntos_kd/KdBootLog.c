@@ -6,6 +6,7 @@
  */
 
 #include <kmt_test.h>
+#include <bootvolume.h>
 
 /* The writer keeps up to two 128 KB reserve steps of zeroes past what it has written */
 #define LOG_TAIL_BYTES (1024 * 1024)
@@ -23,7 +24,6 @@ GetBootLogName(
     UNICODE_STRING Target;
     HANDLE Link;
     NTSTATUS Status;
-    USHORT Index;
 
     InitializeObjectAttributes(&ObjectAttributes, &SystemRoot,
                                OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
@@ -49,12 +49,13 @@ GetBootLogName(
         return Status;
     }
 
-    for (Index = Target.Length / sizeof(WCHAR); Index > 0; Index--)
+    Name->Length = BootVolumeRootLength(&Target);
+    if (Name->Length == 0)
     {
-        if (Target.Buffer[Index - 1] == L'\\') break;
+        ExFreePoolWithTag(Name->Buffer, 'LBmK');
+        return STATUS_OBJECT_PATH_SYNTAX_BAD;
     }
 
-    Name->Length = Index * sizeof(WCHAR);
     return RtlAppendUnicodeToString(Name, L"lastboot.log");
 }
 
@@ -368,14 +369,88 @@ CheckClosedLog(
     ExFreePoolWithTag(Data, 'LBmK');
 }
 
+static
+VOID
+CheckReleasedOnLock(
+    _In_ PUNICODE_STRING Name)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT FileObject;
+    HANDLE Watch, Log;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwOpenFile(&Log, FILE_READ_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatus, 0,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_eq_hex(Status, STATUS_SHARING_VIOLATION);
+    if (NT_SUCCESS(Status))
+        ZwClose(Log);
+
+    Status = ZwOpenFile(&Watch, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &ObjectAttributes, &IoStatus,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = ObReferenceObjectByHandle(Watch, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = FsRtlNotifyVolumeEvent(FileObject, FSRTL_VOLUME_LOCK);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+
+        Status = ZwOpenFile(&Log, FILE_READ_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatus, 0,
+                            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+        ok(NT_SUCCESS(Status), "%wZ is still open after its volume was announced locked (0x%08lx)\n", Name, Status);
+        if (NT_SUCCESS(Status))
+            ZwClose(Log);
+
+        Status = FsRtlNotifyVolumeEvent(FileObject, FSRTL_VOLUME_LOCK_FAILED);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ObDereferenceObject(FileObject);
+    }
+    ZwClose(Watch);
+}
+
+static
+VOID
+CheckBootVolumeRoot(VOID)
+{
+    static const struct
+    {
+        UNICODE_STRING Target;
+        UNICODE_STRING Root;
+    } Tests[] =
+    {
+#define DEVICE L"\\ArcName\\multi(0)disk(0)rdisk(0)partition(2)"
+        { RTL_CONSTANT_STRING(DEVICE L"\\Windows"), RTL_CONSTANT_STRING(DEVICE L"\\") },
+        { RTL_CONSTANT_STRING(DEVICE L"\\OS\\Windows"), RTL_CONSTANT_STRING(DEVICE L"\\") },
+        { RTL_CONSTANT_STRING(DEVICE L"\\A\\B\\WinX"), RTL_CONSTANT_STRING(DEVICE L"\\") },
+#undef DEVICE
+    };
+    UNICODE_STRING Root;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Tests); Index++)
+    {
+        Root = Tests[Index].Target;
+        Root.Length = BootVolumeRootLength(&Tests[Index].Target);
+        ok(RtlEqualUnicodeString(&Root, &Tests[Index].Root, FALSE), "%wZ: the volume root is %wZ\n",
+           &Tests[Index].Target, &Root);
+    }
+}
+
 START_TEST(KdBootLog)
 {
     UNICODE_STRING Name, Previous;
     LARGE_INTEGER Interval;
-    CHAR Marker[64];
-    NTSTATUS Status, OpenStatus = STATUS_UNSUCCESSFUL;
-    BOOLEAN Found = FALSE, Stamped = FALSE;
-    ULONG Try, Count = 0;
+    CHAR Marker[64], QuietMarker[64];
+    NTSTATUS Status, DisableStatus, OpenStatus = STATUS_UNSUCCESSFUL, QuietOpenStatus = STATUS_UNSUCCESSFUL;
+    BOOLEAN Found = FALSE, Stamped = FALSE, QuietFound = FALSE, QuietStamped = FALSE;
+    ULONG Try, Count = 0, QuietCount = 0;
+
+    CheckBootVolumeRoot();
 
     Status = GetFilePortName(&Name);
     if (Status == STATUS_NOT_SUPPORTED)
@@ -393,17 +468,30 @@ START_TEST(KdBootLog)
     ok_eq_hex(Status, STATUS_SUCCESS);
     DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s\n", Marker);
 
+    Status = RtlStringCbPrintfA(QuietMarker, sizeof(QuietMarker), "KMT_BOOTLOG_QUIET_%I64x",
+                                KeQueryInterruptTime());
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    DisableStatus = KdDisableDebugger();
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s\n", QuietMarker);
+    if (NT_SUCCESS(DisableStatus))
+        KdEnableDebugger();
+
     Interval.QuadPart = -10000LL * 250;
-    for (Try = 0; Try < 20 && !Found; Try++)
+    for (Try = 0; Try < 20 && !(Found && QuietFound); Try++)
     {
         KeDelayExecutionThread(KernelMode, FALSE, &Interval);
         Found = LogContains(&Name, Marker, &OpenStatus, &Stamped, &Count);
+        QuietFound = LogContains(&Name, QuietMarker, &QuietOpenStatus, &QuietStamped, &QuietCount);
     }
 
     ok_eq_hex(OpenStatus, STATUS_SUCCESS);
     ok(Found, "%s did not reach %wZ\n", Marker, &Name);
     ok(Stamped, "%s is not preceded by the time since boot\n", Marker);
     ok(Count == 1, "%s is in %wZ %lu times\n", Marker, &Name, Count);
+    ok_eq_hex(QuietOpenStatus, STATUS_SUCCESS);
+    ok(QuietFound, "%s did not reach %wZ\n", QuietMarker, &Name);
+    ok(QuietStamped, "%s is not preceded by the time since boot\n", QuietMarker);
+    ok(QuietCount == 1, "%s is in %wZ %lu times\n", QuietMarker, &Name, QuietCount);
     ok_eq_ulong(LogHeadNuls(&Name), 0UL);
 
     Status = GetPreviousLogName(&Name, &Previous);
@@ -414,5 +502,6 @@ START_TEST(KdBootLog)
         ExFreePoolWithTag(Previous.Buffer, 'LBmK');
     }
 
+    CheckReleasedOnLock(&Name);
     ExFreePoolWithTag(Name.Buffer, 'LBmK');
 }

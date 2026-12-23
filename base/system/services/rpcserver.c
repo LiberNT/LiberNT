@@ -191,10 +191,6 @@ ScmCreateManagerHandle(LPWSTR lpDatabaseName,
 
     wcscpy(Ptr->DatabaseName, lpDatabaseName);
 
-    EnterCriticalSection(&ScmNotifyLock);
-    InsertTailList(&ScmManagerHandleList, &Ptr->ManagerListEntry);
-    LeaveCriticalSection(&ScmNotifyLock);
-
     *Handle = (SC_HANDLE)Ptr;
 
     return ERROR_SUCCESS;
@@ -356,7 +352,7 @@ ScmNotifyServiceStatus(PSERVICE lpService)
 }
 
 
-static VOID
+VOID
 ScmNotifyServiceDatabase(LPCWSTR lpServiceName,
                          DWORD dwEvent)
 {
@@ -465,32 +461,130 @@ ScmGetServiceFromHandle(SC_RPC_HANDLE Handle)
 
 
 static DWORD
+ScmCheckClientAccess(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PGENERIC_MAPPING GenericMapping,
+    _In_ DWORD dwDesiredAccess,
+    _Out_ PDWORD pdwGrantedAccess)
+{
+    PRIVILEGE_SET PrivilegeSet[8];
+    DWORD dwPrivilegeSetLength = sizeof(PrivilegeSet);
+    DWORD dwGrantedAccess = 0;
+    BOOL bAccessStatus = FALSE;
+    HANDLE hToken = NULL;
+    DWORD dwError = ERROR_SUCCESS;
+
+    *pdwGrantedAccess = 0;
+
+    if (SecurityDescriptor == NULL)
+    {
+        DPRINT1("No security descriptor, denying access\n");
+        return ERROR_ACCESS_DENIED;
+    }
+
+    RtlMapGenericMask(&dwDesiredAccess, GenericMapping);
+    if (RpcImpersonateClient(NULL) != RPC_S_OK)
+        return ERROR_ACCESS_DENIED;
+
+    if (!OpenThreadToken(GetCurrentThread(),
+                         TOKEN_QUERY,
+                         TRUE,
+                         &hToken))
+    {
+        dwError = GetLastError();
+        DPRINT1("OpenThreadToken() failed (Error %lu)\n", dwError);
+        goto done;
+    }
+
+    if (!AccessCheck(SecurityDescriptor,
+                     hToken,
+                     dwDesiredAccess,
+                     GenericMapping,
+                     PrivilegeSet,
+                     &dwPrivilegeSetLength,
+                     &dwGrantedAccess,
+                     &bAccessStatus))
+    {
+        dwError = GetLastError();
+        DPRINT1("AccessCheck() failed (Error %lu)\n", dwError);
+        goto done;
+    }
+
+    if (!bAccessStatus)
+    {
+        DPRINT("Access denied (desired %lx, granted %lx)\n",
+               dwDesiredAccess, dwGrantedAccess);
+        dwError = ERROR_ACCESS_DENIED;
+        goto done;
+    }
+
+done:
+    if (hToken != NULL)
+        CloseHandle(hToken);
+
+    if (RpcRevertToSelf() != RPC_S_OK)
+    {
+        /* Never return an impersonating worker to the RPC thread pool. */
+        if (!RevertToSelf())
+            RtlRaiseStatus(STATUS_CANNOT_IMPERSONATE);
+        return ERROR_ACCESS_DENIED;
+    }
+
+    if (dwError == ERROR_SUCCESS)
+        *pdwGrantedAccess = dwGrantedAccess;
+
+    return dwError;
+}
+
+
+static DWORD
 ScmCheckAccess(SC_HANDLE Handle,
                DWORD dwDesiredAccess)
 {
     PMANAGER_HANDLE hMgr;
+    PSECURITY_DESCRIPTOR pSecurityDescriptor;
+    PGENERIC_MAPPING pGenericMapping;
+    DWORD dwGrantedAccess = 0;
+    DWORD dwError;
 
     hMgr = (PMANAGER_HANDLE)Handle;
     if (hMgr->Handle.Tag == MANAGER_TAG)
     {
-        RtlMapGenericMask(&dwDesiredAccess,
-                          &ScmManagerMapping);
-
-        hMgr->Handle.DesiredAccess = dwDesiredAccess;
-
-        return ERROR_SUCCESS;
+        pSecurityDescriptor = ScmGetManagerSD();
+        pGenericMapping = &ScmManagerMapping;
     }
     else if (hMgr->Handle.Tag == SERVICE_TAG)
     {
-        RtlMapGenericMask(&dwDesiredAccess,
-                          &ScmServiceMapping);
+        PSERVICE_HANDLE hSvc = (PSERVICE_HANDLE)Handle;
 
-        hMgr->Handle.DesiredAccess = dwDesiredAccess;
+        if (hSvc->ServiceEntry == NULL ||
+            hSvc->ServiceEntry->pSecurityDescriptor == NULL)
+        {
+            DPRINT1("Service handle without a security descriptor\n");
+            return ERROR_INVALID_HANDLE;
+        }
 
-        return ERROR_SUCCESS;
+        pSecurityDescriptor = hSvc->ServiceEntry->pSecurityDescriptor;
+        pGenericMapping = &ScmServiceMapping;
+    }
+    else
+    {
+        return ERROR_INVALID_HANDLE;
     }
 
-    return ERROR_INVALID_HANDLE;
+    /* AccessCheck resolves MAXIMUM_ALLOWED natively: the granted mask then
+       holds the maximal subset the security descriptor allows the caller,
+       while plain requested rights are mandatory and deny the open. */
+    dwError = ScmCheckClientAccess(pSecurityDescriptor,
+                                   pGenericMapping,
+                                   dwDesiredAccess,
+                                   &dwGrantedAccess);
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+
+    hMgr->Handle.DesiredAccess = dwGrantedAccess;
+
+    return ERROR_SUCCESS;
 }
 
 
@@ -1540,8 +1634,6 @@ RDeleteService(
     lpService->bDeleted = TRUE;
 
     dwError = ScmMarkServiceForDelete(lpService);
-    if (dwError == ERROR_SUCCESS)
-        ScmNotifyServiceDatabase(lpService->lpServiceName, SERVICE_NOTIFY_DELETED);
 
 Done:
     /* Unlock the service database */
@@ -2820,13 +2912,10 @@ RCreateServiceW(
             goto done;
     }
 
-    /* Assign the default security descriptor */
-    if (dwServiceType & SERVICE_WIN32)
-    {
-        dwError = ScmCreateDefaultServiceSD(&lpService->pSecurityDescriptor);
-        if (dwError != ERROR_SUCCESS)
-            goto done;
-    }
+    /* Both driver and Win32 service handles undergo the same access check. */
+    dwError = ScmCreateDefaultServiceSD(&lpService->pSecurityDescriptor);
+    if (dwError != ERROR_SUCCESS)
+        goto done;
 
     /* Write service data to the registry */
     /* Create the service key */
@@ -2967,13 +3056,12 @@ RCreateServiceW(
             if (dwError != ERROR_SUCCESS)
                 goto done;
         }
-
-        /* Write the security descriptor */
-        dwError = ScmWriteSecurityDescriptor(hServiceKey,
-                                             lpService->pSecurityDescriptor);
-        if (dwError != ERROR_SUCCESS)
-            goto done;
     }
+
+    dwError = ScmWriteSecurityDescriptor(hServiceKey,
+                                         lpService->pSecurityDescriptor);
+    if (dwError != ERROR_SUCCESS)
+        goto done;
 
     dwError = ScmCreateServiceHandle(lpService,
                                      &hServiceHandle);
@@ -2993,6 +3081,9 @@ RCreateServiceW(
     DPRINT("CreateService - lpService->RefCount %u\n", lpService->RefCount);
 
 done:
+    if (dwError != ERROR_SUCCESS && lpService != NULL)
+        ScmDeleteServiceRecord(lpService);
+
     /* Unlock the service database */
     ScmUnlockDatabase();
 
@@ -3019,22 +3110,10 @@ done:
     }
     else
     {
-        if (lpService != NULL &&
-            lpService->lpServiceName != NULL)
-        {
-            /* Release the display name buffer */
-            HeapFree(GetProcessHeap(), 0, lpService->lpDisplayName);
-        }
-
         if (hServiceHandle)
         {
             /* Remove the service handle */
             HeapFree(GetProcessHeap(), 0, hServiceHandle);
-        }
-
-        if (lpService != NULL)
-        {
-            /* FIXME: remove the service entry */
         }
     }
 
@@ -3250,6 +3329,11 @@ ROpenSCManagerW(
         HeapFree(GetProcessHeap(), 0, hHandle);
         return dwError;
     }
+
+    /* A denied open frees the handle without going through RCloseServiceHandle. */
+    EnterCriticalSection(&ScmNotifyLock);
+    InsertTailList(&ScmManagerHandleList, &((PMANAGER_HANDLE)hHandle)->ManagerListEntry);
+    LeaveCriticalSection(&ScmNotifyLock);
 
     *lpScHandle = (SC_RPC_HANDLE)hHandle;
     DPRINT("*hScm = %p\n", *lpScHandle);
@@ -5911,6 +5995,9 @@ RQueryServiceConfig2A(
     DPRINT("RQueryServiceConfig2A() called hService %p dwInfoLevel %u, lpBuffer %p cbBufSize %u pcbBytesNeeded %p\n",
            hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
 
+    if (dwInfoLevel == SERVICE_CONFIG_SERVICE_SID_INFO)
+        return RQueryServiceConfig2W(hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
+
     if (!lpBuffer)
         return ERROR_INVALID_ADDRESS;
 
@@ -6146,7 +6233,7 @@ RQueryServiceConfig2W(
     if (ScmShutdown)
         return ERROR_SHUTDOWN_IN_PROGRESS;
 
-    if (!ScmIsSupportedConfigLevel(dwInfoLevel))
+    if (dwInfoLevel != SERVICE_CONFIG_SERVICE_SID_INFO && !ScmIsSupportedConfigLevel(dwInfoLevel))
     {
         return ERROR_INVALID_LEVEL;
     }
@@ -6174,6 +6261,15 @@ RQueryServiceConfig2W(
 
     /* Lock the service database shared */
     ScmLockDatabaseShared();
+    if (dwInfoLevel == SERVICE_CONFIG_SERVICE_SID_INFO)
+    {
+        *pcbBytesNeeded = sizeof(SERVICE_SID_INFO);
+        if (cbBufSize < sizeof(SERVICE_SID_INFO))
+            dwError = ERROR_INSUFFICIENT_BUFFER;
+        else
+            ((LPSERVICE_SID_INFO)lpBuffer)->dwServiceSidType = lpService->dwServiceSidType;
+        goto done;
+    }
 
     dwError = ScmOpenServiceKey(lpService->lpServiceName,
                                 KEY_READ,

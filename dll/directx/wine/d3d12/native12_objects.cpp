@@ -9,6 +9,8 @@
 #include "native12_device.h"
 #include "native12_objects.h"
 #include <winternl.h>
+#include <assert.h>
+#include <float.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 
@@ -19,12 +21,117 @@ static_assert(sizeof(D3D12_STREAM_OUTPUT_BUFFER_VIEW) == sizeof(D3D12DDI_STREAM_
         "stream output view layout");
 static_assert(sizeof(D3D12_BOX) == sizeof(D3D12DDI_BOX), "box layout");
 
+template<typename Function> struct Native12NoCall;
+template<typename... Arguments> struct Native12NoCall<void (APIENTRY *)(Arguments...)>
+{
+    static void APIENTRY Call(Arguments...) {}
+};
+
+/* A closed or failed command list calls this table, so nothing recorded into it reaches the driver. */
+static const NATIVE12_LIST_FUNCS Native12NoListFunctions =
+{
+#define NATIVE12_NO_CALL(name) Native12NoCall<decltype(NATIVE12_LIST_FUNCS::name)>::Call,
+    NATIVE12_NO_CALL(pfnCloseCommandList)
+    NATIVE12_NO_CALL(pfnResetCommandList)
+    NATIVE12_NO_CALL(pfnDrawInstanced)
+    NATIVE12_NO_CALL(pfnDrawIndexedInstanced)
+    NATIVE12_NO_CALL(pfnDispatch)
+    NATIVE12_NO_CALL(pfnClearUnorderedAccessViewUint)
+    NATIVE12_NO_CALL(pfnClearUnorderedAccessViewFloat)
+    NATIVE12_NO_CALL(pfnClearRenderTargetView)
+    NATIVE12_NO_CALL(pfnClearDepthStencilView)
+    NATIVE12_NO_CALL(pfnDiscardResource)
+    NATIVE12_NO_CALL(pfnCopyTextureRegion)
+    NATIVE12_NO_CALL(pfnResourceCopy)
+    NATIVE12_NO_CALL(pfnCopyTiles)
+    NATIVE12_NO_CALL(pfnCopyBufferRegion)
+    NATIVE12_NO_CALL(pfnResourceResolveSubresource)
+    NATIVE12_NO_CALL(pfnExecuteBundle)
+    NATIVE12_NO_CALL(pfnExecuteIndirect)
+    NATIVE12_NO_CALL(pfnResourceBarrier)
+    NATIVE12_NO_CALL(pfnBlt)
+    NATIVE12_NO_CALL(pfnPresent)
+    NATIVE12_NO_CALL(pfnBeginQuery)
+    NATIVE12_NO_CALL(pfnEndQuery)
+    NATIVE12_NO_CALL(pfnResolveQueryData)
+    NATIVE12_NO_CALL(pfnSetPredication)
+    NATIVE12_NO_CALL(pfnIaSetTopology)
+    NATIVE12_NO_CALL(pfnRsSetViewports)
+    NATIVE12_NO_CALL(pfnRsSetScissorRects)
+    NATIVE12_NO_CALL(pfnOmSetBlendFactor)
+    NATIVE12_NO_CALL(pfnOmSetStencilRef)
+    NATIVE12_NO_CALL(pfnSetPipelineState)
+    NATIVE12_NO_CALL(pfnSetDescriptorHeaps)
+    NATIVE12_NO_CALL(pfnSetComputeRootSignature)
+    NATIVE12_NO_CALL(pfnSetGraphicsRootSignature)
+    NATIVE12_NO_CALL(pfnSetComputeRootDescriptorTable)
+    NATIVE12_NO_CALL(pfnSetGraphicsRootDescriptorTable)
+    NATIVE12_NO_CALL(pfnSetComputeRoot32BitConstant)
+    NATIVE12_NO_CALL(pfnSetGraphicsRoot32BitConstant)
+    NATIVE12_NO_CALL(pfnSetComputeRoot32BitConstants)
+    NATIVE12_NO_CALL(pfnSetGraphicsRoot32BitConstants)
+    NATIVE12_NO_CALL(pfnSetComputeRootConstantBufferView)
+    NATIVE12_NO_CALL(pfnSetGraphicsRootConstantBufferView)
+    NATIVE12_NO_CALL(pfnSetComputeRootShaderResourceView)
+    NATIVE12_NO_CALL(pfnSetGraphicsRootShaderResourceView)
+    NATIVE12_NO_CALL(pfnSetComputeRootUnorderedAccessView)
+    NATIVE12_NO_CALL(pfnSetGraphicsRootUnorderedAccessView)
+    NATIVE12_NO_CALL(pfnIASetIndexBuffer)
+    NATIVE12_NO_CALL(pfnIASetVertexBuffers)
+    NATIVE12_NO_CALL(pfnSOSetTargets)
+    NATIVE12_NO_CALL(pfnOMSetRenderTargets)
+    NATIVE12_NO_CALL(pfnSetMarker)
+    NATIVE12_NO_CALL(pfnClearRootArguments)
+    NATIVE12_NO_CALL(pfnAtomicCopyBufferRegion)
+    NATIVE12_NO_CALL(pfnOMSetDepthBounds)
+    NATIVE12_NO_CALL(pfnSetSamplePositions)
+    NATIVE12_NO_CALL(pfnResourceResolveSubresourceRegion)
+    NATIVE12_NO_CALL(pfnSetProtectedResourceSession)
+    NATIVE12_NO_CALL(pfnWriteBufferImmediate)
+    NATIVE12_NO_CALL(pfnSetViewInstanceMask)
+    NATIVE12_NO_CALL(pfnInitializeMetaCommand)
+    NATIVE12_NO_CALL(pfnExecuteMetaCommand)
+    NATIVE12_NO_CALL(pfnBuildRaytracingAccelerationStructure)
+    NATIVE12_NO_CALL(pfnEmitRaytracingAccelerationStructurePostbuildInfo)
+    NATIVE12_NO_CALL(pfnCopyRaytracingAccelerationStructure)
+    NATIVE12_NO_CALL(pfnSetPipelineState1)
+    NATIVE12_NO_CALL(pfnDispatchRays)
+    NATIVE12_NO_CALL(pfnRSSetShadingRate)
+    NATIVE12_NO_CALL(pfnRSSetShadingRateImage)
+    NATIVE12_NO_CALL(pfnDispatchMesh)
+    NATIVE12_NO_CALL(pfnBarrier)
+    NATIVE12_NO_CALL(pfnOmSetAlphaBlendFactor)
+    NATIVE12_NO_CALL(pfnOmSetFrontAndBackStencilRef)
+    NATIVE12_NO_CALL(pfnRSSetDepthBias)
+    NATIVE12_NO_CALL(pfnIASetIndexBufferStripCutValue)
+    NATIVE12_NO_CALL(pfnSetProgram)
+    NATIVE12_NO_CALL(pfnDispatchGraph)
+#undef NATIVE12_NO_CALL
+};
+static_assert(sizeof(NATIVE12_LIST_FUNCS) == 75 * sizeof(void *), "every command list function has an empty version");
+
+enum Native12ListTypes : UINT
+{
+    LIST_DIRECT = 1u << D3D12_COMMAND_LIST_TYPE_DIRECT,
+    LIST_COMPUTE = LIST_DIRECT | 1u << D3D12_COMMAND_LIST_TYPE_COMPUTE,
+    LIST_COPY = LIST_COMPUTE | 1u << D3D12_COMMAND_LIST_TYPE_COPY,
+    LIST_GRAPHICS = LIST_DIRECT | 1u << D3D12_COMMAND_LIST_TYPE_BUNDLE,
+    LIST_SHADER = LIST_COMPUTE | 1u << D3D12_COMMAND_LIST_TYPE_BUNDLE,
+};
+
+enum Native12PassRules : UINT
+{
+    PASS_CLOSED = 1,
+    PASS_NOT_SUSPENDED = 2,
+    PASS_WORK = PASS_CLOSED | PASS_NOT_SUSPENDED,
+};
+
 void Native12SetCommandListErrorObject(HANDLE handle, HRESULT hr)
 {
     Native12CommandList *list = static_cast<Native12CommandList *>(handle);
     if (!list || Native12VideoListError(handle, hr)) return;
     WARN("Driver reported error %#lx on command list %p.\n", hr, list);
-    if (SUCCEEDED(list->error)) list->error = hr;
+    list->Fail(hr);
 }
 
 void Native12SetCommandListTableObject(HANDLE handle, HANDLE table)
@@ -38,7 +145,7 @@ void Native12SetCommandListTableObject(HANDLE handle, HANDLE table)
         WARN("Ignoring unknown command list table %p.\n", table);
         return;
     }
-    list->table = functions;
+    list->SetDriverTable(functions);
 }
 
 static D3D12DDI_CPU_DESCRIPTOR_HANDLE Native12CpuHandle(D3D12_CPU_DESCRIPTOR_HANDLE handle)
@@ -68,7 +175,8 @@ HRESULT Native12CommandList::Initialize(D3D12_COMMAND_LIST_TYPE list_type, Nativ
 {
     type = list_type;
     id = static_cast<UINT64>(InterlockedIncrement64(&device->list_sequence));
-    table = &device->list_functions;
+    table = &Native12NoListFunctions;
+    driver_table = &device->list_functions;
 
     D3D12DDIARG_CREATE_COMMAND_LIST_0040 args = {};
     args.Type = type == D3D12_COMMAND_LIST_TYPE_BUNDLE ? D3D12DDI_COMMAND_LIST_TYPE_BUNDLE
@@ -101,7 +209,7 @@ HRESULT Native12CommandList::Initialize(D3D12_COMMAND_LIST_TYPE list_type, Nativ
     }
     recorder_created = true;
     dred_enabled = (type == D3D12_COMMAND_LIST_TYPE_DIRECT || type == D3D12_COMMAND_LIST_TYPE_COMPUTE)
-            && device->dred_auto_breadcrumbs == D3D12_DRED_ENABLEMENT_FORCED_ON && table->pfnWriteBufferImmediate
+            && device->dred_auto_breadcrumbs == D3D12_DRED_ENABLEMENT_FORCED_ON && driver_table->pfnWriteBufferImmediate
             && (device->options.WriteBufferImmediateQueueFlags & args.QueueFlags);
     return pool ? Reset(pool, initial_state) : S_OK;
 }
@@ -150,11 +258,33 @@ Native12CommandList::~Native12CommandList()
     }
 }
 
-bool Native12CommandList::RejectInBundle()
+void Native12CommandList::SetDriverTable(const NATIVE12_LIST_FUNCS *functions)
 {
-    if (type != D3D12_COMMAND_LIST_TYPE_BUNDLE) return false;
-    if (SUCCEEDED(error)) error = E_FAIL;
+    if (table == driver_table) table = functions;
+    driver_table = functions;
+}
+
+void Native12CommandList::Fail(HRESULT hr)
+{
+    assert(FAILED(hr));
+    if (SUCCEEDED(error)) error = hr;
+    table = &Native12NoListFunctions;
+}
+
+bool Native12CommandList::Refused(HRESULT hr)
+{
+    if (SUCCEEDED(hr)) return false;
+    Fail(hr);
     return true;
+}
+
+bool Native12CommandList::Enter(UINT lists, UINT pass_rules)
+{
+    if ((lists & (1u << type)) && !(pass_open && (pass_rules & PASS_CLOSED))
+            && !(pass_suspended && (pass_rules & PASS_NOT_SUSPENDED)))
+        return true;
+    Fail(E_FAIL);
+    return false;
 }
 
 void Native12CommandList::SetDefaultPipelineState()
@@ -199,17 +329,64 @@ D3D12_COMMAND_LIST_TYPE STDMETHODCALLTYPE Native12CommandList::GetType() { retur
 HRESULT STDMETHODCALLTYPE Native12CommandList::Close()
 {
     if (!recording) return E_FAIL;
+    if (pass_open || open_queries) Fail(E_FAIL);
     table->pfnCloseCommandList(driver);
+    table = &Native12NoListFunctions;
     recording = false;
     if (allocator) InterlockedCompareExchangePointer(reinterpret_cast<void *volatile *>(&allocator->recording_list),
             NULL, this);
     return error;
 }
 
+void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
+{
+    static const FLOAT blend_factor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    static const D3D12DDI_VERTEX_BUFFER_VIEW vertex_buffers[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
+    static const D3D12DDI_STREAM_OUTPUT_BUFFER_VIEW stream_buffers[D3D12_SO_BUFFER_SLOT_COUNT] = {};
+    static const D3D12DDI_SHADING_RATE_COMBINER_0062 combiners[D3D12_RS_SET_SHADING_RATE_COMBINER_COUNT] = {};
+    const D3D12DDI_HRESOURCE no_resource = {};
+
+    assert(recording);
+    if (type != D3D12_COMMAND_LIST_TYPE_DIRECT && type != D3D12_COMMAND_LIST_TYPE_BUNDLE
+            && type != D3D12_COMMAND_LIST_TYPE_COMPUTE)
+        return;
+    ZeroMemory(bound_heaps, sizeof(bound_heaps));
+    ZeroMemory(root_arguments, sizeof(root_arguments));
+    graphics_bound = compute_bound = raytracing_bound = false;
+    if (type != D3D12_COMMAND_LIST_TYPE_COMPUTE)
+        table->pfnIaSetTopology(driver, static_cast<D3D12DDI_PRIMITIVE_TOPOLOGY>(D3D_PRIMITIVE_TOPOLOGY_UNDEFINED));
+    table->pfnSetDescriptorHeaps(driver, 0, NULL);
+    if (type == D3D12_COMMAND_LIST_TYPE_DIRECT)
+    {
+        table->pfnIASetVertexBuffers(driver, 0, ARRAYSIZE(vertex_buffers), vertex_buffers);
+        table->pfnIASetIndexBuffer(driver, NULL);
+        table->pfnSOSetTargets(driver, 0, ARRAYSIZE(stream_buffers), stream_buffers);
+        table->pfnOMSetRenderTargets(driver, 0, NULL, FALSE, NULL);
+        table->pfnRsSetViewports(driver, 0, NULL);
+        table->pfnRsSetScissorRects(driver, 0, NULL);
+        table->pfnOmSetBlendFactor(driver, blend_factor);
+        table->pfnOmSetStencilRef(driver, 0);
+        if (device->options.DepthBoundsTestSupported)
+            table->pfnOMSetDepthBounds(driver, 0.0f, 1.0f);
+        if (device->options.VariableShadingRateTier != D3D12DDI_VARIABLE_SHADING_RATE_TIER_NOT_SUPPORTED)
+            table->pfnRSSetShadingRate(driver, D3D12DDI_SHADING_RATE_0062_1X1, combiners);
+        if (device->options.VariableShadingRateTier == D3D12DDI_VARIABLE_SHADING_RATE_TIER_2)
+            table->pfnRSSetShadingRateImage(driver, no_resource);
+    }
+    if (type != D3D12_COMMAND_LIST_TYPE_BUNDLE)
+    {
+        table->pfnSetPredication(driver, no_resource, 0, D3D12DDI_PREDICATION_OP_EQUAL_ZERO);
+        table->pfnClearRootArguments(driver);
+    }
+    if (pipeline_state) SetPipelineState(pipeline_state);
+    else SetDefaultPipelineState();
+}
+
 HRESULT STDMETHODCALLTYPE Native12CommandList::Reset(ID3D12CommandAllocator *pool,
         ID3D12PipelineState *initial_state)
 {
     if (recording || !pool) return E_FAIL;
+    if (FAILED(error)) return error;
     Native12CommandAllocator *target = static_cast<Native12CommandAllocator *>(pool);
     if (target->type != type) return E_INVALIDARG;
     if (InterlockedCompareExchangePointer(reinterpret_cast<void *volatile *>(&target->recording_list), this, NULL))
@@ -217,7 +394,10 @@ HRESULT STDMETHODCALLTYPE Native12CommandList::Reset(ID3D12CommandAllocator *poo
     Native12CommandAllocator *previous = allocator;
     allocator = target;
     allocator->AddInternal();
-    error = S_OK;
+    assert(table == &Native12NoListFunctions);
+    table = driver_table;
+    pass_open = pass_suspended = pass_resumed = false;
+    open_queries = 0;
     device->functions.pfnCommandRecorderSetCommandPoolAsTarget(device->driver_device, recorder, target->driver);
     D3D12DDIARG_RESETCOMMANDLIST_0040 args = {};
     args.hDrvCommandRecorder = recorder;
@@ -232,33 +412,23 @@ HRESULT STDMETHODCALLTYPE Native12CommandList::Reset(ID3D12CommandAllocator *poo
         table->pfnWriteBufferImmediate(driver, 1, &parameter, &mode);
     }
     if (previous) previous->ReleaseInternal();
-    if (type != D3D12_COMMAND_LIST_TYPE_BUNDLE)
-    {
-        D3D12DDI_HRESOURCE no_buffer = {};
-        table->pfnSetPredication(driver, no_buffer, 0, D3D12DDI_PREDICATION_OP_EQUAL_ZERO);
-    }
-    graphics_bound = compute_bound = pipeline_set = false;
+    pipeline_set = false;
     pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-    ZeroMemory(root_arguments, sizeof(root_arguments));
-    if (initial_state) SetPipelineState(initial_state);
-    else SetDefaultPipelineState();
+    SetDefaultState(initial_state);
     return error;
 }
 
 void STDMETHODCALLTYPE Native12CommandList::ClearState(ID3D12PipelineState *pipeline_state)
 {
-    if (RejectInBundle()) return;
-    table->pfnClearRootArguments(driver);
-    graphics_bound = compute_bound = false;
-    ZeroMemory(root_arguments, sizeof(root_arguments));
-    if (pipeline_state) SetPipelineState(pipeline_state);
-    else SetDefaultPipelineState();
+    if (!Enter(LIST_COMPUTE, PASS_CLOSED)) return;
+    SetDefaultState(pipeline_state);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::DrawInstanced(UINT vertex_count, UINT instance_count,
         UINT start_vertex, UINT start_instance)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_DRAWINSTANCED);
+    if (!Enter(LIST_GRAPHICS, PASS_NOT_SUSPENDED)) return;
     if (type != D3D12_COMMAND_LIST_TYPE_BUNDLE && !graphics_bound) return;
     table->pfnDrawInstanced(driver, vertex_count, instance_count, start_vertex, start_instance);
 }
@@ -267,6 +437,7 @@ void STDMETHODCALLTYPE Native12CommandList::DrawIndexedInstanced(UINT index_coun
         UINT start_index, INT base_vertex, UINT start_instance)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_DRAWINDEXEDINSTANCED);
+    if (!Enter(LIST_GRAPHICS, PASS_NOT_SUSPENDED)) return;
     if (type != D3D12_COMMAND_LIST_TYPE_BUNDLE && !graphics_bound) return;
     table->pfnDrawIndexedInstanced(driver, index_count, instance_count, start_index, base_vertex, start_instance);
 }
@@ -274,6 +445,7 @@ void STDMETHODCALLTYPE Native12CommandList::DrawIndexedInstanced(UINT index_coun
 void STDMETHODCALLTYPE Native12CommandList::Dispatch(UINT x, UINT y, UINT z)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_DISPATCH);
+    if (!Enter(LIST_SHADER, PASS_WORK)) return;
     if (type != D3D12_COMMAND_LIST_TYPE_BUNDLE && !compute_bound) return;
     table->pfnDispatch(driver, x, y, z);
 }
@@ -282,7 +454,10 @@ void STDMETHODCALLTYPE Native12CommandList::CopyBufferRegion(ID3D12Resource *dst
         ID3D12Resource *src, UINT64 src_offset, UINT64 byte_count)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_COPYBUFFERREGION);
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_COPY, PASS_WORK)) return;
+    if (Refused(d3d12_runtime_check_copy_buffer(Native12ListResource(dst).Get(), dst_offset,
+            Native12ListResource(src).Get(), src_offset, byte_count)) || !byte_count)
+        return;
     table->pfnCopyBufferRegion(driver, Native12Placement(dst, dst_offset), Native12Placement(src, src_offset),
             byte_count);
 }
@@ -323,14 +498,15 @@ void STDMETHODCALLTYPE Native12CommandList::CopyTextureRegion(const D3D12_TEXTUR
         UINT dst_x, UINT dst_y, UINT dst_z, const D3D12_TEXTURE_COPY_LOCATION *src, const D3D12_BOX *src_box)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_COPYTEXTUREREGION);
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_COPY, PASS_WORK)) return;
     D3D12DDIARG_BUFFER_PLACEMENT dst_placement, src_placement;
     D3D12DDIARG_PLACED_RESOURCE dst_placed, src_placed;
     D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT dst_layout = {}, src_layout = {};
 
-    if (!dst || !src) return;
-    if (src_box && (src_box->left >= src_box->right || src_box->top >= src_box->bottom
-            || src_box->front >= src_box->back))
+    BOOL empty;
+    if (Refused(d3d12_runtime_check_copy_texture(&device->validation, dst,
+            Native12ListResource(dst ? dst->pResource : NULL).Get(), dst_x, dst_y, dst_z, src,
+            Native12ListResource(src ? src->pResource : NULL).Get(), &src_box, &empty)) || empty)
         return;
     Native12CopyLocation(dst, &dst_placement, &dst_placed, &dst_layout);
     Native12CopyLocation(src, &src_placement, &src_placed, &src_layout);
@@ -341,8 +517,8 @@ void STDMETHODCALLTYPE Native12CommandList::CopyTextureRegion(const D3D12_TEXTUR
 void STDMETHODCALLTYPE Native12CommandList::CopyResource(ID3D12Resource *dst, ID3D12Resource *src)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_COPYRESOURCE);
-    if (RejectInBundle()) return;
-    if (!dst || !src) return;
+    if (!Enter(LIST_COPY, PASS_WORK)) return;
+    if (Refused(d3d12_runtime_check_copy_resource(Native12ListResource(dst).Get(), Native12ListResource(src).Get()))) return;
     table->pfnResourceCopy(driver, Native12UnwrapResource(dst)->driver, Native12UnwrapResource(src)->driver);
 }
 
@@ -351,7 +527,7 @@ void STDMETHODCALLTYPE Native12CommandList::CopyTiles(ID3D12Resource *tiled,
         UINT64 buffer_offset, D3D12_TILE_COPY_FLAGS flags)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_COPYTILES);
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_COPY, PASS_WORK)) return;
     if (!tiled || !buffer || !start || !size) return;
     table->pfnCopyTiles(driver, Native12UnwrapResource(tiled)->driver,
             reinterpret_cast<const D3D12DDI_TILED_RESOURCE_COORDINATE *>(start),
@@ -363,46 +539,53 @@ void STDMETHODCALLTYPE Native12CommandList::ResolveSubresource(ID3D12Resource *d
         ID3D12Resource *src, UINT src_sub_resource, DXGI_FORMAT format)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_RESOLVESUBRESOURCE);
-    if (RejectInBundle()) return;
-    if (!dst || !src) return;
+    if (!Enter(LIST_DIRECT, PASS_WORK)) return;
+    if (Refused(d3d12_runtime_check_resolve(&device->validation, Native12ListResource(dst).Get(), dst_sub_resource, 0, 0,
+            Native12ListResource(src).Get(), src_sub_resource, NULL, format, D3D12_RESOLVE_MODE_AVERAGE)))
+        return;
     table->pfnResourceResolveSubresource(driver, Native12UnwrapResource(dst)->driver, dst_sub_resource,
             Native12UnwrapResource(src)->driver, src_sub_resource, format);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::IASetPrimitiveTopology(D3D12_PRIMITIVE_TOPOLOGY topology)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     table->pfnIaSetTopology(driver, static_cast<D3D12DDI_PRIMITIVE_TOPOLOGY>(topology));
 }
 
 void STDMETHODCALLTYPE Native12CommandList::RSSetViewports(UINT count, const D3D12_VIEWPORT *viewports)
 {
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_DIRECT)) return;
     table->pfnRsSetViewports(driver, count, reinterpret_cast<const D3D12DDI_VIEWPORT *>(viewports));
 }
 
 void STDMETHODCALLTYPE Native12CommandList::RSSetScissorRects(UINT count, const D3D12_RECT *rects)
 {
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_DIRECT)) return;
     table->pfnRsSetScissorRects(driver, count, rects);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::OMSetBlendFactor(const FLOAT blend_factor[4])
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     static const FLOAT ones[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
     table->pfnOmSetBlendFactor(driver, blend_factor ? blend_factor : ones);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::OMSetStencilRef(UINT stencil_ref)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     table->pfnOmSetStencilRef(driver, stencil_ref);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::SetPipelineState(ID3D12PipelineState *pipeline_state)
 {
+    if (!Enter(LIST_SHADER)) return;
     if (!pipeline_state) return;
     Native12PipelineState *pipeline = static_cast<Native12PipelineState *>(pipeline_state);
     compute_bound = pipeline->compute;
     graphics_bound = !pipeline->compute;
+    raytracing_bound = false;
     pipeline_set = true;
     pipeline_flags = pipeline->flags;
     table->pfnSetPipelineState(driver, pipeline->driver);
@@ -453,17 +636,32 @@ UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *b
 void STDMETHODCALLTYPE Native12CommandList::ResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER *barriers)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_RESOURCEBARRIER);
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_COPY, PASS_NOT_SUSPENDED)) return;
     D3D12DDIARG_RESOURCE_BARRIER_0022 local[16];
     D3D12DDIARG_RESOURCE_BARRIER_0022 *converted = local;
     UINT used;
 
-    if (!count || !barriers) return;
+    if (!recording || !count || !barriers) return;
+    for (UINT i = 0; i < count; ++i)
+    {
+        ID3D12Resource *first = barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION ? barriers[i].Transition.pResource
+                : barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING ? barriers[i].Aliasing.pResourceBefore
+                : barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_UAV ? barriers[i].UAV.pResource : NULL;
+        ID3D12Resource *second = barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING
+                ? barriers[i].Aliasing.pResourceAfter : NULL;
+        if (Refused(d3d12_runtime_check_barrier(&device->validation, type, &barriers[i], Native12ListResource(first).Get(),
+                Native12ListResource(second).Get())))
+            return;
+    }
     if (count > ARRAYSIZE(local))
     {
         converted = static_cast<D3D12DDIARG_RESOURCE_BARRIER_0022 *>(
                 HeapAlloc(GetProcessHeap(), 0, count * sizeof(*converted)));
-        if (!converted) return;
+        if (!converted)
+        {
+            Fail(E_OUTOFMEMORY);
+            return;
+        }
     }
     used = Native12ConvertResourceBarriers(count, barriers, converted);
     if (used) table->pfnResourceBarrier(driver, used, converted);
@@ -473,26 +671,49 @@ void STDMETHODCALLTYPE Native12CommandList::ResourceBarrier(UINT count, const D3
 void STDMETHODCALLTYPE Native12CommandList::ExecuteBundle(ID3D12GraphicsCommandList *command_list)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_EXECUTEBUNDLE);
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_DIRECT, PASS_NOT_SUSPENDED)) return;
     if (!command_list) return;
     Native12CommandList *bundle = static_cast<Native12CommandList *>(command_list);
+    bool valid = !bundle->recording && bundle->type == D3D12_COMMAND_LIST_TYPE_BUNDLE;
+    for (UINT i = 0; i < ARRAYSIZE(bound_heaps); ++i)
+        valid = valid && (!bundle->bound_heaps[i] || bundle->bound_heaps[i] == bound_heaps[i]);
+    if (!valid)
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    /* The driver never closed a failed bundle, so it must not run one. */
+    if (FAILED(bundle->error)) return;
     table->pfnExecuteBundle(driver, bundle->driver);
     ZeroMemory(root_arguments, sizeof(root_arguments));
     if (bundle->pipeline_set)
     {
         graphics_bound = bundle->graphics_bound;
         compute_bound = bundle->compute_bound;
+        raytracing_bound = bundle->raytracing_bound;
         pipeline_flags = bundle->pipeline_flags;
     }
 }
 
 void STDMETHODCALLTYPE Native12CommandList::SetDescriptorHeaps(UINT count, ID3D12DescriptorHeap *const *heaps)
 {
+    if (!Enter(LIST_SHADER)) return;
     D3D12DDI_HDESCRIPTORHEAP handles[D3D12DDI_DESCRIPTOR_HEAP_TYPE_NUM_TYPES];
 
-    if (count > ARRAYSIZE(handles)) return;
+    const D3D12_DESCRIPTOR_HEAP_DESC *descs[ARRAYSIZE(handles)];
+
+    count = min(count, static_cast<UINT>(ARRAYSIZE(handles)));
     for (UINT i = 0; i < count; ++i)
-        handles[i] = static_cast<Native12DescriptorHeap *>(heaps[i])->driver;
+        descs[i] = heaps[i] ? &static_cast<Native12DescriptorHeap *>(heaps[i])->desc : NULL;
+    if (Refused(d3d12_runtime_check_set_heaps(count, descs))) return;
+    ZeroMemory(bound_heaps, sizeof(bound_heaps));
+    for (UINT i = 0; i < count; ++i)
+    {
+        const Native12DescriptorHeap *heap = static_cast<Native12DescriptorHeap *>(heaps[i]);
+        assert(heap->desc.Type < ARRAYSIZE(bound_heaps));
+        bound_heaps[heap->desc.Type] = heap;
+        handles[i] = heap->driver;
+    }
     table->pfnSetDescriptorHeaps(driver, count, handles);
 }
 
@@ -581,17 +802,20 @@ void Native12CommandList::RecordRootConstants(UINT bind_point, UINT index, UINT 
 
 void STDMETHODCALLTYPE Native12CommandList::SetComputeRootSignature(ID3D12RootSignature *root_signature)
 {
+    if (!Enter(LIST_SHADER)) return;
     BindRootSignature(1, static_cast<Native12RootSignature *>(root_signature));
 }
 
 void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRootSignature(ID3D12RootSignature *root_signature)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     BindRootSignature(0, static_cast<Native12RootSignature *>(root_signature));
 }
 
 void STDMETHODCALLTYPE Native12CommandList::SetComputeRootDescriptorTable(UINT index,
         D3D12_GPU_DESCRIPTOR_HANDLE base_descriptor)
 {
+    if (!Enter(LIST_SHADER)) return;
     RecordRootValue(1, index, base_descriptor.ptr);
     table->pfnSetComputeRootDescriptorTable(driver, index, Native12GpuHandle(base_descriptor));
 }
@@ -599,18 +823,21 @@ void STDMETHODCALLTYPE Native12CommandList::SetComputeRootDescriptorTable(UINT i
 void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRootDescriptorTable(UINT index,
         D3D12_GPU_DESCRIPTOR_HANDLE base_descriptor)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     RecordRootValue(0, index, base_descriptor.ptr);
     table->pfnSetGraphicsRootDescriptorTable(driver, index, Native12GpuHandle(base_descriptor));
 }
 
 void STDMETHODCALLTYPE Native12CommandList::SetComputeRoot32BitConstant(UINT index, UINT data, UINT dst_offset)
 {
+    if (!Enter(LIST_SHADER)) return;
     RecordRootConstants(1, index, 1, &data, dst_offset);
     table->pfnSetComputeRoot32BitConstant(driver, index, data, dst_offset);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRoot32BitConstant(UINT index, UINT data, UINT dst_offset)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     RecordRootConstants(0, index, 1, &data, dst_offset);
     table->pfnSetGraphicsRoot32BitConstant(driver, index, data, dst_offset);
 }
@@ -618,6 +845,7 @@ void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRoot32BitConstant(UINT in
 void STDMETHODCALLTYPE Native12CommandList::SetComputeRoot32BitConstants(UINT index, UINT count,
         const void *data, UINT dst_offset)
 {
+    if (!Enter(LIST_SHADER)) return;
     RecordRootConstants(1, index, count, data, dst_offset);
     table->pfnSetComputeRoot32BitConstants(driver, index, count, data, dst_offset);
 }
@@ -625,6 +853,7 @@ void STDMETHODCALLTYPE Native12CommandList::SetComputeRoot32BitConstants(UINT in
 void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRoot32BitConstants(UINT index, UINT count,
         const void *data, UINT dst_offset)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     RecordRootConstants(0, index, count, data, dst_offset);
     table->pfnSetGraphicsRoot32BitConstants(driver, index, count, data, dst_offset);
 }
@@ -632,6 +861,7 @@ void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRoot32BitConstants(UINT i
 void STDMETHODCALLTYPE Native12CommandList::SetComputeRootConstantBufferView(UINT index,
         D3D12_GPU_VIRTUAL_ADDRESS address)
 {
+    if (!Enter(LIST_SHADER)) return;
     RecordRootValue(1, index, address);
     table->pfnSetComputeRootConstantBufferView(driver, index, address);
 }
@@ -639,6 +869,7 @@ void STDMETHODCALLTYPE Native12CommandList::SetComputeRootConstantBufferView(UIN
 void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRootConstantBufferView(UINT index,
         D3D12_GPU_VIRTUAL_ADDRESS address)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     RecordRootValue(0, index, address);
     table->pfnSetGraphicsRootConstantBufferView(driver, index, address);
 }
@@ -646,6 +877,7 @@ void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRootConstantBufferView(UI
 void STDMETHODCALLTYPE Native12CommandList::SetComputeRootShaderResourceView(UINT index,
         D3D12_GPU_VIRTUAL_ADDRESS address)
 {
+    if (!Enter(LIST_SHADER)) return;
     RecordRootValue(1, index, address);
     table->pfnSetComputeRootShaderResourceView(driver, index, address);
 }
@@ -653,6 +885,7 @@ void STDMETHODCALLTYPE Native12CommandList::SetComputeRootShaderResourceView(UIN
 void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRootShaderResourceView(UINT index,
         D3D12_GPU_VIRTUAL_ADDRESS address)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     RecordRootValue(0, index, address);
     table->pfnSetGraphicsRootShaderResourceView(driver, index, address);
 }
@@ -660,6 +893,7 @@ void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRootShaderResourceView(UI
 void STDMETHODCALLTYPE Native12CommandList::SetComputeRootUnorderedAccessView(UINT index,
         D3D12_GPU_VIRTUAL_ADDRESS address)
 {
+    if (!Enter(LIST_SHADER)) return;
     RecordRootValue(1, index, address);
     table->pfnSetComputeRootUnorderedAccessView(driver, index, address);
 }
@@ -667,18 +901,21 @@ void STDMETHODCALLTYPE Native12CommandList::SetComputeRootUnorderedAccessView(UI
 void STDMETHODCALLTYPE Native12CommandList::SetGraphicsRootUnorderedAccessView(UINT index,
         D3D12_GPU_VIRTUAL_ADDRESS address)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     RecordRootValue(0, index, address);
     table->pfnSetGraphicsRootUnorderedAccessView(driver, index, address);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::IASetIndexBuffer(const D3D12_INDEX_BUFFER_VIEW *view)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     table->pfnIASetIndexBuffer(driver, reinterpret_cast<const D3D12DDI_INDEX_BUFFER_VIEW *>(view));
 }
 
 void STDMETHODCALLTYPE Native12CommandList::IASetVertexBuffers(UINT start_slot, UINT count,
         const D3D12_VERTEX_BUFFER_VIEW *views)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     table->pfnIASetVertexBuffers(driver, start_slot, count,
             reinterpret_cast<const D3D12DDI_VERTEX_BUFFER_VIEW *>(views));
 }
@@ -686,7 +923,7 @@ void STDMETHODCALLTYPE Native12CommandList::IASetVertexBuffers(UINT start_slot, 
 void STDMETHODCALLTYPE Native12CommandList::SOSetTargets(UINT start_slot, UINT count,
         const D3D12_STREAM_OUTPUT_BUFFER_VIEW *views)
 {
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_DIRECT)) return;
     table->pfnSOSetTargets(driver, start_slot, count,
             reinterpret_cast<const D3D12DDI_STREAM_OUTPUT_BUFFER_VIEW *>(views));
 }
@@ -695,7 +932,12 @@ void STDMETHODCALLTYPE Native12CommandList::OMSetRenderTargets(UINT count,
         const D3D12_CPU_DESCRIPTOR_HANDLE *render_targets, BOOL single_handle,
         const D3D12_CPU_DESCRIPTOR_HANDLE *depth_stencil)
 {
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_DIRECT, PASS_CLOSED)) return;
+    if (count > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT)
+    {
+        Fail(E_FAIL);
+        return;
+    }
     static_assert(sizeof(D3D12_CPU_DESCRIPTOR_HANDLE) == sizeof(D3D12DDI_CPU_DESCRIPTOR_HANDLE), "descriptor");
     table->pfnOMSetRenderTargets(driver, count,
             reinterpret_cast<const D3D12DDI_CPU_DESCRIPTOR_HANDLE *>(render_targets), single_handle,
@@ -706,7 +948,7 @@ void STDMETHODCALLTYPE Native12CommandList::ClearDepthStencilView(D3D12_CPU_DESC
         D3D12_CLEAR_FLAGS flags, FLOAT depth, UINT8 stencil, UINT rect_count, const D3D12_RECT *rects)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_CLEARDEPTHSTENCILVIEW);
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_DIRECT, PASS_WORK)) return;
     DXGI_FORMAT format = device->GetDsvFormat(dsv.ptr);
     if (format == DXGI_FORMAT_D16_UNORM || format == DXGI_FORMAT_D32_FLOAT)
         flags = static_cast<D3D12_CLEAR_FLAGS>(flags & ~D3D12_CLEAR_FLAG_STENCIL);
@@ -718,8 +960,15 @@ void STDMETHODCALLTYPE Native12CommandList::ClearRenderTargetView(D3D12_CPU_DESC
         const FLOAT color[4], UINT rect_count, const D3D12_RECT *rects)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_CLEARRENDERTARGETVIEW);
-    if (RejectInBundle()) return;
-    table->pfnClearRenderTargetView(driver, Native12CpuHandle(rtv), color, rect_count, rects);
+    if (!Enter(LIST_DIRECT, PASS_WORK)) return;
+    bool area = !rect_count;
+    for (UINT i = 0; i < rect_count && !area; ++i)
+        area = rects[i].left < rects[i].right && rects[i].top < rects[i].bottom;
+    if (!area) return;
+    FLOAT flushed[4];
+    for (UINT i = 0; i < ARRAYSIZE(flushed); ++i)
+        flushed[i] = color[i] > -FLT_MIN && color[i] < FLT_MIN ? color[i] * 0.0f : color[i];
+    table->pfnClearRenderTargetView(driver, Native12CpuHandle(rtv), flushed, rect_count, rects);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::ClearUnorderedAccessViewUint(D3D12_GPU_DESCRIPTOR_HANDLE gpu_handle,
@@ -727,7 +976,7 @@ void STDMETHODCALLTYPE Native12CommandList::ClearUnorderedAccessViewUint(D3D12_G
         const D3D12_RECT *rects)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_CLEARUNORDEREDACCESSVIEW);
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_COMPUTE, PASS_WORK)) return;
     if (!resource) return;
     table->pfnClearUnorderedAccessViewUint(driver, Native12GpuHandle(gpu_handle), Native12CpuHandle(cpu_handle),
             Native12UnwrapResource(resource)->driver, values, rect_count, rects);
@@ -738,7 +987,7 @@ void STDMETHODCALLTYPE Native12CommandList::ClearUnorderedAccessViewFloat(D3D12_
         const D3D12_RECT *rects)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_CLEARUNORDEREDACCESSVIEW);
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_COMPUTE, PASS_WORK)) return;
     if (!resource) return;
     table->pfnClearUnorderedAccessViewFloat(driver, Native12GpuHandle(gpu_handle), Native12CpuHandle(cpu_handle),
             Native12UnwrapResource(resource)->driver, values, rect_count, rects);
@@ -747,10 +996,10 @@ void STDMETHODCALLTYPE Native12CommandList::ClearUnorderedAccessViewFloat(D3D12_
 void STDMETHODCALLTYPE Native12CommandList::DiscardResource(ID3D12Resource *resource,
         const D3D12_DISCARD_REGION *region)
 {
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_COMPUTE, PASS_CLOSED)) return;
     D3D12DDIARG_DISCARD_RESOURCE_0003 args = {};
 
-    if (!resource) return;
+    if (!resource || Refused(d3d12_runtime_check_discard(Native12ListResource(resource).Get(), region))) return;
     Native12Resource *target = Native12UnwrapResource(resource);
     if (region)
     {
@@ -766,8 +1015,11 @@ void STDMETHODCALLTYPE Native12CommandList::DiscardResource(ID3D12Resource *reso
 void STDMETHODCALLTYPE Native12CommandList::BeginQuery(ID3D12QueryHeap *heap, D3D12_QUERY_TYPE query_type,
         UINT index)
 {
-    if (RejectInBundle()) return;
-    if (!heap) return;
+    if (!Enter(LIST_DIRECT)) return;
+    if (Refused(d3d12_runtime_check_query(type, heap ? &static_cast<Native12QueryHeap *>(heap)->desc : NULL, query_type,
+            index, TRUE)))
+        return;
+    ++open_queries;
     table->pfnBeginQuery(driver, static_cast<Native12QueryHeap *>(heap)->driver,
             static_cast<D3D12DDI_QUERY_TYPE>(query_type), index);
 }
@@ -775,8 +1027,11 @@ void STDMETHODCALLTYPE Native12CommandList::BeginQuery(ID3D12QueryHeap *heap, D3
 void STDMETHODCALLTYPE Native12CommandList::EndQuery(ID3D12QueryHeap *heap, D3D12_QUERY_TYPE query_type,
         UINT index)
 {
-    if (RejectInBundle()) return;
-    if (!heap) return;
+    if (!Enter(LIST_COPY)) return;
+    if (Refused(d3d12_runtime_check_query(type, heap ? &static_cast<Native12QueryHeap *>(heap)->desc : NULL, query_type,
+            index, FALSE)))
+        return;
+    if (query_type != D3D12_QUERY_TYPE_TIMESTAMP) --open_queries;
     table->pfnEndQuery(driver, static_cast<Native12QueryHeap *>(heap)->driver,
             static_cast<D3D12DDI_QUERY_TYPE>(query_type), index);
 }
@@ -785,7 +1040,10 @@ void STDMETHODCALLTYPE Native12CommandList::ResolveQueryData(ID3D12QueryHeap *he
         UINT start, UINT count, ID3D12Resource *buffer, UINT64 offset)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_RESOLVEQUERYDATA);
-    if (!heap || !buffer) return;
+    if (!Enter(LIST_COPY, PASS_WORK)) return;
+    if (Refused(d3d12_runtime_check_resolve_query(type, heap ? &static_cast<Native12QueryHeap *>(heap)->desc : NULL,
+            query_type, start, count, Native12ListResource(buffer).Get(), offset)))
+        return;
     table->pfnResolveQueryData(driver, static_cast<Native12QueryHeap *>(heap)->driver,
             static_cast<D3D12DDI_QUERY_TYPE>(query_type), start, count, Native12UnwrapResource(buffer)->driver,
             offset);
@@ -794,7 +1052,8 @@ void STDMETHODCALLTYPE Native12CommandList::ResolveQueryData(ID3D12QueryHeap *he
 void STDMETHODCALLTYPE Native12CommandList::SetPredication(ID3D12Resource *buffer, UINT64 offset,
         D3D12_PREDICATION_OP operation)
 {
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_COMPUTE)) return;
+    if (Refused(d3d12_runtime_check_predication(Native12ListResource(buffer).Get(), offset, operation))) return;
     D3D12DDI_HRESOURCE handle = {};
     if (buffer) handle = Native12UnwrapResource(buffer)->driver;
     table->pfnSetPredication(driver, handle, offset, static_cast<D3D12DDI_PREDICATION_OP>(operation));
@@ -813,13 +1072,64 @@ void STDMETHODCALLTYPE Native12CommandList::EndEvent()
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_ENDEVENT);
 }
 
+void Native12CommandList::ResetIndirectArguments(const Native12CommandSignature *commands)
+{
+    static const UINT zeros[D3D12_MAX_ROOT_COST] = {};
+    D3D12_INDIRECT_ARGUMENT_TYPE action = commands->arguments[commands->desc.NumArgumentDescs - 1].Type;
+    bool compute = action == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH || action == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS;
+
+    for (UINT i = 0; i < commands->desc.NumArgumentDescs; ++i)
+    {
+        const D3D12_INDIRECT_ARGUMENT_DESC &argument = commands->arguments[i];
+        switch (argument.Type)
+        {
+            case D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW:
+            {
+                D3D12_VERTEX_BUFFER_VIEW none = {};
+                IASetVertexBuffers(argument.VertexBuffer.Slot, 1, &none);
+                break;
+            }
+            case D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW:
+                IASetIndexBuffer(NULL);
+                break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT:
+                assert(argument.Constant.Num32BitValuesToSet <= ARRAYSIZE(zeros));
+                if (compute) SetComputeRoot32BitConstants(argument.Constant.RootParameterIndex,
+                        argument.Constant.Num32BitValuesToSet, zeros, argument.Constant.DestOffsetIn32BitValues);
+                else SetGraphicsRoot32BitConstants(argument.Constant.RootParameterIndex,
+                        argument.Constant.Num32BitValuesToSet, zeros, argument.Constant.DestOffsetIn32BitValues);
+                break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW:
+                if (compute) SetComputeRootConstantBufferView(argument.ConstantBufferView.RootParameterIndex, 0);
+                else SetGraphicsRootConstantBufferView(argument.ConstantBufferView.RootParameterIndex, 0);
+                break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW:
+                if (compute) SetComputeRootShaderResourceView(argument.ShaderResourceView.RootParameterIndex, 0);
+                else SetGraphicsRootShaderResourceView(argument.ShaderResourceView.RootParameterIndex, 0);
+                break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW:
+                if (compute) SetComputeRootUnorderedAccessView(argument.UnorderedAccessView.RootParameterIndex, 0);
+                else SetGraphicsRootUnorderedAccessView(argument.UnorderedAccessView.RootParameterIndex, 0);
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 void STDMETHODCALLTYPE Native12CommandList::ExecuteIndirect(ID3D12CommandSignature *signature, UINT max_count,
         ID3D12Resource *arguments, UINT64 argument_offset, ID3D12Resource *count, UINT64 count_offset)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_EXECUTEINDIRECT);
-    if (!signature || !arguments) return;
-    table->pfnExecuteIndirect(driver, static_cast<Native12CommandSignature *>(signature)->driver, max_count,
-            Native12Placement(arguments, argument_offset), Native12Placement(count, count_offset));
+    if (!Enter(LIST_SHADER, PASS_NOT_SUSPENDED)) return;
+    if (!signature) return;
+    const Native12CommandSignature *commands = static_cast<Native12CommandSignature *>(signature);
+    if (Refused(d3d12_runtime_check_execute_indirect(type, &commands->desc, max_count,
+            Native12ListResource(arguments).Get(), argument_offset, Native12ListResource(count).Get(), count_offset)))
+        return;
+    table->pfnExecuteIndirect(driver, commands->driver, max_count, Native12Placement(arguments, argument_offset),
+            Native12Placement(count, count_offset));
+    ResetIndirectArguments(commands);
 }
 
 static_assert(sizeof(D3D12_SAMPLE_POSITION) == sizeof(D3D12DDI_SAMPLE_POSITION), "sample position layout");
@@ -833,7 +1143,11 @@ void STDMETHODCALLTYPE Native12CommandList::AtomicCopyBufferUINT(ID3D12Resource 
         ID3D12Resource *src, UINT64 src_offset, UINT, ID3D12Resource *const *, const D3D12_SUBRESOURCE_RANGE_UINT64 *)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_ATOMICCOPYBUFFERUINT);
-    if (!dst || !src || !table->pfnAtomicCopyBufferRegion) return;
+    if (!Enter(LIST_COPY, PASS_WORK)) return;
+    if (Refused(dst_offset % sizeof(UINT) || src_offset % sizeof(UINT) ? E_INVALIDARG
+            : d3d12_runtime_check_copy_buffer(Native12ListResource(dst).Get(), dst_offset,
+            Native12ListResource(src).Get(), src_offset, sizeof(UINT))) || !table->pfnAtomicCopyBufferRegion)
+        return;
     table->pfnAtomicCopyBufferRegion(driver, Native12Placement(dst, dst_offset), Native12Placement(src, src_offset),
             sizeof(UINT));
 }
@@ -842,20 +1156,25 @@ void STDMETHODCALLTYPE Native12CommandList::AtomicCopyBufferUINT64(ID3D12Resourc
         ID3D12Resource *src, UINT64 src_offset, UINT, ID3D12Resource *const *, const D3D12_SUBRESOURCE_RANGE_UINT64 *)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_ATOMICCOPYBUFFERUINT64);
-    if (!dst || !src || !table->pfnAtomicCopyBufferRegion) return;
+    if (!Enter(LIST_COPY, PASS_WORK)) return;
+    if (Refused(dst_offset % sizeof(UINT64) || src_offset % sizeof(UINT64) ? E_INVALIDARG
+            : d3d12_runtime_check_copy_buffer(Native12ListResource(dst).Get(), dst_offset,
+            Native12ListResource(src).Get(), src_offset, sizeof(UINT64))) || !table->pfnAtomicCopyBufferRegion)
+        return;
     table->pfnAtomicCopyBufferRegion(driver, Native12Placement(dst, dst_offset), Native12Placement(src, src_offset),
             sizeof(UINT64));
 }
 
 void STDMETHODCALLTYPE Native12CommandList::OMSetDepthBounds(FLOAT min, FLOAT max)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     if (table->pfnOMSetDepthBounds) table->pfnOMSetDepthBounds(driver, min, max);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::SetSamplePositions(UINT sample_count, UINT pixel_count,
         D3D12_SAMPLE_POSITION *positions)
 {
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_GRAPHICS)) return;
     if (table->pfnSetSamplePositions)
         table->pfnSetSamplePositions(driver, sample_count, pixel_count,
                 reinterpret_cast<D3D12DDI_SAMPLE_POSITION *>(positions));
@@ -866,8 +1185,11 @@ void STDMETHODCALLTYPE Native12CommandList::ResolveSubresourceRegion(ID3D12Resou
         D3D12_RESOLVE_MODE mode)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_RESOLVESUBRESOURCEREGION);
-    if (RejectInBundle()) return;
-    if (!dst || !src || !table->pfnResourceResolveSubresourceRegion) return;
+    if (!Enter(LIST_DIRECT, PASS_WORK)) return;
+    if (Refused(d3d12_runtime_check_resolve(&device->validation, Native12ListResource(dst).Get(), dst_sub_resource, dst_x,
+            dst_y, Native12ListResource(src).Get(), src_sub_resource, src_rect, format, mode)))
+        return;
+    if (!table->pfnResourceResolveSubresourceRegion) return;
     table->pfnResourceResolveSubresourceRegion(driver, Native12UnwrapResource(dst)->driver, dst_sub_resource, dst_x,
             dst_y, Native12UnwrapResource(src)->driver, src_sub_resource, src_rect, format,
             static_cast<D3D12DDI_RESOLVE_MODE>(mode));
@@ -875,41 +1197,56 @@ void STDMETHODCALLTYPE Native12CommandList::ResolveSubresourceRegion(ID3D12Resou
 
 void STDMETHODCALLTYPE Native12CommandList::SetViewInstanceMask(UINT mask)
 {
+    if (!Enter(LIST_GRAPHICS)) return;
     if (table->pfnSetViewInstanceMask) table->pfnSetViewInstanceMask(driver, mask);
+}
+
+HRESULT Native12WriteBufferImmediate(PFND3D12DDI_WRITEBUFFERIMMEDIATE_0032 write, D3D12DDI_HCOMMANDLIST list, UINT count,
+        const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *parameters, const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes)
+{
+    /* NULL means DEFAULT for every write, but drivers read the array the spec makes optional. */
+    static const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 defaults[16] = {};
+
+    for (UINT i = 0; modes && i < count; ++i)
+    {
+        if (parameters[i].Dest % sizeof(UINT) || (modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT
+                && modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN
+                && modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT))
+            return E_INVALIDARG;
+    }
+    if (modes)
+        write(list, count, reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters),
+                reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *>(modes));
+    for (UINT done = 0; !modes && done < count; done += ARRAYSIZE(defaults))
+        write(list, min(count - done, (UINT)ARRAYSIZE(defaults)),
+                reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters + done), defaults);
+    return S_OK;
 }
 
 void STDMETHODCALLTYPE Native12CommandList::WriteBufferImmediate(UINT count,
         const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *parameters, const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_WRITEBUFFERIMMEDIATE);
-    if (!count || !parameters || !table->pfnWriteBufferImmediate) return;
-    for (UINT i = 0; modes && i < count; ++i)
+    if (pass_suspended)
     {
-        if (modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT && modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN
-                && modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT)
-        {
-            if (SUCCEEDED(error)) error = E_INVALIDARG;
-            return;
-        }
-    }
-    /* NULL means DEFAULT for every write, but drivers read the array the spec makes optional. */
-    if (!modes)
-    {
-        static const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 defaults[16] = {};
-        for (UINT done = 0; done < count; done += ARRAYSIZE(defaults))
-            table->pfnWriteBufferImmediate(driver, min(count - done, (UINT)ARRAYSIZE(defaults)),
-                    reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters + done), defaults);
+        Fail(E_FAIL);
         return;
     }
-    table->pfnWriteBufferImmediate(driver, count,
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters),
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *>(modes));
+    if (recording && !(device->ImmediateWriteLists() & (1u << type)))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    if (!count || !parameters || !table->pfnWriteBufferImmediate) return;
+    const HRESULT hr = Native12WriteBufferImmediate(table->pfnWriteBufferImmediate, driver, count, parameters, modes);
+    if (FAILED(hr)) Fail(hr);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::SetProtectedResourceSession(ID3D12ProtectedResourceSession *session)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_SETPROTECTEDRESOURCESESSION);
     D3D12DDI_HPROTECTEDRESOURCESESSION_0030 none = {};
+    if (!Enter(LIST_COPY, PASS_CLOSED)) return;
     if (!session && table->pfnSetProtectedResourceSession) table->pfnSetProtectedResourceSession(driver, none);
 }
 
@@ -939,7 +1276,7 @@ void Native12CommandList::AddPassResolve(const D3D12_RENDER_PASS_ENDING_ACCESS &
             HeapAlloc(GetProcessHeap(), 0, bytes));
     if (!entry.parameters)
     {
-        if (SUCCEEDED(error)) error = E_OUTOFMEMORY;
+        Fail(E_OUTOFMEMORY);
         return;
     }
     memcpy(entry.parameters, resolve.pSubresourceParameters, bytes);
@@ -969,13 +1306,44 @@ static bool Native12PassBindsRaster(D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE type
     }
 }
 
+static bool Native12PassAccessMismatch(D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE begin,
+        D3D12_RENDER_PASS_ENDING_ACCESS_TYPE end)
+{
+    return (begin == D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_NO_ACCESS) != (end == D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_NO_ACCESS);
+}
+
 void STDMETHODCALLTYPE Native12CommandList::BeginRenderPass(UINT count,
         const D3D12_RENDER_PASS_RENDER_TARGET_DESC *targets, const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC *depth,
         D3D12_RENDER_PASS_FLAGS flags)
 {
     D3D12_CPU_DESCRIPTOR_HANDLE handles[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT];
 
-    if (count > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT || (count && !targets)) return;
+    if (!Enter(LIST_DIRECT)) return;
+    if (pass_open || (pass_suspended && !(flags & D3D12_RENDER_PASS_FLAG_RESUMING_PASS)))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    if (count > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT)
+    {
+        Fail(E_FAIL);
+        return;
+    }
+    if (count && !targets) return;
+    for (UINT i = 0; i < count; ++i)
+        if (Native12PassAccessMismatch(targets[i].BeginningAccess.Type, targets[i].EndingAccess.Type))
+        {
+            Fail(E_INVALIDARG);
+            return;
+        }
+    if (depth && (Native12PassAccessMismatch(depth->DepthBeginningAccess.Type, depth->DepthEndingAccess.Type)
+            || Native12PassAccessMismatch(depth->StencilBeginningAccess.Type, depth->StencilEndingAccess.Type)))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    if ((flags & D3D12_RENDER_PASS_FLAG_RESUMING_PASS) && !pass_suspended) pass_resumed = true;
+    pass_suspended = false;
     ClearPassResolves();
     pass_flags = flags;
     UINT bound = 0;
@@ -1016,10 +1384,18 @@ void STDMETHODCALLTYPE Native12CommandList::BeginRenderPass(UINT count,
             AddPassResolve(depth->StencilEndingAccess);
         }
     }
+    pass_open = true;
 }
 
 void STDMETHODCALLTYPE Native12CommandList::EndRenderPass()
 {
+    if (!Enter(LIST_DIRECT)) return;
+    if (!pass_open)
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    pass_open = false;
     for (UINT i = 0; i < pass_resolve_count; ++i)
     {
         const Native12PassResolve &entry = pass_resolves[i];
@@ -1031,20 +1407,102 @@ void STDMETHODCALLTYPE Native12CommandList::EndRenderPass()
         }
     }
     ClearPassResolves();
+    pass_suspended = !!(pass_flags & D3D12_RENDER_PASS_FLAG_SUSPENDING_PASS);
     pass_flags = D3D12_RENDER_PASS_FLAG_NONE;
 }
 
 void STDMETHODCALLTYPE Native12CommandList::InitializeMetaCommand(ID3D12MetaCommand *, const void *, SIZE_T) {}
 void STDMETHODCALLTYPE Native12CommandList::ExecuteMetaCommand(ID3D12MetaCommand *, const void *, SIZE_T) {}
+
+bool Native12CommandList::EnterRaytracing(UINT lists, UINT pass_rules)
+{
+    if (!Enter(lists, pass_rules)) return false;
+    if (device->validation.raytracing_tier) return true;
+    Fail(E_FAIL);
+    return false;
+}
+
 void STDMETHODCALLTYPE Native12CommandList::BuildRaytracingAccelerationStructure(
-        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC *, UINT,
-        const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *) {}
+        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC *desc, UINT count,
+        const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *infos)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_BUILDRAYTRACINGACCELERATIONSTRUCTURE);
+    D3D12DDIARG_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_0054 args = {};
+
+    if (!EnterRaytracing(LIST_COMPUTE, PASS_WORK)) return;
+    if (!desc || (count && !infos))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    args.DestAccelerationStructureData = desc->DestAccelerationStructureData;
+    args.Inputs = reinterpret_cast<const D3D12DDI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0054 &>(desc->Inputs);
+    args.SourceAccelerationStructureData = desc->SourceAccelerationStructureData;
+    args.ScratchAccelerationStructureData = desc->ScratchAccelerationStructureData;
+    args.NumPostbuildInfoDescs = count;
+    args.pPostbuildInfoDescs
+            = reinterpret_cast<const D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054 *>(infos);
+    table->pfnBuildRaytracingAccelerationStructure(driver, &args);
+}
+
 void STDMETHODCALLTYPE Native12CommandList::EmitRaytracingAccelerationStructurePostbuildInfo(
-        const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *, UINT, const D3D12_GPU_VIRTUAL_ADDRESS *) {}
-void STDMETHODCALLTYPE Native12CommandList::CopyRaytracingAccelerationStructure(D3D12_GPU_VIRTUAL_ADDRESS,
-        D3D12_GPU_VIRTUAL_ADDRESS, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE) {}
-void STDMETHODCALLTYPE Native12CommandList::SetPipelineState1(ID3D12StateObject *) {}
-void STDMETHODCALLTYPE Native12CommandList::DispatchRays(const D3D12_DISPATCH_RAYS_DESC *) {}
+        const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *desc, UINT count,
+        const D3D12_GPU_VIRTUAL_ADDRESS *sources)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_EMITRAYTRACINGACCELERATIONSTRUCTUREPOSTBUILDINFO);
+    D3D12DDIARG_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_0054 args = {};
+
+    if (!EnterRaytracing(LIST_COMPUTE, PASS_WORK)) return;
+    if (!desc || (count && !sources))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    args.Desc = reinterpret_cast<const D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054 &>(*desc);
+    args.NumSourceAccelerationStructures = count;
+    args.pSourceAccelerationStructureData = sources;
+    table->pfnEmitRaytracingAccelerationStructurePostbuildInfo(driver, &args);
+}
+
+void STDMETHODCALLTYPE Native12CommandList::CopyRaytracingAccelerationStructure(D3D12_GPU_VIRTUAL_ADDRESS destination,
+        D3D12_GPU_VIRTUAL_ADDRESS source, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE mode)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_COPYRAYTRACINGACCELERATIONSTRUCTURE);
+    D3D12DDIARG_COPY_RAYTRACING_ACCELERATION_STRUCTURE_0054 args = {};
+
+    if (!EnterRaytracing(LIST_COMPUTE, PASS_WORK)) return;
+    args.DestAccelerationStructureData = destination;
+    args.SourceAccelerationStructureData = source;
+    args.Mode = static_cast<D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE>(mode);
+    table->pfnCopyRaytracingAccelerationStructure(driver, &args);
+}
+
+void STDMETHODCALLTYPE Native12CommandList::SetPipelineState1(ID3D12StateObject *state_object)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_SETPIPELINESTATE1);
+    Native12StateObject *object = static_cast<Native12StateObject *>(state_object);
+
+    if (!EnterRaytracing(LIST_SHADER)) return;
+    if (!object) return;
+    if (!object->IsRaytracingPipeline())
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    graphics_bound = compute_bound = false;
+    raytracing_bound = pipeline_set = true;
+    pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+    table->pfnSetPipelineState1(driver, object->driver);
+}
+
+void STDMETHODCALLTYPE Native12CommandList::DispatchRays(const D3D12_DISPATCH_RAYS_DESC *desc)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_DISPATCHRAYS);
+
+    if (!EnterRaytracing(LIST_SHADER, PASS_WORK)) return;
+    if (!desc || (type != D3D12_COMMAND_LIST_TYPE_BUNDLE && !raytracing_bound)) return;
+    table->pfnDispatchRays(driver, reinterpret_cast<const D3D12DDIARG_DISPATCH_RAYS_0054 *>(desc));
+}
 
 static bool Native12ShadingRateValid(D3D12_SHADING_RATE rate, bool additional)
 {
@@ -1071,13 +1529,13 @@ void STDMETHODCALLTYPE Native12CommandList::RSSetShadingRate(D3D12_SHADING_RATE 
             && device->options.AdditionalShadingRatesSupported;
     if (type != D3D12_COMMAND_LIST_TYPE_DIRECT && type != D3D12_COMMAND_LIST_TYPE_BUNDLE)
     {
-        if (SUCCEEDED(error)) error = E_FAIL;
+        Fail(E_FAIL);
         return;
     }
     if (!Native12ShadingRateValid(rate, additional) || (combiners && (combiners[0] > D3D12_SHADING_RATE_COMBINER_SUM
             || combiners[1] > D3D12_SHADING_RATE_COMBINER_SUM)))
     {
-        if (SUCCEEDED(error)) error = E_INVALIDARG;
+        Fail(E_INVALIDARG);
         return;
     }
     if (table->pfnRSSetShadingRate)
@@ -1085,14 +1543,28 @@ void STDMETHODCALLTYPE Native12CommandList::RSSetShadingRate(D3D12_SHADING_RATE 
                 reinterpret_cast<const D3D12DDI_SHADING_RATE_COMBINER_0062 *>(combiners));
 }
 
-void STDMETHODCALLTYPE Native12CommandList::RSSetShadingRateImage(ID3D12Resource *)
+void STDMETHODCALLTYPE Native12CommandList::RSSetShadingRateImage(ID3D12Resource *shading_rate_image)
 {
-    if (SUCCEEDED(error)) error = E_FAIL;
+    const Native12Resource *image = shading_rate_image ? Native12UnwrapResource(shading_rate_image) : NULL;
+    D3D12DDI_HRESOURCE handle = {};
+
+    if (!Enter(LIST_GRAPHICS)) return;
+    if (shading_rate_image && (!image || image->desc.Format != DXGI_FORMAT_R8_UINT
+            || image->desc.DepthOrArraySize != 1 || image->desc.MipLevels != 1
+            || image->desc.SampleDesc.Count != 1 || image->desc.SampleDesc.Quality))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    if (image) handle = image->driver;
+    if (table->pfnRSSetShadingRateImage) table->pfnRSSetShadingRateImage(driver, handle);
+    else Fail(E_FAIL);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::DispatchMesh(UINT x, UINT y, UINT z)
 {
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_DISPATCHMESH);
+    if (!Enter(LIST_GRAPHICS, PASS_NOT_SUSPENDED)) return;
     if (type != D3D12_COMMAND_LIST_TYPE_BUNDLE && !graphics_bound) return;
     table->pfnDispatchMesh(driver, x, y, z);
 }
@@ -1145,12 +1617,12 @@ void STDMETHODCALLTYPE Native12CommandList::Barrier(UINT32 group_count, const D3
     UINT32 total = 0, index = 0;
 
     Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_BARRIER);
-    if (RejectInBundle()) return;
+    if (!Enter(LIST_COPY, PASS_NOT_SUSPENDED)) return;
     for (UINT32 i = 0; i < group_count; ++i)
     {
         if (groups[i].Type > D3D12_BARRIER_TYPE_BUFFER)
         {
-            if (SUCCEEDED(error)) error = E_FAIL;
+            Fail(E_FAIL);
             return;
         }
         total += groups[i].NumBarriers;
@@ -1159,13 +1631,13 @@ void STDMETHODCALLTYPE Native12CommandList::Barrier(UINT32 group_count, const D3
     /* TODO: CEnhancedBarrierValidator rejects invalid sync, access and layout combinations */
     if (!device->EnhancedBarriersSupported() || !table->pfnBarrier)
     {
-        if (SUCCEEDED(error)) error = E_FAIL;
+        Fail(E_FAIL);
         return;
     }
     if (total > ARRAYSIZE(local)
             && !(barriers = static_cast<D3D12DDIARG_BARRIER_0094 *>(HeapAlloc(GetProcessHeap(), 0, total * sizeof(*barriers)))))
     {
-        if (SUCCEEDED(error)) error = E_OUTOFMEMORY;
+        Fail(E_OUTOFMEMORY);
         return;
     }
     ZeroMemory(barriers, total * sizeof(*barriers));
@@ -1301,9 +1773,11 @@ HRESULT Native12Device::CreatePlacedResourceRegion(ID3D12Heap *heap, UINT64 offs
         REFIID iid, void **out, const Native12CreationLayout *layout)
 {
     HRESULT hr = d3d12_runtime_check_placed_resource(&validation, heap != NULL,
-            heap ? static_cast<Native12Heap *>(heap)->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT, desc, initial_state,
+            heap ? static_cast<Native12Heap *>(heap)->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT,
+            heap ? static_cast<Native12Heap *>(heap)->desc.Flags : D3D12_HEAP_FLAG_NONE, desc, initial_state,
             clear_value, out);
     if (FAILED(hr)) return hr;
+    if (!mip_region && Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
     if (mip_region) resource->mip_region = *mip_region;
@@ -1329,6 +1803,7 @@ HRESULT Native12Device::CreateReservedResourceRegion(const D3D12_RESOURCE_DESC *
 {
     HRESULT hr = d3d12_runtime_check_reserved_resource(&validation, desc, initial_state, clear_value, out);
     if (FAILED(hr)) return hr;
+    if (Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
     resource->creation_layout = layout;
@@ -1367,6 +1842,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateSharedHandle(ID3D12DeviceChild *
     if (!object || !out) return E_INVALIDARG;
     ID3D12Resource *resource = NULL;
     ID3D12Fence *fence = NULL;
+    ID3D12Heap *heap = NULL;
     D3DKMT_HANDLE km_resource = 0;
     HRESULT hr = E_INVALIDARG;
     if (SUCCEEDED(object->QueryInterface(IID_ID3D12Fence, reinterpret_cast<void **>(&fence))))
@@ -1386,10 +1862,16 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateSharedHandle(ID3D12DeviceChild *
             hr = get_resource_handles(runtime_device, impl->identity, &km_resource, NULL);
         resource->Release();
     }
+    else if (SUCCEEDED(object->QueryInterface(IID_ID3D12Heap, reinterpret_cast<void **>(&heap))))
+    {
+        Native12Heap *impl = static_cast<Native12Heap *>(heap);
+        if ((impl->desc.Flags & D3D12_HEAP_FLAG_SHARED) && get_resource_handles)
+            hr = get_resource_handles(runtime_device, impl->identity, &km_resource, NULL);
+        heap->Release();
+    }
     else
     {
-        FIXME("Only resources and fences can be shared.\n");
-        return E_NOTIMPL;
+        return E_INVALIDARG;
     }
     if (FAILED(hr)) return hr;
     OBJECT_ATTRIBUTES attributes_nt;
@@ -1425,36 +1907,104 @@ HRESULT Native12Device::OpenSharedFence(HANDLE handle, REFIID iid, void **out)
     return hr;
 }
 
+static D3D12_RESOURCE_FLAGS Native12OpenedFlags(UINT bind)
+{
+    UINT flags = 0;
+    if (bind & D3D11_BIND_RENDER_TARGET) flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    if (bind & D3D11_BIND_DEPTH_STENCIL) flags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    if (bind & D3D11_BIND_UNORDERED_ACCESS) flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (!(bind & D3D11_BIND_SHADER_RESOURCE) && (bind & D3D11_BIND_DEPTH_STENCIL))
+        flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+    if (!(bind & D3D11_BIND_DEPTH_STENCIL)) flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+    return static_cast<D3D12_RESOURCE_FLAGS>(flags);
+}
+
+static bool Native12DescribeOpenedTexture(const NativeSharedTextureData &data, D3D12_RESOURCE_DESC *desc)
+{
+    if (data.signature != native_shared_texture_signature || data.version != 1) return false;
+    desc->Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc->Width = data.desc.Width;
+    desc->Height = data.desc.Height;
+    desc->DepthOrArraySize = static_cast<UINT16>(data.desc.ArraySize);
+    desc->MipLevels = static_cast<UINT16>(data.desc.MipLevels);
+    desc->Format = data.desc.Format;
+    desc->SampleDesc = data.desc.SampleDesc;
+    desc->Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    desc->Flags = Native12OpenedFlags(data.desc.BindFlags);
+    return desc->Width && desc->Height && desc->DepthOrArraySize && desc->MipLevels && desc->SampleDesc.Count;
+}
+
+static bool Native12DescribeOpenedResource(const NativeSharedResourceData &data, D3D12_RESOURCE_DESC *desc)
+{
+    if (data.signature != native_shared_resource_signature || data.version != 1) return false;
+    desc->Height = desc->DepthOrArraySize = desc->MipLevels = 1;
+    desc->SampleDesc.Count = 1;
+    desc->Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    switch (data.dimension)
+    {
+        case D3D11_RESOURCE_DIMENSION_BUFFER:
+            desc->Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            desc->Width = data.desc.buffer.ByteWidth;
+            desc->Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            desc->Flags = Native12OpenedFlags(data.desc.buffer.BindFlags) & ~D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+            break;
+        case D3D11_RESOURCE_DIMENSION_TEXTURE1D:
+            desc->Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
+            desc->Width = data.desc.texture1d.Width;
+            desc->DepthOrArraySize = static_cast<UINT16>(data.desc.texture1d.ArraySize);
+            desc->MipLevels = static_cast<UINT16>(data.desc.texture1d.MipLevels);
+            desc->Format = data.desc.texture1d.Format;
+            desc->Flags = Native12OpenedFlags(data.desc.texture1d.BindFlags);
+            break;
+        case D3D11_RESOURCE_DIMENSION_TEXTURE3D:
+            desc->Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+            desc->Width = data.desc.texture3d.Width;
+            desc->Height = data.desc.texture3d.Height;
+            desc->DepthOrArraySize = static_cast<UINT16>(data.desc.texture3d.Depth);
+            desc->MipLevels = static_cast<UINT16>(data.desc.texture3d.MipLevels);
+            desc->Format = data.desc.texture3d.Format;
+            desc->Flags = Native12OpenedFlags(data.desc.texture3d.BindFlags);
+            break;
+        default:
+            return false;
+    }
+    return desc->Width && desc->Height && desc->DepthOrArraySize && desc->MipLevels;
+}
+
 HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID iid, void **out)
 {
     if (out) *out = NULL;
     if (!handle) return E_INVALIDARG;
     if (IsEqualGUID(iid, IID_ID3D12Fence) || IsEqualGUID(iid, IID_ID3D12Fence1))
         return OpenSharedFence(handle, iid, out);
-    if (!IsEqualGUID(iid, IID_ID3D12Resource) && !IsEqualGUID(iid, IID_ID3D12Resource1)
-            && !IsEqualGUID(iid, IID_ID3D12Pageable) && !IsEqualGUID(iid, IID_ID3D12DeviceChild)
-            && !IsEqualGUID(iid, IID_ID3D12Object) && !IsEqualGUID(iid, IID_IUnknown))
-    {
-        FIXME("Opening %s from a shared handle is not supported.\n", debugstr_guid(&iid));
-        return E_NOTIMPL;
-    }
     D3DKMT_QUERYRESOURCEINFOFROMNTHANDLE query = {};
     query.hDevice = km_device;
     query.hNtHandle = handle;
     HRESULT hr = Native12StatusToHresult(D3DKMTQueryResourceInfoFromNtHandle(&query));
     if (FAILED(hr)) return OpenSharedFence(handle, iid, out);
-    if (query.PrivateRuntimeDataSize != sizeof(Native12SharedTextureData) || !query.NumAllocations
+    if ((query.PrivateRuntimeDataSize != sizeof(NativeSharedTextureData)
+            && query.PrivateRuntimeDataSize != sizeof(NativeProjectedTextureData)
+            && query.PrivateRuntimeDataSize != sizeof(NativeSharedResourceData)
+            && query.PrivateRuntimeDataSize != sizeof(Native12SharedObjectData)) || !query.NumAllocations
             || query.NumAllocations > ~0u / sizeof(D3DDDI_OPENALLOCATIONINFO2)) return E_INVALIDARG;
 
-    Native12SharedTextureData data = {};
+    NativeProjectedTextureData projected = {};
+    NativeSharedTextureData &data = projected.texture;
+    NativeSharedResourceData resource_data = {};
+    Native12SharedObjectData object_data = {};
+    const bool texture2d = query.PrivateRuntimeDataSize == sizeof(data) || query.PrivateRuntimeDataSize == sizeof(projected);
+    const bool object12 = query.PrivateRuntimeDataSize == sizeof(object_data);
+    static_assert(sizeof(data) != sizeof(resource_data) && sizeof(data) != sizeof(object_data)
+            && sizeof(resource_data) != sizeof(object_data), "Shared runtime data sizes must differ");
     D3DKMT_OPENRESOURCEFROMNTHANDLE open = {};
     open.hDevice = km_device;
     open.hNtHandle = handle;
     open.NumAllocations = query.NumAllocations;
     open.pOpenAllocationInfo2 = static_cast<D3DDDI_OPENALLOCATIONINFO2 *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
             query.NumAllocations * sizeof(*open.pOpenAllocationInfo2)));
-    open.PrivateRuntimeDataSize = sizeof(data);
-    open.pPrivateRuntimeData = &data;
+    open.PrivateRuntimeDataSize = query.PrivateRuntimeDataSize;
+    open.pPrivateRuntimeData = object12 ? static_cast<void *>(&object_data)
+            : texture2d ? static_cast<void *>(&projected) : static_cast<void *>(&resource_data);
     open.ResourcePrivateDriverDataSize = query.ResourcePrivateDriverDataSize;
     open.pResourcePrivateDriverData = HeapAlloc(GetProcessHeap(), 0,
             query.ResourcePrivateDriverDataSize ? query.ResourcePrivateDriverDataSize : 1);
@@ -1468,43 +2018,67 @@ HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID
         hr = E_OUTOFMEMORY;
     else
         hr = Native12StatusToHresult(D3DKMTOpenResourceFromNtHandle(&open));
-    if (SUCCEEDED(hr) && (data.signature != 0x54313144 || data.version != 1 || !data.desc.Width || !data.desc.Height
-            || !data.desc.MipLevels || !data.desc.ArraySize || !data.desc.SampleDesc.Count))
-        hr = E_INVALIDARG;
+    if (SUCCEEDED(hr) && open.hSyncObject)
+    {
+        D3DKMT_DESTROYSYNCHRONIZATIONOBJECT destroy = {};
+        destroy.hSyncObject = open.hSyncObject;
+        D3DKMTDestroySynchronizationObject(&destroy);
+    }
+    if (SUCCEEDED(hr) && open.hKeyedMutex)
+    {
+        D3DKMT_DESTROYKEYEDMUTEX destroy = {};
+        destroy.hKeyedMutex = open.hKeyedMutex;
+        D3DKMTDestroyKeyedMutex(&destroy);
+    }
+    D3D12_RESOURCE_DESC desc = {};
+    D3D12_HEAP_PROPERTIES heap_properties = {};
+    D3D12_HEAP_FLAGS heap_flags = D3D12_HEAP_FLAG_SHARED;
+    Native12Heap *heap = NULL;
+    if (SUCCEEDED(hr) && object12)
+    {
+        if (!Native12ValidSharedObject(object_data)) hr = E_INVALIDARG;
+        desc = object_data.resource;
+        heap_properties = object_data.heap_properties;
+        heap_flags = object_data.heap_flags;
+    }
+    else if (SUCCEEDED(hr))
+    {
+        if (!(texture2d ? Native12DescribeOpenedTexture(data, &desc) : Native12DescribeOpenedResource(resource_data, &desc)))
+            hr = E_INVALIDARG;
+        else desc.Alignment = d3d12_resource_default_alignment(&desc);
+        heap_properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+        heap_properties.CreationNodeMask = heap_properties.VisibleNodeMask = 1;
+    }
     if (SUCCEEDED(hr))
     {
-        D3D12_RESOURCE_DESC desc = {};
-        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        desc.Width = data.desc.Width;
-        desc.Height = data.desc.Height;
-        desc.DepthOrArraySize = static_cast<UINT16>(data.desc.ArraySize);
-        desc.MipLevels = static_cast<UINT16>(data.desc.MipLevels);
-        desc.Format = data.desc.Format;
-        desc.SampleDesc = data.desc.SampleDesc;
-        desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-        if (data.desc.BindFlags & D3D11_BIND_RENDER_TARGET) desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-        if (data.desc.BindFlags & D3D11_BIND_DEPTH_STENCIL) desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-        if (data.desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        if (!(data.desc.BindFlags & D3D11_BIND_SHADER_RESOURCE) && (data.desc.BindFlags & D3D11_BIND_DEPTH_STENCIL))
-            desc.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
         for (UINT i = 0; i < open.NumAllocations; ++i)
         {
             allocations[i].hAllocation = open.pOpenAllocationInfo2[i].hAllocation;
             allocations[i].pPrivateDriverData = open.pOpenAllocationInfo2[i].pPrivateDriverData;
             allocations[i].PrivateDriverDataSize = open.pOpenAllocationInfo2[i].PrivateDriverDataSize;
         }
-        resource = new Native12Resource(this);
         bool adopted = false;
-        if (!resource)
-            hr = E_OUTOFMEMORY;
+        if (object12 && object_data.type == NATIVE12_SHARED_HEAP)
+        {
+            if (!(heap = new Native12Heap(this)))
+                hr = E_OUTOFMEMORY;
+            else
+                hr = heap->InitializeOpened(object_data, open.hResource, open.NumAllocations, allocations,
+                        open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted);
+            if (SUCCEEDED(hr)) hr = out ? heap->QueryInterface(iid, out) : S_FALSE;
+        }
         else
         {
-            hr = resource->InitializeOpened(&desc, open.hResource, open.NumAllocations, allocations,
-                    open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted);
-            if (adopted) open.hResource = 0;
+            if (!(resource = new Native12Resource(this)))
+                hr = E_OUTOFMEMORY;
+            else
+                hr = resource->InitializeOpened(&desc, &heap_properties, heap_flags, open.hResource, open.NumAllocations,
+                        allocations, open.pResourcePrivateDriverData, open.ResourcePrivateDriverDataSize, &adopted);
             if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : S_FALSE;
         }
+        if (adopted) open.hResource = 0;
     }
+    if (heap) heap->Release();
     if (resource) resource->Release();
     if (open.hResource)
     {
@@ -1641,10 +2215,17 @@ HRESULT Native12CommandSignature::Initialize(const D3D12_COMMAND_SIGNATURE_DESC 
     {
         D3D12_INDIRECT_ARGUMENT_TYPE type = input->pArgumentDescs[i].Type;
         if ((type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW || type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED
-                || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH)
+                || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH
+                || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS)
                 && i != input->NumArgumentDescs - 1)
             return E_INVALIDARG;
     }
+    SIZE_T bytes = input->NumArgumentDescs * sizeof(*arguments);
+    arguments = static_cast<D3D12_INDIRECT_ARGUMENT_DESC *>(HeapAlloc(GetProcessHeap(), 0, bytes));
+    if (!arguments) return E_OUTOFMEMORY;
+    memcpy(arguments, input->pArgumentDescs, bytes);
+    desc = *input;
+    desc.pArgumentDescs = arguments;
     D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 args = {};
     args.ByteStride = input->ByteStride;
     args.NumArgumentDescs = input->NumArgumentDescs;
@@ -1675,6 +2256,7 @@ Native12CommandSignature::~Native12CommandSignature()
     if (driver_created) device->functions.pfnDestroyCommandSignature(device->driver_device, driver);
     if (driver.pDrvPrivate) HeapFree(GetProcessHeap(), 0, driver.pDrvPrivate);
     if (root_signature) root_signature->Release();
+    if (arguments) HeapFree(GetProcessHeap(), 0, arguments);
 }
 
 HRESULT STDMETHODCALLTYPE Native12CommandSignature::QueryInterface(REFIID iid, void **out)

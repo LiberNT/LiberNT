@@ -24,7 +24,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <stdlib.h>
 #endif
 #include "windef.h"
@@ -35,7 +35,7 @@
 #include "mssip.h"
 #include "imagehlp.h"
 #include "winternl.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "rpc.h"
 #endif
 
@@ -57,7 +57,7 @@ struct cryptcat
     GUID      subject;
     DWORD     attr_count;
     CRYPTCATATTRIBUTE *attr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR    *filename;
     DWORD     version;
     DWORD     member_count;
@@ -73,7 +73,7 @@ struct cryptcat
 #endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct catmember
 {
     CRYPTCATMEMBER      member;
@@ -574,7 +574,7 @@ BOOL WINAPI CryptCATAdminAcquireContext2(HCATADMIN *catAdmin, const GUID *sys, c
     ca->providerName = providerName;
     ca->providerType = providerType;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     error = GetLastError();
 #endif
     GetSystemDirectoryW(catroot_dir, MAX_PATH);
@@ -605,13 +605,13 @@ BOOL WINAPI CryptCATAdminAcquireContext2(HCATADMIN *catAdmin, const GUID *sys, c
     ca->find = INVALID_HANDLE_VALUE;
 
     *catAdmin = ca;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SetLastError(error);
 #endif
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_valid_catalog_file(const WCHAR *filename)
 {
     struct cryptcat *catalog;
@@ -636,8 +636,9 @@ HCATINFO WINAPI CryptCATAdminAddCatalog(HCATADMIN catAdmin, PWSTR catalogFile,
     static const WCHAR slashW[] = {'\\',0};
     struct catadmin *ca = catAdmin;
     struct catinfo *ci;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR generated_name[MAX_PATH];
+    DWORD attributes, error;
 #endif
     WCHAR *target;
     DWORD len;
@@ -645,7 +646,7 @@ HCATINFO WINAPI CryptCATAdminAddCatalog(HCATADMIN catAdmin, PWSTR catalogFile,
     TRACE("%p %s %s %ld\n", catAdmin, debugstr_w(catalogFile),
           debugstr_w(selectBaseName), flags);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ca || ca->magic != CATADMIN_MAGIC || !catalogFile || flags)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -684,11 +685,26 @@ HCATINFO WINAPI CryptCATAdminAddCatalog(HCATADMIN catAdmin, PWSTR catalogFile,
     lstrcatW(target, slashW);
     lstrcatW(target, selectBaseName);
 
+#ifdef __LIBERNT__
+    attributes = GetFileAttributesW(target);
+    if (attributes != INVALID_FILE_ATTRIBUTES)
+        SetFileAttributesW(target, FILE_ATTRIBUTE_NORMAL);
+    if (!CopyFileW(catalogFile, target, FALSE))
+    {
+        error = GetLastError();
+        if (attributes != INVALID_FILE_ATTRIBUTES)
+            SetFileAttributesW(target, attributes);
+        free(target);
+        SetLastError(error);
+        return NULL;
+    }
+#else
     if (!CopyFileW(catalogFile, target, FALSE))
     {
         free(target);
         return NULL;
     }
+#endif
     SetFileAttributesW(target, FILE_ATTRIBUTE_SYSTEM);
 
     if (!(ci = malloc(sizeof(*ci))))
@@ -1060,7 +1076,7 @@ BOOL WINAPI CryptCATAdminReleaseCatalogContext(HCATADMIN hCatAdmin,
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *      CryptCATVerifyMember (WINTRUST.@)
  */
@@ -1079,7 +1095,7 @@ BOOL WINAPI CryptCATVerifyMember(HANDLE hCatalog, CRYPTCATMEMBER *pCatMember, HA
 }
 
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *      MsCatConstructHashTag (WINTRUST.@)
  */
@@ -1122,7 +1138,7 @@ VOID WINAPI MsCatFreeHashTag(LPWSTR pwszHashTag)
 }
 
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *      CryptCATAdminPauseServiceForBackup (WINTRUST.@)
  */
@@ -1260,7 +1276,7 @@ BOOL WINAPI CryptCATClose(HANDLE hCatalog)
     }
     free(cc->attr);
     free(cc->inner);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     catalog_free_lookups(cc);
     while (cc->member_count)
         catalog_free_member(cc->members[--cc->member_count]);
@@ -1280,7 +1296,7 @@ BOOL WINAPI CryptCATClose(HANDLE hCatalog)
 CRYPTCATATTRIBUTE * WINAPI CryptCATGetAttrInfo(HANDLE hCatalog, CRYPTCATMEMBER *member, LPWSTR tag)
 {
     struct cryptcat *cc = hCatalog;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CRYPTCATATTRIBUTE *attr = NULL;
 
     TRACE("%p, %p, %s\n", hCatalog, member, debugstr_w(tag));
@@ -1316,7 +1332,7 @@ CRYPTCATATTRIBUTE * WINAPI CryptCATGetAttrInfo(HANDLE hCatalog, CRYPTCATMEMBER *
 CRYPTCATATTRIBUTE * WINAPI CryptCATGetCatAttrInfo(HANDLE hCatalog, LPWSTR tag)
 {
     struct cryptcat *cc = hCatalog;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CRYPTCATATTRIBUTE *attr = NULL;
 
     TRACE("%p, %s\n", hCatalog, debugstr_w(tag));
@@ -1349,7 +1365,7 @@ CRYPTCATATTRIBUTE * WINAPI CryptCATGetCatAttrInfo(HANDLE hCatalog, LPWSTR tag)
 CRYPTCATMEMBER * WINAPI CryptCATGetMemberInfo(HANDLE hCatalog, LPWSTR tag)
 {
     struct cryptcat *cc = hCatalog;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CRYPTCATMEMBER *member = NULL;
     DWORD i, error;
 
@@ -1396,7 +1412,7 @@ CRYPTCATMEMBER * WINAPI CryptCATGetMemberInfo(HANDLE hCatalog, LPWSTR tag)
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *      CryptCATStoreFromHandle  (WINTRUST.@)
  */
@@ -1487,7 +1503,7 @@ void WINAPI CryptCATFreeSortedMemberInfo(HANDLE hCatalog, CRYPTCATMEMBER *pCatMe
 CRYPTCATATTRIBUTE * WINAPI CryptCATEnumerateAttr(HANDLE hCatalog, CRYPTCATMEMBER *member, CRYPTCATATTRIBUTE *prev)
 {
     struct cryptcat *cc = hCatalog;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct catmember *created;
     struct catattrs *ca;
 
@@ -1526,7 +1542,7 @@ CRYPTCATATTRIBUTE * WINAPI CryptCATEnumerateAttr(HANDLE hCatalog, CRYPTCATMEMBER
 CRYPTCATATTRIBUTE * WINAPI CryptCATEnumerateCatAttr(HANDLE hCatalog, CRYPTCATATTRIBUTE *prev)
 {
     struct cryptcat *cc = hCatalog;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct catattrs *ca;
 
     TRACE("%p, %p\n", hCatalog, prev);
@@ -1555,7 +1571,7 @@ CRYPTCATATTRIBUTE * WINAPI CryptCATEnumerateCatAttr(HANDLE hCatalog, CRYPTCATATT
 /***********************************************************************
  *      CryptCATEnumerateMember  (WINTRUST.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI WVTAsn1CatMemberInfo2Decode(DWORD, LPCSTR, const BYTE *, DWORD, DWORD, void *, DWORD *);
 
 static BOOL catalog_is_v2(const struct cryptcat *cc)
@@ -1623,7 +1639,7 @@ CRYPTCATMEMBER * WINAPI CryptCATEnumerateMember(HANDLE hCatalog, CRYPTCATMEMBER 
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!cc->inner)
     {
         i = cc->member_count;
@@ -1658,7 +1674,7 @@ CRYPTCATMEMBER * WINAPI CryptCATEnumerateMember(HANDLE hCatalog, CRYPTCATMEMBER 
 
     if (member->dwReserved >= cc->inner->cCTLEntry)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError(ERROR_SUCCESS);
 #else
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -1714,7 +1730,7 @@ CRYPTCATMEMBER * WINAPI CryptCATEnumerateMember(HANDLE hCatalog, CRYPTCATMEMBER 
             free(mi);
             if (!ret) goto error;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (!strcmp(attr->pszObjId, CAT_MEMBERINFO2_OBJID))
         {
             CAT_MEMBERINFO2 mi2;
@@ -1755,7 +1771,7 @@ CRYPTCATMEMBER * WINAPI CryptCATEnumerateMember(HANDLE hCatalog, CRYPTCATMEMBER 
             FIXME("unhandled object id \"%s\"\n", attr->pszObjId);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (catalog_is_v2(cc))
     {
         if (!member->sEncodedMemberInfo.cbData)
@@ -1777,7 +1793,7 @@ CRYPTCATMEMBER * WINAPI CryptCATEnumerateMember(HANDLE hCatalog, CRYPTCATMEMBER 
         SetLastError(CRYPT_E_ATTRIBUTES_MISSING);
         goto error;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (cc->version == CRYPTCAT_VERSION_1)
     {
         size = entry->SubjectIdentifier.cbData + sizeof(WCHAR);
@@ -1880,7 +1896,7 @@ BOOL WINAPI CryptCATCatalogInfoFromContext(HCATINFO hcatinfo, CATALOG_INFO *info
 CRYPTCATATTRIBUTE * WINAPI CryptCATPutAttrInfo(HANDLE catalog, CRYPTCATMEMBER *member,
         WCHAR *name, DWORD flags, DWORD size, BYTE *data)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct cryptcat *cc = catalog;
     struct catmember *cm = (struct catmember *)member;
     CRYPTCATATTRIBUTE *attr, **attrs;
@@ -1928,7 +1944,7 @@ CRYPTCATATTRIBUTE * WINAPI CryptCATPutAttrInfo(HANDLE catalog, CRYPTCATMEMBER *m
 CRYPTCATATTRIBUTE * WINAPI CryptCATPutCatAttrInfo(HANDLE catalog,
         WCHAR *name, DWORD flags, DWORD size, BYTE *data)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct cryptcat *cc = catalog;
     CRYPTCATATTRIBUTE *attr, **attrs;
     struct catattrs *ca;
@@ -1980,7 +1996,7 @@ CRYPTCATATTRIBUTE * WINAPI CryptCATPutCatAttrInfo(HANDLE catalog,
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL catalog_decode_hash_tag(const WCHAR *tag, BYTE *hash, DWORD hash_len)
 {
     BYTE value, any = 0;
@@ -2005,7 +2021,7 @@ static BOOL catalog_decode_hash_tag(const WCHAR *tag, BYTE *hash, DWORD hash_len
 CRYPTCATMEMBER * WINAPI CryptCATPutMemberInfo(HANDLE catalog, WCHAR *filename,
         WCHAR *member, GUID *subject, DWORD version, DWORD size, BYTE *data)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct cryptcat *cc = catalog;
     const SIP_INDIRECT_DATA *indirect = (const SIP_INDIRECT_DATA *)data;
     DWORD tag_len, file_len, data_oid_len, alg_oid_len, total;
@@ -2096,7 +2112,7 @@ CRYPTCATMEMBER * WINAPI CryptCATPutMemberInfo(HANDLE catalog, WCHAR *filename,
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI WVTAsn1SpcIndirectDataContentEncode(DWORD, LPCSTR, const void *, BYTE *, DWORD *);
 BOOL WINAPI WVTAsn1CatMemberInfoEncode(DWORD, LPCSTR, const void *, BYTE *, DWORD *);
 BOOL WINAPI WVTAsn1CatNameValueEncode(DWORD, LPCSTR, const void *, BYTE *, DWORD *);
@@ -2213,7 +2229,7 @@ static BOOL catalog_member_entry_v2(const CRYPTCATMEMBER *m, struct catentry *e)
 /***********************************************************************
  *      CryptCATPersistStore  (WINTRUST.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL catalog_build_extensions(struct cryptcat *cc, CTL_INFO *info)
 {
     DWORD inner = cc->inner ? cc->inner->cExtension : 0, i, j;
@@ -2268,7 +2284,7 @@ static void catalog_free_extensions(struct cryptcat *cc, CTL_INFO *info)
 #endif
 BOOL WINAPI CryptCATPersistStore(HANDLE catalog)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static char catalog_list[] = szOID_CATALOG_LIST;
     struct cryptcat *cc = catalog;
     CMSG_SIGNED_ENCODE_INFO sign_info = { sizeof(sign_info) };
@@ -2439,7 +2455,7 @@ HANDLE WINAPI CryptCATOpen(WCHAR *filename, DWORD flags, HCRYPTPROV hProv,
     CloseHandle(file);
 
     size = sizeof(DWORD);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((cc = calloc(1, sizeof(*cc) + (lstrlenW(filename) + 1) * sizeof(WCHAR))))
     {
         cc->filename = (WCHAR *)(cc + 1);
@@ -2461,7 +2477,7 @@ HANDLE WINAPI CryptCATOpen(WCHAR *filename, DWORD flags, HCRYPTPROV hProv,
     if (!valid)
     {
         cc->magic = CRYPTCAT_MAGIC;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!cc->version)
             cc->version = CRYPTCAT_VERSION_1;
         catalog_init_store(cc, flags, hProv);
@@ -2519,7 +2535,7 @@ HANDLE WINAPI CryptCATOpen(WCHAR *filename, DWORD flags, HCRYPTPROV hProv,
             free(cc);
             return INVALID_HANDLE_VALUE;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!cc->version && cc->inner->SubjectAlgorithm.pszObjId)
         {
             if (!strcmp(cc->inner->SubjectAlgorithm.pszObjId, szOID_CATALOG_LIST_MEMBER))
@@ -2539,7 +2555,7 @@ HANDLE WINAPI CryptCATOpen(WCHAR *filename, DWORD flags, HCRYPTPROV hProv,
     return INVALID_HANDLE_VALUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI WVTAsn1SpcLinkEncode(DWORD, LPCSTR, const void *, BYTE *, DWORD *);
 
 static BOOL include_pe_page_hashes;
@@ -3221,7 +3237,7 @@ done:
 BOOL WINAPI CryptSIPCreateIndirectData(SIP_SUBJECTINFO* pSubjectInfo, DWORD* pcbIndirectData,
                                        SIP_INDIRECT_DATA* pIndirectData)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return sip_create_indirect_data(pSubjectInfo, pcbIndirectData, pIndirectData, TRUE);
 #else
     FIXME("(%p %p %p) stub\n", pSubjectInfo, pcbIndirectData, pIndirectData);
@@ -3231,7 +3247,7 @@ BOOL WINAPI CryptSIPCreateIndirectData(SIP_SUBJECTINFO* pSubjectInfo, DWORD* pcb
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void WINAPI WintrustSetDefaultIncludePEPageHashes(BOOL fIncludePEPageHashes)
 {
     TRACE("(%d)\n", fIncludePEPageHashes);
@@ -3239,7 +3255,7 @@ void WINAPI WintrustSetDefaultIncludePEPageHashes(BOOL fIncludePEPageHashes)
 }
 
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /***********************************************************************
  *      CryptCATCDFClose  (WINTRUST.@)
  */
@@ -3379,7 +3395,7 @@ error:
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WINTRUST_IsWritableHandle(HANDLE file)
 {
     OBJECT_BASIC_INFORMATION info;
@@ -3400,7 +3416,7 @@ static BOOL WINTRUST_PutSignedMsgToPEFile(SIP_SUBJECTINFO* pSubjectInfo, DWORD p
     if(pSubjectInfo->hFile && pSubjectInfo->hFile!=INVALID_HANDLE_VALUE)
     {
         file = pSubjectInfo->hFile;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!WINTRUST_IsWritableHandle(file))
         {
             SetLastError(ERROR_INVALID_PARAMETER);
@@ -3417,7 +3433,7 @@ static BOOL WINTRUST_PutSignedMsgToPEFile(SIP_SUBJECTINFO* pSubjectInfo, DWORD p
     }
 
     /* int aligned WIN_CERTIFICATE structure with cbSignedDataMsg+1 bytes of data */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     size = (FIELD_OFFSET(WIN_CERTIFICATE, bCertificate[cbSignedDataMsg]) + 7) & ~7;
 #else
     size = FIELD_OFFSET(WIN_CERTIFICATE, bCertificate[cbSignedDataMsg+4]) & (~3);
@@ -3647,7 +3663,7 @@ static BOOL WINTRUST_GetSignedMsgFromCatFile(SIP_SUBJECTINFO *pSubjectInfo,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WINTRUST_PutSignedMsgToCabFile(SIP_SUBJECTINFO *pSubjectInfo,
  DWORD *pdwIndex, DWORD cbSignedDataMsg, BYTE *pbSignedDataMsg)
 {
@@ -3758,14 +3774,14 @@ static const GUID cabGUID = { 0xC689AABA, 0x8E78, 0x11D0, { 0x8C,0x47,
     0x00,0xC0,0x4F,0xC2,0x95,0xEE } };
 static const GUID catGUID = { 0xDE351A43, 0x8E59, 0x11D0, { 0x8C,0x47,
      0x00,0xC0,0x4F,0xC2,0x95,0xEE }};
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const GUID flatGUID = { 0xDE351A42, 0x8E59, 0x11D0, { 0x8C,0x47,
      0x00,0xC0,0x4F,0xC2,0x95,0xEE }};
 static const GUID storageGUID = { 0x9BA61D3F, 0xE73A, 0x11D0, { 0x8C,0xD2,
      0x00,0xC0,0x4F,0xC2,0x95,0xEE }};
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct _SIP_INFORMATION
 {
     DWORD cbSize;
@@ -3802,7 +3818,7 @@ BOOL WINAPI CryptSIPGetInfo(SIP_INFORMATION *pSipInfo)
 }
 
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *      CryptSIPGetRegWorkingFlags  (WINTRUST.@)
  */
@@ -3814,7 +3830,7 @@ VOID WINAPI CryptSIPGetRegWorkingFlags(DWORD *pdwState)
 }
 
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *      CryptSIPGetCaps  (WINTRUST.@)
  */
@@ -3869,7 +3885,7 @@ BOOL WINAPI CryptSIPGetSignedDataMsg(SIP_SUBJECTINFO* pSubjectInfo, DWORD* pdwEn
     else if (!memcmp(pSubjectInfo->pgSubjectType, &catGUID, sizeof(catGUID)))
         ret = WINTRUST_GetSignedMsgFromCatFile(pSubjectInfo, pdwEncodingType,
          dwIndex, pcbSignedDataMsg, pbSignedDataMsg);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID(pSubjectInfo->pgSubjectType, &sip_18b3c141_guid))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -3904,7 +3920,7 @@ BOOL WINAPI CryptSIPPutSignedDataMsg(SIP_SUBJECTINFO* pSubjectInfo, DWORD pdwEnc
     if(!memcmp(pSubjectInfo->pgSubjectType, &unknown, sizeof(unknown)))
         return WINTRUST_PutSignedMsgToPEFile(pSubjectInfo, pdwEncodingType,
                 pdwIndex, cbSignedDataMsg, pbSignedDataMsg);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (!memcmp(pSubjectInfo->pgSubjectType, &catGUID, sizeof(catGUID)))
         return WINTRUST_PutSignedMsgToCatFile(pSubjectInfo, pdwIndex,
                 cbSignedDataMsg, pbSignedDataMsg);
@@ -3927,7 +3943,7 @@ BOOL WINAPI CryptSIPPutSignedDataMsg(SIP_SUBJECTINFO* pSubjectInfo, DWORD pdwEnc
 BOOL WINAPI CryptSIPRemoveSignedDataMsg(SIP_SUBJECTINFO* pSubjectInfo,
                                        DWORD dwIndex)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("(%p %ld)\n", pSubjectInfo, dwIndex);
 
     if (!pSubjectInfo || !pSubjectInfo->pgSubjectType)
@@ -3956,7 +3972,7 @@ BOOL WINAPI CryptSIPRemoveSignedDataMsg(SIP_SUBJECTINFO* pSubjectInfo,
 BOOL WINAPI CryptSIPVerifyIndirectData(SIP_SUBJECTINFO* pSubjectInfo,
                                        SIP_INDIRECT_DATA* pIndirectData)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SIP_INDIRECT_DATA *computed;
     SIP_SUBJECTINFO info;
     DWORD size = 0;

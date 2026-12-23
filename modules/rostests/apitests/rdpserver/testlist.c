@@ -3,6 +3,7 @@
 
 extern void func_Avc420(void);
 extern void func_BitmapUpdate(void);
+extern void func_BlankPassword(void);
 extern void func_ClearCodec(void);
 extern void func_ConsoleContention(void);
 extern void func_ConsoleMove(void);
@@ -18,6 +19,7 @@ extern void func_GfxCaps(void);
 extern void func_GfxClearBands(void);
 extern void func_GfxSolidFill(void);
 extern void func_GfxStartup(void);
+extern void func_GfxWindowDrag(void);
 extern void func_OpenH264(void);
 extern void func_LogonScreenSize(void);
 extern void func_NativeNla(void);
@@ -25,6 +27,7 @@ extern void func_OtherUser(void);
 extern void func_PasswordMemory(void);
 extern void func_PipeSquat(void);
 extern void func_PreAuthSession(void);
+extern void func_StalledHandshake(void);
 extern void func_RemoteContention(void);
 extern void func_RemoteDisplayOff(void);
 extern void func_RemoteLogonType(void);
@@ -38,6 +41,7 @@ extern void func_SessionBusyYes(void);
 extern void func_SessionControl(void);
 extern void func_ServiceStop(void);
 extern void func_TileKey(void);
+extern void func_TransferFiles(void);
 extern void func_VideoDetect(void);
 extern void func_Zgfx(void);
 
@@ -45,6 +49,7 @@ const struct test winetest_testlist[] =
 {
     { "Avc420", func_Avc420 },
     { "BitmapUpdate", func_BitmapUpdate },
+    { "BlankPassword", func_BlankPassword },
     { "ClearCodec", func_ClearCodec },
     { "ConsoleContention", func_ConsoleContention },
     { "ConsoleMove", func_ConsoleMove },
@@ -60,6 +65,7 @@ const struct test winetest_testlist[] =
     { "GfxClearBands", func_GfxClearBands },
     { "GfxSolidFill", func_GfxSolidFill },
     { "GfxStartup", func_GfxStartup },
+    { "GfxWindowDrag", func_GfxWindowDrag },
     { "OpenH264", func_OpenH264 },
     { "LogonScreenSize", func_LogonScreenSize },
     { "NativeNla", func_NativeNla },
@@ -67,6 +73,7 @@ const struct test winetest_testlist[] =
     { "PasswordMemory", func_PasswordMemory },
     { "PipeSquat", func_PipeSquat },
     { "PreAuthSession", func_PreAuthSession },
+    { "StalledHandshake", func_StalledHandshake },
     { "RemoteContention", func_RemoteContention },
     { "RemoteDisplayOff", func_RemoteDisplayOff },
     { "RemoteLogonType", func_RemoteLogonType },
@@ -80,6 +87,7 @@ const struct test winetest_testlist[] =
     { "SessionControl", func_SessionControl },
     { "ServiceStop", func_ServiceStop },
     { "TileKey", func_TileKey },
+    { "TransferFiles", func_TransferFiles },
     { "VideoDetect", func_VideoDetect },
     { "Zgfx", func_Zgfx },
     { 0, 0 }

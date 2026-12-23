@@ -8,8 +8,11 @@
  */
 
 #include <win32k.h>
+#include "dcomposition.h"
 #include <libernt/dwmframe.h>
+#include <libernt/monitordpi.h>
 #include <libernt/usertouch.h>
+#include <libernt/windowrefit.h>
 #include <libernt/wtssession.h>
 
 DBG_DEFAULT_CHANNEL(UserMisc);
@@ -23,6 +26,8 @@ C_ASSERT(DWM_ROUTINE_SETBLUR == ONEPARAM_ROUTINE_DWMSETBLUR);
 C_ASSERT(DWM_ROUTINE_SETGPUOUTPUT == ONEPARAM_ROUTINE_DWMSETGPUOUTPUT);
 C_ASSERT(DWM_ROUTINE_FLUSH == ONEPARAM_ROUTINE_DWMFLUSH);
 C_ASSERT(DWM_ROUTINE_PRESENTED == ONEPARAM_ROUTINE_DWMPRESENTED);
+C_ASSERT(DWM_ROUTINE_DCOMP == ONEPARAM_ROUTINE_DWMDCOMP);
+C_ASSERT(DWM_ROUTINE_CHROME == ONEPARAM_ROUTINE_DWMCHROME);
 
 BOOL FASTCALL
 co_IntRegisterLogonProcess(HANDLE ProcessId, BOOL Register)
@@ -124,6 +129,15 @@ NtUserCallNoParam(DWORD Routine)
         case NOPARAM_ROUTINE_MSQCLEARWAKEMASK:
             Result = (DWORD_PTR)IntMsqClearWakeMask();
             break;
+
+        case NOPARAM_ROUTINE_ROS_DRAINCOMPLETIONS:
+        {
+            PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+
+            co_CoreMsgDrainCompletions(pti);
+            Result = CoreMsgDrainsCompletions(pti) ? (DWORD_PTR)pti->hCompletionPortClient : 0;
+            break;
+        }
 
         case NOPARAM_ROUTINE_GETMSESSAGEPOS:
         {
@@ -261,6 +275,7 @@ NtUserCallOneParam(
         case ONEPARAM_ROUTINE_GETDESKTOPMAPPING:
         case ONEPARAM_ROUTINE_ROS_GETGRAYBRUSH:
         case ONEPARAM_ROUTINE_ROS_GETSYSCOLOR:
+        case ONEPARAM_ROUTINE_ROS_GETDEFAULTSYSCOLOR:
         case ONEPARAM_ROUTINE_ROS_GETSYSCOLORBRUSH:
         case ONEPARAM_ROUTINE_ROS_GETSYSTEMMETRICS:
         case ONEPARAM_ROUTINE_ROS_GETDESKTOPWINDOW:
@@ -288,6 +303,20 @@ NtUserCallOneParam(
         case ONEPARAM_ROUTINE_ROS_UNREGISTERPOWERSETTING:
             Result = UserUnregisterPowerSettingNotification((ULONG)Param);
             break;
+
+        case ONEPARAM_ROUTINE_ROS_SETTHEMEACTIVE:
+        {
+            BOOL Active = (Param != 0);
+            BOOL Current = gpsi && ((gpsi->dwSRVIFlags & SRVINFO_THEMEACTIVE) != 0);
+
+            if (gspv.bThemeActive != Active || Current != Active)
+            {
+                gspv.bThemeActive = Active;
+                InitMetrics();
+            }
+            Result = Active;
+            break;
+        }
 
         case ONEPARAM_ROUTINE_POSTQUITMESSAGE:
         {
@@ -379,6 +408,10 @@ NtUserCallOneParam(
 
         case ONEPARAM_ROUTINE_ROS_GETSYSCOLOR:
             Result = IntGetSysColor((INT)Param);
+            break;
+
+        case ONEPARAM_ROUTINE_ROS_GETDEFAULTSYSCOLOR:
+            Result = IntGetDefaultSysColor((INT)Param);
             break;
 
         case ONEPARAM_ROUTINE_ROS_GETSYSCOLORBRUSH:
@@ -520,6 +553,10 @@ NtUserCallOneParam(
             break;
         }
 
+        case ONEPARAM_ROUTINE_DWMCHROME:
+            Result = (DWORD_PTR)IntCompositionDwmChrome((PVOID)Param);
+            break;
+
         case ONEPARAM_ROUTINE_DWMGETFRAME:
         {
             /* dwm.exe pulls one frame (Z-ordered window backings) into its
@@ -566,6 +603,10 @@ NtUserCallOneParam(
 
         case ONEPARAM_ROUTINE_DWMPRESENTED:
             Result = (DWORD_PTR)IntCompositionDwmPresented(Param);
+            break;
+
+        case ONEPARAM_ROUTINE_DWMDCOMP:
+            Result = (DWORD_PTR)IntDCompositionCall((PVOID)Param);
             break;
 
         case ONEPARAM_ROUTINE_GETINPUTEVENT:
@@ -823,6 +864,24 @@ NtUserCallTwoParam(
             break;
         }
 
+        case TWOPARAM_ROUTINE_ROS_GETMONITORDPI:
+        {
+            PMONITOR Monitor = UserGetMonitorObject((HMONITOR)Param1);
+
+            Ret = Monitor != NULL ? Monitor->Dpi : 0;
+            break;
+        }
+
+        case ROS_SET_MONITOR_DPI:
+        {
+            PMONITOR Monitor = UserGetMonitorObject((HMONITOR)Param1);
+
+            Ret = Monitor != NULL && UserSetMonitorDpi(Monitor, (UINT)Param2);
+            if (Ret)
+                co_UserDpiMonitorChanged();
+            break;
+        }
+
         case TWOPARAM_ROUTINE_ROS_QUERYMENU:
         {
             PMENU Menu = UserGetMenuObject((HMENU)Param1);
@@ -978,13 +1037,23 @@ NtUserCallTwoParam(
             break;
 
         case TWOPARAM_ROUTINE_SETCURSORPOS:
-            if (UserDpiIsVirtualCaller())
+        case TWOPARAM_ROUTINE_SETPHYSCURSORPOS:
+        {
+            PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+
+            if (pti->rpdesk != IntGetActiveDesktop())
+            {
+                Ret = FALSE;
+                break;
+            }
+            if (Routine == TWOPARAM_ROUTINE_SETCURSORPOS && UserDpiIsVirtualCaller())
             {
                 Param1 = (DWORD_PTR)(INT)UserDpiToPhysical((INT)Param1);
                 Param2 = (DWORD_PTR)(INT)UserDpiToPhysical((INT)Param2);
             }
             Ret = (DWORD_PTR)UserSetCursorPos((int)Param1, (int)Param2, 0, 0, FALSE);
             break;
+        }
 
         case TWOPARAM_ROUTINE_UNHOOKWINDOWSHOOK:
             Ret = IntUnhookWindowsHook((int)Param1, (HOOKPROC)Param2);
@@ -1129,6 +1198,33 @@ Exit:
     return Ret;
 }
 
+static
+HWND
+IntSetTaskmanWindow(
+    HWND hWnd)
+{
+    PDESKTOPINFO DeskInfo;
+    HWND Ret = NULL;
+
+    UserEnterExclusive();
+    DeskInfo = GetW32ThreadInfo()->pDeskInfo;
+    ASSERT(DeskInfo != NULL);
+    if (hWnd == NULL || UserGetWindowObject(hWnd) != NULL)
+    {
+        if (hWnd != NULL && DeskInfo->hTaskManWindow != NULL)
+        {
+            EngSetLastError(ERROR_ACCESS_DENIED);
+        }
+        else
+        {
+            DeskInfo->hTaskManWindow = hWnd;
+            Ret = (HWND)(ULONG_PTR)TRUE;
+        }
+    }
+    UserLeave();
+    return Ret;
+}
+
 /*
  * @unimplemented
  */
@@ -1145,8 +1241,7 @@ NtUserCallHwndOpt(
             break;
 
         case HWNDOPT_ROUTINE_SETTASKMANWINDOW:
-            GetW32ThreadInfo()->pDeskInfo->hTaskManWindow = hWnd;
-            break;
+            return IntSetTaskmanWindow(hWnd);
     }
 
     return hWnd;
@@ -1279,6 +1374,31 @@ NtUserCallHwnd(
             return State;
         }
 
+        case HWND_ROUTINE_ROS_GETWINDOWDPI:
+        {
+            PWND Window;
+            UINT Dpi = 0;
+
+            UserEnterShared();
+            Window = UserGetWindowObject(hWnd);
+            if (Window)
+                Dpi = UserDpiGetWindowDpi(Window);
+            UserLeave();
+            return Dpi;
+        }
+
+        case ROS_REFIT_MAXIMIZED:
+        {
+            PWND Window;
+
+            UserEnterExclusive();
+            Window = UserGetWindowObject(hWnd);
+            if (Window && (Window->style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD)) == WS_MAXIMIZE)
+                co_IntSendMessageNoWait(hWnd, WM_ASYNC_UPDATEMAXIMIZED, 0, 0);
+            UserLeave();
+            return Window != NULL;
+        }
+
         case HWND_ROUTINE_ROS_ENABLENCDPISCALING:
         {
             PWND Window;
@@ -1376,7 +1496,13 @@ NtUserCallHwndParam(
             Window = UserGetWindowObject(hWnd);
             if (Window)
             {
-                if (Routine == HWNDPARAM_ROUTINE_ROS_GETCLIENTRECT)
+                if (UserIsDesktopWindow(Window))
+                {
+                    RECTL_vSetRect(&Rect, 0, 0, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN));
+                    if (UserDpiIsVirtualCaller())
+                        UserDpiRectToLogical(&Rect);
+                }
+                else if (Routine == HWNDPARAM_ROUTINE_ROS_GETCLIENTRECT)
                 {
                     Rect = Window->rcClient;
                     if (UserDpiIsVirtualCaller())

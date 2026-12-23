@@ -109,10 +109,15 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
 
     if (FileCB->FileRec)
     {
+        ULONGLONG ClusterBytes;
+
         NtfsAcquireMetadata(VolCB);
+        ClusterBytes = (ULONGLONG)VolCB->BytesPerSector *
+                       NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume);
         Allocation = NtfsFileRecordGetAllocationSignature(FileCB->FileRec);
         if (Allocation && FileCB->RecordFlushArmed && Allocation == FileCB->FlushedAllocation &&
-            NT_SUCCESS(NtfsFileRecordGetDiskRange(FileCB->FileRec, &Offset, &Length)))
+            NT_SUCCESS(NtfsFileRecordGetDiskRange(FileCB->FileRec, &Offset, &Length)) && Length &&
+            NtfsFileRecordGetNumber(FileCB->FileRec) >= max((ULONGLONG)4, ClusterBytes / Length))
         {
             PAttribute Attribute = NtfsFileRecordGetAttribute(FileCB->FileRec,
                                                               FileCB->RequestedType,
@@ -189,6 +194,8 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
     if (NT_SUCCESS(Status))
         Status = NtfsPersistPendingSize(VolCB, FileCB, FALSE);
+    if (NT_SUCCESS(Status) && ReadAcquire(&FileCB->ArchivePending))
+        Status = NtfsApplyPendingArchive(VolCB, FileCB);
 
     /* Metadata the library is holding back has to reach the disk too. */
     if (NT_SUCCESS(Status))

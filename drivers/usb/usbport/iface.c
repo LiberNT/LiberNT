@@ -793,12 +793,12 @@ USBHI_ControllerSelectiveSuspend(IN PVOID BusContext,
 
     if (Enable)
     {
-        FdoExtension->Flags |= USBPORT_FLAG_SELECTIVE_SUSPEND;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_SELECTIVE_SUSPEND);
         HcDisable = 0;
     }
     else
     {
-        FdoExtension->Flags &= ~USBPORT_FLAG_SELECTIVE_SUSPEND;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_SELECTIVE_SUSPEND));
         HcDisable = 1;
     }
 
@@ -812,9 +812,9 @@ USBHI_ControllerSelectiveSuspend(IN PVOID BusContext,
     if (NT_SUCCESS(Status))
     {
         if (Enable)
-            FdoExtension->Flags |= USBPORT_FLAG_SELECTIVE_SUSPEND;
+            InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_SELECTIVE_SUSPEND);
         else
-            FdoExtension->Flags &= ~USBPORT_FLAG_SELECTIVE_SUSPEND;
+            InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_SELECTIVE_SUSPEND));
     }
 
     return Status;
@@ -1147,6 +1147,11 @@ USBHI_GetRootHubSymbolicName(IN PVOID BusContext,
     PdoDevice = BusContext;
 
     Status = USBPORT_GetSymbolicName(PdoDevice, &HubName);
+    if (!NT_SUCCESS(Status))
+    {
+        *HubNameActualLen = 0;
+        return Status;
+    }
 
     if (HubInfoBufferLen < HubName.Length)
     {
@@ -1160,8 +1165,7 @@ USBHI_GetRootHubSymbolicName(IN PVOID BusContext,
 
     *HubNameActualLen = HubName.Length;
 
-    if (NT_SUCCESS(Status))
-        RtlFreeUnicodeString(&HubName);
+    RtlFreeUnicodeString(&HubName);
 
     return Status;
 }
@@ -1285,7 +1289,7 @@ USBHI_RootHubInitNotification(IN PVOID BusContext,
     /* Kick the worker to process the callback now that it is armed. */
     if (!(FdoExtension->Flags & USBPORT_FLAG_COMPANION_HC))
     {
-        FdoExtension->Flags |= USBPORT_FLAG_RH_INIT_CALLBACK;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_RH_INIT_CALLBACK);
         USBPORT_SignalWorkerThread(FdoDevice);
     }
 

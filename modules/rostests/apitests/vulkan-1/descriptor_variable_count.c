@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     A descriptor set costs memory for the count it was allocated with, and failing to back it is an error
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
@@ -25,6 +25,8 @@
 #define X(name) static PFN_##name p##name;
 VK_FUNCS
 #undef X
+
+static UINT max_pool_descriptors;
 
 typedef void (*DEVICE_TEST)(VkPhysicalDevice Physical, const char *Name, UINT MaxDescriptors);
 
@@ -211,6 +213,11 @@ static void TestOutOfMemory(VkPhysicalDevice physical, const char *name, UINT ma
         skip("%s: only %u sampled images per set\n", name, max_descriptors);
         return;
     }
+    if (max_pool_descriptors < LAYOUT_MAX_DESCRIPTORS * 2)
+    {
+        skip("%s: only %u descriptors in all pools\n", name, max_pool_descriptors);
+        return;
+    }
     device = CreateDevice(physical, name, FALSE);
     if (!device)
         return;
@@ -286,6 +293,7 @@ static void ForEachDevice(DEVICE_TEST test)
     for (i = 0; i < count; ++i)
     {
         pvkGetPhysicalDeviceProperties2(physical[i], &props);
+        max_pool_descriptors = indexing_props.maxUpdateAfterBindDescriptorsInAllPools;
         test(physical[i], props.properties.deviceName,
              min(LAYOUT_MAX_DESCRIPTORS, indexing_props.maxDescriptorSetUpdateAfterBindSampledImages));
     }

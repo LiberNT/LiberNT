@@ -67,6 +67,8 @@ typedef union _EHCI_HC_CAPABILITY_PARAMS {
 
 C_ASSERT(sizeof(EHCI_HC_CAPABILITY_PARAMS) == sizeof(ULONG));
 
+#define EHCI_HCC_LINK_POWER_MANAGEMENT 0x00020000
+
 typedef struct _EHCI_HC_CAPABILITY_REGISTERS {
   UCHAR RegistersLength; // RO
   UCHAR Reserved; // RO
@@ -171,6 +173,9 @@ C_ASSERT(sizeof(EHCI_PORT_STATUS_CONTROL) == sizeof(ULONG));
 #define EHCI_TDI_PORT_SPEED_HIGH    2
 
 #define EHCI_TDI_USBMODE            0x68
+#define EHCI_TDI_LPM_USBMODE        0xC8
+#define EHCI_TDI_LPM_HOSTPC         0x84
+#define EHCI_TDI_HOSTPC_SPEED_SHIFT 25
 #define EHCI_TDI_USBMODE_CM_MASK    3
 #define EHCI_TDI_USBMODE_CM_HOST    3
 

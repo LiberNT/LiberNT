@@ -82,6 +82,7 @@ static BOOL AddressAdded;
 #define TILE_HEIGHT 64
 #define TILE_BYTES (TILE_WIDTH * TILE_HEIGHT * 4 + 2)
 #define AGENT_STATUS_INTERVAL 500
+#define PRE_AUTH_LIMIT 30000
 
 typedef struct DESKTOP_CONTEXT
 {
@@ -89,6 +90,7 @@ typedef struct DESKTOP_CONTEXT
     BOOL Authorized, Active, Suppressed, Refresh, NlaLogon;
     char NlaUser[128], NlaDomain[256], NlaPassword[256];
     BYTE NlaSid[SECURITY_MAX_SID_SIZE];
+    HANDLE NlaToken;
     int Width, Height, ClientWidth, ClientHeight, TileColumns, TileRows;
     HDC ScreenDC, MemoryDC;
     HBITMAP Bitmap;
@@ -373,7 +375,9 @@ static BOOL Logon(freerdp_peer *peer, const SEC_WINNT_AUTH_IDENTITY *identity, B
     WCHAR wuser[128], wdomain[256], wpassword[256];
     HANDLE token;
     (void)identity;
-    if (!automatic || !user || !password ||
+    /* CredSSP delivers the empty password of an account without one as no password */
+    if (!password) password = "";
+    if (!automatic || !user ||
         !MultiByteToWideChar(CP_UTF8, 0, user, -1, wuser, ARRAYSIZE(wuser)) ||
         !MultiByteToWideChar(CP_UTF8, 0, (domain && *domain) ? domain : ".", -1, wdomain, ARRAYSIZE(wdomain)) ||
         !MultiByteToWideChar(CP_UTF8, 0, password, -1, wpassword, ARRAYSIZE(wpassword)))
@@ -387,7 +391,9 @@ static BOOL Logon(freerdp_peer *peer, const SEC_WINNT_AUTH_IDENTITY *identity, B
     {
         ctx->NlaLogon = RemoteLogonAllowed(token) && TokenUserSid(token, ctx->NlaSid, sizeof(ctx->NlaSid));
         if (!ctx->NlaLogon) SetLastError(ERROR_LOGON_TYPE_NOT_GRANTED);
-        CloseHandle(token);
+        if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
+        ctx->NlaToken = ctx->NlaLogon ? token : NULL;
+        if (!ctx->NlaLogon) CloseHandle(token);
     }
     if (ctx->NlaLogon)
     {
@@ -510,7 +516,7 @@ static BOOL OpenH264Ready(void)
 static BOOL StartTransfer(DESKTOP_CONTEXT *ctx)
 {
     if (!*TransferRoot || !WTSVirtualChannelManagerIsChannelJoined(ctx->Vcm, "rdpdr")) return TRUE;
-    ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, Log);
+    ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, ControllerMode ? NULL : ctx->NlaToken, Log);
     if (!ctx->Transfer) Log("File transfer channel failed to start");
     return ctx->Transfer != NULL;
 }
@@ -1030,6 +1036,7 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     (void)peer;
     SecureZeroMemory(ctx->NlaPassword, sizeof(ctx->NlaPassword));
     TransferStop(ctx->Transfer);
+    if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
     disp_server_context_free(ctx->Disp);
     GfxFree(ctx->Gfx);
     freerdp_bitmap_planar_context_free(ctx->Planar);
@@ -1069,9 +1076,17 @@ static BOOL Disconnected(DESKTOP_CONTEXT *ctx, const char *reason)
     return TRUE;
 }
 
+static VOID CALLBACK PreAuthExpired(PVOID arg, BOOLEAN fired)
+{
+    DESKTOP_CONTEXT *ctx = arg;
+    (void)fired;
+    if (!InterlockedCompareExchange((volatile LONG *)&ctx->Authorized, 0, 0)) SetEvent(freerdp_abort_event(&ctx->rdp));
+}
+
 static DWORD WINAPI ClientThread(void *arg)
 {
     freerdp_peer *peer = arg;
+    HANDLE timer = NULL;
     rdpSettings *settings;
     rdpPrivateKey *key;
     rdpCertificate *cert;
@@ -1083,6 +1098,7 @@ static DWORD WINAPI ClientThread(void *arg)
     peer->ContextFree = ContextFree;
     if (!freerdp_peer_context_new(peer)) goto done;
     ctx = (DESKTOP_CONTEXT *)peer->context;
+    if (!CreateTimerQueueTimer(&timer, NULL, PreAuthExpired, ctx, PRE_AUTH_LIMIT, 0, WT_EXECUTEONLYONCE)) goto cleanup;
     if (!ControllerMode && !(ctx->PointerReply = malloc(sizeof(*ctx->PointerReply)))) goto cleanup;
     ctx->Vcm = WTSOpenServerA((LPSTR)peer->context);
     if (!ctx->Vcm) goto cleanup;
@@ -1138,7 +1154,7 @@ static DWORD WINAPI ClientThread(void *arg)
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenGraphicsPipeline(ctx);
         if (!ControllerMode && ctx->Authorized && !ctx->Disp &&
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenDisplayControl(ctx);
-        if (!ctx->Authorized && GetTickCount() - started > 30000) break;
+        if (!ctx->Authorized && GetTickCount() - started > PRE_AUTH_LIMIT) break;
         capture = ctx->Active && peer->activated && Milliseconds() - lastFrame >= FrameInterval;
         if (capture) lastFrame = Milliseconds();
         if (ctx->Agent && (capture || Milliseconds() - lastStatus >= AGENT_STATUS_INTERVAL))
@@ -1154,6 +1170,7 @@ static DWORD WINAPI ClientThread(void *arg)
     timeEndPeriod(1);
     peer->Disconnect(peer);
 cleanup:
+    if (timer) DeleteTimerQueueTimer(NULL, timer, INVALID_HANDLE_VALUE);
     freerdp_peer_context_free(peer);
 done:
     freerdp_peer_free(peer);
@@ -1480,6 +1497,10 @@ static DWORD ReadFrameInterval(void)
 static BOOL RemoteDesktopAllowed(HKEY key)
 {
     DWORD deny = 1, size = sizeof(deny), type;
+#if DBG
+    /* Debugging mode has to keep the machine reachable, also when it was chosen in the boot menu */
+    if (BrokerKernelDebuggerOn()) return TRUE;
+#endif
     if (RegQueryValueExA(key, "fDenyTSConnections", NULL, &type, (BYTE *)&deny, &size) || type != REG_DWORD)
         deny = 1;
     return !deny;

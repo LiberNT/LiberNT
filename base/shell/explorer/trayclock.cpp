@@ -71,6 +71,8 @@ class CTrayClockWnd :
     DWORD LineSpacing;
     SIZE CurrentSize;
     BOOL m_bModern;
+    HBITMAP m_hbmShadow;
+    INT m_ShadowPad;
     BOOL m_bHot;
     BOOL m_bPressed;
     BOOL m_bTracking;
@@ -91,6 +93,7 @@ private:
     VOID UpdateWnd();
     VOID Update();
     UINT CalculateDueTime();
+    BOOL ArmTimer(UINT_PTR Id, UINT Delay);
     BOOL ResetTime();
     VOID CalibrateTimer();
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
@@ -111,6 +114,9 @@ private:
     LRESULT OnLButtonUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     VOID PaintLine(IN HDC hDC, IN OUT RECT *rcClient, IN UINT LineNumber, IN UINT szLinesIndex);
     VOID PaintModern(IN HDC hDC);
+    PULONG BuildTextLayer(IN const RECT *prcClient, IN ULONG Opacity, IN ULONG Level, OUT HBITMAP *phbm);
+    VOID DropTextShadow();
+    LRESULT OnDrawTextShadow(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     VOID UpdateTooltip();
     DWORD GetLineSpacing() { return m_bModern ? 0 : LineSpacing; }
     LRESULT OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
@@ -167,6 +173,7 @@ public:
         MESSAGE_HANDLER(WM_MOUSELEAVE, OnMouseLeave)
         MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
         MESSAGE_HANDLER(TCWM_NOTIFICATIONSCHANGED, OnNotificationsChanged)
+        MESSAGE_HANDLER(TNWM_DRAWTEXTSHADOW, OnDrawTextShadow)
     END_MSG_MAP()
 
     HRESULT Initialize(IN HWND hWndParent);
@@ -179,6 +186,7 @@ public:
 #define TRAY_CLOCK_WND_SPACING_Y    ShellScaleForDpi(0)
 #define TRAY_CLOCK_MODERN_PAD       ShellScaleForDpi(8)
 #define TRAY_CLOCK_MODERN_BELL      ShellScaleForDpi(16)
+#define TRAY_CLOCK_PANEL_PAD        ShellScaleForDpi(SHELL_PANEL_TRAY_PAD)
 
 CTrayClockWnd::CTrayClockWnd() :
         hFont(NULL),
@@ -187,6 +195,8 @@ CTrayClockWnd::CTrayClockWnd() :
         dwFlags(0),
         LineSpacing(0),
         m_bModern(FALSE),
+        m_hbmShadow(NULL),
+        m_ShadowPad(0),
         m_bHot(FALSE),
         m_bPressed(FALSE),
         m_bTracking(FALSE),
@@ -203,6 +213,91 @@ CTrayClockWnd::~CTrayClockWnd()
 {
     if (hThemedFont)
         DeleteObject(hThemedFont);
+    DropTextShadow();
+}
+
+VOID CTrayClockWnd::DropTextShadow()
+{
+    if (m_hbmShadow)
+        DeleteObject(m_hbmShadow);
+    m_hbmShadow = NULL;
+    m_ShadowPad = 0;
+}
+
+PULONG CTrayClockWnd::BuildTextLayer(IN const RECT *prcClient, IN ULONG Opacity, IN ULONG Level, OUT HBITMAP *phbm)
+{
+    BITMAPINFO bmi = { { sizeof(BITMAPINFOHEADER), prcClient->right, -prcClient->bottom, 1, 32, BI_RGB } };
+    UINT Lines[2], cLines = 0, i;
+    PULONG pText = NULL;
+    HDC hdcText;
+    HGDIOBJ hbmOld, hFontOld;
+    INT xRight = ShellTrayOnPanel(m_hWnd) ? prcClient->right - TRAY_CLOCK_PANEL_PAD
+                                          : prcClient->right - 2 * TRAY_CLOCK_MODERN_PAD - TRAY_CLOCK_MODERN_BELL;
+    INT y = (prcClient->bottom - CurrentSize.cy) / 2;
+
+    *phbm = NULL;
+    if (prcClient->right <= 0 || prcClient->bottom <= 0)
+        return NULL;
+    hdcText = CreateCompatibleDC(NULL);
+    *phbm = hdcText ? CreateDIBSection(hdcText, &bmi, DIB_RGB_COLORS, (PVOID *)&pText, NULL, 0) : NULL;
+    if (!*phbm || !pText)
+    {
+        if (*phbm)
+            DeleteObject(*phbm);
+        if (hdcText)
+            DeleteDC(hdcText);
+        *phbm = NULL;
+        return NULL;
+    }
+    Lines[cLines++] = CLOCKWND_FORMAT_TIME;
+    if (VisibleLines > 1)
+        Lines[cLines++] = CLOCKWND_FORMAT_DATE;
+    hbmOld = SelectObject(hdcText, *phbm);
+    SetBkMode(hdcText, TRANSPARENT);
+    ::SetTextColor(hdcText, RGB(255, 255, 255));
+    hFontOld = SelectObject(hdcText, GetClockFont());
+    for (i = 0; i < cLines; i++)
+    {
+        UINT Line = Lines[i];
+
+        if (LineSizes[Line].cx == 0)
+            continue;
+        TextOut(hdcText, xRight - LineSizes[Line].cx, y, szLines[Line], wcslen(szLines[Line]));
+        y += LineSizes[Line].cy + GetLineSpacing();
+    }
+    SelectObject(hdcText, hFontOld);
+    SelectObject(hdcText, hbmOld);
+    DeleteDC(hdcText);
+    GdiFlush();
+    for (i = 0; i < (UINT)(prcClient->right * prcClient->bottom); i++)
+    {
+        ULONG Cover = max((pText[i] >> 16) & 0xFF, max((pText[i] >> 8) & 0xFF, pText[i] & 0xFF));
+        ULONG Alpha = Cover * Opacity / 255, Ink = Level * Alpha / 255;
+
+        pText[i] = (Alpha << 24) | (Ink << 16) | (Ink << 8) | Ink;
+    }
+    return pText;
+}
+
+LRESULT CTrayClockWnd::OnDrawTextShadow(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    const POINT *ppt = (const POINT *)lParam;
+    RECT rcClient;
+
+    if (!wParam || !ppt || !m_bModern || !LinesMeasured || !ShellTrayOnWallpaper(m_hWnd) || !GetClientRect(&rcClient))
+        return FALSE;
+    if (!m_hbmShadow)
+    {
+        HBITMAP hbmText;
+        PULONG pText = BuildTextLayer(&rcClient, 0xF5, 255, &hbmText);
+
+        if (pText)
+            m_hbmShadow = ShellRenderTextShadow(pText, rcClient.right, rcClient.bottom, &m_ShadowPad);
+        if (hbmText)
+            DeleteObject(hbmText);
+    }
+    ShellBlendShadow((HDC)wParam, ppt->x, ppt->y, m_hbmShadow, m_ShadowPad);
+    return m_hbmShadow != NULL;
 }
 
 LRESULT CTrayClockWnd::OnThemeChanged()
@@ -238,6 +333,8 @@ LRESULT CTrayClockWnd::OnThemeChanged()
 LRESULT CTrayClockWnd::OnThemeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
     LRESULT Result = OnThemeChanged();
+
+    DropTextShadow();
 
     Invalidate(TRUE);
     return Result;
@@ -354,7 +451,9 @@ WORD CTrayClockWnd::GetMinimumSize(IN BOOL Horizontal, IN OUT PSIZE pSize)
         }
     }
 
-    if (m_bModern)
+    if (m_bModern && ShellTrayOnPanel(m_hWnd))
+        szMax.cx += 2 * TRAY_CLOCK_PANEL_PAD;
+    else if (m_bModern)
         szMax.cx += 3 * TRAY_CLOCK_MODERN_PAD + TRAY_CLOCK_MODERN_BELL;
     else
         szMax.cx += 2 * TRAY_CLOCK_WND_SPACING_X;
@@ -421,9 +520,20 @@ VOID CTrayClockWnd::UpdateWnd()
         CurrentSize = szWnd;
     }
 
+    DropTextShadow();
     if (IsWindowVisible())
     {
         InvalidateRect(NULL, TRUE);
+        if (ShellTrayOnWallpaper(m_hWnd))
+        {
+            HWND hwndRoot = GetAncestor(m_hWnd, GA_ROOT);
+            RECT rcSpread;
+
+            GetWindowRect(&rcSpread);
+            ::MapWindowPoints(NULL, hwndRoot, (LPPOINT)&rcSpread, 2);
+            InflateRect(&rcSpread, ShellScaleForDpi(SHELL_TEXT_SHADOW_SPREAD), ShellScaleForDpi(SHELL_TEXT_SHADOW_SPREAD));
+            ::RedrawWindow(hwndRoot, &rcSpread, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+        }
 
         if (szPrevCurrent.cx != CurrentSize.cx ||
             szPrevCurrent.cy != CurrentSize.cy)
@@ -500,40 +610,31 @@ UINT CTrayClockWnd::CalculateDueTime()
     return uiDueTime;
 }
 
+BOOL CTrayClockWnd::ArmTimer(UINT_PTR Id, UINT Delay)
+{
+    /* Keep the current timer available for a retry if the new one fails. */
+    if (!SetTimer(Id, Delay, NULL))
+        return FALSE;
+
+    if (IsTimerEnabled && Id != ID_TRAYCLOCK_TIMER)
+        KillTimer(ID_TRAYCLOCK_TIMER);
+    if (IsInitTimerEnabled && Id != ID_TRAYCLOCK_TIMER_INIT)
+        KillTimer(ID_TRAYCLOCK_TIMER_INIT);
+
+    IsTimerEnabled = (Id == ID_TRAYCLOCK_TIMER);
+    IsInitTimerEnabled = (Id == ID_TRAYCLOCK_TIMER_INIT);
+    return TRUE;
+}
+
 BOOL CTrayClockWnd::ResetTime()
 {
-    UINT uiDueTime;
-    BOOL Ret;
-
-    /* Disable all timers */
-    if (IsTimerEnabled)
-    {
-        KillTimer(ID_TRAYCLOCK_TIMER);
-        IsTimerEnabled = FALSE;
-    }
-    else if (IsInitTimerEnabled)
-    {
-        KillTimer(ID_TRAYCLOCK_TIMER_INIT);
-    }
-
-    uiDueTime = CalculateDueTime();
-
-    /* Set the new timer */
-    Ret = SetTimer(ID_TRAYCLOCK_TIMER_INIT, uiDueTime, NULL) != 0;
-    IsInitTimerEnabled = Ret;
-
-    return Ret;
+    return ArmTimer(ID_TRAYCLOCK_TIMER_INIT, CalculateDueTime());
 }
 
 VOID CTrayClockWnd::CalibrateTimer()
 {
     UINT uiDueTime;
-    BOOL Ret;
     UINT uiWait1, uiWait2;
-
-    /* Kill the initialization timer */
-    KillTimer(ID_TRAYCLOCK_TIMER_INIT);
-    IsInitTimerEnabled = FALSE;
 
     uiDueTime = CalculateDueTime();
 
@@ -553,8 +654,7 @@ VOID CTrayClockWnd::CalibrateTimer()
         /* The update of the clock will be up to 200 ms late, but that's
             acceptable. We're going to setup a timer that fires depending
             uiWait2. */
-        Ret = SetTimer(ID_TRAYCLOCK_TIMER, uiWait2, NULL) != 0;
-        IsTimerEnabled = Ret;
+        ArmTimer(ID_TRAYCLOCK_TIMER, uiWait2);
     }
     else
     {
@@ -673,10 +773,11 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
 {
     RECT rcClient, rcPill, rcBell;
     HDC hdcMem;
-    HBITMAP hbm;
+    HBITMAP hbm, hbmText = NULL;
     HGDIOBJ hbmOld, hFontOld;
     INT iState = 0, xRight, y;
     UINT Lines[2], cLines = 0, i;
+    PULONG pText = NULL;
 
     GetClientRect(&rcClient);
     hdcMem = CreateCompatibleDC(hDC);
@@ -702,7 +803,9 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
     rcBell = rcPill;
     rcBell.right = rcClient.right - TRAY_CLOCK_MODERN_PAD;
     rcBell.left = rcBell.right - TRAY_CLOCK_MODERN_BELL;
-    ShellDrawTrayGlyph(hdcMem, &rcBell, TrayNotifications_GetUnread() ? IDI_FLU_BELLUNREAD : IDI_FLU_BELL);
+    if (!ShellTrayOnPanel(m_hWnd))
+        ShellDrawTrayGlyphEx(hdcMem, &rcBell, TrayNotifications_GetUnread() ? IDI_FLU_BELLUNREAD : IDI_FLU_BELL,
+                             ShellTrayIsLight(m_hWnd), ShellTrayOnWallpaper(m_hWnd));
 
     Lines[cLines++] = CLOCKWND_FORMAT_TIME;
     if (VisibleLines > 1)
@@ -710,19 +813,32 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
 
     xRight = rcBell.left - TRAY_CLOCK_MODERN_PAD;
     y = (rcClient.bottom - CurrentSize.cy) / 2;
-    SetBkMode(hdcMem, TRANSPARENT);
-    ::SetTextColor(hdcMem, textColor);
-    hFontOld = SelectObject(hdcMem, GetClockFont());
-    for (i = 0; i < cLines; i++)
+    if (ShellTrayOnPanel(m_hWnd))
     {
-        UINT Line = Lines[i];
+        BOOL bDark = !ShellTrayOnWallpaper(m_hWnd) && ShellTrayIsLight(m_hWnd);
 
-        if (LineSizes[Line].cx == 0)
-            continue;
-        TextOut(hdcMem, xRight - LineSizes[Line].cx, y, szLines[Line], wcslen(szLines[Line]));
-        y += LineSizes[Line].cy + GetLineSpacing();
+        pText = BuildTextLayer(&rcClient, bDark ? 0xE6 : 0xF5, bDark ? 0 : 255, &hbmText);
+        if (pText)
+            ShellDrawTextLayer(hdcMem, 0, 0, rcClient.right, rcClient.bottom, pText, FALSE);
+        if (hbmText)
+            DeleteObject(hbmText);
     }
-    SelectObject(hdcMem, hFontOld);
+    else
+    {
+        SetBkMode(hdcMem, TRANSPARENT);
+        ::SetTextColor(hdcMem, textColor);
+        hFontOld = SelectObject(hdcMem, GetClockFont());
+        for (i = 0; i < cLines; i++)
+        {
+            UINT Line = Lines[i];
+
+            if (LineSizes[Line].cx == 0)
+                continue;
+            TextOut(hdcMem, xRight - LineSizes[Line].cx, y, szLines[Line], wcslen(szLines[Line]));
+            y += LineSizes[Line].cy + GetLineSpacing();
+        }
+        SelectObject(hdcMem, hFontOld);
+    }
 
     BitBlt(hDC, 0, 0, rcClient.right, rcClient.bottom, hdcMem, 0, 0, SRCCOPY);
     SelectObject(hdcMem, hbmOld);
@@ -788,11 +904,10 @@ LRESULT CTrayClockWnd::OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bH
     switch (wParam)
     {
     case ID_TRAYCLOCK_TIMER:
-        Update();
-        break;
-
     case ID_TRAYCLOCK_TIMER_INIT:
-        CalibrateTimer();
+        /* A tick posted before the hidden clock killed its timer must not arm it again */
+        if (!GetHideClock())
+            CalibrateTimer();
         break;
     }
     return TRUE;

@@ -460,6 +460,16 @@ static unsigned int shader_skip_opcode(const struct wined3d_sm1_data *priv,
     return (priv->shader_version.major >= 2) ? length : opcode_info->param_count;
 }
 
+static void shader_sm1_fold_constant_file(struct wined3d_shader_register *reg)
+{
+    static const unsigned int file_base[] = {2048, 4096, 6144};
+
+    if (reg->type < WINED3DSPR_CONST2 || reg->type > WINED3DSPR_CONST4)
+        return;
+    reg->idx[0].offset += file_base[reg->type - WINED3DSPR_CONST2];
+    reg->type = WINED3DSPR_CONST;
+}
+
 static void shader_parse_src_param(DWORD param, const struct wined3d_shader_src_param *rel_addr,
         struct wined3d_shader_src_param *src)
 {
@@ -472,6 +482,7 @@ static void shader_parse_src_param(DWORD param, const struct wined3d_shader_src_
     src->reg.idx[1].rel_addr = NULL;
     src->swizzle = (param & WINED3D_SM1_SWIZZLE_MASK) >> WINED3D_SM1_SWIZZLE_SHIFT;
     src->modifiers = (param & WINED3D_SM1_SRC_MODIFIER_MASK) >> WINED3D_SM1_SRC_MODIFIER_SHIFT;
+    shader_sm1_fold_constant_file(&src->reg);
 }
 
 static void shader_parse_dst_param(DWORD param, const struct wined3d_shader_src_param *rel_addr,
@@ -487,6 +498,7 @@ static void shader_parse_dst_param(DWORD param, const struct wined3d_shader_src_
     dst->write_mask = (param & WINED3D_SM1_WRITEMASK_MASK) >> WINED3D_SM1_WRITEMASK_SHIFT;
     dst->modifiers = (param & WINED3D_SM1_DST_MODIFIER_MASK) >> WINED3D_SM1_DST_MODIFIER_SHIFT;
     dst->shift = (param & WINED3D_SM1_DSTSHIFT_MASK) >> WINED3D_SM1_DSTSHIFT_SHIFT;
+    shader_sm1_fold_constant_file(&dst->reg);
 }
 
 /* Read the parameters of an unrecognized opcode from the input stream

@@ -233,6 +233,111 @@ TestCascadiaFamily(
     DeleteObject(Font);
 }
 
+typedef struct
+{
+    UINT Count;
+    BYTE CharSets[64];
+    WCHAR Scripts[64][LF_FACESIZE];
+    DWORD Csb0;
+    DWORD FontType;
+} CHARSET_ENUM;
+
+static
+int
+CALLBACK
+EnumCharSets(
+    _In_ const LOGFONTW *LogFont,
+    _In_ const TEXTMETRICW *Metric,
+    _In_ DWORD FontType,
+    _In_ LPARAM lParam)
+{
+    CHARSET_ENUM *Enum = (CHARSET_ENUM *)lParam;
+    const ENUMLOGFONTEXW *Elf = (const ENUMLOGFONTEXW *)LogFont;
+    const NEWTEXTMETRICEXW *Ntm = (const NEWTEXTMETRICEXW *)Metric;
+
+    if (LogFont->lfWeight != FW_NORMAL || LogFont->lfItalic)
+        return 1;
+    if (Enum->Count < _countof(Enum->CharSets))
+    {
+        Enum->CharSets[Enum->Count] = LogFont->lfCharSet;
+        lstrcpynW(Enum->Scripts[Enum->Count], Elf->elfScript, LF_FACESIZE);
+    }
+    if (FontType & TRUETYPE_FONTTYPE)
+        Enum->Csb0 = Ntm->ntmFontSig.fsCsb[0];
+    Enum->FontType = FontType;
+    Enum->Count++;
+    return 1;
+}
+
+static
+UINT
+CountCsbCharSets(
+    _In_ DWORD Csb0)
+{
+    UINT Bit, Count = 0;
+    DWORD Csb[2] = { 0, 0 };
+    CHARSETINFO Info;
+
+    for (Bit = 0; Bit < 32; Bit++)
+    {
+        Csb[0] = 1u << Bit;
+        if ((Csb0 & Csb[0]) && TranslateCharsetInfo(Csb, &Info, TCI_SRCFONTSIG))
+            Count++;
+    }
+    return Count;
+}
+
+static void
+TestCharSets(
+    _In_ HDC hdc,
+    _In_ PCWSTR FontName)
+{
+    CHARSET_ENUM Enum = { 0 }, One;
+    LOGFONTW lf = { 0 };
+    CHARSETINFO AcpInfo;
+    UINT i, j;
+    BOOL HasAcp = FALSE;
+
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lstrcpynW(lf.lfFaceName, FontName, LF_FACESIZE);
+    EnumFontFamiliesExW(hdc, &lf, EnumCharSets, (LPARAM)&Enum, 0);
+    if (!Enum.Count)
+    {
+        skip("%ls is not installed\n", FontName);
+        return;
+    }
+    for (i = 0; i < Enum.Count && i < _countof(Enum.CharSets); i++)
+        trace("%ls: %u charset %u script %u chars\n", FontName, i, Enum.CharSets[i], lstrlenW(Enum.Scripts[i]));
+    if (Enum.FontType & TRUETYPE_FONTTYPE)
+        ok(Enum.Count == CountCsbCharSets(Enum.Csb0), "%ls: %u charsets enumerated, %u in fsCsb %#lx\n",
+           FontName, Enum.Count, CountCsbCharSets(Enum.Csb0), Enum.Csb0);
+    for (i = 0; i < Enum.Count && i < _countof(Enum.CharSets); i++)
+    {
+        ok(Enum.Scripts[i][0] != 0, "%ls: charset %u has no script name\n", FontName, Enum.CharSets[i]);
+        for (j = 0; j < i && (Enum.FontType & TRUETYPE_FONTTYPE); j++)
+        {
+            ok(Enum.CharSets[i] != Enum.CharSets[j], "%ls: charset %u enumerated twice\n", FontName, Enum.CharSets[i]);
+            ok(lstrcmpW(Enum.Scripts[i], Enum.Scripts[j]) != 0, "%ls: charsets %u and %u share a script name\n",
+               FontName, Enum.CharSets[j], Enum.CharSets[i]);
+        }
+        if (TranslateCharsetInfo(ULongToPtr(GetACP()), &AcpInfo, TCI_SRCCODEPAGE) &&
+            Enum.CharSets[i] == AcpInfo.ciCharset)
+            HasAcp = TRUE;
+    }
+    if (HasAcp)
+        ok(Enum.CharSets[0] == AcpInfo.ciCharset, "%ls: first charset %u, expected the ACP charset %u\n",
+           FontName, Enum.CharSets[0], AcpInfo.ciCharset);
+
+    for (i = 0; (Enum.FontType & TRUETYPE_FONTTYPE) && i < Enum.Count && i < _countof(Enum.CharSets); i++)
+    {
+        ZeroMemory(&One, sizeof(One));
+        lf.lfCharSet = Enum.CharSets[i];
+        EnumFontFamiliesExW(hdc, &lf, EnumCharSets, (LPARAM)&One, 0);
+        ok(One.Count == 1 && One.CharSets[0] == Enum.CharSets[i] && !lstrcmpW(One.Scripts[0], Enum.Scripts[i]),
+           "%ls: charset %u enumerated %u times, first %u\n", FontName, Enum.CharSets[i], One.Count, One.CharSets[0]);
+    }
+}
+
 START_TEST(EnumFontFamilies)
 {
     HDC hdc;
@@ -263,6 +368,12 @@ START_TEST(EnumFontFamilies)
     TestEnumFontFamilies(hdc, L"Marlett", TRUE);
     TestEnumFontFamilies(hdc, L"Symbol", TRUE);
     TestEnumFontFamilies(hdc, L"VGA", FALSE);
+
+    TestCharSets(hdc, L"Arial");
+    TestCharSets(hdc, L"Tahoma");
+    TestCharSets(hdc, L"MS Sans Serif");
+    TestCharSets(hdc, L"Noto Sans JP");
+    TestCharSets(hdc, L"MS UI Gothic");
 
     DeleteDC(hdc);
 }

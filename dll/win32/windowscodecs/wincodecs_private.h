@@ -182,7 +182,7 @@ extern HRESULT CreatePropertyBag2(const PROPBAG2 *options, UINT count,
                                   IPropertyBag2 **property);
 
 extern HRESULT CreateComponentInfo(REFCLSID clsid, IWICComponentInfo **ppIInfo);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT GetCachedComponentInfo(REFCLSID clsid, IWICComponentInfo **ppIInfo);
 #endif
 extern void ReleaseComponentInfos(void);
@@ -236,7 +236,7 @@ typedef struct _MetadataHandlerVtbl
     HRESULT (*fnLoad)(MetadataHandler *handler, IStream *stream, const GUID *preferred_vendor,
         DWORD persist_options);
     HRESULT (*fnCreate)(MetadataHandler *handler);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT empty_value_error;
     HRESULT invalid_index_error;
 #endif
@@ -281,9 +281,11 @@ extern HRESULT App0MetadataReader_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT App1MetadataReader_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT App0MetadataWriter_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT App1MetadataWriter_CreateInstance(REFIID iid, void **ppv);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT JpegLuminanceReader_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT JpegChrominanceReader_CreateInstance(REFIID iid, void **ppv);
+extern HRESULT JpegLuminanceWriter_CreateInstance(REFIID iid, void **ppv);
+extern HRESULT JpegChrominanceWriter_CreateInstance(REFIID iid, void **ppv);
 #endif
 extern HRESULT PngBkgdReader_CreateInstance(REFIID iid, void** ppv);
 extern HRESULT PngBkgdWriter_CreateInstance(REFIID iid, void** ppv);
@@ -466,6 +468,7 @@ struct encoder_frame
     BOOL lossless;
     BOOL interlace;
     DWORD filter;
+    float image_quality;
 };
 
 struct encoder
@@ -517,7 +520,7 @@ extern HRESULT CommonEncoder_CreateInstance(struct encoder *encoder,
 HRESULT WmpEncoder_CreateInstance(REFIID iid, void **result);
 HRESULT WmpDecoder_CreateInstance(REFIID iid, void **result);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT decoder_info_matches_pattern(IWICBitmapDecoderInfo *iface, IStream *stream,
     BOOL from_current, BOOL *matches);
 

@@ -378,7 +378,8 @@ UsbNetStartFunction(
             UsbNetReadMacString(Adapter);
             UsbNetRtlWake(Adapter);
             XhciControl(Adapter, USB_CLASS_OUT, CDC_SET_ETHERNET_PACKET_FILTER,
-                        CDC_PACKET_TYPE_DIRECTED | CDC_PACKET_TYPE_BROADCAST,
+                        CDC_PACKET_TYPE_DIRECTED | CDC_PACKET_TYPE_BROADCAST |
+                        (Adapter->HostCommand ? CDC_PACKET_TYPE_PROMISCUOUS : 0),
                         Function->ControlInterface, 0, NULL);
             if (Function->Protocol == UsbNetEcm)
                 Adapter->TxHeader = 0;

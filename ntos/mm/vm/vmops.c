@@ -550,6 +550,7 @@ MiDeleteRangeDeferred(
 
     MI_ASSERT(Start >= MI_VAD_START(Vad) && End <= MI_VAD_END(Vad) && Start <= End);
     MI_ASSERT(((Start | End) & (PAGE_SIZE - 1)) == 0);
+    MiResetForgetLocked(Space, Start, End);
     if (!Decommit)
         MiPtFlushEmpty(Space);
 
@@ -1155,6 +1156,11 @@ MiAllocateVirtualMemoryBounded(
                          : STATUS_INVALID_PAGE_PROTECTION;
             MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
             return Status;
+        }
+        if (!MiViewProtectionCompatible(Vad, Protection))
+        {
+            MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+            return STATUS_SECTION_PROTECTION;
         }
 
         MiSegmentReference(Segment);
@@ -1997,10 +2003,19 @@ MiQueryVirtualMemory(
     while (Va < MI_VAD_END(Vad))
     {
         ULONG64 TableEnd = MiPtNextTableBoundary(Space, Va);
+        ULONG64 UncommittedEnd = Committed ? Va : MiViewUncommittedEnd(Vad, Va);
         ULONG TableFrame = 0;
-        PMI_PTE Slot = MiPtLookup(Space, Va, &TableFrame);
+        PMI_PTE Slot;
         BOOLEAN Clones;
         BOOLEAN Memo;
+
+        if (UncommittedEnd != Va)
+        {
+            Va = UncommittedEnd;
+            continue;
+        }
+
+        Slot = MiPtLookup(Space, Va, &TableFrame);
 
         if (TableEnd > MI_VAD_END(Vad))
             TableEnd = MI_VAD_END(Vad);

@@ -104,11 +104,46 @@ VOID ConnectionFree(PVOID Object)
     TcpipReleaseSpinLock(&ConnectionEndpointListLock, OldIrql);
 
     WfpShimEndpointClosed(Connection->WfpEndpointId);
+    LibTCPWfpFlushInjections(Connection, STATUS_CONNECTION_ABORTED);
 
     ExDeleteResourceLite(&Connection->Resource);
     IoFreeWorkItem(Connection->DisconnectWorkItem);
 
     ExFreePoolWithTag( Connection, CONN_ENDPT_TAG );
+}
+
+PCONNECTION_ENDPOINT
+TCPReferenceWfpConnection(
+    ULONG64 EndpointId)
+{
+    PCONNECTION_ENDPOINT Connection, Found = NULL;
+    PLIST_ENTRY Entry;
+    LONG Current, Previous;
+    KIRQL OldIrql;
+
+    TcpipAcquireSpinLock(&ConnectionEndpointListLock, &OldIrql);
+    for (Entry = ConnectionEndpointListHead.Flink; Entry != &ConnectionEndpointListHead; Entry = Entry->Flink)
+    {
+        Connection = CONTAINING_RECORD(Entry, CONNECTION_ENDPOINT, ListEntry);
+        if (Connection->WfpEndpointId != EndpointId)
+            continue;
+
+        Current = Connection->RefCount;
+        while (Current != 0)
+        {
+            Previous = InterlockedCompareExchange(&Connection->RefCount, Current + 1, Current);
+            if (Previous == Current)
+            {
+                Found = Connection;
+                break;
+            }
+            Current = Previous;
+        }
+        break;
+    }
+    TcpipReleaseSpinLock(&ConnectionEndpointListLock, OldIrql);
+
+    return Found;
 }
 
 PCONNECTION_ENDPOINT TCPAllocateConnectionEndpoint( PVOID ClientContext )
@@ -132,6 +167,7 @@ PCONNECTION_ENDPOINT TCPAllocateConnectionEndpoint( PVOID ClientContext )
     InitializeListHead(&Connection->SendRequest);
     InitializeListHead(&Connection->ShutdownRequest);
     InitializeListHead(&Connection->PacketQueue);
+    InitializeListHead(&Connection->WfpInjectQueue);
 
     /* Initialize disconnect timer */
     KeInitializeTimer(&Connection->DisconnectTimer);
@@ -297,7 +333,7 @@ NTSTATUS TCPTranslateError(const err_t err)
         case ERR_OK: Status = STATUS_SUCCESS; return Status; //0
         case ERR_MEM: Status = STATUS_INSUFFICIENT_RESOURCES; break; //-1
         case ERR_BUF: Status = STATUS_BUFFER_TOO_SMALL; break; //-2
-        case ERR_TIMEOUT: Status = STATUS_TIMEOUT; break; // -3
+        case ERR_TIMEOUT: Status = STATUS_IO_TIMEOUT; break; // -3
         case ERR_RTE: Status = STATUS_NETWORK_UNREACHABLE; break; //-4
         case ERR_INPROGRESS: Status = STATUS_PENDING; return Status; //-5
         case ERR_VAL: Status = STATUS_INVALID_PARAMETER; break; //-6

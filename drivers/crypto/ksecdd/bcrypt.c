@@ -11,6 +11,7 @@
  */
 
 #include "ksecdd.h"
+#include "hashinput.h"
 
 #include <bcrypt.h>
 #include "symcrypt.h"
@@ -700,7 +701,7 @@ BCryptOpenAlgorithmProvider(
     if (Implementation != NULL &&
         !KsecEqualWideString(Implementation, MS_PRIMITIVE_PROVIDER))
         return STATUS_NOT_SUPPORTED;
-    if (Flags & ~(BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG))
+    if (Flags & ~(BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG | BCRYPT_PROV_DISPATCH))
         return STATUS_NOT_SUPPORTED;
 
     Id = KsecAlgorithmIdFromName(AlgorithmId);
@@ -848,16 +849,7 @@ BCryptHashData(
     if (InputSize != 0 && Input == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    /*
-     * A kernel caller can hand over a range that is no longer mapped: the
-     * Intel display miniport hashes its own image sections after DriverEntry,
-     * including the INIT section the loader has already discarded.  SymCrypt
-     * reads the whole buffer in one pass, so the fault would land inside the
-     * copy with the caller's identity lost.  MmIsAddressValid tests residency,
-     * not ownership, so this only refuses a range with nothing behind it.
-     */
-    if (InputSize != 0 &&
-        (!MmIsAddressValid(Input) || !MmIsAddressValid(Input + InputSize - 1)))
+    if (InputSize != 0 && !KsecIsHashInputReadable(Input, InputSize))
     {
         DPRINT1("BCryptHashData: input %p+0x%lx is not mapped, refusing\n",
                 Input, InputSize);
@@ -927,8 +919,10 @@ BCryptGenRandom(
     ULONG Flags)
 {
     KSEC_BCRYPT_ALGORITHM *Algorithm;
+    KIRQL Irql = KeGetCurrentIrql();
 
-    if (KeGetCurrentIrql() > APC_LEVEL)
+    if (Irql > DISPATCH_LEVEL ||
+        (Irql > APC_LEVEL && (AlgorithmHandle == NULL || KsecGetPseudoAlgorithm(AlgorithmHandle) != NULL)))
         return STATUS_NOT_SUPPORTED;
     if (Buffer == NULL && BufferSize != 0)
         return STATUS_INVALID_PARAMETER;
@@ -945,6 +939,8 @@ BCryptGenRandom(
     {
         Algorithm = KsecGetAlgorithm(AlgorithmHandle);
         if (Algorithm == NULL || Algorithm->Id != KsecAlgRng)
+            return STATUS_INVALID_HANDLE;
+        if (Irql > APC_LEVEL && !(Algorithm->Header.Flags & BCRYPT_PROV_DISPATCH))
             return STATUS_INVALID_HANDLE;
     }
 

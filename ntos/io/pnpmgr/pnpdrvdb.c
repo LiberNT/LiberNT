@@ -1165,6 +1165,14 @@ IopConfigureDeviceFromDriverDatabase(
     SIZE_T IdLength;
     ULONG List, Position;
 
+    PAGED_CODE();
+    ASSERT(DeviceNode->Parent != NULL);
+    ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+
+    /* A device user mode created under the root is set up by its installer, never from the database */
+    if (DeviceNode->Parent == IopRootDeviceNode && !PnpSwIsDevice(DeviceNode->PhysicalDeviceObject))
+        return FALSE;
+
     if (!NT_SUCCESS(IopOpenInstanceKeyByPath(&DeviceNode->InstancePath, &InstanceKey)))
         return FALSE;
 

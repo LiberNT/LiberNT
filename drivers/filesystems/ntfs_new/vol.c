@@ -147,15 +147,24 @@ NtfsGetDeviceInfo(PVolumeContextBlock VolCB,
     return STATUS_SUCCESS;
 }
 
+typedef struct _NTFS_ALLOCATION_RESERVES
+{
+    ULONGLONG Total;
+    ULONGLONG Storage;
+} NTFS_ALLOCATION_RESERVES, *PNTFS_ALLOCATION_RESERVES;
+
 static
 NTSTATUS
 NtfsGetSizeInfo(PDEVICE_OBJECT DeviceObject,
                 PFILE_FS_SIZE_INFORMATION Buffer,
-                PULONG Length)
+                PULONG Length,
+                _Out_opt_ PNTFS_ALLOCATION_RESERVES Reserves)
 {
     PVolumeContextBlock VolCB = (PVolumeContextBlock)DeviceObject->DeviceExtension;
     PNtfsVolume DiskVolume;
-    ULONGLONG Reserved;
+    LARGE_INTEGER FreeClusters;
+    ULONGLONG Reserved, StorageReserve;
+    NTSTATUS Status;
 
     if (*Length < sizeof(FILE_FS_SIZE_INFORMATION))
         return STATUS_BUFFER_OVERFLOW;
@@ -167,15 +176,23 @@ NtfsGetSizeInfo(PDEVICE_OBJECT DeviceObject,
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    NtfsVolumeGetFreeClusters(DiskVolume, &Buffer->AvailableAllocationUnits);
+    Status = NtfsVolumeGetFreeClusters(DiskVolume, &FreeClusters);
     Buffer->TotalAllocationUnits.QuadPart = NtfsVolumeGetClustersInVolume(DiskVolume);
-    Reserved = NtfsVolumeGetReservedClusters(DiskVolume);
+    Reserved = NtfsVolumeGetReservedClustersEx(DiskVolume, &StorageReserve);
     NtfsReleaseMetadata(VolCB);
-    Buffer->AvailableAllocationUnits.QuadPart =
-        (ULONGLONG)Buffer->AvailableAllocationUnits.QuadPart > Reserved
-        ? (LONGLONG)((ULONGLONG)Buffer->AvailableAllocationUnits.QuadPart - Reserved)
-        : 0;
     KeLeaveCriticalRegion();
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (FreeClusters.QuadPart < 0 || FreeClusters.QuadPart > Buffer->TotalAllocationUnits.QuadPart)
+        return STATUS_FILE_CORRUPT_ERROR;
+
+    Reserved = min(Reserved, (ULONGLONG)FreeClusters.QuadPart);
+    Buffer->AvailableAllocationUnits.QuadPart = FreeClusters.QuadPart - (LONGLONG)Reserved;
+    if (Reserves)
+    {
+        Reserves->Total = Reserved;
+        Reserves->Storage = min(Reserved, StorageReserve);
+    }
     Buffer->SectorsPerAllocationUnit = NtfsVolumeGetSectorsPerCluster(DiskVolume);
     Buffer->BytesPerSector = NtfsVolumeGetBytesPerSector(DiskVolume);
 
@@ -197,7 +214,7 @@ NtfsGetFullSizeInfo(PDEVICE_OBJECT DeviceObject,
     if (*Length < sizeof(FILE_FS_FULL_SIZE_INFORMATION))
         return STATUS_BUFFER_OVERFLOW;
 
-    Status = NtfsGetSizeInfo(DeviceObject, &SizeInfo, &SizeLength);
+    Status = NtfsGetSizeInfo(DeviceObject, &SizeInfo, &SizeLength, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -209,6 +226,45 @@ NtfsGetFullSizeInfo(PDEVICE_OBJECT DeviceObject,
 
     *Length -= sizeof(FILE_FS_FULL_SIZE_INFORMATION);
 
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NtfsGetFullSizeInfoEx(PDEVICE_OBJECT DeviceObject,
+                      PFILE_FS_FULL_SIZE_INFORMATION_EX Buffer,
+                      PULONG Length)
+{
+    FILE_FS_FULL_SIZE_INFORMATION_EX Info;
+    FILE_FS_SIZE_INFORMATION SizeInfo;
+    ULONG SizeLength = sizeof(SizeInfo);
+    NTFS_ALLOCATION_RESERVES Reserves;
+    NTSTATUS Status;
+
+    Status = NtfsGetSizeInfo(DeviceObject, &SizeInfo, &SizeLength, &Reserves);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.ActualTotalAllocationUnits = SizeInfo.TotalAllocationUnits.QuadPart;
+    Info.ActualAvailableAllocationUnits = SizeInfo.AvailableAllocationUnits.QuadPart;
+    Info.CallerTotalAllocationUnits = Info.ActualTotalAllocationUnits;
+    Info.CallerAvailableAllocationUnits = Info.ActualAvailableAllocationUnits;
+    Info.UsedAllocationUnits = Info.ActualTotalAllocationUnits - Info.ActualAvailableAllocationUnits - Reserves.Total;
+    Info.TotalReservedAllocationUnits = Reserves.Total;
+    Info.VolumeStorageReserveAllocationUnits = Reserves.Storage;
+    Info.SectorsPerAllocationUnit = SizeInfo.SectorsPerAllocationUnit;
+    Info.BytesPerSector = SizeInfo.BytesPerSector;
+
+    if (*Length < sizeof(Info))
+    {
+        RtlCopyMemory(Buffer, &Info, *Length);
+        *Length = 0;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    RtlCopyMemory(Buffer, &Info, sizeof(Info));
+    *Length -= sizeof(Info);
     return STATUS_SUCCESS;
 }
 
@@ -254,9 +310,13 @@ NtfsGetAttributeInfo(PNtfsVolume DiskVolume,
     Buffer->FileSystemAttributes = FILE_CASE_SENSITIVE_SEARCH
                                    | FILE_CASE_PRESERVED_NAMES
                                    | FILE_UNICODE_ON_DISK
+                                   | FILE_PERSISTENT_ACLS
                                    | FILE_NAMED_STREAMS
+                                   | FILE_SUPPORTS_SPARSE_FILES
                                    | FILE_SUPPORTS_REPARSE_POINTS
                                    | FILE_SUPPORTS_EXTENDED_ATTRIBUTES
+                                   | FILE_SUPPORTS_POSIX_UNLINK_RENAME
+                                   | FILE_SUPPORTS_OPEN_BY_FILE_ID
                                    | FILE_SUPPORTS_CASE_SENSITIVE_DIRS;
 
     if (NtfsVolumeIsReadOnly(DiskVolume))
@@ -347,7 +407,7 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         case FileFsSizeInformation:
             Status = NtfsGetSizeInfo(VolumeDeviceObject,
                                      (PFILE_FS_SIZE_INFORMATION)SystemBuffer,
-                                     &BufferLength);
+                                     &BufferLength, NULL);
             break;
         case FileFsAttributeInformation:
             Status = NtfsGetAttributeInfo(VolCB->DiskVolume,
@@ -358,6 +418,11 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Status = NtfsGetFullSizeInfo(VolumeDeviceObject,
                                          (PFILE_FS_FULL_SIZE_INFORMATION)SystemBuffer,
                                          &BufferLength);
+            break;
+        case FileFsFullSizeInformationEx:
+            Status = NtfsGetFullSizeInfoEx(VolumeDeviceObject,
+                                           (PFILE_FS_FULL_SIZE_INFORMATION_EX)SystemBuffer,
+                                           &BufferLength);
             break;
         case FileFsDeviceInformation:
             Status = NtfsGetDeviceInfo(VolCB,
@@ -567,6 +632,7 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
         InitializeListHead(&VolCB->LinkHash[Index]);
     InitializeListHead(&VolCB->NotifyList);
     FsRtlNotifyInitializeSync(&VolCB->NotifySync);
+    NtfsUsnInitializeVolume(VolCB);
     FsRtlInitializeTunnelCache(&VolCB->Tunnel);
     FSDeviceObject->Vpb = Vpb;
 
@@ -1168,6 +1234,54 @@ NtfsEvictCachedRecord(_In_ PVolumeContextBlock VolCB,
     }
 }
 
+VOID
+NtfsEvictCachedRecordsOfFile(_In_ PVolumeContextBlock VolCB,
+                             _In_ ULONGLONG FileReference)
+{
+    ULONGLONG RecordNumber = FileReference & 0xFFFFFFFFFFFFULL;
+    PLIST_ENTRY Bucket;
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
+    LIST_ENTRY DoomedList;
+
+    if (!VolCB)
+        return;
+
+    InitializeListHead(&DoomedList);
+    Bucket = &VolCB->RecordIdentityHash[RecordNumber & (NTFS_RECORD_CACHE_BUCKETS - 1)];
+    ExAcquireFastMutex(&VolCB->RecordCacheMutex);
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Next)
+    {
+        PNtfsCachedRecord Candidate = CONTAINING_RECORD(Entry, NtfsCachedRecord, IdentityLink);
+
+        Next = Entry->Flink;
+        if ((Candidate->FileReference & 0xFFFFFFFFFFFFULL) != RecordNumber)
+            continue;
+        ASSERT(Candidate->InUse >= 0);
+        RemoveEntryList(&Candidate->IdentityLink);
+        InitializeListHead(&Candidate->IdentityLink);
+        if (Candidate->Evicted)
+            continue;
+        ASSERT(VolCB->RecordCacheCount > 0);
+        RemoveEntryList(&Candidate->Link);
+        RemoveEntryList(&Candidate->HashLink);
+        VolCB->RecordCacheCount--;
+        Candidate->Evicted = TRUE;
+        if (Candidate->InUse == 0)
+            InsertTailList(&DoomedList, &Candidate->Link);
+    }
+    ExReleaseFastMutex(&VolCB->RecordCacheMutex);
+
+    while (!IsListEmpty(&DoomedList))
+    {
+        PNtfsCachedRecord Doomed = CONTAINING_RECORD(RemoveHeadList(&DoomedList), NtfsCachedRecord, Link);
+
+        if (Doomed->Record)
+            NtfsFileRecordDestroy(Doomed->Record);
+        ExFreePoolWithTag(Doomed, TAG_NTFS);
+    }
+}
+
 PWCHAR
 NtfsCopyCachedRecordName(_In_ PVolumeContextBlock VolCB,
                          _In_ ULONGLONG FileReference,
@@ -1198,37 +1312,15 @@ NtfsCopyCachedRecordName(_In_ PVolumeContextBlock VolCB,
     return Name;
 }
 
-static
-BOOLEAN
-NtfsCachedRecordIsUnder(_In_ PNtfsCachedRecord Entry,
-                        _In_reads_(Length) PCWSTR Directory,
-                        _In_ USHORT Length)
-{
-    USHORT Index;
-
-    if (Entry->Length <= Length || Entry->Name[Length] != L'\\')
-        return FALSE;
-    for (Index = 0; Index < Length; Index++)
-    {
-        if (RtlUpcaseUnicodeChar(Entry->Name[Index]) != RtlUpcaseUnicodeChar(Directory[Index]))
-            return FALSE;
-    }
-    return TRUE;
-}
-
 VOID
-NtfsEvictCachedRecordsUnder(_In_ PVolumeContextBlock VolCB,
-                            _In_reads_(Length) PCWSTR Directory,
-                            _In_ USHORT Length)
+NtfsEvictAllCachedRecords(_In_ PVolumeContextBlock VolCB)
 {
     PLIST_ENTRY Entry;
     PLIST_ENTRY Next;
     LIST_ENTRY DoomedList;
 
-    if (!VolCB || !Directory || !Length)
+    if (!VolCB)
         return;
-    while (Length > 1 && Directory[Length - 1] == L'\\')
-        Length--;
 
     InitializeListHead(&DoomedList);
     ExAcquireFastMutex(&VolCB->RecordCacheMutex);
@@ -1237,8 +1329,8 @@ NtfsEvictCachedRecordsUnder(_In_ PVolumeContextBlock VolCB,
         PNtfsCachedRecord Candidate = CONTAINING_RECORD(Entry, NtfsCachedRecord, Link);
 
         Next = Entry->Flink;
-        if (!NtfsCachedRecordIsUnder(Candidate, Directory, Length))
-            continue;
+        ASSERT(!Candidate->Evicted);
+        ASSERT(VolCB->RecordCacheCount > 0);
         RemoveEntryList(&Candidate->Link);
         RemoveEntryList(&Candidate->HashLink);
         VolCB->RecordCacheCount--;
@@ -1250,6 +1342,7 @@ NtfsEvictCachedRecordsUnder(_In_ PVolumeContextBlock VolCB,
             InsertTailList(&DoomedList, &Candidate->Link);
         }
     }
+    ASSERT(VolCB->RecordCacheCount == 0);
     ExReleaseFastMutex(&VolCB->RecordCacheMutex);
 
     while (!IsListEmpty(&DoomedList))

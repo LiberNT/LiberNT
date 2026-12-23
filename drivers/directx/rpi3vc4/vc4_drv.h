@@ -253,7 +253,7 @@ drm_gem_cma_create(
     _In_ struct drm_device *Device,
     _In_ size_t Size);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct drm_gem_cma_object *
 drm_gem_cma_create_uninitialized(
     _In_ struct drm_device *Device,

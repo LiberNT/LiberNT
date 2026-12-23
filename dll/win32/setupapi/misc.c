@@ -1360,27 +1360,53 @@ DWORD WINAPI InstallCatalog( LPCSTR catalog, LPCSTR basename, LPSTR fullname )
  */
 DWORD WINAPI pSetupInstallCatalog( LPCWSTR catalog, LPCWSTR basename, LPWSTR fullname )
 {
+    static const GUID driver_verify = DRIVER_ACTION_VERIFY;
+    CATALOG_INFO info = { sizeof(info) };
     HCATADMIN admin;
     HCATINFO cat;
+    DWORD rc = NO_ERROR;
 
     TRACE ("%s, %s, %p\n", debugstr_w(catalog), debugstr_w(basename), fullname);
 
-    if (!CryptCATAdminAcquireContext(&admin,NULL,0))
+    if (!basename)
+        return ERROR_INVALID_PARAMETER;
+
+    if (!CryptCATAdminAcquireContext(&admin, &driver_verify, 0))
         return GetLastError();
 
+#ifdef __LIBERNT__
+    if (CryptCATAdminResolveCatalogPath(admin, (PWSTR)basename, &info, 0))
+        SetFileAttributesW(info.wszCatalogFile, FILE_ATTRIBUTE_NORMAL);
+#endif
     if (!(cat = CryptCATAdminAddCatalog( admin, (PWSTR)catalog, (PWSTR)basename, 0 )))
     {
-        DWORD rc = GetLastError();
+        rc = GetLastError();
         CryptCATAdminReleaseContext(admin, 0);
         return rc;
     }
+
+#ifdef __LIBERNT__
+    if (!CryptCATCatalogInfoFromContext(cat, &info, 0))
+        rc = GetLastError();
+    else
+    {
+        SetFileAttributesW(info.wszCatalogFile, FILE_ATTRIBUTE_ARCHIVE);
+        if (fullname)
+            lstrcpynW(fullname, info.wszCatalogFile, MAX_PATH);
+    }
+#else
+    if (fullname)
+    {
+        if (CryptCATCatalogInfoFromContext(cat, &info, 0))
+            lstrcpynW(fullname, info.wszCatalogFile, MAX_PATH);
+        else
+            rc = GetLastError();
+    }
+#endif
     CryptCATAdminReleaseCatalogContext(admin, cat, 0);
     CryptCATAdminReleaseContext(admin,0);
 
-    if (fullname)
-        FIXME("not returning full installed catalog path\n");
-
-    return NO_ERROR;
+    return rc;
 }
 
 static UINT detect_compression_type( LPCWSTR file )

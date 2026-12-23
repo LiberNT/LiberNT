@@ -65,7 +65,7 @@ struct inf_file
     unsigned int     nb_sections;     /* number of used sections */
     unsigned int     alloc_sections;  /* total number of allocated section pointers */
     struct section **sections;        /* section pointers array */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned int    *section_hash;
     unsigned int     hash_size;
 #endif
@@ -177,7 +177,7 @@ static const WCHAR *get_inf_dir( const struct inf_file *file, unsigned int *len 
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static unsigned int section_name_hash( const WCHAR *name )
 {
     unsigned int hash = 2166136261u;
@@ -265,7 +265,7 @@ static int add_section( struct inf_file *file, const WCHAR *name )
         if (!(file->sections = grow_array( file->sections, &file->alloc_sections,
                                            sizeof(file->sections[0]) ))) return -1;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!section_hash_reserve( file, file->nb_sections + 1 )) return -1;
 #endif
     if (!(section = HeapAlloc( GetProcessHeap(), 0, sizeof(*section) ))) return -1;
@@ -273,7 +273,7 @@ static int add_section( struct inf_file *file, const WCHAR *name )
     section->nb_lines    = 0;
     section->alloc_lines = sizeof(section->lines)/sizeof(section->lines[0]);
     file->sections[file->nb_sections] = section;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     section_hash_insert( file->section_hash, file->hash_size, name, file->nb_sections );
 #endif
     return file->nb_sections++;
@@ -977,7 +977,7 @@ static void free_inf_file( struct inf_file *file )
     HeapFree( GetProcessHeap(), 0, file->filename );
     HeapFree( GetProcessHeap(), 0, file->driver_store_dir );
     HeapFree( GetProcessHeap(), 0, file->sections );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HeapFree( GetProcessHeap(), 0, file->section_hash );
 #endif
     HeapFree( GetProcessHeap(), 0, file->fields );
@@ -1033,7 +1033,7 @@ HINF PARSER_clone_inf(HINF hinf)
             new_section->alloc_lines = new_section->nb_lines;
             copy->sections[copy->nb_sections++] = new_section;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!section_hash_reserve( copy, copy->nb_sections )) goto failed;
 #endif
     }
@@ -1083,7 +1083,7 @@ static DWORD parse_buffer( struct inf_file *file, const WCHAR *buffer, const WCH
                                     file->nb_fields * sizeof(file->fields[0]) );
         file->alloc_fields = file->nb_fields;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         WCHAR *strings = HeapReAlloc( GetProcessHeap(), HEAP_REALLOC_IN_PLACE_ONLY, file->strings,
                                       (file->string_pos - file->strings) * sizeof(WCHAR) );
@@ -1103,7 +1103,7 @@ static DWORD parse_buffer( struct inf_file *file, const WCHAR *buffer, const WCH
     /* find the [strings] section */
     file->strings_section = find_section( file, Strings );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     file->broken_line = parser.broken_line;
 #else
     if (file->strings_section == -1 && parser.broken_line)
@@ -1121,14 +1121,30 @@ static DWORD parse_buffer( struct inf_file *file, const WCHAR *buffer, const WCH
 static void append_inf_file( struct inf_file *parent, struct inf_file *child )
 {
     struct inf_file **ppnext = &parent->next;
+#ifdef __LIBERNT__
+    struct inf_file *file = parent;
+
+    ASSERT( parent != child );
+    ASSERT( child->filename != NULL );
+#endif
     child->next = NULL;
 
+#ifdef __LIBERNT__
+    while (!file->filename || strcmpiW( file->filename, child->filename ))
+    {
+        file = InterlockedCompareExchangePointer( (void **)ppnext, child, NULL );
+        if (!file) return;
+        ppnext = &file->next;
+    }
+    free_inf_file( child );
+#else
     for (;;)
     {
         struct inf_file *next = InterlockedCompareExchangePointer( (void **)ppnext, child, NULL );
         if (!next) return;
         ppnext = &next->next;
     }
+#endif
 }
 
 
@@ -1144,7 +1160,7 @@ static struct inf_file *parse_file( HANDLE handle, UINT *error_line, DWORD style
     struct inf_file *file;
 
     DWORD size = GetFileSize( handle, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE mapping;
 
     if (!size)
@@ -1209,7 +1225,7 @@ static struct inf_file *parse_file( HANDLE handle, UINT *error_line, DWORD style
         err = parse_buffer( file, new_buff, (WCHAR *)((char *)buffer + size), error_line );
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (err != ERROR_NOT_ENOUGH_MEMORY)
     {
         BOOL win4 = FALSE;
@@ -1472,7 +1488,7 @@ HINF WINAPI SetupOpenInfFileW( PCWSTR name, PCWSTR class, DWORD style, UINT *err
 
     TRACE("%s %s %lx %p\n", debugstr_w(name), debugstr_w(class), style, error);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (style & ~(INF_STYLE_OLDNT | INF_STYLE_WIN4))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -1483,7 +1499,7 @@ HINF WINAPI SetupOpenInfFileW( PCWSTR name, PCWSTR class, DWORD style, UINT *err
         SetLastError(ERROR_INVALID_PARAMETER);
         return (HINF)INVALID_HANDLE_VALUE;
     }
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
     if (strchrW( name, '\\' ) || strchrW( name, '/' ))
     {
@@ -1647,7 +1663,7 @@ void WINAPI SetupCloseInfFile( HINF hinf )
 /***********************************************************************
  *            SetupEnumInfSectionsA   (SETUPAPI.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI SetupEnumInfSectionsA( HINF hinf, UINT index, PSTR buffer, UINT size, UINT *need )
 #else
 BOOL WINAPI SetupEnumInfSectionsA( HINF hinf, UINT index, PSTR buffer, DWORD size, DWORD *need )
@@ -1686,7 +1702,7 @@ BOOL WINAPI SetupEnumInfSectionsA( HINF hinf, UINT index, PSTR buffer, DWORD siz
 /***********************************************************************
  *            SetupEnumInfSectionsW   (SETUPAPI.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI SetupEnumInfSectionsW( HINF hinf, UINT index, PWSTR buffer, UINT size, UINT *need )
 #else
 BOOL WINAPI SetupEnumInfSectionsW( HINF hinf, UINT index, PWSTR buffer, DWORD size, DWORD *need )

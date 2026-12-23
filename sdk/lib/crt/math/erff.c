@@ -14,13 +14,13 @@
  */
 
 #include "libm.h"
+#include <fenv.h>
 
 static const float
 erx  =  8.4506291151e-01, /* 0x3f58560b */
 /*
  * Coefficients for approximation to  erf on [0,0.84375]
  */
-efx8 =  1.0270333290e+00, /* 0x3f8375d4 */
 pp0  =  1.2837916613e-01, /* 0x3e0375d4 */
 pp1  = -3.2504209876e-01, /* 0xbea66beb */
 pp2  = -2.8481749818e-02, /* 0xbce9528f */
@@ -122,7 +122,7 @@ static float erfc2(uint32_t ix, float x)
 
 float __cdecl erff(float x)
 {
-	float r,s,z,y;
+	float z, P, Q, y;
 	uint32_t ix;
 	int sign;
 
@@ -133,29 +133,27 @@ float __cdecl erff(float x)
 		/* erf(nan)=nan, erf(+-inf)=+-1 */
 		return 1-2*sign + 1/x;
 	}
-	if (ix < 0x3f580000) {  /* |x| < 0.84375 */
-		if (ix < 0x31800000) {  /* |x| < 2**-28 */
-			/*avoid underflow */
-			return 0.125f*(8*x + efx8*x);
-		}
+	if (fabsf(x) < 1.523f) {
 		z = x*x;
-		r = pp0+z*(pp1+z*(pp2+z*(pp3+z*pp4)));
-		s = 1+z*(qq1+z*(qq2+z*(qq3+z*(qq4+z*qq5))));
-		y = r/s;
-		return x + x*y;
+		P = z*2.614094119053334e-4f + 3.605236858129501e-2f;
+		Q = z*6.362810265272856e-3f + 8.185214549303055e-2f;
+		P = P*z + 0.13132068514823914f;
+		Q = Q*z + 0.44971364736557007f;
+		P = P*z + 1.128379225730896f;
+		Q = Q*z + 1.0f;
+		return x*(P/Q);
 	}
-	if (ix < 0x40c00000)  /* |x| < 6 */
+	if (fabsf(x) < 3.82f)
 		y = 1 - erfc2(ix,x);
 	else
-		y = 1 - 0x1p-120f;
+		y = 1.0f;
 	return sign ? -y : y;
 }
 
 float __cdecl erfcf(float x)
 {
 	float r,s,z,y;
-	uint32_t ix;
-	int sign;
+	uint32_t ix, sign;
 
 	GET_FLOAT_WORD(ix, x);
 	sign = ix>>31;
@@ -164,23 +162,23 @@ float __cdecl erfcf(float x)
 		/* erfc(nan)=nan, erfc(+-inf)=0,2 */
 		return 2*sign + 1/x;
 	}
-
-	if (ix < 0x3f580000) {  /* |x| < 0.84375 */
-		if (ix < 0x23800000)  /* |x| < 2**-56 */
-			return 1.0f - x;
+	if (x < 0.4769362762044699f)
+		return 1.0f - erff(x);
+	if (ix < 0x3f580000) {  /* 0.477 <= x < 0.84375 */
 		z = x*x;
 		r = pp0+z*(pp1+z*(pp2+z*(pp3+z*pp4)));
 		s = 1.0f+z*(qq1+z*(qq2+z*(qq3+z*(qq4+z*qq5))));
 		y = r/s;
-		if (sign || ix < 0x3e800000)  /* x < 1/4 */
+		if (ix < 0x3e800000)  /* x < 1/4 */
 			return 1.0f - (x+x*y);
 		return 0.5f - (x - 0.5f + x*y);
 	}
-	if (ix < 0x41e00000) {  /* |x| < 28 */
-		return sign ? 2 - erfc2(ix,x) : erfc2(ix,x);
+	if (ix < 0x41e00000) {  /* x < 28 */
+		z = erfc2(ix,x);
+		if (z == 0.0f)
+			errno = ERANGE;
+		return z;
 	}
-	if (sign)
-		return 2 - FLT_MIN;
 	errno = ERANGE;
-	return FLT_MIN * FLT_MIN;
+	return fp_barrierf(FLT_MIN) * FLT_MIN;
 }
