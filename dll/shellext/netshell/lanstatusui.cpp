@@ -1123,6 +1123,31 @@ LANStatusUiDlg(
     return FALSE;
 }
 
+static
+BOOL
+GetAdapterIndexFromNetCfgInstanceId(PIP_ADAPTER_INFO pAdapterInfo, LPWSTR szNetCfg, PDWORD pIndex)
+{
+    WCHAR szBuffer[50];
+    IP_ADAPTER_INFO * pCurrentAdapter;
+
+    pCurrentAdapter = pAdapterInfo;
+    while (pCurrentAdapter)
+    {
+        szBuffer[0] = L'\0';
+        if (MultiByteToWideChar(CP_ACP, 0, pCurrentAdapter->AdapterName, -1, szBuffer, sizeof(szBuffer)/sizeof(szBuffer[0])))
+        {
+            szBuffer[(sizeof(szBuffer)/sizeof(WCHAR))-1] = L'\0';
+        }
+        if (!_wcsicmp(szBuffer, szNetCfg))
+        {
+            *pIndex = pCurrentAdapter->Index;
+            return TRUE;
+        }
+        pCurrentAdapter = pCurrentAdapter->Next;
+    }
+    return FALSE;
+}
+
 VOID
 InitializePropertyDialog(
     LANSTATUSUI_CONTEXT * pContext,
@@ -1677,7 +1702,7 @@ CLanStatus::EnumerateTrayConnections()
         pItem->Seen = FALSE;
 
     /* get an instance to of IConnectionManager */
-    hr = CNetConnectionManager_CreateInstance(IID_PPV_ARG(INetConnectionManager, &pNetConMan));
+    hr = CreateConnectionManager(&pNetConMan);
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 
@@ -1692,7 +1717,7 @@ CLanStatus::EnumerateTrayConnections()
         if (hr != S_OK)
             break;
 
-        if (FAILED(pNetCon->GetProperties(&pProps)))
+        if (FAILED(AllowImpersonation(pNetCon)) || FAILED(pNetCon->GetProperties(&pProps)))
             continue;
 
         pItem = FindTrayConnection(&pProps->guidId);
