@@ -20,6 +20,8 @@
 #define APART_X 360
 #define MANY_CHILDREN 255
 #define MORE_CHILDREN 520
+/* This many children must be shown, however many there are: a frame of LiberNT has 256 surfaces for all windows */
+#define SURE_CHILDREN 200
 #define MANY_SIZE 8
 
 typedef HRESULT (WINAPI *DWM_FLUSH)(void);
@@ -171,7 +173,11 @@ static void WaitDrawn(Device *Source)
 
     ok(Hr == S_OK, "EnqueueSetEvent returned %#lx\n", Hr);
     if (Hr == S_OK)
-        WaitForSingleObject(Source->Drawn, INFINITE);
+    {
+        const DWORD Wait = WaitForSingleObject(Source->Drawn, INFINITE);
+
+        ok(Wait == WAIT_OBJECT_0, "The wait for the drawing returned %#lx, error %lu\n", Wait, GetLastError());
+    }
 }
 
 /* The first flush can end with a frame that was started before the change */
@@ -384,14 +390,32 @@ static void Paint(HWND Window, COLORREF Color)
     DeleteObject(Brush);
 }
 
-/* Other top-level windows stay on the screen however many child windows present */
+static void PresentAll(Device *Source, Target *Children, UINT Count, COLORREF Color, const char *Step)
+{
+    HRESULT First = S_OK;
+    UINT Failed = 0, At = 0;
+
+    for (UINT Index = 0; Index < Count; ++Index)
+    {
+        const HRESULT Hr = Present(Source, &Children[Index], Color);
+
+        if (Hr != S_OK && Failed++ == 0)
+        {
+            First = Hr;
+            At = Index;
+        }
+    }
+    ok(Failed == 0, "%s: %u of %u presents failed, the first one for child %u with %#lx\n", Step, Failed, Count, At, First);
+}
+
+/* Other top-level windows stay on the screen, and every present succeeds, however many child windows present */
 static void TestMany(Device *Source, DWM_FLUSH Flush)
 {
     const DXGI_SWAP_EFFECT ParentEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, ChildEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     static Target Children[MORE_CHILDREN];
     HWND Apart = NULL, Late = NULL;
     Target Parent = {};
-    UINT Count = 0;
+    UINT Count = 0, Shown = 0;
 
     if (!CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
         !(Apart = CreateTestWindow(NULL, LEFT + APART_X, TOP, CHILD_SIZE, CHILD_SIZE)))
@@ -406,8 +430,8 @@ static void TestMany(Device *Source, DWM_FLUSH Flush)
     {
         if (!CreateTarget(Source, &Children[Count], Parent.Window, Count % 32 * 10, Count / 32 * 10, MANY_SIZE, MANY_SIZE, ChildEffect))
             goto Done;
-        ok_present(&Children[Count], Red);
     }
+    PresentAll(Source, Children, Count, Red, "many children");
     Paint(Apart, Magenta);
     Capture(Source, Flush);
     ok_pixel("many children", 300, 230, Blue);
@@ -417,8 +441,8 @@ static void TestMany(Device *Source, DWM_FLUSH Flush)
     {
         if (!CreateTarget(Source, &Children[Count], Parent.Window, Count % 32 * 10, Count / 32 * 10, MANY_SIZE, MANY_SIZE, ChildEffect))
             goto Done;
-        Present(Source, &Children[Count], Red);
     }
+    PresentAll(Source, &Children[MANY_CHILDREN], MORE_CHILDREN - MANY_CHILDREN, Red, "more children");
     Late = CreateTestWindow(NULL, LEFT + APART_X, TOP + 120, CHILD_SIZE, CHILD_SIZE);
     if (!Late)
         goto Done;
@@ -428,6 +452,25 @@ static void TestMany(Device *Source, DWM_FLUSH Flush)
     ok_pixel("more children", 300, 230, Blue);
     ok_pixel("more children", APART_X + 40, 40, Green);
     ok_pixel("more children", APART_X + 40, 160, Red);
+    ok_pixel("more children", 4, 4, Red);
+    ok_pixel("more children", 4, 74, Red);
+
+    PresentAll(Source, Children, Count, Green, "presented again");
+    ok_present(&Parent, Magenta);
+    Paint(Apart, Red);
+    Paint(Late, Blue);
+    Capture(Source, Flush);
+    ok_pixel("presented again", 300, 230, Magenta);
+    ok_pixel("presented again", APART_X + 40, 40, Red);
+    ok_pixel("presented again", APART_X + 40, 160, Blue);
+    ok_pixel("presented again", 4, 4, Green);
+    ok_pixel("presented again", 4, 74, Green);
+    while (Shown < Count && Screen.Pixels[Shown / 32 * 10 + 4][Shown % 32 * 10 + 4] == Green)
+        ++Shown;
+    ok(Shown >= SURE_CHILDREN, "Only the top %u of %u children show their new frame\n", Shown, Count);
+    /* FIXME: LiberNT leaves out the lowest child windows when a frame has no room for more surfaces */
+    todo_if(is_reactos())
+        ok(Shown == Count, "%u of %u children show their new frame\n", Shown, Count);
 
 Done:
     for (UINT Index = 0; Index < ARRAYSIZE(Children); ++Index)
@@ -453,10 +496,20 @@ static int RunPresenter(char **Argv)
         Present(&Source, &Shown, Green) != S_OK)
         return 2;
     WaitDrawn(&Source);
-    SetEvent(Ready);
-    WaitForSingleObject(Done, INFINITE);
+    if (!SetEvent(Ready) || WaitForSingleObject(Done, INFINITE) != WAIT_OBJECT_0)
+        return 2;
     TerminateProcess(GetCurrentProcess(), 0);
     return 3;
+}
+
+static DWORD WaitDispatching(DWORD Count, const HANDLE *Objects)
+{
+    DWORD Wait;
+
+    while ((Wait = MsgWaitForMultipleObjects(Count, Objects, FALSE, INFINITE, QS_ALLINPUT)) == WAIT_OBJECT_0 + Count)
+        DispatchPending();
+    ok(Wait != WAIT_FAILED, "MsgWaitForMultipleObjects failed, error %lu\n", GetLastError());
+    return Wait;
 }
 
 /* The window of the ended presenter is not checked: Windows 11 keeps the last frame there and refuses a new swap chain */
@@ -474,6 +527,9 @@ static void TestPresenterEnds(Device *Source, DWM_FLUSH Flush)
     char **Argv;
     BOOL Ret;
 
+    ok(Ready && Finish, "CreateEventW failed, error %lu\n", GetLastError());
+    if (!Ready || !Finish)
+        goto Done;
     if (!CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
         !(First.Window = CreateTestWindow(Parent.Window, 20, 20, CHILD_SIZE, CHILD_SIZE)) ||
         !CreateTarget(Source, &Second, Parent.Window, 200, 20, CHILD_SIZE, CHILD_SIZE, ChildEffect))
@@ -491,17 +547,17 @@ static void TestPresenterEnds(Device *Source, DWM_FLUSH Flush)
         goto Done;
     Objects[0] = Ready;
     Objects[1] = Info.hProcess;
-    while ((Wait = MsgWaitForMultipleObjects(2, Objects, FALSE, INFINITE, QS_ALLINPUT)) == WAIT_OBJECT_0 + 2)
-        DispatchPending();
-    ok(Wait == WAIT_OBJECT_0, "The presenter ended early\n");
+    Wait = WaitDispatching(2, Objects);
+    ok(Wait == WAIT_OBJECT_0, "The presenter is not ready, the wait returned %#lx\n", Wait);
     Capture(Source, Flush);
     ok_pixel("other process presented", 60, 60, Green);
     ok_pixel("other process presented", 240, 60, Red);
     ok_pixel("other process presented", 150, 200, Blue);
 
-    SetEvent(Finish);
-    while (MsgWaitForMultipleObjects(1, &Info.hProcess, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
-        DispatchPending();
+    Ret = SetEvent(Finish);
+    ok(Ret, "SetEvent failed, error %lu\n", GetLastError());
+    if (!Ret || WaitDispatching(1, &Info.hProcess) != WAIT_OBJECT_0)
+        TerminateProcess(Info.hProcess, 3);
     GetExitCodeProcess(Info.hProcess, &Code);
     ok(Code == 0, "The presenter returned %lu\n", Code);
     CloseHandle(Info.hThread);
@@ -514,8 +570,10 @@ Done:
     DestroyTarget(Source, &Second);
     DestroyTarget(Source, &First);
     DestroyTarget(Source, &Parent);
-    CloseHandle(Ready);
-    CloseHandle(Finish);
+    if (Ready)
+        CloseHandle(Ready);
+    if (Finish)
+        CloseHandle(Finish);
 }
 
 START_TEST(child_frames)
