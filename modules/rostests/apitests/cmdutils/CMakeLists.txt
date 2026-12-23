@@ -19,6 +19,7 @@ list(APPEND SOURCE
     sort.c
     subst.c
     takeown.c
+    where_environment.c
     timeout.c
     tree.c
     testlist.c

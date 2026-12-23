@@ -13,7 +13,6 @@
 #include <conutils.h>
 #include "resource.h"
 
-#define WHERE_DEFAULT_PATHEXT L".COM;.EXE;.BAT;.CMD"
 #define WHERE_MAX_PATH 32767
 
 typedef enum _WHERE_EXIT
@@ -303,8 +302,10 @@ static BOOL
 SearchDirectoryList(PCWSTR List, PCWSTR Pattern, BOOL CurrentFirst)
 {
     PWSTR Copy, Next, Entry, Directory;
-    SIZE_T Length;
     BOOL Success = TRUE;
+
+    if (!*List)
+        return TRUE;
 
     if (CurrentFirst)
     {
@@ -323,13 +324,6 @@ SearchDirectoryList(PCWSTR List, PCWSTR Pattern, BOOL CurrentFirst)
         Next = wcschr(Entry, L';');
         if (Next)
             *Next++ = UNICODE_NULL;
-        if (*Entry == L'"')
-        {
-            Entry++;
-            Length = wcslen(Entry);
-            if (Length && Entry[Length - 1] == L'"')
-                Entry[Length - 1] = UNICODE_NULL;
-        }
         if (!*Entry)
             continue;
         Directory = CanonicalDirectory(Entry);
@@ -349,7 +343,7 @@ SearchVariable(PCWSTR Name, PCWSTR Pattern, BOOL CurrentFirst)
     PWSTR Value;
     BOOL Success;
 
-    if (!Length)
+    if (Length <= 1)
     {
         if (!Quiet)
             ConResPrintf(StdErr, IDS_BAD_ENVVAR, Name);
@@ -374,10 +368,12 @@ LoadExtensions(VOID)
 
     if (!ListAdd(&Extensions, L"", 0))
         return FALSE;
-    Value = Length ? malloc(Length * sizeof(WCHAR)) : _wcsdup(WHERE_DEFAULT_PATHEXT);
+    if (!Length)
+        return TRUE;
+    Value = malloc(Length * sizeof(WCHAR));
     if (!Value)
         return FALSE;
-    if (Length && !GetEnvironmentVariableW(L"PATHEXT", Value, Length))
+    if (!GetEnvironmentVariableW(L"PATHEXT", Value, Length))
         Value[0] = UNICODE_NULL;
     for (Entry = Value; Success && Entry; Entry = Next)
     {
