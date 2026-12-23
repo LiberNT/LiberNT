@@ -49,6 +49,7 @@ BEGIN
     IDS_ENVPAT_WITH_R "錯誤: '$env:pattern' 格式無法與 /R 同時使用。\n"
     IDS_PATHPAT_WITH_R "錯誤: 'path:pattern' 格式無法與 /R 同時使用。\n"
     IDS_BAD_PATHPAT "錯誤: 'path:pattern' 中指定了無效的模式。\n"
+    IDS_MISSING_PATTERN "錯誤: ""%ls"" 中缺少模式。\n"
     IDS_OUTOFMEMORY "錯誤: 記憶體不足。\n"
     IDS_BAD_ENVVAR "錯誤: 找不到環境變數 ""%ls""。\n"
     IDS_CANT_FOUND "錯誤: 系統找不到指定的檔案。\n"

@@ -46,6 +46,7 @@ Example:\n\
     IDS_ENVPAT_WITH_R "ERROR: ""$env:pattern"" cannot be used with /R.\n"
     IDS_PATHPAT_WITH_R "ERROR: ""path:pattern"" format cannot be used with /R.\n"
     IDS_BAD_PATHPAT "ERROR: Invalid pattern is specified in ""path:pattern"".\n"
+    IDS_MISSING_PATTERN "ERROR: Missing pattern in ""%ls"".\n"
     IDS_OUTOFMEMORY "ERROR: Out of memory.\n"
     IDS_BAD_ENVVAR "ERROR: Environment variable ""%ls"" is not found.\n"
     IDS_CANT_FOUND "ERROR: The system could not find the file specified.\n"

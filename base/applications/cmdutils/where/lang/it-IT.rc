@@ -55,6 +55,7 @@ Esempi:\n\
     IDS_ENVPAT_WITH_R "ERRORE: ""$env:pattern"" non utilizzabile con /R.\n"
     IDS_PATHPAT_WITH_R "ERRORE: formato ""path:pattern"" non utilizzabile con /R.\n"
     IDS_BAD_PATHPAT "ERRORE: criteri errati specificati in ""path:pattern"".\n"
+    IDS_MISSING_PATTERN "ERRORE: criterio mancante in ""%ls"".\n"
     IDS_OUTOFMEMORY "ERRORE: Memoria esaurita.\n"
     IDS_BAD_ENVVAR "ERRORE: variabile d'ambiente ""%ls"" non trovata.\n"
     IDS_CANT_FOUND "ERRORE: il sistema non ha trovato il file specificato.\n"
