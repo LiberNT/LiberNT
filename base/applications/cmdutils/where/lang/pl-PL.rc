@@ -42,7 +42,7 @@ Przykłady:\n\
 
     IDS_BAD_ARG "BŁĄD: Nieprawidłowy argument lub opcja - '%ls'.\nWpisz ""WHERE /?"" aby uzyskać pomoc.\n"
     IDS_NOT_FOUND "INFO: Nie znaleziono pliku dla podanych wzorców.\n"
-    IDS_FILE_INFO "%10I64u  %-12ls %-12ls %ls\n"
+    IDS_FILE_INFO "%10I64u   %9ls   %11ls  %ls\n"
     IDS_EMPTY_RECURSIVE "BŁĄD: Wartość opcji '%ls' nie może być pusta.\n"
     IDS_EMPTY_DEFAULT "BŁĄD: Wartość opcji domyślnej nie może być pusta.\n"
     IDS_WANT_VALUE "BŁĄD: Nieprawidłowa składnia. Oczekiwano wartości dla '%ls'.\n"
