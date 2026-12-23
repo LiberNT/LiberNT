@@ -323,6 +323,9 @@ static const GAMMA_DOUBLE_BOUNDARY_ROW DoubleBoundaryRows[] =
     { "normal-min", 0x0010000000000000ull,
       0x4086232bdd7abcd2ull, 7, 0x80003u,
       0x7fd0000000000000ull, 7, 0x80003u },
+    { "normal-min-plus1", 0x0010000000000001ull,
+      0x4086232bdd7abcd2ull, 7, 0x80003u,
+      0x7fcffffffffffffeull, 7, 0x80003u },
     { "neg-sub-high", 0x8000000100000000ull,
       0x408692132c759ff4ull, 7, 0x80003u,
       0xfff0000000000000ull, 34, 0x80007u },
@@ -332,6 +335,9 @@ static const GAMMA_DOUBLE_BOUNDARY_ROW DoubleBoundaryRows[] =
     { "neg-normal-min", 0x8010000000000000ull,
       0x4086232bdd7abcd2ull, 7, 0x80003u,
       0xffd0000000000000ull, 7, 0x80003u },
+    { "neg-normal-min-plus1", 0x8010000000000001ull,
+      0x4086232bdd7abcd2ull, 7, 0x80003u,
+      0xffcffffffffffffeull, 7, 0x80003u },
 };
 
 typedef struct
@@ -378,9 +384,15 @@ static const GAMMA_FLOAT_ROW FloatRows[] =
     { "normal-min", 0x00800000u,
       0x42aeac4fu, 0x42aeac4fu, 7, 0x80003u, 0x80003u, 1,
       0x7e800000u, 0x7e800000u, 7, 0x80003u, 0x80003u, 0 },
+    { "normal-min-plus1", 0x00800001u,
+      0x42aeac4fu, 0x42aeac4fu, 7, 0x80003u, 0x80003u, 1,
+      0x7e7ffffeu, 0x7e7ffffeu, 7, 0x80003u, 0x80003u, 0 },
     { "neg-sub-max", 0x807fffffu,
       0x42aeac50u, 0x42aeac50u, 7, 0x80003u, 0x80003u, 0,
       0xfe800001u, 0xfe800001u, 7, 0x80003u, 0x80003u, 0 },
+    { "neg-normal-min-plus1", 0x80800001u,
+      0x42aeac4fu, 0x42aeac4fu, 7, 0x80003u, 0x80003u, 1,
+      0xfe7ffffeu, 0xfe7ffffeu, 7, 0x80003u, 0x80003u, 0 },
 };
 #endif
 
