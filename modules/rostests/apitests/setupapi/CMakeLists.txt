@@ -58,6 +58,7 @@ list(APPEND SOURCE
     PciDebuggerDevice.c
     PciDeviceIds.c
     ProcessorDeviceIds.c
+    ProfileDisable.c
     SoftwareBusRestart.c
     SetupCommitFileQueue.c
     UsbCyclePort.c
