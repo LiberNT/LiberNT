@@ -174,6 +174,25 @@ BOOL CAddressEditBox::ExecuteCommandLine()
     return TRUE;
 }
 
+/* A window of its own waits for a server, not the box */
+BOOL CAddressEditBox::OpenSlowPath()
+{
+    CComHeapPtr<WCHAR> input;
+    WCHAR path[MAX_PATH];
+
+    if (!GetComboBoxText(input) || !SHExpandEnvironmentStringsW(input, path, _countof(path)))
+        return FALSE;
+    PathRemoveBlanksW(path);
+    PathUnquoteSpacesW(path);
+    if (!LntIsSlowPath(path))
+        return FALSE;
+
+    EXPLORER_CMDLINE_PARSE_RESULTS results = { path };
+    results.dwFlags = SH_EXPLORER_CMDLINE_FLAG_STRING;
+    results.nCmdShow = SW_SHOWNORMAL;
+    return SHCreateFromDesktop(&results);
+}
+
 HRESULT STDMETHODCALLTYPE CAddressEditBox::ParseNow(long paramC)
 {
     ULONG eaten, attributes = 0;
@@ -302,6 +321,9 @@ HRESULT STDMETHODCALLTYPE CAddressEditBox::Execute(long paramC)
      */
     if (!m_pidlLastParsed)
     {
+        if (OpenSlowPath())
+            return RefreshAddress();
+
         hr = ParseNow(0);
 
         /* If the destination path doesn't exist then display an error message */

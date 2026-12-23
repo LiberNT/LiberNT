@@ -1246,6 +1246,7 @@ static HRESULT WINAPI IExplorerBrowser_fnBrowseToIDList(IExplorerBrowser *iface,
 {
     ExplorerBrowserImpl *This = impl_from_IExplorerBrowser(iface);
     LPITEMIDLIST absolute_pidl = NULL;
+    travellog_entry *cursor = This->travellog_cursor;
     HRESULT hr;
     static const UINT unsupported_browse_flags =
         SBSP_NEWBROWSER | EBF_SELECTFROMDATAOBJECT | EBF_NODROPTARGET;
@@ -1338,6 +1339,7 @@ static HRESULT WINAPI IExplorerBrowser_fnBrowseToIDList(IExplorerBrowser *iface,
     if(FAILED(hr))
     {
         TRACE("Browsing aborted.\n");
+        This->travellog_cursor = cursor;
         ILFree(absolute_pidl);
         return E_FAIL;
     }

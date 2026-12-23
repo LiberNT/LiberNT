@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     AddressCommand.c
     Autostart.c
+    CommandLineWait.c
     DesktopShellWindow.c
     ExplorerPin.c
     DockRunningDots.c
