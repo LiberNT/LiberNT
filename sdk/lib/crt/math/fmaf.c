@@ -41,12 +41,36 @@
 #pragma function(fmaf)
 #endif
 
+static inline int fmaf_quiet_nan(float x)
+{
+	uint32_t u = __FLOAT_BITS(x);
+	return (u & 0x7f800000U) == 0x7f800000U &&
+		(u & 0x007fffffU) != 0 &&
+		(u & 0x00400000U) != 0;
+}
+
+static inline int fmaf_signaling_nan(float x)
+{
+	uint32_t u = __FLOAT_BITS(x);
+	return (u & 0x7f800000U) == 0x7f800000U &&
+		(u & 0x007fffffU) != 0 &&
+		(u & 0x00400000U) == 0;
+}
+
 float __cdecl fmaf(float x, float y, float z)
 {
 	double xy, result;
 	union {double f; uint64_t i;} u;
 	int e;
 
+	if (fmaf_quiet_nan(z) && !fmaf_signaling_nan(x) && !fmaf_signaling_nan(y)) {
+		if (fmaf_quiet_nan(x))
+			return x;
+		if (fmaf_quiet_nan(y))
+			return y;
+		if ((isinf(x) && y == 0.0f) || (x == 0.0f && isinf(y)))
+			return z;
+	}
 	xy = (double)x * y;
 	/* Windows propagates z's NaN over the invalid product's NaN on every
 	 * architecture; select it explicitly rather than depending on the

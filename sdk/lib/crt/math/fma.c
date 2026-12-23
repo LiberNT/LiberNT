@@ -23,6 +23,22 @@ static inline int a_clz_64(uint64_t x)
 #define ASUINT64(x) ((union {double f; uint64_t i;}){x}).i
 #define ZEROINFNAN (0x7ff-0x3ff-52-1)
 
+static inline int fma_quiet_nan(double x)
+{
+	uint64_t u = ASUINT64(x);
+	return (u & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+		(u & 0x000fffffffffffffULL) != 0 &&
+		(u & 0x0008000000000000ULL) != 0;
+}
+
+static inline int fma_signaling_nan(double x)
+{
+	uint64_t u = ASUINT64(x);
+	return (u & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+		(u & 0x000fffffffffffffULL) != 0 &&
+		(u & 0x0008000000000000ULL) == 0;
+}
+
 struct num { uint64_t m; int e; int sign; };
 
 static struct num normalize(double x)
@@ -69,6 +85,14 @@ double __cdecl fma(double x, double y, double z)
 	nz = normalize(z);
 
 	if (nx.e >= ZEROINFNAN || ny.e >= ZEROINFNAN) {
+		if (fma_quiet_nan(z) && !fma_signaling_nan(x) && !fma_signaling_nan(y)) {
+			if (fma_quiet_nan(x))
+				return x;
+			if (fma_quiet_nan(y))
+				return y;
+			if ((isinf(x) && y == 0.0) || (x == 0.0 && isinf(y)))
+				return z;
+		}
 		double xy = x * y;
 		/* Windows propagates z's NaN over the invalid product's NaN on every
 		 * architecture; select it explicitly rather than depending on the
