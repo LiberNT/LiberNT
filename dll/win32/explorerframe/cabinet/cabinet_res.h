@@ -68,3 +68,7 @@
 #define IDS_CAB_NEW_FOLDER          12069
 #define IDS_CAB_MAP_DRIVE           12070
 #define IDS_CAB_DISCONNECT_DRIVE    12071
+#define IDS_CAB_CONNECTING          12072
+#define IDS_CAB_CANNOT_OPEN         12073
+#define IDS_CAB_STOPPED             12074
+#define IDS_CAB_TRY_AGAIN           12075

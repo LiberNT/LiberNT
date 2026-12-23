@@ -18,4 +18,6 @@ BOOL NetSplitName(PCWSTR Name, PWSTR Root, UINT RootChars, PCWSTR *Rest);
 BOOL NetIsServerName(PCWSTR Root);
 DWORD NetFindServer(PCWSTR Server);
 DWORD NetListShares(HWND Owner, PCWSTR Server, PSHARE_INFO_1 *Shares, PDWORD Count);
+/* what the error means to the user, or nothing */
+void NetErrorText(DWORD Error, PWSTR Text, DWORD Chars);
 void NetShowError(HWND Owner, PCWSTR Name, DWORD Error);

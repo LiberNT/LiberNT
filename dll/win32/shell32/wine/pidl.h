@@ -214,7 +214,8 @@ typedef struct tagFileStruct
  * to the FileStructW member. */
 typedef struct tagFileStructW {
     WORD cbLen;
-    BYTE dummy1[6];
+    BYTE dummy1[2];
+    DWORD dwFileSizeHigh; /* only in the lists made here, which leave cbNameOffset zero */
     WORD uCreationDate;
     WORD uCreationTime;
     WORD uLastAccessDate;

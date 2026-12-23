@@ -15,6 +15,7 @@ list(APPEND SOURCE
     LaunchMonitor.c
     LiveTheme.c
     MinimizeTarget.c
+    NetworkWait.c
     OpenFolderCalls.c
     OpenFolderHotkey.c
     QuickLinks.c
@@ -44,7 +45,7 @@ list(APPEND SOURCE
 add_executable(explorer_apitest ${SOURCE})
 target_link_libraries(explorer_apitest wine uuid)
 set_module_type(explorer_apitest win32cui)
-add_importlibs(explorer_apitest dwmapi setupapi advapi32 cfgmgr32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 msvcrt kernel32 ntdll)
+add_importlibs(explorer_apitest dwmapi setupapi advapi32 cfgmgr32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 ws2_32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET explorer_apitest)
 
 add_executable(explorer_apitest_window explorer_apitest_window.c)

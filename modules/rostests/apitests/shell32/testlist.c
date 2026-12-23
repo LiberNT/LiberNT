@@ -83,6 +83,9 @@ extern void func_Int64ToString(void);
 extern void func_ItemIDListLongName(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
+extern void func_FolderViewBackgroundEnum(void);
+extern void func_NamespaceTreeSlow(void);
+extern void func_SlowFolderItems(void);
 extern void func_FolderViewDuplicateItems(void);
 extern void func_FolderViewEmptyMessage(void);
 extern void func_FolderViewIconLoading(void);
@@ -286,6 +289,9 @@ const struct test winetest_testlist[] =
     { "ItemIDListLongName", func_ItemIDListLongName },
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
+    { "FolderViewBackgroundEnum", func_FolderViewBackgroundEnum },
+    { "NamespaceTreeSlow", func_NamespaceTreeSlow },
+    { "SlowFolderItems", func_SlowFolderItems },
     { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
     { "FolderViewEmptyMessage", func_FolderViewEmptyMessage },
     { "FolderViewIconLoading", func_FolderViewIconLoading },
