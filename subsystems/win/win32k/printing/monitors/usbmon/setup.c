@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT USB print monitor
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Install a PDF queue for each attached compatible USB printer
+ * PURPOSE:     Install a USB queue for each attached compatible USB printer
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include "usbport.h"
@@ -69,7 +69,7 @@ InstallQueue(PCWSTR Path)
     Error = RegisterPort(Path, Port);
     if (Error)
         return Error;
-    StringCchPrintfW(Name, ARRAYSIZE(Name), L"USB PDF Printer (%s)", Port);
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"USB %s Printer (%s)", Device.Pclm ? L"PCLm" : L"PDF", Port);
     Info.pPrinterName = Name;
     Info.pPortName = Port;
     Info.pDriverName = L"LiberNT Print to File";

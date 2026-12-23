@@ -19,6 +19,8 @@ typedef struct
     WINUSB_INTERFACE_HANDLE Usb;
     UCHAR Pipe;
     UCHAR Interface;
+    BOOL Pclm;
+    BOOL Ticket;
 } USB_DEVICE;
 
 DWORD UsbDevicePath(DWORD Index, PWSTR Path);

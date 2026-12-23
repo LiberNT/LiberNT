@@ -5,6 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include "usbport.h"
+#include "pclm.h"
+#include <stdlib.h>
 #include <winspool.h>
 #include <winsplp.h>
 
@@ -15,6 +17,7 @@ typedef struct
     HANDLE Printer;
     DWORD Job;
     DWORD WriteError;
+    PRINT_BUFFER Raster;
 } USB_PORT;
 
 static BOOL
@@ -131,7 +134,7 @@ UsbStartDoc(HANDLE Handle, PWSTR Printer, DWORD Job, DWORD Level, PBYTE Info)
 }
 
 static BOOL WINAPI
-UsbWrite(HANDLE Handle, PBYTE Data, DWORD Length, PDWORD Written)
+UsbBulkWrite(HANDLE Handle, PBYTE Data, DWORD Length, PDWORD Written)
 {
     USB_PORT *Port = Handle;
     ULONG Count, Size;
@@ -162,6 +165,30 @@ UsbWrite(HANDLE Handle, PBYTE Data, DWORD Length, PDWORD Written)
 }
 
 static BOOL WINAPI
+UsbWrite(HANDLE Handle, PBYTE Data, DWORD Length, PDWORD Written)
+{
+    USB_PORT *Port = Handle;
+    if (!Port->Device.Pclm)
+        return UsbBulkWrite(Handle, Data, Length, Written);
+    *Written = 0;
+    if (!Port->Device.Usb)
+        return Fail(ERROR_INVALID_HANDLE);
+    if (!Port->WriteError && !PrintAppend(&Port->Raster, Data, Length))
+        Port->WriteError = ERROR_NOT_ENOUGH_MEMORY;
+    if (Port->WriteError)
+        return Fail(Port->WriteError);
+    *Written = Length;
+    return TRUE;
+}
+
+static VOID
+FreeRaster(USB_PORT *Port)
+{
+    free(Port->Raster.Data);
+    ZeroMemory(&Port->Raster, sizeof(Port->Raster));
+}
+
+static BOOL WINAPI
 UsbRead(HANDLE Port, PBYTE Data, DWORD Size, PDWORD Read)
 {
     *Read = 0;
@@ -176,6 +203,21 @@ UsbEndDoc(HANDLE Handle)
 
     if (!Port->Printer)
         return TRUE;
+    if (!Error && Port->Device.Pclm)
+    {
+        PRINT_BUFFER Output = {0};
+        DWORD Written;
+        if (!PclmConvert(&Port->Raster, &Output, Port->Device.Ticket ? 64 : 0))
+            Error = ERROR_INVALID_DATA;
+        else
+        {
+            Error = UsbStatus(&Port->Device);
+            if (!Error && !UsbBulkWrite(Port, Output.Data, (DWORD)Output.Length, &Written))
+                Error = Port->WriteError;
+        }
+        free(Output.Data);
+    }
+    FreeRaster(Port);
     UsbDisconnect(&Port->Device);
     if (!Error && !SetJobW(Port->Printer, Port->Job, 0, NULL, JOB_CONTROL_SENT_TO_PRINTER))
         Error = GetLastError();
@@ -189,6 +231,7 @@ UsbClose(HANDLE Handle)
 {
     USB_PORT *Port = Handle;
     UsbDisconnect(&Port->Device);
+    FreeRaster(Port);
     if (Port->Printer)
         ClosePrinter(Port->Printer);
     return HeapFree(GetProcessHeap(), 0, Handle);

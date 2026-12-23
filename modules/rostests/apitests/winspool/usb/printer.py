@@ -110,7 +110,13 @@ if __name__ == '__main__':
     parser.add_argument('socket')
     parser.add_argument('capture')
     parser.add_argument('--state', type=Path, default=Path('printer.state'))
+    parser.add_argument('--device-id', type=Path, help='IEEE 1284 text to advertise')
     args = parser.parse_args()
+    if args.device_id:
+        identity = args.device_id.read_bytes().strip()
+        if not 1 <= len(identity) <= 1022:
+            parser.error('device ID must contain 1 to 1022 bytes')
+        ID_RESPONSE = struct.pack('>H', len(identity) + 2) + identity
     with socket.socket(socket.AF_UNIX) as conn, open(args.capture, 'xb') as output:
         conn.connect(args.socket)
         try:

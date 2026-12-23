@@ -38,3 +38,55 @@ Write `paper` to the host file `printer.state` to simulate paper out, or
 `stall` to reject bulk writes. Write `ready` to restore normal operation.
 The optional `--state PATH` chooses a separate state file. The fixture
 doesn't interpret page data or emulate a physical print engine.
+
+## Monochrome PCLm
+
+Run a fresh guest for this case. Use the device ID option to exercise the
+command set used by a PCLm printer. The USB descriptors remain those of the
+test fixture. Skip usbprobe.exe here because it checks the default ID.
+
+~~~sh
+printf '%s' 'MFG:Test;MDL:Mono;CMD:ZJS,URF,PCLm,PJL;CLS:PRINTER;' > mono.id
+python3 printer.py --device-id mono.id printer.sock pages.pclm
+~~~
+
+Run usbsetup.exe. Select **USB PCLm Printer (USB001)** in Notepad and
+print all pages. Confirm that the queue empties. The capture begins with
+`%PDF-1.3` and `%PCLm 1.0`. Use qpdf --check and a PCLm decoder to
+check the document. If a printer advertises both PDF and PCLm the monitor
+prefers direct PDF.
+
+This converter accepts only the raster PDF layout from LiberNT Print to File
+at 300 dpi. Jobs are buffered until the document is complete. Input and
+output are each capped at 64 MiB, with at most 64 pages and 4200 pixels
+per side. Arbitrary RAW files and generic PDFs cannot be converted.
+The host test requires a captured LntFile document and zlib development files.
+
+~~~sh
+monitor=subsystems/win/win32k/printing/monitors/pclm
+cc -I"$monitor" modules/rostests/apitests/winspool/usb/pclm_test.c "$monitor/pclm.c" -lz -o pclm_test
+./pclm_test < pages.pdf > converted.pclm
+cmp converted.pclm pages.pclm
+~~~
+
+For byte comparison, use identical content, page settings and zlib versions.
+
+### HP PCLmS profile
+
+When the printer advertises PCLm and `CID:HPLJPCLMSMV1;`, the monitor
+adds a PCLmS job ticket for tray 1 and encodes 64-row grayscale bands
+with RunLengthDecode at 600 dpi. The source remains 300 dpi, so samples
+are repeated in each direction. This profile accepts single-size portrait
+A4, Letter or Legal jobs. Test it in a fresh VM with the following identity.
+
+~~~sh
+printf '%s' 'MFG:Test;MDL:Mono;CMD:PCLm;CID:HPLJPCLMSMV1;' > ticket.id
+python3 printer.py --device-id ticket.id printer.sock pages.pclms
+~~~
+
+Run the same Notepad test and compare against the host output.
+
+~~~sh
+./pclm_test --pclms < pages.pdf > converted.pclms
+cmp converted.pclms pages.pclms
+~~~

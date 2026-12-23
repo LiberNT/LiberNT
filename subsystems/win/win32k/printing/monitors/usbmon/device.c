@@ -67,9 +67,9 @@ UsbDevicePath(DWORD Index, PWSTR Path)
 }
 
 static BOOL
-AcceptsPdf(const BYTE *Id, DWORD Count)
+HasToken(const BYTE *Id, DWORD Count, const char *Field, const char *Format, DWORD Length)
 {
-    DWORD End, Key, Start, Pos = 2;
+    DWORD End, Key, Start, EndToken, Pos = 2;
 
     if (Count < 2)
         return FALSE;
@@ -83,8 +83,8 @@ AcceptsPdf(const BYTE *Id, DWORD Count)
             ++Pos;
         if (Pos == End)
             break;
-        if (Id[Pos] == ':' && ((Pos - Key == 3 && !memcmp(Id + Key, "CMD", 3)) ||
-            (Pos - Key == 11 && !memcmp(Id + Key, "COMMAND SET", 11))))
+        if (Id[Pos] == ':' && ((Pos - Key == 3 && !memcmp(Id + Key, Field, 3)) ||
+            (!strcmp(Field, "CMD") && Pos - Key == 11 && !memcmp(Id + Key, "COMMAND SET", 11))))
         {
             do
             {
@@ -94,7 +94,10 @@ AcceptsPdf(const BYTE *Id, DWORD Count)
                 Start = Pos;
                 while (Pos < End && Id[Pos] != ',' && Id[Pos] != ';')
                     ++Pos;
-                if (Pos - Start == 3 && !memcmp(Id + Start, "PDF", 3))
+                EndToken = Pos;
+                while (EndToken > Start && Id[EndToken - 1] == ' ')
+                    --EndToken;
+                if (EndToken - Start == Length && !_strnicmp((const char *)Id + Start, Format, Length))
                     return TRUE;
             } while (Pos < End && Id[Pos] == ',');
         }
@@ -153,8 +156,12 @@ SelectPrinter(USB_DEVICE *Device)
     Request.Index = (USHORT)(Device->Interface << 8) | Interface.bAlternateSetting;
     if (!WinUsb_ControlTransfer(Device->Usb, Request, Id, sizeof(Id), &Count, NULL))
         return GetLastError();
-    if (Count > sizeof(Id) || !AcceptsPdf(Id, Count))
+    if (Count > sizeof(Id))
+        return ERROR_INVALID_DATA;
+    Device->Pclm = !HasToken(Id, Count, "CMD", "PDF", 3);
+    if (Device->Pclm && !HasToken(Id, Count, "CMD", "PCLm", 4))
         return ERROR_NOT_SUPPORTED;
+    Device->Ticket = Device->Pclm && HasToken(Id, Count, "CID", "HPLJPCLMSMV1", 12);
     for (Index = 0; Index < Interface.bNumEndpoints; ++Index)
     {
         if (!WinUsb_QueryPipe(Device->Usb, 0, Index, &Pipe))
