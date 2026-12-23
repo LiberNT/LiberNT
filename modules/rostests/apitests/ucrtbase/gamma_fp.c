@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Pin the lgamma/lgammaf/tgamma edge behavior of Windows 11
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  *
  * Every value in the table below was measured black-box on Windows 11,
  * on both amd64 and WoW64 i386 (probe rounds x267-x272): result bits,
