@@ -252,10 +252,13 @@ LntReachNetworkFolder(PCWSTR Path, PLNT_NETWORK_OWNER GetOwner, PVOID Context)
     {
         WCHAR Local[] = { Path[0], L':', 0 }, Drive[] = { Path[0], L':', L'\\', 0 };
 
-        if (!Path[0] || Path[1] != L':' || GetDriveTypeW(Drive) != DRIVE_REMOTE ||
-            WNetGetConnectionW(Local, Remote, &Chars) != NO_ERROR)
+        /* the type of a drive whose server is gone is not DRIVE_REMOTE */
+        if (!Path[0] || Path[1] != L':' || (!LntIsSlowPath(Path) && GetDriveTypeW(Drive) != DRIVE_REMOTE))
             return NO_ERROR;
-        HaveUser = NetDriveUser(Local, User, _countof(User));
+        if (WNetGetConnectionW(Local, Remote, &Chars) == NO_ERROR)
+            HaveUser = NetDriveUser(Local, User, _countof(User));
+        else
+            Remote[0] = UNICODE_NULL;
     }
     HaveRoot = NetSplitName(Remote, Root, _countof(Root), &Rest);
     if (HaveRoot && NetIsServerName(Root))

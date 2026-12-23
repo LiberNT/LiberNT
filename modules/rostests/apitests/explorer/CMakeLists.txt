@@ -7,6 +7,7 @@ list(APPEND SOURCE
     DesktopShellWindow.c
     ExplorerPin.c
     DockRunningDots.c
+    DriveGone.c
     FilesChrome.c
     FilesDarkFrame.c
     FilesNavCutRow.c
