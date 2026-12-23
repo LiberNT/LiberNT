@@ -622,7 +622,7 @@ LbpEnumerate(AML_NODE *Node, PVOID Buffer, ULONG In, ULONG Out, PULONG_PTR Infor
 static NTSTATUS
 LbpArgument(AML_VALUE *Value, ULONG Width, PUCHAR Buffer, PULONG Size, ULONG Depth)
 {
-    PACPI_METHOD_ARGUMENT Arg = (PACPI_METHOD_ARGUMENT)Buffer;
+    const ULONG Prefix = FIELD_OFFSET(ACPI_METHOD_ARGUMENT, Data);
     ULONG Length, I, Part;
     USHORT Type;
     const VOID *Data = NULL;
@@ -656,7 +656,7 @@ LbpArgument(AML_VALUE *Value, ULONG Width, PUCHAR Buffer, PULONG Size, ULONG Dep
             Length = 0;
             for (I = 0; I < Value->Size; I++)
             {
-                Status = LbpArgument(&Value->Items[I], Width, Buffer ? Arg->Data + Length : NULL, &Part, Depth + 1);
+                Status = LbpArgument(&Value->Items[I], Width, Buffer ? Buffer + Prefix + Length : NULL, &Part, Depth + 1);
                 if (!NT_SUCCESS(Status))
                     return Status;
                 Length += Part;
@@ -671,10 +671,11 @@ LbpArgument(AML_VALUE *Value, ULONG Width, PUCHAR Buffer, PULONG Size, ULONG Dep
         return STATUS_INTEGER_OVERFLOW;
     if (Buffer)
     {
-        Arg->Type = Type;
-        Arg->DataLength = (USHORT)Length;
+        ACPI_METHOD_ARGUMENT Arg = {.Type = Type, .DataLength = (USHORT)Length};
+
+        RtlCopyMemory(Buffer, &Arg, Prefix);
         if (Data && Length)
-            RtlCopyMemory(Arg->Data, Data, Length);
+            RtlCopyMemory(Buffer + Prefix, Data, Length);
     }
     *Size = (ULONG)ACPI_METHOD_ARGUMENT_LENGTH(Length);
     return STATUS_SUCCESS;
@@ -725,36 +726,66 @@ LbpOutput(AML_VALUE *Value, BOOLEAN Extended, PVOID Buffer, ULONG Out, PULONG_PT
 }
 
 static NTSTATUS
-LbpDecodeArgs(AML_CONTEXT *Context, PUCHAR Bytes, ULONG Size, ULONG Count, AML_VALUE *Args)
+LbpDecodeArgs(AML_CONTEXT *Context, const UCHAR *Bytes, ULONG Size, ULONG Count, AML_VALUE *Args, ULONG Depth)
 {
+    const ULONG Prefix = FIELD_OFFSET(ACPI_METHOD_ARGUMENT, Data);
+    ACPI_METHOD_ARGUMENT Arg;
+    const UCHAR *Data;
     ULONG Index, Length;
-    PACPI_METHOD_ARGUMENT Arg;
+    NTSTATUS Status;
 
+    if (Depth > 12 || IoGetRemainingStackSize() < PAGE_SIZE)
+        return STATUS_STACK_OVERFLOW;
     for (Index = 0; Index < Count; Index++)
     {
-        if (Size < sizeof(*Arg))
+        if (Size < sizeof(Arg))
             return STATUS_INFO_LENGTH_MISMATCH;
-        Arg = (PACPI_METHOD_ARGUMENT)Bytes;
-        Length = (ULONG)ACPI_METHOD_ARGUMENT_LENGTH_FROM_ARGUMENT(Arg);
+        RtlCopyMemory(&Arg, Bytes, sizeof(Arg));
+        Length = (ULONG)ACPI_METHOD_ARGUMENT_LENGTH(Arg.DataLength);
         if (Length > Size)
             return STATUS_INFO_LENGTH_MISMATCH;
-        if (Arg->Type == ACPI_METHOD_ARGUMENT_INTEGER)
+        Data = Bytes + Prefix;
+        if (Arg.Type == ACPI_METHOD_ARGUMENT_INTEGER)
         {
-            if (Arg->DataLength != sizeof(ULONG) && Arg->DataLength != sizeof(ULONGLONG))
+            if (Arg.DataLength != sizeof(ULONG) && Arg.DataLength != sizeof(ULONGLONG))
                 return STATUS_ACPI_INVALID_DATA;
             Args[Index].Kind = AmlInteger;
-            RtlCopyMemory(&Args[Index].Number, Arg->Data, Arg->DataLength);
+            RtlCopyMemory(&Args[Index].Number, Data, Arg.DataLength);
         }
-        else if (Arg->Type == ACPI_METHOD_ARGUMENT_BUFFER || Arg->Type == ACPI_METHOD_ARGUMENT_STRING)
+        else if (Arg.Type == ACPI_METHOD_ARGUMENT_BUFFER || Arg.Type == ACPI_METHOD_ARGUMENT_STRING)
         {
-            if (Arg->Type == ACPI_METHOD_ARGUMENT_STRING && (!Arg->DataLength || Arg->Data[Arg->DataLength - 1]))
+            if (Arg.Type == ACPI_METHOD_ARGUMENT_STRING && (!Arg.DataLength || Data[Arg.DataLength - 1]))
                 return STATUS_ACPI_INVALID_DATA;
-            Args[Index].Kind = Arg->Type == ACPI_METHOD_ARGUMENT_BUFFER ? AmlBuffer : AmlString;
-            Args[Index].Size = Arg->DataLength;
-            Args[Index].Bytes = Context->Allocate(Context->Heap, Arg->DataLength + 1);
+            Args[Index].Kind = Arg.Type == ACPI_METHOD_ARGUMENT_BUFFER ? AmlBuffer : AmlString;
+            Args[Index].Size = Arg.DataLength;
+            Args[Index].Bytes = Context->Allocate(Context->Heap, Arg.DataLength + 1);
             if (!Args[Index].Bytes)
                 return STATUS_INSUFFICIENT_RESOURCES;
-            RtlCopyMemory(Args[Index].Bytes, Arg->Data, Arg->DataLength);
+            RtlCopyMemory(Args[Index].Bytes, Data, Arg.DataLength);
+        }
+        else if (Arg.Type == ACPI_METHOD_ARGUMENT_PACKAGE)
+        {
+            ACPI_METHOD_ARGUMENT Item;
+            ULONG Items = 0, Offset;
+
+            for (Offset = 0; Offset < Arg.DataLength; Offset += (ULONG)ACPI_METHOD_ARGUMENT_LENGTH(Item.DataLength))
+            {
+                if (Arg.DataLength - Offset < sizeof(Item))
+                    return STATUS_INFO_LENGTH_MISMATCH;
+                RtlCopyMemory(&Item, Data + Offset, sizeof(Item));
+                ++Items;
+            }
+            if (Offset != Arg.DataLength)
+                return STATUS_INFO_LENGTH_MISMATCH;
+            Args[Index].Kind = AmlPackage;
+            Args[Index].Size = Items;
+            Args[Index].Items = Context->Allocate(Context->Heap, max(Items, 1) * sizeof(AML_VALUE));
+            if (!Args[Index].Items)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            RtlZeroMemory(Args[Index].Items, max(Items, 1) * sizeof(AML_VALUE));
+            Status = LbpDecodeArgs(Context, Data, Arg.DataLength, Items, Args[Index].Items, Depth + 1);
+            if (!NT_SUCCESS(Status))
+                return Status;
         }
         else
             return STATUS_NOT_SUPPORTED;
@@ -787,7 +818,7 @@ LbpEvaluate(AML_CONTEXT *Context, AML_NODE *Scope, BOOLEAN Extended, PUCHAR Inpu
         Header += 2 * sizeof(ULONG);
         if (Count > RTL_NUMBER_OF(Args))
             return STATUS_INVALID_PARAMETER;
-        Status = LbpDecodeArgs(Context, Input + Header, In - Header, Count, Args);
+        Status = LbpDecodeArgs(Context, Input + Header, In - Header, Count, Args, 0);
         if (!NT_SUCCESS(Status))
             return Status;
     }
