@@ -272,7 +272,13 @@ NTAPI
 RxAcquireFileForNtCreateSection(
     PFILE_OBJECT FileObject)
 {
-    UNIMPLEMENTED;
+    PFCB Fcb = FileObject->FsContext;
+
+    PAGED_CODE();
+
+    ASSERT(NodeType(Fcb) == RDBSS_NTC_FCB);
+
+    ExAcquireResourceExclusiveLite(Fcb->Header.Resource, TRUE);
 }
 
 NTSTATUS
@@ -281,8 +287,15 @@ RxAcquireForCcFlush(
     PFILE_OBJECT FileObject,
     PDEVICE_OBJECT DeviceObject)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFCB Fcb = FileObject->FsContext;
+
+    PAGED_CODE();
+
+    ASSERT(NodeType(Fcb) == RDBSS_NTC_FCB);
+
+    ExAcquireResourceSharedLite(Fcb->Header.Resource, TRUE);
+    ExAcquireResourceSharedLite(Fcb->Header.PagingIoResource, TRUE);
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -4268,17 +4281,26 @@ RxFlushFcbInSystemCache(
 }
 
 /* A file that got another name while it was open has its path in a buffer of its own */
-VOID
-RxFreeRenamedPath(
+BOOLEAN
+RxIsPathRenamed(
     PFCB Fcb)
 {
     PWCH Path = Fcb->FcbTableEntry.Path.Buffer, Opened = Fcb->PrivateAlreadyPrefixedName.Buffer;
 
     PAGED_CODE();
 
-    if (Path != NULL && (Path < Opened || Path > Opened + Fcb->PrivateAlreadyPrefixedName.MaximumLength / sizeof(WCHAR)))
+    return Path != NULL && (Path < Opened || Path > Opened + Fcb->PrivateAlreadyPrefixedName.MaximumLength / sizeof(WCHAR));
+}
+
+VOID
+RxFreeRenamedPath(
+    PFCB Fcb)
+{
+    PAGED_CODE();
+
+    if (RxIsPathRenamed(Fcb))
     {
-        RxFreePoolWithTag(Path, RX_MISC_POOLTAG);
+        RxFreePoolWithTag(Fcb->FcbTableEntry.Path.Buffer, RX_MISC_POOLTAG);
         Fcb->FcbTableEntry.Path.Buffer = NULL;
     }
 }
@@ -7596,7 +7618,14 @@ NTAPI
 RxReleaseFileForNtCreateSection(
     PFILE_OBJECT FileObject)
 {
-    UNIMPLEMENTED;
+    PFCB Fcb = FileObject->FsContext;
+
+    PAGED_CODE();
+
+    ASSERT(NodeType(Fcb) == RDBSS_NTC_FCB);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(Fcb->Header.Resource));
+
+    ExReleaseResourceLite(Fcb->Header.Resource);
 }
 
 NTSTATUS
@@ -7605,8 +7634,17 @@ RxReleaseForCcFlush(
     PFILE_OBJECT FileObject,
     PDEVICE_OBJECT DeviceObject)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFCB Fcb = FileObject->FsContext;
+
+    PAGED_CODE();
+
+    ASSERT(NodeType(Fcb) == RDBSS_NTC_FCB);
+    ASSERT(ExIsResourceAcquiredSharedLite(Fcb->Header.PagingIoResource));
+    ASSERT(ExIsResourceAcquiredSharedLite(Fcb->Header.Resource));
+
+    ExReleaseResourceLite(Fcb->Header.PagingIoResource);
+    ExReleaseResourceLite(Fcb->Header.Resource);
+    return STATUS_SUCCESS;
 }
 
 /*

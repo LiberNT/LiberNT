@@ -35,6 +35,8 @@
 #define NDEBUG
 #include <debug.h>
 
+#define RX_MAX_PURGE_ATTEMPTS 8
+
 #define RX_TOPLEVELCTX_FLAG_FROM_POOL 1
 
 typedef
@@ -433,6 +435,10 @@ NTSTATUS
 RxQueryInternalInfo(
     PRX_CONTEXT RxContext,
     PFILE_INTERNAL_INFORMATION InternalInfo);
+
+BOOLEAN
+RxIsPathRenamed(
+    PFCB Fcb);
 
 VOID
 RxFreeRenamedPath(
@@ -1834,6 +1840,22 @@ RxCollapseOrCreateSrvOpen(
     ShareAccess = capPARAMS->Parameters.Create.ShareAccess & FILE_SHARE_VALID_FLAGS;
 
     Disposition = RxContext->Create.NtCreateParameters.Disposition;
+
+    if (Disposition == FILE_SUPERSEDE || Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF)
+    {
+        LARGE_INTEGER NewSize = { { 0 } };
+
+        if (capFcb->NonPaged->SectionObjectPointers.DataSectionObject != NULL)
+        {
+            RxFlushFcbInSystemCache(capFcb, TRUE);
+        }
+
+        if (!MmCanFileBeTruncated(&capFcb->NonPaged->SectionObjectPointers, &NewSize))
+        {
+            --capFcb->UncleanCount;
+            return STATUS_USER_MAPPED_FILE;
+        }
+    }
 
     /* Try to find a reusable SRV_OPEN */
     Status = RxSearchForCollapsibleOpen(RxContext, DesiredAccess, ShareAccess);
@@ -4023,6 +4045,41 @@ RxCommonSetEa(
     return STATUS_NOT_IMPLEMENTED;
 }
 
+/* The next open of a file that is not deleted after all has to find this FCB, not to make one of its own */
+static
+VOID
+RxpRestoreNameNetFcb(
+    PFCB Fcb)
+{
+    PFCB Owner;
+    PRX_FCB_TABLE FcbTable = &((PNET_ROOT)Fcb->pNetRoot)->FcbTable;
+
+    PAGED_CODE();
+
+    ASSERT(RxIsFcbTableLockExclusive(FcbTable));
+    ASSERT(RxIsFcbAcquiredExclusive(Fcb));
+
+    if (!BooleanFlagOn(Fcb->FcbState, FCB_STATE_NAME_ALREADY_REMOVED) ||
+        BooleanFlagOn(Fcb->FcbState, FCB_STATE_ORPHANED | FCB_STATE_FAKEFCB) || RxIsPathRenamed(Fcb))
+    {
+        return;
+    }
+
+    ASSERT(IsListEmpty(&Fcb->FcbTableEntry.HashLinks));
+    Owner = RxFcbTableLookupFcb(FcbTable, &Fcb->FcbTableEntry.Path);
+    if (Owner != NULL)
+    {
+        ASSERT(Owner != Fcb);
+        RxDereferenceNetFcb(Owner);
+        return;
+    }
+
+    /* The reference of its first insertion was kept when the name was removed */
+    RxFcbTableInsertFcb(FcbTable, Fcb);
+    RxDereferenceNetFcb(Fcb);
+    ClearFlag(Fcb->FcbState, FCB_STATE_NAME_ALREADY_REMOVED);
+}
+
 /*
  * @implemented
  */
@@ -4153,21 +4210,26 @@ RxCommonSetInformation(
                         Status = STATUS_CANNOT_DELETE;
                     }
 
-                    /* And if doable, already remove from FCB table */
-                    if (Status == STATUS_SUCCESS)
-                    {
-                        ASSERT(FcbAcquired && FcbTableAcquired);
-                        RxRemoveNameNetFcb(Fcb);
-
-                        RxReleaseFcbTableLock(&NetRoot->FcbTable);
-                        FcbTableAcquired = FALSE;
-                    }
                 }
 
                 /* If it succeed, perform the operation */
                 if (Status == STATUS_SUCCESS)
                 {
                     Status = RxSetDispositionInfo(Context);
+                }
+
+                if (Status == STATUS_SUCCESS)
+                {
+                    ASSERT(FcbAcquired);
+                    ASSERT(FcbTableAcquired);
+                    if (FDI->DeleteFile)
+                    {
+                        RxRemoveNameNetFcb(Fcb);
+                    }
+                    else
+                    {
+                        RxpRestoreNameNetFcb(Fcb);
+                    }
                 }
 
                 break;
@@ -4328,6 +4390,92 @@ RxCommonUnimplemented(
 {
     UNIMPLEMENTED;
     return STATUS_NOT_IMPLEMENTED;
+}
+
+static
+NTSTATUS
+RxpFlushAndPurgeRange(
+    PFCB Fcb,
+    PLARGE_INTEGER Offset,
+    ULONG Length)
+{
+    ULONG Attempt;
+    IO_STATUS_BLOCK IoStatus;
+
+    PAGED_CODE();
+
+    ASSERT(RxIsFcbAcquiredExclusive(Fcb));
+    ASSERT(ExIsResourceAcquiredExclusiveLite(Fcb->Header.PagingIoResource));
+
+    /* A page that a program changed after the flush is kept by the purge: it has to go out as well */
+    for (Attempt = 0; Attempt < RX_MAX_PURGE_ATTEMPTS; Attempt++)
+    {
+        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, Offset, Length, &IoStatus);
+        if (!NT_SUCCESS(IoStatus.Status))
+        {
+            return IoStatus.Status;
+        }
+
+        if (CcPurgeCacheSection(&Fcb->NonPaged->SectionObjectPointers, Offset, Length, FALSE))
+        {
+            break;
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/* Called with the paging resource held, before the server changes the size of the file */
+static
+NTSTATUS
+RxpPrepareNewSize(
+    PFCB Fcb,
+    PLARGE_INTEGER NewSize)
+{
+    IO_STATUS_BLOCK IoStatus;
+
+    PAGED_CODE();
+
+    ASSERT(RxIsFcbAcquiredExclusive(Fcb));
+    ASSERT(ExIsResourceAcquiredExclusiveLite(Fcb->Header.PagingIoResource));
+
+    if (Fcb->NonPaged->SectionObjectPointers.DataSectionObject != NULL)
+    {
+        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, NULL, 0, &IoStatus);
+        if (!NT_SUCCESS(IoStatus.Status))
+        {
+            return IoStatus.Status;
+        }
+    }
+
+    if (NewSize->QuadPart < Fcb->Header.FileSize.QuadPart &&
+        !MmCanFileBeTruncated(&Fcb->NonPaged->SectionObjectPointers, NewSize))
+    {
+        return STATUS_USER_MAPPED_FILE;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/* The page that holds the old or the new end has other bytes behind it now */
+static
+VOID
+RxpPurgeEndPage(
+    PFCB Fcb,
+    LONGLONG OldSize,
+    LONGLONG NewSize)
+{
+    LARGE_INTEGER Offset;
+
+    PAGED_CODE();
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(Fcb->Header.PagingIoResource));
+
+    Offset.QuadPart = min(OldSize, NewSize) & ~(LONGLONG)(PAGE_SIZE - 1);
+    if (OldSize != NewSize && Fcb->NonPaged->SectionObjectPointers.DataSectionObject != NULL)
+    {
+        CcPurgeCacheSection(&Fcb->NonPaged->SectionObjectPointers, &Offset, PAGE_SIZE, FALSE);
+    }
 }
 
 NTSTATUS
@@ -4703,25 +4851,13 @@ RxCommonWrite(
                     FlushOffset.QuadPart = ByteOffset.QuadPart;
                 }
 
-                /* Perform the flushing */
+                /* Held until the write is done, so that no view reads the old data in between */
                 RxAcquirePagingIoResource(RxContext, Fcb);
-                CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, &FlushOffset,
-                             WriteLength, &Irp->IoStatus);
-                RxReleasePagingIoResource(RxContext, Fcb);
-
-                /* Cannot continue if flushing failed */
-                if (!NT_SUCCESS(Irp->IoStatus.Status))
+                Status = RxpFlushAndPurgeRange(Fcb, &FlushOffset, WriteLength);
+                if (!NT_SUCCESS(Status))
                 {
-                    _SEH2_TRY_RETURN(Status = Irp->IoStatus.Status);
+                    _SEH2_TRY_RETURN(Status);
                 }
-
-                /* Synchronize */
-                RxAcquirePagingIoResource(RxContext, Fcb);
-                RxReleasePagingIoResource(RxContext, Fcb);
-
-                /* And purge */
-                CcPurgeCacheSection(&Fcb->NonPaged->SectionObjectPointers,
-                                    &FlushOffset, WriteLength, FALSE);
             }
         }
 
@@ -4818,24 +4954,27 @@ RxCommonWrite(
                 }
             }
 
-            /* Release all the locks */
-            RxWriteReleaseResources(RxContext, 0);
-
-            /* Acquire exclusive */
-            Status = RxAcquireExclusiveFcb(RxContext, Fcb);
-            if (Status == STATUS_LOCK_NOT_GRANTED)
+            if (PagingIo || !RxContext->FcbResourceAcquired || !RxIsFcbAcquiredExclusive(Fcb))
             {
-                PostIrp = TRUE;
-                DPRINT1("Failed to acquire lock for extension!\n");
-                _SEH2_TRY_RETURN(Status);
-            }
+                /* Release all the locks */
+                RxWriteReleaseResources(RxContext, 0);
 
-            if (Status != STATUS_SUCCESS)
-            {
-                _SEH2_TRY_RETURN(Status);
-            }
+                /* Acquire exclusive */
+                Status = RxAcquireExclusiveFcb(RxContext, Fcb);
+                if (Status == STATUS_LOCK_NOT_GRANTED)
+                {
+                    PostIrp = TRUE;
+                    DPRINT1("Failed to acquire lock for extension!\n");
+                    _SEH2_TRY_RETURN(Status);
+                }
 
-            RxContext->FcbResourceAcquired = TRUE;
+                if (Status != STATUS_SUCCESS)
+                {
+                    _SEH2_TRY_RETURN(Status);
+                }
+
+                RxContext->FcbResourceAcquired = TRUE;
+            }
 
             RxItsTheSameContext();
 
@@ -5192,12 +5331,20 @@ try_exit: NOTHING;
             /* Rollback! */
             if (!IsPipe)
             {
+                BOOLEAN PagingIoHeld = RxContext->FcbPagingIoResourceAcquired;
+
                 ASSERT(Fcb->Header.PagingIoResource != NULL);
 
-                RxAcquirePagingIoResource(RxContext, Fcb);
+                if (!PagingIoHeld)
+                {
+                    RxAcquirePagingIoResource(RxContext, Fcb);
+                }
                 RxSetFileSizeWithLock(Fcb, &InitialFileSize);
                 Fcb->Header.ValidDataLength.QuadPart = InitialValidDataLength;
-                RxReleasePagingIoResource(RxContext, Fcb);
+                if (!PagingIoHeld)
+                {
+                    RxReleasePagingIoResource(RxContext, Fcb);
+                }
 
                 if (FileObject->SectionObjectPointer->SharedCacheMap != NULL)
                 {
@@ -9537,6 +9684,7 @@ RxSetAllocationInfo(
     PFCB Fcb;
     PFILE_OBJECT FileObject;
     PFILE_ALLOCATION_INFORMATION AllocationInfo;
+    LONGLONG OldSize;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -9555,22 +9703,24 @@ RxSetAllocationInfo(
 
     RxAcquirePagingIoResource(RxContext, Fcb);
 
-    /* Cached data goes out before the sizes change under it */
-    if (CcIsFileCached(FileObject))
+    /* Changed data goes out before the sizes change under it */
+    OldSize = Fcb->Header.FileSize.QuadPart;
+    Status = RxpPrepareNewSize(Fcb, &AllocationInfo->AllocationSize);
+    if (!NT_SUCCESS(Status))
     {
-        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, NULL, 0, &Irp->IoStatus);
-        if (!NT_SUCCESS(Irp->IoStatus.Status))
-        {
-            Status = Irp->IoStatus.Status;
-            RxReleasePagingIoResource(RxContext, Fcb);
-            return Status;
-        }
+        RxReleasePagingIoResource(RxContext, Fcb);
+        return Status;
     }
 
     Status = RxpSetInfoMiniRdr(RxContext, FileAllocationInformation);
-    if (NT_SUCCESS(Status) && CcIsFileCached(FileObject))
+    if (NT_SUCCESS(Status))
     {
-        CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+        if (CcIsFileCached(FileObject))
+        {
+            CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+        }
+
+        RxpPurgeEndPage(Fcb, OldSize, Fcb->Header.FileSize.QuadPart);
     }
 
     RxReleasePagingIoResource(RxContext, Fcb);
@@ -9741,6 +9891,7 @@ RxSetEndOfFileInfo(
     PFCB Fcb;
     PFILE_OBJECT FileObject;
     PFILE_END_OF_FILE_INFORMATION EndInfo;
+    LONGLONG OldSize;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -9759,16 +9910,13 @@ RxSetEndOfFileInfo(
 
     RxAcquirePagingIoResource(RxContext, Fcb);
 
-    /* Cached data goes out before the sizes change under it */
-    if (CcIsFileCached(FileObject))
+    /* Changed data goes out before the sizes change under it */
+    OldSize = Fcb->Header.FileSize.QuadPart;
+    Status = RxpPrepareNewSize(Fcb, &EndInfo->EndOfFile);
+    if (!NT_SUCCESS(Status))
     {
-        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, NULL, 0, &Irp->IoStatus);
-        if (!NT_SUCCESS(Irp->IoStatus.Status))
-        {
-            Status = Irp->IoStatus.Status;
-            RxReleasePagingIoResource(RxContext, Fcb);
-            return Status;
-        }
+        RxReleasePagingIoResource(RxContext, Fcb);
+        return Status;
     }
 
     Status = RxpSetInfoMiniRdr(RxContext, FileEndOfFileInformation);
@@ -9778,6 +9926,8 @@ RxSetEndOfFileInfo(
         {
             CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
         }
+
+        RxpPurgeEndPage(Fcb, OldSize, EndInfo->EndOfFile.QuadPart);
 
         /* The end was set explicitly: nothing is left to truncate at close */
         ClearFlag(Fcb->FcbState, FCB_STATE_TRUNCATE_ON_CLOSE);
