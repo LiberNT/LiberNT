@@ -1,0 +1,114 @@
+# PROJECT:     LiberNT printing tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Exercise IPP format selection against independent virtual queues
+# COPYRIGHT:   Copyright 2026 LiberNT
+"""Run in an empty capture directory. See README.md for the queue matrix."""
+
+import argparse
+import struct
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+
+def attribute(tag, key, value):
+    """Encode a single IPP attribute or a continuation value."""
+    name = key.encode("ascii")
+    return struct.pack(">BH", tag, len(name)) + name + struct.pack(">H", len(value)) + value
+
+
+def capabilities(profile):
+    """Return the format list and the advertised raster constraints."""
+    formats = [b"application/PCLm"]
+    if profile == 2:
+        formats.append(b"application/pdf")
+    if profile == 5:
+        formats = [b"application/pdf"]
+    data = attribute(0x49, "document-format-supported", formats[0])
+    for value in formats[1:]:
+        data += attribute(0x49, "", value)
+    if profile != 5:
+        height = 64 if profile == 3 else 128
+        data += attribute(0x21, "pclm-strip-height-supported", struct.pack(">I", height))
+        data += attribute(0x44, "pclm-compression-method-preferred", b"rle")
+        dpi = 300 if profile == 4 else 600
+        data += attribute(0x32, "pclm-source-resolution-supported", struct.pack(">IIB", dpi, dpi, 3))
+    data += attribute(0x44, "media-supported", b"na_letter_8.5x11in")
+    data += attribute(0x44, "media-default", b"na_letter_8.5x11in")
+    return data + attribute(0x44, "printer-state-reasons", b"none")
+
+
+def validate_document(profile, body):
+    """Reject incompatible, mislabelled or duplicate submissions."""
+    if profile == 4:
+        return False
+    mime = b"application/pdf" if profile in (2, 5) else b"application/PCLm"
+    if attribute(0x49, "document-format", mime) not in body:
+        return False
+    start = body.find(b"\x03%PDF-")
+    if start < 0:
+        return False
+    document = body[start + 1:]
+    if mime == b"application/PCLm":
+        height = b"64" if profile == 3 else b"128"
+        if not document.startswith(b"%PDF-1.7\n%PCLm 1.0\n"):
+            return False
+        if b"strip-height: " + height + b"\n" not in document[:1024]:
+            return False
+    elif not document.startswith(b"%PDF-1.4\n"):
+        return False
+    try:
+        with Path(f"queue-{profile}.bin").open("xb") as capture:
+            capture.write(document)
+    except FileExistsError:
+        return False
+    return True
+
+
+class Printer(BaseHTTPRequestHandler):
+    """Expose five local queues on one IPP listener."""
+
+    def do_POST(self):
+        if self.path not in {f"/ipp/{i}" for i in range(1, 6)}:
+            self.send_error(404)
+            return
+        profile = int(self.path[-1])
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 8 <= length <= 64 * 1024 * 1024:
+            self.send_error(400)
+            return
+        self.connection.settimeout(30)
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self.send_error(400)
+            return
+        operation = int.from_bytes(body[2:4], "big")
+        status = 0
+        values = b"\x01" + attribute(0x47, "attributes-charset", b"utf-8")
+        values += attribute(0x48, "attributes-natural-language", b"en")
+        if operation == 11:
+            if b"\x00\x0fdocument-format\x00" in body:
+                status = 0x040A
+            values += b"\x04" + capabilities(profile)
+        elif operation == 2:
+            if validate_document(profile, body):
+                values += b"\x02" + attribute(0x21, "job-id", struct.pack(">I", profile))
+                values += attribute(0x23, "job-state", struct.pack(">I", 9))
+            else:
+                status = 0x040A
+        else:
+            status = 0x0501
+        print(f"queue {profile} operation {operation} status {status:#06x}", flush=True)
+        reply = body[:2] + struct.pack(">H", status) + body[4:8] + values + b"\x03"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/ipp")
+        self.send_header("Content-Length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=28639)
+    args = parser.parse_args()
+    with HTTPServer(("127.0.0.1", args.port), Printer) as server:
+        server.serve_forever()

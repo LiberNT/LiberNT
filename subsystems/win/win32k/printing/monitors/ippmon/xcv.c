@@ -295,7 +295,7 @@ IppMonProbeOnly(PIPPMON_HANDLE Monitor, PCWSTR PrinterUri)
     Error = IppMonProbeAndConvert(Monitor, PrinterUri, &Response, &DocumentFormats,
                                   &MediaSupported, &MediaIntersect, &PrinterStateReasons);
     if (Error == ERROR_SUCCESS &&
-        !IppMonAsciiListContains(Response.DocumentFormats, Response.DocumentFormatCount, "application/pdf"))
+        IppMonSelectFormat(&Response, NULL) != ERROR_SUCCESS)
     {
         Error = ERROR_UNSUPPORTED_TYPE;
     }
@@ -320,7 +320,7 @@ IppMonProbeToOutput(PIPPMON_HANDLE Monitor, PCWSTR PrinterUri,
     Error = IppMonProbeAndConvert(Monitor, PrinterUri, &Response, &DocumentFormats,
                                   &MediaSupported, &MediaIntersect, &PrinterStateReasons);
     if (Error == ERROR_SUCCESS &&
-        !IppMonAsciiListContains(Response.DocumentFormats, Response.DocumentFormatCount, "application/pdf"))
+        IppMonSelectFormat(&Response, NULL) != ERROR_SUCCESS)
     {
         Error = ERROR_UNSUPPORTED_TYPE;
     }

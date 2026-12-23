@@ -112,6 +112,7 @@ typedef struct _IPPMON_PORT
     PIPPMON_HANDLE Monitor;
     PWSTR PortName;
     PWSTR PrinterUri;
+    BOOL ProbePclm;
     IPPMON_ENDPOINT_ADDRESS Address;
     CRITICAL_SECTION Section;
     IPPMON_PORT_STATE State;
@@ -144,6 +145,10 @@ typedef struct _IPPMON_RESPONSE
     DWORD DocumentFormatCount;
     PSTR MediaSupported;
     DWORD MediaSupportedCount;
+    BOOL PclmRle;
+    BOOL Pclm600;
+    BOOL Pclm64;
+    BOOL Pclm128;
     CHAR DefaultMedia[128];
     PSTR PrinterStateReasons;
     DWORD PrinterStateReasonCount;
@@ -188,6 +193,7 @@ VOID IppMonFreeString(PWSTR String);
 
 BOOL IppMonGetJobStatus(HANDLE Printer, DWORD JobId, PDWORD Status);
 DWORD IppMonParseUri(PCWSTR Uri, PIPPMON_ENDPOINT_ADDRESS Address);
+DWORD IppMonSelectFormat(PIPPMON_RESPONSE Response, PDWORD StripHeight);
 DWORD IppMonProbeEndpoint(PIPPMON_HANDLE Monitor, PCWSTR PrinterUri, PIPPMON_RESPONSE Response);
 DWORD IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address, PIPPMON_PORT Port, PCWSTR JobName, HANDLE DocumentFile, ULONGLONG DocumentSize, PIPPMON_RESPONSE Response);
 DWORD IppMonCancelJob(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address, DWORD JobId);

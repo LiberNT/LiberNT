@@ -7,12 +7,14 @@
 
 #include "precomp.h"
 #include "retry.h"
+#include "pclm.h"
 
 #define IPP_TAG_OPERATION_ATTRIBUTES 0x01
 #define IPP_TAG_JOB_ATTRIBUTES 0x02
 #define IPP_TAG_END_OF_ATTRIBUTES 0x03
 #define IPP_TAG_PRINTER_ATTRIBUTES 0x04
 #define IPP_TAG_INTEGER 0x21
+#define IPP_TAG_RESOLUTION 0x32
 #define IPP_TAG_BOOLEAN 0x22
 #define IPP_TAG_ENUM 0x23
 #define IPP_TAG_NAME_WITHOUT_LANGUAGE 0x42
@@ -247,6 +249,9 @@ IppMonBuildGetAttributesRequest(PCSTR PrinterUri, DWORD RequestId, PBYTE *Data, 
     static PCSTR const Requested[] =
     {
         "document-format-supported",
+        "pclm-source-resolution-supported",
+        "pclm-compression-method-preferred",
+        "pclm-strip-height-supported",
         "media-supported",
         "media-default",
         "printer-state-reasons"
@@ -261,7 +266,6 @@ IppMonBuildGetAttributesRequest(PCSTR PrinterUri, DWORD RequestId, PBYTE *Data, 
 
     IppWriteStringAttribute(&Writer, IPP_TAG_URI, "printer-uri", PrinterUri);
     IppWriteStringAttribute(&Writer, IPP_TAG_NAME_WITHOUT_LANGUAGE, "requesting-user-name", "SYSTEM");
-    IppWriteStringAttribute(&Writer, IPP_TAG_MIME_MEDIA_TYPE, "document-format", "application/pdf");
     IppWriteStringAttribute(&Writer, IPP_TAG_KEYWORD, "requested-attributes", Requested[0]);
     for (i = 1; i < ARRAYSIZE(Requested); i++)
         IppWriteAdditionalString(&Writer, IPP_TAG_KEYWORD, Requested[i]);
@@ -270,7 +274,7 @@ IppMonBuildGetAttributesRequest(PCSTR PrinterUri, DWORD RequestId, PBYTE *Data, 
 }
 
 static DWORD
-IppMonBuildPrintJobRequest(PCSTR PrinterUri, DWORD RequestId, PCSTR JobNameUtf8,
+IppMonBuildPrintJobRequest(PCSTR PrinterUri, DWORD RequestId, PCSTR JobNameUtf8, PCSTR Format,
                            PBYTE *Data, PDWORD Length)
 {
     IPP_WRITER Writer;
@@ -283,7 +287,7 @@ IppMonBuildPrintJobRequest(PCSTR PrinterUri, DWORD RequestId, PCSTR JobNameUtf8,
     IppWriteStringAttribute(&Writer, IPP_TAG_URI, "printer-uri", PrinterUri);
     IppWriteStringAttribute(&Writer, IPP_TAG_NAME_WITHOUT_LANGUAGE, "requesting-user-name", "SYSTEM");
     IppWriteStringAttribute(&Writer, IPP_TAG_NAME_WITHOUT_LANGUAGE, "job-name", JobNameUtf8);
-    IppWriteStringAttribute(&Writer, IPP_TAG_MIME_MEDIA_TYPE, "document-format", "application/pdf");
+    IppWriteStringAttribute(&Writer, IPP_TAG_MIME_MEDIA_TYPE, "document-format", Format);
     IppWriteBooleanAttribute(&Writer, "ipp-attribute-fidelity", TRUE);
 
     return IppMonFinishRequest(&Writer, Data, Length);
@@ -467,6 +471,21 @@ IppMonParseResponse(const BYTE *Data, DWORD Length, PIPPMON_RESPONSE Response)
 
         if (CurrentGroup == IPP_TAG_PRINTER_ATTRIBUTES)
         {
+            if (!_stricmp(CurrentName, "pclm-source-resolution-supported") &&
+                Tag == IPP_TAG_RESOLUTION && ValueLength == 9 && Value[8] == 3 &&
+                IppReadU32(Value) == 600 && IppReadU32(Value + 4) == 600)
+                Response->Pclm600 = TRUE;
+            if (!_stricmp(CurrentName, "pclm-compression-method-preferred") &&
+                Tag == IPP_TAG_KEYWORD && ValueLength == 3 && !_strnicmp((PCSTR)Value, "rle", 3))
+                Response->PclmRle = TRUE;
+            if (!_stricmp(CurrentName, "pclm-strip-height-supported") &&
+                Tag == IPP_TAG_INTEGER && ValueLength == 4)
+            {
+                if (IppReadU32(Value) == 64)
+                    Response->Pclm64 = TRUE;
+                if (IppReadU32(Value) == 128)
+                    Response->Pclm128 = TRUE;
+            }
             if (!_stricmp(CurrentName, "document-format-supported") &&
                 !IppListAppend(&Formats, Value, ValueLength))
                 goto NoMemory;
@@ -1391,6 +1410,54 @@ IppMonGetJobAttributes(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
 }
 
 DWORD
+IppMonSelectFormat(PIPPMON_RESPONSE Response, PDWORD StripHeight)
+{
+    if (StripHeight)
+        *StripHeight = 0;
+    if (IppMonAsciiListContains(Response->DocumentFormats, Response->DocumentFormatCount, "application/pdf"))
+        return ERROR_SUCCESS;
+    if (!Response->Pclm600 || !Response->PclmRle || (!Response->Pclm64 && !Response->Pclm128) ||
+        !IppMonAsciiListContains(Response->DocumentFormats, Response->DocumentFormatCount, "application/PCLm"))
+        return ERROR_UNSUPPORTED_TYPE;
+    if (StripHeight)
+        *StripHeight = Response->Pclm128 ? 128 : 64;
+    return ERROR_SUCCESS;
+}
+
+/* Replace only the monitor's private document. Retries then rewind the same bytes. */
+static DWORD
+IppMonConvertPclm(HANDLE File, PULONGLONG Size, DWORD StripHeight)
+{
+    PRINT_BUFFER Input = {0}, Output = {0};
+    LARGE_INTEGER Zero = {0};
+    DWORD Bytes, Error = ERROR_SUCCESS;
+
+    if (!*Size || *Size > 64ULL * 1024 * 1024)
+        return ERROR_INVALID_DATA;
+    Input.Length = (size_t)*Size;
+    Input.Data = malloc(Input.Length);
+    if (!Input.Data)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    if (!SetFilePointerEx(File, Zero, NULL, FILE_BEGIN) ||
+        !ReadFile(File, Input.Data, (DWORD)Input.Length, &Bytes, NULL))
+        Error = GetLastError();
+    else if (Bytes != Input.Length || !PclmConvert(&Input, &Output, StripHeight))
+        Error = ERROR_INVALID_DATA;
+    else if (!SetFilePointerEx(File, Zero, NULL, FILE_BEGIN) ||
+             !WriteFile(File, Output.Data, (DWORD)Output.Length, &Bytes, NULL))
+        Error = GetLastError();
+    else if (Bytes != Output.Length)
+        Error = ERROR_WRITE_FAULT;
+    else if (!SetEndOfFile(File) || !FlushFileBuffers(File))
+        Error = GetLastError();
+    else
+        *Size = Output.Length;
+    free(Output.Data);
+    free(Input.Data);
+    return Error;
+}
+
+DWORD
 IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
                      PIPPMON_PORT Port, PCWSTR JobName, HANDLE DocumentFile,
                      ULONGLONG DocumentSize, PIPPMON_RESPONSE Response)
@@ -1401,12 +1468,34 @@ IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
     DWORD RequestId;
     DWORD Error;
 
+    DWORD StripHeight = 0;
+
+    if (Port && Port->ProbePclm)
+    {
+        IPPMON_RESPONSE Capabilities = {0};
+        Error = IppMonProbeEndpoint(Monitor, Port->PrinterUri, &Capabilities);
+        if (!Error)
+            Error = IppMonSelectFormat(&Capabilities, &StripHeight);
+        IppMonFreeResponse(&Capabilities);
+        if (Error)
+            return Error;
+        if (StripHeight)
+        {
+            if (IppMonJobStopRequested(Port))
+                return ERROR_PRINT_CANCELLED;
+            Error = IppMonConvertPclm(DocumentFile, &DocumentSize, StripHeight);
+            if (Error)
+                return Error;
+        }
+    }
+
     Error = IppMonWideToUtf8(JobName && *JobName ? JobName : L"LiberNT Document", &JobNameUtf8);
     if (Error != ERROR_SUCCESS)
         return Error;
 
     RequestId = IppMonNextRequestId(Monitor);
     Error = IppMonBuildPrintJobRequest(Address->PrinterUriA, RequestId, JobNameUtf8,
+                                       StripHeight ? "application/PCLm" : "application/pdf",
                                        &Request, &RequestLength);
     if (Error == ERROR_SUCCESS)
     {
