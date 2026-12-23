@@ -13,7 +13,8 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL (shell);
 
-static HRESULT SHELL32_GetCLSIDForDirectory(LPCWSTR pwszDir, LPCWSTR KeyName, CLSID* pclsidFolder);
+static HRESULT SHELL32_GetCLSIDForDirectory(LPCWSTR pwszDir, PCUITEMID_CHILD Item, ITEM_STRING Which, CLSID *pclsidFolder);
+static LPITEMIDLIST CreateItem(PCWSTR Parent, const WIN32_FIND_DATAW *Data);
 EXTERN_C HRESULT CFSPropertyStoreFactory_CreateInstance(PCIDLIST_ABSOLUTE pidlFolder, IShellFolder2 *psf,
                                                         PCUITEMID_CHILD pidl, PCWSTR pszPath, REFIID riid, void **ppv);
 
@@ -266,6 +267,14 @@ getKnownFolderIconLocation(LPCWSTR path, LPWSTR iconFile, UINT cchMax, int *icon
     return S_FALSE;
 }
 
+static BOOL
+GetFolderIconEntry(PCITEMID_CHILD pidl, BOOL Slow, PCWSTR IniFile, PCWSTR Name, ITEM_STRING Which, PWSTR Value, UINT cchValue)
+{
+    if (Slow)
+        return _ILGetItemStringW(pidl, Which, Value, cchValue);
+    return getShellClassInfo(Name, Value, cchValue, IniFile);
+}
+
 static HRESULT
 getIconLocationForFolder(IShellFolder * psf, PCITEMID_CHILD pidl, UINT uFlags,
                          LPWSTR szIconFile, UINT cchMax, int *piIndex, UINT *pwFlags)
@@ -273,6 +282,7 @@ getIconLocationForFolder(IShellFolder * psf, PCITEMID_CHILD pidl, UINT uFlags,
     DWORD dwFileAttrs;
     WCHAR wszPath[MAX_PATH];
     WCHAR wszIniFullPath[MAX_PATH];
+    BOOL Slow;
 
     if (uFlags & GIL_DEFAULTICON)
         goto Quit;
@@ -280,7 +290,8 @@ getIconLocationForFolder(IShellFolder * psf, PCITEMID_CHILD pidl, UINT uFlags,
     // get path
     if (!ILGetDisplayNameExW(psf, pidl, wszPath, 0))
         goto Quit;
-    if (!PathIsDirectoryW(wszPath))
+    Slow = LntIsSlowPath(wszPath);
+    if (!Slow && !PathIsDirectoryW(wszPath))
         goto Quit;
 
     // read-only or system folder?
@@ -293,7 +304,7 @@ getIconLocationForFolder(IShellFolder * psf, PCITEMID_CHILD pidl, UINT uFlags,
     PathAppendW(wszIniFullPath, L"desktop.ini");
 
     WCHAR wszValue[MAX_PATH], wszTemp[MAX_PATH];
-    if (getShellClassInfo(L"IconFile", wszValue, _countof(wszValue), wszIniFullPath))
+    if (GetFolderIconEntry(pidl, Slow, wszIniFullPath, L"IconFile", ItemIconFile, wszValue, _countof(wszValue)))
     {
         // wszValue --> wszTemp
         ExpandEnvironmentStringsW(wszValue, wszTemp, _countof(wszTemp));
@@ -307,20 +318,21 @@ getIconLocationForFolder(IShellFolder * psf, PCITEMID_CHILD pidl, UINT uFlags,
         // wszPath --> szIconFile
         GetFullPathNameW(wszPath, cchMax, szIconFile, NULL);
 
-        *piIndex = GetPrivateProfileIntW(L".ShellClassInfo", L"IconIndex", 0, wszIniFullPath);
+        *piIndex = GetFolderIconEntry(pidl, Slow, wszIniFullPath, L"IconIndex", ItemIconIndex, wszValue, _countof(wszValue))
+                       ? StrToIntW(wszValue) : 0;
         return S_OK;
     }
-    else if (getShellClassInfo(L"CLSID", wszValue, _countof(wszValue), wszIniFullPath) &&
+    else if (GetFolderIconEntry(pidl, Slow, wszIniFullPath, L"CLSID", ItemClass, wszValue, _countof(wszValue)) &&
              HCR_GetIconW(wszValue, szIconFile, NULL, cchMax, piIndex))
     {
         return S_OK;
     }
-    else if (getShellClassInfo(L"CLSID2", wszValue, _countof(wszValue), wszIniFullPath) &&
+    else if (GetFolderIconEntry(pidl, Slow, wszIniFullPath, L"CLSID2", ItemClass2, wszValue, _countof(wszValue)) &&
              HCR_GetIconW(wszValue, szIconFile, NULL, cchMax, piIndex))
     {
         return S_OK;
     }
-    else if (getShellClassInfo(L"IconResource", wszValue, _countof(wszValue), wszIniFullPath))
+    else if (GetFolderIconEntry(pidl, Slow, wszIniFullPath, L"IconResource", ItemIconResource, wszValue, _countof(wszValue)))
     {
         // wszValue --> wszTemp
         ExpandEnvironmentStringsW(wszValue, wszTemp, _countof(wszTemp));
@@ -528,7 +540,7 @@ private:
             if (dwFlags & SHCONTF_FOLDERS)
             {
                 TRACE("(%p)->  (folder=%s)\n", this, debugstr_w(FindData.cFileName));
-                pidl = _ILCreateFromFindDataW(&FindData);
+                pidl = CreateItem(m_sPathTarget, &FindData);
             }
         }
         else
@@ -783,16 +795,23 @@ HRESULT CFSFolder::GetDefaultFSColumnState(UINT iColumn, SHCOLSTATEF &csFlags)
     return S_OK;
 }
 
-static HRESULT SHELL32_GetCLSIDForDirectory(LPCWSTR pwszDir, LPCWSTR KeyName, CLSID* pclsidFolder)
+static HRESULT SHELL32_GetCLSIDForDirectory(LPCWSTR pwszDir, PCUITEMID_CHILD Item, ITEM_STRING Which, CLSID *pclsidFolder)
 {
     WCHAR wszCLSIDValue[CHARS_IN_GUID];
     WCHAR wszDesktopIni[MAX_PATH];
+
+    if (LntIsSlowPath(pwszDir))
+    {
+        if (!_ILGetItemStringW(Item, Which, wszCLSIDValue, _countof(wszCLSIDValue)))
+            return E_FAIL;
+        return CLSIDFromString(wszCLSIDValue, pclsidFolder);
+    }
 
     StringCchCopyW(wszDesktopIni, MAX_PATH, pwszDir);
     StringCchCatW(wszDesktopIni, MAX_PATH, L"\\desktop.ini");
 
     if (GetPrivateProfileStringW(L".ShellClassInfo",
-                                 KeyName,
+                                 Which == ItemViewClass ? L"UICLSID" : L"CLSID",
                                  L"",
                                  wszCLSIDValue,
                                  CHARS_IN_GUID,
@@ -801,6 +820,54 @@ static HRESULT SHELL32_GetCLSIDForDirectory(LPCWSTR pwszDir, LPCWSTR KeyName, CL
         return CLSIDFromString(wszCLSIDValue, pclsidFolder);
     }
     return E_FAIL;
+}
+
+/* Reads desktop.ini while the caller waits for the server anyway, so that nobody has to ask for it later */
+static LPITEMIDLIST
+CreateItem(PCWSTR Parent, const WIN32_FIND_DATAW *Data)
+{
+    static const PCWSTR Entries[ItemStrings][2] =
+    {
+        { L".ShellClassInfo", L"LocalizedResourceName" },
+        { L".ShellClassInfo", L"CLSID" },
+        { L".ShellClassInfo", L"UICLSID" },
+        { L"ViewState", L"FolderType" },
+        { L".ShellClassInfo", L"CLSID2" },
+        { L".ShellClassInfo", L"IconFile" },
+        { L".ShellClassInfo", L"IconIndex" },
+        { L".ShellClassInfo", L"IconResource" },
+    };
+    WCHAR IniFile[MAX_PATH], Strings[ItemStrings][MAX_PATH];
+    PCWSTR Pointers[ItemStrings];
+    BOOL Any = FALSE;
+
+    if (!(Data->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        !(Data->dwFileAttributes & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_READONLY)) || !LntIsSlowPath(Parent) ||
+        !PathCombineW(IniFile, Parent, Data->cFileName) || !PathAppendW(IniFile, L"desktop.ini") ||
+        GetFileAttributesW(IniFile) == INVALID_FILE_ATTRIBUTES)
+    {
+        return _ILCreateFromFindDataW(Data);
+    }
+    for (UINT i = 0; i < ItemStrings; i++)
+    {
+        GetPrivateProfileStringW(Entries[i][0], Entries[i][1], L"", Strings[i], _countof(Strings[i]), IniFile);
+        Pointers[i] = Strings[i];
+        Any |= Strings[i][0] != UNICODE_NULL;
+    }
+    return _ILCreateFromFindDataExW(Data, Any ? Pointers : NULL);
+}
+
+/* what the [ViewState] of its desktop.ini said when the item was made */
+static HRESULT
+CreateViewState(PCUITEMID_CHILD Item, REFIID riid, void **ppv)
+{
+    CComPtr<IPropertyBag> Bag;
+    WCHAR Type[64];
+    HRESULT hr = SHCreatePropertyBagOnMemory(STGM_READWRITE, IID_PPV_ARG(IPropertyBag, &Bag));
+
+    if (SUCCEEDED(hr) && _ILGetItemStringW(Item, ItemFolderType, Type, _countof(Type)))
+        hr = SHPropertyBag_WriteStr(Bag, L"FolderType", Type);
+    return SUCCEEDED(hr) ? Bag->QueryInterface(riid, ppv) : hr;
 }
 
 HRESULT SHELL32_GetFSItemAttributes(IShellFolder * psf, LPCITEMIDLIST pidl, LPDWORD pdwAttributes)
@@ -1022,7 +1089,7 @@ HRESULT CFSFolder::_CreateIDListFromName(LPCWSTR pszName, DWORD attrs, IBindCtx 
     if (FAILED(hr))
         return hr;
 
-    *ppidl = _ILCreateFromFindDataW(&FindData);
+    *ppidl = attrs == ULONG_MAX ? CreateItem(m_sPathTarget, &FindData) : _ILCreateFromFindDataW(&FindData);
     if (!*ppidl)
         return E_OUTOFMEMORY;
 
@@ -1255,6 +1322,8 @@ HRESULT WINAPI CFSFolder::BindToObject(
 
         if (!pbc || FAILED(pbc->GetBindOptions(&opts)))
             opts.grfMode = STGM_READ;
+        if (opts.grfMode == STGM_READ && LntIsSlowPath(pfti.szTargetParsingName))
+            return CreateViewState(pidl, riid, ppvOut);
         if (!PathCombineW(szIniFile, pfti.szTargetParsingName, L"desktop.ini"))
             return E_INVALIDARG;
         return SHCreatePropertyBagOnProfileSection(szIniFile, L"ViewState", opts.grfMode, riid, ppvOut);
@@ -1266,7 +1335,7 @@ HRESULT WINAPI CFSFolder::BindToObject(
     {
         if ((pData->uFileAttribs & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_READONLY)) != 0)
         {
-            hr = SHELL32_GetCLSIDForDirectory(pfti.szTargetParsingName, L"CLSID", &clsidFolder);
+            hr = SHELL32_GetCLSIDForDirectory(pfti.szTargetParsingName, pidl, ItemClass, &clsidFolder);
 
             if (SUCCEEDED(hr))
             {
@@ -1447,7 +1516,7 @@ HRESULT WINAPI CFSFolder::CreateViewObject(HWND hwndOwner,
             if ((dwDirAttributes & (FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_READONLY)) != 0)
             {
                 CLSID clsidFolder;
-                hr = SHELL32_GetCLSIDForDirectory(m_sPathTarget, L"UICLSID", &clsidFolder);
+                hr = SHELL32_GetCLSIDForDirectory(m_sPathTarget, ILFindLastID(m_pidlRoot), ItemViewClass, &clsidFolder);
                 if (SUCCEEDED(hr))
                 {
                     CComPtr<IPersistFolder> spFolder;
@@ -1817,9 +1886,11 @@ HRESULT WINAPI CFSFolder::GetDisplayNameOf(PCUITEMID_CHILD pidl,
         if (SUCCEEDED(StringCchCopyW(szIniFile, _countof(szIniFile), m_sPathTarget)) &&
             _ILSimpleGetTextW(pidl, szName, _countof(szName)) &&
             PathAppendW(szIniFile, szName) && PathAppendW(szIniFile, L"desktop.ini") &&
-            GetPrivateProfileStringW(L".ShellClassInfo", L"LocalizedResourceName", L"",
-                                     szValue, _countof(szValue), szIniFile) &&
-            szValue[0] == L'@' &&
+            (LntIsSlowPath(m_sPathTarget)
+                 ? _ILGetItemStringW(pidl, ItemLocalizedName, szValue, _countof(szValue))
+                 : GetPrivateProfileStringW(L".ShellClassInfo", L"LocalizedResourceName", L"",
+                                            szValue, _countof(szValue), szIniFile)) &&
+            szValue[0] == L'@' && !LntIsSlowPath(szValue + 1) &&
             SUCCEEDED(SHLoadIndirectString(szValue, szName, _countof(szName), NULL)))
         {
             return SHSetStrRet(strRet, szName);
@@ -2446,7 +2517,7 @@ HRESULT WINAPI CFSFolder::GetCustomViewInfo(ULONG unknown, SFVM_CUSTOMVIEWINFO_D
     WCHAR szPath[MAX_PATH], szIniFile[MAX_PATH];
 
     // does the folder exists?
-    if (!SHGetPathFromIDListW(m_pidlRoot, szPath) || !PathIsDirectoryW(szPath))
+    if (!SHGetPathFromIDListW(m_pidlRoot, szPath))
     {
         return E_INVALIDARG;
     }
@@ -2455,6 +2526,10 @@ HRESULT WINAPI CFSFolder::GetCustomViewInfo(ULONG unknown, SFVM_CUSTOMVIEWINFO_D
     if (PathIsNetworkPath(szPath))
     {
         return E_ACCESSDENIED;
+    }
+    if (!PathIsDirectoryW(szPath))
+    {
+        return E_INVALIDARG;
     }
 
     // build the ini file path
@@ -3131,8 +3206,10 @@ HRESULT WINAPI CFSFolder::GetFolderType(FOLDERTYPEID *pftid)
     if (!m_sPathTarget)
         return S_OK;
 
-    if (PathCombineW(szIni, m_sPathTarget, L"desktop.ini") &&
-        GetPrivateProfileStringW(L"ViewState", L"FolderType", L"", szType, _countof(szType), szIni))
+    if (LntIsSlowPath(m_sPathTarget)
+            ? _ILGetItemStringW(ILFindLastID(m_pidlRoot), ItemFolderType, szType, _countof(szType))
+            : PathCombineW(szIni, m_sPathTarget, L"desktop.ini") &&
+                  GetPrivateProfileStringW(L"ViewState", L"FolderType", L"", szType, _countof(szType), szIni))
     {
         for (UINT i = 0; i < _countof(s_NamedTypes); i++)
         {

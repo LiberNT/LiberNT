@@ -86,6 +86,7 @@ extern void func_FolderViewDriveNotifications(void);
 extern void func_FolderViewBackgroundEnum(void);
 extern void func_NamespaceTreeSlow(void);
 extern void func_SlowFolderItems(void);
+extern void func_SlowFolderWatch(void);
 extern void func_FolderViewDuplicateItems(void);
 extern void func_FolderViewEmptyMessage(void);
 extern void func_FolderViewIconLoading(void);
@@ -134,6 +135,7 @@ extern void func_ShellExec_RunDLL(void);
 extern void func_ShellExecCmdLine(void);
 extern void func_ShellExecuteEx(void);
 extern void func_ShellExecuteSlash(void);
+extern void func_FolderCallsSlow(void);
 extern void func_ShellExecuteSlow(void);
 extern void func_TimeDateApplet(void);
 extern void func_ShellExecuteLink(void);
@@ -293,6 +295,7 @@ const struct test winetest_testlist[] =
     { "FolderViewBackgroundEnum", func_FolderViewBackgroundEnum },
     { "NamespaceTreeSlow", func_NamespaceTreeSlow },
     { "SlowFolderItems", func_SlowFolderItems },
+    { "SlowFolderWatch", func_SlowFolderWatch },
     { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
     { "FolderViewEmptyMessage", func_FolderViewEmptyMessage },
     { "FolderViewIconLoading", func_FolderViewIconLoading },
@@ -341,6 +344,7 @@ const struct test winetest_testlist[] =
     //{ "ShellExecCmdLine", func_ShellExecCmdLine }, Broke on Windows
     { "ShellExecuteEx", func_ShellExecuteEx }, // Mostly broken on Windows, only simple tests enabled
     { "ShellExecuteSlash", func_ShellExecuteSlash },
+    { "FolderCallsSlow", func_FolderCallsSlow },
     { "ShellExecuteSlow", func_ShellExecuteSlow },
     { "TimeDateApplet", func_TimeDateApplet },
     { "ShellExecuteLink", func_ShellExecuteLink },

@@ -106,6 +106,7 @@ list(APPEND SOURCE
     #ShellExecCmdLine.cpp # Broke on Windows
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
+    FolderCallsSlow.cpp
     ShellExecuteSlow.cpp
     TimeDateApplet.c
     ShellExecuteLink.cpp
@@ -121,6 +122,7 @@ list(APPEND SOURCE
     ShellStateDefaults.cpp
     SHGetAttributesFromDataObject.cpp
     SlowFolderItems.cpp
+    SlowFolderWatch.cpp
     SHGetUserDisplayName.cpp
     SHLimitInputEdit.cpp
     SHFileOperationRename.cpp
