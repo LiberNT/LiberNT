@@ -2710,6 +2710,113 @@ SectionPurgeFlushWriterNoCycle(void)
     WorldDestroy(&World);
 }
 
+typedef struct _SECTION_FLUSH_IN_FLIGHT
+{
+    TEST_FILE File;
+    PMI_SYSTEM System;
+    ULONG Frame;
+    ULONG Finished;
+    BOOLEAN Busy;
+    NTSTATUS Status;
+} SECTION_FLUSH_IN_FLIGHT;
+
+static
+NTSTATUS
+SectionFlushInFlightRead(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    return TestFileOps.Read(&((SECTION_FLUSH_IN_FLIGHT *)Context)->File, Offset, Length, Buffer);
+}
+
+static
+NTSTATUS
+SectionFlushInFlightWrite(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    return TestFileOps.Write(&((SECTION_FLUSH_IN_FLIGHT *)Context)->File, Offset, Length, Buffer);
+}
+
+static
+NTSTATUS
+SectionFlushInFlightAcquire(PVOID Context, ULONG64 EndingOffset, PVOID *Token)
+{
+    UNREFERENCED_PARAMETER(EndingOffset);
+    *Token = NULL;
+    return ((SECTION_FLUSH_IN_FLIGHT *)Context)->Busy ? STATUS_CANT_WAIT : STATUS_SUCCESS;
+}
+
+static
+void
+SectionFlushInFlightFinish(PVOID Context)
+{
+    SECTION_FLUSH_IN_FLIGHT *State = Context;
+
+    if (State->Finished++ == 0)
+        State->Status = MiWritePrototypePage(State->System, State->Frame);
+}
+
+static
+void
+SectionFlushWaitsForWriter(void)
+{
+    ULONG Pages, Busy;
+
+    for (Pages = 1; Pages <= 3; Pages += 2)
+    {
+        for (Busy = 0; Busy < 2; Busy++)
+        {
+            MI_FILE_OPS Ops = { .Read = SectionFlushInFlightRead, .Write = SectionFlushInFlightWrite,
+                                .AcquireForModWrite = SectionFlushInFlightAcquire };
+            SECTION_FLUSH_IN_FLIGHT State = {0};
+            MI_ADDRESS_SPACE Space;
+            PMI_SEGMENT Segment;
+            TEST_WORLD World;
+            ULONG64 Base = 0;
+            NTSTATUS Status;
+            ULONG i;
+
+            WorldCreate(&World, 256, 1, 100000);
+            FileCreate(&State.File, KB64);
+            SpaceCreate(&World, 0, &Space);
+            State.System = &World.System;
+            State.Busy = (BOOLEAN)Busy;
+            CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, KB64, MI_PROT_READWRITE,
+                                             &Ops, &State, NULL, 0, &Segment)));
+            CHECK(NT_SUCCESS(Map(&Space, Segment, &Base, 0, KB64, MI_PROT_READWRITE)));
+            for (i = 0; i < Pages; i++)
+                CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + i * PAGE_SIZE, 0x1111 + i)));
+            CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
+
+            State.Frame = MiPfnTakeModified(&World.System.Pfn, TRUE);
+            CHECK(State.Frame != MI_FRAME_INVALID);
+            MiHostPauseHook = SectionFlushInFlightFinish;
+            MiHostPauseHookContext = &State;
+            CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, KB64)));
+            MiHostPauseHook = NULL;
+            CHECK(State.Finished == 1);
+            for (i = 0; i < Pages; i++)
+                CHECK(*(ULONG64 *)(State.File.Data + i * PAGE_SIZE) == 0x1111 + i);
+            if (State.Finished == 0)
+                SectionFlushInFlightFinish(&State);
+            CHECK(State.Status == STATUS_CANT_WAIT);
+
+            for (i = 0; i < Pages; i++)
+                *(ULONG64 *)(State.File.Data + i * PAGE_SIZE) = 0x2222 + i;
+            CHECK(MiSegmentPurgeUnmodified(Segment, 0, KB64));
+            Base = 0;
+            CHECK(NT_SUCCESS(Map(&Space, Segment, &Base, 0, KB64, MI_PROT_READONLY)));
+            for (i = 0; i < Pages; i++)
+                CHECK(UserRead64(&World, 0, Base + i * PAGE_SIZE, &Status) == 0x2222 + i && NT_SUCCESS(Status));
+
+            SpaceDestroy(&World, 0, &Space);
+            MiSegmentDereference(Segment);
+            for (i = 0; i < Pages; i++)
+                CHECK(*(ULONG64 *)(State.File.Data + i * PAGE_SIZE) == 0x2222 + i);
+            WorldExpectClean(&World, 256);
+            FileDestroy(&State.File);
+            WorldDestroy(&World);
+        }
+    }
+}
+
 static PMI_PTE SectionDirtySlot;
 
 static void
@@ -3170,6 +3277,7 @@ TestSection(void)
     SectionUnmapBatch();
     SectionPurgeWaitsForWriter();
     SectionPurgeFlushWriterNoCycle();
+    SectionFlushWaitsForWriter();
     SectionFullUnmapBatches();
     SectionSharedDataFile();
     SectionSparseDataFile();

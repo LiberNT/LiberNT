@@ -4076,6 +4076,19 @@ MiSegmentWritePage(
     return MiSegmentWriteFrames(Segment, Offset, MiSegmentPageBytes(Segment, Page, Offset), &Frame, 1);
 }
 
+static
+BOOLEAN
+MiSegmentPageUnwritten(
+    _In_ PMI_SYSTEM System,
+    _In_ ULONG Frame)
+{
+    KIRQL OldIrql = MiPfnLock(&System->Pfn, Frame);
+    UCHAR Flags = MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]);
+
+    MiPfnUnlock(&System->Pfn, Frame, OldIrql);
+    return (BOOLEAN)((Flags & (MI_PFN_FLAG_MODIFIED | MI_PFN_FLAG_IN_FLIGHT)) != 0);
+}
+
 NTSTATUS
 MiSegmentFlush(
     _Inout_ PMI_SEGMENT Segment,
@@ -4134,8 +4147,7 @@ MiSegmentFlush(
             if (Kind != MiSoftResident && Kind != MiSoftTransition)
                 break;
 
-            if (!(MI_PFN_FLAGS(&System->Pfn.Pfn[MiSoftValue(Pte)]) & MI_PFN_FLAG_MODIFIED) &&
-                Page >= BridgeEnd)
+            if (!MiSegmentPageUnwritten(System, (ULONG)MiSoftValue(Pte)) && Page >= BridgeEnd)
             {
                 ULONG64 Next;
                 ULONG64 Bridge = RunPage + ((Limit < MI_MAX_FILE_WRITE_PAGES) ? Limit : MI_MAX_FILE_WRITE_PAGES);
@@ -4150,7 +4162,7 @@ MiSegmentFlush(
 
                     if (NextKind != MiSoftResident && NextKind != MiSoftTransition)
                         break;
-                    if (MI_PFN_FLAGS(&System->Pfn.Pfn[MiSoftValue(NextPte)]) & MI_PFN_FLAG_MODIFIED)
+                    if (MiSegmentPageUnwritten(System, (ULONG)MiSoftValue(NextPte)))
                     {
                         BridgeEnd = Next;
                         break;
@@ -4167,7 +4179,8 @@ MiSegmentFlush(
                 break;
             }
 
-            FileOffset = MiSoftValue(System->Pfn.Pfn[Frame].OriginalPte) << MI_SECTOR_SHIFT;
+            /* The page writer does not wait for FlushLock, and marks a page that it could not write as modified again */
+            FileOffset = MiSoftValue(MiSegmentSettledOriginalPte(System, Frame, Proto)) << MI_SECTOR_SHIFT;
             if (Count != 0 && FileOffset != RunOffset + Count * PAGE_SIZE)
             {
                 MiSegmentReleasePage(Segment, Proto, Frame);
