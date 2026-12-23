@@ -411,21 +411,61 @@ RegionalFormatProc(LPWSTR name, DWORD flags, LPARAM parameter)
     return TRUE;
 }
 
+struct RegionalValue
+{
+    LCTYPE Type;
+    LPCWSTR Name;
+    WCHAR Value[80] = {};
+    WCHAR Previous[80] = {};
+    BYTE Data[80 * sizeof(WCHAR)] = {};
+    DWORD Kind = 0;
+    DWORD Size = sizeof(Data);
+    bool Present = false;
+};
+
 static DWORD
 SetRegionalFormat(const std::wstring &name)
 {
-    static const LCTYPE types[] =
+    RegionalValue values[] =
     {
-        LOCALE_SDECIMAL, LOCALE_STHOUSAND, LOCALE_SGROUPING, LOCALE_IDIGITS,
-        LOCALE_ILZERO, LOCALE_INEGNUMBER, LOCALE_SNEGATIVESIGN, LOCALE_SPOSITIVESIGN,
-        LOCALE_SNATIVEDIGITS, LOCALE_IDIGITSUBSTITUTION, LOCALE_SLIST, LOCALE_IMEASURE,
-        LOCALE_SCURRENCY, LOCALE_SMONDECIMALSEP, LOCALE_SMONTHOUSANDSEP,
-        LOCALE_SMONGROUPING, LOCALE_ICURRDIGITS, LOCALE_ICURRENCY, LOCALE_INEGCURR,
-        LOCALE_S1159, LOCALE_S2359, LOCALE_SSHORTTIME, LOCALE_STIMEFORMAT,
-        LOCALE_ICALENDARTYPE, LOCALE_SSHORTDATE, LOCALE_SLONGDATE, LOCALE_SYEARMONTH,
-        LOCALE_IFIRSTDAYOFWEEK, LOCALE_IFIRSTWEEKOFYEAR, LOCALE_IPAPERSIZE
+        { LOCALE_SDECIMAL, L"sDecimal" },
+        { LOCALE_STHOUSAND, L"sThousand" },
+        { LOCALE_SGROUPING, L"sGrouping" },
+        { LOCALE_IDIGITS, L"iDigits" },
+        { LOCALE_ILZERO, L"iLZero" },
+        { LOCALE_INEGNUMBER, L"iNegNumber" },
+        { LOCALE_SNEGATIVESIGN, L"sNegativeSign" },
+        { LOCALE_SPOSITIVESIGN, L"sPositiveSign" },
+        { LOCALE_SNATIVEDIGITS, L"sNativeDigits" },
+        { LOCALE_IDIGITSUBSTITUTION, L"NumShape" },
+        { LOCALE_SLIST, L"sList" },
+        { LOCALE_IMEASURE, L"iMeasure" },
+        { LOCALE_SCURRENCY, L"sCurrency" },
+        { LOCALE_SMONDECIMALSEP, L"sMonDecimalSep" },
+        { LOCALE_SMONTHOUSANDSEP, L"sMonThousandSep" },
+        { LOCALE_SMONGROUPING, L"sMonGrouping" },
+        { LOCALE_ICURRDIGITS, L"iCurrDigits" },
+        { LOCALE_ICURRENCY, L"iCurrency" },
+        { LOCALE_INEGCURR, L"iNegCurr" },
+        { LOCALE_S1159, L"s1159" },
+        { LOCALE_S2359, L"s2359" },
+        { LOCALE_SSHORTTIME, L"sShortTime" },
+        { LOCALE_STIMEFORMAT, L"sTimeFormat" },
+        { 0, L"iTime" },
+        { 0, L"iTimePrefix" },
+        { 0, L"iTLZero" },
+        { 0, L"sTime" },
+        { LOCALE_ICALENDARTYPE, L"iCalendarType" },
+        { LOCALE_SSHORTDATE, L"sShortDate" },
+        { 0, L"iDate" },
+        { 0, L"sDate" },
+        { LOCALE_SLONGDATE, L"sLongDate" },
+        { LOCALE_SYEARMONTH, L"sYearMonth" },
+        { LOCALE_IFIRSTDAYOFWEEK, L"iFirstDayOfWeek" },
+        { LOCALE_IFIRSTWEEKOFYEAR, L"iFirstWeekOfYear" },
+        { LOCALE_IPAPERSIZE, L"iPaperSize" },
+        { 0, L"Locale" }
     };
-    WCHAR values[_countof(types)][80], previous[_countof(types)][80];
     LCID id = LocaleNameToLCID(name.c_str(), 0);
     HKEY key;
     DWORD error;
@@ -433,24 +473,38 @@ SetRegionalFormat(const std::wstring &name)
 
     if (!id || id == LOCALE_CUSTOM_UNSPECIFIED)
         return ERROR_INVALID_PARAMETER;
-    for (size_t i = 0; i < _countof(types); ++i)
-    {
-        if (!GetLocaleInfoEx(name.c_str(), types[i] | LOCALE_NOUSEROVERRIDE, values[i], _countof(values[i])) ||
-            !GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, types[i], previous[i], _countof(previous[i])))
-            return GetLastError();
-    }
-
+    std::wstring newId = Printf(L"%08lx", (DWORD)id);
     error = RegOpenKeyExW(HKEY_CURRENT_USER, REGIONAL_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
     if (error)
         return error;
-    std::wstring oldId = ReadString(key, NULL, L"Locale");
-    std::wstring newId = Printf(L"%08lx", (DWORD)id);
-    for (; applied < _countof(types); ++applied)
+
+    for (auto &value : values)
     {
-        if (!SetLocaleInfoW(LOCALE_USER_DEFAULT, types[applied], values[applied]))
+        error = RegQueryValueExW(key, value.Name, NULL, &value.Kind, value.Data, &value.Size);
+        value.Present = (error == ERROR_SUCCESS);
+        if (error == ERROR_FILE_NOT_FOUND)
+            error = ERROR_SUCCESS;
+        if (error)
+            break;
+        if (value.Type &&
+            (!GetLocaleInfoEx(name.c_str(), value.Type | LOCALE_NOUSEROVERRIDE, value.Value, _countof(value.Value)) ||
+             !GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, value.Type, value.Previous, _countof(value.Previous))))
         {
             error = GetLastError();
             break;
+        }
+    }
+
+    if (!error)
+    {
+        for (; applied < _countof(values) - 1; ++applied)
+        {
+            const auto &value = values[applied];
+            if (value.Type && !SetLocaleInfoW(LOCALE_USER_DEFAULT, value.Type, value.Value))
+            {
+                error = GetLastError();
+                break;
+            }
         }
     }
     if (!error)
@@ -459,23 +513,27 @@ SetRegionalFormat(const std::wstring &name)
                                (DWORD)((newId.size() + 1) * sizeof(WCHAR)));
         if (!error)
         {
+            ++applied;
             error = RegSetValueExW(key, L"LocaleName", 0, REG_SZ, (const BYTE *)name.c_str(),
                                    (DWORD)((name.size() + 1) * sizeof(WCHAR)));
-            if (error)
-            {
-                if (oldId.empty())
-                    RegDeleteValueW(key, L"Locale");
-                else
-                    WriteString(key, NULL, L"Locale", oldId);
-            }
         }
     }
     if (error)
     {
+        // Refresh the locale cache before restoring inherited overrides and derived date/time values.
+        for (size_t i = applied; i; --i)
+        {
+            const auto &value = values[i - 1];
+            if (value.Type)
+                SetLocaleInfoW(LOCALE_USER_DEFAULT, value.Type, value.Previous);
+        }
         while (applied)
         {
-            --applied;
-            SetLocaleInfoW(LOCALE_USER_DEFAULT, types[applied], previous[applied]);
+            const auto &value = values[--applied];
+            if (value.Present)
+                RegSetValueExW(key, value.Name, 0, value.Kind, value.Data, value.Size);
+            else
+                RegDeleteValueW(key, value.Name);
         }
     }
     RegCloseKey(key);
