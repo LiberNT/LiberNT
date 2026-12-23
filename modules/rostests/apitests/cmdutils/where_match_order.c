@@ -103,6 +103,8 @@ AppendExpected(PCWSTR Folder, const DIRECTORY_EXPECTATION *Directory, PSTR Text,
                        *Directory->Subdirectory ? L"\\" : L"", Directory->Subdirectory);
     if (Length < 0 || (SIZE_T)Length >= ARRAYSIZE(Path))
         return FALSE;
+    if (Length >= 2 && Path[1] == L':' && Path[0] >= L'a' && Path[0] <= L'z')
+        Path[0] -= L'a' - L'A';
     Length = _snwprintf(Search, ARRAYSIZE(Search), L"%ls\\*", Path);
     if (Length < 0 || (SIZE_T)Length >= ARRAYSIZE(Search))
         return FALSE;
@@ -151,19 +153,58 @@ AppendExpected(PCWSTR Folder, const DIRECTORY_EXPECTATION *Directory, PSTR Text,
     return Success;
 }
 
+/* Drive-letter spelling differs between filesystems and implementations. Keep
+ * every other path byte, line position and duplicate result significant. */
+static BOOL
+EqualPath(PCSTR Actual, PCSTR Expected, SIZE_T Length)
+{
+    if (Length >= 3 && Expected[0] >= 'A' && Expected[0] <= 'Z' &&
+        Expected[1] == ':' && Expected[2] == '\\' &&
+        Actual[0] == Expected[0] + ('a' - 'A'))
+        return !memcmp(Actual + 1, Expected + 1, Length - 1);
+    return !memcmp(Actual, Expected, Length);
+}
+
+static BOOL
+EqualQuotedPaths(PCSTR Actual, PCSTR Expected)
+{
+    PCSTR ActualEnd, ExpectedEnd;
+    SIZE_T Length;
+
+    while (*Expected)
+    {
+        ActualEnd = strstr(Actual, "\r\n");
+        ExpectedEnd = strstr(Expected, "\r\n");
+        if (!ActualEnd || !ExpectedEnd || ActualEnd - Actual != ExpectedEnd - Expected)
+            return FALSE;
+        Length = ExpectedEnd - Expected;
+        if (Length < 2 || *Actual != '"' || *Expected != '"' ||
+            !EqualPath(Actual + 1, Expected + 1, Length - 1))
+            return FALSE;
+        Actual = ActualEnd + 2;
+        Expected = ExpectedEnd + 2;
+    }
+    return !*Actual;
+}
+
 static VOID
 CheckDirectories(PCWSTR Folder, PCWSTR Arguments, const DIRECTORY_EXPECTATION *Directories, ULONG Count)
 {
     CHAR Expected[(GROW_FILES + GROW_SUFFIX_FILES) * (4 * MAX_PATH + 4) + 1] = "";
-    TOOL_TEST Test = { Arguments, 0, Expected, "" };
     ULONG Index;
+    DWORD Result;
 
     for (Index = 0; Index < Count; Index++)
     {
         if (!AppendExpected(Folder, &Directories[Index], Expected, sizeof(Expected)))
             return;
     }
-    CheckTool(L"where", &Test, 1);
+    Result = RunTool(L"where", Arguments, NULL);
+    ok(Result == 0, "where %ls returned %lu\n", Arguments, Result);
+    if (!IsEnglish())
+        return;
+    ok(EqualQuotedPaths(Output, Expected), "where %ls wrote '%s', expected '%s'\n", Arguments, Output, Expected);
+    ok(!*Errors, "where %ls reported '%s'\n", Arguments, Errors);
 }
 
 static VOID
@@ -207,8 +248,9 @@ CheckDetails(PCWSTR Folder)
             return;
         Length = ExpectedEnd - ExpectedLine - 2;
         ok((SIZE_T)(ActualEnd - ActualLine) >= Length &&
-           !memcmp(ActualEnd - Length, ExpectedLine + 1, Length),
-           "where /t result differs from directory order\n");
+           EqualPath(ActualEnd - Length, ExpectedLine + 1, Length),
+           "where /t wrote '%.*s', expected path suffix '%.*s'\n",
+           (int)(ActualEnd - ActualLine), ActualLine, (int)Length, ExpectedLine + 1);
         ExpectedLine = ExpectedEnd + 2;
         ActualLine = ActualEnd + 2;
     }
