@@ -43,7 +43,7 @@ INT replace(TCHAR source[MAX_PATH], TCHAR dest[MAX_PATH], DWORD dwFlags, BOOL *d
     DWORD  dwAttrib, dwRead, dwWritten;
     LPBYTE buffer;
     BOOL   bEof = FALSE, DestinationExists;
-    FILETIME srcCreationTime, destCreationTime, srcLastAccessTime, destLastAccessTime;
+    FILETIME srcCreationTime, srcLastAccessTime;
     FILETIME srcLastWriteTime, destLastWriteTime;
     GetPathCase(source, s);
     GetPathCase(dest, d);
@@ -66,7 +66,12 @@ INT replace(TCHAR source[MAX_PATH], TCHAR dest[MAX_PATH], DWORD dwFlags, BOOL *d
      * Get the time from source file to be used in the comparison
      * with dest time if update switch is set.
      */
-    GetFileTime(hFileSrc, &srcCreationTime, &srcLastAccessTime, &srcLastWriteTime);
+    if (!GetFileTime(hFileSrc, &srcCreationTime, &srcLastAccessTime, &srcLastWriteTime))
+    {
+        ConOutResPrintf(STRING_COPY_ERROR1, source);
+        CloseHandle(hFileSrc);
+        return 0;
+    }
 
     /*
      * Retrieve the source attributes so that they later on
@@ -89,16 +94,19 @@ INT replace(TCHAR source[MAX_PATH], TCHAR dest[MAX_PATH], DWORD dwFlags, BOOL *d
         }
 
         /* Compare time */
-        GetFileTime(hFileDest, &destCreationTime, &destLastAccessTime, &destLastWriteTime);
-        if (!((srcLastWriteTime.dwHighDateTime > destLastWriteTime.dwHighDateTime) ||
-                (srcLastWriteTime.dwHighDateTime == destLastWriteTime.dwHighDateTime &&
-                 srcLastWriteTime.dwLowDateTime > destLastWriteTime.dwLowDateTime)))
+        if (!GetFileTime(hFileDest, NULL, NULL, &destLastWriteTime))
         {
+            ConOutResPrintf(STRING_COPY_ERROR1, dest);
             CloseHandle(hFileSrc);
             CloseHandle(hFileDest);
             return 0;
         }
         CloseHandle(hFileDest);
+        if (CompareFileTime(&srcLastWriteTime, &destLastWriteTime) <= 0)
+        {
+            CloseHandle(hFileSrc);
+            return 0;
+        }
     }
 
     /* Check confirm flag, and take appropriate action */

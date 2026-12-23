@@ -57,3 +57,10 @@ host_extract("${fc_sets}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/
 add_executable(cmdutils_fc_sets fc_sets.c "${fc_sets}")
 target_include_directories(cmdutils_fc_sets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME cmdutils.fc_sets COMMAND cmdutils_fc_sets)
+
+set(replace_time "${CMAKE_CURRENT_BINARY_DIR}/replace_time.h")
+host_extract("${replace_time}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/replace/replace.c"
+    BLOCKS "enum" "};" FUNCTIONS replace)
+add_executable(cmdutils_replace_time replace_time.c "${replace_time}")
+target_include_directories(cmdutils_replace_time PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.replace_time COMMAND cmdutils_replace_time)
