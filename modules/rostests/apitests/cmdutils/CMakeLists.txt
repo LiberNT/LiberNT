@@ -22,6 +22,7 @@ list(APPEND SOURCE
     xcopy.c)
 
 add_executable(cmdutils_apitest ${SOURCE})
+target_sources(cmdutils_apitest PRIVATE where_match_order.c)
 set_module_type(cmdutils_apitest win32cui)
 add_importlibs(cmdutils_apitest user32 advapi32 msvcrt kernel32)
 add_rostests_file(TARGET cmdutils_apitest)
