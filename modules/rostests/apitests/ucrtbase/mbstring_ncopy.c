@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * Test locale-aware multibyte counted copies:     Test locale-aware multibyte counted copies
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * PURPOSE:     Test locale-aware multibyte counted copies
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
