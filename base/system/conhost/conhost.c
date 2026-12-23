@@ -2192,7 +2192,7 @@ static NTSTATUS process_console_input( struct console *console )
     }
 
 #ifdef __LIBERNT__
-    if (ctx->status == STATUS_ALERTED) ctx->len = 0;
+    if (ctx->status == STATUS_ALERTED || ctx->status == STATUS_CANCELLED) ctx->len = 0;
 #endif
     console->read_buffer = ctx->buf;
     console->read_buffer_count = ctx->len;
@@ -4388,6 +4388,17 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
     case IOCTL_CONDRV_CLOSE_INPUT:
         if (in_size || *out_size) return STATUS_INVALID_PARAMETER;
         drop_read_remainder( console, console->request_input );
+        return STATUS_SUCCESS;
+
+    case IOCTL_CONDRV_CANCEL_READ:
+        if (in_size || *out_size) return STATUS_INVALID_PARAMETER;
+        if (console->read_ioctl == IOCTL_CONDRV_READ_INPUT)
+            return read_complete( console, STATUS_CANCELLED, NULL, 0, console->record_count != 0 );
+        if (console->read_ioctl)
+        {
+            console->edit_line.status = STATUS_CANCELLED;
+            return process_console_input( console );
+        }
         return STATUS_SUCCESS;
 #endif
 

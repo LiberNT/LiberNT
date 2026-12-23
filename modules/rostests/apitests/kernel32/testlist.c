@@ -57,6 +57,7 @@ extern void func_ProcessAddressSpaceIsolation(void);
 extern void func_ConsoleAlias(void);
 extern void func_ConsoleAllocHandles(void);
 extern void func_ConsoleAttachAccess(void);
+extern void func_ConsoleCancelledRead(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCloseEvent(void);
 extern void func_ConsoleCommandHistory(void);
@@ -399,6 +400,7 @@ const struct test winetest_testlist[] =
     { "ConsoleAttachAccess", func_ConsoleAttachAccess },
     { "ConsoleAlias", func_ConsoleAlias },
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
+    { "ConsoleCancelledRead",       func_ConsoleCancelledRead },
     { "ConsoleCharInput",            func_ConsoleCharInput },
     { "ExportStubs", func_ExportStubs },
     { "ConsoleCloseEvent",           func_ConsoleCloseEvent },
