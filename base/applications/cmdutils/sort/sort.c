@@ -333,6 +333,12 @@ DecodeInput(_In_reads_bytes_(Size) const BYTE *Data, _In_ SIZE_T Size, _Out_ PSI
     return Text;
 }
 
+static BOOL
+IsRecordDelimiter(_In_ WCHAR Character)
+{
+    return Character == L'\n' || Character == UNICODE_NULL;
+}
+
 static SIZE_T
 CountRecords(_In_reads_(Length) PCWSTR Text, _In_ SIZE_T Length)
 {
@@ -340,15 +346,15 @@ CountRecords(_In_reads_(Length) PCWSTR Text, _In_ SIZE_T Length)
 
     for (Index = 0; Index < Length; ++Index)
     {
-        if (Text[Index] == L'\n')
+        if (IsRecordDelimiter(Text[Index]))
             ++Count;
     }
-    if (Length && Text[Length - 1] != L'\n')
+    if (Length && !IsRecordDelimiter(Text[Length - 1]))
         ++Count;
     return Count;
 }
 
-/* A record is what precedes the line feed, carriage return included; the
+/* A record is what precedes a delimiter, carriage return included; the
  * records are listed last first, which decides the order of equal lines */
 static BOOL
 SplitRecords(_Inout_updates_(Length + 1) PWSTR Text, _In_ SIZE_T Length, _Out_writes_(Count) PSORT_RECORD Records,
@@ -358,7 +364,7 @@ SplitRecords(_Inout_updates_(Length + 1) PWSTR Text, _In_ SIZE_T Length, _Out_wr
 
     while (Start < Length)
     {
-        for (Stop = Start; Stop < Length && Text[Stop] != L'\n'; ++Stop);
+        for (Stop = Start; Stop < Length && !IsRecordDelimiter(Text[Stop]); ++Stop);
         Size = Stop - Start;
         if (Size >= Options.RecordMaximum)
             return Report(IDS_LONG_RECORD);
