@@ -31,7 +31,7 @@ static unsigned Checks, Failures;
 
 static bool Live[MAX_ICONS];
 static unsigned Loaded, LiveCount, PeakCount, BadDestroys;
-static BOOL HasBattery;
+static BOOL HasBattery, LoadFails;
 static HICON Shown;
 
 static bool IsLive(HICON Icon)
@@ -87,7 +87,7 @@ static BOOL Power_HasBattery(void)
 
 static HICON DynamicLoadIcon(HINSTANCE Instance)
 {
-    if (++Loaded >= MAX_ICONS)
+    if (LoadFails || ++Loaded >= MAX_ICONS)
         return NULL;
     Live[Loaded] = true;
     if (++LiveCount > PeakCount)
@@ -96,6 +96,32 @@ static HICON DynamicLoadIcon(HINSTANCE Instance)
 }
 
 #include "power_icon_code.h"
+
+static void TestFailedLoad()
+{
+    CSysTray Tray;
+    HICON Previous;
+
+    HasBattery = TRUE;
+    LoadFails = TRUE;
+    CHECK(FAILED(Power_Init(&Tray)) && Tray.Calls == 0);
+    CHECK(FAILED(Power_Update(&Tray)) && Tray.Calls == 0 && LiveCount == 0);
+    LoadFails = FALSE;
+    CHECK(Power_Update(&Tray) == S_OK && Tray.LastCode == NIM_ADD && LiveCount == 1 && IsLive(Shown));
+
+    Previous = Shown;
+    Tray.Calls = 0;
+    LoadFails = TRUE;
+    CHECK(FAILED(Power_Update(&Tray)) && FAILED(Power_Init(&Tray)) && Tray.Calls == 0);
+    CHECK(LiveCount == 1 && Shown == Previous && IsLive(Previous) && g_hIconBattery == Previous);
+    LoadFails = FALSE;
+    CHECK(Power_Update(&Tray) == S_OK && Tray.LastCode == NIM_MODIFY);
+    CHECK(LiveCount == 1 && Shown != Previous && IsLive(Shown));
+
+    LoadFails = TRUE;
+    CHECK(Power_Shutdown(&Tray) == S_OK && LiveCount == 0 && !Tray.Present);
+    LoadFails = FALSE;
+}
 
 static void TestRefused()
 {
@@ -177,6 +203,7 @@ int main()
     CHECK(Power_Shutdown(&Tray) == S_OK && Tray.Calls == 0);
 
     TestRefused();
+    TestFailedLoad();
 
     CHECK(BadDestroys == 0);
     printf("%u checks, %u failures\n", Checks, Failures);

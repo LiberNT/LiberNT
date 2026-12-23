@@ -190,13 +190,15 @@ static HRESULT Power_SyncIcon(_In_ CSysTray * pSysTray)
         return Power_HideIcon(pSysTray);
 
     hIcon = DynamicLoadIcon(g_hInstance);
+    if (!hIcon)
+        return E_FAIL;
+
     hr = pSysTray->NotifyIcon(g_bPowerIconShown ? NIM_MODIFY : NIM_ADD, ID_ICON_POWER, hIcon, g_strTooltip);
     if (FAILED(hr) && g_bPowerIconShown)
         hr = pSysTray->NotifyIcon(NIM_ADD, ID_ICON_POWER, hIcon, g_strTooltip);
     if (FAILED(hr))
     {
-        if (hIcon)
-            DestroyIcon(hIcon);
+        DestroyIcon(hIcon);
         return hr;
     }
 
