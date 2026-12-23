@@ -174,3 +174,67 @@ START_TEST(forfiles)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(forfiles_dates)
+{
+    static const TOOL_TEST RelativeTests[] =
+    {
+        { L"/m new.txt /d 000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d +000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 0000000000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d +0000000000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -0000000000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 000001", 1, "", NOT_FOUND },
+        { L"/m new.txt /d +000001", 1, "", NOT_FOUND },
+        { L"/m new.txt /d -000001", 1, "", NOT_FOUND },
+        { L"/m old.txt /d -000001", 0, "\r\n\"old.txt\"\r\n", "" },
+        { L"/m new.txt /d 00032768", 1, "", NOT_FOUND },
+        { L"/m new.txt /d +00032768", 1, "", NOT_FOUND },
+        { L"/m new.txt /d -00032768", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 00032769", 1, "", BAD_DATE },
+        { L"/m new.txt /d +00032769", 1, "", BAD_DATE },
+        { L"/m new.txt /d -00032769", 1, "", BAD_DATE },
+        { L"/m new.txt /d 0", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 32768", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 32769", 1, "", BAD_DATE },
+    };
+    static const TOOL_TEST CalendarTests[] =
+    {
+        { L"/m new.txt /d 01/01/0001", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -01/01/0001", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 01/01/0099", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 01/01/0100", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 12/31/1599", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -12/31/1599", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 01/01/1600", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 02/29/1600", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -02/29/1600", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 01/01/1601", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 02/29/1500", 1, "", BAD_DATE },
+        { L"/m new.txt /d 02/29/1900", 1, "", BAD_DATE },
+        { L"/m new.txt /d 02/29/2000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 01/01/0000", 1, "", BAD_DATE },
+        { L"/m new.txt /d 01/01/9999", 1, "", NOT_FOUND },
+        { L"/m new.txt /d -01/01/9999", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 00001/01/2020", 1, "", BAD_DATE },
+        { L"/m new.txt /d 001/01/2020", 1, "", BAD_DATE },
+        { L"/m new.txt /d 01/001/2020", 1, "", BAD_DATE },
+        { L"/m new.txt /d 01/01/02020", 1, "", BAD_DATE },
+        { L"/m new.txt /d 1/1/20", 1, "", BAD_DATE },
+        { L"/m new.txt /d 1/1/2020", 0, "\r\n\"new.txt\"\r\n", "" },
+    };
+    WCHAR Folder[MAX_PATH];
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"new.txt", "new\r\n");
+    CreateTestFile(Folder, L"old.txt", "old\r\n");
+    EnterTestFolder(Folder);
+    SetAge(L"old.txt", 10);
+    CheckTool(L"forfiles", RelativeTests, ARRAYSIZE(RelativeTests));
+    if (GetUserDefaultLCID() == MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT))
+        CheckTool(L"forfiles", CalendarTests, ARRAYSIZE(CalendarTests));
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
