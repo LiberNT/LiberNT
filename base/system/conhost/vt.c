@@ -659,18 +659,15 @@ static BOOL vt_alternate_buffer( struct screen_buffer *screen_buffer, struct vt_
         if (width != screen_buffer->win.right - screen_buffer->win.left + 1 ||
             height != screen_buffer->win.bottom - screen_buffer->win.top + 1)
         {
-            if ((resized = fit_buffer_to_window( screen_buffer )))
-            {
-                if (mode == 1049)
-                {
-                    vt->saved_x = get_bounded_cursor_x( screen_buffer );
-                    vt->saved_y = screen_buffer->cursor_y - screen_buffer->win.top;
-                }
-            }
-            else
+            if (!(resized = fit_buffer_to_window( screen_buffer )))
             {
                 screen_buffer->win.right = min( screen_buffer->win.left + width, screen_buffer->width ) - 1;
                 screen_buffer->win.bottom = min( screen_buffer->win.top + height, screen_buffer->height ) - 1;
+            }
+            if (mode == 1049)
+            {
+                vt->saved_x = get_bounded_cursor_x( screen_buffer );
+                vt->saved_y = screen_buffer->cursor_y - screen_buffer->win.top;
             }
         }
     }

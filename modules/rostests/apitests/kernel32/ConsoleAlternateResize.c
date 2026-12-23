@@ -10,6 +10,7 @@
 
 #define SHARED_NAME L"Local\\LiberNTConsoleAlternateResize"
 #define EXTRA_COLUMNS 20
+#define CHILD_TIMEOUT 30000
 #define PROMPT L"prompt"
 
 typedef struct _WINDOW_STATE
@@ -21,6 +22,7 @@ typedef struct _WINDOW_STATE
 
 typedef struct _RESIZE_CASE
 {
+    BOOL Captured;
     BOOL Resized;
     WINDOW_STATE Main;
     WINDOW_STATE Alternate;
@@ -57,11 +59,10 @@ static int Rows(const WINDOW_STATE *State)
     return State->Info.srWindow.Bottom - State->Info.srWindow.Top + 1;
 }
 
-static void GetState(WINDOW_STATE *State)
+static BOOL GetState(WINDOW_STATE *State)
 {
-    GetConsoleScreenBufferInfo(Output, &State->Info);
-    GetWindowRect(Window, &State->Window);
     State->Zoomed = IsZoomed(Window);
+    return GetConsoleScreenBufferInfo(Output, &State->Info) && GetWindowRect(Window, &State->Window);
 }
 
 static void RunCase(RESIZE_CASE *Case, int Show, int LineLength)
@@ -76,18 +77,26 @@ static void RunCase(RESIZE_CASE *Case, int Show, int LineLength)
     WriteText(L"\r\n");
     WriteText(Line);
     WriteText(L"\r\n" PROMPT);
-    GetState(&Case->Main);
+    if (!GetState(&Case->Main))
+        return;
 
     WriteText(L"\x1b[?1049h\x1b[H\x1b[2Jalternate\r\n\r\n\r\n");
     ShowWindow(Window, Show);
-    GetState(&Case->Alternate);
-    Case->Resized = Columns(&Case->Alternate) != Columns(&Case->Main);
+    if (!GetState(&Case->Alternate))
+        return;
+    Case->Resized = Columns(&Case->Alternate) != Columns(&Case->Main) || Rows(&Case->Alternate) != Rows(&Case->Main);
     WriteText(L"\x1b[?1049l");
-    GetState(&Case->After);
+    if (!GetState(&Case->After))
+        return;
 
     Position.X = 0;
     Position.Y = Case->After.Info.dwCursorPosition.Y;
-    ReadConsoleOutputCharacterW(Output, Case->Prompt, ARRAYSIZE(Case->Prompt) - 1, Position, &Count);
+    if (!ReadConsoleOutputCharacterW(Output, Case->Prompt, ARRAYSIZE(Case->Prompt) - 1, Position, &Count) ||
+        Count != ARRAYSIZE(Case->Prompt) - 1)
+    {
+        return;
+    }
+    Case->Captured = TRUE;
     Case->LineLength = LineLength;
     Position.Y -= (SHORT)((LineLength + Case->After.Info.dwSize.X - 1) / Case->After.Info.dwSize.X);
     if (Position.Y >= 0 && ReadConsoleOutputCharacterW(Output, Read, LineLength, Position, &Count))
@@ -118,7 +127,8 @@ static DWORD RunChild(PCWSTR SharedName)
     Shared->Visible = Window && IsWindowVisible(Window);
     if (!Shared->Visible)
         return 0;
-    GetState(&State);
+    if (!GetState(&State))
+        return 3;
     LineLength = min(Columns(&State) + EXTRA_COLUMNS, 500);
     RunCase(&Shared->Grow, SW_MAXIMIZE, LineLength);
     if (!IsZoomed(Window))
@@ -134,6 +144,9 @@ static void CheckCase(PCSTR Name, const RESIZE_CASE *Case)
     int NewWidth = Case->After.Window.right - Case->After.Window.left;
     int NewHeight = Case->After.Window.bottom - Case->After.Window.top;
 
+    ok(Case->Captured, "%s: reading the state of the console failed\n", Name);
+    if (!Case->Captured)
+        return;
     trace("%s: %dx%d, then %dx%d in the alternate screen, then %dx%d in a buffer of %dx%d\n", Name,
           Columns(&Case->Main), Rows(&Case->Main), Columns(&Case->Alternate), Rows(&Case->Alternate),
           Columns(&Case->After), Rows(&Case->After), Case->After.Info.dwSize.X, Case->After.Info.dwSize.Y);
@@ -167,7 +180,7 @@ START_TEST(ConsoleAlternateResize)
     STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
     WCHAR Application[MAX_PATH], CommandLine[MAX_PATH + 96], Name[64];
     PROCESS_INFORMATION ProcessInfo;
-    DWORD ExitCode = 0xffffffff;
+    DWORD ExitCode = 0xffffffff, Wait;
     RESIZE_SHARED *Shared;
     char **Arguments;
     HANDLE Mapping;
@@ -192,7 +205,13 @@ START_TEST(ConsoleAlternateResize)
     if (CreateProcessW(Application, CommandLine, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, NULL, &StartupInfo,
                        &ProcessInfo))
     {
-        ok_long(WaitForSingleObject(ProcessInfo.hProcess, INFINITE), WAIT_OBJECT_0);
+        Wait = WaitForSingleObject(ProcessInfo.hProcess, CHILD_TIMEOUT);
+        ok(Wait == WAIT_OBJECT_0, "Waiting for the child returned %lu\n", Wait);
+        if (Wait != WAIT_OBJECT_0)
+        {
+            TerminateProcess(ProcessInfo.hProcess, ERROR_TIMEOUT);
+            WaitForSingleObject(ProcessInfo.hProcess, CHILD_TIMEOUT);
+        }
         GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
         CloseHandle(ProcessInfo.hThread);
         CloseHandle(ProcessInfo.hProcess);
