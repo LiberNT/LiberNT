@@ -67,6 +67,8 @@ list(APPEND SOURCE
     CDefView.cpp
     backgroundenum.cpp
     backgroundenum.h
+    folderchange.cpp
+    folderchange.h
     CDefViewUtil.cpp
     CDefViewDual.cpp
     CDefViewBckgrndMenu.cpp

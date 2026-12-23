@@ -10,6 +10,8 @@
 
 #include "precomp.h"
 
+#include "folderchange.h"
+#include <libernt/netfolder.h>
 #include <ui/layout.h> // Resizable window
 #include <compat_undoc.h> // RosGetProcessEffectiveVersion
 
@@ -18,6 +20,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(shell);
 EXTERN_C INT WINAPI Shell_GetCachedImageIndexW(LPCWSTR szPath, INT nIndex, UINT Flags);
 
 #define SHV_CHANGE_NOTIFY (WM_USER + 0x1111)
+#define BRM_WORK_DONE (WM_USER + 0x1112)
 enum { SHGDN_TREE = SHGDN_NORMAL | SHGDN_INFOLDER };
 
 static LPITEMIDLIST
@@ -46,6 +49,33 @@ struct BrFolder
     SIZE             szMin;
     ULONG            hChangeNotify; // Change notification handle
     IContextMenu*    pContextMenu; // Active context menu
+    CSimpleArray<PIDLIST_ABSOLUTE> Asked; // Slow folders whose children are on the way
+    PIDLIST_ABSOLUTE pidlAwaited; // Selected or expanded once its slow parents are there
+    BOOL             bExpandAwaited;
+    ULONG            uOkTicket;   // The typed path that is checked, 0 for none
+    ULONG            uLastTicket;
+};
+
+/* Asks another computer for the children of a folder, or for a typed path, while the dialog goes on. The lParam of
+ * BRM_WORK_DONE, which the dialog deletes. */
+struct BrWork
+{
+    HWND             hDlg;
+    HMODULE          hModule;
+    ULONG            uTicket;     // For a typed path
+    SHCONTF          Flags;
+    BOOL             bWantFiles;
+    WCHAR            szPath[MAX_PATH];
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> pidl;
+    HRESULT          hr;
+    struct CHILD { PITEMID_CHILD pidl; INT iImage, iSelectedImage; };
+    CSimpleArray<CHILD> Children;
+
+    ~BrWork()
+    {
+        for (INT i = 0; i < Children.GetSize(); i++)
+            ILFree(Children[i].pidl);
+    }
 };
 
 struct BrItemData
@@ -114,13 +144,129 @@ BrFolder_GetItemAttributes(BrFolder *info, HTREEITEM hItem, SFGAOF Query)
     return SUCCEEDED(hr) ? (Query & Att) : 0;
 }
 
+static BOOL
+BrFolder_IsSlowItem(_In_opt_ PCIDLIST_ABSOLUTE pidl)
+{
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> pidlNetwork;
+    WCHAR szPath[MAX_PATH];
+
+    if (!pidl)
+        return FALSE;
+    if (SHGetPathFromIDListW(pidl, szPath))
+        return LntIsSlowPath(szPath);
+    return SUCCEEDED(SHGetFolderLocation(NULL, CSIDL_NETWORK, NULL, 0, &pidlNetwork)) && ILIsParent(pidlNetwork, pidl, FALSE);
+}
+
+static void
+BrWork_GetChildren(_Inout_ BrWork *Work)
+{
+    CComPtr<IShellFolder> Folder;
+    CComPtr<IEnumIDList> Enum;
+    BrWork::CHILD Child;
+
+    Work->hr = SHBindToObject(NULL, Work->pidl, NULL, IID_PPV_ARG(IShellFolder, &Folder));
+    if (SUCCEEDED(Work->hr))
+        Work->hr = Folder->EnumObjects(Work->hDlg, Work->Flags, &Enum);
+    if (Work->hr != S_OK)
+        return;
+    while (Enum->Next(1, &Child.pidl, NULL) == S_OK)
+    {
+        if (!Work->bWantFiles && (SHGetAttributes(Folder, Child.pidl, SFGAO_STREAM) & SFGAO_STREAM))
+        {
+            ILFree(Child.pidl);
+            continue;
+        }
+        Child.iSelectedImage = -1;
+        Child.iImage = SHMapPIDLToSystemImageListIndex(Folder, Child.pidl, &Child.iSelectedImage);
+        if (Child.iSelectedImage < 0)
+            Child.iSelectedImage = Child.iImage;
+        if (!Work->Children.Add(Child))
+            ILFree(Child.pidl);
+    }
+}
+
+static DWORD WINAPI
+BrWork_ThreadProc(PVOID Parameter)
+{
+    BrWork *Work = (BrWork *)Parameter;
+    HMODULE hModule = Work->hModule;
+    HRESULT hrInit = OleInitialize(NULL);
+
+    if (!Work->uTicket)
+        BrWork_GetChildren(Work);
+    else if (PathIsDirectoryW(Work->szPath))
+        Work->hr = SHILCreateFromPathW(Work->szPath, &Work->pidl, NULL);
+    if (!PostMessageW(Work->hDlg, BRM_WORK_DONE, 0, (LPARAM)Work))
+        delete Work;
+    if (SUCCEEDED(hrInit))
+        OleUninitialize();
+    FreeLibraryAndExitThread(hModule, 0);
+}
+
+static BOOL
+BrWork_Start(_In_ BrWork *Work)
+{
+    HANDLE hThread = NULL;
+
+    Work->hr = E_FAIL;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (PCWSTR)BrWork_ThreadProc, &Work->hModule))
+    {
+        hThread = CreateThread(NULL, 0, BrWork_ThreadProc, Work, 0, NULL);
+        if (!hThread)
+            FreeLibrary(Work->hModule);
+    }
+    if (!hThread)
+    {
+        delete Work;
+        return FALSE;
+    }
+    CloseHandle(hThread);
+    return TRUE;
+}
+
+static INT
+BrFolder_FindAsked(_In_ BrFolder *info, _In_ PCIDLIST_ABSOLUTE pidl)
+{
+    for (INT i = 0; i < info->Asked.GetSize(); i++)
+    {
+        if (ILIsEqual(info->Asked[i], pidl))
+            return i;
+    }
+    return -1;
+}
+
+static void
+BrFolder_AskChildren(_Inout_ BrFolder *info, _In_ PCIDLIST_ABSOLUTE pidl)
+{
+    PIDLIST_ABSOLUTE pidlAsked;
+    BrWork *Work;
+
+    if (BrFolder_FindAsked(info, pidl) >= 0)
+        return;
+    Work = new BrWork();
+    Work->hDlg = info->hWnd;
+    Work->uTicket = 0;
+    Work->Flags = BrowseFlagsToSHCONTF(info->lpBrowseInfo->ulFlags);
+    Work->bWantFiles = !!(Work->Flags & SHCONTF_NONFOLDERS);
+    Work->pidl.Attach(ILClone(pidl));
+    pidlAsked = ILClone(pidl);
+    if (!Work->pidl || !pidlAsked)
+    {
+        ILFree(pidlAsked);
+        delete Work;
+        return;
+    }
+    if (!BrWork_Start(Work) || !info->Asked.Add(pidlAsked))
+        ILFree(pidlAsked);
+}
+
 static HRESULT
 BrFolder_GetChildrenEnum(
     _In_ BrFolder *info,
     _In_ BrItemData *pItemData,
     _Outptr_opt_ IEnumIDList **ppEnum)
 {
-    if (!pItemData)
+    if (!pItemData || BrFolder_IsSlowItem(pItemData->pidlFull))
         return E_FAIL;
 
     CComPtr<IEnumIDList> pEnumIL;
@@ -202,6 +348,13 @@ BrFolder_InitTreeView(BrFolder *info)
 static HRESULT
 BrFolder_GetIconPair(BrItemData &item, TVITEMW &tvi)
 {
+    if (BrFolder_IsSlowItem(item.pidlFull))
+    {
+        WCHAR szPath[MAX_PATH];
+        BOOL bDrive = SHGetPathFromIDListW(item.pidlFull, szPath) && PathIsRootW(szPath) && !PathIsUNCW(szPath);
+        tvi.iImage = tvi.iSelectedImage = Shell_GetCachedImageIndexW(swShell32Name, (bDrive ? IDI_SHELL_NETDRIVE : IDI_SHELL_FOLDER) - 1, 0);
+        return S_FALSE;
+    }
     INT open = -1;
     INT normal = SHMapPIDLToSystemImageListIndex(item.lpsfParent, item.pidlChild, &open);
     if (normal >= 0)
@@ -344,6 +497,12 @@ BrFolder_UpdateItemEx(
         // Note: We assume lpsfParent does not change
     }
 
+    if (BrFolder_IsSlowItem(data->pidlFull))
+    {
+        Flags &= ~(TVIF_IMAGE | TVIF_CHILDREN);
+        item.mask = TVIF_HANDLE | Flags;
+    }
+
     WCHAR Name[MAX_PATH];
     if (Flags & TVIF_TEXT)
     {
@@ -400,7 +559,9 @@ BrFolder_InsertItem(
     _In_ PCIDLIST_ABSOLUTE pidlParent,
     _In_ HTREEITEM hParent)
 {
-    if (!(BrowseFlagsToSHCONTF(info->lpBrowseInfo->ulFlags) & SHCONTF_NONFOLDERS))
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> pidlNew(pidlParent ? ILCombine(pidlParent, pidlChild) : ILClone(pidlChild));
+    BOOL bSlow = BrFolder_IsSlowItem(pidlNew);
+    if (!bSlow && !(BrowseFlagsToSHCONTF(info->lpBrowseInfo->ulFlags) & SHCONTF_NONFOLDERS))
     {
 #ifdef BIF_BROWSEFILEJUNCTIONS
         if (!(info->lpBrowseInfo->ulFlags & BIF_BROWSEFILEJUNCTIONS))
@@ -420,8 +581,7 @@ BrFolder_InsertItem(
     item.cchTextMax = _countof(szName);
     item.lParam     = (LPARAM)pItemData;
 
-    PIDLIST_ABSOLUTE pidlFull =
-        (pidlParent ? ILCombine(pidlParent, pidlChild) : ILClone(pidlChild));
+    PIDLIST_ABSOLUTE pidlFull = pidlNew.Detach();
 
     pItemData->lpsfParent = lpsf;
     pItemData->pidlFull.Attach(pidlFull);
@@ -431,7 +591,7 @@ BrFolder_InsertItem(
         pItemData->pidlChild = ILFindLastID(pItemData->pidlFull);
     BrFolder_GetIconPair(*pItemData, item);
 
-    if (BrFolder_GetChildrenEnum(info, pItemData, NULL) == S_OK)
+    if (bSlow || BrFolder_GetChildrenEnum(info, pItemData, NULL) == S_OK)
         item.cChildren = 1;
 
     TVINSERTSTRUCTW tvins = { hParent };
@@ -551,6 +711,12 @@ BrFolder_Treeview_Expand(BrFolder *info, NMTREEVIEWW *pnmtv)
     if ((pnmtv->itemNew.state & TVIS_EXPANDEDONCE))
         return 0;
 
+    if (BrFolder_IsSlowItem(pItemData->pidlFull))
+    {
+        BrFolder_AskChildren(info, pItemData->pidlFull);
+        return TRUE; // It expands when they are there
+    }
+
     HRESULT hr = S_OK;
     CComPtr<IShellFolder> lpsf2;
     if (!_ILIsEmpty(pItemData->pidlChild))
@@ -580,6 +746,7 @@ BrFolder_Treeview_Changed(BrFolder *info, NMTREEVIEWW *pnmtv)
 {
     BrItemData *pItemData = (BrItemData *)pnmtv->itemNew.lParam;
 
+    info->uOkTicket = 0;
     ILFree(info->pidlRet);
     info->pidlRet = ILClone(pItemData->pidlFull);
 
@@ -602,6 +769,14 @@ BrFolder_Treeview_Rename(BrFolder *info, NMTVDISPINFOW *pnmtv)
     BrItemData *data = BrFolder_GetItemData(info, hItem);
     ASSERT(data);
     ASSERT(BrFolder_GetItemAttributes(info, hItem, SFGAO_CANRENAME) & SFGAO_CANRENAME);
+
+    if (BrFolder_IsSlowItem(data->pidlFull))
+    {
+        CComHeapPtr<ITEMIDLIST_ABSOLUTE> pidlParent(ILClone(data->pidlFull));
+        if (pidlParent && ILRemoveLastID(pidlParent))
+            CFolderChange::Rename(info->hWnd, pidlParent, ILFindLastID(data->pidlFull), pnmtv->item.pszText);
+        return FALSE; // The change notification brings the new name
+    }
 
     PITEMID_CHILD newChild;
     HRESULT hr = data->lpsfParent->SetNameOf(info->hWnd, data->pidlChild, pnmtv->item.pszText,
@@ -858,6 +1033,16 @@ BrFolder_NewFolder(BrFolder *info)
     CComPtr<IShellFolder> desktop, cur;
     WCHAR wszNewFolder[25], path[MAX_PATH], name[MAX_PATH];
 
+    if (info->pidlRet && BrFolder_IsSlowItem(info->pidlRet))
+    {
+        NEW_FOLDER_ITEM New = { TRUE };
+
+        if (!SHGetPathFromIDListW(info->pidlRet, path) || !LoadStringW(shell32_hInstance, IDS_NEWFOLDER, wszNewFolder, _countof(wszNewFolder)))
+            return E_FAIL;
+        New.Name = wszNewFolder;
+        return CFolderChange::Create(info->hWnd, info->hWnd, path, &New) ? S_OK : E_OUTOFMEMORY;
+    }
+
     HRESULT hr = SHGetDesktopFolder(&desktop);
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
@@ -925,8 +1110,32 @@ BrFolder_NewFolder(BrFolder *info)
     return BrFolder_Rename(info, hAdded);
 }
 
+/* TRUE where another computer is asked first, and the dialog ends when it has answered */
+static BOOL
+BrFolder_CheckSlowPath(BrFolder *info)
+{
+    WCHAR szPath[MAX_PATH];
+    BrWork *Work;
+
+    GetDlgItemTextW(info->hWnd, IDC_BROWSE_FOR_FOLDER_FOLDER_TEXT, szPath, _countof(szPath));
+    StrTrimW(szPath, L" \t");
+    if (PathIsRelativeW(szPath) || !LntIsSlowPath(szPath))
+        return FALSE;
+    Work = new BrWork();
+    Work->hDlg = info->hWnd;
+    if (!++info->uLastTicket)
+        ++info->uLastTicket;
+    Work->uTicket = info->uLastTicket;
+    StringCchCopyW(Work->szPath, _countof(Work->szPath), szPath);
+    if (!BrWork_Start(Work))
+        return FALSE;
+    info->uOkTicket = info->uLastTicket;
+    EnableWindow(GetDlgItem(info->hWnd, IDOK), FALSE);
+    return TRUE;
+}
+
 static void
-BrFolder_OnOK(BrFolder *info)
+BrFolder_OnOK(BrFolder *info, _In_opt_ PIDLIST_ABSOLUTE pidlChecked = NULL)
 {
     // Get the text
     WCHAR szPath[MAX_PATH];
@@ -934,7 +1143,9 @@ BrFolder_OnOK(BrFolder *info)
     StrTrimW(szPath, L" \t");
 
     // The original pidl is owned by the treeview and will be free'd.
-    if (!PathIsRelativeW(szPath) && PathIsDirectoryW(szPath))
+    if (pidlChecked)
+        info->pidlRet = pidlChecked;
+    else if (!PathIsRelativeW(szPath) && !LntIsSlowPath(szPath) && PathIsDirectoryW(szPath))
         info->pidlRet = ILCreateFromPathW(szPath); // It's valid path
     else
         info->pidlRet = ILClone(info->pidlRet);
@@ -964,6 +1175,8 @@ BrFolder_OnCommand(BrFolder *info, UINT id)
     {
         case IDOK:
         {
+            if (info->uOkTicket || BrFolder_CheckSlowPath(info))
+                break;
             BrFolder_OnOK(info);
             EndDialog(info->hWnd, IDOK);
             break;
@@ -1122,11 +1335,165 @@ next:
     return (_ILIsEmpty(pidlCurrent) && item.hItem);
 }
 
-static BOOL
-BrFolder_ExpandToString(BrFolder *info, LPWSTR pszString, HTREEITEM *phItem)
+/* Goes down to the awaited folder as far as the tree is known, and asks for the children of the next slow one */
+static void
+BrFolder_GoToAwaited(BrFolder *info)
 {
+    HTREEITEM hItem, hLast = NULL;
+
+    while (info->pidlAwaited)
+    {
+        CComHeapPtr<ITEMIDLIST_ABSOLUTE> pidl(ILClone(info->pidlAwaited));
+        BOOL bThere = TRUE;
+
+        while ((hItem = BrFolder_FindTreeItemOfAbsoluteItem(*info, pidl)) == NULL && pidl && ILRemoveLastID(pidl))
+            bThere = FALSE;
+        if (bThere && hItem)
+        {
+            BOOL bExpand = info->bExpandAwaited;
+
+            ILFree(info->pidlAwaited);
+            info->pidlAwaited = NULL;
+            if (bExpand)
+                TreeView_Expand(info->hwndTreeView, hItem, TVE_EXPAND);
+            else
+                TreeView_SelectItem(info->hwndTreeView, hItem);
+            return;
+        }
+        if (hItem && hItem != hLast && !(TreeView_GetItemState(info->hwndTreeView, hItem, TVIS_EXPANDEDONCE) & TVIS_EXPANDEDONCE))
+        {
+            hLast = hItem;
+            TreeView_Expand(info->hwndTreeView, hItem, TVE_EXPAND);
+            if (BrFolder_FindAsked(info, pidl) >= 0)
+                return;
+            continue;
+        }
+        ILFree(info->pidlAwaited);
+        info->pidlAwaited = NULL;
+    }
+}
+
+static BOOL
+BrFolder_Await(BrFolder *info, _In_ PCIDLIST_ABSOLUTE pidl, BOOL bExpand)
+{
+    if (!BrFolder_IsSlowItem(pidl))
+        return FALSE;
+    ILFree(info->pidlAwaited);
+    info->pidlAwaited = ILClone(pidl);
+    info->bExpandAwaited = bExpand;
+    BrFolder_GoToAwaited(info);
+    return TRUE;
+}
+
+static void
+BrFolder_OnChildren(BrFolder *info, _In_ BrWork *Work)
+{
+    HTREEITEM hItem = BrFolder_FindTreeItemOfAbsoluteItem(*info, Work->pidl), hChild, hNext;
+    INT iAsked = BrFolder_FindAsked(info, Work->pidl), i;
+    CComPtr<IShellFolder> Folder;
+    BOOL bNew;
+
+    if (iAsked >= 0)
+    {
+        ILFree(info->Asked[iAsked]);
+        info->Asked.RemoveAt(iAsked);
+    }
+    if (FAILED(Work->hr) || !hItem || FAILED(SHBindToObject(NULL, Work->pidl, NULL, IID_PPV_ARG(IShellFolder, &Folder))))
+    {
+        ILFree(info->pidlAwaited);
+        info->pidlAwaited = NULL;
+        return;
+    }
+
+    bNew = !(TreeView_GetItemState(info->hwndTreeView, hItem, TVIS_EXPANDEDONCE) & TVIS_EXPANDEDONCE);
+    for (hChild = TreeView_GetChild(info->hwndTreeView, hItem); hChild; hChild = hNext)
+    {
+        BrItemData *data = BrFolder_GetItemData(info, hChild);
+
+        hNext = TreeView_GetNextSibling(info->hwndTreeView, hChild);
+        for (i = 0; i < Work->Children.GetSize() && !ILIsEqual(Work->Children[i].pidl, data->pidlChild); i++)
+            ;
+        if (i == Work->Children.GetSize())
+            TreeView_DeleteItem(info->hwndTreeView, hChild);
+    }
+    for (i = 0; i < Work->Children.GetSize(); i++)
+    {
+        TVITEMW Image = { TVIF_HANDLE | TVIF_IMAGE | TVIF_SELECTEDIMAGE };
+
+        if (BrFolder_TreeItemHasThisChild(info, hItem, Work->Children[i].pidl))
+            continue;
+        Image.hItem = BrFolder_InsertItem(info, Folder, Work->Children[i].pidl, Work->pidl, hItem);
+        Image.iImage = Work->Children[i].iImage;
+        Image.iSelectedImage = Work->Children[i].iSelectedImage;
+        if (Image.hItem && Image.iImage >= 0)
+            TreeView_SetItem(info->hwndTreeView, &Image);
+    }
+    TreeView_SortChildren(info->hwndTreeView, hItem, FALSE);
+
+    TVITEMW item = { TVIF_HANDLE | TVIF_STATE | TVIF_CHILDREN, hItem };
+    item.state = item.stateMask = TVIS_EXPANDEDONCE;
+    item.cChildren = TreeView_GetChild(info->hwndTreeView, hItem) != NULL;
+    TreeView_SetItem(info->hwndTreeView, &item);
+    if (bNew)
+        TreeView_Expand(info->hwndTreeView, hItem, TVE_EXPAND);
+    BrFolder_GoToAwaited(info);
+}
+
+static void
+BrFolder_OnWorkDone(BrFolder *info, _In_ BrWork *Work)
+{
+    if (!Work->uTicket)
+    {
+        BrFolder_OnChildren(info, Work);
+    }
+    else if (Work->uTicket == info->uOkTicket)
+    {
+        info->uOkTicket = 0;
+        BrFolder_OnOK(info, Work->pidl.Detach());
+        EndDialog(info->hWnd, IDOK);
+    }
+    delete Work;
+}
+
+static void
+BrFolder_OnFolderChanged(BrFolder *info, _In_ CFolderChange *Change)
+{
+    if (Change->m_IsNew && FAILED(Change->m_Result))
+    {
+        Change->TellNotCreated(info->hWnd);
+    }
+    else if (Change->m_IsNew && Change->m_Item)
+    {
+        CComHeapPtr<ITEMIDLIST_ABSOLUTE> pidlParent(ILClone(Change->m_Item));
+        CComPtr<IShellFolder> Folder;
+        HTREEITEM hParent = pidlParent && ILRemoveLastID(pidlParent) ? BrFolder_FindTreeItemOfAbsoluteItem(*info, pidlParent) : NULL;
+
+        if (hParent && SUCCEEDED(SHBindToObject(NULL, pidlParent, NULL, IID_PPV_ARG(IShellFolder, &Folder))))
+        {
+            HTREEITEM hItem = BrFolder_FindTreeItemOfAbsoluteItem(*info, Change->m_Item);
+
+            if (!hItem)
+                hItem = BrFolder_InsertItem(info, Folder, ILFindLastID(Change->m_Item), pidlParent, hParent);
+            TreeView_Expand(info->hwndTreeView, hParent, TVE_EXPAND);
+            if (hItem)
+                BrFolder_Rename(info, hItem);
+        }
+    }
+    delete Change;
+}
+
+static BOOL
+BrFolder_ExpandToString(BrFolder *info, LPWSTR pszString, BOOL bExpand, HTREEITEM *phItem)
+{
+    *phItem = NULL;
     CComHeapPtr<ITEMIDLIST_ABSOLUTE> pidlSelection;
-    HRESULT hr = SHParseDisplayName(pszString, NULL, &pidlSelection, 0, NULL);
+    HRESULT hr;
+    if (LntIsSlowPath(pszString))
+    {
+        pidlSelection.Attach(SHSimpleIDListFromPathW(pszString));
+        return pidlSelection && BrFolder_Await(info, pidlSelection, bExpand);
+    }
+    hr = SHParseDisplayName(pszString, NULL, &pidlSelection, 0, NULL);
     return SUCCEEDED(hr) && BrFolder_ExpandToPidl(info, pidlSelection, phItem);
 }
 
@@ -1136,11 +1503,13 @@ BrFolder_OnSetExpanded(BrFolder *info, LPITEMIDLIST pidlSelection, LPWSTR pszStr
     HTREEITEM hItem;
     BOOL ret;
     if (pszString)
-        ret = BrFolder_ExpandToString(info, pszString, &hItem);
+        ret = BrFolder_ExpandToString(info, pszString, TRUE, &hItem);
+    else if (BrFolder_Await(info, pidlSelection, TRUE))
+        return TRUE;
     else
         ret = BrFolder_ExpandToPidl(info, pidlSelection, &hItem);
 
-    if (ret)
+    if (ret && hItem)
         TreeView_Expand(info->hwndTreeView, hItem, TVE_EXPAND);
     return ret;
 }
@@ -1150,6 +1519,9 @@ BrFolder_OnSetSelectionPidl(BrFolder *info, LPITEMIDLIST pidlSelection)
 {
     if (!pidlSelection)
         return FALSE;
+
+    if (BrFolder_Await(info, pidlSelection, FALSE))
+        return TRUE;
 
     HTREEITEM hItem;
     BOOL ret = BrFolder_ExpandToPidl(info, pidlSelection, &hItem);
@@ -1165,8 +1537,8 @@ BrFolder_OnSetSelectionW(BrFolder *info, LPWSTR pszSelection)
         return FALSE;
 
     HTREEITEM hItem;
-    BOOL ret = BrFolder_ExpandToString(info, pszSelection, &hItem);
-    if (ret)
+    BOOL ret = BrFolder_ExpandToString(info, pszSelection, FALSE, &hItem);
+    if (ret && hItem)
         TreeView_SelectItem(info->hwndTreeView, hItem);
     return ret;
 }
@@ -1195,6 +1567,16 @@ BrFolder_OnDestroy(BrFolder *info)
     }
 
     SHChangeNotifyDeregister(info->hChangeNotify);
+
+    MSG Late;
+    while (PeekMessageW(&Late, info->hWnd, BRM_WORK_DONE, BRM_WORK_DONE, PM_REMOVE | PM_NOYIELD))
+        delete (BrWork *)Late.lParam;
+    CFolderChange::DeleteLate(info->hWnd);
+    for (INT i = 0; i < info->Asked.GetSize(); i++)
+        ILFree(info->Asked[i]);
+    info->Asked.RemoveAll();
+    ILFree(info->pidlAwaited);
+    info->pidlAwaited = NULL;
 }
 
 static void
@@ -1205,6 +1587,12 @@ BrFolder_RefreshRecurse(
     // Get enum
     CComPtr<IEnumIDList> pEnum;
     BrItemData *pItemData = BrFolder_GetItemData(info, hTarget);
+    if (pItemData && BrFolder_IsSlowItem(pItemData->pidlFull))
+    {
+        if (TreeView_GetItemState(info->hwndTreeView, hTarget, TVIS_EXPANDEDONCE) & TVIS_EXPANDEDONCE)
+            BrFolder_AskChildren(info, pItemData->pidlFull);
+        return;
+    }
     HRESULT hrEnum = BrFolder_GetChildrenEnum(info, pItemData, &pEnum);
 
     // Insert new items
@@ -1409,6 +1797,14 @@ BrFolderDlgProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 return BrFolder_OnSetExpanded(info, NULL, (LPWSTR)lParam);
             else // PIDL
                 return BrFolder_OnSetExpanded(info, (LPITEMIDLIST)lParam, NULL);
+
+        case BRM_WORK_DONE:
+            BrFolder_OnWorkDone(info, (BrWork *)lParam);
+            break;
+
+        case SHV_FOLDER_CHANGED:
+            BrFolder_OnFolderChanged(info, (CFolderChange *)lParam);
+            break;
 
         case SHV_CHANGE_NOTIFY:
             BrFolder_OnChange(info, wParam, lParam);

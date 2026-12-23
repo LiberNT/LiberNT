@@ -7,6 +7,7 @@
 
 #include <precomp.h>
 #include "CQuickAccessFolder.h"
+#include <libernt/netfolder.h>
 
 #define QUICKACCESS_APPID     L"Microsoft.Windows.Explorer"
 #define QUICKACCESS_FOLDER    L"AutomaticDestinations"
@@ -311,7 +312,15 @@ ResolvePinTarget(IShellItem *Item, PIDLIST_ABSOLUTE *Pidl)
     *Pidl = NULL;
     if (SUCCEEDED(Item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &Name)))
     {
-        hr = SHParseDisplayName(Name, NULL, Pidl, 0, NULL);
+        if (LntIsSlowPath(Name))
+        {
+            *Pidl = SHELL32_CreateSimpleIDListFromPath(Name, FILE_ATTRIBUTE_DIRECTORY);
+            hr = *Pidl ? S_OK : E_OUTOFMEMORY;
+        }
+        else
+        {
+            hr = SHParseDisplayName(Name, NULL, Pidl, 0, NULL);
+        }
         CoTaskMemFree(Name);
         if (SUCCEEDED(hr))
             return hr;

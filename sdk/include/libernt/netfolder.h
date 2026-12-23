@@ -20,6 +20,13 @@ LntIsSlowPath(PCWSTR Path)
            !_wcsnicmp(Target, Redirector, _countof(Redirector) - 1);
 }
 
+/* For a caller that cannot wait: a file of another computer counts as there, and whoever opens it finds out. */
+static __inline BOOL
+LntPathMayExist(PCWSTR Path)
+{
+    return LntIsSlowPath(Path) || GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+}
+
 #define LNT_CONNECT_NETWORK_FOLDER_ENTRY "LntConnectNetworkFolder"
 
 /* Asks for an account where the server wants one and tells the user of any other error. A path that is not on the
