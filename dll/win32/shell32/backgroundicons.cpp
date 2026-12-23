@@ -44,7 +44,24 @@ struct ICON_QUEUE
         }
         return Request;
     }
+    BOOL Holds(const ICON_REQUEST *Wanted) const;
 };
+
+static BOOL IsSameRequest(const ICON_REQUEST *First, const ICON_REQUEST *Second)
+{
+    return First->Cookie == Second->Cookie && ILGetSize(First->Item) == ILGetSize(Second->Item) &&
+           !memcmp(First->Item, Second->Item, ILGetSize(First->Item));
+}
+
+BOOL ICON_QUEUE::Holds(const ICON_REQUEST *Wanted) const
+{
+    for (const ICON_REQUEST *Request = First; Request; Request = Request->Next)
+    {
+        if (IsSameRequest(Request, Wanted))
+            return TRUE;
+    }
+    return FALSE;
+}
 
 static void FreeRequest(ICON_REQUEST *Request)
 {
@@ -67,6 +84,7 @@ public:
     }
     BOOL Request(PCUITEMID_CHILD Item, LPARAM Cookie);
     ICON_REQUEST *TakeAnswer();
+    void Forget(LPARAM Cookie);
     void Close();
 
 private:
@@ -76,6 +94,7 @@ private:
         ILFree(m_Folder);
     }
     void Release();
+    BOOL IsOnItsWay(const ICON_REQUEST *Wanted) const;
     BOOL StartThread();
     ICON_REQUEST *TakeRequest();
     void Work();
@@ -102,6 +121,17 @@ void CIconLoader::Release()
     ASSERT(Refs >= 0);
     if (!Refs)
         delete this;
+}
+
+/* under m_Lock */
+BOOL CIconLoader::IsOnItsWay(const ICON_REQUEST *Wanted) const
+{
+    for (INT i = 0; i < ICON_LOADER_THREADS; i++)
+    {
+        if (m_Running[i] && !m_Running[i]->Outdated && IsSameRequest(m_Running[i], Wanted))
+            return TRUE;
+    }
+    return m_Requests.Holds(Wanted) || m_Answers.Holds(Wanted);
 }
 
 /* under m_Lock */
@@ -144,6 +174,11 @@ BOOL CIconLoader::Request(PCUITEMID_CHILD Item, LPARAM Cookie)
 
     CComCritSecLock<CComAutoCriticalSection> Lock(m_Lock);
     ASSERT(!m_Closed);
+    if (IsOnItsWay(Request))
+    {
+        FreeRequest(Request);
+        return TRUE;
+    }
     if (m_Threads < ICON_LOADER_THREADS && !StartThread() && !m_Threads)
     {
         FreeRequest(Request);
@@ -161,6 +196,27 @@ ICON_REQUEST *CIconLoader::TakeAnswer()
     if (!Answer)
         m_Told = FALSE;
     return Answer;
+}
+
+void CIconLoader::Forget(LPARAM Cookie)
+{
+    CComCritSecLock<CComAutoCriticalSection> Lock(m_Lock);
+    ICON_QUEUE Kept;
+
+    for (INT i = 0; i < ICON_LOADER_THREADS; i++)
+    {
+        if (m_Running[i] && m_Running[i]->Cookie == Cookie)
+            m_Running[i]->Outdated = TRUE;
+    }
+    while (ICON_REQUEST *Answer = m_Answers.Take())
+    {
+        if (Answer->Cookie == Cookie)
+            FreeRequest(Answer);
+        else
+            Kept.Append(Answer);
+    }
+    while (ICON_REQUEST *Answer = Kept.Take())
+        m_Answers.Append(Answer);
 }
 
 void CIconLoader::Close()
@@ -291,6 +347,11 @@ BOOL TakeLoadedIcon(CIconLoader *Loader, PITEMID_CHILD *Item, LPARAM *Cookie, IN
     *Image = Answer->Image;
     delete Answer;
     return TRUE;
+}
+
+void ForgetIcon(CIconLoader *Loader, LPARAM Cookie)
+{
+    Loader->Forget(Cookie);
 }
 
 void CloseIconLoader(CIconLoader *Loader)
