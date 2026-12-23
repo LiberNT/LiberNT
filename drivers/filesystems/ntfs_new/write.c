@@ -1028,8 +1028,19 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
               FileObj->SectionObjectPointer->DataSectionObject != NULL))
     {
         IO_STATUS_BLOCK FlushStatus;
+        LARGE_INTEGER FlushOffset = NtfsGetCommonFcbHeader(FileCB)->ValidDataLength;
+        ULONGLONG FlushLength;
+        BOOLEAN FlushRange;
 
-        CcFlushCache(FileObj->SectionObjectPointer, NULL, 0, &FlushStatus);
+        /* The gap between the valid data and the write is filled on the disk */
+        if (ByteOffset.QuadPart < FlushOffset.QuadPart)
+            FlushOffset = ByteOffset;
+        FlushLength = (ULONGLONG)(ByteOffset.QuadPart - FlushOffset.QuadPart) + Length;
+        FlushRange = FlushOffset.QuadPart >= 0 && FlushLength <= MAXULONG;
+        CcFlushCache(FileObj->SectionObjectPointer,
+                     FlushRange ? &FlushOffset : NULL,
+                     FlushRange ? (ULONG)FlushLength : 0,
+                     &FlushStatus);
         if (!NT_SUCCESS(FlushStatus.Status))
         {
             Status = FlushStatus.Status;
