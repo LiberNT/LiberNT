@@ -53,8 +53,10 @@ IopGetErrorLogEntry(VOID)
 
     KeAcquireSpinLock(&IopLogListLock, &OldIrql);
 
+    ASSERT(IopLogWorkerRunning);
     if (IsListEmpty(&IopErrorLogListHead))
     {
+        IopLogWorkerRunning = FALSE;
         KeReleaseSpinLock(&IopLogListLock, OldIrql);
         return NULL;
     }
@@ -194,7 +196,7 @@ IopLogWorker(
     while (TRUE)
     {
         Entry = IopGetErrorLogEntry();
-        if (Entry == NULL) break;
+        if (Entry == NULL) return;
 
         Status = IopSendLogEntry(Entry);
 
