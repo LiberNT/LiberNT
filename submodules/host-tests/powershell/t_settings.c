@@ -120,7 +120,11 @@ main(void)
     BAD("{\"a\":}");
     BAD("{\"a\":1");
     BAD("{\"a\":1,");
-    BAD("{\"a\":1,}");
+    READS("{\"a\":1,}", L"");
+    READS("{" KEY ":\"Bypass\" , /**/ }", L"Bypass");
+    BAD("{,}");
+    BAD("{\"a\":1,,}");
+    WRITES("{\"a\":1,\r\n}", L"AllSigned", "{" KEY ":\"AllSigned\",\"a\":1}");
     BAD("{,\"a\":1}");
     BAD("{\"a\":1 \"b\":2}");
     BAD("{\"a\":[1}");

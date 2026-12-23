@@ -142,17 +142,17 @@ PsNextMember(
     SIZE_T KeyLength;
 
     *Cursor = NULL;
+    if (!First && Position < End && *Position != '}')
+    {
+        if (*Position != ',')
+            return FALSE;
+        Position = PsSkipSpace(Position + 1, End);
+    }
     if (Position < End && *Position == '}')
     {
         if (PsSkipSpace(Position + 1, End) == End)
             *Cursor = End;
         return FALSE;
-    }
-    if (!First)
-    {
-        if (Position == End || *Position != ',')
-            return FALSE;
-        Position = PsSkipSpace(Position + 1, End);
     }
     if (Position == End || *Position != '"')
         return FALSE;
