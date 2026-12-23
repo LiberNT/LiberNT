@@ -256,7 +256,8 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
     PAGED_CODE();
     if (!LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), FALSE))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    Enabled = Command;
+    /* A function's DMA, its messages and every transfer from behind a bridge need it, and firmware may leave it off */
+    Enabled = Command | PCI_ENABLE_BUS_MASTER;
     if (!Resources)
         Resources = Device->Resources;
     if (Resources && Resources->Count)
@@ -269,11 +270,12 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
             else if (Descriptor->Type == CmResourceTypePort)
                 Enabled |= PCI_ENABLE_IO_SPACE;
             else if (Descriptor->Type == CmResourceTypeInterrupt && (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
-                Enabled |= PCI_DISABLE_LEVEL_INTERRUPT | PCI_ENABLE_BUS_MASTER;
+                Enabled |= PCI_DISABLE_LEVEL_INTERRUPT;
             else if (Descriptor->Type == CmResourceTypeInterrupt)
                 Enabled &= ~PCI_DISABLE_LEVEL_INTERRUPT;
         }
     }
+    ASSERT(Enabled & PCI_ENABLE_BUS_MASTER);
     if (Enabled != Command && !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Enabled, sizeof(Enabled), TRUE))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     return LbpStartMessages(Device, Resources, Translated);
