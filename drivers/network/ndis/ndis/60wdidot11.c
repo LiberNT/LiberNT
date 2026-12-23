@@ -1959,6 +1959,13 @@ Ndis6WdiBuildConnectParameters(
     Ndis6WdiTlvAppend32(Tlvs, RoamReason);
     Ndis6WdiTlvAppend32(Tlvs, RoamTrigger);
     Ndis6WdiTlvAppend8(Tlvs, Wdi->BssTransitionSupported);
+    if (Wdi->Wdi == &Wdi->EngineWdi)
+    {
+        Ndis6WdiTlvAppend8(Tlvs, FALSE);
+        Ndis6WdiTlvAppend8(Tlvs, FALSE);
+        Ndis6WdiTlvAppend8(Tlvs, FALSE);
+        Ndis6WdiTlvAppend8(Tlvs, FALSE);
+    }
     Ndis6WdiTlvClose(Tlvs, Inner);
 
     Ndis6WdiTlvAdd(Tlvs, WDI_TLV_SSID, Ssid->ucSSID, Ssid->uSSIDLength);
