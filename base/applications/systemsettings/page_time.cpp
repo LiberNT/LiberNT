@@ -6,6 +6,7 @@
  */
 
 #include "settings.h"
+#include "regionalformat.h"
 #include <algorithm>
 
 #define W32TIME_KEY L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters"
@@ -392,8 +393,6 @@ NationProc(GEOID id)
     return TRUE;
 }
 
-#define REGIONAL_KEY L"Control Panel\\International"
-
 using RegionalFormats = std::vector<std::pair<std::wstring, std::wstring>>;
 
 static BOOL CALLBACK
@@ -409,135 +408,6 @@ RegionalFormatProc(LPWSTR name, DWORD flags, LPARAM parameter)
         GetLocaleInfoEx(name, LOCALE_SLOCALIZEDDISPLAYNAME, display, _countof(display)) && *display)
         formats.emplace_back(display, name);
     return TRUE;
-}
-
-struct RegionalValue
-{
-    LCTYPE Type;
-    LPCWSTR Name;
-    WCHAR Value[80] = {};
-    WCHAR Previous[80] = {};
-    BYTE Data[80 * sizeof(WCHAR)] = {};
-    DWORD Kind = 0;
-    DWORD Size = sizeof(Data);
-    bool Present = false;
-};
-
-static DWORD
-SetRegionalFormat(const std::wstring &name)
-{
-    RegionalValue values[] =
-    {
-        { LOCALE_SDECIMAL, L"sDecimal" },
-        { LOCALE_STHOUSAND, L"sThousand" },
-        { LOCALE_SGROUPING, L"sGrouping" },
-        { LOCALE_IDIGITS, L"iDigits" },
-        { LOCALE_ILZERO, L"iLZero" },
-        { LOCALE_INEGNUMBER, L"iNegNumber" },
-        { LOCALE_SNEGATIVESIGN, L"sNegativeSign" },
-        { LOCALE_SPOSITIVESIGN, L"sPositiveSign" },
-        { LOCALE_SNATIVEDIGITS, L"sNativeDigits" },
-        { LOCALE_IDIGITSUBSTITUTION, L"NumShape" },
-        { LOCALE_SLIST, L"sList" },
-        { LOCALE_IMEASURE, L"iMeasure" },
-        { LOCALE_SCURRENCY, L"sCurrency" },
-        { LOCALE_SMONDECIMALSEP, L"sMonDecimalSep" },
-        { LOCALE_SMONTHOUSANDSEP, L"sMonThousandSep" },
-        { LOCALE_SMONGROUPING, L"sMonGrouping" },
-        { LOCALE_ICURRDIGITS, L"iCurrDigits" },
-        { LOCALE_ICURRENCY, L"iCurrency" },
-        { LOCALE_INEGCURR, L"iNegCurr" },
-        { LOCALE_S1159, L"s1159" },
-        { LOCALE_S2359, L"s2359" },
-        { LOCALE_SSHORTTIME, L"sShortTime" },
-        { LOCALE_STIMEFORMAT, L"sTimeFormat" },
-        { 0, L"iTime" },
-        { 0, L"iTimePrefix" },
-        { 0, L"iTLZero" },
-        { 0, L"sTime" },
-        { LOCALE_ICALENDARTYPE, L"iCalendarType" },
-        { LOCALE_SSHORTDATE, L"sShortDate" },
-        { 0, L"iDate" },
-        { 0, L"sDate" },
-        { LOCALE_SLONGDATE, L"sLongDate" },
-        { LOCALE_SYEARMONTH, L"sYearMonth" },
-        { LOCALE_IFIRSTDAYOFWEEK, L"iFirstDayOfWeek" },
-        { LOCALE_IFIRSTWEEKOFYEAR, L"iFirstWeekOfYear" },
-        { LOCALE_IPAPERSIZE, L"iPaperSize" },
-        { 0, L"Locale" }
-    };
-    LCID id = LocaleNameToLCID(name.c_str(), 0);
-    HKEY key;
-    DWORD error;
-    size_t applied = 0;
-
-    if (!id || id == LOCALE_CUSTOM_UNSPECIFIED)
-        return ERROR_INVALID_PARAMETER;
-    std::wstring newId = Printf(L"%08lx", (DWORD)id);
-    error = RegOpenKeyExW(HKEY_CURRENT_USER, REGIONAL_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
-    if (error)
-        return error;
-
-    for (auto &value : values)
-    {
-        error = RegQueryValueExW(key, value.Name, NULL, &value.Kind, value.Data, &value.Size);
-        value.Present = (error == ERROR_SUCCESS);
-        if (error == ERROR_FILE_NOT_FOUND)
-            error = ERROR_SUCCESS;
-        if (error)
-            break;
-        if (value.Type &&
-            (!GetLocaleInfoEx(name.c_str(), value.Type | LOCALE_NOUSEROVERRIDE, value.Value, _countof(value.Value)) ||
-             !GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, value.Type, value.Previous, _countof(value.Previous))))
-        {
-            error = GetLastError();
-            break;
-        }
-    }
-
-    if (!error)
-    {
-        for (; applied < _countof(values) - 1; ++applied)
-        {
-            const auto &value = values[applied];
-            if (value.Type && !SetLocaleInfoW(LOCALE_USER_DEFAULT, value.Type, value.Value))
-            {
-                error = GetLastError();
-                break;
-            }
-        }
-    }
-    if (!error)
-    {
-        error = RegSetValueExW(key, L"Locale", 0, REG_SZ, (const BYTE *)newId.c_str(),
-                               (DWORD)((newId.size() + 1) * sizeof(WCHAR)));
-        if (!error)
-        {
-            ++applied;
-            error = RegSetValueExW(key, L"LocaleName", 0, REG_SZ, (const BYTE *)name.c_str(),
-                                   (DWORD)((name.size() + 1) * sizeof(WCHAR)));
-        }
-    }
-    if (error)
-    {
-        // Refresh the locale cache before restoring inherited overrides and derived date/time values.
-        for (size_t i = applied; i; --i)
-        {
-            const auto &value = values[i - 1];
-            if (value.Type)
-                SetLocaleInfoW(LOCALE_USER_DEFAULT, value.Type, value.Previous);
-        }
-        while (applied)
-        {
-            const auto &value = values[--applied];
-            if (value.Present)
-                RegSetValueExW(key, value.Name, 0, value.Kind, value.Data, value.Size);
-            else
-                RegDeleteValueW(key, value.Name);
-        }
-    }
-    RegCloseKey(key);
-    return error;
 }
 
 static void
@@ -579,7 +449,7 @@ AddRegionalFormat(PageBuilder &page)
                 {
                     if (index < 0 || (size_t)index >= names.size())
                         return;
-                    DWORD error = SetRegionalFormat(names[index]);
+                    DWORD error = SetRegionalFormat(names[index].c_str());
                     if (error)
                     {
                         host->Refresh();

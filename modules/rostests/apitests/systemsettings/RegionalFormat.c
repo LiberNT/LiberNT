@@ -12,6 +12,162 @@
 #define INTL_KEY L"Control Panel\\International"
 #define LIMIT 30000
 
+static DWORD WriteIndex, FailAt;
+static BOOL AfterWrite, Injected, DenyRestore, RestoreDenied;
+
+static BOOL WINAPI TestSetLocaleInfo(LCID Id, LCTYPE Type, PCWSTR Value)
+{
+    if (Injected || ++WriteIndex != FailAt)
+        return SetLocaleInfoW(Id, Type, Value);
+    if (AfterWrite && !SetLocaleInfoW(Id, Type, Value))
+        return FALSE;
+    Injected = TRUE;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+static LONG WINAPI TestSetValue(HKEY Key, PCWSTR Name, DWORD Reserved, DWORD Type, const BYTE *Data, DWORD Size)
+{
+    LONG Error;
+
+    if (Injected && DenyRestore && !lstrcmpW(Name, L"Locale"))
+    {
+        RestoreDenied = TRUE;
+        return ERROR_WRITE_FAULT;
+    }
+    if (Injected || ++WriteIndex != FailAt)
+        return RegSetValueExW(Key, Name, Reserved, Type, Data, Size);
+    if (AfterWrite)
+    {
+        Error = RegSetValueExW(Key, Name, Reserved, Type, Data, Size);
+        if (Error)
+            return Error;
+    }
+    Injected = TRUE;
+    return ERROR_ACCESS_DENIED;
+}
+
+static LONG WINAPI TestDeleteValue(HKEY Key, PCWSTR Name)
+{
+    if (Injected && DenyRestore && !lstrcmpW(Name, L"Locale"))
+    {
+        RestoreDenied = TRUE;
+        return ERROR_WRITE_FAULT;
+    }
+    return RegDeleteValueW(Key, Name);
+}
+
+#define RegDeleteValueW TestDeleteValue
+#define SetLocaleInfoW TestSetLocaleInfo
+#define RegSetValueExW TestSetValue
+#include "regionalformat.h"
+#undef RegSetValueExW
+#undef RegDeleteValueW
+#undef SetLocaleInfoW
+
+static BOOL CheckProfile(HKEY Key, REGIONAL_VALUE *Saved, BOOL Capture)
+{
+    DWORD Index;
+    BOOL Matches = TRUE;
+
+    for (Index = 0; Index < _countof(RegionalFields); ++Index)
+    {
+        REGIONAL_VALUE *Value = &Saved[Index];
+        PCWSTR Name = RegionalFields[Index].Name;
+        LCTYPE Type = RegionalFields[Index].Type;
+        WCHAR Format[80];
+        BYTE Data[sizeof(Value->Data)];
+        DWORD Kind, Size = sizeof(Data);
+        LONG Error = RegQueryValueExW(Key, Name, NULL, &Kind, Data, &Size);
+
+        if ((Error && Error != ERROR_FILE_NOT_FOUND) ||
+            (Type && !GetLocaleInfoEx(NULL, Type, Format, _countof(Format))))
+        {
+            ok(FALSE, "Cannot read %ls, registry status %ld\n", Name, Error);
+            return FALSE;
+        }
+        if (Capture)
+        {
+            Value->Present = !Error;
+            if (!Error)
+            {
+                Value->Size = Size;
+                Value->Kind = Kind;
+                memcpy(Value->Data, Data, Size);
+            }
+            if (Type)
+                lstrcpyW(Value->Previous, Format);
+        }
+        else if (Value->Present != !Error ||
+                 (!Error && (Kind != Value->Kind || Size != Value->Size || memcmp(Value->Data, Data, Size))) ||
+                 (Type && lstrcmpW(Value->Previous, Format)))
+        {
+            trace("Changed %ls at write %lu, after %d\n", Name, FailAt, AfterWrite);
+            Matches = FALSE;
+        }
+    }
+    return Matches;
+}
+
+static void ExerciseRollback(void)
+{
+    REGIONAL_VALUE Saved[_countof(RegionalFields)];
+    HKEY Key;
+    DWORD Error, Step;
+    BOOL Restored;
+    PCWSTR Target = GetUserDefaultLCID() == 0x407 ? L"en-US" : L"de-DE";
+
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, INTL_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key);
+    ok(!Error, "Cannot open disposable profile, error %lu\n", Error);
+    if (Error)
+        return;
+    if (!CheckProfile(Key, Saved, TRUE))
+        goto done;
+
+    AfterWrite = FALSE;
+    FailAt = 32;
+    WriteIndex = 0;
+    Injected = FALSE;
+    DenyRestore = TRUE;
+    Error = SetRegionalFormat(Target);
+    ok(Injected && RestoreDenied && Error == ERROR_CAN_NOT_COMPLETE,
+       "Expected incomplete recovery, injected %d, denied %d, error %lu\n", Injected, RestoreDenied, Error);
+    DenyRestore = FALSE;
+    if (RestoreDenied)
+    {
+        REGIONAL_VALUE *Locale = &Saved[_countof(Saved) - 2];
+
+        if (Locale->Present)
+            Error = RegSetValueExW(Key, L"Locale", 0, Locale->Kind, Locale->Data, Locale->Size);
+        else
+            Error = RegDeleteValueW(Key, L"Locale");
+        Restored = !Error && CheckProfile(Key, Saved, FALSE);
+        ok(Restored, "Profile cleanup failed, error %lu\n", Error);
+        if (!Restored)
+            goto done;
+    }
+
+    /* Exercise the time format first after a write so a broken rollback exposes its derived values. */
+    for (Step = 0; Step < 64; ++Step)
+    {
+        AfterWrite = Step >= 32;
+        FailAt = AfterWrite ? (Step + 22) % 32 + 1 : Step + 1;
+        WriteIndex = 0;
+        Injected = FALSE;
+        Error = SetRegionalFormat(Target);
+        Restored = CheckProfile(Key, Saved, FALSE);
+        ok(Injected && Error == ERROR_ACCESS_DENIED && Restored,
+           "Write %lu, after %d, injected %d, error %lu, restored %d\n",
+           FailAt, AfterWrite, Injected, Error, Restored);
+        if (!Restored || !Injected)
+            goto done;
+    }
+
+done:
+    RegCloseKey(Key);
+}
+
+
 static void CheckFormats(PCWSTR Name, GEOID Country, LANGID Language, BOOL Initial)
 {
     WCHAR Current[LOCALE_NAME_MAX_LENGTH], Expected[128], Actual[128];
@@ -323,6 +479,11 @@ START_TEST(RegionalFormat)
             CheckFormats(Name, atol(Args[4]), (LANGID)atoi(Args[5]), !strcmp(Args[2], "initial"));
         else
             ok(FALSE, "Invalid locale argument\n");
+        return;
+    }
+    if (Count == 3 && !strcmp(Args[2], "rollback-disposable"))
+    {
+        ExerciseRollback();
         return;
     }
     if (Count == 3 && !strcmp(Args[2], "disposable"))
