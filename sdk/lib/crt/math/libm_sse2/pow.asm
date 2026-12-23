@@ -714,7 +714,7 @@ __real_p65536                   DQ 40f0000000000000h    ; 65536
                                 DQ 0
 __real_m68800                   DQ 0c0f0cc0000000000h   ; -68800
                                 DQ 0
-__real_m94560                   DQ 0c0f7160000000000h   ; -94560
+__real_m94548                   DQ 0c0f71547652b82feh   ; -94548.4622 = -64*1024/ln(2)
                                 DQ 0
 __real_64_by_log2               DQ 40571547652b82feh    ; 64/ln(2)
                                 DQ 0
@@ -999,7 +999,7 @@ Lpow_sse2_log_x_continue:
     comisd      xmm7, QWORD PTR __real_p65536
     ja          Lpow_sse2_process_result_inf
 
-    comisd      xmm7, QWORD PTR __real_m94560
+    comisd      xmm7, QWORD PTR __real_m94548
     jbe         Lpow_sse2_process_result_deepzero
     comisd      xmm7, QWORD PTR __real_m68800
     jbe         Lpow_sse2_process_result_zero
@@ -1813,7 +1813,7 @@ Lpow_fma3_log_x_continue:
     vcomisd      xmm7, QWORD PTR __real_p65536
     ja           Lpow_fma3_process_result_inf
 
-    vcomisd      xmm7, QWORD PTR __real_m94560
+    vcomisd      xmm7, QWORD PTR __real_m94548
     jbe          Lpow_fma3_process_result_deepzero
     vcomisd      xmm7, QWORD PTR __real_m68800
     jbe          Lpow_fma3_process_result_zero
