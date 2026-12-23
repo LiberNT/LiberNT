@@ -26,6 +26,7 @@ static WCHAR HostDowncase(WCHAR c);
 
 volatile CCHAR KeNumberProcessors WEAK = 1;
 ULONG NtGlobalFlag WEAK;
+BOOLEAN SmpDbgEnabled WEAK;
 KPROCESSOR_MODE HostPreviousMode WEAK = KernelMode;
 PEPROCESS PsInitialSystemProcess WEAK;
 _Thread_local ULONG64 HostCr8;
