@@ -35,6 +35,9 @@
 #define ID_CLICK_EDIT   6027
 #define ID_NOBODY       6040
 #define ID_SHEET_TABS   0x3020
+#define ID_PICK_PLACE   233
+#define ID_PICK_NAMES   214
+#define ID_PICK_CHECK   235
 #define ID_SHEET_APPLY  0x3021
 
 #define WM_PAGE_READY   (WM_APP + 1)
@@ -68,6 +71,9 @@ typedef struct _OBJECT
     DWORD Flags;
     PCWSTR Sddl;
     PCWSTR FullName;
+    PCWSTR Server;
+    PCWSTR Picked;          /* the names to type into the window of Add, or nothing to close it */
+    ULONG Pickers;
     HRESULT GetResult;
     HRESULT SetResult;
     HRESULT EditorResult;
@@ -154,6 +160,7 @@ static HRESULT STDMETHODCALLTYPE InfoGetObject(ISecurityInformation *This, PSI_O
     memset(Info, 0, sizeof(*Info));
     Info->dwFlags = Current->Flags;
     Info->pszObjectName = (LPWSTR)L"Thing";
+    Info->pszServerName = (LPWSTR)Current->Server;
     return S_OK;
 }
 
@@ -402,14 +409,16 @@ static void WaitForNames(HWND Page, INT Count)
     }
 }
 
-/* the groups that every computer has are shown with the name of this one */
+static PCWSTR ServerPlace;
+
+/* the groups that every computer has are shown with the name of the computer */
 #define check_item(Page, Item, Name, Builtin) check_item_(__LINE__, Page, Item, Name, Builtin)
 static void check_item_(int Line, HWND Page, INT Item, PCWSTR Name, BOOL Builtin)
 {
     WCHAR Expected[100];
 
     if (Builtin)
-        StringCchPrintfW(Expected, ARRAYSIZE(Expected), L"%s (%s\\%s)", Name, Computer, Name);
+        StringCchPrintfW(Expected, ARRAYSIZE(Expected), L"%s (%s\\%s)", Name, Current->Server != NULL ? ServerPlace : Computer, Name);
     else
         StringCchCopyW(Expected, ARRAYSIZE(Expected), Name);
     ok_(__FILE__, Line)(!wcscmp(ItemText(Page, Item), Expected), "item %d is %s, expected %s\n", Item,
@@ -510,6 +519,18 @@ static void AnswerBox(HWND Box)
     PostMessageW(Box, WM_COMMAND, Boxes[BoxNext++].Answer, 0);
 }
 
+static void AnswerPicker(HWND Picker)
+{
+    WCHAR Place[100] = L"";
+
+    Current->Pickers++;
+    GetDlgItemTextW(Picker, ID_PICK_PLACE, Place, ARRAYSIZE(Place));
+    ok(!_wcsicmp(Place, Current->Server != NULL ? Current->Server : Computer), "the names are from %s\n", wine_dbgstr_w(Place));
+    if (Current->Picked != NULL)
+        SetDlgItemTextW(Picker, ID_PICK_NAMES, Current->Picked);
+    PostMessageW(Picker, WM_COMMAND, Current->Picked != NULL ? IDOK : IDCANCEL, 0);
+}
+
 static LRESULT CALLBACK HelperProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     HWND Page = (HWND)lParam;
@@ -536,7 +557,9 @@ static LRESULT CALLBACK HelperProc(HWND Window, UINT Message, WPARAM wParam, LPA
 
         case WM_BOX_READY:
             /* a window without controls is the sheet, which Windows 11 still makes while the page waits for something */
-            if (GetWindow((HWND)lParam, GW_CHILD) != NULL && GetDlgItem((HWND)lParam, ID_SHEET_TABS) == NULL)
+            if (GetDlgItem((HWND)lParam, ID_PICK_NAMES) != NULL && GetDlgItem((HWND)lParam, ID_PICK_CHECK) != NULL)
+                AnswerPicker((HWND)lParam);
+            else if (GetWindow((HWND)lParam, GW_CHILD) != NULL && GetDlgItem((HWND)lParam, ID_SHEET_TABS) == NULL)
                 AnswerBox((HWND)lParam);
             return 0;
     }
@@ -882,6 +905,133 @@ static void Test_Remove(void)
     check_calls("0;2;401w;get 4 0;1;");
 }
 
+static BOOL PressAdd(HWND Page, HWND Sheet)
+{
+    Press(Page, ID_ADD);
+    ok(Current->Pickers == 1, "%lu windows to choose from\n", Current->Pickers);
+    if (Current->Pickers == 0)
+        PressSheet(Sheet, PSBTN_CANCEL);
+    return Current->Pickers != 0;
+}
+
+static void ScriptAdd(HWND Page, HWND Sheet)
+{
+    WaitForNames(Page, 2);
+    if (!PressAdd(Page, Sheet))
+        return;
+    WaitForNames(Page, 4);
+    check_item(Page, 0, L"Administrators", TRUE);
+    check_item(Page, 1, L"Everyone", FALSE);
+    check_item(Page, 2, L"Guests", TRUE);
+    check_item(Page, 3, L"SYSTEM", FALSE);
+    ok(CanApply(Sheet), "Apply is disabled\n");
+    ok(!wcsncmp(ItemText(Page, Selected(Page)), L"SYSTEM", 6), "%s is selected\n", wine_dbgstr_w(ItemText(Page, Selected(Page))));
+    check_label(Page, L"SYSTEM");
+    check_boxes(Page, Current->Flags & SI_CONTAINER ? "----X-X-X---" : "----X-X---");
+    PressSheet(Sheet, PSBTN_OK);
+}
+
+static void ScriptAddKnown(HWND Page, HWND Sheet)
+{
+    WaitForNames(Page, 2);
+    if (!PressAdd(Page, Sheet))
+        return;
+    ok(ItemCount(Page) == 2, "%d items\n", ItemCount(Page));
+    ok(Selected(Page) == (Current->Picked != NULL ? 1 : 0), "%d is selected\n", Selected(Page));
+    ok(!CanApply(Sheet), "Apply is enabled\n");
+    PressSheet(Sheet, PSBTN_OK);
+}
+
+static void ScriptAddAndRemove(HWND Page, HWND Sheet)
+{
+    WaitForNames(Page, 2);
+    if (!PressAdd(Page, Sheet))
+        return;
+    WaitForNames(Page, 3);
+    check_label(Page, L"SYSTEM");
+    Press(Page, ID_REMOVE);
+    ok(ItemCount(Page) == 2, "%d items\n", ItemCount(Page));
+    PressSheet(Sheet, PSBTN_OK);
+}
+
+static void CheckSavedEntries(PCWSTR Expected)
+{
+    WCHAR Entry[200];
+    PCWSTR End;
+
+    ok(wcslen(Current->Saved) == wcslen(Expected), "saved %s\n", wine_dbgstr_w(Current->Saved));
+    for (; (End = wcschr(Expected, L')')) != NULL; Expected = End + 1)
+    {
+        lstrcpynW(Entry, Expected, (INT)(End - Expected) + 2);
+        ok(wcsstr(Current->Saved, Entry) != NULL, "%s is not in %s\n", wine_dbgstr_w(Entry), wine_dbgstr_w(Current->Saved));
+    }
+}
+
+static void ScriptNames(HWND Page, HWND Sheet)
+{
+    WaitForNames(Page, 2);
+    check_item(Page, 0, L"Everyone", FALSE);
+    check_item(Page, 1, L"Guests", TRUE);
+    PressSheet(Sheet, PSBTN_CANCEL);
+}
+
+static BOOL IsServer(PCWSTR Name)
+{
+    BYTE Sid[SECURITY_MAX_SID_SIZE];
+    DWORD Size = sizeof(Sid), Length = 100;
+    WCHAR Domain[100];
+    SID_NAME_USE Use;
+
+    return LookupAccountNameW(Name, L"Everyone", Sid, &Size, Domain, &Length, &Use);
+}
+
+static void Test_Add(void)
+{
+    OBJECT Object;
+
+    Prepare(&Object, 0, TWO, ScriptAdd);
+    Object.Picked = L"Administrators; SYSTEM";
+    Edit(2);
+    check_calls("0;2;401w;get 4 0;set 4;1;");
+    CheckSavedEntries(L"(0 0 1200a9 S-1-5-18)(0 0 1200a9 S-1-5-32-544)" EVERY L"(0 0 1200a9 " GUESTS);
+
+    Prepare(&Object, SI_CONTAINER, L"D:P(A;OICI;0x1f01ff;;;WD)(A;OICI;0x1200a9;;;BG)", ScriptAdd);
+    Object.Picked = L"Administrators; SYSTEM";
+    Edit(2);
+    CheckSavedEntries(L"(0 3 1200a9 S-1-5-18)(0 3 1200a9 S-1-5-32-544)(0 3 1f01ff S-1-1-0)(0 3 1200a9 " GUESTS);
+
+    Prepare(&Object, 0, TWO, ScriptAddKnown);
+    Object.Picked = L"Guests";
+    Edit(2);
+    check_calls("0;2;401w;get 4 0;1;");
+
+    Prepare(&Object, 0, TWO, ScriptAddKnown);
+    Edit(2);
+    check_calls("0;2;401w;get 4 0;1;");
+
+    Prepare(&Object, 0, TWO, ScriptAddAndRemove);
+    Object.Picked = L"SYSTEM";
+    Edit(2);
+    check_calls("0;2;401w;get 4 0;set 4;1;");
+    check_saved(EVERY L"(0 0 1200a9 " GUESTS);
+
+    ServerPlace = IsServer(L"127.0.0.1") ? Computer : L"127";
+    Prepare(&Object, 0, TWO, ScriptNames);
+    Object.Server = L"127.0.0.1";
+    Edit(1);
+
+    if (!IsServer(Object.Server))
+    {
+        skip("This computer is not a server\n");
+        return;
+    }
+    Prepare(&Object, 0, TWO, ScriptAdd);
+    Object.Picked = L"Administrators; SYSTEM";
+    Object.Server = L"127.0.0.1";
+    Edit(2);
+    CheckSavedEntries(L"(0 0 1200a9 S-1-5-18)(0 0 1200a9 S-1-5-32-544)" EVERY L"(0 0 1200a9 " GUESTS);
+}
+
 static PCWSTR ExpectedText;
 
 static void ScriptUnavailable(HWND Page, HWND Sheet)
@@ -1139,6 +1289,7 @@ START_TEST(SecurityPage)
         { "boxes", Test_Boxes },
         { "save", Test_Save },
         { "remove", Test_Remove },
+        { "add", Test_Add },
         { "unavailable", Test_Unavailable },
         { "nobody", Test_Nobody },
         { "prompts", Test_Prompts },

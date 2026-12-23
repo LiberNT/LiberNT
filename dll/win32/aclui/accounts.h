@@ -13,7 +13,7 @@ typedef struct _ACCOUNT_NAME {
     DWORD Error;            /* ERROR_NONE_MAPPED: there is no such account */
     SID_NAME_USE Use;
     PWSTR Name;
-    PWSTR Domain;
+    PWSTR Domain;           /* the computer, for the groups that every computer has */
     BYTE Sid[ANYSIZE_ARRAY];
 } ACCOUNT_NAME, *PACCOUNT_NAME;
 
