@@ -169,6 +169,8 @@ struct console
     unsigned int           history_capacity;
     unsigned int           history_buffer_size;
     unsigned int           history_buffer_count;
+    HANDLE                 close_event;         /* set once every process was told that the console closes */
+    BOOL                   stopped;             /* the main loop has ended */
 #endif
 };
 
@@ -262,6 +264,9 @@ void init_message_window( struct console *console );
 void update_window_region( struct console *console, const RECT *update );
 void update_window_config( struct console *console, BOOL delay );
 void teardown_window( struct console *console );
+#ifdef __LIBERNT__
+BOOL close_console( struct console *console );
+#endif
 #ifdef __LIBERNT__
 void set_window_quick_edit( struct console *console, BOOL enable );
 void update_window_title( struct console *console );
