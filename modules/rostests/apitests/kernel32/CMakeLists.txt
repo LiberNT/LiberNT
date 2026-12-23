@@ -364,6 +364,7 @@ list(APPEND SOURCE
     UncRelative.c
     UncServerCopy.c
     UncSetFilePointerEx.c
+    UncTwoHandles.c
     UncWriteFile.c
 )
 

@@ -61,3 +61,8 @@ target_compile_options(smbc_break PRIVATE -std=gnu11 -g -Wall "SHELL:-idirafter 
 target_link_libraries(smbc_break PRIVATE host_smb2)
 add_test(NAME smbc.break COMMAND smbc_break)
 set_tests_properties(smbc.break PROPERTIES TIMEOUT 60)
+add_executable(smbc_ntlm t_ntlm.c)
+target_include_directories(smbc_ntlm PRIVATE ${REACTOS_HOST_SOURCE_ROOT})
+target_compile_options(smbc_ntlm PRIVATE -std=gnu11 -g -w "SHELL:-idirafter ${HOSTWDK_DIR}/include")
+target_link_libraries(smbc_ntlm PRIVATE host_smb2)
+add_test(NAME smbc.ntlm COMMAND smbc_ntlm)

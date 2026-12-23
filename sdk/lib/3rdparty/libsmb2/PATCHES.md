@@ -147,6 +147,9 @@ Nothing else in an imported file differs from the revision above.
 - `lib/init.c`, `lib/socket.c`, `include/smb2/libsmb2.h`: `smb2_set_traffic_callback()` reports the
   bytes on the wire, for the speed of a connection.
 
+- `lib/ntlmssp.c`, `ntlmssp_init_context()`: the error path frees the context too, not only its
+  strings, when memory runs out during a logon.
+
 ## Build settings in `CMakeLists.txt`
 
 Upstream's own Windows build adds `WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
