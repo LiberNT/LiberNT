@@ -6888,7 +6888,9 @@ ClassFindModePage(
                  * before returning the pointer to caller
                  */
 
-                if (ModeSenseBuffer + ((PMODE_DISCONNECT_PAGE)ModeSenseBuffer)->PageLength > (PCHAR)limit) {
+                if (ModeSenseBuffer +
+                    RTL_SIZEOF_THROUGH_FIELD(MODE_DISCONNECT_PAGE, PageLength) +
+                    ((PMODE_DISCONNECT_PAGE)ModeSenseBuffer)->PageLength > (PCHAR)limit) {
                     /*
                      *  Return NULL since the page is not safe to access in full
                      */
