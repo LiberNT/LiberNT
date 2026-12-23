@@ -48,6 +48,24 @@ static void TestStream(ULONG ListenAddress, ULONG Address)
     closesocket(Listener);
 }
 
+/* a bound port where nobody listens */
+static void TestRefused(ULONG Address)
+{
+    struct sockaddr_in Bound;
+    SOCKET Server = socket(AF_INET, SOCK_STREAM, 0), Client = socket(AF_INET, SOCK_STREAM, 0);
+    int Length = sizeof(Bound);
+
+    ZeroMemory(&Bound, sizeof(Bound));
+    Bound.sin_family = AF_INET;
+    Bound.sin_addr.s_addr = htonl(Address);
+    ok(!bind(Server, (struct sockaddr *)&Bound, sizeof(Bound)), "bind failed with %d\n", WSAGetLastError());
+    ok(!getsockname(Server, (struct sockaddr *)&Bound, &Length), "getsockname failed with %d\n", WSAGetLastError());
+    ok(connect(Client, (struct sockaddr *)&Bound, sizeof(Bound)) == SOCKET_ERROR, "connect succeeded\n");
+    ok(WSAGetLastError() == WSAECONNREFUSED, "connect failed with %d\n", WSAGetLastError());
+    closesocket(Client);
+    closesocket(Server);
+}
+
 static void TestDatagram(ULONG Address)
 {
     struct sockaddr_in Bound, From;
@@ -79,6 +97,7 @@ START_TEST(LoopbackRange)
         winetest_push_context("%08lx", Addresses[i]);
         TestStream(INADDR_ANY, Addresses[i]);
         TestStream(Addresses[i], Addresses[i]);
+        TestRefused(Addresses[i]);
         TestDatagram(Addresses[i]);
         winetest_pop_context();
     }
