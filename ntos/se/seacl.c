@@ -177,10 +177,26 @@ SepPlanAce(
     if (IsInherited)
     {
         /* What the creator was promised becomes the creator's */
-        if (Owner != NULL && RtlEqualSid(Sid, SeCreatorOwnerSid))
-            Plan->Sid = Owner;
-        else if (Group != NULL && RtlEqualSid(Sid, SeCreatorGroupSid))
-            Plan->Sid = Group;
+        if (!(Plan->AceFlags & INHERIT_ONLY_ACE))
+        {
+            if (Owner != NULL && RtlEqualSid(Sid, SeCreatorOwnerSid))
+                Plan->Sid = Owner;
+            else if (Group != NULL && RtlEqualSid(Sid, SeCreatorGroupSid))
+                Plan->Sid = Group;
+        }
+
+        if (Plan->AccessMask == 0 && Plan->Sid == Sid && Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+        {
+            if (!Plan->Split || ((PKNOWN_ACE)Ace)->Mask == 0)
+            {
+                Plan->Keep = FALSE;
+                return;
+            }
+
+            Plan->AceFlags |= INHERIT_ONLY_ACE;
+            Plan->AccessMask = ((PKNOWN_ACE)Ace)->Mask;
+            Plan->Split = FALSE;
+        }
 
         if (Plan->AccessMask == ((PKNOWN_ACE)Ace)->Mask && Plan->Sid == Sid)
             Plan->Split = FALSE;
