@@ -67,7 +67,7 @@ struct _KAPC
 
 static KTHREAD Target;
 static KAPC First, Second;
-static BOOLEAN Queueing, Buffered, ApcLocked;
+static BOOLEAN Queueing, Buffered, ApcLocked, LoseInterrupts;
 static unsigned Point, QueueAt, Delivered, Interrupts;
 
 static unsigned PendingSlot(VOID)
@@ -120,7 +120,7 @@ static VOID KiAcquireApcLockRaiseToSynch(PKTHREAD Thread, KLOCK_QUEUE_HANDLE *Ha
 }
 static VOID KiReleaseApcLock(KLOCK_QUEUE_HANDLE *Handle) { (void)Handle; ASSERT(ApcLocked); ApcLocked = FALSE; }
 static VOID KiUnwaitThread(PKTHREAD Thread, int Status, KPRIORITY Boost) { (void)Thread; (void)Status; (void)Boost; abort(); }
-static VOID KiRequestApcInterrupt(BOOLEAN Needed, UCHAR Processor) { (void)Processor; Interrupts += Needed; }
+static VOID KiRequestApcInterrupt(BOOLEAN Needed, UCHAR Processor) { (void)Processor; Interrupts += Needed && !LoseInterrupts; }
 static VOID KiCheckForKernelApcDelivery(VOID) { abort(); }
 static VOID KiInitializeUserApc(PKEXCEPTION_FRAME E, PKTRAP_FRAME T, PKNORMAL_ROUTINE N, PVOID C, PVOID A, PVOID B)
 {
@@ -169,7 +169,7 @@ static VOID OtherProcessorMayQueue(VOID)
         Queue(&Second);
 }
 
-static BOOLEAN Run(BOOLEAN AlreadyQueued, unsigned When)
+static BOOLEAN Run(BOOLEAN AlreadyQueued, unsigned When, BOOLEAN *Passed)
 {
     unsigned Queued = AlreadyQueued + 1;
     BOOLEAN Pending, Left;
@@ -193,26 +193,25 @@ static BOOLEAN Run(BOOLEAN AlreadyQueued, unsigned When)
 
     Left = Target.ApcState.ApcListHead[KernelMode].Flink != &Target.ApcState.ApcListHead[KernelMode];
     Pending = Target.ApcState.PendingAt[0];
-    printf("%s %s, other processor queues at point %u: %u of %u delivered, pending %u\n",
-           (Delivered == Queued && !Left) || (Left && Pending && Interrupts == Queued) ? "ok  " : "FAIL",
-           AlreadyQueued ? "one APC queued" : "empty list", When, Delivered, Queued, Pending);
+    *Passed = Left ? Pending && Interrupts == Queued : Delivered == Queued;
+    printf("%s %s, other processor queues at point %u: %u of %u delivered, pending %u, %u interrupts\n",
+           *Passed ? "ok  " : "FAIL", AlreadyQueued ? "one APC queued" : "empty list", When, Delivered, Queued, Pending, Interrupts);
     return TRUE;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     unsigned When, Cases = 0, Failures = 0;
     int AlreadyQueued;
+    BOOLEAN Passed;
 
+    LoseInterrupts = argc > 1 && !strcmp(argv[1], "lose-interrupts");
     for (AlreadyQueued = 0; AlreadyQueued <= 1; AlreadyQueued++)
     {
-        for (When = 0; Run(AlreadyQueued, When); When++)
+        for (When = 0; Run(AlreadyQueued, When, &Passed); When++)
         {
-            BOOLEAN Left = Target.ApcState.ApcListHead[KernelMode].Flink != &Target.ApcState.ApcListHead[KernelMode];
-
             Cases++;
-            if (Left ? !Target.ApcState.PendingAt[0] : Delivered != AlreadyQueued + 1u)
-                Failures++;
+            Failures += !Passed;
         }
     }
 

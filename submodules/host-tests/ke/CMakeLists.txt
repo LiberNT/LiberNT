@@ -66,6 +66,8 @@ add_executable(ke_apc_delivery_order t_apc_delivery_order.c ${CMAKE_CURRENT_BINA
 target_compile_options(ke_apc_delivery_order PRIVATE -std=gnu11 -Wall)
 target_include_directories(ke_apc_delivery_order PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.apc_delivery_order COMMAND ke_apc_delivery_order)
+add_test(NAME ke.apc_delivery_order_control COMMAND ke_apc_delivery_order lose-interrupts)
+set_tests_properties(ke.apc_delivery_order_control PROPERTIES WILL_FAIL TRUE)
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     find_program(KE_ARM64_CLANG NAMES clang)

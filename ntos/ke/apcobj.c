@@ -450,8 +450,7 @@ KiDeliverApcList(
     /*
      * Say the pending kernel APCs are being taken care of before looking at
      * the list: anything queued from here on sets the flag again and will be
-     * noticed by the next pass. The barrier keeps this store from landing after
-     * the list is read, where it would wipe out the flag of a new APC.
+     * noticed by the next pass.
      */
     State->KernelApcPending = FALSE;
     KeMemoryBarrier();
