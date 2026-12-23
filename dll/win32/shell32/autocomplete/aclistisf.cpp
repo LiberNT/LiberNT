@@ -20,6 +20,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/netfolder.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -443,7 +444,7 @@ STDMETHODIMP CACListISF::GetDirectory(LPWSTR pwzPath, DWORD cchSize)
 STDMETHODIMP CACListISF::SetDirectory(LPCWSTR pwzPath)
 {
     TRACE("(%p, %ls, %ld)\n", this, pwzPath);
-    LPITEMIDLIST pidl = ILCreateFromPathW(pwzPath);
+    LPITEMIDLIST pidl = LntIsSlowPath(pwzPath) ? SHELL32_CreateSimpleIDListFromPath(pwzPath, FILE_ATTRIBUTE_DIRECTORY) : ILCreateFromPathW(pwzPath);
     if (!pidl)
     {
         ERR("Out of memory\n");

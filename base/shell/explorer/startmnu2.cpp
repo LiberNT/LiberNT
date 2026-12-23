@@ -8,6 +8,7 @@
 #include <libernt/dwmframe.h>
 #include <libernt/roundshape.h>
 #include <shellframe.h>
+#include "slowprogram.h"
 
 #define SM2_KEY             L"Software\\ReactOS\\StartMenu2"
 #define SM2_RECENT_LINK_KEY L"Software\\ReactOS\\StartMenu2\\RecentApps\\Links"
@@ -51,7 +52,8 @@ enum
     SM2_CONTEXT_MOVE_LEFT = 0x7003,
     SM2_CONTEXT_MOVE_RIGHT = 0x7004,
     SM2M_FLYOUTCMD = WM_APP + 41,
-    SM2M_FLYOUTGONE = WM_APP + 42
+    SM2M_FLYOUTGONE = WM_APP + 42,
+    SM2M_LATEICON = WM_APP + 43
 };
 
 enum SM2ANIMPHASE { SM2A_NONE, SM2A_CLOSE };
@@ -1337,6 +1339,7 @@ public:
     SM2ITEM *m_pEzSettings;
     CAtlArray<SM2ITEM*> m_Recent;
     CAtlArray<SM2ITEM*> m_PinItems;
+    CAtlArray<CStringW> m_LateIcons;
     SIZE_T m_nPinned;
     CAtlArray<SM2ITEM*> m_RecentFiles;
     CAtlArray<SM2ITEM*> m_Results;
@@ -1555,7 +1558,7 @@ public:
             if (!m_Flat[i]->szPath.CompareNoCase(pszPath))
                 return m_Flat[i];
         }
-        if (GetFileAttributesW(pszPath) == INVALID_FILE_ATTRIBUTES)
+        if (!LntPathMayExist(pszPath))
             return NULL;
         pItem = new SM2ITEM;
         if (!pItem)
@@ -1631,14 +1634,85 @@ public:
         LocalFree(pszPins);
     }
 
+    enum { SM2I_LINK, SM2I_TILE, SM2I_TARGET, SM2I_LARGE, SM2I_SMALL };
+
+    static CStringW LateIconKey(PCWSTR Path, INT Kind)
+    {
+        CStringW Key;
+
+        Key.Format(L"%d%s", Kind, Path);
+        return Key;
+    }
+
+    HICON LoadItemIcon(SM2ITEM *pItem, INT Kind)
+    {
+        PCWSTR Source = Kind == SM2I_TARGET && SM2GetTargetPath(pItem) ? pItem->szTargetPath : pItem->szPath;
+        INT Size = Kind == SM2I_TILE ? Sc(40) : GetSystemMetrics(Kind == SM2I_SMALL ? SM_CXSMICON : SM_CXICON);
+        CStringW Key;
+
+        if (!IsSlowProgram(Source))
+        {
+            if (Kind == SM2I_LINK)
+                return SM2LoadLinkIcon(Source);
+            return Kind == SM2I_TILE ? SM2LoadSizedIcon(Source, Size) : SM2LoadShellIcon(Source, Kind != SM2I_SMALL);
+        }
+        Key = LateIconKey(pItem->szPath, Kind);
+        for (SIZE_T i = 0; i < m_LateIcons.GetCount(); i++)
+        {
+            if (m_LateIcons[i] == Key)
+                return LoadProgramIcon(Kind != SM2I_SMALL);
+        }
+        if (LoadIconLate(m_hWnd, SM2M_LATEICON, pItem->szPath, Source, Kind, Size))
+            m_LateIcons.Add(Key);
+        return LoadProgramIcon(Kind != SM2I_SMALL);
+    }
+
+    BOOL SetLateIcon(CAtlArray<SM2ITEM*> &Items, LATE_ICON *Late)
+    {
+        for (SIZE_T i = 0; i < Items.GetCount(); i++)
+        {
+            HICON *phIcon = Late->Kind == SM2I_TILE ? &Items[i]->hTileIcon : Late->Kind == SM2I_SMALL ? &Items[i]->hSmallIcon : &Items[i]->hLargeIcon;
+
+            if (!*phIcon || Items[i]->szPath.CompareNoCase(Late->Item))
+                continue;
+            DestroyIcon(*phIcon);
+            *phIcon = Late->Icon;
+            Late->Icon = NULL;
+            return TRUE;
+        }
+        return FALSE;
+    }
+
+    LRESULT OnLateIcon(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        LATE_ICON *Late = (LATE_ICON *)lParam;
+        CStringW Key = LateIconKey(Late->Item, Late->Kind);
+
+        for (SIZE_T i = 0; i < m_LateIcons.GetCount(); i++)
+        {
+            if (m_LateIcons[i] == Key)
+            {
+                m_LateIcons[i] = m_LateIcons[m_LateIcons.GetCount() - 1];
+                m_LateIcons.SetCount(m_LateIcons.GetCount() - 1);
+                break;
+            }
+        }
+        if (Late->Icon && (SetLateIcon(m_PinItems, Late) || SetLateIcon(m_Recent, Late) || SetLateIcon(m_Flat, Late)))
+            InvalidateRect(NULL, FALSE);
+        if (Late->Icon)
+            DestroyIcon(Late->Icon);
+        delete Late;
+        return 0;
+    }
+
     VOID LoadRecentIcons()
     {
         for (SIZE_T i = 0; i < m_Recent.GetCount(); i++)
         {
             if (!m_Recent[i]->hLargeIcon)
-                m_Recent[i]->hLargeIcon = SM2LoadLinkIcon(m_Recent[i]->szPath);
+                m_Recent[i]->hLargeIcon = LoadItemIcon(m_Recent[i], SM2I_LINK);
             if (m_bEarzu && !m_Recent[i]->hTileIcon)
-                m_Recent[i]->hTileIcon = SM2LoadSizedIcon(m_Recent[i]->szPath, Sc(40));
+                m_Recent[i]->hTileIcon = LoadItemIcon(m_Recent[i], SM2I_TILE);
         }
     }
 
@@ -1859,7 +1933,7 @@ public:
                 continue;
             if (szWindows[0] && PathIsPrefixW(szWindows, szPath))
                 continue;
-            DWORD attributes = GetFileAttributesW(szPath);
+            DWORD attributes = LntIsSlowPath(szPath) ? FILE_ATTRIBUTE_NORMAL : GetFileAttributesW(szPath);
             if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
                 continue;
             StringCchPrintfW(szKey, _countof(szKey), L"Applications\\%s", PathFindFileNameW(szPath));
@@ -2047,7 +2121,7 @@ public:
                 return FALSE;
         }
 
-        attributes = GetFileAttributesW(pszPath);
+        attributes = LntIsSlowPath(pszPath) ? FILE_ATTRIBUTE_NORMAL : GetFileAttributesW(pszPath);
         return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
     }
 
@@ -2822,7 +2896,7 @@ public:
                     if (!p->bSmallTried)
                     {
                         p->bSmallTried = TRUE;
-                        p->hLargeIcon = SM2LoadShellIcon(SM2GetTargetPath(p) ? p->szTargetPath : p->szPath, TRUE);
+                        p->hLargeIcon = LoadItemIcon(p, SM2I_TARGET);
                     }
                     if (p->hLargeIcon)
                         DrawIconEx(hdc, rc.left + Sc(12), rc.top + Sc(12), p->hLargeIcon, Sc(32), Sc(32), 0, NULL,
@@ -2845,7 +2919,7 @@ public:
 
                     EzHover(hdc, rc, Sc(6), m_Ez.Back, alpha, bPressed);
                     if (!p->hLargeIcon)
-                        p->hLargeIcon = SM2LoadShellIcon(p->szPath, TRUE);
+                        p->hLargeIcon = LoadItemIcon(p, SM2I_LARGE);
                     if (p->hLargeIcon)
                         DrawIconEx(hdc, left, cy - Sc(14), p->hLargeIcon, Sc(28), Sc(28), 0, NULL, DI_NORMAL);
                     EzText(hdc, p->szName, rcText, m_hFontBody, m_Ez.Text1, DT_LEFT);
@@ -2997,7 +3071,7 @@ public:
                     if (!p->bSmallTried)
                     {
                         p->bSmallTried = TRUE;
-                        p->hLargeIcon = SM2LoadShellIcon(SM2GetTargetPath(p) ? p->szTargetPath : p->szPath, TRUE);
+                        p->hLargeIcon = LoadItemIcon(p, SM2I_TARGET);
                     }
                     if (p->hLargeIcon)
                         DrawIconEx(hdc, rc.left + Sc(8), cy - Sc(12), p->hLargeIcon, Sc(24), Sc(24), 0, NULL, DI_NORMAL);
@@ -3042,7 +3116,7 @@ public:
                     if (!p->bSmallTried)
                     {
                         p->bSmallTried = TRUE;
-                        p->hSmallIcon = SM2LoadShellIcon(p->szPath, FALSE);
+                        p->hSmallIcon = LoadItemIcon(p, SM2I_SMALL);
                     }
                     if (p->hSmallIcon)
                     {
@@ -3938,7 +4012,7 @@ public:
 
         SM2ROW Row = m_Rows[iRow];
         CStringW ItemPath = Row.pItem->szPath;
-        PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(Row.pItem->szPath);
+        PIDLIST_ABSOLUTE pidl = LntIsSlowPath(ItemPath) ? SHSimpleIDListFromPath(ItemPath) : ILCreateFromPathW(ItemPath);
         if (!pidl)
             return;
 
@@ -4686,6 +4760,7 @@ public:
         MESSAGE_HANDLER(WM_CLOSE, OnClose)
         MESSAGE_HANDLER(SM2M_FLYOUTCMD, OnFlyoutCmd)
         MESSAGE_HANDLER(SM2M_FLYOUTGONE, OnFlyoutGone)
+        MESSAGE_HANDLER(SM2M_LATEICON, OnLateIcon)
     END_MSG_MAP()
 };
 
@@ -4808,7 +4883,8 @@ VOID StartMenu2_LaunchItem(IN SM2ITEM *pItem)
 
 HICON StartMenu2_LoadItemIcon(IN SM2ITEM *pItem, IN INT cxIcon)
 {
-    return SM2LoadSizedIcon(pItem->szPath, cxIcon);
+    /* TODO: the other Start designs never get the own icon of a program of another computer */
+    return IsSlowProgram(pItem->szPath) ? LoadProgramIcon(TRUE) : SM2LoadSizedIcon(pItem->szPath, cxIcon);
 }
 
 VOID StartMenu2_OpenPlace(IN INT nCmd)

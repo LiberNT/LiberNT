@@ -27,6 +27,7 @@ list(APPEND SOURCE
     SecondaryClockPanel.c
     SecondaryTaskbars.c
     ShowDesktopHotkey.c
+    SlowPins.c
     StartButton.c
     StartSearchCommand.c
     TaskPreview.c

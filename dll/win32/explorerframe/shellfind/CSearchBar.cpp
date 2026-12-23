@@ -11,6 +11,7 @@
 #include <../browseui.h>
 #include <shellapi.h>
 #include <exdispid.h>
+#include <libernt/netfolder.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shellfind);
 
@@ -478,7 +479,7 @@ LOCATIONITEM* CSearchBar::GetAddressEditBoxLocations(WCHAR *szPath)
         }
     }
 
-    DWORD dwAttributes = GetFileAttributesW(pszPath);
+    DWORD dwAttributes = LntIsSlowPath(pszPath) ? FILE_ATTRIBUTE_DIRECTORY : GetFileAttributesW(pszPath);
     if (dwAttributes != INVALID_FILE_ATTRIBUTES && (dwAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
         FindFiles_PathIsAbsolute(pszPath))
     {

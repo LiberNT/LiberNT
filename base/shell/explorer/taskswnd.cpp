@@ -26,6 +26,7 @@
 #include <commoncontrols.h>
 #include <regstr.h>
 #include <shlwapi_undoc.h>
+#include "slowprogram.h"
 
 /* Set DUMP_TASKS to 1 to enable a dump of the tasks and task groups every
    5 seconds */
@@ -60,6 +61,8 @@
 #define TSWM_TASKDRAGMOVE (WM_USER + 5)
 #define TSWM_TASKDRAGEND (WM_USER + 6)
 #define TSWM_MARKFULLSCREEN (WM_USER + 7)
+#define TSWM_LATEICON (WM_USER + 0x2A0)
+#define TSWM_LATELAUNCH (WM_USER + 0x2A1)
 
 static BOOL
 SHELL_GetMonitorRect(
@@ -230,6 +233,7 @@ typedef struct _TASK_GROUP
             DWORD IsPinned : 1;
             DWORD PinSeen : 1;
             DWORD LaunchInProgress : 1;
+            DWORD IconIsLate : 1;
         };
     };
 } TASK_GROUP, *PTASK_GROUP;
@@ -932,6 +936,30 @@ public:
         return Index >= 0 ? ImageList_GetIcon(m_ImageList, Index, ILD_TRANSPARENT) : NULL;
     }
 
+    LRESULT OnLateIcon(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        LATE_ICON *Late = (LATE_ICON *)lParam;
+        PTASK_GROUP TaskGroup = m_TaskGroups;
+
+        while (TaskGroup && !(TaskGroup->IconIsLate && !Late->Item.CompareNoCase(TaskGroup->szExePath)))
+            TaskGroup = TaskGroup->Next;
+        if (TaskGroup && Late->Icon)
+        {
+            TaskGroup->IconIsLate = FALSE;
+            if (!TaskGroup->hPinnedIcon)
+            {
+                TaskGroup->hPinnedIcon = Late->Icon;
+                Late->Icon = NULL;
+            }
+            if (TaskGroup->Index >= 0)
+                UpdateTaskGroupButton(TaskGroup);
+        }
+        if (Late->Icon)
+            DestroyIcon(Late->Icon);
+        delete Late;
+        return 0;
+    }
+
     HICON GetGroupIcon(IN PTASK_GROUP TaskGroup, OUT BOOL *pbDestroy)
     {
         *pbDestroy = FALSE;
@@ -945,6 +973,18 @@ public:
             ZeroMemory(&sfi, sizeof(sfi));
             PCWSTR pszIconPath = TaskGroup->szLinkPath[0] ?
                                  TaskGroup->szLinkPath : TaskGroup->szExePath;
+            if (!TaskGroup->IconIsLate && IsSlowProgram(pszIconPath))
+                TaskGroup->IconIsLate = LoadIconLate(m_hWnd, TSWM_LATEICON, TaskGroup->szExePath, pszIconPath, 0, TaskIconSize());
+            if (TaskGroup->IconIsLate)
+            {
+                icon = First ? GetWndIcon(First->hWnd) : NULL;
+                if (!icon)
+                {
+                    icon = LoadProgramIcon(!UseSmallTaskIcons());
+                    *pbDestroy = icon != NULL;
+                }
+                return icon;
+            }
             icon = LoadTaskIcon(pszIconPath, TaskIconSize());
             *pbDestroy = icon != NULL;
             // Fetch the base image; SHGFI_ICON adds a shortcut arrow for large icons.
@@ -3731,20 +3771,99 @@ public:
         return TaskItem != NULL ? TaskItem->Group : NULL;
     }
 
+    struct LATE_LAUNCH
+    {
+        HWND Window;
+        HMONITOR Monitor;
+        CStringW Target;
+        CStringW Source;
+        CStringW Command;
+        HANDLE Process;
+        HRESULT Result;
+    };
+
+    static DWORD WINAPI LateLaunchThread(PVOID Parameter)
+    {
+        LATE_LAUNCH *Launch = (LATE_LAUNCH *)Parameter;
+        HRESULT hrInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+        Launch->Result = Launch->Command.IsEmpty() ? TaskbarPin_Launch(Launch->Source, Launch->Monitor, &Launch->Process)
+                                                   : TaskbarPin_LaunchCommand(Launch->Command, Launch->Monitor, &Launch->Process);
+        if (!::PostMessageW(Launch->Window, TSWM_LATELAUNCH, 0, (LPARAM)Launch))
+        {
+            if (Launch->Process)
+                CloseHandle(Launch->Process);
+            delete Launch;
+        }
+        if (SUCCEEDED(hrInit))
+            CoUninitialize();
+        return 0;
+    }
+
+    LRESULT OnLateLaunch(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        LATE_LAUNCH *Launch = (LATE_LAUNCH *)lParam;
+
+        FinishLaunch(Launch->Target, Launch->Process, Launch->Result);
+        delete Launch;
+        return 0;
+    }
+
+    BOOL LaunchLate(IN PCWSTR Target, IN PCWSTR Source, IN PCWSTR Command, IN HMONITOR Monitor)
+    {
+        LATE_LAUNCH *Launch = new LATE_LAUNCH;
+        HANDLE Thread;
+
+        if (!Launch)
+            return FALSE;
+        Launch->Window = m_hWnd;
+        Launch->Monitor = Monitor;
+        Launch->Target = Target;
+        Launch->Source = Source;
+        Launch->Command = Command;
+        Launch->Process = NULL;
+        Launch->Result = E_FAIL;
+        Thread = CreateThread(NULL, 0, LateLaunchThread, Launch, 0, NULL);
+        if (!Thread)
+        {
+            delete Launch;
+            return FALSE;
+        }
+        CloseHandle(Thread);
+        return TRUE;
+    }
+
     VOID LaunchTaskPath(IN PCWSTR pszTarget, IN PCWSTR pszSource, IN PCWSTR pszCommand = NULL)
     {
         CStringW Target = pszTarget, Source = pszSource, Command = pszCommand;
         PTASK_GROUP TaskGroup = FindTaskGroupByKey(Target);
+        if (TaskGroup && TaskGroup->LaunchInProgress)
+            return;
         if (TaskGroup)
             TaskGroup->LaunchInProgress = TRUE;
         CancelTaskPreview();
         HANDLE Process = NULL;
         HMONITOR Monitor = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+        CStringW Program = Command.IsEmpty() ? Source : Command;
+        if (!Command.IsEmpty())
+        {
+            PathRemoveArgsW(Program.GetBuffer());
+            Program.ReleaseBuffer();
+            PathUnquoteSpacesW(Program.GetBuffer());
+            Program.ReleaseBuffer();
+        }
+        if (IsSlowProgram(Program) && LaunchLate(Target, Source, Command, Monitor))
+            return;
         HRESULT hr = Command.IsEmpty() ? TaskbarPin_Launch(Source, Monitor, &Process)
                                        : TaskbarPin_LaunchCommand(Command, Monitor, &Process);
 
         // The Run As path can dispatch window creation and unpin messages.
-        TaskGroup = FindTaskGroupByKey(Target);
+        FinishLaunch(Target, Process, hr);
+    }
+
+    VOID FinishLaunch(IN PCWSTR Target, IN HANDLE Process, IN HRESULT hr)
+    {
+        PTASK_GROUP TaskGroup = FindTaskGroupByKey(Target);
         if (TaskGroup)
         {
             TaskGroup->LaunchInProgress = FALSE;
@@ -3760,7 +3879,7 @@ public:
             CloseHandle(Process);
         if (FAILED(hr))
         {
-            ERR("Taskbar launch failed for %S: %08lx\n", Target.GetString(), hr);
+            ERR("Taskbar launch failed for %S: %08lx\n", Target, hr);
             WCHAR Reason[256] = L"";
             DWORD Error = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : ERROR_GEN_FAILURE;
             FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0, Reason, _countof(Reason), NULL);
@@ -5439,6 +5558,8 @@ public:
         MESSAGE_HANDLER(TSWM_TASKDRAGMOVE, OnTaskDragMove)
         MESSAGE_HANDLER(TSWM_TASKDRAGEND, OnTaskDragEnd)
         MESSAGE_HANDLER(TSWM_MARKFULLSCREEN, OnMarkFullscreen)
+        MESSAGE_HANDLER(TSWM_LATEICON, OnLateIcon)
+        MESSAGE_HANDLER(TSWM_LATELAUNCH, OnLateLaunch)
         MESSAGE_HANDLER(TSWM_GETIDEALWIDTH, OnGetIdealWidth)
         MESSAGE_HANDLER(TSWM_ICONANSWERED, OnIconAnswered)
         MESSAGE_HANDLER(TSWM_REFRESHPLACES, OnRefreshPlaces)
