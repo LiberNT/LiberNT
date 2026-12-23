@@ -6,7 +6,7 @@
  */
 
 /* long is not LONG on the host */
-#pragma clang diagnostic ignored "-Wincompatible-pointer-types"
+#pragma GCC diagnostic ignored "-Wincompatible-pointer-types"
 #include "sdk/lib/drivers/rdbsslib/rdbss.c"
 #include <hostcheck.h>
 

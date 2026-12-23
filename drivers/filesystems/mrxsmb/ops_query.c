@@ -52,6 +52,7 @@ MrxsmbQueryVolumeInfo(PRX_CONTEXT RxContext)
         return STATUS_INSUFFICIENT_RESOURCES;
 
     Request.DataCapacity = MRXSMB_VOLUME_BYTES;
+    MrxsmbCancelWithCaller(&Request, RxContext);
     Status = Smb2ChannelUpcall(&DevExt->Channel, &Request, Answer, MRXSMB_VOLUME_BYTES, &Returned);
     if (Status == STATUS_SUCCESS)
     {

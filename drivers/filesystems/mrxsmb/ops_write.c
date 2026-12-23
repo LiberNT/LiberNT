@@ -31,7 +31,6 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
 {
     PLOWIO_CONTEXT LowIo = &RxContext->LowIoContext;
     PMRX_SRV_OPEN SrvOpen = RxContext->pRelevantSrvOpen;
-    PFILE_OBJECT FileObject = RxContext->CurrentIrpSp->FileObject;
     MrxsmbGetDeviceExtension(RxContext, DevExt);
     SMB2_UPCALL_REQUEST Request;
     SMB2_WRITE_PARAMS Write;
@@ -54,8 +53,6 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
         !MrxsmbUpcallForOpen(&Request, SrvOpen, SMB2_OP_WRITE, &Write, sizeof(Write)))
         return STATUS_CONNECTION_DISCONNECTED;
     Request.PagingIo = BooleanFlagOn(LowIo->ParamsFor.ReadWrite.Flags, LOWIO_READWRITEFLAG_PAGING_IO);
-    if (FileObject != NULL && BooleanFlagOn(FileObject->Flags, FO_WRITE_THROUGH))
-        Write.Flags = SMB2_WRITE_FLAG_WRITE_THROUGH;
     /* the record carries the open's server and share names ahead of the data (ops.c,
      * MrxsmbBeginOpenUpcall), and the engine fetches records in one buffer of
      * SMB2_RDR_MAX_RECORD (service.c): a chunk is what the data section has left */
@@ -66,6 +63,9 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
         MaxData -= Request.Share->Length;
     if (MaxData == 0 || MaxData > SMB2_RDR_MAX_DATA)
         return STATUS_INVALID_PARAMETER;
+    /* a server takes only whole sectors for a file that was opened without buffering */
+    MaxData &= ~(PAGE_SIZE - 1);
+    ASSERT(MaxData != 0);
 
     /* one upcall per chunk of the data section (MaxData); a short chunk ends the write */
     while (Remaining > 0)

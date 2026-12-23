@@ -256,6 +256,7 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
 
     Request.Share = &Share;
     Request.Path = &Path;
+    MrxsmbCancelWithCaller(&Request, RxContext);
     if (Params->SecurityContext != NULL && Params->SecurityContext->AccessState != NULL)
         Descriptor = Params->SecurityContext->AccessState->SecurityDescriptor;
     if (Descriptor != NULL && Params->Disposition != FILE_OPEN && Params->Disposition != FILE_OVERWRITE)
@@ -446,6 +447,7 @@ MrxsmbQueryFileInfo(PRX_CONTEXT RxContext)
     Query.FileInformationClass = (ULONG)RxContext->Info.FileInformationClass;
     Capacity = Length;
     Request.DataCapacity = Capacity;
+    MrxsmbCancelWithCaller(&Request, RxContext);
     status = Smb2ChannelUpcall(&DevExt->Channel, &Request, RxContext->Info.Buffer, Capacity, &Returned);
     if (status == STATUS_SUCCESS)
         RxContext->Info.Length -= Returned; /* what is left, as RDBSS counts it (rdbss.c:3147) */
@@ -488,6 +490,7 @@ MrxsmbQueryDirectory(PRX_CONTEXT RxContext)
     Request.Path = &Filter;
     Capacity = Length;
     Request.DataCapacity = Capacity;
+    MrxsmbCancelWithCaller(&Request, RxContext);
     status = Smb2ChannelUpcall(&DevExt->Channel, &Request, RxContext->Info.Buffer, Capacity, &Returned);
     if (status == STATUS_SUCCESS)
         RxContext->Info.Length -= Returned;
