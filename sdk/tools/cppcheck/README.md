@@ -12,6 +12,9 @@ The default build is `output-Clang-amd64-debug`. Configure it first and generate
 the headers needed by the changed files. Install Python 3, Ninja and cppcheck
 with its matching `cppcheckdata.py`. For a custom installation, put cppcheck
 on PATH and set `CPPCHECKDATA_DIR` to the directory containing that module.
+The wrapper enables CPython's JIT by default with `PYTHON_JIT=1` when the
+variable is unset. Python builds without the JIT ignore it; set
+`PYTHON_JIT=0` before invoking the wrapper to disable it explicitly.
 
 Use `--build-dir DIR` for another amd64 Ninja build or `--compdb FILE` for a
 compile database from this checkout. `--timeout SECONDS` bounds the analysis of

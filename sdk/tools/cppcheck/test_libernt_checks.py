@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("libernt_checks", HERE / "libernt_checks.py")
@@ -22,18 +23,22 @@ cppcheckdata = libernt_checks.cppcheckdata
 CPPCHECK = shutil.which("cppcheck")
 
 
+def make_dump(testcase, source):
+    tmp = tempfile.TemporaryDirectory()
+    testcase.addCleanup(tmp.cleanup)
+    path = Path(tmp.name) / "control.c"
+    path.write_text(source)
+    subprocess.run([CPPCHECK, "--dump", "--platform=win64", "--quiet", str(path)],
+                   check=True, capture_output=True)
+    return str(path) + ".dump"
+
+
 def run_checks(testcase, source):
     """Analyze a C source snippet and return the (errorId, line) pairs reported."""
-    with tempfile.TemporaryDirectory() as tmp:
-        src = Path(tmp) / "t.c"
-        src.write_text(source)
-        subprocess.run(
-            [CPPCHECK, "--dump", "--platform=win64", "--quiet", str(src)],
-            check=True, capture_output=True)
-        reports = []
-        libernt_checks.run_checks(str(src) + ".dump",
-                                  lambda tok, level, msg, addon, rule: reports.append((rule, tok.linenr)))
-        return reports
+    reports = []
+    libernt_checks.run_checks(make_dump(testcase, source),
+                              lambda tok, level, msg, addon, rule: reports.append((rule, tok.linenr)))
+    return reports
 
 
 DANGLING_POSITIVE = """
@@ -384,10 +389,16 @@ void remove_one(NODE *match)
 """
 
 
-@unittest.skipUnless(CPPCHECK, "cppcheck binary not available")
-class AddonControlTests(unittest.TestCase):
-    def test_byte_copy_without_variable_ids(self):
-        source = """
+WAIT_LITERAL = """
+typedef union { long long QuadPart; } LARGE_INTEGER;
+void wait(void) {
+    LARGE_INTEGER timeout;
+    timeout.QuadPart = 10000000L;
+    KeDelayExecutionThread(0, 0, &timeout);
+}
+"""
+
+BYTE_COPY = """
 typedef struct { unsigned char hi, lo; } *Bytes;
 #define REVERSE_BYTES(dst,src) { Bytes a = (Bytes)(dst); Bytes b = (Bytes)(src); a->hi = b->lo; a->lo = b->hi; }
 struct Request { unsigned int Length; };
@@ -398,18 +409,99 @@ int test(struct Request *req, unsigned size) {
     return 0;
 }
 """
+
+
+@unittest.skipUnless(CPPCHECK, "cppcheck binary not available")
+class AddonControlTests(unittest.TestCase):
+    def test_fast_parser_matches_reference_diagnostics(self):
+        def diagnostics(configurations):
+            results = []
+
+            def report(tok, *details):
+                results.append((tok.file, tok.linenr, tok.column, *details))
+
+            libernt_checks._run_configurations(configurations, report, record_resets=True)
+            return results
+
+        for source, rule in ((DANGLING_POSITIVE, "danglingOutParam"),
+                             (DANGLING_NEGATIVE, "outputReset"),
+                             (GOTO_CLEANUP_POSITIVE, "uninitGotoCleanup"),
+                             (LOOP_UAF_HELPER, "loopIteratorUaf"),
+                             (WAIT_LITERAL, "absoluteWaitLiteral"),
+                             (BYTE_COPY, "reversedByteCopy")):
+            with self.subTest(rule=rule):
+                filename = make_dump(self, source)
+                expected = diagnostics(libernt_checks._reference_configurations(filename))
+                self.assertIn(rule, [result[-1] for result in expected])
+                self.assertEqual(expected, diagnostics(libernt_checks._fast_configurations(filename)))
+
+    def test_variables_scanned_once_per_configuration(self):
+        class CountedVariables(list):
+            scans = 0
+
+            def __iter__(self):
+                self.scans += 1
+                return super().__iter__()
+
+        filename = make_dump(self, GOTO_CLEANUP_POSITIVE + LOOP_UAF_HELPER)
+        cfg, = libernt_checks._fast_configurations(filename)
+        cfg.variables = CountedVariables(cfg.variables)
+        rules = []
+        libernt_checks._run_configurations([cfg], lambda *args: rules.append(args[-1]))
+        self.assertIn("uninitGotoCleanup", rules)
+        self.assertIn("loopIteratorUaf", rules)
+        self.assertEqual(1, cfg.variables.scans)
+
+    def test_caller_scan_is_shared_but_severity_is_per_function(self):
+        filename = make_dump(self, """void *malloc(unsigned long);
+void free(void *);
+int first(void **p) { *p = malloc(8); free(*p); return 1; }
+int second(void **p) { *p = malloc(8); free(*p); return 1; }
+void consumer(void) { void *value; second(&value); free(value); }
+""")
+        findings = []
+
+        def report(token, level, message, addon, rule):
+            findings.append((token.linenr, level, rule))
+
+        with mock.patch.object(libernt_checks, "_calls_by_function",
+                               wraps=libernt_checks._calls_by_function) as scan:
+            libernt_checks.run_checks(filename, report)
+            scan.assert_called_once()
+        self.assertEqual([(3, "warning", "danglingOutParam"),
+                          (4, "error", "danglingOutParam")], findings)
+
+    def test_split_tokenlist_marker_and_reused_ids(self):
+        # Split the opening tag across the parser's first two reads.
+        prefix = b"<dumps><dump>".ljust(1024 * 1024 - 4)
+        body = b'<tokenlist><token id="1" str="%s" link="1"/></tokenlist></dump>'
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "swap.c"
-            path.write_text(source)
-            subprocess.run([CPPCHECK, "--dump", "--quiet", str(path)], check=True)
-            cfg = cppcheckdata.CppcheckData(str(path) + ".dump").configurations[0]
-            for token in cfg.tokenlist:
-                if token.str == "length":
-                    token.varId = None
-                    token.variable = None
-            reports = []
-            libernt_checks.check_reversed_byte_copy(cfg, "test", lambda *args: reports.append(args[-1]))
-            self.assertEqual(["reversedByteCopy"], reports)
+            path = Path(tmp) / "multi.dump"
+            path.write_bytes(prefix + body % b"first" + b"<dump>" + body % b"second" + b"</dumps>")
+            first, second = libernt_checks._fast_configurations(path)
+        for cfg, spelling in ((first, "first"), (second, "second")):
+            token, = cfg.tokenlist
+            self.assertEqual(spelling, token.str)
+            self.assertIs(token, token.link)
+            self.assertIsNone(token.previous)
+            self.assertIsNone(token.next)
+
+    def test_reference_fallback_reports_once(self):
+        filename = make_dump(self, DANGLING_POSITIVE)
+        with mock.patch.object(libernt_checks, "_fast_configurations", side_effect=ValueError):
+            rules = []
+            libernt_checks.run_checks(filename, lambda *args: rules.append(args[-1]))
+        self.assertEqual(["danglingOutParam"], rules)
+
+    def test_byte_copy_without_variable_ids(self):
+        cfg = cppcheckdata.CppcheckData(make_dump(self, BYTE_COPY)).configurations[0]
+        for token in cfg.tokenlist:
+            if token.str == "length":
+                token.varId = None
+                token.variable = None
+        reports = []
+        libernt_checks.check_reversed_byte_copy(cfg, "test", lambda *args: reports.append(args[-1]))
+        self.assertEqual(["reversedByteCopy"], reports)
 
     def test_dangling_outparam_positive(self):
         ids = [errorId for errorId, line in run_checks(self, DANGLING_POSITIVE)]

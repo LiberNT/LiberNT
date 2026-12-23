@@ -5,4 +5,6 @@
 # COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
 #
 set -eu
+: "${PYTHON_JIT:=1}"
+export PYTHON_JIT
 exec python3 -B "$(dirname "$0")/check_delta.py" "$@"

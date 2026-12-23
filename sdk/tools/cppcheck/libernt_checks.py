@@ -15,6 +15,7 @@
 import os
 import re
 import sys
+from xml.parsers import expat
 
 # cppcheck does not put its addons directory on sys.path for the addon
 try:
@@ -60,6 +61,231 @@ ALLOC_FUNCTIONS = {
 ASSIGNMENT_OPS = {'=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='}
 
 
+class _FastToken:
+    __slots__ = ('str', 'next', 'previous', 'scope', 'isName', 'isNumber', 'link', 'varId',
+                 'variable', 'function', 'astParent', 'astOperand1', 'astOperand2', 'file',
+                 'linenr', 'column', 'isSplittedVarDeclEq', 'macroName')
+
+    def __init__(self, attrs):
+        self.str = attrs.get('str')
+        self.next = None
+        kind = attrs.get('type')
+        self.isName = kind == 'name'
+        self.isNumber = kind == 'number'
+        self.varId = int(attrs['varId']) if 'varId' in attrs else None
+        # Keep IDs in the reference slots only until finish_configuration links them.
+        self.scope = attrs.get('scope')
+        self.link = attrs.get('link')
+        self.variable = attrs.get('variable')
+        self.function = attrs.get('function')
+        self.astParent = attrs.get('astParent')
+        self.astOperand1 = attrs.get('astOperand1')
+        self.astOperand2 = attrs.get('astOperand2')
+        self.file = sys.intern(attrs['file']) if attrs.get('file') else None
+        self.linenr = int(attrs.get('linenr', '0'))
+        self.column = int(attrs.get('column', '0'))
+        self.isSplittedVarDeclEq = attrs.get('isSplittedVarDeclEq') == 'true'
+        self.macroName = attrs.get('macroName')
+
+
+class _FastScope:
+    __slots__ = ('Id', 'className', 'functionId', 'function', 'bodyStartId', 'bodyStart',
+                 'bodyEndId', 'bodyEnd', 'nestedInId', 'nestedIn', 'type')
+
+    def __init__(self, attrs):
+        self.Id = attrs.get('id')
+        self.className = attrs.get('className')
+        self.functionId = attrs.get('function')
+        self.function = None
+        self.bodyStartId = attrs.get('bodyStart')
+        self.bodyStart = None
+        self.bodyEndId = attrs.get('bodyEnd')
+        self.bodyEnd = None
+        self.nestedInId = attrs.get('nestedIn')
+        self.nestedIn = None
+        self.type = attrs.get('type')
+
+
+class _FastFunction:
+    __slots__ = ('Id', 'argumentId', 'argument')
+
+    def __init__(self, attrs):
+        self.Id = attrs.get('id')
+        self.argumentId = []
+        self.argument = {}
+
+
+class _FastVariable:
+    __slots__ = ('Id', 'nameToken', 'scope', 'isArgument', 'isLocal', 'isArray')
+
+    def __init__(self, attrs):
+        self.Id = attrs.get('id')
+        self.nameToken = attrs.get('nameToken')
+        self.scope = attrs.get('scope')
+        access = attrs.get('access')
+        self.isArgument = access == 'Argument'
+        self.isLocal = access == 'Local'
+        self.isArray = attrs.get('isArray') == 'true'
+
+
+class _FastConfiguration:
+    __slots__ = ('tokenlist', 'scopes', 'functions', 'variables')
+
+    def __init__(self):
+        self.tokenlist = []
+        self.scopes = []
+        self.functions = []
+        self.variables = []
+
+
+class _FastDumpParser:
+    def __init__(self):
+        self.configurations = []
+        self.idmap = {}
+        self.cfg = None
+        self.tokens = []
+        self.scopes = []
+        self.functions = []
+        self.variables = []
+        self.current_function = None
+        self.in_tokenlist = False
+        self.in_scopes = False
+        self.in_variables = False
+        self.parser = expat.ParserCreate()
+        self.parser.StartElementHandler = self.start_element
+        self.parser.EndElementHandler = self.end_element
+
+    def start_element(self, name, attrs):
+        if name == 'token' and self.in_tokenlist:
+            if 'id' in attrs:
+                token = _FastToken(attrs)
+                self.idmap[attrs['id']] = token
+                self.tokens.append(token)
+            return
+        if name == 'dump':
+            if self.cfg is not None:
+                raise ValueError('nested dump configuration')
+            self.cfg = _FastConfiguration()
+            return
+        if self.cfg is None:
+            return
+        if name == 'tokenlist':
+            self.in_tokenlist = True
+        elif name == 'scopes':
+            self.in_scopes = True
+        elif name == 'variables':
+            self.in_variables = True
+        elif name == 'scope' and self.in_scopes:
+            self.scopes.append(_FastScope(attrs))
+        elif name == 'function' and self.in_scopes:
+            self.current_function = _FastFunction(attrs)
+            self.functions.append(self.current_function)
+        elif name == 'arg' and self.current_function is not None:
+            self.current_function.argumentId.append((attrs.get('nr'), attrs.get('variable')))
+        elif name == 'var' and self.in_variables and attrs.get('nameToken') is not None:
+            self.variables.append(_FastVariable(attrs))
+
+    def end_element(self, name):
+        if name == 'tokenlist':
+            self.in_tokenlist = False
+        elif name == 'scopes':
+            self.in_scopes = False
+        elif name == 'variables':
+            self.in_variables = False
+        elif name == 'function':
+            self.current_function = None
+        elif name == 'dump' and self.cfg is not None:
+            self.finish_configuration()
+
+    def finish_configuration(self):
+        idmap = self.idmap
+        self.idmap = {}
+        for objects in (self.scopes, self.functions, self.variables):
+            for obj in objects:
+                idmap[obj.Id] = obj
+
+        previous = None
+        for token in self.tokens:
+            token.previous = previous
+            if previous is not None:
+                previous.next = token
+            previous = token
+            token.scope = idmap.get(token.scope)
+            if token.link is not None:
+                token.link = idmap.get(token.link)
+            if token.variable is not None:
+                token.variable = idmap.get(token.variable)
+            if token.function is not None:
+                token.function = idmap.get(token.function)
+            if token.astParent is not None:
+                token.astParent = idmap.get(token.astParent)
+            if token.astOperand1 is not None:
+                token.astOperand1 = idmap.get(token.astOperand1)
+            if token.astOperand2 is not None:
+                token.astOperand2 = idmap.get(token.astOperand2)
+
+        for scope in self.scopes:
+            scope.bodyStart = idmap.get(scope.bodyStartId)
+            scope.bodyEnd = idmap.get(scope.bodyEndId)
+            scope.nestedIn = idmap.get(scope.nestedInId)
+            scope.function = idmap.get(scope.functionId)
+        for function in self.functions:
+            for number, variable_id in function.argumentId:
+                try:
+                    function.argument[int(number)] = idmap.get(variable_id)
+                except (TypeError, ValueError):
+                    continue
+        for variable in self.variables:
+            variable.nameToken = idmap.get(variable.nameToken)
+            variable.scope = idmap.get(variable.scope)
+
+        self.cfg.tokenlist = self.tokens
+        self.cfg.scopes = self.scopes
+        self.cfg.functions = self.functions
+        self.cfg.variables = self.variables
+        self.configurations.append(self.cfg)
+        self.cfg = None
+        self.tokens = []
+        self.scopes = []
+        self.functions = []
+        self.variables = []
+
+    def parse(self, filename):
+        marker = b'<tokenlist>'
+        carry = b''
+        started = False
+        with open(filename, 'rb') as dump:
+            while True:
+                chunk = dump.read(1024 * 1024)
+                if not chunk:
+                    break
+                if started:
+                    self.parser.Parse(chunk, False)
+                    continue
+                data = carry + chunk
+                position = data.find(marker)
+                if position < 0:
+                    carry = data[-(len(marker) - 1):] if len(data) >= len(marker) else data
+                    continue
+                self.parser.Parse(b'<dumps><dump>', False)
+                self.parser.Parse(data[position:], False)
+                started = True
+        if not started:
+            raise ValueError('cppcheck dump has no tokenlist')
+        self.parser.Parse(b'', True)
+        if not self.configurations:
+            raise ValueError('cppcheck dump has no completed configuration')
+        return self.configurations
+
+
+def _fast_configurations(filename):
+    return _FastDumpParser().parse(filename)
+
+
+def _reference_configurations(filename):
+    return cppcheckdata.CppcheckData(filename).configurations
+
+
 def _is_function_scope(scope):
     return scope is not None and scope.type == 'Function'
 
@@ -91,7 +317,7 @@ def _call_name(tok):
     return None
 
 
-def _is_call(cfg, tok):
+def _is_call(tok):
     """A call (not a declaration or function definition)."""
     name = _call_name(tok)
     if name is None:
@@ -245,24 +471,30 @@ def _cleanup_releases(label, vid):
                 break
         if cur.varId == vid:
             return False
-        if cur.str in DEALLOC_FUNCTIONS and cur.scope is scope and _is_call(None, cur):
+        if cur.str in DEALLOC_FUNCTIONS and cur.scope is scope and _is_call(cur):
             target = _released_argument(cur)
             if target and target.varId == vid:
                 return True
         cur = cur.next
-    if not cur or cur.str not in DEALLOC_FUNCTIONS or not _is_call(None, cur):
+    if not cur or cur.str not in DEALLOC_FUNCTIONS or not _is_call(cur):
         return False
     target = _released_argument(cur)
     return bool(target and target.varId == vid)
 
 
-def _caller_finding(cfg, function, param):
+def _calls_by_function(cfg):
+    calls = {}
+    for token in cfg.tokenlist:
+        if token.function is not None and _is_call(token) and token.next.link:
+            calls.setdefault(token.function, []).append(token)
+    return calls
+
+
+def _caller_finding(calls, function, param):
     position = next((int(i) - 1 for i, var in function.argument.items() if var is param), None)
     if position is None:
         return None
-    for call in cfg.tokenlist:
-        if call.function is not function or not _is_call(cfg, call) or not call.next.link:
-            continue
+    for call in calls.get(function, ()):
         args = _call_args(call.next)
         if position >= len(args):
             continue
@@ -275,7 +507,7 @@ def _caller_finding(cfg, function, param):
         after = call.next.link.next.next
         if not after or after.scope is not call.scope:
             continue
-        if after.str in DEALLOC_FUNCTIONS and _is_call(cfg, after):
+        if after.str in DEALLOC_FUNCTIONS and _is_call(after):
             target = _released_argument(after)
             if target and value.varId and target.varId == value.varId:
                 return 'danglingOutParam'
@@ -285,7 +517,7 @@ def _caller_finding(cfg, function, param):
         status = assignment.astOperand1.varId
         following = _asserted_status(after, status) if status and value.varId else None
         if (following and following.varId == status and following.next.str == '='
-                and _is_call(cfg, following.next.next)):
+                and _is_call(following.next.next)):
             uses = _call_args(following.next.next.next)
             if any(arg.varId == value.varId for arg in uses):
                 return 'assertOnlyOutput'
@@ -306,14 +538,35 @@ def _caller_finding(cfg, function, param):
     return None
 
 
-def check_dangling_outparam(cfg, addon, report=None, record_resets=False):
+class _VariableIndex:
+    """Group named variables once per dump configuration, preserving declaration order."""
+
+    def __init__(self, variables):
+        self.by_id = {}
+        self.arguments = {}
+        self.locals = {}
+        for var in variables:
+            if var.nameToken is None:
+                continue
+            vid = var.nameToken.varId
+            if vid is not None:
+                self.by_id[vid] = var
+            if var.scope is None:
+                continue
+            if var.isArgument:
+                self.arguments.setdefault(var.scope.Id, {})[vid] = var
+            elif var.isLocal:
+                self.locals.setdefault(var.scope.Id, {})[vid] = var.nameToken.str
+
+
+def check_dangling_outparam(cfg, addon, report=None, record_resets=False, *, index=None):
+    if index is None:
+        index = _VariableIndex(cfg.variables)
+    calls = None
     for scope in _function_scopes(cfg):
         if scope.function is None:
             continue
-        params = {}
-        for var in cfg.variables:
-            if var.isArgument and var.scope is not None and var.scope.Id == scope.Id and var.nameToken is not None:
-                params[var.nameToken.varId] = var
+        params = index.arguments.get(scope.Id)
         if not params:
             continue
 
@@ -338,7 +591,7 @@ def check_dangling_outparam(cfg, addon, report=None, record_resets=False):
                         node = stack.pop()
                         if node is None:
                             continue
-                        if node.str in ALLOC_FUNCTIONS and _is_call(cfg, node):
+                        if node.str in ALLOC_FUNCTIONS and _is_call(node):
                             contains_alloc = True
                             break
                         stack.append(node.astOperand1)
@@ -351,7 +604,7 @@ def check_dangling_outparam(cfg, addon, report=None, record_resets=False):
 
         # a dealloc of '*p' never rewritten before the end of the function
         for i, tok in enumerate(toks):
-            if tok.str not in DEALLOC_FUNCTIONS or not _is_call(cfg, tok):
+            if tok.str not in DEALLOC_FUNCTIONS or not _is_call(tok):
                 continue
             pid = _deref_of_param(_released_argument(tok), params)
             if pid is None or pid not in stores:
@@ -389,7 +642,10 @@ def check_dangling_outparam(cfg, addon, report=None, record_resets=False):
                     tok, 'error', f"Returning {count} after freeing its output buffer '*{name}'",
                     addon, 'freedOutputCount')
                 continue
-            rule = _caller_finding(cfg, scope.function, var)
+            # Only unresolved releases need caller analysis. Share one scan across them.
+            if calls is None:
+                calls = _calls_by_function(cfg)
+            rule = _caller_finding(calls, scope.function, var)
             if rule == 'assertOnlyOutput':
                 message = f"Caller checks only ASSERT before passing freed output '*{name}' to another call"
             (report or cppcheckdata.reportError)(
@@ -410,14 +666,6 @@ def _label_definitions(toks):
         if prev is not None and prev.str in (';', '{', '}', ':'):
             labels.setdefault(tok.str, i)
     return labels
-
-
-def _variable_by_varid(cfg):
-    result = {}
-    for var in cfg.variables:
-        if var.nameToken is not None and var.nameToken.varId is not None:
-            result[var.nameToken.varId] = var
-    return result
 
 
 def _in_unevaluated_operand(tok):
@@ -484,7 +732,7 @@ def _overwrite_write_positions(toks):
     for i, tok in enumerate(toks):
         if tok.str not in zero_names and tok.str != 'memset':
             continue
-        if not _is_call(None, tok) or tok.next is None or tok.next.str != '(':
+        if not _is_call(tok) or tok.next is None or tok.next.str != '(':
             continue
         args = _call_args(tok.next)
         if tok.str in zero_names:
@@ -501,7 +749,7 @@ def _overwrite_write_positions(toks):
     return positions
 
 
-def _writes_and_reads(toks, cfg):
+def _writes_and_reads(toks, variables, overwrite_writes):
     """Classify tokens by varId into write positions and read positions.
 
     A token with varId is a write position when it is part of the left hand
@@ -510,8 +758,6 @@ def _writes_and_reads(toks, cfg):
     """
     writes = {}
     reads = {}
-    variables = _variable_by_varid(cfg)
-    overwrite_writes = _overwrite_write_positions(toks)
     for vid, positions in overwrite_writes.items():
         writes.setdefault(vid, []).extend(positions)
     for i, tok in enumerate(toks):
@@ -559,7 +805,9 @@ def _writes_and_reads(toks, cfg):
     return writes, reads
 
 
-def check_uninit_goto_cleanup(cfg, addon, report=None):
+def check_uninit_goto_cleanup(cfg, addon, report=None, *, index=None):
+    if index is None:
+        index = _VariableIndex(cfg.variables)
     for scope in _function_scopes(cfg):
         toks = list(_tokens_in_scope(cfg, scope))
         if not toks:
@@ -579,8 +827,12 @@ def check_uninit_goto_cleanup(cfg, addon, report=None):
         if not forward:
             continue
 
-        writes, reads = _writes_and_reads(toks, cfg)
+        varnames = index.locals.get(scope.Id)
+        if not varnames:
+            continue
+        local_varids = set(varnames)
         zeroed = _overwrite_write_positions(toks)
+        writes, reads = _writes_and_reads(toks, index.by_id, zeroed)
 
         # the window a cleanup label reaches ends at the first return at its depth
         depths = [0] * len(toks)
@@ -599,17 +851,12 @@ def check_uninit_goto_cleanup(cfg, addon, report=None):
                     return j
             return len(toks)
 
-        # variables local to this function (exclude parameters)
-        local_varids = set()
-        varnames = {}
-        for var in cfg.variables:
-            if (var.isLocal and not var.isArgument and var.scope is not None
-                    and var.scope.Id == scope.Id and var.nameToken is not None):
-                local_varids.add(var.nameToken.varId)
-                varnames[var.nameToken.varId] = var.nameToken.str
-
         reported = set()
+        ends = {}
         for gidx, lidx, lname in forward:
+            if lidx not in ends:
+                ends[lidx] = window_end(lidx)
+            end = ends[lidx]
             for vid in local_varids:
                 if vid in reported:
                     continue
@@ -618,7 +865,6 @@ def check_uninit_goto_cleanup(cfg, addon, report=None):
                 # initialised on the goto path already
                 if any(p <= gidx for p in wpos):
                     continue
-                end = window_end(lidx)
                 rpos = [p for p in reads.get(vid, []) if lidx < p < end]
                 if not rpos:
                     continue
@@ -639,20 +885,14 @@ def check_uninit_goto_cleanup(cfg, addon, report=None):
                 reported.add(vid)
 
 
-def _helper_free_functions(cfg):
+def _helper_free_functions(cfg, index):
     """Names of file-local functions that deallocate their argument."""
     result = {}
     for scope in _function_scopes(cfg):
         if scope.function is None:
             continue
-        arg_varids = set()
-        local_varids = set()
-        for var in cfg.variables:
-            if var.scope is not None and var.scope.Id == scope.Id and var.nameToken is not None:
-                if var.isArgument:
-                    arg_varids.add(var.nameToken.varId)
-                elif var.isLocal:
-                    local_varids.add(var.nameToken.varId)
+        arg_varids = index.arguments.get(scope.Id)
+        local_varids = index.locals.get(scope.Id, ())
         if not arg_varids:
             continue
         # unlink helpers copy the argument to a local before freeing the node
@@ -667,7 +907,7 @@ def _helper_free_functions(cfg):
                     alias_of[tok.varId] = rhs.varId
                 elif tok.varId in alias_of:
                     del alias_of[tok.varId]
-            if tok.str in DEALLOC_FUNCTIONS and _is_call(cfg, tok):
+            if tok.str in DEALLOC_FUNCTIONS and _is_call(tok):
                 lparen = tok.next
                 if lparen is None or lparen.str != '(':
                     continue
@@ -679,8 +919,12 @@ def _helper_free_functions(cfg):
     return result
 
 
-def check_loop_iterator_uaf(cfg, addon, report=None):
-    freeing_helpers = _helper_free_functions(cfg)
+def check_loop_iterator_uaf(cfg, addon, report=None, *, index=None):
+    if not any(scope.type == 'For' for scope in cfg.scopes):
+        return
+    if index is None:
+        index = _VariableIndex(cfg.variables)
+    freeing_helpers = _helper_free_functions(cfg, index)
     dealloc_names = DEALLOC_FUNCTIONS | set(freeing_helpers)
 
     for scope in cfg.scopes:
@@ -766,7 +1010,7 @@ def check_loop_iterator_uaf(cfg, addon, report=None):
         tok = scope.bodyStart
         found = {}
         while tok is not None:
-            if tok.str in dealloc_names and _is_call(cfg, tok):
+            if tok.str in dealloc_names and _is_call(tok):
                 lparen2 = tok.next
                 if lparen2 is not None and lparen2.str == '(':
                     root = _released_argument(tok)
@@ -832,15 +1076,17 @@ def check_loop_iterator_uaf(cfg, addon, report=None):
 ADDON = 'libernt_checks'
 
 
+WAIT_ARGUMENTS = {'KeWaitForSingleObject': 4, 'KeWaitForMultipleObjects': 6, 'KeDelayExecutionThread': 2,
+                  'NtWaitForSingleObject': 2, 'ZwWaitForSingleObject': 2,
+                  'NtDelayExecution': 1, 'ZwDelayExecution': 1}
+
+
 def check_absolute_wait_literal(cfg, addon, report=None):
-    positions = {'KeWaitForSingleObject': 4, 'KeWaitForMultipleObjects': 6, 'KeDelayExecutionThread': 2,
-                 'NtWaitForSingleObject': 2, 'ZwWaitForSingleObject': 2,
-                 'NtDelayExecution': 1, 'ZwDelayExecution': 1}
     for call in cfg.tokenlist:
-        if call.str not in positions or not _is_call(cfg, call):
+        if call.str not in WAIT_ARGUMENTS or not _is_call(call):
             continue
         args = _call_args(call.next)
-        index = positions[call.str]
+        index = WAIT_ARGUMENTS[call.str]
         if index >= len(args) or args[index].str != '&':
             continue
         local = args[index].astOperand1
@@ -914,16 +1160,33 @@ def check_reversed_byte_copy(cfg, addon, report=None):
                 addon, 'reversedByteCopy')
 
 
+def _run_configurations(configurations, report=None, record_resets=False):
+    for cfg in configurations:
+        # A helper can only release a loop iterator if a deallocator occurs in this
+        # configuration. Byte-copy macros need their own check after preprocessing.
+        names = {tok.str for tok in cfg.tokenlist}
+        releases = not names.isdisjoint(DEALLOC_FUNCTIONS)
+        if releases or 'goto' in names:
+            index = _VariableIndex(cfg.variables)
+            if releases and not names.isdisjoint(ALLOC_FUNCTIONS):
+                check_dangling_outparam(cfg, ADDON, report, record_resets, index=index)
+            if 'goto' in names:
+                check_uninit_goto_cleanup(cfg, ADDON, report, index=index)
+            if releases:
+                check_loop_iterator_uaf(cfg, ADDON, report, index=index)
+        if not names.isdisjoint(WAIT_ARGUMENTS):
+            check_absolute_wait_literal(cfg, ADDON, report)
+        check_reversed_byte_copy(cfg, ADDON, report)
+
+
 def run_checks(dumpfile, report=None, record_resets=False):
-    data = cppcheckdata.CppcheckData(dumpfile)
-    configurations = data.configurations
+    try:
+        configurations = _fast_configurations(dumpfile)
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, expat.ExpatError):
+        configurations = _reference_configurations(dumpfile)
     if not configurations:
         raise ValueError("cppcheck produced no configuration for " + dumpfile)
-    for cfg in configurations:
-        check_dangling_outparam(cfg, ADDON, report, record_resets)
-        for check in (check_uninit_goto_cleanup, check_loop_iterator_uaf,
-                      check_absolute_wait_literal, check_reversed_byte_copy):
-            check(cfg, ADDON, report)
+    _run_configurations(configurations, report, record_resets)
 
 
 def main():
