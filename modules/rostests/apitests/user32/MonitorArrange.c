@@ -629,6 +629,74 @@ Cleanup:
     PumpMessages();
 }
 
+static BOOL
+PlaceDisplays(ARRANGE_SET *Set, PCSTR Name, LONG MainX, LONG SideX)
+{
+    LONG Result;
+
+    Set->Modes[Set->MainMode].sourceMode.position.x = MainX;
+    Set->Modes[Set->MainMode].sourceMode.position.y = 0;
+    Set->Modes[Set->SideMode].sourceMode.position.x = SideX;
+    Set->Modes[Set->SideMode].sourceMode.position.y = 0;
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "%s: placing the displays at %ld and %ld returned %ld\n", Name, MainX, SideX, Result);
+    return Result == ERROR_SUCCESS;
+}
+
+static void
+ExpectWindowAt(PCSTR Name, PCSTR Which, HWND Wnd, const RECT *Start, LONG Shift)
+{
+    RECT Expected = *Start, Window;
+
+    OffsetRect(&Expected, Shift, 0);
+    GetWindowRect(Wnd, &Window);
+    ok(EqualRect(&Window, &Expected), "%s: the window of the %s display is at %s, expected %s\n", Name, Which,
+       wine_dbgstr_rect(&Window), wine_dbgstr_rect(&Expected));
+}
+
+/* The virtual screen starts at another point after each of these changes */
+static void
+TestWindowsFollowOrigin(ARRANGE_SET *Set)
+{
+    HWND OnMain = NULL, OnSide = NULL;
+    RECT Main, Side, MainStart, SideStart;
+
+    if (!PlaceDisplays(Set, "origin, right", 0, Set->MainWidth))
+        return;
+    SetRect(&Main, 0, 0, Set->MainWidth, Set->MainHeight);
+    SetRect(&Side, Set->MainWidth, 0, Set->MainWidth + Set->SideWidth, Set->SideHeight);
+    OnMain = CreateOnDisplay(&Main, 100, SW_SHOWNORMAL);
+    OnSide = CreateOnDisplay(&Side, 100, SW_SHOWNORMAL);
+    ok(OnMain != NULL && OnSide != NULL, "origin: CreateWindowEx failed with %lu\n", GetLastError());
+    if (OnMain == NULL || OnSide == NULL)
+        goto Cleanup;
+    PumpMessages();
+    GetWindowRect(OnMain, &MainStart);
+    GetWindowRect(OnSide, &SideStart);
+
+    if (!PlaceDisplays(Set, "origin, left", 0, -Set->SideWidth))
+        goto Cleanup;
+    ExpectWindowAt("origin, left", "main", OnMain, &MainStart, 0);
+    ExpectWindowAt("origin, left", "other", OnSide, &SideStart, -Set->SideWidth - Set->MainWidth);
+
+    if (!PlaceDisplays(Set, "origin, other display main", -Set->MainWidth, 0))
+        goto Cleanup;
+    ExpectWindowAt("origin, other display main", "first", OnMain, &MainStart, -Set->MainWidth);
+    ExpectWindowAt("origin, other display main", "main", OnSide, &SideStart, -Set->MainWidth);
+
+    if (!PlaceDisplays(Set, "origin, back", 0, Set->MainWidth))
+        goto Cleanup;
+    ExpectWindowAt("origin, back", "main", OnMain, &MainStart, 0);
+    ExpectWindowAt("origin, back", "other", OnSide, &SideStart, 0);
+
+Cleanup:
+    if (OnMain != NULL)
+        DestroyWindow(OnMain);
+    if (OnSide != NULL)
+        DestroyWindow(OnSide);
+    PumpMessages();
+}
+
 static void
 TestClosedLayout(ARRANGE_SET *Set, PCSTR Name, LONG SideX, LONG SideY, LONG ClosedX, LONG ClosedY)
 {
@@ -1388,6 +1456,7 @@ START_TEST(MonitorArrange)
         Result = ApplyCounted(&Set);
         ok(Result == ERROR_SUCCESS, "putting the sizes back returned %ld\n", Result);
         TestWindowsFollow(&Set);
+        TestWindowsFollowOrigin(&Set);
         TestFollowLate(&Set);
         TestArrangement(&Set, "other display main", Set.SideWidth, 0, 0, 0);
         TestSideLeaves(&Set);
