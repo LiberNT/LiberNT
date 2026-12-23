@@ -30,6 +30,7 @@ list(APPEND SOURCE
     SecondaryTaskbarFullScreen.c
     SecondaryTaskbars.c
     ShowDesktopHotkey.c
+    SlowPins.c
     StartButton.c
     StartSearchCommand.c
     TaskbarAddTab.c

@@ -12,6 +12,7 @@
 #include <olectl.h>
 #include <propsys.h>
 #include <winbase_undoc.h>
+#include "slowprogram.h"
 
 static const PROPERTYKEY TaskbarPinPkeyAppUserModelId =
     { { 0x9f4c2855, 0x9f79, 0x4b39, { 0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3 } }, 5 };
@@ -70,7 +71,7 @@ SplitTaskbarPinCommand(PCWSTR pszCommand, CStringW &Target, CStringW &Arguments)
     PathUnquoteSpacesW(szPath);
     Target = szPath;
     return !Target.IsEmpty() && !lstrcmpiW(PathFindExtensionW(Target), L".exe") &&
-           GetFileAttributesW(Target) != INVALID_FILE_ATTRIBUTES;
+           LntPathMayExist(Target);
 }
 
 static BOOL
@@ -90,7 +91,7 @@ NormalizeTaskbarPinPath(PCWSTR pszPath, CStringW &Path)
 
     cch = GetFullPathNameW(pszExpanded, _countof(szFull), szFull, NULL);
     Path = (cch && cch < _countof(szFull)) ? szFull : pszExpanded;
-    cch = GetLongPathNameW(Path, szLong, _countof(szLong));
+    cch = LntIsSlowPath(Path) ? 0 : GetLongPathNameW(Path, szLong, _countof(szLong));
     if (cch && cch < _countof(szLong))
         Path = szLong;
     PathRemoveBackslashW(Path.GetBuffer());
@@ -266,7 +267,7 @@ BOOL
 TaskbarPin_IsPinnable(PCWSTR pszSource, CStringW *pTarget)
 {
     CStringW Target;
-    if (!pszSource || PathIsDirectoryW(pszSource) ||
+    if (!pszSource || (!LntIsSlowPath(pszSource) && PathIsDirectoryW(pszSource)) ||
         ReadTaskbarPinPolicy(HKEY_CURRENT_USER) ||
         ReadTaskbarPinPolicy(HKEY_LOCAL_MACHINE) ||
         !TaskbarPin_ResolveTarget(pszSource, Target) ||
@@ -275,9 +276,12 @@ TaskbarPin_IsPinnable(PCWSTR pszSource, CStringW *pTarget)
         return FALSE;
     }
 
-    DWORD Attributes = GetFileAttributesW(Target);
-    if (Attributes == INVALID_FILE_ATTRIBUTES || (Attributes & FILE_ATTRIBUTE_DIRECTORY))
-        return FALSE;
+    if (!LntIsSlowPath(Target))
+    {
+        DWORD Attributes = GetFileAttributesW(Target);
+        if (Attributes == INVALID_FILE_ATTRIBUTES || (Attributes & FILE_ATTRIBUTE_DIRECTORY))
+            return FALSE;
+    }
 
     WCHAR szKey[MAX_PATH];
     StringCchPrintfW(szKey, _countof(szKey), L"Applications\\%s", PathFindFileNameW(Target));
