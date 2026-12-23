@@ -642,7 +642,7 @@ START_TEST(fpflags)
            "fpflags row2 %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
            (int)i, rows2[i].fn, (unsigned long long)rb,
            (unsigned long long)want, fp, wantfp, en, wanten);
-#else
+#elif defined(_M_AMD64)
         want = rows2[i].r64; wantfp = rows2[i].fp64; wanten = rows2[i].en64;
         /* td64 marks the rows whose measured amd64 Windows expectation the
            amd64 assembly pow cannot meet yet: it raises underflow+inexact
@@ -651,6 +651,18 @@ START_TEST(fpflags)
            row; on LiberNT the failure is accounted as the known divergence
            while the oracle run keeps the check mandatory. */
         todo_if(is_reactos() && rows2[i].td64)
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags row2 %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
+           (int)i, rows2[i].fn, (unsigned long long)rb,
+           (unsigned long long)want, fp, wantfp, en, wanten);
+#else
+        /* Every other target, arm64 included, runs the portable pow.c of this
+           branch as its ucrtbase pow. That is the same implementation the
+           i386 ucrtbase pow uses, so the portable path behaves like the
+           i386-measured column here; there is no Windows on arm64 oracle
+           evidence for these rows yet. The td64 divergence is specific to
+           the amd64 assembly implementation and does not apply. */
+        want = rows2[i].r32; wantfp = rows2[i].fp32; wanten = rows2[i].en32;
         ok(rb == want && fp == wantfp && en == wanten,
            "fpflags row2 %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
            (int)i, rows2[i].fn, (unsigned long long)rb,
