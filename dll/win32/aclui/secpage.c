@@ -35,6 +35,7 @@ typedef struct _SECURITY_PAGE {
     BOOL ReadOnly;
     BOOL CanPick;           /* there is a dialog to choose an account with */
     BOOL Settled;           /* what is selected is the user's choice */
+    BOOL Added;
     BOOL Changed;
     BOOL Reordered;
     BOOL Protected;
@@ -208,10 +209,6 @@ AccountRemove(PSECURITY_PAGE Page, PACCOUNT Account)
 static VOID
 AccountSetName(PSECURITY_PAGE Page, PACCOUNT Account, PACCOUNT_NAME Name)
 {
-    static const SID_IDENTIFIER_AUTHORITY Nt = { SECURITY_NT_AUTHORITY };
-    WCHAR Computer[MAX_COMPUTERNAME_LENGTH + 1] = L"";
-    DWORD Length = ARRAYSIZE(Computer);
-    PCWSTR Domain = Name->Domain;
     LVITEMW Item = { LVIF_TEXT | LVIF_IMAGE };
     PWSTR Shown = NULL;
 
@@ -221,16 +218,10 @@ AccountSetName(PSECURITY_PAGE Page, PACCOUNT Account, PACCOUNT_NAME Name)
     }
     else if (Name->Error == ERROR_SUCCESS)
     {
-        /* the groups that every computer has go by the name of this one */
-        if (*GetSidSubAuthorityCount(Account->Sid) == 2 &&
-            *GetSidSubAuthority(Account->Sid, 0) == SECURITY_BUILTIN_DOMAIN_RID &&
-            memcmp(GetSidIdentifierAuthority(Account->Sid), &Nt, sizeof(Nt)) == 0 &&
-            Page->Object.pszServerName == NULL && GetComputerNameW(Computer, &Length))
-            Domain = Computer;
-        if (Name->Use == SidTypeWellKnownGroup || Domain[0] == UNICODE_NULL)
+        if (Name->Use == SidTypeWellKnownGroup || Name->Domain[0] == UNICODE_NULL)
             LoadAndFormatString(hDllInstance, IDS_USERFORMAT, &Shown, Name->Name);
         else
-            LoadAndFormatString(hDllInstance, IDS_USERDOMAINFORMAT, &Shown, Name->Name, Domain, Name->Name);
+            LoadAndFormatString(hDllInstance, IDS_USERDOMAINFORMAT, &Shown, Name->Name, Name->Domain, Name->Name);
         LoadAndFormatString(hDllInstance, IDS_USERFORMAT, &Account->ShortName, Name->Name);
         Account->Image = Name->Use == SidTypeUser || Name->Use == SidTypeComputer ? ImageUser : ImageGroup;
     }
@@ -266,7 +257,7 @@ AccountsFound(PSECURITY_PAGE Page)
             AccountSetName(Page, Account, Name);
         AccountNameFree(Name);
     }
-    if (Page->Object.dwFlags & SI_VIEW_ONLY)
+    if ((Page->Object.dwFlags & SI_VIEW_ONLY) || Page->Added)
     {
         ListView_SortItems(Page->Principals, CompareNames, 0);
         if (!Page->Settled)
@@ -460,6 +451,7 @@ FillPrincipals(PSECURITY_PAGE Page)
     DWORD i;
 
     Page->Settled = Account != NULL && CopySid(sizeof(Selected), Selected, Account->Sid);
+    Page->Added = FALSE;
     while (!IsListEmpty(&Page->Accounts))
         AccountRemove(Page, CONTAINING_RECORD(Page->Accounts.Flink, ACCOUNT, Entry));
     for (i = 0; Page->Acl != NULL && GetAce(Page->Acl, i, (PVOID *)&Ace); i++)
@@ -734,6 +726,8 @@ AddPrincipal(IDsObjectPicker *Picker, HWND Parent, PSID Sid, PVOID Context)
         PageChanged(Page);
     }
     Account = AccountAdd(Page, Sid);
+    Page->Added = Page->Settled = TRUE;
+    ListView_SortItems(Page->Principals, CompareNames, 0);
     ShowPrincipals(Page);
     if (Account != NULL)
         SelectItem(Page, AccountItem(Page, Account));
@@ -744,10 +738,9 @@ AddPrincipal(IDsObjectPicker *Picker, HWND Parent, PSID Sid, PVOID Context)
 static VOID
 AddPrincipals(PSECURITY_PAGE Page)
 {
-    PCWSTR Server = (Page->Object.dwFlags & SI_SERVER_IS_DC) ? Page->Object.pszServerName : NULL;
     IDsObjectPicker *Picker;
 
-    if (Page->ReadOnly || FAILED(InitializeObjectPicker(Server, &Page->Object, &Picker)))
+    if (Page->ReadOnly || FAILED(InitializeObjectPicker(Page->Object.pszServerName, &Page->Object, &Picker)))
         return;
     InvokeObjectPickerDialog(Picker, Page->Window, AddPrincipal, Page);
     FreeObjectPicker(Picker);
@@ -915,10 +908,9 @@ SetUpPrincipals(PSECURITY_PAGE Page)
 static BOOL
 PickerWorks(PSECURITY_PAGE Page)
 {
-    PCWSTR Server = (Page->Object.dwFlags & SI_SERVER_IS_DC) ? Page->Object.pszServerName : NULL;
     IDsObjectPicker *Picker;
 
-    if (FAILED(InitializeObjectPicker(Server, &Page->Object, &Picker)))
+    if (FAILED(InitializeObjectPicker(Page->Object.pszServerName, &Page->Object, &Picker)))
         return FALSE;
     FreeObjectPicker(Picker);
     return TRUE;
@@ -942,7 +934,6 @@ static VOID
 InitPage(PSECURITY_PAGE Page, HWND Window)
 {
     WCHAR Shown[1024];
-    PCWSTR Server;
     UINT Reason;
     PWSTR Name;
 
@@ -964,8 +955,7 @@ InitPage(PSECURITY_PAGE Page, HWND Window)
     SetUpPrincipals(Page);
     SetColumns(Page);
 
-    Server = (Page->Object.dwFlags & SI_SERVER_IS_DC) ? Page->Object.pszServerName : NULL;
-    Page->Lookup = AccountLookupCreate(Window, WM_ACCOUNT_FOUND, Server);
+    Page->Lookup = AccountLookupCreate(Window, WM_ACCOUNT_FOUND, Page->Object.pszServerName);
     if (Reason == 0 && (Page->Lookup == NULL || !LoadRights(Page)))
         Reason = IDS_UNAVAILABLE;
     if (Reason == 0)

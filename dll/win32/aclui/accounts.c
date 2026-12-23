@@ -6,6 +6,7 @@
  */
 #include "precomp.h"
 #include "accounts.h"
+#include <ntsecapi.h>
 
 struct _ACCOUNT_LOOKUP {
     CRITICAL_SECTION Lock;
@@ -16,6 +17,8 @@ struct _ACCOUNT_LOOKUP {
     LIST_ENTRY Asked;
     LIST_ENTRY Found;
     PWSTR Server;
+    PWSTR Computer;
+    BOOL Unreachable;
 };
 
 VOID
@@ -42,31 +45,120 @@ AccountLookupRelease(PACCOUNT_LOOKUP Lookup)
     AccountListFree(&Lookup->Found);
     DeleteCriticalSection(&Lookup->Lock);
     LocalFree(Lookup->Server);
+    LocalFree(Lookup->Computer);
     HeapFree(GetProcessHeap(), 0, Lookup);
+}
+
+static DWORD
+AccountSize(PCWSTR Server, PACCOUNT_NAME Name, PDWORD NameLength, PDWORD DomainLength)
+{
+    *NameLength = *DomainLength = 0;
+    if (LookupAccountSidW(Server, Name->Sid, NULL, NameLength, NULL, DomainLength, &Name->Use))
+        return ERROR_NONE_MAPPED;
+    return GetLastError();
+}
+
+static PWSTR
+TextCopy(PCWSTR Text, SIZE_T Length)
+{
+    PWSTR Copy = LocalAlloc(LMEM_ZEROINIT, (Length + 1) * sizeof(WCHAR));
+
+    if (Copy != NULL)
+        memcpy(Copy, Text, Length * sizeof(WCHAR));
+    return Copy;
+}
+
+static PWSTR
+ServerComputerName(PCWSTR Server)
+{
+    LSA_OBJECT_ATTRIBUTES Attributes = { sizeof(Attributes) };
+    PPOLICY_ACCOUNT_DOMAIN_INFO Info;
+    LSA_UNICODE_STRING Name;
+    LSA_HANDLE Policy;
+    PWSTR Computer = NULL;
+
+    Name.Buffer = (PWSTR)Server;
+    Name.Length = (USHORT)(wcslen(Server) * sizeof(WCHAR));
+    Name.MaximumLength = Name.Length + sizeof(WCHAR);
+    if (LsaOpenPolicy(&Name, &Attributes, POLICY_VIEW_LOCAL_INFORMATION, &Policy) != STATUS_SUCCESS)
+        return NULL;
+    if (LsaQueryInformationPolicy(Policy, PolicyAccountDomainInformation, (PVOID *)&Info) == STATUS_SUCCESS)
+    {
+        if (Info->DomainName.Length != 0)
+            Computer = TextCopy(Info->DomainName.Buffer, Info->DomainName.Length / sizeof(WCHAR));
+        LsaFreeMemory(Info);
+    }
+    LsaClose(Policy);
+    return Computer;
+}
+
+static PWSTR
+ComputerName(PACCOUNT_LOOKUP Lookup)
+{
+    WCHAR Local[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD Length = ARRAYSIZE(Local);
+    PWSTR Computer = NULL;
+    PCWSTR Server;
+
+    if (Lookup->Server == NULL)
+        return GetComputerNameW(Local, &Length) ? TextCopy(Local, Length) : NULL;
+    if (!Lookup->Unreachable)
+        Computer = ServerComputerName(Lookup->Server);
+    if (Computer != NULL)
+        return Computer;
+    Server = Lookup->Server + wcsspn(Lookup->Server, L"\\");
+    return TextCopy(Server, wcscspn(Server, L"."));
+}
+
+static BOOL
+IsBuiltinGroup(PSID Sid)
+{
+    static const SID_IDENTIFIER_AUTHORITY Nt = { SECURITY_NT_AUTHORITY };
+
+    return *GetSidSubAuthorityCount(Sid) == 2 && *GetSidSubAuthority(Sid, 0) == SECURITY_BUILTIN_DOMAIN_RID &&
+           memcmp(GetSidIdentifierAuthority(Sid), &Nt, sizeof(Nt)) == 0;
+}
+
+static VOID
+AccountUseComputer(PACCOUNT_LOOKUP Lookup, PACCOUNT_NAME Name)
+{
+    PWSTR Computer;
+
+    if (Lookup->Computer == NULL)
+        Lookup->Computer = ComputerName(Lookup);
+    Computer = Lookup->Computer != NULL ? TextCopy(Lookup->Computer, wcslen(Lookup->Computer)) : NULL;
+    if (Computer == NULL)
+        return;
+    LocalFree(Name->Domain);
+    Name->Domain = Computer;
 }
 
 static VOID
 AccountFind(PACCOUNT_LOOKUP Lookup, PACCOUNT_NAME Name)
 {
     DWORD NameLength = 0, DomainLength = 0;
+    PCWSTR Server = Lookup->Unreachable ? NULL : Lookup->Server;
 
     Name->Use = SidTypeUnknown;
-    if (LookupAccountSidW(Lookup->Server, Name->Sid, NULL, &NameLength, NULL, &DomainLength, &Name->Use))
+    Name->Error = AccountSize(Server, Name, &NameLength, &DomainLength);
+    if (Server != NULL && Name->Error != ERROR_INSUFFICIENT_BUFFER && Name->Error != ERROR_NONE_MAPPED)
     {
-        Name->Error = ERROR_NONE_MAPPED;
-        return;
+        Lookup->Unreachable = TRUE;
+        Server = NULL;
+        Name->Error = AccountSize(Server, Name, &NameLength, &DomainLength);
     }
-    Name->Error = GetLastError();
     if (Name->Error != ERROR_INSUFFICIENT_BUFFER)
         return;
     Name->Name = LocalAlloc(LMEM_ZEROINIT, (NameLength + 1) * sizeof(WCHAR));
     Name->Domain = LocalAlloc(LMEM_ZEROINIT, (DomainLength + 1) * sizeof(WCHAR));
     if (Name->Name == NULL || Name->Domain == NULL)
         Name->Error = ERROR_NOT_ENOUGH_MEMORY;
-    else if (LookupAccountSidW(Lookup->Server, Name->Sid, Name->Name, &NameLength, Name->Domain, &DomainLength, &Name->Use))
+    else if (LookupAccountSidW(Server, Name->Sid, Name->Name, &NameLength, Name->Domain, &DomainLength, &Name->Use))
         Name->Error = ERROR_SUCCESS;
     else
         Name->Error = GetLastError();
+    if (Name->Error == ERROR_SUCCESS && IsBuiltinGroup(Name->Sid))
+        AccountUseComputer(Lookup, Name);
 }
 
 static DWORD WINAPI
