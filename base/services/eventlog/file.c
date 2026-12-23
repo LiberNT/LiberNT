@@ -523,6 +523,8 @@ LogfBackupFile(PLOGFILE LogFile,
 
     DPRINT("LogfBackupFile(%p, %wZ)\n", LogFile, BackupFileName);
 
+    BackupLogFile.FileHandle = NULL;
+
     /* Lock the log file shared */
     RtlAcquireResourceShared(&LogFile->Lock, TRUE);
 

@@ -11,7 +11,11 @@ HRESULT d3d12_runtime_check_query_heap(const struct d3d12_runtime *runtime, cons
 {
     if (out)
         *out = NULL;
-    if (!desc || !desc->Count || !d3d12_runtime_valid_node_mask(runtime, desc->NodeMask))
+    if (!desc)
+        return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    if (!desc->Count || !d3d12_runtime_valid_node_mask(runtime, desc->NodeMask))
         return E_INVALIDARG;
     switch ((UINT)desc->Type)
     {
@@ -139,7 +143,11 @@ HRESULT d3d12_runtime_check_command_signature(const struct d3d12_runtime *runtim
 {
     if (out)
         *out = NULL;
-    if (!desc || !desc->NumArgumentDescs || !desc->pArgumentDescs
+    if (!desc)
+        return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    if (!desc->NumArgumentDescs || !desc->pArgumentDescs
             || !d3d12_runtime_valid_node_mask(runtime, desc->NodeMask) || !d3d12_valid_command_signature(desc, root, runtime->raytracing_tier))
         return E_INVALIDARG;
     if (!out)

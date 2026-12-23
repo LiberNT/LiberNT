@@ -42,7 +42,7 @@
 //#include "inffile.h"
 //#include "inicache.h"
 //#include "progress.h"
-//#ifdef __REACTOS__
+//#ifdef __LIBERNT__
 //#include "infros.h"
 //#include "filequeue.h"
 //#endif

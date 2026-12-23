@@ -685,6 +685,13 @@ KeInvalidateAllCaches(VOID)
     return TRUE;
 }
 
+VOID
+NTAPI
+KeSweepLocalCaches(VOID)
+{
+    (VOID)KeInvalidateAllCaches();
+}
+
 static
 ULONG_PTR
 KiArm64CacheWritebackGranule(VOID)

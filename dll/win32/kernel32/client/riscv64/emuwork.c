@@ -70,3 +70,34 @@ BasepSuspendWow64Thread(
 {
     return RtlWow64SuspendThread(Thread, PreviousSuspendCount);
 }
+
+ULONG
+WINAPI
+BasepNativePointerSize(VOID)
+{
+    return sizeof(PVOID);
+}
+
+NTSTATUS
+WINAPI
+BasepReadNativeMemory(
+    _In_ HANDLE Process,
+    _In_ ULONG64 Address,
+    _Out_writes_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size)
+{
+    ASSERT(Buffer != NULL);
+    return NtReadVirtualMemory(Process, (PVOID)(ULONG_PTR)Address, Buffer, Size, NULL);
+}
+
+NTSTATUS
+WINAPI
+BasepWriteNativeMemory(
+    _In_ HANDLE Process,
+    _In_ ULONG64 Address,
+    _In_reads_bytes_(Size) const VOID *Buffer,
+    _In_ ULONG Size)
+{
+    ASSERT(Buffer != NULL);
+    return NtWriteVirtualMemory(Process, (PVOID)(ULONG_PTR)Address, (PVOID)Buffer, Size, NULL);
+}

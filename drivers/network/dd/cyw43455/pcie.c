@@ -2086,7 +2086,7 @@ CywPcieRecover(
     ExWaitForRundownProtectionRelease(&Pcie->IoctlRundown);
     ASSERT(InterlockedCompareExchange(&Pcie->IoctlPending, 0, 0) == 0);
 
-    CywIndicateDisassociation(Adapter);
+    CywIndicateDisassociation(Adapter, DOT11_ASSOC_STATUS_UNREACHABLE);
     CywIndicateLinkState(Adapter, FALSE, 0);
 
     InterlockedExchange(&Pcie->Up, 0);

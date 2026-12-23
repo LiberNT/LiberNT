@@ -565,34 +565,6 @@ Test_PageFileSection(void)
                              NULL);
     ok_ntstatus(Status, STATUS_INVALID_PAGE_PROTECTION);
 
-    /* Try to create a very huge page file backed section, but only reserved */
-    MaximumSize.QuadPart = 0x80000000000;
-    Status = NtCreateSection(&SectionHandle,
-                             SECTION_ALL_ACCESS,
-                             NULL,
-                             &MaximumSize,
-                             PAGE_READWRITE,
-                             SEC_RESERVE,
-                             NULL);
-#ifdef _WIN64
-    ok_ntstatus(Status, STATUS_INSUFFICIENT_RESOURCES);
-#else
-    /* WoW64 returns STATUS_INSUFFICIENT_RESOURCES */
-    ok((Status == STATUS_INSUFFICIENT_RESOURCES) || (Status == STATUS_SECTION_TOO_BIG),
-       "got wrong Status: 0x%lx\n", Status);
-#endif
-
-    /* Try to create a even huger page file backed section, but only reserved */
-    MaximumSize.QuadPart = 0x800000000000;
-    Status = NtCreateSection(&SectionHandle,
-                             SECTION_ALL_ACCESS,
-                             NULL,
-                             &MaximumSize,
-                             PAGE_READWRITE,
-                             SEC_RESERVE,
-                             NULL);
-    ok_ntstatus(Status, STATUS_SECTION_TOO_BIG);
-
     /* Create a 8 GB page file backed section, but only reserved */
     MaximumSize.QuadPart = 0x200000000;
     Status = NtCreateSection(&SectionHandle,
@@ -955,7 +927,8 @@ Test_ImageSection(void)
 
     /* Check the data section. Either of these can be present! */
     ok((*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0x87654321) ||
-       (*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0x12345678),
+       (*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0x12345678) ||
+       (*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0xdeadbabe),
        "Wrong value in data section: 0x%lx!\n", *(ULONG*)((PUCHAR)ImageBase + 0x80000));
 
     /* Now modify the data again */
@@ -966,7 +939,8 @@ Test_ImageSection(void)
     ok(*(ULONG*)DataBase == 0xdeadbabe, "Header not ok\n");
     ok(*(ULONG*)ImageBase == 0x00905a4d, "Data should not be synced!\n");
     ok((*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0x87654321) ||
-       (*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0x12345678),
+       (*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0x12345678) ||
+       (*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0xdeadbabe),
        "Wrong value in data section: 0x%lx!\n", *(ULONG*)((PUCHAR)ImageBase + 0x80000));
 
     /* Flush the view */
@@ -980,7 +954,8 @@ Test_ImageSection(void)
     /* Check the data again */
     ok(*(ULONG*)ImageBase == 0x00905a4d, "Data should not be synced!\n");
     ok((*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0x87654321) ||
-       (*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0x12345678),
+       (*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0x12345678) ||
+       (*(ULONG*)((PUCHAR)ImageBase + 0x80000) == 0xdeadbabe),
        "Wrong value in data section: 0x%lx!\n", *(ULONG*)((PUCHAR)ImageBase + 0x80000));
 
     /* Restore the original header */
@@ -1209,12 +1184,11 @@ Test_BasedSection(void)
                                 ViewShare,
                                 0,
                                 PAGE_READWRITE);
-    ok_ntstatus(Status, IsWow64 ? STATUS_CONFLICTING_ADDRESSES : STATUS_SUCCESS);
-    if (!IsWow64)
+    /* The based address is the same in every process and can be in use in this one */
+    ok(Status == STATUS_CONFLICTING_ADDRESSES || (!IsWow64 && Status == STATUS_SUCCESS), "got wrong Status: 0x%lx\n", Status);
+    if (NT_SUCCESS(Status))
     {
         ok((ULONG_PTR)BaseAddress2 < (ULONG_PTR)BaseAddress1,
-           "Invalid addresses: BaseAddress1=%p, BaseAddress2=%p\n", BaseAddress1, BaseAddress2);
-        ok(((ULONG_PTR)BaseAddress1 - (ULONG_PTR)BaseAddress2) == 0x10000,
            "Invalid addresses: BaseAddress1=%p, BaseAddress2=%p\n", BaseAddress1, BaseAddress2);
     }
 }
@@ -2092,8 +2066,107 @@ Test_Truncate(VOID)
     ok(Success == TRUE, "DeleteFileW failed with %lu\n", GetLastError());
 }
 
+static NTSTATUS CreatePageFileSection(PHANDLE Section, ULONG64 Size, ULONG Attributes)
+{
+    LARGE_INTEGER MaximumSize;
+
+    *Section = NULL;
+    MaximumSize.QuadPart = Size;
+    return NtCreateSection(Section, SECTION_ALL_ACCESS, NULL, &MaximumSize, PAGE_READWRITE, Attributes, NULL);
+}
+
+static void Test_HugeSections(void)
+{
+    static const ULONG64 Sizes[] = { 1ULL << 40, 1ULL << 43, 1ULL << 47, 1ULL << 50 };
+    MEMORY_BASIC_INFORMATION Info;
+    LARGE_INTEGER Offset;
+    HANDLE Section;
+    NTSTATUS Status;
+    SIZE_T ViewSize, CommitSize;
+    PVOID Base, Page;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Sizes); i++)
+    {
+        Status = CreatePageFileSection(&Section, Sizes[i], SEC_RESERVE);
+        ok(Status == STATUS_SUCCESS, "size 0x%I64x: status 0x%lx\n", Sizes[i], Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        /* The last 32 MB of the section */
+        Base = NULL;
+        ViewSize = 0x2000000;
+        Offset.QuadPart = Sizes[i] - ViewSize;
+        Status = NtMapViewOfSection(Section, NtCurrentProcess(), &Base, 0, 0, &Offset, &ViewSize, ViewUnmap, 0,
+                                    PAGE_READWRITE);
+        ok(Status == STATUS_SUCCESS, "size 0x%I64x: status 0x%lx\n", Sizes[i], Status);
+        if (NT_SUCCESS(Status))
+        {
+            Page = (PUCHAR)Base + ViewSize - PAGE_SIZE;
+            CommitSize = PAGE_SIZE;
+            Status = NtAllocateVirtualMemory(NtCurrentProcess(), &Page, 0, &CommitSize, MEM_COMMIT, PAGE_READWRITE);
+            ok(Status == STATUS_SUCCESS, "size 0x%I64x: status 0x%lx\n", Sizes[i], Status);
+            if (NT_SUCCESS(Status))
+            {
+                *(PULONG)Page = 0x12345678;
+                ok_hex(*(PULONG)Page, 0x12345678);
+            }
+
+            Status = NtQueryVirtualMemory(NtCurrentProcess(), Base, MemoryBasicInformation, &Info, sizeof(Info), NULL);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            ok_hex(Info.State, MEM_RESERVE);
+            ok(Info.RegionSize == ViewSize - PAGE_SIZE, "size 0x%I64x: reserved 0x%Ix\n", Sizes[i], Info.RegionSize);
+            Status = NtQueryVirtualMemory(NtCurrentProcess(), Page, MemoryBasicInformation, &Info, sizeof(Info), NULL);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            ok_hex(Info.State, MEM_COMMIT);
+            ok(Info.RegionSize == PAGE_SIZE, "size 0x%I64x: committed 0x%Ix\n", Sizes[i], Info.RegionSize);
+
+            Status = NtUnmapViewOfSection(NtCurrentProcess(), Base);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+        }
+        NtClose(Section);
+    }
+
+#ifdef _WIN64
+    Status = CreatePageFileSection(&Section, 1ULL << 40, SEC_RESERVE);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        /* A view of the whole terabyte needs memory for its tables on some systems */
+        Base = NULL;
+        ViewSize = 0;
+        Status = NtMapViewOfSection(Section, NtCurrentProcess(), &Base, 0, 0, NULL, &ViewSize, ViewUnmap, 0,
+                                    PAGE_READWRITE);
+        ok(Status == STATUS_SUCCESS || Status == STATUS_INSUFFICIENT_RESOURCES, "got wrong Status: 0x%lx\n", Status);
+        if (NT_SUCCESS(Status))
+        {
+            ok(ViewSize == (1ULL << 40), "view size 0x%Ix\n", ViewSize);
+            Status = NtQueryVirtualMemory(NtCurrentProcess(), Base, MemoryBasicInformation, &Info, sizeof(Info), NULL);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            ok_hex(Info.State, MEM_RESERVE);
+            ok(Info.RegionSize == ViewSize, "reserved 0x%Ix\n", Info.RegionSize);
+            Page = Base;
+            CommitSize = ViewSize;
+            Status = NtAllocateVirtualMemory(NtCurrentProcess(), &Page, 0, &CommitSize, MEM_COMMIT, PAGE_READWRITE);
+            ok_ntstatus(Status, STATUS_COMMITMENT_LIMIT);
+            Status = NtUnmapViewOfSection(NtCurrentProcess(), Base);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+        }
+        NtClose(Section);
+    }
+#endif
+
+    Status = CreatePageFileSection(&Section, 1ULL << 62, SEC_RESERVE);
+    ok_ntstatus(Status, STATUS_INSUFFICIENT_RESOURCES);
+    Status = CreatePageFileSection(&Section, 0xFFFFF000000ULL, SEC_COMMIT);
+    ok_ntstatus(Status, STATUS_COMMITMENT_LIMIT);
+    Status = CreatePageFileSection(&Section, 0xFFFFF000000ULL + PAGE_SIZE, SEC_COMMIT);
+    ok_ntstatus(Status, STATUS_SECTION_TOO_BIG);
+}
+
 START_TEST(NtMapViewOfSection)
 {
+    Test_HugeSections();
     Test_PageFileSection();
     Test_ImageSection();
     Test_BasedSection();

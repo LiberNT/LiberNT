@@ -149,6 +149,13 @@ typedef struct _CDD_PRESENT_SOURCE
     CTL_CODE(FILE_DEVICE_VIDEO, 0x929, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_VIDEO_DXGK_CAPTURE_DESKTOP \
     CTL_CODE(FILE_DEVICE_VIDEO, 0x92b, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, nonzero when a monitor is connected to an output the source drives, or to an output
+ * no source drives that pairs with this source by order among the sources the committed VidPN does not use */
+#define IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92c, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, zero when the source left the desktop and its outputs turn off, nonzero when it rejoins */
+#define IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92d, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #pragma pack(push, 4)
 
 /* Kernel-only CDD readback. Destination is a caller-owned kernel bitmap,
@@ -235,6 +242,8 @@ typedef struct _DXGK_REDIRECTION_SURFACE_CREATE
     ULONG GlobalShare;
     ULONGLONG CpuAddress;
 } DXGK_REDIRECTION_SURFACE_CREATE, *PDXGK_REDIRECTION_SURFACE_CREATE;
+
+#define DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY 0x00000001u
 
 typedef struct _DXGK_REDIRECTION_SURFACE_DESTROY
 {
@@ -367,6 +376,19 @@ DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
     LONGLONG Scaled = DwmScaleAnimation(Units, Percent);
 
     return Scaled > 0xFF ? 0xFFu : Scaled == 0 && Units != 0 ? 1u : (ULONG)Scaled;
+}
+
+/* On the desktop window: DWM_BLUR_SCALE(percent) of every theme glass and material blur, absent = 100 */
+#define DWM_PROP_BLUR_SCALE           L"LiberNT.Dwm.BlurScale"
+#define DWM_BLUR_SCALE_MAX            200u
+#define DWM_BLUR_SCALE(Percent)       ((ULONG_PTR)(Percent) + 1u)
+
+static __inline ULONG
+DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
+{
+    if (Scale == 0 || Scale > DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX))
+        return Radius;
+    return (ULONG)(Radius * (Scale - 1) / 100);
 }
 
 #define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
@@ -612,6 +634,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONG GlassClip;          /* out: DWM_PROP_GLASS_CLIP is set on the desktop window */
     ULONGLONG ChromeRequest;
     ULONGLONG ChromeWindow;
+    ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200
@@ -660,6 +683,7 @@ typedef struct _DWM_GPU_OUTPUT
     ULONGLONG Window;
     ULONG Width;
     ULONG Height;
+    WCHAR Device[32];
 } DWM_GPU_OUTPUT, *PDWM_GPU_OUTPUT;
 
 /* Version 1 also serves as runtime-private metadata for a linear D3DKMT
@@ -698,6 +722,7 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_SURFACE_IDLE       12u
 
 #define DWM_DX_REDIRECTION_GDI_SURFACE 0x00000010u
+#define DWM_DX_ISSUE_GDI_SYSTEM_MEMORY 0x00000020u
 
 #define DWM_DX_PUBLISH_PREMULTIPLIED 0x00000001u
 #define DWM_DX_PUBLISH_RETAINED      0x00000002u
@@ -706,6 +731,10 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_PUBLISH_LAYER         0x00000008u
 /* SourceWidth x SourceHeight at the texture origin is stretched over the client. */
 #define DWM_DX_PUBLISH_SOURCE_REGION 0x00000010u
+/* A flip chain: a hidden window keeps the frame and shows it once it is visible. */
+#define DWM_DX_PUBLISH_FLIP          0x00000020u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DX_PUBLISH_NT_HANDLE     0x00000040u
 
 #define DWM_DX_UPDATE_PREMULTIPLIED 0x00000100u
 #define DWM_DX_UPDATE_CANCEL     0x80000000u
@@ -772,6 +801,8 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_SURFACE_DESTROYED      0x00000004u
 #define DWM_DCOMP_SURFACE_STRAIGHT_ALPHA 0x00000008u
 #define DWM_DCOMP_SURFACE_CLEAR          0x00000010u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DCOMP_SURFACE_NT_HANDLE      0x00000020u
 
 typedef struct _DWM_DCOMP_EXCHANGE
 {

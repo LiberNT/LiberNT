@@ -1261,7 +1261,7 @@ Return Value:
                         InsertTailList(&diskData->FlushContext.CurrList, listEntry);
                     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                     // ReactOS hits this assert, because CurrIrp can already be freed at this point
                     // and it's possible that NextIrp has the same pointer value
                     NT_ASSERT(diskData->FlushContext.CurrIrp != diskData->FlushContext.NextIrp);
@@ -3765,6 +3765,7 @@ Return Value:
     //
 
     geometryEx = (PDISK_GEOMETRY_EX_INTERNAL)Irp->AssociatedIrp.SystemBuffer;
+    RtlZeroMemory(geometryEx, min(OutputBufferLength, sizeof(DISK_GEOMETRY_EX_INTERNAL)));
     geometryEx->Geometry = fdoExtension->DiskGeometry;
     if (geometryEx->Geometry.BytesPerSector == 0) {
         geometryEx->Geometry.BytesPerSector = 512;

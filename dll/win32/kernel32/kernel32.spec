@@ -380,7 +380,7 @@
 @ stdcall -thunk FreeConsole() kernelbase.FreeConsole
 @ stdcall FreeEnvironmentStringsA(ptr)
 @ stdcall FreeEnvironmentStringsW(ptr)
-@ stdcall FreeLibrary(long)
+@ stdcall -thunk FreeLibrary(long) kernelbase.FreeLibrary
 @ stdcall FreeLibraryAndExitThread(long long)
 @ stdcall -version=0x600+ FreeLibraryWhenCallbackReturns(ptr ptr) ntdll.TpCallbackUnloadDllOnCompletion
 @ stdcall FreeResource(long)
@@ -911,7 +911,7 @@
 @ stdcall -thunk -version=0x601+ LoadAppInitDlls() kernelbase.LoadAppInitDlls
 @ stdcall LoadLibraryA(str)
 @ stdcall LoadLibraryExA(str long long)
-@ stdcall LoadLibraryExW(wstr long long)
+@ stdcall -thunk LoadLibraryExW(wstr long long) kernelbase.LoadLibraryExW
 @ stdcall LoadLibraryW(wstr)
 @ stdcall LoadModule(str ptr)
 @ stdcall -thunk -version=0x602+ LoadPackagedLibrary(wstr long) kernelbase.LoadPackagedLibrary
@@ -967,7 +967,6 @@
 @ stdcall -thunk -version=0x600+ NormalizeString(long wstr long ptr long) kernelbase.NormalizeString
 @ stdcall -stub -version=0x600+ NotifyUILanguageChange(long wstr wstr long ptr)
 @ stdcall -thunk OpenConsoleW(wstr long long long) kernelbase.OpenConsoleW
-@ stdcall -version=0x500-0x502 OpenDataFile(long long)
 @ stdcall OpenEventA(long long str)
 @ stdcall OpenEventW(long long wstr)
 @ stdcall OpenFile(str ptr long)

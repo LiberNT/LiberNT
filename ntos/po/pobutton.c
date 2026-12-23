@@ -363,3 +363,52 @@ PopInitializeButtons(VOID)
     if (!NT_SUCCESS(Status))
         DPRINT1("The lid is not watched: 0x%08lx\n", Status);
 }
+
+static KSPIN_LOCK PopButtonHoldLock;
+static ULONG PopButtonReleaseCount;
+static ULONG PopButtonPressCount;
+ULONG64 PopButtonHoldHistory;
+static ULONG PopFixedWakeSources;
+
+VOID
+NTAPI
+PoSetPowerButtonHoldState(
+    _In_ BOOLEAN Held)
+{
+    ULONG64 Bit;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&PopButtonHoldLock, &OldIrql);
+
+    Bit = 1ULL << ((PopButtonReleaseCount + PopButtonPressCount) & 63);
+    if (Held)
+    {
+        PopButtonHoldHistory |= Bit;
+        PopButtonPressCount++;
+    }
+    else
+    {
+        PopButtonHoldHistory &= ~Bit;
+        PopButtonReleaseCount++;
+    }
+
+    /* TODO: a long hold is recorded but starts no diagnostics */
+    KeReleaseSpinLock(&PopButtonHoldLock, OldIrql);
+}
+
+VOID
+NTAPI
+PoSetFixedWakeSource(
+    _In_ ULONG WakeMask)
+{
+    /* TODO: the fixed wake sources are recorded; no wake reason is reported from them */
+    InterlockedOr((PLONG)&PopFixedWakeSources, (LONG)WakeMask);
+}
+
+BOOLEAN
+NTAPI
+PoEnergyEstimationEnabled(VOID)
+{
+    /* TODO: energy use is not estimated */
+    return FALSE;
+}

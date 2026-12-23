@@ -29,6 +29,46 @@ typedef struct _KD_USB_SHARE
     ULONG64 Registers;
 } KD_USB_SHARE, *PKD_USB_SHARE;
 
+/* The OS driver offers the debugger a port through this callback object, which exists only while the debugger wants one */
+#define KD_USB_OFFER_CALLBACK       L"\\Callback\\KdUsbOffer"
+#define KD_USB_OFFER_SIGNATURE      'OBUK'
+#define KD_USB_ADOPT_PORT           1
+
+/* Control carries the type, slot and endpoint bits of the command TRB; called at PASSIVE_LEVEL */
+typedef NTSTATUS
+(NTAPI *PKD_USB_COMMAND)(
+    _In_ PVOID Host,
+    _In_ ULONG64 Pointer,
+    _In_ ULONG Control,
+    _Out_ PUCHAR Slot);
+
+typedef enum _KD_USB_REQUEST
+{
+    KdUsbAskWanted,
+    KdUsbOfferPort,
+    KdUsbPortLost
+} KD_USB_REQUEST;
+
+typedef struct _KD_USB_OFFER
+{
+    ULONG Signature;
+    ULONG Size;
+    KD_USB_REQUEST Request;
+    ULONG Port;
+    ULONG64 Registers;
+    PULONG64 Dcbaa;
+    PVOID Host;
+    PKD_USB_COMMAND Command;
+    BOOLEAN Accepted;
+    KD_USB_SHARE Share;
+} KD_USB_OFFER, *PKD_USB_OFFER;
+
+typedef struct _KD_USB_ADOPT
+{
+    struct _KDNET_SHARED_DATA *KdNet;
+    PKD_USB_OFFER Offer;
+} KD_USB_ADOPT, *PKD_USB_ADOPT;
+
 FORCEINLINE
 NTSTATUS
 KdUsbShareRead(

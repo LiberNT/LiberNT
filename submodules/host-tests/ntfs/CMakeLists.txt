@@ -1,31 +1,60 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     NTFS driver host-test build configuration
-# COPYRIGHT:   Copyright 2026 LiberNT
+# PURPOSE:     NTFS cache coherence and paging write interleavings
+# COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>
 
-find_program(HOST_PYTHON3 NAMES python3 python)
+find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
 
-# ntfs_set_disposition compiles NtfsSetDisposition extracted verbatim from the
+set(journal "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
+host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
+host_c_test(NAME ntfs.volume_write_cache SOURCE t_volume_write_cache.c COMPONENT ntfs)
+host_c_test(NAME ntfs.system_volume_check SOURCE t_system_volume_check.c COMPONENT ntfslib)
+host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
+host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOURCES "${journal}")
+
+set(fixture "${CMAKE_CURRENT_BINARY_DIR}/settable.h")
+host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/SettableAttributes.c"
+    BLOCKS "START_TEST(SettableAttributes)" "}")
+add_executable(ntfs_settable_fixture t_settable_fixture.c "${fixture}")
+target_include_directories(ntfs_settable_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME ntfs.settable_fixture COMMAND ntfs_settable_fixture)
+
+set(backing "${CMAKE_CURRENT_BINARY_DIR}/backing.h")
+host_extract("${backing}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
+    BLOCKS "    if (!(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY) &&" "    }")
+set(overwrite "${CMAKE_CURRENT_BINARY_DIR}/overwrite.h")
+host_extract("${overwrite}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
+    BLOCKS "        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB)"
+           "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
+host_c_test(NAME ntfs.overwrite_attributes SOURCE t_overwrite_attributes.c COMPONENT ntfs
+    SOURCES "${backing}" "${overwrite}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+set(overwrite_streams "${CMAKE_CURRENT_BINARY_DIR}/overwrite_streams.h")
+host_extract("${overwrite_streams}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
+    BLOCKS "        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB)"
+           "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
+host_c_test(NAME ntfs.overwrite_streams_failure SOURCE t_overwrite_streams_failure.c COMPONENT ntfs
+    SOURCES "${overwrite_streams}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+set(oplock "${CMAKE_CURRENT_BINARY_DIR}/oplock.h")
+host_extract("${oplock}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/OverwriteAttributes.c"
+    BLOCKS "typedef struct _OVERWRITE_RACE" "} OVERWRITE_RACE"
+           "typedef struct _OVERWRITE_BREAK_TEST" "} OVERWRITE_BREAK_TEST"
+    FUNCTIONS TestAttributeDuringBreak)
+host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES _POSIX_C_SOURCE=200809L
+    SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+# ntfs.set_disposition compiles NtfsSetDisposition extracted verbatim from the
 # production fileinfo.c, so the test always exercises the current source.
-if(HOST_PYTHON3)
-    set(SETDISPOSITION_EXTRACTED ${CMAKE_CURRENT_BINARY_DIR}/setdisposition_extracted.inc)
-    add_custom_command(
-        OUTPUT ${SETDISPOSITION_EXTRACTED}
-        COMMAND ${HOST_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/extract_setdisposition.py
-                ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/fileinfo.c
-                ${SETDISPOSITION_EXTRACTED}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/extract_setdisposition.py
-                ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/fileinfo.c
-        COMMENT "Extracting NtfsSetDisposition verbatim from fileinfo.c")
-
-    add_executable(ntfs_set_disposition
-        t_set_disposition.c
-        ${SETDISPOSITION_EXTRACTED})
-    target_include_directories(ntfs_set_disposition PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-    target_compile_features(ntfs_set_disposition PRIVATE c_std_11)
-    target_compile_options(ntfs_set_disposition PRIVATE -fshort-wchar -Wall -Wno-unused-function -g
-        -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(ntfs_set_disposition PRIVATE -fsanitize=address,undefined)
-    add_test(NAME ntfs_set_disposition COMMAND ntfs_set_disposition)
-    set_tests_properties(ntfs_set_disposition PROPERTIES TIMEOUT 20)
-endif()
+set(disposition "${CMAKE_CURRENT_BINARY_DIR}/setdisposition_extracted.inc")
+host_extract("${disposition}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/fileinfo.c"
+    FUNCTIONS NtfsSetDisposition)
+add_executable(ntfs_set_disposition t_set_disposition.c "${disposition}")
+target_include_directories(ntfs_set_disposition PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_features(ntfs_set_disposition PRIVATE c_std_11)
+target_compile_options(ntfs_set_disposition PRIVATE -fshort-wchar -Wall -Wno-unused-function -g
+    -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(ntfs_set_disposition PRIVATE -fsanitize=address,undefined)
+add_test(NAME ntfs.set_disposition COMMAND ntfs_set_disposition)
+set_tests_properties(ntfs.set_disposition PROPERTIES TIMEOUT 20)

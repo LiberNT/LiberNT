@@ -1,4 +1,4 @@
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*
  * XCOPY - Wine-compatible xcopy program
  *
@@ -171,6 +171,9 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 STRINGTABLE
 {
-    STRING_NOCOPYTOSELF, "File cannot be copied onto itself.\n"
+    STRING_NOCOPYTOSELF, "File cannot be copied onto itself\n"
+    STRING_BADPARAMETER, "Invalid parameter - %1\n"
+    STRING_FILENOTFOUND, "File not found - %1\n"
+    STRING_ACCESSDENIED, "Access denied\n"
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

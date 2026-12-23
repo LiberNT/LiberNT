@@ -17,12 +17,12 @@
  * so the data/image view gates apply only outside POSIX semantics.
  *
  * NtfsSetDisposition is extracted verbatim from the production fileinfo.c at
- * build time by extract_setdisposition.py; this file supplies only the shim
- * types and the configurable memory-manager gate mocks around it. A live data
- * view means MmCanFileBeTruncated fails; an image section means
- * MmFlushImageSection fails. On the unfixed source the POSIX rows resolve to
- * STATUS_CANNOT_DELETE because the gates are unconditional, so the test
- * fails behaviorally.
+ * build time (host_extract); this file supplies only the shim types and the
+ * configurable memory-manager gate mocks around it. A live data
+ * view means MmCanFileBeTruncated and the delete form of MmFlushImageSection
+ * fail; an image section means MmFlushImageSection fails. On the unfixed
+ * source the POSIX rows resolve to STATUS_CANNOT_DELETE because the gates are
+ * unconditional, so the test fails behaviorally.
  */
 
 #include <stdio.h>
@@ -101,7 +101,9 @@ static BOOLEAN MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS SectionObjectPointe
 
 static BOOLEAN MmFlushImageSection(PSECTION_OBJECT_POINTERS SectionObjectPointers, int FlushType)
 {
-    (void)SectionObjectPointers; (void)FlushType;
+    (void)SectionObjectPointers;
+    if (FlushType == MmFlushForDelete && !MockCanTruncate)
+        return FALSE;
     return MockFlushImage;
 }
 
@@ -209,6 +211,9 @@ int main(void)
     Expect("posix+force delete, no image",
            Run(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS |
                FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK, TRUE, TRUE, 0), STATUS_SUCCESS);
+    Expect("posix+force delete, live data view",
+           Run(FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS |
+               FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK, FALSE, TRUE, 0), STATUS_CANNOT_DELETE);
 
     /* Orthogonal rows stay intact. */
     Expect("posix delete of read-only file",

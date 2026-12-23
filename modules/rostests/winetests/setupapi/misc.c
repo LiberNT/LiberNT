@@ -568,7 +568,7 @@ static void test_device_interfaces(void)
     }
     error = GetLastError();
     ok(error == ERROR_NO_MORE_ITEMS, "Expected error %u, got %lu.\n", ERROR_NO_MORE_ITEMS, error);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!device_idx)
         skip("No display adapter is present.\n");
     else

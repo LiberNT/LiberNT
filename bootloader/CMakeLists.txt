@@ -5,10 +5,6 @@
 ## COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 ##
 
-if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-    return()
-endif()
-
 if(KDBG AND NOT _WINKD_)
     set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
 endif()
@@ -75,6 +71,8 @@ function(bootloader_efi_application _target _entry)
         set_property(TARGET ${_target} APPEND PROPERTY LINK_DEPENDS $<TARGET_PROPERTY:native-armefi,IMPORTED_LOCATION>)
     endif()
     target_link_libraries(${_target} bootlib blcmlib blrtl libcntpr)
+    add_pool_alignment_options(${_target})
+    set_property(GLOBAL APPEND PROPERTY POOL_ALIGNMENT_MODULES ${_target})
     if(RUNTIME_CHECKS)
         target_link_libraries(${_target} runtmchk)
     endif()
@@ -114,6 +112,14 @@ if(ARCH STREQUAL "ppc")
     list(APPEND BOOTGUI_FIRMWARE_SOURCE
         ofw/console.c)
 else()
+    option(UEFI_MIRROR_FIRMWARE_SERIAL
+        "Enable UEFI serial output including fallback without COM1 (slow on phantom UARTs)" OFF)
+    if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
+        set_property(SOURCE uefi/serial.c APPEND PROPERTY COMPILE_DEFINITIONS UEFI_DIRECT_COM1)
+    endif()
+    if(UEFI_MIRROR_FIRMWARE_SERIAL)
+        set_property(SOURCE uefi/serial.c APPEND PROPERTY COMPILE_DEFINITIONS UEFI_MIRROR_FIRMWARE_SERIAL)
+    endif()
     list(APPEND BOOTLIB_SOURCE
         net/udplog.c
         net/uefinet_hw.c
@@ -230,6 +236,11 @@ endif()
 if(NOT ARCH STREQUAL "ppc")
     add_executable(testrun testrun/testrun.c)
     bootloader_efi_application(testrun TestRunEntry)
+endif()
+
+if(ARCH STREQUAL "arm")
+    add_executable(tegrafb board/tegra/tegrafb.c board/tegra/tegrafbcore.c)
+    bootloader_efi_application(tegrafb TegraFbEntry)
 endif()
 
 add_custom_target(bootloader DEPENDS bootmgfw)

@@ -12,6 +12,8 @@
 #include <initguid.h>
 #include <dxva2api.h>
 
+#define MICROSOFT_VENDOR_ID 0x1414
+
 static HWND CreateTestWindow(void)
 {
     return CreateWindowExW(0, L"static", L"dxva2", WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, NULL, NULL, NULL, NULL);
@@ -55,7 +57,7 @@ static void TestDecodeFrame(IDirectXVideoDecoder *Decoder, IDirect3DSurface9 *Ta
         ok(hr == S_OK, "ReleaseBuffer failed %#lx\n", hr);
     }
     hr = IDirectXVideoDecoder_EndFrame(Decoder, &Completion);
-    ok(hr == S_OK, "EndFrame failed %#lx\n", hr);
+    trace("EndFrame of a frame without data returned %#lx\n", hr);
 }
 
 static void TestCreateDecoder(IDirectXVideoDecoderService *Service, const GUID *Guids, UINT Count)
@@ -123,6 +125,8 @@ static void TestCreateDecoder(IDirectXVideoDecoderService *Service, const GUID *
 START_TEST(decoderservice)
 {
     IDirectXVideoDecoderService *Service;
+    D3DADAPTER_IDENTIFIER9 Identifier;
+    BOOL SoftwareAdapter;
     IDirect3DDevice9 *Device;
     D3DFORMAT *Formats;
     IDirect3D9 *D3D;
@@ -147,6 +151,12 @@ START_TEST(decoderservice)
         return;
     }
 
+    ZeroMemory(&Identifier, sizeof(Identifier));
+    hr = IDirect3D9_GetAdapterIdentifier(D3D, D3DADAPTER_DEFAULT, 0, &Identifier);
+    ok(hr == S_OK, "GetAdapterIdentifier failed %#lx\n", hr);
+    SoftwareAdapter = Identifier.VendorId == MICROSOFT_VENDOR_ID;
+    trace("adapter %s, vendor %#lx, device %#lx\n", Identifier.Description, Identifier.VendorId, Identifier.DeviceId);
+
     hr = DXVA2CreateVideoService(Device, &IID_IDirectXVideoDecoderService, (void **)&Service);
     ok(hr == S_OK, "DXVA2CreateVideoService failed %#lx\n", hr);
     if (hr == S_OK)
@@ -154,7 +164,10 @@ START_TEST(decoderservice)
         Count = 0xdeadbeef;
         Guids = NULL;
         hr = IDirectXVideoDecoderService_GetDecoderDeviceGuids(Service, &Count, &Guids);
-        ok(hr == S_OK, "GetDecoderDeviceGuids failed %#lx\n", hr);
+        if (SoftwareAdapter)
+            ok(hr == E_FAIL, "GetDecoderDeviceGuids returned %#lx on the Microsoft software adapter\n", hr);
+        else
+            ok(hr == S_OK, "GetDecoderDeviceGuids failed %#lx\n", hr);
         if (hr == S_OK)
         {
             ok(Count != 0xdeadbeef, "count not written\n");

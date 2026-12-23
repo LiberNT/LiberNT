@@ -338,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Terminé"
     IDS_REG_REGHIVEUPDATE "Mise à jour des ruches du Registre"
     IDS_REG_IMPORTFILE "Importation de %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Mise à jour des paramètres d'affichage du Registre"
     IDS_REG_LOCALESETTINGSUPDATE "Mise à jour des paramètres régionaux"
     IDS_REG_ADDKBLAYOUTS "Ajout des dispositions de clavier"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Mise à jour des paramètres de disposition du clavier"

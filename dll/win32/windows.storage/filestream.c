@@ -34,6 +34,7 @@ struct random_stream
     IClosable IClosable_iface;
     LONG ref;
 
+    IUnknown *marshaler;
     struct backend *backend;
     WCHAR *content_type;
     UINT64 position;
@@ -141,17 +142,22 @@ static HRESULT backend_transfer( struct backend *backend, UINT64 position, void 
 static HRESULT random_stream_create( struct backend *backend, const WCHAR *content_type, UINT64 position, BOOL readable,
                                      BOOL writable, BOOL partial, struct random_stream **out );
 
-static HRESULT get_marshaler( IUnknown *outer, void **out )
+static HRESULT get_marshaler( IUnknown *outer, IUnknown **marshaler, void **out )
 {
-    IUnknown *marshal;
+    IUnknown *current = ReadPointerAcquire( (void *const volatile *)marshaler ), *created;
     HRESULT hr;
 
     *out = NULL;
-    if (FAILED(hr = CoCreateFreeThreadedMarshaler( outer, &marshal )))
-        return hr;
-    hr = IUnknown_QueryInterface( marshal, &IID_IMarshal, out );
-    IUnknown_Release( marshal );
-    return hr;
+    if (!current)
+    {
+        if (FAILED(hr = CoCreateFreeThreadedMarshaler( outer, &created )))
+            return hr;
+        if ((current = InterlockedCompareExchangePointer( (void **)marshaler, created, NULL )))
+            IUnknown_Release( created );
+        else
+            current = created;
+    }
+    return IUnknown_QueryInterface( current, &IID_IMarshal, out );
 }
 
 static inline struct random_stream *impl_from_typed( IRandomAccessStreamWithContentType *iface )
@@ -184,7 +190,7 @@ static HRESULT WINAPI random_stream_QueryInterface( IRandomAccessStreamWithConte
     }
     else if (IsEqualGUID( iid, &IID_IMarshal ))
     {
-        return get_marshaler( (IUnknown *)iface, out );
+        return get_marshaler( (IUnknown *)iface, &impl->marshaler, out );
     }
     else
     {
@@ -210,6 +216,8 @@ static ULONG WINAPI random_stream_Release( IRandomAccessStreamWithContentType *i
     {
         if (impl->backend)
             backend_release( impl->backend );
+        if (impl->marshaler)
+            IUnknown_Release( impl->marshaler );
         free( impl->content_type );
         free( impl );
     }
@@ -838,6 +846,7 @@ struct com_stream
 {
     IStream IStream_iface;
     LONG ref;
+    IUnknown *marshaler;
     struct backend *backend;
     UINT64 position;
     IRandomAccessStream *source;
@@ -860,7 +869,7 @@ static HRESULT WINAPI com_stream_QueryInterface( IStream *iface, REFIID iid, voi
         return S_OK;
     }
     if (impl->backend && IsEqualGUID( iid, &IID_IMarshal ))
-        return get_marshaler( (IUnknown *)iface, out );
+        return get_marshaler( (IUnknown *)iface, &impl->marshaler, out );
     *out = NULL;
     return E_NOINTERFACE;
 }
@@ -881,6 +890,8 @@ static ULONG WINAPI com_stream_Release( IStream *iface )
             backend_release( impl->backend );
         if (impl->source)
             IRandomAccessStream_Release( impl->source );
+        if (impl->marshaler)
+            IUnknown_Release( impl->marshaler );
         free( impl );
     }
     return ref;
