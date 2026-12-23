@@ -874,6 +874,17 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             goto Complete;
         }
     }
+    if (RequestedLength &&
+        !PagingIo &&
+        FileCB->RequestedType == TypeData &&
+        (BooleanFlagOn(Irp->Flags, IRP_NOCACHE) ||
+         BooleanFlagOn(FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING)))
+    {
+        ASSERT(ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB)));
+        Status = NtfsPersistPendingSize(VolCB, FileCB, FALSE);
+        if (!NT_SUCCESS(Status))
+            goto Complete;
+    }
 
     if (RequestedLength &&
         FileCB->RequestedType == TypeData &&
