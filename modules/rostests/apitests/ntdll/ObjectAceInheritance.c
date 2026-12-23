@@ -316,6 +316,104 @@ TestAuditMasks(VOID)
     RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, Enabled, FALSE, &Enabled);
 }
 
+static
+VOID
+TestInheritedEntries(VOID)
+{
+    static const struct
+    {
+        PCWSTR Root;
+        PCWSTR Prefix;
+        PCWSTR Suffix;
+    } Entries[] =
+    {
+        { L"D:(A;;GA;;;WD)(A;OICIIO;0x100000;;;WD)", L"D:(A;OICIIO;0x100000;;;WD)", NULL },
+        { L"D:(A;;GA;;;WD)(D;OICIIO;0x100000;;;WD)", L"D:(D;OICIIO;0x100000;;;WD)", NULL },
+        { L"D:(A;;GA;;;WD)(A;OICI;0x100000;;;WD)", NULL, NULL },
+        { L"D:(A;;GA;;;WD)(A;OICINP;0x100000;;;WD)", NULL, NULL },
+        { L"D:(A;;GA;;;WD)(A;OI;0x100000;;;WD)", NULL, NULL },
+        { L"D:(A;;GA;;;WD)(A;OI;0x100000;;;CO)", NULL, NULL },
+        { L"D:(A;;GA;;;WD)(A;OIIO;0x100000;;;CO)", L"D:(A;OIIO;0x100000;;;CO)", NULL },
+        { L"D:(A;;GA;;;WD)(A;OIIO;0x1;;;CO)", L"D:(A;OIIO;CC;;;CO)", NULL },
+        { L"D:(A;;GA;;;WD)(A;OICIIO;0x100000;;;CO)", L"D:(A;;;;;", L")(A;OICIIO;0x100000;;;CO)" },
+        { L"D:(A;;GA;;;WD)S:(AU;OICIIOSA;0x100000;;;WD)", L"S:(AU;OICIIOSA;0x100000;;;WD)", NULL },
+    };
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PSECURITY_DESCRIPTOR Descriptor;
+    SECURITY_INFORMATION Wanted;
+    UNICODE_STRING Name;
+    ACCESS_MASK Access;
+    HANDLE Root, Directory;
+    BOOLEAN Audit, Enabled = FALSE, Privilege;
+    UCHAR Buffer[1024];
+    PWSTR Text, Found;
+    NTSTATUS Status;
+    ULONG Length, i;
+    BOOL Ret;
+
+    Privilege = NT_SUCCESS(RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, TRUE, FALSE, &Enabled));
+    for (i = 0; i < RTL_NUMBER_OF(Entries); i++)
+    {
+        Audit = wcsstr(Entries[i].Root, L"S:(") != NULL;
+        if (Audit && !Privilege)
+        {
+            skip("%lu: audit lists need the security privilege\n", i);
+            continue;
+        }
+        Access = DIRECTORY_ALL_ACCESS | (Audit ? ACCESS_SYSTEM_SECURITY : 0);
+        Wanted = Audit ? SACL_SECURITY_INFORMATION : DACL_SECURITY_INFORMATION;
+
+        Ret = ConvertStringSecurityDescriptorToSecurityDescriptorW(Entries[i].Root, SDDL_REVISION_1,
+                                                                   &Descriptor, NULL);
+        ok(Ret, "%lu: the descriptor was not converted: %lu\n", i, GetLastError());
+        if (!Ret)
+            continue;
+
+        InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, Descriptor);
+        Status = NtCreateDirectoryObject(&Root, Access, &ObjectAttributes);
+        ok(Status == STATUS_SUCCESS, "%lu: the root was not created: 0x%lx\n", i, Status);
+        LocalFree(Descriptor);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        RtlInitUnicodeString(&Name, L"Directory");
+        InitializeObjectAttributes(&ObjectAttributes, &Name, 0, Root, NULL);
+        Status = NtCreateDirectoryObject(&Directory, Access, &ObjectAttributes);
+        ok(Status == STATUS_SUCCESS, "%lu: the directory was not created: 0x%lx\n", i, Status);
+        if (NT_SUCCESS(Status))
+        {
+            Status = NtQuerySecurityObject(Directory, Wanted, Buffer, sizeof(Buffer), &Length);
+            ok(Status == STATUS_SUCCESS, "%lu: NtQuerySecurityObject returned 0x%lx\n", i, Status);
+            Ret = NT_SUCCESS(Status) &&
+                  ConvertSecurityDescriptorToStringSecurityDescriptorW(Buffer, SDDL_REVISION_1, Wanted, &Text, NULL);
+            ok(Ret, "%lu: the list was not converted: %lu\n", i, GetLastError());
+            if (Ret)
+            {
+                if (!Entries[i].Prefix)
+                {
+                    ok(!wcsstr(Text, L";;;WD)") && !wcsstr(Text, L";;;CO)") && !wcsstr(Text, L";;;;;") && !wcsstr(Text, L"IO;"),
+                       "%lu: inherited %ls\n", i, Text);
+                }
+                else if (!Entries[i].Suffix)
+                {
+                    ok(!wcscmp(Text, Entries[i].Prefix), "%lu: got %ls\n", i, Text);
+                }
+                else
+                {
+                    Found = wcsstr(Text, Entries[i].Suffix);
+                    ok(!wcsncmp(Text, Entries[i].Prefix, wcslen(Entries[i].Prefix)) && Found &&
+                       !wcscmp(Found, Entries[i].Suffix), "%lu: got %ls\n", i, Text);
+                }
+                LocalFree(Text);
+            }
+            NtClose(Directory);
+        }
+        NtClose(Root);
+    }
+    if (Privilege)
+        RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, Enabled, FALSE, &Enabled);
+}
+
 START_TEST(ObjectAceInheritance)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -383,4 +481,5 @@ START_TEST(ObjectAceInheritance)
 
     TestExplicitMasks();
     TestAuditMasks();
+    TestInheritedEntries();
 }
