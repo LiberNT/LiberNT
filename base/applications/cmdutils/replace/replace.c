@@ -42,7 +42,7 @@ INT replace(TCHAR source[MAX_PATH], TCHAR dest[MAX_PATH], DWORD dwFlags, BOOL *d
     HANDLE hFileSrc, hFileDest;
     DWORD  dwAttrib, dwRead, dwWritten;
     LPBYTE buffer;
-    BOOL   bEof = FALSE;
+    BOOL   bEof = FALSE, DestinationExists;
     FILETIME srcCreationTime, destCreationTime, srcLastAccessTime, destLastAccessTime;
     FILETIME srcLastWriteTime, destLastWriteTime;
     GetPathCase(source, s);
@@ -74,44 +74,31 @@ INT replace(TCHAR source[MAX_PATH], TCHAR dest[MAX_PATH], DWORD dwFlags, BOOL *d
      */
     dwAttrib = GetFileAttributes(source);
 
-    if (IsExistingFile(dest))
+    DestinationExists = IsExistingFile(dest);
+    if (DestinationExists && (dwFlags & REPLACE_UPDATE))
     {
-        /*
-         * Resets the attributes to avoid problems with read only files,
-         * checks for read only has been made earlier.
-         */
-        SetFileAttributes(dest,FILE_ATTRIBUTE_NORMAL);
-        /*
-         * Is the update flas set? The time has to be controled so that
-         * only older files are replaced.
-         */
-        if (dwFlags & REPLACE_UPDATE)
+        /* Read destination time */
+        hFileDest = CreateFile(dest, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+            0, NULL);
+
+        if (hFileDest == INVALID_HANDLE_VALUE)
         {
-            /* Read destination time */
-            hFileDest = CreateFile(dest, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                0, NULL);
-
-            if (hFileDest == INVALID_HANDLE_VALUE)
-            {
-                ConOutResPrintf(STRING_COPY_ERROR1, dest);
-                CloseHandle(hFileSrc);
-                return 0;
-            }
-
-            /* Compare time */
-            GetFileTime(hFileDest, &destCreationTime, &destLastAccessTime, &destLastWriteTime);
-            if (!((srcLastWriteTime.dwHighDateTime > destLastWriteTime.dwHighDateTime) ||
-                    (srcLastWriteTime.dwHighDateTime == destLastWriteTime.dwHighDateTime &&
-                     srcLastWriteTime.dwLowDateTime > destLastWriteTime.dwLowDateTime)))
-            {
-                CloseHandle(hFileSrc);
-                CloseHandle(hFileDest);
-                return 0;
-            }
-            CloseHandle(hFileDest);
+            ConOutResPrintf(STRING_COPY_ERROR1, dest);
+            CloseHandle(hFileSrc);
+            return 0;
         }
-        /* Delete the old file */
-        DeleteFile(dest);
+
+        /* Compare time */
+        GetFileTime(hFileDest, &destCreationTime, &destLastAccessTime, &destLastWriteTime);
+        if (!((srcLastWriteTime.dwHighDateTime > destLastWriteTime.dwHighDateTime) ||
+                (srcLastWriteTime.dwHighDateTime == destLastWriteTime.dwHighDateTime &&
+                 srcLastWriteTime.dwLowDateTime > destLastWriteTime.dwLowDateTime)))
+        {
+            CloseHandle(hFileSrc);
+            CloseHandle(hFileDest);
+            return 0;
+        }
+        CloseHandle(hFileDest);
     }
 
     /* Check confirm flag, and take appropriate action */
@@ -142,6 +129,12 @@ INT replace(TCHAR source[MAX_PATH], TCHAR dest[MAX_PATH], DWORD dwFlags, BOOL *d
         CloseHandle(hFileSrc);
         *doMore = FALSE;
         return 0;
+    }
+
+    if (DestinationExists)
+    {
+        SetFileAttributes(dest, FILE_ATTRIBUTE_NORMAL);
+        DeleteFile(dest);
     }
 
     /* Open destination file to write to */

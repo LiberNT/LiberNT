@@ -9,6 +9,7 @@ list(APPEND SOURCE
     hostname.c
     more.c
     reg.c
+    replace.c
     robocopy.c
     run.c
     setx.c
