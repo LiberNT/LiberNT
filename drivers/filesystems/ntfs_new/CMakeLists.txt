@@ -10,6 +10,7 @@ list(APPEND SOURCE
      ntblockio.c
      ntfsinit.c
      pagingfile.c
+     pathname.c
      pnp.c
      read.c
      settings.c

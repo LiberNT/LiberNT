@@ -94,6 +94,7 @@ list(APPEND SOURCE
     SaferRules.c
     SeclogonCaller.c
     SetSecurityClosedFolder.c
+    SecurityInheritance.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
@@ -104,6 +105,7 @@ list(APPEND SOURCE
     ServiceDisplay.c
     ServiceEnv.c
     ServiceRegistryState.c
+    ServiceRemovalNotify.c
     ServiceNetwork.c
     ServicePowerSetting.c
     ServiceStartTogether.c

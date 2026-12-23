@@ -85,6 +85,7 @@ extern void func_SaferLevels(void);
 extern void func_SaferRules(void);
 extern void func_SeclogonCaller(void);
 extern void func_SetSecurityClosedFolder(void);
+extern void func_SecurityInheritance(void);
 extern void func_SetSecurityInfoAcl(void);
 extern void func_ServiceArgs(void);
 extern void func_ServiceControlDuringStart(void);
@@ -102,6 +103,7 @@ extern void func_SechostExports(void);
 extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
+extern void func_ServiceRemovalNotify(void);
 extern void func_TriggerInfo(void);
 extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
@@ -208,6 +210,7 @@ const struct test winetest_testlist[] =
     { "SaferRules", func_SaferRules },
     { "SeclogonCaller", func_SeclogonCaller },
     { "SetSecurityClosedFolder", func_SetSecurityClosedFolder },
+    { "SecurityInheritance", func_SecurityInheritance },
     { "SetSecurityInfoAcl", func_SetSecurityInfoAcl },
     { "ServiceArgs", func_ServiceArgs },
     { "ServiceControlDuringStart", func_ServiceControlDuringStart },
@@ -225,6 +228,7 @@ const struct test winetest_testlist[] =
     { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
+    { "ServiceRemovalNotify", func_ServiceRemovalNotify },
     { "TriggerInfo", func_TriggerInfo },
     { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },

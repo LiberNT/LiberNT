@@ -2553,7 +2553,7 @@ DxgkpPresentDisplayOnlyToSharedPrimary(
     Entry.DstRect = Entry.SrcRect;
     Entry.DstSubRects = (RECT *)PresentDisplayOnly->pDirtyRect;
     Entry.DstSubRectCount = PresentDisplayOnly->NumDirtyRects;
-    Status = DxgkDeviceWorkCreate(Entry.Device, &Entry.DeviceWork);
+    Status = DxgkDeviceWorkCreate(Entry.Device, FALSE, &Entry.DeviceWork);
     if (NT_SUCCESS(Status))
         Status = DxgkDeviceWorkActivate(Entry.DeviceWork);
     if (NT_SUCCESS(Status))
@@ -2674,7 +2674,7 @@ DxgkpCaptureBlit(
 
     Status = DxgkVidMmWaitForTrackedSubmissions(Entry->SourceAllocation, FALSE);
     if (NT_SUCCESS(Status))
-        Status = DxgkDeviceWorkCreate(Entry->Device, &Entry->DeviceWork);
+        Status = DxgkDeviceWorkCreate(Entry->Device, FALSE, &Entry->DeviceWork);
     if (NT_SUCCESS(Status))
         Status = DxgkDeviceWorkActivate(Entry->DeviceWork);
     if (NT_SUCCESS(Status))
@@ -7001,7 +7001,7 @@ DxgkpQueuePresent(
             return Status == STATUS_GRAPHICS_ALLOCATION_BUSY ? STATUS_DEVICE_BUSY : Status;
         }
     }
-    Status = DxgkDeviceWorkCreate(Entry->Device, &DeviceWork);
+    Status = DxgkDeviceWorkCreate(Entry->Device, FALSE, &DeviceWork);
     if (!NT_SUCCESS(Status))
     {
         DxgkpReleasePresentQueues(Adapter);

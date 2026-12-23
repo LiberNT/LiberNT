@@ -5,10 +5,22 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+/* The host C library declares its own socket types */
+#define fd_set host_fd_set
+#define select host_select
+#define u_long host_u_long
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#undef fd_set
+#undef select
+#undef u_long
+#undef FD_CLR
+#undef FD_ISSET
+#undef FD_SET
+#undef FD_SETSIZE
+#undef FD_ZERO
 
 /* The host C library has its own timeval, a swprintf that takes a size and no stricmp */
 #define timeval rpcrt4_timeval
