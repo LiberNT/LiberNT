@@ -280,7 +280,7 @@ WSAPoll(IN OUT LPWSAPOLLFD fdArray,
         }
         WsSockDereference(Socket);
 
-        Events = AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT;
+        Events = AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT | AFD_EVENT_CONNECT_FAIL;
         if (fdArray[Index].events & POLLRDNORM)
             Events |= AFD_EVENT_ACCEPT | AFD_EVENT_RECEIVE;
         if (fdArray[Index].events & POLLRDBAND)
@@ -349,6 +349,8 @@ WSAPoll(IN OUT LPWSAPOLLFD fdArray,
                     Revents |= POLLHUP;
                 if (Events & AFD_EVENT_ABORT)
                     Revents |= POLLERR;
+                if (Events & AFD_EVENT_CONNECT_FAIL)
+                    Revents |= POLLWRNORM | POLLHUP | POLLERR;
                 if (Events & AFD_EVENT_CLOSE)
                     Revents |= POLLNVAL;
 
