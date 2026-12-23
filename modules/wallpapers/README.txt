@@ -27,7 +27,7 @@ terms, current clearance status, and required provenance record.
 | Sunlit Meadow.jpg        | Unrecorded   | Unrecorded      | User supplied          |
 | Misty Forest.jpg        | Unsplash     | Daniil Silantev | unsplash.com            |
 | Fog Ridge.jpg           | Pexels       | raulling        | pexels.com              |
-| LiberNT Waves.png       | Unrecorded   | AI-generated    | User supplied           |
+| LiberNT Waves.png       | See LICENSE  | Sabaoon Ullah   | Google Gemini (AI)      |
 |-------------------------|--------------|-----------------|-------------------------|
 
 * The exact content type and account tier are not recorded. These images must
@@ -50,8 +50,9 @@ resampled from 7000 x 4667 to 1920 x 1280 using the same JPEG settings as the
 other wallpapers. Its size is 324,085 bytes, down from 4,742,546 bytes. Its
 provenance record is in LICENSE.txt.
 
-"LiberNT Waves.png" shows the LiberNT logo over an AI-generated background. It
-is a 2560 x 1440 PNG without an alpha channel. Its provenance record is in
+"LiberNT Waves.png" is made from two AI-generated images: the dark one is the
+background, the light one fills the shape of the LiberNT logo. It is a
+2560 x 1440 RGB PNG without an alpha channel. Its provenance record is in
 LICENSE.txt.
 
 "Sea Bridge" is the default wallpaper. Changing it means updating
