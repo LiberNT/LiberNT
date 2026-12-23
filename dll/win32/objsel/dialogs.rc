@@ -1,7 +1,7 @@
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
-IDI_USER ICON "../../cpl/usrmgr/resources/user.ico"
-IDI_GROUP ICON "../../cpl/usrmgr/resources/group.ico"
+IDI_USER ICON "res/person.ico"
+IDI_GROUP ICON "res/people.ico"
 
 #define ACCOUNT_LIST (LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_VSCROLL | WS_TABSTOP)
 

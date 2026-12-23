@@ -1320,15 +1320,28 @@ PickerShow(PPICKER Picker, HWND Owner, PLIST_ENTRY Accounts)
     INITCOMMONCONTROLSEX Controls = { sizeof(Controls), ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES };
     HMODULE RichEdit = LoadLibraryExW(L"msftedit.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     PICKER_WINDOW Context = { Picker };
+    ACTCTXW Activation = { sizeof(Activation) };
+    ULONG_PTR Cookie = 0;
+    HANDLE Styles;
+    BOOL Active;
     INT_PTR Result;
 
     if (RichEdit == NULL)
         return HRESULT_FROM_WIN32(GetLastError());
+    Activation.dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID;
+    Activation.hModule = PickerInstance;
+    Activation.lpResourceName = MAKEINTRESOURCEW(ISOLATIONAWARE_MANIFEST_RESOURCE_ID);
+    Styles = CreateActCtxW(&Activation);
+    Active = Styles != INVALID_HANDLE_VALUE && ActivateActCtx(Styles, &Cookie);
     InitCommonControlsEx(&Controls);
     InitializeListHead(&Context.Tokens);
     InitializeListHead(&Context.Known);
     Context.Result = Accounts;
     Result = RunDialog(IDD_PICKER, Owner, PickerProc, &Context);
+    if (Active)
+        DeactivateActCtx(0, Cookie);
+    if (Styles != INVALID_HANDLE_VALUE)
+        ReleaseActCtx(Styles);
     TokensFree(&Context.Tokens);
     AccountsFree(&Context.Known);
     FreeLibrary(RichEdit);
