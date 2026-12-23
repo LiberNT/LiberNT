@@ -43,3 +43,10 @@ add_executable(ndis_terminal_return t_terminal_return.c ${CMAKE_CURRENT_BINARY_D
 target_compile_options(ndis_terminal_return PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(ndis_terminal_return PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ndis.terminal_return_chain COMMAND ndis_terminal_return)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ndis_uptime_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/ndis/ndis/60util.c
+    FUNCTIONS NdisGetSystemUpTimeEx)
+add_executable(ndis_uptime t_ndis6_uptime.c ${CMAKE_CURRENT_BINARY_DIR}/ndis_uptime_code.h)
+target_compile_options(ndis_uptime PRIVATE -std=gnu11 -g -Wall)
+target_include_directories(ndis_uptime PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ndis.uptime COMMAND ndis_uptime)
