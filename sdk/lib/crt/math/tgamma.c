@@ -1,4 +1,13 @@
 /*
+ * PROJECT:     LiberNT CRT library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Portable implementation of tgamma() and tgammaf()
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Imported from musl libc
+ *              https://git.musl-libc.org/cgit/musl/tree/src/math/tgamma.c
+ *              See https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT
+ */
+/*
  * tgamma/tgammaf for LiberNT, ported from musl libc (MIT) with Windows 11
  * behavior adaptations measured black-box on Windows 11 WoW64 and amd64
  * (validation rounds x61/x63):

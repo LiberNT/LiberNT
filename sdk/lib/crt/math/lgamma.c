@@ -1,4 +1,13 @@
 /*
+ * PROJECT:     LiberNT CRT library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Portable implementation of lgamma() and lgammaf()
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Imported from musl libc and fdlibm
+ *              https://git.musl-libc.org/cgit/musl/tree/src/math
+ *              See https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT
+ */
+/*
  * lgamma/lgammaf for LiberNT: the fdlibm reentrant lgamma core (Sun/FreeBSD,
  * via musl libc, MIT) with Windows 11 behavior adaptations measured black-box
  * on Windows 11 WoW64 and amd64 (validation rounds x61/x63):
