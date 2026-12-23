@@ -8,12 +8,12 @@
  * SET_INFO goes in the library's passthrough mode: the driver sends the class's NT buffer,
  * whose layout is the wire layout (ops_setinfo.c), and the library forwards it untouched
  * (smb2-cmd-set-info.c:142) instead of encoding per class, which has no ALLOCATION case and
- * whose Basic encoder is the decode that crashed the engine in M1a-2. A rename's buffer is
+ * whose Basic encoder decodes instead. A rename's buffer is
  * built here from the share-relative UTF-16 name in the record's Path, in the wire layout of
  * FILE_RENAME_INFORMATION ([MS-SMB2] 2.2.34.1; the NT structure is packed differently). LOCK
  * is one element, or the UNLOCK_MULTIPLE list as it came (the wire element is the library's).
  * FLUSH and CHANGE_NOTIFY need no input buffer. The library's NT status is the completion's
- * status unchanged (design A2.5).
+ * status unchanged.
  */
 #include <assert.h>
 #include "engine_core.h"
@@ -304,7 +304,7 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     return Status;
 }
 
-/* service.c's switch hands every opcode of the write path here (design section 20) */
+/* service.c's switch hands every opcode of the write path here */
 NTSTATUS
 SmbcEngineWritePath(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params, PUCHAR Buffer, ULONG Capacity,
                     PULONG DataLength, PULONG Information, PCHAR Text, ULONG TextSize)

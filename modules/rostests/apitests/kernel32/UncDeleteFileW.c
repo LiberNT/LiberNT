@@ -6,10 +6,9 @@
  */
 
 /*
- * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
- *   lane A (M1b, delete path) - every check in this file except the two
- *   error paths on existing names, which are M1a (read path): a missing file
- *   and a directory. A scratch file is created in the share root and deleted.
+ * Runs unchanged on Windows 11 and on LiberNT.
+ *   The checks are: a missing file, a directory, and files that are closed or
+ *   open. A scratch file is created in the share root and deleted.
  *   The test skips when the share is read-only.
  */
 
@@ -41,7 +40,7 @@ START_TEST(UncDeleteFileW)
     if (!UncHaveShare(Root, _countof(Root)))
         return;
 
-    /* M1a: a missing file is ERROR_FILE_NOT_FOUND (2) */
+    /* a missing file is ERROR_FILE_NOT_FOUND (2) */
     ok(UncJoin(Path, _countof(Path), L"apitest-no-such-file.txt"), "build the path of a missing file\n");
     SetLastError(0xdeadbeef);
     Result = DeleteFileW(Path);
@@ -49,7 +48,7 @@ START_TEST(UncDeleteFileW)
     ok(Result == FALSE, "DeleteFileW(missing file) succeeded\n");
     ok(Error == ERROR_FILE_NOT_FOUND, "DeleteFileW(missing file) returned error %lu, expected ERROR_FILE_NOT_FOUND(2)\n", Error);
 
-    /* M1a: a directory is ERROR_ACCESS_DENIED (5) */
+    /* a directory is ERROR_ACCESS_DENIED (5) */
     ok(UncJoin(Path, _countof(Path), L"sub\\empty-dir"), "build the path of sub\\empty-dir\n");
     SetLastError(0xdeadbeef);
     Result = DeleteFileW(Path);
@@ -63,7 +62,7 @@ START_TEST(UncDeleteFileW)
         return;
     }
 
-    /* lane A: a closed file is deleted and its name is gone */
+    /* a closed file is deleted and its name is gone */
     File = CreateScratch(Path, _countof(Path), L"delete");
     if (File == INVALID_HANDLE_VALUE)
         return;
@@ -75,7 +74,7 @@ START_TEST(UncDeleteFileW)
     ok(GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES, "GetFileAttributesW after DeleteFileW succeeded\n");
     ok(GetLastError() == ERROR_FILE_NOT_FOUND, "GetFileAttributesW after DeleteFileW returned error %lu, expected ERROR_FILE_NOT_FOUND(2)\n", GetLastError());
 
-    /* lane A: a file open without FILE_SHARE_DELETE is ERROR_SHARING_VIOLATION (32) */
+    /* a file open without FILE_SHARE_DELETE is ERROR_SHARING_VIOLATION (32) */
     File = CreateScratch(Path, _countof(Path), L"delete-open");
     if (File == INVALID_HANDLE_VALUE)
         return;
@@ -90,7 +89,7 @@ START_TEST(UncDeleteFileW)
     Result = DeleteFileW(Path);
     ok(Result != FALSE, "DeleteFileW after closing the handle failed: %lu\n", GetLastError());
 
-    /* lane A: a file open with FILE_SHARE_DELETE can be deleted */
+    /* a file open with FILE_SHARE_DELETE can be deleted */
     ok(UncScratchPath(Path, _countof(Path), L"delete-shared"), "build the scratch path\n");
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW(scratch, FILE_SHARE_DELETE) failed: %lu\n", GetLastError());

@@ -7,7 +7,7 @@
  *
  * The buffer of a lowio write is locked and mapped by RDBSS (RxLockUserBuffer, rdbss.c:4141
  * and before): one upcall per chunk of SMB2_RDR_MAX_DATA, the chunk in the record's data
- * section, the completion's data a ULONG with the bytes the server took (design section 20).
+ * section, the completion's data a ULONG with the bytes the server took.
  * A short chunk ends the write; what went before a failure is a short write, as a lost
  * connection leaves it. RxLowIoSubmit hands the result to RxLowIoWriteShellCompletion
  * (rdbss.c:7498), which moves IoStatusBlock.Information to the IRP. Modelled on

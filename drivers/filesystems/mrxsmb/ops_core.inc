@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT SMB client redirector
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The tail of ops.c (Integration hook, one include line): what the write
+ * PURPOSE:     The tail of ops.c: what the write
  *              path's callbacks (ops_write.c, ops_setinfo.c, ops_lock.c, ops_flush.c,
  *              ops_notify.c) need from this file's static helpers
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>

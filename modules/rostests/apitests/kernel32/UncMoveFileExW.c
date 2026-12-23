@@ -6,8 +6,8 @@
  */
 
 /*
- * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
- *   lane A (M1b, rename path) - every check in this file. Two scratch files
+ * Runs unchanged on Windows 11 and on LiberNT.
+ *   Two scratch files
  *   are created in the share root, renamed within it and into its
  *   subdirectory, and deleted. The test skips when the share is read-only.
  */
@@ -69,7 +69,7 @@ START_TEST(UncMoveFileExW)
     WriteFile(File, Buffer, 50, &Written, NULL);
     CloseHandle(File);
 
-    /* lane A: a rename onto an existing name is ERROR_ALREADY_EXISTS (183) */
+    /* a rename onto an existing name is ERROR_ALREADY_EXISTS (183) */
     SetLastError(0xdeadbeef);
     Result = MoveFileExW(Source, Target, 0);
     Error = GetLastError();
@@ -77,7 +77,7 @@ START_TEST(UncMoveFileExW)
     ok(Error == ERROR_ALREADY_EXISTS, "MoveFileExW onto an existing name returned error %lu, expected ERROR_ALREADY_EXISTS(183)\n", Error);
     ok(FileSize(Source) == 200 && FileSize(Target) == 50, "after the refused rename: source %lu, target %lu\n", FileSize(Source), FileSize(Target));
 
-    /* lane A: MOVEFILE_REPLACE_EXISTING replaces the target */
+    /* MOVEFILE_REPLACE_EXISTING replaces the target */
     SetLastError(0xdeadbeef);
     Result = MoveFileExW(Source, Target, MOVEFILE_REPLACE_EXISTING);
     Error = GetLastError();
@@ -85,14 +85,14 @@ START_TEST(UncMoveFileExW)
     ok(GetFileAttributesW(Source) == INVALID_FILE_ATTRIBUTES, "the source name still exists after the rename\n");
     ok(FileSize(Target) == 200, "the target is %lu bytes after the rename, expected 200\n", FileSize(Target));
 
-    /* lane A: a missing source is ERROR_FILE_NOT_FOUND (2) */
+    /* a missing source is ERROR_FILE_NOT_FOUND (2) */
     SetLastError(0xdeadbeef);
     Result = MoveFileExW(Source, Target, 0);
     Error = GetLastError();
     ok(Result == FALSE, "MoveFileExW(missing source) succeeded\n");
     ok(Error == ERROR_FILE_NOT_FOUND, "MoveFileExW(missing source) returned error %lu, expected ERROR_FILE_NOT_FOUND(2)\n", Error);
 
-    /* lane A: a plain rename keeps the data */
+    /* a plain rename keeps the data */
     ok(UncScratchPath(Source, _countof(Source), L"move-plain"), "build the new target path\n");
     SetLastError(0xdeadbeef);
     Result = MoveFileExW(Target, Source, 0);
@@ -100,14 +100,14 @@ START_TEST(UncMoveFileExW)
     ok(GetFileAttributesW(Target) == INVALID_FILE_ATTRIBUTES, "the old name still exists after the plain rename\n");
     ok(FileSize(Source) == 200, "the renamed file is %lu bytes, expected 200\n", FileSize(Source));
 
-    /* lane A: a rename into a subdirectory of the share */
+    /* a rename into a subdirectory of the share */
     SetLastError(0xdeadbeef);
     Result = MoveFileExW(Source, Sub, 0);
     ok(Result != FALSE, "MoveFileExW into sub\\ failed: %lu\n", GetLastError());
     ok(GetFileAttributesW(Source) == INVALID_FILE_ATTRIBUTES, "the old name still exists after the rename into sub\\\n");
     ok(FileSize(Sub) == 200, "the file in sub\\ is %lu bytes, expected 200\n", FileSize(Sub));
 
-    /* lane A: a rename out of a missing directory is ERROR_PATH_NOT_FOUND (3) */
+    /* a rename out of a missing directory is ERROR_PATH_NOT_FOUND (3) */
     ok(UncScratchPath(Target, _countof(Target), L"move-missing"), "build a path below a missing directory\n");
     StringCchPrintfW(Target, _countof(Target), L"%s\\apitest-no-such-dir\\%s", Root, wcsrchr(Target, L'\\') + 1);
     SetLastError(0xdeadbeef);

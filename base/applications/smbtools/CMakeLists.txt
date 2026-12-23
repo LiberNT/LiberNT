@@ -32,13 +32,13 @@ add_executable(smbc-kill smbc-kill.c)
 set_module_type(smbc-kill win32cui UNICODE)
 add_importlibs(smbc-kill advapi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET smbc-kill)
-# Transfer speed of the redirector on a UNC file (plan B4's proof).
+# Transfer speed of the redirector on a UNC file.
 add_executable(smb-bench smb-bench.c)
 set_module_type(smb-bench win32cui)
 target_compile_definitions(smb-bench PRIVATE _WINDOWS)
 add_importlibs(smb-bench bcrypt msvcrt kernel32)
 add_rostests_file(TARGET smb-bench)
-# Development proof of the write path (M1b) on a share.
+# Check of the write path on a share.
 add_executable(smb-wtest smb-wtest.c)
 set_module_type(smb-wtest win32cui UNICODE)
 target_compile_definitions(smb-wtest PRIVATE _WINDOWS)

@@ -6,9 +6,8 @@
  */
 
 /*
- * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
- *   M1a (read path)  - every check in this file: only existing files are
- *                      opened for reading, nothing is created or written.
+ * Runs unchanged on Windows 11 and on LiberNT.
+ *   Only existing files are opened for reading, nothing is created or written.
  *   The checks are: open for read, open with a share mode, directory handles,
  *   the file type, and the error paths ERROR_FILE_NOT_FOUND (2),
  *   ERROR_BAD_NETPATH (53), ERROR_ACCESS_DENIED (5) and
@@ -31,7 +30,7 @@ START_TEST(UncCreateFileW)
     if (!UncHaveShare(Root, _countof(Root)))
         return;
 
-    /* M1a: an existing file opens for reading and reports a disk file */
+    /* an existing file opens for reading and reports a disk file */
     ok(UncJoin(Path, _countof(Path), L"hello.txt"), "build the path of hello.txt\n");
     SetLastError(0xdeadbeef);
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
@@ -57,7 +56,7 @@ START_TEST(UncCreateFileW)
         CloseHandle(File);
     }
 
-    /* M1a: the share root and its subdirectory open as directories */
+    /* the share root and its subdirectory open as directories */
     SetLastError(0xdeadbeef);
     Directory = CreateFileW(Root, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
@@ -88,7 +87,7 @@ START_TEST(UncCreateFileW)
         CloseHandle(Directory);
     }
 
-    /* M1a: a directory does not open as a plain file */
+    /* a directory does not open as a plain file */
     ok(UncJoin(Path, _countof(Path), L"sub"), "build the path of sub\n");
     SetLastError(0xdeadbeef);
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
@@ -99,7 +98,7 @@ START_TEST(UncCreateFileW)
     if (File != INVALID_HANDLE_VALUE)
         CloseHandle(File);
 
-    /* M1a: the share mode is enforced for a second open of the same file */
+    /* the share mode is enforced for a second open of the same file */
     ok(UncJoin(Path, _countof(Path), L"hello.txt"), "build the path of hello.txt\n");
     File = CreateFileW(Path, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW(hello.txt, no sharing) failed: %lu\n", GetLastError());
@@ -115,7 +114,7 @@ START_TEST(UncCreateFileW)
         CloseHandle(File);
     }
 
-    /* M1a: a missing file is ERROR_FILE_NOT_FOUND (2) */
+    /* a missing file is ERROR_FILE_NOT_FOUND (2) */
     ok(UncJoin(Path, _countof(Path), L"apitest-no-such-file.txt"), "build the path of a missing file\n");
     SetLastError(0xdeadbeef);
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);

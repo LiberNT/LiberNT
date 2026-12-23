@@ -7,7 +7,6 @@
  * First half: the wire protocol, shared by mrxsmb.sys, smbc.exe and the tools.
  * Second half (MRXSMB_KERNEL): the driver's own declarations.
  * Include <windows.h> (user mode) or <rx.h> (kernel) before this file.
- * Design: M1a-channel-design.md, sections 4 to 7.
  */
 
 #ifndef _MRXSMB_H_
@@ -24,7 +23,7 @@
 
 #define SMB2_RDR_PROTOCOL_VERSION     1
 
-/* the driver's wait (plan A5.6): connect + command + slack, in milliseconds; the connect share is the prompt's (creds.c SmbcCredPromptWait) */
+/* the driver's wait: connect + command + slack, in milliseconds; the connect share is the prompt's (creds.c SmbcCredPromptWait) */
 #define SMB2_RDR_CONNECT_BUDGET_MS    60000
 #define SMB2_RDR_COMMAND_BUDGET_MS    30000
 #define SMB2_RDR_SLACK_MS              5000
@@ -94,7 +93,7 @@ typedef struct _SMB2_CANCEL_REQUEST {
 
 typedef enum _SMB2_OPCODE {
     SMB2_OP_ECHO = 0,          /* test: the engine sends the data back */
-    SMB2_OP_CONNECT = 1,       /* MRxCreateSrvCall: the session for (server, LUID), design section 8 */
+    SMB2_OP_CONNECT = 1,       /* MRxCreateSrvCall: the session for (server, LUID) */
     SMB2_OP_CREATE = 2,
     SMB2_OP_CLOSE = 3,
     SMB2_OP_READ = 4,
@@ -198,7 +197,7 @@ typedef struct _SMB2_COMPLETION {
     ULONG Reserved2;
 } SMB2_COMPLETION, *PSMB2_COMPLETION;
 
-/* the data of a CONNECT completion (design section 8): the engine's session */
+/* the data of a CONNECT completion: the engine's session */
 typedef struct _SMB2_CONNECT_RESULT {
     ULONGLONG Session;     /* the engine session for (server, logon LUID); never 0 */
     ULONG ShareCapabilities; /* SMB2 share capabilities of the server's negotiate, informational */

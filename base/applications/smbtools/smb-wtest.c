@@ -12,7 +12,7 @@
  *        smb-wtest lockclose \\server\share  two locked ranges released by closing the handle, checked from
  *                                           a second handle
  *        smb-wtest fileid <file>            the 64-bit file index GetFileInformationByHandle reports
- * Every file it makes is <dir>\lane-a-*.bin and it removes them. Exit code 0 when every step
+ * Every file it makes is <dir>\smb-wtest-*.bin and it removes them. Exit code 0 when every step
  * passed, otherwise the number of the step that failed; the steps that depend on RDBSS shells
  * (the end of file, locks, flush) are reported but do not stop the run, and when only those
  * fail the exit code is 100 plus their number. Not shipped.
@@ -225,7 +225,7 @@ static int FileId(const wchar_t *Path)
 
 int wmain(int argc, wchar_t **argv)
 {
-    static const char payload[] = "lane A write path proof: CreateFileW WriteFile SetEndOfFile LockFileEx MoveFileExW DeleteFileW";
+    static const char payload[] = "write path check: CreateFileW WriteFile SetEndOfFile LockFileEx MoveFileExW DeleteFileW";
     wchar_t path[MAX_PATH], path2[MAX_PATH];
     HANDLE h = INVALID_HANDLE_VALUE, h2 = INVALID_HANDLE_VALUE, Event;
     DWORD written, attr;
@@ -247,8 +247,8 @@ int wmain(int argc, wchar_t **argv)
         printf("usage: smb-wtest \\\\server\\share\\dir | volinfo|drain|lockclose \\\\server\\share | fileid <file>\n");
         return 2;
     }
-    _snwprintf(path, MAX_PATH, L"%s\\lane-a-test.bin", argv[1]);
-    _snwprintf(path2, MAX_PATH, L"%s\\lane-a-renamed.bin", argv[1]);
+    _snwprintf(path, MAX_PATH, L"%s\\smb-wtest-1.bin", argv[1]);
+    _snwprintf(path2, MAX_PATH, L"%s\\smb-wtest-2.bin", argv[1]);
     DeleteFileW(path);
     DeleteFileW(path2);
 

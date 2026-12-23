@@ -8,7 +8,7 @@
  * the payload as an ECHO upcall, the engine answers with the same bytes and the
  * tool prints what came back. With --timeout the same request is made while the
  * engine is stopped and the tool reports the error the driver returns once the
- * budget is over. Design: M1a-channel-design.md, section 9.
+ * budget is over.
  */
 #include <windows.h>
 #include <stdio.h>

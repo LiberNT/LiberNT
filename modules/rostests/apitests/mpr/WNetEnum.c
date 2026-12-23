@@ -7,16 +7,16 @@
 
 /*
  * Runs unchanged on Windows 11 and on LiberNT. The share comes from
- * APITEST_UNC_SHARE (see uncshare.h). Lane needed for each check group:
- *   - lane B (M1c, drive letters): RESOURCE_CONNECTED lists the share with
+ * APITEST_UNC_SHARE (see uncshare.h).
+ *   - RESOURCE_CONNECTED lists the share with
  *     its drive letter once a letter is mapped. The checks skip with a logged
- *     reason when drive letters are not integrated.
- *   - lane E (M1f, discovery): RESOURCE_GLOBALNET lists the network with one
+ *     reason when no letter can be mapped.
+ *   - RESOURCE_GLOBALNET lists the network with one
  *     RESOURCEDISPLAYTYPE_SERVER entry per known server, including the test
  *     server. The server-level checks skip with a logged reason when the
  *     enumeration yields nothing.
  *   - the buffer semantics of WNetEnumResourceW (ERROR_MORE_DATA, the needed
- *     size, ERROR_NO_MORE_ITEMS) are M1a.
+ *     size, ERROR_NO_MORE_ITEMS).
  */
 
 #include <apitest.h>
@@ -184,11 +184,11 @@ START_TEST(WNetEnum)
     if (!UncHaveShare(Root, _countof(Root)))
         return;
 
-    /* M1a: the connected resources enumerate, with no entries or the mapped ones */
+    /* the connected resources enumerate, with no entries or the mapped ones */
     ZeroMemory(Buffer, sizeof(Buffer));
     Enumerate(RESOURCE_CONNECTED, RESOURCETYPE_DISK, NULL, (DWORD)-1, L"RESOURCE_CONNECTED", &Count);
 
-    /* M1a: the buffer semantics of WNetEnumResourceW */
+    /* the buffer semantics of WNetEnumResourceW */
     if (WNetOpenEnumW(RESOURCE_CONNECTED, RESOURCETYPE_DISK, 0, NULL, &Enum) == NO_ERROR)
     {
         Entries = 1;
@@ -202,18 +202,18 @@ START_TEST(WNetEnum)
         WNetCloseEnum(Enum);
     }
 
-    /* M1a: a bad scope is ERROR_INVALID_PARAMETER */
+    /* a bad scope is ERROR_INVALID_PARAMETER */
     Error = WNetOpenEnumW(0x7fff, RESOURCETYPE_DISK, 0, NULL, &Enum);
     ok(Error == ERROR_INVALID_PARAMETER || Error == ERROR_BAD_DEV_TYPE || Error == ERROR_INVALID_FLAGS,
        "WNetOpenEnumW(bad scope) returned %lu, expected ERROR_INVALID_PARAMETER(87)\n", Error);
     if (Error == NO_ERROR)
         WNetCloseEnum(Enum);
 
-    /* lane E: the global network lists the provider's root, then one SERVER per known server */
+    /* the global network lists the provider's root, then one SERVER per known server */
     Listed = Enumerate(RESOURCE_GLOBALNET, RESOURCETYPE_ANY, NULL, RESOURCEDISPLAYTYPE_NETWORK, L"RESOURCE_GLOBALNET", &Count);
     if (!Listed || Count == 0)
     {
-        skip("Network enumeration needs lane E (M1f): the global network lists nothing\n");
+        skip("The global network lists nothing\n");
     }
     else
     {
@@ -237,14 +237,14 @@ START_TEST(WNetEnum)
             WNetCloseEnum(Enum);
         }
         if (Resource == NULL)
-            skip("Server discovery needs lanes B and E (M1c/M1f): the Microsoft Windows Network provider is not registered\n");
+            skip("The Microsoft Windows Network provider is not registered\n");
         if (Resource != NULL)
         {
             /* the server level of the provider: the root entry's strings stay in RootBuffer */
             CopyMemory(&Connected, Resource, sizeof(Connected));
             Listed = Enumerate(RESOURCE_GLOBALNET, RESOURCETYPE_DISK, &Connected, RESOURCEDISPLAYTYPE_SERVER, L"RESOURCE_GLOBALNET servers", &Count);
             if (!Listed || Count == 0)
-                skip("Server discovery needs lane E (M1f): the provider lists no servers\n");
+                skip("The provider lists no servers\n");
             else
             {
                 /* the test server appears as a RESOURCEDISPLAYTYPE_SERVER entry */
@@ -267,14 +267,14 @@ START_TEST(WNetEnum)
                 }
                 trace("the test server %ls is %lslisted\n", Server, Found ? L"" : L"not ");
                 if (Found == NULL)
-                    skip("Server discovery needs lane E (M1f): the test server is not listed\n");
+                    skip("The test server is not listed\n");
                 else
                     ok(Found->dwDisplayType == RESOURCEDISPLAYTYPE_SERVER, "the test server's display type is %lu, expected RESOURCEDISPLAYTYPE_SERVER(2)\n", Found->dwDisplayType);
             }
         }
     }
 
-    /* lane B: RESOURCE_CONNECTED lists the share with its letter once mapped */
+    /* RESOURCE_CONNECTED lists the share with its letter once mapped */
     Drive = 0;
     {
         DWORD Mask = GetLogicalDrives();
@@ -304,7 +304,7 @@ START_TEST(WNetEnum)
     {
         if (Error == NO_ERROR)
             WNetCancelConnection2W(Local, 0, FALSE);
-        skip("Drive letters need lane B (M1c): WNetAddConnection2W returned %lu\n", Error);
+        skip("No drive letter: WNetAddConnection2W returned %lu\n", Error);
         return;
     }
 

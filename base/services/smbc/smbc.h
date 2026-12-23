@@ -7,7 +7,7 @@
  * Three parts: the service (service.c: the SCM handshake, the reader on
  * IOCTL_SMB2_READ, one worker thread per upcall), the operations (engine.c: the
  * session and open tables, libsmb2, the ring of the last upcalls) and the console modes
- * (smbc_console.c). Design: M1a-channel-design.md, sections 7 to 19.
+ * (smbc_console.c).
  */
 #ifndef _SMBC_H_
 #define _SMBC_H_
@@ -129,7 +129,7 @@ BOOL SmbcLinkUnreachable(NTSTATUS Status);
 VOID SmbcLinkStart(VOID);
 VOID SmbcLinkStop(VOID);
 
-/* Integration hook (the write path): engine_setinfo.c's dispatcher for the opcodes service.c's
+/* The write path: engine_setinfo.c's dispatcher for the opcodes service.c's
  * switch does not know; SMBC_STATUS_NOT_IMPLEMENTED for one it does not know either. WRITE's
  * data is the bytes the server took (a ULONG); NOTIFY's data is the server's notify list */
 NTSTATUS SmbcEngineWritePath(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params, PUCHAR Buffer,

@@ -1,14 +1,12 @@
 /*
  * PROJECT:     LiberNT SMB client redirector
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The write path's upcalls (design section 20): the opcodes, the
+ * PURPOSE:     The write path's upcalls: the opcodes, the
  *              parameter structs and the callbacks of the mini-redirector
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
- * Integration hook: the opcodes and the parameter structs below belong at the END of
- * mrxsmb.h's SMB2_OPCODE enum and SMB2_UPCALL_PARAMS union (after SMB2_OP_CANCEL and
- * SMB2_CANCEL_PARAMS). Until they are moved there this header is their one definition,
- * included after mrxsmb.h by both sides of the channel. Every struct fits in
+ * The opcodes and the parameter structs below continue mrxsmb.h's SMB2_OPCODE enum and
+ * SMB2_UPCALL_PARAMS union. Both sides of the channel include this header after mrxsmb.h. Every struct fits in
  * sizeof(SMB2_UPCALL_PARAMS) as it is (40 bytes), which the file checks.
  */
 #ifndef _MRXSMB_WRITE_H_

@@ -29,7 +29,7 @@
 #include "snapshot.h"
 #include "wait.h"
 #include "servers.h" /* the known-servers cache and the LLMNR resolver before the system resolver */
-#include "pipeline.h" /* INTEGRATION HOOK (lane F): the read-ahead window */
+#include "pipeline.h"
 
 /* NT layouts the QUERY_INFO conversions fill (the class values are the SMB2 ones) */
 typedef struct _SMBC_FILE_BASIC_INFORMATION {
@@ -172,7 +172,7 @@ SmbcRecordString(PSMB2_UPCALL_HEADER Upcall, const SMB2_REGION *Region, WCHAR *D
     return TRUE;
 }
 
-/* ---- CONNECT (design section 15) ---------------------------------------------------------------- */
+/* ---- CONNECT ---------------------------------------------------------------- */
 
 BOOL
 SmbcEngineStart(VOID)
@@ -351,7 +351,7 @@ SmbcForgetTree(PSMBC_SESSION Session, UINT32 TreeId)
 #define SMBC_LATE_MS 5000            /* what a command gets when a connect took the time */
 #define SMBC_LEARN_MS 5000
 
-/* ---- CREATE (design section 16) ------------------------------------------------------------------ */
+/* ---- CREATE ------------------------------------------------------------------ */
 
 /* The create reply's CreateAction (MS-SMB2 2.2.14) carries the NT values: FILE_SUPERSEDED,
  * FILE_OPENED, FILE_CREATED, FILE_OVERWRITTEN; anything else is not a decoded value */
@@ -920,7 +920,7 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, P
     return Status;
 }
 
-/* ---- CLOSE (design section 17) ------------------------------------------------------------------- */
+/* ---- CLOSE ------------------------------------------------------------------- */
 
 /* The chain of a directory buffer (MS-FSCC 2.4): each entry begins where the previous entry's
  * NextEntryOffset says, on an 8-byte boundary, and the last entry's offset is 0. Returns the
@@ -1039,7 +1039,7 @@ SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive)
     } while (Count > ARRAYSIZE(Opens));
 }
 
-/* ---- READ (design section 18) -------------------------------------------------------------------- */
+/* ---- READ -------------------------------------------------------------------- */
 
 /* a message that is longer than the buffer comes with a warning, and with what fits */
 static void
@@ -1366,7 +1366,7 @@ SmbcEngineQueryInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_INFO_PARAMS *Pa
     return Status;
 }
 
-/* ---- QUERY_DIRECTORY (design section 19): the class and the filter passed through ----------------- */
+/* ---- QUERY_DIRECTORY: the class and the filter passed through ----------------- */
 
 /* the entries a single-entry call left over, one per call while the caller keeps asking for one */
 static NTSTATUS

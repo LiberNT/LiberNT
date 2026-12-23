@@ -8,8 +8,8 @@
  * RDBSS hands the class's NT information buffer to the mini-redirector (RxpSetInfoMiniRdr,
  * rdbss.c:8047). For the classes of the SMB2 SET_INFO the NT layout is the wire layout
  * (FILE_BASIC_, FILE_DISPOSITION_, FILE_ALLOCATION_ and FILE_END_OF_FILE_INFORMATION), so the
- * buffer travels 1:1 in the record's data section and the engine forwards it untouched
- * (design section 20). A rename's target is a path in the caller's namespace; it is reduced
+ * buffer travels 1:1 in the record's data section and the engine forwards it untouched.
+ * A rename's target is a path in the caller's namespace; it is reduced
  * here to the name relative to the share, which is what the server resolves when
  * RootDirectory is 0 ([MS-SMB2] 2.2.34.1). Modelled on nfs41_SetFileInformation
  * (nfs41_driver.c:5731); RxSetRenameInfo (rdbss.c:9128) rebuilds a target directory into the
