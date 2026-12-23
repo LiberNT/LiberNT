@@ -15,6 +15,7 @@ extern void func_gpu_list(void);
 extern void func_hardware_text(void);
 extern void func_launch(void);
 extern void func_performance_layout(void);
+extern void func_sampling(void);
 extern void func_shortcuts(void);
 extern void func_small_layout(void);
 extern void func_small_screen(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "hardware_text", func_hardware_text },
     { "launch", func_launch },
     { "performance_layout", func_performance_layout },
+    { "sampling", func_sampling },
     { "shortcuts", func_shortcuts },
     { "small_layout", func_small_layout },
     { "small_screen", func_small_screen },

@@ -210,13 +210,7 @@ void Settings_Save(void)
 
 UINT App_TimerMs(void)
 {
-    switch (g_app.st.speed)
-    {
-    case SPD_HIGH:   return 1000;
-    case SPD_NORMAL: return 1000;
-    case SPD_LOW:    return 4000;
-    default:         return 0;
-    }
+    return TmTimerMs(g_app.st.speed);
 }
 
 static UINT EffectiveTimerMs(HWND hwnd)

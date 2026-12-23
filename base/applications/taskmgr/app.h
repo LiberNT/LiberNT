@@ -44,6 +44,7 @@ extern "C" {
 
 #include "resource.h"
 #include "hardware_text.h"
+#include "sampling.h"
 
 /* ------------------------------------------------------------------ */
 /*  Small POD vector (no STL in this codebase)                         */
@@ -212,8 +213,6 @@ enum PageId
     PG_SETTINGS,
     PG_COUNT
 };
-
-enum UpdateSpeed { SPD_HIGH = 0, SPD_NORMAL = 1, SPD_LOW = 2, SPD_PAUSED = 3 };
 
 struct Settings
 {
@@ -502,6 +501,7 @@ struct GpuSnapshot
 struct NetSnapshot
 {
     DWORD     ifIndex;
+    ULONGLONG luid;           /* interface identity across samples       */
     WCHAR     adapter[160];    /* hardware description                     */
     WCHAR     name[96];        /* connection name ("Ethernet 2")           */
     WCHAR     type[32];
@@ -510,7 +510,7 @@ struct NetSnapshot
     WCHAR     ipv6[96];
     ULONGLONG linkBps;
     double    recvBps, sendBps;
-    DWORD     prevIn, prevOut; /* octet counters from the previous sample  */
+    ULONGLONG prevIn, prevOut; /* octet counters from the previous sample  */
     int       metadataAge;     /* ticks since the addresses were re-read   */
     BOOL      connected;
     BOOL      present;
@@ -620,9 +620,8 @@ struct ProcRow
     LONGLONG cpu100ns;        /* cumulative kernel+user           */
     double   cpuPct;          /* of total CPU capacity, 0..100    */
     ULONGLONG memBytes;       /* private working set (or private commit) */
-    ULONGLONG ioBytes;        /* cumulative read+write+other transfer */
-    double   diskBps;
-    double   netBps;          /* always 0 (not tracked per-process) */
+    ULONGLONG ioBytes;        /* cumulative read+write transfer       */
+    double   ioBps;
     ULONG    threads, handles;
     LONG     basePri;
     LONGLONG createTime;
@@ -633,7 +632,7 @@ struct ProcRow
     ProcExtra* x;             /* cache entry (owned by engine)    */
     double   grpCpuPct;
     ULONGLONG grpMemBytes;
-    double   grpDiskBps;
+    double   grpIoBps;
 };
 
 struct SvcRow
@@ -711,7 +710,7 @@ struct SysSnapshot
     ULONGLONG memCached, memPagedPool, memNonPagedPool;
 
     /* System-wide totals used by the Processes page summary. */
-    double    diskReadBps, diskWriteBps;
+    double    ioReadBps, ioWriteBps;
     int       diskCount;
     DiskSnapshot disks[TM_MAX_DISKS];
 
@@ -797,6 +796,7 @@ namespace Data
 
 #define TLC_RIGHT   0x0001    /* right-aligned values            */
 #define TLC_HEAT    0x0002    /* heat-map background + header total */
+#define TLC_NOSORT  0x0008    /* no sortable row values          */
 #define TLC_FIXED   0x0004    /* not user-resizable              */
 
 struct TLColumn
