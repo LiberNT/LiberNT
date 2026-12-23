@@ -5,7 +5,10 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arifing193@gmail.com>
  */
 
+#include <ntstatus.h>
+#define WIN32_NO_STATUS
 #include "d3d12_apitest.h"
+#include <d3dkmthk.h>
 #include <stdio.h>
 
 static ID3D12CommandQueue *CreateQueue(ID3D12Device *device)
@@ -305,6 +308,81 @@ static void TestNamedSharing(ID3D12Device *device)
     fence->Release();
 }
 
+static void TestKernelOpen(ID3D12Device *device)
+{
+    D3DKMT_OPENADAPTERFROMLUID adapter = {};
+    D3DKMT_CREATEDEVICE create = {};
+    D3DKMT_DESTROYDEVICE destroy = {};
+    D3DKMT_CLOSEADAPTER close = {};
+    ID3D12Fence *fence = NULL;
+    HANDLE handle = NULL;
+    NTSTATUS status;
+    HRESULT hr;
+
+    adapter.AdapterLuid = device->GetAdapterLuid();
+    status = D3DKMTOpenAdapterFromLuid(&adapter);
+    ok(status == STATUS_SUCCESS, "D3DKMTOpenAdapterFromLuid: %#lx\n", status);
+    if (status != STATUS_SUCCESS) return;
+    create.hAdapter = adapter.hAdapter;
+    status = D3DKMTCreateDevice(&create);
+    ok(status == STATUS_SUCCESS, "D3DKMTCreateDevice: %#lx\n", status);
+    hr = device->CreateFence(7, D3D12_FENCE_FLAG_SHARED, __uuidof(ID3D12Fence), reinterpret_cast<void **>(&fence));
+    ok(hr == S_OK, "CreateFence(SHARED): %#lx\n", hr);
+    if (fence)
+    {
+        hr = device->CreateSharedHandle(fence, NULL, GENERIC_ALL, NULL, &handle);
+        ok(hr == S_OK, "CreateSharedHandle: %#lx\n", hr);
+    }
+    if (status == STATUS_SUCCESS && handle)
+    {
+        D3DKMT_OPENSYNCOBJECTFROMNTHANDLE2 open = {};
+        D3DKMT_DESTROYSYNCHRONIZATIONOBJECT close_sync = {};
+
+        open.hNtHandle = handle;
+        open.hDevice = create.hDevice;
+        open.Flags.Shared = 1;
+        open.Flags.NtSecuritySharing = 1;
+        status = D3DKMTOpenSyncObjectFromNtHandle2(&open);
+        ok(status == STATUS_INVALID_PARAMETER, "kernel open with GPU access: %#lx\n", status);
+        if (status == STATUS_SUCCESS)
+        {
+            close_sync.hSyncObject = open.hSyncObject;
+            D3DKMTDestroySynchronizationObject(&close_sync);
+        }
+        ZeroMemory(&open, sizeof(open));
+        open.hNtHandle = handle;
+        open.hDevice = create.hDevice;
+        open.Flags.Shared = 1;
+        open.Flags.NtSecuritySharing = 1;
+        open.Flags.NoGPUAccess = 1;
+        status = D3DKMTOpenSyncObjectFromNtHandle2(&open);
+        ok(status == STATUS_SUCCESS, "kernel open with NoGPUAccess: %#lx\n", status);
+        if (status == STATUS_SUCCESS)
+        {
+            const volatile UINT64 *value =
+                    static_cast<const volatile UINT64 *>(open.MonitoredFence.FenceValueCPUVirtualAddress);
+            ok(value != NULL, "NoGPUAccess open has no CPU address\n");
+            ok(open.MonitoredFence.FenceValueGPUVirtualAddress == 0, "NoGPUAccess open has GPU address %#I64x\n",
+                    open.MonitoredFence.FenceValueGPUVirtualAddress);
+            if (value) ok(*value == 7, "opened value %I64u\n", *value);
+            close_sync.hSyncObject = open.hSyncObject;
+            status = D3DKMTDestroySynchronizationObject(&close_sync);
+            ok(status == STATUS_SUCCESS, "D3DKMTDestroySynchronizationObject: %#lx\n", status);
+        }
+    }
+    if (handle) CloseHandle(handle);
+    if (fence) fence->Release();
+    if (create.hDevice)
+    {
+        destroy.hDevice = create.hDevice;
+        status = D3DKMTDestroyDevice(&destroy);
+        ok(status == STATUS_SUCCESS, "D3DKMTDestroyDevice: %#lx\n", status);
+    }
+    close.hAdapter = adapter.hAdapter;
+    status = D3DKMTCloseAdapter(&close);
+    ok(status == STATUS_SUCCESS, "D3DKMTCloseAdapter: %#lx\n", status);
+}
+
 START_TEST(sharedfence)
 {
     ID3D12Device *device;
@@ -323,5 +401,6 @@ START_TEST(sharedfence)
     TestSameProcess(device);
     TestOtherProcess(device);
     TestNamedSharing(device);
+    TestKernelOpen(device);
     device->Release();
 }

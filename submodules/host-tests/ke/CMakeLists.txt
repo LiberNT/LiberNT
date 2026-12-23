@@ -16,6 +16,10 @@ host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.process_flags SOURCE t_process_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
+host_c_test(NAME kd.boot_dump_volume_lock SOURCE t_boot_dump_volume_lock.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.system_start_devices SOURCE t_system_start_devices.c COMPONENT ntoskrnl LIBS pthread)
+host_c_test(NAME ke.pnp_software_device_database SOURCE t_pnp_software_device_database.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.pool_kdbg_region SOURCE t_pool_kdbg_region.c COMPONENT ntoskrnl)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_ecam_offset.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/acpi/halacpi.c
     FUNCTIONS HalpAcpiEcamOffsetInAllocation HalpAcpiFindMcfgAllocation HalpAcpiAccessConfigEcam)
@@ -49,6 +53,7 @@ host_c_test(NAME io.boot_driver_up_only SOURCE t_io_boot_driver_up.c COMPONENT n
 host_c_test(NAME mm.system_image_keeps_section SOURCE t_mm_system_image_section.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_timeout SOURCE t_amd64_freeze_timeout.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.amd64_freeze_held_waiter SOURCE t_amd64_freeze_held_waiter.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_publication SOURCE t_amd64_freeze_publication.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
 host_c_test(NAME ke.amd64_freeze_debug_registers SOURCE t_amd64_freeze_debug_registers.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.freeze_owner SOURCE t_freeze_owner.c COMPONENT ntoskrnl)
@@ -70,9 +75,12 @@ host_c_test(NAME ob.rollback_handle_count SOURCE t_ob_rollback_handle_count.c CO
 host_c_test(NAME dbgk.queue_message SOURCE t_dbgk_queue_message.c COMPONENT ntoskrnl)
 host_c_test(NAME fsrtl.notify_name SOURCE t_fsrtl_notify_name.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT ntoskrnl)
+host_c_test(NAME kd.stop_screen SOURCE t_kd_stop_screen.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display SOURCE t_inbv_memory_display.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display_once SOURCE t_inbv_memory_display_once.c COMPONENT ntoskrnl)
+host_c_test(NAME bootvid.memory_display SOURCE t_bootvid_memory_display.c
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/bootvid)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
 

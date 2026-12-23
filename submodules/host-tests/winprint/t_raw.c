@@ -31,12 +31,11 @@ typedef struct { PWSTR pDocName, pOutputFile, pDatatype; } DOC_INFO_1W;
 typedef struct
 {
     PWSTR pwszPrinterPort, pwszDatatype, pwszDocumentName, pwszOutputFile;
-    int lCancelled, lPaused;
 } WINPRINT_HANDLE, *PWINPRINT_HANDLE;
 
-enum SCENARIO { Complete, ReadError, WriteError, ShortWrite, Cancel, NoBuffer, EndError };
+enum SCENARIO { Complete, ReadError, WriteError, ShortWrite, Cancel, PauseResume, PauseCancel, NoBuffer, EndError };
 static enum SCENARIO Scenario;
-static WINPRINT_HANDLE Processor;
+static PWINPRINT_HANDLE Processor;
 static DWORD LastError, Reads, Writes, Ends, Closes;
 static int Job, Port;
 static unsigned OpenHandles;
@@ -47,7 +46,7 @@ static int Failures;
     ++Failures; } } while (0)
 
 static DWORD GetLastError(void) { return LastError; }
-static void Sleep(DWORD ms) { (void)ms; abort(); }
+
 static unsigned char Buffer[262144];
 static BOOL Allocated;
 
@@ -68,11 +67,53 @@ DllFreeSplMem(PBYTE buffer)
     Allocated = FALSE;
 }
 
+typedef void VOID;
+typedef int32_t LONG;
+#define JOB_CONTROL_PAUSE 1
+#define JOB_CONTROL_RESUME 2
+#define JOB_CONTROL_CANCEL 3
+#define JOB_CONTROL_DELETE 5
+#define ERROR_INVALID_PARAMETER 87
+#define INFINITE UINT32_MAX
+static int Event, Waits;
+
+static LONG InterlockedExchange(volatile LONG *slot, LONG value)
+{
+    LONG previous = *slot;
+    *slot = value;
+    return previous;
+}
+
+static LONG InterlockedCompareExchange(volatile LONG *slot, LONG value, LONG expected)
+{
+    return *slot == expected ? InterlockedExchange(slot, value) : *slot;
+}
+
+static DWORD WaitForSingleObject(HANDLE event, DWORD timeout);
+#define SetLastError(value) (LastError = (value))
+#define CreateEventW(a,b,c,d) (&Event)
+#define CloseHandle(event) CHECK((event) == &Event)
+#define SetEvent(event) CHECK((event) == &Event)
+#define DllAllocSplMem(size) calloc(1, size)
+#define DllFreeSplMem(ptr) free(ptr)
+#include "jobstate.c"
+#undef DllAllocSplMem
+#undef DllFreeSplMem
+
+static DWORD WaitForSingleObject(HANDLE event, DWORD timeout)
+{
+    CHECK(event == &Event && timeout == INFINITE);
+    if (++Waits != 1)
+        abort();
+    CHECK(LntWinprintControlJob(Processor, Scenario == PauseResume ? JOB_CONTROL_RESUME : JOB_CONTROL_CANCEL));
+    return 0;
+}
+
 static BOOL
 OpenPrinterW(PWSTR name, HANDLE *handle, void *defaults)
 {
     (void)defaults;
-    *handle = name == Processor.pwszPrinterPort ? &Port : &Job;
+    *handle = name == Processor->pwszPrinterPort ? &Port : &Job;
     ++OpenHandles;
     return TRUE;
 }
@@ -116,7 +157,7 @@ WritePrinter(HANDLE handle, PBYTE data, DWORD size, DWORD *count)
     CHECK(handle == &Port && size == 1 && data[0] == Writes);
     *count = size;
     if (Writes == 1 && Scenario == Cancel)
-        Processor.lCancelled = TRUE;
+        CHECK(LntWinprintControlJob(Processor, JOB_CONTROL_CANCEL));
     if (Writes == 2 && Scenario == ShortWrite)
     {
         LastError = ERROR_IO_DEVICE;
@@ -146,8 +187,16 @@ Run(enum SCENARIO scenario, DWORD expected, DWORD writes, DWORD ends)
 {
     Scenario = scenario;
     Reads = Writes = Ends = Closes = LastError = 0;
-    Processor.lCancelled = FALSE;
-    CHECK(PrintRawJob(&Processor, L"queue, Job 1") == expected);
+    Waits = 0;
+    Processor = LntWinprintAllocateJob();
+    if (!Processor)
+        abort();
+    Processor->pwszPrinterPort = L"port";
+    if (scenario == PauseResume || scenario == PauseCancel)
+        CHECK(LntWinprintControlJob(Processor, JOB_CONTROL_PAUSE));
+    CHECK(PrintRawJob(Processor, L"queue, Job 1") == expected);
+    CHECK(Waits == (scenario == PauseResume || scenario == PauseCancel));
+    LntWinprintFreeJob(Processor);
     CHECK(Writes == writes);
     CHECK(Ends == ends);
     CHECK(Closes == 2 && !OpenHandles && !Allocated);
@@ -156,12 +205,13 @@ Run(enum SCENARIO scenario, DWORD expected, DWORD writes, DWORD ends)
 int
 main(void)
 {
-    Processor.pwszPrinterPort = L"port";
     Run(Complete, ERROR_SUCCESS, 2, 1);
     Run(ReadError, ERROR_IO_DEVICE, 1, 0);
     Run(WriteError, ERROR_DISK_FULL, 2, 0);
     Run(ShortWrite, ERROR_WRITE_FAULT, 2, 0);
     Run(Cancel, ERROR_PRINT_CANCELLED, 1, 0);
+    Run(PauseResume, ERROR_SUCCESS, 2, 1);
+    Run(PauseCancel, ERROR_PRINT_CANCELLED, 0, 0);
     Run(NoBuffer, ERROR_NOT_ENOUGH_MEMORY, 0, 0);
     Run(EndError, ERROR_IO_DEVICE, 2, 1);
     return Failures ? EXIT_FAILURE : EXIT_SUCCESS;

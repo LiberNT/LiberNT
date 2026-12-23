@@ -1,10 +1,10 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Shared printing output-contract helpers for prtprobe and the
  *              winspool apitest: job watching, output file inspection, minimal
  *              independent PDF structure verification.
- * COPYRIGHT:   Copyright 2026 LiberNT printing campaign
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #pragma once
 

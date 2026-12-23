@@ -569,6 +569,7 @@ VOID MiReleasePageBacking(_Inout_ struct _MI_SYSTEM *System, _In_ ULONG Frame);
 NTSTATUS MiSetPrivatePageProtection(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
                                     _In_ ULONG Protection);
 BOOLEAN MiViewPageCommitted(_In_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress);
+ULONG64 MiViewUncommittedEnd(_In_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress);
 ULONG MiViewPageProtection(_In_ PMI_ADDRESS_SPACE Space, _In_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress,
                            _In_ MI_PTE Pte);
 ULONG MiViewPteProtection(_In_ PMI_ADDRESS_SPACE Space, _In_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress,
@@ -759,10 +760,7 @@ typedef struct _MI_SEGMENT
     ULONG Protection;
     volatile LONG64 SizeInBytes;
     volatile LONG64 PageCount;
-    ULONG64 ChunkCount;
-    ULONG64 ChunkCapacity;
-    PMI_PTE * volatile Chunk;
-    PVOID RetiredDirectories;
+    PVOID volatile ChunkRoot;
     LONG64 CommitCharge;
     MI_FILE_OPS FileOps;
     PVOID FileContext;

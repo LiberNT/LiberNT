@@ -77,6 +77,7 @@ extern void func_memset(void);
 extern void func_Breakpoint(void);
 extern void func_BusyProcessorInterrupts(void);
 extern void func_ExceptionLoaderList(void);
+extern void func_ExceptionTrapFlag(void);
 extern void func_FastFail(void);
 extern void func_FatXSupport(void);
 extern void func_FileSystemRecognizers(void);
@@ -91,6 +92,7 @@ extern void func_NtAccessCheckByTypeResultList(void);
 extern void func_NtAdjustGroupsToken(void);
 extern void func_NtAdjustPrivilegesToken(void);
 extern void func_NtAllocateVirtualMemory(void);
+extern void func_NtAllocateVirtualMemoryProtect(void);
 extern void func_NtAllocateVirtualMemoryReset(void);
 extern void func_NtApphelpCacheControl(void);
 extern void func_NtCompareTokens(void);
@@ -203,6 +205,7 @@ extern void func_NtReadFile(void);
 extern void func_NtReadFileAsync(void);
 extern void func_NtReadFileLockWait(void);
 extern void func_NtSaveKey(void);
+extern void func_NtSerializeBoot(void);
 extern void func_NtSetDefaultLocale(void);
 extern void func_NtSetInformationFile(void);
 extern void func_NtSetInformationFile_Rename(void);
@@ -450,6 +453,7 @@ const struct test winetest_testlist[] =
     { "Breakpoint",                     func_Breakpoint },
     { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
+    { "ExceptionTrapFlag",              func_ExceptionTrapFlag },
     { "FastFail",                       func_FastFail },
     { "FatXSupport",                    func_FatXSupport },
     { "FileSystemRecognizers",          func_FileSystemRecognizers },
@@ -464,6 +468,7 @@ const struct test winetest_testlist[] =
     { "NtAdjustGroupsToken",            func_NtAdjustGroupsToken },
     { "NtAdjustPrivilegesToken",        func_NtAdjustPrivilegesToken },
     { "NtAllocateVirtualMemory",        func_NtAllocateVirtualMemory },
+    { "NtAllocateVirtualMemoryProtect", func_NtAllocateVirtualMemoryProtect },
     { "NtAllocateVirtualMemoryReset",   func_NtAllocateVirtualMemoryReset },
     { "NtApphelpCacheControl",          func_NtApphelpCacheControl },
     { "NtCompareTokens",                func_NtCompareTokens },
@@ -575,6 +580,7 @@ const struct test winetest_testlist[] =
     { "NtReadFileAsync",                func_NtReadFileAsync },
     { "NtReadFileLockWait",             func_NtReadFileLockWait },
     { "NtSaveKey",                      func_NtSaveKey},
+    { "NtSerializeBoot",                func_NtSerializeBoot },
     { "NtSetDefaultLocale",             func_NtSetDefaultLocale },
     { "NtSetInformationFile",           func_NtSetInformationFile },
     { "NtSetInformationFile_Rename",    func_NtSetInformationFile_Rename },

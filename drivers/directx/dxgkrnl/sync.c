@@ -1568,7 +1568,7 @@ DxgkpSyncAttachCorePage(
         ExFreePoolWithTag(Page, TAG_DXGK_SYNC);
         return STATUS_DELETE_PENDING;
     }
-    if ((InterlockedCompareExchange(&Core->TdrAffected, 0, 0) != 0 || InterlockedCompareExchange(&View->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE) && !Flags.NoSignal && !Flags.NoSignalMaxValueOnTdr)
+    if (InterlockedCompareExchange(&Core->TdrAffected, 0, 0) != 0 && !Flags.NoSignal && !Flags.NoSignalMaxValueOnTdr)
         InterlockedExchange64(&Core->FenceValue, -1);
     else
         InterlockedExchange64(&Core->FenceValue, (LONG64)InitialFenceValue);
@@ -1716,7 +1716,7 @@ DxgkSyncObjectAttachMonitoredPage(
         goto Fail;
     }
     SyncObj->Flags = Flags;
-    if ((InterlockedCompareExchange(&SyncObj->TdrAffected, 0, 0) != 0 || InterlockedCompareExchange(&SyncObj->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE) && !Flags.NoSignal && !Flags.NoSignalMaxValueOnTdr)
+    if (InterlockedCompareExchange(&SyncObj->TdrAffected, 0, 0) != 0 && !Flags.NoSignal && !Flags.NoSignalMaxValueOnTdr)
         InterlockedExchange64(&SyncObj->FenceValue, -1);
     else
         InterlockedExchange64(&SyncObj->FenceValue, (LONG64)InitialFenceValue);
@@ -1739,6 +1739,7 @@ DxgkSyncObjectAttachMonitoredPage(
     }
 #endif
 
+    ASSERT(!Flags.NoGPUAccess || SyncObj->MonitoredValueGpuVa == 0);
     *UserVa = SyncObj->MonitoredValueUserVa;
     if (GpuVa != NULL)
         *GpuVa = SyncObj->MonitoredValueGpuVa;
@@ -1894,29 +1895,15 @@ DxgkpCreateSynchronizationObjectInternal(
     }
     /*
      * NoGPUAccess says the fence value gets no GPU-visible address, so nothing
-     * on the GPU can read or write it.  Two combinations that asks for are
-     * contradictory, and Windows refuses both:
-     *
-     *   Shared -- a shared fence exists so another device can wait on it, and a
-     *   device waits on the GPU side.  Sharing a fence no GPU can see hands the
-     *   opener something it can only ever poll from the CPU, which is not what
-     *   the caller asked for and not what it will get told.
+     * on the GPU can read or write it.
      *
      *   Periodic -- a periodic fence is advanced by the display hardware on its
      *   own vblank cadence.  That advance is a GPU-side write, so a periodic
      *   fence with no GPU access has nothing to move it and would sit at its
      *   initial value forever while looking healthy.
-     *
-     * Both used to be accepted here, which is worse than refusing: the caller
-     * gets an object that behaves plausibly until something waits on it.
      */
-    if (Info->Flags.NoGPUAccess)
-    {
-        if (Info->Type == D3DDDI_PERIODIC_MONITORED_FENCE)
-            return STATUS_INVALID_PARAMETER;
-        if (Info->Type == D3DDDI_MONITORED_FENCE && Info->Flags.Shared)
-            return STATUS_INVALID_PARAMETER;
-    }
+    if (Info->Flags.NoGPUAccess && Info->Type == D3DDDI_PERIODIC_MONITORED_FENCE)
+        return STATUS_INVALID_PARAMETER;
     Status = DxgkReferenceOwnedDeviceByHandle(hDevice, PsGetCurrentProcess(), &Adapter, &Device);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -2044,7 +2031,7 @@ DxgkpCreateSynchronizationObjectInternal(
     }
 
     ExAcquireFastMutex(&Device->DeviceMutex);
-    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
+    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || !DxgkDeviceMemoryAvailable(Device))
     {
         Status = InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 ? STATUS_DELETE_PENDING : STATUS_DEVICE_REMOVED;
         ExReleaseFastMutex(&Device->DeviceMutex);
@@ -3588,6 +3575,24 @@ DxgkpSyncRefreshFromPage(
 #endif
 }
 
+static BOOLEAN
+DxgkpCpuWaitReached(
+    _In_ const DXGKRNL_CPU_WAIT_REQUEST *Request,
+    _In_ BOOLEAN WaitAny)
+{
+    ULONG Index;
+
+    ASSERT(Request->ObjectCount != 0);
+    for (Index = 0; Index < Request->ObjectCount; ++Index)
+    {
+        const BOOLEAN Reached = (UINT64)InterlockedCompareExchange64(&Request->Objects[Index]->FenceValue, 0, 0) >= Request->Targets[Index].TargetValue;
+
+        if (Reached == WaitAny)
+            return WaitAny;
+    }
+    return !WaitAny;
+}
+
 NTSTATUS
 NTAPI
 DxgkSyncObjectCpuWaitBatch(
@@ -3648,6 +3653,14 @@ DxgkSyncObjectCpuWaitBatch(
         Request->Targets[Index].Object = Request->Objects[Index];
         Request->Targets[Index].FenceValue = &Request->Objects[Index]->FenceValue;
         Request->Targets[Index].TargetValue = FenceValues[Index];
+    }
+    /* The fences of a lost device read the maximum value: a wait they satisfy succeeds, only a wait that would block is refused. */
+    if (DxgkpCpuWaitReached(Request, WaitAny))
+    {
+        if (Request->EventObjectReferenced)
+            KeSetEvent(Request->CompletionEvent, IO_NO_INCREMENT, FALSE);
+        DxgkpCpuWaitRequestDereference(Request);
+        return STATUS_SUCCESS;
     }
     ExInitializeWorkItem(&Request->CleanupWorkItem, DxgkpCpuWaitCleanupWorker, Request);
     DxgkSyncWaitCoreInitializeRequest(&Request->CoreRequest, Request->Targets, ObjectCount, WaitAny, DxgkpCpuWaitAdmission, DxgkpCpuWaitComplete, Request);

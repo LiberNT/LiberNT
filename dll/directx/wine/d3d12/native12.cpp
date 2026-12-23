@@ -7,6 +7,7 @@
 
 #include "native12.h"
 #include "../d3d11/nativeerror.h"
+#include "../d3d11/nativeadapter.h"
 #include "native12_device.h"
 #include "native12_objects.h"
 #include <assert.h>
@@ -655,13 +656,11 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;
     luid = desc.AdapterLuid;
+    render_luid = luid;
     d3d12_dred_enablement(&dred_auto_breadcrumbs, &dred_page_fault);
     configuration_flags = d3d12_device_configuration_flags();
 
-    D3DKMT_OPENADAPTERFROMLUID open = {};
-    open.AdapterLuid = desc.AdapterLuid;
-    if (FAILED(hr = Native12StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return DXGI_ERROR_UNSUPPORTED;
-    km_adapter = open.hAdapter;
+    if (FAILED(NativeOpenRenderAdapter(&render_luid, &km_adapter))) return DXGI_ERROR_UNSUPPORTED;
 
     D3DKMT_UMDFILENAMEINFO name = {};
     name.Version = KMTUMDVERSION_DX12;
@@ -876,8 +875,8 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     QueryCaps(D3D12DDICAPS_TYPE_GPUVA_CAPS, &node, &gpuva, sizeof(gpuva));
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0098)
         QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0098, NULL, &gpu_upload, sizeof(gpu_upload));
-    else
-        gpu_upload.L1MemoryFullyCpuAccessible = memory.UMA;
+    /* GPU upload heaps of a UMA adapter are in L0. */
+    if (memory.UMA) gpu_upload.L1MemoryFullyCpuAccessible = TRUE;
     TRACE("UMA %u, cache coherent %u, L1 fully CPU accessible %u.\n", memory.UMA, memory.CacheCoherent,
             gpu_upload.L1MemoryFullyCpuAccessible);
     if (FAILED(QueryCaps(D3D12DDICAPS_TYPE_0022_TEXTURE_LAYOUT, NULL, &layouts, sizeof(layouts))))

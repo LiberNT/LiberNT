@@ -32,9 +32,6 @@ typedef struct _WINPRINT_HANDLE
     PWSTR pwszDocumentName;
     PWSTR pwszOutputFile;
     PWSTR pwszPrinterPort;
-
-    volatile LONG lCancelled;
-    volatile LONG lPaused;
 }
 WINPRINT_HANDLE, *PWINPRINT_HANDLE;
 

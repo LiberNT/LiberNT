@@ -262,6 +262,9 @@ static HRESULT WINAPI connection_put_CommandTimeout( _Connection *iface, LONG ti
 {
     struct connection *connection = impl_from_Connection( iface );
     TRACE( "%p, %ld\n", connection, timeout );
+#ifdef __LIBERNT__
+    if (timeout < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
     connection->timeout = timeout;
     return S_OK;
 }
@@ -278,6 +281,10 @@ static HRESULT WINAPI connection_put_ConnectionTimeout( _Connection *iface, LONG
 {
     struct connection *connection = impl_from_Connection( iface );
     TRACE( "%p, %ld\n", connection, timeout );
+#ifdef __LIBERNT__
+    if (connection->state != adStateClosed) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (timeout < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
     connection->conn_timeout = timeout;
     return S_OK;
 }
@@ -451,12 +458,26 @@ static HRESULT WINAPI connection_get_Errors( _Connection *iface, Errors **obj )
 
 static HRESULT WINAPI connection_get_DefaultDatabase( _Connection *iface, BSTR *str )
 {
+#ifdef __LIBERNT__
+    struct connection *connection = impl_from_Connection( iface );
+
+    if (connection->state == adStateClosed)
+    {
+        if (str) *str = NULL;
+        return MAKE_ADO_HRESULT( adErrObjectClosed );
+    }
+#endif
     FIXME( "%p, %p\n", iface, str );
     return E_NOTIMPL;
 }
 
 static HRESULT WINAPI connection_put_DefaultDatabase( _Connection *iface, BSTR str )
 {
+#ifdef __LIBERNT__
+    struct connection *connection = impl_from_Connection( iface );
+
+    if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+#endif
     FIXME( "%p, %s\n", iface, debugstr_w(str) );
     return E_NOTIMPL;
 }
@@ -550,6 +571,10 @@ static HRESULT WINAPI connection_put_CursorLocation( _Connection *iface, CursorL
 
     TRACE( "%p, %u\n", iface, cursor_loc );
 
+#ifdef __LIBERNT__
+    if (cursor_loc < adUseNone || cursor_loc > adUseClient)
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
     connection->location = cursor_loc;
     return S_OK;
 }
@@ -570,6 +595,11 @@ static HRESULT WINAPI connection_put_Mode( _Connection *iface, ConnectModeEnum m
 
     TRACE( "%p, %u\n", iface, mode );
 
+#ifdef __LIBERNT__
+    if (connection->state != adStateClosed) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (mode & ~(adModeReadWrite | adModeShareExclusive | adModeShareDenyNone))
+        return MAKE_ADO_HRESULT( adErrIllegalOperation );
+#endif
     connection->mode = mode;
     return S_OK;
 }
@@ -594,6 +624,9 @@ static HRESULT WINAPI connection_put_Provider( _Connection *iface, BSTR str )
     TRACE( "%p, %s\n", iface, debugstr_w(str) );
 
     if (!str) return MAKE_ADO_HRESULT(adErrInvalidArgument);
+#ifdef __LIBERNT__
+    if (!*str) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
 
     if (!(provider = wcsdup( str ))) return E_OUTOFMEMORY;
     free( connection->provider );

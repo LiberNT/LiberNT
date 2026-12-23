@@ -44,7 +44,6 @@ static LONG Pins, PinsTaken;
 static BOOLEAN RefusesCalls, WaitResult, TransactionHeld;
 static VOID (*AtRefusal)(VOID);
 
-/* The other processor runs on its own stack; it gives way where it would wait */
 static ucontext_t MainProcessor, OtherProcessor;
 static UCHAR OtherStack[1 << 20];
 static VOID (*OtherWork)(VOID);
@@ -142,7 +141,6 @@ static PDXGKRNL_PRESENT_QUEUE Queue(ULONG Source)
     return &((PDXGKRNL_PRESENT_QUEUE)Adapter.PresentQueues)[Source];
 }
 
-/* The reset of another program's engine ends after the given number of waits, unless the adapter goes away */
 BOOLEAN DxgkWaitOutKmdReset(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d)
 {
     HOST_CHECK_MSG(a == &Adapter && d == &Device, "%s: the wait is for another adapter or device", Case);
@@ -201,7 +199,6 @@ NTSTATUS DxgkVidMmDestroyPresentBinding(PDXGKRNL_DEVICE d, PDXGKVMM_ALLOCATION A
     return STATUS_SUCCESS;
 }
 
-/* The buffers have their address as their handle */
 LARGE_INTEGER DxgkVidMmGetAllocationPrimaryAddress(PDXGKVMM_ALLOCATION Allocation)
 {
     LARGE_INTEGER Address;
@@ -389,7 +386,6 @@ static VOID Finish(LONG ScanoutPins)
     HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%s: %u allocations, %u frees", Case, HostPoolAllocations, HostPoolFrees);
 }
 
-/* The driver reports the v-sync that latched the new buffer */
 static VOID VSync(VOID)
 {
     DXGKARGCB_NOTIFY_INTERRUPT_DATA Data;
@@ -443,7 +439,6 @@ static VOID Flip(VOID)
     DxgkpReleasePresentEntry(&Entry);
 }
 
-/* The flip waits for the resets, then is programmed once and shown */
 static VOID ResetsEnd(PCSTR Name, ULONG Resets)
 {
     Start(Name);
@@ -478,7 +473,6 @@ static VOID ResetEnds(VOID)
 }
 static VOID QueuesStop(VOID) { Adapter.PresentQueueStopping = 1; }
 
-/* Where waiting cannot help, the flip fails as before without programming the source */
 static VOID Fails(PCSTR Name, BOOLEAN Blocked, VOID (*Meanwhile)(VOID), BOOLEAN AdapterGoes, ULONG ExpectedWaits)
 {
     Start(Name);
@@ -518,7 +512,6 @@ static VOID Build(VOID)
     DxgkpReleasePresentEntry(&Entry);
 }
 
-/* The presenting thread builds its flip across resets of another program's engine */
 static VOID BuildAcrossResets(PCSTR Name, ULONG Resets)
 {
     Start(Name);
@@ -536,7 +529,6 @@ static VOID BuildAcrossResets(PCSTR Name, ULONG Resets)
     Finish(0);
 }
 
-/* Where waiting cannot help, the build fails as before without calling the driver */
 static VOID BuildFails(PCSTR Name, BOOLEAN Blocked, VOID (*Meanwhile)(VOID), BOOLEAN AdapterGoes, ULONG ExpectedWaits)
 {
     Start(Name);
