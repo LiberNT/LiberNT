@@ -20,6 +20,7 @@ list(APPEND SOURCE
     ExportForwarders.c
     IsValidRelativeSecurityDescriptor.c
     LoadStringBase.c
+    MappedFileCoherency.c
     NamedPipeAttribute.c
     ObjectCreation.c
     OfferVirtualMemory.c
