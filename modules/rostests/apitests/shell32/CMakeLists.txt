@@ -67,6 +67,7 @@ list(APPEND SOURCE
     SHGetFolderPathToken.cpp
     SHSetFolderPath.cpp
     RealShellExecuteEx.cpp
+    ScriptFiles.c
     RecycleBin.cpp
     RecentDocs.cpp
     RunFileDlg.cpp
