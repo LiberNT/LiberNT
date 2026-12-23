@@ -192,6 +192,8 @@ private:
     void Refresh();
     void RefreshNow();
     void UpdateTitle(CabinetTab *tab);
+    BOOL OpeningName(CabinetTab *tab, PWSTR name, UINT cchName);
+    void ShowOpeningName(CabinetTab *tab);
     void UpdateAddress();
     void NavigateToAddress(LPCWSTR text);
     void EditAddress();

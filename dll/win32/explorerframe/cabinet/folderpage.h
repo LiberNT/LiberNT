@@ -39,7 +39,6 @@ private:
     HWND m_Retry;
     HFONT m_TitleFont;
     HFONT m_TextFont;
-    HBRUSH m_Brush;
     FOLDER_WAIT_STATE m_State;
     RECT m_Spinner;
     UINT m_Frame;

@@ -2764,6 +2764,7 @@ CCabinetWindow::OpenPath(PCWSTR path, BOOL select, int showCmd, PCWSTR readyEven
         return E_FAIL;
     }
     ActiveTab()->OpenSelect = select;
+    ShowOpeningName(ActiveTab());
     if (ActiveTab()->Wait.State != FolderWaitQuiet)
         ShowPending();
     return S_OK;
@@ -3650,6 +3651,7 @@ CCabinetWindow::OpenSlowFolder(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl, PCWSTR t
         FolderWaitAnswer(&tab->Wait, ticket, ERROR_NOT_ENOUGH_MEMORY);
     else
         SetTimer(m_hwnd, IDT_CABINET_OPENING, CABINET_OPENING_QUIET_MS, NULL);
+    ShowOpeningName(tab);
     SignalReady();
     UpdateFolderPage();
     UpdateCommands();
@@ -3719,6 +3721,7 @@ CCabinetWindow::RetryOpening()
         SHStrDupW(tab->OpenText, &text);
     OpenSlowFolder(tab, pidl, text, tab->OpenHistory);
     tab->OpenSelect = select;
+    ShowOpeningName(tab);
     m_FolderPage.Focus();
     ILFree(pidl);
     CoTaskMemFree(text);
@@ -3786,12 +3789,42 @@ CCabinetWindow::OnFolderOpened(ULONG ticket, CFolderOpen *open)
     CoTaskMemFree(text);
 }
 
+/* FALSE where the tab opens nothing in the background */
+BOOL
+CCabinetWindow::OpeningName(CabinetTab *tab, PWSTR name, UINT cchName)
+{
+    PWSTR text = NULL;
+
+    name[0] = UNICODE_NULL;
+    if (tab->OpenText)
+        SHStrDupW(tab->OpenText, &text);
+    else if (tab->OpenPidl)
+        SHGetNameFromIDList(tab->OpenPidl, SIGDN_DESKTOPABSOLUTEEDITING, &text);
+    if (text && tab->OpenSelect)
+        PathRemoveFileSpecW(text);
+    if (text)
+        StringCchCopyW(name, cchName, text);
+    CoTaskMemFree(text);
+    return name[0] != UNICODE_NULL;
+}
+
+/* a tab that shows no folder yet says where it goes */
+void
+CCabinetWindow::ShowOpeningName(CabinetTab *tab)
+{
+    if (tab->Pidl)
+        return;
+    UpdateTitle(tab);
+    if (tab == ActiveTab())
+        UpdateAddress();
+    SyncTabs();
+}
+
 void
 CCabinetWindow::UpdateFolderPage()
 {
     CabinetTab *tab = ActiveTab();
     WCHAR server[MAX_PATH];
-    PWSTR name = NULL;
 
     if (!m_FolderPage.Window())
         return;
@@ -3800,12 +3833,7 @@ CCabinetWindow::UpdateFolderPage()
         m_FolderPage.Hide();
         return;
     }
-    if (tab->OpenText)
-        SHStrDupW(tab->OpenText, &name);
-    else
-        SHGetNameFromIDList(tab->OpenPidl, SIGDN_DESKTOPABSOLUTEEDITING, &name);
-    StringCchCopyW(server, _countof(server), name ? name : L"");
-    CoTaskMemFree(name);
+    OpeningName(tab, server, _countof(server));
     if (tab->Wait.State == FolderWaitSpinner && PathIsUNCW(server))
         server[2 + wcscspn(server + 2, L"\\")] = UNICODE_NULL;
     m_FolderPage.Show(tab->Wait.State, server, tab->Wait.Error);
@@ -4759,15 +4787,17 @@ CCabinetWindow::UpdateTitle(CabinetTab *tab)
     PWSTR name = NULL;
     WCHAR title[MAX_PATH + 32], folder[_countof(tab->Title)];
 
-    if (!tab || !tab->Pidl)
+    if (!tab || (!tab->Pidl && !OpeningName(tab, title, _countof(title))))
         return;
-    if (SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_NORMALDISPLAY, &name)))
+    if (!tab->Pidl)
+        StringCchCopyW(tab->Title, _countof(tab->Title), PathFindFileNameW(title));
+    else if (SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_NORMALDISPLAY, &name)))
     {
         StringCchCopyW(tab->Title, _countof(tab->Title), name);
         CoTaskMemFree(name);
     }
     StringCchCopyW(folder, _countof(folder), tab->Title);
-    if (SHRegGetBoolUSValueW(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState", L"FullPath", FALSE, FALSE) &&
+    if (SHRegGetBoolUSValueW(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState", L"FullPath", FALSE, FALSE) && tab->Pidl &&
         SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_DESKTOPABSOLUTEEDITING, &name)))
     {
         StringCchCopyW(tab->Title, _countof(tab->Title), name);
@@ -4791,9 +4821,12 @@ void
 CCabinetWindow::UpdateAddress()
 {
     CabinetTab *tab = ActiveTab();
+    WCHAR name[MAX_PATH] = L"";
 
+    if (tab && !tab->Pidl)
+        OpeningName(tab, name, _countof(name));
     if (m_AddressBand)
-        m_AddressBand->SetLocation(tab ? tab->Pidl : NULL);
+        m_AddressBand->SetLocation(tab ? tab->Pidl : NULL, name);
 }
 
 void

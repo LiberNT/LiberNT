@@ -15,7 +15,7 @@
 #define SPINNER_DOTS 8
 
 CFolderPage::CFolderPage() :
-    m_hwnd(NULL), m_Title(NULL), m_Text(NULL), m_Retry(NULL), m_TitleFont(NULL), m_TextFont(NULL), m_Brush(NULL),
+    m_hwnd(NULL), m_Title(NULL), m_Text(NULL), m_Retry(NULL), m_TitleFont(NULL), m_TextFont(NULL),
     m_State(FolderWaitIdle), m_Spinner(), m_Frame(0)
 {
 }
@@ -24,8 +24,6 @@ CFolderPage::~CFolderPage()
 {
     if (m_hwnd)
         DestroyWindow(m_hwnd);
-    if (m_Brush)
-        DeleteObject(m_Brush);
 }
 
 int
@@ -188,19 +186,18 @@ CFolderPage::PaintSpinner(HDC dc)
 {
     static const int dots[SPINNER_DOTS][2] = { { 1000, 0 }, { 707, 707 }, { 0, 1000 }, { -707, 707 },
                                                { -1000, 0 }, { -707, -707 }, { 0, -1000 }, { 707, -707 } };
-    CabinetPalette palette;
+    COLORREF text = GetSysColor(COLOR_WINDOWTEXT), back = GetSysColor(COLOR_WINDOW);
     int size = m_Spinner.right - m_Spinner.left, dot = max(1, size / 10), radius = size / 2 - dot - 1;
     int x = (m_Spinner.left + m_Spinner.right) / 2, y = (m_Spinner.top + m_Spinner.bottom) / 2;
     HGDIOBJ pen = SelectObject(dc, GetStockObject(NULL_PEN));
 
-    CabinetGetPalette(&palette);
     for (UINT i = 0; i < SPINNER_DOTS; i++)
     {
         int weight = 255 - (int)((m_Frame + SPINNER_DOTS - i) % SPINNER_DOTS) * 28;
         HBRUSH brush = CreateSolidBrush(
-            RGB((GetRValue(palette.Text) * weight + GetRValue(palette.Body) * (255 - weight)) / 255,
-                (GetGValue(palette.Text) * weight + GetGValue(palette.Body) * (255 - weight)) / 255,
-                (GetBValue(palette.Text) * weight + GetBValue(palette.Body) * (255 - weight)) / 255));
+            RGB((GetRValue(text) * weight + GetRValue(back) * (255 - weight)) / 255,
+                (GetGValue(text) * weight + GetGValue(back) * (255 - weight)) / 255,
+                (GetBValue(text) * weight + GetBValue(back) * (255 - weight)) / 255));
         HGDIOBJ old = SelectObject(dc, brush);
         int cx = x + dots[i][0] * radius / 1000, cy = y + dots[i][1] * radius / 1000;
 
@@ -229,7 +226,6 @@ LRESULT
 CFolderPage::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 {
     HWND hwnd = m_hwnd;
-    CabinetPalette palette;
 
     switch (msg)
     {
@@ -244,13 +240,9 @@ CFolderPage::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_ERASEBKGND:
         {
             RECT client;
-            HBRUSH brush;
 
-            CabinetGetPalette(&palette);
-            brush = CreateSolidBrush(palette.Body);
             GetClientRect(m_hwnd, &client);
-            FillRect((HDC)wParam, &client, brush);
-            DeleteObject(brush);
+            FillRect((HDC)wParam, &client, GetSysColorBrush(COLOR_WINDOW));
             return TRUE;
         }
         case WM_PAINT:
@@ -265,13 +257,9 @@ CFolderPage::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         }
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
-            CabinetGetPalette(&palette);
-            if (m_Brush)
-                DeleteObject(m_Brush);
-            m_Brush = CreateSolidBrush(palette.Body);
-            SetTextColor((HDC)wParam, palette.Text);
-            SetBkColor((HDC)wParam, palette.Body);
-            return (LRESULT)m_Brush;
+            SetTextColor((HDC)wParam, GetSysColor(COLOR_WINDOWTEXT));
+            SetBkColor((HDC)wParam, GetSysColor(COLOR_WINDOW));
+            return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
         case WM_COMMAND:
             return SendMessageW(GetParent(m_hwnd), msg, wParam, lParam);
         case WM_NCDESTROY:
