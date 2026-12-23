@@ -91,6 +91,12 @@ typedef struct _SMBC_LOCK {
     BOOL There;                     /* the server knows it, or may know it */
 } SMBC_LOCK, *PSMBC_LOCK;
 
+/* a share a file was asked for on or a folder was listed of since the logon session began */
+typedef struct _SMBC_USED {
+    struct _SMBC_USED *Next;
+    WCHAR Share[ANYSIZE_ARRAY];
+} SMBC_USED, *PSMBC_USED;
+
 /* Link, Listed and References belong to the table; what follows Lock belongs to Lock */
 typedef struct _SMBC_SESSION {
     LIST_ENTRY Link;
@@ -107,6 +113,7 @@ typedef struct _SMBC_SESSION {
     BOOL Sign;
     BOOL Guest;
     BOOL HaveCred;
+    struct _SMBC_USED *UsedShares;  /* belongs to the table */
     SMBC_CRED_RECORD Cred;
     SMBC_CRED_RECORD Refused;
     NTSTATUS RefusedStatus;
@@ -222,9 +229,15 @@ PSMBC_SESSION SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId);
 VOID SmbcSessionReference(PSMBC_SESSION Session);
 VOID SmbcSessionRelease(PSMBC_SESSION Session);
 ULONG SmbcSessionsSnapshot(PSMBC_SESSION **Sessions);
+VOID SmbcShareUse(PSMBC_SESSION Session, PCWSTR Share);
+BOOL SmbcShareWasUsed(PSMBC_SESSION Session, PCWSTR Share);
 PSMBC_OPEN SmbcOpenInsert(PSMBC_SESSION Session, const UCHAR *FileId, UINT32 TreeId, const SMB2_CREATE_RESULT *Create,
                           BOOL IsDirectory, PCSTR Path, PCWSTR Share, WCHAR Drive);
-ULONG SmbcOpensSnapshot(const LUID *LogonId, PCWSTR Remote, WCHAR Drive, PSMBC_OPEN *Opens, ULONG Max);
+VOID SmbcHeldInsert(PSMBC_SESSION Session, PSMBC_HELD Held);
+VOID SmbcHeldUnlink(PSMBC_SESSION Session, PSMBC_HELD Held);
+PSMBC_HELD SmbcHeldUnlinkAll(PSMBC_SESSION Session);
+ULONG SmbcFilesCount(const LUID *LogonId, PCWSTR Remote);
+ULONG SmbcOpensSnapshot(const LUID *LogonId, WCHAR Drive, PSMBC_OPEN *Opens, ULONG Max);
 PSMBC_OPEN SmbcOpenAcquire(ULONGLONG Id);
 VOID SmbcOpenRelease(PSMBC_OPEN Open);
 BOOL SmbcOpenRemove(PSMBC_OPEN Open);
@@ -245,7 +258,7 @@ BOOL SmbcOpensMayChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path);
 
 /* engine.c */
 NTSTATUS SmbcCloseFile(PSMBC_SESSION Session, UINT32 TreeId, const UCHAR *FileId, DWORD TimeoutMs);
-ULONG SmbcOpensCount(const LUID *LogonId, PCWSTR Remote, WCHAR Drive);
+ULONG SmbcOpensCount(const LUID *LogonId, WCHAR Drive);
 VOID SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive);
 
 /* connection.c: the opens of an upcall, entered with Session->Lock */

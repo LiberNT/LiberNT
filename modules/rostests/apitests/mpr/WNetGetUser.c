@@ -28,6 +28,15 @@ static void CheckUser(LPCWSTR Name, DWORD Error, LPCWSTR Expected)
         Result = WNetGetUserW(Name, User, &Size);
         ok(Result == ERROR_MORE_DATA && Size == Needed, "%ls: %lu, size %lu, expected %lu\n", Name ? Name : L"(null)", Result,
            Size, Needed);
+        if (Name)
+        {
+            Size = Needed - 1;
+            Result = WNetGetUserW(Name, NULL, &Size);
+            ok(Result == ERROR_MORE_DATA && Size == Needed, "%ls: %lu, size %lu without a buffer\n", Name, Result, Size);
+            Size = Needed;
+            Result = WNetGetUserW(Name, NULL, &Size);
+            ok(Result == NO_ERROR && Size == Needed, "%ls: %lu, size %lu without a buffer\n", Name, Result, Size);
+        }
     }
 
     if (Name)
@@ -42,7 +51,7 @@ static void CheckUser(LPCWSTR Name, DWORD Error, LPCWSTR Expected)
 
 START_TEST(WNetGetUser)
 {
-    WCHAR Root[MAX_PATH], Server[MAX_PATH], Own[256], Account[64], Password[64], Local[] = L"Z:";
+    WCHAR Root[MAX_PATH], Name[MAX_PATH + 8], Server[MAX_PATH], Own[256], Account[64], Password[64], Local[] = L"Z:";
     DWORD Size = _countof(Own), Mask = GetLogicalDrives(), Error;
     NETRESOURCEW Resource = { 0 };
 
@@ -76,4 +85,19 @@ START_TEST(WNetGetUser)
     Error = WNetCancelConnection2W(Local, 0, TRUE);
     ok(Error == NO_ERROR, "WNetCancelConnection2W returned %lu\n", Error);
     CheckUser(Local, ERROR_NOT_CONNECTED, L"");
+
+    Resource.lpLocalName = NULL;
+    Error = WNetAddConnection2W(&Resource, Password, Account, 0);
+    ok(Error == NO_ERROR, "WNetAddConnection2W returned %lu\n", Error);
+    if (Error != NO_ERROR)
+        return;
+    CheckUser(Root, NO_ERROR, Account);
+    wcscpy(Name, Root);
+    CheckUser(_wcsupr(Name), NO_ERROR, Account);
+    CheckUser(wcscat(Name, L"\\"), ERROR_NOT_CONNECTED, L"");
+    CheckUser(wcscat(Name, L"folder"), ERROR_NOT_CONNECTED, L"");
+    CheckUser(Server, ERROR_NOT_CONNECTED, L"");
+    Error = WNetCancelConnection2W(Root, 0, TRUE);
+    ok(Error == NO_ERROR, "WNetCancelConnection2W returned %lu\n", Error);
+    CheckUser(Root, ERROR_NOT_CONNECTED, L"");
 }

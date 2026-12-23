@@ -202,7 +202,7 @@ MappingCommandUnmap(WCHAR **Fields, ULONG Count, const LUID *LogonId, WCHAR *Rev
         return ERROR_NOT_CONNECTED;
     if (Mapping->Local[0] != 0)
     {
-        if (SmbcOpensCount(LogonId, NULL, Mapping->Local[0]) != 0)
+        if (SmbcOpensCount(LogonId, Mapping->Local[0]) != 0)
         {
             if (!Force)
                 return NERR_OpenFiles;
@@ -237,7 +237,7 @@ MappingFormatLine(const SMBC_MAPPING *Mapping, WCHAR *Text, ULONG TextChars)
     Length = _snwprintf(Text, TextChars - 1, L"%s|%s|%s|%u|%u|%u|%u" SMBC_CTL_LINE_END, Mapping->Local, Mapping->Remote,
                         Mapping->User, Mapping->Flags,
                         SmbcSessionIsConnected(Share, &Mapping->LogonId) ? USE_OK : USE_DISCONN,
-                        SmbcOpensCount(&Mapping->LogonId, Share, 0), Connections);
+                        SmbcFilesCount(&Mapping->LogonId, Share), Connections);
     if (Length < 0 || (ULONG)Length >= TextChars - 1)
         return 0;
     return (ULONG)Length;

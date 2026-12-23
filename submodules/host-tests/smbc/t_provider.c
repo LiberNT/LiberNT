@@ -30,6 +30,7 @@ static WCHAR OfferedUser[64];
 static ULONG TypedCount, Prompts, ConsolePrompts, Logons, Maps, Saves, Unmaps;
 static DWORD Reasons[8], ServerError, ShareError, LastError;
 static WCHAR PromptServer[64], MapRequest[256], SavedUser[64], SavedPassword[64], SavedTarget[64];
+static PCWSTR UsedShare;
 static PCWSTR Mapping;                      /* the engine's answer for Z: */
 static BOOL LastHadUser, LastHadPassword, EngineAttached, GiveUpLate;
 static LONG KnownInUse;
@@ -51,7 +52,7 @@ static DWORD SmbcCtlExecuteWait(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PU
         if (ServerError != NO_ERROR)
             Error = ServerError;
         else if (wcscmp(Logon.User, L"nasuser") || wcscmp(Logon.Password, L"right"))
-            Error = ERROR_LOGON_FAILURE;
+            Error = !_wcsicmp(Logon.Share, L"IPC$") || (UsedShare != NULL && !_wcsicmp(Logon.Share, UsedShare)) ? ERROR_LOGON_FAILURE : ERROR_INVALID_PASSWORD;
     }
     else if (!wcsncmp(Request, L"MAP|", 4))
     {
@@ -62,7 +63,7 @@ static DWORD SmbcCtlExecuteWait(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PU
         Unmaps++;
     else if (!wcsncmp(Request, L"GET|", 4))
     {
-        if (!wcscmp(Request, L"GET|Z:") && Mapping != NULL)
+        if (Mapping != NULL && (Mapping[0] == L'|' || !wcscmp(Request, L"GET|Z:")))
         {
             wcscpy(Reply, Mapping);
             *ReplyChars = (ULONG)wcslen(Reply) + 1;
@@ -313,6 +314,8 @@ BOOLEAN WINAPI GetUserNameExW(EXTENDED_NAME_FORMAT Format, LPWSTR Buffer, PULONG
 static VOID CheckUser(VOID)
 {
     static WCHAR Upper[] = L"Z:", Lower[] = L"z:", Other[] = L"Q:", Share[] = L"\\\\nas\\data";
+    static WCHAR ShareUpper[] = L"\\\\NAS\\Data", ShareSlash[] = L"\\\\nas\\data\\";
+    static WCHAR Folder[] = L"\\\\nas\\data\\folder", Server[] = L"\\\\nas";
     WCHAR User[16];
     DWORD Size = 16;
 
@@ -333,7 +336,21 @@ static VOID CheckUser(VOID)
     Mapping = L"Z:|\\\\nas\\data||1|0|0|1";
     Size = 16;
     HOST_CHECK(NPGetUser(Upper, User, &Size) == WN_SUCCESS && !wcscmp(User, L"PC\\tester"));
+    HOST_CHECK(NPGetUser(Upper, NULL, &Size) == WN_SUCCESS && Size == 16);
+
+    /* a share without a letter: the exact name only */
+    Mapping = L"|\\\\nas\\data|nasuser|0|0|0|1";
+    HOST_CHECK(NPGetUser(Share, User, &Size) == WN_SUCCESS && Size == 16 && !wcscmp(User, L"nasuser"));
+    HOST_CHECK(NPGetUser(ShareUpper, User, &Size) == WN_SUCCESS && !wcscmp(User, L"nasuser"));
+    HOST_CHECK(NPGetUser(ShareSlash, User, &Size) == WN_NOT_CONNECTED && Size == 16);
+    HOST_CHECK(NPGetUser(Folder, User, &Size) == WN_NOT_CONNECTED);
+    HOST_CHECK(NPGetUser(Server, User, &Size) == WN_NOT_CONNECTED);
+    HOST_CHECK(NPGetUser(ShareUpper, NULL, &Size) == WN_SUCCESS && Size == 16);
+    Size = 3;
+    HOST_CHECK(NPGetUser(Share, NULL, &Size) == WN_MORE_DATA && Size == 8);
     Mapping = NULL;
+    Size = 16;
+    HOST_CHECK(NPGetUser(Share, User, &Size) == WN_NOT_CONNECTED);
 }
 
 static VOID CheckHeard(VOID)
@@ -374,7 +391,18 @@ int main(void)
     HOST_CHECK_MSG(Error == ERROR_INVALID_PASSWORD && Prompts == 0 && LastHadUser && LastHadPassword, "wrong password: %u",
                    (unsigned)Error);
     Error = Connect(User, Bad, CONNECT_TEMPORARY, Right, 1);
-    HOST_CHECK_MSG(Error == ERROR_LOGON_FAILURE && Prompts == 0, "a temporary connection: %u", (unsigned)Error);
+    HOST_CHECK_MSG(Error == ERROR_INVALID_PASSWORD && Prompts == 0, "a temporary connection: %u", (unsigned)Error);
+    UsedShare = L"other";
+    Error = Connect(User, Bad, 0, Right, 1);
+    HOST_CHECK_MSG(Error == ERROR_INVALID_PASSWORD && Prompts == 0, "another share was used: %u", (unsigned)Error);
+    UsedShare = L"data";
+    Error = Connect(User, Bad, 0, Right, 1);
+    HOST_CHECK_MSG(Error == ERROR_LOGON_FAILURE && Prompts == 0, "wrong password for a used server: %u", (unsigned)Error);
+    Error = Connect(User, Bad, CONNECT_TEMPORARY, Right, 1);
+    HOST_CHECK_MSG(Error == ERROR_LOGON_FAILURE && Prompts == 0, "a used server, temporary: %u", (unsigned)Error);
+    Error = Connect(NULL, NULL, CONNECT_INTERACTIVE, WrongThenRight, 2);
+    HOST_CHECK(Error == WN_SUCCESS && Prompts == 2 && Reasons[0] == NO_ERROR && Reasons[1] == ERROR_LOGON_FAILURE);
+    UsedShare = NULL;
     HOST_CHECK_MSG(!wcscmp(User, L"NAS\\nasuser") && !wcscmp(Bad, L"wrong"), "the caller's strings were changed");
 
     Error = Connect(Plain, Good, CONNECT_INTERACTIVE | CONNECT_UPDATE_PROFILE, Right, 1);

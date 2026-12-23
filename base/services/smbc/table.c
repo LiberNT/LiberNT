@@ -73,6 +73,7 @@ VOID
 SmbcSessionRelease(PSMBC_SESSION Session)
 {
     LONG References = InterlockedDecrement(&Session->References);
+    PSMBC_USED Used;
 
     assert(References >= 0);
     if (References != 0)
@@ -89,6 +90,11 @@ SmbcSessionRelease(PSMBC_SESSION Session)
     assert(Session->OpenCount == 0);
     DeleteCriticalSection(&Session->Lock);
     free(Session->Trees);
+    while ((Used = Session->UsedShares) != NULL)
+    {
+        Session->UsedShares = Used->Next;
+        free(Used);
+    }
     SecureZeroMemory(&Session->Cred, sizeof(Session->Cred));
     SecureZeroMemory(&Session->Refused, sizeof(Session->Refused));
     SecureZeroMemory(&Session->Lent, sizeof(Session->Lent));
@@ -240,6 +246,44 @@ SmbcSessionsSnapshot(PSMBC_SESSION **Sessions)
         }
     LeaveCriticalSection(&g_TablesLock);
     return Count;
+}
+
+static BOOL
+SmbcShareIsListed(PSMBC_SESSION Session, PCWSTR Share)
+{
+    PSMBC_USED Used;
+
+    for (Used = Session->UsedShares; Used != NULL && _wcsicmp(Used->Share, Share) != 0; Used = Used->Next)
+        ;
+    return Used != NULL;
+}
+
+VOID
+SmbcShareUse(PSMBC_SESSION Session, PCWSTR Share)
+{
+    PSMBC_USED Used;
+
+    assert(Share[0] != 0);
+    EnterCriticalSection(&g_TablesLock);
+    if (!SmbcShareIsListed(Session, Share) &&
+        (Used = malloc(FIELD_OFFSET(SMBC_USED, Share) + (wcslen(Share) + 1) * sizeof(WCHAR))) != NULL)
+    {
+        wcscpy(Used->Share, Share);
+        Used->Next = Session->UsedShares;
+        Session->UsedShares = Used;
+    }
+    LeaveCriticalSection(&g_TablesLock);
+}
+
+BOOL
+SmbcShareWasUsed(PSMBC_SESSION Session, PCWSTR Share)
+{
+    BOOL Used;
+
+    EnterCriticalSection(&g_TablesLock);
+    Used = SmbcShareIsListed(Session, Share);
+    LeaveCriticalSection(&g_TablesLock);
+    return Used;
 }
 
 PSMBC_OPEN
@@ -576,29 +620,140 @@ SmbcOpenRelease(PSMBC_OPEN Open)
     free(Open);
 }
 
-/* the opens of a logon on \\server\share, or through a drive letter: how many there are, and up to Max of them with a
- * reference each that the caller releases */
+/* Session->Held changes under Session->Lock and g_TablesLock: who only counts needs no session's lock */
+VOID
+SmbcHeldInsert(PSMBC_SESSION Session, PSMBC_HELD Held)
+{
+    EnterCriticalSection(&g_TablesLock);
+    Held->Next = Session->Held;
+    Session->Held = Held;
+    Session->HeldCount++;
+    LeaveCriticalSection(&g_TablesLock);
+}
+
+VOID
+SmbcHeldUnlink(PSMBC_SESSION Session, PSMBC_HELD Held)
+{
+    PSMBC_HELD *Link = &Session->Held;
+
+    EnterCriticalSection(&g_TablesLock);
+    while (*Link != Held)
+    {
+        assert(*Link != NULL);
+        Link = &(*Link)->Next;
+    }
+    *Link = Held->Next;
+    assert(Session->HeldCount != 0);
+    Session->HeldCount--;
+    LeaveCriticalSection(&g_TablesLock);
+}
+
+PSMBC_HELD
+SmbcHeldUnlinkAll(PSMBC_SESSION Session)
+{
+    PSMBC_HELD Held;
+
+    EnterCriticalSection(&g_TablesLock);
+    Held = Session->Held;
+    Session->Held = NULL;
+    Session->HeldCount = 0;
+    LeaveCriticalSection(&g_TablesLock);
+    return Held;
+}
+
+/* the next open file of a session on a share after Open, or the first */
+static PSMBC_OPEN
+SmbcFilesNext(PSMBC_SESSION Session, PCWSTR Share, PSMBC_OPEN Open)
+{
+    ULONG i = Open != NULL ? (ULONG)(Open->Id % SMBC_OPEN_BUCKETS) : 0;
+    PLIST_ENTRY Entry = Open != NULL ? Open->Link.Flink : g_Opens[0].Flink;
+
+    for (;;)
+    {
+        for (; Entry != &g_Opens[i]; Entry = Entry->Flink)
+        {
+            Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+            if (Open->Session == Session && !Open->Revoked && _wcsicmp(Open->Share, Share) == 0)
+                return Open;
+        }
+        if (++i == SMBC_OPEN_BUCKETS)
+            return NULL;
+        Entry = g_Opens[i].Flink;
+    }
+}
+
+/* the files of a session that are open on a share, each once, with the closed ones that are kept for the next open */
+static ULONG
+SmbcFilesCountOf(PSMBC_SESSION Session, PCWSTR Share)
+{
+    PSMBC_OPEN Open, Other;
+    PSMBC_HELD Held, Before;
+    ULONG Count = 0;
+
+    for (Open = SmbcFilesNext(Session, Share, NULL); Open != NULL; Open = SmbcFilesNext(Session, Share, Open))
+    {
+        for (Other = SmbcFilesNext(Session, Share, NULL); Other != Open; Other = SmbcFilesNext(Session, Share, Other))
+            if (_stricmp(Other->Path, Open->Path) == 0)
+                break;
+        Count += Other == Open;
+    }
+    for (Held = Session->Held; Held != NULL; Held = Held->Next)
+    {
+        if (_wcsicmp(Held->Share, Share) != 0)
+            continue;
+        for (Other = SmbcFilesNext(Session, Share, NULL); Other != NULL; Other = SmbcFilesNext(Session, Share, Other))
+            if (_stricmp(Other->Path, Held->Path) == 0)
+                break;
+        for (Before = Session->Held; Before != Held; Before = Before->Next)
+            if (_wcsicmp(Before->Share, Share) == 0 && _stricmp(Before->Path, Held->Path) == 0)
+                break;
+        Count += Other == NULL && Before == Held;
+    }
+    return Count;
+}
+
+/* the open files of a logon on \\server\share, as "net use" shows them */
 ULONG
-SmbcOpensSnapshot(const LUID *LogonId, PCWSTR Remote, WCHAR Drive, PSMBC_OPEN *Opens, ULONG Max)
+SmbcFilesCount(const LUID *LogonId, PCWSTR Remote)
+{
+    PLIST_ENTRY Entry;
+    ULONG Count = 0;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (Entry = g_Sessions.Flink; Entry != &g_Sessions; Entry = Entry->Flink)
+    {
+        PSMBC_SESSION Session = CONTAINING_RECORD(Entry, SMBC_SESSION, Link);
+        size_t Server = wcslen(Session->Server);
+
+        if (Session->LogonId.LowPart == LogonId->LowPart && Session->LogonId.HighPart == LogonId->HighPart &&
+            _wcsnicmp(Remote + 2, Session->Server, Server) == 0 && Remote[2 + Server] == L'\\')
+        {
+            Count = SmbcFilesCountOf(Session, Remote + 3 + Server);
+            break;
+        }
+    }
+    LeaveCriticalSection(&g_TablesLock);
+    return Count;
+}
+
+/* the opens of a logon through a drive letter: how many there are, and up to Max of them with a reference each that the
+ * caller releases */
+ULONG
+SmbcOpensSnapshot(const LUID *LogonId, WCHAR Drive, PSMBC_OPEN *Opens, ULONG Max)
 {
     PLIST_ENTRY Entry;
     ULONG Count = 0, i;
 
-    assert((Remote != NULL) != (Drive != 0));
+    assert(Drive != 0);
     EnterCriticalSection(&g_TablesLock);
     for (i = 0; i < SMBC_OPEN_BUCKETS; i++)
         for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i]; Entry = Entry->Flink)
         {
             PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
             PSMBC_SESSION Session = Open->Session;
-            size_t Server = wcslen(Session->Server);
 
-            if (Open->Revoked || Session->LogonId.LowPart != LogonId->LowPart ||
+            if (Open->Revoked || Open->Drive != Drive || Session->LogonId.LowPart != LogonId->LowPart ||
                 Session->LogonId.HighPart != LogonId->HighPart)
-                continue;
-            if (Drive != 0 ? Open->Drive != Drive
-                           : _wcsnicmp(Remote + 2, Session->Server, Server) != 0 || Remote[2 + Server] != L'\\' ||
-                             _wcsicmp(Remote + 3 + Server, Open->Share) != 0)
                 continue;
             if (Count < Max)
             {

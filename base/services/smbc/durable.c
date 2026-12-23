@@ -137,12 +137,10 @@ SmbcLostPush(PSMBC_SESSION Session, PSMBC_HELD Lost)
 VOID
 SmbcLostKeep(PSMBC_SESSION Session)
 {
-    PSMBC_HELD Held = Session->Held, Next;
+    PSMBC_HELD Held, Next;
 
     SmbcOpensGiveUp(Session);
-    Session->Held = NULL;
-    Session->HeldCount = 0;
-    for (; Held != NULL; Held = Next)
+    for (Held = SmbcHeldUnlinkAll(Session); Held != NULL; Held = Next)
     {
         Next = Held->Next;
         if (Held->Durable)

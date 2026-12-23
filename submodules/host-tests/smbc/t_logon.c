@@ -15,6 +15,7 @@
 #define OK        SMBC_STATUS_SUCCESS
 #define IDLE_MS   10000
 #define REFUSED   SMBC_STATUS_LOGON_FAILURE
+#define WRONG     SMBC_STATUS_WRONG_PASSWORD
 #define GUEST     SMBC_STATUS_GUEST_BLOCKED
 
 static SMBC_SESSION Session, Scratch;
@@ -134,8 +135,16 @@ NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Of, PCSTR Target, const SMBC_CRED_RECO
     return OK;
 }
 
+static PCWSTR UsedShare;
+BOOL SmbcShareWasUsed(PSMBC_SESSION Of, PCWSTR Share)
+{
+    HOST_CHECK(Of == &Session);
+    return UsedShare != NULL && _wcsicmp(Share, UsedShare) == 0;
+}
+
 static VOID Reset(VOID)
 {
+    UsedShare = NULL;
     memset(&Session, 0, sizeof(Session));
     wcscpy(Session.Server, L"NAS");
     Policy.Sign = TRUE;
@@ -150,14 +159,16 @@ static VOID Reset(VOID)
 
 static NTSTATUS Open(VOID) { return SmbcLinkConnect(&Session, NULL, 1000); }
 
-static NTSTATUS LogOn(PCWSTR User, PCWSTR Password)
+static NTSTATUS LogOnTo(PCWSTR Target, PCWSTR User, PCWSTR Password)
 {
     WCHAR Text[1024];
     LUID LogonId = { 1, 0 };
 
-    HOST_CHECK(SmbcLogonEncode(L"NAS", User, Password, Text, ARRAYSIZE(Text)) == wcslen(Text) + 1);
+    HOST_CHECK(SmbcLogonEncode(Target, User, Password, Text, ARRAYSIZE(Text)) == wcslen(Text) + 1);
     return SmbcLogonCommand(&LogonId, Text);
 }
+
+static NTSTATUS LogOn(PCWSTR User, PCWSTR Password) { return LogOnTo(L"NAS\\data", User, Password); }
 
 static NTSTATUS CheckAccount(PCWSTR User, PCWSTR Password)
 {
@@ -185,7 +196,7 @@ static VOID Codec(VOID)
     {
         L"LOGON|", L"LOGON||-|-|", L"LOGON|NAS", L"LOGON|NAS|-", L"LOGON|NAS|-|-", L"LOGON|NAS|1|-|", L"LOGON|NAS|1|1|a",
         L"LOGON|NAS|1|1|abc", L"LOGON|NAS|-1|-|", L"LOGON|NAS|x|-|", L"LOGON|NAS|||", L"LOGON|NAS|4294967297|-|a",
-        L"LOGON|NAS|514|-|", L"MAP|NAS|-|-|",
+        L"LOGON|NAS|514|-|", L"MAP|NAS|-|-|", L"LOGON|\\data|-|-|", L"LOGON|NAS\\|-|-|",
     };
     WCHAR Text[1024], Long[600];
     SMBC_LOGON Logon;
@@ -199,6 +210,23 @@ static VOID Codec(VOID)
     HOST_CHECK(SmbcLogonDecode(Text, &Logon) && Logon.HavePassword && Logon.Password[0] == 0);
     HOST_CHECK(SmbcLogonEncode(L"NAS", NULL, NULL, Text, ARRAYSIZE(Text)) != 0);
     HOST_CHECK(SmbcLogonDecode(Text, &Logon) && !Logon.HaveUser && !Logon.HavePassword);
+    HOST_CHECK(Logon.Share[0] == 0);
+    HOST_CHECK(SmbcLogonEncode(L"NAS\\data", NULL, L"\\", Text, ARRAYSIZE(Text)) != 0);
+    HOST_CHECK(SmbcLogonDecode(Text, &Logon) && !wcscmp(Logon.Server, L"NAS") && !wcscmp(Logon.Share, L"data"));
+    HOST_CHECK(!wcscmp(Logon.Password, L"\\"));
+    HOST_CHECK(SmbcLogonEncode(L"NAS\\", L"a", L"b", Text, ARRAYSIZE(Text)) == 0);
+    HOST_CHECK(SmbcLogonEncode(L"\\data", L"a", L"b", Text, ARRAYSIZE(Text)) == 0);
+    HOST_CHECK(SmbcLogonEncode(L"NAS\\data\\folder", L"a", L"b", Text, ARRAYSIZE(Text)) == 0);
+    wcscpy(Long, L"NAS\\");
+    for (i = 4; i < 84; i++)
+        Long[i] = L'x';
+    Long[84] = 0;
+    HOST_CHECK(SmbcLogonEncode(Long, L"a", L"b", Text, ARRAYSIZE(Text)) != 0);
+    HOST_CHECK(SmbcLogonDecode(Text, &Logon) && wcslen(Logon.Share) == 80);
+    Text[90] = L'x';
+    HOST_CHECK(!SmbcLogonDecode(Text, &Logon));
+    wcscat(Long, L"x");
+    HOST_CHECK(SmbcLogonEncode(Long, L"a", L"b", Text, ARRAYSIZE(Text)) == 0);
     for (i = 0; i < ARRAYSIZE(Bad); i++)
         HOST_CHECK_MSG(!SmbcLogonDecode(Bad[i], &Logon), "command %u was taken", (unsigned)i);
     for (i = 0; i < 599; i++)
@@ -225,7 +253,7 @@ int main(void)
     EXPECT(Open(), REFUSED, 1, "me:");
     Clock += SMBC_REFUSED_MS;
     EXPECT(Open(), REFUSED, 2, "me:");
-    EXPECT(LogOn(L"nas", L"wrong"), REFUSED, 3, "nas:wrong");
+    EXPECT(LogOn(L"nas", L"wrong"), WRONG, 3, "nas:wrong");
     EXPECT(LogOn(L"nas", L"right"), OK, 4, "nas:right");
     EXPECT(Open(), OK, 4, "nas:right");
     Awake = (NTSTATUS)SMBC_STATUS_IO_TIMEOUT;
@@ -245,7 +273,7 @@ int main(void)
     EXPECT(LogOn(L"other", L"wrong"), SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT, 5, "nas:right");
     EXPECT(Open(), OK, 6, "nas:right");
     Mapped = FALSE;
-    EXPECT(LogOn(L"other", L"wrong"), REFUSED, 7, "other:wrong");
+    EXPECT(LogOn(L"other", L"wrong"), WRONG, 7, "other:wrong");
     HOST_CHECK(Drops == 1);
     Clock += SMBC_REFUSED_MS;
     EXPECT(Open(), REFUSED, 8, "me:");
@@ -293,10 +321,10 @@ int main(void)
 
     /* a name without a password means the saved one, or a refusal without a word to the server */
     Reset();
-    EXPECT(LogOn(L"nas", NULL), REFUSED, 0, "");
+    EXPECT(LogOn(L"nas", NULL), WRONG, 0, "");
     SavedUser = "nas";
     SavedPassword = "right";
-    EXPECT(LogOn(L"NAS", NULL), REFUSED, 1, "NAS:right");
+    EXPECT(LogOn(L"NAS", NULL), WRONG, 1, "NAS:right");
     EXPECT(LogOn(L"nas", NULL), OK, 2, "nas:right");
     EXPECT(LogOn(L"WORKGROUP\\", L"x"), SMBC_STATUS_BAD_USER_NAME, 2, "nas:right");
     EXPECT(LogOn(NULL, NULL), OK, 2, "nas:right");
@@ -311,11 +339,11 @@ int main(void)
     EXPECT(LogOn(L"nas", NULL), OK, 2, "nas:right");
     SavedUser = NULL;
     Mapped = TRUE;
-    EXPECT(LogOn(L"other", NULL), REFUSED, 2, "nas:right");
+    EXPECT(LogOn(L"other", NULL), WRONG, 2, "nas:right");
     HOST_CHECK(Session.Connected && Drops == 0);
     Mapped = FALSE;
     Clock += IDLE_MS;
-    EXPECT(LogOn(L"nas", NULL), REFUSED, 2, "nas:right");
+    EXPECT(LogOn(L"nas", NULL), WRONG, 2, "nas:right");
     HOST_CHECK(!Session.Connected && !Session.HaveCred);
 
     Reset();
@@ -337,6 +365,25 @@ int main(void)
     Mapped = FALSE;
     EXPECT(LogOn(L"other", L"right"), OK, 3, "other:right");
     HOST_CHECK(Drops == 1);
+
+    /* once the share was used, a refusal is a failed logon and no wrong password, also after that logon is over */
+    Reset();
+    EXPECT(LogOn(L"nas", L"wrong"), WRONG, 1, "nas:wrong");
+    EXPECT(LogOn(L"nas", L"right"), OK, 2, "nas:right");
+    EXPECT(LogOn(L"nas", L"wrong"), WRONG, 3, "nas:wrong");
+    EXPECT(LogOn(L"nas", L"right"), OK, 4, "nas:right");
+    UsedShare = L"DATA";
+    EXPECT(LogOnTo(L"NAS\\other", L"nas", L"wrong"), WRONG, 5, "nas:wrong");
+    EXPECT(LogOnTo(L"NAS", L"nas", L"wrong"), REFUSED, 6, "nas:wrong");
+    EXPECT(LogOn(L"nas", L"wrong"), REFUSED, 7, "nas:wrong");
+    EXPECT(LogOn(L"nas", NULL), REFUSED, 7, "nas:wrong");
+    EXPECT(LogOn(L"nas", L"right"), OK, 8, "nas:right");
+    Clock += 10 * IDLE_MS;
+    HOST_CHECK(SmbcLogonExpire(&Session));
+    EXPECT(LogOn(L"nas", L"wrong"), REFUSED, 9, "nas:wrong");
+    UsedShare = NULL;
+    EXPECT(LogOnTo(L"NAS\\ipc$", L"nas", L"wrong"), REFUSED, 10, "nas:wrong");
+    EXPECT(LogOnTo(L"NAS", L"nas", L"wrong"), REFUSED, 11, "nas:wrong");
 
     /* a new password is tried on its own: the connection in use keeps its account, right or wrong */
     Reset();
