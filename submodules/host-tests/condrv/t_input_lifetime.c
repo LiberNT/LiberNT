@@ -187,6 +187,7 @@ static VOID DeferredRead(BOOLEAN Cancel)
         HOST_CHECK(IoCancelIrp(First));
         HOST_CHECK(Second->IoStatus.Status == STATUS_CANCELLED);
         HOST_CHECK(First->IoStatus.Status == STATUS_CANCELLED);
+        HOST_CHECK(Next(FALSE, IOCTL_CONDRV_CANCEL_READ, FALSE) == 0);
         Next(FALSE, 0, FALSE);
     }
     Next(TRUE, 0, FALSE);
@@ -210,6 +211,54 @@ static VOID DeferredRead(BOOLEAN Cancel)
     free(Third);
     free(Second);
     free(First);
+}
+
+static VOID CancelDeliveredRead(VOID)
+{
+    PIRP First, Second;
+    FILE_OBJECT Host = {0};
+
+    Start();
+    KeInitializeEvent(&Host.Event, NotificationEvent, FALSE);
+    Server.FileObject = &Host;
+    First = Read(STATUS_PENDING);
+    Next(FALSE, IOCTL_CONDRV_READ_CONSOLE, FALSE);
+    Next(FALSE, 0, FALSE);
+    HOST_CHECK(!KeReadStateEvent(&Host.Event));
+    HOST_CHECK(IoCancelIrp(First));
+    HOST_CHECK(First->IoStatus.Status == STATUS_CANCELLED);
+    HOST_CHECK(KeReadStateEvent(&Host.Event));
+    Second = Read(STATUS_PENDING);
+    HOST_CHECK(Next(FALSE, IOCTL_CONDRV_CANCEL_READ, FALSE) == 0);
+    Next(FALSE, 0, FALSE);
+    HOST_CHECK(!KeReadStateEvent(&Host.Event));
+    Next(TRUE, 0, FALSE);
+    HOST_CHECK(KeReadStateEvent(&Host.Event));
+    Next(FALSE, IOCTL_CONDRV_READ_CONSOLE, FALSE);
+    Next(TRUE, 0, FALSE);
+    HOST_CHECK(Second->IoStatus.Status == STATUS_SUCCESS);
+    Next(FALSE, 0, FALSE);
+    Server.FileObject = NULL;
+    Stop();
+    free(Second);
+    free(First);
+}
+
+static VOID CancelWithoutNotice(BOOLEAN Delivered)
+{
+    PIRP Irp;
+
+    Start();
+    Irp = Read(STATUS_PENDING);
+    if (Delivered)
+        Next(FALSE, IOCTL_CONDRV_READ_CONSOLE, FALSE);
+    HOST_CHECK(IoCancelIrp(Irp));
+    HOST_CHECK(Irp->IoStatus.Status == STATUS_CANCELLED);
+    if (Delivered)
+        Next(TRUE, 0, FALSE);
+    Next(FALSE, 0, FALSE);
+    Stop();
+    free(Irp);
 }
 
 static VOID RebindDuringRead(VOID)
@@ -244,6 +293,9 @@ static VOID PrivateNotice(VOID)
 
     Start();
     Irp = Queue(IOCTL_CONDRV_CLOSE_INPUT, STATUS_INVALID_DEVICE_REQUEST);
+    HOST_CHECK(IsListEmpty(&Server.Queue));
+    free(Irp);
+    Irp = Queue(IOCTL_CONDRV_CANCEL_READ, STATUS_INVALID_DEVICE_REQUEST);
     HOST_CHECK(IsListEmpty(&Server.Queue));
     Stop();
     free(Irp);
@@ -290,6 +342,9 @@ int main(void)
     CloseUnderPressure();
     DeferredRead(FALSE);
     DeferredRead(TRUE);
+    CancelDeliveredRead();
+    CancelWithoutNotice(FALSE);
+    CancelWithoutNotice(TRUE);
     RebindDuringRead();
     PrivateNotice();
     Disconnect();

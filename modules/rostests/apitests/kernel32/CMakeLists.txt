@@ -41,6 +41,7 @@ list(APPEND SOURCE
     ConsoleAlias.c
     ConsoleAllocHandles.c
     ConsoleAttachAccess.c
+    ConsoleCancelledRead.c
     ConsoleCharInput.c
     ApiSetCoreSynch.c
     ApplicationRecovery.c

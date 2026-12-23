@@ -527,6 +527,7 @@ typedef struct _CD_REQUEST
     BOOLEAN Fast;
     BOOLEAN Abandoned;
     BOOLEAN Async;
+    BOOLEAN CancelSent;
     NTSTATUS Status;
     ULONG_PTR Information;
     PVOID OutBuffer;
@@ -771,6 +772,21 @@ CdSignalConsole(
         CdUpdateFileEvent(CONTAINING_RECORD(Entry, CD_FILE, MirrorEntry));
 }
 
+static
+BOOLEAN
+CdIsReadCancelled(
+    _In_ PCD_SERVER Server)
+{
+    PCD_REQUEST Request;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(!Server->Windows);
+    if (IsListEmpty(&Server->ReadQueue))
+        return FALSE;
+    Request = CONTAINING_RECORD(Server->ReadQueue.Flink, CD_REQUEST, Entry);
+    return Request->Delivered && !Request->Irp && !Request->CancelSent;
+}
+
 static IO_WORKITEM_ROUTINE CdWinPump;
 
 static
@@ -782,7 +798,7 @@ CdUpdateServerEvent(
         return;
     if (Server->Windows)
         ASSERT(!(Server->FileObject->Flags & FO_SKIP_SET_EVENT));
-    else if (!Server->Console || !IsListEmpty(&Server->Queue))
+    else if (!Server->Console || !IsListEmpty(&Server->Queue) || CdIsReadCancelled(Server))
         KeSetEvent(&Server->FileObject->Event, IO_NO_INCREMENT, FALSE);
     else
         KeClearEvent(&Server->FileObject->Event);
@@ -2158,6 +2174,7 @@ CdCancelIrp(
             else
             {
                 Request->InData = NULL;
+                CdUpdateServerEvent(Console->Server);
             }
         }
         KeReleaseSpinLockFromDpcLevel(&Console->Lock);
@@ -2201,7 +2218,7 @@ CdQueueIrp(
 {
     PCD_REQUEST Request;
 
-    if (Code == IOCTL_CONDRV_CLOSE_INPUT)
+    if (Code == IOCTL_CONDRV_CLOSE_INPUT || Code == IOCTL_CONDRV_CANCEL_READ)
         return STATUS_INVALID_DEVICE_REQUEST;
     if (Server->Windows && !CdWinSupported(Code))
         return STATUS_NOT_SUPPORTED;
@@ -2673,7 +2690,14 @@ CdServerGetNext(
     }
 
     *Information = sizeof(Reply);
-    if (!IsListEmpty(&Server->Queue))
+    if (CdIsReadCancelled(Server))
+    {
+        ASSERT(!Server->Busy);
+        CONTAINING_RECORD(Server->ReadQueue.Flink, CD_REQUEST, Entry)->CancelSent = TRUE;
+        Reply.Status = STATUS_SUCCESS;
+        Reply.Code = IOCTL_CONDRV_CANCEL_READ;
+    }
+    else if (!IsListEmpty(&Server->Queue))
     {
         Request = CONTAINING_RECORD(Server->Queue.Flink, CD_REQUEST, Entry);
         if (OutLength - sizeof(Reply) >= Request->InSize)
@@ -5181,7 +5205,7 @@ CdFastIoDeviceControl(
     if (DEVICE_TYPE_FROM_CTL_CODE(IoControlCode) != FILE_DEVICE_CONSOLE ||
         METHOD_FROM_CTL_CODE(IoControlCode) != METHOD_BUFFERED ||
         CdIsBlockingRead(IoControlCode) || IoControlCode == IOCTL_CONDRV_CTRL_EVENT ||
-        IoControlCode == IOCTL_CONDRV_CLOSE_INPUT)
+        IoControlCode == IOCTL_CONDRV_CLOSE_INPUT || IoControlCode == IOCTL_CONDRV_CANCEL_READ)
     {
         return FALSE;
     }
