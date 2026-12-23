@@ -33,6 +33,19 @@ SetAge(PCWSTR Name, ULONG Days)
     CloseHandle(File);
 }
 
+static BOOL
+ReadFindLastWriteTime(PCWSTR Name, FILETIME *Time)
+{
+    WIN32_FIND_DATAW Data;
+    HANDLE Find = FindFirstFileW(Name, &Data);
+
+    if (Find == INVALID_HANDLE_VALUE)
+        return FALSE;
+    *Time = Data.ftLastWriteTime;
+    FindClose(Find);
+    return TRUE;
+}
+
 static VOID
 TestDenied(PCWSTR Folder)
 {
@@ -119,7 +132,7 @@ START_TEST(forfiles)
         { L"/p age /d 2020/01/01", 1, "", BAD_DATE },
     };
     WCHAR Folder[MAX_PATH], Date[64], Time[64];
-    WIN32_FILE_ATTRIBUTE_DATA Data;
+    FILETIME LastWriteTime;
     SYSTEMTIME Universal, Local;
     CHAR Expected[2 * MAX_PATH];
     DWORD Result;
@@ -155,8 +168,8 @@ START_TEST(forfiles)
     sprintf(Expected, "\r\n\"%ls\\t\\a\\x.txt\"\r\n%ls\\t\\a\r\n", Folder, Folder);
     ok(!strcmp(Output, Expected), "got '%s', expected '%s'\n", Output, Expected);
 
-    ok(GetFileAttributesExW(L"age\\old.txt", GetFileExInfoStandard, &Data), "got %lu\n", GetLastError());
-    FileTimeToSystemTime(&Data.ftLastWriteTime, &Universal);
+    ok(ReadFindLastWriteTime(L"age\\old.txt", &LastWriteTime), "got %lu\n", GetLastError());
+    FileTimeToSystemTime(&LastWriteTime, &Universal);
     SystemTimeToTzSpecificLocalTime(NULL, &Universal, &Local);
     GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &Local, NULL, Date, ARRAYSIZE(Date));
     GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &Local, NULL, Time, ARRAYSIZE(Time));
@@ -223,4 +236,135 @@ START_TEST(forfiles_masks)
     CheckTool(L"forfiles", Tests, ARRAYSIZE(Tests));
     LeaveTestFolder();
     DeleteTestFolder(Folder);
+}
+
+static VOID
+RunDateCasesAfterEnter(PCWSTR Folder, PCWSTR Restore, BOOL Expected,
+                       const TOOL_TEST *RelativeTests, ULONG RelativeCount,
+                       const TOOL_TEST *CalendarTests, ULONG CalendarCount)
+{
+    WCHAR Current[MAX_PATH] = L"";
+    DWORD Length = 0;
+    BOOL Entered = SetCurrentDirectoryW(Folder);
+
+    if (Entered)
+        Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
+    Entered = Entered && Length && Length < ARRAYSIZE(Current) && !_wcsicmp(Current, Folder);
+    ok(Entered == Expected, "the current folder is '%ls', not '%ls'\n", Current, Folder);
+    if (Entered)
+    {
+        SetAge(L"old.txt", 10);
+        CheckTool(L"forfiles", RelativeTests, RelativeCount);
+        if (GetUserDefaultLCID() == MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT))
+            CheckTool(L"forfiles", CalendarTests, CalendarCount);
+    }
+    ok(SetCurrentDirectoryW(Restore), "cannot restore caller fixture '%ls': %lu\n", Restore, GetLastError());
+}
+
+START_TEST(forfiles_dates)
+{
+    static const TOOL_TEST RelativeTests[] =
+    {
+        { L"/m new.txt /d 000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d +000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 0000000000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d +0000000000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -0000000000000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 000001", 1, "", NOT_FOUND },
+        { L"/m new.txt /d +000001", 1, "", NOT_FOUND },
+        { L"/m new.txt /d -000001", 1, "", NOT_FOUND },
+        { L"/m old.txt /d -000001", 0, "\r\n\"old.txt\"\r\n", "" },
+        { L"/m new.txt /d 00032768", 1, "", NOT_FOUND },
+        { L"/m new.txt /d +00032768", 1, "", NOT_FOUND },
+        { L"/m new.txt /d -00032768", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 00032769", 1, "", BAD_DATE },
+        { L"/m new.txt /d +00032769", 1, "", BAD_DATE },
+        { L"/m new.txt /d -00032769", 1, "", BAD_DATE },
+        { L"/m new.txt /d 0", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 32768", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 32769", 1, "", BAD_DATE },
+    };
+    static const TOOL_TEST CalendarTests[] =
+    {
+        { L"/m new.txt /d 01/01/0001", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -01/01/0001", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 01/01/0099", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 01/01/0100", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 12/31/1599", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -12/31/1599", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 01/01/1600", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 02/29/1600", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d -02/29/1600", 1, "", NOT_FOUND },
+        { L"/m new.txt /d 01/01/1601", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 02/29/1500", 1, "", BAD_DATE },
+        { L"/m new.txt /d 02/29/1900", 1, "", BAD_DATE },
+        { L"/m new.txt /d 02/29/2000", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 01/01/0000", 1, "", BAD_DATE },
+        { L"/m new.txt /d 01/01/9999", 1, "", NOT_FOUND },
+        { L"/m new.txt /d -01/01/9999", 0, "\r\n\"new.txt\"\r\n", "" },
+        { L"/m new.txt /d 00001/01/2020", 1, "", BAD_DATE },
+        { L"/m new.txt /d 001/01/2020", 1, "", BAD_DATE },
+        { L"/m new.txt /d 01/001/2020", 1, "", BAD_DATE },
+        { L"/m new.txt /d 01/01/02020", 1, "", BAD_DATE },
+        { L"/m new.txt /d 1/1/20", 1, "", BAD_DATE },
+        { L"/m new.txt /d 1/1/2020", 0, "\r\n\"new.txt\"\r\n", "" },
+    };
+    WCHAR Outer[MAX_PATH], Original[MAX_PATH], Caller[MAX_PATH], Fixture[MAX_PATH], Missing[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA Before, After;
+    DWORD Length;
+    HANDLE Sentinel;
+    BOOL CallerEntered, SentinelCreated = FALSE, HaveBefore = FALSE;
+
+    if (!CreateTestFolder(Outer))
+        return;
+    CreateTestFile(Outer, L"caller", NULL);
+    CreateTestFile(Outer, L"fixture", NULL);
+    CreateTestFile(Outer, L"fixture\\new.txt", "new\r\n");
+    CreateTestFile(Outer, L"fixture\\old.txt", "old\r\n");
+
+    Length = GetCurrentDirectoryW(ARRAYSIZE(Original), Original);
+    ok(Length && Length < ARRAYSIZE(Original), "invalid current directory length %lu\n", Length);
+    _snwprintf(Caller, ARRAYSIZE(Caller), L"%ls\\caller", Outer);
+    Caller[ARRAYSIZE(Caller) - 1] = 0;
+    _snwprintf(Fixture, ARRAYSIZE(Fixture), L"%ls\\fixture", Outer);
+    Fixture[ARRAYSIZE(Fixture) - 1] = 0;
+    _snwprintf(Missing, ARRAYSIZE(Missing), L"%ls\\missing", Outer);
+    Missing[ARRAYSIZE(Missing) - 1] = 0;
+
+    CallerEntered = Length && Length < ARRAYSIZE(Original) && SetCurrentDirectoryW(Caller);
+    ok(CallerEntered, "cannot enter caller fixture '%ls': %lu\n", Caller, GetLastError());
+    if (CallerEntered)
+    {
+        Sentinel = CreateFileW(L"old.txt", GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+        ok(Sentinel != INVALID_HANDLE_VALUE, "cannot create caller sentinel: %lu\n", GetLastError());
+        if (Sentinel != INVALID_HANDLE_VALUE)
+        {
+            DWORD Written;
+            WriteFile(Sentinel, "sentinel\r\n", sizeof("sentinel\r\n") - 1, &Written, NULL);
+            CloseHandle(Sentinel);
+            SentinelCreated = TRUE;
+            SetAge(L"old.txt", 10);
+            HaveBefore = GetFileAttributesExW(L"old.txt", GetFileExInfoStandard, &Before);
+            ok(HaveBefore, "cannot read caller sentinel time: %lu\n", GetLastError());
+        }
+
+        RunDateCasesAfterEnter(Missing, Caller, FALSE, RelativeTests, ARRAYSIZE(RelativeTests),
+                               CalendarTests, ARRAYSIZE(CalendarTests));
+        RunDateCasesAfterEnter(Fixture, Caller, TRUE, RelativeTests, ARRAYSIZE(RelativeTests),
+                               CalendarTests, ARRAYSIZE(CalendarTests));
+
+        if (HaveBefore)
+        {
+            ok(GetFileAttributesExW(L"old.txt", GetFileExInfoStandard, &After), "cannot reread caller sentinel time: %lu\n", GetLastError());
+            ok(!memcmp(&Before.ftLastWriteTime, &After.ftLastWriteTime, sizeof(Before.ftLastWriteTime)),
+               "the failed-entry path changed the caller sentinel timestamp: %08lx%08lx -> %08lx%08lx\n",
+               Before.ftLastWriteTime.dwHighDateTime, Before.ftLastWriteTime.dwLowDateTime,
+               After.ftLastWriteTime.dwHighDateTime, After.ftLastWriteTime.dwLowDateTime);
+        }
+        if (SentinelCreated)
+            ok(DeleteFileW(L"old.txt"), "cannot delete caller sentinel: %lu\n", GetLastError());
+    }
+    ok(SetCurrentDirectoryW(Original), "cannot restore original directory '%ls': %lu\n", Original, GetLastError());
+    DeleteTestFolder(Outer);
 }
