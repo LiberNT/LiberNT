@@ -26,7 +26,11 @@
 #include <emmintrin.h>
 #include <wmmintrin.h>
 #ifndef __AES__
+#ifdef _WIN32
+#include <intrin.h>
+#else
 #include <cpuid.h>
+#endif
 #endif
 
 #define SMB2_AESNI __attribute__((target("aes,sse2")))
@@ -83,10 +87,22 @@ static int smb2_aesni_available(void)
         /* contexts on several threads ask at once: every one finds the same
          * answer, but the cache still has to be atomic */
         int v = __atomic_load_n(&smb2_aesni_known, __ATOMIC_RELAXED);
-        unsigned int a, b, c, d;
+        unsigned int c = 0;
 
         if (v < 0) {
-                v = __get_cpuid(1, &a, &b, &c, &d) && (c & bit_AES) != 0;
+#ifdef _WIN32
+                int info[4];
+
+                __cpuid(info, 1);
+                c = info[2];
+#else
+                unsigned int a, b, d;
+
+                if (!__get_cpuid(1, &a, &b, &c, &d)) {
+                        c = 0;
+                }
+#endif
+                v = (c & (1u << 25)) != 0;
                 __atomic_store_n(&smb2_aesni_known, v, __ATOMIC_RELAXED);
         }
         return v;

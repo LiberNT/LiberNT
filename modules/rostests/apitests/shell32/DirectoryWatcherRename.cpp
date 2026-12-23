@@ -6,12 +6,20 @@
  */
 
 #define SHChangeNotify RecordNotify
+#define ros_dbg_log IgnoreLog
 #include "../../../../dll/win32/shell32/shelldesktop/CDirectoryWatcher.cpp"
 #undef WINE_DEFAULT_DEBUG_CHANNEL
 #define WINE_DEFAULT_DEBUG_CHANNEL(Channel) C_ASSERT(TRUE)
 #include "../../../../dll/win32/shell32/shelldesktop/CDirectoryList.cpp"
 #undef SHChangeNotify
 #include <apitest.h>
+
+EXTERN_C int
+IgnoreLog(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File,
+          const char *Function, const int Line, const char *Format, ...)
+{
+    return 0;
+}
 
 static LONG Event;
 static ULONG Events;

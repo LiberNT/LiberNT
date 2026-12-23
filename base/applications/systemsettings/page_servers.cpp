@@ -123,8 +123,14 @@ AskDetails(SettingsHost *host, const std::vector<ServerConnection> &list, const 
     std::vector<ServerDetail> *found = new std::vector<ServerDetail>();
 
     for (const ServerConnection &connection : list)
-        if (connection.Connected)
-            found->push_back({ connection.Remote });
+    {
+        ServerDetail detail;
+
+        if (!connection.Connected)
+            continue;
+        detail.Remote = connection.Remote;
+        found->push_back(detail);
+    }
     Asking = true;
     host->RunJob([found]()
                  {
@@ -336,7 +342,7 @@ BuildConnection(PageBuilder &page, const std::wstring &name)
 {
     SettingsHost *host = page.Host;
     std::vector<ServerConnection> list, remembered;
-    ServerConnection connection = { };
+    ServerConnection connection = ServerConnection();
     size_t bar = name.find(L'|');
     std::wstring local = name.substr(0, bar), remote = bar == std::wstring::npos ? L"" : name.substr(bar + 1);
     bool reconnect = false;

@@ -45,6 +45,9 @@ host_c_test(NAME smbc.discovery SOURCE t_discovery.c INCLUDES ${SmbIncludes}
 host_c_test(NAME smbc.workers SOURCE t_workers.c
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.ccm SOURCE t_ccm.c INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include)
+host_c_test(NAME smbc.uio SOURCE t_uio.c SOURCES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/port/smb2_uio.c
+    DEFINES _WINDOWS WIN32_LEAN_AND_MEAN SMB2_EXTERNAL_UIO __u_char_defined _SYS_SELECT_H __timeval_defined
+    OPTIONS -O2 -w)
 
 # The whole library as it is, over a socket pair
 set(Smb2 ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2)
