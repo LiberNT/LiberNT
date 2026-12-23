@@ -12,6 +12,8 @@
 #define FILE_NOT_FOUND "ERROR: The system cannot find the file specified.\r\r\n"
 #define PATH_NOT_FOUND "ERROR: The system cannot find the path specified.\r\r\n"
 #define INVALID_DIRECTORY "ERROR: Invalid directory specified.\r\n"
+#define INVALID_OPTION(Option) "ERROR: Invalid argument or option - '" Option "'.\r\nType \"WHERE /?\" for usage help.\r\n"
+#define MISSING_RECURSIVE "ERROR: Invalid syntax. Value expected for '/R'.\r\nType \"WHERE /?\" for usage.\r\n"
 
 START_TEST(where_option_errors)
 {
@@ -44,12 +46,24 @@ START_TEST(where_option_errors)
         { L"/Q /R \"missing;dir\" where-option-fixture.txt", 2, "", FILE_NOT_FOUND },
         { L"/Q /R \"semi;dir\" where-option-semi.txt", 0, "", "" },
         { L"/Q /R . where-option-fixture.txt", 0, "", "" },
+        { L"/Q /invalid", 2, "", INVALID_OPTION("/invalid") },
+        { L"/Q /X where-option-fixture.txt", 2, "", INVALID_OPTION("/X") },
+        { L"/Q / where-option-fixture.txt", 2, "", INVALID_OPTION("/") },
+        { L"\" /Q \" where-option-fixture.txt", 2, "", INVALID_OPTION("/Q") },
+        { L"\"\t/Q\t\" where-option-fixture.txt", 2, "", INVALID_OPTION("/Q") },
+        { L"/Q -X", 0, "", "" },
+        { L"/Q -", 0, "", "" },
+        { L"/Q /R", 2, "", MISSING_RECURSIVE },
+        { L"/R /Q where-option-fixture.txt", 2, "", MISSING_RECURSIVE },
+        { L"/Q /R /R \"\"", 2, "", MISSING_RECURSIVE },
     };
     WCHAR Folder[MAX_PATH];
 
     if (!CreateTestFolder(Folder))
         return;
     CreateTestFile(Folder, L"where-option-fixture.txt", "match");
+    CreateTestFile(Folder, L"-X", "dash match");
+    CreateTestFile(Folder, L"-", "dash match");
     CreateTestFile(Folder, L"semi;dir", NULL);
     CreateTestFile(Folder, L"semi;dir\\where-option-semi.txt", "match");
     EnterTestFolder(Folder);

@@ -412,7 +412,14 @@ TrimArgument(PWSTR Argument)
 }
 
 static BOOL
-CheckEmptyArguments(INT argc, WCHAR **argv)
+IsWhereOption(PCWSTR Argument)
+{
+    return Argument[0] == L'/' && Argument[1] && !Argument[2] &&
+           wcschr(L"?QFTR", towupper(Argument[1])) != NULL;
+}
+
+static BOOL
+CheckArgumentValues(INT argc, WCHAR **argv)
 {
     PCWSTR RecursiveOption = NULL;
     INT Index;
@@ -421,6 +428,8 @@ CheckEmptyArguments(INT argc, WCHAR **argv)
     {
         PCWSTR Argument = argv[Index];
 
+        if (RecursiveOption && IsWhereOption(Argument))
+            break;
         if (!Argument[wcsspn(Argument, L" \t")])
         {
             if (RecursiveOption)
@@ -433,6 +442,12 @@ CheckEmptyArguments(INT argc, WCHAR **argv)
         RecursiveOption = !RecursiveOption && !_wcsicmp(Argument, L"/R") ? Argument : NULL;
     }
 
+    if (RecursiveOption)
+    {
+        ConResPrintf(StdErr, IDS_WANT_VALUE, RecursiveOption);
+        ConResPuts(StdErr, IDS_TYPE_HELP);
+        return FALSE;
+    }
     return TRUE;
 }
 
@@ -446,13 +461,12 @@ ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
     {
         PCWSTR Argument = argv[Index];
 
-        if ((Argument[0] != L'/' && Argument[0] != L'-') || !Argument[1] || Argument[2])
+        if (Argument[0] != L'/' || !Argument[1] || Argument[2])
         {
             Argument = TrimArgument(argv[Index]);
-            if (Argument[0] == L'/' || Argument[0] == L'-')
+            if (Argument[0] == L'/')
             {
                 ConResPrintf(StdErr, IDS_BAD_ARG, Argument);
-                ConResPuts(StdErr, IDS_TYPE_HELP);
                 return FALSE;
             }
             if (!ListAdd(&Patterns, Argument, wcslen(Argument)))
@@ -484,17 +498,10 @@ ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
             case L'R':
                 if (!SetFlag(&Recursive, Argument))
                     return FALSE;
-                if (Index + 1 >= argc)
-                {
-                    ConResPrintf(StdErr, IDS_WANT_VALUE, Argument);
-                    ConResPuts(StdErr, IDS_TYPE_HELP);
-                    return FALSE;
-                }
                 RecursiveRoot = TrimArgument(argv[++Index]);
                 break;
             default:
                 ConResPrintf(StdErr, IDS_BAD_ARG, Argument);
-                ConResPuts(StdErr, IDS_TYPE_HELP);
                 return FALSE;
         }
     }
@@ -568,7 +575,7 @@ RunWhere(INT argc, WCHAR **argv)
     PVOID Redirection;
     ULONG Index;
 
-    if (!CheckEmptyArguments(argc, argv) || !ParseArguments(argc, argv, &Help))
+    if (!CheckArgumentValues(argc, argv) || !ParseArguments(argc, argv, &Help))
         return WhereFailed;
     if (Help || !Patterns.Count)
     {
