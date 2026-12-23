@@ -10,6 +10,8 @@
 
 #define COOKED_MODE (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT)
 #define SHARED_NAME L"Local\\LiberNTConsoleCancelledRead"
+#define CHILD_TIMEOUT 30000
+#define READER_TIMEOUT 5000
 
 typedef enum _READ_KIND
 {
@@ -22,6 +24,7 @@ typedef enum _READ_KIND
 typedef struct _CANCEL_CASE
 {
     BOOL Waiting;
+    BOOL Ended;
     DWORD Typed;
     DWORD Written;
     DWORD Available;
@@ -117,12 +120,13 @@ static BOOL IsThreadWaiting(DWORD ThreadId)
 
 static BOOL WaitForBlockedRead(const PROCESS_INFORMATION *Reader)
 {
+    ULONGLONG Start = GetTickCount64();
     BOOL Pending = FALSE;
     DWORD Mode;
 
     while (!Pending || !IsThreadWaiting(Reader->dwThreadId))
     {
-        if (WaitForSingleObject(Reader->hProcess, 0) == WAIT_OBJECT_0 ||
+        if (GetTickCount64() - Start > READER_TIMEOUT || WaitForSingleObject(Reader->hProcess, 0) != WAIT_TIMEOUT ||
             !GetThreadIOPendingFlag(Reader->hThread, &Pending))
         {
             return FALSE;
@@ -142,26 +146,28 @@ static void RunCase(CANCEL_CASE *Case, READ_KIND Kind)
 
     GetModuleFileNameW(NULL, Application, ARRAYSIZE(Application));
     StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" ConsoleCancelledRead reader %d", Application, Kind);
-    SetConsoleMode(Input, Modes[Kind]);
-    FlushConsoleInputBuffer(Input);
-    if (!CreateProcessW(Application, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &Reader))
+    if (!SetConsoleMode(Input, Modes[Kind]) || !FlushConsoleInputBuffer(Input) ||
+        !CreateProcessW(Application, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &Reader))
+    {
         return;
+    }
     Case->Waiting = WaitForBlockedRead(&Reader);
     if (Case->Waiting && Kind == ReadLine)
         Case->Typed = TypeText(L"abc");
     TerminateProcess(Reader.hProcess, 0);
-    WaitForSingleObject(Reader.hProcess, INFINITE);
+    Case->Ended = (WaitForSingleObject(Reader.hProcess, READER_TIMEOUT) == WAIT_OBJECT_0);
     CloseHandle(Reader.hThread);
     CloseHandle(Reader.hProcess);
+    if (!Case->Waiting || !Case->Ended)
+        return;
 
     Case->Written = TypeText(L"e\r");
-    GetNumberOfConsoleInputEvents(Input, &Case->Available);
-    if (Case->Available != 2)
+    if (!GetNumberOfConsoleInputEvents(Input, &Case->Available) || Case->Available != 2)
         return;
     if (PeekConsoleInputW(Input, &Record, 1, &Count) && Count == 1 && Record.EventType == KEY_EVENT)
         Case->Character = Record.Event.KeyEvent.uChar.UnicodeChar;
-    SetConsoleMode(Input, COOKED_MODE);
-    ReadConsoleW(Input, Case->Line, ARRAYSIZE(Case->Line) - 1, &Case->LineLength, NULL);
+    if (SetConsoleMode(Input, COOKED_MODE))
+        ReadConsoleW(Input, Case->Line, ARRAYSIZE(Case->Line) - 1, &Case->LineLength, NULL);
 }
 
 static DWORD RunChild(PCWSTR SharedName)
@@ -185,7 +191,7 @@ START_TEST(ConsoleCancelledRead)
     STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
     WCHAR Application[MAX_PATH], CommandLine[MAX_PATH + 96], Name[64];
     PROCESS_INFORMATION ProcessInfo;
-    DWORD ExitCode = 0xffffffff;
+    DWORD ExitCode = 0xffffffff, Wait;
     CANCEL_SHARED *Shared;
     char **Arguments;
     HANDLE Mapping;
@@ -212,7 +218,13 @@ START_TEST(ConsoleCancelledRead)
     if (CreateProcessW(Application, CommandLine, NULL, NULL, FALSE, CREATE_NEW_CONSOLE, NULL, NULL, &StartupInfo,
                        &ProcessInfo))
     {
-        ok_long(WaitForSingleObject(ProcessInfo.hProcess, INFINITE), WAIT_OBJECT_0);
+        Wait = WaitForSingleObject(ProcessInfo.hProcess, CHILD_TIMEOUT);
+        ok(Wait == WAIT_OBJECT_0, "Waiting for the child returned %lu\n", Wait);
+        if (Wait != WAIT_OBJECT_0)
+        {
+            TerminateProcess(ProcessInfo.hProcess, ERROR_TIMEOUT);
+            WaitForSingleObject(ProcessInfo.hProcess, CHILD_TIMEOUT);
+        }
         GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
         CloseHandle(ProcessInfo.hThread);
         CloseHandle(ProcessInfo.hProcess);
@@ -224,6 +236,7 @@ START_TEST(ConsoleCancelledRead)
         const CANCEL_CASE *Case = &Shared->Cases[Kind];
 
         ok(Case->Waiting, "%s: the reader did not wait\n", Names[Kind]);
+        ok(Case->Ended, "%s: the reader did not end\n", Names[Kind]);
         ok(Case->Typed == (Kind == ReadLine ? 3 : 0), "%s: %lu keys typed for the reader\n", Names[Kind], Case->Typed);
         ok(Case->Written == 2, "%s: %lu keys typed after it ended\n", Names[Kind], Case->Written);
         ok(Case->Available == 2, "%s: %lu keys available, expected 2\n", Names[Kind], Case->Available);
