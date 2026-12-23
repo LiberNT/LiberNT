@@ -155,6 +155,8 @@ extern void func_SHSimpleIDListFromPath(void);
 extern void func_SHRestricted(void);
 extern void func_SHSetUnreadMailCountW(void);
 extern void func_StrRStr(void);
+extern void func_DirectoryWatcherRename(void);
+extern void func_UncChangeNotify(void);
 extern void func_UsersFilesFolder(void);
 extern void func_DesktopRenameAvailability(void);
 extern void func_StartButtonExplorerMenu(void);
@@ -350,6 +352,8 @@ const struct test winetest_testlist[] =
     { "SHRestricted", func_SHRestricted },
     { "SHSetUnreadMailCountW", func_SHSetUnreadMailCountW },
     { "StrRStr", func_StrRStr },
+    { "DirectoryWatcherRename", func_DirectoryWatcherRename },
+    { "UncChangeNotify", func_UncChangeNotify },
     { "UsersFilesFolder", func_UsersFilesFolder },
     { "DesktopRenameAvailability", func_DesktopRenameAvailability },
 

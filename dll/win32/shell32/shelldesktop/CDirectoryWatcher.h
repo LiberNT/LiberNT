@@ -33,6 +33,7 @@ protected:
     BOOL m_fDead;
     BOOL m_fRecursive;
     CDirectoryList m_dir_list;
+    WCHAR m_szOldName[MAX_PATH]; // of a rename whose new name comes with the next notification
     OVERLAPPED m_overlapped;
     DWORD m_buffer[0x1000 / sizeof(DWORD)];
 

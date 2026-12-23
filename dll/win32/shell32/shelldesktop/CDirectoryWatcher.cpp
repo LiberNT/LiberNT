@@ -69,6 +69,7 @@ CDirectoryWatcher::CDirectoryWatcher(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, 
     , m_fDead(FALSE)
     , m_fRecursive(fSubTree)
     , m_dir_list(pszDirectoryPath, fSubTree)
+    , m_szOldName()
 {
     TRACE("%p, '%S'\n", this, pszDirectoryPath);
 
@@ -130,13 +131,13 @@ ConvertActionToEvent(DWORD Action, BOOL fDir)
 void CDirectoryWatcher::ProcessNotification()
 {
     PFILE_NOTIFY_INFORMATION pInfo = (PFILE_NOTIFY_INFORMATION)m_buffer;
-    WCHAR szName[MAX_PATH], szPath[MAX_PATH], szTempPath[MAX_PATH];
+    WCHAR szName[MAX_PATH], szPath[MAX_PATH];
     DWORD dwEvent, cbName;
     BOOL fDir;
     TRACE("CDirectoryWatcher::ProcessNotification: enter\n");
 
     // for each entry in m_buffer
-    szPath[0] = szTempPath[0] = 0;
+    szPath[0] = 0;
     for (;;)
     {
         // get name (relative from m_szDirectoryPath)
@@ -168,6 +169,9 @@ void CDirectoryWatcher::ProcessNotification()
         fDir = PathIsDirectoryW(szPath);
         dwEvent = ConvertActionToEvent(pInfo->Action, fDir);
 
+        if (pInfo->Action == FILE_ACTION_RENAMED_NEW_NAME && !m_szOldName[0])
+            dwEvent = fDir ? SHCNE_MKDIR : SHCNE_CREATE;
+
         // convert SHCNE_DELETE to SHCNE_RMDIR if the path is a directory
         if (!fDir && (dwEvent == SHCNE_DELETE) && m_dir_list.ContainsPath(szPath))
         {
@@ -187,7 +191,7 @@ void CDirectoryWatcher::ProcessNotification()
                     dwEvent = 0;
                 break;
             case SHCNE_RENAMEFOLDER:
-                if (!PathIsDirectoryW(szPath) || !m_dir_list.RenamePath(szTempPath, szPath))
+                if (!PathIsDirectoryW(szPath) || !m_dir_list.RenamePath(m_szOldName, szPath))
                     dwEvent = 0;
                 break;
             case SHCNE_RENAMEITEM:
@@ -207,16 +211,19 @@ void CDirectoryWatcher::ProcessNotification()
         if (dwEvent != 0)
         {
             // notify
-            if (pInfo->Action == FILE_ACTION_RENAMED_NEW_NAME)
-                NotifyFileSystemChange(dwEvent, szTempPath, szPath);
+            if (dwEvent == SHCNE_RENAMEITEM || dwEvent == SHCNE_RENAMEFOLDER)
+                NotifyFileSystemChange(dwEvent, m_szOldName, szPath);
             else
                 NotifyFileSystemChange(dwEvent, szPath, NULL);
         }
         else if (pInfo->Action == FILE_ACTION_RENAMED_OLD_NAME)
         {
             // save path for next FILE_ACTION_RENAMED_NEW_NAME
-            lstrcpynW(szTempPath, szPath, MAX_PATH);
+            lstrcpynW(m_szOldName, szPath, MAX_PATH);
         }
+
+        if (pInfo->Action == FILE_ACTION_RENAMED_NEW_NAME)
+            m_szOldName[0] = UNICODE_NULL;
 
         if (pInfo->NextEntryOffset == 0)
             break; // there is no next entry
@@ -259,6 +266,7 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
     // This likely means overflow, so force whole directory refresh.
     if (dwNumberOfBytesTransfered == 0)
     {
+        m_szOldName[0] = UNICODE_NULL;
         // do notify a SHCNE_UPDATEDIR
         NotifyFileSystemChange(SHCNE_UPDATEDIR, m_szDirectoryPath, NULL);
     }
