@@ -32,7 +32,10 @@ static const WCHAR PsPolicyKeyName[] = L"SOFTWARE\\Microsoft\\PowerShell\\1\\She
 static WCHAR PsSettingsPath[MAX_PATH];
 static WCHAR PsMachinePolicy[PS_POLICY_LENGTH];
 static BOOLEAN PsMachinePolicyWritable;
-static LONG PsSettingsActive;
+static SRWLOCK PsSettingsLock = SRWLOCK_INIT;
+static BOOLEAN PsSettingsActive;
+static BOOLEAN PsSettingsClosed;
+static HANDLE PsJob;
 
 static BOOL
 PsFindPwshInView(
@@ -227,6 +230,8 @@ PsCreateSettingsFile(
     BOOL Success;
 
     ASSERT(!PsSettingsActive);
+    if (PsSettingsClosed)
+        return FALSE;
 
     PsMachinePolicyWritable = RegOpenKeyExW(HKEY_LOCAL_MACHINE, PsPolicyKeyName, 0, KEY_SET_VALUE, &Key) == ERROR_SUCCESS;
     if (PsMachinePolicyWritable)
@@ -285,12 +290,25 @@ PsCreateSettingsFile(
         DeleteFileW(PsSettingsPath);
         return FALSE;
     }
-    InterlockedExchange(&PsSettingsActive, TRUE);
+    PsSettingsActive = TRUE;
     return TRUE;
 }
 
+static BOOL
+PsOpenSettingsFile(
+    _In_ PCWSTR Pwsh)
+{
+    BOOL Success;
+
+    AcquireSRWLockExclusive(&PsSettingsLock);
+    Success = PsCreateSettingsFile(Pwsh);
+    ASSERT(!Success || PsSettingsActive);
+    ReleaseSRWLockExclusive(&PsSettingsLock);
+    return Success;
+}
+
 static VOID
-PsCloseSettingsFile(VOID)
+PsStoreSettingsFile(VOID)
 {
     WCHAR Policy[PS_POLICY_LENGTH];
     PSTR Settings;
@@ -298,9 +316,7 @@ PsCloseSettingsFile(VOID)
     HKEY Key;
     LONG Error;
 
-    if (!InterlockedExchange(&PsSettingsActive, FALSE))
-        return;
-
+    ASSERT(PsSettingsActive);
     if (PsMachinePolicyWritable && (Settings = PsReadFile(PsSettingsPath, &Length)) != NULL)
     {
         if (PsReadSettingsPolicy(Settings, Length, Policy, ARRAYSIZE(Policy)) && _wcsicmp(Policy, PsMachinePolicy) &&
@@ -327,6 +343,29 @@ PsCloseSettingsFile(VOID)
         DPRINT1("Deleting %S failed with %lu\n", PsSettingsPath, GetLastError());
 }
 
+static VOID
+PsCloseSettingsFile(VOID)
+{
+    AcquireSRWLockExclusive(&PsSettingsLock);
+    if (PsSettingsActive)
+        PsStoreSettingsFile();
+    PsSettingsActive = FALSE;
+    PsSettingsClosed = TRUE;
+    ReleaseSRWLockExclusive(&PsSettingsLock);
+}
+
+static BOOL
+PsSetJobLimits(
+    _In_ HANDLE Job,
+    _In_ DWORD Limits)
+{
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Information;
+
+    ZeroMemory(&Information, sizeof(Information));
+    Information.BasicLimitInformation.LimitFlags = Limits;
+    return SetInformationJobObject(Job, JobObjectExtendedLimitInformation, &Information, sizeof(Information));
+}
+
 static BOOL
 WINAPI
 PsCtrlHandler(
@@ -334,8 +373,61 @@ PsCtrlHandler(
 {
     if (CtrlType == CTRL_C_EVENT || CtrlType == CTRL_BREAK_EVENT)
         return TRUE;
+    /* PowerShell gets the event too and may still run its exit handlers when this process is gone. */
+    if (PsJob && !PsSetJobLimits(PsJob, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK))
+        DPRINT1("Releasing PowerShell from its job failed with %lu\n", GetLastError());
     PsCloseSettingsFile();
     return FALSE;
+}
+
+/* Windows PowerShell is a single process: PowerShell 7 must not outlive this one, the programs it starts may. */
+static VOID
+PsCreateJob(VOID)
+{
+    HANDLE Job = CreateJobObjectW(NULL, NULL);
+
+    ASSERT(!PsJob);
+    if (Job && !PsSetJobLimits(Job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK))
+    {
+        CloseHandle(Job);
+        Job = NULL;
+    }
+    if (!Job)
+        DPRINT1("Creating the job failed with %lu\n", GetLastError());
+    PsJob = Job;
+}
+
+static BOOL
+PsStartInJob(
+    _In_ PCWSTR Pwsh,
+    _Inout_ PWSTR CommandLine,
+    _In_ const STARTUPINFOW *StartupInfo,
+    _Out_ PROCESS_INFORMATION *ProcessInfo)
+{
+    STARTUPINFOEXW Extended;
+    SIZE_T Size = 0;
+    BOOL Success = FALSE;
+
+    if (!PsJob)
+        return FALSE;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &Size);
+    Extended.StartupInfo = *StartupInfo;
+    Extended.StartupInfo.cb = sizeof(Extended);
+    Extended.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (!Extended.lpAttributeList)
+        return FALSE;
+    if (InitializeProcThreadAttributeList(Extended.lpAttributeList, 1, 0, &Size))
+    {
+        Success = UpdateProcThreadAttribute(Extended.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &PsJob, sizeof(PsJob),
+                                            NULL, NULL) &&
+                  CreateProcessW(Pwsh, CommandLine, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL,
+                                 &Extended.StartupInfo, ProcessInfo);
+        if (!Success)
+            DPRINT1("Starting PowerShell in a job failed with %lu\n", GetLastError());
+        DeleteProcThreadAttributeList(Extended.lpAttributeList);
+    }
+    HeapFree(GetProcessHeap(), 0, Extended.lpAttributeList);
+    return Success;
 }
 
 static DWORD
@@ -374,8 +466,9 @@ PsRun(
     StartupInfo.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
     StartupInfo.hStdError = GetStdHandle(STD_ERROR_HANDLE);
 
-    SetConsoleCtrlHandler(PsCtrlHandler, TRUE);
-    if (!CreateProcessW(Pwsh, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
+    PsCreateJob();
+    if (!PsStartInJob(Pwsh, CommandLine, &StartupInfo, &ProcessInfo) &&
+        !CreateProcessW(Pwsh, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
     {
         ExitCode = GetLastError();
         HeapFree(GetProcessHeap(), 0, CommandLine);
@@ -457,9 +550,11 @@ wmain(void)
         return 1;
     }
 
+    if (!SetConsoleCtrlHandler(PsCtrlHandler, TRUE))
+        DPRINT1("SetConsoleCtrlHandler failed with %lu\n", GetLastError());
     PsGetRegistryPolicy(HKEY_LOCAL_MACHINE, PsMachinePolicy);
     PsGetRegistryPolicy(HKEY_CURRENT_USER, Policy);
-    if (!PsCreateSettingsFile(Pwsh) && !Policy[0])
+    if (!PsOpenSettingsFile(Pwsh) && !Policy[0])
         StringCchCopyW(Policy, ARRAYSIZE(Policy), PsMachinePolicy[0] ? PsMachinePolicy : L"Restricted");
     if (HasExecutionPolicy || GetEnvironmentVariableW(L"PSExecutionPolicyPreference", NULL, 0))
         Policy[0] = UNICODE_NULL;

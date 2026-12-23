@@ -581,6 +581,72 @@ static void test_settings_file(void)
     LocalFree(descriptor);
 }
 
+/* Reads up to the end of a line or of the file, one byte at a time, so that nothing after the line is taken. */
+static BOOL read_line(HANDLE file, char *line, DWORD size)
+{
+    DWORD got, length = 0;
+    char ch;
+
+    while (ReadFile(file, &ch, 1, &got, NULL) && got && ch != '\n')
+    {
+        if (length + 1 < size && ch != '\r')
+            line[length++] = ch;
+    }
+    line[length] = 0;
+    return length != 0;
+}
+
+static void test_terminated(void)
+{
+    static WCHAR command_line[512];
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    HANDLE in_read = NULL, in_write = NULL, out_read = NULL, out_write = NULL, nul, engine = NULL;
+    char line[64];
+    DWORD id, written;
+    BOOL ret;
+
+    ok(CreatePipe(&in_read, &in_write, &sa, 0), "CreatePipe failed with %lu\n", GetLastError());
+    ok(CreatePipe(&out_read, &out_write, &sa, 0), "CreatePipe failed with %lu\n", GetLastError());
+    nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    SetHandleInformation(in_write, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(out_read, HANDLE_FLAG_INHERIT, 0);
+    StringCchPrintfW(command_line, ARRAYSIZE(command_line), L"\"%s\" -NoProfile -NonInteractive -Command "
+                     L"\"[Console]::Out.WriteLine($PID); if ([Console]::In.ReadLine()) { [Console]::Out.WriteLine('late') }\"",
+                     s_powershell);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in_read;
+    si.hStdOutput = out_write;
+    si.hStdError = nul;
+    ret = CreateProcessW(s_powershell, command_line, NULL, NULL, TRUE, 0, NULL, s_dir, &si, &pi);
+    ok(ret, "CreateProcessW failed with %lu\n", GetLastError());
+    CloseHandle(in_read);
+    CloseHandle(out_write);
+    CloseHandle(nul);
+    if (ret)
+    {
+        id = read_line(out_read, line, sizeof(line)) ? strtoul(line, NULL, 10) : 0;
+        ok(id != 0, "PowerShell wrote '%s' instead of its process ID\n", line);
+        if (id)
+            engine = OpenProcess(SYNCHRONIZE, FALSE, id);
+        ok(engine != NULL, "OpenProcess(%lu) failed with %lu\n", id, GetLastError());
+        ok(TerminateProcess(pi.hProcess, 5), "TerminateProcess failed with %lu\n", GetLastError());
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        WriteFile(in_write, "go\r\n", 4, &written, NULL);
+        if (engine)
+        {
+            WaitForSingleObject(engine, INFINITE);
+            CloseHandle(engine);
+        }
+        ok(!read_line(out_read, line, sizeof(line)), "PowerShell went on after powershell.exe was ended: '%s'\n", line);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    CloseHandle(in_write);
+    CloseHandle(out_read);
+}
+
 static void test_planted_engine(void)
 {
     static char output[256];
@@ -809,7 +875,7 @@ START_TEST(launcher)
         static void (*const tests[])(void) =
         {
             test_command_line, test_streams, test_native_commands, test_arguments,
-            test_script_files, test_execution_policy, test_machine_policy, test_settings_file, test_other_view
+            test_script_files, test_execution_policy, test_machine_policy, test_settings_file, test_other_view, test_terminated
         };
 
         for (index = 0; index < ARRAYSIZE(tests) && !s_reader_stuck; index++)
