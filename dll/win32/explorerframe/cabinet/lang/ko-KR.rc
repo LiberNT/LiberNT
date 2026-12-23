@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "고정됨"
     IDS_CAB_LOCATION "위치"
     IDS_CAB_NEW_FOLDER "새 폴더"
+    IDS_CAB_MAP_DRIVE "네트워크 드라이브 연결"
+    IDS_CAB_DISCONNECT_DRIVE "네트워크 드라이브 연결 끊기"
+    IDS_CAB_CONNECTING "%s에 연결하는 중..."
+    IDS_CAB_CANNOT_OPEN "%s을(를) 열 수 없습니다"
+    IDS_CAB_STOPPED "%s 열기를 중지했습니다"
+    IDS_CAB_TRY_AGAIN "다시 시도"
 END

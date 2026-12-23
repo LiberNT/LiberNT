@@ -3,6 +3,7 @@
 
 extern void func_AddressCommand(void);
 extern void func_AutostartUser(void);
+extern void func_BreadcrumbWait(void);
 extern void func_CommandLineWait(void);
 extern void func_DesktopShellExit(void);
 extern void func_DesktopShellWindow(void);
@@ -79,11 +80,13 @@ extern void func_TrayPanelFullScreen(void);
 extern void func_TraySizing(void);
 extern void func_UninstallMatch(void);
 extern void func_VolumeOsd(void);
+extern void func_WindowTexts(void);
 extern void func_ZoomedWorkArea(void);
 
 const struct test winetest_testlist[] =
 {
     { "AddressCommand", func_AddressCommand },
+    { "BreadcrumbWait", func_BreadcrumbWait },
     { "CommandLineWait", func_CommandLineWait },
     { "DesktopShellExit", func_DesktopShellExit },
     { "DesktopShellWindow", func_DesktopShellWindow },
@@ -160,6 +163,7 @@ const struct test winetest_testlist[] =
     { "TraySizing", func_TraySizing },
     { "UninstallMatch", func_UninstallMatch },
     { "VolumeOsd", func_VolumeOsd },
+    { "WindowTexts", func_WindowTexts },
     { "ZoomedWorkArea", func_ZoomedWorkArea },
     { "AutostartUser", func_AutostartUser },
     { 0, 0 }

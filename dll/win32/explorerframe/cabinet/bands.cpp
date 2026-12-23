@@ -16,6 +16,8 @@
 #define IDC_CRUMB_CHEVRON(index) (0x300 + (index))
 #define IDC_CRUMB_ROOT 0x400
 #define IDC_CRUMB_ROOT_CHEVRON 0x401
+/* wParam: the ticket, lParam: the CBackgroundJob, which the band releases */
+#define WM_BAND_CHILDREN (WM_APP + 1)
 
 static COLORREF
 BlendColor(COLORREF base, COLORREF ink, int amount)
@@ -445,6 +447,100 @@ CCabinetTabBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 }
 
 
+/* the folders inside the folder of a breadcrumb */
+class CCrumbMenuJob final : public CBackgroundJob
+{
+public:
+    static CCrumbMenuJob *Start(HWND window, ULONG ticket, int index, PCIDLIST_ABSOLUTE location, PCIDLIST_ABSOLUTE next)
+    {
+        CCrumbMenuJob *job = new CCrumbMenuJob(window, ticket, index);
+
+        if (!job)
+            return NULL;
+        if (location)
+            job->m_Location = ILClone(location);
+        else
+            SHGetFolderLocation(NULL, CSIDL_DESKTOP, NULL, 0, &job->m_Location);
+        if (next)
+            job->m_Next = ILClone(ILFindLastID(next));
+        if (job->m_Location && (!next || job->m_Next) && job->CBackgroundJob::Start())
+            return job;
+        job->Release();
+        return NULL;
+    }
+
+    ULONG Ticket() const { return m_Ticket; }
+    int Index() const { return m_Index; }
+    int Count() const { return m_Count; }
+    int Default() const { return m_Default; }
+    PCWSTR Name(int item) const { return m_Names[item] ? m_Names[item] : L""; }
+    PCUITEMID_CHILD Child(int item) const { return m_Children[item]; }
+    PCIDLIST_ABSOLUTE Location() const { return m_Location; }
+
+private:
+    CCrumbMenuJob(HWND window, ULONG ticket, int index) :
+        CBackgroundJob(window, WM_BAND_CHILDREN, ticket), m_Index(index), m_Count(0), m_Default(-1), m_Location(NULL), m_Next(NULL)
+    {
+        ZeroMemory(m_Children, sizeof(m_Children));
+        ZeroMemory(m_Names, sizeof(m_Names));
+    }
+
+    ~CCrumbMenuJob() override
+    {
+        for (int i = 0; i < m_Count; i++)
+        {
+            ILFree(m_Children[i]);
+            CoTaskMemFree(m_Names[i]);
+        }
+        ILFree(m_Location);
+        ILFree(m_Next);
+    }
+
+    void Run() override
+    {
+        IShellFolder *folder = NULL;
+        IEnumIDList *items = NULL;
+        PITEMID_CHILD child;
+
+        if (FAILED(SHBindToObject(NULL, m_Location, NULL, IID_PPV_ARG(IShellFolder, &folder))))
+            return;
+        if (!IsCancelled() && folder->EnumObjects(NULL, SHCONTF_FOLDERS, &items) == S_OK && items)
+        {
+            while (m_Count < (int)_countof(m_Children) && !IsCancelled() && items->Next(1, &child, NULL) == S_OK)
+            {
+                int position = m_Count++;
+
+                while (position > 0 && (short)HRESULT_CODE(folder->CompareIDs(0, m_Children[position - 1], child)) > 0)
+                {
+                    m_Children[position] = m_Children[position - 1];
+                    position--;
+                }
+                m_Children[position] = child;
+            }
+            items->Release();
+        }
+        for (int i = 0; i < m_Count && !IsCancelled(); i++)
+        {
+            STRRET name;
+
+            if (FAILED(folder->GetDisplayNameOf(m_Children[i], SHGDN_INFOLDER, &name)) ||
+                FAILED(StrRetToStrW(&name, m_Children[i], &m_Names[i])))
+                m_Names[i] = NULL;
+            if (m_Next && !folder->CompareIDs(0, m_Children[i], m_Next))
+                m_Default = i;
+        }
+        folder->Release();
+    }
+
+    const int m_Index;
+    int m_Count;
+    int m_Default;
+    PIDLIST_ABSOLUTE m_Location;
+    PITEMID_CHILD m_Next;
+    PITEMID_CHILD m_Children[256];
+    PWSTR m_Names[256];
+};
+
 CCabinetAddressBand::CCabinetAddressBand() :
     m_Toolbar(NULL),
     m_Edit(NULL),
@@ -455,13 +551,16 @@ CCabinetAddressBand::CCabinetAddressBand() :
     m_Editing(FALSE),
     m_BoxBrush(NULL),
     m_DismissId(0),
-    m_DismissTick(0)
+    m_DismissTick(0),
+    m_ChildrenJob(NULL),
+    m_ChildrenTicket(0)
 {
     ZeroMemory(m_Crumbs, sizeof(m_Crumbs));
 }
 
 CCabinetAddressBand::~CCabinetAddressBand()
 {
+    CancelChildren();
     FreeCrumbs();
     if (m_Images)
         ImageList_Destroy(m_Images);
@@ -560,6 +659,7 @@ CCabinetAddressBand::SetLocation(PCIDLIST_ABSOLUTE pidl)
     PIDLIST_ABSOLUTE walk;
     int count = 0;
 
+    CancelChildren();
     FreeCrumbs();
     if (pidl)
     {
@@ -723,6 +823,7 @@ CCabinetAddressBand::BeginEdit()
 {
     PWSTR text = NULL;
 
+    CancelChildren();
     if (!m_Editing)
     {
         m_Editing = TRUE;
@@ -794,89 +895,59 @@ CCabinetAddressBand::NoteMenuDismiss(UINT id)
 }
 
 void
-CCabinetAddressBand::ShowChildren(int index)
+CCabinetAddressBand::CancelChildren()
 {
-    IShellFolder *folder = NULL;
-    IEnumIDList *items = NULL;
-    PITEMID_CHILD children[256];
-    PITEMID_CHILD child;
-    PCUITEMID_CHILD next = NULL;
-    int count = 0;
-    HMENU popup;
-    RECT anchor = ButtonScreenRect(index < 0 ? IDC_CRUMB_ROOT_CHEVRON : IDC_CRUMB_CHEVRON(index));
-    PIDLIST_ABSOLUTE root = NULL;
-    UINT command;
+    if (!m_ChildrenJob)
+        return;
+    m_ChildrenJob->Cancel();
+    m_ChildrenJob->Release();
+    m_ChildrenJob = NULL;
+}
 
+void
+CCabinetAddressBand::AskChildren(int index)
+{
+    CancelChildren();
     if (index >= m_CrumbCount || !m_CrumbCount)
         return;
-    if (index + 1 < m_CrumbCount)
-        next = ILFindLastID(m_Crumbs[index + 1]);
-    if (index < 0)
-    {
-        if (FAILED(SHGetFolderLocation(NULL, CSIDL_DESKTOP, NULL, 0, &root)) ||
-            FAILED(SHGetDesktopFolder(&folder)))
-        {
-            if (root)
-                ILFree(root);
-            return;
-        }
-    }
-    else if (FAILED(SHBindToObject(NULL, m_Crumbs[index], NULL, IID_PPV_ARG(IShellFolder, &folder))))
+    m_ChildrenJob = CCrumbMenuJob::Start(m_hwnd, ++m_ChildrenTicket, index, index < 0 ? NULL : m_Crumbs[index],
+                                         index + 1 < m_CrumbCount ? m_Crumbs[index + 1] : NULL);
+}
+
+void
+CCabinetAddressBand::ShowChildren(CCrumbMenuJob *job)
+{
+    UINT id = job->Index() < 0 ? IDC_CRUMB_ROOT_CHEVRON : IDC_CRUMB_CHEVRON(job->Index());
+    RECT anchor = ButtonScreenRect(id);
+    PIDLIST_ABSOLUTE target;
+    HMENU popup;
+    UINT command;
+
+    if (!job->Count() || GetActiveWindow() != GetAncestor(m_hwnd, GA_ROOT))
         return;
-    if (folder->EnumObjects(m_hwnd, SHCONTF_FOLDERS, &items) == S_OK && items)
-    {
-        while (count < (int)_countof(children) && items->Next(1, &child, NULL) == S_OK)
-        {
-            int position = count;
-            while (position > 0 && (short)HRESULT_CODE(folder->CompareIDs(0, children[position - 1], child)) > 0)
-            {
-                children[position] = children[position - 1];
-                position--;
-            }
-            children[position] = child;
-            count++;
-        }
-        items->Release();
-    }
     popup = CreatePopupMenu();
-    for (int i = 0; i < count; i++)
+    if (!popup)
+        return;
+    for (int i = 0; i < job->Count(); i++)
     {
-        STRRET name;
-        WCHAR text[MAX_PATH];
-        if (FAILED(folder->GetDisplayNameOf(children[i], SHGDN_INFOLDER, &name)) ||
-            FAILED(StrRetToBufW(&name, children[i], text, _countof(text))))
-            text[0] = UNICODE_NULL;
-        AppendMenuW(popup, MF_STRING, 1 + i, text);
-        if (next && folder->CompareIDs(0, children[i], next) == 0)
+        AppendMenuW(popup, MF_STRING, 1 + i, job->Name(i));
+        if (i == job->Default())
             SetMenuDefaultItem(popup, 1 + i, FALSE);
     }
-    if (count)
-    {
-        UINT id = index < 0 ? IDC_CRUMB_ROOT_CHEVRON : IDC_CRUMB_CHEVRON(index);
-        AnimateChevron(id, TRUE);
-        command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom,
-                                   m_hwnd, NULL);
-        NoteMenuDismiss(id);
-        if (m_Toolbar)
-            AnimateChevron(id, FALSE);
-    }
-    else
-        command = 0;
+    AnimateChevron(id, TRUE);
+    command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom, m_hwnd, NULL);
+    NoteMenuDismiss(id);
+    if (m_Toolbar)
+        AnimateChevron(id, FALSE);
     DestroyMenu(popup);
-    if (command >= 1 && (int)command <= count)
+    if (command < 1 || (int)command > job->Count())
+        return;
+    target = ILCombine(job->Location(), job->Child(command - 1));
+    if (target)
     {
-        PIDLIST_ABSOLUTE target = ILCombine(index < 0 ? root : m_Crumbs[index], children[command - 1]);
-        if (target)
-        {
-            m_Host->OnAddressNavigate(target);
-            ILFree(target);
-        }
+        m_Host->OnAddressNavigate(target);
+        ILFree(target);
     }
-    for (int i = 0; i < count; i++)
-        ILFree(children[i]);
-    if (root)
-        ILFree(root);
-    folder->Release();
 }
 
 void
@@ -1028,12 +1099,13 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                 return 0;
             }
             m_DismissId = 0;
+            CancelChildren();
             if (command == IDC_CRUMB_OVERFLOW)
                 ShowOverflow();
             else if (command == IDC_CRUMB_ROOT)
                 BeginEdit();
             else if (command == IDC_CRUMB_ROOT_CHEVRON)
-                ShowChildren(-1);
+                AskChildren(-1);
             else if (command >= IDC_CRUMB(0) && command < IDC_CRUMB(CABINET_MAX_CRUMBS))
             {
                 int index = command - IDC_CRUMB(0);
@@ -1048,9 +1120,33 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                 }
             }
             else if (command >= IDC_CRUMB_CHEVRON(0) && command < IDC_CRUMB_CHEVRON(CABINET_MAX_CRUMBS))
-                ShowChildren(command - IDC_CRUMB_CHEVRON(0));
+                AskChildren(command - IDC_CRUMB_CHEVRON(0));
             return 0;
         }
+        case WM_BAND_CHILDREN:
+        {
+            CCrumbMenuJob *job = static_cast<CCrumbMenuJob *>((CBackgroundJob *)lParam);
+
+            if (m_ChildrenJob == job)
+            {
+                m_ChildrenJob->Release();
+                m_ChildrenJob = NULL;
+                ShowChildren(job);
+            }
+            job->Release();
+            return 0;
+        }
+        case WM_SETCURSOR:
+            if (m_ChildrenJob)
+            {
+                SetCursor(LoadCursorW(NULL, IDC_APPSTARTING));
+                return TRUE;
+            }
+            break;
+        case WM_DESTROY:
+            CancelChildren();
+            CBackgroundJob::ReleaseLate(m_hwnd, WM_BAND_CHILDREN, WM_BAND_CHILDREN);
+            break;
         case WM_NCDESTROY:
             m_Toolbar = NULL;
             m_Edit = NULL;

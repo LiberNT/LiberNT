@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Angeheftet"
     IDS_CAB_LOCATION "Speicherort"
     IDS_CAB_NEW_FOLDER "Neuer Ordner"
+    IDS_CAB_MAP_DRIVE "Netzlaufwerk verbinden"
+    IDS_CAB_DISCONNECT_DRIVE "Netzlaufwerk trennen"
+    IDS_CAB_CONNECTING "Verbindung mit %s wird hergestellt..."
+    IDS_CAB_CANNOT_OPEN "%s kann nicht geöffnet werden"
+    IDS_CAB_STOPPED "Öffnen von %s wurde beendet"
+    IDS_CAB_TRY_AGAIN "Erneut versuchen"
 END

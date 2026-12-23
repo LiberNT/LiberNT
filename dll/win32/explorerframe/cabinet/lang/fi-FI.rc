@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Kiinnitetyt"
     IDS_CAB_LOCATION "Sijainti"
     IDS_CAB_NEW_FOLDER "Uusi kansio"
+    IDS_CAB_MAP_DRIVE "Yhdistä verkkoasemaan"
+    IDS_CAB_DISCONNECT_DRIVE "Katkaise verkkoaseman yhteys"
+    IDS_CAB_CONNECTING "Yhdistetään: %s..."
+    IDS_CAB_CANNOT_OPEN "Kohdetta %s ei voi avata"
+    IDS_CAB_STOPPED "Kohteen %s avaaminen pysäytettiin"
+    IDS_CAB_TRY_AGAIN "Yritä uudelleen"
 END

@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Закачени"
     IDS_CAB_LOCATION "Местоположение"
     IDS_CAB_NEW_FOLDER "Нова папка"
+    IDS_CAB_MAP_DRIVE "Свързване на мрежово устройство"
+    IDS_CAB_DISCONNECT_DRIVE "Прекъсване на мрежово устройство"
+    IDS_CAB_CONNECTING "Свързване с %s..."
+    IDS_CAB_CANNOT_OPEN "%s не може да се отвори"
+    IDS_CAB_STOPPED "Отварянето на %s е спряно"
+    IDS_CAB_TRY_AGAIN "Опитайте отново"
 END
