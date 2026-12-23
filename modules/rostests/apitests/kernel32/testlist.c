@@ -58,6 +58,7 @@ extern void func_ConsoleAlias(void);
 extern void func_ConsoleAllocHandles(void);
 extern void func_ConsoleAttachAccess(void);
 extern void func_ConsoleCharInput(void);
+extern void func_ConsoleCloseEvent(void);
 extern void func_ConsoleCommandHistory(void);
 extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
@@ -399,6 +400,7 @@ const struct test winetest_testlist[] =
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
     { "ConsoleCharInput",            func_ConsoleCharInput },
     { "ExportStubs", func_ExportStubs },
+    { "ConsoleCloseEvent",           func_ConsoleCloseEvent },
     { "ConsoleCommandHistory",     func_ConsoleCommandHistory },
     { "ConsoleCP",                   func_ConsoleCP },
     { "ConsoleFontInfo",           func_ConsoleFontInfo },

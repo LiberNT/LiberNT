@@ -584,7 +584,6 @@ typedef struct _CD_DEFERRED_PROCESS
 {
     LIST_ENTRY Entry;
     PEPROCESS Process;
-    BOOLEAN Terminate;
 } CD_DEFERRED_PROCESS, *PCD_DEFERRED_PROCESS;
 
 #define CD_PROCESS_BUCKETS 64
@@ -1774,7 +1773,6 @@ static
 VOID
 CdDeferProcess(
     _In_ PEPROCESS Process,
-    _In_ BOOLEAN Terminate,
     _Inout_ PCD_DEFERRED Deferred)
 {
     PCD_DEFERRED_PROCESS Item;
@@ -1782,14 +1780,10 @@ CdDeferProcess(
     Item = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Item), CD_TAG);
     if (!Item)
     {
-        if (!Terminate)
-            ObDereferenceObject(Process);
+        ObDereferenceObject(Process);
         return;
     }
     Item->Process = Process;
-    Item->Terminate = Terminate;
-    if (Terminate)
-        ObReferenceObject(Process);
     InsertTailList(&Deferred->Processes, &Item->Entry);
 }
 
@@ -1798,6 +1792,14 @@ VOID
 CdDereferenceConsole(
     _In_ PCD_CONSOLE Console,
     _Inout_ PCD_DEFERRED Deferred);
+
+static
+NTSTATUS
+CdDisconnectStatus(
+    _In_ PCD_REQUEST Request)
+{
+    return (Request->Code == CD_IO_CONNECT && Request->Delivered) ? STATUS_CANCELLED : STATUS_PIPE_DISCONNECTED;
+}
 
 static
 VOID
@@ -1814,13 +1816,20 @@ CdDisconnectServer(
 
         if (Request->Async && !Request->Delivered)
             Pending++;
-        CdAbortRequest(Request, Request->Code == CD_IO_CONNECT && !Request->Delivered ? STATUS_PIPE_DISCONNECTED : STATUS_CANCELLED,
-                       Deferred);
+        CdAbortRequest(Request, CdDisconnectStatus(Request), Deferred);
     }
     while (!IsListEmpty(&Server->ReadQueue))
-        CdAbortRequest(CONTAINING_RECORD(RemoveHeadList(&Server->ReadQueue), CD_REQUEST, Entry), STATUS_CANCELLED, Deferred);
+    {
+        PCD_REQUEST Request = CONTAINING_RECORD(RemoveHeadList(&Server->ReadQueue), CD_REQUEST, Entry);
+
+        CdAbortRequest(Request, CdDisconnectStatus(Request), Deferred);
+    }
     while (!IsListEmpty(&Server->Pending))
-        CdAbortRequest(CONTAINING_RECORD(RemoveHeadList(&Server->Pending), CD_REQUEST, Entry), STATUS_CANCELLED, Deferred);
+    {
+        PCD_REQUEST Request = CONTAINING_RECORD(RemoveHeadList(&Server->Pending), CD_REQUEST, Entry);
+
+        CdAbortRequest(Request, CdDisconnectStatus(Request), Deferred);
+    }
     for (;;)
     {
         PIRP Irp = CdWinTakeReadIo(Server);
@@ -2059,7 +2068,7 @@ CdDetachConnection(
         RemoveEntryList(&Attached->Entry);
         RemoveEntryList(&Attached->HashEntry);
         CdDereferenceConsole(Attached->Console, Deferred);
-        CdDeferProcess(Attached->Process, FALSE, Deferred);
+        CdDeferProcess(Attached->Process, Deferred);
         ExFreePoolWithTag(Attached, CD_TAG);
         return;
     }
@@ -2107,17 +2116,6 @@ CdRunDeferred(
     {
         PCD_DEFERRED_PROCESS Item = CONTAINING_RECORD(RemoveHeadList(&Deferred->Processes), CD_DEFERRED_PROCESS, Entry);
 
-        if (Item->Terminate)
-        {
-            HANDLE ProcessHandle;
-
-            if (NT_SUCCESS(ObOpenObjectByPointer(Item->Process, OBJ_KERNEL_HANDLE, NULL, PROCESS_ALL_ACCESS,
-                                                 *PsProcessType, KernelMode, &ProcessHandle)))
-            {
-                ZwTerminateProcess(ProcessHandle, STATUS_SUCCESS);
-                ZwClose(ProcessHandle);
-            }
-        }
         ObDereferenceObject(Item->Process);
         ExFreePoolWithTag(Item, CD_TAG);
     }
@@ -3717,6 +3715,39 @@ CdStartLegacyServer(
 
 static
 NTSTATUS
+CdEndClientTask(
+    _In_ PCD_SERVER Server,
+    _In_ PCONDRV_END_TASK EndTask)
+{
+    NTSTATUS Status = STATUS_UNSUCCESSFUL;
+    ULONGLONG Routine = 0;
+    PEPROCESS Process;
+    PCD_PROCESS Target;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+
+    if (EndTask->Event < CD_CTRL_C_EVENT || EndTask->Event > CD_CTRL_SHUTDOWN_EVENT)
+        return STATUS_INVALID_PARAMETER;
+    if (!NT_SUCCESS(PsLookupProcessByProcessId(ULongToHandle(EndTask->ProcessId), &Process)))
+        return STATUS_UNSUCCESSFUL;
+    OldIrql = ExAcquireSpinLockShared(&CdLock);
+    Target = CdFindProcess(Process);
+    if (Target && Server->Console && Target->Console == Server->Console)
+    {
+        ASSERT(Server->Console->Server == Server);
+        Routine = Target->CtrlRoutine;
+        Status = STATUS_SUCCESS;
+    }
+    ExReleaseSpinLockShared(&CdLock, OldIrql);
+    if (Routine)
+        CdStartCtrlThread(Process, Routine, EndTask->Event);
+    ObDereferenceObject(Process);
+    return Status;
+}
+
+static
+NTSTATUS
 CdServerIoctl(
     _In_ PCD_SERVER Server,
     _In_ PIRP Irp,
@@ -3783,6 +3814,11 @@ CdServerIoctl(
             }
             return CdPropagateCtrl(Server->Console, Event->Event, Event->GroupId, OldIrql);
         }
+
+        case IOCTL_CONDRV_END_TASK:
+            if (Stack->Parameters.DeviceIoControl.InputBufferLength != sizeof(CONDRV_END_TASK))
+                return STATUS_INVALID_PARAMETER;
+            return CdEndClientTask(Server, Irp->AssociatedIrp.SystemBuffer);
 
         case IOCTL_CONDRV_SETUP_INPUT:
             return STATUS_NOT_SUPPORTED;
@@ -4450,19 +4486,6 @@ CdDispatchCleanup(
     OldIrql = ExAcquireSpinLockExclusive(&CdLock);
     if (File->Type == CdFileServer)
     {
-        PCD_CONSOLE Console = File->Server->Console;
-
-        if (Console)
-        {
-            PLIST_ENTRY Entry;
-
-            for (Entry = CdProcessList.Flink; Entry != &CdProcessList; Entry = Entry->Flink)
-            {
-                PCD_PROCESS Attached = CONTAINING_RECORD(Entry, CD_PROCESS, Entry);
-                if (Attached->Console == Console && Attached->Process != File->Server->Process)
-                    CdDeferProcess(Attached->Process, TRUE, &Deferred);
-            }
-        }
         CdDisconnectServer(File->Server, &Deferred);
     }
     else if (File->Type == CdFileConnection)

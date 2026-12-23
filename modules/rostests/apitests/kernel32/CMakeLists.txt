@@ -61,6 +61,7 @@ list(APPEND SOURCE
     PrefetchVirtualMemory.c
     ProcessActCtxDependency.c
     ProcessAddressSpaceIsolation.c
+    ConsoleCloseEvent.c
     ConsoleCommandHistory.c
     ConsoleCP.c
     ConsoleCtrlCRead.c
