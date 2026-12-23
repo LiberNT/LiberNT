@@ -11,10 +11,12 @@
 void
 Test_ScrollWindowEx()
 {
-    HWND hWnd, hChild1, hChild2;
+    HWND hWnd, hChild1, hChild2, hGrandChild;
+    HDC hdc;
     HRGN hrgn;
     int Result;
-    RECT rc, rcChild1, rcChild2;
+    RECT rc, rcChild1, rcChild2, rcBefore, rcAfter, rcUpdate;
+    POINT ptOrigin;
     INT x1, y1, x2, y2, dx, dy;
     DWORD style;
 
@@ -105,6 +107,35 @@ Test_ScrollWindowEx()
     ok_long(rcChild1.top - rc.top, y1 + dy);
     ok_long(rcChild2.top - rc.top, y2 + dy);
 
+    /* create a window inside child window 1 */
+    style = WS_CHILD | WS_VISIBLE | SS_WHITERECT;
+    hGrandChild = CreateWindowW(L"STATIC", L"GrandChild", style, 0, 0, 10, 10, hChild1, NULL, 0, 0);
+    ok(hGrandChild != NULL, "hGrandChild was NULL.\n");
+    UpdateWindow(hGrandChild);
+    hdc = GetDC(hGrandChild);
+    ok(hdc != NULL, "hdc was NULL.\n");
+
+    /* scroll while both have something to paint */
+    InvalidateRect(hChild1, NULL, FALSE);
+    InvalidateRect(hGrandChild, NULL, FALSE);
+    GetWindowRect(hGrandChild, &rcBefore);
+    dy = 8;
+    ScrollWindowEx(hWnd, 0, dy, NULL, NULL, NULL, NULL, SW_SCROLLCHILDREN);
+
+    /* check the position, the DC and the update regions */
+    GetWindowRect(hGrandChild, &rcAfter);
+    ok_long(rcAfter.left, rcBefore.left);
+    ok_long(rcAfter.top, rcBefore.top + dy);
+    ok(GetDCOrgEx(hdc, &ptOrigin), "GetDCOrgEx failed.\n");
+    ok_long(ptOrigin.y, rcBefore.top + dy);
+    ok(GetUpdateRect(hChild1, &rcUpdate, FALSE), "hChild1 has nothing to paint.\n");
+    ok_long(rcUpdate.top, 0);
+    ok_long(rcUpdate.bottom, 10);
+    ok(GetUpdateRect(hGrandChild, &rcUpdate, FALSE), "hGrandChild has nothing to paint.\n");
+    ok_long(rcUpdate.top, 0);
+    ok_long(rcUpdate.bottom, 10);
+
+    ReleaseDC(hGrandChild, hdc);
     DestroyWindow(hChild1);
     DestroyWindow(hChild2);
     DeleteObject(hrgn);
