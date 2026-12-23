@@ -48,7 +48,7 @@ int WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWCH Wide, int Chars, L
 }
 
 BOOL SmbcResolveServer(const WCHAR *Name) { return FALSE; }
-BOOL SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars) { return FALSE; }
+BOOL SmbcServersHost(const WCHAR *Name, PSTR Host, ULONG Size) { return snprintf(Host, Size, "nas") > 0; }
 BOOL SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Source, const WCHAR *Comment) { return TRUE; }
 VOID SmbcConnectionPeer(PSMBC_SESSION Of, PWSTR Address, ULONG Chars) { Address[0] = 0; }
 VOID SmbcPolicyLoad(PCWSTR Server, PSMBC_POLICY Out) { *Out = Policy; }

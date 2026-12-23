@@ -66,14 +66,12 @@ static NTSTATUS
 SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitMs)
 {
     CHAR Target[SMBC_MAX_NAME * 3 + 1];
-    WCHAR Address[SMBC_SERVER_NAME_MAX], Peer[INET6_ADDRSTRLEN];
+    WCHAR Peer[INET6_ADDRSTRLEN];
     SMBC_POLICY Policy;
     BOOL Sign;
     NTSTATUS Status;
 
-    if (!SmbcServersAddress(Session->Server, Address, ARRAYSIZE(Address)))
-        lstrcpynW(Address, Session->Server, ARRAYSIZE(Address));
-    if (WideCharToMultiByte(CP_UTF8, 0, Address, -1, Target, sizeof(Target), NULL, NULL) == 0)
+    if (!SmbcServersHost(Session->Server, Target, sizeof(Target)))
         return SMBC_STATUS_INVALID_PARAMETER;
     SmbcPolicyLoad(Session->Server, &Policy);
     Sign = Policy.Sign;

@@ -149,6 +149,26 @@ SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars)
     return TRUE;
 }
 
+BOOL
+SmbcServersHost(const WCHAR *Name, PSTR Host, ULONG Size)
+{
+    WCHAR Address[1 + SMBC_SERVER_NAME_MAX + 1] = L"[";
+    const WCHAR *Target = Name, *Colon;
+
+    if (SmbcServersAddress(Name, Address + 1, SMBC_SERVER_NAME_MAX))
+    {
+        Target = Address + 1;
+        Colon = wcschr(Target, L':');
+        /* libsmb2 takes what follows a colon for the port, so an IPv6 address goes in brackets */
+        if (Target[0] != L'[' && Colon != NULL && wcschr(Colon + 1, L':') != NULL)
+        {
+            wcscat(Address, L"]");
+            Target = Address;
+        }
+    }
+    return WideCharToMultiByte(CP_UTF8, 0, Target, -1, Host, Size, NULL, NULL) != 0;
+}
+
 ULONG
 SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total)
 {

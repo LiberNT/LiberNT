@@ -60,6 +60,10 @@ SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total);
 BOOL
 SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars);
 
+/* what libsmb2 is told to connect to, in UTF-8: the address the cache knows for the name, or the name */
+BOOL
+SmbcServersHost(const WCHAR *Name, PSTR Host, ULONG Size);
+
 /* ---- the resolver (resolve.c) ------------------------------------------------------------------ */
 
 /* the engine's CONNECT calls it once with the server's name before the session is looked up:
