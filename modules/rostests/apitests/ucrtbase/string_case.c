@@ -149,4 +149,3 @@ START_TEST(string_case)
     if (Cp1252) _free_locale(Cp1252);
     ok(CheckedRows == _countof(ExpectedRows), "%u rows checked, expected %u\n", CheckedRows, (unsigned int)_countof(ExpectedRows));
 }
-
