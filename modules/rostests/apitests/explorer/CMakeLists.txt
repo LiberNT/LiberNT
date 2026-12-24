@@ -24,6 +24,7 @@ list(APPEND SOURCE
     NetworkWait.c
     OpenFolderCalls.c
     OpenFolderHotkey.c
+    PaneWait.c
     QuickLinks.c
     RoundShapes.c
     RunOnce.c
