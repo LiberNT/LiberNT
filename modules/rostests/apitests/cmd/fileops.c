@@ -540,7 +540,7 @@ START_TEST(shift)
         WriteText("shift.cmd", Text);
         if (RunCmd("shift.cmd a b c d e f g h i j k", NULL, &Result))
         {
-            ok(strstr(Result.Out, "SHIFT") != NULL, "shift%s printed %s\n", Help[Index], Result.Out);
+            ok(strstr(Result.Out, "SHIFT [/n]") || strstr(Result.Out, "SHIFT is used in a batch file"), "shift%s printed %s\n", Help[Index], Result.Out);
             ok(strstr(Result.Out, "7:abcdefghi:a b c d e f g h i j k\r\n") != NULL,
                "shift%s changed status or arguments: %s\n", Help[Index], Result.Out);
             ok(!*Result.Err, "shift%s wrote %s to stderr\n", Help[Index], Result.Err);
@@ -549,9 +549,16 @@ START_TEST(shift)
     }
     if (RunCmd("shift /?", NULL, &Result))
     {
-        ok(strstr(Result.Out, "SHIFT") != NULL, "shift /? printed %s\n", Result.Out);
+        ok(strstr(Result.Out, "SHIFT [/n]") || strstr(Result.Out, "SHIFT is used in a batch file"), "shift /? printed %s\n", Result.Out);
         ok(!*Result.Err, "shift /? wrote %s to stderr\n", Result.Err);
         ok(Result.Exit == 1, "shift /? exited with %lu\n", Result.Exit);
+    }
+
+    if (RunCmd("help /?", NULL, &Result))
+    {
+        ok(strstr(Result.Out, "HELP [command]") || strstr(Result.Out, "HELP <command>"),
+           "help /? printed %s\n", Result.Out);
+        ok(!*Result.Err, "help /? wrote %s to stderr\n", Result.Err);
     }
 
     WriteText("shift.cmd", "@echo off\r\nsetlocal disableextensions\r\nshift /2\r\n"
