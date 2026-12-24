@@ -9,10 +9,84 @@
  */
 
 #include "precomp.h"
+#include <winioctl.h>
 #include <ntstrsafe.h>
+#include <ndk/iofuncs.h>
+#include <ndk/obfuncs.h>
 
 #define NDEBUG
 #include <debug.h>
+
+static VOID
+SetFormatPartitionType(
+    _In_ PUNICODE_STRING VolumePath,
+    _In_ PCWSTR FileSystem)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK Iosb;
+    PARTITION_INFORMATION_EX PartitionInfo;
+    SET_PARTITION_INFORMATION SetInfo;
+    HANDLE FileHandle;
+    NTSTATUS Status;
+
+    if (_wcsicmp(FileSystem, L"NTFS") == 0)
+        SetInfo.PartitionType = PARTITION_IFS;
+    else if (_wcsicmp(FileSystem, L"FAT32") == 0)
+        SetInfo.PartitionType = PARTITION_FAT32_XINT13;
+    else if (_wcsicmp(FileSystem, L"FAT") == 0)
+        SetInfo.PartitionType = PARTITION_XINT13;
+    else
+        return;
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               VolumePath,
+                               OBJ_CASE_INSENSITIVE,
+                               NULL,
+                               NULL);
+
+    Status = NtOpenFile(&FileHandle,
+                        FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE,
+                        &ObjectAttributes,
+                        &Iosb,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("NtOpenFile(%wZ) failed, Status 0x%08lx\n", VolumePath, Status);
+        return;
+    }
+
+    Status = NtDeviceIoControlFile(FileHandle,
+                                   NULL,
+                                   NULL,
+                                   NULL,
+                                   &Iosb,
+                                   IOCTL_DISK_GET_PARTITION_INFO_EX,
+                                   NULL,
+                                   0,
+                                   &PartitionInfo,
+                                   sizeof(PartitionInfo));
+    if (NT_SUCCESS(Status) &&
+        PartitionInfo.PartitionStyle == PARTITION_STYLE_MBR &&
+        PartitionInfo.PartitionNumber != 0 &&
+        PartitionInfo.Mbr.PartitionType != SetInfo.PartitionType)
+    {
+        Status = NtDeviceIoControlFile(FileHandle,
+                                       NULL,
+                                       NULL,
+                                       NULL,
+                                       &Iosb,
+                                       IOCTL_DISK_SET_PARTITION_INFO,
+                                       &SetInfo,
+                                       sizeof(SetInfo),
+                                       NULL,
+                                       0);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("IOCTL_DISK_SET_PARTITION_INFO failed, Status 0x%08lx\n", Status);
+    }
+
+    NtClose(FileHandle);
+}
 
 /* FMIFS.6 */
 VOID NTAPI
@@ -126,6 +200,8 @@ FormatEx(
                                ClusterSize);
     if (!Success)
         DPRINT1("Format() failed\n");
+    else
+        SetFormatPartitionType(&usDriveRoot, Format);
 
     RtlFreeUnicodeString(&usDriveRoot);
 

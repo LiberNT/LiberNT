@@ -13,55 +13,7 @@
 #define NDEBUG
 #include <debug.h>
 
-static
-BOOL
-GetFsModule(
-    _In_ PWSTR pszFileSystem,
-    _Out_ HMODULE *phModule)
-{
-    WCHAR szDllNameBuffer[32];
-    HKEY hKey;
-    DWORD dwLength, dwErr;
-
-    *phModule = NULL;
-
-    dwErr = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                          L"SOFTWARE\\ReactOS\\ReactOS\\CurrentVersion\\IFS",
-                          0,
-                          KEY_READ,
-                          &hKey);
-    if (dwErr != ERROR_SUCCESS)
-    {
-        DPRINT1("Failed to open!\n");
-        return FALSE;
-    }
-
-    dwLength = sizeof(szDllNameBuffer);
-    dwErr = RegQueryValueExW(hKey,
-                             pszFileSystem,
-                             NULL,
-                             NULL,
-                             (PBYTE)szDllNameBuffer,
-                             &dwLength);
-
-    RegCloseKey(hKey);
-
-    if (dwErr != ERROR_SUCCESS)
-    {
-        DPRINT1("Failed to query!\n");
-        return FALSE;
-    }
-
-    *phModule = LoadLibraryW(szDllNameBuffer);
-    if (*phModule == NULL)
-    {
-        DPRINT1("Failed to load!\n");
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
+static BOOLEAN FormatSuccess;
 
 BOOLEAN
 WINAPI
@@ -80,6 +32,7 @@ FormatCallback(
             break;
 
         case DONE:
+            FormatSuccess = *(PBOOLEAN)Argument;
             break;
 
         default:
@@ -96,15 +49,11 @@ format_main(
     _In_ INT argc,
     _In_ PWSTR *argv)
 {
-    UNICODE_STRING usDriveRoot;
-    UNICODE_STRING LabelString;
     PWSTR pszSuffix = NULL;
     PWSTR pszFileSystem = NULL;
     PWSTR pszLabel = NULL;
     BOOLEAN bQuickFormat = FALSE;
     ULONG ulClusterSize = 0;
-    HMODULE hModule = NULL;
-    PULIB_FORMAT pFormat = NULL;
 //    FMIFS_MEDIA_FLAG MediaType = FMIFS_HARDDISK;
     INT i;
     BOOLEAN Success = FALSE;
@@ -227,49 +176,22 @@ format_main(
     DPRINT("Quick: %d\n", bQuickFormat);
     DPRINT("ClusterSize: %lu\n", ulClusterSize);
 
-    RtlDosPathNameToNtPathName_U(CurrentVolume->VolumeName, &usDriveRoot, NULL, NULL);
-
-    /* Remove trailing backslash */
-    if (usDriveRoot.Buffer[(usDriveRoot.Length / sizeof(WCHAR)) - 1] == L'\\')
-    {
-        usDriveRoot.Buffer[(usDriveRoot.Length / sizeof(WCHAR)) - 1] = UNICODE_NULL;
-        usDriveRoot.Length -= sizeof(WCHAR);
-    }
-
-    DPRINT("DriveRoot: %wZ\n", &usDriveRoot);
-
     /* Use the FAT filesystem as default */
     if (pszFileSystem == NULL)
         pszFileSystem = L"FAT";
 
-    BOOLEAN bBackwardCompatible = FALSE; // Default to latest FS versions.
-    if (_wcsicmp(pszFileSystem, L"FAT") == 0)
-        bBackwardCompatible = TRUE;
-    // else if (wcsicmp(pszFileSystem, L"FAT32") == 0)
-        // bBackwardCompatible = FALSE;
-
     if (pszLabel == NULL)
         pszLabel = L"";
 
-    RtlInitUnicodeString(&LabelString, pszLabel);
-
-    if (!GetFsModule(pszFileSystem, &hModule))
-    {
-        DPRINT1("GetFsModule() failed\n");
-        goto done;
-    }
-
-    pFormat = (PULIB_FORMAT)GetProcAddress(hModule, "Format");
-    if (pFormat)
-    {
-        Success = (pFormat)(&usDriveRoot,
-                            FormatCallback,
-                            bQuickFormat,
-                            bBackwardCompatible,
-                            FixedMedia,
-                            &LabelString,
-                            ulClusterSize);
-    }
+    FormatSuccess = FALSE;
+    FormatEx(CurrentVolume->VolumeName,
+             FMIFS_HARDDISK,
+             pszFileSystem,
+             pszLabel,
+             bQuickFormat,
+             ulClusterSize,
+             FormatCallback);
+    Success = FormatSuccess;
 
 done:
     ConPuts(StdOut, L"\n");
@@ -280,11 +202,6 @@ done:
     }
     else
         ConResPrintf(StdOut, IDS_FORMAT_FAIL);
-
-    if (hModule)
-        FreeLibrary(hModule);
-
-    RtlFreeUnicodeString(&usDriveRoot);
 
     return EXIT_SUCCESS;
 }
