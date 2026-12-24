@@ -38,6 +38,17 @@ static VOID TestAtOnce(PCSTR Case, DWORD Own)
     Status = NetLocalGroupEnum(NULL, 1, (LPBYTE *)&Groups, MAX_PREFERRED_LENGTH, &Read, &Total, NULL);
     ok(Status == NERR_Success, "%s: NetLocalGroupEnum returned %lu\n", Case, Status);
     ok(Read > 1 && Read == Total, "%s: Read %lu of %lu groups\n", Case, Read, Total);
+    Status = NetLocalGroupEnum(NULL, 0, (LPBYTE *)&Names, MAX_PREFERRED_LENGTH, &NameRead, &NameTotal, NULL);
+    ok(Status == NERR_Success, "%s: NetLocalGroupEnum for names returned %lu\n", Case, Status);
+    ok(Names != NULL && NameRead > 1 && NameRead == NameTotal, "%s: Read %lu of %lu names\n", Case, NameRead, NameTotal);
+    if (Groups != NULL)
+        ok(NameRead == Read && NameTotal == Read, "%s: Read %lu of %lu names, not %lu\n", Case, NameRead, NameTotal, Read);
+    for (Index = 0; Names != NULL && Groups != NULL && Index < min(NameRead, Read); Index++)
+        ok(!lstrcmpW(Names[Index].lgrpi0_name, Groups[Index].lgrpi1_name), "%s: Name %lu is %ls and not %ls\n", Case, Index,
+           Names[Index].lgrpi0_name, Groups[Index].lgrpi1_name);
+    if (Names != NULL)
+        NetApiBufferFree(Names);
+
     if (Groups == NULL)
         return;
     ok(CountName(Groups, Read, OWN_GROUP) == Own, "%s: Found the own group %lu times\n", Case,
@@ -55,15 +66,6 @@ static VOID TestAtOnce(PCSTR Case, DWORD Own)
            Groups[Index].lgrpi1_name, Groups[Index].lgrpi1_comment, Single->lgrpi1_comment);
         NetApiBufferFree(Single);
     }
-
-    Status = NetLocalGroupEnum(NULL, 0, (LPBYTE *)&Names, MAX_PREFERRED_LENGTH, &NameRead, &NameTotal, NULL);
-    ok(Status == NERR_Success, "%s: NetLocalGroupEnum for names returned %lu\n", Case, Status);
-    ok(NameRead == Read && NameTotal == Read, "%s: Read %lu of %lu names, not %lu\n", Case, NameRead, NameTotal, Read);
-    for (Index = 0; Names != NULL && Index < min(NameRead, Read); Index++)
-        ok(!lstrcmpW(Names[Index].lgrpi0_name, Groups[Index].lgrpi1_name), "%s: Name %lu is %ls and not %ls\n", Case, Index,
-           Names[Index].lgrpi0_name, Groups[Index].lgrpi1_name);
-    if (Names != NULL)
-        NetApiBufferFree(Names);
     NetApiBufferFree(Groups);
 }
 
@@ -135,6 +137,8 @@ START_TEST(NetLocalGroupEnum)
         return;
     }
     ok(Status == NERR_Success, "NetLocalGroupAdd returned %lu\n", Status);
+    if (Status != NERR_Success)
+        return;
     TestAtOnce("with an own group", 1);
     TestInParts("with an own group, 512 bytes", 512);
     Status = NetLocalGroupDel(NULL, OWN_GROUP);
