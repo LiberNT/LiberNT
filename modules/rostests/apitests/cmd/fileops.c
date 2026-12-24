@@ -576,3 +576,24 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(pausecmd)
+{
+    static const CHAR Prompt[] = "Press any key to continue . . . \r\n";
+    if (!SetupDirs("p"))
+        return;
+
+    CheckCmd("pause", "A", Prompt, "", 0);
+    CheckCmd("pause more", "A", Prompt, "", 0);
+    CheckCmd("pause /x", "A", Prompt, "", 0);
+    CheckCmd("pause \"/?\"", "A", Prompt, "", 0);
+    CheckCmd("pause / /?", "A", Prompt, "", 0);
+    CheckCmd("pause //?", "A", Prompt, "", 0);
+    CheckCmd("pause&set /p PAUSE_TEXT=&set PAUSE_TEXT", "ABCD\r\n",
+             "Press any key to continue . . . \r\nPAUSE_TEXT=BCD\r\n", "", 0);
+
+    WriteText("wait.cmd", "@echo off\r\ncmd /d /c exit 7\r\npause\r\n"
+              "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
+    CheckCmd("wait.cmd", "", Prompt, "", 7);
+    CleanupDirs();
+}

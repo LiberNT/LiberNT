@@ -2329,7 +2329,13 @@ RETURN_CODE WCMD_move(void)
 RETURN_CODE WCMD_pause(void)
 {
   RETURN_CODE return_code = NO_ERROR;
-  WCMD_output_asis(anykey);
+#ifdef __LIBERNT__
+  WCHAR prompt[100];
+  if (LoadStringW(GetModuleHandleW(NULL), WCMD_LNT_PAUSE_PROMPT, prompt, ARRAY_SIZE(prompt)))
+      WCMD_output_asis(prompt);
+  else
+#endif
+      WCMD_output_asis(anykey);
   WCMD_output_flush();
   return_code = WCMD_wait_for_input(GetStdHandle(STD_INPUT_HANDLE));
   WCMD_output_asis(L"\r\n");

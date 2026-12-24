@@ -17,6 +17,7 @@ extern void func_mode(void);
 extern void func_more(void);
 extern void func_move(void);
 extern void func_movevolume(void);
+extern void func_pausecmd(void);
 extern void func_pushd(void);
 extern void func_redirect(void);
 extern void func_script(void);
@@ -44,6 +45,7 @@ const struct test winetest_testlist[] =
     { "more", func_more },
     { "move", func_move },
     { "movevolume", func_movevolume },
+    { "pausecmd", func_pausecmd },
     { "pushd", func_pushd },
     { "redirect", func_redirect },
     { "script", func_script },

@@ -332,6 +332,9 @@ STRINGTABLE
     WCMD_LNT_SYMLINKED, "symbolic link created for %1 <<===>> %2\n"
     WCMD_LNT_JUNCTIONED, "Junction created for %1 <<===>> %2\n"
     WCMD_LNT_OVERWRITE_KEYS, "YNA"
+#ifdef __LIBERNT__
+    WCMD_LNT_PAUSE_PROMPT, "Press any key to continue . . . "
+#endif
     WCMD_LNT_OVERWRITE, "Overwrite %1? (Yes/No/All): "
     WCMD_LNT_FILESCOPIED, "%1!9u! file(s) copied.\n"
     WCMD_LNT_NOCOPYTOSELF, "The file cannot be copied onto itself.\n"
