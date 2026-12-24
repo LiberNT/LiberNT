@@ -79,7 +79,7 @@ TestJapaneseLabels(HWND Owner)
 static VOID
 TestLanguageChoice(HWND Owner)
 {
-    static OOBE_APP Apps[2];
+    static OOBE_APP Apps[3];
     SETUPDATA Data = { 0 };
     HWND Page, List;
     UINT Index;
@@ -97,7 +97,9 @@ TestLanguageChoice(HWND Owner)
     };
 
     StringCchCopyW(Apps[0].Section, ARRAYSIZE(Apps[0].Section), L"GJI.x64");
-    StringCchCopyW(Apps[1].Section, ARRAYSIZE(Apps[1].Section), L"Other");
+    StringCchCopyW(Apps[1].Section, ARRAYSIZE(Apps[1].Section), L"ICU.amd64");
+    StringCchCopyW(Apps[2].Section, ARRAYSIZE(Apps[2].Section), L"PowerShell.x64");
+    StringCchCopyW(Apps[2].Requires, ARRAYSIZE(Apps[2].Requires), Apps[1].Section);
     Apps[0].LanguageCount = 1;
     Apps[0].Languages[0] = 0x0411;
     Apps[1].Selected = TRUE;
@@ -120,7 +122,14 @@ TestLanguageChoice(HWND Owner)
         ok(ListView_GetCheckState(List, 1), "Case %u: unrelated component cleared\n", Index);
         if (Index + 1 == ARRAYSIZE(Cases))
         {
+            ListView_SetCheckState(List, 1, FALSE);
+            ListView_SetCheckState(List, 2, TRUE);
+            ok(ListView_GetCheckState(List, 1), "Selecting PowerShell did not select ICU\n");
+            ok(ListView_GetCheckState(List, 0), "Selecting PowerShell cleared the IME\n");
             ListView_SetCheckState(List, 0, FALSE);
+            ListView_SetCheckState(List, 1, FALSE);
+            ok(!ListView_GetCheckState(List, 2), "Clearing ICU left PowerShell selected\n");
+            ok(!ListView_GetCheckState(List, 0), "Clearing ICU restored the IME\n");
             SendMessageW(Page, SPN_WIZBACK, 0, 0);
             SendMessageW(Page, SPN_SETACTIVE, 0, 0);
             ok(!ListView_GetCheckState(List, 0), "Going back lost the opt-out\n");

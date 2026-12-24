@@ -18,3 +18,8 @@
 
 HRESULT WbemPath_create(LPVOID *);
 HRESULT WbemStatusCodeText_create(LPVOID *);
+#ifdef __LIBERNT__
+
+HRESULT WmiStatusText(HRESULT Status, LCID Locale, LONG Flags, BSTR *Text);
+HRESULT WmiFacilityText(HRESULT Status, LCID Locale, LONG Flags, BSTR *Text);
+#endif

@@ -2114,6 +2114,10 @@ WinPosInternalMoveWindow(PWND Window, INT MoveX, INT MoveY)
    Window->rcClient.top += MoveY;
    Window->rcClient.bottom += MoveY;
 
+   /* The places of top-level windows are in screen coordinates, whatever corner the virtual screen starts at */
+   if (UserIsDesktopWindow(Window))
+      return;
+
    for(Child = Window->spwndChild; Child; Child = Child->spwndNext)
    {
       if (Child->hrgnUpdate > HRGN_WINDOW)

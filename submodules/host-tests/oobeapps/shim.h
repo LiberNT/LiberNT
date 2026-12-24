@@ -31,6 +31,10 @@
 #define PRIMARYLANGID(lgid) ((uint16_t)(lgid) & 0x3ff)
 #define ASSERT(x) assert(x)
 #define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define ERROR_SUCCESS 0
+#define MoveMemory memmove
+#define _wcsicmp wcscasecmp
+#define DPRINT1(...) ((void)0)
 
 typedef void VOID;
 typedef int BOOL;
@@ -44,6 +48,7 @@ typedef struct _OOBE_APP
 {
     WCHAR Section[64];
     WCHAR ReplacedBy[64];
+    WCHAR Requires[64];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -111,6 +116,35 @@ AreOobeAppsRivals(
 
 POOBE_APP
 FindOobeAppSubstitute(
+    POOBE_APP Apps,
+    ULONG Count,
+    const OOBE_APP* App);
+
+POOBE_APP
+FindOobeAppRequirement(
+    POOBE_APP Apps,
+    ULONG Count,
+    const OOBE_APP* App);
+
+ULONG
+DropOobeAppsWithoutRequirement(
+    POOBE_APP Apps,
+    ULONG Count);
+
+VOID
+SelectOobeAppRequirements(
+    POOBE_APP Apps,
+    ULONG Count);
+
+BOOL
+IsOobeAppChosen(
+    POOBE_APP Apps,
+    ULONG Count,
+    ULONG Index,
+    BOOL UnattendedOnly);
+
+BOOL
+IsOobeAppRequirementMet(
     POOBE_APP Apps,
     ULONG Count,
     const OOBE_APP* App);

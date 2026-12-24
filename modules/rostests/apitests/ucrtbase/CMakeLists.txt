@@ -11,6 +11,7 @@ endif()
 
 list(APPEND SOURCE
     _ismbchira_l.c
+    env_validation.c
     wcsncat_s.c
     wcsncpy_s.c
     wcsdup.c
@@ -37,6 +38,9 @@ list(APPEND SOURCE
     mbstring_search.c
     math_norm.c
     rand.c
+    mbstring_ncopy.c
+    mbstring_plainncopy.c
+    mbstring_ncat.c
     memset.c
     runtime_fma3.c
     fpclass_helpers_classify.c
@@ -147,6 +151,7 @@ search_lfind.c
     _mblen_l.c
     iswalpha.c
     copysign_special.c
+    sign_nan.c
     _ismbbkalnum_l.c
     wctob.c
     ../crt/cos.c
@@ -253,6 +258,9 @@ search_lfind.c
     mbstring_bytecompare.c
     mbstring_casecompare.c
     mbstring_bytecasecompare.c
+    string_case.c
+    character_case.c
+    wstring_case.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
@@ -317,6 +325,12 @@ search_lfind.c
     round_mode.c
     _ismbbtrail_l.c
     difftime64.c
+    time_mktime64.c
+    time_mktime_zone.c
+    time_mktime32_invalid.c
+    time_locale_names_narrow.c
+    time_locale_names_wide.c
+    time_locale_names_struct.c
     time_format.c
     trunc.c
     _wcreate_locale.c
@@ -342,6 +356,9 @@ search_lfind.c
     strset_s.c
     intcvt_s.c
     wintcvt_s.c
+    fltcvt_ecvt.c
+    fltcvt_fcvt.c
+    fltcvt_gcvt.c
     secure_fltcvt.c
     secure_path.c
     secure_env.c

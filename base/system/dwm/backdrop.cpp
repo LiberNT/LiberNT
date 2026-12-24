@@ -230,8 +230,10 @@ MaterialBounds(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
     LONG BorderR = max(Window->ResizeBorderRight, 0L);
     LONG BorderB = max(Window->ResizeBorderBottom, 0L);
 
-    if ((Window->ChromeFlags & (DWM_CHROME_DWM_FRAME | DWM_CHROME_THEMED)) != 0 ||
-        (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0)
+    if ((Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT ||
+         Window->ClientY > ((Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) ? Window->FrameBorderY : 0)) &&
+        ((Window->ChromeFlags & (DWM_CHROME_DWM_FRAME | DWM_CHROME_THEMED)) != 0 ||
+         (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0))
         BorderL = BorderR = BorderB = 0;
     *Left = (LONG)Geometry->Left + BorderL;
     *Top = (LONG)Geometry->Top;
@@ -467,6 +469,12 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             TintAlpha = Weight / 255.0f;
         }
         SetBrushColor(Data.Brush, TintColor, TintAlpha);
+        if (WinAlpha < 1.0f && DwmBackdropIsShellWindowGlass(Window))
+        {
+            /* The window layer covers this pass too: both together add up to the window's opacity */
+            FLOAT Opacity = min(Window->BackdropOpacity, 255u) / 255.0f;
+            Data.SourceSize[2] = WinAlpha * (1.0f - Opacity) / (1.0f - Opacity * WinAlpha);
+        }
         DwmGpuInternalSetSampleExtent(Data, *Blur.Texture, Blur.Width, Blur.Height);
         BackdropSrv = Blur.Texture->View;
     }

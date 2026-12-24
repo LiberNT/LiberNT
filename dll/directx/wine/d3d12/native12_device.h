@@ -149,6 +149,8 @@ public:
     void ReportError(HRESULT hr);
     D3D12_COMMAND_LIST_SUPPORT_FLAGS ImmediateWriteLists() const;
     struct d3d12_runtime validation = {};
+    struct d3d12_runtime_formats initial_formats = {};
+    struct d3d12_runtime_formats video_formats = {};
     D3D12_DRED_ENABLEMENT dred_auto_breadcrumbs = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
     D3D12_DRED_ENABLEMENT dred_page_fault = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
     SRWLOCK dred_lock = SRWLOCK_INIT;
@@ -175,7 +177,7 @@ public:
     HRESULT Initialize(IDXGIAdapter *, D3D_FEATURE_LEVEL, BOOL *driver_found);
     HRESULT QueryCaps(D3D12DDICAPS_TYPE, void *, void *, UINT);
     HRESULT GetFormatSupport(D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps, UINT video);
-    void FillFormatSupport();
+    void FillFormatSupport(struct d3d12_runtime_formats *formats);
     HRESULT ValidateCreationLayout(const D3D12_RESOURCE_DESC *desc, D3D12_BARRIER_LAYOUT layout, UINT32 castable_count,
             const DXGI_FORMAT *castable_formats);
     bool ValidNodeMask(UINT mask)

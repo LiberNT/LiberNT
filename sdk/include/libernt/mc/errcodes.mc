@@ -42182,19 +42182,19 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_EVT_INVALID_CHANNEL_PATH
 Language=English
-The specified channel path is invalid. See extended error info for more details.
+The specified channel path is invalid.
 .
 Language=Russian
-The specified channel path is invalid. See extended error info for more details.
+The specified channel path is invalid.
 .
 Language=Polish
-The specified channel path is invalid. See extended error info for more details.
+The specified channel path is invalid.
 .
 Language=Romanian
-The specified channel path is invalid. See extended error info for more details.
+The specified channel path is invalid.
 .
 Language=Japanese
-指定されたチャンネル・パスが無効です。詳細は拡張エラー情報を参照してください。
+The specified channel path is invalid.
 .
 
 MessageId=15001
@@ -42202,199 +42202,739 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_EVT_INVALID_QUERY
 Language=English
-The specified query is invalid. See extended error info for more details.
+The specified query is invalid.
 .
 Language=Russian
-The specified query is invalid. See extended error info for more details.
+The specified query is invalid.
 .
 Language=Polish
-The specified query is invalid. See extended error info for more details.
+The specified query is invalid.
 .
 Language=Romanian
-The specified query is invalid. See extended error info for more details.
+The specified query is invalid.
 .
 Language=Japanese
-指定されたクエリが無効です。詳細は拡張エラー情報を参照してください。
+The specified query is invalid.
 .
 
 MessageId=15002
 Severity=Success
 Facility=System
-SymbolicName=ERROR_EVT_PUBLISHER_MANIFEST_NOT_FOUND
+SymbolicName=ERROR_EVT_PUBLISHER_METADATA_NOT_FOUND
 Language=English
-The publisher did indicate they have a manifest/resource but a manifest/resource could not be found.
+The publisher metadata cannot be found in the resource.
 .
 Language=Russian
-The publisher did indicate they have a manifest/resource but a manifest/resource could not be found.
+The publisher metadata cannot be found in the resource.
 .
 Language=Polish
-The publisher did indicate they have a manifest/resource but a manifest/resource could not be found.
+The publisher metadata cannot be found in the resource.
 .
 Language=Romanian
-The publisher did indicate they have a manifest/resource but a manifest/resource could not be found.
+The publisher metadata cannot be found in the resource.
 .
 Language=Japanese
-パブリッシャはマニフェスト／リソースがあることを示したが、マニフェスト／リソースは見つかりませんでした。
+The publisher metadata cannot be found in the resource.
 .
 
 MessageId=15003
 Severity=Success
 Facility=System
-SymbolicName=ERROR_EVT_PUBLISHER_MANIFEST_NOT_SPECIFIED
+SymbolicName=ERROR_EVT_EVENT_TEMPLATE_NOT_FOUND
 Language=English
-The publisher does not have a manifest and is performing an operation which requires they have a manifest.
+The template for an event definition cannot be found in the resource (error = %1).
 .
 Language=Russian
-The publisher does not have a manifest and is performing an operation which requires they have a manifest.
+The template for an event definition cannot be found in the resource (error = %1).
 .
 Language=Polish
-The publisher does not have a manifest and is performing an operation which requires they have a manifest.
+The template for an event definition cannot be found in the resource (error = %1).
 .
 Language=Romanian
-The publisher does not have a manifest and is performing an operation which requires they have a manifest.
+The template for an event definition cannot be found in the resource (error = %1).
 .
 Language=Japanese
-パブリッシャはマニフェストを持っておらず、マニフェストを持っていることを要求する操作を行っています。
+The template for an event definition cannot be found in the resource (error = %1).
 .
 
 MessageId=15004
 Severity=Success
 Facility=System
-SymbolicName=ERROR_EVT_NO_REGISTERED_TEMPLATE
+SymbolicName=ERROR_EVT_INVALID_PUBLISHER_NAME
 Language=English
-There is no registered template for specified event id.
+The specified publisher name is invalid.
 .
 Language=Russian
-There is no registered template for specified event id.
+The specified publisher name is invalid.
 .
 Language=Polish
-There is no registered template for specified event id.
+The specified publisher name is invalid.
 .
 Language=Romanian
-There is no registered template for specified event id.
+The specified publisher name is invalid.
 .
 Language=Japanese
-指定されたイベントIDに対応するテンプレートが登録されていません。
+The specified publisher name is invalid.
 .
 
 MessageId=15005
 Severity=Success
 Facility=System
-SymbolicName=ERROR_EVT_EVENT_CHANNEL_MISMATCH
+SymbolicName=ERROR_EVT_INVALID_EVENT_DATA
 Language=English
-The specified event was declared in the manifest to go a different channel than the one this publisher handle is bound to.
+The event data raised by the publisher is not compatible with the event template definition in the publisher's manifest.
 .
 Language=Russian
-The specified event was declared in the manifest to go a different channel than the one this publisher handle is bound to.
+The event data raised by the publisher is not compatible with the event template definition in the publisher's manifest.
 .
 Language=Polish
-The specified event was declared in the manifest to go a different channel than the one this publisher handle is bound to.
+The event data raised by the publisher is not compatible with the event template definition in the publisher's manifest.
 .
 Language=Romanian
-The specified event was declared in the manifest to go a different channel than the one this publisher handle is bound to.
+The event data raised by the publisher is not compatible with the event template definition in the publisher's manifest.
 .
 Language=Japanese
-パブリッシャによって発生されたイベント データは、パブリッシャのマニフェスト内のイベント テンプレート定義と互換性がありません。
-.
-
-MessageId=15006
-Severity=Success
-Facility=System
-SymbolicName=ERROR_EVT_UNEXPECTED_VALUE_TYPE
-Language=English
-The type of a specified substitution value does not match the type expected from the template definition.
-.
-Language=Russian
-The type of a specified substitution value does not match the type expected from the template definition.
-.
-Language=Polish
-The type of a specified substitution value does not match the type expected from the template definition.
-.
-Language=Romanian
-The type of a specified substitution value does not match the type expected from the template definition.
-.
-Language=Japanese
-指定された置換値の型が、テンプレート定義から期待される型と一致しません。
+The event data raised by the publisher is not compatible with the event template definition in the publisher's manifest.
 .
 
 MessageId=15007
 Severity=Success
 Facility=System
-SymbolicName=ERROR_EVT_UNEXPECTED_NUM_VALUES
+SymbolicName=ERROR_EVT_CHANNEL_NOT_FOUND
 Language=English
-The number of specified substitution values does not match the number expected from the template definition.
+The specified channel could not be found.
 .
 Language=Russian
-The number of specified substitution values does not match the number expected from the template definition.
+The specified channel could not be found.
 .
 Language=Polish
-The number of specified substitution values does not match the number expected from the template definition.
+The specified channel could not be found.
 .
 Language=Romanian
-The number of specified substitution values does not match the number expected from the template definition.
+The specified channel could not be found.
 .
 Language=Japanese
-指定された置換値の数が、テンプレート定義から予想される数と一致しません。
+The specified channel could not be found.
 .
 
 MessageId=15008
 Severity=Success
 Facility=System
-SymbolicName=ERROR_EVT_CHANNEL_NOT_FOUND
+SymbolicName=ERROR_EVT_MALFORMED_XML_TEXT
 Language=English
-The specified channel could not be found. Check channel configuration.
+The specified XML text was not well-formed. See Extended Error for more details.
 .
 Language=Russian
-The specified channel could not be found. Check channel configuration.
+The specified XML text was not well-formed. See Extended Error for more details.
 .
 Language=Polish
-The specified channel could not be found. Check channel configuration.
+The specified XML text was not well-formed. See Extended Error for more details.
 .
 Language=Romanian
-The specified channel could not be found. Check channel configuration.
+The specified XML text was not well-formed. See Extended Error for more details.
 .
 Language=Japanese
-指定されたチャネルが見つからない。チャンネル構成を確認してください。
+The specified XML text was not well-formed. See Extended Error for more details.
 .
 
 MessageId=15009
 Severity=Success
 Facility=System
-SymbolicName=ERROR_EVT_MALFORMED_XML_TEXT
+SymbolicName=ERROR_EVT_SUBSCRIPTION_TO_DIRECT_CHANNEL
 Language=English
-The specified xml text was not well-formed. See Extended Error for more details.
+The events for a direct channel go directly to a log file and cannot be subscribed to.
 .
 Language=Russian
-The specified xml text was not well-formed. See Extended Error for more details.
+The events for a direct channel go directly to a log file and cannot be subscribed to.
 .
 Language=Polish
-The specified xml text was not well-formed. See Extended Error for more details.
+The events for a direct channel go directly to a log file and cannot be subscribed to.
 .
 Language=Romanian
-The specified xml text was not well-formed. See Extended Error for more details.
+The events for a direct channel go directly to a log file and cannot be subscribed to.
 .
 Language=Japanese
-指定されたxmlテキストは整形式ではありませんでした。詳細は拡張エラーを参照してください。
+The events for a direct channel go directly to a log file and cannot be subscribed to.
 .
 
 MessageId=15010
 Severity=Success
 Facility=System
-SymbolicName=ERROR_EVT_CHANNEL_PATH_TOO_GENERAL
+SymbolicName=ERROR_EVT_CONFIGURATION_ERROR
 Language=English
-The specified channel path selects more than one instance of a channel. The operation requires that only one channel be selected. It may be necessary to scope channel path to version / publicKeyToken to select only one instance.
+Configuration error.
 .
 Language=Russian
-The specified channel path selects more than one instance of a channel. The operation requires that only one channel be selected. It may be necessary to scope channel path to version / publicKeyToken to select only one instance.
+Configuration error.
 .
 Language=Polish
-The specified channel path selects more than one instance of a channel. The operation requires that only one channel be selected. It may be necessary to scope channel path to version / publicKeyToken to select only one instance.
+Configuration error.
 .
 Language=Romanian
-The specified channel path selects more than one instance of a channel. The operation requires that only one channel be selected. It may be necessary to scope channel path to version / publicKeyToken to select only one instance.
+Configuration error.
 .
 Language=Japanese
-指定されたチャネルパスが、複数のチャネルのインスタンスを選択する。この操作では、1 つのチャネルのみが選択される必要があります。1つのインスタンスのみを選択するために、チャネルパスを version / publicKeyToken にスコープする必要があるかもしれません。
+Configuration error.
+.
+
+MessageId=15011
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_QUERY_RESULT_STALE
+Language=English
+The query result is stale or invalid and must be recreated. This may be due to the log being cleared or rolling over after the query result was created.
+.
+Language=Russian
+The query result is stale or invalid and must be recreated. This may be due to the log being cleared or rolling over after the query result was created.
+.
+Language=Polish
+The query result is stale or invalid and must be recreated. This may be due to the log being cleared or rolling over after the query result was created.
+.
+Language=Romanian
+The query result is stale or invalid and must be recreated. This may be due to the log being cleared or rolling over after the query result was created.
+.
+Language=Japanese
+The query result is stale or invalid and must be recreated. This may be due to the log being cleared or rolling over after the query result was created.
+.
+
+MessageId=15012
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_QUERY_RESULT_INVALID_POSITION
+Language=English
+The query result is currently at an invalid position.
+.
+Language=Russian
+The query result is currently at an invalid position.
+.
+Language=Polish
+The query result is currently at an invalid position.
+.
+Language=Romanian
+The query result is currently at an invalid position.
+.
+Language=Japanese
+The query result is currently at an invalid position.
+.
+
+MessageId=15013
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_NON_VALIDATING_MSXML
+Language=English
+Registered MSXML doesn't support validation.
+.
+Language=Russian
+Registered MSXML doesn't support validation.
+.
+Language=Polish
+Registered MSXML doesn't support validation.
+.
+Language=Romanian
+Registered MSXML doesn't support validation.
+.
+Language=Japanese
+Registered MSXML doesn't support validation.
+.
+
+MessageId=15014
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_ALREADYSCOPED
+Language=English
+An expression can only be followed by a change-of-scope operation if the expression evaluates to a node set and is not already part of another change-of-scope operation.
+.
+Language=Russian
+An expression can only be followed by a change-of-scope operation if the expression evaluates to a node set and is not already part of another change-of-scope operation.
+.
+Language=Polish
+An expression can only be followed by a change-of-scope operation if the expression evaluates to a node set and is not already part of another change-of-scope operation.
+.
+Language=Romanian
+An expression can only be followed by a change-of-scope operation if the expression evaluates to a node set and is not already part of another change-of-scope operation.
+.
+Language=Japanese
+An expression can only be followed by a change-of-scope operation if the expression evaluates to a node set and is not already part of another change-of-scope operation.
+.
+
+MessageId=15015
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_NOTELTSET
+Language=English
+Cannot perform a step operation from a term that does not represent an element set.
+.
+Language=Russian
+Cannot perform a step operation from a term that does not represent an element set.
+.
+Language=Polish
+Cannot perform a step operation from a term that does not represent an element set.
+.
+Language=Romanian
+Cannot perform a step operation from a term that does not represent an element set.
+.
+Language=Japanese
+Cannot perform a step operation from a term that does not represent an element set.
+.
+
+MessageId=15016
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_INVARG
+Language=English
+Left-hand side arguments to binary operators must be either attributes, nodes or variables. Right-hand side arguments must be constants.
+.
+Language=Russian
+Left-hand side arguments to binary operators must be either attributes, nodes or variables. Right-hand side arguments must be constants.
+.
+Language=Polish
+Left-hand side arguments to binary operators must be either attributes, nodes or variables. Right-hand side arguments must be constants.
+.
+Language=Romanian
+Left-hand side arguments to binary operators must be either attributes, nodes or variables. Right-hand side arguments must be constants.
+.
+Language=Japanese
+Left-hand side arguments to binary operators must be either attributes, nodes or variables. Right-hand side arguments must be constants.
+.
+
+MessageId=15017
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_INVTEST
+Language=English
+A step operation must involve a node test or, in the case of a predicate, an algebraic expression against which to test each node in the preceeding node set.
+.
+Language=Russian
+A step operation must involve a node test or, in the case of a predicate, an algebraic expression against which to test each node in the preceeding node set.
+.
+Language=Polish
+A step operation must involve a node test or, in the case of a predicate, an algebraic expression against which to test each node in the preceeding node set.
+.
+Language=Romanian
+A step operation must involve a node test or, in the case of a predicate, an algebraic expression against which to test each node in the preceeding node set.
+.
+Language=Japanese
+A step operation must involve a node test or, in the case of a predicate, an algebraic expression against which to test each node in the preceeding node set.
+.
+
+MessageId=15018
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_INVTYPE
+Language=English
+This data type is currently unsupported.
+.
+Language=Russian
+This data type is currently unsupported.
+.
+Language=Polish
+This data type is currently unsupported.
+.
+Language=Romanian
+This data type is currently unsupported.
+.
+Language=Japanese
+This data type is currently unsupported.
+.
+
+MessageId=15019
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_PARSEERR
+Language=English
+A syntax error occurred at position %1!d!
+.
+Language=Russian
+A syntax error occurred at position %1!d!
+.
+Language=Polish
+A syntax error occurred at position %1!d!
+.
+Language=Romanian
+A syntax error occurred at position %1!d!
+.
+Language=Japanese
+A syntax error occurred at position %1!d!
+.
+
+MessageId=15020
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_UNSUPPORTEDOP
+Language=English
+This operator is unsupported by this implementation of the filter.
+.
+Language=Russian
+This operator is unsupported by this implementation of the filter.
+.
+Language=Polish
+This operator is unsupported by this implementation of the filter.
+.
+Language=Romanian
+This operator is unsupported by this implementation of the filter.
+.
+Language=Japanese
+This operator is unsupported by this implementation of the filter.
+.
+
+MessageId=15021
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_UNEXPECTEDTOKEN
+Language=English
+An unexpected token was encountered.
+.
+Language=Russian
+An unexpected token was encountered.
+.
+Language=Polish
+An unexpected token was encountered.
+.
+Language=Romanian
+An unexpected token was encountered.
+.
+Language=Japanese
+An unexpected token was encountered.
+.
+
+MessageId=15022
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_INVALID_OPERATION_OVER_ENABLED_DIRECT_CHANNEL
+Language=English
+The requested operation cannot be performed over an enabled direct channel. The channel must first be disabled.
+.
+Language=Russian
+The requested operation cannot be performed over an enabled direct channel. The channel must first be disabled.
+.
+Language=Polish
+The requested operation cannot be performed over an enabled direct channel. The channel must first be disabled.
+.
+Language=Romanian
+The requested operation cannot be performed over an enabled direct channel. The channel must first be disabled.
+.
+Language=Japanese
+The requested operation cannot be performed over an enabled direct channel. The channel must first be disabled.
+.
+
+MessageId=15023
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_INVALID_CHANNEL_PROPERTY_VALUE
+Language=English
+Channel property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of channel.
+.
+Language=Russian
+Channel property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of channel.
+.
+Language=Polish
+Channel property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of channel.
+.
+Language=Romanian
+Channel property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of channel.
+.
+Language=Japanese
+Channel property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of channel.
+.
+
+MessageId=15024
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_INVALID_PUBLISHER_PROPERTY_VALUE
+Language=English
+Publisher property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of publisher.
+.
+Language=Russian
+Publisher property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of publisher.
+.
+Language=Polish
+Publisher property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of publisher.
+.
+Language=Romanian
+Publisher property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of publisher.
+.
+Language=Japanese
+Publisher property %1 contains an invalid value. The value has an invalid type, is outside of its valid range, cannot be changed, or is not supported by this type of publisher.
+.
+
+MessageId=15025
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_CHANNEL_CANNOT_ACTIVATE
+Language=English
+The channel failed to activate.
+.
+Language=Russian
+The channel failed to activate.
+.
+Language=Polish
+The channel failed to activate.
+.
+Language=Romanian
+The channel failed to activate.
+.
+Language=Japanese
+The channel failed to activate.
+.
+
+MessageId=15026
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_TOO_COMPLEX
+Language=English
+The XPath expression exceeded the supported complexity. Simplify the expression or split it into multiple expressions.
+.
+Language=Russian
+The XPath expression exceeded the supported complexity. Simplify the expression or split it into multiple expressions.
+.
+Language=Polish
+The XPath expression exceeded the supported complexity. Simplify the expression or split it into multiple expressions.
+.
+Language=Romanian
+The XPath expression exceeded the supported complexity. Simplify the expression or split it into multiple expressions.
+.
+Language=Japanese
+The XPath expression exceeded the supported complexity. Simplify the expression or split it into multiple expressions.
+.
+
+MessageId=15027
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_MESSAGE_NOT_FOUND
+Language=English
+The message resource is present but the message was not found in the message table.
+.
+Language=Russian
+The message resource is present but the message was not found in the message table.
+.
+Language=Polish
+The message resource is present but the message was not found in the message table.
+.
+Language=Romanian
+The message resource is present but the message was not found in the message table.
+.
+Language=Japanese
+The message resource is present but the message was not found in the message table.
+.
+
+MessageId=15028
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_MESSAGE_ID_NOT_FOUND
+Language=English
+The message ID for the desired message could not be found.
+.
+Language=Russian
+The message ID for the desired message could not be found.
+.
+Language=Polish
+The message ID for the desired message could not be found.
+.
+Language=Romanian
+The message ID for the desired message could not be found.
+.
+Language=Japanese
+The message ID for the desired message could not be found.
+.
+
+MessageId=15029
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_UNRESOLVED_VALUE_INSERT
+Language=English
+The substitution string for insert index (%1) could not be found.
+.
+Language=Russian
+The substitution string for insert index (%1) could not be found.
+.
+Language=Polish
+The substitution string for insert index (%1) could not be found.
+.
+Language=Romanian
+The substitution string for insert index (%1) could not be found.
+.
+Language=Japanese
+The substitution string for insert index (%1) could not be found.
+.
+
+MessageId=15030
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_UNRESOLVED_PARAMETER_INSERT
+Language=English
+The description string for parameter reference (%1) could not be found.
+.
+Language=Russian
+The description string for parameter reference (%1) could not be found.
+.
+Language=Polish
+The description string for parameter reference (%1) could not be found.
+.
+Language=Romanian
+The description string for parameter reference (%1) could not be found.
+.
+Language=Japanese
+The description string for parameter reference (%1) could not be found.
+.
+
+MessageId=15031
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_MAX_INSERTS_REACHED
+Language=English
+The maximum number of replacements has been reached.
+.
+Language=Russian
+The maximum number of replacements has been reached.
+.
+Language=Polish
+The maximum number of replacements has been reached.
+.
+Language=Romanian
+The maximum number of replacements has been reached.
+.
+Language=Japanese
+The maximum number of replacements has been reached.
+.
+
+MessageId=15032
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_EVENT_DEFINITION_NOT_FOUND
+Language=English
+The event definition could not be found for event ID (%1).
+.
+Language=Russian
+The event definition could not be found for event ID (%1).
+.
+Language=Polish
+The event definition could not be found for event ID (%1).
+.
+Language=Romanian
+The event definition could not be found for event ID (%1).
+.
+Language=Japanese
+The event definition could not be found for event ID (%1).
+.
+
+MessageId=15033
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_MESSAGE_LOCALE_NOT_FOUND
+Language=English
+The locale specific resource for the desired message is not present.
+.
+Language=Russian
+The locale specific resource for the desired message is not present.
+.
+Language=Polish
+The locale specific resource for the desired message is not present.
+.
+Language=Romanian
+The locale specific resource for the desired message is not present.
+.
+Language=Japanese
+The locale specific resource for the desired message is not present.
+.
+
+MessageId=15034
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_VERSION_TOO_OLD
+Language=English
+The resource is too old and is not supported.
+.
+Language=Russian
+The resource is too old and is not supported.
+.
+Language=Polish
+The resource is too old and is not supported.
+.
+Language=Romanian
+The resource is too old and is not supported.
+.
+Language=Japanese
+The resource is too old and is not supported.
+.
+
+MessageId=15035
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_VERSION_TOO_NEW
+Language=English
+The resource is too new and is not supported.
+.
+Language=Russian
+The resource is too new and is not supported.
+.
+Language=Polish
+The resource is too new and is not supported.
+.
+Language=Romanian
+The resource is too new and is not supported.
+.
+Language=Japanese
+The resource is too new and is not supported.
+.
+
+MessageId=15036
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_CANNOT_OPEN_CHANNEL_OF_QUERY
+Language=English
+The channel at index %1!d! of the query can't be opened.
+.
+Language=Russian
+The channel at index %1!d! of the query can't be opened.
+.
+Language=Polish
+The channel at index %1!d! of the query can't be opened.
+.
+Language=Romanian
+The channel at index %1!d! of the query can't be opened.
+.
+Language=Japanese
+The channel at index %1!d! of the query can't be opened.
+.
+
+MessageId=15037
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_PUBLISHER_DISABLED
+Language=English
+The publisher has been disabled and its resource is not available. This usually occurs when the publisher is in the process of being uninstalled or upgraded.
+.
+Language=Russian
+The publisher has been disabled and its resource is not available. This usually occurs when the publisher is in the process of being uninstalled or upgraded.
+.
+Language=Polish
+The publisher has been disabled and its resource is not available. This usually occurs when the publisher is in the process of being uninstalled or upgraded.
+.
+Language=Romanian
+The publisher has been disabled and its resource is not available. This usually occurs when the publisher is in the process of being uninstalled or upgraded.
+.
+Language=Japanese
+The publisher has been disabled and its resource is not available. This usually occurs when the publisher is in the process of being uninstalled or upgraded.
+.
+
+MessageId=15038
+Severity=Success
+Facility=System
+SymbolicName=ERROR_EVT_FILTER_OUT_OF_RANGE
+Language=English
+Attempted to create a numeric type that is outside of its valid range.
+.
+Language=Russian
+Attempted to create a numeric type that is outside of its valid range.
+.
+Language=Polish
+Attempted to create a numeric type that is outside of its valid range.
+.
+Language=Romanian
+Attempted to create a numeric type that is outside of its valid range.
+.
+Language=Japanese
+Attempted to create a numeric type that is outside of its valid range.
 .
 
 MessageId=0x4001

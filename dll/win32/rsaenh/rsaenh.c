@@ -3376,7 +3376,11 @@ static BOOL import_symmetric_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwD
             *phKey = (HCRYPTKEY)INVALID_HANDLE_VALUE;
             SetLastError(NTE_BAD_DATA);
         }
+#ifdef __LIBERNT__
+        else if ((*phKey = alloc_key(hProv, pBlobHeader->aiKeyAlg, dwFlags & CRYPT_NO_SALT, dwKeyLen << 3, &pCryptKey))
+#else
         else if ((*phKey = alloc_key(hProv, pBlobHeader->aiKeyAlg, 0, dwKeyLen << 3, &pCryptKey))
+#endif
                   != (HCRYPTKEY)INVALID_HANDLE_VALUE && info->dwDefaultLen == 40 && dwKeyLen > info->dwMaxLen / 8)
         {
             pCryptKey->dwEffectiveKeyLen = 40;
@@ -3384,7 +3388,11 @@ static BOOL import_symmetric_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwD
     }
     else
     {
+#ifdef __LIBERNT__
+        *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, dwKeyLen<<19 | (dwFlags & CRYPT_NO_SALT), &pCryptKey);
+#else
         *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, dwKeyLen<<19, &pCryptKey);
+#endif
     }
     if (*phKey == (HCRYPTKEY)INVALID_HANDLE_VALUE)
     {
@@ -3468,7 +3476,11 @@ static BOOL import_plaintext_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwD
     }
     else
     {
+#ifdef __LIBERNT__
+        *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, *pKeyLen<<19 | (dwFlags & CRYPT_NO_SALT), &pCryptKey);
+#else
         *phKey = new_key(hProv, pBlobHeader->aiKeyAlg, *pKeyLen<<19, &pCryptKey);
+#endif
         if (*phKey == (HCRYPTKEY)INVALID_HANDLE_VALUE)
             return FALSE;
         memcpy(pCryptKey->abKeyValue, pbKeyStream, *pKeyLen);
