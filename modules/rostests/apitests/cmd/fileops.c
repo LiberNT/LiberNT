@@ -579,6 +579,11 @@ START_TEST(movevolume)
 
 START_TEST(echocmd)
 {
+    static const PCSTR Requests[] = { "echo /?", "echo/?", "echo /?x", "echo / ?" };
+    CMD_RESULT Result;
+    CHAR Batch[256];
+    SIZE_T Index;
+
     if (!SetupDirs("e"))
         return;
 
@@ -594,6 +599,27 @@ START_TEST(echocmd)
     CheckCmd("echo.", NULL, "\r\n", "", 0);
     CheckCmd("echo:word", NULL, "word\r\n", "", 0);
     CheckCmd("echo(on", NULL, "on\r\n", "", 0);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        if (RunCmd(Requests[Index], NULL, &Result))
+        {
+            ok(strstr(Result.Out, "ECHO [ON | OFF]") || strstr(Result.Out, "ECHO <string> displays"),
+               "%s printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+        StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\n"
+                        "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n", Requests[Index]);
+        WriteText("echo.cmd", Batch);
+        if (RunCmd("echo.cmd", NULL, &Result))
+        {
+            ok(strstr(Result.Out, "ECHO [ON | OFF]") || strstr(Result.Out, "ECHO <string> displays"),
+               "%s in batch printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s in batch wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 7, "%s changed the previous status: %lu\n", Requests[Index], Result.Exit);
+        }
+    }
 
     CleanupDirs();
 }

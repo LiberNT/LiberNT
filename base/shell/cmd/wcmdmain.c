@@ -2630,6 +2630,14 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     RETURN_CODE return_code;
 
     WCMD_parse(parms_start, quals, param1, param2);
+#ifdef __LIBERNT__
+    if (cmd_index == WCMD_ECHO && *parms_start == L'/' &&
+        parms_start[1 + wcsspn(parms_start + 1, L" \t,;=")] == L'?')
+    {
+        WCMD_output_asis(WCMD_LoadMessage(WCMD_ECHO));
+        return ERROR_INVALID_FUNCTION;
+    }
+#endif
     TRACE("param1: %s, param2: %s\n", wine_dbgstr_w(param1), wine_dbgstr_w(param2));
 
     if (cmd_index <= WCMD_EXIT && (parms_start[0] == '/') && (parms_start[1] == '?'))
