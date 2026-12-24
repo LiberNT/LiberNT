@@ -11,6 +11,7 @@
 #define FIRST_EXTRA 0x4c4e0001
 #define SECOND_EXTRA 0x4c4e0002
 #define THIRD_EXTRA 0x4c4e0003
+#define LAST_EXTRA 0x4c4e00ff
 #define MESSAGE_TIMEOUT 10000
 #define RESIZE_FLAGS (SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
 
@@ -34,7 +35,8 @@ typedef struct _OTHER_THREAD
     ULONG Count;
 } OTHER_THREAD;
 
-static const MOVE NewWindow[] = { { IMO_SYSTEM, 10, 10, 0 } };
+static const MOVE NewWindow = { IMO_SYSTEM, 10, 10, 0 };
+static const MOVE LastMove = { IMO_INJECTED, 20, 20, LAST_EXTRA };
 
 static VOID
 DispatchOthers(VOID)
@@ -91,6 +93,52 @@ IsSameMove(
            Move->Extra == Expected->Extra;
 }
 
+static BOOL
+ReceiveMove(
+    _In_ HWND Window,
+    _In_ PCSTR Case,
+    _Out_ MOVE *Move)
+{
+    ULONGLONG End = GetTickCount64() + MESSAGE_TIMEOUT, Now;
+    INPUT_MESSAGE_SOURCE Source;
+    MSG Msg;
+
+    for (Now = GetTickCount64(); Now < End; Now = GetTickCount64())
+    {
+        if (PeekMessageW(&Msg, Window, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE))
+        {
+            memset(&Source, 0xCC, sizeof(Source));
+            ok(GetCurrentInputMessageSource(&Source), "%s: no source, error %lu\n", Case, GetLastError());
+            Move->Origin = Source.originId;
+            Move->X = GET_X_LPARAM(Msg.lParam);
+            Move->Y = GET_Y_LPARAM(Msg.lParam);
+            Move->Extra = GetMessageExtraInfo();
+            return TRUE;
+        }
+        DispatchOthers();
+        MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)(End - Now), QS_ALLINPUT);
+    }
+    return FALSE;
+}
+
+static VOID
+CheckLastMove(
+    _In_ HWND Window,
+    _In_ PCSTR Case,
+    _In_ BOOL NewWindowMoves)
+{
+    BOOL Received;
+    MOVE Move;
+
+    MoveTo(Window, LastMove.X, LastMove.Y, LastMove.Extra);
+    while ((Received = ReceiveMove(Window, Case, &Move)) && !IsSameMove(&Move, &LastMove))
+    {
+        ok(NewWindowMoves && IsSameMove(&Move, &NewWindow), "%s: one more move to %d,%d with origin %d and %p\n", Case,
+           Move.X, Move.Y, Move.Origin, (PVOID)Move.Extra);
+    }
+    ok(Received, "%s: the last move is missing\n", Case);
+}
+
 static VOID
 CheckMoves(
     _In_ HWND Window,
@@ -98,37 +146,27 @@ CheckMoves(
     _In_reads_(Count) const MOVE *Moves,
     _In_ ULONG Count)
 {
-    ULONGLONG End = GetTickCount64() + MESSAGE_TIMEOUT, Now;
+    ULONG Received;
     MOVE Move;
-    INPUT_MESSAGE_SOURCE Source;
-    ULONG Received = 0;
-    MSG Msg;
 
-    for (Now = GetTickCount64(); Now < End && Received < Count; Now = GetTickCount64())
+    for (Received = 0; Received < Count && ReceiveMove(Window, Case, &Move); Received++)
     {
-        while (PeekMessageW(&Msg, Window, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE))
-        {
-            memset(&Source, 0xCC, sizeof(Source));
-            ok(GetCurrentInputMessageSource(&Source), "%s: no source, error %lu\n", Case, GetLastError());
-            Move.Origin = Source.originId;
-            Move.X = GET_X_LPARAM(Msg.lParam);
-            Move.Y = GET_Y_LPARAM(Msg.lParam);
-            Move.Extra = GetMessageExtraInfo();
-            if (Move.Origin == IMO_SYSTEM && (Received >= Count || Moves[Received].Origin != IMO_SYSTEM))
-            {
-                ok(Move.Extra == 0, "%s: a move of the system has %p\n", Case, (PVOID)Move.Extra);
-                continue;
-            }
-            ok(Received < Count && IsSameMove(&Move, &Moves[Received]),
-               "%s: move %lu of %lu is to %d,%d with origin %d and %p\n", Case, Received, Count, Move.X, Move.Y,
-               Move.Origin, (PVOID)Move.Extra);
-            Received++;
-        }
-        DispatchOthers();
-        if (Received < Count)
-            MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)(End - Now), QS_ALLINPUT);
+        ok(IsSameMove(&Move, &Moves[Received]), "%s: move %lu of %lu is to %d,%d with origin %d and %p\n", Case,
+           Received, Count, Move.X, Move.Y, Move.Origin, (PVOID)Move.Extra);
     }
     ok(Received == Count, "%s: %lu moves, not %lu\n", Case, Received, Count);
+    CheckLastMove(Window, Case, FALSE);
+}
+
+static VOID
+CheckNewWindow(
+    _In_ HWND Window,
+    _In_ PCSTR Case)
+{
+    MOVE Move;
+
+    ok(ReceiveMove(Window, Case, &Move) && IsSameMove(&Move, &NewWindow), "%s: no move of the system\n", Case);
+    CheckLastMove(Window, Case, TRUE);
 }
 
 static VOID
@@ -172,9 +210,9 @@ TestOneQueue(
     static const MOVE AfterLook[] = { { IMO_INJECTED, 70, 70, SECOND_EXTRA } };
     static const MOVE SizeAfterMove[] = { { IMO_INJECTED, 80, 80, FIRST_EXTRA }, { IMO_SYSTEM, 80, 80, 0 } };
     static const MOVE SizeAfterLook[] = { { IMO_INJECTED, 90, 90, FIRST_EXTRA }, { IMO_SYSTEM, 90, 90, 0 } };
-    static const MOVE MoveAfterSize[] = { { IMO_SYSTEM, 90, 90, 0 }, { IMO_INJECTED, 100, 100, FIRST_EXTRA } };
+    static const MOVE MoveAfterSize[] = { { IMO_SYSTEM, 20, 20, 0 }, { IMO_INJECTED, 100, 100, FIRST_EXTRA } };
 
-    CheckMoves(Window, "a new window", NewWindow, RTL_NUMBER_OF(NewWindow));
+    CheckNewWindow(Window, "a new window");
 
     MoveTo(Window, 30, 30, FIRST_EXTRA);
     CheckMoves(Window, "one move", One, RTL_NUMBER_OF(One));
@@ -198,7 +236,7 @@ TestOneQueue(
     CheckMoves(Window, "a new size after a look at the move", SizeAfterLook, RTL_NUMBER_OF(SizeAfterLook));
 
     Resize(Window, 230);
-    ok(LookForMove(Window, 90, 90), "no mouse move after the new size\n");
+    ok(LookForMove(Window, LastMove.X, LastMove.Y), "no mouse move after the new size\n");
     MoveTo(Window, 100, 100, FIRST_EXTRA);
     CheckMoves(Window, "a move after a new size", MoveAfterSize, RTL_NUMBER_OF(MoveAfterSize));
 }
@@ -211,7 +249,7 @@ OtherThread(
 
     Other->Window = CreateTestWindow(400);
     if (Other->Window)
-        CheckMoves(Other->Window, "a new window of the other thread", NewWindow, RTL_NUMBER_OF(NewWindow));
+        CheckNewWindow(Other->Window, "a new window of the other thread");
     SetEvent(Other->Ready);
     while (WaitForSingleObject(Other->Check, INFINITE) == WAIT_OBJECT_0 && !Other->Stop)
     {
