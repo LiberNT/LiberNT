@@ -60,6 +60,17 @@ static void SetLevel(const char *Step, HWND Window, DWORD Level, BOOL Lost)
     CheckLost(Step, DD_OK);
 }
 
+/* A refused request changes nothing, so the next one finds the exclusive mode it left */
+static void RefuseLevel(const char *Step, HWND Window, DWORD Level, HRESULT Expected)
+{
+    HRESULT Result = IDirectDraw7_SetCooperativeLevel(DirectDraw, Window, Level);
+
+    ok(Result == Expected, "%s: SetCooperativeLevel gives %08lx, expected %08lx\n", Step, Result, Expected);
+    CheckLost(Step, DD_OK);
+    PumpMessages();
+    CheckLost(Step, DD_OK);
+}
+
 static void Activate(HWND Window)
 {
     DWORD Thread = GetWindowThreadProcessId(GetForegroundWindow(), NULL);
@@ -131,6 +142,20 @@ START_TEST(LostSurfaces)
         SetLevel("exclusive on another window", Windows[1], EXCLUSIVE, TRUE);
         SetLevel("another window to normal", Windows[1], NORMAL, FALSE);
         SetLevel("exclusive on the first window", Windows[0], EXCLUSIVE, TRUE);
+        RefuseLevel("no level", Windows[0], 0, DDERR_INVALIDPARAMS);
+        SetLevel("exclusive after no level", Windows[0], EXCLUSIVE, FALSE);
+        RefuseLevel("normal with a device window", Windows[0], NORMAL | DDSCL_CREATEDEVICEWINDOW, DDERR_INVALIDPARAMS);
+        SetLevel("exclusive after a device window", Windows[0], EXCLUSIVE, FALSE);
+        RefuseLevel("normal and exclusive", Windows[0], NORMAL | DDSCL_EXCLUSIVE, DDERR_INVALIDPARAMS);
+        SetLevel("exclusive after both", Windows[0], EXCLUSIVE, FALSE);
+        RefuseLevel("focus window", Windows[1], DDSCL_SETFOCUSWINDOW, DDERR_HWNDALREADYSET);
+        SetLevel("exclusive after a focus window", Windows[0], EXCLUSIVE, FALSE);
+        RefuseLevel("normal on no window", (HWND)(ULONG_PTR)0x1234, NORMAL, DDERR_INVALIDPARAMS);
+        SetLevel("exclusive after no window", Windows[0], EXCLUSIVE, FALSE);
+        RefuseLevel("exclusive on no window", (HWND)(ULONG_PTR)0x1234, EXCLUSIVE, DDERR_INVALIDPARAMS);
+        SetLevel("exclusive again after no window", Windows[0], EXCLUSIVE, FALSE);
+        SetLevel("normal at the end", Windows[0], NORMAL, FALSE);
+        SetLevel("exclusive after the end", Windows[0], EXCLUSIVE, TRUE);
     }
     for (Index = 0; Index < ARRAYSIZE(Surfaces); ++Index)
     {

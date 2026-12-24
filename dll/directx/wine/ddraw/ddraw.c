@@ -871,6 +871,15 @@ static HRESULT ddraw_set_cooperative_level(struct ddraw *ddraw, HWND window,
         goto done;
     }
 
+#ifdef __LIBERNT__
+    if (window && !IsWindow(window) && !(ddraw->flags & DDRAW_DESTROYING))
+    {
+        WARN("Invalid window %p.\n", window);
+        hr = DDERR_INVALIDPARAMS;
+        goto done;
+    }
+
+#endif
     if (cooplevel & DDSCL_EXCLUSIVE)
     {
         if (!(cooplevel & DDSCL_FULLSCREEN) || !(window || (cooplevel & DDSCL_CREATEDEVICEWINDOW)))
@@ -930,8 +939,6 @@ static HRESULT ddraw_set_cooperative_level(struct ddraw *ddraw, HWND window,
             DestroyWindow(ddraw->devicewindow);
         ddraw->devicewindow = NULL;
         ddraw->focuswindow = NULL;
-        if (ddraw->cooperative_level & DDSCL_EXCLUSIVE)
-            exclusive_window = NULL;
     }
 
     if ((cooplevel & DDSCL_EXCLUSIVE) && exclusive_window != window)
@@ -1031,6 +1038,11 @@ static HRESULT ddraw_set_cooperative_level(struct ddraw *ddraw, HWND window,
         exclusive_ddraw = ddraw;
     else if (exclusive_ddraw == ddraw)
         exclusive_ddraw = NULL;
+
+#ifdef __LIBERNT__
+    if (!(cooplevel & DDSCL_EXCLUSIVE) && (ddraw->cooperative_level & DDSCL_EXCLUSIVE))
+        exclusive_window = NULL;
+#endif
 
     /* Store the cooperative_level */
     ddraw->cooperative_level = cooplevel;
