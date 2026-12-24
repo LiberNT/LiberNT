@@ -381,6 +381,20 @@ START_TEST(setlocal)
             ok(Result.Exit == 0, "setlocal%s exited with %lu\n", Requests[Index], Result.Exit);
         }
     }
+
+    WriteText("scope.cmd", "@echo off\r\nset LA_VAL=outer\r\nsetlocal\r\nset LA_VAL=inner\r\n"
+              "cmd /d /c exit 7\r\nendlocal /?\r\necho %errorlevel%:%LA_VAL%\r\n"
+              "endlocal\r\necho %LA_VAL%\r\nexit /b 0\r\n");
+    if (RunCmd("scope.cmd", NULL, &Result))
+    {
+        ok(strstr(Result.Out, "ENDLOCAL") != NULL, "endlocal /? printed %s\n", Result.Out);
+        ok(strstr(Result.Out, "7:inner\r\nouter\r\n") != NULL, "endlocal /? changed the scope: %s\n", Result.Out);
+        ok(!*Result.Err, "endlocal /? wrote %s to stderr\n", Result.Err);
+        ok(Result.Exit == 0, "endlocal /? exited with %lu\n", Result.Exit);
+    }
+    WriteText("scope.cmd", "@echo off\r\nset LA_VAL=outer\r\nsetlocal\r\nset LA_VAL=inner\r\n"
+              "cmd /d /c exit 7\r\nendlocal extra\r\necho %errorlevel%:%LA_VAL%\r\nexit /b 0\r\n");
+    CheckCmd("scope.cmd", NULL, "7:outer\r\n", "", 0);
     CleanupDirs();
 }
 

@@ -2630,7 +2630,7 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     RETURN_CODE return_code;
 
 #ifdef __LIBERNT__
-    if (cmd_index == WCMD_SETLOCAL)
+    if (cmd_index == WCMD_SETLOCAL || cmd_index == WCMD_ENDLOCAL)
     {
         const WCHAR *p;
         BOOL quoted = FALSE;
