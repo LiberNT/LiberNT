@@ -84,6 +84,12 @@ NTSTATUS NTAPI NtSetInformationFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb, PVOID 
 NTSTATUS NTAPI NtQueryVolumeInformationFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb, PVOID Buffer, ULONG Length,
                                             FS_INFORMATION_CLASS Class)
 {
+    memset(Buffer, 0, Length);
+    if (Class == FileFsDeviceInformation)
+    {
+        ((PFILE_FS_DEVICE_INFORMATION)Buffer)->DeviceType = FILE_DEVICE_DISK;
+        return STATUS_SUCCESS;
+    }
     HOST_CHECK(Class == FileFsVolumeInformation);
     ((PFILE_FS_VOLUME_INFORMATION)Buffer)->VolumeSerialNumber = ((OPENED *)Handle)->Of->Serial;
     return STATUS_SUCCESS;
