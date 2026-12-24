@@ -6,6 +6,7 @@
  */
 
 #include "input.h"
+#include <libernt/inputlanguage.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -36,46 +37,6 @@ typedef struct
 } PRELOAD_LIST;
 
 typedef HRESULT (WINAPI *FN_TF_CreateInputProcessorProfiles)(ITfInputProcessorProfiles **);
-
-static const struct
-{
-    LANGID langid;
-    LPCWSTR pszTag;
-} s_LanguageTags[] =
-{
-    { 0x0402, L"bg" },
-    { 0x0404, L"zh-Hant-TW" },
-    { 0x0405, L"cs" },
-    { 0x0406, L"da" },
-    { 0x0408, L"el" },
-    { 0x040B, L"fi" },
-    { 0x040D, L"he" },
-    { 0x040E, L"hu" },
-    { 0x040F, L"is" },
-    { 0x0411, L"ja" },
-    { 0x0412, L"ko" },
-    { 0x0414, L"nb" },
-    { 0x0415, L"pl" },
-    { 0x0419, L"ru" },
-    { 0x041B, L"sk" },
-    { 0x041E, L"th" },
-    { 0x041F, L"tr" },
-    { 0x0422, L"uk" },
-    { 0x0423, L"be" },
-    { 0x0424, L"sl" },
-    { 0x0425, L"et" },
-    { 0x0426, L"lv" },
-    { 0x0427, L"lt" },
-    { 0x0429, L"fa" },
-    { 0x042A, L"vi" },
-    { 0x0439, L"hi" },
-    { 0x043F, L"kk" },
-    { 0x0444, L"tt-Cyrl" },
-    { 0x0456, L"gl" },
-    { 0x0804, L"zh-Hans-CN" },
-    { 0x0C04, L"zh-Hant-HK" },
-    { 0x1404, L"zh-Hant-MO" },
-};
 
 static const WCHAR s_szUserProfileKey[] = L"Control Panel\\International\\User Profile";
 static const WCHAR s_szPreloadKey[] = L"Keyboard Layout\\Preload";
@@ -607,6 +568,7 @@ static void
 GetLanguageSubKey(_In_ HKEY hUserProfile, _In_ LANGID langid, _Out_writes_(cchSubKey) LPWSTR pszSubKey,
                   _In_ DWORD cchSubKey)
 {
+    PCWSTR Tag;
     WCHAR szPrefix[6];
     DWORD dwIndex;
 
@@ -635,13 +597,11 @@ GetLanguageSubKey(_In_ HKEY hUserProfile, _In_ LANGID langid, _Out_writes_(cchSu
             return;
     }
 
-    for (dwIndex = 0; dwIndex < _countof(s_LanguageTags); ++dwIndex)
+    Tag = InputLanguageTag(langid);
+    if (Tag)
     {
-        if (s_LanguageTags[dwIndex].langid == langid)
-        {
-            StringCchCopyW(pszSubKey, cchSubKey, s_LanguageTags[dwIndex].pszTag);
-            return;
-        }
+        StringCchCopyW(pszSubKey, cchSubKey, Tag);
+        return;
     }
 
     if (!LCIDToLocaleName(MAKELCID(langid, SORT_DEFAULT), pszSubKey, cchSubKey, 0))

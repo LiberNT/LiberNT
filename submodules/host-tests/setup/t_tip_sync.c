@@ -8,6 +8,7 @@
 #include "setuphost.h"
 #include "base/setup/libernt/applang.c"
 #include <userenv.h>
+#include <libernt/inputlanguage.h>
 #include "tip_sync_types.h"
 
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("line %d: check failed: %s\n", __LINE__, #e); } } while (0)
@@ -88,6 +89,17 @@ int main(void)
 {
     static SETUPDATA Data;
     CHOICE_LIST Before = { 0 };
+
+    static const WCHAR Initial[] = L"ja-JP\0en-US\0ja\0en-GB\0";
+    static const WCHAR Expected[] = L"ja\0en-US\0en-GB\0";
+    static const WCHAR Korean[] = L"ko\0ja\0en-US\0en-GB\0";
+
+    memcpy(Languages, Initial, sizeof(Initial));
+    Bytes = sizeof(Initial);
+    EnsureDisplayLanguageInUserProfile(NULL, 0x0411);
+    CHECK(Bytes == sizeof(Expected) && !memcmp(Languages, Expected, Bytes));
+    EnsureDisplayLanguageInUserProfile(NULL, 0x0412);
+    CHECK(Bytes == sizeof(Korean) && !memcmp(Languages, Korean, Bytes));
 
     wcscpy(Data.DefaultLanguage, L"00000411");
     wcscpy(Data.DefaultKBLayout, L"00000409");

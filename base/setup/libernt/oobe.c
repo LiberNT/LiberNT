@@ -14,6 +14,7 @@
 #include <userenv.h>
 
 #include <libernt/pkgqueue.h>
+#include <libernt/inputlanguage.h>
 #include "oobe.h"
 #include "resource.h"
 
@@ -531,7 +532,8 @@ EnsureDisplayLanguageInUserProfile(
     _In_opt_ PCWSTR UserReg,
     _In_ LANGID UiLang)
 {
-    WCHAR UiTag[LOCALE_NAME_MAX_LENGTH];
+    WCHAR LocaleName[LOCALE_NAME_MAX_LENGTH];
+    PCWSTR UiTag;
     WCHAR SubKey[256];
     WCHAR OldList[1024];
     WCHAR NewList[1152];
@@ -541,8 +543,11 @@ EnsureDisplayLanguageInUserProfile(
 
     if (!UiLang)
         return;
-    if (!GetLocaleInfoW(MAKELCID(UiLang, SORT_DEFAULT), LOCALE_SNAME, UiTag, ARRAYSIZE(UiTag)) || !UiTag[0])
+    if (!GetLocaleInfoW(MAKELCID(UiLang, SORT_DEFAULT), LOCALE_SNAME, LocaleName, ARRAYSIZE(LocaleName)) || !LocaleName[0])
         return;
+    UiTag = InputLanguageTag(UiLang);
+    if (!UiTag)
+        UiTag = LocaleName;
 
     if (UserReg && UserReg[0])
     {
@@ -582,7 +587,7 @@ EnsureDisplayLanguageInUserProfile(
         {
             SIZE_T EntryLen = wcslen(Cursor);
 
-            if (_wcsicmp(Cursor, UiTag) == 0)
+            if (_wcsicmp(Cursor, UiTag) == 0 || _wcsicmp(Cursor, LocaleName) == 0)
                 continue;
             if (Used + EntryLen + 2 > ARRAYSIZE(NewList))
                 break;
