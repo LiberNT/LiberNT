@@ -1217,6 +1217,7 @@ Ndis6CallMiniportHaltEx(
     if (Ext == NULL || Ext->DriverBlock == NULL)
         return;
 
+    Ndis6DeregisterPowerSwitches(Ext);
     Ndis6StopWake(Ext);
     Ndis6SetNetInterfaceState(Adapter, FALSE);
     MiniStopHangTimer(Adapter);

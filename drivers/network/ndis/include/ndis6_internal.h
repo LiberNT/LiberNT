@@ -353,9 +353,15 @@ typedef struct _NDIS6_ADAPTER_EXT
     BOOLEAN                         PowerPaused;
 
     /* What the miniport, the bus and the user allow for the sleep of the
-     * system (60wake.c). WakeLock guards WakeRequest, WakeIrp and WakeWanted. */
+     * system (60wake.c). WakeLock guards WakeRequest, WakeIrp and WakeWanted.
+     * WakePolicyMutex serializes the switches of the user with start and halt. */
+    KMUTEX                          WakePolicyMutex;
     ULONG                           AllowedPower;
+    BOOLEAN                         WakeAllowed;
     BOOLEAN                         WakePossible;
+    BOOLEAN                         WakeOnLinkChange;
+    BOOLEAN                         WakeStarted;
+    volatile LONG                   SwitchesRegistered;
     NDIS_PNP_CAPABILITIES           PnpCapabilities;
     BOOLEAN                         PnpCapabilitiesGiven;
     NDIS_PM_CAPABILITIES            PmCapabilities;
@@ -663,6 +669,45 @@ Ndis6ChooseDeviceState(
     _In_ PNDIS6_ADAPTER_EXT Ext,
     _In_ SYSTEM_POWER_STATE SystemState,
     _Out_ PDEVICE_POWER_STATE DeviceState);
+
+typedef enum _NDIS6_POWER_SWITCH
+{
+    Ndis6SwitchTurnOff,
+    Ndis6SwitchWake,
+    Ndis6SwitchMagicPacketOnly,
+    Ndis6SwitchMaximum
+} NDIS6_POWER_SWITCH;
+
+BOOLEAN
+Ndis6HasPowerSwitch(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS6_POWER_SWITCH Switch);
+
+BOOLEAN
+Ndis6QueryPowerSwitch(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS6_POWER_SWITCH Switch);
+
+NTSTATUS
+Ndis6SetPowerSwitch(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS6_POWER_SWITCH Switch,
+    _In_ BOOLEAN Enable);
+
+VOID
+Ndis6RegisterPowerSwitches(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext);
+
+VOID
+Ndis6DeregisterPowerSwitches(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext);
+
+BOOLEAN
+Ndis6DispatchPowerSwitch(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _Out_ PNTSTATUS Status);
 
 NTSTATUS
 Ndis6DispatchWaitWake(

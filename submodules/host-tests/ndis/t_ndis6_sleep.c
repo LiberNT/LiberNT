@@ -42,6 +42,8 @@ static ULONG LegacyBinds;
 static IO_STACK_LOCATION Finished;
 static ULONG DeviceCompletions;
 
+VOID Ndis6DeregisterPowerSwitches(PNDIS6_ADAPTER_EXT AdapterExt) { (void)AdapterExt; HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL); }
+
 static VOID Step(char Letter)
 {
     size_t Length = strlen(Steps);
@@ -579,6 +581,7 @@ static VOID WifiSleeps(BOOLEAN Wdi)
     Ext.SleepDeviceState[PowerSystemSleeping3] = PowerDeviceD3;
     Ext.BusSystemWake = PowerSystemSleeping3;
     Ext.BusDeviceWake = PowerDeviceD3;
+    Ext.WakeAllowed = TRUE;
     Ndis6ApplyWakePolicy(&Ext);
     HOST_CHECK(!Ext.WakePossible && !Ext.WakeEnabled);
     WakeRequests = 0;

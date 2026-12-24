@@ -26,6 +26,8 @@ static ULONG Inits, Forwards, Completions, InitsAtCompletion;
 static BOOLEAN InitializedAtCompletion, ResourcesAtInit;
 static struct { PIO_WORKITEM_ROUTINE_EX Routine; PVOID Context; PVOID Object; BOOLEAN Queued; ULONG Allocated, Freed; } Work;
 
+VOID Ndis6DeregisterPowerSwitches(PNDIS6_ADAPTER_EXT AdapterExt) { (void)AdapterExt; HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL); }
+VOID Ndis6RegisterPowerSwitches(PNDIS6_ADAPTER_EXT AdapterExt) { (void)AdapterExt; HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL); }
 VOID Ndis6FilterDispatchDevicePnPEvent(PLOGICAL_ADAPTER LogicalAdapter, PNET_DEVICE_PNP_EVENT Event)
 {
     (void)LogicalAdapter;
