@@ -549,11 +549,11 @@ Done:
     DestroyTarget(Source, &Parent);
 }
 
-/* The frame stays with a window that becomes a top-level window: nothing is presented after the change */
+/* The frame stays with a window that gets another parent: nothing is presented after each change */
 static void TestDetach(Device *Source, DWM_FLUSH Flush)
 {
     const DXGI_SWAP_EFFECT ParentEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, ChildEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    Target Parent = {}, Child = {};
+    Target Parent = {}, Child = {}, Other = {};
     HWND Old;
 
     if (!CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
@@ -571,8 +571,31 @@ static void TestDetach(Device *Source, DWM_FLUSH Flush)
     ok_pixel("after SetParent", APART_X + 40, 40, Green);
     ok_pixel("after SetParent", 60, 60, Blue);
 
+    Old = SetParent(Child.Window, Parent.Window);
+    ok(Old != Parent.Window, "SetParent returned the new parent\n");
+    SetWindowPos(Child.Window, HWND_TOP, 200, 100, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    Capture(Source, Flush);
+    ok_pixel("child again", 240, 140, Green);
+    ok_pixel("child again", 60, 60, Blue);
+
+    if (!CreateTarget(Source, &Other, NULL, LEFT + APART_X, TOP, CHILD_SIZE, HEIGHT, ParentEffect))
+        goto Done;
+    ok_present(&Other, Red);
+    Old = SetParent(Child.Window, Other.Window);
+    ok(Old == Parent.Window, "SetParent returned %p, error %lu\n", Old, GetLastError());
+    SetWindowPos(Child.Window, HWND_TOP, 0, 100, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    Capture(Source, Flush);
+    ok_pixel("another parent", APART_X + 40, 140, Green);
+    ok_pixel("another parent", APART_X + 40, 40, Red);
+    ok_pixel("another parent", 240, 140, Blue);
+
+    ok_present(&Child, Magenta);
+    Capture(Source, Flush);
+    ok_pixel("presented again", APART_X + 40, 140, Magenta);
+
 Done:
     DestroyTarget(Source, &Child);
+    DestroyTarget(Source, &Other);
     DestroyTarget(Source, &Parent);
 }
 

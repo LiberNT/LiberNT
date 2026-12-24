@@ -1698,10 +1698,9 @@ IntCompositionFindChildLayer(_In_ PWND Wnd)
     return NULL;
 }
 
-static REDIRECT_ENTRY *
-IntCompositionAllocChildLayer(_In_ PWND Wnd)
+static BOOL
+IntCompositionMayAddChildLayer(VOID)
 {
-    REDIRECT_ENTRY *Layer;
     ULONG i, Count = 0;
 
     for (i = 0; i < g_RedirectHighWater; i++)
@@ -1711,7 +1710,15 @@ IntCompositionAllocChildLayer(_In_ PWND Wnd)
     }
     ASSERT(Count <= COMPOSITION_MAX_CHILD_LAYERS);
     /* The other entries stay free for top-level windows */
-    if (Count == COMPOSITION_MAX_CHILD_LAYERS)
+    return Count < COMPOSITION_MAX_CHILD_LAYERS;
+}
+
+static REDIRECT_ENTRY *
+IntCompositionAllocChildLayer(_In_ PWND Wnd)
+{
+    REDIRECT_ENTRY *Layer;
+
+    if (!IntCompositionMayAddChildLayer())
         return NULL;
     Layer = IntCompositionAlloc(Wnd);
     if (Layer != NULL)
@@ -2805,15 +2812,124 @@ IntCompositionOnWindowHide(_In_ PWND Wnd)
 }
 
 static VOID
+IntCompositionFreeEntry(_Inout_ REDIRECT_ENTRY *e)
+{
+    ASSERT(g_RedirectWnds[e - g_Redirects] == e->Wnd);
+    IntCompositionCancelAnimation(e);
+    if (e->WindowRectValid && IntCompositionDamageHeld(&e->Redirect, &e->WindowRect))
+        IntCompositionMarkDamage(FALSE);
+    if (e->WindowRectValid &&
+        IntCompositionAccumulatePositionDamage(&e->WindowRect))
+    {
+        IntCompositionMarkDamage(FALSE);
+    }
+    IntCompositionFreeSurface(&e->Redirect, FALSE);
+    IntCompositionFreeBlur(e);
+    IntCompositionRetirePulledFront(e);
+    e->Wnd = NULL;
+    g_RedirectWnds[e - g_Redirects] = NULL;
+    e->WindowRectValid = FALSE;
+}
+
+static VOID
 IntCompositionFreeChildLayer(_Inout_ REDIRECT_ENTRY *Layer)
 {
     ASSERT(g_ChildLayerWnds[Layer - g_Redirects] == Layer->Wnd);
     if (Layer->WindowRectValid && IntCompositionAccumulatePositionDamage(&Layer->WindowRect))
         IntCompositionMarkDamage(FALSE);
     IntCompositionFreeSurface(&Layer->Redirect, FALSE);
+    IntCompositionFreeBlur(Layer);
     Layer->Wnd = NULL;
     Layer->WindowRectValid = FALSE;
     g_ChildLayerWnds[Layer - g_Redirects] = NULL;
+}
+
+static VOID
+IntCompositionKeepOnlyFrame(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    PWND Wnd = Entry->Wnd;
+    WND_REDIRECT Redirect;
+    PRECTL BlurRects = Entry->BlurRects;
+    ULONG BlurRectCount = Entry->BlurRectCount;
+    ULONG BlurFlags = Entry->BlurFlags;
+
+    IntCompositionCancelAnimation(Entry);
+    if (Entry->WindowRectValid && IntCompositionDamageHeld(&Entry->Redirect, &Entry->WindowRect))
+        IntCompositionMarkDamage(FALSE);
+    if (Entry->WindowRectValid && IntCompositionAccumulatePositionDamage(&Entry->WindowRect))
+        IntCompositionMarkDamage(FALSE);
+    IntCompositionRetirePulledFront(Entry);
+    IntCompositionFreeSurface(&Entry->Redirect, TRUE);
+    Redirect = Entry->Redirect;
+    RtlZeroMemory(Entry, sizeof(*Entry));
+    Entry->Wnd = Wnd;
+    Entry->Redirect = Redirect;
+    Entry->BlurRects = BlurRects;
+    Entry->BlurRectCount = BlurRectCount;
+    Entry->BlurFlags = BlurFlags;
+    Entry->Damaged = TRUE;
+}
+
+/* The entry changes its kind in place, because the compositor knows the frames it holds by the entry */
+VOID
+IntCompositionOnParentChange(_In_ PWND Wnd)
+{
+    REDIRECT_ENTRY *Entry, *Layer;
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Wnd != NULL);
+    if (!gbCompositionEnabled)
+        return;
+
+    for (i = 0; i < g_RedirectHighWater; i++)
+    {
+        if (g_ChildLayerWnds[i] == NULL ||
+            (g_ChildLayerWnds[i] != Wnd && !IntIsChildWindow(Wnd, g_ChildLayerWnds[i])))
+            continue;
+        if (g_Redirects[i].WindowRectValid && IntCompositionAccumulatePositionDamage(&g_Redirects[i].WindowRect))
+            IntCompositionMarkDamage(FALSE);
+        g_Redirects[i].WindowRectValid = FALSE;
+        g_Redirects[i].Damaged = TRUE;
+    }
+
+    Entry = IntCompositionFind(Wnd);
+    Layer = IntCompositionFindChildLayer(Wnd);
+    ASSERT(Entry == NULL || Layer == NULL || Entry->Redirect.DxGlobalShare == 0);
+    if (IntCompositionIsTopLevel(Wnd))
+    {
+        if (Layer == NULL)
+            return;
+        if (Entry != NULL)
+        {
+            ASSERT(Layer->BlurRects == NULL);
+            Layer->BlurRects = Entry->BlurRects;
+            Layer->BlurRectCount = Entry->BlurRectCount;
+            Layer->BlurFlags = Entry->BlurFlags;
+            Entry->BlurRects = NULL;
+            IntCompositionFreeEntry(Entry);
+        }
+        g_ChildLayerWnds[Layer - g_Redirects] = NULL;
+        g_RedirectWnds[Layer - g_Redirects] = Wnd;
+        Layer->Minimized = (Wnd->style & WS_MINIMIZE) != 0;
+        Layer->Maximized = (Wnd->style & WS_MAXIMIZE) != 0;
+        ASSERT(IntCompositionFind(Wnd) == Layer);
+        ASSERT(IntCompositionFindChildLayer(Wnd) == NULL);
+    }
+    else if (Entry != NULL && Entry->Redirect.DxGlobalShare != 0)
+    {
+        if (!IntCompositionMayAddChildLayer())
+        {
+            IntCompositionFreeDxSurface(&Entry->Redirect);
+            return;
+        }
+        IntCompositionKeepOnlyFrame(Entry);
+        g_RedirectWnds[Entry - g_Redirects] = NULL;
+        g_ChildLayerWnds[Entry - g_Redirects] = Wnd;
+        DceResetActiveDCEs(Wnd);
+        ASSERT(IntCompositionFind(Wnd) == NULL);
+        ASSERT(IntCompositionFindChildLayer(Wnd) == Entry);
+    }
 }
 
 VOID
@@ -2840,23 +2956,8 @@ IntCompositionOnWindowDestroy(_In_ PWND Wnd)
         IntCompositionFreeChildLayer(e);
 
     e = IntCompositionFind(Wnd);
-    if (e == NULL)
-        return;
-
-    IntCompositionCancelAnimation(e);
-    if (e->WindowRectValid && IntCompositionDamageHeld(&e->Redirect, &e->WindowRect))
-        IntCompositionMarkDamage(FALSE);
-    if (e->WindowRectValid &&
-        IntCompositionAccumulatePositionDamage(&e->WindowRect))
-    {
-        IntCompositionMarkDamage(FALSE);
-    }
-    IntCompositionFreeSurface(&e->Redirect, FALSE);
-    IntCompositionFreeBlur(e);
-    IntCompositionRetirePulledFront(e);
-    e->Wnd = NULL;
-    g_RedirectWnds[e - g_Redirects] = NULL;
-    e->WindowRectValid = FALSE;
+    if (e != NULL)
+        IntCompositionFreeEntry(e);
 }
 
 static VOID

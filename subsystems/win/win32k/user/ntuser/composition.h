@@ -189,6 +189,7 @@ BOOL IntCompositionIsGLWindow(_In_opt_ PWND Wnd);
  * co_WinPosSetWindowPos). */
 VOID IntCompositionOnWindowCreate(_In_ PWND Wnd);
 VOID IntCompositionOnWindowDestroy(_In_ PWND Wnd);
+VOID IntCompositionOnParentChange(_In_ PWND Wnd);
 VOID IntCompositionOnWindowHide(_In_ PWND Wnd);
 VOID IntCompositionOnWindowResize(_In_ PWND Wnd);
 
