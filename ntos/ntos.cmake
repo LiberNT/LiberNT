@@ -96,6 +96,7 @@ set(_bus_sources
     ${REACTOS_SOURCE_DIR}/ntos/bus/bus.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/message.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/pci.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pcicap.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/pciids.c)
 if(NOT _arm_hal_sources)
     list(APPEND _bus_sources ${REACTOS_SOURCE_DIR}/ntos/bus/dispatchtables.c)

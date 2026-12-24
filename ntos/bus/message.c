@@ -36,33 +36,6 @@ typedef enum _MESSAGE_KIND
     MessageNone, MessageMsix, MessageMsi, MessageLine
 } MESSAGE_KIND;
 
-static BOOLEAN
-LbpFindCapability(PBUS_DEVICE Device, UCHAR Id, PUSHORT Offset)
-{
-    PCI_CAPABILITIES_HEADER Header;
-    USHORT Status;
-    UCHAR At;
-    ULONG I;
-
-    if (!LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Status), &Status, sizeof(Status), FALSE) ||
-        !(Status & PCI_STATUS_CAPABILITIES_LIST) ||
-        !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr), &At, sizeof(At), FALSE))
-        return FALSE;
-    for (I = 0; I < (256 - PCI_COMMON_HDR_LENGTH) / sizeof(ULONG); ++I)
-    {
-        At &= ~3;
-        if (At < PCI_COMMON_HDR_LENGTH || !LbpConfig(Device, At, &Header, sizeof(Header), FALSE))
-            return FALSE;
-        if (Header.CapabilityID == Id)
-        {
-            *Offset = At;
-            return TRUE;
-        }
-        At = Header.Next;
-    }
-    return FALSE;
-}
-
 VOID
 LbpFindMessages(PBUS_DEVICE Device)
 {

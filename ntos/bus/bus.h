@@ -104,6 +104,8 @@ VOID LbpLocateDebugger(VOID);
 BOOLEAN LbpDebuggerPath(PBUS_DEVICE Device);
 BOOLEAN LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Write);
 NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LIST Translated);
+BOOLEAN LbpFindCapability(PBUS_DEVICE Device, UCHAR Id, PUSHORT Offset);
+NTSTATUS LbpWakeFunction(PBUS_DEVICE Device);
 VOID LbpFindMessages(PBUS_DEVICE Device);
 BOOLEAN LbpMessagesChanged(PBUS_DEVICE Device);
 NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requirements);
