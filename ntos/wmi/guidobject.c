@@ -323,6 +323,10 @@ WmipOpenGuidObjectByName(
     {
         Status = STATUS_OBJECT_NAME_INVALID;
     }
+    else if (!(DesiredAccess & WMIGUID_NOTIFICATION) && !WmipIsDataBlockRegistered(&Guid))
+    {
+        Status = STATUS_WMI_GUID_NOT_FOUND;
+    }
     else
     {
         Status = WmipCreateGuidObject(&Guid,
