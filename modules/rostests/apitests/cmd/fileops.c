@@ -356,11 +356,21 @@ START_TEST(setlocal)
     CHAR Text[512];
     SIZE_T Index;
     static const PCSTR Requests[] = { " /?", " enabledelayedexpansion /?", " / ?", " invalid /?" };
-    CMD_RESULT Result;
+    CMD_RESULT Result, SetlocalHelp, EndlocalHelp;
+    BOOL HaveSetlocalHelp, HaveEndlocalHelp;
 
     if (!SetupDirs("l"))
         return;
 
+    HaveSetlocalHelp = RunCmd("setlocal /?", NULL, &SetlocalHelp);
+    HaveEndlocalHelp = RunCmd("endlocal /?", NULL, &EndlocalHelp);
+    if (HaveSetlocalHelp && HaveEndlocalHelp)
+    {
+        ok(*SetlocalHelp.Out, "setlocal /? printed no help\n");
+        ok(*EndlocalHelp.Out, "endlocal /? printed no help\n");
+        ok(strcmp(SetlocalHelp.Out, EndlocalHelp.Out) != 0,
+           "SETLOCAL and ENDLOCAL help are not distinguished: %s\n", SetlocalHelp.Out);
+    }
     for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
     {
         StringCbPrintfA(Text, sizeof(Text), Script, Cases[Index].Operand);
@@ -368,13 +378,28 @@ START_TEST(setlocal)
         CheckCmd("scope.cmd", NULL, Cases[Index].Out, Cases[Index].Err, 0);
     }
 
+    WriteText("scope.cmd", "@echo off\r\nsetlocal disableextensions\r\n"
+              "setlocal enableextensions invalid\r\necho inner=[%errorlevel%]\r\n"
+              "endlocal\r\necho outer=[%errorlevel%]\r\nendlocal\r\nexit /b 0\r\n");
+    CheckCmd("scope.cmd", NULL, "inner=[1]\r\nouter=[]\r\n", Invalid, 0);
+    WriteText("scope.cmd", "@echo off\r\nsetlocal enableextensions\r\n"
+              "setlocal disableextensions invalid\r\necho inner=[%errorlevel%]\r\n"
+              "endlocal\r\necho outer=[%errorlevel%]\r\nendlocal\r\nexit /b 0\r\n");
+    CheckCmd("scope.cmd", NULL, "inner=[]\r\nouter=[1]\r\n", Invalid, 0);
+
     for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
     {
         StringCbPrintfA(Text, sizeof(Text), Script, Requests[Index]);
         WriteText("scope.cmd", Text);
         if (RunCmd("scope.cmd", NULL, &Result))
         {
-            ok(strstr(Result.Out, "SETLOCAL") != NULL, "setlocal%s printed %s\n", Requests[Index], Result.Out);
+            if (HaveSetlocalHelp && HaveEndlocalHelp)
+            {
+                ok(strstr(Result.Out, SetlocalHelp.Out) != NULL,
+                   "setlocal%s did not print the direct SETLOCAL help: %s\n", Requests[Index], Result.Out);
+                ok(strstr(Result.Out, EndlocalHelp.Out) == NULL,
+                   "setlocal%s printed ENDLOCAL help: %s\n", Requests[Index], Result.Out);
+            }
             ok(strstr(Result.Out, "7:!LA_VAL!\r\ninner\r\n") != NULL,
                "setlocal%s changed the status or opened a scope: %s\n", Requests[Index], Result.Out);
             ok(!*Result.Err, "setlocal%s wrote %s to stderr\n", Requests[Index], Result.Err);
@@ -387,7 +412,13 @@ START_TEST(setlocal)
               "endlocal\r\necho %LA_VAL%\r\nexit /b 0\r\n");
     if (RunCmd("scope.cmd", NULL, &Result))
     {
-        ok(strstr(Result.Out, "ENDLOCAL") != NULL, "endlocal /? printed %s\n", Result.Out);
+        if (HaveSetlocalHelp && HaveEndlocalHelp)
+        {
+            ok(strstr(Result.Out, EndlocalHelp.Out) != NULL,
+               "endlocal /? did not print the direct ENDLOCAL help: %s\n", Result.Out);
+            ok(strstr(Result.Out, SetlocalHelp.Out) == NULL,
+               "endlocal /? printed SETLOCAL help: %s\n", Result.Out);
+        }
         ok(strstr(Result.Out, "7:inner\r\nouter\r\n") != NULL, "endlocal /? changed the scope: %s\n", Result.Out);
         ok(!*Result.Err, "endlocal /? wrote %s to stderr\n", Result.Err);
         ok(Result.Exit == 0, "endlocal /? exited with %lu\n", Result.Exit);
