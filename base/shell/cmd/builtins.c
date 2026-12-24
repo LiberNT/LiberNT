@@ -4608,7 +4608,7 @@ RETURN_CODE WCMD_verify(void)
 #ifdef __LIBERNT__
 RETURN_CODE WCMD_version(const WCHAR *args)
 {
-    if (*args != L'"' && wcschr(args, L'/'))
+    if (*args == L'"' ? args[1] == L'/' : wcschr(args, L'/') != NULL)
     {
         WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
         return errorlevel = ERROR_INVALID_FUNCTION;

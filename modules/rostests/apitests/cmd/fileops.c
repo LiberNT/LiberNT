@@ -604,5 +604,10 @@ START_TEST(vercmd)
     CheckCmd("ver x /q", NULL, "", Syntax, 1);
     CheckCmd("ver / /?", NULL, "", Syntax, 1);
     CheckCmd("ver //?", NULL, "", Syntax, 1);
+    CheckCmd("ver \"/q\"", NULL, "", Syntax, 1);
+    CheckCmd("ver \"/?\"", NULL, "", Syntax, 1);
+    CheckCmd("ver \" /?\" /q", NULL, Version.Out, "", 0);
+    CheckCmd("ver \"x\" /q", NULL, Version.Out, "", 0);
+    CheckCmd("ver x \"/q\"", NULL, "", Syntax, 1);
     CleanupDirs();
 }
