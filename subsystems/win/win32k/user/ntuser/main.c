@@ -145,6 +145,8 @@ NTSTATUS
 UserProcessCreate(PEPROCESS Process)
 {
     PPROCESSINFO ppiCurrent = PsGetProcessWin32Process(Process);
+    NTSTATUS Status;
+
     ASSERT(ppiCurrent);
 
     InitializeListHead(&ppiCurrent->DriverObjListHead);
@@ -179,6 +181,10 @@ UserProcessCreate(PEPROCESS Process)
     ppiCurrent->peProcess = Process;
     ppiCurrent->W32Pid = HandleToUlong(PsGetProcessId(Process));
     InitializeListHead(&ppiCurrent->MsgFilterList);
+
+    Status = GetProcessLuid(NULL, Process, &ppiCurrent->luidSession);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     /* Setup process flags */
     ppiCurrent->W32PF_flags |= W32PF_PROCESSCONNECTED;
