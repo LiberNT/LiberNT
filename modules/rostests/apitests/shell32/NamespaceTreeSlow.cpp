@@ -8,46 +8,7 @@
 #include "shelltest.h"
 #include <winsock2.h>
 #include <shellutils.h>
-#include "../include/waitlimit.h"
-
-#define SHARE_PATH L"\\\\127.0.0.1\\lntheld"
-
-struct HELD_SERVER
-{
-    SOCKET Listener;
-    HANDLE Asked;
-    HANDLE Left;
-};
-
-/* takes the connection, says so, and answers nothing until the client gives up */
-static DWORD WINAPI HeldServerThread(PVOID Parameter)
-{
-    HELD_SERVER *Server = (HELD_SERVER *)Parameter;
-    char Buffer[512];
-    SOCKET Client = accept(Server->Listener, NULL, NULL);
-
-    if (Client == INVALID_SOCKET)
-        return 0;
-    if (recv(Client, Buffer, sizeof(Buffer), 0) > 0)
-        SetEvent(Server->Asked);
-    while (recv(Client, Buffer, sizeof(Buffer), 0) > 0)
-        ;
-    SetEvent(Server->Left);
-    closesocket(Client);
-    return 0;
-}
-
-static BOOL StartServer(HELD_SERVER *Server)
-{
-    sockaddr_in Address = { 0 };
-
-    Address.sin_family = AF_INET;
-    Address.sin_port = htons(445);
-    Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    Server->Listener = socket(AF_INET, SOCK_STREAM, 0);
-    return Server->Listener != INVALID_SOCKET &&
-           !bind(Server->Listener, (sockaddr *)&Address, sizeof(Address)) && !listen(Server->Listener, 1);
-}
+#include "../include/heldserver.h"
 
 static BOOL IsSet(HANDLE Event)
 {
@@ -86,16 +47,14 @@ static HRESULT CreateUnseenFolder(PCWSTR Path, IShellItem **Item)
     return SUCCEEDED(hr) ? SHCreateItemFromParsingName(Path, Context, IID_PPV_ARG(IShellItem, Item)) : hr;
 }
 
-#define LIMIT 300000    /* longer than a client waits for a server, so only a test that fails gets there */
-
 START_TEST(NamespaceTreeSlow)
 {
     CCoInit Init;
-    HELD_SERVER Server = { INVALID_SOCKET };
+    HELD_SERVER Server;
     CComPtr<INameSpaceTreeControl> Control;
     CComPtr<IShellItem> Share, Next;
     CComPtr<IOleWindow> Window;
-    HANDLE Thread = NULL;
+    WCHAR Path[MAX_PATH];
     HWND Host = NULL, TreeHost = NULL;
     RECT Rect = { 0, 0, 200, 200 };
     WSADATA Data;
@@ -105,20 +64,14 @@ START_TEST(NamespaceTreeSlow)
     DWORD Result;
 
     ok(!WSAStartup(MAKEWORD(2, 2), &Data), "WSAStartup failed\n");
-    if (!StartServer(&Server))
+    if (!StartHeldServer(&Server))
     {
         skip("Port 445 of this computer is taken: error %d\n", WSAGetLastError());
-        goto Cleanup;
+        WSACleanup();
+        return;
     }
-    Server.Asked = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Server.Left = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (Server.Asked && Server.Left)
-        Thread = CreateThread(NULL, 0, HeldServerThread, &Server, 0, NULL);
-    ok(Thread != NULL, "The server of the test does not start, error %lu\n", GetLastError());
-    if (!Thread)
-        goto Cleanup;
-
-    ok_hex(CreateUnseenFolder(SHARE_PATH, &Share), S_OK);
+    HeldServerPath(1, L"\\lntheld", Path, _countof(Path));
+    ok_hex(CreateUnseenFolder(Path, &Share), S_OK);
     Host = CreateWindowW(L"static", L"host", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 300, NULL, NULL, NULL, NULL);
     hr = CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(INameSpaceTreeControl, &Control));
     ok_hex(hr, S_OK);
@@ -139,7 +92,7 @@ START_TEST(NamespaceTreeSlow)
         goto Cleanup;
     ok(!IsSet(Server.Left), "Expanding the folder waited for the server\n");
 
-    End = GetTickCount64() + LIMIT;
+    End = GetTickCount64() + HELD_LIMIT;
     while ((Result = WaitWithMessages(1, &Server.Asked, QS_ALLINPUT, End)) == WAIT_OBJECT_0 + 1)
     {
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
@@ -160,16 +113,6 @@ START_TEST(NamespaceTreeSlow)
 Cleanup:
     if (Host)
         DestroyWindow(Host);
-    if (Server.Listener != INVALID_SOCKET)
-        closesocket(Server.Listener);
-    if (Thread)
-    {
-        AwaitThread(Thread);
-        CloseHandle(Thread);
-    }
-    if (Server.Asked)
-        CloseHandle(Server.Asked);
-    if (Server.Left)
-        CloseHandle(Server.Left);
+    EndHeldServer(&Server);
     WSACleanup();
 }
