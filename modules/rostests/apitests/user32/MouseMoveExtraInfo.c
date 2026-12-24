@@ -11,9 +11,28 @@
 #define FIRST_EXTRA 0x4c4e0001
 #define SECOND_EXTRA 0x4c4e0002
 #define THIRD_EXTRA 0x4c4e0003
-#define LAST_EXTRA 0x4c4e00ff
+#define LAST_EXTRA 0x4c4e1000
+#define LAST_POSITION 20
 #define MESSAGE_TIMEOUT 10000
+#define MAX_TRIES 3
+#define MAX_MOVES 8
 #define RESIZE_FLAGS (SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+
+typedef enum _STEP_TYPE
+{
+    StepEnd,
+    StepMove,
+    StepLook,
+    StepResize
+} STEP_TYPE;
+
+typedef struct _STEP
+{
+    STEP_TYPE Type;
+    ULONG Queue;
+    INT Position;
+    LPARAM Extra;
+} STEP;
 
 typedef struct _MOVE
 {
@@ -23,20 +42,89 @@ typedef struct _MOVE
     LPARAM Extra;
 } MOVE;
 
-typedef struct _OTHER_THREAD
+typedef enum _CHECK
 {
-    HWND Window;
-    HANDLE Ready;
-    HANDLE Check;
-    HANDLE Checked;
-    BOOL Stop;
-    PCSTR Case;
-    const MOVE *Moves;
-    ULONG Count;
-} OTHER_THREAD;
+    CheckNothing,
+    CheckNoMove,
+    CheckMoves
+} CHECK;
 
-static const MOVE NewWindow = { IMO_SYSTEM, 10, 10, 0 };
-static const MOVE LastMove = { IMO_INJECTED, 20, 20, LAST_EXTRA };
+typedef struct _EXPECTED
+{
+    CHECK Check;
+    ULONG Count;
+    MOVE Moves[2];
+} EXPECTED;
+
+typedef struct _TEST_CASE
+{
+    PCSTR Name;
+    ULONG FirstQueue;
+    STEP Steps[4];
+    EXPECTED Expected[2];
+} TEST_CASE;
+
+typedef struct _QUEUE
+{
+    ULONG Index;
+    HWND Window;
+    INT Width;
+    INT LastPosition;
+    LPARAM LastExtra;
+    HANDLE Ready;
+    HANDLE Request;
+    HANDLE Done;
+    const TEST_CASE *Case;
+    BOOL StatusSet;
+    BOOL StatusCleared;
+    ULONG Count;
+    MOVE Moves[MAX_MOVES];
+} QUEUE;
+
+typedef enum _RESULT
+{
+    ResultSame,
+    ResultOtherMoves,
+    ResultWrong
+} RESULT;
+
+#define SYSTEM_MOVE_IN_PLACE { IMO_SYSTEM, 0, 0, 0 }
+
+static const TEST_CASE OneQueueCases[] =
+{
+    { "one move", 0,
+      { { StepMove, 0, 30, FIRST_EXTRA } },
+      { { CheckMoves, 1, { { IMO_INJECTED, 30, 30, FIRST_EXTRA } } } } },
+    { "two moves", 0,
+      { { StepMove, 0, 40, FIRST_EXTRA }, { StepMove, 0, 50, SECOND_EXTRA } },
+      { { CheckMoves, 1, { { IMO_INJECTED, 50, 50, SECOND_EXTRA } } } } },
+    { "a move after a look at the first", 0,
+      { { StepMove, 0, 60, FIRST_EXTRA }, { StepLook, 0, 60 }, { StepMove, 0, 70, SECOND_EXTRA } },
+      { { CheckMoves, 1, { { IMO_INJECTED, 70, 70, SECOND_EXTRA } } } } },
+    { "a new size after a move", 0,
+      { { StepMove, 0, 80, FIRST_EXTRA }, { StepResize } },
+      { { CheckMoves, 2, { { IMO_INJECTED, 80, 80, FIRST_EXTRA }, { IMO_SYSTEM, 80, 80, 0 } } } } },
+    { "a new size after a look at the move", 0,
+      { { StepMove, 0, 90, FIRST_EXTRA }, { StepLook, 0, 90 }, { StepResize } },
+      { { CheckMoves, 2, { { IMO_INJECTED, 90, 90, FIRST_EXTRA }, { IMO_SYSTEM, 90, 90, 0 } } } } },
+    { "a move after a new size", 0,
+      { { StepResize }, { StepLook }, { StepMove, 0, 100, FIRST_EXTRA } },
+      { { CheckMoves, 2, { SYSTEM_MOVE_IN_PLACE, { IMO_INJECTED, 100, 100, FIRST_EXTRA } } } } },
+};
+
+static const TEST_CASE TwoQueueCases[] =
+{
+    { "the other queue", 0,
+      { { StepMove, 0, 30, FIRST_EXTRA }, { StepMove, 1, 40, SECOND_EXTRA } },
+      { { CheckNoMove }, { CheckMoves, 1, { { IMO_INJECTED, 40, 40, SECOND_EXTRA } } } } },
+    { "the other queue after a look", 1,
+      { { StepMove, 0, 30, FIRST_EXTRA }, { StepLook, 0, 30 }, { StepMove, 1, 40, SECOND_EXTRA } },
+      { { CheckMoves, 1, { { IMO_INJECTED, 30, 30, FIRST_EXTRA } } },
+        { CheckMoves, 1, { { IMO_INJECTED, 40, 40, SECOND_EXTRA } } } } },
+    { "back to the first queue", 1,
+      { { StepMove, 0, 30, FIRST_EXTRA }, { StepMove, 1, 40, SECOND_EXTRA }, { StepMove, 0, 60, THIRD_EXTRA } },
+      { { CheckMoves, 1, { { IMO_INJECTED, 60, 60, THIRD_EXTRA } } }, { CheckNoMove } } },
+};
 
 static VOID
 DispatchOthers(VOID)
@@ -48,18 +136,17 @@ DispatchOthers(VOID)
 }
 
 static BOOL
-LookForMove(
+WaitForMove(
     _In_ HWND Window,
-    _In_ INT X,
-    _In_ INT Y)
+    _In_ UINT Remove,
+    _Out_ MSG *Msg)
 {
     ULONGLONG End = GetTickCount64() + MESSAGE_TIMEOUT, Now;
-    MSG Msg;
 
     for (Now = GetTickCount64(); Now < End; Now = GetTickCount64())
     {
-        if (PeekMessageW(&Msg, Window, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE))
-            return Msg.lParam == MAKELPARAM(X, Y);
+        if (PeekMessageW(Msg, Window, WM_MOUSEMOVE, WM_MOUSEMOVE, Remove))
+            return TRUE;
         DispatchOthers();
         MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)(End - Now), QS_ALLINPUT);
     }
@@ -69,11 +156,10 @@ LookForMove(
 static VOID
 MoveTo(
     _In_ HWND Window,
-    _In_ INT X,
-    _In_ INT Y,
-    _In_ ULONG_PTR Extra)
+    _In_ INT Position,
+    _In_ LPARAM Extra)
 {
-    POINT Point = { X, Y };
+    POINT Point = { Position, Position };
     INPUT Input = { INPUT_MOUSE };
 
     ClientToScreen(Window, &Point);
@@ -85,264 +171,290 @@ MoveTo(
 }
 
 static BOOL
-IsSameMove(
-    _In_ const MOVE *Move,
-    _In_ const MOVE *Expected)
-{
-    return Move->Origin == Expected->Origin && Move->X == Expected->X && Move->Y == Expected->Y &&
-           Move->Extra == Expected->Extra;
-}
-
-static BOOL
 ReceiveMove(
-    _In_ HWND Window,
-    _In_ PCSTR Case,
+    _Inout_ QUEUE *Queue,
     _Out_ MOVE *Move)
 {
-    ULONGLONG End = GetTickCount64() + MESSAGE_TIMEOUT, Now;
     INPUT_MESSAGE_SOURCE Source;
     MSG Msg;
 
-    for (Now = GetTickCount64(); Now < End; Now = GetTickCount64())
+    if (!WaitForMove(Queue->Window, PM_REMOVE, &Msg))
+        return FALSE;
+    memset(&Source, 0xCC, sizeof(Source));
+    ok(GetCurrentInputMessageSource(&Source), "GetCurrentInputMessageSource failed, error %lu\n", GetLastError());
+    Move->Origin = Source.originId;
+    Move->X = GET_X_LPARAM(Msg.lParam);
+    Move->Y = GET_Y_LPARAM(Msg.lParam);
+    Move->Extra = GetMessageExtraInfo();
+    if (Queue->Count < MAX_MOVES)
+        Queue->Moves[Queue->Count++] = *Move;
+    return TRUE;
+}
+
+static BOOL
+IsMove(
+    _In_ const MOVE *Move,
+    _In_ INPUT_MESSAGE_ORIGIN_ID Origin,
+    _In_ INT Position,
+    _In_ LPARAM Extra)
+{
+    return Move->Origin == Origin && Move->X == Position && Move->Y == Position && Move->Extra == Extra;
+}
+
+static BOOL
+ReceiveLastMove(
+    _Inout_ QUEUE *Queue)
+{
+    ULONG Try;
+    MOVE Move;
+
+    for (Try = 0; Try < MAX_TRIES; Try++)
     {
-        if (PeekMessageW(&Msg, Window, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE))
+        Queue->LastPosition = LAST_POSITION + (Queue->LastPosition == LAST_POSITION);
+        Queue->LastExtra++;
+        MoveTo(Queue->Window, Queue->LastPosition, Queue->LastExtra);
+        while (ReceiveMove(Queue, &Move))
         {
-            memset(&Source, 0xCC, sizeof(Source));
-            ok(GetCurrentInputMessageSource(&Source), "%s: no source, error %lu\n", Case, GetLastError());
-            Move->Origin = Source.originId;
-            Move->X = GET_X_LPARAM(Msg.lParam);
-            Move->Y = GET_Y_LPARAM(Msg.lParam);
-            Move->Extra = GetMessageExtraInfo();
-            return TRUE;
+            if (IsMove(&Move, IMO_INJECTED, Queue->LastPosition, Queue->LastExtra))
+            {
+                if (Queue->Count < MAX_MOVES)
+                    Queue->Count--;
+                return TRUE;
+            }
+            if (IsMove(&Move, IMO_SYSTEM, Queue->LastPosition, 0))
+                break;
         }
-        DispatchOthers();
-        MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)(End - Now), QS_ALLINPUT);
     }
     return FALSE;
 }
 
 static VOID
-CheckLastMove(
-    _In_ HWND Window,
-    _In_ PCSTR Case,
-    _In_ BOOL NewWindowMoves)
+ReceiveMoves(
+    _Inout_ QUEUE *Queue)
 {
-    BOOL Received;
+    const EXPECTED *Expected = &Queue->Case->Expected[Queue->Index];
     MOVE Move;
-
-    MoveTo(Window, LastMove.X, LastMove.Y, LastMove.Extra);
-    while ((Received = ReceiveMove(Window, Case, &Move)) && !IsSameMove(&Move, &LastMove))
-    {
-        ok(NewWindowMoves && IsSameMove(&Move, &NewWindow), "%s: one more move to %d,%d with origin %d and %p\n", Case,
-           Move.X, Move.Y, Move.Origin, (PVOID)Move.Extra);
-    }
-    ok(Received, "%s: the last move is missing\n", Case);
-}
-
-static VOID
-CheckMoves(
-    _In_ HWND Window,
-    _In_ PCSTR Case,
-    _In_reads_(Count) const MOVE *Moves,
-    _In_ ULONG Count)
-{
-    ULONG Received;
-    MOVE Move;
-
-    for (Received = 0; Received < Count && ReceiveMove(Window, Case, &Move); Received++)
-    {
-        ok(IsSameMove(&Move, &Moves[Received]), "%s: move %lu of %lu is to %d,%d with origin %d and %p\n", Case,
-           Received, Count, Move.X, Move.Y, Move.Origin, (PVOID)Move.Extra);
-    }
-    ok(Received == Count, "%s: %lu moves, not %lu\n", Case, Received, Count);
-    CheckLastMove(Window, Case, FALSE);
-}
-
-static VOID
-CheckNewWindow(
-    _In_ HWND Window,
-    _In_ PCSTR Case)
-{
-    MOVE Move;
-
-    ok(ReceiveMove(Window, Case, &Move) && IsSameMove(&Move, &NewWindow), "%s: no move of the system\n", Case);
-    CheckLastMove(Window, Case, TRUE);
-}
-
-static VOID
-CheckNoMove(
-    _In_ HWND Window,
-    _In_ PCSTR Case)
-{
     MSG Msg;
 
-    ok(HIWORD(GetQueueStatus(QS_MOUSEMOVE)) == QS_MOUSEMOVE, "%s: the status has no mouse move\n", Case);
-    ok(!PeekMessageW(&Msg, Window, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE), "%s: a move to 0x%lx\n", Case,
-       (ULONG)Msg.lParam);
-    ok(HIWORD(GetQueueStatus(QS_MOUSEMOVE)) == 0, "%s: the status still has a mouse move\n", Case);
+    Queue->Count = 0;
+    if (Expected->Check == CheckNoMove)
+    {
+        Queue->StatusSet = HIWORD(GetQueueStatus(QS_MOUSEMOVE)) == QS_MOUSEMOVE;
+        if (PeekMessageW(&Msg, Queue->Window, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE))
+            ReceiveMove(Queue, &Move);
+        Queue->StatusCleared = HIWORD(GetQueueStatus(QS_MOUSEMOVE)) == 0;
+        return;
+    }
+    while (Queue->Count < Expected->Count && ReceiveMove(Queue, &Move));
+    ok(ReceiveLastMove(Queue), "%s: queue %lu: the last move is missing\n", Queue->Case->Name, Queue->Index);
+}
+
+static RESULT
+CompareMoves(
+    _In_ const QUEUE *Queue,
+    _In_ INT OldPosition)
+{
+    const EXPECTED *Expected = &Queue->Case->Expected[Queue->Index];
+    BOOL Same = Queue->Count == Expected->Count && Queue->Count <= RTL_NUMBER_OF(Expected->Moves);
+    const MOVE *Move, *Other;
+    const STEP *Step;
+    BOOL Known;
+    ULONG i;
+
+    if (Expected->Check == CheckNoMove && !Queue->Count && !(Queue->StatusSet && Queue->StatusCleared))
+        return ResultWrong;
+    for (i = 0; i < Queue->Count; i++)
+    {
+        Move = &Queue->Moves[i];
+        if (Same)
+        {
+            Other = &Expected->Moves[i];
+            Same = IsMove(Move, Other->Origin, Other->X ? Other->X : OldPosition, Other->Extra);
+        }
+        if (IsMove(Move, IMO_SYSTEM, OldPosition, 0) || IsMove(Move, IMO_SYSTEM, LAST_POSITION, 0) ||
+            IsMove(Move, IMO_SYSTEM, LAST_POSITION + 1, 0))
+        {
+            continue;
+        }
+        Known = FALSE;
+        for (Step = Queue->Case->Steps; Step->Type != StepEnd; Step++)
+        {
+            if (Step->Type != StepMove || Step->Queue != Queue->Index)
+                continue;
+            Known |= IsMove(Move, IMO_INJECTED, Step->Position, Step->Extra);
+            Known |= IsMove(Move, IMO_SYSTEM, Step->Position, 0);
+        }
+        if (!Known)
+            return ResultWrong;
+    }
+    return Same ? ResultSame : ResultOtherMoves;
 }
 
 static VOID
 Resize(
-    _In_ HWND Window,
-    _In_ INT Width)
+    _Inout_ QUEUE *Queue)
 {
-    ok(SetWindowPos(Window, NULL, 0, 0, Width, 200, RESIZE_FLAGS), "SetWindowPos failed, error %lu\n", GetLastError());
+    Queue->Width = Queue->Width == 200 ? 210 : 200;
+    ok(SetWindowPos(Queue->Window, NULL, 0, 0, Queue->Width, 200, RESIZE_FLAGS), "SetWindowPos failed, error %lu\n",
+       GetLastError());
 }
 
-static HWND
-CreateTestWindow(
-    _In_ INT X)
+static RESULT
+RunCase(
+    _Inout_ QUEUE *Queues,
+    _In_ const TEST_CASE *Case)
 {
-    HWND Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"static", NULL, WS_POPUP | WS_VISIBLE | SS_NOTIFY,
-                                  X, 50, 200, 200, NULL, NULL, NULL, NULL);
+    INT OldPositions[2] = { Queues[0].LastPosition, Queues[1].LastPosition };
+    RESULT Result = ResultSame, QueueResult;
+    const STEP *Step;
+    QUEUE *Queue;
+    ULONG i;
+    MSG Msg;
 
-    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
-    return Window;
+    for (Step = Case->Steps; Step->Type != StepEnd; Step++)
+    {
+        Queue = &Queues[Step->Queue];
+        if (Step->Type == StepMove)
+            MoveTo(Queue->Window, Step->Position, Step->Extra);
+        else if (Step->Type == StepResize)
+            Resize(Queue);
+        else
+            ok(WaitForMove(Queue->Window, PM_NOREMOVE, &Msg), "%s: no move to look at\n", Case->Name);
+    }
+    for (i = 0; i < 2; i++)
+    {
+        Queue = &Queues[Case->FirstQueue ^ i];
+        if (Case->Expected[Queue->Index].Check == CheckNothing)
+            continue;
+        Queue->Case = Case;
+        if (Queue->Index)
+        {
+            SetEvent(Queue->Request);
+            WaitForSingleObject(Queue->Done, INFINITE);
+        }
+        else
+        {
+            ReceiveMoves(Queue);
+        }
+    }
+    for (i = 0; i < 2; i++)
+    {
+        if (Case->Expected[i].Check == CheckNothing)
+            continue;
+        QueueResult = CompareMoves(&Queues[i], OldPositions[i]);
+        if (QueueResult > Result)
+            Result = QueueResult;
+    }
+    return Result;
 }
 
 static VOID
-TestOneQueue(
-    _In_ HWND Window)
+TestCase(
+    _Inout_ QUEUE *Queues,
+    _In_ const TEST_CASE *Case)
 {
-    static const MOVE One[] = { { IMO_INJECTED, 30, 30, FIRST_EXTRA } };
-    static const MOVE Two[] = { { IMO_INJECTED, 50, 50, SECOND_EXTRA } };
-    static const MOVE AfterLook[] = { { IMO_INJECTED, 70, 70, SECOND_EXTRA } };
-    static const MOVE SizeAfterMove[] = { { IMO_INJECTED, 80, 80, FIRST_EXTRA }, { IMO_SYSTEM, 80, 80, 0 } };
-    static const MOVE SizeAfterLook[] = { { IMO_INJECTED, 90, 90, FIRST_EXTRA }, { IMO_SYSTEM, 90, 90, 0 } };
-    static const MOVE MoveAfterSize[] = { { IMO_SYSTEM, 20, 20, 0 }, { IMO_INJECTED, 100, 100, FIRST_EXTRA } };
+    RESULT Result;
+    ULONG Try = 0, i, j;
 
-    CheckNewWindow(Window, "a new window");
+    while ((Result = RunCase(Queues, Case)) == ResultOtherMoves && ++Try < MAX_TRIES)
+        trace("%s: other moves came between, trying again\n", Case->Name);
+    ok(Result == ResultSame, "%s: %s\n", Case->Name, Result == ResultWrong ? "a wrong move" : "not the expected moves");
+    if (Result == ResultSame)
+        return;
+    for (i = 0; i < 2; i++)
+    {
+        for (j = 0; Case->Expected[i].Check != CheckNothing && j < Queues[i].Count; j++)
+        {
+            trace("queue %lu, move %lu of %lu: to %d,%d with origin %d and %p\n", i, j, Queues[i].Count,
+                  Queues[i].Moves[j].X, Queues[i].Moves[j].Y, Queues[i].Moves[j].Origin,
+                  (PVOID)Queues[i].Moves[j].Extra);
+        }
+    }
+}
 
-    MoveTo(Window, 30, 30, FIRST_EXTRA);
-    CheckMoves(Window, "one move", One, RTL_NUMBER_OF(One));
+static BOOL
+CreateTestWindow(
+    _Inout_ QUEUE *Queue)
+{
+    INT Left = 50 + Queue->Index * 350;
+    MOVE Move;
 
-    MoveTo(Window, 40, 40, FIRST_EXTRA);
-    MoveTo(Window, 50, 50, SECOND_EXTRA);
-    CheckMoves(Window, "two moves", Two, RTL_NUMBER_OF(Two));
-
-    MoveTo(Window, 60, 60, FIRST_EXTRA);
-    ok(LookForMove(Window, 60, 60), "no mouse move to 60,60\n");
-    MoveTo(Window, 70, 70, SECOND_EXTRA);
-    CheckMoves(Window, "a move after a look at the first", AfterLook, RTL_NUMBER_OF(AfterLook));
-
-    MoveTo(Window, 80, 80, FIRST_EXTRA);
-    Resize(Window, 210);
-    CheckMoves(Window, "a new size after a move", SizeAfterMove, RTL_NUMBER_OF(SizeAfterMove));
-
-    MoveTo(Window, 90, 90, FIRST_EXTRA);
-    ok(LookForMove(Window, 90, 90), "no mouse move to 90,90\n");
-    Resize(Window, 220);
-    CheckMoves(Window, "a new size after a look at the move", SizeAfterLook, RTL_NUMBER_OF(SizeAfterLook));
-
-    Resize(Window, 230);
-    ok(LookForMove(Window, LastMove.X, LastMove.Y), "no mouse move after the new size\n");
-    MoveTo(Window, 100, 100, FIRST_EXTRA);
-    CheckMoves(Window, "a move after a new size", MoveAfterSize, RTL_NUMBER_OF(MoveAfterSize));
+    Queue->LastExtra = LAST_EXTRA + Queue->Index * 0x1000;
+    Queue->Width = 200;
+    Queue->Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"static", NULL,
+                                    WS_POPUP | WS_VISIBLE | SS_NOTIFY, Left, 50, 200, 200, NULL, NULL, NULL, NULL);
+    ok(Queue->Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Queue->Window)
+        return FALSE;
+    ok(ReceiveMove(Queue, &Move) && IsMove(&Move, IMO_SYSTEM, 10, 0), "a new window: no move of the system\n");
+    ok(ReceiveLastMove(Queue), "a new window: the last move is missing\n");
+    return TRUE;
 }
 
 static DWORD WINAPI
 OtherThread(
     _In_ PVOID Parameter)
 {
-    OTHER_THREAD *Other = Parameter;
+    QUEUE *Queue = Parameter;
 
-    Other->Window = CreateTestWindow(400);
-    if (Other->Window)
-        CheckNewWindow(Other->Window, "a new window of the other thread");
-    SetEvent(Other->Ready);
-    while (WaitForSingleObject(Other->Check, INFINITE) == WAIT_OBJECT_0 && !Other->Stop)
+    CreateTestWindow(Queue);
+    SetEvent(Queue->Ready);
+    while (WaitForSingleObject(Queue->Request, INFINITE) == WAIT_OBJECT_0 && Queue->Case)
     {
-        if (Other->Count)
-            CheckMoves(Other->Window, Other->Case, Other->Moves, Other->Count);
-        else
-            CheckNoMove(Other->Window, Other->Case);
-        SetEvent(Other->Checked);
+        ReceiveMoves(Queue);
+        SetEvent(Queue->Done);
     }
-    if (Other->Window)
-        DestroyWindow(Other->Window);
+    if (Queue->Window)
+        DestroyWindow(Queue->Window);
     return 0;
 }
 
 static VOID
-CheckOther(
-    _Inout_ OTHER_THREAD *Other,
-    _In_ PCSTR Case,
-    _In_reads_opt_(Count) const MOVE *Moves,
-    _In_ ULONG Count)
-{
-    Other->Case = Case;
-    Other->Moves = Moves;
-    Other->Count = Count;
-    SetEvent(Other->Check);
-    WaitForSingleObject(Other->Checked, INFINITE);
-}
-
-static VOID
 TestTwoQueues(
-    _In_ HWND Window,
-    _Inout_ OTHER_THREAD *Other)
+    _Inout_ QUEUE *Queues)
 {
-    static const MOVE First[] = { { IMO_INJECTED, 30, 30, FIRST_EXTRA } };
-    static const MOVE Second[] = { { IMO_INJECTED, 40, 40, SECOND_EXTRA } };
-    static const MOVE Third[] = { { IMO_INJECTED, 60, 60, THIRD_EXTRA } };
+    HANDLE Thread;
+    ULONG i;
 
-    MoveTo(Window, 30, 30, FIRST_EXTRA);
-    MoveTo(Other->Window, 40, 40, SECOND_EXTRA);
-    CheckNoMove(Window, "the other queue, the first");
-    CheckOther(Other, "the other queue, the second", Second, RTL_NUMBER_OF(Second));
-
-    MoveTo(Window, 30, 30, FIRST_EXTRA);
-    ok(LookForMove(Window, 30, 30), "no mouse move to 30,30\n");
-    MoveTo(Other->Window, 40, 40, SECOND_EXTRA);
-    CheckOther(Other, "the other queue after a look, the second", Second, RTL_NUMBER_OF(Second));
-    CheckMoves(Window, "the other queue after a look, the first", First, RTL_NUMBER_OF(First));
-
-    MoveTo(Window, 30, 30, FIRST_EXTRA);
-    MoveTo(Other->Window, 40, 40, SECOND_EXTRA);
-    MoveTo(Window, 60, 60, THIRD_EXTRA);
-    CheckOther(Other, "back to the first queue, the second", NULL, 0);
-    CheckMoves(Window, "back to the first queue, the first", Third, RTL_NUMBER_OF(Third));
+    ok(SetCursorPos(410, 60), "SetCursorPos failed, error %lu\n", GetLastError());
+    Thread = CreateThread(NULL, 0, OtherThread, &Queues[1], 0, NULL);
+    ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    if (!Thread)
+        return;
+    WaitForSingleObject(Queues[1].Ready, INFINITE);
+    for (i = 0; Queues[1].Window && i < RTL_NUMBER_OF(TwoQueueCases); i++)
+        TestCase(Queues, &TwoQueueCases[i]);
+    Queues[1].Case = NULL;
+    SetEvent(Queues[1].Request);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
 }
 
 START_TEST(MouseMoveExtraInfo)
 {
-    OTHER_THREAD Other = { NULL };
-    HANDLE Thread;
-    HWND Window;
+    QUEUE Queues[2] = { { 0 }, { 1 } };
     POINT Old;
+    ULONG i;
 
     ok(GetCursorPos(&Old), "GetCursorPos failed, error %lu\n", GetLastError());
     ok(SetCursorPos(60, 60), "SetCursorPos failed, error %lu\n", GetLastError());
-    Other.Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Other.Check = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Other.Checked = CreateEventW(NULL, FALSE, FALSE, NULL);
-    ok(Other.Ready && Other.Check && Other.Checked, "CreateEventW failed, error %lu\n", GetLastError());
-    Window = CreateTestWindow(50);
-    if (Window && Other.Ready && Other.Check && Other.Checked)
+    Queues[1].Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Queues[1].Request = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Queues[1].Done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Queues[1].Ready && Queues[1].Request && Queues[1].Done, "CreateEventW failed, error %lu\n", GetLastError());
+    if (CreateTestWindow(&Queues[0]))
     {
-        TestOneQueue(Window);
-        ok(SetCursorPos(410, 60), "SetCursorPos failed, error %lu\n", GetLastError());
-        Thread = CreateThread(NULL, 0, OtherThread, &Other, 0, NULL);
-        ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
-        if (Thread)
-        {
-            WaitForSingleObject(Other.Ready, INFINITE);
-            if (Other.Window)
-                TestTwoQueues(Window, &Other);
-            Other.Stop = TRUE;
-            SetEvent(Other.Check);
-            WaitForSingleObject(Thread, INFINITE);
-            CloseHandle(Thread);
-        }
+        for (i = 0; i < RTL_NUMBER_OF(OneQueueCases); i++)
+            TestCase(Queues, &OneQueueCases[i]);
+        if (Queues[1].Ready && Queues[1].Request && Queues[1].Done)
+            TestTwoQueues(Queues);
+        DestroyWindow(Queues[0].Window);
     }
-    if (Window)
-        DestroyWindow(Window);
-    if (Other.Ready)
-        CloseHandle(Other.Ready);
-    if (Other.Check)
-        CloseHandle(Other.Check);
-    if (Other.Checked)
-        CloseHandle(Other.Checked);
+    if (Queues[1].Ready)
+        CloseHandle(Queues[1].Ready);
+    if (Queues[1].Request)
+        CloseHandle(Queues[1].Request);
+    if (Queues[1].Done)
+        CloseHandle(Queues[1].Done);
     SetCursorPos(Old.x, Old.y);
 }
