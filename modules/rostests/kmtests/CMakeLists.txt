@@ -323,6 +323,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciDevicePresent.c
     ntos_io/IoPciDeviceReset.c
     ntos_io/IoPciExpressInterfaces.c
+    ntos_io/IoPciInterfaceVersion.c
     ntos_io/IoPciEnumeration.c
     ntos_io/IoPciBridgeWindow.c
     ntos_io/IoPciMaxPayload.c

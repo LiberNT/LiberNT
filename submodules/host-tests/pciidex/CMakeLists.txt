@@ -10,3 +10,4 @@ host_c_test(NAME pciidex.ahci_polling_detach SOURCE t_ahci_polling_detach.c COMP
     SOURCES ${PCIIDEX}/fdo.c ${PCIIDEX}/chipset/ahci_hw.c LIBS pthread TIMEOUT 20)
 host_c_test(NAME pciidex.pata_polling_abort SOURCE t_pata_polling_abort.c COMPONENT pciidex
     SOURCES ${PCIIDEX}/fdo.c ${PCIIDEX}/chipset/ahci_hw.c)
+host_c_test(NAME pciidex.bus_interface SOURCE t_bus_interface.c COMPONENT pciidex)
