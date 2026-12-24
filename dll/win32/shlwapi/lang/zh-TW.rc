@@ -36,11 +36,11 @@ STRINGTABLE
     IDS_TB_FORMAT "%s TB"
     IDS_PB_FORMAT "%s PB"
     IDS_EB_FORMAT "%s EB"
-    IDS_RESTRICTED "This operation has been cancelled due to restrictions on this computer. Please contact your system administrator."
-    IDS_RESTRICTIONS "Restrictions"
-    IDS_ANY_FILE "%s File"
-    IDS_FILE "File"
-    IDS_FOLDER "Folder"
+    IDS_RESTRICTED "這項作業因為電腦上的限制而取消。請連絡您的系統管理員。"
+    IDS_RESTRICTIONS "限制"
+    IDS_ANY_FILE "%s 檔案"
+    IDS_FILE "檔案"
+    IDS_FOLDER "資料夾"
 #endif
 }
 
