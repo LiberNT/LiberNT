@@ -63,6 +63,7 @@ add_executable(dxgi_apitest
     tearing_present.cpp
     factory_media.cpp
     present_interval.cpp
+    window_across_displays.cpp
     detached_output.cpp
     duplicated_outputs.cpp
     testlist.c)
