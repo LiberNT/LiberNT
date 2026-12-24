@@ -1,0 +1,26 @@
+# PROJECT:     LiberNT TCP/IP protocol driver
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build the dual-stack transport driver
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+spec2def(tcpip.sys tcpip.spec)
+
+add_library(tcpip MODULE
+    control.c
+    driver.c
+    endpoint.c
+    exports.c
+    tcpip.rc
+    ${CMAKE_CURRENT_BINARY_DIR}/tcpip.def)
+
+set(port "${CMAKE_CURRENT_SOURCE_DIR}/../tcpip")
+target_include_directories(tcpip BEFORE PRIVATE
+    "${port}/lwip/src/include"
+    "${port}/include"
+    "${port}/include/lwip")
+target_compile_definitions(tcpip PRIVATE NDIS60 NDIS_LEGACY_DRIVER=1 _NTDRIVER_)
+target_link_libraries(tcpip inet_compat ip wdmsec ${PSEH_LIB})
+set_module_type(tcpip kernelmodedriver)
+add_importlibs(tcpip ndis netio ntoskrnl hal cng)
+add_cd_file(TARGET tcpip DESTINATION reactos/system32/drivers FOR all)
+add_registry_inf(tcpip_reg.inf)
