@@ -406,7 +406,7 @@ RegionalFormatProc(LPWSTR name, DWORD flags, LPARAM parameter)
     if ((flags & LOCALE_SPECIFICDATA) && *name && id && id != LOCALE_CUSTOM_UNSPECIFIED &&
         LCIDToLocaleName(id, canonical, _countof(canonical), 0) && !lstrcmpiW(name, canonical) &&
         GetLocaleInfoEx(name, LOCALE_SLOCALIZEDDISPLAYNAME, display, _countof(display)) && *display)
-        formats.emplace_back(display, name);
+        formats.push_back(std::make_pair(std::wstring(display), std::wstring(name)));
     return TRUE;
 }
 
