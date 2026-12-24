@@ -7,6 +7,31 @@ find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
 
 set(journal "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.transfer SOURCE t_transfer.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.txf_transfer SOURCE t_txf_transfer.c COMPONENT ntfs)
+set(txf_source "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/txf.c")
+set(txf_types "${CMAKE_CURRENT_BINARY_DIR}/txf_types.h")
+set(txf_recovery "${CMAKE_CURRENT_BINARY_DIR}/txf_recovery.h")
+host_extract("${txf_types}" SOURCE "${txf_source}"
+    BLOCKS "#define NTFS_TXF_STAGING_ROOT" "static const UNICODE_STRING NtfsTxfStagingRoot"
+    FUNCTIONS NtfsTxfFreeString NtfsTxfJoin NtfsTxfChild NtfsTxfEqual NtfsTxfUnder NtfsTxfIsStaging
+              NtfsTxfIsLogName NtfsTxfLogRecordSize NtfsTxfReadLogRecord NtfsTxfSameFile)
+host_extract("${txf_recovery}" SOURCE "${txf_source}"
+    FUNCTIONS NtfsTxfNotFound NtfsTxfApplyStep NtfsTxfReplayLog NtfsTxfRecoverOneLog NtfsTxfRecoverStaging
+              NtfsTxfRecoverIfPending)
+host_c_test(NAME ntfs.txf_recovery SOURCE t_txf_recovery.c COMPONENT ntfs
+    SOURCES "${txf_types}" "${txf_recovery}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+host_c_test(NAME ntfs.pnp_remove SOURCE t_pnp_remove.c COMPONENT ntfs)
+host_c_test(NAME ntfs.usn_lifetime SOURCE t_usn_lifetime.c COMPONENT ntfs
+    SOURCES "${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c")
+host_c_test(NAME ntfs.cleanup SOURCE t_cleanup.c COMPONENT ntfs SOURCES "${journal}"
+    "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
+host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCES
+    "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c"
+    "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/dismount.c"
+    "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
+host_c_test(NAME ntfs.volume_information SOURCE t_volume_information.c COMPONENT ntfs)
+host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_flush SOURCE t_write_flush.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.pending_size SOURCE t_pending_size.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
@@ -14,6 +39,8 @@ host_c_test(NAME ntfs.volume_write_cache SOURCE t_volume_write_cache.c COMPONENT
 host_c_test(NAME ntfs.system_volume_check SOURCE t_system_volume_check.c COMPONENT ntfslib)
 host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.replace_target SOURCE t_replace_target.c COMPONENT ntfs)
+host_c_test(NAME ntfs.pending_size_transitions SOURCE t_pending_size_transitions.c COMPONENT ntfs)
 
 set(fixture "${CMAKE_CURRENT_BINARY_DIR}/settable.h")
 host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/SettableAttributes.c"
@@ -46,3 +73,5 @@ host_extract("${oplock}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/ap
     FUNCTIONS TestAttributeDuringBreak)
 host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES _POSIX_C_SOURCE=200809L
     SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+host_c_test(NAME ntfs.read_position SOURCE t_read_position.c COMPONENT ntoskrnl)

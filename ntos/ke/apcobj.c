@@ -275,6 +275,7 @@ KeInsertQueueApc(
     ASSERT_APC(Apc);
     ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
 
+    KI_SMP_CHECK(KiSmpJitter(KiJitterInsertApc));
     KiAcquireApcLockRaiseToSynch(Thread, &ApcLock);
 
     if (Thread->ApcQueueable && !Apc->Inserted)
@@ -320,6 +321,7 @@ KeRemoveQueueApc(
 
     ASSERT_APC(Apc);
 
+    KI_SMP_CHECK(KiSmpJitter(KiJitterRemoveApc));
     KiAcquireApcLockRaiseToSynch(Thread, &ApcLock);
     KiAcquireThreadLock(Thread);
 

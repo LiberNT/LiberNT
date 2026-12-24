@@ -2243,16 +2243,7 @@ SASWindowProc(
         }
         case WL_WM_DWM_EXITED:
         {
-            if ((ULONG)wParam == Session->DwmGeneration && Session->DwmProcess != NULL)
-            {
-                StopDesktopCompositorWatch(Session);
-                /* TODO: INFO_NEEDED: the Windows limit on repeated compositor restarts */
-                if (Session->LogonState != STATE_LOGGED_OFF &&
-                    Session->LogonState != STATE_LOGGED_OFF_SAS)
-                {
-                    SetTimer(hwndDlg, WL_TIMER_COMPOSITOR, 1000, NULL);
-                }
-            }
+            DesktopCompositorEnded(Session, (ULONG)wParam);
             return TRUE;
         }
         case WLX_WM_SAS:

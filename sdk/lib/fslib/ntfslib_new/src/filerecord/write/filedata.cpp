@@ -4623,7 +4623,8 @@ FileRecord::PromoteResidentData(
     _In_ ULONGLONG Offset,
     _In_ ULONGLONG NewDataSize,
     _In_ ULONGLONG RequestedAllocationSize,
-    _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer, _In_opt_ void *Context)
+    _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer, _In_opt_ void *Context,
+    _Out_opt_ PDataRun *IndexRuns)
 {
     PDataRun AllocatedRuns = NULL;
     PUCHAR InitialData = NULL;
@@ -4648,6 +4649,8 @@ FileRecord::PromoteResidentData(
     NTSTATUS RecoveryStatus = STATUS_SUCCESS;
     NTSTATUS Status;
 
+    if (IndexRuns)
+        *IndexRuns = NULL;
     if (!TargetAttribute ||
         (!Buffer && Length != 0) ||
         Offset > ~(ULONGLONG)0 - Length)
@@ -4660,6 +4663,8 @@ FileRecord::PromoteResidentData(
         &OldDataLength);
     if (!NT_SUCCESS(Status))
         return Status;
+    if (IndexRuns && TargetAttribute->AttributeType != TypeIndexAllocation)
+        return STATUS_INVALID_PARAMETER;
     if ((TargetAttribute->AttributeType != TypeData &&
          TargetAttribute->AttributeType != TypeEA &&
          TargetAttribute->AttributeType !=
@@ -5001,6 +5006,12 @@ ReleaseAllocation:
 Done:
     delete[] StreamNameCopy;
     delete[] OwnerBackup;
+    if (IndexRuns && NT_SUCCESS(Status))
+    {
+        ASSERT(AllocatedRuns != NULL);
+        *IndexRuns = AllocatedRuns;
+        AllocatedRuns = NULL;
+    }
     FreeDataRun(AllocatedRuns);
     NtfsReleaseRecordScratch(DiskVolume, RecordBackup, RecordBufferSize);
     delete[] InitialData;
