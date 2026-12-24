@@ -615,5 +615,12 @@ START_TEST(helpcmd)
     CheckHelpTopic("help / ?", Usage, Topic, 1);
     CheckHelpTopic("help /? /?", Usage, Topic, 1);
 
+    CheckHelpTopic("help echo,extra", Unsupported, Missing, 0);
+    CheckHelpTopic("help echo=extra", Unsupported, Missing, 0);
+    CheckHelpTopic("help ;echo", Unsupported, Missing, 0);
+    CheckHelpTopic("help ,echo", Unsupported, Missing, 0);
+    CheckHelpTopic("help =echo", Unsupported, Missing, 0);
+    CheckHelpTopic("help \"\"", Unsupported, Missing, 0);
+    CheckHelpTopic("help \"echo extra\"", Unsupported, Missing, 0);
     CleanupDirs();
 }
