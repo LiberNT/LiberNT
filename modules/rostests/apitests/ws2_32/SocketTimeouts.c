@@ -1196,6 +1196,21 @@ Cleanup:
 }
 
 static void
+CancelAndDrainSocketIo(SOCKET Socket, HANDLE Event)
+{
+    IO_STATUS_BLOCK CancelIosb;
+    NTSTATUS Status;
+    DWORD Wait;
+
+    Status = NtCancelIoFile((HANDLE)Socket, &CancelIosb);
+    ok(NT_SUCCESS(Status), "NtCancelIoFile returned 0x%lx\n", (ULONG)Status);
+    Wait = WaitForSingleObject(Event, 5000);
+    ok(Wait == WAIT_OBJECT_0, "cancelled request completion wait returned %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+        ExitProcess(1);
+}
+
+static void
 TestOverlappedReceiveIgnoresTimeout(void)
 {
     SOCKET Client, Server;
@@ -1216,6 +1231,11 @@ TestOverlappedReceiveIgnoresTimeout(void)
     ZeroMemory(&Overlapped, sizeof(Overlapped));
     Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Overlapped.hEvent != NULL, "CreateEvent failed %lu\n", GetLastError());
+    if (!Overlapped.hEvent)
+    {
+        CloseTcpPair(Client, Server);
+        return;
+    }
     Buffer.buf = Data;
     Buffer.len = sizeof(Data);
     Result = WSARecv(Client, &Buffer, 1, &Bytes, &Flags, &Overlapped, NULL);
@@ -1235,6 +1255,10 @@ TestOverlappedReceiveIgnoresTimeout(void)
            "WSAGetOverlappedResult failed %d\n", WSAGetLastError());
         ok(Bytes == 1, "overlapped WSARecv byte count %lu\n", Bytes);
         ok(Data[0] == 'o', "overlapped WSARecv byte 0x%02x\n", (UCHAR)Data[0]);
+    }
+    else if (Error == WSA_IO_PENDING)
+    {
+        CancelAndDrainSocketIo(Client, Overlapped.hEvent);
     }
     CloseHandle(Overlapped.hEvent);
     CloseTcpPair(Client, Server);
@@ -1408,8 +1432,7 @@ TestAfdReceivePendingTransition(void)
         }
         else
         {
-            NtCancelIoFile((HANDLE)Client, &Iosb);
-            WaitForSingleObject(Event, 1000);
+            CancelAndDrainSocketIo(Client, Event);
         }
     }
 
@@ -1489,8 +1512,7 @@ TestAfdAcceptPendingTransition(void)
         }
         if (Wait != WAIT_OBJECT_0)
         {
-            NtCancelIoFile((HANDLE)Listener, &Iosb);
-            WaitForSingleObject(Event, 1000);
+            CancelAndDrainSocketIo(Listener, Event);
         }
     }
 
