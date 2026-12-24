@@ -602,6 +602,14 @@ static void Native12AliasingBarrier(ID3D12Resource *resource, UINT flags, D3D12D
     barrier->Ranged.Range.End = ~static_cast<UINT64>(0);
 }
 
+D3D12DDIARG_RESOURCE_BARRIER_0022 *Native12AllocateBarriers(UINT count)
+{
+    SIZE_T bytes;
+
+    if (!Native12BarrierBytes(count, &bytes)) return NULL;
+    return static_cast<D3D12DDIARG_RESOURCE_BARRIER_0022 *>(HeapAlloc(GetProcessHeap(), 0, bytes));
+}
+
 UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *barriers,
         D3D12DDIARG_RESOURCE_BARRIER_0022 *converted)
 {
@@ -670,8 +678,7 @@ void STDMETHODCALLTYPE Native12CommandList::ResourceBarrier(UINT count, const D3
     }
     if (count > ARRAYSIZE(local) / NATIVE12_DDI_PER_BARRIER)
     {
-        converted = static_cast<D3D12DDIARG_RESOURCE_BARRIER_0022 *>(
-                HeapAlloc(GetProcessHeap(), 0, static_cast<SIZE_T>(count) * NATIVE12_DDI_PER_BARRIER * sizeof(*converted)));
+        converted = Native12AllocateBarriers(count);
         if (!converted)
         {
             Fail(E_OUTOFMEMORY);
