@@ -164,6 +164,48 @@ TestWait(void)
        Sleeps, Slept);
 }
 
+/* Input and the events of the program get their turn while a page moves */
+static void
+TestWork(void)
+{
+    SCROLL_MOTION Motion = { 0 };
+    HANDLE Events[2];
+    MSG Message;
+    UINT Moves;
+
+    Events[0] = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Events[1] = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!Events[0] || !Events[1])
+    {
+        skip("no events\n");
+        return;
+    }
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE));
+
+    for (Moves = 0; Moves < 2; Moves++)
+    {
+        Motion.Running = Moves;
+        if (Moves)
+        {
+            ok(SettingsNextWork(&Motion, Events, 2, &Message) == SettingsWorkFrame, "Nothing waits: no frame\n");
+            ok(SettingsNextWork(&Motion, NULL, 0, &Message) == SettingsWorkFrame, "No events: no frame\n");
+        }
+        SetEvent(Events[1]);
+        PostThreadMessageW(GetCurrentThreadId(), WM_APP, 5, 0);
+        ok(SettingsNextWork(&Motion, Events, 2, &Message) == SettingsWorkEvent, "Moving %u: the event had to wait\n", Moves);
+        Message.message = 0;
+        ok(SettingsNextWork(&Motion, Events, 2, &Message) == SettingsWorkMessage && Message.message == WM_APP && Message.wParam == 5,
+           "Moving %u: got message %#x\n", Moves, Message.message);
+        PostThreadMessageW(GetCurrentThreadId(), WM_APP, 6, 0);
+        ok(SettingsNextWork(&Motion, NULL, 0, &Message) == SettingsWorkMessage && Message.wParam == 6, "Moving %u: no message without events\n",
+           Moves);
+        PostQuitMessage(0);
+        ok(SettingsNextWork(&Motion, Events, 2, &Message) == SettingsWorkQuit, "Moving %u: the end of the program was missed\n", Moves);
+    }
+    CloseHandle(Events[0]);
+    CloseHandle(Events[1]);
+}
+
 START_TEST(ScrollMotion)
 {
     TestRates();
@@ -174,4 +216,5 @@ START_TEST(ScrollMotion)
     TestWay(10, 3, 5000, 13);
     TestChanges();
     TestWait();
+    TestWork();
 }

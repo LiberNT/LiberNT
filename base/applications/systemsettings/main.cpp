@@ -362,25 +362,23 @@ public:
 
     bool NextMessage(MSG &msg)
     {
-        while (m_ScrollMotion.Running)
+        for (;;)
         {
-            if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-                return msg.message != WM_QUIT;
-            ScrollTo(SettingsScrollStep(&m_ScrollMotion, m_Scroll, m_Theme.Scale(2)));
-            SettingsScrollWait();
+            switch (SettingsNextWork(&m_ScrollMotion, m_Apps.Events.data(), (DWORD)m_Apps.Events.size(), &msg))
+            {
+                case SettingsWorkQuit:
+                    return false;
+                case SettingsWorkMessage:
+                    return true;
+                case SettingsWorkEvent:
+                    Rebuild(FALSE);
+                    break;
+                case SettingsWorkFrame:
+                    ScrollTo(SettingsScrollStep(&m_ScrollMotion, m_Scroll, m_Theme.Scale(2)));
+                    SettingsScrollWait();
+                    break;
+            }
         }
-        while (!m_Apps.Events.empty())
-        {
-            DWORD count = (DWORD)m_Apps.Events.size();
-            DWORD result = MsgWaitForMultipleObjectsEx(count, m_Apps.Events.data(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (result < WAIT_OBJECT_0 + count)
-                Rebuild(FALSE);
-            else if (result == WAIT_FAILED)
-                break;
-            else if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-                return msg.message != WM_QUIT;
-        }
-        return GetMessageW(&msg, NULL, 0, 0) > 0;
     }
 
     void Open(PageId page, const std::wstring &param) override

@@ -33,6 +33,18 @@ SettingsScrollStep(SCROLL_MOTION *Motion, int Position, int Near);
 void
 SettingsScrollWait(void);
 
+typedef enum _SETTINGS_WORK
+{
+    SettingsWorkQuit,
+    SettingsWorkMessage,
+    SettingsWorkEvent,
+    SettingsWorkFrame
+} SETTINGS_WORK;
+
+/* What the message loop has to do next. It waits only while no page moves. */
+SETTINGS_WORK
+SettingsNextWork(const SCROLL_MOTION *Motion, const HANDLE *Events, DWORD Count, MSG *Message);
+
 #ifdef __cplusplus
 }
 #endif

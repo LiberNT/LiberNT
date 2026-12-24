@@ -65,3 +65,25 @@ SettingsScrollWait(void)
     if (FAILED(DwmFlush()))
         Sleep(USER_TIMER_MINIMUM);
 }
+
+/* A signalled event comes first, then a message, and a frame when nothing else waits */
+SETTINGS_WORK
+SettingsNextWork(const SCROLL_MOTION *Motion, const HANDLE *Events, DWORD Count, MSG *Message)
+{
+    for (;;)
+    {
+        DWORD Result;
+
+        if (Count && WaitForMultipleObjects(Count, Events, FALSE, 0) < WAIT_OBJECT_0 + Count)
+            return SettingsWorkEvent;
+        Result = MsgWaitForMultipleObjectsEx(Count, Events, Motion->Running ? 0 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (Result < WAIT_OBJECT_0 + Count)
+            return SettingsWorkEvent;
+        if (Result != WAIT_TIMEOUT && PeekMessageW(Message, NULL, 0, 0, PM_REMOVE))
+            return Message->message == WM_QUIT ? SettingsWorkQuit : SettingsWorkMessage;
+        if (Motion->Running)
+            return SettingsWorkFrame;
+        if (Result == WAIT_FAILED)
+            return GetMessageW(Message, NULL, 0, 0) > 0 ? SettingsWorkMessage : SettingsWorkQuit;
+    }
+}
