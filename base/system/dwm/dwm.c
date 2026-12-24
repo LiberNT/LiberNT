@@ -1176,6 +1176,11 @@ DwmComposeLoop(HANDLE hStopEvent)
 
     if (!DwmGpuComposePrepare())
         DwmLog("DWM: Direct3D device could not be prepared\n");
+    if (!DwmGpuComposeWaitPrepared(hStopEvent))
+    {
+        ReleaseDC(NULL, hdcScreen);
+        return;
+    }
 
     RtlZeroMemory(&att, sizeof(att));
     att.Attach = 1;

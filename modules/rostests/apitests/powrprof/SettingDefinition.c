@@ -14,6 +14,54 @@ static const GUID VideoIdle = {0x3c0bc021, 0xc8a8, 0x4e07, {0xa9, 0x73, 0x6b, 0x
 static const GUID Processor = {0x54533251, 0x82be, 0x4824, {0x96, 0xc1, 0x47, 0xb6, 0x0b, 0x74, 0x0d, 0x00}};
 static const GUID Cooling = {0x94d3a615, 0xa899, 0x4ac5, {0xae, 0x2b, 0xe4, 0xd8, 0xf6, 0x34, 0x36, 0x7f}};
 static const GUID UnknownSetting = {0x11111111, 0x2222, 0x3333, {0x44, 0x44, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55}};
+static const GUID LayoutSubgroup = {0x6d2a90c4, 0x51e7, 0x4b38, {0x9f, 0x0a, 0x2c, 0x84, 0x7e, 0x13, 0xb6, 0x59}};
+static const GUID LayoutSetting = {0xc83f1b26, 0x0d94, 0x47a5, {0xb2, 0x6e, 0x95, 0x1f, 0x3a, 0x07, 0xc4, 0xd8}};
+
+#define LAYOUT_KEY L"SYSTEM\\CurrentControlSet\\Control\\Power\\PowerSettings\\6d2a90c4-51e7-4b38-9f0a-2c847e13b659\\c83f1b26-0d94-47a5-b26e-951f3a07c4d8"
+
+static
+VOID
+TestPossibleValueLayout(VOID)
+{
+    static const GUID Written = {0x0a1b2c3d, 0x4e5f, 0x6071, {0x82, 0x93, 0xa4, 0xb5, 0xc6, 0xd7, 0xe8, 0xf9}};
+    static const GUID Stored = {0xf9e8d7c6, 0xb5a4, 0x9382, {0x71, 0x60, 0x5f, 0x4e, 0x3d, 0x2c, 0x1b, 0x0a}};
+    static const WCHAR Name[] = L"Layout";
+    UCHAR Buffer[64];
+    DWORD Type, Size;
+    ULONG ValueType;
+
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, LAYOUT_KEY);
+    ok_long(PowerCreateSetting(NULL, &LayoutSubgroup, &LayoutSetting), ERROR_SUCCESS);
+
+    ok_long(PowerWritePossibleValue(NULL, &LayoutSubgroup, &LayoutSetting, REG_BINARY, 1, (PUCHAR)&Written, sizeof(Written)), ERROR_FILE_NOT_FOUND);
+    ok_long(PowerWritePossibleFriendlyName(NULL, &LayoutSubgroup, &LayoutSetting, 1, (PUCHAR)Name, sizeof(Name)), ERROR_FILE_NOT_FOUND);
+    Size = sizeof(Buffer);
+    ok_long(RegGetValueW(HKEY_LOCAL_MACHINE, LAYOUT_KEY L"\\1", L"SettingValue", RRF_RT_ANY, NULL, Buffer, &Size), ERROR_FILE_NOT_FOUND);
+
+    ok_long(PowerCreatePossibleSetting(NULL, &LayoutSubgroup, &LayoutSetting, 1), ERROR_SUCCESS);
+    ok_long(PowerWritePossibleValue(NULL, &LayoutSubgroup, &LayoutSetting, REG_BINARY, 1, (PUCHAR)&Written, sizeof(Written)), ERROR_SUCCESS);
+    Size = sizeof(Buffer);
+    ok_long(RegGetValueW(HKEY_LOCAL_MACHINE, LAYOUT_KEY L"\\1", L"SettingValue", RRF_RT_ANY, &Type, Buffer, &Size), ERROR_SUCCESS);
+    ok_long(Type, REG_BINARY);
+    ok_long(Size, sizeof(GUID));
+    ok(Size == sizeof(GUID) && IsEqualGUID((GUID *)Buffer, &Written), "written value is not at <setting>\\1\n");
+    ok_long(PowerWritePossibleFriendlyName(NULL, &LayoutSubgroup, &LayoutSetting, 1, (PUCHAR)Name, sizeof(Name)), ERROR_SUCCESS);
+    Size = sizeof(Buffer);
+    ok_long(RegGetValueW(HKEY_LOCAL_MACHINE, LAYOUT_KEY L"\\1", L"FriendlyName", RRF_RT_REG_SZ, NULL, Buffer, &Size), ERROR_SUCCESS);
+    ok(!wcscmp((PWSTR)Buffer, Name), "written name '%ls' is not at <setting>\\1\n", (PWSTR)Buffer);
+
+    ok_long(RegSetKeyValueW(HKEY_LOCAL_MACHINE, LAYOUT_KEY L"\\2", L"SettingValue", REG_BINARY, &Stored, sizeof(Stored)), ERROR_SUCCESS);
+    ValueType = 0xdead;
+    Size = sizeof(Buffer);
+    ok_long(PowerReadPossibleValue(NULL, &LayoutSubgroup, &LayoutSetting, &ValueType, 2, Buffer, &Size), ERROR_SUCCESS);
+    ok_long(ValueType, REG_BINARY);
+    ok_long(Size, sizeof(GUID));
+    ok(Size == sizeof(GUID) && IsEqualGUID((GUID *)Buffer, &Stored), "the value stored at <setting>\\2 was not read\n");
+
+    ok_long(PowerRemovePowerSetting(&LayoutSubgroup, &LayoutSetting), ERROR_SUCCESS);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Power\\PowerSettings\\6d2a90c4-51e7-4b38-9f0a-2c847e13b659");
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Power\\PowerSettings\\6d2a90c4-51e7-4b38-9f0a-2c847e13b659");
+}
 
 START_TEST(SettingDefinition)
 {
@@ -81,4 +129,6 @@ START_TEST(SettingDefinition)
     ok_long(PowerReadPossibleValue(NULL, &Processor, &Cooling, &Type, 0, NULL, &Size), ERROR_SUCCESS);
     ok_long(Type, REG_DWORD);
     ok_long(Size, sizeof(DWORD));
+
+    TestPossibleValueLayout();
 }

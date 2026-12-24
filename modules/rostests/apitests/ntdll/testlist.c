@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_LdrSystemDllRelocation(void);
+extern void func_LdrTlsVector(void);
 extern void func_InformationClassWin11(void);
 extern void func_CurrentDirectoryBlock(void);
 extern void func_RtlCreateUserProcessCurrentDirectory(void);
@@ -344,6 +345,8 @@ extern void func_NtWaitForObjects(void);
 extern void func_SatisfiedWait(void);
 extern void func_SharedUserData(void);
 extern void func_StackOverflow(void);
+extern void func_SystemProcessAccess(void);
+extern void func_SystemProcessCounters(void);
 extern void func_SystemProcessProtection(void);
 extern void func_ThreadStackRelease(void);
 extern void func_ScanfSecure(void);
@@ -380,6 +383,7 @@ extern void func_RtlUserHeapBoundary(void);
 const struct test winetest_testlist[] =
 {
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
+    { "LdrTlsVector", func_LdrTlsVector },
     { "InformationClassWin11", func_InformationClassWin11 },
     { "CurrentDirectoryBlock", func_CurrentDirectoryBlock },
     { "RtlCreateUserProcessCurrentDirectory", func_RtlCreateUserProcessCurrentDirectory },
@@ -718,6 +722,8 @@ const struct test winetest_testlist[] =
     { "SatisfiedWait",                  func_SatisfiedWait },
     { "SharedUserData",                 func_SharedUserData },
     { "StackOverflow",                  func_StackOverflow },
+    { "SystemProcessAccess",            func_SystemProcessAccess },
+    { "SystemProcessCounters",          func_SystemProcessCounters },
     { "SystemProcessProtection",        func_SystemProcessProtection },
     { "ScanfSecure",                    func_ScanfSecure },
     { "StackProbe",                     func_StackProbe },

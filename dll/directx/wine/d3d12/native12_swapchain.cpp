@@ -390,7 +390,7 @@ public:
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
         if (output) output->AddRef();
-        else if (FAILED(hr = GetContainingOutput(&output))) return hr;
+        else if (FAILED(hr = GetContainingOutput(&output))) return !fullscreen && fullscreen_desc.Windowed ? S_OK : hr;
         if (InterlockedExchange(&in_set_fullscreen_state, 1))
         {
             output->Release();
@@ -1921,6 +1921,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         current = (current + 1) % desc.BufferCount;
         if (release_values[current]) hr = queue->Wait(release_fences[current], release_values[current]);
     }
+    if (FAILED(hr) && FAILED(device->RefreshRemovedReason())) hr = DXGI_ERROR_DEVICE_REMOVED;
     ReleaseSRWLockExclusive(&lock);
     return hr;
 }

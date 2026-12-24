@@ -10,11 +10,13 @@ add_custom_command(OUTPUT ${XSTATE_TEST_SOURCE}
 add_executable(ke_xstate_layout ${XSTATE_TEST_SOURCE})
 add_test(NAME ke.xstate_layout COMMAND ke_xstate_layout)
 
+host_c_test(NAME io.error_log_wakeup SOURCE t_error_log_wakeup.c COMPONENT ntoskrnl TIMEOUT 30)
 host_c_test(NAME ke.dpc_barrier SOURCE t_dpc_barrier.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
 host_c_test(NAME ke.dpc_retire_window SOURCE t_dpc_retire_window.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.process_flags SOURCE t_process_flags.c COMPONENT ntoskrnl)
+host_c_test(NAME io.error_log_references SOURCE t_error_log_references.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.boot_dump_volume_lock SOURCE t_boot_dump_volume_lock.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.system_start_devices SOURCE t_system_start_devices.c COMPONENT ntoskrnl LIBS pthread)
@@ -50,6 +52,7 @@ host_c_test(NAME ex.workqueue_dynamic_exit SOURCE t_workqueue_dynamic_exit.c COM
 host_c_test(NAME ex.time_zone_clock SOURCE t_ex_time_zone_clock.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.worker_handback SOURCE t_ex_worker_handback.c COMPONENT ntoskrnl)
 host_c_test(NAME io.boot_driver_up_only SOURCE t_io_boot_driver_up.c COMPONENT ntoskrnl)
+host_c_test(NAME io.boot_device_usage SOURCE t_io_boot_device_usage.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.system_image_keeps_section SOURCE t_mm_system_image_section.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_timeout SOURCE t_amd64_freeze_timeout.c COMPONENT ntoskrnl)
@@ -76,6 +79,7 @@ host_c_test(NAME dbgk.queue_message SOURCE t_dbgk_queue_message.c COMPONENT ntos
 host_c_test(NAME fsrtl.notify_name SOURCE t_fsrtl_notify_name.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.stop_screen SOURCE t_kd_stop_screen.c COMPONENT ntoskrnl)
+host_c_test(NAME kd.unanswered_prompt SOURCE t_kd_unanswered_prompt.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display SOURCE t_inbv_memory_display.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display_once SOURCE t_inbv_memory_display_once.c COMPONENT ntoskrnl)
@@ -95,6 +99,20 @@ add_executable(ke_arm64_counter_read t_arm64_counter_read.c ${CMAKE_CURRENT_BINA
 target_compile_options(ke_arm64_counter_read PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
 target_include_directories(ke_arm64_counter_read PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.arm64_counter_read COMMAND ke_arm64_counter_read)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/riscv_clock.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/hal/halriscv64/clock.c
+    BLOCKS "typedef struct _HAL_RISCV_CLOCK" "static ULONG HalpProfileInterval"
+    FUNCTIONS HalpRiscvIncrementToTicks HalpRiscvWriteClockDeadline HalpRiscvStartClock HalpRiscvSuspendClockTick
+              HalpRiscvConsumeSuspendedTicks HalpRiscvResumeClockTick HalpRiscvQuerySuspendedClockTicks
+              HalpRiscvClockInterrupt)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/riscv_idle.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/riscv64/thrdini.c
+    FUNCTIONS KiRiscvEnterFenceSleep KiRiscvLeaveFenceSleep KiRiscvIdleWait KiRiscvCreditIdleTicks
+              KiRiscvRefreshProcessorRunTime KiIdleLoop)
+add_executable(ke_riscv_idle_clock t_riscv_idle_clock.c ${CMAKE_CURRENT_BINARY_DIR}/riscv_clock.h
+    ${CMAKE_CURRENT_BINARY_DIR}/riscv_idle.h)
+target_compile_options(ke_riscv_idle_clock PRIVATE -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-function)
+target_include_directories(ke_riscv_idle_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.riscv_idle_clock COMMAND ke_riscv_idle_clock)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark_enum.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/include/internal/ke.h
     BLOCKS "typedef enum _KI_BOOT_MARK" "} KI_BOOT_MARK")

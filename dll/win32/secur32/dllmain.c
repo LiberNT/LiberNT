@@ -11,6 +11,8 @@
 
 VOID LsapInitLsaPort(VOID);
 VOID LsapCloseLsaPort(VOID);
+VOID MbedTlsThreadingInitialize(VOID);
+VOID MbedTlsThreadingUninitialize(VOID);
 
 /* GLOBALS *******************************************************************/
 
@@ -37,6 +39,7 @@ DllMain(HINSTANCE hInstance,
             {
                 return FALSE;
             }
+            MbedTlsThreadingInitialize();
             LsapInitLsaPort();
             break;
 
@@ -45,6 +48,10 @@ DllMain(HINSTANCE hInstance,
             SECUR32_freeProviders();
 #endif
             LsapCloseLsaPort();
+            if (!Reserved)
+            {
+                MbedTlsThreadingUninitialize();
+            }
             if (!RtlDestroyHeap(Secur32Heap))
             {
                 return FALSE;

@@ -239,6 +239,13 @@ long s_SetInfo(handle_t BindingHandle, unsigned long Class, INFO *Info)
     return CompareInfo(Class, Info, ExpectedInfo);
 }
 
+long s_SetNamedInfo(handle_t BindingHandle, wchar_t *Name, unsigned long Class, INFO *Info)
+{
+    if (!ExpectedInfo || !Name || wcscmp(Name, L"Named"))
+        return MISMATCH_CLASS;
+    return CompareInfo(Class, Info, ExpectedInfo);
+}
+
 long s_QueryInfo(handle_t BindingHandle, unsigned long Class, INFO **Info)
 {
     *Info = MIDL_user_allocate(sizeof(**Info));
@@ -356,10 +363,26 @@ TestSetInfo(unsigned long Class, const INFO *Info, PCSTR What)
         Code = RpcExceptionCode();
     }
     RpcEndExcept
-    ExpectedInfo = NULL;
 
     ok(Code == 0, "SetInfo %s raised %lu\n", What, Code);
     ok(Ret == 0, "SetInfo %s: server saw mismatches 0x%lx\n", What, Ret);
+
+    /* The same union, with its switch at another place in the parameter list */
+    Code = 0;
+    Ret = -1;
+    RpcTryExcept
+    {
+        Ret = SetNamedInfo(Binding, (wchar_t *)L"Named", Class, (INFO *)Info);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Code = RpcExceptionCode();
+    }
+    RpcEndExcept
+    ExpectedInfo = NULL;
+
+    ok(Code == 0, "SetNamedInfo %s raised %lu\n", What, Code);
+    ok(Ret == 0, "SetNamedInfo %s: server saw mismatches 0x%lx\n", What, Ret);
 }
 
 static VOID

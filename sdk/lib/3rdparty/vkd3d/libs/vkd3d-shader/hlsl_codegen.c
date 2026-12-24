@@ -649,6 +649,9 @@ static void prepend_input_copy(struct hlsl_ctx *ctx, struct list *semantic_vars,
             instr = &load->node;
         }
 
+#ifdef __LIBERNT__
+        input->min_precision = type->is_minimum_precision;
+#endif
         cast = hlsl_block_add_cast(ctx, block, instr, vector_type_dst, &var->loc);
 
         if (type->class == HLSL_CLASS_MATRIX)
@@ -806,6 +809,9 @@ static void append_output_copy(struct hlsl_ctx *ctx, struct hlsl_block *block,
                 semantic, stream_index, true, force_align, create, loc)))
             return;
         ++semantic->index;
+#ifdef __LIBERNT__
+        output->min_precision = type->is_minimum_precision;
+#endif
 
         if (type->class == HLSL_CLASS_MATRIX)
         {
@@ -7848,6 +7854,19 @@ static void allocate_semantic_register(struct hlsl_ctx *ctx, struct hlsl_ir_var 
         if ((builtin = sm4_register_from_semantic_name(&version, var->semantic.name, output, &type, &has_idx)))
             reg = has_idx ? var->semantic.index : 0;
 
+#ifdef __LIBERNT__
+        if (semantic == VKD3D_SHADER_SV_POSITION && version.type == VKD3D_SHADER_TYPE_PIXEL && !output)
+        {
+            if ((var->storage_modifiers & HLSL_STORAGE_NOINTERPOLATION) && var->last_read)
+            {
+                hlsl_error(ctx, &var->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_MODIFIER,
+                        "Semantic '%s' cannot use constant interpolation.", var->semantic.name);
+                return;
+            }
+            var->storage_modifiers |= HLSL_STORAGE_NOPERSPECTIVE;
+        }
+#endif
+
         if (semantic == VKD3D_SHADER_SV_TESS_FACTOR_TRIINT)
         {
             /* While SV_InsideTessFactor can be declared as 'float' for "tri"
@@ -9882,6 +9901,12 @@ static void generate_vsir_signature_entry(struct hlsl_ctx *ctx, struct vsir_prog
             element->min_precision = VKD3D_SHADER_MINIMUM_PRECISION_UINT_16;
             break;
     }
+#ifdef __LIBERNT__
+    if (var->min_precision)
+        element->min_precision = var->min_precision;
+    if (element->min_precision)
+        program->global_flags |= VKD3DSGF_ENABLE_MINIMUM_PRECISION;
+#endif
 }
 
 static void generate_vsir_signature(struct hlsl_ctx *ctx, struct vsir_program *program,
@@ -14143,7 +14168,11 @@ static void generate_vsir_scan_global_flags(struct hlsl_ctx *ctx, struct vsir_pr
         /* Note that it doesn't matter if the semantic is unused or doesn't
          * generate a signature element (e.g. SV_DispatchThreadID). */
         if ((var->is_input_semantic || var->is_output_semantic)
+#ifdef __LIBERNT__
+                && (var->min_precision || hlsl_type_is_minimum_precision(type)))
+#else
                 && (type->is_minimum_precision || hlsl_type_is_minimum_precision(type)))
+#endif
         {
             program->global_flags |= VKD3DSGF_ENABLE_MINIMUM_PRECISION;
             break;

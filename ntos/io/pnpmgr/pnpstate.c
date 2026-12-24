@@ -987,6 +987,32 @@ PiIsKernelDebuggerDevice(
 }
 
 static
+VOID
+PiSetStackExtensionFlag(
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
+    _In_ ULONG Flag,
+    _In_ BOOLEAN Set)
+{
+    PDEVICE_OBJECT Device;
+    KIRQL OldIrql;
+
+    ASSERT(PhysicalDeviceObject != NULL);
+    ASSERT(Flag == DOE_START_PENDING || Flag == DOE_REMOVE_PENDING);
+
+    KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
+
+    for (Device = PhysicalDeviceObject; Device != NULL; Device = Device->AttachedDevice)
+    {
+        if (Set)
+            IoGetDevObjExtension(Device)->ExtensionFlags |= Flag;
+        else
+            IoGetDevObjExtension(Device)->ExtensionFlags &= ~Flag;
+    }
+
+    KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+}
+
+static
 NTSTATUS
 PiAttachDeviceDrivers(
     _In_ PDEVICE_NODE DeviceNode,
@@ -1065,6 +1091,10 @@ PiAttachDeviceDrivers(
 
     /* A bus filter may already hold a PDO filter here; a failed stack of the device's own drivers was removed */
     ASSERT(!NT_SUCCESS(Status) || !PiStackHoldsListedDriver(DeviceNode->PhysicalDeviceObject, &List));
+
+    /* What attaches from here on takes the flag over from the device below it */
+    if (NT_SUCCESS(Status) && !*NullDriver && !(DeviceNode->Flags & DNF_HAS_PROBLEM))
+        PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, TRUE);
 
     Previous = InterlockedExchangePointer((PVOID *)&IopDeviceNodeAddingDrivers, DeviceNode);
     ASSERT(Previous == NULL);
@@ -1318,6 +1348,8 @@ PiDevNodeAddDrivers(
         return;
     }
 
+    PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, FALSE);
+
     /* Only a null driver keeps the state machine from looking at the device again */
     PiClearDevNodeFlag(DeviceNode, DNF_NO_SERVICE);
     PiSetDevNodeState(DeviceNode, DeviceNodeInitialized);
@@ -1429,6 +1461,7 @@ PiRemoveFailedStack(
     StackLocation.MajorFunction = IRP_MJ_PNP;
     StackLocation.MinorFunction = IRP_MN_REMOVE_DEVICE;
     IopSynchronousCall(DeviceNode->PhysicalDeviceObject, &StackLocation, NULL);
+    PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, FALSE);
 
     IopDisableDeviceInterfaces(DeviceNode);
     PiReleaseDeviceResources(DeviceNode);
@@ -1572,6 +1605,9 @@ PiCompleteStartDevice(
     }
 
     PiSetDevNodeState(DeviceNode, DeviceNodeStartPostWork);
+
+    ASSERT(IoGetDevObjExtension(DeviceNode->PhysicalDeviceObject)->ExtensionFlags & DOE_START_PENDING);
+    PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, FALSE);
 
     IopUpdateResourceMapForPnPDevice(DeviceNode);
 
@@ -1953,20 +1989,7 @@ PiSetStackRemovePending(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject,
     _In_ BOOLEAN Pending)
 {
-    PDEVICE_OBJECT Device;
-    KIRQL OldIrql;
-
-    KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
-
-    for (Device = PhysicalDeviceObject; Device != NULL; Device = Device->AttachedDevice)
-    {
-        if (Pending)
-            IoGetDevObjExtension(Device)->ExtensionFlags |= DOE_REMOVE_PENDING;
-        else
-            IoGetDevObjExtension(Device)->ExtensionFlags &= ~DOE_REMOVE_PENDING;
-    }
-
-    KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+    PiSetStackExtensionFlag(PhysicalDeviceObject, DOE_REMOVE_PENDING, Pending);
 }
 
 BOOLEAN
@@ -2044,6 +2067,7 @@ PiSendRemoval(
     else
     {
         PiSetStackRemovePending(DeviceNode->PhysicalDeviceObject, FALSE);
+        PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, FALSE);
         PiSetDevNodeState(DeviceNode, DeviceNodeRemoved);
     }
 

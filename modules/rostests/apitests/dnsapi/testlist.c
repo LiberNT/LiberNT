@@ -10,6 +10,7 @@ extern void func_QueryName(void);
 extern void func_RecordNames(void);
 extern void func_ResolverCore(void);
 extern void func_ServerOrder(void);
+extern void func_ReverseLoopback(void);
 
 const struct test winetest_testlist[] =
 {
@@ -22,5 +23,6 @@ const struct test winetest_testlist[] =
     { "RecordNames", func_RecordNames },
     { "ResolverCore", func_ResolverCore },
     { "ServerOrder", func_ServerOrder },
+    { "ReverseLoopback", func_ReverseLoopback },
     { 0, 0 }
 };

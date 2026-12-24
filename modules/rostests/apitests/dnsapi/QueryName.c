@@ -68,7 +68,8 @@ START_TEST(QueryName)
                 ok(Status == Names[i].Status, "%ls type %u: got %ld, expected %ld\n",
                    Names[i].Name, Types[j], Status, Names[i].Status);
             }
-            ok(Records == NULL, "%ls type %u: records %p\n", Names[i].Name, Types[j], Records);
+            ok(Status == ERROR_SUCCESS || Records == NULL, "%ls type %u: status %ld, records %p\n",
+               Names[i].Name, Types[j], Status, Records);
             if (Status == ERROR_SUCCESS)
                 DnsRecordListFree(Records, DnsFreeRecordList);
         }
