@@ -868,14 +868,12 @@ PopSleepSystem(
     if (SystemState == PowerSystemHibernate)
         MmPrepareHibernation();
 
-    if (Flags & POWER_ACTION_QUERY_ALLOWED)
+    /* Windows 11 asks whatever the flags say, sends every device back to S0 if one refuses, and sleeps all the same */
+    Status = PopSleepSendDevices(PowerDevice, IRP_MN_QUERY_POWER, SystemState, SystemAction);
+    if (!NT_SUCCESS(Status))
     {
-        Status = PopSleepSendDevices(PowerDevice, IRP_MN_QUERY_POWER, SystemState, SystemAction);
-        if (!NT_SUCCESS(Status))
-        {
-            DPRINT1("A device refused the sleep: 0x%08lx\n", Status);
-            PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionNone);
-        }
+        DPRINT1("A device refused the sleep: 0x%08lx\n", Status);
+        PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, SystemAction);
     }
 
     PopAction.Action = SystemAction;
