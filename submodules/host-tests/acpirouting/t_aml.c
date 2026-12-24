@@ -749,11 +749,15 @@ TestModule(void)
     };
     static const uint8_t Invalid[] = {0x70,1,0x60, 0x72,0x60};
     static const char Scopes[][5] = {"_GPE", "_PR_", "_SB_", "_SI_", "_TZ_"};
+    AML_TABLES Tables = {.Allocate = malloc, .Free = free};
     AML_CONTEXT Context;
     AML_VALUE Result;
     unsigned I;
 
-    CHECK(Load(&Context, Table, sizeof(Table)));
+    /* ALIA refers to a local of the table, which only a store keeps after the load */
+    Initialize(&Context);
+    Context.Tables = &Tables;
+    CHECK(AmlLoad(&Context, Table, sizeof(Table)));
     CHECK(!Context.Fault && !Context.Depth && !Context.Locks);
     for (I = 0; I < sizeof(Scopes) / sizeof(Scopes[0]); ++I)
         CHECK(AmlChild(Context.Root, Scopes[I]) != NULL);
@@ -763,6 +767,8 @@ TestModule(void)
     CHECK(Result.Kind == AmlInteger && Result.Number == 0x28);
     CHECK(!AmlLoad(&Context, Invalid, sizeof(Invalid)));
     CHECK(Context.Fault == Invalid + sizeof(Invalid) && !Context.Depth && !Context.Locks);
+    AmlFreeValues(&Tables);
+    CHECK(!Tables.Bytes);
 }
 
 static void
