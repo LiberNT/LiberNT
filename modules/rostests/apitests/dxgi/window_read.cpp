@@ -55,9 +55,172 @@ static void CheckReads(const char *Name, HWND Window, BOOL Readable)
     ReleaseDC(NULL, Screen);
 }
 
-static void TestPresent(const char *Name, DWORD Style, DXGI_SWAP_EFFECT Effect, BOOL Readable)
+static void CheckPixel(const char *Name, const char *Place, HDC Dc, HDC Memory, int X, int Y, COLORREF Expected)
+{
+    COLORREF Color = GetPixel(Dc, X, Y);
+
+    ok(Color == Expected, "%s: GetPixel %s gives %06lx, expected %06lx\n", Name, Place, Color, Expected);
+    if (Expected == CLR_INVALID)
+        return;
+    ok(BitBlt(Memory, 0, 0, 1, 1, Dc, X, Y, SRCCOPY), "%s: BitBlt %s failed: %lu\n", Name, Place, GetLastError());
+    Color = GetPixel(Memory, 0, 0);
+    ok(Color == Expected, "%s: BitBlt %s gives %06lx, expected %06lx\n", Name, Place, Color, Expected);
+}
+
+/* The last pixel on each side of the client area and the first one outside of it */
+static void CheckBorders(const char *Name, HWND Window, COLORREF Inside)
+{
+    static const struct
+    {
+        const char *Name;
+        POINT WindowOrigin;
+        POINT ViewportOrigin;
+    }
+    Origins[] =
+    {
+        {"at the origin", {0, 0}, {0, 0}},
+        {"with a window origin", {23, 11}, {0, 0}},
+        {"with a viewport origin", {0, 0}, {7, 31}},
+        {"with both origins", {-9, 14}, {19, -6}},
+    };
+    RECT Client, Frame;
+    POINT Origin = {0, 0};
+    HDC Screen = GetDC(NULL), Memory = CreateCompatibleDC(Screen);
+    HBITMAP Bitmap = CreateCompatibleBitmap(Screen, 1, 1);
+    HGDIOBJ Old = SelectObject(Memory, Bitmap);
+
+    GetClientRect(Window, &Client);
+    GetWindowRect(Window, &Frame);
+    ClientToScreen(Window, &Origin);
+    for (int Whole = 0; Whole < 2; ++Whole)
+    {
+        HDC Dc = Whole ? GetWindowDC(Window) : GetDC(Window);
+
+        for (UINT Index = 0; Index < ARRAYSIZE(Origins); ++Index)
+        {
+            const POINT From = Origins[Index].WindowOrigin, To = Origins[Index].ViewportOrigin;
+            const int Left = (Whole ? Origin.x - Frame.left : 0) + From.x - To.x;
+            const int Top = (Whole ? Origin.y - Frame.top : 0) + From.y - To.y;
+            const int Right = Left + Client.right, Bottom = Top + Client.bottom;
+            const int MiddleX = (Left + Right) / 2, MiddleY = (Top + Bottom) / 2;
+            const struct
+            {
+                const char *Name;
+                int X, Y;
+                BOOL Inside;
+            }
+            Points[] =
+            {
+                {"first pixel", Left, Top, TRUE},
+                {"last pixel of the first row", Right - 1, Top, TRUE},
+                {"first pixel of the last row", Left, Bottom - 1, TRUE},
+                {"last pixel", Right - 1, Bottom - 1, TRUE},
+                {"left of the client area", Left - 1, MiddleY, FALSE},
+                {"above the client area", MiddleX, Top - 1, FALSE},
+                {"right of the client area", Right, MiddleY, FALSE},
+                {"below the client area", MiddleX, Bottom, FALSE},
+            };
+
+            SetWindowOrgEx(Dc, From.x, From.y, NULL);
+            SetViewportOrgEx(Dc, To.x, To.y, NULL);
+            for (UINT Point = 0; Point < ARRAYSIZE(Points); ++Point)
+            {
+                char Place[128];
+
+                sprintf(Place, "on the %s DC %s, %s,", Whole ? "window" : "client", Origins[Index].Name,
+                        Points[Point].Name);
+                if (Points[Point].Inside)
+                    CheckPixel(Name, Place, Dc, Memory, Points[Point].X, Points[Point].Y, Inside);
+                else if (!Whole)
+                    CheckPixel(Name, Place, Dc, Memory, Points[Point].X, Points[Point].Y, CLR_INVALID);
+                else if ((GetWindowLongW(Window, GWL_STYLE) & WS_CAPTION) == WS_CAPTION)
+                {
+                    COLORREF Color = GetPixel(Dc, Points[Point].X, Points[Point].Y);
+
+                    ok(Color != Inside && Color != CLR_INVALID, "%s: GetPixel %s gives %06lx\n", Name, Place, Color);
+                }
+                else
+                    CheckPixel(Name, Place, Dc, Memory, Points[Point].X, Points[Point].Y, CLR_INVALID);
+            }
+        }
+        SetWindowOrgEx(Dc, 0, 0, NULL);
+        SetViewportOrgEx(Dc, 0, 0, NULL);
+        ReleaseDC(Window, Dc);
+    }
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    ReleaseDC(NULL, Screen);
+}
+
+static void PresentFrame(const char *Name, IDXGISwapChain *Chain, ID3D11Device *Device, ID3D11DeviceContext *Context)
 {
     const FLOAT Color[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    ID3D11Texture2D *Buffer = NULL;
+    ID3D11RenderTargetView *View = NULL;
+    HRESULT Result;
+
+    ok(Chain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&Buffer) == S_OK, "%s: GetBuffer failed\n", Name);
+    ok(Device->CreateRenderTargetView(Buffer, NULL, &View) == S_OK, "%s: no view\n", Name);
+    Context->ClearRenderTargetView(View, Color);
+    View->Release();
+    Buffer->Release();
+    Result = Chain->Present(1, 0);
+    ok(Result == S_OK, "%s: Present gives %08lx\n", Name, Result);
+    ok(Flush() == S_OK, "%s: DwmFlush failed\n", Name);
+}
+
+/* A new child covers the frame. GetPixel leaves the area of a child only with CS_PARENTDC, BitBlt always */
+static void CheckChildren(const char *Name, HWND Window, COLORREF Parent, IDXGISwapChain *Chain, ID3D11Device *Device,
+                          ID3D11DeviceContext *Context)
+{
+    const COLORREF White = RGB(255, 255, 255);
+    HDC Screen = GetDC(NULL), Memory = CreateCompatibleDC(Screen);
+    HBITMAP Bitmap = CreateCompatibleBitmap(Screen, 1, 1);
+    HGDIOBJ Old = SelectObject(Memory, Bitmap);
+
+    for (int ParentDc = 0; ParentDc < 2; ++ParentDc)
+    {
+        HWND Child = CreateWindowExW(0, ParentDc ? L"WindowReadParentDc" : L"WindowReadChild", NULL,
+                                     WS_CHILD | WS_VISIBLE, 40, 50, 60, 70, Window, NULL, GetModuleHandleW(NULL), NULL);
+        const char *Kind = ParentDc ? "of a CS_PARENTDC child" : "of a child";
+        const POINT Points[] = {{0, 0}, {59, 0}, {0, 69}, {59, 69}, {-1, 0}, {0, -1}, {60, 0}, {0, 70}, {-40, -50},
+                                {-41, -50}};
+        HDC Dc;
+
+        ok(Child != NULL, "%s: no child window\n", Name);
+        ok(Flush() == S_OK, "%s: DwmFlush failed\n", Name);
+        if (GetWindowLongW(Window, GWL_STYLE) & WS_CLIPCHILDREN)
+            PresentFrame(Name, Chain, Device, Context);
+        Dc = GetDC(Child);
+        for (UINT Index = 0; Index < ARRAYSIZE(Points); ++Index)
+        {
+            const COLORREF Expected = Index < 4 ? White : Parent;
+            const int X = Points[Index].x, Y = Points[Index].y;
+            const BOOL Reachable = Index < 4 || (ParentDc && Index < 9);
+            COLORREF Color = GetPixel(Dc, X, Y);
+
+            ok(Color == (Reachable ? Expected : CLR_INVALID), "%s: GetPixel %s at %d, %d gives %06lx\n", Name, Kind, X,
+               Y, Color);
+            if (Index == 9)
+                continue;
+            ok(BitBlt(Memory, 0, 0, 1, 1, Dc, X, Y, SRCCOPY), "%s: BitBlt %s failed: %lu\n", Name, Kind,
+               GetLastError());
+            Color = GetPixel(Memory, 0, 0);
+            ok(Color == Expected, "%s: BitBlt %s at %d, %d gives %06lx, expected %06lx\n", Name, Kind, X, Y, Color,
+               Expected);
+        }
+        ReleaseDC(Child, Dc);
+        DestroyWindow(Child);
+    }
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    ReleaseDC(NULL, Screen);
+}
+
+static void TestPresent(const char *Name, DWORD Style, DXGI_SWAP_EFFECT Effect, BOOL Readable)
+{
     DXGI_SWAP_CHAIN_DESC Desc = {};
     IDXGISwapChain *Chain = NULL;
     ID3D11Device *Device = NULL;
@@ -90,20 +253,10 @@ static void TestPresent(const char *Name, DWORD Style, DXGI_SWAP_EFFECT Effect, 
     if (SUCCEEDED(Result))
     {
         for (int Frame = 0; Frame < 4; ++Frame)
-        {
-            ID3D11Texture2D *Buffer = NULL;
-            ID3D11RenderTargetView *View = NULL;
-
-            ok(Chain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&Buffer) == S_OK, "%s: GetBuffer failed\n", Name);
-            ok(Device->CreateRenderTargetView(Buffer, NULL, &View) == S_OK, "%s: no view\n", Name);
-            Context->ClearRenderTargetView(View, Color);
-            View->Release();
-            Buffer->Release();
-            Result = Chain->Present(1, 0);
-            ok(Result == S_OK, "%s: Present gives %08lx\n", Name, Result);
-            ok(Flush() == S_OK, "%s: DwmFlush failed\n", Name);
-        }
+            PresentFrame(Name, Chain, Device, Context);
         CheckReads(Name, Window, Readable);
+        CheckBorders(Name, Window, Readable ? RGB(0, 255, 0) : RGB(255, 255, 255));
+        CheckChildren(Name, Window, Readable ? RGB(0, 255, 0) : RGB(255, 255, 255), Chain, Device, Context);
         Chain->Release();
         Context->Release();
         Device->Release();
@@ -132,9 +285,19 @@ START_TEST(window_read)
     Class.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
     Class.lpszClassName = L"WindowRead";
     RegisterClassW(&Class);
+    Class.lpszClassName = L"WindowReadChild";
+    RegisterClassW(&Class);
+    Class.style = CS_PARENTDC;
+    Class.lpszClassName = L"WindowReadParentDc";
+    RegisterClassW(&Class);
     TestPresent("blt, caption", WS_OVERLAPPEDWINDOW, DXGI_SWAP_EFFECT_DISCARD, TRUE);
     TestPresent("blt, popup", WS_POPUP, DXGI_SWAP_EFFECT_DISCARD, TRUE);
+    TestPresent("blt, caption, clipped children", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, DXGI_SWAP_EFFECT_DISCARD,
+                TRUE);
+    TestPresent("blt, popup, clipped children", WS_POPUP | WS_CLIPCHILDREN, DXGI_SWAP_EFFECT_DISCARD, TRUE);
     TestPresent("flip, caption", WS_OVERLAPPEDWINDOW, DXGI_SWAP_EFFECT_FLIP_DISCARD, FALSE);
     TestPresent("flip, popup", WS_POPUP, DXGI_SWAP_EFFECT_FLIP_DISCARD, FALSE);
-    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    UnregisterClassW(L"WindowRead", Class.hInstance);
+    UnregisterClassW(L"WindowReadChild", Class.hInstance);
+    UnregisterClassW(L"WindowReadParentDc", Class.hInstance);
 }
