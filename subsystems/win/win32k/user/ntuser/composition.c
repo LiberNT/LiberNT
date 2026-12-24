@@ -555,6 +555,14 @@ IntCompositionIsFrameAtom(_In_ ATOM Atom)
     return FALSE;
 }
 
+static BOOLEAN
+IntCompositionPublishShown(
+    _In_ PWND TopWnd,
+    _Inout_ PWND_REDIRECT Redirect,
+    _In_ ULONG DCompFlags,
+    _Inout_ PDWM_WIN Window,
+    _Inout_ PULONG ShapeRectCount);
+
 static VOID
 IntCompositionPublishShape(_In_ PWND Wnd, _Inout_ PDWM_WIN Window, _Inout_ PULONG ShapeRectCount)
 {
@@ -1804,6 +1812,7 @@ IntCompositionFreeDxSurface(_Inout_ PWND_REDIRECT r)
     RtlZeroMemory(&r->DxLayerClip, sizeof(r->DxLayerClip));
     r->DxFrameWidth = 0;
     r->DxFrameHeight = 0;
+    r->DxShownStamp = 0;
     r->DxPublication = 0;
     r->DxIssuedUpdateId = 0;
     r->DxPublishedUpdateId = 0;
@@ -5257,6 +5266,11 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             }
         }
         IntCompositionPublishShape(w, &g_DwmFrameWindows[count], &shapeRectCount);
+        if (IntCompositionPublishShown(w, &e->Redirect, DCompFlags, &g_DwmFrameWindows[count], &shapeRectCount))
+        {
+            ReadyDamage = TRUE;
+            RECTL_bUnionRect(&rcDmg, &rcDmg, &Shown);
+        }
         g_DwmFrameWindows[count].BackdropGlass =
             AtomDwmBackdropGlass != 0 ? (ULONG)(ULONG_PTR)UserGetProp(w, AtomDwmBackdropGlass, FALSE) : 0;
         {
@@ -7140,6 +7154,91 @@ IntCompositionComputeVisibleRegion(
         return IntCompositionVisRgnBounded(Wnd, Ancestor, ClientArea, ClipChildren, ClipSiblings);
 
     return VIS_ComputeVisibleRegion(Wnd, ClientArea, ClipChildren, ClipSiblings);
+}
+
+static BOOLEAN
+IntCompositionFrameIsOverlapped(_In_ PWND TopWnd, _In_ PWND SourceWnd)
+{
+    PWND Wnd;
+
+    if ((SourceWnd->style & WS_CLIPCHILDREN) && SourceWnd->spwndChild != NULL)
+        return TRUE;
+    for (Wnd = SourceWnd; Wnd != TopWnd; Wnd = Wnd->spwndParent)
+    {
+        if ((Wnd->style & WS_CLIPSIBLINGS) && Wnd->spwndParent->spwndChild != Wnd)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Reports the part of a frame that the windows above it leave visible. Returns whether it changed. */
+static BOOLEAN
+IntCompositionPublishShown(
+    _In_ PWND TopWnd,
+    _Inout_ PWND_REDIRECT Redirect,
+    _In_ ULONG DCompFlags,
+    _Inout_ PDWM_WIN Window,
+    _Inout_ PULONG ShapeRectCount)
+{
+    PWND SourceWnd = NULL;
+    PREGION Region = NULL;
+    ULONGLONG Stamp = 0;
+    BOOLEAN Changed;
+    ULONG Count = 0, Index;
+    RECTL Client;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(*ShapeRectCount <= DWM_MAX_SHAPE_RECTS);
+    Window->LayerFlags &= ~DWM_WINDOW_DX_CLIPPED;
+    Window->DxShownBase = *ShapeRectCount;
+    Window->DxShownCount = 0;
+    if (Window->DxGlobalShare != 0 && !(Redirect->DxFlags & DWM_DX_PUBLISH_LAYER))
+        SourceWnd = ValidateHwndNoErr((HWND)(ULONG_PTR)Redirect->DxWindow);
+    else if (DCompFlags != 0)
+        SourceWnd = TopWnd;
+    if (SourceWnd != NULL && !(TopWnd->style & WS_MINIMIZE) && !Redirect->FrontHeld &&
+        IntCompositionTopLevel(SourceWnd) == TopWnd && IntCompositionFrameIsOverlapped(TopWnd, SourceWnd))
+    {
+        Region = IntCompositionVisRgnBounded(SourceWnd, TopWnd, TRUE, (SourceWnd->style & WS_CLIPCHILDREN) != 0, FALSE);
+    }
+    if (Region != NULL)
+    {
+        REGION_bOffsetRgn(Region, -TopWnd->rcWindow.left, -TopWnd->rcWindow.top);
+        Count = Region->rdh.nCount;
+        Client = *(PRECTL)&SourceWnd->rcClient;
+        RECTL_vOffsetRect(&Client, -TopWnd->rcWindow.left, -TopWnd->rcWindow.top);
+        if (Count == 1 && RtlEqualMemory(Region->Buffer, &Client, sizeof(Client)))
+        {
+            REGION_Delete(Region);
+            Region = NULL;
+        }
+    }
+    if (Region != NULL)
+    {
+        Stamp = 14695981039346656037ULL;
+        for (Index = 0; Index < Count * sizeof(RECTL) / sizeof(ULONG); ++Index)
+            Stamp = (Stamp ^ ((const ULONG *)Region->Buffer)[Index]) * 1099511628211ULL;
+        if (Stamp == 0)
+            Stamp = 1;
+        if (Count <= DWM_MAX_SHAPE_RECTS - *ShapeRectCount)
+        {
+            RtlCopyMemory(&g_DwmFrameShapeRects[*ShapeRectCount], Region->Buffer, Count * sizeof(RECTL));
+            Window->LayerFlags |= DWM_WINDOW_DX_CLIPPED;
+            Window->DxShownCount = Count;
+            *ShapeRectCount += Count;
+        }
+        else
+        {
+            /* FIXME: a frame with more visible rectangles than the list has room for covers the windows above it */
+            Stamp = 0;
+        }
+        REGION_Delete(Region);
+    }
+    ASSERT(*ShapeRectCount <= DWM_MAX_SHAPE_RECTS);
+    ASSERT(Window->DxShownBase + Window->DxShownCount == *ShapeRectCount);
+    Changed = Redirect->DxShownStamp != Stamp;
+    Redirect->DxShownStamp = Stamp;
+    return Changed;
 }
 
 /* Restore a locked, redirected DC to the PDEV primary (mirrors DC_vUpdateDC). */

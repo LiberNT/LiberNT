@@ -362,7 +362,9 @@ DwmGhostFrame(PDWM_WIN Windows, ULONG *Count, ULONG Driven)
         Window.BlurFlags = 0;
         Window.BlurRectBase = Window.BlurRectCount = 0;
         Window.ShapeRectBase = Window.ShapeRectCount = 0;
-        Window.LayerFlags &= ~DWM_WINDOW_SHAPED;
+        Window.DxShownBase = Window.DxShownCount = 0;
+        /* FIXME: a closing window shows its frame over the controls above it */
+        Window.LayerFlags &= ~(DWM_WINDOW_SHAPED | DWM_WINDOW_DX_CLIPPED);
         {
             ULONG Position = *Count, Index;
 

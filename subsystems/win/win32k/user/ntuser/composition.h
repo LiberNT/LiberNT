@@ -101,6 +101,7 @@ typedef struct _WND_REDIRECT
     LONG      DxFrameClientX;
     LONG      DxFrameClientY;
     RECTL     DxRestoreClient;
+    ULONGLONG DxShownStamp;      /* visible part the last frame reported, 0 for all of it */
     ULONG     DxPublication;     /* 1 + g_DxPublications slot of the current
                                   * publication, or 0                      */
     ULONGLONG DxIssuedUpdateId;
