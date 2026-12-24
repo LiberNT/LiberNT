@@ -831,6 +831,17 @@ static void test_pushd_stack_switches(void)
     }
 }
 
+static void test_popd_restore(void)
+{
+    char output[MAX_PATH + 32];
+
+    StringCbPrintfA(output, sizeof(output), "restore-failed\r\n%s\r\n", s_dir);
+    check_cmd(__LINE__,
+              "cmd /d /a /c \"pushd A && pushd ..\\B && rd ..\\A && "
+              "(popd && echo restore-succeeded || echo restore-failed)&md ..\\A&popd&cd\"",
+              NULL, 0, output, TRUE);
+}
+
 START_TEST(pushd_stack)
 {
     char temp[MAX_PATH], first[MAX_PATH], second[MAX_PATH];
@@ -861,6 +872,7 @@ START_TEST(pushd_stack)
     {
         test_pushd_listing();
         test_pushd_stack_switches();
+        test_popd_restore();
     }
     if (made_second)
         RemoveDirectoryA(second);

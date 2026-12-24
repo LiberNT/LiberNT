@@ -2065,6 +2065,7 @@ RETURN_CODE WCMD_pushd(const WCHAR *args)
 RETURN_CODE WCMD_popd(const WCHAR *args)
 {
     struct env_stack *temp = pushd_directories;
+    BOOL restored;
 
 #ifdef __LIBERNT__
     if (*param1 == '/' || WCMD_dirstack_has_slash(args))
@@ -2081,9 +2082,15 @@ RETURN_CODE WCMD_popd(const WCHAR *args)
 
     /* pop the old environment from the stack, and make it the current dir */
     pushd_directories = temp->next;
-    SetCurrentDirectoryW(temp->strings);
+    restored = SetCurrentDirectoryW(temp->strings);
     free(temp->strings);
     free(temp);
+#ifdef __LIBERNT__
+    if (!restored)
+        return ERROR_INVALID_FUNCTION;
+#else
+    UNREFERENCED_PARAMETER(restored);
+#endif
     return NO_ERROR;
 }
 
