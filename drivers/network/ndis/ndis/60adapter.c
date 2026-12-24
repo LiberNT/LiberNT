@@ -64,7 +64,6 @@ Ndis6ReadInterfaceType(
     return (NET_IFTYPE)Value;
 }
 
-static
 BOOLEAN
 Ndis6ReadAdapterKeyword(
     _In_ HANDLE DriverKey,
@@ -722,6 +721,7 @@ Ndis6InitializeLogicalAdapter(
     KeInitializeEvent(&Ext->PauseEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Ext->RestartEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Ext->PowerWorkIdleEvent, NotificationEvent, TRUE);
+    Ndis6InitializeWake(Ext);
     Ext->DevicePowerState = PowerDeviceD0;
     Ext->PowerTargetState = PowerDeviceD0;
 
@@ -1209,6 +1209,7 @@ Ndis6CallMiniportHaltEx(
     if (Ext == NULL || Ext->DriverBlock == NULL)
         return;
 
+    Ndis6StopWake(Ext);
     Ndis6SetNetInterfaceState(Adapter, FALSE);
     MiniStopHangTimer(Adapter);
 
@@ -1894,6 +1895,7 @@ Ndis6CreateImInstance(
     KeInitializeEvent(&Ext->PauseEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Ext->RestartEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Ext->PowerWorkIdleEvent, NotificationEvent, TRUE);
+    Ndis6InitializeWake(Ext);
     Ext->DevicePowerState = PowerDeviceD0;
     Ext->PowerTargetState = PowerDeviceD0;
     KeInitializeSpinLock(&Ext->OidWaiterLock);

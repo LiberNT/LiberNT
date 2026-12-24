@@ -7,6 +7,7 @@
 
 #include "drivers/network/ndis/ndis/60driver.c"
 #include "drivers/network/ndis/ndis/60adapter.c"
+#include "drivers/network/ndis/ndis/60wake.c"
 #include <hostrt.h>
 
 #define MINIPORT_CONTEXT ((NDIS_HANDLE)(ULONG_PTR)0x5A5A0000)
@@ -34,6 +35,7 @@ static PWORK_QUEUE_ITEM Queued;
 static BOOLEAN WorkerIsFaster;
 static IO_STACK_LOCATION Finished;
 static ULONG DeviceCompletions;
+static ULONG ArmedPatterns, WakeRequests;
 
 static VOID Step(char Letter)
 {
@@ -77,6 +79,12 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT DeviceObject, UCHAR MinorFunctio
                                  PREQUEST_POWER_COMPLETE CompletionFunction, PVOID Context, PIRP *Irp)
 {
     HOST_CHECK(DeviceObject == &Pdo && Irp == NULL);
+    if (MinorFunction == IRP_MN_WAIT_WAKE)
+    {
+        Step('w');
+        WakeRequests++;
+        return STATUS_PENDING;
+    }
     HOST_CHECK(MinorFunction == IRP_MN_SET_POWER || MinorFunction == IRP_MN_QUERY_POWER);
     Step('R');
     Requests++;
@@ -183,6 +191,17 @@ NDIS_STATUS Ndis6NotifyProtocolBindingsPower(PLOGICAL_ADAPTER LogicalAdapter, DE
 }
 VOID Ndis6FreePorts(PNDIS6_ADAPTER_EXT AdapterExt) { (void)AdapterExt; }
 
+/* a the magic packet pattern, p OID_PM_PARAMETERS, w the request to wake the system goes to the bus */
+NDIS_STATUS Ndis6SetMiniportInformation(PNDIS6_ADAPTER_EXT AdapterExt, NDIS_OID Oid, PVOID Information, ULONG Length)
+{
+    (void)Length;
+    HOST_CHECK(AdapterExt == &Ext && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Oid == OID_PM_PARAMETERS)
+        ArmedPatterns = ((PNDIS_PM_PARAMETERS)Information)->EnabledWoLPacketPatterns;
+    Step(Oid == OID_PM_PARAMETERS ? 'p' : 'a');
+    return NDIS_STATUS_SUCCESS;
+}
+
 static VOID NTAPI FakeShutdownEx(NDIS_HANDLE MiniportAdapterContext, NDIS_SHUTDOWN_ACTION ShutdownAction)
 {
     (void)MiniportAdapterContext; (void)ShutdownAction;
@@ -204,6 +223,7 @@ static VOID Reset(BOOLEAN Started)
     Ext.DevicePowerState = PowerDeviceD0;
     KeInitializeEvent(&Ext.TxDrainEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&Ext.PowerWorkIdleEvent, NotificationEvent, TRUE);
+    Ndis6InitializeWake(&Ext);
     KeInitializeMutex(&Ext.PauseRestartMutex, 0);
     KeInitializeMutex(&Ext.StackTransitionMutex, 0);
     InitializeListHead(&Adapter.ProtocolListHead);
@@ -363,6 +383,45 @@ static VOID GoesDown(UCHAR Minor, SYSTEM_POWER_STATE System, ULONG ExpectedReque
     free(Irp);
 }
 
+/* An adapter that wakes the system from D3 by a magic packet, or, when S3 needs a deeper state than it wakes from, refuses the query */
+static VOID Wakes(DEVICE_POWER_STATE DeviceWake)
+{
+    Reset(TRUE);
+    WakeRequests = 0;
+    ArmedPatterns = 0;
+    Ext.PmCapabilities.Header.Revision = NDIS_PM_CAPABILITIES_REVISION_2;
+    Ext.PmCapabilities.Header.Size = NDIS_SIZEOF_NDIS_PM_CAPABILITIES_REVISION_2;
+    Ext.WakeFromMagicPacket = PowerDeviceD3;
+    Ext.SleepDeviceState[PowerSystemSleeping3] = PowerDeviceD3;
+    Ext.BusSystemWake = PowerSystemSleeping3;
+    Ext.BusDeviceWake = DeviceWake;
+    Ext.WakeEnabled = TRUE;
+    Ndis6StartWake(&Ext);
+    HOST_CHECK_MSG(!strcmp(Steps, "aw") && WakeRequests == 1, "armed with %s", Steps);
+
+    if (DeviceWake == PowerDeviceD3)
+    {
+        Follow(IRP_MN_QUERY_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "qSRDc");
+        Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "RpmDSc");
+        HOST_CHECK(ArmedPatterns == NDIS_PM_WOL_MAGIC_PACKET_ENABLED);
+    }
+    else
+    {
+        PIRP Irp = PowerIrp(IRP_MN_QUERY_POWER, SystemPowerState, PowerSystemSleeping3);
+
+        Requests = SystemForwards = SystemCompletions = 0;
+        Steps[0] = 0;
+        SystemIrp = Irp;
+        Ndis6DispatchPower(&Fdo, Irp);
+        HOST_CHECK_MSG(!strcmp(Steps, "c") && SystemStatus == STATUS_POWER_STATE_INVALID, "query: %s 0x%lx", Steps, (ULONG)SystemStatus);
+        free(Irp);
+        Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "RmDSc");
+        HOST_CHECK(ArmedPatterns == 0);
+    }
+    Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, PASSIVE_LEVEL, STATUS_SUCCESS, "SRcDm");
+    HOST_CHECK(WakeRequests == 1);
+}
+
 int main(void)
 {
     SYSTEM_POWER_STATE System;
@@ -388,6 +447,10 @@ int main(void)
     Reset(TRUE);
     BusStatus = STATUS_DEVICE_NOT_READY;
     GoesDown(IRP_MN_QUERY_POWER, PowerSystemSleeping3, 0, STATUS_DEVICE_NOT_READY);
+    Reset(TRUE);
+    GoesDown(IRP_MN_QUERY_POWER, PowerSystemWorking, 0, STATUS_SUCCESS);
+    Wakes(PowerDeviceD3);
+    Wakes(PowerDeviceD2);
     WorkerFinishesFirst(FALSE);
     WorkerFinishesFirst(TRUE);
     Reset(FALSE);

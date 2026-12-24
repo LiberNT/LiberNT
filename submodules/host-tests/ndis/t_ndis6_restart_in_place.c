@@ -7,6 +7,7 @@
 
 #include "drivers/network/ndis/ndis/60driver.c"
 #include "drivers/network/ndis/ndis/60adapter.c"
+#include "drivers/network/ndis/ndis/60wake.c"
 #include <hostrt.h>
 
 #define MINIPORT_CONTEXT ((NDIS_HANDLE)(ULONG_PTR)0x5A5A0000)
@@ -135,6 +136,7 @@ static VOID Reset(VOID)
     Ext.DriverBlock = &Block;
     Ext.FunctionalDeviceObject = &Fdo;
     KeInitializeEvent(&Ext.TxDrainEvent, NotificationEvent, FALSE);
+    Ndis6InitializeWake(&Ext);
     KeInitializeMutex(&Ext.PauseRestartMutex, 0);
     KeInitializeMutex(&Ext.StackTransitionMutex, 0);
     Adapter.IsNdis6 = TRUE;
