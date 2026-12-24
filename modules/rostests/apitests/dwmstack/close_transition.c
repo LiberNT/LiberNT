@@ -224,6 +224,31 @@ UploadedScreens(PFN_TRACE_START Start, PFN_TRACE_STOP Stop, PFN_DWM_FLUSH pFlush
     return Snapshot.Domain[0].Counter[DPT_CPU_UPLOAD].Bytes / Screen;
 }
 
+/* A value that does not exist reads as absent, every other failure as an error */
+static BOOL
+ReadDesktopSetting(HKEY Key, PCWSTR Name, PWSTR Value, DWORD Bytes, BOOL *Present)
+{
+    DWORD Type = REG_NONE, Size = Bytes - sizeof(WCHAR);
+    LONG Error = RegQueryValueExW(Key, Name, NULL, &Type, (PBYTE)Value, &Size);
+
+    *Present = Error == ERROR_SUCCESS;
+    ok(Error == ERROR_FILE_NOT_FOUND || (Error == ERROR_SUCCESS && Type == REG_SZ),
+       "%ls could not be read, error %ld, type %lu\n", Name, Error, Type);
+    return Error == ERROR_FILE_NOT_FOUND || (Error == ERROR_SUCCESS && Type == REG_SZ);
+}
+
+static VOID
+WriteDesktopSetting(HKEY Key, PCWSTR Name, PCWSTR Value)
+{
+    LONG Error;
+
+    if (Value)
+        Error = RegSetValueExW(Key, Name, 0, REG_SZ, (const BYTE *)Value, (lstrlenW(Value) + 1) * sizeof(WCHAR));
+    else
+        Error = RegDeleteValueW(Key, Name);
+    ok(Error == ERROR_SUCCESS, "%ls could not be %ls, error %ld\n", Name, Value ? L"written" : L"removed", Error);
+}
+
 static VOID
 RestoreDesktopProp(HWND Desktop, PCWSTR Name, HANDLE Value)
 {
@@ -282,11 +307,11 @@ START_TEST(close_transition_wallpaper)
     HANDLE Open = GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION), Close = GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION);
     HANDLE Progress = GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_PROGRESS);
     ANIMATIONINFO Saved = { sizeof(Saved) }, Animate = { sizeof(Animate), 1 };
-    WCHAR Previous[MAX_PATH] = L"", Path[MAX_PATH], Style[16] = L"", Tile[16] = L"";
+    WCHAR Previous[MAX_PATH] = L"", Folder[MAX_PATH], Path[MAX_PATH], Style[16] = L"", Tile[16] = L"";
+    BOOL StylePresent = FALSE, TilePresent = FALSE;
     WNDCLASSW Class = { 0 };
-    LONG StyleError, TileError;
-    DWORD Size;
     HKEY Key = NULL;
+    DWORD Length;
 
     if (!pFlush || !Start || !Stop)
     {
@@ -295,20 +320,21 @@ START_TEST(close_transition_wallpaper)
     else if (!SystemParametersInfoW(SPI_GETANIMATION, sizeof(Saved), &Saved, 0) ||
              !SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Previous), Previous, 0) ||
              RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) !=
-                 ERROR_SUCCESS)
+                 ERROR_SUCCESS ||
+             !ReadDesktopSetting(Key, L"WallpaperStyle", Style, sizeof(Style), &StylePresent) ||
+             !ReadDesktopSetting(Key, L"TileWallpaper", Tile, sizeof(Tile), &TilePresent))
     {
         ok(FALSE, "The desktop settings could not be read, error %lu\n", GetLastError());
     }
+    else if ((Length = GetTempPathW(_countof(Folder), Folder)) == 0 || Length >= _countof(Folder) ||
+             !GetTempFileNameW(Folder, L"dwm", 0, Path))
+    {
+        ok(FALSE, "No temporary file for the wallpaper, error %lu\n", GetLastError());
+    }
     else
     {
-        Size = sizeof(Style) - sizeof(WCHAR);
-        StyleError = RegQueryValueExW(Key, L"WallpaperStyle", NULL, NULL, (PBYTE)Style, &Size);
-        Size = sizeof(Tile) - sizeof(WCHAR);
-        TileError = RegQueryValueExW(Key, L"TileWallpaper", NULL, NULL, (PBYTE)Tile, &Size);
-        RegSetValueExW(Key, L"WallpaperStyle", 0, REG_SZ, (const BYTE *)L"10", sizeof(L"10"));
-        RegSetValueExW(Key, L"TileWallpaper", 0, REG_SZ, (const BYTE *)L"0", sizeof(L"0"));
-        GetTempPathW(_countof(Path) - 16, Path);
-        lstrcatW(Path, L"closewp.bmp");
+        WriteDesktopSetting(Key, L"WallpaperStyle", L"10");
+        WriteDesktopSetting(Key, L"TileWallpaper", L"0");
         ok(WriteSolidWallpaper(Path, WALLPAPER_LEVEL), "%ls could not be written, error %lu\n", Path, GetLastError());
 
         ok(SystemParametersInfoW(SPI_SETANIMATION, sizeof(Animate), &Animate, 0), "The animations could not be enabled\n");
@@ -330,18 +356,12 @@ START_TEST(close_transition_wallpaper)
         RestoreDesktopProp(Desktop, DWM_PROP_CLOSE_TRANSITION, Close);
         RestoreDesktopProp(Desktop, DWM_PROP_OPEN_TRANSITION, Open);
         ok(SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0), "The animations could not be restored\n");
-        if (StyleError == ERROR_SUCCESS)
-            RegSetValueExW(Key, L"WallpaperStyle", 0, REG_SZ, (const BYTE *)Style, (lstrlenW(Style) + 1) * sizeof(WCHAR));
-        else
-            RegDeleteValueW(Key, L"WallpaperStyle");
-        if (TileError == ERROR_SUCCESS)
-            RegSetValueExW(Key, L"TileWallpaper", 0, REG_SZ, (const BYTE *)Tile, (lstrlenW(Tile) + 1) * sizeof(WCHAR));
-        else
-            RegDeleteValueW(Key, L"TileWallpaper");
+        WriteDesktopSetting(Key, L"WallpaperStyle", StylePresent ? Style : NULL);
+        WriteDesktopSetting(Key, L"TileWallpaper", TilePresent ? Tile : NULL);
         ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Previous, 0), "The wallpaper could not be restored\n");
         if (Shell)
             ShowWindow(Shell, SW_SHOWNA);
-        DeleteFileW(Path);
+        ok(DeleteFileW(Path), "%ls could not be deleted, error %lu\n", Path, GetLastError());
     }
     if (Key)
         RegCloseKey(Key);
