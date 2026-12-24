@@ -282,8 +282,6 @@ Apply these rules equally to new code, features and bug fixes.
   ls -l "$SA"/*.txt
   ```
 
-  Also run the [local LiberNT checks](sdk/tools/cppcheck/README.md) once per PR delta with `sdk/tools/cppcheck/cppcheck-libernt.sh --base upstream/master --worktree --compdb "$SA/clang/compile_commands.json"`. Use the local target ref for the PR in place of `upstream/master` as needed. The command compares LiberNT findings in changed sources against the merge base. Errors block the local pre-push hook. Exit 2 means incomplete coverage and also blocks the push.
-
   `ninja build.ninja` only regenerates a stale GCC build directory and compiles nothing; the GCC run writes no object and no dependency file. An empty result counts only when the file was analyzed. Read only the findings in the changed files, and treat each one as a claim to verify in the source. A finding the source confirms is a lead and follows "Fixing bugs", pinning test included; a false positive stays as it is, without a suppression.
 
 ## Code style

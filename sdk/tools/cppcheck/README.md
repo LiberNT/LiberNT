@@ -3,7 +3,8 @@
 The scanner is a manual, non-blocking review tool. Running it before opening
 or updating a PR is the recommended pre-push review. Nothing installs Git
 hooks, nothing blocks a push and no GitHub Actions job is added: the findings
-are heuristic and a human decides each one.
+are heuristic and a human decides each one. The existing analyzer instructions
+in AGENTS.md still apply.
 
 Run this on the PR branch with a current local target ref. The command reads
 Git objects and the local build database. It needs no GitHub job, token or
