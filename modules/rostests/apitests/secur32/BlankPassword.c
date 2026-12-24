@@ -15,6 +15,8 @@
 
 #define NT_SUCCESS(Status) ((NTSTATUS)(Status) >= 0)
 #define CONSOLE_VARIABLE L"BLANK_PASSWORD_CONSOLE_USER"
+#define LSA_KEY L"SYSTEM\\CurrentControlSet\\Control\\Lsa"
+#define LIMIT L"LimitBlankPasswordUse"
 
 typedef enum _BLANK_CALLER
 {
@@ -170,13 +172,21 @@ TestFromConsole(PCWSTR User)
     CloseHandle(Process.hProcess);
 }
 
+static BOOL
+SetLimit(HKEY Key, DWORD Value)
+{
+    return RegSetValueExW(Key, LIMIT, 0, REG_DWORD, (const BYTE *)&Value, sizeof(Value)) == ERROR_SUCCESS;
+}
+
 START_TEST(BlankPassword)
 {
     static WCHAR Blank[] = L"";
     USER_INFO_1 Info = { 0 };
     WCHAR User[16];
     HANDLE Lsa = NULL;
-    DWORD Session = 0;
+    DWORD Session = 0, Original = 1, Size = sizeof(Original), Type;
+    BOOL Present;
+    HKEY Key;
     NET_API_STATUS Error;
     NTSTATUS Status;
 
@@ -191,6 +201,11 @@ START_TEST(BlankPassword)
         return;
     }
 
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LSA_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) != ERROR_SUCCESS)
+    {
+        skip("Changing %ls needs an administrator\n", LIMIT);
+        return;
+    }
     _snwprintf(User, ARRAYSIZE(User), L"bp%06lx", GetTickCount() & 0xffffff);
     Info.usri1_name = User;
     Info.usri1_password = Blank;
@@ -200,8 +215,11 @@ START_TEST(BlankPassword)
     if (Error != NERR_Success)
     {
         skip("NetUserAdd failed with %lu\n", Error);
+        RegCloseKey(Key);
         return;
     }
+    Present = RegQueryValueExW(Key, LIMIT, NULL, &Type, (BYTE *)&Original, &Size) == ERROR_SUCCESS && Type == REG_DWORD;
+    ok(SetLimit(Key, 1), "cannot limit blank passwords to the console\n");
     ok(AddToRemoteDesktopUsers(User), "Adding %ls to Remote Desktop Users failed\n", User);
 
     Status = LsaConnectUntrusted(&Lsa);
@@ -225,5 +243,10 @@ START_TEST(BlankPassword)
         skip("LsaRegisterLogonProcess failed; run as SYSTEM for the trusted callers\n");
     }
 
+    if (Present)
+        SetLimit(Key, Original);
+    else
+        RegDeleteValueW(Key, LIMIT);
+    RegCloseKey(Key);
     NetUserDel(NULL, User);
 }
