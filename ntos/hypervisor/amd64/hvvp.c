@@ -437,6 +437,7 @@ HvpResetRegisters(
     vm_set_register(vcpu, VM_REG_GUEST_CR0, CR0_ET | CR0_NW | CR0_CD);
     for (Index = 0; Index < RTL_NUMBER_OF(Zero); Index++)
         vm_set_register(vcpu, Zero[Index], 0);
+    WriteNoFence64(&vcpu->KnownCr4, 0);
     vm_set_register(vcpu, VM_REG_GUEST_RDX, cpu_id & 0x0FFF0FFF);
     vm_set_register(vcpu, VM_REG_GUEST_RFLAGS, 2);
     vm_set_register(vcpu, VM_REG_GUEST_RIP, 0xFFF0);
@@ -904,6 +905,7 @@ HvpFillExitContext(
     RtlZeroMemory(Exit, sizeof(*Exit));
     Exit->ExitReason = Reason;
 
+    HvpNoteCr4(vcpu);
     HvpFillSegment(vcpu, VM_REG_GUEST_CS, &Exit->VpContext.Cs);
     vm_get_register(vcpu, VM_REG_GUEST_CR0, &Cr0);
     vm_get_register(vcpu, VM_REG_GUEST_EFER, &Efer);
