@@ -357,8 +357,8 @@ static void APIENTRY NativeWddm20StateSoTargets(D3D10DDI_HRTCORELAYER layer)
 static void APIENTRY NativeWddm20StateTextFilterSize(D3D10DDI_HRTCORELAYER layer)
 {
     auto *device = static_cast<NativeDevice *>(layer.handle);
-    if (device->context && device->wddm20_functions.pfnSetTextFilterSize)
-        device->wddm20_functions.pfnSetTextFilterSize(device->driver_device, 0, 0);
+    if (device->context && device->functions.pfnSetTextFilterSize)
+        device->functions.pfnSetTextFilterSize(device->driver_device, 0, 0);
 }
 
 template<class Callbacks> static void NativeInitializeCoreLayerCallbacks(Callbacks &callbacks)
