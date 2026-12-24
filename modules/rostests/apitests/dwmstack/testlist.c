@@ -43,6 +43,7 @@ extern void func_gpu_transition(void);
 extern void func_close_transition(void);
 extern void func_close_transition_exit(void);
 extern void func_close_transition_order(void);
+extern void func_close_transition_wallpaper(void);
 extern void func_composition_hold(void);
 extern void func_minimized_buffer(void);
 extern void func_replaced_buffer(void);
@@ -130,6 +131,7 @@ const struct test winetest_testlist[] =
     { "close_transition", func_close_transition },
     { "close_transition_exit", func_close_transition_exit },
     { "close_transition_order", func_close_transition_order },
+    { "close_transition_wallpaper", func_close_transition_wallpaper },
     { "composition_hold", func_composition_hold },
     { "minimized_buffer", func_minimized_buffer },
     { "replaced_buffer", func_replaced_buffer },
