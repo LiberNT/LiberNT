@@ -90,7 +90,10 @@ WfpCreatePacket(
     PWFP_PACKET Packet;
     KIRQL OldIrql;
 
-    if (WfpNblPool == NULL || Length == 0)
+    ASSERT(Length >= HeaderLength);
+    ASSERT(DataOffset <= Length);
+
+    if (WfpNblPool == NULL)
     {
         return NULL;
     }
@@ -106,13 +109,16 @@ WfpCreatePacket(
     RtlCopyMemory(Packet->Buffer, Header, HeaderLength);
     RtlCopyMemory((PUCHAR)Packet->Buffer + HeaderLength, Data, DataLength);
 
-    Packet->Mdl = IoAllocateMdl(Packet->Buffer, Length, FALSE, FALSE, NULL);
-    if (Packet->Mdl == NULL)
+    if (Length != 0)
     {
-        ExFreePoolWithTag(Packet, WFP_TAG);
-        return NULL;
+        Packet->Mdl = IoAllocateMdl(Packet->Buffer, Length, FALSE, FALSE, NULL);
+        if (Packet->Mdl == NULL)
+        {
+            ExFreePoolWithTag(Packet, WFP_TAG);
+            return NULL;
+        }
+        MmBuildMdlForNonPagedPool(Packet->Mdl);
     }
-    MmBuildMdlForNonPagedPool(Packet->Mdl);
 
     Packet->NetBufferList = NdisAllocateNetBufferAndNetBufferList(WfpNblPool,
                                                                   0,
@@ -122,7 +128,8 @@ WfpCreatePacket(
                                                                   Length - DataOffset);
     if (Packet->NetBufferList == NULL)
     {
-        IoFreeMdl(Packet->Mdl);
+        if (Packet->Mdl != NULL)
+            IoFreeMdl(Packet->Mdl);
         ExFreePoolWithTag(Packet, WFP_TAG);
         return NULL;
     }
@@ -159,7 +166,8 @@ WfpDereferencePacket(
     if (Packet->Owned)
     {
         NdisFreeNetBufferList(Packet->NetBufferList);
-        IoFreeMdl(Packet->Mdl);
+        if (Packet->Mdl != NULL)
+            IoFreeMdl(Packet->Mdl);
     }
     ExFreePoolWithTag(Packet, WFP_TAG);
 }
@@ -1095,7 +1103,7 @@ FwpsCloneStreamData0(FWPS_STREAM_DATA0 *Data, NDIS_HANDLE ListPool, NDIS_HANDLE 
         return STATUS_FWP_NULL_POINTER;
     *Result = NULL;
     if (Data == NULL || Data->netBufferListChain == NULL || Data->dataOffset.netBufferList == NULL ||
-        Data->dataOffset.netBuffer == NULL || Data->dataOffset.mdl == NULL)
+        Data->dataOffset.netBuffer == NULL || (Data->dataOffset.mdl == NULL && Data->dataLength != 0))
         return STATUS_FWP_NULL_POINTER;
     if (Flags != 0)
         return STATUS_FWP_INVALID_PARAMETER;
@@ -1345,7 +1353,7 @@ FwpsStreamInjectAsync0(
     }
     else
     {
-        ShimFlags = ((netBufferList != NULL) ? WFP_SHIM_STREAM_PUSH : 0) |
+        ShimFlags = ((netBufferList != NULL && dataLength != 0) ? WFP_SHIM_STREAM_PUSH : 0) |
                     ((streamFlags & FWPS_STREAM_FLAG_RECEIVE_DISCONNECT) ? WFP_SHIM_STREAM_DISCONNECT : 0) |
                     ((streamFlags & FWPS_STREAM_FLAG_RECEIVE_ABORT) ? WFP_SHIM_STREAM_ABORT : 0);
     }
@@ -1360,7 +1368,9 @@ FwpsStreamInjectAsync0(
         /* TODO: FWPS_LAYER_STREAM_V6 injection once the IPv6 stream layer is classified */
         return layerId == FWPS_LAYER_STREAM_V6 ? STATUS_NOT_SUPPORTED : STATUS_FWP_INVALID_PARAMETER;
     }
-    if (netBufferList != NULL && (dataLength == 0 || dataLength > MAXULONG - sizeof(*Stream)))
+    if (netBufferList != NULL &&
+        ((dataLength == 0 && !(ShimFlags & (WFP_SHIM_STREAM_DISCONNECT | WFP_SHIM_STREAM_ABORT))) ||
+         dataLength > MAXULONG - sizeof(*Stream)))
     {
         return STATUS_FWP_INVALID_PARAMETER;
     }
