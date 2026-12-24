@@ -635,19 +635,9 @@ static VOID
 SyncNewTipToHive(
     _In_opt_ PCWSTR UserReg,
     _In_ LANGID UiLang,
-    _In_ PCWSTR TipId,
-    _In_opt_ PCWSTR SecondChoice,
-    _In_ BOOL ReplacePrimary)
+    _In_ PCWSTR TipId)
 {
     PFN_INSTALLLAYOUTORTIPUSERREG pInstall = GetInstallLayoutOrTipUserReg();
-    OOBE_INPUT_PLAN SubPlan;
-
-    if (ReplacePrimary)
-    {
-        BuildOobeInputPlan(UiLang, TipId, SecondChoice, &SubPlan);
-        ApplyInputPlanToHive(UserReg, UiLang, &SubPlan);
-        return;
-    }
 
     if (pInstall)
         pInstall(UserReg, NULL, NULL, TipId, ILOT_NOAPPLYTOCURRENTSESSION);
@@ -659,7 +649,7 @@ ApplyCurrentSessionInput(VOID);
 
 static VOID
 SyncNewlyInstalledTips(
-    _In_ PSETUPDATA pSetupData,
+    _In_ const SETUPDATA* pSetupData,
     _In_ const CHOICE_LIST* BeforeTips)
 {
     CHOICE_LIST AfterTips = { NULL, 0 };
@@ -707,22 +697,15 @@ SyncNewlyInstalledTips(
     for (Index = 0; Index < AfterTips.Count; Index++)
     {
         PCWSTR TipId = AfterTips.Items[Index].Id;
-        LANGID TipLang;
-        BOOL MakeDefault;
 
         if (ChoiceListContainsId(BeforeTips, TipId))
             continue;
-        TipLang = ParseOobeTipLanguage(TipId);
-        MakeDefault = (!ComponentsOnly && TipLang == UiLang &&
-                       ParseOobeTipLanguage(pSetupData->DefaultKBLayout) == 0);
 
-        SyncNewTipToHive(NULL, UiLang, TipId, pSetupData->SecondKBLayout, MakeDefault);
+        SyncNewTipToHive(NULL, UiLang, TipId);
         if (hDotDefault)
-            SyncNewTipToHive(L".DEFAULT", UiLang, TipId, pSetupData->SecondKBLayout, MakeDefault);
+            SyncNewTipToHive(L".DEFAULT", UiLang, TipId);
         if (hDefaultUser)
-            SyncNewTipToHive(OOBE_DEFAULT_HIVE, UiLang, TipId, pSetupData->SecondKBLayout, MakeDefault);
-        if (MakeDefault)
-            StringCchCopyW(pSetupData->DefaultKBLayout, ARRAYSIZE(pSetupData->DefaultKBLayout), TipId);
+            SyncNewTipToHive(OOBE_DEFAULT_HIVE, UiLang, TipId);
     }
 
     ApplyCurrentSessionInput();

@@ -22,3 +22,12 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/uninstall_oem.h SOURCE ${REACTOS_HOST_S
     FUNCTIONS SetupUninstallOEMInfW)
 host_c_test(NAME setup.inf_detach SOURCE t_inf_detach.c COMPONENT setupapi INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/uninstall_oem.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/tip_sync_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/oobe.c
+    BLOCKS "#define OOBE_DEFAULT_HIVE" "#define OOBE_DEFAULT_HIVE"
+           "#define ILOT_DEFPROFILE" "typedef BOOL (WINAPI *PFN_INSTALLLAYOUTORTIPUSERREG)"
+           "typedef struct _CHOICE_LIST" "} CHOICE_LIST")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/tip_sync.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/oobe.c
+    FUNCTIONS EnsureDisplayLanguageInUserProfile ApplyInputPlanToHive ChoiceListContainsId SyncNewTipToHive SyncNewlyInstalledTips)
+host_c_test(NAME setup.tip_sync SOURCE t_tip_sync.c COMPONENT oobe
+    INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/tip_sync_types.h ${CMAKE_CURRENT_BINARY_DIR}/tip_sync.h)
