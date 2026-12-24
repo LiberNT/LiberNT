@@ -10,7 +10,8 @@
 #include "requests.h"
 #include "aml.h"
 
-typedef void VOID;
+typedef void VOID, *PVOID;
+typedef int DEVICE_POWER_STATE;
 typedef int NTSTATUS, BOOLEAN;
 #include <psdk/ntstatus.h>
 
@@ -24,7 +25,7 @@ typedef struct
     int MajorFunction, MinorFunction;
     union
     {
-        struct { int Type; POWER_STATE State; } Power;
+        struct { int Type; POWER_STATE State; int ShutdownType; } Power;
         struct { int Type; } QueryDeviceRelations;
     } Parameters;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
@@ -45,14 +46,16 @@ typedef struct _BUS_DEVICE
     struct { int Present; } Thermal;
     int Fan;
     struct _BUS_DEVICE *FixedButton;
+    struct _IRP *PowerIrp;
+    int PowerWork;
     int PowerCalls, CurrentState, Removing, Started, Reported, Missing, AmlStopping;
 } BUS_DEVICE, *PBUS_DEVICE, *PDEVICE_OBJECT;
-typedef struct
+typedef struct _IRP
 {
     struct { NTSTATUS Status; unsigned Information; } IoStatus;
     PBUS_DEVICE Child;
     IO_STACK_LOCATION Stack;
-    int Completed, PowerStarted, Cancel;
+    int Completed, PowerStarted, Cancel, Pending;
 } IRP, *PIRP;
 
 unsigned int HostChecks, HostCheckFailures;
@@ -60,7 +63,7 @@ static PBUS_DEVICE LbpFunctions;
 static BUS_DEVICE Bus;
 static int AmlHeld, CoolingHeld;
 static NTSTATUS FirmwareStatus;
-static int FirmwareCalls;
+static int FirmwareCalls, FunctionCalls, Irql;
 static INTERFACE *FailDisable;
 static unsigned Warnings;
 #define DPRINT1(...) (++Warnings)
@@ -90,8 +93,13 @@ typedef INTERFACE *PUNICODE_STRING;
 #define PoCallDriver(...) STATUS_NOT_SUPPORTED
 #define LbpFreeMessages(device) ((void)0)
 #define LbpStopMessages(device) HOST_CHECK((device)->Lock.OwnerThread == KeGetCurrentThread())
-#define LbpSaveMessages(device) ((void)0)
-#define LbpRestoreMessages(device) STATUS_SUCCESS
+#define KeGetCurrentIrql() Irql
+#define PASSIVE_LEVEL 0
+#define CriticalWorkQueue 0
+#define ExQueueWorkItem(item,queue) (++*(item))
+#define IoMarkIrpPending(irp) ((irp)->Pending = 1)
+#define InterlockedCompareExchangePointer(target,value,old) __sync_val_compare_and_swap(target, (void *)(old), (void *)(value))
+#define InterlockedExchangePointer(target,value) __atomic_exchange_n(target, (void *)(value), __ATOMIC_SEQ_CST)
 #define LbpAcquireCooling() do { HOST_CHECK(!CoolingHeld && !AmlHeld); CoolingHeld = 1; } while (0)
 #define LbpReleaseCooling() do { HOST_CHECK(CoolingHeld && !AmlHeld); CoolingHeld = 0; } while (0)
 #define LbpForgetCooling(device) HOST_CHECK(CoolingHeld && !AmlHeld && !(device)->Deleted)
@@ -201,14 +209,19 @@ LbpButtonControl(PBUS_DEVICE Device, PIRP Irp)
     return STATUS_PENDING;
 }
 
-static PBUS_DEVICE DebuggerDevice;
-static int LbpDebuggerPath(PBUS_DEVICE Device) { return Device == DebuggerDevice; }
+static NTSTATUS
+LbpSetPower(PBUS_DEVICE Device, int State, BOOLEAN Cold)
+{
+    HOST_CHECK(Device->RemoveLock && State >= PowerDeviceD0 && State <= PowerDeviceD3 && !Device->Pci && !Cold && !Irql);
+    FirmwareCalls++;
+    return FirmwareStatus;
+}
 
 static NTSTATUS
-LbpSetPower(PBUS_DEVICE Device, int State)
+LbpSetFunctionPower(PBUS_DEVICE Device, int State, int Action)
 {
-    HOST_CHECK(Device->RemoveLock && State >= PowerDeviceD0 && State <= PowerDeviceD3);
-    FirmwareCalls++;
+    HOST_CHECK(Device->RemoveLock && State >= PowerDeviceD0 && State <= PowerDeviceD3 && Device->Pci && Action == 7 && !Irql);
+    FunctionCalls++;
     return FirmwareStatus;
 }
 
@@ -325,24 +338,25 @@ Remove(PBUS_DEVICE Device)
     HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld);
 }
 
+/* A request that arrives at DISPATCH_LEVEL is carried out later, and the device stays until then */
 static void
-TestDebuggerPower(void)
+TestDispatchLevel(void)
 {
     BUS_DEVICE Child = {0};
-    int State, Calls = FirmwareCalls;
+    IRP Set = {.Child = &Child, .Stack = {.MajorFunction = IRP_MJ_POWER, .MinorFunction = IRP_MN_SET_POWER}};
 
     Attach(&Child);
-    DebuggerDevice = &Child;
-    for (State = PowerDeviceD3; State >= PowerDeviceD0; --State)
-    {
-        IRP Set = {.Child = &Child, .Stack = {.MajorFunction = IRP_MJ_POWER, .MinorFunction = IRP_MN_SET_POWER}};
-
-        Set.Stack.Parameters.Power.Type = DevicePowerState;
-        Set.Stack.Parameters.Power.State.DeviceState = State;
-        HOST_CHECK(LbpDispatch(&Child, &Set) == STATUS_SUCCESS && Set.Completed);
-        HOST_CHECK(FirmwareCalls == Calls + (State == PowerDeviceD0));
-    }
-    DebuggerDevice = NULL;
+    Set.Stack.Parameters.Power.Type = DevicePowerState;
+    Set.Stack.Parameters.Power.State.DeviceState = PowerDeviceD3;
+    Set.Stack.Parameters.Power.ShutdownType = 7;
+    Irql = 2;
+    HOST_CHECK(LbpDispatch(&Child, &Set) == STATUS_PENDING);
+    Irql = 0;
+    HOST_CHECK(Set.Pending && !Set.Completed && Child.PowerWork == 1 && Child.PowerIrp == &Set && Child.RemoveLock == 1);
+    HOST_CHECK(!FunctionCalls && !FirmwareCalls && !Child.PowerCalls);
+    LbpPowerWorker(&Child);
+    HOST_CHECK(Set.Completed && Set.IoStatus.Status == STATUS_SUCCESS && !Child.PowerIrp && !Child.RemoveLock);
+    HOST_CHECK(FunctionCalls + FirmwareCalls == 1 && Child.PowerCalls == 1 && Child.CurrentState == PowerDeviceD3);
     Remove(&Child);
 }
 
@@ -477,8 +491,8 @@ int main(int argc, char **argv)
     Bus.Children.Flink = Bus.Children.Blink = &Bus.Children;
     if (argc == 2 && !strcmp(argv[1], "power"))
         TestPower();
-    else if (argc == 2 && !strcmp(argv[1], "debugger"))
-        TestDebuggerPower();
+    else if (argc == 2 && !strcmp(argv[1], "dispatch"))
+        TestDispatchLevel();
     else if (argc == 2 && !strcmp(argv[1], "remove"))
         TestRemoval();
     else if (argc == 2 && !strcmp(argv[1], "button"))

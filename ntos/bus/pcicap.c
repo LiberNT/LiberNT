@@ -9,6 +9,9 @@
 
 #define PCI_D3HOT_EXIT_MS   10
 #define PCI_D3COLD_EXIT_MS  100
+#define PCI_READY_MS        1000
+#define PCI_READY_POLL_MS   10
+#define PCI_RETRY_VENDORID  0x0001
 #define PCI_PMCSR_STATE     0x0003
 #define PCI_PMCSR_STATUS    0x8000
 
@@ -50,9 +53,8 @@ LbpWaitForFunction(ULONG Milliseconds)
 
 /* Both header types: a status register is cleared by the ones written to it, and BIST starts by a write */
 static BOOLEAN
-LbpRestoreHeader(PBUS_DEVICE Device)
+LbpRestoreHeader(PBUS_DEVICE Device, PPCI_COMMON_CONFIG Saved)
 {
-    PPCI_COMMON_CONFIG Saved = &Device->PciConfig;
     BOOLEAN Bridge = PCI_CONFIGURATION_TYPE(Saved) == PCI_BRIDGE_TYPE;
     ULONG First = FIELD_OFFSET(PCI_COMMON_CONFIG, u), Offset, Size;
     UCHAR Now[PCI_COMMON_HDR_LENGTH];
@@ -76,38 +78,239 @@ LbpRestoreHeader(PBUS_DEVICE Device)
            LbpConfig(Device, Offset, (PUCHAR)Saved + Offset, sizeof(USHORT), TRUE);
 }
 
+/* The link and the payload size of a function are lost with its power; the registers of the second generation came with version 2 */
+static BOOLEAN
+LbpMoveControls(PBUS_DEVICE Device, BOOLEAN Restore)
+{
+    static const UCHAR Offsets[] =
+    {
+        FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, LinkControl),
+        FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl2),
+    };
+    BUS_FUNCTION_POWER *Idle = &Device->Idle;
+    PCI_EXPRESS_CAPABILITIES_REGISTER Kind;
+    ULONG I;
+
+    C_ASSERT(RTL_NUMBER_OF(Offsets) == RTL_NUMBER_OF(Idle->Controls));
+    if (!Restore && !LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, &Idle->Express))
+        Idle->Express = 0;
+    if (!Idle->Express)
+        return TRUE;
+    ASSERT(Idle->Express >= PCI_COMMON_HDR_LENGTH && Idle->Express <= 256 - sizeof(ULONG));
+    if (!LbpConfig(Device, Idle->Express + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, ExpressCapabilities), &Kind, sizeof(Kind), FALSE))
+        return FALSE;
+    for (I = 0; I < RTL_NUMBER_OF(Offsets) - (Kind.CapabilityVersion < 2); ++I)
+        if (!LbpConfig(Device, Idle->Express + Offsets[I], &Idle->Controls[I], sizeof(USHORT), Restore))
+            return FALSE;
+    return TRUE;
+}
+
+/* A function that lost its power answers after 100 ms at the earliest and may take a second */
+static BOOLEAN
+LbpAwaitFunction(PBUS_DEVICE Device)
+{
+    USHORT Vendor;
+    ULONG I;
+
+    if (Device->PowerLost)
+        LbpWaitForFunction(PCI_D3COLD_EXIT_MS);
+    for (I = 0; I < PCI_READY_MS / PCI_READY_POLL_MS; ++I)
+    {
+        if (LbpConfig(Device, 0, &Vendor, sizeof(Vendor), FALSE) && Vendor != PCI_INVALID_VENDORID && Vendor != PCI_RETRY_VENDORID)
+            return TRUE;
+        LbpWaitForFunction(PCI_READY_POLL_MS);
+    }
+    DPRINT1("PCI: %02lx:%02x.%u does not come back to D0\n", Device->BusNumber, Device->SlotNumber.u.bits.DeviceNumber,
+            Device->SlotNumber.u.bits.FunctionNumber);
+    return FALSE;
+}
+
+/* A function without the capability, or without the state, stays in D0 as far as the bus is concerned */
+static BOOLEAN
+LbpWriteState(PBUS_DEVICE Device, DEVICE_POWER_STATE State, PBOOLEAN Changed)
+{
+    USHORT Offset, Control, Next = (USHORT)(State - PowerDeviceD0);
+    PCI_PM_CAPABILITY Capability;
+
+    ASSERT(State >= PowerDeviceD0 && State <= PowerDeviceD3);
+    *Changed = FALSE;
+    if (!LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, &Offset))
+        return TRUE;
+    if (!LbpConfig(Device, Offset, &Capability, sizeof(Capability), FALSE))
+        return FALSE;
+    Control = Capability.PMCSR.AsUSHORT;
+    if ((State == PowerDeviceD1 && !Capability.PMC.Capabilities.Support.D1) ||
+        (State == PowerDeviceD2 && !Capability.PMC.Capabilities.Support.D2))
+        return TRUE;
+    /* From a sleeping state there is only a deeper one or D0 */
+    if (Next == (Control & PCI_PMCSR_STATE) || (Next && Next < (Control & PCI_PMCSR_STATE)))
+        return TRUE;
+    Control = (Control & ~(PCI_PMCSR_STATE | PCI_PMCSR_STATUS)) | Next;
+    if (!LbpConfig(Device, Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR), &Control, sizeof(Control), TRUE))
+        return FALSE;
+    LbpWaitForFunction(PCI_D3HOT_EXIT_MS);
+    *Changed = TRUE;
+    return TRUE;
+}
+
 /* A function is started in D0, whatever state its last driver or the firmware left it in */
 NTSTATUS
 LbpWakeFunction(PBUS_DEVICE Device)
 {
-    USHORT Capability, Control;
-    BOOLEAN Lost = FALSE;
+    BOOLEAN Lost = FALSE, Changed;
     NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(Device->Pci && !Device->Fdo);
     if (Device->Node && Device->PowerState > PowerDeviceD0)
     {
-        Status = LbpSetPower(Device, PowerDeviceD0);
+        Status = LbpSetPower(Device, PowerDeviceD0, FALSE);
         if (!NT_SUCCESS(Status))
             return Status;
         ASSERT(Device->PowerState == PowerDeviceD0);
-        LbpWaitForFunction(PCI_D3COLD_EXIT_MS);
+        if (!LbpAwaitFunction(Device))
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
         Lost = TRUE;
     }
-    if (LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, &Capability))
+    if (!LbpWriteState(Device, PowerDeviceD0, &Changed) ||
+        ((Lost || Changed) && !LbpRestoreHeader(Device, &Device->PciConfig)) ||
+        (Device->Idle.Saved && !LbpMoveControls(Device, TRUE)))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    Device->Idle.Saved = Device->PowerLost = FALSE;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+LbpResumeFunction(PBUS_DEVICE Device)
+{
+    PPCI_COMMON_CONFIG Saved = (PPCI_COMMON_CONFIG)Device->Idle.Header;
+    BOOLEAN Changed;
+    NTSTATUS Status;
+
+    if (Device->Node)
     {
-        Capability += FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
-        if (!LbpConfig(Device, Capability, &Control, sizeof(Control), FALSE))
-            return STATUS_DEVICE_CONFIGURATION_ERROR;
-        if (Control & PCI_PMCSR_STATE)
-        {
-            Control &= ~(PCI_PMCSR_STATE | PCI_PMCSR_STATUS);
-            if (!LbpConfig(Device, Capability, &Control, sizeof(Control), TRUE))
-                return STATUS_DEVICE_CONFIGURATION_ERROR;
-            LbpWaitForFunction(PCI_D3HOT_EXIT_MS);
-            Lost = TRUE;
-        }
+        Status = LbpSetPower(Device, PowerDeviceD0, FALSE);
+        if (!NT_SUCCESS(Status))
+            return Status;
     }
-    return !Lost || LbpRestoreHeader(Device) ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+    if (Device->Idle.Saved)
+    {
+        if (!LbpAwaitFunction(Device) || !LbpWriteState(Device, PowerDeviceD0, &Changed) || !LbpRestoreHeader(Device, Saved) ||
+            !LbpMoveControls(Device, TRUE) ||
+            !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Saved->Command, sizeof(Saved->Command), TRUE))
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        Device->Idle.Saved = FALSE;
+    }
+    Device->PowerLost = FALSE;
+    return LbpRestoreMessages(Device);
+}
+
+static NTSTATUS
+LbpSuspendFunction(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
+{
+    PPCI_COMMON_CONFIG Saved = (PPCI_COMMON_CONFIG)Device->Idle.Header;
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Changed;
+
+    if (!Device->Idle.Saved)
+    {
+        LbpSaveMessages(Device);
+        /* A function that was pulled out has nothing to keep */
+        Device->Idle.Saved = LbpConfig(Device, 0, Saved, sizeof(Device->Idle.Header), FALSE) &&
+                             Saved->VendorID != PCI_INVALID_VENDORID && LbpMoveControls(Device, FALSE);
+    }
+    if (Device->Idle.Saved && !LbpWriteState(Device, State, &Changed))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    if (Device->Node)
+        Status = LbpSetPower(Device, State, Cold);
+    if (NT_SUCCESS(Status) && State == PowerDeviceD3)
+        Device->Idle.LastTransition = Device->PowerLost ? LastDStateTransitionD3cold : LastDStateTransitionD3hot;
+    return Status;
+}
+
+/* TODO: a function that stays in D0 over a system sleep gets nothing back */
+NTSTATUS
+LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION Action)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device->Pci && !Device->Fdo);
+    if (State < PowerDeviceD0 || State > PowerDeviceD3)
+        return STATUS_INVALID_PARAMETER;
+    /* The debugger talks through this function whatever its driver wants */
+    if (State != PowerDeviceD0 && LbpDebuggerPath(Device))
+        return STATUS_SUCCESS;
+    KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    if (State == PowerDeviceD0)
+        Status = LbpResumeFunction(Device);
+    else
+        Status = LbpSuspendFunction(Device, State, State == PowerDeviceD3 && Device->Idle.ColdEnabled && Action == PowerActionNone);
+    ASSERT(!NT_SUCCESS(Status) || State != PowerDeviceD0 || (!Device->Idle.Saved && !Device->PowerLost));
+    KeReleaseMutex(&Device->Lock, FALSE);
+    return Status;
+}
+
+static VOID NTAPI
+LbpEnableCold(PVOID Context, BOOLEAN Support)
+{
+    ((PBUS_DEVICE)Context)->Idle.ColdEnabled = Support;
+}
+
+static NTSTATUS NTAPI
+LbpIdleWake(PVOID Context, SYSTEM_POWER_STATE State, PDEVICE_WAKE_DEPTH Depth)
+{
+    BOOLEAN Cold;
+
+    if (State != PowerSystemWorking)
+        return STATUS_NOT_IMPLEMENTED;
+    LbpQueryIdlePower(Context, Depth, &Cold);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI
+LbpColdCapable(PVOID Context, PBOOLEAN Supported)
+{
+    DEVICE_WAKE_DEPTH Depth;
+
+    LbpQueryIdlePower(Context, &Depth, Supported);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI
+LbpColdDriver(PVOID Context, PBOOLEAN Supported)
+{
+    UNREFERENCED_PARAMETER(Context);
+    *Supported = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI
+LbpLastTransition(PVOID Context, PD3COLD_LAST_TRANSITION_STATUS Status)
+{
+    *Status = ((PBUS_DEVICE)Context)->Idle.LastTransition;
+}
+
+NTSTATUS
+LbpQueryCold(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference)
+{
+    PD3COLD_SUPPORT_INTERFACE Interface = (PVOID)Stack->Parameters.QueryInterface.Interface;
+
+    PAGED_CODE();
+    ASSERT(Device->Pci && !Device->Fdo);
+    if (!Interface || Stack->Parameters.QueryInterface.Size < sizeof(*Interface) ||
+        Stack->Parameters.QueryInterface.Version < D3COLD_SUPPORT_INTERFACE_VERSION)
+        return STATUS_NOT_SUPPORTED;
+    Interface->Size = sizeof(*Interface);
+    Interface->Version = D3COLD_SUPPORT_INTERFACE_VERSION;
+    Interface->Context = Device;
+    Interface->InterfaceReference = Reference;
+    Interface->InterfaceDereference = Dereference;
+    Interface->SetD3ColdSupport = LbpEnableCold;
+    Interface->GetIdleWakeInfo = LbpIdleWake;
+    Interface->GetD3ColdCapability = LbpColdCapable;
+    Interface->GetBusDriverD3ColdSupport = LbpColdDriver;
+    Interface->GetLastTransitionStatus = LbpLastTransition;
+    Reference(Device);
+    return STATUS_SUCCESS;
 }

@@ -678,6 +678,7 @@ KMT_TESTFUNC Test_IoPciBusFdo;
 KMT_TESTFUNC Test_IoPciRemoveUnstarted;
 KMT_TESTFUNC Test_IoPciOrphanPdo;
 KMT_TESTFUNC Test_IoPciD3Cold;
+KMT_TESTFUNC Test_IoPciPowerState;
 KMT_TESTFUNC Test_IoPciDeviceReset;
 KMT_TESTFUNC Test_IoPciExpressInterfaces;
 KMT_TESTFUNC Test_IoPciEnumeration;
@@ -1087,6 +1088,7 @@ const KMT_TEST TestList[] =
     { "IoPciRemoveUnstarted",               Test_IoPciRemoveUnstarted },
     { "-IoPciOrphanPdo",                    Test_IoPciOrphanPdo },
     { "IoPciD3Cold",                        Test_IoPciD3Cold },
+    { "IoPciPowerState",                    Test_IoPciPowerState },
     { "IoPciDeviceReset",                   Test_IoPciDeviceReset },
     { "IoPciExpressInterfaces",             Test_IoPciExpressInterfaces },
     { "IoPciEnumeration",                   Test_IoPciEnumeration },

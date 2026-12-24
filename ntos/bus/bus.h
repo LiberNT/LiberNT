@@ -56,6 +56,14 @@ typedef struct _BUS_MESSAGES
     PVOID Routes, Table, Saved;
     PULONG Numbers;
 } BUS_MESSAGES;
+/* What a function has to get back when it returns to D0 */
+typedef struct _BUS_FUNCTION_POWER
+{
+    BOOLEAN Saved, ColdEnabled;
+    USHORT Express, Controls[3];
+    UCHAR Header[PCI_COMMON_HDR_LENGTH];
+    D3COLD_LAST_TRANSITION_STATUS LastTransition;
+} BUS_FUNCTION_POWER;
 typedef struct _BUS_HEAP
 {
     SINGLE_LIST_ENTRY Blocks;
@@ -79,6 +87,10 @@ struct _BUS_DEVICE
     BOOLEAN SerialReady, PowerBusy;
     PBUS_POWER_SET Power, Retiring;
     DEVICE_POWER_STATE PowerState;
+    BUS_FUNCTION_POWER Idle;
+    BOOLEAN PowerLost;
+    PIRP PowerIrp;
+    WORK_QUEUE_ITEM PowerWork;
     USHORT Segment;
     ULONG BusNumber, LastBus, Address;
     PCI_SLOT_NUMBER SlotNumber;
@@ -116,6 +128,8 @@ BOOLEAN LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOL
 NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LIST Translated);
 BOOLEAN LbpFindCapability(PBUS_DEVICE Device, UCHAR Id, PUSHORT Offset);
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device);
+NTSTATUS LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION Action);
+NTSTATUS LbpQueryCold(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 VOID LbpFindMessages(PBUS_DEVICE Device);
 BOOLEAN LbpMessagesChanged(PBUS_DEVICE Device);
 NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requirements);
@@ -151,7 +165,8 @@ VOID NTAPI LbpGpioDisconnect(PVOID Context);
 NTSTATUS NTAPI LbpQueryGpioEvents(PVOID Context, ULONG TotalPins, PACPI_GPIO_EVENT *Events);
 NTSTATUS NTAPI LbpDispatchGpioEvent(PVOID Context, USHORT Pin, BOOLEAN Edge);
 VOID LbpDetachNode(PBUS_DEVICE Device);
-NTSTATUS LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State);
+NTSTATUS LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold);
+VOID LbpQueryIdlePower(PBUS_DEVICE Device, PDEVICE_WAKE_DEPTH Depth, PBOOLEAN Cold);
 VOID LbpReleasePower(PBUS_DEVICE Device);
 VOID LbpInitializeAml(VOID);
 PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object);

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     D3cold support interface of PCI functions
+ * PURPOSE:     Power states of PCI functions and their D3cold support interface
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -14,6 +14,10 @@
 
 #define MAX_FUNCTIONS 64
 #define TEST_DEVICE_ID 0x00051B36UL
+/* A virtio entropy device below a root port; it has no driver and a power management capability */
+#define POWER_DEVICE_ID 0x10441AF4UL
+#define PM_STATE 0x0003
+#define HEADER_ULONGS (PCI_COMMON_HDR_LENGTH / sizeof(ULONG))
 
 typedef struct _TEST_FUNCTION
 {
@@ -93,6 +97,18 @@ DescribeFunction(
     Function->Pdo = Pdo;
     Function->Id = Id;
     return TRUE;
+}
+
+/* The ACPI driver may have a filter on the function all the same */
+static
+BOOLEAN
+HasDriver(
+    _In_ PTEST_FUNCTION Function)
+{
+    WCHAR Key[128];
+    ULONG Length;
+
+    return IoGetDeviceProperty(Function->Pdo, DevicePropertyDriverKeyName, sizeof(Key), Key, &Length) != STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 static
@@ -260,9 +276,13 @@ TestInterfaceShape(
     Interface.InterfaceDereference(Interface.Context);
 
     Status = QueryInterface(Function->Top, &GUID_D3COLD_SUPPORT_INTERFACE, sizeof(Interface), D3COLD_SUPPORT_INTERFACE_VERSION + 1, &Interface);
-    ok(!NT_SUCCESS(Status), "D3cold interface version 2: 0x%lx\n", Status);
-    Status = QueryInterface(Function->Top, &GUID_D3COLD_SUPPORT_INTERFACE, sizeof(INTERFACE), D3COLD_SUPPORT_INTERFACE_VERSION, &Interface);
-    ok(!NT_SUCCESS(Status), "D3cold interface size %u: 0x%lx\n", (ULONG)sizeof(INTERFACE), Status);
+    ok(Status == STATUS_SUCCESS, "D3cold interface version 2: 0x%lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok_eq_uint(Interface.Size, sizeof(Interface));
+        ok_eq_uint(Interface.Version, D3COLD_SUPPORT_INTERFACE_VERSION);
+        Interface.InterfaceDereference(Interface.Context);
+    }
 }
 
 static
@@ -302,7 +322,7 @@ TestTransitions(
     BOOLEAN Supported;
     NTSTATUS Status;
 
-    if (skip(Function->Top == Function->Pdo, "test function %08lx has a driver\n", Function->Id))
+    if (skip(!HasDriver(Function), "test function %08lx has a driver\n", Function->Id))
         return;
 
     Status = QueryInterface(Function->Top, &GUID_D3COLD_SUPPORT_INTERFACE, sizeof(Interface), D3COLD_SUPPORT_INTERFACE_VERSION, &Interface);
@@ -315,11 +335,13 @@ TestTransitions(
     ok_eq_bool(Supported, TRUE);
     Depth = DeviceWakeDepthMaximum;
     ok_eq_hex(Interface.GetIdleWakeInfo(Interface.Context, PowerSystemWorking, &Depth), STATUS_SUCCESS);
-    ok_eq_int(Depth, DeviceWakeDepthD3cold);
+    /* _S0W counts for a device with _PRW only */
+    ok_eq_int(Depth, EvaluateInteger(Function, 'EKAW') == 1 ? DeviceWakeDepthD3cold : DeviceWakeDepthNotWakeable);
     ok_eq_hex(Interface.GetIdleWakeInfo(Interface.Context, PowerSystemSleeping3, &Depth), STATUS_NOT_IMPLEMENTED);
+    /* Nothing or the bus driver has asked for D3 so far */
     LastTransition = LastDStateTransitionD3cold;
     Interface.GetLastTransitionStatus(Interface.Context, &LastTransition);
-    ok_eq_int(LastTransition, LastDStateTransitionStatusUnknown);
+    ok(LastTransition == LastDStateTransitionStatusUnknown || LastTransition == LastDStateTransitionD3hot, "last transition %d\n", LastTransition);
 
     ok_eq_hex(SetDevicePower(Function, PowerDeviceD0), STATUS_SUCCESS);
     ok_eq_ulong(EvaluateInteger(Function, 'ATSP'), 1UL);
@@ -337,8 +359,7 @@ TestTransitions(
 
 START_TEST(IoPciD3Cold)
 {
-    PTEST_FUNCTION TestFunction = NULL;
-    ULONG Index;
+    ULONG Index, Tested = 0;
 
     CollectFunctions();
     if (skip(FunctionCount != 0, "no PCI functions\n"))
@@ -347,13 +368,136 @@ START_TEST(IoPciD3Cold)
     for (Index = 0; Index < FunctionCount; Index++)
     {
         TestInterfaceShape(&Functions[Index]);
-        if (Functions[Index].Id == TEST_DEVICE_ID)
-            TestFunction = &Functions[Index];
+        if (Functions[Index].Id == TEST_DEVICE_ID && EvaluateInteger(&Functions[Index], 'ATSP') != MAXULONG)
+        {
+            TestTransitions(&Functions[Index]);
+            Tested++;
+        }
     }
     trace("%lu PCI functions\n", FunctionCount);
 
-    if (!skip(TestFunction != NULL, "no PCI test device with the D3cold SSDT\n"))
-        TestTransitions(TestFunction);
+    skip(Tested != 0, "no PCI test device with the D3cold SSDT\n");
+
+    for (Index = 0; Index < FunctionCount; Index++)
+    {
+        if (Functions[Index].Bus.InterfaceDereference != NULL)
+            Functions[Index].Bus.InterfaceDereference(Functions[Index].Bus.Context);
+        ObDereferenceObject(Functions[Index].Top);
+        ObDereferenceObject(Functions[Index].Pdo);
+    }
+}
+
+static
+ULONG
+ReadConfig(
+    _In_ PTEST_FUNCTION Function,
+    _In_ ULONG Offset,
+    _In_ ULONG Size)
+{
+    ULONG Value = 0;
+
+    ok_eq_ulong(Function->Bus.GetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, &Value, Offset, Size), Size);
+    return Value;
+}
+
+static
+VOID
+WriteConfig(
+    _In_ PTEST_FUNCTION Function,
+    _In_ ULONG Offset,
+    _In_ ULONG Size,
+    _In_ ULONG Value)
+{
+    ok_eq_ulong(Function->Bus.SetBusData(Function->Bus.Context, PCI_WHICHSPACE_CONFIG, &Value, Offset, Size), Size);
+}
+
+static
+ULONG
+FindCapability(
+    _In_ PTEST_FUNCTION Function,
+    _In_ UCHAR Id)
+{
+    ULONG Offset = ReadConfig(Function, FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr), sizeof(UCHAR));
+    ULONG Count, Header;
+
+    for (Count = 0; Count < 48 && Offset >= PCI_COMMON_HDR_LENGTH; Count++)
+    {
+        Header = ReadConfig(Function, Offset, sizeof(USHORT));
+        if ((UCHAR)Header == Id)
+            return Offset;
+        Offset = Header >> 8;
+    }
+    return 0;
+}
+
+static
+VOID
+TestPowerState(
+    _In_ PTEST_FUNCTION Function)
+{
+    static const ULONG Lost[] =
+    {
+        FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses[1]), FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses[4]),
+        FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses[5]),
+    };
+    const ULONG Enabled = PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER;
+    ULONG Found[HEADER_ULONGS], Power, Index, Value;
+
+    Power = FindCapability(Function, PCI_CAPABILITY_ID_POWER_MANAGEMENT);
+    if (skip(Power != 0, "no power management capability\n"))
+        return;
+    Power += FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
+
+    ok_eq_hex(SetDevicePower(Function, PowerDeviceD0), STATUS_SUCCESS);
+    ok_eq_ulong(ReadConfig(Function, Power, sizeof(USHORT)) & PM_STATE, 0UL);
+
+    /* What a driver set up */
+    WriteConfig(Function, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), sizeof(USHORT), Enabled);
+    WriteConfig(Function, FIELD_OFFSET(PCI_COMMON_CONFIG, CacheLineSize), sizeof(UCHAR), 0x20);
+    WriteConfig(Function, FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.InterruptLine), sizeof(UCHAR), 0x5A);
+    for (Index = 0; Index < HEADER_ULONGS; Index++)
+        Found[Index] = ReadConfig(Function, Index * sizeof(ULONG), sizeof(ULONG));
+
+    ok_eq_hex(SetDevicePower(Function, PowerDeviceD3), STATUS_SUCCESS);
+    Value = ReadConfig(Function, Power, sizeof(USHORT));
+    ok((Value & PM_STATE) == 3, "power register 0x%04lx in D3\n", Value);
+
+    /* A function may lose all of it before it is back in D0 */
+    WriteConfig(Function, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), sizeof(USHORT), 0);
+    WriteConfig(Function, FIELD_OFFSET(PCI_COMMON_CONFIG, CacheLineSize), sizeof(UCHAR), 0);
+    WriteConfig(Function, FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.InterruptLine), sizeof(UCHAR), 0);
+    for (Index = 0; Index < RTL_NUMBER_OF(Lost); Index++)
+        WriteConfig(Function, Lost[Index], sizeof(ULONG), 0);
+
+    ok_eq_hex(SetDevicePower(Function, PowerDeviceD0), STATUS_SUCCESS);
+    ok_eq_ulong(ReadConfig(Function, Power, sizeof(USHORT)) & PM_STATE, 0UL);
+    for (Index = 0; Index < HEADER_ULONGS; Index++)
+    {
+        Value = ReadConfig(Function, Index * sizeof(ULONG), sizeof(ULONG));
+        /* The second one holds the command register, where the bus driver may decode more, and the status register */
+        ok(Index == 1 ? (Value & Enabled) == Enabled : Value == Found[Index],
+           "header offset 0x%02lx is 0x%08lx, expected 0x%08lx\n", Index * (ULONG)sizeof(ULONG), Value, Found[Index]);
+    }
+    for (Index = 1; Index < HEADER_ULONGS; Index++)
+        WriteConfig(Function, Index * sizeof(ULONG), Index == 1 ? sizeof(USHORT) : sizeof(ULONG), Found[Index]);
+}
+
+START_TEST(IoPciPowerState)
+{
+    PTEST_FUNCTION Function = NULL;
+    ULONG Index;
+
+    CollectFunctions();
+    for (Index = 0; Index < FunctionCount; Index++)
+    {
+        if (Functions[Index].Id == POWER_DEVICE_ID && !HasDriver(&Functions[Index]))
+            Function = &Functions[Index];
+    }
+
+    if (!skip(Function != NULL, "no virtio entropy device without a driver\n"))
+    {
+        TestPowerState(Function);
+    }
 
     for (Index = 0; Index < FunctionCount; Index++)
     {

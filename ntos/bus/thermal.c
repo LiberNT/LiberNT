@@ -362,7 +362,7 @@ LbpDriveCooler(PBUS_DEVICE Device)
     if (!Device->Node)
         return STATUS_NO_SUCH_DEVICE;
     if (On)
-        Status = LbpSetPower(Device, PowerDeviceD0);
+        Status = LbpSetPower(Device, PowerDeviceD0, FALSE);
     LbpAcquireAml();
     Method = AmlChild(Device->Node, "_FSL");
     if (Method)
@@ -376,7 +376,7 @@ LbpDriveCooler(PBUS_DEVICE Device)
     if (On && Speed && !Set)
         Status = STATUS_ACPI_INVALID_DATA;
     else if (!On && !Set)
-        Status = LbpSetPower(Device, PowerDeviceD3);
+        Status = LbpSetPower(Device, PowerDeviceD3, FALSE);
     if (!NT_SUCCESS(Status))
         DPRINT1("ACPI: cooling device %ws could not be turned %s: 0x%08lx\n", Device->Hardware, On ? "on" : "off", Status);
     return Status;

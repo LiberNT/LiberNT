@@ -12,7 +12,7 @@ static ULONG Powered, Registered, Order;
 static NTSTATUS PowerResult;
 
 NTSTATUS
-LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State)
+LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 {
     HOST_CHECK(Device->Node && !Device->Pci && State == PowerDeviceD0);
     HOST_CHECK(!Device->Started && !Registered);

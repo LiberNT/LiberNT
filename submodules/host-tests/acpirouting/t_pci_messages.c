@@ -9,7 +9,7 @@
 #include "ntos/bus/pcicap.c"
 #include <hostrt.h>
 
-NTSTATUS LbpSetPower(PBUS_DEVICE Target, DEVICE_POWER_STATE State) { return STATUS_NOT_SUPPORTED; }
+NTSTATUS LbpSetPower(PBUS_DEVICE Target, DEVICE_POWER_STATE State, BOOLEAN Cold) { return STATUS_NOT_SUPPORTED; }
 NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Interval) { return STATUS_SUCCESS; }
 
 #define MSI_AT 0x50

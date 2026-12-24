@@ -11,6 +11,7 @@
 
 static DRIVER_ADD_DEVICE LbpAddAcpi;
 static DRIVER_ADD_DEVICE LbpAddPci;
+static WORKER_THREAD_ROUTINE LbpPowerWorker;
 
 static VOID
 LbpInitialize(PDEVICE_OBJECT Object, BOOLEAN Pci, BOOLEAN Fdo)
@@ -26,6 +27,7 @@ LbpInitialize(PDEVICE_OBJECT Object, BOOLEAN Pci, BOOLEAN Fdo)
     IoInitializeRemoveLock(&Device->RemoveLock, BUS_TAG, 0, 0);
     KeInitializeMutex(&Device->Lock, 0);
     KeInitializeSpinLock(&Device->NotifyLock);
+    ExInitializeWorkItem(&Device->PowerWork, LbpPowerWorker, Device);
     InitializeListHead(&Device->Button.Irps);
     InitializeListHead(&Device->Thermal.Irps);
     InitializeListHead(&Device->Thermal.Coolers);
@@ -207,7 +209,7 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
     /* LbpConfigurePci wakes a PCI function, which has registers to get back as well */
     if (!Device->Fdo && !Device->Pci && Device->Node && Device->PowerState > PowerDeviceD0)
     {
-        Status = LbpSetPower(Device, PowerDeviceD0);
+        Status = LbpSetPower(Device, PowerDeviceD0, FALSE);
         if (!NT_SUCCESS(Status))
         {
             Device->Started = FALSE;
@@ -622,6 +624,8 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
                 (IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_INTERFACE_STANDARD) ||
                  IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_INTERFACE_STANDARD2)))
                 return LbpQueryAcpiInterface(Device, Stack);
+            if (Device->Pci && IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_D3COLD_SUPPORT_INTERFACE))
+                return LbpQueryCold(Device, Stack, LbpReference, LbpDereference);
             if (Device->Fan && !Device->Pci &&
                 IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_THERMAL_COOLING_INTERFACE))
                 return LbpQueryCooling(Device, Stack, LbpReference, LbpDereference);
@@ -744,6 +748,39 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
     return LbpComplete(Irp, STATUS_SUCCESS);
 }
 
+static NTSTATUS
+LbpSetDevicePower(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack)
+{
+    DEVICE_POWER_STATE State = Stack->Parameters.Power.State.DeviceState;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    ASSERT(!Device->Fdo);
+    if (Device->Pci)
+        Status = LbpSetFunctionPower(Device, State, Stack->Parameters.Power.ShutdownType);
+    else if (Device->Node)
+        Status = LbpSetPower(Device, State, FALSE);
+    if (NT_SUCCESS(Status) && Device->Fan && State == PowerDeviceD0)
+        LbpCoolerPowered(Device);
+    if (NT_SUCCESS(Status))
+        PoSetPowerState(Device->Self, DevicePowerState, Stack->Parameters.Power.State);
+    return Status;
+}
+
+/* Firmware methods and the waits of a function need PASSIVE_LEVEL; the request keeps the remove lock meanwhile */
+static VOID NTAPI
+LbpPowerWorker(PVOID Context)
+{
+    PBUS_DEVICE Device = Context;
+    PIRP Irp = InterlockedExchangePointer((PVOID *)&Device->PowerIrp, NULL);
+    NTSTATUS Status;
+
+    ASSERT(Irp != NULL);
+    Status = LbpSetDevicePower(Device, IoGetCurrentIrpStackLocation(Irp));
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+    LbpComplete(Irp, Status);
+}
+
 static NTSTATUS NTAPI
 LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
 {
@@ -793,16 +830,16 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
             LbpPowerEvents(Stack->Parameters.Power.State.SystemState);
         if (!Forward && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == DevicePowerState)
         {
-            if (Device->Pci && Stack->Parameters.Power.State.DeviceState != PowerDeviceD0)
-                LbpSaveMessages(Device);
-            if (Device->Node && (Stack->Parameters.Power.State.DeviceState == PowerDeviceD0 || !LbpDebuggerPath(Device)))
-                Status = LbpSetPower(Device, Stack->Parameters.Power.State.DeviceState);
-            if (NT_SUCCESS(Status) && Device->Fan && Stack->Parameters.Power.State.DeviceState == PowerDeviceD0)
-                LbpCoolerPowered(Device);
-            if (NT_SUCCESS(Status) && Device->Pci && Stack->Parameters.Power.State.DeviceState == PowerDeviceD0)
-                Status = LbpRestoreMessages(Device);
-            if (NT_SUCCESS(Status))
-                PoSetPowerState(Object, DevicePowerState, Stack->Parameters.Power.State);
+            if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+                Status = LbpSetDevicePower(Device, Stack);
+            else if (InterlockedCompareExchangePointer((PVOID *)&Device->PowerIrp, Irp, NULL))
+                Status = STATUS_DEVICE_BUSY;
+            else
+            {
+                IoMarkIrpPending(Irp);
+                ExQueueWorkItem(&Device->PowerWork, CriticalWorkQueue);
+                return STATUS_PENDING;
+            }
         }
         /* Neither bus advertises a wake source in DEVICE_CAPABILITIES. */
         if (!Forward && Stack->MinorFunction == IRP_MN_WAIT_WAKE)

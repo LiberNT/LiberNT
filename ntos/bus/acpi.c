@@ -1566,14 +1566,32 @@ Invalid:
     return STATUS_ACPI_INVALID_DATA;
 }
 
+/* Whether a resource the device has now is missing from the next state's list */
+static BOOLEAN
+LbpLosesPower(PBUS_POWER_SET Now, PBUS_POWER_SET Next)
+{
+    ULONG I, J;
+
+    for (I = 0; Now && I < Now->Count; ++I)
+    {
+        for (J = 0; Next && J < Next->Count; ++J)
+            if (Now->Nodes[I] == Next->Nodes[J])
+                break;
+        if (!Next || J == Next->Count)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* _PR3 names what D3hot needs; a device that may go to D3cold gets none of it */
 static NTSTATUS
-LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE State)
+LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 {
     CHAR List[] = "_PR0", Method[] = "_PS0";
     PBUS_POWER_SET Next = NULL;
     AML_NODE *Node;
     AML_VALUE Result;
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_SUCCESS;
     ULONG I, Count;
 
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
@@ -1583,10 +1601,14 @@ LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE Stat
         return STATUS_ACPI_INVALID_DATA;
     if (Device->PowerState == State)
         return STATUS_SUCCESS;
+    ASSERT(!Cold || State == PowerDeviceD3);
     Method[3] = List[3] = (CHAR)('0' + State - PowerDeviceD0);
-    Status = LbpPowerList(Context, Device->Node, List, &Next);
-    if (!NT_SUCCESS(Status))
-        return Status;
+    if (!Cold)
+    {
+        Status = LbpPowerList(Context, Device->Node, List, &Next);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
     if (Next)
     {
         Count = Next->Count;
@@ -1612,6 +1634,8 @@ LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE Stat
     }
     if (AmlChild(Device->Node, Method) && !LbpValue(Context, Device->Node, Method, &Result))
         goto Unwind;
+    if (State > PowerDeviceD0 && LbpLosesPower(Device->Power, Next))
+        Device->PowerLost = TRUE;
     Device->Retiring = Device->Power;
     Device->Power = Next;
     Device->PowerState = State;
@@ -1624,7 +1648,7 @@ Unwind:
 }
 
 NTSTATUS
-LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State)
+LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 {
     BUS_HEAP Heap = {0};
     AML_CONTEXT Context;
@@ -1644,13 +1668,40 @@ LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State)
     LbpOpenContext(&Context, &Heap);
     Context.EventDevice = Device->Parent;
     Device->PowerBusy = TRUE;
-    Status = LbpChangePower(&Context, Device, State);
+    Status = LbpChangePower(&Context, Device, State, Cold);
     ASSERT(Device->PowerBusy);
     Device->PowerBusy = FALSE;
     KeSetEvent(&LbpPowerChanged, IO_NO_INCREMENT, FALSE);
     LbpFreeHeap(&Heap);
     LbpReleaseAml();
     return Status;
+}
+
+/* How deep an idle function may sleep and still wake the system, and whether its power can go altogether */
+VOID
+LbpQueryIdlePower(PBUS_DEVICE Device, PDEVICE_WAKE_DEPTH Depth, PBOOLEAN Cold)
+{
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    ULONGLONG State;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *Depth = DeviceWakeDepthNotWakeable;
+    *Cold = FALSE;
+    LbpAcquireAml();
+    if (Device->Node)
+    {
+        LbpOpenContext(&Context, &Heap);
+        if (AmlChild(Device->Node, "_PRW"))
+        {
+            State = LbpInteger(&Context, Device->Node, "_S0W", MAXULONGLONG);
+            if (State <= DeviceWakeDepthD3cold - DeviceWakeDepthD0)
+                *Depth = (DEVICE_WAKE_DEPTH)(DeviceWakeDepthD0 + State);
+        }
+        *Cold = AmlChild(Device->Node, "_PR3") != NULL || *Depth == DeviceWakeDepthD3cold;
+        LbpFreeHeap(&Heap);
+    }
+    LbpReleaseAml();
 }
 
 VOID
