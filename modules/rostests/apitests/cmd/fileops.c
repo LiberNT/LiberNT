@@ -620,9 +620,19 @@ START_TEST(colorcmd)
     CheckColorHelp("color / ?", 1);
     CheckColorHelp("color 0F /?", 1);
     CheckColorHelp("color /q /?", 1);
+    CheckColorHelp("color / /?", 0);
+    CheckColorHelp("color //?", 0);
     CheckColorHelp("color 1/?", 1);
     CheckColorHelp("color /,?", 1);
     CheckColorHelp("color /;?", 1);
     CheckColorHelp("color /=?", 1);
+    CheckColorHelp("color /x", 0);
+    CheckColorHelp("color G", 0);
+    CheckColorHelp("color 1g", 0);
+    CheckColorHelp("color 0x", 0);
+    CheckColorHelp("color 0x1", 0);
+    CheckColorHelp("color 123", 0);
+    CheckColorHelp("color -1", 0);
+    CheckColorHelp("color +1", 0);
     CleanupDirs();
 }

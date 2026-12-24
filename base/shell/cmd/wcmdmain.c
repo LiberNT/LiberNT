@@ -2633,6 +2633,7 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
 #ifdef __LIBERNT__
     if (cmd_index == WCMD_COLOR)
     {
+        size_t len = wcsspn(parms_start, L"0123456789abcdefABCDEF");
         const WCHAR *p;
         BOOL quoted = FALSE;
 
@@ -2652,6 +2653,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
                     break;
                 p = option;
             }
+        }
+        if (len > 2 || (*parms_start && !len))
+        {
+            WCMD_output_asis(WCMD_LoadMessage(WCMD_COLOR));
+            return NO_ERROR;
         }
     }
 #endif
