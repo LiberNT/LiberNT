@@ -41,6 +41,7 @@ extern void func_FolderIcons(void);
 extern void func_FolderNavigation(void);
 extern void func_MinimizeTarget(void);
 extern void func_NetworkWait(void);
+extern void func_PaneWait(void);
 extern void func_OpenFolderCalls(void);
 extern void func_OpenFolderHotkey(void);
 extern void func_GateQuit(void);
@@ -120,6 +121,7 @@ const struct test winetest_testlist[] =
     { "FolderNavigation", func_FolderNavigation },
     { "MinimizeTarget", func_MinimizeTarget },
     { "NetworkWait", func_NetworkWait },
+    { "PaneWait", func_PaneWait },
     { "OpenFolderCalls", func_OpenFolderCalls },
     { "OpenFolderHotkey", func_OpenFolderHotkey },
     { "GateQuit", func_GateQuit },

@@ -10,17 +10,12 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <shellapi.h>
-#include <commctrl.h>
 #include <strsafe.h>
-#include "folderwindow.h"
+#include "folderkeys.h"
 #include "../include/heldserver.h"
 
 #define FOLDER_NAME L"lntkeysgone"
 #define OTHER_NAME L"lntkeysother"
-
-#define CONTROL 0x100
-#define SHIFT 0x200
-#define ALT 0x400
 
 static const struct
 {
@@ -45,50 +40,10 @@ static const struct
     { "a new folder", { CONTROL | SHIFT | 'N', VK_ESCAPE } },
     { "the details of a file", { 'F', ALT | SHIFT | 'P' } },
     { "the details of a folder", { 'D' } },
+    { "the details of everything", { 'F', CONTROL | 'A' } },
     { "the preview of a file", { 'F', ALT | 'P' } },
     { "no preview", { ALT | 'P' } },
 };
-
-static HANDLE FocusEvent;
-
-static void CALLBACK OnFocus(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
-{
-    SetEvent(FocusEvent);
-}
-
-/* the address had the focus before, and the list of the folder gets it after the title has changed. The window reads
- * a folder of this computer itself, between its messages, and the icons when it draws them, so the drive has to stay
- * until every item is there and drawn. */
-static BOOL WaitForList(HWND Window, int Items)
-{
-    GUITHREADINFO Focus = { sizeof(Focus) };
-    WCHAR Class[64];
-    LRESULT Count;
-    ULONGLONG Start;
-
-    for (;;)
-    {
-        ResetEvent(FocusEvent);
-        Class[0] = UNICODE_NULL;
-        if (GetGUIThreadInfo(GetWindowThreadProcessId(Window, NULL), &Focus))
-            GetClassNameW(Focus.hwndFocus, Class, ARRAYSIZE(Class));
-        if (!wcscmp(Class, WC_LISTVIEWW))
-            break;
-        if (WaitWithEvents(&FocusEvent, 1) != WAIT_OBJECT_0)
-        {
-            ok(FALSE, "The list does not get the focus\n");
-            return FALSE;
-        }
-    }
-    /* only a test that fails goes on this long */
-    Start = GetTickCount64();
-    while ((Count = SendMessageW(Focus.hwndFocus, LVM_GETITEMCOUNT, 0, 0)) < Items && IsWindow(Focus.hwndFocus) &&
-           GetTickCount64() - Start < WINDOW_LIMIT)
-        SwitchToThread();
-    ok(Count >= Items, "The list has %d items instead of %d\n", (int)Count, Items);
-    ok(RedrawWindow(Focus.hwndFocus, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW), "RedrawWindow failed\n");
-    return Count >= Items;
-}
 
 static WCHAR FreeDrive(void)
 {
@@ -101,28 +56,6 @@ static WCHAR FreeDrive(void)
             return Letter;
     }
     return UNICODE_NULL;
-}
-
-static void PressAll(const WORD *Keys, UINT Count)
-{
-    static const struct { WORD Bit, Key; } Modifiers[] = { { CONTROL, VK_CONTROL }, { SHIFT, VK_SHIFT }, { ALT, VK_MENU } };
-    UINT i, k;
-
-    for (i = 0; i < Count && Keys[i]; i++)
-    {
-        for (k = 0; k < ARRAYSIZE(Modifiers); k++)
-        {
-            if (Keys[i] & Modifiers[k].Bit)
-                PressKey(Modifiers[k].Key, 0, 0);
-        }
-        PressKey(LOBYTE(Keys[i]), 0, 0);
-        PressKey(LOBYTE(Keys[i]), 0, KEYEVENTF_KEYUP);
-        for (k = 0; k < ARRAYSIZE(Modifiers); k++)
-        {
-            if (Keys[i] & Modifiers[k].Bit)
-                PressKey(Modifiers[k].Key, 0, KEYEVENTF_KEYUP);
-        }
-    }
 }
 
 static void MakeFile(PCWSTR Folder, PCWSTR Name)

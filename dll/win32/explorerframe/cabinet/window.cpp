@@ -1694,12 +1694,14 @@ GetSelectionItemSize(IShellItem *item, ULONGLONG *size)
     IShellItem2 *item2 = NULL;
     BOOL found = FALSE;
 
+    if (GetListedSize(item, size))
+        return TRUE;
     if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
     {
         if (LntIsSlowPath(path))
         {
             CoTaskMemFree(path);
-            return GetListedSize(item, size);
+            return FALSE;
         }
         if (GetFileAttributesExW(path, GetFileExInfoStandard, &data) &&
             !(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
@@ -1872,7 +1874,7 @@ CCabinetWindow::UpdateDetails()
     CabinetDetails details;
     int selected = 0, total = 0;
     WCHAR format[64];
-    BOOL slow = FALSE, same = FALSE;
+    BOOL same = FALSE;
 
     if (m_DetailsPane && tab && tab->Pidl)
     {
@@ -1941,28 +1943,24 @@ CCabinetWindow::UpdateDetails()
             StringCchCopyW(details.Name, _countof(details.Name), display);
             CoTaskMemFree(display);
         }
-        slow = SUCCEEDED(SHGetIDListFromObject(item, &pidl)) && FolderIsSlow(pidl);
-        same = slow && m_DetailsPidl && ILIsEqual(pidl, m_DetailsPidl);
+        if (FAILED(SHGetIDListFromObject(item, &pidl)))
+            pidl = NULL;
+        same = pidl && m_DetailsPidl && ILIsEqual(pidl, m_DetailsPidl);
         if (same && m_DetailsJob)
         {
             ILFree(pidl);
             item->Release();
             return;
         }
-        if (!slow)
-            GatherDetails(&details, item, selected == 1, header);
         item->Release();
         DropJob(&m_DetailsJob);
-        if (slow)
+        if (pidl)
             m_DetailsJob = CDetailsJob::Start(m_hwnd, ++m_PaneTicket, pidl, selected == 1, header, details);
     }
     else
         DropJob(&m_DetailsJob);
     FreeIdList(&m_DetailsPidl);
-    if (slow)
-        m_DetailsPidl = pidl;
-    else
-        ILFree(pidl);
+    m_DetailsPidl = pidl;
     if (!same)
         ApplyDetails(&details);
 }
@@ -2230,13 +2228,14 @@ public:
     IStream *Data;
     HBITMAP Bitmap;
     PWSTR Lines;
+    BOOL Local;    /* no other computer keeps the file, so its handler may open it on the thread of the window */
 
 private:
     enum { MaxData = 32 * 1024 * 1024 };
 
     CPreviewJob(HWND window, ULONG ticket, SIZE size, BOOL handler) :
-        CBackgroundJob(window, WM_CABINET_PREVIEW, ticket), Pidl(NULL), Data(NULL), Bitmap(NULL), Lines(NULL), m_Size(size),
-        m_Handler(handler) {}
+        CBackgroundJob(window, WM_CABINET_PREVIEW, ticket), Pidl(NULL), Data(NULL), Bitmap(NULL), Lines(NULL), Local(FALSE),
+        m_Size(size), m_Handler(handler) {}
     ~CPreviewJob() override
     {
         ILFree(Pidl);
@@ -2276,6 +2275,27 @@ private:
         return memory;
     }
 
+    static BOOL IsLocalFile(PCWSTR path)
+    {
+        HANDLE file = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                  OPEN_EXISTING, 0, NULL);
+        DWORD length = 0, written = 0;
+        PWSTR name = NULL;
+        BOOL local;
+
+        if (file == INVALID_HANDLE_VALUE)
+            return FALSE;
+        length = GetFinalPathNameByHandleW(file, NULL, 0, VOLUME_NAME_DOS);
+        if (length)
+            name = (PWSTR)HeapAlloc(GetProcessHeap(), 0, (length + 1) * sizeof(*name));
+        if (name)
+            written = GetFinalPathNameByHandleW(file, name, length + 1, VOLUME_NAME_DOS);
+        local = written > 5 && written <= length && !wcsncmp(name, L"\\\\?\\", 4) && name[5] == L':' && !LntIsSlowPath(name + 4);
+        HeapFree(GetProcessHeap(), 0, name);
+        CloseHandle(file);
+        return local;
+    }
+
     void Run() override
     {
         IShellItem *item = NULL;
@@ -2287,10 +2307,13 @@ private:
         if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
             path = NULL;
         if (m_Handler && FindPreviewHandler(path, &clsid))
+        {
             Data = ReadData(path);
-        if (!Data && !IsCancelled())
+            Local = !IsCancelled() && IsLocalFile(path);
+        }
+        if (!Data && !Local && !IsCancelled())
             Bitmap = CreatePreviewBitmap(item, path, m_Size);
-        if (!Data && !Bitmap && !IsCancelled())
+        if (!Data && !Local && !Bitmap && !IsCancelled())
             Lines = ReadPreviewLines(path);
         CoTaskMemFree(path);
         item->Release();
@@ -2312,17 +2335,23 @@ CCabinetWindow::StartPreview(PCIDLIST_ABSOLUTE pidl, BOOL handler)
 void
 CCabinetWindow::OnPreviewReady(CPreviewJob *job)
 {
+    IShellItem *item = NULL;
     PWSTR path = NULL;
 
     if (job != m_PreviewJob)
         return;
     m_PreviewJob->Release();
     m_PreviewJob = NULL;
-    if (job->Data)
+    if (job->Data || job->Local)
     {
-        if (FAILED(SHGetNameFromIDList(job->Pidl, SIGDN_FILESYSPATH, &path)) || !ShowPreviewHandler(NULL, path, job->Data))
+        if (FAILED(SHGetNameFromIDList(job->Pidl, SIGDN_FILESYSPATH, &path)) ||
+            ((!job->Data || !ShowPreviewHandler(NULL, path, job->Data)) &&
+             (!job->Local || FAILED(SHCreateItemFromIDList(job->Pidl, IID_PPV_ARG(IShellItem, &item))) ||
+              !ShowPreviewHandler(item, path, NULL))))
             StartPreview(job->Pidl, FALSE);
         CoTaskMemFree(path);
+        if (item)
+            item->Release();
     }
     else if (job->Bitmap)
     {
@@ -2355,7 +2384,6 @@ CCabinetWindow::UpdatePreview()
     PIDLIST_ABSOLUTE pidl = NULL;
     DWORD count = 0;
     SFGAOF attributes = 0;
-    PWSTR path = NULL;
 
     if (!m_PreviewPane)
     {
@@ -2398,30 +2426,8 @@ CCabinetWindow::UpdatePreview()
     item->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
     if ((attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM))
         ShowPreviewMessage(IDS_CAB_PREVIEW_NONE);
-    else if (FolderIsSlow(pidl))
-        StartPreview(pidl, TRUE);
     else
-    {
-        HBITMAP bitmap;
-        PWSTR lines;
-
-        if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
-            path = NULL;
-        if (!ShowPreviewHandler(item, path, NULL))
-        {
-            if ((bitmap = CreatePreviewBitmap(item, path, PreviewSize())) != NULL)
-                SetPreviewBitmap(bitmap);
-            else if ((lines = ReadPreviewLines(path)) != NULL)
-            {
-                ShowPreviewLines(lines);
-                HeapFree(GetProcessHeap(), 0, lines);
-            }
-            else
-                ShowPreviewMessage(IDS_CAB_PREVIEW_NONE);
-        }
-        if (path)
-            CoTaskMemFree(path);
-    }
+        StartPreview(pidl, TRUE);
     item->Release();
 }
 
