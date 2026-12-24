@@ -44,17 +44,10 @@ E1000SetPower(
 
         case NdisDeviceStateD1:
         case NdisDeviceStateD2:
-            /* Light/Deep sleep - reduce power but keep wake capability */
-            Status = E1000PowerDown(Adapter, PowerState);
-            break;
-
         case NdisDeviceStateD3:
-            /* Off - configure wake-on-LAN if enabled, then power down */
-            if (Adapter->WakeOnMagicPacket || Adapter->WakeOnLinkChange)
-            {
-                E1000ConfigureWakeOnLan(Adapter);
-            }
             Status = E1000PowerDown(Adapter, PowerState);
+            if (Adapter->WakeOnMagicPacket || Adapter->WakeOnLinkChange)
+                E1000ConfigureWakeOnLan(Adapter);
             break;
 
         default:
@@ -92,6 +85,10 @@ E1000PowerUp(
         DPRINT1("E1000: PowerUp failed - Hardware reset error 0x%08x\n", Status);
         return Status;
     }
+
+    E1000_WRITE_REG(Adapter, E1000_REG_WUC, 0);
+    E1000_WRITE_REG(Adapter, E1000_REG_WUFC, 0);
+    E1000_WRITE_REG(Adapter, E1000_REG_WUS, 0xFFFFFFFF);
 
     E1000RestoreInterruptConfiguration(Adapter);
 
@@ -149,7 +146,7 @@ E1000PowerDown(
         E1000_WRITE_REG(Adapter, E1000_REG_RCTL, 0);
 
         /* For D3, we might need to set device to lowest power */
-        if (PowerState == NdisDeviceStateD3)
+        if (PowerState == NdisDeviceStateD3 && !Adapter->WakeOnMagicPacket && !Adapter->WakeOnLinkChange)
         {
             ULONG CtrlValue;
 
@@ -177,7 +174,7 @@ E1000ConfigureWakeOnLan(
     _In_ PE1000_ADAPTER Adapter
     )
 {
-    ULONG WucValue = 0;
+    ULONG Filters = 0;
 
     if (Adapter->IoBase == NULL)
     {
@@ -187,24 +184,11 @@ E1000ConfigureWakeOnLan(
     DPRINT("E1000: Configuring Wake-on-LAN - Magic=%d, Link=%d\n",
              Adapter->WakeOnMagicPacket, Adapter->WakeOnLinkChange);
 
-    /* Build WUC (Wake Up Control) register value */
-    WucValue = E1000_WUC_PME_EN;  /* Enable PME# assertion */
-
     if (Adapter->WakeOnMagicPacket)
-    {
-        WucValue |= E1000_WUC_MAGIC_PACKET;
-    }
-
+        Filters |= E1000_WUFC_MAG;
     if (Adapter->WakeOnLinkChange)
-    {
-        WucValue |= E1000_WUC_LINK_CHANGE;
-    }
-
-    /* Program WUC register */
-    E1000_WRITE_REG(Adapter, E1000_REG_WUC, WucValue);
-
-    /* Clear any pending wake status */
-    E1000_WRITE_REG(Adapter, E1000_REG_WUFC, 0);
+        Filters |= E1000_WUFC_LNKC;
+    ASSERT(Filters != 0);
 
     /* For magic packet wake, ensure MAC address is in RAL/RAH */
     /* (Should already be programmed, but ensure it's valid) */
@@ -225,12 +209,65 @@ E1000ConfigureWakeOnLan(
         E1000_WRITE_REG(Adapter, E1000_REG_RAH0, RahValue);
     }
 
-    /* Enable PHY wake up if supported */
-    if (Adapter->IsPCIe)
+    E1000_WRITE_REG(Adapter, E1000_REG_WUS, 0xFFFFFFFF);
+    E1000_WRITE_REG(Adapter, E1000_REG_WUFC, Filters);
+    E1000_WRITE_REG(Adapter, E1000_REG_WUC, E1000_WUC_PME_EN);
+
+    /* The filters work on what the receiver accepts, so it stays on, without a buffer to write to */
+    E1000_WRITE_REG(Adapter, E1000_REG_RDT, E1000_READ_REG(Adapter, E1000_REG_RDH));
+    E1000_WRITE_REG(Adapter, E1000_REG_RCTL, E1000_RCTL_EN | E1000_RCTL_BAM);
+
+    DPRINT1("E1000: Wake-on-LAN configured - WUFC=0x%08x\n", Filters);
+}
+
+static BOOLEAN
+E1000ReadConfig(
+    _In_ PE1000_ADAPTER Adapter,
+    _In_ ULONG Offset,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length
+    )
+{
+    ASSERT(Offset + Length <= 256);
+    return Adapter->BusInterface.GetBusData(Adapter->BusInterface.Context, PCI_WHICHSPACE_CONFIG, Buffer, Offset, Length) == Length;
+}
+
+/* Whether the device can signal a wake from D3, by its PCI power management capability */
+BOOLEAN
+E1000WakesFromD3(
+    _In_ PE1000_ADAPTER Adapter
+    )
+{
+    PCI_CAPABILITIES_HEADER Header;
+    USHORT Status;
+    PCI_PMC Pmc;
+    UCHAR Offset;
+    ULONG Count;
+
+    C_ASSERT(sizeof(PCI_PMC) == sizeof(USHORT));
+
+    /* TODO: PCH adapters wake through the PHY, which is not programmed for it */
+    if (Adapter->IsPchLan || !Adapter->BusInterfaceValid || Adapter->BusInterface.GetBusData == NULL)
+        return FALSE;
+
+    if (!E1000ReadConfig(Adapter, FIELD_OFFSET(PCI_COMMON_CONFIG, Status), &Status, sizeof(Status)) ||
+        !(Status & PCI_STATUS_CAPABILITIES_LIST) ||
+        !E1000ReadConfig(Adapter, FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr), &Offset, sizeof(Offset)))
     {
-        /* 82574L has additional wake-up capabilities via PHY */
-        /* For now, just ensure the basic wake-up is configured */
+        return FALSE;
     }
 
-    DPRINT1("E1000: Wake-on-LAN configured - WUC=0x%08x\n", WucValue);
+    for (Count = 0; Count < (256 - PCI_COMMON_HDR_LENGTH) / sizeof(ULONG); Count++)
+    {
+        Offset &= ~3;
+        if (Offset < PCI_COMMON_HDR_LENGTH || !E1000ReadConfig(Adapter, Offset, &Header, sizeof(Header)))
+            return FALSE;
+        if (Header.CapabilityID == PCI_CAPABILITY_ID_POWER_MANAGEMENT)
+        {
+            return E1000ReadConfig(Adapter, Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMC), &Pmc, sizeof(Pmc)) &&
+                   (Pmc.Support.PMED3Hot || Pmc.Support.PMED3Cold);
+        }
+        Offset = Header.Next;
+    }
+    return FALSE;
 }

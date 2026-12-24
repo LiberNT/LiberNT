@@ -30,6 +30,7 @@ static E1000_TRANSMIT_DESCRIPTOR TxRing[RING];
 static E1000_RX_BUFFER RxBuffers[RING];
 static E1000_TX_BUFFER TxBuffers[RING];
 static ULONG Resets, Enables, SendsFailed;
+static BOOLEAN Listening;
 
 static PULONG At(ULONG Register)
 {
@@ -84,7 +85,10 @@ static VOID WriteRegister(volatile ULONG *Register, ULONG Value)
     if (Offset == E1000_REG_RCTL && (Value & E1000_RCTL_EN) && !(*Register & E1000_RCTL_EN))
     {
         Enables++;
-        CheckReceive();
+        if (Listening)
+            HOST_CHECK_MSG(*At(E1000_REG_RDH) == *At(E1000_REG_RDT), "the sleeping device could write to %u descriptors", *At(E1000_REG_RDT));
+        else
+            CheckReceive();
     }
     if (Offset == E1000_REG_TCTL && (Value & E1000_TCTL_EN) && !(*Register & E1000_TCTL_EN))
     {
@@ -155,6 +159,68 @@ static VOID Wake(ULONG RxHead, ULONG RxTail, ULONG TxHead, ULONG TxTail)
     HOST_CHECK(Adapter.TxQueues[0].Head == TxHead && Adapter.TxQueues[0].Tail == TxTail);
 }
 
+/* Intel's Software Developer's Manual: the filters are in WUFC, WUC holds PME_En, and the receiver and the link stay on */
+static VOID WakeOnLan(BOOLEAN Magic, BOOLEAN Link, ULONG Filters)
+{
+    static const UCHAR Mac[] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };
+
+    Start(20, 19, 7, 7);
+    RtlCopyMemory(Adapter.CurrentMacAddress, Mac, sizeof(Mac));
+    Adapter.WakeOnMagicPacket = Magic;
+    Adapter.WakeOnLinkChange = Link;
+    *At(E1000_REG_CTRL) = E1000_CTRL_SLU;
+    *At(E1000_REG_RDH) = 20;
+    *At(E1000_REG_RDT) = 19;
+    Listening = TRUE;
+    HOST_CHECK(E1000SetPower(&Adapter, NdisDeviceStateD3) == NDIS_STATUS_SUCCESS);
+    Listening = FALSE;
+    HOST_CHECK_MSG(*At(E1000_REG_WUFC) == Filters, "wakes from 0x%x, not 0x%x", *At(E1000_REG_WUFC), Filters);
+    HOST_CHECK_MSG(*At(E1000_REG_WUC) == (Filters ? 1u << 1 : 0), "wake control 0x%x", *At(E1000_REG_WUC));
+    HOST_CHECK_MSG(!!(*At(E1000_REG_RCTL) & E1000_RCTL_EN) == (Filters != 0), "receive control 0x%x", *At(E1000_REG_RCTL));
+    HOST_CHECK_MSG(!!(*At(E1000_REG_CTRL) & E1000_CTRL_SLU) == (Filters != 0), "device control 0x%x", *At(E1000_REG_CTRL));
+    HOST_CHECK(*At(E1000_REG_TCTL) == 0);
+    if (Magic)
+        HOST_CHECK(*At(E1000_REG_RAL0) == 0x12005452 && *At(E1000_REG_RAH0) == (0x5634 | E1000_RAH_AV));
+
+    HOST_CHECK(E1000SetPower(&Adapter, NdisDeviceStateD0) == NDIS_STATUS_SUCCESS);
+    HOST_CHECK(*At(E1000_REG_WUFC) == 0 && *At(E1000_REG_WUC) == 0 && *At(E1000_REG_WUS) == 0xFFFFFFFF);
+}
+
+static UCHAR Config[256];
+
+static ULONG NTAPI GetConfig(PVOID Context, ULONG DataType, PVOID Buffer, ULONG Offset, ULONG Length)
+{
+    HOST_CHECK(Context == &Adapter && DataType == PCI_WHICHSPACE_CONFIG && Offset + Length <= sizeof(Config));
+    RtlCopyMemory(Buffer, Config + Offset, Length);
+    return Length;
+}
+
+/* PCI Bus Power Management Interface Specification: bits 11 to 15 of PMC are the states the function signals PME# from */
+static VOID Promise(const char *Name, UCHAR Id, UCHAR Next, USHORT Pmc, BOOLEAN PchLan, BOOLEAN Expected)
+{
+    RtlZeroMemory(&Adapter, sizeof(Adapter));
+    RtlZeroMemory(Config, sizeof(Config));
+    Adapter.IsPchLan = PchLan;
+    Adapter.BusInterface.Context = &Adapter;
+    Adapter.BusInterface.GetBusData = GetConfig;
+    Adapter.BusInterfaceValid = TRUE;
+    Config[0x06] = 0x10;
+    Config[0x34] = 0xC8;
+    Config[0xC8] = Id;
+    Config[0xC9] = Next;
+    Config[0xCA] = (UCHAR)Pmc;
+    Config[0xCB] = (UCHAR)(Pmc >> 8);
+    Config[0xD0] = 0x01;
+    Config[0xD2] = 0x22;
+    Config[0xD3] = 0xC8;
+    HOST_CHECK_MSG(E1000WakesFromD3(&Adapter) == Expected, "%s", Name);
+    Config[0x06] = 0;
+    HOST_CHECK_MSG(!E1000WakesFromD3(&Adapter), "%s, without a capability list", Name);
+    Config[0x06] = 0x10;
+    Adapter.BusInterfaceValid = FALSE;
+    HOST_CHECK_MSG(!E1000WakesFromD3(&Adapter), "%s, unreadable", Name);
+}
+
 int main(void)
 {
     static NET_BUFFER_LIST List;
@@ -164,6 +230,21 @@ int main(void)
     Wake(20, 19, 7, 7);
     Wake(60, 59, 62, 3);
     Wake(10, 40, 5, 9);
+
+    Promise("no state", 0x01, 0, 0x0022, FALSE, FALSE);
+    Promise("D0 only", 0x01, 0, 0x0822, FALSE, FALSE);
+    Promise("D3hot", 0x01, 0, 0x4022, FALSE, TRUE);
+    Promise("D3cold", 0x01, 0, 0x8022, FALSE, TRUE);
+    Promise("the second capability", 0x05, 0xD0, 0, FALSE, TRUE);
+    Promise("no power management", 0x05, 0, 0xFFFF, FALSE, FALSE);
+    Promise("a list that runs in a circle", 0x05, 0xC8, 0xFFFF, FALSE, FALSE);
+    Promise("a list that leads into the header", 0x05, 0x04, 0xFFFF, FALSE, FALSE);
+    Promise("in the chipset", 0x01, 0, 0xC822, TRUE, FALSE);
+
+    WakeOnLan(FALSE, FALSE, 0);
+    WakeOnLan(TRUE, FALSE, 1 << 1);
+    WakeOnLan(FALSE, TRUE, 1 << 0);
+    WakeOnLan(TRUE, TRUE, (1 << 1) | (1 << 0));
 
     Start(20, 19, 5, 6);
     TxBuffers[5].NetBufferList = &List;
