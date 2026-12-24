@@ -1041,6 +1041,8 @@ void WINAPIV WCMD_output(const WCHAR *format, ...)
 void WCMD_print_error(void)
 {
     LPVOID lpMsgBuf;
+    LPWSTR message;
+    size_t len;
     DWORD error_code;
     int status;
 
@@ -1054,7 +1056,13 @@ void WCMD_print_error(void)
         return;
     }
 
-    WCMD_output_unbuffered(lpMsgBuf, -1, GetStdHandle(STD_ERROR_HANDLE));
+    /* FormatMessage ends system messages with a newline; drop it and add one,
+     * so the error always takes exactly one line, the way Windows 11 prints it. */
+    message = lpMsgBuf;
+    len = wcslen(message);
+    if (len >= 2 && message[len - 2] == L'\r' && message[len - 1] == L'\n')
+        message[len - 2] = L'\0';
+    WCMD_output_unbuffered(message, -1, GetStdHandle(STD_ERROR_HANDLE));
     LocalFree(lpMsgBuf);
     WCMD_output_unbuffered(L"\r\n", 2, GetStdHandle(STD_ERROR_HANDLE));
 }
