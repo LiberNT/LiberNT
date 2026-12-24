@@ -161,8 +161,8 @@ static VOID TestJitter(VOID)
     HOST_CHECK(Counter->Calls == 256 && Counter->Delayed == 15);
     HOST_CHECK(!KiJitterCounters[KiJitterInsertDpc].Calls);
     HOST_CHECK(HostIrql == PASSIVE_LEVEL);
-    KiReportJitter();
-    KiReportJitter();
+    KiReportSmpChecks();
+    KiReportSmpChecks();
     HOST_CHECK(JitterLogs == 2);
 }
 
@@ -179,8 +179,7 @@ int main(void)
     KiAcquireThreadLock(&Thread);
     HOST_CHECK(KiHeldLocks[0].Depth[KiLockThread] == 0);
     KiReleaseThreadLock(&Thread);
-    KiSmpChecksEnabled = TRUE;
-    HOST_CHECK(!SmpDbgEnabled);
+    SmpDbgEnabled = TRUE;
     KiAcquireApcLockRaiseToSynch(&Thread, &Handle);
     KiAcquireThreadLock(&Thread);
     KiReleaseApcLockFromSynchLevel(&Handle);
@@ -224,12 +223,10 @@ int main(void)
     HostIrql = HIGH_LEVEL;
     Queue.DpcList.ListHead.Next = NULL;
     Queue.DpcList.LastEntry = &Queue.DpcList.ListHead;
-    KiSmpChecksEnabled = FALSE;
-    SmpDbgEnabled = TRUE;
+    SmpDbgEnabled = FALSE;
     HOST_CHECK(!KiPopDpc(&Queue, &Routine, &Context, &Arg1, &Arg2));
     HOST_CHECK(KiDpcDepth.State == 0);
-    KiSmpChecksEnabled = TRUE;
-    SmpDbgEnabled = FALSE;
+    SmpDbgEnabled = TRUE;
     HOST_CHECK(!KiPopDpc(&Queue, &Routine, &Context, &Arg1, &Arg2));
     Queue.DpcList.ListHead.Next = &First;
     Queue.DpcList.LastEntry = &Last;

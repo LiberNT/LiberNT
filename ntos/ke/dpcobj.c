@@ -432,7 +432,7 @@ KeInsertQueueDpc(
 
     ASSERT_DPC(Dpc);
 
-    KI_SMP_TRACE(KiSmpJitter(KiJitterInsertDpc));
+    KI_SMP_CHECK(KiSmpJitter(KiJitterInsertDpc));
     OldIrql = KfRaiseIrql(HIGH_LEVEL);
     CurrentPrcb = KeGetCurrentPrcb();
 
@@ -562,7 +562,7 @@ KeRemoveQueueDpcEx(
 
     ASSERT_DPC(Dpc);
 
-    KI_SMP_TRACE(KiSmpJitter(KiJitterRemoveDpc));
+    KI_SMP_CHECK(KiSmpJitter(KiJitterRemoveDpc));
     OldIrql = KfRaiseIrql(HIGH_LEVEL);
 
     DpcData = Dpc->DpcData;

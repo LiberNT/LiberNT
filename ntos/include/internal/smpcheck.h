@@ -35,11 +35,7 @@ VOID KiTrackAcquire(KI_LOCK_CLASS Class, BOOLEAN TryOnly);
 VOID KiTrackRelease(KI_LOCK_CLASS Class);
 VOID KiCheckDpcQueue(PKDPC_DATA Queue);
 
-extern BOOLEAN KiSmpChecksEnabled;
-
-#define KI_SMP_CHECK(Call) do { if (KiSmpChecksEnabled) { Call; } } while (0)
-#define KI_SMP_TRACE(Call) do { if (SmpDbgEnabled) { Call; } } while (0)
+#define KI_SMP_CHECK(Call) do { if (SmpDbgEnabled) { Call; } } while (0)
 #else
 #define KI_SMP_CHECK(Call) ((void)0)
-#define KI_SMP_TRACE(Call) ((void)0)
 #endif
