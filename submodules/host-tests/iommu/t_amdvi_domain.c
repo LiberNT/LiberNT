@@ -13,6 +13,8 @@
 
 #define DEVICE 0x0310
 #define OTHER_DEVICE 0x0410
+#define QUIET_DEVICE 0x0510
+#define HANDED_OVER 0x80000000ULL
 #define BASE 0x40000000ULL
 #define PAGES(Count) ((ULONG64)(Count) << PAGE_SHIFT)
 #define FRAME 0x100000ULL
@@ -21,7 +23,8 @@
 static const IOP_IOMMU_PROVIDER *Provider;
 static LONG TablesUntilFailure = -1;
 static CHAR Messages[0x4000];
-static struct { IVRS_TABLE Table; IVRS_BLOCK Block; UCHAR Entry[4]; } Firmware;
+/* All devices, then one that must not ask for translations */
+static struct { IVRS_TABLE Table; IVRS_BLOCK Block; UCHAR Entry[12]; } Firmware;
 
 const IOP_DMA_HARDWARE *IopFindIntelRemapping(VOID) { return NULL; }
 static ULONG Pauses;
@@ -320,9 +323,85 @@ static VOID Wake(VOID)
  * A unit forgets its registers in a sleep state that takes its power, and lets every address through as it is. The
  * addresses of an attached device are not physical ones, so the unit has to be back before the device is.
  */
+/* Devices that are not assigned keep all they could do while the unit was off, and that includes asking for translations */
+static VOID CheckOtherDevices(VOID)
+{
+    ULONG Events = UnitEvents();
+
+    HOST_CHECK(UnitAccess(OTHER_DEVICE, BASE, UNIT_READ | UNIT_WRITE) == BASE);
+    HOST_CHECK(UnitTranslate(OTHER_DEVICE, BASE) == BASE);
+    HOST_CHECK(UnitTranslate(OTHER_DEVICE, 0xFFFFFFFFFF000ULL) == 0xFFFFFFFFFF000ULL);
+    HOST_CHECK(UnitAccessTranslated(OTHER_DEVICE, BASE) == BASE);
+    HOST_CHECK(UnitForwardsPort(OTHER_DEVICE));
+    HOST_CHECK(UnitForwardsSystemManagement(OTHER_DEVICE));
+    HOST_CHECK(UnitEvents() == Events);
+}
+
+/* A device in a domain must not get around its table with an address it says is translated */
+static VOID CheckTranslationRequests(PIOMMU_DMA_DOMAIN Domain)
+{
+    CheckOtherDevices();
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+
+    HOST_CHECK(Map(Domain, BASE, FRAME, 1, READ | WRITE) == STATUS_SUCCESS);
+    REACHES(BASE, FRAME);
+    HOST_CHECK(UnitTranslate(DEVICE, BASE) == UNIT_BLOCKED);
+    HOST_CHECK(UnitAccessTranslated(DEVICE, PAGES(FRAME)) == UNIT_BLOCKED);
+    HOST_CHECK(UnitEvents() == 2);
+    HOST_CHECK(UNMAP(Domain, BASE, 1) == STATUS_SUCCESS);
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+
+    /* The firmware can forbid a device to ask */
+    HOST_CHECK(UnitAccess(QUIET_DEVICE, BASE, UNIT_READ | UNIT_WRITE) == BASE);
+    HOST_CHECK(UnitTranslate(QUIET_DEVICE, BASE) == UNIT_BLOCKED);
+    HOST_CHECK(UnitEvents() == 1);
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+
+    /* A unit that cannot answer such requests must not be told to */
+    ((PIVRS_BLOCK)(IopAmdviTable + 1))->Flags = 0;
+    IopAmdviSetDevice(OTHER_DEVICE, NULL);
+    HOST_CHECK(UnitAccess(OTHER_DEVICE, BASE, UNIT_READ | UNIT_WRITE) == BASE);
+    HOST_CHECK(UnitTranslate(OTHER_DEVICE, BASE) == UNIT_BLOCKED);
+    ((PIVRS_BLOCK)(IopAmdviTable + 1))->Flags = Firmware.Block.Flags;
+    IopAmdviSetDevice(OTHER_DEVICE, NULL);
+    CheckOtherDevices();
+}
+
+/* The firmware can hand the unit over with translation on, and the unit then remembers what the firmware's tables said */
+static VOID CheckHandOver(PIOMMU_DMA_DOMAIN Domain, BOOLEAN InvalidateAll)
+{
+    PULONG64 Devices = aligned_alloc(PAGE_SIZE, 512 * PAGE_SIZE), Table = aligned_alloc(PAGE_SIZE, PAGE_SIZE);
+
+    memset(Devices, 0, 512 * PAGE_SIZE);
+    memset(Table, 0, PAGE_SIZE);
+    UnitKnowsInvalidateAll(InvalidateAll);
+    Sleep();
+    UnitLosePower();
+
+    /* One large page of its own for the assigned device, under the number the driver's domain has as well */
+    Table[BASE >> 30] = HANDED_OVER | AMDVI_PAGE_PRESENT | AMDVI_PAGE_READ | AMDVI_PAGE_WRITE;
+    Devices[4 * DEVICE] = (ULONG64)Table | AMDVI_DEVICE_LEVELS(3) | AMDVI_DEVICE_VALID | AMDVI_DEVICE_TRANSLATION |
+                          AMDVI_DEVICE_READ | AMDVI_DEVICE_WRITE;
+    Devices[4 * DEVICE + 1] = Domain->Id;
+    ((volatile ULONG64 *)UnitRegisters())[0] = (ULONG64)Devices | 511;
+    ((volatile ULONG64 *)UnitRegisters())[3] = 1;
+    HOST_CHECK(UnitAccess(DEVICE, BASE, UNIT_READ) == HANDED_OVER);
+    HOST_CHECK(UnitAccess(OTHER_DEVICE, BASE, UNIT_READ) == BASE);
+    HOST_CHECK(UnitCached(Domain->Id, BASE) == 1);
+
+    Wake();
+    HOST_CHECK(UnitCached(Domain->Id, BASE) == 0);
+    REACHES(BASE, FRAME);
+    REACHES(BASE + PAGES(1), FRAME + 1);
+    BLOCKED(BASE + PAGES(2));
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    CheckOtherDevices();
+    free(Table);
+    free(Devices);
+}
+
 static VOID CheckWake(PIOMMU_DMA_DOMAIN Domain)
 {
-    ULONG64 *Table;
     ULONG Index;
 
     HOST_CHECK(Map(Domain, BASE, FRAME, 2, READ | WRITE) == STATUS_SUCCESS);
@@ -341,6 +420,7 @@ static VOID CheckWake(PIOMMU_DMA_DOMAIN Domain)
         REACHES(BASE + PAGES(1), FRAME + 1);
         BLOCKED(BASE + PAGES(2));
         HOST_CHECK(UnitAccess(OTHER_DEVICE, BASE, UNIT_READ | UNIT_WRITE) == BASE);
+        HOST_CHECK(UnitTranslate(OTHER_DEVICE, BASE) == BASE);
         HOST_CHECK(UnitEvents() == 1);
         HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
         HOST_CHECK(UnitEvents() == 0);
@@ -363,20 +443,11 @@ static VOID CheckWake(PIOMMU_DMA_DOMAIN Domain)
     HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
     HOST_CHECK(strstr(Messages, "40009000") != NULL);
 
-    /* The firmware can hand the unit over with translation on and tables of its own */
-    Sleep();
-    UnitLosePower();
-    Table = aligned_alloc(PAGE_SIZE, 512 * PAGE_SIZE);
-    memset(Table, 0, 512 * PAGE_SIZE);
-    ((volatile ULONG64 *)UnitRegisters())[0] = (ULONG64)Table | 511;
-    ((volatile ULONG64 *)UnitRegisters())[3] = 1;
-    HOST_CHECK(UnitAccess(OTHER_DEVICE, BASE, UNIT_READ) == BASE);
-    Wake();
-    REACHES(BASE, FRAME);
+    CheckHandOver(Domain, FALSE);
+    CheckHandOver(Domain, TRUE);
     HOST_CHECK(UNMAP(Domain, BASE, 2) == STATUS_SUCCESS);
     BLOCKED(BASE);
     HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
-    free(Table);
 }
 
 static VOID CheckStatuses(PIOMMU_DMA_DOMAIN Domain, PIOMMU_DMA_DEVICE Device, PDEVICE_OBJECT Object)
@@ -407,11 +478,16 @@ int main(void)
         return HOST_CHECK_DONE();
 
     Firmware.Table.Header.Length = sizeof(Firmware);
+    Firmware.Table.Information = 1;
     Firmware.Block.Type = IVRS_HARDWARE;
     Firmware.Block.Length = sizeof(Firmware.Block) + sizeof(Firmware.Entry);
     Firmware.Block.DeviceId = 2;
     Firmware.Block.Hardware.Address = 0xFEB80000;
+    Firmware.Block.Flags = 0x10;
     Firmware.Entry[0] = IVRS_DEVICE_ALL;
+    Firmware.Entry[4] = IVRS_DEVICE_EXTENDED_SELECT;
+    *(UNALIGNED USHORT *)&Firmware.Entry[5] = QUIET_DEVICE;
+    *(UNALIGNED ULONG *)&Firmware.Entry[8] = 0x80000000;
 
     HOST_CHECK(IopInitializeDmaRemapping() == STATUS_SUCCESS);
     HOST_CHECK(Provider->Extended.CreateDomainEx(DomainTypeTranslate, Flags, NULL, NULL, &Domain) == STATUS_SUCCESS);
@@ -424,6 +500,7 @@ int main(void)
     HOST_CHECK(Provider->Extended.AttachDeviceEx(Domain, Device) == STATUS_SUCCESS);
     BLOCKED(BASE);
 
+    CheckTranslationRequests(Domain);
     CheckMapping(Domain);
     CheckFailedMapping(Domain);
     CheckLimits(Domain);
@@ -434,6 +511,9 @@ int main(void)
 
     HOST_CHECK(Provider->Extended.DetachDeviceEx(Device) == STATUS_SUCCESS);
     HOST_CHECK(UnitAccess(DEVICE, BASE, UNIT_READ) == BASE);
+    HOST_CHECK(UnitTranslate(DEVICE, BASE) == BASE);
+    HOST_CHECK(UnitAccessTranslated(DEVICE, BASE) == BASE);
+    CheckOtherDevices();
     HOST_CHECK(Provider->Extended.DeleteDevice(Device) == STATUS_SUCCESS);
     HOST_CHECK(Provider->Extended.DeleteDomain(Domain) == STATUS_SUCCESS);
     HOST_CHECK(UnitErrors() == 0);
