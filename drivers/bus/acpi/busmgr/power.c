@@ -71,6 +71,8 @@ static struct acpi_driver acpi_power_driver = {
 struct acpi_power_reference {
 	struct list_head node;
 	struct acpi_device *device;
+	BOOLEAN state_ref;
+	BOOLEAN wake_ref;
 };
 
 struct acpi_power_resource
@@ -192,7 +194,7 @@ acpi_power_get_list_state (
 
 static int
 acpi_power_on (
-	ACPI_HANDLE handle, struct acpi_device *dev)
+	ACPI_HANDLE handle, struct acpi_device *dev, BOOLEAN wake)
 {
 	int result = 0;
 	ACPI_STATUS status = AE_OK;
@@ -209,6 +211,12 @@ acpi_power_on (
 	list_for_each_safe(node, next, &resource->reference) {
 		ref = container_of(node, struct acpi_power_reference, node);
 		if (dev->handle == ref->device->handle) {
+			ASSERT(ref->state_ref || ref->wake_ref);
+			ASSERT(resource->device->power.state == ACPI_STATE_D0);
+			if (wake)
+				ref->wake_ref = TRUE;
+			else
+				ref->state_ref = TRUE;
 			ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Device [%s] already referenced by resource [%s]\n",
 				  dev->pnp.bus_id, resource->name));
 			KeReleaseMutex(&resource->resource_lock, FALSE);
@@ -224,6 +232,8 @@ acpi_power_on (
 		return -1;
 	}
 	ref->device = dev;
+	ref->state_ref = !wake;
+	ref->wake_ref = wake;
 	list_add_tail(&ref->node, &resource->reference);
 	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Device [%s] added to resource [%s] references\n",
 		  dev->pnp.bus_id, resource->name));
@@ -249,7 +259,8 @@ acpi_power_on (
 static int
 acpi_power_off_device (
 	ACPI_HANDLE handle,
-	struct acpi_device *dev)
+	struct acpi_device *dev,
+	BOOLEAN wake)
 {
 	int result = 0;
 	ACPI_STATUS status = AE_OK;
@@ -265,6 +276,15 @@ acpi_power_off_device (
 	list_for_each_safe(node, next, &resource->reference) {
 		ref = container_of(node, struct acpi_power_reference, node);
 		if (dev->handle == ref->device->handle) {
+			ASSERT(ref->state_ref || ref->wake_ref);
+			if (wake)
+				ref->wake_ref = FALSE;
+			else
+				ref->state_ref = FALSE;
+			if (ref->state_ref || ref->wake_ref) {
+				KeReleaseMutex(&resource->resource_lock, FALSE);
+				return 0;
+			}
 			list_del(&ref->node);
 			ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Device [%s] removed from resource [%s] references\n",
 			    dev->pnp.bus_id, resource->name));
@@ -287,6 +307,10 @@ acpi_power_off_device (
 
 	status = AcpiEvaluateObject(resource->device->handle, "_OFF", NULL, NULL);
 	if (ACPI_FAILURE(status)) {
+		if (wake)
+			ref->wake_ref = TRUE;
+		else
+			ref->state_ref = TRUE;
 		list_add_tail(&ref->node, &resource->reference);
 		KeReleaseMutex(&resource->resource_lock, FALSE);
 		return -1;
@@ -387,8 +411,10 @@ int acpi_enable_wakeup_device_power(struct acpi_device *dev, int sleep_state)
 
 	/* Open power resource */
 	for (i = 0; i < dev->wakeup.resources.count; i++) {
-		int ret = acpi_power_on(dev->wakeup.resources.handles[i], dev);
+		int ret = acpi_power_on(dev->wakeup.resources.handles[i], dev, TRUE);
 		if (ret) {
+			while (i-- > 0)
+				acpi_power_off_device(dev->wakeup.resources.handles[i], dev, TRUE);
 			DPRINT( "Transition power state\n");
 			dev->wakeup.flags.valid = 0;
 			err = -1;
@@ -401,6 +427,10 @@ int acpi_enable_wakeup_device_power(struct acpi_device *dev, int sleep_state)
 	 * in arbitrary power state afterwards.
 	 */
 	err = acpi_device_sleep_wake(dev, 1, sleep_state, 3);
+	if (err) {
+		for (i = dev->wakeup.resources.count; i-- > 0; )
+			acpi_power_off_device(dev->wakeup.resources.handles[i], dev, TRUE);
+	}
 
  err_out:
 	if (err)
@@ -422,10 +452,14 @@ int acpi_disable_wakeup_device_power(struct acpi_device *dev)
 	unsigned int i;
 	int err = 0;
 
-	if (!dev || !dev->wakeup.flags.valid)
+	if (!dev)
 		return -1;
 
 	KeWaitForSingleObject(&dev->power_lock, Executive, KernelMode, FALSE, NULL);
+
+	/* A failed arm or release clears the valid flag but may leave resources on: only release those */
+	if (!dev->wakeup.flags.valid)
+		goto release;
 
 	if (--dev->wakeup.prepare_count > 0)
 		goto out;
@@ -441,15 +475,15 @@ int acpi_disable_wakeup_device_power(struct acpi_device *dev)
 	if (err)
 		goto out;
 
-	/* Close power resource */
+ release:
+	/* Close every power resource even if one fails; a failed one keeps its reference for the next call */
 	for (i = 0; i < dev->wakeup.resources.count; i++) {
 		int ret = acpi_power_off_device(
-				dev->wakeup.resources.handles[i], dev);
+				dev->wakeup.resources.handles[i], dev, TRUE);
 		if (ret) {
 			DPRINT("Transition power state\n");
 			dev->wakeup.flags.valid = 0;
 			err = -1;
-			goto out;
 		}
 	}
 
@@ -542,7 +576,7 @@ acpi_power_transition (
 	 * (e.g. so the device doesn't lose power while transitioning).
 	 */
 	for (i = 0; i < tl->count; i++) {
-		result = acpi_power_on(tl->handles[i], device);
+		result = acpi_power_on(tl->handles[i], device, FALSE);
 		if (result)
 			goto end;
 	}
@@ -557,7 +591,7 @@ acpi_power_transition (
 	for (i = 0; i < cl->count; i++) {
 		if (acpi_power_list_has(tl, cl->handles[i]))
 			continue;
-		result = acpi_power_off_device(cl->handles[i], device);
+		result = acpi_power_off_device(cl->handles[i], device, FALSE);
 		if (result)
 			goto end;
 	}
@@ -724,7 +758,7 @@ acpi_power_reference_current_state (
 		return AE_OK;
 
 	for (i = 0; i < list->count; i++)
-		acpi_power_on(list->handles[i], device);
+		acpi_power_on(list->handles[i], device, FALSE);
 	return AE_OK;
 }
 

@@ -65,7 +65,7 @@ add_test(NAME acpi.pdo_removal COMMAND acpi_pdo_removal)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/wake_remove_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/wake.c
     BLOCKS "typedef struct _ACPI_WAKE_CONTEXT" "} ACPI_WAKE_CONTEXT" "static KSPIN_LOCK AcpiWakeLock;" "static SYSTEM_POWER_STATE"
     FUNCTIONS AcpiWakeAllowedLocked AcpiWakeQueueWorkLocked AcpiWakeWorker AcpiWakeTakeIrpLocked AcpiWakeCancel
-              AcpiWakeCompleteDevice? AcpiWakeComplete AcpiWakeRemoveDevice)
+              AcpiWakeCompleteDevice? AcpiWakeComplete AcpiWakeRemoveDevice AcpiWakeFinishSleep)
 add_executable(acpi_wake_remove t_wake_remove.c ${CMAKE_CURRENT_BINARY_DIR}/wake_remove_code.h)
 target_compile_options(acpi_wake_remove PRIVATE -std=gnu11 -g -Wall -Wno-unused-parameter -Wno-unused-function -Wno-multichar)
 target_include_directories(acpi_wake_remove PRIVATE ${CMAKE_CURRENT_BINARY_DIR})

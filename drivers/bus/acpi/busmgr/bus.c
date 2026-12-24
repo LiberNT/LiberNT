@@ -216,13 +216,12 @@ acpi_bus_get_power_locked(
 	int			result = 0;
 	ACPI_STATUS             status = 0;
 	unsigned long long		psc = 0;
+	int			current_state = device->power.state;
 
-	if (device->power.state == ACPI_STATE_D3_COLD) {
+	if (current_state == ACPI_STATE_D3_COLD) {
 		*state = ACPI_STATE_D3_COLD;
 		return_VALUE(0);
 	}
-
-	*state = ACPI_STATE_UNKNOWN;
 
 	if (!device->flags.power_manageable) {
 		/* TBD: Non-recursive algorithm for walking up hierarchy */
@@ -239,14 +238,24 @@ acpi_bus_get_power_locked(
 		if (device->power.flags.explicit_get) {
 			status = acpi_evaluate_integer(device->handle, "_PSC",
 				NULL, &psc);
-			if (ACPI_FAILURE(status))
+			if (ACPI_FAILURE(status)) {
+				*state = ACPI_STATE_UNKNOWN;
 				return_VALUE(AE_NOT_FOUND);
+			}
 			device->power.state = (int) psc;
 		}
 		else if (device->power.flags.power_resources) {
 			result = acpi_power_get_inferred_state(device);
-			if (result)
+			if (result) {
+				*state = ACPI_STATE_UNKNOWN;
 				return_VALUE(result);
+			}
+			/* Active power resources bound only the deepest state; keep a deeper tracked state such as D3hot */
+			if (current_state >= ACPI_STATE_D0 &&
+			    current_state <= ACPI_STATE_D3_HOT &&
+			    device->power.state < current_state) {
+				device->power.state = current_state;
+			}
 		}
 
 		*state = device->power.state;
