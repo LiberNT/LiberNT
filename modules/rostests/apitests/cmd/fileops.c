@@ -483,6 +483,57 @@ CheckMklinkUsage(PCSTR Command, BOOL SyntaxError)
     return TRUE;
 }
 
+START_TEST(shift)
+{
+    static const CHAR Invalid[] = "Invalid parameter to SHIFT command\r\n";
+    static const CHAR Unchanged[] = "1:abcdefghi:a b c d e f g h i j k\r\n";
+    static const CHAR Shifted[] = "7:bcdefghij:a b c d e f g h i j k\r\n";
+    static const CHAR Script[] =
+        "@echo off\r\n"
+        "cmd /d /c exit 7\r\n"
+        "shift%s\r\n"
+        "echo %%errorlevel%%:%%1%%2%%3%%4%%5%%6%%7%%8%%9:%%*\r\n"
+        "if \"%%0\"==\"a\" echo first\r\n"
+        "exit /b 0\r\n";
+    static const struct
+    {
+        PCSTR Operand;
+        PCSTR Out;
+        PCSTR Err;
+    } Cases[] =
+    {
+        { "", "7:bcdefghij:a b c d e f g h i j k\r\nfirst\r\n", "" },
+        { " /0", "7:bcdefghij:a b c d e f g h i j k\r\nfirst\r\n", "" },
+        { " /1", Shifted, "" },
+        { " /2", "7:acdefghij:a b c d e f g h i j k\r\n", "" },
+        { " /8", "7:abcdefgij:a b c d e f g h i j k\r\n", "" },
+        { " /10", Shifted, "" },
+        { " /1 /9", Shifted, "" },
+        { " ;=, /2", "7:acdefghij:a b c d e f g h i j k\r\n", "" },
+        { " /9", Unchanged, Invalid },
+        { " /", Unchanged, Invalid },
+        { " /q", Unchanged, Invalid },
+        { " x", Unchanged, Invalid },
+        { " x /1", Unchanged, Invalid },
+        { " \"/1\"", Unchanged, Invalid },
+        { " \"/?\"", Unchanged, Invalid },
+    };
+    CHAR Text[512];
+    SIZE_T Index;
+
+    if (!SetupDirs("s"))
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), Script, Cases[Index].Operand);
+        WriteText("shift.cmd", Text);
+        CheckCmd("shift.cmd a b c d e f g h i j k", NULL, Cases[Index].Out, Cases[Index].Err, 0);
+    }
+    CheckCmd("shift /9", NULL, "", "", 0);
+    CleanupDirs();
+}
+
 START_TEST(mklink)
 {
     if (!SetupDirs("k"))

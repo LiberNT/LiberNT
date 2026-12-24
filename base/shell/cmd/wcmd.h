@@ -564,4 +564,7 @@ extern WCHAR version_string[];
 #define WCMD_LNT_FILESCOPIED  1147
 #define WCMD_LNT_NOCOPYTOSELF 1148
 #define WCMD_LNT_OVERWRITE_KEYS 1149
+#ifdef __LIBERNT__
+#define WCMD_LNT_SHIFTERR     1150
+#endif
 #endif
