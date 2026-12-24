@@ -19,5 +19,6 @@
 #include "lc/mem.h"
 #include "lc/tree.h"
 #include "lc/device.h"
+#include "lc/pci.h"
 #include "lc/fence.h"
 #include "lc/misc.h"

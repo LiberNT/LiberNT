@@ -17,6 +17,14 @@
 
 NTHALAPI BOOLEAN NTAPI HalEnableSystemInterrupt(ULONG Vector, KIRQL Irql, KINTERRUPT_MODE InterruptMode);
 NTHALAPI VOID NTAPI HalDisableSystemInterrupt(ULONG Vector, KIRQL Irql);
+#if defined(_WIN64)
+NTKERNELAPI PVOID NTAPI PsGetProcessWow64Process(PEPROCESS Process);
+NTSYSAPI NTSTATUS NTAPI ExGetSystemFirmwareTable(ULONG FirmwareTableProviderSignature,
+                                                 ULONG FirmwareTableID,
+                                                 PVOID FirmwareTableBuffer,
+                                                 ULONG BufferLength,
+                                                 PULONG ReturnLength);
+#endif
 
 typedef struct _LC_NT_SPINLOCK
 {
@@ -207,6 +215,13 @@ lc_nt_create_thread(void (*routine)(void *), void *context, void **handle)
 }
 
 void
+lc_nt_set_thread_highpri(void *handle)
+{
+    if (handle)
+        KeSetPriorityThread((PKTHREAD)handle, LOW_REALTIME_PRIORITY);
+}
+
+void
 lc_nt_wait_thread(void *handle)
 {
     KeWaitForSingleObject(handle, Executive, KernelMode, FALSE, NULL);
@@ -353,7 +368,7 @@ lc_nt_alloc_pages(size_t size, uint64_t highest_address, int cache, uint64_t *pf
     size_t Index;
 
     Low.QuadPart = 0;
-    High.QuadPart = (LONGLONG)highest_address;
+    High.QuadPart = highest_address > (uint64_t)MAXLONGLONG ? MAXLONGLONG : (LONGLONG)highest_address;
     Skip.QuadPart = 0;
     Mdl = MmAllocatePagesForMdlEx(Low, High, Skip, size, LcNtCacheType(cache), MM_ALLOCATE_FULLY_REQUIRED);
     if (!Mdl)
@@ -371,6 +386,44 @@ lc_nt_alloc_pages(size_t size, uint64_t highest_address, int cache, uint64_t *pf
     return Mdl;
 }
 
+void *
+lc_nt_alloc_contiguous_pages(size_t size, uint64_t highest_address, int cache, uint64_t *pfns, size_t pfn_count)
+{
+    PHYSICAL_ADDRESS Low, High, Skip;
+    PPFN_NUMBER Pfn;
+    PMDL Mdl;
+    size_t Index;
+
+    if (!size || !pfn_count || !pfns)
+        return NULL;
+    Low.QuadPart = 0;
+    High.QuadPart = highest_address > (uint64_t)MAXLONGLONG ? MAXLONGLONG : (LONGLONG)highest_address;
+    Skip.QuadPart = (LONGLONG)size;
+    Mdl = MmAllocatePagesForMdlEx(Low, High, Skip, size, LcNtCacheType(cache),
+                                  MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS | MM_ALLOCATE_FULLY_REQUIRED);
+    if (!Mdl)
+        return NULL;
+    if (MmGetMdlByteCount(Mdl) < size)
+    {
+        MmFreePagesFromMdl(Mdl);
+        ExFreePool(Mdl);
+        return NULL;
+    }
+
+    Pfn = MmGetMdlPfnArray(Mdl);
+    for (Index = 0; Index < pfn_count; ++Index)
+    {
+        if (Index > 0 && Pfn[Index] != Pfn[0] + Index)
+        {
+            MmFreePagesFromMdl(Mdl);
+            ExFreePool(Mdl);
+            return NULL;
+        }
+        pfns[Index] = Pfn[Index];
+    }
+    return Mdl;
+}
+
 void
 lc_nt_free_pages(void *allocation)
 {
@@ -380,6 +433,63 @@ lc_nt_free_pages(void *allocation)
         return;
     MmFreePagesFromMdl(Mdl);
     ExFreePool(Mdl);
+}
+
+void *
+lc_nt_alloc_coherent(size_t size, uint64_t highest_address, int cache, uint64_t *phys_out)
+{
+    PHYSICAL_ADDRESS Low, High, Boundary;
+    PVOID Va;
+
+    if (phys_out)
+        *phys_out = 0;
+    if (!size)
+        return NULL;
+
+    Low.QuadPart = 0;
+    High.QuadPart = highest_address > (uint64_t)MAXLONGLONG ? MAXLONGLONG : (LONGLONG)highest_address;
+    Boundary.QuadPart = 0;
+    Va = MmAllocateContiguousMemorySpecifyCache(size, Low, High, Boundary, LcNtCacheType(cache));
+    if (!Va)
+        return NULL;
+    RtlZeroMemory(Va, size);
+    if (phys_out)
+        *phys_out = (uint64_t)MmGetPhysicalAddress(Va).QuadPart;
+    return Va;
+}
+
+void
+lc_nt_free_coherent(void *va, size_t size, int cache)
+{
+    if (!va)
+        return;
+    MmFreeContiguousMemorySpecifyCache(va, size, LcNtCacheType(cache));
+}
+
+uint64_t
+lc_nt_virt_to_phys(const void *va)
+{
+    if (!va)
+        return 0;
+    return (uint64_t)MmGetPhysicalAddress((PVOID)va).QuadPart;
+}
+
+uint64_t
+lc_nt_total_ram_pages(void)
+{
+    PPHYSICAL_MEMORY_RANGE Ranges;
+    uint64_t TotalBytes = 0;
+    ULONG Index;
+
+    Ranges = MmGetPhysicalMemoryRanges();
+    if (!Ranges)
+        return (2ULL * 1024 * 1024 * 1024) >> PAGE_SHIFT;
+
+    for (Index = 0; Ranges[Index].BaseAddress.QuadPart || Ranges[Index].NumberOfBytes.QuadPart; ++Index)
+        TotalBytes += (uint64_t)Ranges[Index].NumberOfBytes.QuadPart;
+    ExFreePool(Ranges);
+
+    return TotalBytes ? (TotalBytes >> PAGE_SHIFT) : ((2ULL * 1024 * 1024 * 1024) >> PAGE_SHIFT);
 }
 
 static MEMORY_CACHING_TYPE
@@ -405,6 +515,8 @@ lc_nt_map_pfns(const uint64_t *pfns, size_t count, int cache, int user, void **m
     PMDL Mdl;
     size_t Index;
 
+    if (map_cookie)
+        *map_cookie = NULL;
     if (!count || count > (MAXULONG >> PAGE_SHIFT))
         return NULL;
 
@@ -441,7 +553,22 @@ lc_nt_map_pfns(const uint64_t *pfns, size_t count, int cache, int user, void **m
         return NULL;
     }
 
-    *map_cookie = Mdl;
+#if defined(_WIN64)
+    if (user && PsGetProcessWow64Process(PsGetCurrentProcess()) != NULL)
+    {
+        ULONG64 Va = (ULONG64)(ULONG_PTR)Address;
+        ULONG64 MapBytes = (ULONG64)count << PAGE_SHIFT;
+        if (Va >= 0x100000000ULL || MapBytes > 0x100000000ULL - Va)
+        {
+            MmUnmapLockedPages(Address, Mdl);
+            ExFreePoolWithTag(Mdl, LC_NT_TAG);
+            return NULL;
+        }
+    }
+#endif
+
+    if (map_cookie)
+        *map_cookie = Mdl;
     return Address;
 }
 
@@ -453,6 +580,71 @@ lc_nt_unmap_pfns(void *va, void *map_cookie)
     if (!va || !Mdl)
         return;
     MmUnmapLockedPages(va, Mdl);
+    ExFreePoolWithTag(Mdl, LC_NT_TAG);
+}
+
+void *
+lc_nt_ref_current_process(void)
+{
+    PEPROCESS Process = PsGetCurrentProcess();
+
+    if (Process)
+        ObReferenceObject(Process);
+    return Process;
+}
+
+void
+lc_nt_deref_process(void *process)
+{
+    if (process)
+        ObDereferenceObject(process);
+}
+
+void
+lc_nt_unmap_user_pfns(void *va, void *map_cookie, void *owner_process)
+{
+    PMDL Mdl = map_cookie;
+    PEPROCESS Target = owner_process;
+    KAPC_STATE ApcState;
+    BOOLEAN Attached = FALSE;
+    BOOLEAN DoUnmap = (va != NULL);
+
+    if (!Mdl)
+        return;
+
+    if (DoUnmap)
+    {
+        if (Target && Target != PsGetCurrentProcess())
+        {
+            /* Only attach and unmap if the owning process is still live; once
+             * exited its user address space is already torn down and attaching
+             * to call MmUnmapLockedPages can assert on checked kernels. */
+            if (PsGetProcessExitStatus(Target) == STATUS_PENDING)
+            {
+                KeStackAttachProcess((PKPROCESS)Target, &ApcState);
+                Attached = TRUE;
+            }
+            else
+            {
+                DoUnmap = FALSE;
+            }
+        }
+        if (DoUnmap)
+        {
+            _SEH2_TRY
+            {
+                MmUnmapLockedPages(va, Mdl);
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                /* Target process may already be tearing down its address space; still free MDL below. */
+            }
+            _SEH2_END;
+        }
+        if (Attached)
+            KeUnstackDetachProcess(&ApcState);
+    }
+
     ExFreePoolWithTag(Mdl, LC_NT_TAG);
 }
 
@@ -607,6 +799,71 @@ lc_nt_free_file(void *data)
         ExFreePoolWithTag(data, LC_NT_TAG);
 }
 
+int
+lc_nt_get_acpi_table(const char *signature4, void **data, size_t *size)
+{
+#if defined(_WIN64)
+    ULONG TableId = 0;
+    ULONG Length = 0;
+    ULONG Returned = 0;
+    ULONG HeaderLength = 0;
+    NTSTATUS Status;
+    PVOID Buffer;
+
+    if (data)
+        *data = NULL;
+    if (size)
+        *size = 0;
+    if (!signature4 || !data || !size)
+        return -22;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return -22;
+
+    RtlCopyMemory(&TableId, signature4, sizeof(TableId));
+    Status = ExGetSystemFirmwareTable(0x41435049UL /* 'ACPI' */, TableId, NULL, 0, &Length);
+    if (Status != STATUS_BUFFER_TOO_SMALL)
+        return -2;
+    if (Length < 36 || Length > (16U * 1024U * 1024U))
+        return -22;
+
+    Buffer = ExAllocatePoolWithTag(NonPagedPool, Length, LC_NT_TAG);
+    if (!Buffer)
+        return -12;
+
+    Status = ExGetSystemFirmwareTable(0x41435049UL /* 'ACPI' */, TableId, Buffer, Length, &Returned);
+    if (!NT_SUCCESS(Status) || Returned < 36 || Returned > Length)
+    {
+        ExFreePoolWithTag(Buffer, LC_NT_TAG);
+        return -5;
+    }
+
+    RtlCopyMemory(&HeaderLength, (const UCHAR *)Buffer + 4, sizeof(HeaderLength));
+    if (HeaderLength < 36 || HeaderLength > Returned)
+    {
+        ExFreePoolWithTag(Buffer, LC_NT_TAG);
+        return -22;
+    }
+
+    *data = Buffer;
+    *size = HeaderLength;
+    return 0;
+#else
+    if (data)
+        *data = NULL;
+    if (size)
+        *size = 0;
+    UNREFERENCED_PARAMETER(signature4);
+    return -95;
+#endif
+}
+
+void
+lc_nt_free_acpi_table(void *data)
+{
+    if (data)
+        ExFreePoolWithTag(data, LC_NT_TAG);
+}
+
 void
 lc_nt_irq_mask(uint32_t vector, uint8_t irql)
 {
@@ -675,7 +932,7 @@ lc_nt_rcu_read_lock(void)
 
     if (OldIrql < DISPATCH_LEVEL)
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    Cpu = KeGetCurrentProcessorNumber();
+    Cpu = KeGetCurrentProcessorNumberEx(NULL);
     if (Cpu >= LC_NT_MAX_CPUS)
         return;
     if (LcNtRcuNesting[Cpu]++ == 0)
@@ -685,7 +942,7 @@ lc_nt_rcu_read_lock(void)
 void
 lc_nt_rcu_read_unlock(void)
 {
-    ULONG Cpu = KeGetCurrentProcessorNumber();
+    ULONG Cpu = KeGetCurrentProcessorNumberEx(NULL);
 
     if (Cpu >= LC_NT_MAX_CPUS || !LcNtRcuNesting[Cpu])
         return;
@@ -697,6 +954,18 @@ void
 lc_nt_memory_barrier(void)
 {
     KeMemoryBarrier();
+}
+
+uint8_t
+lc_nt_read8(volatile void *address)
+{
+    return READ_REGISTER_UCHAR((volatile UCHAR *)address);
+}
+
+uint16_t
+lc_nt_read16(volatile void *address)
+{
+    return READ_REGISTER_USHORT((volatile USHORT *)address);
 }
 
 uint32_t
@@ -717,6 +986,18 @@ lc_nt_read64(volatile void *address)
 }
 
 void
+lc_nt_write8(volatile void *address, uint8_t value)
+{
+    WRITE_REGISTER_UCHAR((volatile UCHAR *)address, value);
+}
+
+void
+lc_nt_write16(volatile void *address, uint16_t value)
+{
+    WRITE_REGISTER_USHORT((volatile USHORT *)address, value);
+}
+
+void
 lc_nt_write32(volatile void *address, uint32_t value)
 {
     WRITE_REGISTER_ULONG((volatile ULONG *)address, value);
@@ -730,12 +1011,78 @@ lc_nt_write64(volatile void *address, uint64_t value)
     KeMemoryBarrier();
 }
 
+uint8_t
+lc_nt_io_read8(uint16_t port)
+{
+#if defined(_M_IX86) || defined(_M_AMD64)
+    return READ_PORT_UCHAR((PUCHAR)(ULONG_PTR)port);
+#else
+    UNREFERENCED_PARAMETER(port);
+    return 0xFF;
+#endif
+}
+
+uint16_t
+lc_nt_io_read16(uint16_t port)
+{
+#if defined(_M_IX86) || defined(_M_AMD64)
+    return READ_PORT_USHORT((PUSHORT)(ULONG_PTR)port);
+#else
+    UNREFERENCED_PARAMETER(port);
+    return 0xFFFF;
+#endif
+}
+
+uint32_t
+lc_nt_io_read32(uint16_t port)
+{
+#if defined(_M_IX86) || defined(_M_AMD64)
+    return READ_PORT_ULONG((PULONG)(ULONG_PTR)port);
+#else
+    UNREFERENCED_PARAMETER(port);
+    return 0xFFFFFFFFU;
+#endif
+}
+
+void
+lc_nt_io_write8(uint16_t port, uint8_t value)
+{
+#if defined(_M_IX86) || defined(_M_AMD64)
+    WRITE_PORT_UCHAR((PUCHAR)(ULONG_PTR)port, value);
+#else
+    UNREFERENCED_PARAMETER(port);
+    UNREFERENCED_PARAMETER(value);
+#endif
+}
+
+void
+lc_nt_io_write16(uint16_t port, uint16_t value)
+{
+#if defined(_M_IX86) || defined(_M_AMD64)
+    WRITE_PORT_USHORT((PUSHORT)(ULONG_PTR)port, value);
+#else
+    UNREFERENCED_PARAMETER(port);
+    UNREFERENCED_PARAMETER(value);
+#endif
+}
+
+void
+lc_nt_io_write32(uint16_t port, uint32_t value)
+{
+#if defined(_M_IX86) || defined(_M_AMD64)
+    WRITE_PORT_ULONG((PULONG)(ULONG_PTR)port, value);
+#else
+    UNREFERENCED_PARAMETER(port);
+    UNREFERENCED_PARAMETER(value);
+#endif
+}
+
 void
 lc_nt_log(int level, const char *text)
 {
     if (level > 6)
         return;
-    DbgPrint("%s", text);
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", text);
 }
 
 void

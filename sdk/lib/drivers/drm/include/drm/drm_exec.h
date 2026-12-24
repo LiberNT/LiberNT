@@ -74,15 +74,19 @@ drm_exec_obj(struct drm_exec *exec, unsigned long index)
 /* Helper for drm_exec_for_each_locked_object(). Internal use only. */
 #define __drm_exec_for_each_locked_object(exec, obj, __index)		\
 	for (unsigned long __index = 0; ((obj) = drm_exec_obj(exec, __index)); ++__index)
+#define __drm_exec_for_each_locked_object_2(exec, obj)			\
+	__drm_exec_for_each_locked_object(exec, obj, __UNIQUE_ID(drm_exec))
+#define __drm_exec_for_each_locked_object_3(exec, index, obj)		\
+	for ((index) = 0; ((obj) = drm_exec_obj(exec, (index))); ++(index))
+#define __drm_exec_for_each_pick(_1, _2, _3, NAME, ...) NAME
 /**
  * drm_exec_for_each_locked_object - iterate over all the locked objects
- * @exec: drm_exec object
- * @obj: the current GEM object
- *
- * Iterate over all the locked GEM objects inside the drm_exec object.
+ * Supports both Linux 6.12 3-arg (exec, index, obj) and newer 2-arg (exec, obj).
  */
-#define drm_exec_for_each_locked_object(exec, obj)			\
-	__drm_exec_for_each_locked_object(exec, obj, __UNIQUE_ID(drm_exec))
+#define drm_exec_for_each_locked_object(...)				\
+	__drm_exec_for_each_pick(__VA_ARGS__,				\
+				 __drm_exec_for_each_locked_object_3,	\
+				 __drm_exec_for_each_locked_object_2)(__VA_ARGS__)
 
 /* Helper for drm_exec_for_each_locked_object_reverse(). Internal use only. */
 #define __drm_exec_for_each_locked_object_reverse(exec, obj, __index)	\

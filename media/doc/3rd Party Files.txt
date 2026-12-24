@@ -104,6 +104,34 @@ License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git
 Modifications: no code copied; VBT block IDs, field offsets, the supported PCI IDs and the Gen 7 render register allow-list restated in LiberNT's own code
 
+Title: Radeon Evergreen and Northern Islands display and render driver
+Path: drivers/directx/radeon/upstream
+Used Version: Linux v6.12 (adc218676eef25575469234709c2d87185ca223a), drivers/gpu/drm/radeon
+License: MIT, including the MIT option of GPL-2.0 OR MIT for radeon_test.c
+URL: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/gpu/drm/radeon?h=v6.12
+Modifications: __LIBERNT__ selects the NT PCI, BIOS, interrupt, memory, fence and scanout adaptations. The three generated/*_reg_safe.h files are mkregtable output for reg_srcs/{cayman,evergreen,r600}.
+
+Title: Radeon DRM, TTM and user/kernel interface headers
+Path: sdk/lib/drivers/drm
+Used Version: Linux v6.12 (adc218676eef25575469234709c2d87185ca223a), drivers/gpu/drm/{drm_buddy.c,drm_suballoc.c,ttm}, include/drm and include/uapi/drm
+License: MIT, selecting MIT for files offered under GPL-2.0 OR MIT
+URL: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/?h=v6.12
+Modifications: __LIBERNT__ selects the allocator, mapping, memory type and UAPI adaptations. This entry covers the Radeon additions alongside the existing shared DRM sources.
+
+Title: AMD Radeon microcode
+Path: drivers/directx/radeon/fw
+Used Version: Debian firmware-amd-graphics 20250410-2, radeon/*.bin (43 files, SHA256SUMS)
+License: AMD binary redistribution terms (drivers/directx/radeon/fw/LICENCE.radeon.txt, Debian copyright section binary-redist-AMD-restrictive)
+URL: https://sources.debian.org/src/firmware-nonfree/20250410-2/radeon/
+Modifications: none
+
+Title: Mesa Gallium R600 for LiberNT
+Path: submodules/patches/radeon-hd6450
+Used Version: libernt-mesa 2830638d42d6efa69d6e893eaef044c49ac7fe21
+License: per-file Mesa notices (docs/license.rst), MIT and GPL-3.0-or-later for added files as marked
+URL: https://github.com/LiberNT/libernt-mesa/tree/2830638d42d6efa69d6e893eaef044c49ac7fe21
+Modifications: LoongArch64 CMake profile from 7d3f3b1014db5cc8fbdfacd90150dc0b565c2048, followed by the local R600 transport, D3D10/11 and UVD patches in numeric order. See the patch directory for the application procedure.
+
 Title: Imagination PowerVR Rogue firmware
 Path: drivers/directx/powervr/fw
 Used Version: rogue_36.29.52.182_v1.fw (linux-firmware 8a58f81)

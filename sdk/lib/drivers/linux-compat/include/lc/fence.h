@@ -98,6 +98,8 @@ int dma_fence_add_callback(struct dma_fence *fence, struct dma_fence_cb *cb, dma
 bool dma_fence_remove_callback(struct dma_fence *fence, struct dma_fence_cb *cb);
 signed long dma_fence_default_wait(struct dma_fence *fence, bool intr, signed long timeout);
 signed long dma_fence_wait_timeout(struct dma_fence *fence, bool intr, signed long timeout);
+signed long dma_fence_wait_any_timeout(struct dma_fence **fences, uint32_t count, bool intr,
+                                       signed long timeout, uint32_t *idx);
 static inline signed long dma_fence_wait(struct dma_fence *fence, bool intr)
 {
     signed long ret = dma_fence_wait_timeout(fence, intr, MAX_SCHEDULE_TIMEOUT);
@@ -215,11 +217,15 @@ struct ww_class { int dummy; };
 struct ww_acquire_ctx
 {
     struct ww_class *ww_class;
+    u64 stamp;
     unsigned int acquired;
+    unsigned int done_acquire;
 };
 struct ww_mutex
 {
-    struct mutex base;
+    spinlock_t lc_lock;
+    wait_queue_head_t lc_wq;
+    void *lc_owner;
     struct ww_acquire_ctx *ctx;
 };
 #define DEFINE_WW_CLASS(name) struct ww_class name = { 0 }
@@ -227,19 +233,25 @@ struct ww_mutex
 static inline void ww_mutex_init(struct ww_mutex *lock, struct ww_class *ww_class)
 {
     (void)ww_class;
-    lc_mutex_init(&lock->base);
+    spin_lock_init(&lock->lc_lock);
+    lc_init_waitqueue_head(&lock->lc_wq);
+    lock->lc_owner = NULL;
     lock->ctx = NULL;
 }
 void ww_acquire_init(struct ww_acquire_ctx *ctx, struct ww_class *ww_class);
 void ww_acquire_fini(struct ww_acquire_ctx *ctx);
-static inline void ww_acquire_done(struct ww_acquire_ctx *ctx) { (void)ctx; }
+static inline void ww_acquire_done(struct ww_acquire_ctx *ctx)
+{
+    if (ctx)
+        ctx->done_acquire = 1;
+}
 int ww_mutex_lock(struct ww_mutex *lock, struct ww_acquire_ctx *ctx);
+void ww_mutex_lock_slow(struct ww_mutex *lock, struct ww_acquire_ctx *ctx);
 static inline int ww_mutex_lock_interruptible(struct ww_mutex *lock, struct ww_acquire_ctx *ctx) { return ww_mutex_lock(lock, ctx); }
-static inline void ww_mutex_lock_slow(struct ww_mutex *lock, struct ww_acquire_ctx *ctx) { (void)ww_mutex_lock(lock, ctx); }
-static inline int ww_mutex_lock_slow_interruptible(struct ww_mutex *lock, struct ww_acquire_ctx *ctx) { return ww_mutex_lock(lock, ctx); }
+static inline int ww_mutex_lock_slow_interruptible(struct ww_mutex *lock, struct ww_acquire_ctx *ctx) { ww_mutex_lock_slow(lock, ctx); return 0; }
 int ww_mutex_trylock(struct ww_mutex *lock, struct ww_acquire_ctx *ctx);
 void ww_mutex_unlock(struct ww_mutex *lock);
-static inline bool ww_mutex_is_locked(struct ww_mutex *lock) { return lc_mutex_is_locked(&lock->base); }
+static inline bool ww_mutex_is_locked(struct ww_mutex *lock) { return READ_ONCE(lock->lc_owner) != NULL; }
 static inline void ww_mutex_destroy(struct ww_mutex *lock) { (void)lock; }
 
 enum dma_resv_usage
@@ -269,8 +281,8 @@ void dma_resv_init(struct dma_resv *obj);
 void dma_resv_fini(struct dma_resv *obj);
 static inline int dma_resv_lock(struct dma_resv *obj, struct ww_acquire_ctx *ctx) { return ww_mutex_lock(&obj->lock, ctx); }
 static inline int dma_resv_lock_interruptible(struct dma_resv *obj, struct ww_acquire_ctx *ctx) { return ww_mutex_lock(&obj->lock, ctx); }
-static inline void dma_resv_lock_slow(struct dma_resv *obj, struct ww_acquire_ctx *ctx) { (void)ww_mutex_lock(&obj->lock, ctx); }
-static inline int dma_resv_lock_slow_interruptible(struct dma_resv *obj, struct ww_acquire_ctx *ctx) { return ww_mutex_lock(&obj->lock, ctx); }
+static inline void dma_resv_lock_slow(struct dma_resv *obj, struct ww_acquire_ctx *ctx) { ww_mutex_lock_slow(&obj->lock, ctx); }
+static inline int dma_resv_lock_slow_interruptible(struct dma_resv *obj, struct ww_acquire_ctx *ctx) { ww_mutex_lock_slow(&obj->lock, ctx); return 0; }
 static inline bool dma_resv_trylock(struct dma_resv *obj) { return ww_mutex_trylock(&obj->lock, NULL); }
 static inline void dma_resv_unlock(struct dma_resv *obj) { ww_mutex_unlock(&obj->lock); }
 static inline bool dma_resv_is_locked(struct dma_resv *obj) { return ww_mutex_is_locked(&obj->lock); }
@@ -279,6 +291,7 @@ static inline struct ww_acquire_ctx *dma_resv_locking_ctx(struct dma_resv *obj) 
 #define dma_resv_assert_held(obj) do { (void)(obj); } while (0)
 int dma_resv_reserve_fences(struct dma_resv *obj, unsigned int num_fences);
 void dma_resv_add_fence(struct dma_resv *obj, struct dma_fence *fence, enum dma_resv_usage usage);
+int dma_resv_copy_fences(struct dma_resv *dst, struct dma_resv *src);
 bool dma_resv_test_signaled(struct dma_resv *obj, enum dma_resv_usage usage);
 long dma_resv_wait_timeout(struct dma_resv *obj, enum dma_resv_usage usage, bool intr, unsigned long timeout);
 int dma_resv_get_singleton(struct dma_resv *obj, enum dma_resv_usage usage, struct dma_fence **fence);
@@ -290,29 +303,41 @@ struct dma_resv_iter
     enum dma_resv_usage fence_usage;
     unsigned int index;
     bool is_restarted;
+    struct dma_resv_entry *lc_snapshot;
+    unsigned int lc_snapshot_count;
 };
 static inline void dma_resv_iter_begin(struct dma_resv_iter *cursor, struct dma_resv *obj, enum dma_resv_usage usage)
 {
     cursor->obj = obj;
     cursor->usage = usage;
     cursor->fence = NULL;
+    cursor->fence_usage = DMA_RESV_USAGE_KERNEL;
     cursor->index = 0;
     cursor->is_restarted = true;
+    cursor->lc_snapshot = NULL;
+    cursor->lc_snapshot_count = 0;
 }
-static inline void dma_resv_iter_end(struct dma_resv_iter *cursor) { (void)cursor; }
+void dma_resv_iter_end(struct dma_resv_iter *cursor);
 static inline enum dma_resv_usage dma_resv_iter_usage(struct dma_resv_iter *cursor) { return cursor->fence_usage; }
 static inline bool dma_resv_iter_is_restarted(struct dma_resv_iter *cursor) { return cursor->is_restarted; }
 struct dma_fence *dma_resv_iter_first(struct dma_resv_iter *cursor);
 struct dma_fence *dma_resv_iter_next(struct dma_resv_iter *cursor);
+struct dma_fence *dma_resv_iter_first_unlocked(struct dma_resv_iter *cursor);
+struct dma_fence *dma_resv_iter_next_unlocked(struct dma_resv_iter *cursor);
 #define dma_resv_for_each_fence(cursor, obj, usage, fence) \
     for (dma_resv_iter_begin(cursor, obj, usage), fence = dma_resv_iter_first(cursor); fence; fence = dma_resv_iter_next(cursor))
+#define dma_resv_for_each_fence_unlocked(cursor, fence) \
+    for (fence = dma_resv_iter_first_unlocked(cursor); fence; fence = dma_resv_iter_next_unlocked(cursor))
 
 struct inode;
+struct address_space { int dummy; };
+struct mm_struct { int dummy; };
 struct file_operations;
 struct file
 {
     void *private_data;
     const struct file_operations *f_op;
+    struct address_space *f_mapping;
 };
 struct poll_table_struct;
 struct vm_area_struct
@@ -325,12 +350,90 @@ struct vm_area_struct
     void *vm_private_data;
     const void *vm_ops;
     struct file *vm_file;
+    struct mm_struct *vm_mm;
     void *lc_cookie;
 };
+struct vm_fault
+{
+    struct vm_area_struct *vma;
+    unsigned int flags;
+    pgoff_t pgoff;
+    unsigned long address;
+};
+#define VM_FAULT_OOM 0x0001u
+#define VM_FAULT_SIGBUS 0x0002u
+#define VM_FAULT_NOPAGE 0x0100u
+#define VM_FAULT_RETRY 0x0400u
+#define VM_FAULT_ERROR (VM_FAULT_OOM | VM_FAULT_SIGBUS)
+#define FAULT_FLAG_ALLOW_RETRY 0x04u
+#define FAULT_FLAG_RETRY_NOWAIT 0x08u
+#define FAULT_FLAG_TRIED 0x20u
+static inline bool fault_flag_allow_retry_first(unsigned int flags)
+{
+    return (flags & FAULT_FLAG_ALLOW_RETRY) && !(flags & FAULT_FLAG_TRIED);
+}
+static inline void mmap_read_unlock(struct mm_struct *mm) { (void)mm; }
+static inline unsigned long vma_pages(const struct vm_area_struct *vma)
+{
+    return (vma->vm_end - vma->vm_start) >> PAGE_SHIFT;
+}
+static inline bool is_cow_mapping(unsigned long flags) { return (flags & VM_SHARED) == 0; }
+static inline void vm_flags_set(struct vm_area_struct *vma, unsigned long flags) { vma->vm_flags |= flags; }
+static inline void vm_flags_clear(struct vm_area_struct *vma, unsigned long flags) { vma->vm_flags &= ~flags; }
+
+struct dma_buf_ops;
+struct dma_buf
+{
+    size_t size;
+    struct file *file;
+    const struct dma_buf_ops *ops;
+    struct dma_resv *resv;
+    struct list_head attachments;
+    void *priv;
+};
+struct dma_buf_attachment
+{
+    struct dma_buf *dmabuf;
+    struct device *dev;
+    void *priv;
+    bool peer2peer;
+};
+static inline bool dma_buf_is_dynamic(struct dma_buf *dmabuf) { (void)dmabuf; return false; }
+static inline int dma_buf_pin(struct dma_buf_attachment *attach) { (void)attach; return 0; }
+static inline void dma_buf_unpin(struct dma_buf_attachment *attach) { (void)attach; }
+static inline void dma_buf_move_notify(struct dma_buf *dmabuf) { (void)dmabuf; }
+static inline struct sg_table *dma_buf_map_attachment(struct dma_buf_attachment *attach, enum dma_data_direction dir)
+{
+    (void)attach; (void)dir;
+    return ERR_PTR(-EOPNOTSUPP);
+}
+static inline void dma_buf_unmap_attachment(struct dma_buf_attachment *attach, struct sg_table *sg_table, enum dma_data_direction dir)
+{
+    (void)attach; (void)sg_table; (void)dir;
+}
+static inline vm_fault_t vmf_insert_pfn_prot(struct vm_area_struct *vma, unsigned long addr, unsigned long pfn, pgprot_t pgprot)
+{
+    (void)vma;
+    (void)addr;
+    (void)pfn;
+    (void)pgprot;
+    return VM_FAULT_NOPAGE;
+}
+static inline void unmap_mapping_range(struct address_space *mapping, loff_t holebegin, loff_t holelen, int even_cows)
+{
+    (void)mapping;
+    (void)holebegin;
+    (void)holelen;
+    (void)even_cows;
+}
+#define VM_FAULT_MAJOR 0x0004u
+typedef void *fl_owner_t;
+#define FOP_UNSIGNED_OFFSET (1U << 0)
 struct file_operations
 {
     void *owner;
     int (*open)(struct inode *inode, struct file *file);
+    int (*flush)(struct file *file, fl_owner_t id);
     int (*release)(struct inode *inode, struct file *file);
     ssize_t (*read)(struct file *file, char __user *buf, size_t count, loff_t *pos);
     loff_t (*llseek)(struct file *file, loff_t offset, int whence);
@@ -339,6 +442,7 @@ struct file_operations
     int (*mmap)(struct file *file, struct vm_area_struct *vma);
     unsigned int (*poll)(struct file *file, struct poll_table_struct *wait);
     ssize_t (*write)(struct file *file, const char __user *buf, size_t count, loff_t *pos);
+    unsigned int fop_flags;
 };
 #define O_CLOEXEC 02000000
 #define O_RDWR 02
@@ -355,9 +459,30 @@ static inline struct file *anon_inode_getfile(const char *name, const struct fil
     (void)flags;
     return ERR_PTR(-ENOSYS);
 }
+static inline struct file *shmem_file_setup(const char *name, loff_t size, unsigned long flags)
+{
+    (void)name;
+    (void)size;
+    (void)flags;
+    return ERR_PTR(-EOPNOTSUPP);
+}
+static inline gfp_t mapping_gfp_mask(struct address_space *mapping)
+{
+    (void)mapping;
+    return GFP_KERNEL;
+}
+static inline struct page *shmem_read_mapping_page_gfp(struct address_space *mapping, pgoff_t index, gfp_t gfp)
+{
+    (void)mapping;
+    (void)index;
+    (void)gfp;
+    return ERR_PTR(-EOPNOTSUPP);
+}
 struct fd { struct file *file; };
 #define fd_file(f) ((f).file)
 #define fd_empty(f) (!(f).file)
+static inline struct fd fdget(unsigned int fd) { (void)fd; return (struct fd){ NULL }; }
+static inline void fdput(struct fd f) { (void)f; }
 DEFINE_CLASS(fd, struct fd, (void)_T, ((struct fd){ fget(fd) }), int fd)
 struct sync_file { struct file *file; };
 static inline struct sync_file *sync_file_create(struct dma_fence *fence) { (void)fence; return NULL; }

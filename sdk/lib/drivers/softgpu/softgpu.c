@@ -2765,7 +2765,12 @@ SoftGpuDdiCreateAllocation(
             goto Rollback;
         }
         if (pInfo->pPrivateDriverData != NULL &&
+#ifdef SOFTGPU_PLATFORM_HARDWARE_3D
+            pInfo->PrivateDriverDataSize >= sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA) &&
+            pInfo->PrivateDriverDataSize <= 4096u &&
+#else
             pInfo->PrivateDriverDataSize == sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA) &&
+#endif
             ((const SOFTGPU_SWD3D_ALLOCATION_DATA *)pInfo->pPrivateDriverData)->Magic ==
                 SOFTGPU_SWD3D_ALLOCATION_MAGIC)
         {

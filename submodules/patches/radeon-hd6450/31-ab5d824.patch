@@ -1,0 +1,41 @@
+From ab5d824a73520b6b1d247407af83ccccc1d6022c Mon Sep 17 00:00:00 2001
+From: ChenghaoLiu <linkmecry@gmail.com>
+Date: Mon, 21 Dec 2026 11:37:37 +0800
+Subject: [PATCH] [r600] Link LLVM and zlib deps into d3d10r600 when built
+ alongside LLVMpipe/V3D
+
+---
+ cmake/R600Targets.cmake | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/cmake/R600Targets.cmake b/cmake/R600Targets.cmake
+index 8b51d78..2ba9e35 100644
+--- a/cmake/R600Targets.cmake
++++ b/cmake/R600Targets.cmake
+@@ -234,12 +234,23 @@ target_link_libraries(d3d10r600 PRIVATE
+     "-ladvapi32"
+     ${MESA_LINK_SYNCHRONIZATION}
+     "-lws2_32")
++if(MESA_V3D)
++    target_link_libraries(d3d10r600 PRIVATE
++        "${MESA_LIBERNT_BUILD_DIR}/sdk/lib/3rdparty/zlib/libzlib.a")
++endif()
+ if(MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64")
+     target_link_libraries(d3d10r600 PRIVATE
+         mesa_util_clflush
+         mesa_util_clflushopt
+         mesa_sse41)
+ endif()
++if(MESA_LLVMPIPE)
++    target_link_libraries(d3d10r600 PRIVATE
++        ${MESA_LLVM_LIBRARIES}
++        "-pthread"
++        "-lntdll"
++        "-lpsapi")
++endif()
+ set_target_properties(d3d10r600 PROPERTIES
+     PREFIX ""
+     LINKER_LANGUAGE CXX
+-- 
+2.47.3
+

@@ -30,6 +30,7 @@ static inline ktime_t ktime_get(void) { return (ktime_t)lc_nt_time_ns(); }
 #define ktime_get_boottime() ktime_get()
 #define ktime_get_mono_fast_ns() ((u64)ktime_get())
 #define ktime_get_ns() ((u64)ktime_get())
+#define ktime_get_boottime_ns() ((u64)ktime_get())
 #define ktime_get_raw_ns() ((u64)ktime_get())
 static inline ktime_t ktime_set(s64 secs, unsigned long nsecs) { return secs * NSEC_PER_SEC + (s64)nsecs; }
 static inline ktime_t ktime_add(ktime_t a, ktime_t b) { return a + b; }
@@ -140,6 +141,7 @@ struct timer_list
     unsigned long expires;
     int initialized;
 };
+static inline int timer_pending(const struct timer_list *timer) { return timer && timer->initialized && timer->expires != 0; }
 
 struct delayed_work
 {
@@ -191,13 +193,47 @@ struct workqueue_struct *lc_system_wq(void);
 
 #define INIT_WORK(w, f) lc_init_work(w, f)
 #define INIT_DELAYED_WORK(w, f) lc_init_delayed_work(w, f)
+#define __DELAYED_WORK_INITIALIZER(n, f, t) { .work = { .func = (f) } }
 #define INIT_WORK_ONSTACK(w, f) lc_init_work(w, f)
 #define destroy_work_on_stack(w) do { (void)(w); } while (0)
 #define alloc_workqueue(fmt, flags, max_active, ...) lc_alloc_workqueue(fmt, flags, max_active)
 #define alloc_ordered_workqueue(fmt, flags, ...) lc_alloc_workqueue(fmt, (flags) | __WQ_ORDERED, 1)
+#define create_singlethread_workqueue(name) lc_alloc_workqueue(name, __WQ_ORDERED, 1)
 #define alloc_ordered_workqueue_lockdep_map(fmt, flags, map, ...) lc_alloc_workqueue(fmt, (flags) | __WQ_ORDERED, 1)
 #define destroy_workqueue(wq) lc_destroy_workqueue(wq)
 #define queue_work(wq, w) lc_queue_work(wq, w)
+#define queue_work_node(node, wq, w) ((void)(node), lc_queue_work(wq, w))
+
+enum hrtimer_restart
+{
+    HRTIMER_NORESTART = 0,
+    HRTIMER_RESTART = 1,
+};
+enum hrtimer_mode
+{
+    HRTIMER_MODE_ABS = 0,
+    HRTIMER_MODE_REL = 1,
+};
+struct hrtimer
+{
+    enum hrtimer_restart (*function)(struct hrtimer *);
+    ktime_t expires;
+};
+static inline void hrtimer_init(struct hrtimer *timer, int clock_id, enum hrtimer_mode mode)
+{
+    (void)clock_id;
+    (void)mode;
+    memset(timer, 0, sizeof(*timer));
+}
+static inline void hrtimer_start(struct hrtimer *timer, ktime_t tim, enum hrtimer_mode mode)
+{
+    (void)mode;
+    timer->expires = tim;
+}
+static inline int hrtimer_cancel(struct hrtimer *timer) { (void)timer; return 0; }
+static inline int hrtimer_try_to_cancel(struct hrtimer *timer) { (void)timer; return 0; }
+static inline u64 hrtimer_forward_now(struct hrtimer *timer, ktime_t interval) { (void)timer; (void)interval; return 0; }
+#define CLOCK_MONOTONIC 1
 #define queue_delayed_work(wq, w, d) lc_queue_delayed_work(wq, w, d)
 #define mod_delayed_work(wq, w, d) lc_mod_delayed_work(wq, w, d)
 #define schedule_work(w) lc_queue_work(system_wq, w)

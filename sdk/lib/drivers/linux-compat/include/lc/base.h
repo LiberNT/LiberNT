@@ -53,6 +53,12 @@ typedef long __kernel_long_t;
 typedef int pid_t;
 typedef unsigned short umode_t;
 typedef intptr_t ssize_t;
+typedef unsigned long pgoff_t;
+typedef unsigned int vm_fault_t;
+typedef unsigned int uint;
+typedef unsigned long ulong;
+typedef unsigned short ushort;
+typedef unsigned char unchar;
 
 #define __user
 #define __iomem
@@ -95,6 +101,7 @@ typedef intptr_t ssize_t;
 #define EXPORT_SYMBOL(x)
 #define EXPORT_SYMBOL_GPL(x)
 #define EXPORT_SYMBOL_IF_KUNIT(x)
+#define EXPORT_SYMBOL_FOR_TESTS_ONLY(x)
 #define VISIBLE_IF_KUNIT static
 #define module_init(fn) int __LC_CAT(lc_module_init_, fn)(void) { return fn(); }
 #define module_exit(fn) void __LC_CAT(lc_module_exit_, fn)(void) { fn(); }
@@ -178,12 +185,28 @@ void lc_compat_exit(void);
 #define round_down(x, y) ((x) & ~((typeof(x))((y) - 1)))
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
 #define DIV_ROUND_UP_ULL(n, d) DIV_ROUND_UP((unsigned long long)(n), (d))
+#define DIV_ROUND_DOWN_ULL(ll, d) ({ unsigned long long _tmp = (ll); do_div(_tmp, d); _tmp; })
+#define HZ_PER_MHZ 1000000UL
 #define DIV_ROUND_CLOSEST(x, d) (((x) + ((d) / 2)) / (d))
 #define roundup(x, y) ((((x) + ((y) - 1)) / (y)) * (y))
 #define rounddown(x, y) ((x) - ((x) % (y)))
 #define do_div(n, base) ({ u32 __base = (base); u32 __rem = (u32)((n) % __base); (n) = (n) / __base; __rem; })
 #define div_u64(a, b) ((u64)(a) / (u32)(b))
+#define div_s64(a, b) ((s64)(a) / (s32)(b))
 #define div64_u64(a, b) ((u64)(a) / (u64)(b))
+#define div64_s64(a, b) ((s64)(a) / (s64)(b))
+static inline u64 div_u64_rem(u64 dividend, u32 divisor, u32 *remainder)
+{
+    if (remainder)
+        *remainder = (u32)(dividend % divisor);
+    return dividend / divisor;
+}
+static inline u64 div64_u64_rem(u64 dividend, u64 divisor, u64 *remainder)
+{
+    if (remainder)
+        *remainder = dividend % divisor;
+    return dividend / divisor;
+}
 #define mult_frac(x, n, d) (((x) / (d)) * (n) + (((x) % (d)) * (n)) / (d))
 
 #undef min
@@ -197,7 +220,11 @@ void lc_compat_exit(void);
 #define clamp(v, lo, hi) min(max(v, lo), hi)
 #define clamp_t(t, v, lo, hi) min_t(t, max_t(t, v, lo), hi)
 #define clamp_val(v, lo, hi) clamp_t(typeof(v), v, lo, hi)
+#define MAX(a, b) max(a, b)
+#define MIN(a, b) min(a, b)
+#define min_not_zero(x, y) ({ typeof(x) __x = (x); typeof(y) __y = (y); __x == 0 ? __y : ((__y == 0) ? __x : min(__x, __y)); })
 #define swap(a, b) do { typeof(a) __t = (a); (a) = (b); (b) = __t; } while (0)
+#define DECLARE_FLEX_ARRAY(TYPE, NAME) struct { struct { } __empty_##NAME; TYPE NAME[]; }
 #define abs(x) ({ typeof(x) __x = (x); __x < 0 ? -__x : __x; })
 
 #define check_add_overflow(a, b, d) __builtin_add_overflow(a, b, d)
@@ -277,6 +304,9 @@ static inline size_t size_sub(size_t a, size_t b)
 #undef EPIPE
 #undef ENOTEMPTY
 #undef EPROBE_DEFER
+#undef EMULTIHOP
+#undef EREMOTEIO
+#undef EHWPOISON
 #define EPERM 1
 #define ENOENT 2
 #define ESRCH 3
@@ -313,6 +343,9 @@ static inline size_t size_sub(size_t a, size_t b)
 #define ENOEXEC 8
 #define EPIPE 32
 #define ENOTEMPTY 39
+#define EMULTIHOP 72
+#define EREMOTEIO 121
+#define EHWPOISON 133
 #define EPROBE_DEFER 517
 
 #define IS_ERR_VALUE(x) unlikely((uintptr_t)(x) >= (uintptr_t)-MAX_ERRNO)
@@ -329,9 +362,11 @@ static inline int fls64(u64 x) { return x ? 64 - __builtin_clzll(x) : 0; }
 static inline unsigned long __fls(u64 word) { return (unsigned long)(63 - __builtin_clzll(word)); }
 static inline int lc_ffs(int x) { return __builtin_ffs(x); }
 #define ffs lc_ffs
+static inline unsigned int hweight8(unsigned int w) { return __builtin_popcount(w & 0xffu); }
+static inline unsigned int hweight16(unsigned int w) { return __builtin_popcount(w & 0xffffu); }
 static inline unsigned int hweight32(u32 w) { return __builtin_popcount(w); }
 static inline unsigned int hweight64(u64 w) { return __builtin_popcountll(w); }
-static inline bool is_power_of_2(u64 n) { return n != 0 && (n & (n - 1)) == 0; }
+#define is_power_of_2(n) ((n) != 0 && (((n) & ((n) - 1)) == 0))
 static inline unsigned int ilog2(u64 n) { return 63 - __builtin_clzll(n); }
 static inline u64 roundup_pow_of_two(u64 n) { return n <= 1 ? 1 : 1ULL << (64 - __builtin_clzll(n - 1)); }
 static inline u64 rounddown_pow_of_two(u64 n) { return 1ULL << __fls(n); }
@@ -343,6 +378,149 @@ static inline bool test_and_set_bit(long nr, volatile unsigned long *addr) { ret
 static inline bool test_and_clear_bit(long nr, volatile unsigned long *addr) { return (__atomic_fetch_and(&addr[BIT_WORD(nr)], ~BIT_MASK(nr), __ATOMIC_SEQ_CST) & BIT_MASK(nr)) != 0; }
 static inline void __set_bit(long nr, volatile unsigned long *addr) { addr[BIT_WORD(nr)] |= BIT_MASK(nr); }
 static inline void __clear_bit(long nr, volatile unsigned long *addr) { addr[BIT_WORD(nr)] &= ~BIT_MASK(nr); }
+
+#define DECLARE_BITMAP(name, bits) unsigned long name[BITS_TO_LONGS(bits)]
+static inline void bitmap_zero(unsigned long *dst, unsigned int nbits)
+{
+    memset(dst, 0, BITS_TO_LONGS(nbits) * sizeof(unsigned long));
+}
+static inline void bitmap_fill(unsigned long *dst, unsigned int nbits)
+{
+    unsigned int len = BITS_TO_LONGS(nbits);
+    if (len)
+    {
+        memset(dst, 0xff, len * sizeof(unsigned long));
+        if (nbits % BITS_PER_LONG)
+            dst[len - 1] &= (1UL << (nbits % BITS_PER_LONG)) - 1UL;
+    }
+}
+static inline void bitmap_copy(unsigned long *dst, const unsigned long *src, unsigned int nbits)
+{
+    memcpy(dst, src, BITS_TO_LONGS(nbits) * sizeof(unsigned long));
+}
+static inline void bitmap_or(unsigned long *dst, const unsigned long *src1, const unsigned long *src2, unsigned int nbits)
+{
+    unsigned int i, len = BITS_TO_LONGS(nbits);
+    for (i = 0; i < len; ++i)
+        dst[i] = src1[i] | src2[i];
+}
+static inline void bitmap_to_arr32(u32 *buf, const unsigned long *bitmap, unsigned int nbits)
+{
+    unsigned int i, words = DIV_ROUND_UP(nbits, 32);
+    for (i = 0; i < words; ++i)
+    {
+        unsigned int bit = i * 32;
+        u32 val = 0;
+        unsigned int j;
+        for (j = 0; j < 32 && bit + j < nbits; ++j)
+            if (test_bit((long)(bit + j), bitmap))
+                val |= (1U << j);
+        buf[i] = val;
+    }
+}
+static inline void bitmap_set(unsigned long *map, unsigned int start, int len)
+{
+    while (len-- > 0)
+        __set_bit(start++, map);
+}
+static inline void bitmap_clear(unsigned long *map, unsigned int start, int len)
+{
+    while (len-- > 0)
+        __clear_bit(start++, map);
+}
+static inline unsigned long find_next_bit(const unsigned long *addr, unsigned long size, unsigned long offset)
+{
+    while (offset < size)
+    {
+        if (test_bit((long)offset, addr))
+            return offset;
+        offset++;
+    }
+    return size;
+}
+static inline unsigned long find_next_zero_bit(const unsigned long *addr, unsigned long size, unsigned long offset)
+{
+    while (offset < size)
+    {
+        if (!test_bit((long)offset, addr))
+            return offset;
+        offset++;
+    }
+    return size;
+}
+static inline unsigned long find_first_bit(const unsigned long *addr, unsigned long size)
+{
+    return find_next_bit(addr, size, 0);
+}
+static inline unsigned long find_first_zero_bit(const unsigned long *addr, unsigned long size)
+{
+    return find_next_zero_bit(addr, size, 0);
+}
+static inline bool bitmap_empty(const unsigned long *src, unsigned int nbits)
+{
+    return find_first_bit(src, nbits) >= nbits;
+}
+static inline unsigned int bitmap_weight(const unsigned long *src, unsigned int nbits)
+{
+    unsigned int i, count = 0;
+    for (i = 0; i < nbits; ++i)
+        if (test_bit((long)i, src))
+            count++;
+    return count;
+}
+static inline unsigned long bitmap_find_next_zero_area(unsigned long *map, unsigned long size,
+                                                       unsigned long start, unsigned int nr,
+                                                       unsigned long align_mask)
+{
+    unsigned long index = start;
+    while (index + nr <= size)
+    {
+        unsigned long i;
+        if (index & align_mask)
+        {
+            index = (index + align_mask) & ~align_mask;
+            continue;
+        }
+        for (i = 0; i < nr; ++i)
+            if (test_bit((long)(index + i), map))
+                break;
+        if (i == nr)
+            return index;
+        index += i + 1;
+    }
+    return size;
+}
+#define for_each_set_bit(bit, addr, size) \
+    for ((bit) = find_first_bit((addr), (size)); (bit) < (size); (bit) = find_next_bit((addr), (size), (bit) + 1))
+#define for_each_clear_bit(bit, addr, size) \
+    for ((bit) = find_first_zero_bit((addr), (size)); (bit) < (size); (bit) = find_next_zero_bit((addr), (size), (bit) + 1))
+
+#define DECLARE_KFIFO(fifo, type, size) \
+    struct { unsigned int in; unsigned int out; unsigned int mask; type data[size]; } fifo
+#define INIT_KFIFO(fifo) do { (fifo).in = 0; (fifo).out = 0; (fifo).mask = ARRAY_SIZE((fifo).data) - 1; } while (0)
+#define kfifo_is_empty(fifo) ((fifo)->in == (fifo)->out)
+#define kfifo_is_full(fifo) (((fifo)->in - (fifo)->out) > (fifo)->mask)
+#define kfifo_len(fifo) ((fifo)->in - (fifo)->out)
+#define kfifo_avail(fifo) (ARRAY_SIZE((fifo)->data) - kfifo_len(fifo))
+#define kfifo_reset(fifo) do { (fifo)->in = 0; (fifo)->out = 0; } while (0)
+#define kfifo_put(fifo, val) ({ \
+    unsigned int __ret = !kfifo_is_full(fifo); \
+    if (__ret) { (fifo)->data[(fifo)->in & (fifo)->mask] = (val); (fifo)->in++; } \
+    __ret; })
+#define kfifo_get(fifo, valp) ({ \
+    unsigned int __ret = !kfifo_is_empty(fifo); \
+    if (__ret) { *(valp) = (fifo)->data[(fifo)->out & (fifo)->mask]; (fifo)->out++; } \
+    __ret; })
+#define kfifo_in(fifo, buf, n) ({ \
+    unsigned int __i, __n = (n); \
+    for (__i = 0; __i < __n && !kfifo_is_full(fifo); ++__i) \
+        (fifo)->data[((fifo)->in++) & (fifo)->mask] = (buf)[__i]; \
+    __i; })
+#define kfifo_out(fifo, buf, n) ({ \
+    unsigned int __i, __n = (n); \
+    for (__i = 0; __i < __n && !kfifo_is_empty(fifo); ++__i) \
+        (buf)[__i] = (fifo)->data[((fifo)->out++) & (fifo)->mask]; \
+    __i; })
 
 static inline bool mem_is_zero(const void *s, size_t n)
 {
@@ -419,6 +597,47 @@ static inline u64 u64_to_user_ptr_value(u64 x) { return x; }
 #define SZ_2T 0x20000000000ULL
 #define SZ_4T 0x40000000000ULL
 
+#define S_IRWXU 00700
+#define S_IRUSR 00400
+#define S_IWUSR 00200
+#define S_IXUSR 00100
+#define S_IRWXG 00070
+#define S_IRGRP 00040
+#define S_IWGRP 00020
+#define S_IXGRP 00010
+#define S_IRWXO 00007
+#define S_IROTH 00004
+#define S_IWOTH 00002
+#define S_IXOTH 00001
+#define S_IRUGO (S_IRUSR | S_IRGRP | S_IROTH)
+#define S_IWUGO (S_IWUSR | S_IWGRP | S_IWOTH)
+
+#define le16_to_cpu(x) ((u16)(x))
+#define le32_to_cpu(x) ((u32)(x))
+#define le64_to_cpu(x) ((u64)(x))
+#define cpu_to_le16(x) ((__le16)(x))
+#define cpu_to_le32(x) ((__le32)(x))
+#define cpu_to_le64(x) ((__le64)(x))
+#define le16_to_cpup(p) ((u16)(*(const __le16 *)(p)))
+#define le32_to_cpup(p) ((u32)(*(const __le32 *)(p)))
+#define le64_to_cpup(p) ((u64)(*(const __le64 *)(p)))
+#define be16_to_cpu(x) __builtin_bswap16((u16)(x))
+#define be32_to_cpu(x) __builtin_bswap32((u32)(x))
+#define be64_to_cpu(x) __builtin_bswap64((u64)(x))
+#define cpu_to_be16(x) ((__be16)__builtin_bswap16((u16)(x)))
+#define cpu_to_be32(x) ((__be32)__builtin_bswap32((u32)(x)))
+#define cpu_to_be64(x) ((__be64)__builtin_bswap64((u64)(x)))
+#define be16_to_cpup(p) be16_to_cpu(*(const __be16 *)(p))
+#define be32_to_cpup(p) be32_to_cpu(*(const __be32 *)(p))
+#define be64_to_cpup(p) be64_to_cpu(*(const __be64 *)(p))
+static inline u16 get_unaligned_le16(const void *p) { u16 v; memcpy(&v, p, sizeof(v)); return v; }
+static inline u32 get_unaligned_le32(const void *p) { u32 v; memcpy(&v, p, sizeof(v)); return v; }
+static inline u64 get_unaligned_le64(const void *p) { u64 v; memcpy(&v, p, sizeof(v)); return v; }
+static inline void put_unaligned_le16(u16 val, void *p) { memcpy(p, &val, sizeof(val)); }
+static inline void put_unaligned_le32(u32 val, void *p) { memcpy(p, &val, sizeof(val)); }
+static inline void put_unaligned_le64(u64 val, void *p) { memcpy(p, &val, sizeof(val)); }
+#define array_index_nospec(index, size) ({ typeof(index) __i = (index); typeof(size) __s = (size); __i < __s ? __i : 0; })
+
 #define PAGE_SHIFT 12
 #define PAGE_SIZE (1UL << PAGE_SHIFT)
 #define PAGE_MASK (~(PAGE_SIZE - 1ULL))
@@ -426,6 +645,13 @@ static inline u64 u64_to_user_ptr_value(u64 x) { return x; }
 #define PAGE_ALIGNED(addr) IS_ALIGNED((uintptr_t)(addr), PAGE_SIZE)
 #define PFN_DOWN(x) ((x) >> PAGE_SHIFT)
 #define PFN_UP(x) (((x) + PAGE_SIZE - 1) >> PAGE_SHIFT)
+static inline int get_order(unsigned long size)
+{
+    if (size <= PAGE_SIZE)
+        return 0;
+    size = (size - 1) >> PAGE_SHIFT;
+    return fls64(size);
+}
 
 static inline size_t strscpy_impl(char *dst, const char *src, size_t size)
 {
@@ -441,6 +667,20 @@ static inline size_t strscpy_impl(char *dst, const char *src, size_t size)
     return src[len] ? (size_t)-E2BIG : len;
 }
 #define strscpy(dst, src, ...) ((ssize_t)strscpy_impl((dst), (src), sizeof(dst)))
+
+static inline const char *str_yes_no(bool v) { return v ? "yes" : "no"; }
+static inline const char *str_on_off(bool v) { return v ? "on" : "off"; }
+static inline const char *str_enabled_disabled(bool v) { return v ? "enabled" : "disabled"; }
+static inline int printk_ratelimit(void) { return 1; }
+int lc_kstrtol(const char *s, unsigned int base, long *res);
+int lc_strncasecmp(const char *s1, const char *s2, size_t n);
+void lc_sort(void *base, size_t num, size_t size, int (*cmp_func)(const void *, const void *),
+             void (*swap_func)(void *, void *, int));
+#define kstrtol lc_kstrtol
+#define strncasecmp lc_strncasecmp
+#define sort lc_sort
+int lc_sscanf(const char *buf, const char *fmt, ...);
+#define sscanf lc_sscanf
 
 int lc_kstrtou64(const char *s, unsigned int base, u64 *res);
 static inline int kstrtou16(const char *s, unsigned int base, u16 *res)

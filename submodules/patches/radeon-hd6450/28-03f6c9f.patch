@@ -1,0 +1,1556 @@
+From 03f6c9fc2b9f22b167655c0e27203cd5e89b5f24 Mon Sep 17 00:00:00 2001
+From: ChenghaoLiu <linkmecry@gmail.com>
+Date: Sun, 20 Dec 2026 12:17:33 +0800
+Subject: [PATCH] [r600] Add Stage 1+2 direct VRAM scanout, 2-slot async
+ readback, and 3-slot upload ring
+
+- Expose r600_screen_get_winsys(), r600_resource_is_busy(), and r600_texture_get_linear_kms_bo() for non-blocking GEM busy checks and linear KMS BO export.
+- Add r600_d3dkmt_{resource_is_busy,has_vram_present,vram_present}() winsys hooks.
+- Implement Stage 2 in-VRAM direct primary scanout (2-slot linear VRAM ring + RADEON_ESCAPE_VRAM_PRESENT + ~15 Hz non-blocking VNC/WDDM staging ring), Stage 1 2-slot async readback fallback, and 3-slot non-blocking GTT upload staging ring in d3d10_r600.c.
+- Verified on Loongson 3A6000 + Radeon HD 6450 bare metal (run55/run56): DWM kmt_present 33.14ms -> 1.76ms, texture_layer 2.60ms -> 0.19ms.
+---
+ src/gallium/drivers/r600/r600_public.h        |   10 +
+ src/gallium/drivers/r600/r600_texture.c       |   81 ++
+ src/gallium/targets/d3d10umd/d3d10_r600.c     | 1065 +++++++++++++----
+ src/gallium/winsys/radeon/drm/r600_d3dkmt.c   |   43 +-
+ .../winsys/radeon/drm/r600_d3dkmt_public.h    |    7 +
+ 5 files changed, 991 insertions(+), 215 deletions(-)
+
+diff --git a/src/gallium/drivers/r600/r600_public.h b/src/gallium/drivers/r600/r600_public.h
+index 2a0520f..a83d037 100644
+--- a/src/gallium/drivers/r600/r600_public.h
++++ b/src/gallium/drivers/r600/r600_public.h
+@@ -7,6 +7,7 @@
+ #define R600_PUBLIC_H
+ 
+ #include <stdbool.h>
++#include <stdint.h>
+ 
+ struct radeon_winsys;
+ struct pipe_screen_config;
+@@ -15,9 +16,18 @@ struct pipe_resource;
+ 
+ struct pipe_screen *r600_screen_create(struct radeon_winsys *ws,
+ 				       const struct pipe_screen_config *config);
++struct radeon_winsys *r600_screen_get_winsys(struct pipe_screen *screen);
+ bool r600_texture_rotate_identities(struct pipe_context *ctx,
+ 				    struct pipe_resource *const *resources,
+ 				    unsigned count);
+ void r600_resource_wait_idle(struct pipe_context *ctx,
+ 			     struct pipe_resource *resource);
++bool r600_resource_is_busy(struct pipe_context *ctx,
++			   struct pipe_resource *resource);
++bool r600_texture_get_linear_kms_bo(struct pipe_context *ctx,
++				    struct pipe_resource *resource,
++				    struct radeon_winsys **ws_out,
++				    uint32_t *handle_out,
++				    uint64_t *offset_out,
++				    uint32_t *stride_out);
+ #endif
+diff --git a/src/gallium/drivers/r600/r600_texture.c b/src/gallium/drivers/r600/r600_texture.c
+index 23bb29f..2c9394c 100644
+--- a/src/gallium/drivers/r600/r600_texture.c
++++ b/src/gallium/drivers/r600/r600_texture.c
+@@ -1911,6 +1911,13 @@ bool r600_texture_rotate_identities(struct pipe_context *ctx,
+ 	return true;
+ }
+ 
++struct radeon_winsys *r600_screen_get_winsys(struct pipe_screen *screen)
++{
++	if (!screen)
++		return NULL;
++	return ((struct r600_common_screen *)screen)->ws;
++}
++
+ void r600_resource_wait_idle(struct pipe_context *ctx,
+ 			     struct pipe_resource *resource)
+ {
+@@ -1929,6 +1936,80 @@ void r600_resource_wait_idle(struct pipe_context *ctx,
+ 			      RADEON_USAGE_READWRITE);
+ }
+ 
++bool r600_resource_is_busy(struct pipe_context *ctx,
++			   struct pipe_resource *resource)
++{
++	struct r600_common_context *rctx;
++	struct r600_resource *rres;
++
++	if (!ctx || !resource)
++		return false;
++	rctx = (struct r600_common_context *)ctx;
++	rres = r600_as_resource(resource);
++	if (!rctx->ws || !rres->buf)
++		return false;
++	if (r600_rings_is_buffer_referenced(rctx, rres->buf, RADEON_USAGE_READWRITE))
++		return true;
++	return !rctx->ws->buffer_wait(rctx->ws, rres->buf, 0, RADEON_USAGE_READWRITE);
++}
++
++bool r600_texture_get_linear_kms_bo(struct pipe_context *ctx,
++				    struct pipe_resource *resource,
++				    struct radeon_winsys **ws_out,
++				    uint32_t *handle_out,
++				    uint64_t *offset_out,
++				    uint32_t *stride_out)
++{
++	struct r600_common_context *rctx;
++	struct r600_texture *rtex;
++	struct r600_resource *rres;
++	struct winsys_handle whandle;
++	unsigned stride = 0, offset = 0;
++
++	if (ws_out)
++		*ws_out = NULL;
++	if (handle_out)
++		*handle_out = 0;
++	if (offset_out)
++		*offset_out = 0;
++	if (stride_out)
++		*stride_out = 0;
++
++	if (!ctx || !ctx->screen || !resource || resource->target != PIPE_TEXTURE_2D)
++		return false;
++
++	rctx = (struct r600_common_context *)ctx;
++	rtex = r600_as_texture(resource);
++	rres = &rtex->resource;
++	if (!rctx->ws || !rres->buf)
++		return false;
++	if (rctx->ws->buffer_is_suballocated(rres->buf) ||
++	    rtex->surface.tile_swizzle != 0 ||
++	    rtex->cmask.size != 0)
++		return false;
++	if (rtex->surface.u.legacy.level[0].mode != RADEON_SURF_MODE_LINEAR_ALIGNED)
++		return false;
++
++	r600_texture_get_info(ctx->screen, resource, &stride, &offset);
++	if (!stride || (stride & 255u) != 0)
++		return false;
++
++	memset(&whandle, 0, sizeof(whandle));
++	whandle.type = WINSYS_HANDLE_TYPE_KMS;
++	if (!rctx->ws->buffer_get_handle(rctx->ws, rres->buf, &whandle) || !whandle.handle)
++		return false;
++
++	if (ws_out)
++		*ws_out = rctx->ws;
++	if (handle_out)
++		*handle_out = (uint32_t)(uintptr_t)whandle.handle;
++	if (offset_out)
++		*offset_out = (uint64_t)offset;
++	if (stride_out)
++		*stride_out = stride;
++	return true;
++}
++
+ void r600_init_screen_texture_functions(struct r600_common_screen *rscreen)
+ {
+ 	rscreen->b.resource_from_handle = r600_texture_from_handle;
+diff --git a/src/gallium/targets/d3d10umd/d3d10_r600.c b/src/gallium/targets/d3d10umd/d3d10_r600.c
+index 89dc8b6..cc4e807 100644
+--- a/src/gallium/targets/d3d10umd/d3d10_r600.c
++++ b/src/gallium/targets/d3d10umd/d3d10_r600.c
+@@ -68,23 +68,42 @@ r600_shared_gpu_desc_checksum(const struct r600_shared_gpu_desc *d)
+    return h;
+ }
+ 
++#define R600_RB_SLOTS 2
++#define R600_UL_SLOTS 3
++
++struct r600_rb_slot
++{
++   struct pipe_resource *tex;
++   struct pipe_context *pipe;
++   struct pipe_transfer *xfer;
++   const uint8_t *ptr;
++   unsigned stride;
++   bool pending;
++};
++
++struct r600_ul_slot
++{
++   struct pipe_resource *tex;
++   struct pipe_context *pipe;
++   struct pipe_transfer *xfer;
++   uint8_t *ptr;
++   unsigned stride;
++   struct pipe_fence_handle *fence;
++};
++
+ struct r600_kmt_surface
+ {
+    struct pipe_resource *resource;
+    D3DKMT_HANDLE allocation;
+    HANDLE runtime_resource;
+    uint8_t *last_upload;
+-   struct pipe_resource *readback_tex;
+-   struct pipe_context *readback_pipe;
+-   struct pipe_transfer *readback_xfer;
+-   const uint8_t *readback_ptr;
+-   unsigned readback_stride;
+-   struct pipe_resource *upload_tex;
+-   struct pipe_context *upload_pipe;
+-   struct pipe_transfer *upload_xfer;
+-   uint8_t *upload_ptr;
+-   unsigned upload_stride;
+-   struct pipe_fence_handle *upload_fence;
++   struct r600_rb_slot rb[R600_RB_SLOTS];
++   unsigned rb_write_idx;
++   int rb_last_ready;
++   uint64_t last_present_ms;
++   uint64_t last_vnc_gen;
++   struct r600_ul_slot ul[R600_UL_SLOTS];
++   unsigned ul_next;
+    uint64_t last_sync_seq;
+    uint32_t flink_name;
+    unsigned width;
+@@ -115,6 +134,8 @@ struct r600_d3d_ctx
+                                                void *priv, unsigned flags);
+    bool has_kmt;
+    bool is_proxy;
++   bool has_vram_present;
++   unsigned vnc_sync_interval_ms;
+    uint64_t present_seq;
+    HANDLE runtime_device;
+    D3DDDI_DEVICECALLBACKS callbacks;
+@@ -122,6 +143,16 @@ struct r600_d3d_ctx
+    mtx_t lock;
+    struct r600_tracked_pipe *pipes;
+    struct r600_kmt_surface *surfaces;
++   /* Stage 2: direct in-VRAM linear scanout ring + async non-blocking VNC/WDDM staging ring */
++   struct pipe_resource *vram_scanout[R600_RB_SLOTS];
++   unsigned vram_scanout_w;
++   unsigned vram_scanout_h;
++   unsigned vram_scanout_idx;
++   struct r600_rb_slot vnc_rb[R600_RB_SLOTS];
++   int vnc_last_good_slot;
++   uint64_t vnc_gen;
++   uint64_t vnc_last_submit_ms;
++   uint64_t vram_last_present_ms;
+    struct r600_d3d_ctx *next;
+ };
+ 
+@@ -178,6 +209,23 @@ r600_unlock_allocation(struct r600_d3d_ctx *ctx, D3DKMT_HANDLE allocation)
+    (void)ctx->callbacks.pfnUnlockCb(ctx->runtime_device, &unlock_args);
+ }
+ 
++static void
++r600_release_rb_slot(struct pipe_context *pipe, struct r600_rb_slot *slot)
++{
++   if (!slot)
++      return;
++   if (slot->xfer && pipe && slot->pipe == pipe) {
++      pipe->texture_unmap(pipe, slot->xfer);
++      slot->xfer = NULL;
++      slot->ptr = NULL;
++      slot->pipe = NULL;
++      slot->stride = 0;
++   }
++   slot->pending = false;
++   if (slot->tex)
++      pipe_resource_reference(&slot->tex, NULL);
++}
++
+ static void
+ r600_release_surface_staging(struct r600_d3d_ctx *ctx,
+                              struct pipe_context *pipe,
+@@ -187,27 +235,24 @@ r600_release_surface_staging(struct r600_d3d_ctx *ctx,
+ 
+    if (!surf)
+       return;
+-   if (surf->readback_xfer && pipe && surf->readback_pipe == pipe) {
+-      pipe->texture_unmap(pipe, surf->readback_xfer);
+-      surf->readback_xfer = NULL;
+-      surf->readback_ptr = NULL;
+-      surf->readback_pipe = NULL;
+-      surf->readback_stride = 0;
+-   }
+-   if (surf->upload_xfer && pipe && surf->upload_pipe == pipe) {
+-      pipe->texture_unmap(pipe, surf->upload_xfer);
+-      surf->upload_xfer = NULL;
+-      surf->upload_ptr = NULL;
+-      surf->upload_pipe = NULL;
+-      surf->upload_stride = 0;
+-   }
+-   if (surf->upload_fence && screen && screen->fence_reference) {
+-      screen->fence_reference(screen, &surf->upload_fence, NULL);
+-   }
+-   if (surf->readback_tex)
+-      pipe_resource_reference(&surf->readback_tex, NULL);
+-   if (surf->upload_tex)
+-      pipe_resource_reference(&surf->upload_tex, NULL);
++   for (unsigned i = 0; i < R600_RB_SLOTS; ++i)
++      r600_release_rb_slot(pipe, &surf->rb[i]);
++   surf->rb_write_idx = 0;
++   surf->rb_last_ready = -1;
++   for (unsigned i = 0; i < R600_UL_SLOTS; ++i) {
++      if (surf->ul[i].xfer && pipe && surf->ul[i].pipe == pipe) {
++         pipe->texture_unmap(pipe, surf->ul[i].xfer);
++         surf->ul[i].xfer = NULL;
++         surf->ul[i].ptr = NULL;
++         surf->ul[i].pipe = NULL;
++         surf->ul[i].stride = 0;
++      }
++      if (surf->ul[i].fence && screen && screen->fence_reference)
++         screen->fence_reference(screen, &surf->ul[i].fence, NULL);
++      if (surf->ul[i].tex)
++         pipe_resource_reference(&surf->ul[i].tex, NULL);
++   }
++   surf->ul_next = 0;
+ }
+ 
+ static void
+@@ -278,22 +323,44 @@ r600_d3d_destroy_context(struct pipe_context *pipe)
+       }
+       for (;;) {
+          struct pipe_transfer *xfer = NULL;
+-         for (struct r600_kmt_surface *surf = ctx->surfaces; surf != NULL; surf = surf->next) {
+-            if (surf->readback_xfer && surf->readback_pipe == pipe) {
+-               xfer = surf->readback_xfer;
+-               surf->readback_xfer = NULL;
+-               surf->readback_ptr = NULL;
+-               surf->readback_pipe = NULL;
+-               surf->readback_stride = 0;
++         for (unsigned i = 0; i < R600_RB_SLOTS; ++i) {
++            if (ctx->vnc_rb[i].xfer && ctx->vnc_rb[i].pipe == pipe) {
++               xfer = ctx->vnc_rb[i].xfer;
++               ctx->vnc_rb[i].xfer = NULL;
++               ctx->vnc_rb[i].ptr = NULL;
++               ctx->vnc_rb[i].pipe = NULL;
++               ctx->vnc_rb[i].stride = 0;
++               ctx->vnc_rb[i].pending = false;
++               if (ctx->vnc_last_good_slot == (int)i)
++                  ctx->vnc_last_good_slot = -1;
+                break;
+             }
+-            if (surf->upload_xfer && surf->upload_pipe == pipe) {
+-               xfer = surf->upload_xfer;
+-               surf->upload_xfer = NULL;
+-               surf->upload_ptr = NULL;
+-               surf->upload_pipe = NULL;
+-               surf->upload_stride = 0;
+-               break;
++         }
++         if (!xfer) {
++            for (struct r600_kmt_surface *surf = ctx->surfaces; surf != NULL && !xfer; surf = surf->next) {
++               for (unsigned i = 0; i < R600_RB_SLOTS; ++i) {
++                  if (surf->rb[i].xfer && surf->rb[i].pipe == pipe) {
++                     xfer = surf->rb[i].xfer;
++                     surf->rb[i].xfer = NULL;
++                     surf->rb[i].ptr = NULL;
++                     surf->rb[i].pipe = NULL;
++                     surf->rb[i].stride = 0;
++                     surf->rb[i].pending = false;
++                     if (surf->rb_last_ready == (int)i)
++                        surf->rb_last_ready = -1;
++                     break;
++                  }
++               }
++               for (unsigned i = 0; i < R600_UL_SLOTS && !xfer; ++i) {
++                  if (surf->ul[i].xfer && surf->ul[i].pipe == pipe) {
++                     xfer = surf->ul[i].xfer;
++                     surf->ul[i].xfer = NULL;
++                     surf->ul[i].ptr = NULL;
++                     surf->ul[i].pipe = NULL;
++                     surf->ul[i].stride = 0;
++                     break;
++                  }
++               }
+             }
+          }
+          if (!xfer)
+@@ -382,40 +449,85 @@ r600_d3d_destroy_screen(struct pipe_screen *screen)
+ 
+    if (ctx) {
+       mtx_lock(&ctx->lock);
++      for (unsigned i = 0; i < R600_RB_SLOTS; ++i) {
++         struct pipe_context *vpipe = NULL;
++         struct pipe_transfer *vxfer = NULL;
++         struct pipe_resource *vtex = ctx->vnc_rb[i].tex;
++         struct pipe_resource *stex = ctx->vram_scanout[i];
++         ctx->vnc_rb[i].tex = NULL;
++         ctx->vnc_rb[i].pending = false;
++         ctx->vram_scanout[i] = NULL;
++         if (ctx->vnc_rb[i].xfer) {
++            for (struct r600_tracked_pipe *tp = ctx->pipes; tp != NULL; tp = tp->next) {
++               if (tp->pipe == ctx->vnc_rb[i].pipe) {
++                  vpipe = tp->pipe;
++                  break;
++               }
++            }
++            if (vpipe) {
++               vxfer = ctx->vnc_rb[i].xfer;
++               ctx->vnc_rb[i].xfer = NULL;
++               ctx->vnc_rb[i].ptr = NULL;
++               ctx->vnc_rb[i].pipe = NULL;
++               ctx->vnc_rb[i].stride = 0;
++            }
++         }
++         mtx_unlock(&ctx->lock);
++         if (vxfer && vpipe)
++            vpipe->texture_unmap(vpipe, vxfer);
++         if (vtex)
++            pipe_resource_reference(&vtex, NULL);
++         if (stex)
++            pipe_resource_reference(&stex, NULL);
++         mtx_lock(&ctx->lock);
++      }
++      ctx->vnc_last_good_slot = -1;
+       while (ctx->surfaces) {
+          struct r600_kmt_surface *surf = ctx->surfaces;
+-         struct pipe_context *rb_pipe = NULL;
+-         struct pipe_context *ul_pipe = NULL;
+-         struct pipe_transfer *rb_xfer = NULL;
+-         struct pipe_transfer *ul_xfer = NULL;
++         struct pipe_context *rb_pipes[R600_RB_SLOTS] = { NULL, NULL };
++         struct pipe_transfer *rb_xfers[R600_RB_SLOTS] = { NULL, NULL };
++         struct pipe_context *ul_pipes[R600_UL_SLOTS] = { NULL, NULL, NULL };
++         struct pipe_transfer *ul_xfers[R600_UL_SLOTS] = { NULL, NULL, NULL };
+ 
+          ctx->surfaces = surf->next;
+          surf->next = NULL;
+          for (struct r600_tracked_pipe *tp = ctx->pipes; tp != NULL; tp = tp->next) {
+-            if (tp->pipe == surf->readback_pipe)
+-               rb_pipe = tp->pipe;
+-            if (tp->pipe == surf->upload_pipe)
+-               ul_pipe = tp->pipe;
++            for (unsigned i = 0; i < R600_RB_SLOTS; ++i) {
++               if (tp->pipe == surf->rb[i].pipe)
++                  rb_pipes[i] = tp->pipe;
++            }
++            for (unsigned i = 0; i < R600_UL_SLOTS; ++i) {
++               if (tp->pipe == surf->ul[i].pipe)
++                  ul_pipes[i] = tp->pipe;
++            }
+          }
+-         if (surf->readback_xfer && rb_pipe) {
+-            rb_xfer = surf->readback_xfer;
+-            surf->readback_xfer = NULL;
+-            surf->readback_ptr = NULL;
+-            surf->readback_pipe = NULL;
+-            surf->readback_stride = 0;
++         for (unsigned i = 0; i < R600_RB_SLOTS; ++i) {
++            if (surf->rb[i].xfer && rb_pipes[i]) {
++               rb_xfers[i] = surf->rb[i].xfer;
++               surf->rb[i].xfer = NULL;
++               surf->rb[i].ptr = NULL;
++               surf->rb[i].pipe = NULL;
++               surf->rb[i].stride = 0;
++            }
+          }
+-         if (surf->upload_xfer && ul_pipe) {
+-            ul_xfer = surf->upload_xfer;
+-            surf->upload_xfer = NULL;
+-            surf->upload_ptr = NULL;
+-            surf->upload_pipe = NULL;
+-            surf->upload_stride = 0;
++         for (unsigned i = 0; i < R600_UL_SLOTS; ++i) {
++            if (surf->ul[i].xfer && ul_pipes[i]) {
++               ul_xfers[i] = surf->ul[i].xfer;
++               surf->ul[i].xfer = NULL;
++               surf->ul[i].ptr = NULL;
++               surf->ul[i].pipe = NULL;
++               surf->ul[i].stride = 0;
++            }
+          }
+          mtx_unlock(&ctx->lock);
+-         if (rb_xfer && rb_pipe)
+-            rb_pipe->texture_unmap(rb_pipe, rb_xfer);
+-         if (ul_xfer && ul_pipe)
+-            ul_pipe->texture_unmap(ul_pipe, ul_xfer);
++         for (unsigned i = 0; i < R600_RB_SLOTS; ++i) {
++            if (rb_xfers[i] && rb_pipes[i])
++               rb_pipes[i]->texture_unmap(rb_pipes[i], rb_xfers[i]);
++         }
++         for (unsigned i = 0; i < R600_UL_SLOTS; ++i) {
++            if (ul_xfers[i] && ul_pipes[i])
++               ul_pipes[i]->texture_unmap(ul_pipes[i], ul_xfers[i]);
++         }
+          r600_release_kmt_surface(ctx, NULL, surf);
+          mtx_lock(&ctx->lock);
+       }
+@@ -688,7 +800,11 @@ d3d10_create_screen(void *adapter, void *device, const void *callbacks)
+    ctx->orig_destroy = screen->destroy;
+    ctx->orig_context_create = screen->context_create;
+    ctx->present_seq = 1;
++   ctx->vnc_last_good_slot = -1;
++   ctx->vnc_sync_interval_ms = 66;
+    {
++      char env_buf[32];
++      DWORD len;
+       int probe_fd = luid64 ? radeonkmt_open_luid(luid64) : radeonkmt_open_primary();
+       if (probe_fd < 0 && luid64)
+          probe_fd = radeonkmt_open_primary();
+@@ -696,6 +812,18 @@ d3d10_create_screen(void *adapter, void *device, const void *callbacks)
+          ctx->is_proxy = radeonkmt_is_proxy(probe_fd) != 0;
+          radeonkmt_close(probe_fd);
+       }
++      if (!ctx->is_proxy && r600_d3dkmt_has_vram_present(screen)) {
++         ctx->has_vram_present = true;
++         len = GetEnvironmentVariableA("LIBERNT_R600_DISABLE_VRAM_PRESENT", env_buf, sizeof(env_buf));
++         if (len > 0 && len < sizeof(env_buf) && env_buf[0] == '1' && env_buf[1] == '\0')
++            ctx->has_vram_present = false;
++      }
++      len = GetEnvironmentVariableA("LIBERNT_R600_VNC_SYNC_MS", env_buf, sizeof(env_buf));
++      if (len > 0 && len < sizeof(env_buf)) {
++         unsigned long ms = strtoul(env_buf, NULL, 10);
++         if (ms <= 1000UL)
++            ctx->vnc_sync_interval_ms = (unsigned)ms;
++      }
+    }
+    screen->destroy = r600_d3d_destroy_screen;
+    screen->context_create = r600_d3d_context_create;
+@@ -773,6 +901,428 @@ r600_create_staging_2d(struct pipe_screen *screen,
+    return screen->resource_create(screen, &tmpl);
+ }
+ 
++static struct pipe_resource *
++r600_create_linear_vram_2d(struct pipe_screen *screen,
++                           enum pipe_format format,
++                           unsigned width,
++                           unsigned height)
++{
++   struct pipe_resource tmpl;
++
++   if (!screen || !width || !height)
++      return NULL;
++   memset(&tmpl, 0, sizeof(tmpl));
++   tmpl.target = PIPE_TEXTURE_2D;
++   tmpl.format = format;
++   tmpl.width0 = width;
++   tmpl.height0 = height;
++   tmpl.depth0 = 1;
++   tmpl.array_size = 1;
++   tmpl.last_level = 0;
++   tmpl.nr_samples = 1;
++   tmpl.usage = PIPE_USAGE_DEFAULT;
++   tmpl.bind = PIPE_BIND_RENDER_TARGET | PIPE_BIND_SAMPLER_VIEW |
++               PIPE_BIND_LINEAR | PIPE_BIND_SHARED;
++   return screen->resource_create(screen, &tmpl);
++}
++
++static void
++r600_copy_to_wddm_alloc(struct r600_d3d_ctx *ctx,
++                        D3DKMT_HANDLE allocation,
++                        const uint8_t *src_map,
++                        unsigned src_stride,
++                        unsigned dst_stride,
++                        unsigned width,
++                        unsigned height,
++                        unsigned cpp,
++                        bool swap_rb)
++{
++   void *dst_base;
++   size_t row_bytes = (size_t)width * cpp;
++
++   if (!src_map || !src_stride || (size_t)src_stride < row_bytes ||
++       (size_t)dst_stride < row_bytes)
++      return;
++
++   dst_base = r600_lock_allocation(ctx, allocation);
++   if (!dst_base)
++      return;
++
++   if (!swap_rb && (size_t)src_stride == dst_stride && dst_stride == row_bytes) {
++      memcpy(dst_base, src_map, (size_t)height * row_bytes);
++   } else {
++      for (unsigned y = 0; y < height; ++y) {
++         const uint8_t *src = src_map + (size_t)y * src_stride;
++         uint8_t *dst = (uint8_t *)dst_base + (size_t)y * dst_stride;
++         if (swap_rb) {
++            for (unsigned x = 0; x < width; ++x) {
++               dst[x * 4 + 0] = src[x * 4 + 2];
++               dst[x * 4 + 1] = src[x * 4 + 1];
++               dst[x * 4 + 2] = src[x * 4 + 0];
++               dst[x * 4 + 3] = src[x * 4 + 3];
++            }
++         } else {
++            memcpy(dst, src, row_bytes);
++         }
++      }
++   }
++
++   r600_unlock_allocation(ctx, allocation);
++}
++
++static bool
++r600_ensure_mapped_rb_slot(struct r600_d3d_ctx *ctx,
++                           struct pipe_context *pipe,
++                           struct r600_rb_slot *slot,
++                           enum pipe_format format,
++                           unsigned width,
++                           unsigned height,
++                           bool want_persistent_map,
++                           struct pipe_resource **tex_out,
++                           const uint8_t **ptr_out,
++                           unsigned *stride_out)
++{
++   struct pipe_box box;
++
++   *tex_out = NULL;
++   *ptr_out = NULL;
++   *stride_out = 0;
++
++   u_box_2d(0, 0, width, height, &box);
++
++   mtx_lock(&ctx->lock);
++   if (slot->tex) {
++      pipe_resource_reference(tex_out, slot->tex);
++      if (!want_persistent_map || (slot->ptr && slot->pipe == pipe)) {
++         if (want_persistent_map) {
++            *ptr_out = slot->ptr;
++            *stride_out = slot->stride;
++         }
++         mtx_unlock(&ctx->lock);
++         return true;
++      }
++      if (!slot->xfer) {
++         /* Previous owning pipe context was destroyed; re-establish persistent map on pipe. */
++         mtx_unlock(&ctx->lock);
++         struct pipe_transfer *rxfer = NULL;
++         const uint8_t *rptr = (const uint8_t *)pipe->texture_map(
++            pipe, *tex_out, 0, PIPE_MAP_READ | PIPE_MAP_UNSYNCHRONIZED, &box, &rxfer);
++         if (rptr && rxfer && rxfer->stride > 0) {
++            unsigned rstride = (unsigned)rxfer->stride;
++            bool installed_map = false;
++            mtx_lock(&ctx->lock);
++            if (slot->tex == *tex_out && !slot->xfer) {
++               slot->pipe = pipe;
++               slot->xfer = rxfer;
++               slot->ptr = rptr;
++               slot->stride = rstride;
++               installed_map = true;
++            }
++            if (slot->ptr && slot->pipe == pipe) {
++               *ptr_out = slot->ptr;
++               *stride_out = slot->stride;
++            }
++            mtx_unlock(&ctx->lock);
++            if (!installed_map)
++               pipe->texture_unmap(pipe, rxfer);
++         } else if (rxfer) {
++            pipe->texture_unmap(pipe, rxfer);
++         }
++         return true;
++      }
++      mtx_unlock(&ctx->lock);
++      return true;
++   }
++   mtx_unlock(&ctx->lock);
++
++   struct pipe_resource *created = r600_create_staging_2d(pipe->screen, format, width, height);
++   if (!created)
++      return false;
++
++   struct pipe_transfer *pxfer = NULL;
++   const uint8_t *pptr = NULL;
++   unsigned pstride = 0;
++   if (want_persistent_map) {
++      pptr = (const uint8_t *)pipe->texture_map(pipe, created, 0,
++                                                PIPE_MAP_READ | PIPE_MAP_UNSYNCHRONIZED,
++                                                &box, &pxfer);
++      if (pptr && pxfer && pxfer->stride > 0) {
++         pstride = (unsigned)pxfer->stride;
++      } else {
++         if (pxfer)
++            pipe->texture_unmap(pipe, pxfer);
++         pxfer = NULL;
++         pptr = NULL;
++      }
++   }
++
++   bool installed = false;
++   mtx_lock(&ctx->lock);
++   if (!slot->tex) {
++      slot->tex = created;
++      if (pptr && pxfer) {
++         slot->pipe = pipe;
++         slot->xfer = pxfer;
++         slot->ptr = pptr;
++         slot->stride = pstride;
++      }
++      slot->pending = false;
++      installed = true;
++   }
++   pipe_resource_reference(tex_out, slot->tex);
++   if (want_persistent_map && slot->ptr && slot->pipe == pipe) {
++      *ptr_out = slot->ptr;
++      *stride_out = slot->stride;
++   }
++   mtx_unlock(&ctx->lock);
++
++   if (!installed) {
++      if (pxfer)
++         pipe->texture_unmap(pipe, pxfer);
++      pipe_resource_reference(&created, NULL);
++   }
++   return *tex_out != NULL;
++}
++
++static bool
++r600_try_vram_direct_present(struct r600_d3d_ctx *ctx,
++                             struct pipe_context *pipe,
++                             struct r600_kmt_surface *pinned_surf,
++                             struct pipe_resource *resource,
++                             D3DKMT_HANDLE allocation,
++                             unsigned dst_stride,
++                             unsigned width,
++                             unsigned height,
++                             enum pipe_format fmt)
++{
++   struct pipe_resource *vram_tex = NULL;
++   struct pipe_box box;
++   bool need_swizzle;
++
++   u_box_2d(0, 0, width, height, &box);
++
++   /* Reset persistent direct-scanout & VNC staging rings if display resolution changed. */
++   mtx_lock(&ctx->lock);
++   if (ctx->vram_scanout_w != width || ctx->vram_scanout_h != height) {
++      for (unsigned i = 0; i < R600_RB_SLOTS; ++i) {
++         if (ctx->vnc_rb[i].xfer && ctx->vnc_rb[i].pipe != pipe) {
++            mtx_unlock(&ctx->lock);
++            return false;
++         }
++      }
++      struct pipe_resource *old_scan[R600_RB_SLOTS] = { NULL, NULL };
++      struct pipe_resource *old_vtex[R600_RB_SLOTS] = { NULL, NULL };
++      struct pipe_transfer *old_vxfer[R600_RB_SLOTS] = { NULL, NULL };
++      struct pipe_context *old_vpipe[R600_RB_SLOTS] = { NULL, NULL };
++
++      for (unsigned i = 0; i < R600_RB_SLOTS; ++i) {
++         old_scan[i] = ctx->vram_scanout[i];
++         ctx->vram_scanout[i] = NULL;
++         old_vtex[i] = ctx->vnc_rb[i].tex;
++         ctx->vnc_rb[i].tex = NULL;
++         ctx->vnc_rb[i].pending = false;
++         if (ctx->vnc_rb[i].xfer && ctx->vnc_rb[i].pipe == pipe) {
++            old_vxfer[i] = ctx->vnc_rb[i].xfer;
++            old_vpipe[i] = ctx->vnc_rb[i].pipe;
++            ctx->vnc_rb[i].xfer = NULL;
++            ctx->vnc_rb[i].pipe = NULL;
++            ctx->vnc_rb[i].ptr = NULL;
++            ctx->vnc_rb[i].stride = 0;
++         }
++      }
++      ctx->vram_scanout_w = width;
++      ctx->vram_scanout_h = height;
++      ctx->vram_scanout_idx = 0;
++      ctx->vnc_last_good_slot = -1;
++      ctx->vnc_gen = 0;
++      ctx->vnc_last_submit_ms = 0;
++      mtx_unlock(&ctx->lock);
++
++      for (unsigned i = 0; i < R600_RB_SLOTS; ++i) {
++         if (old_vxfer[i] && old_vpipe[i])
++            old_vpipe[i]->texture_unmap(old_vpipe[i], old_vxfer[i]);
++         if (old_vtex[i])
++            pipe_resource_reference(&old_vtex[i], NULL);
++         if (old_scan[i])
++            pipe_resource_reference(&old_scan[i], NULL);
++      }
++
++      mtx_lock(&ctx->lock);
++   }
++
++   unsigned slot_idx = ctx->vram_scanout_idx & 1u;
++   ctx->vram_scanout_idx = slot_idx ^ 1u;
++   if (ctx->vram_scanout[slot_idx])
++      pipe_resource_reference(&vram_tex, ctx->vram_scanout[slot_idx]);
++   mtx_unlock(&ctx->lock);
++
++   if (!vram_tex) {
++      struct pipe_resource *created =
++         r600_create_linear_vram_2d(pipe->screen, PIPE_FORMAT_B8G8R8A8_UNORM, width, height);
++      if (!created)
++         return false;
++
++      bool installed = false;
++      mtx_lock(&ctx->lock);
++      if (ctx->vram_scanout_w == width && ctx->vram_scanout_h == height &&
++          !ctx->vram_scanout[slot_idx]) {
++         ctx->vram_scanout[slot_idx] = created;
++         installed = true;
++      }
++      if (ctx->vram_scanout[slot_idx])
++         pipe_resource_reference(&vram_tex, ctx->vram_scanout[slot_idx]);
++      mtx_unlock(&ctx->lock);
++
++      if (!installed)
++         pipe_resource_reference(&created, NULL);
++      if (!vram_tex)
++         return false;
++   }
++
++   need_swizzle = (fmt == PIPE_FORMAT_R8G8B8A8_UNORM ||
++                   fmt == PIPE_FORMAT_R8G8B8X8_UNORM ||
++                   fmt == PIPE_FORMAT_R8G8B8A8_SRGB ||
++                   fmt == PIPE_FORMAT_R8G8B8X8_SRGB);
++   if (need_swizzle) {
++      struct pipe_blit_info binfo;
++      memset(&binfo, 0, sizeof(binfo));
++      binfo.src.resource = resource;
++      binfo.src.level = 0;
++      binfo.src.format = util_format_linear(resource->format);
++      binfo.src.box = box;
++      binfo.dst.resource = vram_tex;
++      binfo.dst.level = 0;
++      binfo.dst.format = PIPE_FORMAT_B8G8R8A8_UNORM;
++      binfo.dst.box = box;
++      binfo.mask = PIPE_MASK_RGBA;
++      binfo.filter = PIPE_TEX_FILTER_NEAREST;
++      pipe->blit(pipe, &binfo);
++   } else {
++      pipe->resource_copy_region(pipe, vram_tex, 0, 0, 0, 0, resource, 0, &box);
++   }
++
++   pipe->flush(pipe, NULL, PIPE_FLUSH_END_OF_FRAME);
++
++   if (!r600_d3dkmt_vram_present(pipe, vram_tex, width, height)) {
++      pipe_resource_reference(&vram_tex, NULL);
++      return false;
++   }
++
++   /* Physical display now has Frame N queued via in-VRAM DMA + DCE5 VSync flip!
++    * Keep WDDM primary allocation (for VNC / BitBlt ScreenDC) fresh via a non-blocking
++    * 2-slot ping-pong GTT staging ring so video/desktop animation NEVER stalls. */
++   uint64_t now_ms = GetTickCount64();
++   bool idle_gap;
++   unsigned submit_slot;
++   struct pipe_resource *poll_tex = NULL;
++   bool poll_pending = false;
++   bool need_submit = false;
++   bool wait_immediately = false;
++
++   mtx_lock(&ctx->lock);
++   idle_gap = (ctx->vram_last_present_ms == 0 ||
++               (now_ms >= ctx->vram_last_present_ms &&
++                (now_ms - ctx->vram_last_present_ms) >= 150ULL));
++   ctx->vram_last_present_ms = now_ms;
++   submit_slot = (ctx->vnc_last_good_slot >= 0) ? ((unsigned)ctx->vnc_last_good_slot ^ 1u) : 0u;
++   if (ctx->vnc_rb[submit_slot].pending && ctx->vnc_rb[submit_slot].tex) {
++      pipe_resource_reference(&poll_tex, ctx->vnc_rb[submit_slot].tex);
++      poll_pending = true;
++   }
++   mtx_unlock(&ctx->lock);
++
++   if (poll_pending && poll_tex) {
++      if (!r600_d3dkmt_resource_is_busy(pipe, poll_tex)) {
++         __atomic_thread_fence(__ATOMIC_ACQUIRE);
++         mtx_lock(&ctx->lock);
++         if (ctx->vnc_rb[submit_slot].tex == poll_tex && ctx->vnc_rb[submit_slot].pending) {
++            ctx->vnc_rb[submit_slot].pending = false;
++            ctx->vnc_last_good_slot = (int)submit_slot;
++            ctx->vnc_gen++;
++            submit_slot ^= 1u;
++         }
++         mtx_unlock(&ctx->lock);
++      }
++      pipe_resource_reference(&poll_tex, NULL);
++   }
++
++   mtx_lock(&ctx->lock);
++   if (!ctx->vnc_rb[submit_slot].pending &&
++       (ctx->vnc_gen == 0 || idle_gap ||
++        now_ms < ctx->vnc_last_submit_ms ||
++        (now_ms - ctx->vnc_last_submit_ms) >= (uint64_t)ctx->vnc_sync_interval_ms)) {
++      need_submit = true;
++      wait_immediately = (ctx->vnc_gen == 0 || idle_gap);
++   }
++   mtx_unlock(&ctx->lock);
++
++   if (need_submit) {
++      struct pipe_resource *rb_tex = NULL;
++      const uint8_t *rb_ptr = NULL;
++      unsigned rb_stride = 0;
++
++      if (r600_ensure_mapped_rb_slot(ctx, pipe, &ctx->vnc_rb[submit_slot],
++                                     PIPE_FORMAT_B8G8R8A8_UNORM, width, height,
++                                     true, &rb_tex, &rb_ptr, &rb_stride) &&
++          rb_tex && rb_ptr && rb_stride > 0) {
++         pipe->resource_copy_region(pipe, rb_tex, 0, 0, 0, 0, vram_tex, 0, &box);
++         pipe->flush(pipe, NULL, 0);
++         if (wait_immediately) {
++            r600_d3dkmt_wait_resource_idle(pipe, rb_tex);
++            __atomic_thread_fence(__ATOMIC_ACQUIRE);
++            mtx_lock(&ctx->lock);
++            ctx->vnc_last_submit_ms = now_ms;
++            if (ctx->vnc_rb[submit_slot].tex == rb_tex) {
++               ctx->vnc_rb[submit_slot].pending = false;
++               ctx->vnc_last_good_slot = (int)submit_slot;
++               ctx->vnc_gen++;
++            }
++            mtx_unlock(&ctx->lock);
++         } else {
++            mtx_lock(&ctx->lock);
++            ctx->vnc_last_submit_ms = now_ms;
++            if (ctx->vnc_rb[submit_slot].tex == rb_tex)
++               ctx->vnc_rb[submit_slot].pending = true;
++            mtx_unlock(&ctx->lock);
++         }
++      }
++      pipe_resource_reference(&rb_tex, NULL);
++   }
++
++   /* Refresh this swapchain buffer's WDDM allocation only when a newer completed VNC
++    * staging frame exists; vnc_last_good_slot is read-only until the other slot finishes. */
++   struct pipe_resource *copy_tex = NULL;
++   const uint8_t *copy_ptr = NULL;
++   unsigned copy_stride = 0;
++   uint64_t cur_gen = 0;
++
++   mtx_lock(&ctx->lock);
++   if (ctx->vnc_last_good_slot >= 0 &&
++       ctx->vnc_gen != 0 &&
++       pinned_surf->last_vnc_gen != ctx->vnc_gen) {
++      struct r600_rb_slot *good = &ctx->vnc_rb[ctx->vnc_last_good_slot];
++      if (good->tex && good->ptr && good->pipe == pipe && good->stride > 0) {
++         pipe_resource_reference(&copy_tex, good->tex);
++         copy_ptr = good->ptr;
++         copy_stride = good->stride;
++         cur_gen = ctx->vnc_gen;
++      }
++   }
++   mtx_unlock(&ctx->lock);
++
++   if (copy_tex && copy_ptr && copy_stride > 0) {
++      r600_copy_to_wddm_alloc(ctx, allocation, copy_ptr, copy_stride,
++                              dst_stride, width, height, 4, false);
++      mtx_lock(&ctx->lock);
++      pinned_surf->last_vnc_gen = cur_gen;
++      mtx_unlock(&ctx->lock);
++      pipe_resource_reference(&copy_tex, NULL);
++   }
++
++   pipe_resource_reference(&vram_tex, NULL);
++   return true;
++}
++
+ void
+ d3d10_r600_sync_present_resource(struct pipe_context *pipe,
+                                  struct pipe_resource *resource)
+@@ -781,7 +1331,6 @@ d3d10_r600_sync_present_resource(struct pipe_context *pipe,
+    struct r600_kmt_surface *surf = NULL;
+    struct r600_kmt_surface *pinned_surf = NULL;
+    D3DKMT_HANDLE allocation = 0;
+-   void *dst_base = NULL;
+    unsigned dst_stride = 0;
+    size_t dst_size = 0;
+    unsigned width = 0, height = 0;
+@@ -789,12 +1338,14 @@ d3d10_r600_sync_present_resource(struct pipe_context *pipe,
+    bool is_primary = false;
+    bool is_gpu_shared = false;
+    bool is_proxy = false;
++   bool has_vram_present = false;
+    struct pipe_resource *readback_tex = NULL;
+    const uint8_t *src_map = NULL;
+    unsigned src_stride = 0;
+    struct pipe_transfer *temp_transfer = NULL;
+    struct pipe_box box;
+    unsigned cpp;
++   bool swap_rb;
+ 
+    if (!pipe || !pipe->screen || !resource)
+       return;
+@@ -804,6 +1355,7 @@ d3d10_r600_sync_present_resource(struct pipe_context *pipe,
+       return;
+    }
+    is_proxy = ctx->is_proxy;
++   has_vram_present = ctx->has_vram_present;
+ 
+    mtx_lock(&ctx->lock);
+    ctx->present_seq++;
+@@ -820,12 +1372,6 @@ d3d10_r600_sync_present_resource(struct pipe_context *pipe,
+          if (!is_gpu_shared) {
+             surf->refcount++;
+             pinned_surf = surf;
+-            if (surf->readback_tex)
+-               pipe_resource_reference(&readback_tex, surf->readback_tex);
+-            if (!is_proxy && surf->readback_ptr && surf->readback_pipe == pipe) {
+-               src_map = surf->readback_ptr;
+-               src_stride = surf->readback_stride;
+-            }
+          }
+          break;
+       }
+@@ -840,8 +1386,7 @@ d3d10_r600_sync_present_resource(struct pipe_context *pipe,
+       return;
+    }
+ 
+-   if (!allocation || !width || !height || !dst_stride || !dst_size) {
+-      pipe_resource_reference(&readback_tex, NULL);
++   if (!allocation || !width || !height || !dst_stride || !dst_size || !pinned_surf) {
+       r600_surf_unref(ctx, pipe, pinned_surf);
+       pipe->flush(pipe, NULL, PIPE_FLUSH_END_OF_FRAME);
+       return;
+@@ -850,82 +1395,119 @@ d3d10_r600_sync_present_resource(struct pipe_context *pipe,
+    cpp = util_format_get_blocksize(fmt);
+    if (!cpp || width > resource->width0 || height > resource->height0 ||
+        (uint64_t)dst_stride > (uint64_t)dst_size / height) {
+-      pipe_resource_reference(&readback_tex, NULL);
+       r600_surf_unref(ctx, pipe, pinned_surf);
+       pipe->flush(pipe, NULL, PIPE_FLUSH_END_OF_FRAME);
+       return;
+    }
+ 
++   /* Stage 2: Bare-metal DWM primary direct in-VRAM DMA scanout + DCE5 VSync flip */
++   if (is_primary && !is_proxy && has_vram_present &&
++       pipe->screen == ctx->inner_screen && cpp == 4) {
++      if (r600_try_vram_direct_present(ctx, pipe, pinned_surf, resource,
++                                       allocation, dst_stride, width, height, fmt)) {
++         r600_surf_unref(ctx, pipe, pinned_surf);
++         return;
++      }
++   }
++
+    u_box_2d(0, 0, width, height, &box);
++   swap_rb = is_primary && cpp == 4 &&
++             (fmt == PIPE_FORMAT_R8G8B8A8_UNORM ||
++              fmt == PIPE_FORMAT_R8G8B8X8_UNORM ||
++              fmt == PIPE_FORMAT_R8G8B8A8_SRGB ||
++              fmt == PIPE_FORMAT_R8G8B8X8_SRGB);
++
++   /* Stage 1: Bare-metal 2-slot ping-pong async staging ring (overlaps GPU copy of
++    * Frame N with CPU readback of Frame N-1 during streaming; zero lag on idle clicks). */
++   if (!is_proxy && pipe->screen == ctx->inner_screen) {
++      uint64_t now_ms = GetTickCount64();
++      unsigned wslot, rslot;
++      bool streaming;
++      struct pipe_resource *wtex = NULL, *rtex = NULL;
++      const uint8_t *wptr = NULL, *rptr = NULL;
++      unsigned wstride = 0, rstride = 0;
++      bool w_was_pending = false;
++      bool r_is_pending = false;
++      bool r_is_ready = false;
+ 
+-   /* Lazily allocate a persistent linear GTT staging texture (and persistent CPU map on
+-    * bare metal) so Present avoids per-frame BO create, GART bind/unbind, and TLB shootdowns. */
+-   if (!readback_tex) {
+-      struct pipe_resource *created = r600_create_staging_2d(pipe->screen, resource->format, width, height);
+-      if (created) {
+-         struct pipe_transfer *pxfer = NULL;
+-         const uint8_t *pptr = NULL;
+-         unsigned pstride = 0;
+-
+-         if (!is_proxy) {
+-            pptr = (const uint8_t *)pipe->texture_map(pipe, created, 0,
+-                                                      PIPE_MAP_READ | PIPE_MAP_UNSYNCHRONIZED,
+-                                                      &box, &pxfer);
+-            if (pptr && pxfer && pxfer->stride > 0) {
+-               pstride = (unsigned)pxfer->stride;
+-            } else {
+-               if (pxfer)
+-                  pipe->texture_unmap(pipe, pxfer);
+-               pxfer = NULL;
+-               pptr = NULL;
+-            }
+-         }
++      mtx_lock(&ctx->lock);
++      streaming = (pinned_surf->last_present_ms != 0 &&
++                   now_ms >= pinned_surf->last_present_ms &&
++                   (now_ms - pinned_surf->last_present_ms) < 80ULL);
++      pinned_surf->last_present_ms = now_ms;
++      wslot = pinned_surf->rb_write_idx & 1u;
++      rslot = wslot ^ 1u;
++      w_was_pending = pinned_surf->rb[wslot].pending;
++      r_is_pending = pinned_surf->rb[rslot].pending;
++      r_is_ready = (pinned_surf->rb_last_ready == (int)rslot);
++      if (pinned_surf->rb[rslot].tex && pinned_surf->rb[rslot].ptr &&
++          pinned_surf->rb[rslot].pipe == pipe) {
++         pipe_resource_reference(&rtex, pinned_surf->rb[rslot].tex);
++         rptr = pinned_surf->rb[rslot].ptr;
++         rstride = pinned_surf->rb[rslot].stride;
++      }
++      mtx_unlock(&ctx->lock);
+ 
+-         bool installed = false;
+-         mtx_lock(&ctx->lock);
+-         for (surf = ctx->surfaces; surf != NULL; surf = surf->next) {
+-            if (surf->resource == resource) {
+-               if (!surf->readback_tex) {
+-                  surf->readback_tex = created;
+-                  if (pptr && pxfer) {
+-                     surf->readback_pipe = pipe;
+-                     surf->readback_xfer = pxfer;
+-                     surf->readback_ptr = pptr;
+-                     surf->readback_stride = pstride;
+-                  }
+-                  installed = true;
+-               }
+-               pipe_resource_reference(&readback_tex, surf->readback_tex);
+-               if (!is_proxy && surf->readback_ptr && surf->readback_pipe == pipe) {
+-                  src_map = surf->readback_ptr;
+-                  src_stride = surf->readback_stride;
+-               }
+-               break;
+-            }
+-         }
+-         mtx_unlock(&ctx->lock);
++      if (r600_ensure_mapped_rb_slot(ctx, pipe, &pinned_surf->rb[wslot],
++                                     resource->format, width, height,
++                                     true, &wtex, &wptr, &wstride) &&
++          wtex && wptr && wstride > 0) {
++         if (w_was_pending)
++            r600_d3dkmt_wait_resource_idle(pipe, wtex);
++
++         pipe->resource_copy_region(pipe, wtex, 0, 0, 0, 0, resource, 0, &box);
++         pipe->flush(pipe, NULL, PIPE_FLUSH_END_OF_FRAME);
++
++         if (streaming && rtex && rptr && rstride > 0 && (r_is_pending || r_is_ready)) {
++            if (r_is_pending)
++               r600_d3dkmt_wait_resource_idle(pipe, rtex);
++            __atomic_thread_fence(__ATOMIC_ACQUIRE);
++
++            r600_copy_to_wddm_alloc(ctx, allocation, rptr, rstride,
++                                    dst_stride, width, height, cpp, swap_rb);
++
++            mtx_lock(&ctx->lock);
++            pinned_surf->rb[wslot].pending = true;
++            pinned_surf->rb[rslot].pending = false;
++            pinned_surf->rb_last_ready = (int)rslot;
++            pinned_surf->rb_write_idx = rslot;
++            mtx_unlock(&ctx->lock);
++         } else {
++            r600_d3dkmt_wait_resource_idle(pipe, wtex);
++            __atomic_thread_fence(__ATOMIC_ACQUIRE);
++
++            r600_copy_to_wddm_alloc(ctx, allocation, wptr, wstride,
++                                    dst_stride, width, height, cpp, swap_rb);
+ 
+-         if (!installed) {
+-            if (pxfer)
+-               pipe->texture_unmap(pipe, pxfer);
+-            pipe_resource_reference(&created, NULL);
++            mtx_lock(&ctx->lock);
++            pinned_surf->rb[wslot].pending = false;
++            pinned_surf->rb_last_ready = (int)wslot;
++            pinned_surf->rb_write_idx = rslot;
++            mtx_unlock(&ctx->lock);
+          }
++
++         pipe_resource_reference(&wtex, NULL);
++         pipe_resource_reference(&rtex, NULL);
++         r600_surf_unref(ctx, pipe, pinned_surf);
++         return;
+       }
++
++      pipe_resource_reference(&wtex, NULL);
++      pipe_resource_reference(&rtex, NULL);
+    }
+ 
++   /* KVM proxy or wrapped-screen fallback path (single staging slot, synchronous) */
++   (void)r600_ensure_mapped_rb_slot(ctx, pipe, &pinned_surf->rb[0],
++                                    resource->format, width, height,
++                                    !is_proxy, &readback_tex, &src_map, &src_stride);
++
+    if (readback_tex && src_map && src_stride > 0) {
++      struct pipe_fence_handle *fence = NULL;
+       pipe->resource_copy_region(pipe, readback_tex, 0, 0, 0, 0, resource, 0, &box);
+-      if (pipe->screen == ctx->inner_screen) {
+-         pipe->flush(pipe, NULL, PIPE_FLUSH_END_OF_FRAME);
+-         r600_d3dkmt_wait_resource_idle(pipe, readback_tex);
+-         __atomic_thread_fence(__ATOMIC_ACQUIRE);
+-      } else {
+-         struct pipe_fence_handle *fence = NULL;
+-         pipe->flush(pipe, &fence, PIPE_FLUSH_END_OF_FRAME);
+-         if (fence) {
+-            pipe->screen->fence_finish(pipe->screen, pipe, fence, OS_TIMEOUT_INFINITE);
+-            pipe->screen->fence_reference(pipe->screen, &fence, NULL);
+-         }
++      pipe->flush(pipe, &fence, PIPE_FLUSH_END_OF_FRAME);
++      if (fence) {
++         pipe->screen->fence_finish(pipe->screen, pipe, fence, OS_TIMEOUT_INFINITE);
++         pipe->screen->fence_reference(pipe->screen, &fence, NULL);
+       }
+    } else if (readback_tex) {
+       pipe->resource_copy_region(pipe, readback_tex, 0, 0, 0, 0, resource, 0, &box);
+@@ -945,39 +1527,8 @@ d3d10_r600_sync_present_resource(struct pipe_context *pipe,
+       src_stride = (unsigned)temp_transfer->stride;
+    }
+ 
+-   dst_base = r600_lock_allocation(ctx, allocation);
+-   if (dst_base) {
+-      size_t row_bytes = (size_t)width * cpp;
+-      bool swap_rb = is_primary && cpp == 4 &&
+-                     (fmt == PIPE_FORMAT_R8G8B8A8_UNORM ||
+-                      fmt == PIPE_FORMAT_R8G8B8X8_UNORM ||
+-                      fmt == PIPE_FORMAT_R8G8B8A8_SRGB ||
+-                      fmt == PIPE_FORMAT_R8G8B8X8_SRGB);
+-
+-      if (src_stride > 0 &&
+-          (size_t)src_stride >= row_bytes &&
+-          (size_t)dst_stride >= row_bytes) {
+-         if (!swap_rb && (size_t)src_stride == dst_stride && dst_stride == row_bytes) {
+-            memcpy(dst_base, src_map, (size_t)height * row_bytes);
+-         } else {
+-            for (unsigned y = 0; y < height; ++y) {
+-               const uint8_t *src = src_map + (size_t)y * src_stride;
+-               uint8_t *dst = (uint8_t *)dst_base + (size_t)y * dst_stride;
+-               if (swap_rb) {
+-                  for (unsigned x = 0; x < width; ++x) {
+-                     dst[x * 4 + 0] = src[x * 4 + 2];
+-                     dst[x * 4 + 1] = src[x * 4 + 1];
+-                     dst[x * 4 + 2] = src[x * 4 + 0];
+-                     dst[x * 4 + 3] = src[x * 4 + 3];
+-                  }
+-               } else {
+-                  memcpy(dst, src, row_bytes);
+-               }
+-            }
+-         }
+-      }
+-      r600_unlock_allocation(ctx, allocation);
+-   }
++   r600_copy_to_wddm_alloc(ctx, allocation, src_map, src_stride,
++                           dst_stride, width, height, cpp, swap_rb);
+ 
+    if (temp_transfer)
+       pipe->texture_unmap(pipe, temp_transfer);
+@@ -1084,16 +1635,6 @@ r600_sync_shared_resource_impl(struct pipe_context *pipe,
+             surf->refcount++;
+             pinned_surf = surf;
+          }
+-         if (has_dirty && !is_proxy) {
+-            if (surf->upload_tex)
+-               pipe_resource_reference(&upload_tex, surf->upload_tex);
+-            if (surf->upload_ptr && surf->upload_pipe == pipe) {
+-               upload_ptr = surf->upload_ptr;
+-               upload_stride = surf->upload_stride;
+-            }
+-            prev_fence = surf->upload_fence;
+-            surf->upload_fence = NULL;
+-         }
+          break;
+       }
+    }
+@@ -1104,7 +1645,7 @@ r600_sync_shared_resource_impl(struct pipe_context *pipe,
+       return;
+    }
+ 
+-   if (!dirty_src) {
++   if (!dirty_src || !pinned_surf) {
+       /* Allocation of last_upload failed; fall back while still holding KMT lock */
+       struct pipe_box box;
+       u_box_2d(0, 0, width, height, &box);
+@@ -1120,9 +1661,77 @@ r600_sync_shared_resource_impl(struct pipe_context *pipe,
+ 
+    unsigned dirty_h = last_dirty - first_dirty + 1;
+ 
+-   /* On bare metal, upload dirty rows via a persistent linear GTT staging texture to
+-    * avoid per-frame temporary staging BO alloc/GART-bind/mmap/munmap/TLB-shootdowns. */
++   /* On bare metal, upload dirty rows via a 3-slot ping-pong persistent linear GTT
++    * staging ring so concurrent GDI updates NEVER block waiting for a single slot
++    * behind heavy video/3D GPU queues. */
+    if (!is_proxy) {
++      unsigned chosen = 0;
++      bool need_wait = false;
++
++      if (pipe->screen == ctx->inner_screen) {
++         struct pipe_resource *cand_tex[R600_UL_SLOTS] = { NULL, NULL, NULL };
++         uint8_t *cand_ptr[R600_UL_SLOTS] = { NULL, NULL, NULL };
++         unsigned cand_stride[R600_UL_SLOTS] = { 0, 0, 0 };
++         unsigned start_slot = 0;
++         int idle_slot = -1;
++         int empty_slot = -1;
++
++         mtx_lock(&ctx->lock);
++         start_slot = pinned_surf->ul_next % R600_UL_SLOTS;
++         for (unsigned k = 0; k < R600_UL_SLOTS; ++k) {
++            unsigned idx = (start_slot + k) % R600_UL_SLOTS;
++            if (pinned_surf->ul[idx].tex) {
++               pipe_resource_reference(&cand_tex[idx], pinned_surf->ul[idx].tex);
++               if (pinned_surf->ul[idx].ptr && pinned_surf->ul[idx].pipe == pipe) {
++                  cand_ptr[idx] = pinned_surf->ul[idx].ptr;
++                  cand_stride[idx] = pinned_surf->ul[idx].stride;
++               }
++            } else if (empty_slot < 0) {
++               empty_slot = (int)idx;
++            }
++         }
++         mtx_unlock(&ctx->lock);
++
++         for (unsigned k = 0; k < R600_UL_SLOTS; ++k) {
++            unsigned idx = (start_slot + k) % R600_UL_SLOTS;
++            if (cand_tex[idx] && cand_ptr[idx] &&
++                !r600_d3dkmt_resource_is_busy(pipe, cand_tex[idx])) {
++               idle_slot = (int)idx;
++               break;
++            }
++         }
++
++         if (idle_slot >= 0) {
++            chosen = (unsigned)idle_slot;
++            pipe_resource_reference(&upload_tex, cand_tex[chosen]);
++            upload_ptr = cand_ptr[chosen];
++            upload_stride = cand_stride[chosen];
++         } else if (empty_slot >= 0) {
++            chosen = (unsigned)empty_slot;
++         } else {
++            chosen = start_slot;
++            pipe_resource_reference(&upload_tex, cand_tex[chosen]);
++            upload_ptr = cand_ptr[chosen];
++            upload_stride = cand_stride[chosen];
++            need_wait = true;
++         }
++
++         for (unsigned k = 0; k < R600_UL_SLOTS; ++k)
++            pipe_resource_reference(&cand_tex[k], NULL);
++      } else {
++         mtx_lock(&ctx->lock);
++         chosen = 0;
++         if (pinned_surf->ul[0].tex)
++            pipe_resource_reference(&upload_tex, pinned_surf->ul[0].tex);
++         if (pinned_surf->ul[0].ptr && pinned_surf->ul[0].pipe == pipe) {
++            upload_ptr = pinned_surf->ul[0].ptr;
++            upload_stride = pinned_surf->ul[0].stride;
++         }
++         prev_fence = pinned_surf->ul[0].fence;
++         pinned_surf->ul[0].fence = NULL;
++         mtx_unlock(&ctx->lock);
++      }
++
+       if (!upload_tex) {
+          struct pipe_resource *created = r600_create_staging_2d(pipe->screen, resource->format, width, height);
+          if (created) {
+@@ -1146,23 +1755,19 @@ r600_sync_shared_resource_impl(struct pipe_context *pipe,
+ 
+             bool installed = false;
+             mtx_lock(&ctx->lock);
+-            for (surf = ctx->surfaces; surf != NULL; surf = surf->next) {
+-               if (surf->resource == resource) {
+-                  if (!surf->upload_tex && pptr && pxfer) {
+-                     surf->upload_tex = created;
+-                     surf->upload_pipe = pipe;
+-                     surf->upload_xfer = pxfer;
+-                     surf->upload_ptr = pptr;
+-                     surf->upload_stride = pstride;
+-                     installed = true;
+-                  }
+-                  if (surf->upload_tex && surf->upload_ptr && surf->upload_pipe == pipe) {
+-                     pipe_resource_reference(&upload_tex, surf->upload_tex);
+-                     upload_ptr = surf->upload_ptr;
+-                     upload_stride = surf->upload_stride;
+-                  }
+-                  break;
+-               }
++            if (!pinned_surf->ul[chosen].tex && pptr && pxfer) {
++               pinned_surf->ul[chosen].tex = created;
++               pinned_surf->ul[chosen].pipe = pipe;
++               pinned_surf->ul[chosen].xfer = pxfer;
++               pinned_surf->ul[chosen].ptr = pptr;
++               pinned_surf->ul[chosen].stride = pstride;
++               installed = true;
++            }
++            if (pinned_surf->ul[chosen].tex && pinned_surf->ul[chosen].ptr &&
++                pinned_surf->ul[chosen].pipe == pipe) {
++               pipe_resource_reference(&upload_tex, pinned_surf->ul[chosen].tex);
++               upload_ptr = pinned_surf->ul[chosen].ptr;
++               upload_stride = pinned_surf->ul[chosen].stride;
+             }
+             mtx_unlock(&ctx->lock);
+ 
+@@ -1172,12 +1777,42 @@ r600_sync_shared_resource_impl(struct pipe_context *pipe,
+                pipe_resource_reference(&created, NULL);
+             }
+          }
++      } else if (!upload_ptr) {
++         /* Previous owning pipe context was destroyed; re-map existing slot texture on pipe. */
++         struct pipe_box full_box;
++         struct pipe_transfer *rxfer = NULL;
++         uint8_t *rptr = NULL;
++         u_box_2d(0, 0, width, height, &full_box);
++         rptr = (uint8_t *)pipe->texture_map(pipe, upload_tex, 0,
++                                             PIPE_MAP_WRITE | PIPE_MAP_UNSYNCHRONIZED,
++                                             &full_box, &rxfer);
++         if (rptr && rxfer && rxfer->stride > 0) {
++            unsigned rstride = (unsigned)rxfer->stride;
++            bool installed_map = false;
++            mtx_lock(&ctx->lock);
++            if (pinned_surf->ul[chosen].tex == upload_tex && !pinned_surf->ul[chosen].xfer) {
++               pinned_surf->ul[chosen].pipe = pipe;
++               pinned_surf->ul[chosen].xfer = rxfer;
++               pinned_surf->ul[chosen].ptr = rptr;
++               pinned_surf->ul[chosen].stride = rstride;
++               installed_map = true;
++            }
++            if (pinned_surf->ul[chosen].ptr && pinned_surf->ul[chosen].pipe == pipe) {
++               upload_ptr = pinned_surf->ul[chosen].ptr;
++               upload_stride = pinned_surf->ul[chosen].stride;
++            }
++            mtx_unlock(&ctx->lock);
++            if (!installed_map)
++               pipe->texture_unmap(pipe, rxfer);
++         } else if (rxfer) {
++            pipe->texture_unmap(pipe, rxfer);
++         }
+       }
+ 
+       if (prev_fence) {
+          pipe->screen->fence_finish(pipe->screen, pipe, prev_fence, OS_TIMEOUT_INFINITE);
+          pipe->screen->fence_reference(pipe->screen, &prev_fence, NULL);
+-      } else if (upload_tex && pipe->screen == ctx->inner_screen) {
++      } else if (need_wait && upload_tex && pipe->screen == ctx->inner_screen) {
+          r600_d3dkmt_wait_resource_idle(pipe, upload_tex);
+       }
+ 
+@@ -1198,20 +1833,18 @@ r600_sync_shared_resource_impl(struct pipe_context *pipe,
+          __atomic_thread_fence(__ATOMIC_SEQ_CST);
+          u_box_2d(0, first_dirty, width, dirty_h, &box);
+          pipe->resource_copy_region(pipe, resource, 0, 0, first_dirty, 0, upload_tex, 0, &box);
++         mtx_lock(&ctx->lock);
++         pinned_surf->ul_next = (chosen + 1u) % R600_UL_SLOTS;
++         mtx_unlock(&ctx->lock);
+          if (pipe->screen != ctx->inner_screen) {
+             struct pipe_fence_handle *new_fence = NULL;
+             pipe->flush(pipe, &new_fence, 0);
+ 
+             mtx_lock(&ctx->lock);
+-            for (surf = ctx->surfaces; surf != NULL; surf = surf->next) {
+-               if (surf->resource == resource) {
+-                  if (surf->upload_fence)
+-                     pipe->screen->fence_reference(pipe->screen, &surf->upload_fence, NULL);
+-                  surf->upload_fence = new_fence;
+-                  new_fence = NULL;
+-                  break;
+-               }
+-            }
++            if (pinned_surf->ul[chosen].fence)
++               pipe->screen->fence_reference(pipe->screen, &pinned_surf->ul[chosen].fence, NULL);
++            pinned_surf->ul[chosen].fence = new_fence;
++            new_fence = NULL;
+             mtx_unlock(&ctx->lock);
+             if (new_fence)
+                pipe->screen->fence_reference(pipe->screen, &new_fence, NULL);
+@@ -1348,18 +1981,21 @@ d3d10_rotate_resource_identities(struct pipe_context *pipe,
+    first_size = entries[0]->size;
+    bool first_gpu_shared = entries[0]->is_gpu_shared;
+    uint32_t first_flink = entries[0]->flink_name;
++   uint64_t first_vnc_gen = entries[0]->last_vnc_gen;
+    for (unsigned i = 0; i + 1 < count; ++i) {
+       entries[i]->allocation = entries[i + 1]->allocation;
+       entries[i]->stride = entries[i + 1]->stride;
+       entries[i]->size = entries[i + 1]->size;
+       entries[i]->is_gpu_shared = entries[i + 1]->is_gpu_shared;
+       entries[i]->flink_name = entries[i + 1]->flink_name;
++      entries[i]->last_vnc_gen = entries[i + 1]->last_vnc_gen;
+    }
+    entries[count - 1]->allocation = first_alloc;
+    entries[count - 1]->stride = first_stride;
+    entries[count - 1]->size = first_size;
+    entries[count - 1]->is_gpu_shared = first_gpu_shared;
+    entries[count - 1]->flink_name = first_flink;
++   entries[count - 1]->last_vnc_gen = first_vnc_gen;
+    mtx_unlock(&ctx->lock);
+    return true;
+ }
+@@ -1399,6 +2035,7 @@ r600_attach_kmt_surface(struct r600_d3d_ctx *ctx,
+    surf->is_primary = desc->Primary;
+    surf->owner = true;
+    surf->refcount = 1;
++   surf->rb_last_ready = -1;
+ 
+    memset(&alloc_info, 0, sizeof(alloc_info));
+    memset(&allocate, 0, sizeof(allocate));
+@@ -1773,6 +2410,7 @@ d3d10_open_resource(struct pipe_screen *screen,
+             surf->flink_name = gdesc.flink_name;
+             surf->owner = false;
+             surf->refcount = 1;
++            surf->rb_last_ready = -1;
+ 
+             mtx_lock(&ctx->lock);
+             surf->next = ctx->surfaces;
+@@ -1806,6 +2444,7 @@ d3d10_open_resource(struct pipe_screen *screen,
+    surf->format = local.format;
+    surf->owner = false;
+    surf->refcount = 1;
++   surf->rb_last_ready = -1;
+ 
+    /* Transiently lock only for the initial snapshot + upload to r600 VRAM */
+    locked_data = r600_lock_allocation(ctx, allocation);
+diff --git a/src/gallium/winsys/radeon/drm/r600_d3dkmt.c b/src/gallium/winsys/radeon/drm/r600_d3dkmt.c
+index 8b3b719..44a2494 100644
+--- a/src/gallium/winsys/radeon/drm/r600_d3dkmt.c
++++ b/src/gallium/winsys/radeon/drm/r600_d3dkmt.c
+@@ -11,8 +11,6 @@
+ #include <string.h>
+ #include <windows.h>
+ 
+-#include <radeonkmt.h>
+-
+ #include "pipe/p_context.h"
+ #include "pipe/p_screen.h"
+ #include "pipe/p_state.h"
+@@ -21,7 +19,9 @@
+ #include "util/u_inlines.h"
+ #include "r600/r600_public.h"
+ #include "winsys/radeon_winsys.h"
++#include "radeon_drm_winsys.h"
+ #include "r600_d3dkmt_public.h"
++#include <radeonkmt.h>
+ 
+ static struct pipe_screen *
+ r600_d3dkmt_screen_from_fd(int fd)
+@@ -148,3 +148,42 @@ r600_d3dkmt_wait_resource_idle(struct pipe_context *context,
+ {
+    r600_resource_wait_idle(context, resource);
+ }
++
++bool
++r600_d3dkmt_resource_is_busy(struct pipe_context *context,
++                             struct pipe_resource *resource)
++{
++   return r600_resource_is_busy(context, resource);
++}
++
++bool
++r600_d3dkmt_has_vram_present(struct pipe_screen *screen)
++{
++   struct radeon_winsys *ws = r600_screen_get_winsys(screen);
++
++   if (!ws)
++      return false;
++   return radeonkmt_has_vram_present(radeon_drm_winsys(ws)->fd) != 0;
++}
++
++bool
++r600_d3dkmt_vram_present(struct pipe_context *context,
++                         struct pipe_resource *linear_vram_tex,
++                         unsigned width,
++                         unsigned height)
++{
++   struct radeon_winsys *ws = NULL;
++   uint32_t handle = 0;
++   uint64_t offset = 0;
++   uint32_t stride = 0;
++
++   if (!context || !linear_vram_tex || !width || !height)
++      return false;
++   if (!r600_texture_get_linear_kms_bo(context, linear_vram_tex,
++                                       &ws, &handle, &offset, &stride) ||
++       !ws || !handle || !stride)
++      return false;
++   return radeonkmt_vram_present(radeon_drm_winsys(ws)->fd,
++                                 handle, offset,
++                                 width, height, stride, 0) == 0;
++}
+diff --git a/src/gallium/winsys/radeon/drm/r600_d3dkmt_public.h b/src/gallium/winsys/radeon/drm/r600_d3dkmt_public.h
+index 4e18322..20c6170 100644
+--- a/src/gallium/winsys/radeon/drm/r600_d3dkmt_public.h
++++ b/src/gallium/winsys/radeon/drm/r600_d3dkmt_public.h
+@@ -29,6 +29,13 @@ bool r600_d3dkmt_rotate_textures(struct pipe_context *context,
+                                  unsigned count);
+ void r600_d3dkmt_wait_resource_idle(struct pipe_context *context,
+                                     struct pipe_resource *resource);
++bool r600_d3dkmt_resource_is_busy(struct pipe_context *context,
++                                  struct pipe_resource *resource);
++bool r600_d3dkmt_has_vram_present(struct pipe_screen *screen);
++bool r600_d3dkmt_vram_present(struct pipe_context *context,
++                              struct pipe_resource *linear_vram_tex,
++                              unsigned width,
++                              unsigned height);
+ 
+ #ifdef __cplusplus
+ }
+-- 
+2.47.3
+
