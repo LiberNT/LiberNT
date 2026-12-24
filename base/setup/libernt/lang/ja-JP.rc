@@ -63,7 +63,7 @@ BEGIN
     LTEXT "第 2 のキーボード/IME(&S):", IDC_SECONDLAYOUTLABEL, 0, 44, 95, 9
     COMBOBOX IDC_SECONDLAYOUTLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT "選択した第 2 のキーボードまたは入力方式は、初期セットアップ（OOBE）の完了後に有効になります。", IDC_SECONDHINT, 0, 60, 290, 18
-    LTEXT "日本語入力用の IME は標準搭載されていません。後の画面では、Google 日本語入力があらかじめ選択されています。不要な場合はチェックを外してください。", IDC_IMEHINT, 0, 62, 290, 38
+    LTEXT "日本語入力用の IME は付属していません。このあとの画面で Google 日本語入力をインストールできます (選択済み)。不要な場合はチェックを外してください。", IDC_IMEHINT, 0, 62, 290, 38
     LTEXT "選んだキーボードと入力方式はセットアップですぐに使えるようになり、アカウント名とパスワードの入力にも使えます。", IDC_STATIC, 0, 128, 290, 26
 END
 
