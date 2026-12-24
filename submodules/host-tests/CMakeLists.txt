@@ -201,6 +201,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_HYPERVISOR)
     add_subdirectory(hypervisor)
+    add_subdirectory(pcip)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_HALTIME)
