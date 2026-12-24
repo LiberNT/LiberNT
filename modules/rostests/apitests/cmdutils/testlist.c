@@ -23,9 +23,9 @@ extern void func_takeown(void);
 extern void func_where_environment(void);
 extern void func_timeout(void);
 extern void func_tree(void);
+extern void func_tzutil_list_names(void);
 extern void func_tzutil(void);
 extern void func_wevtutil(void);
-extern void func_tzutil_list_names(void);
 extern void func_wmic(void);
 extern void func_where(void);
 extern void func_xcopy(void);
@@ -55,9 +55,9 @@ const struct test winetest_testlist[] =
     { "where_environment", func_where_environment },
     { "timeout", func_timeout },
     { "tree", func_tree },
+    { "tzutil_list_names", func_tzutil_list_names },
     { "tzutil", func_tzutil },
     { "wevtutil", func_wevtutil },
-    { "tzutil_list_names", func_tzutil_list_names },
     { "wmic", func_wmic },
     { "where", func_where },
     { "xcopy", func_xcopy },
