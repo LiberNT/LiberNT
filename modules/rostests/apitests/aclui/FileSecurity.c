@@ -29,7 +29,7 @@
 
 static const CLSID CLSID_FileSecurity = { 0x1f2e5c40, 0x9550, 0x11ce, { 0x99, 0xd2, 0x00, 0xaa, 0x00, 0x6e, 0x08, 0x6c } };
 
-static HWND Helper, Sheet;
+static HWND Helper, Sheet, Picker;
 static HPROPSHEETPAGE Added;
 static BOOL Removing;
 static ULONG Editors, Pickers, Others;
@@ -72,14 +72,54 @@ static INT FindAccount(HWND Page)
     return -1;
 }
 
+/* a line shows the number of its account until the name is known */
+static BOOL AllNamed(HWND Page)
+{
+    WCHAR Text[200];
+    INT i, Count = (INT)SendDlgItemMessageW(Page, ID_LIST, LVM_GETITEMCOUNT, 0, 0);
+
+    for (i = 0; i < Count; i++)
+    {
+        LVITEMW Item = { LVIF_TEXT };
+
+        Text[0] = 0;
+        Item.pszText = Text;
+        Item.cchTextMax = ARRAYSIZE(Text);
+        SendDlgItemMessageW(Page, ID_LIST, LVM_GETITEMTEXTW, i, (LPARAM)&Item);
+        if (!wcsncmp(Text, L"S-1-", 4))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static ULONGLONG WaitMs = 300000;  /* only a test that fails waits this long, and only once */
+
 static INT WaitForAccount(HWND Page)
 {
+    ULONGLONG End = GetTickCount64() + WaitMs, Now;
     MSG Message;
     INT Item;
 
+    if (!GetDlgItem(Page, ID_LIST))
+    {
+        ok(FALSE, "the page has no list\n");
+        return -1;
+    }
     while ((Item = FindAccount(Page)) < 0)
     {
-        MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (AllNamed(Page))
+        {
+            ok(FALSE, "%s is not in the list\n", wine_dbgstr_w(AccountName));
+            break;
+        }
+        Now = GetTickCount64();
+        if (Now >= End ||
+            MsgWaitForMultipleObjectsEx(0, NULL, (DWORD)(End - Now), QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "the names do not come\n");
+            WaitMs = 0;
+            break;
+        }
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
     }
@@ -89,18 +129,26 @@ static INT WaitForAccount(HWND Page)
 static void UseEditor(HWND Editor, HWND Page)
 {
     LVITEMW State = { 0 };
+    INT Item;
 
     Editors++;
     if (Removing)
     {
+        Item = WaitForAccount(Page);
+        if (Item < 0)
+        {
+            SendMessageW(Editor, PSM_PRESSBUTTON, PSBTN_CANCEL, 0);
+            return;
+        }
         State.state = State.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
-        SendDlgItemMessageW(Page, ID_LIST, LVM_SETITEMSTATE, WaitForAccount(Page), (LPARAM)&State);
+        SendDlgItemMessageW(Page, ID_LIST, LVM_SETITEMSTATE, Item, (LPARAM)&State);
         SendDlgItemMessageW(Page, ID_REMOVE, BM_CLICK, 0, 0);
     }
     else
     {
         SendDlgItemMessageW(Page, ID_ADD, BM_CLICK, 0, 0);
-        if (Pickers == 0)
+        Picker = NULL;
+        if (Pickers == 0 || Others != 0)
         {
             SendMessageW(Editor, PSM_PRESSBUTTON, PSBTN_CANCEL, 0);
             return;
@@ -134,6 +182,7 @@ static LRESULT CALLBACK HelperProc(HWND Window, UINT Message, WPARAM wParam, LPA
         else if (GetDlgItem(Box, ID_PICK_NAMES) != NULL && GetDlgItem(Box, ID_PICK_CHECK) != NULL)
         {
             Pickers++;
+            Picker = Box;
             SetDlgItemTextW(Box, ID_PICK_NAMES, AccountName);
             PostMessageW(Box, WM_COMMAND, IDOK, 0);
         }
@@ -143,6 +192,8 @@ static LRESULT CALLBACK HelperProc(HWND Window, UINT Message, WPARAM wParam, LPA
             GetWindowTextW(Box, Text, ARRAYSIZE(Text));
             ok(FALSE, "Another window came up: %s\n", wine_dbgstr_w(Text));
             PostMessageW(Box, WM_COMMAND, IDCANCEL, 0);
+            if (Picker != NULL)
+                PostMessageW(Picker, WM_COMMAND, IDCANCEL, 0);
         }
         return 0;
     }
@@ -319,13 +370,27 @@ START_TEST(FileSecurity)
     Found = LookupAccountNameW(Server[0] ? Server : NULL, AccountName, AccountSid, &Size, Domain, &Length, &Use);
     ok(Found, "LookupAccountName fails with error %lu\n", GetLastError());
     if (!Found)
+    {
+        CoUninitialize();
         return;
+    }
 
     StringCchPrintfW(Folder, ARRAYSIZE(Folder), L"%s\\lntsec-%lu", Place, GetCurrentProcessId());
     StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\file.txt", Folder);
-    ok(CreateDirectoryW(Folder, NULL), "CreateDirectory fails with error %lu\n", GetLastError());
+    if (!CreateDirectoryW(Folder, NULL))
+    {
+        ok(FALSE, "CreateDirectory fails with error %lu\n", GetLastError());
+        CoUninitialize();
+        return;
+    }
     Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
     ok(Handle != INVALID_HANDLE_VALUE, "CreateFile fails with error %lu\n", GetLastError());
+    if (Handle == INVALID_HANDLE_VALUE)
+    {
+        RemoveDirectoryW(Folder);
+        CoUninitialize();
+        return;
+    }
     CloseHandle(Handle);
 
     Class.lpfnWndProc = HelperProc;
@@ -335,12 +400,15 @@ START_TEST(FileSecurity)
     Hook = SetWindowsHookExW(WH_CBT, CreateHook, NULL, GetCurrentThreadId());
     ok(Helper != NULL && Hook != NULL, "error %lu\n", GetLastError());
 
-    TestObject("file", File, 0);
-    TestObject("folder", Folder, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);
+    if (Helper != NULL && Hook != NULL)
+    {
+        TestObject("file", File, 0);
+        TestObject("folder", Folder, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);
+    }
 
     UnhookWindowsHookEx(Hook);
     DestroyWindow(Helper);
-    DeleteFileW(File);
-    RemoveDirectoryW(Folder);
+    ok(DeleteFileW(File), "DeleteFile fails with error %lu\n", GetLastError());
+    ok(RemoveDirectoryW(Folder), "RemoveDirectory fails with error %lu\n", GetLastError());
     CoUninitialize();
 }

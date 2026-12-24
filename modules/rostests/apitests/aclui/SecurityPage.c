@@ -388,11 +388,20 @@ static BOOL CanPick(void)
     return SUCCEEDED(hr);
 }
 
+#define WINDOW_LIMIT 600000        /* longer than a wait for names */
+static ULONGLONG WaitMs = 300000;  /* only a test that fails waits this long, and only once */
+
 static void WaitForNames(HWND Page, INT Count)
 {
+    ULONGLONG End = GetTickCount64() + WaitMs, Now;
     MSG Message;
     INT Item;
 
+    if (!GetDlgItem(Page, ID_LIST))
+    {
+        ok(FALSE, "the page has no list\n");
+        return;
+    }
     for (;;)
     {
         for (Item = 0; Item < ItemCount(Page); Item++)
@@ -400,10 +409,20 @@ static void WaitForNames(HWND Page, INT Count)
             if (!wcsncmp(ItemText(Page, Item), L"S-1-", 4))
                 break;
         }
-        if (Item == ItemCount(Page) && Item == Count)
+        if (Item != 0 && Item == ItemCount(Page))
+        {
+            ok(Item == Count, "%d items, not %d\n", Item, Count);
             return;
+        }
         /* the names may come in sent messages, which GetMessage would handle without returning */
-        MsgWaitForMultipleObjectsEx(0, NULL, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        Now = GetTickCount64();
+        if (Now >= End ||
+            MsgWaitForMultipleObjectsEx(0, NULL, (DWORD)(End - Now), QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "the names of %d items do not come\n", ItemCount(Page));
+            WaitMs = 0;
+            return;
+        }
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
     }
@@ -490,6 +509,8 @@ static void ExpectBox(PCWSTR Text, INT Answer)
     Boxes[BoxCount++].Answer = Answer;
 }
 
+static HWND OpenPicker;
+
 static void AnswerBox(HWND Box)
 {
     WCHAR Text[1200] = L"", Part[700], *From, *To;
@@ -512,6 +533,8 @@ static void AnswerBox(HWND Box)
     if (BoxNext >= BoxCount)
     {
         PostMessageW(Box, WM_COMMAND, GetDlgItem(Box, IDNO) != NULL ? IDNO : IDCANCEL, 0);
+        if (OpenPicker != NULL)
+            PostMessageW(OpenPicker, WM_COMMAND, IDCANCEL, 0);
         return;
     }
     ok(wcsstr(Text, Boxes[BoxNext].Text) != NULL, "box %s, expected %s\n", wine_dbgstr_w(Text),
@@ -524,6 +547,7 @@ static void AnswerPicker(HWND Picker)
     WCHAR Place[100] = L"";
 
     Current->Pickers++;
+    OpenPicker = Picker;
     GetDlgItemTextW(Picker, ID_PICK_PLACE, Place, ARRAYSIZE(Place));
     ok(!_wcsicmp(Place, Current->Server != NULL ? Current->Server : Computer), "the names are from %s\n", wine_dbgstr_w(Place));
     if (Current->Picked != NULL)
@@ -575,6 +599,8 @@ static LRESULT CALLBACK CreateHook(int Code, WPARAM wParam, LPARAM lParam)
     if (Code == HCBT_CREATEWND && !(((CBT_CREATEWNDW *)lParam)->lpcs->style & WS_CHILD) &&
         GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !wcscmp(Class, L"#32770"))
         PostMessageW(Helper, WM_BOX_READY, 0, (LPARAM)Window);
+    if (Code == HCBT_DESTROYWND && Window == OpenPicker)
+        OpenPicker = NULL;
     if (Code == HCBT_DESTROYWND && WaitingPage != NULL && GetClassNameW(Window, Class, ARRAYSIZE(Class)) &&
         !wcscmp(Class, L"#32770"))
     {
@@ -599,13 +625,44 @@ static void Prepare(OBJECT *Object, DWORD Flags, PCWSTR Sddl, SCRIPT Script)
     BoxCount = BoxNext = 0;
 }
 
+static BOOL Hung;
+
+static BOOL CALLBACK CancelWindow(HWND Window, LPARAM lParam)
+{
+    if (GetDlgItem(Window, ID_SHEET_TABS) != NULL)
+        PostMessageW(Window, PSM_PRESSBUTTON, PSBTN_CANCEL, 0);
+    else if (IsWindowVisible(Window))
+        PostMessageW(Window, WM_COMMAND, IDCANCEL, 0);
+    return TRUE;
+}
+
+/* the windows on top of a window go first, so this comes again until the call returns */
+static void CALLBACK EndWindows(HWND Window, UINT Message, UINT_PTR Id, DWORD Time)
+{
+    ok(Hung, "the page is still open after %d ms\n", WINDOW_LIMIT);
+    Hung = TRUE;
+    SetTimer(Window, Id, 1000, EndWindows);
+    EnumThreadWindows(GetCurrentThreadId(), CancelWindow, 0);
+}
+
+static BOOL LimitWindows(int Line)
+{
+    ok_(__FILE__, Line)(!Hung, "not shown, because an earlier page did not end\n");
+    if (Hung)
+        return FALSE;
+    ok_(__FILE__, Line)(SetTimer(Helper, 1, WINDOW_LIMIT, EndWindows) != 0, "error %lu\n", GetLastError());
+    return TRUE;
+}
+
 #define Edit(Expected) Edit_(__LINE__, Expected)
 static void Edit_(int Line, INT Expected)
 {
     INT Result;
 
+    if (!LimitWindows(Line))
+        return;
     Result = EditSecurity(NULL, &Current->Info);
-
+    KillTimer(Helper, 1);
     ok_(__FILE__, Line)(Result == Expected, "EditSecurity returned %d, expected %d\n", Result, Expected);
     ok_(__FILE__, Line)(Current->References == 1, "%ld references\n", Current->References);
     ok_(__FILE__, Line)(BoxNext == BoxCount, "%lu boxes of %lu\n", BoxNext, BoxCount);
@@ -615,16 +672,23 @@ static void Edit_(int Line, INT Expected)
 static void Show_(int Line)
 {
     PROPSHEETHEADERW Header = { sizeof(Header) };
-    HPROPSHEETPAGE Page = CreateSecurityPage(&Current->Info);
+    HPROPSHEETPAGE Page;
 
+    if (!LimitWindows(Line))
+        return;
+    Page = CreateSecurityPage(&Current->Info);
     ok_(__FILE__, Line)(Page != NULL, "error %lu\n", GetLastError());
     if (Page == NULL)
+    {
+        KillTimer(Helper, 1);
         return;
+    }
     Header.dwFlags = PSH_NOCONTEXTHELP;
     Header.pszCaption = L"Test";
     Header.nPages = 1;
     Header.phpage = &Page;
     PropertySheetW(&Header);
+    KillTimer(Helper, 1);
     ok_(__FILE__, Line)(Current->References == 1, "%ld references\n", Current->References);
     ok_(__FILE__, Line)(BoxNext == BoxCount, "%lu boxes of %lu\n", BoxNext, BoxCount);
 }
@@ -1311,7 +1375,7 @@ START_TEST(SecurityPage)
     ok(Helper != NULL && Hook != NULL, "error %lu\n", GetLastError());
 
     ok(CreateSecurityPage(NULL) == NULL, "a page of nothing\n");
-    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    for (i = 0; Helper != NULL && Hook != NULL && i < ARRAYSIZE(Tests); i++)
     {
         winetest_push_context("%s", Tests[i].Name);
         Tests[i].Test();
