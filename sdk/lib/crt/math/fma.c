@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <errno.h>
 #include <float.h>
 #include <math.h>
 #include "libm.h"
@@ -25,6 +26,12 @@ static inline int a_clz_64(uint64_t x)
 #ifndef FMA_USE_RUNTIME_FMA3_PRECEDENCE
 #define FMA_USE_RUNTIME_FMA3_PRECEDENCE 0
 #endif
+#ifndef FMA_USE_FMA3_HARDWARE_STATE
+#define FMA_USE_FMA3_HARDWARE_STATE 0
+#endif
+#ifndef FMA_HARDWARE_ABSENT_NAN_UNQUIETED
+#define FMA_HARDWARE_ABSENT_NAN_UNQUIETED 0
+#endif
 #if FMA_USE_RUNTIME_FMA3_PRECEDENCE
 extern int __use_fma3_lib;
 static inline int fma_second_quiet_nan_precedence(void)
@@ -33,6 +40,18 @@ static inline int fma_second_quiet_nan_precedence(void)
 }
 #else
 static inline int fma_second_quiet_nan_precedence(void)
+{
+	return 0;
+}
+#endif
+#if FMA_USE_FMA3_HARDWARE_STATE
+extern int __fma3_is_available;
+static inline int fma_hardware_fma3_absent(void)
+{
+	return __fma3_is_available == 0;
+}
+#else
+static inline int fma_hardware_fma3_absent(void)
 {
 	return 0;
 }
@@ -95,6 +114,16 @@ double __cdecl fma(double x, double y, double z)
 {
 	/* normalize so top 10bits and last bit are 0 */
 	struct num nx, ny, nz;
+#if FMA_HARDWARE_ABSENT_NAN_UNQUIETED
+	if (fma_hardware_fma3_absent()) {
+		if (isnan(x))
+			return x;
+		if (isnan(y))
+			return y;
+		if (isnan(z))
+			return z;
+	}
+#endif
 	nx = normalize(x);
 	ny = normalize(y);
 	nz = normalize(z);
@@ -121,6 +150,11 @@ double __cdecl fma(double x, double y, double z)
 			 * compiled operand order of x*y+z. */
 			if (isnan(z))
 				return z + 0.0;
+			if (fma_hardware_fma3_absent()) {
+				fp_force_eval(xy);
+				errno = EDOM;
+				return __DOUBLE_FROM_BITS(0x7ff8000000000000ULL);
+			}
 		}
 		return xy + z;
 	}
