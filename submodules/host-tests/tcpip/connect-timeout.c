@@ -69,6 +69,7 @@ typedef struct _CONNECTION_ENDPOINT
     BOOLEAN ReceiveShutdown;
     NTSTATUS ReceiveShutdownStatus;
     BOOLEAN WfpReceiveFinHeld;
+    BOOLEAN WfpLingering;
     struct _CONNECTION_ENDPOINT *Next;
     int Locked;
 } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;

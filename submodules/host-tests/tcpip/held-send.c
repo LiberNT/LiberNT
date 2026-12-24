@@ -1,0 +1,304 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Data a stream filter puts into a sent stream goes out before the end, also after the program closed
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "wfp-glue.h"
+
+#define FLOOD_LENGTH (3 * TCP_SND_BUF + 5)
+
+static UCHAR Flood[FLOOD_LENGTH];
+static ULONG Sent, Wrong;
+static int Fins;
+
+static int Active(const struct tcp_pcb *Pcb)
+{
+    const struct tcp_pcb *Entry;
+
+    for (Entry = tcp_active_pcbs; Entry; Entry = Entry->next)
+        if (Entry == Pcb)
+            return 1;
+    return 0;
+}
+
+/* Takes what lwIP has queued, as the peer would, and checks it */
+static void Take(struct tcp_pcb *Pcb)
+{
+    struct tcp_seg *Segment;
+    u16_t Offset, Header;
+
+    for (Segment = Pcb->unsent; Segment; Segment = Segment->next)
+    {
+        Header = (u16_t)(Segment->p->tot_len - Segment->len);
+        HOST_CHECK(Fins == 0);
+        for (Offset = 0; Offset < Segment->len; Offset++, Sent++)
+        {
+            if (Sent >= FLOOD_LENGTH || pbuf_get_at(Segment->p, (u16_t)(Header + Offset)) != Flood[Sent])
+                Wrong++;
+        }
+        if (TCPH_FLAGS(Segment->tcphdr) & TCP_FIN)
+            Fins++;
+    }
+    tcp_segs_free(Pcb->unsent);
+    Pcb->unsent = NULL;
+    Pcb->unsent_oversize = 0;
+    Pcb->snd_queuelen = 0;
+    Pcb->snd_buf = TCP_SND_BUF;
+}
+
+static struct tcp_pcb *Start(PCONNECTION_ENDPOINT Connection, enum tcp_state State, int Blocked)
+{
+    struct tcp_pcb *Pcb = Open(Connection, State);
+    ULONG Index;
+
+    for (Index = 0; Index < FLOOD_LENGTH; Index++)
+        Flood[Index] = (UCHAR)(Index ^ (Index >> 8));
+    Pcb->mss = 1000;
+    Pcb->snd_wnd = Pcb->snd_wnd_max = 0xFFFF;
+    Permit = !Blocked;
+    Sent = Wrong = 0;
+    Fins = 0;
+    return Pcb;
+}
+
+static void Close(PCONNECTION_ENDPOINT Connection)
+{
+    struct lwip_callback_msg Message;
+
+    Message.Input.Close.Connection = Connection;
+    Message.Input.Close.Callback = TRUE;
+    LibTCPCloseCallback(&Message);
+    HOST_CHECK(Message.Output.Close.Error == ERR_OK);
+    HOST_CHECK_MSG(Ends == 1, "the endpoint ended %d times", Ends);
+    HOST_CHECK(EndError == ERR_CLSD);
+}
+
+static void Shutdown(PCONNECTION_ENDPOINT Connection, int Receive)
+{
+    struct lwip_callback_msg Message;
+
+    Message.Input.Shutdown.Connection = Connection;
+    Message.Input.Shutdown.shut_rx = Receive;
+    Message.Input.Shutdown.shut_tx = 1;
+    LibTCPShutdownCallback(&Message);
+    HOST_CHECK(Message.Output.Shutdown.Error == ERR_OK);
+}
+
+/* The connection has let go of the PCB and of its own reference */
+static void Over(PCONNECTION_ENDPOINT Connection)
+{
+    HOST_CHECK(Connection->SocketContext == NULL);
+    HOST_CHECK_MSG(Connection->References == 1, "%d references left", Connection->References);
+    HOST_CHECK(Ends == 1);
+    HOST_CHECK(IsListEmpty(&Connection->WfpInjectQueue));
+    HOST_CHECK(Entries == 0);
+}
+
+/* The filter keeps data and end, the program closes, the filter gives both back */
+static void CloseHeld(enum tcp_state State, int EndFirst, int PeerEnds)
+{
+    CONNECTION_ENDPOINT Connection;
+    struct tcp_pcb *Pcb = Start(&Connection, State, TRUE);
+
+    if (EndFirst)
+        Shutdown(&Connection, FALSE);
+    Close(&Connection);
+    HOST_CHECK(Classified == 1);
+    HOST_CHECK(ClassifiedFlags == (WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT));
+    HOST_CHECK_MSG(Pcb->state == State, "state %d became %d while the filter keeps the end", State, Pcb->state);
+    HOST_CHECK(Connection.SocketContext == Pcb);
+    if (Connection.SocketContext != Pcb)
+    {
+        ClosePcb(Pcb);
+        return;
+    }
+
+    if (PeerEnds)
+    {
+        Permit = TRUE;
+        Pcb->state = CLOSE_WAIT;
+        HOST_CHECK(InternalRecvEventHandler(&Connection, Pcb, NULL, ERR_OK) == ERR_OK);
+        HOST_CHECK(Connection.SocketContext == Pcb);
+    }
+
+    /* Nobody reads what a filter gives back to the program now */
+    Inject(&Connection, 0, Flood, 100);
+    HOST_CHECK(Completed == 1 && CompletedStatus == STATUS_SUCCESS);
+    HOST_CHECK(Queued(&Connection) == 0);
+
+    Inject(&Connection, WFP_SHIM_STREAM_SEND, Flood, 100);
+    HOST_CHECK(Completed == 1 && CompletedStatus == STATUS_SUCCESS);
+    Take(Pcb);
+    HOST_CHECK(Sent == 100 && Wrong == 0 && Fins == 0);
+    HOST_CHECK(Connection.SocketContext == Pcb);
+
+    Inject(&Connection, WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT, NULL, 0);
+    HOST_CHECK(Completed == 1 && CompletedStatus == STATUS_SUCCESS);
+    Take(Pcb);
+    HOST_CHECK(Sent == 100 && Fins == 1);
+    HOST_CHECK(Pcb->state == (State == CLOSE_WAIT || PeerEnds ? LAST_ACK : FIN_WAIT_1));
+    Over(&Connection);
+    ClosePcb(Pcb);
+}
+
+enum { CLOSE_ONLY, END_THEN_CLOSE, END_BOTH, END_INJECTED };
+
+/* The program ends while injected data still waits for room in the send buffer */
+static void EndQueued(enum tcp_state State, int How)
+{
+    CONNECTION_ENDPOINT Connection;
+    struct tcp_pcb *Pcb = Start(&Connection, State, How == END_INJECTED);
+    int Rounds;
+
+    Inject(&Connection, WFP_SHIM_STREAM_SEND, Flood, FLOOD_LENGTH);
+    HOST_CHECK(Completed == 0);
+    if (How == END_THEN_CLOSE)
+        Shutdown(&Connection, FALSE);
+    if (How == END_BOTH)
+        Shutdown(&Connection, TRUE);
+    else
+        Close(&Connection);
+    HOST_CHECK_MSG(Pcb->state == State, "the end went out before the data, state %d", Pcb->state);
+    HOST_CHECK_MSG(Completed == 0, "the data was given up with %08x", CompletedStatus);
+    if (Connection.SocketContext != Pcb || Completed != 0)
+    {
+        tcp_arg(Pcb, NULL);
+        ClosePcb(Pcb);
+        return;
+    }
+    if (How == END_INJECTED)
+    {
+        PTCP_WFP_INJECTION Injection = calloc(1, sizeof(*Injection));
+
+        if (!Injection)
+            abort();
+        Injection->Flags = WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT;
+        Injection->Complete = Complete;
+        LibTCPWfpInjectCallback(Injection);
+        HOST_CHECK(Completed == 0);
+    }
+
+    for (Rounds = 0; Rounds < 10 && Connection.SocketContext != NULL; Rounds++)
+    {
+        HOST_CHECK(Fins == 0);
+        Take(Pcb);
+        HOST_CHECK(InternalSendEventHandler(&Connection, Pcb, 0) == ERR_OK);
+    }
+    Take(Pcb);
+    HOST_CHECK_MSG(Sent == FLOOD_LENGTH && Wrong == 0, "%u of %u bytes went out, %u wrong", Sent, (unsigned)FLOOD_LENGTH, Wrong);
+    HOST_CHECK(Fins == 1);
+    HOST_CHECK(Completed == (How == END_INJECTED ? 2 : 1) && CompletedStatus == STATUS_SUCCESS);
+    HOST_CHECK(Pcb->state == (State == CLOSE_WAIT ? LAST_ACK : FIN_WAIT_1));
+    Over(&Connection);
+    ClosePcb(Pcb);
+}
+
+/* The end only waits, the program goes on receiving */
+static void EndSendOnly(void)
+{
+    CONNECTION_ENDPOINT Connection;
+    struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, FALSE);
+    int Rounds;
+
+    Inject(&Connection, WFP_SHIM_STREAM_SEND, Flood, FLOOD_LENGTH);
+    Shutdown(&Connection, FALSE);
+    for (Rounds = 0; Rounds < 10 && Fins == 0; Rounds++)
+    {
+        Take(Pcb);
+        HOST_CHECK(InternalSendEventHandler(&Connection, Pcb, 0) == ERR_OK);
+    }
+    HOST_CHECK(Sent == FLOOD_LENGTH && Wrong == 0 && Fins == 1);
+    HOST_CHECK(Pcb->state == FIN_WAIT_1);
+    HOST_CHECK(Connection.SocketContext == Pcb);
+    HOST_CHECK(!Connection.ReceiveShutdown);
+    HOST_CHECK(Ends == 0);
+    HOST_CHECK(Connection.References == 1);
+    ClosePcb(Pcb);
+}
+
+/* The connection fails while it waits for the filter */
+static void FailHeld(int Injected)
+{
+    CONNECTION_ENDPOINT Connection;
+    struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, TRUE);
+
+    Close(&Connection);
+    HOST_CHECK(Connection.SocketContext == Pcb);
+    if (Connection.SocketContext != Pcb)
+    {
+        ClosePcb(Pcb);
+        return;
+    }
+    if (Injected)
+    {
+        Inject(&Connection, WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_ABORT, NULL, 0);
+        HOST_CHECK(Completed == 1 && CompletedStatus == STATUS_SUCCESS);
+        HOST_CHECK(!Active(Pcb));
+    }
+    else
+    {
+        Inject(&Connection, WFP_SHIM_STREAM_SEND, Flood, FLOOD_LENGTH);
+        HOST_CHECK(Completed == 0);
+        InternalErrorEventHandler(&Connection, ERR_RST);
+        HOST_CHECK(Completed == 1 && CompletedStatus == STATUS_CONNECTION_ABORTED);
+        ClosePcb(Pcb);
+    }
+    Over(&Connection);
+    Inject(&Connection, WFP_SHIM_STREAM_SEND, Flood, 100);
+    HOST_CHECK(Completed == 1 && CompletedStatus == STATUS_CONNECTION_ABORTED);
+}
+
+/* Closing with unread data resets the connection, a credit that is still on the way does not make it unread */
+static void CloseUnread(int Credited, int Blocked, int Both)
+{
+    CONNECTION_ENDPOINT Connection;
+    struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, Blocked);
+
+    Pcb->rcv_wnd -= 100;
+    if (Credited)
+    {
+        Connection.PendingRecvCredit = 100;
+        Connection.CreditFlushQueued = 1;
+    }
+    if (Both)
+        Shutdown(&Connection, TRUE);
+    else
+        Close(&Connection);
+    HOST_CHECK_MSG(Active(Pcb) == Credited, "%s data, the connection was %s", Credited ? "read" : "unread", Active(Pcb) ? "kept" : "reset");
+    if (!Active(Pcb))
+    {
+        Over(&Connection);
+        return;
+    }
+    HOST_CHECK(Pcb->state == (Blocked ? ESTABLISHED : FIN_WAIT_1));
+    HOST_CHECK(Connection.PendingRecvCredit == 0);
+    if (Blocked)
+        Inject(&Connection, WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT, NULL, 0);
+    Take(Pcb);
+    HOST_CHECK(Fins == 1);
+    Over(&Connection);
+    ClosePcb(Pcb);
+}
+
+int main(void)
+{
+    int How, State;
+
+    for (State = 0; State < 2; State++)
+    {
+        CloseHeld(State ? CLOSE_WAIT : ESTABLISHED, FALSE, FALSE);
+        CloseHeld(State ? CLOSE_WAIT : ESTABLISHED, TRUE, FALSE);
+        for (How = CLOSE_ONLY; How <= END_INJECTED; How++)
+            EndQueued(State ? CLOSE_WAIT : ESTABLISHED, How);
+    }
+    CloseHeld(ESTABLISHED, FALSE, TRUE);
+    CloseHeld(ESTABLISHED, TRUE, TRUE);
+    EndSendOnly();
+    FailHeld(FALSE);
+    FailHeld(TRUE);
+    for (State = 0; State < 8; State++)
+        CloseUnread(State & 1, (State & 2) != 0, (State & 4) != 0);
+    return HOST_CHECK_DONE();
+}
