@@ -33,8 +33,17 @@ static const GUID IID_Device = {0xc37ea93a, 0xe7aa, 0x450d, {0xb1, 0x6f, 0x97, 0
 static const GUID IID_VisualPartner = {0x2c4eef28, 0x1bc0, 0x4736, {0xb7, 0xdd, 0xb6, 0x26, 0x92, 0xf9, 0xbd, 0x67}};
 
 /* Slots of the composition interfaces, whose declarations are for C++ only */
-#define CALL(Object, Slot, ...) \
-    ((HRESULT (STDMETHODCALLTYPE *)(void *, ...))(*(void ***)(Object))[Slot])(Object, ##__VA_ARGS__)
+typedef HRESULT (STDMETHODCALLTYPE *PLAIN_CALL)(void *);
+typedef HRESULT (STDMETHODCALLTYPE *OBJECT_CALL)(void *, void *);
+typedef HRESULT (STDMETHODCALLTYPE *CREATE_VISUAL)(void *, void *);
+typedef HRESULT (STDMETHODCALLTYPE *CREATE_TARGET)(void *, HWND, BOOL, void *);
+typedef HRESULT (STDMETHODCALLTYPE *CREATE_SURFACE)(void *, UINT, UINT, DXGI_FORMAT, UINT, void *);
+typedef HRESULT (STDMETHODCALLTYPE *BEGIN_DRAW)(void *, const RECT *, REFIID, void *, POINT *);
+typedef HRESULT (STDMETHODCALLTYPE *ADD_VISUAL)(void *, void *, BOOL, void *);
+typedef HRESULT (STDMETHODCALLTYPE *QUERY_INTERFACE)(void *, REFIID, void *);
+typedef HRESULT (STDMETHODCALLTYPE *SET_INPUT)(void *, HANDLE);
+
+#define CALL(Type, Object, Slot, ...) ((Type)(*(void ***)(Object))[Slot])(Object, ##__VA_ARGS__)
 #define CALL_FLOAT(Object, Slot, Value) \
     ((HRESULT (STDMETHODCALLTYPE *)(void *, FLOAT))(*(void ***)(Object))[Slot])(Object, Value)
 #define CALL_DATA(Object, Slot, Data) \
@@ -132,10 +141,10 @@ static void Inject(int X, int Y, DWORD Flags, DWORD Data, UINT Last)
 
 static void Commit(void)
 {
-    HRESULT hr = CALL(Device, DeviceCommit);
+    HRESULT hr = CALL(PLAIN_CALL, Device, DeviceCommit);
 
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    CALL(Device, DeviceWait);
+    CALL(PLAIN_CALL, Device, DeviceWait);
     pDwmFlush();
     pDwmFlush();
 }
@@ -151,10 +160,10 @@ static void *CreateVisual(UINT Width, UINT Height, FLOAT X, FLOAT Y, DWORD Color
     HRESULT hr;
     UINT i;
 
-    CALL(Device, DeviceCreateVisual, &Visual);
-    hr = CALL(Device, DeviceCreateSurface, Width, Height, (UINT)DXGI_FORMAT_B8G8R8A8_UNORM, (UINT)1, &Surface);
+    CALL(CREATE_VISUAL, Device, DeviceCreateVisual, &Visual);
+    hr = CALL(CREATE_SURFACE, Device, DeviceCreateSurface, Width, Height, DXGI_FORMAT_B8G8R8A8_UNORM, 1, &Surface);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    hr = CALL(Surface, SurfaceBeginDraw, (void *)NULL, &IID_ID3D11Texture2D, &Texture, &Offset);
+    hr = CALL(BEGIN_DRAW, Surface, SurfaceBeginDraw, NULL, &IID_ID3D11Texture2D, &Texture, &Offset);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
     Pixels = HeapAlloc(GetProcessHeap(), 0, Width * Height * sizeof(*Pixels));
     for (i = 0; i < Width * Height; i++)
@@ -170,8 +179,8 @@ static void *CreateVisual(UINT Width, UINT Height, FLOAT X, FLOAT Y, DWORD Color
     ID3D11DeviceContext_Release(Context);
     ID3D11Texture2D_Release(Texture);
     HeapFree(GetProcessHeap(), 0, Pixels);
-    CALL(Surface, SurfaceEndDraw);
-    CALL(Visual, VisualSetContent, Surface);
+    CALL(PLAIN_CALL, Surface, SurfaceEndDraw);
+    CALL(OBJECT_CALL, Visual, VisualSetContent, Surface);
     IUnknown_Release((IUnknown *)Surface);
     CALL_FLOAT(Visual, VisualSetOffsetX, X);
     CALL_FLOAT(Visual, VisualSetOffsetY, Y);
@@ -192,12 +201,12 @@ static HANDLE CreateSink(HWND hWnd)
 static HRESULT SetSinkHandle(void *Visual, HANDLE Sink)
 {
     IUnknown *Partner;
-    HRESULT hr = CALL(Visual, 0, &IID_VisualPartner, &Partner);
+    HRESULT hr = CALL(QUERY_INTERFACE, Visual, 0, &IID_VisualPartner, &Partner);
 
     ok(hr == S_OK, "got 0x%08lx\n", hr);
     if (FAILED(hr))
         return hr;
-    hr = CALL(Partner, VisualPartnerSetInput, Sink);
+    hr = CALL(SET_INPUT, Partner, VisualPartnerSetInput, Sink);
     IUnknown_Release(Partner);
     return hr;
 }
@@ -222,10 +231,10 @@ static void CheckHit(const char *Case, int X, int Y, HWND Expected)
 
 static void Attach(void *First, void *Second)
 {
-    CALL(Root, VisualRemoveAll);
-    CALL(Root, VisualAdd, First, (BOOL)TRUE, (void *)NULL);
+    CALL(PLAIN_CALL, Root, VisualRemoveAll);
+    CALL(ADD_VISUAL, Root, VisualAdd, First, TRUE, NULL);
     if (Second)
-        CALL(Root, VisualAdd, Second, (BOOL)TRUE, First);
+        CALL(ADD_VISUAL, Root, VisualAdd, Second, TRUE, First);
     Commit();
 }
 
@@ -283,10 +292,10 @@ static void Test_HitTest(void)
     CheckHit("without any area", 50, 50, Main);
     CALL_DATA(A, VisualSetTransform, Identity);
 
-    CALL(Device, DeviceCreateVisual, &Parent);
-    CALL(Root, VisualRemoveAll);
+    CALL(CREATE_VISUAL, Device, DeviceCreateVisual, &Parent);
+    CALL(PLAIN_CALL, Root, VisualRemoveAll);
     SetSink(A, NULL);
-    CALL(Parent, VisualAdd, A, (BOOL)TRUE, (void *)NULL);
+    CALL(ADD_VISUAL, Parent, VisualAdd, A, TRUE, NULL);
     Attach(Parent, NULL);
     CheckHit("no sink at all", 60, 60, Main);
     SetSink(Parent, Sinks[1]);
@@ -296,7 +305,7 @@ static void Test_HitTest(void)
     SetSink(A, Sinks[0]);
     Commit();
     CheckHit("the sink of the child", 60, 60, Sinks[0]);
-    CALL(Parent, VisualRemoveAll);
+    CALL(PLAIN_CALL, Parent, VisualRemoveAll);
     Commit();
     CheckHit("a sink without content", 60, 60, Main);
     SetSink(A, NULL);
@@ -340,7 +349,7 @@ static void Test_SinkOwner(void)
     CloseHandle(Sink);
     Commit();
     CheckHit("after the handle was closed", 211, 60, Sinks[0]);
-    CALL(Root, VisualRemoveAll);
+    CALL(PLAIN_CALL, Root, VisualRemoveAll);
     Commit();
     CheckHit("after the visuals were removed", 210, 60, Main);
     IUnknown_Release((IUnknown *)B);
@@ -627,10 +636,10 @@ START_TEST(visual_input)
     ok(hr == S_OK, "got 0x%08lx\n", hr);
     if (FAILED(hr))
         return;
-    hr = CALL(Device, DeviceCreateTarget, Main, (BOOL)TRUE, &Target);
+    hr = CALL(CREATE_TARGET, Device, DeviceCreateTarget, Main, TRUE, &Target);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    CALL(Device, DeviceCreateVisual, &Root);
-    CALL(Target, TargetSetRoot, Root);
+    CALL(CREATE_VISUAL, Device, DeviceCreateVisual, &Root);
+    CALL(OBJECT_CALL, Target, TargetSetRoot, Root);
 
     Test_HitTest();
     Test_SinkOwner();
