@@ -368,13 +368,22 @@ START_TEST(setlocal)
         CheckCmd("scope.cmd", NULL, Cases[Index].Out, Cases[Index].Err, 0);
     }
 
+    WriteText("scope.cmd", "@echo off\r\nsetlocal disableextensions\r\n"
+              "setlocal enableextensions invalid\r\necho inner=[%errorlevel%]\r\n"
+              "endlocal\r\necho outer=[%errorlevel%]\r\nendlocal\r\nexit /b 0\r\n");
+    CheckCmd("scope.cmd", NULL, "inner=[1]\r\nouter=[]\r\n", Invalid, 0);
+    WriteText("scope.cmd", "@echo off\r\nsetlocal enableextensions\r\n"
+              "setlocal disableextensions invalid\r\necho inner=[%errorlevel%]\r\n"
+              "endlocal\r\necho outer=[%errorlevel%]\r\nendlocal\r\nexit /b 0\r\n");
+    CheckCmd("scope.cmd", NULL, "inner=[]\r\nouter=[1]\r\n", Invalid, 0);
+
     for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
     {
         StringCbPrintfA(Text, sizeof(Text), Script, Requests[Index]);
         WriteText("scope.cmd", Text);
         if (RunCmd("scope.cmd", NULL, &Result))
         {
-            ok(strstr(Result.Out, "SETLOCAL") != NULL, "setlocal%s printed %s\n", Requests[Index], Result.Out);
+            ok(strstr(Result.Out, "\r\nSETLOCAL\r\n") || strstr(Result.Out, "SETLOCAL starts localization"), "setlocal%s printed %s\n", Requests[Index], Result.Out);
             ok(strstr(Result.Out, "7:!LA_VAL!\r\ninner\r\n") != NULL,
                "setlocal%s changed the status or opened a scope: %s\n", Requests[Index], Result.Out);
             ok(!*Result.Err, "setlocal%s wrote %s to stderr\n", Requests[Index], Result.Err);
@@ -387,7 +396,7 @@ START_TEST(setlocal)
               "endlocal\r\necho %LA_VAL%\r\nexit /b 0\r\n");
     if (RunCmd("scope.cmd", NULL, &Result))
     {
-        ok(strstr(Result.Out, "ENDLOCAL") != NULL, "endlocal /? printed %s\n", Result.Out);
+        ok(strstr(Result.Out, "\r\nENDLOCAL\r\n") || strstr(Result.Out, "ENDLOCAL ends localization"), "endlocal /? printed %s\n", Result.Out);
         ok(strstr(Result.Out, "7:inner\r\nouter\r\n") != NULL, "endlocal /? changed the scope: %s\n", Result.Out);
         ok(!*Result.Err, "endlocal /? wrote %s to stderr\n", Result.Err);
         ok(Result.Exit == 0, "endlocal /? exited with %lu\n", Result.Exit);
