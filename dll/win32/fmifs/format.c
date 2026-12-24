@@ -17,17 +17,18 @@
 #define NDEBUG
 #include <debug.h>
 
-static VOID
+static BOOLEAN
 SetFormatPartitionType(
     _In_ PUNICODE_STRING VolumePath,
     _In_ PCWSTR FileSystem)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     IO_STATUS_BLOCK Iosb;
-    PARTITION_INFORMATION_EX PartitionInfo;
+    PARTITION_INFORMATION_EX PartitionInfo = {0};
     SET_PARTITION_INFORMATION SetInfo;
     HANDLE FileHandle;
     NTSTATUS Status;
+    BOOLEAN Success = TRUE;
 
     if (_wcsicmp(FileSystem, L"NTFS") == 0)
         SetInfo.PartitionType = PARTITION_IFS;
@@ -36,7 +37,7 @@ SetFormatPartitionType(
     else if (_wcsicmp(FileSystem, L"FAT") == 0)
         SetInfo.PartitionType = PARTITION_XINT13;
     else
-        return;
+        return TRUE;
 
     InitializeObjectAttributes(&ObjectAttributes,
                                VolumePath,
@@ -53,7 +54,7 @@ SetFormatPartitionType(
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("NtOpenFile(%wZ) failed, Status 0x%08lx\n", VolumePath, Status);
-        return;
+        return FALSE;
     }
 
     Status = NtDeviceIoControlFile(FileHandle,
@@ -66,9 +67,10 @@ SetFormatPartitionType(
                                    0,
                                    &PartitionInfo,
                                    sizeof(PartitionInfo));
+    /* A volume that is not on a partition starts at offset 0 */
     if (NT_SUCCESS(Status) &&
         PartitionInfo.PartitionStyle == PARTITION_STYLE_MBR &&
-        PartitionInfo.PartitionNumber != 0 &&
+        PartitionInfo.StartingOffset.QuadPart != 0 &&
         PartitionInfo.Mbr.PartitionType != SetInfo.PartitionType)
     {
         Status = NtDeviceIoControlFile(FileHandle,
@@ -82,10 +84,14 @@ SetFormatPartitionType(
                                        NULL,
                                        0);
         if (!NT_SUCCESS(Status))
+        {
             DPRINT1("IOCTL_DISK_SET_PARTITION_INFO failed, Status 0x%08lx\n", Status);
+            Success = (Status == STATUS_INVALID_DEVICE_REQUEST);
+        }
     }
 
     NtClose(FileHandle);
+    return Success;
 }
 
 /* FMIFS.6 */
@@ -201,7 +207,7 @@ FormatEx(
     if (!Success)
         DPRINT1("Format() failed\n");
     else
-        SetFormatPartitionType(&usDriveRoot, Format);
+        Success = SetFormatPartitionType(&usDriveRoot, Format);
 
     RtlFreeUnicodeString(&usDriveRoot);
 

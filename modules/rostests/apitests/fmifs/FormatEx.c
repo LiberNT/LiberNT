@@ -10,8 +10,10 @@
 #include <windef.h>
 #include <winbase.h>
 #include <winioctl.h>
+#include <ndk/iofuncs.h>
 #include <ndk/rtlfuncs.h>
 #include <fmifs/fmifs.h>
+#include <apitest_iathook.h>
 
 #define SCRATCH_LABEL L"LNTFMTTEST"
 #define FORMAT_LABEL L"LNTFMTNTFS"
@@ -19,6 +21,8 @@
 #define DISKPART_TIMEOUT 60000
 
 typedef VOID (NTAPI *PFORMATEX)(PWCHAR, FMIFS_MEDIA_FLAG, PWCHAR, PWCHAR, BOOLEAN, ULONG, PFMIFSCALLBACK);
+typedef NTSTATUS (NTAPI *PNTDEVICEIOCONTROLFILE)(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, ULONG,
+                                                 PVOID, ULONG, PVOID, ULONG);
 
 typedef enum _HOLDER
 {
@@ -27,12 +31,24 @@ typedef enum _HOLDER
     HoldVolumeAttributes,
 } HOLDER;
 
+typedef enum _DISK_FAULT
+{
+    FaultNone,
+    FaultUpdateRefused,
+    FaultUpdateUnsupported,
+    FaultNoPartition,
+    FaultShortReply,
+} DISK_FAULT;
+
 static PFORMATEX pFormatEx;
 static CALLBACKCOMMAND Commands[MAX_COMMANDS];
 static ULONG CommandCount;
 static ULONG InUseCount;
 static ULONG DoneCount;
 static BOOLEAN DoneSuccess;
+static PNTDEVICEIOCONTROLFILE pNtDeviceIoControlFile;
+static DISK_FAULT DiskFault;
+static ULONG FaultCount;
 
 static BOOLEAN NTAPI
 FormatCallback(
@@ -55,24 +71,74 @@ FormatCallback(
     return TRUE;
 }
 
+static NTSTATUS NTAPI
+FaultyDeviceIoControlFile(
+    _In_ HANDLE File,
+    _In_opt_ HANDLE Event,
+    _In_opt_ PIO_APC_ROUTINE ApcRoutine,
+    _In_opt_ PVOID ApcContext,
+    _Out_ PIO_STATUS_BLOCK Iosb,
+    _In_ ULONG Code,
+    _In_opt_ PVOID Input,
+    _In_ ULONG InputLength,
+    _Out_opt_ PVOID Output,
+    _In_ ULONG OutputLength)
+{
+    NTSTATUS Status;
+
+    if ((DiskFault == FaultUpdateRefused || DiskFault == FaultUpdateUnsupported || DiskFault == FaultNoPartition) &&
+        (Code == IOCTL_DISK_SET_PARTITION_INFO || Code == IOCTL_DISK_SET_PARTITION_INFO_EX))
+    {
+        FaultCount++;
+        Iosb->Status = DiskFault == FaultUpdateRefused ? STATUS_IO_DEVICE_ERROR : STATUS_INVALID_DEVICE_REQUEST;
+        Iosb->Information = 0;
+        return Iosb->Status;
+    }
+
+    Status = pNtDeviceIoControlFile(File, Event, ApcRoutine, ApcContext, Iosb, Code, Input, InputLength, Output,
+                                    OutputLength);
+    if (NT_SUCCESS(Status) && Code == IOCTL_DISK_GET_PARTITION_INFO_EX)
+    {
+        if (DiskFault == FaultNoPartition)
+        {
+            FaultCount++;
+            ((PPARTITION_INFORMATION_EX)Output)->StartingOffset.QuadPart = 0;
+        }
+        else if (DiskFault == FaultShortReply)
+        {
+            FaultCount++;
+            Iosb->Information = sizeof(PARTITION_STYLE);
+        }
+    }
+    return Status;
+}
+
 static WCHAR
-FindScratchVolume(VOID)
+GetScratchVolume(VOID)
 {
     WCHAR Root[] = L"?:\\";
     WCHAR Label[MAX_PATH + 1];
     WCHAR Letter;
+    WCHAR Found = UNICODE_NULL;
+    char **Argv;
 
-    for (Letter = L'C'; Letter <= L'Z'; Letter++)
+    if (winetest_get_mainargs(&Argv) < 3 || Argv[2][0] == ANSI_NULL || strcmp(Argv[2] + 1, ":") != 0)
+        return UNICODE_NULL;
+
+    for (Letter = L'A'; Letter <= L'Z'; Letter++)
     {
         Root[0] = Letter;
         if (GetDriveTypeW(Root) != DRIVE_FIXED)
             continue;
         if (!GetVolumeInformationW(Root, Label, ARRAYSIZE(Label), NULL, NULL, NULL, NULL, 0))
             continue;
-        if (_wcsicmp(Label, SCRATCH_LABEL) == 0 || _wcsicmp(Label, FORMAT_LABEL) == 0)
-            return Letter;
+        if (_wcsicmp(Label, SCRATCH_LABEL) != 0 && _wcsicmp(Label, FORMAT_LABEL) != 0)
+            continue;
+        if (Found != UNICODE_NULL)
+            return UNICODE_NULL;
+        Found = Letter;
     }
-    return UNICODE_NULL;
+    return Found == (WCHAR)Argv[2][0] ? Found : UNICODE_NULL;
 }
 
 static BOOL
@@ -244,6 +310,146 @@ FormatSetsPartitionType(
 }
 
 static VOID
+FormatWithDiskFault(
+    _In_ WCHAR Letter,
+    _In_ DISK_FAULT Fault,
+    _In_ PCWSTR What)
+{
+    WCHAR Root[] = L"?:\\";
+    WCHAR Device[] = L"\\\\.\\?:";
+    WCHAR Format[] = L"FAT32";
+    WCHAR FileSystem[MAX_PATH + 1];
+    PARTITION_INFORMATION_EX Before;
+    BOOLEAN IsMbr;
+    BOOL Ret;
+
+    Root[0] = Letter;
+    Device[4] = Letter;
+    if (!GetPartitionInfo(Device, What, &Before))
+        return;
+    IsMbr = Before.PartitionStyle == PARTITION_STYLE_MBR;
+    if (Fault == FaultUpdateRefused && !IsMbr)
+        return; /* Windows also sends the MBR type to a GPT disk, LiberNT does not */
+
+    CommandCount = 0;
+    InUseCount = 0;
+    DoneCount = 0;
+    DoneSuccess = FALSE;
+    FaultCount = 0;
+    DiskFault = Fault;
+    pFormatEx(Root, FMIFS_HARDDISK, Format, FORMAT_LABEL, TRUE, 0, FormatCallback);
+    DiskFault = FaultNone;
+    ok(DoneCount == 1, "%ls: DONE was reported %lu times\n", What, DoneCount);
+    if (InUseCount != 0)
+    {
+        skip("%ls: another program has the scratch volume open\n", What);
+        return;
+    }
+    if (IsMbr)
+        ok(FaultCount != 0, "%ls: the disk was not asked\n", What);
+    ok(DoneSuccess == (Fault != FaultUpdateRefused), "%ls: FormatEx reported %d\n", What, DoneSuccess);
+
+    Ret = GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, FileSystem, ARRAYSIZE(FileSystem));
+    ok(Ret, "%ls: GetVolumeInformation failed, error %lu\n", What, GetLastError());
+    if (Ret)
+        ok(wcscmp(FileSystem, Format) == 0, "%ls: file system is %ls\n", What, FileSystem);
+    CheckPartitionType(Device, What, &Before,
+                       Fault == FaultShortReply ? PARTITION_FAT32_XINT13 : Before.Mbr.PartitionType);
+}
+
+static BOOL
+StartDiskpart(
+    _In_ PCWSTR What,
+    _In_ PCWSTR Arguments,
+    _In_ HANDLE Input,
+    _Out_ PHANDLE Diskpart)
+{
+    WCHAR System[MAX_PATH];
+    WCHAR Command[MAX_PATH * 3];
+    SECURITY_ATTRIBUTES Attributes;
+    STARTUPINFOW Startup;
+    PROCESS_INFORMATION Process;
+    HANDLE Sink;
+    BOOL Ret;
+    int Length;
+
+    Length = GetSystemDirectoryW(System, ARRAYSIZE(System));
+    ok(Length > 0 && Length < ARRAYSIZE(System), "%ls: GetSystemDirectory returned %d\n", What, Length);
+    if (Length <= 0 || Length >= ARRAYSIZE(System))
+        return FALSE;
+
+    Attributes.nLength = sizeof(Attributes);
+    Attributes.lpSecurityDescriptor = NULL;
+    Attributes.bInheritHandle = TRUE;
+    Sink = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &Attributes, OPEN_EXISTING, 0, NULL);
+    ok(Sink != INVALID_HANDLE_VALUE, "%ls: CreateFile(NUL) failed, error %lu\n", What, GetLastError());
+    if (Sink == INVALID_HANDLE_VALUE)
+        return FALSE;
+
+    swprintf(Command, ARRAYSIZE(Command), L"\"%ls\\diskpart.exe\"%ls", System, Arguments);
+    ZeroMemory(&Startup, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    Startup.dwFlags = STARTF_USESTDHANDLES;
+    Startup.hStdInput = Input;
+    Startup.hStdOutput = Sink;
+    Startup.hStdError = Sink;
+    Ret = CreateProcessW(NULL, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process);
+    ok(Ret, "%ls: CreateProcess failed, error %lu\n", What, GetLastError());
+    CloseHandle(Sink);
+    if (!Ret)
+        return FALSE;
+    CloseHandle(Process.hThread);
+    *Diskpart = Process.hProcess;
+    return TRUE;
+}
+
+static BOOL
+WaitForDiskpart(
+    _In_ PCWSTR What,
+    _In_ HANDLE Diskpart,
+    _In_ DWORD Timeout)
+{
+    DWORD Wait;
+
+    if (WaitForSingleObject(Diskpart, Timeout) == WAIT_OBJECT_0)
+        return TRUE;
+    TerminateProcess(Diskpart, 1);
+    Wait = WaitForSingleObject(Diskpart, DISKPART_TIMEOUT);
+    ok(Wait == WAIT_OBJECT_0, "%ls: diskpart is still running, wait returned %lu\n", What, Wait);
+    return FALSE;
+}
+
+static VOID
+TimeoutEndsDiskpart(VOID)
+{
+    SECURITY_ATTRIBUTES Attributes;
+    HANDLE Read;
+    HANDLE Write;
+    HANDLE Diskpart;
+    DWORD Exit = STILL_ACTIVE;
+    BOOL Ret;
+
+    Attributes.nLength = sizeof(Attributes);
+    Attributes.lpSecurityDescriptor = NULL;
+    Attributes.bInheritHandle = TRUE;
+    Ret = CreatePipe(&Read, &Write, &Attributes, 0);
+    ok(Ret, "CreatePipe failed, error %lu\n", GetLastError());
+    if (!Ret)
+        return;
+
+    /* Diskpart waits for a command that never comes */
+    if (StartDiskpart(L"Timeout", L"", Read, &Diskpart))
+    {
+        ok(!WaitForDiskpart(L"Timeout", Diskpart, 0), "Timeout: diskpart ended by itself\n");
+        ok(GetExitCodeProcess(Diskpart, &Exit) && Exit == 1, "Timeout: diskpart exit code is %lu\n", Exit);
+        CloseHandle(Diskpart);
+    }
+    CloseHandle(Read);
+    CloseHandle(Write);
+}
+
+/* Returns FALSE after a timeout: a service may still be formatting, so the caller must stop */
+static BOOL
 DiskpartSetsPartitionType(
     _In_ WCHAR Letter,
     _In_ PCWSTR FileSystem,
@@ -255,17 +461,12 @@ DiskpartSetsPartitionType(
     WCHAR What[32];
     WCHAR Temp[MAX_PATH + 1];
     WCHAR Script[MAX_PATH];
-    WCHAR System[MAX_PATH];
-    WCHAR Command[MAX_PATH * 3];
+    WCHAR Arguments[MAX_PATH + 8];
     CHAR Text[128];
-    SECURITY_ATTRIBUTES Attributes;
-    STARTUPINFOW Startup;
-    PROCESS_INFORMATION Process;
     PARTITION_INFORMATION_EX Before;
     HANDLE File;
-    HANDLE Sink;
+    HANDLE Diskpart;
     DWORD Written = 0;
-    DWORD Wait;
     DWORD Exit;
     BOOL Ret;
     int Length;
@@ -276,20 +477,16 @@ DiskpartSetsPartitionType(
     What[ARRAYSIZE(What) - 1] = UNICODE_NULL;
 
     if (!GetPartitionInfo(Device, What, &Before))
-        return;
+        return TRUE;
 
-    Length = GetSystemDirectoryW(System, ARRAYSIZE(System));
-    ok(Length > 0 && Length < ARRAYSIZE(System), "%ls: GetSystemDirectory returned %d\n", What, Length);
-    if (Length <= 0 || Length >= ARRAYSIZE(System))
-        return;
     Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
     ok(Length > 0 && Length < ARRAYSIZE(Temp), "%ls: GetTempPath returned %d\n", What, Length);
     if (Length <= 0 || Length >= ARRAYSIZE(Temp))
-        return;
+        return TRUE;
     Ret = GetTempFileNameW(Temp, L"fmt", 0, Script) != 0;
     ok(Ret, "%ls: GetTempFileName(%ls) failed, error %lu\n", What, Temp, GetLastError());
     if (!Ret)
-        return;
+        return TRUE;
 
     Length = sprintf(Text, "select volume %c\r\nformat fs=%ls quick override label=%ls\r\n",
                      (CHAR)Letter, FileSystem, FORMAT_LABEL);
@@ -298,7 +495,7 @@ DiskpartSetsPartitionType(
     if (File == INVALID_HANDLE_VALUE)
     {
         DeleteFileW(Script);
-        return;
+        return TRUE;
     }
     Ret = WriteFile(File, Text, Length, &Written, NULL);
     ok(Ret && Written == Length, "%ls: wrote %lu of %d bytes, error %lu\n", What, Written, Length, GetLastError());
@@ -306,74 +503,56 @@ DiskpartSetsPartitionType(
     if (!Ret || Written != Length)
     {
         DeleteFileW(Script);
-        return;
+        return TRUE;
     }
 
-    Attributes.nLength = sizeof(Attributes);
-    Attributes.lpSecurityDescriptor = NULL;
-    Attributes.bInheritHandle = TRUE;
-    Sink = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &Attributes, OPEN_EXISTING, 0, NULL);
-    ok(Sink != INVALID_HANDLE_VALUE, "%ls: CreateFile(NUL) failed, error %lu\n", What, GetLastError());
-    if (Sink == INVALID_HANDLE_VALUE)
+    swprintf(Arguments, ARRAYSIZE(Arguments), L" /s \"%ls\"", Script);
+    if (!StartDiskpart(What, Arguments, GetStdHandle(STD_INPUT_HANDLE), &Diskpart))
     {
         DeleteFileW(Script);
-        return;
+        return TRUE;
     }
-
-    swprintf(Command, ARRAYSIZE(Command), L"\"%ls\\diskpart.exe\" /s \"%ls\"", System, Script);
-    ZeroMemory(&Startup, sizeof(Startup));
-    Startup.cb = sizeof(Startup);
-    Startup.dwFlags = STARTF_USESTDHANDLES;
-    Startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    Startup.hStdOutput = Sink;
-    Startup.hStdError = Sink;
-    Ret = CreateProcessW(NULL, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process);
-    ok(Ret, "%ls: CreateProcess failed, error %lu\n", What, GetLastError());
-    CloseHandle(Sink);
+    Ret = WaitForDiskpart(What, Diskpart, DISKPART_TIMEOUT);
+    ok(Ret, "%ls: diskpart did not end in time\n", What);
     if (!Ret)
     {
+        CloseHandle(Diskpart);
         DeleteFileW(Script);
-        return;
+        return FALSE;
     }
-    CloseHandle(Process.hThread);
-
-    Wait = WaitForSingleObject(Process.hProcess, DISKPART_TIMEOUT);
-    ok(Wait == WAIT_OBJECT_0, "%ls: waiting for diskpart returned %lu, error %lu\n", What, Wait, GetLastError());
-    if (Wait != WAIT_OBJECT_0)
-    {
-        TerminateProcess(Process.hProcess, 1);
-        CloseHandle(Process.hProcess);
-        DeleteFileW(Script);
-        return;
-    }
-    Ret = GetExitCodeProcess(Process.hProcess, &Exit);
+    Ret = GetExitCodeProcess(Diskpart, &Exit);
     ok(Ret, "%ls: GetExitCodeProcess failed, error %lu\n", What, GetLastError());
-    CloseHandle(Process.hProcess);
+    CloseHandle(Diskpart);
     DeleteFileW(Script);
     if (!Ret)
-        return;
+        return TRUE;
     ok(Exit == 0, "%ls: diskpart exited with %lu\n", What, Exit);
     if (Exit != 0)
-        return;
+        return TRUE;
 
     Ret = GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, NewFileSystem, ARRAYSIZE(NewFileSystem));
     ok(Ret, "%ls: GetVolumeInformation failed, error %lu\n", What, GetLastError());
     if (!Ret)
-        return;
+        return TRUE;
     ok(wcscmp(NewFileSystem, FileSystem) == 0, "%ls: file system is %ls\n", What, NewFileSystem);
 
     CheckPartitionType(Device, What, &Before, Expected);
+    return TRUE;
 }
 
 START_TEST(FormatEx)
 {
     HMODULE Module;
+    HMODULE Caller;
+    HMODULE KernelBase;
+    ULONG_PTR Original;
     WCHAR Letter;
 
-    Letter = FindScratchVolume();
+    Letter = GetScratchVolume();
     if (Letter == UNICODE_NULL)
     {
-        skip("No fixed volume labelled %ls or %ls\n", SCRATCH_LABEL, FORMAT_LABEL);
+        skip("Pass the drive letter of the only fixed volume labelled %ls or %ls, for example FormatEx T:\n",
+             SCRATCH_LABEL, FORMAT_LABEL);
         return;
     }
 
@@ -394,8 +573,29 @@ START_TEST(FormatEx)
     FormatHeld(Letter, HoldVolumeData);
     FormatHeld(Letter, HoldFile);
     FormatSetsPartitionType(Letter, L"NTFS", PARTITION_IFS);
-    DiskpartSetsPartitionType(Letter, L"FAT32", PARTITION_FAT32_XINT13);
-    DiskpartSetsPartitionType(Letter, L"NTFS", PARTITION_IFS);
+    TimeoutEndsDiskpart();
+    if (!DiskpartSetsPartitionType(Letter, L"FAT32", PARTITION_FAT32_XINT13) ||
+        !DiskpartSetsPartitionType(Letter, L"NTFS", PARTITION_IFS))
+    {
+        return;
+    }
+
+    /* Windows sends the disk requests from ifsutil.dll */
+    Caller = GetModuleHandleW(L"ifsutil.dll");
+    if (Caller == NULL)
+        Caller = Module;
+    KernelBase = GetModuleHandleW(L"kernelbase.dll");
+    pNtDeviceIoControlFile = NtDeviceIoControlFile;
+    if (RedirectIat(Caller, "ntdll.dll", "NtDeviceIoControlFile", (ULONG_PTR)FaultyDeviceIoControlFile, &Original) &&
+        RedirectIat(KernelBase, "ntdll.dll", "NtDeviceIoControlFile", (ULONG_PTR)FaultyDeviceIoControlFile, &Original))
+    {
+        FormatWithDiskFault(Letter, FaultUpdateRefused, L"Refused update");
+        FormatWithDiskFault(Letter, FaultUpdateUnsupported, L"Unsupported update");
+        FormatWithDiskFault(Letter, FaultNoPartition, L"No partition");
+        FormatWithDiskFault(Letter, FaultShortReply, L"Short reply");
+        RestoreIat(KernelBase, "ntdll.dll", "NtDeviceIoControlFile", Original);
+    }
+    RestoreIat(Caller, "ntdll.dll", "NtDeviceIoControlFile", (ULONG_PTR)pNtDeviceIoControlFile);
 
     FreeLibrary(Module);
 }
