@@ -119,20 +119,19 @@ static BOOL WaitForRecord(UINT Last)
     ULONGLONG End = GetTickCount64() + MESSAGE_TIMEOUT, Now;
     MSG Msg;
 
-    for (;;)
+    while ((Now = GetTickCount64()) < End)
     {
-        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        if (!PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
         {
-            TranslateMessage(&Msg);
-            DispatchMessageW(&Msg);
-            if (RecordCount && (Records[RecordCount - 1].Message == Last || !Last))
-                return TRUE;
+            MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)(End - Now), QS_ALLINPUT);
+            continue;
         }
-        Now = GetTickCount64();
-        if (Now >= End)
-            return FALSE;
-        MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)(End - Now), QS_ALLINPUT);
+        TranslateMessage(&Msg);
+        DispatchMessageW(&Msg);
+        if (RecordCount && (Records[RecordCount - 1].Message == Last || !Last))
+            return TRUE;
     }
+    return FALSE;
 }
 
 /* Injects one event with a number of its own and returns once a message that stands for it has been handled */
@@ -662,19 +661,25 @@ static void RunTests(void)
     if (SUCCEEDED(hr))
     {
         hr = CALL(CREATE_TARGET, Device, DeviceCreateTarget, Main, TRUE, &Target);
-        ok(hr == S_OK, "got 0x%08lx\n", hr);
-        CALL(CREATE_VISUAL, Device, DeviceCreateVisual, &Root);
-        CALL(OBJECT_CALL, Target, TargetSetRoot, Root);
+        if (SUCCEEDED(hr))
+            hr = CALL(CREATE_VISUAL, Device, DeviceCreateVisual, &Root);
+        if (SUCCEEDED(hr))
+            hr = CALL(OBJECT_CALL, Target, TargetSetRoot, Root);
+        ok(hr == S_OK, "no target with a root visual, got 0x%08lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            Test_HitTest();
+            Test_SinkOwner();
+            Test_MouseMessages();
+            pEnableMouseInPointer(TRUE);
+            Test_PointerMessages();
+            Test_PointerQueries();
+        }
 
-        Test_HitTest();
-        Test_SinkOwner();
-        Test_MouseMessages();
-        pEnableMouseInPointer(TRUE);
-        Test_PointerMessages();
-        Test_PointerQueries();
-
-        IUnknown_Release((IUnknown *)Root);
-        IUnknown_Release((IUnknown *)Target);
+        if (Root)
+            IUnknown_Release((IUnknown *)Root);
+        if (Target)
+            IUnknown_Release((IUnknown *)Target);
         IUnknown_Release((IUnknown *)Device);
     }
     ID3D11Device_Release(D3dDevice);
