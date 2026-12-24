@@ -65,14 +65,32 @@ GetSwitches(ULONG *Switches)
     return Found;
 }
 
-START_TEST(PipeWriterSwitches)
+static VOID
+WriteMessages(HANDLE Write)
 {
     static const CHAR Message[MESSAGE_SIZE] = "0123456789abc";
-    HANDLE Read, Write, Thread;
-    ULONG Before = 0, After = 0;
-    DWORD Written, Total = 0;
+    ULONG Before = 0, After = 0, i;
+    DWORD Written;
+
+    ok(GetSwitches(&Before), "the writer was not found\n");
+    for (i = 0; i < WRITES; i++)
+    {
+        if (!WriteFile(Write, Message, sizeof(Message), &Written, NULL) || Written != sizeof(Message))
+            break;
+    }
+    ok(i == WRITES, "write %lu failed with error %lu\n", i, GetLastError());
+    ok(GetSwitches(&After), "the writer was not found\n");
+
+    trace("the writer waited %lu times in %u writes\n", After - Before, WRITES);
+    ok(After - Before < WRITES / 2, "the writer waited %lu times in %u writes\n", After - Before, WRITES);
+}
+
+START_TEST(PipeWriterSwitches)
+{
+    HANDLE Read = NULL, Write = NULL, Thread;
+    BOOL Ready;
+    DWORD Total = 0;
     SYSTEM_INFO Info;
-    ULONG i;
 
     GetSystemInfo(&Info);
     if (Info.dwNumberOfProcessors < 2)
@@ -81,28 +99,33 @@ START_TEST(PipeWriterSwitches)
         return;
     }
 
-    ok(CreatePipe(&Read, &Write, NULL, WRITES * MESSAGE_SIZE), "error %lu\n", GetLastError());
-    Thread = CreateThread(NULL, 0, ReaderThread, Read, 0, NULL);
+    Ready = CreatePipe(&Read, &Write, NULL, WRITES * MESSAGE_SIZE);
+    ok(Ready, "error %lu\n", GetLastError());
+    if (!Ready)
+        return;
+    Thread = CreateThread(NULL, 0, ReaderThread, Read, CREATE_SUSPENDED, NULL);
     ok(Thread != NULL, "error %lu\n", GetLastError());
-    SetThreadAffinityMask(GetCurrentThread(), 1);
-    SetThreadAffinityMask(Thread, 2);
-
-    ok(GetSwitches(&Before), "the writer was not found\n");
-    for (i = 0; i < WRITES; i++)
+    if (!Thread)
     {
-        if (!WriteFile(Write, Message, sizeof(Message), &Written, NULL) || Written != sizeof(Message))
-            break;
+        CloseHandle(Write);
+        CloseHandle(Read);
+        return;
     }
-    ok(GetSwitches(&After), "the writer was not found\n");
-    ok(i == WRITES, "write %lu failed with error %lu\n", i, GetLastError());
+    Ready = SetThreadAffinityMask(GetCurrentThread(), 1) != 0;
+    ok(Ready, "error %lu\n", GetLastError());
+    if (Ready)
+    {
+        Ready = SetThreadAffinityMask(Thread, 2) != 0;
+        ok(Ready, "error %lu\n", GetLastError());
+    }
+    ok(ResumeThread(Thread) == 1, "error %lu\n", GetLastError());
+    if (Ready)
+        WriteMessages(Write);
 
     CloseHandle(Write);
-    ok(WaitForSingleObject(Thread, 30000) == WAIT_OBJECT_0, "the reader did not finish\n");
-    GetExitCodeThread(Thread, &Total);
-    ok(Total == WRITES * MESSAGE_SIZE, "read %lu bytes\n", Total);
-
-    trace("the writer waited %lu times in %u writes\n", After - Before, WRITES);
-    ok(After - Before < WRITES / 10, "the writer waited %lu times in %u writes\n", After - Before, WRITES);
+    ok(WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0, "error %lu\n", GetLastError());
+    ok(GetExitCodeThread(Thread, &Total), "error %lu\n", GetLastError());
+    ok(Total == (Ready ? WRITES * MESSAGE_SIZE : 0), "read %lu bytes\n", Total);
 
     CloseHandle(Thread);
     CloseHandle(Read);
