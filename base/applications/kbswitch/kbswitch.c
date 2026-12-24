@@ -7,6 +7,7 @@
  *              Copyright 2022-2025 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
  */
 #include "kbswitch.h"
+#include <libernt/inputlayout.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <shlwapi_undoc.h>
@@ -1067,23 +1068,7 @@ FindKlIndexForProfile(const KBSWITCH_PROFILE *pItem)
     LPCWSTR pszColon = wcschr(pItem->szId, L':');
     DWORD dwPhys = pItem->dwSubstituteLayout ? pItem->dwSubstituteLayout
                                              : wcstoul(pszColon ? pszColon + 1 : pItem->szId, NULL, 16);
-    UINT iKL;
-
-    if (pItem->dwProfileType == 2 && dwPhys)
-    {
-        for (iKL = 0; iKL < g_cKLs; ++iKL)
-        {
-            ULONG_PTR val = HandleToUlong(g_ahKLs[iKL]);
-            if (LOWORD(val) == pItem->langid && HIWORD(val) == LOWORD(dwPhys))
-                return iKL;
-        }
-    }
-    for (iKL = 0; iKL < g_cKLs; ++iKL)
-    {
-        if (LOWORD(HandleToUlong(g_ahKLs[iKL])) == pItem->langid)
-            return iKL;
-    }
-    return g_iKL;
+    return FindInputLayout(g_ahKLs, g_cKLs, pItem->langid, pItem->dwProfileType == 2 ? dwPhys : 0);
 }
 
 static UINT
@@ -1124,7 +1109,11 @@ FindCheckedMenuProfile(VOID)
     for (i = 0; i < g_cMenuProfiles; ++i)
     {
         if (g_MenuProfiles[i].langid == curLang && g_MenuProfiles[i].dwProfileType == 2)
-            return i;
+        {
+            UINT Index = FindKlIndexForProfile(&g_MenuProfiles[i]);
+            if (Index < g_cKLs && g_ahKLs[Index] == hklCur)
+                return i;
+        }
     }
     return 0;
 }

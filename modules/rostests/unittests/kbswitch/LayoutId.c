@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include "kbswitch.h"
+#include <libernt/inputlayout.h>
 
 static void CheckLayoutId(ULONG_PTR Value, const SPECIAL_ID *pSpecialIds, INT cSpecialIds, PCWSTR pszExpected)
 {
@@ -24,6 +25,19 @@ START_TEST(LayoutId)
         { 0x0001, (HKL)(ULONG_PTR)0xF0010409, L"00020409" },
         { 0x0002, (HKL)(ULONG_PTR)0xF0020409, L"00010409" },
     };
+
+    static const HKL Layouts[] =
+    {
+        (HKL)0x04090409, (HKL)(ULONG_PTR)0xF0020409, (HKL)0x04070409, (HKL)0x04070407,
+    };
+
+    ok_int(FindInputLayout(Layouts, 4, 0x0409, 0x00010409), 1);
+    ok_int(FindInputLayout(Layouts, 4, 0x0409, 0x00000409), 0);
+    ok_int(FindInputLayout(Layouts, 4, 0x0409, 0x00000407), 2);
+    ok_int(FindInputLayout(Layouts, 4, 0x0407, 0x00000407), 3);
+    ok_int(FindInputLayout(Layouts, 4, 0x0409, 0x00020409), 4);
+    ok_int(FindInputLayout(Layouts, 4, 0x0409, 0), 0);
+    ok_int(FindInputLayout(Layouts, 4, 0x0411, 0), 4);
 
     CheckLayoutId(0x04090409, SpecialIds, _countof(SpecialIds), L"00000409");
     CheckLayoutId(0x08090409, SpecialIds, _countof(SpecialIds), L"00000809");

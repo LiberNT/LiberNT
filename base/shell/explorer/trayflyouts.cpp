@@ -1,4 +1,5 @@
 #include "precomp.h"
+#include <libernt/inputlayout.h>
 #include <math.h>
 #include <commctrl.h>
 #include <windowsx.h>
@@ -13197,21 +13198,10 @@ public:
         DWORD dwPhys = pItem->dwSubstituteLayout ? pItem->dwSubstituteLayout
                                                  : wcstoul(pszColon ? pszColon + 1 : pItem->szId, NULL, 16);
 
-        if (pItem->dwProfileType == 2 && dwPhys)
-        {
-            for (int i = 0; i < cHkl; i++)
-            {
-                ULONG_PTR val = (ULONG_PTR)ahkl[i];
-                if (LOWORD(val) == pItem->langid && HIWORD(val) == LOWORD(dwPhys))
-                    return ahkl[i];
-            }
-        }
-        for (int i = 0; i < cHkl; i++)
-        {
-            if (LOWORD((ULONG_PTR)ahkl[i]) == pItem->langid)
-                return ahkl[i];
-        }
-        return NULL;
+        if (cHkl <= 0)
+            return NULL;
+        UINT index = FindInputLayout(ahkl, (UINT)cHkl, pItem->langid, pItem->dwProfileType == 2 ? dwPhys : 0);
+        return index < (UINT)cHkl ? ahkl[index] : NULL;
     }
 
     static int TfyFindCheckedProfile(const TFY_LAYOUTORTIP *pItems, UINT cItems, HKL hklCur)
@@ -13250,7 +13240,8 @@ public:
 
         for (UINT i = 0; i < cItems; i++)
         {
-            if (pItems[i].langid == curLang && pItems[i].dwProfileType == 2)
+            if (pItems[i].langid == curLang && pItems[i].dwProfileType == 2 &&
+                TfyFindMatchingHkl(&hklCur, 1, &pItems[i]) == hklCur)
                 return (int)i;
         }
         for (UINT i = 0; i < cItems; i++)
