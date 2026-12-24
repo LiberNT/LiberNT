@@ -85,19 +85,9 @@ KsanAddressAccess(KSAN_ADDRESS Address, KSAN_SIZE Size, unsigned Write, KSAN_ADD
 #ifdef KERNEL_KCSAN
 #include "../watch.h"
 
-typedef struct
-{
-    LONG State;
-    unsigned long long MatchSequence;
-    KSAN_ADDRESS MatchAddress;
-    KCSAN_ACCESS Current;
-    KCSAN_ACCESS Other;
-} KCSAN_REPORT;
-
-static KCSAN_REPORT KcsanReports[16];
+static KCSAN_QUEUE KcsanQueue;
 static KCSAN_WATCH KcsanWatch;
 static unsigned KcsanActive;
-static unsigned KcsanNextReport;
 
 static VOID NTAPI
 KcsanReporter(PVOID Context)
@@ -107,19 +97,23 @@ KcsanReporter(PVOID Context)
     Interval.QuadPart = -10000000;
     for (;;)
     {
-        for (ULONG Index = 0; Index < RTL_NUMBER_OF(KcsanReports); ++Index)
+        for (ULONG Index = 0; Index < RTL_NUMBER_OF(KcsanQueue.Reports); ++Index)
         {
-            KCSAN_REPORT *Report = &KcsanReports[Index];
+            KCSAN_REPORT *Report = &KcsanQueue.Reports[Index];
             if (__atomic_load_n(&Report->State, __ATOMIC_ACQUIRE) != 2)
                 continue;
             DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-                       "KCSAN: %s %Iu at %p, caller %p, overlaps %s %Iu at %p, caller %p\n",
+                       "KCSAN: %s %Iu at %p, caller %p, pcr=%p overlaps %s %Iu at %p, caller %p, pcr=%p\n",
                        Report->Current.Write ? "write" : "read", Report->Current.Size,
-                       (PVOID)Report->Current.Address, (PVOID)Report->Current.Caller,
+                       (PVOID)Report->Current.Address, (PVOID)Report->Current.Caller, (PVOID)Report->Current.Cpu,
                        Report->Other.Write ? "write" : "read", Report->Other.Size,
-                       (PVOID)Report->Other.Address, (PVOID)Report->Other.Caller);
+                       (PVOID)Report->Other.Address, (PVOID)Report->Other.Caller, (PVOID)Report->Other.Cpu);
             __atomic_store_n(&Report->State, 0, __ATOMIC_RELEASE);
         }
+        unsigned Dropped = __atomic_exchange_n(&KcsanQueue.Dropped, 0, __ATOMIC_RELAXED);
+        if (Dropped)
+            DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                       "KCSAN: dropped %u reports while the queue was full\n", Dropped);
         KeDelayExecutionThread(KernelMode, FALSE, &Interval);
     }
 }
@@ -156,20 +150,7 @@ KsanRaceAccess(KSAN_ADDRESS Address, KSAN_SIZE Size, unsigned Write, KSAN_ADDRES
         Current.Cpu = __readmsr(MSR_GS_BASE);
         KCSAN_ACCESS Other;
         if (KcsanMatch(&KcsanWatch, Sequence, &Current, &Other))
-        {
-            unsigned Slot = __atomic_fetch_add(&KcsanNextReport, 1, __ATOMIC_RELAXED);
-            KCSAN_REPORT *Report = &KcsanReports[Slot % RTL_NUMBER_OF(KcsanReports)];
-            LONG Free = 0;
-            if (__atomic_compare_exchange_n(&Report->State, &Free, 1, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
-            {
-                __atomic_store_n(&Report->MatchSequence, Sequence | 1, __ATOMIC_SEQ_CST);
-                __atomic_store_n(&Report->MatchAddress, max(Current.Address, Other.Address), __ATOMIC_SEQ_CST);
-                __atomic_store_n(&Report->MatchSequence, Sequence, __ATOMIC_SEQ_CST);
-                Report->Current = Current;
-                Report->Other = Other;
-                __atomic_store_n(&Report->State, 2, __ATOMIC_RELEASE);
-            }
-        }
+            KcsanPublish(&KcsanQueue, Sequence, &Current, &Other);
         return;
     }
     if ((Write & 2) || (Sequence & 3) || (__rdtsc() & 4095) || __readcr8() != PASSIVE_LEVEL || !(__readeflags() & EFLAGS_INTERRUPT_MASK))
@@ -192,9 +173,9 @@ __ksan_last_race(const void *Address)
 {
     unsigned long long Latest = 0;
 #ifdef KERNEL_KCSAN
-    for (unsigned Index = 0; Index < RTL_NUMBER_OF(KcsanReports); ++Index)
+    for (unsigned Index = 0; Index < RTL_NUMBER_OF(KcsanQueue.Reports); ++Index)
     {
-        KCSAN_REPORT *Report = &KcsanReports[Index];
+        KCSAN_REPORT *Report = &KcsanQueue.Reports[Index];
         unsigned long long Sequence = __atomic_load_n(&Report->MatchSequence, __ATOMIC_SEQ_CST);
         if (!(Sequence & 1) && Sequence > Latest &&
             __atomic_load_n(&Report->MatchAddress, __ATOMIC_SEQ_CST) == (KSAN_ADDRESS)Address &&
