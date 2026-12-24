@@ -113,3 +113,167 @@ START_TEST(mode)
     SetConsoleScreenBufferSize(Console, Saved.dwSize);
     CloseHandle(Console);
 }
+
+static void
+ReadModeStream(HANDLE Stream, PSTR Text)
+{
+    DWORD Length = 0, Chunk;
+
+    while (Length < MODE_OUTPUT_SIZE - 1 &&
+           ReadFile(Stream, Text + Length, MODE_OUTPUT_SIZE - 1 - Length, &Chunk, NULL) && Chunk)
+        Length += Chunk;
+    Text[Length] = ANSI_NULL;
+}
+
+static BOOL
+RunModeStatusSwitch(PCWSTR Arguments, PSTR Output, PSTR Errors, PDWORD ExitCode)
+{
+    WCHAR System[MAX_PATH], Command[MAX_PATH * 2];
+    SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), NULL, TRUE };
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    HANDLE OutRead, OutWrite, ErrRead, ErrWrite;
+    BOOL Created, Completed = FALSE;
+
+    Output[0] = Errors[0] = ANSI_NULL;
+    *ExitCode = 0xdeadbeef;
+    if (!GetSystemDirectoryW(System, _countof(System)) ||
+        FAILED(StringCchPrintfW(Command, _countof(Command), L"\"%s\\mode.com\" %s", System, Arguments)))
+        return FALSE;
+    if (!CreatePipe(&OutRead, &OutWrite, &Attributes, 0))
+        return FALSE;
+    if (!CreatePipe(&ErrRead, &ErrWrite, &Attributes, 0))
+    {
+        CloseHandle(OutRead);
+        CloseHandle(OutWrite);
+        return FALSE;
+    }
+    SetHandleInformation(OutRead, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(ErrRead, HANDLE_FLAG_INHERIT, 0);
+    Startup.dwFlags = STARTF_USESTDHANDLES;
+    Startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    Startup.hStdOutput = OutWrite;
+    Startup.hStdError = ErrWrite;
+    Created = CreateProcessW(NULL, Command, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process);
+    CloseHandle(OutWrite);
+    CloseHandle(ErrWrite);
+    if (Created)
+    {
+        Completed = WaitForSingleObject(Process.hProcess, 15000) == WAIT_OBJECT_0 &&
+                    GetExitCodeProcess(Process.hProcess, ExitCode);
+        if (Completed)
+        {
+            ReadModeStream(OutRead, Output);
+            ReadModeStream(ErrRead, Errors);
+        }
+        CloseHandle(Process.hProcess);
+        CloseHandle(Process.hThread);
+    }
+    CloseHandle(OutRead);
+    CloseHandle(ErrRead);
+    return Completed;
+}
+
+START_TEST(mode_status_switches)
+{
+    static const struct
+    {
+        PCWSTR Arguments;
+        PCSTR InvalidToken;
+        BOOL CodePageOnly;
+    } Cases[] =
+    {
+        { L"con /s", "/s", FALSE },
+        { L"con /st", "/st", FALSE },
+        { L"con /ST", "/ST", FALSE },
+        { L"con /st extra", "/st", FALSE },
+        { L"con: /st", "/st", FALSE },
+        { L"con/st", "con/st", FALSE },
+        { L"con /", "/", FALSE },
+        { L"con /other", "/other", FALSE },
+        { L"con /other second", "/other", FALSE },
+        { L"con cp /s", "/s", FALSE },
+        { L"con cp /st", "/st", FALSE },
+        { L"con cp /ST", "/ST", FALSE },
+        { L"con cp /st extra", "/st", FALSE },
+        { L"con:cp/st", "con:cp/st", FALSE },
+        { L"con cp /", "/", FALSE },
+        { L"con cp /other", "/other", FALSE },
+        { L"con cp /other second", "/other", FALSE },
+        { L"con codepage /st", "/st", FALSE },
+        { L"con", NULL, FALSE },
+        { L"con:", NULL, FALSE },
+        { L"CON /STATUS", NULL, FALSE },
+        { L"con: /STA", NULL, FALSE },
+        { L"con/status", NULL, FALSE },
+        { L"con: /sta", NULL, FALSE },
+        { L"con /status extra", NULL, FALSE },
+        { L"con /station", NULL, FALSE },
+        { L"con cp", NULL, TRUE },
+        { L"con: cp", NULL, TRUE },
+        { L"con cp /status", NULL, TRUE },
+        { L"con:cp/sta", NULL, TRUE },
+        { L"con codepage", NULL, TRUE },
+        { L"con codepage /sta", NULL, TRUE },
+        { L"con cp /status extra", NULL, TRUE },
+        { L"con cp /station", NULL, TRUE },
+    };
+    CONSOLE_SCREEN_BUFFER_INFO Info;
+    DWORD Rate, Delay, ExitCode;
+    HANDLE Console;
+    CHAR Output[MODE_OUTPUT_SIZE], Errors[MODE_OUTPUT_SIZE], Expected[MODE_OUTPUT_SIZE];
+    CHAR Status[MODE_OUTPUT_SIZE], CodePage[MODE_OUTPUT_SIZE];
+    UINT Index;
+    BOOL Completed;
+
+    Console = CreateFileW(L"CONOUT$", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          NULL, OPEN_EXISTING, 0, NULL);
+    if (Console == INVALID_HANDLE_VALUE)
+    {
+        skip("No console: %lu\n", GetLastError());
+        return;
+    }
+    Completed = GetConsoleScreenBufferInfo(Console, &Info) &&
+                SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0, &Rate, 0) &&
+                SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, &Delay, 0);
+    CloseHandle(Console);
+    ok(Completed, "Cannot read console status: %lu\n", GetLastError());
+    if (!Completed)
+        return;
+
+    StringCchPrintfA(Status, _countof(Status),
+                     "\r\nStatus for device CON:\r\n----------------------\r\n"
+                     "    Lines:          %d\r\n    Columns:        %d\r\n"
+                     "    Keyboard rate:  %lu\r\n    Keyboard delay: %lu\r\n"
+                     "    Code page:      %u\r\n\r\n",
+                     Info.dwSize.Y, Info.dwSize.X, Rate, Delay, GetConsoleOutputCP());
+    StringCchPrintfA(CodePage, _countof(CodePage),
+                     "\r\nStatus for device CON:\r\n----------------------\r\n"
+                     "    Code page:      %u\r\n\r\n", GetConsoleOutputCP());
+    for (Index = 0; Index < _countof(Cases); ++Index)
+    {
+        PCSTR Text;
+        DWORD ExpectedExit;
+
+        if (Cases[Index].InvalidToken)
+        {
+            StringCchPrintfA(Expected, _countof(Expected), "Invalid parameter - %s\r\n",
+                             Cases[Index].InvalidToken);
+            Text = Expected;
+            ExpectedExit = (DWORD)-1;
+        }
+        else
+        {
+            Text = Cases[Index].CodePageOnly ? CodePage : Status;
+            ExpectedExit = 0;
+        }
+        Completed = RunModeStatusSwitch(Cases[Index].Arguments, Output, Errors, &ExitCode);
+        ok(Completed, "mode.com case %u did not complete\n", Index);
+        if (!Completed)
+            continue;
+        ok(ExitCode == ExpectedExit, "case %u exited with %lu, expected %lu\n", Index, ExitCode, ExpectedExit);
+        ok(!strcmp(Output, Text), "case %u output %s, expected %s\n", Index,
+           wine_dbgstr_a(Output), wine_dbgstr_a(Text));
+        ok(!Errors[0], "case %u error output %s\n", Index, wine_dbgstr_a(Errors));
+    }
+}
