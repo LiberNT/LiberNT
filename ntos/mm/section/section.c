@@ -4338,6 +4338,39 @@ MiSegmentPurgeTruncation(
     return MiSegmentPurgeInternal(Segment, Offset, Length, TRUE, &Preserved);
 }
 
+VOID
+MiSegmentZeroPageTail(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset)
+{
+    ULONG64 Page = Offset >> PAGE_SHIFT;
+    ULONG Kept = (ULONG)(Offset & (PAGE_SIZE - 1));
+    PMI_PTE Proto;
+    PUCHAR Mapping;
+    ULONG Frame;
+
+    MI_ASSERT(Segment->Kind == MiSegmentDataFile);
+    if (Kept == 0)
+        return;
+
+    MI_MUTEX_ACQUIRE(&Segment->Lock);
+    Proto = (Page < MiSegmentPages(Segment)) ? MiSegmentProtoPresent(Segment, Page) : NULL;
+    if (Proto != NULL)
+    {
+        MI_SOFT_KIND Kind = MiSoftKind(MiArchPteRead(Proto));
+
+        if ((Kind == MiSoftResident || Kind == MiSoftTransition) &&
+            MiSegmentAcquirePage(Segment, Page, Proto, FALSE, &Frame) == STATUS_SUCCESS)
+        {
+            Mapping = MiPfnMapFrame(&Segment->System->Pfn, Frame);
+            RtlZeroMemory(Mapping + Kept, PAGE_SIZE - Kept);
+            MiPfnUnmapFrame(&Segment->System->Pfn, Mapping);
+            MiSegmentReleasePage(Segment, Proto, Frame);
+        }
+    }
+    MI_MUTEX_RELEASE(&Segment->Lock);
+}
+
 BOOLEAN
 MiSegmentIsResident(
     _Inout_ PMI_SEGMENT Segment,
