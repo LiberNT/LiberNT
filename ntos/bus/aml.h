@@ -137,6 +137,8 @@ int AmlPortBlocked(uint64_t Port);
 int AmlLoad(AML_CONTEXT *Context, const uint8_t *Code, size_t Length);
 int AmlInitializeDevices(AML_CONTEXT *Context);
 int AmlRegisterSpace(AML_CONTEXT *Context, AML_NODE *Scope, unsigned Space, int Available);
+int AmlTableBound(const AML_TABLE *Table);
+int AmlNodeRetired(const AML_NODE *Node);
 void AmlReclaimTables(AML_TABLES *Tables);
 void AmlFreeValues(AML_TABLES *Tables);
 int AmlEvaluate(AML_CONTEXT *Context, AML_NODE *Node, const AML_VALUE *Args, unsigned Count, AML_VALUE *Result);

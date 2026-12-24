@@ -2065,6 +2065,14 @@ LbpScanAcpi(PBUS_DEVICE Bus, BOOLEAN Initial)
         }
         Bus->Node = LbpNamespace;
         LbpRefreshSerial(LbpNamespace);
+        /* The namespace no longer leads to the devices of a table that was unloaded */
+        for (PLIST_ENTRY Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+        {
+            PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+            if (!Child->Pci && Child->Node && AmlNodeRetired(Child->Node))
+                Child->Absent = TRUE;
+        }
         Node = LbpNamespace->Child;
         while (Node)
         {

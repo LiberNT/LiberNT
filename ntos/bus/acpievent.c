@@ -528,6 +528,8 @@ void
 LbpTablesChanged(AML_TABLE *Table, int Loaded)
 {
     ASSERT(LbpAmlOwned());
+    if (!Loaded && AmlTableBound(Table))
+        LbpRequestCheck(LbpFirmwareRoot()->Binding);
     if (!LbpEvents)
         return;
     if (!Loaded)

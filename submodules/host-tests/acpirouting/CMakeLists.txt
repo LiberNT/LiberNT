@@ -351,6 +351,22 @@ if(ACPI_IASL)
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
             ${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h ${FAULTY_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${FAULTY_AML}.aml\"")
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/table_unload.h SOURCE ${BUS_DIR}/acpi.c
+        FUNCTIONS LbpAllocateTable LbpFreeTable LbpCanUnload LbpDetachNode LbpRequestCheck)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/table_unload_controller.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpController)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/table_unload_events.h SOURCE ${BUS_DIR}/acpievent.c FUNCTIONS LbpTablesChanged)
+    set(UNLOAD_AML ${CMAKE_CURRENT_BINARY_DIR}/table_unload)
+    add_custom_command(OUTPUT ${UNLOAD_AML}0.aml ${UNLOAD_AML}1.aml
+        COMMAND ${ACPI_IASL} -oa -f -p ${UNLOAD_AML}0 ${CMAKE_CURRENT_SOURCE_DIR}/table_unload.asl
+        COMMAND ${ACPI_IASL} -oa -f -D LOADED -p ${UNLOAD_AML}1 ${CMAKE_CURRENT_SOURCE_DIR}/table_unload.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/table_unload.asl VERBATIM)
+    host_c_test(NAME acpi.table_unload SOURCE t_table_unload.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
+            ${CMAKE_CURRENT_BINARY_DIR}/table_unload.h ${CMAKE_CURRENT_BINARY_DIR}/table_unload_controller.h
+            ${CMAKE_CURRENT_BINARY_DIR}/table_unload_events.h ${UNLOAD_AML}0.aml ${UNLOAD_AML}1.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} ${BUS_DIR}
+        DEFINES "TEST_AML=\"${UNLOAD_AML}0.aml\"" "LOADED_AML=\"${UNLOAD_AML}1.aml\"")
 endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_bus.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpBridgeBus)

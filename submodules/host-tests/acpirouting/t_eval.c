@@ -582,9 +582,6 @@ TestTableOwnership(AML_TABLES *Tables)
     TableBusy = 1;
     HOST_CHECK(!Unload(Id) && Context.Error == AmlBusy);
     TableBusy = 0;
-    Node->Binding = &Context;
-    HOST_CHECK(!Unload(Id) && Context.Error == AmlBusy);
-    Node->Binding = NULL;
     Node->Owner = &Context;
     HOST_CHECK(!Unload(Id) && Context.Error == AmlBusy);
     Node->Owner = NULL;

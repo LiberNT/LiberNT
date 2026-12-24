@@ -338,11 +338,11 @@ AmlFreeTable(AML_TABLE *Table)
 }
 
 static int
-AmlHasValue(AML_SAVED *Item)
+AmlHasValue(AML_SAVED *Item, int KeepRetired)
 {
     AML_VALUE *Slot = Item->Slot;
 
-    if (!Slot || Slot->Kind != Item->Value.Kind || (Item->Owner && !Item->Owner->Id))
+    if (!Slot || Slot->Kind != Item->Value.Kind || (Item->Owner && !Item->Owner->Id && !KeepRetired))
         return 0;
     switch (Slot->Kind)
     {
@@ -356,7 +356,7 @@ AmlHasValue(AML_SAVED *Item)
 }
 
 static void
-AmlCollectValues(AML_TABLES *Tables)
+AmlCollectValues(AML_TABLES *Tables, int KeepRetired)
 {
     AML_SAVED *Item, *Child, *Pending = NULL, **Link;
 
@@ -373,7 +373,7 @@ AmlCollectValues(AML_TABLES *Tables)
             Item->Pending = Pending;
             Pending = Item;
         }
-        else if (!AmlHasValue(Item))
+        else if (!AmlHasValue(Item, KeepRetired))
         {
             Item->Slot = NULL;
             Item->Parent = NULL;
@@ -442,12 +442,34 @@ AmlFreeValues(AML_TABLES *Tables)
     }
 }
 
+int
+AmlTableBound(const AML_TABLE *Table)
+{
+    const AML_DYNAMIC_NODE *Item;
+
+    for (Item = Table->Nodes; Item; Item = Item->Next)
+        if (Item->Node.Binding)
+            return 1;
+    return 0;
+}
+
+int
+AmlNodeRetired(const AML_NODE *Node)
+{
+    return Node->Table && !Node->Table->Id;
+}
+
 void
 AmlReclaimTables(AML_TABLES *Tables)
 {
     AML_TABLE *Table;
-    AmlCollectValues(Tables);
 
+    /* A device that still holds its node may also look at the nodes above it, which another table may have defined */
+    for (Table = Tables->Retired; Table && !AmlTableBound(Table); Table = Table->Next)
+        ;
+    AmlCollectValues(Tables, Table != NULL);
+    if (Table)
+        return;
     while ((Table = Tables->Retired) != NULL)
     {
         Tables->Retired = Table->Next;
@@ -504,7 +526,6 @@ AmlUnlinkTable(AML_TABLE *Table)
         AML_NODE *Parent = Node->Parent, *Previous = NULL, *Entry;
         ASSERT(Node->Table == Table);
         ASSERT(!Node->Child);
-        ASSERT(!Node->Binding);
         ASSERT(!Node->Pins);
         ASSERT(!Node->Owner);
         ASSERT(!Node->Registered);
@@ -2244,12 +2265,12 @@ AmlWrite(AML_CONTEXT *Context, const AML_TARGET *Target, AML_VALUE Value)
         return 1;
     if (Target->Field)
         return AmlFieldAccess(Context, Target->Field, 1, &Value);
-    if ((Target->Byte && Value.Kind == AmlDdb) || ((Target->Fixed || Target->Byte) && Value.Kind == AmlIndirect))
+    if ((Target->Fixed || Target->Byte) && (Value.Kind == AmlDdb || Value.Kind == AmlIndirect))
     {
         Context->Error = AmlInvalidObjectType;
         return 0;
     }
-    if (Target->Byte || (Target->Fixed && Value.Kind != AmlDdb &&
+    if (Target->Byte || (Target->Fixed &&
         !(Target->Named && Value.Kind == Target->Slot->Kind &&
           (Value.Kind == AmlString || (Value.Kind == AmlBuffer && !Target->Slot->Size)))))
         return AmlStoreData(Target->Slot, Target->Byte, &Value);
@@ -3421,7 +3442,7 @@ AmlTableBusy(const AML_TABLE *Table)
     for (Item = Table->Nodes; Item; Item = Item->Next)
     {
         const AML_NODE *Node = &Item->Node;
-        if (Node->Binding || Node->Owner || Node->PowerUsers || Node->Pins || Node->Registered)
+        if (Node->Owner || Node->PowerUsers || Node->Pins || Node->Registered)
             return 1;
     }
     return 0;
@@ -3846,13 +3867,12 @@ AmlUnload(AML_FRAME *Frame, AML_STREAM *Stream)
         return 0;
     if (Handle.Kind == AmlIndirect && !AmlReadTarget(Context, Handle.Target, &Handle))
         return 0;
-    if (Handle.Kind == AmlEmpty)
-        Context->Error = AmlInvalidArgType;
-    if (Handle.Kind != AmlDdb || !Tables)
+    if ((Handle.Kind != AmlDdb && Handle.Kind != AmlInteger) || !Tables)
     {
-        Context->Error = Handle.Kind == AmlInteger ? AmlInvalidObjectType : AmlInvalidArgType;
+        Context->Error = AmlInvalidArgType;
         return 0;
     }
+    /* A method that keeps the handle for another one keeps the number ToInteger made of it */
     for (Table = Tables->Active; Table; Table = Table->Next)
     {
         if (Table->Id != Handle.Number)
@@ -3873,7 +3893,7 @@ AmlUnload(AML_FRAME *Frame, AML_STREAM *Stream)
         AmlRetireTable(Context, Table);
         return 1;
     }
-    Context->Error = AmlInvalidTable;
+    Context->Error = Handle.Kind == AmlDdb ? AmlInvalidTable : AmlInvalidObjectType;
     return 0;
 }
 
@@ -4305,6 +4325,8 @@ AmlOperand(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
                 Context->Error = AmlInvalidObjectType;
                 return 0;
             }
+            if (Left.Kind == AmlDdb)
+                Left = AmlInt(Left.Number);
             return AmlToInteger(&Left, &Value->Number, 0) && AmlStore(Frame, Stream, *Value);
         case 0x9c:
             if (!AmlTerm(Frame, Stream, &Left) || !AmlNumber(Frame, Stream, &A) ||

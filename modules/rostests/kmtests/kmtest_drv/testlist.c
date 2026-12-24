@@ -672,6 +672,7 @@ KMT_TESTFUNC Test_IoI8042Hook;
 KMT_TESTFUNC Test_IoI8042Sync;
 KMT_TESTFUNC Test_IoAcpiFaults;
 KMT_TESTFUNC Test_IoAcpiIoctl;
+KMT_TESTFUNC Test_IoAcpiTableHandle;
 KMT_TESTFUNC Test_IoAcpiWake;
 KMT_TESTFUNC Test_IoPciWake;
 KMT_TESTFUNC Test_IoErrorLogEntry;
@@ -1088,6 +1089,7 @@ const KMT_TEST TestList[] =
     { "IoI8042Sync",                        Test_IoI8042Sync },
     { "IoAcpiFaults",                       Test_IoAcpiFaults },
     { "IoAcpiIoctl",                        Test_IoAcpiIoctl },
+    { "IoAcpiTableHandle",                  Test_IoAcpiTableHandle },
     { "IoAcpiWake",                         Test_IoAcpiWake },
     { "IoPciWake",                          Test_IoPciWake },
     { "IoErrorLogEntry",                    Test_IoErrorLogEntry },

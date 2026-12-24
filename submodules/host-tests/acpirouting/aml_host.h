@@ -152,7 +152,9 @@ int LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, 
 int LbpSpaceAvailable(const AML_NODE *Region, unsigned Space) { return 0; }
 #endif
 AML_WAIT_RESULT LbpFirmwareLock(AML_CONTEXT *Context, int Acquire, unsigned Timeout) { return AmlWaitFailed; }
+#ifndef AML_HOST_NOTIFICATIONS
 BOOLEAN LbpNotificationsPending(VOID) { return FALSE; }
+#endif
 #undef IoGetRemainingStackSize
 #define IoGetRemainingStackSize() (4 * PAGE_SIZE)
 
