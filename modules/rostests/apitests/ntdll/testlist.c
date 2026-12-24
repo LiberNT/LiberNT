@@ -111,6 +111,7 @@ extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
+extern void func_SyscallDirectCall(void);
 extern void func_SyscallStub(void);
 extern void func_x87Exception(void);
 #endif
@@ -491,6 +492,7 @@ const struct test winetest_testlist[] =
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
+    { "SyscallDirectCall",              func_SyscallDirectCall },
     { "SyscallStub",                    func_SyscallStub },
     { "x87Exception",                   func_x87Exception },
 #endif
