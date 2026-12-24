@@ -302,3 +302,27 @@ START_TEST(timeout_empty_values)
 #undef EMPTY_T
 #undef EMPTY_DEFAULT
 }
+
+START_TEST(timeout_help_values)
+{
+#define UNEXPECTED_VALUE(Option) "ERROR: Invalid syntax. Value cannot be specified with '" Option "' option.\r\n" USAGE_HINT
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/?:", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/?:x", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"-?:x", 1, "", UNEXPECTED_VALUE("-?") },
+        { L"/?:0 /t 0", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/?:x /?", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/? /?:x", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/?:x /? /t 0", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/t:0 /?:x", 1, "", UNEXPECTED_VALUE("/?") },
+        { L"/nobreak: /t 0", 1, "", UNEXPECTED_VALUE("/nobreak") },
+        { L"/nobreak:x /t 0", 1, "", UNEXPECTED_VALUE("/nobreak") },
+        { L"/t 0 /nobreak:", 1, "", UNEXPECTED_VALUE("/nobreak") },
+        { L"/? /?", 1, "", "ERROR: Invalid syntax. '/?' option is not allowed more than '1' time(s).\r\n" USAGE_HINT },
+        { L"/? /t 0", 1, "", INVALID_SYNTAX },
+    };
+
+    CheckArgumentErrors(Tests, ARRAYSIZE(Tests));
+#undef UNEXPECTED_VALUE
+}

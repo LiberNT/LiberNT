@@ -69,6 +69,8 @@ ParseArguments(_In_ int Count, _In_reads_(Count) PWSTR *Arguments, _Out_ PTIMEOU
         Argument = Arguments[Index];
         if (IsOption(Argument, L"?", &Value))
         {
+            if (Value)
+                return Fail(IDS_VALUE_UNEXPECTED, Argument);
             if (Parsed->Help)
                 return Fail(IDS_REPEATED, Argument);
             Parsed->Help = TRUE;

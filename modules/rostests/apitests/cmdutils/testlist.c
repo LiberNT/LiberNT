@@ -18,6 +18,7 @@ extern void func_sort(void);
 extern void func_subst(void);
 extern void func_takeown(void);
 extern void func_timeout(void);
+extern void func_timeout_help_values(void);
 extern void func_timeout_empty_values(void);
 extern void func_timeout_value_whitespace(void);
 extern void func_tree(void);
@@ -46,6 +47,7 @@ const struct test winetest_testlist[] =
     { "subst", func_subst },
     { "takeown", func_takeown },
     { "timeout", func_timeout },
+    { "timeout_help_values", func_timeout_help_values },
     { "timeout_empty_values", func_timeout_empty_values },
     { "timeout_value_whitespace", func_timeout_value_whitespace },
     { "tree", func_tree },
