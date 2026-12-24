@@ -343,6 +343,7 @@ void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
     static const FLOAT blend_factor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     static const D3D12DDI_VERTEX_BUFFER_VIEW vertex_buffers[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
     static const D3D12DDI_STREAM_OUTPUT_BUFFER_VIEW stream_buffers[D3D12_SO_BUFFER_SLOT_COUNT] = {};
+    static const D3D12DDI_RECT scissors[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
     static const D3D12DDI_SHADING_RATE_COMBINER_0062 combiners[D3D12_RS_SET_SHADING_RATE_COMBINER_COUNT] = {};
     const D3D12DDI_HRESOURCE no_resource = {};
 
@@ -363,7 +364,7 @@ void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
         table->pfnSOSetTargets(driver, 0, ARRAYSIZE(stream_buffers), stream_buffers);
         table->pfnOMSetRenderTargets(driver, 0, NULL, FALSE, NULL);
         table->pfnRsSetViewports(driver, 0, NULL);
-        table->pfnRsSetScissorRects(driver, 0, NULL);
+        table->pfnRsSetScissorRects(driver, ARRAYSIZE(scissors), scissors);
         table->pfnOmSetBlendFactor(driver, blend_factor);
         table->pfnOmSetStencilRef(driver, 0);
         if (device->options.DepthBoundsTestSupported)
@@ -1983,14 +1984,16 @@ HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID
     HRESULT hr = Native12StatusToHresult(D3DKMTQueryResourceInfoFromNtHandle(&query));
     if (FAILED(hr)) return OpenSharedFence(handle, iid, out);
     if ((query.PrivateRuntimeDataSize != sizeof(NativeSharedTextureData)
+            && query.PrivateRuntimeDataSize != sizeof(NativeProjectedTextureData)
             && query.PrivateRuntimeDataSize != sizeof(NativeSharedResourceData)
             && query.PrivateRuntimeDataSize != sizeof(Native12SharedObjectData)) || !query.NumAllocations
             || query.NumAllocations > ~0u / sizeof(D3DDDI_OPENALLOCATIONINFO2)) return E_INVALIDARG;
 
-    NativeSharedTextureData data = {};
+    NativeProjectedTextureData projected = {};
+    NativeSharedTextureData &data = projected.texture;
     NativeSharedResourceData resource_data = {};
     Native12SharedObjectData object_data = {};
-    const bool texture2d = query.PrivateRuntimeDataSize == sizeof(data);
+    const bool texture2d = query.PrivateRuntimeDataSize == sizeof(data) || query.PrivateRuntimeDataSize == sizeof(projected);
     const bool object12 = query.PrivateRuntimeDataSize == sizeof(object_data);
     static_assert(sizeof(data) != sizeof(resource_data) && sizeof(data) != sizeof(object_data)
             && sizeof(resource_data) != sizeof(object_data), "Shared runtime data sizes must differ");
@@ -2002,7 +2005,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID
             query.NumAllocations * sizeof(*open.pOpenAllocationInfo2)));
     open.PrivateRuntimeDataSize = query.PrivateRuntimeDataSize;
     open.pPrivateRuntimeData = object12 ? static_cast<void *>(&object_data)
-            : texture2d ? static_cast<void *>(&data) : static_cast<void *>(&resource_data);
+            : texture2d ? static_cast<void *>(&projected) : static_cast<void *>(&resource_data);
     open.ResourcePrivateDriverDataSize = query.ResourcePrivateDriverDataSize;
     open.pResourcePrivateDriverData = HeapAlloc(GetProcessHeap(), 0,
             query.ResourcePrivateDriverDataSize ? query.ResourcePrivateDriverDataSize : 1);

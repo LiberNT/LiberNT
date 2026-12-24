@@ -9,6 +9,9 @@
 #include "settings.h"
 #include "networkview.h"
 #include "arrangectl.h"
+#include "scrollmotion.h"
+#include "scrollpage.h"
+#include "refreshgate.h"
 #include "shadow.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -40,9 +43,9 @@ using namespace ShellFrame;
 #define GALLERY_CELL (100 + 6 + 15)
 #define TIMER_REFRESH 1
 #define TIMER_SETTING 2
-#define TIMER_SCROLL 3
 #define WM_SETTINGS_CONTROL (WM_APP + 16)
 #define WM_SETTINGS_NAVIGATE (WM_APP + 17)
+#define WM_SETTINGS_DEFERRED_REFRESH (WM_APP + 18)
 
 HINSTANCE Instance;
 
@@ -305,9 +308,7 @@ public:
     SettingsWindow() :
         m_Page(PageId::System),
         m_Scroll(0),
-        m_ScrollTarget(0),
-        m_ScrollShown(0),
-        m_ScrollAnimating(FALSE),
+        m_ScrollMotion(),
         m_ContentHeight(0),
         m_HotAccount(FALSE),
         m_TrackingClient(FALSE),
@@ -354,7 +355,30 @@ public:
 
     void Refresh() override
     {
+        if (!SettingsShouldRebuildNow(m_Menu != NULL, &m_DeferredRefresh))
+            return;
         Rebuild(FALSE);
+    }
+
+    bool NextMessage(MSG &msg)
+    {
+        for (;;)
+        {
+            switch (SettingsNextWork(&m_ScrollMotion, m_Apps.Events.data(), (DWORD)m_Apps.Events.size(), &msg))
+            {
+                case SettingsWorkQuit:
+                    return false;
+                case SettingsWorkMessage:
+                    return true;
+                case SettingsWorkEvent:
+                    Rebuild(FALSE);
+                    break;
+                case SettingsWorkFrame:
+                    ScrollTo(SettingsScrollStep(&m_ScrollMotion, m_Scroll, m_Theme.Scale(2)));
+                    SettingsScrollWait();
+                    break;
+            }
+        }
     }
 
     void Open(PageId page, const std::wstring &param) override
@@ -675,7 +699,8 @@ protected:
                     MenuWheel(wParam);
                     return 0;
                 }
-                ScrollSmooth(-MulDiv(GET_WHEEL_DELTA_WPARAM(wParam), m_Theme.Scale(64), WHEEL_DELTA));
+                SettingsScrollBy(&m_ScrollMotion, m_Scroll, -MulDiv(GET_WHEEL_DELTA_WPARAM(wParam), m_Theme.Scale(64), WHEEL_DELTA),
+                                 MaxScroll());
                 return 0;
             case WM_VSCROLL:
                 if ((HWND)lParam == m_ScrollBar)
@@ -720,7 +745,7 @@ protected:
                 if ((HWND)lParam == m_NavButtons.Window() && LOWORD(wParam) == IDC_FORWARD)
                     GoForward();
                 if (index >= 0 && HIWORD(wParam) == BN_CLICKED)
-                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, 0);
+                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)lParam, 0);
                 if (HIWORD(wParam) == BN_CLICKED && CrumbIndex((HWND)lParam) >= 0)
                     PostMessageW(m_hwnd, WM_SETTINGS_NAVIGATE, (WPARAM)m_CrumbPages[CrumbIndex((HWND)lParam)], 0);
                 if (index >= 0 && (HIWORD(wParam) == CBN_SELENDOK ||
@@ -730,7 +755,7 @@ protected:
                     if (selection != CB_ERR && selection != m_Controls[index].Committed)
                     {
                         m_Controls[index].Committed = selection;
-                        PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, selection);
+                        PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)lParam, selection);
                     }
                 }
                 if (index >= 0 && HIWORD(wParam) == CBN_SELENDCANCEL)
@@ -738,7 +763,7 @@ protected:
                 if (index >= 0 && (HIWORD(wParam) == ACN_SELECT || HIWORD(wParam) == ACN_MOVED) &&
                     TakeArrangement(index, HIWORD(wParam) == ACN_MOVED))
                 {
-                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, 0);
+                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)lParam, 0);
                 }
                 if (index >= 0 && HIWORD(wParam) == ACN_DRAGDONE && m_RebuildWaiting)
                     SetTimer(m_hwnd, TIMER_SETTING, USER_TIMER_MINIMUM, NULL);
@@ -872,19 +897,18 @@ protected:
                     UpdateTheme();
                 break;
             case WM_SETTINGS_CONTROL:
-                ActivateControl((int)wParam, (int)lParam);
+                ActivateControl(ControlIndex((HWND)wParam), (int)lParam);
+                return 0;
+            case WM_SETTINGS_DEFERRED_REFRESH:
+                if (SettingsTakeDeferredRefresh(m_Menu != NULL, &m_DeferredRefresh))
+                    Rebuild(FALSE);
                 return 0;
             case WM_TIMER:
-                if (wParam == TIMER_SCROLL)
-                {
-                    OnScrollTimer();
-                    return 0;
-                }
                 if (wParam == TIMER_REFRESH || wParam == TIMER_SETTING)
                 {
                     KillTimer(m_hwnd, wParam);
                     if (!NetworkEditor())
-                        Rebuild(FALSE);
+                        Refresh();
                     return 0;
                 }
                 break;
@@ -974,6 +998,7 @@ protected:
                 return result;
             }
             case WM_DESTROY:
+                m_Apps.Reset(false);
                 RemovePropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME);
                 if (m_AddressNotify)
                     CancelMibChangeNotify2(m_AddressNotify);
@@ -1229,6 +1254,9 @@ private:
         PageBuilder page(this, m_Param, false);
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
 
+        m_DeferredRefresh = 0;
+        CloseMenu(-1);
+
         if (focus >= 0)
         {
             focusPlace = m_Controls[focus].Place;
@@ -1236,6 +1264,7 @@ private:
         }
         DestroyControls();
         FreeImages();
+        m_Apps.Reset(m_Page == PageId::InstalledApps);
         if (m_Page == PageId::Search)
             BuildSearch(page);
         else if (info && info->Build)
@@ -2040,47 +2069,39 @@ private:
         return max(0, m_ContentHeight - HeaderBottom() - ((int)client.bottom - HeaderBottom()));
     }
 
-    void ScrollSmooth(int delta)
+    void ScrollTo(int position)
     {
-        if (!m_ScrollAnimating || m_Scroll != m_ScrollShown)
-            m_ScrollTarget = m_Scroll;
-        m_ScrollTarget = max(0, min(m_ScrollTarget + delta, MaxScroll()));
-        if (m_ScrollTarget == m_Scroll)
+        RECT page = ViewRect();
+        int before = m_Scroll;
+        std::vector<SCROLL_CHILD> children;
+
+        m_Scroll = position;
+        UpdateScrollBar();
+        if (m_Scroll == before)
             return;
-        m_ScrollShown = m_Scroll;
-        if (!m_ScrollAnimating)
+        if (!m_Controls.empty() && !GalleryControlsMatch())
         {
-            m_ScrollAnimating = TRUE;
-            SetTimer(m_hwnd, TIMER_SCROLL, USER_TIMER_MINIMUM, NULL);
-        }
-    }
-
-    void OnScrollTimer()
-    {
-        int distance = m_ScrollTarget - m_Scroll;
-
-        if (m_Scroll != m_ScrollShown || distance == 0)
-        {
-            KillTimer(m_hwnd, TIMER_SCROLL);
-            m_ScrollAnimating = FALSE;
+            CreateControls();
+            InvalidateView();
+            UpdateWindow(m_hwnd);
             return;
         }
-        if (abs(distance) <= m_Theme.Scale(2))
-            m_Scroll = m_ScrollTarget;
-        else
-            m_Scroll += distance / 3 ? distance / 3 : (distance > 0 ? 1 : -1);
-        ClampScroll();
-        m_ScrollShown = m_Scroll;
-        InvalidateView();
-        UpdateWindow(m_hwnd);
-        if (m_Scroll == m_ScrollTarget)
-        {
-            KillTimer(m_hwnd, TIMER_SCROLL);
-            m_ScrollAnimating = FALSE;
-        }
+        page.right -= GetSystemMetricsForDpi(SM_CXVSCROLL, m_Theme.Dpi());
+        for (const RowControl &control : m_Controls)
+            children.push_back({ control.Window, ScreenBox(ControlRect(control)) });
+        SettingsScrollPage(m_hwnd, &page, m_Scroll - before, children.data(), (UINT)children.size());
     }
 
     void ClampScroll()
+    {
+        UpdateScrollBar();
+        if (m_Controls.empty() || GalleryControlsMatch())
+            PositionControls();
+        else
+            CreateControls();
+    }
+
+    void UpdateScrollBar()
     {
         RECT client;
         int view;
@@ -2102,10 +2123,6 @@ private:
                          SWP_NOZORDER | SWP_NOACTIVATE |
                          (m_ContentHeight - HeaderBottom() > view ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
         }
-        if (m_Controls.empty() || GalleryControlsMatch())
-            PositionControls();
-        else
-            CreateControls();
     }
 
     bool GalleryControlsMatch() const
@@ -3746,7 +3763,10 @@ private:
         else
             NotifySelect(owner, CBN_SELENDCANCEL);
         NotifySelect(owner, CBN_CLOSEUP);
-        RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (IsWindow(owner))
+            RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (m_DeferredRefresh)
+            PostMessageW(m_hwnd, WM_SETTINGS_DEFERRED_REFRESH, 0, 0);
     }
 
     static void NotifySelect(HWND select, WORD code)
@@ -4913,40 +4933,38 @@ private:
     {
         SCROLLINFO info = { sizeof(info), SIF_ALL };
         RECT client;
-        int line = m_Theme.Scale(48);
+        int line = m_Theme.Scale(48), position = m_Scroll;
 
         GetScrollInfo(m_ScrollBar, SB_CTL, &info);
         GetClientRect(m_hwnd, &client);
         switch (code)
         {
             case SB_LINEUP:
-                m_Scroll -= line;
+                position -= line;
                 break;
             case SB_LINEDOWN:
-                m_Scroll += line;
+                position += line;
                 break;
             case SB_PAGEUP:
-                m_Scroll -= (int)info.nPage;
+                position -= (int)info.nPage;
                 break;
             case SB_PAGEDOWN:
-                m_Scroll += (int)info.nPage;
+                position += (int)info.nPage;
                 break;
             case SB_THUMBTRACK:
             case SB_THUMBPOSITION:
-                m_Scroll = info.nTrackPos;
+                position = info.nTrackPos;
                 break;
             case SB_TOP:
-                m_Scroll = 0;
+                position = 0;
                 break;
             case SB_BOTTOM:
-                m_Scroll = m_ContentHeight;
+                position = m_ContentHeight;
                 break;
             default:
                 return;
         }
-        ClampScroll();
-        InvalidateView();
-        UpdateWindow(m_hwnd);
+        ScrollTo(position);
     }
 
     void OnSlider(int index, UINT code)
@@ -4958,7 +4976,7 @@ private:
 
         if (code == TB_ENDTRACK)
         {
-            PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, value);
+            PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)m_Controls[index].Window, value);
             return;
         }
         if (value == row.Position)
@@ -5074,7 +5092,7 @@ private:
     BOOL OnKey(UINT key)
     {
         RECT client;
-        int page;
+        int page, position = m_Scroll;
 
         GetClientRect(m_hwnd, &client);
         page = max(m_Theme.Scale(64), (int)client.bottom - HeaderBottom() - m_Theme.Scale(48));
@@ -5095,29 +5113,27 @@ private:
                 }
                 return FALSE;
             case VK_UP:
-                m_Scroll -= m_Theme.Scale(48);
+                position -= m_Theme.Scale(48);
                 break;
             case VK_DOWN:
-                m_Scroll += m_Theme.Scale(48);
+                position += m_Theme.Scale(48);
                 break;
             case VK_PRIOR:
-                m_Scroll -= page;
+                position -= page;
                 break;
             case VK_NEXT:
-                m_Scroll += page;
+                position += page;
                 break;
             case VK_HOME:
-                m_Scroll = 0;
+                position = 0;
                 break;
             case VK_END:
-                m_Scroll = m_ContentHeight;
+                position = m_ContentHeight;
                 break;
             default:
                 return FALSE;
         }
-        ClampScroll();
-        InvalidateView();
-        UpdateWindow(m_hwnd);
+        ScrollTo(position);
         return TRUE;
     }
 
@@ -5251,9 +5267,7 @@ private:
     std::vector<bool> m_GroupIcons;
     std::vector<SearchEntry> m_Index;
     int m_Scroll;
-    int m_ScrollTarget;
-    int m_ScrollShown;
-    BOOL m_ScrollAnimating;
+    SCROLL_MOTION m_ScrollMotion;
     int m_ContentHeight;
     BOOL m_HotAccount;
     BOOL m_TrackingClient;
@@ -5299,6 +5313,7 @@ private:
     BOOL m_Admin = FALSE;
     int m_NameHeight = 0;
     int m_AccountTextHeight = 0;
+    InstalledAppsWatch m_Apps;
     HANDLE m_AddressNotify = NULL;
     HANDLE m_InterfaceNotify = NULL;
     HANDLE m_Wlan = NULL;
@@ -5315,6 +5330,7 @@ private:
     HICON m_BigIcon;
     WCHAR m_User[UNLEN + 1];
     bool m_IndexReady;
+    int m_DeferredRefresh = 0;
 };
 
 static void
@@ -5648,7 +5664,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
     }
     if (focusHome)
         window.FocusInitialSearch();
-    while (GetMessageW(&msg, NULL, 0, 0))
+    while (window.NextMessage(msg))
     {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && IsDialogMessageW(window.Window(), &msg))
             continue;

@@ -149,6 +149,52 @@ IopDmaWalk(
     }
 }
 
+/* Gives a large page that has the address inside it the smaller pages that let one start there */
+static
+NTSTATUS
+IopDmaSplitAt(
+    _In_ PIOMMU_DMA_DOMAIN Domain,
+    _In_ ULONG64 Logical)
+{
+    PULONG64 Entry, Table;
+    ULONG64 Physical;
+    ULONG Level, Index, Access;
+
+    for (;;)
+    {
+        Entry = IopDmaWalk(Domain, Logical, 0, FALSE, &Level);
+        if (*Entry == 0 || (Logical & ((1ULL << (PAGE_SHIFT + 9 * Level)) - 1)) == 0)
+            return STATUS_SUCCESS;
+        ASSERT(Level != 0);
+        ASSERT(IopDmaHardware->IsPage(*Entry, Level));
+
+        Table = IopDmaAllocateTable();
+        if (Table == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        Access = IopDmaHardware->PageAccess(*Entry);
+        Physical = *Entry & IOP_DMA_ADDRESS_MASK & ~((1ULL << (PAGE_SHIFT + 9 * Level)) - 1);
+        for (Index = 0; Index < IOP_DMA_ENTRIES; Index++)
+        {
+            Table[Index] = IopDmaHardware->PageEntry(Physical + ((ULONG64)Index << (PAGE_SHIFT + 9 * (Level - 1))),
+                                                     Level - 1,
+                                                     Access);
+        }
+        WriteRelease64((volatile LONG64 *)Entry,
+                       (LONG64)IopDmaHardware->TableEntry(MmGetPhysicalAddress(Table).QuadPart, Level));
+    }
+}
+
+static
+BOOLEAN
+IopDmaIsRange(
+    _In_ ULONG64 Logical,
+    _In_ ULONG64 Pages)
+{
+    ULONG64 Limit = 1ULL << (9 * IopDmaHardware->Levels);
+
+    return Pages <= Limit && Logical >> PAGE_SHIFT <= Limit - Pages;
+}
+
 static
 NTSTATUS
 IopDmaUnmap(
@@ -158,7 +204,21 @@ IopDmaUnmap(
 {
     ULONG64 End = Logical + (Pages << PAGE_SHIFT), Size;
     PULONG64 Entry;
+    NTSTATUS Status;
     ULONG Level;
+
+    ASSERT(BYTE_OFFSET(Logical) == 0);
+    ASSERT(IopDmaIsRange(Logical, Pages));
+
+    if (Pages == 0)
+        return STATUS_SUCCESS;
+
+    /* All that can fail comes before the first page goes */
+    Status = IopDmaSplitAt(Domain, Logical);
+    if (NT_SUCCESS(Status) && IopDmaIsRange(End, 1))
+        Status = IopDmaSplitAt(Domain, End);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     while (Logical < End)
     {
@@ -166,9 +226,8 @@ IopDmaUnmap(
         Size = 1ULL << (PAGE_SHIFT + 9 * Level);
         if (*Entry != 0)
         {
-            /* A large page goes as a whole, which is how it came */
-            if ((Logical & (Size - 1)) != 0 || End - Logical < Size)
-                return STATUS_INVALID_PARAMETER;
+            ASSERT((Logical & (Size - 1)) == 0);
+            ASSERT(End - Logical >= Size);
             InterlockedExchange64((volatile LONG64 *)Entry, 0);
         }
         Logical = (Logical | (Size - 1)) + 1;
@@ -176,11 +235,12 @@ IopDmaUnmap(
     return STATUS_SUCCESS;
 }
 
+/* On failure the logical address says how far it came */
 static
 NTSTATUS
 IopDmaMap(
     _In_ PIOMMU_DMA_DOMAIN Domain,
-    _In_ ULONG64 Logical,
+    _Inout_ PULONG64 Logical,
     _In_ ULONG64 Physical,
     _In_ ULONG64 Size,
     _In_ ULONG Access)
@@ -195,27 +255,27 @@ IopDmaMap(
         {
             Step = 1ULL << (PAGE_SHIFT + 9 * Level);
             if ((IopDmaHardware->LargePages & (1UL << (Level - 1))) != 0 &&
-                ((Logical | Physical) & (Step - 1)) == 0 && Size >= Step)
+                ((*Logical | Physical) & (Step - 1)) == 0 && Size >= Step)
             {
                 break;
             }
         }
-        Entry = IopDmaWalk(Domain, Logical, Level, TRUE, &Reached);
+        Entry = IopDmaWalk(Domain, *Logical, Level, TRUE, &Reached);
         if (Entry == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
         /* An empty table from an earlier mapping may be in the way of a large page */
         while (Reached == Level && Level != 0 && *Entry != 0 && !IopDmaHardware->IsPage(*Entry, Level))
         {
             Level--;
-            Entry = IopDmaWalk(Domain, Logical, Level, TRUE, &Reached);
+            Entry = IopDmaWalk(Domain, *Logical, Level, TRUE, &Reached);
             if (Entry == NULL)
                 return STATUS_INSUFFICIENT_RESOURCES;
         }
         if (Reached != Level || *Entry != 0)
-            return STATUS_CONFLICTING_ADDRESSES;
+            return STATUS_RESOURCE_IN_USE;
         WriteRelease64((volatile LONG64 *)Entry, (LONG64)IopDmaHardware->PageEntry(Physical, Level, Access));
         Step = 1ULL << (PAGE_SHIFT + 9 * Level);
-        Logical += Step;
+        *Logical += Step;
         Physical += Step;
         Size -= Step;
     }
@@ -274,14 +334,14 @@ IopDmaDestroyDomain(
 PIOMMU_DMA_DOMAIN
 IopDmaCreateIdentityDomain(VOID)
 {
-    ULONG64 Limit = ((ULONG64)MmHighestPhysicalPage + 1) << PAGE_SHIFT;
+    ULONG64 Limit = ((ULONG64)MmHighestPhysicalPage + 1) << PAGE_SHIFT, Logical = 0;
     PIOMMU_DMA_DOMAIN Domain = IopDmaCreateDomain();
 
     if (Domain == NULL)
         return NULL;
     /* Devices also reach each other below 4 GB */
     Limit = ROUND_UP(max(Limit, 0x100000000ULL), 0x40000000ULL);
-    if (!NT_SUCCESS(IopDmaMap(Domain, 0, 0, Limit, IOMMU_ACCESS_READ | IOMMU_ACCESS_WRITE)))
+    if (!NT_SUCCESS(IopDmaMap(Domain, &Logical, 0, Limit, IOMMU_ACCESS_READ | IOMMU_ACCESS_WRITE)))
     {
         IopDmaDestroyDomain(Domain);
         return NULL;
@@ -439,8 +499,11 @@ IopDmaCreateDevice(
     USHORT RequesterId;
     NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(DeviceConfig);
     PAGED_CODE();
+
+    /* Input mappings are for devices whose identifiers only the firmware knows */
+    if (DeviceConfig != NULL)
+        return STATUS_INVALID_PARAMETER_2;
 
     Status = IoGetDeviceProperty(DeviceObject, DevicePropertyBusNumber, sizeof(Bus), &Bus, &Length);
     if (NT_SUCCESS(Status))
@@ -472,17 +535,21 @@ NTAPI
 IopDmaDetachDevice(
     _In_ PIOMMU_DMA_DEVICE DmaDevice)
 {
+    NTSTATUS Status = STATUS_INVALID_PARAMETER_1;
+
     PAGED_CODE();
     IopDmaAcquire();
     if (DmaDevice->Domain != NULL)
     {
+        ASSERT(DmaDevice->Domain->Devices > 0);
         IopDmaHardware->SetDevice(DmaDevice->RequesterId, NULL);
         IopDmaInvalidate(DmaDevice->Domain);
         DmaDevice->Domain->Devices--;
         DmaDevice->Domain = NULL;
+        Status = STATUS_SUCCESS;
     }
     IopDmaRelease();
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 static
@@ -493,7 +560,7 @@ IopDmaDeleteDevice(
 {
     PAGED_CODE();
     if (DmaDevice->Domain != NULL)
-        return STATUS_DEVICE_BUSY;
+        return STATUS_RESOURCE_IN_USE;
     ObDereferenceObject(DmaDevice->PhysicalDeviceObject);
     ExFreePoolWithTag(DmaDevice, TAG_DMA_REMAP);
     return STATUS_SUCCESS;
@@ -510,7 +577,7 @@ IopDmaAttachDevice(
 
     PAGED_CODE();
     IopDmaAcquire();
-    Status = DmaDevice->Domain != NULL ? STATUS_DEVICE_BUSY : IopDmaEnable();
+    Status = DmaDevice->Domain != NULL ? STATUS_INVALID_PARAMETER : IopDmaEnable();
     if (NT_SUCCESS(Status))
     {
         DmaDevice->Domain = Domain;
@@ -548,43 +615,67 @@ IopDmaFlushDomainByVaList(
     return IopDmaFlushDomain(Domain);
 }
 
+/* Without a list of pages the memory is contiguous from the first one */
 static
 NTSTATUS
 IopDmaMapPages(
     _In_ PIOMMU_DMA_DOMAIN Domain,
     _In_ ULONG Permissions,
-    _In_reads_(Count) const PFN_NUMBER *Pages,
+    _In_reads_opt_(Count) const PFN_NUMBER *Pages,
+    _In_ PFN_NUMBER FirstPage,
     _In_ ULONG64 Count,
     _In_ ULONG64 Logical)
 {
     ULONG Access = Permissions & (IOMMU_ACCESS_READ | IOMMU_ACCESS_WRITE);
     ULONG64 Index = 0, Run, Start = Logical;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status = STATUS_SUCCESS, Undone;
 
-    if (Access == 0 || BYTE_OFFSET(Logical) != 0 || Count == 0 ||
-        Logical + (Count << PAGE_SHIFT) > 1ULL << (PAGE_SHIFT + 9 * IopDmaHardware->Levels))
-    {
+    if (BYTE_OFFSET(Logical) != 0)
+        return STATUS_INVALID_PARAMETER_4;
+    if (Access == 0 || Count == 0 || !IopDmaIsRange(Logical, Count))
         return STATUS_INVALID_PARAMETER;
-    }
 
     IopDmaAcquire();
     while (NT_SUCCESS(Status) && Index < Count)
     {
-        for (Run = 1; Index + Run < Count && Pages[Index + Run] == Pages[Index] + Run; Run++)
-            ;
-        Status = IopDmaMap(Domain, Logical, (ULONG64)Pages[Index] << PAGE_SHIFT, Run << PAGE_SHIFT, Access);
-        if (NT_SUCCESS(Status))
+        Run = Count;
+        if (Pages != NULL)
         {
-            Index += Run;
-            Logical += Run << PAGE_SHIFT;
+            FirstPage = Pages[Index];
+            for (Run = 1; Index + Run < Count && Pages[Index + Run] == FirstPage + Run; Run++)
+                ;
         }
+        Status = IopDmaMap(Domain, &Logical, (ULONG64)FirstPage << PAGE_SHIFT, Run << PAGE_SHIFT, Access);
+        Index += Run;
     }
     if (!NT_SUCCESS(Status))
-        IopDmaUnmap(Domain, Start, (Logical - Start) >> PAGE_SHIFT);
+    {
+        Undone = IopDmaUnmap(Domain, Start, (Logical - Start) >> PAGE_SHIFT);
+        ASSERT(NT_SUCCESS(Undone));
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Undone);
+    }
     /* With caching mode the hardware also remembers what was not there */
     IopDmaInvalidate(Domain);
     IopDmaRelease();
     return Status;
+}
+
+static
+NTSTATUS
+IopDmaMapMdl(
+    _In_ PIOMMU_DMA_DOMAIN Domain,
+    _In_ ULONG Permissions,
+    _In_ PMDL Mdl,
+    _In_ ULONG64 Logical)
+{
+    if (MmGetMdlByteOffset(Mdl) != 0 || BYTE_OFFSET(MmGetMdlByteCount(Mdl)) != 0)
+        return STATUS_INVALID_PARAMETER_3;
+    return IopDmaMapPages(Domain,
+                          Permissions,
+                          MmGetMdlPfnArray(Mdl),
+                          0,
+                          MmGetMdlByteCount(Mdl) >> PAGE_SHIFT,
+                          Logical);
 }
 
 static
@@ -599,8 +690,8 @@ IopDmaMapLogicalRange(
     _In_opt_ PIOMMU_DMA_LOGICAL_ADDRESS MaxLogicalAddress,
     _Out_ PIOMMU_DMA_LOGICAL_ADDRESS LogicalAddressOut)
 {
+    PHYSICAL_ADDRESS Base;
     NTSTATUS Status;
-    PMDL Mdl;
 
     UNREFERENCED_PARAMETER(MinLogicalAddress);
     UNREFERENCED_PARAMETER(MaxLogicalAddress);
@@ -612,11 +703,18 @@ IopDmaMapLogicalRange(
     switch (PhysicalAddressToMap->MapType)
     {
         case MapPhysicalAddressTypeMdl:
-            Mdl = PhysicalAddressToMap->Mdl.Mdl;
+            Status = IopDmaMapMdl(Domain, Permissions, PhysicalAddressToMap->Mdl.Mdl, *ExplicitLogicalAddress);
+            break;
+
+        case MapPhysicalAddressTypeContiguousRange:
+            Base = PhysicalAddressToMap->ContiguousRange.Base;
+            if (BYTE_OFFSET(Base.QuadPart) != 0 || BYTE_OFFSET(PhysicalAddressToMap->ContiguousRange.Size) != 0)
+                return STATUS_INVALID_PARAMETER_3;
             Status = IopDmaMapPages(Domain,
                                     Permissions,
-                                    MmGetMdlPfnArray(Mdl),
-                                    ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), MmGetMdlByteCount(Mdl)),
+                                    NULL,
+                                    (PFN_NUMBER)(Base.QuadPart >> PAGE_SHIFT),
+                                    PhysicalAddressToMap->ContiguousRange.Size >> PAGE_SHIFT,
                                     *ExplicitLogicalAddress);
             break;
 
@@ -624,6 +722,7 @@ IopDmaMapLogicalRange(
             Status = IopDmaMapPages(Domain,
                                     Permissions,
                                     PhysicalAddressToMap->PfnArray.PageFrame,
+                                    0,
                                     PhysicalAddressToMap->PfnArray.NumberOfPages,
                                     *ExplicitLogicalAddress);
             break;
@@ -646,11 +745,7 @@ IopDmaMapLogicalRangeLegacy(
     _In_ ULONGLONG LogicalAddress)
 {
     PAGED_CODE();
-    return IopDmaMapPages(Domain,
-                          Permissions,
-                          MmGetMdlPfnArray(Mdl),
-                          ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), MmGetMdlByteCount(Mdl)),
-                          LogicalAddress);
+    return IopDmaMapMdl(Domain, Permissions, Mdl, LogicalAddress);
 }
 
 static
@@ -664,7 +759,7 @@ IopDmaUnmapLogicalRange(
     NTSTATUS Status;
 
     PAGED_CODE();
-    if (BYTE_OFFSET(LogicalAddress) != 0)
+    if (BYTE_OFFSET(LogicalAddress) != 0 || !IopDmaIsRange(LogicalAddress, NumberOfPages))
         return STATUS_INVALID_PARAMETER;
     IopDmaAcquire();
     Status = IopDmaUnmap(Domain, LogicalAddress, NumberOfPages);

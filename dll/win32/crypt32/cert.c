@@ -771,6 +771,11 @@ BOOL WINAPI CertGetCertificateContextProperty(PCCERT_CONTEXT pCertContext,
         }
         break;
     }
+#ifdef __LIBERNT__
+    case CERT_KEY_SPEC_PROP_ID:
+        ret = CertGetKeySpec(pCertContext, pvData, pcbData);
+        break;
+#endif
     case CERT_NCRYPT_KEY_HANDLE_PROP_ID:
     {
         CERT_KEY_CONTEXT keyContext;
@@ -900,6 +905,9 @@ static BOOL CertContext_SetProperty(cert_t *cert, DWORD dwPropId,
         case CERT_SUBJECT_PUBLIC_KEY_MD5_HASH_PROP_ID:
         case CERT_ENROLLMENT_PROP_ID:
         case CERT_CROSS_CERT_DIST_POINTS_PROP_ID:
+#ifdef __LIBERNT__
+        case CERT_SUBJECT_INFO_ACCESS_PROP_ID:
+#endif
         case CERT_OCSP_RESPONSE_PROP_ID:
         case CERT_RENEWAL_PROP_ID:
 #ifdef __LIBERNT__
@@ -983,6 +991,11 @@ static BOOL CertContext_SetProperty(cert_t *cert, DWORD dwPropId,
              0, &keyContext);
             break;
         }
+#ifdef __LIBERNT__
+        case CERT_KEY_SPEC_PROP_ID:
+            ret = CertSetKeySpec(&cert->ctx, pvData);
+            break;
+#endif
         case CERT_NCRYPT_KEY_HANDLE_PROP_ID:
         {
             CERT_KEY_CONTEXT keyContext;
@@ -2131,7 +2144,15 @@ PCCERT_CONTEXT WINAPI CertFindCertificateInStore(HCERTSTORE hCertStore,
         compare = compare_cert_by_signature_hash;
         break;
     default:
+#ifdef __LIBERNT__
+        ret = CertFindBySearchType(hCertStore, dwCertEncodingType, dwFlags, dwType,
+         pvPara, pPrevCertContext);
+        if (!ret)
+            SetLastError(CRYPT_E_NOT_FOUND);
+        return ret;
+#else
         FIXME("find type %08lx unimplemented\n", dwType);
+#endif
     }
 
     if (find)
@@ -2388,6 +2409,7 @@ PCERT_RDN_ATTR WINAPI CertFindRDNAttr(LPCSTR pszObjId, PCERT_NAME_INFO pName)
     return ret;
 }
 
+#ifndef __LIBERNT__
 static BOOL find_matching_rdn_attr(DWORD dwFlags, const CERT_NAME_INFO *name,
  const CERT_RDN_ATTR *attr)
 {
@@ -2474,6 +2496,7 @@ BOOL WINAPI CertIsRDNAttrsInCertificateName(DWORD dwCertEncodingType,
     return ret;
 }
 
+#endif
 LONG WINAPI CertVerifyTimeValidity(LPFILETIME pTimeToVerify,
  PCERT_INFO pCertInfo)
 {
@@ -2718,14 +2741,24 @@ BOOL WINAPI CryptSignCertificate(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE hCryptProv,
         }
         else
         {
+#ifdef __LIBERNT__
+            ret = CryptCreateHash(CryptGetHashProvider(hCryptProv, info->Algid),
+             info->Algid, 0, 0, &hHash);
+#else
             ret = CryptCreateHash(hCryptProv, info->Algid, 0, 0, &hHash);
+#endif
             if (ret)
             {
                 ret = CryptHashData(hHash, pbEncodedToBeSigned,
                  cbEncodedToBeSigned, 0);
                 if (ret)
+#ifdef __LIBERNT__
+                    ret = CryptSignHashWithKey(hCryptProv, dwKeySpec, hHash,
+                     pbSignature, pcbSignature);
+#else
                     ret = CryptSignHashW(hHash, dwKeySpec, NULL, 0, pbSignature,
                      pcbSignature);
+#endif
                 CryptDestroyHash(hHash);
             }
         }
@@ -4071,7 +4104,11 @@ PCCERT_CONTEXT WINAPI CertCreateSelfSignCertificate(HCRYPTPROV_OR_NCRYPT_KEY_HAN
             BYTE serial[16];
             CRYPT_DATA_BLOB serialBlob = { sizeof(serial), serial };
 
+#ifdef __LIBERNT__
+            CryptGenRandom(CryptGetHashProvider(hProv, 0), sizeof(serial), serial);
+#else
             CryptGenRandom(hProv, sizeof(serial), serial);
+#endif
             CRYPT_MakeCertInfo(&info, &serialBlob, pSubjectIssuerBlob,
              pSignatureAlgorithm, pStartTime, pEndTime, pubKey, pExtensions);
             ret = CryptEncodeObjectEx(X509_ASN_ENCODING, X509_CERT_TO_BE_SIGNED,

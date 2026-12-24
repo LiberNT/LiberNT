@@ -12,6 +12,7 @@
 extern void func_dx_client_extent(void);
 extern void func_composition_effects(void);
 extern void func_composition_info(void);
+extern void func_composition_timing(void);
 extern void func_damage_split(void);
 extern void func_dcomp_detach(void);
 extern void func_destroy_frames(void);
@@ -22,6 +23,7 @@ extern void func_repair_set(void);
 extern void func_web_page(void);
 extern void func_present_cost(void);
 extern void func_resize_frames(void);
+extern void func_layered_flush(void);
 extern void func_background_effect(void);
 extern void func_blur_shader(void);
 extern void func_blur_finish(void);
@@ -52,6 +54,7 @@ extern void func_flush_alpha(void);
 extern void func_flush_dc(void);
 extern void func_first_use(void);
 extern void func_flush_gdi(void);
+extern void func_flush_idle(void);
 extern void func_flush_gone(void);
 extern void func_flush_held(void);
 extern void func_flush_remote(void);
@@ -59,6 +62,7 @@ extern void func_flush_undrawn(void);
 extern void func_flush_tree(void);
 extern void func_flush_desktop(void);
 extern void func_frame_content(void);
+extern void func_frame_opaque_paint(void);
 extern void func_frame_buttons(void);
 extern void func_frame_outline(void);
 extern void func_canvas(void);
@@ -84,6 +88,7 @@ extern void func_material_key(void);
 extern void func_theme_glass(void);
 extern void func_theme_tint(void);
 extern void func_wallpaper_dim(void);
+extern void func_vblank_clock(void);
 extern void func_window_shadow(void);
 extern void func_window_thread(void);
 extern void func_progressive_blur(void);
@@ -95,6 +100,7 @@ const struct test winetest_testlist[] =
 {
     { "composition_effects", func_composition_effects },
     { "composition_info", func_composition_info },
+    { "composition_timing", func_composition_timing },
     { "damage_split", func_damage_split },
     { "dcomp_detach", func_dcomp_detach },
     { "destroy_frames", func_destroy_frames },
@@ -105,6 +111,7 @@ const struct test winetest_testlist[] =
     { "web_page", func_web_page },
     { "present_cost", func_present_cost },
     { "resize_frames", func_resize_frames },
+    { "layered_flush", func_layered_flush },
     { "background_effect", func_background_effect },
     { "blur_shader", func_blur_shader },
     { "blur_finish", func_blur_finish },
@@ -134,6 +141,7 @@ const struct test winetest_testlist[] =
     { "flush_dc", func_flush_dc },
     { "first_use", func_first_use },
     { "flush_gdi", func_flush_gdi },
+    { "flush_idle", func_flush_idle },
     { "flush_gone", func_flush_gone },
     { "flush_held", func_flush_held },
     { "flush_remote", func_flush_remote },
@@ -141,6 +149,7 @@ const struct test winetest_testlist[] =
     { "flush_tree", func_flush_tree },
     { "flush_desktop", func_flush_desktop },
     { "frame_content", func_frame_content },
+    { "frame_opaque_paint", func_frame_opaque_paint },
     { "frame_buttons", func_frame_buttons },
     { "frame_outline", func_frame_outline },
     { "canvas", func_canvas },
@@ -165,6 +174,7 @@ const struct test winetest_testlist[] =
     { "theme_glass", func_theme_glass },
     { "theme_tint", func_theme_tint },
     { "wallpaper_dim", func_wallpaper_dim },
+    { "vblank_clock", func_vblank_clock },
     { "window_shadow", func_window_shadow },
     { "window_thread", func_window_thread },
     { "progressive_blur", func_progressive_blur },

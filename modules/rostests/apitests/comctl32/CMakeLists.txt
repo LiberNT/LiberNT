@@ -11,6 +11,7 @@ list(APPEND SOURCE
     ControlBackground.c
     DialogButtonHeight.c
     DllGetVersion.c
+    DSA_DeleteItem.c
     EditCreateNotify.c
     EditImeContext.c
     imagelist.c
@@ -28,10 +29,12 @@ list(APPEND SOURCE
     ListViewListMode.c
     ListViewRedrawHeader.c
     ListViewSnapToGrid.c
+    ListViewMarquee.c
     ListViewWorkAreas.c
     LoadIconWithScaleDown.c
     OwnerDrawButtonCues.c
     propsheet.c
+    PropSheetPageFont.c
     PropSheetRecalc.c
     PropSheetTitle.c
     PropSheetWizardInit.c

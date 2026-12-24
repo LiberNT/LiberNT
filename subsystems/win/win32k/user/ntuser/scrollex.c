@@ -478,8 +478,10 @@ ScrollChildren:
 
          if (!prcScroll || RECTL_bIntersectRect(&rcDummy, &rcChild, prcScroll))
          {
-            RECTL_vOffsetRect(&Child->rcWindow, ChildDx, ChildDy);
-            RECTL_vOffsetRect(&Child->rcClient, ChildDx, ChildDy);
+            if (Child->hrgnUpdate > HRGN_WINDOW)
+               NtGdiOffsetRgn(Child->hrgnUpdate, ChildDx, ChildDy);
+            WinPosInternalMoveWindow(Child, ChildDx, ChildDy);
+            DceResetActiveDCEs(Child);
             UserRefObjectCo(Child, &WndRef);
 
             lParam = MAKELONG(Child->rcClient.left - ClientOrigin.x,

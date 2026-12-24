@@ -526,16 +526,11 @@ IopIommuSetDeviceFaultReportingEx(
     _In_ BOOLEAN Enable,
     _In_opt_ PDEVICE_FAULT_CONFIGURATION FaultConfig)
 {
-    const IOP_IOMMU_PROVIDER *Provider = IopGetIommuProvider();
-
-    if (Provider != NULL)
-    {
-        return Provider->Extended.SetDeviceFaultReportingEx(DmaDevice,
-                                                             InputMappingIdBase,
-                                                             Enable,
-                                                             FaultConfig);
-    }
-    return DmaDevice != NULL ? STATUS_NOT_SUPPORTED : STATUS_INVALID_PARAMETER_1;
+    UNREFERENCED_PARAMETER(DmaDevice);
+    UNREFERENCED_PARAMETER(InputMappingIdBase);
+    UNREFERENCED_PARAMETER(Enable);
+    UNREFERENCED_PARAMETER(FaultConfig);
+    return STATUS_NOT_IMPLEMENTED;
 }
 
 static
@@ -957,8 +952,6 @@ IoGetIommuInterface(
         return STATUS_INVALID_PARAMETER_1;
     if (InterfaceOut == NULL)
         return STATUS_INVALID_PARAMETER_2;
-    if (IopGetIommuProvider() == NULL)
-        return STATUS_NOT_SUPPORTED;
 
     RtlZeroMemory(InterfaceOut, sizeof(*InterfaceOut));
     InterfaceOut->Version = Version;

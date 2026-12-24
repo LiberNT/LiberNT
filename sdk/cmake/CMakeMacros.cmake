@@ -929,7 +929,7 @@ function(export_sdk_libraries _target _directory)
             VERBATIM)
         return()
     endif()
-    set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/${_target}.stamp")
+    set(_stamp "${_directory}/${_target}.stamp")
     add_custom_command(OUTPUT "${_stamp}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_directory}"
         ${_commands}

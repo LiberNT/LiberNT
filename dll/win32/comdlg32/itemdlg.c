@@ -126,6 +126,10 @@ typedef struct FileDialogImpl {
     IShellItem *psi_folder;
 
     HWND dlg_hwnd;
+#ifdef __LIBERNT__
+    HHOOK key_hook;
+    LPCWSTR typed_folder;
+#endif
     IExplorerBrowser *peb;
     DWORD ebevents_cookie;
 
@@ -701,6 +705,87 @@ static BOOL shell_item_exists(IShellItem* shellitem)
     return result;
 }
 
+#ifdef __LIBERNT__
+static void browse_focused_folder(FileDialogImpl *This)
+{
+    IShellView *shv;
+    IFolderView *pfv;
+    LPITEMIDLIST pidl;
+    IShellFolder *psf;
+    SFGAOF attrs = SFGAO_FOLDER;
+    int index;
+
+    if (This->options & FOS_PICKFOLDERS)
+        return;
+
+    if (!This->peb || FAILED(IExplorerBrowser_GetCurrentView(This->peb, &IID_IShellView, (void **)&shv)))
+        return;
+
+    if (FAILED(IShellView_QueryInterface(shv, &IID_IFolderView, (void **)&pfv)))
+    {
+        IShellView_Release(shv);
+        return;
+    }
+
+    if (SUCCEEDED(IFolderView_GetFocusedItem(pfv, &index)) && index >= 0 &&
+        SUCCEEDED(IFolderView_Item(pfv, index, &pidl)))
+    {
+        if (SUCCEEDED(IFolderView_GetFolder(pfv, &IID_IShellFolder, (void **)&psf)))
+        {
+            LPCITEMIDLIST child = pidl;
+            if (SUCCEEDED(IShellFolder_GetAttributesOf(psf, 1, &child, &attrs)) && (attrs & SFGAO_FOLDER))
+                IExplorerBrowser_BrowseToIDList(This->peb, pidl, SBSP_RELATIVE);
+            IShellFolder_Release(psf);
+        }
+        ILFree(pidl);
+    }
+
+    IFolderView_Release(pfv);
+    IShellView_Release(shv);
+}
+
+static BOOL shell_item_has_path(IShellItem *psi, LPCWSTR path)
+{
+    LPWSTR item_path;
+    BOOL ret;
+
+    if (!psi || FAILED(IShellItem_GetDisplayName(psi, SIGDN_FILESYSPATH, &item_path)))
+        return FALSE;
+    ret = !lstrcmpiW(item_path, path);
+    CoTaskMemFree(item_path);
+    return ret;
+}
+
+static HRESULT browse_typed_folder(FileDialogImpl *This, LPCITEMIDLIST pidl)
+{
+    WCHAR path[MAX_PATH];
+    IShellItem *selected;
+    DWORD count;
+    BOOL picked;
+    HRESULT hr;
+
+    if (!This->peb || !SHGetPathFromIDListW(pidl, path) || !PathIsDirectoryW(path))
+        return S_FALSE;
+    if (shell_item_has_path(This->psi_folder, path))
+        return S_FALSE;
+    if (This->psia_selection && SUCCEEDED(IShellItemArray_GetCount(This->psia_selection, &count)) && count == 1 &&
+        SUCCEEDED(IShellItemArray_GetItemAt(This->psia_selection, 0, &selected)))
+    {
+        picked = shell_item_has_path(selected, path);
+        IShellItem_Release(selected);
+        if (picked)
+            return S_FALSE;
+    }
+
+    This->typed_folder = path;
+    hr = IExplorerBrowser_BrowseToIDList(This->peb, pidl, SBSP_ABSOLUTE);
+    This->typed_folder = NULL;
+    if (FAILED(hr))
+        WARN("Failed to browse to %s: %08lx\n", debugstr_w(path), hr);
+    return hr;
+}
+#endif
+
 static HRESULT on_default_action(FileDialogImpl *This)
 {
     IShellFolder *psf_parent, *psf_desktop;
@@ -718,7 +803,15 @@ static HRESULT on_default_action(FileDialogImpl *This)
         file_count = COMDLG32_SplitFileNames(tmp_files, len, &files, &size_used);
         CoTaskMemFree(tmp_files);
     }
+#ifdef __LIBERNT__
+    if (!file_count)
+    {
+        browse_focused_folder(This);
+        return E_FAIL;
+    }
+#else
     if(!file_count) return E_FAIL;
+#endif
 
     hr = SHGetIDListFromObject((IUnknown*)This->psi_folder, &current_folder);
     if(FAILED(hr))
@@ -856,7 +949,16 @@ static HRESULT on_default_action(FileDialogImpl *This)
     {
         if(psf_parent)
             IShellFolder_Release(psf_parent);
+        psf_parent = NULL;
         open_action = ONOPEN_OPEN; /* FIXME: Multiple folders? */
+        if (file_count == 1)
+        {
+            hr = browse_typed_folder(This, pidla[0]);
+            if (hr != S_FALSE)
+                open_action = ONOPEN_BROWSE;
+            if (FAILED(hr))
+                ret = hr;
+        }
     }
 #else
         open_action = ONOPEN_OPEN; /* FIXME: Multiple folders? */
@@ -869,6 +971,10 @@ static HRESULT on_default_action(FileDialogImpl *This)
         break;
 
     case ONOPEN_BROWSE:
+#ifdef __LIBERNT__
+        if(!psf_parent)
+            break;
+#endif
         hr = IExplorerBrowser_BrowseToObject(This->peb, (IUnknown*)psf_parent, SBSP_DEFBROWSER);
         if(FAILED(hr))
             ERR("Failed to browse to directory: %08lx\n", hr);
@@ -2328,6 +2434,40 @@ static LRESULT CALLBACK dropdown_subclass_proc(HWND hwnd, UINT umessage, WPARAM 
     return CallWindowProcW((WNDPROC)GetPropW(hwnd, L"itemdlg_oldwndproc"), hwnd, umessage, wparam, lparam);
 }
 
+#ifdef __LIBERNT__
+static LRESULT on_browse_up(FileDialogImpl *This);
+
+static LRESULT CALLBACK itemdlg_msgfilter_proc(int code, WPARAM wparam, LPARAM lparam)
+{
+    MSG *msg = (MSG *)lparam;
+    FileDialogImpl *This;
+    WCHAR cls[32];
+    HWND root;
+
+    if (code == MSGF_DIALOGBOX && msg->hwnd && (msg->message == WM_KEYDOWN || msg->message == WM_SYSKEYDOWN))
+    {
+        root = GetAncestor(msg->hwnd, GA_ROOT);
+        This = root ? GetPropW(root, L"itemdlg_this") : NULL;
+        if (This && This->peb)
+        {
+            if (msg->wParam == VK_UP && msg->message == WM_SYSKEYDOWN && (HIWORD(msg->lParam) & KF_ALTDOWN))
+            {
+                on_browse_up(This);
+                return 1;
+            }
+            if (msg->wParam == VK_BACK && msg->message == WM_KEYDOWN &&
+                GetClassNameW(msg->hwnd, cls, ARRAY_SIZE(cls)) && !lstrcmpiW(cls, L"SysListView32"))
+            {
+                on_browse_up(This);
+                return 1;
+            }
+        }
+    }
+
+    return CallNextHookEx(NULL, code, wparam, lparam);
+}
+#endif
+
 static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
 {
     FileDialogImpl *This = (FileDialogImpl*)lParam;
@@ -2337,6 +2477,10 @@ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
 
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LPARAM)This);
     This->dlg_hwnd = hwnd;
+#ifdef __LIBERNT__
+    if (SetPropW(hwnd, L"itemdlg_this", This))
+        This->key_hook = SetWindowsHookExW(WH_MSGFILTER, itemdlg_msgfilter_proc, NULL, GetCurrentThreadId());
+#endif
 
     hitem = GetDlgItem(This->dlg_hwnd, pshHelp);
     if(hitem) ShowWindow(hitem, SW_HIDE);
@@ -2451,6 +2595,15 @@ static LRESULT on_wm_getminmaxinfo(FileDialogImpl *This, LPARAM lparam)
 static LRESULT on_wm_destroy(FileDialogImpl *This)
 {
     TRACE("%p\n", This);
+
+#ifdef __LIBERNT__
+    if(This->key_hook)
+    {
+        UnhookWindowsHookEx(This->key_hook);
+        This->key_hook = NULL;
+    }
+    RemovePropW(This->dlg_hwnd, L"itemdlg_this");
+#endif
 
     if(This->peb)
     {
@@ -3847,6 +4000,13 @@ static HRESULT WINAPI IExplorerBrowserEvents_fnOnNavigationComplete(IExplorerBro
         This->psi_folder = NULL;
     }
 
+#ifdef __LIBERNT__
+    if (This->typed_folder)
+    {
+        set_file_name(This, This->typed_folder);
+        This->typed_folder = NULL;
+    }
+#endif
     events_OnFolderChange(This);
 
     return S_OK;

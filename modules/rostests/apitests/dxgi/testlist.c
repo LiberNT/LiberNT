@@ -2,12 +2,14 @@
 #include <apitest.h>
 
 extern void func_adapter_removal(void);
+extern void func_render_stop(void);
 extern void func_format_support(void);
 extern void func_stub_surface(void);
 extern void func_d3d11_render_probe(void);
 extern void func_dwm_render(void);
 extern void func_completion_event(void);
 extern void func_driver_error(void);
+extern void func_no_compositor(void);
 extern void func_removed_state(void);
 extern void func_nt_open_bundle(void);
 extern void func_adapter_flags(void);
@@ -47,6 +49,7 @@ extern void func_composition_damage(void);
 extern void func_composition_source(void);
 extern void func_hwnd_source(void);
 extern void func_frameless_present(void);
+extern void func_window_frames(void);
 extern void func_hwnd_damage(void);
 extern void func_composition_lifetime(void);
 extern void func_texture_dimensions(void);
@@ -71,12 +74,14 @@ extern void func_present_interval(void);
 const struct test winetest_testlist[] =
 {
     { "adapter_removal", func_adapter_removal },
+    { "render_stop", func_render_stop },
     { "format_support", func_format_support },
     { "stub_surface", func_stub_surface },
     { "d3d11_render_probe", func_d3d11_render_probe },
     { "dwm_render", func_dwm_render },
     { "completion_event", func_completion_event },
     { "driver_error", func_driver_error },
+    { "no_compositor", func_no_compositor },
     { "removed_state", func_removed_state },
     { "nt_open_bundle", func_nt_open_bundle },
     { "adapter_flags", func_adapter_flags },
@@ -116,6 +121,7 @@ const struct test winetest_testlist[] =
     { "composition_source", func_composition_source },
     { "hwnd_source", func_hwnd_source },
     { "frameless_present", func_frameless_present },
+    { "window_frames", func_window_frames },
     { "hwnd_damage", func_hwnd_damage },
     { "composition_lifetime", func_composition_lifetime },
     { "texture_dimensions", func_texture_dimensions },

@@ -26,6 +26,7 @@ extern "C"
 void DwmGpuComposeReadChrome(const struct _DWM_WIN *Window, ULONGLONG Request);
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
+BOOL DwmGpuComposeWaitPrepared(HANDLE Stop);
 DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG Width, LONG Height);
 BOOL DwmGpuComposeResize(LONG Width, LONG Height);
 BOOL DwmGpuComposeOutputMoved(void);

@@ -846,10 +846,14 @@ ThemeGetButtonState(DWORD htCurrect, DWORD htHot, DWORD htDown, BOOL Active)
     return (Active ? BUTTON_NORMAL : BUTTON_INACTIVE);
 }
 
-static BOOL
+BOOL
 ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
 {
     PWND_DATA pwndData;
+    LONG ClientTop = wi->rcClient.top - wi->rcWindow.top;
+    ULONG_PTR ExtendTop = 0;
+    BOOL OwnCaption = !(wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP) && !(wi->dwStyle & WS_MINIMIZE) &&
+                      ClientTop <= (LONG)wi->cyWindowBorders;
 
     if (!g_bThemeHooksActive || !UXTHEME_IsAppThemed() ||
         !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT) ||
@@ -858,6 +862,12 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
     if ((wi->dwStyle & WS_CHILD) ||
         (wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return FALSE;
+    if (OwnCaption)
+    {
+        ExtendTop = (ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND);
+        if (ExtendTop <= 1 || !GetPropW(hWnd, DWM_PROP_FRAME_ALPHA))
+            return FALSE;
+    }
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
         return FALSE;
@@ -866,15 +876,10 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
         INT btnHeight = GetSystemMetrics(wi->dwExStyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION);
         ThemeCalculateCaptionButtonsPosEx((WINDOWINFO *)wi, hWnd, NULL, btnHeight);
     }
-    return !IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]);
-}
-
-static BOOL
-ThemeHasCustomCaptionInset(HWND hWnd, const WINDOWINFO *wi)
-{
-    return !(wi->dwStyle & WS_MINIMIZE) &&
-           wi->rcClient.top - wi->rcWindow.top <= (LONG)wi->cyWindowBorders &&
-           !ThemeDwmHasCaptionButtons(hWnd, wi);
+    if (IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]))
+        return FALSE;
+    return !OwnCaption ||
+           (LONGLONG)ClientTop + (LONGLONG)(ExtendTop - 1) >= (LONGLONG)pwndData->rcCaptionButtons[CLOSEBUTTON].bottom;
 }
 
 static VOID

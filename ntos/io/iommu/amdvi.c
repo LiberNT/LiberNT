@@ -44,6 +44,8 @@
 #define AMDVI_REGISTER_SPACE (4 * PAGE_SIZE)
 #define AMDVI_DEVICES 0x10000
 #define AMDVI_COMMANDS (PAGE_SIZE / sizeof(AMDVI_COMMAND))
+#define AMDVI_EVENTS (PAGE_SIZE / sizeof(AMDVI_EVENT))
+#define AMDVI_REPORTED_EVENTS 8
 
 typedef struct _AMDVI_REGISTERS
 {
@@ -65,14 +67,20 @@ C_ASSERT(FIELD_OFFSET(AMDVI_REGISTERS, Status) == 0x2020);
 
 #define AMDVI_CONTROL_ENABLE (1ULL << 0)
 #define AMDVI_CONTROL_TUNNEL (1ULL << 1)
+#define AMDVI_CONTROL_EVENTS (1ULL << 2)
 #define AMDVI_CONTROL_PASS_POSTED (1ULL << 8)
 #define AMDVI_CONTROL_RESPONSE_PASS_POSTED (1ULL << 9)
 #define AMDVI_CONTROL_COHERENT (1ULL << 10)
 #define AMDVI_CONTROL_ISOCHRONOUS (1ULL << 11)
 #define AMDVI_CONTROL_COMMANDS (1ULL << 12)
 
-/* 256 commands of 16 bytes */
+/* The overflow is cleared by writing it */
+#define AMDVI_STATUS_EVENT_OVERFLOW (1ULL << 0)
+#define AMDVI_STATUS_EVENTS_RUN (1ULL << 3)
+
+/* 256 commands or events of 16 bytes */
 #define AMDVI_COMMAND_BUFFER_LENGTH (8ULL << 56)
+#define AMDVI_EVENT_LOG_LENGTH (8ULL << 56)
 #define AMDVI_DEVICE_TABLE_PAGES 512
 
 typedef struct _AMDVI_COMMAND
@@ -80,6 +88,18 @@ typedef struct _AMDVI_COMMAND
     ULONG64 Low;
     ULONG64 High;
 } AMDVI_COMMAND, *PAMDVI_COMMAND;
+
+typedef struct _AMDVI_EVENT
+{
+    ULONG64 Low;
+    ULONG64 Address;
+} AMDVI_EVENT, *PAMDVI_EVENT;
+
+C_ASSERT(sizeof(AMDVI_EVENT) == 16);
+
+#define AMDVI_EVENT_CODE(Low) ((ULONG)((Low) >> 60))
+#define AMDVI_EVENT_PAGE_FAULT 2
+#define AMDVI_EVENT_WRITE (1ULL << 53)
 
 #define AMDVI_COMMAND_WAIT (1ULL << 60)
 #define AMDVI_COMMAND_INVALIDATE_DEVICE (2ULL << 60)
@@ -175,6 +195,7 @@ typedef struct _AMDVI_UNIT
     ULONG64 Address;
     PAMDVI_REGISTERS Registers;
     PAMDVI_COMMAND Commands;
+    PAMDVI_EVENT Events;
     volatile ULONG64 *Completion;
     UCHAR Flags;
 } AMDVI_UNIT, *PAMDVI_UNIT;
@@ -334,6 +355,64 @@ IopAmdviFinish(
         YieldProcessor();
 }
 
+static
+VOID
+IopAmdviReportEvent(
+    _In_ ULONG64 Low,
+    _In_ ULONG64 Address)
+{
+    if (AMDVI_EVENT_CODE(Low) == AMDVI_EVENT_PAGE_FAULT)
+    {
+        DPRINT1("AMD-Vi: device %04x was refused a %s at 0x%I64x, domain %u\n",
+                (USHORT)Low,
+                (Low & AMDVI_EVENT_WRITE) != 0 ? "write" : "read",
+                Address,
+                (USHORT)(Low >> 32));
+        return;
+    }
+    DPRINT1("AMD-Vi: event %lu: 0x%016I64x 0x%016I64x\n", AMDVI_EVENT_CODE(Low), Low, Address);
+}
+
+/* TODO: take the events when the unit interrupts; until then they wait for the next change of a domain or a device */
+static
+VOID
+IopAmdviTakeEvents(
+    _In_ PAMDVI_UNIT Unit)
+{
+    ULONG Head = (ULONG)Unit->Registers->EventHead / sizeof(AMDVI_EVENT);
+    ULONG Tail = (ULONG)Unit->Registers->EventTail / sizeof(AMDVI_EVENT);
+    ULONG Count = 0;
+    ULONG64 Low;
+
+    ASSERT(Head < AMDVI_EVENTS);
+    ASSERT(Tail < AMDVI_EVENTS);
+    for (; Head != Tail; Head = (Head + 1) % AMDVI_EVENTS)
+    {
+        /* The tail can move before the event is in memory */
+        Low = ReadAcquire64((volatile LONG64 *)&Unit->Events[Head].Low);
+        if (AMDVI_EVENT_CODE(Low) == 0)
+            break;
+        if (Count++ < AMDVI_REPORTED_EVENTS)
+            IopAmdviReportEvent(Low, Unit->Events[Head].Address);
+        WriteRelease64((volatile LONG64 *)&Unit->Events[Head].Low, 0);
+    }
+    if (Count > AMDVI_REPORTED_EVENTS)
+        DPRINT1("AMD-Vi: %lu more event(s)\n", Count - AMDVI_REPORTED_EVENTS);
+    if (Count != 0)
+        Unit->Registers->EventHead = Head * sizeof(AMDVI_EVENT);
+
+    if ((Unit->Registers->Status & AMDVI_STATUS_EVENT_OVERFLOW) != 0)
+    {
+        Unit->Registers->Control &= ~AMDVI_CONTROL_EVENTS;
+        /* An entry the unit has begun is finished first; the next call goes on from here */
+        if ((Unit->Registers->Status & AMDVI_STATUS_EVENTS_RUN) != 0)
+            return;
+        DPRINT1("AMD-Vi: the event log was full, later events are lost\n");
+        Unit->Registers->Status = AMDVI_STATUS_EVENT_OVERFLOW;
+        Unit->Registers->Control |= AMDVI_CONTROL_EVENTS;
+    }
+}
+
 /* TODO: invalidate only the pages that changed */
 static
 VOID
@@ -348,6 +427,7 @@ IopAmdviInvalidate(
                        AMDVI_COMMAND_INVALIDATE_PAGES | ((ULONG64)Domain->Id << 32),
                        AMDVI_INVALIDATE_ALL);
         IopAmdviFinish(&IopAmdviUnits[Unit]);
+        IopAmdviTakeEvents(&IopAmdviUnits[Unit]);
     }
 }
 
@@ -376,6 +456,7 @@ IopAmdviSetDevice(
     {
         IopAmdviSubmit(&IopAmdviUnits[Unit], AMDVI_COMMAND_INVALIDATE_DEVICE | RequesterId, 0);
         IopAmdviFinish(&IopAmdviUnits[Unit]);
+        IopAmdviTakeEvents(&IopAmdviUnits[Unit]);
     }
 }
 
@@ -391,9 +472,13 @@ IopAmdviPrepareUnit(
     }
     if (Unit->Commands == NULL)
         Unit->Commands = (PAMDVI_COMMAND)IopDmaAllocateTable();
+    if (Unit->Events == NULL)
+        Unit->Events = (PAMDVI_EVENT)IopDmaAllocateTable();
     if (Unit->Completion == NULL)
         Unit->Completion = IopDmaAllocateTable();
-    return Unit->Commands != NULL && Unit->Completion != NULL ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    if (Unit->Commands == NULL || Unit->Events == NULL || Unit->Completion == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -427,8 +512,11 @@ IopAmdviEnable(VOID)
         Unit->Registers->CommandBuffer = MmGetPhysicalAddress(Unit->Commands).QuadPart | AMDVI_COMMAND_BUFFER_LENGTH;
         Unit->Registers->CommandHead = 0;
         Unit->Registers->CommandTail = 0;
+        Unit->Registers->EventLog = MmGetPhysicalAddress(Unit->Events).QuadPart | AMDVI_EVENT_LOG_LENGTH;
+        Unit->Registers->EventHead = 0;
+        Unit->Registers->EventTail = 0;
 
-        Control = AMDVI_CONTROL_ENABLE | AMDVI_CONTROL_COMMANDS;
+        Control = AMDVI_CONTROL_ENABLE | AMDVI_CONTROL_COMMANDS | AMDVI_CONTROL_EVENTS;
         if (Unit->Flags & IVRS_FLAG_TUNNEL)
             Control |= AMDVI_CONTROL_TUNNEL;
         if (Unit->Flags & IVRS_FLAG_PASS_POSTED)
@@ -481,6 +569,14 @@ IopAmdviIsPage(
     return (Entry & AMDVI_PAGE_NEXT_LEVEL(7)) == 0;
 }
 
+static
+ULONG
+IopAmdviPageAccess(
+    _In_ ULONG64 Entry)
+{
+    return ((Entry & AMDVI_PAGE_READ) != 0 ? IOMMU_ACCESS_READ : 0) | ((Entry & AMDVI_PAGE_WRITE) != 0 ? IOMMU_ACCESS_WRITE : 0);
+}
+
 const IOP_DMA_HARDWARE *
 IopFindAmdRemapping(VOID)
 {
@@ -527,6 +623,7 @@ IopFindAmdRemapping(VOID)
     IopAmdviHardware.TableEntry = IopAmdviTableEntry;
     IopAmdviHardware.PageEntry = IopAmdviPageEntry;
     IopAmdviHardware.IsPage = IopAmdviIsPage;
+    IopAmdviHardware.PageAccess = IopAmdviPageAccess;
     IopAmdviHardware.Enable = IopAmdviEnable;
     IopAmdviHardware.CheckDevice = IopAmdviCheckDevice;
     IopAmdviHardware.SetDevice = IopAmdviSetDevice;

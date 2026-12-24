@@ -131,6 +131,10 @@ public:
     void OnAddressCancel() override;
 
 private:
+    class NavigationPinDropTarget;
+
+    void RegisterNavigationPinDrop(HWND tree);
+    void RevokeNavigationPinDrop();
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT OnNotify(NMHDR *header);
@@ -189,6 +193,9 @@ private:
     BOOL AppendNavigationRoot(IShellItem *item, SHCONTF flags);
     UINT QueryNavigationPins(IShellItem **pins, UINT limit);
     void WatchPins();
+    UINT QueryNavigationDrives(IShellItem **drives, UINT limit);
+    void ReloadNavigationDrives(IShellItem *changed);
+    void WatchDrives();
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
     void WatchFolder();
@@ -295,6 +302,7 @@ private:
     HWND m_DetailsType;
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
+    NavigationPinDropTarget *m_NavigationPinDrop = NULL;
     IShellItem *m_NavigationRoots[40];
     UINT m_NavigationRootCount;
     HICON m_NavigationIcons[40];
@@ -313,6 +321,8 @@ private:
     UINT m_PinStart;
     UINT m_PinnedCount;
     UINT m_LocationStart;
+    UINT m_DriveOffset;
+    UINT m_DriveCount;
     BOOL m_QuickAccess;
     BOOL m_NavigationSpec;
     HTREEITEM m_NavigationHot;
@@ -327,6 +337,7 @@ private:
     IPreviewHandler *m_PreviewHandler;
     HBITMAP m_PreviewBitmap;
     PIDLIST_ABSOLUTE m_PreviewPidl;
+    HICON m_WindowIcons[2];
     HICON m_DetailsIconHandle;
     HBITMAP m_DetailsBitmap;
     BOOL m_InHistoryNavigation;
@@ -335,6 +346,7 @@ private:
     BOOL m_ClosePending;
     ULONG m_ChangeNotify;
     ULONG m_PinNotify;
+    ULONG m_DriveNotify;
     BOOL m_NavigationVisible;
     IExplorerBrowser *m_SearchBrowser;
     WCHAR m_SearchQuery[MAX_PATH];

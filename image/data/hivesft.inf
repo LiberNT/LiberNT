@@ -1774,6 +1774,7 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Mid-Atlantic Stand
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Mid-Atlantic Standard Time","MUI_Display",0x00000000,"@tzres.dll,-1760"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Mid-Atlantic Standard Time","MUI_Dlt",0x00000000,"@tzres.dll,-31"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Mid-Atlantic Standard Time","MUI_Std",0x00000000,"@tzres.dll,-32"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Mid-Atlantic Standard Time","IsObsolete",0x00010001,1
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Mid-Atlantic Standard Time","Index",0x00010001,75
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Mid-Atlantic Standard Time","TZI",0x00000001,\
 0x78,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xc4,0xff,0xff,0xff,\
@@ -2717,6 +2718,7 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Kamchatka Standard
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Kamchatka Standard Time","MUI_Display",0x00000000,"@tzres.dll,-1420"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Kamchatka Standard Time","MUI_Dlt",0x00000000,"@tzres.dll,-981"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Kamchatka Standard Time","MUI_Std",0x00000000,"@tzres.dll,-982"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Kamchatka Standard Time","IsObsolete",0x00010001,1
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\Kamchatka Standard Time","TZI",0x00000001,\
 0x30,0xfd,0xff,0xff,0x00,0x00,0x00,0x00,0xc4,0xff,0xff,0xff,\
 0x00,0x00,0x0a,0x00,0x00,0x00,0x05,0x00,0x03,0x00,0x00,0x00,0x00,0x00,0x00,0x00,\
@@ -6342,6 +6344,12 @@ HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Controls Folder\Device\shellex\P
 
 HKLM,"SOFTWARE\Microsoft\Ole","EnableDCOM",0x00000000,"Y"
 HKLM,"SOFTWARE\Microsoft\Ole","EnableRemoteConnect",0x00000000,"N"
+
+HKLM,"SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell","Path",0x00000000,"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+HKLM,"SOFTWARE\Microsoft\PowerShell\3","Install",0x00010001,0x00000001
+HKLM,"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine","ApplicationBase",0x00000000,"C:\Windows\System32\WindowsPowerShell\v1.0"
+HKLM,"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine","PowerShellVersion",0x00000000,"5.1.26100.1882"
+HKLM,"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine","PSCompatibleVersion",0x00000000,"1.0, 2.0, 3.0, 4.0, 5.0, 5.1"
 
 ; SvcHost services
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost",,0x00000012

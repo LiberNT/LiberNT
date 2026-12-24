@@ -789,17 +789,15 @@ WfpStreamLayerData(
     PWFP_STREAM_DATA Stream = Context;
     static const WFP_SHIM_TAG NoTag;
 
-    if (Stream->Length != 0)
+    /* A disconnect has a buffer without an MDL, which callouts clone like any other */
+    Stream->Packet = WfpCreatePacket(NULL, 0, Stream->Bytes, Stream->Length, 0, &NoTag);
+    if (Stream->Packet != NULL)
     {
-        Stream->Packet = WfpCreatePacket(NULL, 0, Stream->Bytes, Stream->Length, 0, &NoTag);
-        if (Stream->Packet != NULL)
-        {
-            Stream->Data.netBufferListChain = Stream->Packet->NetBufferList;
-            Stream->Data.dataOffset.netBufferList = Stream->Packet->NetBufferList;
-            Stream->Data.dataOffset.netBuffer = NET_BUFFER_LIST_FIRST_NB(Stream->Packet->NetBufferList);
-            Stream->Data.dataOffset.mdl = NET_BUFFER_CURRENT_MDL(Stream->Data.dataOffset.netBuffer);
-            Stream->Data.dataOffset.mdlOffset = NET_BUFFER_CURRENT_MDL_OFFSET(Stream->Data.dataOffset.netBuffer);
-        }
+        Stream->Data.netBufferListChain = Stream->Packet->NetBufferList;
+        Stream->Data.dataOffset.netBufferList = Stream->Packet->NetBufferList;
+        Stream->Data.dataOffset.netBuffer = NET_BUFFER_LIST_FIRST_NB(Stream->Packet->NetBufferList);
+        Stream->Data.dataOffset.mdl = NET_BUFFER_CURRENT_MDL(Stream->Data.dataOffset.netBuffer);
+        Stream->Data.dataOffset.mdlOffset = NET_BUFFER_CURRENT_MDL_OFFSET(Stream->Data.dataOffset.netBuffer);
     }
     return &Stream->IoPacket;
 }

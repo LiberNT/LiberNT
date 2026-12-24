@@ -4,8 +4,10 @@
 
 extern void func_CompositionInputSink(void);
 extern void func_DelegateInput(void);
+extern void func_FrameChangeUpdateRegion(void);
 extern void func_FrameworkExports(void);
 extern void func_LayeredHitTest(void);
+extern void func_LayeredNoAttributes(void);
 extern void func_LayeredWindowAlpha(void);
 extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
@@ -22,6 +24,7 @@ extern void func_AttachedQueueMouseMove(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
 extern void func_CharLowerUpper(void);
+extern void func_CallbackCallerRegisters(void);
 extern void func_CallbackNesting(void);
 extern void func_ChangeDisplaySettingsReset(void);
 extern void func_CaptionMetrics(void);
@@ -56,6 +59,7 @@ extern void func_RemoteDisplayModeRemoval(void);
 extern void func_RemoteDisplayContent(void);
 extern void func_RemoteDisplayResize(void);
 extern void func_CreateIconFromResourceEx(void);
+extern void func_IconResourceScale(void);
 extern void func_CoveredWindow(void);
 extern void func_CreateWindowEx(void);
 extern void func_CreateWindowThreadExit(void);
@@ -94,6 +98,7 @@ extern void func_ForegroundAfterClick(void);
 extern void func_ForegroundLockClick(void);
 extern void func_ForegroundAfterHide(void);
 extern void func_FindWindowExBadName(void);
+extern void func_FontSmoothingSettings(void);
 extern void func_ForegroundConsoleMessageBox(void);
 extern void func_ForegroundHideLaunch(void);
 extern void func_ForegroundRetake(void);
@@ -113,6 +118,7 @@ extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_MouseLLNoMotion(void);
 extern void func_MouseMoveOnWindowChange(void);
+extern void func_MoveSizeCapture(void);
 extern void func_KeyboardTypeAhead(void);
 extern void func_GetMessageTime(void);
 extern void func_GetPeekMessage(void);
@@ -151,6 +157,8 @@ extern void func_LntScrollMetrics(void);
 extern void func_LoadImage(void);
 extern void func_LoadImageGCC(void);
 extern void func_LookupIconIdFromDirectoryEx(void);
+extern void func_LookupIconSize(void);
+extern void func_LookupIconDepth(void);
 extern void func_MainDisplaySettings(void);
 extern void func_MaximizedCaptionClick(void);
 extern void func_MaximizedCaptionDrag(void);
@@ -185,6 +193,7 @@ extern void func_NcMetricsNoWait(void);
 extern void func_NcMetricsSize(void);
 extern void func_NcPaintNoForeground(void);
 extern void func_NcPaintRgn(void);
+extern void func_PrintScreenCapture(void);
 extern void func_PrintWindowContent(void);
 extern void func_NestedDialogKeys(void);
 extern void func_NextDlgItem(void);
@@ -285,8 +294,10 @@ const struct test winetest_testlist[] =
 {
     { "CompositionInputSink", func_CompositionInputSink },
     { "DelegateInput", func_DelegateInput },
+    { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
     { "FrameworkExports", func_FrameworkExports },
     { "LayeredHitTest", func_LayeredHitTest },
+    { "LayeredNoAttributes", func_LayeredNoAttributes },
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
     { "CallWndProcHookThread", func_CallWndProcHookThread },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
@@ -303,6 +314,7 @@ const struct test winetest_testlist[] =
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
     { "CharLowerUpper", func_CharLowerUpper },
+    { "CallbackCallerRegisters", func_CallbackCallerRegisters },
     { "CallbackNesting", func_CallbackNesting },
     { "ChangeDisplaySettingsReset", func_ChangeDisplaySettingsReset },
     { "CaptionMetrics", func_CaptionMetrics },
@@ -336,6 +348,7 @@ const struct test winetest_testlist[] =
     { "RemoteDisplayContent", func_RemoteDisplayContent },
     { "RemoteDisplayResize", func_RemoteDisplayResize },
     { "CreateIconFromResourceEx", func_CreateIconFromResourceEx },
+    { "IconResourceScale", func_IconResourceScale },
     { "CoveredWindow", func_CoveredWindow },
     { "CreateWindowEx", func_CreateWindowEx },
     { "CreateWindowThreadExit", func_CreateWindowThreadExit },
@@ -374,6 +387,7 @@ const struct test winetest_testlist[] =
     { "ForegroundLockClick", func_ForegroundLockClick },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
     { "FindWindowExBadName", func_FindWindowExBadName },
+    { "FontSmoothingSettings", func_FontSmoothingSettings },
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
     { "ForegroundHideLaunch", func_ForegroundHideLaunch },
     { "ForegroundRetake", func_ForegroundRetake },
@@ -393,6 +407,7 @@ const struct test winetest_testlist[] =
     { "GetKeyState", func_GetKeyState },
     { "MouseLLNoMotion", func_MouseLLNoMotion },
     { "MouseMoveOnWindowChange", func_MouseMoveOnWindowChange },
+    { "MoveSizeCapture", func_MoveSizeCapture },
     { "KeyboardTypeAhead", func_KeyboardTypeAhead },
     { "GetMessageTime", func_GetMessageTime },
     { "GetPeekMessage", func_GetPeekMessage },
@@ -431,6 +446,8 @@ const struct test winetest_testlist[] =
     { "LoadImage", func_LoadImage },
     { "LoadImageGCC", func_LoadImageGCC },
     { "LookupIconIdFromDirectoryEx", func_LookupIconIdFromDirectoryEx },
+    { "LookupIconSize", func_LookupIconSize },
+    { "LookupIconDepth", func_LookupIconDepth },
     { "MainDisplaySettings", func_MainDisplaySettings },
     { "MaximizedCaptionClick", func_MaximizedCaptionClick },
     { "MaximizedCaptionDrag", func_MaximizedCaptionDrag },
@@ -465,6 +482,7 @@ const struct test winetest_testlist[] =
     { "NcMetricsSize", func_NcMetricsSize },
     { "NcPaintNoForeground", func_NcPaintNoForeground },
     { "NcPaintRgn", func_NcPaintRgn },
+    { "PrintScreenCapture", func_PrintScreenCapture },
     { "PrintWindowContent", func_PrintWindowContent },
     { "NestedDialogKeys", func_NestedDialogKeys },
     { "NextDlgItem", func_NextDlgItem },

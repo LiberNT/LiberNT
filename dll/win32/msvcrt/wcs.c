@@ -232,8 +232,13 @@ int CDECL _wcsicoll_l(const wchar_t* str1, const wchar_t* str2, _locale_t locale
         return c1 - c2;
     }
 
+#ifdef __LIBERNT__
+    return CompareStringW(locinfo->lc_handle[LC_COLLATE], NORM_IGNORECASE | SORT_STRINGSORT,
+			  str1, -1, str2, -1)-CSTR_EQUAL;
+#else
     return CompareStringW(locinfo->lc_handle[LC_COLLATE], NORM_IGNORECASE,
 			  str1, -1, str2, -1)-CSTR_EQUAL;
+#endif
 }
 
 /*********************************************************************
@@ -277,9 +282,15 @@ int CDECL _wcsnicoll_l(const wchar_t* str1, const wchar_t* str2,
         return c1 - c2;
     }
 
+#ifdef __LIBERNT__
+    return CompareStringW(locinfo->lc_handle[LC_COLLATE], NORM_IGNORECASE | SORT_STRINGSORT,
+			  str1, wcsnlen(str1, count),
+                          str2, wcsnlen(str2, count))-CSTR_EQUAL;
+#else
     return CompareStringW(locinfo->lc_handle[LC_COLLATE], NORM_IGNORECASE,
 			  str1, wcsnlen(str1, count),
                           str2, wcsnlen(str2, count))-CSTR_EQUAL;
+#endif
 }
 
 /*********************************************************************

@@ -212,6 +212,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioadapter.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioarcname.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobootlog.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobootpath.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobuild.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iocall.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iocancel.c

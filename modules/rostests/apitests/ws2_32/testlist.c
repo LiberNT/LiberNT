@@ -8,6 +8,7 @@ extern void func_EventSelectPending(void);
 extern void func_SocketHandleInherit(void);
 extern void func_OverlappedResultApc(void);
 extern void func_RefusedConnectClose(void);
+extern void func_RefusedConnectPoll(void);
 extern void func_ConnectPeerName(void);
 extern void func_BusyLoopback(void);
 extern void func_CloseCompletion(void);
@@ -43,6 +44,7 @@ extern void func_nostartup(void);
 extern void func_open_osfhandle(void);
 extern void func_pollable_event(void);
 extern void func_loopback_pingpong(void);
+extern void func_LoopbackRange(void);
 extern void func_recv(void);
 extern void func_send(void);
 extern void func_sendto_neighbor(void);
@@ -50,6 +52,7 @@ extern void func_tcp_connected_options(void);
 extern void func_tcp_failover(void);
 extern void func_tcp_keepalive(void);
 extern void func_tcp_nodelay(void);
+extern void func_TransmitFile(void);
 extern void func_udp_connreset(void);
 extern void func_udp_queue(void);
 extern void func_udp_quic(void);
@@ -71,6 +74,7 @@ const struct test winetest_testlist[] =
     { "SocketHandleInherit", func_SocketHandleInherit },
     { "OverlappedResultApc", func_OverlappedResultApc },
     { "RefusedConnectClose", func_RefusedConnectClose },
+    { "RefusedConnectPoll", func_RefusedConnectPoll },
     { "ConnectPeerName", func_ConnectPeerName },
     { "BusyLoopback", func_BusyLoopback },
     { "CloseCompletion", func_CloseCompletion },
@@ -106,6 +110,7 @@ const struct test winetest_testlist[] =
     { "open_osfhandle", func_open_osfhandle },
     { "pollable_event", func_pollable_event },
     { "loopback_pingpong", func_loopback_pingpong },
+    { "LoopbackRange", func_LoopbackRange },
     { "recv", func_recv },
     { "send", func_send },
     { "sendto_neighbor", func_sendto_neighbor },
@@ -121,6 +126,7 @@ const struct test winetest_testlist[] =
     { "WSAIoctl", func_WSAIoctl },
     { "tcp_initial_rto", func_tcp_initial_rto },
     { "WSARecv", func_WSARecv },
+    { "TransmitFile", func_TransmitFile },
     { "WSASendMsg", func_WSASendMsg },
     { "WSASendMsgAutoBind", func_WSASendMsgAutoBind },
     { "WSABufferArray", func_WSABufferArray },

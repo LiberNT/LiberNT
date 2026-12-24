@@ -13,6 +13,7 @@ add_executable(dxgi_apitest
     composition_lifetime.cpp
     completion_event.cpp
     driver_error.cpp
+    no_compositor.c
     removed_state.cpp
     nt_open_bundle.cpp
     adapter_flags.cpp
@@ -47,12 +48,14 @@ add_executable(dxgi_apitest
     copy_depth_stencil.cpp
     volume_readback.cpp
     wait_vblank.cpp
+    window_frames.cpp
     dwm_render.cpp
     viewport_levels.cpp
     sampler_default.cpp
     umd_version.cpp
     software_adapter.cpp
     render_only.cpp
+    render_stop.cpp
     first_adapter.cpp
     adapter_topology.cpp
     swapchain_upload.cpp
@@ -65,5 +68,5 @@ add_executable(dxgi_apitest
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)
 set_module_type(dxgi_apitest win32cui)
-add_importlibs(dxgi_apitest user32 gdi32 advapi32 cfgmgr32 msvcrt kernel32)
+add_importlibs(dxgi_apitest user32 gdi32 advapi32 setupapi cfgmgr32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET dxgi_apitest)
