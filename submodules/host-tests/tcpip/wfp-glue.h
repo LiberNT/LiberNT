@@ -35,6 +35,7 @@ typedef WFP_SHIM_COMPLETE *PWFP_SHIM_COMPLETE;
 #define PACKET_BUFFER_TAG 0
 #define LibTCPCoreHeld() 1
 #define LibTCPConfirmPath(pcb) ((void)(pcb))
+#define LibTCPPathMtuSync(pcb) ((void)(pcb))
 
 /* Values from the Windows SDK ntstatus.h */
 #define STATUS_SUCCESS                  ((NTSTATUS)0x00000000L)
@@ -50,6 +51,9 @@ typedef WFP_SHIM_COMPLETE *PWFP_SHIM_COMPLETE;
 #define WFP_SHIM_STREAM_PUSH       0x00000002
 #define WFP_SHIM_STREAM_DISCONNECT 0x00000004
 #define WFP_SHIM_STREAM_ABORT      0x00000008
+
+/* From the Windows driver kit's tdi.h */
+#define TDI_SEND_EXPEDITED         0x00000020
 
 typedef struct _QUEUE_ENTRY
 {
@@ -86,10 +90,12 @@ struct lwip_callback_msg
     union {
         struct { PCONNECTION_ENDPOINT Connection; int Callback; } Close;
         struct { PCONNECTION_ENDPOINT Connection; int shut_rx; int shut_tx; } Shutdown;
+        struct { PCONNECTION_ENDPOINT Connection; void *Data; u32_t DataLength; ULONG Flags; } Send;
     } Input;
     union {
         struct { err_t Error; } Close;
         struct { err_t Error; } Shutdown;
+        struct { err_t Error; ULONG Information; } Send;
     } Output;
 };
 
@@ -97,7 +103,7 @@ unsigned int HostChecks, HostCheckFailures;
 const ip_addr_t ip_addr_any = {0};
 struct tcp_pcb *tcp_input_pcb;
 static int QueueEntryLookasideList;
-static int Permit, Classified, RecvEvents, Ends, Completed, AllocationsLeft = -1, PoolEmpty, Entries;
+static int Permit, Classified, RecvEvents, SendEvents, Ends, Completed, AllocationsLeft = -1, PoolEmpty, Entries, Poor;
 static ULONG ClassifiedFlags;
 static err_t EndError;
 static NTSTATUS CompletedStatus;
@@ -133,6 +139,10 @@ static BOOLEAN RemoveEntryList(PLIST_ENTRY Entry)
 #define DereferenceObject(o) do { HOST_CHECK((o)->References > 1); (o)->References--; } while (0)
 static LONG InterlockedExchange(LONG *Target, LONG Value) { LONG Old = *Target; *Target = Value; return Old; }
 #define DbgPrint(...) ((void)0)
+
+/* The linker sends every malloc of lwIP here */
+void *__real_malloc(size_t Size);
+void *__wrap_malloc(size_t Size) { return Poor ? NULL : __real_malloc(Size); }
 
 static PVOID Allocate(size_t Size)
 {
@@ -201,9 +211,10 @@ static PCONNECTION_ENDPOINT TCPReferenceWfpConnection(ULONG64 EndpointId)
     ReferenceObject(Current);
     return Current;
 }
-static void TCPSendEventHandler(void *arg, const u16_t space) { }
+static void TCPSendEventHandler(void *arg, const u16_t space) { SendEvents++; }
 
 static VOID LibTCPWfpFlushInjections(PCONNECTION_ENDPOINT Connection, NTSTATUS Status);
+VOID LibTCPRetrySend(struct tcp_pcb *Pcb);
 
 #include "wfp-glue-code.h"
 
@@ -241,6 +252,7 @@ static struct tcp_pcb *Open(PCONNECTION_ENDPOINT Connection, enum tcp_state Stat
     InitializeListHead(&Connection->WfpInjectQueue);
     Connection->SocketContext = Pcb;
     tcp_arg(Pcb, Connection);
+    tcp_sent(Pcb, InternalSendEventHandler);
     IP_ADDR4(&Pcb->local_ip, 127, 0, 0, 1);
     IP_ADDR4(&Pcb->remote_ip, 127, 0, 0, 2);
     Pcb->state = State;
@@ -249,7 +261,7 @@ static struct tcp_pcb *Open(PCONNECTION_ENDPOINT Connection, enum tcp_state Stat
         TCP_REG(&tcp_tw_pcbs, Pcb);
     else
         TCP_REG_ACTIVE(Pcb);
-    Permit = Classified = RecvEvents = Ends = Completed = 0;
+    Permit = Classified = RecvEvents = SendEvents = Ends = Completed = Poor = 0;
     AllocationsLeft = -1;
     return Pcb;
 }

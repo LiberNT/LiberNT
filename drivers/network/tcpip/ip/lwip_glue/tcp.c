@@ -533,8 +533,10 @@ LibTCPWfpFinishSendDisconnect(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, PTC
     return FALSE;
 }
 
+/* ERR_OK when nothing waits any more, ERR_INPROGRESS when something does,
+ * ERR_CLSD when the connection let go of the PCB, ERR_ABRT when the PCB is freed */
 static
-BOOLEAN
+err_t
 LibTCPWfpDrainInjections(PCONNECTION_ENDPOINT Connection)
 {
     PTCP_WFP_INJECTION Injection;
@@ -551,7 +553,7 @@ LibTCPWfpDrainInjections(PCONNECTION_ENDPOINT Connection)
         if (pcb == NULL)
         {
             LibTCPWfpFlushInjections(Connection, STATUS_CONNECTION_ABORTED);
-            return FALSE;
+            return ERR_CLSD;
         }
 
         Injection = CONTAINING_RECORD(Connection->WfpInjectQueue.Flink, TCP_WFP_INJECTION, Link);
@@ -565,7 +567,10 @@ LibTCPWfpDrainInjections(PCONNECTION_ENDPOINT Connection)
 
             Error = tcp_write(pcb, Injection->Data + Injection->Offset, Chunk, TCP_WRITE_FLAG_COPY);
             if (Error == ERR_MEM)
+            {
+                LibTCPRetrySend(pcb);
                 break;
+            }
             if (Error != ERR_OK)
             {
                 RemoveEntryList(&Injection->Link);
@@ -583,12 +588,12 @@ LibTCPWfpDrainInjections(PCONNECTION_ENDPOINT Connection)
         {
             LibTCPWfpCompleteInjection(Injection, STATUS_SUCCESS);
             LibTCPAbortConnection(Connection, pcb, STATUS_CONNECTION_RESET);
-            return FALSE;
+            return ERR_ABRT;
         }
         if (Injection->Flags & WFP_SHIM_STREAM_DISCONNECT)
         {
             if (!LibTCPWfpFinishSendDisconnect(Connection, pcb, Injection))
-                return FALSE;
+                return ERR_CLSD;
             continue;
         }
         LibTCPWfpCompleteInjection(Injection, STATUS_SUCCESS);
@@ -601,10 +606,13 @@ LibTCPWfpDrainInjections(PCONNECTION_ENDPOINT Connection)
     if (pcb != NULL && Connection->WfpSendFinQueued && IsListEmpty(&Connection->WfpInjectQueue) &&
         !LibTCPWfpFinishSendDisconnect(Connection, pcb, NULL))
     {
-        return FALSE;
+        return ERR_CLSD;
     }
 
-    return pcb != NULL && IsListEmpty(&Connection->WfpInjectQueue);
+    if (pcb == NULL)
+        return ERR_CLSD;
+
+    return IsListEmpty(&Connection->WfpInjectQueue) ? ERR_OK : ERR_INPROGRESS;
 }
 
 static
@@ -667,7 +675,7 @@ LibTCPWfpInjectCallback(void *arg)
     else if (Injection->Flags & WFP_SHIM_STREAM_SEND)
     {
         InsertTailList(&Connection->WfpInjectQueue, &Injection->Link);
-        if (LibTCPWfpDrainInjections(Connection))
+        if (LibTCPWfpDrainInjections(Connection) == ERR_OK)
         {
             pcb = Connection->SocketContext;
             TCPSendEventHandler(Connection, tcp_sndbuf(pcb));
@@ -722,12 +730,15 @@ static
 err_t
 InternalSendEventHandler(void *arg, PTCP_PCB pcb, const u16_t space)
 {
+    err_t Error;
+
     /* Make sure the socket didn't get closed */
     if (!arg) return ERR_OK;
 
     LibTCPConfirmPath(pcb);
-    if (!LibTCPWfpDrainInjections(arg))
-        return ERR_OK;
+    Error = LibTCPWfpDrainInjections(arg);
+    if (Error != ERR_OK)
+        return Error == ERR_ABRT ? ERR_ABRT : ERR_OK;
 
     TCPSendEventHandler(arg, (pcb == ((PCONNECTION_ENDPOINT)arg)->SocketContext) ? tcp_sndbuf(pcb) : space);
 
@@ -1248,6 +1259,7 @@ LibTCPSendCallback(void *arg)
     else if (msg->Output.Send.Error == ERR_MEM)
     {
         /* The queue is too long */
+        LibTCPRetrySend(pcb);
         msg->Output.Send.Error = ERR_INPROGRESS;
     }
 
