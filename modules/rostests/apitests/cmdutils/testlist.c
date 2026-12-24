@@ -43,9 +43,9 @@ extern void func_timeout_help_values(void);
 extern void func_timeout_empty_values(void);
 extern void func_timeout_value_whitespace(void);
 extern void func_tree(void);
+extern void func_tzutil_list_names(void);
 extern void func_tzutil(void);
 extern void func_wevtutil(void);
-extern void func_tzutil_list_names(void);
 extern void func_wmic(void);
 extern void func_where(void);
 extern void func_where_absolute(void);
@@ -99,9 +99,9 @@ const struct test winetest_testlist[] =
     { "timeout_empty_values", func_timeout_empty_values },
     { "timeout_value_whitespace", func_timeout_value_whitespace },
     { "tree", func_tree },
+    { "tzutil_list_names", func_tzutil_list_names },
     { "tzutil", func_tzutil },
     { "wevtutil", func_wevtutil },
-    { "tzutil_list_names", func_tzutil_list_names },
     { "wmic", func_wmic },
     { "where", func_where },
     { "where_absolute", func_where_absolute },
