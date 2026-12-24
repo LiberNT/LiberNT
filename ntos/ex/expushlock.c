@@ -13,6 +13,13 @@
 
 ULONG ExPushLockSpinCount = 0;
 
+#if defined(_M_ARM64)
+#define EXP_PUSH_LOCK_SPIN_MICROSECONDS 4
+#else
+#define EXP_PUSH_LOCK_SPIN_MICROSECONDS 12
+#endif
+#define EXP_PUSH_LOCK_SPIN_SAMPLES 8192
+
 /* PRIVATE DATA ***************************************************************/
 
 #define EXP_PUSH_LOCK_PTR_MASK (~EX_PUSH_LOCK_PTR_BITS)
@@ -347,7 +354,28 @@ VOID
 NTAPI
 ExpInitializePushLocks(VOID)
 {
-    ExPushLockSpinCount = 1024;
+    LARGE_INTEGER Start, End, Frequency;
+    EX_PUSH_LOCK Value, PushLock = { 0 };
+    ULONG64 Elapsed;
+    BOOLEAN Enabled;
+    ULONG Index;
+
+    Enabled = KeDisableInterrupts();
+    Start = KeQueryPerformanceCounter(&Frequency);
+    for (Index = 0; Index < EXP_PUSH_LOCK_SPIN_SAMPLES; Index++)
+    {
+        YieldProcessor();
+        Value.Value = (ULONG_PTR)ReadPointerNoFence(&PushLock.Ptr);
+        if (!ExpPushLockAvailable(Value, FALSE))
+            break;
+    }
+    End = KeQueryPerformanceCounter(NULL);
+    KeRestoreInterrupts(Enabled);
+
+    ASSERT(Frequency.QuadPart != 0);
+    Elapsed = max(End.QuadPart - Start.QuadPart, 1);
+    ExPushLockSpinCount = (ULONG)max((ULONG64)Frequency.QuadPart * EXP_PUSH_LOCK_SPIN_MICROSECONDS *
+                                     EXP_PUSH_LOCK_SPIN_SAMPLES / 1000000 / Elapsed, 1);
 }
 
 VOID

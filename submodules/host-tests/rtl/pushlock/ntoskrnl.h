@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/types.h>
+#include <time.h>
 
 typedef int32_t LONG, *PLONG;
 typedef uint32_t ULONG, *PULONG;
@@ -37,6 +38,7 @@ typedef LONG NTSTATUS;
 #define _In_opt_
 #define _In_reads_bytes_(x)
 #define __ALIGNED(x) __attribute__((aligned(x)))
+#define max(a, b) (((a) > (b)) ? (a) : (b))
 #define UNREFERENCED_PARAMETER(x) ((void)(x))
 
 #define STATUS_SUCCESS ((NTSTATUS)0x00000000)
@@ -117,6 +119,28 @@ extern ULONG KeNumberProcessors;
 static inline KIRQL KeGetCurrentIrql(void)
 {
     return 0;
+}
+
+static inline BOOLEAN KeDisableInterrupts(void)
+{
+    return TRUE;
+}
+
+static inline void KeRestoreInterrupts(BOOLEAN Enabled)
+{
+    (void)Enabled;
+}
+
+static inline LARGE_INTEGER KeQueryPerformanceCounter(PLARGE_INTEGER Frequency)
+{
+    struct timespec Time;
+    LARGE_INTEGER Counter;
+
+    clock_gettime(CLOCK_MONOTONIC, &Time);
+    Counter.QuadPart = (int64_t)Time.tv_sec * 1000000000 + Time.tv_nsec;
+    if (Frequency != NULL)
+        Frequency->QuadPart = 1000000000;
+    return Counter;
 }
 
 static inline void HostWaitableInit(HOST_WAITABLE *Waitable)
