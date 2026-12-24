@@ -188,10 +188,12 @@ add_livecd_shortcut("Magnify"
 add_livecd_shortcut("On-Screen Keyboard"
     "shell:system\\osk.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_accessibility}")
-add_livecd_shortcut("Remote Desktop Connection"
-    "shell:system\\mstsc.exe" ICON_INDEX 0
-    WORKDIR "${envvar_homedrive}${envvar_homepath}"
-    DESTINATION "${dir_startmenu_comms}")
+if(ENABLE_RDPSERVER)
+    add_livecd_shortcut("Remote Desktop Connection"
+        "shell:system\\rdpclient.exe" ICON_INDEX 0
+        WORKDIR "${envvar_homedrive}${envvar_homepath}"
+        DESTINATION "${dir_startmenu_comms}")
+endif()
 add_livecd_shortcut("Character Map"
     "shell:system\\charmap.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")

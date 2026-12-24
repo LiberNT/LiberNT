@@ -50,6 +50,8 @@ STRINGTABLE
     IDS_BUTTON_OK     "OK"
     IDS_BUTTON_CANCEL "Cancel"
     IDS_BUTTON_CLOSE  "&Close"
+    IDS_TD_EXPANDED   "詳細の非表示(&D)"
+    IDS_TD_COLLAPSED  "詳細の表示(&D)"
 }
 
 IDD_PROPSHEET DIALOG 0, 0, 220, 140

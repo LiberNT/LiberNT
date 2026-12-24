@@ -1,0 +1,408 @@
+/*
+ * PROJECT:     LiberNT Remote Desktop client
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English (United States) resources of the connection dialog
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_CONNECT DIALOGEX 0, 0, 252, 120
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_MINIMIZEBOX | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&Computer:", IDC_COMPUTER_LABEL, 8, 44, 54, 8
+    COMBOBOX IDC_COMPUTER, 64, 42, 180, 120, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT "User name:", IDC_USER_LABEL, 8, 60, 54, 8
+    LTEXT "", IDC_USER_TEXT, 64, 60, 180, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_HINT, 8, 74, 236, 18, SS_NOPREFIX
+    CONTROL "", IDC_TABS, "SysTabControl32", NOT WS_VISIBLE | WS_TABSTOP, 4, 38, 244, 256
+    PUSHBUTTON "Show &Options", IDC_OPTIONS, 8, 100, 84, 14
+    DEFPUSHBUTTON "Co&nnect", IDOK, 136, 100, 52, 14
+    PUSHBUTTON "&Help", IDC_HELPBUTTON, 192, 100, 52, 14
+END
+
+IDD_GENERAL DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Logon settings", -1, 4, 2, 228, 122
+    CONTROL "", IDI_LOGON, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Enter the name of the remote computer.", -1, 40, 14, 186, 8
+    LTEXT "&Computer:", -1, 40, 30, 50, 8
+    COMBOBOX IDC_COMPUTER, 92, 28, 134, 120, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&User name:", -1, 40, 48, 50, 8
+    EDITTEXT IDC_USER, 92, 46, 134, 12, ES_AUTOHSCROLL
+    LTEXT "", IDC_HINT, 40, 64, 186, 26, SS_NOPREFIX
+    GROUPBOX "Connection settings", -1, 4, 130, 228, 70
+    CONTROL "", IDI_CONNECTION, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 142, 20, 20
+    LTEXT "Save the current connection settings to an RDP file or open a saved connection.", -1, 40, 142, 186, 18
+    PUSHBUTTON "&Save", IDC_SAVE, 40, 172, 56, 14
+    PUSHBUTTON "Sa&ve As...", IDC_SAVEAS, 100, 172, 64, 14
+    PUSHBUTTON "Op&en...", IDC_OPEN, 168, 172, 58, 14
+END
+
+IDD_DISPLAY DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Display configuration", -1, 4, 2, 228, 104
+    CONTROL "", IDI_DISPLAY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Choose the &size of your remote desktop. Drag the slider all the way to the right to use the full screen.", -1, 40, 12, 186, 24
+    LTEXT "Small", -1, 40, 44, 22, 8
+    CONTROL "", IDC_SCREEN, "msctls_trackbar32", TBS_AUTOTICKS | WS_TABSTOP, 62, 40, 130, 16
+    LTEXT "Large", -1, 196, 44, 30, 8
+    CTEXT "", IDC_SCREEN_TEXT, 62, 60, 130, 8, SS_NOPREFIX
+    AUTOCHECKBOX "&Use all my monitors for the remote session", IDC_MULTIMON, 40, 80, 186, 10
+    GROUPBOX "Colors", -1, 4, 112, 228, 52
+    CONTROL "", IDI_COLORS, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 124, 20, 20
+    LTEXT "Choose the c&olor depth of the remote session", -1, 40, 122, 186, 8
+    COMBOBOX IDC_COLORS, 40, 136, 120, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Display the connection bar when I use the full screen", IDC_BAR, 8, 172, 224, 10
+END
+
+IDD_LOCAL DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Remote audio", -1, 4, 2, 228, 46
+    CONTROL "", IDI_AUDIO, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Configure remote audio settings.", -1, 40, 14, 186, 8
+    PUSHBUTTON "&Settings...", IDC_AUDIO, 40, 28, 60, 14
+    GROUPBOX "Keyboard", -1, 4, 54, 228, 56
+    CONTROL "", IDI_KEYBOARD, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 66, 20, 20
+    LTEXT "Apply Windows &key combinations:", -1, 40, 64, 186, 8
+    COMBOBOX IDC_KEYBOARD, 40, 76, 186, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Example: ALT+TAB", -1, 40, 94, 186, 8
+    GROUPBOX "Local devices and resources", -1, 4, 116, 228, 74
+    CONTROL "", IDI_DEVICES, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 128, 20, 20
+    LTEXT "Choose the devices and resources that you want to use in your remote session.", -1, 40, 126, 186, 18
+    AUTOCHECKBOX "&Printers", IDC_PRINTERS, 40, 150, 80, 10
+    AUTOCHECKBOX "C&lipboard", IDC_CLIPBOARD, 130, 150, 90, 10
+    PUSHBUTTON "&More...", IDC_MORE, 40, 168, 60, 14
+END
+
+IDD_EXPERIENCE DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Performance", -1, 4, 2, 228, 160
+    CONTROL "", IDI_PERFORMANCE, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Choose your connection s&peed to optimize performance", -1, 40, 14, 186, 8
+    COMBOBOX IDC_SPEED, 40, 26, 186, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", IDC_FEATURES, 40, 46, 186, 8, SS_NOPREFIX
+    AUTOCHECKBOX "Desktop background", IDC_WALLPAPER, 48, 60, 178, 10
+    AUTOCHECKBOX "Font smoothing", IDC_SMOOTHING, 48, 74, 178, 10
+    AUTOCHECKBOX "Desktop composition", IDC_COMPOSITION, 48, 88, 178, 10
+    AUTOCHECKBOX "Show window contents while dragging", IDC_DRAG, 48, 102, 178, 10
+    AUTOCHECKBOX "Menu and window animation", IDC_ANIMATION, 48, 116, 178, 10
+    AUTOCHECKBOX "Visual styles", IDC_THEMES, 48, 130, 178, 10
+    AUTOCHECKBOX "Persistent bitmap c&aching", IDC_BITMAPCACHE, 8, 170, 224, 10
+    AUTOCHECKBOX "R&econnect if the connection is dropped", IDC_RECONNECT, 8, 184, 224, 10
+    AUTOCHECKBOX "Use the H.264 video codec (OpenH264)", IDC_H264, 8, 198, 224, 10
+    LTEXT "OpenH264 Video Codec provided by Cisco Systems, Inc.", -1, 20, 210, 212, 8, SS_NOPREFIX
+    CONTROL "<a>OpenH264 license</a>", IDC_H264_LICENSE, "SysLink", WS_TABSTOP, 20, 220, 212, 10
+END
+
+IDD_ADVANCED DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Server authentication", -1, 4, 2, 228, 84
+    CONTROL "", IDI_SECURITY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Server authentication verifies that you are connecting to the intended remote computer. The strength of the verification required to connect is determined by your system security policy.", -1, 40, 12, 186, 34
+    LTEXT "If server authentication f&ails:", -1, 40, 50, 186, 8
+    COMBOBOX IDC_AUTHENTICATION, 40, 62, 186, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX "Connect from anywhere", -1, 4, 92, 228, 56
+    CONTROL "", IDI_GATEWAY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 104, 20, 20
+    LTEXT "Configure settings to connect through Remote Desktop Gateway when I am working remotely.", -1, 40, 102, 186, 18
+    PUSHBUTTON "&Settings...", IDC_GATEWAY, 40, 126, 60, 14
+    GROUPBOX "User authentication", -1, 4, 154, 228, 32
+    CONTROL "", IDI_USERS, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 164, 20, 20
+    AUTOCHECKBOX "Use a &web account to sign in to the remote computer", IDC_WEBACCOUNT, 40, 166, 186, 10
+END
+
+IDD_AUDIO DIALOGEX 0, 0, 236, 172
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Remote audio playback", -1, 4, 40, 228, 58
+    CONTROL "", IDI_AUDIO, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 52, 20, 20
+    AUTORADIOBUTTON "&Play on this computer", IDC_PLAY_HERE, 40, 52, 186, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Do not play", IDC_PLAY_NONE, 40, 66, 186, 10
+    AUTORADIOBUTTON "Play on rem&ote computer", IDC_PLAY_REMOTE, 40, 80, 186, 10
+    GROUPBOX "Remote audio recording", -1, 4, 102, 228, 44
+    CONTROL "", IDI_RECORD, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 114, 20, 20
+    AUTORADIOBUTTON "&Record from this computer", IDC_RECORD_HERE, 40, 114, 186, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Do &not record", IDC_RECORD_NONE, 40, 128, 186, 10
+    DEFPUSHBUTTON "OK", IDOK, 124, 152, 52, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 180, 152, 52, 14
+END
+
+IDD_DEVICES DIALOGEX 0, 0, 236, 190
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Local devices and resources"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Local devices and resources", -1, 4, 40, 228, 124
+    LTEXT "Choose the devices and resources on this computer that you want to use in your remote session.", -1, 10, 52, 216, 18
+    CONTROL "", IDC_DEVICES, "SysTreeView32", TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_CHECKBOXES | TVS_DISABLEDRAGDROP | WS_BORDER | WS_TABSTOP, 10, 72, 216, 86
+    DEFPUSHBUTTON "OK", IDOK, 124, 170, 52, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 180, 170, 52, 14
+END
+
+IDD_GATEWAY DIALOGEX 0, 0, 236, 234
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "RD Gateway Server Settings"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Connection settings", -1, 4, 40, 228, 110
+    AUTORADIOBUTTON "&Automatically detect RD Gateway server settings", IDC_GATEWAY_AUTO, 10, 52, 216, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Use these RD Gateway server settings:", IDC_GATEWAY_USE, 10, 66, 216, 10
+    LTEXT "&Server name:", -1, 22, 82, 62, 8
+    EDITTEXT IDC_GATEWAY_SERVER, 86, 80, 140, 12, ES_AUTOHSCROLL | WS_GROUP
+    LTEXT "&Logon method:", -1, 22, 98, 62, 8
+    COMBOBOX IDC_GATEWAY_METHOD, 86, 96, 140, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Bypass RD Gateway server for local addresses", IDC_GATEWAY_BYPASS, 22, 114, 204, 10
+    AUTORADIOBUTTON "&Do not use an RD Gateway server", IDC_GATEWAY_NONE, 10, 132, 216, 10, WS_GROUP | WS_TABSTOP
+    GROUPBOX "Logon settings", -1, 4, 154, 228, 56
+    LTEXT "User name:", -1, 10, 166, 60, 8
+    LTEXT "", IDC_GATEWAY_USER, 74, 166, 152, 8, SS_NOPREFIX
+    LTEXT "", IDC_GATEWAY_STATE, 10, 178, 216, 10, SS_NOPREFIX
+    AUTOCHECKBOX "Use my RD &Gateway credentials for the remote computer", IDC_GATEWAY_SAME, 10, 194, 216, 10
+    DEFPUSHBUTTON "OK", IDOK, 124, 214, 52, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 180, 214, 52, 14
+END
+
+IDD_CERTIFICATE DIALOGEX 0, 0, 300, 274
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_CERT_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE | NOT WS_VISIBLE, 8, 5, 24, 24
+    LTEXT "The identity of the remote computer cannot be verified. Do you want to connect anyway?", IDC_CERT_HEADER, 38, 8, 254, 18, SS_NOPREFIX
+    LTEXT "The remote computer could not be authenticated due to problems with its security certificate. It may be unsafe to proceed.", -1, 8, 40, 284, 18, SS_NOPREFIX
+    GROUPBOX "Certificate name", IDC_CERT_GROUP, 8, 62, 284, 66
+    CONTROL "", IDC_CERT_HOST_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 74, 16, 16
+    LTEXT "Requested remote computer:", IDC_CERT_HOST_LABEL, 34, 74, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_HOST, 34, 84, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_CERT_NAME_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 98, 16, 16
+    LTEXT "Name in the certificate from the remote computer:", IDC_CERT_NAME_LABEL, 34, 98, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_NAME, 34, 108, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    GROUPBOX "Certificate errors", -1, 8, 134, 284, 78
+    LTEXT "The following errors were encountered while validating the remote computer's certificate:", -1, 16, 146, 268, 16, SS_NOPREFIX
+    CONTROL "", IDC_CERT_ERROR_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 166, 14, 14
+    LTEXT "", IDC_CERT_ERROR, 34, 168, 250, 18, SS_NOPREFIX
+    CONTROL "", IDC_CERT_ERROR2_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 186, 14, 14
+    LTEXT "", IDC_CERT_ERROR2, 34, 188, 250, 18, SS_NOPREFIX
+    LTEXT "Do you want to connect despite these certificate errors?", IDC_CERT_QUESTION, 8, 218, 284, 8, SS_NOPREFIX
+    AUTOCHECKBOX "&Don't ask me again for connections to this computer", IDC_CERT_REMEMBER, 8, 232, 284, 10
+    PUSHBUTTON "&View certificate...", IDC_CERT_VIEW, 8, 252, 80, 14
+    PUSHBUTTON "&Yes", IDYES, 172, 252, 56, 14
+    DEFPUSHBUTTON "&No", IDNO, 236, 252, 56, 14
+    PUSHBUTTON "OK", IDOK, 236, 252, 56, 14
+END
+
+IDD_PUBLISHER DIALOGEX 0, 0, 360, 269
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection security warning"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    CONTROL "", IDC_PUB_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE | NOT WS_VISIBLE, 4, 2, 25, 27
+    LTEXT "The publisher of this remote connection can't be identified. Do you want to connect anyway?", IDC_PUB_HEADER, 33, 11, 320, 10, SS_NOPREFIX
+    LTEXT "This remote connection could harm your local or remote computer. Do not connect unless you know where this connection came from or have used it before.", IDC_PUB_TEXT, 7, 36, 336, 30, SS_NOPREFIX
+    CONTROL "", IDC_PUB_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 7, 66, 18, 17
+    LTEXT "Publisher:", -1, 44, 67, 75, 13, SS_NOPREFIX
+    LTEXT "Unknown publisher", IDC_PUB_PUBLISHER, 120, 67, 173, 13, SS_NOPREFIX
+    CONTROL "", IDC_PUB_PUBLISHER_LINK, "SysLink", WS_TABSTOP | NOT WS_VISIBLE, 120, 67, 173, 13
+    LTEXT "Type:", -1, 44, 80, 75, 13, SS_NOPREFIX
+    LTEXT "Remote Desktop Connection", -1, 120, 80, 173, 13, SS_NOPREFIX
+    LTEXT "Remote computer:", -1, 44, 93, 75, 13, SS_NOPREFIX
+    LTEXT "", IDC_PUB_HOST, 120, 93, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    AUTOCHECKBOX "D&on't ask me again for connections to this computer", IDC_PUB_REMEMBER, 7, 117, 286, 12
+    CONTROL "", IDC_PUB_TOP_LINE, "Static", SS_ETCHEDHORZ, 0, 138, 360, 1
+    LTEXT "Allow the remote computer to access the following resources on my computer:", IDC_PUB_LABEL, 7, 146, 286, 20, SS_NOPREFIX
+    AUTOCHECKBOX "Dri&ves", IDC_PUB_DRIVES, 44, 166, 154, 12
+    AUTOCHECKBOX "Po&rts", IDC_PUB_PORTS, 199, 166, 154, 12
+    AUTOCHECKBOX "C&lipboard", IDC_PUB_CLIPBOARD, 44, 178, 154, 12
+    AUTOCHECKBOX "Other &supported Plug and Play (PnP) devices", IDC_PUB_DEVICES, 199, 178, 154, 12
+    AUTOCHECKBOX "Prin&ters", IDC_PUB_PRINTERS, 44, 190, 154, 12
+    AUTOCHECKBOX "&Audio recording", IDC_PUB_MICROPHONE, 199, 190, 154, 12
+    AUTOCHECKBOX "L&ocation", IDC_PUB_LOCATION, 44, 202, 154, 12
+    LTEXT "Changes to these options apply to this connection only.", IDC_PUB_NOTE, 7, 220, 286, 13, SS_NOPREFIX
+    CONTROL "", IDC_PUB_BOTTOM_LINE, "Static", SS_ETCHEDHORZ, 0, 238, 360, 1
+    CONTROL "", IDC_PUB_DETAILS, "ToolbarWindow32", WS_TABSTOP | WS_GROUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | TBSTYLE_TRANSPARENT | TBSTYLE_LIST | CCS_NODIVIDER | CCS_NOPARENTALIGN | CCS_NORESIZE | CCS_TOP, 5, 248, 90, 14
+    DEFPUSHBUTTON "Co&nnect", IDOK, 248, 248, 50, 14
+    PUSHBUTTON "&Cancel", IDCANCEL, 303, 248, 50, 14
+END
+
+IDD_SECURITY DIALOGEX 0, 0, 360, 327
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection security warning"
+FONT 8, "MS Shell Dlg 2", 0, 0, 0x1
+BEGIN
+    CONTROL "", IDC_SEC_BANNER, "Static", SS_OWNERDRAW, 0, 0, 360, 30
+    CONTROL "", IDC_SEC_TEXT, "SysLink", WS_TABSTOP, 7, 36, 336, 33
+    CONTROL "", IDC_SEC_ICON, "Static", SS_ICON, 7, 69, 21, 20
+    LTEXT "Publisher:", IDC_SEC_PUBLISHER_LABEL, 44, 70, 75, 13, SS_NOPREFIX
+    LTEXT "Unknown publisher", IDC_SEC_PUBLISHER, 119, 70, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_SEC_PUBLISHER_LINK, "SysLink", WS_TABSTOP | NOT WS_VISIBLE, 119, 70, 173, 13
+    LTEXT "Type:", IDC_SEC_TYPE_LABEL, 44, 83, 75, 13, SS_NOPREFIX
+    LTEXT "Remote Desktop Connection", IDC_SEC_TYPE, 119, 83, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "Remote computer:", IDC_SEC_HOST_LABEL, 44, 96, 75, 13, SS_NOPREFIX
+    LTEXT "", IDC_SEC_HOST, 119, 96, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_SEC_TOP_LINE, "Static", SS_BLACKFRAME | SS_SUNKEN, 0, 121, 361, 1, WS_EX_STATICEDGE
+    LTEXT "Allow the remote computer to access the following resources on my computer:", IDC_SEC_LABEL, 7, 129, 286, 13, SS_NOPREFIX | WS_GROUP
+    LTEXT "Changes to these options apply only to this connection launch.", IDC_SEC_NOTE, 7, 190, 286, 13, SS_NOPREFIX | SS_CENTERIMAGE | WS_GROUP
+    AUTOCHECKBOX "R&emember my choices for remote connections from this publisher", IDC_SEC_REMEMBER, 7, 203, 286, 12, BS_VCENTER | WS_TABSTOP
+    CONTROL "", IDC_SEC_BOTTOM_LINE, "Static", SS_BLACKFRAME | SS_SUNKEN, 0, 226, 361, 1, WS_EX_STATICEDGE
+    DEFPUSHBUTTON "Co&nnect", IDOK, 248, 237, 50, 14
+    PUSHBUTTON "&Cancel", IDCANCEL, 303, 237, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_SEC_UNSIGNED_HEADER "Caution: Unknown remote connection"
+    IDS_SEC_SIGNED_HEADER "Verify the publisher of this remote connection"
+    IDS_SEC_UNSIGNED_TEXT "This remote connection could harm the local or remote computer and may be used to steal passwords or files. We could not verify the publisher of this remote connection. Stop now unless you are certain you trust this connection. Contact your IT department if unsure. <a href=""https://go.microsoft.com/fwlink/?linkid=2347342"">Learn more</a>."
+    IDS_SEC_SIGNED_TEXT "This remote connection could harm the local or remote computer and may be used to steal passwords or files. Make sure that you trust the publisher before you connect. <a href=""https://go.microsoft.com/fwlink/?linkid=2347342"">Learn more</a>."
+    IDS_SEC_SMARTCARDS "Smart car&ds or Windows Hello for Business"
+    IDS_SEC_WEBAUTHN "&WebAuthn (Windows Hello or security keys)"
+    IDS_SEC_DRIVES "Dri&ves"
+    IDS_SEC_DEVICES "Other &supported Plug and Play (PnP) devices"
+    IDS_SEC_CLIPBOARD "C&lipboard"
+    IDS_SEC_CAMERAS "Cameras and other v&ideo capture devices"
+    IDS_SEC_MICROPHONES "&Microphones and other audio recording devices"
+    IDS_SEC_LOCATION "L&ocation"
+    IDS_SEC_PORTS "Po&rts"
+    IDS_SEC_PRINTERS "Prin&ters"
+    IDS_SEC_POS_DEVICES "&Point-of-service devices"
+    IDS_CONSENT_HEADER "Opening Remote Desktop Connection"
+    IDS_CONSENT_TEXT "You are opening an RDP file which will establish a connection to another computer. Connecting to any remote system can expose your PC and data to security risks. <a href=""https://go.microsoft.com/fwlink/?linkid=2347342"">Learn more</a>."
+    IDS_CONSENT_ALLOW "&I understand and allow RDP files to open on this device for my account"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_PUB_SHOW "Show Details"
+    IDS_PUB_HIDE "Hide Details"
+    IDS_PUB_SIGNED_HEADER "Do you trust the publisher of this remote connection?"
+    IDS_PUB_SIGNED_TEXT "This remote connection could harm your local or remote computer. Make sure that you trust the publisher before you connect."
+    IDS_PUB_SIGNED_REMEMBER "D&on't ask me again for remote connections from this publisher"
+    IDS_PUB_CORRUPT "This RDP file is corrupted. The remote connection cannot be started."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Remote Desktop Connection"
+    IDS_BANNER_TOP "Remote Desktop"
+    IDS_BANNER_BOTTOM "Connection"
+    IDS_SHOW_OPTIONS "Show &Options"
+    IDS_HIDE_OPTIONS "Hide &Options"
+    IDS_TAB_GENERAL "General"
+    IDS_TAB_DISPLAY "Display"
+    IDS_TAB_LOCAL "Local Resources"
+    IDS_TAB_EXPERIENCE "Experience"
+    IDS_TAB_ADVANCED "Advanced"
+    IDS_NO_COMPUTER "The computer name field is blank. Enter a full remote computer name."
+    IDS_NO_USER "None specified"
+    IDS_ASKED_LATER "You will be asked for credentials when you connect."
+    IDS_EXAMPLE "Example: computer.fabrikam.com"
+    IDS_FULL_SCREEN "Full Screen"
+    IDS_PIXELS "%u by %u pixels"
+    IDS_COLORS_15 "High Color (15 bit)"
+    IDS_COLORS_16 "High Color (16 bit)"
+    IDS_COLORS_24 "True Color (24 bit)"
+    IDS_COLORS_32 "Highest Quality (32 bit)"
+    IDS_KEYS_LOCAL "On this computer"
+    IDS_KEYS_REMOTE "On the remote computer"
+    IDS_KEYS_FULL_SCREEN "Only when using the full screen"
+    IDS_SPEED_MODEM "Modem (56 Kbps)"
+    IDS_SPEED_LOW "Low-speed broadband (256 Kbps - 2 Mbps)"
+    IDS_SPEED_SATELLITE "Satellite (2 Mbps - 16 Mbps with high latency)"
+    IDS_SPEED_HIGH "High-speed broadband (2 Mbps - 10 Mbps)"
+    IDS_SPEED_WAN "WAN (10 Mbps or higher with high latency)"
+    IDS_SPEED_LAN "LAN (10 Mbps or higher)"
+    IDS_SPEED_AUTO "Detect connection quality automatically"
+    IDS_FEATURES_AUTO "Connection quality-dependent features:"
+    IDS_FEATURES_ALLOW "Allow the following:"
+    IDS_AUTH_CONNECT "Connect and don't warn me"
+    IDS_AUTH_WARN "Warn me"
+    IDS_AUTH_REFUSE "Do not connect"
+    IDS_DEVICE_SMARTCARDS "Smart cards"
+    IDS_DEVICE_PORTS "Ports"
+    IDS_DEVICE_DRIVES "Drives"
+    IDS_DEVICE_LATER "Drives that I plug in later"
+    IDS_FILTER "Remote Desktop files (*.rdp)|*.rdp|All files (*.*)|*.*|"
+    IDS_READ_FAILED "The file %ls could not be read as a Remote Desktop connection file."
+    IDS_WRITE_FAILED "The connection settings could not be saved to %ls."
+    IDS_USAGE "Usage: rdpclient [connection file] [/v:computer[:port]] [/f] [/w:width /h:height] [/admin] [/edit connection file]\n\nThe client also takes the FreeRDP command line; run rdpclient /help in a console for every option.\nrdcl and mstsc also start rdpclient."
+    IDS_GATEWAY_ASK "Ask for password (NTLM)"
+    IDS_GATEWAY_SMARTCARD "Smart card"
+    IDS_GATEWAY_LATER "Allow me to select later"
+    IDS_GATEWAY_UNUSED "The RD Gateway server is not used to connect to the remote computer."
+    IDS_GATEWAY_DETECTED "RD Gateway server settings are detected automatically."
+    IDS_GATEWAY_USED "You will be asked for credentials when you connect to the RD Gateway server."
+    IDS_H264_CONFIRM "Remote Desktop receives video and other moving content as H.264. To do that, Cisco's OpenH264 binary is downloaded from ciscobinary.openh264.org.\n\nDownload OpenH264?"
+    IDS_H264_FAILED "OpenH264 could not be changed:\n%ls"
+    IDS_H264_LICENSE "OpenH264 license"
+    IDS_CERT_REFUSED "Remote Desktop Connection failed because the remote computer could not be authenticated"
+    IDS_CERT_MISMATCH "Name mismatch"
+    IDS_CERT_UNTRUSTED "The certificate is not from a trusted certifying authority."
+    IDS_CERT_NAME_INVALID "The server name on the certificate is incorrect."
+    IDS_CERT_CANNOT_CONTINUE "You cannot continue without authentication."
+    IDS_CERT_TIME "The certificate has expired or is not yet valid."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DISCONNECT_DETAILS "Error code: 0x%x\nExtended error code: 0x%x\nTimestamp (UTC): %ls\n\nPress Ctrl+C to copy."
+    IDS_DISCONNECT_PROTOCOL "Because of a protocol error (code: 0x%x), the remote session will be disconnected.\nPlease try connecting to the remote computer again."
+    IDS_DISCONNECT_REASON + 0x104 "Remote Desktop can't find the computer ""%ls"". This might mean that ""%ls"" does not belong to the specified network. Verify the computer name and domain that you are trying to connect to."
+    IDS_DISCONNECT_REASON + 0x204 "Remote Desktop can't connect to the remote computer for one of these reasons:\n\n1) Remote access to the server is not enabled\n2) The remote computer is turned off\n3) The remote computer is not available on the network\n\nMake sure the remote computer is turned on and connected to the network, and that remote access is enabled."
+    IDS_DISCONNECT_REASON + 0x904 "Your Remote Desktop Services session has ended.\n\nThe connection to the remote computer was lost, possibly due to network connectivity problems. Try connecting to the remote computer again. If the problem continues, contact your network administrator or technical support."
+    IDS_DISCONNECT_EXTENDED + 0x1 "Your Remote Desktop Services session has ended.\n\nYour network administrator might have ended the connection. Try connecting again, or contact technical support for assistance."
+    IDS_DISCONNECT_EXTENDED + 0x2 "Your Remote Desktop Services session has ended.\n\nYou were logged off the remote computer. Your network administrator or another user might have ended your session. Try connecting again, or contact technical support for assistance."
+    IDS_DISCONNECT_EXTENDED + 0x3 "Your Remote Desktop Services session ended because the remote computer didn't receive any input from you."
+    IDS_DISCONNECT_EXTENDED + 0x4 "The remote session ended because the total logon time limit was reached. This limit is set by the server administrator or by network policies."
+    IDS_DISCONNECT_EXTENDED + 0x5 "You were disconnected because another connection was made to the remote computer."
+    IDS_DISCONNECT_EXTENDED + 0x6 "The connection was ended because the remote computer ran out of memory."
+    IDS_DISCONNECT_EXTENDED + 0x7 "This computer can't connect to the remote computer.\n\nTry connecting again. If the problem continues, contact the owner of the remote computer or your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x8 "The client could not establish a connection to the remote computer.\n\nThe most likely causes for this error are:\n1) Remote connections might not be enabled at the remote computer.\n2) The maximum number of connections was exceeded at the remote computer.\n3) A network error occurred while establishing the connection.\n4) The remote computer might not support the required FIPS security level. Please lower the client side required security level policy, or contact your network administrator for assistance."
+    IDS_DISCONNECT_EXTENDED + 0x9 "The connection was denied because the user account is not authorized for remote login."
+    IDS_DISCONNECT_EXTENDED + 0x19 "Your Remote Desktop Services session has ended.\n\nThe remote computer is shutting down."
+    IDS_DISCONNECT_EXTENDED + 0x1a "Your Remote Desktop Services session has ended.\n\nThe remote computer is restarting."
+    IDS_DISCONNECT_EXTENDED + 0x1c "You were disconnected because the session was locked. Connect to the remote computer again."
+    IDS_DISCONNECT_EXTENDED + 0x1d "The remote computer requires smart card redirection from the client, but smart card redirection is disabled on the remote computer. Contact your administrator."
+    IDS_DISCONNECT_EXTENDED + 0x1e "The remote computer requires smart card redirection from the client. Insert your smart card and try again."
+    IDS_DISCONNECT_EXTENDED + 0x100 "The remote session was disconnected because of an internal error in the licensing protocol of the remote computer."
+    IDS_DISCONNECT_EXTENDED + 0x101 "The remote session was disconnected because there are no Remote Desktop License Servers available to provide a license.\nPlease contact the server administrator."
+    IDS_DISCONNECT_EXTENDED + 0x102 "The remote session was disconnected because there are no Remote Desktop client access licenses available for this computer.\nPlease contact the server administrator."
+    IDS_DISCONNECT_EXTENDED + 0x103 "The remote session was disconnected because the remote computer received an invalid licensing message."
+    IDS_DISCONNECT_EXTENDED + 0x104 "The remote session was disconnected because the Remote Desktop client access license stored on this computer has been modified."
+    IDS_DISCONNECT_EXTENDED + 0x105 "The remote session was disconnected because the Remote Desktop client access license stored on this computer is in an invalid format."
+    IDS_DISCONNECT_EXTENDED + 0x106 "The remote session was disconnected because a network problem occurred during the licensing protocol.\nPlease try connecting to the remote computer again."
+    IDS_DISCONNECT_EXTENDED + 0x107 "The remote session was disconnected because the client ended the licensing protocol before it was complete."
+    IDS_DISCONNECT_EXTENDED + 0x108 "The remote session was disconnected because a licensing message was not encrypted correctly."
+    IDS_DISCONNECT_EXTENDED + 0x109 "The remote session was disconnected because the client access license of the local computer could not be upgraded or renewed.\nPlease contact the server administrator."
+    IDS_DISCONNECT_EXTENDED + 0x10a "The remote session was disconnected because the remote computer is not licensed to accept remote connections.\nPlease contact the server administrator."
+    IDS_DISCONNECT_EXTENDED + 0x10b "The remote session was disconnected because access was denied and the license store could not be created.\nPlease run the Remote Desktop client with system privileges."
+    IDS_DISCONNECT_EXTENDED + 0x400 "Remote Desktop Connection could not find the destination computer. The computer name might be incorrect, or the computer might not be registered with RD Connection Broker. Try connecting again, or contact your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x402 "An error occurred while Remote Desktop Connection was loading the destination computer. Try connecting again, or contact your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x404 "An error occurred while Remote Desktop Connection was redirecting to the destination computer. Try connecting again, or contact your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x405 "Unable to connect to the remote computer (a problem occurred while setting up the virtual machine). Try connecting again, or contact your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x406 "An error occurred while Remote Desktop Connection was starting the virtual machine. Try connecting again, or contact your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x407 "The IP address of the destination virtual machine cannot be found. This can happen when the virtual machine has no Hyper-V enlightenments and its name does not match its Windows computer name. Contact your network administrator for assistance."
+    IDS_DISCONNECT_EXTENDED + 0x408 "There are no computers available in the pool. Try connecting again, or contact your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x409 "The connection process was canceled. Try connecting again, or contact your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x410 "This computer can't connect to the remote computer. The connection broker could not validate the settings specified in the RDP file. Contact your network administrator for assistance."
+    IDS_DISCONNECT_EXTENDED + 0x411 "A timeout error occurred while Remote Desktop Connection was starting the virtual machine. Try connecting again, or contact your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x412 "A session monitoring error occurred while Remote Desktop Connection was starting the virtual machine. Try connecting again, or contact your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x10f3 "This remote computer does not support RemoteApp.\nFor assistance, contact your system administrator."
+    IDS_DISCONNECT_EXTENDED + 0x1134 "The remote computer did not accept the configuration of the local display monitors. For more information, contact the owner of the remote computer or your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x1135 "The remote computer did not accept the configuration of the local display monitors. For more information, contact the owner of the remote computer or your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x1136 "The number of local display monitors exceeds the limit the remote computer allows. For more information, contact the owner of the remote computer or your network administrator."
+    IDS_DISCONNECT_EXTENDED + 0x1192 "The remote session was disconnected because the server encountered a decryption error.\nPlease try connecting to the remote computer again."
+END

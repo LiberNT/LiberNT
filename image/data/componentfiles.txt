@@ -736,7 +736,6 @@ windows/system32/mssign32.dll
 windows/system32/mssip32.dll
 windows/system32/mssprxy.dll
 windows/system32/mstask.dll
-windows/system32/mstsc.exe
 windows/system32/msutb.dll
 windows/system32/msv1_0.dll
 windows/system32/msvcirt.dll
@@ -1323,7 +1322,6 @@ windows/syswow64/mssign32.dll
 windows/syswow64/mssip32.dll
 windows/syswow64/mssprxy.dll
 windows/syswow64/mstask.dll
-windows/syswow64/mstsc.exe
 windows/syswow64/msutb.dll
 windows/syswow64/msvcirt.dll
 windows/syswow64/msvcp_win.dll

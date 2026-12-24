@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT Build System
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     Build WinPR, FreeRDP and its server for the RDP server from the freerdp feed
+# PURPOSE:     Build WinPR, FreeRDP, its server, its client and its Windows client from the freerdp feed
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
 set(FREERDP_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/freerdp")
@@ -425,17 +425,128 @@ list(APPEND SERVER_SOURCE
     channels/server/channels.c
     server/common/server.c)
 
+list(APPEND CLIENT_SOURCE
+    channels/client/addin.c
+    channels/client/generic_dynvc.c
+    client/common/aad_helper.c
+    client/common/client.c
+    client/common/client_cliprdr_file.c
+    client/common/cmdline.c
+    client/common/file.c
+    client/common/geometry.c
+    client/common/oauth2.c
+    client/common/smartcard_cli.c)
+
+set(FREERDP_CLIENT_CHANNELS ainput audin cliprdr disp drdynvc drive encomsp rail rdpdr rdpei rdpgfx rdpsnd)
+set(_ainput_entries DVCPluginEntry)
+set(_ainput_sources ainput/client/ainput_main.c)
+set(_audin_entries DVCPluginEntry)
+set(_audin_subsystems winmm)
+set(_audin_sources audin/client/audin_main.c audin/client/winmm/audin_winmm.c)
+set(_cliprdr_entries VirtualChannelEntryEx)
+set(_cliprdr_sources cliprdr/client/cliprdr_format.c cliprdr/client/cliprdr_main.c cliprdr/cliprdr_common.c)
+set(_disp_entries DVCPluginEntry)
+set(_disp_sources disp/client/disp_main.c disp/disp_common.c)
+set(_drdynvc_entries VirtualChannelEntryEx)
+set(_drdynvc_sources drdynvc/client/drdynvc_main.c)
+set(_drive_entries DeviceServiceEntry)
+set(_drive_sources drive/client/drive_file.c drive/client/drive_main.c)
+set(_encomsp_entries VirtualChannelEntryEx)
+set(_encomsp_sources encomsp/client/encomsp_main.c)
+set(_rail_entries VirtualChannelEntryEx)
+set(_rail_sources rail/client/client_rails.c rail/client/rail_main.c rail/client/rail_orders.c rail/rail_common.c)
+set(_rdpdr_entries VirtualChannelEntryEx)
+set(_rdpdr_sources rdpdr/client/devman.c rdpdr/client/irp.c rdpdr/client/rdpdr_capabilities.c rdpdr/client/rdpdr_main.c)
+set(_rdpei_entries DVCPluginEntry)
+set(_rdpei_sources rdpei/client/rdpei_main.c rdpei/rdpei_common.c)
+set(_rdpgfx_entries DVCPluginEntry)
+set(_rdpgfx_sources rdpgfx/client/rdpgfx_codec.c rdpgfx/client/rdpgfx_main.c rdpgfx/rdpgfx_common.c)
+set(_rdpsnd_entries VirtualChannelEntryEx DVCPluginEntry)
+set(_rdpsnd_subsystems winmm fake)
+set(_rdpsnd_sources rdpsnd/client/rdpsnd_main.c rdpsnd/common/rdpsnd_common.c
+    rdpsnd/client/winmm/rdpsnd_winmm.c rdpsnd/client/fake/rdpsnd_fake.c)
+
+set(_VirtualChannelEntryEx_type STATIC_ENTRY_VCEX)
+set(_VirtualChannelEntryEx_member csevcex)
+set(_VirtualChannelEntryEx_import "extern BOOL VCAPITYPE @(PCHANNEL_ENTRY_POINTS_EX,PVOID);")
+set(_DVCPluginEntry_type STATIC_ENTRY_DVC)
+set(_DVCPluginEntry_member csedvc)
+set(_DVCPluginEntry_import "extern UINT VCAPITYPE @(IDRDYNVC_ENTRY_POINTS* pEntryPoints);")
+set(_DeviceServiceEntry_type STATIC_ENTRY_DSE)
+set(_DeviceServiceEntry_member csedse)
+set(_DeviceServiceEntry_import "extern UINT VCAPITYPE @(PDEVICE_SERVICE_ENTRY_POINTS pEntryPoints);")
+
+set(CLIENT_STATIC_TYPEDEFS "")
+set(CLIENT_STATIC_ENTRY_IMPORTS "")
+set(CLIENT_STATIC_SUBSYSTEM_IMPORTS "")
+set(CLIENT_STATIC_ENTRY_TABLES "")
+set(CLIENT_STATIC_SUBSYSTEM_TABLES "")
+set(CLIENT_STATIC_ENTRY_TABLES_LIST "extern const STATIC_ENTRY_TABLE CLIENT_STATIC_ENTRY_TABLES[];\nconst STATIC_ENTRY_TABLE CLIENT_STATIC_ENTRY_TABLES[] =\n{")
+set(CLIENT_STATIC_ADDIN_TABLE "extern const STATIC_ADDIN_TABLE CLIENT_STATIC_ADDIN_TABLE[];\nconst STATIC_ADDIN_TABLE CLIENT_STATIC_ADDIN_TABLE[] =\n{")
+set(_client_channel_include_dirs channels/client)
+foreach(_entry VirtualChannelEntryEx DVCPluginEntry DeviceServiceEntry)
+    set(_table "")
+    foreach(_channel ${FREERDP_CLIENT_CHANNELS})
+        if(_entry IN_LIST _${_channel}_entries)
+            string(REPLACE "@" "${_channel}_${_entry}" _import "${_${_entry}_import}")
+            string(APPEND CLIENT_STATIC_ENTRY_IMPORTS "\n${_import}")
+            string(APPEND _table "\n\t{ \"${_channel}\", ${_channel}_${_entry} },")
+        endif()
+    endforeach()
+    string(APPEND CLIENT_STATIC_ENTRY_TABLES
+        "\nextern const ${_${_entry}_type} CLIENT_${_entry}_TABLE[];\nconst ${_${_entry}_type} CLIENT_${_entry}_TABLE[] =\n{"
+        "${_table}\n\t{ nullptr, nullptr }\n};")
+    string(APPEND CLIENT_STATIC_ENTRY_TABLES_LIST
+        "\n\t{ \"${_entry}\", { .${_${_entry}_member} = CLIENT_${_entry}_TABLE } },")
+endforeach()
+string(APPEND CLIENT_STATIC_ENTRY_TABLES_LIST "\n\t{ nullptr, { .cse = nullptr } }\n};")
+foreach(_channel ${FREERDP_CLIENT_CHANNELS})
+    string(TOUPPER "CLIENT_${_channel}_SUBSYSTEM_TABLE" _subsystem_table)
+    string(APPEND CLIENT_STATIC_SUBSYSTEM_TABLES
+        "\nextern const STATIC_SUBSYSTEM_ENTRY ${_subsystem_table}[];\nconst STATIC_SUBSYSTEM_ENTRY ${_subsystem_table}[] =\n{")
+    foreach(_subsystem ${_${_channel}_subsystems})
+        set(_subsystem_entry "${_subsystem}_freerdp_${_channel}_client_subsystem_entry")
+        string(APPEND CLIENT_STATIC_SUBSYSTEM_IMPORTS "\nextern UINT VCAPITYPE ${_subsystem_entry}(void*);")
+        string(APPEND CLIENT_STATIC_SUBSYSTEM_TABLES "\n\t{ \"${_subsystem}\", \"\", ${_subsystem_entry} },")
+    endforeach()
+    string(APPEND CLIENT_STATIC_SUBSYSTEM_TABLES "\n\t{ nullptr, nullptr, nullptr }\n};")
+    foreach(_entry ${_${_channel}_entries})
+        string(APPEND CLIENT_STATIC_ADDIN_TABLE
+            "\n\t{ \"${_channel}\", \"${_entry}\", { .${_${_entry}_member} = ${_channel}_${_entry} }, ${_subsystem_table} },")
+    endforeach()
+    foreach(_source ${_${_channel}_sources})
+        list(APPEND CLIENT_SOURCE channels/${_source})
+        get_filename_component(_directory channels/${_source} DIRECTORY)
+        list(APPEND _client_channel_include_dirs ${_directory})
+    endforeach()
+endforeach()
+string(APPEND CLIENT_STATIC_ADDIN_TABLE "\n\t{ nullptr, nullptr, { .cse = nullptr }, nullptr }\n};")
+configure_file(${FREERDP_SOURCE_DIR}/channels/client/tables.c.in ${CMAKE_CURRENT_BINARY_DIR}/tables.c)
+list(REMOVE_DUPLICATES _client_channel_include_dirs)
+list(TRANSFORM _client_channel_include_dirs PREPEND "${FREERDP_SOURCE_DIR}/")
+
 list(TRANSFORM WINPR_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/")
 list(TRANSFORM FREERDP_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/")
 list(TRANSFORM SERVER_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/")
+list(TRANSFORM CLIENT_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/")
+set(WFREERDP_SOURCE wf_channels.c wf_client.c wf_cliprdr.c wf_defaults.c wf_event.c wf_floatbar.c wf_gdi.c wf_graphics.c
+    wf_rail.c)
+list(TRANSFORM WFREERDP_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/client/Windows/")
 
 add_library(winpr ${WINPR_SOURCE})
 add_library(freerdp ${FREERDP_SOURCE})
 add_library(freerdp-server ${SERVER_SOURCE})
+add_library(freerdp-client ${CLIENT_SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/tables.c)
+add_library(wfreerdp ${WFREERDP_SOURCE})
 target_include_directories(freerdp-server PRIVATE ${FREERDP_SOURCE_DIR}/channels/rdpgfx)
 target_include_directories(freerdp PRIVATE ${OPENH264_SOURCE_DIR}/codec/api)
+target_include_directories(freerdp-client PRIVATE ${_client_channel_include_dirs})
+target_compile_definitions(freerdp-client PRIVATE [[CMAKE_EXECUTABLE_SUFFIX=".exe"]])
+target_include_directories(wfreerdp SYSTEM PUBLIC ${FREERDP_SOURCE_DIR}/client/Windows)
+target_compile_definitions(wfreerdp PRIVATE __STDC_NO_THREADS__=1 NONAMELESSUNION UNICODE _UNICODE WIN32_LEAN_AND_MEAN
+    WINPR_DEFINE_ATTR_NODISCARD WITH_PROGRESS_BAR WITH_WINDOWS_CERT_STORE WITH_WIN_CONSOLE)
 
-foreach(_target winpr freerdp freerdp-server)
+foreach(_target winpr freerdp freerdp-server freerdp-client wfreerdp)
     if(NOT MSVC)
         target_compile_options(${_target} PRIVATE -w -std=gnu11 -Wno-error=incompatible-pointer-types)
     endif()
@@ -454,3 +565,5 @@ endforeach()
 target_link_libraries(winpr libssl libcrypto)
 target_link_libraries(freerdp winpr)
 target_link_libraries(freerdp-server freerdp)
+target_link_libraries(freerdp-client freerdp)
+target_link_libraries(wfreerdp freerdp-client)

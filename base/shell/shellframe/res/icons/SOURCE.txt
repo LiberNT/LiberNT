@@ -91,11 +91,14 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Calendar Clock/SVG/ic_fluent_calendar_clock_16_regular.svg
 - assets/Calendar Clock/SVG/ic_fluent_calendar_clock_20_regular.svg
 - assets/CD/SVG/ic_fluent_cd_16_regular.svg
+- assets/Certificate/SVG/ic_fluent_certificate_20_regular.svg
 - assets/Checkbox Checked/SVG/ic_fluent_checkbox_checked_16_regular.svg
 - assets/Checkmark/SVG/ic_fluent_checkmark_16_regular.svg
 - assets/Checkmark/SVG/ic_fluent_checkmark_20_regular.svg
 - assets/Checkmark/SVG/ic_fluent_checkmark_48_regular.svg
 - assets/Checkmark Circle/SVG/ic_fluent_checkmark_circle_20_regular.svg
+- assets/Chevron Circle Down/SVG/ic_fluent_chevron_circle_down_16_regular.svg
+- assets/Chevron Circle Up/SVG/ic_fluent_chevron_circle_up_16_regular.svg
 - assets/Chevron Down/SVG/ic_fluent_chevron_down_12_regular.svg
 - assets/Chevron Down/SVG/ic_fluent_chevron_down_16_regular.svg
 - assets/Chevron Left/SVG/ic_fluent_chevron_left_16_regular.svg
@@ -283,6 +286,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Shield/SVG/ic_fluent_shield_20_filled.svg
 - assets/Shield/SVG/ic_fluent_shield_20_regular.svg
 - assets/Shield Checkmark/SVG/ic_fluent_shield_checkmark_20_regular.svg
+- assets/Shield Error/SVG/ic_fluent_shield_error_24_regular.svg
 - assets/Sign Out/SVG/ic_fluent_sign_out_20_regular.svg
 - assets/Sleep/SVG/ic_fluent_sleep_20_regular.svg
 - assets/Slide Text/SVG/ic_fluent_slide_text_20_regular.svg

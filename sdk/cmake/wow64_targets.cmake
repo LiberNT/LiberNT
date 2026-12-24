@@ -100,7 +100,6 @@ set(WOW64_I386_EXECUTABLES
     msiexec
     msinfo32
     mspaint
-    mstsc
     net
     netsh
     netstat
