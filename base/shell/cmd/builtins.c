@@ -1976,8 +1976,28 @@ RETURN_CODE WCMD_pushd(const WCHAR *args)
     WCHAR *thisdir;
     RETURN_CODE return_code;
 
+#ifdef __LIBERNT__
+    if (!wcsncmp(args, L"\"\"", 2))
+    {
+        const WCHAR *rest = args + 2;
+
+        rest += wcsspn(rest, L" \t");
+        if (!*rest)
+            args = rest;
+    }
+    if (!*args)
+    {
+        for (curdir = pushd_directories; curdir; curdir = curdir->next)
+        {
+            WCMD_output_asis(curdir->strings);
+            WCMD_output_asis(L"\r\n");
+        }
+        return errorlevel = NO_ERROR;
+    }
+#else
     if (!*args)
         return errorlevel = NO_ERROR;
+#endif
 
     if (*args == '/') {
       SetLastError(ERROR_INVALID_PARAMETER);
