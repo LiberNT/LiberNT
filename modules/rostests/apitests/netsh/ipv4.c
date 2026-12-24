@@ -5,11 +5,14 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#define COBJMACROS
 #include <apitest.h>
 #include <winsock2.h>
 #include <ws2ipdef.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
+#include <netcon.h>
+#include <winreg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -198,6 +201,109 @@ TestArguments(
     ok(Result == 1, "netsh %ls returned %lu: '%s'\n", Command, Result, Output);
 }
 
+static
+HRESULT
+RenameInRegistry(
+    _In_ const GUID *Guid,
+    _In_ PCWSTR Name)
+{
+    WCHAR Path[160], Text[40];
+    LSTATUS Status;
+
+    StringFromGUID2(Guid, Text, ARRAYSIZE(Text));
+    _snwprintf(Path, ARRAYSIZE(Path),
+               L"SYSTEM\\CurrentControlSet\\Control\\Network\\{4D36E972-E325-11CE-BFC1-08002BE10318}\\%ls\\Connection",
+               Text);
+    Status = RegSetKeyValueW(HKEY_LOCAL_MACHINE, Path, L"Name", REG_SZ, Name, (wcslen(Name) + 1) * sizeof(WCHAR));
+    return HRESULT_FROM_WIN32(Status);
+}
+
+static
+HRESULT
+RenameConnection(
+    _In_ const GUID *Guid,
+    _In_ PCWSTR Name)
+{
+    INetConnectionManager *Manager;
+    IEnumNetConnection *Enum;
+    INetConnection *Connection;
+    NETCON_PROPERTIES *Properties;
+    HRESULT hr, Renamed = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    ULONG Fetched;
+
+    hr = CoCreateInstance(&CLSID_ConnectionManager, NULL, CLSCTX_ALL, &IID_INetConnectionManager, (PVOID *)&Manager);
+    /* TODO: Remove when LiberNT has the connection manager as a COM class */
+    if (hr == REGDB_E_CLASSNOTREG)
+        return RenameInRegistry(Guid, Name);
+    if (FAILED(hr))
+        return hr;
+    hr = INetConnectionManager_EnumConnections(Manager, NCME_DEFAULT, &Enum);
+    INetConnectionManager_Release(Manager);
+    if (FAILED(hr))
+        return hr;
+    while (IEnumNetConnection_Next(Enum, 1, &Connection, &Fetched) == S_OK)
+    {
+        if (INetConnection_GetProperties(Connection, &Properties) == S_OK)
+        {
+            if (IsEqualGUID(&Properties->guidId, Guid))
+                Renamed = INetConnection_Rename(Connection, Name);
+            CoTaskMemFree(Properties->pszwName);
+            CoTaskMemFree(Properties->pszwDeviceName);
+            CoTaskMemFree(Properties);
+        }
+        INetConnection_Release(Connection);
+    }
+    IEnumNetConnection_Release(Enum);
+    return Renamed;
+}
+
+static
+VOID
+TestLongAlias(VOID)
+{
+    WCHAR Alias[121], Command[192];
+    MIB_IF_ROW2 If = {0}, Renamed = {0};
+    ULONG Index;
+    DWORD Result;
+    HRESULT hr;
+
+    Result = GetBestInterface(inet_addr("198.51.100.1"), &If.InterfaceIndex);
+    if (Result != NO_ERROR || GetIfEntry2(&If) != NO_ERROR)
+    {
+        skip("No interface to rename, error %lu\n", Result);
+        return;
+    }
+
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "CoInitializeEx returned 0x%lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = CoInitializeSecurity(NULL, -1, NULL, NULL, RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE, NULL,
+                              EOAC_NONE, NULL);
+    ok(hr == S_OK, "CoInitializeSecurity returned 0x%lx\n", hr);
+
+    for (Index = 0; Index < ARRAYSIZE(Alias) - 1; Index++)
+        Alias[Index] = 0x3042 + Index % 2 * 2;
+    Alias[Index] = UNICODE_NULL;
+
+    hr = RenameConnection(&If.InterfaceGuid, Alias);
+    ok(hr == S_OK, "Renaming the connection returned 0x%lx\n", hr);
+    if (hr == S_OK)
+    {
+        Renamed.InterfaceIndex = If.InterfaceIndex;
+        Result = GetIfEntry2(&Renamed);
+        ok(Result == NO_ERROR && !wcscmp(Renamed.Alias, Alias), "The alias is '%ls', error %lu\n", Renamed.Alias,
+           Result);
+        TestInterfaces(L"interface ipv4 show interfaces", AF_INET, 0);
+        _snwprintf(Command, ARRAYSIZE(Command), L"interface ipv4 show interfaces \"%ls\" level=normal", Alias);
+        TestInterfaces(Command, AF_INET, If.InterfaceIndex);
+
+        hr = RenameConnection(&If.InterfaceGuid, If.Alias);
+        ok(hr == S_OK, "Restoring the name of the connection returned 0x%lx\n", hr);
+    }
+    CoUninitialize();
+}
+
 START_TEST(ipv4)
 {
     TestInterfaces(L"interface ipv4 show interfaces", AF_INET, 0);
@@ -205,4 +311,5 @@ START_TEST(ipv4)
     TestInterfaces(L"interface ipv4 show interface", AF_INET, 0);
     TestArguments(L"ipv4", AF_INET);
     TestArguments(L"ipv6", AF_INET6);
+    TestLongAlias();
 }
