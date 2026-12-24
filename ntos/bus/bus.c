@@ -198,6 +198,18 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
             return Status;
     }
     KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    /* LbpConfigurePci wakes a PCI function, which has registers to get back as well */
+    if (!Device->Fdo && !Device->Pci && Device->Node && Device->PowerState > PowerDeviceD0)
+    {
+        Status = LbpSetPower(Device, PowerDeviceD0);
+        if (!NT_SUCCESS(Status))
+        {
+            Device->Started = FALSE;
+            KeReleaseMutex(&Device->Lock, FALSE);
+            return Status;
+        }
+        ASSERT(Device->PowerState == PowerDeviceD0);
+    }
     if (Device->Fdo && !Device->Started && IsListEmpty(&Device->Children))
     {
         Status = Device->Pci ? LbpDiscoverPci(Device) : LbpDiscoverAcpi(Device, Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
