@@ -13,6 +13,7 @@
 #include <libernt/lnttheme.h>
 #include <uxtheme.h>
 #include <vssym32.h>
+#include "backdrop.h"
 
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 typedef HRESULT (WINAPI *PFN_DWM_GET_ATTRIBUTE)(HWND, DWORD, PVOID, DWORD);
@@ -397,6 +398,77 @@ START_TEST(SettingsGlassText)
     CheckGlassLabel(L"Breeze", NULL, pFlush);
     CheckGlassLabel(L"Oxygen Light", NULL, pFlush);
     CheckGlassLabel(L"LiberNT", L"Light", pFlush);
+    RestoreGlassState(&State);
+}
+
+START_TEST(SettingsAeroText)
+{
+    ANIMATIONINFO Still = { sizeof(Still), 0 };
+    WCHAR Path[MAX_PATH];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Info;
+    GLASS_STATE State;
+    HWND Window, Tree, Backdrop;
+
+    if (SettingsAlreadyOpen())
+        return;
+    SaveGlassState(&State);
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
+    ok(ChooseGlassTheme(L"Frutiger Aero") == 0, "The Frutiger Aero theme could not be chosen\n");
+    GetWindowsDirectoryW(Path, _countof(Path));
+    lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
+    if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
+    {
+        skip("systemsettings.exe did not start: %lu\n", GetLastError());
+        RestoreGlassState(&State);
+        return;
+    }
+    WaitForInputIdle(Info.hProcess, INFINITE);
+    Window = FindLaunchedSettings(Info.dwProcessId);
+    Tree = Window ? FindWindowExW(Window, NULL, L"SysTreeView32", NULL) : NULL;
+    ok(Tree != NULL, "Under Frutiger Aero the Settings navigation list is missing\n");
+    if (Tree)
+    {
+        const UINT Dpi = GetDpiForWindow(Window);
+        const LONG Row = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
+        LONG Darkest = 1000, Lightest = -1;
+        POINT Origin = { 0, 0 };
+        RECT Client;
+
+        SetWindowPos(Window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        Backdrop = PlaceBackdrop(Window, MulDiv(100, Dpi, 96));
+        GetClientRect(Tree, &Client);
+        ClientToScreen(Tree, &Origin);
+        SetCursorPos(Origin.x + Client.right + MulDiv(200, Dpi, 96), Origin.y + Client.bottom);
+        RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        if (Backdrop && WaitForFrames())
+        {
+            HDC Dc = GetDC(NULL);
+
+            for (LONG Y = Row + 1; Y < 2 * Row - MulDiv(3, Dpi, 96); Y++)
+            {
+                for (LONG X = MulDiv(42, Dpi, 96); X < Client.right - MulDiv(20, Dpi, 96); X++)
+                {
+                    LONG Light = Luma(GetPixel(Dc, Origin.x + X, Origin.y + Y));
+
+                    Darkest = min(Darkest, Light);
+                    Lightest = max(Lightest, Light);
+                }
+            }
+            ReleaseDC(NULL, Dc);
+        }
+        ok(Lightest - Darkest >= 128,
+           "Under Frutiger Aero the second navigation label spans luma %ld to %ld over a black window\n", Darkest, Lightest);
+        if (Backdrop)
+            DestroyWindow(Backdrop);
+    }
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    else
+        TerminateProcess(Info.hProcess, 1);
+    WaitForSingleObject(Info.hProcess, INFINITE);
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
     RestoreGlassState(&State);
 }
 

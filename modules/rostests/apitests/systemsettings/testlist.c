@@ -23,6 +23,7 @@ extern void func_SettingsColdFocus(void);
 extern void func_SettingsCrumbs(void);
 extern void func_SettingsGlassBand(void);
 extern void func_SettingsGlassText(void);
+extern void func_SettingsAeroText(void);
 extern void func_SettingsDefaultBand(void);
 extern void func_SettingsEarzuText(void);
 extern void func_SettingsHero(void);
@@ -63,6 +64,7 @@ const struct test winetest_testlist[] =
     { "SettingsCrumbs", func_SettingsCrumbs },
     { "SettingsGlassBand", func_SettingsGlassBand },
     { "SettingsGlassText", func_SettingsGlassText },
+    { "SettingsAeroText", func_SettingsAeroText },
     { "SettingsDefaultBand", func_SettingsDefaultBand },
     { "SettingsEarzuText", func_SettingsEarzuText },
     { "SettingsHero", func_SettingsHero },

@@ -539,7 +539,7 @@ protected:
             if (old)
                 ImageList_Destroy(old);
             SendMessageW(m_NavTree, TVM_SETBKCOLOR, 0,
-                         GetPropW(m_hwnd, DWM_PROP_BACKDROP_COLOR) ? RGB(0, 0, 0) : Glass(GlassTone::Clear));
+                         GetPropW(m_hwnd, DWM_PROP_BACKDROP_COLOR) && !ClearGlass() ? RGB(0, 0, 0) : Glass(GlassTone::Clear));
             SendMessageW(m_NavTree, TVM_SETTEXTCOLOR, 0, Glass(GlassTone::Text));
             SendMessageW(m_NavTree, WM_SETFONT, (WPARAM)m_Theme.Font(TextStyle::Body), TRUE);
         }
@@ -606,7 +606,7 @@ protected:
         if (IntersectRect(&part, &glass, &paint))
             canvas.Fill(part, GlassBackground());
         if (m_Theme.CaptionGlass() && IntersectRect(&part, &band, &paint))
-            canvas.Fill(part, GlassBackground());
+            canvas.Fill(part, GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA) ? SHELLFRAME_TRANSPARENT : Glass(GlassTone::Clear));
         PaintPanel(canvas, client, paint);
         if (IntersectRect(&part, &caption, &paint))
             PaintCaption(canvas);
@@ -4484,7 +4484,7 @@ private:
                 int ink = m_Theme.IsDark() ? 255 : 0;
                 int amount = m_Theme.IsDark() ? (selected ? 0x17 : 0x11) : (selected ? 0x0F : 0x0B);
 
-                if (GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA))
+                if (GlassBackground() == SHELLFRAME_TRANSPARENT)
                     canvas.GlassFill(pill, m_Theme.ScaleF(5.0f), RGB(ink, ink, ink), (BYTE)amount);
                 else
                     FillRoundSmooth(hdc, pill, m_Theme.ScaleF(5.0f),
@@ -4514,9 +4514,25 @@ private:
         return CDRF_DODEFAULT;
     }
 
+    /* The Aero blend is too clear to read text on, so the sidebar is solid under it */
+    bool ClearGlass() const
+    {
+        return ((ULONG_PTR)GetPropW(m_hwnd, DWM_PROP_BACKDROP_GLASS) & DWM_BACKDROP_GLASS_GLOW) != 0;
+    }
+
+    COLORREF Glass(GlassTone tone) const
+    {
+        return ClearGlass() ? GlassToneColor(m_Theme, m_Theme.Colors().Window, tone) : FrameWindow::Glass(tone);
+    }
+
+    COLORREF GlassTint(BYTE opacity) const
+    {
+        return ClearGlass() ? GlassTintColor(m_Theme, m_Theme.Colors().Window, opacity) : FrameWindow::GlassTint(opacity);
+    }
+
     COLORREF GlassBackground() const
     {
-        return GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA) ? SHELLFRAME_TRANSPARENT : Glass(GlassTone::Clear);
+        return GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA) && !ClearGlass() ? SHELLFRAME_TRANSPARENT : Glass(GlassTone::Clear);
     }
 
     /* The spec composes the search field's fill and border onto the glass instead of painting them opaque */
