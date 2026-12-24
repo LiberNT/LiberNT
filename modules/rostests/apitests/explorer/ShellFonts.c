@@ -74,7 +74,39 @@ static BOOL Apply(HWND Tray, HWND Start, NONCLIENTMETRICSW *Metrics)
     return TRUE;
 }
 
-static void CheckSession(void)
+static void CheckEditHeight(HWND Edit, HDC Dc, INT Dpi, const NONCLIENTMETRICSW *Metrics)
+{
+    const UINT Flags = SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW;
+    RECT Original, Format = {0}, Restored;
+    LOGFONTW Face;
+    LONG Width, Height, Expected;
+
+    /* Explorer owns the HFONT. The single-line edit reports its line height
+     * through EM_GETRECT, clipped to the client area until Start is laid out. */
+    Expected = Measure(Dc, ShellMenuFont(Metrics, Dpi, &Face), -MulDiv(16, Dpi, 96));
+    if (!Expected || !GetWindowRect(Edit, &Original))
+    {
+        ok(FALSE, "Cannot measure the Start edit\n");
+        return;
+    }
+    Width = Original.right - Original.left;
+    Height = Original.bottom - Original.top;
+    if (!SetWindowPos(Edit, NULL, 0, 0, Width, 2 * Expected, Flags))
+    {
+        ok(FALSE, "Cannot expand the Start edit\n");
+        return;
+    }
+    SendMessageW(Edit, EM_GETRECT, 0, (LPARAM)&Format);
+    ok(SetWindowPos(Edit, NULL, 0, 0, Width, Height, Flags) &&
+       GetWindowRect(Edit, &Restored) && EqualRect(&Original, &Restored),
+       "Failed to restore the Start edit rectangle\n");
+    trace("Start edit line height %ld, expected %ld at %d DPI\n",
+          Format.bottom - Format.top, Expected, Dpi);
+    ok(Format.bottom - Format.top == Expected, "Start edit line height %ld, expected %ld\n",
+       Format.bottom - Format.top, Expected);
+}
+
+static void CheckSession(HDC Dc)
 {
     HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
     HWND Start = FindWindowW(L"StartMenu2", NULL);
@@ -113,6 +145,7 @@ static void CheckSession(void)
     ok(Apply(Tray, Start, &Metrics), "Failed to set menu font\n");
     Changed = SendMessageW(Edit, WM_GETFONT, 0, 0);
     ok(Changed && Changed != Initial, "Start retained the old font\n");
+    CheckEditHeight(Edit, Dc, Dpi, &Metrics);
     GetClientRect(Clock, &Large);
     ok(Small.right == Large.right, "Menu font changed clock width\n");
     Metrics.lfCaptionFont.lfHeight = -MulDiv(16, Dpi, 96);
@@ -143,7 +176,7 @@ START_TEST(ShellFonts)
             CheckLayout(Dc, Dpi, 12, 16);
             CheckLayout(Dc, Dpi, 20, 20);
         }
+        CheckSession(Dc);
         DeleteDC(Dc);
     }
-    CheckSession();
 }
