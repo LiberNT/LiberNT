@@ -81,7 +81,7 @@ template <typename T> static T Get(const UCHAR *Data)
 struct Disk
 {
     struct Run { ULONGLONG Vcn, Lcn, Length; bool Sparse; };
-    struct Piece { ULONG Type; std::u16string Name; ULONGLONG FirstVcn, LastVcn; ULONG Record; std::vector<Run> Runs; };
+    struct Piece { ULONG Type; std::u16string Name; ULONGLONG FirstVcn, LastVcn; ULONG Record; std::vector<Run> Runs; Bytes Value; };
 
     const Bytes &Image;
     std::vector<ULONGLONG> MftClusters;
@@ -153,7 +153,7 @@ struct Disk
 
     static Piece Describe(const UCHAR *Attribute, ULONG Number)
     {
-        Piece Result = { Get<ULONG>(Attribute), {}, 0, 0, Number, {} };
+        Piece Result = { Get<ULONG>(Attribute), {}, 0, 0, Number, {}, {} };
         for (unsigned Index = 0; Index < Attribute[9]; ++Index)
             Result.Name += (char16_t)Get<USHORT>(Attribute + Get<USHORT>(Attribute + 10) + 2 * Index);
         if (Attribute[8])
@@ -161,6 +161,11 @@ struct Disk
             Result.FirstVcn = Get<ULONGLONG>(Attribute + 0x10);
             Result.LastVcn = Get<ULONGLONG>(Attribute + 0x18);
             Result.Runs = Decode(Attribute);
+        }
+        else
+        {
+            const UCHAR *Value = Attribute + Get<USHORT>(Attribute + 0x14);
+            Result.Value.assign(Value, Value + Get<ULONG>(Attribute + 0x10));
         }
         return Result;
     }
@@ -196,6 +201,40 @@ struct Disk
             }
         Data.resize((size_t)Length);
         return Data;
+    }
+
+    /* Windows 11 does not list the names behind an index block that has none, and chkdsk calls it an error */
+    void IndexNode(ULONG Number, const UCHAR *Header, size_t Space, const Bytes &Blocks, unsigned Level, unsigned &Leaves, std::set<ULONGLONG> &Seen)
+    {
+        const std::string Name = "the index of file " + std::to_string(Number);
+        const ULONG End = Get<ULONG>(Header + 4);
+        unsigned Names = 0;
+        for (ULONG Offset = Get<ULONG>(Header); Offset + 0x10 <= End && End <= Space;)
+        {
+            const UCHAR *Entry = Header + Offset;
+            const USHORT Length = Get<USHORT>(Entry + 8), Flags = Get<USHORT>(Entry + 12);
+            if (Length < 0x10 || Offset + Length > End)
+                break;
+            if (Flags & 1)
+            {
+                const ULONGLONG Block = Get<ULONGLONG>(Entry + Length - 8);
+                if (Block * Cluster + Cluster > Blocks.size() || std::memcmp(&Blocks[Block * Cluster], "INDX", 4) || !Seen.insert(Block).second)
+                    return Fault(Name + " links to block " + Hex(Block));
+                Bytes Child(&Blocks[Block * Cluster], &Blocks[Block * Cluster] + Cluster);
+                for (ULONG Sector = 1; Sector <= Cluster / SectorSize; ++Sector)
+                    std::memcpy(&Child[Sector * SectorSize - 2], &Child[Get<USHORT>(&Child[4]) + 2 * Sector], 2);
+                IndexNode(Number, &Child[0x18], Cluster - 0x18, Blocks, Level + 1, Leaves, Seen);
+            }
+            else if (!Leaves)
+                Leaves = Level;
+            else if (Leaves != Level)
+                return Fault(Name + " has names of the last level on level " + std::to_string(Level) + " and on " + std::to_string(Leaves));
+            if (Flags & 2)
+                return Names || Level == 1 ? void() : Fault(Name + " has a block without a name on level " + std::to_string(Level));
+            ++Names;
+            Offset += Length;
+        }
+        Fault(Name + " has a broken block");
     }
 
     /* every attribute of a file, through its attribute list */
@@ -304,8 +343,16 @@ struct Disk
                 continue;
             }
             std::map<std::pair<ULONG, std::u16string>, ULONGLONG> Next;
+            Bytes Root, Blocks;
             for (const Piece &Part : File(Number, Data, &Used))
             {
+                if (Part.Name == u"$I30" && Part.Type == TypeIndexRoot)
+                    Root = Part.Value;
+                if (Part.Name == u"$I30" && Part.Type == TypeIndexAllocation)
+                {
+                    const Bytes More = ReadRuns(Part.Runs, (Part.LastVcn + 1 - Part.FirstVcn) * Cluster);
+                    Blocks.insert(Blocks.end(), More.begin(), More.end());
+                }
                 if (Number == 8 && !Part.Name.empty())
                     continue;
                 Claim(Number, Part);
@@ -317,6 +364,12 @@ struct Disk
                 Expected = Part.LastVcn + 1;
                 if (Number == 6 && Part.Type == TypeData)
                     Bitmap = ReadRuns(Part.Runs, Owned.size() / 8);
+            }
+            if (Root.size() > 0x20)
+            {
+                unsigned Leaves = 0;
+                std::set<ULONGLONG> Seen;
+                IndexNode(Number, &Root[0x10], Root.size() - 0x10, Blocks, 1, Leaves, Seen);
             }
         }
         for (ULONG Number : Extensions)
@@ -656,6 +709,22 @@ static void Run(const Case &Test, const Bytes &Prepared)
                 Test.Name.c_str(), Log.size(), MostLost, MostOrphans, Undone, Done);
 }
 
+static void Fill(int Left)
+{
+    Need(NT_SUCCESS(Create(u"\\", u"rest")), "create the last file");
+    for (ULONG Index = 0; FreeClusters() > Left; ++Index)
+    {
+        const std::u16string Name = u"rest" + std::u16string(1, (char16_t)(u'a' + Index / 26)) + std::u16string(1, (char16_t)(u'a' + Index % 26));
+        PNtfsFileRecord Rest = nullptr;
+        Need(Index < 600 && NT_SUCCESS(Create(u"\\", Name)) && (Rest = Lookup(u"\\" + Name)) != nullptr, "create a file that takes the rest");
+        for (ULONGLONG Size = Cluster; FreeClusters() > Left && Size <= 200 * Cluster; Size += Cluster)
+            if (!NT_SUCCESS(NtfsFileRecordSetFileAllocationSize(Rest, TypeData, nullptr, Size)))
+                break;
+        NtfsFileRecordDestroy(Rest);
+    }
+    Need(FreeClusters() == Left, "fill the volume");
+}
+
 /* the volume has only a few free clusters left, down to none: the operation works or leaves everything as it was */
 static void RunFull(const Case &Test, const Bytes &Prepared)
 {
@@ -666,18 +735,7 @@ static void RunFull(const Case &Test, const Bytes &Prepared)
         WriteImage(Prepared);
         Need(Mount(false), "mount the volume");
         Test.Setup();
-        Need(NT_SUCCESS(Create(u"\\", u"rest")), "create the last file");
-        for (ULONG Index = 0; FreeClusters() > Left; ++Index)
-        {
-            const std::u16string Name = u"rest" + std::u16string(1, (char16_t)(u'a' + Index / 26)) + std::u16string(1, (char16_t)(u'a' + Index % 26));
-            PNtfsFileRecord Rest = nullptr;
-            Need(Index < 600 && NT_SUCCESS(Create(u"\\", Name)) && (Rest = Lookup(u"\\" + Name)) != nullptr, "create a file that takes the rest");
-            for (ULONGLONG Size = Cluster; FreeClusters() > Left && Size <= 200 * Cluster; Size += Cluster)
-                if (!NT_SUCCESS(NtfsFileRecordSetFileAllocationSize(Rest, TypeData, nullptr, Size)))
-                    break;
-            NtfsFileRecordDestroy(Rest);
-        }
-        Need(FreeClusters() == Left, "fill the volume");
+        Fill(Left);
         Unmount();
         const Bytes Base = ReadImage();
         const Disk First(Base);
@@ -812,6 +870,136 @@ static std::vector<Case> FileCases()
     return Cases;
 }
 
+static std::u16string Entry(unsigned Index)
+{
+    return u"\\folder\\" + Number(Index) + std::u16string(196, u'n');
+}
+
+/* a folder with an index in several records, right before a file that makes the index larger */
+static std::vector<Case> FolderCases(const Bytes &Prepared, Bytes &Folder)
+{
+    std::vector<std::u16string> Names;
+    Where = "folder, preparation";
+    WriteImage(Prepared);
+    Need(Mount(false), "mount the volume");
+    Need(Good(Create(u"\\", u"folder", true)), "create the folder");
+    Bytes Previous;
+    for (unsigned Index = 0;; ++Index)
+    {
+        Need(Index < 3000, "the index stays in one record");
+        const bool Look = Index % 32 == 0;
+        if (Look && Holders(u"\\folder", u"$I30", TypeIndexAllocation).size() > 2)
+            break;
+        Need(Good(Create(u"\\folder", Entry(Index).substr(8))), "create a file in the folder");
+        Names.push_back(Entry(Index));
+    }
+    std::printf("folder: %zu files\n", Names.size());
+    Unmount();
+    Folder = ReadImage();
+    std::vector<Case> Cases;
+    const unsigned Count = (unsigned)Names.size();
+    Cases.push_back({ "folder, 12 files more", u"\\folder", u"", [] {}, [=]
+    {
+        NTSTATUS Status = STATUS_SUCCESS;
+        for (unsigned Index = 0; Index < 12 && NT_SUCCESS(Status); ++Index)
+            Status = Create(u"\\folder", Entry(Count + Index).substr(8));
+        return Status;
+    }, Names });
+    std::vector<std::u16string> Rest(Names.begin(), Names.end() - 12);
+    Cases.push_back({ "folder, 12 files deleted", u"\\folder", u"", [] {}, [=]
+    {
+        NTSTATUS Status = STATUS_SUCCESS;
+        for (unsigned Index = 0; Index < 12 && NT_SUCCESS(Status); ++Index)
+            Status = Delete(Entry(Count - 1 - Index));
+        return Status;
+    }, Rest });
+    std::vector<std::u16string> Scattered, Others;
+    for (unsigned Index = 0; Index < Count; ++Index)
+        (Index % 61 == 17 ? Scattered : Others).push_back(Names[Index]);
+    Cases.push_back({ "folder, scattered files deleted", u"\\folder", u"", [] {}, [=]
+    {
+        NTSTATUS Status = STATUS_SUCCESS;
+        for (size_t Index = 0; Index < Scattered.size() && NT_SUCCESS(Status); ++Index)
+            Status = Delete(Scattered[Index]);
+        return Status;
+    }, Others });
+    return Cases;
+}
+
+/* a folder whose index has three levels, with long and short names, that loses most of them */
+static std::vector<Case> ShrinkingFolderCases(bool NoSpace)
+{
+    std::vector<Case> Cases;
+    static const unsigned Count = 96;
+    const auto Name = [](unsigned Index) { return Number(Index) + std::u16string(Index % 5 == 2 ? 20 : 170 + Index * 37 % 80, u'n'); };
+    const auto Add = [&](unsigned Left, const char *What, const std::function<unsigned(unsigned)> &Order)
+    {
+        std::vector<std::u16string> Kept;
+        for (unsigned Index = Count - Left; Index < Count; ++Index)
+            Kept.push_back(u"\\folder\\" + Name(Order(Index)));
+        Cases.push_back({ "shrinking folder, " + std::to_string(Left) + " left, " + What + (NoSpace ? ", no space" : ""), u"\\folder", u"", [=]
+        {
+            Need(Good(Create(u"\\", u"folder", true)), "create the folder");
+            for (unsigned Index = 0; Index < Count; ++Index)
+                Need(Good(Create(u"\\folder", Name(Index * 35 % Count))), "create a file in the folder");
+            for (unsigned Index = 0; Index < Count - Left - 24; ++Index)
+                Need(Good(Delete(u"\\folder\\" + Name(Order(Index)))), "delete a file of the folder");
+            if (NoSpace)
+                Fill(0);
+        }, [=]
+        {
+            NTSTATUS Status = STATUS_SUCCESS;
+            for (unsigned Index = Count - Left - 24; Index < Count - Left && NT_SUCCESS(Status); ++Index)
+                Status = Delete(u"\\folder\\" + Name(Order(Index)));
+            return Status;
+        }, Kept });
+    };
+    for (unsigned Left : { 72, 36, 12, 1 })
+    {
+        Add(Left, "first names", [](unsigned Index) { return Index; });
+        Add(Left, "last names", [](unsigned Index) { return Count - 1 - Index; });
+        Add(Left, "scattered names", [](unsigned Index) { return Index * 61 % Count; });
+        Add(Left, "every second name first", [](unsigned Index) { return Index < Count / 2 ? 2 * Index + 1 : 2 * Index - Count; });
+    }
+    return Cases;
+}
+
+/* a folder with two index blocks and one short name between them in the root, which has no room for a long one, on a volume without a free cluster */
+static std::vector<Case> SmallFolderCases()
+{
+    std::vector<Case> Cases;
+    static const std::u16string Folder = u"folder" + std::u16string(40, u'n');
+    const auto Add = [&](const char *What, unsigned Count, const std::map<unsigned, unsigned> &Lengths, const std::vector<unsigned> &First, unsigned Last)
+    {
+        const auto Name = [=](unsigned Index) { return Number(Index) + std::u16string(Lengths.count(Index) ? Lengths.at(Index) : 215, u'n'); };
+        std::vector<std::u16string> Kept;
+        for (unsigned Index = 0; Index < Count; ++Index)
+            if (std::find(First.begin(), First.end(), Index) == First.end() && Index != Last)
+                Kept.push_back(u"\\" + Folder + u"\\" + Name(Index));
+        Cases.push_back({ std::string("small folder, ") + What + ", no space", u"\\" + Folder, u"", [=]
+        {
+            Need(Good(Create(u"\\", Folder, true)), "create the folder");
+            for (unsigned Index = 0; Index < Count; ++Index)
+                Need(Good(Create(u"\\" + Folder, Name(Index))), "create a file in the folder");
+            for (unsigned Index : First)
+                Need(Good(Delete(u"\\" + Folder + u"\\" + Name(Index))), "delete a file of the folder");
+            Fill(0);
+        }, [=]
+        {
+            return Delete(u"\\" + Folder + u"\\" + Name(Last));
+        }, Kept });
+    };
+    /* the ninth name splits the first block at name 4 */
+    Add("the name in the root goes and a later one takes its place", 9, { { 4, 4 }, { 1, 99 }, { 6, 95 } }, {}, 4);
+    Add("the name in the root goes and an earlier one takes its place", 9, { { 4, 4 }, { 1, 95 }, { 6, 99 } }, {}, 4);
+    Add("the name in the root goes and no other one fits there", 9, { { 4, 4 } }, {}, 4);
+    Add("the first block loses its last name", 9, { { 4, 4 } }, { 0, 1, 2 }, 3);
+    Add("the first block loses its last name and the second one is full", 12, { { 4, 4 }, { 7, 95 } }, { 0, 1, 2 }, 3);
+    Add("the first block loses its last name and no other one fits in the root", 12, { { 4, 4 } }, { 0, 1, 2 }, 3);
+    Add("the second block loses its last name", 9, { { 4, 4 } }, { 8, 7, 6 }, 5);
+    return Cases;
+}
+
 /* the first index block of a folder that has its attributes in several records, with more and less room in the first one */
 static std::vector<Case> NewFolderCases()
 {
@@ -854,11 +1042,28 @@ int main(int argc, char **argv)
         Group.erase(0, 5);
     Verbose = std::getenv("VERBOSE") != nullptr;
     Where = "preparation";
-    Bytes Prepared = Prepare(argv[1], 0);
+    Bytes Prepared = Prepare(argv[1], Group == "folder" ? 3000 : 0);
     std::vector<Case> Cases;
-    if (Group == "new folder")
+    if (Group == "folder")
+    {
+        Bytes Folder;
+        Cases = FolderCases(Prepared, Folder);
+        Prepared = Folder;
+    }
+    else if (Group == "new folder")
     {
         Cases = NewFolderCases();
+    }
+    else if (Group == "small folder no space")
+    {
+        Cases = SmallFolderCases();
+    }
+    else if (Group.compare(0, 16, "shrinking folder") == 0)
+    {
+        const bool NoSpace = Group.size() > 9 && Group.compare(Group.size() - 9, 9, " no space") == 0;
+        for (const Case &Test : ShrinkingFolderCases(NoSpace))
+            if (Group.size() == 16 || Test.Name.find(Group.substr(16, Group.find(" left") - 11)) != std::string::npos)
+                Cases.push_back(Test);
     }
     else
     {

@@ -232,7 +232,9 @@ if(BUILD_TESTING)
     target_link_libraries(ntfslib_fragmented_power_cut_test PRIVATE ntfslib_linux)
     target_link_options(ntfslib_fragmented_power_cut_test PRIVATE -Wl,--wrap=NtfsWriteVolumeContext)
     foreach(_group "plain file" "plain stream" "compressed file" "sparse file" "sparse stream"
-            "full plain file" "full plain stream" "full compressed file" "full sparse file" "new folder")
+            "full plain file" "full plain stream" "full compressed file" "full sparse file" "folder" "new folder"
+            "shrinking folder 72 left" "shrinking folder 36 left" "shrinking folder 12 left" "shrinking folder 1 left"
+            "shrinking folder 72 left no space" "shrinking folder 36 left no space" "small folder no space" "full shrinking folder")
         string(REPLACE " " "_" _name "${_group}")
         add_test(NAME ntfslib_linux_fragmented_power_cut_${_name} COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/fragmented_power_cut.sh" "$<TARGET_FILE:ntfslib_format_image>"
