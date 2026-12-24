@@ -66,6 +66,12 @@ SettingsScrollWait(void)
         Sleep(USER_TIMER_MINIMUM);
 }
 
+static SETTINGS_WORK
+WaitForMessage(MSG *Message)
+{
+    return GetMessageW(Message, NULL, 0, 0) > 0 ? SettingsWorkMessage : SettingsWorkQuit;
+}
+
 /* A signalled event comes first, then a message, and a frame when nothing else waits */
 SETTINGS_WORK
 SettingsNextWork(const SCROLL_MOTION *Motion, const HANDLE *Events, DWORD Count, MSG *Message)
@@ -76,14 +82,16 @@ SettingsNextWork(const SCROLL_MOTION *Motion, const HANDLE *Events, DWORD Count,
 
         if (Count && WaitForMultipleObjects(Count, Events, FALSE, 0) < WAIT_OBJECT_0 + Count)
             return SettingsWorkEvent;
-        Result = MsgWaitForMultipleObjectsEx(Count, Events, Motion->Running ? 0 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (Result < WAIT_OBJECT_0 + Count)
-            return SettingsWorkEvent;
-        if (Result != WAIT_TIMEOUT && PeekMessageW(Message, NULL, 0, 0, PM_REMOVE))
+        if (PeekMessageW(Message, NULL, 0, 0, PM_REMOVE | PM_NOYIELD))
             return Message->message == WM_QUIT ? SettingsWorkQuit : SettingsWorkMessage;
         if (Motion->Running)
             return SettingsWorkFrame;
+        if (!Count)
+            return WaitForMessage(Message);
+        Result = MsgWaitForMultipleObjectsEx(Count, Events, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (Result < WAIT_OBJECT_0 + Count)
+            return SettingsWorkEvent;
         if (Result == WAIT_FAILED)
-            return GetMessageW(Message, NULL, 0, 0) > 0 ? SettingsWorkMessage : SettingsWorkQuit;
+            return WaitForMessage(Message);
     }
 }

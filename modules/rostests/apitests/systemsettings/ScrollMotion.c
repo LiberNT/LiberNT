@@ -14,7 +14,7 @@
 
 static LONGLONG Clock;
 static HRESULT FlushResult;
-static UINT Flushes, Sleeps;
+static UINT Flushes, Sleeps, Looks, Yields;
 static DWORD Slept;
 
 static BOOL
@@ -45,15 +45,27 @@ CountSleep(DWORD Milliseconds)
     Slept = Milliseconds;
 }
 
+/* A look without PM_NOYIELD releases everybody who waits until the program is idle */
+static BOOL
+CountLook(MSG *Message, HWND Window, UINT First, UINT Last, UINT Flags)
+{
+    Looks++;
+    if (!(Flags & PM_NOYIELD))
+        Yields++;
+    return PeekMessageW(Message, Window, First, Last, Flags);
+}
+
 #define QueryPerformanceCounter StoppedCounter
 #define QueryPerformanceFrequency StoppedFrequency
 #define DwmFlush CountFlush
 #define Sleep CountSleep
+#define PeekMessageW CountLook
 #include "scrollmotion.c"
 #undef QueryPerformanceCounter
 #undef QueryPerformanceFrequency
 #undef DwmFlush
 #undef Sleep
+#undef PeekMessageW
 
 /* Where a page is that was sent from 100 to the target, with so many frames in the tenth of a second */
 static int
@@ -182,6 +194,7 @@ TestWork(void)
     }
     while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE));
 
+    Looks = Yields = 0;
     for (Moves = 0; Moves < 2; Moves++)
     {
         Motion.Running = Moves;
@@ -202,6 +215,7 @@ TestWork(void)
         PostQuitMessage(0);
         ok(SettingsNextWork(&Motion, Events, 2, &Message) == SettingsWorkQuit, "Moving %u: the end of the program was missed\n", Moves);
     }
+    ok(Looks != 0 && Yields == 0, "%u of %u looks for a message called the program idle\n", Yields, Looks);
     CloseHandle(Events[0]);
     CloseHandle(Events[1]);
 }
