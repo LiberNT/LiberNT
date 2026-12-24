@@ -13,6 +13,7 @@ add_executable(dxgi_apitest
     composition_lifetime.cpp
     completion_event.cpp
     driver_error.cpp
+    held_frame.c
     no_compositor.c
     removed_state.cpp
     nt_open_bundle.cpp

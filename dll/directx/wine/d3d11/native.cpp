@@ -8653,6 +8653,8 @@ public:
     HRESULT FillTransport(UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT CarryForward(const DXGI_PRESENT_PARAMETERS *);
     HRESULT Scroll(const DXGI_PRESENT_PARAMETERS *);
+    HRESULT SaveBackBuffer(NativeTexture2D **saved);
+    void RestoreDirtyRects(NativeTexture2D *saved, const DXGI_PRESENT_PARAMETERS *parameters);
     HRESULT QueuePublish(const DWM_DX_SURFACE_EXCHANGE *, const DWM_DCOMP_EXCHANGE *, HANDLE release);
     void CompletePublish(NativePublishRecord *);
     void DrainPublishes();
@@ -9278,7 +9280,7 @@ HRESULT NativeSwapChain::RetirePublication()
         req.Flags = DWM_DCOMP_SURFACE_CLEAR;
         NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
         dcomp_published = false;
-        if (!AllReleased(5000)) return DXGI_ERROR_WAS_STILL_DRAWING;
+        (void)AllReleased(5000);
         return S_OK;
     }
     if (!publication.GlobalShare) return S_OK;
@@ -9291,7 +9293,7 @@ HRESULT NativeSwapChain::RetirePublication()
     HRESULT hr = PublicationToHresult(status);
     if (SUCCEEDED(hr)) ZeroMemory(&publication, sizeof(publication));
     /* DWM releases the retained frames it still holds on its next frame. */
-    if (SUCCEEDED(hr) && !AllReleased(5000)) hr = DXGI_ERROR_WAS_STILL_DRAWING;
+    if (SUCCEEDED(hr)) (void)AllReleased(5000);
     return hr;
 }
 
@@ -9338,6 +9340,39 @@ static bool NativeSubtractRect(RECT *pieces, UINT &count, const RECT &cut)
     return true;
 }
 
+/* What the application drew, kept while the previous frame is copied over all of it. */
+HRESULT NativeSwapChain::SaveBackBuffer(NativeTexture2D **saved)
+{
+    D3D11_TEXTURE2D_DESC saved_desc = buffers[0]->desc;
+    ID3D11Texture2D *created = NULL;
+    saved_desc.MiscFlags = 0;
+    HRESULT hr = device->CreateTexture(&saved_desc, NULL, &created);
+    if (FAILED(hr)) return hr;
+    *saved = static_cast<NativeTexture2D *>(created);
+    device->BeginCall();
+    device->context->CopyResource(created, buffers[0]);
+    return device->operation_error;
+}
+
+void NativeSwapChain::RestoreDirtyRects(NativeTexture2D *saved, const DXGI_PRESENT_PARAMETERS *parameters)
+{
+    for (UINT i = 0; i < parameters->DirtyRectsCount;)
+    {
+        RECT dirty = parameters->pDirtyRects[i];
+        /* A neighbour in the same row joins the copy, so a present of single pixels stays affordable. */
+        for (++i; i < parameters->DirtyRectsCount; ++i)
+        {
+            const RECT &next = parameters->pDirtyRects[i];
+            if (next.top != dirty.top || next.bottom != dirty.bottom || next.left != dirty.right) break;
+            dirty.right = next.right;
+        }
+        D3D11_BOX box = {static_cast<UINT>(dirty.left), static_cast<UINT>(dirty.top), 0,
+                        static_cast<UINT>(dirty.right), static_cast<UINT>(dirty.bottom), 1};
+        for (UINT eye = 0; eye < (desc.Stereo ? 2u : 1u); ++eye)
+            device->context->CopySubresourceRegion(buffers[0], eye, dirty.left, dirty.top, 0, saved, eye, &box);
+    }
+}
+
 HRESULT NativeSwapChain::CarryForward(const DXGI_PRESENT_PARAMETERS *parameters)
 {
     UINT count = desc.BufferCount;
@@ -9356,11 +9391,17 @@ HRESULT NativeSwapChain::CarryForward(const DXGI_PRESENT_PARAMETERS *parameters)
     bool exact = true;
     for (UINT i = 0; exact && i < parameters->DirtyRectsCount; ++i)
         exact = NativeSubtractRect(pieces, pieces_count, parameters->pDirtyRects[i]);
+    NativeTexture2D *saved = NULL;
     if (!exact)
     {
         pieces[0] = stale;
         pieces_count = 1;
-        NativeSubtractRect(pieces, pieces_count, damage);
+        HRESULT hr = SaveBackBuffer(&saved);
+        if (FAILED(hr))
+        {
+            if (saved) saved->Release();
+            return hr;
+        }
     }
     device->BeginCall();
     for (UINT i = 0; i < pieces_count; ++i)
@@ -9370,6 +9411,11 @@ HRESULT NativeSwapChain::CarryForward(const DXGI_PRESENT_PARAMETERS *parameters)
         for (UINT eye = 0; eye < (desc.Stereo ? 2u : 1u); ++eye)
             device->context->CopySubresourceRegion(buffers[0], eye, pieces[i].left, pieces[i].top, 0,
                                                    buffers[count - 1], eye, &box);
+    }
+    if (saved)
+    {
+        RestoreDirtyRects(saved, parameters);
+        saved->Release();
     }
     return device->operation_error;
 }
@@ -9383,15 +9429,17 @@ HRESULT NativeSwapChain::Scroll(const DXGI_PRESENT_PARAMETERS *parameters)
     bool exact = true;
     for (UINT i = 0; exact && i < parameters->DirtyRectsCount; ++i)
         exact = NativeSubtractRect(pieces, pieces_count, parameters->pDirtyRects[i]);
+    NativeTexture2D *saved = NULL;
     if (!exact)
     {
-        RECT dirty = {};
-        for (UINT i = 0; i < parameters->DirtyRectsCount; ++i)
-            UnionRect(&dirty, &dirty, &parameters->pDirtyRects[i]);
         pieces[0] = *parameters->pScrollRect;
         pieces_count = 1;
-        /* FIXME: too many dirty rectangles cut the scroll by their bounds, leaving the scrolled pixels between them */
-        NativeSubtractRect(pieces, pieces_count, dirty);
+        HRESULT hr = SaveBackBuffer(&saved);
+        if (FAILED(hr))
+        {
+            if (saved) saved->Release();
+            return hr;
+        }
     }
     device->BeginCall();
     for (UINT i = 0; i < pieces_count; ++i)
@@ -9403,6 +9451,11 @@ HRESULT NativeSwapChain::Scroll(const DXGI_PRESENT_PARAMETERS *parameters)
         for (UINT eye = 0; eye < (desc.Stereo ? 2u : 1u); ++eye)
             device->context->CopySubresourceRegion(buffers[0], eye, pieces[i].left, pieces[i].top, 0,
                                                    buffers[count - 1], eye, &box);
+    }
+    if (saved)
+    {
+        RestoreDirtyRects(saved, parameters);
+        saved->Release();
     }
     return device->operation_error;
 }
@@ -9738,7 +9791,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     {
         return PublishDComp(texture);
     }
-    /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+    /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
     else if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
     {
         exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
