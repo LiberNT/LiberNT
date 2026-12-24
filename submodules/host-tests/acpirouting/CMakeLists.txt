@@ -20,3 +20,4 @@ target_compile_options(acpi_pci_link_resume PRIVATE -Wall -Wextra -Wno-unused-pa
 add_test(NAME acpi.pci_link_resume COMMAND acpi_pci_link_resume)
 
 host_c_test(NAME acpi.debugger_path_type SOURCE t_debugger_path_type.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
+host_c_test(NAME acpi.pci_wake_state SOURCE t_pci_wake_state.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)

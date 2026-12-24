@@ -192,7 +192,7 @@ AcpiWakeQueryCapabilities(
             Capabilities->DeviceWake = (DEVICE_POWER_STATE)(PowerDeviceD0 + Value);
         }
         if (Capabilities->DeviceWake == PowerDeviceUnspecified)
-            Capabilities->DeviceWake = PowerDeviceD0;
+            Capabilities->DeviceWake = PowerDeviceD3;
     }
 
     Capabilities->WakeFromD0 = TRUE;
