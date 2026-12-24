@@ -16,6 +16,7 @@
 #define SCRATCH_LABEL L"LNTFMTTEST"
 #define FORMAT_LABEL L"LNTFMTNTFS"
 #define MAX_COMMANDS 64
+#define DISKPART_TIMEOUT 60000
 
 typedef VOID (NTAPI *PFORMATEX)(PWCHAR, FMIFS_MEDIA_FLAG, PWCHAR, PWCHAR, BOOLEAN, ULONG, PFMIFSCALLBACK);
 
@@ -110,8 +111,10 @@ CheckPartitionType(
     if (After.PartitionStyle == PARTITION_STYLE_MBR)
         ok(After.Mbr.PartitionType == ExpectedMbrType, "%ls: partition type is 0x%02x, expected 0x%02x\n",
            What, After.Mbr.PartitionType, ExpectedMbrType);
-    else
+    else if (After.PartitionStyle == PARTITION_STYLE_GPT)
         ok(IsEqualGUID(&After.Gpt.PartitionType, &Before->Gpt.PartitionType), "%ls: GPT partition type changed\n", What);
+    else
+        ok(FALSE, "%ls: unexpected partition style %d\n", What, After.PartitionStyle);
 }
 
 static VOID
@@ -246,7 +249,9 @@ DiskpartSetsPartitionType(
     _In_ PCWSTR FileSystem,
     _In_ BYTE Expected)
 {
+    WCHAR Root[] = L"?:\\";
     WCHAR Device[] = L"\\\\.\\?:";
+    WCHAR NewFileSystem[MAX_PATH + 1];
     WCHAR What[32];
     WCHAR Temp[MAX_PATH + 1];
     WCHAR Script[MAX_PATH];
@@ -260,10 +265,12 @@ DiskpartSetsPartitionType(
     HANDLE File;
     HANDLE Sink;
     DWORD Written = 0;
-    DWORD Exit = 0xFFFFFFFF;
+    DWORD Wait;
+    DWORD Exit;
     BOOL Ret;
     int Length;
 
+    Root[0] = Letter;
     Device[4] = Letter;
     _snwprintf(What, ARRAYSIZE(What) - 1, L"diskpart %ls", FileSystem);
     What[ARRAYSIZE(What) - 1] = UNICODE_NULL;
@@ -322,18 +329,38 @@ DiskpartSetsPartitionType(
     Startup.hStdError = Sink;
     Ret = CreateProcessW(NULL, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process);
     ok(Ret, "%ls: CreateProcess failed, error %lu\n", What, GetLastError());
-    if (Ret)
-    {
-        WaitForSingleObject(Process.hProcess, INFINITE);
-        GetExitCodeProcess(Process.hProcess, &Exit);
-        CloseHandle(Process.hThread);
-        CloseHandle(Process.hProcess);
-    }
     CloseHandle(Sink);
+    if (!Ret)
+    {
+        DeleteFileW(Script);
+        return;
+    }
+    CloseHandle(Process.hThread);
+
+    Wait = WaitForSingleObject(Process.hProcess, DISKPART_TIMEOUT);
+    ok(Wait == WAIT_OBJECT_0, "%ls: waiting for diskpart returned %lu, error %lu\n", What, Wait, GetLastError());
+    if (Wait != WAIT_OBJECT_0)
+    {
+        TerminateProcess(Process.hProcess, 1);
+        CloseHandle(Process.hProcess);
+        DeleteFileW(Script);
+        return;
+    }
+    Ret = GetExitCodeProcess(Process.hProcess, &Exit);
+    ok(Ret, "%ls: GetExitCodeProcess failed, error %lu\n", What, GetLastError());
+    CloseHandle(Process.hProcess);
     DeleteFileW(Script);
     if (!Ret)
         return;
     ok(Exit == 0, "%ls: diskpart exited with %lu\n", What, Exit);
+    if (Exit != 0)
+        return;
+
+    Ret = GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, NewFileSystem, ARRAYSIZE(NewFileSystem));
+    ok(Ret, "%ls: GetVolumeInformation failed, error %lu\n", What, GetLastError());
+    if (!Ret)
+        return;
+    ok(wcscmp(NewFileSystem, FileSystem) == 0, "%ls: file system is %ls\n", What, NewFileSystem);
 
     CheckPartitionType(Device, What, &Before, Expected);
 }
