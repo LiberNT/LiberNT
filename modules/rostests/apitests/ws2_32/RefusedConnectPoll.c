@@ -109,36 +109,43 @@ static void TestPendingPoll(const struct sockaddr_in *Address, SHORT Wanted, SHO
 {
     struct sockaddr_in WakeAddress = { AF_INET };
     int Length = sizeof(WakeAddress), Error, Result;
+    DWORD Wait;
     struct timeval Limit = { LIMIT / 1000 };
     u_long NonBlocking = 1;
-    POLL_CALL Call = { 0 };
     BOOL Pending = FALSE;
+    ULONGLONG End;
+    POLL_CALL *Call;
     HANDLE Thread;
     fd_set Failed;
 
+    Call = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Call));
+    ok(Call != NULL, "no memory for the poll\n");
+    if (!Call)
+        return;
     WakeAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    Call.Poll[0].fd = socket(AF_INET, SOCK_STREAM, 0);
-    Call.Poll[0].events = Wanted;
-    Call.Poll[1].fd = socket(AF_INET, SOCK_DGRAM, 0);
-    Call.Poll[1].events = POLLRDNORM;
-    if (Call.Poll[0].fd == INVALID_SOCKET || Call.Poll[1].fd == INVALID_SOCKET ||
-        ioctlsocket(Call.Poll[0].fd, FIONBIO, &NonBlocking) ||
-        bind(Call.Poll[1].fd, (struct sockaddr *)&WakeAddress, sizeof(WakeAddress)) ||
-        getsockname(Call.Poll[1].fd, (struct sockaddr *)&WakeAddress, &Length))
+    Call->Poll[0].fd = socket(AF_INET, SOCK_STREAM, 0);
+    Call->Poll[0].events = Wanted;
+    Call->Poll[1].fd = socket(AF_INET, SOCK_DGRAM, 0);
+    Call->Poll[1].events = POLLRDNORM;
+    if (Call->Poll[0].fd == INVALID_SOCKET || Call->Poll[1].fd == INVALID_SOCKET ||
+        ioctlsocket(Call->Poll[0].fd, FIONBIO, &NonBlocking) ||
+        bind(Call->Poll[1].fd, (struct sockaddr *)&WakeAddress, sizeof(WakeAddress)) ||
+        getsockname(Call->Poll[1].fd, (struct sockaddr *)&WakeAddress, &Length))
     {
         ok(FALSE, "the sockets are not ready, error %d\n", WSAGetLastError());
         goto Done;
     }
-    Result = WSAPoll(Call.Poll, _countof(Call.Poll), 0);
-    ok(Result == 0, "WSAPoll of new sockets returned %d, revents 0x%x and 0x%x\n", Result, Call.Poll[0].revents,
-       Call.Poll[1].revents);
+    Result = WSAPoll(Call->Poll, _countof(Call->Poll), 0);
+    ok(Result == 0, "WSAPoll of new sockets returned %d, revents 0x%x and 0x%x\n", Result, Call->Poll[0].revents,
+       Call->Poll[1].revents);
     if (Result)
         goto Done;
-    Thread = CreateThread(NULL, 0, PollThread, &Call, 0, NULL);
+    Thread = CreateThread(NULL, 0, PollThread, Call, 0, NULL);
     ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
     if (!Thread)
         goto Done;
-    while (!Pending && WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
+    End = GetTickCount64() + LIMIT;
+    while (!Pending && GetTickCount64() < End && WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
     {
         if (!GetThreadIOPendingFlag(Thread, &Pending))
         {
@@ -148,37 +155,42 @@ static void TestPendingPoll(const struct sockaddr_in *Address, SHORT Wanted, SHO
         SwitchToThread();
     }
     ok(Pending, "the poll does not wait\n");
-    if (Pending && StartConnect(Call.Poll[0].fd, Address))
+    if (Pending && StartConnect(Call->Poll[0].fd, Address))
     {
         FD_ZERO(&Failed);
-        FD_SET(Call.Poll[0].fd, &Failed);
+        FD_SET(Call->Poll[0].fd, &Failed);
         Result = select(0, NULL, NULL, &Failed, &Limit);
-        ok(Result == 1 && FD_ISSET(Call.Poll[0].fd, &Failed), "select returned %d, error %d\n", Result, WSAGetLastError());
+        ok(Result == 1 && FD_ISSET(Call->Poll[0].fd, &Failed), "select returned %d, error %d\n", Result, WSAGetLastError());
     }
-    Result = sendto(Call.Poll[1].fd, "", 1, 0, (struct sockaddr *)&WakeAddress, sizeof(WakeAddress));
+    Result = sendto(Call->Poll[1].fd, "", 1, 0, (struct sockaddr *)&WakeAddress, sizeof(WakeAddress));
     ok(Result == 1, "sendto returned %d, error %d\n", Result, WSAGetLastError());
     if (Result != 1)
     {
         /* the poll ends with its sockets */
-        closesocket(Call.Poll[0].fd);
-        closesocket(Call.Poll[1].fd);
-        Call.Poll[0].fd = Call.Poll[1].fd = INVALID_SOCKET;
+        closesocket(Call->Poll[0].fd);
+        closesocket(Call->Poll[1].fd);
+        Call->Poll[0].fd = Call->Poll[1].fd = INVALID_SOCKET;
     }
-    WaitForSingleObject(Thread, INFINITE);
+    Wait = WaitForSingleObject(Thread, LIMIT);
+    ok(Wait == WAIT_OBJECT_0, "the poll does not end, wait %lu, error %lu\n", Wait, GetLastError());
     CloseHandle(Thread);
+    /* the thread goes on using its call and its sockets */
+    if (Wait != WAIT_OBJECT_0)
+        return;
     if (Result == 1)
     {
-        ok(Call.Result > 0, "WSAPoll returned %d, error %d\n", Call.Result, Call.Error);
-        ok(Call.Poll[0].revents == Expected, "revents is 0x%x\n", Call.Poll[0].revents);
-        Error = SocketError(Call.Poll[0].fd);
+        ok(Call->Result > 0, "WSAPoll returned %d, error %d\n", Call->Result, Call->Error);
+        ok(Call->Poll[0].revents == Expected, "revents is 0x%x\n", Call->Poll[0].revents);
+        Error = SocketError(Call->Poll[0].fd);
         ok(Error == WSAECONNREFUSED, "SO_ERROR is %d\n", Error);
     }
 
 Done:
-    if (Call.Poll[0].fd != INVALID_SOCKET)
-        closesocket(Call.Poll[0].fd);
-    if (Call.Poll[1].fd != INVALID_SOCKET)
-        closesocket(Call.Poll[1].fd);
+    if (Call->Poll[0].fd != INVALID_SOCKET)
+        closesocket(Call->Poll[0].fd);
+    if (Call->Poll[1].fd != INVALID_SOCKET)
+        closesocket(Call->Poll[1].fd);
+    HeapFree(GetProcessHeap(), 0, Call);
 }
 
 /* the error without a poll before it */
