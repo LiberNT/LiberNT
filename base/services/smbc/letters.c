@@ -9,6 +9,7 @@
 #include <windef.h>
 #include <winbase.h>
 #include <sddl.h>
+#include <ntsecapi.h>
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include <ndk/obfuncs.h>
@@ -24,17 +25,27 @@
 #define SMBC_LETTERS_GLOBAL       L"\\GLOBAL??"
 #define SMBC_LETTER_PATH_CHARS    64
 #define SMBC_LETTER_TARGET_CHARS  1024
-/* everybody reads where a letter leads, as with those of DefineDosDevice */
+#define SMBC_LETTER_SECURITY_CHARS 256
+/* everybody reads where a letter of the machine leads, as with those of DefineDosDevice */
 #define SMBC_LETTER_SECURITY      L"D:(A;;GA;;;SY)(A;;0x20001;;;WD)"
+/* the letter of a logon belongs to its user, who could not announce it otherwise; as on Windows 11 */
+#define SMBC_LETTER_USER_SECURITY L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;%ls)"
+
+static BOOL
+LetterIsOfMachine(const LUID *LogonId)
+{
+    static const LUID System = SYSTEM_LUID;
+
+    return LogonId->HighPart == System.HighPart && LogonId->LowPart == System.LowPart;
+}
 
 static VOID
 LetterPath(const LUID *LogonId, PCWSTR Local, WCHAR Path[SMBC_LETTER_PATH_CHARS])
 {
-    static const LUID System = SYSTEM_LUID;
     int Length;
 
     assert(Local[0] >= L'A' && Local[0] <= L'Z' && Local[1] == L':' && Local[2] == 0);
-    if (LogonId->HighPart == System.HighPart && LogonId->LowPart == System.LowPart)
+    if (LetterIsOfMachine(LogonId))
         Length = _snwprintf(Path, SMBC_LETTER_PATH_CHARS, SMBC_LETTERS_GLOBAL L"\\%s", Local);
     else
         Length = _snwprintf(Path, SMBC_LETTER_PATH_CHARS, SMBC_LETTERS_LOGONS L"\\%08x-%08x\\%s", LogonId->HighPart,
@@ -67,17 +78,43 @@ LetterQuery(HANDLE Link, WCHAR Target[SMBC_LETTER_TARGET_CHARS])
     return Status;
 }
 
+static BOOL
+LetterSecurity(const LUID *LogonId, WCHAR Text[SMBC_LETTER_SECURITY_CHARS])
+{
+    PSECURITY_LOGON_SESSION_DATA Data = NULL;
+    PWSTR User = NULL;
+    int Length = -1;
+
+    if (LetterIsOfMachine(LogonId))
+    {
+        wcscpy(Text, SMBC_LETTER_SECURITY);
+        return TRUE;
+    }
+    if (LsaGetLogonSessionData((PLUID)LogonId, &Data) != 0 || Data == NULL)
+        return FALSE;
+    if (Data->Sid != NULL && ConvertSidToStringSidW(Data->Sid, &User))
+    {
+        Length = _snwprintf(Text, SMBC_LETTER_SECURITY_CHARS, SMBC_LETTER_USER_SECURITY, User);
+        assert(Length > 0 && Length < SMBC_LETTER_SECURITY_CHARS);
+        LocalFree(User);
+    }
+    LsaFreeReturnBuffer(Data);
+    return Length > 0;
+}
+
 DWORD
 SmbcLetterDefine(const LUID *LogonId, PCWSTR Local, PCWSTR Target)
 {
     PSECURITY_DESCRIPTOR Security;
     OBJECT_ATTRIBUTES Attributes;
     UNICODE_STRING Name, Text;
-    WCHAR Path[SMBC_LETTER_PATH_CHARS];
+    WCHAR Path[SMBC_LETTER_PATH_CHARS], Access[SMBC_LETTER_SECURITY_CHARS];
     HANDLE Link;
     NTSTATUS Status;
 
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(SMBC_LETTER_SECURITY, SDDL_REVISION_1, &Security, NULL))
+    if (!LetterSecurity(LogonId, Access))
+        return ERROR_NO_SUCH_LOGON_SESSION;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(Access, SDDL_REVISION_1, &Security, NULL))
         return GetLastError();
     LetterPath(LogonId, Local, Path);
     RtlInitUnicodeString(&Name, Path);

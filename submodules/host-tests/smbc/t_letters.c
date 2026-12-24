@@ -13,7 +13,9 @@ static const LUID Alice = { 0x1abcd, 2 }, Local = SYSTEM_LUID;
 static struct { WCHAR Path[80], Target[200]; } Links[8];
 static ULONG Handles, FoundCount;
 static BOOL LongLink;
-static WCHAR FoundText[4][256];
+static WCHAR FoundText[4][256], SecurityText[256];
+static SECURITY_LOGON_SESSION_DATA Session;
+static ULONG SessionReads;
 
 VOID NTAPI RtlInitUnicodeString(PUNICODE_STRING Out, PCWSTR Text)
 {
@@ -103,11 +105,34 @@ NTSTATUS NTAPI NtQueryDirectoryObject(HANDLE Directory, PVOID Buffer, ULONG Size
 BOOL WINAPI ConvertStringSecurityDescriptorToSecurityDescriptorW(LPCWSTR Text, DWORD Revision, PSECURITY_DESCRIPTOR *Security,
                                                                  PULONG Size)
 {
+    HOST_CHECK(wcslen(Text) < ARRAYSIZE(SecurityText));
+    wcscpy(SecurityText, Text);
     *Security = (PSECURITY_DESCRIPTOR)&Handles;
     return TRUE;
 }
 
-HLOCAL WINAPI LocalFree(HLOCAL Memory) { HOST_CHECK(Memory == (HLOCAL)&Handles); return NULL; }
+NTSTATUS NTAPI LsaGetLogonSessionData(PLUID LogonId, PSECURITY_LOGON_SESSION_DATA *Data)
+{
+    if (LogonId->HighPart == 5)
+        return STATUS_NO_SUCH_LOGON_SESSION;
+    Session.Sid = LogonId->HighPart == 6 ? NULL : (PSID)&Session;
+    *Data = &Session;
+    SessionReads++;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI LsaFreeReturnBuffer(PVOID Buffer) { HOST_CHECK(Buffer == &Session); SessionReads--; return STATUS_SUCCESS; }
+
+BOOL WINAPI ConvertSidToStringSidW(PSID Sid, LPWSTR *Text)
+{
+    static WCHAR User[] = L"S-1-5-21-1-2-3-1000";
+
+    HOST_CHECK(Sid == (PSID)&Session);
+    *Text = User;
+    return TRUE;
+}
+
+HLOCAL WINAPI LocalFree(HLOCAL Memory) { HOST_CHECK(Memory != NULL); return NULL; }
 DWORD WINAPI GetLastError(VOID) { return ERROR_NOT_ENOUGH_MEMORY; }
 ULONG NTAPI RtlNtStatusToDosError(NTSTATUS Status)
 {
@@ -128,18 +153,23 @@ static VOID Remember(const LUID *LogonId, PCWSTR Letter, PCWSTR Target)
 
 int main(void)
 {
-    static const LUID Gone = { 0x77777777, 0 }, Other = { 0xfffffff0, 0 };
+    static const LUID Gone = { 0x77777777, 0 }, Other = { 0xfffffff0, 0 }, Ended = { 1, 5 }, Nobody = { 1, 6 };
 
     /* the letter goes to the logon it is for, and to nobody else */
     HOST_CHECK(SmbcLetterDefine(&Alice, L"Z:", TARGET) == NO_ERROR);
     HOST_CHECK(Find(L"\\Sessions\\0\\DosDevices\\00000002-0001abcd\\Z:") == 0 && wcscmp(Links[0].Target, TARGET) == 0);
     HOST_CHECK(SmbcLetterIsUsed(&Alice, L"Z:") && !SmbcLetterIsUsed(&Other, L"Z:") && !SmbcLetterIsUsed(&Local, L"Z:"));
+    /* measured on Windows 11: the system, the administrators and the user of the logon may do everything with it */
+    HOST_CHECK(wcscmp(SecurityText, L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;S-1-5-21-1-2-3-1000)") == 0);
     HOST_CHECK(SmbcLetterDefine(&Alice, L"Z:", TARGET) == ERROR_ALREADY_ASSIGNED);
+    HOST_CHECK(SmbcLetterDefine(&Ended, L"Z:", TARGET) == ERROR_NO_SUCH_LOGON_SESSION);
+    HOST_CHECK(SmbcLetterDefine(&Nobody, L"Z:", TARGET) == ERROR_NO_SUCH_LOGON_SESSION);
     HOST_CHECK(SmbcLetterDefine(&Other, L"Z:", TARGET) == NO_ERROR);
     HOST_CHECK(SmbcLetterDefine(&Gone, L"Z:", TARGET) == ERROR_PATH_NOT_FOUND);
 
     /* a service has the letters of the machine, which are taken for everybody */
     HOST_CHECK(SmbcLetterDefine(&Local, L"Y:", TARGET) == NO_ERROR && Find(L"\\GLOBAL??\\Y:") >= 0);
+    HOST_CHECK(wcscmp(SecurityText, L"D:(A;;GA;;;SY)(A;;0x20001;;;WD)") == 0);
     HOST_CHECK(SmbcLetterIsUsed(&Alice, L"Y:") && SmbcLetterIsUsed(&Local, L"Y:"));
 
     /* a letter that leads elsewhere by now is not the engine's to remove */
@@ -164,6 +194,6 @@ int main(void)
 
     HOST_CHECK(SmbcLetterRemove(&Alice, L"Z:", TARGET) == NO_ERROR && !SmbcLetterIsUsed(&Alice, L"Z:"));
     HOST_CHECK(SmbcLetterIsUsed(&Other, L"Z:"));
-    HOST_CHECK(Handles == 0);
+    HOST_CHECK(Handles == 0 && SessionReads == 0);
     return HOST_CHECK_DONE();
 }

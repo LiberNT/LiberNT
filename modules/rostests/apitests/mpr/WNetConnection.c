@@ -177,6 +177,9 @@ START_TEST(WNetConnection)
     /* the drive shows the share's files and directories */
     ok(Mapped, "the drive does not show the share\n");
 
+    /* the letter belongs to the user who made it, so the user may announce it */
+    ok(DefineDosDeviceW(DDD_LUID_BROADCAST_DRIVE, Local, NULL), "announcing %ls: error %lu\n", Local, GetLastError());
+
     /* a live session and other credentials for the same server: ERROR_SESSION_CREDENTIAL_CONFLICT (1219) */
     if (UserName[0] != 0)
     {
