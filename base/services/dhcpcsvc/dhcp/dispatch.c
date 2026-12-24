@@ -89,19 +89,18 @@ dispatch(HANDLE hStopEvent)
          */
         now_ms = GetTickCount64();
 
-        if (timeouts)
+        if (timeouts && timeouts->when_ms <= now_ms)
         {
-            struct timeout *t;
+            struct timeout *t = timeouts;
 
-            if (timeouts->when_ms <= now_ms) {
-                t = timeouts;
-                timeouts = timeouts->next;
-                (*(t->func))(t->what);
-                t->next = free_timeouts;
-                free_timeouts = t;
-                continue;
-            }
-
+            timeouts = timeouts->next;
+            (*(t->func))(t->what);
+            t->next = free_timeouts;
+            free_timeouts = t;
+            to_msec = 0;
+        }
+        else if (timeouts)
+        {
             /*
              * Figure timeout in milliseconds, and check for
              * potential overflow, so we can cram into an
