@@ -26,6 +26,7 @@ ULONG_PTR gdwMouseMoveExtraInfo = 0;
 INPUT_MESSAGE_SOURCE gMouseInputSource = { IMDT_UNAVAILABLE, IMO_SYSTEM };
 static INPUT_MESSAGE_SOURCE gMouseMoveSource = { IMDT_UNAVAILABLE, IMO_SYSTEM };
 DWORD gdwMouseMoveTimeStamp = 0;
+static POINT gptMouseMove;
 LIST_ENTRY usmList;
 
 /* FUNCTIONS *****************************************************************/
@@ -721,10 +722,12 @@ MsqPostMouseMove(PTHREADINFO pti, MSG* Msg, LONG_PTR ExtraInfo)
        }
 
        // If the mouse move message is existing on the list,
-       if (Message->Msg.message == WM_MOUSEMOVE)
+       if (Message->Msg.message == WM_MOUSEMOVE &&
+           (Message->Source.originId == IMO_SYSTEM) == (gMouseMoveSource.originId == IMO_SYSTEM))
        {
           // Overwrite the message with updated data!
           Message->Msg = *Msg;
+          Message->ExtraInfo = ExtraInfo;
           Message->Source = gMouseMoveSource;
 
           MsqWakeQueue(pti, QS_MOUSEMOVE, TRUE);
@@ -739,8 +742,10 @@ MsqPostMouseMove(PTHREADINFO pti, MSG* Msg, LONG_PTR ExtraInfo)
     Bring together the mouse move message.
     Named "Coalesce" from Amine email ;^) (jt).
  */
-VOID FASTCALL
-IntCoalesceMouseMove(PTHREADINFO pti)
+static VOID
+MsqPostPendingMouseMove(
+    _In_ PTHREADINFO pti,
+    _In_ POINT Point)
 {
     MSG Msg;
 
@@ -754,9 +759,9 @@ IntCoalesceMouseMove(PTHREADINFO pti)
     Msg.hwnd    = NULL;
     Msg.message = WM_MOUSEMOVE;
     Msg.wParam  = 0;
-    Msg.lParam  = MAKELONG(gpsi->ptCursor.x, gpsi->ptCursor.y);
+    Msg.lParam  = MAKELONG(Point.x, Point.y);
     Msg.time    = gdwMouseMoveTimeStamp;
-    Msg.pt      = gpsi->ptCursor;
+    Msg.pt      = Point;
 
     // Post the move.
     MsqPostMouseMove(pti, &Msg, gdwMouseMoveExtraInfo);
@@ -766,6 +771,12 @@ IntCoalesceMouseMove(PTHREADINFO pti)
 
     // Clear flag since the move was posted.
     pti->MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
+}
+
+VOID FASTCALL
+IntCoalesceMouseMove(PTHREADINFO pti)
+{
+    MsqPostPendingMouseMove(pti, gpsi->ptCursor);
 }
 
 static VOID FASTCALL
@@ -924,7 +935,13 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
            /* Mouse move is a special case */
            if (!ToSink && !RawInputIsNoLegacy(pti->ppi, RIM_TYPEMOUSE))
            {
+               if ((MessageQueue->QF_flags & QF_MOUSEMOVED) &&
+                   (gMouseMoveSource.originId == IMO_SYSTEM) != (gMouseInputSource.originId == IMO_SYSTEM))
+               {
+                   MsqPostPendingMouseMove(pti, gptMouseMove);
+               }
                MessageQueue->QF_flags |= QF_MOUSEMOVED;
+               gptMouseMove = Msg->pt;
                gdwMouseMoveExtraInfo = dwExtraInfo;
                gMouseMoveSource = gMouseInputSource;
                gdwMouseMoveTimeStamp = Msg->time;
