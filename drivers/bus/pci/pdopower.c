@@ -3,6 +3,8 @@
  * LICENSE:         GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:         PCI power management D-state sequencing for child devices
  * COPYRIGHT:       Copyright 2026 LiberNT contributors
+ * Power-state helpers originally in pdo.c by Casper S. Hornstrup
+ * (chorns@users.sourceforge.net) and Ahmed ARIF (arif.ing@outlook.com).
  */
 
 #include "pci.h"
@@ -134,20 +136,22 @@ PciGetPowerLevel(
  *        The power state the bus driver last programmed on this device, or
  *        PowerDeviceUnspecified when no state is known.
  *
- * @return TRUE when a D0 transition was written and the configuration space
- *         must be re-read because the device may have been reset, FALSE when
- *         the device was already in D0 and was left untouched.
+ * @param Woke
+ *        TRUE after a confirmed D0 write, when configuration must be reread.
+ * @return STATUS_SUCCESS when it is safe to continue the device start.
  */
-BOOLEAN
+NTSTATUS
 PciPdoEnsureD0ForStart(
     _In_ PPCI_DEVICE Device,
-    _In_ DEVICE_POWER_STATE TrackedPowerState)
+    _In_ DEVICE_POWER_STATE TrackedPowerState,
+    _Out_ PBOOLEAN Woke)
 {
     DEVICE_POWER_STATE HwState;
     ULONG Attempt;
 
+    *Woke = FALSE;
     if (!Device || Device->PmCapability == 0)
-        return FALSE;
+        return STATUS_SUCCESS;
 
     HwState = PciGetPowerLevel(Device);
 
@@ -156,7 +160,7 @@ PciPdoEnsureD0ForStart(
         TrackedPowerState != PowerDeviceD2 &&
         TrackedPowerState != PowerDeviceD3)
     {
-        return FALSE;
+        return STATUS_SUCCESS;
     }
 
     if (HwState == PowerDeviceD0)
@@ -199,6 +203,7 @@ PciPdoEnsureD0ForStart(
                     Device->SlotNumber.u.bits.DeviceNumber,
                     Device->SlotNumber.u.bits.FunctionNumber,
                     TrackedPowerState - PowerDeviceD0);
+            return STATUS_DEVICE_POWER_FAILURE;
         }
     }
 
@@ -214,9 +219,12 @@ PciPdoEnsureD0ForStart(
         PciSetPowerLevel(Device, PowerDeviceD0);
         HwState = PciGetPowerLevel(Device);
         if (HwState == PowerDeviceD0)
-            return TRUE;
+        {
+            *Woke = TRUE;
+            return STATUS_SUCCESS;
+        }
 
-        DPRINT1("PCI PDO: %u:%02x:%02x.%u still in D%u after D0 write (attempt %lu)\n",
+        DPRINT1("PCI PDO: %u:%02x:%02x.%u still in D%u after D0 write (attempt %u)\n",
                 Device->Segment,
                 (UCHAR)Device->BusNumber,
                 Device->SlotNumber.u.bits.DeviceNumber,
@@ -232,5 +240,5 @@ PciPdoEnsureD0ForStart(
             Device->SlotNumber.u.bits.FunctionNumber,
             (ULONG)3);
 
-    return TRUE;
+    return STATUS_DEVICE_POWER_FAILURE;
 }

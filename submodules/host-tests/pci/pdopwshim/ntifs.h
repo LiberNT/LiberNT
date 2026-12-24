@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT PCI host tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Host declarations for the PCI restart test
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 /* Host-native minimal kernel-type shim for compiling the PCI bus driver power
  * sequencing unit outside the kernel. Provides only the types pci.h names. */
 #ifndef HOSTSHIM_NTIFS_H
@@ -58,6 +65,7 @@ typedef int32_t NTSTATUS;
 #define NULL ((void*)0)
 #endif
 #define NT_SUCCESS(Status) ((NTSTATUS)(Status) >= 0)
+#define STATUS_DEVICE_POWER_FAILURE ((NTSTATUS)0xC000009EL)
 #define STATUS_SUCCESS ((NTSTATUS)0x00000000L)
 #define STATUS_NOT_FOUND ((NTSTATUS)0xC0000225L)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)

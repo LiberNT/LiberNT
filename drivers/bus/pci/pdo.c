@@ -5761,6 +5761,7 @@ PdoStartDevice(
     BOOLEAN HasMemResource = FALSE;
     BOOLEAN HasIoResource = FALSE;
     BOOLEAN HasLineInterrupt = FALSE;
+    BOOLEAN Woke;
 
     UNREFERENCED_PARAMETER(Irp);
 
@@ -5814,8 +5815,12 @@ PdoStartDevice(
         if (!NT_SUCCESS(AcpiPowerStatus) && AcpiPowerStatus != STATUS_NOT_FOUND && AcpiPowerStatus != STATUS_NOT_SUPPORTED)
             DPRINT1("PCI PDO: ACPI D0 transition failed for %u:%02x:%02x.%u (0x%08lx)\n", Segment, (UCHAR)DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, AcpiPowerStatus);
     }
-    if (PciPdoEnsureD0ForStart(DeviceExtension->PciDevice,
-                               DeviceExtension->Common.DevicePowerState))
+    Status = PciPdoEnsureD0ForStart(DeviceExtension->PciDevice,
+                                    DeviceExtension->Common.DevicePowerState,
+                                    &Woke);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Woke)
     {
         /* A D3hot->D0 transition resets the function unless NoSoftRst is set,
          * so the cached configuration header is stale after the wake. */

@@ -541,10 +541,11 @@ DEVICE_POWER_STATE
 PciGetPowerLevel(
     _In_ PPCI_DEVICE Device);
 
-BOOLEAN
+NTSTATUS
 PciPdoEnsureD0ForStart(
     _In_ PPCI_DEVICE Device,
-    _In_ DEVICE_POWER_STATE TrackedPowerState);
+    _In_ DEVICE_POWER_STATE TrackedPowerState,
+    _Out_ PBOOLEAN Woke);
 
 VOID
 PciSaveDeviceConfig(

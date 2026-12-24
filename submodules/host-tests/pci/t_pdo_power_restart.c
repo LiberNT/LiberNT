@@ -1,4 +1,11 @@
 /*
+ * PROJECT:     LiberNT PCI host tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     PCI PDO power sequencing across a restart
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+/*
  * Host-native test: PCI PDO power sequencing across a device restart.
  *
  * Compiles the real pdopower.c power-sequencing unit and drives it against an
@@ -54,6 +61,7 @@ static uint64_t g_ExitTimeUs = 1000;
 static int g_D0WriteCount;
 static int g_D3WriteCount;
 static int g_EatenD0Writes;
+static int g_IgnoreD0Writes;
 
 static void PmcsrWrite(uint16_t Value)
 {
@@ -73,6 +81,8 @@ static void PmcsrWrite(uint16_t Value)
     if (State == EMU_D0)
     {
         g_D0WriteCount++;
+        if (g_IgnoreD0Writes)
+            return;
         if (g_EatD0DuringEntry && g_PendingDState == EMU_D3)
         {
             /* The write loses against the in-flight entry into D3. */
@@ -199,6 +209,7 @@ static void EmuReset(void)
     g_D0WriteCount = 0;
     g_D3WriteCount = 0;
     g_EatenD0Writes = 0;
+    g_IgnoreD0Writes = 0;
     g_VtimeUs = 0;
 }
 
@@ -234,6 +245,16 @@ static int g_Failures;
     else printf("ok %d - %s\n", g_Checks, msg); \
 } while (0)
 
+static BOOLEAN CheckedWake(DEVICE_POWER_STATE TrackedState)
+{
+    BOOLEAN Woke;
+
+    CHECK(PciPdoEnsureD0ForStart(&g_Dev, TrackedState, &Woke) == STATUS_SUCCESS,
+          "start may proceed");
+    CHECK(EmuHwDState() == EMU_D0, "resource programming can start in D0");
+    return Woke;
+}
+
 /*
  * Scenario A: the remove-time power-down is still in flight when the start
  * arrives.  The PMCSR readout at start time still shows D0 because the entry
@@ -259,7 +280,7 @@ static void TestInFlightPowerDown(void)
     CHECK(EmuHwDState() == EMU_D0, "PMCSR still reads D0 while the D3 entry is in flight");
 
     {
-        BOOLEAN Woke = PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3);
+        BOOLEAN Woke = CheckedWake(PowerDeviceD3);
 
         CHECK(Woke == TRUE, "start wakes the device it powered down despite the D0 readout");
         CHECK(EmuHwDState() == EMU_D0, "device is in D0 when the start programs its BARs");
@@ -290,7 +311,7 @@ static void TestInFlightEntryBeatsFirstD0Write(void)
     EmuAdvance();
 
     {
-        BOOLEAN Woke = PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3);
+        BOOLEAN Woke = CheckedWake(PowerDeviceD3);
 
         CHECK(Woke == TRUE, "start wakes the device it powered down");
         CHECK(EmuHwDState() == EMU_D0, "device reaches D0 after the write");
@@ -320,7 +341,7 @@ static void TestSettledPowerDown(void)
 
     {
         int WritesBefore = g_D0WriteCount;
-        BOOLEAN Woke = PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3);
+        BOOLEAN Woke = CheckedWake(PowerDeviceD3);
 
         CHECK(Woke == TRUE, "start wakes the settled D3 device");
         CHECK(EmuHwDState() == EMU_D0, "device is in D0 when the start programs its BARs");
@@ -339,7 +360,7 @@ static void TestUndisturbedD0Device(void)
     EmuSetupDevice();
 
     {
-        BOOLEAN Woke = PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD0);
+        BOOLEAN Woke = CheckedWake(PowerDeviceD0);
 
         CHECK(Woke == FALSE, "no wake for a device that stayed in D0");
         CHECK(g_D0WriteCount == 0, "no configuration writes for an undisturbed device");
@@ -355,7 +376,7 @@ static void TestNoPmCapability(void)
     g_Dev.PmCapability = 0;
 
     {
-        BOOLEAN Woke = PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3);
+        BOOLEAN Woke = CheckedWake(PowerDeviceD3);
 
         CHECK(Woke == FALSE, "no wake without a PM capability");
         CHECK(g_D0WriteCount == 0, "no writes without a PM capability");
@@ -387,7 +408,7 @@ static void TestSlowEntryOutlivesVerification(void)
     CHECK(EmuHwDState() == EMU_D0, "PMCSR still reads D0 while the slow D3 entry is in flight");
 
     {
-        BOOLEAN Woke = PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3);
+        BOOLEAN Woke = CheckedWake(PowerDeviceD3);
 
         CHECK(Woke == TRUE, "start wakes the device it powered down");
         CHECK(EmuHwDState() == EMU_D0, "device is in D0 when the start programs its BARs");
@@ -418,7 +439,7 @@ static void TestSlowExitOutlivesRecoveryDelay(void)
     CHECK(EmuHwDState() == EMU_D3, "device reached D3 before the start");
 
     {
-        BOOLEAN Woke = PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3);
+        BOOLEAN Woke = CheckedWake(PowerDeviceD3);
 
         CHECK(Woke == TRUE, "start wakes the settled D3 device");
     }
@@ -426,6 +447,41 @@ static void TestSlowExitOutlivesRecoveryDelay(void)
     g_VtimeUs += 40000;
     EmuAdvance();
     CHECK(EmuHwDState() == EMU_D0, "device reaches D0 once the slow transition completes");
+}
+
+static void TestUnresponsiveD3Device(void)
+{
+    BOOLEAN Woke = TRUE;
+
+    EmuReset();
+    EmuSetupDevice();
+    g_IgnoreD0Writes = 1;
+    PciSetPowerLevel(&g_Dev, PowerDeviceD3);
+    g_VtimeUs = 10000;
+
+    CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
+          "start fails before resource programming if D0 never becomes visible");
+    CHECK(!Woke, "failed D0 writes do not report a confirmed wake");
+    CHECK(g_D0WriteCount == 3, "D0 retry count is bounded");
+    CHECK(EmuHwDState() == EMU_D3, "the unresponsive device is still in D3");
+}
+
+static void TestEntryExceedsWaitBound(void)
+{
+    BOOLEAN Woke = TRUE;
+
+    EmuReset();
+    EmuSetupDevice();
+    g_EntryTimeUs = 40000;
+    g_EatD0DuringEntry = 1;
+    PciSetPowerLevel(&g_Dev, PowerDeviceD3);
+    g_VtimeUs = 1000;
+
+    CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
+          "start fails if entry into D3 is still pending at the limit");
+    CHECK(!Woke, "a transient D0 readout does not confirm a wake");
+    CHECK(g_D0WriteCount == 0, "no D0 write races the pending D3 entry");
+    CHECK(g_VtimeUs == 26000, "the entry wait is bounded to 25 ms");
 }
 
 int main(void)
@@ -437,6 +493,8 @@ int main(void)
     TestNoPmCapability();
     TestSlowEntryOutlivesVerification();
     TestSlowExitOutlivesRecoveryDelay();
+    TestUnresponsiveD3Device();
+    TestEntryExceedsWaitBound();
 
     printf("# %d checks, %d failures\n", g_Checks, g_Failures);
     return g_Failures ? 1 : 0;

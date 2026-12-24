@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT PCI host tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Host declarations for the PCI restart test
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #ifndef HOSTSHIM_CMRESLIST_H
 #define HOSTSHIM_CMRESLIST_H
 /* The power sequencing unit never walks resource lists; pci.h only names the
