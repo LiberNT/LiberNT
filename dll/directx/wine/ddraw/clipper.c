@@ -276,6 +276,8 @@ static HRESULT WINAPI ddraw_clipper_GetClipList(IDirectDrawClipper *iface, RECT 
     }
     else if (*clip_list_size < size)
     {
+        if (*clip_list_size >= offsetof(RGNDATA, rdh.nRgnSize))
+            clip_list->rdh.nCount = 0;
         *clip_list_size = size;
         hr = DDERR_REGIONTOOSMALL;
     }
