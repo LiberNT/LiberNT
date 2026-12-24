@@ -21,8 +21,9 @@
 #define APART_X 360
 #define MANY_CHILDREN 255
 #define MORE_CHILDREN 520
-/* This many children must be shown, however many there are: a frame of LiberNT has 256 surfaces for all windows */
-#define SURE_CHILDREN 200
+#define LIMIT_CHILDREN 1100
+#define LIMIT_COLUMNS 53
+#define LIMIT_STEP 6
 #define MANY_SIZE 8
 
 typedef HRESULT (WINAPI *DWM_FLUSH)(void);
@@ -468,10 +469,7 @@ static void TestMany(Device *Source, DWM_FLUSH Flush)
     ok_pixel("presented again", 4, 74, Green);
     while (Shown < Count && Screen.Pixels[Shown / 32 * 10 + 4][Shown % 32 * 10 + 4] == Green)
         ++Shown;
-    ok(Shown >= SURE_CHILDREN, "Only the top %u of %u children show their new frame\n", Shown, Count);
-    /* FIXME: LiberNT leaves out the lowest child windows when a frame has no room for more surfaces */
-    todo_if(is_reactos())
-        ok(Shown == Count, "%u of %u children show their new frame\n", Shown, Count);
+    ok(Shown == Count, "%u of %u children show their new frame\n", Shown, Count);
 
 Done:
     for (UINT Index = 0; Index < ARRAYSIZE(Children); ++Index)
@@ -636,6 +634,55 @@ Done:
     DestroyTarget(Source, &Parent);
 }
 
+/* However many children there are, one whose present succeeds is shown, and another window still gets its child */
+static void TestLimit(Device *Source, DWM_FLUSH Flush)
+{
+    const DXGI_SWAP_EFFECT ParentEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, ChildEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    static Target Children[LIMIT_CHILDREN];
+    static BOOL Presented[LIMIT_CHILDREN];
+    Target Parent = {}, Apart = {}, Child = {};
+    UINT Count = 0, Succeeded = 0, Wrong = 0;
+
+    if (!CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
+        !CreateTarget(Source, &Apart, NULL, LEFT + APART_X, TOP, CHILD_SIZE, CHILD_SIZE, ParentEffect) ||
+        !CreateTarget(Source, &Child, Apart.Window, 20, 20, 40, 40, ChildEffect))
+        goto Done;
+    ok_present(&Parent, Blue);
+    ok_present(&Apart, Magenta);
+    for (; Count < LIMIT_CHILDREN; ++Count)
+    {
+        if (!CreateTarget(Source, &Children[Count], Parent.Window, Count % LIMIT_COLUMNS * LIMIT_STEP,
+                          Count / LIMIT_COLUMNS * LIMIT_STEP, LIMIT_STEP, LIMIT_STEP, ChildEffect))
+            goto Done;
+        Presented[Count] = Present(Source, &Children[Count], Red) == S_OK;
+        Succeeded += Presented[Count];
+    }
+    ok_present(&Child, Green);
+    Capture(Source, Flush);
+    for (UINT Index = 0; Index < Count; ++Index)
+    {
+        const COLORREF Pixel = Screen.Pixels[Index / LIMIT_COLUMNS * LIMIT_STEP + 3][Index % LIMIT_COLUMNS * LIMIT_STEP + 3];
+
+        if ((Pixel == Red) != Presented[Index])
+            ++Wrong;
+    }
+    ok(Succeeded > MORE_CHILDREN, "Only %u of %u presents succeeded\n", Succeeded, Count);
+    ok(Wrong == 0, "%u of %u children do not match the result of their present\n", Wrong, Count);
+    ok_pixel("limit", 319, 239, Blue);
+    ok_pixel("limit", APART_X + 40, 40, Green);
+    ok_pixel("limit", APART_X + 10, 10, Magenta);
+
+Done:
+    for (UINT Index = 0; Index < ARRAYSIZE(Children); ++Index)
+    {
+        if (Children[Index].Window)
+            DestroyTarget(Source, &Children[Index]);
+    }
+    DestroyTarget(Source, &Child);
+    DestroyTarget(Source, &Apart);
+    DestroyTarget(Source, &Parent);
+}
+
 static int RunPresenter(char **Argv)
 {
     HANDLE Ready = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(_strtoui64(Argv[4], NULL, 16)));
@@ -754,6 +801,7 @@ START_TEST(child_frames)
         TestDetach(&Source, Flush);
         TestOtherWindow(&Source, Flush);
         TestMany(&Source, Flush);
+        TestLimit(&Source, Flush);
     }
     else
     {

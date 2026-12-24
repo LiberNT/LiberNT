@@ -196,6 +196,8 @@ public:
     bool record_busy[NATIVE12_SWAPCHAIN_RECORDS] = {};
     UINT record_head = 0, record_count = 0;
     LONG frames_completed = 0, frames_dropped = 0;
+    /* Queued frames publish after Present returned, so the first one makes sure that the window has a surface */
+    LONG surface_reserved = 0;
     SRWLOCK record_lock = SRWLOCK_INIT;
     HANDLE worker = NULL, worker_wake = NULL, worker_space = NULL, worker_idle = NULL, worker_stop = NULL;
     HANDLE worker_copy = NULL;
@@ -263,6 +265,7 @@ public:
     HRESULT WriteForeign(RECT *rect, ID3D12Resource *readback, UINT width_limit, UINT height_limit);
     HRESULT WriteWindow(ID3D12Resource *readback, UINT width_limit, UINT height_limit);
     HRESULT PrepareExchange(UINT slot, UINT buffer);
+    HRESULT ReserveSurface();
     HRESULT StartWorker();
     void StopWorker();
     HRESULT AcquireRecord(UINT *slot);
@@ -1657,6 +1660,21 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
     return S_OK;
 }
 
+HRESULT Native12SwapChain::ReserveSurface()
+{
+    if (composition || ForeignAdapter() || InterlockedCompareExchange(&surface_reserved, 0, 0)) return S_OK;
+    DWM_DX_SURFACE_EXCHANGE exchange = {};
+    exchange.StructSize = sizeof(exchange);
+    exchange.Action = DWM_DX_SURFACE_RESERVE;
+    exchange.Window = reinterpret_cast<ULONG_PTR>(window);
+    exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP;
+    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange),
+            DWM_ROUTINE_DXSURFACE));
+    if (status == STATUS_INSUFFICIENT_RESOURCES) return E_OUTOFMEMORY;
+    if (status >= 0) InterlockedExchange(&surface_reserved, 1);
+    return S_OK;
+}
+
 HRESULT Native12SwapChain::StartWorker()
 {
     if (worker) return S_OK;
@@ -1783,6 +1801,7 @@ void Native12SwapChain::CompleteRecord(UINT slot)
                 status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record.exchange),
                         DWM_ROUTINE_DXSURFACE));
                 if (status >= 0) publication = record.exchange;
+                else InterlockedExchange(&surface_reserved, 0);
             }
             if (status < 0)
             {
@@ -1893,7 +1912,8 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     AcquireSRWLockExclusive(&lock);
     if (composition && window && !IsWindow(window)) window = NULL;
     UINT slot = 0;
-    hr = StartWorker();
+    hr = ReserveSurface();
+    if (SUCCEEDED(hr)) hr = StartWorker();
     if (SUCCEEDED(hr)) hr = AcquireRecord(&slot);
     if (SUCCEEDED(hr))
     {

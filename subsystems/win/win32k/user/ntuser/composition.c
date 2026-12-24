@@ -31,7 +31,8 @@ BOOL gbCompositionEnabled = FALSE;
  * beyond the cap simply stay on the direct path.
  */
 #define COMPOSITION_MAX_WINDOWS DWM_MAX_SURFACES
-#define COMPOSITION_MAX_CHILD_LAYERS (COMPOSITION_MAX_WINDOWS - DWM_MAX_WINDOWS)
+#define COMPOSITION_MAX_CHILD_LAYERS (DWM_MAX_WINDOWS - DWM_MAX_TOP_LEVEL_WINDOWS)
+C_ASSERT(COMPOSITION_MAX_CHILD_LAYERS + 2 * DWM_MAX_TOP_LEVEL_WINDOWS <= COMPOSITION_MAX_WINDOWS);
 #define COMPOSITION_COMPOSE_MAX COMPOSITION_MAX_WINDOWS
 /* A cache DC has no defined end: an application may hold one and draw
  * through it for as long as it likes. Publish a backing whose DC bracket is
@@ -854,7 +855,7 @@ typedef struct _DWM_DX_PUBLICATION
     BOOL Idle;      /* not read since: released as soon as it is superseded */
 } DWM_DX_PUBLICATION;
 
-static DWM_DX_PUBLICATION g_DxPublications[COMPOSITION_MAX_WINDOWS];
+static DWM_DX_PUBLICATION g_DxPublications[2 * COMPOSITION_MAX_WINDOWS];
 /* Scanout pacing event (referenced; also registered with the display path,
  * whose present timer signals it every period). */
 
@@ -1698,19 +1699,26 @@ IntCompositionFindChildLayer(_In_ PWND Wnd)
     return NULL;
 }
 
+/* A top-level window never takes the last free surfaces, so the children of another one still get theirs */
 static BOOL
-IntCompositionMayAddChildLayer(VOID)
+IntCompositionMayAddChildLayer(_In_ PWND Wnd)
 {
-    ULONG i, Count = 0;
+    PWND TopWnd = IntCompositionTopLevel(Wnd);
+    ULONG i, Count = 0, Own = 0;
 
+    if (TopWnd == NULL)
+        return FALSE;
     for (i = 0; i < g_RedirectHighWater; i++)
     {
-        if (g_ChildLayerWnds[i] != NULL)
-            Count++;
+        if (g_ChildLayerWnds[i] == NULL)
+            continue;
+        Count++;
+        if (IntCompositionTopLevel(g_ChildLayerWnds[i]) == TopWnd)
+            Own++;
     }
+    ASSERT(Own <= Count);
     ASSERT(Count <= COMPOSITION_MAX_CHILD_LAYERS);
-    /* The other entries stay free for top-level windows */
-    return Count < COMPOSITION_MAX_CHILD_LAYERS;
+    return Own < COMPOSITION_MAX_CHILD_LAYERS - Count;
 }
 
 static REDIRECT_ENTRY *
@@ -1718,7 +1726,7 @@ IntCompositionAllocChildLayer(_In_ PWND Wnd)
 {
     REDIRECT_ENTRY *Layer;
 
-    if (!IntCompositionMayAddChildLayer())
+    if (!IntCompositionMayAddChildLayer(Wnd))
         return NULL;
     Layer = IntCompositionAlloc(Wnd);
     if (Layer != NULL)
@@ -2918,7 +2926,7 @@ IntCompositionOnParentChange(_In_ PWND Wnd)
     }
     else if (Entry != NULL && Entry->Redirect.DxGlobalShare != 0)
     {
-        if (!IntCompositionMayAddChildLayer())
+        if (!IntCompositionMayAddChildLayer(Wnd))
         {
             IntCompositionFreeDxSurface(&Entry->Redirect);
             return;
@@ -4517,7 +4525,7 @@ IntCompositionDcRelease(_In_opt_ PWND Wnd, _In_ UCHAR State)
 static BOOL
 IntCompositionTreeHasPendingPaint(_In_ PWND Root)
 {
-    PWND Stack[DWM_MAX_WINDOWS];
+    PWND Stack[DWM_MAX_TOP_LEVEL_WINDOWS];
     ULONG Count = 0;
 
     Stack[Count++] = Root;
@@ -4792,26 +4800,6 @@ IntCompositionDamageChildLayer(
     return Moved || Pending;
 }
 
-/* No later frame may show it, so nothing may wait for its pending update */
-static BOOL
-IntCompositionLeaveOutChildLayer(
-    _Inout_ REDIRECT_ENTRY *Layer,
-    _Inout_ PRECTL Damage)
-{
-    DWM_DX_PUBLICATION *Publication = IntCompositionCurrentDxPublication(Layer);
-    BOOL Shown = Layer->WindowRectValid;
-
-    ASSERT(g_ChildLayerWnds[Layer - g_Redirects] == Layer->Wnd);
-    if (Shown)
-        RECTL_bUnionRect(Damage, Damage, &Layer->WindowRect);
-    Layer->WindowRectValid = FALSE;
-    if (Publication != NULL && !Publication->Retained && !Publication->Delivered)
-        IntCompositionCompleteDxPublication(Publication);
-    else if (Publication == NULL || !Publication->Delivered)
-        Layer->Redirect.DxConsumedUpdateId = Layer->Redirect.DxPublishedUpdateId;
-    return Shown;
-}
-
 /*
  * NtUserDwmGetFrame (ONEPARAM_ROUTINE_DWMGETFRAME): hand the user-mode dwm.exe
  * one frame. Fills the dwm-provided buffer with [header][DWM_WIN...][pixels]:
@@ -4825,7 +4813,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
 {
     DWM_FRAME_HEADER Frame;
     DWM_FRAME_HEADER Input = {0};
-    static PWND s_stack[DWM_MAX_WINDOWS];
+    static PWND s_stack[DWM_MAX_TOP_LEVEL_WINDOWS];
     static REDIRECT_ENTRY *s_layers[COMPOSITION_MAX_CHILD_LAYERS];
     PWND pwndDesktop, pwndChild;
     PPDEVOBJ ppdev;
@@ -4960,7 +4948,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
 
     /* Top-first walk; emit bottom-first so dwm blits back-to-front. */
     for (pwndChild = pwndDesktop->spwndChild;
-         pwndChild != NULL && n < DWM_MAX_WINDOWS;
+         pwndChild != NULL && n < DWM_MAX_TOP_LEVEL_WINDOWS;
          pwndChild = pwndChild->spwndNext)
     {
         if (IntCompositionIsCompositable(pwndChild))
@@ -5825,17 +5813,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         {
             DWM_WIN *Top = &g_DwmFrameWindows[count - 1];
             ULONG LayerCount = IntCompositionListChildLayers(w, s_layers, ARRAYSIZE(s_layers));
-            ULONG WindowsAbove = n - 1 - i;
-            ULONG Room;
 
-            ASSERT(count + WindowsAbove <= DWM_MAX_WINDOWS);
-            Room = DWM_MAX_WINDOWS - count - WindowsAbove;
-            /* FIXME: a frame has no room for more surfaces, the lowest child windows are not shown */
-            while (LayerCount > Room)
-            {
-                if (IntCompositionLeaveOutChildLayer(s_layers[--LayerCount], &rcDmg))
-                    ReadyDamage = TRUE;
-            }
+            ASSERT(count + LayerCount + (n - 1 - i) <= DWM_MAX_WINDOWS);
             while (LayerCount-- > 0)
             {
                 IntCompositionExportChildLayer(w, e, Top, Frozen, s_layers[LayerCount], &g_DwmFrameWindows[count]);
@@ -6679,8 +6658,8 @@ IntCompositionWriteDxExchange(_Out_ PDWM_DX_SURFACE_EXCHANGE User,
     *User = Output;
 }
 
-NTSTATUS
-IntCompositionDwmDxSurface(_In_ PVOID pUser)
+static NTSTATUS
+IntCompositionExchangeDxSurface(_In_ PVOID pUser, _Inout_ REDIRECT_ENTRY **ChildLayer)
 {
     DWM_DX_SURFACE_EXCHANGE Request;
     REDIRECT_ENTRY *Entry = NULL;
@@ -6786,7 +6765,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         return STATUS_NOT_FOUND;
     if (SourceWnd == NULL || TopWnd == NULL || SourceWnd->head.pti == NULL || ProcessInfo == NULL)
         return STATUS_ACCESS_DENIED;
-    if (Request.Action == DWM_DX_SURFACE_PUBLISH)
+    if (Request.Action == DWM_DX_SURFACE_PUBLISH || Request.Action == DWM_DX_SURFACE_RESERVE)
     {
         if (!IntCompositionMayPresent(SourceWnd, ProcessInfo, Request.Flags))
             return STATUS_ACCESS_DENIED;
@@ -6799,7 +6778,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
     Entry = IntCompositionFind(TopWnd);
     if (Entry == NULL &&
         (Request.Action == DWM_DX_SURFACE_REGISTER ||
-         Request.Action == DWM_DX_SURFACE_PUBLISH) &&
+         Request.Action == DWM_DX_SURFACE_PUBLISH ||
+         Request.Action == DWM_DX_SURFACE_RESERVE) &&
         IntCompositionIsCompositable(TopWnd))
     {
         IntCompositionOnWindowCreate(TopWnd);
@@ -6828,18 +6808,26 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             BOOL Virtual = Entry->Redirect.Virtual;
 
             if (Layer == NULL &&
-                (Request.Action == DWM_DX_SURFACE_REGISTER || Request.Action == DWM_DX_SURFACE_PUBLISH))
+                (Request.Action == DWM_DX_SURFACE_REGISTER || Request.Action == DWM_DX_SURFACE_PUBLISH ||
+                 Request.Action == DWM_DX_SURFACE_RESERVE))
+            {
                 Layer = IntCompositionAllocChildLayer(SourceWnd);
+                if (Layer == NULL)
+                    return STATUS_INSUFFICIENT_RESOURCES;
+            }
             if (Layer == NULL)
                 return STATUS_NOT_FOUND;
+            *ChildLayer = Layer;
             Entry = Layer;
             Entry->Redirect.Virtual = Virtual;
         }
-        else if (Layer != NULL)
+        else
         {
-            IntCompositionFreeChildLayer(Layer);
+            ASSERT(Layer == NULL);
         }
     }
+    if (Request.Action == DWM_DX_SURFACE_RESERVE)
+        return STATUS_SUCCESS;
     if (Request.Action == DWM_DX_SURFACE_UNREGISTER && SourceWnd->head.pti->ppi != ProcessInfo &&
         Entry->Redirect.DxProcess != ProcessInfo->peProcess)
     {
@@ -7339,6 +7327,20 @@ CopyOutput:
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
+    return Status;
+}
+
+NTSTATUS
+IntCompositionDwmDxSurface(_In_ PVOID pUser)
+{
+    REDIRECT_ENTRY *ChildLayer = NULL;
+    NTSTATUS Status;
+
+    ASSERT(UserIsEnteredExclusive());
+    Status = IntCompositionExchangeDxSurface(pUser, &ChildLayer);
+    /* A refused publication gives back the surface it was going to use */
+    if (!NT_SUCCESS(Status) && ChildLayer != NULL && ChildLayer->Redirect.DxGlobalShare == 0)
+        IntCompositionFreeChildLayer(ChildLayer);
     return Status;
 }
 
