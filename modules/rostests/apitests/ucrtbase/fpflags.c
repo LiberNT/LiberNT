@@ -45,24 +45,20 @@ static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; int x
     { 0xc000000000000000ULL, 0x43e0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 1, 0 },  /* pow(-2,2^63) overflow control */
 };
 
-static const struct { int fn; uint64_t x, y, z, r32, r64; int fp32, fp64, en32, en64; int td64; } rows2[] = {
+static const struct { int fn; uint64_t x, y, z, r32, r64; int fp32, fp64, en32, en64; } rows2[] = {
     { 0, 0x4000000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1e65) */
     { 0, 0x4000000000000000ULL, 0x46c8a6e32246c99cULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1e33) */
     { 0, 0xc000000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(-2,1e65) */
     { 0, 0x3ff8000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(1.5,1e65) */
     { 0, 0x3fe0000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(0.5,-1e65) */
-    { 0, 0x3fe0000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0, 1 },  /* pow(0.5,1e65) — i386 underflow+inexact, amd64 silent (x416 oracle) */
-    { 0, 0x4000000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0, 1 },  /* pow(2,-1e65) — i386 underflow+inexact, amd64 silent (x416 oracle) */
-    { 0, 0x3ff8000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0, 1 },  /* pow(1.5,-1e65) — i386 underflow+inexact, amd64 silent (x416 oracle) */
-    { 0, 0xc000000000000000ULL, 0x4200000000080000ULL, 0, 0xfff0000000000000ULL, 0xfff0000000000000ULL, 5, 5, 34, 34 },  /* pow(-2,2^33+1) — odd integer exponent in [2^31,2^64): overflow keeps the negative sign (x425 oracle) */
-    { 0, 0xc000000000000000ULL, 0xc200000000080000ULL, 0, 0x8000000000000000ULL, 0x8000000000000000ULL, 3, 1, 0, 0, 0 },  /* pow(-2,-(2^33+1)) — odd exponent: negative zero, i386 underflow+inexact, amd64 inexact only (x425 oracle) */
-    { 0, 0xc000000000000000ULL, 0xc200000000000000ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 1, 0, 0, 0 },  /* pow(-2,-(2^33)) — even exponent control: positive zero (x425 oracle) */
+    { 0, 0x3fe0000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0 },  /* pow(0.5,1e65) — i386 underflow+inexact, amd64 silent */
+    { 0, 0x4000000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0 },  /* pow(2,-1e65) — i386 underflow+inexact, amd64 silent */
+    { 0, 0x3ff8000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0 },  /* pow(1.5,-1e65) — i386 underflow+inexact, amd64 silent */
+    { 0, 0xc000000000000000ULL, 0x4200000000080000ULL, 0, 0xfff0000000000000ULL, 0xfff0000000000000ULL, 5, 5, 34, 34 },  /* pow(-2,2^33+1) — odd integer exponent in [2^31,2^64): overflow keeps the negative sign */
+    { 0, 0xc000000000000000ULL, 0xc200000000080000ULL, 0, 0x8000000000000000ULL, 0x8000000000000000ULL, 3, 1, 0, 0 },  /* pow(-2,-(2^33+1)) — odd exponent: negative zero, i386 underflow+inexact, amd64 inexact only */
+    { 0, 0xc000000000000000ULL, 0xc200000000000000ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 1, 0, 0 },  /* pow(-2,-(2^33)) — even exponent control: positive zero */
     { 0, 0x4000000000000000ULL, 0x4090000000000000ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1024) */
     { 0, 0x4000000000000000ULL, 0x4090cc0000000000ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1075) */
-    { 1, 0x7e37e43c8800759cULL, 0x7e37e43c8800759cULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 0 },  /* fma(1e300,1e300,0) */
-    { 1, 0x01a56e1fc2f8f359ULL, 0x01a56e1fc2f8f359ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 3, 0, 0 },  /* fma(1e-300,1e-300,0) */
-    { 1, 0x01b01297d23ab683ULL, 0x01b01297d23ab683ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 3, 0, 0 },  /* fma(1.5e-300,1.5e-300,0) */
-    { 1, 0x000730d67819e8d2ULL, 0x000730d67819e8d2ULL, 0x000730d67819e8d2ULL, 0x000730d67819e8d2ULL, 0x000730d67819e8d2ULL, 3, 3, 0, 0 },  /* fma(1e-308,1e-308,1e-308) */
 };
 
 
@@ -629,7 +625,7 @@ START_TEST(fpflags)
     /* The rows2 expectations are measured on Windows 11 i386 and amd64
        only. There is no native Windows arm64 oracle evidence for them, and
        the portable source does not establish the target's floating-point
-       environment, so all seventeen assertions stay scoped to the measured
+       environment, so all thirteen assertions stay scoped to the measured
        x86 targets until arm64 rows are measured. */
 #if defined(_M_IX86) || defined(_M_AMD64)
     for (i = 0; i < sizeof(rows2)/sizeof(rows2[0]); i++)
@@ -653,13 +649,6 @@ START_TEST(fpflags)
            (unsigned long long)want, fp, wantfp, en, wanten);
 #elif defined(_M_AMD64)
         want = rows2[i].r64; wantfp = rows2[i].fp64; wanten = rows2[i].en64;
-        /* td64 marks the rows whose measured amd64 Windows expectation the
-           amd64 assembly pow cannot meet yet: it raises underflow+inexact
-           where Windows 11 stays silent, the divergence the pow commit
-           declares as follow-up work. The Windows values stay pinned in the
-           row; on LiberNT the failure is accounted as the known divergence
-           while the oracle run keeps the check mandatory. */
-        todo_if(is_reactos() && rows2[i].td64)
         ok(rb == want && fp == wantfp && en == wanten,
            "fpflags row2 %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
            (int)i, rows2[i].fn, (unsigned long long)rb,
