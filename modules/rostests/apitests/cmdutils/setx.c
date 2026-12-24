@@ -370,3 +370,79 @@ START_TEST(setx_file_delimiters)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+static BOOL
+CreateFileBytes(PCWSTR Folder, PCWSTR Name, const BYTE *Data, DWORD Size)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE File;
+    DWORD Written = 0;
+    BOOL Made;
+
+    _snwprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", Folder, Name);
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    Made = File != INVALID_HANDLE_VALUE && WriteFile(File, Data, Size, &Written, NULL) && Written == Size;
+    if (File != INVALID_HANDLE_VALUE)
+        Made = CloseHandle(File) && Made;
+    ok(Made, "cannot write %ls: %lu\n", Name, GetLastError());
+    return Made;
+}
+
+START_TEST(setx_file_encoding)
+{
+    static const BYTE Utf8[] = { 0xef, 0xbb, 0xbf, 'a', ' ', 'b', '\r', '\n', 'c', ' ', 'd' };
+    static const BYTE Utf16Le[] = { 0xff, 0xfe, 'a', 0, ' ', 0, 'b', 0, '\r', 0, '\n', 0, 'c', 0, ' ', 0, 'd', 0 };
+    static const BYTE Utf16Be[] = { 0xfe, 0xff, 0, 'a', 0, ' ', 0, 'b', 0, '\r', 0, '\n', 0, 'c', 0, ' ', 0, 'd' };
+    static const BYTE Utf16NoBom[] = { 'a', 0, ' ', 0, 'b', 0, '\r', 0, '\n', 0, 'c', 0, ' ', 0, 'd', 0 };
+    static const TOOL_TEST Cases[] =
+    {
+        { L"/f plain.txt /x", 0, "\r\n(0,0 a)(0,1 b)\r\n(1,0 c)(1,1 d)\r\n", "" },
+        { L"/f u16n.txt /x", 0, "\r\n(0,0 a)\r\n\r\n", "" },
+    };
+    static const TOOL_TEST Encoded[] =
+    {
+        { L"/f u8.txt /x", 0, "\r\n(0,0 \x8b\xaf\xa8" "a)(0,1 b)\r\n(1,0 c)(1,1 d)\r\n", "" },
+        { L"/f u16le.txt /x", 0, "\r\n(0,0 \x98_a)\r\n\r\n", "" },
+        { L"/f u16be.txt /x", 0, "\r\n(0,0 _\x98)\r\n\r\n", "" },
+        { L"/f u8empty.txt /x", 0, "\r\n(0,0 \x8b\xaf\xa8)\r\n", "" },
+        { L"/f u16empty.txt /x", 0, "\r\n(0,0 \x98_)\r\n", "" },
+        { L"/f ansi.txt /x", 0, "\r\n(0,0 caf\x82)(0,1 na\x8b" "ve)\r\n", "" },
+    };
+    WCHAR Folder[MAX_PATH];
+    DWORD Result;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"plain.txt", "a b\r\nc d");
+    CreateTestFile(Folder, L"ansi.txt", "caf\xe9 na\xefve\r\n");
+    if (!CreateFileBytes(Folder, L"u8.txt", Utf8, sizeof(Utf8)) ||
+        !CreateFileBytes(Folder, L"u16le.txt", Utf16Le, sizeof(Utf16Le)) ||
+        !CreateFileBytes(Folder, L"u16be.txt", Utf16Be, sizeof(Utf16Be)) ||
+        !CreateFileBytes(Folder, L"u16n.txt", Utf16NoBom, sizeof(Utf16NoBom)) ||
+        !CreateFileBytes(Folder, L"u8empty.txt", Utf8, 3) ||
+        !CreateFileBytes(Folder, L"u16empty.txt", Utf16Le, 2))
+    {
+        DeleteTestFolder(Folder);
+        return;
+    }
+
+    EnterTestFolder(Folder);
+    CheckFileCases(Cases, ARRAYSIZE(Cases));
+    if (GetACP() == 1252 && GetOEMCP() == 437)
+    {
+        CheckFileCases(Encoded, ARRAYSIZE(Encoded));
+        Result = RunTool(L"setx", VARIABLE L" /f u8.txt /a 0,0", NULL);
+        ok(Result == 0, "encoded extraction returned %lu\n", Result);
+        if (IsEnglish())
+        {
+            ok(!strcmp(Output, "\r\nExtracted value: \x8b\xaf\xa8" "a.\r\n\r\n" SAVED), "output '%s'\n", Output);
+            ok(!Errors[0], "errors '%s'\n", Errors);
+        }
+        CheckValue(HKEY_CURRENT_USER, L"Environment", VARIABLE, REG_SZ, L"\x00ef\x00bb\x00bf" L"a");
+    }
+    else
+        skip("encoded output fixtures require ANSI code page 1252 and OEM code page 437\n");
+
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
