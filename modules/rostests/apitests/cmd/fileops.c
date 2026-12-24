@@ -275,6 +275,34 @@ START_TEST(prompt)
     CleanupDirs();
 }
 
+START_TEST(path)
+{
+    if (!SetupDirs("path"))
+        return;
+
+    CheckCmd("path C:\\one;D:\\two&path", NULL, "PATH=C:\\one;D:\\two\r\n", "", 0);
+    CheckCmd("path C:\\one;&path", NULL, "PATH=C:\\one;\r\n", "", 0);
+    CheckCmd("path ;D:\\two&path", NULL, "PATH=;D:\\two\r\n", "", 0);
+    CheckCmd("path C:\\a b&path", NULL, "PATH=C:\\a b\r\n", "", 0);
+    CheckCmd("path \"C:\\a b\";D:\\two&path", NULL, "PATH=\"C:\\a b\";D:\\two\r\n", "", 0);
+    CheckCmd("path initial&path ;&path", NULL, "PATH=(null)\r\n", "", 0);
+    CheckCmd("path initial&path ;;&path", NULL, "PATH=(null)\r\n", "", 0);
+    CheckCmd("path initial&path ;;;&path", NULL, "PATH=(null)\r\n", "", 0);
+    CheckCmd("path initial&path =&path", NULL, "PATH=initial\r\nPATH=initial\r\n", "", 0);
+    CheckCmd("path ==abc&path", NULL, "PATH=abc\r\n", "", 0);
+    CheckCmd("path =  spaces here &path", NULL, "PATH=spaces here \r\n", "", 0);
+    CheckCmd("path /&path", NULL, "PATH=/\r\n", "", 0);
+    CheckCmd("path /q&path", NULL, "PATH=/q\r\n", "", 0);
+    CheckCmd("path /a /b&path", NULL, "PATH=/a /b\r\n", "", 0);
+    CheckCmd("path C:/place&path", NULL, "PATH=C:/place\r\n", "", 0);
+    CheckCmd("path X, Y&path", NULL, "PATH=X, Y\r\n", "", 0);
+    CheckCmd("path X=Y&path", NULL, "PATH=X=Y\r\n", "", 0);
+    CheckCmd("path initial&path ; , =;&path", NULL, "PATH=(null)\r\n", "", 0);
+    CheckCmd("path ,;x&path", NULL, "PATH=;x\r\n", "", 0);
+    CheckCmd("path \"x /?\"&path", NULL, "PATH=\"x /?\"\r\n", "", 0);
+    CleanupDirs();
+}
+
 START_TEST(copy)
 {
     CHAR Expected[(MAX_PATH + 16) * 11];
