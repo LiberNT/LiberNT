@@ -8,6 +8,7 @@ list(APPEND SOURCE
     find.c
     forfiles.c
     hostname.c
+    hvpci.c
     more.c
     reg.c
     robocopy.c
@@ -25,5 +26,5 @@ list(APPEND SOURCE
 
 add_executable(cmdutils_apitest ${SOURCE})
 set_module_type(cmdutils_apitest win32cui)
-add_importlibs(cmdutils_apitest user32 advapi32 msvcrt kernel32)
+add_importlibs(cmdutils_apitest setupapi user32 advapi32 msvcrt kernel32)
 add_rostests_file(TARGET cmdutils_apitest)
