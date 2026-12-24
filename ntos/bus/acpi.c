@@ -1159,8 +1159,8 @@ static NTSTATUS
 LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root)
 {
     const uint8_t *At, *End, *Data;
-    ULONG Size, Count = 0, Width;
-    UCHAR Type;
+    ULONG Size, Count = 0, Index, Width;
+    UCHAR Type = 0;
     PCM_PARTIAL_RESOURCE_LIST List;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
     HAL_ACPI_PCI_ROUTE_ENTRY Route = {0};
@@ -1168,25 +1168,25 @@ LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_IN
     ULONGLONG Base, Length, Translation;
     BOOLEAN Port;
 
-    if (Template->Kind != AmlBuffer)
-        return STATUS_ACPI_INVALID_DATA;
+    ASSERT(Template->Kind == AmlBuffer);
     At = Template->Bytes;
     End = At + Template->Size;
-    while (At < End)
+    while (Count < 4096 && LbpDescriptor(&At, End, &Type, &Size, &Data))
     {
-        if (!LbpDescriptor(&At, End, &Type, &Size, &Data) || ++Count > 4096)
-            return STATUS_ACPI_INVALID_DATA;
+        ++Count;
         if (Type == 0x78)
             break;
     }
+    if (!Count || Type != 0x78)
+        DPRINT1("ACPI: _CRS of %.4s has no end, its first %lu descriptors count\n", Device->Node->Name, Count);
     Device->Resources = LbpResources(Count, Root ? PCIBus : Internal, Device->BusNumber);
     if (!Device->Resources)
         return STATUS_INSUFFICIENT_RESOURCES;
     List = &Device->Resources->List->PartialResourceList;
     At = Template->Bytes;
-    while (LbpDescriptor(&At, End, &Type, &Size, &Data) && Type != 0x78)
+    for (Index = 0; Index < Count && LbpDescriptor(&At, End, &Type, &Size, &Data) && Type != 0x78; ++Index)
     {
-        ASSERT(List->Count < Count);
+        ASSERT(List->Count <= Index);
         Descriptor = &List->PartialDescriptors[List->Count];
         Base = Length = 0;
         Port = FALSE;
@@ -1223,7 +1223,10 @@ LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_IN
         {
             Width = Type == 0x88 ? 2 : Type == 0x87 ? 4 : 8;
             if (Size < 3 + Width * 5)
-                return STATUS_ACPI_INVALID_DATA;
+            {
+                DPRINT1("ACPI: descriptor %lu in _CRS of %.4s is too short\n", Index, Device->Node->Name);
+                continue;
+            }
             Base = LbpLittle(Data + 3 + Width, Width);
             Translation = LbpLittle(Data + 3 + (SIZE_T)3 * Width, Width);
             Length = LbpLittle(Data + 3 + (SIZE_T)4 * Width, Width);
@@ -1329,7 +1332,10 @@ LbpBusRoutes(AML_CONTEXT *Context, const AML_VALUE *Table, USHORT Segment, UCHAR
     if (!Table->Size)
         return STATUS_SUCCESS;
     if (Table->Size > 65536 - *Count)
-        return STATUS_ACPI_INVALID_DATA;
+    {
+        DPRINT1("ACPI: the _PRT of bus %02x with %lu entries is too long\n", Bus, Table->Size);
+        return STATUS_SUCCESS;
+    }
     Routes = ExAllocatePoolWithTag(NonPagedPool, (*Count + Table->Size) * sizeof(*Routes), BUS_TAG);
     if (!Routes)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -1857,12 +1863,19 @@ LbpDependenciesReady(AML_CONTEXT *Context, AML_NODE *Node)
 
     if (!AmlChild(Node, "_DEP"))
         return TRUE;
+    /* It only gives an order: an entry that names nothing cannot be waited for */
     if (!LbpValue(Context, Node, "_DEP", &List) || List.Kind != AmlPackage)
-        return FALSE;
+    {
+        DPRINT1("ACPI: _DEP of %.4s could not be read, error %u\n", Node->Name, Context->Error);
+        return TRUE;
+    }
     for (I = 0; I < List.Size; ++I)
     {
         if (List.Items[I].Kind != AmlReference)
-            return FALSE;
+        {
+            DPRINT1("ACPI: entry %lu in _DEP of %.4s names no device\n", I, Node->Name);
+            continue;
+        }
         Owner = List.Items[I].Object;
         Controller = LbpController(Owner);
         for (Region = Owner->Child; Region; Region = Region->Next)
@@ -1896,7 +1909,14 @@ LbpPresent(AML_CONTEXT *Context, AML_NODE *Node)
                 return FALSE;
         }
     }
-    return (LbpInteger(Context, Node, "_STA", 0xf) & 1) != 0;
+    if (!AmlChild(Node, "_STA"))
+        return TRUE;
+    if (!LbpValue(Context, Node, "_STA", &Resources) || Resources.Kind != AmlInteger)
+    {
+        DPRINT1("ACPI: %.4s is left out, its _STA could not be read, error %u\n", Node->Name, Context->Error);
+        return FALSE;
+    }
+    return (Resources.Number & 1) != 0;
 }
 
 /* TODO: Windows lists a device below the PCI function that is its parent in the namespace, not below the root */
@@ -1918,7 +1938,7 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     AML_VALUE Value;
     HAL_ACPI_PCI_ROOT_INFO Root = {0};
     PBUS_DEVICE Device;
-    ULONGLONG Segment, Number, Base;
+    ULONGLONG Base;
     PBUS_NAMES Names;
     BOOLEAN Pci;
     static const struct { PCWSTR Id; ULONG Caps; } Buttons[] = {
@@ -1932,7 +1952,11 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     if (Node->Value.Kind != AmlDevice && Node->Value.Kind != AmlProcessor && Node->Value.Kind != AmlThermal)
         return STATUS_SUCCESS;
     if (!Node->Absent && !LbpPresent(Context, Node))
+    {
+        if (Context->Error == AmlNoMemory)
+            return STATUS_INSUFFICIENT_RESOURCES;
         Node->Absent = TRUE;
+    }
     Device = Node->Binding;
     if (Device)
     {
@@ -1981,12 +2005,9 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     Pci = LbpPciRoot(Device);
     if (Pci)
     {
-        Segment = LbpInteger(Context, Node, "_SEG", 0);
-        Number = LbpInteger(Context, Node, "_BBN", 0);
-        if (Segment > MAXUSHORT || Number > MAXUCHAR)
-            return STATUS_ACPI_INVALID_DATA;
-        Device->Segment = (USHORT)Segment;
-        Device->BusNumber = (ULONG)Number;
+        /* The other bits are reserved */
+        Device->Segment = (USHORT)LbpInteger(Context, Node, "_SEG", 0);
+        Device->BusNumber = (UCHAR)LbpInteger(Context, Node, "_BBN", 0);
         Root.Segment = Device->Segment;
         Root.Bus = Root.BusStart = Device->BusNumber;
         Root.BusEnd = MAXUCHAR;
@@ -1997,12 +2018,14 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
             Root.ConfigSpaceBase = Base;
         }
     }
-    if (LbpValue(Context, Node, "_CRS", &Value))
+    if (LbpValue(Context, Node, "_CRS", &Value) && Value.Kind == AmlBuffer)
     {
         Status = LbpDecodeResources(&Value, Device, Pci ? &Root : NULL);
         if (!NT_SUCCESS(Status))
             return Status;
     }
+    else if (AmlChild(Node, "_CRS"))
+        DPRINT1("ACPI: %.4s has no resources, its _CRS could not be read, error %u\n", Node->Name, Context->Error);
     if (Pci)
     {
         if (!AmlChild(Node, "_BBN") && Root.BusRangePresent)

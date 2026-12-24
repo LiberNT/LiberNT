@@ -38,6 +38,7 @@ typedef struct
 #define ReadAcquire(x) (*(x))
 #define ExAllocatePoolWithTag(pool,bytes,tag) (Fail ? NULL : malloc(bytes))
 #define ExFreePoolWithTag(p,tag) free(p)
+#define DPRINT1(...) (++Warnings)
 enum { STATUS_SUCCESS, STATUS_INSUFFICIENT_RESOURCES, STATUS_ACPI_INVALID_DATA };
 enum { HAL_ACPI_POLARITY_HIGH, HAL_ACPI_POLARITY_LOW };
 enum { HAL_ACPI_TRIGGER_EDGE, HAL_ACPI_TRIGGER_LEVEL };
@@ -45,7 +46,7 @@ enum { HAL_ACPI_TRIGGER_EDGE, HAL_ACPI_TRIGGER_LEVEL };
 unsigned int HostChecks, HostCheckFailures;
 static HAL_ACPI_PCI_ROUTE_ENTRY *LbpRoutes;
 static LONG LbpRouteCount;
-static int Fail, Updates;
+static int Fail, Updates, Warnings;
 
 static void
 HalpSetAcpiInterruptShape(ULONG Gsi, UCHAR Polarity, UCHAR Trigger)

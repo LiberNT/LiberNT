@@ -243,12 +243,16 @@ LbpReleaseAml(void)
 #define LbpResetWake(device) HOST_CHECK(AmlHeld && (device)->Node)
 #include "bindings.h"
 
+static unsigned AmlStops;
+
 static void
 LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping)
 {
-    HOST_CHECK(Stopping && Device->RemoveLock && !Device->Deleted);
-    HOST_CHECK(!AmlHeld && !Bus.Lock.OwnerThread);
+    HOST_CHECK(Device->RemoveLock && !Device->Deleted);
+    HOST_CHECK(!AmlHeld && !Bus.Lock.OwnerThread && !Device->Lock.OwnerThread);
+    HOST_CHECK(Stopping || (Device->AmlStopping && !Device->Started && !Device->Missing));
     Device->AmlStopping = Stopping;
+    AmlStops += Stopping;
 }
 
 static void
@@ -607,6 +611,7 @@ TestRemoval(void)
     BUS_DEVICE First = {0}, Middle = {0}, Last = {0}, Acpi = {0}, Orphan = {0};
     IRP Present = {.Child = &Acpi, .Stack = {.MajorFunction = IRP_MJ_PNP, .MinorFunction = IRP_MN_REMOVE_DEVICE}};
     NTSTATUS Status;
+    unsigned Stops;
     LINK *Head = &Bus.Children;
 
     Bus.Pci = 1;
@@ -633,10 +638,12 @@ TestRemoval(void)
     Bus.Pci = 0;
     Attach(&Acpi);
     Acpi.Reported = Acpi.Started = 1;
+    Stops = AmlStops;
     Status = LbpDispatch(&Acpi, &Present);
     HOST_CHECK(Status == STATUS_SUCCESS && Present.Completed);
     HOST_CHECK(!Acpi.Deleted && !Acpi.Started && Bus.References == 1 && !Acpi.RemoveLock);
-    HOST_CHECK(Acpi.AmlStopping);
+    /* Its methods stopped for the removal, and it answers again: IoAcpiFaults asks devices that did not start */
+    HOST_CHECK(AmlStops == Stops + 1 && !Acpi.AmlStopping);
     HOST_CHECK(Head->Flink == &Acpi.Link && Head->Blink == &Acpi.Link);
     if (Acpi.Deleted)
         return;

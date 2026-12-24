@@ -309,6 +309,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoSafeBootPolicy.c
     ntos_io/IoStackKM.c
     ntos_io/IoActivityId.c
+    ntos_io/IoAcpiFaults.c
     ntos_io/IoAcpiIoctl.c
     ntos_io/IoAcpiWake.c
     ntos_io/IoPciPdoPnp.c

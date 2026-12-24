@@ -337,6 +337,19 @@ if(ACPI_IASL)
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/thermal_enum.h
             ${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h ${THERMAL_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${THERMAL_AML}.aml\"")
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h SOURCE ${BUS_DIR}/acpi.c
+        FUNCTIONS LbpInteger LbpLittle LbpDescriptor LbpInterrupt LbpDecodeResources LbpLink LbpBusRoutes LbpPciRoot LbpDependenciesReady LbpPresent LbpFindRoot
+            LbpFirmwareDevice LbpScanAcpi)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpResources)
+    set(FAULTY_AML ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices)
+    add_custom_command(OUTPUT ${FAULTY_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -f -p ${FAULTY_AML} ${CMAKE_CURRENT_SOURCE_DIR}/faulty_devices.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/faulty_devices.asl VERBATIM)
+    host_c_test(NAME acpi.faulty_devices SOURCE t_faulty_devices.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
+            ${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h ${FAULTY_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${FAULTY_AML}.aml\"")
 endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_bus.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpBridgeBus)

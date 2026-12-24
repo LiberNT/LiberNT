@@ -819,6 +819,9 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
             KeReleaseMutex(&Device->Lock, FALSE);
             if (Device->Pci)
                 LbpPowerDown(Device);
+            /* It is still listed and answers without a driver, also when it could not be started */
+            if (Device->Node)
+                LbpStopAml(Device, FALSE);
             IoReleaseRemoveLock(&Device->RemoveLock, Irp);
             return LbpComplete(Irp, STATUS_SUCCESS);
         }
