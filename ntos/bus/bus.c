@@ -22,7 +22,7 @@ LbpInitialize(PDEVICE_OBJECT Object, BOOLEAN Pci, BOOLEAN Fdo)
     Device->Self = Object;
     Device->Fdo = Fdo;
     Device->Pci = Pci;
-    Device->Address = MAXULONG;
+    Device->Address = Device->SlotName = MAXULONG;
     Device->LastBus = MAXUCHAR;
     IoInitializeRemoveLock(&Device->RemoveLock, BUS_TAG, 0, 0);
     KeInitializeMutex(&Device->Lock, 0);
@@ -203,6 +203,7 @@ LbpDeleteChild(PBUS_DEVICE Child)
     }
     LbpCleanup(Child);
     IoDeleteDevice(Child->Self);
+    LbpAnnounceSlot(Bus);
     ObDereferenceObject(Bus->Self);
 }
 
@@ -316,6 +317,8 @@ LbpRelations(PBUS_DEVICE Device, PIRP Irp, DEVICE_RELATION_TYPE Type)
             return Status;
         }
     }
+    if (Device->Fdo && Device->Pci && Device->Started && !Device->Missing)
+        LbpRefreshPci(Device);
     if (Type != BusRelations)
         Count++;
     else
@@ -421,17 +424,17 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource;
     PIO_RESOURCE_REQUIREMENTS_LIST Resources;
     PIO_RESOURCE_DESCRIPTOR Request;
-    ULONGLONG Start, Length, Alignment;
+    ULONGLONG Start, Length;
     NTSTATUS Status;
     SIZE_T Size;
-    ULONG Count, I;
+    ULONG Count = Boot ? Boot->List[0].PartialResourceList.Count : 0, Filled = 0, I;
 
-    if (!Boot || !Boot->List[0].PartialResourceList.Count)
+    if (!Count && (!Requirements || !Device->RangeCount))
     {
         *Information = 0;
         return STATUS_SUCCESS;
     }
-    Count = Boot->List[0].PartialResourceList.Count;
+    ASSERT(Boot != NULL);
     if (!Requirements)
     {
         Size = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) + Count * sizeof(*Resource);
@@ -442,22 +445,32 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
         *Information = (ULONG_PTR)Copy;
         return STATUS_SUCCESS;
     }
-    Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) + Count * sizeof(*Request);
+    Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) +
+           ((SIZE_T)Count + (SIZE_T)Device->RangeCount * LBP_RANGE_REQUESTS) * sizeof(*Request);
     Resources = ExAllocatePoolWithTag(PagedPool, Size, BUS_TAG);
     if (!Resources)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Resources, Size);
-    Resources->ListSize = (ULONG)Size;
     Resources->InterfaceType = Boot->List[0].InterfaceType;
     Resources->BusNumber = Boot->List[0].BusNumber;
     Resources->SlotNumber = Device->SlotNumber.u.AsULONG;
     Resources->AlternativeLists = 1;
     Resources->List->Version = Resources->List->Revision = 1;
-    Resources->List->Count = Count;
+    if (Device->Pci)
+    {
+        Status = LbpOfferRanges(Device, Resources->List->Descriptors, &Filled);
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Resources, BUS_TAG);
+            return Status;
+        }
+    }
     for (I = 0; I < Count; ++I)
     {
         Resource = &Boot->List->PartialResourceList.PartialDescriptors[I];
-        Request = &Resources->List->Descriptors[I];
+        if (Device->Pci && LbpIsRange(Resource->Type, Resource->Flags))
+            continue;
+        Request = &Resources->List->Descriptors[Filled++];
         Request->Type = Resource->Type;
         Request->ShareDisposition = Resource->ShareDisposition;
         Request->Flags = Resource->Flags;
@@ -477,12 +490,12 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
         }
         else if (Resource->Type == CmResourceTypeMemoryLarge)
         {
-            /* Only a PCI function has one, and unless it is a window it lies at a multiple of its size */
+            /* Only a bridge has one here, as a window */
             Length = RtlCmDecodeMemIoResource(Resource, &Start);
-            Alignment = LbpIsWindow(Resource->Type, Resource->Flags) ? LBP_MEMORY_WINDOW_UNIT : Length;
+            ASSERT(LbpIsWindow(Resource->Type, Resource->Flags));
             ASSERT(Length > MAXULONG);
-            ASSERT(!(Start & (Alignment - 1)));
-            Status = RtlIoEncodeMemIoResource(Request, CmResourceTypeMemoryLarge, Length, Alignment, Start, Start + Length - 1);
+            ASSERT(!(Start & (LBP_MEMORY_WINDOW_UNIT - 1)));
+            Status = RtlIoEncodeMemIoResource(Request, CmResourceTypeMemoryLarge, Length, LBP_MEMORY_WINDOW_UNIT, Start, Start + Length - 1);
             if (!NT_SUCCESS(Status))
             {
                 ExFreePoolWithTag(Resources, BUS_TAG);
@@ -497,6 +510,9 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
             Request->u.Memory.MaximumAddress.QuadPart = Resource->u.Memory.Start.QuadPart + Resource->u.Memory.Length - 1;
         }
     }
+    ASSERT(Filled && Filled <= Count + Device->RangeCount * LBP_RANGE_REQUESTS);
+    Resources->List->Count = Filled;
+    Resources->ListSize = (ULONG)(FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) + Filled * sizeof(*Request));
     if (Device->Pci)
     {
         Status = LbpOfferMessages(Device, &Resources);
@@ -549,6 +565,12 @@ LbpRead(PVOID Context, ULONG Which, PVOID Buffer, ULONG Offset, ULONG Length)
         return LbpReadRom(Device, Buffer, Offset, Length);
     if (!Device->Pci || Which != PCI_WHICHSPACE_CONFIG || !Buffer || Offset >= PCI_EXTENDED_CONFIG_LENGTH)
         return 0;
+    /* What the bus reads where nothing is, even when another function took the slot since */
+    if (Device->Absent)
+    {
+        RtlFillMemory(Buffer, Length, 0xFF);
+        return Length;
+    }
     return PciHalReadConfig(Device->Segment, Device->BusNumber, Device->SlotNumber.u.AsULONG, Buffer, Offset, Length);
 }
 
@@ -558,6 +580,8 @@ LbpWrite(PVOID Context, ULONG Which, PVOID Buffer, ULONG Offset, ULONG Length)
     PBUS_DEVICE Device = Context;
     if (!Device->Pci || Which != PCI_WHICHSPACE_CONFIG || !Buffer || Offset >= PCI_EXTENDED_CONFIG_LENGTH)
         return 0;
+    if (Device->Absent)
+        return Length;
     return PciHalWriteConfig(Device->Segment, Device->BusNumber, Device->SlotNumber.u.AsULONG, Buffer, Offset, Length);
 }
 
@@ -568,6 +592,7 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
     PDEVICE_CAPABILITIES Caps;
     PPNP_BUS_INFORMATION Bus;
     PBUS_INTERFACE_STANDARD Interface;
+    NTSTATUS Status;
     ULONG Length;
 
     switch (Stack->MinorFunction)
@@ -576,21 +601,24 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             return LbpQueryId(Device, Stack->Parameters.QueryId.IdType, Information);
         case IRP_MN_QUERY_RESOURCES:
         case IRP_MN_QUERY_RESOURCE_REQUIREMENTS:
-            return LbpQueryResources(Device, Stack->MinorFunction == IRP_MN_QUERY_RESOURCE_REQUIREMENTS, Information);
+            /* A start puts the ranges somewhere else */
+            KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+            Status = LbpQueryResources(Device, Stack->MinorFunction == IRP_MN_QUERY_RESOURCE_REQUIREMENTS, Information);
+            KeReleaseMutex(&Device->Lock, FALSE);
+            return Status;
         case IRP_MN_QUERY_CAPABILITIES:
             Caps = Stack->Parameters.DeviceCapabilities.Capabilities;
             if (!Caps || Caps->Version != 1 || Caps->Size < sizeof(*Caps))
                 return STATUS_INVALID_PARAMETER;
             Caps->Address = Device->Address;
-            Caps->UINumber = MAXULONG;
+            Caps->UINumber = Device->SlotName;
             Caps->SilentInstall = !Device->Pci;
+            Caps->EjectSupported = Device->Ejectable;
+            Caps->Removable = Device->Removable;
             if (!Device->Pci)
             {
                 Caps->UniqueID = Device->Names->Unique;
                 Caps->RawDeviceOK = Device->Names->Raw;
-                /* TODO: IRP_MN_EJECT does not run _EJ0 */
-                Caps->EjectSupported = Device->Ejectable;
-                Caps->Removable = Device->Removable;
                 Caps->NoDisplayInUI = Device->Hidden;
             }
             /* A host bridge runs without a driver, no other PCI function does */
@@ -647,7 +675,7 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
                 return LbpQueryMessageTable(Device, Stack, LbpReference, LbpDereference);
             if (Device->Pci)
             {
-                NTSTATUS Status = LbpQueryFunction(Device, Stack, LbpReference, LbpDereference);
+                Status = LbpQueryFunction(Device, Stack, LbpReference, LbpDereference);
                 if (Status != STATUS_NOT_FOUND)
                     return Status;
             }
@@ -686,6 +714,10 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             if (LbpMessagesChanged(Device))
                 *Information |= PNP_DEVICE_RESOURCE_REQUIREMENTS_CHANGED;
             return STATUS_SUCCESS;
+        case IRP_MN_EJECT:
+            if (!Device->Ejectable)
+                break;
+            return LbpEject(Device);
         case IRP_MN_STOP_DEVICE:
             KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
             if (Device->Pci)

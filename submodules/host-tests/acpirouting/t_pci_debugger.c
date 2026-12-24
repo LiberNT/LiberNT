@@ -7,6 +7,7 @@
 
 #include "ntos/bus/pci.c"
 #include "ntos/bus/pciwindow.c"
+#include "ntos/bus/pcirange.c"
 #include <hostrt.h>
 #include "memio.h"
 #include <pthread.h>
@@ -129,6 +130,7 @@ LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child)
 }
 
 VOID LbpFindMessages(PBUS_DEVICE Device) { }
+VOID LbpReadSlot(PBUS_DEVICE Device) { }
 VOID LbpReadPowerAbility(PBUS_DEVICE Device) { }
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device) { return STATUS_SUCCESS; }
 NTSTATUS LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated) { return STATUS_SUCCESS; }
@@ -144,6 +146,7 @@ Discover(ULONG Number, ULONG Expected)
     Bus.BusNumber = Number;
     Bus.LastBus = MAXUCHAR;
     Bus.Lock.OwnerThread = KeGetCurrentThread();
+    InitializeListHead(&Bus.Children);
     ChildCount = 0;
     HOST_CHECK(LbpDiscoverPci(&Bus) == STATUS_SUCCESS);
     HOST_CHECK(ChildCount == Expected);

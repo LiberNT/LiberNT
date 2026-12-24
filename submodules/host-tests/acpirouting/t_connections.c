@@ -91,6 +91,7 @@ static NTSTATUS LbpTransferSerial(PBUS_DEVICE, const uint8_t *, unsigned, const 
 
 #define LbpController(node) ((PBUS_DEVICE)(node)->Binding)
 #define LbpSendNotify(node,code) do { HOST_CHECK(LbpAmlMutex.OwnerThread && (node) && ++Sent); SentCode = (code); } while (0)
+#define LbpNotifySlot(node,code) HOST_CHECK(LbpAmlMutex.OwnerThread && (node))
 #define LbpSerialAvailable(pdo) (SerialOnline && (pdo) != NULL)
 #define IoAcquireRemoveLock(lock,tag) (Removing ? STATUS_DELETE_PENDING : (++*(lock), STATUS_SUCCESS))
 #define IoReleaseRemoveLock(lock,tag) do { HOST_CHECK(*(lock) > 0); --*(lock); } while (0)

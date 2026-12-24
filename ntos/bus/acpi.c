@@ -363,7 +363,7 @@ LbpWaitAml(AML_CONTEXT *Context, AML_NODE *Object, unsigned Timeout)
     return AmlWaitFailed;
 }
 
-static VOID
+VOID
 LbpRequestCheck(PBUS_DEVICE Bus)
 {
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
@@ -390,6 +390,7 @@ LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code)
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
     if (Code == 0 || Code == 1)
         LbpRequestCheck(Context->Root->Binding);
+    LbpNotifySlot(Node, Code);
     LbpSendNotify(Node, Code);
     return 1;
 }

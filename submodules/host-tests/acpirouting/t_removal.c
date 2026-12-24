@@ -108,6 +108,7 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpSetFunctionSystem(device,state) SetFunctionSystem(device, state)
 #define PoCallDriver(lower,irp) CallLowerPower(lower, irp)
 #define LbpFreeMessages(device) ((void)0)
+#define LbpAnnounceSlot(bus) HOST_CHECK((bus)->Lock.OwnerThread == KeGetCurrentThread())
 #define LbpStopMessages(device) HOST_CHECK((device)->Lock.OwnerThread == KeGetCurrentThread())
 #define KeGetCurrentIrql() Irql
 #define PASSIVE_LEVEL 0

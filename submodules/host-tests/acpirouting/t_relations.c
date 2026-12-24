@@ -22,7 +22,7 @@ typedef struct _LIST { struct _LIST *Flink; } LIST, *PLIST_ENTRY;
 typedef struct _BUS_DEVICE
 {
     LIST Link, Children;
-    int Fdo, Lock, Pci, Absent, Reported, Missing;
+    int Fdo, Lock, Pci, Started, Absent, Reported, Missing;
     struct _BUS_DEVICE *Parent, *PciRoot;
     PDEVICE_OBJECT Self;
 } BUS_DEVICE, *PBUS_DEVICE;
@@ -37,6 +37,7 @@ typedef struct { struct { ULONG_PTR Information; } IoStatus; } IRP, *PIRP;
 #define NT_SUCCESS(s) ((s) == STATUS_SUCCESS)
 #define TRUE 1
 #define LbpRefreshAcpi(Device) STATUS_SUCCESS
+#define LbpRefreshPci(Device) ASSERT(0)
 #define PAGED_CODE() ((void)0)
 #define KeWaitForSingleObject(lock,...) do { ASSERT(!*(lock)); *(lock) = 1; } while (0)
 #define KeReleaseMutex(lock,...) do { ASSERT(*(lock)); *(lock) = 0; } while (0)

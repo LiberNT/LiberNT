@@ -108,6 +108,19 @@ typedef struct _BUS_NAMES
     BOOLEAN Unique, Raw, Processor;
 } BUS_NAMES, *PBUS_NAMES;
 
+/* What a base address register of a PCI function stands for */
+typedef struct _BUS_RANGE
+{
+    ULONGLONG Length;
+    ULONGLONG Start; /* 0 until the range has a place */
+    ULONGLONG Home;  /* Where the firmware put it, 0 if it did not */
+    UCHAR Index;
+    BOOLEAN Port, Prefetchable, Wide;
+} BUS_RANGE, *PBUS_RANGE;
+
+/* How many descriptors one range takes in a list of requirements */
+#define LBP_RANGE_REQUESTS 4
+
 struct _BUS_DEVICE
 {
     PDEVICE_OBJECT Self, Lower, Physical;
@@ -135,6 +148,9 @@ struct _BUS_DEVICE
     ULONG BusNumber, LastBus, Address;
     PCI_SLOT_NUMBER SlotNumber;
     PCI_COMMON_CONFIG PciConfig;
+    BUS_RANGE Ranges[PCI_TYPE0_ADDRESSES];
+    ULONG RangeCount;
+    ULONG SlotName; /* The number the user knows the slot by, MAXULONG without one */
     PBUS_NAMES Names;
     BOOLEAN Ejectable, Removable, Hidden;
     PCM_RESOURCE_LIST Resources;
@@ -155,6 +171,12 @@ LbpIsWindow(UCHAR Type, USHORT Flags)
     if (Type == CmResourceTypePort)
         return !!(Flags & CM_RESOURCE_PORT_WINDOW_DECODE);
     return (Type == CmResourceTypeMemory || Type == CmResourceTypeMemoryLarge) && (Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE);
+}
+
+FORCEINLINE BOOLEAN
+LbpIsRange(UCHAR Type, USHORT Flags)
+{
+    return (Type == CmResourceTypePort || Type == CmResourceTypeMemory || Type == CmResourceTypeMemoryLarge) && !LbpIsWindow(Type, Flags);
 }
 
 DRIVER_INITIALIZE LntAcpiDriverEntry;
@@ -179,6 +201,16 @@ BOOLEAN LbpValue(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, AML_VALUE *R
 NTSTATUS LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child);
 VOID LbpDeleteChild(PBUS_DEVICE Child);
 NTSTATUS LbpDiscoverPci(PBUS_DEVICE Bus);
+VOID LbpRefreshPci(PBUS_DEVICE Bus);
+NTSTATUS LbpListRanges(PBUS_DEVICE Device);
+NTSTATUS LbpOfferRanges(PBUS_DEVICE Device, PIO_RESOURCE_DESCRIPTOR Requests, PULONG Count);
+NTSTATUS LbpPlaceRanges(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command);
+VOID LbpRequestCheck(PBUS_DEVICE Bus);
+VOID LbpReadSlot(PBUS_DEVICE Device);
+VOID LbpAnnounceSlot(PBUS_DEVICE Bus);
+VOID LbpNotifySlot(AML_NODE *Node, ULONGLONG Code);
+NTSTATUS LbpEject(PBUS_DEVICE Device);
+BOOLEAN LbpAwake(PBUS_DEVICE Device);
 NTSTATUS LbpDiscoverAcpi(PBUS_DEVICE Bus, PCM_RESOURCE_LIST Resources);
 NTSTATUS LbpRefreshAcpi(PBUS_DEVICE Bus);
 BOOLEAN NTAPI LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger);

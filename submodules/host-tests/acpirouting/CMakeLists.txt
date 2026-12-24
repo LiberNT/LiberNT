@@ -251,6 +251,9 @@ host_c_test(NAME acpi.bus_resources SOURCE t_resources.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/bus_query.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME pnp.bridge_windows SOURCE t_bridge_windows.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpRelations LbpResources LbpQueryResources)
+host_c_test(NAME acpi.pci_rescan SOURCE t_pci_rescan.c COMPONENT ntoskrnl
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/rescan_bus.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpStart)
 host_c_test(NAME acpi.device_start SOURCE t_acpi_start.c COMPONENT ntoskrnl SOURCES ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
@@ -297,6 +300,15 @@ if(ACPI_IASL)
     host_c_test(NAME acpi.wake SOURCE t_wake.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/wake_integer.h ${WAKE_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${WAKE_AML}.aml\"")
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/slot_integer.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpInteger)
+    set(SLOT_AML ${CMAKE_CURRENT_BINARY_DIR}/slot)
+    add_custom_command(OUTPUT ${SLOT_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${SLOT_AML} ${CMAKE_CURRENT_SOURCE_DIR}/slot.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/slot.asl VERBATIM)
+    host_c_test(NAME acpi.slot SOURCE t_slot.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/slot_integer.h ${SLOT_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${SLOT_AML}.aml\"")
 
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/controller_module.h "#include \"controller_registration.h\"\n#include \"controller_add.h\"\n")
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_registration.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpRegionRegistration)

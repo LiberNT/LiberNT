@@ -11,6 +11,10 @@ BOOLEAN
 LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Write)
 {
     ULONG Done;
+
+    /* Whatever answers in the slot of a function that was pulled out is another one */
+    if (Device->Pci && Device->Absent)
+        return FALSE;
     if (Write)
         Done = PciHalWriteConfig(Device->Segment, Device->BusNumber, Device->SlotNumber.u.AsULONG, Data, Offset, Size);
     else
@@ -164,9 +168,11 @@ LbpPciResources(PBUS_DEVICE Device)
     ULONGLONG Address, Size, Mask;
     PCM_PARTIAL_RESOURCE_LIST List;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource;
-    NTSTATUS Status = STATUS_SUCCESS;
+    PBUS_RANGE Range;
+    NTSTATUS Status;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Device->Resources && !Device->RangeCount);
     Count = PCI_CONFIGURATION_TYPE(Config) == PCI_DEVICE_TYPE ? PCI_TYPE0_ADDRESSES :
             PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE ? PCI_TYPE1_ADDRESSES : 0;
     Room = Count + 1 + (PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE ? LBP_MAX_WINDOWS : 0);
@@ -195,37 +201,29 @@ LbpPciResources(PBUS_DEVICE Device)
         Port = !!(Value & PCI_ADDRESS_IO_SPACE);
         Wide = !Port && (Value & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_64BIT;
         if (Wide && Index + 1 == Count)
-        {
-            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-            break;
-        }
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
         Address = Value & (Port ? PCI_ADDRESS_IO_ADDRESS_MASK : PCI_ADDRESS_MEMORY_ADDRESS_MASK);
         Mask = Probe.Masks[Index] & (Port ? PCI_ADDRESS_IO_ADDRESS_MASK : PCI_ADDRESS_MEMORY_ADDRESS_MASK);
+        Range = &Device->Ranges[Device->RangeCount];
+        Range->Index = (UCHAR)Index;
         if (Wide)
         {
             Address |= (ULONGLONG)Config->u.type0.BaseAddresses[++Index] << 32;
             Mask |= (ULONGLONG)Probe.Masks[Index] << 32;
         }
-        if (!Mask || !Address)
+        if (!Mask)
             continue;
         Size = Mask & (0ULL - Mask);
         if (Address > MAXULONGLONG - (Size - 1))
-        {
-            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-            break;
-        }
-        ASSERT(List->Count < Count);
-        Resource = &List->PartialDescriptors[List->Count];
-        Resource->ShareDisposition = CmResourceShareDeviceExclusive;
-        Resource->Flags = Port ? CM_RESOURCE_PORT_IO : CM_RESOURCE_MEMORY_READ_WRITE;
-        if (!Port && (Value & PCI_ADDRESS_MEMORY_PREFETCHABLE))
-            Resource->Flags |= CM_RESOURCE_MEMORY_PREFETCHABLE;
-        /* A range of 4 GB or more becomes CmResourceTypeMemoryLarge */
-        Status = RtlCmEncodeMemIoResource(Resource, Port ? CmResourceTypePort : CmResourceTypeMemory, Size, Address);
-        if (!NT_SUCCESS(Status))
-            break;
-        List->Count++;
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        Range->Length = Size;
+        Range->Start = Range->Home = Address;
+        Range->Port = Port;
+        Range->Prefetchable = !Port && (Value & PCI_ADDRESS_MEMORY_PREFETCHABLE);
+        Range->Wide = Wide;
+        ++Device->RangeCount;
     }
+    Status = LbpListRanges(Device);
     if (!NT_SUCCESS(Status))
         return Status;
     if (PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE)
@@ -266,10 +264,16 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
     LbpMatchPayload(Device);
     if (!LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), FALSE))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    /* A function's DMA, its messages and every transfer from behind a bridge need it, and firmware may leave it off */
-    Enabled = Command | PCI_ENABLE_BUS_MASTER;
     if (!Resources)
         Resources = Device->Resources;
+    if (Resources && Resources->Count)
+    {
+        Status = LbpPlaceRanges(Device, Resources, &Command);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    /* A function's DMA, its messages and every transfer from behind a bridge need it, and firmware may leave it off */
+    Enabled = Command | PCI_ENABLE_BUS_MASTER;
     if (Resources && Resources->Count)
     {
         for (Index = 0; Index < Resources->List->PartialResourceList.Count; ++Index)
@@ -291,50 +295,188 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
     return LbpStartMessages(Device, Resources, Translated);
 }
 
-NTSTATUS
-LbpDiscoverPci(PBUS_DEVICE Bus)
+static NTSTATUS
+LbpAddFunction(PBUS_DEVICE Bus, PCI_SLOT_NUMBER Slot, const PCI_COMMON_HEADER *Header)
 {
-    ULONG Device, Function;
-    PCI_COMMON_HEADER Header;
-    PCI_SLOT_NUMBER Slot = {0};
     PBUS_DEVICE Child;
     NTSTATUS Status;
 
-    PAGED_CODE();
-    ASSERT(Bus->Pci && Bus->Fdo);
+    Status = LbpCreateChild(Bus, &Child);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Child->SlotNumber = Slot;
+    Child->Address = ((ULONG)Slot.u.bits.DeviceNumber << 16) | Slot.u.bits.FunctionNumber;
+    Child->Node = LbpFindFunction(Bus->Node, Child->Address);
+    C_ASSERT(sizeof(*Header) == PCI_COMMON_HDR_LENGTH);
+    RtlCopyMemory(&Child->PciConfig, Header, sizeof(*Header));
+    Status = LbpPciResources(Child);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("PCI: %02lx:%02x.%u is left out, its ranges cannot be read, 0x%08lx\n", Bus->BusNumber, Slot.u.bits.DeviceNumber,
+                Slot.u.bits.FunctionNumber, Status);
+        LbpDeleteChild(Child);
+        return Status == STATUS_INSUFFICIENT_RESOURCES ? Status : STATUS_SUCCESS;
+    }
+    LbpFindMessages(Child);
+    LbpReadPowerAbility(Child);
+    LbpReadSlot(Child);
+    return STATUS_SUCCESS;
+}
+
+/* The function in a slot; Gone: one of the same model that was pulled out and is not removed yet */
+static PBUS_DEVICE
+LbpFindChild(PBUS_DEVICE Bus, PCI_SLOT_NUMBER Slot, const PCI_COMMON_HEADER *Gone)
+{
+    PLIST_ENTRY Link;
+
     ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
-    if (Bus->BusNumber > Bus->LastBus || Bus->LastBus > MAXUCHAR ||
-        (Bus->Bridge && Bus->BusNumber <= Bus->Bridge->BusNumber))
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+        if (Child->SlotNumber.u.AsULONG == Slot.u.AsULONG && Child->Absent == (Gone != NULL) &&
+            (!Gone || (Child->PciConfig.VendorID == Gone->VendorID && Child->PciConfig.DeviceID == Gone->DeviceID)))
+            return Child;
+    }
+    return NULL;
+}
+
+/* Adds the functions that have no device yet */
+static NTSTATUS
+LbpScanPci(PBUS_DEVICE Bus)
+{
+    PCI_SLOT_NUMBER Slot = {0};
+    PCI_COMMON_HEADER Header;
+    ULONG Device, Function;
+    PBUS_DEVICE Child;
+    UCHAR Type;
+    NTSTATUS Status;
+
     for (Device = 0; Device < PCI_MAX_DEVICES; ++Device)
     {
         Slot.u.bits.DeviceNumber = Device;
         for (Function = 0; Function < PCI_MAX_FUNCTION; ++Function)
         {
             Slot.u.bits.FunctionNumber = Function;
-            if (PciHalReadConfig(Bus->Segment, Bus->BusNumber, Slot.u.AsULONG, &Header, 0, sizeof(Header)) != sizeof(Header) ||
-                !Header.VendorID || Header.VendorID == PCI_INVALID_VENDORID)
+            Child = LbpFindChild(Bus, Slot, NULL);
+            if (Child)
+                Type = Child->PciConfig.HeaderType;
+            else if (PciHalReadConfig(Bus->Segment, Bus->BusNumber, Slot.u.AsULONG, &Header, 0, sizeof(ULONG)) != sizeof(ULONG) ||
+                     !Header.VendorID || Header.VendorID == PCI_INVALID_VENDORID ||
+                     PciHalReadConfig(Bus->Segment, Bus->BusNumber, Slot.u.AsULONG, &Header, 0, sizeof(Header)) != sizeof(Header) ||
+                     Header.VendorID == PCI_INVALID_VENDORID)
             {
                 if (!Function)
                     break;
                 continue;
             }
-            Status = LbpCreateChild(Bus, &Child);
-            if (!NT_SUCCESS(Status))
-                return Status;
-            Child->SlotNumber = Slot;
-            Child->Address = (Device << 16) | Function;
-            Child->Node = LbpFindFunction(Bus->Node, Child->Address);
-            C_ASSERT(sizeof(Header) == PCI_COMMON_HDR_LENGTH);
-            RtlCopyMemory(&Child->PciConfig, &Header, sizeof(Header));
-            Status = LbpPciResources(Child);
-            if (!NT_SUCCESS(Status))
-                return Status;
-            LbpFindMessages(Child);
-            LbpReadPowerAbility(Child);
-            if (!Function && !PCI_MULTIFUNCTION_DEVICE(&Header))
+            else
+            {
+                Type = Header.HeaderType;
+                /* It has the name of the one before it, which has to go first */
+                if (LbpFindChild(Bus, Slot, &Header))
+                    Bus->Rescan = TRUE;
+                else
+                {
+                    Status = LbpAddFunction(Bus, Slot, &Header);
+                    if (!NT_SUCCESS(Status))
+                        return Status;
+                }
+            }
+            if (!Function && !(Type & PCI_MULTIFUNCTION))
                 break;
         }
     }
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+LbpDiscoverPci(PBUS_DEVICE Bus)
+{
+    PAGED_CODE();
+    ASSERT(Bus->Pci && Bus->Fdo);
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    /* TODO: a bridge that is plugged in while the system runs gets no bus numbers */
+    if (Bus->BusNumber > Bus->LastBus || Bus->LastBus > MAXUCHAR ||
+        (Bus->Bridge && Bus->BusNumber <= Bus->Bridge->BusNumber))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    return LbpScanPci(Bus);
+}
+
+static BOOLEAN
+LbpAnswers(PBUS_DEVICE Child)
+{
+    USHORT Id[2];
+
+    return LbpConfig(Child, 0, Id, sizeof(Id), FALSE) && Id[0] == Child->PciConfig.VendorID && Id[1] == Child->PciConfig.DeviceID;
+}
+
+/* One that was switched off does not answer, and one in a reset does so only once its lock is free */
+static BOOLEAN
+LbpStillThere(PBUS_DEVICE Child)
+{
+    BOOLEAN There;
+
+    if (LbpAnswers(Child))
+        return TRUE;
+    KeWaitForSingleObject(&Child->Lock, Executive, KernelMode, FALSE, NULL);
+    There = Child->PowerLost || LbpAnswers(Child);
+    KeReleaseMutex(&Child->Lock, FALSE);
+    return There;
+}
+
+/* Finds out what was plugged in and pulled out since the last time */
+VOID
+LbpRefreshPci(PBUS_DEVICE Bus)
+{
+    PLIST_ENTRY Last, Link, Next;
+    BOOLEAN Awake = TRUE;
+
+    PAGED_CODE();
+    ASSERT(Bus->Pci && Bus->Fdo && Bus->Started);
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    if (Bus->Bridge)
+    {
+        KeWaitForSingleObject(&Bus->Bridge->Lock, Executive, KernelMode, FALSE, NULL);
+        Awake = LbpAwake(Bus->Bridge);
+        KeReleaseMutex(&Bus->Bridge->Lock, FALSE);
+    }
+    /* Nothing answers behind a bridge that sleeps */
+    if (!Awake)
+        return;
+    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Next)
+    {
+        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+        Next = Link->Flink;
+        if (Child->Absent || LbpStillThere(Child))
+            continue;
+        Child->Absent = TRUE;
+        if (!Child->Reported)
+            LbpDeleteChild(Child);
+    }
+    Last = Bus->Children.Blink;
+    if (!NT_SUCCESS(LbpScanPci(Bus)))
+        DPRINT1("PCI: not every device on bus %02lx could be added\n", Bus->BusNumber);
+    for (Link = Last->Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+        ASSERT(!Child->Reported && !Child->Absent);
+        if (Child->Node)
+            LbpBindFunction(Child);
+        Child->Self->Flags &= ~DO_DEVICE_INITIALIZING;
+    }
+}
+
+/* A device waits for the one before it to be removed */
+VOID
+LbpAnnounceSlot(PBUS_DEVICE Bus)
+{
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    if (!Bus->Pci || !Bus->Rescan)
+        return;
+    Bus->Rescan = FALSE;
+    if (!Bus->Missing)
+        IoInvalidateDeviceRelations(Bus->Physical, BusRelations);
 }

@@ -9,6 +9,7 @@
 #if __has_include("ntos/bus/pciwindow.c")
 #include "ntos/bus/pciwindow.c"
 #endif
+#include "ntos/bus/pcirange.c"
 #include <hostrt.h>
 #include "memio.h"
 #include "bus_query.h"
@@ -77,6 +78,7 @@ LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULO
 NTSTATUS LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child) { return STATUS_NOT_SUPPORTED; }
 VOID LbpFindMessages(PBUS_DEVICE Device) { }
 VOID LbpReadPowerAbility(PBUS_DEVICE Device) { }
+VOID LbpReadSlot(PBUS_DEVICE Device) { }
 NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requirements) { return STATUS_SUCCESS; }
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device) { return STATUS_SUCCESS; }
 VOID LbpMatchPayload(PBUS_DEVICE Device) { }
@@ -118,6 +120,8 @@ Discover(PBUS_DEVICE Device)
 
     if (Device->Resources)
         ExFreePoolWithTag(Device->Resources, BUS_TAG);
+    Device->Resources = NULL;
+    Device->RangeCount = 0;
     Device->PciConfig = Config;
     Status = LbpPciResources(Device);
     HOST_CHECK(!memcmp(&Before, &Config, sizeof(Config)));
@@ -165,6 +169,23 @@ IsWindow(UCHAR Type, USHORT Flags)
     return Type == CmResourceTypePort ? !!(Flags & CM_RESOURCE_PORT_WINDOW_DECODE) : !!(Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE);
 }
 
+/* Skips the other places a range may have and the marks between the ranges */
+static PIO_RESOURCE_DESCRIPTOR
+Primary(PIO_RESOURCE_LIST List, ULONG Index, PULONG Count)
+{
+    PIO_RESOURCE_DESCRIPTOR Found = NULL;
+
+    *Count = 0;
+    for (ULONG I = 0; I < List->Count; ++I)
+    {
+        if ((List->Descriptors[I].Option & IO_RESOURCE_ALTERNATIVE) || List->Descriptors[I].Type == CmResourceTypeDevicePrivate)
+            continue;
+        if ((*Count)++ == Index)
+            Found = &List->Descriptors[I];
+    }
+    return Found;
+}
+
 /* What the device offers and asks for at one place of its lists */
 static VOID
 CheckRange(PBUS_DEVICE Device, ULONG Index, ULONG Count, UCHAR Type, ULONGLONG Address, ULONGLONG Size, USHORT Flags)
@@ -175,6 +196,7 @@ CheckRange(PBUS_DEVICE Device, ULONG Index, ULONG Count, UCHAR Type, ULONGLONG A
     PIO_RESOURCE_DESCRIPTOR Request;
     ULONGLONG Start = 0, Alignment = 0, Minimum = 0, Maximum = 0;
     ULONG_PTR Information = 0;
+    ULONG Primaries;
 
     HOST_CHECK(LbpQueryResources(Device, FALSE, &Information) == STATUS_SUCCESS);
     Boot = (PCM_RESOURCE_LIST)Information;
@@ -190,12 +212,14 @@ CheckRange(PBUS_DEVICE Device, ULONG Index, ULONG Count, UCHAR Type, ULONGLONG A
         ExFreePoolWithTag(Boot, BUS_TAG);
     HOST_CHECK(LbpQueryResources(Device, TRUE, &Information) == STATUS_SUCCESS);
     Wanted = (PIO_RESOURCE_REQUIREMENTS_LIST)Information;
-    HOST_CHECK(Wanted && Wanted->AlternativeLists == 1 && Wanted->List[0].Count == Count);
-    if (Wanted && Index < Wanted->List[0].Count)
+    HOST_CHECK(Wanted && Wanted->AlternativeLists == 1);
+    Request = Wanted ? Primary(&Wanted->List[0], Index, &Primaries) : NULL;
+    HOST_CHECK(Request && Primaries == Count);
+    if (Request)
     {
-        Request = &Wanted->List[0].Descriptors[Index];
         HOST_CHECK(Request->Type == Type && Request->ShareDisposition == CmResourceShareDeviceExclusive);
-        HOST_CHECK(Request->Option == (IsWindow(Type, Flags) ? IO_RESOURCE_PREFERRED : 0));
+        HOST_CHECK(Request->Option == IO_RESOURCE_PREFERRED);
+        HOST_CHECK(IsWindow(Type, Flags) || (Request[1].Option == IO_RESOURCE_ALTERNATIVE && Request[2].Type == CmResourceTypeDevicePrivate));
         HOST_CHECK((Request->Flags & ~CM_RESOURCE_MEMORY_LARGE) == Flags);
         HOST_CHECK(RtlIoDecodeMemIoResource(Request, &Alignment, &Minimum, &Maximum) == Size);
         HOST_CHECK(Minimum == Address && Maximum == Address + Size - 1);
@@ -209,7 +233,7 @@ CheckRange(PBUS_DEVICE Device, ULONG Index, ULONG Count, UCHAR Type, ULONGLONG A
 static VOID
 TestSizes(VOID)
 {
-    const USHORT Wide = CM_RESOURCE_MEMORY_READ_WRITE | CM_RESOURCE_MEMORY_PREFETCHABLE;
+    const USHORT Wide = CM_RESOURCE_MEMORY_READ_WRITE | CM_RESOURCE_MEMORY_BAR | CM_RESOURCE_MEMORY_PREFETCHABLE;
     BUS_DEVICE Device;
     ULONGLONG Size, Address;
     UCHAR Type;
@@ -234,8 +258,9 @@ TestSizes(VOID)
             CheckRange(&Device, 0, 1 + 2 * Others, Type, Address, Size, Wide);
             if (Others)
             {
-                CheckRange(&Device, 1, 3, CmResourceTypeMemory, 0xFE000000, 0x2000000, CM_RESOURCE_MEMORY_READ_WRITE);
-                CheckRange(&Device, 2, 3, CmResourceTypePort, 0xE000, 0x100, CM_RESOURCE_PORT_IO);
+                CheckRange(&Device, 1, 3, CmResourceTypeMemory, 0xFE000000, 0x2000000, CM_RESOURCE_MEMORY_READ_WRITE | CM_RESOURCE_MEMORY_BAR);
+                CheckRange(&Device, 2, 3, CmResourceTypePort, 0xE000, 0x100,
+                           CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_16_BIT_DECODE | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_BAR);
             }
             Config.Command = 0;
             HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
@@ -368,7 +393,7 @@ TestWindows(VOID)
     Config.u.type0.InterruptPin = 2;
     Config.u.type0.InterruptLine = 11;
     HOST_CHECK(Windows(&Device) == 3);
-    CheckRange(&Device, 0, 3, CmResourceTypeMemory, 0x82400000, 0x100, CM_RESOURCE_MEMORY_READ_WRITE);
+    CheckRange(&Device, 0, 3, CmResourceTypeMemory, 0x82400000, 0x100, CM_RESOURCE_MEMORY_READ_WRITE | CM_RESOURCE_MEMORY_BAR);
     CheckRange(&Device, 1, 3, CmResourceTypeMemory, 0x82300000, 0x100000, MEMORY_WINDOW);
     HOST_CHECK(Device.Resources->List->PartialResourceList.PartialDescriptors[2].Type == CmResourceTypeInterrupt);
 

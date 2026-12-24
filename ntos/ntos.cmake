@@ -94,6 +94,7 @@ set(_bus_sources
     ${REACTOS_SOURCE_DIR}/ntos/bus/event.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/serial.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/sleep.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/slot.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/thermal.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/wake.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/eval.c
@@ -103,6 +104,7 @@ set(_bus_sources
     ${REACTOS_SOURCE_DIR}/ntos/bus/pcicap.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/pcifunc.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/pciids.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pcirange.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/pciwindow.c)
 if(NOT _arm_hal_sources)
     list(APPEND _bus_sources ${REACTOS_SOURCE_DIR}/ntos/bus/dispatchtables.c)

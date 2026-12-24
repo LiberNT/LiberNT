@@ -7,6 +7,7 @@
 
 #include "ntos/bus/pci.c"
 #include "ntos/bus/pciwindow.c"
+#include "ntos/bus/pcirange.c"
 #include "ntos/bus/pcicap.c"
 #include <hostrt.h>
 
@@ -181,6 +182,7 @@ LbpRestoreMessages(PBUS_DEVICE Device)
 PCM_RESOURCE_LIST LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber) { return NULL; }
 NTSTATUS LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child) { return STATUS_NOT_SUPPORTED; }
 VOID LbpFindMessages(PBUS_DEVICE Device) { }
+VOID LbpReadSlot(PBUS_DEVICE Device) { }
 NTSTATUS LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated) { return STATUS_SUCCESS; }
 AML_NODE *LbpFindFunction(AML_NODE *Root, ULONG Address) { return NULL; }
 BOOLEAN NTAPI LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger) { return FALSE; }

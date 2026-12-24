@@ -1,0 +1,273 @@
+/*
+ * PROJECT:     LiberNT kernel-mode tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test how a PCI function describes the ranges of its base address registers, and its slot
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <kmt_test.h>
+#include <ntstrsafe.h>
+#include <acpiioct.h>
+
+#define NDEBUG
+#include <debug.h>
+
+#define BAR_MEMORY CM_RESOURCE_MEMORY_BAR
+#define BAR_PORT (CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_16_BIT_DECODE | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_BAR)
+
+typedef struct _FUNCTION
+{
+    PDEVICE_OBJECT Pdo;
+    ULONG Bus, Address;
+    PCI_COMMON_CONFIG Config;
+} FUNCTION, *PFUNCTION;
+
+static
+NTSTATUS
+Query(
+    _In_ PDEVICE_OBJECT Device,
+    _In_ UCHAR Minor,
+    _Inout_opt_ PDEVICE_CAPABILITIES Capabilities,
+    _Out_ PVOID *Answer)
+{
+    IO_STATUS_BLOCK IoStatus;
+    PIO_STACK_LOCATION Stack;
+    KEVENT Event;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    *Answer = NULL;
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, Device, NULL, 0, NULL, &Event, &IoStatus);
+    if (Irp == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    Stack = IoGetNextIrpStackLocation(Irp);
+    Stack->MinorFunction = Minor;
+    if (Capabilities != NULL)
+        Stack->Parameters.DeviceCapabilities.Capabilities = Capabilities;
+    Status = IoCallDriver(Device, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    if (NT_SUCCESS(Status))
+        *Answer = (PVOID)IoStatus.Information;
+    return Status;
+}
+
+/* The next descriptor of a kind in the list of what the function has */
+static
+PCM_PARTIAL_RESOURCE_DESCRIPTOR
+NextRange(
+    _In_opt_ PCM_RESOURCE_LIST List,
+    _Inout_ PULONG Index)
+{
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+
+    while (List != NULL && *Index < List->List[0].PartialResourceList.Count)
+    {
+        Descriptor = &List->List[0].PartialResourceList.PartialDescriptors[(*Index)++];
+        if (Descriptor->Type == CmResourceTypePort || Descriptor->Type == CmResourceTypeMemory || Descriptor->Type == CmResourceTypeMemoryLarge)
+            return Descriptor;
+    }
+    return NULL;
+}
+
+static
+VOID
+CheckRanges(
+    _In_ PFUNCTION Function,
+    _Inout_ PULONG Checked)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Range;
+    PIO_RESOURCE_DESCRIPTOR Wanted, Last;
+    PCM_RESOURCE_LIST Boot;
+    ULONGLONG Base, Start, Length, Size, Alignment, Minimum, Maximum;
+    ULONG Bar, Index, Next = 0, Value;
+    BOOLEAN Port, Wide;
+    USHORT Flags;
+    PCSTR Where;
+    CHAR Name[32];
+
+    Query(Function->Pdo, IRP_MN_QUERY_RESOURCES, NULL, (PVOID *)&Boot);
+    Query(Function->Pdo, IRP_MN_QUERY_RESOURCE_REQUIREMENTS, NULL, (PVOID *)&Requirements);
+    Wanted = Requirements != NULL ? Requirements->List[0].Descriptors : NULL;
+    Last = Requirements != NULL ? Wanted + Requirements->List[0].Count : NULL;
+    for (Bar = 0; Bar < PCI_TYPE0_ADDRESSES; Bar++)
+    {
+        Index = Bar;
+        Value = Function->Config.u.type0.BaseAddresses[Bar];
+        Port = (Value & PCI_ADDRESS_IO_SPACE) != 0;
+        Wide = !Port && (Value & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_64BIT;
+        Base = Value & (Port ? PCI_ADDRESS_IO_ADDRESS_MASK : PCI_ADDRESS_MEMORY_ADDRESS_MASK);
+        if (Wide && Bar + 1 < PCI_TYPE0_ADDRESSES)
+            Base |= (ULONGLONG)Function->Config.u.type0.BaseAddresses[++Bar] << 32;
+        if (Base == 0)
+            continue;
+        Flags = Port ? BAR_PORT : BAR_MEMORY | (Value & PCI_ADDRESS_MEMORY_PREFETCHABLE ? CM_RESOURCE_MEMORY_PREFETCHABLE : 0);
+        RtlStringCbPrintfA(Name, sizeof(Name), "%lu:%lx.%lx range %lu", Function->Bus, Function->Address >> 16, Function->Address & 0xFFFF, Index);
+        Where = Name;
+
+        /* Find what is asked for this register: its descriptors end with a private one that names it */
+        while (Wanted < Last && !(Wanted->Type == CmResourceTypeDevicePrivate && Wanted->u.DevicePrivate.Data[1] == Index))
+            Wanted++;
+        ok(Wanted < Last, "%s: no private descriptor\n", Where);
+        if (Wanted >= Last)
+            break;
+        ok(Wanted->Option == 0, "%s: private option %x\n", Where, Wanted->Option);
+        ok(Wanted->u.DevicePrivate.Data[0] == 1, "%s: private data %lx\n", Where, Wanted->u.DevicePrivate.Data[0]);
+        ok(Wanted->u.DevicePrivate.Data[2] == 0, "%s: private data %lx\n", Where, Wanted->u.DevicePrivate.Data[2]);
+        if (Wanted > Requirements->List[0].Descriptors && Wanted[-1].Type == CmResourceTypeNull)
+        {
+            trace("%s is not used\n", Where);
+            continue;
+        }
+
+        Range = NextRange(Boot, &Next);
+        ok(Range != NULL, "%s: not in the list of what the function has\n", Where);
+        if (Range == NULL)
+            break;
+        Length = RtlCmDecodeMemIoResource(Range, &Start);
+        ok((Range->Type == CmResourceTypePort) == Port, "%s: type %u\n", Where, Range->Type);
+        ok(Start == Base, "%s: at 0x%I64x, register 0x%I64x\n", Where, Start, Base);
+        ok((Range->Flags & ~CM_RESOURCE_MEMORY_LARGE) == Flags, "%s: flags %x, expected %x\n", Where, Range->Flags, Flags);
+        ok(Range->ShareDisposition == CmResourceShareDeviceExclusive, "%s: share %u\n", Where, Range->ShareDisposition);
+
+        /* Any aligned place its register can hold */
+        if (Wanted <= Requirements->List[0].Descriptors)
+            continue;
+        Size = RtlIoDecodeMemIoResource(&Wanted[-1], &Alignment, &Minimum, &Maximum);
+        ok(Size == Length, "%s: 0x%I64x bytes wanted, has 0x%I64x\n", Where, Size, Length);
+        ok(Alignment == Length, "%s: alignment 0x%I64x of 0x%I64x bytes\n", Where, Alignment, Length);
+        ok(Minimum == 0, "%s: from 0x%I64x\n", Where, Minimum);
+        ok(Maximum == (Wide ? MAXULONGLONG : MAXULONG), "%s: up to 0x%I64x\n", Where, Maximum);
+        ok((Wanted[-1].Flags & ~CM_RESOURCE_MEMORY_LARGE) == Flags, "%s: flags %x, expected %x\n", Where, Wanted[-1].Flags, Flags);
+        /* The firmware left it without a place, so there is none to prefer */
+        if (Wanted[-1].Option == IO_RESOURCE_PREFERRED)
+            continue;
+        ok(Wanted[-1].Option == IO_RESOURCE_ALTERNATIVE, "%s: option %x\n", Where, Wanted[-1].Option);
+        if (Wanted - 1 <= Requirements->List[0].Descriptors)
+            continue;
+        Size = RtlIoDecodeMemIoResource(&Wanted[-2], &Alignment, &Minimum, &Maximum);
+        ok(Wanted[-2].Option == IO_RESOURCE_PREFERRED, "%s: option %x of its present place\n", Where, Wanted[-2].Option);
+        ok(Size == Length && Minimum == Base && Maximum == Base + Length - 1, "%s: prefers 0x%I64x-0x%I64x\n", Where, Minimum, Maximum);
+        ok(Wanted[-2].Flags == Wanted[-1].Flags, "%s: flags %x of its present place\n", Where, Wanted[-2].Flags);
+        ++*Checked;
+    }
+    if (Boot != NULL)
+        ExFreePool(Boot);
+    if (Requirements != NULL)
+        ExFreePool(Requirements);
+}
+
+/* The firmware is asked through the bus driver, or through the ACPI filter right above its device */
+static
+PDEVICE_OBJECT
+FirmwareTarget(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    UNICODE_STRING Acpi = RTL_CONSTANT_STRING(L"\\Driver\\ACPI");
+    PDEVICE_OBJECT Above = Pdo->AttachedDevice;
+
+    return Above != NULL && RtlEqualUnicodeString(&Above->DriverObject->DriverName, &Acpi, TRUE) ? Above : Pdo;
+}
+
+/* The number of the slot comes from the firmware, and a device that can be ejected can be removed */
+static
+VOID
+CheckSlot(
+    _In_ PFUNCTION Function,
+    _Inout_ PULONG Checked)
+{
+    ACPI_EVAL_INPUT_BUFFER Input = { ACPI_EVAL_INPUT_BUFFER_SIGNATURE, { { '_', 'S', 'U', 'N' } } };
+    DEVICE_CAPABILITIES Capabilities;
+    ACPI_EVAL_OUTPUT_BUFFER Output;
+    IO_STATUS_BLOCK IoStatus;
+    PDEVICE_OBJECT Top, Target = FirmwareTarget(Function->Pdo);
+    KEVENT Event;
+    NTSTATUS Status;
+    PVOID Unused;
+    PIRP Irp;
+
+    RtlZeroMemory(&Capabilities, sizeof(Capabilities));
+    Capabilities.Size = sizeof(Capabilities);
+    Capabilities.Version = 1;
+    Capabilities.Address = Capabilities.UINumber = MAXULONG;
+    Top = IoGetAttachedDeviceReference(Function->Pdo);
+    Status = Query(Top, IRP_MN_QUERY_CAPABILITIES, &Capabilities, &Unused);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(!Capabilities.EjectSupported || Capabilities.Removable, "%lu:%lx can be ejected but not removed\n", Function->Bus, Function->Address);
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    RtlZeroMemory(&Output, sizeof(Output));
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_ACPI_EVAL_METHOD, Target, &Input, sizeof(Input), &Output, sizeof(Output), FALSE, &Event, &IoStatus);
+    ok(Irp != NULL, "No request\n");
+    if (Irp != NULL)
+    {
+        Status = IoCallDriver(Target, Irp);
+        if (Status == STATUS_PENDING)
+        {
+            KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+            Status = IoStatus.Status;
+        }
+        if (NT_SUCCESS(Status) && Output.Count == 1 && Output.Argument[0].Type == ACPI_METHOD_ARGUMENT_INTEGER)
+        {
+            ok(Capabilities.UINumber == Output.Argument[0].Argument, "%lu:%lx is slot %lx, the firmware says %lx\n",
+               Function->Bus, Function->Address, Capabilities.UINumber, Output.Argument[0].Argument);
+            ++*Checked;
+        }
+    }
+    ObDereferenceObject(Top);
+}
+
+START_TEST(IoPciRanges)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\PCI");
+    ULONG Count = 0, Index, Size, Ranges = 0, Slots = 0;
+    PDEVICE_OBJECT *Devices;
+    PDRIVER_OBJECT Driver;
+    PCI_SLOT_NUMBER Slot;
+    FUNCTION Function;
+    NTSTATUS Status;
+
+    Status = ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (skip(NT_SUCCESS(Status), "No PCI bus driver\n"))
+        return;
+    IoEnumerateDeviceObjectList(Driver, NULL, 0, &Count);
+    Devices = ExAllocatePoolWithTag(NonPagedPoolNx, (Count + 16) * sizeof(*Devices), 'gnRP');
+    ok(Devices != NULL, "No memory\n");
+    if (Devices != NULL)
+    {
+        Status = IoEnumerateDeviceObjectList(Driver, Devices, (Count + 16) * sizeof(*Devices), &Count);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        for (Index = 0; NT_SUCCESS(Status) && Index < Count; Index++)
+        {
+            Function.Pdo = Devices[Index];
+            Slot.u.AsULONG = 0;
+            if ((Function.Pdo->Flags & DO_BUS_ENUMERATED_DEVICE) &&
+                NT_SUCCESS(IoGetDeviceProperty(Function.Pdo, DevicePropertyBusNumber, sizeof(ULONG), &Function.Bus, &Size)) &&
+                NT_SUCCESS(IoGetDeviceProperty(Function.Pdo, DevicePropertyAddress, sizeof(ULONG), &Function.Address, &Size)))
+            {
+                Slot.u.bits.DeviceNumber = Function.Address >> 16;
+                Slot.u.bits.FunctionNumber = Function.Address & 0xFFFF;
+                Size = HalGetBusDataByOffset(PCIConfiguration, Function.Bus, Slot.u.AsULONG, &Function.Config, 0, PCI_COMMON_HDR_LENGTH);
+                if (Size == PCI_COMMON_HDR_LENGTH && Function.Config.VendorID != PCI_INVALID_VENDORID)
+                {
+                    if (PCI_CONFIGURATION_TYPE(&Function.Config) == PCI_DEVICE_TYPE)
+                        CheckRanges(&Function, &Ranges);
+                    CheckSlot(&Function, &Slots);
+                }
+            }
+            ObDereferenceObject(Function.Pdo);
+        }
+        ExFreePoolWithTag(Devices, 'gnRP');
+    }
+    ObDereferenceObject(Driver);
+    trace("%lu ranges and %lu slot numbers\n", Ranges, Slots);
+    skip(Ranges != 0, "No PCI function has a range\n");
+}

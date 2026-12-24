@@ -46,7 +46,7 @@ LbpListBus(PBUS_DEVICE Bus, BOOLEAN Listed)
 }
 
 /* A function without a driver that put it to sleep is awake; its lock is held */
-static BOOLEAN
+BOOLEAN
 LbpAwake(PBUS_DEVICE Device)
 {
     ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
