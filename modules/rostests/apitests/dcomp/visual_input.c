@@ -604,6 +604,7 @@ START_TEST(visual_input)
     BOOL (WINAPI *pEnableMouseInPointer)(BOOL);
     WNDCLASSW Class = { 0 };
     IDXGIDevice *Dxgi;
+    HANDLE Sink;
     HRESULT hr;
     UINT i;
 
@@ -625,6 +626,10 @@ START_TEST(visual_input)
     Main = CreateWindowExW(WS_EX_TOPMOST, L"visual_input", NULL, WS_POPUP | WS_VISIBLE, 40, 40, 400, 400, NULL, NULL, NULL, NULL);
     for (i = 0; i < SINK_WINDOWS; i++)
         Sinks[i] = CreateWindowExW(0, L"visual_input", NULL, 0, 0, 0, 9, 9, HWND_MESSAGE, NULL, NULL, NULL);
+    Sink = CreateSink(Sinks[0]);
+    if (!Sink)
+        return;
+    CloseHandle(Sink);
 
     hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, D3D11_SDK_VERSION, &D3dDevice,
                            NULL, NULL);
