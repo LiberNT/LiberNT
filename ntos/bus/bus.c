@@ -27,7 +27,11 @@ LbpInitialize(PDEVICE_OBJECT Object, BOOLEAN Pci, BOOLEAN Fdo)
     IoInitializeRemoveLock(&Device->RemoveLock, BUS_TAG, 0, 0);
     KeInitializeMutex(&Device->Lock, 0);
     KeInitializeSpinLock(&Device->NotifyLock);
-    ExInitializeWorkItem(&Device->PowerWork, LbpPowerWorker, Device);
+    for (ULONG I = 0; I < RTL_NUMBER_OF(Device->PowerRequests); ++I)
+    {
+        Device->PowerRequests[I].Device = Device;
+        ExInitializeWorkItem(&Device->PowerRequests[I].Work, LbpPowerWorker, &Device->PowerRequests[I]);
+    }
     InitializeListHead(&Device->Button.Irps);
     InitializeListHead(&Device->Thermal.Irps);
     InitializeListHead(&Device->Thermal.Coolers);
@@ -749,13 +753,15 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
 }
 
 static NTSTATUS
-LbpSetDevicePower(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack)
+LbpSetChildPower(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack)
 {
     DEVICE_POWER_STATE State = Stack->Parameters.Power.State.DeviceState;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
     ASSERT(!Device->Fdo);
+    if (Stack->Parameters.Power.Type == SystemPowerState)
+        return Device->Pci ? LbpSetFunctionSystem(Device, Stack->Parameters.Power.State.SystemState) : STATUS_SUCCESS;
     if (Device->Pci)
         Status = LbpSetFunctionPower(Device, State, Stack->Parameters.Power.ShutdownType);
     else if (Device->Node)
@@ -771,12 +777,14 @@ LbpSetDevicePower(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack)
 static VOID NTAPI
 LbpPowerWorker(PVOID Context)
 {
-    PBUS_DEVICE Device = Context;
-    PIRP Irp = InterlockedExchangePointer((PVOID *)&Device->PowerIrp, NULL);
+    BUS_POWER_REQUEST *Request = Context;
+    PBUS_DEVICE Device = Request->Device;
+    PIRP Irp = InterlockedExchangePointer((PVOID *)&Request->Irp, NULL);
     NTSTATUS Status;
 
     ASSERT(Irp != NULL);
-    Status = LbpSetDevicePower(Device, IoGetCurrentIrpStackLocation(Irp));
+    ASSERT(Request == &Device->PowerRequests[IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type]);
+    Status = LbpSetChildPower(Device, IoGetCurrentIrpStackLocation(Irp));
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
     LbpComplete(Irp, Status);
 }
@@ -827,17 +835,22 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
         PoStartNextPowerIrp(Irp);
         Forward = Device->Fdo;
         if (Forward && !Device->Pci && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
-            LbpSetSystemState(Device, Stack->Parameters.Power.State.SystemState);
-        if (!Forward && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == DevicePowerState)
         {
+            Status = LbpSetSystemState(Device, Stack->Parameters.Power.State.SystemState);
+            Forward = NT_SUCCESS(Status);
+        }
+        else if (!Forward && Stack->MinorFunction == IRP_MN_SET_POWER && (ULONG)Stack->Parameters.Power.Type <= DevicePowerState)
+        {
+            BUS_POWER_REQUEST *Request = &Device->PowerRequests[Stack->Parameters.Power.Type];
+
             if (KeGetCurrentIrql() == PASSIVE_LEVEL)
-                Status = LbpSetDevicePower(Device, Stack);
-            else if (InterlockedCompareExchangePointer((PVOID *)&Device->PowerIrp, Irp, NULL))
+                Status = LbpSetChildPower(Device, Stack);
+            else if (InterlockedCompareExchangePointer((PVOID *)&Request->Irp, Irp, NULL))
                 Status = STATUS_DEVICE_BUSY;
             else
             {
                 IoMarkIrpPending(Irp);
-                ExQueueWorkItem(&Device->PowerWork, CriticalWorkQueue);
+                ExQueueWorkItem(&Request->Work, CriticalWorkQueue);
                 return STATUS_PENDING;
             }
         }

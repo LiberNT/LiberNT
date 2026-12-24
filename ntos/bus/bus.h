@@ -59,11 +59,17 @@ typedef struct _BUS_MESSAGES
 /* What a function has to get back when it returns to D0 */
 typedef struct _BUS_FUNCTION_POWER
 {
-    BOOLEAN Saved, ColdEnabled;
+    BOOLEAN Saved, Slept, ColdEnabled;
     USHORT Express, Controls[3];
     UCHAR Header[PCI_COMMON_HDR_LENGTH];
     D3COLD_LAST_TRANSITION_STATUS LastTransition;
 } BUS_FUNCTION_POWER;
+typedef struct _BUS_POWER_REQUEST
+{
+    PBUS_DEVICE Device;
+    PIRP Irp;
+    WORK_QUEUE_ITEM Work;
+} BUS_POWER_REQUEST;
 typedef struct _BUS_HEAP
 {
     SINGLE_LIST_ENTRY Blocks;
@@ -89,8 +95,7 @@ struct _BUS_DEVICE
     DEVICE_POWER_STATE PowerState;
     BUS_FUNCTION_POWER Idle;
     BOOLEAN PowerLost;
-    PIRP PowerIrp;
-    WORK_QUEUE_ITEM PowerWork;
+    BUS_POWER_REQUEST PowerRequests[DevicePowerState + 1];
     USHORT Segment;
     ULONG BusNumber, LastBus, Address;
     PCI_SLOT_NUMBER SlotNumber;
@@ -129,6 +134,7 @@ NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RE
 BOOLEAN LbpFindCapability(PBUS_DEVICE Device, UCHAR Id, PUSHORT Offset);
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device);
 NTSTATUS LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION Action);
+NTSTATUS LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State);
 NTSTATUS LbpQueryCold(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 VOID LbpFindMessages(PBUS_DEVICE Device);
 BOOLEAN LbpMessagesChanged(PBUS_DEVICE Device);
@@ -171,7 +177,10 @@ VOID LbpReleasePower(PBUS_DEVICE Device);
 VOID LbpInitializeAml(VOID);
 AML_NODE *LbpFirmwareRoot(VOID);
 VOID LbpRegisterSleepStates(PBUS_DEVICE Bus);
-VOID LbpSetSystemState(PBUS_DEVICE Bus, SYSTEM_POWER_STATE State);
+NTSTATUS LbpSetSystemState(PBUS_DEVICE Bus, SYSTEM_POWER_STATE State);
+VOID LbpRememberLink(AML_NODE *Node, const AML_VALUE *Settings);
+VOID LbpRestorePower(AML_CONTEXT *Context);
+VOID LbpForgetPower(PBUS_DEVICE Device);
 PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object);
 BOOLEAN LbpAmlOwned(VOID);
 BOOLEAN LbpSuspendAml(VOID);
@@ -186,6 +195,7 @@ NTSTATUS LbpStartEvents(PBUS_DEVICE Bus, AML_NODE *Root, PCM_RESOURCE_LIST Resou
 VOID LbpEnableEvents(VOID);
 VOID LbpStopEvents(PBUS_DEVICE Bus);
 VOID LbpPowerEvents(SYSTEM_POWER_STATE State);
+VOID LbpRestoreAcpiMode(VOID);
 BOOLEAN LbpNotificationsPending(VOID);
 void LbpTablesChanged(AML_TABLE *Table, int Loaded);
 VOID LbpSendNotify(AML_NODE *Node, ULONGLONG Code);
@@ -204,6 +214,7 @@ VOID LbpAcquireCooling(VOID);
 VOID LbpReleaseCooling(VOID);
 VOID LbpForgetCooling(PBUS_DEVICE Device);
 VOID LbpCoolerPowered(PBUS_DEVICE Device);
+VOID LbpWakeThermal(PBUS_DEVICE Bus);
 NTSTATUS LbpQueryCooling(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 VOID LbpCreateThermal(PBUS_DEVICE Zone);
 VOID LbpStopThermal(PBUS_DEVICE Zone, BOOLEAN Removed);

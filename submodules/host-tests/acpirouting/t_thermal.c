@@ -651,6 +651,56 @@ TestRemoval(VOID)
     HOST_CHECK(Finish(&Request) == STATUS_SUCCESS && Request.Buffer.Info.CurrentTemperature == 3123);
 }
 
+/* What the bus does when the system wakes: no fan kept its state, and the zones may have changed */
+static VOID
+WakeBus(VOID)
+{
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+
+    LbpAcquireAml();
+    LbpOpenContext(&Context, &Heap);
+    Context.EventDevice = &Bus;
+    LbpRestorePower(&Context);
+    LbpFreeHeap(&Heap);
+    LbpReleaseAml();
+    LbpWakeThermal(&Bus);
+}
+
+static VOID
+TestSystemWake(VOID)
+{
+    REQUEST Request;
+    ULONG On, Off, ResourceOn, Stamp, Users;
+
+    HOST_CHECK(Cool("\\_SB.TZ00", 0) == STATUS_SUCCESS && Cool("\\_SB.TZ01", 1) == STATUS_SUCCESS);
+    HOST_CHECK(FanA() && FanB() && Read("\\CLVL") == 90 && Read("\\DLVL") == 100);
+    HOST_CHECK(Query(&Request, "\\_SB.TZ03", 0) == STATUS_SUCCESS);
+    Stamp = Request.Buffer.Info.ThermalStamp;
+    HOST_CHECK(Query(&Request, "\\_SB.TZ03", Stamp) == STATUS_PENDING);
+    On = Read("\\BON");
+    Off = Read("\\BOFF");
+    ResourceOn = Read("\\AON");
+    Users = Firmware("\\_SB.PFNA")->PowerUsers;
+    Set("\\_SB.PFNA.STAT", 0);
+    Set("\\CLVL", 0);
+    Set("\\DLVL", 0);
+    WakeBus();
+    HOST_CHECK(FanA() && Read("\\AON") == ResourceOn + 1 && Firmware("\\_SB.PFNA")->PowerUsers == Users);
+    HOST_CHECK(FanB() && Read("\\BON") == On + 1 && Read("\\BOFF") == Off);
+    HOST_CHECK(Read("\\CLVL") == 90 && Read("\\DLVL") == 100);
+    HOST_CHECK(Finish(&Request) == STATUS_SUCCESS && Request.Buffer.Info.ThermalStamp != Stamp);
+
+    /* A fan that nobody needs is turned off when the firmware left it on */
+    HOST_CHECK(Cool("\\_SB.TZ00", MAX_ACTIVE_COOLING_LEVELS) == STATUS_SUCCESS);
+    HOST_CHECK(Cool("\\_SB.TZ01", MAX_ACTIVE_COOLING_LEVELS) == STATUS_SUCCESS && !FanA() && !FanB());
+    On = Read("\\BON");
+    Off = Read("\\BOFF");
+    Set("\\CLVL", 100);
+    WakeBus();
+    HOST_CHECK(!FanA() && !FanB() && Read("\\BON") == On && Read("\\BOFF") == Off + 1 && !Read("\\CLVL"));
+}
+
 int
 main(void)
 {
@@ -676,6 +726,7 @@ main(void)
     TestOtherDevices();
     TestPolicy();
     TestFanInterface();
+    TestSystemWake();
     TestRemoval();
     for (I = 0; I < RTL_NUMBER_OF(Paths); ++I)
         if (Firmware(Paths[I])->Binding)

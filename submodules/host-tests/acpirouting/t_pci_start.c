@@ -357,6 +357,130 @@ TestAbsent(VOID)
     free(Device.Node);
 }
 
+/* Registers of a running function, and what the controls of a PCI Express one hold */
+static VOID
+Run(PBUS_DEVICE Device, UCHAR Header)
+{
+    PPCI_PM_CAPABILITY Capability = (PPCI_PM_CAPABILITY)((PUCHAR)&Config + PM_OFFSET);
+    PPCI_EXPRESS_CAPABILITY Express = (PPCI_EXPRESS_CAPABILITY)((PUCHAR)&Config + EXPRESS);
+
+    memset(&Config, 0, sizeof(Config));
+    memset(Device, 0, sizeof(*Device));
+    Config.VendorID = 0x1022;
+    Config.HeaderType = Header;
+    Config.Status = PCI_STATUS_CAPABILITIES_LIST;
+    Config.Command = PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_BUS_MASTER;
+    Config.CacheLineSize = 16;
+    if (Header == PCI_DEVICE_TYPE)
+        Config.u.type0.BaseAddresses[0] = 0xFE000000;
+    else
+    {
+        Config.u.type1.PrimaryBus = 1;
+        Config.u.type1.SecondaryBus = 2;
+        Config.u.type1.SubordinateBus = 5;
+        Config.u.type1.MemoryBase = 0xFE00;
+        Config.u.type1.MemoryLimit = 0xFE10;
+    }
+    Config.u.type0.CapabilitiesPtr = PM_OFFSET;
+    Config.u.type0.InterruptLine = 11;
+    Capability->Header.CapabilityID = PCI_CAPABILITY_ID_POWER_MANAGEMENT;
+    Capability->Header.Next = EXPRESS;
+    Express->Header.CapabilityID = PCI_CAPABILITY_ID_PCI_EXPRESS;
+    Express->ExpressCapabilities.CapabilityVersion = 2;
+    *Register(EXPRESS_CONTROL) = 0x2937;
+    *Register(EXPRESS_LINK) = 0x0143;
+    *Register(EXPRESS_CONTROL2) = 0x0406;
+    Device->Pci = TRUE;
+    Device->PciConfig = Config;
+    Device->PowerState = PowerDeviceD0;
+    Waited = 10;
+    Written = Firmware = Early = Slept = NotReady = SavedMessages = RestoredMessages = 0;
+    Dark = WentCold = FALSE;
+}
+
+/* The system sleeps while the driver of the function leaves it in D0 */
+static VOID
+TestSystemSleep(UCHAR Header)
+{
+    static const SYSTEM_POWER_STATE States[] = {PowerSystemSleeping2, PowerSystemSleeping3, PowerSystemHibernate};
+    PCI_COMMON_CONFIG Before;
+    BUS_DEVICE Device;
+    ULONG I;
+
+    for (I = 0; I < RTL_NUMBER_OF(States); ++I)
+    {
+        Run(&Device, Header);
+        Before = Config;
+        HOST_CHECK(LbpSetFunctionSystem(&Device, States[I]) == STATUS_SUCCESS);
+        HOST_CHECK(!Held && !Written && !Slept && !Firmware && SavedMessages == 1 && !(*Register(PMCSR) & PMCSR_STATE));
+        Reset();
+        Waited = 10;
+        HOST_CHECK(memcmp(&Config, &Before, sizeof(Config)));
+        HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemWorking) == STATUS_SUCCESS);
+        HOST_CHECK(!Held && !Early && RestoredMessages == 1 && !Device.Idle.Saved && !Device.Idle.Slept);
+        HOST_CHECK(!memcmp(&Config, &Before, sizeof(Config)));
+        Written = 0;
+        HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemWorking) == STATUS_SUCCESS && !Written && RestoredMessages == 1);
+    }
+
+    /* Nothing is lost in S1, and nothing comes back after a power-off */
+    Run(&Device, Header);
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemSleeping1) == STATUS_SUCCESS);
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemShutdown) == STATUS_SUCCESS);
+    HOST_CHECK(!SavedMessages && !Device.Idle.Saved && !Device.Idle.Slept && !Written);
+}
+
+/* The driver sends the function to D3 after the system request went by, and back after the wake */
+static VOID
+TestSystemSleepOfDriver(VOID)
+{
+    PCI_COMMON_CONFIG Before;
+    BUS_DEVICE Device;
+
+    Run(&Device, PCI_DEVICE_TYPE);
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemSleeping3) == STATUS_SUCCESS && Device.Idle.Slept);
+    /* What it changed in between counts */
+    Config.CacheLineSize = 32;
+    *Register(EXPRESS_CONTROL) = 0x5937;
+    Before = Config;
+    HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD3, PowerActionSleep) == STATUS_SUCCESS);
+    HOST_CHECK(SavedMessages == 2 && Device.Idle.Saved && !Device.Idle.Slept && (*Register(PMCSR) & PMCSR_STATE) == 3);
+    *Register(PMCSR) &= ~PMCSR_STATE;
+    Reset();
+    Waited = 10;
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemWorking) == STATUS_SUCCESS);
+    HOST_CHECK(Device.Idle.Saved && !RestoredMessages && !Config.Command);
+    HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(RestoredMessages == 1 && !Device.Idle.Saved && !memcmp(&Config, &Before, sizeof(Config)));
+
+    /* The device request came first: the function in D3 keeps what was saved then */
+    Run(&Device, PCI_DEVICE_TYPE);
+    HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD3, PowerActionSleep) == STATUS_SUCCESS);
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemSleeping3) == STATUS_SUCCESS);
+    HOST_CHECK(SavedMessages == 1 && Device.Idle.Saved && !Device.Idle.Slept);
+
+    /* A driver that asks for D0 before the system request comes back */
+    Run(&Device, PCI_DEVICE_TYPE);
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemSleeping3) == STATUS_SUCCESS);
+    Before = Config;
+    Reset();
+    Waited = 10;
+    HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(!Device.Idle.Slept && !memcmp(&Config, &Before, sizeof(Config)));
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemWorking) == STATUS_SUCCESS && RestoredMessages == 1);
+
+    /* It was pulled out before, or while the system slept */
+    Run(&Device, PCI_DEVICE_TYPE);
+    Dark = TRUE;
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemSleeping3) == STATUS_SUCCESS && !Device.Idle.Saved && !Device.Idle.Slept);
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemWorking) == STATUS_SUCCESS && !Written);
+    Run(&Device, PCI_DEVICE_TYPE);
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemSleeping3) == STATUS_SUCCESS && Device.Idle.Slept);
+    Dark = TRUE;
+    HOST_CHECK(LbpSetFunctionSystem(&Device, PowerSystemWorking) == STATUS_DEVICE_CONFIGURATION_ERROR && !Written && !Held);
+    Dark = FALSE;
+}
+
 /* The debugger's device and the bridge above it stay awake */
 static VOID
 TestDebugger(VOID)
@@ -441,6 +565,9 @@ main(void)
             Sleep(TRUE, State, 0, Version, TRUE, PowerActionNone);
             Sleep(TRUE, State, 0, Version, TRUE, PowerActionSleep);
         }
+    TestSystemSleep(PCI_DEVICE_TYPE);
+    TestSystemSleep(PCI_BRIDGE_TYPE);
+    TestSystemSleepOfDriver();
     TestAbsent();
     TestDebugger();
     TestInterface();

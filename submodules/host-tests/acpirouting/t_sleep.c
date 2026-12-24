@@ -9,6 +9,8 @@
 #include <libernt/drivers/acpi/acpi.h>
 
 #define EVENTS_OFF  0xE0
+#define EVENTS_ON   0xE1
+#define ACPI_MODE   0xE2
 #define CONTROL_A   0x604
 #define CONTROL_B   0x644
 #define STATUS_A    0x600
@@ -25,17 +27,41 @@ static POWER_STATE_HANDLER Handler;
 static FADT HalpFixedAcpiDescTable;
 static FACS Facs;
 static SYSTEM_POWER_STATE EventState;
+static ULONG ModeRestored, ThermalWoken;
 
 static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code) { return 1; }
 AML_NODE *LbpFirmwareRoot(VOID) { HOST_CHECK(LbpAmlOwned()); return LbpNamespace; }
 
+/* What the kernel does stands in the same list as what the firmware does */
+static VOID
+Note(ULONG Code)
+{
+    HOST_CHECK(!LbpAmlOwned());
+    Firmware("\\ORD")->Value.Number = (Firmware("\\ORD")->Value.Number << 8) | Code;
+}
+
 VOID
 LbpPowerEvents(SYSTEM_POWER_STATE State)
 {
-    HOST_CHECK(!LbpAmlOwned());
     EventState = State;
-    Firmware("\\ORD")->Value.Number = (Firmware("\\ORD")->Value.Number << 8) | EVENTS_OFF;
+    Note(State == PowerSystemWorking ? EVENTS_ON : EVENTS_OFF);
 }
+
+VOID
+LbpRestoreAcpiMode(VOID)
+{
+    ++ModeRestored;
+    Note(ACPI_MODE);
+}
+
+VOID
+LbpWakeThermal(PBUS_DEVICE Device)
+{
+    HOST_CHECK(Device == &Bus && EventState == PowerSystemWorking);
+    ++ThermalWoken;
+}
+
+#include "sleep_power.h"
 
 #undef HalInitPowerManagement
 static pHalInitPowerManagement HalInitPowerManagement;
@@ -129,11 +155,13 @@ static PM_DISPATCH_TABLE HalpPmDispatchTable = {ACPI_PM_DISPATCH_SIGNATURE, ACPI
 static VOID
 HalpSleepRegisterState(PACPI_PM_GET_SLEEP_TYPE GetSleepType, ULONG Index)
 {
+    static const UCHAR Types[4][2] = {{1, 1}, {0xCC, 0xCC}, {2, 3}, {4, 4}};
     UCHAR A = 0xCC, B = 0xCC;
 
     ++StateRegistrations;
-    HOST_CHECK(GetSleepType(PowerSystemSleeping1 + Index, &A, &B) == STATUS_NOT_SUPPORTED);
-    HOST_CHECK(A == 0xCC && B == 0xCC);
+    /* The firmware has no \_S2 */
+    HOST_CHECK(GetSleepType(PowerSystemSleeping1 + Index, &A, &B) == (Index == 1 ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS));
+    HOST_CHECK(A == Types[Index][0] && B == Types[Index][1]);
 }
 
 #include "hal_sleep_code.h"
@@ -253,33 +281,143 @@ TestTypes(VOID)
     LbpReleaseAml();
 }
 
+static ULONGLONG
+Order(VOID)
+{
+    ULONGLONG Seen = Firmware("\\ORD")->Value.Number;
+
+    Firmware("\\ORD")->Value.Number = 0;
+    return Seen;
+}
+
+static VOID
+Rename(PCSTR Path, PCSTR Name)
+{
+    memcpy(Firmware(Path)->Name, Name, 4);
+}
+
 /* \_PTS(5), then \_SI._SST(0), and only then no more events; \_TTS is never called */
 static VOID
-TestOrder(VOID)
+TestOff(VOID)
 {
-    AML_NODE *Node;
+    (void)Order();
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemShutdown) == STATUS_SUCCESS);
+    HOST_CHECK(Order() == 0x5560E0 && EventState == PowerSystemShutdown);
 
-    Firmware("\\ORD")->Value.Number = 0;
-    LbpSetSystemState(&Bus, PowerSystemShutdown);
-    HOST_CHECK(Read("\\ORD") == 0x5560E0 && EventState == PowerSystemShutdown);
+    /* A machine that is going off goes off, whatever its firmware says */
+    Firmware("\\FAIL")->Value.Number = 1;
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemShutdown) == STATUS_SUCCESS);
+    HOST_CHECK(Order() == 0x5560E0);
+    Firmware("\\FAIL")->Value.Number = 0;
 
-    Firmware("\\ORD")->Value.Number = 0;
-    LbpSetSystemState(&Bus, PowerSystemWorking);
-    HOST_CHECK(Read("\\ORD") == 0xE0 && EventState == PowerSystemWorking);
-
-    Node = Firmware("\\_PTS");
-    memcpy(Node->Name, "HIDE", 4);
-    Firmware("\\ORD")->Value.Number = 0;
-    LbpSetSystemState(&Bus, PowerSystemShutdown);
-    HOST_CHECK(Read("\\ORD") == 0x60E0);
-    memcpy(Node->Name, "_PTS", 4);
+    Rename("\\_PTS", "HIDE");
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemShutdown) == STATUS_SUCCESS);
+    HOST_CHECK(Order() == 0x60E0);
+    Rename("\\HIDE", "_PTS");
 
     Bus.AmlStopping = TRUE;
-    Firmware("\\ORD")->Value.Number = 0;
-    LbpSetSystemState(&Bus, PowerSystemShutdown);
-    HOST_CHECK(Read("\\ORD") == 0xE0);
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemShutdown) == STATUS_SUCCESS);
+    HOST_CHECK(Order() == 0xE0);
     Bus.AmlStopping = FALSE;
-    HOST_CHECK(!LbpAmlOwned());
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemUnspecified) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemMaximum) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(!Order() && !LbpAmlOwned() && !ModeRestored && !ThermalWoken);
+}
+
+static VOID
+TestSleepAndWake(VOID)
+{
+    static const struct { SYSTEM_POWER_STATE State; ULONGLONG Down, Up; } Cases[] =
+    {
+        {PowerSystemSleeping1, 0x5163E0, 0xE262E17161},
+        {PowerSystemSleeping2, 0x5263E0, 0xE262E17261},
+        {PowerSystemSleeping3, 0x5363E0, 0xE262E17361},
+        {PowerSystemHibernate, 0x5464E0, 0xE262E17461},
+    };
+    ULONG I;
+
+    for (I = 0; I < RTL_NUMBER_OF(Cases); ++I)
+    {
+        HOST_CHECK(LbpSetSystemState(&Bus, Cases[I].State) == STATUS_SUCCESS);
+        HOST_CHECK(Order() == Cases[I].Down && EventState == Cases[I].State && ThermalWoken == I);
+        HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemWorking) == STATUS_SUCCESS);
+        HOST_CHECK(Order() == Cases[I].Up && EventState == PowerSystemWorking && ThermalWoken == I + 1 && ModeRestored == I + 1);
+        /* A system that did not sleep has nothing to wake from */
+        HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemWorking) == STATUS_SUCCESS);
+        HOST_CHECK(!Order() && ThermalWoken == I + 1 && !LbpAmlOwned());
+    }
+
+    /* The system stays awake with its events on when the firmware is not ready */
+    Firmware("\\FAIL")->Value.Number = 1;
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemSleeping3) == STATUS_ACPI_INVALID_DATA);
+    HOST_CHECK(Order() == 0x53 && EventState == PowerSystemWorking);
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemWorking) == STATUS_SUCCESS && !Order());
+    Firmware("\\FAIL")->Value.Number = 0;
+    ThermalWoken = ModeRestored = 0;
+}
+
+static ULONGLONG
+Wake(VOID)
+{
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemSleeping3) == STATUS_SUCCESS);
+    HOST_CHECK(Order() == 0x5363E0);
+    HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemWorking) == STATUS_SUCCESS);
+    return Order();
+}
+
+/* A link gets back what its routes were read from, once, after \_WAK */
+static VOID
+TestLinks(VOID)
+{
+    static const UCHAR Changed[] = {0x23, 0x00, 0x08, 0x18, 0x79, 0x00};
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    AML_VALUE Settings;
+    AML_NODE *Link = Firmware("\\_SB.LNKA"), *Now = Firmware("\\_SB.LNKA.NOW_");
+    ULONG Pins = Link->Pins;
+    UCHAR Before[32];
+
+    LbpAcquireAml();
+    LbpOpenContext(&Context, &Heap);
+    HOST_CHECK(LbpValue(&Context, Link, "_CRS", &Settings) && Settings.Kind == AmlBuffer && Settings.Size == sizeof(Changed));
+    memcpy(Before, Settings.Bytes, Settings.Size);
+    LbpRememberLink(Link, &Settings);
+    LbpRememberLink(Link, &Settings);
+    /* This one cannot be set */
+    LbpRememberLink(Firmware("\\_SB.LNKB"), &Settings);
+    memset(Settings.Bytes, 0, Settings.Size);
+    LbpFreeHeap(&Heap);
+    LbpReleaseAml();
+    HOST_CHECK(LbpLinks && !LbpLinks->Next && LbpLinks->Node == Link);
+    HOST_CHECK(Link->Pins == Pins + (Link->Table != NULL));
+
+    HOST_CHECK(Now->Value.Kind == AmlBuffer && Now->Value.Size == sizeof(Changed));
+    memcpy(Now->Value.Bytes, Changed, sizeof(Changed));
+    HOST_CHECK(Wake() == 0xE262E173D161);
+    HOST_CHECK(Now->Value.Size == sizeof(Changed) && !memcmp(Now->Value.Bytes, Before, sizeof(Changed)));
+    ExFreePoolWithTag(LbpLinks, BUS_TAG);
+    LbpLinks = NULL;
+}
+
+/* Only a resource that is off and still used is switched on, in resource order */
+static VOID
+TestPowerResources(VOID)
+{
+    AML_NODE *A = Firmware("\\_SB.PWRA"), *B = Firmware("\\_SB.PWRB"), *C = Firmware("\\_SB.PWRC");
+
+    A->PowerUsers = 2;
+    B->PowerUsers = 1;
+    HOST_CHECK(Wake() == 0xE262E17361);
+
+    Firmware("\\STAA")->Value.Number = Firmware("\\STAB")->Value.Number = Firmware("\\STAC")->Value.Number = 0;
+    HOST_CHECK(Wake() == 0xE262E173A1B161);
+    HOST_CHECK(Read("\\STAA") == 1 && Read("\\STAB") == 1 && !Read("\\STAC"));
+    HOST_CHECK(A->PowerUsers == 2 && B->PowerUsers == 1 && !C->PowerUsers);
+
+    Firmware("\\STAB")->Value.Number = 0;
+    HOST_CHECK(Wake() == 0xE262E173B161);
+    HOST_CHECK(!A->PowerTransition && !B->PowerTransition && !C->PowerTransition);
+    A->PowerUsers = B->PowerUsers = 0;
 }
 
 int
@@ -287,7 +425,10 @@ main(void)
 {
     LoadFirmware(TEST_AML);
     TestTypes();
-    TestOrder();
+    TestOff();
+    TestSleepAndWake();
+    TestLinks();
+    TestPowerResources();
     TestFixedHardware(FALSE, FALSE);
     TestFixedHardware(TRUE, FALSE);
     TestFixedHardware(FALSE, TRUE);

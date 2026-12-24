@@ -346,7 +346,6 @@ LbpCoolingWanted(PBUS_DEVICE Device)
     return Device->CoolingAsked;
 }
 
-/* TODO: a cooling device that lost its state while the system slept is not driven again */
 static NTSTATUS
 LbpDriveCooler(PBUS_DEVICE Device)
 {
@@ -390,6 +389,31 @@ LbpCoolerPowered(PBUS_DEVICE Device)
     if (!Device->Pci && Device->Fan && (Device->CoolingAsked || !IsListEmpty(&Device->Coolers)))
         (void)LbpDriveCooler(Device);
     LbpReleaseCooling();
+}
+
+/* No fan keeps its speed over a sleep, and no zone reported a temperature meanwhile */
+VOID
+LbpWakeThermal(PBUS_DEVICE Bus)
+{
+    PLIST_ENTRY Link;
+    PBUS_DEVICE Device;
+
+    PAGED_CODE();
+    ASSERT(Bus->Fdo && !Bus->Pci);
+    ASSERT(!LbpAmlOwned());
+    KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        Device = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+        if (Device->Fan)
+        {
+            LbpForgetPower(Device);
+            LbpCoolerPowered(Device);
+        }
+        if (Device->Thermal.Present)
+            LbpZoneChanged(Device);
+    }
+    KeReleaseMutex(&Bus->Lock, FALSE);
 }
 
 /* A request keeps the interface its target had when it was made, so one that supports nothing is made again later */

@@ -98,6 +98,7 @@ static BOOLEAN LbpPciRoot(PBUS_DEVICE Device) { return Device == &RootDevice; }
 static void HalpSetAcpiInterruptShape(ULONG Gsi, UCHAR Polarity, UCHAR Trigger) { }
 
 #include "bridge_bus.h"
+static void LbpRememberLink(AML_NODE *Node, const AML_VALUE *Settings) { HOST_CHECK(0); }
 #include "bridge_routing.h"
 
 static BOOLEAN

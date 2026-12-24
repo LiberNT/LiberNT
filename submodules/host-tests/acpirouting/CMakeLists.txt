@@ -189,7 +189,7 @@ endif()
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bindings.h SOURCE ${BUS_DIR}/eval.c
     FUNCTIONS LbpBindFunction LbpUnbindFunction)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/removal.h SOURCE ${BUS_DIR}/bus.c
-    FUNCTIONS LbpDisableInterface LbpCleanup LbpDeleteChild LbpComplete LbpRemove LbpSetDevicePower LbpPowerWorker LbpDispatch)
+    FUNCTIONS LbpDisableInterface LbpCleanup LbpDeleteChild LbpComplete LbpRemove LbpSetChildPower LbpPowerWorker LbpDispatch)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/requests.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
     BLOCKS "#define IRP_MJ_DEVICE_CONTROL" "#define IRP_MN_SURPRISE_REMOVAL"
            "#define IRP_MN_WAIT_WAKE" "#define IRP_MN_QUERY_POWER")
@@ -257,7 +257,7 @@ if(ACPI_IASL)
             "typedef struct _BUS_CALLOUT" "} BUS_CALLOUT;"
         FUNCTIONS LbpAcquireAml LbpAmlOwned LbpReleaseAml LbpSuspendAml LbpResumeAml LbpFinishWait LbpCancelWait LbpStopAml LbpWakeAml LbpWaitAml
             LbpAllocate LbpRewind LbpTemporary LbpFreeHeap LbpStackAvailable LbpRunCallout LbpRunBlock LbpTimer LbpStall LbpOpenContext
-            LbpValue LbpAwaitPower LbpSwitchResource LbpDropPower LbpPowerList LbpLosesPower LbpChangePower LbpSetPower LbpReleasePower)
+            LbpValue LbpAwaitPower LbpSwitchResource LbpDropPower LbpPowerList LbpLosesPower LbpChangePower LbpSetPower LbpReleasePower LbpForgetPower)
     set(POWER_AML ${CMAKE_CURRENT_BINARY_DIR}/power_wait)
     add_custom_command(OUTPUT ${POWER_AML}.aml
         COMMAND ${ACPI_IASL} -oa -p ${POWER_AML} ${CMAKE_CURRENT_SOURCE_DIR}/power_wait.asl
@@ -275,13 +275,14 @@ if(ACPI_IASL)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h SOURCE ${HAL_SLEEP}
         FUNCTIONS HalpSleepMapRegister HalpSleepReadRegister HalpSleepWriteRegister HalpSleepMapFacs HalpSleepMapRegisters
             HalpSleepEnterState HalpAcpiPowerOffHandler HalpRegisterPowerOff HalpInitPowerManagement)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/sleep_power.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpNextNode LbpInteger LbpRestorePower)
     set(SLEEP_AML ${CMAKE_CURRENT_BINARY_DIR}/sleep)
     add_custom_command(OUTPUT ${SLEEP_AML}.aml
         COMMAND ${ACPI_IASL} -oa -p ${SLEEP_AML} ${CMAKE_CURRENT_SOURCE_DIR}/sleep.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/sleep.asl VERBATIM)
     host_c_test(NAME acpi.sleep SOURCE t_sleep.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_types.h
-            ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h ${SLEEP_AML}.aml
+            ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h ${CMAKE_CURRENT_BINARY_DIR}/sleep_power.h ${SLEEP_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${SLEEP_AML}.aml\"")
 
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/controller_module.h "#include \"controller_registration.h\"\n#include \"controller_add.h\"\n")
@@ -299,7 +300,8 @@ if(ACPI_IASL)
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${CONTROLLER_AML}.aml\"")
 
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/thermal_enum.h SOURCE ${BUS_DIR}/acpi.c
-        FUNCTIONS LbpStopGpioWaits LbpRegionRegistration LbpRequestCheck LbpDetachNode LbpInteger LbpId LbpPciRoot LbpDependenciesReady LbpPresent LbpFirmwareDevice)
+        FUNCTIONS LbpStopGpioWaits LbpRegionRegistration LbpRequestCheck LbpDetachNode LbpInteger LbpId LbpPciRoot LbpDependenciesReady LbpPresent LbpFirmwareDevice
+            LbpNextNode LbpRestorePower)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h SOURCE ${BUS_DIR}/acpievent.c FUNCTIONS LbpDeliverNotify)
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/thermal_module.h "#include \"thermal_enum.h\"\n#include \"thermal_notify.h\"\n")
     set(THERMAL_AML ${CMAKE_CURRENT_BINARY_DIR}/thermal)

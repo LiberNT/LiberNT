@@ -1512,6 +1512,22 @@ LbpStartEvents(PBUS_DEVICE Bus, AML_NODE *Root, PCM_RESOURCE_LIST Resources)
     return STATUS_SUCCESS;
 }
 
+/* An image that came from the disk was loaded by a system in legacy mode, and some firmware wakes that way too */
+VOID
+LbpRestoreAcpiMode(VOID)
+{
+    AML_EVENT_REGISTER Control = {0};
+    PFADT Fadt = LbpFixedTable();
+
+    PAGED_CODE();
+    ASSERT(!LbpAmlOwned());
+    if (!LbpFixedHardware(Fadt))
+        return;
+    LbpFadtRegister(&Control, Fadt->pm1a_ctrl_blk_io_port, LbpFadtHas(Fadt, x_pm1a_ctrl_blk) ? &Fadt->x_pm1a_ctrl_blk : NULL,
+                    Fadt->pm1_ctrl_len);
+    LbpEnableAcpiMode(Fadt, &Control);
+}
+
 VOID
 LbpStopEvents(PBUS_DEVICE Bus)
 {

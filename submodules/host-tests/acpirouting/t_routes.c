@@ -55,6 +55,16 @@ HalpSetAcpiInterruptShape(ULONG Gsi, UCHAR Polarity, UCHAR Trigger)
     ++Updates;
 }
 
+static AML_NODE *Remembered;
+
+/* Only a link that gave a route is asked to be set again */
+static void
+LbpRememberLink(AML_NODE *Node, const AML_VALUE *Settings)
+{
+    HOST_CHECK(Settings->Kind == AmlBuffer && Settings->Bytes == Node->Child->Value.Bytes && Settings->Size == Node->Child->Value.Size);
+    Remembered = Node;
+}
+
 #include "routing.h"
 
 int main(void)
@@ -102,7 +112,8 @@ int main(void)
     HOST_CHECK(Count == 1 && Old == LbpRoutes && Updates == 1);
     Fail = 0;
     HOST_CHECK(LbpBusRoutes(&Context, Bus.Node, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_SUCCESS);
-    HOST_CHECK(Count == 2 && Updates == 2);
+    HOST_CHECK(Count == 2 && Updates == 2 && Remembered == &Link);
+    Remembered = NULL;
     if (!LbpRoutes || Count != 2)
     {
         free(LbpRoutes);
@@ -116,7 +127,7 @@ int main(void)
     HOST_CHECK(!LbpRoute(1, 4, 5, 2, 2, &Gsi, NULL, NULL));
     HOST_CHECK(!LbpRoute(2, 3, 5, 2, 2, &Gsi, NULL, NULL));
     Crs.Value.Size = 2;
-    HOST_CHECK(!LbpLink(&Context, &Link, 0, LbpRoutes));
+    HOST_CHECK(!LbpLink(&Context, &Link, 0, LbpRoutes) && !Remembered);
     HOST_CHECK(LbpRoutes[0].Gsi == 303);
     free(LbpRoutes);
     LbpRoutes = NULL;

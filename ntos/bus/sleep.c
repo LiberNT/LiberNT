@@ -8,11 +8,29 @@
 #include "bus.h"
 #include <libernt/drivers/acpi/acpipm.h>
 
-#define BUS_SOFT_OFF        5
-#define BUS_INDICATOR_OFF   0
 #define BUS_SLEEP_TYPES     8
 
+typedef enum _BUS_INDICATOR
+{
+    BusIndicatorOff,
+    BusIndicatorWorking,
+    BusIndicatorWaking,
+    BusIndicatorSleeping,
+    BusIndicatorHibernating
+} BUS_INDICATOR;
+
+/* What an interrupt link was set to when its routes were read */
+typedef struct _BUS_LINK
+{
+    struct _BUS_LINK *Next;
+    AML_NODE *Node;
+    ULONG Size;
+    UCHAR Settings[ANYSIZE_ARRAY];
+} BUS_LINK, *PBUS_LINK;
+
 static PBUS_DEVICE LbpSleepBus;
+static SYSTEM_POWER_STATE LbpSleepState = PowerSystemWorking;
+static PBUS_LINK LbpLinks;
 
 /* The first two values of a \_Sx package go to the two PM1 control registers; one value may hold both */
 static BOOLEAN
@@ -49,6 +67,7 @@ LbpReadSleepType(AML_NODE *Root, PCSTR Name, PUCHAR TypeA, PUCHAR TypeB)
 static NTSTATUS NTAPI
 LbpQuerySleepType(SYSTEM_POWER_STATE State, PUCHAR TypeA, PUCHAR TypeB)
 {
+    CHAR Name[] = "_S0_";
     AML_NODE *Root;
     BOOLEAN Valid;
 
@@ -56,14 +75,14 @@ LbpQuerySleepType(SYSTEM_POWER_STATE State, PUCHAR TypeA, PUCHAR TypeB)
     ASSERT(TypeA != NULL);
     ASSERT(TypeB != NULL);
     ASSERT(LbpSleepBus != NULL);
-    /* TODO: S1 to S4 are not offered: interrupt links and functions left in D0 get nothing back after a sleep */
-    if (State != PowerSystemShutdown)
-        return STATUS_NOT_SUPPORTED;
+    if (State <= PowerSystemWorking || State > PowerSystemShutdown)
+        return STATUS_INVALID_PARAMETER;
+    Name[2] = (CHAR)('0' + State - PowerSystemWorking);
     LbpAcquireAml();
     Root = LbpFirmwareRoot();
-    Valid = Root && LbpReadSleepType(Root, "_S5_", TypeA, TypeB);
+    Valid = Root && LbpReadSleepType(Root, Name, TypeA, TypeB);
     LbpReleaseAml();
-    if (!Valid)
+    if (!Valid && State == PowerSystemShutdown)
         DPRINT1("ACPI: \\_S5 names no usable sleep type, the system cannot be switched off\n");
     return Valid ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 }
@@ -88,43 +107,142 @@ LbpRegisterSleepStates(PBUS_DEVICE Bus)
     LbpSleepBus = NULL;
 }
 
-static VOID
-LbpTellFirmware(PBUS_DEVICE Bus, AML_NODE *Method, ULONG Argument)
+static BOOLEAN
+LbpTellFirmware(PBUS_DEVICE Bus, AML_NODE *Method, AML_VALUE *Input)
 {
-    AML_VALUE Input = {.Kind = AmlInteger, .Number = Argument}, Result;
     BUS_HEAP Heap = {0};
     AML_CONTEXT Context;
+    AML_VALUE Result;
+    BOOLEAN Done;
 
     ASSERT(LbpAmlOwned());
     if (!Method || Bus->AmlStopping)
-        return;
+        return TRUE;
     LbpOpenContext(&Context, &Heap);
     Context.EventDevice = Bus;
-    if (!AmlEvaluate(&Context, Method, &Input, 1, &Result))
-        DPRINT1("ACPI: %.4s(%lu) failed, error %u\n", Method->Name, Argument, Context.Error);
+    Done = !!AmlEvaluate(&Context, Method, Input, 1, &Result);
+    if (!Done)
+        DPRINT1("ACPI: %.4s failed, error %u\n", Method->Name, Context.Error);
     LbpFreeHeap(&Heap);
+    return Done;
+}
+
+static VOID
+LbpIndicate(PBUS_DEVICE Bus, BUS_INDICATOR Indicator)
+{
+    AML_VALUE Input = {.Kind = AmlInteger, .Number = Indicator};
+    AML_NODE *Root = LbpFirmwareRoot(), *Scope = Root ? AmlChild(Root, "_SI_") : NULL;
+
+    if (Scope)
+        (void)LbpTellFirmware(Bus, AmlChild(Scope, "_SST"), &Input);
+}
+
+/* The routes were read from these settings and the interrupts are connected to them */
+VOID
+LbpRememberLink(AML_NODE *Node, const AML_VALUE *Settings)
+{
+    PBUS_LINK Link;
+
+    ASSERT(LbpAmlOwned());
+    ASSERT(Settings->Kind == AmlBuffer);
+    for (Link = LbpLinks; Link; Link = Link->Next)
+        if (Link->Node == Node)
+            return;
+    if (!AmlChild(Node, "_SRS"))
+        return;
+    Link = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(BUS_LINK, Settings) + Settings->Size, BUS_TAG);
+    if (!Link)
+    {
+        DPRINT1("ACPI: no memory for the settings of interrupt link %.4s\n", Node->Name);
+        return;
+    }
+    Link->Node = Node;
+    Link->Size = Settings->Size;
+    RtlCopyMemory(Link->Settings, Settings->Bytes, Settings->Size);
+    if (Node->Table)
+        ++Node->Pins;
+    Link->Next = LbpLinks;
+    LbpLinks = Link;
+}
+
+static VOID
+LbpRestoreLinks(PBUS_DEVICE Bus)
+{
+    AML_VALUE Input = {.Kind = AmlBuffer};
+    PBUS_LINK Link;
+
+    ASSERT(LbpAmlOwned());
+    for (Link = LbpLinks; Link; Link = Link->Next)
+    {
+        Input.Size = Link->Size;
+        Input.Bytes = Link->Settings;
+        (void)LbpTellFirmware(Bus, AmlChild(Link->Node, "_SRS"), &Input);
+    }
+}
+
+static VOID
+LbpWakeSystem(PBUS_DEVICE Bus)
+{
+    AML_VALUE Input = {.Kind = AmlInteger, .Number = LbpSleepState - PowerSystemWorking};
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    AML_NODE *Root;
+
+    LbpSleepState = PowerSystemWorking;
+    LbpRestoreAcpiMode();
+    LbpAcquireAml();
+    LbpIndicate(Bus, BusIndicatorWaking);
+    LbpReleaseAml();
+    /* _WAK may raise events itself, so they are on before it runs */
+    LbpPowerEvents(PowerSystemWorking);
+    LbpAcquireAml();
+    Root = LbpFirmwareRoot();
+    if (Root)
+    {
+        (void)LbpTellFirmware(Bus, AmlChild(Root, "_WAK"), &Input);
+        LbpRestoreLinks(Bus);
+        LbpOpenContext(&Context, &Heap);
+        Context.EventDevice = Bus;
+        LbpRestorePower(&Context);
+        LbpFreeHeap(&Heap);
+    }
+    LbpIndicate(Bus, BusIndicatorWorking);
+    LbpReleaseAml();
+    LbpWakeThermal(Bus);
 }
 
 /* The firmware prepares while its events still arrive: \_PTS may need the embedded controller */
-VOID
+NTSTATUS
 LbpSetSystemState(PBUS_DEVICE Bus, SYSTEM_POWER_STATE State)
 {
-    AML_NODE *Root, *Indicators;
+    AML_VALUE Input = {.Kind = AmlInteger, .Number = State - PowerSystemWorking};
+    AML_NODE *Root;
+    BOOLEAN Ready;
 
     PAGED_CODE();
     ASSERT(Bus->Fdo && !Bus->Pci);
     ASSERT(!LbpAmlOwned());
-    if (State == PowerSystemShutdown)
+    if (State < PowerSystemWorking || State > PowerSystemShutdown)
+        return STATUS_INVALID_PARAMETER;
+    if (State == PowerSystemWorking)
     {
-        LbpAcquireAml();
-        Root = LbpFirmwareRoot();
-        if (Root)
-        {
-            Indicators = AmlChild(Root, "_SI_");
-            LbpTellFirmware(Bus, AmlChild(Root, "_PTS"), BUS_SOFT_OFF);
-            LbpTellFirmware(Bus, Indicators ? AmlChild(Indicators, "_SST") : NULL, BUS_INDICATOR_OFF);
-        }
-        LbpReleaseAml();
+        if (LbpSleepState != PowerSystemWorking)
+            LbpWakeSystem(Bus);
+        ASSERT(LbpSleepState == PowerSystemWorking);
+        return STATUS_SUCCESS;
     }
+    ASSERT(LbpSleepState == PowerSystemWorking);
+    LbpAcquireAml();
+    Root = LbpFirmwareRoot();
+    Ready = !Root || LbpTellFirmware(Bus, AmlChild(Root, "_PTS"), &Input);
+    if (Ready || State == PowerSystemShutdown)
+        LbpIndicate(Bus, State == PowerSystemShutdown ? BusIndicatorOff :
+                         State == PowerSystemHibernate ? BusIndicatorHibernating : BusIndicatorSleeping);
+    LbpReleaseAml();
+    if (!Ready && State != PowerSystemShutdown)
+        return STATUS_ACPI_INVALID_DATA;
+    if (State != PowerSystemShutdown)
+        LbpSleepState = State;
     LbpPowerEvents(State);
+    return STATUS_SUCCESS;
 }

@@ -176,7 +176,7 @@ LbpWakeFunction(PBUS_DEVICE Device)
         ((Lost || Changed) && !LbpRestoreHeader(Device, &Device->PciConfig)) ||
         (Device->Idle.Saved && !LbpMoveControls(Device, TRUE)))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    Device->Idle.Saved = Device->PowerLost = FALSE;
+    Device->Idle.Saved = Device->Idle.Slept = Device->PowerLost = FALSE;
     return STATUS_SUCCESS;
 }
 
@@ -199,26 +199,35 @@ LbpResumeFunction(PBUS_DEVICE Device)
             !LbpMoveControls(Device, TRUE) ||
             !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Saved->Command, sizeof(Saved->Command), TRUE))
             return STATUS_DEVICE_CONFIGURATION_ERROR;
-        Device->Idle.Saved = FALSE;
+        Device->Idle.Saved = Device->Idle.Slept = FALSE;
     }
     Device->PowerLost = FALSE;
     return LbpRestoreMessages(Device);
 }
 
+/* A function that was pulled out has nothing to keep */
+static VOID
+LbpSaveFunction(PBUS_DEVICE Device)
+{
+    PPCI_COMMON_CONFIG Saved = (PPCI_COMMON_CONFIG)Device->Idle.Header;
+
+    ASSERT(!Device->Idle.Saved && !Device->Idle.Slept);
+    LbpSaveMessages(Device);
+    Device->Idle.Saved = LbpConfig(Device, 0, Saved, sizeof(Device->Idle.Header), FALSE) &&
+                         Saved->VendorID != PCI_INVALID_VENDORID && LbpMoveControls(Device, FALSE);
+}
+
 static NTSTATUS
 LbpSuspendFunction(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 {
-    PPCI_COMMON_CONFIG Saved = (PPCI_COMMON_CONFIG)Device->Idle.Header;
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Changed;
 
+    /* The driver went on using the function after the system request, so what that saved is out of date */
+    if (Device->Idle.Slept)
+        Device->Idle.Saved = Device->Idle.Slept = Device->Messages.SavedValid = FALSE;
     if (!Device->Idle.Saved)
-    {
-        LbpSaveMessages(Device);
-        /* A function that was pulled out has nothing to keep */
-        Device->Idle.Saved = LbpConfig(Device, 0, Saved, sizeof(Device->Idle.Header), FALSE) &&
-                             Saved->VendorID != PCI_INVALID_VENDORID && LbpMoveControls(Device, FALSE);
-    }
+        LbpSaveFunction(Device);
     if (Device->Idle.Saved && !LbpWriteState(Device, State, &Changed))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     if (Device->Node)
@@ -228,7 +237,6 @@ LbpSuspendFunction(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
     return Status;
 }
 
-/* TODO: a function that stays in D0 over a system sleep gets nothing back */
 NTSTATUS
 LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION Action)
 {
@@ -247,6 +255,30 @@ LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION A
     else
         Status = LbpSuspendFunction(Device, State, State == PowerDeviceD3 && Device->Idle.ColdEnabled && Action == PowerActionNone);
     ASSERT(!NT_SUCCESS(Status) || State != PowerDeviceD0 || (!Device->Idle.Saved && !Device->PowerLost));
+    KeReleaseMutex(&Device->Lock, FALSE);
+    return Status;
+}
+
+/* A function that its driver leaves in D0 loses as much in a sleep as one that is switched off; S1 keeps everything */
+NTSTATUS
+LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    ASSERT(Device->Pci && !Device->Fdo);
+    KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    ASSERT(!Device->Idle.Slept || Device->Idle.Saved);
+    if (State == PowerSystemWorking && Device->Idle.Slept)
+    {
+        Status = LbpResumeFunction(Device);
+        ASSERT(!NT_SUCCESS(Status) || !Device->Idle.Slept);
+    }
+    else if (State >= PowerSystemSleeping2 && State <= PowerSystemHibernate && !Device->Idle.Saved)
+    {
+        LbpSaveFunction(Device);
+        Device->Idle.Slept = Device->Idle.Saved;
+    }
     KeReleaseMutex(&Device->Lock, FALSE);
     return Status;
 }

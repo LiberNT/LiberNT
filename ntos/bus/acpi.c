@@ -1332,8 +1332,15 @@ LbpLink(AML_CONTEXT *Context, AML_NODE *Node, ULONG Index, HAL_ACPI_PCI_ROUTE_EN
     At = Template.Bytes;
     End = At + Template.Size;
     while (LbpDescriptor(&At, End, &Type, &Length, &Data) && Type != 0x78)
+    {
         if (!Index--)
-            return LbpInterrupt(Type, Data, Length, Route);
+        {
+            if (!LbpInterrupt(Type, Data, Length, Route))
+                return FALSE;
+            LbpRememberLink(Node, &Template);
+            return TRUE;
+        }
+    }
     return FALSE;
 }
 
@@ -1571,6 +1578,72 @@ LbpPowerList(AML_CONTEXT *Context, AML_NODE *Device, PCSTR Name, PBUS_POWER_SET 
 Invalid:
     ExFreePoolWithTag(Set, BUS_TAG);
     return STATUS_ACPI_INVALID_DATA;
+}
+
+static AML_NODE *
+LbpNextNode(AML_NODE *Node)
+{
+    if (Node->Child)
+        return Node->Child;
+    while (Node && !Node->Next)
+        Node = Node->Parent;
+    return Node ? Node->Next : NULL;
+}
+
+/* The firmware may bring the system back with a power resource off that devices still use */
+VOID
+LbpRestorePower(AML_CONTEXT *Context)
+{
+    PBUS_POWER_SET Set;
+    AML_NODE *Node;
+    ULONG I, J, Count = 0;
+
+    ASSERT(LbpAmlOwned());
+    for (Node = LbpNamespace; Node; Node = LbpNextNode(Node))
+        if (Node->Value.Kind == AmlPower && Node->PowerUsers)
+            ++Count;
+    if (!Count)
+        return;
+    Set = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(BUS_POWER_SET, Nodes) + Count * sizeof(AML_NODE *), BUS_TAG);
+    if (!Set)
+    {
+        DPRINT1("ACPI: no memory to check %lu power resources after the sleep\n", Count);
+        return;
+    }
+    Set->Count = 0;
+    for (Node = LbpNamespace; Node; Node = LbpNextNode(Node))
+    {
+        if (Node->Value.Kind != AmlPower || !Node->PowerUsers || Node->PowerUsers == MAXULONG)
+            continue;
+        ASSERT(Set->Count < Count);
+        for (J = Set->Count; J && (Set->Nodes[J - 1]->Address >> 8) > (Node->Address >> 8); --J)
+            Set->Nodes[J] = Set->Nodes[J - 1];
+        Set->Nodes[J] = Node;
+        ++Set->Count;
+        ++Node->PowerUsers;
+    }
+    for (I = 0; I < Set->Count; ++I)
+    {
+        Node = Set->Nodes[I];
+        while (Node->PowerTransition && LbpAwaitPower())
+            ;
+        if (!Node->PowerTransition && !(LbpInteger(Context, Node, "_STA", 0) & 1) && !LbpSwitchResource(Context, Node, "_ON_"))
+            DPRINT1("ACPI: power resource %.4s stays off after the sleep\n", Node->Name);
+    }
+    LbpDropPower(Context, &Set, TRUE);
+    ASSERT(!Set);
+}
+
+/* The next request runs its methods again, whatever state the device had */
+VOID
+LbpForgetPower(PBUS_DEVICE Device)
+{
+    LbpAcquireAml();
+    while (Device->PowerBusy && LbpAwaitPower())
+        ;
+    if (!Device->PowerBusy)
+        Device->PowerState = PowerDeviceUnspecified;
+    LbpReleaseAml();
 }
 
 /* Whether a resource the device has now is missing from the next state's list */
