@@ -539,6 +539,31 @@ static const SDBUS_HARDWARE_OPS SdBusBcm2847Ops =
     SdBusBcm2847GetSlotCapabilities
 };
 
+static VOID
+SdBusAmdEmmcGetSlotCapabilities(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Inout_ PULONG Capabilities,
+    _Inout_ PULONG Capabilities2)
+{
+    UNREFERENCED_PARAMETER(FdoExtension);
+    UNREFERENCED_PARAMETER(Capabilities2);
+
+    /* AMD AMDI0040/AMDI0041 eMMC controllers have broken 64-bit DMA and an 8-bit non-removable slot */
+    *Capabilities &= ~(SDHCI_CAP_64BIT_SYSTEM_BUS | SDHCI_CAP_SLOT_TYPE_MASK);
+    *Capabilities |= SDHCI_CAP_SLOT_TYPE_EMBEDDED | SDHCI_CAP_8BIT_SUPPORT;
+}
+
+static const SDBUS_HARDWARE_OPS SdBusAmdEmmcOps =
+{
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    SdBusAmdEmmcGetSlotCapabilities
+};
+
 static BOOLEAN
 SdBusStringContainsId(
     _In_ PCWSTR String,
@@ -907,6 +932,7 @@ SdBusHardwareAttach(
     static const PCWSTR BrcmstbIds[] = { L"BRCM5D12", L"80860F16" };
     static const PCWSTR Bcm2711Emmc2Ids[] = { L"BRCME88C" };
     static const PCWSTR Tegra3Ids[] = { L"NVDA0112" };
+    static const PCWSTR AmdEmmcIds[] = { L"AMDI0040", L"AMDI0041" };
     static const PCWSTR Bcm2847Ids[] = { L"BCM2847", L"brcm_bcm2835-sdhci" };
     static const PCWSTR GenesysGl975xIds[] = { L"VEN_17A0&DEV_9750", L"VEN_17A0&DEV_9755" };
     PDEVICE_OBJECT Pdo;
@@ -982,6 +1008,17 @@ SdBusHardwareAttach(
         FdoExtension->Adma2ViaAdapter = TRUE;
         /* Tegra 3 SDHCI fails a 64 KiB ADMA2 descriptor, which the spec encodes as length 0. */
         FdoExtension->Adma2NoZeroLengthDescriptor = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    if (SdBusDeviceMatchesAnyId(Pdo, AmdEmmcIds, RTL_NUMBER_OF(AmdEmmcIds)))
+    {
+        ASSERT(!FdoExtension->PciDevice);
+        Status = SdBusHardwareAttachOps(FdoExtension, &SdBusAmdEmmcOps);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
         return STATUS_SUCCESS;
     }
 
