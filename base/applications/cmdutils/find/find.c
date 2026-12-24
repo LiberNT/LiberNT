@@ -502,7 +502,7 @@ Fill(PFIND_READER Reader)
 static VOID
 StartReader(PFIND_READER Reader, HANDLE File)
 {
-    INT Tests;
+    INT Tests = IS_TEXT_UNICODE_UNICODE_MASK | IS_TEXT_UNICODE_REVERSE_MASK | IS_TEXT_UNICODE_NOT_UNICODE_MASK;
 
     Reader->File = File;
     Reader->Unicode = FALSE;
@@ -510,15 +510,15 @@ StartReader(PFIND_READER Reader, HANDLE File)
     Reader->Ended = FALSE;
     Reader->Used = 0;
     Reader->Filled = 0;
-    if (!Fill(Reader))
+    if (!Fill(Reader) || Reader->Filled < 2)
         return;
-    /* Short byte files pass the statistics and null-byte tests, so only these three count. */
-    Tests = IS_TEXT_UNICODE_ASCII16 | IS_TEXT_UNICODE_CONTROLS | IS_TEXT_UNICODE_SIGNATURE;
-    if (Reader->Filled < 2 || !IsTextUnicode(Reader->Buffer, (int)Reader->Filled, &Tests))
-        return;
-    Reader->Unicode = TRUE;
     if (Reader->Buffer[0] == 0xFF && Reader->Buffer[1] == 0xFE)
+    {
+        Reader->Unicode = TRUE;
         Reader->Used = 2;
+    }
+    else
+        Reader->Unicode = IsTextUnicode(Reader->Buffer, (int)Reader->Filled, &Tests);
 }
 
 static BOOL

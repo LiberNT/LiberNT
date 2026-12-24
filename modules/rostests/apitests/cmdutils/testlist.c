@@ -7,6 +7,7 @@ extern void func_comp(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
 extern void func_find(void);
+extern void func_find_text_detection(void);
 extern void func_forfiles(void);
 extern void func_hostname(void);
 extern void func_more(void);
@@ -30,6 +31,7 @@ const struct test winetest_testlist[] =
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },
     { "find", func_find },
+    { "find_text_detection", func_find_text_detection },
     { "forfiles", func_forfiles },
     { "hostname", func_hostname },
     { "more", func_more },

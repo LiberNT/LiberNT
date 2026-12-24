@@ -595,3 +595,69 @@ START_TEST(find)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(find_text_detection)
+{
+#define HEADER "\r\n---------- A.TXT"
+#define ROW(Data, Args, Result, FileOutput, StreamOutput) \
+    { Data, sizeof(Data) - 1, L##Args L" A.TXT", L##Args, Result, HEADER FileOutput, StreamOutput }
+    static const struct
+    {
+        PCSTR Data;
+        DWORD Size;
+        PCWSTR FileArguments;
+        PCWSTR StreamArguments;
+        DWORD Result;
+        PCSTR FileOutput;
+        PCSTR StreamOutput;
+    } Tests[] =
+    {
+        ROW("a\r", "/N \"a\"", 1, "\r\n", ""),
+        ROW("a\n", "/N \"a\"", 1, "\r\n", ""),
+        ROW("ab\r", "/N \"a\"", 0, "\r\n[1]ab\r\n", "[1]ab\r\n"),
+        ROW("a\r\n\0", "/N \"a\"", 1, "\r\n", ""),
+        ROW("a\r\n\0\0", "/N \"a\"", 0, "\r\n[1]a\r\n", "[1]a\r\n"),
+        ROW("a\r\n\0\0", "/V /C \"?\"", 0, ": 2\r\n", "2\r\n"),
+        ROW("a\r\0b\r\r\n\0", "/V /N \"?\"", 0, "\r\n[1]a\r\n[2]b\r\r\n", "[1]a\r\n[2]b\r\r\n"),
+        ROW("a\0\r\0\n\0b\0\r\0\n\0\0", "/V /C \"?\"", 0, ": 8\r\n", "8\r\n"),
+        ROW("a\0\r\0\n\0b\0\r\0\n\0", "/N \"b\"", 0, "\r\n[2]b\r\n", "[2]b\r\n"),
+        ROW("\xff\xfe" "a\0x", "/N \"a\"", 0, "\r\n[1]a\r\n", "[1]a\r\n"),
+        ROW("\xff\xfe" "a\0\0\0b\0x", "/N \"b\"", 0, "\r\n[2]b\r\n", "[2]b\r\n"),
+    };
+#undef ROW
+#undef HEADER
+    WCHAR Current[MAX_PATH] = L"";
+    DWORD Length, Index;
+    BOOL Entered;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    EnterTestFolder(Folder);
+    Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
+    Entered = Length && Length < ARRAYSIZE(Current) && !_wcsicmp(Current, Folder);
+    ok(Entered, "The current folder is '%ls', not '%ls'\n", Current, Folder);
+    for (Index = 0; Entered && Index < ARRAYSIZE(Tests); ++Index)
+    {
+        DWORD Result = 0;
+
+        if (!MakeData(L"A.TXT", Tests[Index].Data, Tests[Index].Size))
+            break;
+        ok(RunToolBounded(L"find", Tests[Index].FileArguments, NULL, FALSE, &Result),
+           "%lu: find file search did not end\n", Index);
+        ok(Result == Tests[Index].Result, "%lu: find file search returned %lu, expected %lu\n",
+           Index, Result, Tests[Index].Result);
+        ok(!Errors[0], "%lu: find file search reported '%s'\n", Index, Visible(1, Errors));
+        if (IsEnglish())
+            ok(!strcmp(Output, Tests[Index].FileOutput), "%lu: find file search wrote '%s'\n", Index, Visible(0, Output));
+
+        Result = 0;
+        ok(RunToolBoundedBytes(L"find", Tests[Index].StreamArguments, Tests[Index].Data, Tests[Index].Size, &Result),
+           "%lu: find stream search did not end\n", Index);
+        ok(Result == Tests[Index].Result, "%lu: find stream search returned %lu, expected %lu\n",
+           Index, Result, Tests[Index].Result);
+        ok(!Errors[0], "%lu: find stream search reported '%s'\n", Index, Visible(1, Errors));
+        ok(!strcmp(Output, Tests[Index].StreamOutput), "%lu: find stream search wrote '%s'\n", Index, Visible(0, Output));
+    }
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
