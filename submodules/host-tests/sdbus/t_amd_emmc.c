@@ -20,11 +20,13 @@
 #define FALSE 0
 #define TRUE 1
 #define NonPagedPool 0
+#define PagedPool 1
 #define ASSERT(x) do { if (!(x)) { printf("ASSERT failed: %s (line %d)\n", #x, __LINE__); exit(2); } } while (0)
 #define DPRINT(...) do { } while (0)
 #define DPRINT1(...) do { } while (0)
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define STATUS_SUCCESS ((NTSTATUS)0)
+#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BB)
 #define RTL_NUMBER_OF(a) (sizeof(a) / sizeof((a)[0]))
@@ -40,6 +42,8 @@ typedef unsigned short USHORT;
 typedef unsigned int ULONG, *PULONG;
 typedef long LONG;
 typedef int NTSTATUS;
+typedef int DEVICE_REGISTRY_PROPERTY;
+typedef size_t SIZE_T;
 typedef unsigned char BOOLEAN;
 typedef const wchar_t *PCWSTR;
 typedef wchar_t *PWCHAR, WCHAR;
@@ -47,7 +51,8 @@ typedef struct { ULONG Data1; USHORT Data2, Data3; UCHAR Data4[8]; } GUID;
 typedef struct { int Unused; } BUS_INTERFACE_STANDARD, *PBUS_INTERFACE_STANDARD;
 typedef struct
 {
-    const wchar_t *Id;
+    const wchar_t *HardwareIds;
+    ULONG HardwareIdsSize;
     BOOLEAN HasBusType;
     GUID BusType;
 } DEVICE_OBJECT, *PDEVICE_OBJECT;
@@ -106,27 +111,31 @@ static VOID ExFreePoolWithTag(PVOID Ptr, ULONG Tag)
     free(Ptr);
 }
 
-static BOOLEAN SdBusDeviceMatchesAnyId(PDEVICE_OBJECT Pdo, const PCWSTR *Ids, ULONG Count)
+static NTSTATUS IoGetDeviceProperty(PDEVICE_OBJECT Pdo, int Property, ULONG Size, PVOID Buffer, PULONG Length)
 {
-    ULONG i;
+    if (Pdo == NULL)
+        return STATUS_NOT_SUPPORTED;
 
-    for (i = 0; i < Count; i++)
+    if (Property == DevicePropertyBusTypeGuid && Pdo->HasBusType)
     {
-        if (wcsstr(Pdo->Id, Ids[i]) != NULL)
-            return TRUE;
-    }
-    return FALSE;
-}
-
-static NTSTATUS IoGetDeviceProperty(PDEVICE_OBJECT Pdo, int Property, ULONG Size, GUID *Buffer, PULONG Length)
-{
-    if (Property == DevicePropertyBusTypeGuid && Pdo != NULL && Pdo->HasBusType && Size >= sizeof(GUID))
-    {
-        *Buffer = Pdo->BusType;
         if (Length != NULL)
             *Length = sizeof(GUID);
+        if (Size < sizeof(GUID) || Buffer == NULL)
+            return STATUS_BUFFER_TOO_SMALL;
+        *(GUID *)Buffer = Pdo->BusType;
         return STATUS_SUCCESS;
     }
+
+    if (Property == DevicePropertyHardwareID && Pdo->HardwareIds != NULL)
+    {
+        if (Length != NULL)
+            *Length = Pdo->HardwareIdsSize;
+        if (Size < Pdo->HardwareIdsSize || Buffer == NULL)
+            return STATUS_BUFFER_TOO_SMALL;
+        memcpy(Buffer, Pdo->HardwareIds, Pdo->HardwareIdsSize);
+        return STATUS_SUCCESS;
+    }
+
     return STATUS_NOT_SUPPORTED;
 }
 
@@ -150,7 +159,7 @@ static void Check(int Condition, const char *What)
     }
 }
 
-static void TestController(const wchar_t *HardwareId, const GUID *BusType, BOOLEAN ExpectAmd, BOOLEAN ExpectPci)
+static void TestController(const wchar_t *HardwareIds, ULONG HardwareIdsSize, const GUID *BusType, BOOLEAN ExpectAmd, BOOLEAN ExpectPci)
 {
     DEVICE_OBJECT Pdo;
     FDO_EXTENSION Fdo;
@@ -158,7 +167,8 @@ static void TestController(const wchar_t *HardwareId, const GUID *BusType, BOOLE
     ULONG Caps2;
 
     memset(&Fdo, 0, sizeof(Fdo));
-    Pdo.Id = HardwareId;
+    Pdo.HardwareIds = HardwareIds;
+    Pdo.HardwareIdsSize = HardwareIdsSize;
     if (BusType != NULL)
     {
         Pdo.HasBusType = TRUE;
@@ -206,11 +216,18 @@ static void TestController(const wchar_t *HardwareId, const GUID *BusType, BOOLE
 
 int main(void)
 {
-    TestController(L"ACPI\\AMDI0040", &GUID_BUS_TYPE_ACPI, TRUE, FALSE);
-    TestController(L"ACPI\\AMDI0041", &GUID_BUS_TYPE_ACPI, TRUE, FALSE);
-    TestController(L"PCI\\AMDI0040", &GUID_BUS_TYPE_PCI, FALSE, TRUE);
-    TestController(L"ACPI\\AMDI0040", NULL, FALSE, FALSE);
-    TestController(L"ACPI\\PNP0D40", &GUID_BUS_TYPE_ACPI, FALSE, FALSE);
+    static const wchar_t IdAmd40[] = L"ACPI\\AMDI0040\0";
+    static const wchar_t IdAmd41[] = L"*AMDI0041\0";
+    static const wchar_t IdAmd40Pci[] = L"PCI\\AMDI0040\0";
+    static const wchar_t IdAmd40Long[] = L"ACPI\\AMDI00400\0";
+    static const wchar_t IdPnp[] = L"ACPI\\PNP0D40\0";
+
+    TestController(IdAmd40, sizeof(IdAmd40), &GUID_BUS_TYPE_ACPI, TRUE, FALSE);
+    TestController(IdAmd41, sizeof(IdAmd41), &GUID_BUS_TYPE_ACPI, TRUE, FALSE);
+    TestController(IdAmd40Pci, sizeof(IdAmd40Pci), &GUID_BUS_TYPE_PCI, FALSE, TRUE);
+    TestController(IdAmd40, sizeof(IdAmd40), NULL, FALSE, FALSE);
+    TestController(IdAmd40Long, sizeof(IdAmd40Long), &GUID_BUS_TYPE_ACPI, FALSE, FALSE);
+    TestController(IdPnp, sizeof(IdPnp), &GUID_BUS_TYPE_ACPI, FALSE, FALSE);
     printf("sdbus.amd_emmc: %d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
 }
