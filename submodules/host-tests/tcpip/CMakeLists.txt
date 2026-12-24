@@ -75,3 +75,10 @@ add_executable(tcpip_neighbor ipv4/neighbor.c "${tcpip}/ip/ipv4/neighbor.c" "${t
 target_include_directories(tcpip_neighbor PRIVATE ipv4 "${CMAKE_CURRENT_BINARY_DIR}/ipv4" "${tcpip}/include")
 target_compile_features(tcpip_neighbor PRIVATE c_std_11)
 add_test(NAME tcpip.neighbor COMMAND tcpip_neighbor)
+
+set(control "${CMAKE_CURRENT_BINARY_DIR}/ipv4/udp-control.h")
+host_extract("${control}" SOURCE "${tcpip}/ip/transport/udp/udp.c" FUNCTIONS UDPReadControlInt UDPParseSendControl UDPIsLoopbackAddress UDPRoutePktInfoOnInterface UDPRoutePktInfo)
+add_executable(tcpip_control ipv4/control.c "${control}")
+target_include_directories(tcpip_control PRIVATE ipv4 "${CMAKE_CURRENT_BINARY_DIR}/ipv4" "${tcpip}/include")
+target_compile_features(tcpip_control PRIVATE c_std_11)
+add_test(NAME tcpip.control COMMAND tcpip_control)

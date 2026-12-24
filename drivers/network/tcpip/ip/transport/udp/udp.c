@@ -335,6 +335,8 @@ NTSTATUS UDPParseSendControl(
             if (!Control->HopLimit)
             {
                 Status = UDPReadControlInt(Header, DataLength, 0, MAXUCHAR, &Value);
+                if (!NT_SUCCESS(Status))
+                    return Status;
                 Control->Ttl = (UCHAR)Value;
                 Control->HopLimit = TRUE;
             }
@@ -342,11 +344,15 @@ NTSTATUS UDPParseSendControl(
         else if (Header->cmsg_level == Level && Header->cmsg_type == WS_IP_ECN)
         {
             Status = UDPReadControlInt(Header, DataLength, 0, 2, &Value);
+            if (!NT_SUCCESS(Status))
+                return Status;
             Control->Ecn = (UCHAR)Value;
         }
         else if (Header->cmsg_level == Level && Header->cmsg_type == WS_IP_DONTFRAGMENT)
         {
             Status = UDPReadControlInt(Header, DataLength, MINLONG, MAXLONG, &Value);
+            if (!NT_SUCCESS(Status))
+                return Status;
             Control->DontFragment = (Value != 0);
             Control->DontFragmentSet = TRUE;
         }
