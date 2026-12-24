@@ -15,7 +15,8 @@ static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code) { retu
 static HAL_ACPI_PCI_ROUTE_ENTRY *LbpRoutes;
 static LONG LbpRouteCount;
 static HAL_ACPI_PCI_ROOT_INFO Roots[4];
-static ULONG RootCount, Children, Allowed = MAXULONG;
+static ULONG RootCount, Children, LinkCount, Allowed = MAXULONG;
+static AML_NODE *Links[4];
 
 static NTSTATUS LbpLoadNamespace(VOID) { return STATUS_SUCCESS; }
 static VOID LbpRefreshSerial(AML_NODE *Root) { }
@@ -28,6 +29,18 @@ VOID NTAPI HalpConfigurePciRootBridge(const HAL_ACPI_PCI_ROOT_INFO *Root) { Root
 PBUS_DEVICE LbpController(AML_NODE *Node) { return NULL; }
 VOID LbpCreateButton(PBUS_DEVICE Device, ULONG Caps) { HOST_CHECK(0); }
 VOID LbpCreateThermal(PBUS_DEVICE Device) { HOST_CHECK(0); }
+
+VOID
+LbpRememberLink(AML_NODE *Node, const AML_VALUE *Settings)
+{
+    ULONG I;
+
+    HOST_CHECK(Settings->Kind == AmlBuffer);
+    for (I = 0; I < LinkCount && Links[I] != Node; ++I)
+        ;
+    if (I == LinkCount)
+        Links[LinkCount++] = Node;
+}
 
 NTSTATUS
 LbpCreateChild(PBUS_DEVICE Parent, PBUS_DEVICE *Child)
@@ -112,6 +125,7 @@ CheckRoutes(VOID)
     if (Table.Kind == AmlPackage)
         HOST_CHECK(LbpBusRoutes(&Context, &Table, 0, 0, &Routes, &Count) == STATUS_SUCCESS);
     HOST_CHECK(Count == 2 && Routes[0].Device == 1 && Routes[0].Gsi == 33 && Routes[1].Device == 2 && Routes[1].Gsi == 34);
+    HOST_CHECK(LinkCount == 1);
     if (Routes)
         ExFreePoolWithTag(Routes, BUS_TAG);
     LbpFreeHeap(&Heap);

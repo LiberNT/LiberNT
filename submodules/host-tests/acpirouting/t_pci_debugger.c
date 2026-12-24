@@ -9,6 +9,7 @@
 #include "ntos/bus/pciwindow.c"
 #include "ntos/bus/pcirange.c"
 #include <hostrt.h>
+#include <hostregistry.h>
 #include "memio.h"
 #include <pthread.h>
 
@@ -28,7 +29,6 @@ static FUNCTION Functions[] = {
 static BUS_DEVICE Children[RTL_NUMBER_OF(Functions)];
 static ULONG ChildCount, HostStops, OpenStops, ClosedStops;
 static volatile LONG Stopped;
-static BOOLEAN Recorded;
 
 static FUNCTION *
 Find(ULONG Bus, ULONG Slot)
@@ -99,16 +99,6 @@ KeIpiGenericCall(PKIPI_BROADCAST_WORKER Function, ULONG_PTR Argument)
 
 ULONG NTAPI KeQueryActiveProcessorCountEx(USHORT Group) { return PROCESSORS; }
 
-NTSTATUS NTAPI
-RtlQueryRegistryValues(ULONG RelativeTo, PCWSTR Path, PRTL_QUERY_REGISTRY_TABLE Table, PVOID Context, PVOID Environment)
-{
-    if (!Recorded || Path[wcslen(Path) - 1] != L'0')
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    for (; Table->Name; Table++)
-        *(PULONG)Table->EntryContext = !wcscmp(Table->Name, L"Bus") ? 2 : 0;
-    return STATUS_SUCCESS;
-}
-
 PCM_RESOURCE_LIST
 LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber)
 {
@@ -161,9 +151,35 @@ Discover(ULONG Number, ULONG Expected)
     }
 }
 
+/* Only two REG_DWORD values name the debugger's device; anything else is neither used nor written over a variable */
+static VOID
+TestStoredTypes(VOID)
+{
+    static const WCHAR Text[] = L"1";
+    static const ULONGLONG Wide = 2;
+    static const ULONG Slot = 3;
+
+    HostRegistryClear();
+    LbpLocateDebugger();
+    HOST_CHECK(LbpDebuggerCount == 0);
+    HostRegistryAdd(L"Bus", REG_SZ, Text, sizeof(Text), sizeof(ULONG));
+    HostRegistryAdd(L"Slot", REG_DWORD, &Slot, sizeof(Slot), sizeof(ULONG));
+    LbpLocateDebugger();
+    HOST_CHECK(LbpDebuggerCount == 0 && !HostRegistryOverruns);
+    HostRegistrySet(L"Bus", REG_QWORD, &Wide, sizeof(Wide), sizeof(ULONG));
+    HostRegistryAdd(L"Slot", REG_DWORD, &Slot, sizeof(Slot), sizeof(ULONG));
+    LbpLocateDebugger();
+    HOST_CHECK(LbpDebuggerCount == 0 && !HostRegistryOverruns);
+    HostRegistrySet(L"Slot", REG_DWORD, &Slot, sizeof(Slot), sizeof(ULONG));
+    LbpLocateDebugger();
+    HOST_CHECK(LbpDebuggerCount == 0 && !HostRegistryOverruns);
+}
+
 int
 main(void)
 {
+    static const ULONG DebuggerBus = 2, DebuggerSlot = 0;
+
     for (ULONG I = 0; I < RTL_NUMBER_OF(Functions); I++)
     {
         PCI_COMMON_CONFIG *Config = &Functions[I].Config;
@@ -181,7 +197,10 @@ main(void)
     Functions[1].Config.HeaderType = PCI_BRIDGE_TYPE;
     Functions[1].Config.u.type1.SecondaryBus = Functions[1].Config.u.type1.SubordinateBus = 2;
 
-    Recorded = TRUE;
+    TestStoredTypes();
+    HostRegistryClear();
+    HostRegistryAdd(L"Bus", REG_DWORD, &DebuggerBus, sizeof(DebuggerBus), sizeof(ULONG));
+    HostRegistryAdd(L"Slot", REG_DWORD, &DebuggerSlot, sizeof(DebuggerSlot), sizeof(ULONG));
     LbpLocateDebugger();
     Discover(0, 3);
     Discover(2, 1);

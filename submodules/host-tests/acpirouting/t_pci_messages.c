@@ -20,7 +20,7 @@ NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE Mode, BOOLEAN Alertable, P
 static UCHAR Space[256];
 static MSIX_ENTRY Table[8];
 static BOOLEAN PolicySet, RouteFails, Debugger;
-static ULONG Policy, PolicyLimit, References, Mapped;
+static ULONG Policy, PolicyLimit, PolicyType = REG_DWORD, PolicySize = sizeof(ULONG), References, Mapped;
 static BUS_DEVICE Device;
 
 BOOLEAN
@@ -73,8 +73,11 @@ ZwQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Cl
 
     if (Limit && !PolicyLimit)
         return STATUS_OBJECT_NAME_NOT_FOUND;
-    Data->Type = REG_DWORD;
-    Data->DataLength = sizeof(ULONG);
+    Data->Type = PolicyType;
+    Data->DataLength = PolicySize;
+    *Needed = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + PolicySize;
+    if (Length < *Needed)
+        return STATUS_BUFFER_OVERFLOW;
     memcpy(Data->Data, Limit ? &PolicyLimit : &Policy, sizeof(ULONG));
     return STATUS_SUCCESS;
 }
@@ -210,6 +213,25 @@ TestPolicy(VOID)
     HOST_CHECK(LbpMessagesChanged(&Device));
     Debugger = TRUE;
     HOST_CHECK(!LbpMessagesChanged(&Device));
+
+    /* A value that is no REG_DWORD says nothing, so the class decides */
+    for (ULONG I = 0; I < 4; I++)
+    {
+        static const struct { ULONG Type, Size; } Stored[] =
+            {{REG_SZ, sizeof(L"1")}, {REG_BINARY, sizeof(ULONG)}, {REG_DWORD, sizeof(USHORT)}, {REG_QWORD, sizeof(ULONGLONG)}};
+
+        Setup(TRUE, TRUE);
+        PolicyType = Stored[I].Type;
+        PolicySize = Stored[I].Size;
+        HOST_CHECK(!LbpMessagesChanged(&Device));
+        Device.PciConfig.BaseClass = PCI_CLASS_DISPLAY_CTLR;
+        Policy = 0;
+        PolicyLimit = 1;
+        HOST_CHECK(LbpMessagesChanged(&Device));
+        HOST_CHECK(LbpMessageLimit(&Device) == MAXULONG);
+        PolicyType = REG_DWORD;
+        PolicySize = sizeof(ULONG);
+    }
 
     Setup(FALSE, FALSE);
     HOST_CHECK(!LbpMessagesChanged(&Device));
