@@ -168,7 +168,7 @@ LntAcpiRegisterOpRegionHandler(PDEVICE_OBJECT Owner, ULONG Access, ULONG Space, 
         Entry->Transition = KeGetCurrentThread();
         Entry->Next = LbpHandlers;
         LbpHandlers = Entry;
-        if (LbpRegionRegistration(Entry->Scope, Space, TRUE))
+        if (LbpRegionRegistration(Device->Fdo ? Device : Device->Parent, Entry->Scope, Space, TRUE))
         {
             Entry->Transition = NULL;
             *Handle = Entry;
@@ -206,7 +206,7 @@ LntAcpiDeRegisterOpRegionHandler(PDEVICE_OBJECT Owner, PVOID Handle)
                 return STATUS_DEVICE_BUSY;
             }
             Entry->Transition = KeGetCurrentThread();
-            (void)LbpRegionRegistration(Entry->Scope, Entry->Space, FALSE);
+            (void)LbpRegionRegistration(NULL, Entry->Scope, Entry->Space, FALSE);
             LbpUnlinkHandler(Entry);
             LbpReleaseAml();
             ObDereferenceObject(Owner);

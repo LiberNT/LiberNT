@@ -1246,7 +1246,7 @@ LbpAddController(AML_NODE *Node, const BUS_CONTROLLER_INFO *Info)
     if (Node->Table)
         ++Node->Pins;
     *Link = Controller;
-    if (!LbpRegionRegistration(Node, ACPI_OPREGION_REGION_SPACE_EC, TRUE))
+    if (!LbpRegionRegistration(LbpEventBus, Node, ACPI_OPREGION_REGION_SPACE_EC, TRUE))
         DPRINT1("ACPI: _REG of embedded controller %.4s failed\n", Node->Name);
 }
 

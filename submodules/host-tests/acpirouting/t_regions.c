@@ -25,7 +25,7 @@ typedef uint32_t ULONG, *PULONG;
 typedef uintptr_t ULONG_PTR;
 typedef int64_t LONGLONG;
 typedef struct { LONGLONG QuadPart; } PHYSICAL_ADDRESS;
-typedef struct { AML_NODE *Node; unsigned Refs; } DEVICE, *PDEVICE_OBJECT, *PBUS_DEVICE;
+typedef struct _DEVICE { AML_NODE *Node; unsigned Refs; struct _DEVICE *Parent; int Fdo; } DEVICE, *PDEVICE_OBJECT, *PBUS_DEVICE;
 typedef NTSTATUS (*PACPI_OP_REGION_HANDLER)(ULONG, PVOID, ULONG, ULONG, PULONG, ULONG_PTR, PVOID, PVOID);
 static unsigned Depth;
 static int Fail;

@@ -8,6 +8,7 @@
 #include "aml_host.h"
 #include <wdmguid.h>
 #include <poclass.h>
+#include <oprghdlr.h>
 #include <libernt/drivers/acpi/acpithermal.h>
 
 /* The kernel takes these from the GUID library; only their identity matters here */

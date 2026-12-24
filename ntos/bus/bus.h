@@ -129,7 +129,7 @@ NTSTATUS LbpRegister(PBUS_DEVICE Device, const GUID *Class, PUNICODE_STRING Name
 PCM_RESOURCE_LIST LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber);
 VOID LbpFreeHeap(BUS_HEAP *Heap);
 VOID LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap);
-BOOLEAN LbpRegionRegistration(AML_NODE *Node, ULONG Space, BOOLEAN Available);
+BOOLEAN LbpRegionRegistration(PBUS_DEVICE Bus, AML_NODE *Node, ULONG Space, BOOLEAN Available);
 VOID LbpAcquireAml(VOID);
 VOID LbpReleaseAml(VOID);
 VOID LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping);

@@ -266,6 +266,20 @@ if(ACPI_IASL)
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${POWER_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${POWER_AML}.aml\"")
 
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/controller_module.h "#include \"controller_registration.h\"\n#include \"controller_add.h\"\n")
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_registration.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpRegionRegistration)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_add.h SOURCE ${BUS_DIR}/acpievent.c
+        BLOCKS "typedef struct _BUS_CONTROLLER" "} BUS_CONTROLLER;" "static BUS_CONTROLLER *LbpControllers" "static BUS_CONTROLLER *LbpControllers"
+        FUNCTIONS LbpFreeController LbpAddController)
+    set(CONTROLLER_AML ${CMAKE_CURRENT_BINARY_DIR}/controller_ready)
+    add_custom_command(OUTPUT ${CONTROLLER_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${CONTROLLER_AML} ${CMAKE_CURRENT_SOURCE_DIR}/controller_ready.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/controller_ready.asl VERBATIM)
+    host_c_test(NAME acpi.controller_ready SOURCE t_controller_ready.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/controller_registration.h
+            ${CMAKE_CURRENT_BINARY_DIR}/controller_add.h ${CONTROLLER_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${CONTROLLER_AML}.aml\"")
+
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/thermal_enum.h SOURCE ${BUS_DIR}/acpi.c
         FUNCTIONS LbpStopGpioWaits LbpRegionRegistration LbpRequestCheck LbpDetachNode LbpInteger LbpId LbpPciRoot LbpDependenciesReady LbpPresent LbpFirmwareDevice)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h SOURCE ${BUS_DIR}/acpievent.c FUNCTIONS LbpDeliverNotify)

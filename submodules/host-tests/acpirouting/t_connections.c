@@ -38,6 +38,7 @@ typedef unsigned ULONG, BOOLEAN;
 typedef const char *PCSTR;
 typedef char CHAR;
 typedef enum { PowerDeviceUnspecified, PowerDeviceD0, PowerDeviceD1, PowerDeviceD2, PowerDeviceD3 } DEVICE_POWER_STATE;
+#define ACPI_OPREGION_REGION_SPACE_EC 3
 #define ANYSIZE_ARRAY 1
 #define MAXULONG UINT32_MAX
 #define FIELD_OFFSET(t,m) offsetof(t,m)

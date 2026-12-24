@@ -386,16 +386,26 @@ LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code)
     return 1;
 }
 
+/* TODO: a _REG that sleeps fails when Bus is NULL: GPIO spaces, and every space that goes away */
 BOOLEAN
-LbpRegionRegistration(AML_NODE *Node, ULONG Space, BOOLEAN Available)
+LbpRegionRegistration(PBUS_DEVICE Bus, AML_NODE *Node, ULONG Space, BOOLEAN Available)
 {
+    AML_VALUE Arguments[2] = {{.Kind = AmlInteger, .Number = Space}, {.Kind = AmlInteger, .Number = Available}}, Result;
     BUS_HEAP Heap = {0};
     AML_CONTEXT Context;
+    AML_NODE *Region = Node->Child, *Method = AmlChild(Node, "_REG");
     BOOLEAN Success;
 
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
     LbpOpenContext(&Context, &Heap);
-    Success = AmlRegisterSpace(&Context, Node, Space, Available) != 0;
+    Context.EventDevice = Bus;
+    while (Region && (Region->Value.Kind != AmlRegion || Region->Space != Space))
+        Region = Region->Next;
+    /* An embedded controller may keep its registers in another space and still learn from _REG that it is driven */
+    if (!Region && Method && Space == ACPI_OPREGION_REGION_SPACE_EC)
+        Success = AmlEvaluate(&Context, Method, Arguments, 2, &Result) != 0;
+    else
+        Success = AmlRegisterSpace(&Context, Node, Space, Available) != 0;
     LbpFreeHeap(&Heap);
     return Success;
 }
@@ -430,7 +440,7 @@ LbpUpdateSerial(PBUS_DEVICE Device, BOOLEAN Available)
     if (!Available)
     {
         Device->SerialReady = FALSE;
-        (void)LbpRegionRegistration(Node, 9, FALSE);
+        (void)LbpRegionRegistration(NULL, Node, 9, FALSE);
         if (LbpNamespace)
             LbpRequestCheck(LbpNamespace->Binding);
         return;
@@ -438,7 +448,7 @@ LbpUpdateSerial(PBUS_DEVICE Device, BOOLEAN Available)
     if (Device->AmlStopping || !NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, &Epoch)))
         return;
     Device->SerialThread = KeGetCurrentThread();
-    Connected = LbpRegionRegistration(Node, 9, TRUE);
+    Connected = LbpRegionRegistration(Device->Parent, Node, 9, TRUE);
     ASSERT(Device->SerialThread == KeGetCurrentThread());
     Device->SerialThread = NULL;
     if (Connected)
@@ -446,7 +456,7 @@ LbpUpdateSerial(PBUS_DEVICE Device, BOOLEAN Available)
         if (Epoch == Device->SerialEpoch && !Device->AmlStopping && LbpController(Node) == Device)
             Device->SerialReady = TRUE;
         else
-            (void)LbpRegionRegistration(Node, 9, FALSE);
+            (void)LbpRegionRegistration(NULL, Node, 9, FALSE);
     }
     IoReleaseRemoveLock(&Device->RemoveLock, &Epoch);
 }
@@ -552,7 +562,7 @@ LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessConte
     {
         Device->GpioContext = AccessContext;
         Device->GpioAccess = Access;
-        if (LbpRegionRegistration(Device->Node, 8, TRUE))
+        if (LbpRegionRegistration(NULL, Device->Node, 8, TRUE))
             LbpRequestCheck(Device->Parent);
         else
         {
@@ -576,7 +586,7 @@ LbpGpioDisconnect(PVOID Context)
     LbpStopGpioWaits(Device);
     if (Device->GpioAccess && Device->Node && Device->Node->Binding == Device)
     {
-        (void)LbpRegionRegistration(Device->Node, 8, FALSE);
+        (void)LbpRegionRegistration(NULL, Device->Node, 8, FALSE);
         LbpRequestCheck(Device->Parent);
     }
     Device->GpioAccess = NULL;
@@ -594,7 +604,7 @@ LbpDetachNode(PBUS_DEVICE Device)
     if (Device->Node->Binding == Device)
     {
         if (Device->GpioAccess)
-            (void)LbpRegionRegistration(Device->Node, 8, FALSE);
+            (void)LbpRegionRegistration(NULL, Device->Node, 8, FALSE);
         Device->Node->Binding = NULL;
     }
     if (!Device->Fdo && Device->Reported && Device->Missing && !Device->Absent)
@@ -2015,13 +2025,13 @@ LbpAddControllers(PBUS_DEVICE Bus, const AML_NODE *Boot)
 }
 
 static VOID
-LbpRegisterPciSpace(VOID)
+LbpRegisterPciSpace(PBUS_DEVICE Bus)
 {
     AML_NODE *Root = LbpNamespace, *Node = Root;
 
     while (Node)
     {
-        if (AmlChild(Node, "_REG") && !LbpRegionRegistration(Node, ACPI_OPREGION_REGION_SPACE_PCI_CONFIG, TRUE))
+        if (AmlChild(Node, "_REG") && !LbpRegionRegistration(Bus, Node, ACPI_OPREGION_REGION_SPACE_PCI_CONFIG, TRUE))
             DPRINT1("ACPI: _REG of %.4s failed for PCI configuration space\n", Node->Name);
         if (Node->Child)
         {
@@ -2061,7 +2071,7 @@ LbpPrepareAcpi(PBUS_DEVICE Bus, PCM_RESOURCE_LIST Resources)
     LbpFreeHeap(&Heap);
     if (!Loaded)
     {
-        LbpRegisterPciSpace();
+        LbpRegisterPciSpace(Bus);
         LbpOpenContext(&Context, &Heap);
         Context.EventDevice = Bus;
         if (!AmlInitializeDevices(&Context))

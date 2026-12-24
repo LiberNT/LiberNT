@@ -147,8 +147,10 @@ static int LbpGpioAccess(AML_NODE *Node, const uint8_t *Data, unsigned Size, uns
 static int LbpSerialAccess(AML_CONTEXT *Context, AML_NODE *Node, const uint8_t *Data, unsigned Size, const uint8_t *Output, unsigned Out, uint8_t *Input, unsigned In) { return 0; }
 static int LbpFatal(uint8_t Type, uint32_t Code, uint64_t Argument) { return 0; }
 static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code);
+#ifndef AML_HOST_REGIONS
 int LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint64_t *Value) { return 0; }
 int LbpSpaceAvailable(const AML_NODE *Region, unsigned Space) { return 0; }
+#endif
 AML_WAIT_RESULT LbpFirmwareLock(AML_CONTEXT *Context, int Acquire, unsigned Timeout) { return AmlWaitFailed; }
 BOOLEAN LbpNotificationsPending(VOID) { return FALSE; }
 #undef IoGetRemainingStackSize
