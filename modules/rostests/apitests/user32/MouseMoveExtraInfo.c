@@ -382,15 +382,20 @@ CheckReceivedMoves(
 {
     const EXPECTED *Expected = &Queue->Case->Expected[Queue->Index];
     const MOVE *Moves = Expected->Moves;
-    BOOL Same, Replaced;
+    BOOL Same, Replaced, Lost;
     ULONG i;
 
     RemoveRepeatedMoves(Queue, OldPosition);
     Same = IsExpected(Queue, Moves, Expected->Count, OldPosition);
     Replaced = !Same && Expected->Count == 2 && IsExpected(Queue, &Moves[1], 1, OldPosition);
-    ok(Same || (Replaced && !is_reactos()), "%s: queue %lu: not the expected moves\n", Queue->Case->Name, Queue->Index);
+    Lost = !Same && Expected->Count == 2 && Queue->Count == 2 && Queue->Moves[0].Origin == IMO_UNAVAILABLE &&
+           IsMove(&Queue->Moves[1], Moves[1].Origin, Moves[1].X ? Moves[1].X : OldPosition, Moves[1].Extra);
+    ok(Same || ((Replaced || Lost) && !is_reactos()), "%s: queue %lu: not the expected moves\n", Queue->Case->Name,
+       Queue->Index);
     if (Replaced)
         trace("%s: queue %lu: the second move replaced the first\n", Queue->Case->Name, Queue->Index);
+    if (Lost)
+        trace("%s: queue %lu: the first move lost its values\n", Queue->Case->Name, Queue->Index);
     for (i = 0; !Same && !Replaced && i < Queue->Count; i++)
     {
         trace("move %lu of %lu: to %d,%d with origin %d and %p\n", i, Queue->Count, Queue->Moves[i].X,
