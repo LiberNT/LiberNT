@@ -532,12 +532,20 @@ START_TEST(DwmCaptionButton)
         for (Hot = 0; Hot < 2; Hot++)
         {
             ULONG State = Hot ? DWM_CAPTION_STATE_HOT(Button) : 0;
-            BOOL Same;
+            BOOL Same, Drawn, Untouched = TRUE;
+            int i;
 
             ok(render_caption_button(Draw, Button, State, TRUE, Dwm),
                "the DWM %s button (hot %u) was not drawn\n", Names[Button], Hot);
-            ok(render_caption_button(Draw, Button, State, FALSE, Light),
-               "the DWM %s button of a light window (hot %u) was not drawn\n", Names[Button], Hot);
+            Drawn = render_caption_button(Draw, Button, State, FALSE, Light);
+            ok(Drawn || DarkCaption, "the DWM %s button of a light window (hot %u) was not drawn\n", Names[Button], Hot);
+            if (!Drawn)
+            {
+                for (i = 0; i < BUTTON_WIDTH * BUTTON_HEIGHT && Untouched; i++)
+                    Untouched = Light[i] == (BUTTON_KEY & 0x00FFFFFFu);
+                ok(Untouched, "the DWM %s button of a light window (hot %u) was refused but painted\n", Names[Button], Hot);
+                continue;
+            }
             Same = !memcmp(Dwm, Light, sizeof(Dwm));
             if (DarkCaption)
                 ok(Same, "a dark window's DWM %s button (hot %u) does not follow the dark theme's caption rule\n",

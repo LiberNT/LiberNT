@@ -179,6 +179,10 @@ DxgkpQueryBusRelations(
     _Out_ PDEVICE_RELATIONS *Relations);
 
 NTSTATUS
+DxgkPnpEnumerateStartedAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+NTSTATUS
 DxgkPnpCacheInitialChildRelations(
     _In_ PDXGKRNL_ADAPTER Adapter);
 

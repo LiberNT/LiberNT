@@ -3,6 +3,7 @@ list(APPEND SOURCE
     attrib.c
     choice.c
     comp.c
+    eventmanifest.c
     fc.c
     find.c
     forfiles.c
@@ -13,10 +14,12 @@ list(APPEND SOURCE
     run.c
     setx.c
     sort.c
+    subst.c
     takeown.c
     timeout.c
     testlist.c
     tzutil.c
+    wevtutil.c
     wmic.c
     xcopy.c)
 

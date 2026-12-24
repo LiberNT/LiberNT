@@ -543,8 +543,10 @@ WEAK ULONG KeQueryActiveProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber
 WEAK KAFFINITY KeQueryActiveProcessors(VOID) { return ((KAFFINITY)1 << KeNumberProcessors) - 1; }
 WEAK ULONG KeQueryMaximumProcessorCount(VOID) { return (ULONG)KeNumberProcessors; }
 WEAK ULONG KeQueryMaximumProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber; return (ULONG)KeNumberProcessors; }
-WEAK VOID KeEnterCriticalRegion(VOID) { }
-WEAK VOID KeLeaveCriticalRegion(VOID) { }
+static _Thread_local LONG HostCriticalRegions;
+WEAK VOID KeEnterCriticalRegion(VOID) { HostCriticalRegions++; }
+WEAK VOID KeLeaveCriticalRegion(VOID) { HostCriticalRegions--; }
+WEAK BOOLEAN KeAreApcsDisabled(VOID) { return HostCriticalRegions != 0 || KeGetCurrentIrql() >= APC_LEVEL; }
 WEAK VOID KeEnterGuardedRegion(VOID) { }
 WEAK VOID KeLeaveGuardedRegion(VOID) { }
 WEAK BOOLEAN KeAreAllApcsDisabled(VOID) { return KeGetCurrentIrql() >= APC_LEVEL; }

@@ -68,6 +68,8 @@ MiProcessManagerInitializeEx(
     MI_MUTEX_INIT(&Manager->Lock);
     InitializeListHead(&Manager->ProcessList);
     Manager->TrimCursor = &Manager->ProcessList;
+    MI_ASSERT(System->ProcessManager == NULL);
+    System->ProcessManager = Manager;
     Manager->AvailableLow = (System->Pfn.FrameCount - System->Pfn.FirstFrame) / 16;
     Manager->AvailableHigh = (System->Pfn.FrameCount - System->Pfn.FirstFrame) / 8;
 
@@ -118,6 +120,8 @@ MiProcessManagerUninitialize(
     MI_ASSERT(IsListEmpty(&Manager->ProcessList));
     MI_ASSERT(Manager->ProcessCount == 0);
     MI_ASSERT(Manager->TrimCursor == &Manager->ProcessList);
+    MI_ASSERT(System->ProcessManager == Manager);
+    System->ProcessManager = NULL;
 
     if (Manager->UserSharedMdl != NULL)
     {
@@ -409,6 +413,46 @@ static const MI_TRIM_STEP MiTrimSteps[] =
     { MiTrimClassCritical, TRUE, TRUE },
     { MiTrimClassCritical, TRUE, FALSE },
 };
+
+VOID
+MiVisitSegment(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length,
+    _In_ BOOLEAN Release)
+{
+    PMI_SYSTEM System = Segment->System;
+    PMI_PROCESS_MANAGER Manager = System->ProcessManager;
+    LONG Changes = MI_ATOMIC_READ32(&Segment->TruncationViewChanges);
+    LONG Views = 0;
+
+    if (MI_ATOMIC_READ32(&Segment->TruncationViews) == 0)
+        return;
+
+    if (Manager != NULL)
+    {
+        PLIST_ENTRY Link;
+
+        MI_MUTEX_ACQUIRE(&Manager->Lock);
+        MiAssertProcessList(Manager, NULL, NULL);
+        for (Link = Manager->ProcessList.Flink; Link != &Manager->ProcessList; Link = Link->Flink)
+        {
+            PMI_PROCESS Process = CONTAINING_RECORD(Link, MI_PROCESS, SystemLink);
+
+            Views += MiVisitSegmentViews(&Process->Space, Segment, Offset, Length, Release);
+            if (Views == MI_ATOMIC_READ32(&Segment->TruncationViews) &&
+                Changes == MI_ATOMIC_READ32(&Segment->TruncationViewChanges))
+            {
+                MI_MUTEX_RELEASE(&Manager->Lock);
+                return;
+            }
+        }
+        MI_MUTEX_RELEASE(&Manager->Lock);
+    }
+
+    /* TODO: a file mapped into session space is not visited */
+    MiVisitSegmentViews(&System->SystemSpace, Segment, Offset, Length, Release);
+}
 
 ULONG
 MiWriteBackPages(

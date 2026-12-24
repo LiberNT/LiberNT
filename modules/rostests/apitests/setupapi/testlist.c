@@ -44,6 +44,7 @@ extern void func_InboxAudioIncludes(void);
 extern void func_InboxDriverDate(void);
 extern void func_InboxIdeControllers(void);
 extern void func_InboxNetworkAdapters(void);
+extern void func_InboxNullDrivers(void);
 extern void func_InterruptAffinityPolicy(void);
 extern void func_SetupDiGetActualModelsSection(void);
 extern void func_SetupDiGetDeviceInterfaceDetail(void);
@@ -79,6 +80,7 @@ extern void func_SetupInstallRegisterDlls(void);
 extern void func_AddRegRegistryView(void);
 extern void func_SysButtonDevices(void);
 extern void func_UsbHubInformation(void);
+extern void func_PublishedInfReuse(void);
 extern void func_SwDevice(void);
 extern void func_UsbInterfaceIds(void);
 extern void func_WineFakeDlls(void);
@@ -128,6 +130,7 @@ const struct test winetest_testlist[] =
     { "InboxDriverDate", func_InboxDriverDate },
     { "InboxIdeControllers", func_InboxIdeControllers },
     { "InboxNetworkAdapters", func_InboxNetworkAdapters },
+    { "InboxNullDrivers", func_InboxNullDrivers },
     { "InterruptAffinityPolicy", func_InterruptAffinityPolicy },
     { "SetupDiGetActualModelsSection", func_SetupDiGetActualModelsSection },
     { "SetupDiGetDeviceInterfaceDetail", func_SetupDiGetDeviceInterfaceDetail },
@@ -163,6 +166,7 @@ const struct test winetest_testlist[] =
     { "AddRegRegistryView", func_AddRegRegistryView },
     { "SysButtonDevices", func_SysButtonDevices },
     { "UsbHubInformation", func_UsbHubInformation },
+    { "PublishedInfReuse", func_PublishedInfReuse },
     { "SwDevice", func_SwDevice },
     { "UsbInterfaceIds", func_UsbInterfaceIds },
     { "WineFakeDlls", func_WineFakeDlls },

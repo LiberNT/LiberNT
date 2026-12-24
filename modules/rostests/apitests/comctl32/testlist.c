@@ -34,6 +34,7 @@ extern void func_ListViewTileColumns(void);
 extern void func_ListViewTileViewSettings(void);
 extern void func_ListViewFixedTileLayout(void);
 extern void func_ListViewTilePaint(void);
+extern void func_ListViewMarquee(void);
 extern void func_ListViewWorkAreas(void);
 extern void func_LoadIconWithScaleDown(void);
 extern void func_OwnerDrawButtonCues(void);
@@ -98,6 +99,7 @@ const struct test winetest_testlist[] =
     { "ListViewTileViewSettings", func_ListViewTileViewSettings },
     { "ListViewFixedTileLayout", func_ListViewFixedTileLayout },
     { "ListViewTilePaint", func_ListViewTilePaint },
+    { "ListViewMarquee", func_ListViewMarquee },
     { "ListViewWorkAreas", func_ListViewWorkAreas },
     { "LoadIconWithScaleDown", func_LoadIconWithScaleDown },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },

@@ -184,6 +184,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ndis/NdisProcessorGroup.c
     ndis/NdisLegacyHelpers.c
     ndis/NdisMiniportCharacteristics.c
+    ndis/NdisWriteEventLogEntry.c
     npfs/NpfsConnect.c
     npfs/NpfsCreate.c
     npfs/NpfsFileInfo.c
@@ -474,6 +475,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoPowerButton.c
     ntos_po/PoSettingSession.c
     ntos_po/PoPowerLimit.c
+    ntos_po/PoDefinedPowerSetting.c
     ntos_po/PoPowerSettings.c
     ntos_po/PoThermalZone.c
     ntos_po/PoEffectivePowerMode.c

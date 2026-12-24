@@ -237,21 +237,19 @@ RtlpSecurityTransformAce(RTL_SECURITY_ACL_BUFFER *Buffer, PACE_HEADER Ace,
         return STATUS_SUCCESS;
     }
 
-    if (!(Flags & INHERIT_ONLY_ACE) && Mappable &&
-        (Flags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)))
+    EffectiveFlags = Flags & ~(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE |
+                               NO_PROPAGATE_INHERIT_ACE | INHERIT_ONLY_ACE);
+    Propagate = Container && (Flags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE));
+    if (Flags & INHERIT_ONLY_ACE)
+        return Propagate ? RtlpSecurityEmitAce(Buffer, Ace, Flags, FALSE, Owner, Group, Mapping, NULL) :
+                           STATUS_SUCCESS;
+    if (!Propagate || Mappable)
     {
-        if (ClearInherited) return STATUS_NOT_IMPLEMENTED;
-        EffectiveFlags = (Flags & ~(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE |
-                                    NO_PROPAGATE_INHERIT_ACE | INHERIT_ONLY_ACE)) | INHERITED_ACE;
         Status = RtlpSecurityEmitAce(Buffer, Ace, EffectiveFlags, TRUE,
                                     Owner, Group, Mapping, NULL);
-        if (!NT_SUCCESS(Status)) return Status;
-        if (Container && !(Flags & NO_PROPAGATE_INHERIT_ACE))
-            return RtlpSecurityEmitAce(Buffer, Ace, Flags | INHERIT_ONLY_ACE, FALSE,
-                                      Owner, Group, Mapping, NULL);
-        return STATUS_SUCCESS;
+        if (!NT_SUCCESS(Status) || !Propagate) return Status;
+        Flags |= INHERIT_ONLY_ACE;
     }
     return RtlpSecurityEmitAce(Buffer, Ace, Flags, !(Flags & INHERIT_ONLY_ACE),
                               Owner, Group, Mapping, NULL);
 }
-
