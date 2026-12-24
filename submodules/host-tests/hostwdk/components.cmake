@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 set(HOSTWDK_COMPONENTS
-    ntoskrnl lib_hal_smp dxgkrnl acpi afd audioses autochk basicnic bdasup beep bootlib bootmgfw bootntfs bthmini bthusb cmbatt
+    ntoskrnl lib_hal_smp dxgkrnl acpi afd atapi audioses autochk basicnic bdasup beep bootlib bootmgfw bootntfs bthmini bthusb cmbatt
     cmipci combase condrv d3d11 d3d12 d3dwine dnsapi dwmapi dwmcore dxgi dxgmms2 explorer fdtnode fltmgr framebuf ftfd
     hdaudbus hidusb ip iphlpapi lib_hal_acpi lib_hal_generic lntuas mmdevapi disk mountmgr msado15 msafd msv1_0 mup ndis netadaptercx
     nfs41_driver ntdll ntfs ntfslib ntfslib_new_km oobe partmgr pci ramdisk rtl rxce sdbus sdport sercx2 setupapi softgpu
