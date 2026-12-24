@@ -7,7 +7,18 @@
 
 #include <apitest.h>
 #include <windows.h>
-#include "scrollpage.h"
+
+static BOOL RefuseScroll;
+
+static int
+ScrollOrRefuse(HWND Hwnd, int X, int Y, const RECT *Scrolled, const RECT *Clip, HRGN Region, RECT *Update, UINT Flags)
+{
+    return RefuseScroll ? ERROR : ScrollWindowEx(Hwnd, X, Y, Scrolled, Clip, Region, Update, Flags);
+}
+
+#define ScrollWindowEx ScrollOrRefuse
+#include "scrollpage.c"
+#undef ScrollWindowEx
 
 #define WIDTH 200
 #define HEADER 40
@@ -15,6 +26,7 @@
 #define ROW 40
 #define ROWS 20
 #define CONTROL_LEFT 100
+#define CONTROL_TOP 10
 #define CONTROL_SIZE 20
 #define HEADER_COLOR RGB(1, 2, 3)
 #define ROW_COLOR(Row) RGB(40 + (Row) * 8, (Row) == Changed ? 100 : 0, 200)
@@ -25,6 +37,8 @@ static const RECT Page = { 0, HEADER, WIDTH, HEADER + VIEW };
 static int Scroll, Previous, Changed = -1;
 static UINT Looks, Astray, Paints[ROWS];
 static RECT Painted;
+static HDC PictureDc;
+static DWORD *Picture;
 
 static void
 FillPart(HDC Dc, int Left, int Top, int Right, int Bottom, COLORREF Color)
@@ -36,16 +50,6 @@ FillPart(HDC Dc, int Left, int Top, int Right, int Bottom, COLORREF Color)
     DeleteObject(Brush);
 }
 
-static COLORREF
-PixelOf(HWND Of, int X, int Y)
-{
-    HDC Dc = GetDC(Of);
-    COLORREF Color = GetPixel(Dc, X, Y);
-
-    ReleaseDC(Of, Dc);
-    return Color;
-}
-
 static BOOL
 IsInside(int Row, int Position)
 {
@@ -54,26 +58,51 @@ IsInside(int Row, int Position)
     return Top >= 0 && Top + ROW <= VIEW;
 }
 
-/* What the screen would show now: rows that were in view and still are have to come with their controls */
+/* What the window shows, its controls included, wherever they are */
+static void
+TakePicture(void)
+{
+    HDC Dc = GetDCEx(Window, NULL, DCX_CACHE);
+
+    BitBlt(PictureDc, 0, 0, WIDTH, HEADER + VIEW, Dc, 0, 0, SRCCOPY);
+    GdiFlush();
+    ReleaseDC(Window, Dc);
+}
+
+static BOOL
+IsShown(int X, int Y, COLORREF Color)
+{
+    return (Picture[Y * WIDTH + X] & 0xFFFFFF) == (DWORD)(GetRValue(Color) << 16 | GetGValue(Color) << 8 | GetBValue(Color));
+}
+
+static BOOL
+IsLineRight(int Y)
+{
+    int Line = Y - HEADER + Scroll, Row = Line / ROW, In = Line % ROW;
+    BOOL Control = In >= CONTROL_TOP && In < CONTROL_TOP + CONTROL_SIZE;
+
+    if (Y < HEADER)
+        return IsShown(10, Y, HEADER_COLOR) && IsShown(CONTROL_LEFT + CONTROL_SIZE / 2, Y, HEADER_COLOR);
+    return IsShown(10, Y, ROW_COLOR(Row)) &&
+           IsShown(CONTROL_LEFT + CONTROL_SIZE / 2, Y, Control ? CONTROL_COLOR(Row) : ROW_COLOR(Row));
+}
+
+/* What was in view and still is has to be in its new place at every moment, a row and its control together */
 static void
 Look(void)
 {
-    int Row;
+    int Y;
 
-    for (Row = 0; Row < ROWS; Row++)
+    TakePicture();
+    for (Y = 0; Y < HEADER + VIEW; Y++)
     {
-        int Top = HEADER + Row * ROW - Scroll;
-        COLORREF Control;
+        int Before = Y + Scroll - Previous;
 
-        if (!IsInside(Row, Previous) || !IsInside(Row, Scroll))
+        if (Y >= HEADER && (Before < HEADER || Before >= HEADER + VIEW))
             continue;
-        Looks++;
-        Control = PixelOf(Controls[Row], CONTROL_SIZE / 2, 1);
-        if (PixelOf(Window, 10, Top + 1) != ROW_COLOR(Row) || PixelOf(Window, 10, Top + ROW - 1) != ROW_COLOR(Row) ||
-            Control != CONTROL_COLOR(Row) || PixelOf(Controls[Row], CONTROL_SIZE / 2, CONTROL_SIZE - 1) != Control)
-        {
+        Looks += Y >= HEADER;
+        if (!IsLineRight(Y))
             Astray++;
-        }
     }
 }
 
@@ -146,8 +175,8 @@ ScrollTo(int Position)
     for (Row = 0; Row < ROWS; Row++)
     {
         Children[Row].Window = Controls[Row];
-        SetRect(&Children[Row].Place, CONTROL_LEFT, HEADER + Row * ROW + 10 - Position, CONTROL_LEFT + CONTROL_SIZE,
-                HEADER + Row * ROW + 10 + CONTROL_SIZE - Position);
+        SetRect(&Children[Row].Place, CONTROL_LEFT, HEADER + Row * ROW + CONTROL_TOP - Position, CONTROL_LEFT + CONTROL_SIZE,
+                HEADER + Row * ROW + CONTROL_TOP + CONTROL_SIZE - Position);
     }
     SettingsScrollPage(Window, &Page, Position - Previous, Children, ROWS);
     Look();
@@ -162,22 +191,20 @@ CheckPicture(void)
     UINT Wrong = 0;
     int Row, Y;
 
+    TakePicture();
     for (Y = 0; Y < HEADER + VIEW; Y++)
     {
-        int In = Y - HEADER + Scroll;
-        COLORREF Expected = Y < HEADER ? HEADER_COLOR : ROW_COLOR(In / ROW);
-
-        if (PixelOf(Window, 10, Y) != Expected)
+        if (!IsLineRight(Y))
             Wrong++;
     }
-    ok(Wrong == 0, "At %d: %u lines of the page are wrong\n", Scroll, Wrong);
+    ok(Wrong == 0, "At %d: %u lines of the window are wrong\n", Scroll, Wrong);
     for (Row = 0; Row < ROWS; Row++)
     {
         RECT Place, Expected, Visible, Region;
         BOOL Shown;
 
-        SetRect(&Expected, CONTROL_LEFT, HEADER + Row * ROW + 10 - Scroll, CONTROL_LEFT + CONTROL_SIZE,
-                HEADER + Row * ROW + 10 + CONTROL_SIZE - Scroll);
+        SetRect(&Expected, CONTROL_LEFT, HEADER + Row * ROW + CONTROL_TOP - Scroll, CONTROL_LEFT + CONTROL_SIZE,
+                HEADER + Row * ROW + CONTROL_TOP + CONTROL_SIZE - Scroll);
         GetWindowRect(Controls[Row], &Place);
         MapWindowPoints(NULL, Window, (POINT *)&Place, 2);
         ok(EqualRect(&Place, &Expected), "At %d: control %d is at %s\n", Scroll, Row, wine_dbgstr_rect(&Place));
@@ -189,19 +216,15 @@ CheckPicture(void)
         OffsetRect(&Visible, -Expected.left, -Expected.top);
         ok(GetWindowRgnBox(Controls[Row], &Region) == SIMPLEREGION && EqualRect(&Region, &Visible),
            "At %d: control %d is clipped to %s\n", Scroll, Row, wine_dbgstr_rect(&Region));
-        for (Y = Visible.top, Wrong = 0; Y < Visible.bottom; Y++)
-        {
-            if (PixelOf(Controls[Row], CONTROL_SIZE / 2, Y) != CONTROL_COLOR(Row))
-                Wrong++;
-        }
-        ok(Wrong == 0, "At %d: %u lines of control %d are wrong\n", Scroll, Wrong, Row);
     }
 }
 
 START_TEST(PageScroll)
 {
     static const int Steps[] = { 21, 35, 36, 80, 60, 7, 0, 160, 600, 0 };
+    BITMAPINFO Bits = { { sizeof(BITMAPINFOHEADER), WIDTH, -(HEADER + VIEW), 1, 32, BI_RGB } };
     WNDCLASSW Class = { 0 };
+    HBITMAP Bitmap;
     RECT Waiting;
     UINT Step;
     int Row;
@@ -222,6 +245,13 @@ START_TEST(PageScroll)
         Controls[Row] = CreateWindowExW(0, L"PageScrollControl", L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0, CONTROL_SIZE,
                                         CONTROL_SIZE, Window, (HMENU)(LONG_PTR)Row, Class.hInstance, NULL);
     }
+    PictureDc = CreateCompatibleDC(NULL);
+    Bitmap = CreateDIBSection(PictureDc, &Bits, DIB_RGB_COLORS, (void **)&Picture, NULL, 0);
+    ok(Bitmap != NULL, "CreateDIBSection failed: %lu\n", GetLastError());
+    if (!Bitmap)
+        return;
+    SelectObject(PictureDc, Bitmap);
+
     /* The first call puts every control in its place */
     Scroll = VIEW * 2;
     ScrollTo(0);
@@ -237,7 +267,7 @@ START_TEST(PageScroll)
         ScrollTo(Steps[Step]);
         if (abs(Distance) < VIEW - ROW)
             ok(Looks != 0, "To %d: nothing was looked at\n", Scroll);
-        ok(Astray == 0, "To %d: %u of %u looks found a row without its control\n", Scroll, Astray, Looks);
+        ok(Astray == 0, "To %d: %u of %u looks found a line of a row or its control out of place\n", Scroll, Astray, Looks);
         for (Row = 0; Row < ROWS; Row++)
         {
             if (abs(Distance) < VIEW && IsInside(Row, Previous) && IsInside(Row, Scroll) && Paints[Row])
@@ -253,6 +283,15 @@ START_TEST(PageScroll)
     InvalidateRect(Window, &Waiting, FALSE);
     ScrollTo(55);
     CheckPicture();
+
+    RefuseScroll = TRUE;
+    ScrollTo(76);
+    CheckPicture();
+    ScrollTo(33);
+    CheckPicture();
+    RefuseScroll = FALSE;
+    DeleteDC(PictureDc);
+    DeleteObject(Bitmap);
     DestroyWindow(Window);
     UnregisterClassW(L"PageScrollPage", Class.hInstance);
     UnregisterClassW(L"PageScrollControl", Class.hInstance);

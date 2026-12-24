@@ -45,10 +45,11 @@ SettingsScrollPage(HWND Window, const RECT *Page, int Distance, const SCROLL_CHI
 {
     UINT Index;
 
-    if (abs(Distance) < Page->bottom - Page->top)
-        ScrollWindowEx(Window, 0, -Distance, Page, Page, NULL, NULL, SW_SCROLLCHILDREN | SW_INVALIDATE);
-    else
-        InvalidateRect(Window, Page, FALSE);
+    if (abs(Distance) >= Page->bottom - Page->top ||
+        ScrollWindowEx(Window, 0, -Distance, Page, Page, NULL, NULL, SW_SCROLLCHILDREN | SW_INVALIDATE) == ERROR)
+    {
+        RedrawWindow(Window, Page, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
     for (Index = 0; Index < Count; Index++)
         PlaceChild(Window, Page, &Children[Index]);
     UpdateWindow(Window);

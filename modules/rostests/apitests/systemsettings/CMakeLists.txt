@@ -31,8 +31,7 @@ list(APPEND SOURCE
     ThemePick.c
     testlist.c
     ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/arrangectl.c
-    ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/arrangeacc.c
-    ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/scrollpage.c)
+    ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/arrangeacc.c)
 
 add_executable(systemsettings_apitest ${SOURCE})
 target_include_directories(systemsettings_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications ${REACTOS_SOURCE_DIR}/base/applications/systemsettings ${REACTOS_SOURCE_DIR}/subsystems/win/win32k)
