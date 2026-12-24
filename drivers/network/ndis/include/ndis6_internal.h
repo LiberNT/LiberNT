@@ -585,7 +585,9 @@ Ndis6FindAdapterByFdo(
 VOID
 Ndis6NotifyMiniportDevicePnPEvent(
     _In_ PNDIS6_ADAPTER_EXT Ext,
-    _In_ NDIS_DEVICE_PNP_EVENT Event);
+    _In_ NDIS_DEVICE_PNP_EVENT Event,
+    _In_reads_bytes_opt_(Length) PVOID Information,
+    _In_ ULONG Length);
 
 NDIS_STATUS
 Ndis6CallMiniportAddDevice(
