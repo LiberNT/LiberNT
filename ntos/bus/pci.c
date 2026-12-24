@@ -258,6 +258,7 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
     Status = LbpWakeFunction(Device);
     if (!NT_SUCCESS(Status))
         return Status;
+    LbpMatchPayload(Device);
     if (!LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Command, sizeof(Command), FALSE))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     /* A function's DMA, its messages and every transfer from behind a bridge need it, and firmware may leave it off */

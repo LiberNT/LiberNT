@@ -26,6 +26,12 @@ static PCI_COMMON_CONFIG Config;
 static ULONG Waited, Written, Firmware, Early, Slept, NotReady, SavedMessages, RestoredMessages;
 static BOOLEAN Dark, Held, WentCold;
 
+/* The bridge above the function */
+#define PORT_BUS 7
+#define EXPRESS_LIMITS (EXPRESS + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceCapabilities))
+#define PAYLOAD(Size) ((USHORT)((Size) << 5))
+static PCI_COMMON_CONFIG Port;
+
 static PUSHORT
 Register(ULONG Offset)
 {
@@ -49,7 +55,9 @@ ULONG NTAPI
 HalGetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
 {
     HOST_CHECK(Offset + Length <= sizeof(Config));
-    memcpy(Buffer, (PUCHAR)&Config + Offset, Length);
+    memcpy(Buffer, (PUCHAR)(Bus == PORT_BUS ? &Port : &Config) + Offset, Length);
+    if (Bus == PORT_BUS)
+        return Length;
     if (Dark)
         memset(Buffer, 0xFF, Length);
     else if (NotReady && !Offset)
@@ -64,6 +72,7 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
 
     HOST_CHECK(Offset + Length <= sizeof(Config));
     HOST_CHECK(!Dark && !NotReady);
+    HOST_CHECK(Bus != PORT_BUS);
     if (Offset == PMCSR)
     {
         HOST_CHECK(Length == sizeof(USHORT));
@@ -533,6 +542,73 @@ TestInterface(VOID)
     HOST_CHECK(!Device.BusNumber);
 }
 
+static VOID
+AddExpress(PPCI_COMMON_CONFIG Function, ULONG Supported, USHORT Control)
+{
+    PUCHAR Bytes = (PUCHAR)Function;
+
+    memset(Function, 0, sizeof(*Function));
+    Function->VendorID = 0x1022;
+    Function->Status = PCI_STATUS_CAPABILITIES_LIST;
+    Function->u.type0.CapabilitiesPtr = EXPRESS;
+    Bytes[EXPRESS] = PCI_CAPABILITY_ID_PCI_EXPRESS;
+    memcpy(Bytes + EXPRESS_LIMITS, &Supported, sizeof(Supported));
+    memcpy(Bytes + EXPRESS_CONTROL, &Control, sizeof(Control));
+}
+
+/*
+ * A function that receives a packet larger than its Max_Payload_Size drops it as malformed (PCI Express Base
+ * Specification, 2.2.2), so it has to take what the bridge above it may send before a driver uses it.
+ */
+static VOID
+TestPayload(VOID)
+{
+    const USHORT Others = 0x2010 | 0x0001;
+    ULONG Above, Supported, Now, Expected;
+    BUS_DEVICE Bridge = {0}, Device;
+
+    Bridge.Pci = TRUE;
+    Bridge.BusNumber = PORT_BUS;
+    for (Above = 0; Above <= 5; ++Above)
+        for (Supported = 0; Supported <= 5; ++Supported)
+            for (Now = 0; Now <= Supported; ++Now)
+            {
+                memset(&Device, 0, sizeof(Device));
+                Device.Pci = TRUE;
+                Device.Bridge = &Bridge;
+                AddExpress(&Port, 5, PAYLOAD(Above));
+                AddExpress(&Config, Supported, PAYLOAD(Now) | Others);
+                Device.PciConfig = Config;
+                Expected = Supported >= Above ? Above : Now;
+                Written = 0;
+                Waited = 10;
+                HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
+                HOST_CHECK_MSG(*Register(EXPRESS_CONTROL) == (PAYLOAD(Expected) | Others),
+                               "bridge %u, function %u of %u: control %x", (unsigned)Above, (unsigned)Now, (unsigned)Supported,
+                               *Register(EXPRESS_CONTROL));
+                /* One more is the command register */
+                HOST_CHECK(Written == 1 + (Expected != Now));
+            }
+
+    /* On the root bus, and below a bridge that is not PCI Express, the firmware's value stays */
+    AddExpress(&Config, 2, PAYLOAD(1));
+    Device.Bridge = NULL;
+    HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(*Register(EXPRESS_CONTROL) == PAYLOAD(1));
+    AddExpress(&Port, 5, PAYLOAD(2));
+    Port.Status = 0;
+    Device.Bridge = &Bridge;
+    HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(*Register(EXPRESS_CONTROL) == PAYLOAD(1));
+
+    /* A conventional function behind a port has nothing to set */
+    AddExpress(&Port, 5, PAYLOAD(2));
+    AddExpress(&Config, 0, 0);
+    Config.Status = 0;
+    HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(*Register(EXPRESS_CONTROL) == 0);
+}
+
 int
 main(void)
 {
@@ -571,5 +647,6 @@ main(void)
     TestAbsent();
     TestDebugger();
     TestInterface();
+    TestPayload();
     return HOST_CHECK_DONE();
 }

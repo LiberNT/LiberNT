@@ -105,6 +105,37 @@ LbpMoveControls(PBUS_DEVICE Device, BOOLEAN Restore)
     return TRUE;
 }
 
+/* A function drops a packet that is larger than it is set to receive, so it takes what the bridge above it is set to send */
+VOID
+LbpMatchPayload(PBUS_DEVICE Device)
+{
+    PCI_EXPRESS_DEVICE_CAPABILITIES_REGISTER Limits;
+    PCI_EXPRESS_DEVICE_CONTROL_REGISTER Above, Control;
+    USHORT BridgeOffset, Offset;
+
+    PAGED_CODE();
+    ASSERT(Device->Pci && !Device->Fdo);
+    if (!Device->Bridge || !LbpFindCapability(Device->Bridge, PCI_CAPABILITY_ID_PCI_EXPRESS, &BridgeOffset) ||
+        !LbpFindCapability(Device, PCI_CAPABILITY_ID_PCI_EXPRESS, &Offset) ||
+        !LbpConfig(Device->Bridge, BridgeOffset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), &Above, sizeof(Above), FALSE) ||
+        !LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceCapabilities), &Limits, sizeof(Limits), FALSE) ||
+        !LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), &Control, sizeof(Control), FALSE) ||
+        Control.MaxPayloadSize == Above.MaxPayloadSize)
+        return;
+    if (Limits.MaxPayloadSizeSupported < Above.MaxPayloadSize)
+    {
+        /* FIXME: the bridge and the other functions below it are not lowered to what this function can receive */
+        DPRINT1("PCI: %02lx:%02x.%u receives at most %u bytes, but the bridge above it sends up to %u\n", Device->BusNumber,
+                Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber,
+                128U << Limits.MaxPayloadSizeSupported, 128U << Above.MaxPayloadSize);
+        return;
+    }
+    Control.MaxPayloadSize = Above.MaxPayloadSize;
+    if (!LbpConfig(Device, Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl), &Control, sizeof(Control), TRUE))
+        DPRINT1("PCI: %02lx:%02x.%u keeps its payload size\n", Device->BusNumber, Device->SlotNumber.u.bits.DeviceNumber,
+                Device->SlotNumber.u.bits.FunctionNumber);
+}
+
 /* A function that lost its power answers after 100 ms at the earliest and may take a second */
 static BOOLEAN
 LbpAwaitFunction(PBUS_DEVICE Device)
