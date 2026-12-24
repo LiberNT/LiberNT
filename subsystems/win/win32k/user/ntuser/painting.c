@@ -1446,9 +1446,17 @@ co_IntPrintWindow(
         {
             if ((nFlags & PW_RENDERFULLCONTENT) && IntCompositionIsEnabled())
                 Ret = IntPrintWindowContent(hdcBlt, cx, cy, hdcSrc, xSrc, ySrc);
-            if (!Ret)
-                Ret = Bare || NtGdiBitBlt(hdcBlt, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY, CLR_INVALID, 0);
-            UserReleaseDC(pwnd, hdcSrc, FALSE);
+            /* The wait for the compositor released the lock: the window can be protected or closed now */
+            if (IntWindowFromDCEx(hdcSrc, DCX_WINDOW) == UserHMGetHandle(pwnd))
+            {
+                PWND Root = UserGetAncestor(pwnd, GA_ROOT);
+
+                Protected = Root != NULL && IntGetWindowDisplayAffinity(Root) != WDA_NONE;
+                if (!Ret)
+                    Ret = Bare || (Protected && (nFlags & PW_RENDERFULLCONTENT)) ||
+                          NtGdiBitBlt(hdcBlt, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY, CLR_INVALID, 0);
+                UserReleaseDC(pwnd, hdcSrc, FALSE);
+            }
         }
     }
 
