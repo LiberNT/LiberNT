@@ -1370,7 +1370,7 @@ co_IntPrintWindow(
     INT cx, cy, xSrc, ySrc;
     BOOL Ret = FALSE;
     BOOL Redirected = FALSE;
-    BOOL Layered, Bare;
+    BOOL Layered, Bare, Protected;
     USER_REFERENCE_ENTRY RootRef;
 
     ASSERT(UserIsEnteredExclusive());
@@ -1409,13 +1409,20 @@ co_IntPrintWindow(
     if (Redirected && Layered && !IntLayeredMergePrint(pwndRoot))
         ERR("The picture of layered window %p misses what it painted\n", UserHMGetHandle(pwndRoot));
 
-    if (!NtGdiPatBlt(hdcBlt, 0, 0, cx, cy, BLACKNESS))
+    Bare = pwndRoot != NULL && IntCompositionIsEnabled() && IntCompositionHasNoRedirectionBitmap(pwndRoot);
+    Protected = pwndRoot != NULL && IntGetWindowDisplayAffinity(pwndRoot) != WDA_NONE;
+    if (Protected && !Bare && !(nFlags & PW_RENDERFULLCONTENT) && IntIsWindowVisible(pwnd) &&
+        pwnd->head.pti->ppi != PsGetCurrentProcessWin32Process())
+    {
+        Ret = TRUE;
+    }
+    else if (!NtGdiPatBlt(hdcBlt, 0, 0, cx, cy, BLACKNESS))
     {
         Ret = FALSE;
     }
     /* FIXME: Windows 11 still sends WM_NCPAINT and WM_PAINT to a hidden window before leaving its area black */
     else if (!IntIsWindowVisible(pwnd) ||
-             (pwndRoot != NULL && IntGetWindowDisplayAffinity(pwndRoot) != WDA_NONE))
+             (Protected && (Bare || (nFlags & PW_RENDERFULLCONTENT))))
     {
         Ret = TRUE;
     }
@@ -1430,7 +1437,6 @@ co_IntPrintWindow(
     }
     else
     {
-        Bare = pwndRoot != NULL && IntCompositionIsEnabled() && IntCompositionHasNoRedirectionBitmap(pwndRoot);
         hdcSrc = UserGetDCEx(pwnd, NULL, DCX_CACHE | DCX_WINDOW);
         if (hdcSrc != NULL)
         {
