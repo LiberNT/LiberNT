@@ -4740,6 +4740,19 @@ RETURN_CODE WCMD_exit(const WCHAR *args)
     BOOL inBatch = batch && WCMD_is_in_context(NULL);
     DWORD code = inBatch ? 0 : errorlevel;
     BOOL negative;
+    const WCHAR *p;
+    BOOL quoted = FALSE;
+
+    for (p = args; *p; ++p)
+    {
+        if (*p == L'"')
+            quoted = !quoted;
+        else if (!quoted && *p == L'/' && p[1 + wcsspn(p + 1, L" \t,;=")] == L'?')
+        {
+            WCMD_output_asis(WCMD_LoadMessage(WCMD_EXIT));
+            return ERROR_INVALID_FUNCTION;
+        }
+    }
 
     if (batch)
         args += 2 + wcsspn(args + 2, L" \t");

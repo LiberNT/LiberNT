@@ -249,6 +249,8 @@ CleanupDirs(VOID)
 
 START_TEST(exitcode)
 {
+    CMD_RESULT Result;
+    static const PCSTR Requests[] = { " /?", " /b /?", " /b 1 /?", " /?x" };
     CHAR Text[512];
     SIZE_T Index;
     static const struct
@@ -296,6 +298,27 @@ START_TEST(exitcode)
     WriteText("quit.cmd", "@echo off\r\ncall :sub\r\necho after=%errorlevel%\r\nexit /b 0\r\n"
               ":sub\r\nexit /B23\r\necho unreachable\r\n");
     CheckCmd("quit.cmd", NULL, "after=23\r\n", "", 0);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), "@echo off\r\ncmd /d /c exit 7\r\nexit%s\r\n"
+                        "echo after=%%errorlevel%%\r\nexit /b 0\r\n", Requests[Index]);
+        WriteText("quit.cmd", Text);
+        if (RunCmd("quit.cmd", NULL, &Result))
+        {
+            ok(strstr(Result.Out, "EXIT") != NULL, "exit%s printed %s\n", Requests[Index], Result.Out);
+            ok(strstr(Result.Out, "after=7\r\n") != NULL, "exit%s changed the status: %s\n",
+               Requests[Index], Result.Out);
+            ok(!*Result.Err, "exit%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 0, "exit%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+    if (RunCmd("exit /?", NULL, &Result))
+    {
+        ok(strstr(Result.Out, "EXIT") != NULL, "exit /? printed %s\n", Result.Out);
+        ok(!*Result.Err, "exit /? wrote %s to stderr\n", Result.Err);
+        ok(Result.Exit == 1, "exit /? returned %lu\n", Result.Exit);
+    }
     CleanupDirs();
 }
 
