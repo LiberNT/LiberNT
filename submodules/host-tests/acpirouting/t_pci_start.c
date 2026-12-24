@@ -148,6 +148,7 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, B
 {
     HOST_CHECK(!Held && !Timeout);
     Held = TRUE;
+    ((PKMUTEX)Object)->OwnerThread = KeGetCurrentThread();
     return STATUS_SUCCESS;
 }
 
@@ -156,6 +157,7 @@ KeReleaseMutex(PKMUTEX Mutex, BOOLEAN Wait)
 {
     HOST_CHECK(Held);
     Held = FALSE;
+    Mutex->OwnerThread = NULL;
     return 0;
 }
 

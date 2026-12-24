@@ -244,6 +244,7 @@ host_c_test(NAME acpi.pci_debugger SOURCE t_pci_debugger.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME acpi.pci_messages SOURCE t_pci_messages.c COMPONENT ntoskrnl)
 host_c_test(NAME acpi.pci_start SOURCE t_pci_start.c COMPONENT ntoskrnl)
+host_c_test(NAME acpi.pci_functions SOURCE t_pci_functions.c COMPONENT ntoskrnl)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_query.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpResources LbpQueryResources)
 host_c_test(NAME acpi.bus_resources SOURCE t_resources.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/bus_query.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

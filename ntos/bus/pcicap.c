@@ -42,7 +42,7 @@ LbpFindCapability(PBUS_DEVICE Device, UCHAR Id, PUSHORT Offset)
     return FALSE;
 }
 
-static VOID
+VOID
 LbpWaitForFunction(ULONG Milliseconds)
 {
     LARGE_INTEGER Delay;
@@ -248,14 +248,41 @@ LbpSaveFunction(PBUS_DEVICE Device)
                          Saved->VendorID != PCI_INVALID_VENDORID && LbpMoveControls(Device, FALSE);
 }
 
+/* Before the function loses its registers without its driver having put it to sleep */
+VOID
+LbpHoldFunction(PBUS_DEVICE Device)
+{
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    if (Device->Idle.Saved)
+        return;
+    LbpSaveFunction(Device);
+    Device->Idle.Slept = Device->Idle.Saved;
+}
+
+NTSTATUS
+LbpReturnFunction(PBUS_DEVICE Device)
+{
+    NTSTATUS Status;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(!Device->Idle.Slept || Device->Idle.Saved);
+    if (!Device->Idle.Slept)
+        return STATUS_SUCCESS;
+    Status = LbpResumeFunction(Device);
+    ASSERT(!NT_SUCCESS(Status) || !Device->Idle.Slept);
+    return Status;
+}
+
 static NTSTATUS
 LbpSuspendFunction(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Changed;
 
-    /* The driver went on using the function after the system request, so what that saved is out of date */
-    if (Device->Idle.Slept)
+    /* The driver went on using the function after the system request, so what that saved is out of date; on a quiet link it did not */
+    if (Device->Idle.Slept && Device->Quiet)
+        Device->Idle.Slept = FALSE;
+    else if (Device->Idle.Slept)
         Device->Idle.Saved = Device->Idle.Slept = Device->Messages.SavedValid = FALSE;
     if (!Device->Idle.Saved)
         LbpSaveFunction(Device);
@@ -299,17 +326,10 @@ LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State)
     PAGED_CODE();
     ASSERT(Device->Pci && !Device->Fdo);
     KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
-    ASSERT(!Device->Idle.Slept || Device->Idle.Saved);
-    if (State == PowerSystemWorking && Device->Idle.Slept)
-    {
-        Status = LbpResumeFunction(Device);
-        ASSERT(!NT_SUCCESS(Status) || !Device->Idle.Slept);
-    }
-    else if (State >= PowerSystemSleeping2 && State <= PowerSystemHibernate && !Device->Idle.Saved)
-    {
-        LbpSaveFunction(Device);
-        Device->Idle.Slept = Device->Idle.Saved;
-    }
+    if (State == PowerSystemWorking)
+        Status = LbpReturnFunction(Device);
+    else if (State >= PowerSystemSleeping2 && State <= PowerSystemHibernate)
+        LbpHoldFunction(Device);
     KeReleaseMutex(&Device->Lock, FALSE);
     return Status;
 }

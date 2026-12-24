@@ -52,7 +52,6 @@ PciIdsBridgeSubsystem(
     return 0;
 }
 
-static
 ULONG
 PciIdsSubsystem(
     _In_ PPCI_DEVICE Device)

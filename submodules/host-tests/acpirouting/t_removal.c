@@ -91,6 +91,7 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpRelations(...) STATUS_NOT_SUPPORTED
 #define LbpAcpiControl(...) STATUS_NOT_SUPPORTED
 #define LbpStopEvents(device) HOST_CHECK(0)
+#define LbpListBus(device,listed) HOST_CHECK((device)->Fdo && (device)->Pci && !(listed) && !(device)->Lock.OwnerThread)
 #define LbpSetSystemState(device,state) SetSystemState(device, state)
 #define LbpSetFunctionSystem(device,state) SetFunctionSystem(device, state)
 #define PoCallDriver(lower,irp) CallLowerPower(lower, irp)

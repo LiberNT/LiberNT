@@ -79,6 +79,8 @@ LbpAttach(PDRIVER_OBJECT Driver, PDEVICE_OBJECT Physical, BOOLEAN Pci)
         return STATUS_NO_SUCH_DEVICE;
     }
     ObReferenceObject(Physical);
+    if (Pci)
+        LbpListBus(Bus, TRUE);
     Object->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }
@@ -556,6 +558,8 @@ static ULONG NTAPI
 LbpRead(PVOID Context, ULONG Which, PVOID Buffer, ULONG Offset, ULONG Length)
 {
     PBUS_DEVICE Device = Context;
+    if (Device->Pci && Which == PCI_WHICHSPACE_ROM && Buffer)
+        return LbpReadRom(Device, Buffer, Offset, Length);
     if (!Device->Pci || Which != PCI_WHICHSPACE_CONFIG || !Buffer || Offset >= PCI_EXTENDED_CONFIG_LENGTH)
         return 0;
     return PciHalReadConfig(Device->Segment, Device->BusNumber, Device->SlotNumber.u.AsULONG, Buffer, Offset, Length);
@@ -593,7 +597,10 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             Caps->Address = Device->Address;
             Caps->UINumber = MAXULONG;
             Caps->UniqueID = !Device->Pci;
-            Caps->SilentInstall = TRUE;
+            Caps->SilentInstall = !Device->Pci;
+            /* A host bridge runs without a driver, no other PCI function does */
+            if (Device->Pci && Device->PciConfig.BaseClass == PCI_CLASS_BRIDGE_DEV && Device->PciConfig.SubClass == PCI_SUBCLASS_BR_HOST)
+                Caps->RawDeviceOK = Caps->SurpriseRemovalOK = TRUE;
             if (Device->Button.Caps || Device->Thermal.Present || Device->Fan)
                 Caps->RawDeviceOK = TRUE;
             Caps->DeviceState[PowerSystemWorking] = PowerDeviceD0;
@@ -649,6 +656,12 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             if (Device->Pci &&
                 IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_MSIX_TABLE_CONFIG_INTERFACE))
                 return LbpQueryMessageTable(Device, Stack, LbpReference, LbpDereference);
+            if (Device->Pci)
+            {
+                NTSTATUS Status = LbpQueryFunction(Device, Stack, LbpReference, LbpDereference);
+                if (Status != STATUS_NOT_FOUND)
+                    return Status;
+            }
             if (!IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_BUS_INTERFACE_STANDARD))
                 break;
             Interface = (PBUS_INTERFACE_STANDARD)Stack->Parameters.QueryInterface.Interface;
@@ -745,7 +758,9 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
         KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
         Device->Missing = TRUE;
         KeReleaseMutex(&Device->Lock, FALSE);
-        if (!Device->Pci)
+        if (Device->Pci)
+            LbpListBus(Device, FALSE);
+        else
             LbpStopEvents(Device);
         if (!Device->Pci && Device->Node)
             LbpDetachNode(Device);
@@ -937,6 +952,7 @@ LntPciDriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     UNREFERENCED_PARAMETER(RegistryPath);
     LbpLocateDebugger();
+    LbpInitializeBusList();
     return LbpInitializeDriver(DriverObject, LbpAddPci);
 }
 
