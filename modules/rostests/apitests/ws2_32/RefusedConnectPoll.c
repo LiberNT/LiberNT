@@ -104,8 +104,8 @@ static DWORD WINAPI PollThread(PVOID Parameter)
 }
 
 /* The poll waits in its thread before the connect starts. A datagram ends it once the answer is there, so that a poll that
- * does not report the answer ends as well. */
-static void TestPendingPoll(const struct sockaddr_in *Address, SHORT Wanted, SHORT Expected)
+ * does not report the answer ends as well. FALSE when the thread still runs, with its call and its sockets. */
+static BOOL TestPendingPoll(const struct sockaddr_in *Address, SHORT Wanted, SHORT Expected)
 {
     struct sockaddr_in WakeAddress = { AF_INET };
     int Length = sizeof(WakeAddress), Error, Result;
@@ -121,7 +121,7 @@ static void TestPendingPoll(const struct sockaddr_in *Address, SHORT Wanted, SHO
     Call = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Call));
     ok(Call != NULL, "no memory for the poll\n");
     if (!Call)
-        return;
+        return TRUE;
     WakeAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     Call->Poll[0].fd = socket(AF_INET, SOCK_STREAM, 0);
     Call->Poll[0].events = Wanted;
@@ -164,19 +164,12 @@ static void TestPendingPoll(const struct sockaddr_in *Address, SHORT Wanted, SHO
     }
     Result = sendto(Call->Poll[1].fd, "", 1, 0, (struct sockaddr *)&WakeAddress, sizeof(WakeAddress));
     ok(Result == 1, "sendto returned %d, error %d\n", Result, WSAGetLastError());
-    if (Result != 1)
-    {
-        /* the poll ends with its sockets */
-        closesocket(Call->Poll[0].fd);
-        closesocket(Call->Poll[1].fd);
-        Call->Poll[0].fd = Call->Poll[1].fd = INVALID_SOCKET;
-    }
-    Wait = WaitForSingleObject(Thread, LIMIT);
+    /* a poll that was not woken ends after LIMIT */
+    Wait = WaitForSingleObject(Thread, 2 * LIMIT);
     ok(Wait == WAIT_OBJECT_0, "the poll does not end, wait %lu, error %lu\n", Wait, GetLastError());
     CloseHandle(Thread);
-    /* the thread goes on using its call and its sockets */
     if (Wait != WAIT_OBJECT_0)
-        return;
+        return FALSE;
     if (Result == 1)
     {
         ok(Call->Result > 0, "WSAPoll returned %d, error %d\n", Call->Result, Call->Error);
@@ -191,6 +184,7 @@ Done:
     if (Call->Poll[1].fd != INVALID_SOCKET)
         closesocket(Call->Poll[1].fd);
     HeapFree(GetProcessHeap(), 0, Call);
+    return TRUE;
 }
 
 /* the error without a poll before it */
@@ -266,13 +260,15 @@ static void TestAccepted(SOCKET Listener, const struct sockaddr_in *Address)
     WSACloseEvent(Event);
 }
 
-static void TestRefused(const struct sockaddr_in *Address)
+/* FALSE when a poll still runs */
+static BOOL TestRefused(const struct sockaddr_in *Address)
 {
     TestPoll(Address);
-    TestPendingPoll(Address, POLLWRNORM, REFUSED);
-    TestPendingPoll(Address, POLLRDNORM, 0);
-    TestPendingPoll(Address, 0, 0);
+    if (!TestPendingPoll(Address, POLLWRNORM, REFUSED) || !TestPendingPoll(Address, POLLRDNORM, 0) ||
+        !TestPendingPoll(Address, 0, 0))
+        return FALSE;
     TestError(Address);
+    return TRUE;
 }
 
 START_TEST(RefusedConnectPoll)
@@ -281,6 +277,7 @@ START_TEST(RefusedConnectPoll)
     int Length = sizeof(Address), Result;
     SOCKET Listener;
     WSADATA Data;
+    BOOL Ended;
 
     Result = WSAStartup(MAKEWORD(2, 2), &Data);
     ok(!Result, "WSAStartup failed with %d\n", Result);
@@ -298,8 +295,13 @@ START_TEST(RefusedConnectPoll)
         return;
     }
     winetest_push_context("nobody listens");
-    TestRefused(&Address);
+    Ended = TestRefused(&Address);
     winetest_pop_context();
+    if (!Ended)
+    {
+        closesocket(Listener);
+        return;
+    }
 
     Result = listen(Listener, 1);
     ok(!Result, "listen failed with %d\n", WSAGetLastError());
@@ -307,7 +309,8 @@ START_TEST(RefusedConnectPoll)
         TestAccepted(Listener, &Address);
     closesocket(Listener);
     winetest_push_context("the listener is closed");
-    TestRefused(&Address);
+    Ended = TestRefused(&Address);
     winetest_pop_context();
-    WSACleanup();
+    if (Ended)
+        WSACleanup();
 }
