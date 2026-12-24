@@ -144,7 +144,7 @@ Check(PBUS_NAMES Names, PCWSTR Device, PCWSTR Instance, PCWSTR Hardware, PCWSTR 
     CheckIds(Names, BusQueryDeviceID, Device, Line);
     CheckIds(Names, BusQueryHardwareIDs, Hardware, Line);
     CheckIds(Names, BusQueryCompatibleIDs, Compatible, Line);
-    CheckIds(Names, BusQueryInstanceID, Instance ? Instance : L"0", Line);
+    CheckIds(Names, BusQueryInstanceID, Instance ? Instance : L"", Line);
     HOST_CHECK_MSG(Names->Unique == (Instance != NULL), "line %u", Line);
     HOST_CHECK_MSG(Names->Raw == Raw, "line %u", Line);
     HOST_CHECK(LbpCopyNames(Names, BusQueryDeviceSerialNumber, &Copy) == STATUS_NOT_SUPPORTED && !Copy);
@@ -312,6 +312,10 @@ TestNumbers(VOID)
     }
     HOST_CHECK(Devices[0].Names->Number == 0 && Devices[1].Names->Number == 1);
     HOST_CHECK(Devices[2].Names->Number == 0 && Devices[3].Names->Number == 2);
+    /* The first of its kind is told apart by its parent alone */
+    CheckIds(Devices[0].Names, BusQueryInstanceID, L"", __LINE__);
+    CheckIds(Devices[1].Names, BusQueryInstanceID, L"1", __LINE__);
+    CheckIds(Devices[2].Names, BusQueryInstanceID, L"", __LINE__);
     CheckIds(Devices[3].Names, BusQueryInstanceID, L"2", __LINE__);
 
     RemoveEntryList(&Devices[0].Link);

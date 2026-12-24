@@ -534,7 +534,8 @@ LbpCopyNames(const BUS_NAMES *Names, BUS_QUERY_ID_TYPE Type, PULONG_PTR Informat
         return STATUS_NOT_SUPPORTED;
     Source = Names->Ids[Type];
     Length = Names->Length[Type];
-    if (Type == BusQueryInstanceID && !Names->Unique)
+    /* The name of its parent tells a device without a number apart, only its twins need one */
+    if (Type == BusQueryInstanceID && !Names->Unique && Names->Number)
     {
         RtlStringCchPrintfW(Number, RTL_NUMBER_OF(Number), L"%lu", Names->Number);
         Source = Number;

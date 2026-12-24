@@ -102,9 +102,29 @@ ReadList(DEVINST Device, ULONG Property, PWSTR List, ULONG Chars)
     }
 }
 
+static VOID
+ReadPrefix(PCWSTR Parent, PWSTR Prefix, DWORD Chars)
+{
+    DWORD Size = (Chars - 1) * sizeof(WCHAR), Type = REG_NONE;
+    WCHAR Path[MAX_DEVICE_ID_LEN + 40];
+    LONG Error;
+    HKEY Key;
+
+    ZeroMemory(Prefix, Chars * sizeof(WCHAR));
+    _snwprintf(Path, ARRAYSIZE(Path) - 1, L"SYSTEM\\CurrentControlSet\\Enum\\%ls", Parent);
+    Path[ARRAYSIZE(Path) - 1] = UNICODE_NULL;
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_READ, &Key);
+    ok(Error == ERROR_SUCCESS, "%ls: error %ld\n", Path, Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    Error = RegQueryValueExW(Key, L"ParentIdPrefix", NULL, &Type, (PBYTE)Prefix, &Size);
+    ok(Error == ERROR_SUCCESS && Type == REG_SZ, "%ls: no prefix for its devices, error %ld type %lu\n", Path, Error, Type);
+    RegCloseKey(Key);
+}
+
 START_TEST(AcpiDeviceNames)
 {
-    WCHAR Id[MAX_DEVICE_ID_LEN], Parent[MAX_DEVICE_ID_LEN], Bare[32], List[1024];
+    WCHAR Id[MAX_DEVICE_ID_LEN], Parent[MAX_DEVICE_ID_LEN], Prefix[64], Bare[32], List[1024];
     ULONG Found[ARRAYSIZE(Devices)] = { 0 };
     ULONG Caps, Size, Type, Status, Problem, Total = 0;
     SP_DEVINFO_DATA Data;
@@ -149,7 +169,10 @@ START_TEST(AcpiDeviceNames)
         if (Devices[I].Instance)
             ok(!_wcsicmp(Instance, Devices[I].Instance), "%ls: instance '%ls', expected '%ls'\n", Id, Instance, Devices[I].Instance);
         else
-            ok(wcschr(Instance, L'&') != NULL, "%ls: instance '%ls' does not come from the parent\n", Id, Instance);
+        {
+            ReadPrefix(Parent, Prefix, ARRAYSIZE(Prefix));
+            ok(Prefix[0] && !_wcsicmp(Instance, Prefix), "%ls: instance '%ls', expected the parent's '%ls'\n", Id, Instance, Prefix);
+        }
 
         ok(!wcscmp(List, Devices[I].Hardware), "%ls: hardware IDs '%ls', expected '%ls'\n", Id, List, Devices[I].Hardware);
         ReadList(Data.DevInst, CM_DRP_COMPATIBLEIDS, List, ARRAYSIZE(List));
