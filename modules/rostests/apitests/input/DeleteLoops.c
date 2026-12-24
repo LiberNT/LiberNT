@@ -164,36 +164,30 @@ static LSTATUS APIENTRY TestRegQueryValueExW(HKEY key, LPCWSTR name, DWORD *res,
     return ERROR_FILE_NOT_FOUND;
 }
 
+static WCHAR Preload[3][KL_NAMELENGTH];
+
 static LSTATUS APIENTRY TestRegSetValueExW(HKEY key, LPCWSTR name, DWORD res, DWORD type,
                                            const BYTE *data, DWORD cb)
 {
-    (void)key;
-    (void)name;
-    (void)res;
-    (void)type;
-    (void)data;
-    (void)cb;
+    if (name && name[0] >= L'1' && name[0] <= L'3' && !name[1] && type == REG_SZ && cb == sizeof(Preload[0]))
+        memcpy(Preload[name[0] - L'1'], data, cb);
     return ERROR_SUCCESS;
+}
+
+static int WINAPI TestGetKeyboardLayoutList(int Count, HKL *Layouts)
+{
+    static const HKL Installed[] = { (HKL)0x08040804, (HKL)0x04090409, (HKL)0x04040404 };
+    if (Count >= ARRAYSIZE(Installed))
+        memcpy(Layouts, Installed, sizeof(Installed));
+    return ARRAYSIZE(Installed);
 }
 
 LOCALE_LIST_NODE *LocaleList_GetByHkl(HKL hkl)
 {
-    (void)hkl;
-    return NULL;
-}
-
-LAYOUT_LIST_NODE *LayoutList_GetByHkl(HKL hkl)
-{
-    (void)hkl;
-    return NULL;
-}
-
-LAYOUT_LIST_NODE *LayoutList_GetTip(LANGID wLangId, const CLSID *pclsid, const GUID *pguidProfile)
-{
-    (void)wLangId;
-    (void)pclsid;
-    (void)pguidProfile;
-    return NULL;
+    static LOCALE_LIST_NODE Locales[3];
+    LOCALE_LIST_NODE *Locale = &Locales[LOWORD(hkl) == 0x0409 ? 0 : LOWORD(hkl) == 0x0804 ? 1 : 2];
+    Locale->dwId = LOWORD(hkl);
+    return Locale;
 }
 
 BOOL WINAPI InstallLayoutOrTip(LPCWSTR psz, DWORD dwFlags)
@@ -243,7 +237,9 @@ BOOL g_bRebootNeeded;
 #define RegCloseKey TestRegCloseKey
 #define RegQueryValueExW TestRegQueryValueExW
 #define RegSetValueExW TestRegSetValueExW
+#define GetKeyboardLayoutList TestGetKeyboardLayoutList
 #include "input_list.c"
+#undef GetKeyboardLayoutList
 #undef RegSetValueExW
 #undef RegQueryValueExW
 #undef RegCloseKey
@@ -350,4 +346,28 @@ START_TEST(DeleteLoops)
 
     free(locale);
     free(layout);
+}
+
+START_TEST(InstalledLayouts)
+{
+    int i;
+
+    ResetHarness();
+    LayoutList_Create();
+    InputList_Create();
+    ok_int(CountNodes(), 3);
+    if (CountNodes() == 3)
+    {
+        ok(LayoutList_IsCarrier(_InputList->pLayout), "Simplified Chinese carrier offered for addition\n");
+        ok(!LayoutList_IsCarrier(_InputList->pNext->pLayout), "US layout hidden\n");
+        ok(LayoutList_IsCarrier(_InputList->pNext->pNext->pLayout), "Traditional Chinese carrier offered for addition\n");
+    }
+    InputList_Process();
+    ok_wstr(Preload[0], L"00000409");
+    ok_wstr(Preload[1], L"00000804");
+    ok_wstr(Preload[2], L"00000404");
+    InputList_Destroy();
+    LayoutList_Destroy();
+    for (i = 0; i < AllocCount; ++i)
+        free(AllocPtr[i]);
 }

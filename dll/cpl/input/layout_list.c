@@ -114,9 +114,6 @@ LayoutList_ReadLayout(HKEY hLayoutKey, LPCWSTR szKLID, LPCWSTR szSystemDirectory
         return FALSE; /* No "Layout File" value */
     }
 
-    if (dwKLID != 0x00000409 && !IS_IME_KLID(dwKLID) && _wcsicmp(szFile, L"kbdus.dll") == 0)
-        return FALSE;
-
     if (IS_IME_KLID(dwKLID))
     {
         WCHAR szPath[MAX_PATH];
@@ -325,6 +322,13 @@ LayoutList_GetByHkl(HKL hkl)
     return NULL;
 }
 
+
+BOOL
+LayoutList_IsCarrier(const LAYOUT_LIST_NODE *Layout)
+{
+    return !Layout->bTip && Layout->dwKLID != 0x00000409 && !IS_IME_KLID(Layout->dwKLID) &&
+           _wcsicmp(Layout->pszFile, L"kbdus.dll") == 0;
+}
 
 LAYOUT_LIST_NODE*
 LayoutList_GetFirst(VOID)
