@@ -150,6 +150,7 @@ NTSTATUS IntCompositionDwmSetGpuOutput(_In_ PVOID pUser);
 BOOL FASTCALL IntCompositionGetLayered(PWND pWnd, BYTE *pAlpha, COLORREF *pKey, DWORD *pFlags);
 BOOL IntCompositionCanHoldSize(_In_ LONG cx, _In_ LONG cy);
 BOOL IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *Dest, _In_ LONG SrcX, _In_ LONG SrcY);
+BOOL IntCompositionCopySurface(_In_ PSURFACE psurfDst, _In_ PSURFACE psurfSrc, _In_ const RECTL *Rect);
 BOOL FASTCALL IntIsUpdateLayeredWindow(_In_ PWND pWnd);
 extern PWND g_UpdateLayeredDrawWnd;
 
