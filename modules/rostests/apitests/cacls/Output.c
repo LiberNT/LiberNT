@@ -65,13 +65,21 @@ static BOOL MakeFile(PCSTR Path)
     return TRUE;
 }
 
+#define LIMIT 300000  /* only a test that fails waits this long */
+
+static VOID CALLBACK EndProgram(PVOID Process, BOOLEAN TimedOut)
+{
+    if (TimedOut)
+        TerminateProcess(Process, WAIT_TIMEOUT);
+}
+
 static DWORD RunCacls(PCSTR Arguments, PCSTR Input, PSTR Output, DWORD Size)
 {
     SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
     STARTUPINFOA Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
-    CHAR Command[1024], System[MAX_PATH];
-    HANDLE InRead, InWrite, OutRead, OutWrite;
+    CHAR Command[1024], System[MAX_PATH], Rest[256];
+    HANDLE InRead, InWrite, OutRead, OutWrite, Watch = NULL;
     DWORD Exit = MAXDWORD, Done, Total = 0, i, Used = 0;
 
     GetModuleFileNameA(NULL, System, _countof(System));
@@ -81,8 +89,18 @@ static DWORD RunCacls(PCSTR Arguments, PCSTR Input, PSTR Output, DWORD Size)
         GetSystemDirectoryA(System, _countof(System));
     StringCchPrintfA(Command, _countof(Command), "\"%s\\cacls.exe\" %s", System, Arguments);
     Output[0] = ANSI_NULL;
-    if (!CreatePipe(&InRead, &InWrite, &Inherit, 0) || !CreatePipe(&OutRead, &OutWrite, &Inherit, 0))
+    if (!CreatePipe(&InRead, &InWrite, &Inherit, 0))
+    {
+        ok(0, "no pipe, error %lu\n", GetLastError());
         return Exit;
+    }
+    if (!CreatePipe(&OutRead, &OutWrite, &Inherit, 0))
+    {
+        ok(0, "no pipe, error %lu\n", GetLastError());
+        CloseHandle(InRead);
+        CloseHandle(InWrite);
+        return Exit;
+    }
     SetHandleInformation(InWrite, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(OutRead, HANDLE_FLAG_INHERIT, 0);
     if (Input)
@@ -99,10 +117,19 @@ static DWORD RunCacls(PCSTR Arguments, PCSTR Input, PSTR Output, DWORD Size)
     else
     {
         CloseHandle(OutWrite);
+        ok(RegisterWaitForSingleObject(&Watch, Process.hProcess, EndProgram, Process.hProcess, LIMIT, WT_EXECUTEONLYONCE),
+           "the program is not watched, error %lu\n", GetLastError());
+        if (!Watch)
+            TerminateProcess(Process.hProcess, WAIT_TIMEOUT);
         while (Total < Size - 1 && ReadFile(OutRead, Output + Total, Size - 1 - Total, &Done, NULL) && Done)
             Total += Done;
-        WaitForSingleObject(Process.hProcess, INFINITE);
-        GetExitCodeProcess(Process.hProcess, &Exit);
+        /* the program can only end when somebody reads all it prints */
+        while (Total == Size - 1 && ReadFile(OutRead, Rest, sizeof(Rest), &Done, NULL) && Done)
+            ok(0, "%lu bytes more than there is room for\n", Done);
+        ok(WaitForSingleObject(Process.hProcess, LIMIT) == WAIT_OBJECT_0, "the program does not end\n");
+        if (Watch)
+            UnregisterWaitEx(Watch, INVALID_HANDLE_VALUE);
+        ok(GetExitCodeProcess(Process.hProcess, &Exit), "no exit code, error %lu\n", GetLastError());
         CloseHandle(Process.hThread);
         CloseHandle(Process.hProcess);
     }
@@ -149,7 +176,11 @@ START_TEST(Output)
         skip("The volume keeps no access lists\n");
         return;
     }
-    ok(CreateDirectoryA(ROOT, NULL), "error %lu\n", GetLastError());
+    if (!CreateDirectoryA(ROOT, NULL))
+    {
+        ok(0, "error %lu\n", GetLastError());
+        return;
+    }
     ok(SetDacl(ROOT, "D:(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)(A;OICIID;0x1200a9;;;BU)(A;ID;0x1301bf;;;AU)(A;OICIIOID;SDGXGWGR;;;AU)"),
        "error %lu\n", GetLastError());
     ok(CreateDirectoryA(ROOT "\\d", NULL), "error %lu\n", GetLastError());

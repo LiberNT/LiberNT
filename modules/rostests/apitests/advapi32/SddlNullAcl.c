@@ -80,7 +80,7 @@ static void TestSacl(void)
 {
     static const PCWSTR Tests[] = { L"S:", L"S:P", L"S:PNO_ACCESS_CONTROL", L"S:NO_ACCESS_CONTROL" };
     PSECURITY_DESCRIPTOR Descriptor;
-    BOOL Present, Defaulted;
+    BOOL Result, Present, Defaulted;
     PWSTR Back;
     PACL Acl;
     ULONG i;
@@ -88,8 +88,14 @@ static void TestSacl(void)
     for (i = 0; i < ARRAYSIZE(Tests); i++)
     {
         winetest_push_context("%s", wine_dbgstr_w(Tests[i]));
-        ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(Tests[i], SDDL_REVISION_1, &Descriptor, NULL),
-           "error %lu\n", GetLastError());
+        Descriptor = NULL;
+        Result = ConvertStringSecurityDescriptorToSecurityDescriptorW(Tests[i], SDDL_REVISION_1, &Descriptor, NULL);
+        ok(Result && Descriptor != NULL, "result %d, error %lu\n", Result, GetLastError());
+        if (!Result || Descriptor == NULL)
+        {
+            winetest_pop_context();
+            continue;
+        }
         ok(GetSecurityDescriptorSacl(Descriptor, &Present, &Acl, &Defaulted), "error %lu\n", GetLastError());
         ok(Present, "not present\n");
         ok((Acl == NULL) == (wcsstr(Tests[i], L"NO_") != NULL), "list %p\n", Acl);
