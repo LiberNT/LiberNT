@@ -1,0 +1,14 @@
+/*
+ * PROJECT:     LiberNT .NET Framework shim
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_NO_RUNTIME "此应用程序需要 Wine Mono 或 Microsoft .NET Framework 4.8，但两者均未安装。\n\n是否要打开组件列表以安装其中一个？安装完成后请重新启动该应用程序。"
+END

@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT msctf.dll
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_LANGBAR_HELP        "帮助"
+    IDS_LANGBAR_LANGUAGE    "语言"
+    IDS_LANGBAR_CORRECTION  "更正"
+    IDS_LANGBAR_KEYBOARD    "键盘"
+END

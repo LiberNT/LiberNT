@@ -1,0 +1,82 @@
+/*
+ * PROJECT:     LiberNT 3D Text Screen Saver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+IDD_SETTINGS DIALOGEX 0, 0, 400, 254
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "三维文字设置"
+FONT 9, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    DEFPUSHBUTTON   "确定", IDOK, 324, 12, 69, 14
+    PUSHBUTTON      "取消", IDCANCEL, 324, 30, 69, 14
+    PUSHBUTTON      "显示设置(&D)", IDC_DISPLAY, 324, 48, 69, 14
+
+    GROUPBOX        "文本", IDC_STATIC, 7, 7, 310, 94
+    AUTORADIOBUTTON "时间(&I)", IDC_TIME, 16, 24, 80, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "自定义文本(&T)：", IDC_CUSTOM_TEXT, 16, 41, 62, 10
+    EDITTEXT        IDC_TEXT, 80, 39, 100, 14, ES_AUTOHSCROLL | WS_GROUP
+    PUSHBUTTON      "选择字体(&F)", IDC_CHOOSE_FONT, 80, 60, 78, 14
+    GROUPBOX        "分辨率(&R)", IDC_STATIC, 194, 15, 116, 39
+    LTEXT           "低", IDC_STATIC, 202, 24, 40, 8
+    RTEXT           "高", IDC_STATIC, 262, 24, 40, 8
+    CONTROL         "分辨率", IDC_RESOLUTION, TRACKBAR_CLASSW, TBS_AUTOTICKS | TBS_TOP | WS_TABSTOP, 200, 33, 104, 18
+    GROUPBOX        "大小(&Z)", IDC_STATIC, 194, 56, 116, 39
+    LTEXT           "小", IDC_STATIC, 202, 65, 40, 8
+    RTEXT           "大", IDC_STATIC, 262, 65, 40, 8
+    CONTROL         "大小", IDC_TEXT_SIZE, TRACKBAR_CLASSW, TBS_AUTOTICKS | TBS_TOP | WS_TABSTOP, 200, 74, 104, 18
+
+    GROUPBOX        "运动", IDC_STATIC, 7, 105, 310, 56
+    LTEXT           "旋转类型(&Y)：", IDC_STATIC, 16, 128, 56, 8
+    COMBOBOX        IDC_STYLE, 80, 126, 100, 80, CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX        "旋转速度(&S)", IDC_STATIC, 194, 113, 116, 39
+    LTEXT           "慢", IDC_STATIC, 202, 122, 40, 8
+    RTEXT           "快", IDC_STATIC, 262, 122, 40, 8
+    CONTROL         "旋转速度", IDC_SPEED, TRACKBAR_CLASSW, TBS_AUTOTICKS | TBS_TOP | WS_TABSTOP, 200, 131, 104, 18
+
+    GROUPBOX        "表面样式", IDC_STATIC, 7, 165, 310, 82
+    AUTORADIOBUTTON "纯色(&C)", IDC_SOLID, 16, 180, 90, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "纹理(&X)", IDC_TEXTURE, 16, 197, 90, 10
+    AUTORADIOBUTTON "反射(&E)", IDC_REFLECTION, 16, 214, 90, 10
+    AUTOCHECKBOX    "自定义颜色：", IDC_CUSTOM_COLOR, 114, 180, 90, 10, WS_GROUP | WS_TABSTOP
+    PUSHBUTTON      "选择颜色", IDC_CHOOSE_COLOR, 220, 177, 84, 14
+    AUTOCHECKBOX    "自定义纹理：", IDC_CUSTOM_TEXTURE, 114, 197, 90, 10
+    PUSHBUTTON      "选择纹理", IDC_CHOOSE_TEXTURE, 220, 194, 84, 14
+    AUTOCHECKBOX    "自定义反射：", IDC_CUSTOM_REFLECTION, 114, 214, 90, 10
+    PUSHBUTTON      "选择反射", IDC_CHOOSE_REFLECTION, 220, 211, 84, 14
+    AUTOCHECKBOX    "显示镜面高光(&H)", IDC_SPECULAR, 16, 231, 180, 10
+END
+
+IDD_DISPLAY DIALOGEX 0, 0, 254, 92
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "显示设置"
+FONT 9, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    GROUPBOX        "视频适配器", IDC_STATIC, 7, 7, 240, 58
+    LTEXT           "名称：", IDC_STATIC, 16, 20, 44, 8
+    LTEXT           "", IDC_ADAPTER, 62, 20, 178, 8
+    LTEXT           "OpenGL：", IDC_STATIC, 16, 33, 44, 8
+    LTEXT           "", IDC_RENDERING, 62, 33, 178, 8
+    AUTOCHECKBOX    "禁用硬件 3D 渲染(&D)", IDC_DISABLE_HARDWARE, 16, 48, 224, 10
+    DEFPUSHBUTTON   "确定", IDOK, 143, 71, 50, 14
+    PUSHBUTTON      "取消", IDCANCEL, 197, 71, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_NAME                "三维文字"
+    IDS_DEFAULT_TEXT        "LiberNT"
+    IDS_STYLE_FIRST         "无"
+    IDS_STYLE_FIRST + 1     "旋转"
+    IDS_STYLE_FIRST + 2     "跷跷板"
+    IDS_STYLE_FIRST + 3     "摇摆"
+    IDS_STYLE_FIRST + 4     "翻滚"
+    IDS_BITMAP_FILTER       "位图 (*.bmp)|*.bmp|"
+    IDS_CHOOSE_TEXTURE      "选择纹理"
+    IDS_CHOOSE_REFLECTION   "选择反射"
+END
