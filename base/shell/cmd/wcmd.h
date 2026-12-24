@@ -255,7 +255,7 @@ RETURN_CODE WCMD_title(const WCHAR *);
 RETURN_CODE WCMD_type(WCHAR *);
 RETURN_CODE WCMD_verify(void);
 RETURN_CODE WCMD_version(void);
-RETURN_CODE WCMD_volume(void);
+RETURN_CODE WCMD_volume(WCHAR *args);
 RETURN_CODE WCMD_mklink(WCHAR *args);
 RETURN_CODE WCMD_change_drive(WCHAR drive);
 
@@ -564,4 +564,5 @@ extern WCHAR version_string[];
 #define WCMD_LNT_FILESCOPIED  1147
 #define WCMD_LNT_NOCOPYTOSELF 1148
 #define WCMD_LNT_OVERWRITE_KEYS 1149
+#define WCMD_LNT_VOLPROCESSING 1150
 #endif
