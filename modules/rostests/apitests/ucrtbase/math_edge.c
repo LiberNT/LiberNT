@@ -12,6 +12,10 @@
 #include <math.h>
 #include <string.h>
 
+#if defined(_M_IX86) || defined(_M_AMD64)
+#include <intrin.h>
+#endif
+
 static double Bits64(unsigned long long Bits)
 {
     double Value;
@@ -63,6 +67,22 @@ static void CheckFloatResult(const char *Name, float Result, unsigned int Expect
          CheckDoubleResult(name, (expr), bits##ULL, error, fp); } while (0)
 #define CHECK_F(name, expr, bits, error, fp) \
     do { errno = 7; _clearfp(); CheckFloatResult(name, (expr), bits##U, error, fp); } while (0)
+#define CHECK_D_VALUE(name, expr, bits, error, fp) \
+    do { errno = 7; _clearfp(); CheckDoubleResult(name, (expr), (bits), error, fp); } while (0)
+#define CHECK_F_VALUE(name, expr, bits, error, fp) \
+    do { errno = 7; _clearfp(); CheckFloatResult(name, (expr), (bits), error, fp); } while (0)
+
+static int Fma3HardwareUsable(void)
+{
+#if defined(_M_IX86) || (defined(_M_AMD64) && !defined(_M_ARM64EC))
+    int Info[4];
+
+    __cpuid(Info, 1);
+    return (Info[2] & (1 << 12)) != 0 && IsProcessorFeaturePresent(PF_AVX_INSTRUCTIONS_AVAILABLE);
+#else
+    return 1;
+#endif
+}
 
 /* The denormal status bit is raised by the x87-flavored Windows i386 CRT for
    operations consuming or producing subnormals. Windows amd64 does not raise
@@ -241,9 +261,25 @@ START_TEST(math_edge)
     CHECK_D("sblnl1m1075", scalblnl(1.0L,-1075), 0x0, 34, 0x3);
 
     /* fma invalid-product rows measured on Windows 11 WoW64 and amd64: z's NaN
-     * propagates over the invalid product's indefinite NaN, and errno is never
-     * set. The floating-point flags are not pinned here. */
+     * propagates over the invalid product's indefinite NaN. Without FMA hardware
+     * the invalid product returns the positive indefinite NaN and EDOM; otherwise
+     * it returns the negative indefinite NaN and leaves errno unchanged. The
+     * floating-point flags are not pinned in these table rows. */
     {
+        int Fma3Hardware = Fma3HardwareUsable();
+        unsigned long long InvalidDoubleBits = Fma3Hardware ? 0xfff8000000000000ULL : 0x7ff8000000000000ULL;
+        unsigned int InvalidFloatBits = Fma3Hardware ? 0xffc00000U : 0x7fc00000U;
+        int InvalidErrno = Fma3Hardware ? 7 : 33;
+#if defined(_M_AMD64)
+        int Amd64HardwareAbsent = !Fma3Hardware;
+#else
+        int Amd64HardwareAbsent = 0;
+#endif
+        unsigned long long SignalingXDoubleBits = Amd64HardwareAbsent ? 0x7ff0000000000011ULL : 0x7ff8000000000011ULL;
+        unsigned long long SignalingYDoubleBits = Amd64HardwareAbsent ? 0x7ff0000000000022ULL : 0x7ff8000000000022ULL;
+        unsigned int SignalingXFloatBits = Amd64HardwareAbsent ? 0x7f800011U : 0x7fc00011U;
+        unsigned int SignalingYFloatBits = Amd64HardwareAbsent ? 0x7f800022U : 0x7fc00022U;
+        unsigned int SignalingFp = Amd64HardwareAbsent ? 0x0 : _SW_INVALID;
         static const struct { unsigned long long x, y, z, bits; } FmaRows[] = {
             { 0x7ff0000000000000ULL, 0x0ULL, 0x3ff0000000000000ULL, 0xfff8000000000000ULL },
             { 0xfff0000000000000ULL, 0x0ULL, 0x3ff0000000000000ULL, 0xfff8000000000000ULL },
@@ -268,29 +304,61 @@ START_TEST(math_edge)
         int Index;
         for (Index = 0; Index < ARRAYSIZE(FmaRows); Index++)
         {
+            unsigned long long ExpectedBits = FmaRows[Index].bits;
+            int ExpectedErrno = 7;
+
+            if (Index < 2)
+            {
+                ExpectedBits = InvalidDoubleBits;
+                ExpectedErrno = InvalidErrno;
+            }
+            else if (Amd64HardwareAbsent && Index == 4)
+            {
+                ExpectedBits = FmaRows[Index].z;
+            }
+            else if (Amd64HardwareAbsent && Index == 8)
+            {
+                ExpectedBits = FmaRows[Index].x;
+            }
             errno = 7;
-            ok(DoubleBits(fma(Bits64(FmaRows[Index].x), Bits64(FmaRows[Index].y), Bits64(FmaRows[Index].z))) == FmaRows[Index].bits,
+            ok(DoubleBits(fma(Bits64(FmaRows[Index].x), Bits64(FmaRows[Index].y), Bits64(FmaRows[Index].z))) == ExpectedBits,
                "fma row %d bits\n", Index);
-            ok(errno == 7, "fma row %d errno %d expected unchanged\n", Index, errno);
+            ok(errno == ExpectedErrno, "fma row %d errno %d expected %d\n", Index, errno, ExpectedErrno);
         }
         for (Index = 0; Index < ARRAYSIZE(FmafRows); Index++)
         {
+            unsigned int ExpectedBits = FmafRows[Index].bits;
+            int ExpectedErrno = 7;
+
+            if (Index == 0)
+            {
+                ExpectedBits = InvalidFloatBits;
+                ExpectedErrno = InvalidErrno;
+            }
+            else if (Amd64HardwareAbsent && Index == 3)
+            {
+                ExpectedBits = FmafRows[Index].z;
+            }
+            else if (Amd64HardwareAbsent && Index == 5)
+            {
+                ExpectedBits = FmafRows[Index].x;
+            }
             errno = 7;
-            ok(FloatBits(fmaf(Bits32(FmafRows[Index].x), Bits32(FmafRows[Index].y), Bits32(FmafRows[Index].z))) == FmafRows[Index].bits,
+            ok(FloatBits(fmaf(Bits32(FmafRows[Index].x), Bits32(FmafRows[Index].y), Bits32(FmafRows[Index].z))) == ExpectedBits,
                "fmaf row %d bits\n", Index);
-            ok(errno == 7, "fmaf row %d errno %d expected unchanged\n", Index, errno);
+            ok(errno == ExpectedErrno, "fmaf row %d errno %d expected %d\n", Index, errno, ExpectedErrno);
         }
 
-        CHECK_D("fmainvstatus", fma(Inf, Bits64(0x8000000000000000ULL), 1.0),
-                0xfff8000000000000, 7, _SW_INVALID);
+        CHECK_D_VALUE("fmainvstatus", fma(Inf, Bits64(0x8000000000000000ULL), 1.0),
+                      InvalidDoubleBits, InvalidErrno, _SW_INVALID);
         CHECK_D("fmainvqnanstatus", fma(Inf, Bits64(0x8000000000000000ULL), Bits64(0xfff8000000000022ULL)),
                 0xfff8000000000022, 7, 0x0);
         CHECK_D("fmaxnanpayload", fma(Bits64(0x7ff8000000000011ULL), 1.0, Bits64(0xfff8000000000022ULL)),
                 0x7ff8000000000011, 7, 0x0);
         CHECK_D("fmaynanpayload", fma(1.0, Bits64(0x7ff8000000000011ULL), Bits64(0xfff8000000000022ULL)),
                 0x7ff8000000000011, 7, 0x0);
-        CHECK_F("fmafinvstatus", fmaf(FloatInf, Bits32(0x80000000U), 1.0f),
-                0xffc00000, 7, _SW_INVALID);
+        CHECK_F_VALUE("fmafinvstatus", fmaf(FloatInf, Bits32(0x80000000U), 1.0f),
+                      InvalidFloatBits, InvalidErrno, _SW_INVALID);
         CHECK_F("fmafinvqnanstatus", fmaf(FloatInf, Bits32(0x80000000U), Bits32(0xffc00022U)),
                 0xffc00022, 7, 0x0);
         CHECK_F("fmafxnanpayload", fmaf(Bits32(0x7fc00011U), 1.0f, Bits32(0xffc00022U)),
@@ -326,14 +394,14 @@ START_TEST(math_edge)
                 0x7ff8000000000022, 7, 0x0);
         CHECK_D("fmaqzpayload", fma(1.0, 1.0, Bits64(0x7ff8000000000033ULL)),
                 0x7ff8000000000033, 7, 0x0);
-        CHECK_D("fmasxqzpayload", fma(Bits64(0x7ff0000000000011ULL), 1.0, Bits64(0x7ff8000000000033ULL)),
-                0x7ff8000000000011, 7, _SW_INVALID);
-        CHECK_D("fmasyqzpayload", fma(1.0, Bits64(0x7ff0000000000022ULL), Bits64(0x7ff8000000000033ULL)),
-                0x7ff8000000000022, 7, _SW_INVALID);
-        CHECK_D("fmasxfinpayload", fma(Bits64(0x7ff0000000000011ULL), 1.0, 1.0),
-                0x7ff8000000000011, 7, _SW_INVALID);
-        CHECK_D("fmasyfinpayload", fma(1.0, Bits64(0x7ff0000000000022ULL), 1.0),
-                0x7ff8000000000022, 7, _SW_INVALID);
+        CHECK_D_VALUE("fmasxqzpayload", fma(Bits64(0x7ff0000000000011ULL), 1.0, Bits64(0x7ff8000000000033ULL)),
+                      SignalingXDoubleBits, 7, SignalingFp);
+        CHECK_D_VALUE("fmasyqzpayload", fma(1.0, Bits64(0x7ff0000000000022ULL), Bits64(0x7ff8000000000033ULL)),
+                      SignalingYDoubleBits, 7, SignalingFp);
+        CHECK_D_VALUE("fmasxfinpayload", fma(Bits64(0x7ff0000000000011ULL), 1.0, 1.0),
+                      SignalingXDoubleBits, 7, SignalingFp);
+        CHECK_D_VALUE("fmasyfinpayload", fma(1.0, Bits64(0x7ff0000000000022ULL), 1.0),
+                      SignalingYDoubleBits, 7, SignalingFp);
 #if defined(_M_IX86) || defined(_M_AMD64)
 #if defined(_M_AMD64)
         {
@@ -361,25 +429,24 @@ START_TEST(math_edge)
                 0x7fc00022, 7, 0x0);
         CHECK_F("fmafqzpayload", fmaf(1.0f, 1.0f, Bits32(0x7fc00033U)),
                 0x7fc00033, 7, 0x0);
-        CHECK_F("fmafsxqzpayload", fmaf(Bits32(0x7f800011U), 1.0f, Bits32(0x7fc00033U)),
-                0x7fc00011, 7, _SW_INVALID);
-        CHECK_F("fmafsyqzpayload", fmaf(1.0f, Bits32(0x7f800022U), Bits32(0x7fc00033U)),
-                0x7fc00022, 7, _SW_INVALID);
-        CHECK_F("fmafsxfinpayload", fmaf(Bits32(0x7f800011U), 1.0f, 1.0f),
-                0x7fc00011, 7, _SW_INVALID);
-        CHECK_F("fmafsyfinpayload", fmaf(1.0f, Bits32(0x7f800022U), 1.0f),
-                0x7fc00022, 7, _SW_INVALID);
+        CHECK_F_VALUE("fmafsxqzpayload", fmaf(Bits32(0x7f800011U), 1.0f, Bits32(0x7fc00033U)),
+                      SignalingXFloatBits, 7, SignalingFp);
+        CHECK_F_VALUE("fmafsyqzpayload", fmaf(1.0f, Bits32(0x7f800022U), Bits32(0x7fc00033U)),
+                      SignalingYFloatBits, 7, SignalingFp);
+        CHECK_F_VALUE("fmafsxfinpayload", fmaf(Bits32(0x7f800011U), 1.0f, 1.0f),
+                      SignalingXFloatBits, 7, SignalingFp);
+        CHECK_F_VALUE("fmafsyfinpayload", fmaf(1.0f, Bits32(0x7f800022U), 1.0f),
+                      SignalingYFloatBits, 7, SignalingFp);
 
-        /* A NaN multiplicand keeps precedence over a signaling-NaN addend;
-         * evaluating the addend still raises invalid. */
-        CHECK_D("fmaqxsazpayload", fma(Bits64(0x7ff8000000000011ULL), 1.0, Bits64(0x7ff0000000000033ULL)),
-                0x7ff8000000000011, 7, _SW_INVALID);
-        CHECK_D("fmaqysazpayload", fma(1.0, Bits64(0x7ff8000000000022ULL), Bits64(0x7ff0000000000033ULL)),
-                0x7ff8000000000022, 7, _SW_INVALID);
-        CHECK_F("fmafqxsazpayload", fmaf(Bits32(0x7fc00011U), 1.0f, Bits32(0x7f800033U)),
-                0x7fc00011, 7, _SW_INVALID);
-        CHECK_F("fmafqysazpayload", fmaf(1.0f, Bits32(0x7fc00022U), Bits32(0x7f800033U)),
-                0x7fc00022, 7, _SW_INVALID);
+        /* A NaN multiplicand keeps precedence over a signaling-NaN addend. */
+        CHECK_D_VALUE("fmaqxsazpayload", fma(Bits64(0x7ff8000000000011ULL), 1.0, Bits64(0x7ff0000000000033ULL)),
+                      0x7ff8000000000011ULL, 7, SignalingFp);
+        CHECK_D_VALUE("fmaqysazpayload", fma(1.0, Bits64(0x7ff8000000000022ULL), Bits64(0x7ff0000000000033ULL)),
+                      0x7ff8000000000022ULL, 7, SignalingFp);
+        CHECK_F_VALUE("fmafqxsazpayload", fmaf(Bits32(0x7fc00011U), 1.0f, Bits32(0x7f800033U)),
+                      0x7fc00011U, 7, SignalingFp);
+        CHECK_F_VALUE("fmafqysazpayload", fmaf(1.0f, Bits32(0x7fc00022U), Bits32(0x7f800033U)),
+                      0x7fc00022U, 7, SignalingFp);
 
 #if defined(_M_X64)
         {

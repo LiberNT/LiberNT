@@ -25,6 +25,7 @@
  * SUCH DAMAGE.
  */
 
+#include <errno.h>
 #include <fenv.h>
 #include <math.h>
 #include <stdint.h>
@@ -43,6 +44,12 @@
 #ifndef FMA_USE_RUNTIME_FMA3_PRECEDENCE
 #define FMA_USE_RUNTIME_FMA3_PRECEDENCE 0
 #endif
+#ifndef FMA_USE_FMA3_HARDWARE_STATE
+#define FMA_USE_FMA3_HARDWARE_STATE 0
+#endif
+#ifndef FMA_HARDWARE_ABSENT_NAN_UNQUIETED
+#define FMA_HARDWARE_ABSENT_NAN_UNQUIETED 0
+#endif
 #if FMA_USE_RUNTIME_FMA3_PRECEDENCE
 extern int __use_fma3_lib;
 static inline int fmaf_second_quiet_nan_precedence(void)
@@ -55,13 +62,30 @@ static inline int fmaf_second_quiet_nan_precedence(void)
 	return 0;
 }
 #endif
+#if FMA_USE_FMA3_HARDWARE_STATE
+extern int __fma3_is_available;
+static inline int fma_hardware_fma3_absent(void)
+{
+	return __fma3_is_available == 0;
+}
+#else
+static inline int fma_hardware_fma3_absent(void)
+{
+	return 0;
+}
+#endif
+
+static inline int fmaf_nan(float x)
+{
+	uint32_t u = __FLOAT_BITS(x);
+	return (u & 0x7f800000U) == 0x7f800000U &&
+		(u & 0x007fffffU) != 0;
+}
 
 static inline int fmaf_quiet_nan(float x)
 {
 	uint32_t u = __FLOAT_BITS(x);
-	return (u & 0x7f800000U) == 0x7f800000U &&
-		(u & 0x007fffffU) != 0 &&
-		(u & 0x00400000U) != 0;
+	return fmaf_nan(x) && (u & 0x00400000U) != 0;
 }
 
 static inline int fmaf_signaling_nan(float x)
@@ -78,6 +102,16 @@ float __cdecl fmaf(float x, float y, float z)
 	union {double f; uint64_t i;} u;
 	int e;
 
+#if FMA_HARDWARE_ABSENT_NAN_UNQUIETED
+	if (fma_hardware_fma3_absent()) {
+		if (fmaf_nan(x))
+			return x;
+		if (fmaf_nan(y))
+			return y;
+		if (fmaf_nan(z))
+			return z;
+	}
+#endif
 	if (fmaf_quiet_nan(x) && fmaf_quiet_nan(y)) {
 		if (fmaf_signaling_nan(z))
 			fp_force_evalf(z + 0.0f);
@@ -99,6 +133,11 @@ float __cdecl fmaf(float x, float y, float z)
 		 * compiled operand order of xy+z. */
 		if (isnan(z))
 			return z + 0.0f;
+		if (fma_hardware_fma3_absent()) {
+			fp_force_eval(xy);
+			errno = EDOM;
+			return __FLOAT_FROM_BITS(0x7fc00000U);
+		}
 	}
 	result = xy + z;
 	u.f = result;
