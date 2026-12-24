@@ -245,6 +245,7 @@ extern void func_PrivMoveFileIdentityW(void);
 extern void func_RenameAsyncHandle(void);
 extern void func_RenameDirectoryOldPath(void);
 extern void func_RenameReplaceRestore(void);
+extern void func_RenameRootDirectory(void);
 extern void func_BackupSemanticsAccess(void);
 extern void func_QueueUserAPC(void);
 extern void func_QueryProcessCycleTime(void);
@@ -595,6 +596,7 @@ const struct test winetest_testlist[] =
     { "RenameAsyncHandle",           func_RenameAsyncHandle },
     { "RenameDirectoryOldPath",      func_RenameDirectoryOldPath },
     { "RenameReplaceRestore",        func_RenameReplaceRestore },
+    { "RenameRootDirectory",         func_RenameRootDirectory },
     { "BackupSemanticsAccess",       func_BackupSemanticsAccess },
     { "QueueUserAPC",                func_QueueUserAPC },
     { "QueryProcessCycleTime",       func_QueryProcessCycleTime },

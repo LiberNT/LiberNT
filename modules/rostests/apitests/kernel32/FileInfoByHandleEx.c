@@ -351,50 +351,6 @@ TestRenameEx(VOID)
     DeleteFileW(From);
 }
 
-static
-VOID
-TestRenameRelative(VOID)
-{
-    TEST_FILE_RENAME_INFO Info;
-    WCHAR From[MAX_PATH];
-    WCHAR To[MAX_PATH];
-    HANDLE Directory;
-    HANDLE File;
-    BOOL Result;
-
-    MakePath(From, L"relfrom.txt");
-    MakePath(To, L"relto.txt");
-    Directory = CreateFileW(TestDirectory, FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    ok(Directory != INVALID_HANDLE_VALUE, "Opening the test directory failed with %lu\n", GetLastError());
-    File = CreateTestFile(From, GENERIC_READ | DELETE, 0, 0);
-    if (Directory == INVALID_HANDLE_VALUE || File == INVALID_HANDLE_VALUE)
-    {
-        if (Directory != INVALID_HANDLE_VALUE)
-            CloseHandle(Directory);
-        if (File != INVALID_HANDLE_VALUE)
-            CloseHandle(File);
-        DeleteFileW(From);
-        return;
-    }
-
-    ZeroMemory(&Info, sizeof(Info));
-    Info.ReplaceIfExists = FALSE;
-    Info.RootDirectory = Directory;
-    Info.FileNameLength = (DWORD)(wcslen(L"relto.txt") * sizeof(WCHAR));
-    StringCchCopyW(Info.FileName, RTL_NUMBER_OF(Info.FileName), L"relto.txt");
-    Result = SetFileInformationByHandle(File, FileRenameInfo, &Info, sizeof(Info));
-    ok(Result, "FileRenameInfo relative to RootDirectory failed with %lu\n", GetLastError());
-    CloseHandle(File);
-    CloseHandle(Directory);
-
-    ok(!FileExists(From), "%S still exists\n", From);
-    ok(FileExists(To), "%S does not exist\n", To);
-    DeleteFileW(To);
-    DeleteFileW(From);
-}
-
 START_TEST(FileInfoByHandleEx)
 {
     WCHAR TempPath[MAX_PATH];
@@ -412,7 +368,6 @@ START_TEST(FileInfoByHandleEx)
     TestSetQueryOnlyClasses();
     TestCaseSensitive();
     TestRenameEx();
-    TestRenameRelative();
 
     ok(RemoveDirectoryW(TestDirectory), "RemoveDirectory(%S) failed with %lu\n", TestDirectory, GetLastError());
 }

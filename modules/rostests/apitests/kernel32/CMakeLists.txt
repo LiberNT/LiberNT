@@ -262,6 +262,7 @@ list(APPEND SOURCE
     RenameAsyncHandle.c
     RenameDirectoryOldPath.c
     RenameReplaceRestore.c
+    RenameRootDirectory.c
     ResizePseudoConsole.c
     SetCalendarInfo.c
     SetComputerNameExW.c
