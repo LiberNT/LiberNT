@@ -6532,8 +6532,6 @@ ftGdiGetGlyphOutline(
     }
 #endif
 
-    IntUnLockFreeType();
-
     FLOATOBJ_Set1(&widthRatio);
     if (aveWidth && potm && potm->otmTextMetrics.tmHeight > 0 &&
         (aveWidth + potm->otmTextMetrics.tmHeight - 1) / potm->otmTextMetrics.tmHeight > 100)
@@ -6572,8 +6570,6 @@ ftGdiGetGlyphOutline(
     bbx = (right - left) >> 6;
 
     DPRINT("Advance = %d, lsb = %d, bbx = %d\n",adv, lsb, bbx);
-
-    IntLockFreeType();
 
     /* Width scaling transform */
     if (!FLOATOBJ_Equal1(&widthRatio))
@@ -6750,7 +6746,8 @@ ftGdiGetGlyphOutline(
            gm.gmBlackBoxX, gm.gmBlackBoxY,
            gm.gmptGlyphOrigin.x, gm.gmptGlyphOrigin.y);
 
-    IntUnLockFreeType();
+    /* The glyph slot belongs to every user of the face: it is ours only until the lock is released */
+    ASSERT_FREETYPE_LOCK_HELD();
 
     if (iFormat == GGO_METRICS)
     {
@@ -6761,6 +6758,7 @@ ftGdiGetGlyphOutline(
 #define GGO_METRICS_SIZE_STEP 8
         DPRINT("GGO_METRICS Exit!\n");
         *pgm = gm;
+        IntUnLockFreeType();
         return sizeof(GLYPHMETRICS) +
                ((gm.gmBlackBoxX > GGO_METRICS_SIZE_STEP) ? GGO_METRICS_SIZE_STEP : 0) +
                ((gm.gmBlackBoxY > GGO_METRICS_SIZE_STEP) ? GGO_METRICS_SIZE_STEP : 0);
@@ -6768,6 +6766,7 @@ ftGdiGetGlyphOutline(
 #else
         DPRINT("GGO_METRICS Exit!\n");
         *pgm = gm;
+        IntUnLockFreeType();
         return 1; /* FIXME */
 #endif
     }
@@ -6775,7 +6774,7 @@ ftGdiGetGlyphOutline(
     if (ft_face->glyph->format != ft_glyph_format_outline && iFormat != GGO_BITMAP)
     {
         DPRINT1("Loaded a bitmap\n");
-        return GDI_ERROR;
+        goto Failed;
     }
 
     switch (iFormat)
@@ -6788,9 +6787,8 @@ ftGdiGetGlyphOutline(
         needed = pitch * height;
 
         if (!pvBuf || !cjBuf) break;
-        if (!needed) return GDI_ERROR;  /* empty glyph */
-        if (needed > cjBuf)
-            return GDI_ERROR;
+        if (!needed || needed > cjBuf)
+            goto Failed;
 
         switch (ft_face->glyph->format)
         {
@@ -6825,7 +6823,6 @@ ftGdiGetGlyphOutline(
             ft_bitmap.pixel_mode = FT_PIXEL_MODE_MONO;
             ft_bitmap.buffer = pvBuf;
 
-            IntLockFreeType();
             if (needsTransform)
             {
                 FT_Outline_Transform(&ft_face->glyph->outline, &transMat);
@@ -6834,13 +6831,12 @@ ftGdiGetGlyphOutline(
             /* Note: FreeType will only set 'black' bits for us. */
             RtlZeroMemory(pvBuf, needed);
             FT_Outline_Get_Bitmap(g_FreeTypeLibrary, &ft_face->glyph->outline, &ft_bitmap);
-            IntUnLockFreeType();
             break;
         }
 
         default:
             DPRINT1("Loaded glyph format %x\n", ft_face->glyph->format);
-            return GDI_ERROR;
+            goto Failed;
         }
 
         break;
@@ -6859,9 +6855,8 @@ ftGdiGetGlyphOutline(
         needed = pitch * height;
 
         if (!pvBuf || !cjBuf) break;
-        if (!needed) return GDI_ERROR;  /* empty glyph */
-        if (needed > cjBuf)
-            return GDI_ERROR;
+        if (!needed || needed > cjBuf)
+            goto Failed;
 
         switch (ft_face->glyph->format)
         {
@@ -6892,7 +6887,6 @@ ftGdiGetGlyphOutline(
             ft_bitmap.pixel_mode = FT_PIXEL_MODE_GRAY;
             ft_bitmap.buffer = pvBuf;
 
-            IntLockFreeType();
             if (needsTransform)
             {
                 FT_Outline_Transform(&ft_face->glyph->outline, &transMat);
@@ -6900,7 +6894,6 @@ ftGdiGetGlyphOutline(
             FT_Outline_Translate(&ft_face->glyph->outline, -left, -bottom );
             RtlZeroMemory(ft_bitmap.buffer, cjBuf);
             FT_Outline_Get_Bitmap(g_FreeTypeLibrary, &ft_face->glyph->outline, &ft_bitmap);
-            IntUnLockFreeType();
 
             if (iFormat == GGO_GRAY2_BITMAP)
                 mult = 4;
@@ -6910,7 +6903,7 @@ ftGdiGetGlyphOutline(
                 mult = 64;
             else
             {
-                return GDI_ERROR;
+                goto Failed;
             }
 
             start = pvBuf;
@@ -6928,7 +6921,7 @@ ftGdiGetGlyphOutline(
         }
         default:
             DPRINT1("Loaded glyph format %x\n", ft_face->glyph->format);
-            return GDI_ERROR;
+            goto Failed;
         }
 
         break;
@@ -6940,23 +6933,19 @@ ftGdiGetGlyphOutline(
 
         if (cjBuf == 0) pvBuf = NULL; /* This is okay, need cjBuf to allocate. */
 
-        IntLockFreeType();
         if (needsTransform && pvBuf) FT_Outline_Transform(outline, &transMat);
 
         needed = get_native_glyph_outline(outline, cjBuf, NULL);
 
         if (!pvBuf || !cjBuf)
         {
-            IntUnLockFreeType();
             break;
         }
         if (needed > cjBuf)
         {
-            IntUnLockFreeType();
-            return GDI_ERROR;
+            goto Failed;
         }
         get_native_glyph_outline(outline, cjBuf, pvBuf);
-        IntUnLockFreeType();
         break;
     }
 
@@ -6967,16 +6956,14 @@ ftGdiGetGlyphOutline(
 
         if (needsTransform && pvBuf)
         {
-            IntLockFreeType();
             FT_Outline_Transform(outline, &transMat);
-            IntUnLockFreeType();
         }
         needed = get_bezier_glyph_outline(outline, cjBuf, NULL);
 
         if (!pvBuf || !cjBuf)
             break;
         if (needed > cjBuf)
-            return GDI_ERROR;
+            goto Failed;
 
         get_bezier_glyph_outline(outline, cjBuf, pvBuf);
         break;
@@ -6984,7 +6971,7 @@ ftGdiGetGlyphOutline(
 
     default:
         DPRINT1("Unsupported format %u\n", iFormat);
-        return GDI_ERROR;
+        goto Failed;
     }
 
     DPRINT("ftGdiGetGlyphOutline END and needed %lu\n", needed);
@@ -6994,8 +6981,13 @@ ftGdiGetGlyphOutline(
     if (gm.gmBlackBoxY == 0)
         gm.gmBlackBoxY = 1;
 
+    IntUnLockFreeType();
     *pgm = gm;
     return needed;
+
+Failed:
+    IntUnLockFreeType();
+    return GDI_ERROR;
 }
 
 static FT_BitmapGlyph

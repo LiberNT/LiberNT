@@ -8,7 +8,10 @@
 # Each nested build compiles these targets for its own architecture.
 
 set(COMPAT_RUNTIME_MODULES
+    acgenral
+    aclayers
     aclui
+    acppage
     activeds
     adsnt
     actxprxy
@@ -17,6 +20,7 @@ set(COMPAT_RUNTIME_MODULES
     amstream
     apphelp
     appxalluserstore
+    appxdeploymentclient
     atl
     audioses
     authz
@@ -31,6 +35,7 @@ set(COMPAT_RUNTIME_MODULES
     browseui
     cabinet
     cabview
+    certmgr
     cfgmgr32
     clbcatq
     clusapi
@@ -42,6 +47,7 @@ set(COMPAT_RUNTIME_MODULES
     coml2
     compstui
     concrt140
+    coremessaging
     credui
     crypt32
     cryptbase
@@ -49,6 +55,7 @@ set(COMPAT_RUNTIME_MODULES
     cryptdll
     cryptext
     cryptnet
+    cryptowinrt
     cryptsp
     cryptui
     d3dcompiler_33
@@ -63,7 +70,6 @@ set(COMPAT_RUNTIME_MODULES
     d3dcompiler_46
     d3dim
     d3dim700
-    d3dwine
     d3dx10_33
     d3dx10_34
     d3dx10_35
@@ -78,6 +84,7 @@ set(COMPAT_RUNTIME_MODULES
     d3dx11_42
     d3dx11_43
     dbgcore
+    dbgeng
     dbghelp
     d3d10
     d3d10_1
@@ -88,12 +95,31 @@ set(COMPAT_RUNTIME_MODULES
     d3d12vk
     d3d8
     d3d9
+    d3d9on12
     d2d1
     d3dcompiler_39
     d3dcompiler_43
     d3dcompiler_47
     d3dumdrt
+    d3dx9_24
+    d3dx9_25
+    d3dx9_26
+    d3dx9_27
+    d3dx9_28
+    d3dx9_29
+    d3dx9_30
+    d3dx9_31
+    d3dx9_32
+    d3dx9_33
+    d3dx9_34
+    d3dx9_35
     d3dx9_36
+    d3dx9_37
+    d3dx9_38
+    d3dx9_39
+    d3dx9_40
+    d3dx9_41
+    d3dx9_42
     d3dx9_43
     d3dxof
     dciman32
@@ -129,22 +155,27 @@ set(COMPAT_RUNTIME_MODULES
     dinput8
     directmanipulation
     dnsapi
+    dsdmo
     dsound
     dui70
     dwmapi
     dwrite
     dxcore
     dxgi
+    dxilconv
     dxva2
     elscore
     esent
     evr
     explorerframe
     faultrep
+    feclient
     fltlib
     fmifs
     fontext
     fontsub
+    framedyn
+    frameworkudk_system
     fwpuclnt
     gameinput
     gameux
@@ -153,6 +184,7 @@ set(COMPAT_RUNTIME_MODULES
     gdiplus
     getuname
     glu32
+    graphicscapture
     hhctrl
     hid
     hlink
@@ -171,6 +203,7 @@ set(COMPAT_RUNTIME_MODULES
     inetmib1
     input
     inseng
+    installservice
     iologmsg
     iphlpapi
     itircl
@@ -190,6 +223,7 @@ set(COMPAT_RUNTIME_MODULES
     libxslt
     lntcmd
     lnttheme
+    lnttts
     loadperf
     logoncli
     lpk
@@ -201,6 +235,7 @@ set(COMPAT_RUNTIME_MODULES
     mciqtz32
     mciseq
     mciwave
+    mdmregistration
     mf
     mf3216
     mfaacenc
@@ -237,6 +272,7 @@ set(COMPAT_RUNTIME_MODULES
     mscoree
     msctf
     msctfime
+    msctfp
     msdmo
     msftedit
     msg711.acm
@@ -248,6 +284,7 @@ set(COMPAT_RUNTIME_MODULES
     msisip
     msmpeg2vdec
     mspatcha
+    msports
     msrle32
     mssign32
     mssip32
@@ -287,12 +324,15 @@ set(COMPAT_RUNTIME_MODULES
     ncrypt
     nddeapi
     netapi32
+    netcfgx
     netevent
+    netid
     netlogon
     netmsg
     netplwiz
     netprofm
     netsetupshim
+    netshell
     netutils
     newdev
     nfs41_np
@@ -302,6 +342,7 @@ set(COMPAT_RUNTIME_MODULES
     ntdsapi
     ntlanman
     ntmarta
+    ntprint
     objsel
     odbc32
     odbccp32
@@ -317,6 +358,8 @@ set(COMPAT_RUNTIME_MODULES
     perfos
     perfproc
     photometadatahandler
+    pid
+    portabledeviceapi
     portabledevicetypes
     powrprof
     printui
@@ -325,6 +368,7 @@ set(COMPAT_RUNTIME_MODULES
     profapi
     propsys
     psapi
+    pstorec
     pwrshsip
     qasf
     qcap
@@ -349,14 +393,17 @@ set(COMPAT_RUNTIME_MODULES
     rtworkq
     samcli
     samlib
+    sapi
     sas
     schannel
     scrrun
     sechost
     secur32
+    security
     sendmail
     sensapi
     sensorsapi
+    serialui
     settingsyncpolicy
     setupapi
     sfc
@@ -376,19 +423,24 @@ set(COMPAT_RUNTIME_MODULES
     sspicli
     sti
     stobject
+    storprop
     sxs
     t2embed
     tapi32
     tapiui
     taskschd
+    tbs
     tdh
+    threadpoolwinrt
     thumbcache
     traffic
     twinapi
     tzres
     ucrtbase
+    ufat
     uianimation
     uiautomationcore
+    untfs
     url
     urlmon
     user32
@@ -415,6 +467,32 @@ set(COMPAT_RUNTIME_MODULES
     wer
     wevtapi
     win32u
+    winbrand
+    windows_devices_bluetooth
+    windows_devices_enumeration
+    windows_devices_radios
+    windows_devices_usb
+    windows_gaming_input
+    windows_gaming_ui_gamebar
+    windows_globalization
+    windows_graphics
+    windows_media
+    windows_media_devices
+    windows_media_mediacontrol
+    windows_media_playback_backgroundmediaplayer
+    windows_media_playback_mediaplayer
+    windows_media_speech
+    windows_networking
+    windows_networking_connectivity
+    windows_networking_hostname
+    windows_perception_stub
+    windows_security_authentication_onlineid
+    windows_security_credentials_ui_userconsentverifier
+    windows_storage_applicationdata
+    windows_system_profile_systemmanufacturers
+    windows_ui_core_textinput
+    windows_ui_xaml
+    windows_web
     windowscodecsext
     winedmo
     winscard
@@ -437,10 +515,13 @@ set(COMPAT_RUNTIME_MODULES
     wlanapi
     wldap32
     wldp
+    wmadmod
     wmi
     wmiutils
     wmvcore
     wofutil
+    wpdshext
+    wpnapps
     ws2_32
     ws2help
     wsdapi
@@ -498,6 +579,10 @@ set(COMPAT_RUNTIME_MODULES
 
 if(NOT EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/include/vulkan/vulkan.h")
     list(REMOVE_ITEM COMPAT_RUNTIME_MODULES vulkan-1)
+endif()
+
+if(NOT ENABLE_DXILCONV)
+    list(REMOVE_ITEM COMPAT_RUNTIME_MODULES dxilconv)
 endif()
 
 if(MSVC)

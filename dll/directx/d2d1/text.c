@@ -26,12 +26,21 @@ struct d2d_draw_text_layout_ctx
     ID2D1Brush *brush;
     D2D1_DRAW_TEXT_OPTIONS options;
 };
-static ID2D1Brush *d2d_draw_get_text_brush(struct d2d_draw_text_layout_ctx *context, IUnknown *effect)
+static ID2D1Brush *d2d_draw_get_text_brush(struct d2d_device_context *render_target,
+        struct d2d_draw_text_layout_ctx *context, IUnknown *effect)
 {
     ID2D1Brush *brush = NULL;
+    ID2D1Factory *factory;
 
     if (effect && SUCCEEDED(IUnknown_QueryInterface(effect, &IID_ID2D1Brush, (void**)&brush)))
-        return brush;
+    {
+        ID2D1Brush_GetFactory(brush, &factory);
+        ID2D1Factory_Release(factory);
+        if (factory == render_target->factory)
+            return brush;
+        ID2D1Brush_Release(brush);
+        d2d_device_context_set_error(render_target, D2DERR_WRONG_FACTORY);
+    }
 
     ID2D1Brush_AddRef(context->brush);
     return context->brush;
@@ -1096,7 +1105,7 @@ static HRESULT STDMETHODCALLTYPE d2d_text_renderer_DrawGlyphRun(IDWriteTextRende
     if (context->options & ~(D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT))
         FIXME("Ignoring options %#x.\n", context->options);
 
-    brush = d2d_draw_get_text_brush(context, effect);
+    brush = d2d_draw_get_text_brush(render_target, context, effect);
 
     TRACE("%s\n", debugstr_wn(glyph_run_desc->string, glyph_run_desc->stringLength));
 
@@ -1208,7 +1217,7 @@ static HRESULT STDMETHODCALLTYPE d2d_text_renderer_DrawUnderline(IDWriteTextRend
     thickness = max(96.0f / (render_target->desc.dpiY * sqrtf(m->_21 * m->_21 + m->_22 * m->_22)),
             underline->thickness);
 
-    brush = d2d_draw_get_text_brush(context, effect);
+    brush = d2d_draw_get_text_brush(render_target, context, effect);
 
     start.x = baseline_origin_x;
     start.y = baseline_origin_y + underline->offset + thickness / 2.0f;
@@ -1241,7 +1250,7 @@ static HRESULT STDMETHODCALLTYPE d2d_text_renderer_DrawStrikethrough(IDWriteText
     thickness = max(96.0f / (render_target->desc.dpiY * sqrtf(m->_21 * m->_21 + m->_22 * m->_22)),
             strikethrough->thickness);
 
-    brush = d2d_draw_get_text_brush(context, effect);
+    brush = d2d_draw_get_text_brush(render_target, context, effect);
 
     start.x = baseline_origin_x;
     start.y = baseline_origin_y + strikethrough->offset + thickness / 2.0f;
@@ -1259,6 +1268,7 @@ static HRESULT STDMETHODCALLTYPE d2d_text_renderer_DrawStrikethrough(IDWriteText
 static HRESULT STDMETHODCALLTYPE d2d_text_renderer_DrawInlineObject(IDWriteTextRenderer *iface, void *ctx,
         float origin_x, float origin_y, IDWriteInlineObject *object, BOOL is_sideways, BOOL is_rtl, IUnknown *effect)
 {
+    struct d2d_device_context *render_target = impl_from_IDWriteTextRenderer(iface);
     struct d2d_draw_text_layout_ctx *context = ctx;
     ID2D1Brush *brush;
     HRESULT hr;
@@ -1271,7 +1281,7 @@ static HRESULT STDMETHODCALLTYPE d2d_text_renderer_DrawInlineObject(IDWriteTextR
        and resulting DrawGlyphRun() is always called with NULL effect, however original effect is used and correct
        brush is selected at Direct2D level. */
     brush = context->brush;
-    context->brush = d2d_draw_get_text_brush(context, effect);
+    context->brush = d2d_draw_get_text_brush(render_target, context, effect);
 
     hr = IDWriteInlineObject_Draw(object, ctx, iface, origin_x, origin_y, is_sideways, is_rtl, effect);
 

@@ -377,6 +377,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     /* Flips that never reached the screen before a mode set or a new claim, pinned until a later one does. */
     LIST_ENTRY                      MmioUnconfirmedList;
     LONG64                          MmioLastFlipSequence;
+    LONGLONG                        MmioLastFlipTime;
     /* Ordered MMIO flips wait for scanout on this drainer, never on the
      * single worker that dispatches and retires every context's work. */
     KSPIN_LOCK                      MmioFlipLock;
@@ -492,6 +493,11 @@ DxgkPresentCancelAllStopped(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 NTSTATUS
+DxgkpQuerySynthesizedScanLine(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ D3DKMT_GETSCANLINE *ScanLine);
+
+NTSTATUS
 DxgkpWaitForVerticalBlank(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,
     _In_opt_ struct _DXGKRNL_DEVICE *Device,
@@ -545,6 +551,14 @@ VOID
 DxgkpReleaseSharedSurfaceSnapshot(
     _Inout_ PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot);
 
+VOID
+DxgkpSuspendSharedSurfaceSnapshot(
+    _Inout_ PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot);
+
+NTSTATUS
+DxgkpResumeSharedSurfaceSnapshot(
+    _Inout_ PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot);
+
 NTSTATUS
 DxgkpProgramSharedPrimaryScanout(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -596,7 +610,22 @@ DxgkpProcessPresentQueue(
     _In_ struct _DXGKRNL_ADAPTER          *Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId);
 
+VOID
+DxgkPresentModeCommitted(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
+
 /* Multi-plane overlay support: see present.c. */
+BOOLEAN
+DxgkPresentCopiesFlips(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+BOOLEAN
+DxgkPresentFlipsImmediately(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 BOOLEAN
 DxgkMpo3Supported(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);

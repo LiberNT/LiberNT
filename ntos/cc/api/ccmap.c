@@ -191,6 +191,8 @@ CcUninitializeCacheMap(
         if (NewSize < NtMap->Map.FileSize)
         {
             CcDirtyDiscard(&NtMap->Map, NewSize, (ULONG64)-1);
+            if (NtMap->TruncatedEnd < NtMap->Map.FileSize)
+                NtMap->TruncatedEnd = NtMap->Map.FileSize;
             CcMapSetSizes(&NtMap->Map, NtMap->Map.SectionSize, NewSize, min(NtMap->Map.ValidDataLength, NewSize));
         }
     }
@@ -214,6 +216,29 @@ CcUninitializeCacheMap(
 
     CcNtDereferenceMap(NtMap);
     return TRUE;
+}
+
+static
+VOID
+CcNtDropTruncatedData(
+    _Inout_ PCC_NT_MAP NtMap)
+{
+    ULONG64 End = NtMap->Map.FileSize;
+    ULONG64 Boundary = (End + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
+    ULONG64 TruncatedEnd = (NtMap->TruncatedEnd + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
+
+    ASSERT(NtMap->TruncatedEnd > End);
+    ASSERT(TruncatedEnd >= Boundary);
+
+    MiSegmentZeroPageTail(NtMap->Control->Segment, End);
+    if (TruncatedEnd > Boundary)
+    {
+        CcDirtyDiscard(&NtMap->Map, Boundary, TruncatedEnd - Boundary);
+        CcMapDetachViews(&NtMap->Map, Boundary, TruncatedEnd - Boundary);
+        if (!MiSegmentPurge(NtMap->Control->Segment, Boundary, TruncatedEnd - Boundary))
+            return;
+    }
+    NtMap->TruncatedEnd = 0;
 }
 
 static
@@ -246,6 +271,9 @@ CcNtSetFileSizes(
         }
     }
 
+    if (NewFileSize > NtMap->Map.FileSize && NtMap->TruncatedEnd > NtMap->Map.FileSize)
+        CcNtDropTruncatedData(NtMap);
+
     if (NewFileSize < NtMap->Map.FileSize)
     {
         ULONG64 Boundary = (NewFileSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
@@ -274,6 +302,8 @@ CcNtSetFileSizes(
 
     if (*Purged)
     {
+        if (NewFileSize < NtMap->Map.FileSize && NtMap->TruncatedEnd < NtMap->Map.FileSize)
+            NtMap->TruncatedEnd = NtMap->Map.FileSize;
         NtMap->AllocationSize = FileSizes->AllocationSize;
         CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
     }

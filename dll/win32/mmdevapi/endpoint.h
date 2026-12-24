@@ -27,6 +27,7 @@ typedef struct MMDevice
     GUID devguid;
     EDataFlow flow;
     DWORD state; /* when the object was made; IMMDevice::GetState asks again */
+    BOOL calls;
 } MMDevice;
 
 struct endpoint_state
@@ -68,9 +69,15 @@ HRESULT property_write(HKEY key, const PROPERTYKEY *property, const PROPVARIANT 
 
 /* propertystore.c */
 HRESULT endpoint_open_store(const struct endpoint *endpoint, DWORD access, IPropertyStore **store);
+HRESULT effects_open_store(const struct endpoint *endpoint, const WCHAR *subkey, const GUID *context, int kind, DWORD access,
+                           IPropertyStore **store);
+
+HRESULT effects_store_create(const struct endpoint *endpoint, const PROPVARIANT *context, void **store);
+void effects_notify_property(const struct endpoint *endpoint, const GUID *context, int kind, const PROPERTYKEY *property);
 
 /* device.c */
 HRESULT device_create(const struct endpoint *endpoint, IMMDevice **device);
+void device_set_calls(IMMDevice *device);
 HRESULT device_collection_create(EDataFlow flow, DWORD states, IMMDeviceCollection **collection);
 
 /* enumerator.c */

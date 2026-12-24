@@ -11,13 +11,18 @@ START_TEST(LimitedProcessQueries)
 {
     MEMORY_PRIORITY_INFORMATION Priority;
     USHORT Groups[4];
-    USHORT Count = ARRAYSIZE(Groups);
+    USHORT Count = 0;
     HANDLE Process;
 
     Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
     ok(Process != NULL, "OpenProcess failed %lu\n", GetLastError());
     if (!Process) return;
 
+    SetLastError(0xdeadbeef);
+    ok(!GetProcessGroupAffinity(Process, &Count, NULL), "zero capacity succeeded\n");
+    ok_err(ERROR_INSUFFICIENT_BUFFER);
+    ok(Count >= 1, "no group count returned\n");
+    Count = ARRAYSIZE(Groups);
     ok(GetProcessGroupAffinity(Process, &Count, Groups) && Count >= 1,
        "GetProcessGroupAffinity failed %lu, count %u\n", GetLastError(), Count);
 

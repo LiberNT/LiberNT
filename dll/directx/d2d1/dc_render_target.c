@@ -17,7 +17,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "d2d1_private.h"
+#include "device_private.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d2d);
 
@@ -734,6 +734,11 @@ static HRESULT STDMETHODCALLTYPE d2d_dc_render_target_BindDC(ID2D1DCRenderTarget
 
     /* Switch dxgi target to new surface. */
     ID2D1RenderTarget_QueryInterface(render_target->dxgi_target, &IID_ID2D1DeviceContext, (void **)&context);
+    if (impl_from_ID2D1DeviceContext((ID2D1DeviceContext6 *)context)->drawing)
+    {
+        ID2D1DeviceContext_Release(context);
+        return D2DERR_WRONG_STATE;
+    }
 
     bitmap_size.width = rect->right - rect->left;
     bitmap_size.height = rect->bottom - rect->top;

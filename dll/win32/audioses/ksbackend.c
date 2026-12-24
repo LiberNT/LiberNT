@@ -42,6 +42,8 @@
 
 #include "endpoint.h"
 #include "backend.h"
+#include "channelmix.h"
+#include "enhancements.h"
 #include "streams.h"
 #include "ksdevice.h"
 #include "reactos_capture_engine.h"
@@ -59,6 +61,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 #define REACTOS_SHARED_BUFFER_MARGIN 20000
 #define REACTOS_MAX_PACKET_ALIGNMENT 0x1ff
 #define REACTOS_RENDER_PACKET_COUNT 16
+#define RENDER_MAX_OUTPUTS 32
+#define SPATIAL_MAX_CHANNELS 8
 /* A device that takes packets holds up to two periods and gives a packet back only when all of it is played */
 #define REACTOS_PACKET_QUEUE_PERIODS 4
 
@@ -106,6 +110,7 @@ struct audio_stream
     struct reactos_shared_capture_sink *capture_sink;
     struct reactos_shared_capture_sink *exclusive_capture;
     struct reactos_shared_render_exclusive *exclusive_render;
+    struct enhancements enhancements;
     UINT64 capture_clock_base;
     UINT32 capture_packet_flags;
     UINT64 capture_packet_position;
@@ -156,6 +161,7 @@ struct audio_stream
     float *channel_volumes;
     double *render_history;
     BOOL render_history_valid;
+    struct channel_route *route;
     BOOL volume_passthrough;
     struct reactos_endpoint_volume_state endpoint_volume;
     LONG endpoint_volume_generation;
@@ -1454,65 +1460,30 @@ static void apply_render_volume(struct audio_stream *stream, BYTE *data,
     }
 }
 
-static UINT render_channel_sources(const struct audio_stream *stream,
-                                   WORD device_channel, WORD *first,
-                                   WORD *second)
+static void write_render_frame(const struct audio_stream *stream, BYTE *destination)
 {
-    WORD source_channels = stream->format.Format.nChannels;
-    WORD device_channels = stream->device_format.Format.nChannels;
+    const UINT sample_size = render_output_sample_size(stream);
+    float output[RENDER_MAX_OUTPUTS];
+    WORD channel;
 
-    if (device_channels == 1 && source_channels >= 2)
-    {
-        *first = 0;
-        *second = 1;
-        return 2;
-    }
-    if (source_channels == 1 && device_channel < 2)
-    {
-        *first = 0;
-        return 1;
-    }
-    if (device_channel < source_channels)
-    {
-        *first = device_channel;
-        return 1;
-    }
-    return 0;
+    channel_route_run(stream->route, output);
+    for (channel = 0; channel < stream->device_format.Format.nChannels; ++channel)
+        write_stream_sample(&stream->device_format, stream->engine_float, destination + channel * sample_size, output[channel]);
 }
 
-static void convert_render_frames(const struct audio_stream *stream,
-                                  const BYTE *source, UINT32 frames,
-                                  BYTE *destination)
+static void convert_render_frames(const struct audio_stream *stream, const BYTE *source, UINT32 frames, BYTE *destination)
 {
-    UINT source_sample_size = stream->format.Format.wBitsPerSample / 8;
-    UINT destination_sample_size = render_output_sample_size(stream);
+    const UINT sample_size = stream->format.Format.wBitsPerSample / 8;
     UINT32 frame;
     WORD channel;
 
     for (frame = 0; frame < frames; ++frame)
     {
-        const BYTE *source_frame =
-            source + (SIZE_T)frame * stream->frame_size;
-        BYTE *destination_frame =
-            destination + (SIZE_T)frame * stream->device_frame_size;
-
-        for (channel = 0;
-             channel < stream->device_format.Format.nChannels;
-             ++channel)
-        {
-            WORD first = 0, second = 0;
-            UINT count = render_channel_sources(stream, channel, &first, &second);
-            double sample = 0;
-
-            if (count == 1)
-                sample = read_render_sample(stream, source_frame + first * source_sample_size);
-            else if (count == 2)
-                sample = (read_render_sample(stream, source_frame + first * source_sample_size) +
-                          read_render_sample(stream, source_frame + second * source_sample_size)) / 2;
-
-            write_stream_sample(&stream->device_format, stream->engine_float,
-                                destination_frame + channel * destination_sample_size, sample);
-        }
+        for (channel = 0; channel < stream->format.Format.nChannels; ++channel)
+            stream->route->input[channel] = (float)read_render_sample(stream, source + channel * sample_size);
+        write_render_frame(stream, destination);
+        source += stream->frame_size;
+        destination += stream->device_frame_size;
     }
 }
 
@@ -1524,7 +1495,6 @@ static UINT32 resample_render_frames(struct audio_stream *stream, const BYTE *so
     UINT32 source_rate = stream->format.Format.nSamplesPerSec;
     UINT32 destination_rate = stream->device_format.Format.nSamplesPerSec;
     UINT source_sample_size = stream->format.Format.wBitsPerSample / 8;
-    UINT destination_sample_size = render_output_sample_size(stream);
     UINT32 frame, output = 0;
     WORD channel;
     UINT64 phase = stream->resample_offset;
@@ -1542,27 +1512,15 @@ static UINT32 resample_render_frames(struct audio_stream *stream, const BYTE *so
         phase += destination_rate;
         while (phase >= source_rate)
         {
-            BYTE *output_frame = destination + (SIZE_T)output++ * stream->device_frame_size;
-
             phase -= source_rate;
-            for (channel = 0; channel < stream->device_format.Format.nChannels; ++channel)
+            for (channel = 0; channel < stream->format.Format.nChannels; ++channel)
             {
-                WORD sources[2] = {0, 0};
-                UINT count = render_channel_sources(stream, channel, &sources[0], &sources[1]);
-                double sum = 0;
-                UINT index;
+                double current = read_render_sample(stream, input + channel * source_sample_size);
+                double previous = stream->render_history[channel];
 
-                for (index = 0; index < count; ++index)
-                {
-                    double current = read_render_sample(stream, input + sources[index] * source_sample_size);
-                    double previous = stream->render_history[sources[index]];
-
-                    sum += previous + (current - previous) * (double)(destination_rate - phase) / destination_rate;
-                }
-
-                write_stream_sample(&stream->device_format, stream->engine_float, output_frame + channel * destination_sample_size,
-                                    count ? sum / count : 0);
+                stream->route->input[channel] = (float)(previous + (current - previous) * (double)(destination_rate - phase) / destination_rate);
             }
+            write_render_frame(stream, destination + (SIZE_T)output++ * stream->device_frame_size);
         }
         for (channel = 0; channel < stream->format.Format.nChannels; ++channel)
             stream->render_history[channel] = read_render_sample(stream, input + channel * source_sample_size);
@@ -2425,6 +2383,7 @@ static HRESULT create_shared_render_transport(
 {
     struct audio_stream *stream;
     HRESULT hr;
+    GUID guid;
 
     stream = calloc(1, sizeof(*stream));
     if (!stream)
@@ -2467,6 +2426,8 @@ static HRESULT create_shared_render_transport(
          FAILED(hr = set_stream_state(stream, KSSTATE_PAUSE))))
         goto failed;
 
+    if (endpoint_device_guid(eRender, endpoint_index, &guid))
+        enhancements_open(&stream->enhancements, &guid, format);
     *transport = stream;
     return S_OK;
 
@@ -2494,6 +2455,7 @@ static void destroy_shared_render_transport(void *transport)
     close_stream_pin(stream);
     if (stream->stop_event)
         CloseHandle(stream->stop_event);
+    enhancements_close(&stream->enhancements);
     reactos_endpoint_volume_release(&stream->endpoint_volume);
     DeleteCriticalSection(&stream->lock);
     free(stream->buffer);
@@ -2618,6 +2580,14 @@ static BOOL shared_render_transport_software_gains(void *transport, float *gains
     return hardware_volume;
 }
 
+static void shared_render_transport_enhance(void *transport, float *samples, UINT32 frames)
+{
+    struct audio_stream *stream = transport;
+
+    enhancements_update(&stream->enhancements, &stream->format);
+    enhancements_process(&stream->enhancements, samples, frames);
+}
+
 static HRESULT request_shared_render_host(DWORD endpoint_index, const WAVEFORMATEXTENSIBLE *format)
 {
     AUDIO_ENGINE_HOST_REQUEST request;
@@ -2677,6 +2647,7 @@ static const struct reactos_render_transport_ops shared_render_transport_ops =
     shared_render_transport_completed_frames,
     shared_render_transport_queue_frames,
     shared_render_transport_software_gains,
+    shared_render_transport_enhance,
     request_shared_render_host,
 };
 
@@ -2692,6 +2663,7 @@ static const struct reactos_render_transport_ops hosted_render_transport_ops =
     shared_render_transport_completed_frames,
     shared_render_transport_queue_frames,
     shared_render_transport_software_gains,
+    shared_render_transport_enhance,
     NULL,
 };
 
@@ -2761,7 +2733,13 @@ static void free_stream(struct audio_stream *stream)
     free(stream->buffer);
     free(stream->device_buffer);
     free(stream->overflow);
+    channel_route_free(stream->route);
     free(stream);
+}
+
+BOOL stream_takes_channels(const GUID *endpoint, EDataFlow flow, WORD channels)
+{
+    return flow == eRender && channels && channels <= SPATIAL_MAX_CHANNELS && headphone_sound_enabled(endpoint);
 }
 
 /* source is the flow of the endpoint: a loopback stream records what a render endpoint plays */
@@ -2782,7 +2760,8 @@ static HRESULT open_stream(struct audio_stream *stream, const struct stream_requ
     if (request->share == AUDCLNT_SHAREMODE_SHARED)
     {
         fill_shared_mix_format(source, stream->index, &mix);
-        if (!shared_render_conversion_supported(request->format, &mix.Format, (request->flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM) != 0))
+        if (!shared_render_conversion_supported(request->format, &mix.Format, (request->flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM) != 0 ||
+                                                (shared_render && stream_takes_channels(&request->endpoint, source, request->format->nChannels))))
             return AUDCLNT_E_UNSUPPORTED_FORMAT;
         engine_float = shared_render || loopback;
         if (engine_float)
@@ -2812,6 +2791,9 @@ static HRESULT open_stream(struct audio_stream *stream, const struct stream_requ
                                                    stream->device_format.Format.nBlockAlign;
         stream->capture_conversion = capture_conversion;
         stream->render_conversion = render_conversion;
+        if (render_conversion && (stream->device_format.Format.nChannels > RENDER_MAX_OUTPUTS ||
+                                  !(stream->route = channel_route_create(&stream->format, &stream->device_format, headphone_sound_enabled(&request->endpoint)))))
+            return E_OUTOFMEMORY;
     }
     def_period = get_default_packet_period(source, stream->index, &stream->device_format.Format);
     stream->period_frames = period_hns_to_frames(def_period, request->format->nSamplesPerSec);
@@ -2851,6 +2833,7 @@ static HRESULT open_stream(struct audio_stream *stream, const struct stream_requ
         hr = reactos_shared_render_create(stream->index, &stream->device_format, device_frames, &shared_render_transport_ops, &stream->shared_render, &capacity);
         if (SUCCEEDED(hr))
         {
+            reactos_shared_render_set_session(stream->shared_render, request->session);
             /* The engine counts device frames; the public buffer counts
              * client frames. Round capacity down and padding up so a buffer
              * accepted by GetBuffer always fits after rate conversion. */
@@ -2885,7 +2868,8 @@ static HRESULT open_stream(struct audio_stream *stream, const struct stream_requ
         if (flow == eCapture)
         {
             fill_shared_mix_format(source, stream->index, &mix);
-            hr = reactos_shared_capture_open_exclusive(stream->index, &mix, &shared_capture_transport_ops, &stream->exclusive_capture);
+            hr = reactos_shared_capture_open_exclusive(stream->index, &mix, &shared_capture_transport_ops, request->priority,
+                                                       &stream->exclusive_capture);
             if (FAILED(hr))
                 return hr;
         }
@@ -2894,8 +2878,15 @@ static HRESULT open_stream(struct audio_stream *stream, const struct stream_requ
             WAVEFORMATEXTENSIBLE engine_format;
 
             fill_shared_mix_format(source, stream->index, &mix);
+            if (!request->priority)
+            {
+                reactos_render_engine_format(&mix, &engine_format);
+                if (reactos_shared_capture_has_loopback_clients(stream->index, &engine_format))
+                    return AUDCLNT_E_DEVICE_IN_USE;
+            }
             copy_wave_format(&engine_format, &mix.Format);
-            hr = reactos_shared_render_open_exclusive(stream->index, &engine_format, &shared_render_transport_ops, &stream->exclusive_render);
+            hr = reactos_shared_render_open_exclusive(stream->index, &engine_format, &shared_render_transport_ops, request->priority,
+                                                      &stream->exclusive_render);
             if (FAILED(hr))
                 return hr;
         }
@@ -4130,7 +4121,7 @@ HRESULT stream_supports_format(const GUID *endpoint, EDataFlow flow, AUDCLNT_SHA
     if (share == AUDCLNT_SHAREMODE_EXCLUSIVE)
         return validate_format(flow, index, format);
     fill_shared_mix_format(flow, index, &mix);
-    return shared_render_conversion_supported(format, &mix.Format, FALSE) ? S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
+    return shared_render_conversion_supported(format, &mix.Format, stream_takes_channels(endpoint, flow, format->nChannels)) ? S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
 }
 
 static void float_mix_format_from_device(WAVEFORMATEXTENSIBLE *fmt)

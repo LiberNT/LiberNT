@@ -40,6 +40,9 @@ __SEH3$_RegisterFrameWithStackLayout:
 
     /* Save the pointer to the alloca frame */
     mov [eax + SEH3_REGISTRATION_FRAME_AllocaFrame], ecx
+    sub ecx, esp
+    mov [eax + SEH3_REGISTRATION_FRAME_LayoutSize], ecx
+    add ecx, esp
 
 .global __SEH3$_RegisterFrame
 __SEH3$_RegisterFrame:
@@ -91,6 +94,9 @@ __SEH3$_RegisterTryLevelWithStackLayout:
 
     /* Save the pointer to the alloca frame */
     mov [eax + SEH3_REGISTRATION_FRAME_AllocaFrame], ecx
+    sub ecx, esp
+    mov [eax + SEH3_REGISTRATION_FRAME_LayoutSize], ecx
+    add ecx, esp
 
 .global __SEH3$_RegisterTryLevel
 __SEH3$_RegisterTryLevel:
@@ -129,6 +135,9 @@ __SEH3$_InvokeEmbeddedFilterFromRegistration:
     push esi
     push edi
 
+    /* A filter can run again, or run inside itself, on the same registration */
+    push dword ptr [eax + SEH3_REGISTRATION_FRAME_AllocaFrame]
+
     /* Save the registration frame pointer */
     push eax
 
@@ -138,9 +147,7 @@ __SEH3$_InvokeEmbeddedFilterFromRegistration:
     mov edi, [eax + SEH3_REGISTRATION_FRAME_Edi]
     mov ebp, [eax + SEH3_REGISTRATION_FRAME_Ebp]
 
-    /* Calculate the size of the temp stack frame region */
-    mov ecx, [eax + SEH3_REGISTRATION_FRAME_AllocaFrame]
-    sub ecx, [eax + SEH3_REGISTRATION_FRAME_Esp]
+    mov ecx, [eax + SEH3_REGISTRATION_FRAME_LayoutSize]
 
     /* Put the return address on the stack */
     .byte 0x68
@@ -171,6 +178,7 @@ __SEH3$_InvokeEmbeddedFilterReturnClang:
     mov [ecx + SEH3_REGISTRATION_FRAME_Esi], esi
     mov [ecx + SEH3_REGISTRATION_FRAME_Edi], edi
     mov [ecx + SEH3_REGISTRATION_FRAME_Ebp], ebp
+    pop dword ptr [ecx + SEH3_REGISTRATION_FRAME_AllocaFrame]
 
     /* Restore the current non-volatiles */
     pop edi
@@ -189,13 +197,13 @@ __SEH3$_InvokeEmbeddedFilter:
     push ebx
     push esi
     push edi
+    push dword ptr [eax + SEH3_REGISTRATION_FRAME_AllocaFrame]
+    push eax
 
     /* Load ebp from the registration invocation */
     mov ebp, [eax + SEH3_REGISTRATION_FRAME_Ebp]
 
-    /* Calculate the size of the temp stack frame region */
-    mov ecx, [eax + SEH3_REGISTRATION_FRAME_AllocaFrame]
-    sub ecx, [eax + SEH3_REGISTRATION_FRAME_Esp]
+    mov ecx, [eax + SEH3_REGISTRATION_FRAME_LayoutSize]
 
     /* Put the return address on the stack */
     .byte 0x68
@@ -215,6 +223,9 @@ __SEH3$_InvokeEmbeddedFilter:
 
     /* We return to this label with a cleaned up stack */
 __SEH3$_InvokeEmbeddedFilterReturn:
+
+    pop ecx
+    pop dword ptr [ecx + SEH3_REGISTRATION_FRAME_AllocaFrame]
 
     /* Restore the current non-volatiles */
     pop edi

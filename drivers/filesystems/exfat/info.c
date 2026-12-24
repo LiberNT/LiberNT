@@ -367,14 +367,19 @@ ExFatSetEndOfFile(
                           FILE_ACTION_MODIFIED);
     }
 
-    if (Result == FR_OK && Fcb->SectionObjectPointers.SharedCacheMap)
+    if (Result == FR_OK)
     {
-        CcSetFileSizes(Ccb->FileObject,
-                       (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
-        if (EndOfFile->QuadPart < OldFileSize.QuadPart)
+        if (Fcb->SectionObjectPointers.SharedCacheMap)
+            CcSetFileSizes(Ccb->FileObject,
+                           (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+        if (EndOfFile->QuadPart < OldFileSize.QuadPart &&
+            Fcb->SectionObjectPointers.DataSectionObject)
         {
+            LARGE_INTEGER FirstPage;
+
+            FirstPage.QuadPart = EndOfFile->QuadPart & ~((LONGLONG)PAGE_SIZE - 1);
             CcPurgeCacheSection(&Fcb->SectionObjectPointers,
-                                EndOfFile,
+                                &FirstPage,
                                 0,
                                 FALSE);
         }

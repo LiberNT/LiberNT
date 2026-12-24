@@ -365,6 +365,7 @@ typedef struct _LIB_UDP_SEND
     u16_t Port;
     const UDP_SEND_CONTROL *Control;
     UCHAR QosTos;
+    ULONG MulticastInterface6;
     NTSTATUS Status;
     err_t Error;
 } LIB_UDP_SEND, *PLIB_UDP_SEND;
@@ -395,6 +396,14 @@ LibUDPSendCallback(void *arg)
         if (!NT_SUCCESS(Send->Status))
             return;
     }
+    else if (Send->MulticastInterface6 && ip6_addr_ismulticast(ip_2_ip6(&Send->Destination)))
+    {
+        Send->Status = LibIP6RoutePktInfo(ip_2_ip6(&pcb->local_ip), Send->MulticastInterface6,
+                                         ip_2_ip6(&Send->Destination), &Netif);
+        if (!NT_SUCCESS(Send->Status))
+            return;
+        ASSERT(Netif != NULL);
+    }
 
     if (Control->DontFragmentSet ? Control->DontFragment : (Send->AddrFile->DF != 0))
     {
@@ -421,7 +430,9 @@ LibUDPSendCallback(void *arg)
     }
     pcb->tos = (u8_t)((QosTos ? QosTos : (Tos & ~3)) | Control->Ecn);
 
-    if (Netif)
+    if (Netif && !Control->PktInfo)
+        Send->Error = udp_sendto_if(pcb, Send->Packet, &Send->Destination, Send->Port, Netif);
+    else if (Netif)
         Send->Error = udp_sendto_if_src(pcb, Send->Packet, &Send->Destination, Send->Port, Netif, &Source);
     else
         Send->Error = udp_sendto(pcb, Send->Packet, &Send->Destination, Send->Port);
@@ -454,6 +465,7 @@ LibUDPSendChunk(PADDRESS_FILE AddrFile, const ip_addr_t *Destination, u16_t Port
     Send.Control = Control;
     LockObject(AddrFile);
     Send.QosTos = AddrFile->QosTos;
+    Send.MulticastInterface6 = AddrFile->MulticastInterface6;
     UnlockObject(AddrFile);
     Send.Status = STATUS_SUCCESS;
     Send.Error = ERR_OK;

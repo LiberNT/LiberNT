@@ -226,6 +226,25 @@ public:
 };
 
 /* The owner serializes the calls. */
+static inline void DxgiWaitVBlanks(HWND window, UINT count)
+{
+    MONITORINFOEXW info = {};
+    info.cbSize = sizeof(info);
+    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
+    if (!monitor || !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&info))) return;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
+    lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return;
+    D3DKMT_WAITFORVERTICALBLANKEVENT wait = {};
+    wait.hAdapter = open.hAdapter;
+    wait.VidPnSourceId = open.VidPnSourceId;
+    for (UINT i = 0; i < count; ++i)
+        if (D3DKMTWaitForVerticalBlankEvent(&wait) < 0) break;
+    D3DKMT_CLOSEADAPTER close = {};
+    close.hAdapter = open.hAdapter;
+    D3DKMTCloseAdapter(&close);
+}
+
 class DxgiFrameStatistics
 {
     enum { HISTORY = 64 };

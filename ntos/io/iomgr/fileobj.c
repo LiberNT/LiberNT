@@ -356,7 +356,10 @@ IopQueryNameInternal(
         (FileObject->FileName.Length != 0 && FileObject->Vpb != NULL))
     {
         if (FileObject->Flags & FO_SYNCHRONOUS_IO)
+        {
+            KeEnterCriticalRegion();
             (VOID)IopAcquireFileObjectLock(FileObject, KernelMode, FALSE, &LockFailed);
+        }
 
         Status = IopQueryFileSystemName(FileObject, &FileSystemName);
 
@@ -1138,6 +1141,7 @@ IopAcquireFileObjectLock(
     NTSTATUS Status;
 
     PAGED_CODE();
+    ASSERT(KeAreApcsDisabled());
 
     ObReferenceObject(FileObject);
     InterlockedIncrement((PLONG)&FileObject->Waiters);

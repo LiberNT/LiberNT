@@ -15,6 +15,7 @@ typedef struct _CC_NT_MOVE
     ULONG64 BaseOffset;
     BOOLEAN ToCache;
     BOOLEAN Zero;
+    ULONG64 ZeroLimit;
 } CC_NT_MOVE, *PCC_NT_MOVE;
 
 static
@@ -34,7 +35,10 @@ CcNtMove(
     _SEH2_TRY
     {
         if (Move->Zero)
-            RtlZeroMemory(CacheAddress, Length);
+        {
+            if (FileOffset < Move->ZeroLimit)
+                RtlZeroMemory(CacheAddress, (SIZE_T)min((ULONG64)Length, Move->ZeroLimit - FileOffset));
+        }
         else if (Move->ToCache)
             RtlCopyMemory(CacheAddress, Move->Buffer + (FileOffset - Move->BaseOffset), Length);
         else
@@ -330,7 +334,7 @@ CcZeroData(
 
     if (NtMap != NULL)
     {
-        CC_NT_MOVE Move = { NULL, Start, TRUE, TRUE };
+        CC_NT_MOVE Move = { NULL, Start, TRUE, TRUE, NtMap->Map.ValidDataLength };
 
         if (!Wait)
         {

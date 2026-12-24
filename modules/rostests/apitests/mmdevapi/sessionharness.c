@@ -10,7 +10,7 @@
 #include <strsafe.h>
 
 static const WCHAR TestRegistryName[] =
-    L"Local\\LiberNT.CoreAudio.SessionRegistry.v3";
+    L"Local\\LiberNT.CoreAudio.SessionRegistry.v4";
 
 typedef struct _TEST_ENDPOINT
 {

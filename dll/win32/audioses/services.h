@@ -11,4 +11,4 @@ HRESULT AudioClient_Create(const struct endpoint *endpoint, IMMDevice *device, I
 HRESULT AudioEndpointVolume_Create(const struct endpoint *endpoint, IAudioEndpointVolumeEx **volume);
 HRESULT AudioEndpointMeter_Create(IMMDevice *device, void **meter);
 HRESULT AudioSessionManager_Create(IMMDevice *device, IAudioSessionManager2 **manager);
-HRESULT SpatialAudioClient_Create(IMMDevice *device, ISpatialAudioClient **client);
+HRESULT SpatialAudioClient_Create(const struct endpoint *endpoint, IMMDevice *device, ISpatialAudioClient **client);

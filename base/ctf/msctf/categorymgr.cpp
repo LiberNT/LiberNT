@@ -567,32 +567,7 @@ STDMETHODIMP CCategoryMgr::RegisterGUID(
     if (!pguidatom)
         return E_INVALIDARG;
 
-    DWORD dwCookieId = 0, dwEnumIndex = 0;
-    do
-    {
-        dwCookieId = enumerate_Cookie(COOKIE_MAGIC_GUIDATOM, &dwEnumIndex);
-        if (dwCookieId && rguid == *(const GUID *)get_Cookie_data(dwCookieId))
-        {
-            *pguidatom = dwCookieId;
-            return S_OK;
-        }
-    } while (dwCookieId != 0);
-
-    GUID *pNewGuid = (GUID *)cicMemAlloc(sizeof(GUID));
-    if (!pNewGuid)
-        return E_OUTOFMEMORY;
-
-    *pNewGuid = rguid;
-
-    dwCookieId = generate_Cookie(COOKIE_MAGIC_GUIDATOM, pNewGuid);
-    if (dwCookieId == 0)
-    {
-        cicMemFree(pNewGuid);
-        return E_FAIL;
-    }
-
-    *pguidatom = dwCookieId;
-    return S_OK;
+    return generate_guid_Cookie(COOKIE_MAGIC_GUIDATOM, rguid, pguidatom);
 }
 
 STDMETHODIMP CCategoryMgr::GetGUID(

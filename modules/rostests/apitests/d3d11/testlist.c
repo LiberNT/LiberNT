@@ -18,6 +18,7 @@ extern void func_fence_flags(void);
 extern void func_fence_order(void);
 extern void func_format_rules(void);
 extern void func_device_commit(void);
+extern void func_copy_bounds(void);
 extern void func_coverage(void);
 extern void func_depth_views(void);
 extern void func_destroy_queued(void);
@@ -123,6 +124,7 @@ const struct test winetest_testlist[] =
     { "fence_order", func_fence_order },
     { "format_rules", func_format_rules },
     { "device_commit", func_device_commit },
+    { "copy_bounds", func_copy_bounds },
     { "coverage", func_coverage },
     { "depth_views", func_depth_views },
     { "destroy_queued", func_destroy_queued },

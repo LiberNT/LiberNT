@@ -8261,10 +8261,12 @@ DxgkpVidMmWaitForAllocationReferences(
     for (;;)
     {
         BOOLEAN Outstanding = FALSE;
+        ULONGLONG Elapsed;
         KIRQL OldIrql;
         ULONG Node;
 
         DxgkRetireCompletedDmaBuffers(Adapter);
+        Elapsed = KeQueryInterruptTime() - StartTime;
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
         /*
          * D3DKMTDestroyAllocation2 without AssumeNotInUse defers destruction
@@ -8319,7 +8321,7 @@ DxgkpVidMmWaitForAllocationReferences(
             return STATUS_SUCCESS;
         if (InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
             return STATUS_DEVICE_REMOVED;
-        if (KeQueryInterruptTime() - StartTime >= (ULONGLONG)TimeoutMs * 10000)
+        if (Elapsed >= (ULONGLONG)TimeoutMs * 10000)
             break;
         KeDelayExecutionThread(KernelMode, FALSE, &Interval);
     }
@@ -12378,8 +12380,10 @@ DxgkVidMmWaitForSubmissionSequence(
     {
         KIRQL OldIrql;
         BOOLEAN Outstanding = FALSE;
+        ULONGLONG Elapsed;
         NTSTATUS Status = STATUS_SUCCESS;
 
+        Elapsed = KeQueryInterruptTime() - StartTime;
         KeAcquireSpinLock(&Allocation->TrackedSubmissionLock, &OldIrql);
         if (Allocation->TrackedSubmissionFailureSequence != 0 &&
             Allocation->TrackedSubmissionFailureSequence <= Sequence)
@@ -12400,7 +12404,7 @@ DxgkVidMmWaitForSubmissionSequence(
         if (Adapter->MiniportDeviceStopped ||
             InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
             return STATUS_DEVICE_REMOVED;
-        if (KeQueryInterruptTime() - StartTime >=
+        if (Elapsed >=
             (ULONGLONG)DXGKP_VIDMM_LOCK_REFERENCE_TIMEOUT_MS * 10000ULL)
             return STATUS_GRAPHICS_ALLOCATION_BUSY;
         DxgkRetireCompletedDmaBuffers(Adapter);
@@ -12440,6 +12444,7 @@ DxgkVidMmWaitForTrackedSubmissionsEx(
     for (;;)
     {
         BOOLEAN Outstanding = FALSE;
+        ULONGLONG Elapsed;
         KIRQL OldIrql;
         ULONG Node;
 
@@ -12447,6 +12452,7 @@ DxgkVidMmWaitForTrackedSubmissionsEx(
          * The allocation stamps name the physical backing, so an OpenResource
          * alias waits for work submitted by another device or process too. */
         DxgkRetireCompletedDmaBuffers(Adapter);
+        Elapsed = KeQueryInterruptTime() - StartTime;
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
         if (Allocation->LastRefEpoch ==
             InterlockedCompareExchange(
@@ -12477,7 +12483,7 @@ DxgkVidMmWaitForTrackedSubmissionsEx(
         {
             return STATUS_DEVICE_REMOVED;
         }
-        if (KeQueryInterruptTime() - StartTime >=
+        if (Elapsed >=
             (ULONGLONG)DXGKP_VIDMM_LOCK_REFERENCE_TIMEOUT_MS * 10000ULL)
         {
             return STATUS_GRAPHICS_ALLOCATION_BUSY;

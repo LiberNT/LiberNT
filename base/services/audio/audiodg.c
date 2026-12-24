@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Audio Services
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Plays a shared render endpoint for the programs of a session that may not open the device
+ * PURPOSE:     Plays a shared render endpoint, or what a capture endpoint records, for the programs of a session
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -10,6 +10,7 @@
 #include <winbase.h>
 #include <wingdi.h>
 #include <mmreg.h>
+#include <objbase.h>
 #include <ks.h>
 #include <ksmedia.h>
 #include <libernt/audioenginehost.h>
@@ -37,6 +38,30 @@ ReadHex(PCWSTR Text, PBYTE Data, SIZE_T Size)
     return TRUE;
 }
 
+static HRESULT
+Listen(WCHAR **Arguments)
+{
+    PAUDIO_LISTEN_ROUTINE Routine;
+    HMODULE Module;
+    HANDLE Stop[2];
+    GUID Endpoint;
+    HRESULT hr;
+
+    hr = CLSIDFromString(Arguments[1], &Endpoint);
+    if (FAILED(hr))
+        return hr;
+    Module = LoadLibraryW(L"audioses.dll");
+    Routine = Module ? (PAUDIO_LISTEN_ROUTINE)GetProcAddress(Module, AUDIO_LISTEN_ENTRY) : NULL;
+    Stop[0] = OpenEventW(SYNCHRONIZE, FALSE, Arguments[0]);
+    Stop[1] = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(Arguments[2], NULL, 10));
+    hr = Routine && Stop[0] && Stop[1] ? Routine(&Endpoint, Stop) : HRESULT_FROM_WIN32(GetLastError());
+    if (Stop[0])
+        CloseHandle(Stop[0]);
+    if (Stop[1])
+        CloseHandle(Stop[1]);
+    return hr;
+}
+
 int
 wmain(int argc, WCHAR **argv)
 {
@@ -48,6 +73,8 @@ wmain(int argc, WCHAR **argv)
     PWSTR End;
     HRESULT hr;
 
+    if (argc == 5 && !wcscmp(argv[1], L"listen"))
+        return Listen(argv + 2);
     if (argc != 4)
         return E_INVALIDARG;
     SessionId = wcstoul(argv[1], &End, 10);

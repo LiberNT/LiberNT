@@ -7,6 +7,7 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     atl100
     atlthunk
     d3d8thk
+    softgpud3d9
     difxapi
     dmusic
     dplayx

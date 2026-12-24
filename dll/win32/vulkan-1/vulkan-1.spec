@@ -114,6 +114,7 @@
 @ stdcall vkCreateFence(ptr ptr ptr ptr)
 @ stdcall vkCreateFramebuffer(ptr ptr ptr ptr)
 @ stdcall vkCreateGraphicsPipelines(ptr int64 long ptr ptr ptr)
+@ stdcall vkCreateHeadlessSurfaceEXT(ptr ptr ptr ptr)
 @ stdcall vkCreateImage(ptr ptr ptr ptr)
 @ stdcall vkCreateImageView(ptr ptr ptr ptr)
 @ stdcall vkCreateInstance(ptr ptr ptr)
@@ -185,7 +186,9 @@
 @ stdcall vkGetDeviceProcAddr(ptr str)
 @ stdcall vkGetDeviceQueue(ptr long long ptr)
 @ stdcall vkGetDeviceQueue2(ptr ptr ptr)
+@ stdcall vkGetDisplayModeProperties2KHR(ptr int64 ptr ptr)
 @ stdcall vkGetDisplayModePropertiesKHR(ptr int64 ptr ptr)
+@ stdcall vkGetDisplayPlaneCapabilities2KHR(ptr ptr ptr)
 @ stdcall vkGetDisplayPlaneCapabilitiesKHR(ptr int64 long ptr)
 @ stdcall vkGetDisplayPlaneSupportedDisplaysKHR(ptr long ptr ptr)
 @ stdcall vkGetEventStatus(ptr int64)
@@ -197,7 +200,9 @@
 @ stdcall vkGetImageSubresourceLayout(ptr int64 ptr ptr)
 @ stdcall vkGetImageSubresourceLayout2(ptr int64 ptr ptr)
 @ stdcall vkGetInstanceProcAddr(ptr str)
+@ stdcall vkGetPhysicalDeviceDisplayPlaneProperties2KHR(ptr ptr ptr)
 @ stdcall vkGetPhysicalDeviceDisplayPlanePropertiesKHR(ptr ptr ptr)
+@ stdcall vkGetPhysicalDeviceDisplayProperties2KHR(ptr ptr ptr)
 @ stdcall vkGetPhysicalDeviceDisplayPropertiesKHR(ptr ptr ptr)
 @ stdcall vkGetPhysicalDeviceExternalBufferProperties(ptr ptr ptr)
 @ stdcall vkGetPhysicalDeviceExternalFenceProperties(ptr ptr ptr)
@@ -258,5 +263,3 @@
 @ stdcall vkUpdateDescriptorSets(ptr long ptr long ptr)
 @ stdcall vkWaitForFences(ptr long ptr long int64)
 @ stdcall vkWaitSemaphores(ptr ptr int64)
-@ stub vkGetCommandPoolMemoryConsumption
-@ stub vkGetFaultData

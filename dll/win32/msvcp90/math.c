@@ -71,6 +71,19 @@ const float   _FEps = FLT_EPSILON;
 const double  _Eps  = DBL_EPSILON;
 const LDOUBLE _LEps = LDBL_EPSILON;
 
+#if defined(__LIBERNT__) && _MSVCP_VER == 60
+const DWORD     _FRteps = 0x39800000;
+const DWORD     _FXbig  = 0x41000000;
+const ULONGLONG _Rteps  = (ULONGLONG)0x3e400000 << 32;
+const ULONGLONG _Xbig   = (ULONGLONG)0x40320000 << 32;
+const ULONGLONG _LRteps = (ULONGLONG)0x3e400000 << 32;
+const ULONGLONG _LXbig  = (ULONGLONG)0x40320000 << 32;
+
+/* ?_Cl@?5???$log@N@std@@YA?AV?$complex@N@1@ABV21@@Z@4NB */
+/* ?_Cl@?5???$log@N@std@@YA?AV?$complex@N@1@AEBV21@@Z@4NB */
+const ULONGLONG std_complex_double_log_Cl[2] = { 0x3eb7f7d1cf79abcaULL, 0x3ff6a09e667f3bcdULL };
+#endif
+
 /* ?digits10@?$numeric_limits@C@std@@2HB -> public: static int const std::numeric_limits<signed char>::digits10 */
 const int std_numeric_limits_signed_char_digits10 = 2;
 

@@ -67,6 +67,7 @@ list(APPEND SOURCE
     RtlEncodableLength.c
     RtlUserHeapBoundary.c
     ThreadLastSystemCall.c
+    ExitedProcess.c
     LdrSystemDllRelocation.c
     CurrentDirectoryBlock.c
     RtlCreateUserProcessCurrentDirectory.c
@@ -349,6 +350,7 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemModuleInfoEx.c
     SystemProcessAccess.c
     SystemProcessCounters.c
     SystemProcessProtection.c
@@ -369,13 +371,15 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
 endif()
 
 if(ARCH STREQUAL "i386")
+    list(APPEND SOURCE DebuggerDeclinedContext.c SimdExceptionCode.c Wow64GsSelector.c)
+    set_source_files_properties(SimdExceptionCode.c PROPERTIES COMPILE_OPTIONS "-msse")
     add_asm_files(ntdll_apitest_asm
         ../crt/i386/setjmp_helper.s
         i386/NtContinue.S
         i386/NtCreateThread.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SimdExceptionCode.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
         amd64/LdrScp.S

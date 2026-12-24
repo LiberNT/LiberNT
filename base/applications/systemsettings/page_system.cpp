@@ -1188,7 +1188,7 @@ BuildDisplay(PageBuilder &page)
                     {
                         DEVMODEW mode = current;
                         mode.dmDisplayFrequency = frequencies[index];
-                        mode.dmFields = DM_DISPLAYFREQUENCY;
+                        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
                         ApplyDisplayMode(host->Window(), device, mode);
                     }).Enabled = options.size() > 1;
     }

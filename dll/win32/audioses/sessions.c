@@ -13,6 +13,7 @@
 #include <windef.h>
 #include <winbase.h>
 #include <wingdi.h>
+#include <winreg.h>
 #include <mmsystem.h>
 #include <mmreg.h>
 #include <objbase.h>
@@ -47,8 +48,8 @@ struct audio_session
     struct audio_session *next;
     struct reactos_audio_session_id id;
     IMMDevice *device;
-    GUID grouping;
     INT running;
+    INT calls;
     struct event_client *clients;
 };
 
@@ -90,7 +91,7 @@ struct session_list
 
 struct session_event
 {
-    enum { NAME_CHANGED, ICON_CHANGED, VOLUME_CHANGED, CHANNELS_CHANGED, GROUPING_CHANGED, STATE_CHANGED } kind;
+    enum session_event_kind kind;
     const WCHAR *text;
     const struct reactos_audio_session_snapshot *snapshot;
     DWORD channel;
@@ -99,7 +100,7 @@ struct session_event
     const GUID *context;
 };
 
-/* Protects the lists of sessions and managers, the references of sessions and controls, the clients, the grouping and the running streams */
+/* Protects the lists of sessions and managers, the references of sessions and controls, the clients and the running streams */
 static SRWLOCK sessions_lock = SRWLOCK_INIT;
 static struct audio_session *sessions;
 static struct session_manager *managers;
@@ -157,11 +158,13 @@ static void call_events(IAudioSessionEvents *events, const struct session_event 
         case STATE_CHANGED:
             IAudioSessionEvents_OnStateChanged(events, event->state);
             break;
+        case SESSION_CREATED:
+            assert(FALSE);
+            break;
     }
 }
 
-/* TODO: report the changes that other processes make */
-static void send_event(struct audio_session *session, const struct session_event *event)
+static void deliver_event(struct audio_session *session, const struct session_event *event)
 {
     IAudioSessionEvents **targets = NULL;
     struct event_client *client;
@@ -189,6 +192,50 @@ static void send_event(struct audio_session *session, const struct session_event
         IAudioSessionEvents_Release(targets[i]);
     }
     free(targets);
+}
+
+static void announce_event(struct audio_session *session, const struct session_event *event)
+{
+    struct shared_session_event *shared = calloc(1, sizeof(*shared));
+    WCHAR *endpoint;
+
+    if (!shared)
+        return;
+    if (FAILED(IMMDevice_GetId(session->device, &endpoint)))
+    {
+        free(shared);
+        return;
+    }
+    lstrcpynW(shared->endpoint, endpoint, ARRAYSIZE(shared->endpoint));
+    CoTaskMemFree(endpoint);
+    shared->kind = event->kind;
+    shared->id = session->id;
+    if (event->text)
+        lstrcpynW(shared->text, event->text, ARRAYSIZE(shared->text));
+    if (event->snapshot)
+    {
+        shared->master = event->snapshot->master_volume;
+        shared->mute = event->snapshot->mute;
+        shared->levels = event->snapshot->channel_count;
+        CopyMemory(shared->channel_levels, event->snapshot->channel_volumes, sizeof(shared->channel_levels));
+    }
+    shared->channel = event->channel;
+    shared->state = event->state;
+    if (event->grouping)
+        shared->grouping = *event->grouping;
+    if (event->context)
+    {
+        shared->context = *event->context;
+        shared->has_context = TRUE;
+    }
+    session_notify_announce(shared);
+    free(shared);
+}
+
+static void send_event(struct audio_session *session, const struct session_event *event)
+{
+    deliver_event(session, event);
+    announce_event(session, event);
 }
 
 static struct session_control *control_from_interface(IAudioSessionControl2 *iface)
@@ -329,30 +376,31 @@ static HRESULT WINAPI control_SetIconPath(IAudioSessionControl2 *iface, const WC
     return set_text(session_from_control(iface), path, TRUE, context);
 }
 
-/* FIXME: the grouping stays in this process; the registry has a field for it, but no routine that sets it */
 static HRESULT WINAPI control_GetGroupingParam(IAudioSessionControl2 *iface, GUID *grouping)
 {
+    struct reactos_audio_session_snapshot snapshot;
+    HRESULT hr;
+
     if (!grouping)
         return NULL_REFERENCE;
-    AcquireSRWLockShared(&sessions_lock);
-    *grouping = session_from_control(iface)->grouping;
-    ReleaseSRWLockShared(&sessions_lock);
-    return S_OK;
+    if (SUCCEEDED(hr = reactos_audio_session_read(&session_from_control(iface)->id, 0, &snapshot)))
+        *grouping = snapshot.grouping_param;
+    return hr;
 }
 
 static HRESULT WINAPI control_SetGroupingParam(IAudioSessionControl2 *iface, const GUID *grouping, const GUID *context)
 {
     struct audio_session *session = session_from_control(iface);
+    struct reactos_audio_session_snapshot snapshot;
     struct session_event event = { GROUPING_CHANGED };
-    BOOL changed;
+    HRESULT hr;
 
     if (!grouping)
         return NULL_REFERENCE;
-    AcquireSRWLockExclusive(&sessions_lock);
-    changed = !IsEqualGUID(&session->grouping, grouping);
-    session->grouping = *grouping;
-    ReleaseSRWLockExclusive(&sessions_lock);
-    if (changed)
+    if (FAILED(hr = reactos_audio_session_read(&session->id, 0, &snapshot)) ||
+        FAILED(hr = reactos_audio_session_set_grouping(&session->id, grouping)))
+        return hr;
+    if (!IsEqualGUID(&snapshot.grouping_param, grouping))
     {
         event.grouping = grouping;
         event.context = context;
@@ -376,6 +424,7 @@ static HRESULT WINAPI control_RegisterAudioSessionNotification(IAudioSessionCont
     client->next = session->clients;
     session->clients = client;
     ReleaseSRWLockExclusive(&sessions_lock);
+    session_notify_listen();
     return S_OK;
 }
 
@@ -474,7 +523,7 @@ static HRESULT WINAPI control_IsSystemSoundsSession(IAudioSessionControl2 *iface
 
 static HRESULT WINAPI control_SetDuckingPreference(IAudioSessionControl2 *iface, BOOL opt_out)
 {
-    /* Nothing lowers a session for a call yet, which is what a program asks for here */
+    /* Windows 11 lowers the session during a call either way */
     return S_OK;
 }
 
@@ -806,13 +855,11 @@ static const IAudioMeterInformationVtbl meter_vtbl =
     meter_QueryHardwareSupport
 };
 
-/* Finds the object of a session, or makes it. created tells whether this process sees the session for the first time. */
-static HRESULT get_session(IMMDevice *device, const struct reactos_audio_session_id *id, struct audio_session **result, BOOL *created)
+static HRESULT get_session(IMMDevice *device, const struct reactos_audio_session_id *id, struct audio_session **result)
 {
     struct audio_session *session, *fresh;
 
     *result = NULL;
-    *created = FALSE;
     if (!(fresh = calloc(1, sizeof(*fresh))))
         return E_OUTOFMEMORY;
     AcquireSRWLockExclusive(&sessions_lock);
@@ -829,13 +876,10 @@ static HRESULT get_session(IMMDevice *device, const struct reactos_audio_session
         fresh = NULL;
         session->references = 1;
         session->id = *id;
-        /* Every session starts in a group of its own, although the documentation says GUID_NULL */
-        CoCreateGuid(&session->grouping);
         session->device = device;
         IMMDevice_AddRef(device);
         session->next = sessions;
         sessions = session;
-        *created = TRUE;
     }
     ReleaseSRWLockExclusive(&sessions_lock);
     free(fresh);
@@ -903,7 +947,6 @@ HRESULT session_get_stream_control(struct audio_session *session, IUnknown *owne
     return hr;
 }
 
-/* TODO: report the sessions that other processes make */
 static void report_new_session(struct audio_session *session)
 {
     IAudioSessionNotification **targets = NULL;
@@ -946,19 +989,93 @@ static void report_new_session(struct audio_session *session)
     free(targets);
 }
 
+static void deliver_new_session(const struct shared_session_event *event)
+{
+    struct session_manager *manager;
+    struct audio_session *session;
+    IMMDevice *device = NULL;
+    WCHAR *endpoint;
+
+    AcquireSRWLockShared(&sessions_lock);
+    for (manager = managers; manager && !device; manager = manager->next)
+    {
+        if (!manager->clients || FAILED(IMMDevice_GetId(manager->device, &endpoint)))
+            continue;
+        if (!lstrcmpW(endpoint, event->endpoint))
+        {
+            device = manager->device;
+            IMMDevice_AddRef(device);
+        }
+        CoTaskMemFree(endpoint);
+    }
+    ReleaseSRWLockShared(&sessions_lock);
+    if (!device)
+        return;
+    if (SUCCEEDED(get_session(device, &event->id, &session)))
+    {
+        report_new_session(session);
+        session_release(session);
+    }
+    IMMDevice_Release(device);
+}
+
+void session_deliver_event(const struct shared_session_event *shared)
+{
+    struct reactos_audio_session_snapshot snapshot;
+    struct session_event event = { shared->kind };
+    struct audio_session *session;
+
+    if (shared->kind == SESSION_CREATED)
+    {
+        deliver_new_session(shared);
+        return;
+    }
+    if (shared->kind < NAME_CHANGED || shared->kind > STATE_CHANGED)
+        return;
+    AcquireSRWLockExclusive(&sessions_lock);
+    for (session = sessions; session; session = session->next)
+    {
+        if (session->id.slot == shared->id.slot && IsEqualGUID(&session->id.instance_guid, &shared->id.instance_guid))
+        {
+            session->references++;
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&sessions_lock);
+    if (!session)
+        return;
+    ZeroMemory(&snapshot, sizeof(snapshot));
+    snapshot.master_volume = shared->master;
+    snapshot.mute = shared->mute;
+    snapshot.channel_count = shared->levels;
+    CopyMemory(snapshot.channel_volumes, shared->channel_levels, sizeof(snapshot.channel_volumes));
+    event.text = shared->text;
+    event.snapshot = &snapshot;
+    event.channel = shared->channel;
+    event.grouping = &shared->grouping;
+    event.state = shared->state;
+    event.context = shared->has_context ? &shared->context : NULL;
+    deliver_event(session, &event);
+    session_release(session);
+}
+
 HRESULT session_open(IMMDevice *device, const GUID *guid, UINT32 channels, DWORD flags, struct audio_session **session)
 {
     struct reactos_audio_session_snapshot snapshot;
     struct reactos_audio_session_id id;
-    BOOL created;
     HRESULT hr;
 
     *session = NULL;
     if (FAILED(hr = reactos_audio_session_register_flags(device, guid ? guid : &GUID_NULL, channels, flags, &id, &snapshot)) ||
-        FAILED(hr = get_session(device, &id, session, &created)))
+        FAILED(hr = get_session(device, &id, session)))
         return hr;
-    if (created)
+    if (snapshot.fresh)
+    {
+        struct session_event event = { SESSION_CREATED };
+
         report_new_session(*session);
+        announce_event(*session, &event);
+    }
     return S_OK;
 }
 
@@ -981,6 +1098,7 @@ void session_release(struct audio_session *session)
     if (references)
         return;
     assert(!session->running);
+    assert(!session->calls);
     while ((client = session->clients))
     {
         session->clients = client->next;
@@ -991,10 +1109,34 @@ void session_release(struct audio_session *session)
     free(session);
 }
 
-static void change_running(struct audio_session *session, BOOL start)
+/* What the user leaves to the other sounds during a call; Windows 11 takes 18 and 6 dB */
+static float read_call_level(void)
+{
+    enum { DUCK_MUTE, DUCK_MOST, DUCK_HALF, DUCK_NOTHING };
+    DWORD preference = DUCK_MOST, size = sizeof(preference);
+
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Multimedia\\Audio", L"UserDuckingPreference", RRF_RT_REG_DWORD, NULL,
+                 &preference, &size);
+    return preference == DUCK_MUTE ? 0.0f : preference == DUCK_HALF ? 0.501187f : preference == DUCK_NOTHING ? 1.0f : 0.125893f;
+}
+
+static void change_call(struct audio_session *session, BOOL start)
+{
+    WCHAR *identifier;
+    UINT32 count;
+
+    if (FAILED(reactos_audio_session_set_call(&session->id, start, start ? read_call_level() : 1.0f, &count)) ||
+        FAILED(get_identifier(session, TRUE, &identifier)))
+        return;
+    assert(!start || count);
+    duck_notify_announce(identifier, start ? count : 0);
+    CoTaskMemFree(identifier);
+}
+
+static void change_running(struct audio_session *session, BOOL start, BOOL call)
 {
     struct session_event event = { STATE_CHANGED };
-    BOOL changed;
+    BOOL changed, call_changed = FALSE;
 
     event.state = start ? AudioSessionStateActive : AudioSessionStateInactive;
     AcquireSRWLockExclusive(&sessions_lock);
@@ -1002,19 +1144,23 @@ static void change_running(struct audio_session *session, BOOL start)
     changed = start ? ++session->running == 1 : --session->running == 0;
     if (changed)
         reactos_audio_session_set_state(&session->id, event.state);
+    if (call)
+        call_changed = start ? ++session->calls == 1 : --session->calls == 0;
     ReleaseSRWLockExclusive(&sessions_lock);
     if (changed)
         send_event(session, &event);
+    if (call_changed)
+        change_call(session, start);
 }
 
-void session_stream_started(struct audio_session *session)
+void session_stream_started(struct audio_session *session, BOOL call)
 {
-    change_running(session, TRUE);
+    change_running(session, TRUE, call);
 }
 
-void session_stream_stopped(struct audio_session *session)
+void session_stream_stopped(struct audio_session *session, BOOL call)
 {
-    change_running(session, FALSE);
+    change_running(session, FALSE, call);
 }
 
 HRESULT session_get_levels(struct audio_session *session, LONG *generation, float *master, BOOL *mute, float *channels, UINT32 count)
@@ -1031,6 +1177,11 @@ HRESULT session_get_levels(struct audio_session *session, LONG *generation, floa
     for (i = 0; i < count; i++)
         channels[i] = i < snapshot.channel_count ? snapshot.channel_volumes[i] : 1.0f;
     return S_OK;
+}
+
+UINT32 session_get_slot(const struct audio_session *session)
+{
+    return session->id.slot;
 }
 
 void session_report_peak(struct audio_session *session, float peak)
@@ -1140,6 +1291,7 @@ static ULONG WINAPI manager_Release(IAudioSessionManager2 *iface)
         IAudioSessionNotification_Release(client->notification);
         free(client);
     }
+    duck_notify_unregister_all(manager);
     IMMDevice_Release(manager->device);
     free(manager);
     return 0;
@@ -1190,7 +1342,6 @@ static HRESULT WINAPI manager_GetSessionEnumerator(IAudioSessionManager2 *iface,
     struct audio_session *session;
     struct session_list *list;
     int count = 0, i;
-    BOOL created;
     HRESULT hr;
 
     if (!enumerator)
@@ -1207,7 +1358,7 @@ static HRESULT WINAPI manager_GetSessionEnumerator(IAudioSessionManager2 *iface,
     list->references = 1;
     for (i = 0; i < count && SUCCEEDED(hr); i++)
     {
-        if (FAILED(hr = get_session(manager->device, &ids[i], &session, &created)))
+        if (FAILED(hr = get_session(manager->device, &ids[i], &session)))
             break;
         if (SUCCEEDED(hr = session_get_control(session, &IID_IAudioSessionControl, (void **)&list->controls[list->count])))
             list->count++;
@@ -1238,6 +1389,7 @@ static HRESULT WINAPI manager_RegisterSessionNotification(IAudioSessionManager2 
     client->next = manager->clients;
     manager->clients = client;
     ReleaseSRWLockExclusive(&sessions_lock);
+    session_notify_listen();
     return S_OK;
 }
 
@@ -1261,15 +1413,15 @@ static HRESULT WINAPI manager_UnregisterSessionNotification(IAudioSessionManager
     return S_OK;
 }
 
-/* TODO: lower the other sessions during a call, and tell these clients */
+/* Every client hears of every call, whatever the session is */
 static HRESULT WINAPI manager_RegisterDuckNotification(IAudioSessionManager2 *iface, const WCHAR *session, IAudioVolumeDuckNotification *notification)
 {
-    return notification ? S_OK : E_POINTER;
+    return notification ? duck_notify_register(manager_from_interface(iface), notification) : E_POINTER;
 }
 
 static HRESULT WINAPI manager_UnregisterDuckNotification(IAudioSessionManager2 *iface, IAudioVolumeDuckNotification *notification)
 {
-    return notification ? S_OK : E_POINTER;
+    return notification ? duck_notify_unregister(manager_from_interface(iface), notification) : E_POINTER;
 }
 
 static const IAudioSessionManager2Vtbl manager_vtbl =

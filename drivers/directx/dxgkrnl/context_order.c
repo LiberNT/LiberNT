@@ -1087,8 +1087,8 @@ NTSTATUS DxgkContextOrderAdmitSignal(_In_reads_(ContextCount) PDXGKRNL_CONTEXT c
     }
 }
 
-NTSTATUS
-DxgkContextOrderAdmitCompletion(
+static NTSTATUS
+DxgkpContextOrderAdmitCompletionOnce(
     _Inout_ PDXGKRNL_CONTEXT Context,
     _Inout_ PVOID CallbackContext,
     _In_ PDXGK_CONTEXT_ORDER_COMPLETION_ROUTINE CompletionRoutine,
@@ -1168,6 +1168,34 @@ Failure:
     Operation->CompletionReleaseRoutine = NULL;
     DxgkpContextOrderFreeUnpublishedOperation(Operation);
     return Status;
+}
+
+NTSTATUS
+DxgkContextOrderAdmitCompletion(
+    _Inout_ PDXGKRNL_CONTEXT Context,
+    _Inout_ PVOID CallbackContext,
+    _In_ PDXGK_CONTEXT_ORDER_COMPLETION_ROUTINE CompletionRoutine,
+    _In_ PDXGK_CONTEXT_ORDER_COMPLETION_RELEASE_ROUTINE ReleaseRoutine)
+{
+    ULONGLONG Deadline = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    for (;;)
+    {
+        Status = DxgkpContextOrderAdmitCompletionOnce(Context, CallbackContext, CompletionRoutine, ReleaseRoutine);
+        if (Status != STATUS_DEVICE_BUSY ||
+            (Context->Device->Adapter != NULL &&
+             Context->Device->Adapter->KmdTransactionOwnerThread == PsGetCurrentThread()))
+        {
+            return Status;
+        }
+        if (Deadline == 0)
+            Deadline = KeQueryInterruptTime() + (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
+        Status = DxgkContextOrderWaitForRoom(Context, Deadline);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
 }
 
 VOID DxgkContextOrderScheduleReferenced(_Inout_ PDXGKRNL_CONTEXT Context)

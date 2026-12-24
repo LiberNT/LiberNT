@@ -300,6 +300,7 @@ Ext4SetFileSize(
 {
     PEXT4_VCB Vcb = Fcb->Vcb;
     ULONGLONG OldSize = (ULONGLONG)Fcb->Header.FileSize.QuadPart;
+    LARGE_INTEGER LastPage;
     NTSTATUS Status;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Fcb->MainResource));
@@ -309,12 +310,20 @@ Ext4SetFileSize(
     if (Size > (ULONGLONG)MAXLONGLONG - Vcb->BlockSize) return STATUS_INVALID_PARAMETER;
     if (Size == OldSize && Size == Fcb->Attr.Size) return STATUS_SUCCESS;
 
+    LastPage.QuadPart = (LONGLONG)Size & ~((LONGLONG)PAGE_SIZE - 1);
     if (Size < OldSize)
     {
         LARGE_INTEGER NewSize;
 
         NewSize.QuadPart = (LONGLONG)Size;
         if (!MmCanFileBeTruncated(&Fcb->SectionObjectPointers, &NewSize)) return STATUS_USER_MAPPED_FILE;
+        if (LastPage.QuadPart != NewSize.QuadPart && Fcb->SectionObjectPointers.DataSectionObject != NULL)
+        {
+            IO_STATUS_BLOCK IoStatus;
+
+            CcFlushCache(&Fcb->SectionObjectPointers, &LastPage, PAGE_SIZE, &IoStatus);
+            if (!NT_SUCCESS(IoStatus.Status)) return IoStatus.Status;
+        }
     }
 
     /* No paging write may map blocks while the blocks past the new end are released */
@@ -330,6 +339,8 @@ Ext4SetFileSize(
     {
         CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
     }
+    if (Size < OldSize && Fcb->SectionObjectPointers.DataSectionObject != NULL)
+        CcPurgeCacheSection(&Fcb->SectionObjectPointers, &LastPage, 0, FALSE);
     return STATUS_SUCCESS;
 }
 

@@ -212,6 +212,10 @@ RcddInitScreenInfo(
    ppdev->ScreenDelta = SelectedMode->ScreenStride;
    ppdev->BitsPerPixel = (UCHAR)(SelectedMode->BitsPerPlane * SelectedMode->NumberOfPlanes);
 
+   ppdev->Stretched = (pDevMode->dmFields & DM_DISPLAYFIXEDOUTPUT) &&
+                      pDevMode->dmDisplayFixedOutput == DMDFO_STRETCH;
+   ppdev->ScreenMirrorNeeded = ppdev->Stretched;
+
    ppdev->RedMask = SelectedMode->RedMask;
    ppdev->GreenMask = SelectedMode->GreenMask;
    ppdev->BlueMask = SelectedMode->BlueMask;
@@ -354,7 +358,8 @@ RcddInitScreenInfo(
       }
    }
 
-   RcddInitHardwarePointer(ppdev);
+   if (!ppdev->Stretched)
+      RcddInitHardwarePointer(ppdev);
    if (ppdev->HwPointerSupported)
       pDevInfo->flGraphicsCaps |= GCAPS_ASYNCMOVE;
 
@@ -496,6 +501,19 @@ RcddAssertMode(
    PRCDD_PDEV ppdev = (PRCDD_PDEV)dhpdev;
    ULONG ulTemp;
    BOOL ModeGone;
+
+   if (ppdev->Stretched)
+   {
+      /* Mode 0 keeps the monitor's own mode, committing it again if the device lost it. */
+      ULONG OutputMode = 0;
+
+      if (bEnable && ppdev->DxgkAdapter == NULL)
+      {
+         return !EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
+                                    &OutputMode, sizeof(OutputMode), NULL, 0, &ulTemp);
+      }
+      return TRUE;
+   }
 
    if (ppdev->DxgkAdapter != NULL)
    {

@@ -18,12 +18,17 @@ IntGetFormattedDcData(HDC hdc)
 static BOOL
 IntSwapPlanes(HDC hdc, struct wgl_dc_data *DcData, UINT Planes)
 {
+    DWORD Error = GetLastError();
+    BOOL Ret;
+
     if (DcData->icd_data != NULL)
-        return DcData->icd_data->DrvSwapLayerBuffers(hdc, Planes);
+        Ret = DcData->icd_data->DrvSwapLayerBuffers(hdc, Planes);
     /* The software formats have no layer planes. */
-    if (!(Planes & WGL_SWAP_MAIN_PLANE))
-        return TRUE;
-    return sw_SwapBuffers(hdc, DcData);
+    else
+        Ret = !(Planes & WGL_SWAP_MAIN_PLANE) || sw_SwapBuffers(hdc, DcData);
+    if (Ret)
+        SetLastError(Error);
+    return Ret;
 }
 
 BOOL
@@ -31,7 +36,9 @@ WINAPI
 DECLSPEC_HOTPATCH
 wglSwapBuffers(HDC hdc)
 {
+    DWORD Error = GetLastError();
     struct wgl_dc_data *DcData = IntGetFormattedDcData(hdc);
+    BOOL Ret;
 
     if (DcData == NULL)
     {
@@ -41,8 +48,12 @@ wglSwapBuffers(HDC hdc)
         return FALSE;
     }
     if (DcData->icd_data != NULL)
-        return DcData->icd_data->DrvSwapBuffers(hdc);
-    return sw_SwapBuffers(hdc, DcData);
+        Ret = DcData->icd_data->DrvSwapBuffers(hdc);
+    else
+        Ret = sw_SwapBuffers(hdc, DcData);
+    if (Ret)
+        SetLastError(Error);
+    return Ret;
 }
 
 BOOL

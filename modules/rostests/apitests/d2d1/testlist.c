@@ -1,10 +1,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_BitmapCopyBounds(void);
 extern void func_BitmapCost(void);
 extern void func_BitmapSourceEffect(void);
 extern void func_BuiltinEffects(void);
 extern void func_ColorContext(void);
+extern void func_CommandListDraw(void);
 extern void func_CubicCurves(void);
 extern void func_DrawTargets(void);
 extern void func_EffectDraw(void);
@@ -26,10 +28,12 @@ extern void func_TextAtlas(void);
 
 const struct test winetest_testlist[] =
 {
+    { "BitmapCopyBounds", func_BitmapCopyBounds },
     { "BitmapCost", func_BitmapCost },
     { "BitmapSourceEffect", func_BitmapSourceEffect },
     { "BuiltinEffects", func_BuiltinEffects },
     { "ColorContext", func_ColorContext },
+    { "CommandListDraw", func_CommandListDraw },
     { "CubicCurves", func_CubicCurves },
     { "DrawTargets", func_DrawTargets },
     { "EffectDraw", func_EffectDraw },

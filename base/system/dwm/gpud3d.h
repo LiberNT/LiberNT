@@ -21,6 +21,8 @@ BOOL DwmD3dPreparing(void);
 BOOL DwmD3dWaitPrepared(HANDLE Stop);
 DWM_GPU_INITIALIZE_RESULT DwmD3dInitialize(LONG Width, LONG Height);
 BOOL DwmD3dIsActive(void);
+void DwmD3dUseSoftware(BOOL Software);
+BOOL DwmD3dOutputAdapter(LUID *Adapter);
 const char *DwmD3dRendererName(void);
 void DwmD3dShutdown(void);
 BOOL DwmD3dResize(LONG Width, LONG Height);

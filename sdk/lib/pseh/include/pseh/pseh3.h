@@ -68,6 +68,7 @@ typedef struct _SEH3$_REGISTRATION_FRAME
     unsigned long Edi;
 #endif
     void *ReturnAddress;
+    unsigned long LayoutSize;
 } SEH3$_REGISTRATION_FRAME ,*PSEH3$_REGISTRATION_FRAME;
 
 #if defined(__cplusplus)

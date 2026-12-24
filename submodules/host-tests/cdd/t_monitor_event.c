@@ -145,6 +145,7 @@ VOID FASTCALL UserRedrawDesktop(VOID) { }
 NTSTATUS NTAPI UserUpdateMonitorSize(HDEV hDev) { return STATUS_SUCCESS; }
 VOID NTAPI UserSetPrimaryMonitor(HDEV hDev) { }
 DWORD FASTCALL IntGetCharDimensions(HDC hdc, PTEXTMETRICW Metrics, PDWORD Height) { return 8; }
+VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { }
 VOID EngpAnswerRemovalQueries(VOID) { }
 BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE p) { return TRUE; }
 BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE p) { return TRUE; }

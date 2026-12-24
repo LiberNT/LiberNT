@@ -6033,6 +6033,25 @@ static bool NativeBoxInside(const NativeTextureInfo *texture, UINT subresource, 
     return box->right <= width && box->bottom <= height && box->back <= max(1u, texture->depth >> level);
 }
 
+static bool NativeCopyInside(const NativeTextureInfo *dst, UINT dst_subresource, UINT x, UINT y, UINT z,
+        const NativeTextureInfo *src, UINT src_subresource, const D3D11_BOX *box)
+{
+    if (!NativeBoxInside(src, src_subresource, box)) return false;
+    const UINT dst_edge = NativeBlockEdge(dst->desc.Format), src_edge = NativeBlockEdge(src->desc.Format);
+    const UINT dst_level = dst_subresource % dst->desc.MipLevels, src_level = src_subresource % src->desc.MipLevels;
+    const UINT width = box ? box->right - box->left : max(1u, src->desc.Width >> src_level);
+    const UINT height = box ? box->bottom - box->top : max(1u, src->desc.Height >> src_level);
+    const UINT depth = box ? box->back - box->front : max(1u, src->depth >> src_level);
+    const UINT columns = (width + src_edge - 1) / src_edge, rows = (height + src_edge - 1) / src_edge;
+    const UINT dst_columns = (max(1u, dst->desc.Width >> dst_level) + dst_edge - 1) / dst_edge;
+    const UINT dst_rows = (max(1u, dst->desc.Height >> dst_level) + dst_edge - 1) / dst_edge;
+    const UINT dst_depth = max(1u, dst->depth >> dst_level);
+    x /= dst_edge;
+    y /= dst_edge;
+    return x <= dst_columns && columns <= dst_columns - x && y <= dst_rows && rows <= dst_rows - y
+            && z <= dst_depth && depth <= dst_depth - z;
+}
+
 static bool NativeChromaRegionAligned(DXGI_FORMAT format, const D3D11_BOX *box, UINT x, UINT y)
 {
     /* TODO: the alignment rule for P010, P016 and the other subsampled formats */
@@ -6136,6 +6155,11 @@ void NativeContext::CopyRegion(ID3D11Resource *dst, UINT dst_subresource, UINT x
         y = area.top;
         box = &part;
     }
+    if (device->software_render && !NativeCopyInside(d, dst_subresource, x, y, z, s, src_subresource, box))
+    {
+        device->removed.Set(DXGI_ERROR_DEVICE_REMOVED);
+        return;
+    }
     NativeWaitPendingRelease(dst, device);
     NativeCopyRegion(device, d->handle, dst_subresource, x, y, z, s->handle, src_subresource,
             reinterpret_cast<const D3D10_DDI_BOX *>(box), flags);
@@ -6233,8 +6257,13 @@ void NativeContext::Update(ID3D11Resource *resource, UINT subresource, const D3D
     NativeTextureInfo *texture = GetNativeTexture(resource, device, &info);
     if (!texture || !data || texture->desc.Usage != D3D11_USAGE_DEFAULT
             || subresource >= texture->desc.MipLevels * texture->desc.ArraySize) return;
-    /* FIXME: an update box past the subresource is dropped; Windows 11 behaviour (drop or clip) is unmeasured */
-    if (!NativeChromaRegionAligned(texture->desc.Format, box, 0, 0) || !NativeBoxInside(texture, subresource, box)) return;
+    if (!NativeChromaRegionAligned(texture->desc.Format, box, 0, 0)) return;
+    /* FIXME: a hardware driver's handling of an update box past the subresource is unmeasured; the update is dropped */
+    if (!NativeBoxInside(texture, subresource, box))
+    {
+        if (device->software_render) device->removed.Set(DXGI_ERROR_DEVICE_REMOVED);
+        return;
+    }
     /* Only volumes have a depth pitch; drivers look for the second plane of a video texture there. */
     if (texture->dimension != D3D10DDIRESOURCE_TEXTURE3D) depth_pitch = 0;
     NativeLock guard(device);
@@ -9491,25 +9520,6 @@ HRESULT NativeSwapChain::FillTransport(UINT flags, const DXGI_PRESENT_PARAMETERS
     return S_OK;
 }
 
-static void NativeWaitVBlanks(HWND window, UINT count)
-{
-    MONITORINFOEXW info = {};
-    info.cbSize = sizeof(info);
-    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
-    if (!monitor || !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&info))) return;
-    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
-    lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
-    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return;
-    D3DKMT_WAITFORVERTICALBLANKEVENT wait = {};
-    wait.hAdapter = open.hAdapter;
-    wait.VidPnSourceId = open.VidPnSourceId;
-    for (UINT i = 0; i < count; ++i)
-        if (D3DKMTWaitForVerticalBlankEvent(&wait) < 0) break;
-    D3DKMT_CLOSEADAPTER close = {};
-    close.hAdapter = open.hAdapter;
-    D3DKMTCloseAdapter(&close);
-}
-
 static bool NativeWindowOnOtherAdapter(HWND window, const LUID &render)
 {
     MONITORINFOEXW info = {};
@@ -9592,6 +9602,11 @@ HRESULT NativeSwapChain::CopyForeign(NativeTexture2D *target, NativeTexture2D *r
     return device->dxgi_functions.pfnBlt(&blt);
 }
 
+static bool NativeComposed()
+{
+    return NtUserCallOneParam(0, DWM_ROUTINE_ISENABLED) != 0;
+}
+
 HRESULT NativeSwapChain::EnsureWindowTexture(NativeTexture2D **texture, UINT width, UINT height, bool staging)
 {
     if (*texture && (*texture)->desc.Width == width && (*texture)->desc.Height == height) return S_OK;
@@ -9662,11 +9677,11 @@ HRESULT NativeSwapChain::PublishForeign(NativeTexture2D *texture)
     UINT format = 0;
     HANDLE shared = NULL;
     ULONGLONG update = 0;
-    HRESULT hr = get_surface(window, device->adapter_luid, NULL, 0, &format, &shared, &update);
+    HRESULT hr = NativeComposed() ? get_surface(window, device->adapter_luid, NULL, 0, &format, &shared, &update)
+            : HRESULT_FROM_WIN32(ERROR_NOT_READY);
     /* FIXME: DWM composes only visible windows of the presenting process; it drops frames for the others */
-    if (hr == S_FALSE || hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
-            || hr == HRESULT_FROM_WIN32(ERROR_NOT_READY)) return S_OK;
-    bool window_write = hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    if (hr == S_FALSE || hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) return S_OK;
+    bool window_write = hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) || hr == HRESULT_FROM_WIN32(ERROR_NOT_READY);
     if (FAILED(hr) && !window_write) return hr;
     D3DKMT_HANDLE share = static_cast<D3DKMT_HANDLE>(reinterpret_cast<ULONG_PTR>(shared));
     if (window_write) hr = S_OK;
@@ -9694,8 +9709,17 @@ HRESULT NativeSwapChain::PublishForeign(NativeTexture2D *texture)
     NativeTexture2D *region = texture;
     if (SUCCEEDED(hr))
         hr = CropSource(texture, &region);
-    /* The render adapter cannot make the compositor's window surface: draw the frame into the window instead */
-    if (window_write) return SUCCEEDED(hr) ? WriteWindow(region) : hr;
+    /* Nothing composes the window, or the render adapter cannot make the compositor's surface for it: draw the frame into the window instead */
+    if (window_write)
+    {
+        if (SUCCEEDED(hr)) hr = WriteWindow(region);
+        if (FAILED(hr))
+        {
+            HRESULT reason = device->GetDeviceRemovedReason();
+            if (FAILED(reason)) return reason;
+        }
+        return hr;
+    }
     RECT rect = {};
     if (SUCCEEDED(hr))
     {
@@ -10207,16 +10231,22 @@ static DWORD WINAPI NativeApplyWindowState(void *context)
     return 0;
 }
 
-static void NativeSetWindowState(NativeWindowState *state)
+static HRESULT NativeSetWindowState(NativeWindowState *state)
 {
     if (GetWindowThreadProcessId(state->window, NULL) == GetCurrentThreadId())
     {
         NativeApplyWindowState(state);
-        return;
+        return S_OK;
     }
     HANDLE thread = CreateThread(NULL, 0, NativeApplyWindowState, state, 0, NULL);
-    if (thread) CloseHandle(thread);
-    else delete state;
+    if (!thread)
+    {
+        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+        delete state;
+        return hr;
+    }
+    CloseHandle(thread);
+    return S_OK;
 }
 
 HRESULT NativeSwapChain::ChangeMode(IDXGIOutput *output, const DXGI_MODE_DESC &requested)
@@ -10275,8 +10305,9 @@ HRESULT NativeSwapChain::SetupFullscreenWindow(int x, int y, int width, int heig
     state->exstyle = NativeFullscreenExStyle(windowed_exstyle);
     state->set_style = true;
     state->foreground = true;
-    NativeSetWindowState(state);
-    return S_OK;
+    HRESULT hr = NativeSetWindowState(state);
+    if (FAILED(hr)) fullscreen_layout = false;
+    return hr;
 }
 
 void NativeSwapChain::RestoreWindow(const RECT *rect)
@@ -10440,12 +10471,12 @@ HRESULT NativeSwapChain::ApplyFullscreen(BOOL fullscreen, IDXGIOutput *output)
     }
     if (fullscreen)
     {
-        if (FAILED(hr = output->GetDesc(&output_desc))) return hr;
+        if (FAILED(hr = output->GetDesc(&output_desc))) goto failed;
         const RECT &area = output_desc.DesktopCoordinates;
         if (fullscreen_desc.Windowed)
         {
             if (FAILED(hr = SetupFullscreenWindow(area.left, area.top, area.right - area.left, area.bottom - area.top)))
-                return hr;
+                goto failed;
             fullscreen_focused = GetForegroundWindow() == window;
         }
         else
@@ -10462,6 +10493,11 @@ HRESULT NativeSwapChain::ApplyFullscreen(BOOL fullscreen, IDXGIOutput *output)
     }
     fullscreen_desc.Windowed = !fullscreen;
     return S_OK;
+
+failed:
+    if (fullscreen_desc.Windowed && (desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH))
+        RestoreMode();
+    return hr;
 }
 
 HRESULT NativeSwapChain::EnterExclusive(IDXGIOutput *output)
@@ -10706,7 +10742,7 @@ HRESULT NativeSwapChain::PaceWindow(UINT interval, UINT flags)
         if (!count) return S_OK;
         device->context->Flush();
     }
-    NativeWaitVBlanks(window, count);
+    DxgiWaitVBlanks(window, count);
     return S_OK;
 }
 
@@ -10976,7 +11012,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         }
         else if (window)
         {
-            hr = ForeignAdapter() ? PublishForeign(source) : Publish(source);
+            hr = ForeignAdapter() || !NativeComposed() ? PublishForeign(source) : Publish(source);
             if (FAILED(hr)) return hr;
         }
     }

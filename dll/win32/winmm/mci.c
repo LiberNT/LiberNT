@@ -62,7 +62,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(mci);
 #define MCI_MAGIC 0x0001
 
 /* MCI settings */
-static const WCHAR wszHklmMci  [] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\MCI";
+static const WCHAR wszHklmMci  [] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\MCI32";
 
 static WINE_MCIDRIVER *MciDrivers;
 
@@ -776,7 +776,7 @@ static	BOOL	MCI_OpenMciDriver(LPWINE_MCIDRIVER wmd, LPCWSTR drvTyp, DWORD_PTR lp
 {
     WCHAR	libName[128];
 
-    if (!DRIVER_GetLibName(drvTyp, L"MCI", libName, sizeof(libName)))
+    if (!DRIVER_GetLibName(drvTyp, L"MCI32", libName, sizeof(libName)))
 	return FALSE;
 
     /* First load driver */
@@ -1500,7 +1500,7 @@ DWORD WINAPI mciSendStringW(LPCWSTR lpstrCommand, LPWSTR lpstrRet,
 	    devType = str_dup_upper(devType);
 	    dwFlags |= MCI_OPEN_ELEMENT;
 	    data.open.lpstrElementName = dev;
-	} else if (DRIVER_GetLibName(dev, L"MCI", buf, sizeof(buf))) {
+	} else if (DRIVER_GetLibName(dev, L"MCI32", buf, sizeof(buf))) {
             /* this is the name of a mci driver's type */
 	    tmp = wcschr(dev, ' ');
 	    if (tmp) *tmp = '\0';
@@ -2056,7 +2056,7 @@ static	DWORD MCI_SysInfo(UINT uDevID, DWORD dwFlags, LPMCI_SYSINFO_PARMSW lpParm
 		TRACE("MCI_SYSINFO_QUANTITY: # of installed MCI drivers\n");
 		if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, wszHklmMci,
 			  	   0, KEY_QUERY_VALUE, &hKey ) == ERROR_SUCCESS) {
-		    RegQueryInfoKeyW( hKey, 0, 0, 0, &cnt, 0, 0, 0, 0, 0, 0, 0);
+		    RegQueryInfoKeyW( hKey, 0, 0, 0, 0, 0, 0, &cnt, 0, 0, 0, 0);
 		    RegCloseKey( hKey );
 		}
 		if (GetPrivateProfileStringW(L"MCI", 0, L"", buf, ARRAY_SIZE(buf), L"system.ini"))
@@ -2126,17 +2126,17 @@ static	DWORD MCI_SysInfo(UINT uDevID, DWORD dwFlags, LPMCI_SYSINFO_PARMSW lpParm
 	    TRACE("MCI_SYSINFO_NAME: device #%ld\n", lpParms->dwNumber);
 	    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, wszHklmMci, 0, 
                                KEY_QUERY_VALUE, &hKey ) == ERROR_SUCCESS) {
-		if (RegQueryInfoKeyW( hKey, 0, 0, 0, &cnt, 
-                                      0, 0, 0, 0, 0, 0, 0) == ERROR_SUCCESS && 
-                    lpParms->dwNumber <= cnt) {
+		if (RegQueryInfoKeyW( hKey, 0, 0, 0, 0,
+                                      0, 0, &cnt, 0, 0, 0, 0) == ERROR_SUCCESS &&
+                    lpParms->dwNumber && lpParms->dwNumber <= cnt) {
 		    DWORD bufLen = ARRAY_SIZE(buf);
-		    if (RegEnumKeyExW(hKey, lpParms->dwNumber - 1, 
+		    if (RegEnumValueW(hKey, lpParms->dwNumber - 1,
                                       buf, &bufLen, 0, 0, 0, 0) == ERROR_SUCCESS)
                         s = buf;
 		}
 	        RegCloseKey( hKey );
 	    }
-	    if (!s) {
+	    if (!s && lpParms->dwNumber) {
 		if (GetPrivateProfileStringW(L"MCI", 0, L"", buf, ARRAY_SIZE(buf), L"system.ini")) {
 		    for (p = buf; *p; p += lstrlenW(p) + 1, cnt++) {
                         TRACE("%ld: %s\n", cnt, debugstr_w(p));

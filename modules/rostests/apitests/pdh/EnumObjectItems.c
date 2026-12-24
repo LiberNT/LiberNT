@@ -64,10 +64,62 @@ static VOID CheckObject(PCSTR ObjectA, PCWSTR ObjectW, BOOL HasInstances)
     }
 }
 
+static VOID CheckProcess(VOID)
+{
+    DWORD Counters = ARRAYSIZE(CountersW), Instances = ARRAYSIZE(InstancesW);
+    WCHAR Image[MAX_PATH], Path[MAX_PATH + 64], *Base, *Extension, *Name;
+    PDH_HQUERY Query;
+    PDH_HCOUNTER Counter;
+    PDH_RAW_COUNTER Raw;
+    PDH_STATUS Status;
+    BOOL Found = FALSE;
+    DWORD Length;
+
+    Length = GetModuleFileNameW(NULL, Image, ARRAYSIZE(Image));
+    ok(Length && Length < ARRAYSIZE(Image), "module name length %lu\n", Length);
+    if (!Length || Length >= ARRAYSIZE(Image)) return;
+    Base = wcsrchr(Image, L'\\');
+    Base = Base ? Base + 1 : Image;
+    Extension = wcsrchr(Base, L'.');
+    if (Extension && !_wcsicmp(Extension, L".exe")) *Extension = 0;
+    Length = wcslen(Base);
+    Status = PdhEnumObjectItemsW(NULL, NULL, L"Process", CountersW, &Counters, InstancesW, &Instances,
+                                 PERF_DETAIL_WIZARD, 0);
+    ok_long(Status, ERROR_SUCCESS);
+    if (Status) return;
+    for (Name = InstancesW; *Name; Name += wcslen(Name) + 1)
+    {
+        if (_wcsnicmp(Name, Base, Length) || (Name[Length] && Name[Length] != L'#')) continue;
+        if (wcslen(Name) + 24 >= ARRAYSIZE(Path)) continue;
+        _snwprintf(Path, ARRAYSIZE(Path), L"\\Process(%ls)\\ID Process", Name);
+        Status = PdhOpenQueryW(NULL, 0, &Query);
+        ok_long(Status, ERROR_SUCCESS);
+        if (Status) break;
+        Status = PdhAddEnglishCounterW(Query, Path, 0, &Counter);
+        ok_long(Status, ERROR_SUCCESS);
+        if (!Status)
+        {
+            Status = PdhCollectQueryData(Query);
+            ok_long(Status, ERROR_SUCCESS);
+            if (!Status)
+            {
+                Status = PdhGetRawCounterValue(Counter, NULL, &Raw);
+                ok_long(Status, ERROR_SUCCESS);
+                Found = !Status && (Raw.CStatus == PDH_CSTATUS_VALID_DATA || Raw.CStatus == PDH_CSTATUS_NEW_DATA)
+                        && Raw.FirstValue == GetCurrentProcessId();
+            }
+        }
+        ok_long(PdhCloseQuery(Query), ERROR_SUCCESS);
+        if (Found) break;
+    }
+    ok(Found, "Process counter did not identify the current PID %lu\n", GetCurrentProcessId());
+}
+
 START_TEST(EnumObjectItems)
 {
     DWORD CounterLength, InstanceLength;
 
+    CheckProcess();
     CheckObject("Processor", L"Processor", TRUE);
     CheckObject("System", L"System", FALSE);
 

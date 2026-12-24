@@ -61,6 +61,11 @@ EngpCaptureListedMode(
     _In_ DWORD dmOrientation,
     _Outptr_ PDEVMODEW *ppdm);
 
+BOOL
+NTAPI
+EngpListsOnlyDepth32(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
+
 VOID
 NTAPI
 EngpReleaseRemovedGraphicsDevices(VOID);

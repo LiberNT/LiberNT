@@ -26,6 +26,7 @@
 #include "winbase.h"
 #include "ntgdi.h"
 #include "ddk/d3dkmthk.h"
+#include "wine/exception.h"
 #include "wow64win_private.h"
 #include "native_stubs.h"
 
@@ -1916,12 +1917,8 @@ NTSTATUS WINAPI wow64_NtGdiExtFloodFill( UINT *args )
     return NtGdiExtFloodFill( hdc, x, y, color, type );
 }
 
-NTSTATUS WINAPI wow64_NtGdiExtGetObjectW( UINT *args )
+static INT get_object( HGDIOBJ handle, INT count, void *buffer )
 {
-    HGDIOBJ handle = get_handle( &args );
-    INT count = get_ulong( &args );
-    void *buffer = get_ptr( &args );
-
     switch (gdi_handle_type( handle ))
     {
     case NTGDI_OBJ_BITMAP:
@@ -1973,35 +1970,39 @@ NTSTATUS WINAPI wow64_NtGdiExtGetObjectW( UINT *args )
     case NTGDI_OBJ_PEN:
     case NTGDI_OBJ_EXTPEN:
         {
+            const INT header32 = FIELD_OFFSET( EXTLOGPEN32, elpStyleEntry );
+            const INT header = FIELD_OFFSET( EXTLOGPEN, elpStyleEntry );
             EXTLOGPEN32 *pen32 = buffer;
-            EXTLOGPEN *pen = NULL;
-
-            if (count == sizeof(LOGPEN) || (buffer && !HIWORD( buffer )))
-                return NtGdiExtGetObjectW( handle, count, buffer );
-
-            if (pen32 && count && !(pen = Wow64AllocateTemp( count + sizeof(ULONG) ))) return 0;
-            count = NtGdiExtGetObjectW( handle, count + sizeof(ULONG), pen );
-
-            if (count == sizeof(LOGPEN))
+            union
             {
-                if (buffer) memcpy( buffer, pen, count );
-            }
-            else if (count)
+                EXTLOGPEN pen;
+                BYTE data[FIELD_OFFSET( EXTLOGPEN, elpStyleEntry[16] )];
+            } obj;
+            INT ret, size;
+
+            size = count == sizeof(EXTLOGPEN32) ? sizeof(EXTLOGPEN) : sizeof(obj);
+            if (!(ret = NtGdiExtGetObjectW( handle, size, buffer ? &obj : NULL ))) return 0;
+
+            if (ret == sizeof(LOGPEN))
             {
-                if (pen32)
-                {
-                    pen32->elpPenStyle = pen->elpPenStyle;
-                    pen32->elpWidth = pen->elpWidth;
-                    pen32->elpBrushStyle = pen->elpBrushStyle;
-                    pen32->elpColor = pen->elpColor;
-                    pen32->elpHatch = pen->elpHatch;
-                    pen32->elpNumEntries = pen->elpNumEntries;
-                }
-                count -= FIELD_OFFSET( EXTLOGPEN, elpStyleEntry );
-                if (count && pen32) memcpy( pen32->elpStyleEntry, pen->elpStyleEntry, count );
-                count += FIELD_OFFSET( EXTLOGPEN32, elpStyleEntry );
+                if (!buffer) return ret;
+                if ((UINT)count < ret) return 0;
+                memcpy( buffer, &obj, ret );
+                return ret;
             }
-            return count;
+
+            size = ret - header;
+            ret = header32 + size;
+            if (!buffer) return ret;
+            if ((UINT)count < ret) return 0;
+            pen32->elpPenStyle = obj.pen.elpPenStyle;
+            pen32->elpWidth = obj.pen.elpWidth;
+            pen32->elpBrushStyle = obj.pen.elpBrushStyle;
+            pen32->elpColor = obj.pen.elpColor;
+            pen32->elpHatch = obj.pen.elpHatch;
+            pen32->elpNumEntries = obj.pen.elpNumEntries;
+            memcpy( pen32->elpStyleEntry, obj.pen.elpStyleEntry, size );
+            return ret;
         }
 
 #ifdef __LIBERNT__
@@ -2029,6 +2030,25 @@ NTSTATUS WINAPI wow64_NtGdiExtGetObjectW( UINT *args )
     default:
         return NtGdiExtGetObjectW( handle, count, buffer );
     }
+}
+
+NTSTATUS WINAPI wow64_NtGdiExtGetObjectW( UINT *args )
+{
+    HGDIOBJ handle = get_handle( &args );
+    INT count = get_ulong( &args );
+    void *buffer = get_ptr( &args );
+    INT ret;
+
+    __TRY
+    {
+        ret = get_object( handle, count, buffer );
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        ret = 0;
+    }
+    __ENDTRY
+    return ret;
 }
 
 NTSTATUS WINAPI wow64_NtGdiExtSelectClipRgn( UINT *args )

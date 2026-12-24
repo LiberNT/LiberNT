@@ -302,7 +302,7 @@ fluid_synth_init(void)
 
     init_dither();
 
-#if 0 /* unused in Wine */
+#ifdef FLUID_STANDARD_SOUNDFONT /* unused in Wine */
     /* custom_breath2att_mod is not a default modulator specified in SF2.01.
      it is intended to replace default_vel2att_mod on demand using
      API fluid_set_breath_mode() or command shell setbreathmode.

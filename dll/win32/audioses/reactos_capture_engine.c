@@ -437,11 +437,44 @@ release_endpoint(struct reactos_shared_capture_sink *endpoint)
     destroy_endpoint(endpoint);
 }
 
+static BOOL
+region_has_live_clients(const struct shared_capture_region *region)
+{
+    UINT32 index;
+
+    for (index = 0; index < CAPTURE_CLIENT_CAPACITY; ++index)
+    {
+        const struct shared_capture_slot *slot = &region->clients[index];
+
+        if (slot->occupied && process_record_is_alive(slot->process_id, &slot->process_start_time))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+BOOL
+reactos_shared_capture_has_loopback_clients(DWORD endpoint_index, const WAVEFORMATEXTENSIBLE *format)
+{
+    struct reactos_shared_capture_sink *endpoint;
+    BOOL found = FALSE;
+
+    if (FAILED(acquire_endpoint(endpoint_index, TRUE, format, NULL, &endpoint)))
+        return FALSE;
+    if (lock_region(endpoint))
+    {
+        found = region_has_live_clients(endpoint->region);
+        unlock_region(endpoint);
+    }
+    release_endpoint(endpoint);
+    return found;
+}
+
 HRESULT
 reactos_shared_capture_open_exclusive(
     DWORD endpoint_index,
     const WAVEFORMATEXTENSIBLE *format,
     const struct reactos_capture_transport_ops *transport_ops,
+    BOOL priority,
     struct reactos_shared_capture_sink **opened)
 {
     struct reactos_shared_capture_sink *endpoint;
@@ -459,7 +492,8 @@ reactos_shared_capture_open_exclusive(
         release_endpoint(endpoint);
         return E_FAIL;
     }
-    if (process_record_is_alive(region->exclusive_process_id, &region->exclusive_process_start_time))
+    if (process_record_is_alive(region->exclusive_process_id, &region->exclusive_process_start_time) ||
+        (!priority && region_has_live_clients(region)))
     {
         unlock_region(endpoint);
         release_endpoint(endpoint);

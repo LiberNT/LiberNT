@@ -27,7 +27,7 @@
 
 static int checks, failures, refreshes, opened, listed;
 static BOOL changed;
-static DWORD stored_state = DEVICE_STATE_ACTIVE, chosen;
+static DWORD stored_state = DEVICE_STATE_ACTIVE, chosen, calls;
 
 #define CHECK(condition) do { checks++; if (!(condition)) { failures++; printf("%d: %s\n", __LINE__, #condition); } } while (0)
 
@@ -110,6 +110,8 @@ HRESULT device_create(const struct endpoint *endpoint, IMMDevice **device)
     return S_OK;
 }
 
+void device_set_calls(IMMDevice *device) { calls++; }
+
 HRESULT device_collection_create(EDataFlow flow, DWORD states, IMMDeviceCollection **collection)
 {
     struct endpoint_state *list;
@@ -149,7 +151,7 @@ int main(void)
     CHECK(IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eConsole, &device) == S_OK && chosen);
     before = opened;
     CHECK(IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eConsole, &device) == S_OK);
-    CHECK(IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eCommunications, &device) == S_OK);
+    CHECK(IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eCommunications, &device) == S_OK && calls == 1);
     CHECK(opened == before);
 
     /* A device came */

@@ -19,6 +19,7 @@
 TRAP_ENTRY HalpClockInterrupt, 0
 TRAP_ENTRY HalpClockIpi, 0
 TRAP_ENTRY HalpProfileInterrupt, 0
+TRAP_ENTRY HalpInterruptLocalErrorService, 0
 
 PUBLIC ApicSpuriousService
 ApicSpuriousService:
@@ -32,6 +33,7 @@ ApicSpuriousService:
 TRAP_ENTRY HalpClockInterrupt, KI_PUSH_FAKE_ERROR_CODE
 TRAP_ENTRY HalpClockIpi, KI_PUSH_FAKE_ERROR_CODE
 TRAP_ENTRY HalpProfileInterrupt, KI_PUSH_FAKE_ERROR_CODE
+TRAP_ENTRY HalpInterruptLocalErrorService, KI_PUSH_FAKE_ERROR_CODE
 TRAP_ENTRY HalpTrap0D, 0
 TRAP_ENTRY HalpApcInterrupt, KI_PUSH_FAKE_ERROR_CODE
 TRAP_ENTRY HalpDispatchInterrupt, KI_PUSH_FAKE_ERROR_CODE

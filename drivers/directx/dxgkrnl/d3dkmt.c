@@ -1530,6 +1530,41 @@ DxgkpQueryUmdDriverName(
     return Status;
 }
 
+static BOOLEAN
+DxgkpIsDisplayOnlyAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ASSERT(Adapter != NULL);
+    return Adapter->MiniportContext != NULL &&
+           (Adapter->MiniportContext->IsBasicDisplayFallback || Adapter->MiniportContext->IsDisplayOnlyDriver);
+}
+
+static NTSTATUS
+DxgkpQueryReportedUmdDriverName(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ KMTUMDVERSION Version,
+    _Out_writes_(Count) PWCHAR Name,
+    _In_ ULONG Count)
+{
+    ASSERT(Adapter != NULL);
+
+    if (DxgkpIsDisplayOnlyAdapter(Adapter))
+    {
+        /* Basic Display names the software render adapter's driver. */
+        PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
+        NTSTATUS Status = STATUS_OBJECT_NAME_NOT_FOUND;
+
+        if (Render)
+        {
+            ASSERT(Render != Adapter);
+            Status = DxgkpQueryUmdDriverName(Render, Version, Name, Count);
+            DxgkDereferenceAdapter(Render);
+        }
+        return Status;
+    }
+    return DxgkpQueryUmdDriverName(Adapter, Version, Name, Count);
+}
+
 static NTSTATUS
 DxgkpReadFileVersion(
     _In_ PUNICODE_STRING Path,
@@ -1626,10 +1661,7 @@ DxgkpGetUmdFileVersion(
 
     for (Index = 0; Index < NUM_KMTUMDVERSIONS; ++Index)
     {
-        if (NT_SUCCESS(DxgkpQueryDriverStringValue(Adapter,
-                                                   Wow64 ? L"UserModeDriverNameWow" : L"UserModeDriverName",
-                                                   Index, Name, ARRAYSIZE(Name))) &&
-            Name[0] != UNICODE_NULL && wcscmp(Name, L"<>") != 0)
+        if (NT_SUCCESS(DxgkpQueryReportedUmdDriverName(Adapter, (KMTUMDVERSION)Index, Name, ARRAYSIZE(Name))))
         {
             if (Name[0] == L'\\')
                 return DxgkpReadPrefixedFileVersion(L"", Name, Version);
@@ -4325,15 +4357,6 @@ DxgkpQueryAdapterOpenGlInfoDirect(
     return STATUS_SUCCESS;
 }
 
-static BOOLEAN
-DxgkpIsDisplayOnlyAdapter(
-    _In_ PDXGKRNL_ADAPTER Adapter)
-{
-    ASSERT(Adapter != NULL);
-    return Adapter->MiniportContext != NULL &&
-           (Adapter->MiniportContext->IsBasicDisplayFallback || Adapter->MiniportContext->IsDisplayOnlyDriver);
-}
-
 PDXGKRNL_ADAPTER
 DxgkReferenceBasicRender(
     _In_ const LUID *DisplayLuid)
@@ -4548,25 +4571,8 @@ DxgkpQueryAdapterInfoCaptured(
             if ((UINT)DriverName.Version >= NUM_KMTUMDVERSIONS)
                 DXGKP_QUERY_RETURN(STATUS_INVALID_PARAMETER);
 
-            if (DxgkpIsDisplayOnlyAdapter(Adapter))
-            {
-                /* Basic Display names the software render adapter's driver. */
-                PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
-
-                Status = STATUS_OBJECT_NAME_NOT_FOUND;
-                if (Render)
-                {
-                    ASSERT(Render != Adapter);
-                    Status = DxgkpQueryUmdDriverName(Render, DriverName.Version, DriverName.UmdFileName,
-                                                    ARRAYSIZE(DriverName.UmdFileName));
-                    DxgkDereferenceAdapter(Render);
-                }
-            }
-            else
-            {
-                Status = DxgkpQueryUmdDriverName(Adapter, DriverName.Version, DriverName.UmdFileName,
-                                                 ARRAYSIZE(DriverName.UmdFileName));
-            }
+            Status = DxgkpQueryReportedUmdDriverName(Adapter, DriverName.Version, DriverName.UmdFileName,
+                                                     ARRAYSIZE(DriverName.UmdFileName));
             if (!NT_SUCCESS(Status))
             {
                 if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
@@ -7410,8 +7416,6 @@ DxgkpQueryScanLine(
 
     PAGED_CODE();
     GetScanLine = DXGK_CB_FULL(Adapter, DxgkDdiGetScanLine);
-    if (GetScanLine == NULL)
-        return STATUS_NOT_SUPPORTED;
     RtlZeroMemory(&GetScanLineArgs, sizeof(GetScanLineArgs));
     Status = DxgkVidPnResolveTargetForSource(Adapter, pData->VidPnSourceId, &GetScanLineArgs.VidPnTargetId);
     if (Status == STATUS_GRAPHICS_SOURCE_NOT_IN_TOPOLOGY)
@@ -7423,6 +7427,8 @@ DxgkpQueryScanLine(
     }
     if (!NT_SUCCESS(Status))
         return Status;
+    if (GetScanLine == NULL)
+        return DxgkpQuerySynthesizedScanLine(Adapter, pData);
     if (!DxgkAcquireKmdCall(Adapter))
         return STATUS_DEVICE_REMOVED;
     _SEH2_TRY
@@ -7435,6 +7441,8 @@ DxgkpQueryScanLine(
     }
     _SEH2_END;
     DxgkReleaseKmdCall(Adapter);
+    if (Status == STATUS_NOT_SUPPORTED)
+        return DxgkpQuerySynthesizedScanLine(Adapter, pData);
     if (!NT_SUCCESS(Status))
         return Status;
     pData->ScanLine = GetScanLineArgs.ScanLine;

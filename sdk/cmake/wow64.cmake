@@ -33,13 +33,6 @@ if(_mesa_swcore_source AND NOT MESA_LLVMPIPE_WOW64_PAYLOAD)
     list(APPEND WOW64_I386_TARGETS mesa-llvmpipe)
 endif()
 
-# dxilconv.dll is loaded by the Direct3D 12 runtime of 32-bit processes too.
-set(WOW64_I386_DXILCONV_FILE)
-if(TARGET dxilconv)
-    set(WOW64_I386_DXILCONV_FILE "${WOW64_I386_BINARY_DIR}/submodules/dxilconv/dxilconv.dll")
-    list(APPEND WOW64_I386_TARGETS dxilconv)
-endif()
-
 # Walk a target's link closure to find the DLL modules it imports. ReactOS
 # links DLL imports through "lib<module>" import libraries, so those names
 # are mapped back to the module targets that provide them.
@@ -150,9 +143,6 @@ foreach(_target IN LISTS WOW64_I386_MODULES WOW64_I386_EXECUTABLES)
     list(APPEND WOW64_I386_FILES "${_file}")
 endforeach()
 set(WOW64_I386_OPTIONAL_FILES)
-if(WOW64_I386_DXILCONV_FILE)
-    list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_DXILCONV_FILE}")
-endif()
 if(WOW64_I386_MESA_FILE)
     list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_FILE}")
     if(NOT MESA_SWCORE_WOW64)
@@ -235,11 +225,6 @@ if(MSVC)
     list(APPEND _wow64_i386_cmake_args -DLTCG:BOOL=${LTCG})
 endif()
 
-if(WOW64_I386_DXILCONV_FILE)
-    list(APPEND _wow64_i386_cmake_args -DENABLE_DXILCONV:BOOL=ON)
-else()
-    list(APPEND _wow64_i386_cmake_args -DENABLE_DXILCONV:BOOL=OFF)
-endif()
 list(APPEND _wow64_i386_cmake_args
     -DENABLE_MESA_LLVMPIPE:BOOL=${_wow_swcore_source}
     -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=${_wow_swcore_source}
@@ -349,6 +334,11 @@ add_cd_file(FILE
 
 _wow64_get_target_file(powershell _wow64_powershell_file)
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_powershell_file} DESTINATION reactos/SysWOW64/WindowsPowerShell/v1.0 FOR all)
+
+_wow64_get_target_file(sapi _wow64_sapi_file)
+_wow64_get_target_file(lnttts _wow64_lnttts_file)
+add_cd_file(TARGET wow64_i386 FILE ${_wow64_sapi_file} DESTINATION reactos/SysWOW64/Speech/Common FOR all)
+add_cd_file(TARGET wow64_i386 FILE ${_wow64_lnttts_file} DESTINATION reactos/SysWOW64/Speech/Engines/TTS FOR all)
 
 if(WOW64_I386_OPTIONAL_FILES)
     add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_OPTIONAL_FILES}

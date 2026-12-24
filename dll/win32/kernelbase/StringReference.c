@@ -10,6 +10,7 @@
 #include <winnls.h>
 #include <winerror.h>
 #include <winuser.h>
+#include "UnknownLocale.h"
 
 static
 BOOL
@@ -53,7 +54,7 @@ ValidLanguageList(
 {
     for (; *Language; Language += wcslen(Language) + 1)
     {
-        if (!IsValidLocaleName(Language))
+        if (!HasLocaleData(Language))
             return FALSE;
     }
     return TRUE;

@@ -198,3 +198,9 @@ if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
     target_include_directories(bootloader_arm_par_access PRIVATE ${HOSTWDK_DIR}/include)
     add_test(NAME bootloader.arm_par_access COMMAND bootloader_arm_par_access ${BOOTLOADER_OBJDUMP} ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.o)
 endif()
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME bootloader.screen_log_entry COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/screen-log-entry-test.py --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})
+endif()

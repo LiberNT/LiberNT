@@ -264,6 +264,7 @@ struct dwrite_cmap
     void *table_context;
 };
 
+extern SRWLOCK dwrite_publish_lock;
 extern void dwrite_cmap_init(struct dwrite_cmap *cmap, IDWriteFontFile *file, unsigned int face_index,
         DWRITE_FONT_FACE_TYPE face_type);
 extern void dwrite_cmap_release(struct dwrite_cmap *cmap);

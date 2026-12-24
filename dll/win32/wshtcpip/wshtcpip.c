@@ -283,6 +283,10 @@ GetTdiTypeId(
           *TdiType = INFO_TYPE_ADDRESS_OBJECT;
           switch (OptionName)
           {
+             case IPV6_MULTICAST_IF:
+                *TdiId = AO_OPTION_INDEX_MCASTIF;
+                return;
+
              case IPV6_ADD_MEMBERSHIP:
                 *TdiId = AO_OPTION_ADD_MCAST;
                 return;
@@ -424,6 +428,17 @@ WSHGetSocketInformation(
     OUT LPINT OptionLength)
 {
     PSOCKET_CONTEXT Context = HelperDllSocketContext;
+    if (Level == IPPROTO_IPV6 && OptionName == IPV6_MULTICAST_IF)
+    {
+        if (Context->AddressFamily != AF_INET6 ||
+            (Context->SocketType != SOCK_DGRAM && Context->SocketType != SOCK_RAW))
+            return WSAENOPROTOOPT;
+        if (!OptionLength || !OptionValue || *OptionLength < (INT)sizeof(ULONG))
+            return WSAEFAULT;
+        memcpy(OptionValue, &Context->MulticastInterface6, sizeof(ULONG));
+        *OptionLength = sizeof(ULONG);
+        return NO_ERROR;
+    }
     if (Level == IPPROTO_IP &&
         (OptionName == IP_MULTICAST_IF || OptionName == IP_MULTICAST_TTL || OptionName == IP_MULTICAST_LOOP))
     {
@@ -1631,6 +1646,23 @@ WSHOpenSocket2(
     return NO_ERROR;
 }
 
+static INT ValidateMulticastIndex(ULONG Index)
+{
+    typedef NETIO_STATUS (WINAPI *PCONVERT_INDEX)(NET_IFINDEX, NET_LUID *);
+    PCONVERT_INDEX Convert;
+    NET_LUID Luid;
+    HMODULE Module;
+    INT Status;
+
+    if (!Index) return NO_ERROR;
+    Module = LoadLibraryW(L"iphlpapi.dll");
+    if (!Module) return WSAENETDOWN;
+    Convert = (PCONVERT_INDEX)GetProcAddress(Module, "ConvertInterfaceIndexToLuid");
+    Status = !Convert ? WSAENETDOWN : Convert(Index, &Luid) ? WSAEADDRNOTAVAIL : NO_ERROR;
+    FreeLibrary(Module);
+    return Status;
+}
+
 static INT ValidateMulticastInterface(ULONG Selector)
 {
     HANDLE TcpFile;
@@ -1946,6 +1978,21 @@ WSHSetSocketInformation(
             break;
 
         case IPPROTO_IPV6:
+            if (OptionName == IPV6_MULTICAST_IF)
+            {
+                if (Context->AddressFamily != AF_INET6 ||
+                    (Context->SocketType != SOCK_DGRAM && Context->SocketType != SOCK_RAW))
+                    return WSAENOPROTOOPT;
+                if (OptionValue && OptionLength < (INT)sizeof(ULONG))
+                    return WSAEFAULT;
+                if (OptionValue)
+                    memcpy(&InterfaceIndex, OptionValue, sizeof(InterfaceIndex));
+                Status = ValidateMulticastIndex(InterfaceIndex);
+                if (Status) return Status;
+                OptionValue = (PCHAR)&InterfaceIndex;
+                OptionLength = sizeof(InterfaceIndex);
+                break;
+            }
             if (OptionName == IPV6_DONTFRAG)
             {
                 if (!OptionValue || OptionLength < 1)
@@ -2089,6 +2136,8 @@ WSHSetSocketInformation(
 
         if (Level == IPPROTO_IP && OptionName == IP_MULTICAST_IF)
             memcpy(&Context->MulticastInterface, OptionValue, sizeof(ULONG));
+        if (Level == IPPROTO_IPV6 && OptionName == IPV6_MULTICAST_IF)
+            Context->MulticastInterface6 = InterfaceIndex;
         if (Level == IPPROTO_IP && OptionName == IP_MULTICAST_TTL)
             memcpy(&Context->MulticastTTL, OptionValue, sizeof(ULONG));
         if (Level == IPPROTO_IP && OptionName == IP_MULTICAST_LOOP)
@@ -2123,6 +2172,8 @@ WSHSetSocketInformation(
                          ConnectionRequestHandle(Info, TdiAddressObjectHandle, TdiConnectionObjectHandle));
     if (!Status && Level == IPPROTO_IP && OptionName == IP_MULTICAST_IF)
         memcpy(&Context->MulticastInterface, OptionValue, sizeof(ULONG));
+    if (!Status && Level == IPPROTO_IPV6 && OptionName == IPV6_MULTICAST_IF)
+        Context->MulticastInterface6 = InterfaceIndex;
     if (!Status && Level == IPPROTO_IP && OptionName == IP_MULTICAST_TTL)
         memcpy(&Context->MulticastTTL, OptionValue, sizeof(ULONG));
     if (!Status && Level == IPPROTO_IP && OptionName == IP_MULTICAST_LOOP)

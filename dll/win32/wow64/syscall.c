@@ -349,6 +349,25 @@ WOW64_ASM_CALLEE void call_user_exception_dispatcher( EXCEPTION_RECORD32 *rec, v
             if (ctx32_ptr)
             {
                 I386_CONTEXT *ctx32 = ctx32_ptr;
+                ULONG set = ctx32->ContextFlags;
+
+                /* a debugger that declines the exception does not change what the handlers see */
+                if ((set & CONTEXT_I386_CONTROL) == CONTEXT_I386_CONTROL)
+                {
+                    ctx.Ebp    = ctx32->Ebp;
+                    ctx.Eip    = ctx32->Eip;
+                    ctx.EFlags = ctx32->EFlags;
+                    ctx.Esp    = ctx32->Esp;
+                }
+                if ((set & CONTEXT_I386_INTEGER) == CONTEXT_I386_INTEGER)
+                {
+                    ctx.Eax = ctx32->Eax;
+                    ctx.Ebx = ctx32->Ebx;
+                    ctx.Ecx = ctx32->Ecx;
+                    ctx.Edx = ctx32->Edx;
+                    ctx.Esi = ctx32->Esi;
+                    ctx.Edi = ctx32->Edi;
+                }
 
                 if ((ctx32->ContextFlags & CONTEXT_I386_XSTATE) == CONTEXT_I386_XSTATE)
                     src_ex = (CONTEXT_EX *)(ctx32 + 1);
@@ -1490,6 +1509,7 @@ void * WINAPI Wow64AllocateTemp( SIZE_T size )
 {
     struct mem_header *mem;
 
+    if (size > ~(SIZE_T)0 - offsetof( struct mem_header, data )) return NULL;
     if (!(mem = RtlAllocateHeap( GetProcessHeap(), 0, offsetof( struct mem_header, data[size] ))))
         return NULL;
     mem->next = NtCurrentTeb()->TlsSlots[WOW64_TLS_TEMPLIST];

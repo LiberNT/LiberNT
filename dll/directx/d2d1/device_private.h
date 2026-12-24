@@ -54,6 +54,8 @@ static inline struct d2d_device_context *impl_from_ID2D1DeviceContext(ID2D1Devic
 }
 
 BOOL d2d_clip_stack_init(struct d2d_clip_stack *stack);
+void d2d_device_context_draw_command_list(struct d2d_device_context *context, ID2D1CommandList *command_list,
+        const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect);
 void d2d_device_context_state_in(struct d2d_device_context *context, ID3D11DeviceContext1 *d3d_context);
 void d2d_device_context_state_out(struct d2d_device_context *context);
 void d2d_device_context_set_error(struct d2d_device_context *context, HRESULT code);

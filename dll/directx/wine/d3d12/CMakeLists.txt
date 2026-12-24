@@ -44,8 +44,6 @@ add_importlibs(d3d12 dxgi gdi32 user32 ole32 advapi32 msvcrt kernel32 ntdll)
 add_dependencies(d3d12 d3d_idl_headers wineheaders)
 add_cd_file(TARGET d3d12 DESTINATION reactos/system32 FOR all)
 
-include(${REACTOS_SOURCE_DIR}/submodules/dxilconv.cmake)
-
 if(MSVC)
     # TODO: build native12_viewid.cpp with MSVC; the STLport library it uses has no C++11 classes. The stub accepts every pipeline
     target_sources(d3d12 PRIVATE native12_viewid_none.cpp)

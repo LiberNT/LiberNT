@@ -16,6 +16,9 @@ IopLockFileObject(
     BOOLEAN LockFailed;
     NTSTATUS Status;
 
+    /* A suspension waits until the owner is done, or every other user of the file waits with it */
+    KeEnterCriticalRegion();
+
     if (InterlockedExchange((PLONG)&FileObject->Busy, TRUE) == FALSE)
     {
         ObReferenceObject(FileObject);
@@ -24,6 +27,8 @@ IopLockFileObject(
 
     Status = IopAcquireFileObjectLock(FileObject, WaitMode, BooleanFlagOn(FileObject->Flags, FO_ALERTABLE_IO), &LockFailed);
     ASSERT((Status == STATUS_SUCCESS) == !LockFailed);
+    if (LockFailed)
+        KeLeaveCriticalRegion();
     return Status;
 }
 
@@ -33,12 +38,14 @@ VOID
 IopUnlockFileObject(
     _In_ PFILE_OBJECT FileObject)
 {
+    ASSERT(KeAreApcsDisabled());
     NT_VERIFY(InterlockedExchange((PLONG)&FileObject->Busy, FALSE) == TRUE);
 
     if (FileObject->Waiters != 0)
         KeSetEvent(&FileObject->Lock, IO_NO_INCREMENT, FALSE);
 
     ObDereferenceObject(FileObject);
+    KeLeaveCriticalRegion();
 }
 
 FORCEINLINE

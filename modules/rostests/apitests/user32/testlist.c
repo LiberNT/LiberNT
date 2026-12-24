@@ -137,6 +137,8 @@ extern void func_HiddenChildWindowPos(void);
 extern void func_HiddenTopmostActivation(void);
 extern void func_ImeWindow(void);
 extern void func_ImeWindowZOrder(void);
+extern void func_HookChain(void);
+extern void func_HookNullPointer(void);
 extern void func_HookEntry(void);
 extern void func_InitializeLpkHooks(void);
 extern void func_KeyboardAttachedThread(void);
@@ -152,6 +154,7 @@ extern void func_LargeMessageBuffers(void);
 extern void func_keybd_event(void);
 extern void func_ListBoxSort(void);
 extern void func_ListTextReply(void);
+extern void func_LongTextMessages(void);
 extern void func_LntMenuMetrics(void);
 extern void func_LntScrollMetrics(void);
 extern void func_LoadImage(void);
@@ -426,6 +429,8 @@ const struct test winetest_testlist[] =
     { "HiddenTopmostActivation", func_HiddenTopmostActivation },
     { "ImeWindow", func_ImeWindow },
     { "ImeWindowZOrder", func_ImeWindowZOrder },
+    { "HookChain", func_HookChain },
+    { "HookNullPointer", func_HookNullPointer },
     { "HookEntry", func_HookEntry },
     { "InitializeLpkHooks", func_InitializeLpkHooks },
     { "KeyboardAttachedThread", func_KeyboardAttachedThread },
@@ -441,6 +446,7 @@ const struct test winetest_testlist[] =
     { "keybd_event", func_keybd_event },
     { "ListBoxSort", func_ListBoxSort },
     { "ListTextReply", func_ListTextReply },
+    { "LongTextMessages", func_LongTextMessages },
     { "LntMenuMetrics", func_LntMenuMetrics },
     { "LntScrollMetrics", func_LntScrollMetrics },
     { "LoadImage", func_LoadImage },

@@ -253,6 +253,7 @@ static ULONG STDMETHODCALLTYPE d2d_command_list_Release(ID2D1CommandList *iface)
     if (!refcount)
     {
         ID2D1Factory_Release(command_list->factory);
+        ID2D1Device6_Release(&command_list->device->ID2D1Device6_iface);
         for (i = 0; i < command_list->objects_count; ++i)
             IUnknown_Release(command_list->objects[i]);
         free(command_list->objects);
@@ -270,6 +271,25 @@ static void STDMETHODCALLTYPE d2d_command_list_GetFactory(ID2D1CommandList *ifac
     TRACE("iface %p, factory %p.\n", iface, factory);
 
     ID2D1Factory_AddRef(*factory = command_list->factory);
+}
+
+BOOL d2d_command_list_needs_group(const struct d2d_command_list *command_list)
+{
+    const struct d2d_command *command;
+    size_t offset;
+
+    for (offset = 0; offset < command_list->size; offset += command->size)
+    {
+        command = (const void *)((const char *)command_list->data + offset);
+        if (command->op == D2D_COMMAND_CLEAR)
+            return TRUE;
+        if (command->op == D2D_COMMAND_SET_PRIMITIVE_BLEND
+                && ((const struct d2d_command_set_primitive_blend *)command)->primitive_blend
+                != D2D1_PRIMITIVE_BLEND_SOURCE_OVER)
+            return TRUE;
+    }
+
+    return FALSE;
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_command_list_Stream(ID2D1CommandList *iface, ID2D1CommandSink *sink)
@@ -472,14 +492,16 @@ static HRESULT STDMETHODCALLTYPE d2d_command_list_Close(ID2D1CommandList *iface)
 {
     struct d2d_command_list *command_list = impl_from_ID2D1CommandList(iface);
 
-    FIXME("iface %p stub.\n", iface);
+    TRACE("iface %p.\n", iface);
 
-    if (command_list->state != D2D_COMMAND_LIST_STATE_OPEN)
+    if (command_list->state != D2D_COMMAND_LIST_STATE_OPEN
+            && command_list->state != D2D_COMMAND_LIST_STATE_INITIAL)
         return D2DERR_WRONG_STATE;
 
     command_list->state = D2D_COMMAND_LIST_STATE_CLOSED;
 
-    /* FIXME: reset as a target */
+    if (command_list->target_context)
+        ID2D1DeviceContext6_SetTarget(&command_list->target_context->ID2D1DeviceContext6_iface, NULL);
 
     return S_OK;
 }
@@ -494,14 +516,16 @@ static const ID2D1CommandListVtbl d2d_command_list_vtbl =
     d2d_command_list_Close,
 };
 
-HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list)
+HRESULT d2d_command_list_create(struct d2d_device_context *context, struct d2d_command_list **command_list)
 {
     if (!(*command_list = calloc(1, sizeof(**command_list))))
         return E_OUTOFMEMORY;
 
     (*command_list)->ID2D1CommandList_iface.lpVtbl = &d2d_command_list_vtbl;
     (*command_list)->refcount = 1;
-    ID2D1Factory_AddRef((*command_list)->factory = factory);
+    ID2D1Factory_AddRef((*command_list)->factory = context->factory);
+    (*command_list)->device = context->device;
+    ID2D1Device6_AddRef(&context->device->ID2D1Device6_iface);
 
     TRACE("Created command list %p.\n", *command_list);
 

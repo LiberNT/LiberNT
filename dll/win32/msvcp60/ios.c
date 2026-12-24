@@ -3725,6 +3725,14 @@ void __thiscall ios_base_exceptions_set(ios_base *this, IOSB_iostate state)
     ios_base_clear(this, this->state);
 }
 
+/* ?exceptions@ios_base@std@@QAEXF@Z */
+/* ?exceptions@ios_base@std@@QEAAXF@Z */
+DEFINE_THISCALL_WRAPPER(ios_base_exceptions_set_short, 8)
+void __thiscall ios_base_exceptions_set_short(ios_base *this, short state)
+{
+    ios_base_exceptions_set(this, state);
+}
+
 /* ?exceptions@ios_base@std@@QBEHXZ */
 /* ?exceptions@ios_base@std@@QEBAHXZ */
 DEFINE_THISCALL_WRAPPER(ios_base_exceptions_get, 4)

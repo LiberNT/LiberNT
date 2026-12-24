@@ -58,7 +58,13 @@ CommunicationsPage(
             {
                 Choice = REDUCE_BY_80;
             }
+            SendDlgItemMessageW(Dialog, IDC_PHONE_ICON, STM_SETICON,
+                                reinterpret_cast<WPARAM>(ShellFrame::CreateGlyphIcon(L"phone_32_regular", MulDiv(32, GetDpiForWindow(Dialog), USER_DEFAULT_SCREEN_DPI), GetSysColor(COLOR_WINDOWTEXT))), 0);
             CheckRadioButton(Dialog, IDC_MUTE_OTHERS, IDC_DO_NOTHING, static_cast<int>(IDC_MUTE_OTHERS + Choice));
+            return TRUE;
+
+        case WM_DESTROY:
+            DestroyIcon(reinterpret_cast<HICON>(SendDlgItemMessageW(Dialog, IDC_PHONE_ICON, STM_SETICON, 0, 0)));
             return TRUE;
 
         case WM_COMMAND:
@@ -135,7 +141,7 @@ CPlApplet(
     _In_ LPARAM First,
     _In_ LPARAM Second)
 {
-    static const INITCOMMONCONTROLSEX Controls = { sizeof(Controls), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_TREEVIEW_CLASSES };
+    static const INITCOMMONCONTROLSEX Controls = { sizeof(Controls), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_TREEVIEW_CLASSES | ICC_LISTVIEW_CLASSES };
     LPCPLINFO Information;
 
     UNREFERENCED_PARAMETER(First);

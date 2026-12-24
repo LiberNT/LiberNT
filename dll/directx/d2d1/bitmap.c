@@ -93,6 +93,8 @@ static ULONG STDMETHODCALLTYPE d2d_bitmap_Release(ID2D1Bitmap1 *iface)
             IDXGISurface_Release(bitmap->surface);
         if (bitmap->color_context)
             ID2D1ColorContext_Release(bitmap->color_context);
+        if (bitmap->wic_lock)
+            IWICBitmapLock_Release(bitmap->wic_lock);
         ID3D11Resource_Release(bitmap->resource);
         ID2D1Factory_Release(bitmap->factory);
         free(bitmap);
@@ -147,8 +149,28 @@ static void STDMETHODCALLTYPE d2d_bitmap_GetDpi(ID2D1Bitmap1 *iface, float *dpi_
 
     TRACE("iface %p, dpi_x %p, dpi_y %p.\n", iface, dpi_x, dpi_y);
 
-    *dpi_x = bitmap->dpi_x;
-    *dpi_y = bitmap->dpi_y;
+    *dpi_x = bitmap->reported_dpi_x;
+    *dpi_y = bitmap->reported_dpi_y;
+}
+
+/* Direct2D copies the part of a region that both sides hold; Direct3D does not clip. */
+static BOOL d2d_bitmap_fit_box(D3D11_BOX *box, const D2D1_SIZE_U *src_size, const D2D1_RECT_U *src_rect,
+        const D2D1_SIZE_U *dst_size, const D2D1_POINT_2U *dst_point)
+{
+    box->left = src_rect ? src_rect->left : 0;
+    box->top = src_rect ? src_rect->top : 0;
+    box->front = 0;
+    box->right = src_rect ? min(src_rect->right, src_size->width) : src_size->width;
+    box->bottom = src_rect ? min(src_rect->bottom, src_size->height) : src_size->height;
+    box->back = 1;
+
+    if (box->left >= box->right || box->top >= box->bottom
+            || dst_point->x >= dst_size->width || dst_point->y >= dst_size->height)
+        return FALSE;
+
+    box->right = box->left + min(box->right - box->left, dst_size->width - dst_point->x);
+    box->bottom = box->top + min(box->bottom - box->top, dst_size->height - dst_point->y);
+    return TRUE;
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromBitmap(ID2D1Bitmap1 *iface,
@@ -158,6 +180,7 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromBitmap(ID2D1Bitmap1 *iface,
     struct d2d_bitmap *dst_bitmap = impl_from_ID2D1Bitmap1(iface);
     ID3D11DeviceContext *context;
     ID3D11Device *device;
+    D2D1_POINT_2U point = {0};
     D3D11_BOX box;
 
     TRACE("iface %p, dst_point %s, bitmap %p, src_rect %s.\n", iface,
@@ -167,21 +190,15 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromBitmap(ID2D1Bitmap1 *iface,
             || src_bitmap->format.alphaMode != dst_bitmap->format.alphaMode)
         return E_INVALIDARG;
 
-    if (src_rect)
-    {
-        box.left = src_rect->left;
-        box.top = src_rect->top;
-        box.front = 0;
-        box.right = src_rect->right;
-        box.bottom = src_rect->bottom;
-        box.back = 1;
-    }
+    if (dst_point)
+        point = *dst_point;
+    if (!d2d_bitmap_fit_box(&box, &src_bitmap->pixel_size, src_rect, &dst_bitmap->pixel_size, &point))
+        return S_OK;
 
     ID3D11Resource_GetDevice(dst_bitmap->resource, &device);
     ID3D11Device_GetImmediateContext(device, &context);
     ID3D11DeviceContext_CopySubresourceRegion(context, dst_bitmap->resource, dst_bitmap->subresource,
-            dst_point ? dst_point->x : 0, dst_point ? dst_point->y : 0, 0,
-            src_bitmap->resource, src_bitmap->subresource, src_rect ? &box : NULL);
+            point.x, point.y, 0, src_bitmap->resource, src_bitmap->subresource, &box);
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
 
@@ -253,6 +270,7 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromMemory(ID2D1Bitmap1 *iface,
     struct d2d_bitmap *bitmap = impl_from_ID2D1Bitmap1(iface);
     ID3D11DeviceContext *context;
     ID3D11Device *device;
+    D2D1_POINT_2U point = {0};
     D3D11_BOX box;
 
     TRACE("iface %p, dst_rect %s, src_data %p, pitch %u.\n", iface, debug_d2d_rect_u(dst_rect),
@@ -260,18 +278,16 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromMemory(ID2D1Bitmap1 *iface,
 
     if (dst_rect)
     {
-        box.left = dst_rect->left;
-        box.top = dst_rect->top;
-        box.front = 0;
-        box.right = dst_rect->right;
-        box.bottom = dst_rect->bottom;
-        box.back = 1;
+        point.x = dst_rect->left;
+        point.y = dst_rect->top;
     }
+    if (!d2d_bitmap_fit_box(&box, &bitmap->pixel_size, dst_rect, &bitmap->pixel_size, &point))
+        return S_OK;
 
     ID3D11Resource_GetDevice(bitmap->resource, &device);
     ID3D11Device_GetImmediateContext(device, &context);
     ID3D11DeviceContext_UpdateSubresource(context, bitmap->resource, bitmap->subresource,
-            dst_rect ? &box : NULL, src_data, pitch, 0);
+            &box, src_data, pitch, 0);
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
 
@@ -310,7 +326,9 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_GetSurface(ID2D1Bitmap1 *iface, IDXG
     if (*surface)
         IDXGISurface_AddRef(*surface);
 
-    return *surface ? S_OK : D2DERR_INVALID_CALL;
+    if (*surface)
+        return S_OK;
+    return bitmap->wic_target ? E_FAIL : D2DERR_INVALID_CALL;
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_bitmap_Map(ID2D1Bitmap1 *iface, D2D1_MAP_OPTIONS options,
@@ -320,7 +338,6 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_Map(ID2D1Bitmap1 *iface, D2D1_MAP_OP
     D3D11_MAPPED_SUBRESOURCE mapped_resource;
     ID3D11DeviceContext *context;
     ID3D11Device *device;
-    D3D11_MAP map_type;
     HRESULT hr;
 
     TRACE("iface %p, options %#x, mapped_rect %p.\n", iface, options, mapped_rect);
@@ -328,26 +345,21 @@ static HRESULT STDMETHODCALLTYPE d2d_bitmap_Map(ID2D1Bitmap1 *iface, D2D1_MAP_OP
     if (!(bitmap->options & D2D1_BITMAP_OPTIONS_CPU_READ))
         return E_INVALIDARG;
 
-    if (bitmap->mapped_resource.pData)
-        return D2DERR_WRONG_STATE;
-
-    if (options == D2D1_MAP_OPTIONS_READ)
-        map_type = D3D11_MAP_READ;
-    else if (options == D2D1_MAP_OPTIONS_WRITE)
-        map_type = D3D11_MAP_WRITE;
-    else if (options == (D2D1_MAP_OPTIONS_READ | D2D1_MAP_OPTIONS_WRITE))
-        map_type = D3D11_MAP_READ_WRITE;
-    else if (options == (D2D1_MAP_OPTIONS_WRITE | D2D1_MAP_OPTIONS_DISCARD))
-        map_type = D3D11_MAP_WRITE_DISCARD;
-    else
+    if (options != D2D1_MAP_OPTIONS_READ && options != D2D1_MAP_OPTIONS_WRITE
+            && options != (D2D1_MAP_OPTIONS_READ | D2D1_MAP_OPTIONS_WRITE))
     {
         WARN("Invalid mapping options %#x.\n", options);
         return E_INVALIDARG;
     }
 
+    if (bitmap->mapped_resource.pData)
+        return D2DERR_WRONG_STATE;
+
     ID3D11Resource_GetDevice(bitmap->resource, &device);
     ID3D11Device_GetImmediateContext(device, &context);
-    if (SUCCEEDED(hr = ID3D11DeviceContext_Map(context, bitmap->resource, bitmap->subresource, map_type,
+    C_ASSERT((D3D11_MAP)D2D1_MAP_OPTIONS_READ == D3D11_MAP_READ);
+    C_ASSERT((D3D11_MAP)D2D1_MAP_OPTIONS_WRITE == D3D11_MAP_WRITE);
+    if (SUCCEEDED(hr = ID3D11DeviceContext_Map(context, bitmap->resource, bitmap->subresource, (D3D11_MAP)options,
             0, &mapped_resource)))
     {
         bitmap->mapped_resource = mapped_resource;
@@ -514,6 +526,8 @@ static void d2d_bitmap_init(struct d2d_bitmap *bitmap, struct d2d_device_context
         bitmap->dpi_x = 96.0f;
         bitmap->dpi_y = 96.0f;
     }
+    bitmap->reported_dpi_x = bitmap->dpi_x;
+    bitmap->reported_dpi_y = bitmap->dpi_y;
 }
 
 static BOOL check_bitmap_options(unsigned int options)
@@ -735,13 +749,6 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
             return D2DERR_UNSUPPORTED_OPERATION;
         }
 
-        if (!(*bitmap = calloc(1, sizeof(**bitmap))))
-        {
-            ID3D11Resource_Release(resource);
-            return E_OUTOFMEMORY;
-        }
-
-
         if (FAILED(hr = IDXGISurface_GetDesc(surface, &surface_desc)))
         {
             WARN("Failed to get surface desc, hr %#lx.\n", hr);
@@ -760,6 +767,20 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
             d = *desc;
             if (d.pixelFormat.format == DXGI_FORMAT_UNKNOWN)
                 d.pixelFormat.format = surface_desc.Format;
+            if (d.pixelFormat.alphaMode == D2D1_ALPHA_MODE_UNKNOWN
+                    || (d.pixelFormat.alphaMode == D2D1_ALPHA_MODE_STRAIGHT
+                    && d.pixelFormat.format != DXGI_FORMAT_A8_UNORM))
+            {
+                WARN("Unsupported alpha mode %#x.\n", d.pixelFormat.alphaMode);
+                ID3D11Resource_Release(resource);
+                return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
+            }
+        }
+
+        if (!(*bitmap = calloc(1, sizeof(**bitmap))))
+        {
+            ID3D11Resource_Release(resource);
+            return E_OUTOFMEMORY;
         }
 
         if (d.dpiX == 0.0f || d.dpiY == 0.0f)
@@ -858,7 +879,9 @@ HRESULT d2d_bitmap_create_from_wic_lock(struct d2d_device_context *context, stru
     }
 
     /* FIXME: the bitmap holds a copy of the locked pixels instead of sharing the lock's memory */
-    return d2d_bitmap_create(context, size, data, stride, &bitmap_desc, bitmap);
+    if (SUCCEEDED(hr = d2d_bitmap_create(context, size, data, stride, &bitmap_desc, bitmap)))
+        IWICBitmapLock_AddRef((*bitmap)->wic_lock = lock);
+    return hr;
 }
 
 HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IWICBitmapSource *bitmap_source,

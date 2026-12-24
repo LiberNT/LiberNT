@@ -10,6 +10,9 @@
 /* "Microsoft.Audio.AudioClient Binder", a class of audioses.dll with IMMDeviceActivator */
 static const CLSID CLSID_AudioClientBinder = { 0x41fccc3a, 0x1fa1, 0x4949, { 0x95, 0x3a, 0x6e, 0xe6, 0x1c, 0x46, 0xa4, 0xd1 } };
 
+/* A device answers to this private interface if a program got it as the default for calls */
+static const IID IID_CallDevice = { 0x8d1f0c52, 0x6a0e, 0x4d0b, { 0x9e, 0x57, 0x2f, 0x7b, 0x1c, 0x5a, 0x33, 0xe4 } };
+
 /* builder.c; the caller frees the path */
 HRESULT reactos_wave_connector(const GUID *endpoint, WCHAR **path, ULONG *pin);
 

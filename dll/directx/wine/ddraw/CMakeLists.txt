@@ -1,30 +1,18 @@
+remove_definitions(-DD3D_UMD_INTERFACE_VERSION=${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
+add_definitions(-DD3D_UMD_INTERFACE_VERSION=${REACTOS_WDDM_TARGET_UMD_INTERFACE_VERSION})
 
-add_definitions(
-    -DUSE_WIN32_OPENGL)
 
 spec2def(ddraw.dll ddraw.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
-    clipper.c
-    ddraw.c
-    device.c
-    executebuffer.c
-    light.c
-    main.c
-    material.c
-    palette.c
-    surface.c
-    utils.c
-    vertexbuffer.c
-    viewport.c
-    precomp.h
+    d3d7_core.cpp
+    ddraw_d3d7.cpp
+    ddraw_legacy.cpp
+    ddraw_main.cpp
+    ddraw_mode.cpp
+    ddraw_device.cpp
+    ddraw_surface.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/ddraw_stubs.c)
-
-if(MSVC)
-    # FIXME: http://www.cmake.org/Bug/view.php?id=12998
-    #target_compile_options(ddraw PRIVATE "/FIwine/typeof.h")
-    set_source_files_properties(${SOURCE} PROPERTIES COMPILE_OPTIONS "/FIwine/typeof.h")
-endif()
 
 add_library(ddraw MODULE
     ${SOURCE}
@@ -33,15 +21,9 @@ add_library(ddraw MODULE
 
 add_idl_reg_scripts(ddraw registry ddraw_classes.idl)
 
-if(MSVC)
-    # Disable C5286: implicit conversion from enum type 'x' to enum type 'y';
-    target_compile_options(ddraw PRIVATE /wd5286)
-endif()
-
-set_module_type(ddraw win32dll)
-target_link_libraries(ddraw wine uuid dxguid wine_dll_register wine_dll_canunload ${PSEH_LIB})
-add_importlibs(ddraw advapi32 gdi32 user32 d3dwine msvcrt kernel32 ntdll)
-add_dependencies(ddraw wineheaders)
-add_pch(ddraw precomp.h SOURCE)
+set_property(TARGET ddraw PROPERTY CXX_STANDARD 20)
+set_property(TARGET ddraw PROPERTY CXX_STANDARD_REQUIRED ON)
+set_module_type(ddraw win32dll UNICODE)
+target_link_libraries(ddraw rxd3d9core rxcommon cppstl cpprt uuid dxguid dx10guid)
+add_importlibs(ddraw d3d11 dxgi d3dcompiler_47 user32 gdi32 comctl32 advapi32 version ucrtbase msvcrt kernel32 ntdll)
 add_cd_file(TARGET ddraw DESTINATION reactos/system32 FOR all)
-set_wine_module_FIXME(ddraw) # CORE-5743: No ARRAY_SIZE and CONST_VTABLE

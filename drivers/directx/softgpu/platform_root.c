@@ -1428,18 +1428,7 @@ SoftGpuPlatformQueryScanLine(
         return STATUS_INVALID_PARAMETER;
     }
 
-#if defined(_M_IX86) || defined(_M_AMD64)
-    if (InterlockedCompareExchange(
-            &Device->ScanoutVBlankAvailable, 0, 0) != 0)
-    {
-        GetScanLine->ScanLine = 0;
-        GetScanLine->InVerticalBlank =
-            (READ_PORT_UCHAR(SOFTGPU_VGA_INPUT_STATUS_1) &
-             SOFTGPU_VGA_VERTICAL_RETRACE) != 0;
-        return STATUS_SUCCESS;
-    }
-#endif
-
+    /* VGA hardware does not tell the line */
     return STATUS_NOT_SUPPORTED;
 }
 

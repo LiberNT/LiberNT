@@ -1528,7 +1528,8 @@ MiSegmentLockForRead(
     MI_ASSERT(Data == NULL || Data->Kind == MiSegmentDataFile);
     MI_MUTEX_ACQUIRE(&Segment->Lock);
     MI_ASSERT(Segment->CachedData == NULL);
-    Segment->CachedData = Data;
+    if (Data != NULL)
+        Segment->CachedData = Data;
 }
 
 static
@@ -1538,7 +1539,8 @@ MiSegmentUnlockAfterRead(
 {
     PMI_SEGMENT Data = Segment->CachedData;
 
-    Segment->CachedData = NULL;
+    if (Data != NULL)
+        Segment->CachedData = NULL;
     MI_MUTEX_RELEASE(&Segment->Lock);
     if (Data != NULL)
         MiSegmentDereferenceCloseLater(Data);
@@ -5077,6 +5079,37 @@ MiSegmentMarkDirty(
 
     MI_MUTEX_RELEASE(&Segment->Lock);
     return Status;
+}
+
+VOID
+MiSegmentZeroPageTail(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset)
+{
+    ULONG64 Page = Offset >> PAGE_SHIFT;
+    ULONG Start = (ULONG)(Offset & (PAGE_SIZE - 1));
+    PMI_PTE Proto = NULL;
+    MI_SOFT_KIND Kind;
+    ULONG Frame;
+
+    if (Start == 0)
+        return;
+
+    MI_MUTEX_ACQUIRE(&Segment->Lock);
+    if (Page < MiSegmentPages(Segment))
+        Proto = MiSegmentProtoPresent(Segment, Page);
+    Kind = (Proto != NULL) ? MiSoftKind(MiArchPteRead(Proto)) : MiSoftDemandZero;
+    if ((Kind == MiSoftResident || Kind == MiSoftTransition) &&
+        NT_SUCCESS(MiSegmentAcquirePage(Segment, Page, Proto, TRUE, &Frame)))
+    {
+        PUCHAR Mapping = MiPfnMapFrame(&Segment->System->Pfn, Frame);
+
+        RtlZeroMemory(Mapping + Start, PAGE_SIZE - Start);
+        MiPfnUnmapFrame(&Segment->System->Pfn, Mapping);
+        MiPfnSetModified(&Segment->System->Pfn, Frame);
+        MiSegmentReleasePage(Segment, Proto, Frame);
+    }
+    MI_MUTEX_RELEASE(&Segment->Lock);
 }
 
 NTSTATUS

@@ -617,6 +617,8 @@ GetDeviceCaps(
         return pDevCaps->ulLogPixelsY;
 
     case BITSPIXEL:
+        if (pDevCaps == GdiDevCaps)
+            return NtGdiGetDeviceCaps(hdc, nIndex);
         return pDevCaps->ulBitsPixel;
 
     case PLANES:
@@ -647,6 +649,8 @@ GetDeviceCaps(
         return CP_RECTANGLE;
 
     case SIZEPALETTE:
+        if (pDevCaps == GdiDevCaps)
+            return NtGdiGetDeviceCaps(hdc, nIndex);
         return pDevCaps->ulSizePalette;
 
     case NUMRESERVED:
@@ -686,6 +690,8 @@ GetDeviceCaps(
         return pDevCaps->ulVRefresh;
 
     case RASTERCAPS:
+        if (pDevCaps == GdiDevCaps)
+            return NtGdiGetDeviceCaps(hdc, nIndex);
         return pDevCaps->ulRasterCaps;
 
     case CURVECAPS:

@@ -380,9 +380,17 @@ START_TEST(sw_pixelformat)
         ret = ChangeDisplaySettingsExW(NULL, &devMode, NULL, 0, NULL);
         if (ret == DISP_CHANGE_SUCCESSFUL)
         {
+            /* Windows 11 accepts 24bpp and draws with 32bpp */
+            HDC screen = GetDC(NULL);
+            INT bpp = GetDeviceCaps(screen, BITSPIXEL), native = i;
+
+            ReleaseDC(NULL, screen);
+            if (bit_depths[i] == 24 && bpp == 32)
+                native = ARRAY_SIZE(colors) - 1;
+            ok(bit_depths[native] == bpp, "%ubpp draws with %dbpp\n", bit_depths[i], bpp);
             trace("Testing %ubpp\n", bit_depths[i]);
-            test_screen_colors(colors[i]);
-            test_bitmap_formats(colors[i]);
+            test_screen_colors(colors[native]);
+            test_bitmap_formats(colors[native]);
         }
         else
         {

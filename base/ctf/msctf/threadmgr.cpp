@@ -88,6 +88,7 @@ public:
     STDMETHODIMP CallImm32HotkeyHandler(UINT vKey, LPARAM lParam, HRESULT *phrResult) override;
     void CleanupContextSinks(TfClientId tid);
     void NotifyProfileActivation(const TF_LANGUAGEPROFILE *profile, DWORD flags);
+    TfClientId *Transition() { return &m_transitionTid; }
     struct list *TextServices(UINT **ppActivated)
     {
         if (ppActivated)
@@ -285,6 +286,7 @@ protected:
     /* text services activated on this thread */
     struct list m_TextServices;
     UINT m_TextServicesActivated;
+    TfClientId m_transitionTid;
 
     struct FunctionProviderEntry
     {
@@ -444,6 +446,7 @@ CThreadMgr::CThreadMgr()
 
     list_init(&m_TextServices);
     m_TextServicesActivated = 0;
+    m_transitionTid = 0;
 }
 
 CThreadMgr::~CThreadMgr()
@@ -1003,15 +1006,23 @@ STDMETHODIMP CThreadMgr::GetGlobalCompartment(_Out_ ITfCompartmentMgr **ppCompMg
     if (!ppCompMgr)
         return E_INVALIDARG;
 
-    if (!g_globalCompartmentMgr)
+    ITfCompartmentMgr *global = (ITfCompartmentMgr *)ReadPointerAcquire((PVOID *)&g_globalCompartmentMgr);
+    if (!global)
     {
-        hr = CompartmentMgr_Constructor(NULL, IID_ITfCompartmentMgr, (IUnknown **)&g_globalCompartmentMgr);
+        ITfCompartmentMgr *created = NULL;
+
+        hr = CompartmentMgr_Constructor(NULL, IID_ITfCompartmentMgr, (IUnknown **)&created);
         if (FAILED(hr))
             return hr;
+        global = (ITfCompartmentMgr *)InterlockedCompareExchangePointer((PVOID *)&g_globalCompartmentMgr, created, NULL);
+        if (global)
+            created->Release();
+        else
+            global = created;
     }
 
-    g_globalCompartmentMgr->AddRef();
-    *ppCompMgr = g_globalCompartmentMgr;
+    global->AddRef();
+    *ppCompMgr = global;
     return S_OK;
 }
 
@@ -1067,9 +1078,11 @@ STDMETHODIMP CThreadMgr::ActivateEx(
 
     if (!g_processId)
     {
+        TfClientId tid = 0;
         GUID guid;
         CoCreateGuid(&guid);
-        GetClientId(guid, &g_processId);
+        GetClientId(guid, &tid);
+        InterlockedCompareExchange((LONG *)&g_processId, tid, 0);
     }
 
     m_activationFlags = (flags & ~TF_TMAE_NOACTIVATEKEYBOARDLAYOUT) | TF_TMF_ACTIVATED;
@@ -1861,7 +1874,7 @@ STDMETHODIMP CThreadMgr::AdviseSingleSink(
             return CONNECT_E_ADVISELIMIT;
     }
 
-    if (get_textservice_clsid(tid) != GUID_NULL && !is_textservice_in_transition(tid))
+    if (get_textservice_clsid(tid) != GUID_NULL && tid != m_transitionTid)
         return E_INVALIDARG;
 
     ITfFunctionProvider *provider = NULL;
@@ -1899,7 +1912,7 @@ STDMETHODIMP CThreadMgr::UnadviseSingleSink(
     TRACE("(%p) %i %s\n", this, tid, debugstr_guid(&riid));
 
     if (riid != IID_ITfFunctionProvider ||
-        (get_textservice_clsid(tid) != GUID_NULL && !is_textservice_in_transition(tid)))
+        (get_textservice_clsid(tid) != GUID_NULL && tid != m_transitionTid))
         return E_INVALIDARG;
 
     for (ULONG i = 0; i < m_cFuncProviders; ++i)
@@ -2189,4 +2202,9 @@ struct list *ThreadMgr_GetTextServices(ITfThreadMgrEx *iface, UINT **ppActivated
 {
     CThreadMgr *This = static_cast<CThreadMgr *>(iface);
     return This->TextServices(ppActivated);
+}
+
+TfClientId *ThreadMgr_GetTransition(ITfThreadMgrEx *iface)
+{
+    return static_cast<CThreadMgr *>(iface)->Transition();
 }

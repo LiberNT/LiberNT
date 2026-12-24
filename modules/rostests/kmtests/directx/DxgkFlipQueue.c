@@ -112,6 +112,41 @@ static VOID TestScanoutStatus(VOID)
     { NTSTATUS Observed = DxgkFlipCoreScanoutStatus(STATUS_DEVICE_REMOVED); ok_eq_hex(Observed, STATUS_DEVICE_REMOVED); }
 }
 
+static VOID TestRefusedFlip(VOID)
+{
+    static const NTSTATUS Refused[] =
+    {
+        STATUS_INSUFFICIENT_RESOURCES,
+        STATUS_IO_TIMEOUT,
+        STATUS_NOT_SUPPORTED,
+        STATUS_INVALID_PARAMETER,
+        STATUS_GRAPHICS_NO_VIDEO_MEMORY,
+        STATUS_GRAPHICS_INVALID_ALLOCATION_USAGE,
+    };
+    static const NTSTATUS Kept[] =
+    {
+        STATUS_SUCCESS,
+        STATUS_PENDING,
+        STATUS_RETRY,
+        STATUS_CANCELLED,
+        STATUS_DEVICE_BUSY,
+        STATUS_DELETE_PENDING,
+        STATUS_DEVICE_REMOVED,
+        STATUS_INVALID_HANDLE,
+        STATUS_THREAD_IS_TERMINATING,
+        STATUS_GRAPHICS_ADAPTER_WAS_RESET,
+        STATUS_GRAPHICS_ALLOCATION_BUSY,
+        STATUS_GRAPHICS_PRESENT_OCCLUDED,
+        STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE,
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Refused); ++Index)
+        ok(DxgkFlipCoreRefused(Refused[Index]), "0x%08lX is a refusal\n", Refused[Index]);
+    for (Index = 0; Index < RTL_NUMBER_OF(Kept); ++Index)
+        ok(!DxgkFlipCoreRefused(Kept[Index]), "0x%08lX is not a refusal\n", Kept[Index]);
+}
+
 static VOID TestCompositorOcclusion(VOID)
 {
     ok_bool_true(DxgkFlipCoreCompositorOccluded(FALSE, TRUE), "another device's exclusive ownership");
@@ -123,6 +158,7 @@ static VOID TestCompositorOcclusion(VOID)
 START_TEST(DxgkFlipQueue)
 {
     TestScanoutStatus();
+    TestRefusedFlip();
     TestCompositorOcclusion();
     TestSourceOwnership();
     TestImmediateFlip();

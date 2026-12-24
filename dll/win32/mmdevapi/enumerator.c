@@ -376,6 +376,7 @@ static HRESULT WINAPI enumerator_EnumAudioEndpoints(IMMDeviceEnumerator *iface, 
 static HRESULT WINAPI enumerator_GetDefaultAudioEndpoint(IMMDeviceEnumerator *iface, EDataFlow flow, ERole role, IMMDevice **device)
 {
     struct endpoint endpoint;
+    HRESULT hr;
 
     if (!device)
         return E_POINTER;
@@ -385,7 +386,9 @@ static HRESULT WINAPI enumerator_GetDefaultAudioEndpoint(IMMDeviceEnumerator *if
     endpoints_update();
     if (!endpoint_get_default(flow, role, &endpoint))
         return E_NOTFOUND;
-    return device_create(&endpoint, device);
+    if (SUCCEEDED(hr = device_create(&endpoint, device)) && role == eCommunications)
+        device_set_calls(*device);
+    return hr;
 }
 
 static HRESULT WINAPI enumerator_GetDevice(IMMDeviceEnumerator *iface, const WCHAR *id, IMMDevice **device)

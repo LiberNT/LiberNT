@@ -13,6 +13,10 @@
 #define LABELS_KEY L"AppEvents\\EventLabels"
 #define NO_SOUNDS L".None"
 #define CURRENT L".Current"
+#define STARTUP_KEY L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI\\BootAnimation"
+#define STARTUP_VALUE L"DisableStartupSound"
+#define STARTUP_CHOICE_KEY L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\EditionOverrides"
+#define STARTUP_CHOICE_VALUE L"UserSetting_DisableStartupSound"
 
 typedef struct _SCHEME
 {
@@ -108,6 +112,16 @@ Expand(
 }
 
 static
+std::wstring
+SoundName(
+    _In_ const std::wstring &Path)
+{
+    const LPCWSTR Name = PathFindFileNameW(Path.c_str());
+
+    return std::wstring(Name, static_cast<size_t>(PathFindExtensionW(Name) - Name));
+}
+
+static
 int
 SelectedEvent(
     _In_ HWND Dialog,
@@ -141,7 +155,7 @@ ShowSound(
     if (!Sound.empty() && i == Page->Files.size())
     {
         Page->Files.push_back(Sound);
-        ComboBox_AddString(List, PathFindFileNameW(Sound.c_str()));
+        ComboBox_AddString(List, SoundName(Sound).c_str());
     }
     ComboBox_SetCurSel(List, Event < 0 ? -1 : Sound.empty() ? 0 : static_cast<int>(i) + 1);
     EnableWindow(List, Event >= 0);
@@ -238,6 +252,10 @@ FillEvents(
         Parent = TreeView_InsertItem(Tree, &Insert);
         for (const std::wstring &Event : Subkeys(std::wstring(APPS_KEY L"\\") + App))
         {
+            DWORD Hidden = 0, Size = sizeof(Hidden);
+
+            if (RegGetValueW(HKEY_CURRENT_USER, (std::wstring(LABELS_KEY L"\\") + Event).c_str(), L"ExcludeFromCPL", RRF_RT_REG_DWORD, NULL, &Hidden, &Size) == ERROR_SUCCESS && Hidden != 0)
+                continue;
             Page->Events.push_back({ App + L"\\" + Event, ReadString(std::wstring(APPS_KEY L"\\") + App + L"\\" + Event + L"\\" CURRENT, NULL) });
             Text = DisplayName(std::wstring(LABELS_KEY L"\\") + Event, Event);
             Insert.hParent = Parent;
@@ -252,7 +270,7 @@ FillEvents(
     AddFiles(Page, Expand(L"%SystemRoot%\\Media"));
     ComboBox_AddString(List, LoadText(IDS_NO_SOUND).c_str());
     for (const std::wstring &File : Page->Files)
-        ComboBox_AddString(List, PathFindFileNameW(File.c_str()));
+        ComboBox_AddString(List, SoundName(File).c_str());
 }
 
 static
@@ -453,6 +471,44 @@ LoadScheme(
 }
 
 static
+BOOL
+IsStartupSoundOn(void)
+{
+    DWORD Off = 0, Size = sizeof(Off);
+
+    return RegGetValueW(HKEY_LOCAL_MACHINE, STARTUP_CHOICE_KEY, STARTUP_CHOICE_VALUE, RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, NULL, &Off, &Size) != ERROR_SUCCESS || Off == 0;
+}
+
+static
+HRESULT
+SetStartupSound(
+    _In_ BOOL On)
+{
+    static const struct
+    {
+        LPCWSTR Key;
+        LPCWSTR Value;
+    } Places[] = { { STARTUP_CHOICE_KEY, STARTUP_CHOICE_VALUE }, { STARTUP_KEY, STARTUP_VALUE } };
+    const DWORD Off = !On;
+
+    if (On == IsStartupSoundOn())
+        return S_OK;
+    for (const auto &Place : Places)
+    {
+        HKEY Key;
+        LONG Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, Place.Key, 0, NULL, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, NULL, &Key, NULL);
+
+        if (Error != ERROR_SUCCESS)
+            return HRESULT_FROM_WIN32(Error);
+        Error = RegSetValueExW(Key, Place.Value, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&Off), sizeof(Off));
+        RegCloseKey(Key);
+        if (Error != ERROR_SUCCESS)
+            return HRESULT_FROM_WIN32(Error);
+    }
+    return S_OK;
+}
+
+static
 void
 Command(
     _In_ HWND Dialog,
@@ -490,6 +546,10 @@ Command(
         case IDC_BROWSE:
             Browse(Dialog, Page);
             break;
+
+        case IDC_STARTUP_SOUND:
+            PropSheet_Changed(GetParent(Dialog), Dialog);
+            break;
     }
 }
 
@@ -519,6 +579,7 @@ SchemePage(
         }
         FillSchemes(Dialog, Page);
         ShowSound(Dialog, Page);
+        CheckDlgButton(Dialog, IDC_STARTUP_SOUND, IsStartupSoundOn() ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
     }
     if (Page == NULL)
@@ -539,6 +600,7 @@ SchemePage(
             for (const EVENT &Event : Page->Events)
                 WriteString(std::wstring(APPS_KEY L"\\") + Event.Key + L"\\" CURRENT, REG_EXPAND_SZ, Event.Sound);
             WriteString(SCHEMES_KEY, REG_SZ, Page->Selected);
+            ReportFailure(Dialog, SetStartupSound(IsDlgButtonChecked(Dialog, IDC_STARTUP_SOUND) == BST_CHECKED));
             SetWindowLongPtrW(Dialog, DWLP_MSGRESULT, PSNRET_NOERROR);
             return TRUE;
 

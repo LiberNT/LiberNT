@@ -10,17 +10,86 @@ import pathlib
 import re
 import sys
 
-SPECIAL = {
-    "vkCreateInstance", "vkDestroyInstance", "vkEnumerateInstanceExtensionProperties",
-    "vkEnumerateInstanceLayerProperties", "vkEnumerateInstanceVersion", "vkGetInstanceProcAddr",
-    "vkGetDeviceProcAddr", "vkEnumeratePhysicalDevices", "vkEnumeratePhysicalDeviceGroups",
-    "vkCreateDevice", "vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2",
-    "vkAllocateCommandBuffers", "vkEnumerateDeviceLayerProperties", "vkEnumerateDeviceExtensionProperties",
+GLOBAL = {
+    "vkCreateInstance", "vkEnumerateInstanceExtensionProperties", "vkEnumerateInstanceLayerProperties",
+    "vkEnumerateInstanceVersion",
 }
+SPECIAL = GLOBAL | {
+    "vkDestroyInstance", "vkGetInstanceProcAddr", "vkGetDeviceProcAddr", "vkCreateDevice", "vkDestroyDevice",
+    "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkAllocateCommandBuffers", "vkEnumerateDeviceLayerProperties",
+    "vkEnumerateDeviceExtensionProperties",
+}
+TERMINATORS = {
+    "vkDestroyInstance", "vkEnumeratePhysicalDevices", "vkEnumeratePhysicalDeviceGroups", "vkCreateDevice",
+    "vkEnumerateDeviceExtensionProperties", "vkEnumerateDeviceLayerProperties",
+    "vkDestroySurfaceKHR", "vkCreateWin32SurfaceKHR", "vkCreateDisplayPlaneSurfaceKHR", "vkCreateHeadlessSurfaceEXT",
+    "vkGetPhysicalDeviceSurfaceCapabilities2KHR", "vkGetPhysicalDeviceSurfaceFormats2KHR",
+    "vkGetPhysicalDeviceSurfacePresentModes2EXT",
+    "vkCreateDebugReportCallbackEXT", "vkDestroyDebugReportCallbackEXT", "vkDebugReportMessageEXT",
+    "vkCreateDebugUtilsMessengerEXT", "vkDestroyDebugUtilsMessengerEXT", "vkSubmitDebugUtilsMessageEXT",
+    "vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceFormatProperties2",
+    "vkGetPhysicalDeviceImageFormatProperties2", "vkGetPhysicalDeviceQueueFamilyProperties2",
+    "vkGetPhysicalDeviceMemoryProperties2", "vkGetPhysicalDeviceSparseImageFormatProperties2",
+    "vkGetPhysicalDeviceExternalBufferProperties", "vkGetPhysicalDeviceExternalSemaphoreProperties",
+    "vkGetPhysicalDeviceExternalFenceProperties", "vkGetPhysicalDeviceToolProperties",
+}
+EXTENSIONS = {
+    "VK_KHR_surface": [
+        "vkDestroySurfaceKHR", "vkGetPhysicalDeviceSurfaceSupportKHR", "vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
+        "vkGetPhysicalDeviceSurfaceFormatsKHR", "vkGetPhysicalDeviceSurfacePresentModesKHR",
+        "vkGetDeviceGroupPresentCapabilitiesKHR", "vkGetDeviceGroupSurfacePresentModesKHR",
+        "vkGetPhysicalDevicePresentRectanglesKHR", "vkGetPhysicalDeviceSurfaceCapabilities2KHR",
+        "vkGetPhysicalDeviceSurfaceFormats2KHR"],
+    "VK_KHR_win32_surface": ["vkCreateWin32SurfaceKHR", "vkGetPhysicalDeviceWin32PresentationSupportKHR"],
+    "VK_KHR_display": [
+        "vkGetPhysicalDeviceDisplayPropertiesKHR", "vkGetPhysicalDeviceDisplayPlanePropertiesKHR",
+        "vkGetDisplayPlaneSupportedDisplaysKHR", "vkGetDisplayModePropertiesKHR", "vkCreateDisplayModeKHR",
+        "vkGetDisplayPlaneCapabilitiesKHR", "vkCreateDisplayPlaneSurfaceKHR"],
+    "VK_KHR_get_display_properties2": [
+        "vkGetPhysicalDeviceDisplayProperties2KHR", "vkGetPhysicalDeviceDisplayPlaneProperties2KHR",
+        "vkGetDisplayModeProperties2KHR", "vkGetDisplayPlaneCapabilities2KHR"],
+    "VK_KHR_get_physical_device_properties2": [
+        "vkGetPhysicalDeviceFeatures2KHR", "vkGetPhysicalDeviceProperties2KHR", "vkGetPhysicalDeviceFormatProperties2KHR",
+        "vkGetPhysicalDeviceImageFormatProperties2KHR", "vkGetPhysicalDeviceQueueFamilyProperties2KHR",
+        "vkGetPhysicalDeviceMemoryProperties2KHR", "vkGetPhysicalDeviceSparseImageFormatProperties2KHR"],
+    "VK_KHR_device_group_creation": ["vkEnumeratePhysicalDeviceGroupsKHR"],
+    "VK_KHR_external_memory_capabilities": ["vkGetPhysicalDeviceExternalBufferPropertiesKHR"],
+    "VK_KHR_external_semaphore_capabilities": ["vkGetPhysicalDeviceExternalSemaphorePropertiesKHR"],
+    "VK_KHR_external_fence_capabilities": ["vkGetPhysicalDeviceExternalFencePropertiesKHR"],
+    "VK_NV_external_memory_capabilities": ["vkGetPhysicalDeviceExternalImageFormatPropertiesNV"],
+    "VK_EXT_direct_mode_display": ["vkReleaseDisplayEXT"],
+    "VK_EXT_acquire_drm_display": ["vkAcquireDrmDisplayEXT", "vkGetDrmDisplayEXT"],
+    "VK_EXT_display_surface_counter": ["vkGetPhysicalDeviceSurfaceCapabilities2EXT"],
+    "VK_EXT_headless_surface": ["vkCreateHeadlessSurfaceEXT"],
+    "VK_EXT_debug_report": [
+        "vkCreateDebugReportCallbackEXT", "vkDestroyDebugReportCallbackEXT", "vkDebugReportMessageEXT"],
+    "VK_EXT_debug_utils": [
+        "vkSetDebugUtilsObjectNameEXT", "vkSetDebugUtilsObjectTagEXT", "vkQueueBeginDebugUtilsLabelEXT",
+        "vkQueueEndDebugUtilsLabelEXT", "vkQueueInsertDebugUtilsLabelEXT", "vkCmdBeginDebugUtilsLabelEXT",
+        "vkCmdEndDebugUtilsLabelEXT", "vkCmdInsertDebugUtilsLabelEXT", "vkCreateDebugUtilsMessengerEXT",
+        "vkDestroyDebugUtilsMessengerEXT", "vkSubmitDebugUtilsMessageEXT"],
+    "VK_KHR_get_surface_capabilities2": [],
+    "VK_KHR_surface_protected_capabilities": [],
+    "VK_KHR_surface_maintenance1": [],
+    "VK_KHR_portability_enumeration": [],
+    "VK_EXT_validation_flags": [],
+    "VK_EXT_swapchain_colorspace": [],
+    "VK_EXT_validation_features": [],
+    "VK_EXT_surface_maintenance1": [],
+    "VK_GOOGLE_surfaceless_query": [],
+    "VK_LUNARG_direct_driver_loading": [],
+    "VK_EXT_layer_settings": [],
+}
+DEVICE_TERMINATORS = [
+    "vkCreateSwapchainKHR", "vkCreateSharedSwapchainsKHR", "vkGetDeviceGroupSurfacePresentModesKHR",
+    "vkGetDeviceGroupSurfacePresentModes2EXT", "vkDebugMarkerSetObjectTagEXT", "vkDebugMarkerSetObjectNameEXT",
+    "vkSetDebugUtilsObjectNameEXT", "vkSetDebugUtilsObjectTagEXT", "vkQueueBeginDebugUtilsLabelEXT",
+    "vkQueueEndDebugUtilsLabelEXT", "vkQueueInsertDebugUtilsLabelEXT", "vkCmdBeginDebugUtilsLabelEXT",
+    "vkCmdEndDebugUtilsLabelEXT", "vkCmdInsertDebugUtilsLabelEXT",
+]
 INSTANCE_HANDLES = {"VkInstance", "VkPhysicalDevice"}
-DEVICE_HANDLES = {"VkDevice", "VkQueue", "VkCommandBuffer"}
-TABLES = {"VkInstance": "vk_instance_table", "VkPhysicalDevice": "vk_physical_device_table",
-          "VkDevice": "vk_device_table", "VkQueue": "vk_device_table", "VkCommandBuffer": "vk_device_table"}
+DEVICE_HANDLES = {"VkDevice", "VkQueue", "VkCommandBuffer", "VkExternalComputeQueueNV"}
+FAILURES = {"VkResult": "VK_ERROR_EXTENSION_NOT_PRESENT", "VkBool32": "VK_FALSE", "VkDeviceSize": "0"}
 
 
 def read_exports(spec_path):
@@ -85,50 +154,92 @@ def main():
     spec += ["@ stub %s" % name for name in stubs]
     (out_dir / "vulkan-1.spec").write_text("\n".join(spec) + "\n")
 
+    exported = {name for name, _ in exports}
+    extension_of = {name: index for index, names in enumerate(EXTENSIONS.values()) for name in names}
     inst, dev = [], []
-    for name, _ in exports:
-        if name in SPECIAL:
+    for name in sorted(protos):
+        if name in GLOBAL or name == "vkGetInstanceProcAddr":
             continue
         first = protos[name][1][0][0] if protos[name][1] else ""
         if first in INSTANCE_HANDLES:
             inst.append(name)
         elif first in DEVICE_HANDLES:
             dev.append(name)
-        else:
+        elif name in exported:
             sys.exit("unclassified export: " + name)
 
-    extra_inst = ["vkGetDeviceProcAddr", "vkCreateDevice", "vkEnumeratePhysicalDevices",
-                  "vkEnumeratePhysicalDeviceGroups", "vkEnumerateDeviceExtensionProperties", "vkDestroyInstance"]
-    extra_dev = ["vkDestroyDevice", "vkGetDeviceQueue", "vkGetDeviceQueue2", "vkAllocateCommandBuffers"]
-    inst_all = inst + extra_inst
-    dev_all = dev + extra_dev
+    def alias(name, names):
+        core = re.sub(r"(KHR|EXT)$", "", name)
+        if core != name and core in names:
+            return core
+        return next((name + suffix for suffix in ("KHR", "EXT") if name + suffix in names), name)
 
     h = ["#pragma once", "", "enum vk_instance_function", "{"]
-    h += ["    VKI_%s," % n for n in inst_all] + ["    VKI_COUNT", "};", "", "enum vk_device_function", "{"]
-    h += ["    VKD_%s," % n for n in dev_all] + ["    VKD_COUNT", "};", ""]
-    h += ["extern const char *const vk_instance_function_names[VKI_COUNT];",
-          "extern const char *const vk_device_function_names[VKD_COUNT];",
-          "extern const struct vk_export vk_exports[];",
-          "extern const unsigned int vk_export_count;", ""]
+    h += ["    VKI_%s," % n for n in inst] + ["    VKI_COUNT", "};", "", "enum vk_device_function", "{"]
+    h += ["    VKD_%s," % n for n in dev] + ["    VKD_COUNT", "};", "", "enum vk_instance_extension", "{"]
+    h += ["    VKE_%s," % n[3:] for n in EXTENSIONS] + ["    VKE_COUNT,", "    VKE_NONE = VKE_COUNT", "};", ""]
+    h += ["extern const struct vk_function vk_instance_functions[VKI_COUNT];",
+          "extern const struct vk_function vk_device_functions[VKD_COUNT];",
+          "extern const char *const vk_instance_extensions[VKE_COUNT];", ""]
+
+    def declaration(prefix, name, storage=""):
+        ret, params = protos[name]
+        return "%sVKAPI_ATTR %s VKAPI_CALL %s%s(%s)" % (storage, ret, prefix, name, ", ".join("%s %s%s" % p for p in params))
+
+    h += [declaration("terminator_", n) + ";" for n in sorted(TERMINATORS) + DEVICE_TERMINATORS] + [""]
     (out_dir / "loader_gen.h").write_text("\n".join(h))
 
     c = ['#include "vulkan_private.h"', ""]
-    c += ["const char *const vk_instance_function_names[VKI_COUNT] =", "{"]
-    c += ['    "%s",' % n for n in inst_all] + ["};", ""]
-    c += ["const char *const vk_device_function_names[VKD_COUNT] =", "{"]
-    c += ['    "%s",' % n for n in dev_all] + ["};", ""]
     for name in inst + dev:
+        if name in SPECIAL:
+            continue
         ret, params = protos[name]
-        decl = ", ".join("%s %s%s" % (t, n, a) for t, n, a in params)
         args = ", ".join(n for _, n, _ in params)
-        table = TABLES[params[0][0]]
-        index = ("VKI_" if name in inst else "VKD_") + name
-        call = "((PFN_%s)%s(%s)->Functions[%s])(%s)" % (name, table, params[0][1], index, args)
-        c += ["VKAPI_ATTR %s VKAPI_CALL %s(%s)" % (ret, name, decl), "{"]
-        c += ["    %s%s;" % ("" if ret == "void" else "return ", call), "}", ""]
-    c += ["const struct vk_export vk_exports[] =", "{"]
-    c += ['    { "%s", (PFN_vkVoidFunction)%s },' % (n, n) for n, _ in sorted(exports)] + ["};", ""]
-    c += ["const unsigned int vk_export_count = sizeof(vk_exports) / sizeof(vk_exports[0]);", ""]
+        table, index = ("vk_instance_table", "VKI_") if name in inst else ("vk_device_table", "VKD_")
+        call = "((PFN_%s)%s(%s)->Functions[%s%s])(%s);" % (name, table, params[0][1], index, name, args)
+        c += [declaration("", name) if name in exported else declaration("trampoline_", name, "static "), "{"]
+        c += ["    %s%s" % ("" if ret == "void" else "return ", call), "}", ""]
+
+    def terminator(name):
+        core = alias(name, TERMINATORS)
+        return name if name in TERMINATORS else core if core in TERMINATORS else None
+
+    for name in inst:
+        if terminator(name) or name in SPECIAL:
+            continue
+        ret, params = protos[name]
+        if params[0][0] != "VkPhysicalDevice":
+            sys.exit("no terminator for: " + name)
+        args = ["Object->Handle"]
+        for t, n, _ in params[1:]:
+            args.append("vk_driver_surface(Object->Driver, %s)" % n if t == "VkSurfaceKHR" else n)
+        c += [declaration("terminator_", name, "static "), "{"]
+        c += ["    struct vk_physical_device *Object = vk_physical_device(%s);" % params[0][1]]
+        c += ["    PFN_%s Function = (PFN_%s)Object->Driver->Functions[VKI_%s];" % (name, name, name), ""]
+        if ret == "void":
+            c += ["    if (Function)", "        Function(%s);" % ", ".join(args)]
+        else:
+            c += ["    return Function ? Function(%s) : %s;" % (", ".join(args), FAILURES[ret])]
+        c += ["}", ""]
+
+    def rows(names, kind, end):
+        for name in names:
+            extension = list(EXTENSIONS)[extension_of[name]][3:] if name in extension_of else "NONE"
+            other = alias(name, names) if kind == "VKI_" else name
+            yield '    { "%s", (PFN_vkVoidFunction)%s%s, %s, %s%s, VKE_%s },' % (
+                name, "" if name in exported else "trampoline_", name, end(name), kind, other, extension)
+
+    def instance_end(name):
+        end = terminator(name)
+        return "NULL" if name in SPECIAL and not end else "(PFN_vkVoidFunction)terminator_%s" % (end or name)
+
+    def device_end(name):
+        return "(PFN_vkVoidFunction)terminator_%s" % name if name in DEVICE_TERMINATORS else "NULL"
+
+    c += ["const struct vk_function vk_instance_functions[VKI_COUNT] =", "{"] + list(rows(inst, "VKI_", instance_end)) + ["};", ""]
+    c += ["const struct vk_function vk_device_functions[VKD_COUNT] =", "{"] + list(rows(dev, "VKD_", device_end)) + ["};", ""]
+    c += ["const char *const vk_instance_extensions[VKE_COUNT] =", "{"]
+    c += ['    "%s",' % n for n in EXTENSIONS] + ["};", ""]
     (out_dir / "loader_gen.c").write_text("\n".join(c))
 
 

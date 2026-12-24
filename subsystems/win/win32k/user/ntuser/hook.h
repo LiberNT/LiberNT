@@ -1,6 +1,7 @@
 #pragma once
 
 #define HOOK_THREAD_REFERENCED	(0x1)
+#define HOOK_REMOVED	(0x2)
 #define HOOKID_TO_INDEX(HookId) (HookId - WH_MINHOOK)
 #define HOOKID_TO_FLAG(HookId) (1 << ((HookId) + 1))
 #define ISITHOOKED(HookId) (((PTHREADINFO)PsGetCurrentThreadWin32Thread())->fsHooks & HOOKID_TO_FLAG(HookId))
@@ -41,13 +42,17 @@ typedef struct _NOTIFYEVENT
 } NOTIFYEVENT, *PNOTIFYEVENT;
 
 LRESULT APIENTRY co_CallHook(INT HookId, INT Code, WPARAM wParam, LPARAM lParam);
+BOOL FASTCALL IntHookTakesStructure(_In_ INT HookId, _In_ INT Code);
 LRESULT APIENTRY co_HOOK_CallHooks(INT HookId, INT Code, WPARAM wParam, LPARAM lParam);
 LRESULT APIENTRY co_EVENT_CallEvents(DWORD, HWND, UINT_PTR, LONG_PTR);
 PHOOK FASTCALL IntGetHookObject(HHOOK);
 PHOOK FASTCALL IntGetNextHook(PHOOK Hook);
+PCLIENTINFO IntEnterNextHook(_In_ PHOOK Hook, _Out_ PUSER_REFERENCE_ENTRY Ref);
+VOID IntLeaveNextHook(_In_ PHOOK Hook, _In_ PHOOK Caller);
 LRESULT APIENTRY UserCallNextHookEx( PHOOK pHook, int Code, WPARAM wParam, LPARAM lParam, BOOL Ansi);
 BOOL FASTCALL IntUnhookWindowsHook(int,HOOKPROC);
 BOOLEAN IntRemoveHook(PVOID Object);
+void IntFreeHook(_In_ PVOID Object);
 BOOLEAN IntRemoveEvent(PVOID Object);
 
 BOOL FASTCALL UserLoadApiHook(VOID);

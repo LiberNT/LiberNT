@@ -393,12 +393,8 @@ DxgkpPagingAllocateDmaBuffer(
                                             Bytes,
                                             OutDmaBuffer);
     }
-    while (InterlockedCompareExchange(&Adapter->PagingApertureReady, 0, 0) != 0)
-    {
-        Status = DxgkAcquirePagingDmaBuffer(Adapter, OutDmaBuffer);
-        if (Status != STATUS_IO_TIMEOUT)
-            return Status;
-    }
+    if (InterlockedCompareExchange(&Adapter->PagingApertureReady, 0, 0) != 0)
+        return DxgkAcquirePagingDmaBuffer(Adapter, OutDmaBuffer);
     return DxgkAllocateDmaBufferWithPrivateData(Adapter,
                                                 Bytes,
                                                 DxgkVidMmPagingBufferPrivateDataSize(Adapter),
@@ -1332,16 +1328,32 @@ DxgkPagingWaitForFence(
     Interval.QuadPart = -10 * 10000LL;
     for (;;)
     {
+        ULONGLONG Elapsed;
+
         KeClearEvent(&Adapter->FenceProgressEvent);
         DxgkRetireCompletedDmaBuffers(Adapter);
+        Elapsed = KeQueryInterruptTime() - Start100ns;
         if (DxgkPagingFenceCompleted(Adapter, PagingFenceId))
             return STATUS_SUCCESS;
         if (InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
             return STATUS_DEVICE_REMOVED;
         /* Waits are rounded to the timer resolution. Count elapsed time,
          * not requested waits, and never report a timeout as success. */
-        if (KeQueryInterruptTime() - Start100ns >= (ULONGLONG)TimeoutMs * 10000)
+        if (Elapsed >= (ULONGLONG)TimeoutMs * 10000)
+        {
+            ULONG Node = DxgkpPagingNode(Adapter, 0);
+
+            ASSERT(Node < DXGK_MAX_TRACKED_NODES);
+            if (Node < DXGK_MAX_TRACKED_NODES)
+            {
+                DXGKRNL_WARN("Paging timeout adapter=%p node=%lu target=%lu submitted=%lu completed=%lu terminal=%lu\n",
+                              Adapter, Node, PagingFenceId,
+                              (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastSubmittedFenceId[Node], 0, 0),
+                              (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastCompletedFenceId[Node], 0, 0),
+                              (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastTerminalFenceId[Node], 0, 0));
+            }
             return STATUS_IO_TIMEOUT;
+        }
         (VOID)KeWaitForSingleObject(&Adapter->FenceProgressEvent, Executive, KernelMode, FALSE, &Interval);
     }
 }
@@ -1396,7 +1408,10 @@ DxgkPagingFenceCompleted(
     if (Adapter == NULL)
         return FALSE;
     Node = DxgkpPagingNode(Adapter, 0);
+    Node = DxgkpPagingNode(Adapter, 0);
     ASSERT(Node < DXGK_MAX_TRACKED_NODES);
+    if (Node >= Adapter->NodeCount || Node >= DXGK_MAX_TRACKED_NODES)
+        return FALSE;
     Completed = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastCompletedFenceId[Node], 0, 0);
     Terminal = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastTerminalFenceId[Node], 0, 0);
     return (Completed != 0 && (LONG)(Completed - PagingFenceId) >= 0) ||

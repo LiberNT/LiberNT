@@ -7,16 +7,10 @@
  */
 
 #include "precomp.h"
+#include "cookietable.h"
 
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(msctf);
-
-typedef struct
-{
-    DWORD id;
-    DWORD magic;
-    LPVOID data;
-} CookieInternal;
 
 typedef struct {
     TF_LANGUAGEPROFILE      LanguageProfile;
@@ -39,9 +33,7 @@ static struct list *current_textservices(UINT **ppActivated)
     return tm ? ThreadMgr_GetTextServices(tm, ppActivated) : NULL;
 }
 
-static CookieInternal *cookies;
-static UINT id_last;
-static UINT array_size;
+static COOKIE_TABLE s_cookies;
 
 
 TfClientId g_processId = 0;
@@ -159,107 +151,35 @@ static HRESULT ClassFactory_Constructor(LPFNCONSTRUCTOR ctor, LPVOID *ppvOut)
 EXTERN_C
 DWORD generate_Cookie(DWORD magic, LPVOID data)
 {
-    UINT i;
-
-    /* try to reuse IDs if possible */
-    for (i = 0; i < id_last; i++)
-        if (cookies[i].id == 0) break;
-
-    if (i == array_size)
-    {
-        if (!array_size)
-        {
-            cookies = (CookieInternal *)cicMemAllocClear(10 * sizeof(CookieInternal));
-            if (!cookies)
-            {
-                ERR("Out of memory, Unable to alloc cookies array\n");
-                return 0;
-            }
-            array_size = 10;
-        }
-        else
-        {
-            TRACE("cookies: %p, array_size: %d\n", cookies, array_size);
-            CookieInternal *new_cookies = (CookieInternal *)
-                cicMemReCalloc(cookies, array_size * 2, sizeof(CookieInternal));
-            if (!new_cookies)
-            {
-                ERR("Out of memory, Unable to realloc cookies array\n");
-                return 0;
-            }
-            cookies = new_cookies;
-            array_size *= 2;
-        }
-    }
-
-    cookies[i].id = i + 1; /* a return of 0 is used for failure */
-    cookies[i].magic = magic;
-    cookies[i].data = data;
-
-    if (i == id_last)
-        id_last++;
-
-    return cookies[i].id;
+    return CookieTable_Add(&s_cookies, magic, data);
 }
 
 EXTERN_C
 DWORD get_Cookie_magic(DWORD id)
 {
-    UINT index = id - 1;
-
-    if (index >= id_last)
-        return 0;
-
-    if (cookies[index].id == 0)
-        return 0;
-
-    return cookies[index].magic;
+    return CookieTable_GetMagic(&s_cookies, id);
 }
 
 EXTERN_C
 LPVOID get_Cookie_data(DWORD id)
 {
-    UINT index = id - 1;
-
-    if (index >= id_last)
-        return NULL;
-
-    if (cookies[index].id == 0)
-        return NULL;
-
-    return cookies[index].data;
+    return CookieTable_GetData(&s_cookies, id);
 }
 
 EXTERN_C
 LPVOID remove_Cookie(DWORD id)
 {
-    UINT index = id - 1;
-
-    if (index >= id_last)
-        return NULL;
-
-    if (cookies[index].id == 0)
-        return NULL;
-
-    cookies[index].id = 0;
-    return cookies[index].data;
+    return CookieTable_Remove(&s_cookies, id);
 }
 
 EXTERN_C
-DWORD enumerate_Cookie(DWORD magic, DWORD *index)
+HRESULT generate_guid_Cookie(DWORD magic, REFGUID guid, DWORD *id)
 {
-    unsigned int i;
-    for (i = *index; i < id_last; i++)
-        if (cookies[i].id != 0 && cookies[i].magic == magic)
-        {
-            *index = (i+1);
-            return cookies[i].id;
-        }
-    return 0x0;
+    return CookieTable_AddGuid(&s_cookies, magic, guid, id);
 }
 
 EXTERN_C
-HRESULT advise_sink(struct list *sink_list, REFIID riid, DWORD cookie_magic, IUnknown *unk, DWORD *cookie)
+HRESULT advise_sink(struct list *sink_list, REFIID riid, DWORD cookie_magic, IUnknown *unk, DWORD *cookie, PSRWLOCK lock)
 {
     Sink *sink = (Sink *)cicMemAlloc(sizeof(*sink));
     if (!sink)
@@ -272,27 +192,36 @@ HRESULT advise_sink(struct list *sink_list, REFIID riid, DWORD cookie_magic, IUn
         return CONNECT_E_CANNOTCONNECT;
     }
 
+    if (lock) AcquireSRWLockExclusive(lock);
     list_add_head(sink_list, &sink->entry);
-    *cookie = generate_Cookie(cookie_magic, sink);
+    sink->cookie = generate_Cookie(cookie_magic, sink);
+    *cookie = sink->cookie;
+    if (lock) ReleaseSRWLockExclusive(lock);
     TRACE("cookie %x\n", *cookie);
     return S_OK;
 }
 
 static void free_sink(Sink *sink)
 {
+    remove_Cookie(sink->cookie);
     list_remove(&sink->entry);
     sink->interfaces.pIUnknown->Release();
     cicMemFree(sink);
 }
 
 EXTERN_C
-HRESULT unadvise_sink(DWORD cookie)
+HRESULT unadvise_sink(DWORD cookie, PSRWLOCK lock)
 {
+    if (lock) AcquireSRWLockExclusive(lock);
     Sink *sink = (Sink *)remove_Cookie(cookie);
+    if (sink)
+        list_remove(&sink->entry);
+    if (lock) ReleaseSRWLockExclusive(lock);
     if (!sink)
         return CONNECT_E_NOCONNECTION;
 
-    free_sink(sink);
+    sink->interfaces.pIUnknown->Release();
+    cicMemFree(sink);
     return S_OK;
 }
 
@@ -309,28 +238,18 @@ void free_sinks(struct list *sink_list)
 /*****************************************************************************
  * Active Text Service Management
  *****************************************************************************/
-static TfClientId s_transitionTid;
-static DWORD s_transitionThread;
-
-EXTERN_C
-BOOL is_textservice_in_transition(TfClientId tid)
+static TfClientId begin_textservice_transition(ITfThreadMgrEx *tm, TfClientId tid)
 {
-    return tid && s_transitionTid == tid && s_transitionThread == GetCurrentThreadId();
-}
+    TfClientId *current = ThreadMgr_GetTransition(tm);
+    TfClientId previous = *current;
 
-static TfClientId begin_textservice_transition(TfClientId tid)
-{
-    TfClientId previous = (s_transitionThread == GetCurrentThreadId()) ? s_transitionTid : 0;
-    s_transitionTid = tid;
-    s_transitionThread = GetCurrentThreadId();
+    *current = tid;
     return previous;
 }
 
-static void end_textservice_transition(TfClientId previous)
+static void end_textservice_transition(ITfThreadMgrEx *tm, TfClientId previous)
 {
-    s_transitionTid = previous;
-    if (!previous)
-        s_transitionThread = 0;
+    *ThreadMgr_GetTransition(tm) = previous;
 }
 
 static HRESULT activate_given_ts(ActivatedTextService *actsvr, ITfThreadMgrEx *tm)
@@ -383,7 +302,7 @@ static HRESULT activate_given_ts(ActivatedTextService *actsvr, ITfThreadMgrEx *t
                              IID_ITfTextInputProcessor, (void **)&actsvr->pITfTextInputProcessor);
     if (FAILED(hr)) return hr;
 
-    TfClientId previous = begin_textservice_transition(actsvr->tid);
+    TfClientId previous = begin_textservice_transition(tm, actsvr->tid);
     hr = actsvr->pITfTextInputProcessor->QueryInterface(IID_ITfTextInputProcessorEx, (void **)&processorEx);
     if (SUCCEEDED(hr))
     {
@@ -394,7 +313,7 @@ static HRESULT activate_given_ts(ActivatedTextService *actsvr, ITfThreadMgrEx *t
         hr = E_NOINTERFACE;
     else
         hr = actsvr->pITfTextInputProcessor->Activate((ITfThreadMgr *)tm, actsvr->tid);
-    end_textservice_transition(previous);
+    end_textservice_transition(tm, previous);
     if (FAILED(hr))
     {
         actsvr->pITfTextInputProcessor->Release();
@@ -414,9 +333,9 @@ static HRESULT deactivate_given_ts(ActivatedTextService *actsvr)
 
     if (actsvr->pITfTextInputProcessor)
     {
-        TfClientId previous = begin_textservice_transition(actsvr->tid);
+        TfClientId previous = begin_textservice_transition(actsvr->pITfThreadMgrEx, actsvr->tid);
         hr = actsvr->pITfTextInputProcessor->Deactivate();
-        end_textservice_transition(previous);
+        end_textservice_transition(actsvr->pITfThreadMgrEx, previous);
         ThreadMgr_NotifyProfileActivation(actsvr->pITfThreadMgrEx, &actsvr->LanguageProfile, 0);
         actsvr->pITfTextInputProcessor->Release();
         actsvr->pITfThreadMgrEx->Release();

@@ -7256,6 +7256,13 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocale( LCID lcid, DWORD flags )
 
 #endif
 
+#ifdef __LIBERNT__
+BOOL HasLocaleData( PCWSTR name )
+{
+    return !!find_lcname_entry( name );
+}
+#endif
+
 /******************************************************************************
  *	IsValidLocaleName   (kernelbase.@)
  */

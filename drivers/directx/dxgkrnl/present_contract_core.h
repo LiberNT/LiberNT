@@ -581,6 +581,58 @@ DxgkPresentCoreComputeBltRects(
 
 FORCEINLINE
 BOOLEAN
+DxgkPresentCoreClipToScreen(
+    _Inout_ RECT *Source,
+    _Inout_ RECT *Destination,
+    _In_ const RECT *Screen,
+    _Inout_updates_(*RectCount) RECT *Rects,
+    _Inout_ PULONG RectCount)
+{
+    RECT Clipped;
+    ULONGLONG Left, Top, Right, Bottom;
+    LONGLONG SourceWidth = (LONGLONG)Source->right - Source->left;
+    LONGLONG SourceHeight = (LONGLONG)Source->bottom - Source->top;
+    LONGLONG Width = (LONGLONG)Destination->right - Destination->left;
+    LONGLONG Height = (LONGLONG)Destination->bottom - Destination->top;
+    ULONG Index, Count = 0;
+
+    if (SourceWidth <= 0 || SourceHeight <= 0 || Width <= 0 || Height <= 0)
+        return FALSE;
+
+    Clipped.left = max(Destination->left, Screen->left);
+    Clipped.top = max(Destination->top, Screen->top);
+    Clipped.right = min(Destination->right, Screen->right);
+    Clipped.bottom = min(Destination->bottom, Screen->bottom);
+    if (Clipped.right <= Clipped.left || Clipped.bottom <= Clipped.top)
+        return FALSE;
+
+    Right = (LONGLONG)Clipped.right - Destination->left;
+    Bottom = (LONGLONG)Clipped.bottom - Destination->top;
+    Left = (LONGLONG)Clipped.left - Destination->left;
+    Top = (LONGLONG)Clipped.top - Destination->top;
+    Source->right = (LONG)(Source->left + (LONGLONG)((Right * SourceWidth + Width - 1) / Width));
+    Source->bottom = (LONG)(Source->top + (LONGLONG)((Bottom * SourceHeight + Height - 1) / Height));
+    Source->left = (LONG)(Source->left + (LONGLONG)(Left * SourceWidth / Width));
+    Source->top = (LONG)(Source->top + (LONGLONG)(Top * SourceHeight / Height));
+    *Destination = Clipped;
+
+    for (Index = 0; Index < *RectCount; ++Index)
+    {
+        RECT Rect;
+
+        Rect.left = max(Rects[Index].left, Clipped.left);
+        Rect.top = max(Rects[Index].top, Clipped.top);
+        Rect.right = min(Rects[Index].right, Clipped.right);
+        Rect.bottom = min(Rects[Index].bottom, Clipped.bottom);
+        if (Rect.right > Rect.left && Rect.bottom > Rect.top)
+            Rects[Count++] = Rect;
+    }
+    *RectCount = Count;
+    return Count != 0;
+}
+
+FORCEINLINE
+BOOLEAN
 DxgkPresentCoreIsFullDestinationRegion(
     _In_ const RECT *DestinationRect,
     _In_reads_opt_(SubRectCount) const RECT *DestinationSubRects,

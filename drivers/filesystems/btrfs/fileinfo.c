@@ -371,6 +371,7 @@ BtrfsSetFileSize(
     PBTRFS_VCB Vcb = Fcb->Vcb;
     ULONGLONG OldSize = (ULONGLONG)Fcb->Header.FileSize.QuadPart;
     LARGE_INTEGER Size;
+    LARGE_INTEGER LastPage;
     ULONG Sequence;
     NTSTATUS Status;
 
@@ -401,6 +402,15 @@ BtrfsSetFileSize(
     Size.QuadPart = (LONGLONG)NewSize;
     if (NewSize < OldSize && !MmCanFileBeTruncated(&Fcb->SectionObjectPointers, &Size)) return STATUS_USER_MAPPED_FILE;
 
+    LastPage.QuadPart = Size.QuadPart & ~((LONGLONG)PAGE_SIZE - 1);
+    if (NewSize < OldSize && LastPage.QuadPart != Size.QuadPart && Fcb->SectionObjectPointers.DataSectionObject != NULL)
+    {
+        IO_STATUS_BLOCK IoStatus;
+
+        CcFlushCache(&Fcb->SectionObjectPointers, &LastPage, PAGE_SIZE, &IoStatus);
+        if (!NT_SUCCESS(IoStatus.Status)) return IoStatus.Status;
+    }
+
     ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
@@ -421,6 +431,8 @@ BtrfsSetFileSize(
         FileObject->Flags |= FO_FILE_SIZE_CHANGED;
         if (Fcb->SectionObjectPointers.SharedCacheMap != NULL)
             CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+        if (NewSize < OldSize && Fcb->SectionObjectPointers.DataSectionObject != NULL)
+            CcPurgeCacheSection(&Fcb->SectionObjectPointers, &LastPage, 0, FALSE);
     }
     return Status;
 }

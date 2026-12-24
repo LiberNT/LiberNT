@@ -58,6 +58,7 @@
 #include "vidmm.h"
 #include "gpuva_core.h"
 #include "context_create_core.h"
+#include "device_fault_core.h"
 #include "vidpn.h"
 #include "vidsch.h"
 #include <ndk/psfuncs.h>
@@ -225,11 +226,13 @@ DxgkDeviceCompletePresent(
                 ExecutionState = D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT;
                 break;
         }
-        DxgkDeviceWorkCoreTryTransitionTerminal(
-            &Device->WorkLedger,
-            &Device->ExecutionState,
-            D3DKMT_DEVICEEXECUTION_ACTIVE,
-            ExecutionState);
+        DxgkDeviceFaultCoreEnter(&Device->WorkLedger,
+                                 &Device->SyncWaitRegistry,
+                                 &Device->ExecutionState,
+                                 D3DKMT_DEVICEEXECUTION_ACTIVE,
+                                 ExecutionState,
+                                 ExecutionState == D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT ?
+                                     STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE : STATUS_DEVICE_REMOVED);
     }
 
     /* This retires only the present whose execution has finished. Other
@@ -542,19 +545,16 @@ DxgkpDeviceSetFaultExecutionState(
 
     if (Device == NULL)
         return FALSE;
-    Transitioned = DxgkDeviceWorkCoreTryTransitionTerminal(
-                       &Device->WorkLedger,
-                       &Device->ExecutionState,
-                       D3DKMT_DEVICEEXECUTION_ACTIVE,
-                       ExecutionState);
+    Transitioned = DxgkDeviceFaultCoreEnter(&Device->WorkLedger,
+                                            &Device->SyncWaitRegistry,
+                                            &Device->ExecutionState,
+                                            D3DKMT_DEVICEEXECUTION_ACTIVE,
+                                            ExecutionState,
+                                            STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE);
     if (Transitioned)
     {
         DXGKRNL_ERR("device %p handle 0x%X entered DMA error state %u\n",
                     Device, Device->Handle, ExecutionState);
-        DxgkSyncObjectCancelDeviceWaits(
-            Device,
-            STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE,
-            TRUE);
     }
     return Transitioned;
 }

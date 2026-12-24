@@ -32,7 +32,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 #endif
 
 #define RENDER_REGION_MAGIC 0x52415352 /* RSAR */
-#define RENDER_REGION_VERSION 4
+#define RENDER_REGION_VERSION 5
 #define RENDER_CLIENT_CAPACITY 16
 #define RENDER_RING_FRAMES 8192
 #define RENDER_MAX_CHANNELS 16
@@ -42,6 +42,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 #define RENDER_LIMITER_CEILING 0.985f
 #define RENDER_LIMITER_RELEASE_DB 19.0f
 #define RENDER_LIMITER_ATTACK_DB 20000.0f
+#define RENDER_DUCK_DB 60.0f
+#define RENDER_UNDUCK_DB 600.0f
+#define RENDER_DUCK_FLOOR 0.0001f
 #define RENDER_PENDING_CHUNK_CAPACITY 64
 #define RENDER_WORKER_INTERVAL_MS 5
 #define RENDER_OWNER_RETRY_MS 100
@@ -67,6 +70,8 @@ struct shared_render_slot
     LONG clock_sequence;
     UINT64 position;
     UINT64 qpc_time;
+    UINT32 session;
+    float duck_level;
     BYTE data[RENDER_RING_FRAMES * RENDER_MAX_FRAME_SIZE];
 };
 
@@ -491,6 +496,7 @@ allocate_client_slot_locked(
     slot->process_start_time = endpoint->process_start_time;
     slot->capacity_frames = capacity_frames;
     MemoryBarrier();
+    slot->duck_level = 1.0f;
     slot->occupied = TRUE;
 
     *slot_index = i;
@@ -742,6 +748,17 @@ finish_mix(struct local_render_endpoint *endpoint, UINT32 frames, const float *v
     }
 }
 
+static float
+step_duck_level(float level, float target, float down, float up)
+{
+    if (level > target)
+    {
+        level = max(level * down, target);
+        return level <= RENDER_DUCK_FLOOR && target <= RENDER_DUCK_FLOOR ? target : level;
+    }
+    return level < target ? min(max(level, RENDER_DUCK_FLOOR) * up, target) : level;
+}
+
 static INT32
 float_to_sample(float value)
 {
@@ -913,7 +930,7 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     BOOL started = FALSE, has_data = FALSE;
     UINT32 frame, client_index;
     WORD sample_size, channel, channels;
-    float gain, volumes[RENDER_MAX_CHANNELS];
+    float gain, volumes[RENDER_MAX_CHANNELS], levels[RENDER_CLIENT_CAPACITY], targets[RENDER_CLIENT_CAPACITY], down, up;
     BOOL queued, hardware_volume;
 
     period = endpoint->transport_ops.period_frames(endpoint->transport);
@@ -958,6 +975,15 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     ZeroMemory(consumed, sizeof(consumed));
     sample_size = endpoint->format.Format.wBitsPerSample / 8;
     channels = endpoint->format.Format.nChannels;
+    down = powf(10.0f, -RENDER_DUCK_DB / (20.0f * endpoint->format.Format.nSamplesPerSec));
+    up = powf(10.0f, RENDER_UNDUCK_DB / (20.0f * endpoint->format.Format.nSamplesPerSec));
+    for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
+    {
+        const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
+
+        levels[client_index] = slot->duck_level;
+        targets[client_index] = slot->occupied && slot->session ? reactos_audio_session_duck_level(slot->session - 1) : 1.0f;
+    }
     for (frame = 0; frame < frames; ++frame)
     {
         float *destination = endpoint->float_buffer + (SIZE_T)frame * channels;
@@ -977,10 +1003,12 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
 
                 source_frame = (slot->read_frame + frame) % slot->capacity_frames;
                 memcpy(&sample, slot->data + ((SIZE_T)source_frame * channels + channel) * sizeof(sample), sizeof(sample));
-                mixed_sample += finite_sample(sample);
+                mixed_sample += finite_sample(sample) * levels[client_index];
             }
             destination[channel] = mixed_sample;
         }
+        for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
+            levels[client_index] = step_duck_level(levels[client_index], targets[client_index], down, up);
     }
 
     for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
@@ -995,6 +1023,8 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     }
     hardware_volume = endpoint->transport_ops.software_gains(endpoint->transport, volumes, channels);
     gain = endpoint->limiter_gain;
+    if (endpoint->transport_ops.enhance)
+        endpoint->transport_ops.enhance(endpoint->transport, endpoint->float_buffer, frames);
     finish_mix(endpoint, frames, volumes, hardware_volume, &gain);
     for (frame = 0; frame < frames * channels; ++frame)
     {
@@ -1027,6 +1057,7 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
 
         if (!slot->occupied || !slot->started)
             continue;
+        slot->duck_level = levels[client_index];
         if (entry->frames && slot->token == entry->token && slot->read_frame == entry->read_frame)
         {
             slot->read_frame = (slot->read_frame + entry->frames) % slot->capacity_frames;
@@ -1273,7 +1304,7 @@ create_local_endpoint(
     if (!get_current_process_start_time(&endpoint->process_start_time))
         ZeroMemory(&endpoint->process_start_time, sizeof(endpoint->process_start_time));
 
-    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"%sLiberNT.CoreAudio.Render.%lu.v4", reactos_audio_namespace(),
+    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"%sLiberNT.CoreAudio.Render.%lu.v5", reactos_audio_namespace(),
              endpoint_index);
     swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
     swprintf(wake_name, ARRAY_SIZE(wake_name), L"%s.Wake", mapping_name);
@@ -1375,7 +1406,7 @@ reactos_shared_render_live_format(DWORD endpoint_index, WAVEFORMATEXTENSIBLE *fo
 
     if (!region)
     {
-        swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"%sLiberNT.CoreAudio.Render.%lu.v4", reactos_audio_namespace(),
+        swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"%sLiberNT.CoreAudio.Render.%lu.v5", reactos_audio_namespace(),
                  endpoint_index);
         swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
         mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, mapping_name);
@@ -1609,11 +1640,25 @@ release_local_endpoint(struct local_render_endpoint *endpoint)
         destroy_local_endpoint(endpoint);
 }
 
+void
+reactos_shared_render_set_session(struct reactos_shared_render_client *client, UINT32 session_slot)
+{
+    struct shared_render_slot *slot;
+
+    if (!lock_endpoint(client->endpoint))
+        return;
+    slot = &client->endpoint->region->clients[client->slot_index];
+    if (slot->occupied && slot->token == client->token)
+        slot->session = session_slot + 1;
+    unlock_endpoint(client->endpoint);
+}
+
 HRESULT
 reactos_shared_render_open_exclusive(
     DWORD endpoint_index,
     const WAVEFORMATEXTENSIBLE *format,
     const struct reactos_render_transport_ops *transport_ops,
+    BOOL priority,
     struct reactos_shared_render_exclusive **exclusive)
 {
     struct local_render_endpoint *endpoint;
@@ -1649,7 +1694,7 @@ reactos_shared_render_open_exclusive(
         return E_FAIL;
     }
     hr = validate_region_locked(endpoint);
-    if (SUCCEEDED(hr) && exclusive_is_alive_locked(endpoint))
+    if (SUCCEEDED(hr) && (exclusive_is_alive_locked(endpoint) || (!priority && region_has_clients(endpoint->region))))
         hr = AUDCLNT_E_DEVICE_IN_USE;
     if (FAILED(hr))
     {

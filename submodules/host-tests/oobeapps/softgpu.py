@@ -247,10 +247,10 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {WScript});
         if wow_zip:
             self.assertEqual(registry.count('"OpenGLDriverNameWow",0x00000000,"mesa_llvmpipe.dll"'), 3)
             self.assertEqual(registry.count(r'"VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"'), 3)
-            self.assertEqual(registry.count('"UserModeDriverNameWow",0x00010000,"<>","softgpud3d.dll",'
+            self.assertEqual(registry.count('"UserModeDriverNameWow",0x00010000,"softgpud3d9.dll","softgpud3d.dll",'
                                             '"softgpud3d.dll","softgpud3d12.dll"'), 3)
         self.assertEqual(registry.count(r'"VulkanDriverName",0x00010000,"%SystemRoot%\System32\lvp_icd.json"'), 3)
-        self.assertEqual(registry.count('"UserModeDriverName",0x00010000,"<>","softgpud3d.dll",'
+        self.assertEqual(registry.count('"UserModeDriverName",0x00010000,"softgpud3d9.dll","softgpud3d.dll",'
                                         '"softgpud3d.dll","softgpud3d12.dll"'), 3)
 
     def test_bad_prefab(self):

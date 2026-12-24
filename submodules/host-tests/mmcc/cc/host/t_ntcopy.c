@@ -134,6 +134,60 @@ CcFlushCache(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Offset, ULONG Len
     }
 }
 
+static void
+TestZeroDataBeyondValidLength(void)
+{
+    CC_NT_MAP Map = { 0 };
+    TEST_FILE Backing;
+    CC_CACHE Cache;
+    SECTION_OBJECT_POINTERS Pointers = { .SharedCacheMap = &Map };
+    FILE_OBJECT File = { .SectionObjectPointer = &Pointers, .References = 1 };
+    const ULONG64 FileSize = 2 * CC_VIEW_SIZE;
+    const ULONG64 Valid = 2 * PAGE_SIZE + 512;
+    LARGE_INTEGER Start = { .QuadPart = PAGE_SIZE };
+    LARGE_INTEGER End = { .QuadPart = CC_VIEW_SIZE + 4 * PAGE_SIZE };
+    ULONG64 Expected = 0;
+    ULONG64 i;
+
+    CHECK(NT_SUCCESS(CcCacheInitialize(&Cache, CC_MIN_VIEWS, 1024)));
+    FileCreate(&Backing, FileSize);
+    CcMapInitialize(&Map.Map, &Cache, &Backing.Ops, &Backing, FileSize, FileSize, Valid);
+    Map.ReferenceCount = 1;
+
+    CHECK(NT_SUCCESS(Backing.Ops.MakeResident(&Backing, 0, 8 * PAGE_SIZE, Valid)));
+    CHECK(NT_SUCCESS(Backing.Ops.MakeResident(&Backing, CC_VIEW_SIZE, PAGE_SIZE, Valid)));
+    Backing.Pages[Valid] = 0x51;
+    Backing.Pages[5 * PAGE_SIZE + 7] = 0x52;
+    Backing.Pages[CC_VIEW_SIZE + 9] = 0x53;
+    Backing.Pages[PAGE_SIZE - 1] = 0x54;
+
+    CHECK(CcZeroData(&File, &Start, &End, TRUE));
+
+    CHECK(Backing.Pages[PAGE_SIZE - 1] == 0x54);
+    CHECK(Backing.Pages[Valid] == 0x51);
+    CHECK(Backing.Pages[5 * PAGE_SIZE + 7] == 0x52);
+    CHECK(Backing.Pages[CC_VIEW_SIZE + 9] == 0x53);
+    for (i = PAGE_SIZE; i < (ULONG64)End.QuadPart; i++)
+    {
+        if (i != Valid && i != 5 * PAGE_SIZE + 7 && i != CC_VIEW_SIZE + 9 && Backing.Pages[i] != 0)
+            Expected++;
+    }
+    CHECK(Expected == 0);
+    for (i = 1; i < CC_VIEW_PAGES + 4; i++)
+        CHECK(Backing.Dirty[i] == 1);
+    CHECK(Backing.Dirty[0] == 0 && Backing.Dirty[CC_VIEW_PAGES + 4] == 0);
+
+    CHECK(NT_SUCCESS(CcDirtyFlush(&Map.Map, 0, FileSize, ~0u, NULL)));
+    CHECK(Backing.Disk[Valid] == 0x51 && Backing.Disk[5 * PAGE_SIZE + 7] == 0x52);
+    CHECK(Backing.Disk[CC_VIEW_SIZE + 9] == 0x53 && Backing.Disk[6 * PAGE_SIZE] == 0);
+
+    CHECK(Map.ReferenceCount == 1);
+    CHECK(CcMapUninitialize(&Map.Map));
+    CcCacheUninitialize(&Cache);
+    CHECK(Backing.MappedViews == 0 && Backing.Errors == 0);
+    FileDestroy(&Backing);
+}
+
 void
 TestNtCopy(void)
 {
@@ -148,6 +202,8 @@ TestNtCopy(void)
     BOOLEAN Result = 0xFF;
     LONG64 Writes;
     const ULONG64 FileSize = 2 * CC_VIEW_SIZE;
+
+    TestZeroDataBeyondValidLength();
 
     CHECK(NT_SUCCESS(CcCacheInitialize(&Cache, CC_MIN_VIEWS, 1024)));
     FileCreate(&Backing, FileSize);

@@ -70,7 +70,7 @@ GUID *DSOUND_renderer_guids;
 GUID *DSOUND_capture_guids;
 
 /* All default settings, you most likely don't want to touch these, see wiki on UsefulRegistryKeys */
-int ds_hel_buflen = 32768 * 2;
+int ds_hel_buflen = 32768;
 
 /*
  * Get a config key from either the app-specific or the default config

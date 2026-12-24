@@ -95,7 +95,6 @@ typedef struct _WINMM_Device {
     IAudioRenderClient *render;
     IAudioCaptureClient *capture;
     IAudioClock *clock;
-    IAudioStreamVolume *volume;
 
     WAVEFORMATEX *orig_fmt;
     HACMSTREAM acm_handle;
@@ -124,12 +123,10 @@ struct _WINMM_MMDevice {
     WCHAR *dev_id;
     EDataFlow dataflow;
 
-    ISimpleAudioVolume *volume;
-#ifdef __LIBERNT__
+    ISimpleAudioVolume *session_volume;
+    IChannelAudioVolume *session_channels;
     IAudioEndpointVolume *endpoint_volume;
-#endif
-
-    GUID session;
+    DWORD src_component;
 
     UINT index;
 
@@ -206,6 +203,11 @@ typedef struct _WINMM_ControlDetails {
     DWORD flags;
 } WINMM_ControlDetails;
 
+typedef struct _WINMM_VolumeInfo {
+    WINMM_MMDevice *mmdevice;
+    DWORD levels[2];
+} WINMM_VolumeInfo;
+
 typedef struct _WINMM_QueryInterfaceInfo {
     BOOL is_out;
     UINT index;
@@ -221,6 +223,19 @@ static MMRESULT WINMM_BeginPlaying(WINMM_Device *device);
 static void WOD_PushData(WINMM_Device *device);
 
 static IMMNotificationClient g_notif;
+
+static void WINMM_ReleaseVolume(WINMM_MMDevice *mmdevice)
+{
+    if(mmdevice->session_volume)
+        ISimpleAudioVolume_Release(mmdevice->session_volume);
+    if(mmdevice->session_channels)
+        IChannelAudioVolume_Release(mmdevice->session_channels);
+    if(mmdevice->endpoint_volume)
+        IAudioEndpointVolume_Release(mmdevice->endpoint_volume);
+    mmdevice->session_volume = NULL;
+    mmdevice->session_channels = NULL;
+    mmdevice->endpoint_volume = NULL;
+}
 
 void WINMM_DeleteWaveform(void)
 {
@@ -240,12 +255,7 @@ void WINMM_DeleteWaveform(void)
             DeleteCriticalSection(&device->lock);
         }
 
-        if(mmdevice->volume)
-            ISimpleAudioVolume_Release(mmdevice->volume);
-#ifdef __LIBERNT__
-        if(mmdevice->endpoint_volume)
-            IAudioEndpointVolume_Release(mmdevice->endpoint_volume);
-#endif
+        WINMM_ReleaseVolume(mmdevice);
         CoTaskMemFree(mmdevice->dev_id);
         mmdevice->lock.DebugInfo->Spare[0] = 0;
         DeleteCriticalSection(&mmdevice->lock);
@@ -262,12 +272,7 @@ void WINMM_DeleteWaveform(void)
             DeleteCriticalSection(&device->lock);
         }
 
-        if(mmdevice->volume)
-            ISimpleAudioVolume_Release(mmdevice->volume);
-#ifdef __LIBERNT__
-        if(mmdevice->endpoint_volume)
-            IAudioEndpointVolume_Release(mmdevice->endpoint_volume);
-#endif
+        WINMM_ReleaseVolume(mmdevice);
         CoTaskMemFree(mmdevice->dev_id);
         mmdevice->lock.DebugInfo->Spare[0] = 0;
         DeleteCriticalSection(&mmdevice->lock);
@@ -497,6 +502,27 @@ static HRESULT WINMM_GetFriendlyName(IMMDevice *device, WCHAR *out,
     return S_OK;
 }
 
+static DWORD WINMM_GetSourceComponent(IMMDevice *device)
+{
+    DWORD component = MIXERLINE_COMPONENTTYPE_SRC_MICROPHONE;
+    IPropertyStore *ps;
+    PROPVARIANT var;
+
+    if(FAILED(IMMDevice_OpenPropertyStore(device, STGM_READ, &ps)))
+        return component;
+
+    PropVariantInit(&var);
+    if(SUCCEEDED(IPropertyStore_GetValue(ps, &PKEY_AudioEndpoint_FormFactor, &var)) && var.vt == VT_UI4){
+        if(var.ulVal == LineLevel)
+            component = MIXERLINE_COMPONENTTYPE_SRC_LINE;
+        else if(var.ulVal == SPDIF || var.ulVal == UnknownDigitalPassthrough)
+            component = MIXERLINE_COMPONENTTYPE_SRC_DIGITAL;
+    }
+    PropVariantClear(&var);
+    IPropertyStore_Release(ps);
+    return component;
+}
+
 static HRESULT WINMM_InitMMDevice(EDataFlow flow, IMMDevice *device,
         WINMM_MMDevice *dev, UINT index)
 {
@@ -509,9 +535,9 @@ static HRESULT WINMM_InitMMDevice(EDataFlow flow, IMMDevice *device,
 
     dev->dataflow = flow;
     if(flow == eRender){
-        dev->out_caps.wMid = 0xFF;
-        dev->out_caps.wPid = 0xFF;
-        dev->out_caps.vDriverVersion = 0x00010001;
+        dev->out_caps.wMid = MM_MICROSOFT;
+        dev->out_caps.wPid = 0xFFFF;
+        dev->out_caps.vDriverVersion = 0;
         dev->out_caps.dwFormats = all_formats;
         dev->out_caps.wReserved1 = 0;
         dev->out_caps.dwSupport = WAVECAPS_LRVOLUME | WAVECAPS_VOLUME |
@@ -525,12 +551,13 @@ static HRESULT WINMM_InitMMDevice(EDataFlow flow, IMMDevice *device,
         if(FAILED(hr))
             return hr;
     }else{
-        dev->in_caps.wMid = 0xFF;
-        dev->in_caps.wPid = 0xFF;
-        dev->in_caps.vDriverVersion = 0x00010001;
+        dev->in_caps.wMid = MM_MICROSOFT;
+        dev->in_caps.wPid = 0xFFFF;
+        dev->in_caps.vDriverVersion = 0;
         dev->in_caps.dwFormats = all_formats;
         dev->in_caps.wReserved1 = 0;
         dev->in_caps.wChannels = 2;
+        dev->src_component = WINMM_GetSourceComponent(device);
         dev->in_caps.szPname[0] = '\0';
 
         hr = WINMM_GetFriendlyName(device, dev->in_caps.szPname,
@@ -543,8 +570,6 @@ static HRESULT WINMM_InitMMDevice(EDataFlow flow, IMMDevice *device,
     hr = IMMDevice_GetId(device, &dev->dev_id);
     if(FAILED(hr))
         return hr;
-
-    CoCreateGuid(&dev->session);
 
     dev->index = index;
 
@@ -1147,7 +1172,7 @@ static MMRESULT WINMM_TryDeviceMapping(WINMM_Device *device, WAVEFORMATEX *fmt,
     hr = IAudioClient_Initialize(device->client, AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST
             | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-            AC_BUFLEN, 0, &target, &device->parent->session);
+            AC_BUFLEN, 0, &target, NULL);
     if(hr != S_OK){
         WARN("Initialize failed: %08lx\n", hr);
         acmStreamClose(device->acm_handle, 0);
@@ -1279,7 +1304,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
     hr = IAudioClient_Initialize(device->client, AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST
             | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-            AC_BUFLEN, 0, device->orig_fmt, &device->parent->session);
+            AC_BUFLEN, 0, device->orig_fmt, NULL);
 
     if(FAILED(hr)){
 #ifdef __LIBERNT__
@@ -1469,13 +1494,6 @@ static LRESULT WOD_Open(WINMM_OpenInfo *info)
         goto error;
     }
 
-    hr = IAudioClient_GetService(device->client, &IID_IAudioStreamVolume,
-            (void**)&device->volume);
-    if(FAILED(hr)){
-        ERR("GetService failed: %08lx\n", hr);
-        goto error;
-    }
-
     LeaveCriticalSection(&device->lock);
 
     return MMSYSERR_NOERROR;
@@ -1492,10 +1510,6 @@ error:
     if(device->render){
         IAudioRenderClient_Release(device->render);
         device->render = NULL;
-    }
-    if(device->volume){
-        IAudioStreamVolume_Release(device->volume);
-        device->volume = NULL;
     }
     if(device->clock){
         IAudioClock_Release(device->clock);
@@ -1625,9 +1639,6 @@ static LRESULT WOD_Close(HWAVEOUT hwave)
 
     IAudioRenderClient_Release(device->render);
     device->render = NULL;
-
-    IAudioStreamVolume_Release(device->volume);
-    device->volume = NULL;
 
     LeaveCriticalSection(&device->lock);
 
@@ -2328,280 +2339,231 @@ static WINMM_MMDevice *WINMM_GetMixerMMDevice(HMIXEROBJ hmix, DWORD flags,
     return NULL;
 }
 
-static MMRESULT WINMM_SetupMMDeviceVolume(WINMM_MMDevice *mmdevice)
+static HRESULT WINMM_ActivateSessionVolume(WINMM_MMDevice *mmdevice, IMMDevice *device)
 {
     IAudioSessionManager *sesman;
-    IMMDevice *device;
     HRESULT hr;
-
-    hr = IMMDeviceEnumerator_GetDevice(g_devenum, mmdevice->dev_id, &device);
-    if(FAILED(hr)){
-        WARN("Device %s (%s) unavailable: %08lx\n",
-                wine_dbgstr_w(mmdevice->dev_id),
-                wine_dbgstr_w(mmdevice->out_caps.szPname), hr);
-        return MMSYSERR_ERROR;
-    }
 
     hr = IMMDevice_Activate(device, &IID_IAudioSessionManager,
             CLSCTX_INPROC_SERVER, NULL, (void**)&sesman);
-    if(FAILED(hr)){
-        WARN("Activate failed: %08lx\n", hr);
-        IMMDevice_Release(device);
-        return MMSYSERR_ERROR;
-    }
+    if(FAILED(hr))
+        return hr;
 
-    IMMDevice_Release(device);
-
-    hr = IAudioSessionManager_GetSimpleAudioVolume(sesman, &mmdevice->session,
-            FALSE, &mmdevice->volume);
+    hr = IAudioSessionManager_GetSimpleAudioVolume(sesman, NULL, FALSE,
+            &mmdevice->session_volume);
     IAudioSessionManager_Release(sesman);
-    if(FAILED(hr)){
-        WARN("GetSimpleAudioVolume failed: %08lx\n", hr);
-        return MMSYSERR_ERROR;
-    }
-
-    return MMSYSERR_NOERROR;
+    if(SUCCEEDED(hr))
+        hr = ISimpleAudioVolume_QueryInterface(mmdevice->session_volume,
+                &IID_IChannelAudioVolume, (void**)&mmdevice->session_channels);
+    return hr;
 }
 
-#ifdef __LIBERNT__
-static MMRESULT WINMM_SetupMMDeviceEndpointVolume(WINMM_MMDevice *mmdevice)
+/* call with the device locked, on the devices thread */
+static MMRESULT WINMM_SetupMMDeviceVolume(WINMM_MMDevice *mmdevice)
 {
     IMMDevice *device;
     HRESULT hr;
 
+    if(mmdevice->session_channels || mmdevice->endpoint_volume)
+        return MMSYSERR_NOERROR;
+
     hr = IMMDeviceEnumerator_GetDevice(g_devenum, mmdevice->dev_id, &device);
-    if (FAILED(hr))
-    {
-        WARN("Device %s (%s) unavailable: %08lx\n",
-                wine_dbgstr_w(mmdevice->dev_id),
-                wine_dbgstr_w(mmdevice->out_caps.szPname), hr);
-        return MMSYSERR_ERROR;
+    if(SUCCEEDED(hr)){
+        if(mmdevice->dataflow == eRender)
+            hr = WINMM_ActivateSessionVolume(mmdevice, device);
+        else
+            hr = IMMDevice_Activate(device, &IID_IAudioEndpointVolume,
+                    CLSCTX_INPROC_SERVER, NULL, (void**)&mmdevice->endpoint_volume);
+        IMMDevice_Release(device);
     }
-
-    /* A legacy render mixer exposes the endpoint master controls.  A
-     * per-session volume would only change the silent WINMM mixer session. */
-    hr = IMMDevice_Activate(device, &IID_IAudioEndpointVolume,
-            CLSCTX_INPROC_SERVER, NULL, (void **)&mmdevice->endpoint_volume);
-    IMMDevice_Release(device);
-    if (FAILED(hr))
-    {
-        WARN("Endpoint volume activation failed: %08lx\n", hr);
+    if(FAILED(hr)){
+        WARN("The volume of %s is unavailable: %08lx\n", wine_dbgstr_w(mmdevice->dev_id), hr);
+        WINMM_ReleaseVolume(mmdevice);
         return MMSYSERR_ERROR;
     }
 
     return MMSYSERR_NOERROR;
 }
-#endif
 
-static BOOL WINMM_MMDeviceVolumeReady(WINMM_MMDevice *mmdevice)
+static DWORD WINMM_LevelFromScalar(double scalar)
 {
-#ifdef __LIBERNT__
-    if (mmdevice->dataflow == eRender)
-        return mmdevice->endpoint_volume != NULL;
-#endif
-    return mmdevice->volume != NULL;
+    /* the margin absorbs the rounding of a level that was stored as a float */
+    double level = scalar * 65535.0 + 0.02;
+
+    return level <= 0.0 ? 0 : level >= 65535.0 ? 65535 : (DWORD)level;
 }
 
-static MMRESULT WINMM_SetupMMDeviceMixerVolume(WINMM_MMDevice *mmdevice)
+static HRESULT WINMM_GetChannelCount(WINMM_MMDevice *mmdevice, UINT32 *count)
 {
-#ifdef __LIBERNT__
-    if (mmdevice->dataflow == eRender)
-        return WINMM_SetupMMDeviceEndpointVolume(mmdevice);
-#endif
-    return WINMM_SetupMMDeviceVolume(mmdevice);
+    if(mmdevice->dataflow == eRender)
+        return IChannelAudioVolume_GetChannelCount(mmdevice->session_channels, count);
+    return IAudioEndpointVolume_GetChannelCount(mmdevice->endpoint_volume, count);
 }
 
-static HRESULT WINMM_GetMMDeviceMasterVolume(WINMM_MMDevice *mmdevice, float *volume)
+static HRESULT WINMM_GetLevels(WINMM_MMDevice *mmdevice, DWORD levels[2])
 {
-#ifdef __LIBERNT__
-    if (mmdevice->dataflow == eRender)
-        return IAudioEndpointVolume_GetMasterVolumeLevelScalar(mmdevice->endpoint_volume, volume);
-#endif
-    return ISimpleAudioVolume_GetMasterVolume(mmdevice->volume, volume);
-}
-
-static HRESULT WINMM_SetMMDeviceMasterVolume(WINMM_MMDevice *mmdevice, float volume)
-{
-#ifdef __LIBERNT__
-    if (mmdevice->dataflow == eRender)
-        return IAudioEndpointVolume_SetMasterVolumeLevelScalar(mmdevice->endpoint_volume, volume, NULL);
-#endif
-    return ISimpleAudioVolume_SetMasterVolume(mmdevice->volume, volume, NULL);
-}
-
-static HRESULT WINMM_GetMMDeviceMute(WINMM_MMDevice *mmdevice, BOOL *mute)
-{
-#ifdef __LIBERNT__
-    if (mmdevice->dataflow == eRender)
-        return IAudioEndpointVolume_GetMute(mmdevice->endpoint_volume, mute);
-#endif
-    return ISimpleAudioVolume_GetMute(mmdevice->volume, mute);
-}
-
-static HRESULT WINMM_SetMMDeviceMute(WINMM_MMDevice *mmdevice, BOOL mute)
-{
-#ifdef __LIBERNT__
-    if (mmdevice->dataflow == eRender)
-        return IAudioEndpointVolume_SetMute(mmdevice->endpoint_volume, mute, NULL);
-#endif
-    return ISimpleAudioVolume_SetMute(mmdevice->volume, mute, NULL);
-}
-
-static LRESULT MXD_GetControlDetails(WINMM_ControlDetails *details)
-{
-    WINMM_MMDevice *mmdevice;
-    MIXERCONTROLDETAILS *control = details->details;
+    float master = 1.0f, scalar;
+    UINT32 count, i;
     HRESULT hr;
 
-    TRACE("(%p)\n", details->hmix);
+    if(FAILED(hr = WINMM_GetChannelCount(mmdevice, &count)))
+        return hr;
+    if(!count)
+        return E_UNEXPECTED;
+    if(mmdevice->dataflow == eRender &&
+            FAILED(hr = ISimpleAudioVolume_GetMasterVolume(mmdevice->session_volume, &master)))
+        return hr;
+
+    for(i = 0; i < 2; ++i){
+        if(i < count){
+            if(mmdevice->dataflow == eRender)
+                hr = IChannelAudioVolume_GetChannelVolume(mmdevice->session_channels, i, &scalar);
+            else
+                hr = IAudioEndpointVolume_GetChannelVolumeLevelScalar(mmdevice->endpoint_volume, i, &scalar);
+            if(FAILED(hr))
+                return hr;
+        }
+        levels[i] = WINMM_LevelFromScalar((double)master * scalar);
+    }
+    return S_OK;
+}
+
+static HRESULT WINMM_SetLevels(WINMM_MMDevice *mmdevice, const DWORD levels[2])
+{
+    DWORD master = max(levels[0], levels[1]);
+    UINT32 count, i;
+    HRESULT hr;
+
+    if(FAILED(hr = WINMM_GetChannelCount(mmdevice, &count)))
+        return hr;
+
+    if(mmdevice->dataflow == eRender &&
+            FAILED(hr = ISimpleAudioVolume_SetMasterVolume(mmdevice->session_volume, master / 65535.0f, NULL)))
+        return hr;
+
+    for(i = 0; i < count; ++i){
+        DWORD level = i < 2 ? levels[i] : master;
+
+        if(mmdevice->dataflow == eRender)
+            hr = IChannelAudioVolume_SetChannelVolume(mmdevice->session_channels, i,
+                    master ? (float)level / master : 1.0f, NULL);
+        else
+            hr = IAudioEndpointVolume_SetChannelVolumeLevelScalar(mmdevice->endpoint_volume, i,
+                    level / 65535.0f, NULL);
+        if(FAILED(hr))
+            return hr;
+    }
+    return S_OK;
+}
+
+static HRESULT WINMM_GetMute(WINMM_MMDevice *mmdevice, BOOL *mute)
+{
+    if(mmdevice->dataflow == eRender)
+        return ISimpleAudioVolume_GetMute(mmdevice->session_volume, mute);
+    return IAudioEndpointVolume_GetMute(mmdevice->endpoint_volume, mute);
+}
+
+static HRESULT WINMM_SetMute(WINMM_MMDevice *mmdevice, BOOL mute)
+{
+    if(mmdevice->dataflow == eRender)
+        return ISimpleAudioVolume_SetMute(mmdevice->session_volume, mute, NULL);
+    return IAudioEndpointVolume_SetMute(mmdevice->endpoint_volume, mute, NULL);
+}
+
+static LRESULT WOD_Volume(WINMM_VolumeInfo *info, BOOL set)
+{
+    WINMM_MMDevice *mmdevice = info->mmdevice;
+    MMRESULT mr;
+    HRESULT hr;
+
+    EnterCriticalSection(&mmdevice->lock);
+    mr = WINMM_SetupMMDeviceVolume(mmdevice);
+    if(mr == MMSYSERR_NOERROR){
+        hr = set ? WINMM_SetLevels(mmdevice, info->levels) : WINMM_GetLevels(mmdevice, info->levels);
+        if(FAILED(hr)){
+            WARN("Volume access failed: %08lx\n", hr);
+            mr = MMSYSERR_ERROR;
+        }
+    }
+    LeaveCriticalSection(&mmdevice->lock);
+
+    return mr;
+}
+
+/* Controls are numbered from 1, those of the destination line first */
+#define DST_LINE_ID 0xFFFF0000
+
+static inline UINT WINMM_GetSourceLineCount(const WINMM_MMDevice *mmdevice)
+{
+    return mmdevice->dataflow == eRender ? 2 : 1;
+}
+
+static inline UINT WINMM_GetControlCount(const WINMM_MMDevice *mmdevice)
+{
+    return 2 * (1 + WINMM_GetSourceLineCount(mmdevice));
+}
+
+static inline BOOL WINMM_IsMuteControl(DWORD control)
+{
+    return control & 1;
+}
+
+static MMRESULT WINMM_AccessControl(WINMM_MMDevice *mmdevice, MIXERCONTROLDETAILS *control, BOOL set)
+{
+    BOOL is_mute = WINMM_IsMuteControl(control->dwControlID);
+    DWORD *values = control->paDetails, levels[2];
+    BOOL mute;
+    HRESULT hr;
+
+    C_ASSERT(sizeof(MIXERCONTROLDETAILS_UNSIGNED) == sizeof(DWORD));
+    C_ASSERT(sizeof(MIXERCONTROLDETAILS_BOOLEAN) == sizeof(DWORD));
+
+    if(!control->dwControlID || control->dwControlID > WINMM_GetControlCount(mmdevice))
+        return MIXERR_INVALCONTROL;
+    if(!values || control->cbDetails < sizeof(DWORD) || !control->cChannels ||
+            control->cChannels > (is_mute ? 1 : 2))
+        return MMSYSERR_INVALPARAM;
+
+    if(is_mute){
+        if(set)
+            hr = WINMM_SetMute(mmdevice, values[0] != 0);
+        else if(SUCCEEDED(hr = WINMM_GetMute(mmdevice, &mute)))
+            values[0] = mute;
+    }else if(set){
+        levels[0] = min(values[0], 65535);
+        levels[1] = control->cChannels > 1 ? min(values[1], 65535) : levels[0];
+        hr = WINMM_SetLevels(mmdevice, levels);
+    }else if(SUCCEEDED(hr = WINMM_GetLevels(mmdevice, levels))){
+        values[0] = control->cChannels > 1 ? levels[0] : max(levels[0], levels[1]);
+        if(control->cChannels > 1)
+            values[1] = levels[1];
+    }
+
+    if(FAILED(hr)){
+        WARN("Control access failed: %08lx\n", hr);
+        return MMSYSERR_ERROR;
+    }
+    return MMSYSERR_NOERROR;
+}
+
+static LRESULT MXD_ControlDetails(WINMM_ControlDetails *details, BOOL set)
+{
+    WINMM_MMDevice *mmdevice;
+    MMRESULT mr;
+
+    TRACE("(%p, %d)\n", details->hmix, set);
 
     mmdevice = WINMM_GetMixerMMDevice(details->hmix, details->flags, NULL);
     if(!mmdevice)
         return MMSYSERR_INVALHANDLE;
 
     EnterCriticalSection(&mmdevice->lock);
-
-    if(!WINMM_MMDeviceVolumeReady(mmdevice)){
-        MMRESULT mr;
-
-        mr = WINMM_SetupMMDeviceMixerVolume(mmdevice);
-        if(mr != MMSYSERR_NOERROR){
-            LeaveCriticalSection(&mmdevice->lock);
-            return mr;
-        }
-    }
-
-    if(control->dwControlID == 0){
-        float vol;
-        MIXERCONTROLDETAILS_UNSIGNED *udet;
-        DWORD i;
-
-        if(!control->paDetails ||
-                !control->cChannels ||
-                control->cbDetails < sizeof(MIXERCONTROLDETAILS_UNSIGNED)){
-            LeaveCriticalSection(&mmdevice->lock);
-            return MMSYSERR_INVALPARAM;
-        }
-
-        hr = WINMM_GetMMDeviceMasterVolume(mmdevice, &vol);
-        if(FAILED(hr)){
-            WARN("GetMasterVolume failed: %08lx\n", hr);
-            LeaveCriticalSection(&mmdevice->lock);
-            return MMSYSERR_ERROR;
-        }
-
-        udet = (MIXERCONTROLDETAILS_UNSIGNED*)control->paDetails;
-        for (i = 0; i < control->cChannels; ++i)
-            udet[i].dwValue = vol * ((unsigned int)0xFFFF);
-    }else if(control->dwControlID == 1){
-        BOOL mute;
-        MIXERCONTROLDETAILS_BOOLEAN *bdet;
-
-        if(!control->paDetails ||
-                control->cbDetails < sizeof(MIXERCONTROLDETAILS_BOOLEAN)){
-            LeaveCriticalSection(&mmdevice->lock);
-            return MMSYSERR_INVALPARAM;
-        }
-
-        hr = WINMM_GetMMDeviceMute(mmdevice, &mute);
-        if(FAILED(hr)){
-            WARN("GetMute failed: %08lx\n", hr);
-            LeaveCriticalSection(&mmdevice->lock);
-            return MMSYSERR_ERROR;
-        }
-
-        bdet = (MIXERCONTROLDETAILS_BOOLEAN*)control->paDetails;
-        bdet->fValue = mute;
-    }else if(control->dwControlID == 2 || control->dwControlID == 3){
-        FIXME("What should the sw-side mixer controls map to?\n");
-    }else{
-        LeaveCriticalSection(&mmdevice->lock);
-        return MIXERR_INVALCONTROL;
-    }
-
+    mr = WINMM_SetupMMDeviceVolume(mmdevice);
+    if(mr == MMSYSERR_NOERROR)
+        mr = WINMM_AccessControl(mmdevice, details->details, set);
     LeaveCriticalSection(&mmdevice->lock);
 
-    return MMSYSERR_NOERROR;
-}
-
-static LRESULT MXD_SetControlDetails(WINMM_ControlDetails *details)
-{
-    WINMM_MMDevice *mmdevice;
-    MIXERCONTROLDETAILS *control = details->details;
-    HRESULT hr;
-
-    TRACE("(%p)\n", details->hmix);
-
-    mmdevice = WINMM_GetMixerMMDevice(details->hmix, details->flags, NULL);
-    if(!mmdevice)
-        return MMSYSERR_INVALHANDLE;
-
-    EnterCriticalSection(&mmdevice->lock);
-
-    if(!WINMM_MMDeviceVolumeReady(mmdevice)){
-        MMRESULT mr;
-
-        mr = WINMM_SetupMMDeviceMixerVolume(mmdevice);
-        if(mr != MMSYSERR_NOERROR){
-            LeaveCriticalSection(&mmdevice->lock);
-            return mr;
-        }
-    }
-
-    if(control->dwControlID == 0){
-        float vol;
-        MIXERCONTROLDETAILS_UNSIGNED *udet;
-
-        if(!control->paDetails ||
-                control->cbDetails < sizeof(MIXERCONTROLDETAILS_UNSIGNED)){
-            LeaveCriticalSection(&mmdevice->lock);
-            return MMSYSERR_INVALPARAM;
-        }
-
-        udet = (MIXERCONTROLDETAILS_UNSIGNED*)control->paDetails;
-
-        if(udet->dwValue > 65535){
-            LeaveCriticalSection(&mmdevice->lock);
-            return MMSYSERR_INVALPARAM;
-        }
-
-        vol = udet->dwValue / 65535.f;
-
-        hr = WINMM_SetMMDeviceMasterVolume(mmdevice, vol);
-        if(FAILED(hr)){
-            WARN("SetMasterVolume failed: %08lx\n", hr);
-            LeaveCriticalSection(&mmdevice->lock);
-            return MMSYSERR_ERROR;
-        }
-    }else if(control->dwControlID == 1){
-        BOOL mute;
-        MIXERCONTROLDETAILS_BOOLEAN *bdet;
-
-        if(!control->paDetails ||
-                control->cbDetails < sizeof(MIXERCONTROLDETAILS_BOOLEAN)){
-            LeaveCriticalSection(&mmdevice->lock);
-            return MMSYSERR_INVALPARAM;
-        }
-
-        bdet = (MIXERCONTROLDETAILS_BOOLEAN*)control->paDetails;
-        mute = bdet->fValue;
-
-        hr = WINMM_SetMMDeviceMute(mmdevice, mute);
-        if(FAILED(hr)){
-            WARN("SetMute failed: %08lx\n", hr);
-            LeaveCriticalSection(&mmdevice->lock);
-            return MMSYSERR_ERROR;
-        }
-    }else if(control->dwControlID == 2 || control->dwControlID == 3){
-        FIXME("What should the sw-side mixer controls map to?\n");
-    }else{
-        LeaveCriticalSection(&mmdevice->lock);
-        return MIXERR_INVALCONTROL;
-    }
-
-    LeaveCriticalSection(&mmdevice->lock);
-
-    return MMSYSERR_NOERROR;
+    return mr;
 }
 
 static LRESULT DRV_QueryDeviceInterface(WINMM_QueryInterfaceInfo *info)
@@ -2715,9 +2677,13 @@ static LRESULT CALLBACK WINMM_DevicesMsgProc(HWND hwnd, UINT msg, WPARAM wparam,
     case WIDM_CLOSE:
         return WID_Close((HWAVEIN)wparam);
     case MXDM_GETCONTROLDETAILS:
-        return MXD_GetControlDetails((WINMM_ControlDetails*)wparam);
+        return MXD_ControlDetails((WINMM_ControlDetails*)wparam, FALSE);
     case MXDM_SETCONTROLDETAILS:
-        return MXD_SetControlDetails((WINMM_ControlDetails*)wparam);
+        return MXD_ControlDetails((WINMM_ControlDetails*)wparam, TRUE);
+    case WODM_GETVOLUME:
+        return WOD_Volume((WINMM_VolumeInfo*)wparam, FALSE);
+    case WODM_SETVOLUME:
+        return WOD_Volume((WINMM_VolumeInfo*)wparam, TRUE);
     case DRV_QUERYDEVICEINTERFACESIZE:
     case DRV_QUERYDEVICEINTERFACE:
         return DRV_QueryDeviceInterface((WINMM_QueryInterfaceInfo*)wparam);
@@ -2944,10 +2910,10 @@ UINT WINAPI waveOutGetDevCapsW(UINT_PTR uDeviceID, LPWAVEOUTCAPSW lpCaps,
     if(WINMM_IsMapper(uDeviceID)){
         if(!g_outmmdevices_count)
             return MMSYSERR_NODRIVER;
-        mapper_caps.wMid = 0xFF;
-        mapper_caps.wPid = 0xFF;
-        mapper_caps.vDriverVersion = 0x00010001;
-        mapper_caps.dwFormats = 0xFFFFFFFF;
+        mapper_caps.wMid = MM_MICROSOFT;
+        mapper_caps.wPid = MM_WAVE_MAPPER;
+        mapper_caps.vDriverVersion = 0x0500;
+        mapper_caps.dwFormats = 0x000FFFFF;
         mapper_caps.wReserved1 = 0;
         mapper_caps.dwSupport = WAVECAPS_LRVOLUME | WAVECAPS_VOLUME |
             WAVECAPS_SAMPLEACCURATE;
@@ -3351,56 +3317,48 @@ UINT WINAPI waveOutSetPlaybackRate(HWAVEOUT hWaveOut, DWORD dw)
     return MMSYSERR_NOTSUPPORTED;
 }
 
+static MMRESULT WINMM_SendVolumeMessage(HWAVEOUT wave, UINT msg, WINMM_VolumeInfo *info)
+{
+    UINT id = HandleToULong(wave);
+    WINMM_Device *device;
+
+    if(!WINMM_StartDevicesThread())
+        return MMSYSERR_NODRIVER;
+
+    if(WINMM_IsMapper(id))
+        id = 0;
+    if(id < g_outmmdevices_count){
+        info->mmdevice = read_map(g_out_map, id);
+    }else{
+        device = WINMM_GetDeviceFromHWAVE((HWAVE)wave);
+        if(!WINMM_ValidateAndLock(device))
+            return MMSYSERR_BADDEVICEID;
+        info->mmdevice = device->render ? device->parent : NULL;
+        LeaveCriticalSection(&device->lock);
+        if(!info->mmdevice)
+            return MMSYSERR_BADDEVICEID;
+    }
+
+    return SendMessageW(g_devices_hwnd, msg, (WPARAM)info, 0);
+}
+
 /**************************************************************************
  * 				waveOutGetVolume	[WINMM.@]
  */
 UINT WINAPI waveOutGetVolume(HWAVEOUT hWaveOut, DWORD *out)
 {
-    WINMM_Device *device;
-    UINT32 channels;
-    float *vols;
-    HRESULT hr;
+    WINMM_VolumeInfo info;
+    MMRESULT mr;
 
     TRACE("(%p, %p)\n", hWaveOut, out);
 
     if(!out)
         return MMSYSERR_INVALPARAM;
 
-    device = WINMM_GetDeviceFromHWAVE((HWAVE)hWaveOut);
-
-    if(!WINMM_ValidateAndLock(device))
-        return MMSYSERR_INVALHANDLE;
-
-    hr = IAudioStreamVolume_GetChannelCount(device->volume, &channels);
-    if(FAILED(hr)){
-        LeaveCriticalSection(&device->lock);
-        WARN("GetChannelCount failed: %08lx\n", hr);
-        return MMSYSERR_ERROR;
-    }
-
-    vols = malloc(sizeof(float) * channels);
-    if(!vols){
-        LeaveCriticalSection(&device->lock);
-        return MMSYSERR_NOMEM;
-    }
-
-    hr = IAudioStreamVolume_GetAllVolumes(device->volume, channels, vols);
-    if(FAILED(hr)){
-        LeaveCriticalSection(&device->lock);
-        free(vols);
-        WARN("GetAllVolumes failed: %08lx\n", hr);
-        return MMSYSERR_ERROR;
-    }
-
-    LeaveCriticalSection(&device->lock);
-
-    *out = ((UINT16)(vols[0] * (DWORD)0xFFFF));
-    if(channels > 1)
-        *out |= ((UINT16)(vols[1] * (DWORD)0xFFFF)) << 16;
-
-    free(vols);
-
-    return MMSYSERR_NOERROR;
+    mr = WINMM_SendVolumeMessage(hWaveOut, WODM_GETVOLUME, &info);
+    if(mr == MMSYSERR_NOERROR)
+        *out = MAKELONG(info.levels[0], info.levels[1]);
+    return mr;
 }
 
 /**************************************************************************
@@ -3408,56 +3366,13 @@ UINT WINAPI waveOutGetVolume(HWAVEOUT hWaveOut, DWORD *out)
  */
 UINT WINAPI waveOutSetVolume(HWAVEOUT hWaveOut, DWORD in)
 {
-    WINMM_Device *device;
-    UINT32 channels;
-    float *vols;
-    HRESULT hr;
+    WINMM_VolumeInfo info;
 
     TRACE("(%p, %08lx)\n", hWaveOut, in);
 
-    device = WINMM_GetDeviceFromHWAVE((HWAVE)hWaveOut);
-
-    if(!WINMM_ValidateAndLock(device))
-        return MMSYSERR_INVALHANDLE;
-
-    hr = IAudioStreamVolume_GetChannelCount(device->volume, &channels);
-    if(FAILED(hr)){
-        LeaveCriticalSection(&device->lock);
-        WARN("GetChannelCount failed: %08lx\n", hr);
-        return MMSYSERR_ERROR;
-    }
-
-    vols = malloc(sizeof(float) * channels);
-    if(!vols){
-        LeaveCriticalSection(&device->lock);
-        return MMSYSERR_NOMEM;
-    }
-
-    hr = IAudioStreamVolume_GetAllVolumes(device->volume, channels, vols);
-    if(FAILED(hr)){
-        LeaveCriticalSection(&device->lock);
-        free(vols);
-        WARN("GetAllVolumes failed: %08lx\n", hr);
-        return MMSYSERR_ERROR;
-    }
-
-    vols[0] = (float)((in & 0xFFFF) / (float)0xFFFF);
-    if(channels > 1)
-        vols[1] = (float)((in >> 16) / (float)0xFFFF);
-
-    hr = IAudioStreamVolume_SetAllVolumes(device->volume, channels, vols);
-    if(FAILED(hr)){
-        LeaveCriticalSection(&device->lock);
-        free(vols);
-        WARN("SetAllVolumes failed: %08lx\n", hr);
-        return MMSYSERR_ERROR;
-    }
-
-    LeaveCriticalSection(&device->lock);
-
-    free(vols);
-
-    return MMSYSERR_NOERROR;
+    info.levels[0] = LOWORD(in);
+    info.levels[1] = HIWORD(in);
+    return WINMM_SendVolumeMessage(hWaveOut, WODM_SETVOLUME, &info);
 }
 
 /**************************************************************************
@@ -3666,10 +3581,10 @@ UINT WINAPI waveInGetDevCapsW(UINT_PTR uDeviceID, LPWAVEINCAPSW lpCaps, UINT uSi
     if(WINMM_IsMapper(uDeviceID)){
         if(!g_inmmdevices_count)
             return MMSYSERR_NODRIVER;
-        mapper_caps.wMid = 0xFF;
-        mapper_caps.wPid = 0xFF;
-        mapper_caps.vDriverVersion = 0x00010001;
-        mapper_caps.dwFormats = 0xFFFFFFFF;
+        mapper_caps.wMid = MM_MICROSOFT;
+        mapper_caps.wPid = MM_WAVE_MAPPER;
+        mapper_caps.vDriverVersion = 0x0500;
+        mapper_caps.dwFormats = 0x000FFFFF;
         mapper_caps.wReserved1 = 0;
         mapper_caps.wChannels = 2;
         LoadStringW(hWinMM32Instance, IDS_MAPPER_NAME, mapper_caps.szPname, MAXPNAMELEN);
@@ -4134,9 +4049,9 @@ UINT WINAPI mixerGetDevCapsW(UINT_PTR uDeviceID, LPMIXERCAPSW lpCaps, UINT uSize
     else
         memcpy(caps.szPname, mmdevice->in_caps.szPname, sizeof(caps.szPname));
 
-    caps.wMid = 0xFF;
-    caps.wPid = 0xFF;
-    caps.vDriverVersion = 0x00010001;
+    caps.wMid = MM_MICROSOFT;
+    caps.wPid = 0xFFFF;
+    caps.vDriverVersion = 0;
     caps.fdwSupport = 0;
     caps.cDestinations = 1;
 
@@ -4401,36 +4316,31 @@ UINT WINAPI mixerGetLineControlsA(HMIXEROBJ hmix, LPMIXERLINECONTROLSA lpmlcA,
     return ret;
 }
 
-static UINT WINMM_GetVolumeLineControl(WINMM_MMDevice *mmdevice, DWORD line,
-        MIXERCONTROLW *ctl, DWORD flags)
+static BOOL WINMM_GetLineIndex(WINMM_MMDevice *mmdevice, DWORD line, UINT *index)
 {
-    ctl->dwControlID = (line == 0xFFFF0000) ? 0 : 2;
-    ctl->dwControlType = MIXERCONTROL_CONTROLTYPE_VOLUME;
-    ctl->fdwControl = MIXERCONTROL_CONTROLF_UNIFORM;
-    ctl->cMultipleItems = 0;
-    LoadStringW(hWinMM32Instance, IDS_VOLUME, ctl->szShortName, MIXER_SHORT_NAME_CHARS);
-    LoadStringW(hWinMM32Instance, IDS_VOLUME, ctl->szName, MIXER_LONG_NAME_CHARS);
-    ctl->Bounds.dwMinimum = 0;
-    ctl->Bounds.dwMaximum = 0xFFFF;
-    ctl->Metrics.cSteps = 192;
-
-    return MMSYSERR_NOERROR;
+    if(line == DST_LINE_ID)
+        *index = 0;
+    else if(!LOWORD(line) && HIWORD(line) < WINMM_GetSourceLineCount(mmdevice))
+        *index = HIWORD(line) + 1;
+    else
+        return FALSE;
+    return TRUE;
 }
 
-static UINT WINMM_GetMuteLineControl(WINMM_MMDevice *mmdevice, DWORD line,
-        MIXERCONTROLW *ctl, DWORD flags)
+static void WINMM_GetLineControl(DWORD control, MIXERCONTROLW *ctl)
 {
-    ctl->dwControlID = (line == 0xFFFF0000) ? 1 : 3;
-    ctl->dwControlType = MIXERCONTROL_CONTROLTYPE_MUTE;
+    BOOL is_mute = WINMM_IsMuteControl(control);
+    UINT name = is_mute ? IDS_MUTE : IDS_VOLUME;
+
+    ctl->dwControlID = control;
+    ctl->dwControlType = is_mute ? MIXERCONTROL_CONTROLTYPE_MUTE : MIXERCONTROL_CONTROLTYPE_VOLUME;
     ctl->fdwControl = MIXERCONTROL_CONTROLF_UNIFORM;
     ctl->cMultipleItems = 0;
-    LoadStringW(hWinMM32Instance, IDS_MUTE, ctl->szShortName, MIXER_SHORT_NAME_CHARS);
-    LoadStringW(hWinMM32Instance, IDS_MUTE, ctl->szName, MIXER_LONG_NAME_CHARS);
+    LoadStringW(hWinMM32Instance, name, ctl->szShortName, MIXER_SHORT_NAME_CHARS);
+    LoadStringW(hWinMM32Instance, name, ctl->szName, MIXER_LONG_NAME_CHARS);
     ctl->Bounds.dwMinimum = 0;
-    ctl->Bounds.dwMaximum = 1;
-    ctl->Metrics.cSteps = 0;
-
-    return MMSYSERR_NOERROR;
+    ctl->Bounds.dwMaximum = is_mute ? 1 : 0xFFFF;
+    ctl->Metrics.cSteps = is_mute ? 0 : 192;
 }
 
 /**************************************************************************
@@ -4440,6 +4350,7 @@ UINT WINAPI mixerGetLineControlsW(HMIXEROBJ hmix, LPMIXERLINECONTROLSW lpmlcW,
 				  DWORD fdwControls)
 {
     WINMM_MMDevice *mmdevice;
+    UINT index, i;
 
     TRACE("(%p, %p, %08lx)\n", hmix, lpmlcW, fdwControls);
 
@@ -4466,186 +4377,111 @@ UINT WINAPI mixerGetLineControlsW(HMIXEROBJ hmix, LPMIXERLINECONTROLSW lpmlcW,
     if(!mmdevice)
         return MMSYSERR_INVALHANDLE;
 
+    if(!lpmlcW->cControls || lpmlcW->cbmxctrl < sizeof(MIXERCONTROLW))
+        return MMSYSERR_INVALPARAM;
+
     switch(fdwControls & MIXER_GETLINECONTROLSF_QUERYMASK){
     case MIXER_GETLINECONTROLSF_ALL:
-        if(lpmlcW->cControls != 2)
-            return MMSYSERR_INVALPARAM;
-        if(lpmlcW->cbmxctrl < sizeof(MIXERCONTROLW))
-            return MMSYSERR_INVALPARAM;
-        if(lpmlcW->dwLineID != 0 && lpmlcW->dwLineID != 0xFFFF0000)
+        if(!WINMM_GetLineIndex(mmdevice, lpmlcW->dwLineID, &index))
             return MIXERR_INVALLINE;
-        WINMM_GetVolumeLineControl(mmdevice, lpmlcW->dwLineID,
-                &lpmlcW->pamxctrl[0], fdwControls);
-        WINMM_GetMuteLineControl(mmdevice, lpmlcW->dwLineID,
-                &lpmlcW->pamxctrl[1], fdwControls);
+        for(i = 0; i < min(lpmlcW->cControls, 2); ++i)
+            WINMM_GetLineControl(2 * index + 1 + i, &lpmlcW->pamxctrl[i]);
         return MMSYSERR_NOERROR;
     case MIXER_GETLINECONTROLSF_ONEBYID:
-        if(lpmlcW->cControls != 1)
-            return MMSYSERR_INVALPARAM;
-        if(lpmlcW->cbmxctrl < sizeof(MIXERCONTROLW))
-            return MMSYSERR_INVALPARAM;
-        if(lpmlcW->dwLineID != 0 && lpmlcW->dwLineID != 0xFFFF0000)
-            return MIXERR_INVALLINE;
-        if(lpmlcW->dwControlID == 0)
-            return WINMM_GetVolumeLineControl(mmdevice, lpmlcW->dwLineID,
-                    lpmlcW->pamxctrl, fdwControls);
-        if(lpmlcW->dwControlID == 1)
-            return WINMM_GetMuteLineControl(mmdevice, lpmlcW->dwLineID,
-                    lpmlcW->pamxctrl, fdwControls);
-        return MMSYSERR_NOTSUPPORTED;
+        if(!lpmlcW->dwControlID || lpmlcW->dwControlID > WINMM_GetControlCount(mmdevice))
+            return MIXERR_INVALCONTROL;
+        index = (lpmlcW->dwControlID - 1) / 2;
+        lpmlcW->dwLineID = index ? MAKELONG(0, index - 1) : DST_LINE_ID;
+        WINMM_GetLineControl(lpmlcW->dwControlID, lpmlcW->pamxctrl);
+        return MMSYSERR_NOERROR;
     case MIXER_GETLINECONTROLSF_ONEBYTYPE:
-        if(lpmlcW->cControls != 1)
-            return MMSYSERR_INVALPARAM;
-        if(lpmlcW->cbmxctrl < sizeof(MIXERCONTROLW))
-            return MMSYSERR_INVALPARAM;
-        if(lpmlcW->dwLineID != 0 && lpmlcW->dwLineID != 0xFFFF0000)
+        if(!WINMM_GetLineIndex(mmdevice, lpmlcW->dwLineID, &index))
             return MIXERR_INVALLINE;
-        if(lpmlcW->dwControlType == MIXERCONTROL_CONTROLTYPE_VOLUME)
-            return WINMM_GetVolumeLineControl(mmdevice, lpmlcW->dwLineID,
-                    lpmlcW->pamxctrl, fdwControls);
         if(lpmlcW->dwControlType == MIXERCONTROL_CONTROLTYPE_MUTE)
-            return WINMM_GetMuteLineControl(mmdevice, lpmlcW->dwLineID,
-                    lpmlcW->pamxctrl, fdwControls);
-        return MMSYSERR_NOTSUPPORTED;
+            WINMM_GetLineControl(2 * index + 1, lpmlcW->pamxctrl);
+        else if(lpmlcW->dwControlType == MIXERCONTROL_CONTROLTYPE_VOLUME)
+            WINMM_GetLineControl(2 * index + 2, lpmlcW->pamxctrl);
+        else
+            return MIXERR_INVALCONTROL;
+        return MMSYSERR_NOERROR;
     }
 
     return MMSYSERR_NOTSUPPORTED;
 }
 
-static UINT WINMM_GetSourceLineInfo(WINMM_MMDevice *mmdevice, UINT mmdev_index,
-        MIXERLINEW *info, DWORD flags)
+static void WINMM_FillLineInfo(WINMM_MMDevice *mmdevice, UINT mmdev_index, UINT index,
+        MIXERLINEW *info)
 {
-    BOOL is_out = TRUE;
-    if(mmdevice->in_caps.szPname[0] != '\0')
-        is_out = FALSE;
-
-    if(info->dwSource != 0)
-        return MIXERR_INVALLINE;
+    BOOL is_out = mmdevice->dataflow == eRender, has_target;
 
     info->dwDestination = 0;
-    info->dwLineID = 0;
-    info->fdwLine = MIXERLINE_LINEF_ACTIVE | MIXERLINE_LINEF_SOURCE;
-    info->cConnections = 0;
-    info->cControls = 2;
     /* volume & mute always affect all channels, so claim 1 channel */
     info->cChannels = 1;
-    info->Target.dwDeviceID = mmdev_index;
-    info->Target.wMid = ~0;
-    info->Target.wPid = ~0;
-    info->Target.vDriverVersion = 0;
-
-    LoadStringW(hWinMM32Instance, IDS_VOLUME, info->szShortName, MIXER_SHORT_NAME_CHARS);
-    LoadStringW(hWinMM32Instance, IDS_MASTER_VOLUME, info->szName, MIXER_LONG_NAME_CHARS);
-
-    if(is_out){
-        info->dwComponentType = MIXERLINE_COMPONENTTYPE_SRC_WAVEOUT;
-        info->Target.dwType = MIXERLINE_TARGETTYPE_WAVEOUT;
-        memcpy(info->Target.szPname, mmdevice->out_caps.szPname,
-                sizeof(info->Target.szPname));
-    }else{
-        info->dwComponentType = MIXERLINE_COMPONENTTYPE_SRC_MICROPHONE;
-        info->Target.dwType = MIXERLINE_TARGETTYPE_UNDEFINED;
-        info->Target.szPname[0] = '\0';
-    }
-
-    return MMSYSERR_NOERROR;
-}
-
-static UINT WINMM_GetDestinationLineInfo(WINMM_MMDevice *mmdevice,
-        UINT mmdev_index, MIXERLINEW *info, DWORD flags)
-{
-    BOOL is_out = TRUE;
-    if(mmdevice->in_caps.szPname[0] != '\0')
-        is_out = FALSE;
-
-    if(info->dwDestination != 0)
-        return MIXERR_INVALLINE;
-
-    info->dwSource = 0xFFFFFFFF;
-    info->dwLineID = 0xFFFF0000;
-    info->fdwLine = MIXERLINE_LINEF_ACTIVE;
-    info->cConnections = 1;
     info->cControls = 2;
 
     LoadStringW(hWinMM32Instance, IDS_VOLUME, info->szShortName, MIXER_SHORT_NAME_CHARS);
     LoadStringW(hWinMM32Instance, IDS_MASTER_VOLUME, info->szName, MIXER_LONG_NAME_CHARS);
 
-    info->Target.dwDeviceID = mmdev_index;
-    info->Target.wMid = ~0;
-    info->Target.wPid = ~0;
-    info->Target.vDriverVersion = 0;
-
-    if(is_out){
-        info->dwComponentType = MIXERLINE_COMPONENTTYPE_DST_SPEAKERS;
-        info->cChannels = mmdevice->out_caps.wChannels;
-        info->Target.dwType = MIXERLINE_TARGETTYPE_UNDEFINED;
-        info->Target.szPname[0] = '\0';
+    if(!index){
+        info->dwSource = ~0u;
+        info->dwLineID = DST_LINE_ID;
+        info->fdwLine = MIXERLINE_LINEF_ACTIVE;
+        info->cConnections = WINMM_GetSourceLineCount(mmdevice);
+        info->dwComponentType = is_out ? MIXERLINE_COMPONENTTYPE_DST_SPEAKERS :
+                MIXERLINE_COMPONENTTYPE_DST_WAVEIN;
+        info->Target.dwType = is_out ? MIXERLINE_TARGETTYPE_UNDEFINED : MIXERLINE_TARGETTYPE_WAVEIN;
+        has_target = !is_out;
     }else{
-        info->dwComponentType = MIXERLINE_COMPONENTTYPE_DST_WAVEIN;
-        info->cChannels = mmdevice->in_caps.wChannels;
-        info->Target.dwType = MIXERLINE_TARGETTYPE_WAVEIN;
-        memcpy(info->Target.szPname, mmdevice->in_caps.szPname,
-                sizeof(info->Target.szPname));
+        info->dwSource = index - 1;
+        info->dwLineID = MAKELONG(0, index - 1);
+        info->fdwLine = MIXERLINE_LINEF_ACTIVE | MIXERLINE_LINEF_SOURCE;
+        info->cConnections = 0;
+        info->Target.dwType = MIXERLINE_TARGETTYPE_UNDEFINED;
+        has_target = is_out;
+        if(!is_out){
+            info->dwComponentType = mmdevice->src_component;
+        }else if(index == 1){
+            info->dwComponentType = MIXERLINE_COMPONENTTYPE_SRC_COMPACTDISC;
+            LoadStringW(hWinMM32Instance, IDS_CDAUDIO_SHORT, info->szShortName, MIXER_SHORT_NAME_CHARS);
+            LoadStringW(hWinMM32Instance, IDS_CDAUDIO, info->szName, MIXER_LONG_NAME_CHARS);
+        }else{
+            info->dwComponentType = MIXERLINE_COMPONENTTYPE_SRC_WAVEOUT;
+            info->Target.dwType = MIXERLINE_TARGETTYPE_WAVEOUT;
+        }
     }
 
-    return MMSYSERR_NOERROR;
+    info->Target.dwDeviceID = mmdev_index;
+    info->Target.wMid = has_target ? MM_MICROSOFT : 0xFFFF;
+    info->Target.wPid = 0xFFFF;
+    info->Target.vDriverVersion = 0;
+    if(!has_target)
+        info->Target.szPname[0] = '\0';
+    else
+        lstrcpynW(info->Target.szPname, is_out ? mmdevice->out_caps.szPname : mmdevice->in_caps.szPname,
+                ARRAY_SIZE(info->Target.szPname));
 }
 
-static UINT WINMM_GetComponentTypeLineInfo(WINMM_MMDevice *mmdevice,
-        UINT mmdev_index, MIXERLINEW *info, DWORD flags)
+static UINT WINMM_FindLineInfo(WINMM_MMDevice *mmdevice, UINT mmdev_index, MIXERLINEW *info,
+        BOOL by_target)
 {
-    BOOL is_out = TRUE;
-    if(mmdevice->in_caps.szPname[0] != '\0')
-        is_out = FALSE;
+    MIXERLINEW line;
+    UINT i;
 
-    if(info->dwComponentType == MIXERLINE_COMPONENTTYPE_DST_WAVEIN){
-        if(is_out)
-            return MIXERR_INVALLINE;
-        info->dwDestination = 0;
-        return WINMM_GetDestinationLineInfo(mmdevice, mmdev_index, info, flags);
+    for(i = 0; i <= WINMM_GetSourceLineCount(mmdevice); ++i){
+        line = *info;
+        WINMM_FillLineInfo(mmdevice, mmdev_index, i, &line);
+        if(by_target ? line.Target.dwType == info->Target.dwType &&
+                line.Target.wMid == info->Target.wMid && line.Target.wPid == info->Target.wPid &&
+                line.Target.vDriverVersion == info->Target.vDriverVersion &&
+                !wcsncmp(line.Target.szPname, info->Target.szPname, ARRAY_SIZE(line.Target.szPname)) :
+                line.dwComponentType == info->dwComponentType){
+            *info = line;
+            return MMSYSERR_NOERROR;
+        }
     }
 
-    if(info->dwComponentType == MIXERLINE_COMPONENTTYPE_DST_SPEAKERS){
-        if(!is_out)
-            return MIXERR_INVALLINE;
-        info->dwDestination = 0;
-        return WINMM_GetDestinationLineInfo(mmdevice, mmdev_index, info, flags);
-    }
-
-    if(info->dwComponentType == MIXERLINE_COMPONENTTYPE_SRC_MICROPHONE){
-        if(is_out)
-            return MIXERR_INVALLINE;
-        info->dwSource = 0;
-        return WINMM_GetSourceLineInfo(mmdevice, mmdev_index, info, flags);
-    }
-
-    if(info->dwComponentType == MIXERLINE_COMPONENTTYPE_SRC_WAVEOUT){
-        if(!is_out)
-            return MIXERR_INVALLINE;
-        info->dwSource = 0;
-        return WINMM_GetSourceLineInfo(mmdevice, mmdev_index, info, flags);
-    }
-
-    TRACE("Returning INVALLINE on this component type: %lu\n",
-            info->dwComponentType);
-
-    return MIXERR_INVALLINE;
-}
-
-static UINT WINMM_GetLineIDLineInfo(WINMM_MMDevice *mmdevice,
-        UINT mmdev_index, MIXERLINEW *info, DWORD flags)
-{
-    if(info->dwLineID == 0xFFFF0000){
-        info->dwDestination = 0;
-        return WINMM_GetDestinationLineInfo(mmdevice, mmdev_index, info, flags);
-    }
-
-    if(info->dwLineID == 0){
-        info->dwSource = 0;
-        return WINMM_GetSourceLineInfo(mmdevice, mmdev_index, info, flags);
-    }
-
-    TRACE("Returning INVALLINE on this dwLineID: %lu\n", info->dwLineID);
+    TRACE("No line has component type %lx or target type %lu\n", info->dwComponentType,
+            info->Target.dwType);
     return MIXERR_INVALLINE;
 }
 
@@ -4654,7 +4490,7 @@ static UINT WINMM_GetLineIDLineInfo(WINMM_MMDevice *mmdevice,
  */
 UINT WINAPI mixerGetLineInfoW(HMIXEROBJ hmix, LPMIXERLINEW lpmliW, DWORD fdwInfo)
 {
-    UINT mmdev_index;
+    UINT mmdev_index, index;
     WINMM_MMDevice *mmdevice;
 
     TRACE("(%p, %p, %lx)\n", hmix, lpmliW, fdwInfo);
@@ -4690,22 +4526,30 @@ UINT WINAPI mixerGetLineInfoW(HMIXEROBJ hmix, LPMIXERLINEW lpmliW, DWORD fdwInfo
 
     switch(fdwInfo & MIXER_GETLINEINFOF_QUERYMASK){
     case MIXER_GETLINEINFOF_DESTINATION:
-        return WINMM_GetDestinationLineInfo(mmdevice, mmdev_index, lpmliW,
-                fdwInfo);
+        if(lpmliW->dwDestination)
+            return MIXERR_INVALLINE;
+        index = 0;
+        break;
     case MIXER_GETLINEINFOF_SOURCE:
-        return WINMM_GetSourceLineInfo(mmdevice, mmdev_index, lpmliW, fdwInfo);
-    case MIXER_GETLINEINFOF_COMPONENTTYPE:
-        return WINMM_GetComponentTypeLineInfo(mmdevice, mmdev_index, lpmliW,
-                fdwInfo);
+        if(lpmliW->dwDestination || lpmliW->dwSource >= WINMM_GetSourceLineCount(mmdevice))
+            return MIXERR_INVALLINE;
+        index = lpmliW->dwSource + 1;
+        break;
     case MIXER_GETLINEINFOF_LINEID:
-        return WINMM_GetLineIDLineInfo(mmdevice, mmdev_index, lpmliW, fdwInfo);
+        if(!WINMM_GetLineIndex(mmdevice, lpmliW->dwLineID, &index))
+            return MIXERR_INVALLINE;
+        break;
+    case MIXER_GETLINEINFOF_COMPONENTTYPE:
+        return WINMM_FindLineInfo(mmdevice, mmdev_index, lpmliW, FALSE);
     case MIXER_GETLINEINFOF_TARGETTYPE:
-        FIXME("TARGETTYPE flag not implemented!\n");
-        return MIXERR_INVALLINE;
+        return WINMM_FindLineInfo(mmdevice, mmdev_index, lpmliW, TRUE);
+    default:
+        TRACE("Returning INVALFLAG on these flags: %lx\n", fdwInfo);
+        return MMSYSERR_INVALFLAG;
     }
 
-    TRACE("Returning INVALFLAG on these flags: %lx\n", fdwInfo);
-    return MMSYSERR_INVALFLAG;
+    WINMM_FillLineInfo(mmdevice, mmdev_index, index, lpmliW);
+    return MMSYSERR_NOERROR;
 }
 
 /**************************************************************************

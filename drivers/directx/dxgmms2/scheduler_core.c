@@ -224,7 +224,9 @@ Dxgmms2SchedCoreAdmit(
         Engine->ReservedPacketCount--;
     Engine->LastSubmittedFenceId = FenceId;
     Core->TotalPackets++;
-    if (Packet->FenceBound && Packet->OwnerCookie != 0 && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_VIRTUAL) != 0)
+    if (Packet->FenceBound &&
+        ((Packet->OwnerCookie != 0 && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_VIRTUAL) != 0) ||
+         (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_PAGING) != 0))
     {
         PLIST_ENTRY First = Dxgmms2SchedCoreFindWaitingWork(Engine, Packet);
 
@@ -499,7 +501,7 @@ Dxgmms2SchedCoreNotifyCompletion(
      */
     if (CompletedFenceId == 0)
         CompletedFenceId = Engine->LastCompletedFenceId;
-    else if ((LONG)(CompletedFenceId - Engine->LastCompletedFenceId) > 0)
+    else if (Engine->LastCompletedFenceId == 0 || (LONG)(CompletedFenceId - Engine->LastCompletedFenceId) > 0)
         Engine->LastCompletedFenceId = CompletedFenceId;
     while (Count < Capacity && !IsListEmpty(&Engine->RunQueue))
     {

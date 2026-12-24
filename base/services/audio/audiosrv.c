@@ -247,6 +247,11 @@ AudioServiceStart(VOID)
 }
 
 VOID
+AudioServiceUpdate(VOID)
+{
+}
+
+VOID
 AudioServiceStop(VOID)
 {
     ULONG Index;

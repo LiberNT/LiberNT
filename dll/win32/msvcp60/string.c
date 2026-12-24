@@ -135,6 +135,13 @@ char* CDECL MSVCP_char_traits_char_assignn(char *str, size_t num, char c)
     return memset(str, c, num);
 }
 
+/* ?assign@?$char_traits@D@std@@SAPADPADIABD@Z */
+/* ?assign@?$char_traits@D@std@@SAPEADPEAD_KAEBD@Z */
+char* CDECL MSVCP_char_traits_char_assignn_ref(char *str, size_t num, const char *c)
+{
+    return MSVCP_char_traits_char_assignn(str, num, *c);
+}
+
 /* ?compare@?$char_traits@_W@std@@SAHPB_W0I@Z */
 /* ?compare@?$char_traits@_W@std@@SAHPEB_W0_K@Z */
 int CDECL MSVCP_char_traits_wchar_compare(const wchar_t *s1,
@@ -225,6 +232,200 @@ wchar_t* CDECL MSVCP_char_traits_wchar_assignn(wchar_t *str,
         str[i] = c;
 
     return str;
+}
+
+/* ?assign@?$char_traits@G@std@@SAPAGPAGIABG@Z */
+/* ?assign@?$char_traits@G@std@@SAPEAGPEAG_KAEBG@Z */
+wchar_t* CDECL MSVCP_char_traits_short_assignn_ref(wchar_t *str, size_t num, const wchar_t *c)
+{
+    return MSVCP_char_traits_wchar_assignn(str, num, *c);
+}
+
+/* ?assign@?$char_traits@D@std@@SAXAADABD@Z */
+/* ?assign@?$char_traits@D@std@@SAXAEADAEBD@Z */
+void CDECL MSVCP_char_traits_char_assign(char *ch, const char *assign)
+{
+    *ch = *assign;
+}
+
+/* ?eq@?$char_traits@D@std@@SA_NABD0@Z */
+/* ?eq@?$char_traits@D@std@@SA_NAEBD0@Z */
+bool CDECL MSVCP_char_traits_char_eq(const char *ch1, const char *ch2)
+{
+    return *ch1 == *ch2;
+}
+
+/* ?lt@?$char_traits@D@std@@SA_NABD0@Z */
+/* ?lt@?$char_traits@D@std@@SA_NAEBD0@Z */
+bool CDECL MSVCP_char_traits_lt(const char *ch1, const char *ch2)
+{
+    return *ch1 < *ch2;
+}
+
+/* ?to_char_type@?$char_traits@D@std@@SADABH@Z */
+/* ?to_char_type@?$char_traits@D@std@@SADAEBH@Z */
+char CDECL MSVCP_char_traits_char_to_char_type(const int *i)
+{
+    return (char)*i;
+}
+
+/* ?to_int_type@?$char_traits@D@std@@SAHABD@Z */
+/* ?to_int_type@?$char_traits@D@std@@SAHAEBD@Z */
+int CDECL MSVCP_char_traits_char_to_int_type(const char *ch)
+{
+    return (unsigned char)*ch;
+}
+
+/* ?eq_int_type@?$char_traits@D@std@@SA_NABH0@Z */
+/* ?eq_int_type@?$char_traits@D@std@@SA_NAEBH0@Z */
+bool CDECL MSVCP_char_traits_char_eq_int_type(const int *i1, const int *i2)
+{
+    return *i1 == *i2;
+}
+
+/* ?eof@?$char_traits@D@std@@SAHXZ */
+int CDECL MSVCP_char_traits_char_eof(void)
+{
+    return EOF;
+}
+
+/* ?not_eof@?$char_traits@D@std@@SAHABH@Z */
+/* ?not_eof@?$char_traits@D@std@@SAHAEBH@Z */
+int CDECL MSVCP_char_traits_char_not_eof(int *in)
+{
+    return (*in==EOF ? !EOF : *in);
+}
+
+/* ?assign@?$char_traits@G@std@@SAXAAGABG@Z */
+/* ?assign@?$char_traits@G@std@@SAXAEAGAEBG@Z */
+void CDECL MSVCP_char_traits_short_assign(unsigned short *ch,
+        const unsigned short *assign)
+{
+    *ch = *assign;
+}
+
+/* ?eq@?$char_traits@G@std@@SA_NABG0@Z */
+/* ?eq@?$char_traits@G@std@@SA_NAEBG0@Z */
+bool CDECL MSVCP_char_traits_short_eq(const unsigned short *ch1,
+        const unsigned short *ch2)
+{
+    return *ch1 == *ch2;
+}
+
+/* ?lt@?$char_traits@G@std@@SA_NABG0@Z */
+/* ?lt@?$char_traits@G@std@@SA_NAEBG0@Z */
+bool CDECL MSVCP_char_traits_short_lt(const unsigned short *ch1,
+        const unsigned short *ch2)
+{
+    return *ch1 < *ch2;
+}
+
+/* ?compare@?$char_traits@G@std@@SAHPBG0I@Z */
+/* ?compare@?$char_traits@G@std@@SAHPEBG0_K@Z */
+int CDECL MSVCP_char_traits_short_compare(const unsigned short *s1,
+        const unsigned short *s2, size_t count)
+{
+    size_t i;
+
+    for(i=0; i<count; i++)
+        if(s1[i] != s2[i])
+            return (s1[i] < s2[i] ? -1 : 1);
+
+    return 0;
+}
+
+/* ?length@?$char_traits@G@std@@SAIPBG@Z */
+/* ?length@?$char_traits@G@std@@SA_KPEBG@Z */
+size_t CDECL MSVCP_char_traits_short_length(const unsigned short *str)
+{
+    size_t len;
+
+    for(len=0; str[len]; len++);
+
+    return len;
+}
+
+/* ?_Copy_s@?$char_traits@G@std@@SAPAGPAGIPBGI@Z */
+/* ?_Copy_s@?$char_traits@G@std@@SAPEAGPEAG_KPEBG1@Z */
+unsigned short * CDECL MSVCP_char_traits_short__Copy_s(unsigned short *dest,
+        size_t size, const unsigned short *src, size_t count)
+{
+    memcpy_s(dest, size * sizeof(unsigned short), src, count * sizeof(unsigned short));
+    return dest;
+}
+
+/* ?copy@?$char_traits@G@std@@SAPAGPAGPBGI@Z */
+/* ?copy@?$char_traits@G@std@@SAPEAGPEAGPEBG_K@Z */
+unsigned short* CDECL MSVCP_char_traits_short_copy(unsigned short *dest,
+        const unsigned short *src, size_t count)
+{
+    return MSVCP_char_traits_short__Copy_s(dest, count, src, count);
+}
+
+/* ?find@?$char_traits@G@std@@SAPBGPBGIABG@Z */
+/* ?find@?$char_traits@G@std@@SAPEBGPEBG_KAEBG@Z */
+const unsigned short* CDECL MSVCP_char_traits_short_find(
+        const unsigned short *str, size_t range, const unsigned short *c)
+{
+    size_t i;
+
+    for(i=0; i<range; i++)
+        if(str[i] == *c)
+            return str+i;
+
+    return NULL;
+}
+
+/* ?_Move_s@?$char_traits@G@std@@SAPAGPAGIPBGI@Z */
+/* ?_Move_s@?$char_traits@G@std@@SAPEAGPEAG_KPEBG1@Z */
+unsigned short* CDECL MSVCP_char_traits_short__Move_s(unsigned short *dest,
+        size_t size, const unsigned short *src, size_t count)
+{
+    memmove_s(dest, size * sizeof(unsigned short), src, count * sizeof(unsigned short));
+    return dest;
+}
+
+/* ?move@?$char_traits@G@std@@SAPAGPAGPBGI@Z */
+/* ?move@?$char_traits@G@std@@SAPEAGPEAGPEBG_K@Z */
+unsigned short* CDECL MSVCP_char_traits_short_move(unsigned short *dest,
+        const unsigned short *src, size_t count)
+{
+    return MSVCP_char_traits_short__Move_s(dest, count, src, count);
+}
+
+/* ?to_char_type@?$char_traits@G@std@@SAGABG@Z */
+/* ?to_char_type@?$char_traits@G@std@@SAGAEBG@Z */
+unsigned short CDECL MSVCP_char_traits_short_to_char_type(const unsigned short *i)
+{
+    return *i;
+}
+
+/* ?to_int_type@?$char_traits@G@std@@SAGABG@Z */
+/* ?to_int_type@?$char_traits@G@std@@SAGAEBG@Z */
+unsigned short CDECL MSVCP_char_traits_short_to_int_type(const unsigned short *ch)
+{
+    return *ch;
+}
+
+/* ?eq_int_type@?$char_traits@G@std@@SA_NABG0@Z */
+/* ?eq_int_type@?$char_traits@G@std@@SA_NAEBG0@Z */
+bool CDECL MSVCP_char_traits_short_eq_int_type(unsigned short *i1,
+        unsigned short *i2)
+{
+    return *i1 == *i2;
+}
+
+/* ?eof@?$char_traits@G@std@@SAGXZ */
+unsigned short CDECL MSVCP_char_traits_short_eof(void)
+{
+    return -1;
+}
+
+/* ?not_eof@?$char_traits@G@std@@SAGABG@Z */
+/* ?not_eof@?$char_traits@G@std@@SAGAEBG@Z */
+unsigned short CDECL MSVCP_char_traits_short_not_eof(const unsigned short *in)
+{
+    return (*in==(unsigned short)-1 ? 0 : *in);
 }
 
 static bool basic_string_char_inside(

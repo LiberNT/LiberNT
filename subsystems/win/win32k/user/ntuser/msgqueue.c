@@ -1378,7 +1378,8 @@ co_MsqSendMessage(PTHREADINFO ptirec,
        return STATUS_UNSUCCESSFUL;
    }
 
-   if (IsThreadSuspended(ptirec))
+   /* TODO: a send without a timeout waits until the receiver is resumed */
+   if (uTimeout == 0 && IsThreadSuspended(ptirec))
    {
       ERR("Sending to Suspended Thread Msg %lx\n",Msg);
       if (uResult) *uResult = -1;

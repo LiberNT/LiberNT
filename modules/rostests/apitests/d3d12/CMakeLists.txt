@@ -49,6 +49,7 @@ list(APPEND SOURCE
     pipelib.cpp
     placedres.cpp
     planar.cpp predication.cpp
+    present_interval.cpp
     presentwait.cpp
     psodesc.cpp
     queryheap.cpp

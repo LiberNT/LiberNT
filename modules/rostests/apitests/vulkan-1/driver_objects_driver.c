@@ -29,7 +29,7 @@ static DRIVER_OBJECT Instances[INSTANCE_COUNT];
 static DRIVER_OBJECT Physicals[INSTANCE_COUNT][DEVICES_PER_INSTANCE];
 static DRIVER_DEVICE Device;
 
-__declspec(dllexport) DRIVER_STATE DriverState;
+DRIVER_STATE DriverState;
 
 static DRIVER_OBJECT *CheckObject(const void *Handle, const char *Caller)
 {
@@ -156,7 +156,7 @@ static PFN_vkVoidFunction VKAPI_CALL DriverGetDeviceProcAddr(VkDevice Asked, con
     return !strcmp(Name, "vkDestroyDevice") ? (PFN_vkVoidFunction)DriverDestroyDevice : NULL;
 }
 
-__declspec(dllexport) PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance Instance, const char *Name)
+PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance Instance, const char *Name)
 {
     static const struct
     {
@@ -191,7 +191,7 @@ __declspec(dllexport) PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(Vk
     return NULL;
 }
 
-__declspec(dllexport) VkResult VKAPI_CALL vk_icdNegotiateLoaderICDInterfaceVersion(uint32_t *Version)
+VkResult VKAPI_CALL vk_icdNegotiateLoaderICDInterfaceVersion(uint32_t *Version)
 {
     if (*Version > 5)
         *Version = 5;

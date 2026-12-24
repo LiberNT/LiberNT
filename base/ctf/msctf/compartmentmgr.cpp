@@ -18,8 +18,7 @@ typedef struct tagCompartmentValue
 {
     struct list entry;
     GUID guid;
-    TfClientId owner;
-    ITfCompartment *compartment;
+    class CCompartment *compartment;
 } CompartmentValue;
 
 ////////////////////////////////////////////////////////////////////////////
@@ -46,7 +45,10 @@ public:
 protected:
     LONG m_cRefs;
     IUnknown *m_pUnkOuter;
+    SRWLOCK m_lock;
     struct list m_values;
+
+    CompartmentValue *FindLocked(REFGUID rguid);
 };
 
 ////////////////////////////////////////////////////////////////////////////
@@ -58,8 +60,7 @@ public:
     CCompartmentEnumGuid();
     virtual ~CCompartmentEnumGuid();
 
-    static HRESULT CreateInstance(struct list *values, IEnumGUID **ppOut);
-    static HRESULT CreateInstance(struct list *values, IEnumGUID **ppOut, struct list *cursor);
+    static HRESULT CreateInstance(const GUID *guids, ULONG count, ULONG position, IEnumGUID **ppOut);
 
     // ** IUnknown methods **
     STDMETHODIMP QueryInterface(REFIID iid, LPVOID *ppvObj) override;
@@ -77,8 +78,9 @@ public:
 
 protected:
     LONG m_cRefs;
-    struct list *m_values;
-    struct list *m_cursor;
+    GUID *m_guids;
+    ULONG m_count;
+    ULONG m_position;
 };
 
 ////////////////////////////////////////////////////////////////////////////
@@ -88,10 +90,11 @@ class CCompartment
     , public ITfSource
 {
 public:
-    CCompartment(CompartmentValue *valueData);
+    CCompartment(REFGUID guid);
     virtual ~CCompartment();
 
-    static HRESULT CreateInstance(CompartmentValue *valueData, ITfCompartment **ppOut);
+    static HRESULT CreateInstance(REFGUID guid, CCompartment **ppOut);
+    void SetCleared();
 
     // ** IUnknown methods **
     STDMETHODIMP QueryInterface(REFIID iid, LPVOID *ppvObj) override;
@@ -112,7 +115,9 @@ public:
 protected:
     LONG m_cRefs;
     VARIANT m_variant; // Only VT_I4, VT_UNKNOWN and VT_BSTR data types are allowed
-    CompartmentValue *m_valueData;
+    SRWLOCK m_lock;
+    GUID m_guid;
+    BOOL m_cleared;
     struct list m_CompartmentEventSink;
     BOOL m_bNotifying;
 };
@@ -123,6 +128,7 @@ CCompartmentMgr::CCompartmentMgr(IUnknown *pUnkOuter)
     : m_cRefs(1)
     , m_pUnkOuter(pUnkOuter)
 {
+    InitializeSRWLock(&m_lock);
     list_init(&m_values);
 }
 
@@ -208,115 +214,154 @@ HRESULT CCompartmentMgr::GetCompartment(_In_ REFGUID rguid, _Out_ ITfCompartment
 {
     if (!ppcomp)
         return E_POINTER;
-    CompartmentValue* value;
-    struct list *cursor;
+    CompartmentValue *value, *created;
     HRESULT hr;
 
     TRACE("(%p) %s %p\n", this, debugstr_guid(&rguid), ppcomp);
 
-    LIST_FOR_EACH(cursor, &m_values)
+    *ppcomp = NULL;
+    AcquireSRWLockShared(&m_lock);
+    value = FindLocked(rguid);
+    if (value)
     {
-        value = LIST_ENTRY(cursor, CompartmentValue, entry);
-        if (rguid == value->guid)
-        {
-            value->compartment->AddRef();
-            *ppcomp = value->compartment;
-            return S_OK;
-        }
-    }
-
-    value = (CompartmentValue *)cicMemAlloc(sizeof(CompartmentValue));
-    if (!value)
-        return E_OUTOFMEMORY;
-
-    value->guid = rguid;
-    value->owner = 0;
-    hr = CCompartment::CreateInstance(value, &value->compartment);
-    if (SUCCEEDED(hr))
-    {
-        list_add_head(&m_values, &value->entry);
         value->compartment->AddRef();
         *ppcomp = value->compartment;
     }
-    else
+    ReleaseSRWLockShared(&m_lock);
+    if (*ppcomp)
+        return S_OK;
+
+    created = (CompartmentValue *)cicMemAlloc(sizeof(CompartmentValue));
+    if (!created)
+        return E_OUTOFMEMORY;
+
+    created->guid = rguid;
+    hr = CCompartment::CreateInstance(rguid, &created->compartment);
+    if (FAILED(hr))
     {
-        cicMemFree(value);
-        *ppcomp = NULL;
+        cicMemFree(created);
+        return hr;
     }
 
-    return hr;
+    AcquireSRWLockExclusive(&m_lock);
+    value = FindLocked(rguid);
+    if (!value)
+    {
+        value = created;
+        list_add_head(&m_values, &value->entry);
+    }
+    value->compartment->AddRef();
+    *ppcomp = value->compartment;
+    ReleaseSRWLockExclusive(&m_lock);
+
+    if (value != created)
+    {
+        created->compartment->Release();
+        cicMemFree(created);
+    }
+    return S_OK;
+}
+
+CompartmentValue *CCompartmentMgr::FindLocked(REFGUID rguid)
+{
+    struct list *cursor;
+
+    LIST_FOR_EACH(cursor, &m_values)
+    {
+        CompartmentValue *value = LIST_ENTRY(cursor, CompartmentValue, entry);
+        if (rguid == value->guid)
+            return value;
+    }
+    return NULL;
 }
 
 HRESULT CCompartmentMgr::ClearCompartment(_In_ TfClientId tid, _In_ REFGUID rguid)
 {
-    struct list *cursor;
+    CompartmentValue *value;
 
     TRACE("(%p) %i %s\n", this, tid, debugstr_guid(&rguid));
 
-    LIST_FOR_EACH(cursor, &m_values)
-    {
-        CompartmentValue *value = LIST_ENTRY(cursor,CompartmentValue, entry);
-        if (rguid == value->guid)
-        {
-            if (value->owner && tid != value->owner)
-                return E_UNEXPECTED;
-            list_remove(cursor);
-            value->compartment->Release();
-            cicMemFree(value);
-            return S_OK;
-        }
-    }
+    AcquireSRWLockExclusive(&m_lock);
+    value = FindLocked(rguid);
+    if (value)
+        list_remove(&value->entry);
+    ReleaseSRWLockExclusive(&m_lock);
+    if (!value)
+        return CONNECT_E_NOCONNECTION;
 
-    return CONNECT_E_NOCONNECTION;
+    value->compartment->SetCleared();
+    value->compartment->Release();
+    cicMemFree(value);
+    return S_OK;
 }
 
 HRESULT CCompartmentMgr::EnumCompartments(_Out_ IEnumGUID **ppEnum)
 {
+    struct list *cursor;
+    GUID *guids = NULL;
+    ULONG count, index = 0;
+    HRESULT hr = S_OK;
+
     TRACE("(%p) %p\n", this, ppEnum);
     if (!ppEnum)
         return E_INVALIDARG;
 
-    return CCompartmentEnumGuid::CreateInstance(&m_values, ppEnum);
+    AcquireSRWLockShared(&m_lock);
+    count = list_count(&m_values);
+    if (count)
+    {
+        guids = (GUID *)cicMemAlloc(count * sizeof(GUID));
+        if (guids)
+        {
+            LIST_FOR_EACH(cursor, &m_values)
+                guids[index++] = LIST_ENTRY(cursor, CompartmentValue, entry)->guid;
+        }
+        else
+            hr = E_OUTOFMEMORY;
+    }
+    ReleaseSRWLockShared(&m_lock);
+
+    if (SUCCEEDED(hr))
+        hr = CCompartmentEnumGuid::CreateInstance(guids, count, 0, ppEnum);
+    cicMemFree(guids);
+    return hr;
 }
 
 ////////////////////////////////////////////////////////////////////////////
 
 CCompartmentEnumGuid::CCompartmentEnumGuid()
     : m_cRefs(1)
-    , m_values(NULL)
-    , m_cursor(NULL)
+    , m_guids(NULL)
+    , m_count(0)
+    , m_position(0)
 {
 }
 
 CCompartmentEnumGuid::~CCompartmentEnumGuid()
 {
     TRACE("destroying %p\n", this);
+    cicMemFree(m_guids);
 }
 
 HRESULT
-CCompartmentEnumGuid::CreateInstance(struct list *values, IEnumGUID **ppOut)
+CCompartmentEnumGuid::CreateInstance(const GUID *guids, ULONG count, ULONG position, IEnumGUID **ppOut)
 {
     CCompartmentEnumGuid *This = new(cicNoThrow) CCompartmentEnumGuid();
     if (!This)
         return E_OUTOFMEMORY;
 
-    This->m_values = values;
-    This->m_cursor = list_head(values);
-
-    *ppOut = static_cast<IEnumGUID *>(This);
-    TRACE("returning %p\n", *ppOut);
-    return S_OK;
-}
-
-HRESULT
-CCompartmentEnumGuid::CreateInstance(struct list *values, IEnumGUID **ppOut, struct list *cursor)
-{
-    CCompartmentEnumGuid *This = new(cicNoThrow) CCompartmentEnumGuid();
-    if (!This)
-        return E_OUTOFMEMORY;
-
-    This->m_values = values;
-    This->m_cursor = cursor;
+    if (count)
+    {
+        This->m_guids = (GUID *)cicMemAlloc(count * sizeof(GUID));
+        if (!This->m_guids)
+        {
+            This->Release();
+            return E_OUTOFMEMORY;
+        }
+        memcpy(This->m_guids, guids, count * sizeof(GUID));
+    }
+    This->m_count = count;
+    This->m_position = position;
 
     *ppOut = static_cast<IEnumGUID *>(This);
     TRACE("returning %p\n", *ppOut);
@@ -365,18 +410,8 @@ STDMETHODIMP CCompartmentEnumGuid::Next(
     if (!rgelt)
         return E_POINTER;
 
-    while (fetched < celt && m_cursor)
-    {
-        CompartmentValue* value = LIST_ENTRY(m_cursor, CompartmentValue, entry);
-        if (!value)
-            break;
-
-        m_cursor = list_next(m_values, m_cursor);
-        *rgelt = value->guid;
-
-        ++fetched;
-        ++rgelt;
-    }
+    while (fetched < celt && m_position < m_count)
+        rgelt[fetched++] = m_guids[m_position++];
 
     if (pceltFetched)
         *pceltFetched = fetched;
@@ -386,14 +421,19 @@ STDMETHODIMP CCompartmentEnumGuid::Next(
 STDMETHODIMP CCompartmentEnumGuid::Skip(_In_ ULONG celt)
 {
     TRACE("(%p)\n", this);
-    m_cursor = list_next(m_values, m_cursor);
+    if (celt > m_count - m_position)
+    {
+        m_position = m_count;
+        return S_FALSE;
+    }
+    m_position += celt;
     return S_OK;
 }
 
 STDMETHODIMP CCompartmentEnumGuid::Reset()
 {
     TRACE("(%p)\n", this);
-    m_cursor = list_head(m_values);
+    m_position = 0;
     return S_OK;
 }
 
@@ -404,16 +444,18 @@ STDMETHODIMP CCompartmentEnumGuid::Clone(_Out_ IEnumGUID **ppenum)
     if (!ppenum)
         return E_POINTER;
 
-    return CCompartmentEnumGuid::CreateInstance(m_values, ppenum, m_cursor);
+    return CCompartmentEnumGuid::CreateInstance(m_guids, m_count, m_position, ppenum);
 }
 
 ////////////////////////////////////////////////////////////////////////////
 
-CCompartment::CCompartment(CompartmentValue *valueData)
+CCompartment::CCompartment(REFGUID guid)
     : m_cRefs(1)
-    , m_valueData(valueData)
+    , m_guid(guid)
+    , m_cleared(FALSE)
     , m_bNotifying(FALSE)
 {
+    InitializeSRWLock(&m_lock);
     VariantInit(&m_variant);
     list_init(&m_CompartmentEventSink);
 }
@@ -425,15 +467,22 @@ CCompartment::~CCompartment()
     free_sinks(&m_CompartmentEventSink);
 }
 
-HRESULT CCompartment::CreateInstance(CompartmentValue *valueData, ITfCompartment **ppOut)
+HRESULT CCompartment::CreateInstance(REFGUID guid, CCompartment **ppOut)
 {
-    CCompartment *This = new(cicNoThrow) CCompartment(valueData);
+    CCompartment *This = new(cicNoThrow) CCompartment(guid);
     if (!This)
         return E_OUTOFMEMORY;
 
-    *ppOut = static_cast<ITfCompartment *>(This);
+    *ppOut = This;
     TRACE("returning %p\n", *ppOut);
     return S_OK;
+}
+
+void CCompartment::SetCleared()
+{
+    AcquireSRWLockExclusive(&m_lock);
+    m_cleared = TRUE;
+    ReleaseSRWLockExclusive(&m_lock);
 }
 
 STDMETHODIMP CCompartment::QueryInterface(REFIID iid, LPVOID *ppvObj)
@@ -481,36 +530,39 @@ STDMETHODIMP CCompartment::SetValue(_In_ TfClientId tid, _In_ const VARIANT *pva
     if (!(V_VT(pvarValue) == VT_BSTR || V_VT(pvarValue) == VT_I4 || V_VT(pvarValue) == VT_UNKNOWN))
         return E_INVALIDARG;
 
-    if (m_bNotifying)
-        return E_UNEXPECTED;
-
-    if (!m_valueData->owner)
-        m_valueData->owner = tid;
-
-    ::VariantClear(&m_variant);
-
-    /* Shallow copy of value and type */
-    m_variant = *pvarValue;
-
+    VARIANT value = *pvarValue, old;
     if (V_VT(pvarValue) == VT_BSTR)
     {
-        V_BSTR(&m_variant) = ::SysAllocStringByteLen((char*)V_BSTR(pvarValue),
+        V_BSTR(&value) = ::SysAllocStringByteLen((char*)V_BSTR(pvarValue),
                 ::SysStringByteLen(V_BSTR(pvarValue)));
     }
-    else if (V_VT(pvarValue) == VT_UNKNOWN)
+    else if (V_VT(pvarValue) == VT_UNKNOWN && V_UNKNOWN(&value))
     {
-        V_UNKNOWN(&m_variant)->AddRef();
+        V_UNKNOWN(&value)->AddRef();
     }
 
+    AcquireSRWLockExclusive(&m_lock);
+    if (m_cleared || m_bNotifying)
+    {
+        ReleaseSRWLockExclusive(&m_lock);
+        ::VariantClear(&value);
+        return E_UNEXPECTED;
+    }
+    old = m_variant;
+    m_variant = value;
     hr = sinks.Capture(&m_CompartmentEventSink);
+    m_bNotifying = SUCCEEDED(hr);
+    ReleaseSRWLockExclusive(&m_lock);
+    ::VariantClear(&old);
     if (FAILED(hr))
         return hr;
 
     AddRef();
-    m_bNotifying = TRUE;
     for (ULONG i = 0; i < sinks.Count(); ++i)
-        static_cast<ITfCompartmentEventSink *>(sinks[i])->OnChange(m_valueData->guid);
+        static_cast<ITfCompartmentEventSink *>(sinks[i])->OnChange(m_guid);
+    AcquireSRWLockExclusive(&m_lock);
     m_bNotifying = FALSE;
+    ReleaseSRWLockExclusive(&m_lock);
     Release();
 
     return S_OK;
@@ -524,9 +576,16 @@ STDMETHODIMP CCompartment::GetValue(_Out_ VARIANT *pvarValue)
         return E_INVALIDARG;
 
     ::VariantInit(pvarValue);
-    if (V_VT(&m_variant) == VT_EMPTY)
-        return S_FALSE;
-    return ::VariantCopy(pvarValue, &m_variant);
+    HRESULT hr;
+    AcquireSRWLockShared(&m_lock);
+    if (m_cleared)
+        hr = E_UNEXPECTED;
+    else if (V_VT(&m_variant) == VT_EMPTY)
+        hr = S_FALSE;
+    else
+        hr = ::VariantCopy(pvarValue, &m_variant);
+    ReleaseSRWLockShared(&m_lock);
+    return hr;
 }
 
 STDMETHODIMP CCompartment::AdviseSink(
@@ -542,7 +601,7 @@ STDMETHODIMP CCompartment::AdviseSink(
     if (riid == IID_ITfCompartmentEventSink)
     {
         return advise_sink(&m_CompartmentEventSink, IID_ITfCompartmentEventSink,
-                           COOKIE_MAGIC_COMPARTMENTSINK, punk, pdwCookie);
+                           COOKIE_MAGIC_COMPARTMENTSINK, punk, pdwCookie, &m_lock);
     }
 
     FIXME("(%p) Unhandled Sink: %s\n", this, debugstr_guid(&riid));
@@ -556,7 +615,7 @@ STDMETHODIMP CCompartment::UnadviseSink(_In_ DWORD dwCookie)
     if (get_Cookie_magic(dwCookie) != COOKIE_MAGIC_COMPARTMENTSINK)
         return E_INVALIDARG;
 
-    return unadvise_sink(dwCookie);
+    return unadvise_sink(dwCookie, &m_lock);
 }
 
 ////////////////////////////////////////////////////////////////////////////

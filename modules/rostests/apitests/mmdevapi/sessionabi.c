@@ -17,7 +17,7 @@
 
 C_ASSERT(REACTOS_AUDIO_SESSION_MAX_CHANNELS == 32);
 C_ASSERT(sizeof(struct reactos_audio_session_id) == 20);
-C_ASSERT(sizeof(struct reactos_audio_session_snapshot) == 1488);
+C_ASSERT(sizeof(struct reactos_audio_session_snapshot) == 1492);
 C_ASSERT(FIELD_OFFSET(struct reactos_audio_session_id, instance_guid) == 4);
 C_ASSERT(FIELD_OFFSET(struct reactos_audio_session_snapshot, process_id) == 32);
 C_ASSERT(FIELD_OFFSET(struct reactos_audio_session_snapshot, generation) == 44);

@@ -821,12 +821,25 @@ Cleanup:
     return 0;
 }
 
+static
+BOOL
+IsStartupSoundOff(VOID)
+{
+    DWORD Off = 0, Size = sizeof(Off);
+
+    return RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\EditionOverrides",
+                        L"UserSetting_DisableStartupSound", RRF_RT_REG_DWORD, NULL, &Off, &Size) == ERROR_SUCCESS && Off != 0;
+}
+
 VOID
 PlayLogonSound(
     _In_ PWLSESSION Session)
 {
     PLOGON_SOUND_DATA SoundData;
     HANDLE hThread;
+
+    if (IsFirstLogon(Session) && IsStartupSoundOff())
+        return;
 
     SoundData = HeapAlloc(GetProcessHeap(), 0, sizeof(LOGON_SOUND_DATA));
     if (!SoundData)

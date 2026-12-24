@@ -74,5 +74,6 @@ UserDerefObjectCo(PVOID obj)
 }
 
 void FreeProcMarkObject(_In_ PVOID Object);
+void FreeDeskThreadObject(_In_ PVOID Object);
 
 /* EOF */

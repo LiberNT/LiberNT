@@ -348,6 +348,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_Stop(IDirectSoundBuffer8 *iface)
 		This->committed_mixpos = 0;
 		DSOUND_CheckEvent(This, 0, 0);
 	}
+	This->resources_acquired = FALSE;
 
 	ReleaseSRWLockExclusive(&This->lock);
 
@@ -1064,7 +1065,8 @@ static HRESULT WINAPI IDirectSoundBufferImpl_GetCaps(IDirectSoundBuffer8 *iface,
 	}
 
 	caps->dwFlags = This->dsbd.dwFlags;
-	caps->dwFlags |= DSBCAPS_LOCSOFTWARE;
+	if (!(caps->dwFlags & DSBCAPS_LOCDEFER))
+		caps->dwFlags |= DSBCAPS_LOCSOFTWARE;
 
 	caps->dwBufferBytes = This->buflen;
 
@@ -1305,9 +1307,6 @@ void secondarybuffer_destroy(IDirectSoundBufferImpl *This)
 
     if (ref > 1)
         WARN("Destroying buffer with %lu in use interfaces\n", ref - 1);
-
-    if (This->dsbd.dwFlags & DSBCAPS_LOCHARDWARE)
-        This->device->drvcaps.dwFreeHwMixingAllBuffers++;
 
     DirectSoundDevice_RemoveBuffer(This->device, This);
 

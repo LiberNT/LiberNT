@@ -490,6 +490,8 @@ struct ICD_Data
     /* WGL_ARB_make_current_read binding entry, from DrvGetProcAddress. */
     PFN_WGL_MAKE_CONTEXT_CURRENT_ARB MakeContextCurrentARB;
     volatile LONG PreferGpuSurface;
+    /* 0 until asked, 1 for a hardware adapter, 2 for one that renders in software */
+    volatile LONG AdapterKind;
 
     /* Make this a linked list */
     struct ICD_Data* next;

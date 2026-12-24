@@ -6,3 +6,5 @@
  */
 
 DRIVER RCDATA "vulkan-1_testdriver.dll"
+LOADERDRIVER RCDATA "vulkan-1_loaderdriver.dll"
+LOADERLAYER RCDATA "vulkan-1_loaderlayer.dll"

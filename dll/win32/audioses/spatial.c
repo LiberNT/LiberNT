@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Core Audio
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     ISpatialAudioClient with static objects, mixed into the channels of the endpoint
+ * PURPOSE:     ISpatialAudioClient: objects mixed into the channels of the endpoint or placed around the listener of headphones
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -26,50 +26,78 @@
 
 #include "endpoint.h"
 #include "services.h"
+#include "channelmix.h"
 
 #define OBJECT_RATE 48000
 #define PASSES_PER_SECOND 100
 #define BUFFER_DURATION 300000 /* three passes of 10 ms */
 #define CENTER_GAIN 0.70710678f
+#define DYNAMIC_OBJECTS 128
+#define EVERY_STATIC_OBJECT 0xffffe
 
 static const WAVEFORMATEX object_format =
 {
     WAVE_FORMAT_IEEE_FLOAT, 1, OBJECT_RATE, OBJECT_RATE * sizeof(float), sizeof(float), 8 * sizeof(float), 0
 };
 
-/* Where the sound of an object goes: the first speakers of this list that the endpoint has */
+/* Positions of ISpatialAudioClient::GetStaticObjectPosition of Windows 11 */
 static const struct
 {
     AudioObjectType type;
     DWORD speakers[3];
+    float position[3];
+    float around[3];
 } placements[] =
 {
-    { AudioObjectType_FrontLeft, { SPEAKER_FRONT_LEFT } },
-    { AudioObjectType_FrontRight, { SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_FrontCenter, { SPEAKER_FRONT_CENTER, SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_LowFrequency, { SPEAKER_LOW_FREQUENCY, SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_SideLeft, { SPEAKER_SIDE_LEFT, SPEAKER_BACK_LEFT, SPEAKER_FRONT_LEFT } },
-    { AudioObjectType_SideRight, { SPEAKER_SIDE_RIGHT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_BackLeft, { SPEAKER_BACK_LEFT, SPEAKER_SIDE_LEFT, SPEAKER_FRONT_LEFT } },
-    { AudioObjectType_BackRight, { SPEAKER_BACK_RIGHT, SPEAKER_SIDE_RIGHT, SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_TopFrontLeft, { SPEAKER_TOP_FRONT_LEFT, SPEAKER_FRONT_LEFT } },
-    { AudioObjectType_TopFrontRight, { SPEAKER_TOP_FRONT_RIGHT, SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_TopBackLeft, { SPEAKER_TOP_BACK_LEFT, SPEAKER_BACK_LEFT | SPEAKER_SIDE_LEFT, SPEAKER_FRONT_LEFT } },
-    { AudioObjectType_TopBackRight, { SPEAKER_TOP_BACK_RIGHT, SPEAKER_BACK_RIGHT | SPEAKER_SIDE_RIGHT, SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_BottomFrontLeft, { SPEAKER_FRONT_LEFT } },
-    { AudioObjectType_BottomFrontRight, { SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_BottomBackLeft, { SPEAKER_BACK_LEFT | SPEAKER_SIDE_LEFT, SPEAKER_FRONT_LEFT } },
-    { AudioObjectType_BottomBackRight, { SPEAKER_BACK_RIGHT | SPEAKER_SIDE_RIGHT, SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_BackCenter, { SPEAKER_BACK_CENTER, SPEAKER_BACK_LEFT | SPEAKER_BACK_RIGHT, SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT } },
-    { AudioObjectType_StereoLeft, { SPEAKER_FRONT_LEFT } },
-    { AudioObjectType_StereoRight, { SPEAKER_FRONT_RIGHT } },
+    { AudioObjectType_FrontLeft, { SPEAKER_FRONT_LEFT },
+      { -1.44338f, 0.0f, -2.5f }, { -1.44338f, 0.0f, -2.5f } },
+    { AudioObjectType_FrontRight, { SPEAKER_FRONT_RIGHT },
+      { 1.44338f, 0.0f, -2.5f }, { 1.44338f, 0.0f, -2.5f } },
+    { AudioObjectType_FrontCenter, { SPEAKER_FRONT_CENTER, SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT },
+      { 0.0f, 0.0f, -2.5f }, { 0.0f, 0.0f, -2.5f } },
+    { AudioObjectType_LowFrequency, { SPEAKER_LOW_FREQUENCY, SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT },
+      { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f } },
+    { AudioObjectType_SideLeft, { SPEAKER_SIDE_LEFT, SPEAKER_BACK_LEFT, SPEAKER_FRONT_LEFT },
+      { -2.5f, 0.0f, 0.44082f }, { -1.82875f, 0.0f, 0.0f } },
+    { AudioObjectType_SideRight, { SPEAKER_SIDE_RIGHT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_RIGHT },
+      { 2.5f, 0.0f, 0.44082f }, { 1.82875f, 0.0f, 0.0f } },
+    { AudioObjectType_BackLeft, { SPEAKER_BACK_LEFT, SPEAKER_SIDE_LEFT, SPEAKER_FRONT_LEFT },
+      { -1.44338f, 0.0f, 2.5f }, { -1.524f, 0.0f, 1.524f } },
+    { AudioObjectType_BackRight, { SPEAKER_BACK_RIGHT, SPEAKER_SIDE_RIGHT, SPEAKER_FRONT_RIGHT },
+      { 1.44338f, 0.0f, 2.5f }, { 1.524f, 0.0f, 1.524f } },
+    { AudioObjectType_TopFrontLeft, { SPEAKER_TOP_FRONT_LEFT, SPEAKER_FRONT_LEFT },
+      { -0.72169f, 2.5f, -1.25f }, { -1.02498f, 1.2384f, -0.69501f } },
+    { AudioObjectType_TopFrontRight, { SPEAKER_TOP_FRONT_RIGHT, SPEAKER_FRONT_RIGHT },
+      { 0.72169f, 2.5f, -1.25f }, { 1.02498f, 1.2384f, -0.69501f } },
+    { AudioObjectType_TopBackLeft, { SPEAKER_TOP_BACK_LEFT, SPEAKER_BACK_LEFT | SPEAKER_SIDE_LEFT, SPEAKER_FRONT_LEFT },
+      { -0.72169f, 2.5f, 1.25f }, { -1.02498f, 1.2384f, 0.69501f } },
+    { AudioObjectType_TopBackRight, { SPEAKER_TOP_BACK_RIGHT, SPEAKER_BACK_RIGHT | SPEAKER_SIDE_RIGHT, SPEAKER_FRONT_RIGHT },
+      { 0.72169f, 2.5f, 1.25f }, { 1.02498f, 1.2384f, 0.69501f } },
+    { AudioObjectType_BottomFrontLeft, { SPEAKER_FRONT_LEFT },
+      { -0.72169f, -2.5f, -1.25f }, { -1.02498f, -1.2384f, -0.69501f } },
+    { AudioObjectType_BottomFrontRight, { SPEAKER_FRONT_RIGHT },
+      { 0.72169f, -2.5f, -1.25f }, { 1.02498f, -1.2384f, -0.69501f } },
+    { AudioObjectType_BottomBackLeft, { SPEAKER_BACK_LEFT | SPEAKER_SIDE_LEFT, SPEAKER_FRONT_LEFT },
+      { -0.72169f, -2.5f, 1.25f }, { -1.02498f, -1.2384f, 0.69501f } },
+    { AudioObjectType_BottomBackRight, { SPEAKER_BACK_RIGHT | SPEAKER_SIDE_RIGHT, SPEAKER_FRONT_RIGHT },
+      { 0.72169f, -2.5f, 1.25f }, { 1.02498f, -1.2384f, 0.69501f } },
+    { AudioObjectType_BackCenter, { SPEAKER_BACK_CENTER, SPEAKER_BACK_LEFT | SPEAKER_BACK_RIGHT, SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT },
+      { 0.0f, 0.0f, 2.5f }, { 0.0f, 0.0f, 1.524f } },
+    { AudioObjectType_StereoLeft, { SPEAKER_FRONT_LEFT },
+      { -1.44338f, 0.0f, -2.5f }, { -1.44338f, 0.0f, -2.5f } },
+    { AudioObjectType_StereoRight, { SPEAKER_FRONT_RIGHT },
+      { 1.44338f, 0.0f, -2.5f }, { 1.44338f, 0.0f, -2.5f } },
 };
+
+/* TODO: count the dynamic objects of other processes */
+static LONG dynamic_held;
 
 struct spatial_client
 {
     ISpatialAudioClient ISpatialAudioClient_iface;
     LONG references;
     IMMDevice *device;
+    GUID endpoint;
 };
 
 struct format_list
@@ -90,6 +118,8 @@ struct spatial_stream
     DWORD speakers;
     UINT32 buffer_frames;
     UINT32 pass_frames; /* the most frames of one pass */
+    BOOL headphones;
+    UINT32 dynamic_objects;
 
     SRWLOCK lock; /* what follows, and the objects */
     struct spatial_object *objects;
@@ -108,8 +138,11 @@ struct spatial_object
     float volume;
     BOOL active;
     BOOL filled; /* GetBuffer was called in this pass */
+    BOOL begun;
     UINT32 last_frames; /* how many frames of the pass are heard */
     float *samples;
+    float position[3];
+    struct headphone_voice voice;
 };
 
 static UINT placement_index(AudioObjectType type)
@@ -186,6 +219,7 @@ static HRESULT WINAPI object_GetBuffer(ISpatialAudioObject *iface, BYTE **buffer
         if (!object->filled)
             ZeroMemory(object->samples, stream->frames * sizeof(float));
         object->filled = TRUE;
+        object->begun = TRUE;
         object->last_frames = stream->frames;
         *buffer = (BYTE *)object->samples;
         *size = stream->frames * sizeof(float);
@@ -240,11 +274,21 @@ static HRESULT WINAPI object_SetPosition(ISpatialAudioObject *iface, float x, fl
     struct spatial_object *object = object_from_interface(iface);
     HRESULT hr;
 
-    AcquireSRWLockShared(&object->stream->lock);
-    hr = check_object(object);
-    ReleaseSRWLockShared(&object->stream->lock);
-    /* A static object stays at its speaker */
-    return FAILED(hr) ? hr : SPTLAUDCLNT_E_PROPERTY_NOT_SUPPORTED;
+    AcquireSRWLockExclusive(&object->stream->lock);
+    if (SUCCEEDED(hr = check_object(object)))
+    {
+        /* A static object stays at its speaker */
+        if (object->type != AudioObjectType_Dynamic)
+            hr = SPTLAUDCLNT_E_PROPERTY_NOT_SUPPORTED;
+        else
+        {
+            object->position[0] = x;
+            object->position[1] = y;
+            object->position[2] = z;
+        }
+    }
+    ReleaseSRWLockExclusive(&object->stream->lock);
+    return hr;
 }
 
 static HRESULT WINAPI object_SetVolume(ISpatialAudioObject *iface, float volume)
@@ -305,6 +349,7 @@ static ULONG WINAPI stream_Release(ISpatialAudioObjectRenderStream *iface)
     if (references)
         return references;
     assert(!stream->objects);
+    InterlockedExchangeAdd(&dynamic_held, -(LONG)stream->dynamic_objects);
     if (stream->render)
         IAudioRenderClient_Release(stream->render);
     IAudioClient_Release(stream->client);
@@ -318,7 +363,7 @@ static HRESULT WINAPI stream_GetAvailableDynamicObjectCount(ISpatialAudioObjectR
 {
     if (!count)
         return E_POINTER;
-    *count = 0;
+    *count = stream_from_interface(iface)->dynamic_objects;
     return S_OK;
 }
 
@@ -406,9 +451,32 @@ static HRESULT WINAPI stream_BeginUpdatingAudioObjects(ISpatialAudioObjectRender
             object->last_frames = 0;
         }
         *frames = stream->frames;
+        *dynamic = stream->dynamic_objects;
     }
     ReleaseSRWLockExclusive(&stream->lock);
     return hr;
+}
+
+static void mix_around(struct spatial_object *object, float *output)
+{
+    const AudioObjectType type = object->type;
+    UINT32 frame;
+
+    if (type == AudioObjectType_LowFrequency || type == AudioObjectType_StereoLeft || type == AudioObjectType_StereoRight)
+    {
+        const float left = type == AudioObjectType_LowFrequency ? HEADPHONE_LFE_GAIN : type == AudioObjectType_StereoLeft;
+        const float right = type == AudioObjectType_LowFrequency ? HEADPHONE_LFE_GAIN : type == AudioObjectType_StereoRight;
+
+        for (frame = 0; frame < object->last_frames; frame++)
+        {
+            output[2 * frame] += object->samples[frame] * object->volume * left;
+            output[2 * frame + 1] += object->samples[frame] * object->volume * right;
+        }
+        return;
+    }
+    if (type == AudioObjectType_Dynamic)
+        headphone_move(&object->voice, object->position[0], object->position[1], object->position[2]);
+    headphone_play(&object->voice, object->samples, 1, object->last_frames, object->volume, output);
 }
 
 static void mix_object(const struct spatial_stream *stream, const struct spatial_object *object, float *output)
@@ -469,9 +537,13 @@ static HRESULT WINAPI stream_EndUpdatingAudioObjects(ISpatialAudioObjectRenderSt
     for (object = stream->objects; object; object = object->next)
     {
         if (SUCCEEDED(hr) && buffer && object->filled)
-            mix_object(stream, object, (float *)buffer);
-        /* An object without data in a pass has come to its end */
-        if (!object->filled)
+        {
+            if (stream->headphones)
+                mix_around(object, (float *)buffer);
+            else
+                mix_object(stream, object, (float *)buffer);
+        }
+        if (!object->filled && object->begun)
             object->active = FALSE;
     }
     if (SUCCEEDED(hr) && buffer)
@@ -484,17 +556,21 @@ static HRESULT WINAPI stream_ActivateSpatialAudioObject(ISpatialAudioObjectRende
 {
     struct spatial_stream *stream = stream_from_interface(iface);
     struct spatial_object *object, *other;
+    UINT32 same = 0;
+    BOOL added;
+    UINT index;
 
     if (!result)
         return E_POINTER;
     *result = NULL;
-    /* TODO: dynamic objects */
-    if (type == AudioObjectType_Dynamic)
-        return SPTLAUDCLNT_E_NO_MORE_OBJECTS;
-    if (placement_index(type) == ARRAYSIZE(placements))
-        return E_INVALIDARG;
-    if (!(stream->mask & type))
-        return SPTLAUDCLNT_E_STATIC_OBJECT_NOT_AVAILABLE;
+    index = placement_index(type);
+    if (type != AudioObjectType_Dynamic)
+    {
+        if (index == ARRAYSIZE(placements))
+            return E_INVALIDARG;
+        if (!(stream->mask & type))
+            return SPTLAUDCLNT_E_STATIC_OBJECT_NOT_AVAILABLE;
+    }
     if (!(object = calloc(1, sizeof(*object))) || !(object->samples = calloc(stream->pass_frames, sizeof(float))))
     {
         free(object);
@@ -506,20 +582,23 @@ static HRESULT WINAPI stream_ActivateSpatialAudioObject(ISpatialAudioObjectRende
     object->type = type;
     object->volume = 1.0f;
     object->active = TRUE;
+    if (type != AudioObjectType_Dynamic)
+        CopyMemory(object->position, placements[index].around, sizeof(object->position));
+    headphone_start(&object->voice, OBJECT_RATE, object->position[0], object->position[1], object->position[2]);
     AcquireSRWLockExclusive(&stream->lock);
-    for (other = stream->objects; other && other->type != type; other = other->next)
-        ;
-    if (!other)
+    for (other = stream->objects; other; other = other->next)
+        same += other->type == type;
+    if ((added = same < (type == AudioObjectType_Dynamic ? stream->dynamic_objects : 1)))
     {
         object->next = stream->objects;
         stream->objects = object;
     }
     ReleaseSRWLockExclusive(&stream->lock);
-    if (other)
+    if (!added)
     {
         free(object->samples);
         free(object);
-        return SPTLAUDCLNT_E_OBJECT_ALREADY_ACTIVE;
+        return type == AudioObjectType_Dynamic ? SPTLAUDCLNT_E_NO_MORE_OBJECTS : SPTLAUDCLNT_E_OBJECT_ALREADY_ACTIVE;
     }
     ISpatialAudioObjectRenderStream_AddRef(iface);
     *result = &object->ISpatialAudioObject_iface;
@@ -631,11 +710,18 @@ static ULONG WINAPI spatial_Release(ISpatialAudioClient *iface)
 
 static HRESULT WINAPI spatial_GetStaticObjectPosition(ISpatialAudioClient *iface, AudioObjectType type, float *x, float *y, float *z)
 {
+    const float *position;
+    UINT index;
+
     if (!x || !y || !z)
         return E_POINTER;
-    if (placement_index(type) == ARRAYSIZE(placements))
+    if ((index = placement_index(type)) == ARRAYSIZE(placements))
         return E_INVALIDARG;
-    return E_NOTIMPL; /* TODO: INFO_NEEDED, the coordinates that Windows 11 gives for each speaker */
+    position = headphone_sound_enabled(&spatial_from_interface(iface)->endpoint) ? placements[index].around : placements[index].position;
+    *x = position[0];
+    *y = position[1];
+    *z = position[2];
+    return S_OK;
 }
 
 static HRESULT get_mix(IMMDevice *device, UINT *channels, DWORD *speakers)
@@ -658,31 +744,25 @@ static HRESULT get_mix(IMMDevice *device, UINT *channels, DWORD *speakers)
     return hr;
 }
 
+/* Windows 11 gives every static type, whatever speakers the endpoint has */
 static HRESULT WINAPI spatial_GetNativeStaticObjectTypeMask(ISpatialAudioClient *iface, AudioObjectType *mask)
 {
-    UINT channels, i, types = 0;
-    DWORD speakers;
-    HRESULT hr;
-
     if (!mask)
         return E_POINTER;
-    *mask = AudioObjectType_None;
-    if (FAILED(hr = get_mix(spatial_from_interface(iface)->device, &channels, &speakers)))
-        return hr;
-    for (i = 0; i < ARRAYSIZE(placements); i++)
-    {
-        if (placements[i].type < AudioObjectType_BottomFrontLeft && (placements[i].speakers[0] & speakers))
-            types |= placements[i].type;
-    }
-    *mask = (AudioObjectType)types;
+    *mask = (AudioObjectType)EVERY_STATIC_OBJECT;
     return S_OK;
+}
+
+static UINT32 dynamic_objects(const struct spatial_client *client)
+{
+    return headphone_sound_enabled(&client->endpoint) ? DYNAMIC_OBJECTS : 0;
 }
 
 static HRESULT WINAPI spatial_GetMaxDynamicObjectCount(ISpatialAudioClient *iface, UINT32 *count)
 {
     if (!count)
         return E_POINTER;
-    *count = 0;
+    *count = dynamic_objects(spatial_from_interface(iface));
     return S_OK;
 }
 
@@ -763,6 +843,24 @@ static HRESULT open_stream(struct spatial_stream *stream, IMMDevice *device, HAN
     return IAudioClient_GetService(stream->client, &IID_IAudioRenderClient, (void **)&stream->render);
 }
 
+static BOOL hold_dynamic_objects(struct spatial_stream *stream, UINT32 least, UINT32 most)
+{
+    LONG held = ReadNoFence(&dynamic_held), before;
+    UINT32 taken;
+
+    for (;; held = before)
+    {
+        assert(held >= 0 && held <= DYNAMIC_OBJECTS);
+        taken = min(most, (UINT32)(DYNAMIC_OBJECTS - held));
+        if (taken < least)
+            return FALSE;
+        if ((before = InterlockedCompareExchange(&dynamic_held, held + (LONG)taken, held)) == held)
+            break;
+    }
+    stream->dynamic_objects = taken;
+    return TRUE;
+}
+
 static HRESULT WINAPI spatial_ActivateSpatialAudioStream(ISpatialAudioClient *iface, const PROPVARIANT *value, REFIID iid, void **result)
 {
     const SpatialAudioObjectRenderStreamActivationParams *params;
@@ -778,7 +876,8 @@ static HRESULT WINAPI spatial_ActivateSpatialAudioStream(ISpatialAudioClient *if
         return E_INVALIDARG;
     params = (const SpatialAudioObjectRenderStreamActivationParams *)value->blob.pBlobData;
     if (!params->EventHandle || params->EventHandle == INVALID_HANDLE_VALUE || (params->StaticObjectTypeMask & AudioObjectType_Dynamic) ||
-        params->MinDynamicObjectCount || params->MaxDynamicObjectCount)
+        (!params->StaticObjectTypeMask && !params->MaxDynamicObjectCount) || params->MinDynamicObjectCount > params->MaxDynamicObjectCount ||
+        params->MaxDynamicObjectCount > dynamic_objects(spatial_from_interface(iface)))
         return E_INVALIDARG;
     if (FAILED(hr = check_object_format(params->ObjectFormat)))
         return hr;
@@ -787,6 +886,11 @@ static HRESULT WINAPI spatial_ActivateSpatialAudioStream(ISpatialAudioClient *if
 
     if (!(stream = calloc(1, sizeof(*stream))))
         return E_OUTOFMEMORY;
+    if (!hold_dynamic_objects(stream, params->MinDynamicObjectCount, params->MaxDynamicObjectCount))
+    {
+        free(stream);
+        return SPTLAUDCLNT_E_NO_MORE_OBJECTS;
+    }
     stream->ISpatialAudioObjectRenderStream_iface.lpVtbl = &stream_vtbl;
     stream->references = 1;
     stream->mask = params->StaticObjectTypeMask;
@@ -795,9 +899,11 @@ static HRESULT WINAPI spatial_ActivateSpatialAudioStream(ISpatialAudioClient *if
     {
         if (stream->client)
             IAudioClient_Release(stream->client);
+        InterlockedExchangeAdd(&dynamic_held, -(LONG)stream->dynamic_objects);
         free(stream);
         return hr;
     }
+    stream->headphones = stream->channels == 2 && headphone_sound_enabled(&spatial_from_interface(iface)->endpoint);
     if ((stream->notify = params->NotifyObject))
         ISpatialAudioObjectRenderStreamNotify_AddRef(stream->notify);
     *result = &stream->ISpatialAudioObjectRenderStream_iface;
@@ -819,7 +925,7 @@ static const ISpatialAudioClientVtbl spatial_vtbl =
     spatial_ActivateSpatialAudioStream
 };
 
-HRESULT SpatialAudioClient_Create(IMMDevice *device, ISpatialAudioClient **result)
+HRESULT SpatialAudioClient_Create(const struct endpoint *endpoint, IMMDevice *device, ISpatialAudioClient **result)
 {
     struct spatial_client *client;
 
@@ -829,6 +935,7 @@ HRESULT SpatialAudioClient_Create(IMMDevice *device, ISpatialAudioClient **resul
     client->ISpatialAudioClient_iface.lpVtbl = &spatial_vtbl;
     client->references = 1;
     client->device = device;
+    client->endpoint = endpoint->guid;
     IMMDevice_AddRef(device);
     *result = &client->ISpatialAudioClient_iface;
     return S_OK;

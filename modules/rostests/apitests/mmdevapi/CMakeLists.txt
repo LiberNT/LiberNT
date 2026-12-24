@@ -30,9 +30,14 @@ add_executable(mmdevapi_apitest
     deviceformat.c
     deviceremoval.c
     devicetopology.c
+    downmix.c
+    ducking.c
     endpointvolume.c
+    enhancements.c
+    exclusivesettings.c
     exclusivestream.c
     libraries.c
+    listen.c
     notifications.c
     renderendpoint.c
     renderstream.c

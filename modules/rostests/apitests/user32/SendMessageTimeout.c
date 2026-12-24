@@ -339,6 +339,33 @@ TestBlockDoesNotDispatch(void)
 
 static
 void
+TestSuspendedReceiver(HANDLE hThread)
+{
+    static const UINT Flags[] = { SMTO_NORMAL, SMTO_BLOCK, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT };
+    CONTEXT Context = { 0 };
+    DWORD_PTR result;
+    LRESULT ret;
+    ULONG i;
+
+    ok(SuspendThread(hThread) == 0, "SuspendThread failed with %lu\n", GetLastError());
+    Context.ContextFlags = CONTEXT_CONTROL;
+    ok(GetThreadContext(hThread, &Context), "GetThreadContext failed with %lu\n", GetLastError());
+    for (i = 0; i < _countof(Flags); i++)
+    {
+        result = 0x55555555;
+        SetLastError(0xdeadbeef);
+        ret = SendMessageTimeoutW(hWndInfinite, WM_GETICON, ICON_SMALL, 0, Flags[i], 50, &result);
+        ok(ret == 0, "suspended, flags %#x: ret = %Id\n", Flags[i], (ptrdiff_t)ret);
+        ok(GetLastError() == ERROR_TIMEOUT, "suspended, flags %#x: error %lu\n", Flags[i], GetLastError());
+        ok(result == 0, "suspended, flags %#x: result = %Iu\n", Flags[i], (size_t)result);
+    }
+    ok(ResumeThread(hThread) == 1, "ResumeThread failed with %lu\n", GetLastError());
+    ret = SendMessageTimeoutW(hWndInfinite, WM_NULL, 0, 0, SMTO_NORMAL, INFINITE - 1, &result);
+    ok(ret == 0 || ret == 1, "resumed: ret = %Id\n", (ptrdiff_t)ret);
+}
+
+static
+void
 TestInfiniteTimeout(void)
 {
     HANDLE hThread;
@@ -376,6 +403,7 @@ TestInfiniteTimeout(void)
     ok(result == 0x1237, "SMTO_BLOCK 0x7fffffff: result = %Iu\n", (size_t)result);
 
     TestBlockDoesNotDispatch();
+    TestSuspendedReceiver(hThread);
 
     PostThreadMessageW(dwThread, WM_QUIT, 0, 0);
     WaitForSingleObject(hThread, INFINITE);

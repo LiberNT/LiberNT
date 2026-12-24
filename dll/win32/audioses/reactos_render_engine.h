@@ -24,6 +24,7 @@ struct reactos_render_transport_ops
     BOOL (*queue_frames)(void *transport, const BYTE *data, UINT32 frames);
     /* Gets the gains the device does not apply itself. Returns TRUE if the device has a volume control. */
     BOOL (*software_gains)(void *transport, float *gains, WORD channels);
+    void (*enhance)(void *transport, float *samples, UINT32 frames);
     /* Optional: has the audio service play the endpoint for a program that may not open the device itself */
     HRESULT (*request_host)(DWORD endpoint_index, const WAVEFORMATEXTENSIBLE *format);
 };
@@ -60,11 +61,15 @@ reactos_shared_render_get_position(struct reactos_shared_render_client *client, 
 HANDLE
 reactos_shared_render_get_event(struct reactos_shared_render_client *client);
 
+void
+reactos_shared_render_set_session(struct reactos_shared_render_client *client, UINT32 session_slot);
+
 HRESULT
 reactos_shared_render_open_exclusive(
     DWORD endpoint_index,
     const WAVEFORMATEXTENSIBLE *format,
     const struct reactos_render_transport_ops *transport_ops,
+    BOOL priority,
     struct reactos_shared_render_exclusive **exclusive);
 void
 reactos_shared_render_close_exclusive(struct reactos_shared_render_exclusive *exclusive);

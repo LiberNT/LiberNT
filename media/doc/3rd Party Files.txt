@@ -304,6 +304,7 @@ Path: sdk/lib/3rdparty/fluidsynth
 Used Version: 2.4.2 (as bundled in Wine-11.14 libs/fluidsynth)
 License: LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later.html)
 URL: https://www.fluidsynth.org/
+Modifications: fluidsynth_standard is built from the same files with FLUID_STANDARD_SOUNDFONT, which enables the SoundFont defaults that Wine disabled; wdmaud.drv plays MIDI with it
 
 Title: bzip2
 Path: submodules/bzip2 (feed)
@@ -540,3 +541,17 @@ Used Version: git commit b9d852d0c2
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/microsoft/fluentui-system-icons
 Modifications: media/fonts/segmdl2.py puts the icons listed in media/fonts/segmdl2.map at the codes of the Windows symbol font, without the padding around them
+
+Title: DirectXShaderCompiler (DXBC to DXIL converter only)
+Path: sdk/lib/3rdparty/dxc
+Used Version: cdfa0cee3cd1bc20c960008bab8e0170f493a154 (branch release-1.9.2602)
+License: University of Illinois/NCSA; see LICENSE.TXT and ThirdPartyNotices.txt
+URL: https://github.com/microsoft/DirectXShaderCompiler
+Modifications: only the files dxilconv.dll links and includes, with the generated files of a configured upstream build in generated/; the Windows, ATL, SAL and UUID parts of the headers build with Clang against the LiberNT SDK
+
+Title: FFmpeg (Windows Media Audio decoders only)
+Path: dll/win32/wmadmod/ffmpeg
+Used Version: 8.1.3
+License: LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later.html)
+URL: https://ffmpeg.org
+Modifications: the libavcodec files of the WMA 1, 2 and 9 Professional decoders, adapted to run without the rest of FFmpeg; ffcompat.c and ffcompat.h provide what they used from libavutil and libavcodec

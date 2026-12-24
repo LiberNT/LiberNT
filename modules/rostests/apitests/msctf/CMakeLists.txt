@@ -19,6 +19,7 @@ list(APPEND SOURCE
     profiles.cpp
     property.cpp
     range.cpp
+    sharedstate.cpp
     textedit.cpp
     threadfocus.cpp
     threadmgr.cpp

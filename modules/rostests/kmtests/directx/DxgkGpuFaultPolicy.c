@@ -110,6 +110,9 @@ START_TEST(DxgkGpuFaultPolicy)
         VidSchPolicyIgnoreEngineInterrupt(0, 6),
         "an idle engine's interrupts are processed");
 
+    ok_bool_true(VidSchPolicyResetAbortedFence(0xfffffffe, 0, 0xfffffffe), "first high fence aborted");
+    ok_bool_false(VidSchPolicyResetAbortedFence(0xfffffffe, 0xfffffffd, 0), "no aborted fence");
+    ok_bool_false(VidSchPolicyResetAbortedFence(0, 0xfffffffe, 1), "zero never names a packet");
     ok_bool_true(VidSchPolicyResetAbortedFence(5, 4, 6), "a fence after the last completed one is aborted");
     ok_bool_true(VidSchPolicyResetAbortedFence(6, 4, 6), "the last aborted fence itself is aborted");
     ok_bool_false(VidSchPolicyResetAbortedFence(4, 4, 6), "the last completed fence is not aborted");

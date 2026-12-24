@@ -415,7 +415,6 @@ ExpQueryModuleInformationEx(
     _Out_ PULONG ReturnLength)
 {
     PRTL_PROCESS_MODULE_INFORMATION_EX Info;
-    PIMAGE_NT_HEADERS NtHeaders;
     PKLDR_DATA_TABLE_ENTRY Module;
     PLIST_ENTRY Entry;
     ANSI_STRING Ansi;
@@ -462,10 +461,6 @@ ExpQueryModuleInformationEx(
         Info->BaseInfo.LoadCount = Module->LoadCount;
         Info->ImageCheckSum = Module->CheckSum;
         Info->TimeDateStamp = Module->TimeDateStamp;
-
-        NtHeaders = RtlImageNtHeader(Module->DllBase);
-        if (NtHeaders != NULL)
-            Info->DefaultBase = (PVOID)(ULONG_PTR)NtHeaders->OptionalHeader.ImageBase;
 
         Ansi.Buffer = Info->BaseInfo.FullPathName;
         Ansi.Length = 0;

@@ -19,3 +19,5 @@ typedef struct
     BOOL DeviceAlive;
     BOOL InstanceAlive[INSTANCE_COUNT];
 } DRIVER_STATE;
+
+HANDLE MediumIntegrityToken(void);

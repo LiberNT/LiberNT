@@ -246,6 +246,30 @@ DxgkPresentVBlankSynthesizedPeriod(
     return Period < DXGK_VBLANK_WAIT_TIMEOUT_100NS ? Period : DXGK_VBLANK_WAIT_TIMEOUT_100NS;
 }
 
+VOID
+DxgkPresentVBlankSynthesizedRaster(
+    _In_ ULONGLONG SinceVBlank,
+    _In_ ULONGLONG Period,
+    _In_ ULONG Height,
+    _Out_ PULONG ScanLine,
+    _Out_ PBOOLEAN InVerticalBlank)
+{
+    /* The blank of the VESA timings takes about a twentieth of the frame */
+    ULONGLONG Blank = Period / 20;
+    ULONGLONG Phase;
+
+    ASSERT(Period != 0);
+    ASSERT(Period <= DXGK_VBLANK_WAIT_TIMEOUT_100NS);
+
+    Phase = SinceVBlank % Period;
+    *InVerticalBlank = Phase < Blank;
+    *ScanLine = 0;
+    if (*InVerticalBlank)
+        return;
+    *ScanLine = (ULONG)((Phase - Blank) * Height / (Period - Blank));
+    ASSERT(Height == 0 || *ScanLine < Height);
+}
+
 DXGK_CROSS_PRESENT_ACTION
 DxgkPresentCrossAdapterAction(
     _In_ ULONG FlipInterval,

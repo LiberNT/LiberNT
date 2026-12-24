@@ -2902,7 +2902,11 @@ UserSendNotifyMessageToDesktop( PWND DesktopWindow,
                 pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
               continue;
 
-           Ret = UserSendNotifyMessage(List[i], Msg, wParam, lParam);
+           /* A program that set an emulated depth is told that depth */
+           if (Msg == WM_DISPLAYCHANGE && pwnd->head.pti->ppi->cEmulatedBits != 0)
+              Ret = UserSendNotifyMessage(List[i], Msg, pwnd->head.pti->ppi->cEmulatedBits, lParam);
+           else
+              Ret = UserSendNotifyMessage(List[i], Msg, wParam, lParam);
         }
         ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
     }
@@ -4233,6 +4237,7 @@ NtUserMessageCall( HWND hWnd,
             PTHREADINFO pti;
             PCLIENTINFO ClientInfo;
             PHOOK NextObj, Hook;
+            USER_REFERENCE_ENTRY Ref;
             PMSGMEMORY MsgMemoryEntry;
             LPARAM HookLParam = lParam;
             INT cbSaved;
@@ -4244,25 +4249,14 @@ NtUserMessageCall( HWND hWnd,
             if (!Hook) break;
 
             NextObj = Hook->phkNext;
-            ClientInfo = pti->pClientInfo;
+            if (!NextObj) break;
 
-            /* Advance both the kernel and client views of the current hook.
-             * CallNextHookEx may recurse again from NextObj, so leaving the
-             * kernel view on Hook would re-enter the first hook forever. */
-            pti->sphkCurrent = NextObj;
-            _SEH2_TRY
+            ClientInfo = IntEnterNextHook(NextObj, &Ref);
+            if (!ClientInfo)
             {
-                ClientInfo->phkCurrent = NextObj;
+                IntLeaveNextHook(NextObj, Hook);
+                break;
             }
-            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-            {
-                ClientInfo = NULL;
-            }
-            _SEH2_END;
-
-            if (!ClientInfo || !NextObj) break;
-
-            NextObj->phkNext = IntGetNextHook(NextObj);
 
             cbSaved = pti->cbCwpHookLParam;
             MsgMemoryEntry = FindMsgMemory(Msg);
@@ -4313,6 +4307,7 @@ NtUserMessageCall( HWND hWnd,
                                               &NextObj->ModuleName);
             }
             pti->cbCwpHookLParam = cbSaved;
+            IntLeaveNextHook(NextObj, Hook);
         }
         break;
     }

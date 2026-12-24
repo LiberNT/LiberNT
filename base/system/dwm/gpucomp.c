@@ -55,6 +55,18 @@ DwmGpuComposeIsActive(void)
 }
 
 void
+DwmGpuComposeUseSoftware(BOOL Software)
+{
+    DwmD3dUseSoftware(Software);
+}
+
+BOOL
+DwmGpuComposeOutputAdapter(LUID *Adapter)
+{
+    return DwmD3dOutputAdapter(Adapter);
+}
+
+void
 DwmGpuComposeScene(const DWM_WIN *Windows, ULONG Count,
                    const RECTL *BlurRects, ULONG BlurRectCount,
                    LONG OriginX, LONG OriginY, BOOL RefreshBackdrop,

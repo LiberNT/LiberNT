@@ -55,7 +55,7 @@ static HRESULT WINAPI device_QueryInterface(IMMDevice *iface, REFIID iid, void *
     if (!object)
         return E_POINTER;
     *object = NULL;
-    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IMMDevice))
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IMMDevice) || (device->calls && IsEqualIID(iid, &IID_CallDevice)))
         *object = &device->IMMDevice_iface;
     else if (IsEqualIID(iid, &IID_IMMEndpoint))
         *object = &device->IMMEndpoint_iface;
@@ -195,6 +195,8 @@ static HRESULT WINAPI device_Activate(IMMDevice *iface, REFIID iid, DWORD contex
         return IsEqualIID(iid, &IID_IBaseFilter) ? activate_filter(device, object) :
                                                    activate_directsound(device, iid, object);
     }
+    if (IsEqualIID(iid, &IID_IAudioSystemEffectsPropertyStore))
+        return effects_store_create(&endpoint, params, object);
     if (IsEqualIID(iid, &IID_IDeviceTopology))
     {
         if (params && params->vt != VT_EMPTY)
@@ -302,6 +304,11 @@ HRESULT device_create(const struct endpoint *endpoint, IMMDevice **result)
     device->state = endpoint_get_state(endpoint);
     *result = &device->IMMDevice_iface;
     return S_OK;
+}
+
+void device_set_calls(IMMDevice *device)
+{
+    device_from_interface(device)->calls = TRUE;
 }
 
 static struct collection *collection_from_interface(IMMDeviceCollection *iface)

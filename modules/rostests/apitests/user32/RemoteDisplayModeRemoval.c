@@ -56,17 +56,22 @@ CreateCallback(
 
 static BOOL
 HasDriver(
-    _In_ PCWSTR InstanceId)
+    _In_ PCWSTR InstanceId,
+    _Out_ PULONG FoundStatus,
+    _Out_ PULONG FoundProblem)
 {
     DEVINST DevInst;
     ULONG Status, Problem;
     DWORD Start = GetTickCount();
 
+    *FoundStatus = *FoundProblem = 0;
     do
     {
         if (CM_Locate_DevNodeW(&DevInst, (DEVINSTID_W)InstanceId, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS &&
             CM_Get_DevNode_Status(&Status, &Problem, DevInst, 0) == CR_SUCCESS)
         {
+            *FoundStatus = Status;
+            *FoundProblem = Problem;
             if (Status & DN_STARTED)
                 return TRUE;
             if ((Status & DN_HAS_PROBLEM) && Problem != CM_PROB_NOT_CONFIGURED)
@@ -175,7 +180,7 @@ START_TEST(RemoteDisplayModeRemoval)
     D3DKMT_HANDLE Adapter;
     HSWDEVICE SwDevice;
     WCHAR Monitor[MAX_DEVICE_ID_LEN];
-    ULONG Cycle, Change;
+    ULONG Cycle, Change, DevStatus = 0, DevProblem = 0;
     HRESULT hr;
 
     pOpenFromDeviceName = (PFN_OPEN_FROM_DEVICE_NAME)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "D3DKMTOpenAdapterFromDeviceName");
@@ -209,12 +214,13 @@ START_TEST(RemoteDisplayModeRemoval)
             break;
         }
         if (WaitForSingleObject(Result.Event, 15000) != WAIT_OBJECT_0 || FAILED(Result.Result) ||
-            !HasDriver(Result.InstanceId))
+            !HasDriver(Result.InstanceId, &DevStatus, &DevProblem))
         {
             if (Cycle == 0)
                 skip("No started driver for %ls\n", REMOTE_HARDWARE_ID);
             else
-                ok(FALSE, "%lu: %ls did not start again\n", Cycle, REMOTE_HARDWARE_ID);
+                ok(FALSE, "%lu: %ls did not start again: result 0x%08lx, status 0x%lx, problem %lu\n",
+                   Cycle, REMOTE_HARDWARE_ID, Result.Result, DevStatus, DevProblem);
             SwDeviceClose(SwDevice);
             break;
         }
@@ -225,6 +231,7 @@ START_TEST(RemoteDisplayModeRemoval)
             SwDeviceClose(SwDevice);
             break;
         }
+        ok_hex(SetMode(Adapter, 1280, 1024), STATUS_SUCCESS);
         ok(GetMonitor(Result.InstanceId, Monitor, ARRAYSIZE(Monitor)), "%lu: the adapter has no monitor\n", Cycle);
 
         for (Change = 0; Change < MODE_CHANGES; Change++)

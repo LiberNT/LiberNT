@@ -115,6 +115,8 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
     }
     if (Header->Type != NotificationEvent)
         Header->SignalState--;
+    if (Header->Type == MutantObject)
+        ((PKMUTANT)Object)->OwnerThread = KeGetCurrentThread();
     return STATUS_SUCCESS;
 }
 
@@ -248,7 +250,16 @@ BOOLEAN DxgkMeasureDmaPrivateData(PVOID Data, ULONG Size, PVOID Next, ULONG Next
 }
 
 VOID DxgkPagingNoteBuffer(ULONG Type, ULONG Node, ULONG Bytes, const VOID *Data) { }
-VOID DxgkDeviceCompletePresent(PDXGKRNL_DEVICE d, PDXGKRNL_DEVICE_WORK Work, NTSTATUS Status) { }
+static ULONG Faults, Refreshes;
+VOID DxgkRequestCompositionRefresh(VOID) { Refreshes++; }
+VOID DxgkDeviceCompletePresent(PDXGKRNL_DEVICE d, PDXGKRNL_DEVICE_WORK Work, NTSTATUS Status)
+{
+    if (!NT_SUCCESS(Status) && Status != STATUS_GRAPHICS_PRESENT_OCCLUDED)
+        Faults++;
+}
+
+static NTSTATUS AddressStatus;
+static ULONG64 FlipGeneration = GENERATION;
 VOID DxgkDeviceWorkDestroy(PDXGKRNL_DEVICE_WORK Work) { }
 VOID DxgkDereferenceDevice(PDXGKRNL_DEVICE d) { }
 VOID DxgkDereferenceContext(PDXGKRNL_CONTEXT Context) { }
@@ -262,7 +273,7 @@ static NTSTATUS APIENTRY DriverSetAddress(IN_CONST_HANDLE Context, IN_CONST_PDXG
     HOST_CHECK_MSG(TransactionHeld, "%s: the source is programmed outside the transaction", Case);
     HOST_CHECK_MSG(Args->PrimaryAddress.QuadPart == NEW_BUFFER, "%s: the source is programmed with another buffer", Case);
     Addresses++;
-    return STATUS_SUCCESS;
+    return AddressStatus;
 }
 
 static NTSTATUS APIENTRY DriverPresent(IN_CONST_HANDLE Context, INOUT_PDXGKARG_PRESENT Args)
@@ -425,7 +436,7 @@ static VOID Flip(VOID)
     Entry.PresentId = 7;
     Entry.Type = DxgkPresentTypeFlip;
     Entry.VidPnSourceId = 0;
-    Entry.CompositorGeneration = GENERATION;
+    Entry.CompositorGeneration = FlipGeneration;
     Entry.hSource = 1;
     Entry.SourceAllocation = NewBuffer();
     Entry.DstRect.right = Entry.SrcRect.right = WIDTH;
@@ -433,7 +444,7 @@ static VOID Flip(VOID)
     Entry.Device = &Device;
     Entry.FlipInterval = D3DDDI_FLIPINTERVAL_ONE;
     Entry.MmioFlipBinding = &Binding;
-    BindingsCreated = 1;
+    BindingsCreated++;
     FlipStatus = DxgkpExecuteMmioFlip(&Adapter, Queue(0), &Entry);
     HOST_CHECK_MSG(Entry.MmioFlipBinding == NULL, "%s: the flip ends with its binding still queued", Case);
     DxgkpReleasePresentEntry(&Entry);
@@ -548,8 +559,217 @@ static VOID BuildFails(PCSTR Name, BOOLEAN Blocked, VOID (*Meanwhile)(VOID), BOO
     Finish(0);
 }
 
+static VOID TakeScreen(VOID)
+{
+    static DXGKP_SOURCE_OWNER_ADAPTER_STATE Owned;
+
+    RtlZeroMemory(&Owned, sizeof(Owned));
+    Owned.Adapter = &Adapter;
+    Owned.Owners[0].OwnerDevice = &Device;
+    Owned.Owners[0].OwnerType = D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE;
+    InitializeListHead(&g_SourceOwnerAdapterList);
+    InsertTailList(&g_SourceOwnerAdapterList, &Owned.Entry);
+}
+
+static VOID NeverShown(PCSTR Name, ULONG64 Generation)
+{
+    Start(Name);
+    FlipGeneration = Generation;
+    if (Generation == 0)
+        TakeScreen();
+    Faults = Refreshes = 0;
+    FlipStatus = STATUS_PENDING;
+    RunOther(Flip);
+    HOST_CHECK_MSG(OtherRuns, "%s: the flip ends with 0x%08X before the display could take it", Case, FlipStatus);
+    HOST_CHECK_MSG(Addresses == 1, "%s: the source is programmed %u times", Case, Addresses);
+    HOST_CHECK_MSG(!DxgkPresentCopiesFlips(&Adapter, 0), "%s: flips are copied before one is refused", Case);
+    HostSetInterruptTime(HostGetInterruptTime() + DXGK_MMIO_FLIP_TIMEOUT_100NS);
+    if (OtherRuns)
+        ResumeOther();
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_GRAPHICS_PRESENT_OCCLUDED, "%s: the flip ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(Faults == 0, "%s: the device is lost", Case);
+    HOST_CHECK_MSG(DxgkPresentCopiesFlips(&Adapter, 0), "%s: later flips are not copied", Case);
+    HOST_CHECK_MSG(Refreshes != 0, "%s: the desktop is not asked for a new frame", Case);
+    HOST_CHECK_MSG(!DxgkPresentCopiesFlips(&Adapter, 1), "%s: the flips of another source are copied", Case);
+
+    FlipStatus = STATUS_PENDING;
+    RunOther(Flip);
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_GRAPHICS_PRESENT_OCCLUDED, "%s: the flip queued behind it ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(Faults == 0, "%s: the flip queued behind it loses the device", Case);
+    HOST_CHECK_MSG(Addresses == 1, "%s: the flip queued behind it is programmed", Case);
+    FlipGeneration = GENERATION;
+    InitializeListHead(&g_SourceOwnerAdapterList);
+    Finish(1);
+}
+
+static VOID DriverFails(PCSTR Name)
+{
+    Start(Name);
+    FlipGeneration = 0;
+    TakeScreen();
+    Faults = 0;
+    AddressStatus = STATUS_INVALID_PARAMETER;
+    FlipStatus = STATUS_PENDING;
+    RunOther(Flip);
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_INVALID_PARAMETER, "%s: the flip ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(Faults == 1, "%s: %u device faults", Case, Faults);
+    HOST_CHECK_MSG(!DxgkPresentCopiesFlips(&Adapter, 0), "%s: later flips are copied", Case);
+    AddressStatus = STATUS_SUCCESS;
+    FlipGeneration = GENERATION;
+    InitializeListHead(&g_SourceOwnerAdapterList);
+    Finish(1);
+}
+
+static VOID VsyncFlipIsNotPromoted(VOID)
+{
+    static DXGKP_MMIO_MPO3_CALL Call;
+    DXGKRNL_PRESENT_OVERLAY Plane;
+    PHYSICAL_ADDRESS Address;
+    RECT Rect = {0, 0, WIDTH, HEIGHT};
+
+    Case = "an overlay flip at v-sync";
+    Address.QuadPart = NEW_BUFFER;
+    DxgkMpoPrimaryPlane(&Rect, &Rect, &Plane);
+    DxgkpMmioMpo3Plane(&Call, 0, &Plane, NewBuffer(), Address, NULL, 1, TRUE, FALSE);
+    HOST_CHECK_MSG(Call.Planes[0].InputFlags.FlipOnNextVSync && !Call.Planes[0].InputFlags.FlipImmediate, "%s: flags 0x%X", Case, Call.Planes[0].InputFlags.Value);
+    HOST_CHECK_MSG(Call.Planes[0].MaxImmediateFlipLine == MAXULONG, "%s: may be promoted up to line %u", Case, Call.Planes[0].MaxImmediateFlipLine);
+}
+
+static ULONG VsyncFlips, ImmediateFlips;
+static BOOLEAN ShowsImmediate;
+static ULONG64 ShownPresentId;
+
+static NTSTATUS APIENTRY DriverCheckOverlays(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT3 Args) { return STATUS_SUCCESS; }
+
+static NTSTATUS APIENTRY DriverSetPlanes(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3 Args)
+{
+    const DXGK_MULTIPLANE_OVERLAY_PLANE3 *Plane = Args->ppPlanes[0];
+
+    HOST_CHECK_MSG(TransactionHeld, "%s: the planes are programmed outside the transaction", Case);
+    HOST_CHECK_MSG(Args->PlaneCount == 1 && Plane->PresentId == 7, "%s: %u planes, present %llu", Case, Args->PlaneCount, (unsigned long long)Plane->PresentId);
+    HOST_CHECK_MSG(Plane->InputFlags.FlipImmediate != Plane->InputFlags.FlipOnNextVSync, "%s: flags 0x%X", Case, Plane->InputFlags.Value);
+    HOST_CHECK_MSG(Plane->ppContextData[0]->SegmentAddress.QuadPart == NEW_BUFFER, "%s: another buffer is flipped to", Case);
+    if (Plane->InputFlags.FlipImmediate)
+    {
+        ImmediateFlips++;
+        if (ShowsImmediate)
+            ShownPresentId = Plane->PresentId;
+    }
+    else
+    {
+        VsyncFlips++;
+    }
+    return STATUS_SUCCESS;
+}
+
+static VOID PlaneVSync(VOID)
+{
+    DXGKARGCB_NOTIFY_INTERRUPT_DATA Data;
+    DXGK_MULTIPLANE_OVERLAY_VSYNC_INFO2 Info;
+    KIRQL Irql;
+
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.PresentId = ShownPresentId;
+    RtlZeroMemory(&Data, sizeof(Data));
+    Data.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC_WITH_MULTIPLANE_OVERLAY2;
+    Data.CrtcVsyncWithMultiPlaneOverlay2.MultiPlaneOverlayVsyncInfoCount = 1;
+    Data.CrtcVsyncWithMultiPlaneOverlay2.pMultiPlaneOverlayVsyncInfo = &Info;
+    KeRaiseIrql(HIGH_LEVEL, &Irql);
+    DxgkCbNotifyInterrupt(&Adapter, &Data);
+    KeLowerIrql(Irql);
+    KeRaiseIrql(DISPATCH_LEVEL, &Irql);
+    DxgkpNotifyVSync(&Adapter, 0);
+    KeLowerIrql(Irql);
+    HostRunWorkItems();
+    if (OtherRuns)
+        ResumeOther();
+}
+
+static VOID StartPlanes(PCSTR Name, BOOLEAN Immediate, BOOLEAN CanFlipImmediately)
+{
+    Start(Name);
+    Miniport.InitData.s.DxgkDdiSetVidPnSourceAddress = NULL;
+    Miniport.InitData.s.DxgkDdiCheckMultiPlaneOverlaySupport3 = DriverCheckOverlays;
+    Miniport.InitData.s.DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3 = DriverSetPlanes;
+    Adapter.FlipCaps.FlipOnVSyncMmIo = 1;
+    Adapter.FlipCaps.FlipImmediateMmIo = CanFlipImmediately;
+    ShowsImmediate = Immediate;
+    ShownPresentId = 0;
+    VsyncFlips = ImmediateFlips = Faults = 0;
+    FlipStatus = STATUS_PENDING;
+    RunOther(Flip);
+    HOST_CHECK_MSG(OtherRuns && VsyncFlips == 1 && ImmediateFlips == 0, "%s: %u v-synced and %u immediate flips at first", Case, VsyncFlips, ImmediateFlips);
+    PlaneVSync();
+    HOST_CHECK_MSG(OtherRuns && VsyncFlips == 1 && ImmediateFlips == 0, "%s: a flip that may still be shown is made again", Case);
+}
+
+static VOID VsyncFlipExpires(VOID)
+{
+    HostSetInterruptTime(HostGetInterruptTime() + DXGK_MMIO_FLIP_TIMEOUT_100NS);
+    if (OtherRuns)
+        ResumeOther();
+}
+
+static VOID OnlyImmediateFlipsShow(VOID)
+{
+    StartPlanes("a display that shows immediate flips only", TRUE, TRUE);
+    VsyncFlipExpires();
+    HOST_CHECK_MSG(OtherRuns && ImmediateFlips == 0, "%s: the flip is not made again at a v-sync", Case);
+    PlaneVSync();
+    HOST_CHECK_MSG(ImmediateFlips == 1, "%s: the flip is made immediately %u times", Case, ImmediateFlips);
+    PlaneVSync();
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_SUCCESS, "%s: the flip ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(Faults == 0, "%s: the device is lost", Case);
+    HOST_CHECK_MSG(!DxgkPresentCopiesFlips(&Adapter, 0), "%s: later flips are copied", Case);
+    HOST_CHECK_MSG(Queue(0)->MmioCurrentAllocation == NewBuffer(), "%s: the buffer is not on screen", Case);
+
+    ShownPresentId = 0;
+    HostSetInterruptTime(HostGetInterruptTime() + 5 * 10000);
+    FlipStatus = STATUS_PENDING;
+    RunOther(Flip);
+    HOST_CHECK_MSG(OtherRuns && ImmediateFlips == 1, "%s: the next flip is made in the middle of a frame", Case);
+    PlaneVSync();
+    HOST_CHECK_MSG(VsyncFlips == 1 && ImmediateFlips == 2, "%s: %u v-synced and %u immediate flips after the next one", Case, VsyncFlips, ImmediateFlips);
+    PlaneVSync();
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_SUCCESS, "%s: the next flip ends with 0x%08X", Case, FlipStatus);
+
+    ShownPresentId = 0;
+    FlipStatus = STATUS_PENDING;
+    RunOther(Flip);
+    HOST_CHECK_MSG(ImmediateFlips == 3, "%s: a flip that is ready as the frame starts waits for another one", Case);
+    PlaneVSync();
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_SUCCESS, "%s: the third flip ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(Faults == 0 && VsyncFlips == 1, "%s: %u faults, %u v-synced flips", Case, Faults, VsyncFlips);
+    Finish(1);
+}
+
+static VOID NoFlipShows(PCSTR Name, BOOLEAN CanFlipImmediately, BOOLEAN ModeChanges)
+{
+    StartPlanes(Name, FALSE, CanFlipImmediately);
+    VsyncFlipExpires();
+    if (ModeChanges)
+        InterlockedIncrement64(&Adapter.ScanoutModeSetGeneration[0]);
+    if (OtherRuns)
+        PlaneVSync();
+    HOST_CHECK_MSG(ImmediateFlips == (CanFlipImmediately && !ModeChanges ? 1 : 0), "%s: %u immediate flips", Case, ImmediateFlips);
+    if (OtherRuns)
+        VsyncFlipExpires();
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_GRAPHICS_PRESENT_OCCLUDED, "%s: the flip ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(DxgkPresentCopiesFlips(&Adapter, 0), "%s: later flips are not copied", Case);
+    HOST_CHECK_MSG(Faults == 0, "%s: the device is lost", Case);
+    Finish(1);
+}
+
 int main(void)
 {
+    OnlyImmediateFlipsShow();
+    NoFlipShows("a display that shows no flip", TRUE, FALSE);
+    NoFlipShows("a driver without immediate flips", FALSE, FALSE);
+    NoFlipShows("a mode change under a flip that is not shown", TRUE, TRUE);
+    VsyncFlipIsNotPromoted();
+    NeverShown("a compositor flip the display never shows", GENERATION);
+    NeverShown("an application flip the display never shows", 0);
+    DriverFails("an application flip the driver rejects");
     ResetsEnd("one reset of another program's engine", 1);
     ResetsEnd("a reset that outlasts one wait", 2);
     ResetsEnd("a reset that ends as the flip is refused", 0);

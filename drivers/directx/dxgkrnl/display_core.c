@@ -347,6 +347,31 @@ DxgkFlipCoreScanoutStatus(
 }
 
 BOOLEAN
+DxgkFlipCoreRefused(
+    _In_ NTSTATUS Status)
+{
+    if (NT_SUCCESS(Status))
+        return FALSE;
+    switch (Status)
+    {
+        case STATUS_RETRY:
+        case STATUS_CANCELLED:
+        case STATUS_DEVICE_BUSY:
+        case STATUS_DELETE_PENDING:
+        case STATUS_DEVICE_REMOVED:
+        case STATUS_INVALID_HANDLE:
+        case STATUS_THREAD_IS_TERMINATING:
+        case STATUS_GRAPHICS_ADAPTER_WAS_RESET:
+        case STATUS_GRAPHICS_ALLOCATION_BUSY:
+        case STATUS_GRAPHICS_PRESENT_OCCLUDED:
+        case STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE:
+            return FALSE;
+        default:
+            return TRUE;
+    }
+}
+
+BOOLEAN
 DxgkFlipCoreCompositorOccluded(
     _In_ BOOLEAN OwnerIsPresenter,
     _In_ BOOLEAN OwnerExclusive)

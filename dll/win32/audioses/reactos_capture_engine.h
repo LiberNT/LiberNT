@@ -61,7 +61,10 @@ reactos_shared_capture_open_exclusive(
     DWORD endpoint_index,
     const WAVEFORMATEXTENSIBLE *format,
     const struct reactos_capture_transport_ops *transport_ops,
+    BOOL priority,
     struct reactos_shared_capture_sink **endpoint);
+BOOL
+reactos_shared_capture_has_loopback_clients(DWORD endpoint_index, const WAVEFORMATEXTENSIBLE *format);
 void
 reactos_shared_capture_close_exclusive(struct reactos_shared_capture_sink *endpoint);
 void
@@ -71,6 +74,8 @@ reactos_shared_capture_invalidate_clients(
     const struct reactos_capture_transport_ops *transport_ops);
 SECURITY_ATTRIBUTES *
 reactos_shared_object_security(void);
+float
+reactos_audio_session_duck_level(UINT32 slot);
 /* The directory the shared audio objects are named in: Local\ of the caller, or the session an engine host serves */
 const WCHAR *
 reactos_audio_namespace(void);

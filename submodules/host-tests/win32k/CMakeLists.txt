@@ -1,5 +1,7 @@
 host_c_test(NAME win32k.display_layout SOURCE t_display_layout.c COMPONENT win32k)
 host_c_test(NAME win32k.lost_monitor SOURCE t_lost_monitor.c COMPONENT win32k)
+host_c_test(NAME win32k.removed_display_in_use SOURCE t_removed_display_in_use.c COMPONENT win32k)
+host_c_test(NAME win32k.failed_display_attach SOURCE t_failed_display_attach.c COMPONENT win32k)
 host_c_test(NAME win32k.new_display_mode SOURCE t_new_display_mode.c COMPONENT win32k)
 host_c_test(NAME win32k.display_paths SOURCE t_display_paths.c COMPONENT user32)
 host_c_test(NAME win32k.display_info_calls SOURCE t_display_info_calls.c COMPONENT user32)
@@ -31,3 +33,25 @@ target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
 target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
 set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/glyph_outline_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
+    FUNCTIONS IntIsIdentityMat2 IntGetGlyphAdvance64 ftGdiGetGlyphOutline)
+add_executable(win32k_glyph_outline_race t_glyph_outline_race.c ${CMAKE_CURRENT_BINARY_DIR}/glyph_outline_code.h)
+target_compile_options(win32k_glyph_outline_race PRIVATE -std=gnu11 -g -O1 -Wall -Wno-unused -Wno-unused-parameter -fno-sanitize-recover=address -fsanitize=address)
+target_link_options(win32k_glyph_outline_race PRIVATE -fsanitize=address)
+target_include_directories(win32k_glyph_outline_race PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/freetype/include)
+add_test(NAME win32k.glyph_outline_race COMMAND win32k_glyph_outline_race)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME win32k.flush_idle_frame COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/flush-idle-frame-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME win32k.same_mode_reset COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/same-mode-reset-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dwm.stretch COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dwm-stretch-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME win32k.cdd_stretched_surface COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cdd-stretched-surface-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dwm.native_driver COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dwm-native-driver-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()

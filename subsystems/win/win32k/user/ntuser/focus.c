@@ -933,6 +933,9 @@ co_IntSetForegroundMessageQueue(
    //
    if (gpqForegroundPrev != gpqForeground)
    {
+      if (gpqForeground != NULL)
+         IntGetSysCursorInfo()->bClipped = FALSE;
+
       pumqPrev = NULL;
       if ( ptiPrev && !(ptiPrev->TIF_flags & TIF_INCLEANUP) )
       {

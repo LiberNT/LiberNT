@@ -74,6 +74,7 @@ HRESULT Context_ReplaceText(ITfContext *context, DWORD dwFlags, LONG start, LONG
 void ThreadMgr_OnDocumentMgrDestruction(ITfThreadMgr *tm, ITfDocumentMgr *mgr);
 void ThreadMgr_CleanupContextSinks(ITfThreadMgrEx *tm, TfClientId tid);
 struct list *ThreadMgr_GetTextServices(ITfThreadMgrEx *tm, UINT **ppActivated);
+TfClientId *ThreadMgr_GetTransition(ITfThreadMgrEx *tm);
 void ThreadMgr_NotifyProfileActivation(ITfThreadMgrEx *tm, const TF_LANGUAGEPROFILE *profile, DWORD flags);
 HRESULT TF_SELECTION_to_TS_SELECTION_ACP(const TF_SELECTION *tf, TS_SELECTION_ACP *tsAcp);
 
@@ -82,7 +83,7 @@ DWORD  generate_Cookie(DWORD magic, LPVOID data);
 DWORD  get_Cookie_magic(DWORD id);
 LPVOID get_Cookie_data(DWORD id);
 LPVOID remove_Cookie(DWORD id);
-DWORD enumerate_Cookie(DWORD magic, DWORD *index);
+HRESULT generate_guid_Cookie(DWORD magic, REFGUID guid, DWORD *id);
 
 /* activated text services functions */
 HRESULT add_active_textservice(TF_LANGUAGEPROFILE *lp);
@@ -95,7 +96,6 @@ HRESULT deactivate_textservices(ITfThreadMgrEx *tm);
 void free_textservices(struct list *list);
 
 CLSID get_textservice_clsid(TfClientId tid);
-BOOL is_textservice_in_transition(TfClientId tid);
 HRESULT get_textservice_sink(TfClientId tid, REFCLSID iid, IUnknown** sink);
 HRESULT set_textservice_sink(TfClientId tid, REFCLSID iid, IUnknown* sink);
 
@@ -109,6 +109,7 @@ typedef struct {
         ITfLanguageProfileNotifySink *pITfLanguageProfileNotifySink;
         ITfTransitoryExtensionSink *pITfTransitoryExtensionSink;
     } interfaces;
+    DWORD cookie;
 } Sink;
 
 #define SINK_ENTRY(cursor,type) (LIST_ENTRY(cursor,Sink,entry)->interfaces.p##type)
@@ -117,8 +118,8 @@ typedef struct {
          (cursor) != (list); \
          (cursor) = (cursor)->next, elem = SINK_ENTRY(cursor,type))
 
-HRESULT advise_sink(struct list *sink_list, REFIID riid, DWORD cookie_magic, IUnknown *unk, DWORD *cookie);
-HRESULT unadvise_sink(DWORD cookie);
+HRESULT advise_sink(struct list *sink_list, REFIID riid, DWORD cookie_magic, IUnknown *unk, DWORD *cookie, PSRWLOCK lock = NULL);
+HRESULT unadvise_sink(DWORD cookie, PSRWLOCK lock = NULL);
 void free_sinks(struct list *sink_list);
 
 #define szwSystemTIPKey L"SOFTWARE\\Microsoft\\CTF\\TIP"

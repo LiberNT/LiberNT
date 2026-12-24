@@ -16,7 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "d2d1_private.h"
+#include "device_private.h"
 #include "initguid.h"
 #include "wincodec.h"
 
@@ -27,18 +27,31 @@ static inline struct d2d_wic_render_target *impl_from_IUnknown(IUnknown *iface)
     return CONTAINING_RECORD(iface, struct d2d_wic_render_target, IUnknown_iface);
 }
 
+static HRESULT d2d_wic_render_target_begin_draw(IUnknown *outer_unknown)
+{
+    struct d2d_wic_render_target *render_target = impl_from_IUnknown(outer_unknown);
+    WICRect rect = {0, 0, render_target->width, render_target->height};
+
+    if (render_target->lock)
+        return S_OK;
+    return IWICBitmap_Lock(render_target->bitmap, &rect, WICBitmapLockWrite, &render_target->lock);
+}
+
 static HRESULT d2d_wic_render_target_present(IUnknown *outer_unknown)
 {
     struct d2d_wic_render_target *render_target = impl_from_IUnknown(outer_unknown);
     D3D10_MAPPED_TEXTURE2D mapped_texture;
     ID3D10Resource *src_resource;
-    IWICBitmapLock *bitmap_lock;
+    IWICBitmapLock *bitmap_lock = render_target->lock;
     UINT dst_size, dst_pitch;
     ID3D10Device *device;
-    WICRect dst_rect;
     BYTE *src, *dst;
     unsigned int i;
     HRESULT hr;
+
+    if (!bitmap_lock)
+        return S_OK;
+    render_target->lock = NULL;
 
     if (FAILED(hr = IDXGISurface_QueryInterface(render_target->dxgi_surface,
             &IID_ID3D10Resource, (void **)&src_resource)))
@@ -52,34 +65,21 @@ static HRESULT d2d_wic_render_target_present(IUnknown *outer_unknown)
     ID3D10Device_Release(device);
     ID3D10Resource_Release(src_resource);
 
-    dst_rect.X = 0;
-    dst_rect.Y = 0;
-    dst_rect.Width = render_target->width;
-    dst_rect.Height = render_target->height;
-    if (FAILED(hr = IWICBitmap_Lock(render_target->bitmap, &dst_rect, WICBitmapLockWrite, &bitmap_lock)))
-    {
-        ERR("Failed to lock destination bitmap, hr %#lx.\n", hr);
-        goto end;
-    }
-
     if (FAILED(hr = IWICBitmapLock_GetDataPointer(bitmap_lock, &dst_size, &dst)))
     {
         ERR("Failed to get data pointer, hr %#lx.\n", hr);
-        IWICBitmapLock_Release(bitmap_lock);
         goto end;
     }
 
     if (FAILED(hr = IWICBitmapLock_GetStride(bitmap_lock, &dst_pitch)))
     {
         ERR("Failed to get stride, hr %#lx.\n", hr);
-        IWICBitmapLock_Release(bitmap_lock);
         goto end;
     }
 
     if (FAILED(hr = ID3D10Texture2D_Map(render_target->readback_texture, 0, D3D10_MAP_READ, 0, &mapped_texture)))
     {
         ERR("Failed to map readback texture, hr %#lx.\n", hr);
-        IWICBitmapLock_Release(bitmap_lock);
         goto end;
     }
 
@@ -93,9 +93,9 @@ static HRESULT d2d_wic_render_target_present(IUnknown *outer_unknown)
     }
 
     ID3D10Texture2D_Unmap(render_target->readback_texture, 0);
-    IWICBitmapLock_Release(bitmap_lock);
 
 end:
+    IWICBitmapLock_Release(bitmap_lock);
     return S_OK;
 }
 
@@ -127,6 +127,8 @@ static ULONG STDMETHODCALLTYPE d2d_wic_render_target_Release(IUnknown *iface)
 
     if (!refcount)
     {
+        if (render_target->lock)
+            IWICBitmapLock_Release(render_target->lock);
         IWICBitmap_Release(render_target->bitmap);
         ID3D10Texture2D_Release(render_target->readback_texture);
         IUnknown_Release(render_target->dxgi_inner);
@@ -147,6 +149,7 @@ static const struct IUnknownVtbl d2d_wic_render_target_vtbl =
 static const struct d2d_device_context_ops d2d_wic_render_target_ops =
 {
     d2d_wic_render_target_present,
+    d2d_wic_render_target_begin_draw,
 };
 
 static HRESULT d2d_wic_resolve_pixel_format(D2D1_PIXEL_FORMAT *pixel_format,
@@ -165,9 +168,6 @@ static HRESULT d2d_wic_resolve_pixel_format(D2D1_PIXEL_FORMAT *pixel_format,
         { &GUID_WICPixelFormat32bppPRGBA, { DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED } },
     };
 
-    if (pixel_format->format != DXGI_FORMAT_UNKNOWN && pixel_format->alphaMode != D2D1_ALPHA_MODE_UNKNOWN)
-        return S_OK;
-
     for (int i = 0; i < ARRAY_SIZE(formats); ++i)
     {
         if (IsEqualGUID(formats[i].wic_format, wic_format))
@@ -176,7 +176,8 @@ static HRESULT d2d_wic_resolve_pixel_format(D2D1_PIXEL_FORMAT *pixel_format,
                 pixel_format->format = formats[i].pixel_format.format;
             if (pixel_format->alphaMode == D2D1_ALPHA_MODE_UNKNOWN)
                 pixel_format->alphaMode = formats[i].pixel_format.alphaMode;
-            return S_OK;
+            return pixel_format->format == formats[i].pixel_format.format
+                    && pixel_format->alphaMode == formats[i].pixel_format.alphaMode ? S_OK : E_INVALIDARG;
         }
     }
 
@@ -189,6 +190,7 @@ HRESULT d2d_wic_render_target_init(struct d2d_wic_render_target *render_target, 
     D2D1_RENDER_TARGET_PROPERTIES rt_desc;
     D3D10_TEXTURE2D_DESC texture_desc;
     WICPixelFormatGUID bitmap_format;
+    ID2D1DeviceContext *context;
     ID3D10Texture2D *texture;
     IDXGIDevice *dxgi_device;
     ID2D1Device *device;
@@ -213,7 +215,7 @@ HRESULT d2d_wic_render_target_init(struct d2d_wic_render_target *render_target, 
         rt_desc.type = D2D1_RENDER_TARGET_TYPE_SOFTWARE;
     if (FAILED(hr = d2d_wic_resolve_pixel_format(&rt_desc.pixelFormat, &bitmap_format)))
     {
-        WARN("Unsupported WIC bitmap format %s.\n", debugstr_guid(&bitmap_format));
+        WARN("Unsupported WIC bitmap format %s, hr %#lx.\n", debugstr_guid(&bitmap_format), hr);
         return hr;
     }
 
@@ -305,6 +307,13 @@ HRESULT d2d_wic_render_target_init(struct d2d_wic_render_target *render_target, 
         ID3D10Texture2D_Release(render_target->readback_texture);
         IDXGISurface_Release(render_target->dxgi_surface);
         return hr;
+    }
+
+    if (SUCCEEDED(ID2D1RenderTarget_QueryInterface(render_target->dxgi_target, &IID_ID2D1DeviceContext,
+            (void **)&context)))
+    {
+        impl_from_ID2D1DeviceContext((ID2D1DeviceContext6 *)context)->target.bitmap->wic_target = TRUE;
+        ID2D1DeviceContext_Release(context);
     }
 
     render_target->bitmap = bitmap;

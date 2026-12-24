@@ -12,6 +12,8 @@
 #define WINDOW ((HWND)(ULONG_PTR)0x1234)
 #define DC ((HDC)(ULONG_PTR)0x5678)
 #define SHARE ((HANDLE)(ULONG_PTR)77)
+#define RELEASE ((HANDLE)(ULONG_PTR)78)
+#define COMPLETION ((HANDLE)(ULONG_PTR)79)
 
 static HRESULT SurfaceResult;
 static struct ICD_Data Icd;
@@ -26,6 +28,7 @@ static int Checks, Failures;
     do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
 
 int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File, const char *Function, const int Line, const char *Format, ...) { return 0; }
+const char *wine_dbg_sprintf(const char *Format, ...) { return ""; }
 DWORD WINAPI GetLastError(VOID) { return ERROR_SUCCESS; }
 HWND WINAPI WindowFromDC(HDC hdc) { return hdc == DC ? WINDOW : NULL; }
 BOOL WINAPI GetWindowRect(HWND hWnd, LPRECT Rect) { SetRect(Rect, 100, 100, 420, 340); return TRUE; }
@@ -79,6 +82,59 @@ D3DKMTPresent(D3DKMT_PRESENT *Data)
     ++KmtPresentCalls;
     LastKmtPresent = *Data;
     return STATUS_SUCCESS;
+}
+
+static ULONG Sequence, WaitedAt, PresentedAt, ReleasedAt, PublishCalls;
+static BOOL SoftwareDevice;
+
+DWORD WINAPI WaitForSingleObject(HANDLE Handle, DWORD Milliseconds) { WaitedAt = Handle == COMPLETION ? ++Sequence : 0; return WAIT_OBJECT_0; }
+BOOL WINAPI SetEvent(HANDLE Event) { ReleasedAt = Event == RELEASE ? ++Sequence : 0; return TRUE; }
+NTSTATUS APIENTRY D3DKMTOpenAdapterFromLuid(CONST D3DKMT_OPENADAPTERFROMLUID *Data) { *(D3DKMT_HANDLE *)&Data->hAdapter = 0x40000040; return STATUS_SUCCESS; }
+NTSTATUS APIENTRY D3DKMTCloseAdapter(const D3DKMT_CLOSEADAPTER *Data) { return STATUS_SUCCESS; }
+
+NTSTATUS APIENTRY
+D3DKMTQueryAdapterInfo(const D3DKMT_QUERYADAPTERINFO *Data)
+{
+    D3DKMT_ADAPTERTYPE *Type = Data->pPrivateDriverData;
+
+    CHECK(Data->Type == KMTQAITYPE_ADAPTERTYPE);
+    Type->RenderSupported = 1;
+    Type->SoftwareDevice = SoftwareDevice;
+    return STATUS_SUCCESS;
+}
+
+static HRESULT WINAPI
+PublishSurface(HWND Window, LUID Luid, HANDLE Surface, UINT Width, UINT Height, HANDLE ReleaseEvent, DWORD Flags)
+{
+    ++PublishCalls;
+    return S_OK;
+}
+
+static BOOL WINAPI
+PresentRetainedFrame(HDC hdc, PWGL_PRESENTBUFFERS Data)
+{
+    PresentedAt = ++Sequence;
+    return Present(hdc, Data);
+}
+
+static BOOL
+SwapRetained(BOOL Software)
+{
+    WGL_PRESENTBUFFERS_CB_RETAINED Callback;
+
+    RtlZeroMemory(&Callback, sizeof(Callback));
+    Callback.Base.Version = WGL_PRESENTBUFFERS_CB_RETAINED_VERSION;
+    Callback.Base.PrivateData = &Callback;
+    Callback.SharedSurface = SHARE;
+    Callback.Width = 304;
+    Callback.Height = 201;
+    Callback.ReleaseEvent = RELEASE;
+    Callback.CompletionEvent = COMPLETION;
+    SoftwareDevice = Software;
+    Icd.AdapterKind = 0;
+    GetCalls = PresentCalls = PublishCalls = 0;
+    Sequence = WaitedAt = PresentedAt = ReleasedAt = 0;
+    return wglPresentBuffers(DC, &Callback.Base);
 }
 
 static BOOL
@@ -166,6 +222,19 @@ int main(void)
     CHECK(LastPresent.PresentToken == 9);
     CHECK(UpdateCalls == 1);
     CHECK((LastUpdateFlags & DWM_DX_UPDATE_CANCEL) == 0);
+
+    Icd.DrvPresentBuffers = PresentRetainedFrame;
+    DwmDxPublishWindowSurface = PublishSurface;
+    Presented = SwapRetained(FALSE);
+    CHECK(Presented);
+    CHECK(PublishCalls == 1);
+    CHECK(PresentCalls == 0);
+    Presented = SwapRetained(TRUE);
+    CHECK(Presented);
+    CHECK(PublishCalls == 0);
+    CHECK(PresentCalls == 1);
+    CHECK(LastPresent.hSurface == NULL);
+    CHECK(WaitedAt == 1 && PresentedAt == 2 && ReleasedAt == 3);
 
     printf("%s: %d checks, %d failures\n", __FILE__, Checks, Failures);
     return Failures != 0;

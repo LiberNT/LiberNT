@@ -177,6 +177,7 @@ int main(void)
     Segment.DummyPage.QuadPart = 0x5000;
     Adapter.Segments = &Segment;
     Adapter.SegmentCount = 1;
+    Adapter.NodeCount = 1;
     RtlZeroMemory(Ops, sizeof(Ops));
     for (Index = 0; Index < RTL_NUMBER_OF(Ops); Index++)
     {

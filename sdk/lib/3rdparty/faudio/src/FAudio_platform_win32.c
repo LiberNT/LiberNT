@@ -1525,7 +1525,8 @@ uint32_t FAudio_WMADEC_init(FAudioSourceVoice *voice, uint32_t type)
 	);
 	if (FAILED(hr))
 	{
-		voice->audio->pFree(impl->output_buf);
+		voice->audio->pFree(impl);
+		LOG_FUNC_EXIT(voice->audio)
 		return -2;
 	}
 
@@ -1669,8 +1670,8 @@ uint32_t FAudio_WMADEC_init(FAudioSourceVoice *voice, uint32_t type)
 		media_type,
 		0
 	);
-	FAudio_assert(!FAILED(hr) && "Failed set decoder input type!");
 	IMFMediaType_Release(media_type);
+	if (FAILED(hr)) goto unsupported;
 
 	i = 0;
 	while (SUCCEEDED(hr))
@@ -1681,7 +1682,7 @@ uint32_t FAudio_WMADEC_init(FAudioSourceVoice *voice, uint32_t type)
 			i++,
 			&media_type
 		);
-		FAudio_assert(!FAILED(hr) && "Failed get output media type!");
+		if (FAILED(hr)) goto unsupported;
 
 		hr = IMFMediaType_GetGUID(
 			media_type,
@@ -1772,8 +1773,8 @@ next:
 	}
 	FAudio_assert(!FAILED(hr) && "Failed to find output media type!");
 	hr = IMFTransform_SetOutputType(decoder, 0, media_type, 0);
-	FAudio_assert(!FAILED(hr) && "Failed set decoder output type!");
 	IMFMediaType_Release(media_type);
+	if (FAILED(hr)) goto unsupported;
 
 	hr = IMFTransform_GetOutputStreamInfo(decoder, 0, &info);
 	FAudio_assert(!FAILED(hr) && "Failed to get output stream info!");
@@ -1802,6 +1803,13 @@ next:
 
 	LOG_FUNC_EXIT(voice->audio);
 	return 0;
+
+unsupported:
+	LOG_ERROR(voice->audio, "the decoder does not support format %#x, hr %#lx", type, hr);
+	IMFTransform_Release(decoder);
+	voice->audio->pFree(impl);
+	LOG_FUNC_EXIT(voice->audio)
+	return -3;
 }
 
 void FAudio_WMADEC_free(FAudioSourceVoice *voice)

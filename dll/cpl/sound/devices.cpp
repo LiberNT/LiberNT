@@ -13,6 +13,9 @@
 #define METER_STEPS 10
 
 #define DEVICES_KEY L"Software\\Wine\\Drivers\\wdmaud.drv"
+#define VIEW_KEY L"Software\\Microsoft\\Multimedia\\Audio\\DeviceCpl"
+#define SHOW_DISABLED L"ShowHiddenDevices"
+#define SHOW_DISCONNECTED L"ShowDisconnectedDevices"
 
 static const PROPERTYKEY FormFactorKey = { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 0 };
 
@@ -77,6 +80,7 @@ typedef struct _PAGE
     Reference<IMMDeviceEnumerator> Enumerator;
     Reference<IMMNotificationClient> Sink;
     std::vector<DEVICE> Devices;
+    BOOL ShowDisabled;
     BOOL ShowDisconnected;
 } PAGE;
 
@@ -91,6 +95,7 @@ SetDefaultDevice(
     return RegSetKeyValueW(HKEY_CURRENT_USER, DEVICES_KEY, Value, REG_SZ, Id, static_cast<DWORD>((wcslen(Id) + 1) * sizeof(WCHAR))) == ERROR_SUCCESS;
 }
 
+static
 LPCWSTR
 DeviceGlyph(
     _In_ IPropertyStore *Store,
@@ -109,6 +114,37 @@ DeviceGlyph(
         case Headset: return L"headset_32_regular";
         default: return Flow == eRender ? L"speaker_2_32_regular" : L"mic_32_regular";
     }
+}
+
+HICON
+DeviceIcon(
+    _In_opt_ IPropertyStore *Store,
+    _In_ EDataFlow Flow,
+    _In_ int Size,
+    _In_ COLORREF Color)
+{
+    const std::wstring Path = ReadText(Store, PKEY_DeviceClass_IconPath);
+    WCHAR File[MAX_PATH];
+    HICON Icon = NULL;
+    int Index;
+
+    if (!Path.empty() && ExpandEnvironmentStringsW(Path.c_str(), File, ARRAYSIZE(File)) - 1 < ARRAYSIZE(File))
+    {
+        Index = PathParseIconLocationW(File);
+        if (SHDefExtractIconW(File, Index, 0, &Icon, NULL, static_cast<UINT>(Size)) == S_OK && Icon != NULL)
+            return Icon;
+    }
+    return ShellFrame::CreateGlyphIcon(DeviceGlyph(Store, Flow), Size, Color);
+}
+
+static
+BOOL
+ReadView(
+    _In_ LPCWSTR Name)
+{
+    DWORD Show = TRUE, Size = sizeof(Show);
+
+    return RegGetValueW(HKEY_CURRENT_USER, VIEW_KEY, Name, RRF_RT_REG_DWORD, NULL, &Show, &Size) != ERROR_SUCCESS || Show != 0;
 }
 
 static
@@ -168,7 +204,7 @@ ReadDevice(
         if (Device->Name.empty())
             Device->Name = ReadText(Store, PKEY_Device_FriendlyName);
     }
-    Device->Icon = ShellFrame::CreateGlyphIcon(DeviceGlyph(Store, Page->Flow), IconSize, GetSysColor(Device->State == DEVICE_STATE_ACTIVE ? COLOR_WINDOWTEXT : COLOR_GRAYTEXT));
+    Device->Icon = DeviceIcon(Store, Page->Flow, IconSize, GetSysColor(Device->State == DEVICE_STATE_ACTIVE ? COLOR_WINDOWTEXT : COLOR_GRAYTEXT));
     if (Device->State == DEVICE_STATE_ACTIVE)
         Device->Device->Activate(__uuidof(IAudioMeterInformation), CLSCTX_INPROC_SERVER, NULL, Device->Meter.ReceiveVoid());
     return TRUE;
@@ -195,7 +231,7 @@ UpdateButtons(
     const BOOL Active = Index >= 0 && Page->Devices[Index].State == DEVICE_STATE_ACTIVE;
 
     EnableWindow(GetDlgItem(Dialog, IDC_SET_DEFAULT), Active && !(Page->Devices[Index].Default && Page->Devices[Index].Calls));
-    EnableWindow(GetDlgItem(Dialog, IDC_TEST), Active && Page->Flow == eRender);
+    EnableWindow(GetDlgItem(Dialog, IDC_CONFIGURE), Active && Page->Flow == eRender);
     EnableWindow(GetDlgItem(Dialog, IDC_PROPERTIES), Index >= 0);
 }
 
@@ -218,7 +254,7 @@ FillDevices(
     {
         Default = DefaultId(Page->Enumerator, Page->Flow, eMultimedia);
         Calls = DefaultId(Page->Enumerator, Page->Flow, eCommunications);
-        if (SUCCEEDED(Page->Enumerator->EnumAudioEndpoints(Page->Flow, DEVICE_STATE_ACTIVE | (Page->ShowDisconnected ? DEVICE_STATE_UNPLUGGED | DEVICE_STATE_DISABLED : 0),
+        if (SUCCEEDED(Page->Enumerator->EnumAudioEndpoints(Page->Flow, DEVICE_STATE_ACTIVE | (Page->ShowDisabled ? DEVICE_STATE_DISABLED : 0) | (Page->ShowDisconnected ? DEVICE_STATE_UNPLUGGED : 0),
                                                            Collection.Receive())))
         {
             Collection->GetCount(&Count);
@@ -375,6 +411,36 @@ MakeDefault(
 
 static
 void
+AddItem(
+    _In_ HMENU Menu,
+    _In_ UINT Flags,
+    _In_ UINT Id,
+    _In_ UINT Text)
+{
+    AppendMenuW(Menu, MF_STRING | Flags, Id, LoadText(Text).c_str());
+}
+
+static
+void
+ShowDefaultMenu(
+    _In_ HWND Dialog,
+    _In_ const PAGE *Page)
+{
+    const int Index = SelectedDevice(Dialog, Page);
+    const HMENU Menu = CreatePopupMenu();
+    RECT Button;
+
+    if (Menu == NULL || Index < 0)
+        return;
+    GetWindowRect(GetDlgItem(Dialog, IDC_SET_DEFAULT), &Button);
+    AddItem(Menu, Page->Devices[Index].Default ? MF_CHECKED | MF_GRAYED : 0, IDM_DEFAULT, IDS_BUTTON_DEFAULT);
+    AddItem(Menu, Page->Devices[Index].Calls ? MF_CHECKED | MF_GRAYED : 0, IDM_DEFAULT_CALLS, IDS_BUTTON_CALLS);
+    TrackPopupMenu(Menu, TPM_LEFTALIGN | TPM_TOPALIGN, Button.left, Button.bottom, 0, Dialog, NULL);
+    DestroyMenu(Menu);
+}
+
+static
+void
 ShowMenu(
     _In_ HWND Dialog,
     _Inout_ PAGE *Page,
@@ -382,10 +448,10 @@ ShowMenu(
 {
     const HWND List = GetDlgItem(Dialog, IDC_DEVICE_LIST);
     const HMENU Menu = CreatePopupMenu();
+    const int Index = SelectedDevice(Dialog, Page);
+    const DWORD State = Index >= 0 ? Page->Devices[Index].State : 0;
     POINT Point = { GET_X_LPARAM(Place), GET_Y_LPARAM(Place) };
     RECT Row = { 0, 0, 0, 0 };
-    int Index = SelectedDevice(Dialog, Page);
-    UINT Flags;
 
     if (Menu == NULL)
         return;
@@ -397,24 +463,50 @@ ShowMenu(
         Point.y = Row.top + (Row.bottom - Row.top) / 2;
         ClientToScreen(List, &Point);
     }
-    Flags = Index >= 0 && Page->Devices[Index].State == DEVICE_STATE_ACTIVE ? MF_STRING : MF_STRING | MF_GRAYED;
-    if (Index >= 0)
+    if (State == DEVICE_STATE_ACTIVE && Page->Flow == eRender)
     {
-        if (Page->Flow == eRender)
-            AppendMenuW(Menu, Flags, IDC_TEST, LoadText(IDS_MENU_TEST).c_str());
-        AppendMenuW(Menu, Page->Devices[Index].Default ? Flags | MF_GRAYED : Flags, IDM_DEFAULT, LoadText(IDS_MENU_DEFAULT).c_str());
-        AppendMenuW(Menu, Page->Devices[Index].Calls ? Flags | MF_GRAYED : Flags, IDM_DEFAULT_CALLS, LoadText(IDS_MENU_CALLS).c_str());
-        AppendMenuW(Menu, MF_SEPARATOR, 0, NULL);
+        AddItem(Menu, 0, IDC_CONFIGURE, IDS_MENU_CONFIGURE);
+        AddItem(Menu, 0, IDC_TEST, IDS_MENU_TEST);
     }
-    AppendMenuW(Menu, Page->ShowDisconnected ? MF_STRING | MF_CHECKED : MF_STRING, IDM_SHOW_DISCONNECTED, LoadText(IDS_MENU_DISCONNECTED).c_str());
-    if (Index >= 0)
+    if (State == DEVICE_STATE_DISABLED)
+        AddItem(Menu, 0, IDM_ENABLE, IDS_MENU_ENABLE);
+    else if (State != 0)
+        AddItem(Menu, 0, IDM_DISABLE, IDS_MENU_DISABLE);
+    if (State == DEVICE_STATE_ACTIVE && !(Page->Devices[Index].Default && Page->Devices[Index].Calls))
     {
         AppendMenuW(Menu, MF_SEPARATOR, 0, NULL);
-        AppendMenuW(Menu, MF_STRING, IDC_PROPERTIES, LoadText(IDS_MENU_PROPERTIES).c_str());
+        if (!Page->Devices[Index].Default)
+            AddItem(Menu, 0, IDM_DEFAULT, IDS_MENU_DEFAULT);
+        if (!Page->Devices[Index].Calls)
+            AddItem(Menu, 0, IDM_DEFAULT_CALLS, IDS_MENU_CALLS);
+    }
+    if (State != 0)
+        AppendMenuW(Menu, MF_SEPARATOR, 0, NULL);
+    AddItem(Menu, Page->ShowDisabled ? MF_CHECKED : 0, IDM_SHOW_DISABLED, IDS_MENU_DISABLED);
+    AddItem(Menu, Page->ShowDisconnected ? MF_CHECKED : 0, IDM_SHOW_DISCONNECTED, IDS_MENU_DISCONNECTED);
+    if (State != 0)
+    {
+        AppendMenuW(Menu, MF_SEPARATOR, 0, NULL);
+        if (Page->Flow == eRender)
+            AddItem(Menu, 0, IDM_ABOUT_MIDI, IDS_MENU_ABOUT_MIDI);
+        AddItem(Menu, 0, IDC_PROPERTIES, IDS_MENU_PROPERTIES);
         SetMenuDefaultItem(Menu, IDC_PROPERTIES, FALSE);
     }
     TrackPopupMenu(Menu, TPM_RIGHTBUTTON, Point.x, Point.y, 0, Dialog, NULL);
     DestroyMenu(Menu);
+}
+
+static
+void
+ToggleView(
+    _In_ HWND Dialog,
+    _Inout_ PAGE *Page,
+    _Inout_ BOOL *Show,
+    _In_ LPCWSTR Name)
+{
+    *Show = !*Show;
+    RegSetKeyValueW(HKEY_CURRENT_USER, VIEW_KEY, Name, REG_DWORD, Show, sizeof(*Show));
+    FillDevices(Dialog, Page);
 }
 
 static
@@ -438,7 +530,15 @@ Command(
 
         case IDC_PROPERTIES:
             if (Index >= 0)
+            {
                 ShowDevice(GetParent(Dialog), Page->Devices[Index].Device, Page->Flow);
+                FillDevices(Dialog, Page);
+            }
+            break;
+
+        case IDC_CONFIGURE:
+            if (Index >= 0)
+                ConfigureSpeakers(GetParent(Dialog), Page->Devices[Index].Device);
             break;
 
         case IDC_SET_DEFAULT:
@@ -453,9 +553,23 @@ Command(
             MakeDefault(Dialog, Page, FALSE, TRUE);
             break;
 
-        case IDM_SHOW_DISCONNECTED:
-            Page->ShowDisconnected = !Page->ShowDisconnected;
+        case IDM_ENABLE:
+        case IDM_DISABLE:
+            if (Index >= 0)
+                ReportFailure(Dialog, EnableDevice(Page->Devices[Index].Id.c_str(), Page->Flow, Id == IDM_ENABLE));
             FillDevices(Dialog, Page);
+            break;
+
+        case IDM_SHOW_DISABLED:
+            ToggleView(Dialog, Page, &Page->ShowDisabled, SHOW_DISABLED);
+            break;
+
+        case IDM_SHOW_DISCONNECTED:
+            ToggleView(Dialog, Page, &Page->ShowDisconnected, SHOW_DISCONNECTED);
+            break;
+
+        case IDM_ABOUT_MIDI:
+            ShellAboutW(GetParent(Dialog), LoadText(IDS_MIDI_NAME).c_str(), LoadText(IDS_MIDI_TEXT).c_str(), NULL);
             break;
 
         case IDC_TEST:
@@ -482,10 +596,10 @@ DevicesPage(
     {
         Page = new PAGE();
         Page->Flow = Flow;
-        Page->ShowDisconnected = TRUE;
+        Page->ShowDisabled = ReadView(SHOW_DISABLED);
+        Page->ShowDisconnected = ReadView(SHOW_DISCONNECTED);
         SetWindowLongPtrW(Dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(Page));
         ListBox_SetItemHeight(GetDlgItem(Dialog, IDC_DEVICE_LIST), 0, MulDiv(60, GetDpiForWindow(Dialog), USER_DEFAULT_SCREEN_DPI));
-        ShowWindow(GetDlgItem(Dialog, IDC_TEST), Flow == eRender ? SW_SHOW : SW_HIDE);
         if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL, CLSCTX_INPROC_SERVER, __uuidof(IMMDeviceEnumerator), Page->Enumerator.ReceiveVoid())))
         {
             *Page->Sink.Receive() = new ChangeSink(Dialog);
@@ -548,6 +662,8 @@ DevicesPage(
                 SetTimer(Dialog, METER_TIMER, METER_MILLISECONDS, NULL);
             else if (Notification->code == PSN_KILLACTIVE)
                 KillTimer(Dialog, METER_TIMER);
+            else if (Notification->idFrom == IDC_SET_DEFAULT && Notification->code == BCN_DROPDOWN)
+                ShowDefaultMenu(Dialog, Page);
             else
                 return FALSE;
             SetWindowLongPtrW(Dialog, DWLP_MSGRESULT, 0);
@@ -555,6 +671,7 @@ DevicesPage(
 
         case WM_DESTROY:
             KillTimer(Dialog, METER_TIMER);
+            StopTest();
             if (Page->Sink != NULL)
                 Page->Enumerator->UnregisterEndpointNotificationCallback(Page->Sink);
             DropDevices(Page);

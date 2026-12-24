@@ -22,6 +22,30 @@ static DWORD WINAPI VBlankWaitThread(LPVOID Param)
     return 0;
 }
 
+static void TestRaster(PFND3DKMT_GETSCANLINE pfnScan, D3DKMT_HANDLE hAdapter, UINT Source)
+{
+    D3DKMT_GETSCANLINE Scan;
+    NTSTATUS Status;
+    UINT Phase, Highest = 0;
+
+    for (Phase = 0; Phase < 4; Phase++)
+    {
+        do
+        {
+            memset(&Scan, 0, sizeof(Scan));
+            Scan.hAdapter = hAdapter;
+            Scan.VidPnSourceId = Source;
+            Status = pfnScan(&Scan);
+            if (Status == STATUS_SUCCESS && !Scan.InVerticalBlank && Scan.ScanLine > Highest)
+                Highest = Scan.ScanLine;
+        } while (Status == STATUS_SUCCESS && (Scan.InVerticalBlank ? 0u : 1u) != (Phase & 1));
+        ok(Status == STATUS_SUCCESS, "source %u: GetScanLine in phase %u returned 0x%lx\n", Source, Phase, Status);
+        if (Status != STATUS_SUCCESS)
+            return;
+    }
+    ok(Highest != 0, "source %u: the raster never left its first line\n", Source);
+}
+
 static void TestSource(PFND3DKMT_WAITFORVERTICALBLANKEVENT pfnWait, PFND3DKMT_GETSCANLINE pfnScan,
                        D3DKMT_HANDLE hAdapter, UINT Source)
 {
@@ -62,6 +86,8 @@ static void TestSource(PFND3DKMT_WAITFORVERTICALBLANKEVENT pfnWait, PFND3DKMT_GE
           Source, Status, Scan.InVerticalBlank, Scan.ScanLine, Ctx->Status);
     ok(Ctx->Status == STATUS_SUCCESS || Ctx->Status == STATUS_GRAPHICS_PRESENT_OCCLUDED,
        "source %u: v-blank wait returned 0x%lx\n", Source, Ctx->Status);
+    if (Ctx->Status == STATUS_SUCCESS)
+        TestRaster(pfnScan, hAdapter, Source);
     if (Ctx->Status == STATUS_GRAPHICS_PRESENT_OCCLUDED)
     {
         ok(Status == STATUS_SUCCESS, "source %u: GetScanLine of a source with no v-blank returned 0x%lx\n", Source, Status);

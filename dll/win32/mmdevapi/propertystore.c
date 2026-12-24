@@ -29,6 +29,9 @@ struct property_store
     DWORD access;
     struct endpoint endpoint;
     HKEY key;
+    const GUID *context;
+    GUID context_guid;
+    int kind;
 };
 
 static struct property_store *store_from_interface(IPropertyStore *iface)
@@ -173,6 +176,8 @@ static HRESULT WINAPI store_GetValue(IPropertyStore *iface, REFPROPERTYKEY prope
     PropVariantInit(value);
     if (store->access == STGM_WRITE)
         return E_ACCESSDENIED;
+    if (store->context)
+        return property_read(store->key, property, value);
     if (IsEqualPropertyKey(*property, PKEY_AudioEndpoint_GUID))
     {
         if (!(value->pwszVal = CoTaskMemAlloc(39 * sizeof(WCHAR))))
@@ -197,7 +202,11 @@ static HRESULT WINAPI store_SetValue(IPropertyStore *iface, REFPROPERTYKEY prope
         return E_POINTER;
     if (store->access == STGM_READ)
         return E_ACCESSDENIED;
-    if (SUCCEEDED(hr = property_write(store->key, property, value)))
+    if (FAILED(hr = property_write(store->key, property, value)))
+        return hr;
+    if (store->context)
+        effects_notify_property(&store->endpoint, store->context, store->kind, property);
+    else
         enumerator_notify_property(&store->endpoint, property);
     return hr;
 }
@@ -219,7 +228,7 @@ static const IPropertyStoreVtbl store_vtbl =
     store_Commit
 };
 
-HRESULT endpoint_open_store(const struct endpoint *endpoint, DWORD access, IPropertyStore **result)
+static HRESULT open_store(const struct endpoint *endpoint, const WCHAR *subkey, DWORD access, struct property_store **result)
 {
     struct property_store *store;
     REGSAM rights;
@@ -238,11 +247,38 @@ HRESULT endpoint_open_store(const struct endpoint *endpoint, DWORD access, IProp
     store->references = 1;
     store->access = access;
     store->endpoint = *endpoint;
-    if (FAILED(hr = endpoint_open_key(endpoint, L"Properties", rights, &store->key)))
+    if (FAILED(hr = endpoint_open_key(endpoint, subkey, rights, &store->key)))
     {
         free(store);
         return hr;
     }
+    *result = store;
+    return S_OK;
+}
+
+HRESULT endpoint_open_store(const struct endpoint *endpoint, DWORD access, IPropertyStore **result)
+{
+    struct property_store *store;
+    HRESULT hr;
+
+    *result = NULL;
+    if (SUCCEEDED(hr = open_store(endpoint, L"Properties", access, &store)))
+        *result = &store->IPropertyStore_iface;
+    return hr;
+}
+
+HRESULT effects_open_store(const struct endpoint *endpoint, const WCHAR *subkey, const GUID *context, int kind, DWORD access,
+                           IPropertyStore **result)
+{
+    struct property_store *store;
+    HRESULT hr;
+
+    *result = NULL;
+    if (FAILED(hr = open_store(endpoint, subkey, access, &store)))
+        return hr;
+    store->context_guid = *context;
+    store->context = &store->context_guid;
+    store->kind = kind;
     *result = &store->IPropertyStore_iface;
     return S_OK;
 }

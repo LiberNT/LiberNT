@@ -12,6 +12,7 @@
 typedef struct _MIDI_STREAM
 {
     HANDLE Pin;
+    PSYNTH Synth;
     MIDIOPENDESC Open;
     DWORD Flags;
     CRITICAL_SECTION Lock;
@@ -40,6 +41,32 @@ Notify(
 
 static
 MMRESULT
+OpenSynthStream(
+    _In_ const MIDIOPENDESC *Open,
+    _In_ DWORD Flags,
+    _Outptr_ PMIDI_STREAM *NewStream)
+{
+    PMIDI_STREAM Stream;
+    MMRESULT Result;
+
+    Stream = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Stream));
+    if (Stream == NULL)
+        return MMSYSERR_NOMEM;
+    Result = SynthOpen(&Stream->Synth);
+    if (Result != MMSYSERR_NOERROR)
+    {
+        HeapFree(GetProcessHeap(), 0, Stream);
+        return Result;
+    }
+    Stream->Open = *Open;
+    Stream->Flags = Flags;
+    InitializeCriticalSection(&Stream->Lock);
+    *NewStream = Stream;
+    return MMSYSERR_NOERROR;
+}
+
+static
+MMRESULT
 OpenStream(
     _In_ UINT Index,
     _In_ BOOL Capture,
@@ -52,6 +79,8 @@ OpenStream(
     MMRESULT Result;
 
     *NewStream = NULL;
+    if (!Capture && SynthPresent() && Index-- == 0)
+        return OpenSynthStream(Open, Flags, NewStream);
     if (!DeviceGet(Capture, Index, &Device))
         return MMSYSERR_BADDEVICEID;
     Stream = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Stream));
@@ -80,8 +109,15 @@ VOID
 CloseStream(
     _In_ PMIDI_STREAM Stream)
 {
-    DeviceSetState(Stream->Pin, KSSTATE_STOP);
-    CloseHandle(Stream->Pin);
+    if (Stream->Synth != NULL)
+    {
+        SynthClose(Stream->Synth);
+    }
+    else
+    {
+        DeviceSetState(Stream->Pin, KSSTATE_STOP);
+        CloseHandle(Stream->Pin);
+    }
     DeleteCriticalSection(&Stream->Lock);
     HeapFree(GetProcessHeap(), 0, Stream);
 }
@@ -99,6 +135,12 @@ SendBytes(
     PKSMUSICFORMAT Packet;
     OVERLAPPED Overlapped;
     BOOL Sent = FALSE;
+
+    if (Stream->Synth != NULL)
+    {
+        SynthSend(Stream->Synth, Data, Length);
+        return TRUE;
+    }
 
     Packet = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
     ZeroMemory(&Overlapped, sizeof(Overlapped));
@@ -123,9 +165,8 @@ SendBytes(
     return Sent;
 }
 
-static
 UINT
-MessageLength(
+MidiMessageLength(
     _In_ BYTE Status)
 {
     if (Status >= 0xF0)
@@ -178,6 +219,12 @@ GetOutputCaps(
     MIDI_DEVICE Device;
     MIDIOUTCAPSW Full;
 
+    if (SynthPresent() && Index-- == 0)
+    {
+        SynthGetCaps(&Full);
+        CopyMemory(Caps, &Full, min(Size, sizeof(Full)));
+        return MMSYSERR_NOERROR;
+    }
     if (!DeviceGet(FALSE, Index, &Device))
         return MMSYSERR_BADDEVICEID;
     ZeroMemory(&Full, sizeof(Full));
@@ -212,7 +259,7 @@ modMessage(
         case DRVM_DISABLE:
             return MMSYSERR_NOERROR;
         case MODM_GETNUMDEVS:
-            return DeviceCount(FALSE);
+            return DeviceCount(FALSE) + (SynthPresent() ? 1 : 0);
         case MODM_GETDEVCAPS:
             return GetOutputCaps(Id, (LPMIDIOUTCAPSW)Param1, (DWORD)Param2);
         case MODM_OPEN:
@@ -229,11 +276,19 @@ modMessage(
             return MMSYSERR_NOERROR;
         case MODM_DATA:
             Status = LOBYTE(Param1);
-            return SendBytes(Stream, &Param1, (Status & 0x80) ? MessageLength(Status) : 2) ? MMSYSERR_NOERROR : MIDIERR_NOTREADY;
+            return SendBytes(Stream, &Param1, (Status & 0x80) ? MidiMessageLength(Status) : 2) ? MMSYSERR_NOERROR : MIDIERR_NOTREADY;
         case MODM_LONGDATA:
             return SendLong(Stream, (LPMIDIHDR)Param1);
         case MODM_RESET:
             return ResetOutput(Stream);
+        case MODM_GETVOLUME:
+            if (Id != 0 || !SynthPresent())
+                return MMSYSERR_NOTSUPPORTED;
+            return SynthGetVolume((PDWORD)Param1);
+        case MODM_SETVOLUME:
+            if (Id != 0 || !SynthPresent())
+                return MMSYSERR_NOTSUPPORTED;
+            return SynthSetVolume((DWORD)Param1);
 
         /* winmm prepares the headers itself when the driver does not */
         default:
@@ -295,7 +350,7 @@ ReceiveByte(
         Stream->MessageLength = 1;
     }
     Stream->Message[Stream->MessageLength++] = Byte;
-    if (Stream->MessageLength < MessageLength(Stream->Message[0]))
+    if (Stream->MessageLength < MidiMessageLength(Stream->Message[0]))
         return;
     Notify(Stream, MIM_DATA, Stream->Message[0] | ((DWORD)(Stream->MessageLength > 1 ? Stream->Message[1] : 0) << 8) |
                              ((DWORD)(Stream->MessageLength > 2 ? Stream->Message[2] : 0) << 16), Time);

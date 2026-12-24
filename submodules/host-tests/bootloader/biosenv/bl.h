@@ -19,6 +19,7 @@ typedef const char *PCSTR;
 typedef uint16_t USHORT, *PUSHORT, WCHAR, *PWSTR;
 typedef const WCHAR *PCWSTR;
 typedef uint32_t ULONG, *PULONG;
+typedef BOOLEAN (*PFW_DOWNLOAD_WANTED)(PVOID Context, PUCHAR Start, ULONG Size);
 typedef int32_t LONG;
 typedef uint64_t ULONGLONG, *PULONGLONG;
 typedef uintptr_t ULONG_PTR, PFN_NUMBER, *PPFN_NUMBER;

@@ -11,6 +11,7 @@ add_library(audiosrv MODULE
 add_library(audioendpointbuilder MODULE
     audioservice.c
     endpointbuilder.c
+    listen.c
     audioendpointbuilder.rc
     ${CMAKE_CURRENT_BINARY_DIR}/audioendpointbuilder.def)
 
@@ -26,5 +27,5 @@ add_importlibs(audioendpointbuilder ole32 advapi32 msvcrt kernel32 ntdll)
 
 add_executable(audiodg audiodg.c)
 set_module_type(audiodg win32cui UNICODE)
-add_importlibs(audiodg msvcrt kernel32 ntdll)
+add_importlibs(audiodg ole32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET audiodg DESTINATION reactos/system32 FOR all)

@@ -6,6 +6,7 @@
 
 #include <kmt_test.h>
 #include "sync_wait_core.h"
+#include "device_fault_core.h"
 
 #define DXGK_SYNC_WAIT_TEST_TIMEOUT_SECONDS 10
 
@@ -440,6 +441,51 @@ static VOID DxgkSyncWaitTestReevaluateOtherRegistry(VOID)
     ok_eq_long(Context.CompletionCount, 1);
 }
 
+static VOID DxgkSyncWaitTestDeviceFault(VOID)
+{
+    DXGK_DEVICE_WORK_TERMINAL_STATE Terminal;
+    DXGK_DEVICE_WORK_LEDGER Ledger;
+    DXGK_SYNC_WAIT_CORE_REGISTRY Registry;
+    DXGK_SYNC_WAIT_CORE_REQUEST Request;
+    DXGK_SYNC_WAIT_CORE_REQUEST LateRequest;
+    DXGK_SYNC_WAIT_CORE_TARGET Target;
+    DXGK_SYNC_WAIT_TEST_CONTEXT Context;
+    DXGK_SYNC_WAIT_TEST_CONTEXT LateContext;
+    volatile LONG64 FenceValue = 0;
+    volatile LONG ExecutionState = 1;
+    ULONG Object = 8;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Terminal, sizeof(Terminal));
+    Terminal.ExecutionState = &ExecutionState;
+    Terminal.ActiveExecutionState = 1;
+    Terminal.TerminalStatus = STATUS_DEVICE_REMOVED;
+    DxgkDeviceWorkCoreInitializeLedger(&Ledger, &Terminal);
+    DxgkSyncWaitCoreInitializeRegistry(&Registry);
+    DxgkSyncWaitTestInitializeContext(&Context);
+    DxgkSyncWaitTestInitializeContext(&LateContext);
+    DxgkSyncWaitTestInitializeTarget(&Target, &Object, &FenceValue, 1);
+    DxgkSyncWaitCoreInitializeRequest(&Request, &Target, 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Context);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &Request);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(Context.CompletionCount, 0);
+
+    ok_bool_true(DxgkDeviceFaultCoreEnter(&Ledger, &Registry, &ExecutionState, 1, 5, STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE), "the first failure moves the device");
+    ok_eq_long(ExecutionState, 5);
+    ok_eq_long(Context.CompletionCount, 1);
+    ok_eq_hex(Context.CompletionStatus, STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "a failed device keeps no wait");
+
+    DxgkSyncWaitCoreInitializeRequest(&LateRequest, &Target, 1, FALSE, NULL, DxgkSyncWaitTestComplete, &LateContext);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &LateRequest);
+    ok_eq_hex(Status, STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE);
+    ok_eq_long(LateContext.CompletionCount, 0);
+
+    ok_bool_false(DxgkDeviceFaultCoreEnter(&Ledger, &Registry, &ExecutionState, 1, 2, STATUS_DEVICE_REMOVED), "a later failure keeps the first state");
+    ok_eq_long(ExecutionState, 5);
+    ok_eq_long(Context.CompletionCount, 1);
+}
+
 static VOID
 DxgkSyncWaitTestPublishKeepsGpuProgress(VOID)
 {
@@ -778,6 +824,7 @@ START_TEST(DxgkSyncWait)
     DxgkSyncWaitTestCancelAndShutdown();
     DxgkSyncWaitTestDispatchPublish();
     DxgkSyncWaitTestReevaluateOtherRegistry();
+    DxgkSyncWaitTestDeviceFault();
     DxgkSyncWaitTestPublishKeepsGpuProgress();
     DxgkSyncWaitTestOrderedBuckets();
 }

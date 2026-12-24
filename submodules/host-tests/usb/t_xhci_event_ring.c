@@ -23,7 +23,8 @@ static XHCI_TRB Ring[XHCI_EVENT_RING_TRBS];
 static XHCI_ERST_ENTRY Erst[XHCI_ERST_MAX_ENTRIES];
 static volatile LONG Tickets[2];
 static ULONG Cpu, Completed, Wrong;
-static struct { ULONG Enqueue, Cycle, Next, Total, Lost; } Controller;
+static struct { ULONG Enqueue, Cycle, Next, Total, Lost, SegmentLimit; } Controller;
+static USHORT HciVersion = 0x100;
 static VOID (*Unlocked)(VOID);
 
 ULONG NTAPI KeGetCurrentProcessorNumberEx(PPROCESSOR_NUMBER Number)
@@ -51,6 +52,12 @@ static VOID ReportPacket(VOID)
 
     if (Controller.Next == Controller.Total)
         return;
+    if (Controller.SegmentLimit && Controller.Enqueue % Erst[0].RingSegmentSize >= Controller.SegmentLimit)
+    {
+        Controller.Lost++;
+        Controller.Next++;
+        return;
+    }
     if (Next == (Dequeue - Extension.EventRingPhysical.QuadPart) / sizeof(XHCI_TRB))
     {
         Controller.Lost++;
@@ -91,12 +98,12 @@ static VOID Start(ULONG Segments, ULONG Count)
     Extension.RuntimeRegisters = Registers;
     Extension.MaxSlots = SLOT;
     Extension.ErstTable = Erst;
-    Extension.ErstEntryCount = Segments;
+    Extension.HciVersion = HciVersion;
+    XHCI_ChooseEventRingSize(&Extension, (Segments - 1) << 4);
+    HOST_CHECK(Extension.ErstEntryCount == Segments);
     Extension.EventRing = Ring;
     Extension.EventRingPhysical.QuadPart = 0x1fffff000ULL;
     XHCI_BuildErstTable(&Extension);
-    for (Index = 0; Index < Segments; Index++)
-        Extension.EventRingTrbCount += Erst[Index].RingSegmentSize;
     Extension.EventRingCycleState = 1;
     Extension.EventTicketOnCpu = Tickets;
     Extension.EventTicketCpuCount = RTL_NUMBER_OF(Tickets);
@@ -144,7 +151,7 @@ static VOID Finish(PCSTR What, ULONG Segments)
     HOST_CHECK_MSG(Completed == Controller.Total / PACKETS && Wrong == 0, "%s, %u segments: %u of %u transfers completed, %u with a wrong length",
                    What, Segments, Completed, Controller.Total / PACKETS, Wrong);
     HOST_CHECK(IsListEmpty(&Endpoint.ActiveTransferList));
-    HOST_CHECK((Registers->Interrupter[0].ErdpLow & 7) == Extension.EventRingDequeueIndex / XHCI_EVENT_RING_SEGMENT_TRBS);
+    HOST_CHECK((Registers->Interrupter[0].ErdpLow & 7) == Extension.EventRingDequeueIndex / Extension.EventRingSegmentTrbs);
     HOST_CHECK(Registers->Interrupter[0].ErdpLow & XHCI_ERDP_BUSY);
 }
 
@@ -187,6 +194,7 @@ static VOID CheckLayout(ULONG Page, ULONG Slots, ULONG Scratchpads, ULONG Segmen
     Extension.ScratchpadCount = Scratchpads;
     Extension.CommandRingTrbCount = XHCI_COMMAND_RING_TRBS;
     Extension.ErstEntryCount = Segments;
+    Extension.EventRingSegmentTrbs = XHCI_EVENT_RING_SEGMENT_TRBS;
     Extension.EventRingTrbCount = Segments * XHCI_EVENT_RING_SEGMENT_TRBS;
     Extension.ContextSize = ContextSize;
     Resources.StartVA = (ULONG_PTR)Memory;
@@ -234,6 +242,27 @@ static VOID CheckLayouts(VOID)
                 }
 }
 
+/* An xHCI 0.96 controller was seen to write 512 events into a segment of 1024 and then stop. Linux gives every controller segments of 256 */
+static VOID CheckEarlyController(VOID)
+{
+    ULONG Segments, Index;
+
+    HciVersion = 0x96;
+    for (Segments = 1; Segments <= XHCI_ERST_MAX_ENTRIES; Segments *= 2)
+    {
+        Start(Segments, TRANSFERS);
+        Controller.SegmentLimit = 512;
+        HOST_CHECK_MSG(Erst[0].RingSegmentSize == 256, "%u segments of %u events", Segments, Erst[0].RingSegmentSize);
+        for (Index = 0; Index < TRANSFERS * PACKETS; Index++)
+        {
+            ReportPacket();
+            XHCI_ServiceEventRing(&Extension, TRUE, TRUE);
+        }
+        Finish("one event at a time on an early controller", Segments);
+    }
+    HciVersion = 0x100;
+}
+
 int main(void)
 {
     /* usbaudio keeps 12 playback and 8 recording requests of 32 packets queued */
@@ -242,6 +271,7 @@ int main(void)
 
     Registers = calloc(1, sizeof(*Registers) + sizeof(XHCI_INTERRUPTER_REGISTER_SET));
     CheckLayouts();
+    CheckEarlyController();
 
     for (Segments = 1; Segments <= XHCI_ERST_MAX_ENTRIES; Segments *= 2)
     {

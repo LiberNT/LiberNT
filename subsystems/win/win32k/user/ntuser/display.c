@@ -7,6 +7,7 @@
  */
 
 #include <win32k.h>
+#include <compat_undoc.h>
 #include "drivers/wddm/wddm_bridge.h"
 #include "gdi/eng/multilayout.h"
 #include "gdi/eng/displayattach.h"
@@ -687,6 +688,58 @@ UserEnumCurrentDisplaySettings(
     return STATUS_SUCCESS;
 }
 
+/* A 32 bit program that does not declare Windows 8 finds 16 and 8 bit modes on a display that has none */
+static
+BOOL
+UserEmulatesLowDepths(
+    _In_opt_ PUNICODE_STRING pustrDevice)
+{
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+    PEPROCESS Process = PsGetCurrentProcess();
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    ReactOS_ShimData *pShimData = NULL;
+    PEB32 *Peb32 = NULL;
+    DWORD dwDeclared = 0;
+
+#ifdef _WIN64
+    Peb32 = PsGetProcessPeb32(Process);
+#endif
+    if ((sizeof(PVOID) != sizeof(ULONG) && Peb32 == NULL) || pti == NULL ||
+        LOWORD(pti->dwExpWinVer) >= _WIN32_WINNT_WIN8)
+    {
+        return FALSE;
+    }
+
+    _SEH2_TRY
+    {
+        if (Peb32 != NULL)
+        {
+            ProbeForRead(Peb32, sizeof(*Peb32), sizeof(ULONG));
+            pShimData = UlongToPtr(Peb32->pShimData);
+        }
+        else if (Process->Peb != NULL)
+        {
+            pShimData = Process->Peb->pShimData;
+        }
+        if (pShimData != NULL)
+        {
+            ProbeForRead(pShimData, sizeof(*pShimData), sizeof(ULONG));
+            if (pShimData->dwMagic == REACTOS_SHIMDATA_MAGIC && pShimData->dwSize == sizeof(*pShimData))
+                dwDeclared = pShimData->dwRosProcessCompatVersion;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        dwDeclared = 0;
+    }
+    _SEH2_END;
+    if (dwDeclared >= _WIN32_WINNT_WIN8 && dwDeclared < REACTOS_COMPATVERSION_UNINITIALIZED)
+        return FALSE;
+
+    pGraphicsDevice = UserFindDisplaySettingsDevice(pustrDevice);
+    return pGraphicsDevice != NULL && EngpListsOnlyDepth32(pGraphicsDevice);
+}
+
 NTSTATUS
 NTAPI
 UserEnumDisplaySettings(
@@ -819,6 +872,7 @@ NtUserEnumDisplaySettings(
     ULONG cbSize = 0, cbExtra = 0;
     DEVMODEW dmReg, *pdm;
     PDEVMODEW pdmCaptured = NULL;
+    PPROCESSINFO ppi;
     POINTL ptlPosition;
     BOOL bCurrent = FALSE;
 
@@ -890,12 +944,22 @@ NtUserEnumDisplaySettings(
         Status = UserEnumCurrentDisplaySettings(pustrDevice, &pdmCaptured, &ptlPosition);
         pdm = pdmCaptured;
         bCurrent = TRUE;
+        ppi = PsGetCurrentProcessWin32Process();
+        if (NT_SUCCESS(Status) && ppi->cEmulatedBits != 0)
+            pdm->dmBitsPerPel = ppi->cEmulatedBits;
     }
     else
     {
         /* Get specified settings */
-        Status = UserEnumDisplaySettings(pustrDevice, iModeNum, &pdmCaptured, dwFlags);
+        static const BYTE Depths[] = { 32, 16, 8 };
+        const BOOL bEmulated = UserEmulatesLowDepths(pustrDevice);
+
+        /* FIXME: the order in which Windows lists the depths of several sizes is unknown */
+        Status = UserEnumDisplaySettings(pustrDevice, bEmulated ? iModeNum / RTL_NUMBER_OF(Depths) : iModeNum,
+                                         &pdmCaptured, dwFlags);
         pdm = pdmCaptured;
+        if (NT_SUCCESS(Status) && bEmulated)
+            pdm->dmBitsPerPel = Depths[iModeNum % RTL_NUMBER_OF(Depths)];
     }
 
     /* Release lock */
@@ -1608,6 +1672,7 @@ UserAttachDisplay(
     BOOL bSingle, bSuccess;
 
     ASSERT(gpmdev != NULL);
+    UserEndStretchedMode();
     ppdevGlobal = gpmdev->ppdevGlobal;
     bSingle = gpmdev->cDev == 1;
     pvOldCursor = UserSetCursor(NULL, TRUE);
@@ -2826,6 +2891,41 @@ UserCompletePartialDisplayMode(
     return TRUE;
 }
 
+static DEVMODEW gdmStretchedOutput;
+
+static
+BOOL
+UserIsStretchedMode(
+    _In_ const DEVMODEW *pdm)
+{
+    return (pdm->dmFields & DM_DISPLAYFIXEDOUTPUT) && pdm->dmDisplayFixedOutput == DMDFO_STRETCH;
+}
+
+static
+BOOL
+UserCanStretchMode(
+    _In_ PPDEVOBJ ppdev,
+    _In_ const DEVMODEW *pdm,
+    _In_ DWORD flags)
+{
+    const DEVMODEW *pdmOutput = UserIsStretchedMode(ppdev->pdmwDev) ? &gdmStretchedOutput : ppdev->pdmwDev;
+
+    if (!(flags & CDS_FULLSCREEN) || (flags & CDS_UPDATEREGISTRY) ||
+        gpmdev == NULL || gpmdev->cDev != 1 || gpmdev->dev[0].ppdev != ppdev ||
+        !IntCompositionHasGpuOutput())
+    {
+        return FALSE;
+    }
+    if (pdm->dmBitsPerPel != 32 || pdmOutput->dmBitsPerPel != 32 ||
+        pdm->dmDisplayOrientation != pdmOutput->dmDisplayOrientation ||
+        pdm->dmPelsWidth > pdmOutput->dmPelsWidth || pdm->dmPelsHeight > pdmOutput->dmPelsHeight)
+    {
+        return FALSE;
+    }
+    return pdm->dmPelsWidth != pdmOutput->dmPelsWidth || pdm->dmPelsHeight != pdmOutput->dmPelsHeight ||
+           pdm->dmDisplayFrequency != pdmOutput->dmDisplayFrequency;
+}
+
 static
 LONG
 IntChangeDisplaySettings(
@@ -2911,9 +3011,6 @@ IntChangeDisplaySettings(
         dm.dmFields |= DM_BITSPERPEL;
     }
 
-    if ((dm.dmFields & DM_DISPLAYFREQUENCY) && (dm.dmDisplayFrequency == 0))
-        dm.dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
-
     PDEVOBJ_vRefreshModeList(ppdev);
 
     /* Look for the requested DEVMODE */
@@ -2928,6 +3025,12 @@ IntChangeDisplaySettings(
         /* It's possible, go ahead! */
         lResult = DISP_CHANGE_SUCCESSFUL;
         goto leave;
+    }
+
+    if (UserCanStretchMode(ppdev, newDevMode, flags))
+    {
+        newDevMode->dmDisplayFixedOutput = DMDFO_STRETCH;
+        newDevMode->dmFields |= DM_DISPLAYFIXEDOUTPUT;
     }
 
     /* Shall we update the registry? */
@@ -2973,6 +3076,7 @@ IntChangeDisplaySettings(
     /* Shall we apply the settings? */
     else if (!(flags & CDS_NORESET) &&
         ((flags & CDS_RESET) ||
+         UserIsStretchedMode(newDevMode) != UserIsStretchedMode(ppdev->pdmwDev) ||
          newDevMode->dmPelsWidth != ppdev->pdmwDev->dmPelsWidth ||
          newDevMode->dmPelsHeight != ppdev->pdmwDev->dmPelsHeight ||
          newDevMode->dmBitsPerPel != ppdev->pdmwDev->dmBitsPerPel ||
@@ -2984,6 +3088,7 @@ IntChangeDisplaySettings(
     {
         ULONG_PTR ulResult;
         PVOID pvOldCursor;
+        DEVMODEW dmStretchedOutput = UserIsStretchedMode(ppdev->pdmwDev) ? gdmStretchedOutput : *ppdev->pdmwDev;
 
         /* Remove mouse pointer */
         pvOldCursor = UserSetCursor(NULL, TRUE);
@@ -3005,6 +3110,11 @@ IntChangeDisplaySettings(
         {
             /* Setting mode failed */
             ERR("Failed to set mode\n");
+            if (!bReenableSurface && (ppdev->flFlags & PDEV_DISABLED) && ppdev->pGraphicsDevice != NULL)
+            {
+                InterlockedExchange(&ppdev->pGraphicsDevice->lMonitorEvent, 1);
+                UserQueueDisplayConfigurationUpdate();
+            }
 
             /* Set the correct return value */
             if ((flags & CDS_UPDATEREGISTRY) && (lResult != DISP_CHANGE_NOTUPDATED))
@@ -3016,6 +3126,7 @@ IntChangeDisplaySettings(
         {
             /* Setting mode succeeded */
             lResult = DISP_CHANGE_SUCCESSFUL;
+            gdmStretchedOutput = dmStretchedOutput;
             ExFreePoolWithTag(ppdev->pdmwDev, GDITAG_DEVMODE);
             ppdev->pdmwDev = newDevMode;
 
@@ -3051,6 +3162,33 @@ UserChangeDisplaySettings(
 {
     UNREFERENCED_PARAMETER(lParam);
     return IntChangeDisplaySettings(pustrDevice, pdm, flags, FALSE);
+}
+
+BOOL
+FASTCALL
+UserGetStretchedOutput(
+    _Out_ PLONG pcx,
+    _Out_ PLONG pcy)
+{
+    if (gpmdev == NULL || gpmdev->cDev != 1 || !UserIsStretchedMode(gpmdev->dev[0].ppdev->pdmwDev))
+        return FALSE;
+    ASSERT(gdmStretchedOutput.dmPelsWidth >= gpmdev->dev[0].ppdev->pdmwDev->dmPelsWidth);
+    ASSERT(gdmStretchedOutput.dmPelsHeight >= gpmdev->dev[0].ppdev->pdmwDev->dmPelsHeight);
+    *pcx = gdmStretchedOutput.dmPelsWidth;
+    *pcy = gdmStretchedOutput.dmPelsHeight;
+    return TRUE;
+}
+
+VOID
+FASTCALL
+UserEndStretchedMode(VOID)
+{
+    LONG cx, cy;
+
+    if (!UserGetStretchedOutput(&cx, &cy))
+        return;
+    if (UserChangeDisplaySettings(NULL, &gdmStretchedOutput, 0, NULL) != DISP_CHANGE_SUCCESSFUL)
+        ERR("The mode of the monitor could not be restored\n");
 }
 
 static
@@ -3173,32 +3311,26 @@ UserSharedDisplaySize(
     return *pcx != 0;
 }
 
-/* The first connected display counts as the internal one */
-static LONG
-UserSetSpanningTopology(
-    _In_ UINT32 Topology,
-    _In_ BOOL bApply,
-    _In_ BOOL bStore)
+static ULONG
+UserStoreConnectedDisplays(
+    _Inout_updates_(MULTI_LAYOUT_MAX_DISPLAYS) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ PPDEVOBJ ppdevMain,
+    _In_ BOOL bRemoved)
 {
-    PGRAPHICS_DEVICE apgdOff[MULTI_LAYOUT_MAX_DISPLAYS];
-    STORED_DISPLAY *aStored;
-    PGRAPHICS_DEVICE pGraphicsDevice, pgdMain;
+    PGRAPHICS_DEVICE pGraphicsDevice;
     UNICODE_STRING ustrName;
     PDEVMODEW pdm;
-    PPDEVOBJ ppdev, ppdevMain;
-    ULONG i, cx, cy, cStored = 0, cOff = 0;
-    LONG lRet = ERROR_SUCCESS, lResult, x = 0;
+    PPDEVOBJ ppdev;
+    BOOL bGone;
+    ULONG i;
 
-    ASSERT(gpmdev != NULL);
-    ASSERT(bApply || !bStore);
-    aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
-    if (aStored == NULL)
-        return ERROR_NOT_ENOUGH_MEMORY;
-    ppdevMain = gpmdev->cDev > 1 ? MultiPrimaryDisplay(gpmdev) : gpmdev->ppdevGlobal;
-    EngpUpdateGraphicsDeviceList();
     for (i = 0; cStored < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
     {
         if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
+            continue;
+        (VOID)EngpDisplayLostMonitor(pGraphicsDevice, &bGone);
+        if (!bGone != !bRemoved)
             continue;
         RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
         ppdev = EngpGetPDEV(&ustrName);
@@ -3221,16 +3353,44 @@ UserSetSpanningTopology(
         aStored[cStored].dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
         aStored[cStored++].pGraphicsDevice = pGraphicsDevice;
     }
-    if (cStored == 0 || (cStored == 1 && Topology != SDC_TOPOLOGY_INTERNAL) ||
-        (Topology == SDC_TOPOLOGY_CLONE && !UserSharedDisplaySize(aStored, cStored, &cx, &cy)))
+    return cStored;
+}
+
+/* The first connected display counts as the internal one; one whose device was removed can only leave the desktop */
+static LONG
+UserSetSpanningTopology(
+    _In_ UINT32 Topology,
+    _In_ BOOL bApply,
+    _In_ BOOL bStore)
+{
+    PGRAPHICS_DEVICE apgdOff[MULTI_LAYOUT_MAX_DISPLAYS];
+    STORED_DISPLAY *aStored;
+    PGRAPHICS_DEVICE pgdMain;
+    UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev, ppdevMain;
+    ULONG i, cx, cy, cPresent, cStored, cOff = 0;
+    LONG lRet = ERROR_SUCCESS, lResult, x = 0;
+
+    ASSERT(gpmdev != NULL);
+    ASSERT(bApply || !bStore);
+    aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
+    if (aStored == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    ppdevMain = gpmdev->cDev > 1 ? MultiPrimaryDisplay(gpmdev) : gpmdev->ppdevGlobal;
+    EngpUpdateGraphicsDeviceList();
+    cPresent = UserStoreConnectedDisplays(aStored, 0, ppdevMain, FALSE);
+    cStored = UserStoreConnectedDisplays(aStored, cPresent, ppdevMain, TRUE);
+    ASSERT(cPresent <= cStored);
+    if (cPresent == 0 || (cPresent == 1 && Topology != SDC_TOPOLOGY_INTERNAL) ||
+        (Topology == SDC_TOPOLOGY_CLONE && !UserSharedDisplaySize(aStored, cPresent, &cx, &cy)))
     {
         ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
         return ERROR_GEN_FAILURE;
     }
     for (i = 0; i < cStored; i++)
     {
-        aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == 0 : Topology == SDC_TOPOLOGY_EXTERNAL ? i == 1 : TRUE;
-        if (Topology == SDC_TOPOLOGY_CLONE)
+        aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == 0 : Topology == SDC_TOPOLOGY_EXTERNAL ? i == 1 : i < cPresent;
+        if (Topology == SDC_TOPOLOGY_CLONE && aStored[i].bAttach)
         {
             UserRememberOwnSize(aStored[i].pGraphicsDevice, &aStored[i].dm);
             aStored[i].dm.dmPelsWidth = cx;
@@ -3897,6 +4057,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     if (InterlockedExchange(&gUserDisplayConfigurationPending, 0) == 0)
         return;
 
+    EngpReleaseRemovedGraphicsDevices();
     /* A source that starts driving an output has a display device that may be new to win32k */
     EngpUpdateGraphicsDeviceList();
     /* The mode of one display is set with all the others on the desktop, which fails for one that shows nothing */
@@ -4000,6 +4161,48 @@ UserDisplayNotifyShutdown(
         if (gpFullscreen)
             ERR("Failed to restore display mode!\n");
     }
+}
+
+static
+LONG
+UserChangeSeenDisplaySettings(
+    _In_opt_ PUNICODE_STRING pustrDevice,
+    _Inout_opt_ PDEVMODEW pdm,
+    _In_ DWORD dwflags)
+{
+    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
+    const ULONG cOldBits = ppi->cEmulatedBits;
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    ULONG cBits = 0;
+    LONG lRet;
+
+    if (pdm != NULL && (pdm->dmFields & DM_BITSPERPEL))
+    {
+        if (pdm->dmBitsPerPel == 0)
+            return DISP_CHANGE_BADMODE;
+        pGraphicsDevice = UserFindDisplaySettingsDevice(pustrDevice);
+        if (pdm->dmBitsPerPel == 24 && pGraphicsDevice != NULL && EngpListsOnlyDepth32(pGraphicsDevice))
+        {
+            pdm->dmBitsPerPel = 32;
+        }
+        else if ((pdm->dmBitsPerPel == 16 || pdm->dmBitsPerPel == 8) && UserEmulatesLowDepths(pustrDevice))
+        {
+            if (dwflags & CDS_NORESET)
+                return DISP_CHANGE_BADFLAGS;
+            cBits = pdm->dmBitsPerPel;
+            pdm->dmBitsPerPel = 32;
+        }
+    }
+
+    if (dwflags & (CDS_TEST | CDS_NORESET))
+        return UserChangeDisplaySettings(pustrDevice, pdm, dwflags, NULL);
+
+    /* The windows of this program hear of the new depth even when the display keeps its mode */
+    ppi->cEmulatedBits = cBits;
+    lRet = UserChangeDisplaySettings(pustrDevice, pdm, (cBits | cOldBits) != 0 ? dwflags | CDS_RESET : dwflags, NULL);
+    if (lRet != DISP_CHANGE_SUCCESSFUL)
+        ppi->cEmulatedBits = cOldBits;
+    return lRet;
 }
 
 LONG
@@ -4116,7 +4319,7 @@ NtUserChangeDisplaySettings(
     else if (!(dwflags & CDS_NORESET) && GetW32ThreadInfo()->rpdesk != gpdeskInputDesktop)
         lRet = DISP_CHANGE_FAILED;
     else
-        lRet = UserChangeDisplaySettings(pustrDevice, lpDevMode, dwflags, NULL);
+        lRet = UserChangeSeenDisplaySettings(pustrDevice, lpDevMode, dwflags);
 
     /* Release lock */
     UserLeave();

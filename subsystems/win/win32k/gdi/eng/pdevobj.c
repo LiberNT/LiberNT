@@ -612,10 +612,13 @@ PDEVOBJ_vSwitchDirectDraw(
     pfnDdDynamicModeChange((HDEV)ppdev, (HDEV)ppdev2, 0);
 }
 
+#define PDEV_ENABLE_TRIES 10
+
 VOID
 PDEVOBJ_vEnableDisplay(
     _Inout_ PPDEVOBJ ppdev)
 {
+    ULONG cTries = 0;
     BOOL assertVal;
 
     EngAcquireSemaphore(ppdev->hsemPointer);
@@ -625,15 +628,17 @@ PDEVOBJ_vEnableDisplay(
         return;
     }
 
-    /* Try to enable display until success */
     do
     {
         TRACE("DrvAssertMode(dhpdev %p, TRUE)\n", ppdev->dhpdev);
         assertVal = ppdev->pfn.AssertMode(ppdev->dhpdev, TRUE);
         TRACE("DrvAssertMode(dhpdev %p, TRUE) => %d\n", ppdev->dhpdev, assertVal);
-    } while (!assertVal);
+    } while (!assertVal && ++cTries < PDEV_ENABLE_TRIES);
 
-    ppdev->flFlags &= ~PDEV_DISABLED;
+    if (assertVal)
+        ppdev->flFlags &= ~PDEV_DISABLED;
+    else
+        ERR("PDEV %p stays disabled, its driver did not set the mode\n", ppdev);
     EngReleaseSemaphore(ppdev->hsemPointer);
 }
 
@@ -775,6 +780,7 @@ PDEVOBJ_CreateOrReuse(
     if (!ppdev)
     {
         ERR("failed to allocate a PDEV\n");
+        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -792,8 +798,6 @@ PDEVOBJ_CreateOrReuse(
         if (ppdev->pdmwDev)
         {
             RtlCopyMemory(ppdev->pdmwDev, pdm, pdm->dmSize + pdm->dmDriverExtra);
-            /* FIXME: this must be done in a better way */
-            pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
         }
     }
 
@@ -838,7 +842,6 @@ PDEVOBJ_CreateOrReuse(
     {
         ERR("Failed to enable PDEV!\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -851,7 +854,6 @@ PDEVOBJ_CreateOrReuse(
     {
         ERR("Failed to create surface\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
     SURFACE_ShareUnlockSurface(pSurface);
@@ -861,7 +863,6 @@ PDEVOBJ_CreateOrReuse(
     {
         ERR("Failed to enable DirectDraw\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -872,6 +873,9 @@ PDEVOBJ_CreateOrReuse(
     ppdev->pfnMovePointer = ppdev->pfn.MovePointer;
     if (!ppdev->pfnMovePointer)
         ppdev->pfnMovePointer = EngMovePointer;
+
+    if (ldevtype != LDEV_DEVICE_META)
+        pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
 
     /* Insert the PDEV into the list */
     ppdev->ppdevNext = gppdevList;
@@ -1088,6 +1092,8 @@ PDEVOBJ_bAttachDisplay(
     ASSERT(pmdevOld->cDev != 0);
     ASSERT(bSingle == (ppdevGlobal == pmdevOld->dev[0].ppdev));
     ASSERT(pGraphicsDevice != NULL);
+    for (i = 0; i < pmdevOld->cDev; i++)
+        ASSERT(pmdevOld->dev[i].ppdev->pGraphicsDevice != pGraphicsDevice);
     *pppdevDisplay = NULL;
 
     pmdevNew = ExAllocatePoolZero(PagedPool, sizeof(MDEVOBJ) + (pmdevOld->cDev + 1) * sizeof(MDEVDISPLAY), GDITAG_MDEV);
@@ -1158,6 +1164,7 @@ PDEVOBJ_bAttachDisplay(
 
     if (!bSuccess)
     {
+        pGraphicsDevice->StateFlags &= ~DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
         ExFreePoolWithTag(pmdevNew, GDITAG_MDEV);
         return FALSE;
     }
@@ -1889,7 +1896,22 @@ PDEVOBJ_vVirtualizeDeviceCaps(
     _In_ PPDEVOBJ ppdev,
     _Inout_ PDEVCAPS pDevCaps)
 {
-    if (!(ppdev->flFlags & PDEV_DISPLAY) || !UserDpiIsVirtualCaller())
+    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
+
+    if (!(ppdev->flFlags & PDEV_DISPLAY))
+        return;
+    if (ppi != NULL && ppi->cEmulatedBits != 0)
+    {
+        ASSERT(ppi->cEmulatedBits == 8 || ppi->cEmulatedBits == 16);
+        pDevCaps->ulBitsPixel = ppi->cEmulatedBits;
+        if (ppi->cEmulatedBits == 8)
+        {
+            /* FIXME: bitmaps compatible with the screen keep 32 bits here, Windows gives them 8 */
+            pDevCaps->ulRasterCaps |= RC_PALETTE;
+            pDevCaps->ulSizePalette = 256;
+        }
+    }
+    if (!UserDpiIsVirtualCaller())
         return;
 
     pDevCaps->ulLogPixelsX = USER_SYSTEM_DPI_DEFAULT;

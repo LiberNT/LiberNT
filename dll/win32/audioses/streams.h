@@ -18,6 +18,8 @@ struct stream_request
     REFERENCE_TIME duration;
     REFERENCE_TIME period;
     const WAVEFORMATEX *format;
+    UINT32 session;
+    BOOL priority;
 };
 
 /* With AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED aligned_frames is the next possible size, otherwise 0 */
@@ -46,3 +48,4 @@ void stream_set_volumes(struct audio_stream *stream, float master, const float *
 HRESULT stream_get_mix_format(const GUID *endpoint, EDataFlow flow, WAVEFORMATEXTENSIBLE *format);
 HRESULT stream_get_periods(const GUID *endpoint, EDataFlow flow, REFERENCE_TIME *normal, REFERENCE_TIME *minimum);
 HRESULT stream_supports_format(const GUID *endpoint, EDataFlow flow, AUDCLNT_SHAREMODE share, const WAVEFORMATEX *format);
+BOOL stream_takes_channels(const GUID *endpoint, EDataFlow flow, WORD channels);

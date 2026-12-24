@@ -78,6 +78,7 @@ int main(void)
     Region.owner_process_id = GetCurrentProcessId();
     Region.owner_ready = TRUE;
     Slot->occupied = Slot->started = TRUE;
+    Slot->duck_level = 1.0f;
     Slot->token = Endpoint.event_tokens[0] = Client.token;
     Endpoint.client_events[0] = &Client;
     Slot->capacity_frames = PERIOD;
@@ -104,6 +105,7 @@ int main(void)
     ++Completed;
     retire_completed_chunks(&Endpoint);
     Region.clients[1].occupied = TRUE;
+    Region.clients[1].duck_level = 1.0f;
     Region.clients[1].token = Endpoint.event_tokens[1] = Other.token;
     Region.clients[1].capacity_frames = PERIOD;
     Endpoint.client_events[1] = &Other;

@@ -425,10 +425,10 @@ PsExitSpecialApc(
     _Inout_ PVOID *SystemArgument1,
     _Inout_ PVOID *SystemArgument2)
 {
-    PVOID ExitStatus = *NormalContext;
+    PVOID ExitStatus = *SystemArgument2;
 
+    UNREFERENCED_PARAMETER(NormalContext);
     UNREFERENCED_PARAMETER(SystemArgument1);
-    UNREFERENCED_PARAMETER(SystemArgument2);
 
     PAGED_CODE();
 
@@ -436,7 +436,7 @@ PsExitSpecialApc(
     if (PsIsSystemThread(PsGetCurrentThread()))
         return;
 
-    *NormalRoutine = NULL;
+    ASSERT(*NormalRoutine == NULL);
 
     KeAlertThread(KeGetCurrentThread(), UserMode);
     KeInitializeApc(Apc,
@@ -500,6 +500,8 @@ PspTerminateThreadByPointer(
     _In_ NTSTATUS ExitStatus,
     _In_ BOOLEAN bSelf)
 {
+    /* A user thread's APC is a special one: a wait inside a critical region must not outlast the thread's end */
+    const PKNORMAL_ROUTINE NormalRoutine = PsIsSystemThread(Thread) ? PspExitNormalApc : NULL;
     PKAPC Apc;
 
     PAGED_CODE();
@@ -529,12 +531,12 @@ PspTerminateThreadByPointer(
                     OriginalApcEnvironment,
                     PsExitSpecialApc,
                     PspExitApcRundown,
-                    PspExitNormalApc,
+                    NormalRoutine,
                     KernelMode,
                     (PVOID)(ULONG_PTR)ExitStatus);
 
     /* A thread that no longer takes APCs is already past the point where it could be stopped from ending */
-    if (!KeInsertQueueApc(Apc, Apc, NULL, 2))
+    if (!KeInsertQueueApc(Apc, Apc, (PVOID)(ULONG_PTR)ExitStatus, 2))
     {
         ExFreePoolWithTag(Apc, TAG_PS_APC);
         return STATUS_SUCCESS;
@@ -958,6 +960,8 @@ NtTerminateProcess(
     /* No handle ends every other thread of the caller's process and leaves the caller running */
     EndCaller = (ProcessHandle != NULL) && (Process == THREAD_TO_PROCESS(PsGetCurrentThread()));
     Status = PspTerminateProcessThreads(Process, ExitStatus, FALSE);
+    /* The last thread already took the process through its exit */
+    if (Status == STATUS_NOTHING_TO_TERMINATE && Process->ExitTime.QuadPart != 0) Status = STATUS_PROCESS_IS_TERMINATING;
     ObDereferenceObject(Process);
 
     /* The caller does not come back, so it ends only once this call holds nothing */

@@ -717,10 +717,21 @@ static const struct shaping_font_ops dwrite_font_ops =
 
 struct scriptshaping_cache *fontface_get_shaping_cache(struct dwrite_fontface *fontface)
 {
-    if (fontface->shaping_cache)
-        return fontface->shaping_cache;
+    struct scriptshaping_cache *cache, *installed;
 
-    return fontface->shaping_cache = create_scriptshaping_cache(fontface, &dwrite_font_ops);
+    if ((cache = ReadPointerAcquire((PVOID const volatile *)&fontface->shaping_cache)))
+        return cache;
+
+    if (!(cache = create_scriptshaping_cache(fontface, &dwrite_font_ops)))
+        return NULL;
+
+    if ((installed = InterlockedCompareExchangePointer((void **)&fontface->shaping_cache, cache, NULL)))
+    {
+        release_scriptshaping_cache(cache);
+        return installed;
+    }
+
+    return cache;
 }
 
 static inline struct dwrite_fontface *impl_from_IDWriteFontFace7(IDWriteFontFace7 *iface)
@@ -837,20 +848,37 @@ static HRESULT set_cached_glyph_metrics(struct dwrite_fontface *fontface, UINT16
 
 const void* get_fontface_table(IDWriteFontFace7 *fontface, UINT32 tag, struct dwrite_fonttable *table)
 {
+    struct dwrite_fonttable local = { 0 };
+    const void *data;
     HRESULT hr;
 
-    if (table->data || !table->exists)
-        return table->data;
+    if ((data = ReadPointerAcquire((PVOID const volatile *)&table->data)) || !table->exists)
+        return data;
 
-    table->exists = FALSE;
-    hr = IDWriteFontFace7_TryGetFontTable(fontface, tag, (const void **)&table->data, &table->size, &table->context,
-        &table->exists);
-    if (FAILED(hr) || !table->exists) {
+    hr = IDWriteFontFace7_TryGetFontTable(fontface, tag, (const void **)&local.data, &local.size, &local.context,
+        &local.exists);
+    if (FAILED(hr) || !local.exists)
+    {
         TRACE("Font does not have %s table\n", debugstr_fourcc(tag));
+        table->exists = FALSE;
         return NULL;
     }
 
-    return table->data;
+    AcquireSRWLockExclusive(&dwrite_publish_lock);
+    if (!(data = table->data))
+    {
+        data = local.data;
+        table->size = local.size;
+        table->context = local.context;
+        WritePointerRelease((PVOID volatile *)&table->data, (void *)data);
+        local.data = NULL;
+    }
+    ReleaseSRWLockExclusive(&dwrite_publish_lock);
+
+    if (local.data)
+        IDWriteFontFace7_ReleaseFontTable(fontface, local.context);
+
+    return data;
 }
 
 static void init_font_prop_vec(DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style,
@@ -2612,6 +2640,7 @@ static HRESULT get_font_info_strings(const struct file_stream_desc *stream_desc,
         DWRITE_INFORMATIONAL_STRING_ID stringid, IDWriteLocalizedStrings **strings_cache,
         IDWriteLocalizedStrings **ret, BOOL *exists)
 {
+    IDWriteLocalizedStrings *strings;
     HRESULT hr = S_OK;
 
     *exists = FALSE;
@@ -2623,22 +2652,30 @@ static HRESULT get_font_info_strings(const struct file_stream_desc *stream_desc,
         return S_OK;
     }
 
-    if (!strings_cache[stringid])
+    if (!(strings = ReadPointerAcquire((PVOID const volatile *)&strings_cache[stringid])))
     {
         struct file_stream_desc desc = *stream_desc;
+        IDWriteLocalizedStrings *installed;
 
         if (!desc.stream)
             hr = get_filestream_from_file(file, &desc.stream);
         if (SUCCEEDED(hr))
-            opentype_get_font_info_strings(&desc, stringid, &strings_cache[stringid]);
+            opentype_get_font_info_strings(&desc, stringid, &strings);
 
         if (!stream_desc->stream && desc.stream)
             IDWriteFontFileStream_Release(desc.stream);
+
+        if (strings && (installed = InterlockedCompareExchangePointer((void **)&strings_cache[stringid],
+                strings, NULL)))
+        {
+            IDWriteLocalizedStrings_Release(strings);
+            strings = installed;
+        }
     }
 
-    if (SUCCEEDED(hr) && strings_cache[stringid])
+    if (SUCCEEDED(hr) && strings)
     {
-        hr = clone_localizedstrings(strings_cache[stringid], ret);
+        hr = clone_localizedstrings(strings, ret);
         if (SUCCEEDED(hr))
             *exists = TRUE;
     }

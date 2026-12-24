@@ -285,48 +285,57 @@ library MMDeviceAPILib
     }
 }
 
-cpp_quote("enum __MIDL___MIDL_itf_mmdeviceapi_0000_0008_0002")
-cpp_quote("{")
-cpp_quote("    AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_DEFAULT = 0,")
-cpp_quote("    AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_USER = 1,")
-cpp_quote("    AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_VOLATILE = 2,")
-cpp_quote("    AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_ENUM_COUNT = 3,")
-cpp_quote("};")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("typedef struct IAudioSystemEffectsPropertyChangeNotificationClient IAudioSystemEffectsPropertyChangeNotificationClient;")
-cpp_quote("")
-cpp_quote("typedef struct IAudioSystemEffectsPropertyStore IAudioSystemEffectsPropertyStore;")
-cpp_quote("")
-cpp_quote("struct IAudioSystemEffectsPropertyStoreVtbl")
-cpp_quote("{")
-cpp_quote("    HRESULT (WINAPI *QueryInterface)(IAudioSystemEffectsPropertyStore *, const IID *const , void **);")
-cpp_quote("    ULONG (WINAPI *AddRef)(IAudioSystemEffectsPropertyStore *);")
-cpp_quote("    ULONG (WINAPI *Release)(IAudioSystemEffectsPropertyStore *);")
-cpp_quote("    HRESULT (WINAPI *OpenDefaultPropertyStore)(IAudioSystemEffectsPropertyStore *, DWORD, IPropertyStore **);")
-cpp_quote("    HRESULT (WINAPI *OpenUserPropertyStore)(IAudioSystemEffectsPropertyStore *, DWORD, IPropertyStore **);")
-cpp_quote("    HRESULT (WINAPI *OpenVolatilePropertyStore)(IAudioSystemEffectsPropertyStore *, DWORD, IPropertyStore **);")
-cpp_quote("    HRESULT (WINAPI *ResetUserPropertyStore)(IAudioSystemEffectsPropertyStore *);")
-cpp_quote("    HRESULT (WINAPI *ResetVolatilePropertyStore)(IAudioSystemEffectsPropertyStore *);")
-cpp_quote("    HRESULT (WINAPI *RegisterPropertyChangeNotification)(IAudioSystemEffectsPropertyStore *, IAudioSystemEffectsPropertyChangeNotificationClient *);")
-cpp_quote("    HRESULT (WINAPI *UnregisterPropertyChangeNotification)(IAudioSystemEffectsPropertyStore *, IAudioSystemEffectsPropertyChangeNotificationClient *);")
-cpp_quote("};")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("")
+typedef [v1_enum] enum __MIDL___MIDL_itf_mmdeviceapi_0000_0008_0002
+{
+    AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_DEFAULT = 0,
+    AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_USER,
+    AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_VOLATILE,
+    AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_ENUM_COUNT
+} AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE;
 
+[
+    object,
+    local,
+    uuid(20049d40-56d5-400e-a2ef-385599feed49),
+    nonextensible,
+    pointer_default(unique)
+]
+interface IAudioSystemEffectsPropertyChangeNotificationClient : IUnknown
+{
+    HRESULT OnPropertyChanged(
+        [in] AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE type,
+        [in] const PROPERTYKEY key
+    );
+}
 
-cpp_quote("typedef enum __MIDL___MIDL_itf_mmdeviceapi_0000_0008_0002 AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE;")
-cpp_quote("")
-cpp_quote("struct IAudioSystemEffectsPropertyChangeNotificationClientVtbl")
-cpp_quote("{")
-cpp_quote("    HRESULT (WINAPI *QueryInterface)(IAudioSystemEffectsPropertyChangeNotificationClient *, const IID *const , void **);")
-cpp_quote("    ULONG (WINAPI *AddRef)(IAudioSystemEffectsPropertyChangeNotificationClient *);")
-cpp_quote("    ULONG (WINAPI *Release)(IAudioSystemEffectsPropertyChangeNotificationClient *);")
-cpp_quote("    HRESULT (WINAPI *OnPropertyChanged)(IAudioSystemEffectsPropertyChangeNotificationClient *, AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE, const PROPERTYKEY);")
-cpp_quote("};")
+[
+    object,
+    local,
+    uuid(302ae7f9-d7e0-43e4-971b-1f8293613d2a),
+    nonextensible,
+    pointer_default(unique)
+]
+interface IAudioSystemEffectsPropertyStore : IUnknown
+{
+    HRESULT OpenDefaultPropertyStore(
+        [in] DWORD stgmAccess,
+        [out] IPropertyStore **propStore
+    );
+    HRESULT OpenUserPropertyStore(
+        [in] DWORD stgmAccess,
+        [out] IPropertyStore **propStore
+    );
+    HRESULT OpenVolatilePropertyStore(
+        [in] DWORD stgmAccess,
+        [out] IPropertyStore **propStore
+    );
+    HRESULT ResetUserPropertyStore();
+    HRESULT ResetVolatilePropertyStore();
+    HRESULT RegisterPropertyChangeNotification(
+        [in] IAudioSystemEffectsPropertyChangeNotificationClient *callback
+    );
+    HRESULT UnregisterPropertyChangeNotification(
+        [in] IAudioSystemEffectsPropertyChangeNotificationClient *callback
+    );
+}
 

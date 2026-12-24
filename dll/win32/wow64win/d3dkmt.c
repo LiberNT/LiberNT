@@ -2621,16 +2621,58 @@ NTSTATUS WINAPI wow64_NtCloseCompositionInputSink(UINT *args)
     return NtCloseCompositionInputSink(get_handle(&args));
 }
 
-/* TODO: the 32-bit layout of the description */
 NTSTATUS WINAPI wow64_NtCreateCompositionInputSink(UINT *args)
 {
-    const void *desc = get_ptr(&args);
+    struct
+    {
+        ULONG size;
+        ULONG padding;
+        struct
+        {
+            ULONG type;
+            ULONG window;
+            ULONG64 reserved[5];
+        } targets[5];
+        ULONG64 last;
+    } desc32 = {0};
+    struct
+    {
+        ULONG size;
+        ULONG padding;
+        struct
+        {
+            ULONG type;
+            ULONG padding;
+            ULONG64 window;
+            ULONG64 reserved[5];
+        } targets[5];
+        ULONG64 last;
+    } desc = {0};
+    const void *ptr = get_ptr(&args);
     ULONG *handle32 = get_ptr(&args);
     HANDLE handle = 0;
-    NTSTATUS status = NtCreateCompositionInputSink(desc, handle32 ? &handle : NULL);
+    NTSTATUS status;
+    ULONG i, size;
 
-    if (handle32)
-        *handle32 = HandleToULong(handle);
+    C_ASSERT(FIELD_OFFSET(__typeof__(desc32), targets[4]) == 0xc8);
+    C_ASSERT(sizeof(desc32) == 0x100);
+    C_ASSERT(sizeof(desc) == 0x128);
+
+    if (!ptr || !handle32) return STATUS_INVALID_PARAMETER;
+    size = *(volatile const ULONG *)ptr;
+    if (size != FIELD_OFFSET(__typeof__(desc32), targets[4]) && size != sizeof(desc32)) return STATUS_INVALID_PARAMETER;
+    memcpy(&desc32, ptr, size);
+    *(volatile ULONG *)handle32 = 0;
+
+    desc.size = sizeof(desc);
+    for (i = 0; i < ARRAY_SIZE(desc.targets); i++)
+    {
+        desc.targets[i].type = desc32.targets[i].type;
+        desc.targets[i].window = (LONG)desc32.targets[i].window;
+        memcpy(desc.targets[i].reserved, desc32.targets[i].reserved, sizeof(desc.targets[i].reserved));
+    }
+    desc.last = desc32.last;
+    if (!(status = NtCreateCompositionInputSink(&desc, &handle))) *handle32 = HandleToULong(handle);
     return status;
 }
 

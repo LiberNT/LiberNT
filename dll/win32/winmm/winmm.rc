@@ -136,5 +136,7 @@ IDS_MAPPER_NAME,		"Microsoft Sound Mapper"
 IDS_VOLUME,			"Volume"
 IDS_MASTER_VOLUME,		"Master Volume"
 IDS_MUTE,			"Mute"
+IDS_CDAUDIO_SHORT,		"CDAudio"
+IDS_CDAUDIO,			"CD Audio"
 
 END

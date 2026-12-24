@@ -184,6 +184,9 @@ struct d2d_vertex_buffer
 {
     ID2D1VertexBuffer ID2D1VertexBuffer_iface;
     LONG refcount;
+
+    UINT32 size;
+    BYTE data[];
 };
 
 #endif

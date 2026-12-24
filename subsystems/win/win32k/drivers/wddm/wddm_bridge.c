@@ -134,6 +134,14 @@ DxgkEngQueryRedirectedBltClient(
 
 NTSTATUS
 NTAPI
+DxgkEngQueryWindowScreenRects(
+    _In_ ULONG_PTR WindowHandle,
+    _Out_ RECT *ClientRect,
+    _Out_writes_to_(*RectCount, *RectCount) RECT *Rects,
+    _Inout_ PULONG RectCount);
+
+NTSTATUS
+NTAPI
 DxgkEngCancelRedirectedBltPresent(
     _In_ const DXGKRNL_REDIRECTED_BLT_PRESENT *Present);
 
@@ -829,6 +837,7 @@ WddmBridgeInit(VOID)
         CddInterface.IssueWindowBltTarget = DxgkEngIssueWindowBltTarget;
         CddInterface.CancelWindowBltTarget = DxgkEngCancelWindowBltTarget;
         CddInterface.QueryRedirectedBltClient = DxgkEngQueryRedirectedBltClient;
+        CddInterface.QueryWindowScreenRects = DxgkEngQueryWindowScreenRects;
         Status = WddmBridgeSendIoctlToDevice(
                      DeviceObject,
                      IOCTL_DXGKRNL_REGISTER_WIN32K_CDD_INTERFACE,

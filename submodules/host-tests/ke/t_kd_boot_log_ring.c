@@ -120,7 +120,7 @@ int main(void)
 {
     Start("disk boot", TRUE, "multi(0)disk(0)rdisk(0)partition(2)", "multi(0)disk(0)rdisk(0)partition(2)", 1);
     Start("RAM disk boot, the stick mounts later", FALSE, "ramdisk(0)", "multi(0)disk(0)rdisk(1)partition(1)", 1);
-    Start("no volume and nothing to wait for", FALSE, "multi(0)disk(0)rdisk(0)partition(2)",
-          "multi(0)disk(0)rdisk(0)partition(2)", 0);
+    Start("disk boot, the volume mounts later", FALSE, "multi(0)disk(0)rdisk(0)partition(2)",
+          "multi(0)disk(0)rdisk(0)partition(2)", 1);
     return HOST_CHECK_DONE();
 }

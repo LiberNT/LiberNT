@@ -1880,6 +1880,28 @@ static LRESULT ros_call_next_mouse_hook( INT code, WPARAM wparam, const MOUSEHOO
     return ros_call_next_hook( code, wparam, (LPARAM)&hook, ansi );
 }
 
+static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
+                                    void *result_info, DWORD type, BOOL ansi );
+
+/* The next message hook is called through the message itself, so that what lParam points to is converted */
+static LRESULT ros_call_next_message_hook( ULONG hwnd, UINT msg, ULONG wparam, ULONG lparam,
+                                           const LONG *hook_result, WPARAM same_thread, BOOL ansi )
+{
+    ROS_CLIENTINFO *info = (ROS_CLIENTINFO *)NtCurrentTeb()->Win32ClientInfo;
+    ULONG_PTR flags = info->CI_flags & ROS_CI_CURTHPRHOOK;
+    ULONG_PTR data = info->dwHookData;
+    LRESULT ret = 0;
+
+    if (same_thread) info->CI_flags |= ROS_CI_CURTHPRHOOK;
+    else info->CI_flags &= ~(ULONG_PTR)ROS_CI_CURTHPRHOOK;
+    if (hook_result) info->dwHookData = *hook_result;
+    message_call_32to64( LongToHandle( hwnd ), msg, wparam, lparam, &ret,
+                         hook_result ? ROS_FNID_CALLWNDPROCRET : ROS_FNID_CALLWNDPROC, ansi );
+    info->CI_flags = (info->CI_flags & ~(ULONG_PTR)ROS_CI_CURTHPRHOOK) | flags;
+    info->dwHookData = data;
+    return ret;
+}
+
 NTSTATUS WINAPI wow64_NtUserCallNextHookEx( UINT *args )
 {
     INT code = get_ulong( &args );
@@ -1894,7 +1916,23 @@ NTSTATUS WINAPI wow64_NtUserCallNextHookEx( UINT *args )
     switch ((INT)current + WH_MINHOOK - 1)
     {
     case WH_CALLWNDPROC:
+        {
+            const CWPSTRUCT32 *cwp = lparam32;
+
+            if (!cwp) return 0;
+            return ros_call_next_message_hook( cwp->hwnd, cwp->message, cwp->wParam, cwp->lParam,
+                                               NULL, wparam, ansi );
+        }
+
     case WH_CALLWNDPROCRET:
+        {
+            const CWPRETSTRUCT32 *cwpret = lparam32;
+
+            if (!cwpret) return 0;
+            return ros_call_next_message_hook( cwpret->hwnd, cwpret->message, cwpret->wParam, cwpret->lParam,
+                                               &cwpret->lResult, wparam, ansi );
+        }
+
     case WH_JOURNALRECORD:
     case WH_JOURNALPLAYBACK:
     case WH_DEBUG:
@@ -5146,6 +5184,10 @@ NTSTATUS WINAPI wow64_NtUserSetClassLong( UINT *args )
     INT offset = get_ulong( &args );
     LONG newval = get_ulong( &args );
     BOOL ansi = get_ulong( &args );
+    UNICODE_STRING str;
+
+    if ((offset == GCLP_MENUNAME || offset == GCW_ATOM) && !IS_INTRESOURCE( newval ))
+        return NtUserSetClassLongPtr( hwnd, offset, (ULONG_PTR)unicode_str_32to64( &str, ULongToPtr( newval )), ansi );
 
     return NtUserSetClassLong( hwnd, offset, newval, ansi );
 }
@@ -5156,6 +5198,10 @@ NTSTATUS WINAPI wow64_NtUserSetClassLongPtr( UINT *args )
     INT offset = get_ulong( &args );
     LONG_PTR newval = get_ulong( &args );
     BOOL ansi = get_ulong( &args );
+    UNICODE_STRING str;
+
+    if ((offset == GCLP_MENUNAME || offset == GCW_ATOM) && !IS_INTRESOURCE( newval ))
+        return NtUserSetClassLongPtr( hwnd, offset, (ULONG_PTR)unicode_str_32to64( &str, ULongToPtr( newval )), ansi );
 
     return NtUserSetClassLongPtr( hwnd, offset, newval, ansi );
 }

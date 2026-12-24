@@ -22,6 +22,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 
 #define NATIVE12_MAX_CHAIN_LATENCY 40
+#define NATIVE12_FRAME_LATENCY 3
 #define NATIVE12_SWAPCHAIN_BUFFERS 16
 #define NATIVE12_SWAPCHAIN_TEARING 3
 #define NATIVE12_SWAPCHAIN_SURFACES (NATIVE12_SWAPCHAIN_BUFFERS + NATIVE12_SWAPCHAIN_TEARING)
@@ -51,6 +52,11 @@ static VOID CALLBACK Native12ReleaseCallback(PVOID context, BOOLEAN)
 {
     Native12ReleaseWait *wait = static_cast<Native12ReleaseWait *>(context);
     wait->fence->Signal(wait->value);
+}
+
+static bool Native12Composed()
+{
+    return NtUserCallOneParam(0, DWM_ROUTINE_ISENABLED) != 0;
 }
 
 typedef void (WINAPI *PFN_SET_OUTPUT_OWNED)(IDXGIOutput *, BOOL);
@@ -97,16 +103,22 @@ static DWORD WINAPI Native12ApplyWindowState(void *context)
     return 0;
 }
 
-static void Native12SetWindowState(Native12WindowState *state)
+static HRESULT Native12SetWindowState(Native12WindowState *state)
 {
     if (GetWindowThreadProcessId(state->window, NULL) == GetCurrentThreadId())
     {
         Native12ApplyWindowState(state);
-        return;
+        return S_OK;
     }
     HANDLE thread = CreateThread(NULL, 0, Native12ApplyWindowState, state, 0, NULL);
-    if (thread) CloseHandle(thread);
-    else delete state;
+    if (!thread)
+    {
+        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+        delete state;
+        return hr;
+    }
+    CloseHandle(thread);
+    return S_OK;
 }
 
 class Native12SwapChain;
@@ -245,6 +257,7 @@ public:
     }
 
     HRESULT AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested);
+    HRESULT PaceWindow(UINT interval, UINT flags);
     void ReleaseBuffers();
     HRESULT ChangeMode(IDXGIOutput *output, const DXGI_MODE_DESC &requested);
     void RestoreMode();
@@ -438,12 +451,12 @@ public:
         }
         if (fullscreen)
         {
-            if (FAILED(hr = output->GetDesc(&output_desc))) return hr;
+            if (FAILED(hr = output->GetDesc(&output_desc))) goto failed;
             const RECT &area = output_desc.DesktopCoordinates;
             if (fullscreen_desc.Windowed)
             {
                 if (FAILED(hr = SetupFullscreenWindow(area.left, area.top, area.right - area.left, area.bottom - area.top)))
-                    return hr;
+                    goto failed;
                 fullscreen_focused = GetForegroundWindow() == window;
             }
             else
@@ -455,6 +468,11 @@ public:
         else if (!fullscreen_desc.Windowed) RestoreWindow(&windowed_rect);
         fullscreen_desc.Windowed = !fullscreen;
         return S_OK;
+
+    failed:
+        if (fullscreen_desc.Windowed && (desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH))
+            RestoreMode();
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL *fullscreen, IDXGIOutput **output) override
     {
@@ -909,8 +927,9 @@ HRESULT Native12SwapChain::SetupFullscreenWindow(int x, int y, int width, int he
     state->exstyle = Native12FullscreenExStyle(windowed_exstyle);
     state->set_style = true;
     state->foreground = true;
-    Native12SetWindowState(state);
-    return S_OK;
+    HRESULT hr = Native12SetWindowState(state);
+    if (FAILED(hr)) fullscreen_layout = false;
+    return hr;
 }
 
 void Native12SwapChain::RestoreWindow(const RECT *rect)
@@ -1409,13 +1428,13 @@ HRESULT Native12SwapChain::PublishForeign(UINT slot)
     UINT format = 0;
     HANDLE shared = NULL;
     ULONGLONG update = 0;
-    HRESULT hr = get_surface(window, device->render_luid, NULL, 0, &format, &shared, &update);
-    /* The render adapter cannot make the compositor's window surface: draw the frame into the window instead */
-    if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+    HRESULT hr = Native12Composed() ? get_surface(window, device->render_luid, NULL, 0, &format, &shared, &update)
+            : HRESULT_FROM_WIN32(ERROR_NOT_READY);
+    /* Nothing composes the window, or the render adapter cannot make the compositor's surface for it: draw the frame into the window instead */
+    if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) || hr == HRESULT_FROM_WIN32(ERROR_NOT_READY))
         return WriteWindow(record_readback[slot], records[slot].source_width, records[slot].source_height);
     /* FIXME: DWM composes only visible windows of the presenting process; it drops frames for the others */
-    if (hr == S_FALSE || hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
-            || hr == HRESULT_FROM_WIN32(ERROR_NOT_READY)) return S_OK;
+    if (hr == S_FALSE || hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) return S_OK;
     if (FAILED(hr)) return hr;
     D3DKMT_HANDLE share = static_cast<D3DKMT_HANDLE>(reinterpret_cast<ULONG_PTR>(shared));
     if (share != foreign_share)
@@ -1868,6 +1887,28 @@ HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
     return queue->Wait(release_fences[*surface], release_values[*surface]);
 }
 
+HRESULT Native12SwapChain::PaceWindow(UINT interval, UINT flags)
+{
+    UINT count = 0;
+    HWND target;
+
+    if (composition) return S_OK;
+    AcquireSRWLockExclusive(&lock);
+    target = window;
+    if (flags & DXGI_PRESENT_DO_NOT_WAIT)
+    {
+        if (statistics.QueueFull(target, interval, latency ? latency_max : NATIVE12_FRAME_LATENCY))
+        {
+            ReleaseSRWLockExclusive(&lock);
+            return DXGI_ERROR_WAS_STILL_DRAWING;
+        }
+    }
+    else count = statistics.RefreshesToWait(target, true, interval);
+    ReleaseSRWLockExclusive(&lock);
+    if (count) DxgiWaitVBlanks(target, count);
+    return S_OK;
+}
+
 HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         const DXGI_PRESENT_PARAMETERS *parameters)
 {
@@ -1889,6 +1930,8 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     }
     if (flags & DXGI_PRESENT_TEST) return S_OK;
     if (FAILED(device->removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
+    hr = PaceWindow(interval, flags);
+    if (hr != S_OK) return hr;
 
     AcquireSRWLockExclusive(&lock);
     if (composition && window && !IsWindow(window)) window = NULL;
@@ -1901,7 +1944,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         record.buffer = current;
         record.source_width = source_width;
         record.source_height = source_height;
-        record.foreign = ForeignAdapter();
+        record.foreign = ForeignAdapter() || (!composition && !Native12Composed());
         if (record.foreign) hr = RecordReadBack(slot, current);
         else
         {

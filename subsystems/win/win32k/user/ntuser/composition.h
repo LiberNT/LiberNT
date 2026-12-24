@@ -234,6 +234,13 @@ IntCompositionAdmitRedirectedBltPresent(
     _In_ const DXGKRNL_REDIRECTED_BLT_PRESENT *Present);
 
 NTSTATUS
+IntCompositionQueryWindowScreenRects(
+    _In_ HWND hWnd,
+    _Out_ RECT *ClientRect,
+    _Out_writes_to_(*RectCount, *RectCount) RECT *Rects,
+    _Inout_ PULONG RectCount);
+
+NTSTATUS
 IntCompositionIssueWindowBltTarget(
     _In_ HWND hWnd,
     _Out_ PDXGKRNL_WINDOW_BLT_TARGET Target);
@@ -265,6 +272,7 @@ VOID IntCompositionDamageFromGdi(VOID);
 BOOL IntCompositionIsAttachedProcess(VOID);
 BOOL IntCompositionOwnsWindow(_In_opt_ PWND Window);
 HWND IntCompositionGetGpuOutputWindow(VOID);
+BOOL IntCompositionHasGpuOutput(VOID);
 NTSTATUS D3dkmtQueryDisplayDeviceSource(_In_ PCWSTR DeviceName,
                                         _Out_ LUID *AdapterLuid,
                                         _Out_ ULONG *VidPnSourceId);

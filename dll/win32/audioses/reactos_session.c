@@ -26,7 +26,7 @@
 #include "reactos_capture_engine.h"
 
 #define SESSION_REGISTRY_MAGIC 0x53534152 /* RASS */
-#define SESSION_REGISTRY_VERSION 3
+#define SESSION_REGISTRY_VERSION 4
 #define SESSION_REGISTRY_CAPACITY 128
 
 static WCHAR audio_namespace[24] = L"Local\\";
@@ -65,6 +65,8 @@ struct shared_audio_session
     volatile LONG peak_bits;
     volatile LONG peak_tick;
     BOOL no_persist;
+    volatile LONG in_call;
+    float call_level;
 };
 
 struct shared_audio_session_registry
@@ -148,7 +150,7 @@ static BOOL WINAPI initialize_registry(INIT_ONCE *once, void *parameter,
     /* The audio service runs at low integrity.  Keep the registry local to
      * the logon session, but make its mutex and mapping writable by both the
      * sandboxed producer and the medium-integrity volume mixer. */
-    swprintf(registry_name, ARRAYSIZE(registry_name), L"%sLiberNT.CoreAudio.SessionRegistry.v3", reactos_audio_namespace());
+    swprintf(registry_name, ARRAYSIZE(registry_name), L"%sLiberNT.CoreAudio.SessionRegistry.v4", reactos_audio_namespace());
     swprintf(mutex_name, ARRAYSIZE(mutex_name), L"%s.Lock", registry_name);
     registry_mutex = CreateMutexW(&attributes, FALSE, mutex_name);
     if (!registry_mutex)
@@ -545,6 +547,7 @@ HRESULT reactos_audio_session_register_flags(
     GUID effective_guid;
     DWORD process_id = GetCurrentProcessId();
     UINT32 i, channel_count;
+    BOOL fresh = FALSE;
     HRESULT hr;
 
     if (!device || !id || !snapshot)
@@ -617,6 +620,7 @@ HRESULT reactos_audio_session_register_flags(
         session->generation = 2;
         MemoryBarrier();
         InterlockedExchange(&session->occupied, TRUE);
+        fresh = TRUE;
     }
 
     channel_count = min(channels, REACTOS_AUDIO_SESSION_MAX_CHANNELS);
@@ -632,6 +636,7 @@ HRESULT reactos_audio_session_register_flags(
     ZeroMemory(snapshot, sizeof(*snapshot));
     copy_record_snapshot(session, snapshot);
     snapshot->generation = session->generation;
+    snapshot->fresh = fresh;
     unlock_registry();
     return S_OK;
 }
@@ -760,6 +765,26 @@ HRESULT reactos_audio_session_read(
     }
     unlock_registry();
     return hr;
+}
+
+HRESULT reactos_audio_session_set_grouping(
+    const struct reactos_audio_session_id *id, const GUID *grouping)
+{
+    struct shared_audio_session *session;
+    HRESULT hr;
+
+    if (FAILED(hr = ensure_registry()))
+        return hr;
+    if (!lock_registry())
+        return HRESULT_FROM_WIN32(GetLastError());
+    if ((session = find_record_locked(id)))
+    {
+        begin_record_update(session);
+        session->grouping_param = *grouping;
+        finish_record_update(session);
+    }
+    unlock_registry();
+    return session ? S_OK : AUDCLNT_E_DEVICE_INVALIDATED;
 }
 
 HRESULT reactos_audio_session_set_master(
@@ -922,6 +947,54 @@ HRESULT reactos_audio_session_set_state(
     }
     unlock_registry();
     return S_OK;
+}
+
+HRESULT reactos_audio_session_set_call(
+    const struct reactos_audio_session_id *id, BOOL in_call, float level, UINT32 *call_count)
+{
+    struct shared_audio_session *session;
+    UINT32 i;
+    HRESULT hr;
+
+    *call_count = 0;
+    if (FAILED(hr = ensure_registry()))
+        return hr;
+    if (!lock_registry())
+        return HRESULT_FROM_WIN32(GetLastError());
+    remove_stale_records();
+    if (!(session = find_record_locked(id)))
+    {
+        unlock_registry();
+        return AUDCLNT_E_DEVICE_INVALIDATED;
+    }
+    session->call_level = level;
+    WriteRelease(&session->in_call, in_call);
+    for (i = 0; i < SESSION_REGISTRY_CAPACITY; ++i)
+    {
+        if (registry->sessions[i].occupied && registry->sessions[i].in_call)
+            ++*call_count;
+    }
+    unlock_registry();
+    return S_OK;
+}
+
+float reactos_audio_session_duck_level(UINT32 slot)
+{
+    float level = 1.0f;
+    UINT32 i;
+
+    if (slot >= SESSION_REGISTRY_CAPACITY || FAILED(ensure_registry()) || ReadAcquire(&registry->sessions[slot].in_call))
+        return level;
+    for (i = 0; i < SESSION_REGISTRY_CAPACITY; ++i)
+    {
+        const struct shared_audio_session *session = &registry->sessions[i];
+
+        /* A program that died in a call leaves its record until the next enumeration */
+        if (ReadAcquire(&session->in_call) && ReadAcquire(&session->occupied) && session->call_level < level &&
+            record_process_is_alive(session))
+            level = max(session->call_level, 0.0f);
+    }
+    return level;
 }
 
 void reactos_audio_sessions_shutdown(void)

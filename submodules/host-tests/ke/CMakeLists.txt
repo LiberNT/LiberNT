@@ -314,3 +314,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(ke_arm_startup_root PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     add_test(NAME ke.arm_startup_root COMMAND ke_arm_startup_root)
 endif()
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ke.boot_log COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/boot-log-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME ke.amd64_interrupt COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/amd64-interrupt-test.py
+        --source ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/amd64/interrupt.c --cc ${CMAKE_C_COMPILER})
+    add_test(NAME ke.process_group_query COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/process-group-query-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/process_create_failure.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ps/psprocess.c
+    FUNCTIONS PspAllocateProcess)
+add_executable(ke_process_create_failure t_process_create_failure.c ${CMAKE_CURRENT_BINARY_DIR}/process_create_failure.h)
+target_compile_options(ke_process_create_failure PRIVATE -std=gnu11 -g -Wall -Wextra)
+target_include_directories(ke_process_create_failure PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.process_create_failure COMMAND ke_process_create_failure)

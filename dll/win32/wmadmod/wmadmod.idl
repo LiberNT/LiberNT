@@ -1,0 +1,14 @@
+/*
+ * PROJECT:     LiberNT Windows Media Audio decoder
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     COM class of the decoder
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma makedep register
+
+[
+    threading(both),
+    uuid(2eeb4adf-4578-4d10-bca7-bb955f56320a)
+]
+coclass CWMADecMediaObject { interface IMediaObject; }

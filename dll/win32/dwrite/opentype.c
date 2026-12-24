@@ -2016,6 +2016,9 @@ static int __cdecl cmap_header_compare(const void *a, const void *b)
     return 0;
 }
 
+/* Guards only the publication of lazily read font data, never a call to a font file loader. */
+SRWLOCK dwrite_publish_lock = SRWLOCK_INIT;
+
 void dwrite_cmap_init(struct dwrite_cmap *cmap, IDWriteFontFile *file, unsigned int face_index,
         DWRITE_FONT_FACE_TYPE face_type)
 {
@@ -2033,15 +2036,29 @@ void dwrite_cmap_init(struct dwrite_cmap *cmap, IDWriteFontFile *file, unsigned 
     };
     const struct cmap_encoding_record *records, *found_record = NULL;
     unsigned int length, offset, format, count, f, i, num_records;
+    struct dwrite_cmap *shared = cmap, local = { 0 };
     struct file_stream_desc stream_desc;
     struct dwrite_fonttable table;
     const UINT16 *pair = NULL;
     HRESULT hr;
 
-    if (cmap->data) return;
+    if (ReadPointerAcquire((PVOID const volatile *)&shared->data)) return;
+
+    cmap = &local;
 
     /* For fontface stream is already available and preset. */
-    if (!cmap->stream && FAILED(hr = get_filestream_from_file(file, &cmap->stream)))
+    if (file)
+    {
+        hr = get_filestream_from_file(file, &cmap->stream);
+    }
+    else
+    {
+        cmap->stream = shared->stream;
+        IDWriteFontFileStream_AddRef(cmap->stream);
+        hr = S_OK;
+    }
+
+    if (FAILED(hr))
     {
         WARN("Failed to get file stream, hr %#lx.\n", hr);
         goto failed;
@@ -2154,10 +2171,26 @@ failed:
     if (!cmap->data)
     {
         /* Dummy implementation, returns 0 unconditionally. */
-        cmap->data = cmap;
+        cmap->data = shared;
         cmap->get_glyph = opentype_cmap_dummy_get_glyph;
         cmap->get_ranges = opentype_cmap_dummy_get_ranges;
     }
+
+    AcquireSRWLockExclusive(&dwrite_publish_lock);
+    if (!shared->data)
+    {
+        const void *data = cmap->data;
+        IDWriteFontFileStream *preset = shared->stream;
+
+        cmap->data = NULL;
+        *shared = *cmap;
+        WritePointerRelease((PVOID volatile *)&shared->data, (void *)data);
+        memset(cmap, 0, sizeof(*cmap));
+        cmap->stream = preset;
+    }
+    ReleaseSRWLockExclusive(&dwrite_publish_lock);
+
+    dwrite_cmap_release(cmap);
 }
 
 void dwrite_cmap_release(struct dwrite_cmap *cmap)
@@ -8246,12 +8279,9 @@ BOOL opentype_has_vertical_variants(struct dwrite_fontface *fontface)
 
     free(lookups.lookups);
 
-    if (count)
-        fontface->flags |= FONTFACE_VERTICAL_VARIANTS;
-    else
-        fontface->flags |= FONTFACE_NO_VERTICAL_VARIANTS;
+    InterlockedOr((LONG *)&fontface->flags, count ? FONTFACE_VERTICAL_VARIANTS : FONTFACE_NO_VERTICAL_VARIANTS);
 
-    return !!(fontface->flags & FONTFACE_VERTICAL_VARIANTS);
+    return !!count;
 }
 
 HRESULT opentype_get_vertical_glyph_variants(struct dwrite_fontface *fontface, unsigned int glyph_count,
@@ -8316,21 +8346,22 @@ BOOL opentype_has_kerning_pairs(struct dwrite_fontface *fontface)
     const struct kern_subtable_header *subtable;
     struct file_stream_desc stream_desc;
     const struct kern_header *header;
-    unsigned int offset, count, i;
+    struct dwrite_fonttable kern;
+    unsigned int offset, count, flags, i;
+    BOOL has_pairs = FALSE;
 
-    if (fontface->flags & (FONTFACE_KERNING_PAIRS | FONTFACE_NO_KERNING_PAIRS))
-        return !!(fontface->flags & FONTFACE_KERNING_PAIRS);
-
-    fontface->flags |= FONTFACE_NO_KERNING_PAIRS;
+    flags = ReadAcquire((LONG const volatile *)&fontface->flags);
+    if (flags & (FONTFACE_KERNING_PAIRS | FONTFACE_NO_KERNING_PAIRS))
+        return !!(flags & FONTFACE_KERNING_PAIRS);
 
     stream_desc.stream = fontface->stream;
     stream_desc.face_type = fontface->type;
     stream_desc.face_index = fontface->index;
 
-    opentype_get_font_table(&stream_desc, MS_KERN_TAG, &fontface->kern);
-    if (fontface->kern.exists)
+    opentype_get_font_table(&stream_desc, MS_KERN_TAG, &kern);
+    if (kern.exists)
     {
-        if ((header = table_read_ensure(&fontface->kern, 0, sizeof(*header))))
+        if ((header = table_read_ensure(&kern, 0, sizeof(*header))))
         {
             count = GET_BE_WORD(header->table_count);
             offset = sizeof(*header);
@@ -8341,13 +8372,12 @@ BOOL opentype_has_kerning_pairs(struct dwrite_fontface *fontface)
             /* Check for presence of format 0 subtable with horizontal coverage. */
             for (i = 0; i < count; ++i)
             {
-                if (!(subtable = table_read_ensure(&fontface->kern, offset, sizeof(*subtable))))
+                if (!(subtable = table_read_ensure(&kern, offset, sizeof(*subtable))))
                     break;
 
                 if (subtable->version == 0 && GET_BE_WORD(subtable->coverage) & 1)
                 {
-                    fontface->flags &= ~FONTFACE_NO_KERNING_PAIRS;
-                    fontface->flags |= FONTFACE_KERNING_PAIRS;
+                    has_pairs = TRUE;
                     break;
                 }
 
@@ -8356,10 +8386,19 @@ BOOL opentype_has_kerning_pairs(struct dwrite_fontface *fontface)
         }
     }
 
-    if (fontface->flags & FONTFACE_NO_KERNING_PAIRS && fontface->kern.data)
-        IDWriteFontFileStream_ReleaseFileFragment(stream_desc.stream, fontface->kern.context);
+    AcquireSRWLockExclusive(&dwrite_publish_lock);
+    if (has_pairs && !(fontface->flags & FONTFACE_KERNING_PAIRS))
+    {
+        fontface->kern = kern;
+        kern.data = NULL;
+    }
+    InterlockedOr((LONG *)&fontface->flags, has_pairs ? FONTFACE_KERNING_PAIRS : FONTFACE_NO_KERNING_PAIRS);
+    ReleaseSRWLockExclusive(&dwrite_publish_lock);
 
-    return !!(fontface->flags & FONTFACE_KERNING_PAIRS);
+    if (kern.data)
+        IDWriteFontFileStream_ReleaseFileFragment(stream_desc.stream, kern.context);
+
+    return has_pairs;
 }
 
 struct kern_format0_compare_key

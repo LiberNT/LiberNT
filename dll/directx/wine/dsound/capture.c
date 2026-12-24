@@ -300,7 +300,7 @@ static HRESULT WINAPI IDirectSoundCaptureBufferImpl_GetCaps(IDirectSoundCaptureB
     }
 
     lpDSCBCaps->dwSize = sizeof(DSCBCAPS);
-    lpDSCBCaps->dwFlags = This->flags;
+    lpDSCBCaps->dwFlags = This->pdscbd->dwFlags;
     lpDSCBCaps->dwBufferBytes = This->pdscbd->dwBufferBytes;
     lpDSCBCaps->dwReserved = 0;
 
@@ -688,6 +688,7 @@ static HRESULT IDirectSoundCaptureBufferImpl_Create(
     if ( ((lpcDSCBufferDesc->dwSize != sizeof(DSCBUFFERDESC)) &&
           (lpcDSCBufferDesc->dwSize != sizeof(DSCBUFFERDESC1))) ||
         (lpcDSCBufferDesc->dwBufferBytes == 0) ||
+        (lpcDSCBufferDesc->dwFlags & ~(DSCBCAPS_WAVEMAPPED | DSCBCAPS_CTRLFX)) ||
         (lpcDSCBufferDesc->lpwfxFormat == NULL) ) { /* FIXME: DSERR_BADFORMAT ? */
 	WARN("invalid lpcDSCBufferDesc\n");
 	return DSERR_INVALIDPARAM;
@@ -1019,7 +1020,7 @@ static HRESULT DirectSoundCaptureDevice_Initialize(
 
     device->mmdevice = mmdevice;
 
-    device->drvcaps.dwFlags = 0;
+    device->drvcaps.dwFlags = DSCCAPS_MULTIPLECAPTURE;
 
     device->drvcaps.dwFormats = 0;
     device->drvcaps.dwChannels = 0;
@@ -1191,6 +1192,11 @@ static HRESULT WINAPI IDirectSoundCaptureImpl_CreateCaptureBuffer(IDirectSoundCa
     if (lplpDSCaptureBuffer == NULL) {
 	WARN("invalid parameter: lplpDSCaptureBuffer == NULL\n");
 	return DSERR_INVALIDPARAM;
+    }
+
+    if ((lpcDSCBufferDesc->dwFlags & DSCBCAPS_CTRLFX) && !This->has_dsc8) {
+	WARN("capture effects need IDirectSoundCapture8\n");
+	return DSERR_DS8_REQUIRED;
     }
 
     /* FIXME: We can only have one buffer so what do we do here? */

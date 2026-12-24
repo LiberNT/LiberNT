@@ -1411,7 +1411,24 @@ void gl_copy_context( const GLcontext *src, GLcontext *dst, GLuint mask )
       MEMCPY( &dst->Stencil, &src->Stencil, sizeof(struct gl_stencil_attrib) );
    }
    if (mask & GL_TEXTURE_BIT) {
+      /* The texture objects belong to their context, which binds its own of the same names */
+      struct gl_texture_attrib own = dst->Texture;
+
       MEMCPY( &dst->Texture, &src->Texture, sizeof(struct gl_texture_attrib) );
+      dst->Texture.Current1D = own.Current1D;
+      dst->Texture.Current2D = own.Current2D;
+      dst->Texture.Current3D = own.Current3D;
+      dst->Texture.Current = own.Current;
+      dst->Texture.Default1D = own.Default1D;
+      dst->Texture.Default2D = own.Default2D;
+      dst->Texture.Default3D = own.Default3D;
+      dst->Texture.Proxy1D = own.Proxy1D;
+      dst->Texture.Proxy2D = own.Proxy2D;
+      dst->Texture.Proxy3D = own.Proxy3D;
+      dst->Texture.AnyDirty = GL_TRUE;
+      gl_BindTexture( dst, GL_TEXTURE_1D, src->Texture.Current1D->Name );
+      gl_BindTexture( dst, GL_TEXTURE_2D, src->Texture.Current2D->Name );
+      gl_BindTexture( dst, GL_TEXTURE_3D, src->Texture.Current3D->Name );
    }
    if (mask & GL_TRANSFORM_BIT) {
       MEMCPY( &dst->Transform, &src->Transform, sizeof(struct gl_transform_attrib) );
@@ -1419,6 +1436,7 @@ void gl_copy_context( const GLcontext *src, GLcontext *dst, GLuint mask )
    if (mask & GL_VIEWPORT_BIT) {
       MEMCPY( &dst->Viewport, &src->Viewport, sizeof(struct gl_viewport_attrib) );
    }
+   dst->NewState = NEW_ALL;
 }
 
 

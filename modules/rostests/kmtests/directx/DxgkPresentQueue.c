@@ -921,6 +921,64 @@ TestGdiCommandDdi(VOID)
     }
 }
 
+static VOID
+TestClipToScreen(VOID)
+{
+    static const RECT Screen = { 0, 0, 1000, 800 };
+    static const struct
+    {
+        RECT Source, Destination;
+        RECT Rects[2];
+        ULONG RectCount;
+        BOOLEAN Shown;
+        RECT ClippedSource, ClippedDestination;
+        RECT ClippedRects[2];
+        ULONG ClippedCount;
+    } Cases[] =
+    {
+        { { MINLONG, MINLONG, MAXLONG, MAXLONG }, { MINLONG, MINLONG, MAXLONG, MAXLONG },
+          { { MINLONG, MINLONG, MAXLONG, MAXLONG } }, 1,
+          TRUE, { 0, 0, 1000, 800 }, { 0, 0, 1000, 800 }, { { 0, 0, 1000, 800 } }, 1 },
+        { { MINLONG, MINLONG, MAXLONG, MAXLONG }, { MINLONG, MINLONG, MAXLONG - 1, MAXLONG - 1 },
+          { { MINLONG, MINLONG, MAXLONG, MAXLONG } }, 1,
+          TRUE, { 0, 0, 1001, 801 }, { 0, 0, 1000, 800 }, { { 0, 0, 1000, 800 } }, 1 },
+        { { 0, 0, 200, 100 }, { 100, 50, 300, 150 }, { { 100, 50, 300, 120 }, { 100, 120, 250, 150 } }, 2,
+          TRUE, { 0, 0, 200, 100 }, { 100, 50, 300, 150 }, { { 100, 50, 300, 120 }, { 100, 120, 250, 150 } }, 2 },
+        { { 0, 0, 200, 100 }, { -50, -20, 150, 80 }, { { 0, 0, 150, 80 } }, 1,
+          TRUE, { 50, 20, 200, 100 }, { 0, 0, 150, 80 }, { { 0, 0, 150, 80 } }, 1 },
+        { { 10, 10, 210, 110 }, { 900, 750, 1100, 850 }, { { 900, 750, 1000, 800 } }, 1,
+          TRUE, { 10, 10, 110, 60 }, { 900, 750, 1000, 800 }, { { 900, 750, 1000, 800 } }, 1 },
+        { { 0, 0, 100, 100 }, { -100, 0, 100, 200 }, { { 0, 0, 100, 200 } }, 1,
+          TRUE, { 50, 0, 100, 100 }, { 0, 0, 100, 200 }, { { 0, 0, 100, 200 } }, 1 },
+        { { 0, 0, 100, 100 }, { 0, 0, 100, 100 }, { { 200, 200, 300, 300 }, { 50, 50, 150, 150 } }, 2,
+          TRUE, { 0, 0, 100, 100 }, { 0, 0, 100, 100 }, { { 50, 50, 100, 100 } }, 1 },
+        { { 0, 0, 100, 100 }, { 0, 0, 100, 100 }, { { 0 } }, 0, FALSE },
+        { { 0, 0, 100, 100 }, { 1000, 0, 1100, 100 }, { { 1000, 0, 1100, 100 } }, 1, FALSE },
+        { { 0, 0, 0, 100 }, { 0, 0, 100, 100 }, { { 0, 0, 100, 100 } }, 1, FALSE },
+        { { 0, 0, 100, 100 }, { 100, 100, 0, 0 }, { { 0, 0, 100, 100 } }, 1, FALSE },
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); ++Index)
+    {
+        RECT Source = Cases[Index].Source, Destination = Cases[Index].Destination;
+        RECT Rects[2] = { Cases[Index].Rects[0], Cases[Index].Rects[1] };
+        ULONG RectCount = Cases[Index].RectCount;
+
+        ok(DxgkPresentCoreClipToScreen(&Source, &Destination, &Screen, Rects, &RectCount) == Cases[Index].Shown,
+           "case %lu\n", Index);
+        if (!Cases[Index].Shown)
+            continue;
+        ok(DxgkPresentCoreRectEqual(&Source, &Cases[Index].ClippedSource), "case %lu source (%ld,%ld)-(%ld,%ld)\n",
+           Index, Source.left, Source.top, Source.right, Source.bottom);
+        ok(DxgkPresentCoreRectEqual(&Destination, &Cases[Index].ClippedDestination), "case %lu destination (%ld,%ld)-(%ld,%ld)\n",
+           Index, Destination.left, Destination.top, Destination.right, Destination.bottom);
+        ok_eq_ulong(RectCount, Cases[Index].ClippedCount);
+        ok(RtlEqualMemory(Rects, Cases[Index].ClippedRects, Cases[Index].ClippedCount * sizeof(Rects[0])),
+           "case %lu rectangles\n", Index);
+    }
+}
+
 static
 VOID
 TestFlipWaitStatus(VOID)
@@ -988,6 +1046,7 @@ START_TEST(DxgkPresentQueue)
     ULONG Index;
 
     TestGdiCommandDdi();
+    TestClipToScreen();
     TestVBlankWaitResult();
     TestCrossAdapterPresent();
     TestAdapterStartDeferral();

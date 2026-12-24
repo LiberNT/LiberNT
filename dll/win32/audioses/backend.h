@@ -94,6 +94,7 @@ struct reactos_audio_session_snapshot
     WCHAR icon_path[MAX_PATH];
     float peak;
     DWORD peak_tick;
+    BOOL fresh;
 };
 
 HRESULT reactos_audio_session_register(IMMDevice *device, const GUID *session_guid, UINT32 channels,
@@ -104,6 +105,7 @@ HRESULT reactos_audio_session_enumerate(IMMDevice *device, struct reactos_audio_
 HRESULT reactos_audio_session_read(const struct reactos_audio_session_id *id, LONG known_generation,
                                    struct reactos_audio_session_snapshot *snapshot);
 HRESULT reactos_audio_session_set_strings(const struct reactos_audio_session_id *id, const WCHAR *display_name, const WCHAR *icon_path);
+HRESULT reactos_audio_session_set_grouping(const struct reactos_audio_session_id *id, const GUID *grouping);
 HRESULT reactos_audio_session_set_master(const struct reactos_audio_session_id *id, float level);
 HRESULT reactos_audio_session_set_mute(const struct reactos_audio_session_id *id, BOOL mute);
 HRESULT reactos_audio_session_set_channel(const struct reactos_audio_session_id *id, UINT32 channel, float level);
@@ -112,4 +114,36 @@ HRESULT reactos_audio_session_set_peak(const struct reactos_audio_session_id *id
 HRESULT reactos_audio_session_read_peak(const struct reactos_audio_session_id *id, float *peak, DWORD *tick);
 HRESULT reactos_audio_session_max_peak(IMMDevice *device, float *peak);
 HRESULT reactos_audio_session_set_state(const struct reactos_audio_session_id *id, AudioSessionState state);
+HRESULT reactos_audio_session_set_call(const struct reactos_audio_session_id *id, BOOL in_call, float level, UINT32 *call_count);
 void reactos_audio_sessions_shutdown(void);
+
+enum session_event_kind
+{
+    SESSION_CREATED, NAME_CHANGED, ICON_CHANGED, VOLUME_CHANGED, CHANNELS_CHANGED, GROUPING_CHANGED, STATE_CHANGED
+};
+
+struct shared_session_event
+{
+    enum session_event_kind kind;
+    struct reactos_audio_session_id id;
+    WCHAR endpoint[64];
+    WCHAR text[MAX_PATH];
+    float master;
+    BOOL mute;
+    UINT32 levels;
+    float channel_levels[REACTOS_AUDIO_SESSION_MAX_CHANNELS];
+    DWORD channel;
+    AudioSessionState state;
+    GUID grouping;
+    GUID context;
+    BOOL has_context;
+};
+
+void session_deliver_event(const struct shared_session_event *event);
+
+HRESULT duck_notify_register(void *owner, IAudioVolumeDuckNotification *notification);
+HRESULT duck_notify_unregister(void *owner, IAudioVolumeDuckNotification *notification);
+void duck_notify_unregister_all(void *owner);
+void duck_notify_announce(const WCHAR *session, UINT32 call_count);
+HRESULT session_notify_listen(void);
+void session_notify_announce(const struct shared_session_event *event);

@@ -477,6 +477,64 @@ ApicExtendedModeUsable(VOID)
     return TRUE;
 }
 
+extern VOID HalpInterruptLocalErrorService(VOID);
+
+static
+ULONG
+ApicReadLocalErrorStatus(VOID)
+{
+    ApicWrite(APIC_ESR, 0);
+    return ApicRead(APIC_ESR);
+}
+
+static
+ULONG
+ApicInitializeLocalErrorInterrupt(VOID)
+{
+    LVT_REGISTER LvtEntry;
+    ULONG ErrorStatus;
+
+    LvtEntry.Long = 0;
+    LvtEntry.Mask = 1;
+    ApicWrite(APIC_ERRLVTR, LvtEntry.Long);
+
+    KeRegisterInterruptHandler(APIC_ERROR_VECTOR, HalpInterruptLocalErrorService);
+    ErrorStatus = ApicReadLocalErrorStatus();
+
+    LvtEntry.Long = 0;
+    LvtEntry.Vector = APIC_ERROR_VECTOR;
+    LvtEntry.MessageType = APIC_MT_Fixed;
+    LvtEntry.TriggerMode = APIC_TGM_Edge;
+    LvtEntry.Mask = 0;
+    ApicWrite(APIC_ERRLVTR, LvtEntry.Long);
+
+    return ErrorStatus;
+}
+
+VOID
+FASTCALL
+HalpInterruptLocalErrorServiceHandler(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    ULONG ErrorStatus;
+    KIRQL OldIrql;
+
+    KiEnterInterruptTrap(TrapFrame);
+#ifdef _M_AMD64
+    TrapFrame->ErrorCode = 0xc10c4;
+#endif
+
+    OldIrql = ApicGetCurrentIrql();
+    ASSERT(OldIrql < IPI_LEVEL);
+    ApicRaiseIrql(IPI_LEVEL);
+
+    ErrorStatus = ApicReadLocalErrorStatus();
+    if (ErrorStatus != 0)
+        DPRINT1("APIC: CPU %lu local error 0x%08lx\n", KeGetCurrentPrcb()->Number, ErrorStatus);
+
+    KiEndInterrupt(OldIrql, TrapFrame);
+}
+
 VOID
 NTAPI
 ApicInitializeLocalApic(ULONG Cpu)
@@ -484,6 +542,7 @@ ApicInitializeLocalApic(ULONG Cpu)
     APIC_BASE_ADDRESS_REGISTER BaseRegister;
     APIC_SPURIOUS_INERRUPT_REGISTER SpIntRegister;
     LVT_REGISTER LvtEntry;
+    ULONG ErrorStatus;
 
     if (Cpu == 0)
     {
@@ -531,6 +590,10 @@ ApicInitializeLocalApic(ULONG Cpu)
         BaseRegister.ExtendedMode = 1;
         __writemsr(MSR_APIC_BASE, BaseRegister.LongLong);
     }
+
+    ErrorStatus = ApicInitializeLocalErrorInterrupt();
+    if (ErrorStatus != 0)
+        DPRINT1("APIC: CPU %lu local error before initialization 0x%08lx\n", Cpu, ErrorStatus);
 
     /* Set spurious vector and SoftwareEnable to 1 */
     SpIntRegister.Long = ApicRead(APIC_SIVR);
@@ -590,12 +653,6 @@ ApicInitializeLocalApic(ULONG Cpu)
     LvtEntry.MessageType = APIC_MT_NMI;
     LvtEntry.TriggerMode = APIC_TGM_Level;
     ApicWrite(APIC_LINT1, LvtEntry.Long);
-
-    /* Enable error LVTR */
-    LvtEntry.Vector = APIC_ERROR_VECTOR;
-    LvtEntry.MessageType = APIC_MT_Fixed;
-    LvtEntry.TriggerMode = APIC_TGM_Edge;
-    ApicWrite(APIC_ERRLVTR, LvtEntry.Long);
 
     /* Set the IRQL from the PCR */
     ApicSetIrql(KeGetPcr()->Irql);

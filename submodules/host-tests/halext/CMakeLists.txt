@@ -96,3 +96,9 @@ target_compile_options(halext_real_time_clock PRIVATE -std=gnu11 -g -Wall -Wextr
 target_link_options(halext_real_time_clock PRIVATE -fsanitize=address,undefined)
 target_include_directories(halext_real_time_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME halext.real_time_clock COMMAND halext_real_time_clock)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME halext.apic_error_vector COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/apic-error-vector-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()

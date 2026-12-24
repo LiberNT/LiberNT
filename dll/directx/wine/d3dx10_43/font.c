@@ -21,10 +21,11 @@
 #include <assert.h>
 #include <stdint.h>
 #include "d3dx10.h"
-#include "usp10.h"
 
 #include "wine/debug.h"
 #include "wine/rbtree.h"
+
+#include "text_layout.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3dx);
 
@@ -595,137 +596,6 @@ static INT WINAPI d3dx_font_DrawTextA(ID3DX10Font *iface, ID3DX10Sprite *sprite,
     return ret;
 }
 
-static void word_break(HDC hdc, const WCHAR *str, unsigned int *str_len,
-        unsigned int chars_fit, unsigned int *chars_used, SIZE *size)
-{
-    SCRIPT_LOGATTR *sla;
-    SCRIPT_ANALYSIS sa;
-    unsigned int i;
-
-    *chars_used = 0;
-
-    if (!(sla = malloc(*str_len * sizeof(*sla))))
-        return;
-
-    memset(&sa, 0, sizeof(sa));
-    sa.eScript = SCRIPT_UNDEFINED;
-
-    ScriptBreak(str, *str_len, &sa, sla);
-
-    i = chars_fit;
-    while (i > 0 && !sla[i].fSoftBreak)
-        --i;
-
-    if (!sla[i].fSoftBreak)
-        i = chars_fit;
-
-    *chars_used = i;
-    if (sla[i].fWhiteSpace)
-        ++(*chars_used);
-
-    while (i > 0 && sla[i - 1].fWhiteSpace)
-        --i;
-    *str_len = i;
-
-    GetTextExtentExPointW(hdc, str, *str_len, 0, NULL, NULL, size);
-    free(sla);
-}
-
-static const WCHAR *read_line(HDC hdc, const WCHAR *str, unsigned int *count,
-        WCHAR *dest, unsigned int *dest_len, int width, UINT format, SIZE *size)
-{
-    unsigned int orig_count = *count;
-    unsigned int i = 0;
-    int num_fit;
-
-    *dest_len = 0;
-    while (*count && (str[i] != '\n' || (format & DT_SINGLELINE)))
-    {
-        --(*count);
-        if (str[i] != '\r' && str[i] != '\n')
-            dest[(*dest_len)++] = str[i];
-        ++i;
-    }
-
-    num_fit = 0;
-    GetTextExtentExPointW(hdc, dest, *dest_len, width, &num_fit, NULL, size);
-
-    if (num_fit < *dest_len && (format & DT_WORDBREAK))
-    {
-        unsigned int chars_used;
-
-        word_break(hdc, dest, dest_len, num_fit, &chars_used, size);
-        *count = orig_count - chars_used;
-        i = chars_used;
-    }
-
-    if (*count && str[i] == '\n')
-    {
-        --(*count);
-        ++i;
-    }
-
-    if (*count)
-        return str + i;
-    return NULL;
-}
-
-static int compute_rect(struct d3dx_font *font, const WCHAR *string, unsigned int count,
-        WCHAR *line, RECT *rect, UINT format)
-{
-    int y, lh, width, top = rect->top;
-    int max_width = 0;
-    SIZE size;
-
-    y = rect->top;
-    lh = font->metrics.tmHeight;
-    width = rect->right - rect->left;
-
-    while (string)
-    {
-        unsigned int line_len;
-
-        string = read_line(font->hdc, string, &count, line, &line_len, width, format, &size);
-
-        if (size.cx > max_width)
-            max_width = size.cx;
-
-        y += lh;
-        if (!(format & DT_NOCLIP) && (y > rect->bottom))
-            break;
-    }
-
-    if (format & DT_CENTER)
-    {
-        rect->left += (rect->right - rect->left - max_width) / 2;
-        rect->right = rect->left + max_width;
-    }
-    else if (format & DT_RIGHT)
-    {
-        rect->left = rect->right - max_width;
-    }
-    else
-    {
-        rect->right = rect->left + max_width;
-    }
-
-    if (format & DT_VCENTER)
-    {
-        rect->top += (rect->bottom - y) / 2;
-        rect->bottom = rect->top + y - top;
-    }
-    else if (format & DT_BOTTOM)
-    {
-        rect->top += rect->bottom - y;
-    }
-    else
-    {
-        rect->bottom = y;
-    }
-
-    return rect->bottom - top;
-}
-
 static void glyph_sprite(const struct d3dx_font *font, const RECT *black_box, float x, float y,
         ID3D10ShaderResourceView *view, const D3DXCOLOR *color, D3DX10_SPRITE *sprite)
 {
@@ -748,18 +618,75 @@ static void glyph_sprite(const struct d3dx_font *font, const RECT *black_box, fl
     sprite->TextureIndex = 0;
 }
 
+static HRESULT draw_text_run(ID3DX10Font *iface, ID3DX10Sprite *target, struct text_buffers *buffers,
+        const WCHAR *run, unsigned int run_len, int x, int y, const RECT *rect, UINT format, const D3DXCOLOR *color)
+{
+    struct d3dx_font *font = impl_from_ID3DX10Font(iface);
+    GCP_RESULTSW results;
+    unsigned int i;
+    HRESULT hr;
+
+    memset(&results, 0, sizeof(results));
+    results.nGlyphs = run_len;
+    results.lpCaretPos = buffers->caret_pos;
+    results.lpGlyphs = buffers->glyphs;
+
+    GetCharacterPlacementW(font->hdc, run, run_len, 0, &results, 0);
+
+    for (i = 0; i < results.nGlyphs; ++i)
+    {
+        ID3D10ShaderResourceView *view;
+        D3DX10_SPRITE glyph;
+        float pos_x, pos_y;
+        RECT black_box;
+        POINT cell_inc;
+
+        if (FAILED(ID3DX10Font_GetGlyphData(iface, results.lpGlyphs[i], &view, &black_box, &cell_inc)))
+            continue;
+        if (!view)
+            continue;
+
+        pos_x = cell_inc.x + x + results.lpCaretPos[i];
+        pos_y = cell_inc.y + y;
+
+        if (!(format & DT_NOCLIP))
+        {
+            if (pos_x > rect->right)
+            {
+                ID3D10ShaderResourceView_Release(view);
+                continue;
+            }
+
+            if (pos_x + black_box.right - black_box.left > rect->right)
+                black_box.right = black_box.left + rect->right - pos_x;
+
+            if (pos_y + black_box.bottom - black_box.top > rect->bottom)
+                black_box.bottom = black_box.top + rect->bottom - pos_y;
+        }
+
+        glyph_sprite(font, &black_box, pos_x, pos_y, view, color, &glyph);
+        hr = ID3DX10Sprite_DrawSpritesBuffered(target, &glyph, 1);
+        ID3D10ShaderResourceView_Release(view);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    return S_OK;
+}
+
 static INT WINAPI d3dx_font_DrawTextW(ID3DX10Font *iface, ID3DX10Sprite *sprite,
         const WCHAR *string, INT in_count, RECT *rect, UINT format, D3DXCOLOR color)
 {
     struct d3dx_font *font = impl_from_ID3DX10Font(iface);
-    int lh, x, y, width, top, ret = 0;
+    int lh, x, y, width, top, line_width, ret = 0;
+    struct text_buffers buffers;
     ID3DX10Sprite *target = sprite;
+    BOOL word_start = TRUE;
+    enum line_end end;
     BOOL failed = FALSE;
     unsigned int count;
     RECT r = {0};
-    WCHAR *line;
     HRESULT hr;
-    SIZE size;
 
     TRACE("iface %p, sprite %p, string %s, in_count %d, rect %s, format %#x, color {%.8e,%.8e,%.8e,%.8e}.\n",
             iface, sprite, debugstr_wn(string, in_count), in_count, wine_dbgstr_rect(rect),
@@ -779,7 +706,7 @@ static INT WINAPI d3dx_font_DrawTextW(ID3DX10Font *iface, ID3DX10Sprite *sprite,
     if (format & DT_SINGLELINE)
         format &= ~DT_WORDBREAK;
 
-    if (!(line = malloc(count * sizeof(*line))))
+    if (!alloc_text_buffers(&buffers, count))
         return 0;
 
     if (!rect || format & (DT_CALCRECT | DT_VCENTER | DT_BOTTOM))
@@ -797,11 +724,11 @@ static INT WINAPI d3dx_font_DrawTextW(ID3DX10Font *iface, ID3DX10Sprite *sprite,
 
         top = rect->top;
 
-        ret = compute_rect(font, string, count, line, rect, format);
+        ret = compute_rect(font->hdc, &font->metrics, string, count, &buffers, rect, format);
 
         if (format & DT_CALCRECT)
         {
-            free(line);
+            free_text_buffers(&buffers);
             return ret;
         }
     }
@@ -819,91 +746,45 @@ static INT WINAPI d3dx_font_DrawTextW(ID3DX10Font *iface, ID3DX10Sprite *sprite,
         if (FAILED(hr = D3DX10CreateSprite(font->device, 0, &target)))
         {
             WARN("Failed to create a sprite, hr %#lx.\n", hr);
-            free(line);
+            free_text_buffers(&buffers);
             return 0;
         }
         /* TODO: set up the projection of the internal sprite. */
         ID3DX10Sprite_Begin(target, 0);
     }
 
-    while (string)
+    while (string && !failed)
     {
-        unsigned int line_len, i;
-        GCP_RESULTSW results;
+        unsigned int line_len, start, run_end;
 
-        string = read_line(font->hdc, string, &count, line, &line_len, width, format, &size);
+        string = read_line(font->hdc, &font->metrics, string, &count, &buffers, &line_len, width, format,
+                &line_width, &end, &word_start);
+        if (end == LINE_END_TEXT && !line_len)
+            break;
 
         if (format & DT_CENTER)
-            x = (rect->left + rect->right - size.cx) / 2;
+            x = (rect->left + rect->right - line_width) / 2;
         else if (format & DT_RIGHT)
-            x = rect->right - size.cx;
+            x = rect->right - line_width;
         else
             x = rect->left;
 
-        memset(&results, 0, sizeof(results));
-        results.nGlyphs = line_len;
-
-        if (!(results.lpCaretPos = malloc(line_len * sizeof(*results.lpCaretPos))))
+        for (start = 0; start < line_len && !failed; start = run_end)
         {
-            failed = TRUE;
-            break;
-        }
-        if (!(results.lpGlyphs = malloc(line_len * sizeof(*results.lpGlyphs))))
-        {
-            free(results.lpCaretPos);
-            failed = TRUE;
-            break;
-        }
-
-        GetCharacterPlacementW(font->hdc, line, line_len, 0, &results, 0);
-
-        hr = S_OK;
-        for (i = 0; i < results.nGlyphs && SUCCEEDED(hr); ++i)
-        {
-            ID3D10ShaderResourceView *view;
-            D3DX10_SPRITE glyph;
-            POINT cell_inc;
-            RECT black_box;
-            float pos_x, pos_y;
-
-            if (FAILED(ID3DX10Font_GetGlyphData(iface, results.lpGlyphs[i], &view, &black_box, &cell_inc)))
-                continue;
-            if (!view)
-                continue;
-
-            pos_x = cell_inc.x + x + results.lpCaretPos[i];
-            pos_y = cell_inc.y + y;
-
-            if (!(format & DT_NOCLIP))
+            if (buffers.line[start] == '\t')
             {
-                if (pos_x > rect->right)
-                {
-                    ID3D10ShaderResourceView_Release(view);
-                    continue;
-                }
-
-                if (pos_x + black_box.right - black_box.left > rect->right)
-                    black_box.right = black_box.left + rect->right - pos_x;
-
-                if (pos_y + black_box.bottom - black_box.top > rect->bottom)
-                    black_box.bottom = black_box.top + rect->bottom - pos_y;
+                run_end = start + 1;
+                continue;
             }
-
-            glyph_sprite(font, &black_box, pos_x, pos_y, view, &color, &glyph);
-            hr = ID3DX10Sprite_DrawSpritesBuffered(target, &glyph, 1);
-            ID3D10ShaderResourceView_Release(view);
-        }
-
-        free(results.lpCaretPos);
-        free(results.lpGlyphs);
-        if (FAILED(hr))
-        {
-            failed = TRUE;
-            break;
+            run_end = start;
+            while (run_end < line_len && buffers.line[run_end] != '\t')
+                ++run_end;
+            failed = FAILED(draw_text_run(iface, target, &buffers, buffers.line + start, run_end - start,
+                    x + (start ? buffers.ends[start - 1] : 0), y, rect, format, &color));
         }
 
         y += lh;
-        if (!(DT_NOCLIP & format) && (y > rect->bottom))
+        if (is_line_clipped(format, end, y, lh, rect))
             break;
     }
 
@@ -916,7 +797,7 @@ static INT WINAPI d3dx_font_DrawTextW(ID3DX10Font *iface, ID3DX10Sprite *sprite,
         ID3DX10Sprite_Release(target);
     }
 
-    free(line);
+    free_text_buffers(&buffers);
 
     return ret;
 }

@@ -17,6 +17,11 @@ extern void func_deviceformat(void);
 extern void func_deviceremoval(void);
 extern void func_devicetopology(void);
 extern void func_endpointvolume(void);
+extern void func_downmix(void);
+extern void func_ducking(void);
+extern void func_enhancements(void);
+extern void func_listen(void);
+extern void func_exclusivesettings(void);
 extern void func_exclusivestream(void);
 extern void func_oemformat(void);
 extern void func_libraries(void);
@@ -52,6 +57,11 @@ const struct test winetest_testlist[] =
     { "deviceremoval", func_deviceremoval },
     { "devicetopology", func_devicetopology },
     { "endpointvolume", func_endpointvolume },
+    { "downmix", func_downmix },
+    { "ducking", func_ducking },
+    { "enhancements", func_enhancements },
+    { "listen", func_listen },
+    { "exclusivesettings", func_exclusivesettings },
     { "exclusivestream", func_exclusivestream },
     { "oemformat", func_oemformat },
     { "libraries", func_libraries },

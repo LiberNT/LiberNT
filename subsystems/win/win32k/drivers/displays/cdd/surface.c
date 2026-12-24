@@ -62,6 +62,85 @@ RcddDxgkEnableSurface(
    return hSurface;
 }
 
+static VOID
+RcddUnmapOutput(
+   PRCDD_PDEV ppdev)
+{
+   VIDEO_MEMORY VideoMemory;
+   ULONG ulTemp;
+
+   if (ppdev->OutputPtr == NULL)
+      return;
+   VideoMemory.RequestedVirtualAddress = ppdev->OutputPtr;
+   EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_UNMAP_VIDEO_MEMORY,
+                      &VideoMemory, sizeof(VIDEO_MEMORY), NULL, 0, &ulTemp);
+   ppdev->OutputPtr = NULL;
+}
+
+/* The monitor's frame buffer stays mapped, because the display path stops with its last mapping */
+static HSURF
+RcddStretchedEnableSurface(
+   PRCDD_PDEV ppdev)
+{
+   VIDEO_MEMORY_INFORMATION VideoMemoryInfo;
+   VIDEO_MEMORY VideoMemory;
+   ULONG OutputMode = 0;
+   ULONG ulTemp = 0;
+   HSURF hSurface;
+   SURFOBJ *Surface;
+   SIZEL ScreenSize;
+
+   ASSERT(ppdev->Stretched);
+   ASSERT(ppdev->hSurfEng == NULL);
+   ASSERT(ppdev->ScreenPtr == NULL);
+   ASSERT(ppdev->OutputPtr == NULL);
+   if (ppdev->BitsPerPixel != 32)
+      return NULL;
+
+   if (ppdev->DxgkAdapter == NULL)
+   {
+      RtlZeroMemory(&VideoMemoryInfo, sizeof(VideoMemoryInfo));
+      VideoMemory.RequestedVirtualAddress = NULL;
+      if (EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
+                             &OutputMode, sizeof(OutputMode), NULL, 0, &ulTemp) ||
+          EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_MAP_VIDEO_MEMORY,
+                             &VideoMemory, sizeof(VIDEO_MEMORY),
+                             &VideoMemoryInfo, sizeof(VIDEO_MEMORY_INFORMATION), &ulTemp) ||
+          ulTemp < sizeof(VIDEO_MEMORY_INFORMATION))
+      {
+         return NULL;
+      }
+      ppdev->OutputPtr = VideoMemoryInfo.FrameBufferBase;
+      if (ppdev->OutputPtr == NULL)
+         return NULL;
+   }
+
+   ScreenSize.cx = ppdev->ScreenWidth;
+   ScreenSize.cy = ppdev->ScreenHeight;
+   hSurface = (HSURF)EngCreateBitmap(ScreenSize, 0, BMF_32BPP, BMF_TOPDOWN, NULL);
+   if (hSurface == NULL)
+      goto Fail;
+   Surface = EngLockSurface(hSurface);
+   if (Surface == NULL)
+      goto Fail;
+   ASSERT(Surface->lDelta > 0);
+   ASSERT(Surface->pvBits == Surface->pvScan0);
+   ppdev->ScreenPtr = Surface->pvScan0;
+   ppdev->ScreenDelta = Surface->lDelta;
+   EngUnlockSurface(Surface);
+   if (!EngAssociateSurface(hSurface, ppdev->hDevEng, RCDD_SURFACE_HOOKS))
+      goto Fail;
+   ppdev->hSurfEng = hSurface;
+   return hSurface;
+
+Fail:
+   if (hSurface != NULL)
+      EngDeleteSurface(hSurface);
+   ppdev->ScreenPtr = NULL;
+   RcddUnmapOutput(ppdev);
+   return NULL;
+}
+
 /*
  * RcddEnableSurface
  *
@@ -83,6 +162,9 @@ RcddEnableSurface(
    ULONG ulTemp;
    FLONG flHooks = 0;
    PVOID SurfaceBits;
+
+   if (ppdev->Stretched)
+      return RcddStretchedEnableSurface(ppdev);
 
    if (ppdev->DxgkAdapter != NULL)
       return RcddDxgkEnableSurface(ppdev);
@@ -264,6 +346,13 @@ RcddDisableSurface(
       ppdev->hSurfEng = NULL;
    }
 
+   if (ppdev->Stretched)
+   {
+      ppdev->ScreenPtr = NULL;
+      RcddUnmapOutput(ppdev);
+      return;
+   }
+
    if (ppdev->DxgkAdapter != NULL)
    {
       RcddDxgkDisableSource(ppdev);
@@ -289,7 +378,8 @@ RcddRemapSurface(
    PVOID OldPtr = ppdev->ScreenPtr;
    ULONG ulTemp;
 
-   if (ppdev->hSurfEng == NULL || OldPtr == NULL || ppdev->ScreenDelta == 0 || ppdev->DxgkAdapter != NULL)
+   if (ppdev->hSurfEng == NULL || OldPtr == NULL || ppdev->ScreenDelta == 0 || ppdev->DxgkAdapter != NULL ||
+       ppdev->Stretched)
       return;
 
    RtlZeroMemory(&VideoMemoryInfo, sizeof(VideoMemoryInfo));

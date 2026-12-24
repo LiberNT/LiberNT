@@ -222,6 +222,8 @@ BtrfsOverwrite(
         FileObject->SectionObjectPointer = &Fcb->SectionObjectPointers;
         CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
     }
+    if (NT_SUCCESS(Status) && Fcb->SectionObjectPointers.DataSectionObject != NULL)
+        CcPurgeCacheSection(&Fcb->SectionObjectPointers, &Zero, 0, FALSE);
     ExReleaseResourceLite(&Fcb->MainResource);
     return Status;
 }

@@ -384,7 +384,8 @@ void STDMETHODCALLTYPE Native12CommandQueue::ExecuteCommandLists(UINT count, ID3
     }
     TRACE("queue %p, %u lists.\n", this, count);
     AcquireSRWLockExclusive(&submit_lock);
-    device->queue_functions.pfnExecuteCommandLists(driver, count, handles);
+    if (!d3d12_runtime_device_removed(&device->validation))
+        device->queue_functions.pfnExecuteCommandLists(driver, count, handles);
     ReleaseSRWLockExclusive(&submit_lock);
     TRACE("queue %p done.\n", this);
     if (handles != local) HeapFree(GetProcessHeap(), 0, handles);
@@ -414,7 +415,8 @@ void Native12CommandQueue::ExecuteVideoLists(UINT count, ID3D12CommandList *cons
     for (UINT i = 0; i < count; ++i)
         handles[i] = Native12VideoListFromInterface(lists[i])->driver;
     AcquireSRWLockExclusive(&submit_lock);
-    VideoFunctions()->pfnExecuteCommandLists(driver, count, handles);
+    if (!d3d12_runtime_device_removed(&device->validation))
+        VideoFunctions()->pfnExecuteCommandLists(driver, count, handles);
     ReleaseSRWLockExclusive(&submit_lock);
     if (handles != local) HeapFree(GetProcessHeap(), 0, handles);
 }

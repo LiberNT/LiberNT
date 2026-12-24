@@ -1562,41 +1562,6 @@ IntDefWindowProc(
           return 0;
       }
 
-      /* ReactOS only. */
-      case WM_CBT:
-      {
-         switch (wParam)
-         {
-            case HCBT_MOVESIZE:
-            {
-               RECTL rt;
-
-               if (lParam)
-               {
-                  _SEH2_TRY
-                  {
-                      ProbeForRead((PVOID)lParam,
-                                   sizeof(RECT),
-                                   1);
-
-                      RtlCopyMemory(&rt,
-                                    (PVOID)lParam,
-                                    sizeof(RECT));
-                  }
-                  _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                  {
-                      lResult = 1;
-                  }
-                  _SEH2_END;
-               }
-               if (!lResult)
-                  lResult = co_HOOK_CallHooks(WH_CBT, HCBT_MOVESIZE, (WPARAM)UserHMGetHandle(Wnd), lParam ? (LPARAM)&rt : 0);
-
-               break;
-            }
-         }
-         break;
-      }
    }
    return lResult;
 }

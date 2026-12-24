@@ -15,9 +15,11 @@
 typedef struct
 {
     DWORD Type;
+#ifdef _WIN64
     DWORD Padding;
+#endif
     HWND hWnd;
-    ULONG_PTR Reserved[5];
+    ULONGLONG Reserved[5];
 } INPUT_SINK_TARGET;
 
 typedef struct
@@ -25,10 +27,17 @@ typedef struct
     DWORD Size;
     DWORD Padding;
     INPUT_SINK_TARGET Targets[TARGET_COUNT];
-    ULONG_PTR Last;
+    ULONGLONG Last;
 } INPUT_SINK_DESC;
 
-C_ASSERT(sizeof(INPUT_SINK_DESC) == (sizeof(PVOID) == 8 ? 0x128 : sizeof(INPUT_SINK_DESC)));
+C_ASSERT(sizeof(INPUT_SINK_DESC) == (sizeof(PVOID) == 8 ? 0x128 : 0x100));
+
+/* 32-bit programs must name the size of one of the two forms, 64-bit ones can pass any */
+static BOOL
+IsAcceptedSize(DWORD Size)
+{
+    return sizeof(PVOID) == 8 || Size == FIELD_OFFSET(INPUT_SINK_DESC, Targets[4]) || Size == sizeof(INPUT_SINK_DESC);
+}
 
 static NTSTATUS (NTAPI *pCreate)(const INPUT_SINK_DESC *, HANDLE *);
 static NTSTATUS (NTAPI *pClose)(HANDLE);
@@ -37,8 +46,8 @@ START_TEST(CompositionInputSink)
 {
     struct { UNICODE_STRING Name; WCHAR Buffer[256]; ULONG Counts[64]; } Type;
     HMODULE Win32u = LoadLibraryW(L"win32u.dll");
-    static const DWORD Sizes[] = { 0, 8, 0x40, 0xE8, 0x120, 0x127, 0x128, 0x1000 };
-    INPUT_SINK_DESC Desc = { 0 };
+    static const DWORD Sizes[] = { 0, 8, 0x40, 0xE8, 0x120, 0x127, 0x128, 0x1000, 0xC8, 0x100 };
+    INPUT_SINK_DESC Desc = { sizeof(Desc) };
     NTSTATUS Status;
     HANDLE Handle;
     ULONG Length;
@@ -61,13 +70,15 @@ START_TEST(CompositionInputSink)
     Status = pCreate(&Desc, (HANDLE *)0x10);
     ok(Status == STATUS_ACCESS_VIOLATION, "got 0x%08lx\n", Status);
 
-    for (i = 0; i < 0x140; i += 0x14)
+    for (i = 0; i < 0x140; i += 4)
     {
         Desc.Size = i;
         Handle = NULL;
         Status = pCreate(&Desc, &Handle);
-        ok(Status == STATUS_SUCCESS, "size %x: got 0x%08lx\n", i, Status);
-        ok(Handle != NULL, "size %x: no handle\n", i);
+        ok(Status == (IsAcceptedSize(i) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER), "size %x: got 0x%08lx\n", i, Status);
+        ok((Handle != NULL) == IsAcceptedSize(i), "size %x: handle %p\n", i, Handle);
+        if (!NT_SUCCESS(Status))
+            continue;
         Status = pClose(Handle);
         ok(Status == STATUS_SUCCESS, "size %x: got 0x%08lx\n", i, Status);
         Status = pClose(Handle);
@@ -99,7 +110,7 @@ START_TEST(CompositionInputSink)
             Desc.Targets[i].Type = 9;
             Desc.Size = Sizes[j];
             Status = pCreate(&Desc, &Handle);
-            ok(Status == (i < 4 || Sizes[j] >= 0x128 ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS),
+            ok(Status == (i < 4 || Sizes[j] >= sizeof(Desc) || !IsAcceptedSize(Sizes[j]) ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS),
                "size %lx, bad target %u: got 0x%08lx\n", Sizes[j], i, Status);
             if (NT_SUCCESS(Status))
                 pClose(Handle);

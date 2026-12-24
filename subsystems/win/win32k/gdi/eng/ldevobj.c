@@ -766,11 +766,16 @@ BOOL
 LDEVOBJ_bGetClosestMode(
     _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_ PDEVMODEW RequestedMode,
+    _In_ DWORD RequiredFields,
     _Out_ PDEVMODEW *pSelectedMode)
 {
     DEVMODEW dmDiff;
     PDEVMODEW pdmCurrent, pdmBest = NULL;
     ULONG i;
+
+    ASSERT(pGraphicsDevice != NULL);
+    ASSERT(RequestedMode != NULL);
+    ASSERT(pSelectedMode != NULL);
 
     /* Use a DEVMODE to keep the differences between best mode found and expected mode.
      * Initialize fields to max value so we can find better modes. */
@@ -784,6 +789,13 @@ LDEVOBJ_bGetClosestMode(
     for (i = 0; i < pGraphicsDevice->cDevModes; i++)
     {
         pdmCurrent = pGraphicsDevice->pDevModeList[i].pdm;
+
+        if (((RequiredFields & DM_PELSWIDTH) && pdmCurrent->dmPelsWidth != RequestedMode->dmPelsWidth) ||
+            ((RequiredFields & DM_PELSHEIGHT) && pdmCurrent->dmPelsHeight != RequestedMode->dmPelsHeight) ||
+            ((RequiredFields & DM_BITSPERPEL) && pdmCurrent->dmBitsPerPel != RequestedMode->dmBitsPerPel) ||
+            ((RequiredFields & DM_DISPLAYFREQUENCY) && pdmCurrent->dmDisplayFrequency != RequestedMode->dmDisplayFrequency) ||
+            ((RequiredFields & DM_DISPLAYORIENTATION) && pdmCurrent->dmDisplayOrientation != RequestedMode->dmDisplayOrientation))
+            continue;
 
         /* Skip current mode if it is worse than best mode found */
         if (RequestedMode->dmPelsWidth != 0 && DM_DIFF(dmPelsWidth) > dmDiff.dmPelsWidth)
@@ -951,6 +963,7 @@ LDEVOBJ_bProbeAndCaptureDevmode(
     BOOL bFrequency = FALSE;
     VIDEO_MODE_INFORMATION ModeInfo;
     ULONG cbReturned = 0;
+    DWORD RequiredFields = 0;
     NTSTATUS Status;
 
     if (!LDEVOBJ_bBuildDevmodeList(pGraphicsDevice))
@@ -970,6 +983,18 @@ LDEVOBJ_bProbeAndCaptureDevmode(
     _SEH2_TRY
     {
         bSearchClosestMode |= RequestedMode->dmFields == 0;
+        if (!bSearchClosestMode)
+        {
+            RequiredFields = RequestedMode->dmFields;
+            if (!RequestedMode->dmPelsWidth)
+                RequiredFields &= ~DM_PELSWIDTH;
+            if (!RequestedMode->dmPelsHeight)
+                RequiredFields &= ~DM_PELSHEIGHT;
+            if (!RequestedMode->dmBitsPerPel)
+                RequiredFields &= ~DM_BITSPERPEL;
+            if (!RequestedMode->dmDisplayFrequency)
+                RequiredFields &= ~DM_DISPLAYFREQUENCY;
+        }
 
         /* Copy standard fields (if provided) */
         if (RequestedMode->dmFields & DM_BITSPERPEL && RequestedMode->dmBitsPerPel != 0)
@@ -1034,39 +1059,12 @@ LDEVOBJ_bProbeAndCaptureDevmode(
             dmSearch.dmDisplayFrequency = ModeInfo.Frequency;
     }
 
-    if (LDEVOBJ_bGetClosestMode(pGraphicsDevice, &dmSearch, &pdmSelected))
+    if (LDEVOBJ_bGetClosestMode(pGraphicsDevice, &dmSearch, RequiredFields, &pdmSelected))
     {
-        if (bSearchClosestMode)
-        {
-            /* Ok, found a closest mode. Update search */
-            dmSearch.dmBitsPerPel = pdmSelected->dmBitsPerPel;
-            dmSearch.dmPelsWidth = pdmSelected->dmPelsWidth;
-            dmSearch.dmPelsHeight = pdmSelected->dmPelsHeight;
-            dmSearch.dmDisplayFrequency = pdmSelected->dmDisplayFrequency;
-        }
-        else
-        {
-            /* Only update not provided fields */
-            _SEH2_TRY
-            {
-                if (!(RequestedMode->dmFields & DM_BITSPERPEL) || RequestedMode->dmBitsPerPel == 0)
-                    dmSearch.dmBitsPerPel = pdmSelected->dmBitsPerPel;
-                if (!(RequestedMode->dmFields & DM_PELSWIDTH) || RequestedMode->dmPelsWidth == 0)
-                    dmSearch.dmPelsWidth = pdmSelected->dmPelsWidth;
-                if (!(RequestedMode->dmFields & DM_PELSHEIGHT) || RequestedMode->dmPelsHeight == 0)
-                    dmSearch.dmPelsHeight = pdmSelected->dmPelsHeight;
-                if (!(RequestedMode->dmFields & DM_DISPLAYFREQUENCY) || RequestedMode->dmDisplayFrequency == 0)
-                    dmSearch.dmDisplayFrequency = pdmSelected->dmDisplayFrequency;
-            }
-            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-            {
-                bResult = FALSE;
-            }
-            _SEH2_END;
-
-            if (!bResult)
-                return FALSE;
-        }
+        dmSearch.dmBitsPerPel = pdmSelected->dmBitsPerPel;
+        dmSearch.dmPelsWidth = pdmSelected->dmPelsWidth;
+        dmSearch.dmPelsHeight = pdmSelected->dmPelsHeight;
+        dmSearch.dmDisplayFrequency = pdmSelected->dmDisplayFrequency;
     }
 
     /* Now, search the exact mode to return to caller */

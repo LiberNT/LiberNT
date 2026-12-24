@@ -1207,7 +1207,8 @@ RealDefWindowProcA(HWND hWnd,
 #ifdef WOW64_I386_RUNTIME
     if (!Wnd && Msg == WM_SETTEXT)
     {
-        DefSetText(hWnd, (PCWSTR)lParam, TRUE);
+        if (!DefSetText(hWnd, (PCWSTR)lParam, TRUE))
+            return 0;
         IntPaintCaptionHwnd(hWnd, DC_TEXT);
         IntNotifyWinEvent(EVENT_OBJECT_NAMECHANGE, hWnd, OBJID_WINDOW, CHILDID_SELF, 0);
         return 1;
@@ -1327,7 +1328,8 @@ RealDefWindowProcA(HWND hWnd,
 
         case WM_SETTEXT:
         {
-            DefSetText(hWnd, (PCWSTR)lParam, TRUE);
+            if (!DefSetText(hWnd, (PCWSTR)lParam, TRUE))
+                break;
 
             if ((GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION)
                 UserPaintCaption(Wnd, DC_TEXT);
@@ -1469,7 +1471,8 @@ RealDefWindowProcW(HWND hWnd,
 #ifdef WOW64_I386_RUNTIME
     if (!Wnd && Msg == WM_SETTEXT)
     {
-        DefSetText(hWnd, (PCWSTR)lParam, FALSE);
+        if (!DefSetText(hWnd, (PCWSTR)lParam, FALSE))
+            return 0;
         IntPaintCaptionHwnd(hWnd, DC_TEXT);
         IntNotifyWinEvent(EVENT_OBJECT_NAMECHANGE, hWnd, OBJID_WINDOW, CHILDID_SELF, 0);
         return 1;
@@ -1583,7 +1586,8 @@ RealDefWindowProcW(HWND hWnd,
 
         case WM_SETTEXT:
         {
-            DefSetText(hWnd, (PCWSTR)lParam, FALSE);
+            if (!DefSetText(hWnd, (PCWSTR)lParam, FALSE))
+                break;
 
             if ((GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION)
                 UserPaintCaption(Wnd, DC_TEXT);

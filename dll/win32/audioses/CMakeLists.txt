@@ -10,12 +10,16 @@ spec2def(audioses.dll audioses.spec)
 add_library(audioses MODULE
     dllmain.c
     endpointvolume.c
+    channelmix.c
+    enhancements.c
     ksbackend.c
+    listen.c
     reactos_capture_engine.c
     reactos_render_engine.c
     reactos_session.c
     reactos_software_volume.c
     reactos_volume_notify.c
+    sessionnotify.c
     sessions.c
     spatial.c
     streamclient.c

@@ -5444,7 +5444,7 @@ int hlsl_parse(const struct vkd3d_shader_compile_info *compile_info,
     {
         .type = profile->type,
         .major = profile->major_version,
-        .minor = profile->minor_version,
+        .minor = profile->software ? 0xff : profile->minor_version,
     };
     normalisation_level = VSIR_NORMALISED_SM4;
     if (version.major < 4 && (compile_info->target_type == VKD3D_SHADER_TARGET_D3D_ASM

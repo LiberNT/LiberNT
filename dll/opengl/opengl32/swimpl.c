@@ -517,8 +517,12 @@ PROC sw_GetProcAddress(LPCSTR name)
 
 BOOL sw_CopyContext(DHGLRC dhglrcSrc, DHGLRC dhglrcDst, UINT mask)
 {
-    FIXME("Software wglCopyContext is UNIMPLEMENTED, mask %lx.\n", mask);
-    return FALSE;
+    struct sw_context* sw_ctx_src = (struct sw_context*)dhglrcSrc;
+    struct sw_context* sw_ctx_dst = (struct sw_context*)dhglrcDst;
+
+    if (sw_ctx_src != sw_ctx_dst)
+        gl_copy_context(sw_ctx_src->gl_ctx, sw_ctx_dst->gl_ctx, mask);
+    return TRUE;
 }
 
 BOOL sw_ShareLists(DHGLRC dhglrcSrc, DHGLRC dhglrcDst)

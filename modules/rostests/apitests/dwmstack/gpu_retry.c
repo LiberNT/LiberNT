@@ -9,6 +9,49 @@
 #include "../../../../base/system/dwm/gpuretry.h"
 
 static void
+TestFaults(void)
+{
+    DWM_GPU_FAULTS Faults = {0};
+
+    ok_int(DwmGpuFault(&Faults, 5000), DwmGpuRecoverNative);
+    ok_int(Faults.Count, 1);
+    ok_int(Faults.Since, 5000);
+    ok_int(DwmGpuFault(&Faults, 5000 + DWM_GPU_GIVE_UP_MS), DwmGpuRecoverNative);
+    ok_int(Faults.Since, 5000);
+
+    Faults.Count = 0;
+    ok_int(DwmGpuFault(&Faults, 1000), DwmGpuRecoverNative);
+    ok_int(DwmGpuFault(&Faults, 1200), DwmGpuRecoverNative);
+    ok_int(DwmGpuFault(&Faults, 1600), DwmGpuRecoverNative);
+    ok_int(DwmGpuFault(&Faults, 3999), DwmGpuRecoverNative);
+    ok_int(DwmGpuFault(&Faults, 4000), DwmGpuRecoverSoftware);
+    ok_int(DwmGpuFault(&Faults, 10999), DwmGpuRecoverSoftware);
+    ok_int(DwmGpuFault(&Faults, 11000), DwmGpuRecoverNever);
+
+    Faults.Count = 0;
+    ok_int(DwmGpuFault(&Faults, 20000), DwmGpuRecoverNative);
+    ok_int(Faults.Since, 20000);
+
+    Faults.Count = 0;
+    DwmGpuFault(&Faults, 30000);
+    DwmGpuFault(&Faults, 60000);
+    ok_int(DwmGpuFault(&Faults, 90000), DwmGpuRecoverSoftware);
+    ok_int(DwmGpuFault(&Faults, 90200), DwmGpuRecoverNever);
+
+    Faults.Count = 0;
+    DwmGpuFault(&Faults, 0xFFFFFFFFu - 999);
+    DwmGpuFault(&Faults, 0xFFFFFFFFu);
+    ok_int(DwmGpuFault(&Faults, 1999), DwmGpuRecoverNative);
+    ok_int(DwmGpuFault(&Faults, 2000), DwmGpuRecoverSoftware);
+    ok_int(DwmGpuFault(&Faults, 9000), DwmGpuRecoverNever);
+
+    ok_int(DwmGpuAttachAgain(DwmGpuRecoverNative, FALSE), DwmGpuRecoverSoftware);
+    ok_int(DwmGpuAttachAgain(DwmGpuRecoverNative, TRUE), DwmGpuRecoverNever);
+    ok_int(DwmGpuAttachAgain(DwmGpuRecoverSoftware, FALSE), DwmGpuRecoverNever);
+    ok_int(DwmGpuAttachAgain(DwmGpuRecoverSoftware, TRUE), DwmGpuRecoverNever);
+}
+
+static void
 TestStart(void)
 {
     DWM_GPU_START Start = {0};
@@ -57,6 +100,7 @@ TestStart(void)
 
 START_TEST(gpu_retry)
 {
+    TestFaults();
     TestStart();
     ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_FAILED), TRUE);
     ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_READY), FALSE);

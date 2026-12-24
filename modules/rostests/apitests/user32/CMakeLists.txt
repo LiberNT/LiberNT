@@ -135,6 +135,8 @@ list(APPEND SOURCE
     HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookChain.c
+    HookNullPointer.c
     HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c
@@ -150,6 +152,7 @@ list(APPEND SOURCE
     keybd_event.c
     ListBoxSort.c
     ListTextReply.c
+    LongTextMessages.c
     LntMenuMetrics.c
     LntScrollMetrics.c
     LoadImage.c

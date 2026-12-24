@@ -3443,7 +3443,19 @@ static void test_async_file_errors(void)
         /*printf("Offset = %ld, result = %s\n", ovl.Offset, res ? "TRUE" : "FALSE");*/
         if (!res)
             break;
-        if (!GetOverlappedResult(hFile, &ovl, &count, FALSE))
+        res = GetOverlappedResult(hFile, &ovl, &count, FALSE);
+#ifdef __LIBERNT__
+        if (!res && GetLastError() == ERROR_IO_INCOMPLETE)
+        {
+            while (WaitForSingleObjectEx(hSem, INFINITE, TRUE) == WAIT_IO_COMPLETION)
+                ;
+            ReleaseSemaphore(hSem, 1, NULL);
+            res = GetOverlappedResult(hFile, &ovl, &count, FALSE);
+            if (!res)
+                completion_count--;
+        }
+#endif
+        if (!res)
             break;
         ovl.Offset += count;
         /* i/o completion routine only called if ReadFileEx returned success.

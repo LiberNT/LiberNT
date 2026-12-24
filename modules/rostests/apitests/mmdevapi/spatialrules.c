@@ -71,7 +71,7 @@ static ISpatialAudioObjectRenderStream *OpenStream(ISpatialAudioClient *Client, 
 
     ZeroMemory(&Params, sizeof(Params));
     Params.ObjectFormat = Format;
-    Params.StaticObjectTypeMask = AudioObjectType_FrontLeft | AudioObjectType_FrontRight;
+    Params.StaticObjectTypeMask = AudioObjectType_FrontLeft | AudioObjectType_FrontRight | AudioObjectType_FrontCenter;
     Params.Category = AudioCategory_GameEffects;
     Params.EventHandle = Event;
     PropVariantInit(&Value);
@@ -84,7 +84,7 @@ static ISpatialAudioObjectRenderStream *OpenStream(ISpatialAudioClient *Client, 
 
 static void TestPass(ISpatialAudioObjectRenderStream *Stream, HANDLE Event, const WAVEFORMATEX *Format)
 {
-    ISpatialAudioObject *Left = NULL, *Right = NULL, *Other = NULL;
+    ISpatialAudioObject *Left = NULL, *Right = NULL, *Idle = NULL, *Other = NULL;
     AudioObjectType Type = AudioObjectType_None;
     UINT32 Dynamic, Frames = 0, Again, Bytes = 0;
     BOOL Active = FALSE;
@@ -92,8 +92,9 @@ static void TestPass(ISpatialAudioObjectRenderStream *Stream, HANDLE Event, cons
 
     ok_hr_is(ISpatialAudioObjectRenderStream_ActivateSpatialAudioObject(Stream, AudioObjectType_FrontLeft, &Left), S_OK);
     ok_hr_is(ISpatialAudioObjectRenderStream_ActivateSpatialAudioObject(Stream, AudioObjectType_FrontRight, &Right), S_OK);
+    ok_hr_is(ISpatialAudioObjectRenderStream_ActivateSpatialAudioObject(Stream, AudioObjectType_FrontCenter, &Idle), S_OK);
     ok_hr_is(ISpatialAudioObjectRenderStream_ActivateSpatialAudioObject(Stream, AudioObjectType_Dynamic, &Other), SPTLAUDCLNT_E_NO_MORE_OBJECTS);
-    if (!Left || !Right)
+    if (!Left || !Right || !Idle)
     {
         skip("No objects\n");
         return;
@@ -125,6 +126,8 @@ static void TestPass(ISpatialAudioObjectRenderStream *Stream, HANDLE Event, cons
     ok(Active, "The object that goes on is not active\n");
     ok_hr_is(ISpatialAudioObject_IsActive(Right, &Active), S_OK);
     ok(!Active, "The object that ended is active\n");
+    ok_hr_is(ISpatialAudioObject_IsActive(Idle, &Active), S_OK);
+    ok(Active, "The object that never had data is not active\n");
 
     /* An object whose buffer nobody asks for in a pass ends with it */
     ok(WaitForSingleObject(Event, 10000) == WAIT_OBJECT_0, "The stream asks for no more data\n");
@@ -136,6 +139,7 @@ static void TestPass(ISpatialAudioObjectRenderStream *Stream, HANDLE Event, cons
     ok_hr_is(ISpatialAudioObjectRenderStream_Stop(Stream), S_OK);
     ISpatialAudioObject_Release(Left);
     ISpatialAudioObject_Release(Right);
+    ISpatialAudioObject_Release(Idle);
 }
 
 START_TEST(spatialrules)

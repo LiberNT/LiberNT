@@ -6301,7 +6301,7 @@ XHCI_WriteEventRingDequeueLocked(
     _In_ ULONG Flags)
 {
     PXHCI_INTERRUPTER_REGISTER_SET Interrupter = &Extension->RuntimeRegisters->Interrupter[0];
-    ULONG Segment = Extension->EventRingDequeueIndex / XHCI_EVENT_RING_SEGMENT_TRBS;
+    ULONG Segment = Extension->EventRingDequeueIndex / Extension->EventRingSegmentTrbs;
 
     ASSERT(Extension->EventRingDequeueIndex < Extension->EventRingTrbCount);
     ASSERT(Segment < Extension->ErstEntryCount);
@@ -6493,7 +6493,7 @@ XHCI_ServiceEventRing(
             KeAcquireSpinLockAtDpcLevel(&Extension->EventRingLock);
         Processed++;
 
-        if (Processed % (XHCI_EVENT_RING_SEGMENT_TRBS / 2) == 0)
+        if (Processed % (Extension->EventRingSegmentTrbs / 2) == 0)
             XHCI_WriteEventRingDequeueLocked(Extension, 0);
     }
 
@@ -9375,6 +9375,20 @@ XHCI_GetEndpointState(
 }
 
 static VOID
+XHCI_ChooseEventRingSize(
+    _Inout_ PXHCI_EXTENSION Extension,
+    _In_ ULONG HcsParams2)
+{
+    ULONG Exponent = XHCI_HCS2_ERST_MAX(HcsParams2);
+
+    Extension->ErstEntryCount = min(1u << Exponent, XHCI_ERST_MAX_ENTRIES);
+    /* An xHCI 0.96 controller stopped for good after the 512th event of a segment of 1024 */
+    Extension->EventRingSegmentTrbs = Extension->HciVersion < 0x0100 ? XHCI_EARLY_EVENT_RING_SEGMENT_TRBS
+                                                                     : XHCI_EVENT_RING_SEGMENT_TRBS;
+    Extension->EventRingTrbCount = Extension->ErstEntryCount * Extension->EventRingSegmentTrbs;
+}
+
+static VOID
 XHCI_BuildErstTable(
     _Inout_ PXHCI_EXTENSION Extension)
 {
@@ -9395,10 +9409,10 @@ XHCI_BuildErstTable(
     for (Index = 0; Index < Extension->ErstEntryCount; Index++)
     {
         ULONGLONG SegmentBase = Extension->EventRingPhysical.QuadPart +
-            ((ULONGLONG)Index * XHCI_EVENT_RING_SEGMENT_TRBS * sizeof(XHCI_TRB));
+            ((ULONGLONG)Index * Extension->EventRingSegmentTrbs * sizeof(XHCI_TRB));
 
         Extension->ErstTable[Index].RingSegmentBaseAddress = SegmentBase;
-        Extension->ErstTable[Index].RingSegmentSize = XHCI_EVENT_RING_SEGMENT_TRBS;
+        Extension->ErstTable[Index].RingSegmentSize = Extension->EventRingSegmentTrbs;
         Extension->ErstTable[Index].Reserved = 0;
     }
 }
@@ -11963,6 +11977,28 @@ XHCI_HandleCommandTimeout(
 }
 
 static
+VOID
+XHCI_ForgetSlotsAfterReset(
+    _Inout_ PXHCI_EXTENSION Extension)
+{
+    ULONG SlotIndex;
+
+    ASSERT(!Extension->ControllerRunning || Extension->FatalError);
+
+    for (SlotIndex = 1; SlotIndex <= Extension->MaxSlots && SlotIndex <= XHCI_MAX_SLOTS; SlotIndex++)
+    {
+        PXHCI_DEVICE_SLOT Slot = &Extension->DeviceSlots[SlotIndex];
+
+        if (!Slot->InUse)
+            continue;
+
+        XHCI_FinalizeDisableSlot(Extension, Slot, (UCHAR)SlotIndex);
+        ASSERT(!Slot->InUse);
+        Extension->Dcbaa[SlotIndex] = 0;
+    }
+}
+
+static
 MPSTATUS
 XHCI_RecoverControllerAfterCommandTimeout(
     _Inout_ PXHCI_EXTENSION Extension)
@@ -12009,6 +12045,8 @@ XHCI_RecoverControllerAfterCommandTimeout(
     Status = XHCI_ResetController(Extension);
     if (Status != MP_STATUS_SUCCESS)
         return Status;
+
+    XHCI_ForgetSlotsAfterReset(Extension);
 
     XHCI_WRITE_REGISTER_ULONG(&Extension->OperationalRegisters->UsbSts,
                          XHCI_USBSTS_EINT |
@@ -14877,23 +14915,7 @@ XHCI_StartController(PVOID MiniPortExtension,
         (void)ActiveIntr; /* suppress unused-variable warning */
     }
 
-    {
-        ULONG ErstCapValue = XHCI_HCS2_ERST_MAX(HcsParams2);
-        ULONG HwErstEntries;
-
-        if (ErstCapValue > 16)
-            ErstCapValue = 16;
-
-        HwErstEntries = 1u << ErstCapValue;
-        if (HwErstEntries == 0)
-            HwErstEntries = 1;
-        if (HwErstEntries > XHCI_ERST_MAX_ENTRIES)
-            HwErstEntries = XHCI_ERST_MAX_ENTRIES;
-
-        Extension->ErstEntryCount = HwErstEntries;
-        Extension->EventRingTrbCount = Extension->ErstEntryCount *
-                                       XHCI_EVENT_RING_SEGMENT_TRBS;
-    }
+    XHCI_ChooseEventRingSize(Extension, HcsParams2);
 
     XHCI_DetectHardwareQuirks(Extension);
 

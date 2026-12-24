@@ -7,3 +7,5 @@ host_c_test(NAME redirection.frame_reissue SOURCE t_frame_reissue.c COMPONENT wi
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
 host_c_test(NAME redirection.update_area SOURCE t_update_area.c COMPONENT win32k
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
+host_c_test(NAME redirection.display_change SOURCE t_display_change.c COMPONENT win32k
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)

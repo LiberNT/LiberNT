@@ -2130,6 +2130,45 @@ HKCU,"AppEvents\Schemes\Apps\.Default\WindowsLogoff\.Default","",0x00020000,"%Sy
 HKCU,"AppEvents\Schemes\Apps\.Default\WindowsLogon",,0x00000012
 HKCU,"AppEvents\Schemes\Apps\.Default\WindowsLogon\.Current","",0x00020000,""
 HKCU,"AppEvents\Schemes\Apps\.Default\WindowsLogon\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\.Default\CCSelect",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\CCSelect\.Current","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\.Default\CCSelect\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\.Default\ChangeTheme",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\ChangeTheme\.Current","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\.Default\ChangeTheme\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\.Default\FaxBeep",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\FaxBeep\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\FaxBeep\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\MessageNudge",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\MessageNudge\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\MessageNudge\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Default",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Default\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Balloon.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Default\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Balloon.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.IM",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.IM\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.IM\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Mail",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Mail\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Mail\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Proximity",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Proximity\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Proximity\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Reminder",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Reminder\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Reminder\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.SMS",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.SMS\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.SMS\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\ProximityConnection",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\ProximityConnection\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\ProximityConnection\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\ShowBand",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\ShowBand\.Current","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\.Default\ShowBand\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\.Default\WindowsUAC",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\WindowsUAC\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Exclamation.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\WindowsUAC\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Exclamation.wav"
 HKCU,"AppEvents\Schemes\Apps\Explorer","",0x00000002,"ReactOS Explorer"
 HKCU,"AppEvents\Schemes\Apps\Explorer","DispFileName",0x00000000,"@mmsys.cpl,-5854"
 HKCU,"AppEvents\Schemes\Apps\Explorer\EmptyRecycleBin",,0x00000012
@@ -2138,6 +2177,21 @@ HKCU,"AppEvents\Schemes\Apps\Explorer\EmptyRecycleBin\.Default","",0x00020000,"%
 HKCU,"AppEvents\Schemes\Apps\Explorer\Navigating",,0x00000012
 HKCU,"AppEvents\Schemes\Apps\Explorer\Navigating\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Navigation.wav"
 HKCU,"AppEvents\Schemes\Apps\Explorer\Navigating\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Navigation.wav"
+HKCU,"AppEvents\Schemes\Apps\Explorer\ActivatingDocument",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\Explorer\ActivatingDocument\.Current","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\Explorer\ActivatingDocument\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\Explorer\BlockedPopup",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\Explorer\BlockedPopup\.Current","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\Explorer\BlockedPopup\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\Explorer\FeedDiscovered",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\Explorer\FeedDiscovered\.Current","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\Explorer\FeedDiscovered\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\Explorer\MoveMenuItem",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\Explorer\MoveMenuItem\.Current","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\Explorer\MoveMenuItem\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\Explorer\SecurityBand",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\Explorer\SecurityBand\.Current","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\Explorer\SecurityBand\.Default","",0x00020000,""
 HKCU,"AppEvents\Schemes\Names",,0x00000012
 HKCU,"AppEvents\Schemes\Names\.Default","",0x00000002,"LiberNT Default"
 HKCU,"AppEvents\Schemes\Names\.None","",0x00000002,"No sounds"
@@ -2199,6 +2253,46 @@ HKCU,"AppEvents\EventLabels\WindowsLogoff","",0x00000000,"%EVENT_LABEL_26%"
 HKCU,"AppEvents\EventLabels\WindowsLogoff","DispFileName",0x00000000,"@mmsys.cpl,-5852"
 HKCU,"AppEvents\EventLabels\WindowsLogon","",0x00000000,"%EVENT_LABEL_27%"
 HKCU,"AppEvents\EventLabels\WindowsLogon","DispFileName",0x00000000,"@mmsys.cpl,-5853"
+HKCU,"AppEvents\EventLabels\CCSelect","",0x00000000,"Select"
+HKCU,"AppEvents\EventLabels\CCSelect","DispFileName",0x00000000,"@mmsys.cpl,-5866"
+HKCU,"AppEvents\EventLabels\ChangeTheme","",0x00000000,"Windows Change Theme"
+HKCU,"AppEvents\EventLabels\ChangeTheme","DispFileName",0x00000000,"@mmsys.cpl,-5868"
+HKCU,"AppEvents\EventLabels\FaxBeep","",0x00000000,"New Fax Notification"
+HKCU,"AppEvents\EventLabels\FaxBeep","DispFileName",0x00000000,"@mmsys.cpl,-5861"
+HKCU,"AppEvents\EventLabels\MessageNudge","",0x00000000,"Message Nudge"
+HKCU,"AppEvents\EventLabels\MessageNudge","DispFileName",0x00000000,"@mmsys.cpl,-5860"
+HKCU,"AppEvents\EventLabels\Notification.Default","",0x00000000,"Notification"
+HKCU,"AppEvents\EventLabels\Notification.Default","DispFileName",0x00000000,"@mmsys.cpl,-5865"
+HKCU,"AppEvents\EventLabels\Notification.IM","",0x00000000,"Instant Message Notification"
+HKCU,"AppEvents\EventLabels\Notification.IM","DispFileName",0x00000000,"@mmsys.cpl,-5859"
+HKCU,"AppEvents\EventLabels\Notification.Mail","",0x00000000,"Desktop Mail Notification"
+HKCU,"AppEvents\EventLabels\Notification.Mail","DispFileName",0x00000000,"@mmsys.cpl,-5858"
+HKCU,"AppEvents\EventLabels\Notification.Proximity","",0x00000000,"NFP Completion"
+HKCU,"AppEvents\EventLabels\Notification.Proximity","DispFileName",0x00000000,"@mmsys.cpl,-5863"
+HKCU,"AppEvents\EventLabels\Notification.Reminder","",0x00000000,"Calendar Reminder"
+HKCU,"AppEvents\EventLabels\Notification.Reminder","DispFileName",0x00000000,"@mmsys.cpl,-5857"
+HKCU,"AppEvents\EventLabels\Notification.SMS","",0x00000000,"New Text Message Notification"
+HKCU,"AppEvents\EventLabels\Notification.SMS","DispFileName",0x00000000,"@mmsys.cpl,-5862"
+HKCU,"AppEvents\EventLabels\ProximityConnection","",0x00000000,"NFP Connection"
+HKCU,"AppEvents\EventLabels\ProximityConnection","DispFileName",0x00000000,"@mmsys.cpl,-5864"
+HKCU,"AppEvents\EventLabels\ShowBand","",0x00000000,"Show Toolbar Band"
+HKCU,"AppEvents\EventLabels\ShowBand","DispFileName",0x00000000,"@mmsys.cpl,-5867"
+HKCU,"AppEvents\EventLabels\WindowsUAC","",0x00000000,"Windows User Account Control"
+HKCU,"AppEvents\EventLabels\WindowsUAC","DispFileName",0x00000000,"@mmsys.cpl,-5869"
+HKCU,"AppEvents\EventLabels\ActivatingDocument","",0x00000000,"Complete Navigation"
+HKCU,"AppEvents\EventLabels\ActivatingDocument","DispFileName",0x00000000,"@mmsys.cpl,-5871"
+HKCU,"AppEvents\EventLabels\BlockedPopup","",0x00000000,"Blocked Pop-up Window"
+HKCU,"AppEvents\EventLabels\BlockedPopup","DispFileName",0x00000000,"@mmsys.cpl,-5870"
+HKCU,"AppEvents\EventLabels\FeedDiscovered","",0x00000000,"Feed Discovered"
+HKCU,"AppEvents\EventLabels\FeedDiscovered","DispFileName",0x00000000,"@mmsys.cpl,-5872"
+HKCU,"AppEvents\EventLabels\MoveMenuItem","",0x00000000,"Move Menu Item"
+HKCU,"AppEvents\EventLabels\MoveMenuItem","DispFileName",0x00000000,"@mmsys.cpl,-5873"
+HKCU,"AppEvents\EventLabels\SecurityBand","",0x00000000,"Notification bar"
+HKCU,"AppEvents\EventLabels\SecurityBand","DispFileName",0x00000000,"@mmsys.cpl,-5874"
+HKCU,"AppEvents\EventLabels\SystemExit","ExcludeFromCPL",0x00010001,0x00000001
+HKCU,"AppEvents\EventLabels\SystemStart","ExcludeFromCPL",0x00010001,0x00000001
+HKCU,"AppEvents\EventLabels\WindowsLogoff","ExcludeFromCPL",0x00010001,0x00000001
+HKCU,"AppEvents\EventLabels\WindowsLogon","ExcludeFromCPL",0x00010001,0x00000001
 
 ;-------------------------------- STRINGS -------------------------------
 

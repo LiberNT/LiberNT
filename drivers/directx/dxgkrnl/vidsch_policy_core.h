@@ -24,6 +24,15 @@ VidSchPolicyNodeEngineSupported(
     return NodeOrdinal < NodeCount && EngineOrdinal == 0;
 }
 
+/* Admission may give a paging packet an earlier fence, so it is patched once, after admission, with its final fence. */
+FORCEINLINE
+BOOLEAN
+VidSchPolicyPatchBeforeAdmission(
+    _In_ BOOLEAN Paging)
+{
+    return !Paging;
+}
+
 /* The nodes Windows 11 stops before resetting NodeOrdinal: its dependents on this adapter, not itself. */
 FORCEINLINE
 ULONGLONG
@@ -133,7 +142,7 @@ VidSchPolicyResetAbortedFence(
     _In_ ULONG LastCompletedFenceId,
     _In_ ULONG LastAbortedFenceId)
 {
-    return (LONG)(FenceId - LastCompletedFenceId) > 0 && (LONG)(LastAbortedFenceId - FenceId) >= 0;
+    return VidSchPolicyFenceAbortedByReset(FenceId, LastCompletedFenceId, LastAbortedFenceId);
 }
 
 /* From timeout detection to the end of recovery, while another thread holds the miniport, display queries answer from the state the reset leaves unchanged. */

@@ -95,7 +95,7 @@ static HRESULT WINAPI activator_Activate(IMMDeviceActivator *iface, REFIID iid, 
         /* TODO: process loopback, AUDIOCLIENT_ACTIVATION_PARAMS */
         hr = AudioClient_Create(&endpoint, device, (IAudioClient **)&created);
     else if (IsEqualIID(iid, &IID_ISpatialAudioClient))
-        hr = SpatialAudioClient_Create(device, (ISpatialAudioClient **)&created);
+        hr = SpatialAudioClient_Create(&endpoint, device, (ISpatialAudioClient **)&created);
     else if (IsEqualIID(iid, &IID_IAudioEndpointVolume) || IsEqualIID(iid, &IID_IAudioEndpointVolumeEx))
         hr = AudioEndpointVolume_Create(&endpoint, (IAudioEndpointVolumeEx **)&created);
     else if (IsEqualIID(iid, &IID_IAudioMeterInformation))

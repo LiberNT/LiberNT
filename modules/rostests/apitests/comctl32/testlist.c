@@ -41,6 +41,7 @@ extern void func_OwnerDrawButtonCues(void);
 extern void func_propsheetv6(void);
 extern void func_PropSheetPageFont(void);
 extern void func_PropSheetRecalc(void);
+extern void func_PropSheetTabRows(void);
 extern void func_PropSheetTitle(void);
 extern void func_PropSheetWizardInit(void);
 extern void func_RebarColors(void);
@@ -48,6 +49,7 @@ extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
+extern void func_SysLinkMarkup(void);
 extern void func_ButtonIdealFont(void);
 extern void func_DialogButtonHeight(void);
 extern void func_TaskDialogFont(void);
@@ -106,6 +108,7 @@ const struct test winetest_testlist[] =
     { "propsheetv6", func_propsheetv6 },
     { "PropSheetPageFont", func_PropSheetPageFont },
     { "PropSheetRecalc", func_PropSheetRecalc },
+    { "PropSheetTabRows", func_PropSheetTabRows },
     { "PropSheetTitle", func_PropSheetTitle },
     { "PropSheetWizardInit", func_PropSheetWizardInit },
     { "RebarColors", func_RebarColors },
@@ -113,6 +116,7 @@ const struct test winetest_testlist[] =
     { "TabControlKeys", func_TabControlKeys },
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
+    { "SysLinkMarkup", func_SysLinkMarkup },
     { "ButtonIdealFont", func_ButtonIdealFont },
     { "DialogButtonHeight", func_DialogButtonHeight },
     { "TaskDialogFont", func_TaskDialogFont },

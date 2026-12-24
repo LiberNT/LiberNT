@@ -496,8 +496,13 @@ MACRO(STUBCODE_U, Name, SyscallId, ArgCount)
     FPO 0, 0, 0, 0, 0, FRAME_FPO
     mov eax, SyscallId
 #ifdef WOW64_I386_RUNTIME
+    /* Programs run this stub from a copy of the file that was never relocated */
+    .ifc \Name, QueryInformationProcess
+    call dword ptr fs:[HEX(c0)]
+    else
     mov edx, offset Wow64SystemServiceCall
     call edx
+    endif
 #else
     mov edx, KUSER_SHARED_SYSCALL
     call dword ptr [edx]

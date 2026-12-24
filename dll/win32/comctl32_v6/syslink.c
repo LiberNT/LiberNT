@@ -59,7 +59,8 @@ typedef enum
 typedef struct _DOC_ITEM
 {
     struct list entry;
-    UINT nText;             /* Number of characters of the text */
+    UINT nText;
+    UINT nName;
     SL_ITEM_TYPE Type;      /* type of the item */
     PDOC_TEXTBLOCK Blocks;  /* Array of text blocks */
     union
@@ -75,7 +76,8 @@ typedef struct _DOC_ITEM
             UINT Dummy;
         } Text;
     } u;
-    WCHAR Text[1];          /* Text of the document item */
+    WCHAR *Name;
+    WCHAR Text[1];
 } DOC_ITEM, *PDOC_ITEM;
 
 typedef struct SYSLINK_INFO SYSLINK_INFO;
@@ -304,7 +306,7 @@ static HRESULT WINAPI Accessible_get_accName(IAccessible *iface, VARIANT childid
 
     if (item)
     {
-        result = SysAllocString(item->Text);
+        result = SysAllocString(item->Name);
         if (!result)
             return E_OUTOFMEMORY;
     }
@@ -314,7 +316,7 @@ static HRESULT WINAPI Accessible_get_accName(IAccessible *iface, VARIANT childid
 
         LIST_FOR_EACH_ENTRY(item, &This->infoPtr->Items, DOC_ITEM, entry)
         {
-            total_length += item->nText;
+            total_length += item->nName;
         }
 
         result = SysAllocStringLen(NULL, total_length);
@@ -324,8 +326,8 @@ static HRESULT WINAPI Accessible_get_accName(IAccessible *iface, VARIANT childid
         i = 0;
         LIST_FOR_EACH_ENTRY(item, &This->infoPtr->Items, DOC_ITEM, entry)
         {
-            memcpy(&result[i], item->Text, item->nText * sizeof(*result));
-            i += item->nText;
+            memcpy(&result[i], item->Name, item->nName * sizeof(*result));
+            i += item->nName;
         }
     }
 
@@ -693,19 +695,28 @@ static PDOC_ITEM SYSLINK_AppendDocItem (SYSLINK_INFO *infoPtr, LPCWSTR Text, UIN
                                         SL_ITEM_TYPE type, PDOC_ITEM LastItem)
 {
     PDOC_ITEM Item;
+    UINT i;
 
     textlen = min(textlen, lstrlenW(Text));
-    Item = Alloc(FIELD_OFFSET(DOC_ITEM, Text[textlen + 1]));
+    Item = Alloc(FIELD_OFFSET(DOC_ITEM, Text[2 * (textlen + 1)]));
     if(Item == NULL)
     {
         ERR("Failed to alloc DOC_ITEM structure!\n");
         return NULL;
     }
 
-    Item->nText = textlen;
     Item->Type = type;
     Item->Blocks = NULL;
-    lstrcpynW(Item->Text, Text, textlen + 1);
+    Item->nName = textlen;
+    Item->Name = Item->Text + textlen + 1;
+    lstrcpynW(Item->Name, Text, textlen + 1);
+    /* TODO: underline the character after a prefix */
+    for (i = 0; i < textlen; i++)
+    {
+        if (Text[i] == '&' && !(infoPtr->Style & LWS_NOPREFIX) && ++i == textlen)
+            break;
+        Item->Text[Item->nText++] = Text[i];
+    }
     if (LastItem)
         list_add_after(&LastItem->entry, &Item->entry);
     else
@@ -730,6 +741,60 @@ static VOID SYSLINK_ClearDoc (SYSLINK_INFO *infoPtr)
     }
 }
 
+static LPCWSTR SYSLINK_ParseTag (LPCWSTR Tag, LPCWSTR *Id, UINT *IdLength, LPCWSTR *Url, UINT *UrlLength)
+{
+    LPCWSTR current = Tag + 2, name, value;
+    UINT namelen;
+
+    *Id = *Url = NULL;
+    *IdLength = *UrlLength = 0;
+    if (wcsnicmp(Tag, L"<a", 2) || (*current != '>' && !iswspace(*current)))
+        return NULL;
+
+    for (;;)
+    {
+        while (iswspace(*current)) current++;
+        if (*current == '>')
+            return current + 1;
+
+        name = current;
+        while (*current && *current != '=' && *current != '>' && *current != '"' && !iswspace(*current)) current++;
+        namelen = current - name;
+        if (!namelen || current[0] != '=' || current[1] != '"')
+            return NULL;
+
+        value = current + 2;
+        current = wcschr(value, '"');
+        if (!current)
+            return NULL;
+
+        if (namelen == 4 && !wcsnicmp(name, L"href", 4))
+        {
+            *Url = value;
+            *UrlLength = current - value;
+        }
+        else if (namelen == 2 && !wcsnicmp(name, L"id", 2))
+        {
+            *Id = value;
+            *IdLength = current - value;
+        }
+        current++;
+    }
+}
+
+static WCHAR *SYSLINK_CopyAttribute (LPCWSTR Value, UINT Length, UINT MaxLength)
+{
+    WCHAR *copy;
+
+    if (!Value)
+        return NULL;
+    Length = min(Length, MaxLength - 1);
+    copy = Alloc((Length + 1) * sizeof(WCHAR));
+    if (copy)
+        lstrcpynW(copy, Value, Length + 1);
+    return copy;
+}
+
 /***********************************************************************
  * SYSLINK_ParseText
  * Parses the window text string and creates a document. Returns the
@@ -737,280 +802,68 @@ static VOID SYSLINK_ClearDoc (SYSLINK_INFO *infoPtr)
  */
 static UINT SYSLINK_ParseText (SYSLINK_INFO *infoPtr, LPCWSTR Text)
 {
-    LPCWSTR current, textstart = NULL, linktext = NULL, firsttag = NULL;
-    int taglen = 0, textlen = 0, linklen = 0, docitems = 0;
+    LPCWSTR current = Text, textstart = Text, tag = NULL, linktext = NULL, end, id = NULL, url = NULL, newid, newurl;
+    UINT idlen = 0, urllen = 0, newidlen, newurllen;
     PDOC_ITEM Last = NULL;
-    SL_ITEM_TYPE CurrentType = slText;
-    LPCWSTR lpID, lpUrl;
-    UINT lenId, lenUrl;
+    int docitems = 0;
 
     TRACE("(%p %s)\n", infoPtr, debugstr_w(Text));
 
-    for(current = Text; *current != 0;)
+    while (*current)
     {
-        if(*current == '<')
+        if (!linktext && (end = SYSLINK_ParseTag(current, &newid, &newidlen, &newurl, &newurllen)))
         {
-            if(!wcsnicmp(current, L"<a", 2) && (CurrentType == slText))
+            tag = current;
+            linktext = current = end;
+            id = newid;
+            idlen = newidlen;
+            url = newurl;
+            urllen = newurllen;
+        }
+        else if (linktext && !wcsnicmp(current, L"</a>", 4))
+        {
+            if (tag > textstart)
             {
-                BOOL ValidParam = FALSE, ValidLink = FALSE;
-
-                if(*(current + 2) == '>')
-                {
-                    /* we just have to deal with a <a> tag */
-                    taglen = 3;
-                    ValidLink = TRUE;
-                    ValidParam = TRUE;
-                    firsttag = current;
-                    linklen = 0;
-                    lpID = NULL;
-                    lpUrl = NULL;
-                }
-                else if(*(current + 2) == infoPtr->BreakChar)
-                {
-                    /* we expect parameters, parse them */
-                    LPCWSTR *CurrentParameter = NULL, tmp;
-                    UINT *CurrentParameterLen = NULL;
-
-                    taglen = 3;
-                    tmp = current + taglen;
-                    lpID = NULL;
-                    lpUrl = NULL;
-                    
-CheckParameter:
-                    /* compare the current position with all known parameters */
-                    if(!wcsnicmp(tmp, L"href=\"", 6))
-                    {
-                        taglen += 6;
-                        ValidParam = TRUE;
-                        CurrentParameter = &lpUrl;
-                        CurrentParameterLen = &lenUrl;
-                    }
-                    else if(!wcsnicmp(tmp, L"id=\"", 4))
-                    {
-                        taglen += 4;
-                        ValidParam = TRUE;
-                        CurrentParameter = &lpID;
-                        CurrentParameterLen = &lenId;
-                    }
-                    else
-                    {
-                        ValidParam = FALSE;
-                    }
-                    
-                    if(ValidParam)
-                    {
-                        /* we got a known parameter, now search until the next " character.
-                           If we can't find a " character, there's a syntax error and we just assume it's text */
-                        ValidParam = FALSE;
-                        *CurrentParameter = current + taglen;
-                        *CurrentParameterLen = 0;
-
-                        for(tmp = *CurrentParameter; *tmp != 0; tmp++)
-                        {
-                            taglen++;
-                            if(*tmp == '\"')
-                            {
-                                ValidParam = TRUE;
-                                tmp++;
-                                break;
-                            }
-                            (*CurrentParameterLen)++;
-                        }
-                    }
-                    if(ValidParam)
-                    {
-                        /* we're done with this parameter, now there are only 2 possibilities:
-                         * 1. another parameter is coming, so expect a ' ' (space) character
-                         * 2. the tag is being closed, so expect a '<' character
-                         */
-                        if(*tmp == infoPtr->BreakChar)
-                        {
-                            /* we expect another parameter, do the whole thing again */
-                            taglen++;
-                            tmp++;
-                            goto CheckParameter;
-                        }
-                        else if(*tmp == '>')
-                        {
-                            /* the tag is being closed, we're done */
-                            ValidLink = TRUE;
-                            taglen++;
-                        }
-                    }
-                }
-                
-                if(ValidLink && ValidParam)
-                {
-                    /* the <a ...> tag appears to be valid. save all information
-                       so we can add the link if we find a valid </a> tag later */
-                    CurrentType = slLink;
-                    linktext = current + taglen;
-                    linklen = 0;
-                    firsttag = current;
-                }
-                else
-                {
-                    taglen = 1;
-                    lpID = NULL;
-                    lpUrl = NULL;
-                    if(textstart == NULL)
-                    {
-                        textstart = current;
-                    }
-                }
+                Last = SYSLINK_AppendDocItem(infoPtr, textstart, tag - textstart, slText, Last);
+                if (!Last)
+                    return docitems;
+                docitems++;
             }
-            else if (!wcsnicmp(current, L"</a>", 4) && (CurrentType == slLink) && firsttag)
-            {
-                /* there's a <a...> tag opened, first add the previous text, if present */
-                if(textstart != NULL && textlen > 0 && firsttag > textstart)
-                {
-                    Last = SYSLINK_AppendDocItem(infoPtr, textstart, firsttag - textstart, slText, Last);
-                    if(Last == NULL)
-                    {
-                        ERR("Unable to create new document item!\n");
-                        return docitems;
-                    }
-                    docitems++;
-                    textstart = NULL;
-                    textlen = 0;
-                }
-                
-                /* now it's time to add the link to the document */
-                current += 4;
-                if(linktext != NULL && linklen > 0)
-                {
-                    Last = SYSLINK_AppendDocItem(infoPtr, linktext, linklen, slLink, Last);
-                    if(Last == NULL)
-                    {
-                        ERR("Unable to create new document item!\n");
-                        return docitems;
-                    }
-                    docitems++;
-                    if(CurrentType == slLink)
-                    {
-                        int nc;
+            Last = SYSLINK_AppendDocItem(infoPtr, linktext, current - linktext, slLink, Last);
+            if (!Last)
+                return docitems;
+            docitems++;
+            if (!(infoPtr->Style & WS_DISABLED))
+                Last->u.Link.state |= LIS_ENABLED;
+            Last->u.Link.szID = SYSLINK_CopyAttribute(id, idlen, MAX_LINKID_TEXT);
+            Last->u.Link.szUrl = SYSLINK_CopyAttribute(url, urllen, L_MAX_URL_LENGTH);
 
-                        if(!(infoPtr->Style & WS_DISABLED))
-                        {
-                            Last->u.Link.state |= LIS_ENABLED;
-                        }
-                        /* Copy the tag parameters */
-                        if(lpID != NULL)
-                        {
-                            nc = min(lenId, lstrlenW(lpID));
-                            nc = min(nc, MAX_LINKID_TEXT - 1);
-                            Last->u.Link.szID = Alloc((nc + 1) * sizeof(WCHAR));
-                            if(Last->u.Link.szID != NULL)
-                            {
-                                lstrcpynW(Last->u.Link.szID, lpID, nc + 1);
-                            }
-                        }
-                        else
-                            Last->u.Link.szID = NULL;
-                        if(lpUrl != NULL)
-                        {
-                            nc = min(lenUrl, lstrlenW(lpUrl));
-                            nc = min(nc, L_MAX_URL_LENGTH - 1);
-                            Last->u.Link.szUrl = Alloc((nc + 1) * sizeof(WCHAR));
-                            if(Last->u.Link.szUrl != NULL)
-                            {
-                                lstrcpynW(Last->u.Link.szUrl, lpUrl, nc + 1);
-                            }
-                        }
-                        else
-                            Last->u.Link.szUrl = NULL;
-                    }
-                    linktext = NULL;
-                }
-                CurrentType = slText;
-                firsttag = NULL;
-                textstart = NULL;
-                continue;
-            }
-            else
-            {
-                /* we don't know what tag it is, so just continue */
-                taglen = 1;
-                linklen++;
-                if(CurrentType == slText && textstart == NULL)
-                {
-                    textstart = current;
-                }
-            }
-            
-            textlen += taglen;
-            current += taglen;
+            current += 4;
+            textstart = current;
+            linktext = NULL;
         }
         else
         {
-            textlen++;
-            linklen++;
-
-            /* save the pointer of the current text item if we couldn't find a tag */
-            if(textstart == NULL && CurrentType == slText)
-            {
-                textstart = current;
-            }
-            
             current++;
         }
     }
-    
-    if(textstart != NULL && textlen > 0)
-    {
-        Last = SYSLINK_AppendDocItem(infoPtr, textstart, textlen, CurrentType, Last);
-        if(Last == NULL)
-        {
-            ERR("Unable to create new document item!\n");
-            return docitems;
-        }
-        if(CurrentType == slLink)
-        {
-            int nc;
 
-            if(!(infoPtr->Style & WS_DISABLED))
-            {
-                Last->u.Link.state |= LIS_ENABLED;
-            }
-            /* Copy the tag parameters */
-            if(lpID != NULL)
-            {
-                nc = min(lenId, lstrlenW(lpID));
-                nc = min(nc, MAX_LINKID_TEXT - 1);
-                Last->u.Link.szID = Alloc((nc + 1) * sizeof(WCHAR));
-                if(Last->u.Link.szID != NULL)
-                {
-                    lstrcpynW(Last->u.Link.szID, lpID, nc + 1);
-                }
-            }
-            else
-                Last->u.Link.szID = NULL;
-            if(lpUrl != NULL)
-            {
-                nc = min(lenUrl, lstrlenW(lpUrl));
-                nc = min(nc, L_MAX_URL_LENGTH - 1);
-                Last->u.Link.szUrl = Alloc((nc + 1) * sizeof(WCHAR));
-                if(Last->u.Link.szUrl != NULL)
-                {
-                    lstrcpynW(Last->u.Link.szUrl, lpUrl, nc + 1);
-                }
-            }
-            else
-                Last->u.Link.szUrl = NULL;
+    /* the tag of a link that is not closed is not shown */
+    if (linktext)
+    {
+        if (tag > textstart)
+        {
+            Last = SYSLINK_AppendDocItem(infoPtr, textstart, tag - textstart, slText, Last);
+            if (!Last)
+                return docitems;
+            docitems++;
         }
-        docitems++;
+        textstart = linktext;
     }
-
-    if(linktext != NULL && linklen > 0)
+    if (current > textstart)
     {
-        /* we got an unclosed link, just display the text */
-        Last = SYSLINK_AppendDocItem(infoPtr, linktext, linklen, slText, Last);
-        if(Last == NULL)
-        {
-            ERR("Unable to create new document item!\n");
-            return docitems;
-        }
-        docitems++;
+        if (SYSLINK_AppendDocItem(infoPtr, textstart, current - textstart, slText, Last))
+            docitems++;
     }
 
     return docitems;
@@ -1053,9 +906,12 @@ static PDOC_ITEM SYSLINK_GetLinkItemByIndex (const SYSLINK_INFO *infoPtr, int iL
 {
     DOC_ITEM *Current;
 
+    if (iLink < 0)
+        return NULL;
+
     LIST_FOR_EACH_ENTRY(Current, &infoPtr->Items, DOC_ITEM, entry)
     {
-        if ((Current->Type == slLink) && (iLink-- <= 0))
+        if ((Current->Type == slLink) && (iLink-- == 0))
             return Current;
     }
     return NULL;
@@ -1539,6 +1395,7 @@ static LRESULT SYSLINK_SetText (SYSLINK_INFO *infoPtr, LPCWSTR Text)
 {
     /* clear the document */
     SYSLINK_ClearDoc(infoPtr);
+    InvalidateRect(infoPtr->Self, NULL, TRUE);
 
     if(Text == NULL || *Text == 0)
     {
@@ -1558,8 +1415,6 @@ static LRESULT SYSLINK_SetText (SYSLINK_INFO *infoPtr, LPCWSTR Text)
             {
                 SYSLINK_Render(infoPtr, hdc, &rcClient);
                 ReleaseDC(infoPtr->Self, hdc);
-
-                InvalidateRect(infoPtr->Self, NULL, TRUE);
             }
         }
     }

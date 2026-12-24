@@ -99,6 +99,7 @@ list(APPEND SOURCE
     CreateFileDirectory.c
     CreateFileTruncate.c
     CreateProcess.c
+    CreateProcessNoRoom.c
     CreateProcessProtection.c
     FatFileSecurity.c
     BatchShellPath.c
@@ -209,6 +210,7 @@ list(APPEND SOURCE
     SharedMemorySecurity.c
     SharedMemoryTransfer.c
     MapFlush.c
+    MapGrownFile.c
     StarvationBoost.c
     SystemTimeChangeTimers.c
     TzSpecificLocalTimeEx.c
@@ -281,6 +283,7 @@ list(APPEND SOURCE
     WaitableTimerSignalTime.c
     WaitableTimerThreadExit.c
     SwitchToThreadCost.c
+    SuspendedFileOwner.c
     SuspendThread.c
     SynchronizationBarrier.c
     SystemFirmware.c

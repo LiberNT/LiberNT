@@ -247,6 +247,52 @@ KiDispatchExceptionToUser(
     return TRUE;
 }
 
+BOOLEAN
+NTAPI
+KiRestoreWow64GsBase(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    PTEB Teb = KeGetCurrentThread()->Teb;
+    PUCHAR Instruction = (PUCHAR)TrapFrame->Rip;
+    BOOLEAN UsesGs = FALSE;
+    ULONG Index;
+    UCHAR Byte;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    /* 32-bit code that loads GS leaves the 64-bit code of its thread with a zero GS base */
+    if (TrapFrame->SegCs != (KGDT64_R3_CODE | RPL_MASK) ||
+        TrapFrame->FaultAddress >= MM_ALLOCATION_GRANULARITY ||
+        !Teb || !PsGetCurrentProcess()->WoW64Process)
+    {
+        return FALSE;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForRead(Instruction, 15, 1);
+
+        for (Index = 0; Index < 15 && !UsesGs; Index++)
+        {
+            Byte = Instruction[Index];
+            if (Byte == 0x65)
+                UsesGs = TRUE;
+            else if (Byte != 0x66 && Byte != 0x67 && Byte != 0xF0 && Byte != 0xF2 && Byte != 0xF3)
+                break;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        UsesGs = FALSE;
+    }
+    _SEH2_END;
+
+    if (UsesGs)
+        __writemsr(MSR_GS_SWAP, (ULONG64)Teb);
+
+    return UsesGs;
+}
+
 NTSTATUS
 KiAmd64DebugPortExceptionCode(
     _In_ PKTRAP_FRAME TrapFrame,
@@ -728,6 +774,13 @@ KiXmmExceptionHandler(
     else
     {
         ASSERT(FALSE);
+    }
+
+    if (TrapFrame->SegCs == (KGDT64_R3_CMCODE | RPL_MASK))
+    {
+        if (ExceptionCode == STATUS_FLOAT_INVALID_OPERATION || ExceptionCode == STATUS_FLOAT_DIVIDE_BY_ZERO)
+            return STATUS_FLOAT_MULTIPLE_TRAPS;
+        return STATUS_FLOAT_MULTIPLE_FAULTS;
     }
 
     return ExceptionCode;

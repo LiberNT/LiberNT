@@ -77,19 +77,33 @@ static NTSTATUS KdpBootLogAppend(_In_reads_bytes_(Length) PCHAR Data, _In_ ULONG
     ULONG Keep;
     NTSTATUS Status;
 
-    Offset.QuadPart = KdpBootLogWritten;
-    Status = ZwWriteFile(KdpBootLogHandle, NULL, NULL, NULL, &IoStatus, Data, Length, &Offset, NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    KdpBootLogWritten += Length;
-    if (KdpBootLogSectorSize != 0)
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(KdpBootLogHandle != NULL);
+    ASSERT(Data != NULL || Length == 0);
+    ASSERT(KdpBootLogSectorSize <= sizeof(KdpBootLogTail));
+    while (Length != 0)
     {
-        Keep = (ULONG)(KdpBootLogWritten % KdpBootLogSectorSize);
-        if (Keep <= Length)
-            RtlCopyMemory(KdpBootLogTail, Data + Length - Keep, Keep);
-        else
-            RtlCopyMemory(KdpBootLogTail + Keep - Length, Data, Length);
+        ULONG Written;
+
+        Offset.QuadPart = KdpBootLogWritten;
+        Status = ZwWriteFile(KdpBootLogHandle, NULL, NULL, NULL, &IoStatus, Data, Length, &Offset, NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (IoStatus.Information == 0 || IoStatus.Information > Length)
+            return STATUS_IO_DEVICE_ERROR;
+
+        Written = (ULONG)IoStatus.Information;
+        KdpBootLogWritten += Written;
+        if (KdpBootLogSectorSize != 0)
+        {
+            Keep = (ULONG)(KdpBootLogWritten % KdpBootLogSectorSize);
+            if (Keep <= Written)
+                RtlCopyMemory(KdpBootLogTail, Data + Written - Keep, Keep);
+            else
+                RtlCopyMemory(KdpBootLogTail + Keep - Written, Data, Written);
+        }
+        Data += Written;
+        Length -= Written;
     }
 
     return STATUS_SUCCESS;
@@ -116,12 +130,12 @@ static VOID KdpBootLogExtendReserve(VOID)
         Length = (ULONG)min(Target - KdpBootLogReserveEnd, sizeof(KdpBootLogZeroes));
         Offset.QuadPart = KdpBootLogReserveEnd;
         Status = ZwWriteFile(KdpBootLogHandle, NULL, NULL, NULL, &IoStatus, KdpBootLogZeroes, Length, &Offset, NULL);
-        if (!NT_SUCCESS(Status))
+        if (!NT_SUCCESS(Status) || IoStatus.Information == 0 || IoStatus.Information > Length)
         {
             KdpBootLogExtents = NULL;
             return;
         }
-        KdpBootLogReserveEnd += Length;
+        KdpBootLogReserveEnd += IoStatus.Information;
     }
 
     Published = KdpBootLogPublished;
@@ -318,24 +332,32 @@ static VOID NTAPI KdpBootLogThread(_In_ PVOID Context)
         {
             if (KdpBootLogStopping)
             {
+                if (KdpBootLogStaging != NULL)
+                {
+                    ExFreePoolWithTag(KdpBootLogStaging, 'gLdK');
+                    KdpBootLogStaging = NULL;
+                    KdpBootLogStaged = 0;
+                }
                 KeSetEvent(&KdpBootLogVolumeReleased, IO_NO_INCREMENT, FALSE);
                 KeSetEvent(&KdpBootLogStopped, IO_NO_INCREMENT, FALSE);
+                PsTerminateSystemThread(STATUS_SUCCESS);
+                return;
             }
-            else if (NT_SUCCESS(KdpBootLogOpen()))
+            KdpBootLogLastStatus = KdpBootLogOpen();
+            if (NT_SUCCESS(KdpBootLogLastStatus))
             {
+                ASSERT(KdpBootLogHandle != NULL);
                 KdpBootLogFlushStaging();
+                Dirty = KdpBootLogWritten != 0;
                 DPRINT1("KD: Boot log %s opened\n", KdpBootLogName);
                 continue;
             }
-            else
-            {
-                KdpBootLogStage();
-            }
+            KdpBootLogStage();
             if (!KdpBootLogStopping && ++KdpBootLogWaitPolls % KDP_BOOT_LOG_REPORT_POLLS == 0)
             {
                 DPRINT1("KD: Boot log %s still not opened after %lu s (0x%08lx)\n", KdpBootLogName,
                         KdpBootLogWaitPolls * KDP_BOOT_LOG_POLL_MS / 1000, KdpBootLogLastStatus);
-                if (KdpBootLogWaitPolls >= KDP_BOOT_LOG_FALLBACK_POLLS && KdpBootLogPath[0] && KdpBootLogFallbackName[0])
+                if (KdpBootLogWaitPolls >= KDP_BOOT_LOG_FALLBACK_POLLS && KdpBootLogPath[0])
                 {
                     KdpBootLogUseFallback();
                     continue;
@@ -666,7 +688,7 @@ static BOOLEAN KdpBootLogResolveGpt(VOID)
     return FALSE;
 }
 
-static VOID KdpBootLogKeepPrevious(_In_ PCUNICODE_STRING FileName)
+static NTSTATUS KdpBootLogKeepPrevious(_In_ PCUNICODE_STRING FileName)
 {
     static const WCHAR Previous[] = L"prevboot.log";
     UCHAR Buffer[FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + 256 * sizeof(WCHAR)];
@@ -675,25 +697,37 @@ static VOID KdpBootLogKeepPrevious(_In_ PCUNICODE_STRING FileName)
     IO_STATUS_BLOCK IoStatus;
     ULONG Directory;
     HANDLE Handle;
+    NTSTATUS Status;
 
     PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(FileName != NULL);
+    ASSERT(FileName->Buffer != NULL);
+    ASSERT(FileName->Length <= FileName->MaximumLength);
+    ASSERT(FileName->Length % sizeof(WCHAR) == 0);
 
     for (Directory = FileName->Length / sizeof(WCHAR); Directory > 0 && FileName->Buffer[Directory - 1] != L'\\'; --Directory);
     if (Directory == 0 || (Directory + RTL_NUMBER_OF(Previous) - 1) * sizeof(WCHAR) > sizeof(Buffer) - FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName))
-        return;
+        return STATUS_NAME_TOO_LONG;
 
     InitializeObjectAttributes(&ObjectAttributes, (PUNICODE_STRING)FileName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    if (!NT_SUCCESS(ZwOpenFile(&Handle, DELETE | SYNCHRONIZE, &ObjectAttributes, &IoStatus, FILE_SHARE_READ, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT)))
-        return;
+    Status = ZwOpenFile(&Handle, DELETE | SYNCHRONIZE, &ObjectAttributes, &IoStatus, FILE_SHARE_READ,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+        return STATUS_SUCCESS;
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     RtlZeroMemory(Rename, FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName));
     Rename->ReplaceIfExists = TRUE;
     Rename->FileNameLength = (Directory + RTL_NUMBER_OF(Previous) - 1) * sizeof(WCHAR);
     RtlCopyMemory(Rename->FileName, FileName->Buffer, Directory * sizeof(WCHAR));
     RtlCopyMemory(Rename->FileName + Directory, Previous, sizeof(Previous) - sizeof(WCHAR));
-    ZwSetInformationFile(Handle, &IoStatus, Rename, FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + Rename->FileNameLength,
-                         FileRenameInformation);
+    Status = ZwSetInformationFile(Handle, &IoStatus, Rename,
+                                  FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + Rename->FileNameLength,
+                                  FileRenameInformation);
     ZwClose(Handle);
+    return Status;
 }
 
 static NTSTATUS KdpBootLogCheckVolume(_In_ UNICODE_STRING Root)
@@ -769,11 +803,19 @@ static NTSTATUS KdpBootLogTryOpen(VOID)
     }
 
     if (!KdpBootLogOpenedOnce)
-        KdpBootLogKeepPrevious(&FileName);
+    {
+        Status = KdpBootLogKeepPrevious(&FileName);
+        if (!NT_SUCCESS(Status))
+        {
+            KdpBootLogLastStatus = Status;
+            RtlFreeUnicodeString(&FileName);
+            return Status;
+        }
+    }
 
     InitializeObjectAttributes(&ObjectAttributes, &FileName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     Status = ZwCreateFile(&Handle, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatus, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
-                          KdpBootLogOpenedOnce ? FILE_OPEN_IF : FILE_OVERWRITE_IF,
+                          KdpBootLogOpenedOnce ? FILE_OPEN_IF : FILE_CREATE,
                           FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_SEQUENTIAL_ONLY | FILE_WRITE_THROUGH, NULL, 0);
     RtlFreeUnicodeString(&FileName);
     if (!NT_SUCCESS(Status))
@@ -839,23 +881,27 @@ VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 
     if (!NT_SUCCESS(RtlStringCbPrintfA(KdpBootLogFallbackName, sizeof(KdpBootLogFallbackName), "\\ArcName\\%s\\lastboot.log", LoaderBlock->ArcBootDeviceName)))
     {
-        DPRINT1("KD: The boot device name %s leaves no room for the log path, the boot log is not started\n", LoaderBlock->ArcBootDeviceName);
-        return;
+        RtlStringCbCopyA(KdpBootLogFallbackName, sizeof(KdpBootLogFallbackName), "\\SystemRoot\\lastboot.log");
     }
     KdpBootLogSystemPartition = !KdpBootLogPath[0] && KdpBootLogUseSystemPartition(LoaderBlock);
     if (KdpBootLogPath[0])
-        RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogPath);
+    {
+        if (KdpBootLogPath[0] == '\\' || !_strnicmp(KdpBootLogPath, "GPT{", 4))
+            Status = RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogPath);
+        else
+            Status = RtlStringCbPrintfA(KdpBootLogName, sizeof(KdpBootLogName), "\\ArcName\\%s\\%s",
+                                        LoaderBlock->ArcBootDeviceName, KdpBootLogPath);
+        if (!NT_SUCCESS(Status))
+            KdpBootLogUseFallback();
+    }
     else
+    {
         RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogFallbackName);
+    }
 
     Status = KdpBootLogOpen();
     if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("KD: Boot log %s not opened (0x%08lx)%s\n", KdpBootLogName, Status,
-                KdpBootLogPath[0] ? ", retrying until its volume appears" : "");
-        if (!KdpBootLogPath[0])
-            return;
-    }
+        DPRINT1("KD: Boot log %s not opened (0x%08lx), retrying until its volume appears\n", KdpBootLogName, Status);
 
     KeInitializeEvent(&KdpBootLogWake, SynchronizationEvent, FALSE);
     KeInitializeEvent(&KdpBootLogStopped, NotificationEvent, FALSE);

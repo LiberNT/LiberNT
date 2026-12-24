@@ -53,6 +53,8 @@ Check(
 START_TEST(LoadStringByReference)
 {
     WCHAR System[MAX_PATH], Reference[MAX_PATH + 32];
+    static const PCWSTR Unknown[] = { L"zz", L"en-XX", L"de-ZZ", L"en-US-x-foo", L"!" };
+    ULONG Index;
     int Length;
 
     pLoadStringByReference = (LOAD_STRING_BY_REFERENCE)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),
@@ -87,6 +89,15 @@ START_TEST(LoadStringByReference)
     Check("no source", 0, NULL, NULL, 128, FALSE, NULL, FALSE, ERROR_INVALID_PARAMETER);
     Check("no buffer", 0, NULL, L"@user32.dll,-800", 128, TRUE, NULL, FALSE, ERROR_INVALID_PARAMETER);
     Check("unknown language", 0, L"xx-XX\0", L"@user32.dll,-800", 128, FALSE, NULL, FALSE, ERROR_INVALID_PARAMETER);
+    for (Index = 0; Index < RTL_NUMBER_OF(Unknown); Index++)
+    {
+        WCHAR List[32] = { 0 };
+
+        wcscpy(List, Unknown[Index]);
+        Check(wine_dbgstr_w(List), 0, List, L"@user32.dll,-800", 128, FALSE, NULL, FALSE, ERROR_INVALID_PARAMETER);
+    }
+    Check("language without an id", 0, L"aa-DJ\0", L"@user32.dll,-800", 128, FALSE, NULL, FALSE, ERROR_SUCCESS);
+    Check("language in capitals", 0, L"EN-us\0", L"@user32.dll,-800", 128, FALSE, NULL, FALSE, ERROR_SUCCESS);
     Check("wrong directory", 0, NULL, L"@user32.dll,-800", 128, FALSE, L"C:\\nowhere", FALSE, ERROR_FILE_NOT_FOUND);
     Check("missing file", 0, NULL, L"@nosuch.dll,-800", 128, FALSE, NULL, FALSE, ERROR_FILE_NOT_FOUND);
     Check("missing string", 0, NULL, L"@user32.dll,-65000", 128, FALSE, NULL, FALSE, ERROR_RESOURCE_NAME_NOT_FOUND);

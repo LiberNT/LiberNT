@@ -24,6 +24,7 @@ static USER_SESSION DisplaySession;
 static PVOID Cursor = &Cursor;
 static ULONG ModeSets, FailedModeSets, Broadcasts;
 static VOID (*Unlocked)(VOID);
+static ULONG Releases, ReleasesBeforeList;
 
 PMDEVOBJ gpmdev;
 PSERVERINFO gpsi = &ServerInfo;
@@ -87,10 +88,12 @@ static VOID StartDesktop(ULONG Displays)
 
     gpmdev = &Desktop.Mdev;
     GlobalPdev.cPdevRefs = 1;
+    GlobalPdev.flFlags = 0;
     ServerInfo.BitCount = 32;
     gpmdev->ppdevGlobal = &GlobalPdev;
     gpmdev->cDev = Displays;
     ModeSets = FailedModeSets = Broadcasts = 0;
+    Releases = ReleasesBeforeList = 0;
     FailSwitch = FALSE;
     for (i = 0; i < DISPLAY_COUNT; i++)
     {
@@ -213,8 +216,8 @@ VOID EngpSetPrimaryGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice)
         Devices[i].StateFlags &= ~DISPLAY_DEVICE_PRIMARY_DEVICE;
     pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
 }
-NTSTATUS EngpUpdateGraphicsDeviceList(VOID) { return STATUS_SUCCESS; }
-VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { }
+NTSTATUS EngpUpdateGraphicsDeviceList(VOID) { ReleasesBeforeList = Releases; return STATUS_SUCCESS; }
+VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { Releases++; }
 VOID NTAPI EngpAnswerRemovalQueries(VOID) { }
 VOID NTAPI PDEVOBJ_vRefreshModeList(PPDEVOBJ ppdev) { }
 
@@ -271,7 +274,16 @@ static BOOL DisplaysEnabled(VOID)
     return Enabled;
 }
 
-BOOL NTAPI PDEVOBJ_bSwitchMode(PPDEVOBJ ppdev, PDEVMODEW pdm) { return DisplaysEnabled(); }
+BOOL NTAPI PDEVOBJ_bSwitchMode(PPDEVOBJ ppdev, PDEVMODEW pdm)
+{
+    BOOL Enabled = DisplaysEnabled();
+
+    if (Enabled)
+        ppdev->flFlags &= ~PDEV_DISABLED;
+    else
+        ppdev->flFlags |= PDEV_DISABLED;
+    return Enabled;
+}
 
 BOOL NTAPI PDEVOBJ_bSwitchMultiDisplayMode(PMDEVOBJ pmdev, ULONG cDisplays, PPDEVOBJ *appdev, PDEVMODEW *apdm)
 {

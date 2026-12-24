@@ -35,7 +35,8 @@ ULONG64
 NTAPI
 RtlGetEnabledExtendedFeatures(ULONG64 FeatureMask)
 {
-    return NATIVE_XSTATE_CONFIGURATION->EnabledFeatures & FeatureMask;
+    return (NATIVE_XSTATE_CONFIGURATION->EnabledFeatures |
+            NATIVE_XSTATE_CONFIGURATION->EnabledSupervisorFeatures) & FeatureMask;
 }
 #endif
 

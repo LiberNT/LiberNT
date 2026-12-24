@@ -20,6 +20,7 @@
  */
 
 #include "precomp.h"
+#include "windowicon.h"
 #include <math.h>
 #include <winver.h>
 #include <menuglyphs.h>
@@ -2193,8 +2194,7 @@ public:
         BOOL bSmall = UseSmallTaskIcons();
 
         /* Retrieve icon by sending a message */
-#define GET_ICON(type) \
-    SendMessageTimeout(hwnd, WM_GETICON, (type), 0, SMTO_NOTIMEOUTIFNOTHUNG, 100, (PDWORD_PTR)&hIcon)
+#define GET_ICON(type) AskWindowForIcon(hwnd, (type), &hIcon)
 
         LRESULT bAlive = GET_ICON(bSmall ? ICON_SMALL2 : ICON_BIG);
         if (hIcon)

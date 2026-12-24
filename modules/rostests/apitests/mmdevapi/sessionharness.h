@@ -40,10 +40,11 @@ struct reactos_audio_session_snapshot
     WCHAR icon_path[MAX_PATH];
     float peak;
     DWORD peak_tick;
+    BOOL fresh;
 };
 
 C_ASSERT(sizeof(struct reactos_audio_session_id) == 20);
-C_ASSERT(sizeof(struct reactos_audio_session_snapshot) == 1488);
+C_ASSERT(sizeof(struct reactos_audio_session_snapshot) == 1492);
 C_ASSERT(FIELD_OFFSET(struct reactos_audio_session_snapshot, master_volume) == 48);
 C_ASSERT(FIELD_OFFSET(struct reactos_audio_session_snapshot, channel_volumes) == 56);
 C_ASSERT(FIELD_OFFSET(struct reactos_audio_session_snapshot, display_name) == 704);
@@ -76,7 +77,7 @@ extern HRESULT reactos_audio_session_set_state(const struct reactos_audio_sessio
 extern void reactos_audio_sessions_shutdown(void);
 
 #define SESSION_REGISTRY_TEST_MAGIC     0x53534152
-#define SESSION_REGISTRY_TEST_VERSION   3
+#define SESSION_REGISTRY_TEST_VERSION   4
 #define SESSION_REGISTRY_TEST_CAPACITY  128
 
 typedef struct _TEST_SHARED_SESSION
@@ -100,6 +101,8 @@ typedef struct _TEST_SHARED_SESSION
     volatile LONG PeakBits;
     volatile LONG PeakTick;
     BOOL NoPersist;
+    volatile LONG InCall;
+    float CallLevel;
 } TEST_SHARED_SESSION;
 
 typedef struct _TEST_SHARED_REGISTRY

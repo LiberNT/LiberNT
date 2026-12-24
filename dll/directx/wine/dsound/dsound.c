@@ -298,9 +298,6 @@ static HRESULT DirectSoundDevice_Initialize(DirectSoundDevice ** ppDevice, LPCGU
     device->drvcaps.dwFlags |= DSCAPS_SECONDARYMONO | DSCAPS_SECONDARYSTEREO;
     device->drvcaps.dwFlags |= DSCAPS_CONTINUOUSRATE;
 
-    /* pretend that the driver is certified */
-    device->drvcaps.dwFlags |= DSCAPS_CERTIFIED;
-
     device->drvcaps.dwPrimaryBuffers = 1;
     device->drvcaps.dwMinSecondarySampleRate = DSBFREQUENCY_MIN;
     device->drvcaps.dwMaxSecondarySampleRate = DSBFREQUENCY_MAX;
@@ -360,13 +357,6 @@ static HRESULT DirectSoundDevice_CreateSoundBuffer(
         TRACE(")\n");
         TRACE("(bufferbytes=%ld)\n",dsbd->dwBufferBytes);
         TRACE("(lpwfxFormat=%p)\n",dsbd->lpwfxFormat);
-    }
-
-    if (!(dsbd->dwFlags & DSBCAPS_PRIMARYBUFFER) &&
-        dsbd->dwFlags & DSBCAPS_LOCHARDWARE)
-    {
-        WARN("unable to create hardware buffer\n");
-        return DSERR_UNSUPPORTED;
     }
 
     if (dsbd->dwFlags & DSBCAPS_PRIMARYBUFFER) {
@@ -475,11 +465,18 @@ static HRESULT DirectSoundDevice_CreateSoundBuffer(
             return DSERR_INVALIDPARAM;
         }
 
+        if ((dsbd->dwFlags & DSBCAPS_LOCDEFER) && (dsbd->dwFlags & (DSBCAPS_LOCHARDWARE | DSBCAPS_LOCSOFTWARE))) {
+            WARN("invalid parameter: a deferred buffer cannot have a location\n");
+            return DSERR_INVALIDPARAM;
+        }
+
+        if (dsbd->dwFlags & DSBCAPS_LOCHARDWARE) {
+            WARN("unable to create hardware buffer\n");
+            return DSERR_UNSUPPORTED;
+        }
+
         hres = secondarybuffer_create(device, dsbd, ppdsb);
-        if (SUCCEEDED(hres)) {
-            if (dsbd->dwFlags & DSBCAPS_LOCHARDWARE)
-                device->drvcaps.dwFreeHwMixingAllBuffers--;
-        } else
+        if (FAILED(hres))
             WARN("IDirectSoundBufferImpl_Create failed\n");
    }
 
@@ -877,10 +874,7 @@ static HRESULT WINAPI IDirectSound8Impl_VerifyCertification(IDirectSound8 *iface
         return DSERR_UNINITIALIZED;
     }
 
-    if (This->device->drvcaps.dwFlags & DSCAPS_CERTIFIED)
-        *certified = DS_CERTIFIED;
-    else
-        *certified = DS_UNCERTIFIED;
+    *certified = DS_UNCERTIFIED;
 
     return DS_OK;
 }

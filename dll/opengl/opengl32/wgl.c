@@ -48,6 +48,7 @@ IntIsPixelFormatInitializing(VOID)
 }
 
 LIST_ENTRY ContextListHead;
+static CRITICAL_SECTION context_cs = {NULL, -1, 0, 0, 0, 0};
 
 /* FIXME: suboptimal */
 static
@@ -285,8 +286,12 @@ struct wgl_context* get_context(HGLRC hglrc)
 
 INT WINAPI wglDescribePixelFormat(HDC hdc, INT format, UINT size, PIXELFORMATDESCRIPTOR *descr )
 {
-    struct wgl_dc_data* dc_data = get_dc_data_ex(hdc, format, size, descr);
+    DWORD error = GetLastError();
+    struct wgl_dc_data* dc_data;
     INT ret;
+
+    size = min(size, sizeof(*descr));
+    dc_data = get_dc_data_ex(hdc, format, size, size == sizeof(*descr) ? descr : NULL);
 
     if(!dc_data)
     {
@@ -296,9 +301,10 @@ INT WINAPI wglDescribePixelFormat(HDC hdc, INT format, UINT size, PIXELFORMATDES
 
     ret = dc_data->nb_icd_formats + dc_data->nb_sw_formats;
 
-    if(!descr)
+    if(!descr || !size)
     {
         release_dc_data(dc_data);
+        SetLastError(error);
         return ret;
     }
     if((format <= 0) || (format > ret) || (size < sizeof(*descr)))
@@ -331,6 +337,8 @@ INT WINAPI wglDescribePixelFormat(HDC hdc, INT format, UINT size, PIXELFORMATDES
     }
 
     release_dc_data(dc_data);
+    if(ret)
+        SetLastError(error);
     return ret;
 }
 
@@ -534,6 +542,12 @@ BOOL WINAPI wglCopyContext(HGLRC hglrcSrc, HGLRC hglrcDst, UINT mask)
         return FALSE;
     }
 
+    if(ctx_dst->thread_id != 0)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
     /* Check this is the same pixel format */
     if((ctx_dst->icd_data != ctx_src->icd_data) ||
         (ctx_dst->pixelformat != ctx_src->pixelformat))
@@ -608,7 +622,9 @@ HGLRC WINAPI wglCreateContext(HDC hdc)
     context->magic = 'GLRC';
 
     /* Insert into the list */
+    EnterCriticalSection(&context_cs);
     InsertTailList(&ContextListHead, &context->ListEntry);
+    LeaveCriticalSection(&context_cs);
 
     TRACE("Success!\n");
     return (HGLRC)context;
@@ -639,7 +655,7 @@ HGLRC WINAPI wglCreateLayerContext(HDC hdc, int iLayerPlane)
         {
             /* Not supported in SW implementation  */
             release_dc_data(dc_data);
-            SetLastError(ERROR_INVALID_PIXEL_FORMAT);
+            SetLastError(ERROR_INVALID_PARAMETER);
             return NULL;
         }
         dhglrc = sw_CreateContext(dc_data);
@@ -652,7 +668,7 @@ HGLRC WINAPI wglCreateLayerContext(HDC hdc, int iLayerPlane)
     if(!dhglrc)
     {
         release_dc_data(dc_data);
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
+        SetLastError(iLayerPlane != 0 ? ERROR_INVALID_PARAMETER : ERROR_INVALID_PIXEL_FORMAT);
         return NULL;
     }
 
@@ -675,7 +691,9 @@ HGLRC WINAPI wglCreateLayerContext(HDC hdc, int iLayerPlane)
     context->magic = 'GLRC';
 
     /* Insert into the list */
+    EnterCriticalSection(&context_cs);
     InsertTailList(&ContextListHead, &context->ListEntry);
+    LeaveCriticalSection(&context_cs);
 
     release_dc_data(dc_data);
     return (HGLRC)context;
@@ -714,7 +732,9 @@ BOOL WINAPI wglDeleteContext(HGLRC hglrc)
         sw_DeleteContext(context->dhglrc);
 
     context->magic = 0;
+    EnterCriticalSection(&context_cs);
     RemoveEntryList(&context->ListEntry);
+    LeaveCriticalSection(&context_cs);
     HeapFree(GetProcessHeap(), 0, context);
 
     return TRUE;
@@ -734,10 +754,14 @@ BOOL WINAPI wglDescribeLayerPlane(HDC hdc,
         return FALSE;
     }
 
-    if(iPixelFormat <= dc_data->nb_icd_formats)
-        return dc_data->icd_data->DrvDescribeLayerPlane(hdc, iPixelFormat, iLayerPlane, nBytes, plpd);
+    if(iPixelFormat > 0 && iPixelFormat <= dc_data->nb_icd_formats && dc_data->icd_data &&
+       dc_data->icd_data->DrvDescribeLayerPlane(hdc, iPixelFormat, iLayerPlane, nBytes, plpd))
+    {
+        return TRUE;
+    }
 
     /* SW implementation doesn't support this */
+    SetLastError(ERROR_INVALID_PARAMETER);
     return FALSE;
 }
 
@@ -754,6 +778,7 @@ HDC WINAPI wglGetCurrentDC(void)
 PROC WINAPI wglGetDefaultProcAddress(LPCSTR lpszProc)
 {
     /* undocumented... */
+    SetLastError(ERROR_PROC_NOT_FOUND);
     return NULL;
 }
 
@@ -763,7 +788,7 @@ int WINAPI wglGetLayerPaletteEntries(HDC hdc, int iLayerPlane, int iStart, int c
 
     if(!dc_data)
     {
-        SetLastError(ERROR_INVALID_HANDLE);
+        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
         return 0;
     }
 
@@ -792,6 +817,8 @@ INT WINAPI wglGetPixelFormat(HDC hdc)
     }
 
     ret = dc_data->pixelformat;
+    if(!ret)
+        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
     release_dc_data(dc_data);
     return ret;
 }
@@ -926,21 +953,38 @@ IntMakeContextCurrentARB(HDC hDrawDC, HDC hReadDC, HGLRC hglrc)
 PROC WINAPI wglGetProcAddress(LPCSTR name)
 {
     struct wgl_context* context = get_context(IntGetCurrentRC());
+    PROC proc;
+
     if(!context)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
         return NULL;
+    }
 
     /* This shall fail for opengl 1.1 functions */
-#define USE_GL_FUNC(func, w, x, y, z) if(!strcmp(name, "gl" #func)) return NULL;
+#define USE_GL_FUNC(func, w, x, y, z) \
+    if(!strcmp(name, "gl" #func)) \
+    { \
+        SetLastError(ERROR_PROC_NOT_FOUND); \
+        return NULL; \
+    }
 #include "glfuncs.h"
 
     /* Forward */
     if(context->icd_data)
     {
         if(!strcmp(name, "wglMakeContextCurrentARB"))
-            return IntGetMakeContextCurrentARB(context->icd_data) ? (PROC)IntMakeContextCurrentARB : NULL;
-        return context->icd_data->DrvGetProcAddress(name);
+            proc = IntGetMakeContextCurrentARB(context->icd_data) ? (PROC)IntMakeContextCurrentARB : NULL;
+        else
+            proc = context->icd_data->DrvGetProcAddress(name);
     }
-    return sw_GetProcAddress(name);
+    else
+    {
+        proc = sw_GetProcAddress(name);
+    }
+    if(!proc)
+        SetLastError(ERROR_PROC_NOT_FOUND);
+    return proc;
 }
 
 void APIENTRY set_api_table(const GLCLTPROCTABLE* table)
@@ -955,6 +999,7 @@ BOOL WINAPI wglMakeCurrent(HDC hdc, HGLRC hglrc)
     const GLCLTPROCTABLE* apiTable;
     LONG thread_id = (LONG)GetCurrentThreadId();
     LONG owner_thread;
+    DWORD error = GetLastError();
 
     if(ctx)
     {
@@ -972,7 +1017,7 @@ BOOL WINAPI wglMakeCurrent(HDC hdc, HGLRC hglrc)
             /* That's bad, man */
             ERR("HGLRC %p and HDC %p are not compatible.\n", hglrc, hdc);
             release_dc_data(dc_data);
-            SetLastError(ERROR_INVALID_HANDLE);
+            SetLastError(ERROR_INVALID_PIXEL_FORMAT);
             return FALSE;
         }
 
@@ -1037,7 +1082,11 @@ BOOL WINAPI wglMakeCurrent(HDC hdc, HGLRC hglrc)
         IntMakeCurrent(NULL, NULL, NULL);
         IntSetCurrentDispatchTable(IntGetNoContextDispatchTable());
         /* Test conformance (extreme cases) */
-        return hglrc == NULL;
+        if(hglrc)
+        {
+            SetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
     }
     else
     {
@@ -1052,8 +1101,16 @@ BOOL WINAPI wglMakeCurrent(HDC hdc, HGLRC hglrc)
             SetLastError( ERROR_INVALID_HANDLE );
             return FALSE;
         }
+        if(!wglGetPixelFormat(hdc))
+            return FALSE;
+        if(hglrc)
+        {
+            SetLastError(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
     }
 
+    SetLastError(error);
     return TRUE;
 }
 
@@ -1065,7 +1122,7 @@ BOOL WINAPI wglRealizeLayerPalette(HDC hdc,
 
     if(!dc_data)
     {
-        SetLastError(ERROR_INVALID_HANDLE);
+        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
         return FALSE;
     }
 
@@ -1092,7 +1149,7 @@ int WINAPI wglSetLayerPaletteEntries(HDC hdc,
 
     if(!dc_data)
     {
-        SetLastError(ERROR_INVALID_HANDLE);
+        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
         return 0;
     }
 
@@ -1111,6 +1168,7 @@ int WINAPI wglSetLayerPaletteEntries(HDC hdc,
 
 BOOL WINAPI wglSetPixelFormat(HDC hdc, INT format, const PIXELFORMATDESCRIPTOR *descr)
 {
+    DWORD error = GetLastError();
     struct wgl_dc_data* dc_data = get_dc_data(hdc);
     INT sw_format;
     BOOL ret;
@@ -1124,9 +1182,9 @@ BOOL WINAPI wglSetPixelFormat(HDC hdc, INT format, const PIXELFORMATDESCRIPTOR *
         return FALSE;
     }
 
-    if(!format)
+    if(format <= 0)
     {
-        WARN("format == 0!\n");
+        WARN("Invalid format %i!\n", format);
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
@@ -1134,7 +1192,10 @@ BOOL WINAPI wglSetPixelFormat(HDC hdc, INT format, const PIXELFORMATDESCRIPTOR *
     if(dc_data->pixelformat)
     {
         TRACE("DC format already set, %i.\n", dc_data->pixelformat);
-        return (format == dc_data->pixelformat);
+        if(format == dc_data->pixelformat)
+            return TRUE;
+        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
+        return FALSE;
     }
 
     if(format <= dc_data->nb_icd_formats)
@@ -1147,6 +1208,7 @@ BOOL WINAPI wglSetPixelFormat(HDC hdc, INT format, const PIXELFORMATDESCRIPTOR *
             dc_data->pixelformat = format;
             /* Keep win32k's window/DC bookkeeping in sync with the ICD. */
             GdiSetPixelFormat(hdc, format);
+            SetLastError(error);
         }
         return ret;
     }
@@ -1184,6 +1246,12 @@ BOOL WINAPI wglShareLists(HGLRC hglrcSrc, HGLRC hglrcDst)
     if(!ctx_src || !ctx_dst)
     {
         SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
+    if (ctx_dst == ctx_src)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 

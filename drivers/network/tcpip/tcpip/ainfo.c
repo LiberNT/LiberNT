@@ -45,6 +45,26 @@ TDI_STATUS SetAddressFileInfo(TDIObjectID *ID,
          return TDI_SUCCESS;
       }
 
+      case AO_OPTION_INDEX_MCASTIF:
+      {
+         ULONG Index;
+         PIP_INTERFACE Interface;
+         if (AddrFile->Family != TDI_ADDRESS_TYPE_IP6 || !Buffer || BufferSize < sizeof(Index))
+             return TDI_INVALID_PARAMETER;
+         RtlCopyMemory(&Index, Buffer, sizeof(Index));
+         if (Index)
+         {
+             Interface = IPLocateInterfaceByIndex(Index);
+             if (!Interface) return TDI_INVALID_PARAMETER;
+             ASSERT(Interface->Index == Index);
+             IPDereferenceInterface(Interface);
+         }
+         LockObject(AddrFile);
+         AddrFile->MulticastInterface6 = Index;
+         UnlockObject(AddrFile);
+         return TDI_SUCCESS;
+      }
+
       case AO_OPTION_IP_UCASTIF:
       {
          ULONG Selector;

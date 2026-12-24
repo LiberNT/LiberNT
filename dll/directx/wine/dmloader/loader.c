@@ -20,26 +20,15 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dmloader);
 
-static const WCHAR *system_default_gm_paths[] =
-{
-    L"/usr/share/sounds/sf2/default-GM.sf2",
-    L"/usr/share/soundfonts/default.sf2",
-};
-
 static HRESULT get_system_default_gm_path(WCHAR *path, UINT max_len)
 {
-    UINT i;
+    static const WCHAR bank[] = L"\\drivers\\gm.dls";
+    UINT len = GetSystemDirectoryW(path, max_len);
 
-    for (i = 0; i < ARRAY_SIZE(system_default_gm_paths); i++)
+    if (len && len + ARRAY_SIZE(bank) <= max_len)
     {
-        swprintf(path, max_len, L"\\??\\unix%s", system_default_gm_paths[i]);
-        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) break;
-    }
-
-    if (i < ARRAY_SIZE(system_default_gm_paths))
-    {
-        WARN("Using system %s for the default collection\n", debugstr_w(path));
-        return S_OK;
+        lstrcpyW(path + len, bank);
+        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return S_OK;
     }
 
     ERR("Unable to find system path, default collection will not be available\n");
@@ -906,8 +895,8 @@ static HRESULT get_default_gm_path(WCHAR *path, DWORD max_len)
 
 	if (!(ret = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\DirectMusic" , 0, KEY_READ, &hkey)))
     {
-        DWORD type, size = max_len * sizeof(WCHAR);
-        ret = RegQueryValueExW(hkey, L"GMFilePath", NULL, &type, (BYTE *)path, &size);
+        DWORD size = max_len * sizeof(WCHAR);
+        ret = RegGetValueW(hkey, NULL, L"GMFilePath", RRF_RT_REG_SZ, NULL, path, &size);
         RegCloseKey(hkey);
 
         if (!ret && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return S_OK;

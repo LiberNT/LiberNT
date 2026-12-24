@@ -264,6 +264,15 @@ static void TestSwapChainResize(IDirect3D9 *D3D, BOOL KeepOldChain, BOOL Present
         ok(Pixel == RGB(255, 0, 0), "dirty rect pixel is 0x%06lx\n", Pixel);
         Pixel = ResizeScreenPixel(440, 30);
         ok(Pixel == RGB(255, 255, 255), "pixel outside the dirty rect is 0x%06lx\n", Pixel);
+
+        ResizeRenderPresent(Device, Chain, Window, NULL, D3DCOLOR_XRGB(0, 255, 0), Draw);
+        Pixel = ResizeWaitPixel(440, 30, RGB(0, 255, 0));
+        ok(Pixel == RGB(0, 255, 0), "second whole frame pixel is 0x%06lx\n", Pixel);
+        ResizeRenderPresent(Device, Chain, Window, &Dirty, D3DCOLOR_XRGB(255, 0, 0), Draw);
+        Pixel = ResizeWaitPixel(60, 105, RGB(255, 0, 0));
+        ok(Pixel == RGB(255, 0, 0), "second dirty rect pixel is 0x%06lx\n", Pixel);
+        Pixel = ResizeScreenPixel(440, 30);
+        ok(Pixel == RGB(0, 255, 0), "pixel outside the second dirty rect is 0x%06lx\n", Pixel);
         IDirect3DSwapChain9_Release(Chain);
     }
     if (OldChain != NULL)

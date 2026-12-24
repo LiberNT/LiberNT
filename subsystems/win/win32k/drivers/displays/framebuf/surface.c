@@ -81,6 +81,14 @@ DrvEnableSurface(
    }
 
    ppdev->ScreenPtr = VideoMemoryInfo.FrameBufferBase;
+   ppdev->hSurfShadow = NULL;
+   ppdev->psoShadow = NULL;
+   if (ppdev->ScreenPtr == NULL ||
+       ulTemp < sizeof(VIDEO_MEMORY_INFORMATION) ||
+       (ULONGLONG)ppdev->ScreenDelta * ppdev->ScreenHeight > VideoMemoryInfo.FrameBufferLength)
+   {
+      goto Failure;
+   }
 
    switch (ppdev->BitsPerPixel)
    {
@@ -102,7 +110,7 @@ DrvEnableSurface(
          break;
 
       default:
-         return NULL;
+         goto Failure;
    }
 
    ppdev->iDitherFormat = BitmapType;
@@ -118,8 +126,6 @@ DrvEnableSurface(
     * unhooked shadow surface to avoid recursion.
     */
    IntResetShadowState(ppdev);
-   ppdev->hSurfShadow = NULL;
-   ppdev->psoShadow = NULL;
    ppdev->ShadowPtr = NULL;
    ShadowSize = ppdev->ScreenHeight * ppdev->ScreenDelta;
    if (ShadowSize != 0)
@@ -216,6 +222,13 @@ Failure:
    {
       EngDeleteSurface(ppdev->hSurfShadow);
       ppdev->hSurfShadow = NULL;
+   }
+   if (ppdev->ScreenPtr != NULL)
+   {
+      VideoMemory.RequestedVirtualAddress = ppdev->ScreenPtr;
+      EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_UNMAP_VIDEO_MEMORY,
+                         &VideoMemory, sizeof(VIDEO_MEMORY), NULL, 0, &ulTemp);
+      ppdev->ScreenPtr = NULL;
    }
    return NULL;
 }

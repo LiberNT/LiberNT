@@ -366,6 +366,9 @@ typedef struct _DISPATCHERRECORD
 #ifdef _WIN64
 
 C_ASSERT(sizeof(CLIENTINFO) <= sizeof(((PTEB)0)->Win32ClientInfo) - sizeof(PVOID));
+/* wow64win reads these two */
+C_ASSERT(offsetof(CLIENTINFO, CI_flags) == 0x0);
+C_ASSERT(offsetof(CLIENTINFO, dwHookData) == 0x68);
 
 /*
  * The last slot of Win32ClientInfo belongs to the message dispatcher of the thread, which stores the address of its
@@ -4009,6 +4012,7 @@ NtUserYieldTask(VOID);
 #define ONEPARAM_ROUTINE_DWMPRESENTED              0xfffe001c
 #define ONEPARAM_ROUTINE_DWMDCOMP                  0xfffe0022
 #define ONEPARAM_ROUTINE_DWMCHROME                 0xfffe0024
+#define ONEPARAM_ROUTINE_DWMSTRETCHEDOUTPUT        0xfffe0026
 #define ONEPARAM_ROUTINE_ISJOBUILIMITED            0xfffe001a
 #define ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS    0xfffe001d
 #define ONEPARAM_ROUTINE_ROS_GETDESKTOPWINDOW     0xfffe001e

@@ -45,6 +45,48 @@ DwmGpuRetryDue(DWORD Now, DWORD Last, ULONG Failures)
     return Now - Last >= DwmGpuRetryDelay(Failures);
 }
 
+#define DWM_GPU_PREPARE_MS 3000u
+#define DWM_GPU_FAULT_LIMIT 3u
+#define DWM_GPU_SOFTWARE_MS 3000u
+#define DWM_GPU_GIVE_UP_MS 10000u
+#define DWM_GPU_DEFERRAL_LIMIT 10u
+
+typedef struct _DWM_GPU_FAULTS
+{
+    ULONG Count;
+    DWORD Since;
+    BOOL Software;
+} DWM_GPU_FAULTS;
+
+typedef enum _DWM_GPU_RECOVERY
+{
+    DwmGpuRecoverNative,
+    DwmGpuRecoverSoftware,
+    DwmGpuRecoverNever
+} DWM_GPU_RECOVERY;
+
+static __inline DWM_GPU_RECOVERY
+DwmGpuFault(DWM_GPU_FAULTS *Faults, DWORD Now)
+{
+    if (Faults->Count++ == 0)
+    {
+        Faults->Since = Now;
+        Faults->Software = FALSE;
+    }
+    if (Faults->Count < DWM_GPU_FAULT_LIMIT || Now - Faults->Since < DWM_GPU_SOFTWARE_MS)
+        return DwmGpuRecoverNative;
+    if (Faults->Software && Now - Faults->Since >= DWM_GPU_GIVE_UP_MS)
+        return DwmGpuRecoverNever;
+    Faults->Software = TRUE;
+    return DwmGpuRecoverSoftware;
+}
+
+static __inline DWM_GPU_RECOVERY
+DwmGpuAttachAgain(DWM_GPU_RECOVERY Last, BOOL GaveUp)
+{
+    return Last == DwmGpuRecoverNative && !GaveUp ? DwmGpuRecoverSoftware : DwmGpuRecoverNever;
+}
+
 static __inline BOOL
 DwmGpuStartContinues(DWM_GPU_START *Start, DWM_GPU_INITIALIZE_RESULT Result, DWORD Now)
 {

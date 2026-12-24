@@ -8,6 +8,7 @@ spec2def(mmdevapi.dll mmdevapi.spec ADD_IMPORTLIB)
 add_library(mmdevapi MODULE
     builder.c
     device.c
+    effectstore.c
     devicechanges.c
     dllmain.c
     endpointkey.c

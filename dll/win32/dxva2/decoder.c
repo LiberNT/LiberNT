@@ -926,7 +926,10 @@ static HRESULT dxva2_umd_open_adapter(IDirect3DDevice9 *device, struct dxva2_umd
     open_umd.pAdapterCallbacks = (const D3DDDI_ADAPTERCALLBACKS *)&adapter_callbacks;
     open_umd.pAdapterFuncs = &runtime->adapter_funcs;
     if (FAILED(hr = open_umd_adapter(&open_umd)))
-        return hr;
+    {
+        WARN("The driver does not open the adapter, hr %#lx.\n", hr);
+        return hr == E_OUTOFMEMORY ? hr : DXVA2_E_NOT_AVAILABLE;
+    }
     runtime->umd_adapter = open_umd.hAdapter;
     if (open_umd.DriverVersion != D3D_UMD_INTERFACE_VERSION ||
             !runtime->adapter_funcs.pfnGetCaps || !runtime->adapter_funcs.pfnCloseAdapter)
@@ -1210,7 +1213,12 @@ HRESULT dxva2_decoder_get_device_guids(struct dxva2_caps **caps, IDirect3DDevice
     /* An adapter without a decoding driver, such as the Microsoft Basic Display Adapter, is documented to fail with E_FAIL */
     if (FAILED(hr = dxva2_caps_runtime(caps, device, &runtime)))
         return hr == DXVA2_E_NOT_AVAILABLE ? E_FAIL : hr;
-    if (FAILED(hr = dxva2_query_count(runtime, D3DDDICAPS_GETDECODEGUIDCOUNT, NULL, count)) || !*count)
+    if (FAILED(hr = dxva2_query_count(runtime, D3DDDICAPS_GETDECODEGUIDCOUNT, NULL, count)))
+    {
+        WARN("The driver does not count its decoders, hr %#lx.\n", hr);
+        return E_FAIL;
+    }
+    if (!*count)
         return hr;
     if (!(*guids = CoTaskMemAlloc((SIZE_T)*count * sizeof(**guids))))
     {

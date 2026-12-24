@@ -1,5 +1,8 @@
 
 add_subdirectory(adns)
+if(ENABLE_DXILCONV)
+    add_subdirectory(dxc)
+endif()
 add_subdirectory(fatfs)
 add_subdirectory(faudio)
 if(NOT MSVC)

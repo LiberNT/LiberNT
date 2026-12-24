@@ -249,6 +249,14 @@ static BOOL has_property(HKEY key, const PROPERTYKEY *property)
     return present;
 }
 
+/* Windows 11 keeps the state of the jack and adds this bit when the user disables an endpoint */
+#define STORED_STATE_DISABLED 0x10000000
+
+static BOOL is_disabled(DWORD stored)
+{
+    return (stored & (STORED_STATE_DISABLED | DEVICE_STATE_DISABLED)) != 0;
+}
+
 /* A program without the right to write the endpoints works with what is stored */
 static void store_endpoint(const struct endpoint *endpoint, DWORD index)
 {
@@ -265,8 +273,8 @@ static void store_endpoint(const struct endpoint *endpoint, DWORD index)
     state = ks_endpoint_state(endpoint->flow, index);
     if (RegQueryValueExW(key, L"DeviceState", NULL, NULL, (BYTE *)&stored, &size))
         stored = 0;
-    if ((stored & DEVICE_STATE_DISABLED) && state != DEVICE_STATE_NOTPRESENT)
-        state = DEVICE_STATE_DISABLED;
+    if (is_disabled(stored) && state != DEVICE_STATE_NOTPRESENT)
+        state |= STORED_STATE_DISABLED;
     if (stored != state)
         RegSetValueExW(key, L"DeviceState", 0, REG_DWORD, (const BYTE *)&state, sizeof(state));
     RegCloseKey(key);
@@ -336,7 +344,7 @@ DWORD endpoint_get_state(const struct endpoint *endpoint)
         return state;
     if (!RegQueryValueExW(key, L"DeviceState", NULL, &type, (BYTE *)&stored, &size) && type == REG_DWORD)
     {
-        if (stored & DEVICE_STATE_DISABLED)
+        if (is_disabled(stored))
             state = DEVICE_STATE_DISABLED;
         else if (stored == DEVICE_STATE_ACTIVE || stored == DEVICE_STATE_UNPLUGGED)
             state = stored;

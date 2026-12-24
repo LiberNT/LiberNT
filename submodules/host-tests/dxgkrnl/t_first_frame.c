@@ -168,6 +168,8 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
     }
     if (Header->Type != NotificationEvent)
         Header->SignalState--;
+    if (Header->Type == MutantObject)
+        ((PKMUTANT)Object)->OwnerThread = KeGetCurrentThread();
     return STATUS_SUCCESS;
 }
 

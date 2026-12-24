@@ -1621,6 +1621,12 @@ size_t ctype_char_table_size = 256;
 /* ??_7?$ctype@D@std@@6B@ */
 extern const vtable_ptr ctype_char_vtable;
 
+#if defined(__LIBERNT__) && _MSVCP_VER == 60
+/* ?_Cltab@?$ctype@D@std@@0PBFB */
+/* ?_Cltab@?$ctype@D@std@@0PEBFEB */
+const short *ctype_char__Cltab = NULL;
+#endif
+
 /* ?_Id_func@?$ctype@D@std@@SAAAVid@locale@2@XZ */
 /* ?_Id_func@?$ctype@D@std@@SAAEAVid@locale@2@XZ */
 locale_id* __cdecl ctype_char__Id_func(void)
@@ -1636,6 +1642,11 @@ void __thiscall ctype_char__Init(ctype_char *this, const _Locinfo *locinfo)
 {
     TRACE("(%p %p)\n", this, locinfo);
     _Locinfo__Getctype(locinfo, &this->ctype);
+#if defined(__LIBERNT__) && _MSVCP_VER == 60
+    if(this->ctype.delfl && !InterlockedCompareExchangePointer((void**)&ctype_char__Cltab,
+                (void*)this->ctype.table, NULL))
+        this->ctype.delfl = FALSE;
+#endif
 }
 
 /* ?_Tidy@?$ctype@D@std@@IAEXXZ */
@@ -1656,11 +1667,16 @@ void __thiscall ctype_char__Tidy(ctype_char *this)
 /* ?classic_table@?$ctype@D@std@@KAPEBFXZ */
 const short* __cdecl ctype_char_classic_table(void)
 {
+#if defined(__LIBERNT__) && _MSVCP_VER == 60
+    TRACE("()\n");
+    return ReadPointerAcquire((void**)&ctype_char__Cltab);
+#else
     ctype_char *ctype;
 
     TRACE("()\n");
     ctype = ctype_char_use_facet( locale_classic() );
     return ctype->ctype.table;
+#endif
 }
 
 /* ??0?$ctype@D@std@@QAE@ABV_Locinfo@1@I@Z */
@@ -1698,6 +1714,18 @@ ctype_char* __thiscall ctype_char_ctor_table(ctype_char *this,
         this->ctype.table = table;
         this->ctype.delfl = delete;
     }
+#if defined(__LIBERNT__) && _MSVCP_VER == 60
+    else {
+        const short *shared = ReadPointerAcquire((void**)&ctype_char__Cltab);
+
+        assert(shared != NULL || this->ctype.table == NULL);
+        if(shared && shared != this->ctype.table) {
+            ctype_char__Tidy(this);
+            this->ctype.table = shared;
+            this->ctype.delfl = FALSE;
+        }
+    }
+#endif
     return this;
 }
 
@@ -11183,6 +11211,21 @@ locale_id money_get_char_id = {0};
 locale_id money_get_wchar_id = {0};
 locale_id money_put_char_id = {0};
 locale_id money_put_wchar_id = {0};
+#endif
+
+#if defined(__LIBERNT__) && _MSVCP_VER == 60
+locale_id messages_char_id = {0};
+locale_id messages_wchar_id = {0};
+
+/* ?intl@?$moneypunct@D$00@std@@2_NB */
+/* ?intl@?$moneypunct@G$00@std@@2_NB */
+const bool moneypunct_intl_true = TRUE;
+/* ?intl@?$moneypunct@D$0A@@std@@2_NB */
+/* ?intl@?$moneypunct@G$0A@@std@@2_NB */
+const bool moneypunct_intl_false = FALSE;
+
+/* ?nothrow@std@@3Unothrow_t@1@B */
+const char std_nothrow = 0;
 #endif
 
 /* ??_7?$time_get@_WV?$istreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@6B@ */

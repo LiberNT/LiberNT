@@ -87,3 +87,9 @@ if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
                 -DNINJA=${BUILDSYS_NINJA} -DARCHIVER=${BUILDSYS_LLVM_AR}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
 endif()
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME buildsys.wow64_directx_runtime COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/wow64-directx-runtime-test.py --root ${REACTOS_HOST_SOURCE_ROOT})
+endif()

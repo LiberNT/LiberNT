@@ -93,6 +93,7 @@ extern void func_CreateDirectoryRoot(void);
 extern void func_CreateFileDirectory(void);
 extern void func_CreateFileTruncate(void);
 extern void func_CreateProcess(void);
+extern void func_CreateProcessNoRoom(void);
 extern void func_CreateProcessProtection(void);
 extern void func_FatFileSecurity(void);
 extern void func_BatchShellPath(void);
@@ -198,6 +199,7 @@ extern void func_TebSegmentAfterWait(void);
 extern void func_SharedMemorySecurity(void);
 extern void func_SharedMemoryTransfer(void);
 extern void func_MapFlush(void);
+extern void func_MapGrownFile(void);
 extern void func_StarvationBoost(void);
 extern void func_StdHandleInheritance(void);
 extern void func_StdHandleStartupFlags(void);
@@ -268,6 +270,7 @@ extern void func_WaitableTimerCloseAtExpiry(void);
 extern void func_WaitableTimerSignalTime(void);
 extern void func_WaitableTimerThreadExit(void);
 extern void func_SwitchToThreadCost(void);
+extern void func_SuspendedFileOwner(void);
 extern void func_SuspendThread(void);
 extern void func_SynchronizationBarrier(void);
 extern void func_SystemFirmware(void);
@@ -442,6 +445,7 @@ const struct test winetest_testlist[] =
     { "CreateFileDirectory",         func_CreateFileDirectory },
     { "CreateFileTruncate",          func_CreateFileTruncate },
     { "CreateProcess",               func_CreateProcess },
+    { "CreateProcessNoRoom",         func_CreateProcessNoRoom },
     { "CreateProcessProtection",     func_CreateProcessProtection },
     { "FatFileSecurity",             func_FatFileSecurity },
     { "BatchShellPath",              func_BatchShellPath },
@@ -547,6 +551,7 @@ const struct test winetest_testlist[] =
     { "SharedMemorySecurity",        func_SharedMemorySecurity },
     { "SharedMemoryTransfer",        func_SharedMemoryTransfer },
     { "MapFlush",                    func_MapFlush },
+    { "MapGrownFile",                func_MapGrownFile },
     { "StarvationBoost",             func_StarvationBoost },
     { "StdHandleInheritance",        func_StdHandleInheritance },
     { "StdHandleStartupFlags",       func_StdHandleStartupFlags },
@@ -614,6 +619,7 @@ const struct test winetest_testlist[] =
     { "WaitableTimerSignalTime",     func_WaitableTimerSignalTime },
     { "WaitableTimerThreadExit",     func_WaitableTimerThreadExit },
     { "SwitchToThreadCost", func_SwitchToThreadCost },
+    { "SuspendedFileOwner",            func_SuspendedFileOwner },
     { "SuspendThread",               func_SuspendThread },
     { "SynchronizationBarrier",      func_SynchronizationBarrier },
     { "SystemFirmware",              func_SystemFirmware },

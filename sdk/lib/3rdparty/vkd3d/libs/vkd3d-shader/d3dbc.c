@@ -290,10 +290,10 @@ static const struct vkd3d_sm1_opcode_info vs_opcode_table[] =
     {VKD3D_SM1_OP_FRC,          1, 1, VSIR_OP_FRC},
     {VKD3D_SM1_OP_POW,          1, 2, VSIR_OP_POW,          {2, 0}},
     {VKD3D_SM1_OP_CRS,          1, 2, VSIR_OP_CRS,          {2, 0}},
-    {VKD3D_SM1_OP_SGN,          1, 3, VSIR_OP_SGN,          {2, 0}, {2, 1}},
+    {VKD3D_SM1_OP_SGN,          1, 3, VSIR_OP_SGN,          {2, 0}, {2, 0xff}},
     {VKD3D_SM1_OP_SGN,          1, 1, VSIR_OP_SGN,          {3, 0}},
     {VKD3D_SM1_OP_NRM,          1, 1, VSIR_OP_NRM,          {2, 0}},
-    {VKD3D_SM1_OP_SINCOS,       1, 3, VSIR_OP_SINCOS,       {2, 0}, {2, 1}},
+    {VKD3D_SM1_OP_SINCOS,       1, 3, VSIR_OP_SINCOS,       {2, 0}, {2, 0xff}},
     {VKD3D_SM1_OP_SINCOS,       1, 1, VSIR_OP_SINCOS,       {3, 0}},
     /* Matrix */
     {VKD3D_SM1_OP_M4x4,         1, 2, VSIR_OP_M4x4},
@@ -354,7 +354,7 @@ static const struct vkd3d_sm1_opcode_info ps_opcode_table[] =
     {VKD3D_SM1_OP_POW,          1, 2, VSIR_OP_POW,          {2, 0}},
     {VKD3D_SM1_OP_CRS,          1, 2, VSIR_OP_CRS,          {2, 0}},
     {VKD3D_SM1_OP_NRM,          1, 1, VSIR_OP_NRM,          {2, 0}},
-    {VKD3D_SM1_OP_SINCOS,       1, 3, VSIR_OP_SINCOS,       {2, 0}, {2, 1}},
+    {VKD3D_SM1_OP_SINCOS,       1, 3, VSIR_OP_SINCOS,       {2, 0}, {2, 0xff}},
     {VKD3D_SM1_OP_SINCOS,       1, 1, VSIR_OP_SINCOS,       {3, 0}},
     {VKD3D_SM1_OP_DP2ADD,       1, 3, VSIR_OP_DP2ADD,       {2, 0}},
     /* Matrix */
@@ -1547,7 +1547,7 @@ static enum vkd3d_result shader_sm1_init(struct vkd3d_shader_sm1_parser *sm1, st
             return VKD3D_ERROR_INVALID_SHADER;
     }
 
-    if (!vkd3d_shader_ver_le(&version, 3, 0))
+    if (!vkd3d_shader_ver_le(&version, 3, 0) && !(version.major == 3 && version.minor == 0xff))
     {
         vkd3d_shader_error(message_context, &location, VKD3D_SHADER_ERROR_D3DBC_INVALID_VERSION_TOKEN,
                 "Invalid shader version %u.%u (token 0x%08x).", version.major, version.minor, code[0]);
@@ -1974,7 +1974,7 @@ static void validate_register_limits(struct d3dbc_compiler *d3dbc,
     {
         if ((version->type == VKD3D_SHADER_TYPE_PIXEL && vkd3d_shader_ver_le(version, 1, 3) && idx >= 2)
                 || (version->type == VKD3D_SHADER_TYPE_PIXEL && vkd3d_shader_ver_le(version, 1, 4) && idx >= 6)
-                || (version->type == VKD3D_SHADER_TYPE_VERTEX && vkd3d_shader_ver_le(version, 2, 0) && idx >= 12)
+                || (vkd3d_shader_ver_le(version, 2, 0) && idx >= 12)
                 || idx >= 32)
         {
             vkd3d_shader_error(d3dbc->message_context, loc, VKD3D_SHADER_ERROR_VSIR_INVALID_INDEX,
@@ -2339,6 +2339,541 @@ static void d3dbc_write_program_instructions(struct d3dbc_compiler *d3dbc)
     }
 }
 
+#define VKD3D_SM1_MAX_SCRATCH 4
+#define VKD3D_SM1_MAX_COPIES 16
+
+struct d3dbc_legaliser
+{
+    struct vsir_program *program;
+    struct d3dbc_temp_range
+    {
+        size_t first, last;
+        bool used;
+    } *ranges;
+    size_t range_count;
+    size_t position;
+    uint8_t coordinate_masks[16];
+
+    unsigned int scratch[VKD3D_SM1_MAX_SCRATCH];
+    unsigned int scratch_count;
+
+    struct d3dbc_copy
+    {
+        enum vkd3d_shader_opcode opcode;
+        struct vsir_dst_operand dst;
+        struct vsir_src_operand src;
+    } copies[VKD3D_SM1_MAX_COPIES];
+    unsigned int copy_count;
+};
+
+static void d3dbc_legaliser_track_operand(struct d3dbc_legaliser *legaliser, const struct vsir_operand *reg, size_t idx)
+{
+    struct d3dbc_temp_range *range;
+
+    if (reg->type != VKD3DSPR_TEMP)
+        return;
+
+    VKD3D_ASSERT(reg->idx[0].offset < legaliser->range_count);
+    range = &legaliser->ranges[reg->idx[0].offset];
+    if (!range->used)
+        range->first = idx;
+    range->last = idx;
+    range->used = true;
+}
+
+static enum vkd3d_result d3dbc_legaliser_init(struct d3dbc_legaliser *legaliser, struct vsir_program *program)
+{
+    struct vsir_program_iterator it = vsir_program_iterator(&program->instructions);
+    unsigned int loop_depth = 0, id;
+    struct vkd3d_shader_instruction *ins;
+    size_t loop_start = 0, idx = 0;
+
+    memset(legaliser, 0, sizeof(*legaliser));
+    legaliser->program = program;
+    legaliser->range_count = program->temp_count;
+    if (program->temp_count
+            && !(legaliser->ranges = vkd3d_calloc(program->temp_count, sizeof(*legaliser->ranges))))
+        return VKD3D_ERROR_OUT_OF_MEMORY;
+
+    for (ins = vsir_program_iterator_head(&it); ins; ins = vsir_program_iterator_next(&it), ++idx)
+    {
+        if (ins->opcode == VSIR_OP_DCL)
+        {
+            const struct vkd3d_shader_semantic *semantic = &ins->declaration.semantic;
+
+            id = semantic->resource.reg.reg.idx[0].offset;
+            if (semantic->resource.reg.reg.type == VKD3DSPR_COMBINED_SAMPLER
+                    && id < ARRAY_SIZE(legaliser->coordinate_masks))
+                legaliser->coordinate_masks[id] = semantic->resource_type == VKD3D_SHADER_RESOURCE_TEXTURE_2D
+                        ? VKD3DSP_WRITEMASK_0 | VKD3DSP_WRITEMASK_1
+                        : VKD3DSP_WRITEMASK_0 | VKD3DSP_WRITEMASK_1 | VKD3DSP_WRITEMASK_2;
+            continue;
+        }
+
+        if (ins->opcode == VSIR_OP_REP && !loop_depth++)
+            loop_start = idx;
+
+        for (unsigned int i = 0; i < ins->src_count; ++i)
+            d3dbc_legaliser_track_operand(legaliser, &ins->src[i].reg, idx);
+        for (unsigned int i = 0; i < ins->dst_count; ++i)
+            d3dbc_legaliser_track_operand(legaliser, &ins->dst[i].reg, idx);
+
+        if (ins->opcode == VSIR_OP_ENDREP && !--loop_depth)
+        {
+            /* A value may be kept from one iteration to the next. */
+            for (size_t i = 0; i < legaliser->range_count; ++i)
+            {
+                struct d3dbc_temp_range *range = &legaliser->ranges[i];
+
+                if (!range->used || range->last < loop_start)
+                    continue;
+                range->first = min(range->first, loop_start);
+                range->last = idx;
+            }
+        }
+    }
+
+    return VKD3D_OK;
+}
+
+static unsigned int d3dbc_legaliser_get_scratch(struct d3dbc_legaliser *legaliser)
+{
+    unsigned int id;
+
+    for (id = 0; id < legaliser->program->temp_count; ++id)
+    {
+        const struct d3dbc_temp_range *range = &legaliser->ranges[id];
+        bool taken = false;
+
+        if (id < legaliser->range_count && range->used
+                && legaliser->position >= range->first && legaliser->position <= range->last)
+            continue;
+        for (unsigned int i = 0; i < legaliser->scratch_count; ++i)
+            taken |= legaliser->scratch[i] == id;
+        if (!taken)
+            break;
+    }
+
+    VKD3D_ASSERT(legaliser->scratch_count < ARRAY_SIZE(legaliser->scratch));
+    legaliser->scratch[legaliser->scratch_count++] = id;
+    legaliser->program->temp_count = max(legaliser->program->temp_count, id + 1);
+    return id;
+}
+
+static unsigned int d3dbc_find_basic_swizzle(uint32_t swizzle, unsigned int mask, uint32_t *basic)
+{
+    static const uint32_t swizzles[] =
+    {
+        VKD3D_SHADER_SWIZZLE(X, Y, Z, W),
+        VKD3D_SHADER_SWIZZLE(X, X, X, X),
+        VKD3D_SHADER_SWIZZLE(Y, Y, Y, Y),
+        VKD3D_SHADER_SWIZZLE(Z, Z, Z, Z),
+        VKD3D_SHADER_SWIZZLE(W, W, W, W),
+        VKD3D_SHADER_SWIZZLE(Y, Z, X, W),
+        VKD3D_SHADER_SWIZZLE(Z, X, Y, W),
+        VKD3D_SHADER_SWIZZLE(W, Z, Y, X),
+    };
+    unsigned int best = 0;
+
+    for (unsigned int i = 0; i < ARRAY_SIZE(swizzles); ++i)
+    {
+        unsigned int supplied = 0;
+
+        for (unsigned int j = 0; j < VKD3D_VEC4_SIZE; ++j)
+        {
+            if ((mask & (1u << j))
+                    && vsir_swizzle_get_component(swizzle, j) == vsir_swizzle_get_component(swizzles[i], j))
+                supplied |= 1u << j;
+        }
+        if (vkd3d_popcount(supplied) > vkd3d_popcount(best))
+        {
+            best = supplied;
+            *basic = swizzles[i];
+        }
+    }
+
+    VKD3D_ASSERT(best || !mask);
+    return best;
+}
+
+static bool d3dbc_has_arbitrary_swizzle(const struct vkd3d_shader_version *version)
+{
+    if (version->type != VKD3D_SHADER_TYPE_PIXEL)
+        return true;
+    return version->major == 3 || version->minor == 1 || version->minor == 0xff;
+}
+
+static void d3dbc_legaliser_add_copy(struct d3dbc_legaliser *legaliser, const struct vsir_dst_operand *dst,
+        unsigned int mask, const struct vsir_src_operand *src, uint32_t swizzle)
+{
+    struct d3dbc_copy *copy;
+
+    VKD3D_ASSERT(legaliser->copy_count < ARRAY_SIZE(legaliser->copies));
+    copy = &legaliser->copies[legaliser->copy_count++];
+    copy->opcode = VSIR_OP_MOV;
+    copy->dst = *dst;
+    copy->dst.write_mask = mask;
+    copy->src = *src;
+    copy->src.swizzle = swizzle;
+}
+
+static bool d3dbc_is_replicate_swizzle(uint32_t swizzle)
+{
+    return swizzle == VKD3D_SHADER_SWIZZLE(X, X, X, X) || swizzle == VKD3D_SHADER_SWIZZLE(Y, Y, Y, Y)
+            || swizzle == VKD3D_SHADER_SWIZZLE(Z, Z, Z, Z) || swizzle == VKD3D_SHADER_SWIZZLE(W, W, W, W);
+}
+
+static void d3dbc_legaliser_copy_src(struct d3dbc_legaliser *legaliser,
+        struct vsir_src_operand *src, unsigned int mask, bool copy_modifiers)
+{
+    const struct vkd3d_shader_version *version = &legaliser->program->shader_version;
+    enum vkd3d_shader_src_modifier modifiers = src->modifiers;
+    struct vsir_src_operand value = *src;
+    struct vsir_dst_operand dst;
+    uint32_t swizzle, basic;
+    unsigned int supplied;
+
+    swizzle = src->swizzle;
+    if (!copy_modifiers)
+        value.modifiers = VKD3DSPSM_NONE;
+
+    vsir_dst_operand_init(&dst, VKD3DSPR_TEMP, VSIR_DATA_F32, 1);
+    dst.reg.dimension = VSIR_DIMENSION_VEC4;
+    dst.reg.idx[0].offset = d3dbc_legaliser_get_scratch(legaliser);
+
+    vsir_src_operand_init(src, VKD3DSPR_TEMP, VSIR_DATA_F32, 1);
+    src->reg.dimension = VSIR_DIMENSION_VEC4;
+    src->reg.idx[0].offset = dst.reg.idx[0].offset;
+    src->modifiers = copy_modifiers ? VKD3DSPSM_NONE : modifiers;
+
+    /* Some instructions need a replicate swizzle. */
+    if (!copy_modifiers && d3dbc_is_replicate_swizzle(swizzle))
+    {
+        d3dbc_legaliser_add_copy(legaliser, &dst, VKD3DSP_WRITEMASK_0, &value, swizzle);
+        src->swizzle = VKD3D_SHADER_SWIZZLE(X, X, X, X);
+        return;
+    }
+
+    src->swizzle = VKD3D_SHADER_NO_SWIZZLE;
+    if (d3dbc_has_arbitrary_swizzle(version))
+    {
+        d3dbc_legaliser_add_copy(legaliser, &dst, mask, &value, swizzle);
+        return;
+    }
+    for (; mask; mask &= ~supplied)
+    {
+        supplied = d3dbc_find_basic_swizzle(swizzle, mask, &basic);
+        d3dbc_legaliser_add_copy(legaliser, &dst, supplied, &value, basic);
+    }
+}
+
+static unsigned int d3dbc_get_src_mask(const struct d3dbc_legaliser *legaliser,
+        const struct vkd3d_shader_instruction *ins, unsigned int src_idx)
+{
+    unsigned int mask, id;
+
+    switch (ins->opcode)
+    {
+        case VSIR_OP_DP2ADD:
+            return src_idx < 2 ? VKD3DSP_WRITEMASK_0 | VKD3DSP_WRITEMASK_1 : VKD3DSP_WRITEMASK_0;
+
+        case VSIR_OP_DP3:
+            return VKD3DSP_WRITEMASK_0 | VKD3DSP_WRITEMASK_1 | VKD3DSP_WRITEMASK_2;
+
+        case VSIR_OP_TEXLD:
+        case VSIR_OP_TEXLDD:
+        case VSIR_OP_TEXLDL:
+            id = ins->src[1].reg.idx[0].offset;
+            mask = id < ARRAY_SIZE(legaliser->coordinate_masks) ? legaliser->coordinate_masks[id] : 0;
+            if (!mask)
+                return VKD3DSP_WRITEMASK_ALL;
+            if (ins->opcode == VSIR_OP_TEXLDL || (ins->opcode == VSIR_OP_TEXLD && ins->flags))
+                mask |= VKD3DSP_WRITEMASK_3;
+            return mask;
+
+        default:
+            if (ins->dst_count && vsir_src_is_masked(ins->opcode, src_idx))
+                return ins->dst[0].write_mask;
+            return VKD3DSP_WRITEMASK_ALL;
+    }
+}
+
+static bool d3dbc_same_port(const struct vsir_src_operand *a, const struct vsir_src_operand *b)
+{
+    const struct vsir_src_operand *a_rel = a->reg.idx[0].rel_addr, *b_rel = b->reg.idx[0].rel_addr;
+    bool a_abs = a->modifiers == VKD3DSPSM_ABS || a->modifiers == VKD3DSPSM_ABSNEG;
+    bool b_abs = b->modifiers == VKD3DSPSM_ABS || b->modifiers == VKD3DSPSM_ABSNEG;
+
+    if (a->reg.type != b->reg.type || a->reg.idx[0].offset != b->reg.idx[0].offset || !a_rel != !b_rel)
+        return false;
+    if (a_rel && (a_rel->reg.type != b_rel->reg.type || a_rel->reg.idx[0].offset != b_rel->reg.idx[0].offset
+            || a_rel->swizzle != b_rel->swizzle))
+        return false;
+    return a->reg.type != VKD3DSPR_CONST || a_abs == b_abs;
+}
+
+/* One constant and one input register per instruction, and before shader model 3 no constant three times */
+static void d3dbc_legalise_read_ports(struct d3dbc_legaliser *legaliser, struct vkd3d_shader_instruction *ins)
+{
+    const struct vkd3d_shader_version *version = &legaliser->program->shader_version;
+    struct vsir_src_operand *constant = NULL, *input = NULL, **port;
+    unsigned int constant_count = 0;
+
+    if (version->minor == 0xff || ins->opcode == VSIR_OP_SINCOS)
+        return;
+
+    for (unsigned int i = 0; i < ins->src_count; ++i)
+    {
+        struct vsir_src_operand *src = &ins->src[i];
+
+        if (src->reg.type == VKD3DSPR_CONST)
+            port = &constant;
+        else if (src->reg.type == VKD3DSPR_INPUT || (src->reg.type == VKD3DSPR_TEXTURE
+                && version->type == VKD3D_SHADER_TYPE_PIXEL))
+            port = &input;
+        else
+            continue;
+
+        if (!*port)
+            *port = src;
+        if (!d3dbc_same_port(*port, src)
+                || (port == &constant && ++constant_count > 2 && version->major < 3))
+            d3dbc_legaliser_copy_src(legaliser, src, d3dbc_get_src_mask(legaliser, ins, i), false);
+    }
+}
+
+static void d3dbc_legalise_ps2_swizzles(struct d3dbc_legaliser *legaliser, struct vkd3d_shader_instruction *ins)
+{
+    const struct vkd3d_shader_version *version = &legaliser->program->shader_version;
+    bool texture = ins->opcode == VSIR_OP_TEXLD || ins->opcode == VSIR_OP_TEXLDD;
+    bool output = ins->dst_count && ins->dst[0].reg.type == VKD3DSPR_COLOROUT;
+    uint32_t basic;
+
+    for (unsigned int i = 0; i < ins->src_count; ++i)
+    {
+        struct vsir_src_operand *src = &ins->src[i];
+        unsigned int mask, supplied;
+
+        if (src->reg.type != VKD3DSPR_TEMP && src->reg.type != VKD3DSPR_CONST
+                && src->reg.type != VKD3DSPR_INPUT && src->reg.type != VKD3DSPR_TEXTURE)
+            continue;
+
+        mask = d3dbc_get_src_mask(legaliser, ins, i);
+
+        if (output || (texture && !i))
+        {
+            bool identity = true;
+
+            for (unsigned int j = 0; j < VKD3D_VEC4_SIZE; ++j)
+                identity &= !(mask & (1u << j)) || vsir_swizzle_get_component(src->swizzle, j) == j;
+            if (!identity || src->modifiers || (texture && src->reg.type != VKD3DSPR_TEMP
+                    && src->reg.type != VKD3DSPR_TEXTURE))
+                d3dbc_legaliser_copy_src(legaliser, src, mask, true);
+            else
+                src->swizzle = VKD3D_SHADER_NO_SWIZZLE;
+            continue;
+        }
+
+        if (d3dbc_has_arbitrary_swizzle(version) || d3dbc_is_replicate_swizzle(src->swizzle))
+            continue;
+
+        supplied = d3dbc_find_basic_swizzle(src->swizzle, mask, &basic);
+        if (supplied == mask)
+        {
+            src->swizzle = basic;
+        }
+        else if (ins->opcode == VSIR_OP_MOV && ins->dst[0].reg.type == VKD3DSPR_TEMP
+                && (src->reg.type != VKD3DSPR_TEMP || src->reg.idx[0].offset != ins->dst[0].reg.idx[0].offset))
+        {
+            do
+            {
+                d3dbc_legaliser_add_copy(legaliser, &ins->dst[0], supplied, src, basic);
+                mask &= ~supplied;
+                supplied = d3dbc_find_basic_swizzle(src->swizzle, mask, &basic);
+            }
+            while (supplied != mask);
+            ins->dst[0].write_mask = mask;
+            src->swizzle = basic;
+        }
+        else
+        {
+            d3dbc_legaliser_copy_src(legaliser, src, mask, false);
+        }
+    }
+}
+
+/* Before shader model 3, texkill reads a whole register that must be written completely. */
+static void d3dbc_legalise_ps2_texkill(struct d3dbc_legaliser *legaliser, struct vkd3d_shader_instruction *ins)
+{
+    struct vsir_src_operand *src = &ins->src[0];
+    unsigned int mask = mask_from_swizzle(src->swizzle);
+    unsigned int first = vkd3d_ctz(mask);
+
+    if (mask == VKD3DSP_WRITEMASK_ALL && !src->modifiers
+            && (src->reg.type == VKD3DSPR_TEMP || src->reg.type == VKD3DSPR_TEXTURE))
+        return;
+
+    for (unsigned int i = 0; i < VKD3D_VEC4_SIZE; ++i)
+        vsir_swizzle_set_component(&src->swizzle, i, mask & (1u << i) ? i : first);
+    d3dbc_legaliser_copy_src(legaliser, src, VKD3DSP_WRITEMASK_ALL, true);
+}
+
+/* The frc instruction of vs_1_1 can only write .y and .xy. */
+static void d3dbc_legalise_vs1_frc(struct d3dbc_legaliser *legaliser, struct vkd3d_shader_instruction *ins)
+{
+    unsigned int mask = ins->dst[0].write_mask, components[2], count, pair_count = 0;
+    struct vsir_src_operand src = ins->src[0], result;
+    struct
+    {
+        struct vsir_src_operand result;
+        unsigned int mask;
+    } pairs[2];
+    struct vsir_dst_operand dst;
+    uint32_t swizzle;
+
+    if (mask == VKD3DSP_WRITEMASK_1 || mask == (VKD3DSP_WRITEMASK_0 | VKD3DSP_WRITEMASK_1))
+        return;
+
+    vsir_dst_operand_init(&dst, VKD3DSPR_TEMP, VSIR_DATA_F32, 1);
+    dst.reg.dimension = VSIR_DIMENSION_VEC4;
+    vsir_src_operand_init(&result, VKD3DSPR_TEMP, VSIR_DATA_F32, 1);
+    result.reg.dimension = VSIR_DIMENSION_VEC4;
+
+    while (mask)
+    {
+        VKD3D_ASSERT(pair_count < ARRAY_SIZE(pairs));
+
+        for (count = 0; mask && count < ARRAY_SIZE(components); ++count)
+        {
+            components[count] = vkd3d_ctz(mask);
+            mask &= mask - 1;
+        }
+        if (count == 1)
+            components[1] = components[0];
+
+        swizzle = src.swizzle;
+        vsir_swizzle_set_component(&swizzle, 0, vsir_swizzle_get_component(src.swizzle, components[0]));
+        vsir_swizzle_set_component(&swizzle, 1, vsir_swizzle_get_component(src.swizzle, components[1]));
+        dst.reg.idx[0].offset = d3dbc_legaliser_get_scratch(legaliser);
+        d3dbc_legaliser_add_copy(legaliser, &dst, VKD3DSP_WRITEMASK_0 | VKD3DSP_WRITEMASK_1, &src, swizzle);
+        legaliser->copies[legaliser->copy_count - 1].opcode = VSIR_OP_FRC;
+
+        result.reg.idx[0].offset = dst.reg.idx[0].offset;
+        result.swizzle = VKD3D_SHADER_SWIZZLE(X, X, X, X);
+        vsir_swizzle_set_component(&result.swizzle, components[1], 1);
+        pairs[pair_count].result = result;
+        pairs[pair_count++].mask = (1u << components[0]) | (1u << components[1]);
+    }
+
+    if (pair_count == 2)
+        d3dbc_legaliser_add_copy(legaliser, &ins->dst[0], pairs[1].mask, &pairs[1].result, pairs[1].result.swizzle);
+    ins->opcode = VSIR_OP_MOV;
+    ins->dst[0].write_mask = pairs[0].mask;
+    ins->src[0] = pairs[0].result;
+}
+
+static enum vkd3d_result d3dbc_legalise_program(struct vsir_program *program)
+{
+    struct vsir_program_iterator it = vsir_program_iterator(&program->instructions), copy_it;
+    const struct vkd3d_shader_version *version = &program->shader_version;
+    struct vkd3d_shader_instruction *ins, *copy_ins;
+    struct vkd3d_shader_location location;
+    struct d3dbc_legaliser legaliser;
+    enum vkd3d_result ret;
+
+    if (version->type == VKD3D_SHADER_TYPE_PIXEL && version->major < 2)
+        return VKD3D_OK;
+
+    if ((ret = d3dbc_legaliser_init(&legaliser, program)) < 0)
+        return ret;
+
+    for (ins = vsir_program_iterator_head(&it); ins; ins = vsir_program_iterator_next(&it), ++legaliser.position)
+    {
+        struct vsir_dst_operand output = {0};
+        bool redirect = false;
+
+        if (ins->opcode == VSIR_OP_DEF || ins->opcode == VSIR_OP_DEFI || ins->opcode == VSIR_OP_DCL)
+            continue;
+
+        location = ins->location;
+        legaliser.scratch_count = 0;
+        legaliser.copy_count = 0;
+
+        if (version->type == VKD3D_SHADER_TYPE_PIXEL && version->major == 2 && ins->dst_count
+                && (ins->dst[0].reg.type == VKD3DSPR_COLOROUT || ins->dst[0].reg.type == VKD3DSPR_DEPTHOUT)
+                && (ins->opcode != VSIR_OP_MOV || ins->dst[0].modifiers))
+        {
+            redirect = true;
+            output = ins->dst[0];
+            output.modifiers = VKD3DSPDM_NONE;
+            ins->dst[0].reg.type = VKD3DSPR_TEMP;
+            ins->dst[0].reg.dimension = VSIR_DIMENSION_VEC4;
+            ins->dst[0].reg.idx_count = 1;
+            ins->dst[0].reg.idx[0].offset = d3dbc_legaliser_get_scratch(&legaliser);
+        }
+
+        /* The result of sincos cannot replace its source. */
+        if (ins->opcode == VSIR_OP_SINCOS && ins->src[0].reg.type == VKD3DSPR_TEMP
+                && ins->dst[0].reg.type == VKD3DSPR_TEMP
+                && ins->src[0].reg.idx[0].offset == ins->dst[0].reg.idx[0].offset)
+            d3dbc_legaliser_copy_src(&legaliser, &ins->src[0], VKD3DSP_WRITEMASK_ALL, false);
+
+        d3dbc_legalise_read_ports(&legaliser, ins);
+        if (ins->opcode == VSIR_OP_FRC && version->type == VKD3D_SHADER_TYPE_VERTEX && version->major == 1)
+            d3dbc_legalise_vs1_frc(&legaliser, ins);
+        if (ins->opcode == VSIR_OP_TEXKILL && version->major == 2)
+            d3dbc_legalise_ps2_texkill(&legaliser, ins);
+        else if (version->type == VKD3D_SHADER_TYPE_PIXEL && version->major == 2)
+            d3dbc_legalise_ps2_swizzles(&legaliser, ins);
+
+        if (legaliser.copy_count)
+        {
+            if (!(copy_ins = vsir_program_iterator_insert_before(&it, &copy_it, legaliser.copy_count)))
+            {
+                ret = VKD3D_ERROR_OUT_OF_MEMORY;
+                break;
+            }
+            for (unsigned int i = 0; i < legaliser.copy_count; ++i)
+            {
+                if (!vsir_instruction_init_with_params(program, copy_ins, &location, legaliser.copies[i].opcode, 1, 1))
+                {
+                    ret = VKD3D_ERROR_OUT_OF_MEMORY;
+                    break;
+                }
+                copy_ins->dst[0] = legaliser.copies[i].dst;
+                copy_ins->src[0] = legaliser.copies[i].src;
+                copy_ins = vsir_program_iterator_next(&copy_it);
+            }
+            if (ret < 0)
+                break;
+        }
+
+        if (redirect)
+        {
+            if (!vsir_program_iterator_insert_after(&it, 1))
+            {
+                ret = VKD3D_ERROR_OUT_OF_MEMORY;
+                break;
+            }
+            ins = vsir_program_iterator_next(&it);
+            if (!vsir_instruction_init_with_params(program, ins, &location, VSIR_OP_MOV, 1, 1))
+            {
+                ret = VKD3D_ERROR_OUT_OF_MEMORY;
+                break;
+            }
+            ins->dst[0] = output;
+            vsir_src_operand_init(&ins->src[0], VKD3DSPR_TEMP, VSIR_DATA_F32, 1);
+            ins->src[0].reg.dimension = VSIR_DIMENSION_VEC4;
+            ins->src[0].reg.idx[0].offset = legaliser.scratch[0];
+            ins->src[0].swizzle = output.reg.type == VKD3DSPR_DEPTHOUT
+                    ? VKD3D_SHADER_SWIZZLE(X, X, X, X) : VKD3D_SHADER_NO_SWIZZLE;
+        }
+    }
+
+    vkd3d_free(legaliser.ranges);
+    return ret;
+}
+
 int d3dbc_compile(struct vsir_program *program, uint64_t config_flags,
         const struct vkd3d_shader_compile_info *compile_info, const struct vkd3d_shader_code *ctab,
         struct vkd3d_shader_code *out, struct vkd3d_shader_message_context *message_context)
@@ -2352,6 +2887,9 @@ int d3dbc_compile(struct vsir_program *program, uint64_t config_flags,
         return result;
 
     if ((result = vsir_allocate_temp_registers(program, message_context)))
+        return result;
+
+    if ((result = d3dbc_legalise_program(program)))
         return result;
 
     d3dbc.program = program;
@@ -2372,7 +2910,9 @@ int d3dbc_compile(struct vsir_program *program, uint64_t config_flags,
             return VKD3D_ERROR_INVALID_SHADER;
     }
 
-    put_u32(buffer, sm1_version(version->type, version->major, version->minor));
+    /* ps_2_a and ps_2_b share the version 2.1. */
+    put_u32(buffer, sm1_version(version->type, version->major,
+            version->major == 2 && version->minor == 2 ? 1 : version->minor));
     d3dbc_write_comment(&d3dbc, TAG_CTAB, ctab);
     d3dbc_write_semantic_dcls(&d3dbc);
     d3dbc_write_program_instructions(&d3dbc);

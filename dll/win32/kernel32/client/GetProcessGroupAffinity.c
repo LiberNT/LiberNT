@@ -14,7 +14,18 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetProcessGroupAffinity( HANDLE process, USHORT *c
         return FALSE;
     }
 
-    status = NtQueryInformationProcess(process, ProcessGroupInformation, array, *count * sizeof(*array), &length);
+    if (!*count)
+    {
+        USHORT group;
+
+        status = NtQueryInformationProcess(process, ProcessGroupInformation, &group, sizeof(group), &length);
+        if (NT_SUCCESS(status)) status = STATUS_BUFFER_TOO_SMALL;
+    }
+    else
+    {
+        status = NtQueryInformationProcess(process, ProcessGroupInformation, array, *count * sizeof(*array), &length);
+    }
+    if (status == STATUS_INFO_LENGTH_MISMATCH && length) status = STATUS_BUFFER_TOO_SMALL;
     if (NT_SUCCESS(status) || status == STATUS_BUFFER_TOO_SMALL) *count = (USHORT)(length / sizeof(*array));
     if (!NT_SUCCESS(status))
     {

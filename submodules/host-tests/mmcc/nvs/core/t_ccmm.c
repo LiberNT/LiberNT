@@ -1992,6 +1992,66 @@ Cc3SetFileSizesPurgePreventsTruncatedDataResurrection(void)
 
 static
 void
+Cc3ExpectCachedRange(CC3_TEST_FILE *Test, ULONG64 Offset, ULONG Length, UCHAR Fill)
+{
+    UCHAR Page[PAGE_SIZE];
+    CCMM_MOVE Move = { &Test->World, 0, Page, Offset, FALSE };
+    ULONG Different = 0;
+    ULONG i;
+
+    memset(Page, 0xCC, sizeof(Page));
+    CHECK(NT_SUCCESS(CcCopyRange(&Test->NtMap->Map, Offset, Length, FALSE, CcmmMove, &Move, NULL)));
+    for (i = 0; i < Length; i++)
+        Different += (Page[i] != Fill);
+    CHECK(Different == 0);
+}
+
+static
+void
+Cc3SetFileSizesGrowDropsTruncatedData(BOOLEAN FlushBetween)
+{
+    CC3_TEST_FILE Test;
+    IO_STATUS_BLOCK IoStatus;
+    const ULONG64 Middle = PAGE_SIZE + 0x201;
+
+    Cc3TestFileCreate(&Test, 6 * PAGE_SIZE);
+    memset(Test.File.File.Data, 0, 6 * PAGE_SIZE);
+    Cc3CopyPage(&Test, 0, 0xE0, TRUE);
+    Cc3CopyPage(&Test, PAGE_SIZE, 0xE1, TRUE);
+    Cc3CopyPage(&Test, 3 * PAGE_SIZE, 0xE3, TRUE);
+    Cc3CopyPage(&Test, 5 * PAGE_SIZE, 0xE5, TRUE);
+
+    CHECK(Cc3SetFileSizesEx(&Test, 4 * PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Cc3SetFileSizesEx(&Test, Middle) == STATUS_SUCCESS);
+    if (FlushBetween)
+    {
+        CcFlushCache(&Test.Pointers, NULL, 0, &IoStatus);
+        CHECK(IoStatus.Status == STATUS_SUCCESS);
+        memset(Test.File.File.Data + Middle, 0, 6 * PAGE_SIZE - Middle);
+    }
+    CHECK(Cc3SetFileSizesEx(&Test, 4 * PAGE_SIZE) == STATUS_SUCCESS);
+
+    Cc3ExpectCachedRange(&Test, 0, PAGE_SIZE, 0xE0);
+    Cc3ExpectCachedRange(&Test, PAGE_SIZE, (ULONG)(Middle - PAGE_SIZE), 0xE1);
+    Cc3ExpectCachedRange(&Test, Middle, (ULONG)(2 * PAGE_SIZE - Middle), 0);
+    Cc3ExpectCachedRange(&Test, 2 * PAGE_SIZE, PAGE_SIZE, 0);
+    Cc3ExpectCachedRange(&Test, 3 * PAGE_SIZE, PAGE_SIZE, 0);
+
+    Cc3CopyPage(&Test, 2 * PAGE_SIZE, 0xF2, TRUE);
+    CHECK(Cc3SetFileSizesEx(&Test, 6 * PAGE_SIZE) == STATUS_SUCCESS);
+    Cc3ExpectCachedRange(&Test, 2 * PAGE_SIZE, PAGE_SIZE, 0xF2);
+    Cc3ExpectCachedRange(&Test, 5 * PAGE_SIZE, PAGE_SIZE, 0);
+
+    CcFlushCache(&Test.Pointers, NULL, 0, &IoStatus);
+    CHECK(IoStatus.Status == STATUS_SUCCESS);
+    Cc3ExpectBackingPage(&Test, 0, 0xE0);
+    Cc3ExpectBackingPage(&Test, 2 * PAGE_SIZE, 0xF2);
+    Cc3ExpectBackingPage(&Test, 3 * PAGE_SIZE, 0);
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
 Cc3SetFileSizesCloseFlushesTruncatedDirtyBcb(void)
 {
     CC3_TEST_FILE Test;
@@ -2591,6 +2651,8 @@ TestCcOnMm(void)
     Cc3PurgePreservesInFlightModifiedPage();
     Cc3SetFileSizesPreservesTruncatedDirtyPage();
     Cc3SetFileSizesPurgePreventsTruncatedDataResurrection();
+    Cc3SetFileSizesGrowDropsTruncatedData(FALSE);
+    Cc3SetFileSizesGrowDropsTruncatedData(TRUE);
     Cc3SetFileSizesCloseFlushesTruncatedDirtyBcb();
     Cc3SetFileSizesDetachesPartialView();
     Cc3SetFileSizesLargeBoundary();

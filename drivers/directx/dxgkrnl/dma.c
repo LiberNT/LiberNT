@@ -1070,6 +1070,67 @@ DxgkpResolveWindowBltDestination(
     return Status;
 }
 
+/* TODO: a window on an output other than the shared primary's is not drawn without a compositor */
+static NTSTATUS
+DxgkpResolveScreenBltDestination(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ const D3DKMT_PRESENT *Present,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    RECT Screen, Client, Destination;
+    ULONG RectCount = DXGK_PRESENT_CORE_MAX_SUBRECTS;
+    PRECT Rects;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Entry->Type == DxgkPresentTypeBlt);
+    ASSERT(Entry->hDestination == 0 && Entry->DestinationAllocation == NULL);
+    if (Entry->SourceAllocation == NULL ||
+        Entry->SharedSurface.PrimaryHandle == NULL ||
+        Entry->SharedSurface.HeadlessDesktop)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    Rects = ExAllocatePoolWithTag(NonPagedPool, RectCount * sizeof(*Rects), TAG_DXGK_PRESENT);
+    if (Rects == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = DxgkQueryWindowScreenRects(Entry->Window, &Client, Rects, &RectCount);
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(RectCount <= DXGK_PRESENT_CORE_MAX_SUBRECTS);
+        Screen.left = Screen.top = 0;
+        Screen.right = (LONG)Entry->SharedSurface.CommittedWidth;
+        Screen.bottom = (LONG)Entry->SharedSurface.CommittedHeight;
+        Destination = Client;
+        if (Present->Flags.DstRectValid)
+        {
+            Destination.left = Client.left + Present->DstRect.left;
+            Destination.top = Client.top + Present->DstRect.top;
+            Destination.right = Client.left + Present->DstRect.right;
+            Destination.bottom = Client.top + Present->DstRect.bottom;
+        }
+        if (!DxgkPresentCoreClipToScreen(&Entry->SrcRect, &Destination, &Screen, Rects, &RectCount))
+            Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    }
+    if (NT_SUCCESS(Status))
+        Status = DxgkVidMmReferenceAllocation(Entry->SharedSurface.PrimaryHandle, Adapter, NULL, &Entry->DestinationAllocation);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Rects, TAG_DXGK_PRESENT);
+        return Status;
+    }
+
+    if (Entry->DstSubRects != NULL)
+        ExFreePoolWithTag(Entry->DstSubRects, TAG_DXGK_PRESENT);
+    Entry->hDestination = (D3DKMT_HANDLE)(ULONG_PTR)Entry->SharedSurface.PrimaryHandle;
+    Entry->DstRect = Destination;
+    Entry->DstSubRects = Rects;
+    Entry->DstSubRectCount = RectCount;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 DxgkpAdmitWindowRedirectedBlt(
     _In_ ULONG_PTR Window,
@@ -1124,7 +1185,9 @@ DxgkpAdmitPresentOverlays(
      * until it has flipped a composed frame (DxgkCbMultiPlaneOverlayDisabled). */
     if (Entry->VidPnSourceId >= 32 ||
         (InterlockedCompareExchange(&Adapter->MpoDisabledSources, 0, 0) &
-         (LONG)(1UL << Entry->VidPnSourceId)) != 0)
+         (LONG)(1UL << Entry->VidPnSourceId)) != 0 ||
+        DxgkPresentFlipsImmediately(Adapter, Entry->VidPnSourceId) ||
+        DxgkPresentCopiesFlips(Adapter, Entry->VidPnSourceId))
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -1165,6 +1228,38 @@ DxgkpAdmitPresentOverlays(
     if (NT_SUCCESS(Status) && !Supported)
         Status = STATUS_NOT_SUPPORTED;
     return Status;
+}
+
+static NTSTATUS
+DxgkpCopyRefusedFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (Entry->Type != DxgkPresentTypeFlip ||
+        !DxgkPresentCopiesFlips(Adapter, Entry->VidPnSourceId) ||
+        Entry->SourceAllocation == NULL ||
+        Entry->SharedSurface.PrimaryHandle == NULL ||
+        Entry->SharedSurface.HeadlessDesktop ||
+        Entry->SharedSurface.VidPnSourceId != Entry->VidPnSourceId)
+    {
+        return STATUS_SUCCESS;
+    }
+    ASSERT(Entry->hDestination == 0);
+    ASSERT(Entry->DestinationAllocation == NULL);
+    Status = DxgkVidMmReferenceAllocation(Entry->SharedSurface.PrimaryHandle, Adapter, NULL, &Entry->DestinationAllocation);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Entry->hDestination = (D3DKMT_HANDLE)(ULONG_PTR)Entry->SharedSurface.PrimaryHandle;
+    Entry->DstRect.left = 0;
+    Entry->DstRect.top = 0;
+    Entry->DstRect.right = (LONG)Entry->SharedSurface.CommittedWidth;
+    Entry->DstRect.bottom = (LONG)Entry->SharedSurface.CommittedHeight;
+    Entry->FlipInterval = D3DDDI_FLIPINTERVAL_IMMEDIATE;
+    Entry->Type = DxgkPresentTypeBlt;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -1308,6 +1403,7 @@ DxgkpPresent(
     NTSTATUS                 Status;
     BOOLEAN                  DestinationIsInternal = FALSE;
     BOOLEAN                  WindowTargetIssued = FALSE;
+    BOOLEAN                  ScreenBlt = FALSE;
     DXGKRNL_WINDOW_BLT_TARGET WindowTarget;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID PrimarySourceId = D3DDDI_ID_UNINITIALIZED;
     ULONG                    ModeWidth;
@@ -1610,6 +1706,7 @@ DxgkpPresent(
             if (CrossHandled)
                 return Status;
         }
+        DxgkpSuspendSharedSurfaceSnapshot(&Entry.SharedSurface);
         Status = DxgkQueryWindowPresentState(Entry.Window);
         if (!NT_SUCCESS(Status))
         {
@@ -1621,6 +1718,11 @@ DxgkpPresent(
         {
             RtlZeroMemory(&WindowTarget, sizeof(WindowTarget));
             Status = DxgkpResolveWindowBltDestination(Adapter, Device, pPresent, &Entry, &WindowTarget);
+            if (Status == STATUS_DEVICE_NOT_READY)
+            {
+                Status = DxgkpResolveScreenBltDestination(Adapter, pPresent, &Entry);
+                ScreenBlt = NT_SUCCESS(Status);
+            }
             if (!NT_SUCCESS(Status))
             {
                 DxgkpReleasePresentEntry(&Entry);
@@ -1632,11 +1734,12 @@ DxgkpPresent(
                 }
                 return Status;
             }
-            WindowTargetIssued = TRUE;
+            WindowTargetIssued = !ScreenBlt;
         }
     }
 
-    if (Entry.Type == DxgkPresentTypeBlt && !WindowTargetIssued && pPresent->Flags.RedirectedBlt &&
+    DxgkpSuspendSharedSurfaceSnapshot(&Entry.SharedSurface);
+    if (Entry.Type == DxgkPresentTypeBlt && !WindowTargetIssued && !ScreenBlt && pPresent->Flags.RedirectedBlt &&
         Entry.DestinationAllocation != NULL && Entry.Window != 0)
     {
         Status = DxgkpResolveRedirectedBltRects(Adapter, Device, pPresent, InputLength, &Entry);
@@ -1647,7 +1750,7 @@ DxgkpPresent(
         }
     }
 
-    if (Entry.DstSubRectCount != 0)
+    if (Entry.DstSubRectCount != 0 && !ScreenBlt)
     {
         if (Entry.Type == DxgkPresentTypeColorFill)
         {
@@ -1729,6 +1832,23 @@ DxgkpPresent(
         DxgkCancelWindowBltTarget(Entry.Window, WindowTarget.UpdateId);
         DxgkpReleasePresentEntry(&Entry);
         return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    }
+    Status = DxgkpResumeSharedSurfaceSnapshot(&Entry.SharedSurface);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkpReleasePresentEntry(&Entry);
+        return Status;
+    }
+    ASSERT(Entry.SharedSurface.RundownHeld);
+
+    if (OverlayCount == 0)
+    {
+        Status = DxgkpCopyRefusedFlip(Adapter, &Entry);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return Status;
+        }
     }
 
     Entry.SourceIsSharedPrimary = Entry.SourceAllocation != NULL && Entry.SourceAllocation == Entry.SharedSurface.PrimaryAllocation;

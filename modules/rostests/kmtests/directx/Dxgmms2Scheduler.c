@@ -1637,6 +1637,7 @@ TestCancelKeepsFenceIdsContiguous(PDXGMMS2_SCHED_TEST_STATE State)
 START_TEST(Dxgmms2Scheduler)
 {
     PDXGMMS2_SCHED_TEST_STATE State;
+    NTSTATUS Status;
 
     TestNativeUnloadExportContract();
     State = ExAllocatePoolWithTag(NonPagedPool, sizeof(*State), TAG_DXGMMS2_SCHED_TEST);
@@ -1667,6 +1668,14 @@ START_TEST(Dxgmms2Scheduler)
     TestDispatchWindow(State);
     TestRejectedVirtualSubmission(State);
     TestCancelKeepsFenceIdsContiguous(State);
+
+    RtlZeroMemory(State, sizeof(*State));
+    Dxgmms2SchedCoreInitialize(&State->Core);
+    Status = Dxgmms2SchedCoreStart(&State->Core, 1);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    State->Core.Engines[0].NextFenceId = (LONG)0xfffffffd;
+    TestCompletionDuringOutstandingClaim(State);
+    ok_eq_ulong(State->Core.Engines[0].LastCompletedFenceId, 0xfffffffeUL);
 
     ExFreePoolWithTag(State, TAG_DXGMMS2_SCHED_TEST);
 }

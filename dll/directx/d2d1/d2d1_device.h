@@ -46,6 +46,19 @@ struct d2d_layer_stack
     size_t initialized;
 };
 
+enum d2d_push_type
+{
+    D2D_PUSH_CLIP,
+    D2D_PUSH_LAYER,
+};
+
+struct d2d_push_stack
+{
+    enum d2d_push_type *stack;
+    size_t size;
+    size_t count;
+};
+
 struct d2d_error_state
 {
     HRESULT code;
@@ -132,6 +145,7 @@ struct d2d_vs_cb
 struct d2d_device_context_ops
 {
     HRESULT (*device_context_present)(IUnknown *outer_unknown);
+    HRESULT (*device_context_begin_draw)(IUnknown *outer_unknown);
 };
 
 enum d2d_device_context_sampler_limits
@@ -234,6 +248,7 @@ struct d2d_device_context
     D2D1_SIZE_U pixel_size;
     struct d2d_clip_stack clip_stack;
     struct d2d_layer_stack layer_stack;
+    struct d2d_push_stack push_stack;
     struct d2d_coverage coverage;
     ID3D11Texture2D *mask_texture;
     ID3D11ShaderResourceView *mask_srv;

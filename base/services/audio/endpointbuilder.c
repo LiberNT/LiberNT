@@ -7,6 +7,7 @@
 
 #define COBJMACROS
 #include "audioservice.h"
+#include "listen.h"
 #include <objbase.h>
 #include <initguid.h>
 #include <mmdeviceapi.h>
@@ -89,7 +90,10 @@ AudioServiceStart(VOID)
     {
         Result = IMMDeviceEnumerator_RegisterEndpointNotificationCallback(Enumerator, &NotificationClient);
         if (SUCCEEDED(Result))
+        {
+            ListenStart();
             return NO_ERROR;
+        }
 
         IMMDeviceEnumerator_Release(Enumerator);
         Enumerator = NULL;
@@ -102,8 +106,15 @@ AudioServiceStart(VOID)
 VOID
 AudioServiceStop(VOID)
 {
+    ListenStop();
     IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(Enumerator, &NotificationClient);
     IMMDeviceEnumerator_Release(Enumerator);
     Enumerator = NULL;
     CoUninitialize();
+}
+
+VOID
+AudioServiceUpdate(VOID)
+{
+    ListenUpdate();
 }

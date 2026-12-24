@@ -37,6 +37,7 @@ typedef struct _CC_NT_MAP
     BOOLEAN Closing;
     BOOLEAN PurgeOnClose;
     LARGE_INTEGER AllocationSize;
+    ULONG64 TruncatedEnd;
     PVOID LogHandle;
     PFLUSH_TO_LSN FlushToLsn;
     ULONG LoggedDataThreshold;

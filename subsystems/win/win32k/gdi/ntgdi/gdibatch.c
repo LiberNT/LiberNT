@@ -301,6 +301,25 @@ DxgkEngQueryWindowPresentState(_In_ ULONG_PTR WindowHandle)
 
 NTSTATUS
 NTAPI
+DxgkEngQueryWindowScreenRects(
+    _In_ ULONG_PTR WindowHandle,
+    _Out_ RECT *ClientRect,
+    _Out_writes_to_(*RectCount, *RectCount) RECT *Rects,
+    _Inout_ PULONG RectCount)
+{
+    NTSTATUS Status;
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    UserEnterExclusive();
+    Status = IntCompositionQueryWindowScreenRects((HWND)WindowHandle, ClientRect, Rects, RectCount);
+    UserLeave();
+    return Status;
+}
+
+NTSTATUS
+NTAPI
 DxgkEngIssueWindowBltTarget(
     _In_ ULONG_PTR WindowHandle,
     _Out_ PDXGKRNL_WINDOW_BLT_TARGET Target)

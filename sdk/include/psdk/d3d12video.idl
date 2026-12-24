@@ -1187,6 +1187,56 @@ interface ID3D12VideoDevice2 : ID3D12VideoDevice1
 }
 
 [
+    uuid(6e120880-c114-4153-8036-d247051e1729),
+    object,
+    local,
+    pointer_default(unique)
+]
+interface ID3D12VideoDecodeCommandList2 : ID3D12VideoDecodeCommandList1
+{
+    void SetProtectedResourceSession(
+        [in] ID3D12ProtectedResourceSession *protected_resource_session
+    );
+
+    void InitializeExtensionCommand(
+        [in] ID3D12VideoExtensionCommand *extension_command,
+        [in] const void *initialization_parameters,
+        [in] SIZE_T initialization_parameters_size_in_bytes
+    );
+
+    void ExecuteExtensionCommand(
+        [in] ID3D12VideoExtensionCommand *extension_command,
+        [in] const void *execution_parameters,
+        [in] SIZE_T execution_parameters_size_in_bytes
+    );
+}
+
+[
+    uuid(db525ae4-6ad6-473c-baa7-59b2e37082e4),
+    object,
+    local,
+    pointer_default(unique)
+]
+interface ID3D12VideoProcessCommandList2 : ID3D12VideoProcessCommandList1
+{
+    void SetProtectedResourceSession(
+        [in] ID3D12ProtectedResourceSession *protected_resource_session
+    );
+
+    void InitializeExtensionCommand(
+        [in] ID3D12VideoExtensionCommand *extension_command,
+        [in] const void *initialization_parameters,
+        [in] SIZE_T initialization_parameters_size_in_bytes
+    );
+
+    void ExecuteExtensionCommand(
+        [in] ID3D12VideoExtensionCommand *extension_command,
+        [in] const void *execution_parameters,
+        [in] SIZE_T execution_parameters_size_in_bytes
+    );
+}
+
+[
     uuid(94971eca-2bdb-4769-88cf-3675ea757ebc),
     object,
     local,

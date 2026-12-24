@@ -775,6 +775,7 @@ static void cp_fields(IDirectSoundBufferImpl *dsb, UINT count, DWORD *freqAccNum
         else {
             ipos = 0;
             dsb->state = STATE_STOPPED;
+            dsb->resources_acquired = FALSE;
         }
     }
 

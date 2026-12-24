@@ -532,14 +532,56 @@ MsgiKMToUMReply(PMSG KMMsg, PMSG UMMsg, LRESULT *Result)
   return TRUE;
 }
 
+static PWSTR
+MsgiAllocUnicodeText(PCSTR Text)
+{
+    ULONG Length = (ULONG)strlen(Text) + 1;
+    ULONG Size;
+    PWSTR Buffer;
+
+    if (Length > MAXULONG / sizeof(WCHAR))
+        return NULL;
+    Buffer = RtlAllocateHeap(GetProcessHeap(), 0, Length * sizeof(WCHAR));
+    if (!Buffer)
+        return NULL;
+    if (!NT_SUCCESS(RtlMultiByteToUnicodeN(Buffer, Length * sizeof(WCHAR), &Size, Text, Length)))
+    {
+        RtlFreeHeap(GetProcessHeap(), 0, Buffer);
+        return NULL;
+    }
+    ASSERT(Size >= sizeof(WCHAR));
+    ASSERT(Buffer[Size / sizeof(WCHAR) - 1] == UNICODE_NULL);
+    return Buffer;
+}
+
+static PSTR
+MsgiAllocAnsiText(PCWSTR Text)
+{
+    ULONG Length = ((ULONG)wcslen(Text) + 1) * sizeof(WCHAR);
+    ULONG Size;
+    PSTR Buffer;
+
+    if (!NT_SUCCESS(RtlUnicodeToMultiByteSize(&Size, Text, Length)))
+        return NULL;
+    Buffer = RtlAllocateHeap(GetProcessHeap(), 0, Size);
+    if (!Buffer)
+        return NULL;
+    if (!NT_SUCCESS(RtlUnicodeToMultiByteN(Buffer, Size, &Size, Text, Length)))
+    {
+        RtlFreeHeap(GetProcessHeap(), 0, Buffer);
+        return NULL;
+    }
+    ASSERT(Size > 0);
+    ASSERT(Buffer[Size - 1] == ANSI_NULL);
+    return Buffer;
+}
+
 //
 //  Ansi to Unicode -> callout
 //
 static BOOL FASTCALL
 MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
 {
-  UNICODE_STRING UnicodeString;
-
   *UnicodeMsg = *AnsiMsg;
 
   switch (AnsiMsg->message)
@@ -558,32 +600,22 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
 
     case LB_GETTEXT:
       {
-        DWORD Size = 1024 * sizeof(WCHAR);
+        LRESULT Length;
         if (!AnsiMsg->lParam || !listbox_has_strings( AnsiMsg->hwnd )) break;
-        /*Size = SendMessageW( AnsiMsg->hwnd, LB_GETTEXTLEN, AnsiMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("LB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
-        UnicodeMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+        Length = SendMessageW(AnsiMsg->hwnd, LB_GETTEXTLEN, AnsiMsg->wParam, 0);
+        if (Length < 0) Length = 0;
+        UnicodeMsg->lParam = (LPARAM)RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, ((SIZE_T)Length + 1) * sizeof(WCHAR));
         if (!UnicodeMsg->lParam) return FALSE;
         break;
       }
 
     case CB_GETLBTEXT:
       {
-        DWORD Size = 1024 * sizeof(WCHAR);
+        LRESULT Length;
         if (!AnsiMsg->lParam || !combobox_has_strings( AnsiMsg->hwnd )) break;
-        /*Size = SendMessageW( AnsiMsg->hwnd, CB_GETLBTEXTLEN, AnsiMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("CB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
-        UnicodeMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+        Length = SendMessageW(AnsiMsg->hwnd, CB_GETLBTEXTLEN, AnsiMsg->wParam, 0);
+        if (Length < 0) Length = 0;
+        UnicodeMsg->lParam = (LPARAM)RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, ((SIZE_T)Length + 1) * sizeof(WCHAR));
         if (!UnicodeMsg->lParam) return FALSE;
         break;
       }
@@ -598,8 +630,8 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
     case EM_REPLACESEL:
       {
         if (!AnsiMsg->lParam) break;
-        RtlCreateUnicodeStringFromAsciiz(&UnicodeString, (LPSTR)AnsiMsg->lParam);
-        UnicodeMsg->lParam = (LPARAM)UnicodeString.Buffer;
+        UnicodeMsg->lParam = (LPARAM)MsgiAllocUnicodeText((PCSTR)AnsiMsg->lParam);
+        if (!UnicodeMsg->lParam) return FALSE;
         break;
       }
 
@@ -615,8 +647,8 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
       {
         if (AnsiMsg->lParam && listbox_has_strings(AnsiMsg->hwnd))
           {
-            RtlCreateUnicodeStringFromAsciiz(&UnicodeString, (LPSTR)AnsiMsg->lParam);
-            UnicodeMsg->lParam = (LPARAM)UnicodeString.Buffer;
+            UnicodeMsg->lParam = (LPARAM)MsgiAllocUnicodeText((PCSTR)AnsiMsg->lParam);
+            if (!UnicodeMsg->lParam) return FALSE;
           }
         break;
       }
@@ -629,8 +661,8 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
       {
         if (AnsiMsg->lParam && combobox_has_strings(AnsiMsg->hwnd))
           {
-            RtlCreateUnicodeStringFromAsciiz(&UnicodeString, (LPSTR)AnsiMsg->lParam);
-            UnicodeMsg->lParam = (LPARAM)UnicodeString.Buffer;
+            UnicodeMsg->lParam = (LPARAM)MsgiAllocUnicodeText((PCSTR)AnsiMsg->lParam);
+            if (!UnicodeMsg->lParam) return FALSE;
           }
         break;
       }
@@ -672,13 +704,22 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
           }
         else if (!IS_INTRESOURCE(xs->cs.lpszName))
           {
-            RtlCreateUnicodeStringFromAsciiz(&UnicodeString, (LPSTR)xs->cs.lpszName);
-            xs->lpszName = xs->cs.lpszName = UnicodeString.Buffer;
+            xs->lpszName = xs->cs.lpszName = MsgiAllocUnicodeText((PCSTR)xs->cs.lpszName);
+            if (!xs->lpszName)
+              {
+                HeapFree(GetProcessHeap(), 0, xs);
+                return FALSE;
+              }
           }
         if (!IS_ATOM(xs->cs.lpszClass))
           {
-            RtlCreateUnicodeStringFromAsciiz(&UnicodeString, (LPSTR)xs->cs.lpszClass);
-            xs->lpszClass = xs->cs.lpszClass = UnicodeString.Buffer;
+            xs->lpszClass = xs->cs.lpszClass = MsgiAllocUnicodeText((PCSTR)xs->cs.lpszClass);
+            if (!xs->lpszClass)
+              {
+                RtlFreeHeap(GetProcessHeap(), 0, (PVOID)xs->lpszName);
+                HeapFree(GetProcessHeap(), 0, xs);
+                return FALSE;
+              }
           }
 
         if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_MDICHILD)
@@ -709,12 +750,21 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
 
         if (!IS_ATOM(cs->szClass))
           {
-            RtlCreateUnicodeStringFromAsciiz(&UnicodeString, (LPSTR)cs->szClass);
-            cs->szClass = UnicodeString.Buffer;
+            cs->szClass = MsgiAllocUnicodeText((PCSTR)cs->szClass);
+            if (!cs->szClass)
+              {
+                HeapFree(GetProcessHeap(), 0, cs);
+                return FALSE;
+              }
           }
 
-        RtlCreateUnicodeStringFromAsciiz(&UnicodeString, (LPSTR)cs->szTitle);
-        cs->szTitle = UnicodeString.Buffer;
+        cs->szTitle = MsgiAllocUnicodeText(cs->szTitle ? (PCSTR)cs->szTitle : "");
+        if (!cs->szTitle)
+          {
+            if (!IS_ATOM(cs->szClass)) RtlFreeHeap(GetProcessHeap(), 0, (PVOID)cs->szClass);
+            HeapFree(GetProcessHeap(), 0, cs);
+            return FALSE;
+          }
 
         UnicodeMsg->lParam = (LPARAM)cs;
         break;
@@ -760,8 +810,6 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
 static BOOL FASTCALL
 MsgiAnsiToUnicodeCleanup(LPMSG UnicodeMsg, LPMSG AnsiMsg)
 {
-  UNICODE_STRING UnicodeString;
-
   switch (AnsiMsg->message)
     {
     case EM_GETLINE:
@@ -791,8 +839,7 @@ MsgiAnsiToUnicodeCleanup(LPMSG UnicodeMsg, LPMSG AnsiMsg)
     case EM_REPLACESEL:
       {
         if (!UnicodeMsg->lParam) break;
-        RtlInitUnicodeString(&UnicodeString, (PCWSTR)UnicodeMsg->lParam);
-        RtlFreeUnicodeString(&UnicodeString);
+        RtlFreeHeap(GetProcessHeap(), 0, (PVOID)UnicodeMsg->lParam);
         break;
       }
 
@@ -808,8 +855,7 @@ MsgiAnsiToUnicodeCleanup(LPMSG UnicodeMsg, LPMSG AnsiMsg)
       {
         if (UnicodeMsg->lParam && listbox_has_strings(AnsiMsg->hwnd))
           {
-            RtlInitUnicodeString(&UnicodeString, (PCWSTR)UnicodeMsg->lParam);
-            RtlFreeUnicodeString(&UnicodeString);
+            RtlFreeHeap(GetProcessHeap(), 0, (PVOID)UnicodeMsg->lParam);
           }
         break;
       }
@@ -822,8 +868,7 @@ MsgiAnsiToUnicodeCleanup(LPMSG UnicodeMsg, LPMSG AnsiMsg)
       {
         if (UnicodeMsg->lParam && combobox_has_strings(AnsiMsg->hwnd))
           {
-            RtlInitUnicodeString(&UnicodeString, (PCWSTR)UnicodeMsg->lParam);
-            RtlFreeUnicodeString(&UnicodeString);
+            RtlFreeHeap(GetProcessHeap(), 0, (PVOID)UnicodeMsg->lParam);
           }
         break;
       }
@@ -843,13 +888,11 @@ MsgiAnsiToUnicodeCleanup(LPMSG UnicodeMsg, LPMSG AnsiMsg)
         if (!xs) break;
         if (xs->lpszName)
           {
-            RtlInitUnicodeString(&UnicodeString, (PCWSTR)xs->lpszName);
-            RtlFreeUnicodeString(&UnicodeString);
+            RtlFreeHeap(GetProcessHeap(), 0, (PVOID)xs->lpszName);
           }
         if (xs->lpszClass)
           {
-            RtlInitUnicodeString(&UnicodeString, (PCWSTR)xs->lpszClass);
-            RtlFreeUnicodeString(&UnicodeString);
+            RtlFreeHeap(GetProcessHeap(), 0, (PVOID)xs->lpszClass);
           }
         HeapFree(GetProcessHeap(), 0, xs);
         break;
@@ -859,12 +902,10 @@ MsgiAnsiToUnicodeCleanup(LPMSG UnicodeMsg, LPMSG AnsiMsg)
       {
         MDICREATESTRUCTW *cs = (MDICREATESTRUCTW *)UnicodeMsg->lParam;
         if (!cs) break;
-        RtlInitUnicodeString(&UnicodeString, (PCWSTR)cs->szTitle);
-        RtlFreeUnicodeString(&UnicodeString);
+        RtlFreeHeap(GetProcessHeap(), 0, (PVOID)cs->szTitle);
         if (!IS_ATOM(cs->szClass))
           {
-            RtlInitUnicodeString(&UnicodeString, (PCWSTR)cs->szClass);
-            RtlFreeUnicodeString(&UnicodeString);
+            RtlFreeHeap(GetProcessHeap(), 0, (PVOID)cs->szClass);
           }
         HeapFree(GetProcessHeap(), 0, cs);
         break;
@@ -966,9 +1007,6 @@ MsgiAnsiToUnicodeReply(LPMSG UnicodeMsg, LPMSG AnsiMsg, LRESULT *Result)
 static BOOL FASTCALL
 MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
 {
-  ANSI_STRING AnsiString;
-  UNICODE_STRING UnicodeString;
-
   *AnsiMsg = *UnicodeMsg;
 
   switch(UnicodeMsg->message)
@@ -980,29 +1018,28 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
           MDICREATESTRUCTA *pmdi_cs;
           CREATESTRUCTA* CsA;
           CREATESTRUCTW* CsW;
-          ULONG NameSize, ClassSize;
+          ULONG NameSize, NameLength = 0, ClassSize, ClassLength = 0;
           NTSTATUS Status;
 
           CsW = (CREATESTRUCTW*)(UnicodeMsg->lParam);
           if (!CsW) break;
           name_resource = CsW->lpszName && !IS_INTRESOURCE(CsW->lpszName) && CsW->lpszName[0] == 0xffff;
-          if (name_resource)
-            NameSize = 4;
-          else
+          NameSize = name_resource ? 4 : 0;
+          if (CsW->lpszName && !name_resource)
             {
-              RtlInitUnicodeString(&UnicodeString, CsW->lpszName);
-              NameSize = RtlUnicodeStringToAnsiSize(&UnicodeString);
-            }
-          if (NameSize == 0)
-            {
-              return FALSE;
+              NameLength = ((ULONG)wcslen(CsW->lpszName) + 1) * sizeof(WCHAR);
+              Status = RtlUnicodeToMultiByteSize(&NameSize, CsW->lpszName, NameLength);
+              if (!NT_SUCCESS(Status))
+                {
+                  return FALSE;
+                }
             }
           ClassSize = 0;
           if (!IS_ATOM(CsW->lpszClass))
             {
-              RtlInitUnicodeString(&UnicodeString, CsW->lpszClass);
-              ClassSize = RtlUnicodeStringToAnsiSize(&UnicodeString);
-              if (ClassSize == 0)
+              ClassLength = ((ULONG)wcslen(CsW->lpszClass) + 1) * sizeof(WCHAR);
+              Status = RtlUnicodeToMultiByteSize(&ClassSize, CsW->lpszClass, ClassLength);
+              if (!NT_SUCCESS(Status))
                 {
                   return FALSE;
                 }
@@ -1033,27 +1070,23 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
             }
           else
             {
-              RtlInitUnicodeString(&UnicodeString, CsW->lpszName);
-              RtlInitEmptyAnsiString(&AnsiString, (PCHAR)(pmdi_cs + 1), NameSize);
-              Status = RtlUnicodeStringToAnsiString(&AnsiString, &UnicodeString, FALSE);
+              CsA->lpszName = (PCHAR)(pmdi_cs + 1);
+              Status = RtlUnicodeToMultiByteN((PCHAR)(pmdi_cs + 1), NameSize, NULL, CsW->lpszName, NameLength);
               if (! NT_SUCCESS(Status))
                 {
                   RtlFreeHeap(GetProcessHeap(), 0, CsA);
                   return FALSE;
                 }
-              CsA->lpszName = AnsiString.Buffer;
             }
           if (!IS_ATOM(CsW->lpszClass))
             {
-              RtlInitUnicodeString(&UnicodeString, CsW->lpszClass);
-              RtlInitEmptyAnsiString(&AnsiString, (PCHAR)(pmdi_cs + 1) + NameSize, ClassSize);
-              Status = RtlUnicodeStringToAnsiString(&AnsiString, &UnicodeString, FALSE);
+              CsA->lpszClass = (PCHAR)(pmdi_cs + 1) + NameSize;
+              Status = RtlUnicodeToMultiByteN((PCHAR)(pmdi_cs + 1) + NameSize, ClassSize, NULL, CsW->lpszClass, ClassLength);
               if (! NT_SUCCESS(Status))
                 {
                   RtlFreeHeap(GetProcessHeap(), 0, CsA);
                   return FALSE;
                 }
-              CsA->lpszClass = AnsiString.Buffer;
             }
 
           if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_MDICHILD)
@@ -1081,32 +1114,22 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
 
     case LB_GETTEXT:
       {
-        DWORD Size = 1024;
+        LRESULT Length;
         if (!UnicodeMsg->lParam || !listbox_has_strings( UnicodeMsg->hwnd )) break;
-        /*Size = SendMessageA( UnicodeMsg->hwnd, LB_GETTEXTLEN, UnicodeMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("LB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
-        AnsiMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+        Length = SendMessageA(UnicodeMsg->hwnd, LB_GETTEXTLEN, UnicodeMsg->wParam, 0);
+        if (Length < 0) Length = 0;
+        AnsiMsg->lParam = (LPARAM)RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, ((SIZE_T)Length + 1) * sizeof(WCHAR));
         if (!AnsiMsg->lParam) return FALSE;
         break;
       }
 
     case CB_GETLBTEXT:
       {
-        DWORD Size = 1024;
+        LRESULT Length;
         if (!UnicodeMsg->lParam || !combobox_has_strings( UnicodeMsg->hwnd )) break;
-        /*Size = SendMessageA( UnicodeMsg->hwnd, CB_GETLBTEXTLEN, UnicodeMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("CB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
-        AnsiMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+        Length = SendMessageA(UnicodeMsg->hwnd, CB_GETLBTEXTLEN, UnicodeMsg->wParam, 0);
+        if (Length < 0) Length = 0;
+        AnsiMsg->lParam = (LPARAM)RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, ((SIZE_T)Length + 1) * sizeof(WCHAR));
         if (!AnsiMsg->lParam) return FALSE;
         break;
       }
@@ -1120,14 +1143,8 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
       case EM_REPLACESEL:
         {
           if (!UnicodeMsg->lParam) break;
-          RtlInitUnicodeString(&UnicodeString, (PWSTR) UnicodeMsg->lParam);
-          if (! NT_SUCCESS(RtlUnicodeStringToAnsiString(&AnsiString,
-                                                        &UnicodeString,
-                                                        TRUE)))
-            {
-              return FALSE;
-            }
-          AnsiMsg->lParam = (LPARAM) AnsiString.Buffer;
+          AnsiMsg->lParam = (LPARAM)MsgiAllocAnsiText((PCWSTR)UnicodeMsg->lParam);
+          if (!AnsiMsg->lParam) return FALSE;
           break;
         }
 
@@ -1143,14 +1160,8 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
         {
           if (UnicodeMsg->lParam && listbox_has_strings(AnsiMsg->hwnd))
             {
-              RtlInitUnicodeString(&UnicodeString, (PWSTR) UnicodeMsg->lParam);
-              if (! NT_SUCCESS(RtlUnicodeStringToAnsiString(&AnsiString,
-                                                            &UnicodeString,
-                                                            TRUE)))
-                {
-                  return FALSE;
-                }
-              AnsiMsg->lParam = (LPARAM) AnsiString.Buffer;
+              AnsiMsg->lParam = (LPARAM)MsgiAllocAnsiText((PCWSTR)UnicodeMsg->lParam);
+              if (!AnsiMsg->lParam) return FALSE;
             }
           break;
         }
@@ -1163,14 +1174,8 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
         {
           if (UnicodeMsg->lParam && combobox_has_strings(AnsiMsg->hwnd))
             {
-              RtlInitUnicodeString(&UnicodeString, (PWSTR) UnicodeMsg->lParam);
-              if (! NT_SUCCESS(RtlUnicodeStringToAnsiString(&AnsiString,
-                                                            &UnicodeString,
-                                                            TRUE)))
-                {
-                  return FALSE;
-                }
-              AnsiMsg->lParam = (LPARAM) AnsiString.Buffer;
+              AnsiMsg->lParam = (LPARAM)MsgiAllocAnsiText((PCWSTR)UnicodeMsg->lParam);
+              if (!AnsiMsg->lParam) return FALSE;
             }
           break;
         }
@@ -1191,32 +1196,21 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
 
           if (!IS_ATOM(cs->szClass))
             {
-              RtlInitUnicodeString(&UnicodeString, (LPCWSTR)cs->szClass);
-              if (! NT_SUCCESS(RtlUnicodeStringToAnsiString(&AnsiString,
-                                                            &UnicodeString,
-                                                            TRUE)))
+              cs->szClass = MsgiAllocAnsiText((PCWSTR)cs->szClass);
+              if (!cs->szClass)
                 {
                   HeapFree(GetProcessHeap(), 0, cs);
                   return FALSE;
                 }
-              cs->szClass = AnsiString.Buffer;
             }
 
-          RtlInitUnicodeString(&UnicodeString, (LPCWSTR)cs->szTitle);
-          if (! NT_SUCCESS(RtlUnicodeStringToAnsiString(&AnsiString,
-                                                        &UnicodeString,
-                                                        TRUE)))
+          cs->szTitle = MsgiAllocAnsiText(cs->szTitle ? (PCWSTR)cs->szTitle : L"");
+          if (!cs->szTitle)
             {
-              if (!IS_ATOM(cs->szClass))
-                {
-                  RtlInitAnsiString(&AnsiString, cs->szClass);
-                  RtlFreeAnsiString(&AnsiString);
-                }
-
+              if (!IS_ATOM(cs->szClass)) RtlFreeHeap(GetProcessHeap(), 0, (PVOID)cs->szClass);
               HeapFree(GetProcessHeap(), 0, cs);
               return FALSE;
             }
-          cs->szTitle = AnsiString.Buffer;
 
           AnsiMsg->lParam = (LPARAM)cs;
           break;
@@ -1285,8 +1279,6 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
 static BOOL FASTCALL
 MsgiUnicodeToAnsiCleanup(LPMSG AnsiMsg, LPMSG UnicodeMsg)
 {
-  ANSI_STRING AnsiString;
-
   switch(UnicodeMsg->message)
     {
       case EM_GETLINE:
@@ -1325,8 +1317,7 @@ MsgiUnicodeToAnsiCleanup(LPMSG AnsiMsg, LPMSG UnicodeMsg)
       case EM_REPLACESEL:
         {
           if (!AnsiMsg->lParam) break;
-          RtlInitAnsiString(&AnsiString, (PSTR) AnsiMsg->lParam);
-          RtlFreeAnsiString(&AnsiString);
+          RtlFreeHeap(GetProcessHeap(), 0, (PVOID)AnsiMsg->lParam);
           break;
         }
 
@@ -1342,8 +1333,7 @@ MsgiUnicodeToAnsiCleanup(LPMSG AnsiMsg, LPMSG UnicodeMsg)
         {
           if (AnsiMsg->lParam && listbox_has_strings(AnsiMsg->hwnd))
             {
-              RtlInitAnsiString(&AnsiString, (PSTR) AnsiMsg->lParam);
-              RtlFreeAnsiString(&AnsiString);
+              RtlFreeHeap(GetProcessHeap(), 0, (PVOID)AnsiMsg->lParam);
             }
           break;
         }
@@ -1356,8 +1346,7 @@ MsgiUnicodeToAnsiCleanup(LPMSG AnsiMsg, LPMSG UnicodeMsg)
         {
           if (AnsiMsg->lParam && combobox_has_strings(AnsiMsg->hwnd))
             {
-              RtlInitAnsiString(&AnsiString, (PSTR) AnsiMsg->lParam);
-              RtlFreeAnsiString(&AnsiString);
+              RtlFreeHeap(GetProcessHeap(), 0, (PVOID)AnsiMsg->lParam);
             }
           break;
         }
@@ -1366,12 +1355,10 @@ MsgiUnicodeToAnsiCleanup(LPMSG AnsiMsg, LPMSG UnicodeMsg)
         {
           MDICREATESTRUCTA *cs = (MDICREATESTRUCTA *)AnsiMsg->lParam;
           if (!cs) break;
-          RtlInitAnsiString(&AnsiString, (PCSTR)cs->szTitle);
-          RtlFreeAnsiString(&AnsiString);
+          RtlFreeHeap(GetProcessHeap(), 0, (PVOID)cs->szTitle);
           if (!IS_ATOM(cs->szClass))
             {
-              RtlInitAnsiString(&AnsiString, (PCSTR)cs->szClass);
-              RtlFreeAnsiString(&AnsiString);
+              RtlFreeHeap(GetProcessHeap(), 0, (PVOID)cs->szClass);
             }
           HeapFree(GetProcessHeap(), 0, cs);
           break;
@@ -1469,6 +1456,49 @@ MsgiUnicodeToAnsiReply(LPMSG AnsiMsg, LPMSG UnicodeMsg, LRESULT *Result)
   MsgiUnicodeToAnsiCleanup(AnsiMsg, UnicodeMsg);
 
   return TRUE;
+}
+
+static BOOL FASTCALL
+IntIsHookTextOutput(UINT Message)
+{
+  switch (Message)
+    {
+      case WM_GETTEXT:
+      case WM_ASKCBFORMATNAME:
+      case EM_GETLINE:
+      case LB_GETTEXT:
+      case CB_GETLBTEXT:
+        return TRUE;
+      default:
+        return FALSE;
+    }
+}
+
+/* The kernel keeps the message of a WH_CALLWNDPROC(RET) hook in Unicode, an ANSI hook procedure takes it in ANSI */
+BOOL FASTCALL
+IntHookMessageToAnsi(LPMSG AnsiMsg, LPMSG UnicodeMsg)
+{
+  return !IntIsHookTextOutput(UnicodeMsg->message) &&
+         MsgiUnicodeToAnsiMessage(UnicodeMsg->hwnd, AnsiMsg, UnicodeMsg);
+}
+
+VOID FASTCALL
+IntHookMessageToAnsiCleanup(LPMSG AnsiMsg, LPMSG UnicodeMsg)
+{
+  MsgiUnicodeToAnsiCleanup(AnsiMsg, UnicodeMsg);
+}
+
+BOOL FASTCALL
+IntHookMessageToUnicode(LPMSG UnicodeMsg, LPMSG AnsiMsg)
+{
+  return !IntIsHookTextOutput(AnsiMsg->message) &&
+         MsgiAnsiToUnicodeMessage(AnsiMsg->hwnd, UnicodeMsg, AnsiMsg);
+}
+
+VOID FASTCALL
+IntHookMessageToUnicodeCleanup(LPMSG UnicodeMsg, LPMSG AnsiMsg)
+{
+  MsgiAnsiToUnicodeCleanup(UnicodeMsg, AnsiMsg);
 }
 
 
@@ -2937,7 +2967,7 @@ SendMessageTimeoutA(
   LRESULT Result;
   DOSENDMESSAGE dsm;
 
-  if ( Msg & ~WM_MAXIMUM || fuFlags & ~(SMTO_NOTIMEOUTIFNOTHUNG|SMTO_ABORTIFHUNG|SMTO_BLOCK))
+  if ( Msg & ~WM_MAXIMUM || fuFlags & ~(SMTO_NOTIMEOUTIFNOTHUNG|SMTO_ERRORONEXIT|SMTO_ABORTIFHUNG|SMTO_BLOCK))
   {
      SetLastError( ERROR_INVALID_PARAMETER );
      return 0;
@@ -3007,7 +3037,7 @@ SendMessageTimeoutW(
   DOSENDMESSAGE dsm;
   MSG UMMsg, KMMsg;
 
-  if ( Msg & ~WM_MAXIMUM || fuFlags & ~(SMTO_NOTIMEOUTIFNOTHUNG|SMTO_ABORTIFHUNG|SMTO_BLOCK))
+  if ( Msg & ~WM_MAXIMUM || fuFlags & ~(SMTO_NOTIMEOUTIFNOTHUNG|SMTO_ERRORONEXIT|SMTO_ABORTIFHUNG|SMTO_BLOCK))
   {
      SetLastError( ERROR_INVALID_PARAMETER );
      return 0;

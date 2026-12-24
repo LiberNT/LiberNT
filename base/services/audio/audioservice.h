@@ -15,3 +15,4 @@
 extern const WCHAR AudioServiceName[];
 DWORD AudioServiceStart(VOID);
 VOID AudioServiceStop(VOID);
+VOID AudioServiceUpdate(VOID);

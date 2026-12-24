@@ -199,6 +199,67 @@ CallMsgFilterW(
 }
 
 
+static VOID
+IntMessageFromCall(PMSG Msg, const CWPSTRUCT *Call)
+{
+  Msg->hwnd = Call->hwnd;
+  Msg->message = Call->message;
+  Msg->wParam = Call->wParam;
+  Msg->lParam = Call->lParam;
+}
+
+static VOID
+IntMessageFromReturn(PMSG Msg, const CWPRETSTRUCT *Return)
+{
+  Msg->hwnd = Return->hwnd;
+  Msg->message = Return->message;
+  Msg->wParam = Return->wParam;
+  Msg->lParam = Return->lParam;
+}
+
+#ifdef WOW64_I386_RUNTIME
+/* The hook objects are out of reach here, so the callback records which hook runs */
+#define HOOK_CURRENT(Type, Ansi) (((DWORD)((Type) + 2) << 16) | (Ansi))
+#define HOOK_CURRENT_ANSI 1
+
+static LRESULT
+IntCallNextHookWow64(int Code, WPARAM wParam, LPARAM lParam)
+{
+  DWORD Current = GetWin32ClientInfo()->dwHookCurrent;
+  CWPSTRUCT Call;
+  CWPRETSTRUCT Return;
+  MSG Msg = {0}, UnicodeMsg;
+  LRESULT Result;
+
+  if (Current == HOOK_CURRENT(WH_CALLWNDPROC, HOOK_CURRENT_ANSI))
+     IntMessageFromCall(&Msg, (PCWPSTRUCT)lParam);
+  else if (Current == HOOK_CURRENT(WH_CALLWNDPROCRET, HOOK_CURRENT_ANSI))
+     IntMessageFromReturn(&Msg, (PCWPRETSTRUCT)lParam);
+  else
+     return NtUserCallNextHookEx(Code, wParam, lParam, FALSE);
+
+  if (!IntHookMessageToUnicode(&UnicodeMsg, &Msg))
+     return NtUserCallNextHookEx(Code, wParam, lParam, FALSE);
+
+  if (Current == HOOK_CURRENT(WH_CALLWNDPROC, HOOK_CURRENT_ANSI))
+  {
+     Call = *(PCWPSTRUCT)lParam;
+     Call.wParam = UnicodeMsg.wParam;
+     Call.lParam = UnicodeMsg.lParam;
+     Result = NtUserCallNextHookEx(Code, wParam, (LPARAM)&Call, FALSE);
+  }
+  else
+  {
+     Return = *(PCWPRETSTRUCT)lParam;
+     Return.wParam = UnicodeMsg.wParam;
+     Return.lParam = UnicodeMsg.lParam;
+     Result = NtUserCallNextHookEx(Code, wParam, (LPARAM)&Return, FALSE);
+  }
+  IntHookMessageToUnicodeCleanup(&UnicodeMsg, &Msg);
+  return Result;
+}
+#endif
+
 /*
  * @implemented
  */
@@ -211,12 +272,14 @@ CallNextHookEx(
   LPARAM lParam)
 {
 #ifdef WOW64_I386_RUNTIME
-  return NtUserCallNextHookEx(Code, wParam, lParam, FALSE);
+  return IntCallNextHookWow64(Code, wParam, lParam);
 #else
   PCLIENTINFO ClientInfo;
   DWORD Flags, Save;
   PHOOK pHook, phkNext;
   LRESULT lResult = 0;
+  MSG Msg = {0}, UnicodeMsg;
+  PMSG Next = &Msg;
 
   ClientInfo = GetWin32ClientInfo();
 
@@ -239,31 +302,24 @@ CallNextHookEx(
      else        ClientInfo->CI_flags &= ~CI_CURTHPRHOOK;
 
      if (phkNext->HookId == WH_CALLWNDPROC)
-     {
-        PCWPSTRUCT pCWP = (PCWPSTRUCT)lParam;
-
-        NtUserMessageCall( pCWP->hwnd,
-                           pCWP->message,
-                           pCWP->wParam,
-                           pCWP->lParam,
-                          (ULONG_PTR)&lResult,
-                           FNID_CALLWNDPROC,
-                           phkNext->Ansi);
-     }
+        IntMessageFromCall(&Msg, (PCWPSTRUCT)lParam);
      else
      {
-        PCWPRETSTRUCT pCWPR = (PCWPRETSTRUCT)lParam;
-
-        ClientInfo->dwHookData = pCWPR->lResult;
-
-        NtUserMessageCall( pCWPR->hwnd,
-                           pCWPR->message,
-                           pCWPR->wParam,
-                           pCWPR->lParam,
-                          (ULONG_PTR)&lResult,
-                           FNID_CALLWNDPROCRET,
-                           phkNext->Ansi);
+        IntMessageFromReturn(&Msg, (PCWPRETSTRUCT)lParam);
+        ClientInfo->dwHookData = ((PCWPRETSTRUCT)lParam)->lResult;
      }
+
+     if (pHook->Ansi && IntHookMessageToUnicode(&UnicodeMsg, &Msg)) Next = &UnicodeMsg;
+
+     NtUserMessageCall( Next->hwnd,
+                        Next->message,
+                        Next->wParam,
+                        Next->lParam,
+                       (ULONG_PTR)&lResult,
+                        phkNext->HookId == WH_CALLWNDPROC ? FNID_CALLWNDPROC : FNID_CALLWNDPROCRET,
+                        FALSE);
+
+     if (Next == &UnicodeMsg) IntHookMessageToUnicodeCleanup(&UnicodeMsg, &Msg);
      ClientInfo->CI_flags ^= ((ClientInfo->CI_flags ^ Flags) & CI_CURTHPRHOOK);
      ClientInfo->dwHookData = Save;
   }
@@ -599,8 +655,15 @@ User32CallHookProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
   NTSTATUS Status = STATUS_SUCCESS;
   UNICODE_STRING usCbtName = {0}, usCbtClass = {0};
   ANSI_STRING asCbtName = {0}, asCbtClass = {0};
+  MSG UnicodeMsg = {0}, AnsiMsg;
+#ifdef WOW64_I386_RUNTIME
+  DWORD SavedHook = GetWin32ClientInfo()->dwHookCurrent;
+#endif
 
   Common = (PHOOKPROC_CALLBACK_ARGUMENTS) Arguments;
+#ifdef WOW64_I386_RUNTIME
+  GetWin32ClientInfo()->dwHookCurrent = HOOK_CURRENT(Common->HookId, Common->Ansi ? HOOK_CURRENT_ANSI : 0);
+#endif
 
   Proc = Common->Proc;
   // HookProc Justin Case module is from another process.
@@ -794,7 +857,16 @@ User32CallHookProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
                             pCWP->message == SBM_GETRANGE ||
                             pCWP->message == CB_GETEDITSEL))
          pCWP->wParam = (WPARAM)&WParamData;
-      Result = Proc(Common->Code, Common->wParam, (LPARAM) pCWP);
+      IntMessageFromCall(&UnicodeMsg, pCWP);
+      if (Common->Ansi && IntHookMessageToAnsi(&AnsiMsg, &UnicodeMsg))
+      {
+         pCWP->wParam = AnsiMsg.wParam;
+         pCWP->lParam = AnsiMsg.lParam;
+         Result = Proc(Common->Code, Common->wParam, (LPARAM) pCWP);
+         IntHookMessageToAnsiCleanup(&AnsiMsg, &UnicodeMsg);
+      }
+      else
+         Result = Proc(Common->Code, Common->wParam, (LPARAM) pCWP);
     }
       break;
     case WH_CALLWNDPROCRET:
@@ -819,7 +891,16 @@ User32CallHookProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
                              pCWPR->message == SBM_GETRANGE ||
                              pCWPR->message == CB_GETEDITSEL))
          pCWPR->wParam = (WPARAM)&WParamData;
-      Result = Proc(Common->Code, Common->wParam, (LPARAM) pCWPR);
+      IntMessageFromReturn(&UnicodeMsg, pCWPR);
+      if (Common->Ansi && IntHookMessageToAnsi(&AnsiMsg, &UnicodeMsg))
+      {
+         pCWPR->wParam = AnsiMsg.wParam;
+         pCWPR->lParam = AnsiMsg.lParam;
+         Result = Proc(Common->Code, Common->wParam, (LPARAM) pCWPR);
+         IntHookMessageToAnsiCleanup(&AnsiMsg, &UnicodeMsg);
+      }
+      else
+         Result = Proc(Common->Code, Common->wParam, (LPARAM) pCWPR);
     }
       break;
     case WH_MSGFILTER: /* All SEH support */
@@ -861,6 +942,9 @@ User32CallHookProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
       break;
     default:
       if (Loaded) FreeLibrary(mod);
+#ifdef WOW64_I386_RUNTIME
+      GetWin32ClientInfo()->dwHookCurrent = SavedHook;
+#endif
       ERR("WH_ not supported = %d\n", Common->HookId);
       return ZwCallbackReturn(NULL, 0, STATUS_NOT_SUPPORTED);
   }
@@ -870,6 +954,9 @@ User32CallHookProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
      Status = STATUS_UNSUCCESSFUL;
   }
   if (Loaded) FreeLibrary(mod);
+#ifdef WOW64_I386_RUNTIME
+  GetWin32ClientInfo()->dwHookCurrent = SavedHook;
+#endif
   Common->Result = Result;
   return ZwCallbackReturn(Arguments, ArgumentLength, Status);
 }

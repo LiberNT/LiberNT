@@ -3,8 +3,15 @@ spec2def(vulkan-1.dll vulkan-1.spec)
 include_directories(${REACTOS_SOURCE_DIR}/submodules/mesa/include)
 
 list(APPEND SOURCE
+    debug.c
+    discovery.c
+    driver.c
+    emulation.c
+    json.c
+    layer.c
     loader.c
     loader_gen.c
+    surface.c
     ${CMAKE_CURRENT_BINARY_DIR}/vulkan-1_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/vulkan-1.def)
 

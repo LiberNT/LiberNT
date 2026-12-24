@@ -598,6 +598,8 @@ UserGetClassLongPtr(IN PWND Window,
 
         case GCLP_MENUNAME:
             Ret = Ansi ? (ULONG_PTR)Class->lpszClientAnsiMenuName : (ULONG_PTR)Class->lpszClientUnicodeMenuName;
+            if (Ret && Class->MenuNameIsString)
+                Ret = (ULONG_PTR)UserHeapAddressToUser((PVOID)Ret);
             break;
 
         case GCL_STYLE:

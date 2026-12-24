@@ -282,6 +282,66 @@ static void CheckCalls(struct removed_env *env, const char *how, HRESULT reason)
     ok(hr == reason, "%s: removed reason at the end %#lx\n", how, hr);
 }
 
+static void CheckLateWork(BOOL by_request)
+{
+    D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_READBACK };
+    ID3D12GraphicsCommandList *list = NULL;
+    ID3D12Resource *readback = NULL;
+    ID3D12CommandList *lists[1];
+    ID3D12Device5 *device5 = NULL;
+    volatile DWORD *source = NULL, *result = NULL;
+    struct removed_env env;
+    D3D12_RESOURCE_DESC desc;
+    BOOL removed;
+    HRESULT hr;
+
+    if (!CreateEnv(&env))
+        return;
+    BufferDesc(&desc, 0x10000);
+    hr = env.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, NULL,
+            __uuidof(ID3D12Resource), reinterpret_cast<void **>(&readback));
+    ok(hr == S_OK, "CreateCommittedResource for the result: %#lx\n", hr);
+    hr = env.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, env.allocator, NULL,
+            __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void **>(&list));
+    ok(hr == S_OK, "CreateCommandList: %#lx\n", hr);
+    if (readback && list)
+    {
+        env.upload->Map(0, NULL, const_cast<void **>(reinterpret_cast<volatile void **>(&source)));
+        readback->Map(0, NULL, const_cast<void **>(reinterpret_cast<volatile void **>(&result)));
+        ok(source && result, "Map: %p, %p\n", source, result);
+    }
+    if (source && result)
+    {
+        list->CopyBufferRegion(readback, 0, env.upload, 0, 0x10000);
+        hr = list->Close();
+        ok(hr == S_OK, "Close: %#lx\n", hr);
+        lists[0] = list;
+        source[0] = 0x11111111;
+        env.queue->ExecuteCommandLists(1, lists);
+        ok(d3d12_test_wait_queue(env.device, env.queue, D3D12_TEST_WAIT), "the first copy did not finish\n");
+        ok(result[0] == 0x11111111, "the first copy left %#lx\n", result[0]);
+
+        source[0] = 0x22222222;
+        if (by_request && SUCCEEDED(env.device->QueryInterface(__uuidof(ID3D12Device5), reinterpret_cast<void **>(&device5))))
+        {
+            removed = RemoveByRequest(&env, device5);
+            device5->Release();
+        }
+        else
+        {
+            removed = RemoveWithInvalidCall(&env);
+        }
+        ok(removed, "the device was not removed\n");
+        env.queue->ExecuteCommandLists(1, lists);
+        env.queue->Release();
+        env.queue = NULL;
+        ok(result[0] == 0x11111111, "by request %d: work given to a removed device still ran, %#lx\n", by_request, result[0]);
+    }
+    if (list) list->Release();
+    if (readback) readback->Release();
+    DestroyEnv(&env);
+}
+
 static void RunRemovedCalls(void *)
 {
     struct removed_env env;
@@ -313,6 +373,8 @@ static void RunRemovedCalls(void *)
     if (removed)
         CheckCalls(&env, "removal request", DXGI_ERROR_DEVICE_REMOVED);
     DestroyEnv(&env);
+    CheckLateWork(TRUE);
+    CheckLateWork(FALSE);
 }
 
 START_TEST(removed_calls)

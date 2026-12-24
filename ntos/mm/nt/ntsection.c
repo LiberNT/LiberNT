@@ -2300,7 +2300,10 @@ MiMapSectionView(
                 if (!NT_SUCCESS(Status))
                     return Status;
                 if (LowAddress)
-                    Highest = min(Highest, MAXULONG);
+                {
+                    Highest = min(Highest, (Control->ImageInformation.ImageCharacteristics &
+                                            (IMAGE_FILE_DLL | IMAGE_FILE_LARGE_ADDRESS_AWARE)) ? MAXULONG : MAXLONG);
+                }
             }
             Base = (ULONG64)(ULONG_PTR)Control->BasedAddress & ~(MI_ALLOCATION_GRANULARITY - 1);
         }

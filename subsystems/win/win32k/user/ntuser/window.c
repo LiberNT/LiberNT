@@ -2976,6 +2976,9 @@ cleanup:
    return ret;
 }
 
+/* Windows 11 refuses a longer window text and leaves the window without one */
+#define MAX_WINDOW_TEXT_LENGTH 0xFFFF
+
 NTSTATUS
 NTAPI
 ProbeAndCaptureLargeString(
@@ -3095,6 +3098,8 @@ NtUserCreateWindowEx(
     }
 
     plstrWindowName = &lstrWindowName;
+    if (lstrWindowName.Length > MAX_WINDOW_TEXT_LENGTH * sizeof(WCHAR))
+        goto cleanup;
 
     /* Check if the class is an atom */
     if (IS_ATOM(plstrClassName))
@@ -5009,78 +5014,76 @@ Exit:
    return Ret;
 }
 
+static BOOL
+IntSetWindowText(
+    _Inout_ PWND Wnd,
+    _In_reads_bytes_opt_(Length) PCWSTR Text,
+    _In_ ULONG Length)
+{
+    PWSTR Buffer;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Length % sizeof(WCHAR) == 0);
+    ASSERT(Length == 0 || Text != NULL);
+    ASSERT(Length <= MAX_WINDOW_TEXT_LENGTH * sizeof(WCHAR));
+
+    if (Length != 0)
+    {
+        if (Wnd->strName.MaximumLength < Length + sizeof(UNICODE_NULL))
+        {
+            Buffer = Wnd->strName.Buffer;
+            Wnd->strName.MaximumLength = Wnd->strName.Length = 0;
+            Wnd->strName.Buffer = NULL;
+            if (Buffer != NULL)
+                DesktopHeapFree(Wnd->head.rpdesk, Buffer);
+
+            Buffer = DesktopHeapAlloc(Wnd->head.rpdesk, Length + sizeof(UNICODE_NULL));
+            if (Buffer == NULL)
+            {
+                EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                return FALSE;
+            }
+            Wnd->strName.Buffer = Buffer;
+            Wnd->strName.MaximumLength = Length + sizeof(UNICODE_NULL);
+        }
+        ASSERT(Wnd->strName.Buffer != NULL);
+        RtlCopyMemory(Wnd->strName.Buffer, Text, Length);
+        Wnd->strName.Buffer[Length / sizeof(WCHAR)] = UNICODE_NULL;
+        Wnd->strName.Length = Length;
+    }
+    else
+    {
+        Wnd->strName.Length = 0;
+        if (Wnd->strName.Buffer != NULL)
+            Wnd->strName.Buffer[0] = UNICODE_NULL;
+    }
+    ASSERT(Wnd->strName.Length == 0 || Wnd->strName.Length < Wnd->strName.MaximumLength);
+
+    if (Wnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
+        IntCompositionDamageWindowMetadata(Wnd);
+
+    // FIXME: HAX! Windows does not do this in here!
+    // In User32, these are called after: NotifyWinEvent EVENT_OBJECT_NAMECHANGE than
+    // RepaintButton, StaticRepaint, NtUserCallHwndLock HWNDLOCK_ROUTINE_REDRAWFRAMEANDHOOK, etc.
+    /* Send shell notifications */
+    if (!Wnd->spwndOwner && !IntGetParent(Wnd) && (Wnd->state2 & WNDS2_WMCREATEMSGPROCESSED))
+    {
+        co_IntShellHookNotify(HSHELL_REDRAW, (WPARAM)UserHMGetHandle(Wnd), FALSE); // FIXME Flashing?
+    }
+    return TRUE;
+}
+
 BOOL APIENTRY
 DefSetText(PWND Wnd, PCWSTR WindowText)
 {
-   UNICODE_STRING UnicodeString;
-   BOOL Ret = FALSE;
+    SIZE_T Length = WindowText ? wcslen(WindowText) : 0;
 
-   RtlInitUnicodeString(&UnicodeString, WindowText);
-
-   if (UnicodeString.Length != 0)
-   {
-      if (Wnd->strName.MaximumLength > 0 &&
-          UnicodeString.Length <= Wnd->strName.MaximumLength - sizeof(UNICODE_NULL))
-      {
-         ASSERT(Wnd->strName.Buffer != NULL);
-
-         Wnd->strName.Length = UnicodeString.Length;
-         Wnd->strName.Buffer[UnicodeString.Length / sizeof(WCHAR)] = L'\0';
-         RtlCopyMemory(Wnd->strName.Buffer,
-                              UnicodeString.Buffer,
-                              UnicodeString.Length);
-      }
-      else
-      {
-         PWCHAR buf;
-         Wnd->strName.MaximumLength = Wnd->strName.Length = 0;
-         buf = Wnd->strName.Buffer;
-         Wnd->strName.Buffer = NULL;
-         if (buf != NULL)
-         {
-            DesktopHeapFree(Wnd->head.rpdesk, buf);
-         }
-
-         Wnd->strName.Buffer = DesktopHeapAlloc(Wnd->head.rpdesk,
-                                                   UnicodeString.Length + sizeof(UNICODE_NULL));
-         if (Wnd->strName.Buffer != NULL)
-         {
-            Wnd->strName.Buffer[UnicodeString.Length / sizeof(WCHAR)] = L'\0';
-            RtlCopyMemory(Wnd->strName.Buffer,
-                                 UnicodeString.Buffer,
-                                 UnicodeString.Length);
-            Wnd->strName.MaximumLength = UnicodeString.Length + sizeof(UNICODE_NULL);
-            Wnd->strName.Length = UnicodeString.Length;
-         }
-         else
-         {
-            EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            goto Exit;
-         }
-      }
-   }
-   else
-   {
-      Wnd->strName.Length = 0;
-      if (Wnd->strName.Buffer != NULL)
-          Wnd->strName.Buffer[0] = L'\0';
-   }
-
-   if (Wnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
-      IntCompositionDamageWindowMetadata(Wnd);
-
-   // FIXME: HAX! Windows does not do this in here!
-   // In User32, these are called after: NotifyWinEvent EVENT_OBJECT_NAMECHANGE than
-   // RepaintButton, StaticRepaint, NtUserCallHwndLock HWNDLOCK_ROUTINE_REDRAWFRAMEANDHOOK, etc.
-   /* Send shell notifications */
-   if (!Wnd->spwndOwner && !IntGetParent(Wnd) && (Wnd->state2 & WNDS2_WMCREATEMSGPROCESSED))
-   {
-      co_IntShellHookNotify(HSHELL_REDRAW, (WPARAM) UserHMGetHandle(Wnd), FALSE); // FIXME Flashing?
-   }
-
-   Ret = TRUE;
-Exit:
-   return Ret;
+    if (Length > MAX_WINDOW_TEXT_LENGTH)
+    {
+        IntSetWindowText(Wnd, NULL, 0);
+        return FALSE;
+    }
+    return IntSetWindowText(Wnd, WindowText, (ULONG)Length * sizeof(WCHAR));
 }
 
 /*
@@ -5095,131 +5098,86 @@ Exit:
 BOOL APIENTRY
 NtUserDefSetText(HWND hWnd, PLARGE_STRING WindowText)
 {
-   PWND Wnd;
-   LARGE_STRING SafeText;
-   UNICODE_STRING UnicodeString;
-   BOOL Ret = TRUE;
+    PWND Wnd;
+    LARGE_STRING SafeText;
+    PWSTR Text = NULL;
+    ULONG Length = 0, Size;
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOL TooLong = FALSE;
+    BOOL Ret = FALSE;
 
-   TRACE("Enter NtUserDefSetText\n");
+    TRACE("Enter NtUserDefSetText\n");
 
-   if (WindowText != NULL)
-   {
-      _SEH2_TRY
-      {
-         SafeText = ProbeForReadLargeString(WindowText);
-      }
-      _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-      {
-         Ret = FALSE;
-         SetLastNtError(_SEH2_GetExceptionCode());
-      }
-      _SEH2_END;
+    RtlZeroMemory(&SafeText, sizeof(SafeText));
+    if (WindowText != NULL)
+    {
+        _SEH2_TRY
+        {
+            SafeText = ProbeForReadLargeString(WindowText);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+        {
+            SetLastNtError(Status);
+            return FALSE;
+        }
+    }
 
-      if (!Ret)
-         return FALSE;
-   }
-   else
-      RtlZeroMemory(&SafeText, sizeof(SafeText));
-
-   UserEnterExclusive();
-
-   if(!(Wnd = UserGetWindowObject(hWnd)))
-   {
-      UserLeave();
-      return FALSE;
-   }
-
-   // ReactOS uses Unicode and not mixed. Up/Down converting will take time.
-   // Brought to you by: The Wine Project! Dysfunctional Thought Processes!
-   // Now we know what the bAnsi is for.
-   RtlInitUnicodeString(&UnicodeString, NULL);
-   if (SafeText.Buffer)
-   {
-      _SEH2_TRY
-      {
-         if (SafeText.bAnsi)
-            ProbeForRead(SafeText.Buffer, SafeText.Length, sizeof(CHAR));
-         else
-            ProbeForRead(SafeText.Buffer, SafeText.Length, sizeof(WCHAR));
-         Ret = RtlLargeStringToUnicodeString(&UnicodeString, &SafeText);
-      }
-      _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-      {
-         Ret = FALSE;
-         SetLastNtError(_SEH2_GetExceptionCode());
-      }
-      _SEH2_END;
-      if (!Ret) goto Exit;
-   }
-
-   if (UnicodeString.Length != 0)
-   {
-      if (Wnd->strName.MaximumLength > 0 &&
-          UnicodeString.Length <= Wnd->strName.MaximumLength - sizeof(UNICODE_NULL))
-      {
-         ASSERT(Wnd->strName.Buffer != NULL);
-
-         Wnd->strName.Length = UnicodeString.Length;
-         Wnd->strName.Buffer[UnicodeString.Length / sizeof(WCHAR)] = L'\0';
-         RtlCopyMemory(Wnd->strName.Buffer,
-                              UnicodeString.Buffer,
-                              UnicodeString.Length);
-      }
-      else
-      {
-         PWCHAR buf;
-         Wnd->strName.MaximumLength = Wnd->strName.Length = 0;
-         buf = Wnd->strName.Buffer;
-         Wnd->strName.Buffer = NULL;
-         if (buf != NULL)
-         {
-            DesktopHeapFree(Wnd->head.rpdesk, buf);
-         }
-
-         Wnd->strName.Buffer = DesktopHeapAlloc(Wnd->head.rpdesk,
-                                                   UnicodeString.Length + sizeof(UNICODE_NULL));
-         if (Wnd->strName.Buffer != NULL)
-         {
-            Wnd->strName.Buffer[UnicodeString.Length / sizeof(WCHAR)] = L'\0';
-            RtlCopyMemory(Wnd->strName.Buffer,
-                                 UnicodeString.Buffer,
-                                 UnicodeString.Length);
-            Wnd->strName.MaximumLength = UnicodeString.Length + sizeof(UNICODE_NULL);
-            Wnd->strName.Length = UnicodeString.Length;
-         }
-         else
-         {
+    Size = SafeText.bAnsi ? SafeText.Length : SafeText.Length / sizeof(WCHAR);
+    if (Size > MAX_WINDOW_TEXT_LENGTH)
+        TooLong = TRUE;
+    else if (SafeText.Buffer != NULL && Size != 0)
+    {
+        Size *= sizeof(WCHAR);
+        Text = ExAllocatePoolWithTag(PagedPool, Size + sizeof(UNICODE_NULL), TAG_STRING);
+        if (Text == NULL)
+        {
             EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            Ret = FALSE;
-            goto Exit;
-         }
-      }
-   }
-   else
-   {
-      Wnd->strName.Length = 0;
-      if (Wnd->strName.Buffer != NULL)
-          Wnd->strName.Buffer[0] = L'\0';
-   }
+            return FALSE;
+        }
+        _SEH2_TRY
+        {
+            if (SafeText.bAnsi)
+            {
+                ProbeForRead(SafeText.Buffer, SafeText.Length, sizeof(CHAR));
+                Status = RtlMultiByteToUnicodeN(Text, Size, &Length, (PCSTR)SafeText.Buffer, SafeText.Length);
+            }
+            else
+            {
+                ProbeForRead(SafeText.Buffer, Size, sizeof(WCHAR));
+                RtlCopyMemory(Text, SafeText.Buffer, Size);
+                Length = Size;
+            }
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Text, TAG_STRING);
+            SetLastNtError(Status);
+            return FALSE;
+        }
+        ASSERT(Length <= Size);
+        Text[Length / sizeof(WCHAR)] = UNICODE_NULL;
+        Length = (ULONG)wcslen(Text) * sizeof(WCHAR);
+    }
 
-   if (Wnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
-      IntCompositionDamageWindowMetadata(Wnd);
+    UserEnterExclusive();
+    if ((Wnd = UserGetWindowObject(hWnd)))
+        Ret = IntSetWindowText(Wnd, Text, Length) && !TooLong;
+    UserLeave();
 
-   // FIXME: HAX! Windows does not do this in here!
-   // In User32, these are called after: NotifyWinEvent EVENT_OBJECT_NAMECHANGE than
-   // RepaintButton, StaticRepaint, NtUserCallHwndLock HWNDLOCK_ROUTINE_REDRAWFRAMEANDHOOK, etc.
-   /* Send shell notifications */
-   if (!Wnd->spwndOwner && !IntGetParent(Wnd) && (Wnd->state2 & WNDS2_WMCREATEMSGPROCESSED))
-   {
-      co_IntShellHookNotify(HSHELL_REDRAW, (WPARAM) hWnd, FALSE); // FIXME Flashing?
-   }
-
-   Ret = TRUE;
-Exit:
-   if (UnicodeString.Buffer) RtlFreeUnicodeString(&UnicodeString);
-   TRACE("Leave NtUserDefSetText, ret=%i\n", Ret);
-   UserLeave();
-   return Ret;
+    if (Text != NULL)
+        ExFreePoolWithTag(Text, TAG_STRING);
+    TRACE("Leave NtUserDefSetText, ret=%i\n", Ret);
+    return Ret;
 }
 
 /*

@@ -14,6 +14,7 @@
 #define SEH3_REGISTRATION_FRAME_Esi 44
 #define SEH3_REGISTRATION_FRAME_Edi 48
 #define SEH3_REGISTRATION_FRAME_ReturnAddress 52
+#define SEH3_REGISTRATION_FRAME_LayoutSize 56
 
 #define SEH3_SCOPE_TABLE_EnclosingLevel 0
 #define SEH3_SCOPE_TABLE_Filter 4

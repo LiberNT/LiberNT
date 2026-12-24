@@ -121,7 +121,7 @@ typedef enum _APIC_REGISTER
     APIC_ISR      = 0x0100, /* Interrupt Service Register 0-255 (R) */
     APIC_TMR      = 0x0180, /* Trigger Mode Register 0-255 (R) */
     APIC_IRR      = 0x0200, /* Interrupt Request Register 0-255 (r) */
-    APIC_ESR      = 0x0280, /* Error Status Register (R) */
+    APIC_ESR      = 0x0280,
     APIC_ICR0     = 0x0300, /* Interrupt Command Register 0-31 (R/W) */
     APIC_ICR1     = 0x0310, /* Interrupt Command Register 32-63 (R/W) */
     APIC_TMRLVTR  = 0x0320, /* Timer Local Vector Table (R/W) */

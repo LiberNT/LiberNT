@@ -18,6 +18,13 @@ static HRESULT WINAPI CountSurface(IDirectDrawSurface7 *surface, DDSURFACEDESC2 
     return DDENUMRET_OK;
 }
 
+static HRESULT WINAPI CountDescribed(IDirectDrawSurface7 *surface, DDSURFACEDESC2 *desc, void *context)
+{
+    ok(surface == NULL, "Got surface %p for one that could be created\n", surface);
+    ok(desc->dwSize == sizeof(*desc), "Got size %lu\n", desc->dwSize);
+    return CountSurface(surface, desc, context);
+}
+
 START_TEST(EnumSurfaces)
 {
     static const struct
@@ -84,7 +91,7 @@ START_TEST(EnumSurfaces)
         desc.dwHeight = 8;
         count = 0;
         hr = IDirectDraw7_EnumSurfaces(ddraw, DDENUMSURFACES_MATCH | DDENUMSURFACES_CANBECREATED, &desc, &count,
-                                       CountSurface);
+                                       CountDescribed);
         ok(hr == tests[i].expected, "%s: %#lx\n", tests[i].name, hr);
         if (FAILED(tests[i].expected))
             ok(count == 0, "%s: %lu surfaces\n", tests[i].name, count);

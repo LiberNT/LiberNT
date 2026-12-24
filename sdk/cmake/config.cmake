@@ -287,9 +287,11 @@ cmake_dependent_option(ENABLE_WINUI
                        "Whether to take the WinUI 3 source from the winui feed; nothing is built from it yet" OFF
                        "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64" OFF)
 
-cmake_dependent_option(ENABLE_DXILCONV
-                       "Build dxilconv.dll, the DXBC to DXIL converter of the Direct3D 12 runtime, from the dxc feed" ON
-                       "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
+# Not an option: every Direct3D 7 and 8 game needs dxilconv.dll to convert DXBC to DXIL
+set(ENABLE_DXILCONV OFF)
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT MSVC AND ARCH MATCHES "^(i386|amd64|arm64)$")
+    set(ENABLE_DXILCONV ON)
+endif()
 
 set(_wow64_default OFF)
 if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64") AND NOT ARM64EC_RUNTIME)
@@ -399,7 +401,7 @@ set_property(CACHE REACTOS_WDDM_LEVEL PROPERTY STRINGS "3.2")
 # present; feature support is negotiated through the 3.2 feature interface.
 set(REACTOS_WDDM_TARGET_LEVEL 3200)
 set(REACTOS_WDDM_TARGET_INTERFACE_VERSION 0x11007)
-set(REACTOS_WDDM_TARGET_UMD_INTERFACE_VERSION 0x11000)
+set(REACTOS_WDDM_TARGET_UMD_INTERFACE_VERSION 0x11001)
 
 # Runtime callbacks currently complete the WDDM 2.1 tail. This is an
 # implementation ceiling, not a second selectable OS contract.

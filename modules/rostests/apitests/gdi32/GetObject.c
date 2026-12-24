@@ -602,6 +602,57 @@ Test_ExtPen(void)
 }
 
 void
+Test_PenSizes(void)
+{
+    static const DWORD Styles[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    const INT ExtSize = sizeof(EXTLOGPEN) - sizeof(DWORD);
+    LOGBRUSH Brush = {BS_SOLID, RGB(1, 2, 3), 0};
+    HPEN Pens[3];
+    INT Sizes[3], Pen, Count, Round, Ret = 0, Expected;
+    ULONG Untouched;
+    union
+    {
+        LOGPEN Pen;
+        EXTLOGPEN Ext;
+        BYTE Bytes[256];
+    } Buffer;
+
+    Pens[0] = CreatePen(PS_SOLID, 3, RGB(4, 5, 6));
+    Pens[1] = ExtCreatePen(PS_GEOMETRIC | PS_DASH, 5, &Brush, 0, NULL);
+    Pens[2] = ExtCreatePen(PS_GEOMETRIC | PS_USERSTYLE, 5, &Brush, 16, Styles);
+    Sizes[0] = sizeof(LOGPEN);
+    Sizes[1] = ExtSize;
+    Sizes[2] = ExtSize + sizeof(Styles);
+
+    for (Pen = 0; Pen < 3; Pen++)
+    {
+        ok(Pens[Pen] != NULL, "Pen %d was not created\n", Pen);
+
+        for (Count = 0; Count <= Sizes[Pen] + 8; Count++)
+        {
+            FillMemory(&Buffer, sizeof(Buffer), 0x77);
+            Expected = Count < Sizes[Pen] ? 0 : Sizes[Pen];
+            Ret = GetObjectW(Pens[Pen], Count, &Buffer);
+            ok(Ret == Expected, "Pen %d size %d: got %d, expected %d\n", Pen, Count, Ret, Expected);
+            for (Untouched = Expected; Untouched < sizeof(Buffer) && Buffer.Bytes[Untouched] == 0x77; Untouched++);
+            ok(Untouched == sizeof(Buffer), "Pen %d size %d: byte %lu was written\n", Pen, Count, Untouched);
+        }
+
+        for (Round = 0; Round < 32; Round++)
+        {
+            for (Count = -1; Count >= -32; Count--)
+            {
+                FillMemory(&Buffer, sizeof(Buffer), 0x77);
+                Ret = GetObjectW(Pens[Pen], Count, &Buffer);
+                if (Ret != Sizes[Pen] || Buffer.Bytes[Sizes[Pen]] != 0x77) break;
+            }
+            ok(Count == -33, "Pen %d round %d: size %d returned %d\n", Pen, Round, Count, Ret);
+        }
+        DeleteObject(Pens[Pen]);
+    }
+}
+
+void
 Test_Font(void)
 {
     HFONT hFont;
@@ -808,7 +859,8 @@ START_TEST(GetObject)
     Test_DeletedBrush();
     Test_DIBBrush();
     Test_Pen();
-    Test_ExtPen(); // not implemented yet in ROS
+    Test_ExtPen();
+    Test_PenSizes(); // not implemented yet in ROS
     Test_MetaDC();
     Test_Region();
     Test_CursorIcon();

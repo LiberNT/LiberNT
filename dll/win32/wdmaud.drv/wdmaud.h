@@ -24,6 +24,7 @@
 #include <setupapi.h>
 #include <ks.h>
 #include <ksmedia.h>
+#include <debug.h>
 
 /* A pin that plays or records MIDI */
 typedef struct _MIDI_DEVICE
@@ -40,3 +41,14 @@ UINT DeviceCount(_In_ BOOL Capture);
 BOOL DeviceGet(_In_ BOOL Capture, _In_ UINT Index, _Out_ PMIDI_DEVICE Device);
 MMRESULT DeviceOpen(_In_ const MIDI_DEVICE *Device, _In_ BOOL Capture, _Out_ PHANDLE Pin);
 BOOL DeviceSetState(_In_ HANDLE Pin, _In_ KSSTATE State);
+
+UINT MidiMessageLength(_In_ BYTE Status);
+
+typedef struct _SYNTH SYNTH, *PSYNTH;
+BOOL SynthPresent(VOID);
+VOID SynthGetCaps(_Out_ LPMIDIOUTCAPSW Caps);
+MMRESULT SynthOpen(_Outptr_ PSYNTH *NewSynth);
+VOID SynthClose(_In_ PSYNTH Synth);
+VOID SynthSend(_In_ PSYNTH Synth, _In_reads_bytes_(Length) const BYTE *Data, _In_ DWORD Length);
+MMRESULT SynthGetVolume(_Out_ PDWORD Current);
+MMRESULT SynthSetVolume(_In_ DWORD NewVolume);

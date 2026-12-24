@@ -28,6 +28,7 @@ C_ASSERT(DWM_ROUTINE_FLUSH == ONEPARAM_ROUTINE_DWMFLUSH);
 C_ASSERT(DWM_ROUTINE_PRESENTED == ONEPARAM_ROUTINE_DWMPRESENTED);
 C_ASSERT(DWM_ROUTINE_DCOMP == ONEPARAM_ROUTINE_DWMDCOMP);
 C_ASSERT(DWM_ROUTINE_CHROME == ONEPARAM_ROUTINE_DWMCHROME);
+C_ASSERT(DWM_ROUTINE_STRETCHEDOUTPUT == ONEPARAM_ROUTINE_DWMSTRETCHEDOUTPUT);
 
 BOOL FASTCALL
 co_IntRegisterLogonProcess(HANDLE ProcessId, BOOL Register)
@@ -597,6 +598,14 @@ NtUserCallOneParam(
             break;
         }
 
+        case ONEPARAM_ROUTINE_DWMSTRETCHEDOUTPUT:
+        {
+            LONG cx, cy;
+
+            Result = UserGetStretchedOutput(&cx, &cy) ? (ULONG)MAKELONG(cx, cy) : 0;
+            break;
+        }
+
         case ONEPARAM_ROUTINE_DWMFLUSH:
             Result = (DWORD_PTR)IntCompositionDwmFlush();
             break;
@@ -1158,8 +1167,6 @@ NtUserCallHwndLock(
 
         case HWNDLOCK_ROUTINE_SETFOREGROUNDWINDOW:
         {
-            PUSER_MESSAGE_QUEUE ForegroundBefore = IntGetFocusMessageQueue();
-
             TRACE("co_IntSetForegroundWindow 1 0x%p\n", hWnd);
             if (Window->head.rpdesk != gpdeskInputDesktop)
             {
@@ -1167,8 +1174,6 @@ NtUserCallHwndLock(
                 break;
             }
             Ret = co_IntSetForegroundWindow(Window);
-            if (Ret && IntGetFocusMessageQueue() != ForegroundBefore && IntGetFocusMessageQueue() != NULL)
-                IntGetSysCursorInfo()->bClipped = FALSE;
             TRACE("co_IntSetForegroundWindow 2 0x%p\n", hWnd);
             break;
         }

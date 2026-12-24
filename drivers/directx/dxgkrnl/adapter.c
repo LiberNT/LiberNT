@@ -67,6 +67,7 @@
 #include <ndk/mmfuncs.h>
 #include "adapter_start_core.h"
 #include "stopscreen_core.h"
+#include "display_core.h"
 
 #include <ndk/inbvfuncs.h>
 #include <drivers/bootvid/bootvid.h>
@@ -2823,10 +2824,15 @@ DxgkpUpdateCompletedFence(
 {
     LONG Current;
 
+    ASSERT(Fence != NULL);
+    if (CompletedFence == 0)
+        return;
+
     for (;;)
     {
         Current = InterlockedCompareExchange((volatile LONG *)Fence, 0, 0);
-        if (DxgkpFenceIdReached((ULONG)Current, CompletedFence) || InterlockedCompareExchange((volatile LONG *)Fence, (LONG)CompletedFence, Current) == Current)
+        if ((Current != 0 && DxgkpFenceIdReached((ULONG)Current, CompletedFence)) ||
+            InterlockedCompareExchange((volatile LONG *)Fence, (LONG)CompletedFence, Current) == Current)
             return;
     }
 }
@@ -3987,13 +3993,16 @@ DxgkpDrainDmaBufferCache(
 
 NTSTATUS
 NTAPI
-DxgkFlushDmaBufferForSubmission(
-    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer)
+DxgkPrepareDmaBufferFlush(
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer,
+    _Outptr_result_maybenull_ PMDL *OutMdl)
 {
     PVOID StartAddress;
     ULONG Length;
     PMDL Mdl;
 
+    ASSERT(OutMdl != NULL);
+    *OutMdl = NULL;
     if (DmaBuffer == NULL || DmaBuffer->VirtualAddress == NULL ||
         (DmaBuffer->BackingKind != DxgkDmaBackingContiguousMemory &&
          DmaBuffer->BackingKind != DxgkDmaBackingVidMm) ||
@@ -4017,6 +4026,20 @@ DxgkFlushDmaBufferForSubmission(
         return STATUS_INSUFFICIENT_RESOURCES;
 
     MmBuildMdlForNonPagedPool(Mdl);
+    *OutMdl = Mdl;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+DxgkFlushDmaBufferForSubmission(
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer)
+{
+    PMDL Mdl;
+    NTSTATUS Status = DxgkPrepareDmaBufferFlush(DmaBuffer, &Mdl);
+
+    if (!NT_SUCCESS(Status) || Mdl == NULL)
+        return Status;
     KeFlushIoBuffers(Mdl, FALSE, TRUE);
     IoFreeMdl(Mdl);
     KeMemoryBarrier();
@@ -4608,6 +4631,21 @@ DxgkStampTrackedDmaBufferReferences(
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
 }
 
+static PDXGKRNL_DMA_BUFFER
+DxgkpDetachCompletedPagingBuffer(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
+{
+    PDXGKRNL_DMA_BUFFER Buffer = Entry->DmaBuffer;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    if (Buffer == NULL || !Buffer->PagingPoolOwned || Buffer->OwnerAdapter != Adapter)
+        return NULL;
+    ASSERT(IsListEmpty(&Buffer->CacheListEntry));
+    Entry->DmaBuffer = NULL;
+    return Buffer;
+}
+
 VOID
 NTAPI
 DxgkCommitTrackedDmaBuffer(
@@ -4616,6 +4654,7 @@ DxgkCommitTrackedDmaBuffer(
 {
     BOOLEAN CompletionAlreadyReached;
     BOOLEAN RetiredNow;
+    PDXGKRNL_DMA_BUFFER PagingBuffer = NULL;
     KIRQL OldIrql;
     ULONG NodeFence;
 
@@ -4640,6 +4679,7 @@ DxgkCommitTrackedDmaBuffer(
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
         Entry->CleanupAsCompleted = TRUE;
 #endif
+        PagingBuffer = DxgkpDetachCompletedPagingBuffer(Adapter, Entry);
         InsertTailList(&Adapter->SubmitDmaRetireListHead, &Entry->ListEntry);
         KeClearEvent(&Adapter->SubmitDmaRetireDrainedEvent);
     }
@@ -4651,6 +4691,8 @@ DxgkCommitTrackedDmaBuffer(
     if (InterlockedExchange(&Entry->ReservationActive, 0) != 0)
         DxgkpReleaseSubmitDmaReservationLocked(Adapter);
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+    if (PagingBuffer != NULL)
+        DxgkFreeDmaBuffer(PagingBuffer);
     DxgkRetireCompletedDmaBuffers(Adapter);
     if (!RetiredNow)
         DxgkpWatchSubmittedWork(Adapter);
@@ -5017,6 +5059,9 @@ DxgkpProgramTrackedScanout(
     Status = DxgkpProgramSharedPrimaryScanout(Adapter, Allocation, Entry->RefreshVidPnSourceId, (D3DKMT_HANDLE)(ULONG_PTR)AllocationHandle, Entry->RefreshPresentId, Entry->FlipInterval,
                  Entry->CddPresent ? NULL : Entry->Device,
                  Entry->ScanoutWindow, Entry->CompositorGeneration, !SharedPrimaryRefresh);
+    Status = DxgkFlipCoreScanoutStatus(Status);
+    if (Status == STATUS_GRAPHICS_PRESENT_OCCLUDED)
+        goto Cleanup;
     if (!NT_SUCCESS(Status))
     {
         DXGKRNL_WARN("DxgkpProgramTrackedScanout: SetVidPnSourceAddress failed 0x%08lX fence=%u alloc=%p seg=%u addr=0x%I64x\n", Status, Entry->SubmissionFenceId, AllocationHandle, Allocation->SegmentId, PrimaryAddress.QuadPart);
@@ -5248,12 +5293,29 @@ DxgkpRetireSubmittedDmaBuffersWorker(
     }
 }
 
+/* A pooled paging buffer is free once its fence completed, even while the retire worker waits behind a scanout */
+static VOID
+DxgkpReturnCompletedPagingBuffers(
+    _Inout_ PLIST_ENTRY Buffers)
+{
+    while (!IsListEmpty(Buffers))
+    {
+        PDXGKRNL_DMA_BUFFER Buffer = CONTAINING_RECORD(RemoveHeadList(Buffers), DXGKRNL_DMA_BUFFER, CacheListEntry);
+
+        ASSERT(Buffer->PagingPoolOwned);
+        ASSERT(Buffer->OwnerAdapter != NULL);
+        InitializeListHead(&Buffer->CacheListEntry);
+        DxgkFreeDmaBuffer(Buffer);
+    }
+}
+
 VOID
 NTAPI
 DxgkRetireCompletedDmaBuffers(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     LIST_ENTRY RetireList;
+    LIST_ENTRY PagingBuffers;
     KIRQL OldIrql;
     LONG ActiveWorkers;
     ULONG CompletedFenceId;
@@ -5265,6 +5327,7 @@ DxgkRetireCompletedDmaBuffers(
 
     CompletedFenceId = Adapter->LastCompletedSubmissionFenceId;
     InitializeListHead(&RetireList);
+    InitializeListHead(&PagingBuffers);
 
     /*
      * Walk the whole list: independent GPU nodes complete out of global
@@ -5287,9 +5350,13 @@ DxgkRetireCompletedDmaBuffers(
             {
                 if (DxgkTrackedWorkCoreRetire(&Entry->TrackedWork))
                 {
+                    PDXGKRNL_DMA_BUFFER PagingBuffer = DxgkpDetachCompletedPagingBuffer(Adapter, Entry);
+
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
                     Entry->CleanupAsCompleted = TRUE;
 #endif
+                    if (PagingBuffer != NULL)
+                        InsertTailList(&PagingBuffers, &PagingBuffer->CacheListEntry);
                     RemoveEntryList(Link);
                     InsertTailList(&RetireList, Link);
                 }
@@ -5321,6 +5388,7 @@ DxgkRetireCompletedDmaBuffers(
     if (PendingRetire)
         KeClearEvent(&Adapter->SubmitDmaRetireDrainedEvent);
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+    DxgkpReturnCompletedPagingBuffers(&PagingBuffers);
 
     if (!PendingRetire)
         return;
@@ -9578,10 +9646,12 @@ DxgkCbNotifyInterrupt(
                     PostPresent = TRUE;
                 }
             }
-            if (PostPresent)
+            if (PostPresent || (PrimaryReported && NotifyInterruptData->Flags.HsyncFlipCompletion))
                 InterlockedOr(&Adapter->MpoPostPresentPending, (LONG)(1UL << SourceId));
             /* This form never carries an address; it names the primary only
              * when layer 0 is in the list. */
+            if (PrimaryReported)
+                InterlockedExchange64(&Adapter->VsyncScanoutPresentId[SourceId], PrimaryPresentId);
             if (!NotifyInterruptData->Flags.HsyncFlipCompletion)
             {
                 DxgkpPublishVsyncSample(Adapter, SourceId, 0, FALSE, PrimaryPresentId, PrimaryReported);
@@ -12614,6 +12684,17 @@ DxgkpTimedOperationReferenceAdapter(
     return Adapter;
 }
 
+static LONGLONG
+DxgkpBoundedInterval(
+    _In_ LONGLONG Interval,
+    _In_ LONGLONG Maximum)
+{
+    ASSERT(Maximum >= 0);
+    if (Interval < -Maximum || Interval > Maximum)
+        return Maximum;
+    return Interval < 0 ? -Interval : Interval;
+}
+
 static NTSTATUS
 DxgkpTimedOperationStartTagged(
     _Inout_ DXGK_TIMED_OPERATION *Op,
@@ -12629,9 +12710,8 @@ DxgkpTimedOperationStartTagged(
 
     /* Relative NT intervals are negative; a positive value is taken as the
      * same magnitude rather than as an absolute time. */
-    Limit = Timeout->QuadPart < 0 ? -Timeout->QuadPart : Timeout->QuadPart;
-    if (Limit > DXGK_TIMED_OPERATION_TIMEOUT_MAX_SECONDS * 10000000LL)
-        Limit = DXGK_TIMED_OPERATION_TIMEOUT_MAX_SECONDS * 10000000LL;
+    ASSERT(TimeIncrement != 0);
+    Limit = DxgkpBoundedInterval(Timeout->QuadPart, DXGK_TIMED_OPERATION_TIMEOUT_MAX_SECONDS * 10000000LL);
 
     RtlZeroMemory(Op, sizeof(*Op));
     Op->Size = sizeof(*Op);
@@ -12702,7 +12782,6 @@ DxgkpTimedOperationDelay(
     _In_ const LARGE_INTEGER *Interval)
 {
     LARGE_INTEGER Bounded;
-    LONGLONG Requested;
     LONGLONG Remaining;
     NTSTATUS Status;
 
@@ -12717,8 +12796,7 @@ DxgkpTimedOperationDelay(
      * so); handed through as a positive value it would be an absolute time
      * already in the past, and the caller would not wait at all.  Never
      * sleep past the operation's deadline either. */
-    Requested = Interval->QuadPart < 0 ? -Interval->QuadPart : Interval->QuadPart;
-    Bounded.QuadPart = -min(Requested, Remaining);
+    Bounded.QuadPart = -DxgkpBoundedInterval(Interval->QuadPart, Remaining);
     Status = KeDelayExecutionThread(WaitMode, Alertable, &Bounded);
     if (NT_SUCCESS(Status) && DxgkpTimedOperationRemaining(Op) == 0)
         return DxgkpTimedOperationExpire(Op);
@@ -12735,7 +12813,6 @@ DxgkpTimedOperationWaitForSingleObject(
     _In_opt_ const LARGE_INTEGER *Timeout)
 {
     LARGE_INTEGER Bounded;
-    LONGLONG Requested;
     LONGLONG Remaining;
     NTSTATUS Status;
 
@@ -12749,10 +12826,7 @@ DxgkpTimedOperationWaitForSingleObject(
     /* The caller's own timeout still applies when it is the shorter one.  It
      * is relative and its sign is ignored, as the contract states; it is
      * never an absolute system time. */
-    Requested = Remaining;
-    if (Timeout != NULL)
-        Requested = Timeout->QuadPart < 0 ? -Timeout->QuadPart : Timeout->QuadPart;
-    Bounded.QuadPart = -min(Requested, Remaining);
+    Bounded.QuadPart = Timeout ? -DxgkpBoundedInterval(Timeout->QuadPart, Remaining) : -Remaining;
     Status = KeWaitForSingleObject(Object,
                                    WaitReason,
                                    WaitMode,
@@ -15877,7 +15951,11 @@ DxgkAdapterStart(
     Adapter->SupportSurpriseRemoval = FALSE;
     Adapter->ApertureSegmentCommitLimit = 0;
     Adapter->FlipCaps.Value = 0;
+    RtlZeroMemory((PVOID)Adapter->FlipSourceState, sizeof(Adapter->FlipSourceState));
+    InterlockedExchange(&Adapter->ImmediateFlipSources, 0);
     RtlZeroMemory((PVOID)Adapter->VsyncScanoutSequence, sizeof(Adapter->VsyncScanoutSequence));
+    RtlZeroMemory((PVOID)Adapter->ScanoutPendingUntil, sizeof(Adapter->ScanoutPendingUntil));
+    RtlZeroMemory((PVOID)Adapter->VsyncScanoutPresentId, sizeof(Adapter->VsyncScanoutPresentId));
     RtlZeroMemory(Adapter->VsyncSamples, sizeof(Adapter->VsyncSamples));
 
     /*
@@ -16740,15 +16818,18 @@ DxgkAcquirePagingDmaBuffer(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Out_ PDXGKRNL_DMA_BUFFER *OutDmaBuffer)
 {
-    LARGE_INTEGER Timeout;
+    LARGE_INTEGER Interval;
+    ULONGLONG Deadline;
     KIRQL OldIrql;
 
     PAGED_CODE();
 
     *OutDmaBuffer = NULL;
-    Timeout.QuadPart = -10000LL * 2000;
+    Deadline = KeQueryInterruptTime() + 2000ULL * 10000;
+    Interval.QuadPart = -10 * 10000LL;
     for (;;)
     {
+        DxgkRetireCompletedDmaBuffers(Adapter);
         KeAcquireSpinLock(&Adapter->PagingBufferPoolLock, &OldIrql);
         if (!IsListEmpty(&Adapter->PagingBufferPoolList))
         {
@@ -16766,8 +16847,9 @@ DxgkAcquirePagingDmaBuffer(
             return STATUS_SUCCESS;
         }
         KeReleaseSpinLock(&Adapter->PagingBufferPoolLock, OldIrql);
-        if (KeWaitForSingleObject(&Adapter->PagingBufferPoolEvent, Executive, KernelMode, FALSE, &Timeout) == STATUS_TIMEOUT)
+        if (KeQueryInterruptTime() >= Deadline)
             return STATUS_IO_TIMEOUT;
+        (VOID)KeWaitForSingleObject(&Adapter->PagingBufferPoolEvent, Executive, KernelMode, FALSE, &Interval);
     }
 }
 

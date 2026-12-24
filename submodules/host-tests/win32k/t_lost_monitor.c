@@ -7,8 +7,15 @@
 
 #include <ntifs.h>
 #include "subsystems/win/win32k/user/ntuser/display.c"
+#include "subsystems/win/win32k/gdi/eng/displayattach.h"
 #include <hostrt.h>
 #include "win32k_displays.h"
+
+BOOLEAN gbConsoleSession;
+PPDEVOBJ gppdevDetached;
+
+VOID NTAPI UserWakeDesktopThread(PUSER_SESSION Session) { }
+NTSTATUS NTAPI RegOpenKey(LPCWSTR Name, PHKEY Key) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 
 static VOID ForgetLayouts(VOID)
 {
@@ -52,6 +59,7 @@ static VOID Run(const char *Case, ULONG Displays, ULONG LostMask, ULONG NewWidth
         HOST_CHECK_MSG(gapDisplayLayouts[0] == NULL, "%s: no layout is remembered", Case);
     }
     HOST_CHECK(gUserDisplayConfigurationPending == 0);
+    HOST_CHECK_MSG(ReleasesBeforeList != 0, "%s: a new device was looked for while a removed one had its name", Case);
     CheckNothingHeld();
 }
 
@@ -73,6 +81,70 @@ static VOID RunRemoval(const char *Case, ULONG Displays, ULONG LostMask, ULONG R
     for (i = 0; i < Displays; i++)
         HOST_CHECK_MSG((DesktopDisplay(i) != NULL) == ((StayMask >> i) & 1), "%s: display %u", Case, i);
     CheckNothingHeld();
+}
+
+static VOID RunOnlyDisplay(const char *Case, ULONG Gone, ULONG Others, ULONG NewDisplay)
+{
+    ULONG i;
+
+    ForgetLayouts();
+    StartDesktop(1);
+    GlobalPdev.pGraphicsDevice = &Devices[Gone];
+    for (i = 0; i < DISPLAY_COUNT; i++)
+    {
+        SourceOn[i] = i == Gone || ((Others >> i) & 1);
+        Devices[i].StateFlags = i == Gone ? DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE : 0;
+        if (!SourceOn[i])
+            Devices[i].szWinDeviceName[0] = 0;
+    }
+    Removed[Gone] = TRUE;
+    gbConsoleSession = TRUE;
+    gUserDisplayDetachPending = 1;
+    co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK(gUserDisplayDetachPending == 0);
+    HOST_CHECK_MSG(gpmdev->cDev == 1, "%s: %u displays on the desktop", Case, gpmdev->cDev);
+    HOST_CHECK_MSG(DesktopDisplay(NewDisplay) != NULL, "%s: the desktop is not on display %u", Case, NewDisplay);
+    HOST_CHECK_MSG(((Devices[Gone].StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0) == (NewDisplay == Gone), "%s: flags %#x", Case, (ULONG)Devices[Gone].StateFlags);
+    CheckNothingHeld();
+}
+
+static VOID RunDisabledDisplay(VOID)
+{
+    UNICODE_STRING Name;
+    DEVMODEW Mode;
+
+    ForgetLayouts();
+    StartDesktop(1);
+    GlobalPdev.pGraphicsDevice = &Devices[0];
+    RtlInitUnicodeString(&Name, Devices[0].szWinDeviceName);
+    Mode = Modes[0][1];
+    gUserDisplayConfigurationPending = 0;
+    FailSwitch = TRUE;
+    HOST_CHECK(IntChangeDisplaySettings(&Name, &Mode, CDS_RESET, FALSE) == DISP_CHANGE_FAILED);
+    HOST_CHECK(GlobalPdev.flFlags & PDEV_DISABLED);
+    HOST_CHECK_MSG(gUserDisplayConfigurationPending == 1 && Devices[0].lMonitorEvent != 0, "nothing brings the display back");
+
+    FailSwitch = FALSE;
+    co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(!(GlobalPdev.flFlags & PDEV_DISABLED), "the display stays without a mode");
+    HOST_CHECK(gUserDisplayConfigurationPending == 0 && Devices[0].lMonitorEvent == 0);
+    CheckNothingHeld();
+
+    FailSwitch = TRUE;
+    HOST_CHECK(IntChangeDisplaySettings(&Name, &Mode, CDS_RESET, FALSE) == DISP_CHANGE_FAILED);
+    co_UserProcessDisplayConfigurationUpdate();
+    co_UserProcessDisplayConfigurationUpdate();
+    HOST_CHECK_MSG(gUserDisplayConfigurationPending == 0, "a display that never works is tried without end");
+    FailSwitch = FALSE;
+    Devices[0].lMonitorEvent = 0;
+    CheckNothingHeld();
+}
+
+static VOID CheckRemovalActions(VOID)
+{
+    HOST_CHECK(!EngpRemovalMovesDesktop(FALSE, 1) && !EngpRemovalDetachesDisplay(FALSE, 2));
+    HOST_CHECK(EngpRemovalMovesDesktop(TRUE, 1) && !EngpRemovalDetachesDisplay(TRUE, 1));
+    HOST_CHECK(!EngpRemovalMovesDesktop(TRUE, 2) && EngpRemovalDetachesDisplay(TRUE, 2));
 }
 
 int main(void)
@@ -100,6 +172,12 @@ int main(void)
     RunRemoval("the second removal is cancelled after it was observed", 2, 1, 2, 1);
     HOST_CHECK(!Removed[1]);
     CancelRemovalAfterRead = FALSE;
+    RunOnlyDisplay("the first display goes and the second stays", 0, 2, 1);
+    RunOnlyDisplay("the second display goes and the first stays", 1, 1, 0);
+    RunOnlyDisplay("the first display goes and two stay", 0, 6, 1);
+    RunOnlyDisplay("the last display goes and nothing stays", 0, 0, 0);
+    RunDisabledDisplay();
+    CheckRemovalActions();
     ForgetLayouts();
     return HOST_CHECK_DONE();
 }

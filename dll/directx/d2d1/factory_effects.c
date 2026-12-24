@@ -200,6 +200,117 @@ static UINT32 parse_effect_get_property_index(struct d2d_effect_properties *prop
     return props->custom_count;
 }
 
+static UINT32 parse_effect_get_subproperty_index(const struct d2d_effect_properties *props, const WCHAR *name)
+{
+    if (!wcscmp(name, L"DisplayName")) return D2D1_SUBPROPERTY_DISPLAYNAME;
+    if (!wcscmp(name, L"IsReadOnly")) return D2D1_SUBPROPERTY_ISREADONLY;
+    if (!wcscmp(name, L"Min")) return D2D1_SUBPROPERTY_MIN;
+    if (!wcscmp(name, L"Max")) return D2D1_SUBPROPERTY_MAX;
+    if (!wcscmp(name, L"Default")) return D2D1_SUBPROPERTY_DEFAULT;
+    return props->custom_count;
+}
+
+static HRESULT d2d_effect_property_create_subproperties(struct d2d_effect_property *prop)
+{
+    if (!(prop->subproperties = calloc(1, sizeof(*prop->subproperties))))
+        return E_OUTOFMEMORY;
+    d2d_effect_init_properties(NULL, prop->subproperties);
+    return S_OK;
+}
+
+static HRESULT parse_effect_field(IXmlReader *reader, struct d2d_effect_properties *fields)
+{
+    WCHAR *name = NULL, *display_name = NULL, *index = NULL;
+    struct d2d_effect_property *field;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = parse_effect_get_attribute(reader, L"name", &name))
+            && SUCCEEDED(hr = parse_effect_get_attribute(reader, L"index", &index)))
+    {
+        parse_effect_get_attribute(reader, L"displayname", &display_name);
+        if (SUCCEEDED(hr = d2d_effect_subproperties_add(fields, name, fields->custom_count,
+                D2D1_PROPERTY_TYPE_STRING, display_name ? display_name : name)))
+        {
+            field = &fields->properties[fields->count - 1];
+            if (SUCCEEDED(hr = d2d_effect_property_create_subproperties(field)))
+                hr = d2d_effect_subproperties_add(field->subproperties, L"Index", 0,
+                        D2D1_PROPERTY_TYPE_UINT32, index);
+        }
+    }
+    free(display_name);
+    free(index);
+    free(name);
+    return hr;
+}
+
+static HRESULT parse_effect_subproperties(IXmlReader *reader, unsigned int property_depth,
+        struct d2d_effect_property *prop)
+{
+    struct d2d_effect_property *fields = NULL;
+    D2D1_PROPERTY_TYPE type;
+    const WCHAR *node_name;
+    XmlNodeType node_type;
+    unsigned int depth;
+    WCHAR *name, *value;
+    HRESULT hr;
+
+    if (FAILED(hr = d2d_effect_property_create_subproperties(prop)))
+        return hr;
+    if (IXmlReader_IsEmptyElement(reader))
+        return S_OK;
+
+    while ((hr = IXmlReader_Read(reader, &node_type)) == S_OK)
+    {
+        IXmlReader_GetDepth(reader, &depth);
+        if (node_type == XmlNodeType_EndElement && depth == property_depth + 1)
+            return S_OK;
+        if (node_type != XmlNodeType_Element)
+            continue;
+        if (FAILED(hr = IXmlReader_GetLocalName(reader, &node_name, NULL)))
+            return hr;
+
+        if (!wcscmp(node_name, L"Fields") && prop->type == D2D1_PROPERTY_TYPE_ENUM && !fields)
+        {
+            if (FAILED(hr = d2d_effect_subproperties_add(prop->subproperties, L"Fields",
+                    D2D1_SUBPROPERTY_FIELDS, D2D1_PROPERTY_TYPE_ARRAY, NULL)))
+                return hr;
+            fields = &prop->subproperties->properties[prop->subproperties->count - 1];
+            if (FAILED(hr = d2d_effect_property_create_subproperties(fields)))
+                return hr;
+        }
+        else if (!wcscmp(node_name, L"Field") && fields)
+        {
+            if (FAILED(hr = parse_effect_field(reader, fields->subproperties)))
+                return hr;
+            fields = d2d_effect_properties_get_property_by_name(prop->subproperties, L"Fields");
+            *(UINT32 *)(prop->subproperties->data.ptr + fields->data.offset) = fields->subproperties->custom_count;
+        }
+        else if (!wcscmp(node_name, L"Property") && depth == property_depth + 1)
+        {
+            if (SUCCEEDED(parse_effect_get_attribute(reader, L"name", &name)))
+            {
+                value = NULL;
+                if (SUCCEEDED(parse_effect_get_property_type(reader, &type)))
+                {
+                    parse_effect_get_attribute(reader, L"value", &value);
+                    if ((hr = d2d_effect_subproperties_add(prop->subproperties, name,
+                            parse_effect_get_subproperty_index(prop->subproperties, name), type, value)) == E_OUTOFMEMORY)
+                    {
+                        free(value);
+                        free(name);
+                        return hr;
+                    }
+                    fields = fields ? d2d_effect_properties_get_property_by_name(prop->subproperties, L"Fields") : NULL;
+                }
+                free(value);
+                free(name);
+            }
+        }
+    }
+
+    return hr;
+}
+
 static HRESULT parse_effect_property(IXmlReader *reader, struct d2d_effect_registration *effect)
 {
     WCHAR *name = NULL, *value = NULL;
@@ -225,16 +336,16 @@ static HRESULT parse_effect_property(IXmlReader *reader, struct d2d_effect_regis
 
     if (SUCCEEDED(hr))
     {
-        /* FIXME: sub properties are ignored */
-        IXmlReader_MoveToElement(reader);
-        IXmlReader_GetDepth(reader, &depth);
-        hr = parse_effect_skip_element(reader, depth);
+        index = parse_effect_get_property_index(effect->properties, name);
+        hr = d2d_effect_properties_add(effect->properties, name, index, type, value);
     }
 
     if (SUCCEEDED(hr))
     {
-        index = parse_effect_get_property_index(effect->properties, name);
-        hr = d2d_effect_properties_add(effect->properties, name, index, type, value);
+        IXmlReader_MoveToElement(reader);
+        IXmlReader_GetDepth(reader, &depth);
+        hr = parse_effect_subproperties(reader, depth,
+                &effect->properties->properties[effect->properties->count - 1]);
     }
 
     free(value);

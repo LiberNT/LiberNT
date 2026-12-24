@@ -1398,7 +1398,7 @@ fluid_voice_kill_excl(fluid_voice_t *voice)
     */
     fluid_voice_gen_set(voice, GEN_EXCLUSIVECLASS, 0);
 
-#if 0 /* unused in Wine */
+#ifdef FLUID_STANDARD_SOUNDFONT /* unused in Wine */
     /* Speed up the volume envelope */
     /* The previously-used value of "-200" was found through listening tests
        with hi-hat samples. This was changed to "-2000" after "-200" was shown

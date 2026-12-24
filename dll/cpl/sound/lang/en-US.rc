@@ -4,41 +4,43 @@ IDD_DEVICES DIALOGEX 0, 0, 252, 218
 STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "", IDC_DEVICE_HINT, 7, 7, 238, 10
-    LISTBOX IDC_DEVICE_LIST, 7, 20, 238, 170, LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
-    PUSHBUTTON "&Test", IDC_TEST, 7, 197, 60, 14
-    PUSHBUTTON "&Set Default", IDC_SET_DEFAULT, 121, 197, 60, 14
-    PUSHBUTTON "&Properties", IDC_PROPERTIES, 185, 197, 60, 14
+    LTEXT "", IDC_DEVICE_HINT, 7, 7, 245, 12
+    LISTBOX IDC_DEVICE_LIST, 7, 21, 238, 171, LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    PUSHBUTTON "&Configure", IDC_CONFIGURE, 7, 199, 50, 14
+    CONTROL "&Set Default", IDC_SET_DEFAULT, "Button", BS_SPLITBUTTON | WS_TABSTOP, 131, 199, 60, 14
+    PUSHBUTTON "&Properties", IDC_PROPERTIES, 195, 199, 50, 14
 END
 
 IDD_SCHEME DIALOGEX 0, 0, 252, 218
 STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "A sound scheme is a set of sounds for events in the system and in programs. Choose one, or save one that you have changed.", -1, 7, 7, 238, 18
-    LTEXT "Sound Sc&heme:", -1, 7, 30, 120, 8
-    COMBOBOX IDC_SCHEMES, 7, 40, 130, 150, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    PUSHBUTTON "Sa&ve As...", IDC_SAVE_SCHEME, 141, 39, 50, 14
-    PUSHBUTTON "&Delete", IDC_DELETE_SCHEME, 195, 39, 50, 14
-    LTEXT "To change a sound, click a program event in the list and then select the sound for it.", -1, 7, 60, 238, 18
-    LTEXT "Program &Events:", -1, 7, 83, 120, 8
-    CONTROL "", IDC_EVENTS, WC_TREEVIEW, TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 7, 93, 238, 88
-    LTEXT "&Sounds:", -1, 7, 186, 100, 8
-    COMBOBOX IDC_SOUNDS, 7, 197, 130, 150, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
-    PUSHBUTTON "&Test", IDC_TEST, 141, 196, 50, 14
-    PUSHBUTTON "&Browse...", IDC_BROWSE, 195, 196, 50, 14
+    LTEXT "A sound theme is a set of sounds applied to events in Windows and programs. You can select an existing theme or save one you have modified.", -1, 10, 7, 232, 27
+    LTEXT "Sound Sc&heme:", -1, 10, 35, 100, 8
+    COMBOBOX IDC_SCHEMES, 10, 47, 125, 148, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Sa&ve As...", IDC_SAVE_SCHEME, 140, 46, 50, 14
+    PUSHBUTTON "&Delete", IDC_DELETE_SCHEME, 192, 46, 50, 14
+    LTEXT "To change sounds, click a program event in the following list and then select a sound to apply. You can save the changes as a new sound theme.", -1, 10, 64, 232, 26
+    LTEXT "Program &Events:", -1, 10, 91, 232, 8
+    CONTROL "", IDC_EVENTS, WC_TREEVIEW, TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 10, 103, 232, 60
+    AUTOCHECKBOX "&Play Windows Startup sound", IDC_STARTUP_SOUND, 10, 169, 232, 9, WS_TABSTOP
+    LTEXT "&Sounds:", -1, 10, 183, 40, 8
+    COMBOBOX IDC_SOUNDS, 10, 194, 125, 148, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Test", IDC_TEST, 140, 194, 50, 14
+    PUSHBUTTON "&Browse...", IDC_BROWSE, 192, 194, 50, 14
 END
 
 IDD_COMMUNICATIONS DIALOGEX 0, 0, 252, 218
 STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "The volume of different sounds can be adjusted automatically when you use your PC to place or receive telephone calls.", -1, 7, 7, 238, 18
-    LTEXT "When communications activity is detected:", -1, 7, 34, 238, 8
-    AUTORADIOBUTTON "&Mute all other sounds", IDC_MUTE_OTHERS, 14, 47, 220, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "&Reduce the volume of other sounds by 80%", IDC_REDUCE_80, 14, 60, 220, 10
-    AUTORADIOBUTTON "R&educe the volume of other sounds by 50%", IDC_REDUCE_50, 14, 73, 220, 10
-    AUTORADIOBUTTON "Do &nothing", IDC_DO_NOTHING, 14, 86, 220, 10
+    ICON "", IDC_PHONE_ICON, 7, 14, 21, 20
+    LTEXT "Windows can automatically adjust the volume of different sounds when you are using your PC to place or receive telephone calls.", -1, 34, 12, 210, 27
+    LTEXT "When Windows detects communications activity:", -1, 7, 49, 200, 8
+    AUTORADIOBUTTON "Mute all other sounds", IDC_MUTE_OTHERS, 11, 70, 200, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Reduce the volume of other sounds by 80%", IDC_REDUCE_80, 11, 84, 200, 10
+    AUTORADIOBUTTON "Reduce the volume of other sounds by 50%", IDC_REDUCE_50, 11, 97, 200, 10
+    AUTORADIOBUTTON "Do nothing", IDC_DO_NOTHING, 11, 111, 200, 10
 END
 
 IDD_SAVE_SCHEME DIALOGEX 0, 0, 200, 62
@@ -56,26 +58,104 @@ IDD_DEVICE_GENERAL DIALOGEX 0, 0, 252, 218
 STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
-    ICON "", IDC_DEVICE_ICON, 7, 7, 21, 20
-    EDITTEXT IDC_DEVICE_NAME, 40, 10, 205, 13, ES_AUTOHSCROLL | ES_READONLY
-    GROUPBOX "Controller Information", -1, 7, 36, 238, 34
-    LTEXT "", IDC_CONTROLLER, 16, 50, 220, 10, SS_ENDELLIPSIS | SS_NOPREFIX
-    GROUPBOX "Jack Information", -1, 7, 78, 238, 60
-    LTEXT "", IDC_JACKS, 16, 92, 220, 40, SS_NOPREFIX
+    ICON "", IDC_DEVICE_ICON, 22, 10, 21, 20
+    EDITTEXT IDC_DEVICE_NAME, 74, 10, 164, 12, ES_AUTOHSCROLL
+    PUSHBUTTON "Change &Icon", IDC_CHANGE_ICON, 74, 25, 64, 14
+    GROUPBOX "Controller Information", -1, 7, 50, 238, 42
+    LTEXT "", IDC_CONTROLLER, 22, 64, 163, 10, SS_ENDELLIPSIS | SS_NOPREFIX
+    LTEXT "", IDC_CONTROLLER_MAKER, 22, 76, 163, 10, SS_ENDELLIPSIS | SS_NOPREFIX
+    PUSHBUTTON "&Properties", IDC_CONTROLLER_PROPERTIES, 188, 61, 50, 14
+    GROUPBOX "Jack Information", -1, 7, 123, 238, 68
+    LTEXT "", IDC_JACKS, 22, 135, 217, 50, SS_NOPREFIX
+    LTEXT "Device usage:", -1, 9, 201, 70, 12
+    COMBOBOX IDC_USAGE, 82, 199, 162, 74, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+END
+
+IDD_DEVICE_LISTEN DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "You can listen to a portable music player or other device through this Line In jack.", -1, 7, 14, 235, 31
+    ICON "", IDC_LISTEN_FROM, 82, 48, 21, 20
+    ICON "", IDC_LISTEN_ARROW, 125, 53, 11, 10
+    ICON "", IDC_LISTEN_TO, 156, 48, 21, 20
+    AUTOCHECKBOX "Listen to this device", IDC_LISTEN, 7, 78, 120, 10, WS_TABSTOP
+    LTEXT "Playback through this device:", -1, 7, 94, 150, 8
+    COMBOBOX IDC_LISTEN_TARGET, 7, 104, 180, 98, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX "Power Management", -1, 7, 122, 238, 40
+    AUTORADIOBUTTON "Continue running when on battery power", IDC_LISTEN_KEEP, 13, 136, 192, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Disable automatically to save power", IDC_LISTEN_SAVE_POWER, 13, 148, 190, 10
 END
 
 IDD_DEVICE_LEVELS DIALOGEX 0, 0, 252, 218
 STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
-    GROUPBOX "&Volume", -1, 7, 7, 238, 52
-    CONTROL "", IDC_LEVEL, TRACKBAR_CLASS, TBS_HORZ | TBS_NOTICKS | TBS_BOTH | WS_TABSTOP, 12, 20, 200, 18
-    RTEXT "", IDC_LEVEL_TEXT, 214, 24, 24, 8
-    AUTOCHECKBOX "&Mute", IDC_MUTE, 16, 42, 100, 10, WS_TABSTOP
-    GROUPBOX "&Balance", -1, 7, 66, 238, 40
-    LTEXT "Left", -1, 16, 84, 24, 8
-    CONTROL "", IDC_BALANCE, TRACKBAR_CLASS, TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 42, 80, 168, 20
-    RTEXT "Right", -1, 212, 84, 26, 8
+    GROUPBOX "Main volume", -1, 5, 15, 230, 30
+    CONTROL "", IDC_LEVEL, TRACKBAR_CLASS, TBS_HORZ | TBS_NOTICKS | TBS_BOTH | WS_TABSTOP, 13, 25, 116, 16
+    CTEXT "", IDC_LEVEL_TEXT, 129, 27, 34, 10
+    CONTROL "&Mute", IDC_MUTE, "Button", BS_AUTOCHECKBOX | BS_PUSHLIKE | BS_ICON | WS_TABSTOP, 169, 25, 16, 14
+    PUSHBUTTON "&Balance", IDC_BALANCE, 189, 25, 40, 14
+END
+
+IDD_BALANCE DIALOGEX 0, 0, 125, 64
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Balance"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    RTEXT "L", IDC_SIDE_NAME, 0, 10, 16, 8
+    CONTROL "", IDC_SIDE_LEVEL, TRACKBAR_CLASS, TBS_HORZ | TBS_NOTICKS | TBS_BOTH | WS_TABSTOP, 18, 8, 66, 13
+    CTEXT "", IDC_SIDE_TEXT, 86, 9, 34, 10
+    RTEXT "R", IDC_SIDE_NAME + 1, 0, 26, 16, 8
+    CONTROL "", IDC_SIDE_LEVEL + 1, TRACKBAR_CLASS, TBS_HORZ | TBS_NOTICKS | TBS_BOTH | WS_TABSTOP, 18, 24, 66, 13
+    CTEXT "", IDC_SIDE_TEXT + 1, 86, 25, 34, 10
+    DEFPUSHBUTTON "&OK", IDOK, 32, 42, 50, 14
+END
+
+IDD_DEVICE_EFFECTS DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Select the enhancements to apply for your current speaker configuration. Changes may not take effect until the next time you start playback.", -1, 12, 7, 227, 32
+    AUTOCHECKBOX "&Disable all enhancements", IDC_NO_EFFECTS, 12, 40, 227, 10, WS_TABSTOP
+    CONTROL "", IDC_EFFECTS, WC_LISTVIEW, LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP, 12, 53, 231, 48
+    GROUPBOX "Enhancement Properties", -1, 7, 108, 238, 75
+    RTEXT "Description:", -1, 9, 120, 62, 8
+    LTEXT "", IDC_EFFECT_TEXT, 73, 120, 165, 34
+    RTEXT "Provider:", -1, 9, 155, 62, 8
+    LTEXT "", IDC_EFFECT_MAKER, 73, 155, 113, 8
+    RTEXT "Status:", -1, 9, 169, 62, 8
+    LTEXT "", IDC_EFFECT_STATUS, 73, 169, 92, 8
+    PUSHBUTTON "&Settings...", IDC_EFFECT_SETTINGS, 189, 165, 50, 14
+    PUSHBUTTON "&Restore Defaults", IDC_RESTORE, 7, 197, 70, 14
+    CONTROL "&Preview", IDC_PREVIEW, "Button", BS_AUTOCHECKBOX | BS_PUSHLIKE | WS_TABSTOP, 189, 197, 54, 14
+END
+
+IDD_BASS DIALOGEX 0, 0, 216, 80
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Bass Boost Settings"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    RTEXT "Frequency:", -1, 8, 14, 54, 10
+    COMBOBOX IDC_BASS_FREQUENCY, 70, 12, 140, 98, CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
+    RTEXT "Boost Level:", -1, 8, 35, 54, 8
+    COMBOBOX IDC_BASS_LEVEL, 70, 32, 140, 98, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "OK", IDOK, 100, 60, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 158, 60, 50, 14
+END
+
+IDD_LOUDNESS DIALOGEX 0, 0, 216, 106
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Loudness Equalization Settings"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Configure Loudness Equalization Settings", -1, 8, 8, 204, 18
+    CTEXT "Release Time", -1, 62, 30, 92, 8
+    CONTROL "", IDC_RELEASE, TRACKBAR_CLASS, TBS_HORZ | TBS_AUTOTICKS | TBS_BOTH | WS_TABSTOP, 62, 40, 92, 24
+    CTEXT "Short", -1, 52, 68, 40, 10
+    CTEXT "Long", -1, 124, 68, 40, 10
+    DEFPUSHBUTTON "OK", IDOK, 100, 84, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 158, 84, 50, 14
 END
 
 IDD_DEVICE_ADVANCED DIALOGEX 0, 0, 252, 218
@@ -83,10 +163,36 @@ STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX "Default Format", -1, 7, 7, 238, 60
-    LTEXT "Select the sample rate and bit depth to be used when running in shared mode.", -1, 16, 20, 220, 18
-    COMBOBOX IDC_FORMATS, 16, 44, 165, 150, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    PUSHBUTTON "&Test", IDC_TEST, 186, 43, 50, 14
-    PUSHBUTTON "Restore &Defaults", IDC_RESTORE, 165, 196, 80, 14
+    LTEXT "Select the sample rate and bit depth to be used when running in shared mode.", -1, 16, 20, 221, 22
+    COMBOBOX IDC_FORMATS, 16, 44, 168, 148, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Test", IDC_TEST, 188, 43, 50, 14
+    GROUPBOX "Exclusive Mode", -1, 7, 74, 238, 46
+    AUTOCHECKBOX "Allow applications to take exclusive control of this device", IDC_EXCLUSIVE, 16, 89, 220, 10, WS_TABSTOP
+    AUTOCHECKBOX "Give exclusive mode applications priority", IDC_EXCLUSIVE_PRIORITY, 16, 103, 220, 10, WS_TABSTOP
+    PUSHBUTTON "Restore &Defaults", IDC_RESTORE, 7, 196, 80, 14
+END
+
+IDD_DEVICE_SPATIAL DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Spatial sound format", -1, 7, 7, 238, 60
+    LTEXT "Select the Spatial sound format you want to apply.", -1, 16, 20, 221, 22
+    COMBOBOX IDC_SPATIAL, 16, 44, 221, 74, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Restore &Defaults", IDC_RESTORE, 7, 196, 80, 14
+END
+
+IDD_SPEAKERS DIALOGEX 0, 0, 220, 142
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Speaker Setup"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Choose your configuration. Select the speaker setup below that is most like the configuration on your computer.", -1, 8, 8, 204, 20
+    LTEXT "Audio channels:", -1, 8, 32, 133, 8
+    LISTBOX IDC_SPEAKERS, 8, 43, 144, 68, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    PUSHBUTTON "&Test", IDC_TEST, 160, 43, 50, 14
+    DEFPUSHBUTTON "OK", IDOK, 104, 119, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 160, 119, 50, 14
 END
 
 STRINGTABLE
@@ -99,8 +205,8 @@ BEGIN
     IDS_COMMUNICATIONS "Communications"
     IDS_PLAYBACK_HINT "Select a playback device below to modify its settings:"
     IDS_RECORDING_HINT "Select a recording device below to modify its settings:"
-    IDS_NO_PLAYBACK "No audio devices are installed."
-    IDS_NO_RECORDING "No recording devices are installed."
+    IDS_NO_PLAYBACK "No audio devices are installed"
+    IDS_NO_RECORDING "No audio devices are installed"
     IDS_DEFAULT_DEVICE "Default Device"
     IDS_DEFAULT_CALLS "Default Communications Device"
     IDS_READY "Ready"
@@ -108,14 +214,55 @@ BEGIN
     IDS_UNPLUGGED "Not plugged in"
     IDS_MENU_DEFAULT "Set as &Default Device"
     IDS_MENU_CALLS "Set as Default &Communications Device"
-    IDS_MENU_TEST "&Test"
-    IDS_MENU_DISCONNECTED "Show Dis&connected Devices"
+    IDS_MENU_TEST "Test"
+    IDS_MENU_DISCONNECTED "Show Disconnected Devices"
     IDS_MENU_PROPERTIES "&Properties"
+    IDS_MENU_CONFIGURE "Configure &Speakers"
+    IDS_MENU_ENABLE "Enable"
+    IDS_MENU_DISABLE "Disable"
+    IDS_MENU_DISABLED "Show Disabled Devices"
+    IDS_MENU_ABOUT_MIDI "About Software &MIDI Synthesizer"
+    IDS_BUTTON_DEFAULT "Default &Device"
+    IDS_BUTTON_CALLS "Default &Communication Device"
+    IDS_MIDI_NAME "Software MIDI Synthesizer"
+    IDS_MIDI_TEXT "Plays MIDI music with the sounds of LiberNT."
     IDS_GENERAL "General"
     IDS_LEVELS "Levels"
     IDS_ADVANCED "Advanced"
-    IDS_FORMAT "%u channel, %u bit, %u Hz"
-    IDS_NO_JACK "No jack information is available."
+    IDS_LISTEN "Listen"
+    IDS_ENHANCEMENTS "Enhancements"
+    IDS_SPATIAL "Spatial sound"
+    IDS_FORMAT "%u bit, %u Hz (%s)"
+    IDS_FORMAT_CHANNELS "%u channel, %u bit, %u Hz (%s)"
+    IDS_TAPE "Tape Recorder Quality"
+    IDS_AM_RADIO "AM Radio Quality"
+    IDS_FM_RADIO "FM Radio Quality"
+    IDS_CD "CD Quality"
+    IDS_DVD "DVD Quality"
+    IDS_STUDIO "Studio Quality"
+    IDS_USE_DEVICE "Use this device (enable)"
+    IDS_DO_NOT_USE_DEVICE "Don't use this device (disable)"
+    IDS_DEFAULT_PLAYBACK "Default Playback Device"
+    IDS_SPATIAL_OFF "Off"
+    IDS_SPATIAL_HEADPHONES "Windows Sonic for Headphones"
+    IDS_NOT_SAVED "The setting could not be saved."
+    IDS_ENABLED "Enabled"
+    IDS_EFFECT_MAKER "Microsoft"
+    IDS_EFFECT_NAME "Bass Boost"
+    IDS_EFFECT_NAME + 1 "Virtual Surround"
+    IDS_EFFECT_NAME + 2 "Loudness Equalization"
+    IDS_EFFECT_TEXT "Boosts the lowest frequencies that can be played by the device."
+    IDS_EFFECT_TEXT + 1 "Virtual Surround encodes surround audio for transfer as stereo output to receivers with a Matrix decoder."
+    IDS_EFFECT_TEXT + 2 "Loudness Equalization uses understanding of human hearing to reduce perceived volume differences."
+    IDS_HERTZ "%u Hz"
+    IDS_NO_BOOST "None"
+    IDS_DECIBELS "%u dB"
+    IDS_SPEAKERS "Mono"
+    IDS_SPEAKERS + 1 "Stereo"
+    IDS_SPEAKERS + 2 "Quadraphonic"
+    IDS_SPEAKERS + 3 "5.1 Surround"
+    IDS_SPEAKERS + 4 "7.1 Surround"
+    IDS_NO_JACK "No Jack Information Available"
     IDS_JACK "%s %s"
     IDS_NO_SOUND "(None)"
     IDS_NO_SCHEME "No Sounds"
@@ -187,5 +334,23 @@ BEGIN
     IDS_EVENT_FIRST + 28 "Log Off"
     IDS_EVENT_FIRST + 29 "Log On"
     IDS_EVENT_FIRST + 30 "File Explorer"
-    IDS_EVENT_FIRST + 32 "LiberNT"
+    IDS_EVENT_FIRST + 32 "Windows"
+    IDS_EVENT_FIRST + 33 "Calendar Reminder"
+    IDS_EVENT_FIRST + 34 "Desktop Mail Notification"
+    IDS_EVENT_FIRST + 35 "Instant Message Notification"
+    IDS_EVENT_FIRST + 36 "Message Nudge"
+    IDS_EVENT_FIRST + 37 "New Fax Notification"
+    IDS_EVENT_FIRST + 38 "New Text Message Notification"
+    IDS_EVENT_FIRST + 39 "NFP Completion"
+    IDS_EVENT_FIRST + 40 "NFP Connection"
+    IDS_EVENT_FIRST + 41 "Notification"
+    IDS_EVENT_FIRST + 42 "Select"
+    IDS_EVENT_FIRST + 43 "Show Toolbar Band"
+    IDS_EVENT_FIRST + 44 "Windows Change Theme"
+    IDS_EVENT_FIRST + 45 "Windows User Account Control"
+    IDS_EVENT_FIRST + 46 "Blocked Pop-up Window"
+    IDS_EVENT_FIRST + 47 "Complete Navigation"
+    IDS_EVENT_FIRST + 48 "Feed Discovered"
+    IDS_EVENT_FIRST + 49 "Move Menu Item"
+    IDS_EVENT_FIRST + 50 "Notification bar"
 END

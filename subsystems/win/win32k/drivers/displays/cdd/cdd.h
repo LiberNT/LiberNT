@@ -47,6 +47,8 @@ typedef struct _RCDD_PDEV
    ULONG ScreenHeight;
    ULONG ScreenDelta;          /* Stride in bytes                            */
    BYTE BitsPerPixel;
+   BOOL Stretched;
+   PVOID OutputPtr;
    ULONG RedMask;
    ULONG GreenMask;
    ULONG BlueMask;

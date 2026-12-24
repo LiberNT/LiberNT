@@ -20,16 +20,23 @@
 #include <endpointvolume.h>
 #include <devicetopology.h>
 #include <spatialaudioclient.h>
+#include <wine/debug.h>
 
 #include "endpoint.h"
+#include "activate.h"
 #include "services.h"
 #include "sessions.h"
 #include "streams.h"
+
+WINE_DEFAULT_DEBUG_CHANNEL(audioses);
 
 #define STREAM_FLAGS (AUDCLNT_STREAMFLAGS_CROSSPROCESS | AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | \
                       AUDCLNT_STREAMFLAGS_NOPERSIST | AUDCLNT_STREAMFLAGS_RATEADJUST | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | \
                       AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | AUDCLNT_SESSIONFLAGS_EXPIREWHENUNOWNED | \
                       AUDCLNT_SESSIONFLAGS_DISPLAY_HIDE | AUDCLNT_SESSIONFLAGS_DISPLAY_HIDEWHENEXPIRED)
+
+#define SETTING_ALLOWED 3
+#define SETTING_PRIORITY 4
 
 struct stream_client
 {
@@ -59,8 +66,13 @@ struct stream_client
 
     SRWLOCK state_lock; /* one Initialize, and the running state */
     BOOL running;
+    BOOL call_device;
+    BOOL call;
+    BOOL call_running;
     SRWLOCK volume_lock; /* the volumes and the generation of the session's */
     LONG generation;
+    UINT64 written;
+    float loudest;
 };
 
 static struct stream_client *client_from_interface(IAudioClient3 *iface)
@@ -85,6 +97,15 @@ static void update_volumes(struct stream_client *client, struct audio_stream *st
     if (session_get_levels(client->session, &client->generation, &master, &mute, client->session_volumes, client->channels) == S_OK)
         stream_set_volumes(stream, mute ? 0.0f : master, client->volumes, client->session_volumes);
     ReleaseSRWLockExclusive(&client->volume_lock);
+}
+
+static void report_stream(struct stream_client *client, const char *event)
+{
+    WCHAR path[MAX_PATH] = L"";
+
+    GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
+    ERR("%s: %s, %I64u frames written, loudest sample %u of 1000\n", debugstr_w(path), event, client->written,
+        (UINT)(client->loudest * 1000));
 }
 
 static HRESULT WINAPI client_QueryInterface(IAudioClient3 *iface, REFIID iid, void **object)
@@ -123,7 +144,9 @@ static ULONG WINAPI client_Release(IAudioClient3 *iface)
     {
         stream_stop(client->stream);
         if (client->running)
-            session_stream_stopped(client->session);
+            session_stream_stopped(client->session, client->call_running);
+        if (client->flow == eRender)
+            report_stream(client, "stream released");
         stream_destroy(client->stream);
         session_release(client->session);
     }
@@ -188,10 +211,32 @@ static HRESULT check_shared_format(struct stream_client *client, DWORD flags, co
         return S_OK;
     if (FAILED(hr = stream_get_mix_format(&client->endpoint, client->flow, &mix)))
         return hr;
-    if (format->nChannels != mix.Format.nChannels ||
+    if ((format->nChannels != mix.Format.nChannels && ((flags & AUDCLNT_STREAMFLAGS_LOOPBACK) || !stream_takes_channels(&client->endpoint, client->flow, format->nChannels))) ||
         (format->nSamplesPerSec != mix.Format.nSamplesPerSec && !(flags & AUDCLNT_STREAMFLAGS_RATEADJUST)))
         return AUDCLNT_E_UNSUPPORTED_FORMAT;
     return S_OK;
+}
+
+/* The settings of the Advanced page of the Sound control panel; without a value exclusive streams are allowed and go first */
+static BOOL read_exclusive_setting(struct stream_client *client, DWORD id)
+{
+    static const GUID settings = { 0xb3f8fa53, 0x0004, 0x438e, { 0x90, 0x03, 0x51, 0xa4, 0x6e, 0x13, 0x9b, 0xfc } };
+    struct endpoint endpoint = { client->endpoint, client->flow };
+    PROPERTYKEY property = { settings, id };
+    PROPVARIANT value;
+    BOOL set = TRUE;
+    HKEY key;
+
+    if (FAILED(endpoint_open_key(&endpoint, L"Properties", KEY_QUERY_VALUE, &key)))
+        return TRUE;
+    PropVariantInit(&value);
+    if (SUCCEEDED(property_read(key, &property, &value)))
+    {
+        set = value.vt != VT_UI4 || value.ulVal;
+        PropVariantClear(&value);
+    }
+    RegCloseKey(key);
+    return set;
 }
 
 static HRESULT initialize(struct stream_client *client, AUDCLNT_SHAREMODE share, DWORD flags, REFERENCE_TIME duration,
@@ -209,14 +254,18 @@ static HRESULT initialize(struct stream_client *client, AUDCLNT_SHAREMODE share,
     request.duration = duration;
     request.period = period;
     request.format = format;
+    request.priority = read_exclusive_setting(client, SETTING_PRIORITY);
     if (FAILED(hr = session_open(client->device, session, format->nChannels, flags, &client->session)))
         return hr;
+    request.session = session_get_slot(client->session);
     if (!(client->volumes = malloc(2 * format->nChannels * sizeof(*client->volumes))))
         hr = E_OUTOFMEMORY;
     else
         hr = stream_create(&request, &stream, &client->aligned_frames);
     if (FAILED(hr))
     {
+        ERR("no stream for format %#x, %lu Hz, %u channels, %u bits, share mode %u: %#lx\n", format->wFormatTag, format->nSamplesPerSec,
+            format->nChannels, format->wBitsPerSample, share, hr);
         free(client->volumes);
         client->volumes = NULL;
         session_release(client->session);
@@ -250,6 +299,8 @@ static HRESULT WINAPI client_Initialize(IAudioClient3 *iface, AUDCLNT_SHAREMODE 
         return AUDCLNT_E_WRONG_ENDPOINT_TYPE;
     if (share == AUDCLNT_SHAREMODE_EXCLUSIVE)
     {
+        if (!read_exclusive_setting(client, SETTING_ALLOWED))
+            return AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED;
         if (flags & (AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_CROSSPROCESS | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM))
             return E_INVALIDARG;
         if ((flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK) && (!period || period != duration))
@@ -316,6 +367,8 @@ static HRESULT WINAPI client_IsFormatSupported(IAudioClient3 *iface, AUDCLNT_SHA
         return E_POINTER;
     if (share != AUDCLNT_SHAREMODE_SHARED && share != AUDCLNT_SHAREMODE_EXCLUSIVE)
         return E_INVALIDARG;
+    if (share == AUDCLNT_SHAREMODE_EXCLUSIVE && !read_exclusive_setting(client, SETTING_ALLOWED))
+        return AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED;
     if (FAILED(hr = check_format(format)))
         return hr;
     if (share != AUDCLNT_SHAREMODE_SHARED || SUCCEEDED(hr = check_shared_format(client, 0, format)))
@@ -363,7 +416,7 @@ static HRESULT WINAPI client_Start(IAudioClient3 *iface)
 {
     struct stream_client *client = client_from_interface(iface);
     struct audio_stream *stream = get_stream(client);
-    BOOL changed;
+    BOOL changed, call;
     HRESULT hr;
 
     if (!stream)
@@ -372,11 +425,17 @@ static HRESULT WINAPI client_Start(IAudioClient3 *iface)
     AcquireSRWLockExclusive(&client->state_lock);
     hr = stream_start(stream);
     if ((changed = SUCCEEDED(hr) && !client->running))
+    {
         client->running = TRUE;
+        client->call_running = client->call && !(client->flags & AUDCLNT_STREAMFLAGS_LOOPBACK);
+    }
+    call = client->call_running;
     ReleaseSRWLockExclusive(&client->state_lock);
     /* This calls the program, which may call the client */
     if (changed)
-        session_stream_started(client->session);
+        session_stream_started(client->session, call);
+    if (changed && client->flow == eRender)
+        report_stream(client, "stream started");
     return hr;
 }
 
@@ -384,7 +443,7 @@ static HRESULT WINAPI client_Stop(IAudioClient3 *iface)
 {
     struct stream_client *client = client_from_interface(iface);
     struct audio_stream *stream = get_stream(client);
-    BOOL changed;
+    BOOL changed, call;
     HRESULT hr;
 
     if (!stream)
@@ -394,9 +453,10 @@ static HRESULT WINAPI client_Stop(IAudioClient3 *iface)
     /* A stream whose device is gone does not run any more either */
     changed = client->running;
     client->running = FALSE;
+    call = client->call_running;
     ReleaseSRWLockExclusive(&client->state_lock);
     if (changed)
-        session_stream_stopped(client->session);
+        session_stream_stopped(client->session, call);
     return hr;
 }
 
@@ -472,13 +532,19 @@ static HRESULT WINAPI client_IsOffloadCapable(IAudioClient3 *iface, AUDIO_STREAM
 
 static HRESULT WINAPI client_SetClientProperties(IAudioClient3 *iface, const AudioClientProperties *properties)
 {
+    struct stream_client *client = client_from_interface(iface);
+
     if (!properties)
         return E_POINTER;
     /* The structure of Windows 8 ends before Options */
     if (properties->cbSize != sizeof(*properties) && properties->cbSize != FIELD_OFFSET(AudioClientProperties, Options))
         return E_INVALIDARG;
-    /* TODO: use the category and the raw option */
-    return properties->bIsOffload ? AUDCLNT_E_ENDPOINT_OFFLOAD_NOT_CAPABLE : S_OK;
+    /* TODO: use the raw option */
+    if (properties->bIsOffload)
+        return AUDCLNT_E_ENDPOINT_OFFLOAD_NOT_CAPABLE;
+    if (client->flow == eRender)
+        client->call = client->call_device || properties->eCategory == AudioCategory_Communications;
+    return S_OK;
 }
 
 static HRESULT WINAPI client_GetBufferSizeLimits(IAudioClient3 *iface, const WAVEFORMATEX *format, BOOL event, REFERENCE_TIME *minimum,
@@ -645,7 +711,18 @@ static HRESULT WINAPI render_ReleaseBuffer(IAudioRenderClient *iface, UINT32 fra
     update_volumes(client, client->stream, FALSE);
     hr = stream_release_render_buffer(client->stream, frames, flags, &peak);
     if (SUCCEEDED(hr) && frames)
+    {
         session_report_peak(client->session, peak);
+        if (peak > client->loudest)
+        {
+            BOOL first = client->loudest == 0.0f;
+
+            client->loudest = peak;
+            if (first)
+                report_stream(client, "first sound");
+        }
+        client->written += frames;
+    }
     return hr;
 }
 
@@ -861,6 +938,7 @@ static const IAudioStreamVolumeVtbl volume_vtbl =
 HRESULT AudioClient_Create(const struct endpoint *endpoint, IMMDevice *device, IAudioClient **result)
 {
     struct stream_client *client;
+    IUnknown *unknown;
     HRESULT hr;
 
     *result = NULL;
@@ -885,6 +963,11 @@ HRESULT AudioClient_Create(const struct endpoint *endpoint, IMMDevice *device, I
     }
     client->device = device;
     IMMDevice_AddRef(device);
+    if (endpoint->flow == eRender && SUCCEEDED(IMMDevice_QueryInterface(device, &IID_CallDevice, (void **)&unknown)))
+    {
+        client->call = client->call_device = TRUE;
+        IUnknown_Release(unknown);
+    }
     *result = (IAudioClient *)&client->IAudioClient3_iface;
     return S_OK;
 }

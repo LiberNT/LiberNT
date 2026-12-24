@@ -8,7 +8,7 @@
 
 static BOOLEAN Dxgmms2TimelineFenceReached(_In_ ULONG CompletedFence, _In_ ULONG TargetFence)
 {
-    return (LONG)(CompletedFence - TargetFence) >= 0;
+    return CompletedFence != 0 && (LONG)(CompletedFence - TargetFence) >= 0;
 }
 
 static VOID Dxgmms2TimelineUpdateFence(_Inout_ volatile ULONG *Fence, _In_ ULONG Value)
@@ -19,7 +19,7 @@ static VOID Dxgmms2TimelineUpdateFence(_Inout_ volatile ULONG *Fence, _In_ ULONG
     {
         Current = InterlockedCompareExchange((volatile LONG *)Fence, 0, 0);
         /* Fence zero is the uninitialized sentinel; the retained allocator may restart immediately before wrap. */
-        if (((ULONG)Current != 0 && Dxgmms2TimelineFenceReached((ULONG)Current, Value)) || InterlockedCompareExchange((volatile LONG *)Fence, (LONG)Value, Current) == Current)
+        if (Dxgmms2TimelineFenceReached((ULONG)Current, Value) || InterlockedCompareExchange((volatile LONG *)Fence, (LONG)Value, Current) == Current)
             return;
     }
 }

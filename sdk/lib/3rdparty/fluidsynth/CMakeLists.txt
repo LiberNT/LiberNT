@@ -29,17 +29,21 @@ list(APPEND SOURCE
     src/utils/fluid_settings.c
     src/utils/fluid_sys.c)
 
-add_library(fluidsynth STATIC ${SOURCE})
-target_include_directories(fluidsynth PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/bindings
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/midi
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/rvoice
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/sfloader
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/synth
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/utils)
-target_compile_definitions(fluidsynth PRIVATE NDEBUG WITH_PROFILING _DLL __USE_CRTIMP read=_read write=_write)
-target_compile_options(fluidsynth PRIVATE -w "-D__WINE_CRT_PRINTF_ATTR(fmt,args)=")
-add_dependencies(fluidsynth psdk)
+# DirectMusic sets every voice parameter itself, SoundFont files rely on the defaults of the format
+foreach(_library fluidsynth fluidsynth_standard)
+    add_library(${_library} STATIC ${SOURCE})
+    target_include_directories(${_library} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/bindings
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/midi
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/rvoice
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/sfloader
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/synth
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/utils)
+    target_compile_definitions(${_library} PRIVATE NDEBUG WITH_PROFILING _DLL __USE_CRTIMP read=_read write=_write)
+    target_compile_options(${_library} PRIVATE -w "-D__WINE_CRT_PRINTF_ATTR(fmt,args)=")
+    add_dependencies(${_library} psdk)
+endforeach()
+target_compile_definitions(fluidsynth_standard PRIVATE FLUID_STANDARD_SOUNDFONT)

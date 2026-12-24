@@ -59,6 +59,7 @@ typedef struct _SOCKET_CONTEXT {
     ULONG KeepAliveCount;
     BOOLEAN NoDelay;
     ULONG MulticastInterface;
+    ULONG MulticastInterface6;
     ULONG MulticastTTL;
     ULONG MulticastLoop;
     ULONG UnicastInterface;

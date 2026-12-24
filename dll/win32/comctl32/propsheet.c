@@ -1276,6 +1276,21 @@ static BOOL PROPSHEET_AdjustSize(HWND hwndDlg, PropSheetInfo* psInfo, const POIN
   MapDialogRect(hwndDlg, &units);
 #endif
 
+#ifdef __LIBERNT__
+  /* The number of rows of tabs, and so the height around the page, depends on the width */
+  tabRect = rc;
+  SendMessageW(hwndTabCtrl, TCM_ADJUSTRECT, TRUE, (LPARAM)&tabRect);
+  if (tabRect.right - tabRect.left > 0)
+  {
+    RECT client;
+
+    GetClientRect(hwndTabCtrl, &client);
+    if (client.right < tabRect.right - tabRect.left)
+      SetWindowPos(hwndTabCtrl, 0, 0, 0, tabRect.right - tabRect.left, client.bottom,
+                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+#endif
+
   /*
    * Resize the tab control.
    */

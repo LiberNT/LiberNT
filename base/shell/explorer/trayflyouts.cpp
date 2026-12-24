@@ -1,4 +1,5 @@
 #include "precomp.h"
+#include "windowicon.h"
 #include <math.h>
 #include <commctrl.h>
 #include <windowsx.h>
@@ -648,9 +649,9 @@ static HICON
 TfyGetWindowIcon(HWND hwnd)
 {
     HICON hIcon = NULL;
-    SendMessageTimeoutW(hwnd, WM_GETICON, ICON_SMALL2, 0, SMTO_NOTIMEOUTIFNOTHUNG, 100, (PDWORD_PTR)&hIcon);
+    AskWindowForIcon(hwnd, ICON_SMALL2, &hIcon);
     if (!hIcon)
-        SendMessageTimeoutW(hwnd, WM_GETICON, ICON_SMALL, 0, SMTO_NOTIMEOUTIFNOTHUNG, 100, (PDWORD_PTR)&hIcon);
+        AskWindowForIcon(hwnd, ICON_SMALL, &hIcon);
     if (!hIcon)
         hIcon = (HICON)GetClassLongPtr(hwnd, GCLP_HICONSM);
     if (!hIcon)

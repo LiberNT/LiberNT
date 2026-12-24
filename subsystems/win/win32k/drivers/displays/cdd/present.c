@@ -54,6 +54,9 @@ RcddNotifyDirtyRects(
    ULONG Ret;
    BOOL Result;
 
+   if (ppdev->Stretched)
+      return TRUE;
+
    if (ppdev->DxgkAdapter != NULL)
       return RcddDxgkPresent(ppdev, prcl, Count);
 

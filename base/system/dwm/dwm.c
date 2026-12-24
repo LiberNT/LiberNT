@@ -1057,7 +1057,13 @@ DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
     return TRUE;
 }
 
-static BOOL g_composeDetached;
+static enum
+{
+    DwmComposeStopped,
+    DwmComposeNotReady,
+    DwmComposeDetached,
+    DwmComposeGaveUp
+} g_composeEnd;
 
 #define DWM_OCCLUDED_FRAME_MS 16
 
@@ -1090,6 +1096,26 @@ DwmCreateSettingsWindow(void *Context)
     return DwmSettingsCreateWindow(GetModuleHandleW(NULL), (DWM_SETTINGS *)Context);
 }
 
+static BOOL
+DwmComposeFault(DWM_GPU_FAULTS *Faults, DWORD *RetryLast, ULONG *RetryFailures)
+{
+    *RetryLast = GetTickCount();
+    *RetryFailures = Faults->Count;
+    switch (DwmGpuFault(Faults, *RetryLast))
+    {
+        case DwmGpuRecoverNative:
+            return FALSE;
+        case DwmGpuRecoverSoftware:
+            DwmLog("DWM: the display adapter shows no frames; composing in software\n");
+            DwmGpuComposeUseSoftware(TRUE);
+            return FALSE;
+        default:
+            DwmLog("DWM: no frame reaches the screen; leaving the desktop to GDI\n");
+            g_composeEnd = DwmComposeGaveUp;
+            return TRUE;
+    }
+}
+
 static void
 DwmComposeLoop(HANDLE hStopEvent)
 {
@@ -1118,9 +1144,13 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWORD occludedComposeLast = 0;
     DWORD gpuLastOutputCheck = 0;
     DWM_GPU_START gpuStart = {FALSE, FALSE, FALSE, GetTickCount(), 0};
+    DWM_GPU_FAULTS gpuFaults = {0};
+    ULONG gpuDeferrals = 0;
     WCHAR primaryOutput[CCHDEVICENAME] = L"";
     int outputDisplays = 0;
+    BOOL firstOutput;
     LONG vw, vh, primW, primH;
+    ULONG stretchedOutput = 0;
     ULONG ViewIndex;
 
     if (hdcScreen == NULL)
@@ -1174,10 +1204,12 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
     }
 
+    /* GDI draws the desktop until the device is ready: a compositor that attached without one would only keep it still */
     if (!DwmGpuComposePrepare())
         DwmLog("DWM: Direct3D device could not be prepared\n");
     if (!DwmGpuComposeWaitPrepared(hStopEvent))
     {
+        DwmGpuComposeShutdown();
         ReleaseDC(NULL, hdcScreen);
         return;
     }
@@ -1282,6 +1314,8 @@ DwmComposeLoop(HANDLE hStopEvent)
             gpuLastOutputCheck = GetTickCount();
             if (Output == DWM_GPU_DEFERRED)
             {
+                gpuFaults.Count = 0;
+                gpuDeferrals = 0;
                 NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
                 continue;
             }
@@ -1291,13 +1325,9 @@ DwmComposeLoop(HANDLE hStopEvent)
             if (Output == DWM_GPU_FAILED)
             {
                 DwmGpuComposeShutdown();
-                if (DwmGpuComposeInitialize(g_W, g_H) == DWM_GPU_INITIALIZE_READY)
-                {
-                    gpuStart.Started = TRUE;
-                    DwmLog("DWM: Direct3D device and swapchain recreated\n");
-                }
-                else
-                    DwmLog("DWM: Direct3D output recovery deferred\n");
+                DwmLog("DWM: Direct3D output recovery deferred\n");
+                if (DwmComposeFault(&gpuFaults, &gpuStart.Last, &gpuStart.Failures))
+                    break;
                 continue;
             }
             else
@@ -1312,7 +1342,17 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
         else if (DwmGpuComposePreparing())
         {
+            if (!gpuStart.Preparing)
+                gpuStart.Last = GetTickCount();
             gpuStart.Preparing = TRUE;
+            if (GetTickCount() - gpuStart.Last >= DWM_GPU_PREPARE_MS)
+            {
+                DwmLog("DWM: GDI draws the desktop until the Direct3D device is ready\n");
+                g_composeEnd = DwmComposeNotReady;
+                RtlZeroMemory(&att, sizeof(att));
+                (void)NtUserCallOneParam((DWORD_PTR)&att, DWM_ROUTINE_ATTACH);
+                break;
+            }
         }
         else if (gpuStart.Preparing || DwmGpuRetryDue(GetTickCount(), gpuStart.Last, gpuStart.Failures))
         {
@@ -1331,6 +1371,11 @@ DwmComposeLoop(HANDLE hStopEvent)
                                 : "DWM: Direct3D compositor available again\n");
                 forceFull = TRUE;
                 g_lastFrameQpc = 0;
+            }
+            else if (gpuStart.Started && !gpuStart.Preparing &&
+                     DwmComposeFault(&gpuFaults, &gpuStart.Last, &gpuStart.Failures))
+            {
+                break;
             }
         }
 
@@ -1380,7 +1425,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         if (st == STATUS_ACCESS_DENIED)
         {
             DwmLog("DWM: composition was detached; attaching again\n");
-            g_composeDetached = TRUE;
+            g_composeEnd = DwmComposeDetached;
             break;
         }
         if (st < 0)
@@ -1457,10 +1502,12 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         if (DwmCanvasMoved(primW, primH, g_originX, g_originY, (LONG)hdr->ScreenW, (LONG)hdr->ScreenH,
                            GetSystemMetrics(SM_CXVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0,
-                           GetSystemMetrics(SM_CYVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0))
+                           GetSystemMetrics(SM_CYVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0) ||
+            hdr->StretchedOutput != stretchedOutput)
         {
             LONG newPrimW = (LONG)hdr->ScreenW;
             LONG newPrimH = (LONG)hdr->ScreenH;
+            ULONG newStretchedOutput = hdr->StretchedOutput;
             LONG newOriginX = GetSystemMetrics(SM_XVIRTUALSCREEN);
             LONG newOriginY = GetSystemMetrics(SM_YVIRTUALSCREEN);
 
@@ -1479,6 +1526,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             primW = newPrimW;
             primH = newPrimH;
+            stretchedOutput = newStretchedOutput;
             g_originX = newOriginX;
             g_originY = newOriginY;
             DwmShadowInit(hdcScreen);
@@ -1502,8 +1550,14 @@ DwmComposeLoop(HANDLE hStopEvent)
             continue;
         }
 
+        firstOutput = primaryOutput[0] == 0;
         if (DwmPrimaryOutputChanged(primaryOutput, &outputDisplays, (int)hdr->Displays))
         {
+            if (!firstOutput)
+            {
+                DwmGpuComposeUseSoftware(FALSE);
+                gpuFaults.Count = 0;
+            }
             if (DwmGpuComposeOutputMoved())
             {
                 DwmGpuComposeShutdown();
@@ -1911,6 +1965,12 @@ DwmComposeLoop(HANDLE hStopEvent)
 
                 gpuResult = gpuFrame ? DwmGpuComposeEnd() :
                             gpuStale ? DwmGpuComposeRetry() : DwmGpuComposeAbort();
+                if (gpuResult == DWM_GPU_DEFERRED && !occludedService && ++gpuDeferrals > DWM_GPU_DEFERRAL_LIMIT)
+                {
+                    DwmLog("DWM: the GPU output takes no frames although nothing occludes it\n");
+                    gpuDeferrals = 0;
+                    gpuResult = DWM_GPU_FAILED;
+                }
                 if (FrameTrace.Epoch)
                     TracePresentEnd = DptNow();
                 if (gpuResult == DWM_GPU_COMPLETE || gpuResult == DWM_GPU_DEFERRED)
@@ -1924,6 +1984,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
                 {
+                    gpuFaults.Count = 0;
+                    gpuDeferrals = 0;
                     NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
                     if (screenMirrorNeeded == 0 && screenCaptureProbes < 16)
                     {
@@ -1967,15 +2029,18 @@ DwmComposeLoop(HANDLE hStopEvent)
                 for (i = 0; i < hdr->Count; ++i)
                     DwmDxAcknowledgeSurface(&wins[i]);
                 DwmVisualTreeAcknowledge(dcompBatchSeq);
-                if (DwmGpuComposeInitialize(g_W, g_H) == DWM_GPU_INITIALIZE_READY)
-                {
-                    gpuStart.Started = TRUE;
-                    DwmLog("DWM: Direct3D device and swapchain recreated after frame failure\n");
-                    forceFull = TRUE;
-                    continue;
-                }
-                DwmLog("DWM: Direct3D device recreation deferred\n");
                 forceFull = TRUE;
+                if (DwmComposeFault(&gpuFaults, &gpuStart.Last, &gpuStart.Failures))
+                    break;
+                if (gpuFaults.Count == 1)
+                {
+                    InitializeResult = DwmGpuComposeInitialize(g_W, g_H);
+                    DwmGpuStartContinues(&gpuStart, InitializeResult, GetTickCount());
+                }
+                if (gpuFaults.Count == 1 && InitializeResult == DWM_GPU_INITIALIZE_READY)
+                    DwmLog("DWM: Direct3D device and swapchain recreated after frame failure\n");
+                else
+                    DwmLog("DWM: Direct3D device recreation deferred\n");
                 continue;
             }
             DwmVisualTreeAcknowledge(dcompBatchSeq);
@@ -2013,16 +2078,52 @@ Cleanup:
     ReleaseDC(NULL, hdcScreen);
 }
 
+static BOOL
+DwmWaitForOutputAdapter(HANDLE hStopEvent)
+{
+    LUID First, Now;
+    BOOL Known = DwmGpuComposeOutputAdapter(&First);
+
+    DwmLog("DWM: not composing until the desktop moves to another adapter\n");
+    while (WaitForSingleObject(hStopEvent, 2000) != WAIT_OBJECT_0)
+    {
+        if (DwmGpuComposeOutputAdapter(&Now) &&
+            (!Known || Now.LowPart != First.LowPart || Now.HighPart != First.HighPart))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 DWORD WINAPI
 DwmCoreCompositorThread(LPVOID Parameter)
 {
+    HANDLE hStopEvent = Parameter;
+    DWM_GPU_RECOVERY Mode = DwmGpuRecoverNative;
+    BOOL Waited = FALSE;
+
     if (!DwmWindowThreadStart())
         DwmLog("DWM: no window thread; windows answer between frames\n");
-    do
+    for (;;)
     {
-        g_composeDetached = FALSE;
-        DwmComposeLoop((HANDLE)Parameter);
-    } while (g_composeDetached && WaitForSingleObject((HANDLE)Parameter, 0) != WAIT_OBJECT_0);
+        g_composeEnd = DwmComposeStopped;
+        DwmComposeLoop(hStopEvent);
+        if (g_composeEnd == DwmComposeStopped || WaitForSingleObject(hStopEvent, 0) == WAIT_OBJECT_0)
+            break;
+        if (g_composeEnd == DwmComposeNotReady && !Waited)
+        {
+            Waited = TRUE;
+            continue;
+        }
+
+        Mode = DwmGpuAttachAgain(Mode, g_composeEnd == DwmComposeGaveUp);
+        if (Mode == DwmGpuRecoverNever)
+        {
+            if (!DwmWaitForOutputAdapter(hStopEvent))
+                break;
+            Mode = DwmGpuRecoverNative;
+        }
+        DwmGpuComposeUseSoftware(Mode == DwmGpuRecoverSoftware);
+    }
     DwmWindowThreadStop();
     return 0;
 }

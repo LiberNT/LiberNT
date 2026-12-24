@@ -115,6 +115,8 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
     }
     if (Header->Type != NotificationEvent)
         Header->SignalState--;
+    if (Header->Type == MutantObject)
+        ((PKMUTANT)Object)->OwnerThread = KeGetCurrentThread();
     return STATUS_SUCCESS;
 }
 
@@ -141,6 +143,7 @@ BOOLEAN DxgkWaitOutKmdReset(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d) { return FALS
 BOOLEAN DxgkCapsCoreInterfaceVersionAtLeast(ULONG Version, ULONG Level) { return TRUE; }
 VOID DxgkpLoadSourceGamma(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, D3DKMDT_GAMMA_RAMP *Ramp) { }
 UINT DxgkChildIntegratedDisplayOrientation(const ULONG *Uids, const UINT *Orientations, ULONG Count, ULONG Uid) { return 0; }
+VOID DxgkRequestCompositionRefresh(VOID) { }
 BOOLEAN DxgkSyncHasPeriodicFences(VOID) { return FALSE; }
 BOOLEAN DxgkMonitoredInterruptCoreEvaluatesFences(DXGK_INTERRUPT_TYPE Type) { return FALSE; }
 VOID DxgkSyncAdvancePeriodicFences(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source) { }
@@ -430,7 +433,6 @@ static VOID Flip(VOID)
     DxgkpReleasePresentEntry(&Entry);
 }
 
-/* The driver takes the flip and no v-sync ever shows it */
 static VOID FlipIsLost(VOID)
 {
     ULONG Before = Addresses;
@@ -441,8 +443,9 @@ static VOID FlipIsLost(VOID)
     HostSetInterruptTime(KeQueryInterruptTime() + DXGK_MMIO_FLIP_TIMEOUT_100NS);
     if (OtherRuns)
         ResumeOther();
-    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_IO_TIMEOUT, "%s: the lost flip ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_GRAPHICS_PRESENT_OCCLUDED, "%s: the lost flip ends with 0x%08X", Case, FlipStatus);
     HOST_CHECK_MSG(Queue(0)->MmioFault.Status == STATUS_IO_TIMEOUT, "%s: the lost flip leaves the queue open", Case);
+    VSync();
 }
 
 static VOID FlipIsRefused(VOID)
@@ -451,7 +454,7 @@ static VOID FlipIsRefused(VOID)
 
     FlipStatus = STATUS_PENDING;
     RunOther(Flip);
-    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_IO_TIMEOUT, "%s: the refused flip ends with 0x%08X", Case, FlipStatus);
+    HOST_CHECK_MSG(!OtherRuns && FlipStatus == STATUS_GRAPHICS_PRESENT_OCCLUDED, "%s: the refused flip ends with 0x%08X", Case, FlipStatus);
     HOST_CHECK_MSG(Addresses == Before, "%s: the refused flip reaches the driver", Case);
 }
 

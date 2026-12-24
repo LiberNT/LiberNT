@@ -146,6 +146,12 @@ DxgkRegisterWin32kCddInterface(
     else if (Interface->Version ==
              DXGKRNL_WIN32K_CDD_INTERFACE_VERSION_8)
     {
+        RequiredSize = FIELD_OFFSET(DXGKRNL_WIN32K_CDD_INTERFACE,
+                                    QueryWindowScreenRects);
+    }
+    else if (Interface->Version ==
+             DXGKRNL_WIN32K_CDD_INTERFACE_VERSION_9)
+    {
         RequiredSize = sizeof(*Interface);
     }
     else
@@ -320,6 +326,24 @@ DxgkQueryRedirectedBltClient(
     ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
     KeLeaveCriticalRegion();
     return Status;
+}
+
+NTSTATUS
+DxgkQueryWindowScreenRects(
+    _In_ ULONG_PTR WindowHandle,
+    _Out_ RECT *ClientRect,
+    _Out_writes_to_(*RectCount, *RectCount) RECT *Rects,
+    _Inout_ PULONG RectCount)
+{
+    PDXGKENG_QUERY_WINDOW_SCREEN_RECTS Callback;
+
+    KeEnterCriticalRegion();
+    ExfAcquirePushLockShared(&DxgkpWin32kCddInterfaceLock);
+    Callback = DXGKP_WIN32K_CDD_CALLBACK(QueryWindowScreenRects);
+    ExfReleasePushLockShared(&DxgkpWin32kCddInterfaceLock);
+    KeLeaveCriticalRegion();
+
+    return Callback != NULL ? Callback(WindowHandle, ClientRect, Rects, RectCount) : STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
@@ -649,9 +673,11 @@ DxgkpWaitForRedirectionFence(
     for (;;)
     {
         ULONG CompletedFenceId;
+        ULONGLONG Elapsed;
 
         KeClearEvent(&Adapter->FenceProgressEvent);
         DxgkRetireCompletedDmaBuffers(Adapter);
+        Elapsed = KeQueryInterruptTime() - Start100ns;
         CompletedFenceId = (ULONG)InterlockedCompareExchange(
             (volatile LONG *)&Adapter->NodeLastCompletedFenceId[NodeOrdinal],
             0, 0);
@@ -663,7 +689,7 @@ DxgkpWaitForRedirectionFence(
         }
         if (InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
             return STATUS_DEVICE_REMOVED;
-        if (KeQueryInterruptTime() - Start100ns >=
+        if (Elapsed >=
             (ULONGLONG)DXGKP_REDIRECTION_SYNC_TIMEOUT_MS * 10000)
         {
             /* The caller must retain the outstanding fence and avoid

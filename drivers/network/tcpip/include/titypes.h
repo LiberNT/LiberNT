@@ -130,6 +130,7 @@ typedef struct _ADDRESS_FILE {
     UCHAR IpOptionsSize;                  /* Size of IpOptions, a multiple of 4 */
     UCHAR IpOptions[IPv4_MAX_HEADER_SIZE - sizeof(IPv4_HEADER)]; /* IPv4 options of RawIP packets */
     ULONG MulticastInterface;             /* IPv4 address or network-order interface index */
+    ULONG MulticastInterface6;
     UCHAR MulticastTTL;
     BOOLEAN MulticastLoop;
     ULONG UnicastInterface;

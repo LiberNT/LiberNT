@@ -42,6 +42,7 @@
 #include "kawase.h"
 #include "gpublurdamage.h"
 #include "gpurepair.h"
+#include "gpustretch.h"
 #include "gpuscenecache.h"
 #include "gpuquery.h"
 #include "visualtree.h"
@@ -249,6 +250,12 @@ struct Compositor
     /* The primary monitor's part of the canvas, which Window, SwapChain and BackBuffer show. */
     RECT OutputRect;
     WCHAR OutputDevice[CCHDEVICENAME];
+    LONG OutputWidth, OutputHeight;
+    RECT StretchRect;
+    DWORD StretchedOutput;
+    BOOL Stretched;
+    ID3D11RenderTargetView *StretchTarget;
+    Texture StretchedFrame;
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
     ULONG ExtraCount;
     BOOL Registered, Active, FrameValid, WorkPending, Software;
@@ -948,6 +955,26 @@ BOOL HasNativeDriver(const LUID &Luid)
     return Native;
 }
 
+/* A display-only or software adapter names a user mode driver too, but gives the compositor nothing to leave software rendering for. */
+BOOL RendersInHardware(const LUID &Luid)
+{
+    D3DKMT_OPENADAPTERFROMLUID Open = {};
+    Open.AdapterLuid = Luid;
+    if (D3DKMTOpenAdapterFromLuid(&Open) < 0)
+        return FALSE;
+    D3DKMT_ADAPTERTYPE Type = {};
+    D3DKMT_QUERYADAPTERINFO Query = {};
+    Query.hAdapter = Open.hAdapter;
+    Query.Type = KMTQAITYPE_ADAPTERTYPE;
+    Query.pPrivateDriverData = &Type;
+    Query.PrivateDriverDataSize = sizeof(Type);
+    NTSTATUS Status = D3DKMTQueryAdapterInfo(&Query);
+    D3DKMT_CLOSEADAPTER Close = {};
+    Close.hAdapter = Open.hAdapter;
+    D3DKMTCloseAdapter(&Close);
+    return Status >= 0 && Type.RenderSupported && !Type.SoftwareDevice;
+}
+
 BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
 {
     D3DKMT_OPENADAPTERFROMLUID Open = {};
@@ -1117,6 +1144,7 @@ BOOL CheckSharedSurfaceSupport()
 }
 
 static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device **Device, ID3D11DeviceContext **Context);
+static BOOL UseSoftware;
 
 BOOL CreateDevice(IDXGIAdapter1 **Selected)
 {
@@ -1135,8 +1163,8 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
     WCHAR MainDevice[CCHDEVICENAME] = L"";
     QueryMainDisplay(MainDevice);
     LUID Owner;
-    BOOL SkippedOwner = QueryPrimaryOutputAdapter(&Owner) && !HasNativeDriver(Owner);
-    for (ULONG Pass = 0; Pass < 4 && !Success; ++Pass)
+    BOOL SkippedOwner = UseSoftware || (QueryPrimaryOutputAdapter(&Owner) && !HasNativeDriver(Owner));
+    for (ULONG Pass = UseSoftware ? 2 : 0; Pass < 4 && !Success; ++Pass)
     {
         for (ULONG Index = 0; !Success; ++Index)
         {
@@ -1246,6 +1274,8 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
  * frame presented two frames earlier. */
 BOOL BindOutput()
 {
+    Release(State.StretchTarget);
+    State.StretchedFrame.Reset();
     Release(State.BackBuffer);
     Release(State.Mirror);
     Release(State.ScanoutStaging);
@@ -1263,6 +1293,16 @@ BOOL BindOutput()
         if (!Result(State.Device->CreateTexture2D(&Desc, NULL, &State.ScanoutStaging), "CreateTexture2D(main output copy)"))
             return FALSE;
     }
+    if (State.Stretched && State.ScanoutDevice != NULL)
+    {
+        if (!CreateTexture(State.StretchedFrame, State.OutputWidth, State.OutputHeight, TRUE))
+            return FALSE;
+        State.StretchTarget = State.StretchedFrame.Target;
+        State.StretchTarget->AddRef();
+    }
+    else if (State.Stretched && !Result(State.Device->CreateRenderTargetView(State.BackBuffer, NULL, &State.StretchTarget),
+                                        "CreateRenderTargetView(output)"))
+        return FALSE;
     return CreateTexture(State.Canvas, State.Width, State.Height, TRUE);
 }
 
@@ -1292,12 +1332,10 @@ BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, ID3D11Device *Device, HWND Wi
 BOOL CreateSwapChain(IDXGIAdapter1 *Adapter)
 {
     if (State.ScanoutDevice == NULL)
-        return CreateOutputSwapChain(Adapter, State.Device, State.Window, State.OutputRect.right - State.OutputRect.left,
-                                     State.OutputRect.bottom - State.OutputRect.top, &State.SwapChain);
+        return CreateOutputSwapChain(Adapter, State.Device, State.Window, State.OutputWidth, State.OutputHeight, &State.SwapChain);
     assert(State.ScanoutAdapter != NULL);
-    BOOL Success = CreateOutputSwapChain(State.ScanoutAdapter, State.ScanoutDevice, State.Window,
-                                         State.OutputRect.right - State.OutputRect.left,
-                                         State.OutputRect.bottom - State.OutputRect.top, &State.SwapChain);
+    BOOL Success = CreateOutputSwapChain(State.ScanoutAdapter, State.ScanoutDevice, State.Window, State.OutputWidth,
+                                         State.OutputHeight, &State.SwapChain);
     Release(State.ScanoutAdapter);
     return Success;
 }
@@ -1410,6 +1448,24 @@ static void ReadMonitorLayout(MonitorLayout &Layout)
     for (ULONG Index = 0; Index < Scan.Count; ++Index)
         if (!(Scan.Found[Index].dwFlags & MONITORINFOF_PRIMARY))
             AddLayoutMonitor(Layout, Scan.Found[Index], OriginX, OriginY);
+}
+
+static void PlaceOutput(MonitorLayout &Layout)
+{
+    const DWORD Stretched = (DWORD)NtUserCallOneParam(0, DWM_ROUTINE_STRETCHEDOUTPUT);
+    RECT &Primary = Layout.Screen[0];
+
+    ReadMonitorLayout(Layout);
+    State.OutputRect = Layout.Canvas[0];
+    State.StretchedOutput = Stretched;
+    State.Stretched = Stretched != 0 && Layout.Count == 1 &&
+                      (LOWORD(Stretched) != Primary.right - Primary.left || HIWORD(Stretched) != Primary.bottom - Primary.top);
+    if (State.Stretched)
+        SetRect(&Primary, 0, 0, LOWORD(Stretched), HIWORD(Stretched));
+    State.OutputWidth = Primary.right - Primary.left;
+    State.OutputHeight = Primary.bottom - Primary.top;
+    State.StretchRect = DwmGpuStretchRect(State.OutputWidth, State.OutputHeight, State.OutputRect.right - State.OutputRect.left,
+                                          State.OutputRect.bottom - State.OutputRect.top);
 }
 
 static void DestroyExtraOutput(ULONG Index)
@@ -3036,10 +3092,9 @@ DwmD3dInitialize(LONG Width, LONG Height)
     State.Width = Width;
     State.Height = Height;
     MonitorLayout Layout;
-    ReadMonitorLayout(Layout);
+    PlaceOutput(Layout);
     const RECT &Primary = Layout.Screen[0];
-    const LONG OutputWidth = Primary.right - Primary.left, OutputHeight = Primary.bottom - Primary.top;
-    State.OutputRect = Layout.Canvas[0];
+    const LONG OutputWidth = State.OutputWidth, OutputHeight = State.OutputHeight;
     lstrcpynW(State.OutputDevice, Layout.Device[0], ARRAYSIZE(State.OutputDevice));
     DWM_GPU_OUTPUT Output = {};
     Output.StructSize = sizeof(Output);
@@ -3093,6 +3148,8 @@ DwmD3dInitialize(LONG Width, LONG Height)
 }
 
 BOOL DwmD3dIsActive(void) { return State.Active; }
+void DwmD3dUseSoftware(BOOL Software) { UseSoftware = Software; }
+BOOL DwmD3dOutputAdapter(LUID *Adapter) { return QueryPrimaryOutputAdapter(Adapter); }
 const char *DwmD3dRendererName(void) { return State.Active ? State.Renderer : NULL; }
 
 static void ReleaseSessionResources(void)
@@ -3123,6 +3180,8 @@ static void ReleaseSessionResources(void)
     State.PointerInvert.Reset();
     Release(State.Mirror);
     Release(State.ScanoutStaging);
+    Release(State.StretchTarget);
+    State.StretchedFrame.Reset();
     Release(State.BackBuffer);
 }
 
@@ -3328,7 +3387,8 @@ DwmD3dResize(LONG Width, LONG Height)
 {
     if (!State.Active || Width <= 0 || Height <= 0 || !ScansOutPrimaryOutput(State.OutputAdapterLuid))
         return FALSE;
-    if (LayoutKept(Width, Height))
+    if (LayoutKept(Width, Height) &&
+        (DWORD)NtUserCallOneParam(0, DWM_ROUTINE_STRETCHEDOUTPUT) == State.StretchedOutput)
         return TRUE;
 
     FinishGpuReads();
@@ -3344,10 +3404,9 @@ DwmD3dResize(LONG Width, LONG Height)
     State.Width = Width;
     State.Height = Height;
     MonitorLayout Layout;
-    ReadMonitorLayout(Layout);
+    PlaceOutput(Layout);
     const RECT &Primary = Layout.Screen[0];
-    const LONG OutputWidth = Primary.right - Primary.left, OutputHeight = Primary.bottom - Primary.top;
-    State.OutputRect = Layout.Canvas[0];
+    const LONG OutputWidth = State.OutputWidth, OutputHeight = State.OutputHeight;
     lstrcpynW(State.OutputDevice, Layout.Device[0], ARRAYSIZE(State.OutputDevice));
 
     /* The output is claimed for one size: give the claim up and take it again for the new one. */
@@ -3622,7 +3681,7 @@ static void
 SelectOverlays(void)
 {
     State.OverlayCount = 0;
-    if (State.OverlayChain == NULL || !State.SceneCurrent || State.OverlayFailures >= 3)
+    if (State.OverlayChain == NULL || State.Stretched || !State.SceneCurrent || State.OverlayFailures >= 3)
         return;
     for (ULONG Index = 0; Index < State.Scene.Count; ++Index)
     {
@@ -5469,6 +5528,35 @@ static BOOL CopyExtraOutput(ExtraOutput &Output)
     return TRUE;
 }
 
+static BOOL StretchOutput(void)
+{
+    static const FLOAT Black[4] = {0, 0, 0, 1};
+    Texture Target = {};
+    Constants Data = {};
+
+    assert(State.StretchTarget != NULL);
+    assert(State.Canvas.View != NULL);
+    Target.Target = State.StretchTarget;
+    Target.Width = State.OutputWidth;
+    Target.Height = State.OutputHeight;
+    State.Context->ClearRenderTargetView(State.StretchTarget, Black);
+    SetRectangle(Data, State.StretchRect.left, State.StretchRect.top, State.StretchRect.right, State.StretchRect.bottom);
+    SetSampleExtent(Data, State.Canvas, State.Canvas.Width, State.Canvas.Height);
+    Data.SourceSize[2] = 1.0f;
+    if (!Draw(Target, BlurCopy, State.StretchRect, Data, State.Canvas.View))
+        return FALSE;
+    if (State.ScanoutDevice == NULL)
+        return TRUE;
+    RECT Whole;
+    DWM_REPAIR_SET Copy;
+    SetRect(&Whole, 0, 0, State.OutputWidth, State.OutputHeight);
+    Copy.Count = 0;
+    DwmRepairAdd(&Copy, Whole);
+    UnbindTextures();
+    return CopyBlocksThroughStaging(State.ScanoutStaging, State.ScanoutContext, State.BackBuffer, Whole, Copy,
+                                    State.StretchedFrame.Resource);
+}
+
 /* This frame's repair in an output's coordinates. */
 static void OutputDamage(const RECT &Output, DWM_REPAIR_SET &Damage)
 {
@@ -5513,7 +5601,12 @@ DwmD3dEnd(void)
     if (!State.Active)
         return DWM_GPU_FAILED;
     UnbindTextures();
-    if (State.ScanoutDevice == NULL)
+    if (State.Stretched)
+    {
+        if (!StretchOutput())
+            return DWM_GPU_FAILED;
+    }
+    else if (State.ScanoutDevice == NULL)
         CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
     else if (!CopyThroughStaging(State.ScanoutStaging, State.ScanoutContext, State.BackBuffer, State.OutputRect,
                                  State.PresentedBuffers))
@@ -5525,8 +5618,15 @@ DwmD3dEnd(void)
             return DWM_GPU_FAILED;
     }
     State.WorkPending = TRUE;
-    DWM_REPAIR_SET Damage;
-    OutputDamage(State.OutputRect, Damage);
+    DWM_REPAIR_SET Damage = {};
+    /* A present without dirty rectangles would become a flip, which a software renderer cannot do. */
+    if (State.Stretched)
+    {
+        RECT Output = {0, 0, State.OutputWidth, State.OutputHeight};
+        DwmRepairAdd(&Damage, Output);
+    }
+    else
+        OutputDamage(State.OutputRect, Damage);
     DXGI_PRESENT_PARAMETERS Present = {};
     Present.DirtyRectsCount = Damage.Count;
     Present.pDirtyRects = Damage.Parts;
@@ -5599,6 +5699,8 @@ DwmD3dEnd(void)
             State.PreviousOverlays[Index] = State.Overlays[Index].Client;
     }
     BOOL Finished = FinishGpuReads();
+    if (Finished && Status == DXGI_ERROR_WAS_STILL_DRAWING)
+        return DwmD3dRetry();
     if (!Finished || !Result(Status, "Present1"))
         return DWM_GPU_FAILED;
     if (Status == DXGI_STATUS_OCCLUDED)
@@ -5641,7 +5743,8 @@ DwmD3dOutputMoved(void)
         return FALSE;
     if (!ScansOutPrimaryOutput(State.OutputAdapterLuid) || !LayoutKept(State.Width, State.Height))
         return TRUE;
-    return State.Software && HasNativeDriver(State.OutputAdapterLuid);
+    return State.Software && !UseSoftware && HasNativeDriver(State.OutputAdapterLuid) &&
+           RendersInHardware(State.OutputAdapterLuid);
 }
 
 DWM_GPU_RESULT

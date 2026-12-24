@@ -215,7 +215,7 @@ static HRESULT DSOUND_PrimaryOpen(DirectSoundDevice *device, WAVEFORMATEX *wfx, 
 
     TRACE("(%p)\n", device);
 
-    new_buflen = device->buflen;
+    new_buflen = ds_hel_buflen;
     new_buflen -= new_buflen % wfx->nBlockAlign;
 
     /* reallocate emulated primary buffer */

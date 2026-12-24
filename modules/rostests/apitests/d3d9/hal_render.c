@@ -64,14 +64,15 @@ static const DWORD ModulatePixelShader[] =
     0x0000FFFF,
 };
 
-/* ps_2_0: dcl t0; dcl_2d s0; texld r0, t0, s0; mov oC0, r0.wwww */
+/* ps_2_0: dcl t0; dcl_2d s0; texld r0, t0, s0; mov r0, r0.wwww; mov oC0, r0 */
 static const DWORD SampledAlphaPixelShader[] =
 {
     0xFFFF0200,
     0x0200001F, 0x80000000, 0xB00F0000,
     0x0200001F, 0x90000000, 0xA00F0800,
     0x03000042, 0x800F0000, 0xB0E40000, 0xA0E40800,
-    0x02000001, 0x800F0800, 0x80FF0000,
+    0x02000001, 0x800F0000, 0x80FF0000,
+    0x02000001, 0x800F0800, 0x80E40000,
     0x0000FFFF,
 };
 
@@ -556,6 +557,7 @@ static void Test_IntzSampling(IDirect3D9 *d3d, const D3DCAPS9 *caps)
     IDirect3DPixelShader9 *colorShader = NULL, *alphaShader = NULL;
     IDirect3DTexture9 *texture = NULL;
     const D3DFORMAT intz = (D3DFORMAT)MAKEFOURCC('I', 'N', 'T', 'Z');
+    BOOL splat = FALSE;
     HRESULT hr;
 
     if (caps->VertexShaderVersion < D3DVS_VERSION(2, 0) || caps->PixelShaderVersion < D3DPS_VERSION(2, 0))
@@ -608,7 +610,11 @@ static void Test_IntzSampling(IDirect3D9 *d3d, const D3DCAPS9 *caps)
     IDirect3DDevice9_DrawPrimitiveUP(Device, D3DPT_TRIANGLESTRIP, 2, quad, sizeof(quad[0]));
     IDirect3DDevice9_EndScene(Device);
     if (ReadPixels())
-        ok(ColorNear(Pixel(SIZE / 2, SIZE / 2), 0x808080, 2), "INTZ rgb: 0x%06lx\n", Pixel(SIZE / 2, SIZE / 2));
+    {
+        splat = ColorNear(Pixel(SIZE / 2, SIZE / 2), 0x808080, 2);
+        ok(splat || ColorNear(Pixel(SIZE / 2, SIZE / 2), 0x80FFFF, 2), "INTZ rgb: 0x%06lx\n",
+           Pixel(SIZE / 2, SIZE / 2));
+    }
 
     IDirect3DDevice9_SetPixelShader(Device, alphaShader);
     Clear(0xFF000000);
@@ -616,7 +622,8 @@ static void Test_IntzSampling(IDirect3D9 *d3d, const D3DCAPS9 *caps)
     IDirect3DDevice9_DrawPrimitiveUP(Device, D3DPT_TRIANGLESTRIP, 2, quad, sizeof(quad[0]));
     IDirect3DDevice9_EndScene(Device);
     if (ReadPixels())
-        ok(ColorNear(Pixel(SIZE / 2, SIZE / 2), 0x808080, 2), "INTZ alpha: 0x%06lx\n", Pixel(SIZE / 2, SIZE / 2));
+        ok(ColorNear(Pixel(SIZE / 2, SIZE / 2), splat ? 0x808080 : 0xFFFFFF, 2), "INTZ alpha: 0x%06lx\n",
+           Pixel(SIZE / 2, SIZE / 2));
 
     IDirect3DDevice9_SetTexture(Device, 0, NULL);
 

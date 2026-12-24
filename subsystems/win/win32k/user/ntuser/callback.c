@@ -778,6 +778,7 @@ co_IntCallHookProc(INT HookId,
       // Fix symptom for CORE-10549.
    }
    Extra = (PCHAR) Common + sizeof(HOOKPROC_CALLBACK_ARGUMENTS);
+   ASSERT(lParam != 0 || !IntHookTakesStructure(HookId, Code));
 
    switch(HookId)
    {

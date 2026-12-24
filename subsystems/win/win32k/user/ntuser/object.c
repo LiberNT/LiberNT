@@ -86,7 +86,7 @@ static PVOID AllocDeskThreadObject(
     return ObjHead;
 }
 
-static void FreeDeskThreadObject(
+void FreeDeskThreadObject(
     _In_ PVOID Object)
 {
     PTHRDESKHEAD ObjHead = (PTHRDESKHEAD)Object;
@@ -260,7 +260,7 @@ static const struct
     { AllocDeskProcObject,      UserDestroyMenuObject,      FreeDeskProcObject },   /* TYPE_MENU */
     { AllocProcMarkObject,      IntDestroyCurIconObject,    FreeCurIconObject },    /* TYPE_CURSOR */
     { AllocSysObject,           /*UserSetWindowPosCleanup*/NULL, FreeSysObject },   /* TYPE_SETWINDOWPOS */
-    { AllocDeskThreadObject,    IntRemoveHook,              FreeDeskThreadObject }, /* TYPE_HOOK */
+    { AllocDeskThreadObject,    IntRemoveHook,              IntFreeHook },          /* TYPE_HOOK */
     { AllocSysObjectCB,         /*UserClipDataCleanup*/NULL,FreeSysObjectCB },      /* TYPE_CLIPDATA */
     { AllocDeskProcObject,      DestroyCallProc,            FreeDeskProcObject },   /* TYPE_CALLPROC */
     { AllocProcMarkObject,      UserDestroyAccelTable,      FreeProcMarkObject },   /* TYPE_ACCELTABLE */

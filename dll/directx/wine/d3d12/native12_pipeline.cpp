@@ -426,7 +426,9 @@ static BOOL CALLBACK Native12LoadDxilconv(INIT_ONCE *, void *, void **)
     if (module)
         Native12DxilconvCreate = reinterpret_cast<HRESULT (WINAPI *)(REFCLSID, REFIID, void **)>(
                 GetProcAddress(module, "DxcCreateInstance"));
-    TRACE("dxilconv %p, DxcCreateInstance %p.\n", module, Native12DxilconvCreate);
+    if (!Native12DxilconvCreate)
+        ERR("dxilconv.dll is missing or damaged (module %p, error %lu): Direct3D 7 and 8 games will not draw.\n",
+                module, GetLastError());
     return TRUE;
 }
 
@@ -521,7 +523,7 @@ struct Native12ShaderCode
         hr = converter->Convert(bytecode.pShaderBytecode, static_cast<UINT32>(bytecode.BytecodeLength), NULL,
                 &converted, &converted_size, &diagnostics);
         converter->Release();
-        if (FAILED(hr)) WARN("DXBC to DXIL conversion failed, hr %#lx, %s.\n", hr, debugstr_w(diagnostics));
+        if (FAILED(hr)) ERR("DXBC to DXIL conversion failed, hr %#lx, %s.\n", hr, debugstr_w(diagnostics));
         if (diagnostics) CoTaskMemFree(diagnostics);
         if (FAILED(hr)) return hr;
 

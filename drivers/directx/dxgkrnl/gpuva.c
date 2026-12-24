@@ -2286,8 +2286,8 @@ GpuVaExecutePageTableBatch(
     ULONG Index;
     D3DKMT_HANDLE SyncObject = Signal != NULL ? Signal->SyncObject : 0;
     ULONGLONG FenceValue = 0;
-    BOOLEAN SignalQueued;
-    NTSTATUS Status;
+    BOOLEAN SignalQueued = FALSE;
+    NTSTATUS Status = STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
 
     PAGED_CODE();
     ASSERT(*TransactionHeld);
@@ -2323,21 +2323,26 @@ GpuVaExecutePageTableBatch(
                                         Signal != NULL ? Signal->Device : NULL,
                                         &FenceId,
                                         NULL);
-        if (!NT_SUCCESS(Status))
+        if (NT_SUCCESS(Status))
+            SignalQueued = FenceId != 0;
+        else if (Status != STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER || UpdateCount <= 1)
             return Status;
-        SignalQueued = FenceId != 0;
+        else
+            ChunkLimit = UpdateCount / 2;
     }
-    else
+    if (!NT_SUCCESS(Status))
     {
+        ASSERT(ChunkLimit != 0 && ChunkLimit < UpdateCount);
+        FenceId = 0;
         Chunk = ExAllocatePoolWithTag(NonPagedPool, (SIZE_T)(ChunkLimit + 1) * sizeof(*Chunk), TAG_DXGK_GPUVA_PT);
         if (Chunk == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
 
-        SignalQueued = FALSE;
-        for (Index = 0; Index < UpdateCount; Index += ChunkLimit)
+        for (Index = 0; Index < UpdateCount;)
         {
-            ULONG Count = min(ChunkLimit, UpdateCount - Index);
-            BOOLEAN Last = Index + Count == UpdateCount;
+            ULONG Updates = min(ChunkLimit, UpdateCount - Index);
+            ULONG Count = Updates;
+            BOOLEAN Last = Index + Updates == UpdateCount;
 
             RtlCopyMemory(Chunk, &Operations[Index], (SIZE_T)Count * sizeof(*Chunk));
             if (Flush != NULL)
@@ -2353,8 +2358,15 @@ GpuVaExecutePageTableBatch(
                                             Last && Signal != NULL ? Signal->Device : NULL,
                                             &ChunkFenceId,
                                             NULL);
+            /* The build fails before the packet is queued, so a chunk that outgrew the buffer is retried in halves. */
+            if (Status == STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER && Updates > 1)
+            {
+                ChunkLimit = Updates / 2;
+                continue;
+            }
             if (!NT_SUCCESS(Status))
                 break;
+            Index += Updates;
             SignalQueued = ChunkFenceId != 0;
             if (SignalQueued)
                 FenceId = ChunkFenceId;
@@ -4096,8 +4108,11 @@ DxgkGpuVaCreateProcess(
         CreateArgs.NumPasid     = 0;
         CreateArgs.pPasid       = NULL;
 
-        if (!DxgkAcquireKmdCall(Adapter))
-            return STATUS_DELETE_PENDING;
+        while (!DxgkAcquireKmdCall(Adapter))
+        {
+            if (SystemProcess || GdiProcess || !DxgkpWaitOutKmdReset(Adapter, NULL))
+                return STATUS_DELETE_PENDING;
+        }
         Status = DXGK_CB_FULL(Adapter, DxgkDdiCreateProcess)(
                      Adapter->MiniportDeviceContext,
                      &CreateArgs);

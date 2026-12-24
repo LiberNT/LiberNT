@@ -7908,26 +7908,9 @@ DxgkSetDisplayMode(
                   Allocation->SegmentId,
                   PrimaryAddress.QuadPart);
 
-    if (!DxgkAcquireKmdCall(Adapter))
-    {
-        Status = STATUS_DELETE_PENDING;
-        goto Cleanup;
-    }
-    Status = DXGK_CB_FULL(Adapter, DxgkDdiSetVidPnSourceAddress)(Adapter->MiniportDeviceContext, SetSourceAddress);
-    DxgkReleaseKmdCall(Adapter);
+    Status = DxgkPresentSetModeScanout(Adapter, Allocation, SetSourceAddress);
     ExFreePoolWithTag(SetSourceAddress, TAG_DXGK_VIDPN);
     SetSourceAddress = NULL;
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    if (DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL && DxgkAcquireKmdCall(Adapter))
-    {
-        DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
-        Visibility.VidPnSourceId = VidPnSourceId;
-        Visibility.Visible = TRUE;
-        DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility)(Adapter->MiniportDeviceContext, &Visibility);
-        DxgkReleaseKmdCall(Adapter);
-    }
 
 Cleanup:
     if (SetSourceAddress != NULL)
@@ -10038,7 +10021,7 @@ DxgkVidPnSetVideoMode(
                                                     DxgkVidPnCoreDesktopSurfaceFormat(Entry->Mode.Format));
     }
     if (NT_SUCCESS(Status) && SwitchPrimary)
-        Status = DxgkPresentApplyPendingModeChange(Adapter, Cache->SourceId);
+        Status = DxgkpDisplayScanOutSwitchedPrimaryLocked(Adapter, Cache->SourceId);
     if (NT_SUCCESS(Status))
     {
         LONG64 CacheGeneration = Cache->HotPlugGeneration;
@@ -10073,7 +10056,7 @@ DxgkVidPnSetVideoMode(
             Adapter->SharedPrimaryAllocationHandle != NULL &&
             Adapter->SharedPrimaryWidth == OldWidth && Adapter->SharedPrimaryHeight == OldHeight)
         {
-            RollbackStatus = DxgkPresentApplyPendingModeChange(Adapter, Cache->SourceId);
+            RollbackStatus = DxgkpDisplayScanOutSwitchedPrimaryLocked(Adapter, Cache->SourceId);
         }
         if (!NT_SUCCESS(RollbackStatus) || !RollbackResult.VidPnCommitted ||
             RollbackResult.CommittedWidth != OldWidth || RollbackResult.CommittedHeight != OldHeight)
@@ -10101,6 +10084,7 @@ DxgkVidPnSetVideoMode(
     }
     if (SwitchPrimary)
     {
+        (VOID)DxgkpWaitForVerticalBlank(Adapter, NULL, Cache->SourceId, 0, NULL);
         DxgkpDestroyParkedSharedPrimaryLocked(Adapter, &ParkedPrimary, TRUE);
     }
     /* What the other sources list depends on the mode of this one */

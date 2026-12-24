@@ -695,6 +695,7 @@ IopPickBootSetting(
             if (Partial->Type == Requirement->Type &&
                 Partial->u.Generic.Length == Requirement->u.Generic.Length &&
                 Start >= (ULONGLONG)Requirement->u.Generic.MinimumAddress.QuadPart &&
+                Start <= (ULONGLONG)Descriptor->u.Generic.Start.QuadPart &&
                 (Start % Alignment) == 0 &&
                 IopRangeFits(Start,
                              Requirement->u.Generic.Length,
@@ -872,7 +873,8 @@ IopSearchInsideWindows(
     Minimum = (ULONGLONG)Requirement->u.Generic.MinimumAddress.QuadPart;
     Maximum = (ULONGLONG)Requirement->u.Generic.MaximumAddress.QuadPart;
 
-    for (Pass = 0; Pass < 2; Pass++)
+    for (Pass = DeviceNode->BootResources && Requirement->Type != CmResourceTypeMemoryLarge ? 0 : 1;
+         Pass <= 2; Pass++)
     {
         for (Index = 0; Index < WindowCount; Index++)
         {
@@ -887,7 +889,7 @@ IopSearchInsideWindows(
                                            (Window->Flags & CM_RESOURCE_MEMORY_PREFETCHABLE));
             if (WindowPrefetchable && !Prefetchable)
                 continue;
-            if ((Pass == 0) != (WindowPrefetchable == Prefetchable))
+            if (Pass != 0 && (Pass == 1) != (WindowPrefetchable == Prefetchable))
                 continue;
             if (!IopWindowBounds(Window, &First, &Last))
                 continue;
@@ -904,7 +906,12 @@ IopSearchInsideWindows(
             if (!NT_SUCCESS(IopDescribeFromRequirement(&Clamped, Descriptor)))
                 continue;
 
-            if (IopSearchDownward(&Clamped, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
+            if (Pass == 0)
+            {
+                if (IopPickBootSetting(&Clamped, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
+                    return STATUS_SUCCESS;
+            }
+            else if (IopSearchDownward(&Clamped, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
                 return STATUS_SUCCESS;
         }
     }
@@ -961,13 +968,6 @@ IopPickOneDescriptor(
         return STATUS_SUCCESS;
     }
 
-    /* TODO: a boot setting outside the windows of the bus above the device is still taken when it is free */
-    if (DeviceNode != NULL &&
-        IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
-    {
-        return STATUS_SUCCESS;
-    }
-
     if (DeviceNode != NULL &&
         (Requirement->Type == CmResourceTypeMemory ||
          Requirement->Type == CmResourceTypeMemoryLarge ||
@@ -982,6 +982,12 @@ IopPickOneDescriptor(
             if (!NT_SUCCESS(Status))
                 IopReportNoSetting(Requirement, DeviceNode);
             return Status;
+        }
+
+        if (Requirement->Type != CmResourceTypeMemoryLarge &&
+            IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
+        {
+            return STATUS_SUCCESS;
         }
     }
 

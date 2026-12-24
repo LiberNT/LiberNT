@@ -38,6 +38,10 @@ typedef enum _UNKNOWN_LOCALE_VALUE
 #define UNKNOWN_LOCALE_TEXT_LENGTH      (LOCALE_NAME_MAX_LENGTH + 32)
 
 BOOL
+HasLocaleData(
+    _In_ PCWSTR Name);
+
+BOOL
 ParseUnknownLocaleName(
     _In_ PCWSTR Name,
     _Out_ PUNKNOWN_LOCALE Locale);

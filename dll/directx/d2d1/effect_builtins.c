@@ -21,6 +21,191 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d2d);
 
+#define AFFINETRANSFORM_INTERPOLATION_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Nearest neighbor' index='0'/>" \
+    L"<Field name='Linear' index='1'/>" \
+    L"<Field name='Cubic' index='2'/>" \
+    L"<Field name='Multi sample linear' index='3'/>" \
+    L"<Field name='Anisotropic' index='4'/>" \
+    L"<Field name='High quality cubic' index='5'/>" \
+    L"</Fields>"
+
+#define BORDER_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Soft' index='0'/>" \
+    L"<Field name='Hard' index='1'/>" \
+    L"</Fields>"
+
+#define PERSPECTIVETRANSFORM_INTERPOLATION_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Nearest neighbor' index='0'/>" \
+    L"<Field name='Linear' index='1'/>" \
+    L"<Field name='Cubic' index='2'/>" \
+    L"<Field name='Multi sample linear' index='3'/>" \
+    L"<Field name='Anisotropic' index='4'/>" \
+    L"</Fields>"
+
+#define COMPOSITE_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Source over' index='0'/>" \
+    L"<Field name='Destination over' index='1'/>" \
+    L"<Field name='Source in' index='2'/>" \
+    L"<Field name='Destination in' index='3'/>" \
+    L"<Field name='Source out' index='4'/>" \
+    L"<Field name='Destination out' index='5'/>" \
+    L"<Field name='Source atop' index='6'/>" \
+    L"<Field name='Destination atop' index='7'/>" \
+    L"<Field name='Xor' index='8'/>" \
+    L"<Field name='Plus' index='9'/>" \
+    L"<Field name='Source copy' index='10'/>" \
+    L"<Field name='Bounded source copy' index='11'/>" \
+    L"<Field name='Mask invert' index='12'/>" \
+    L"</Fields>"
+
+#define SHADOW_OPTIMIZATION_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Speed' index='0'/>" \
+    L"<Field name='Balanced' index='1'/>" \
+    L"<Field name='Quality' index='2'/>" \
+    L"</Fields>"
+
+#define COLORMATRIX_ALPHA_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Premultiplied' index='1'/>" \
+    L"<Field name='Straight' index='2'/>" \
+    L"</Fields>"
+
+#define GAUSSIANBLUR_OPTIMIZATION_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Speed' index='0'/>" \
+    L"<Field name='Balanced' index='1'/>" \
+    L"<Field name='Quality' index='2'/>" \
+    L"</Fields>"
+
+#define POINTSPECULAR_SCALE_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Nearest neighbor' index='0'/>" \
+    L"<Field name='Linear' index='1'/>" \
+    L"<Field name='Cubic' index='2'/>" \
+    L"<Field name='Multi sample linear' index='3'/>" \
+    L"<Field name='Anisotropic' index='4'/>" \
+    L"<Field name='High quality cubic' index='5'/>" \
+    L"</Fields>"
+
+#define BLEND_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Multiply' index='0'/>" \
+    L"<Field name='Screen' index='1'/>" \
+    L"<Field name='Darken' index='2'/>" \
+    L"<Field name='Lighten' index='3'/>" \
+    L"<Field name='Dissolve' index='4'/>" \
+    L"<Field name='Color burn' index='5'/>" \
+    L"<Field name='Linear burn' index='6'/>" \
+    L"<Field name='Darker color' index='7'/>" \
+    L"<Field name='Lighter color' index='8'/>" \
+    L"<Field name='Color dodge' index='9'/>" \
+    L"<Field name='Linear dodge' index='10'/>" \
+    L"<Field name='Overlay' index='11'/>" \
+    L"<Field name='Soft light' index='12'/>" \
+    L"<Field name='Hard light' index='13'/>" \
+    L"<Field name='Vivid light' index='14'/>" \
+    L"<Field name='Linear light' index='15'/>" \
+    L"<Field name='Pin light' index='16'/>" \
+    L"<Field name='Hard mix' index='17'/>" \
+    L"<Field name='Difference' index='18'/>" \
+    L"<Field name='Exclusion' index='19'/>" \
+    L"<Field name='Hue' index='20'/>" \
+    L"<Field name='Saturation' index='21'/>" \
+    L"<Field name='Color' index='22'/>" \
+    L"<Field name='Luminosity' index='23'/>" \
+    L"<Field name='Subtract' index='24'/>" \
+    L"<Field name='Division' index='25'/>" \
+    L"</Fields>"
+
+#define DIRECTIONALBLUR_OPTIMIZATION_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Speed' index='0'/>" \
+    L"<Field name='Balanced' index='1'/>" \
+    L"<Field name='Quality' index='2'/>" \
+    L"</Fields>"
+
+#define CHANNEL_SELECTOR_FIELDS \
+    L"<Fields>" \
+    L"<Field name='R' index='0'/>" \
+    L"<Field name='G' index='1'/>" \
+    L"<Field name='B' index='2'/>" \
+    L"<Field name='A' index='3'/>" \
+    L"</Fields>"
+
+#define COLORMANAGEMENT_RENDERING_INTENT_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Perceptual' index='0'/>" \
+    L"<Field name='Relative colorimetric' index='1'/>" \
+    L"<Field name='Saturation' index='2'/>" \
+    L"<Field name='Absolute colorimetric' index='3'/>" \
+    L"</Fields>"
+
+#define COLORMANAGEMENT_ALPHA_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Premultiplied' index='1'/>" \
+    L"<Field name='Straight' index='2'/>" \
+    L"</Fields>"
+
+#define COLORMANAGEMENT_QUALITY_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Proof' index='0'/>" \
+    L"<Field name='Normal' index='1'/>" \
+    L"<Field name='Best' index='2'/>" \
+    L"</Fields>"
+
+#define CONVOLVEMATRIX_SCALE_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Nearest neighbor' index='0'/>" \
+    L"<Field name='Linear' index='1'/>" \
+    L"<Field name='Cubic' index='2'/>" \
+    L"<Field name='Multi sample linear' index='3'/>" \
+    L"<Field name='Anisotropic' index='4'/>" \
+    L"<Field name='High quality cubic' index='5'/>" \
+    L"</Fields>"
+
+#define SCALE_INTERPOLATION_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Nearest neighbor' index='0'/>" \
+    L"<Field name='Linear' index='1'/>" \
+    L"<Field name='Cubic' index='2'/>" \
+    L"<Field name='Multi sample linear' index='3'/>" \
+    L"<Field name='Anisotropic' index='4'/>" \
+    L"<Field name='High quality cubic' index='5'/>" \
+    L"</Fields>"
+
+#define BITMAPSOURCE_INTERPOLATION_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Nearest neighbor' index='0'/>" \
+    L"<Field name='Linear' index='1'/>" \
+    L"<Field name='Cubic' index='2'/>" \
+    L"<Field name='Fant' index='6'/>" \
+    L"<Field name='Mipmap linear' index='7'/>" \
+    L"</Fields>"
+
+#define BITMAPSOURCE_ALPHA_MODE_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Premultiplied' index='1'/>" \
+    L"<Field name='Straight' index='2'/>" \
+    L"</Fields>"
+
+#define BITMAPSOURCE_ORIENTATION_FIELDS \
+    L"<Fields>" \
+    L"<Field name='Default' index='1'/>" \
+    L"<Field name='Flip horizontal' index='2'/>" \
+    L"<Field name='Rotate clockwise180' index='3'/>" \
+    L"<Field name='Rotate clockwise180 flip horizontal' index='4'/>" \
+    L"<Field name='Rotate clockwise270 flip horizontal' index='5'/>" \
+    L"<Field name='Rotate clockwise90' index='6'/>" \
+    L"<Field name='Rotate clockwise90 flip horizontal' index='7'/>" \
+    L"<Field name='Rotate clockwise270' index='8'/>" \
+    L"</Fields>"
+
 static inline struct d2d_effect_impl *impl_from_ID2D1EffectImpl(ID2D1EffectImpl *iface)
 {
     return CONTAINING_RECORD(iface, struct d2d_effect_impl, ID2D1EffectImpl_iface);
@@ -192,8 +377,8 @@ L"<?xml version='1.0'?>                                                      \
     <Inputs>                                                                 \
       <Input name='Source'/>                                                 \
     </Inputs>                                                                \
-    <Property name='InterpolationMode' type='enum' />                        \
-    <Property name='BorderMode' type='enum' />                               \
+    <Property name='InterpolationMode' type='enum'>" AFFINETRANSFORM_INTERPOLATION_MODE_FIELDS L"</Property> \
+    <Property name='BorderMode' type='enum'>" BORDER_MODE_FIELDS L"</Property> \
     <Property name='TransformMatrix' type='matrix3x2' />                     \
     <Property name='Sharpness' type='float' />                               \
   </Effect>";
@@ -240,8 +425,8 @@ L"<?xml version='1.0'?>                                                         
     <Inputs>                                                                      \
       <Input name='Source'/>                                                      \
     </Inputs>                                                                     \
-    <Property name='InterpolationMode' type='enum' />                             \
-    <Property name='BorderMode' type='enum' />                                    \
+    <Property name='InterpolationMode' type='enum'>" PERSPECTIVETRANSFORM_INTERPOLATION_MODE_FIELDS L"</Property> \
+    <Property name='BorderMode' type='enum'>" BORDER_MODE_FIELDS L"</Property> \
     <Property name='Depth' type='float' />                                        \
     <Property name='PerspectiveOrigin' type='vector2' />                          \
     <Property name='LocalOffset' type='vector3' />                                \
@@ -305,7 +490,7 @@ L"<?xml version='1.0'?>                                                   \
       <Input name='Source1'/>                                             \
       <Input name='Source2'/>                                             \
     </Inputs>                                                             \
-    <Property name='Mode' type='enum' />                                  \
+    <Property name='Mode' type='enum'>" COMPOSITE_MODE_FIELDS L"</Property> \
   </Effect>";
 
 struct composite_properties
@@ -340,7 +525,7 @@ L"<?xml version='1.0'?>                                                   \
       <Input name='Source'/>                                              \
     </Inputs>                                                             \
     <Property name='Rect' type='vector4' />                               \
-    <Property name='BorderMode' type='enum' />                            \
+    <Property name='BorderMode' type='enum'>" BORDER_MODE_FIELDS L"</Property> \
   </Effect>";
 
 struct crop_properties
@@ -380,7 +565,7 @@ L"<?xml version='1.0'?>                                                   \
     </Inputs>                                                             \
     <Property name='BlurStandardDeviation' type='float' />                \
     <Property name='Color' type='vector4' />                              \
-    <Property name='Optimization' type='enum' />                          \
+    <Property name='Optimization' type='enum'>" SHADOW_OPTIMIZATION_FIELDS L"</Property> \
   </Effect>";
 
 struct shadow_properties
@@ -440,7 +625,7 @@ L"<?xml version='1.0'?>                                                   \
       <Input name='Source'/>                                              \
     </Inputs>                                                             \
     <Property name='ColorMatrix' type='matrix5x4' />                      \
-    <Property name='AlphaMode' type='enum' />                             \
+    <Property name='AlphaMode' type='enum'>" COLORMATRIX_ALPHA_MODE_FIELDS L"</Property> \
     <Property name='ClampOutput' type='bool' />                           \
   </Effect>";
 
@@ -516,8 +701,8 @@ L"<?xml version='1.0'?>                                                   \
       <Input name='Source'/>                                              \
     </Inputs>                                                             \
     <Property name='StandardDeviation' type='float' />                    \
-    <Property name='Optimization' type='enum' />                          \
-    <Property name='BorderMode' type='enum' />                            \
+    <Property name='Optimization' type='enum'>" GAUSSIANBLUR_OPTIMIZATION_FIELDS L"</Property> \
+    <Property name='BorderMode' type='enum'>" BORDER_MODE_FIELDS L"</Property> \
   </Effect>";
 
 struct gaussian_blur_properties
@@ -565,7 +750,7 @@ L"<?xml version='1.0'?>                                                   \
     <Property name='SurfaceScale' type='float' />                         \
     <Property name='Color' type='vector3' />                              \
     <Property name='KernelUnitLength' type='vector2' />                   \
-    <Property name='ScaleMode' type='enum' />                             \
+    <Property name='ScaleMode' type='enum'>" POINTSPECULAR_SCALE_MODE_FIELDS L"</Property> \
   </Effect>";
 
 struct point_specular_properties
@@ -662,7 +847,7 @@ L"<?xml version='1.0'?>                                                   \
       <Input name='Source1'/>                                             \
       <Input name='Source2'/>                                             \
     </Inputs>                                                             \
-    <Property name='Mode' type='enum' />                                  \
+    <Property name='Mode' type='enum'>" BLEND_MODE_FIELDS L"</Property> \
   </Effect>";
 
 struct blend_properties
@@ -733,8 +918,8 @@ L"<?xml version='1.0'?>                                                   \
     </Inputs>                                                             \
     <Property name='StandardDeviation' type='float' />                    \
     <Property name='Angle' type='float' />                                \
-    <Property name='Optimization' type='enum' />                          \
-    <Property name='BorderMode' type='enum' />                            \
+    <Property name='Optimization' type='enum'>" DIRECTIONALBLUR_OPTIMIZATION_FIELDS L"</Property> \
+    <Property name='BorderMode' type='enum'>" BORDER_MODE_FIELDS L"</Property> \
   </Effect>";
 
 struct directional_blur_properties
@@ -844,7 +1029,7 @@ L"<?xml version='1.0'?>                                                   \
       <Input name='Source'/>                                              \
     </Inputs>                                                             \
     <Property name='NumBins' type='uint32' />                             \
-    <Property name='ChannelSelect' type='enum' />                         \
+    <Property name='ChannelSelect' type='enum'>" CHANNEL_SELECTOR_FIELDS L"</Property> \
     <Property name='HistogramOutput' type='blob' />                       \
   </Effect>";
 
@@ -936,11 +1121,11 @@ L"<?xml version='1.0'?>                                                   \
       <Input name='Source'/>                                              \
     </Inputs>                                                             \
     <Property name='SourceContext' type='colorcontext' />                 \
-    <Property name='SourceIntent' type='enum' />                          \
+    <Property name='SourceIntent' type='enum'>" COLORMANAGEMENT_RENDERING_INTENT_FIELDS L"</Property> \
     <Property name='DestinationContext' type='colorcontext' />            \
-    <Property name='DestinationIntent' type='enum' />                     \
-    <Property name='AlphaMode' type='enum' />                             \
-    <Property name='Quality' type='enum' />                               \
+    <Property name='DestinationIntent' type='enum'>" COLORMANAGEMENT_RENDERING_INTENT_FIELDS L"</Property> \
+    <Property name='AlphaMode' type='enum'>" COLORMANAGEMENT_ALPHA_MODE_FIELDS L"</Property> \
+    <Property name='Quality' type='enum'>" COLORMANAGEMENT_QUALITY_FIELDS L"</Property> \
   </Effect>";
 
 struct color_management_properties
@@ -1022,7 +1207,7 @@ L"<?xml version='1.0'?>                                                   \
       <Input name='Source'/>                                              \
     </Inputs>                                                             \
     <Property name='KernelUnitLength' type='float' />                     \
-    <Property name='ScaleMode' type='enum' />                             \
+    <Property name='ScaleMode' type='enum'>" CONVOLVEMATRIX_SCALE_MODE_FIELDS L"</Property> \
     <Property name='KernelSizeX' type='uint32' />                         \
     <Property name='KernelSizeY' type='uint32' />                         \
     <Property name='KernelMatrix' type='blob' />                          \
@@ -1030,7 +1215,7 @@ L"<?xml version='1.0'?>                                                   \
     <Property name='Bias' type='float' />                                 \
     <Property name='KernelOffset' type='vector2' />                       \
     <Property name='PreserveAlpha' type='bool' />                         \
-    <Property name='BorderMode' type='enum' />                            \
+    <Property name='BorderMode' type='enum'>" BORDER_MODE_FIELDS L"</Property> \
     <Property name='ClampOutput' type='bool' />                           \
   </Effect>";
 
@@ -1377,8 +1562,8 @@ L"<?xml version='1.0'?>                                                   \
     </Inputs>                                                             \
     <Property name='Scale' type='vector2' />                              \
     <Property name='CenterPoint' type='vector2' />                        \
-    <Property name='InterpolationMode' type='enum' />                     \
-    <Property name='BorderMode' type='enum' />                            \
+    <Property name='InterpolationMode' type='enum'>" SCALE_INTERPOLATION_MODE_FIELDS L"</Property> \
+    <Property name='BorderMode' type='enum'>" BORDER_MODE_FIELDS L"</Property> \
     <Property name='Sharpness' type='float' />                            \
   </Effect>";
 
@@ -1428,10 +1613,10 @@ L"<?xml version='1.0'?>                                                   \
     </Inputs>                                                             \
     <Property name='WicBitmapSource' type='iunknown' />                   \
     <Property name='Scale' type='vector2' />                              \
-    <Property name='InterpolationMode' type='enum' />                     \
+    <Property name='InterpolationMode' type='enum'>" BITMAPSOURCE_INTERPOLATION_MODE_FIELDS L"</Property> \
     <Property name='EnableDPICorrection' type='bool' />                   \
-    <Property name='AlphaMode' type='enum' />                             \
-    <Property name='Orientation' type='enum' />                           \
+    <Property name='AlphaMode' type='enum'>" BITMAPSOURCE_ALPHA_MODE_FIELDS L"</Property> \
+    <Property name='Orientation' type='enum'>" BITMAPSOURCE_ORIENTATION_FIELDS L"</Property> \
   </Effect>";
 
 struct bitmap_source_properties

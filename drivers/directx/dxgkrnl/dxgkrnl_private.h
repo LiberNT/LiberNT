@@ -1448,6 +1448,8 @@ struct _DXGKRNL_ADAPTER
      * sample of the latest v-sync with its low bit; the ISR writes the other
      * one before the sequence advances. */
     DXGKP_VSYNC_SAMPLE          VsyncSamples[32][2];
+    DECLSPEC_ALIGN(8) volatile LONG64 ScanoutPendingUntil[32];
+    DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutPresentId[32];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncTargetSourceMap[32];
 
     /*
@@ -1495,6 +1497,8 @@ struct _DXGKRNL_ADAPTER
      * (DxgkCbMultiPlaneOverlayDisabled).  Overlay presents there are
      * refused until the compositor has flipped a composed frame. */
     volatile LONG               MpoDisabledSources;
+    DECLSPEC_ALIGN(8) volatile LONG64 FlipSourceState[32];
+    volatile LONG               ImmediateFlipSources;
 
     /*
      * Tracks DMA buffers that remain owned by the miniport until it signals
@@ -1628,6 +1632,8 @@ C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VBlankResetGeneration) & (sizeof(LONG64)
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncSamples) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((sizeof(DXGKP_VSYNC_SAMPLE) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncScanoutSequence) & (sizeof(LONG64) - 1)) == 0);
+C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, ScanoutPendingUntil) & (sizeof(LONG64) - 1)) == 0);
+C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncScanoutPresentId) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncTargetSourceMap) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY & (DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY - 1)) == 0);
 
@@ -4359,6 +4365,13 @@ DxgkQueryRedirectedBltClient(
     _Out_ RECT *ClientRect);
 
 NTSTATUS
+DxgkQueryWindowScreenRects(
+    _In_ ULONG_PTR WindowHandle,
+    _Out_ RECT *ClientRect,
+    _Out_writes_to_(*RectCount, *RectCount) RECT *Rects,
+    _Inout_ PULONG RectCount);
+
+NTSTATUS
 DxgkIssueWindowBltTarget(
     _In_ ULONG_PTR WindowHandle,
     _Out_ PDXGKRNL_WINDOW_BLT_TARGET Target);
@@ -4592,6 +4605,12 @@ DxgkPresentScanOutSourcePrimary(
     _In_ ULONG Width,
     _In_ ULONG Height);
 
+NTSTATUS
+DxgkPresentSetModeScanout(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ PDXGKARG_SETVIDPNSOURCEADDRESS SetSourceAddress);
+
 BOOLEAN
 DxgkVidPnGetSourcePrimarySize(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -4632,6 +4651,15 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
 
 BOOLEAN
 DxgkpDisplayCommitSwitchesPrimary(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+NTSTATUS
+DxgkpDisplayScanOutSwitchedPrimaryLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
+
+BOOLEAN
+DxgkpHasPrimaryScanout(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 NTSTATUS
@@ -5459,6 +5487,12 @@ DxgkFreeDmaBuffer(
 VOID
 DxgkPurgeDmaBufferCacheForDevice(
     _In_ PDXGKRNL_DEVICE Device);
+
+NTSTATUS
+NTAPI
+DxgkPrepareDmaBufferFlush(
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer,
+    _Outptr_result_maybenull_ PMDL *OutMdl);
 
 NTSTATUS
 NTAPI

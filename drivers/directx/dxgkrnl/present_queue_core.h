@@ -107,6 +107,14 @@ DxgkPresentVBlankSynthesizedPeriod(
     _In_ ULONG RefreshNumerator,
     _In_ ULONG RefreshDenominator);
 
+VOID
+DxgkPresentVBlankSynthesizedRaster(
+    _In_ ULONGLONG SinceVBlank,
+    _In_ ULONGLONG Period,
+    _In_ ULONG Height,
+    _Out_ PULONG ScanLine,
+    _Out_ PBOOLEAN InVerticalBlank);
+
 typedef enum _DXGK_CROSS_PRESENT_ACTION
 {
     DxgkCrossPresentCopy,

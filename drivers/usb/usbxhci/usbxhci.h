@@ -210,6 +210,7 @@ typedef struct _XHCI_EXTENSION {
   PXHCI_ERST_ENTRY ErstTable;
   PHYSICAL_ADDRESS ErstTablePhysical;
   ULONG ErstEntryCount;
+  ULONG EventRingSegmentTrbs;
   ULONGLONG EventRingDequeuePointer;
   LIST_ENTRY CommandContextList;
   KSPIN_LOCK CommandLock;

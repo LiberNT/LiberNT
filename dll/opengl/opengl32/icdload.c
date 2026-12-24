@@ -708,6 +708,33 @@ IntPresentRetained(HDC hdc,
 }
 
 static BOOL
+IntRendersInSoftware(struct ICD_Data *IcdData, const LUID *AdapterLuid)
+{
+    D3DKMT_OPENADAPTERFROMLUID OpenAdapter;
+    D3DKMT_QUERYADAPTERINFO QueryInfo;
+    D3DKMT_ADAPTERTYPE AdapterType;
+    LONG Kind = InterlockedCompareExchange(&IcdData->AdapterKind, 0, 0);
+
+    if (Kind != 0)
+        return Kind == 2;
+
+    RtlZeroMemory(&OpenAdapter, sizeof(OpenAdapter));
+    OpenAdapter.AdapterLuid = *AdapterLuid;
+    if (!NT_SUCCESS(D3DKMTOpenAdapterFromLuid(&OpenAdapter)))
+        return FALSE;
+    RtlZeroMemory(&QueryInfo, sizeof(QueryInfo));
+    RtlZeroMemory(&AdapterType, sizeof(AdapterType));
+    QueryInfo.hAdapter = OpenAdapter.hAdapter;
+    QueryInfo.Type = KMTQAITYPE_ADAPTERTYPE;
+    QueryInfo.pPrivateDriverData = &AdapterType;
+    QueryInfo.PrivateDriverDataSize = sizeof(AdapterType);
+    Kind = NT_SUCCESS(D3DKMTQueryAdapterInfo(&QueryInfo)) && AdapterType.SoftwareDevice ? 2 : 1;
+    IntCloseAdapter(OpenAdapter.hAdapter);
+    InterlockedExchange(&IcdData->AdapterKind, Kind);
+    return Kind == 2;
+}
+
+static BOOL
 IntPresentRetainedBuffers(HDC hdc, const WGL_PRESENTBUFFERS_CB_RETAINED *Retained)
 {
     struct wgl_dc_data *DcData;
@@ -730,6 +757,17 @@ IntPresentRetainedBuffers(HDC hdc, const WGL_PRESENTBUFFERS_CB_RETAINED *Retaine
     if (IsIconic(Window) || IsRectEmpty(&ClientRect) || !IsWindowVisible(Window) ||
         GetPropW(Window, DWM_PROP_GPU_OUTPUT) != NULL)
     {
+        return IntPresentRetainedDirect(hdc, IcdData, Retained);
+    }
+
+    /* Software rendering is copied into the window, whose own DC shows it then */
+    if (IntRendersInSoftware(IcdData, &Retained->Base.AdapterLuid))
+    {
+        if (WaitForSingleObject(Retained->CompletionEvent, INFINITE) != WAIT_OBJECT_0)
+        {
+            SetEvent(Retained->ReleaseEvent);
+            return FALSE;
+        }
         return IntPresentRetainedDirect(hdc, IcdData, Retained);
     }
 

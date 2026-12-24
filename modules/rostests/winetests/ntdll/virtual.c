@@ -2509,6 +2509,7 @@ static void test_query_region_information(void)
 
 static void test_query_image_information(void)
 {
+    char kernel32_path[MAX_PATH];
     MEMORY_IMAGE_INFORMATION info;
     IMAGE_NT_HEADERS *nt;
     LARGE_INTEGER offset;
@@ -2587,7 +2588,10 @@ static void test_query_image_information(void)
 
     /* image mapping */
 
-    file = CreateFileA( "c:\\windows\\system32\\kernel32.dll", GENERIC_READ, FILE_SHARE_READ, NULL,
+    GetSystemDirectoryA( kernel32_path, sizeof(kernel32_path) );
+    lstrcatA( kernel32_path, "\\kernel32.dll" );
+
+    file = CreateFileA( kernel32_path, GENERIC_READ, FILE_SHARE_READ, NULL,
                         OPEN_EXISTING, 0, 0 );
     mapping = CreateFileMappingA( file, NULL, SEC_IMAGE | PAGE_READONLY, 0, 0, NULL );
     ok( mapping != 0, "CreateFileMapping failed\n" );
@@ -2614,7 +2618,7 @@ static void test_query_image_information(void)
 
     /* partial image mapping */
 
-    file = CreateFileA( "c:\\windows\\system32\\kernel32.dll", GENERIC_READ, FILE_SHARE_READ, NULL,
+    file = CreateFileA( kernel32_path, GENERIC_READ, FILE_SHARE_READ, NULL,
                         OPEN_EXISTING, 0, 0 );
     mapping = CreateFileMappingA( file, NULL, SEC_IMAGE | PAGE_READONLY, 0, 0x4000, NULL );
     ok( mapping != 0, "CreateFileMapping failed\n" );
@@ -2644,7 +2648,7 @@ static void test_query_image_information(void)
 
     NtUnmapViewOfSection( NtCurrentProcess(), ptr );
 
-    file = CreateFileA( "c:\\windows\\system32\\kernel32.dll", GENERIC_READ, FILE_SHARE_READ, NULL,
+    file = CreateFileA( kernel32_path, GENERIC_READ, FILE_SHARE_READ, NULL,
                         OPEN_EXISTING, 0, 0 );
     mapping = CreateFileMappingA( file, NULL, SEC_IMAGE | PAGE_READONLY, 0, 0, NULL );
     ok( mapping != 0, "CreateFileMapping failed\n" );

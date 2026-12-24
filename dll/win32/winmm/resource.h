@@ -20,3 +20,5 @@
 #define IDS_VOLUME         1001
 #define IDS_MASTER_VOLUME  1002
 #define IDS_MUTE           1003
+#define IDS_CDAUDIO_SHORT  1004
+#define IDS_CDAUDIO        1005

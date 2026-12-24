@@ -5666,6 +5666,29 @@ static struct hlsl_ir_node *lower_sqrt(struct hlsl_ctx *ctx, struct hlsl_ir_node
     return hlsl_block_add_unary_expr(ctx, block, HLSL_OP1_RCP, rsq, &instr->loc);
 }
 
+/* Vertex shaders have the saturate modifier only since shader model 3. */
+static struct hlsl_ir_node *lower_saturate(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, struct hlsl_block *block)
+{
+    struct hlsl_ir_node *zero, *one, *max;
+    struct hlsl_constant_value value;
+    struct hlsl_ir_expr *expr;
+
+    if (instr->type != HLSL_IR_EXPR)
+        return NULL;
+    expr = hlsl_ir_expr(instr);
+    if (expr->op != HLSL_OP1_SAT)
+        return NULL;
+
+    memset(&value, 0, sizeof(value));
+    zero = hlsl_block_add_constant(ctx, block, instr->data_type, &value, &instr->loc);
+    for (unsigned int i = 0; i < instr->data_type->e.numeric.dimx; ++i)
+        value.u[i].f = 1.0f;
+    one = hlsl_block_add_constant(ctx, block, instr->data_type, &value, &instr->loc);
+
+    max = hlsl_block_add_binary_expr(ctx, block, HLSL_OP2_MAX, expr->operands[0].node, zero);
+    return hlsl_block_add_binary_expr(ctx, block, HLSL_OP2_MIN, max, one);
+}
+
 /* Lower DP2 to MUL + ADD */
 static struct hlsl_ir_node *lower_dot(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, struct hlsl_block *block)
 {
@@ -5749,6 +5772,58 @@ static struct hlsl_ir_node *lower_round(struct hlsl_ctx *ctx, struct hlsl_ir_nod
     return hlsl_block_add_binary_expr(ctx, block, HLSL_OP2_ADD, sum, neg);
 }
 
+static struct hlsl_ir_node *add_polynomial(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_node *x,
+        const float *coefficients, unsigned int count, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_ir_node *constant, *result = NULL;
+    struct hlsl_constant_value value = {0};
+
+    for (unsigned int i = 0; i < count; ++i)
+    {
+        for (unsigned int j = 0; j < x->data_type->e.numeric.dimx; ++j)
+            value.u[j].f = coefficients[i];
+        constant = hlsl_block_add_constant(ctx, block, x->data_type, &value, loc);
+        if (!i)
+        {
+            result = constant;
+            continue;
+        }
+        if (!(result = hlsl_new_ternary_expr(ctx, HLSL_OP3_MAD, result, x, constant)))
+            return NULL;
+        hlsl_block_add_instr(block, result);
+    }
+
+    return result;
+}
+
+/* vs_1_1 has no sincos: sin(x) = 2 * sin(x / 2) * cos(x / 2), cos(x) = 1 - 2 * sin(x / 2)^2 */
+static struct hlsl_ir_node *add_vs1_sincos(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_node *x,
+        bool cosine, const struct vkd3d_shader_location *loc)
+{
+    static const float sin_series[] = {1.0f / 362880.0f, -1.0f / 5040.0f, 1.0f / 120.0f, -1.0f / 6.0f, 1.0f};
+    static const float cos_series[] = {1.0f / 40320.0f, -1.0f / 720.0f, 1.0f / 24.0f, -1.0f / 2.0f, 1.0f};
+    static const float double_series[] = {2.0f, 0.0f}, complement_series[] = {-2.0f, 1.0f}, half_series[] = {0.5f, 0.0f};
+    struct hlsl_ir_node *half, *square, *sine, *other;
+
+    if (!(half = add_polynomial(ctx, block, x, half_series, ARRAY_SIZE(half_series), loc)))
+        return NULL;
+    square = hlsl_block_add_binary_expr(ctx, block, HLSL_OP2_MUL, half, half);
+    if (!(sine = add_polynomial(ctx, block, square, sin_series, ARRAY_SIZE(sin_series), loc)))
+        return NULL;
+    sine = hlsl_block_add_binary_expr(ctx, block, HLSL_OP2_MUL, sine, half);
+
+    if (cosine)
+    {
+        square = hlsl_block_add_binary_expr(ctx, block, HLSL_OP2_MUL, sine, sine);
+        return add_polynomial(ctx, block, square, complement_series, ARRAY_SIZE(complement_series), loc);
+    }
+
+    if (!(other = add_polynomial(ctx, block, square, cos_series, ARRAY_SIZE(cos_series), loc)))
+        return NULL;
+    other = hlsl_block_add_binary_expr(ctx, block, HLSL_OP2_MUL, sine, other);
+    return add_polynomial(ctx, block, other, double_series, ARRAY_SIZE(double_series), loc);
+}
+
 /* Lower SIN/COS to SINCOS for SM1.  */
 static struct hlsl_ir_node *lower_trig(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, struct hlsl_block *block)
 {
@@ -5796,6 +5871,9 @@ static struct hlsl_ir_node *lower_trig(struct hlsl_ctx *ctx, struct hlsl_ir_node
     if (!(reduced = hlsl_new_ternary_expr(ctx, HLSL_OP3_MAD, frc, two_pi, neg_pi)))
         return NULL;
     hlsl_block_add_instr(block, reduced);
+
+    if (ctx->profile->major_version == 1)
+        return add_vs1_sincos(ctx, block, reduced, op == HLSL_OP1_COS_REDUCED, &instr->loc);
 
     if (type->e.numeric.dimx == 1)
     {
@@ -11817,6 +11895,7 @@ static void sm1_sort_externs(struct hlsl_ctx *ctx)
 static void ctab_write_uniforms(struct ctab_ctx *ctab)
 {
     size_t ctab_start, vars_offset, vars_start, creator_offset, offset;
+    unsigned int minor_version;
     struct vkd3d_bytecode_buffer *buffer = &ctab->buffer;
     unsigned int uniform_count = 0, r;
     struct hlsl_ctx *ctx = ctab->hlsl;
@@ -11849,10 +11928,15 @@ static void ctab_write_uniforms(struct ctab_ctx *ctab)
 
     ctab_start = put_u32(buffer, 7 * sizeof(uint32_t)); /* CTAB header size. */
     creator_offset = put_u32(buffer, 0);
+    minor_version = ctx->profile->minor_version;
+    if (ctx->profile->software)
+        minor_version = 0xff;
+    else if (ctx->profile->major_version == 2 && minor_version == 2)
+        minor_version = 1;
     if (ctx->profile->type == VKD3D_SHADER_TYPE_VERTEX)
-        put_u32(buffer, D3DVS_VERSION(ctx->profile->major_version, ctx->profile->minor_version));
+        put_u32(buffer, D3DVS_VERSION(ctx->profile->major_version, minor_version));
     else
-        put_u32(buffer, D3DPS_VERSION(ctx->profile->major_version, ctx->profile->minor_version));
+        put_u32(buffer, D3DPS_VERSION(ctx->profile->major_version, minor_version));
     put_u32(buffer, uniform_count);
     vars_offset = put_u32(buffer, 0);
     put_u32(buffer, 0); /* FIXME: flags */
@@ -16730,6 +16814,8 @@ static void process_entry_function(struct hlsl_ctx *ctx, struct list *semantic_v
             replace_ir(ctx, lower_slt, body);
         else
             replace_ir(ctx, lower_cmp, body);
+        if (profile->type == VKD3D_SHADER_TYPE_VERTEX && profile->major_version < 3)
+            replace_ir(ctx, lower_saturate, body);
     }
 
     if (profile->major_version < 2)

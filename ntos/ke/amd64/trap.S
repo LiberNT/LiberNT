@@ -16,6 +16,7 @@ EXTERN KeBugCheckWithTf:PROC
 EXTERN KeBugCheckEx:PROC
 EXTERN KiRaiseSecurityCheckFailureHandler:PROC
 EXTERN MmAccessFault:PROC
+EXTERN KiRestoreWow64GsBase:PROC
 EXTERN KiSystemFatalException:PROC
 EXTERN KiPageFaultIrqlBugCheck:PROC
 EXTERN KiNpxNotAvailableFaultHandler:PROC
@@ -590,6 +591,16 @@ PageFaultSuccess:
     jmp PageFaultReturn
 
 PageFaultError:
+
+    sub rsp, HEX(30)
+    mov [rsp + HEX(20)], eax
+    mov rcx, rbp
+    call KiRestoreWow64GsBase
+    movzx ecx, al
+    mov eax, [rsp + HEX(20)]
+    add rsp, HEX(30)
+    test ecx, ecx
+    jnz PageFaultReturn
 
     /* Exception dispatch may unwind without ever reaching PageFaultReturn */
     mov rcx, gs:[PcCurrentThread]

@@ -181,7 +181,7 @@ static BOOL WriteManifest(const char *Driver, const char *Path)
 }
 
 /* A loader may ignore the driver list of the environment in an elevated process. */
-static HANDLE MediumIntegrityToken(void)
+HANDLE MediumIntegrityToken(void)
 {
     TOKEN_MANDATORY_LABEL Label = { { 0 } };
     HANDLE Token, Medium = NULL;

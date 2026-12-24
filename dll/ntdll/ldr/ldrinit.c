@@ -890,6 +890,9 @@ LdrpInitializeEntry(
     NTSTATUS Status;
 
     ASSERT(LdrpInLdrInit || LdrpOwnsLoaderLock());
+    if (!(LdrEntry->Flags & LDRP_IMAGE_DLL))
+        DPRINT1("LDR: Entry %p at %p with flags %08lx, entry point %p and node %p is not a DLL\n",
+                LdrEntry, LdrEntry->DllBase, LdrEntry->Flags, LdrEntry->EntryPoint, LdrEntry->DdagNode);
     ASSERT(LdrEntry->Flags & LDRP_IMAGE_DLL);
     ASSERT(!(LdrEntry->Flags & LDRP_PROCESS_ATTACH_CALLED));
 
@@ -3498,7 +3501,7 @@ LdrpInitializeProcess(IN PCONTEXT Context,
                                           0LL,
                                           NULL,
                                           STATUS_SUCCESS,
-                                          STATUS_CONFLICTING_ADDRESSES,
+                                          STATUS_INVALID_IMAGE_FORMAT,
                                           STATUS_INVALID_IMAGE_FORMAT);
         if (!NT_SUCCESS(Status))
         {

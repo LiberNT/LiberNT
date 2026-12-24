@@ -438,6 +438,13 @@ EngpGraphicsDeviceNotification(
             pNotify->bRemoved = TRUE;
         UserQueueDisplayDetach();
     }
+    else if (!bQueryRemove && pGraphicsDevice && gpmdev && gpmdev->ppdevGlobal->pGraphicsDevice == pGraphicsDevice &&
+             EngpRemovalMovesDesktop((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0, gpmdev->cDev))
+    {
+        TRACE("Moving the desktop from the removed graphics device %S to another\n", szWinDeviceName);
+        pNotify->bRemoved = TRUE;
+        UserQueueDisplayDetach();
+    }
     else if (!bQueryRemove && pGraphicsDevice && gpmdev &&
              EngpRemovalDetachesDisplay((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0,
                                         gpmdev->cDev))
@@ -457,6 +464,14 @@ EngpGraphicsDeviceNotification(
         TRACE("Removing graphics device %S (%S)\n", szWinDeviceName, pGraphicsDevice->szNtDeviceName);
         EngpUnlinkGraphicsDevice(pGraphicsDevice);
         bRemove = TRUE;
+    }
+    else if (!bQueryRemove && pGraphicsDevice &&
+             pGraphicsDevice != gpPrimaryGraphicsDevice &&
+             pGraphicsDevice != gpVgaGraphicsDevice &&
+             !pGraphicsDevice->pVgaDevice)
+    {
+        pNotify->bRemoved = TRUE;
+        UserQueueDisplayConfigurationUpdate();
     }
     EngReleaseSemaphore(ghsemGraphicsDeviceList);
     UserLeave();
@@ -1484,6 +1499,23 @@ EngpCaptureListedMode(
     }
     EngReleaseSemaphore(ghsemGraphicsDeviceList);
     return Status;
+}
+
+BOOL
+NTAPI
+EngpListsOnlyDepth32(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    BOOL bOnly32;
+    ULONG i;
+
+    EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
+    ASSERT(pGraphicsDevice->cDevModes == 0 || pGraphicsDevice->pDevModeList != NULL);
+    bOnly32 = pGraphicsDevice->cDevModes != 0;
+    for (i = 0; bOnly32 && i < pGraphicsDevice->cDevModes; i++)
+        bOnly32 = pGraphicsDevice->pDevModeList[i].pdm->dmBitsPerPel == 32;
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    return bOnly32;
 }
 
 BOOLEAN

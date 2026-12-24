@@ -4,3 +4,4 @@
 @ stdcall -private DllRegisterServer()
 @ stdcall -private DllUnregisterServer()
 @ stdcall -private ReactOSAudioEngineHost(long ptr ptr)
+@ stdcall -private ReactOSAudioListen(ptr ptr)

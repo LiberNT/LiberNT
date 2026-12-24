@@ -4797,7 +4797,7 @@ StartScan:
             /* Any other error, convert it to a generic Win32 error */
             if (!NT_SUCCESS(Status))
             {
-                DPRINT1("Failed to create section: %lx\n", Status);
+                DPRINT1("Failed to create section of %S: %lx\n", lpApplicationName, Status);
                 SetLastError(ImageError);
                 Result = FALSE;
                 goto Quickie;

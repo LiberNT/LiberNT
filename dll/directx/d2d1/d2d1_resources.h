@@ -31,6 +31,7 @@ struct d2d_wic_render_target
     IUnknown *dxgi_inner;
     ID3D10Texture2D *readback_texture;
     IWICBitmap *bitmap;
+    struct IWICBitmapLock *lock;
 
     unsigned int width;
     unsigned int height;
@@ -241,6 +242,10 @@ struct d2d_bitmap
     D2D1_PIXEL_FORMAT format;
     float dpi_x;
     float dpi_y;
+    float reported_dpi_x;
+    float reported_dpi_y;
+    BOOL wic_target;
+    struct IWICBitmapLock *wic_lock;
     D2D1_BITMAP_OPTIONS options;
     ID2D1ColorContext *color_context;
 };

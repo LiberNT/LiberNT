@@ -1,6 +1,12 @@
 
 add_subdirectory(d3d8thk)
+if(ENABLE_DXILCONV)
+    add_subdirectory(dxilconv)
+endif()
 add_subdirectory(d3dumdrt)
+add_subdirectory(reactx)
+add_subdirectory(softgpud3d9)
+add_subdirectory(d3d9on12)
 if((ARCH STREQUAL "arm64" OR ARCH STREQUAL "arm") AND RPI3_SUPPORT)
     add_subdirectory(rpi3vc4um)
 endif()

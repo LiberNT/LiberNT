@@ -180,6 +180,8 @@ IntCreateDesktop(
 VOID APIENTRY UserRedrawDesktop(VOID);
 VOID APIENTRY UserRedrawDesktopPicture(VOID);
 VOID FASTCALL UserNotifyDesktopDisplayChange(PDESKTOP pdesk);
+BOOL FASTCALL UserGetStretchedOutput(_Out_ PLONG pcx, _Out_ PLONG pcy);
+VOID FASTCALL UserEndStretchedMode(VOID);
 VOID FASTCALL UserReleaseBootDisplay(VOID);
 BOOL IntRegisterShellHookWindow(HWND hWnd);
 BOOL IntDeRegisterShellHookWindow(HWND hWnd);

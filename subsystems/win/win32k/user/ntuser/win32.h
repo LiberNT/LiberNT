@@ -345,6 +345,9 @@ typedef struct _PROCESSINFO
 
     struct _DCOMP_PROCESS *CompositionData;
 
+    /* The 8 or 16 bits per pixel this program set on a 32 bit display, 0 when it sees the real depth */
+    ULONG cEmulatedBits;
+
     /* D3DKMT shared primary sources this process has sent a lock notification for */
     struct
     {

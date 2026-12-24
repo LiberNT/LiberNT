@@ -47,6 +47,12 @@ EngpRemovalDetachesDisplay(BOOL bOnDesktop, ULONG cDisplays)
     return bOnDesktop && cDisplays > 1;
 }
 
+static __inline BOOL
+EngpRemovalMovesDesktop(BOOL bOnDesktop, ULONG cDisplays)
+{
+    return bOnDesktop && cDisplays == 1;
+}
+
 /* The wait for the desktop ends once the pass that took the device's event has run */
 static __inline BOOL
 EngpRemovalQueryAnswered(BOOL bLeaving, BOOL bEventPending)

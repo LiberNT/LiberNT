@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ExitedProcess(void);
 extern void func_LdrSystemDllRelocation(void);
 extern void func_LdrTlsVector(void);
 extern void func_InformationClassWin11(void);
@@ -53,6 +54,13 @@ extern void func_FileStatInformation(void);
 extern void func_arm64_chpe(void);
 extern void func_arm64ec_stack_probe(void);
 extern void func_wow64_startup(void);
+#ifdef _M_IX86
+extern void func_DebuggerDeclinedContext(void);
+extern void func_Wow64GsSelector(void);
+#endif
+#if defined(_M_IX86) || defined(_M_AMD64)
+extern void func_SimdExceptionCode(void);
+#endif
 extern void func_wow64_native_process(void);
 extern void func_KnownDlls(void);
 extern void func_FilterManagerErrors(void);
@@ -219,6 +227,7 @@ extern void func_NtSetValueKey(void);
 extern void func_NtSetVolumeInformationFile(void);
 extern void func_NtStartProfile(void);
 extern void func_NtSystemInformation(void);
+extern void func_SystemModuleInfoEx(void);
 extern void func_NtTerminateProcess(void);
 extern void func_NtTerminateThread(void);
 extern void func_NtUnloadDriver(void);
@@ -383,6 +392,7 @@ extern void func_RtlEncodableLength(void);
 extern void func_RtlUserHeapBoundary(void);
 const struct test winetest_testlist[] =
 {
+    { "ExitedProcess", func_ExitedProcess },
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
     { "LdrTlsVector", func_LdrTlsVector },
     { "InformationClassWin11", func_InformationClassWin11 },
@@ -598,6 +608,7 @@ const struct test winetest_testlist[] =
     { "NtSetVolumeInformationFile",     func_NtSetVolumeInformationFile },
     { "NtStartProfile",                 func_NtStartProfile },
     { "NtSystemInformation",            func_NtSystemInformation },
+    { "SystemModuleInfoEx",             func_SystemModuleInfoEx },
     { "NtTerminateProcess",             func_NtTerminateProcess },
     { "NtTerminateThread",              func_NtTerminateThread },
     { "ThreadStackRelease",             func_ThreadStackRelease },
@@ -623,6 +634,13 @@ const struct test winetest_testlist[] =
     { "RtlCurrentTransaction",          func_RtlCurrentTransaction },
     { "RtlDebugInformation",            func_RtlDebugInformation },
     { "wow64_startup",                  func_wow64_startup },
+#ifdef _M_IX86
+    { "DebuggerDeclinedContext",        func_DebuggerDeclinedContext },
+    { "Wow64GsSelector",                func_Wow64GsSelector },
+#endif
+#if defined(_M_IX86) || defined(_M_AMD64)
+    { "SimdExceptionCode",              func_SimdExceptionCode },
+#endif
     { "wow64_native_process",           func_wow64_native_process },
     { "RtlDeleteAce",                   func_RtlDeleteAce },
     { "RtlDetermineDosPathNameType",    func_RtlDetermineDosPathNameType },

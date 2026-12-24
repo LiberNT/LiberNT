@@ -17,7 +17,7 @@ ReportState(DWORD State, DWORD Error)
 
     Status.dwWin32ExitCode = Error;
     if (State == SERVICE_RUNNING)
-        Status.dwControlsAccepted = SERVICE_ACCEPT_STOP;
+        Status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SESSIONCHANGE | SERVICE_ACCEPT_POWEREVENT;
     if (State == SERVICE_START_PENDING || State == SERVICE_STOP_PENDING)
         Status.dwWaitHint = 30000;
 
@@ -32,6 +32,11 @@ HandleControl(DWORD Control, DWORD EventType, PVOID EventData, PVOID Context)
         case SERVICE_CONTROL_STOP:
             ReportState(SERVICE_STOP_PENDING, NO_ERROR);
             SetEvent(StopEvent);
+            return NO_ERROR;
+
+        case SERVICE_CONTROL_SESSIONCHANGE:
+        case SERVICE_CONTROL_POWEREVENT:
+            AudioServiceUpdate();
             return NO_ERROR;
 
         case SERVICE_CONTROL_INTERROGATE:

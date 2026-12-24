@@ -90,16 +90,22 @@ static ULONG STDMETHODCALLTYPE d2d_vertex_buffer_Release(ID2D1VertexBuffer *ifac
 
 static HRESULT STDMETHODCALLTYPE d2d_vertex_buffer_Map(ID2D1VertexBuffer *iface, BYTE **data, UINT32 size)
 {
-    FIXME("iface %p, data %p, size %u.\n", iface, data, size);
+    struct d2d_vertex_buffer *buffer = impl_from_ID2D1VertexBuffer(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, data %p, size %u.\n", iface, data, size);
+
+    if (size > buffer->size)
+        return E_INVALIDARG;
+
+    *data = buffer->data;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_vertex_buffer_Unmap(ID2D1VertexBuffer *iface)
 {
-    FIXME("iface %p.\n", iface);
+    TRACE("iface %p.\n", iface);
 
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static const ID2D1VertexBufferVtbl d2d_vertex_buffer_vtbl =
@@ -111,13 +117,16 @@ static const ID2D1VertexBufferVtbl d2d_vertex_buffer_vtbl =
     d2d_vertex_buffer_Unmap,
 };
 
-HRESULT d2d_vertex_buffer_create(ID2D1VertexBuffer **buffer)
+HRESULT d2d_vertex_buffer_create(const D2D1_VERTEX_BUFFER_PROPERTIES *properties, ID2D1VertexBuffer **buffer)
 {
     struct d2d_vertex_buffer *object;
 
-    if (!(object = calloc(1, sizeof(*object))))
+    if (!(object = calloc(1, offsetof(struct d2d_vertex_buffer, data[0]) + (size_t)properties->byteWidth)))
         return E_OUTOFMEMORY;
 
+    object->size = properties->byteWidth;
+    if (properties->data)
+        memcpy(object->data, properties->data, properties->byteWidth);
     object->ID2D1VertexBuffer_iface.lpVtbl = &d2d_vertex_buffer_vtbl;
     object->refcount = 1;
 
@@ -274,12 +283,23 @@ static UINT32 STDMETHODCALLTYPE d2d_blend_transform_GetInputCount(ID2D1BlendTran
     return transform->input_count;
 }
 
+static HRESULT d2d_transform_validate_output_buffer(D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
+{
+    if (precision > D2D1_BUFFER_PRECISION_32BPC_FLOAT)
+        return E_INVALIDARG;
+    if (depth != D2D1_CHANNEL_DEPTH_DEFAULT && depth != D2D1_CHANNEL_DEPTH_1 && depth != D2D1_CHANNEL_DEPTH_4)
+        return E_INVALIDARG;
+
+    /* TODO: the renderer picks its own intermediate format */
+    return S_OK;
+}
+
 static HRESULT STDMETHODCALLTYPE d2d_blend_transform_SetOutputBuffer(ID2D1BlendTransform *iface,
         D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
 {
-    FIXME("iface %p, precision %u, depth %u stub.\n", iface, precision, depth);
+    TRACE("iface %p, precision %u, depth %u.\n", iface, precision, depth);
 
-    return E_NOTIMPL;
+    return d2d_transform_validate_output_buffer(precision, depth);
 }
 
 static void STDMETHODCALLTYPE d2d_blend_transform_SetCached(ID2D1BlendTransform *iface,
@@ -396,9 +416,9 @@ static UINT32 STDMETHODCALLTYPE d2d_border_transform_GetInputCount(ID2D1BorderTr
 static HRESULT STDMETHODCALLTYPE d2d_border_transform_SetOutputBuffer(
         ID2D1BorderTransform *iface, D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
 {
-    FIXME("iface %p, precision %u, depth %u stub.\n", iface, precision, depth);
+    TRACE("iface %p, precision %u, depth %u.\n", iface, precision, depth);
 
-    return E_NOTIMPL;
+    return d2d_transform_validate_output_buffer(precision, depth);
 }
 
 static void STDMETHODCALLTYPE d2d_border_transform_SetCached(

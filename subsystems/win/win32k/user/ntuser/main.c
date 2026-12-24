@@ -1098,6 +1098,11 @@ ExitThreadCallback(PETHREAD Thread)
             ptiCurrent->cRefObjectCo--;
 #endif
         }
+
+#if DBG
+        for (ULONG Index = 0; Index < NB_HOOKS; Index++)
+            ASSERT(IsListEmpty(&ptiCurrent->aphkStart[Index]));
+#endif
     }
 
     for (Entry = usmList.Flink; Entry != &usmList; Entry = Entry->Flink)
