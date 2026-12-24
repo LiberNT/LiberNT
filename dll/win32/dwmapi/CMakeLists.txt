@@ -6,6 +6,7 @@ list(APPEND SOURCE
      dwmapi_main.c
      dwmapi_private.c
      dxsurface.c
+     flush.c
      timing.c)
 
 add_library(dwmapi MODULE

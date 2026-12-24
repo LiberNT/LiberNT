@@ -39,6 +39,11 @@
 #define D_HALF    0x3fe0000000000000ULL
 #define D_Y1477_3125 0x4097154000000000ULL
 #define D_Y1477_375  0x4097158000000000ULL
+#define D_EXP_MINP1 0xc0874910d52d3052ULL
+#define D_M7452   0xc087493333333333ULL
+#define D_710     0x4086300000000000ULL
+#define D_70978   0x40862e3d70a3d70aULL
+#define D_E70978  0x7fefe9ce5c4c52b4ULL
 
 #define F_QNAN    0x7fc00123UL
 #define F_NQNAN   0xffc00123UL
@@ -99,6 +104,8 @@ static const ROW Rows[] =
     { Exp,   "exp(qnan)",       D_QNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
     { Exp,   "exp(-qnan)",      D_NQNAN, 0,       D_NQNAN, ERRNO_KEPT, 0 },
     { Exp,   "exp(snan)",       D_SNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
+    { Exp,   "exp(710)",        D_710,   0,       D_INF,   ERANGE,     _SW_OVERFLOW | _SW_INEXACT },
+    { Exp,   "exp(709.78)",     D_70978, 0,       D_E70978, ERRNO_KEPT, _SW_INEXACT },
     { ExpF,  "expf(qnan)",      F_QNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
     { ExpF,  "expf(-qnan)",     F_NQNAN, 0,       F_NQNAN, ERRNO_KEPT, 0 },
     { ExpF,  "expf(snan)",      F_SNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
@@ -119,6 +126,9 @@ static const ROW Rows[] =
     { Exp2F, "exp2f(-140.5)",   F_M1405, 0,       F_2M1405, ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
     { Exp2F, "exp2f(3)",        F_THREE, 0,       F_EIGHT, ERRNO_KEPT, 0 },
     { Exp2F, "exp2f(0.5)",      F_HALF,  0,       F_SQRT2, ERRNO_KEPT, _SW_INEXACT },
+
+    { Exp,   "exp(zero-thresh+1)", D_EXP_MINP1, 0, D_ZERO, ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp,   "exp(-745.2)",     D_M7452, 0,       D_ZERO,  ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
 };
 
 static double (__cdecl *volatile pExp)(double) = exp;
