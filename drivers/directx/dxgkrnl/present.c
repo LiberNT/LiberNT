@@ -63,6 +63,8 @@
 #define DXGK_MMIO_FLIP_TIMEOUT_100NS  (2000ULL * 10000ULL)
 /* Longest a flip deadline is held while its link is being configured. */
 #define DXGK_MMIO_LINK_CONFIG_GRACE_100NS  (10000ULL * 10000ULL)
+/* Each lost flip keeps its buffer pinned, so only this many wait for a later one */
+#define DXGKP_MMIO_RECLAIM_LIMIT  3
 
 typedef struct _DXGKP_UNCONFIRMED_FLIP
 {
@@ -1267,7 +1269,7 @@ DxgkpReleasePresentEntry(
         return;
     if (Entry->RedirectedBltPresentAdmitted)
     {
-        DxgkQueueRedirectedBltPresent(Entry->RedirectedBltWork, &Entry->RedirectedBltPresent, FALSE, NULL, 0, NULL, NULL, 0, 0);
+        DxgkQueueRedirectedBltPresent(Entry->RedirectedBltWork, &Entry->RedirectedBltPresent, FALSE, NULL, 0, NULL);
         Entry->RedirectedBltWork = NULL;
         Entry->RedirectedBltPresentAdmitted = FALSE;
     }
@@ -1275,11 +1277,6 @@ DxgkpReleasePresentEntry(
     {
         DxgkFreeRedirectedBltWork(Entry->RedirectedBltWork);
         Entry->RedirectedBltWork = NULL;
-    }
-    if (Entry->GdiBltTexture != NULL)
-    {
-        DxgkDereferenceGdiBltTexture(Entry->GdiBltTexture);
-        Entry->GdiBltTexture = NULL;
     }
     if (Entry->PresentLimitReservationOwned)
     {
@@ -1366,23 +1363,15 @@ DxgkpCompleteRedirectedBltPresent(
         DirtyRectCount = 1;
     }
 
-    /* A GDI blt texture reaches the redirection surface through the CDD copy, which publishes its own fence. */
-    if (Entry->GdiBltTexture == NULL)
-    {
-        DxgkPublishRedirectionPresent(Entry->DestinationAllocation,
-                                      Entry->SubmissionNodeOrdinal,
-                                      Entry->SubmissionFenceId);
-    }
+    DxgkPublishRedirectionPresent(Entry->DestinationAllocation,
+                                  Entry->SubmissionNodeOrdinal,
+                                  Entry->SubmissionFenceId);
     DxgkQueueRedirectedBltPresent(Entry->RedirectedBltWork,
                                   &Entry->RedirectedBltPresent,
                                   TRUE,
                                   DirtyRects,
                                   DirtyRectCount,
-                                  Entry->Context,
-                                  Entry->GdiBltTexture,
-                                  Entry->SubmissionNodeOrdinal,
-                                  Entry->SubmissionFenceId);
-    Entry->GdiBltTexture = NULL;
+                                  Entry->Context);
     Entry->RedirectedBltWork = NULL;
     Entry->RedirectedBltPresentAdmitted = FALSE;
     return ExecutionStatus;
@@ -2566,7 +2555,7 @@ DxgkpPresentDisplayOnlyToSharedPrimary(
     Entry.DstRect = Entry.SrcRect;
     Entry.DstSubRects = (RECT *)PresentDisplayOnly->pDirtyRect;
     Entry.DstSubRectCount = PresentDisplayOnly->NumDirtyRects;
-    Status = DxgkDeviceWorkCreate(Entry.Device, &Entry.DeviceWork);
+    Status = DxgkDeviceWorkCreate(Entry.Device, FALSE, &Entry.DeviceWork);
     if (NT_SUCCESS(Status))
         Status = DxgkDeviceWorkActivate(Entry.DeviceWork);
     if (NT_SUCCESS(Status))
@@ -2687,7 +2676,7 @@ DxgkpCaptureBlit(
 
     Status = DxgkVidMmWaitForTrackedSubmissions(Entry->SourceAllocation, FALSE);
     if (NT_SUCCESS(Status))
-        Status = DxgkDeviceWorkCreate(Entry->Device, &Entry->DeviceWork);
+        Status = DxgkDeviceWorkCreate(Entry->Device, FALSE, &Entry->DeviceWork);
     if (NT_SUCCESS(Status))
         Status = DxgkDeviceWorkActivate(Entry->DeviceWork);
     if (NT_SUCCESS(Status))
@@ -3154,172 +3143,6 @@ Cleanup:
     return Status;
 }
 
-VOID
-DxgkReleaseCddGdiBltBindings(
-    _In_ PDXGKRNL_GDI_BLT_TEXTURE Texture)
-{
-    PDXGKRNL_ADAPTER Adapter = Texture->Adapter;
-    PDXGKRNL_ADAPTER ContextAdapter;
-    PDXGKRNL_DEVICE Device = NULL;
-    PDXGKRNL_CONTEXT Context = NULL;
-    KAPC_STATE ApcState;
-    BOOLEAN Attached;
-
-    PAGED_CODE();
-    if (Texture->CddTextureBinding == 0 && Texture->CddStagingBinding == 0)
-        return;
-    KeWaitForSingleObject(&Adapter->CddPresentMutex, Executive, KernelMode, FALSE, NULL);
-    Attached = PsGetCurrentProcess() != PsInitialSystemProcess;
-    if (Attached)
-        KeStackAttachProcess((PKPROCESS)PsInitialSystemProcess, &ApcState);
-    /* Bindings of a CDD device that was destroyed since went with it. */
-    if (Texture->CddDevice != 0 && Texture->CddDevice == Adapter->CddDeviceHandle &&
-        Adapter->CddContextHandle != 0 &&
-        NT_SUCCESS(DxgkReferenceContextByHandle(Adapter->CddContextHandle, PsInitialSystemProcess,
-                                                &ContextAdapter, &Device, &Context)))
-    {
-        (VOID)DxgkpDestroyCddPresentBinding(Adapter, Device, &Texture->CddTextureBinding);
-        (VOID)DxgkpDestroyCddPresentBinding(Adapter, Device, &Texture->CddStagingBinding);
-        DxgkDereferenceContext(Context);
-    }
-    Texture->CddTextureBinding = 0;
-    Texture->CddStagingBinding = 0;
-    Texture->CddDevice = 0;
-    if (Attached)
-        KeUnstackDetachProcess(&ApcState);
-    KeReleaseMutex(&Adapter->CddPresentMutex, FALSE);
-}
-
-/* Copies a window's GDI blt texture rects into its CDD redirection surface on the CDD context and publishes the copy. */
-/* FIXME: drivers that require the GDI device to own a STAGING_CPUVISIBLE surface refuse this copy into the device-less shared redirection surface */
-NTSTATUS
-DxgkExecuteCddGdiBitBlt(
-    _In_ PDXGKRNL_GDI_BLT_TEXTURE Texture,
-    _In_reads_(RectCount) const RECT *Rects,
-    _In_ UINT RectCount)
-{
-    PDXGKRNL_ADAPTER Adapter = Texture->Adapter;
-    DXGKRNL_PRESENT_ENTRY Entry;
-    RECT SubRects[DXGK_PRESENT_CORE_MAX_SUBRECTS];
-    RECT Bounds = {0, 0, 0, 0};
-    PDXGKVMM_ALLOCATION Source = NULL;
-    PDXGKVMM_ALLOCATION Destination = NULL;
-    PDXGKRNL_DEVICE_WORK PresentWork = NULL;
-    KAPC_STATE ApcState;
-    BOOLEAN Attached;
-    UINT SubRectCount = 0;
-    UINT Index;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-    if (Rects == NULL || RectCount == 0 || RectCount > RTL_NUMBER_OF(SubRects))
-        return STATUS_INVALID_PARAMETER;
-    for (Index = 0; Index < RectCount; ++Index)
-    {
-        RECT Rect = Rects[Index];
-
-        Rect.left = max(Rect.left, 0);
-        Rect.top = max(Rect.top, 0);
-        Rect.right = min(Rect.right, (LONG)Texture->Width);
-        Rect.bottom = min(Rect.bottom, (LONG)Texture->Height);
-        if (Rect.left >= Rect.right || Rect.top >= Rect.bottom)
-            continue;
-        if (SubRectCount == 0)
-            Bounds = Rect;
-        Bounds.top = min(Bounds.top, Rect.top);
-        Bounds.right = max(Bounds.right, Rect.right);
-        Bounds.bottom = max(Bounds.bottom, Rect.bottom);
-        SubRects[SubRectCount++] = Rect;
-    }
-    if (SubRectCount == 0)
-        return STATUS_SUCCESS;
-    /* Sub-rects bound the copy; a row-aligned staging rect satisfies StagingRectStartPitchAligned. */
-    Bounds.left = 0;
-
-    if (!DxgkpAcquirePresentQueues(Adapter))
-        return STATUS_DELETE_PENDING;
-    RtlZeroMemory(&Entry, sizeof(Entry));
-    KeWaitForSingleObject(&Adapter->CddPresentMutex, Executive, KernelMode, FALSE, NULL);
-    Attached = PsGetCurrentProcess() != PsInitialSystemProcess;
-    if (Attached)
-        KeStackAttachProcess((PKPROCESS)PsInitialSystemProcess, &ApcState);
-
-    Status = DxgkpReferenceCddContext(Adapter, &Entry);
-    if (NT_SUCCESS(Status))
-        Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Texture->TextureAllocation, Adapter, NULL, &Source);
-    if (NT_SUCCESS(Status))
-        Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Texture->StagingAllocation, Adapter, NULL, &Destination);
-    if (NT_SUCCESS(Status) && Texture->CddDevice != Adapter->CddDeviceHandle)
-    {
-        Texture->CddTextureBinding = 0;
-        Texture->CddStagingBinding = 0;
-        Texture->CddDevice = Adapter->CddDeviceHandle;
-    }
-    if (NT_SUCCESS(Status) && Texture->CddTextureBinding == 0)
-        Status = DxgkpCreateCddPresentBinding(Entry.Device, Source, TRUE, &Texture->CddTextureBinding);
-    if (NT_SUCCESS(Status) && Texture->CddStagingBinding == 0)
-        Status = DxgkpCreateCddPresentBinding(Entry.Device, Destination, FALSE, &Texture->CddStagingBinding);
-    if (NT_SUCCESS(Status))
-        Status = DxgkVidMmReferenceOpenBinding((HANDLE)(ULONG_PTR)Texture->CddTextureBinding, Adapter, Entry.Device,
-                                               &Entry.SourceOpenBindingHandle, &Entry.SourceOpenBindingReference);
-    if (NT_SUCCESS(Status))
-        Status = DxgkVidMmReferenceOpenBinding((HANDLE)(ULONG_PTR)Texture->CddStagingBinding, Adapter, Entry.Device,
-                                               &Entry.DestinationOpenBindingHandle, &Entry.DestinationOpenBindingReference);
-    if (NT_SUCCESS(Status))
-    {
-        Entry.Type = DxgkPresentTypeGdiBitBlt;
-        Entry.hSource = Texture->TextureAllocation;
-        Entry.hDestination = Texture->StagingAllocation;
-        Entry.SourceAllocation = Source;
-        Entry.DestinationAllocation = Destination;
-        Entry.CddPresent = TRUE;
-        Entry.SourceGpuOnly = TRUE;
-        Entry.SrcRect = Bounds;
-        Entry.DstRect = Bounds;
-        Entry.DstSubRects = SubRects;
-        Entry.DstSubRectCount = SubRectCount;
-        Entry.GdiSourcePitch = Texture->TexturePitch;
-        Entry.GdiDestinationPitch = Texture->StagingPitch;
-        Status = DxgkDeviceWorkCreate(Entry.Device, &Entry.DeviceWork);
-    }
-    if (NT_SUCCESS(Status))
-        Status = DxgkDeviceWorkActivate(Entry.DeviceWork);
-    if (NT_SUCCESS(Status))
-    {
-        PresentWork = Entry.DeviceWork;
-        DxgkDeviceWorkReference(PresentWork);
-        Status = DxgkpExecuteFullPresent(Adapter, &Entry);
-        DxgkDeviceCompletePresent(Entry.Device, Entry.DeviceWork, Status);
-    }
-    if (NT_SUCCESS(Status))
-        DxgkPublishRedirectionPresent(Destination, Entry.SubmissionNodeOrdinal, Entry.SubmissionFenceId);
-
-    DxgkDeviceWorkDestroy(Entry.DeviceWork);
-    if (PresentWork != NULL)
-        DxgkDeviceWorkDereference(PresentWork);
-    if (Entry.DestinationOpenBindingReference != NULL)
-        DxgkVidMmDereferenceLogicalAllocation(Entry.DestinationOpenBindingReference);
-    if (Entry.SourceOpenBindingReference != NULL)
-        DxgkVidMmDereferenceLogicalAllocation(Entry.SourceOpenBindingReference);
-    /* A refused copy may mean the miniport lost its opens; bind again next time. */
-    if (!NT_SUCCESS(Status) && Entry.Device != NULL)
-    {
-        (VOID)DxgkpDestroyCddPresentBinding(Adapter, Entry.Device, &Texture->CddTextureBinding);
-        (VOID)DxgkpDestroyCddPresentBinding(Adapter, Entry.Device, &Texture->CddStagingBinding);
-    }
-    if (Entry.Context != NULL)
-        DxgkDereferenceContext(Entry.Context);
-    if (Destination != NULL)
-        DxgkVidMmDereferenceAllocation(Destination);
-    if (Source != NULL)
-        DxgkVidMmDereferenceAllocation(Source);
-    if (Attached)
-        KeUnstackDetachProcess(&ApcState);
-    KeReleaseMutex(&Adapter->CddPresentMutex, FALSE);
-    DxgkpReleasePresentQueues(Adapter);
-    return Status;
-}
-
 static NTSTATUS
 DxgkpRefreshSharedPrimaryScanout(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -3569,18 +3392,39 @@ DxgkpReleaseUnconfirmedFlips(
     DxgkpReleaseUnconfirmedFlipList(&Queue->MmioUnconfirmedList);
 }
 
+/* A compositor that lost its device over the flip claims the source again; without this its source stays black until a mode set */
+static BOOLEAN
+DxgkpNewClaimEndsFault(
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _In_ ULONG64 Claim)
+{
+    PLIST_ENTRY Link;
+    ULONG Unconfirmed = 0;
+
+    ASSERT(Queue != NULL);
+    if (NT_SUCCESS(Queue->MmioFault.Status) || Queue->MmioFaultClaim == 0 || Claim <= Queue->MmioFaultClaim)
+        return FALSE;
+    for (Link = Queue->MmioUnconfirmedList.Flink; Link != &Queue->MmioUnconfirmedList; Link = Link->Flink)
+        Unconfirmed++;
+    return Unconfirmed < DXGKP_MMIO_RECLAIM_LIMIT;
+}
+
 /* The hardware may still latch the flip that closed the queue, so its storage
  * stays pinned; the slot is free for the first flip of the new mode. */
 static NTSTATUS
 DxgkpReopenMmioQueue(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue)
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _In_ ULONG64 Claim)
 {
     LONG64 ModeSetGeneration = InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[Queue->VidPnSourceId], 0, 0);
     PDXGKP_UNCONFIRMED_FLIP Unconfirmed;
 
-    if (!DxgkFlipCoreFaultSuperseded(&Queue->MmioFault, ModeSetGeneration))
+    if (!DxgkFlipCoreFaultSuperseded(&Queue->MmioFault, ModeSetGeneration) &&
+        !DxgkpNewClaimEndsFault(Queue, Claim))
+    {
         return Queue->MmioFault.Status;
+    }
     ASSERT(Queue->MmioPendingAllocation != NULL);
     Unconfirmed = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Unconfirmed), TAG_DXGK_PRESENT);
     if (Unconfirmed == NULL)
@@ -3592,7 +3436,7 @@ DxgkpReopenMmioQueue(
     Queue->MmioPendingHandle = 0;
     RtlZeroMemory(Queue->MmioPendingOverlays, sizeof(Queue->MmioPendingOverlays));
     DxgkpReleaseScanoutOwner(&Queue->MmioPendingOwner);
-    DXGKRNL_INFO("DxgkpReopenMmioQueue: source %u continues after a mode set, its last flip failed 0x%08lX\n",
+    DXGKRNL_INFO("DxgkpReopenMmioQueue: source %u continues after a mode set or a new claim, its last flip failed 0x%08lX\n",
                  Queue->VidPnSourceId, Queue->MmioFault.Status);
     RtlZeroMemory(&Queue->MmioFault, sizeof(Queue->MmioFault));
     return STATUS_SUCCESS;
@@ -6267,9 +6111,10 @@ DxgkpDeliverMpoPostPresent(
 
 /* Runs on the presenting thread, like DXGCONTEXT::SubmitPresent: a miniport pairs Present with what that thread armed just before it. */
 static NTSTATUS
-DxgkpBuildMmioFlip(
+DxgkpBuildMmioFlipOnce(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _Out_ PBOOLEAN RefusedByReset)
 {
     DXGKARG_PRESENT PresentArgs;
     DXGK_ALLOCATIONLIST AllocationList[DXGK_PRESENT_MAX_INDEX + 1];
@@ -6283,6 +6128,7 @@ DxgkpBuildMmioFlip(
     NTSTATUS Status;
 
     PAGED_CODE();
+    *RefusedByReset = FALSE;
     if (Allocation == NULL || Entry->hDestination != 0 ||
         Allocation->MiniportHandle == NULL ||
         Allocation->PrimaryVidPnSourceId != Entry->VidPnSourceId ||
@@ -6352,6 +6198,7 @@ DxgkpBuildMmioFlip(
     if (!DxgkBeginKmdTransaction(Adapter))
     {
         Status = STATUS_DELETE_PENDING;
+        *RefusedByReset = TRUE;
         goto Cleanup;
     }
     KmdTransaction = TRUE;
@@ -6379,11 +6226,78 @@ Cleanup:
     return Status;
 }
 
+static VOID
+DxgkpDestroyMmioFlipBinding(
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    NTSTATUS Status;
+
+    if (Entry->MmioFlipBinding == NULL)
+        return;
+    Status = DxgkVidMmDestroyPresentBinding(Entry->Device, Entry->MmioFlipBinding);
+    Entry->MmioFlipBinding = NULL;
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_WARN("DxgkpDestroyMmioFlipBinding: binding teardown deferred 0x%08lX\n", Status);
+}
+
+static BOOLEAN
+DxgkpWaitOutResetForFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _Inout_ PBOOLEAN RetriedOpen)
+{
+    PAGED_CODE();
+    ASSERT(Entry->Device != NULL);
+    if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+    {
+        if (*RetriedOpen)
+            return FALSE;
+        *RetriedOpen = TRUE;
+        return TRUE;
+    }
+    *RetriedOpen = FALSE;
+    for (;;)
+    {
+        if (InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) != 0 ||
+            InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 ||
+            !DxgkWaitOutKmdReset(Adapter, Entry->Device))
+        {
+            return FALSE;
+        }
+        if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+            return TRUE;
+    }
+}
+
 static NTSTATUS
-DxgkpExecuteMmioFlip(
+DxgkpBuildMmioFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    BOOLEAN RefusedByReset;
+    BOOLEAN RetriedOpen = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    for (;;)
+    {
+        Status = DxgkpBuildMmioFlipOnce(Adapter, Entry, &RefusedByReset);
+        if (!RefusedByReset)
+            return Status;
+        ASSERT(Status == STATUS_DELETE_PENDING);
+        if (Entry->SourceOpenBindingReference == NULL)
+            DxgkpDestroyMmioFlipBinding(Entry);
+        if (!DxgkpWaitOutResetForFlip(Adapter, Entry, &RetriedOpen))
+            return Status;
+    }
+}
+
+static NTSTATUS
+DxgkpExecuteMmioFlipOnce(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGKRNL_PRESENT_QUEUE Queue,
-    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _Out_ PBOOLEAN RefusedByReset)
 {
     DXGK_ALLOCATIONLIST SourcePin;
     DXGKP_MMIO_FLIP_CALL FlipCall;
@@ -6423,6 +6337,7 @@ DxgkpExecuteMmioFlip(
     NTSTATUS Status;
 
     PAGED_CODE();
+    *RefusedByReset = FALSE;
     if (Queue->VidPnSourceId >= RTL_NUMBER_OF(Adapter->VsyncSamples) ||
         Allocation == NULL || Entry->hDestination != 0 ||
         Allocation->MiniportHandle == NULL ||
@@ -6444,7 +6359,7 @@ DxgkpExecuteMmioFlip(
     KeWaitForSingleObject(&Queue->MmioPresentMutex, Executive, KernelMode, FALSE, NULL);
     Binding = Entry->MmioFlipBinding;
     Entry->MmioFlipBinding = NULL;
-    Status = DxgkpReopenMmioQueue(Adapter, Queue);
+    Status = DxgkpReopenMmioQueue(Adapter, Queue, Entry->CompositorGeneration);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
     ASSERT(Queue->MmioPendingAllocation == NULL);
@@ -6510,6 +6425,10 @@ DxgkpExecuteMmioFlip(
     if (!DxgkBeginKmdTransaction(Adapter))
     {
         Status = STATUS_DELETE_PENDING;
+        ASSERT(Entry->MmioFlipBinding == NULL);
+        Entry->MmioFlipBinding = Binding;
+        Binding = NULL;
+        *RefusedByReset = TRUE;
         goto Cleanup;
     }
     KmdTransaction = TRUE;
@@ -6521,6 +6440,12 @@ DxgkpExecuteMmioFlip(
         (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0))
     {
         Status = STATUS_DEVICE_REMOVED;
+        goto Cleanup;
+    }
+    /* The driver never shows a buffer of the mode before, and the wait for it would cost the device */
+    if (Entry->CompositorGeneration != 0 && !DxgkVidPnCompositorModeKept(Adapter, Entry->VidPnSourceId))
+    {
+        Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
         goto Cleanup;
     }
     ModeSetGeneration = InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[Queue->VidPnSourceId], 0, 0);
@@ -6774,7 +6699,10 @@ Cleanup:
         /* STATUS_RETRY is the driver saying "not now"; this present fails,
          * but the queue stays open for the next one. */
         if (Status != STATUS_RETRY)
+        {
             DxgkFlipCoreRecordFault(&Queue->MmioFault, Status, ModeSetGeneration);
+            Queue->MmioFaultClaim = Entry->CompositorGeneration;
+        }
         DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork, Status);
         (VOID)DxgkpReadVsyncSample(Adapter, Queue->VidPnSourceId, &Sequence, &Sample);
         DXGKRNL_WARN("DxgkpExecuteMmioFlip: PresentId=%llu failed 0x%08lX "
@@ -6808,6 +6736,31 @@ Cleanup:
     DxgkpReleaseUnconfirmedFlipList(&DisplacedFlips);
     DxgkpDeliverMpoPostPresent(Adapter, Queue);
     return Status;
+}
+
+static NTSTATUS
+DxgkpExecuteMmioFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    BOOLEAN RefusedByReset;
+    BOOLEAN RetriedOpen = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    for (;;)
+    {
+        Status = DxgkpExecuteMmioFlipOnce(Adapter, Queue, Entry, &RefusedByReset);
+        if (!RefusedByReset)
+            return Status;
+        ASSERT(Status == STATUS_DELETE_PENDING);
+        if (!DxgkpWaitOutResetForFlip(Adapter, Entry, &RetriedOpen))
+        {
+            DxgkpDestroyMmioFlipBinding(Entry);
+            return Status;
+        }
+    }
 }
 
 static VOID
@@ -7080,7 +7033,7 @@ DxgkpQueuePresent(
             return Status == STATUS_GRAPHICS_ALLOCATION_BUSY ? STATUS_DEVICE_BUSY : Status;
         }
     }
-    Status = DxgkDeviceWorkCreate(Entry->Device, &DeviceWork);
+    Status = DxgkDeviceWorkCreate(Entry->Device, FALSE, &DeviceWork);
     if (!NT_SUCCESS(Status))
     {
         DxgkpReleasePresentQueues(Adapter);
@@ -7269,7 +7222,6 @@ DxgkpQueuePresent(
     Entry->DstSubRectCount = 0;
     Entry->RedirectedBltPresentAdmitted = FALSE;
     Entry->RedirectedBltWork = NULL;
-    Entry->GdiBltTexture = NULL;
     Queue->Tail = (Queue->Tail + 1) % DXGKRNL_PRESENT_QUEUE_DEPTH;
     Queue->Count++;
     if (Queue->Count == DXGKRNL_PRESENT_QUEUE_DEPTH)

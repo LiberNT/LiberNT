@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <windows.h>
+#include <sddl.h>
 #include <strsafe.h>
 
 static WCHAR s_dir[MAX_PATH];
@@ -399,6 +400,50 @@ static void test_arguments(void)
     delete_file(L"\x05D0.ps1");
 }
 
+static void test_short_switches(void)
+{
+    static const WCHAR command[] =
+        L"cABhAHIAYQBtACgAJABhACwAJABiACkAIAAiADwAJABhAD4APAAkAGIAPgAiADsAIABlAHgAaQB0ACAAMQAxAA==";
+    static const WCHAR values[] =
+        L"PABPAGIAagBzACAAVgBlAHIAcwBpAG8AbgA9ACIAMQAuADEALgAwAC4AMQAiACAAeABtAGwAbgBzAD0AIgBoAHQAdABwADoALwAv"
+        L"AHMAYwBoAGUAbQBhAHMALgBtAGkAYwByAG8AcwBvAGYAdAAuAGMAbwBtAC8AcABvAHcAZQByAHMAaABlAGwAbAAvADIAMAAwADQA"
+        L"LwAwADQAIgA+ADwATwBiAGoAIABSAGUAZgBJAGQAPQAiADAAIgA+ADwAVABOACAAUgBlAGYASQBkAD0AIgAwACIAPgA8AFQAPgBT"
+        L"AHkAcwB0AGUAbQAuAEMAbwBsAGwAZQBjAHQAaQBvAG4AcwAuAEEAcgByAGEAeQBMAGkAcwB0ADwALwBUAD4APABUAD4AUwB5AHMA"
+        L"dABlAG0ALgBPAGIAagBlAGMAdAA8AC8AVAA+ADwALwBUAE4APgA8AEwAUwBUAD4APABJADMAMgA+ADUAPAAvAEkAMwAyAD4APABT"
+        L"AD4AYgAgAGMAPAAvAFMAPgA8AC8ATABTAFQAPgA8AC8ATwBiAGoAPgA8AC8ATwBiAGoAcwA+AA==";
+    WCHAR arguments[2048];
+
+    check_streams(L"-NoProfile -NonInteractive -ep Bypass -Command \"Get-ExecutionPolicy\"", NULL, 0, "Bypass\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -if Text -of Text -Command \"exit 13\"", NULL, 13, "", STDERR_ANY);
+    check_streams(L"\x2013NoProfile \x2014NonInteractive \x2015" L"Command \"exit 14\"", NULL, 14, "", STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -wd C:\\ -Command \"(Get-Location).Path -eq 'C:\\'\"", NULL, 0, "False\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -WorkingDirectory C:\\ -Command \"(Get-Location).Path -eq 'C:\\'\"", NULL, 0, "False\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -ea x -Command \"exit 15\"", NULL, 0xfffd0000, NULL, STDERR_ANY);
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ec %s -ea %s", command, values);
+    check_streams(arguments, NULL, 11, "<5><b c>\r\n", STDERR_ANY);
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -encodedArguments %s -ec %s", values, command);
+    check_streams(arguments, NULL, 11, "<5><b c>\r\n", STDERR_ANY);
+}
+
+static void test_file_names(void)
+{
+    WCHAR arguments[512], path[MAX_PATH];
+
+    check_streams(L"-NoProfile -NonInteractive -File -", "exit 6\r\n", 6, NULL, STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -ExecutionPolicy Restricted -File - a b", "exit 7\r\n", 7, NULL, STDERR_ANY);
+
+    write_file(L"blank.ps1", "exit 5\r\n");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\\blank.ps1 \"", s_dir);
+    check_streams(arguments, NULL, 5, "", STDERR_ANY);
+    delete_file(L"blank.ps1");
+
+    StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\folder.ps1", s_dir);
+    ok(CreateDirectoryW(path, NULL), "CreateDirectoryW failed with %lu\n", GetLastError());
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\"", path);
+    check_streams(arguments, NULL, 0xfffd0000, NULL, STDERR_TEXT);
+    ok(RemoveDirectoryW(path), "RemoveDirectoryW failed with %lu\n", GetLastError());
+}
+
 static void test_script_files(void)
 {
     WCHAR arguments[512];
@@ -459,6 +504,230 @@ static void test_execution_policy(void)
     check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope LocalMachine\"", NULL, 0, "Undefined\r\n", STDERR_EMPTY);
 }
 
+static void check_machine_policy(int line, PCWSTR expected)
+{
+    WCHAR value[64];
+    DWORD size = sizeof(value);
+    LONG error;
+
+    error = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell", L"ExecutionPolicy",
+                         RRF_RT_REG_SZ, NULL, value, &size);
+    ok_(__FILE__, line)(error == (expected ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND), "ExecutionPolicy: error %ld\n", error);
+    if (error == ERROR_SUCCESS && expected)
+        ok_(__FILE__, line)(!wcscmp(value, expected), "ExecutionPolicy is '%ls', expected '%ls'\n", value, expected);
+}
+
+static BOOL is_administrator(void)
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof(sid);
+    BOOL member = FALSE;
+
+    ok(CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, sid, &size), "CreateWellKnownSid failed with %lu\n", GetLastError());
+    ok(CheckTokenMembership(NULL, sid, &member), "CheckTokenMembership failed with %lu\n", GetLastError());
+    return member;
+}
+
+static void test_machine_policy(void)
+{
+    static const WCHAR name[] = L"ExecutionPolicy";
+    WCHAR saved[64];
+    DWORD size = sizeof(saved);
+    LONG error, saved_error;
+    HKEY key;
+
+    if (!is_administrator())
+    {
+        check_machine_policy(__LINE__, NULL);
+        check_streams(L"-NoProfile -NonInteractive -Command \"Set-ExecutionPolicy RemoteSigned -Scope LocalMachine -Force\"", NULL, 1, "", STDERR_ANY);
+        check_machine_policy(__LINE__, NULL);
+        skip("The machine policy needs an administrator\n");
+        return;
+    }
+    error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell", 0,
+                          KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
+    ok(error == ERROR_SUCCESS, "RegOpenKeyExW failed with %ld\n", error);
+    if (error != ERROR_SUCCESS)
+        return;
+    saved_error = RegGetValueW(key, NULL, name, RRF_RT_REG_SZ, NULL, saved, &size);
+
+    error = RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)L"RemoteSigned", sizeof(L"RemoteSigned"));
+    ok(error == ERROR_SUCCESS, "RegSetValueExW failed with %ld\n", error);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy\"", NULL, 0, "RemoteSigned\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope LocalMachine\"", NULL, 0, "RemoteSigned\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope Process\"", NULL, 0, "Undefined\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Get-ExecutionPolicy -Scope LocalMachine\"", NULL, 0, "RemoteSigned\r\n", STDERR_EMPTY);
+    check_machine_policy(__LINE__, L"RemoteSigned");
+
+    check_streams(L"-NoProfile -NonInteractive -Command \"Set-ExecutionPolicy Unrestricted -Scope LocalMachine -Force; exit 6\"", NULL, 6, "", STDERR_EMPTY);
+    check_machine_policy(__LINE__, L"Unrestricted");
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope LocalMachine\"", NULL, 0, "Unrestricted\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Set-ExecutionPolicy Undefined -Scope LocalMachine -Force\"", NULL, 0, "", STDERR_EMPTY);
+    check_machine_policy(__LINE__, NULL);
+
+    if (saved_error == ERROR_SUCCESS)
+        error = RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)saved, (DWORD)((wcslen(saved) + 1) * sizeof(WCHAR)));
+    else
+        error = RegDeleteValueW(key, name);
+    ok(error == ERROR_SUCCESS || error == ERROR_FILE_NOT_FOUND, "Restoring the policy failed with %ld\n", error);
+    RegCloseKey(key);
+}
+
+static void test_settings_file(void)
+{
+    static char output[1024];
+    PSECURITY_DESCRIPTOR descriptor;
+    ACL_SIZE_INFORMATION information;
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    BOOL present = FALSE, defaulted, ret;
+    ACCESS_ALLOWED_ACE *ace;
+    DWORD exit_code = 0xdeadbeef, revision, index;
+    PSID owner = NULL;
+    PACL dacl = NULL;
+    PSTR end;
+
+    if (!is_administrator())
+    {
+        skip("The protected settings file needs an administrator\n");
+        return;
+    }
+    ret = run_powershell(L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$a = [Environment]::GetCommandLineArgs(); "
+                         L"$i = [Array]::IndexOf($a, '-SettingsFile'); if ($i -lt 0) { 'none' } else { (Get-Acl $a[$i + 1]).Sddl }\"",
+                         NULL, &exit_code, output, sizeof(output));
+    ok(ret && exit_code == 0, "Reading the security of the settings file failed with %lu\n", exit_code);
+    if ((end = strpbrk(output, "\r\n")) != NULL)
+        *end = 0;
+    if (!strcmp(output, "none"))
+    {
+        skip("This PowerShell has no settings file\n");
+        return;
+    }
+    ret = ConvertStringSecurityDescriptorToSecurityDescriptorA(output, SDDL_REVISION_1, &descriptor, NULL);
+    ok(ret, "'%s' is not a security descriptor, error %lu\n", output, GetLastError());
+    if (!ret)
+        return;
+    ret = GetSecurityDescriptorOwner(descriptor, &owner, &defaulted);
+    ok(ret && owner && IsWellKnownSid(owner, WinBuiltinAdministratorsSid), "The owner is not Administrators: %s\n", output);
+    ret = GetSecurityDescriptorControl(descriptor, &control, &revision);
+    ok(ret && (control & SE_DACL_PROTECTED), "The file inherits rights from its folder: %s\n", output);
+    ret = GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted);
+    ok(ret && present && dacl, "The file has no DACL: %s\n", output);
+    if (dacl && GetAclInformation(dacl, &information, sizeof(information), AclSizeInformation))
+    {
+        for (index = 0; index < information.AceCount; index++)
+        {
+            ret = GetAce(dacl, index, (PVOID *)&ace);
+            ok(ret && ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE &&
+               (IsWellKnownSid(&ace->SidStart, WinBuiltinAdministratorsSid) || IsWellKnownSid(&ace->SidStart, WinLocalSystemSid)),
+               "Entry %lu gives rights to somebody else: %s\n", index, output);
+        }
+    }
+    LocalFree(descriptor);
+}
+
+/* Reads up to the end of a line or of the file, one byte at a time, so that nothing after the line is taken. */
+static BOOL read_line(HANDLE file, char *line, DWORD size)
+{
+    DWORD got, length = 0;
+    char ch;
+
+    while (ReadFile(file, &ch, 1, &got, NULL) && got && ch != '\n')
+    {
+        if (length + 1 < size && ch != '\r')
+            line[length++] = ch;
+    }
+    line[length] = 0;
+    return length != 0;
+}
+
+static void test_terminated(void)
+{
+    static WCHAR command_line[512];
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    HANDLE in_read = NULL, in_write = NULL, out_read = NULL, out_write = NULL, nul, engine = NULL;
+    char line[64];
+    DWORD id, written;
+    BOOL ret;
+
+    ok(CreatePipe(&in_read, &in_write, &sa, 0), "CreatePipe failed with %lu\n", GetLastError());
+    ok(CreatePipe(&out_read, &out_write, &sa, 0), "CreatePipe failed with %lu\n", GetLastError());
+    nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    SetHandleInformation(in_write, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(out_read, HANDLE_FLAG_INHERIT, 0);
+    StringCchPrintfW(command_line, ARRAYSIZE(command_line), L"\"%s\" -NoProfile -NonInteractive -Command "
+                     L"\"[Console]::Out.WriteLine($PID); if ([Console]::In.ReadLine()) { [Console]::Out.WriteLine('late') }\"",
+                     s_powershell);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in_read;
+    si.hStdOutput = out_write;
+    si.hStdError = nul;
+    ret = CreateProcessW(s_powershell, command_line, NULL, NULL, TRUE, 0, NULL, s_dir, &si, &pi);
+    ok(ret, "CreateProcessW failed with %lu\n", GetLastError());
+    CloseHandle(in_read);
+    CloseHandle(out_write);
+    CloseHandle(nul);
+    if (ret)
+    {
+        id = read_line(out_read, line, sizeof(line)) ? strtoul(line, NULL, 10) : 0;
+        ok(id != 0, "PowerShell wrote '%s' instead of its process ID\n", line);
+        if (id)
+            engine = OpenProcess(SYNCHRONIZE, FALSE, id);
+        ok(engine != NULL, "OpenProcess(%lu) failed with %lu\n", id, GetLastError());
+        ok(TerminateProcess(pi.hProcess, 5), "TerminateProcess failed with %lu\n", GetLastError());
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        WriteFile(in_write, "go\r\n", 4, &written, NULL);
+        if (engine)
+        {
+            WaitForSingleObject(engine, INFINITE);
+            CloseHandle(engine);
+        }
+        ok(!read_line(out_read, line, sizeof(line)), "PowerShell went on after powershell.exe was ended: '%s'\n", line);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    CloseHandle(in_write);
+    CloseHandle(out_read);
+}
+
+static void test_planted_engine(void)
+{
+    static char output[256];
+    WCHAR planted[MAX_PATH], folder[MAX_PATH], self[MAX_PATH];
+    DWORD exit_code = 0xdeadbeef;
+    BOOL ret;
+
+    GetModuleFileNameW(NULL, self, ARRAYSIZE(self));
+    StringCchPrintfW(planted, ARRAYSIZE(planted), L"%s\\pwsh.exe", s_dir);
+    ok(CopyFileW(self, planted, FALSE), "CopyFileW failed with %lu\n", GetLastError());
+    GetCurrentDirectoryW(ARRAYSIZE(folder), folder);
+    ok(SetCurrentDirectoryW(s_dir), "SetCurrentDirectoryW failed with %lu\n", GetLastError());
+    ret = run_powershell(L"-NoProfile -Command \"exit 3\"", NULL, &exit_code, output, sizeof(output));
+    ok(ret, "powershell.exe did not run, error %lu\n", GetLastError());
+    ok(!output[0], "The pwsh.exe of the current folder ran: %s\n", output);
+    ok(exit_code == 1, "The exit code is %lu\n", exit_code);
+    SetCurrentDirectoryW(folder);
+    delete_file(L"pwsh.exe");
+}
+
+static BOOL has_32bit_engine(void)
+{
+    static const WCHAR app_path[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pwsh.exe";
+    HKEY key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, app_path, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return TRUE;
+    RegCloseKey(key);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\PowerShellCore\\InstalledVersions", 0,
+                      KEY_READ | KEY_WOW64_32KEY, &key) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    RegCloseKey(key);
+    return TRUE;
+}
+
 static void test_other_view(void)
 {
     WCHAR windows_dir[MAX_PATH], program[MAX_PATH];
@@ -466,12 +735,22 @@ static void test_other_view(void)
 
     GetWindowsDirectoryW(windows_dir, ARRAYSIZE(windows_dir));
     IsWow64Process(GetCurrentProcess(), &wow64);
-    check_streams(L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0,
-                  sizeof(void *) == 8 ? "True\r\n" : "False\r\n", STDERR_EMPTY);
+    if (sizeof(void *) == 8 || !wow64 || has_32bit_engine())
+    {
+        check_streams(L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0,
+                      sizeof(void *) == 8 ? "True\r\n" : "False\r\n", STDERR_EMPTY);
+    }
+    else
+    {
+        skip("The 32-bit PowerShell 7 is not installed\n");
+    }
     if (sizeof(void *) == 8)
     {
         StringCchPrintfW(program, ARRAYSIZE(program), L"%s\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe", windows_dir);
-        check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0, "False\r\n", STDERR_EMPTY);
+        if (has_32bit_engine())
+            check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0, "False\r\n", STDERR_EMPTY);
+        else
+            skip("The 32-bit PowerShell 7 is not installed\n");
         check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"exit 23\"", NULL, 23, "", STDERR_EMPTY);
     }
     else if (wow64)
@@ -631,13 +910,16 @@ START_TEST(launcher)
         return;
     }
     if (!engine_runs() && !pwsh_installed())
+    {
+        test_planted_engine();
         skip("PowerShell 7 is not installed\n");
+    }
     else
     {
         static void (*const tests[])(void) =
         {
             test_command_line, test_streams, test_native_commands, test_arguments,
-            test_script_files, test_execution_policy, test_other_view
+            test_script_files, test_short_switches, test_file_names, test_execution_policy, test_machine_policy, test_settings_file, test_other_view, test_terminated
         };
 
         for (index = 0; index < ARRAYSIZE(tests) && !s_reader_stuck; index++)

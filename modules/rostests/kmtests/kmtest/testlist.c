@@ -43,6 +43,7 @@ KMT_TESTFUNC Test_IoAddDeviceUnload;
 KMT_TESTFUNC Test_IoStartStateOrder;
 KMT_TESTFUNC Test_DxgkAsyncStart;
 KMT_TESTFUNC Test_DxgkBootDisplayOwner;
+KMT_TESTFUNC Test_DxgkDisplayOnlyRender;
 KMT_TESTFUNC Test_DxgkDriverCapsOnce;
 KMT_TESTFUNC Test_DxgkEnumHeldRelations;
 KMT_TESTFUNC Test_DxgkPowerStart;
@@ -191,6 +192,7 @@ const KMT_TEST TestList[] =
     { "IoStartStateOrder",            Test_IoStartStateOrder },
     { "DxgkAsyncStart",               Test_DxgkAsyncStart },
     { "DxgkBootDisplayOwner",         Test_DxgkBootDisplayOwner },
+    { "DxgkDisplayOnlyRender",        Test_DxgkDisplayOnlyRender },
     { "DxgkDriverCapsOnce",           Test_DxgkDriverCapsOnce },
     { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
     { "DxgkPowerStart",               Test_DxgkPowerStart },

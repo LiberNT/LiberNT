@@ -583,57 +583,22 @@ CmpInitializeProcessorClockFromFirmware(
     }
 }
 
-/*
- * Writes one component the firmware described: a key named after what kind of
- * thing it is, holding a numbered key for each one of that kind.
- */
+/* Writes what a component is and the resources it uses into the component's own key */
 CODE_SEG("INIT")
-NTSTATUS
-NTAPI
-CmpInitializeRegistryNode(
+static
+VOID
+CmpWriteComponentData(
     _In_ PCONFIGURATION_COMPONENT_DATA CurrentEntry,
-    _In_ HANDLE NodeHandle,
-    _Out_ PHANDLE NewHandle,
+    _In_ HANDLE KeyHandle,
     _In_ INTERFACE_TYPE InterfaceType,
-    _In_ ULONG BusNumber,
-    _In_ PUSHORT DeviceIndexTable)
+    _In_ ULONG BusNumber)
 {
     PCONFIGURATION_COMPONENT Component = &CurrentEntry->ComponentEntry;
     PCM_FULL_RESOURCE_DESCRIPTOR Full;
     CM_COMPONENT_INFORMATION Information;
     UNICODE_STRING ValueName;
-    UNICODE_STRING IndexName;
-    WCHAR IndexBuffer[16];
-    HANDLE TypeHandle;
-    HANDLE IndexHandle;
-    NTSTATUS Status;
     ULONG FlagBits;
     ULONG Length;
-    USHORT Index;
-
-    *NewHandle = NULL;
-
-    if (Component->Type > MaximumType) return STATUS_INVALID_PARAMETER;
-
-    Status = CmpCreateHardwareKey(NodeHandle,
-                                  &CmTypeName[Component->Type],
-                                  &TypeHandle);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    Index = DeviceIndexTable[Component->Type];
-    DeviceIndexTable[Component->Type] = Index + 1;
-
-    IndexBuffer[0] = (WCHAR)(L'0' + ((Index / 10) % 10));
-    IndexBuffer[1] = (WCHAR)(L'0' + (Index % 10));
-    IndexBuffer[2] = UNICODE_NULL;
-
-    RtlInitUnicodeString(&IndexName,
-                         (Index < 10) ? &IndexBuffer[1] : IndexBuffer);
-
-    Status = CmpCreateHardwareKey(TypeHandle, &IndexName, &IndexHandle);
-    ZwClose(TypeHandle);
-
-    if (!NT_SUCCESS(Status)) return Status;
 
     FlagBits = (ULONG)Component->Flags;
     RtlCopyMemory(&Information.Flags, &FlagBits, sizeof(ULONG));
@@ -642,22 +607,12 @@ CmpInitializeRegistryNode(
     Information.AffinityMask = Component->AffinityMask;
 
     RtlInitUnicodeString(&ValueName, L"Component Information");
-    ZwSetValueKey(IndexHandle,
+    ZwSetValueKey(KeyHandle,
                   &ValueName,
                   0,
                   REG_BINARY,
                   &Information,
                   sizeof(Information));
-
-    if (Component->IdentifierLength != 0 && Component->Identifier != NULL)
-    {
-        CmpWriteAnsiValue(IndexHandle, L"Identifier", Component->Identifier);
-    }
-
-    if (Component->Type == CentralProcessor && CmpProcessorMHz != 0)
-    {
-        CmpWriteDwordValue(IndexHandle, L"~MHz", CmpProcessorMHz);
-    }
 
     if (Component->ConfigurationDataLength != 0 &&
         CurrentEntry->ConfigurationData != NULL)
@@ -685,7 +640,7 @@ CmpInitializeRegistryNode(
                           Component->ConfigurationDataLength);
 
             RtlInitUnicodeString(&ValueName, L"Configuration Data");
-            ZwSetValueKey(IndexHandle,
+            ZwSetValueKey(KeyHandle,
                           &ValueName,
                           0,
                           REG_FULL_RESOURCE_DESCRIPTOR,
@@ -694,6 +649,66 @@ CmpInitializeRegistryNode(
 
             if (Full != CmpConfigurationData) ExFreePool(Full);
         }
+    }
+}
+
+/*
+ * Writes one component the firmware described: a key named after what kind of
+ * thing it is, holding a numbered key for each one of that kind.
+ */
+CODE_SEG("INIT")
+NTSTATUS
+NTAPI
+CmpInitializeRegistryNode(
+    _In_ PCONFIGURATION_COMPONENT_DATA CurrentEntry,
+    _In_ HANDLE NodeHandle,
+    _Out_ PHANDLE NewHandle,
+    _In_ INTERFACE_TYPE InterfaceType,
+    _In_ ULONG BusNumber,
+    _In_ PUSHORT DeviceIndexTable)
+{
+    PCONFIGURATION_COMPONENT Component = &CurrentEntry->ComponentEntry;
+    UNICODE_STRING IndexName;
+    WCHAR IndexBuffer[16];
+    HANDLE TypeHandle;
+    HANDLE IndexHandle;
+    NTSTATUS Status;
+    USHORT Index;
+
+    *NewHandle = NULL;
+
+    if (Component->Type > MaximumType) return STATUS_INVALID_PARAMETER;
+
+    Status = CmpCreateHardwareKey(NodeHandle,
+                                  &CmTypeName[Component->Type],
+                                  &TypeHandle);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Index = DeviceIndexTable[Component->Type];
+    DeviceIndexTable[Component->Type] = Index + 1;
+
+    IndexBuffer[0] = (WCHAR)(L'0' + ((Index / 10) % 10));
+    IndexBuffer[1] = (WCHAR)(L'0' + (Index % 10));
+    IndexBuffer[2] = UNICODE_NULL;
+
+    RtlInitUnicodeString(&IndexName,
+                         (Index < 10) ? &IndexBuffer[1] : IndexBuffer);
+
+    Status = CmpCreateHardwareKey(TypeHandle, &IndexName, &IndexHandle);
+    ZwClose(TypeHandle);
+
+    if (!NT_SUCCESS(Status)) return Status;
+
+    CmpWriteComponentData(CurrentEntry, IndexHandle, InterfaceType, BusNumber);
+
+    if (Component->IdentifierLength != 0 && Component->Identifier != NULL)
+    {
+        CmpWriteAnsiValue(IndexHandle, L"Identifier", Component->Identifier);
+    }
+
+    if (Component->Type == CentralProcessor && CmpProcessorMHz != 0)
+    {
+        CmpWriteDwordValue(IndexHandle, L"~MHz", CmpProcessorMHz);
     }
 
     *NewHandle = IndexHandle;
@@ -708,7 +723,7 @@ CODE_SEG("INIT")
 NTSTATUS
 NTAPI
 CmpSetupConfigurationTree(
-    _In_ PCONFIGURATION_COMPONENT_DATA CurrentEntry,
+    _In_opt_ PCONFIGURATION_COMPONENT_DATA CurrentEntry,
     _In_ HANDLE NodeHandle,
     _In_ INTERFACE_TYPE InterfaceType,
     _In_ ULONG BusNumber,
@@ -793,6 +808,7 @@ NTAPI
 CmpInitializeHardwareConfiguration(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
+    PCONFIGURATION_COMPONENT_DATA Root = LoaderBlock->ConfigurationRoot;
     USHORT DeviceIndexTable[MaximumType + 1];
     CHAR BiosVendor[64];
     CHAR BiosVersion[64];
@@ -822,9 +838,16 @@ CmpInitializeHardwareConfiguration(
     CmpWriteAnsiValue(DescriptionHandle, L"SystemBiosVersion", BiosVersion);
     CmpWriteAnsiValue(DescriptionHandle, L"SystemBiosDate", BiosDate);
 
-    if (LoaderBlock->ConfigurationRoot != NULL)
+    /* The root of the tree is the machine, whose key is the description key itself */
+    if (Root != NULL)
     {
-        Status = CmpSetupConfigurationTree(LoaderBlock->ConfigurationRoot,
+        ASSERT(Root->ComponentEntry.Class == SystemClass);
+        ASSERT(Root->Parent == NULL);
+        ASSERT(Root->Sibling == NULL);
+
+        CmpWriteComponentData(Root, DescriptionHandle, InterfaceTypeUndefined, 0xFFFFFFFF);
+
+        Status = CmpSetupConfigurationTree(Root->Child,
                                            DescriptionHandle,
                                            Internal,
                                            0,

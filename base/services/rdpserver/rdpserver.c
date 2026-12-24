@@ -375,7 +375,9 @@ static BOOL Logon(freerdp_peer *peer, const SEC_WINNT_AUTH_IDENTITY *identity, B
     WCHAR wuser[128], wdomain[256], wpassword[256];
     HANDLE token;
     (void)identity;
-    if (!automatic || !user || !password ||
+    /* CredSSP delivers the empty password of an account without one as no password */
+    if (!password) password = "";
+    if (!automatic || !user ||
         !MultiByteToWideChar(CP_UTF8, 0, user, -1, wuser, ARRAYSIZE(wuser)) ||
         !MultiByteToWideChar(CP_UTF8, 0, (domain && *domain) ? domain : ".", -1, wdomain, ARRAYSIZE(wdomain)) ||
         !MultiByteToWideChar(CP_UTF8, 0, password, -1, wpassword, ARRAYSIZE(wpassword)))

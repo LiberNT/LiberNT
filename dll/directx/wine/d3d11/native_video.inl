@@ -278,7 +278,7 @@ static HRESULT NativeCreateDecoderBuffers(NativeDevice *device, NativeVideoDecod
         buffer_desc.BindFlags = D3D11_BIND_DECODER;
         buffer_desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         ID3D11Buffer *buffer = NULL;
-        HRESULT hr = device->CreateBufferObject(buffer_desc, NULL, &buffer);
+        HRESULT hr = device->CreateBufferObject(buffer_desc, NULL, &buffer, info.Type);
         if (FAILED(hr)) return hr;
         decoder->buffers[slot] = static_cast<NativeBuffer *>(buffer);
         decoder->staging[slot] = info.Usage == D3D10_DDI_USAGE_STAGING;

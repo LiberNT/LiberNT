@@ -99,6 +99,17 @@ struct history_buffer
 };
 #endif
 
+#ifdef __LIBERNT__
+struct read_remainder
+{
+    struct read_remainder *next;
+    unsigned int           input;
+    WCHAR                 *buffer;
+    size_t                 count;
+    size_t                 size;
+};
+#endif
+
 struct console
 {
     HANDLE                 server;              /* console server handle */
@@ -116,6 +127,11 @@ struct console
     size_t                 read_buffer_size;    /* size of buffer */
     unsigned int           read_ioctl;          /* current read ioctl */
     size_t                 pending_read;        /* size of pending read buffer */
+#ifdef __LIBERNT__
+    unsigned int           request_input;       /* input handle of the current request */
+    unsigned int           read_owner;          /* input handle that owns read_buffer */
+    struct read_remainder *read_remainders;     /* rest of lines read in part by other input handles */
+#endif
     struct edit_line       edit_line;           /* edit line context */
     unsigned int           key_state;
     struct console_window *window;
@@ -153,6 +169,8 @@ struct console
     unsigned int           history_capacity;
     unsigned int           history_buffer_size;
     unsigned int           history_buffer_count;
+    HANDLE                 close_event;         /* set once every process was told that the console closes */
+    BOOL                   stopped;             /* the main loop has ended */
 #endif
 };
 
@@ -248,6 +266,9 @@ void init_message_window( struct console *console );
 void update_window_region( struct console *console, const RECT *update );
 void update_window_config( struct console *console, BOOL delay );
 void teardown_window( struct console *console );
+#ifdef __LIBERNT__
+BOOL close_console( struct console *console );
+#endif
 #ifdef __LIBERNT__
 void set_window_quick_edit( struct console *console, BOOL enable );
 void update_window_title( struct console *console );

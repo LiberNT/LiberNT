@@ -24,7 +24,7 @@ VmWindowsProtection(void)
     {
         PAGE_READONLY, PAGE_READWRITE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY
     };
-    ULONG Win32, Protection, Plain, i;
+    ULONG Win32, Graphics, Protection, Plain, i;
 
     for (Win32 = PAGE_NOACCESS; Win32 <= PAGE_EXECUTE_WRITECOPY; Win32 <<= 1)
     {
@@ -47,6 +47,12 @@ VmWindowsProtection(void)
               (MI_PROT_IS_EXECUTE(Plain) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER_4));
         CHECK(Protection == (MI_PROT_IS_EXECUTE(Plain) ? Plain : 0));
     }
+    for (Graphics = PAGE_GRAPHICS_NOACCESS; Graphics <= PAGE_GRAPHICS_NOCACHE; Graphics <<= 1)
+    {
+        CHECK(MiProtectChangeFromWin32(PAGE_READWRITE | Graphics, &Protection) == STATUS_NOT_SUPPORTED);
+        CHECK(MiProtectChangeFromWin32(Graphics, &Protection) == STATUS_INVALID_PAGE_PROTECTION);
+    }
+
     CHECK(!MiAllocationProtectionFromWin32(PAGE_TARGETS_INVALID, &Protection));
     CHECK(!MiAllocationProtectionFromWin32(PAGE_EXECUTE | PAGE_READWRITE | PAGE_TARGETS_INVALID, &Protection));
     CHECK(MiAllocationProtectionFromWin32(PAGE_EXECUTE_READWRITE | PAGE_GUARD | PAGE_TARGETS_INVALID,

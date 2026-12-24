@@ -456,7 +456,7 @@ TestLongPaths(VOID)
         for (Index = 0; Index < Dots; ++Index)
             wcscat(Arguments, L".\\");
         wcscat(Arguments, File);
-        ok(wcslen(Arguments) == Typed, "Typed %Iu characters, wanted %Iu\n", wcslen(Arguments), Typed);
+        ok(wcslen(Arguments) == Typed, "Typed %lu characters, wanted %lu\n", (ULONG)wcslen(Arguments), (ULONG)Typed);
         _snprintf(Line, sizeof(Line), "%s%s\\%ls\r\n", FIELD_ARCHIVE, Folder8, File);
         Shown = Joined < MAX_PATH ? Line : "";
         RunGenerated(Arguments, Shown, NULL, 0);

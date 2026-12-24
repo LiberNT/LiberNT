@@ -15,6 +15,7 @@
 #define HeapAlloc(Heap, Flags, Size) malloc(Size)
 #define HeapFree(Heap, Flags, Memory) (free(Memory), TRUE)
 
+#include "base/applications/cmdutils/powershell/pssettings.c"
 #include "base/applications/cmdutils/powershell/pscmdline.c"
 
 static unsigned Checks, Failures;
@@ -137,6 +138,29 @@ main(void)
     CheckTranslation(__LINE__, L"-f .\\\x05D0.ps1", PsTranslateSuccess, L"-File .\\\x05D0.ps1", L".\\\x05D0.ps1", FALSE);
     CheckTranslation(__LINE__, L"-ex Bypass -f t.ps1 -ex Restricted", PsTranslateSuccess,
                      L"-ExecutionPolicy Bypass -File t.ps1 -ex Restricted", L"t.ps1", TRUE);
+
+    CheckTranslation(__LINE__, L"-ep bypass -c x", PsTranslateSuccess, L"-ExecutionPolicy bypass -Command x", L"", TRUE);
+    CheckTranslation(__LINE__, L"-nop -EP Bypass -f t.ps1", PsTranslateSuccess,
+                     L"-NoProfile -ExecutionPolicy Bypass -File t.ps1", L"t.ps1", TRUE);
+    CheckTranslation(__LINE__, L"-ep Bogus -c x", PsTranslateBadPolicy, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-ep", PsTranslateMissingValue, NULL, NULL, FALSE);
+    TRANSLATES(L"-if Text -of Text -c x", L"-InputFormat Text -OutputFormat Text -Command x");
+    TRANSLATES(L"-wd C:\\ -c x", L"-Command x");
+    TRANSLATES(L"-WorkingDirectory \"C:\\a b\" -c x", L"-Command x");
+    TRANSLATES(L"-ea ZQB4 -encoded ZQB4", L"-EncodedArguments ZQB4 -EncodedCommand ZQB4");
+    TRANSLATES(L"-ec ZQB4 -encodedA ZQB4", L"-EncodedCommand ZQB4 -EncodedArguments ZQB4");
+    TRANSLATES(L"-ec ZQB4 -EncodedArguments ZQB4", L"-EncodedCommand ZQB4 -EncodedArguments ZQB4");
+    CheckTranslation(__LINE__, L"-ea x", PsTranslateBadValue, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-ea", PsTranslateMissingValue, NULL, NULL, FALSE);
+    TRANSLATES(L"\x2013NoProfile \x2014NonInteractive \x2015" L"c x", L"-NoProfile -NonInteractive -Command x");
+    TRANSLATES(L"\x2212NoProfile", L"-Command \x2212NoProfile");
+    TRANSLATES(L"-File -", L"-File -");
+    TRANSLATES(L"-nop -File - a b", L"-NoProfile -File -");
+    TRANSLATES(L"-File \"-\"", L"-File -");
+    CheckTranslation(__LINE__, L"-File --", PsTranslateNotScript, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-File \"t.ps1  \" a", PsTranslateSuccess, L"-File \"t.ps1  \" a", L"t.ps1", FALSE);
+    CheckTranslation(__LINE__, L"-File \"t.txt \"", PsTranslateNotScript, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-File \" \"", PsTranslateNotScript, NULL, NULL, FALSE);
 
     CheckTranslation(__LINE__, L"-PSConsoleFile x.psc1", PsTranslateUnsupported, NULL, NULL, FALSE);
     CheckTranslation(__LINE__, L"-ExecutionPolicy", PsTranslateMissingValue, NULL, NULL, FALSE);

@@ -88,6 +88,7 @@ list(APPEND SOURCE
     wow64_startup.c
     wow64_native_process.c
     KnownDlls.c
+    FilterManagerErrors.c
     LdrBaseAddressIndex.c
     LdrBoundImports.c
     LdrEnumResources.c
@@ -101,10 +102,12 @@ list(APPEND SOURCE
     LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsVector.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
     ExceptionLoaderList.c
+    ExceptionTrapFlag.c
     FastFail.c
     load_notifications.c
     LegacyDisplayDrivers.c
@@ -126,6 +129,7 @@ list(APPEND SOURCE
     NtAdjustGroupsToken.c
     NtAdjustPrivilegesToken.c
     NtAllocateVirtualMemory.c
+    NtAllocateVirtualMemoryProtect.c
     NtAllocateVirtualMemoryReset.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
@@ -216,6 +220,7 @@ list(APPEND SOURCE
     NtReadFile.c
     NtReadFileLockWait.c
     NtSaveKey.c
+    NtSerializeBoot.c
     NtSetDefaultLocale.c
     NtSetInformationFile.c
     NtSetInformationFile_Rename.c
@@ -344,6 +349,8 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessAccess.c
+    SystemProcessCounters.c
     SystemProcessProtection.c
     SystemProcessExtension.c
     SystemProcessNames.c

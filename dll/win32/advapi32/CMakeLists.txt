@@ -78,6 +78,7 @@ target_compile_definitions(win32_registry_hkcr PRIVATE _KERNEL32_ UNICODE _UNICO
 # This static library is for kernelbase and vista APIs in kernel32
 add_library(win32_registry STATIC
     reg/reg.c
+    reg/regtx.c
 )
 
 add_dependencies(win32_registry advapi32_rpc_headers xdk)

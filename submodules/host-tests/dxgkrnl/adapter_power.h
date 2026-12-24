@@ -12,6 +12,8 @@
 #include "drivers/directx/dxgkrnl/dma_core.c"
 #include <hostrt.h>
 
+VOID NTAPI InbvSetRestoreDisplayRoutine(PINBV_RESTORE_DISPLAY_ROUTINE Routine) { }
+
 KSPIN_LOCK DxgkAdapterGlobalListLock;
 LIST_ENTRY DxgkAdapterGlobalListHead;
 PDEVICE_OBJECT GDxgControlDeviceObject;

@@ -10,6 +10,7 @@
 #include <strsafe.h>
 
 #include "pscmdline.h"
+#include "pssettings.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -39,21 +40,28 @@ static const PS_SWITCH PsSwitches[] =
     { L"ConfigurationName", 6, PsSwitchValue, L"-ConfigurationName" },
     { L"EncodedCommand", 1, PsSwitchValue, L"-EncodedCommand" },
     { L"ec", 2, PsSwitchValue, L"-EncodedCommand" },
+    { L"EncodedArguments", 8, PsSwitchValue, L"-EncodedArguments" },
+    { L"ea", 2, PsSwitchValue, L"-EncodedArguments" },
     { L"ExecutionPolicy", 2, PsSwitchValue, L"-ExecutionPolicy" },
+    { L"ep", 2, PsSwitchValue, L"-ExecutionPolicy" },
     { L"File", 1, PsSwitchFile, L"-File" },
     { L"Help", 1, PsSwitchHelp, L"-?" },
     { L"?", 1, PsSwitchHelp, L"-?" },
     { L"InputFormat", 1, PsSwitchValue, L"-InputFormat" },
+    { L"if", 2, PsSwitchValue, L"-InputFormat" },
     { L"Mta", 3, PsSwitchFlag, L"-Mta" },
     { L"NoExit", 3, PsSwitchFlag, L"-NoExit" },
     { L"NoLogo", 3, PsSwitchFlag, L"-NoLogo" },
     { L"NonInteractive", 4, PsSwitchFlag, L"-NonInteractive" },
     { L"NoProfile", 3, PsSwitchFlag, L"-NoProfile" },
     { L"OutputFormat", 1, PsSwitchValue, L"-OutputFormat" },
+    { L"of", 2, PsSwitchValue, L"-OutputFormat" },
     { L"PSConsoleFile", 13, PsSwitchUnsupported, NULL },
     { L"Sta", 2, PsSwitchFlag, L"-Sta" },
     { L"Version", 1, PsSwitchIgnoredValue, NULL },
     { L"WindowStyle", 1, PsSwitchValue, L"-WindowStyle" },
+    { L"WorkingDirectory", 2, PsSwitchIgnoredValue, NULL },
+    { L"wd", 2, PsSwitchIgnoredValue, NULL },
 };
 
 static BOOLEAN
@@ -61,6 +69,13 @@ PsIsBlank(
     _In_ WCHAR Character)
 {
     return Character == L' ' || Character == L'\t';
+}
+
+static BOOLEAN
+PsIsDash(
+    _In_ WCHAR Character)
+{
+    return Character == L'-' || Character == 0x2013 || Character == 0x2014 || Character == 0x2015;
 }
 
 PCWSTR
@@ -97,7 +112,6 @@ PsTranslatedLength(
     return wcslen(Arguments) * 11 + 64;
 }
 
-/* Accepts the Base64 text Windows PowerShell takes for -EncodedCommand: it rejects anything else, an empty value included, before it starts */
 static BOOLEAN
 PsIsBase64(
     _In_ PCWSTR Value)
@@ -132,26 +146,6 @@ PsIsBase64(
 }
 
 static BOOLEAN
-PsIsExecutionPolicy(
-    _In_ PCWSTR Value)
-{
-    static const PCWSTR Policies[] =
-    {
-        L"Unrestricted", L"RemoteSigned", L"AllSigned", L"Restricted", L"Default", L"Bypass", L"Undefined"
-    };
-    ULONG Index;
-
-    ASSERT(Value != NULL);
-
-    for (Index = 0; Index < ARRAYSIZE(Policies); Index++)
-    {
-        if (!_wcsicmp(Value, Policies[Index]))
-            return TRUE;
-    }
-    return FALSE;
-}
-
-static BOOLEAN
 PsIsScriptName(
     _In_ PCWSTR File)
 {
@@ -163,7 +157,6 @@ PsIsScriptName(
     return Length > 4 && !_wcsicmp(File + Length - 4, L".ps1");
 }
 
-/* Splits like CommandLineToArgvW and keeps where the token starts in the raw text. */
 static BOOLEAN
 PsNextToken(
     _Inout_ PCWSTR *Cursor,
@@ -240,7 +233,7 @@ PsFindSwitch(
     SIZE_T Length;
     ULONG Index;
 
-    if (Token[0] != L'-' && Token[0] != L'/')
+    if (!PsIsDash(Token[0]) && Token[0] != L'/')
         return NULL;
     Name = Token + 1;
     Length = wcslen(Name);
@@ -275,7 +268,6 @@ PsAppend(
     return TRUE;
 }
 
-/* Windows PowerShell runs what follows the switches as a command; PowerShell 7 runs it as a script file. */
 PS_TRANSLATE_STATUS
 PsTranslateArguments(
     _In_ PCWSTR Arguments,
@@ -292,6 +284,7 @@ PsTranslateArguments(
     PWSTR Token;
     PWSTR Value;
     SIZE_T TokenLength;
+    SIZE_T ValueLength;
     PS_TRANSLATE_STATUS Status = PsTranslateSuccess;
 
     ASSERT(Arguments != NULL);
@@ -343,7 +336,8 @@ PsTranslateArguments(
                 }
                 if (Switch->Kind == PsSwitchIgnoredValue)
                     break;
-                if (!wcscmp(Switch->Canonical, L"-EncodedCommand") && !PsIsBase64(Value))
+                if ((!wcscmp(Switch->Canonical, L"-EncodedCommand") || !wcscmp(Switch->Canonical, L"-EncodedArguments")) &&
+                    !PsIsBase64(Value))
                 {
                     Status = PsTranslateBadValue;
                     break;
@@ -388,13 +382,20 @@ PsTranslateArguments(
                     Status = PsTranslateMissingValue;
                     break;
                 }
+                PsNextToken(&Cursor, &ValueStart, Value, TokenLength);
                 if (!PsAppend(Output, OutputLength, L"-File", NULL) ||
-                    !PsAppend(Output, OutputLength, Cursor, NULL))
+                    !PsAppend(Output, OutputLength, wcscmp(Value, L"-") ? ValueStart : L"-", NULL))
                 {
                     Status = PsTranslateBufferTooSmall;
                 }
-                if (PsNextToken(&Cursor, &ValueStart, Value, TokenLength) &&
-                    FAILED(StringCchCopyW(File, FileLength, Value)))
+                if (!wcscmp(Value, L"-"))
+                {
+                    Cursor += wcslen(Cursor);
+                    break;
+                }
+                for (ValueLength = wcslen(Value); ValueLength && Value[ValueLength - 1] == L' '; ValueLength--)
+                    Value[ValueLength - 1] = UNICODE_NULL;
+                if (FAILED(StringCchCopyW(File, FileLength, Value)))
                 {
                     Status = PsTranslateBufferTooSmall;
                 }

@@ -35,6 +35,7 @@ TODO:
 */
 
 #include "precomp.h"
+#include "backgroundicons.h"
 #include <libernt/lnttheme.h>
 #include "prop.h"
 
@@ -367,6 +368,8 @@ private:
     INT                       m_HeaderHot;
     HIMAGELIST                m_ViewImageList;
     INT                       m_ViewImageListSlot;
+    CIconLoader              *m_IconLoader;
+    BOOL                      m_PeekImage;
     HWND                      m_hWndParent;
     FOLDERSETTINGS            m_FolderSettings;
     HMENU                     m_hMenu;                // Handle to the menu bar of the browser
@@ -575,6 +578,11 @@ public:
     BOOL LV_UpdateItem(INT nItem, PCUITEMID_CHILD pidl);
     BOOL LV_UpdateItem(PCUITEMID_CHILD pidl);
     void LV_RefreshItem(INT iItem);
+    BOOL LoadsIconsInBackground();
+    BOOL LoadItemIcon(PCUITEMID_CHILD pidl);
+    void ForgetItemIcon(PCUITEMID_CHILD pidl);
+    INT PeekItemImage(INT iItem);
+    INT GetPlaceholderImage(PCUITEMID_CHILD pidl);
     void LV_RefreshItems();
     HRESULT FillList(BOOL IsRefreshCommand = TRUE);
     HRESULT FillFileMenu();
@@ -779,6 +787,7 @@ public:
     LRESULT OnShowWindow(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnGetDlgCode(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnIconsLoaded(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
@@ -850,6 +859,7 @@ public:
     MESSAGE_HANDLER(SHV_CHANGE_NOTIFY, OnChangeNotify)
     MESSAGE_HANDLER(SHV_UPDATESTATUSBAR, OnUpdateStatusbar)
     MESSAGE_HANDLER(SHV_FILL_LIST, OnFillList)
+    MESSAGE_HANDLER(SHV_ICONS_LOADED, OnIconsLoaded)
     MESSAGE_HANDLER(SHV_ARRANGE_COMPUTER, OnArrangeComputer)
     MESSAGE_HANDLER(SHV_FILL_BACKGROUND_MENU, OnFillBackgroundMenu)
     MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
@@ -914,6 +924,8 @@ CDefView::CDefView() :
     m_HeaderHot(-1),
     m_ViewImageList(NULL),
     m_ViewImageListSlot(LVSIL_NORMAL),
+    m_IconLoader(NULL),
+    m_PeekImage(FALSE),
     m_hWndParent(NULL),
     m_hMenu(NULL),
     m_hMenuArrangeModes(NULL),
@@ -2631,14 +2643,18 @@ BOOLEAN CDefView::LV_RenameItem(PCUITEMID_CHILD pidlOld, PCUITEMID_CHILD pidlNew
         // Store old pidl until new item is replaced
         LPVOID oldPidl = reinterpret_cast<LPVOID>(lvItem.lParam);
 
-        lvItem.mask = LVIF_PARAM | LVIF_IMAGE | LVIF_TEXT;
+        ForgetItemIcon(static_cast<PCUITEMID_CHILD>(oldPidl));
+        const BOOL background = PeekItemImage(nItem) != I_IMAGECALLBACK && LoadsIconsInBackground();
+        lvItem.mask = LVIF_PARAM | LVIF_TEXT | (background ? 0 : LVIF_IMAGE);
         lvItem.iItem = nItem;
         lvItem.iSubItem = 0;
         lvItem.lParam = reinterpret_cast<LPARAM>(newPidl.m_pData);
         lvItem.pszText = LPSTR_TEXTCALLBACKW;
-        lvItem.iImage = SHMapPIDLToSystemImageListIndex(m_pSFParent, pidlNew, 0);
+        lvItem.iImage = I_IMAGECALLBACK;
         if (!m_ListView.SetItem(&lvItem))
             return FALSE;
+        if (background)
+            LoadItemIcon(newPidl);
         newPidl.Detach();
         m_ListView.Update(nItem);
 
@@ -2659,10 +2675,12 @@ BOOL CDefView::LV_UpdateItem(INT nItem, PCUITEMID_CHILD pidl)
     {
         _DoFolderViewCB(SFVM_UPDATINGOBJECT, nItem, (LPARAM)pidl);
 
-        lvItem.mask = LVIF_IMAGE;
+        ForgetItemIcon(_PidlByItem(nItem));
+        const BOOL background = PeekItemImage(nItem) != I_IMAGECALLBACK && LoadsIconsInBackground();
+        lvItem.mask = background ? 0 : LVIF_IMAGE;
         lvItem.iItem = nItem;
         lvItem.iSubItem = 0;
-        lvItem.iImage = SHMapPIDLToSystemImageListIndex(m_pSFParent, pidl, 0);
+        lvItem.iImage = I_IMAGECALLBACK;
         lvItem.stateMask = LVIS_CUT;
         if (m_HasCutItems)
         {
@@ -2675,6 +2693,8 @@ BOOL CDefView::LV_UpdateItem(INT nItem, PCUITEMID_CHILD pidl)
         bResult = m_ListView.SetItem(&lvItem);
         if (bResult && lvItem.lParam && pidlOld)
             ILFree(const_cast<PUITEMID_CHILD>(pidlOld));
+        if (background)
+            LoadItemIcon(_PidlByItem(nItem));
         for (UINT i = 0; m_ListView.SetItemText(nItem, i, LPSTR_TEXTCALLBACK); ++i) {} // Update all columns
     }
     return bResult;
@@ -2688,14 +2708,91 @@ BOOL CDefView::LV_UpdateItem(PCUITEMID_CHILD pidl)
     return nItem >= 0 ? LV_UpdateItem(nItem, pidl) : FALSE;
 }
 
+/* A folder that another thread can bind to by its ID list and use */
+BOOL CDefView::LoadsIconsInBackground()
+{
+    CLSID clsid;
+
+    if (m_IconLoader)
+        return TRUE;
+    if (m_Destroyed || !m_pidlParent || FAILED(IUnknown_GetClassID(m_pSFParent, &clsid)) ||
+        (!IsEqualCLSID(clsid, CLSID_ShellFSFolder) && !IsEqualCLSID(clsid, CLSID_ShellDesktop)))
+    {
+        return FALSE;
+    }
+    m_IconLoader = CreateIconLoader(m_pidlParent, m_hWnd, SHV_ICONS_LOADED);
+    return m_IconLoader != NULL;
+}
+
+/* pidl is the item's own, whose address finds the item again */
+BOOL CDefView::LoadItemIcon(PCUITEMID_CHILD pidl)
+{
+    return pidl && LoadsIconsInBackground() && RequestIcon(m_IconLoader, pidl, reinterpret_cast<LPARAM>(pidl));
+}
+
+void CDefView::ForgetItemIcon(PCUITEMID_CHILD pidl)
+{
+    if (m_IconLoader && pidl)
+        ForgetIcon(m_IconLoader, reinterpret_cast<LPARAM>(pidl));
+}
+
+INT CDefView::PeekItemImage(INT iItem)
+{
+    LVITEMW lvItem = { LVIF_IMAGE, iItem };
+
+    m_PeekImage = TRUE;
+    if (!m_ListView.GetItem(&lvItem))
+        lvItem.iImage = I_IMAGECALLBACK;
+    m_PeekImage = FALSE;
+    return lvItem.iImage;
+}
+
+INT CDefView::GetPlaceholderImage(PCUITEMID_CHILD pidl)
+{
+    const BOOL folder = _ILIsFolder(pidl) || _ILIsSpecialFolder(pidl);
+
+    return SIC_GetIconIndex(swShell32Name, folder ? -IDI_SHELL_FOLDER : 0, SHELL_IsShortcut(pidl) ? GIL_FORSHORTCUT : 0);
+}
+
+LRESULT CDefView::OnIconsLoaded(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    PITEMID_CHILD pidl;
+    LPARAM cookie;
+    INT image;
+
+    while (m_IconLoader && TakeLoadedIcon(m_IconLoader, &pidl, &cookie, &image))
+    {
+        LVFINDINFOW find = { LVFI_PARAM };
+        INT iItem;
+
+        find.lParam = cookie;
+        iItem = image >= 0 ? (INT)m_ListView.SendMessageW(LVM_FINDITEMW, -1, (LPARAM)&find) : -1;
+        /* the address may belong to a newer item by now */
+        if (iItem >= 0 && ILGetSize(_PidlByItem(iItem)) == ILGetSize(pidl) &&
+            !memcmp(_PidlByItem(iItem), pidl, ILGetSize(pidl)) && PeekItemImage(iItem) != image)
+        {
+            LVITEMW lvItem = { LVIF_IMAGE, iItem };
+
+            lvItem.iImage = image;
+            m_ListView.SetItem(&lvItem);
+        }
+        ILFree(pidl);
+    }
+    return 0;
+}
+
 void CDefView::LV_RefreshItem(INT iItem)
 {
     ASSERT(m_ListView);
 
-    LVITEMW lvItem = { LVIF_IMAGE };
-    lvItem.iItem = iItem;
-    lvItem.iImage = I_IMAGECALLBACK;
-    m_ListView.SetItem(&lvItem);
+    ForgetItemIcon(_PidlByItem(iItem));
+    if (PeekItemImage(iItem) == I_IMAGECALLBACK || !LoadItemIcon(_PidlByItem(iItem)))
+    {
+        LVITEMW lvItem = { LVIF_IMAGE };
+        lvItem.iItem = iItem;
+        lvItem.iImage = I_IMAGECALLBACK;
+        m_ListView.SetItem(&lvItem);
+    }
     for (UINT iCol = 0; m_ListView.SetItemText(iItem, iCol, LPSTR_TEXTCALLBACK); ++iCol) {}
     m_ListView.Update(iItem);
 }
@@ -3324,6 +3421,11 @@ LRESULT CDefView::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
     if (!m_Destroyed)
     {
         m_Destroyed = TRUE;
+        if (m_IconLoader)
+        {
+            CloseIconLoader(m_IconLoader);
+            m_IconLoader = NULL;
+        }
         if (m_ViewImageList)
         {
             INT list = m_ViewImageListSlot == LVSIL_NORMAL ? SHIL_LARGE : SHIL_SMALL;
@@ -4765,7 +4867,13 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
             }
             if (lpdi->item.mask & LVIF_IMAGE)
             {
-                lpdi->item.iImage = SHMapPIDLToSystemImageListIndex(m_pSFParent, pidl, 0);
+                if (m_PeekImage)
+                {
+                    lpdi->item.iImage = I_IMAGECALLBACK;
+                    break;
+                }
+                lpdi->item.iImage = LoadItemIcon(pidl) ? GetPlaceholderImage(pidl)
+                                                       : SHMapPIDLToSystemImageListIndex(m_pSFParent, pidl, 0);
             }
             if (lpdi->item.mask & LVIF_STATE)
             {
@@ -4819,7 +4927,9 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                     HIMAGELIST big_icons, small_icons;
                     Shell_GetImageLists(&big_icons, &small_icons);
                     PCUITEMID_CHILD pidl = _PidlByItem(params->iItem);
-                    int iIcon = SHMapPIDLToSystemImageListIndex(m_pSFParent, pidl, 0);
+                    int iIcon = PeekItemImage(params->iItem);
+                    if (iIcon == I_IMAGECALLBACK)
+                        iIcon = GetPlaceholderImage(pidl);
                     SHDRAGIMAGE shdi = {};
                     RECT rcIcon;
 

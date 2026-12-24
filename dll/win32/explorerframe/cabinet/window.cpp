@@ -194,6 +194,7 @@ CCabinetWindow::CCabinetWindow() :
     m_PreviewHandler(NULL),
     m_PreviewBitmap(NULL),
     m_PreviewPidl(NULL),
+    m_WindowIcons(),
     m_DetailsIconHandle(NULL),
     m_DetailsBitmap(NULL),
     m_InHistoryNavigation(FALSE),
@@ -220,7 +221,13 @@ CCabinetWindow::CCabinetWindow() :
 
 CCabinetWindow::~CCabinetWindow()
 {
+    RevokeNavigationPinDrop();
     SignalReady();
+    for (UINT i = 0; i < _countof(m_WindowIcons); i++)
+    {
+        if (m_WindowIcons[i])
+            DestroyIcon(m_WindowIcons[i]);
+    }
     CancelSelectionSize();
     ClearPreview();
     if (m_DetailsIconHandle)
@@ -716,7 +723,9 @@ CCabinetWindow::UpdateWindowIcon()
 
         if (FAILED(SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | Icons[i].Size, &icon)))
             continue;
-        previous = (HICON)SendMessageW(m_hwnd, WM_SETICON, Icons[i].Kind, (LPARAM)icon.hIcon);
+        previous = m_WindowIcons[i];
+        m_WindowIcons[i] = icon.hIcon;
+        SendMessageW(m_hwnd, WM_SETICON, Icons[i].Kind, (LPARAM)icon.hIcon);
         if (previous)
             DestroyIcon(previous);
     }
@@ -733,6 +742,7 @@ CCabinetWindow::ExtendFrame()
         margins.cyTopHeight = AddressBottom();
     }
 
+    SetPropW(m_hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
 }
 
@@ -2737,7 +2747,10 @@ CCabinetWindow::CreateNavigationPane()
         CabinetPalette palette;
 
         if (tree)
+        {
             SetWindowSubclass(tree, NavigationGlassProc, 0, (DWORD_PTR)this);
+            RegisterNavigationPinDrop(tree);
+        }
         ApplyNavigationTitles();
         CabinetGetPalette(&palette);
         SetNavigationBackground(GlassNavigation() ? GlassKey() : palette.Band);
@@ -5905,6 +5918,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CloseTab(0);
             return 0;
         case WM_DESTROY:
+            RevokeNavigationPinDrop();
             for (int i = 0; i < m_TabCount; i++)
                 RevokeTab(&m_Tabs[i]);
             CancelSelectionSize();

@@ -714,6 +714,7 @@ GetFileStreamInformation(
         ULONG NameBytes;
         ULONG ThisSize;
         ULONG EntrySize;
+        BOOLEAN TruncateAfter;
 
         if (Streams[Index].DataSize >
                 MAXLONGLONG ||
@@ -746,11 +747,16 @@ GetFileStreamInformation(
             goto Done;
         }
 
+        /* A stride past the buffer end makes this the terminal entry, and no padding follows it */
+        TruncateAfter = EntrySize > Available - BytesWritten;
+        if (TruncateAfter)
+            EntrySize = ThisSize;
+
         Current = (PFILE_STREAM_INFORMATION)
             ((PUCHAR)Buffer + BytesWritten);
         RtlZeroMemory(Current, EntrySize);
         Current->NextEntryOffset =
-            Index + 1 == Count ? 0 : EntrySize;
+            (Index + 1 == Count || TruncateAfter) ? 0 : EntrySize;
         Current->StreamNameLength = NameBytes;
         Current->StreamSize.QuadPart =
             (LONGLONG)Streams[Index].DataSize;
@@ -776,18 +782,11 @@ GetFileStreamInformation(
         Last = Current;
         LastOffset = BytesWritten;
         LastSize = ThisSize;
-        BytesWritten += ThisSize;
-        if (Index + 1 != Count)
+        BytesWritten += EntrySize;
+        if (TruncateAfter)
         {
-            if (EntrySize >
-                Available - LastOffset)
-            {
-                Current->NextEntryOffset = 0;
-                Status = STATUS_BUFFER_OVERFLOW;
-                goto Done;
-            }
-            BytesWritten =
-                LastOffset + EntrySize;
+            Status = STATUS_BUFFER_OVERFLOW;
+            goto Done;
         }
     }
     Status = STATUS_SUCCESS;
@@ -1212,7 +1211,7 @@ NtfsRefreshFileSizes(_In_ PVolumeContextBlock VolCB,
  * bytes. Purging synchronizes against paging I/O; callers hold MainResource
  * at most, so acquiring PagingIoResource here preserves lock order.
  */
-VOID
+BOOLEAN
 NtfsPurgeStreamCache(_In_ PFileContextBlock FileCB,
                      _In_ PFILE_OBJECT FileObject,
                      _In_opt_ PLARGE_INTEGER Offset,
@@ -1220,9 +1219,10 @@ NtfsPurgeStreamCache(_In_ PFileContextBlock FileCB,
 {
     LARGE_INTEGER PageOffset;
     ULONG PageLength = 0;
+    BOOLEAN Purged;
 
     if (!FileObject->SectionObjectPointer)
-        return;
+        return TRUE;
 
     if (Offset)
     {
@@ -1233,9 +1233,10 @@ NtfsPurgeStreamCache(_In_ PFileContextBlock FileCB,
 
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
-    CcPurgeCacheSection(FileObject->SectionObjectPointer, Offset ? &PageOffset : NULL, PageLength, FALSE);
+    Purged = CcPurgeCacheSection(FileObject->SectionObjectPointer, Offset ? &PageOffset : NULL, PageLength, FALSE);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     KeLeaveCriticalRegion();
+    return Purged;
 }
 
 static
@@ -3375,7 +3376,8 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
         if (FlushBeforeMetadata &&
             FileObject->SectionObjectPointer != NULL &&
-            FileObject->SectionObjectPointer->SharedCacheMap != NULL)
+            (FileObject->SectionObjectPointer->SharedCacheMap != NULL ||
+             FileObject->SectionObjectPointer->DataSectionObject != NULL))
         {
             IO_STATUS_BLOCK FlushStatus;
 

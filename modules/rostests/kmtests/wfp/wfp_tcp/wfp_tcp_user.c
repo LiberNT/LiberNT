@@ -174,6 +174,43 @@ TestDeferredFin(VOID)
     ok_eq_int(Error, ERROR_SUCCESS);
 }
 
+static
+VOID
+TestCloned(VOID)
+{
+    SOCKET Listener, Client, Server;
+    DWORD Error;
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_PROXY_CLONE);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    Server = Connect(&Listener, &Client);
+    if (Server != INVALID_SOCKET)
+    {
+        Send(Client, "clone004");
+        Receive(Server, "clone004");
+        Send(Server, "answer04");
+        Receive(Client, "answer04");
+        ok(shutdown(Client, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
+        ReceiveEnd(Server);
+        ok(shutdown(Server, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
+        ReceiveEnd(Client);
+    }
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_CLONED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    closesocket(Client);
+    if (Server != INVALID_SOCKET)
+    {
+        closesocket(Server);
+    }
+    closesocket(Listener);
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_CLOSED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+}
+
 START_TEST(WfpTcp)
 {
     SOCKET Listener, Client, Server = INVALID_SOCKET;
@@ -276,6 +313,7 @@ START_TEST(WfpTcp)
 
     TestProxy();
     TestDeferredFin();
+    TestCloned();
 
     Error = KmtSendToDriver(IOCTL_WFPTCP_TEARDOWN);
     ok_eq_int(Error, ERROR_SUCCESS);

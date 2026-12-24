@@ -51,6 +51,7 @@ typedef struct _PROXY_HELD
 
 #define PROXY_MODE_INJECT 1
 #define PROXY_MODE_DEFER_SEND 2
+#define PROXY_MODE_CLONE 3
 
 typedef struct _WFP_EVENT
 {
@@ -82,6 +83,9 @@ typedef struct _WFP_EVENT
     UCHAR Data[8];
     NTSTATUS CloneStatus;
     SIZE_T CloneLength;
+    BOOLEAN HasClone;
+    BOOLEAN HasBuffer;
+    BOOLEAN HasMdl;
     UCHAR CloneData[sizeof("REPLY001-and-more") - 1];
     BOOLEAN HasChain;
     BOOLEAN HasOffset;
@@ -279,6 +283,7 @@ CaptureStreamClone(FWPS_STREAM_DATA0 *Data, PWFP_EVENT Event)
     Event->CloneStatus = FwpsCloneStreamData0(Data, NULL, NULL, 0, &Chain);
     if (!NT_SUCCESS(Event->CloneStatus))
         return;
+    Event->HasClone = (Chain != NULL);
     Event->CloneStatus = ReadStreamClone(Chain, Event);
     if (Chain != NULL)
         FwpsDiscardClonedStreamData0(Chain, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
@@ -395,10 +400,12 @@ StreamClassify(
                 Event->DataLength = Data->dataLength;
                 Event->HasChain = (Data->netBufferListChain != NULL);
                 Event->HasOffset = (Data->dataOffset.netBufferList != NULL);
+                Event->HasBuffer = (Data->dataOffset.netBuffer != NULL);
+                Event->HasMdl = (Data->dataOffset.mdl != NULL);
                 Event->StreamOffset = Data->dataOffset.streamDataOffset;
+                CaptureStreamClone(Data, Event);
                 if (Data->dataLength != 0)
                 {
-                    CaptureStreamClone(Data, Event);
                     FwpsCopyStreamDataToBuffer0(Data, Event->Data, min(Data->dataLength, sizeof(Event->Data)), &Event->Copied);
                     CheckStreamSlice(Data, Event);
                 }
@@ -509,6 +516,27 @@ ProxyInjectBuffer(
 }
 
 static
+VOID
+NTAPI
+CloneComplete(
+    _In_ PVOID Context,
+    _Inout_ PNET_BUFFER_LIST NetBufferList,
+    _In_ BOOLEAN DispatchLevel)
+{
+    LONG Index = InterlockedIncrement(&CompleteCount) - 1;
+
+    if (Index < MAX_PROXIED)
+    {
+        CompleteStatus[Index] = NetBufferList == Context ? NetBufferList->Status : STATUS_UNSUCCESSFUL;
+    }
+    FwpsDiscardClonedStreamData0(NetBufferList, 0, DispatchLevel);
+    if (InterlockedDecrement(&ProxyPending) == 0)
+    {
+        KeSetEvent(&ProxyIdle, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+static
 UINT32
 ProxyInjectFlags(
     _In_ UINT32 StreamFlags)
@@ -538,6 +566,50 @@ ProxyInject(
         FwpsCopyStreamDataToBuffer0(Data, Buffer, Data->dataLength, &Copied);
     }
     return ProxyInjectBuffer(FlowHandle, ProxyInjectFlags(Data->flags), Buffer, Copied);
+}
+
+static
+NTSTATUS
+ProxyInjectClone(
+    _In_ UINT64 FlowHandle,
+    _In_ FWPS_STREAM_DATA0 *Data)
+{
+    PNET_BUFFER_LIST Clone = NULL;
+    NTSTATUS Status;
+
+    Status = FwpsCloneStreamData0(Data, NULL, NULL, 0, &Clone);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+    if (Clone == NULL)
+    {
+        return STATUS_UNSUCCESSFUL;
+    }
+    if (InterlockedIncrement(&ProxyPending) == 1)
+    {
+        KeClearEvent(&ProxyIdle);
+    }
+    Status = FwpsStreamInjectAsync0(InjectionHandle,
+                                    NULL,
+                                    0,
+                                    FlowHandle,
+                                    ProxyCalloutId,
+                                    FWPS_LAYER_STREAM_V4,
+                                    Data->flags,
+                                    Clone,
+                                    Data->dataLength,
+                                    CloneComplete,
+                                    Clone);
+    if (!NT_SUCCESS(Status))
+    {
+        FwpsDiscardClonedStreamData0(Clone, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+        if (InterlockedDecrement(&ProxyPending) == 0)
+        {
+            KeSetEvent(&ProxyIdle, IO_NO_INCREMENT, FALSE);
+        }
+    }
+    return Status;
 }
 
 static
@@ -626,6 +698,10 @@ ProxyClassify(
         if (ProxyMode == PROXY_MODE_DEFER_SEND && (Packet->streamData->flags & FWPS_STREAM_FLAG_SEND))
         {
             ProxyEvents[Index].InjectStatus = ProxyDeferSend(Metadata->flowHandle, Packet->streamData);
+        }
+        else if (ProxyMode == PROXY_MODE_CLONE)
+        {
+            ProxyEvents[Index].InjectStatus = ProxyInjectClone(Metadata->flowHandle, Packet->streamData);
         }
         else
         {
@@ -1363,6 +1439,15 @@ CheckStream(
            "%s[%ld]: chain %d offset %d copied %lu data %.8s\n",
            Phase, Index, Event->HasChain, Event->HasOffset, (ULONG)Event->Copied, (PCSTR)Event->Data);
     }
+    else
+    {
+        ok(Event->HasChain && Event->HasOffset && Event->HasBuffer && !Event->HasMdl,
+           "%s[%ld]: disconnect chain %d list %d buffer %d MDL %d\n",
+           Phase, Index, Event->HasChain, Event->HasOffset, Event->HasBuffer, Event->HasMdl);
+        ok(Event->CloneStatus == STATUS_SUCCESS && Event->HasClone && Event->CloneLength == 0,
+           "%s[%ld]: disconnect clone status %08lx list %d length %Iu\n",
+           Phase, Index, Event->CloneStatus, Event->HasClone, Event->CloneLength);
+    }
 }
 
 static
@@ -1596,6 +1681,55 @@ TestDeferred(VOID)
 
 static
 VOID
+TestCloned(VOID)
+{
+    LARGE_INTEGER Timeout;
+    LONG Index;
+
+    Timeout.QuadPart = -10 * 1000 * 1000 * 5;
+    while (ProxyPending != 0 &&
+           KeWaitForSingleObject(&ProxyIdle, Executive, KernelMode, FALSE, &Timeout) == STATUS_SUCCESS)
+    {
+        NOTHING;
+    }
+    InterlockedExchange(&ProxyMode, 0);
+
+    ok_eq_long(ProxyCount, 8L);
+    if (ProxyCount >= 8)
+    {
+        CheckProxyEvent(0, FWPS_STREAM_FLAG_SEND, 8);
+        CheckProxyEvent(1, FWPS_STREAM_FLAG_RECEIVE, 8);
+        CheckProxyEvent(2, FWPS_STREAM_FLAG_SEND, 8);
+        CheckProxyEvent(3, FWPS_STREAM_FLAG_RECEIVE, 8);
+        CheckProxyEvent(4, FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0);
+        CheckProxyEvent(5, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, 0);
+        CheckProxyEvent(6, FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0);
+        CheckProxyEvent(7, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, 0);
+    }
+    ok_eq_long(ProxyPending, 0L);
+    ok_eq_long(CompleteCount, 8L);
+    for (Index = 0; Index < min(CompleteCount, 8L); Index++)
+    {
+        ok(CompleteStatus[Index] == STATUS_SUCCESS, "clone complete[%ld]: status %08lx\n", Index, CompleteStatus[Index]);
+    }
+
+    ok_eq_long(EventCount, 10L);
+    if (EventCount >= 10)
+    {
+        CheckInjectedEvent(2, FWPS_STREAM_FLAG_SEND, 8, "clone004");
+        CheckInjectedEvent(3, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 8, "clone004");
+        CheckInjectedEvent(4, FWPS_STREAM_FLAG_SEND, 8, "answer04");
+        CheckInjectedEvent(5, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 8, "answer04");
+        CheckInjectedEvent(6, FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0, NULL);
+        CheckInjectedEvent(7, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, 0, NULL);
+        CheckInjectedEvent(8, FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0, NULL);
+        CheckInjectedEvent(9, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, 0, NULL);
+    }
+    EventCount = 0;
+}
+
+static
+VOID
 TestClosed(VOID)
 {
     LARGE_INTEGER Delay;
@@ -1751,6 +1885,14 @@ TestMessageHandler(
 
         case IOCTL_WFPTCP_PROXY_DEFER:
             TestProxy(PROXY_MODE_DEFER_SEND);
+            break;
+
+        case IOCTL_WFPTCP_PROXY_CLONE:
+            TestProxy(PROXY_MODE_CLONE);
+            break;
+
+        case IOCTL_WFPTCP_CLONED:
+            TestCloned();
             break;
 
         case IOCTL_WFPTCP_DEFERRED:

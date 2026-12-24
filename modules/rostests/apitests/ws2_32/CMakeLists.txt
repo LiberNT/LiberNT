@@ -37,6 +37,7 @@ list(APPEND SOURCE
     getservbyport.c
     helpers.c
     loopback_pingpong.c
+    LoopbackRange.c
     ioctlsocket.c
     nonblocking.c
     nostartup.c

@@ -110,7 +110,6 @@ struct Tab
 
 class TerminalWindow;
 
-/* A key-down waits for the character TranslateMessage makes of it; a key-up is sent only after its key-down. */
 class Win32KeyInput
 {
 public:

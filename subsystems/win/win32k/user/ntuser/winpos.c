@@ -2114,6 +2114,10 @@ WinPosInternalMoveWindow(PWND Window, INT MoveX, INT MoveY)
    Window->rcClient.top += MoveY;
    Window->rcClient.bottom += MoveY;
 
+   /* The places of top-level windows are in screen coordinates, whatever corner the virtual screen starts at */
+   if (UserIsDesktopWindow(Window))
+      return;
+
    for(Child = Window->spwndChild; Child; Child = Child->spwndNext)
    {
       if (Child->hrgnUpdate > HRGN_WINDOW)
@@ -4382,12 +4386,7 @@ co_WinPosSearchChildren(
     }
 
     /* transparent */
-    if ((ScopeWin->ExStyle & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) == (WS_EX_LAYERED|WS_EX_TRANSPARENT))
-    {
-        return NULL;
-    }
-
-    if (IntLayeredIsInputTransparent(ScopeWin))
+    if (IntLayeredIsInputTransparent(ScopeWin, Point->x, Point->y))
     {
         return NULL;
     }

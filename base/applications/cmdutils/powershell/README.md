@@ -1,9 +1,17 @@
+<!--
+ PROJECT:     LiberNT
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Document the Windows PowerShell launcher
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+
 # PowerShell on LiberNT
 
 LiberNT runs PowerShell scripts with PowerShell 7, the open-source .NET
 edition. It has no Windows PowerShell 5.1: that edition needs the .NET
 Framework 4.x, which LiberNT does not ship. Three pieces make PowerShell 7
-work in the places Windows 11 programs expect Windows PowerShell.
+work in the places Windows 11 programs expect Windows PowerShell, and a fourth
+lets it check signed scripts.
 
 ## Installing PowerShell 7
 
@@ -42,19 +50,57 @@ system Path and its event log manifest is registered.
 launcher (this folder). Programs and installers that run `powershell.exe`
 get PowerShell 7 with their command line translated:
 
-- It finds `pwsh.exe` from its App Paths key in either registry view, then
-  on the Path. Without it, it prints that PowerShell 7 is needed and exits
-  with 1.
+- It runs the PowerShell 7 of its own bitness, found under
+  `HKLM\SOFTWARE\Microsoft\PowerShellCore\InstalledVersions` in its own
+  registry view. Without one it takes `pwsh.exe` from the App Paths key, which
+  both views share, then from the folders of the Path, never from the current
+  folder: a 32-bit `powershell.exe` runs the
+  64-bit PowerShell 7 only when no 32-bit one is installed. With no PowerShell
+  7 at all, it prints that PowerShell 7 is needed and exits with 1.
 - The Windows PowerShell 5.1 parameters and their abbreviations are mapped to
-  the PowerShell 7 ones. `-Version` is ignored. `-PSConsoleFile` is refused,
-  as are a `-File` without a `.ps1` file, a `-EncodedCommand` that is not
-  Base64 and an unknown `-ExecutionPolicy`, with the exit code Windows
-  PowerShell uses.
-- Unless the command line or `PSExecutionPolicyPreference` sets one, it
-  passes the execution policy that Windows PowerShell keeps under
-  `HKCU` and `HKLM\SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell`,
-  which PowerShell 7 does not read. With no policy set, scripts are
-  `Restricted`, as on Windows 11.
+  the PowerShell 7 ones. `-Version` and `-WorkingDirectory` are ignored. `-PSConsoleFile` is refused,
+  as are a `-File` without a `.ps1` file, an `-EncodedCommand` or
+  `-EncodedArguments` that is not Base64 and an unknown `-ExecutionPolicy`,
+  with the exit code Windows PowerShell uses. PowerShell 7 itself refuses other
+  bad values, such as an unknown `-WindowStyle`, and exits with 64 instead of
+  -196608.
+- `-File -` reads the commands from the standard input, like Windows PowerShell.
+- PowerShell 7 ends with `powershell.exe`, except when the console is closed:
+  it then runs its exit handlers first. The programs it started keep running.
+- The machine execution policy is the one Windows PowerShell keeps under
+  `HKLM\SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell`,
+  which PowerShell 7 does not read. The launcher copies the
+  `powershell.config.json` PowerShell 7 was installed with to a temporary
+  file, puts that policy in it, or none when none is set, and passes it with
+  `-SettingsFile`. Scripts are then `Restricted` by default and `LocalMachine`
+  and `Process` are `Undefined`, as on Windows 11.
+- `Set-ExecutionPolicy` for `LocalMachine` changes the temporary file; the
+  launcher stores the result in the registry when PowerShell exits. A user who
+  may not write that key gets a read-only file and the same access error.
+- An administrator's temporary file is in `%SystemRoot%\Temp` and belongs to
+  Administrators, with rights for SYSTEM and Administrators only, because its
+  settings (`PSModulePath` for example) decide what PowerShell runs.
+- A policy under the same key of `HKCU` is passed as `-ExecutionPolicy`, unless
+  the command line or `PSExecutionPolicyPreference` sets one. `Get-ExecutionPolicy
+  -List` shows it as `Process`.
+
+## Signed scripts
+
+`pwrshsip.dll` (`dll/win32/pwrshsip`) is the subject interface package that
+lets `WinVerifyTrust` and PowerShell read the signature block at the end of
+`.ps1`, `.psm1`, `.psd1`, `.ps1xml`, `.psc1`, `.cdxml` and `.mof` files.
+`AllSigned`, `Get-AuthenticodeSignature` and `Set-AuthenticodeSignature` need
+it. The signature covers the text in UTF-16, a byte order mark included, up to
+the line break in front of the block.
+
+Without a byte order mark, Windows takes the encoding of a file from its first
+32 bytes. A UTF-8 file with only ASCII characters there is hashed as ANSI text,
+and `Microsoft.PowerShell.Archive.psm1` is signed that way.
+
+With `AllSigned`, PowerShell 7 asks before it runs a file from a publisher that
+is not in the *Trusted Publishers* store, its own files signed by Microsoft
+included. With `-NonInteractive` it refuses instead. That is what PowerShell 7
+does on Windows too.
 
 ## Terminal
 
@@ -81,6 +127,8 @@ that does not know the mode keeps sending text as before.
 
 ## Limits
 
+- A policy set for `LocalMachine` reaches other `powershell.exe` processes
+  only after the one that set it exits.
 - Windows PowerShell 5.1 itself, its .NET Framework modules and the
   `powershell_ise.exe` editor are not available.
 - PowerShell remoting over WinRM is not available.
@@ -94,5 +142,7 @@ that does not know the mode keeps sending text as before.
 | Launcher command lines | `submodules/host-tests/powershell`, `powershell_apitest` |
 | Component requirements and PowerShell entries | `submodules/host-tests/setup/t_component_requires.c`, `submodules/host-tests/oobeapps` |
 | Install order in the package queue | `pkgqueue_unittest` (`PkgqCore`, `PkgqRun`) |
+| Machine policy in the settings file | `submodules/host-tests/powershell`, `powershell_apitest` |
+| Script signatures | `wintrust_apitest PowerShellSip` |
 | Terminal profiles and schemes | `terminal_unittest Profiles` |
 | win32-input-mode | `submodules/host-tests/conhost`, `terminal_unittest Win32Input`, `kernel32_apitest PseudoConsoleWin32Input` |

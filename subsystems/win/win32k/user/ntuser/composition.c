@@ -478,6 +478,8 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
         Window->LayerFlags |= DWM_WINDOW_FRAME_ALPHA;
         if (Window->ChromeFlags & DWM_CHROME_THEMED)
             Window->ChromeFlags |= DWM_CHROME_DWM_FRAME;
+        if (IntCompositionFrameProperty(Wnd, AtomDwmOpaqueFramePaint) != 0)
+            Window->ChromeFlags |= DWM_CHROME_OPAQUE_PAINT;
         Window->BackdropNcExtend = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtend);
         Window->BackdropNcExtendLeft = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendLeft);
         Window->BackdropNcExtendRight = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendRight);
@@ -495,6 +497,7 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
 static ATOM *const g_ComposedAtoms[] =
 {
     &AtomDwmFrameAlpha,
+    &AtomDwmOpaqueFramePaint,
     &AtomDwmBackdropNcExtend,
     &AtomDwmBackdropNcExtendLeft,
     &AtomDwmBackdropNcExtendRight,
@@ -2619,7 +2622,7 @@ IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *
     if (e == NULL)
         return FALSE;
     psurfDst = IntCompositionEnsureSurface(Wnd, &e->Redirect);
-    if (psurfDst == NULL || e->Redirect.Virtual)
+    if (psurfDst == NULL)
         return FALSE;
 
     pdcSrc = DC_LockDc(hdcSrc);
@@ -5118,13 +5121,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             }
             else
             {
-                if (!ResizeOnly && (Frame->ClientY != 0 ||
+                UserGetWindowBorders(w, w->style, w->ExStyle, &Border, FALSE);
+                if (!ResizeOnly && (Frame->ClientY > ((w->style & WS_CAPTION) == WS_CAPTION ? Border.cy : 0) ||
                                     (IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID)))
                 {
                     Frame->ChromeFlags |= DWM_CHROME_KEEP_RESIZE_BORDERS;
                 }
 
-                UserGetWindowBorders(w, w->style, w->ExStyle, &Border, FALSE);
                 Frame->ResizeBorderLeft = max(0, min(Border.cx, Frame->ClientX) - EdgeX);
                 Frame->ResizeBorderRight = max(0, min(Border.cx, Frame->cx - Frame->ClientX - Frame->ClientWidth) - EdgeX);
                 Frame->ResizeBorderBottom = max(0, min(Border.cy, Frame->cy - Frame->ClientY - Frame->ClientHeight) - EdgeY);
@@ -6246,6 +6249,21 @@ IntCompositionCancelWindowBltTarget(
     return IntCompositionCancelGdiUpdate(Entry, UpdateId);
 }
 
+static VOID
+IntCompositionWriteDxExchange(_Out_ PDWM_DX_SURFACE_EXCHANGE User,
+                              _In_ const DWM_DX_SURFACE_EXCHANGE *Request,
+                              _In_ ULONG ProducerNtHandle)
+{
+    DWM_DX_SURFACE_EXCHANGE Output = *Request;
+
+    if (ProducerNtHandle != 0)
+    {
+        Output.GlobalShare = ProducerNtHandle;
+        Output.Flags |= DWM_DX_PUBLISH_NT_HANDLE;
+    }
+    *User = Output;
+}
+
 NTSTATUS
 IntCompositionDwmDxSurface(_In_ PVOID pUser)
 {
@@ -6254,6 +6272,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
     PWND SourceWnd = NULL;
     PWND TopWnd = NULL;
     PPROCESSINFO ProcessInfo;
+    ULONG ProducerNtHandle = 0;
     NTSTATUS Status = STATUS_SUCCESS;
 
     _SEH2_TRY
@@ -6388,6 +6407,22 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         Entry->Redirect.DxProcess != ProcessInfo->peProcess)
     {
         return STATUS_ACCESS_DENIED;
+    }
+
+    if (Request.Flags & DWM_DX_PUBLISH_NT_HANDLE)
+    {
+        if ((Request.Action != DWM_DX_SURFACE_PUBLISH && Request.Action != DWM_DX_SURFACE_UNREGISTER &&
+             Request.Action != DWM_DX_SURFACE_PLACE && Request.Action != DWM_DX_SURFACE_ISSUE) ||
+            Request.GlobalShare == 0)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        ProducerNtHandle = Request.GlobalShare;
+        Status = WddmBridgeResolveSharedResourceNtHandle(ULongToHandle(ProducerNtHandle), &Request.GlobalShare);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        ASSERT(Request.GlobalShare != 0);
+        Request.Flags &= ~DWM_DX_PUBLISH_NT_HANDLE;
     }
 
     switch (Request.Action)
@@ -6530,7 +6565,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                  * the complete result is copied and then committed below. */
                 _SEH2_TRY
                 {
-                    *(PDWM_DX_SURFACE_EXCHANGE)pUser = Request;
+                    IntCompositionWriteDxExchange(pUser, &Request, ProducerNtHandle);
                 }
                 _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
                 {
@@ -6855,7 +6890,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
 CopyOutput:
     _SEH2_TRY
     {
-        *(PDWM_DX_SURFACE_EXCHANGE)pUser = Request;
+        IntCompositionWriteDxExchange(pUser, &Request, ProducerNtHandle);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

@@ -81,6 +81,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,mscat32.dll,1
 11,,mshtml.dll,3
 11,,msisip.dll,1
+11,,pwrshsip.dll,1
 11,,mydocs.dll,1
 11,,qcap.dll,1
 11,,qedit.dll,1
@@ -176,6 +177,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,msi.dll,1
 11,,msimtf.dll,1
 11,,msisip.dll,1
+11,,pwrshsip.dll,1
 11,,msmpeg2vdec.dll,1
 11,,mssprxy.dll,1
 11,,mstask.dll,1
@@ -279,6 +281,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,mscat32.dll,1
 11,,mshtml.dll,3
 11,,msisip.dll,1
+11,,pwrshsip.dll,1
 11,,mydocs.dll,1
 11,,wpdshext.dll,1
 11,,qcap.dll,1

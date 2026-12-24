@@ -19,6 +19,7 @@ typedef struct _OOBE_APP
     WCHAR Extract[64];
     WCHAR Package[64];
     WCHAR WindowsLicense[64];
+    WCHAR Terms[64];
     WCHAR Signer[128];
     WCHAR Sha256[65];
     ULONG SpaceMb;
@@ -26,6 +27,7 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL TermsAccepted;
     BOOL SoftwareGraphics;
     DWORD Result;
     ULONG LanguageCount;
@@ -78,7 +80,6 @@ FindOobeAppRequirement(
     _In_ ULONG Count,
     _In_ const OOBE_APP* App);
 
-/* Leaves out the components whose requirement the list does not offer, keeping the order of the others. */
 ULONG
 DropOobeAppsWithoutRequirement(
     _Inout_updates_(Count) POOBE_APP Apps,
@@ -89,7 +90,6 @@ SelectOobeAppRequirements(
     _Inout_updates_(Count) POOBE_APP Apps,
     _In_ ULONG Count);
 
-/* Chosen on its own, or as the requirement of a chosen component when it is not installed yet. */
 BOOL
 IsOobeAppChosen(
     _In_reads_(Count) POOBE_APP Apps,
@@ -97,7 +97,6 @@ IsOobeAppChosen(
     _In_ ULONG Index,
     _In_ BOOL UnattendedOnly);
 
-/* Once the requirement of App has gone through the queue. */
 BOOL
 IsOobeAppRequirementMet(
     _In_reads_(Count) POOBE_APP Apps,
@@ -129,6 +128,8 @@ typedef struct _OOBE_LICENSE
     PCWSTR Name;
     PCWSTR Folder;
     PCWSTR File;
+    UINT IntroText;
+    UINT ConfirmText;
     BOOL Accepted;
 } OOBE_LICENSE, *POOBE_LICENSE;
 
@@ -144,6 +145,13 @@ VOID
 AskLicense(
     _In_ HWND hwndOwner,
     _Inout_ POOBE_LICENSE License);
+
+/* FALSE when the user declined the terms of a chosen component, which is then no longer chosen. */
+BOOL
+AskOobeAppTerms(
+    _In_ HWND hwndOwner,
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
 
 /* Downloads the chosen components in list order and installs each one as soon as it is downloaded. */
 DWORD

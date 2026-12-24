@@ -135,7 +135,6 @@ std::wstring FilePath();
 std::vector<std::wstring> PowerShellRoots();
 std::wstring FindPowerShell(const std::vector<std::wstring> &roots);
 DetectedPrograms DetectPrograms();
-/* Adds the profile of each detected program the settings lack by name, unless it was generated before and the user removed it. */
 void MergeDetectedProfiles(Settings &settings, const Profile &base, const DetectedPrograms &found);
 Settings Defaults();
 /* Loads the settings file, creating it with the defaults when it does not exist. */
