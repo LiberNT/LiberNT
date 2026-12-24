@@ -5,9 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#define WIDL_EXPLICIT_AGGREGATE_RETURNS
 #include <apitest.h>
 #include <initguid.h>
 #include <d3d11.h>
+#include <d3d12.h>
 #include <dxgi1_2.h>
 #include <dcomp.h>
 
@@ -22,6 +24,8 @@
 #define MANY_CHILDREN 255
 #define MORE_CHILDREN 520
 #define LIMIT_CHILDREN 1100
+#define LIMIT_SURFACES 896
+#define QUEUED_FRAMES 17
 #define LIMIT_COLUMNS 53
 #define LIMIT_STEP 6
 #define MANY_SIZE 8
@@ -139,7 +143,7 @@ static void DispatchPending(void)
 }
 
 /* A blit frame shares its surface with GDI, so a paint that is still pending would erase it */
-static HRESULT Present(Device *Source, Target *Shown, COLORREF Color)
+static HRESULT PresentStage(Device *Source, Target *Shown, COLORREF Color, const char **Stage)
 {
     const float Values[4] = { GetRValue(Color) / 255.0f, GetGValue(Color) / 255.0f, GetBValue(Color) / 255.0f, 1.0f };
     ID3D11RenderTargetView *View = NULL;
@@ -147,12 +151,17 @@ static HRESULT Present(Device *Source, Target *Shown, COLORREF Color)
     HRESULT Hr;
 
     DispatchPending();
+    *Stage = "GetBuffer";
     Hr = Shown->Chain->GetBuffer(0, IID_PPV_ARGS(&Buffer));
     if (SUCCEEDED(Hr))
+    {
+        *Stage = "CreateRenderTargetView";
         Hr = Source->Direct3D->CreateRenderTargetView(Buffer, NULL, &View);
+    }
     if (SUCCEEDED(Hr))
     {
         Source->Context->ClearRenderTargetView(View, Values);
+        *Stage = "Present";
         Hr = Shown->Chain->Present(0, 0);
     }
     if (View)
@@ -160,6 +169,13 @@ static HRESULT Present(Device *Source, Target *Shown, COLORREF Color)
     if (Buffer)
         Buffer->Release();
     return Hr;
+}
+
+static HRESULT Present(Device *Source, Target *Shown, COLORREF Color)
+{
+    const char *Stage;
+
+    return PresentStage(Source, Shown, Color, &Stage);
 }
 
 #define ok_present(Shown, Color) \
@@ -641,7 +657,9 @@ static void TestLimit(Device *Source, DWM_FLUSH Flush)
     static Target Children[LIMIT_CHILDREN];
     static BOOL Presented[LIMIT_CHILDREN];
     Target Parent = {}, Apart = {}, Child = {};
-    UINT Count = 0, Succeeded = 0, Wrong = 0;
+    UINT Count = 0, Refused = 0, First = 0, Wrong = 0, Unexpected = 0;
+    const char *Stage = "Present";
+    HRESULT Hr;
 
     if (!CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
         !CreateTarget(Source, &Apart, NULL, LEFT + APART_X, TOP, CHILD_SIZE, CHILD_SIZE, ParentEffect) ||
@@ -654,8 +672,14 @@ static void TestLimit(Device *Source, DWM_FLUSH Flush)
         if (!CreateTarget(Source, &Children[Count], Parent.Window, Count % LIMIT_COLUMNS * LIMIT_STEP,
                           Count / LIMIT_COLUMNS * LIMIT_STEP, LIMIT_STEP, LIMIT_STEP, ChildEffect))
             goto Done;
-        Presented[Count] = Present(Source, &Children[Count], Red) == S_OK;
-        Succeeded += Presented[Count];
+        Hr = PresentStage(Source, &Children[Count], Red, &Stage);
+        Presented[Count] = Hr == S_OK;
+        if (Hr == S_OK)
+            continue;
+        if (Refused++ == 0)
+            First = Count;
+        if ((Hr != E_OUTOFMEMORY || strcmp(Stage, "Present")) && Unexpected++ == 0)
+            ok(FALSE, "Child %u: %s returned %#lx\n", Count, Stage, Hr);
     }
     ok_present(&Child, Green);
     Capture(Source, Flush);
@@ -666,11 +690,24 @@ static void TestLimit(Device *Source, DWM_FLUSH Flush)
         if ((Pixel == Red) != Presented[Index])
             ++Wrong;
     }
-    ok(Succeeded > MORE_CHILDREN, "Only %u of %u presents succeeded\n", Succeeded, Count);
+    ok(Unexpected == 0, "%u of %u children failed in another way\n", Unexpected, Count);
+    ok(Refused == 0 || (First == LIMIT_SURFACES && Refused == Count - LIMIT_SURFACES),
+       "%u of %u presents were refused, the first one for child %u\n", Refused, Count, First);
     ok(Wrong == 0, "%u of %u children do not match the result of their present\n", Wrong, Count);
     ok_pixel("limit", 319, 239, Blue);
     ok_pixel("limit", APART_X + 40, 40, Green);
     ok_pixel("limit", APART_X + 10, 10, Magenta);
+    if (Refused)
+    {
+        DestroyTarget(Source, &Children[0]);
+        Hr = PresentStage(Source, &Children[First], Green, &Stage);
+        ok(Hr == S_OK, "%s with a free surface returned %#lx\n", Stage, Hr);
+        Hr = PresentStage(Source, &Children[First + 1], Green, &Stage);
+        ok(Hr == E_OUTOFMEMORY && !strcmp(Stage, "Present"), "%s without a free surface returned %#lx\n", Stage, Hr);
+        Capture(Source, Flush);
+        ok_pixel("limit reused", First % LIMIT_COLUMNS * LIMIT_STEP + 3, First / LIMIT_COLUMNS * LIMIT_STEP + 3, Green);
+        ok_pixel("limit reused", (First + 1) % LIMIT_COLUMNS * LIMIT_STEP + 3, (First + 1) / LIMIT_COLUMNS * LIMIT_STEP + 3, Blue);
+    }
 
 Done:
     for (UINT Index = 0; Index < ARRAYSIZE(Children); ++Index)
@@ -681,6 +718,269 @@ Done:
     DestroyTarget(Source, &Child);
     DestroyTarget(Source, &Apart);
     DestroyTarget(Source, &Parent);
+}
+
+struct Queue12
+{
+    ID3D12Device *Direct3D;
+    ID3D12CommandQueue *Queue;
+    ID3D12CommandAllocator *Allocator;
+    ID3D12GraphicsCommandList *List;
+    ID3D12DescriptorHeap *Heap;
+    ID3D12Fence *Fence;
+    UINT64 Value;
+};
+
+static HRESULT CreateQueue12(Queue12 *Out)
+{
+    HMODULE Runtime = LoadLibraryW(L"d3d12.dll");
+    PFN_D3D12_CREATE_DEVICE Create = Runtime ? reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(Runtime, "D3D12CreateDevice")) : NULL;
+    const D3D12_COMMAND_QUEUE_DESC QueueDesc = {};
+    const D3D12_DESCRIPTOR_HEAP_DESC HeapDesc = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
+    HRESULT Hr = Create ? Create(NULL, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&Out->Direct3D)) : E_NOINTERFACE;
+
+    if (SUCCEEDED(Hr))
+        Hr = Out->Direct3D->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Out->Queue));
+    if (SUCCEEDED(Hr))
+        Hr = Out->Direct3D->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&Out->Allocator));
+    if (SUCCEEDED(Hr))
+        Hr = Out->Direct3D->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, Out->Allocator, NULL, IID_PPV_ARGS(&Out->List));
+    if (SUCCEEDED(Hr))
+        Hr = Out->List->Close();
+    if (SUCCEEDED(Hr))
+        Hr = Out->Direct3D->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Out->Heap));
+    if (SUCCEEDED(Hr))
+        Hr = Out->Direct3D->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Out->Fence));
+    return Hr;
+}
+
+static HRESULT WaitQueue12(Queue12 *Source)
+{
+    HRESULT Hr = Source->Queue->Signal(Source->Fence, ++Source->Value);
+
+    return SUCCEEDED(Hr) ? Source->Fence->SetEventOnCompletion(Source->Value, NULL) : Hr;
+}
+
+static void DestroyQueue12(Queue12 *Source)
+{
+    IUnknown *const Objects[] = { Source->Fence, Source->Heap, Source->List, Source->Allocator, Source->Queue, Source->Direct3D };
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Objects); ++Index)
+    {
+        if (Objects[Index])
+            Objects[Index]->Release();
+    }
+}
+
+static HRESULT Present12(Queue12 *Source, IDXGISwapChain1 *Chain, COLORREF Color, const char **Stage)
+{
+    const float Values[4] = { GetRValue(Color) / 255.0f, GetGValue(Color) / 255.0f, GetBValue(Color) / 255.0f, 1.0f };
+    D3D12_RESOURCE_BARRIER Barrier = {};
+    ID3D12CommandList *Lists[] = { Source->List };
+    IDXGISwapChain3 *Chain3 = NULL;
+    ID3D12Resource *Buffer = NULL;
+    HRESULT Hr;
+
+    DispatchPending();
+    *Stage = "GetBuffer";
+    Hr = Chain->QueryInterface(IID_PPV_ARGS(&Chain3));
+    if (SUCCEEDED(Hr))
+        Hr = Chain3->GetBuffer(Chain3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&Buffer));
+    if (SUCCEEDED(Hr))
+    {
+        const D3D12_CPU_DESCRIPTOR_HANDLE View = Source->Heap->GetCPUDescriptorHandleForHeapStart();
+
+        *Stage = "Drawing";
+        Source->Direct3D->CreateRenderTargetView(Buffer, NULL, View);
+        Source->Allocator->Reset();
+        Source->List->Reset(Source->Allocator, NULL);
+        Barrier.Transition.pResource = Buffer;
+        Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+        Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        Source->List->ResourceBarrier(1, &Barrier);
+        Source->List->ClearRenderTargetView(View, Values, 0, NULL);
+        Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+        Source->List->ResourceBarrier(1, &Barrier);
+        Hr = Source->List->Close();
+        Source->Queue->ExecuteCommandLists(1, Lists);
+    }
+    if (SUCCEEDED(Hr))
+    {
+        *Stage = "Present";
+        Hr = Chain3->Present(0, 0);
+    }
+    if (Buffer)
+        Buffer->Release();
+    if (Chain3)
+        Chain3->Release();
+    if (SUCCEEDED(Hr))
+    {
+        Hr = WaitQueue12(Source);
+        if (FAILED(Hr))
+            *Stage = "Waiting";
+    }
+    return Hr;
+}
+
+/* Presents wait for earlier ones, so once enough of them are done the first one was handed to DWM */
+static HRESULT PresentShown12(Queue12 *Source, IDXGISwapChain1 *Chain, COLORREF Color, const char **Stage)
+{
+    HRESULT Hr = S_OK;
+
+    for (UINT Frame = 0; Frame < QUEUED_FRAMES && Hr == S_OK; ++Frame)
+        Hr = Present12(Source, Chain, Color, Stage);
+    return Hr;
+}
+
+/* A resize gives the surface back. When another child took it, the next present must not report success and show nothing */
+static void TestResize(Device *Source, DWM_FLUSH Flush, BOOL Direct3D12)
+{
+    const DXGI_SWAP_EFFECT ParentEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, ChildEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    const DXGI_SWAP_CHAIN_DESC1 Desc = { CHILD_SIZE, CHILD_SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, { 1, 0 },
+                                         DXGI_USAGE_RENDER_TARGET_OUTPUT, 2, DXGI_SCALING_STRETCH, ChildEffect,
+                                         DXGI_ALPHA_MODE_UNSPECIFIED, 0 };
+    const char *const Name = Direct3D12 ? "Direct3D 12" : "Direct3D 11";
+    static Target Children[LIMIT_CHILDREN];
+    Target Parent = {}, Resized = {};
+    const char *Stage = "Present";
+    Queue12 Queue = {};
+    UINT Count = 0;
+    BOOL Taken;
+    HRESULT Hr;
+
+#define PRESENT_RESIZED(Color) (Direct3D12 ? PresentShown12(&Queue, Resized.Chain, Color, &Stage) : PresentStage(Source, &Resized, Color, &Stage))
+    if (Direct3D12)
+    {
+        Hr = CreateQueue12(&Queue);
+        ok(Hr == S_OK, "The Direct3D 12 device returned %#lx\n", Hr);
+        if (Hr != S_OK)
+            goto Done;
+    }
+    if (!CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
+        !(Resized.Window = CreateTestWindow(Parent.Window, WIDTH - CHILD_SIZE, HEIGHT - CHILD_SIZE, CHILD_SIZE, CHILD_SIZE)))
+        goto Done;
+    Hr = Source->Factory->CreateSwapChainForHwnd(Direct3D12 ? static_cast<IUnknown *>(Queue.Queue) : Source->Direct3D,
+                                                 Resized.Window, &Desc, NULL, NULL, &Resized.Chain);
+    ok(Hr == S_OK, "%s: CreateSwapChainForHwnd returned %#lx\n", Name, Hr);
+    if (Hr != S_OK)
+        goto Done;
+    ok_present(&Parent, Blue);
+    Hr = PRESENT_RESIZED(Green);
+    ok(Hr == S_OK, "%s: %s returned %#lx\n", Name, Stage, Hr);
+    Capture(Source, Flush);
+    ok_pixel("before the resize", 280, 200, Green);
+
+    for (; Count < LIMIT_CHILDREN; ++Count)
+    {
+        if (!CreateTarget(Source, &Children[Count], Parent.Window, Count % 38 * LIMIT_STEP, Count / 38 * LIMIT_STEP,
+                          LIMIT_STEP, LIMIT_STEP, ChildEffect))
+            goto Done;
+        Hr = PresentStage(Source, &Children[Count], Red, &Stage);
+        if (Hr != S_OK)
+            break;
+    }
+    if (Count < LIMIT_CHILDREN)
+        ok(Hr == E_OUTOFMEMORY && !strcmp(Stage, "Present"), "%s: child %u: %s returned %#lx\n", Name, Count, Stage, Hr);
+
+    if (!Direct3D12)
+    {
+        Source->Context->ClearState();
+        Source->Context->Flush();
+    }
+    Hr = Resized.Chain->ResizeBuffers(0, CHILD_SIZE / 2, CHILD_SIZE / 2, DXGI_FORMAT_UNKNOWN, 0);
+    ok(Hr == S_OK, "%s: ResizeBuffers returned %#lx\n", Name, Hr);
+    Taken = Count < LIMIT_CHILDREN;
+    if (Taken)
+    {
+        Hr = PresentStage(Source, &Children[Count], Red, &Stage);
+        ok(Hr == S_OK, "%s: child %u after the resize: %s returned %#lx\n", Name, Count, Stage, Hr);
+    }
+    Hr = Direct3D12 ? Present12(&Queue, Resized.Chain, Magenta, &Stage) : PresentStage(Source, &Resized, Magenta, &Stage);
+    ok(Hr == (Taken ? E_OUTOFMEMORY : S_OK) && !strcmp(Stage, "Present"),
+       "%s: %s after the resize returned %#lx\n", Name, Stage, Hr);
+    if (Direct3D12 && Hr == S_OK)
+        PresentShown12(&Queue, Resized.Chain, Magenta, &Stage);
+    Capture(Source, Flush);
+    ok((Screen.Pixels[200][280] == Magenta) == (Hr == S_OK), "%s: the resized child is %06lx, its present returned %#lx\n",
+       Name, Screen.Pixels[200][280], Hr);
+
+    DestroyTarget(Source, &Children[0]);
+    Hr = PRESENT_RESIZED(Green);
+    ok(Hr == S_OK, "%s: %s after another child is gone returned %#lx\n", Name, Stage, Hr);
+    Capture(Source, Flush);
+    ok_pixel("another child is gone", 280, 200, Green);
+#undef PRESENT_RESIZED
+
+Done:
+    for (UINT Index = 0; Index < ARRAYSIZE(Children); ++Index)
+    {
+        if (Children[Index].Window)
+            DestroyTarget(Source, &Children[Index]);
+    }
+    DestroyTarget(Source, &Resized);
+    DestroyTarget(Source, &Parent);
+    DestroyQueue12(&Queue);
+}
+
+/* A swap chain that goes away before its first frame was shown leaves its surface to others */
+static void TestUnshown(Device *Source)
+{
+    const DXGI_SWAP_EFFECT ParentEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, ChildEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    const DXGI_SWAP_CHAIN_DESC1 Desc = { CHILD_SIZE, CHILD_SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, { 1, 0 },
+                                         DXGI_USAGE_RENDER_TARGET_OUTPUT, 2, DXGI_SCALING_STRETCH, ChildEffect,
+                                         DXGI_ALPHA_MODE_UNSPECIFIED, 0 };
+    static Target Children[LIMIT_SURFACES];
+    Target Parent = {}, Unshown = {};
+    const char *Stage = "Present";
+    ID3D12Fence *Blocked = NULL;
+    Queue12 Queue = {};
+    HRESULT Hr;
+
+    Hr = CreateQueue12(&Queue);
+    if (SUCCEEDED(Hr))
+        Hr = Queue.Direct3D->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Blocked));
+    ok(Hr == S_OK, "The Direct3D 12 device returned %#lx\n", Hr);
+    if (Hr != S_OK || !CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
+        !(Unshown.Window = CreateTestWindow(Parent.Window, WIDTH - CHILD_SIZE, HEIGHT - CHILD_SIZE, CHILD_SIZE, CHILD_SIZE)))
+        goto Done;
+    Hr = Source->Factory->CreateSwapChainForHwnd(Queue.Queue, Unshown.Window, &Desc, NULL, NULL, &Unshown.Chain);
+    ok(Hr == S_OK, "CreateSwapChainForHwnd returned %#lx\n", Hr);
+    if (Hr != S_OK)
+        goto Done;
+    ok_present(&Parent, Blue);
+    for (UINT Index = 0; Index < LIMIT_SURFACES; ++Index)
+    {
+        if (!CreateTarget(Source, &Children[Index], Parent.Window, Index % 38 * LIMIT_STEP, Index / 38 * LIMIT_STEP,
+                          LIMIT_STEP, LIMIT_STEP, ChildEffect))
+            goto Done;
+    }
+    PresentAll(Source, Children, LIMIT_SURFACES - 1, Red, "all but one");
+
+    Hr = Queue.Queue->Wait(Blocked, 1);
+    ok(Hr == S_OK, "Wait returned %#lx\n", Hr);
+    Hr = Unshown.Chain->Present(0, 0);
+    ok(Hr == S_OK, "Present returned %#lx\n", Hr);
+    Unshown.Chain->Release();
+    Unshown.Chain = NULL;
+    Hr = PresentStage(Source, &Children[LIMIT_SURFACES - 1], Red, &Stage);
+    ok(Hr == S_OK, "%s after the other swap chain is gone returned %#lx\n", Stage, Hr);
+
+Done:
+    if (Blocked)
+    {
+        Blocked->Signal(1);
+        WaitQueue12(&Queue);
+        Blocked->Release();
+    }
+    for (UINT Index = 0; Index < ARRAYSIZE(Children); ++Index)
+    {
+        if (Children[Index].Window)
+            DestroyTarget(Source, &Children[Index]);
+    }
+    DestroyTarget(Source, &Unshown);
+    DestroyTarget(Source, &Parent);
+    DestroyQueue12(&Queue);
 }
 
 static int RunPresenter(char **Argv)
@@ -802,6 +1102,9 @@ START_TEST(child_frames)
         TestOtherWindow(&Source, Flush);
         TestMany(&Source, Flush);
         TestLimit(&Source, Flush);
+        TestResize(&Source, Flush, FALSE);
+        TestResize(&Source, Flush, TRUE);
+        TestUnshown(&Source);
     }
     else
     {

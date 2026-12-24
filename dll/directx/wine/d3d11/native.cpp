@@ -8646,6 +8646,8 @@ public:
     }
     static DWORD WINAPI DestroyPending(void *);
     HRESULT RetirePublication();
+    HRESULT ReserveSurface(const DWM_DX_SURFACE_EXCHANGE &exchange);
+    void ReturnReservation();
     HANDLE ReleaseEvent(NativeTexture2D *texture, D3DKMT_HANDLE *share);
     HRESULT CropSource(NativeTexture2D *texture, NativeTexture2D **region);
     bool Released(NativeTexture2D *texture);
@@ -9191,7 +9193,7 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
                 ? NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP)
                 : NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE));
     bool published = status >= 0;
-    if (!record->composition && !published) InterlockedExchange(&surface_reserved, 0);
+    if (!record->composition && !published && status != STATUS_CANCELLED) InterlockedExchange(&surface_reserved, 0);
     EnterCriticalSection(&publish_lock);
     assert(record->busy);
     assert(queued_publishes);
@@ -9286,7 +9288,11 @@ HRESULT NativeSwapChain::RetirePublication()
         if (!AllReleased(5000)) return DXGI_ERROR_WAS_STILL_DRAWING;
         return S_OK;
     }
-    if (!publication.GlobalShare) return S_OK;
+    if (!publication.GlobalShare)
+    {
+        ReturnReservation();
+        return S_OK;
+    }
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
     NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(
@@ -9294,10 +9300,40 @@ HRESULT NativeSwapChain::RetirePublication()
     /* A consumed tuple can already have been retired by window destruction
      * or resize. Never unregister a newer publication on that window. */
     HRESULT hr = PublicationToHresult(status);
-    if (SUCCEEDED(hr)) ZeroMemory(&publication, sizeof(publication));
+    if (SUCCEEDED(hr))
+    {
+        ZeroMemory(&publication, sizeof(publication));
+        InterlockedExchange(&surface_reserved, 0);
+    }
     /* DWM releases the retained frames it still holds on its next frame. */
     if (SUCCEEDED(hr) && !AllReleased(5000)) hr = DXGI_ERROR_WAS_STILL_DRAWING;
     return hr;
+}
+
+HRESULT NativeSwapChain::ReserveSurface(const DWM_DX_SURFACE_EXCHANGE &exchange)
+{
+    if (InterlockedCompareExchange(&surface_reserved, 0, 0)) return S_OK;
+    DWM_DX_SURFACE_EXCHANGE reserve = {};
+    reserve.StructSize = sizeof(reserve);
+    reserve.Action = DWM_DX_SURFACE_RESERVE;
+    reserve.Window = exchange.Window;
+    reserve.Flags = exchange.Flags;
+    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&reserve), DWM_ROUTINE_DXSURFACE));
+    if (status == STATUS_INSUFFICIENT_RESOURCES) return PublicationToHresult(status);
+    if (status >= 0) InterlockedExchange(&surface_reserved, 1);
+    return S_OK;
+}
+
+/* Nothing is published or queued, so the surface kept for the first frame goes back */
+void NativeSwapChain::ReturnReservation()
+{
+    assert(!publication.GlobalShare && !queued_publishes);
+    if (!InterlockedExchange(&surface_reserved, 0)) return;
+    DWM_DX_SURFACE_EXCHANGE exchange = {};
+    exchange.StructSize = sizeof(exchange);
+    exchange.Action = DWM_DX_SURFACE_UNREGISTER;
+    exchange.Window = reinterpret_cast<ULONG_PTR>(window);
+    NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE);
 }
 
 static RECT NativePresentDamage(const DXGI_SWAP_CHAIN_DESC1 &desc, const DXGI_PRESENT_PARAMETERS *parameters)
@@ -9770,20 +9806,13 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     }
     else
     {
-        hr = S_OK;
-        if (!InterlockedCompareExchange(&surface_reserved, 0, 0))
-        {
-            DWM_DX_SURFACE_EXCHANGE reserve = {};
-            reserve.StructSize = sizeof(reserve);
-            reserve.Action = DWM_DX_SURFACE_RESERVE;
-            reserve.Window = exchange.Window;
-            reserve.Flags = exchange.Flags;
-            NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(
-                    reinterpret_cast<DWORD_PTR>(&reserve), DWM_ROUTINE_DXSURFACE));
-            if (status == STATUS_INSUFFICIENT_RESOURCES) hr = PublicationToHresult(status);
-            else if (status >= 0) InterlockedExchange(&surface_reserved, 1);
-        }
+        hr = ReserveSurface(exchange);
         if (SUCCEEDED(hr)) hr = QueuePublish(&exchange, NULL, release);
+        if (FAILED(hr))
+        {
+            DrainPublishes();
+            if (!publication.GlobalShare) ReturnReservation();
+        }
     }
     trace_submit += NativeTraceNow() - trace_start;
     if (FAILED(hr)) SetEvent(release);
