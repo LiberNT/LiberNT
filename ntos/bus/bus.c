@@ -437,6 +437,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource;
     PIO_RESOURCE_REQUIREMENTS_LIST Resources;
     PIO_RESOURCE_DESCRIPTOR Request;
+    ULONGLONG Start, Length;
     NTSTATUS Status;
     SIZE_T Size;
     ULONG Count, I;
@@ -486,6 +487,18 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
             Request->u.BusNumber.MinBusNumber = Resource->u.BusNumber.Start;
             Request->u.BusNumber.Length = Resource->u.BusNumber.Length;
             Request->u.BusNumber.MaxBusNumber = Resource->u.BusNumber.Start + Resource->u.BusNumber.Length - 1;
+        }
+        else if (Resource->Type == CmResourceTypeMemoryLarge)
+        {
+            /* Only a PCI function has one, and it lies at a multiple of its size */
+            Length = RtlCmDecodeMemIoResource(Resource, &Start);
+            ASSERT(Length > MAXULONG && !(Start & (Length - 1)));
+            Status = RtlIoEncodeMemIoResource(Request, CmResourceTypeMemoryLarge, Length, Length, Start, Start + Length - 1);
+            if (!NT_SUCCESS(Status))
+            {
+                ExFreePoolWithTag(Resources, BUS_TAG);
+                return Status;
+            }
         }
         else
         {

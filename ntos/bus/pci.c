@@ -208,20 +208,22 @@ LbpPciResources(PBUS_DEVICE Device)
         if (!Mask || !Address)
             continue;
         Size = Mask & (0ULL - Mask);
-        if (Size > MAXULONG || Address > MAXULONGLONG - (Size - 1))
+        if (Address > MAXULONGLONG - (Size - 1))
         {
             Status = STATUS_DEVICE_CONFIGURATION_ERROR;
             break;
         }
         ASSERT(List->Count < Count);
-        Resource = &List->PartialDescriptors[List->Count++];
-        Resource->Type = Port ? CmResourceTypePort : CmResourceTypeMemory;
+        Resource = &List->PartialDescriptors[List->Count];
         Resource->ShareDisposition = CmResourceShareDeviceExclusive;
         Resource->Flags = Port ? CM_RESOURCE_PORT_IO : CM_RESOURCE_MEMORY_READ_WRITE;
         if (!Port && (Value & PCI_ADDRESS_MEMORY_PREFETCHABLE))
             Resource->Flags |= CM_RESOURCE_MEMORY_PREFETCHABLE;
-        Resource->u.Memory.Start.QuadPart = (LONGLONG)Address;
-        Resource->u.Memory.Length = (ULONG)Size;
+        /* A range of 4 GB or more becomes CmResourceTypeMemoryLarge */
+        Status = RtlCmEncodeMemIoResource(Resource, Port ? CmResourceTypePort : CmResourceTypeMemory, Size, Address);
+        if (!NT_SUCCESS(Status))
+            break;
+        List->Count++;
     }
     if (!NT_SUCCESS(Status))
         return Status;
@@ -270,7 +272,7 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LI
         for (Index = 0; Index < Resources->List->PartialResourceList.Count; ++Index)
         {
             Descriptor = &Resources->List->PartialResourceList.PartialDescriptors[Index];
-            if (Descriptor->Type == CmResourceTypeMemory)
+            if (Descriptor->Type == CmResourceTypeMemory || Descriptor->Type == CmResourceTypeMemoryLarge)
                 Enabled |= PCI_ENABLE_MEMORY_SPACE;
             else if (Descriptor->Type == CmResourceTypePort)
                 Enabled |= PCI_ENABLE_IO_SPACE;

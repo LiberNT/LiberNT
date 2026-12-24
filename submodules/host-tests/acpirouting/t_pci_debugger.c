@@ -7,6 +7,7 @@
 
 #include "ntos/bus/pci.c"
 #include <hostrt.h>
+#include "memio.h"
 #include <pthread.h>
 
 #define PROCESSORS 4
