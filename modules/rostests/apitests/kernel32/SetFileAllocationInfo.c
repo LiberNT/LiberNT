@@ -44,6 +44,8 @@ TestSmall(_In_ PCWSTR Path, _In_ DWORD Cluster)
         HANDLE File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
 
         ok(File != INVALID_HANDLE_VALUE, "not opened, error %lu\n", GetLastError());
+        if (File == INVALID_HANDLE_VALUE)
+            break;
         ok(WriteFile(File, Data, Sizes[i], &Bytes, NULL) && Bytes == Sizes[i], "not written, error %lu\n", GetLastError());
         CheckSize(File, "plain", Sizes[i], "one byte less", SetAllocation(File, Sizes[i] - 1), Sizes[i]);
         CheckSize(File, "plain", Sizes[i], "one byte", SetAllocation(File, 1), i ? min(Sizes[i], Cluster) : 8);
@@ -60,7 +62,11 @@ TestCompressed(_In_ PCWSTR Path, _In_ BOOL Random)
     PBYTE Data = HeapAlloc(GetProcessHeap(), 0, 2 * COMPRESSED_BUFFER), Read = Data + COMPRESSED_BUFFER;
     USHORT Format = COMPRESSION_FORMAT_LZNT1;
     DWORD Seed = 7, Bytes, i, j;
+    BOOL Flushed;
 
+    ok(Data != NULL, "no memory\n");
+    if (Data == NULL)
+        return;
     for (i = 0; i < COMPRESSED_BUFFER; i++)
     {
         Seed = Seed * 1103515245 + 12345;
@@ -71,12 +77,21 @@ TestCompressed(_In_ PCWSTR Path, _In_ BOOL Random)
         HANDLE File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
 
         ok(File != INVALID_HANDLE_VALUE, "not opened, error %lu\n", GetLastError());
+        if (File == INVALID_HANDLE_VALUE)
+            break;
         ok(DeviceIoControl(File, FSCTL_SET_COMPRESSION, &Format, sizeof(Format), NULL, 0, &Bytes, NULL), "not compressed, error %lu\n", GetLastError());
         ok(WriteFile(File, Data, Sizes[i], &Bytes, NULL) && Bytes == Sizes[i], "%s: not written, error %lu\n", Name, GetLastError());
-        ok(FlushFileBuffers(File), "%s: not flushed, error %lu\n", Name, GetLastError());
+        Flushed = FlushFileBuffers(File);
+        ok(Flushed, "%s: not flushed, error %lu\n", Name, GetLastError());
+        if (!Flushed)
+        {
+            CloseHandle(File);
+            break;
+        }
         CheckSize(File, Name, Sizes[i], "more allocation", SetAllocation(File, 0x80000), Sizes[i]);
         CheckSize(File, Name, Sizes[i], "larger", SetEnd(File, 0x70000), 0x70000);
         CheckSize(File, Name, Sizes[i], "larger, in the middle of a cluster", SetEnd(File, 0x71234), 0x71234);
+        Bytes = 0;
         SetFilePointer(File, 0, NULL, FILE_BEGIN);
         ok(ReadFile(File, Read, COMPRESSED_BUFFER, &Bytes, NULL) && Bytes == COMPRESSED_BUFFER, "%s: not read, error %lu\n", Name, GetLastError());
         for (j = 0; j < Bytes && Read[j] == (j < Sizes[i] ? Data[j] : 0); j++)
@@ -84,6 +99,7 @@ TestCompressed(_In_ PCWSTR Path, _In_ BOOL Random)
         ok(j == COMPRESSED_BUFFER, "%s, %#lx bytes: byte %#lx is wrong\n", Name, Sizes[i], j);
         CheckSize(File, Name, Sizes[i], "less allocation", SetAllocation(File, 0x13000), 0x13000);
         CheckSize(File, Name, Sizes[i], "smaller", SetEnd(File, 0x1000), 0x1000);
+        Bytes = 0;
         SetFilePointer(File, 0, NULL, FILE_BEGIN);
         ok(ReadFile(File, Read, COMPRESSED_BUFFER, &Bytes, NULL) && Bytes == 0x1000, "%s: %#lx bytes read, error %lu\n", Name, Bytes, GetLastError());
         for (j = 0; j < Bytes && Read[j] == (j < Sizes[i] ? Data[j] : 0); j++)
