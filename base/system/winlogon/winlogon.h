@@ -338,6 +338,11 @@ DesktopCompositorStarted(
     _Inout_ PWLSESSION Session);
 
 VOID
+DesktopCompositorEnded(
+    _Inout_ PWLSESSION Session,
+    _In_ ULONG Generation);
+
+VOID
 StopDesktopCompositorWatch(
     _Inout_ PWLSESSION Session);
 
