@@ -243,15 +243,31 @@ static VOID AnswerOther(HWND Window, KIND Kind)
     }
 }
 
+#define LIMIT 300000  /* only a test that fails waits this long */
+
 /* stops a search whose answer is already in the message queue */
 static VOID StopSearch(HWND Advanced)
 {
+    ULONGLONG End = GetTickCount64() + LIMIT, Now;
     MSG Waiting;
+    BOOL Runs;
 
+    if (!GetDlgItem(Advanced, ID_FIND_NOW) || !GetDlgItem(Advanced, ID_STOP))
+    {
+        ok(FALSE, "another window came up\n");
+        PostMessageW(Advanced, WM_COMMAND, IDCANCEL, 0);
+        PostMessageW(MainWindow, WM_COMMAND, IDCANCEL, 0);
+        return;
+    }
     SendMessageW(Advanced, WM_COMMAND, MAKEWPARAM(ID_FIND_NOW, BN_CLICKED), (LPARAM)GetDlgItem(Advanced, ID_FIND_NOW));
-    ok(IsWindowEnabled(GetDlgItem(Advanced, ID_STOP)), "nothing to stop\n");
-    while (!PeekMessageW(&Waiting, Advanced, WM_APP, 0xBFFF, PM_NOREMOVE))
-        MsgWaitForMultipleObjects(0, NULL, FALSE, INFINITE, QS_POSTMESSAGE);
+    Runs = IsWindowEnabled(GetDlgItem(Advanced, ID_STOP));
+    ok(Runs, "nothing to stop\n");
+    while (Runs && !PeekMessageW(&Waiting, Advanced, WM_APP, 0xBFFF, PM_NOREMOVE))
+    {
+        Now = GetTickCount64();
+        Runs = Now < End && MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)(End - Now), QS_POSTMESSAGE) == WAIT_OBJECT_0;
+        ok(Runs, "the search does not answer\n");
+    }
     SendMessageW(Advanced, WM_COMMAND, MAKEWPARAM(ID_STOP, BN_CLICKED), (LPARAM)GetDlgItem(Advanced, ID_STOP));
     ok(!PeekMessageW(&Waiting, Advanced, WM_APP, 0xBFFF, PM_NOREMOVE), "the answer of the stopped search still comes, message %#x\n", Waiting.message);
     ok(ListView_GetItemCount(GetDlgItem(Advanced, ID_RESULTS)) == 0, "%d results\n", ListView_GetItemCount(GetDlgItem(Advanced, ID_RESULTS)));
@@ -285,6 +301,12 @@ static LRESULT CALLBACK DriverProc(HWND Window, UINT Msg, WPARAM wParam, LPARAM 
             AnswerMain((HWND)wParam);
         else if (Kind != Other)
             AnswerOther((HWND)wParam, Kind);
+        else if (GetDlgItem((HWND)wParam, IDOK) || GetDlgItem((HWND)wParam, IDCANCEL))
+        {
+            ok(FALSE, "'%S': another window came up\n", Now->Names);
+            PostMessageW((HWND)wParam, WM_COMMAND, IDCANCEL, 0);
+            PostMessageW(MainWindow, WM_COMMAND, IDCANCEL, 0);
+        }
         return 0;
     }
     if (Msg == WM_CLOSED)
@@ -460,11 +482,14 @@ static VOID TestStop(VOID)
     Init.aDsScopeInfos = &Scope;
     hr = Picker->lpVtbl->Initialize(Picker, &Init);
     ok(hr == S_OK, "Initialize gives 0x%08lx\n", hr);
-    Now = &Cases[0];
-    Stopping = TRUE;
-    hr = Picker->lpVtbl->InvokeDialog(Picker, Owner, &Data);
-    ok(hr == S_FALSE, "InvokeDialog gives 0x%08lx\n", hr);
-    Stopping = FALSE;
+    if (hr == S_OK)
+    {
+        Now = &Cases[0];
+        Stopping = TRUE;
+        hr = Picker->lpVtbl->InvokeDialog(Picker, Owner, &Data);
+        ok(hr == S_FALSE, "InvokeDialog gives 0x%08lx\n", hr);
+        Stopping = FALSE;
+    }
     Picker->lpVtbl->Release(Picker);
 }
 
@@ -483,14 +508,18 @@ START_TEST(SelectNames)
     Driver = CreateWindowExW(0, Class.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     Owner = CreateWindowExW(0, L"Static", L"Owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, 300, 200, NULL, NULL, NULL, NULL);
     Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, WatchDialogs, NULL, GetCurrentThreadId());
-    ok(Hook != NULL, "SetWindowsHookExW failed with error %lu\n", GetLastError());
-    GetCurrentActCtx(&Before);
-    for (Index = 0; Hook != NULL && Index < _countof(Cases); Index++)
-        TestNames(&Cases[Index]);
-    GetCurrentActCtx(&After);
-    ok(Before == After, "The activation context was %p and is %p\n", Before, After);
-    TestOwner();
-    TestStop();
+    ok(Driver != NULL && Owner != NULL && Hook != NULL, "The windows are %p and %p, the hook %p, error %lu\n", Driver, Owner,
+       Hook, GetLastError());
+    if (Driver != NULL && Owner != NULL && Hook != NULL)
+    {
+        GetCurrentActCtx(&Before);
+        for (Index = 0; Index < _countof(Cases); Index++)
+            TestNames(&Cases[Index]);
+        GetCurrentActCtx(&After);
+        ok(Before == After, "The activation context was %p and is %p\n", Before, After);
+        TestOwner();
+        TestStop();
+    }
     UnhookWindowsHookEx(Hook);
     DestroyWindow(Owner);
     DestroyWindow(Driver);

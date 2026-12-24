@@ -59,14 +59,19 @@ static BOOL WINAPI FakeEditSecurity(HWND Owner, ISecurityInformation *Info)
     PSI_ACCESS Access;
     ULONG Default;
     PWSTR Sddl;
+    BOOL Made;
     HRESULT hr;
 
     hr = Table->GetObjectInformation(Info, &Object);
     ok(hr == S_OK, "GetObjectInformation 0x%lx\n", hr);
+    if (hr != S_OK)
+        return FALSE;
     StringCchCopyW(Name, ARRAYSIZE(Name), Object.pszObjectName != NULL ? Object.pszObjectName : L"(null)");
 
     hr = Table->GetAccessRights(Info, &GUID_NULL, 0, &Access, &RightCount, &Default);
     ok(hr == S_OK, "GetAccessRights 0x%lx\n", hr);
+    if (hr != S_OK)
+        return FALSE;
     CopyMemory(Rights, Access, min(RightCount, ARRAYSIZE(Rights)) * sizeof(*Access));
 
     Before[0] = 0;
@@ -84,8 +89,10 @@ static BOOL WINAPI FakeEditSecurity(HWND Owner, ISecurityInformation *Info)
     }
     if (NewSddl == NULL)
         return FALSE;
-    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(NewSddl, SDDL_REVISION_1, &Descriptor, NULL),
-       "error %lu\n", GetLastError());
+    Made = ConvertStringSecurityDescriptorToSecurityDescriptorW(NewSddl, SDDL_REVISION_1, &Descriptor, NULL);
+    ok(Made, "error %lu\n", GetLastError());
+    if (!Made)
+        return FALSE;
     if (DeleteFirst)
         ok(RegDeleteKeyW(HKEY_CURRENT_USER, KEY_PATH L"\\Child") == ERROR_SUCCESS, "not deleted\n");
     SaveResult = Table->SetSecurity(Info, DACL_SECURITY_INFORMATION, Descriptor);
@@ -158,17 +165,24 @@ static void TestRights(void)
 START_TEST(RegeditSecurity)
 {
     HKEY Key, Child;
+    LSTATUS Status;
 
-    ok(RegCreateKeyExW(HKEY_CURRENT_USER, KEY_PATH, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) == ERROR_SUCCESS,
-       "no key\n");
-    ok(RegCreateKeyExW(Key, L"Child", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Child, NULL) == ERROR_SUCCESS, "no key\n");
-    RegCloseKey(Child);
-    UseEditSecurity(FakeEditSecurity);
-
-    TestSave();
-    TestRights();
-    TestSaveFails();
-
+    Status = RegCreateKeyExW(HKEY_CURRENT_USER, KEY_PATH, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL);
+    ok(Status == ERROR_SUCCESS, "no key, error %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        return;
+    Status = RegCreateKeyExW(Key, L"Child", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Child, NULL);
+    ok(Status == ERROR_SUCCESS, "no key below, error %ld\n", Status);
+    if (Status == ERROR_SUCCESS)
+    {
+        RegCloseKey(Child);
+        UseEditSecurity(FakeEditSecurity);
+        TestSave();
+        TestRights();
+        TestSaveFails();
+        RegDeleteKeyW(Key, L"Child");
+    }
     RegCloseKey(Key);
-    RegDeleteKeyW(HKEY_CURRENT_USER, KEY_PATH);
+    Status = RegDeleteKeyW(HKEY_CURRENT_USER, KEY_PATH);
+    ok(Status == ERROR_SUCCESS, "the key stays, error %ld\n", Status);
 }
