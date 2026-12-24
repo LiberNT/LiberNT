@@ -225,7 +225,6 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExUnblockPushLock.c
     ntos_ke/KeCalloutStack.c
     ntos_ex/ExPushLock.c
-    ntos_ex/ExPushLockSpin.c
     ntos_ex/ExResource.c
     ntos_ex/ExResourceDeleteHeld.c
     ntos_ex/ExResourceBoost.c
