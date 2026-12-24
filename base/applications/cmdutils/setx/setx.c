@@ -52,7 +52,7 @@ static CMD_OPTION Options[OptionCount] =
     [OptionAbsolute] = { L"/A", CmdOptionValue },
     [OptionRelative] = { L"/R", CmdOptionValue },
     [OptionShow] = { L"/X", CmdOptionSwitch },
-    [OptionDelimiters] = { L"/D", CmdOptionValue },
+    [OptionDelimiters] = { L"/D", CmdOptionValue, NULL, 0, TRUE },
     [OptionMachine] = { L"/M", CmdOptionSwitch }
 };
 

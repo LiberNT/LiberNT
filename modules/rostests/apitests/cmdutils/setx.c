@@ -315,3 +315,58 @@ START_TEST(setx)
     TestFile();
     TestLocalSystem();
 }
+
+static VOID
+CheckFileCases(const TOOL_TEST *Tests, ULONG Count)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        const TOOL_TEST *Test = &Tests[Index];
+        DWORD Result = RunTool(L"setx", Test->Arguments, NULL);
+        size_t Length = strlen(Test->Output);
+
+        ok(Result == Test->Result, "%lu: setx returned %lu, expected %lu\n", Index, Result, Test->Result);
+        ok(OutputLength == Length, "%lu: output length %lu, expected %Iu\n", Index, OutputLength, Length);
+        ok(OutputLength == Length && !memcmp(Output, Test->Output, Length), "%lu: output '%s'\n", Index, Output);
+        if (IsEnglish())
+            ok(!strcmp(Errors, Test->Errors), "%lu: errors '%s'\n", Index, Errors);
+    }
+}
+
+START_TEST(setx_file_delimiters)
+{
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/f items.txt /x", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d \"\"", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d:", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /d \"\" /x", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d \" \"", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d ,", 0, "\r\n(0,0 one)(0,1 two)(0,2 three)\r\n", "" },
+        { L"/f items.txt /x /d ,,", 0, "\r\n(0,0 one)(0,1 two)(0,2 three)\r\n", "" },
+        { L"/f items.txt /x /d", 1, "", "ERROR: Invalid syntax. Value expected for '/d'.\r\n" HINT },
+        { L"/f items.txt /x /d aaaaaaaaaaa", 0, "\r\n(0,0 one,two)(0,1 three)\r\n", "" },
+        { L"/f items.txt /x /d aaaaaaaaaaaa", 1, "", "ERROR: Too many delimiters specified (aaaaaaaaaaaa) ! - Maximum is 15.\r\n" },
+    };
+    WCHAR Folder[MAX_PATH];
+    DWORD Result;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"items.txt", "one,two three\r\n");
+    EnterTestFolder(Folder);
+    CheckFileCases(Tests, ARRAYSIZE(Tests));
+
+    Result = RunTool(L"setx", VARIABLE L" /f items.txt /a 0,0 /d \"\"", NULL);
+    ok(Result == 0, "empty delimiter extraction returned %lu\n", Result);
+    if (IsEnglish())
+    {
+        ok(!strcmp(Output, "\r\nExtracted value: one,two.\r\n\r\n" SAVED), "output '%s'\n", Output);
+        ok(!Errors[0], "errors '%s'\n", Errors);
+    }
+    CheckValue(HKEY_CURRENT_USER, L"Environment", VARIABLE, REG_SZ, L"one,two");
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
