@@ -31,6 +31,9 @@ static DEVICE_POWER_STATE MiniportState, QueriedState, ProtocolState;
 static NTSTATUS SystemStatus, BusStatus;
 static PIRP SystemIrp;
 static PWORK_QUEUE_ITEM Queued;
+static BOOLEAN WorkerIsFaster;
+static IO_STACK_LOCATION Finished;
+static ULONG DeviceCompletions;
 
 static VOID Step(char Letter)
 {
@@ -94,6 +97,15 @@ VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType)
 {
     (void)QueueType;
     HOST_CHECK(Queued == NULL);
+    if (WorkerIsFaster)
+    {
+        KIRQL Irql = HostIrql;
+
+        HostIrql = PASSIVE_LEVEL;
+        WorkItem->WorkerRoutine(WorkItem->Parameter);
+        HostIrql = Irql;
+        return;
+    }
     Queued = WorkItem;
 }
 
@@ -137,7 +149,13 @@ VOID FASTCALL IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
 {
     (void)PriorityBoost;
     if (Irp != SystemIrp)
+    {
+        DeviceCompletions++;
+        /* Whoever still touches the finished request writes here */
+        Irp->Tail.Overlay.CurrentStackLocation = &Finished;
+        Irp->PendingReturned = TRUE;
         return;
+    }
     SystemCompletions++;
     SystemStatus = Irp->IoStatus.Status;
     Step('c');
@@ -308,6 +326,28 @@ static VOID SleepAndWake(SYSTEM_POWER_STATE System, KIRQL Irql)
     Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, Irql, STATUS_UNSUCCESSFUL, "SRcDm");
 }
 
+/* A request that a worker finishes before the completion routine returns is no longer the driver's to touch */
+static VOID WorkerFinishesFirst(BOOLEAN PendingBelow)
+{
+    PIRP Irp;
+
+    Reset(TRUE);
+    Irp = PowerIrp(IRP_MN_SET_POWER, DevicePowerState, PowerDeviceD3);
+    HOST_CHECK(Ndis6DispatchPower(&Fdo, Irp) == STATUS_SUCCESS && Ext.DevicePowerState == PowerDeviceD3);
+    free(Irp);
+    RtlZeroMemory(&Finished, sizeof(Finished));
+    DeviceCompletions = 0;
+    Irp = PowerIrp(IRP_MN_SET_POWER, DevicePowerState, PowerDeviceD0);
+    Irp->PendingReturned = PendingBelow;
+    WorkerIsFaster = TRUE;
+    HOST_CHECK(Ndis6DispatchPower(&Fdo, Irp) == STATUS_PENDING);
+    WorkerIsFaster = FALSE;
+    HOST_CHECK_MSG(DeviceCompletions == 1, "finished %lu times", DeviceCompletions);
+    HOST_CHECK_MSG(Finished.Control == 0, "the finished request was changed: 0x%x", Finished.Control);
+    HOST_CHECK(Ext.PowerWorkBusy == 0 && Ext.DevicePowerState == PowerDeviceD0);
+    free(Irp);
+}
+
 /* Without a device request the system request still goes down and ends once */
 static VOID GoesDown(UCHAR Minor, SYSTEM_POWER_STATE System, ULONG ExpectedRequests, NTSTATUS Expected)
 {
@@ -348,6 +388,8 @@ int main(void)
     Reset(TRUE);
     BusStatus = STATUS_DEVICE_NOT_READY;
     GoesDown(IRP_MN_QUERY_POWER, PowerSystemSleeping3, 0, STATUS_DEVICE_NOT_READY);
+    WorkerFinishesFirst(FALSE);
+    WorkerFinishesFirst(TRUE);
     Reset(FALSE);
     GoesDown(IRP_MN_SET_POWER, PowerSystemSleeping3, 0, STATUS_SUCCESS);
     Reset(FALSE);
