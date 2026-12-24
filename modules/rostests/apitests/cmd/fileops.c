@@ -539,6 +539,8 @@ START_TEST(setp)
     CheckCmd("set /p LAP=  \"ABC\"", "answer\r\n", "ABC", "", 0);
     CheckCmd("set /p LAP=  \"ABC\"", "\r\n", "ABC", "", 1);
     CheckCmd("set /p LAP=\"ABC\"", "answer\r\n", "ABC", "", 0);
+    CheckCmd("set /p LAP=\t\"ABC\"", "answer\r\n", "ABC", "", 0);
+    CheckCmd("set /p LAP=\" ABC\"", "answer\r\n", "ABC", "", 0);
     CheckCmd("set /p =Prompt", "answer\r\n", "Prompt", "", 1);
     CheckCmd("set /p =", "answer\r\n", "", "", 1);
     CheckCmd("set LAP=seed&set /p LAP=Prompt&set LAP", "\r\n", "PromptLAP=seed\r\n", "", 0);

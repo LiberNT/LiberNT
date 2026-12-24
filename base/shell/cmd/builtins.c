@@ -3731,6 +3731,9 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
           WCHAR* last = wcsrchr(p+1, L'"');
           p++;
           if (last) *last = L'\0';
+#ifdef __LIBERNT__
+          while (*p == L' ' || *p == L'\t') p++;
+#endif
         }
         WCMD_output_asis(p);
         WCMD_output_asis(NULL);
