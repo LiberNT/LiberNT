@@ -83,6 +83,7 @@ host_c_test(NAME kd.unanswered_prompt SOURCE t_kd_unanswered_prompt.c COMPONENT 
 host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display SOURCE t_inbv_memory_display.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display_once SOURCE t_inbv_memory_display_once.c COMPONENT ntoskrnl)
+host_c_test(NAME inbv.screen_given_up SOURCE t_inbv_screen_given_up.c COMPONENT ntoskrnl)
 host_c_test(NAME bootvid.memory_display SOURCE t_bootvid_memory_display.c
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/bootvid)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
