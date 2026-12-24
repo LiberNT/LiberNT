@@ -72,6 +72,8 @@ START_TEST(ShowPassword)
     }
     Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, AfterMessage, NULL, GetCurrentThreadId());
     ok(Hook != NULL, "SetWindowsHookExW failed with %lu\n", GetLastError());
+    if (Hook == NULL)
+        return;
     Error = CredUIPromptForCredentialsW(NULL, L"libernt-show-password", NULL, 0, User, ARRAYSIZE(User), Password,
                                         ARRAYSIZE(Password), &Save,
                                         CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX | CREDUI_FLAGS_DO_NOT_PERSIST);

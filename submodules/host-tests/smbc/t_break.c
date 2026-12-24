@@ -211,7 +211,7 @@ static size_t Next(struct smb2_context *Ctx, int Server, uint8_t *Bytes, size_t 
         Fds[1].fd = smb2_get_fd(Ctx);
         Fds[1].events = (short)smb2_which_events(Ctx);
         Fds[0].revents = Fds[1].revents = 0;
-        if (poll(Fds, 2, -1) < 0 || (Fds[1].revents != 0 && smb2_service(Ctx, Fds[1].revents) < 0))
+        if (poll(Fds, 2, 60000) <= 0 || (Fds[1].revents != 0 && smb2_service(Ctx, Fds[1].revents) < 0))
             return 0;
         if (Fds[0].revents != 0)
         {
@@ -248,8 +248,15 @@ static void TestComesBack(uint64_t Previous)
         smb2_set_previous_session_id(Ctx, Previous);
     smb2_set_user(Ctx, "user");
     smb2_set_password(Ctx, "password");
-    HOST_CHECK(smb2_connect_share_async(Ctx, Name, "share", NULL, OnConnect, NULL) == 0);
+    if (smb2_connect_share_async(Ctx, Name, "share", NULL, OnConnect, NULL) != 0)
+    {
+        HOST_CHECK_MSG(0, "no connection: %s", smb2_get_error(Ctx));
+        close(Listener);
+        smb2_destroy_context(Ctx);
+        return;
+    }
     Server = accept(Listener, NULL, NULL);
+    HOST_CHECK(Server >= 0);
     Size = Next(Ctx, Server, Bytes, sizeof(Bytes));
     HOST_CHECK(Size > HEADER + 36 && memcmp(Bytes + HEADER + 12, Guid, sizeof(Guid)) == 0);
     Put(Negotiated + 28, 65536, 4);

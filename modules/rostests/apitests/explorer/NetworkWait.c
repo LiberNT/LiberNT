@@ -12,6 +12,7 @@
 #include <shellapi.h>
 #include <strsafe.h>
 #include "folderwindow.h"
+#include "../include/waitlimit.h"
 
 #define FOLDER_NAME L"lntnetwait"
 #define OTHER_NAME L"lntnetother"
@@ -56,12 +57,12 @@ static BOOL StartServer(HELD_SERVER *Server)
 
 START_TEST(NetworkWait)
 {
-    WCHAR Temp[MAX_PATH], Folder[MAX_PATH], Other[MAX_PATH];
+    WCHAR Temp[MAX_PATH], Folder[MAX_PATH] = L"", Other[MAX_PATH] = L"";
     HELD_SERVER Server = { INVALID_SOCKET };
-    WINDOW_CALL Call;
+    WINDOW_CALL Call = { NULL, NULL };
     HANDLE Waits[2], ServerThread = NULL, CallThread;
     HWINEVENTHOOK Hook = NULL;
-    HWND Window;
+    HWND Window = NULL;
     WSADATA Data;
     DWORD Result;
 
@@ -86,23 +87,23 @@ START_TEST(NetworkWait)
                            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     ok(Hook != NULL, "SetWinEventHook failed with error %lu\n", GetLastError());
 
-    AwaitWindow(FOLDER_NAME);
-    ok((INT_PTR)ShellExecuteW(NULL, L"open", Folder, NULL, NULL, SW_SHOWNORMAL) > 32, "ShellExecuteW failed\n");
-    WaitWithEvents(&TitleEvent, 1);
-    Window = Awaited.Window;
-    SetForegroundWindow(Window);
-    if (GetForegroundWindow() != Window)
-        WaitWithEvents(&FrontEvent, 1);
+    Window = Hook && Server.Asked && Server.Left && Call.Answered ? OpenFolderWindow(Folder, FOLDER_NAME) : NULL;
+    if (!Window)
+        goto Cleanup;
 
     ServerThread = CreateThread(NULL, 0, HeldServerThread, &Server, 0, NULL);
+    ok(ServerThread != NULL, "The server of the test does not start, error %lu\n", GetLastError());
+    if (!ServerThread)
+        goto Cleanup;
     TypeAddress(SHARE_PATH);
-    WaitWithEvents(&Server.Asked, 1);
+    Result = WaitWithEvents(&Server.Asked, 1);
+    ok(Result == WAIT_OBJECT_0, "The server was not asked, %lu\n", Result);
 
     Call.Window = Window;
     CallThread = CreateThread(NULL, 0, CallWindowThread, &Call, 0, NULL);
     Waits[0] = Call.Answered;
     Waits[1] = Server.Left;
-    Result = WaitWithEvents(Waits, ARRAYSIZE(Waits));
+    Result = CallThread ? WaitWithEvents(Waits, ARRAYSIZE(Waits)) : WAIT_FAILED;
     ok(Result == WAIT_OBJECT_0, "The folder window did not answer before the client gave up on the server\n");
 
     if (Result == WAIT_OBJECT_0)
@@ -114,18 +115,26 @@ START_TEST(NetworkWait)
         ok(Result == WAIT_OBJECT_0, "Another folder did not open before the client gave up on the server\n");
         ok(Awaited.Window == Window, "The other folder opened in window %p instead of %p\n", Awaited.Window, Window);
     }
-    WaitForSingleObject(CallThread, INFINITE);
-    CloseHandle(CallThread);
-    PostMessageW(Window, WM_CLOSE, 0, 0);
-    UnhookWinEvent(Hook);
+    if (CallThread)
+    {
+        AwaitThread(CallThread);
+        CloseHandle(CallThread);
+    }
 
 Cleanup:
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    if (Hook)
+        UnhookWinEvent(Hook);
     if (Server.Listener != INVALID_SOCKET)
         closesocket(Server.Listener);
     if (ServerThread)
     {
-        WaitForSingleObject(ServerThread, INFINITE);
+        AwaitThread(ServerThread);
         CloseHandle(ServerThread);
+    }
+    if (Folder[0])
+    {
         CloseHandle(TitleEvent);
         CloseHandle(FrontEvent);
         CloseHandle(Server.Asked);

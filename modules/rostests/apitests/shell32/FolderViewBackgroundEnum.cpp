@@ -10,6 +10,7 @@
 #include <shdispid.h>
 #include <strsafe.h>
 #include <shellutils.h>
+#include "../include/waitlimit.h"
 
 namespace
 {
@@ -64,7 +65,7 @@ public:
         if (First)
             SetEvent(Gate.Entered);
         if (First && GetCurrentThreadId() != Gate.WindowThread)
-            WaitForSingleObject(Gate.Open, INFINITE);
+            WaitForSingleObject(Gate.Open, WAIT_LIMIT);
         return m_Inner->Next(Count, Items, Fetched);
     }
     STDMETHODIMP Skip(ULONG Count) override { return m_Inner->Skip(Count); }
@@ -258,6 +259,8 @@ public:
     }
 };
 
+#define LIMIT 300000    /* only a test that fails waits this long */
+
 class CGateView
 {
 public:
@@ -277,20 +280,34 @@ public:
         HWND Window = NULL;
 
         ok_hex(SHCreateShellFolderView(&Create, &m_View), S_OK);
+        if (!m_View)
+            return;
         ok_hex(m_View->CreateViewWindow(NULL, &Settings, &Browser, &Rect, &Window), S_OK);
+        if (!Window)
+            return;
         ok_hex(m_View->UIActivate(SVUIA_ACTIVATE_NOFOCUS), S_OK);
         ok_hex(m_View->QueryInterface(IID_PPV_ARG(IFolderView, &m_Items)), S_OK);
         ok_hex(m_View->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARG(IDispatch, &Background)), S_OK);
-        ok_hex(Background->QueryInterface(IID_PPV_ARG(IConnectionPointContainer, &Container)), S_OK);
-        ok_hex(Container->FindConnectionPoint(DIID_DShellFolderViewEvents, &m_Point), S_OK);
-        ok_hex(m_Point->Advise(&m_Sink, &m_Cookie), S_OK);
+        if (Background)
+            ok_hex(Background->QueryInterface(IID_PPV_ARG(IConnectionPointContainer, &Container)), S_OK);
+        if (Container)
+            ok_hex(Container->FindConnectionPoint(DIID_DShellFolderViewEvents, &m_Point), S_OK);
+        if (m_Point)
+            ok_hex(m_Point->Advise(&m_Sink, &m_Cookie), S_OK);
+    }
+    BOOL Ready()
+    {
+        ok(m_Items && m_Cookie, "The view is not there\n");
+        return m_Items && m_Cookie;
     }
     void Close()
     {
-        m_Point->Unadvise(m_Cookie);
+        if (m_Cookie)
+            m_Point->Unadvise(m_Cookie);
         m_Point.Release();
         m_Items.Release();
-        ok_hex(m_View->DestroyViewWindow(), S_OK);
+        if (m_View)
+            ok_hex(m_View->DestroyViewWindow(), S_OK);
         m_View.Release();
     }
     INT Count()
@@ -301,21 +318,33 @@ public:
     }
     void WaitDone(INT Times)
     {
+        ULONGLONG End = GetTickCount64() + LIMIT;
+        DWORD Result = WAIT_OBJECT_0;
         MSG Message;
-        while (m_Sink.m_Done < Times && GetMessageW(&Message, NULL, 0, 0) > 0)
-            DispatchMessageW(&Message);
+
+        while (m_Sink.m_Done < Times && Result == WAIT_OBJECT_0)
+        {
+            if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageW(&Message);
+            else
+                Result = WaitWithMessages(0, NULL, QS_ALLINPUT, End);
+        }
+        ok(m_Sink.m_Done >= Times, "The listing ended %d times and not %d\n", m_Sink.m_Done, Times);
     }
 };
 
 void WaitFor(HANDLE Event)
 {
+    ULONGLONG End = GetTickCount64() + LIMIT;
+    DWORD Result;
     MSG Message;
 
-    while (MsgWaitForMultipleObjects(1, &Event, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    while ((Result = WaitWithMessages(1, &Event, QS_ALLINPUT, End)) == WAIT_OBJECT_0 + 1)
     {
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
     }
+    ok(Result == WAIT_OBJECT_0, "The listing does not go on, %lu\n", Result);
 }
 
 void DispatchPending()
@@ -338,6 +367,12 @@ void TestViews(IShellFolder2 *Inner)
     {
         CGateView View(Browser, Folder, &Callback);
 
+        if (!View.Ready())
+        {
+            SetEvent(Gate.Open);
+            View.Close();
+            return;
+        }
         WaitFor(Gate.Entered);
         ok_int(Gate.OnWindowThread, 0);
         ok(Callback.m_Asked != 0, "The view did not send SFVM_BACKGROUNDENUM\n");
@@ -371,6 +406,12 @@ void TestViews(IShellFolder2 *Inner)
     {
         CGateView View(Browser, Folder, &Callback);
 
+        if (!View.Ready())
+        {
+            SetEvent(Gate.Open);
+            View.Close();
+            return;
+        }
         WaitFor(Gate.Entered);
         View.Close();
         SetEvent(Gate.Open);
@@ -386,6 +427,12 @@ void TestViews(IShellFolder2 *Inner)
     {
         CGateView View(Browser, Folder, &Callback);
 
+        if (!View.Ready())
+        {
+            SetEvent(Gate.Open);
+            View.Close();
+            return;
+        }
         WaitFor(Gate.Entered);
         View.WaitDone(1);
         ok_int(View.Count(), 3);

@@ -14,6 +14,7 @@
 
 #include "precomp.h"
 #include <uncshare.h>
+#include "../include/waitlimit.h"
 
 #define FILE_SIZE 4096
 #define LOCK_LENGTH 16
@@ -133,6 +134,8 @@ START_TEST(UncLockFileEx)
     HANDLE First, Second, Thread;
     BYTE Buffer[FILE_SIZE];
     DWORD Error, Wait, i, Written;
+    BOOL Pending;
+    ULONGLONG End;
     BOOL Result;
 
     if (!UncHaveShare(Root, _countof(Root)))
@@ -153,7 +156,7 @@ START_TEST(UncLockFileEx)
     ok(First != INVALID_HANDLE_VALUE, "CreateFileW(scratch) failed: %lu\n", GetLastError());
     if (First == INVALID_HANDLE_VALUE)
         return;
-    WriteFile(First, Buffer, FILE_SIZE, &Written, NULL);
+    ok(WriteFile(First, Buffer, FILE_SIZE, &Written, NULL) && Written == FILE_SIZE, "WriteFile failed: %lu\n", GetLastError());
 
     Second = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -213,10 +216,15 @@ START_TEST(UncLockFileEx)
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (Thread != NULL)
     {
-        Wait = WaitForSingleObject(Blocked.Started, 10000);
-        ok(Wait == WAIT_OBJECT_0, "WaitForSingleObject(started) returned %lu\n", Wait);
-        Wait = WaitForSingleObject(Blocked.Done, 500);
-        ok(Wait == WAIT_TIMEOUT, "the blocking lock completed while the range was locked: %lu\n", Wait);
+        Pending = FALSE;
+        End = GetTickCount64() + WAIT_LIMIT;
+        while (!Pending && GetTickCount64() < End && WaitForSingleObject(Blocked.Done, 0) == WAIT_TIMEOUT)
+        {
+            SwitchToThread();
+            if (!GetThreadIOPendingFlag(Thread, &Pending))
+                break;
+        }
+        ok(Pending, "the blocking lock is not on its way\n");
     }
 
     /* a range that is not locked is ERROR_NOT_LOCKED */
@@ -225,6 +233,9 @@ START_TEST(UncLockFileEx)
     Error = GetLastError();
     ok(Result == FALSE, "UnlockFileEx of an unlocked range succeeded\n");
     ok(Error == ERROR_NOT_LOCKED, "UnlockFileEx of an unlocked range returned error %lu, expected ERROR_NOT_LOCKED(158)\n", Error);
+    /* the server has answered this one, which was sent after the blocking lock */
+    if (Thread != NULL)
+        ok(WaitForSingleObject(Blocked.Done, 0) == WAIT_TIMEOUT, "the blocking lock completed while the range was locked\n");
 
     /* the unlock releases the range and completes the blocked lock */
     SetLastError(0xdeadbeef);
@@ -233,8 +244,12 @@ START_TEST(UncLockFileEx)
     ok(Result != FALSE, "UnlockFileEx failed: %lu\n", Error);
     if (Thread != NULL)
     {
-        Wait = WaitForSingleObject(Blocked.Done, 15000);
+        /* only a test that fails waits this long */
+        Wait = WaitForSingleObject(Blocked.Done, 300000);
         ok(Wait == WAIT_OBJECT_0, "WaitForSingleObject(done) returned %lu\n", Wait);
+        if (Wait != WAIT_OBJECT_0)
+            CancelIoEx(Second, NULL);
+        AwaitThread(Thread);
         ok(Blocked.Result != FALSE, "the blocked LockFileEx failed\n");
         /* the range is the second handle's now */
         Result = LockRange(First, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH);

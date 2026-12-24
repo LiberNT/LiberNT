@@ -7,6 +7,7 @@
 
 #include "shelltest.h"
 #include <winnetwk.h>
+#include "../include/waitlimit.h"
 
 static HWND s_Owner, s_Dialog;
 static ULONG s_Shown;
@@ -35,17 +36,26 @@ WindowEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Chil
 static VOID
 WaitForDialog(VOID)
 {
+    ULONGLONG End = GetTickCount64() + WAIT_LIMIT;
+    DWORD Result = WAIT_OBJECT_0;
     MSG Message;
 
-    while (!s_Dialog && GetMessageW(&Message, NULL, 0, 0) > 0)
-        DispatchMessageW(&Message);
+    while (!s_Dialog && Result == WAIT_OBJECT_0)
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+        if (!s_Dialog)
+            Result = WaitWithMessages(0, NULL, QS_ALLINPUT, End);
+    }
     if (!s_Thread)
         return;
-    while (MsgWaitForMultipleObjects(1, &s_Thread, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    End = GetTickCount64() + WAIT_LIMIT;
+    while ((Result = WaitWithMessages(1, &s_Thread, QS_ALLINPUT, End)) == WAIT_OBJECT_0 + 1)
     {
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
     }
+    ok(Result == WAIT_OBJECT_0, "The thread of the window does not end, %lu\n", Result);
     CloseHandle(s_Thread);
     s_Thread = NULL;
 }

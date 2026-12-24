@@ -9,6 +9,7 @@
 #include <winsock2.h>
 #include <shellutils.h>
 #include <heldserver.h>
+#include "../include/waitlimit.h"
 
 #define WM_FOLDER_CHANGED (WM_APP + 1)
 
@@ -82,13 +83,17 @@ static DWORD WINAPI AskThread(PVOID Parameter)
 static BOOL DoneFirst(HANDLE Asker, LPTHREAD_START_ROUTINE Work, WATCH *Watch)
 {
     HANDLE Events[2] = { CreateThread(NULL, 0, Work, Watch, 0, NULL), Asker };
+    ULONGLONG End = GetTickCount64() + WAIT_LIMIT;
     DWORD First;
     MSG Message;
 
-    while ((First = MsgWaitForMultipleObjects(2, Events, FALSE, INFINITE, QS_SENDMESSAGE)) == WAIT_OBJECT_0 + 2)
+    ok(Events[0] != NULL, "No thread, error %lu\n", GetLastError());
+    if (!Events[0])
+        return FALSE;
+    while ((First = WaitWithMessages(2, Events, QS_SENDMESSAGE, End)) == WAIT_OBJECT_0 + 2)
         PeekMessageW(&Message, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
     if (First != WAIT_OBJECT_0)
-        WaitForSingleObject(Events[0], INFINITE);
+        AwaitThread(Events[0]);
     CloseHandle(Events[0]);
     return First == WAIT_OBJECT_0 && WaitForSingleObject(Asker, 0) == WAIT_TIMEOUT;
 }
@@ -98,9 +103,10 @@ START_TEST(SlowFolderWatch)
     WCHAR Away[MAX_PATH], Folder[MAX_PATH], File[MAX_PATH];
     WATCH Slow = { NULL, Away }, Local = { NULL, Folder };
     HELD_SERVER Server;
-    HANDLE Asker;
+    HANDLE Asker, Waits[2];
     WSADATA Data;
     MSG Message;
+    ULONGLONG End;
     DWORD First;
 
     ok(!WSAStartup(MAKEWORD(2, 2), &Data), "WSAStartup failed\n");
@@ -113,29 +119,46 @@ START_TEST(SlowFolderWatch)
     GetTempPathW(_countof(Folder), Folder);
     PathAppendW(Folder, L"lntwatch");
     PathCombineW(File, Folder, L"new.txt");
-    CreateDirectoryW(Folder, NULL);
+    ok(CreateDirectoryW(Folder, NULL) || GetLastError() == ERROR_ALREADY_EXISTS, "No folder, error %lu\n", GetLastError());
     Slow.Window = Local.Window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     SetWindowLongPtrW(Local.Window, GWLP_WNDPROC, (LONG_PTR)WatchProc);
 
     Asker = CreateThread(NULL, 0, AskThread, Away, 0, NULL);
-    WaitForSingleObject(Server.Asked, INFINITE);
+    Waits[0] = Server.Asked;
+    Waits[1] = Asker;
+    First = Asker ? WaitForMultipleObjects(2, Waits, FALSE, HELD_LIMIT) : WAIT_FAILED;
+    ok(First == WAIT_OBJECT_0, "The server was not asked, %lu\n", First);
+    if (First != WAIT_OBJECT_0)
+    {
+        EndHeldServer(&Server);
+        if (Asker)
+        {
+            AwaitThread(Asker);
+            CloseHandle(Asker);
+        }
+        DestroyWindow(Local.Window);
+        RemoveDirectoryW(Folder);
+        WSACleanup();
+        return;
+    }
     ok(DoneFirst(Asker, WatchThread, &Slow), "Watching the folder waited for the server\n");
     ok(DoneFirst(Asker, WatchThread, &Local), "Watching a local folder waited for the server\n");
     CloseHandle(CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL));
     First = WAIT_OBJECT_0 + 1;
+    End = GetTickCount64() + WAIT_LIMIT;
     while (!Changes && First == WAIT_OBJECT_0 + 1)
     {
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
         if (!Changes)
-            First = MsgWaitForMultipleObjects(1, &Asker, FALSE, INFINITE, QS_ALLINPUT);
+            First = WaitWithMessages(1, &Asker, QS_ALLINPUT, End);
     }
     ok(First == WAIT_OBJECT_0 + 1, "The change of the local folder waited for the server\n");
     ok(DoneFirst(Asker, UnwatchThread, &Slow), "The end of the watch waited for the server\n");
     ok(DoneFirst(Asker, UnwatchThread, &Local), "The end of the local watch waited for the server\n");
 
     EndHeldServer(&Server);
-    WaitForSingleObject(Asker, INFINITE);
+    AwaitThread(Asker);
     CloseHandle(Asker);
     DestroyWindow(Local.Window);
     DeleteFileW(File);

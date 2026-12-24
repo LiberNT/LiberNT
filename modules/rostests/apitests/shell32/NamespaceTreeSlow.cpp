@@ -8,6 +8,7 @@
 #include "shelltest.h"
 #include <winsock2.h>
 #include <shellutils.h>
+#include "../include/waitlimit.h"
 
 #define SHARE_PATH L"\\\\127.0.0.1\\lntheld"
 
@@ -85,6 +86,8 @@ static HRESULT CreateUnseenFolder(PCWSTR Path, IShellItem **Item)
     return SUCCEEDED(hr) ? SHCreateItemFromParsingName(Path, Context, IID_PPV_ARG(IShellItem, Item)) : hr;
 }
 
+#define LIMIT 300000    /* longer than a client waits for a server, so only a test that fails gets there */
+
 START_TEST(NamespaceTreeSlow)
 {
     CCoInit Init;
@@ -97,7 +100,9 @@ START_TEST(NamespaceTreeSlow)
     RECT Rect = { 0, 0, 200, 200 };
     WSADATA Data;
     MSG Message;
+    ULONGLONG End;
     HRESULT hr;
+    DWORD Result;
 
     ok(!WSAStartup(MAKEWORD(2, 2), &Data), "WSAStartup failed\n");
     if (!StartServer(&Server))
@@ -107,7 +112,11 @@ START_TEST(NamespaceTreeSlow)
     }
     Server.Asked = CreateEventW(NULL, TRUE, FALSE, NULL);
     Server.Left = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Thread = CreateThread(NULL, 0, HeldServerThread, &Server, 0, NULL);
+    if (Server.Asked && Server.Left)
+        Thread = CreateThread(NULL, 0, HeldServerThread, &Server, 0, NULL);
+    ok(Thread != NULL, "The server of the test does not start, error %lu\n", GetLastError());
+    if (!Thread)
+        goto Cleanup;
 
     ok_hex(CreateUnseenFolder(SHARE_PATH, &Share), S_OK);
     Host = CreateWindowW(L"static", L"host", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 300, NULL, NULL, NULL, NULL);
@@ -115,22 +124,35 @@ START_TEST(NamespaceTreeSlow)
     ok_hex(hr, S_OK);
     if (FAILED(hr) || !Share)
         goto Cleanup;
-    ok_hex(Control->Initialize(Host, &Rect, NSTCS_HASEXPANDOS | NSTCS_ROOTHASEXPANDO), S_OK);
-    ok_hex(Control->AppendRoot(Share, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL), S_OK);
+    hr = Control->Initialize(Host, &Rect, NSTCS_HASEXPANDOS | NSTCS_ROOTHASEXPANDO);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = Control->AppendRoot(Share, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
     ok(!IsSet(Server.Left), "Adding the folder waited for the server\n");
-    ok_hex(Control->SetItemState(Share, NSTCIS_EXPANDED, NSTCIS_EXPANDED), S_OK);
+    hr = Control->SetItemState(Share, NSTCIS_EXPANDED, NSTCIS_EXPANDED);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
     ok(!IsSet(Server.Left), "Expanding the folder waited for the server\n");
 
-    while (MsgWaitForMultipleObjects(1, &Server.Asked, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    End = GetTickCount64() + LIMIT;
+    while ((Result = WaitWithMessages(1, &Server.Asked, QS_ALLINPUT, End)) == WAIT_OBJECT_0 + 1)
     {
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
     }
+    ok(Result == WAIT_OBJECT_0, "The server was not asked, %lu\n", Result);
     ok_hex(Control->GetNextItem(Share, NSTCGNI_CHILD, &Next), S_FALSE);
     ok_hex(Control->SetItemState(Share, NSTCIS_EXPANDED, NSTCIS_NONE), S_OK);
     ok_hex(Control->SetItemState(Share, NSTCIS_EXPANDED, NSTCIS_EXPANDED), S_OK);
     ok(!IsSet(Server.Left), "Expanding the folder again waited for the server\n");
     ok_hex(Control->QueryInterface(IID_PPV_ARG(IOleWindow, &Window)), S_OK);
+    if (!Window)
+        goto Cleanup;
     ok_hex(Window->GetWindow(&TreeHost), S_OK);
     ok(DestroyWindow(TreeHost), "DestroyWindow failed with error %lu\n", GetLastError());
     ok(!IsSet(Server.Left), "Closing the tree waited for the server\n");
@@ -142,10 +164,12 @@ Cleanup:
         closesocket(Server.Listener);
     if (Thread)
     {
-        WaitForSingleObject(Thread, INFINITE);
+        AwaitThread(Thread);
         CloseHandle(Thread);
-        CloseHandle(Server.Asked);
-        CloseHandle(Server.Left);
     }
+    if (Server.Asked)
+        CloseHandle(Server.Asked);
+    if (Server.Left)
+        CloseHandle(Server.Left);
     WSACleanup();
 }

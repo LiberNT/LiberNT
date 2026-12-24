@@ -9,21 +9,24 @@
 #include <winsock2.h>
 #include <shellutils.h>
 #include <heldserver.h>
+#include "../include/waitlimit.h"
 
 static void TestSlow(PCSTR What, SHELLEXECUTEINFOW *Info)
 {
     HELD_SERVER Server;
+    BOOL Done;
 
     if (!StartHeldServer(&Server))
     {
         skip("Port 445 of this computer is taken: error %d\n", WSAGetLastError());
         return;
     }
-    ok(ShellExecuteExW(Info), "%s: ShellExecuteExW failed with error %lu\n", What, GetLastError());
+    Done = ShellExecuteExW(Info);
+    ok(Done, "%s: ShellExecuteExW failed with error %lu\n", What, GetLastError());
     ok(WaitForSingleObject(Server.Left, 0) == WAIT_TIMEOUT, "%s: The call waited until the client gave up on the server\n", What);
     ok(Info->hInstApp > (HINSTANCE)UlongToHandle(32), "%s: hInstApp is %p\n", What, Info->hInstApp);
     ok(!Info->hProcess, "%s: hProcess is %p\n", What, Info->hProcess);
-    ok(WaitForSingleObject(Server.Asked, INFINITE) == WAIT_OBJECT_0, "%s: The server was not asked\n", What);
+    ok(Done && WaitForSingleObject(Server.Asked, HELD_LIMIT) == WAIT_OBJECT_0, "%s: The server was not asked\n", What);
     EndHeldServer(&Server);
 }
 
@@ -38,7 +41,7 @@ static void TestProcessHandle(void)
     ok(Info.hProcess != NULL, "There is no process handle\n");
     if (!Info.hProcess)
         return;
-    WaitForSingleObject(Info.hProcess, INFINITE);
+    ok(WaitForSingleObject(Info.hProcess, WAIT_LIMIT) == WAIT_OBJECT_0, "The program does not end\n");
     ok(GetExitCodeProcess(Info.hProcess, &Code) && Code == 7, "The exit code is %lu\n", Code);
     CloseHandle(Info.hProcess);
 }
@@ -128,7 +131,13 @@ START_TEST(ShellExecuteSlow)
     HeldServerPath(14, L"\\lntheld\\file.txt", File, _countof(File));
     GetTempPathW(_countof(Link), Link);
     PathAppendW(Link, L"lntslow.lnk");
-    ok(CreateLink(Link, File), "The shortcut could not be created\n");
+    if (!CreateLink(Link, File))
+    {
+        ok(FALSE, "The shortcut could not be created, error %lu\n", GetLastError());
+        DeleteFileW(Link);
+        WSACleanup();
+        return;
+    }
     ZeroMemory(&Info, sizeof(Info));
     Info.cbSize = sizeof(Info);
     Info.fMask = SEE_MASK_ASYNCOK | SEE_MASK_FLAG_NO_UI;

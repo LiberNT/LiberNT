@@ -9,6 +9,7 @@
 #include <wincred.h>
 #include <credui_resources.h>
 #include <libernt/logonprompt.h>
+#include "../include/waitlimit.h"
 
 typedef VOID (*IDLE)(HWND Dialog);
 
@@ -39,7 +40,7 @@ static DWORD CALLBACK Attempt(PVOID Context, PCWSTR User, PCWSTR Password, BOOL 
     lstrcpynW(Passwords[Index], Password, ARRAYSIZE(Passwords[0]));
     Saves[Index] = Save;
     if (Release != NULL)
-        WaitForSingleObject(Release, INFINITE);
+        WaitForSingleObject(Release, WAIT_LIMIT);
     *Retry = Retries[Index];
     return Results[Index];
 }
@@ -390,6 +391,8 @@ START_TEST(LogonWindow)
     Owner = CreateWindowW(L"LogonWindowOwner", L"owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 500, 400, NULL, NULL,
                           Class.hInstance, NULL);
     ok(Owner != NULL, "CreateWindowW failed with %lu\n", GetLastError());
+    if (Owner == NULL)
+        return;
 
     CheckReasons();
     Results[0] = ERROR_LOGON_FAILURE;

@@ -17,7 +17,8 @@ RunCmd(PCWSTR Cmd, PCWSTR Arguments, BOOL Stderr)
     PROCESS_INFORMATION Process;
     WCHAR Line[1024];
     HANDLE Read, Write, Null;
-    static char Output[16384];
+    static char Output[1 << 20];
+    char Rest[256];
     DWORD Total = 0, Got;
 
     Output[0] = 0;
@@ -36,7 +37,10 @@ RunCmd(PCWSTR Cmd, PCWSTR Arguments, BOOL Stderr)
         Write = NULL;
         while (Total < sizeof(Output) - 1 && ReadFile(Read, Output + Total, sizeof(Output) - 1 - Total, &Got, NULL) && Got)
             Total += Got;
-        WaitForSingleObject(Process.hProcess, 10000);
+        /* the program can only end when somebody reads all it prints */
+        while (Total == sizeof(Output) - 1 && ReadFile(Read, Rest, sizeof(Rest), &Got, NULL) && Got)
+            ok(FALSE, "%lu bytes more than there is room for\n", Got);
+        ok(WaitForSingleObject(Process.hProcess, 300000) == WAIT_OBJECT_0, "\"%ls\" does not end\n", Line);
         CloseHandle(Process.hProcess);
         CloseHandle(Process.hThread);
     }
@@ -175,9 +179,9 @@ TestMissingDirectory(PCWSTR Cmd, PCWSTR Dir)
 static void
 TestShare(PCWSTR Cmd)
 {
-    WCHAR Server[128], Arguments[256], Root[160], Label[64];
+    WCHAR Server[128], Arguments[256], Root[160], Label[64] = L"";
     char Expected[256], *Output;
-    DWORD Serial;
+    DWORD Serial = 0;
 
     if (!GetEnvironmentVariableW(L"LNT_SMB_SERVER", Server, ARRAYSIZE(Server)))
     {

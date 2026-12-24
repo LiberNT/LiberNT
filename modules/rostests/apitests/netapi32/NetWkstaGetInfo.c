@@ -77,7 +77,7 @@ static void CheckNames(PCSTR Context, PCUNICODE_STRING Expected, BOOL CheckLevel
 /*
  * The level-dependent fields and the error levels (LiberNT SMB client branch):
  * levels 100, 101 and 102, ERROR_INVALID_LEVEL, and the legacy level 1. The
- * checks skip with a logged reason when the workstation service does not answer.
+ * checks fail when the workstation service does not answer.
  */
 static void CheckLevels(void)
 {
@@ -92,7 +92,7 @@ static void CheckLevels(void)
     trace("NetWkstaGetInfo(level 100) returned %lu\n", Error);
     if (Error != NERR_Success)
     {
-        skip("NetWkstaGetInfo needs the workstation service: it returned %lu\n", Error);
+        ok(FALSE, "NetWkstaGetInfo(level 100) returned %lu\n", Error);
         return;
     }
     ok(Info100->wki100_computername != NULL && Info100->wki100_computername[0] != 0, "level 100 has no computer name\n");

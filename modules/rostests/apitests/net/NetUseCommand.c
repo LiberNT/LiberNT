@@ -8,8 +8,10 @@
  */
 
 #include <apitest.h>
+#include <winreg.h>
 #include <strsafe.h>
 #include <stdlib.h>
+#include "../include/waitlimit.h"
 
 #define DASHES "-------------------------------------------------------------------------------\r\n"
 
@@ -50,8 +52,8 @@ static DWORD Run(const char *Arguments)
     SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
     STARTUPINFOA Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
-    char Command[1024];
-    HANDLE Read, Write, Null;
+    char Command[1024], Rest[256];
+    HANDLE Read, Write, Null, Watch;
     DWORD Total = 0, Got, Code = 0xDEAD;
 
     Output[0] = 0;
@@ -70,10 +72,13 @@ static DWORD Run(const char *Arguments)
     {
         CloseHandle(Write);
         Write = NULL;
+        Watch = LimitProgram(Process.hProcess);
         while (Total < sizeof(Output) - 1 && ReadFile(Read, Output + Total, sizeof(Output) - 1 - Total, &Got, NULL) && Got)
             Total += Got;
-        WaitForSingleObject(Process.hProcess, INFINITE);
-        GetExitCodeProcess(Process.hProcess, &Code);
+        /* the program can only end when somebody reads all it prints */
+        while (Total == sizeof(Output) - 1 && ReadFile(Read, Rest, sizeof(Rest), &Got, NULL) && Got)
+            ok(FALSE, "%lu bytes more than there is room for\n", Got);
+        Code = AwaitProgram(Process.hProcess, Watch);
         CloseHandle(Process.hProcess);
         CloseHandle(Process.hThread);
     }
@@ -203,7 +208,8 @@ static void TestServer(const char *Server, const char *User, const char *Passwor
     StringCchPrintfA(Command, sizeof(Command), "view \\\\%s", Server);
     ok(Run(Command) == 0, "net %s: [%s]\n", Command, Output);
     EXPECT("%s\r\n", NET1(4377, Data));
-    Expected[strlen(Expected) - strlen("\\data\r\n\r\n")] = 0;
+    if (strlen(Expected) > strlen("\\data\r\n\r\n"))
+        Expected[strlen(Expected) - strlen("\\data\r\n\r\n")] = 0;
     ok(!strncmp(Output, Expected, strlen(Expected)), "[%s] does not start with [%s]\n", Output, Expected);
     ok(strstr(Output, "\r\nro") && strstr(Output, "\r\ndata") && strstr(Output, "\r\ndata") < strstr(Output, "\r\nro"),
        "the shares are not in order: [%s]\n", Output);
@@ -216,25 +222,8 @@ static void TestServer(const char *Server, const char *User, const char *Passwor
     ok(Run(Command) == 0 && strstr(Output, "\r\nIPC$ ") != NULL, "no IPC$ in [%s]\n", Output);
 
     Run("use Y: /delete");
-    StringCchPrintfA(Command, sizeof(Command), "use Y: %s", Data);
-    Run(Command);
-    File = CreateFileA("Y:\\lnt-net-use.tmp", GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
-                       FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    ok(File != INVALID_HANDLE_VALUE, "Y:\\lnt-net-use.tmp, error %lu\n", GetLastError());
-    ok(WriteFile(File, "a", 1, &Length, NULL) && Length == 1, "error %lu\n", GetLastError());
-    SetFilePointer(File, 0, NULL, FILE_BEGIN);
-    EXPECT("%s\r\n%s\r\n%s", NET1(3691, "Y:"), NET1(5289, NET(4341)), NET(3757));
-    CHECK("use Y: /delete", (DWORD)-1);
-    EXPECT("%s\r\n", NET1(3691, "Y:"));
-    CHECK("use Y: /delete /n", 2);
-    CHECK("use Y: /delete /no", 2);
-    EXPECT("%s\r\n%s\r\n", NET1(3691, "y:"), NET1(4650, "y:"));
-    CHECK("use y: /delete /y", 0);
-    SetLastError(ERROR_SUCCESS);
-    ok(!ReadFile(File, &Byte, 1, &Length, NULL) && GetLastError() == ERROR_UNEXP_NET_ERR, "error %lu\n", GetLastError());
-    CloseHandle(File);
-
-    /* a file that is opened by its UNC name counts for the share, and holds no letter */
+    /* a file that is opened by its UNC name counts for the share, and holds no letter. This comes before the letter that
+     * is deleted with a file open, which Windows 11 goes on to count. */
     StringCchPrintfA(Command, sizeof(Command), "use Y: %s", Data);
     Run(Command);
     StringCchPrintfA(Command, sizeof(Command), "use X: %s", Data);
@@ -252,6 +241,37 @@ static void TestServer(const char *Server, const char *User, const char *Passwor
     CloseHandle(File);
     EXPECT("%s\r\n", NET1(4650, "X:"));
     CHECK("use X: /delete", 0);
+
+    /* an open file keeps the session, and its account, after the connection is gone */
+    File = CreateFileA(Folder, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+                       FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "%s, error %lu\n", Folder, GetLastError());
+    Run("use * /delete /y");
+    StringCchPrintfA(Command, sizeof(Command), "use %s wrong /user:%s", Data, User);
+    CHECK_ERROR(Command, ERROR_SESSION_CREDENTIAL_CONFLICT);
+    CloseHandle(File);
+    CHECK_ERROR(Command, ERROR_LOGON_FAILURE);
+    StringCchPrintfA(Command, sizeof(Command), "use %s %s /user:%s", Data, Password, User);
+    EXPECT("%s\r\n", NET(3500));
+    CHECK(Command, 0);
+
+    StringCchPrintfA(Command, sizeof(Command), "use Y: %s", Data);
+    Run(Command);
+    File = CreateFileA("Y:\\lnt-net-use.tmp", GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+                       FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Y:\\lnt-net-use.tmp, error %lu\n", GetLastError());
+    ok(WriteFile(File, "a", 1, &Length, NULL) && Length == 1, "error %lu\n", GetLastError());
+    SetFilePointer(File, 0, NULL, FILE_BEGIN);
+    EXPECT("%s\r\n%s\r\n%s", NET1(3691, "Y:"), NET1(5289, NET(4341)), NET(3757));
+    CHECK("use Y: /delete", (DWORD)-1);
+    EXPECT("%s\r\n", NET1(3691, "Y:"));
+    CHECK("use Y: /delete /n", 2);
+    CHECK("use Y: /delete /no", 2);
+    EXPECT("%s\r\n%s\r\n", NET1(3691, "y:"), NET1(4650, "y:"));
+    CHECK("use y: /delete /y", 0);
+    SetLastError(ERROR_SUCCESS);
+    ok(!ReadFile(File, &Byte, 1, &Length, NULL) && GetLastError() == ERROR_UNEXP_NET_ERR, "error %lu\n", GetLastError());
+    CloseHandle(File);
 
     StringCchPrintfA(Command, sizeof(Command), "use Y: %s", Ro);
     Run(Command);
@@ -287,15 +307,44 @@ static void TestServer(const char *Server, const char *User, const char *Passwor
     CHECK("use * /delete /y", 0);
 }
 
+/* the test ends every connection of this user, the remembered ones too */
+static BOOL HasDrives(void)
+{
+    char Root[] = "A:\\";
+    DWORD Keys = 0;
+    HKEY Network;
+
+    if (RegOpenKeyExA(HKEY_CURRENT_USER, "Network", 0, KEY_READ, &Network) == ERROR_SUCCESS)
+    {
+        RegQueryInfoKeyA(Network, NULL, NULL, NULL, &Keys, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+        RegCloseKey(Network);
+    }
+    for (; Root[0] <= 'Z'; Root[0]++)
+    {
+        if (GetDriveTypeA(Root) == DRIVE_REMOTE)
+            Keys++;
+    }
+    return Keys != 0;
+}
+
 START_TEST(NetUseCommand)
 {
     char Server[64], User[64], Password[64];
+    BOOL Remembers;
 
     NetMsg = LoadLibraryExA("netmsg.dll", NULL, LOAD_LIBRARY_AS_DATAFILE);
     ok(NetMsg != NULL, "netmsg.dll, error %lu\n", GetLastError());
     if (NetMsg == NULL)
         return;
+    if (HasDrives())
+    {
+        skip("This user has network drives, which the test would remove\n");
+        FreeLibrary(NetMsg);
+        return;
+    }
     Run("use * /delete /y");
+    Run("use");
+    Remembers = strncmp(Output, NET(3677), strlen(NET(3677))) != 0;
     TestWithoutServer();
     if (GetEnvironmentVariableA("LNT_SMB_SERVER", Server, sizeof(Server)) &&
         GetEnvironmentVariableA("LNT_SMB_USER", User, sizeof(User)) &&
@@ -305,5 +354,6 @@ START_TEST(NetUseCommand)
     }
     else
         skip("LNT_SMB_SERVER, LNT_SMB_USER and LNT_SMB_PASSWORD name no server\n");
+    Run(Remembers ? "use /persistent:yes" : "use /persistent:no");
     FreeLibrary(NetMsg);
 }

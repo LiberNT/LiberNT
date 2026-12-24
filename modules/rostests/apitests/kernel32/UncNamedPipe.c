@@ -157,6 +157,8 @@ Test_WriteRead(void)
         Returned = 0;
         Ret = WriteFile(Pipe, &Bind, sizeof(Bind), &Returned, NULL);
         ok(Ret && Returned == sizeof(Bind), "%lu: ret %d, error %lu, %lu bytes\n", i, Ret, GetLastError(), Returned);
+        if (!Ret || Returned != sizeof(Bind))
+            break;
         memset(Answer, 0, sizeof(Answer));
         Ret = ReadFile(Pipe, Answer, sizeof(Answer), &Returned, NULL);
         ok(Ret && *(PUSHORT)(Answer + 8) == Returned && *(PULONG)(Answer + 12) == i + 1,
@@ -190,6 +192,13 @@ Test_Overlapped(void)
     Fill(&Bind, RPC_BIND, 1);
     Ret = WriteFile(Pipe, &Bind, sizeof(Bind), NULL, &Write);
     ok(Ret || GetLastError() == ERROR_IO_PENDING, "error %lu\n", GetLastError());
+    /* only a test that fails waits this long */
+    if ((!Ret && GetLastError() != ERROR_IO_PENDING) || WaitForSingleObject(Write.hEvent, 300000) != WAIT_OBJECT_0 ||
+        WaitForSingleObject(Read.hEvent, 300000) != WAIT_OBJECT_0)
+    {
+        ok(FALSE, "the pipe does not answer\n");
+        CancelIo(Pipe);
+    }
     Ret = GetOverlappedResult(Pipe, &Write, &Returned, TRUE);
     ok(Ret && Returned == sizeof(Bind), "ret %d, error %lu, %lu bytes\n", Ret, GetLastError(), Returned);
     Ret = GetOverlappedResult(Pipe, &Read, &Returned, TRUE);

@@ -134,6 +134,11 @@ static void TestStart(void)
     HELD_SERVER Server;
     LONG Error;
 
+    if (!Pins && RegGetValueW(HKEY_CURRENT_USER, START_PINS_KEY, START_PINS_VALUE, RRF_RT_ANY, NULL, NULL, NULL) == ERROR_SUCCESS)
+    {
+        ok(FALSE, "The pins of this user cannot be read\n");
+        return;
+    }
     if (StartCase(&Server, 162, List, MAX_PATH))
     {
         List[wcslen(List) + 1] = UNICODE_NULL;

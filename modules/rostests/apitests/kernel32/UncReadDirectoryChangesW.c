@@ -65,13 +65,28 @@ Start(int Line, WATCH *Watch, DWORD Length, BOOL Tree)
     Result = ReadDirectoryChangesW(Watch->Folder, Watch->Buffer, Length, Tree,
                                    FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME, NULL, &Watch->Overlapped, NULL);
     ok_(__FILE__, Line)(Result, "error %lu\n", GetLastError());
+    if (!Result)
+        SetEvent(Watch->Overlapped.hEvent);
+}
+
+/* only a test that fails waits this long */
+static BOOL
+Await(int Line, WATCH *Watch)
+{
+    DWORD Wait = WaitForSingleObject(Watch->Overlapped.hEvent, 300000);
+
+    ok_(__FILE__, Line)(Wait == WAIT_OBJECT_0, "the server says nothing, %lu\n", Wait);
+    return Wait == WAIT_OBJECT_0;
 }
 
 static void
 Expect(int Line, WATCH *Watch, DWORD Error)
 {
-    DWORD Got = GetOverlappedResult(Watch->Folder, &Watch->Overlapped, &Watch->Bytes, TRUE) ? NO_ERROR : GetLastError();
+    DWORD Got;
 
+    if (!Await(Line, Watch))
+        CancelIoEx(Watch->Folder, &Watch->Overlapped);
+    Got = GetOverlappedResult(Watch->Folder, &Watch->Overlapped, &Watch->Bytes, TRUE) ? NO_ERROR : GetLastError();
     ok_(__FILE__, Line)(Got == Error, "error %lu, expected %lu, %lu bytes\n", Got, Error, Watch->Bytes);
 }
 
@@ -128,7 +143,13 @@ START_TEST(UncReadDirectoryChangesW)
     ok(CreateDirectoryW(s_Folder, NULL), "%ls, error %lu\n", s_Folder, GetLastError());
     ok(CreateDirectoryW(Child(L"sub"), NULL), "error %lu\n", GetLastError());
     if (!Open(&Watch) || !Open(&Other))
+    {
+        if (Watch.Folder != INVALID_HANDLE_VALUE)
+            CloseHandle(Watch.Folder);
+        RemoveDirectoryW(Child(L"sub"));
+        RemoveDirectoryW(s_Folder);
         return;
+    }
 
     /* a watch that is called off; its folder is not watched again, which Windows 11 does not tell every server */
     Start(__LINE__, &Watch, sizeof(Watch.Buffer), FALSE);
@@ -171,7 +192,7 @@ START_TEST(UncReadDirectoryChangesW)
     ok(Open(&Watch), "error %lu\n", GetLastError());
     Start(__LINE__, &Watch, sizeof(Watch.Buffer), FALSE);
     CloseHandle(Watch.Folder);
-    ok(WaitForSingleObject(Watch.Overlapped.hEvent, INFINITE) == WAIT_OBJECT_0, "error %lu\n", GetLastError());
+    Await(__LINE__, &Watch);
     Bytes = (DWORD)Watch.Overlapped.InternalHigh;
     ok(Watch.Overlapped.Internal == 0x10B /* STATUS_NOTIFY_CLEANUP */ && Bytes == 0, "status %08lx, %lu bytes\n",
        (DWORD)Watch.Overlapped.Internal, Bytes);

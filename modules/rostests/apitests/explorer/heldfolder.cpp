@@ -37,7 +37,7 @@ static void WaitForTest()
         SetEvent(Asked);
         CloseHandle(Asked);
     }
-    WaitForSingleObject(Go, INFINITE);
+    WaitForSingleObject(Go, 300000);
     CloseHandle(Go);
 }
 

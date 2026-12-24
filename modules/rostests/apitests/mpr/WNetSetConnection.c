@@ -49,11 +49,15 @@ START_TEST(WNetSetConnection)
 {
     WCHAR User[64], Password[64], Name[8];
     NETRESOURCEW Resource = { 0 };
-    DWORD Error, Mask = GetLogicalDrives(), On = 1;
+    DWORD Error, On = 1;
     CHAR NameA[] = "z:";
 
-    while (Local[0] > L'D' && (Mask & (1 << (Local[0] - L'A'))))
-        Local[0]--;
+    Local[0] = UncFreeLetter();
+    if (Local[0] == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        return;
+    }
     Key[8] = Local[0];
     NameA[0] = (CHAR)(Local[0] - L'A' + L'a');
 

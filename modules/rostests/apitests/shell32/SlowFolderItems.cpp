@@ -9,6 +9,7 @@
 #include <winsock2.h>
 #include <propkey.h>
 #include <shellutils.h>
+#include "../include/waitlimit.h"
 
 #define BIG_FILE L"\\\\127.0.0.1\\lntheld\\big.txt"
 #define SMALL_FILE L"\\\\127.0.0.1\\lntheld\\small.txt"
@@ -141,7 +142,7 @@ START_TEST(SlowFolderItems)
     }
 
     closesocket(Listener);
-    WaitForSingleObject(Thread, INFINITE);
+    AwaitThread(Thread);
     CloseHandle(Thread);
     WSACleanup();
 }

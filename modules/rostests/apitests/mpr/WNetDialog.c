@@ -16,9 +16,11 @@
 #include <winerror.h>
 #include <strsafe.h>
 
+static HHOOK Hook;
+
 static struct
 {
-    HHOOK Hook;
+    HWND Wizard;
     INT Answer;     /* a button, or 0 to close the window */
     UINT Asked;
     BOOL Entered;
@@ -94,6 +96,10 @@ AnswerHook(
                 PostMessageW(Window, WM_CLOSE, 0, 0);
             else if (!Wizard)
                 PostMessageW(Window, WM_COMMAND, GetDlgItem(Window, Question.Answer) ? Question.Answer : IDCANCEL, 0);
+            if (Wizard)
+                Question.Wizard = Window;
+            else if (Question.Wizard != NULL)
+                PostMessageW(Question.Wizard, WM_CLOSE, 0, 0);
         }
     }
     else if (Code == HCBT_SETFOCUS && Window != NULL && Question.Answer != 0 && !Question.Entered)
@@ -105,7 +111,7 @@ AnswerHook(
             PostMessageW(Window, WM_KEYDOWN, VK_RETURN, 0);
         }
     }
-    return CallNextHookEx(Question.Hook, Code, wParam, lParam);
+    return CallNextHookEx(Hook, Code, wParam, lParam);
 }
 
 static
@@ -115,8 +121,6 @@ AnswerWith(
 {
     ZeroMemory(&Question, sizeof(Question));
     Question.Answer = Answer;
-    Question.Hook = SetWindowsHookExW(WH_CBT, AnswerHook, NULL, GetCurrentThreadId());
-    ok(Question.Hook != NULL, "SetWindowsHookExW: %lu\n", GetLastError());
 }
 
 static
@@ -136,7 +140,6 @@ TestCancel(VOID)
     Connect.dwDevNum = 99;
     AnswerWith(0);
     Error = WNetConnectionDialog1W(&Connect);
-    UnhookWindowsHookEx(Question.Hook);
     ok(Error == (DWORD)-1, "a closed window: %lu\n", Error);
     ok(Question.Asked == 1, "%u windows\n", Question.Asked);
     ok(Connect.dwDevNum == 99, "drive number %lu\n", Connect.dwDevNum);
@@ -146,13 +149,11 @@ TestCancel(VOID)
     Disconnect.cbStructure = sizeof(Disconnect);
     AnswerWith(0);
     Error = WNetDisconnectDialog1W(&Disconnect);
-    UnhookWindowsHookEx(Question.Hook);
     ok(Error == ERROR_INVALID_PARAMETER, "no drive and no folder: %lu\n", Error);
     ok(Question.Asked == 0, "%u windows\n", Question.Asked);
 
     AnswerWith(0);
     Error = WNetDisconnectDialog(NULL, RESOURCETYPE_DISK);
-    UnhookWindowsHookEx(Question.Hook);
     if (Question.Asked == 0)
         ok(Error == NO_ERROR, "the list on another thread: %lu\n", Error);
     else
@@ -180,7 +181,7 @@ TestOpenFiles(VOID)
         { 0, TRUE, IDYES, 1, NO_ERROR, TRUE },
     };
     WCHAR Share[MAX_PATH], File[MAX_PATH], Remote[MAX_PATH], Letter[3] = L"Z:";
-    DWORD Error, Chars, Drives = GetLogicalDrives(), Read, i;
+    DWORD Error, Chars, Read, i;
     DISCDLGSTRUCTW Disconnect;
     NETRESOURCEW Resource;
     CHAR Data[8];
@@ -191,8 +192,12 @@ TestOpenFiles(VOID)
         skip("APITEST_UNC_SHARE is not set\n");
         return;
     }
-    while (Letter[0] > L'C' && (Drives & (1u << (Letter[0] - L'A'))))
-        Letter[0]--;
+    Letter[0] = UncFreeLetter();
+    if (Letter[0] == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        return;
+    }
     for (i = 0; i < _countof(Cases); i++)
     {
         winetest_push_context("flags %lu, %s, answer %d", Cases[i].Flags, Cases[i].Open ? "open" : "closed", Cases[i].Answer);
@@ -215,7 +220,6 @@ TestOpenFiles(VOID)
         Disconnect.dwFlags = Cases[i].Flags;
         AnswerWith(Cases[i].Answer);
         Error = WNetDisconnectDialog1W(&Disconnect);
-        UnhookWindowsHookEx(Question.Hook);
         trace("%u questions, result %lu: %ls\n", Question.Asked, Error, Question.Text);
         ok(Question.Asked == Cases[i].Asked, "%u questions\n", Question.Asked);
         ok(Error == Cases[i].Result, "result %lu\n", Error);
@@ -240,7 +244,7 @@ TestConnect(VOID)
 {
     static const DWORD Flags[] = { CONNDLG_NOT_PERSIST, CONNDLG_RO_PATH | CONNDLG_NOT_PERSIST };
     WCHAR Share[MAX_PATH], Remote[MAX_PATH], Letter[3] = L"Z:";
-    DWORD Error, Chars, Drives = GetLogicalDrives(), i;
+    DWORD Error, Chars, i;
     CONNECTDLGSTRUCTW Connect;
     NETRESOURCEW Resource;
 
@@ -249,8 +253,12 @@ TestConnect(VOID)
         skip("APITEST_UNC_SHARE is not set\n");
         return;
     }
-    while (Letter[0] > L'C' && (Drives & (1u << (Letter[0] - L'A'))))
-        Letter[0]--;
+    Letter[0] = UncFreeLetter();
+    if (Letter[0] == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        return;
+    }
     for (i = 0; i < _countof(Flags); i++)
     {
         winetest_push_context("flags %lu", Flags[i]);
@@ -265,7 +273,6 @@ TestConnect(VOID)
         Connect.dwDevNum = 99;
         AnswerWith(IDOK);
         Error = WNetConnectionDialog1W(&Connect);
-        UnhookWindowsHookEx(Question.Hook);
         ok(Error == NO_ERROR, "result %lu\n", Error);
         ok(Question.Asked == 1, "%u windows\n", Question.Asked);
         ok(Connect.dwDevNum >= 1 && Connect.dwDevNum <= 26, "drive number %lu\n", Connect.dwDevNum);
@@ -291,7 +298,7 @@ VOID
 TestList(VOID)
 {
     WCHAR Share[MAX_PATH], Letter[3] = L"Z:";
-    DWORD Error, Drives = GetLogicalDrives();
+    DWORD Error;
     NETRESOURCEW Resource;
 
     if (!UncShareRoot(Share, _countof(Share)))
@@ -299,8 +306,12 @@ TestList(VOID)
         skip("APITEST_UNC_SHARE is not set\n");
         return;
     }
-    while (Letter[0] > L'C' && (Drives & (1u << (Letter[0] - L'A'))))
-        Letter[0]--;
+    Letter[0] = UncFreeLetter();
+    if (Letter[0] == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        return;
+    }
     ZeroMemory(&Resource, sizeof(Resource));
     Resource.dwType = RESOURCETYPE_DISK;
     Resource.lpLocalName = Letter;
@@ -309,7 +320,6 @@ TestList(VOID)
     ok(Error == NO_ERROR, "WNetAddConnection2W: %lu\n", Error);
     AnswerWith(0);
     WNetDisconnectDialog(NULL, RESOURCETYPE_DISK);
-    UnhookWindowsHookEx(Question.Hook);
     ok(Question.Listed || Question.Asked == 0, "the list is empty\n");
     ok(Question.Marks == 0, "%u direction marks in a list that is read from the left\n", Question.Marks);
     Error = WNetCancelConnection2W(Letter, 0, TRUE);
@@ -326,7 +336,7 @@ TestLetterInText(VOID)
         MAKELANGID(LANG_ARABIC, SUBLANG_DEFAULT),
     };
     WCHAR Share[MAX_PATH], File[MAX_PATH], Letter[3] = L"Z:";
-    DWORD Error, Drives = GetLogicalDrives(), i;
+    DWORD Error, i;
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
     LANGID (WINAPI *GetLanguage)(VOID) = (PVOID)GetProcAddress(Kernel32, "GetThreadUILanguage");
     LANGID (WINAPI *SetLanguage)(LANGID) = (PVOID)GetProcAddress(Kernel32, "SetThreadUILanguage");
@@ -345,8 +355,12 @@ TestLetterInText(VOID)
     if (GetLanguage == NULL || SetLanguage == NULL)
         return;
     Before = GetLanguage();
-    while (Letter[0] > L'C' && (Drives & (1u << (Letter[0] - L'A'))))
-        Letter[0]--;
+    Letter[0] = UncFreeLetter();
+    if (Letter[0] == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        return;
+    }
     ZeroMemory(&Resource, sizeof(Resource));
     Resource.dwType = RESOURCETYPE_DISK;
     Resource.lpLocalName = Letter;
@@ -365,7 +379,6 @@ TestLetterInText(VOID)
         Disconnect.lpLocalName = Letter;
         AnswerWith(IDNO);
         Error = WNetDisconnectDialog1W(&Disconnect);
-        UnhookWindowsHookEx(Question.Hook);
         SetLanguage(Before);
         ok(Error == ERROR_CANCELLED, "result %lu\n", Error);
         Found = wcsstr(Question.Text, Letter);
@@ -384,9 +397,14 @@ TestLetterInText(VOID)
 
 START_TEST(WNetDialog)
 {
+    Hook = SetWindowsHookExW(WH_CBT, AnswerHook, NULL, GetCurrentThreadId());
+    ok(Hook != NULL, "SetWindowsHookExW: %lu\n", GetLastError());
+    if (Hook == NULL)
+        return;
     TestCancel();
     TestConnect();
     TestOpenFiles();
     TestList();
     TestLetterInText();
+    UnhookWindowsHookEx(Hook);
 }

@@ -129,6 +129,8 @@ START_TEST(PromptWindows)
     Owner = CreateWindowW(Class.lpszClassName, L"owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 500, 400, NULL, NULL,
                           Class.hInstance, NULL);
     ok(Owner != NULL, "CreateWindowW failed with %lu\n", GetLastError());
+    if (Owner == NULL)
+        return;
     Info.hwndParent = Owner;
 
     OnIdle = Type;

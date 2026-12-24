@@ -113,7 +113,7 @@ START_TEST(UncCopyFileW)
         DeleteFileW(Remote);
         return;
     }
-    WriteFile(File, Buffer, 200, &Written, NULL);
+    ok(WriteFile(File, Buffer, 200, &Written, NULL) && Written == 200, "WriteFile failed: %lu\n", GetLastError());
     CloseHandle(File);
     SetLastError(0xdeadbeef);
     Result = CopyFileW(Local, Remote, FALSE);

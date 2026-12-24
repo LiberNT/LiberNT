@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "../include/waitlimit.h"
+
 typedef struct _WINDOW_SEARCH
 {
     PCWSTR Name;
@@ -18,6 +20,8 @@ typedef struct _WINDOW_CALL
     HWND Window;
     HANDLE Answered;
 } WINDOW_CALL;
+
+#define WINDOW_LIMIT 300000  /* longer than a client waits for a server, so only a test that fails gets there */
 
 static HANDLE TitleEvent, FrontEvent;
 static WINDOW_SEARCH Awaited;
@@ -47,13 +51,14 @@ static void CALLBACK OnWindowEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window,
         SetEvent(TitleEvent);
 }
 
-/* runs the message loop that delivers the window events until one of the handles is signaled */
+/* runs the message loop that delivers the window events until one of the handles is signaled, or nothing happens any more */
 static DWORD WaitWithEvents(const HANDLE *Handles, DWORD Count)
 {
+    ULONGLONG End = GetTickCount64() + WINDOW_LIMIT;
     DWORD Result;
     MSG Message;
 
-    while ((Result = MsgWaitForMultipleObjects(Count, Handles, FALSE, INFINITE, QS_ALLINPUT)) == WAIT_OBJECT_0 + Count)
+    while ((Result = WaitWithMessages(Count, Handles, QS_ALLINPUT, End)) == WAIT_OBJECT_0 + Count)
     {
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
@@ -69,6 +74,35 @@ static void AwaitWindow(PCWSTR Name)
     EnumWindows(FindFolderWindow, (LPARAM)&Awaited);
     if (Awaited.Window)
         SetEvent(TitleEvent);
+}
+
+/* opens the folder in a window of its own, in front of all others */
+static HWND OpenFolderWindow(PCWSTR Folder, PCWSTR Name)
+{
+    HANDLE Waits[2] = { TitleEvent, FrontEvent };
+
+    AwaitWindow(Name);
+    if (Awaited.Window)
+    {
+        ok(FALSE, "A window of an earlier run shows %S\n", Name);
+        return NULL;
+    }
+    if ((INT_PTR)ShellExecuteW(NULL, L"open", Folder, NULL, NULL, SW_SHOWNORMAL) <= 32 ||
+        WaitWithEvents(&Waits[0], 1) != WAIT_OBJECT_0)
+    {
+        ok(FALSE, "%S does not open, error %lu\n", Folder, GetLastError());
+        return NULL;
+    }
+    ResetEvent(FrontEvent);
+    if (GetForegroundWindow() != Awaited.Window &&
+        (!SetForegroundWindow(Awaited.Window) ||
+         (GetForegroundWindow() != Awaited.Window && WaitWithEvents(&Waits[1], 1) != WAIT_OBJECT_0)))
+    {
+        ok(FALSE, "The window of %S does not come to the front\n", Folder);
+        PostMessageW(Awaited.Window, WM_CLOSE, 0, 0);
+        return NULL;
+    }
+    return Awaited.Window;
 }
 
 static inline DWORD WINAPI CallWindowThread(PVOID Parameter)

@@ -58,7 +58,7 @@ add_dependencies(explorer_apitest explorer_apitest_window)
 
 spec2def(heldfolder.dll heldfolder.spec)
 add_library(heldfolder MODULE heldfolder.cpp ${CMAKE_CURRENT_BINARY_DIR}/heldfolder.def)
-target_link_libraries(heldfolder cpprt uuid)
+target_link_libraries(heldfolder cppstl cpprt uuid)
 set_module_type(heldfolder win32dll UNICODE)
 add_importlibs(heldfolder shell32 shlwapi ole32 msvcrt kernel32)
 add_rostests_file(TARGET heldfolder)

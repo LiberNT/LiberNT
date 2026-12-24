@@ -55,7 +55,7 @@ START_TEST(NetShareEnum)
     trace("NetShareEnum(level 0) returned %lu, read %lu, total %lu\n", Error, Read, Total);
     if (Error != NERR_Success)
     {
-        skip("NetShareEnum returned %lu\n", Error);
+        ok(FALSE, "NetShareEnum(level 0) returned %lu\n", Error);
         return;
     }
     ok(Read == Total, "NetShareEnum(level 0) read %lu of %lu, expected all\n", Read, Total);
