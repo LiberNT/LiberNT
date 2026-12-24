@@ -667,25 +667,28 @@ ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
 {
     PFC_LINE Line;
     WCHAR Key[FC_LINE_LIMIT + 1];
-    size_t Length;
+    size_t Length, KeyLength = 0;
+    BOOL IgnoreWhitespace = (Options->Seen & FC_SEEN_W) != 0;
 
-    if (!ReadPiece(Options, File, &Length))
-        return NULL;
+    do
+    {
+        if (!ReadPiece(Options, File, &Length))
+            return NULL;
+        ++File->Number;
+        if (IgnoreWhitespace)
+            KeyLength = Compress(Raw, Key);
+    } while (IgnoreWhitespace && !KeyLength);
     Line = calloc(1, sizeof(*Line));
     if (!Line)
     {
         *NoMemory = TRUE;
         return NULL;
     }
-    Line->Number = ++File->Number;
+    Line->Number = File->Number;
     Line->Text = Duplicate(Raw, Length);
     Line->Key = Line->Text;
-    if (Line->Text && (Options->Seen & FC_SEEN_W))
-    {
-        size_t KeyLength = Compress(Line->Text, Key);
-
+    if (Line->Text && IgnoreWhitespace)
         Line->Key = Duplicate(Key, KeyLength);
-    }
     else if (Line->Text && (Options->Seen & FC_SEEN_C))
         Line->Key = Duplicate(Line->Text, wcslen(Line->Text));
     if (!Line->Text || !Line->Key)
