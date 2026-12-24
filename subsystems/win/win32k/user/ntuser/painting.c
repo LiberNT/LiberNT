@@ -1416,6 +1416,10 @@ co_IntPrintWindow(
     {
         Ret = TRUE;
     }
+    else if ((nFlags & PW_RENDERFULLCONTENT) && (cx <= 0 || cy <= 0) && IntIsWindowVisible(pwnd))
+    {
+        Ret = FALSE;
+    }
     else if (!NtGdiPatBlt(hdcBlt, 0, 0, cx, cy, BLACKNESS))
     {
         Ret = FALSE;
