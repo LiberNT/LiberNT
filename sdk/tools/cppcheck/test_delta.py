@@ -221,7 +221,7 @@ int start(void) {
         self.commit()
         self.assertEqual("", self.check(0, "--advisories"))
 
-    def test_wait_advisories_do_not_block_push(self):
+    def test_wait_advisories_do_not_raise_exit_status(self):
         self.source("nt.c", WAIT_EXPRESSION)
         self.source("events.c", WAIT_LOOP)
         self.commit()
@@ -450,7 +450,7 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CONTEXT, GetContext)
         self.commit()
         self.assertIn("No changed", self.check(0))
 
-    def test_advisory_does_not_block(self):
+    def test_advisory_does_not_raise_exit_status(self):
         guarded = GOTO_CLEANUP_POSITIVE.replace("if (ProfileInfo.", "if (x && ProfileInfo.")
         self.source("service.c", guarded)
         self.commit()
@@ -509,36 +509,6 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CONTEXT, GetContext)
         self.entries.clear()
         self.assertIn("no compile command", self.check(2))
 
-    def test_pre_push_rejects_regression_and_accepts_repair(self):
-        bare = tempfile.TemporaryDirectory()
-        self.addCleanup(bare.cleanup)
-        remote = Path(bare.name)
-        self.git("init", "--bare", str(remote))
-        self.git("config", "core.hooksPath", str(RUNNER.parent / "hooks"))
-        self.source("acl.c", DANGLING_NEGATIVE)
-        (self.root / "build.ninja").write_text(
-            "rule cc\n  command = cc -c $in -o $out\nbuild acl.o: cc acl.c\n")
-        self.commit()
-        self.git("branch", "-f", "target")
-        env = dict(os.environ, LIBERNT_CPPCHECK_BASE="target", LIBERNT_CPPCHECK_BUILD=".")
-
-        def push():
-            return subprocess.run(["git", "push", str(remote), "HEAD:refs/heads/topic"],
-                                  cwd=self.root, env=env, text=True, check=False, capture_output=True)
-
-        self.source("acl.c", DANGLING_NEGATIVE.replace("    *sid = 0;\n", ""))
-        self.commit()
-        rejected = push()
-        self.assertNotEqual(0, rejected.returncode)
-        self.assertIn("danglingOutParam", rejected.stderr)
-        self.assertFalse((remote / "refs/heads/topic").exists())
-        self.source("acl.c", DANGLING_NEGATIVE + "\nint stock(void) { return 1 / 0; }\n")
-        self.commit()
-        accepted = push()
-        self.assertEqual(0, accepted.returncode, accepted.stderr)
-        self.assertTrue((remote / "refs/heads/topic").exists())
-
-    @unittest.skipUnless(hasattr(signal, "setitimer"), "requires POSIX timers")
     def test_python_analysis_timeout_and_cleanup(self):
         name = str(self.root / "slow.c")
         entry = {"directory": str(self.root), "file": name, "command": "cc -c " + name}

@@ -1,5 +1,10 @@
 # Check a PR locally
 
+The scanner is a manual, non-blocking review tool. Running it before opening
+or updating a PR is the recommended pre-push review. Nothing installs Git
+hooks, nothing blocks a push and no GitHub Actions job is added: the findings
+are heuristic and a human decides each one.
+
 Run this on the PR branch with a current local target ref. The command reads
 Git objects and the local build database. It needs no GitHub job, token or
 downloaded baseline.
@@ -57,41 +62,9 @@ errors, 1 means complete with errors, and 2 means incomplete. An incomplete
 run can still report errors. Save both stdout and stderr and check the exit
 status. Use the same tool version and build configuration for weekly reviews.
 
-Keep this audit separate from the pre-push hook. The hook compares changes
-with the target branch and can also detect removal of a previous output reset.
-The audit runs locally and adds no GitHub Actions job.
-
-## Block a push locally
-
-In a trusted checkout, first check for an existing hooks directory and
-pre-push hook. Changing `core.hooksPath` replaces the hook directory for all
-hook types. If you already use hooks, integrate the check into your existing
-pre-push hook and preserve its standard input.
-
-For a single push in a checkout without other hooks, run
-
-```sh
-git -c core.hooksPath=sdk/tools/cppcheck/hooks push origin HEAD
-```
-
-For a checkout that already has `extensions.worktreeConfig=true`, enable it
-for this worktree with
-
-```sh
-git config --worktree core.hooksPath sdk/tools/cppcheck/hooks
-```
-
-Remove that setting with `git config --worktree --unset core.hooksPath`.
-Without worktree configuration, use the single-push form above.
-This relative path requires the hook to exist on the checked-out branch.
-
-The hook checks the outgoing branch tip against the PR target, including on
-the first push. Set `LIBERNT_CPPCHECK_BASE` and `LIBERNT_CPPCHECK_BUILD` to
-override `upstream/master` and `output-Clang-amd64-debug`, and
-`LIBERNT_CPPCHECK_TIMEOUT` to override the per-file analysis limit. Update the target
-ref locally before pushing. A branch pointing elsewhere than HEAD must be
-checked out first. Tag updates and branch deletions do not trigger analysis.
-Local hooks can be bypassed and cannot enforce a server-side merge policy.
+The audit counts existing findings in the whole tree, while the delta check
+compares changes with the target branch and can also detect removal of a
+previous output reset. Both run locally and add no GitHub Actions job.
 
 ## What gets checked
 
@@ -134,10 +107,11 @@ are reported as incomplete analysis.
 | uninitGotoCleanup | Error | A goto skips a full zeroing operation and cleanup directly tests a member of that object. |
 | uninitGotoCleanup | Optional warning | Other cleanup reads that may depend on correlated guards or output parameters. |
 
-Exit 0 means no blocking findings, including a warning-only result or an
+Exit 0 means no error findings, including a warning-only result or an
 empty delta. Exit 1 means at least one error. Exit 2 means the scan was
-incomplete. Both nonzero results block the push. Review each reported path
-in source. The checks are heuristic and cover only the selected configuration.
+incomplete. The exit status informs the reviewer and scripts; it blocks
+nothing by itself. Review each reported path in source. The checks are
+heuristic and cover only the selected configuration.
 
 The wait check follows the [NT wait contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kewaitforsingleobject).
 Both NT checks require adjacent assignment and wait statements. A positive
@@ -167,8 +141,9 @@ A build with debug assertions provides the best coverage.
 ### Stability advisories
 
 These checks run in the Python addon with stock cppcheck. They report review
-candidates under `--advisories` and never block a push by themselves. For
-each rule, `STABILITY_CASES` pairs a triggering example with a quiet control.
+candidates under `--advisories` and never affect the exit status by
+themselves. For each rule, `STABILITY_CASES` pairs a triggering example with
+a quiet control.
 The tests compare the fast dump parser with the matching `cppcheckdata.py`.
 
 | Rule | Pattern | Review |
