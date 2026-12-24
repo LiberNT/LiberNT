@@ -31,12 +31,6 @@ FwArchDebugPutChar(
     return FALSE;
 }
 
-BOOLEAN
-FwArchHasDirectSerial(VOID)
-{
-    return FALSE;
-}
-
 static
 BOOLEAN
 FwArm64Writable(

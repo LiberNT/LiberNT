@@ -67,7 +67,6 @@ class CFrequentCommand :
 {
 private:
     CComPtr<IShellItemArray> m_Selection;
-    CComHeapPtr<WCHAR> m_PinBefore;
     BOOL m_UnpinOnly;
 
 public:

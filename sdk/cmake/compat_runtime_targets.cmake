@@ -432,7 +432,6 @@ set(COMPAT_RUNTIME_MODULES
     wmi
     wmiutils
     wmvcore
-    wofutil
     ws2_32
     ws2help
     wsdapi

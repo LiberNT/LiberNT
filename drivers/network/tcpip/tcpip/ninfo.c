@@ -523,7 +523,10 @@ TDI_STATUS InfoTdiSetRoute(PIP_INTERFACE IF, PVOID Buffer, UINT BufferSize)
 
     if( Route->Type == IP_ROUTE_TYPE_ADD ) { /* Add the route */
         TI_DbgPrint(DEBUG_INFO,("Adding route (%s)\n", A2S(&Address)));
-	return RouterCreateRoute(&Address, &Netmask, &Router, IF, Route->Metric1);
+	if (!RouterCreateRoute(&Address, &Netmask, &Router, IF, Route->Metric1))
+	    return TDI_NO_RESOURCES;
+
+        return TDI_SUCCESS;
      } else if( Route->Type == IP_ROUTE_TYPE_DEL ) {
 	TI_DbgPrint(DEBUG_INFO,("Removing route (%s)\n", A2S(&Address)));
 	return RouterRemoveRoute(IF, &Address, &Netmask, &Router);

@@ -22,15 +22,6 @@ static NTSTATUS DxgkpDeviceWorkQueryTerminalLocked(_In_ PDXGK_DEVICE_WORK_LEDGER
     return NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
 }
 
-static BOOLEAN DxgkpDeviceWorkKeepsMemoryLocked(_In_ PDXGK_DEVICE_WORK_LEDGER Ledger)
-{
-    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-
-    return (Ledger->Terminal.Destroying == NULL || InterlockedCompareExchange(Ledger->Terminal.Destroying, 0, 0) == 0) &&
-           (Ledger->Terminal.ExecutionState == NULL ||
-            InterlockedCompareExchange(Ledger->Terminal.ExecutionState, 0, 0) != Ledger->Terminal.StoppedExecutionState);
-}
-
 static BOOLEAN DxgkpDeviceWorkOutstandingLocked(_In_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ ULONGLONG TargetSequence, _In_ BOOLEAN IncludeIdleOnly)
 {
     PLIST_ENTRY Entry;
@@ -135,12 +126,6 @@ VOID DxgkDeviceWorkCoreInitializeIdleItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In
     Item->IdleOnly = TRUE;
 }
 
-VOID DxgkDeviceWorkCoreInitializeMemoryItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger)
-{
-    DxgkDeviceWorkCoreInitializeItem(Item, Ledger);
-    Item->MemoryWork = TRUE;
-}
-
 NTSTATUS DxgkDeviceWorkCoreActivate(_Inout_ PDXGK_DEVICE_WORK_ITEM Item)
 {
     PDXGK_DEVICE_WORK_LEDGER Ledger;
@@ -162,7 +147,7 @@ NTSTATUS DxgkDeviceWorkCoreActivate(_Inout_ PDXGK_DEVICE_WORK_ITEM Item)
         goto Exit;
     }
     Status = DxgkpDeviceWorkQueryTerminalLocked(Ledger);
-    if (!NT_SUCCESS(Status) && !(Item->MemoryWork && DxgkpDeviceWorkKeepsMemoryLocked(Ledger)))
+    if (!NT_SUCCESS(Status))
         goto Exit;
     if (Ledger->LastAssignedSequence == MAXULONGLONG)
     {

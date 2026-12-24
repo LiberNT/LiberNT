@@ -1374,10 +1374,6 @@ DWORD WINAPI pSetupInstallCatalog( LPCWSTR catalog, LPCWSTR basename, LPWSTR ful
     if (!CryptCATAdminAcquireContext(&admin, &driver_verify, 0))
         return GetLastError();
 
-#ifdef __LIBERNT__
-    if (CryptCATAdminResolveCatalogPath(admin, (PWSTR)basename, &info, 0))
-        SetFileAttributesW(info.wszCatalogFile, FILE_ATTRIBUTE_NORMAL);
-#endif
     if (!(cat = CryptCATAdminAddCatalog( admin, (PWSTR)catalog, (PWSTR)basename, 0 )))
     {
         rc = GetLastError();
@@ -1385,16 +1381,6 @@ DWORD WINAPI pSetupInstallCatalog( LPCWSTR catalog, LPCWSTR basename, LPWSTR ful
         return rc;
     }
 
-#ifdef __LIBERNT__
-    if (!CryptCATCatalogInfoFromContext(cat, &info, 0))
-        rc = GetLastError();
-    else
-    {
-        SetFileAttributesW(info.wszCatalogFile, FILE_ATTRIBUTE_ARCHIVE);
-        if (fullname)
-            lstrcpynW(fullname, info.wszCatalogFile, MAX_PATH);
-    }
-#else
     if (fullname)
     {
         if (CryptCATCatalogInfoFromContext(cat, &info, 0))
@@ -1402,7 +1388,6 @@ DWORD WINAPI pSetupInstallCatalog( LPCWSTR catalog, LPCWSTR basename, LPWSTR ful
         else
             rc = GetLastError();
     }
-#endif
     CryptCATAdminReleaseCatalogContext(admin, cat, 0);
     CryptCATAdminReleaseContext(admin,0);
 

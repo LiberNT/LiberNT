@@ -28,7 +28,6 @@ list(APPEND SOURCE
     bootcode.c
     bootsup.c
     fsutil.c
-    hivefile.c
     install.c
     mui.c
     registry.c

@@ -42,7 +42,6 @@ C_ASSERT(DXGK_GPUVA_CORE_UPDATE_CPU_VIRTUAL == DXGK_PAGETABLEUPDATE_CPU_VIRTUAL)
 C_ASSERT(DXGK_GPUVA_CORE_UPDATE_GPU_VIRTUAL == DXGK_PAGETABLEUPDATE_GPU_VIRTUAL);
 C_ASSERT(DXGK_GPUVA_CORE_UPDATE_GPU_PHYSICAL == DXGK_PAGETABLEUPDATE_GPU_PHYSICAL);
 #include "vidmm.h"
-#include "vidsch.h"
 #include <ndk/psfuncs.h>
 
 #define NDEBUG
@@ -91,7 +90,6 @@ GpuVaPteAddress(
 
 #define GPUVA_PAGE_TABLE_POOL_BYTES     (64ULL * 1024ULL * 1024ULL)
 #define GPUVA_PAGE_TABLE_POOL_ALIGNMENT (2ULL * 1024ULL * 1024ULL)
-#define GPUVA_PAGE_TABLE_POOL_MIN_BYTES GPUVA_PAGE_TABLE_POOL_ALIGNMENT
 #define GPUVA_PAGING_BUFFER_COUNT       4
 #define GPUVA_PAGING_BUFFER_BYTES       (1024UL * 1024UL)
 
@@ -99,12 +97,6 @@ static BOOLEAN
 GpuVaPageTablesGpuWritten(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PROCESS Process);
-
-static NTSTATUS
-DxgkpGpuVaFlushPageTableUpdatesOnce(
-    _In_ PDXGKRNL_PROCESS Process,
-    _In_opt_ PDXGKRNL_DEVICE OwnedDevice,
-    _Inout_opt_ PDXGK_GPUVA_FLUSH_SIGNAL Signal);
 
 static NTSTATUS
 GpuVaPoolAllocate(
@@ -119,17 +111,6 @@ GpuVaPoolFree(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ ULONGLONG SegmentOffset,
     _In_ ULONG Bytes);
-
-/* A range of the page-table segment, mapped in the paging process. A pool stays until the adapter stops. */
-typedef struct _DXGKP_GPUVA_TABLE_POOL
-{
-    struct _DXGKP_GPUVA_TABLE_POOL *Next;
-    ULONGLONG                   SegmentOffset;
-    ULONGLONG                   Size;
-    D3DGPU_VIRTUAL_ADDRESS      PagingVa;
-    RTL_BITMAP                  Bitmap;
-    ULONG                       Bits[ANYSIZE_ARRAY];
-} DXGKP_GPUVA_TABLE_POOL, *PDXGKP_GPUVA_TABLE_POOL;
 
 /* Snapshot of a mapped range taken under GpuVaLock for leaf page-table
  * updates that must name their allocation to the miniport. */
@@ -1938,7 +1919,7 @@ DxgkGpuVaCpuUpdatable(
         return FALSE;
     if (!GpuVaPagingProcessTablesCpuReachable(Adapter))
         return FALSE;
-    if (Adapter->PageTablePools != NULL || Adapter->PagingProcessInitializing)
+    if (Adapter->PageTablePoolVa != 0 || Adapter->PagingProcessInitializing)
         return TRUE;
     for (Level = 0; Level < GpuVaLevelCount(Adapter); ++Level)
     {
@@ -2185,91 +2166,9 @@ DxgkGpuVaWaitForKmdResetBoundary(
     return AdmissionReopened;
 }
 
-static BOOLEAN
-DxgkpWaitOutKmdReset(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_opt_ PDXGKRNL_DEVICE Device)
-{
-    LARGE_INTEGER Slice;
-    NTSTATUS WaitStatus;
-
-    PAGED_CODE();
-    ASSERT(Adapter != NULL);
-    ASSERT(Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread());
-    ASSERT(Adapter->KmdTransactionOwnerThread != PsGetCurrentThread());
-    if (Adapter->State != DxgkAdapterStateStarted ||
-        InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0 ||
-        InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0 ||
-        InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 ||
-        InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0 ||
-        (Device != NULL && InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0) ||
-        PsIsThreadTerminating(PsGetCurrentThread()))
-    {
-        return FALSE;
-    }
-    if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
-        return TRUE;
-    Slice.QuadPart = -(LONGLONG)(10 * 1000 * 10);
-    WaitStatus = KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, &Slice);
-    if (WaitStatus == STATUS_SUCCESS || WaitStatus == STATUS_ABANDONED)
-    {
-        BOOLEAN StillBlocked = InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) != 0;
-
-        KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
-        if (StillBlocked)
-            KeDelayExecutionThread(KernelMode, FALSE, &Slice);
-    }
-    return TRUE;
-}
-
-BOOLEAN
-DxgkWaitOutKmdReset(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_opt_ PDXGKRNL_DEVICE Device)
-{
-    PAGED_CODE();
-    ASSERT(Adapter != NULL);
-    ASSERT(Device == NULL || Device->Adapter == Adapter);
-    return DxgkpWaitOutKmdReset(Adapter, Device);
-}
-
-BOOLEAN
-DxgkBeginKmdTransactionAcrossReset(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_opt_ PDXGKRNL_DEVICE Device)
-{
-    PAGED_CODE();
-    ASSERT(Adapter != NULL);
-    ASSERT(Device == NULL || Device->Adapter == Adapter);
-    while (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
-    {
-        if (!DxgkpWaitOutKmdReset(Adapter, Device))
-            return FALSE;
-    }
-    ASSERT(Adapter->KmdTransactionOwnerThread == PsGetCurrentThread());
-    return TRUE;
-}
-
-BOOLEAN
-DxgkAcquireMiniportCallbackAcrossReset(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_opt_ PDXGKRNL_DEVICE Device)
-{
-    PAGED_CODE();
-    ASSERT(Adapter != NULL);
-    ASSERT(Device == NULL || Device->Adapter == Adapter);
-    while (!DxgkAcquireMiniportCallback(Adapter))
-    {
-        if (!DxgkpWaitOutKmdReset(Adapter, Device))
-            return FALSE;
-    }
-    return TRUE;
-}
-
 static NTSTATUS
 GpuVaExecutePageTableBatch(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_opt_ PDXGKRNL_PROCESS HeldProcess,
     _In_reads_(OperationCount) CONST DXGKRNL_PAGING_OP *Operations,
     _In_ ULONG OperationCount,
     _Inout_opt_ PDXGK_GPUVA_FLUSH_SIGNAL Signal,
@@ -2365,8 +2264,6 @@ GpuVaExecutePageTableBatch(
         {
             if (FenceId != 0)
             {
-                if (HeldProcess != NULL)
-                    VidSchOpenAddressSpaceEngine(Adapter, HeldProcess, DxgkpPagingNode(Adapter, Operations[0].NodeOrdinal));
                 DxgkEndKmdTransaction(Adapter);
                 *TransactionHeld = FALSE;
                 (VOID)DxgkPagingWaitForFence(Adapter, FenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
@@ -2375,8 +2272,6 @@ GpuVaExecutePageTableBatch(
         }
     }
 
-    if (HeldProcess != NULL)
-        VidSchOpenAddressSpaceEngine(Adapter, HeldProcess, DxgkpPagingNode(Adapter, Operations[0].NodeOrdinal));
     if (Signal != NULL && SignalQueued)
     {
         /* The caller hands out the fence value. The transaction stays held, so a
@@ -2467,8 +2362,6 @@ DxgkGpuVaPlacePendingPageTables(
             SegmentId == Adapter->PageTablePoolSegmentId)
         {
             Status = GpuVaPoolAllocate(Adapter, Bytes, Alignment, &SegmentOffset, &PagingVa);
-            if (Status == STATUS_DEVICE_BUSY)
-                return Status;
         }
         if (!NT_SUCCESS(Status))
         {
@@ -2572,33 +2465,6 @@ GpuVaBeginFlush(
     return Status;
 }
 
-static NTSTATUS
-GpuVaHoldAddressSpace(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _Inout_ PDXGKRNL_PROCESS Process,
-    _In_ BOOLEAN PagingProcessInit,
-    _Inout_ PBOOLEAN Held)
-{
-    NTSTATUS Status;
-
-    PAGED_CODE();
-    ASSERT(Adapter != NULL);
-    ASSERT(Process != NULL);
-    ASSERT(Held != NULL);
-    if (*Held ||
-        PagingProcessInit ||
-        !Adapter->GpuMmuCapsValid ||
-        !Adapter->GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle ||
-        (Adapter->PagingSystemDevice != NULL && Adapter->PagingSystemDevice->ProcessRecord == Process))
-    {
-        return STATUS_SUCCESS;
-    }
-
-    Status = VidSchIdleAddressSpace(Adapter, Process);
-    *Held = NT_SUCCESS(Status);
-    return Status;
-}
-
 /*
  * DxgkGpuVaFlushPageTableUpdates
  *
@@ -2640,8 +2506,6 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
     BOOLEAN TransactionHeld = FALSE;
     BOOLEAN ResendSpan = FALSE;
     BOOLEAN PagingProcessInit;
-    BOOLEAN AddressSpaceHeld = FALSE;
-    ULONG HeldFenceId = 0;
 
     PAGED_CODE();
     if (Process == NULL)
@@ -2754,15 +2618,12 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
         TableCapacity = Process->GpuVaPageTableCount != 0 ? GpuVaSnapshotCapacity(Process) : 0;
         ExReleaseFastMutex(&Process->GpuVaLock);
 
-        Status = GpuVaHoldAddressSpace(Adapter, Process, PagingProcessInit, &AddressSpaceHeld);
-        if (NT_SUCCESS(Status) &&
-            (TableCapacity == 0 ||
-             (SIZE_T)TableCapacity > MAXULONG_PTR / sizeof(*Tables)))
+        if (TableCapacity == 0 ||
+            (SIZE_T)TableCapacity > MAXULONG_PTR / sizeof(*Tables))
         {
             Status = STATUS_DATA_ERROR;
-        }
-        if (!NT_SUCCESS(Status))
             goto Complete;
+        }
         Tables = ExAllocatePoolWithTag(
             NonPagedPool,
             (SIZE_T)TableCapacity * sizeof(*Tables),
@@ -3221,7 +3082,6 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
      * preserves update order, avoids one DMA allocation and fence wait per PTE
      * span, and ensures a BuildPagingBuffer failure submits none of the batch. */
     Status = GpuVaExecutePageTableBatch(Adapter,
-                                        AddressSpaceHeld ? Process : NULL,
                                           Operations,
                                           OperationCount,
                                           Signal,
@@ -3292,19 +3152,11 @@ Requeue:
     GpuVaRequeuePageTableUpdate(Process, Start, End);
 
 Complete:
-    if (AddressSpaceHeld && NT_SUCCESS(Status) && Signal != NULL && Signal->FenceValue != 0)
-        HeldFenceId = Process->PageTableFenceId;
     /* Binding/device dereferences can reenter the miniport. Release the flush
      * mutex first, including after a fence wait that dropped the transaction. */
     KeReleaseMutex(&Process->PageTableFlushMutex, FALSE);
     if (TransactionHeld)
         DxgkEndKmdTransaction(Adapter);
-    if (AddressSpaceHeld)
-    {
-        if (HeldFenceId != 0)
-            (VOID)DxgkPagingWaitForFence(Adapter, HeldFenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
-        VidSchReleaseAddressSpace(Adapter, Process);
-    }
     if (Operations != NULL)
         ExFreePoolWithTag(Operations, TAG_DXGK_GPUVA_PT);
     if (Tables != NULL)
@@ -4039,8 +3891,6 @@ DxgkGpuVaCreateProcess(
     InitializeListHead(&Process->GpuVaPinList);
     ExInitializeFastMutex(&Process->GpuVaLock);
     KeInitializeMutex(&Process->PageTableFlushMutex, 0);
-    KeInitializeSpinLock(&Process->PageTableIdleLock);
-    InitializeListHead(&Process->PageTableIdleWaiters);
     Process->PageTableFenceId = 0;
     Process->PageTableUpdateSequence = 0;
     Process->PageTableUpdatePending = FALSE;
@@ -4399,165 +4249,9 @@ GpuVaPageTablesGpuWritten(
     _In_ PDXGKRNL_PROCESS Process)
 {
     return Adapter != NULL &&
-           Adapter->PageTablePools != NULL &&
+           Adapter->PageTablePoolVa != 0 &&
            Adapter->PagingSystemDevice != NULL &&
            Adapter->PagingSystemDevice->ProcessRecord != Process;
-}
-
-static NTSTATUS
-GpuVaMapSegmentWindow(
-    _In_ PDXGKRNL_PROCESS Process,
-    _In_ ULONG SegmentId,
-    _In_ ULONGLONG SegmentOffset,
-    _In_ ULONGLONG MapBytes,
-    _In_ ULONGLONG SizeInBytes,
-    _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
-
-static VOID
-GpuVaUnmapSegmentWindow(
-    _In_ PDXGKRNL_PROCESS Process,
-    _In_ D3DGPU_VIRTUAL_ADDRESS Address);
-
-static VOID
-GpuVaPoolDestroy(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG SegmentId,
-    _In_ PDXGKP_GPUVA_TABLE_POOL Pool)
-{
-    PAGED_CODE();
-    ASSERT(Pool->Next == NULL);
-    DxgkVidMmReleaseSegmentRange(Adapter, SegmentId, (ULONGLONG)(ULONG_PTR)Pool);
-    ExFreePoolWithTag(Pool, TAG_DXGK_GPUVA_PT);
-}
-
-static NTSTATUS
-GpuVaPoolCreate(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG SegmentId,
-    _In_ ULONGLONG Size,
-    _Out_ PDXGKP_GPUVA_TABLE_POOL *OutPool)
-{
-    PDXGKP_GPUVA_TABLE_POOL Pool;
-    ULONG Pages = (ULONG)(Size >> PAGE_SHIFT);
-    NTSTATUS Status;
-
-    PAGED_CODE();
-    ASSERT(SegmentId != 0);
-    ASSERT(Size >= GPUVA_PAGE_TABLE_POOL_MIN_BYTES);
-    ASSERT((Size & (GPUVA_PAGE_TABLE_POOL_ALIGNMENT - 1)) == 0);
-    *OutPool = NULL;
-    Pool = ExAllocatePoolWithTag(NonPagedPool, FIELD_OFFSET(DXGKP_GPUVA_TABLE_POOL, Bits) + ((Pages + 31) / 32) * sizeof(ULONG), TAG_DXGK_GPUVA_PT);
-    if (Pool == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    Pool->Next = NULL;
-    Pool->Size = Size;
-    Pool->PagingVa = 0;
-    RtlInitializeBitMap(&Pool->Bitmap, Pool->Bits, Pages);
-    RtlClearAllBits(&Pool->Bitmap);
-    Status = DxgkVidMmReserveSegmentRange(Adapter, SegmentId, Size, GPUVA_PAGE_TABLE_POOL_ALIGNMENT, (ULONGLONG)(ULONG_PTR)Pool, &Pool->SegmentOffset);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Pool, TAG_DXGK_GPUVA_PT);
-        return Status;
-    }
-    *OutPool = Pool;
-    return STATUS_SUCCESS;
-}
-
-/* Only the first pool may enter an empty list: later the list is empty because the adapter stops. */
-static BOOLEAN
-GpuVaPoolPublish(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ PDXGKP_GPUVA_TABLE_POOL Pool,
-    _In_ BOOLEAN First)
-{
-    BOOLEAN Published;
-
-    ASSERT(Pool->Next == NULL);
-    ASSERT(Pool->PagingVa != 0);
-    ExAcquireFastMutex(&Adapter->PageTablePoolLock);
-    ASSERT(!First || Adapter->PageTablePools == NULL);
-    Published = First || Adapter->PageTablePools != NULL;
-    if (Published)
-    {
-        Pool->Next = Adapter->PageTablePools;
-        InterlockedExchangePointer((PVOID volatile *)&Adapter->PageTablePools, Pool);
-    }
-    ExReleaseFastMutex(&Adapter->PageTablePoolLock);
-    return Published;
-}
-
-/* The caller may hold a client's PageTableFlushMutex. The paging process never waits for a client, so its own is taken inside. */
-static NTSTATUS
-GpuVaPoolGrow(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG Bytes)
-{
-    PDXGKRNL_PROCESS PagingProcess = Adapter->PagingSystemDevice->ProcessRecord;
-    PDXGKP_GPUVA_TABLE_POOL Pool = NULL;
-    ULONG SegmentId = Adapter->PageTablePoolSegmentId;
-    ULONGLONG Size;
-    NTSTATUS Status = STATUS_NO_MEMORY;
-
-    PAGED_CODE();
-    ASSERT(PagingProcess != NULL);
-    ASSERT(!Adapter->PagingProcessInitializing);
-    for (Size = GPUVA_PAGE_TABLE_POOL_BYTES; Size >= max((ULONGLONG)Bytes, GPUVA_PAGE_TABLE_POOL_MIN_BYTES); Size /= 2)
-    {
-        Status = GpuVaPoolCreate(Adapter, SegmentId, Size, &Pool);
-        if (NT_SUCCESS(Status))
-            break;
-    }
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    Status = GpuVaMapSegmentWindow(PagingProcess, SegmentId, Pool->SegmentOffset, Size, Size, &Pool->PagingVa);
-    if (NT_SUCCESS(Status))
-    {
-        Status = DxgkpGpuVaFlushPageTableUpdatesOnce(PagingProcess, Adapter->PagingSystemDevice, NULL);
-        if (NT_SUCCESS(Status) && !GpuVaPoolPublish(Adapter, Pool, FALSE))
-            Status = STATUS_DELETE_PENDING;
-        if (!NT_SUCCESS(Status))
-            GpuVaUnmapSegmentWindow(PagingProcess, Pool->PagingVa);
-    }
-    if (!NT_SUCCESS(Status))
-    {
-        GpuVaPoolDestroy(Adapter, SegmentId, Pool);
-        return Status;
-    }
-    DXGKRNL_TRACE("DxgkGpuVa: page-table pool grows by 0x%I64x bytes at segment=%lu offset=0x%I64x paging-va=0x%I64x\n",
-                  Size, SegmentId, Pool->SegmentOffset, Pool->PagingVa);
-    return STATUS_SUCCESS;
-}
-
-static BOOLEAN
-GpuVaPoolTake(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG Pages,
-    _In_ ULONG Step,
-    _Out_ PULONGLONG OutSegmentOffset,
-    _Out_ D3DGPU_VIRTUAL_ADDRESS *OutPagingVa)
-{
-    PDXGKP_GPUVA_TABLE_POOL Pool;
-    BOOLEAN Found = FALSE;
-    ULONG Index;
-
-    ExAcquireFastMutex(&Adapter->PageTablePoolLock);
-    for (Pool = Adapter->PageTablePools; Pool != NULL && !Found; Pool = Pool->Next)
-    {
-        for (Index = 0; Index + Pages <= Pool->Bitmap.SizeOfBitMap; Index += Step)
-        {
-            if (!RtlAreBitsClear(&Pool->Bitmap, Index, Pages))
-                continue;
-            RtlSetBits(&Pool->Bitmap, Index, Pages);
-            *OutSegmentOffset = Pool->SegmentOffset + ((ULONGLONG)Index << PAGE_SHIFT);
-            *OutPagingVa = Pool->PagingVa + ((ULONGLONG)Index << PAGE_SHIFT);
-            Found = TRUE;
-            break;
-        }
-    }
-    ExReleaseFastMutex(&Adapter->PageTablePoolLock);
-    return Found;
 }
 
 static NTSTATUS
@@ -4570,24 +4264,32 @@ GpuVaPoolAllocate(
 {
     ULONG Pages = (ULONG)(ROUND_TO_PAGES(Bytes) >> PAGE_SHIFT);
     ULONG Step = max(Alignment, (ULONG)PAGE_SIZE) >> PAGE_SHIFT;
-    NTSTATUS Status;
+    ULONG Total;
+    ULONG Index;
+    NTSTATUS Status = STATUS_NO_MEMORY;
 
-    PAGED_CODE();
     *OutSegmentOffset = 0;
     *OutPagingVa = 0;
     if (Pages == 0 || (Step & (Step - 1)) != 0)
         return STATUS_INVALID_PARAMETER;
 
-    while (!GpuVaPoolTake(Adapter, Pages, Step, OutSegmentOffset, OutPagingVa))
+    ExAcquireFastMutex(&Adapter->PageTablePoolLock);
+    Total = Adapter->PageTablePoolBitmap.SizeOfBitMap;
+    for (Index = 0; Index + Pages <= Total; Index += Step)
     {
-        Status = GpuVaPoolGrow(Adapter, Bytes);
-        if (!NT_SUCCESS(Status))
+        if (RtlAreBitsClear(&Adapter->PageTablePoolBitmap, Index, Pages))
         {
-            DXGKRNL_WARN("DxgkGpuVa: page-table pool exhausted for %lu bytes 0x%08lX\n", Bytes, Status);
-            return Status;
+            RtlSetBits(&Adapter->PageTablePoolBitmap, Index, Pages);
+            *OutSegmentOffset = Adapter->PageTablePoolOffset + ((ULONGLONG)Index << PAGE_SHIFT);
+            *OutPagingVa = Adapter->PageTablePoolVa + ((ULONGLONG)Index << PAGE_SHIFT);
+            Status = STATUS_SUCCESS;
+            break;
         }
     }
-    return STATUS_SUCCESS;
+    ExReleaseFastMutex(&Adapter->PageTablePoolLock);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_WARN("DxgkGpuVa: page-table pool exhausted for %lu bytes\n", Bytes);
+    return Status;
 }
 
 static VOID
@@ -4597,19 +4299,14 @@ GpuVaPoolFree(
     _In_ ULONG Bytes)
 {
     ULONG Pages = (ULONG)(ROUND_TO_PAGES(Bytes) >> PAGE_SHIFT);
-    PDXGKP_GPUVA_TABLE_POOL Pool;
 
-    if (Adapter == NULL || Adapter->PageTablePools == NULL)
+    if (Adapter == NULL || Adapter->PageTablePoolBitmapBuffer == NULL ||
+        SegmentOffset < Adapter->PageTablePoolOffset)
         return;
     ExAcquireFastMutex(&Adapter->PageTablePoolLock);
-    for (Pool = Adapter->PageTablePools; Pool != NULL; Pool = Pool->Next)
-    {
-        if (SegmentOffset < Pool->SegmentOffset || SegmentOffset - Pool->SegmentOffset >= Pool->Size)
-            continue;
-        ASSERT(Pages <= Pool->Bitmap.SizeOfBitMap - (ULONG)((SegmentOffset - Pool->SegmentOffset) >> PAGE_SHIFT));
-        RtlClearBits(&Pool->Bitmap, (ULONG)((SegmentOffset - Pool->SegmentOffset) >> PAGE_SHIFT), Pages);
-        break;
-    }
+    RtlClearBits(&Adapter->PageTablePoolBitmap,
+                 (ULONG)((SegmentOffset - Adapter->PageTablePoolOffset) >> PAGE_SHIFT),
+                 Pages);
     ExReleaseFastMutex(&Adapter->PageTablePoolLock);
 }
 
@@ -4690,25 +4387,6 @@ GpuVaMapSegmentWindow(
     DxgkGpuVaRecordEvent('R', Address, SizeInBytes, 0);
     *OutAddress = Address;
     return STATUS_SUCCESS;
-}
-
-static VOID
-GpuVaUnmapSegmentWindow(
-    _In_ PDXGKRNL_PROCESS Process,
-    _In_ D3DGPU_VIRTUAL_ADDRESS Address)
-{
-    PDXGKRNL_GPUVA_RANGE Range;
-
-    ExAcquireFastMutex(&Process->GpuVaLock);
-    Range = GpuVaFindOverlapping(Process, Address, 1);
-    if (Range != NULL && Range->GpuVirtualAddress == Address)
-    {
-        GpuVaRemoveRange(Process, Range);
-        GpuVaClearPteSpan(Process, Address, Range->SizeInBytes);
-        Process->GpuVaTotalReserved -= min(Range->SizeInBytes, Process->GpuVaTotalReserved);
-        GpuVaFreeRange(Range);
-    }
-    ExReleaseFastMutex(&Process->GpuVaLock);
 }
 
 /* PAGING SCRATCH MAPPINGS ***************************************************/
@@ -4832,6 +4510,7 @@ DxgkGpuVaUnmapPagingScratch(
     _In_ D3DGPU_VIRTUAL_ADDRESS Address)
 {
     PDXGKRNL_PROCESS PagingProcess;
+    PDXGKRNL_GPUVA_RANGE Range;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -4841,7 +4520,16 @@ DxgkGpuVaUnmapPagingScratch(
         return;
     }
     PagingProcess = Adapter->PagingSystemDevice->ProcessRecord;
-    GpuVaUnmapSegmentWindow(PagingProcess, Address);
+    ExAcquireFastMutex(&PagingProcess->GpuVaLock);
+    Range = GpuVaFindOverlapping(PagingProcess, Address, 1);
+    if (Range != NULL && Range->GpuVirtualAddress == Address)
+    {
+        GpuVaRemoveRange(PagingProcess, Range);
+        GpuVaClearPteSpan(PagingProcess, Address, Range->SizeInBytes);
+        PagingProcess->GpuVaTotalReserved -= min(Range->SizeInBytes, PagingProcess->GpuVaTotalReserved);
+        GpuVaFreeRange(Range);
+    }
+    ExReleaseFastMutex(&PagingProcess->GpuVaLock);
     DxgkGpuVaRecordEvent('F', Address, 0, 0);
     Status = DxgkGpuVaFlushPageTableUpdatesForDevice(PagingProcess, Adapter->PagingSystemDevice);
     if (!NT_SUCCESS(Status))
@@ -4917,9 +4605,13 @@ DxgkGpuVaInitializePageTablePool(
 {
     PDXGKRNL_PROCESS PagingProcess;
     PDXGKRNL_CONTEXT PagingContext;
-    PDXGKP_GPUVA_TABLE_POOL Pool = NULL;
+    PULONG Buffer = NULL;
+    ULONGLONG PoolOffset = 0;
+    D3DGPU_VIRTUAL_ADDRESS PoolVa = 0;
     ULONG SegmentId = 0;
     ULONG Level;
+    ULONG Pages = (ULONG)(GPUVA_PAGE_TABLE_POOL_BYTES >> PAGE_SHIFT);
+    BOOLEAN Reserved = FALSE;
     BOOLEAN PoolNeeded;
     PDXGKRNL_DMA_BUFFER PagingBuffers[GPUVA_PAGING_BUFFER_COUNT] = { NULL };
     ULONG Index;
@@ -4951,14 +4643,20 @@ DxgkGpuVaInitializePageTablePool(
                 return STATUS_SUCCESS;
         }
 
-        ASSERT(Adapter->PageTablePools == NULL);
-        Status = GpuVaPoolCreate(Adapter, SegmentId, GPUVA_PAGE_TABLE_POOL_BYTES, &Pool);
-        if (Status == STATUS_INSUFFICIENT_RESOURCES)
-            return Status;
+        Buffer = ExAllocatePoolWithTag(NonPagedPool, ((Pages + 31) / 32) * sizeof(ULONG), TAG_DXGK_GPUVA_PT);
+        if (Buffer == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        Status = DxgkVidMmReserveSegmentRange(Adapter,
+                                              SegmentId,
+                                              GPUVA_PAGE_TABLE_POOL_BYTES,
+                                              GPUVA_PAGE_TABLE_POOL_ALIGNMENT,
+                                              (ULONGLONG)(ULONG_PTR)&Adapter->PageTablePoolBitmap,
+                                              &PoolOffset);
+        Reserved = NT_SUCCESS(Status);
     }
     Adapter->PagingProcessInitializing = TRUE;
     if (PoolNeeded && NT_SUCCESS(Status))
-        Status = GpuVaMapSegmentWindow(PagingProcess, SegmentId, Pool->SegmentOffset, Pool->Size, Pool->Size, &Pool->PagingVa);
+        Status = GpuVaMapSegmentWindow(PagingProcess, SegmentId, PoolOffset, GPUVA_PAGE_TABLE_POOL_BYTES, GPUVA_PAGE_TABLE_POOL_BYTES, &PoolVa);
     for (Index = 0; NT_SUCCESS(Status) && Index < GPUVA_PAGING_BUFFER_COUNT; ++Index)
     {
         Status = DxgkAllocateDmaBufferWithPrivateData(Adapter,
@@ -4989,8 +4687,8 @@ DxgkGpuVaInitializePageTablePool(
     if (!NT_SUCCESS(Status))
     {
         DXGKRNL_WARN("DxgkGpuVa: paging process address space unavailable 0x%08lX; page tables stay CPU-updated\n", Status);
-        if (Pool != NULL)
-            GpuVaPoolDestroy(Adapter, SegmentId, Pool);
+        if (Reserved)
+            DxgkVidMmReleaseSegmentRange(Adapter, SegmentId, (ULONGLONG)(ULONG_PTR)&Adapter->PageTablePoolBitmap);
         for (Index = 0; Index < GPUVA_PAGING_BUFFER_COUNT; ++Index)
         {
             if (PagingBuffers[Index] != NULL)
@@ -4999,6 +4697,8 @@ DxgkGpuVaInitializePageTablePool(
                 DxgkFreeDmaBuffer(PagingBuffers[Index]);
             }
         }
+        if (Buffer != NULL)
+            ExFreePoolWithTag(Buffer, TAG_DXGK_GPUVA_PT);
         return STATUS_SUCCESS;
     }
 
@@ -5010,12 +4710,18 @@ DxgkGpuVaInitializePageTablePool(
 
     if (PoolNeeded)
     {
+        RtlInitializeBitMap(&Adapter->PageTablePoolBitmap, Buffer, Pages);
+        RtlClearAllBits(&Adapter->PageTablePoolBitmap);
+        Adapter->PageTablePoolBitmapBuffer = Buffer;
         Adapter->PageTablePoolSegmentId = SegmentId;
-        (VOID)GpuVaPoolPublish(Adapter, Pool, TRUE);
+        Adapter->PageTablePoolOffset = PoolOffset;
+        Adapter->PageTablePoolSize = GPUVA_PAGE_TABLE_POOL_BYTES;
+        KeMemoryBarrier();
+        Adapter->PageTablePoolVa = PoolVa;
     }
     InterlockedExchange(&Adapter->PagingVirtualReady, 1);
     DXGKRNL_TRACE("DxgkGpuVa: paging process ready update-mode=%u page-table pool segment=%lu offset=0x%I64x paging-va=0x%I64x\n",
-                  Adapter->GpuMmuCaps.PageTableUpdateMode, SegmentId, Pool != NULL ? Pool->SegmentOffset : 0, Pool != NULL ? Pool->PagingVa : 0);
+                  Adapter->GpuMmuCaps.PageTableUpdateMode, SegmentId, PoolOffset, PoolVa);
     return STATUS_SUCCESS;
 }
 
@@ -5119,20 +4825,17 @@ VOID
 DxgkGpuVaReleasePageTablePool(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    PDXGKP_GPUVA_TABLE_POOL Pool;
-
     PAGED_CODE();
 
     if (Adapter == NULL ||
-        (Adapter->PageTablePools == NULL &&
+        (Adapter->PageTablePoolBitmapBuffer == NULL &&
          InterlockedCompareExchange(&Adapter->PagingVirtualReady, 0, 0) == 0))
     {
         return;
     }
     InterlockedExchange(&Adapter->PagingVirtualReady, 0);
-    ExAcquireFastMutex(&Adapter->PageTablePoolLock);
-    Pool = InterlockedExchangePointer((PVOID volatile *)&Adapter->PageTablePools, NULL);
-    ExReleaseFastMutex(&Adapter->PageTablePoolLock);
+    Adapter->PageTablePoolVa = 0;
+    KeMemoryBarrier();
     for (;;)
     {
         PDXGKRNL_DMA_BUFFER PagingBuffer;
@@ -5150,15 +4853,16 @@ DxgkGpuVaReleasePageTablePool(
         PagingBuffer->GpuVirtualAddress = 0;
         DxgkFreeDmaBuffer(PagingBuffer);
     }
-    while (Pool != NULL)
-    {
-        PDXGKP_GPUVA_TABLE_POOL Next = Pool->Next;
-
-        Pool->Next = NULL;
-        GpuVaPoolDestroy(Adapter, Adapter->PageTablePoolSegmentId, Pool);
-        Pool = Next;
-    }
+    if (Adapter->PageTablePoolBitmapBuffer == NULL)
+        return;
+    DxgkVidMmReleaseSegmentRange(Adapter,
+                                 Adapter->PageTablePoolSegmentId,
+                                 (ULONGLONG)(ULONG_PTR)&Adapter->PageTablePoolBitmap);
+    ExFreePoolWithTag(Adapter->PageTablePoolBitmapBuffer, TAG_DXGK_GPUVA_PT);
+    Adapter->PageTablePoolBitmapBuffer = NULL;
     Adapter->PageTablePoolSegmentId = 0;
+    Adapter->PageTablePoolOffset = 0;
+    Adapter->PageTablePoolSize = 0;
 }
 
 /*
@@ -5941,42 +5645,6 @@ DxgkGpuVaInvalidateAllocation(
         GpuVaReleaseMapReservations(Process, OrphanOwner == (PVOID)LogicalAllocation ? OrphanOwner : NULL);
     KeMemoryBarrier();
     ExReleaseFastMutex(&Process->GpuVaLock);
-}
-
-BOOLEAN
-DxgkGpuVaRefreshAllocation(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ PDXGKRNL_PROCESS Process,
-    _In_ PDXGKVMM_ALLOCATION Allocation)
-{
-    BOOLEAN Rewritten = FALSE;
-    PLIST_ENTRY Entry;
-
-    PAGED_CODE();
-    ASSERT(Adapter != NULL);
-    ASSERT(Process != NULL);
-    ASSERT(Allocation != NULL);
-
-    if (Process->Adapter != Adapter)
-        return FALSE;
-    ExAcquireFastMutex(&Process->GpuVaLock);
-    for (Entry = Process->GpuVaRangeList.Flink; Entry != &Process->GpuVaRangeList; Entry = Entry->Flink)
-    {
-        PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_RANGE, RangeListEntry);
-        NTSTATUS Status;
-
-        if (Range->State != GpuVaStateMapped || Range->Binding == NULL || Range->Binding->BackingAllocation != Allocation)
-            continue;
-        Status = GpuVaRewriteSpanPtes(Adapter, Process, Range->GpuVirtualAddress, Range->SizeInBytes);
-        if (!NT_SUCCESS(Status))
-        {
-            DPRINT1("DxgkGpuVaRefreshAllocation: PTEs of 0x%I64x+0x%I64x for allocation %p not rewritten 0x%08lx\n",
-                    Range->GpuVirtualAddress, Range->SizeInBytes, Allocation, Status);
-        }
-        Rewritten = TRUE;
-    }
-    ExReleaseFastMutex(&Process->GpuVaLock);
-    return Rewritten;
 }
 
 VOID

@@ -105,7 +105,8 @@ IntTopLevelWindowFromPoint(INT x, INT y)
         /* The compositor carrier must not own the mouse queue or cursor. */
         if (!IntCompositionOwnsWindow(pWnd) &&
             (pWnd->style & WS_VISIBLE) &&
-            IntPtInWindow(pWnd, x, y) && !IntLayeredIsInputTransparent(pWnd, x, y))
+            (pWnd->ExStyle & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) != (WS_EX_LAYERED|WS_EX_TRANSPARENT) &&
+            IntPtInWindow(pWnd, x, y))
             return pWnd;
     }
 
@@ -148,7 +149,9 @@ IntInputWindowFromPoint(PWND pWnd, INT x, INT y)
                 continue;
             if (!(pwndChild->style & WS_VISIBLE) || (pwndChild->style & WS_DISABLED))
                 continue;
-            if (IntPtInWindow(pwndChild, x, y) && !IntLayeredIsInputTransparent(pwndChild, x, y))
+            if ((pwndChild->ExStyle & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) == (WS_EX_LAYERED|WS_EX_TRANSPARENT))
+                continue;
+            if (IntPtInWindow(pwndChild, x, y))
                 break;
         }
         if (!pwndChild)

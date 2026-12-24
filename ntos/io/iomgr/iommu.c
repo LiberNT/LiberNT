@@ -957,6 +957,8 @@ IoGetIommuInterface(
         return STATUS_INVALID_PARAMETER_1;
     if (InterfaceOut == NULL)
         return STATUS_INVALID_PARAMETER_2;
+    if (IopGetIommuProvider() == NULL)
+        return STATUS_NOT_SUPPORTED;
 
     RtlZeroMemory(InterfaceOut, sizeof(*InterfaceOut));
     InterfaceOut->Version = Version;

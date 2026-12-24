@@ -14,4 +14,3 @@
 @ cdecl CmdReportRow(long ptr long ptr)
 @ cdecl CmdWarnLocalLogon()
 @ cdecl CmdWrite(long wstr)
-@ cdecl CmdSetOutputCodePage(long)

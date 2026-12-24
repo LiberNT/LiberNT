@@ -12,8 +12,7 @@ list(APPEND SOURCE
     registry.c
     setup.c
     sid.c
-    userenv.c
-    userpath.c)
+    userenv.c)
 
 list(APPEND PCH_SKIP_SOURCE
     ${CMAKE_CURRENT_BINARY_DIR}/userenv_stubs.c)

@@ -869,41 +869,10 @@ IopInitializeBootDrivers(VOID)
     IopReinitializeBootDrivers();
 }
 
-static WORK_QUEUE_ITEM IopSystemReinitWorkItem;
-
-static
-VOID
-NTAPI
-IopReinitializeSystemDrivers(
-    _In_opt_ PVOID Context)
-{
-    PAGED_CODE();
-    UNREFERENCED_PARAMETER(Context);
-    ASSERT(!IopSystemDriversInitialized);
-
-    IopReinitializeDrivers();
-
-    /* From here on a load runs its own list; the second pass takes what a load has left before */
-    WriteBooleanRelease(&IopSystemDriversInitialized, TRUE);
-    KeMemoryBarrier();
-    IopReinitializeDrivers();
-}
-
-/* The routines get a thread of their own: one may wait for a device action, and the thread of those is the caller */
-VOID
-IopCompleteSystemStart(VOID)
-{
-    PAGED_CODE();
-    ASSERT(!IopSystemDriversInitialized);
-
-    ExInitializeWorkItem(&IopSystemReinitWorkItem, IopReinitializeSystemDrivers, NULL);
-    ExQueueWorkItem(&IopSystemReinitWorkItem, DelayedWorkQueue);
-}
-
-static
 CODE_SEG("INIT")
 VOID
-IopLoadSystemStartDrivers(VOID)
+FASTCALL
+IopInitializeSystemDrivers(VOID)
 {
     PKEY_BASIC_INFORMATION Information;
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -917,6 +886,12 @@ IopLoadSystemStartDrivers(VOID)
     ULONG Index;
 
     PAGED_CODE();
+
+    /* The system root exists from here on, so every driver can be loaded */
+    PnPBootDriversInitialized = TRUE;
+
+    PiPerformSyncDeviceAction(IopRootDeviceNode->PhysicalDeviceObject,
+                              PiActionEnumDeviceTree);
 
     InitializeObjectAttributes(&ObjectAttributes,
                                (PUNICODE_STRING)&IopServicesKeyName,
@@ -1022,20 +997,12 @@ IopLoadSystemStartDrivers(VOID)
 
     ExFreePoolWithTag(Information, TAG_IO);
     ZwClose(ServicesHandle);
-}
 
-/* The devices start while the boot goes on */
-CODE_SEG("INIT")
-VOID
-FASTCALL
-IopInitializeSystemDrivers(VOID)
-{
-    PAGED_CODE();
+    PiPerformSyncDeviceAction(IopRootDeviceNode->PhysicalDeviceObject,
+                              PiActionEnumDeviceTree);
 
-    /* The system root exists from here on, so every driver can be loaded */
-    PnPBootDriversInitialized = TRUE;
+    IopReinitializeDrivers();
 
-    IopLoadSystemStartDrivers();
-
-    PiQueueSystemStart();
+    /* From here on a load stands on its own, so it runs its own list */
+    IopSystemDriversInitialized = TRUE;
 }

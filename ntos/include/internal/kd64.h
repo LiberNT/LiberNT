@@ -429,10 +429,6 @@ KdStartPrintWriter(VOID);
 
 VOID
 NTAPI
-KdpGrowPrintLog(VOID);
-
-VOID
-NTAPI
 KdStopPrintWriter(VOID);
 
 VOID

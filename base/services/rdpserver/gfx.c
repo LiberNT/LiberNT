@@ -51,7 +51,6 @@ struct RDP_GFX
 {
     RdpgfxServerContext *Context;
     GFX_LOG Log;
-    GFX_CLOCK Clock;
     UINT32 ChannelId;
     BOOL Opened, Active, Declined, SurfaceCreated;
     RDPGFX_CAPSET CapSet;
@@ -140,7 +139,6 @@ RDP_GFX *GfxCreate(HANDLE vcm, rdpContext *rdp, GFX_LOG log, BOOL h264)
     RDP_GFX *gfx = calloc(1, sizeof(*gfx));
     if (!gfx) return NULL;
     gfx->Log = log;
-    gfx->Clock = GetTickCount64;
     gfx->H264Enabled = h264;
     gfx->Context = rdpgfx_server_context_new(vcm);
     gfx->Progressive = progressive_context_new(TRUE);
@@ -195,12 +193,6 @@ void GfxFree(RDP_GFX *gfx)
     free(gfx->Buckets);
     free(gfx->FreeSlots);
     free(gfx);
-}
-
-void GfxSetClock(RDP_GFX *gfx, GFX_CLOCK clock)
-{
-    assert(gfx && clock);
-    gfx->Clock = clock;
 }
 
 BOOL GfxOpen(RDP_GFX *gfx)
@@ -782,8 +774,12 @@ static BOOL SendVideo(RDP_GFX *gfx, const BYTE *pixels, UINT32 stride, BOOL *sen
     command.surfaceId = GFX_SURFACE_ID;
     command.codecId = RDPGFX_CODECID_AVC420;
     command.format = PIXEL_FORMAT_BGRX32;
-    command.right = command.width = gfx->Width;
-    command.bottom = command.height = gfx->Height;
+    command.left = (UINT32)region->left;
+    command.top = (UINT32)region->top;
+    command.right = (UINT32)region->right;
+    command.bottom = (UINT32)region->bottom;
+    command.width = command.right - command.left;
+    command.height = command.bottom - command.top;
     command.length = stream.length;
     command.extra = &stream;
     ok = gfx->Context->SurfaceCommand(gfx->Context, &command) == CHANNEL_RC_OK;
@@ -823,7 +819,7 @@ BOOL GfxPoll(RDP_GFX *gfx, RECT *refresh)
     RECT ended;
     SetRectEmpty(refresh);
     if (!gfx->Video.Active) return FALSE;
-    VideoTrackerUpdate(&gfx->Video, gfx->Clock(), &ended);
+    VideoTrackerUpdate(&gfx->Video, GetTickCount64(), &ended);
     LogVideoEnd(gfx, &ended);
     *refresh = ended;
     return !IsRectEmpty(refresh);
@@ -836,7 +832,7 @@ BOOL GfxSendFrame(RDP_GFX *gfx, const BYTE *pixels, UINT32 stride, const FRAME_M
     RDPGFX_END_FRAME_PDU end = {0};
     UINT32 i, pending = 0;
     BOOL video = FALSE, videoChanged = FALSE, sent = FALSE;
-    ULONGLONG now = gfx->Clock();
+    ULONGLONG now = GetTickCount64();
     assert(gfx->Active && gfx->SurfaceCreated && GfxFrameAllowed(gfx));
     SetRectEmpty(refresh);
     if (VideoAllowed(gfx))

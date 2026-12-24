@@ -848,10 +848,9 @@ DxgkDisplayDetachWin32kSession(
 }
 
 static BOOLEAN
-DxgkpDisplayCallWin32k(
+DxgkpDisplayRefreshWin32k(
     _In_ PDXGKP_DISPLAY_BRIDGE Bridge,
-    _In_ VIDEO_WIN32K_CALLBACKS_PARAMS_TYPE CalloutType,
-    _In_ BOOLEAN NameDevice)
+    _In_ BOOLEAN DesktopMonitorEvent)
 {
     VIDEO_WIN32K_CALLBACKS_PARAMS Params;
     DXGK_WIN32K_ATTACHMENT Attachment;
@@ -864,13 +863,13 @@ DxgkpDisplayCallWin32k(
 
     RtlZeroMemory(&Params, sizeof(Params));
     RtlZeroMemory(&Attachment, sizeof(Attachment));
-    Params.CalloutType = CalloutType;
+    Params.CalloutType = VideoDxgkMonitorEventCallout;
     KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
     Callout = Bridge->Win32kCallout;
     Session = Callout != NULL ? DxgkpFindWin32kSession(Bridge->Win32kSessionId) : NULL;
     if (Session != NULL && Session->Generation == Bridge->Win32kGeneration)
     {
-        Params.PhysDisp = NameDevice ? Bridge->Win32kPhysDisp : NULL;
+        Params.PhysDisp = DesktopMonitorEvent ? Bridge->Win32kPhysDisp : NULL;
         Found = DxgkpAttachWin32kSessionLocked(Session, &Attachment);
     }
     KeReleaseSpinLock(&g_DisplayWin32kProcessLock, OldIrql);
@@ -880,37 +879,6 @@ DxgkpDisplayCallWin32k(
     Callout(&Params);
     DxgkDisplayDetachWin32kSession(&Attachment);
     return TRUE;
-}
-
-static BOOLEAN
-DxgkpDisplayRefreshWin32k(
-    _In_ PDXGKP_DISPLAY_BRIDGE Bridge,
-    _In_ BOOLEAN DesktopMonitorEvent)
-{
-    return DxgkpDisplayCallWin32k(Bridge, VideoDxgkMonitorEventCallout, DesktopMonitorEvent);
-}
-
-/* Something else drew over the picture on the screen, so all of it has to be drawn again */
-VOID
-DxgkDisplayRepaintDesktop(
-    _In_ PDXGKRNL_ADAPTER Adapter)
-{
-    PDXGKP_DISPLAY_BRIDGE Bridge;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-    ASSERT(Adapter != NULL);
-
-    /* Shows the desktop kept here; does nothing while the compositor owns the screen, whose picture only it can draw */
-    Status = DxgkDisplayPresentRect(Adapter, NULL);
-    if (!NT_SUCCESS(Status))
-        DXGKRNL_WARN("DxgkDisplayRepaintDesktop: present failed 0x%08lX\n", Status);
-
-    Bridge = DxgkpAcquireDisplayBridge(Adapter);
-    if (Bridge == NULL)
-        return;
-    (VOID)DxgkpDisplayCallWin32k(Bridge, VideoRepaintDesktop, FALSE);
-    ExReleaseRundownProtection(&Bridge->Rundown);
 }
 
 VOID
@@ -3154,33 +3122,6 @@ DxgkTargetMonitorEscape(
     return Status;
 }
 
-VOID
-DxgkDisplaySetLinkFailed(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
-    _In_ BOOLEAN Failed)
-{
-    ULONG i;
-
-    ASSERT(Adapter->CommittedTargetCount <= RTL_NUMBER_OF(Adapter->CommittedLinkFailed));
-    for (i = 0; i < Adapter->CommittedTargetCount; i++)
-    {
-        if (Adapter->CommittedTargetIds[i] == TargetId)
-            Adapter->CommittedLinkFailed[i] = Failed;
-    }
-}
-
-VOID
-DxgkDisplayMarkLinksLost(
-    _In_ PDXGKRNL_ADAPTER Adapter)
-{
-    ULONG i;
-
-    ASSERT(Adapter->CommittedTargetCount <= RTL_NUMBER_OF(Adapter->CommittedLinkFailed));
-    for (i = 0; i < Adapter->CommittedTargetCount; i++)
-        Adapter->CommittedLinkFailed[i] = TRUE;
-}
-
 /* Consecutive link-training failures re-tried before giving up. */
 #define DXGKP_MAX_LINK_RETRAIN_ATTEMPTS 3
 
@@ -4241,8 +4182,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
 
             for (Old = 0; Old < Adapter->CommittedTargetCount; Old++)
             {
-                /* A target whose link failed is timed as a new one */
-                if (Adapter->CommittedTargetIds[Old] == TargetId && !Adapter->CommittedLinkFailed[Old])
+                if (Adapter->CommittedTargetIds[Old] == TargetId)
                     WasTimed = TRUE;
             }
             Timing->VidPnTargetId = TargetId;
@@ -4357,12 +4297,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
         /* The miniport now has timings for exactly these outputs. */
         Adapter->CommittedTargetCount = 0;
         for (i = 0; !TopologyEmpty && i < VidPn->NumPaths; i++)
-        {
-            ASSERT(TimingPaths[i].VidPnTargetId == VidPn->Paths[i].VidPnTargetId);
-            Adapter->CommittedLinkFailed[Adapter->CommittedTargetCount] =
-                TimingPaths[i].TargetState.ConnectionStatus == LinkConfigurationFailed;
             Adapter->CommittedTargetIds[Adapter->CommittedTargetCount++] = VidPn->Paths[i].VidPnTargetId;
-        }
         DxgkpRecordCommittedMultisampling(Adapter, VidPn, TopologyEmpty);
         DxgkpRecordAdvancedColor(Adapter, VidPn, TopologyEmpty, TimingPaths, TimingCount);
         if (TimingResults.ConnectionStatusChanges)
@@ -4456,7 +4391,6 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
             goto Cleanup;
         }
         Adapter->CommittedTargetCount = 0;
-        RtlZeroMemory(Adapter->CommittedLinkFailed, sizeof(Adapter->CommittedLinkFailed));
         for (i = 0; !TopologyEmpty && i < VidPn->NumPaths; i++)
             Adapter->CommittedTargetIds[Adapter->CommittedTargetCount++] = VidPn->Paths[i].VidPnTargetId;
         if (TopologyEmpty)

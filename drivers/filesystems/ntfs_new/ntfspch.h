@@ -28,6 +28,7 @@
 #include "include/ctxblks.h"
 #include "include/usn.h"
 #include "include/dismount.h"
+#include "include/reg.h"
 
 #define GetUserBuffer(Irp) Irp->MdlAddress ?\
 MmGetSystemAddressForMdlSafe(Irp->MdlAddress, ((Irp->Flags & IRP_PAGING_IO) ? HighPagePriority : NormalPagePriority)) :\
@@ -52,10 +53,13 @@ extern PDEVICE_OBJECT NtfsDiskFileSystemDeviceObject;
 extern PDRIVER_OBJECT NtfsDriverObject;
 extern FAST_IO_DISPATCH FastIoDispatch;
 
+extern BOOLEAN gAllowExtChar8dot3;
 extern BOOLEAN gShowVersionInfo;
-
-_IRQL_requires_(PASSIVE_LEVEL)
-VOID
-GetGlobalSettingsFromRegistry(VOID);
+extern BOOLEAN gBugCheckOnCorrupt;
+extern BOOLEAN gDisable8dot3NameCreation;
+extern INT gDisableLastAccessUpdate;
+extern BOOLEAN gDisableLfsDowngrade;
+extern BOOLEAN gDisableLfsUpgrade;
+extern INT gMftZoneReservation;
 
 #endif // _NTFSPROCS_

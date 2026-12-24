@@ -7,9 +7,7 @@
 
 #include <stdio.h>
 #include <d3d11_1.h>
-#include <math.h>
 #include <wine/test.h>
-#include "software_adapter.h"
 
 #define SIZE 16u
 #define check_hr(Call, Expected, ...) do { HRESULT Hr_ = (Call); ok(Hr_ == (Expected), __VA_ARGS__); \
@@ -59,7 +57,7 @@ static const CLEAR_VALUE Values[] =
     { DXGI_FORMAT_R10G10B10A2_UINT, 4, TRUE, { 1.0f, 1023.0f, 5000.0f, 9.0f }, { 0xfffffc01 } },
     { DXGI_FORMAT_R10G10B10A2_UNORM, 4, TRUE, { 0.0f, 1.0f, 0.0f, 1.0f }, { 0xc00ffc00 } },
     { DXGI_FORMAT_B8G8R8A8_UNORM, 4, FALSE, { 1.0f, 0.0f, 0.2f, 1.0f }, { 0xffff0033 } },
-    { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4, FALSE, { 0.0f, 1.0f, 0.2122308f, 0.2f }, { 0x337fff00 } },
+    { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4, FALSE, { 0.0f, 1.0f, 0.5f, 0.2f }, { 0x33bcff00 } },
 };
 
 static const D3D11_RECT Inside[] = { { 4, 2, 12, 10 } };
@@ -184,9 +182,6 @@ static void TestColorViews(CLEAR_SETUP &S, BOOL Unordered)
         const CLEAR_VALUE &Value = Values[Index];
 
         if (Unordered && !Value.Unordered)
-            continue;
-        /* Hardware drivers convert colours past 32 bits as their processor does. */
-        if (!IsSoftwareDevice(S.Device) && (fabsf(Value.Color[0]) > 4294967296.0f || fabsf(Value.Color[2]) > 4294967296.0f))
             continue;
         for (Rects = 0; Rects < (Index % 6 ? 2u : (UINT)ARRAYSIZE(RectSets)); Rects++)
         {
@@ -349,14 +344,12 @@ static void TestBuffers(CLEAR_SETUP &S)
                 S.Immediate->Unmap(Staging, 0);
                 for (Element = 0; Element < 16; Element++)
                 {
-                    /* How a buffer without a format takes the colour is not specified: hardware may store the float. */
-                    if (Data[Element] == Cases[Index].Wanted || (!IsSoftwareDevice(S.Device) && (Cases[Index].Flags || Cases[Index].Structured) && !memcmp(&Data[Element], &Cases[Index].Color, 4)))
+                    if (Data[Element] == Cases[Index].Wanted)
                         Mask |= 1u << Element;
                     else if (Data[Element] && !First)
                         First = Data[Element];
                 }
-                /* Hardware may count the rectangles of a structured buffer in structures. */
-                ok((Mask == Cases[Index].Mask || (Cases[Index].Structured && Cases[Index].Rects && Mask == 0x0ff0 && !IsSoftwareDevice(S.Device))) && !First, "buffer %u, deferred %d: elements %#lx hold the value, wanted %#lx, other value %#lx\n",
+                ok(Mask == Cases[Index].Mask && !First, "buffer %u, deferred %d: elements %#lx hold the value, wanted %#lx, other value %#lx\n",
                    Index, S.Deferred, Mask, Cases[Index].Mask, First);
             }
         }

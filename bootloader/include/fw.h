@@ -244,9 +244,6 @@ FwArchDebugPutChar(
     _In_ UCHAR Character);
 
 BOOLEAN
-FwArchHasDirectSerial(VOID);
-
-BOOLEAN
 FwArchMemoryUsable(
     _In_ ULONGLONG Address,
     _In_ SIZE_T Size);

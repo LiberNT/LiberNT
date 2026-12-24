@@ -34,7 +34,6 @@ extern void func_idle_wait(void);
 extern void func_indirect_rules(void);
 extern void func_map_default(void);
 extern void func_map_pitches(void);
-extern void func_lost_queries(void);
 extern void func_map_rules(void);
 extern void func_multithread(void);
 extern void func_null_output(void);
@@ -138,7 +137,6 @@ const struct test winetest_testlist[] =
     { "indirect_rules", func_indirect_rules },
     { "map_default", func_map_default },
     { "map_pitches", func_map_pitches },
-    { "lost_queries", func_lost_queries },
     { "map_rules", func_map_rules },
     { "multithread", func_multithread },
     { "null_output", func_null_output },

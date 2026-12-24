@@ -1818,7 +1818,7 @@ CywProcessEventFrame(
             }
             if (WasUp)
             {
-                CywIndicateDisassociation(Adapter, DOT11_ASSOC_STATUS_UNREACHABLE);
+                CywIndicateDisassociation(Adapter);
                 CywIndicateLinkState(Adapter, FALSE, 0);
             }
         }

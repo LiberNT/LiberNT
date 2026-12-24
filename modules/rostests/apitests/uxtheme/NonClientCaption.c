@@ -48,16 +48,8 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     HDC WindowDc, MemDc;
     HBITMAP Bitmap, Old;
     DWORD *Bits = NULL;
-    BOOL Result = FALSE, Composed = FALSE;
-    RECT Rect = { 0 };
+    BOOL Result = FALSE;
 
-    /* DWM draws the caption of a composed window, only the screen shows it. */
-    if (SUCCEEDED(DwmIsCompositionEnabled(&Composed)) && Composed)
-    {
-        GetWindowRect(Window, &Rect);
-        DwmFlush();
-        DwmFlush();
-    }
     ZeroMemory(&Info, sizeof(Info));
     Info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     Info.bmiHeader.biWidth = CAPTURE_WIDTH;
@@ -66,13 +58,13 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     Info.bmiHeader.biBitCount = 32;
     Info.bmiHeader.biCompression = BI_RGB;
 
-    WindowDc = Composed ? GetDC(NULL) : GetWindowDC(Window);
+    WindowDc = GetWindowDC(Window);
     MemDc = CreateCompatibleDC(WindowDc);
     Bitmap = CreateDIBSection(WindowDc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
     if (WindowDc && MemDc && Bitmap)
     {
         Old = SelectObject(MemDc, Bitmap);
-        Result = BitBlt(MemDc, 0, 0, CAPTURE_WIDTH, Height, WindowDc, Rect.left, Rect.top, SRCCOPY);
+        Result = BitBlt(MemDc, 0, 0, CAPTURE_WIDTH, Height, WindowDc, 0, 0, SRCCOPY);
         GdiFlush();
         CopyMemory(Pixels, Bits, CAPTURE_WIDTH * Height * sizeof(DWORD));
         SelectObject(MemDc, Old);
@@ -82,7 +74,7 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     if (MemDc)
         DeleteDC(MemDc);
     if (WindowDc)
-        ReleaseDC(Composed ? NULL : Window, WindowDc);
+        ReleaseDC(Window, WindowDc);
     return Result;
 }
 
@@ -532,20 +524,12 @@ START_TEST(DwmCaptionButton)
         for (Hot = 0; Hot < 2; Hot++)
         {
             ULONG State = Hot ? DWM_CAPTION_STATE_HOT(Button) : 0;
-            BOOL Same, Drawn, Untouched = TRUE;
-            int i;
+            BOOL Same;
 
             ok(render_caption_button(Draw, Button, State, TRUE, Dwm),
                "the DWM %s button (hot %u) was not drawn\n", Names[Button], Hot);
-            Drawn = render_caption_button(Draw, Button, State, FALSE, Light);
-            ok(Drawn || DarkCaption, "the DWM %s button of a light window (hot %u) was not drawn\n", Names[Button], Hot);
-            if (!Drawn)
-            {
-                for (i = 0; i < BUTTON_WIDTH * BUTTON_HEIGHT && Untouched; i++)
-                    Untouched = Light[i] == (BUTTON_KEY & 0x00FFFFFFu);
-                ok(Untouched, "the DWM %s button of a light window (hot %u) was refused but painted\n", Names[Button], Hot);
-                continue;
-            }
+            ok(render_caption_button(Draw, Button, State, FALSE, Light),
+               "the DWM %s button of a light window (hot %u) was not drawn\n", Names[Button], Hot);
             Same = !memcmp(Dwm, Light, sizeof(Dwm));
             if (DarkCaption)
                 ok(Same, "a dark window's DWM %s button (hot %u) does not follow the dark theme's caption rule\n",

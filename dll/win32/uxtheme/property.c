@@ -344,15 +344,9 @@ HRESULT WINAPI GetThemeMargins(HTHEME hTheme, HDC hdc, int iPartId,
 #endif
 
     TRACE("(%d, %d, %d)\n", iPartId, iStateId, iPropId);
-#ifdef __LIBERNT__
-    if(!MSSTYLES_ValidateHandle(hTheme))
-        return E_HANDLE;
-    memset (pMargins, 0, sizeof (MARGINS));
-#else
     memset (pMargins, 0, sizeof (MARGINS));
     if(!MSSTYLES_ValidateHandle(hTheme))
         return E_HANDLE;
-#endif
 
     if(!(tp = 
 #ifdef __LIBERNT__

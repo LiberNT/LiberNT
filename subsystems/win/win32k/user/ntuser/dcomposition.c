@@ -10,7 +10,6 @@
 #include "dcomposition.h"
 #include <libernt/dcompbatch.h>
 #include <libernt/ntdcomp.h>
-#include "drivers/wddm/wddm_bridge.h"
 
 #define DCOMP_TAG 'pmCD'
 #define DCOMP_MAX_REFS 4
@@ -2956,7 +2955,6 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
     DCOMP_SURFACE *Surface;
     DCOMP_CONNECTION *Connection;
     LIST_ENTRY RetiredPubs;
-    ULONG GlobalShare = Request->GlobalShare;
     NTSTATUS Status;
 
     if (Request->SurfaceToken == 0)
@@ -3002,14 +3000,7 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
         return Status;
     }
 
-    if ((Request->Flags & DWM_DCOMP_SURFACE_NT_HANDLE) && GlobalShare != 0)
-    {
-        Status = WddmBridgeResolveSharedResourceNtHandle(ULongToHandle(Request->GlobalShare), &GlobalShare);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        ASSERT(GlobalShare != 0);
-    }
-    if (GlobalShare == 0 ||
+    if (Request->GlobalShare == 0 ||
         Request->Info.Magic != DWM_DX_SURFACE_INFO_MAGIC ||
         Request->Info.Width == 0 || Request->Info.Height == 0 ||
         Request->Info.Width > MAXLONG || Request->Info.Height > MAXLONG ||
@@ -3058,7 +3049,7 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
         PLIST_ENTRY Entry = Surface->Publications.Flink;
         Connection = DCompFindConnectionLocked(SessionId);
 
-        if (Surface->GlobalShare != GlobalShare ||
+        if (Surface->GlobalShare != Request->GlobalShare ||
             Surface->Width != Request->Info.Width ||
             Surface->Height != Request->Info.Height ||
             Surface->Format != Request->Info.Format)
@@ -3068,7 +3059,7 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
                 ++Surface->Generation;
         }
         Surface->AdapterLuid = Request->AdapterLuid;
-        Surface->GlobalShare = GlobalShare;
+        Surface->GlobalShare = Request->GlobalShare;
         Surface->Width = Request->Info.Width;
         Surface->Height = Request->Info.Height;
         Surface->Format = Request->Info.Format;

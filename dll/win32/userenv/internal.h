@@ -153,11 +153,4 @@ InitializeGPNotifications(VOID);
 VOID
 UninitializeGPNotifications(VOID);
 
-/* userpath.c */
-BOOL
-AppendUserPath(PWSTR* Environment,
-               LPWSTR lpName,
-               LPWSTR lpValue,
-               BOOL bExpand);
-
 #endif /* _INTERNAL_H */

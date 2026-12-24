@@ -623,6 +623,8 @@ extern BOOLEAN CmpProfileLoaded;
 
 extern PCMHIVE CmiVolatileHive;
 
+extern BOOLEAN CmpHoldLazyFlush;
+
 extern ULONG CmpLazyFlushIntervalInSeconds;
 
 extern ULONG CmpLazyFlushHiveCount;

@@ -22,8 +22,6 @@ list(APPEND SOURCE
     CIDLDataObj.cpp
     CNamespaceTreeControl.cpp
     changenotify.cpp
-    notifyclient.cpp
-    updateitem.cpp
     windowpropertystore.cpp
     dialogs/dialogs.cpp
     dialogs/drive.cpp

@@ -109,15 +109,10 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
 
     if (FileCB->FileRec)
     {
-        ULONGLONG ClusterBytes;
-
         NtfsAcquireMetadata(VolCB);
-        ClusterBytes = (ULONGLONG)VolCB->BytesPerSector *
-                       NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume);
         Allocation = NtfsFileRecordGetAllocationSignature(FileCB->FileRec);
         if (Allocation && FileCB->RecordFlushArmed && Allocation == FileCB->FlushedAllocation &&
-            NT_SUCCESS(NtfsFileRecordGetDiskRange(FileCB->FileRec, &Offset, &Length)) && Length &&
-            NtfsFileRecordGetNumber(FileCB->FileRec) >= max((ULONGLONG)4, ClusterBytes / Length))
+            NT_SUCCESS(NtfsFileRecordGetDiskRange(FileCB->FileRec, &Offset, &Length)))
         {
             PAttribute Attribute = NtfsFileRecordGetAttribute(FileCB->FileRec,
                                                               FileCB->RequestedType,

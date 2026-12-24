@@ -19,7 +19,6 @@ list(APPEND SOURCE
     vidmm.c
     paging.c
     gpuva.c
-    gpuva_update.c
     gpuva_core.c
     host_aperture_core.c
     fence_core.c

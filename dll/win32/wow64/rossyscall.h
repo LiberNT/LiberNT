@@ -132,7 +132,6 @@
     ROS_SYSCALL_ENTRY( NtRollforwardTransactionManager ) \
     ROS_SYSCALL_ENTRY( NtSaveKeyEx ) \
     ROS_SYSCALL_ENTRY( NtSaveMergedKeys ) \
-    ROS_SYSCALL_ENTRY( NtSerializeBoot ) \
     ROS_SYSCALL_ENTRY( NtSetCachedSigningLevel ) \
     ROS_SYSCALL_ENTRY( NtSetBootEntryOrder ) \
     ROS_SYSCALL_ENTRY( NtSetBootOptions ) \

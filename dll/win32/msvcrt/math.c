@@ -236,7 +236,6 @@ float CDECL _chgsignf( float num )
 
 #ifndef __i386__
 
-#ifndef __LIBERNT__
 /*********************************************************************
  *      _fpclassf (MSVCRT.@)
  */
@@ -258,7 +257,6 @@ int CDECL _fpclassf( float num )
         return s ? _FPCLASS_NN : _FPCLASS_PN;
     }
 }
-#endif // __LIBERNT__
 
 /*********************************************************************
  *      _finitef (MSVCRT.@)

@@ -62,19 +62,14 @@ void output_writeconsole(const WCHAR *str, DWORD wlen)
     {
         DWORD len;
         char  *msgA;
-#ifdef __LIBERNT__
-        UINT code_page = GetConsoleOutputCP();
 
-        if (!code_page)
-            code_page = CP_ACP;
-#else
-        UINT code_page = GetOEMCP();
-#endif
-
-        len = WideCharToMultiByte(code_page, 0, str, wlen, NULL, 0, NULL, NULL);
+        /* On Windows WriteConsoleW() fails if the output is redirected. So fall
+         * back to WriteFile() with OEM code page.
+         */
+        len = WideCharToMultiByte(GetOEMCP(), 0, str, wlen, NULL, 0, NULL, NULL);
         msgA = malloc(len);
 
-        WideCharToMultiByte(code_page, 0, str, wlen, msgA, len, NULL, NULL);
+        WideCharToMultiByte(GetOEMCP(), 0, str, wlen, msgA, len, NULL, NULL);
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), msgA, len, &count, FALSE);
         free(msgA);
     }

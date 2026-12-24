@@ -15,7 +15,6 @@ list(APPEND SOURCE
     afd/read.c
     afd/select.c
     afd/sendwindow.c
-    afd/transmit.c
     ../tdihelpers/tdi.c
     ../tdihelpers/tdiconn.c
     afd/write.c

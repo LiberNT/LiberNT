@@ -67,7 +67,6 @@ list(APPEND SOURCE
     RegCreateKeyBackupRestore.c
     RegCreateKeyEx.c
     RegCreateKeyTransacted.c
-    RegDeleteKeyTransacted.c
     RegDamagedHive.c
     RegDisablePredefinedCache.c
     RegEnumKey.c
@@ -104,7 +103,6 @@ list(APPEND SOURCE
     ServiceDisplay.c
     ServiceEnv.c
     ServiceRegistryState.c
-    ServiceRemovalNotify.c
     ServiceNetwork.c
     ServicePowerSetting.c
     ServiceStartTogether.c

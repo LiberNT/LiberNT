@@ -229,7 +229,7 @@ Differences(const ULONG *First, const ULONG *Second, const RECT *Body, LONG From
 static VOID
 CheckLastThemes(HWND Combo, LONG Count)
 {
-    static const PCWSTR Last[] = { L"Earzu", L"Earzu Dark", L"Earzu Dark 2" };
+    static const PCWSTR Last[] = { L"Earzu Dark", L"Frutiger Aero", L"Earzu Dark 2" };
 
     for (LONG i = 0; i < (LONG)_countof(Last) && Count >= (LONG)_countof(Last); i++)
     {

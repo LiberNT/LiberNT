@@ -29,17 +29,7 @@ static const WCHAR *reg_type_to_wchar(DWORD type)
             return type_rels[i].name;
     }
 
-    switch (type)
-    {
-        case REG_LINK:
-            return L"REG_LINK";
-        case REG_RESOURCE_LIST:
-            return L"REG_RESOURCE_LIST";
-        case REG_FULL_RESOURCE_DESCRIPTOR:
-            return L"REG_FULL_RESOURCE_DESCRIPTOR";
-        default:
-            return L"REG_NONE";
-    }
+    return NULL;
 }
 
 static const WCHAR *multi_separator = L"\\0";
@@ -61,7 +51,8 @@ static WCHAR *reg_data_to_wchar(DWORD type, const BYTE *src, DWORD size_bytes)
             buffer[len] = 0;
             break;
         }
-        default:
+        case REG_NONE:
+        case REG_BINARY:
         {
             WCHAR *ptr;
 
@@ -84,26 +75,18 @@ static WCHAR *reg_data_to_wchar(DWORD type, const BYTE *src, DWORD size_bytes)
         case REG_DWORD_BIG_ENDIAN:
         {
             const int zero_x_dword = 10;
-            DWORD value = 0;
 
             buffer = malloc((zero_x_dword + 1) * sizeof(WCHAR));
-            memcpy(&value, src, min(size_bytes, sizeof(value)));
-            buffer[0] = 0;
-            if (size_bytes)
-                swprintf(buffer, zero_x_dword + 1, L"0x%x", value);
+            swprintf(buffer, zero_x_dword + 1, L"0x%x", *(DWORD *)src);
             break;
         }
 #ifdef __LIBERNT__
         case REG_QWORD:
         {
             const int zero_x_qword = 18;
-            ULONGLONG value = 0;
 
             buffer = malloc((zero_x_qword + 1) * sizeof(WCHAR));
-            memcpy(&value, src, min(size_bytes, sizeof(value)));
-            buffer[0] = 0;
-            if (size_bytes)
-                swprintf(buffer, zero_x_qword + 1, L"0x%I64x", value);
+            swprintf(buffer, zero_x_qword + 1, L"0x%I64x", *(ULONGLONG *)src);
             break;
         }
 #endif

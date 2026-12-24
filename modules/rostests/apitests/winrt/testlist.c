@@ -32,7 +32,6 @@ extern void func_ToastNotification(void);
 extern void func_ToastShell(void);
 extern void func_PropertyValueDouble(void);
 extern void func_TypeRefProperties(void);
-extern void func_PropertyValueName(void);
 extern void func_ValueSet(void);
 extern void func_XmlDocument(void);
 
@@ -69,7 +68,6 @@ const struct test winetest_testlist[] =
     { "ToastShell", func_ToastShell },
     { "PropertyValueDouble", func_PropertyValueDouble },
     { "TypeRefProperties", func_TypeRefProperties },
-    { "PropertyValueName", func_PropertyValueName },
     { "ValueSet", func_ValueSet },
     { "XmlDocument", func_XmlDocument },
 

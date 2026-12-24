@@ -48,7 +48,6 @@ list(APPEND SOURCE
     LockServer.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
-    FolderViewDuplicateItems.cpp
     FolderViewResize.cpp
     FolderViewSelectItem.cpp
     IShellFolderViewCB.cpp
@@ -63,7 +62,6 @@ list(APPEND SOURCE
     PreviewHandler.cpp
     ProgramFilesDir.cpp
     QuickAccessPin.cpp
-    QuickAccessPins.cpp
     SHGetFolderPathToken.cpp
     SHSetFolderPath.cpp
     RealShellExecuteEx.cpp

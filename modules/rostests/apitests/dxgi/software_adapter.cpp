@@ -23,14 +23,13 @@ IsBasicRenderDescription(const WCHAR *Desc)
 }
 
 static BOOL
-HasHardwareRenderAdapter(BOOL *DisplayRenderPair)
+HasHardwareRenderAdapter(void)
 {
     D3DKMT_ADAPTERINFO Info[16] = {};
     D3DKMT_ENUMADAPTERS2 Enum = {};
     BOOL HasHw = FALSE;
-    UINT i, Displays = 0, SoftwareRenderers = 0;
+    UINT i;
 
-    *DisplayRenderPair = FALSE;
     Enum.NumAdapters = ARRAYSIZE(Info);
     Enum.pAdapters = Info;
     if (D3DKMTEnumAdapters2(&Enum) < 0)
@@ -46,19 +45,11 @@ HasHardwareRenderAdapter(BOOL *DisplayRenderPair)
         Query.Type = KMTQAITYPE_ADAPTERTYPE;
         Query.pPrivateDriverData = &Type;
         Query.PrivateDriverDataSize = sizeof(Type);
-        if (D3DKMTQueryAdapterInfo(&Query) >= 0)
-        {
-            if (Type.RenderSupported && !Type.SoftwareDevice)
-                HasHw = TRUE;
-            if (Type.DisplaySupported && !Type.RenderSupported && !Type.IndirectDisplayDevice)
-                ++Displays;
-            if (Type.RenderSupported && Type.SoftwareDevice && !Type.DisplaySupported)
-                ++SoftwareRenderers;
-        }
+        if (D3DKMTQueryAdapterInfo(&Query) >= 0 && Type.RenderSupported && !Type.SoftwareDevice)
+            HasHw = TRUE;
         Close.hAdapter = Info[i].hAdapter;
         D3DKMTCloseAdapter(&Close);
     }
-    *DisplayRenderPair = Enum.NumAdapters == 2 && Displays == 1 && SoftwareRenderers == 1;
     return HasHw;
 }
 
@@ -121,8 +112,7 @@ CheckWarpDevice(void)
 START_TEST(software_adapter)
 {
     HMODULE Dxgi = LoadLibraryW(L"dxgi.dll");
-    BOOL DisplayRenderPair;
-    BOOL HasHwRender = HasHardwareRenderAdapter(&DisplayRenderPair);
+    BOOL HasHwRender = HasHardwareRenderAdapter();
     PFN_CREATE_FACTORY CreateFactory;
     IDXGIFactory4 *Factory = NULL;
     IDXGIAdapter1 *Adapter;
@@ -145,14 +135,10 @@ START_TEST(software_adapter)
     if (FAILED(hr))
         return;
 
-    hr = Factory->EnumWarpAdapter(__uuidof(IDXGIAdapter1), reinterpret_cast<void **>(&WarpAdapter));
-    if (DisplayRenderPair)
-        ok(hr == S_OK, "EnumWarpAdapter returned %#lx\n", hr);
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(Factory->EnumWarpAdapter(__uuidof(IDXGIAdapter1), reinterpret_cast<void **>(&WarpAdapter))))
     {
         UINT WarpOutputs;
-        hr = WarpAdapter->GetDesc1(&WarpDesc);
-        ok(hr == S_OK, "WARP GetDesc1 returned %#lx\n", hr);
+        WarpAdapter->GetDesc1(&WarpDesc);
         for (WarpOutputs = 0; WarpAdapter->EnumOutputs(WarpOutputs, &Output) == S_OK; WarpOutputs++)
             Output->Release();
         ok((WarpDesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0,
@@ -183,12 +169,9 @@ START_TEST(software_adapter)
                Index, Desc.SubSysId, Desc.Revision);
             ok(Desc.DedicatedVideoMemory == 0, "adapter %u: %llu bytes of dedicated video memory\n",
                Index, (unsigned long long)Desc.DedicatedVideoMemory);
-            if (DisplayRenderPair && !GetSystemMetrics(SM_REMOTESESSION) && GetSystemMetrics(SM_CMONITORS) == 1 &&
-                (WarpDesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
-                ok(Desc.AdapterLuid.LowPart != WarpDesc.AdapterLuid.LowPart ||
-                   Desc.AdapterLuid.HighPart != WarpDesc.AdapterLuid.HighPart,
-                   "display-only: primary adapter and WARP share LUID %08lx:%08lx\n",
-                   Desc.AdapterLuid.HighPart, Desc.AdapterLuid.LowPart);
+            ok(Desc.AdapterLuid.LowPart == WarpDesc.AdapterLuid.LowPart &&
+               Desc.AdapterLuid.HighPart == WarpDesc.AdapterLuid.HighPart,
+               "display-only: adapter 0 LUID does not match EnumWarpAdapter\n");
             ok(Outputs != 0, "display-only: adapter 0 has no output\n");
         }
         else if ((Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (Desc.VendorId == 0x1414 && (HasHwRender || Index != 0)))

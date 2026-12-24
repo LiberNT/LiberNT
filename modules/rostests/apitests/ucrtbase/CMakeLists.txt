@@ -16,27 +16,19 @@ list(APPEND SOURCE
     wcsdup.c
     wcsrev.c
     C99Math.c
-    CxxFrameHandler4.c
     bessel.c
     memory_casecmp.c
     fenv_flags.c
     fenv_update.c
     fenv_rounding.c
     math_edge.c
-    fpflags.c
-    trig_x87.c
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
-    lowio_create.c
-    string_token.c
-    wstring_token.c
-    wstring_token_legacy.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
     math_norm.c
-    rand.c
     memset.c
     runtime_fma3.c
     fpclass_helpers_classify.c
@@ -83,9 +75,6 @@ list(APPEND SOURCE
     wstring_collate.c
     string_xfrm.c
     wstring_xfrm.c
-    mbstring_to_mbc.c
-    mbstring_to_mbb.c
-    mbstring_plaincharconv.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
@@ -94,12 +83,8 @@ list(APPEND SOURCE
     iswblank.c
     ../crt/_finite.c
     _mbstowcs_l.c
-    mbsconv_to_multibyte.c
-    mbsconv_to_wide.c
-    mbsconv_wctomb.c
     iswxdigit.c
     fmod_special.c
-    float_legacy.c
     _wctomb_l.c
     mbstowcs_s.c
     ../crt/_isnan.c
@@ -118,9 +103,6 @@ list(APPEND SOURCE
     bsearch_s.c
     lfind_s.c
     lsearch_s.c
-fpclassf_classify.c
-search_lfind.c
-    search_lsearch.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
@@ -133,7 +115,6 @@ search_lfind.c
     btowc.c
     ../crt/atan.c
     _strrev.c
-    atoi_boundary.c
     wcscmp.c
     wcsncpy.c
     wcsncat.c
@@ -194,11 +175,6 @@ search_lfind.c
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
-    ../crt/_ui64toa.c
-    ../crt/_i64toa.c
-    ../crt/_ultoa.c
-    ../crt/_ltoa.c
-    ../crt/_itoa.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
@@ -226,13 +202,6 @@ search_lfind.c
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
-    doserrno_access.c
-    errno_access.c
-    errno_independence.c
-    error_strerror.c
-    error_strcustom.c
-    error_wcserror.c
-    error_wcscustom.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
@@ -265,12 +234,6 @@ search_lfind.c
     strcspn.c
     mblen.c
     ../crt/sin.c
-    locale_info.c
-    locale_create.c
-    locale_accessors.c
-    stdio_fdopen.c
-    stdio_fdopen_append.c
-    stdio_fdopen_translation.c
     _wcsncoll_l.c
     mbrtowc.c
     cosh_range.c
@@ -279,7 +242,6 @@ search_lfind.c
     remainder.c
     _ismbblead_l.c
     wcsrtombs.c
-    sig_validation.c
     sinh_range.c
     strpbrk.c
     mbtowc.c
@@ -290,11 +252,7 @@ search_lfind.c
     ../crt/sqrt.c
     _mbtowc_l.c
     asctime_s.c
-    strtod_boundary.c
-    strtold_boundary.c
-    wcstod_boundary.c
     strtof_hex.c
-    scanf_boundary.c
     _ismbbalnum_l.c
     wcstoull_range.c
     wcsrchr.c
@@ -374,12 +332,8 @@ search_lfind.c
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
-    filetime_utime.c
-    filetime_wutime.c
-    filetime_futime.c
     stdio_format_out.c
     stdio_format_in.c
-    printfa.c
     stdio_wformat_out.c
     stdio_wformat_in.c
     stdio_vformat_in.c
@@ -417,7 +371,6 @@ search_lfind.c
 if(ARCH STREQUAL "i386")
     add_asm_files(ucrtbase_apitest_asm
         i386/fabs_bits.s
-        i386/trig_regs.s
         ../crt/i386/setjmp_helper.s
     )
 elseif(ARCH STREQUAL "amd64")

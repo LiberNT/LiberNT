@@ -789,6 +789,7 @@ ExpQueryBootGraphicsInformation(
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
+    /* TODO: INFO_NEEDED: what Windows reports when the firmware left no framebuffer */
     if (!InbvGetGopFrameBufferInfo(&FrameBuffer))
     {
         return STATUS_UNSUCCESSFUL;

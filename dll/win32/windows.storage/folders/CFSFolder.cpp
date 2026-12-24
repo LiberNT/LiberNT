@@ -1892,11 +1892,7 @@ HRESULT WINAPI CFSFolder::SetNameOf(
     {
         LPCWSTR ext = PathFindExtensionW(szSrc);
         if (*ext)
-        {
-            HRESULT hrCat = StringCchCatW(szDest, _countof(szDest), ext);
-            if (FAILED(hrCat))
-                return hrCat;
-        }
+            PathAddExtensionW(szDest, ext);
     }
 
     HRESULT hr = S_OK;

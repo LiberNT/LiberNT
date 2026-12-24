@@ -22,7 +22,6 @@ list(APPEND SOURCE
     swimpl.c
     wgl.c
     wgl_font.c
-    wgl_swap.c
     opengl32.h
     ${CMAKE_CURRENT_BINARY_DIR}/opengl32_stubs.c)
 

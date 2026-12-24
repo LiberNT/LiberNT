@@ -6,7 +6,6 @@
  */
 
 #include <kmt_test.h>
-#include <stdlib.h>
 #include <strsafe.h>
 
 static BOOL GetDriverSource(PWSTR Source, DWORD Count)

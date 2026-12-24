@@ -16,8 +16,6 @@
 
 #include <kdbg/kdb.h>
 
-BOOLEAN ExpKdbgExtAddress(ULONG Argc, PCHAR Argv[]);
-
 typedef struct _POOL_KDBG_FIND
 {
     ULONG Tag;
@@ -106,7 +104,7 @@ ExpKdbgExtPool(
     if (Heap == NULL)
     {
         KdbpPrint("%p is not inside a pool region\n", (PVOID)Address);
-        return ExpKdbgExtAddress(2, Argv);
+        return TRUE;
     }
 
     if (!PoolHeapDescribe(Heap, (PVOID)Address, &Block, &Info, &Allocated))

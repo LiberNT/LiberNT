@@ -19,8 +19,6 @@ static CRITICAL_SECTION VkLoaderLock;
 static BOOL VkIcdSearched;
 static struct vk_icd VkIcd;
 static struct vk_icd *VkActiveIcd;
-static SRWLOCK VkInstanceLock = SRWLOCK_INIT;
-static struct vk_instance_entry *VkInstances;
 
 static void vk_set_dispatch(void *Handle, struct vk_table *Table)
 {
@@ -31,62 +29,6 @@ static struct vk_table *vk_alloc_table(ULONG Count)
 {
     return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
                      FIELD_OFFSET(struct vk_table, Functions[Count]));
-}
-
-struct vk_table *vk_instance_table(VkInstance Instance)
-{
-    struct vk_instance_entry *Entry;
-
-    AcquireSRWLockShared(&VkInstanceLock);
-    for (Entry = VkInstances; Entry && Entry->Instance != Instance; Entry = Entry->Next) ;
-    ReleaseSRWLockShared(&VkInstanceLock);
-    return Entry ? &Entry->Table : NULL;
-}
-
-static BOOL vk_has_physical_device(const struct vk_instance_entry *Entry, VkPhysicalDevice PhysicalDevice)
-{
-    ULONG i;
-
-    for (i = 0; i < Entry->PhysicalDeviceCount; i++)
-    {
-        if (Entry->PhysicalDevices[i] == PhysicalDevice)
-            return TRUE;
-    }
-    return FALSE;
-}
-
-struct vk_table *vk_physical_device_table(VkPhysicalDevice PhysicalDevice)
-{
-    struct vk_instance_entry *Entry;
-
-    AcquireSRWLockShared(&VkInstanceLock);
-    for (Entry = VkInstances; Entry && !vk_has_physical_device(Entry, PhysicalDevice); Entry = Entry->Next) ;
-    ReleaseSRWLockShared(&VkInstanceLock);
-    return Entry ? &Entry->Table : NULL;
-}
-
-static BOOL vk_add_physical_devices(struct vk_table *Table, const VkPhysicalDevice *PhysicalDevices, ULONG Count)
-{
-    struct vk_instance_entry *Entry = CONTAINING_RECORD(Table, struct vk_instance_entry, Table);
-    VkPhysicalDevice *Grown;
-    SIZE_T Size;
-    ULONG i;
-
-    AcquireSRWLockExclusive(&VkInstanceLock);
-    for (i = 0; i < Count; i++)
-    {
-        if (vk_has_physical_device(Entry, PhysicalDevices[i]))
-            continue;
-        Size = (Entry->PhysicalDeviceCount + 1) * sizeof(*Grown);
-        Grown = Entry->PhysicalDevices ? HeapReAlloc(GetProcessHeap(), 0, Entry->PhysicalDevices, Size)
-                                       : HeapAlloc(GetProcessHeap(), 0, Size);
-        if (!Grown)
-            break;
-        Entry->PhysicalDevices = Grown;
-        Grown[Entry->PhysicalDeviceCount++] = PhysicalDevices[i];
-    }
-    ReleaseSRWLockExclusive(&VkInstanceLock);
-    return i == Count;
 }
 
 static int vk_export_compare(const void *Name, const void *Export)
@@ -321,13 +263,6 @@ static void vk_load_adapter_manifest(D3DKMT_HANDLE Adapter, const WCHAR *ValueNa
     HeapFree(GetProcessHeap(), 0, Value);
 }
 
-static BOOL vk_is_wow64_process(void)
-{
-    BOOL Wow64;
-
-    return IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64;
-}
-
 static void vk_load_adapter_icds(void)
 {
     D3DKMT_ENUMADAPTERS2 Enumeration;
@@ -335,10 +270,11 @@ static void vk_load_adapter_icds(void)
     D3DKMT_ADAPTERTYPE *Types;
     D3DKMT_CLOSEADAPTER Close;
     const WCHAR *ValueName = L"VulkanDriverName";
+    BOOL Wow64 = FALSE;
     BOOL HasNativeDx12Hw = FALSE;
     ULONG i;
 
-    if (sizeof(void *) == sizeof(ULONG) && vk_is_wow64_process())
+    if (sizeof(void *) == sizeof(ULONG) && IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
         ValueName = L"VulkanDriverNameWow";
 
     ZeroMemory(&Enumeration, sizeof(Enumeration));
@@ -505,7 +441,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *pCre
                                                 VkInstance *pInstance)
 {
     struct vk_icd *Icd;
-    struct vk_instance_entry *Entry;
+    struct vk_table *Table;
     PFN_vkCreateInstance Create;
     PFN_vkDestroyInstance Destroy;
     VkResult Result;
@@ -523,8 +459,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *pCre
     if (Result != VK_SUCCESS)
         return Result;
 
-    Entry = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, FIELD_OFFSET(struct vk_instance_entry, Table.Functions[VKI_COUNT]));
-    if (!Entry)
+    Table = vk_alloc_table(VKI_COUNT);
+    if (!Table)
     {
         Destroy = (PFN_vkDestroyInstance)Icd->GetInstanceProcAddr(*pInstance, "vkDestroyInstance");
         if (Destroy)
@@ -532,37 +468,22 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *pCre
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
 
-    Entry->Instance = *pInstance;
-    Entry->Table.Icd = Icd;
+    Table->Icd = Icd;
     for (i = 0; i < VKI_COUNT; i++)
-        Entry->Table.Functions[i] = Icd->GetInstanceProcAddr(*pInstance, vk_instance_function_names[i]);
-
-    AcquireSRWLockExclusive(&VkInstanceLock);
-    Entry->Next = VkInstances;
-    VkInstances = Entry;
-    ReleaseSRWLockExclusive(&VkInstanceLock);
+        Table->Functions[i] = Icd->GetInstanceProcAddr(*pInstance, vk_instance_function_names[i]);
+    vk_set_dispatch(*pInstance, Table);
     return VK_SUCCESS;
 }
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks *pAllocator)
 {
-    struct vk_instance_entry **Link, *Entry;
+    struct vk_table *Table;
 
     if (!instance)
         return;
-
-    AcquireSRWLockExclusive(&VkInstanceLock);
-    for (Link = &VkInstances; *Link && (*Link)->Instance != instance; Link = &(*Link)->Next) ;
-    Entry = *Link;
-    if (Entry)
-        *Link = Entry->Next;
-    ReleaseSRWLockExclusive(&VkInstanceLock);
-    if (!Entry)
-        return;
-
-    ((PFN_vkDestroyInstance)Entry->Table.Functions[VKI_vkDestroyInstance])(instance, pAllocator);
-    HeapFree(GetProcessHeap(), 0, Entry->PhysicalDevices);
-    HeapFree(GetProcessHeap(), 0, Entry);
+    Table = vk_instance_table(instance);
+    ((PFN_vkDestroyInstance)Table->Functions[VKI_vkDestroyInstance])(instance, pAllocator);
+    HeapFree(GetProcessHeap(), 0, Table);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDevices(VkInstance instance, uint32_t *pPhysicalDeviceCount,
@@ -570,12 +491,13 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDevices(VkInstance instance, u
 {
     struct vk_table *Table = vk_instance_table(instance);
     VkResult Result;
+    uint32_t i;
 
     Result = ((PFN_vkEnumeratePhysicalDevices)Table->Functions[VKI_vkEnumeratePhysicalDevices])(instance, pPhysicalDeviceCount, pPhysicalDevices);
-    if ((Result == VK_SUCCESS || Result == VK_INCOMPLETE) && pPhysicalDevices &&
-        !vk_add_physical_devices(Table, pPhysicalDevices, *pPhysicalDeviceCount))
+    if ((Result == VK_SUCCESS || Result == VK_INCOMPLETE) && pPhysicalDevices)
     {
-        return VK_ERROR_OUT_OF_HOST_MEMORY;
+        for (i = 0; i < *pPhysicalDeviceCount; i++)
+            vk_set_dispatch(pPhysicalDevices[i], Table);
     }
     return Result;
 }
@@ -586,7 +508,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDeviceGroups(VkInstance instan
     struct vk_table *Table = vk_instance_table(instance);
     PFN_vkEnumeratePhysicalDeviceGroups Enumerate;
     VkResult Result;
-    uint32_t i;
+    uint32_t i, j;
 
     Enumerate = (PFN_vkEnumeratePhysicalDeviceGroups)Table->Functions[VKI_vkEnumeratePhysicalDeviceGroups];
     if (!Enumerate)
@@ -597,11 +519,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDeviceGroups(VkInstance instan
     {
         for (i = 0; i < *pPhysicalDeviceGroupCount; i++)
         {
-            if (!vk_add_physical_devices(Table, pPhysicalDeviceGroupProperties[i].physicalDevices,
-                                         pPhysicalDeviceGroupProperties[i].physicalDeviceCount))
-            {
-                return VK_ERROR_OUT_OF_HOST_MEMORY;
-            }
+            for (j = 0; j < pPhysicalDeviceGroupProperties[i].physicalDeviceCount; j++)
+                vk_set_dispatch(pPhysicalDeviceGroupProperties[i].physicalDevices[j], Table);
         }
     }
     return Result;
@@ -617,7 +536,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceLayerProperties(VkPhysicalDevice
 VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physicalDevice, const char *pLayerName,
                                                                     uint32_t *pPropertyCount, VkExtensionProperties *pProperties)
 {
-    struct vk_table *Table = vk_physical_device_table(physicalDevice);
+    struct vk_table *Table = vk_instance_table(physicalDevice);
 
     if (pLayerName)
         return VK_ERROR_LAYER_NOT_PRESENT;
@@ -627,7 +546,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDe
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCreateInfo,
                                               const VkAllocationCallbacks *pAllocator, VkDevice *pDevice)
 {
-    struct vk_table *InstanceTable = vk_physical_device_table(physicalDevice);
+    struct vk_table *InstanceTable = vk_instance_table(physicalDevice);
     struct vk_table *Table;
     PFN_vkGetDeviceProcAddr GetDeviceProcAddr;
     PFN_vkDestroyDevice Destroy;

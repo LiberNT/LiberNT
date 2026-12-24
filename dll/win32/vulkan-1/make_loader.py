@@ -19,8 +19,6 @@ SPECIAL = {
 }
 INSTANCE_HANDLES = {"VkInstance", "VkPhysicalDevice"}
 DEVICE_HANDLES = {"VkDevice", "VkQueue", "VkCommandBuffer"}
-TABLES = {"VkInstance": "vk_instance_table", "VkPhysicalDevice": "vk_physical_device_table",
-          "VkDevice": "vk_device_table", "VkQueue": "vk_device_table", "VkCommandBuffer": "vk_device_table"}
 
 
 def read_exports(spec_path):
@@ -121,7 +119,7 @@ def main():
         ret, params = protos[name]
         decl = ", ".join("%s %s%s" % (t, n, a) for t, n, a in params)
         args = ", ".join(n for _, n, _ in params)
-        table = TABLES[params[0][0]]
+        table = "vk_instance_table" if name in inst else "vk_device_table"
         index = ("VKI_" if name in inst else "VKD_") + name
         call = "((PFN_%s)%s(%s)->Functions[%s])(%s)" % (name, table, params[0][1], index, args)
         c += ["VKAPI_ATTR %s VKAPI_CALL %s(%s)" % (ret, name, decl), "{"]

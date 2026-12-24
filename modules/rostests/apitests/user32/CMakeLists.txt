@@ -3,10 +3,8 @@ add_subdirectory(makeimg)
 list(APPEND SOURCE
     CompositionInputSink.c
     DelegateInput.c
-    FrameChangeUpdateRegion.c
     FrameworkExports.c
     LayeredHitTest.c
-    LayeredNoAttributes.c
     LayeredWindowAlpha.c
     PointerData.c
     ThreadCompletions.c
@@ -114,7 +112,6 @@ list(APPEND SOURCE
     GetKeyState.c
     MouseLLNoMotion.c
     MouseMoveOnWindowChange.c
-    MoveSizeCapture.c
     GuiThreadConversion.c
     KeyboardTypeAhead.c
     GetMessageTime.c

@@ -98,14 +98,12 @@ list(APPEND SOURCE
     LdrGetDllHandleByName.c
     LdrImageFileOptions.c
     LdrLoadDll.c
-    LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
     ExceptionLoaderList.c
-    ExceptionTrapFlag.c
     FastFail.c
     load_notifications.c
     LegacyDisplayDrivers.c
@@ -127,7 +125,6 @@ list(APPEND SOURCE
     NtAdjustGroupsToken.c
     NtAdjustPrivilegesToken.c
     NtAllocateVirtualMemory.c
-    NtAllocateVirtualMemoryProtect.c
     NtAllocateVirtualMemoryReset.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
@@ -218,7 +215,6 @@ list(APPEND SOURCE
     NtReadFile.c
     NtReadFileLockWait.c
     NtSaveKey.c
-    NtSerializeBoot.c
     NtSetDefaultLocale.c
     NtSetInformationFile.c
     NtSetInformationFile_Rename.c

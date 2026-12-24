@@ -70,42 +70,11 @@ TestCreateProcessNotifyEx2(VOID)
     Status = PsSetCreateProcessNotifyRoutineEx2(PsCreateProcessNotifySubsystems, ProcessNotifyEx, FALSE);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
-    Status = PsSetCreateProcessNotifyRoutineEx(ProcessNotifyEx, TRUE);
-    ok_eq_hex(Status, STATUS_PROCEDURE_NOT_FOUND);
-
-    Status = PsSetCreateProcessNotifyRoutine((PCREATE_PROCESS_NOTIFY_ROUTINE)(PVOID)ProcessNotifyEx, TRUE);
-    ok_eq_hex(Status, STATUS_PROCEDURE_NOT_FOUND);
-
     Status = PsSetCreateProcessNotifyRoutineEx2(PsCreateProcessNotifySubsystems, ProcessNotifyEx, TRUE);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
     Status = PsSetCreateProcessNotifyRoutineEx2(PsCreateProcessNotifySubsystems, ProcessNotifyEx, TRUE);
     ok_eq_hex(Status, STATUS_PROCEDURE_NOT_FOUND);
-
-    Status = PsSetCreateProcessNotifyRoutineEx(ProcessNotifyEx, FALSE);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-
-    Status = PsSetCreateProcessNotifyRoutineEx2(PsCreateProcessNotifySubsystems, ProcessNotifyEx, TRUE);
-    ok_eq_hex(Status, STATUS_PROCEDURE_NOT_FOUND);
-
-    Status = PsSetCreateProcessNotifyRoutineEx(ProcessNotifyEx, TRUE);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-}
-
-static
-VOID
-TestCreateThreadNotifyEx(VOID)
-{
-    NTSTATUS Status;
-
-    Status = PsSetCreateThreadNotifyRoutineEx((PSCREATETHREADNOTIFYTYPE)2, NULL);
-    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
-
-    Status = PsSetCreateThreadNotifyRoutineEx(PsCreateThreadNotifyNonSystem, NULL);
-    ok_eq_hex(Status, STATUS_ACCESS_DENIED);
-
-    Status = PsSetCreateThreadNotifyRoutineEx(PsCreateThreadNotifySubsystems, NULL);
-    ok_eq_hex(Status, STATUS_ACCESS_DENIED);
 }
 #endif
 
@@ -164,7 +133,6 @@ START_TEST(PsNotifyKM)
 
 #if (NTDDI_VERSION >= NTDDI_WIN10_RS2)
     TestCreateProcessNotifyEx2();
-    TestCreateThreadNotifyEx();
 #endif
 
     Status = PsSetCreateProcessNotifyRoutine(ProcessNotify, FALSE);

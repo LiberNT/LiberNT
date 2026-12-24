@@ -952,8 +952,7 @@ DwmDxIssueGdiSurface(HWND Window,
                      const LUID *Luid,
                      UINT *Format,
                      HANDLE *SharedSurface,
-                     ULONGLONG *UpdateId,
-                     BOOL *BltViaGdi)
+                     ULONGLONG *UpdateId)
 {
     DWM_DX_SHARED_SURFACE_INFO RuntimeInfo;
     DWM_DX_SURFACE_EXCHANGE Exchange;
@@ -969,11 +968,6 @@ DwmDxIssueGdiSurface(HWND Window,
                                           DWM_ROUTINE_DXSURFACE);
     if (!NT_SUCCESS(Status))
         return Status;
-    if ((Exchange.Flags & DWM_DX_ISSUE_GDI_SYSTEM_MEMORY) != 0)
-    {
-        *BltViaGdi = TRUE;
-        return STATUS_SUCCESS;
-    }
 
     Status = DwmDxGetDevice(Luid, &DeviceIndex);
     if (NT_SUCCESS(Status))
@@ -1196,16 +1190,10 @@ DwmpDxGetWindowSharedSurface(HWND Window,
 
     if ((Flags & DWM_DX_REDIRECTION_GDI_SURFACE) != 0)
     {
-        BOOL BltViaGdi = FALSE;
-
-        /* TODO: a GDI redirection surface on another adapter is also answered with DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI */
         EnterCriticalSection(&g_DxLock);
         Status = DwmDxIssueGdiSurface(Window, &AdapterLuid,
-                                      Format, SharedSurface, UpdateId,
-                                      &BltViaGdi);
+                                      Format, SharedSurface, UpdateId);
         LeaveCriticalSection(&g_DxLock);
-        if (NT_SUCCESS(Status) && BltViaGdi)
-            return DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI;
         if (NT_SUCCESS(Status))
             return DWM_S_GDI_REDIRECTION_SURFACE;
         if (Status == STATUS_DEVICE_BUSY)

@@ -612,7 +612,7 @@ NTSTATUS RouterRemoveRoute(PIP_INTERFACE Interface, PIP_ADDRESS Target,
 }
 
 
-NTSTATUS RouterCreateRoute(
+PFIB_ENTRY RouterCreateRoute(
     PIP_ADDRESS NetworkAddress,
     PIP_ADDRESS Netmask,
     PIP_ADDRESS RouterAddress,
@@ -626,9 +626,7 @@ NTSTATUS RouterCreateRoute(
  *     RouterAddress  = Address of router to use
  *     Interface      = Network interface
  * RETURNS:
- *     STATUS_SUCCESS if the route was created, STATUS_DUPLICATE_OBJECTID if
- *     the interface already has a route to the network, otherwise
- *     STATUS_INSUFFICIENT_RESOURCES.
+ *     Pointer to FIB entry if the route was created, NULL if not.
  *     The FIB entry references the NTE. The caller is responsible
  *     for providing this reference
  */
@@ -655,7 +653,7 @@ NTSTATUS RouterCreateRoute(
         {
             TI_DbgPrint(DEBUG_ROUTER,("Attempting to add duplicate route to %s\n", A2S(NetworkAddress)));
             TcpipReleaseSpinLock(&FIBLock, OldIrql);
-            return STATUS_DUPLICATE_OBJECTID;
+            return NULL;
         }
 
         CurrentEntry = NextEntry;
@@ -668,12 +666,12 @@ NTSTATUS RouterCreateRoute(
 
     if (!NCE) {
         /* Not enough free resources */
-        return STATUS_INSUFFICIENT_RESOURCES;
+        return NULL;
     }
 
     FIBE = RouterAddRoute(NetworkAddress, Netmask, NCE, Metric);
     NBDereferenceNeighbor(NCE);
-    return FIBE ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    return FIBE;
 }
 
 

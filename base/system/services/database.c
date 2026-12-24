@@ -1423,8 +1423,6 @@ DWORD ScmDeleteService(PSERVICE lpService)
         return dwError;
     }
 
-    ScmNotifyServiceDatabase(lpService->lpServiceName, SERVICE_NOTIFY_DELETED);
-
     /* Delete the Service */
     ScmDeleteServiceRecord(lpService);
 

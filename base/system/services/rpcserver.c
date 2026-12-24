@@ -352,7 +352,7 @@ ScmNotifyServiceStatus(PSERVICE lpService)
 }
 
 
-VOID
+static VOID
 ScmNotifyServiceDatabase(LPCWSTR lpServiceName,
                          DWORD dwEvent)
 {
@@ -1634,6 +1634,8 @@ RDeleteService(
     lpService->bDeleted = TRUE;
 
     dwError = ScmMarkServiceForDelete(lpService);
+    if (dwError == ERROR_SUCCESS)
+        ScmNotifyServiceDatabase(lpService->lpServiceName, SERVICE_NOTIFY_DELETED);
 
 Done:
     /* Unlock the service database */

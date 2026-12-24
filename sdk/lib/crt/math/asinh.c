@@ -22,8 +22,7 @@ double __cdecl asinh(double x)
 		x = log1p(x + x*x/(sqrt(x*x+1)+1));
 	} else {
 		/* |x| < 0x1p-26, raise inexact if x != 0 */
-		double x2 = x * x;
-		FORCE_EVAL(x + 0x1p120f + x2);
+		FORCE_EVAL(x + 0x1p120f);
 	}
 	return s ? -x : x;
 }

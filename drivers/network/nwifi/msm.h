@@ -78,7 +78,6 @@ typedef struct _NWIFI_MSM
     BOOLEAN          Roaming;
     BOOLEAN          Reassociating;
     BOOLEAN          LowerOperating;
-    BOOLEAN          NeedsLowerReset;
 
     /* Currently-selected / associated BSS. */
     DOT11_MAC_ADDRESS CurrentBssid;

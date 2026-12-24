@@ -104,8 +104,7 @@ EngpIsDisplayAttached(
 
 BOOL
 EngpDisplayLostMonitor(
-    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
-    _Out_opt_ PBOOL pbRemoved);
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice);
 
 BOOL
 EngpFirstDisplayJoins(

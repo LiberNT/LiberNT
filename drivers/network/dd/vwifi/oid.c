@@ -605,15 +605,6 @@ VWifiDot11SetDisconnectRequest(
     IN PNDIS_OID_REQUEST Request)
 {
     NdisAcquireSpinLock(&Adapter->Lock);
-    if (Adapter->ExhaustConnects && Adapter->PendingDisconnectOid == NULL &&
-        Adapter->MiniportAdapterHandle != NULL)
-    {
-        NdisReleaseSpinLock(&Adapter->Lock);
-        DPRINT1("VWIFI: OID_DOT11_DISCONNECT_REQUEST accepted while the adapter still operates\n");
-        Request->DATA.SET_INFORMATION.BytesRead =
-            Request->DATA.SET_INFORMATION.InformationBufferLength;
-        return NDIS_STATUS_SUCCESS;
-    }
     if (Adapter->ConnState != VWifiConnected || Adapter->PendingDisconnectOid != NULL ||
         Adapter->MiniportAdapterHandle == NULL)
     {
@@ -1005,7 +996,6 @@ VWifiOidMethod(
             NdisAcquireSpinLock(&Adapter->Lock);
             Adapter->ConnState = VWifiDisconnected;
             Adapter->Operating = FALSE;
-            Adapter->ExhaustConnects = FALSE;
             Adapter->Dot11.HaveDesiredSsid = FALSE;
             Adapter->Dot11.HaveDesiredBssid = FALSE;
             NdisReleaseSpinLock(&Adapter->Lock);

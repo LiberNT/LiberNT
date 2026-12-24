@@ -32,10 +32,8 @@ BOOLEAN PsImageNotifyEnabled;
  * there is refused, so a driver that registers twice learns about it rather
  * than being called twice.
  *
- * The flags are what tells the caller of the slot which shape the routine has
- * and what it wants to hear about, so a legacy routine and an extended one can
- * share one table. A routine is taken out under the flags it was put in with,
- * or under any with PSP_NOTIFY_ANY_FLAGS.
+ * The context is what tells the caller of the slot which shape the routine
+ * has, so a legacy routine and an extended one can share one table.
  */
 static
 NTSTATUS
@@ -44,7 +42,7 @@ PspChangeNotifyRoutine(
     _In_ ULONG TableLength,
     _Inout_ PULONG Count,
     _In_ PVOID NotifyRoutine,
-    _In_ ULONG Flags,
+    _In_opt_ PVOID Context,
     _In_ BOOLEAN Remove)
 {
     PEX_CALLBACK_ROUTINE_BLOCK Block;
@@ -52,7 +50,6 @@ PspChangeNotifyRoutine(
     ULONG Index;
 
     PAGED_CODE();
-    ASSERT(Remove || Flags != PSP_NOTIFY_ANY_FLAGS);
 
     if (Remove)
     {
@@ -61,8 +58,8 @@ PspChangeNotifyRoutine(
             Block = ExReferenceCallBackBlock(&Table[Index]);
             if (Block == NULL) continue;
 
-            if (ExGetCallBackBlockRoutine(Block) != (PEX_CALLBACK_FUNCTION)NotifyRoutine ||
-                (Flags != PSP_NOTIFY_ANY_FLAGS && PtrToUlong(ExGetCallBackBlockContext(Block)) != Flags))
+            if (ExGetCallBackBlockRoutine(Block) !=
+                (PEX_CALLBACK_FUNCTION)NotifyRoutine)
             {
                 ExDereferenceCallBackBlock(&Table[Index], Block);
                 continue;
@@ -101,7 +98,7 @@ PspChangeNotifyRoutine(
         ExDereferenceCallBackBlock(&Table[Index], Block);
     }
 
-    New = ExAllocateCallBack((PEX_CALLBACK_FUNCTION)NotifyRoutine, UlongToPtr(Flags));
+    New = ExAllocateCallBack((PEX_CALLBACK_FUNCTION)NotifyRoutine, Context);
     if (New == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     for (Index = 0; Index < TableLength; Index++)
@@ -138,7 +135,7 @@ PsSetCreateProcessNotifyRoutine(
                                   PSP_MAX_CREATE_PROCESS_NOTIFY,
                                   &PspProcessNotifyRoutineCount,
                                   NotifyRoutine,
-                                  0,
+                                  NULL,
                                   Remove);
 }
 
@@ -162,7 +159,7 @@ PsSetCreateProcessNotifyRoutineEx(
                                   PSP_MAX_CREATE_PROCESS_NOTIFY,
                                   &PspProcessNotifyRoutineCount,
                                   NotifyRoutine,
-                                  PSP_PROCESS_NOTIFY_EXTENDED,
+                                  (PVOID)1,
                                   Remove);
 }
 
@@ -182,16 +179,9 @@ PsSetCreateProcessNotifyRoutineEx2(
     if (NotifyType != PsCreateProcessNotifySubsystems)
         return STATUS_INVALID_PARAMETER;
 
-    if (!Remove && NotifyInformation == NULL) return STATUS_ACCESS_DENIED;
-
-    /* TODO: refuse an unsigned caller with STATUS_ACCESS_DENIED once image
-     * signing is enforced on the kernel's own callers */
-    return PspChangeNotifyRoutine(PspProcessNotifyRoutine,
-                                  PSP_MAX_CREATE_PROCESS_NOTIFY,
-                                  &PspProcessNotifyRoutineCount,
-                                  NotifyInformation,
-                                  PSP_PROCESS_NOTIFY_EXTENDED | PSP_PROCESS_NOTIFY_SUBSYSTEMS,
-                                  Remove);
+    return PsSetCreateProcessNotifyRoutineEx(
+               (PCREATE_PROCESS_NOTIFY_ROUTINE_EX)NotifyInformation,
+               Remove);
 }
 
 NTSTATUS
@@ -205,7 +195,7 @@ PsSetCreateThreadNotifyRoutine(
                                   PSP_MAX_CREATE_THREAD_NOTIFY,
                                   &PspThreadNotifyRoutineCount,
                                   NotifyRoutine,
-                                  0,
+                                  NULL,
                                   FALSE);
 }
 
@@ -220,7 +210,7 @@ PsRemoveCreateThreadNotifyRoutine(
                                   PSP_MAX_CREATE_THREAD_NOTIFY,
                                   &PspThreadNotifyRoutineCount,
                                   NotifyRoutine,
-                                  PSP_NOTIFY_ANY_FLAGS,
+                                  NULL,
                                   TRUE);
 }
 
@@ -243,7 +233,7 @@ PsSetLoadImageNotifyRoutine(
                                     PSP_MAX_LOAD_IMAGE_NOTIFY,
                                     &PspLoadImageNotifyRoutineCount,
                                     NotifyRoutine,
-                                    0,
+                                    NULL,
                                     FALSE);
     if (NT_SUCCESS(Status)) PsImageNotifyEnabled = TRUE;
 
@@ -261,7 +251,7 @@ PsRemoveLoadImageNotifyRoutine(
                                   PSP_MAX_LOAD_IMAGE_NOTIFY,
                                   &PspLoadImageNotifyRoutineCount,
                                   NotifyRoutine,
-                                  PSP_NOTIFY_ANY_FLAGS,
+                                  NULL,
                                   TRUE);
 }
 
@@ -304,33 +294,26 @@ PsSetCreateThreadNotifyRoutineEx(
     _In_ PSCREATETHREADNOTIFYTYPE NotifyType,
     _In_ PVOID NotifyInformation)
 {
-    ULONG Flags;
-
     PAGED_CODE();
+
+    if (NotifyInformation == NULL)
+        return STATUS_INVALID_PARAMETER;
 
     switch (NotifyType)
     {
         case PsCreateThreadNotifyNonSystem:
-            Flags = PSP_THREAD_NOTIFY_NEW_THREAD;
-            break;
-
         case PsCreateThreadNotifySubsystems:
-            Flags = PSP_THREAD_NOTIFY_SUBSYSTEMS;
-            break;
+            /* FIXME: the threads of pico processes are told to every routine, not only to PsCreateThreadNotifySubsystems ones */
+            return PspChangeNotifyRoutine(PspThreadNotifyRoutine,
+                                          PSP_MAX_CREATE_THREAD_NOTIFY,
+                                          &PspThreadNotifyRoutineCount,
+                                          NotifyInformation,
+                                          PSP_THREAD_NOTIFY_NEW_THREAD,
+                                          FALSE);
 
         default:
             return STATUS_INVALID_PARAMETER;
     }
-
-    if (NotifyInformation == NULL)
-        return STATUS_ACCESS_DENIED;
-
-    return PspChangeNotifyRoutine(PspThreadNotifyRoutine,
-                                  PSP_MAX_CREATE_THREAD_NOTIFY,
-                                  &PspThreadNotifyRoutineCount,
-                                  NotifyInformation,
-                                  Flags,
-                                  FALSE);
 }
 
 NTSTATUS

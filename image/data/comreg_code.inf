@@ -6355,8 +6355,3 @@ HKCR,"CompressedFolder\shellex\StorageHandler",,0x00000010
 HKCR,"CompressedFolder\shellex\StorageHandler","",0x00000000,"{E88DCCE0-B7B3-11D1-A9F0-00AA0060FA31}"
 HKCR,"Folder\ShellEx\DragDropHandlers",,0x00000010
 HKCR,"Folder\ShellEx\DragDropHandlers\{BD472F60-27FA-11CF-B8B4-444553540000}",,0x00000010
-HKCR,"SystemFileAssociations\.zip",,0x00000010
-HKCR,"SystemFileAssociations\.zip\shellex",,0x00000010
-HKCR,"SystemFileAssociations\.zip\shellex\ContextMenuHandlers",,0x00000010
-HKCR,"SystemFileAssociations\.zip\shellex\ContextMenuHandlers\{B8CDCB65-B1BF-4B42-9428-1DFDB7EE92AF}",,0x00000010
-HKCR,"SystemFileAssociations\.zip\shellex\ContextMenuHandlers\{B8CDCB65-B1BF-4B42-9428-1DFDB7EE92AF}","",0x00000000,"Compressed (zipped) Folder Menu"

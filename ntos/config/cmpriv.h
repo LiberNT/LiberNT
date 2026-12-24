@@ -334,9 +334,7 @@ extern KDPC CmpEnableLazyFlushDpc;
 
 BOOLEAN NTAPI CmpDoFlushNextHive(_In_ BOOLEAN ForceFlush,
                                  _Out_opt_ PBOOLEAN Error,
-                                 _Out_opt_ PULONG DirtyCount,
-                                 _Inout_updates_(CMP_LAZY_FLUSH_HIVES) PULONG_PTR Tried,
-                                 _In_ ULONG TriedCount);
+                                 _Out_opt_ PULONG DirtyCount);
 VOID NTAPI CmpLazyFlushWorker(_In_ PVOID Parameter);
 KDEFERRED_ROUTINE CmpLazyFlushDpcRoutine;
 KDEFERRED_ROUTINE CmpEnableLazyFlushDpcRoutine;

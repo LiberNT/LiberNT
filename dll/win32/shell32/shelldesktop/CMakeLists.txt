@@ -6,7 +6,7 @@ add_definitions(
 
 
 list(APPEND SOURCE
-    notifyserver.cpp
+    CChangeNotifyServer.cpp
     CDesktopBrowser.cpp
     CDirectoryWatcher.cpp
     CDirectoryList.cpp

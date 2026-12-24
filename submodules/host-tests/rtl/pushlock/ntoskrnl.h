@@ -43,8 +43,6 @@ typedef LONG NTSTATUS;
 #define STATUS_TIMEOUT ((NTSTATUS)0x00000102)
 
 #define APC_LEVEL 1
-#define DISPATCH_LEVEL 2
-#define INVALID_PUSH_LOCK_FLAGS 0x152
 #define KernelMode 0
 #define WrPushLock 28
 #define SynchronizationEvent 1
@@ -112,8 +110,6 @@ extern unsigned long GateWaits;
 
 extern ULONG KeNumberProcessors;
 
-#define KeBugCheckEx(Code, ...) do { fprintf(stderr, "bug check %#x\n", (Code)); abort(); } while (0)
-
 static inline KIRQL KeGetCurrentIrql(void)
 {
     return 0;
@@ -167,14 +163,6 @@ static inline LONG InterlockedDecrement(LONG volatile *Target)
 static inline BOOLEAN InterlockedBitTestAndReset(LONG volatile *Base, LONG Bit)
 {
     return (__atomic_fetch_and(Base, ~(1 << Bit), __ATOMIC_SEQ_CST) >> Bit) & 1;
-}
-
-/* The thread sanitizer knows no fence: an exchange on one shared variable orders the same accesses */
-static inline void KeMemoryBarrier(void)
-{
-    static LONG Barrier;
-
-    __atomic_exchange_n(&Barrier, 1, __ATOMIC_SEQ_CST);
 }
 
 static inline PVOID ReadPointerNoFence(PVOID const volatile *Source)
@@ -232,13 +220,6 @@ static inline void ExAcquirePushLockShared(PEX_PUSH_LOCK PushLock)
 {
     if (ExpChangePushlock(PushLock, EX_PUSH_LOCK_LOCK | EX_PUSH_LOCK_SHARE_INC, 0))
         ExfAcquirePushLockShared(PushLock);
-}
-
-static inline BOOLEAN ExConvertPushLockSharedToExclusive(PEX_PUSH_LOCK PushLock)
-{
-    PVOID Shared = (PVOID)(EX_PUSH_LOCK_LOCK | EX_PUSH_LOCK_SHARE_INC);
-
-    return ExpChangePushlock(PushLock, EX_PUSH_LOCK_LOCK, Shared) == Shared;
 }
 
 static inline void ExReleasePushLockShared(PEX_PUSH_LOCK PushLock)

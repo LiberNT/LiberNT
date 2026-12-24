@@ -75,11 +75,6 @@ WddmBridgeValidateSharedResourceOwner(
     _In_ ULONG GlobalShare);
 
 NTSTATUS
-WddmBridgeResolveSharedResourceNtHandle(
-    _In_ HANDLE NtHandle,
-    _Out_ PULONG GlobalShare);
-
-NTSTATUS
 WddmBridgeQueryPrimarySource(
     _Out_ LUID *AdapterLuid,
     _Out_ ULONG *VidPnSourceId);

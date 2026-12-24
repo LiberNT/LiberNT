@@ -969,21 +969,15 @@ NwifiMsmDisconnectLower(
     _In_ NDIS_STATUS Status)
 {
     PNWIFI_ADAPTER Adapter = Msm->Adapter;
-    BOOLEAN WasRoaming;
 
     NdisAcquireSpinLock(&Msm->Lock);
-    WasRoaming = Msm->Roaming;
     Msm->State = NwifiMsmIdle;
-    Msm->Roaming = FALSE;
-    Msm->Reassociating = FALSE;
     NdisReleaseSpinLock(&Msm->Lock);
 
     NdisAcquireSpinLock(&Adapter->DataLock);
     Adapter->Associated = FALSE;
     NdisReleaseSpinLock(&Adapter->DataLock);
 
-    if (WasRoaming)
-        NwifiQueueNotification(Adapter->InterfaceIndex, NwifiNotifyRoamingEnd, NDIS_STATUS_DOT11_ROAMING_COMPLETION);
     NwifiIndicateLinkState(Adapter, FALSE);
     NwifiQueueNotification(Adapter->InterfaceIndex, Code, Status);
 
@@ -1000,8 +994,8 @@ NwifiMsmDisconnectLower(
 }
 
 static
-NDIS_STATUS
-NwifiMsmResetLowerToInit(
+VOID
+NwifiMsmReturnLowerToInit(
     _In_ PNWIFI_MSM Msm)
 {
     PNWIFI_ADAPTER Adapter = Msm->Adapter;
@@ -1012,47 +1006,29 @@ NwifiMsmResetLowerToInit(
     } Reset;
     ULONG Written = 0;
     ULONG Needed = 0;
-    NDIS_STATUS Status;
-
-    RtlZeroMemory(&Reset, sizeof(Reset));
-    Reset.Request.dot11ResetType = dot11_reset_type_phy_and_mac;
-    RtlCopyMemory(Reset.Request.dot11MacAddress, Adapter->MacAddress, sizeof(Reset.Request.dot11MacAddress));
-    Reset.Request.bSetDefaultMIB = FALSE;
-    Status = NwifiDoMethodRequest(Adapter, OID_DOT11_RESET_REQUEST, &Reset, sizeof(Reset.Request),
-                                  sizeof(Reset), &Written, &Needed);
-    if (Status == NDIS_STATUS_SUCCESS && Reset.Confirm.uStatusType == DOT11_STATUS_RESET_CONFIRM)
-        Status = Reset.Confirm.ndisStatus;
-    return Status;
-}
-
-static
-VOID
-NwifiMsmReturnLowerToInit(
-    _In_ PNWIFI_MSM Msm)
-{
-    PNWIFI_ADAPTER Adapter = Msm->Adapter;
     BOOLEAN Operating;
-    BOOLEAN NeedsReset;
-    NDIS_STATUS Status = NDIS_STATUS_SUCCESS;
+    NDIS_STATUS Status;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     NdisAcquireSpinLock(&Msm->Lock);
     Operating = Msm->LowerOperating;
-    NeedsReset = Msm->NeedsLowerReset;
     NdisReleaseSpinLock(&Msm->Lock);
-    if (!Operating && !NeedsReset)
+    if (!Operating)
         return;
 
-    if (Operating)
+    /* A station that lost its BSS fails the disconnect with NDIS_STATUS_INVALID_STATE but is still in OP. */
+    Status = NwifiDoRequest(Adapter, NdisRequestSetInformation, OID_DOT11_DISCONNECT_REQUEST, NULL, 0, NULL);
+    if (Status == NDIS_STATUS_INVALID_STATE)
     {
-        Status = NwifiDoRequest(Adapter, NdisRequestSetInformation, OID_DOT11_DISCONNECT_REQUEST, NULL, 0, NULL);
-        if (Status == NDIS_STATUS_INVALID_STATE || NeedsReset)
-            Status = NwifiMsmResetLowerToInit(Msm);
-    }
-    else
-    {
-        Status = NwifiMsmResetLowerToInit(Msm);
+        RtlZeroMemory(&Reset, sizeof(Reset));
+        Reset.Request.dot11ResetType = dot11_reset_type_phy_and_mac;
+        RtlCopyMemory(Reset.Request.dot11MacAddress, Adapter->MacAddress, sizeof(Reset.Request.dot11MacAddress));
+        Reset.Request.bSetDefaultMIB = FALSE;
+        Status = NwifiDoMethodRequest(Adapter, OID_DOT11_RESET_REQUEST, &Reset, sizeof(Reset.Request),
+                                      sizeof(Reset), &Written, &Needed);
+        if (Status == NDIS_STATUS_SUCCESS && Reset.Confirm.uStatusType == DOT11_STATUS_RESET_CONFIRM)
+            Status = Reset.Confirm.ndisStatus;
     }
 
     if (Status != NDIS_STATUS_SUCCESS)
@@ -1063,8 +1039,6 @@ NwifiMsmReturnLowerToInit(
 
     NdisAcquireSpinLock(&Msm->Lock);
     Msm->LowerOperating = FALSE;
-    if (NeedsReset)
-        Msm->NeedsLowerReset = FALSE;
     NdisReleaseSpinLock(&Msm->Lock);
 }
 
@@ -1326,7 +1300,6 @@ NwifiMsmIndicateStatus(
 
             KeyStarted = NwifiSupplicantKeyExchangeStarted(Msm);
             NdisAcquireSpinLock(&Msm->Lock);
-            Msm->NeedsLowerReset = TRUE;
             PskMismatch = KeyStarted && Msm->State == NwifiMsmHandshaking &&
                           (Msm->Connect.AuthAlgorithm == DOT11_AUTH_ALGO_RSNA_PSK ||
                            Msm->Connect.AuthAlgorithm == DOT11_AUTH_ALGO_WPA_PSK);
@@ -1401,10 +1374,6 @@ NwifiMsmIndicateStatus(
                 {
                     Msm->State = NwifiMsmIdle;
                     Msm->Reassociating = FALSE;
-                }
-                else
-                {
-                    Msm->NeedsLowerReset = FALSE;
                 }
                 NdisReleaseSpinLock(&Msm->Lock);
                 DPRINT1("NWIFI: roaming completed 0x%08X\n", RoamStatus);

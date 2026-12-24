@@ -140,10 +140,6 @@ public:
     void OnAddressCancel() override;
 
 private:
-    class NavigationPinDropTarget;
-
-    void RegisterNavigationPinDrop(HWND tree);
-    void RevokeNavigationPinDrop();
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT OnNotify(NMHDR *header);
@@ -334,7 +330,6 @@ private:
     HWND m_DetailsType;
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
-    NavigationPinDropTarget *m_NavigationPinDrop = NULL;
     IShellItem *m_NavigationRoots[40];
     UINT m_NavigationRootCount;
     HICON m_NavigationIcons[40];
@@ -369,7 +364,6 @@ private:
     IPreviewHandler *m_PreviewHandler;
     HBITMAP m_PreviewBitmap;
     PIDLIST_ABSOLUTE m_PreviewPidl;
-    HICON m_WindowIcons[2];
     HICON m_DetailsIconHandle;
     HBITMAP m_DetailsBitmap;
     BOOL m_InHistoryNavigation;

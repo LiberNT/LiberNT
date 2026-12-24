@@ -1547,6 +1547,8 @@ Step2:
 
     DPRINT("Step 2: Starting the wait-loop\n");
 
+    WaitForSingleObject(hInstallEvent, INFINITE);
+
     while (TRUE)
     {
         /*

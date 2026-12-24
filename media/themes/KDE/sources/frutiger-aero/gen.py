@@ -536,9 +536,9 @@ TitleVerticalAlignment=Center
 Animation=0
 
 [Layout]
-BorderLeft=6
-BorderRight=6
-BorderBottom=6
+BorderLeft=0
+BorderRight=0
+BorderBottom=0
 BorderTop=0
 TitleEdgeTop=0
 TitleEdgeBottom=9

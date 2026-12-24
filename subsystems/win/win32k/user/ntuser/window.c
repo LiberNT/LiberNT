@@ -4535,7 +4535,6 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
             if (bLayeredChange)
             {
                IntLayeredOnStyleChange(Window);
-               IntCompositionOnLayeredStyleChange(Window);
                if (!(Window->ExStyle & WS_EX_LAYERED))
                   IntLayeredChangeEnd(Window);
             }

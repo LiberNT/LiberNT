@@ -126,21 +126,12 @@ InbvSetVirtualFrameBuffer(
 NTSTATUS
 NTAPI
 InbvSetDisplayWriteRoutine(
-    _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine,
-    _In_ ULONG ShownWidth,
-    _In_ ULONG ShownHeight);
+    _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine);
 
 VOID
 NTAPI
 InbvSetResetDisplayRoutine(
     _In_ INBV_RESET_DISPLAY_PARAMETERS Callback);
-
-typedef VOID (NTAPI *PINBV_RESTORE_DISPLAY_ROUTINE)(VOID);
-
-VOID
-NTAPI
-InbvSetRestoreDisplayRoutine(
-    _In_opt_ PINBV_RESTORE_DISPLAY_ROUTINE Routine);
 
 /* ========================================================================
  * POST (boot) display ownership
@@ -162,7 +153,6 @@ static PDXGKRNL_ADAPTER g_PostDisplayOwnerAdapter = NULL;
 
 static PVOID g_BootScreenCopy;
 static volatile LONG g_BootScreenDetached;
-static volatile LONG g_StopScreenInMemory;
 
 BOOLEAN
 DxgkBootScreenDrawsToCopy(VOID)
@@ -870,48 +860,6 @@ DxgkpPostDisplayRole(
 }
 
 static VOID
-DxgkpStartStopScreenSurface(
-    _In_ PDXGKRNL_ADAPTER Adapter)
-{
-    INBV_VIRTUAL_FRAME_BUFFER Surface;
-    NTSTATUS Status;
-
-    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(Adapter->MiniportContext != NULL);
-
-    if (InbvIsBootDriverInstalled() ||
-        DXGK_CB(Adapter, DxgkDdiSystemDisplayEnable) == NULL ||
-        DXGK_CB(Adapter, DxgkDdiSystemDisplayWrite) == NULL)
-    {
-        DXGKRNL_WARN("DxgkpStartStopScreenSurface: adapter %p keeps the boot screen: boot video %u, enable %p, write %p\n",
-                     Adapter, InbvIsBootDriverInstalled(), DXGK_CB(Adapter, DxgkDdiSystemDisplayEnable),
-                     DXGK_CB(Adapter, DxgkDdiSystemDisplayWrite));
-        return;
-    }
-
-    Surface.Size = VID_MEMORY_DISPLAY_SIZE;
-    Surface.Buffer = ExAllocatePoolZero(NonPagedPoolNx, Surface.Size, TAG_DXGK_DISPLAY);
-    if (Surface.Buffer == NULL)
-    {
-        DXGKRNL_WARN("DxgkpStartStopScreenSurface: no memory for a stop screen surface\n");
-        return;
-    }
-
-    Status = InbvSetVirtualFrameBuffer(&Surface);
-    if (NT_SUCCESS(Status))
-    {
-        InterlockedExchange(&g_StopScreenInMemory, 1);
-        DXGKRNL_WARN("DxgkpStartStopScreenSurface: adapter %p draws the stop screen in memory, %ux%u\n",
-                     Adapter, VID_MEMORY_DISPLAY_WIDTH, VID_MEMORY_DISPLAY_HEIGHT);
-    }
-    else
-    {
-        ExFreePoolWithTag(Surface.Buffer, TAG_DXGK_DISPLAY);
-        DXGKRNL_WARN("DxgkpStartStopScreenSurface: no stop screen surface without a firmware screen: 0x%08lX\n", Status);
-    }
-}
-
-static VOID
 DxgkpSetPostDisplayOwner(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
@@ -938,7 +886,6 @@ DxgkpSetPostDisplayOwner(
     KeReleaseSpinLock(&g_PostDisplayOwnerLock, OldIrql);
     if (ReleasedDeviceObject != NULL)
         ObDereferenceObject(ReleasedDeviceObject);
-    DxgkpStartStopScreenSurface(Adapter);
 }
 
 /* Called from stop/remove so a dead adapter never stays published. */
@@ -1474,12 +1421,6 @@ DxgkpRemoveMiniportDevice(
 
 static KBUGCHECK_CALLBACK_RECORD g_DxgkBugCheckRecord;
 
-/* The adapter whose mode a debugger stop ended; compared with the display's owner, never dereferenced */
-static PVOID volatile g_DxgkStopScreenAdapter;
-static KDPC g_DxgkRestoreDisplayDpc;
-static WORK_QUEUE_ITEM g_DxgkRepaintWorkItem;
-static volatile LONG g_DxgkRepaintQueued;
-
 #define DXGK_STOP_SCREEN_ROW_PIXELS 4096
 
 static PDXGKDDI_SYSTEM_DISPLAY_WRITE g_DxgkStopScreenWrite;
@@ -1551,25 +1492,12 @@ DxgkpStartStopScreen(
 {
     LOADER_PARAMETER_FRAMEBUFFER Fb;
 
-    RtlZeroMemory(&Fb, sizeof(Fb));
-    if (!InbvGetGopFrameBufferInfo(&Fb) && InterlockedCompareExchange(&g_StopScreenInMemory, 0, 0) != 0)
-    {
-        Fb.HorizontalResolution = VID_MEMORY_DISPLAY_WIDTH;
-        Fb.VerticalResolution = VID_MEMORY_DISPLAY_HEIGHT;
-        Fb.PixelsPerScanLine = VID_MEMORY_DISPLAY_WIDTH;
-        Fb.PixelFormat = 32;
-        Fb.RedMask = 0x00FF0000;
-        Fb.GreenMask = 0x0000FF00;
-        Fb.BlueMask = 0x000000FF;
-    }
     if (Width == 0 || Height == 0 ||
         !InbvIsBootDriverInstalled() ||
+        !InbvGetGopFrameBufferInfo(&Fb) ||
         Fb.HorizontalResolution == 0 || Fb.VerticalResolution == 0 ||
         !DxgkStopScreenCoreInitFormat(&g_DxgkStopScreenFormat, Fb.PixelFormat, Fb.RedMask, Fb.GreenMask, Fb.BlueMask))
     {
-        DXGKRNL_WARN("DxgkpStartStopScreen: no stop screen: target %ux%u, boot video %u, screen %lux%lu, %lu bits, masks %08lX %08lX %08lX\n",
-                     Width, Height, InbvIsBootDriverInstalled(), Fb.HorizontalResolution, Fb.VerticalResolution,
-                     Fb.PixelFormat, Fb.RedMask, Fb.GreenMask, Fb.BlueMask);
         return;
     }
 
@@ -1579,47 +1507,20 @@ DxgkpStartStopScreen(
     g_DxgkStopScreenHeight = Height;
     g_DxgkStopScreenOriginX = DxgkStopScreenCoreOrigin(Fb.HorizontalResolution, Width);
     g_DxgkStopScreenOriginY = DxgkStopScreenCoreOrigin(Fb.VerticalResolution, Height);
-    (VOID)InbvSetDisplayWriteRoutine(DxgkpStopScreenWrite, Width, Height);
-    DXGKRNL_WARN("DxgkpStartStopScreen: %lux%lu screen written at %ld,%ld of the %ux%u target\n",
-                 Fb.HorizontalResolution, Fb.VerticalResolution, g_DxgkStopScreenOriginX, g_DxgkStopScreenOriginY, Width, Height);
-}
-
-typedef struct _DXGKP_SYSTEM_DISPLAY_REQUEST
-{
-    PDXGKDDI_SYSTEM_DISPLAY_ENABLE PfnEnable;
-    PVOID MiniportDeviceContext;
-    UINT Width;
-    UINT Height;
-} DXGKP_SYSTEM_DISPLAY_REQUEST, *PDXGKP_SYSTEM_DISPLAY_REQUEST;
-
-static NTSTATUS
-NTAPI
-DxgkpEnableSystemDisplayTarget(
-    _In_ PVOID Context,
-    _In_ ULONG TargetId)
-{
-    PDXGKP_SYSTEM_DISPLAY_REQUEST Request = Context;
-    DXGKARG_SYSTEM_DISPLAY_ENABLE_FLAGS Flags;
-    D3DDDIFORMAT ColorFormat = D3DDDIFMT_UNKNOWN;
-    NTSTATUS Status;
-
-    RtlZeroMemory(&Flags, sizeof(Flags));
-    Request->Width = 0;
-    Request->Height = 0;
-    Status = Request->PfnEnable(Request->MiniportDeviceContext, TargetId, &Flags,
-                                &Request->Width, &Request->Height, &ColorFormat);
-    DXGKRNL_WARN("DxgkpEnableSystemDisplayTarget: target %lu returned 0x%08lX, %ux%u, format %d\n",
-                 TargetId, Status, Request->Width, Request->Height, (int)ColorFormat);
-    return Status;
+    (VOID)InbvSetDisplayWriteRoutine(DxgkpStopScreenWrite);
 }
 
 static VOID
 DxgkpEnableSystemDisplay(VOID)
 {
     PDXGKRNL_ADAPTER Owner;
-    DXGKP_SYSTEM_DISPLAY_REQUEST Request;
+    PDXGKDDI_SYSTEM_DISPLAY_ENABLE PfnEnable;
     PDXGKDDI_SYSTEM_DISPLAY_WRITE PfnWrite;
+    DXGKARG_SYSTEM_DISPLAY_ENABLE_FLAGS Flags;
     NTSTATUS Status;
+    UINT Width = 0;
+    UINT Height = 0;
+    D3DDDIFORMAT ColorFormat = D3DDDIFMT_UNKNOWN;
     KIRQL CurrentIrql;
     KIRQL OldIrql = PASSIVE_LEVEL;
     BOOLEAN LockAtDpcLevel;
@@ -1640,21 +1541,15 @@ DxgkpEnableSystemDisplay(VOID)
     if (Owner == NULL || Owner->State != DxgkAdapterStateStarted || Owner->MiniportContext == NULL)
         goto ReleaseLock;
 
-    RtlZeroMemory(&Request, sizeof(Request));
-    Request.PfnEnable = DXGK_CB(Owner, DxgkDdiSystemDisplayEnable);
-    Request.MiniportDeviceContext = Owner->MiniportDeviceContext;
-    if (Request.PfnEnable == NULL)
+    PfnEnable = DXGK_CB(Owner, DxgkDdiSystemDisplayEnable);
+    if (PfnEnable == NULL)
         goto ReleaseLock;
 
-    Status = DxgkStopScreenCoreEnable(Owner->CommittedTargetIds,
-                                      min(Owner->CommittedTargetCount, RTL_NUMBER_OF(Owner->CommittedTargetIds)),
-                                      DxgkpEnableSystemDisplayTarget,
-                                      &Request);
-    /* The driver gives up its GPU state even for a target it then refuses */
-    InterlockedExchangePointer(&g_DxgkStopScreenAdapter, Owner);
+    RtlZeroMemory(&Flags, sizeof(Flags));
+    Status = PfnEnable(Owner->MiniportDeviceContext, 0, &Flags, &Width, &Height, &ColorFormat);
     PfnWrite = DXGK_CB(Owner, DxgkDdiSystemDisplayWrite);
     if (NT_SUCCESS(Status) && PfnWrite != NULL)
-        DxgkpStartStopScreen(Owner->MiniportDeviceContext, PfnWrite, Request.Width, Request.Height);
+        DxgkpStartStopScreen(Owner->MiniportDeviceContext, PfnWrite, Width, Height);
 
 ReleaseLock:
     if (LockAtDpcLevel)
@@ -1691,88 +1586,9 @@ DxgkpInbvResetDisplay(
     return TRUE;
 }
 
-/* The debugger's text went straight into the memory the display shows, so the desktop is drawn over it */
-static VOID
-NTAPI
-DxgkpRepaintWorker(
-    _In_ PVOID Context)
-{
-    PDXGKRNL_ADAPTER Owner;
-    PDEVICE_OBJECT DeviceObject = NULL;
-
-    UNREFERENCED_PARAMETER(Context);
-    PAGED_CODE();
-
-    /* A stop from here on asks for a repaint of its own */
-    InterlockedExchange(&g_DxgkRepaintQueued, 0);
-    Owner = DxgkpReferencePostDisplayOwner(&DeviceObject);
-    if (Owner != NULL && ExAcquireRundownProtection(&Owner->RundownRef))
-    {
-        if (Owner->State == DxgkAdapterStateStarted)
-            DxgkDisplayRepaintDesktop(Owner);
-        ExReleaseRundownProtection(&Owner->RundownRef);
-    }
-    if (DeviceObject != NULL)
-        ObDereferenceObject(DeviceObject);
-}
-
-/*
- * DxgkDdiSystemDisplayEnable leaves the GPU reset and the driver without a
- * mode. The timeout recovery is what brings a driver back from that state, and
- * it commits the desktop's mode again.
- */
-static VOID
-NTAPI
-DxgkpRestoreDisplayDpcRoutine(
-    _In_ PKDPC Dpc,
-    _In_opt_ PVOID DeferredContext,
-    _In_opt_ PVOID SystemArgument1,
-    _In_opt_ PVOID SystemArgument2)
-{
-    PDXGKRNL_ADAPTER Owner;
-    PVOID Stopped;
-
-    UNREFERENCED_PARAMETER(Dpc);
-    UNREFERENCED_PARAMETER(DeferredContext);
-    UNREFERENCED_PARAMETER(SystemArgument1);
-    UNREFERENCED_PARAMETER(SystemArgument2);
-
-    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-
-    KeAcquireSpinLockAtDpcLevel(&g_PostDisplayOwnerLock);
-    Stopped = InterlockedExchangePointer(&g_DxgkStopScreenAdapter, NULL);
-    Owner = g_PostDisplayOwnerAdapter;
-    if (Stopped != NULL)
-    {
-        (VOID)InbvSetDisplayWriteRoutine(NULL, 0, 0);
-        if (Owner == Stopped && Owner->State == DxgkAdapterStateStarted)
-        {
-            /* FIXME: with TdrLevel 0 no recovery runs, so the screen stays with the debugger's text */
-            InterlockedExchange(&Owner->TdrStopScreenReset, 1);
-            DxgkpRequestAdapterTimeoutRecovery(Owner);
-        }
-    }
-    else if (Owner != NULL && InterlockedCompareExchange(&g_DxgkRepaintQueued, 1, 0) == 0)
-    {
-        ExQueueWorkItem(&g_DxgkRepaintWorkItem, DelayedWorkQueue);
-    }
-    KeReleaseSpinLockFromDpcLevel(&g_PostDisplayOwnerLock);
-}
-
-/* Called at whatever IRQL the debugger was entered at, with the other processors running again */
-static VOID
-NTAPI
-DxgkpInbvRestoreDisplay(VOID)
-{
-    KeInsertQueueDpc(&g_DxgkRestoreDisplayDpc, NULL, NULL);
-}
-
 VOID
 DxgkpRegisterBugCheckCallback(VOID)
 {
-    KeInitializeDpc(&g_DxgkRestoreDisplayDpc, DxgkpRestoreDisplayDpcRoutine, NULL);
-    ExInitializeWorkItem(&g_DxgkRepaintWorkItem, DxgkpRepaintWorker, NULL);
-    InbvSetRestoreDisplayRoutine(DxgkpInbvRestoreDisplay);
     KeInitializeCallbackRecord(&g_DxgkBugCheckRecord);
     NT_VERIFY(KeRegisterBugCheckCallback(&g_DxgkBugCheckRecord,
                                          DxgkpBugCheckCallback,
@@ -1904,12 +1720,9 @@ DxgkpReferenceTimedOutDevice(
     _In_ ULONG FenceId)
 {
     PDXGKRNL_DEVICE Device = NULL;
-    BOOLEAN Found = FALSE;
     PLIST_ENTRY Link;
     KIRQL OldIrql;
 
-    ASSERT(Adapter != NULL);
-    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
     for (Link = Adapter->SubmitDmaListHead.Flink; Link != &Adapter->SubmitDmaListHead; Link = Link->Flink)
     {
@@ -1917,14 +1730,11 @@ DxgkpReferenceTimedOutDevice(
 
         if (Entry->NodeOrdinal != NodeOrdinal || Entry->SubmissionFenceId != FenceId || Entry->Device == NULL)
             continue;
-        Found = TRUE;
         if (DxgkReferenceDevice(Entry->Device))
             Device = Entry->Device;
         break;
     }
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
-    if (!Found)
-        Device = VidSchReferenceDeviceOfFence(Adapter, NodeOrdinal, FenceId);
     return Device;
 }
 
@@ -1947,9 +1757,7 @@ DxgkpTdrWorker(
     BOOLEAN PresentResetStarted = FALSE;
     BOOLEAN SchedulerPrepared = FALSE;
     BOOLEAN ForcedReset;
-    BOOLEAN StopScreenReset;
     PDXGKRNL_DEVICE TimedOutDevice = NULL;
-    BOOLEAN TimedOutDeviceHung = FALSE;
     NTSTATUS Status;
 
     if (Adapter == NULL)
@@ -1962,23 +1770,18 @@ DxgkpTdrWorker(
     /* Taken once per pass: under a TDR policy of "off" the request is
      * consumed with nothing done, as for a hung submission. */
     ForcedReset = InterlockedExchange(&Adapter->TdrResetRequested, 0) != 0;
-    StopScreenReset = ForcedReset && InterlockedExchange(&Adapter->TdrStopScreenReset, 0) != 0;
     if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->TdrTimerActive, 0, 0) == 0)
         goto Exit;
     if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_OFF)
         goto Exit;
-    /* The timeout policy is about a GPU that hung, not about one the debugger borrowed the display of */
-    if (!StopScreenReset)
-    {
-        if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_BUGCHECK)
-            DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
-        if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_RECOVER_VGA)
-            DxgkpBugCheckTdrFailure(Adapter, STATUS_NOT_SUPPORTED);
-        if (DxgkpTdrRecoveryLimitExhausted(Adapter, KeQueryInterruptTime()))
-            DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
-        if (Adapter->TdrConfig.TdrDebugMode == DXGKP_TDR_DEBUG_BREAK && !KD_DEBUGGER_NOT_PRESENT)
-            DbgBreakPoint();
-    }
+    if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_BUGCHECK)
+        DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
+    if (Adapter->TdrConfig.TdrLevel == DXGKP_TDR_LEVEL_RECOVER_VGA)
+        DxgkpBugCheckTdrFailure(Adapter, STATUS_NOT_SUPPORTED);
+    if (DxgkpTdrRecoveryLimitExhausted(Adapter, KeQueryInterruptTime()))
+        DxgkpBugCheckTdrFailure(Adapter, STATUS_IO_TIMEOUT);
+    if (Adapter->TdrConfig.TdrDebugMode == DXGKP_TDR_DEBUG_BREAK && !KD_DEBUGGER_NOT_PRESENT)
+        DbgBreakPoint();
 
     WorkFence = Adapter->TdrWorkFence;
     WorkNode = Adapter->TdrWorkNode;
@@ -2067,8 +1870,6 @@ DxgkpTdrWorker(
             Adapter->TdrStuckTicks = 0;
             goto Exit;
         }
-        /* A completed preemption takes the packet off the active list, and its device with it. */
-        TimedOutDevice = DxgkpReferenceTimedOutDevice(Adapter, WorkNode, WorkFence);
         Status = VidSchPreemptEngine(Adapter, WorkNode, WorkEngine, &PreemptionFenceId);
         if (NT_SUCCESS(Status))
         {
@@ -2082,19 +1883,11 @@ DxgkpTdrWorker(
                 goto Exit;
             }
         }
+
+        TimedOutDevice = DxgkpReferenceTimedOutDevice(Adapter, WorkNode, WorkFence);
         if (Adapter->SupportPerEngineTdr)
         {
             BOOLEAN PagingAborted = FALSE;
-
-            if (TimedOutDevice != NULL &&
-                DxgkDeviceWorkCoreTryTransitionTerminal(&TimedOutDevice->WorkLedger,
-                                                       &TimedOutDevice->ExecutionState,
-                                                       D3DKMT_DEVICEEXECUTION_ACTIVE,
-                                                       D3DKMT_DEVICEEXECUTION_HUNG))
-            {
-                TimedOutDeviceHung = TRUE;
-                DXGKRNL_ERR("DxgkpTdrWorker: device %p handle 0x%X hung on node %lu\n", TimedOutDevice, TimedOutDevice->Handle, WorkNode);
-            }
 
             Status = VidSchResetEngine(Adapter, WorkNode, TRUE, &PagingAborted);
             DdiDeadlineArmed = FALSE;
@@ -2106,10 +1899,8 @@ DxgkpTdrWorker(
             else if (NT_SUCCESS(Status))
             {
                 DXGKRNL_ERR("DxgkpTdrWorker: engine reset recovered node %lu on adapter %p\n", WorkNode, Adapter);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
-                if (TimedOutDeviceHung)
-                    DxgkDeviceCompleteHungRecovery(Adapter, TimedOutDevice);
-#endif
+                if (TimedOutDevice != NULL)
+                    DxgkDeviceSetExecutionState(TimedOutDevice, D3DKMT_DEVICEEXECUTION_HUNG);
                 Adapter->TdrStuckTicks = 0;
                 DxgkpRecordTdrRecovery(Adapter, KeQueryInterruptTime());
                 goto Exit;
@@ -2258,9 +2049,7 @@ DxgkpTdrWorker(
         }
     }
     Adapter->TdrStuckTicks = 0;
-    if (!StopScreenReset)
-        DxgkpRecordTdrRecovery(Adapter, KeQueryInterruptTime());
-    DxgkDisplayMarkLinksLost(Adapter);
+    DxgkpRecordTdrRecovery(Adapter, KeQueryInterruptTime());
     InterlockedExchange(&Adapter->TdrCompletionNotificationsEnabled, 1);
     DxgkEndKmdExclusive(Adapter, TRUE);
     DxgkPresentCompleteReset(Adapter);
@@ -2277,11 +2066,8 @@ DxgkpTdrWorker(
      * mapped system-memory shadow. Present bindings follow the resulting
      * shared-surface generation. */
     {
-        NTSTATUS RecommitStatus;
+        NTSTATUS RecommitStatus = DxgkDisplayCommitVidPn(Adapter);
 
-        /* The reset took every link down, so failures from before it say nothing about training them now */
-        InterlockedExchange(&Adapter->LinkRetrainAttempts, 0);
-        RecommitStatus = DxgkDisplayCommitVidPn(Adapter);
         if (NT_SUCCESS(RecommitStatus) &&
             Adapter->SharedPrimaryAllocationHandle != NULL)
         {
@@ -4268,7 +4054,7 @@ DxgkPrepareTrackedDmaBuffer(
     }
     else if (Entry->Device != NULL)
     {
-        Status = DxgkDeviceWorkCreate(Entry->Device, Args->MemoryWork, &Entry->DeviceWork);
+        Status = DxgkDeviceWorkCreate(Entry->Device, &Entry->DeviceWork);
         if (!NT_SUCCESS(Status))
         {
             DxgkCancelTrackedDmaBuffer(Entry);
@@ -16986,7 +16772,6 @@ DxgkEndKmdExclusive(
     KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
     if (ReopenAdmission)
     {
-        DxgkQueueEngineKick(Adapter);
         DxgkVidMmKickDeferredDestroyBatches(Adapter);
         if (InterlockedCompareExchange(&Adapter->VsyncEnableBlocked, 0, 0) != 0)
         {
@@ -19034,6 +18819,8 @@ DxgkpAddDeviceRegistered(
     KeInitializeSpinLock(&Adapter->CommittedMultisampleLock);
     KeInitializeSpinLock(&Adapter->AdvancedColorLock);
     KeInitializeMutex(&Adapter->CddPresentMutex, 0);
+    KeInitializeMutex(&Adapter->GdiBltTextureMutex, 0);
+    InitializeListHead(&Adapter->GdiBltTextureList);
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeSpinLock(&Adapter->DmaBufferCacheLock);
     KeInitializeSpinLock(&Adapter->TdrHistoryLock);

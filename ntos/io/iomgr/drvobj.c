@@ -14,12 +14,11 @@
 
 LIST_ENTRY DriverReinitListHead;
 KSPIN_LOCK DriverReinitListLock;
+PLIST_ENTRY DriverReinitTailEntry = NULL;
 
 LIST_ENTRY DriverBootReinitListHead;
 KSPIN_LOCK DriverBootReinitListLock;
-
-/* The number of the last registration */
-static LONG64 IopReinitSequence;
+PLIST_ENTRY DriverBootReinitTailEntry = NULL;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -1184,7 +1183,6 @@ IopRegisterReinitialization(
     DriverObject->Flags |= DRVO_REINIT_REGISTERED;
 
     KeAcquireSpinLock(Lock, &OldIrql);
-    Item->Sequence = InterlockedIncrement64(&IopReinitSequence);
     InsertTailList(ListHead, &Item->ItemEntry);
     KeReleaseSpinLock(Lock, OldIrql);
 }
@@ -1221,11 +1219,11 @@ static
 VOID
 IopRunReinitializationList(
     _In_ PLIST_ENTRY ListHead,
-    _In_ PKSPIN_LOCK Lock)
+    _In_ PKSPIN_LOCK Lock,
+    _Inout_ PLIST_ENTRY *TailEntry)
 {
     PDRIVER_REINIT_ITEM Item;
     PLIST_ENTRY Entry;
-    LONG64 Last;
     KIRQL OldIrql;
 
     PAGED_CODE();
@@ -1233,36 +1231,37 @@ IopRunReinitializationList(
     /*
      * Only what is queued when the list is run gets to run: a routine that
      * registers itself again is called back by the next pass, not this one.
-     * Passes may overlap, and each item is taken by one of them.
      */
     KeAcquireSpinLock(Lock, &OldIrql);
-    Last = InterlockedCompareExchange64(&IopReinitSequence, 0, 0);
+    *TailEntry = IsListEmpty(ListHead) ? NULL : ListHead->Blink;
     KeReleaseSpinLock(Lock, OldIrql);
 
     while (TRUE)
     {
         KeAcquireSpinLock(Lock, &OldIrql);
 
-        if (IsListEmpty(ListHead) ||
-            CONTAINING_RECORD(ListHead->Flink, DRIVER_REINIT_ITEM, ItemEntry)->Sequence > Last)
+        if (*TailEntry == NULL || IsListEmpty(ListHead))
         {
+            *TailEntry = NULL;
             KeReleaseSpinLock(Lock, OldIrql);
             return;
         }
 
         Entry = RemoveHeadList(ListHead);
+        if (Entry == *TailEntry) *TailEntry = NULL;
 
         KeReleaseSpinLock(Lock, OldIrql);
 
         Item = CONTAINING_RECORD(Entry, DRIVER_REINIT_ITEM, ItemEntry);
         ASSERT(Item->DriverObject != NULL);
 
+        /* FIXME: concurrent passes (NtLoadDriver beside the PnP worker) share *TailEntry, so a routine that registers itself again can run twice in one pass, and two items of one driver race on DriverExtension->Count */
         /* FIXME: an unload that starts after this check runs beside the routine; the reference only keeps the image mapped */
         if (!(ReadULongAcquire(&Item->DriverObject->Flags) & DRVO_UNLOAD_INVOKED))
         {
             Item->ReinitRoutine(Item->DriverObject,
                                 Item->Context,
-                                (ULONG)InterlockedIncrement((PLONG)&Item->DriverObject->DriverExtension->Count));
+                                ++Item->DriverObject->DriverExtension->Count);
         }
 
         ObDereferenceObject(Item->DriverObject);
@@ -1275,7 +1274,8 @@ VOID
 IopRemoveReinitItems(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PLIST_ENTRY ListHead,
-    _In_ PKSPIN_LOCK Lock)
+    _In_ PKSPIN_LOCK Lock,
+    _Inout_ PLIST_ENTRY *TailEntry)
 {
     PDRIVER_REINIT_ITEM Item;
     LIST_ENTRY Removed;
@@ -1294,9 +1294,13 @@ IopRemoveReinitItems(
         Item = CONTAINING_RECORD(Entry, DRIVER_REINIT_ITEM, ItemEntry);
         if (Item->DriverObject != DriverObject) continue;
 
+        /* A pass in progress stops at the entry before a removed last one */
+        if (Entry == *TailEntry) *TailEntry = (Entry->Blink == ListHead) ? NULL : Entry->Blink;
+
         RemoveEntryList(Entry);
         InsertTailList(&Removed, Entry);
     }
+    ASSERT(*TailEntry == NULL || *TailEntry != ListHead);
     KeReleaseSpinLock(Lock, OldIrql);
 
     while (!IsListEmpty(&Removed))
@@ -1318,8 +1322,8 @@ IopRemoveDriverReinitialization(
 
     if (!(DriverObject->Flags & DRVO_REINIT_REGISTERED)) return;
 
-    IopRemoveReinitItems(DriverObject, &DriverReinitListHead, &DriverReinitListLock);
-    IopRemoveReinitItems(DriverObject, &DriverBootReinitListHead, &DriverBootReinitListLock);
+    IopRemoveReinitItems(DriverObject, &DriverReinitListHead, &DriverReinitListLock, &DriverReinitTailEntry);
+    IopRemoveReinitItems(DriverObject, &DriverBootReinitListHead, &DriverBootReinitListLock, &DriverBootReinitTailEntry);
 }
 
 VOID
@@ -1327,17 +1331,8 @@ NTAPI
 IopReinitializeDrivers(VOID)
 {
     IopRunReinitializationList(&DriverReinitListHead,
-                               &DriverReinitListLock);
-}
-
-/* A load that comes before the boot pass has ended leaves its routines to that pass, which looks again after it has set the flag */
-VOID
-IopReinitializeLoadedDrivers(VOID)
-{
-    PAGED_CODE();
-
-    KeMemoryBarrier();
-    if (ReadBooleanAcquire(&IopSystemDriversInitialized)) IopReinitializeDrivers();
+                               &DriverReinitListLock,
+                               &DriverReinitTailEntry);
 }
 
 VOID
@@ -1345,7 +1340,8 @@ NTAPI
 IopReinitializeBootDrivers(VOID)
 {
     IopRunReinitializationList(&DriverBootReinitListHead,
-                               &DriverBootReinitListLock);
+                               &DriverBootReinitListLock,
+                               &DriverBootReinitTailEntry);
 }
 
 typedef struct _IOP_LOAD_UNLOAD_PACKET
@@ -1402,7 +1398,7 @@ IopLoadDriverByServiceName(
     ZwClose(ServiceHandle);
 
     /* A driver with no device to attach still gets to finish initializing */
-    IopReinitializeLoadedDrivers();
+    if (IopSystemDriversInitialized) IopReinitializeDrivers();
 
     return Status;
 }

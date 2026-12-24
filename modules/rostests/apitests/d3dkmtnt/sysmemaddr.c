@@ -201,8 +201,7 @@ START_TEST(sysmemaddr)
             }
 
             Status = SysMemCreate(pCreate, Device.hDevice, Heap, KernelPage, &Allocation);
-            /* A hardware driver can refuse an allocation without its private data before the address matters */
-            ok(Status == STATUS_INVALID_PARAMETER || (!Heap && !NT_SUCCESS(Status)), "adapter %u heap %u: kernel system memory 0x%08lx\n",
+            ok(Status == STATUS_INVALID_PARAMETER, "adapter %u heap %u: kernel system memory 0x%08lx\n",
                Adapter, Heap, Status);
             if (NT_SUCCESS(Status))
                 SysMemDestroy(Device.hDevice, Allocation);

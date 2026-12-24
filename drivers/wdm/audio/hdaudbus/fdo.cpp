@@ -768,19 +768,17 @@ Fdo_EvtDevicePrepareHardware(
         return STATUS_NO_MEMORY;
     }
 
-    PHYSICAL_ADDRESS zeroAddr;
-    zeroAddr.QuadPart = 0;
     PHYSICAL_ADDRESS maxAddr;
     maxAddr.QuadPart = fdoCtx->is64BitOK ? MAXULONG64 : MAXULONG32;
 
-    fdoCtx->posbuf = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, zeroAddr, maxAddr, zeroAddr, MmNonCached);
+    fdoCtx->posbuf = MmAllocateContiguousMemory(PAGE_SIZE, maxAddr);
     if (!fdoCtx->posbuf) {
         return STATUS_NO_MEMORY;
     }
 
     RtlZeroMemory(fdoCtx->posbuf, PAGE_SIZE);
 
-    fdoCtx->rb = (UINT8 *)MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, zeroAddr, maxAddr, zeroAddr, MmNonCached);
+    fdoCtx->rb = (UINT8 *)MmAllocateContiguousMemory(PAGE_SIZE, maxAddr);
     if (!fdoCtx->rb) {
         return STATUS_NO_MEMORY;
     }
@@ -825,7 +823,7 @@ Fdo_EvtDevicePrepareHardware(
                     stream->spib_addr = fdoCtx->spbcap + HDA_SPB_BASE + (HDA_SPB_INTERVAL * idx) + HDA_SPB_SPIB;
                 }
 
-                stream->bdl = (PHDAC_BDLENTRY)MmAllocateContiguousMemorySpecifyCache(BDL_SIZE, zeroAddr, maxAddr, zeroAddr, MmNonCached);
+                stream->bdl = (PHDAC_BDLENTRY)MmAllocateContiguousMemory(BDL_SIZE, maxAddr);
                 if (stream->bdl) {
                     RtlZeroMemory(stream->bdl, BDL_SIZE);
                 }
@@ -930,12 +928,12 @@ Fdo_EvtDeviceReleaseHardware(
 
     if (fdoCtx->posbuf)
     {
-        MmFreeContiguousMemorySpecifyCache(fdoCtx->posbuf, PAGE_SIZE, MmNonCached);
+        MmFreeContiguousMemory(fdoCtx->posbuf);
         fdoCtx->posbuf = NULL;
     }
     if (fdoCtx->rb)
     {
-        MmFreeContiguousMemorySpecifyCache(fdoCtx->rb, PAGE_SIZE, MmNonCached);
+        MmFreeContiguousMemory(fdoCtx->rb);
         fdoCtx->rb = NULL;
     }
 
@@ -943,7 +941,7 @@ Fdo_EvtDeviceReleaseHardware(
         for (UINT32 i = 0; i < fdoCtx->numStreams; i++) {
             PHDAC_STREAM stream = &fdoCtx->streams[i];
             if (stream->bdl) {
-                MmFreeContiguousMemorySpecifyCache(stream->bdl, BDL_SIZE, MmNonCached);
+                MmFreeContiguousMemory(stream->bdl);
                 stream->bdl = NULL;
             }
         }

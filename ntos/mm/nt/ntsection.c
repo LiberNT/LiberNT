@@ -1923,6 +1923,7 @@ MiCreateSectionWithMode(
 
     if (File == NULL)
     {
+        ULONG64 SizeLimit = ((ULONG64)MmSizeOfPagedPoolInBytes / sizeof(MI_PTE)) << PAGE_SHIFT;
         ULONG SegmentProtection = MI_PROT_EXECUTE_READWRITE;
 
         if (AllocationAttributes & SEC_NOCACHE)
@@ -1939,18 +1940,11 @@ MiCreateSectionWithMode(
         if (Size == 0)
             return STATUS_INVALID_PARAMETER_4;
 
-        if (Size > MAXLONGLONG)
+        if (Size > MI_NT_MAXIMUM_PAGEFILE_SECTION_SIZE)
             return STATUS_SECTION_TOO_BIG;
 
-        if (AllocationAttributes & SEC_RESERVE)
-        {
-            if (Size > MI_NT_MAXIMUM_RESERVED_SECTION_SIZE)
-                return STATUS_INSUFFICIENT_RESOURCES;
-        }
-        else if (Size > MI_NT_MAXIMUM_PAGEFILE_SECTION_SIZE)
-        {
-            return STATUS_SECTION_TOO_BIG;
-        }
+        if ((AllocationAttributes & SEC_RESERVE) && Size > SizeLimit)
+            return STATUS_INSUFFICIENT_RESOURCES;
 
         Size = (Size + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
 

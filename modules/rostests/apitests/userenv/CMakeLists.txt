@@ -8,7 +8,6 @@ list(APPEND SOURCE
     LoadUserProfile.c
     ProfileCreation.c
     SystemProfileLocalLow.c
-    UserPath.c
     testlist.c)
 
 add_executable(userenv_apitest ${SOURCE})

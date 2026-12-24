@@ -3,7 +3,6 @@
 
 extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
-extern void func_DSA_DeleteItem(void);
 extern void func_ButtonBoxPlacement(void);
 extern void func_ButtonClickPoint(void);
 extern void func_ClassModule(void);
@@ -38,7 +37,6 @@ extern void func_ListViewWorkAreas(void);
 extern void func_LoadIconWithScaleDown(void);
 extern void func_OwnerDrawButtonCues(void);
 extern void func_propsheetv6(void);
-extern void func_PropSheetPageFont(void);
 extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
 extern void func_PropSheetWizardInit(void);
@@ -67,7 +65,6 @@ const struct test winetest_testlist[] =
 {
     { "buttonv6", func_buttonv6 },
     { "DllGetVersion", func_DllGetVersion },
-    { "DSA_DeleteItem", func_DSA_DeleteItem },
     { "ButtonBoxPlacement", func_ButtonBoxPlacement },
     { "ButtonClickPoint", func_ButtonClickPoint },
     { "ClassModule", func_ClassModule },
@@ -102,7 +99,6 @@ const struct test winetest_testlist[] =
     { "LoadIconWithScaleDown", func_LoadIconWithScaleDown },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
     { "propsheetv6", func_propsheetv6 },
-    { "PropSheetPageFont", func_PropSheetPageFont },
     { "PropSheetRecalc", func_PropSheetRecalc },
     { "PropSheetTitle", func_PropSheetTitle },
     { "PropSheetWizardInit", func_PropSheetWizardInit },
