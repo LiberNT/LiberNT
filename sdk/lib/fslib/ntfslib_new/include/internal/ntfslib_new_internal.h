@@ -2006,13 +2006,78 @@ private:
         _In_ ULONG RootValueLength);
 
     NTSTATUS
-    ReleaseEmptyIndexNode(
+    FindIndexLeafPath(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ const IndexSearchKey* PathKey,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _Out_writes_bytes_(RecordSize) PUCHAR Image,
+        _Out_writes_bytes_(PathCapacity * sizeof(ULONGLONG)) ULONGLONG* Path,
+        _In_ ULONG PathCapacity,
+        _Out_ PULONG PathCount);
+
+    NTSTATUS
+    ReplaceIndexSeparator(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ BOOLEAN ViewIndex,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _In_reads_(ParentLevel) const ULONGLONG* Path,
+        _In_ ULONG ParentLevel,
+        _Inout_ PUCHAR Parent,
+        _In_ ULONG Offset,
+        _In_opt_ PIndexEntry Replacement,
+        _In_ ULONG ReplacementLength,
+        _In_ ULONGLONG NextVcn);
+
+    NTSTATUS
+    JoinIndexNodes(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ BOOLEAN ViewIndex,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _In_reads_(Level + 1) const ULONGLONG* Path,
+        _In_ ULONG Level,
+        _In_ ULONG ParentBytes,
+        _Inout_ PUCHAR Parent,
+        _In_ BOOLEAN MoveSeparator);
+
+    NTSTATUS
+    MoveIndexSeparatorDown(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ const IndexSearchKey* SearchKey);
+
+    NTSTATUS
+    PrepareIndexLeafRemoval(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ const IndexSearchKey* PathKey,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _Out_ PBOOLEAN Joined,
+        _Out_ PBOOLEAN OnlyNode);
+
+    NTSTATUS
+    EmptyIndexRoot(
+        _In_ PFileRecord DirectoryFile,
+        _In_ PCWSTR IndexName,
+        _In_ ULONG RecordSize,
+        _In_ ULONGLONG AllocationUnit,
+        _In_reads_(PathCount) const ULONGLONG* Path,
+        _In_ ULONG PathCount);
+
+    NTSTATUS
+    RemoveIndexEntryOnce(
         _In_ PFileRecord DirectoryFile,
         _In_ PCWSTR IndexName,
         _In_ ULONG IndexedAttributeType,
-        _In_ const IndexSearchKey* PathKey,
-        _In_ ULONG IndexRecordSize,
-        _In_ ULONGLONG AllocationUnit);
+        _In_ const IndexSearchKey* SearchKey,
+        _In_ ULONGLONG FileReference,
+        _Out_ PBOOLEAN Joined);
 
     static NTSTATUS
     SplitAndPromote(
