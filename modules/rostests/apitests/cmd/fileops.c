@@ -247,6 +247,34 @@ CleanupDirs(VOID)
         RemoveTree(LogDir);
 }
 
+START_TEST(prompt)
+{
+    if (!SetupDirs("prompt"))
+        return;
+
+    CheckCmd("prompt $P$G&set PROMPT", NULL, "PROMPT=$P$G\r\n", "", 0);
+    CheckCmd("prompt $p$g $s&set PROMPT", NULL, "PROMPT=$p$g $s\r\n", "", 0);
+    CheckCmd("prompt A  B  C&set PROMPT", NULL, "PROMPT=A  B  C\r\n", "", 0);
+    CheckCmd("prompt X\tY&set PROMPT", NULL, "PROMPT=X\tY\r\n", "", 0);
+    CheckCmd("prompt one,two&set PROMPT", NULL, "PROMPT=one,two\r\n", "", 0);
+    CheckCmd("prompt one=two&set PROMPT", NULL, "PROMPT=one=two\r\n", "", 0);
+    CheckCmd("prompt \"a b\"&set PROMPT", NULL, "PROMPT=\"a b\"\r\n", "", 0);
+    CheckCmd("prompt \"text\" suffix&set PROMPT", NULL, "PROMPT=\"text\" suffix\r\n", "", 0);
+    CheckCmd("prompt \"\"&set PROMPT", NULL, "PROMPT=\"\"\r\n", "", 0);
+    CheckCmd("prompt=abc&set PROMPT", NULL, "PROMPT=abc\r\n", "", 0);
+    CheckCmd("prompt ==abc&set PROMPT", NULL, "PROMPT=abc\r\n", "", 0);
+    CheckCmd("prompt =  spaces here &set PROMPT", NULL, "PROMPT=spaces here \r\n", "", 0);
+    CheckCmd("prompt /q&set PROMPT", NULL, "PROMPT=/q\r\n", "", 0);
+    CheckCmd("prompt /a /b&set PROMPT", NULL, "PROMPT=/a /b\r\n", "", 0);
+    CheckCmd("prompt C:/place&set PROMPT", NULL, "PROMPT=C:/place\r\n", "", 0);
+    CheckCmd("prompt initial&prompt&if defined PROMPT echo present", NULL, "", "", 0);
+    CheckCmd("prompt initial&prompt ;&if defined PROMPT echo present", NULL, "", "", 0);
+    CheckCmd("prompt initial&prompt =&if defined PROMPT echo present", NULL, "", "", 0);
+    CheckCmd("prompt ;,= A B&set PROMPT", NULL, "PROMPT=A B\r\n", "", 0);
+    CheckCmd("prompt \"x /?\"&set PROMPT", NULL, "PROMPT=\"x /?\"\r\n", "", 0);
+    CleanupDirs();
+}
+
 START_TEST(copy)
 {
     CHAR Expected[(MAX_PATH + 16) * 11];

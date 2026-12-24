@@ -243,7 +243,11 @@ RETURN_CODE WCMD_setshow_date(void);
 RETURN_CODE WCMD_setshow_default(const WCHAR *args);
 RETURN_CODE WCMD_setshow_env(WCHAR *command);
 RETURN_CODE WCMD_setshow_path(const WCHAR *args);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_setshow_prompt(const WCHAR *args);
+#else
 RETURN_CODE WCMD_setshow_prompt(void);
+#endif
 #ifdef __LIBERNT__
 RETURN_CODE WCMD_setshow_time(const WCHAR *args);
 #else
