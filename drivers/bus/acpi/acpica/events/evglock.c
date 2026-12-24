@@ -145,7 +145,8 @@ AcpiEvRemoveGlobalLockHandler (
         AcpiEvGlobalLockHandler);
 
 #ifdef __LIBERNT__
-    if (AcpiGbl_GlobalLockPendingLock)
+    if (AcpiGbl_GlobalLockPendingLock &&
+        AcpiGbl_FixedEventHandlers[ACPI_EVENT_GLOBAL].Handler != AcpiEvGlobalLockHandler)
     {
         AcpiOsDeleteLock (AcpiGbl_GlobalLockPendingLock);
         AcpiGbl_GlobalLockPendingLock = NULL;
