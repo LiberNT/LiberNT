@@ -277,6 +277,7 @@ Ndis6CallResetHandlerEx(
     _Out_ BOOLEAN* AddressingReset)
 {
     PNDIS6_ADAPTER_EXT Ext;
+    NDIS_STATUS Status;
 
     if (AddressingReset != NULL)
         *AddressingReset = FALSE;
@@ -291,8 +292,11 @@ Ndis6CallResetHandlerEx(
         return NDIS_STATUS_NOT_SUPPORTED;
     }
 
-    return Ext->DriverBlock->Characteristics.ResetHandlerEx(
-        Ext->MiniportAdapterContext, AddressingReset);
+    if (!Ndis6AcquireMiniport(Ext))
+        return NDIS_STATUS_ADAPTER_NOT_READY;
+    Status = Ext->DriverBlock->Characteristics.ResetHandlerEx(Ext->MiniportAdapterContext, AddressingReset);
+    Ndis6ReleaseMiniport(Ext);
+    return Status;
 }
 
 BOOLEAN
@@ -754,10 +758,11 @@ NdisMCancelOidRequest(
      * OID processing tied to this RequestId. */
     if (Ext->DriverBlock != NULL &&
         Ext->DriverBlock->Characteristics.CancelOidRequestHandler != NULL &&
-        Ext->MiniportAdapterContext != NULL)
+        Ndis6AcquireMiniport(Ext))
     {
         Ext->DriverBlock->Characteristics.CancelOidRequestHandler(
             Ext->MiniportAdapterContext, RequestId);
+        Ndis6ReleaseMiniport(Ext);
     }
 
     /* Walk the waiter list and signal any entry whose OID request

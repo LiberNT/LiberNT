@@ -308,7 +308,8 @@ static VOID Choose(const WAKE_CASE *Case)
     HOST_CHECK(References == 0 && Ext.WakeRequest == Ndis6WakeIdle);
 }
 
-/* The capabilities of NDIS 5: Windows 11 follows those of an NDIS 6.0 miniport and ignores those of an NDIS 6.30 miniport. */
+/* The capabilities of NDIS 5: Windows 11 follows those of an NDIS 6.0 miniport and ignores those of an NDIS 6.30 miniport.
+ * A miniport without any it can use is halted for the sleep. */
 static VOID OldCapabilities(UCHAR Minor, BOOLEAN Given, ULONG Allowed)
 {
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General;
@@ -328,6 +329,7 @@ static VOID OldCapabilities(UCHAR Minor, BOOLEAN Given, ULONG Allowed)
     Ndis6KeepPowerCapabilities(&Ext, &General);
     Ndis6ReadWakePolicy(&Ext);
 
+    HOST_CHECK_MSG(Ndis6StopsForSleep(&Ext) == !Used, "NDIS 6.%u, given %u: halted %u", Minor, Given, Ndis6StopsForSleep(&Ext));
     HOST_CHECK_MSG(Ext.WakeEnabled == Wakes, "NDIS 6.%u, given %u: wake %u", Minor, Given, Ext.WakeEnabled);
     HOST_CHECK(Ndis6ChooseDeviceState(&Ext, PowerSystemSleeping3, &State) && State == PowerDeviceD3);
     Ndis6StartWake(&Ext);

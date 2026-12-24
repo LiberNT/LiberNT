@@ -32,10 +32,15 @@ static DEVICE_POWER_STATE MiniportState, QueriedState, ProtocolState;
 static NTSTATUS SystemStatus, BusStatus;
 static PIRP SystemIrp;
 static PWORK_QUEUE_ITEM Queued;
+static ULONG ArmedPatterns, WakeRequests;
+static NDIS_STATUS InitializeStatus;
+static BOOLEAN StopsForSleep;
 static BOOLEAN WorkerIsFaster;
+static BOOLEAN Removing;
+static NDIS_STATUS AttachStatus;
+static ULONG LegacyBinds;
 static IO_STACK_LOCATION Finished;
 static ULONG DeviceCompletions;
-static ULONG ArmedPatterns, WakeRequests;
 
 static VOID Step(char Letter)
 {
@@ -53,8 +58,41 @@ static NDIS_STATUS NTAPI FakeInitializeEx(NDIS_HANDLE MiniportAdapterHandle, NDI
     PNDIS6_ADAPTER_EXT AdapterExt = NDIS6_EXT((PLOGICAL_ADAPTER)MiniportAdapterHandle);
 
     (void)MiniportDriverContext; (void)MiniportInitParameters;
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && !AdapterExt->GeneralAttrsValid && AdapterExt->MiniportAdapterContext == NULL);
+    Step('i');
+    if (InitializeStatus != NDIS_STATUS_SUCCESS)
+        return InitializeStatus;
     AdapterExt->MiniportAdapterContext = MINIPORT_CONTEXT;
     AdapterExt->GeneralAttrsValid = TRUE;
+    HOST_CHECK_MSG(!AdapterExt->Initialized || !Ndis6AcquireMiniport(AdapterExt), "a request reaches the miniport before it is initialized");
+    return NDIS_STATUS_SUCCESS;
+}
+
+static VOID NTAPI FakeHaltEx(NDIS_HANDLE MiniportAdapterContext, NDIS_HALT_ACTION HaltAction)
+{
+    HOST_CHECK(MiniportAdapterContext == MINIPORT_CONTEXT && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    HOST_CHECK_MSG(HaltAction == NdisHaltDevicePoweredDown, "halted for reason %d", HaltAction);
+    HOST_CHECK(Ext.PauseState == NDIS6_PAUSE_STATE_PAUSED && Ext.StackTransitionMutex.Header.SignalState <= 0);
+    HOST_CHECK_MSG(!Ndis6AcquireMiniport(&Ext), "a request reaches the miniport while it halts");
+    HOST_CHECK_MSG(!ExAcquireRundownProtection(&Ext.LegacyRequestRundown), "a legacy request reaches the miniport while it halts");
+    Step('h');
+}
+
+static NDIS_STATUS NTAPI FakePauseEx(NDIS_HANDLE MiniportAdapterContext, PNDIS_MINIPORT_PAUSE_PARAMETERS PauseParameters)
+{
+    HOST_CHECK(MiniportAdapterContext == MINIPORT_CONTEXT);
+    HOST_CHECK_MSG(PauseParameters->PauseReason == NDIS_PAUSE_NDIS_INTERNAL, "paused for reason 0x%lx", PauseParameters->PauseReason);
+    if (StopsForSleep)
+        Step('P');
+    return NDIS_STATUS_SUCCESS;
+}
+
+static NDIS_STATUS NTAPI FakeRestartEx(NDIS_HANDLE MiniportAdapterContext, PNDIS_MINIPORT_RESTART_PARAMETERS RestartParameters)
+{
+    (void)RestartParameters;
+    HOST_CHECK(MiniportAdapterContext == MINIPORT_CONTEXT);
+    if (StopsForSleep)
+        Step('r');
     return NDIS_STATUS_SUCCESS;
 }
 
@@ -176,9 +214,23 @@ NTSTATUS NTAPI PoCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
 /* The rest of the stack is empty */
 VOID MiniStopHangTimer(PLOGICAL_ADAPTER LogicalAdapter) { (void)LogicalAdapter; }
-VOID Ndis6UnbindAllProtocolsFromAdapter(PLOGICAL_ADAPTER LogicalAdapter) { (void)LogicalAdapter; }
-VOID ndisUnbindProtocolsFromAdapter(PLOGICAL_ADAPTER LogicalAdapter) { (void)LogicalAdapter; }
-VOID Ndis6DetachFiltersFromAdapter(PLOGICAL_ADAPTER LogicalAdapter) { (void)LogicalAdapter; }
+/* u and b unbind the protocols, d detaches the filters, f attaches them, B binds the protocols, all while the adapter is paused */
+static VOID StackStep(char Letter)
+{
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && Ext.PauseState == NDIS6_PAUSE_STATE_PAUSED);
+    if (!StopsForSleep || Removing)
+        return;
+    HOST_CHECK_MSG(Ndis6AcquireMiniport(&Ext), "%c: the miniport is gone", Letter);
+    Ndis6ReleaseMiniport(&Ext);
+    HOST_CHECK_MSG((Ext.ProtocolBindingsClosing != 0) == (Letter == 'u' || Letter == 'b' || Letter == 'd'), "%c: closing %ld", Letter, Ext.ProtocolBindingsClosing);
+    Step(Letter);
+}
+VOID Ndis6UnbindAllProtocolsFromAdapter(PLOGICAL_ADAPTER LogicalAdapter) { HOST_CHECK(LogicalAdapter == &Adapter); StackStep('u'); }
+VOID NTAPI ndisUnbindProtocolsFromAdapter(PLOGICAL_ADAPTER LogicalAdapter) { HOST_CHECK(LogicalAdapter == &Adapter); StackStep('b'); }
+VOID Ndis6DetachFiltersFromAdapter(PLOGICAL_ADAPTER LogicalAdapter) { HOST_CHECK(LogicalAdapter == &Adapter); StackStep('d'); }
+NDIS_STATUS Ndis6AttachFiltersToAdapter(PLOGICAL_ADAPTER LogicalAdapter) { HOST_CHECK(LogicalAdapter == &Adapter); StackStep('f'); return AttachStatus; }
+VOID Ndis6BindAllProtocolsToAdapter(PLOGICAL_ADAPTER LogicalAdapter) { HOST_CHECK(LogicalAdapter == &Adapter); StackStep('B'); }
+VOID NTAPI ndisQueueProtocolBinding(VOID) { HOST_CHECK(Ext.TxAccepting); LegacyBinds++; }
 NDIS_STATUS Ndis6PauseProtocolBindings(PLOGICAL_ADAPTER LogicalAdapter) { (void)LogicalAdapter; return NDIS_STATUS_SUCCESS; }
 VOID Ndis6RestartProtocolBindings(PLOGICAL_ADAPTER LogicalAdapter) { (void)LogicalAdapter; }
 NDIS_STATUS Ndis6PauseFilterModules(PLOGICAL_ADAPTER LogicalAdapter) { (void)LogicalAdapter; return NDIS_STATUS_SUCCESS; }
@@ -207,6 +259,14 @@ static VOID NTAPI FakeShutdownEx(NDIS_HANDLE MiniportAdapterContext, NDIS_SHUTDO
     (void)MiniportAdapterContext; (void)ShutdownAction;
 }
 
+static BOOLEAN LegacyRequestPasses(PNDIS6_ADAPTER_EXT AdapterExt)
+{
+    if (!ExAcquireRundownProtection(&AdapterExt->LegacyRequestRundown))
+        return FALSE;
+    ExReleaseRundownProtection(&AdapterExt->LegacyRequestRundown);
+    return AdapterExt->MiniportAdapterContext != NULL;
+}
+
 static VOID Reset(BOOLEAN Started)
 {
     RtlZeroMemory(&Driver, sizeof(Driver));
@@ -217,6 +277,9 @@ static VOID Reset(BOOLEAN Started)
 
     Block.Characteristics.InitializeHandlerEx = FakeInitializeEx;
     Block.Characteristics.ShutdownHandlerEx = FakeShutdownEx;
+    Block.Characteristics.HaltHandlerEx = FakeHaltEx;
+    Block.Characteristics.PauseHandler = FakePauseEx;
+    Block.Characteristics.RestartHandler = FakeRestartEx;
     Ext.Adapter = &Adapter;
     Ext.DriverBlock = &Block;
     Ext.FunctionalDeviceObject = &Fdo;
@@ -224,6 +287,8 @@ static VOID Reset(BOOLEAN Started)
     KeInitializeEvent(&Ext.TxDrainEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&Ext.PowerWorkIdleEvent, NotificationEvent, TRUE);
     Ndis6InitializeWake(&Ext);
+    ExInitializeRundownProtection(&Ext.MiniportRundown);
+    ExInitializeRundownProtection(&Ext.LegacyRequestRundown);
     KeInitializeMutex(&Ext.PauseRestartMutex, 0);
     KeInitializeMutex(&Ext.StackTransitionMutex, 0);
     InitializeListHead(&Adapter.ProtocolListHead);
@@ -242,10 +307,21 @@ static VOID Reset(BOOLEAN Started)
     RequestStatus = STATUS_PENDING;
     Queued = NULL;
     HostIrql = PASSIVE_LEVEL;
+    InitializeStatus = NDIS_STATUS_SUCCESS;
+    StopsForSleep = FALSE;
+    Removing = FALSE;
+    AttachStatus = NDIS_STATUS_SUCCESS;
+    LegacyBinds = 0;
     if (Started)
     {
         HOST_CHECK(Ndis6CallMiniportInitializeEx(&Adapter) == NDIS_STATUS_SUCCESS);
         Ext.Initialized = TRUE;
+        HOST_CHECK(Ndis6RestartDriverStack(&Adapter) == NDIS_STATUS_SUCCESS);
+        HOST_CHECK(Ndis6AcquireMiniport(&Ext));
+        Ndis6ReleaseMiniport(&Ext);
+        Ext.PmCapabilities.Header.Revision = NDIS_PM_CAPABILITIES_REVISION_2;
+        Ext.PmCapabilities.Header.Size = NDIS_SIZEOF_NDIS_PM_CAPABILITIES_REVISION_2;
+        Steps[0] = 0;
     }
 }
 
@@ -299,7 +375,8 @@ static VOID RunDeviceRequest(KIRQL Irql, NTSTATUS Result)
 
 /* One request of the system and the device request that goes with it. Order is what Windows 11 does:
  * S and D a system and a device request go to the bus, R the device request is asked for, c the system request is done,
- * q OID_PNP_QUERY_POWER, m OID_PNP_SET_POWER */
+ * q OID_PNP_QUERY_POWER, p OID_PM_PARAMETERS, m OID_PNP_SET_POWER. A miniport without NDIS_PM_CAPABILITIES gets none of them:
+ * P it is paused, h halted, i initialized, r restarted. */
 static VOID Follow(UCHAR Minor, SYSTEM_POWER_STATE System, DEVICE_POWER_STATE Expected, KIRQL Irql, NTSTATUS Result, const char *Order)
 {
     PIRP Irp = PowerIrp(Minor, SystemPowerState, System);
@@ -326,12 +403,12 @@ static VOID Follow(UCHAR Minor, SYSTEM_POWER_STATE System, DEVICE_POWER_STATE Ex
     HOST_CHECK(Ext.PowerWorkBusy == 0);
     if (Minor == IRP_MN_SET_POWER)
     {
-        HOST_CHECK(MiniportState == Expected && Ext.DevicePowerState == Expected);
+        HOST_CHECK((StopsForSleep || MiniportState == Expected) && Ext.DevicePowerState == Expected);
         HOST_CHECK_MSG(ProtocolState == Expected, "S%d: the protocols know of D%d", System - PowerSystemWorking, ProtocolState - PowerDeviceD0);
     }
     else
     {
-        HOST_CHECK(QueriedState == Expected && MiniportCalls == 0 && Ext.DevicePowerState == PowerDeviceD0);
+        HOST_CHECK((StopsForSleep || QueriedState == Expected) && MiniportCalls == 0 && Ext.DevicePowerState == PowerDeviceD0);
     }
     free(Irp);
 }
@@ -340,9 +417,9 @@ static VOID SleepAndWake(SYSTEM_POWER_STATE System, KIRQL Irql)
 {
     Reset(TRUE);
     Follow(IRP_MN_QUERY_POWER, System, PowerDeviceD3, Irql, STATUS_SUCCESS, "qSRDc");
-    Follow(IRP_MN_SET_POWER, System, PowerDeviceD3, Irql, STATUS_SUCCESS, "RmDSc");
+    Follow(IRP_MN_SET_POWER, System, PowerDeviceD3, Irql, STATUS_SUCCESS, "RpmDSc");
     Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, Irql, STATUS_SUCCESS, "SRcDm");
-    Follow(IRP_MN_SET_POWER, System, PowerDeviceD3, Irql, STATUS_SUCCESS, "RmDSc");
+    Follow(IRP_MN_SET_POWER, System, PowerDeviceD3, Irql, STATUS_SUCCESS, "RpmDSc");
     Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, Irql, STATUS_UNSUCCESSFUL, "SRcDm");
 }
 
@@ -389,8 +466,6 @@ static VOID Wakes(DEVICE_POWER_STATE DeviceWake)
     Reset(TRUE);
     WakeRequests = 0;
     ArmedPatterns = 0;
-    Ext.PmCapabilities.Header.Revision = NDIS_PM_CAPABILITIES_REVISION_2;
-    Ext.PmCapabilities.Header.Size = NDIS_SIZEOF_NDIS_PM_CAPABILITIES_REVISION_2;
     Ext.WakeFromMagicPacket = PowerDeviceD3;
     Ext.SleepDeviceState[PowerSystemSleeping3] = PowerDeviceD3;
     Ext.BusSystemWake = PowerSystemSleeping3;
@@ -422,6 +497,98 @@ static VOID Wakes(DEVICE_POWER_STATE DeviceWake)
     HOST_CHECK(WakeRequests == 1);
 }
 
+/* Windows 11 sends such a miniport no power request at all, but halts it and initializes it again */
+static VOID StopAndStart(SYSTEM_POWER_STATE System, KIRQL Irql)
+{
+    ULONG Round;
+
+    Reset(TRUE);
+    RtlZeroMemory(&Ext.PmCapabilities, sizeof(Ext.PmCapabilities));
+    StopsForSleep = TRUE;
+    for (Round = 0; Round < 2; Round++)
+    {
+        Follow(IRP_MN_QUERY_POWER, System, PowerDeviceD3, Irql, STATUS_SUCCESS, "SRDc");
+        HOST_CHECK(Ndis6AcquireMiniport(&Ext));
+        Ndis6ReleaseMiniport(&Ext);
+        Follow(IRP_MN_SET_POWER, System, PowerDeviceD3, Irql, STATUS_SUCCESS, "RPubdhDSc");
+        HOST_CHECK(Ext.Initialized && Ext.MiniportAdapterContext == NULL && !Ndis6AcquireMiniport(&Ext));
+        HOST_CHECK(!LegacyRequestPasses(&Ext));
+        HOST_CHECK_MSG(Ndis6RestartDriverStack(&Adapter) != NDIS_STATUS_SUCCESS && !Ext.TxAccepting, "a stopped miniport is restarted");
+        Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, Irql, STATUS_SUCCESS, "SRcDifBr");
+        HOST_CHECK(Ext.MiniportAdapterContext == MINIPORT_CONTEXT && Ext.TxAccepting && !Ext.PowerPaused);
+        HOST_CHECK(LegacyRequestPasses(&Ext));
+        HOST_CHECK_MSG(LegacyBinds == Round + 1, "older protocols bound %lu times", LegacyBinds);
+    }
+    HOST_CHECK(MiniportCalls == 0);
+}
+
+/* The miniport does not come back: nothing may reach it until the adapter is removed or started anew */
+static VOID StartFails(VOID)
+{
+    Reset(TRUE);
+    RtlZeroMemory(&Ext.PmCapabilities, sizeof(Ext.PmCapabilities));
+    StopsForSleep = TRUE;
+    Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "RPubdhDSc");
+    InitializeStatus = NDIS_STATUS_FAILURE;
+    ProtocolState = PowerDeviceD0;
+    Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, PASSIVE_LEVEL, STATUS_SUCCESS, "SRcDi");
+    HOST_CHECK(!Ndis6AcquireMiniport(&Ext) && !LegacyRequestPasses(&Ext) && !Ext.TxAccepting);
+    Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "RDSc");
+    InitializeStatus = NDIS_STATUS_SUCCESS;
+    Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, PASSIVE_LEVEL, STATUS_SUCCESS, "SRcDifBr");
+    HOST_CHECK(Ndis6AcquireMiniport(&Ext));
+    Ndis6ReleaseMiniport(&Ext);
+
+    Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "RPubdhDSc");
+    AttachStatus = NDIS_STATUS_RESOURCES;
+    ProtocolState = PowerDeviceD0;
+    Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, PASSIVE_LEVEL, STATUS_SUCCESS, "SRcDif");
+    HOST_CHECK(!Ext.TxAccepting);
+    Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "RubdhDSc");
+    AttachStatus = NDIS_STATUS_SUCCESS;
+    Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, PASSIVE_LEVEL, STATUS_SUCCESS, "SRcDifBr");
+}
+
+/* A Wi-Fi driver says what it can do in its own way: it keeps running, hears of the power states, and is never armed */
+static VOID WifiSleeps(BOOLEAN Wdi)
+{
+    Reset(TRUE);
+    RtlZeroMemory(&Ext.PmCapabilities, sizeof(Ext.PmCapabilities));
+    Block.IsWdi = Wdi;
+    Block.IsLwm = !Wdi;
+    HOST_CHECK(!Ndis6StopsForSleep(&Ext));
+    Ext.SleepDeviceState[PowerSystemSleeping3] = PowerDeviceD3;
+    Ext.BusSystemWake = PowerSystemSleeping3;
+    Ext.BusDeviceWake = PowerDeviceD3;
+    Ndis6ApplyWakePolicy(&Ext);
+    HOST_CHECK(!Ext.WakePossible && !Ext.WakeEnabled);
+    WakeRequests = 0;
+    Ndis6StartWake(&Ext);
+    HOST_CHECK_MSG(Steps[0] == 0, "armed with %s", Steps);
+    Follow(IRP_MN_QUERY_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "qSRDc");
+    Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "RmDSc");
+    Follow(IRP_MN_SET_POWER, PowerSystemWorking, PowerDeviceD0, PASSIVE_LEVEL, STATUS_SUCCESS, "SRcDm");
+    HOST_CHECK(WakeRequests == 0 && Ext.TxAccepting && Ext.MiniportAdapterContext == MINIPORT_CONTEXT);
+}
+
+/* An adapter that is removed while it sleeps was halted already, and a new start opens it again */
+static VOID RemovedAsleep(VOID)
+{
+    Reset(TRUE);
+    RtlZeroMemory(&Ext.PmCapabilities, sizeof(Ext.PmCapabilities));
+    StopsForSleep = TRUE;
+    Follow(IRP_MN_SET_POWER, PowerSystemSleeping3, PowerDeviceD3, PASSIVE_LEVEL, STATUS_SUCCESS, "RPubdhDSc");
+    Steps[0] = 0;
+    Removing = TRUE;
+    Ndis6CallMiniportHaltEx(&Adapter, NdisHaltDeviceDisabled);
+    HOST_CHECK_MSG(Steps[0] == 0, "halted again: %s", Steps);
+    Ext.Initialized = FALSE;
+    HOST_CHECK(Ndis6CallMiniportInitializeEx(&Adapter) == NDIS_STATUS_SUCCESS);
+    Ext.Initialized = TRUE;
+    HOST_CHECK(Ndis6AcquireMiniport(&Ext) && LegacyRequestPasses(&Ext));
+    Ndis6ReleaseMiniport(&Ext);
+}
+
 int main(void)
 {
     SYSTEM_POWER_STATE System;
@@ -430,6 +597,8 @@ int main(void)
     {
         SleepAndWake(System, PASSIVE_LEVEL);
         SleepAndWake(System, DISPATCH_LEVEL);
+        StopAndStart(System, PASSIVE_LEVEL);
+        StopAndStart(System, DISPATCH_LEVEL);
     }
 
     Reset(TRUE);
@@ -449,10 +618,14 @@ int main(void)
     GoesDown(IRP_MN_QUERY_POWER, PowerSystemSleeping3, 0, STATUS_DEVICE_NOT_READY);
     Reset(TRUE);
     GoesDown(IRP_MN_QUERY_POWER, PowerSystemWorking, 0, STATUS_SUCCESS);
-    Wakes(PowerDeviceD3);
-    Wakes(PowerDeviceD2);
+    StartFails();
+    RemovedAsleep();
+    WifiSleeps(TRUE);
+    WifiSleeps(FALSE);
     WorkerFinishesFirst(FALSE);
     WorkerFinishesFirst(TRUE);
+    Wakes(PowerDeviceD3);
+    Wakes(PowerDeviceD2);
     Reset(FALSE);
     GoesDown(IRP_MN_SET_POWER, PowerSystemSleeping3, 0, STATUS_SUCCESS);
     Reset(FALSE);
