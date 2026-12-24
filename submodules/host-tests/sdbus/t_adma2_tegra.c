@@ -113,6 +113,11 @@ static BOOLEAN SdBusDeviceMatchesAnyId(PDEVICE_OBJECT Pdo, const PCWSTR *Ids, UL
     return FALSE;
 }
 
+static BOOLEAN SdBusDeviceMatchesAnyExactId(PDEVICE_OBJECT Pdo, const PCWSTR *Ids, ULONG Count)
+{
+    return SdBusDeviceMatchesAnyId(Pdo, Ids, Count);
+}
+
 static NTSTATUS IoGetDeviceProperty(PDEVICE_OBJECT Pdo, int Property, ULONG Size, GUID *Buffer, PULONG Length)
 {
     (void)Pdo; (void)Property; (void)Size; (void)Buffer; (void)Length;
