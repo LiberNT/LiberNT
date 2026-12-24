@@ -15,6 +15,7 @@
 
 #define HV_XSTATE_X87 1
 #define HV_XSTATE_SSE 2
+#define HV_XSTATE_PACKED (1ULL << 63)
 
 static
 int
@@ -419,92 +420,6 @@ HvpSetRegister(
     }
 }
 
-NTSTATUS
-HvpGetState(
-    struct vcpu *vcpu,
-    WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type,
-    PVOID Buffer,
-    ULONG Length,
-    PULONG Written)
-{
-    switch (Type)
-    {
-        case WHvVirtualProcessorStateTypeInterruptControllerState2:
-            *Written = PAGE_SIZE;
-            if (Length < PAGE_SIZE)
-                return STATUS_BUFFER_TOO_SMALL;
-            if (!vcpu->vm->LocalApic)
-                return STATUS_INVALID_DEVICE_REQUEST;
-            HvpGetLocalApicState(vcpu, Buffer);
-            return STATUS_SUCCESS;
-
-        case WHvVirtualProcessorStateTypeXsaveState:
-            *Written = HvpXsaveSize();
-            if (Length < *Written)
-                return STATUS_BUFFER_TOO_SMALL;
-            RtlCopyMemory(Buffer, vcpu->GuestFpu, *Written);
-            return STATUS_SUCCESS;
-
-        default:
-            return STATUS_NOT_SUPPORTED;
-    }
-}
-
-NTSTATUS
-HvpSetState2(
-    struct vcpu *vcpu,
-    WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type,
-    const VOID *Buffer,
-    ULONG Length)
-{
-    const XSAVE_AREA *Area = Buffer;
-
-    switch (Type)
-    {
-        case WHvVirtualProcessorStateTypeInterruptControllerState2:
-            if (Length < PAGE_SIZE)
-                return STATUS_INVALID_PARAMETER;
-            if (!vcpu->vm->LocalApic)
-                return STATUS_INVALID_DEVICE_REQUEST;
-            HvpSetLocalApicState(vcpu, Buffer);
-            return STATUS_SUCCESS;
-
-        case WHvVirtualProcessorStateTypeXsaveState:
-            /* XRSTOR faults on any of these, and it runs in the host */
-            if (Length < sizeof(XSAVE_AREA) || Length > HvpXsaveSize())
-                return STATUS_INVALID_PARAMETER;
-            if ((Area->Header.Mask & ~vmm_get_host_xcr0()) != 0 || (Area->LegacyState.MxCsr & 0xFFFF0000) != 0)
-                return STATUS_INVALID_PARAMETER;
-            if (Area->Header.CompactionMask != 0)
-                return STATUS_INVALID_PARAMETER;
-            RtlZeroMemory(vcpu->GuestFpu, HvpXsaveSize());
-            RtlCopyMemory(vcpu->GuestFpu, Buffer, Length);
-            RtlZeroMemory(&((PXSAVE_AREA)vcpu->GuestFpu)->Header.Reserved2, sizeof(Area->Header.Reserved2));
-            return STATUS_SUCCESS;
-
-        default:
-            return STATUS_NOT_SUPPORTED;
-    }
-}
-
-bool
-HvpCpuidExits(
-    struct vcpu *vcpu,
-    uint32_t leaf)
-{
-    struct vm *vm = vcpu->vm;
-    ULONG Index;
-
-    if ((vm->ExtendedVmExits & 1) == 0)
-        return false;
-    for (Index = 0; Index < vm->CpuidExitCount; Index++)
-    {
-        if (vm->CpuidExits[Index] == leaf)
-            return true;
-    }
-    return false;
-}
-
 /* Size of the XSAVE area for these components, in the standard or the compacted format (Intel SDM volume 1, 13.4) */
 static
 ULONG
@@ -530,6 +445,169 @@ HvpXsaveAreaSize(
         Size += Component[0];
     }
     return Size;
+}
+
+/* The components that a guest's state has a place for; the first two are in the area that every processor has */
+static
+ULONG64
+HvpStateComponents(VOID)
+{
+    return vmm_get_host_xcr0() | HV_XSTATE_X87 | HV_XSTATE_SSE;
+}
+
+/* Copies the components that are present between the packed form of the interface and the standard one of the processor */
+static
+VOID
+HvpCopyComponents(
+    _Inout_ PUCHAR Packed,
+    _Inout_ PUCHAR Standard,
+    _In_ ULONG64 Components,
+    _In_ ULONG64 Present,
+    _In_ BOOLEAN Pack)
+{
+    ULONG Offset = sizeof(XSAVE_AREA), Index;
+    uint32_t Component[4];
+
+    ASSERT((Present & ~Components) == 0);
+    ASSERT((Present & ~HvpStateComponents()) == 0);
+    for (Index = 2; Index < 63; Index++)
+    {
+        if ((Components & (1ULL << Index)) == 0)
+            continue;
+        cpuid_count(0xD, Index, Component);
+        if (Component[2] & 2)
+            Offset = ROUND_UP(Offset, 64);
+        if (Present & (1ULL << Index))
+        {
+            ASSERT(Component[1] >= sizeof(XSAVE_AREA));
+            ASSERT(Component[0] + Component[1] <= HvpXsaveSize());
+            if (Pack)
+                RtlCopyMemory(Packed + Offset, Standard + Component[1], Component[0]);
+            else
+                RtlCopyMemory(Standard + Component[1], Packed + Offset, Component[0]);
+        }
+        Offset += Component[0];
+    }
+}
+
+static
+NTSTATUS
+HvpGetExtendedState(
+    _In_ struct vcpu *vcpu,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG Written)
+{
+    ULONG64 Components = HvpStateComponents();
+    PXSAVE_AREA Area = vcpu->GuestFpu, Packed = Buffer;
+
+    *Written = HvpXsaveAreaSize(Components, TRUE);
+    if (Length < *Written)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    RtlZeroMemory(Buffer, *Written);
+    Packed->LegacyState = Area->LegacyState;
+    Packed->Header.Mask = Area->Header.Mask;
+    Packed->Header.CompactionMask = Components | HV_XSTATE_PACKED;
+    HvpCopyComponents(Buffer, vcpu->GuestFpu, Components, Area->Header.Mask, TRUE);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+HvpSetExtendedState(
+    _Inout_ struct vcpu *vcpu,
+    _In_reads_bytes_(Length) const VOID *Buffer,
+    _In_ ULONG Length)
+{
+    const XSAVE_AREA *Packed = Buffer;
+    PXSAVE_AREA Area = vcpu->GuestFpu;
+    ULONG64 Components;
+
+    if (Length < sizeof(XSAVE_AREA))
+        return STATUS_INVALID_PARAMETER;
+    Components = Packed->Header.CompactionMask & ~HV_XSTATE_PACKED;
+    if ((Packed->Header.CompactionMask & HV_XSTATE_PACKED) == 0 || Length < HvpXsaveAreaSize(Components, TRUE))
+        return STATUS_INVALID_PARAMETER;
+    /* XRSTOR faults on any of these, and it runs in the host */
+    if ((Packed->Header.Mask & ~(Components & HvpStateComponents())) != 0 || (Packed->LegacyState.MxCsr & 0xFFFF0000) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    RtlZeroMemory(Area, max(HvpXsaveSize(), sizeof(XSAVE_AREA)));
+    Area->LegacyState = Packed->LegacyState;
+    Area->Header.Mask = Packed->Header.Mask;
+    HvpCopyComponents((PUCHAR)Buffer, vcpu->GuestFpu, Components, Packed->Header.Mask, FALSE);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+HvpGetState(
+    struct vcpu *vcpu,
+    WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type,
+    PVOID Buffer,
+    ULONG Length,
+    PULONG Written)
+{
+    switch (Type)
+    {
+        case WHvVirtualProcessorStateTypeInterruptControllerState2:
+            *Written = PAGE_SIZE;
+            if (Length < PAGE_SIZE)
+                return STATUS_BUFFER_TOO_SMALL;
+            if (!vcpu->vm->LocalApic)
+                return STATUS_INVALID_DEVICE_REQUEST;
+            HvpGetLocalApicState(vcpu, Buffer);
+            return STATUS_SUCCESS;
+
+        case WHvVirtualProcessorStateTypeXsaveState:
+            return HvpGetExtendedState(vcpu, Buffer, Length, Written);
+
+        default:
+            return STATUS_NOT_SUPPORTED;
+    }
+}
+
+NTSTATUS
+HvpSetState2(
+    struct vcpu *vcpu,
+    WHV_VIRTUAL_PROCESSOR_STATE_TYPE Type,
+    const VOID *Buffer,
+    ULONG Length)
+{
+    switch (Type)
+    {
+        case WHvVirtualProcessorStateTypeInterruptControllerState2:
+            if (Length < PAGE_SIZE)
+                return STATUS_INVALID_PARAMETER;
+            if (!vcpu->vm->LocalApic)
+                return STATUS_INVALID_DEVICE_REQUEST;
+            HvpSetLocalApicState(vcpu, Buffer);
+            return STATUS_SUCCESS;
+
+        case WHvVirtualProcessorStateTypeXsaveState:
+            return HvpSetExtendedState(vcpu, Buffer, Length);
+
+        default:
+            return STATUS_NOT_SUPPORTED;
+    }
+}
+
+bool
+HvpCpuidExits(
+    struct vcpu *vcpu,
+    uint32_t leaf)
+{
+    struct vm *vm = vcpu->vm;
+    ULONG Index;
+
+    if ((vm->ExtendedVmExits & 1) == 0)
+        return false;
+    for (Index = 0; Index < vm->CpuidExitCount; Index++)
+    {
+        if (vm->CpuidExits[Index] == leaf)
+            return true;
+    }
+    return false;
 }
 
 /* What a guest gets when the owner of the virtual machine has no opinion of its own */
