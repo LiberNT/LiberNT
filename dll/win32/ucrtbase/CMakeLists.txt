@@ -62,6 +62,12 @@ set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
 set_source_files_properties(complex.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 
 if(ARCH STREQUAL "i386")
+    target_sources(ucrtbase PRIVATE i386/scalb.c)
+else()
+    target_sources(ucrtbase PRIVATE scalb.c)
+endif()
+
+if(ARCH STREQUAL "i386")
     set(fp_strict_options "-ffp-contract=off;-msse2;-mfpmath=sse")
 else()
     set(fp_strict_options "-ffp-contract=off")

@@ -271,9 +271,38 @@ TestDownloadedReportedBeforeInstall(VOID)
     FixtureEnd(&Fixture, Queue);
 }
 
+static VOID
+TestRequirement(VOID)
+{
+    RUN_FIXTURE Fixture = { 0 };
+    PPKGQ_QUEUE Queue;
+    ULONG Index, Position[ITEMS];
+
+    Fixture.FailDownload = Fixture.CancelAtDownload = Fixture.WaitForPeer = Fixture.InstallLast = (ULONG)-1;
+    Fixture.HoldDownloaded = Fixture.WaitForHold = Fixture.ReleaseOnInstalling = (ULONG)-1;
+    Queue = FixtureStart(&Fixture, NULL);
+    ok(Queue != NULL, "PkgqCreate failed\n");
+    if (!Queue)
+        return;
+    ok(PkgqRequire(Queue, 0, ITEMS - 1), "item 0 could not require the last item\n");
+    ok(!PkgqRequire(Queue, ITEMS - 1, 0), "a cycle was allowed\n");
+    ok(PkgqRun(Queue) == ERROR_SUCCESS, "PkgqRun failed\n");
+    ok(Fixture.InstallCount == ITEMS, "%lu installs\n", Fixture.InstallCount);
+    for (Index = 0; Index < ITEMS; Index++)
+        Position[Index] = ITEMS;
+    for (Index = 0; Index < Fixture.InstallCount && Index < ITEMS; Index++)
+        Position[Fixture.InstallOrder[Index]] = Index;
+    ok(Position[ITEMS - 1] < Position[0], "item 0 installed at %lu, before the item it requires at %lu\n",
+       Position[0], Position[ITEMS - 1]);
+    for (Index = 0; Index < ITEMS; Index++)
+        ok(PkgqGetState(Queue, Index) == PkgqInstalled, "item %lu state %d\n", Index, PkgqGetState(Queue, Index));
+    FixtureEnd(&Fixture, Queue);
+}
+
 START_TEST(PkgqRun)
 {
     TestPipeline();
     TestCancelDuringDownload();
     TestDownloadedReportedBeforeInstall();
+    TestRequirement();
 }

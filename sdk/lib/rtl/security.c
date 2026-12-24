@@ -700,6 +700,7 @@ Done:
 typedef struct _RTL_SECURITY_CONVERSION_ACE
 {
     PACE_HEADER Ace;
+    ACCESS_MASK Mask;
     ACCESS_MASK InheritedMask;
     BOOLEAN Inherited;
 } RTL_SECURITY_CONVERSION_ACE;
@@ -815,6 +816,9 @@ RtlpSecurityConvertAcl(PACL Current, PACL Parent, BOOLEAN Container,
         if (!NT_SUCCESS(Status)) goto Done;
         Status = RtlpSecurityAceView(Entries[Index].Ace, &View);
         if (!NT_SUCCESS(Status)) goto Done;
+        Entries[Index].Mask = ((PACCESS_ALLOWED_ACE)Entries[Index].Ace)->Mask;
+        if (View.MapMask && !(Entries[Index].Ace->AceFlags & INHERIT_ONLY_ACE))
+            RtlMapGenericMask(&Entries[Index].Mask, Mapping);
     }
     if (!*Protected && ParentAcl)
     {
@@ -822,7 +826,7 @@ RtlpSecurityConvertAcl(PACL Current, PACL Parent, BOOLEAN Container,
         {
             Status = RtlpSecurityAceView(Entries[Index].Ace, &View);
             if (!NT_SUCCESS(Status)) goto Done;
-            Mask = ((PACCESS_ALLOWED_ACE)Entries[Index].Ace)->Mask;
+            Mask = Entries[Index].Mask;
             ParentMask = 0;
             for (Other = 0; Other < ParentAcl->AceCount; ++Other)
             {
@@ -833,26 +837,14 @@ RtlpSecurityConvertAcl(PACL Current, PACL Parent, BOOLEAN Container,
                 if (!Mask && !((PACCESS_ALLOWED_ACE)ParentAce)->Mask)
                     Entries[Index].Inherited = TRUE;
             }
-            if (ParentMask && View.MapMask &&
-                !(Entries[Index].Ace->AceFlags & INHERIT_ONLY_ACE) &&
-                (Mask & (GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | GENERIC_ALL)))
-            {
-                Status = STATUS_NOT_IMPLEMENTED;
-                goto Done;
-            }
             CurrentMask = 0;
             for (Other = 0; Other < Current->AceCount; ++Other)
                 if (RtlpSecuritySameAceSubject(Entries[Index].Ace, Entries[Other].Ace))
-                    CurrentMask |= ((PACCESS_ALLOWED_ACE)Entries[Other].Ace)->Mask;
+                    CurrentMask |= Entries[Other].Mask;
             if ((ParentMask & CurrentMask) && (ParentMask & ~CurrentMask))
             {
                 *Protected = TRUE;
                 break;
-            }
-            if ((Mask & ParentMask) && (Mask & ~ParentMask))
-            {
-                Status = STATUS_NOT_IMPLEMENTED;
-                goto Done;
             }
             if (!(ParentMask & ~CurrentMask))
             {
@@ -874,7 +866,7 @@ RtlpSecurityConvertAcl(PACL Current, PACL Parent, BOOLEAN Container,
             CurrentMask = 0;
             for (Index = 0; Index < Current->AceCount; ++Index)
                 if (RtlpSecuritySameAceSubject(Entries[Index].Ace, ParentAce))
-                    CurrentMask |= ((PACCESS_ALLOWED_ACE)Entries[Index].Ace)->Mask;
+                    CurrentMask |= Entries[Index].Mask;
             if (((PACCESS_ALLOWED_ACE)ParentAce)->Mask & ~CurrentMask)
                 *Protected = TRUE;
         }
@@ -885,8 +877,7 @@ RtlpSecurityConvertAcl(PACL Current, PACL Parent, BOOLEAN Container,
             if (!AccessKind) continue;
             for (Other = Index + 1; Other < Current->AceCount; ++Other)
             {
-                Mask = ((PACCESS_ALLOWED_ACE)Entries[Other].Ace)->Mask;
-                if ((Mask & ~Entries[Other].InheritedMask) &&
+                if ((Entries[Other].Mask & ~Entries[Other].InheritedMask) &&
                     RtlpSecurityAceAccessKind(Entries[Other].Ace) == -AccessKind)
                 {
                     *Protected = TRUE;
@@ -916,7 +907,7 @@ RtlpSecurityConvertAcl(PACL Current, PACL Parent, BOOLEAN Container,
                         if (!Entries[Other].Inherited ||
                             !RtlpSecuritySameAceSubject(Entries[Other].Ace, ParentAce)) continue;
                         if ((Mask & Entries[Other].InheritedMask) ||
-                            (!Mask && !((PACCESS_ALLOWED_ACE)Entries[Other].Ace)->Mask))
+                            (!Mask && !Entries[Other].Mask))
                         {
                             EmitInherited = TRUE;
                             break;
@@ -929,7 +920,7 @@ RtlpSecurityConvertAcl(PACL Current, PACL Parent, BOOLEAN Container,
                 }
                 else
                 {
-                    Mask = ((PACCESS_ALLOWED_ACE)Entries[Index].Ace)->Mask;
+                    Mask = Entries[Index].Mask;
                     if (*Protected)
                     {
                         Status = RtlpSecurityEmitAce(&Buffer, Entries[Index].Ace,
@@ -940,6 +931,8 @@ RtlpSecurityConvertAcl(PACL Current, PACL Parent, BOOLEAN Container,
                     {
                         ExplicitMask = Mask & ~Entries[Index].InheritedMask;
                         if (!ExplicitMask && (Mask || Entries[Index].Inherited)) continue;
+                        if (!Entries[Index].InheritedMask)
+                            ExplicitMask = ((PACCESS_ALLOWED_ACE)Entries[Index].Ace)->Mask;
                         Status = RtlpSecurityEmitAce(&Buffer, Entries[Index].Ace,
                                   Entries[Index].Ace->AceFlags & ~INHERITED_ACE, FALSE,
                                   Owner, Group, Mapping, &ExplicitMask);

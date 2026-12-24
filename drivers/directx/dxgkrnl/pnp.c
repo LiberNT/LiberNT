@@ -1665,35 +1665,17 @@ DxgkPnpDisableHotPlugDetection(
         DXGKRNL_WARN("DxgkPnpDisableHotPlugDetection: adapter %p failed 0x%08lX\n", Adapter, Status);
 }
 
-/*
- * DxgkpQueryBusRelations
- *
- * Called from DxgkpMiniportPnpDispatch when the PnP manager sends
- * IRP_MN_QUERY_DEVICE_RELATIONS(BusRelations) to the GPU FDO.
- *
- * This function:
- *   1. Calls DxgkDdiQueryChildRelations on the miniport to get the
- *      child device descriptor array.
- *   2. For each child device reported (TypeVideoOutput or TypeOther),
- *      creates a PDO if one does not already exist for that ChildUid.
- *   3. Builds a DEVICE_RELATIONS struct referencing all current child
- *      PDOs.
- *
- * The DEVICE_RELATIONS buffer is allocated from PagedPool and must be
- * freed by the I/O manager (as per the IRP contract).
- *
- * IRQL: PASSIVE_LEVEL
- */
+/* Creates or updates the record of every child of the adapter and lets the hot-plug worker set the displays up */
+static
 NTSTATUS
-DxgkpQueryBusRelations(
-    _In_  PDXGKRNL_ADAPTER  Adapter,
-    _Out_ PDEVICE_RELATIONS *Relations)
+DxgkpEnumerateChildren(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ LONG64 ExpectedEpoch)
 {
     PDXGK_CHILD_DESCRIPTOR     ChildRelations = NULL;
     PDXGK_CHILD_DESCRIPTOR     OldDescriptors = NULL;
     ULONG                      ChildRelationsSize;
     ULONG                      i;
-    LONG64                     ExpectedEpoch;
     KIRQL                      OldIrql;
     NTSTATUS                   Status;
     BOOLEAN                    TopologyChanged = FALSE;
@@ -1701,31 +1683,16 @@ DxgkpQueryBusRelations(
     BOOLEAN                    MiniportBusy = FALSE;
 
     PAGED_CODE();
-
-    *Relations = NULL;
-
-    DXGKRNL_TRACE("DxgkpQueryBusRelations: Adapter %p NumberOfChildren=%lu\n",
-                  Adapter, Adapter->NumberOfChildren);
-
-    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
-    ExpectedEpoch = Adapter->ChildEnumerationEpoch;
-    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-    if (ExpectedEpoch == 0)
-        return STATUS_DEVICE_NOT_READY;
+    ASSERT(ExpectedEpoch != 0);
 
     if (Adapter->NumberOfChildren == 0)
     {
-        PDEVICE_RELATIONS Rel;
         PLIST_ENTRY Entry;
 
-        Rel = (PDEVICE_RELATIONS)ExAllocatePoolWithTag(PagedPool, sizeof(DEVICE_RELATIONS), TAG_DXGK_RESOURCES);
-        if (Rel == NULL)
-            return STATUS_INSUFFICIENT_RESOURCES;
         KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
         if (Adapter->ChildEnumerationEpoch != ExpectedEpoch)
         {
             KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-            ExFreePoolWithTag(Rel, TAG_DXGK_RESOURCES);
             return STATUS_RETRY;
         }
         OldDescriptors = Adapter->ChildDescriptors;
@@ -1752,8 +1719,6 @@ DxgkpQueryBusRelations(
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
         if (OldDescriptors != NULL)
             ExFreePoolWithTag(OldDescriptors, TAG_DXGK_RESOURCES);
-        Rel->Count = 0;
-        *Relations = Rel;
         if (TopologyChanged)
             (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
         return STATUS_SUCCESS;
@@ -2042,7 +2007,81 @@ DxgkpQueryBusRelations(
         (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
 
     DxgkVidPnRefreshConnectedChildEdids(Adapter);
-    Status = DxgkpEnsureChildDeviceObjects(Adapter, ExpectedEpoch);
+    return DxgkpEnsureChildDeviceObjects(Adapter, ExpectedEpoch);
+}
+
+static
+LONG64
+DxgkpReadChildEnumerationEpoch(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    LONG64 Epoch;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
+    Epoch = Adapter->ChildEnumerationEpoch;
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+    return Epoch;
+}
+
+/* The displays of a started adapter do not wait for the PnP manager, whose queue other devices can hold up */
+NTSTATUS
+DxgkPnpEnumerateStartedAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    LONG64 ExpectedEpoch;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Adapter->State != DxgkAdapterStateStarted || DXGK_CB(Adapter, DxgkDdiQueryChildRelations) == NULL)
+        return STATUS_SUCCESS;
+    ExpectedEpoch = DxgkpReadChildEnumerationEpoch(Adapter);
+    if (ExpectedEpoch == 0)
+        return STATUS_DEVICE_NOT_READY;
+    return DxgkpEnumerateChildren(Adapter, ExpectedEpoch);
+}
+
+/*
+ * DxgkpQueryBusRelations
+ *
+ * Called from DxgkpMiniportPnpDispatch when the PnP manager sends
+ * IRP_MN_QUERY_DEVICE_RELATIONS(BusRelations) to the GPU FDO.
+ *
+ * This function:
+ *   1. Calls DxgkDdiQueryChildRelations on the miniport to get the
+ *      child device descriptor array.
+ *   2. For each child device reported (TypeVideoOutput or TypeOther),
+ *      creates a PDO if one does not already exist for that ChildUid.
+ *   3. Builds a DEVICE_RELATIONS struct referencing all current child
+ *      PDOs.
+ *
+ * The DEVICE_RELATIONS buffer is allocated from PagedPool and must be
+ * freed by the I/O manager (as per the IRP contract).
+ *
+ * IRQL: PASSIVE_LEVEL
+ */
+NTSTATUS
+DxgkpQueryBusRelations(
+    _In_  PDXGKRNL_ADAPTER  Adapter,
+    _Out_ PDEVICE_RELATIONS *Relations)
+{
+    LONG64   ExpectedEpoch;
+    KIRQL    OldIrql;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Relations = NULL;
+
+    DXGKRNL_TRACE("DxgkpQueryBusRelations: Adapter %p NumberOfChildren=%lu\n",
+                  Adapter, Adapter->NumberOfChildren);
+
+    ExpectedEpoch = DxgkpReadChildEnumerationEpoch(Adapter);
+    if (ExpectedEpoch == 0)
+        return STATUS_DEVICE_NOT_READY;
+
+    Status = DxgkpEnumerateChildren(Adapter, ExpectedEpoch);
     if (!NT_SUCCESS(Status))
         return Status;
 

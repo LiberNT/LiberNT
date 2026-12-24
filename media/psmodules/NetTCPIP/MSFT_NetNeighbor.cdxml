@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ PROJECT:     LiberNT PowerShell modules
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Cmdlet definition of Get-NetNeighbor
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+<PowerShellMetadata xmlns="http://schemas.microsoft.com/cmdlets-over-objects/2009/11">
+  <Class ClassName="ROOT/StandardCimv2/MSFT_NetNeighbor" ClassVersion="1.0.0">
+    <Version>1.0.0</Version>
+    <DefaultNoun>NetNeighbor</DefaultNoun>
+    <InstanceCmdlets>
+      <GetCmdletParameters DefaultCmdletParameterSet="ByName">
+        <QueryableProperties>
+          <Property PropertyName="IPAddress">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" Position="0" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="InterfaceIndex">
+            <Type PSType="System.UInt32" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="ifIndex" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="InterfaceAlias">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="ifAlias" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="LinkLayerAddress">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="State">
+            <Type PSType="NetNeighbor.State" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="AddressFamily">
+            <Type PSType="NetNeighbor.AddressFamily" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+        </QueryableProperties>
+        <QueryOptions>
+          <Option OptionName="PolicyStore">
+            <Type PSType="System.String" />
+            <CmdletParameterMetadata IsMandatory="false" />
+          </Option>
+          <Option OptionName="IncludeAllCompartments">
+            <Type PSType="System.Management.Automation.SwitchParameter" />
+            <CmdletParameterMetadata IsMandatory="false" />
+          </Option>
+        </QueryOptions>
+      </GetCmdletParameters>
+    </InstanceCmdlets>
+  </Class>
+  <Enums>
+    <Enum EnumName="NetNeighbor.AddressFamily" UnderlyingType="System.UInt16">
+      <Value Name="IPv4" Value="2" />
+      <Value Name="IPv6" Value="23" />
+    </Enum>
+    <Enum EnumName="NetNeighbor.State" UnderlyingType="System.Byte">
+      <Value Name="Unreachable" Value="0" />
+      <Value Name="Incomplete" Value="1" />
+      <Value Name="Probe" Value="2" />
+      <Value Name="Delay" Value="3" />
+      <Value Name="Stale" Value="4" />
+      <Value Name="Reachable" Value="5" />
+      <Value Name="Permanent" Value="6" />
+    </Enum>
+    <Enum EnumName="NetNeighbor.Store" UnderlyingType="System.Byte">
+      <Value Name="PersistentStore" Value="0" />
+      <Value Name="ActiveStore" Value="1" />
+    </Enum>
+  </Enums>
+</PowerShellMetadata>

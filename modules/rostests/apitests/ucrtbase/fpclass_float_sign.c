@@ -67,6 +67,14 @@ START_TEST(fphelpers_float_sign)
         unsigned int Result;
         int Error;
 
+#if defined(_M_IX86)
+        /* Measured on Windows 11 WoW64: the 32-bit ucrtbase quiets a signaling
+           NaN input through the x87 load, setting the quiet bit of the result */
+        if ((Floats[i].Bits & 0x7f800000u) == 0x7f800000u &&
+            !(Floats[i].Bits & 0x00400000u) && (Floats[i].Bits & 0x003fffffu))
+            Expected |= 0x00400000u;
+#endif
+
         errno = 7;
         Result = FloatUnbits(_chgsignf(Input));
         Error = errno;
@@ -83,6 +91,12 @@ START_TEST(fphelpers_float_sign)
             unsigned int Expected = (Floats[i].Bits & 0x7fffffffu) | (Floats[j].Bits & 0x80000000u);
             unsigned int Result;
             int Error;
+
+#if defined(_M_IX86)
+            if ((Floats[i].Bits & 0x7f800000u) == 0x7f800000u &&
+                !(Floats[i].Bits & 0x00400000u) && (Floats[i].Bits & 0x003fffffu))
+                Expected |= 0x00400000u;
+#endif
 
             errno = 7;
             Result = FloatUnbits(_copysignf(Input, Sign));

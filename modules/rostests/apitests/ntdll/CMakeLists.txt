@@ -101,6 +101,7 @@ list(APPEND SOURCE
     LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsVector.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
@@ -347,6 +348,8 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessAccess.c
+    SystemProcessCounters.c
     SystemProcessProtection.c
     SystemProcessExtension.c
     SystemProcessNames.c

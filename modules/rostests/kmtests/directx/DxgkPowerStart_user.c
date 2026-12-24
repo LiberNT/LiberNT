@@ -12,6 +12,9 @@
 #include <setupapi.h>
 #include <cfgmgr32.h>
 #include <d3dkmthk.h>
+#define COBJMACROS
+#include <initguid.h>
+#include <dxgi1_2.h>
 #include "DxgkPowerStart.h"
 
 static const GUID TestClass = {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
@@ -344,7 +347,124 @@ static VOID TestDriverCapsRestart(DEVINST Adapter)
     TestDriverCapsQueries(Adapter);
 }
 
-START_TEST(DxgkDriverCapsOnce)
+typedef HRESULT (WINAPI *PFN_CREATE_FACTORY)(REFIID, void **);
+
+static VOID QueryAdapterType(PFN_QUERY_ADAPTER_INFO QueryAdapterInfo, D3DKMT_HANDLE Adapter,
+                             KMTQUERYADAPTERINFOTYPE Type, D3DKMT_ADAPTERTYPE *AdapterType)
+{
+    D3DKMT_QUERYADAPTERINFO Query;
+
+    RtlZeroMemory(AdapterType, sizeof(*AdapterType));
+    RtlZeroMemory(&Query, sizeof(Query));
+    Query.hAdapter = Adapter;
+    Query.Type = Type;
+    Query.pPrivateDriverData = AdapterType;
+    Query.PrivateDriverDataSize = sizeof(*AdapterType);
+    ok_eq_hex(QueryAdapterInfo(&Query), STATUS_SUCCESS);
+}
+
+/* DXGI lists the display with the identity of the basic renderer, ahead of the renderer itself */
+static VOID TestDisplayOnlyDxgi(const LUID *Display)
+{
+    UINT Index, DisplayIndex = MAXUINT, RenderIndex = MAXUINT;
+    PFN_CREATE_FACTORY CreateFactory;
+    IDXGIFactory1 *Factory = NULL;
+    DXGI_ADAPTER_DESC1 Desc;
+    IDXGIAdapter1 *Adapter;
+    IDXGIOutput *Output;
+    HMODULE Dxgi;
+    HRESULT Result;
+
+    Dxgi = LoadLibraryW(L"dxgi.dll");
+    ok(Dxgi != NULL, "Loading dxgi failed: %lu\n", GetLastError());
+    if (!Dxgi)
+        return;
+    CreateFactory = (PFN_CREATE_FACTORY)GetProcAddress(Dxgi, "CreateDXGIFactory1");
+    Result = CreateFactory ? CreateFactory(&IID_IDXGIFactory1, (void **)&Factory) : E_NOINTERFACE;
+    ok_eq_hex(Result, S_OK);
+    for (Index = 0; Factory && IDXGIFactory1_EnumAdapters1(Factory, Index, &Adapter) == S_OK; ++Index)
+    {
+        Result = IDXGIAdapter1_GetDesc1(Adapter, &Desc);
+        ok_eq_hex(Result, S_OK);
+        trace("DXGI adapter %u: LUID %08lx:%08lx, %04x:%04x, flags %x\n", Index, Desc.AdapterLuid.HighPart,
+              Desc.AdapterLuid.LowPart, Desc.VendorId, Desc.DeviceId, Desc.Flags);
+        if (RtlEqualMemory(&Desc.AdapterLuid, Display, sizeof(*Display)))
+        {
+            DisplayIndex = Index;
+            ok_eq_hex(Desc.VendorId, 0x1414U);
+            ok_eq_hex(Desc.DeviceId, 0x8cU);
+            ok_eq_hex(Desc.Flags, 0U);
+        }
+        else if (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+        {
+            RenderIndex = Index;
+            Output = NULL;
+            Result = IDXGIAdapter1_EnumOutputs(Adapter, 0, &Output);
+            ok_eq_hex(Result, DXGI_ERROR_NOT_FOUND);
+            if (Output)
+                IDXGIOutput_Release(Output);
+        }
+        IDXGIAdapter1_Release(Adapter);
+    }
+    ok(DisplayIndex != MAXUINT, "DXGI does not list the display-only adapter\n");
+    ok(RenderIndex != MAXUINT, "DXGI does not list the basic renderer\n");
+    ok(DisplayIndex < RenderIndex, "The display is adapter %u, the renderer adapter %u\n", DisplayIndex, RenderIndex);
+    if (Factory)
+        IDXGIFactory1_Release(Factory);
+    FreeLibrary(Dxgi);
+}
+
+static VOID TestDisplayOnlyRender(DEVINST Device)
+{
+    HMODULE Gdi = LoadLibraryW(L"win32u.dll");
+    PFN_OPEN_ADAPTER OpenAdapter;
+    PFN_QUERY_ADAPTER_INFO QueryAdapterInfo;
+    PFN_CLOSE_ADAPTER CloseAdapter;
+    D3DKMT_OPENADAPTERFROMDEVICENAME Open;
+    D3DKMT_CLOSEADAPTER Close;
+    D3DKMT_ADAPTERTYPE Type;
+    PWSTR Interface;
+    NTSTATUS Status;
+
+    ok(Gdi != NULL, "Loading win32u failed: %lu\n", GetLastError());
+    if (!Gdi)
+        return;
+    OpenAdapter = (PFN_OPEN_ADAPTER)GetProcAddress(Gdi, "NtGdiDdDDIOpenAdapterFromDeviceName");
+    QueryAdapterInfo = (PFN_QUERY_ADAPTER_INFO)GetProcAddress(Gdi, "NtGdiDdDDIQueryAdapterInfo");
+    CloseAdapter = (PFN_CLOSE_ADAPTER)GetProcAddress(Gdi, "NtGdiDdDDICloseAdapter");
+    ok(OpenAdapter && QueryAdapterInfo && CloseAdapter, "win32u lacks the adapter functions\n");
+    Interface = GetAdapterInterface(Device, &DisplayArrivalInterface);
+    if (OpenAdapter && QueryAdapterInfo && CloseAdapter && Interface)
+    {
+        RtlZeroMemory(&Open, sizeof(Open));
+        Open.pDeviceName = Interface;
+        Status = OpenAdapter(&Open);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            QueryAdapterType(QueryAdapterInfo, Open.hAdapter, KMTQAITYPE_ADAPTERTYPE, &Type);
+            ok(Type.DisplaySupported && !Type.RenderSupported, "Display-only adapter type %x\n", Type.Value);
+            QueryAdapterType(QueryAdapterInfo, Open.hAdapter, KMTQAITYPE_ADAPTERTYPE_RENDER, &Type);
+            ok(Type.RenderSupported && Type.SoftwareDevice, "Type of the adapter that renders for it %x\n", Type.Value);
+            TestDisplayOnlyDxgi(&Open.AdapterLuid);
+            Close.hAdapter = Open.hAdapter;
+            ok_eq_hex(CloseAdapter(&Close), STATUS_SUCCESS);
+        }
+    }
+    if (Interface)
+        HeapFree(GetProcessHeap(), 0, Interface);
+    FreeLibrary(Gdi);
+}
+
+typedef VOID (*PFN_ADAPTER_TEST)(DEVINST Adapter);
+
+static VOID TestDriverCaps(DEVINST Adapter)
+{
+    TestDriverCapsQueries(Adapter);
+    TestDriverCapsRestart(Adapter);
+}
+
+static VOID RunOnAdapter(PFN_ADAPTER_TEST Test)
 {
     static SP_DEVINFO_DATA Device;
     static REMOVE_CONTEXT Remove;
@@ -365,8 +485,7 @@ START_TEST(DxgkDriverCapsOnce)
         if (BindAndStart(Devices, &Device))
         {
             CheckStarted(Device.DevInst);
-            TestDriverCapsQueries(Device.DevInst);
-            TestDriverCapsRestart(Device.DevInst);
+            Test(Device.DevInst);
         }
         Remove.Devices = Devices;
         Remove.Device = &Device;
@@ -376,6 +495,16 @@ START_TEST(DxgkDriverCapsOnce)
         SetupDiDestroyDeviceInfoList(Devices);
     DeleteMiniportService(Manager);
     CloseServiceHandle(Manager);
+}
+
+START_TEST(DxgkDriverCapsOnce)
+{
+    RunOnAdapter(TestDriverCaps);
+}
+
+START_TEST(DxgkDisplayOnlyRender)
+{
+    RunOnAdapter(TestDisplayOnlyRender);
 }
 
 START_TEST(DxgkPowerStart)

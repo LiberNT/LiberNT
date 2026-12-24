@@ -54,6 +54,7 @@ add_executable(dxgi_apitest
     umd_version.cpp
     software_adapter.cpp
     render_only.cpp
+    render_stop.cpp
     first_adapter.cpp
     adapter_topology.cpp
     swapchain_upload.cpp
@@ -66,5 +67,5 @@ add_executable(dxgi_apitest
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)
 set_module_type(dxgi_apitest win32cui)
-add_importlibs(dxgi_apitest user32 gdi32 advapi32 cfgmgr32 msvcrt kernel32)
+add_importlibs(dxgi_apitest user32 gdi32 advapi32 setupapi cfgmgr32 msvcrt kernel32)
 add_rostests_file(TARGET dxgi_apitest)

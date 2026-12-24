@@ -478,6 +478,8 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
         Window->LayerFlags |= DWM_WINDOW_FRAME_ALPHA;
         if (Window->ChromeFlags & DWM_CHROME_THEMED)
             Window->ChromeFlags |= DWM_CHROME_DWM_FRAME;
+        if (IntCompositionFrameProperty(Wnd, AtomDwmOpaqueFramePaint) != 0)
+            Window->ChromeFlags |= DWM_CHROME_OPAQUE_PAINT;
         Window->BackdropNcExtend = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtend);
         Window->BackdropNcExtendLeft = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendLeft);
         Window->BackdropNcExtendRight = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendRight);
@@ -495,6 +497,7 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
 static ATOM *const g_ComposedAtoms[] =
 {
     &AtomDwmFrameAlpha,
+    &AtomDwmOpaqueFramePaint,
     &AtomDwmBackdropNcExtend,
     &AtomDwmBackdropNcExtendLeft,
     &AtomDwmBackdropNcExtendRight,
@@ -5118,13 +5121,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             }
             else
             {
-                if (!ResizeOnly && (Frame->ClientY != 0 ||
+                UserGetWindowBorders(w, w->style, w->ExStyle, &Border, FALSE);
+                if (!ResizeOnly && (Frame->ClientY > ((w->style & WS_CAPTION) == WS_CAPTION ? Border.cy : 0) ||
                                     (IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID)))
                 {
                     Frame->ChromeFlags |= DWM_CHROME_KEEP_RESIZE_BORDERS;
                 }
 
-                UserGetWindowBorders(w, w->style, w->ExStyle, &Border, FALSE);
                 Frame->ResizeBorderLeft = max(0, min(Border.cx, Frame->ClientX) - EdgeX);
                 Frame->ResizeBorderRight = max(0, min(Border.cx, Frame->cx - Frame->ClientX - Frame->ClientWidth) - EdgeX);
                 Frame->ResizeBorderBottom = max(0, min(Border.cy, Frame->cy - Frame->ClientY - Frame->ClientHeight) - EdgeY);

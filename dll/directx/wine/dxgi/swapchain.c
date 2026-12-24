@@ -2843,6 +2843,18 @@ static HRESULT d3d12_swapchain_create_vulkan_swapchain(struct d3d12_swapchain *s
         return hresult_from_vk_result(vr);
     }
 
+#ifdef __LIBERNT__
+    /* Vulkan has no swapchain for a surface without an area. */
+    if (!surface_caps.maxImageExtent.width || !surface_caps.maxImageExtent.height)
+    {
+        vk_funcs->p_vkDestroySwapchainKHR(vk_device, swapchain->vk_swapchain, NULL);
+        swapchain->vk_swapchain = VK_NULL_HANDLE;
+        swapchain->buffer_count = 0;
+        swapchain->vk_image_index = INVALID_VK_IMAGE_INDEX;
+        return S_OK;
+    }
+
+#endif
     image_count = swapchain->backend_desc.BufferCount;
     image_count = max(image_count, surface_caps.minImageCount);
     if (surface_caps.maxImageCount)
@@ -2951,6 +2963,11 @@ static HRESULT d3d12_swapchain_create_vulkan_resources(struct d3d12_swapchain *s
     if (FAILED(hr = d3d12_swapchain_create_vulkan_swapchain(swapchain)))
         return hr;
 
+#ifdef __LIBERNT__
+    if (!swapchain->vk_swapchain)
+        return S_OK;
+
+#endif
     return d3d12_swapchain_create_command_buffers(swapchain);
 }
 
@@ -3227,6 +3244,19 @@ static VkResult d3d12_swapchain_queue_present(struct d3d12_swapchain *swapchain,
     VkResult vr;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    /* TODO: Pace the frames of a surface without an area to the sync interval. */
+    if (!swapchain->vk_swapchain)
+    {
+        if (FAILED(hr = ID3D12Fence_SetEventOnCompletion(swapchain->present_fence, frame_number + 1, NULL)))
+        {
+            ERR("Failed to wait for present event, hr %#lx.\n", hr);
+            return VK_ERROR_UNKNOWN;
+        }
+        return VK_SUCCESS;
+    }
+
+#endif
     if (swapchain->vk_image_index == INVALID_VK_IMAGE_INDEX)
     {
         if ((vr = d3d12_swapchain_acquire_next_vulkan_image(swapchain)) < 0)
@@ -3297,6 +3327,10 @@ static HRESULT d3d12_swapchain_op_present_execute(struct d3d12_swapchain *swapch
 
     if (FAILED(hr = d3d12_swapchain_set_sync_interval(swapchain, op->present.sync_interval)))
         return hr;
+#ifdef __LIBERNT__
+    if (!swapchain->vk_swapchain && FAILED(hr = d3d12_swapchain_create_vulkan_resources(swapchain)))
+        return hr;
+#endif
 
     vr = d3d12_swapchain_queue_present(swapchain, op->present.vk_image, op->present.frame_number);
     if (vr == VK_ERROR_OUT_OF_DATE_KHR)

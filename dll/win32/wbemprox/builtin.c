@@ -86,7 +86,11 @@ static const struct column col_bios[] =
     { L"EmbeddedControllerMinorVersion", CIM_UINT8 },
     { L"IdentificationCode",             CIM_STRING },
     { L"Manufacturer",                   CIM_STRING|COL_FLAG_DYNAMIC },
+#ifdef __LIBERNT__
+    { L"Name",                           CIM_STRING|COL_FLAG_KEY },
+#else
     { L"Name",                           CIM_STRING },
+#endif
     { L"PrimaryBIOS",                    CIM_BOOLEAN },
     { L"ReleaseDate",                    CIM_DATETIME|COL_FLAG_DYNAMIC },
     { L"SerialNumber",                   CIM_STRING },
@@ -95,8 +99,16 @@ static const struct column col_bios[] =
     { L"SMBIOSMinorVersion",             CIM_UINT16 },
     { L"SMBIOSPresent",                  CIM_BOOLEAN },
     { L"Status",                         CIM_STRING },
+#ifdef __LIBERNT__
+    { L"SoftwareElementID",              CIM_STRING|COL_FLAG_KEY },
+    { L"SoftwareElementState",           CIM_UINT16|COL_FLAG_KEY },
     { L"SystemBiosMajorVersion",         CIM_UINT8 },
     { L"SystemBiosMinorVersion",         CIM_UINT8 },
+    { L"TargetOperatingSystem",          CIM_UINT16|COL_FLAG_KEY },
+#else
+    { L"SystemBiosMajorVersion",         CIM_UINT8 },
+    { L"SystemBiosMinorVersion",         CIM_UINT8 },
+#endif
     { L"Version",                        CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 };
 static const struct column col_cache_memory[] =
@@ -105,9 +117,17 @@ static const struct column col_cache_memory[] =
     { L"CacheSpeed",     CIM_UINT32 },
     { L"CacheType",      CIM_UINT16 },
 #ifdef __LIBERNT__
+#ifdef __LIBERNT__
+    { L"DeviceID",       CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+#else
+    { L"DeviceID",       CIM_STRING|COL_FLAG_DYNAMIC },
+#endif
+#else
+#ifdef __LIBERNT__
     { L"DeviceID",       CIM_STRING|COL_FLAG_DYNAMIC },
 #else
     { L"DeviceId",       CIM_STRING|COL_FLAG_DYNAMIC },
+#endif
 #endif
     { L"InstalledSize",  CIM_UINT32 },
     { L"Level",          CIM_UINT16 },
@@ -144,7 +164,11 @@ static const struct column col_compsys[] =
     { L"HypervisorPresent",         CIM_BOOLEAN },
     { L"Manufacturer",              CIM_STRING },
     { L"Model",                     CIM_STRING },
+#ifdef __LIBERNT__
+    { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+#else
     { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
+#endif
     { L"NumberOfLogicalProcessors", CIM_UINT32 },
     { L"NumberOfProcessors",        CIM_UINT32 },
 #ifdef __LIBERNT__
@@ -171,8 +195,20 @@ static const struct column col_datafile[] =
     { L"Name",    CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
     { L"Version", CIM_STRING|COL_FLAG_DYNAMIC },
 };
+#ifdef __LIBERNT__
+static const struct column col_dependentservice[] =
+{
+    { L"Antecedent",       CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"Dependent",        CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"TypeOfDependency", CIM_UINT16|COL_FLAG_NULLABLE },
+};
 static const struct column col_desktopmonitor[] =
 {
+    { L"DeviceID",              CIM_STRING|COL_FLAG_KEY },
+#else
+static const struct column col_desktopmonitor[] =
+{
+#endif
     { L"Name",                  CIM_STRING },
     { L"PixelsPerXLogicalInch", CIM_UINT32 },
     { L"Status",                CIM_STRING },
@@ -240,6 +276,20 @@ static const struct column col_diskdrivetodiskpartition[] =
 };
 static const struct column col_diskpartition[] =
 {
+#ifdef __LIBERNT__
+#ifdef __LIBERNT__
+    { L"BlockSize",      CIM_UINT64 },
+#endif
+    { L"Bootable",       CIM_BOOLEAN },
+    { L"BootPartition",  CIM_BOOLEAN },
+#ifdef __LIBERNT__
+    { L"Caption",        CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"Description",    CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"DeviceID",       CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+#else
+    { L"DeviceID",       CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+#endif
+#else
     { L"Bootable",       CIM_BOOLEAN },
     { L"BootPartition",  CIM_BOOLEAN },
 #ifdef __LIBERNT__
@@ -247,10 +297,12 @@ static const struct column col_diskpartition[] =
 #else
     { L"DeviceId",       CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 #endif
+#endif
     { L"DiskIndex",      CIM_UINT32 },
     { L"Index",          CIM_UINT32 },
 #ifdef __LIBERNT__
     { L"Name",           CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"NumberOfBlocks", CIM_UINT64 },
 #endif
     { L"PNPDeviceID",    CIM_STRING|COL_FLAG_DYNAMIC },
 #ifdef __LIBERNT__
@@ -383,7 +435,11 @@ static const struct column col_msft_phys_disk[] =
 static const struct column col_networkadapter[] =
 {
     { L"AdapterType",         CIM_STRING },
+#ifdef __LIBERNT__
+    { L"AdapterTypeId",       CIM_UINT16 },
+#else
     { L"AdapterTypeID",       CIM_UINT16 },
+#endif
     { L"Description",         CIM_STRING|COL_FLAG_DYNAMIC },
 #ifdef __LIBERNT__
     { L"DeviceID",            CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
@@ -436,6 +492,13 @@ static const struct column col_networkadapterconfig[] =
     { L"IPSubnet",             CIM_STRING|CIM_FLAG_ARRAY|COL_FLAG_DYNAMIC },
     { L"MACAddress",           CIM_STRING|COL_FLAG_DYNAMIC },
     { L"SettingID",            CIM_STRING|COL_FLAG_DYNAMIC },
+#ifdef __LIBERNT__
+};
+static const struct column col_networkadaptersetting[] =
+{
+    { L"Element", CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"Setting", CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+#endif
 };
 static const struct column col_operatingsystem[] =
 {
@@ -496,7 +559,11 @@ static const struct column col_param[] =
 static const struct column col_physicalmedia[] =
 {
     { L"SerialNumber",       CIM_STRING },
+#ifdef __LIBERNT__
+    { L"Tag",                CIM_STRING|COL_FLAG_KEY },
+#else
     { L"Tag",                CIM_STRING },
+#endif
 };
 static const struct column col_physicalmemory[] =
 {
@@ -530,15 +597,26 @@ static const struct column col_physicalmemoryarray[] =
     { L"Model",                CIM_STRING },
     { L"Name",                 CIM_STRING },
     { L"Status",               CIM_STRING },
+#ifdef __LIBERNT__
+    { L"Tag",                  CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+#endif
 };
 static const struct column col_pnpentity[] =
 {
     { L"Caption",              CIM_STRING|COL_FLAG_DYNAMIC },
     { L"ClassGuid",            CIM_STRING|COL_FLAG_DYNAMIC },
 #ifdef __LIBERNT__
+#ifdef __LIBERNT__
+    { L"DeviceID",             CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+#else
+    { L"DeviceID",             CIM_STRING|COL_FLAG_DYNAMIC },
+#endif
+#else
+#ifdef __LIBERNT__
     { L"DeviceID",             CIM_STRING|COL_FLAG_DYNAMIC },
 #else
     { L"DeviceId",             CIM_STRING|COL_FLAG_DYNAMIC },
+#endif
 #endif
 #ifdef __LIBERNT__
     { L"Description",          CIM_STRING|COL_FLAG_DYNAMIC },
@@ -569,6 +647,77 @@ static const struct column col_printer[] =
     { L"Network",              CIM_BOOLEAN },
     { L"PortName",             CIM_STRING|COL_FLAG_DYNAMIC },
 };
+#ifdef __LIBERNT__
+static const struct column col_processstartup[] =
+{
+    { L"CreateFlags",          CIM_UINT32 },
+    { L"EnvironmentVariables", CIM_STRING|CIM_FLAG_ARRAY },
+    { L"ErrorMode",            CIM_UINT16 },
+    { L"FillAttribute",        CIM_UINT32 },
+    { L"PriorityClass",        CIM_UINT32 },
+    { L"ShowWindow",           CIM_UINT16 },
+    { L"Title",                CIM_STRING },
+    { L"WinstationDesktop",    CIM_STRING },
+    { L"X",                    CIM_UINT32 },
+    { L"XCountChars",          CIM_UINT32 },
+    { L"XSize",                CIM_UINT32 },
+    { L"Y",                    CIM_UINT32 },
+    { L"YCountChars",          CIM_UINT32 },
+    { L"YSize",                CIM_UINT32 },
+};
+static const struct column col_process[] =
+{
+    { L"Caption",                   CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"CommandLine",               CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"CreationClassName",         CIM_STRING },
+    { L"CreationDate",              CIM_DATETIME|COL_FLAG_DYNAMIC },
+    { L"CSCreationClassName",       CIM_STRING },
+    { L"CSName",                    CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"Description",               CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ExecutablePath",            CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ExecutionState",            CIM_UINT16|COL_FLAG_NULLABLE },
+    { L"Handle",                    CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"HandleCount",               CIM_UINT32 },
+    { L"InstallDate",               CIM_DATETIME },
+    { L"KernelModeTime",            CIM_UINT64 },
+    { L"MaximumWorkingSetSize",     CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"MinimumWorkingSetSize",     CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"OSCreationClassName",       CIM_STRING },
+    { L"OSName",                    CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"OtherOperationCount",       CIM_UINT64 },
+    { L"OtherTransferCount",        CIM_UINT64 },
+    { L"PageFaults",                CIM_UINT32 },
+    { L"PageFileUsage",             CIM_UINT32 },
+    { L"ParentProcessId",           CIM_UINT32 },
+    { L"PeakPageFileUsage",         CIM_UINT32 },
+    { L"PeakVirtualSize",           CIM_UINT64 },
+    { L"PeakWorkingSetSize",        CIM_UINT32 },
+    { L"Priority",                  CIM_UINT32 },
+    { L"PrivatePageCount",          CIM_UINT64 },
+    { L"ProcessId",                 CIM_UINT32 },
+    { L"QuotaNonPagedPoolUsage",    CIM_UINT32 },
+    { L"QuotaPagedPoolUsage",       CIM_UINT32 },
+    { L"QuotaPeakNonPagedPoolUsage", CIM_UINT32 },
+    { L"QuotaPeakPagedPoolUsage",   CIM_UINT32 },
+    { L"ReadOperationCount",        CIM_UINT64 },
+    { L"ReadTransferCount",         CIM_UINT64 },
+    { L"SessionId",                 CIM_UINT32 },
+    { L"Status",                    CIM_STRING },
+    { L"TerminationDate",           CIM_DATETIME },
+    { L"ThreadCount",               CIM_UINT32 },
+    { L"UserModeTime",              CIM_UINT64 },
+    { L"VirtualSize",               CIM_UINT64 },
+    { L"WindowsVersion",            CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"WorkingSetSize",            CIM_UINT64 },
+    { L"WriteOperationCount",       CIM_UINT64 },
+    { L"WriteTransferCount",        CIM_UINT64 },
+    /* methods */
+    { L"Create",          CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"GetOwner",        CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"GetOwnerSid",     CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"Terminate",       CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+#else
 static const struct column col_process[] =
 {
     { L"Caption",         CIM_STRING|COL_FLAG_DYNAMIC },
@@ -584,6 +733,7 @@ static const struct column col_process[] =
     /* methods */
     { L"Create",          CIM_FLAG_ARRAY|COL_FLAG_METHOD },
     { L"GetOwner",        CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+#endif
 };
 static const struct column col_processor[] =
 {
@@ -697,6 +847,38 @@ static const struct column col_serialport[] =
 };
 static const struct column col_service[] =
 {
+#ifdef __LIBERNT__
+    { L"AcceptPause",               CIM_BOOLEAN },
+    { L"AcceptStop",                CIM_BOOLEAN },
+    { L"Caption",                   CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"CheckPoint",                CIM_UINT32 },
+    { L"CreationClassName",         CIM_STRING },
+    { L"DelayedAutoStart",          CIM_BOOLEAN },
+    { L"Description",               CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"DesktopInteract",           CIM_BOOLEAN },
+    { L"DisplayName",               CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ErrorControl",              CIM_STRING },
+    { L"ExitCode",                  CIM_UINT32 },
+    { L"InstallDate",               CIM_DATETIME },
+    { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"PathName",                  CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ProcessId",                 CIM_UINT32 },
+    { L"ServiceSpecificExitCode",   CIM_UINT32 },
+    { L"ServiceType",               CIM_STRING },
+    { L"Started",                   CIM_BOOLEAN },
+    { L"StartMode",                 CIM_STRING },
+    { L"StartName",                 CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"State",                     CIM_STRING },
+    { L"Status",                    CIM_STRING },
+    { L"SystemCreationClassName",   CIM_STRING },
+    { L"SystemName",                CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"TagId",                     CIM_UINT32 },
+    { L"WaitHint",                  CIM_UINT32 },
+    { L"PauseService",              CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"ResumeService",             CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"StartService",              CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"StopService",               CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+#else
     { L"AcceptPause",   CIM_BOOLEAN },
     { L"AcceptStop",    CIM_BOOLEAN },
     { L"DisplayName",   CIM_STRING|COL_FLAG_DYNAMIC },
@@ -711,6 +893,7 @@ static const struct column col_service[] =
     { L"ResumeService", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
     { L"StartService",  CIM_FLAG_ARRAY|COL_FLAG_METHOD },
     { L"StopService",   CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+#endif
 };
 static const struct column col_sid[] =
 {
@@ -799,6 +982,47 @@ static const struct column col_stdregprov[] =
     { L"SetStringValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
     { L"SetDWORDValue",  CIM_FLAG_ARRAY|COL_FLAG_METHOD },
     { L"DeleteKey",      CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+#ifdef __LIBERNT__
+    { L"DeleteValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"GetDWORDValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"GetQWORDValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"GetMultiStringValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"GetExpandedStringValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"SetQWORDValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"SetMultiStringValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"SetExpandedStringValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"SetBinaryValue", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"CheckAccess", CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+};
+static const struct column col_systemdriver[] =
+{
+    { L"AcceptPause",               CIM_BOOLEAN },
+    { L"AcceptStop",                CIM_BOOLEAN },
+    { L"Caption",                   CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"CreationClassName",         CIM_STRING },
+    { L"Description",               CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"DesktopInteract",           CIM_BOOLEAN },
+    { L"DisplayName",               CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ErrorControl",              CIM_STRING },
+    { L"ExitCode",                  CIM_UINT32 },
+    { L"InstallDate",               CIM_DATETIME },
+    { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"PathName",                  CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ServiceSpecificExitCode",   CIM_UINT32 },
+    { L"ServiceType",               CIM_STRING },
+    { L"Started",                   CIM_BOOLEAN },
+    { L"StartMode",                 CIM_STRING },
+    { L"StartName",                 CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"State",                     CIM_STRING },
+    { L"Status",                    CIM_STRING },
+    { L"SystemCreationClassName",   CIM_STRING },
+    { L"SystemName",                CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"TagId",                     CIM_UINT32 },
+    { L"PauseService",              CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"ResumeService",             CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"StartService",              CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"StopService",               CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+#endif
 };
 static const struct column col_systemenclosure[] =
 {
@@ -1075,8 +1299,16 @@ struct record_bios
     UINT16       smbiosminorversion;
     int          smbiospresent;
     const WCHAR *status;
+#ifdef __LIBERNT__
+    const WCHAR *softwareelementid;
+    UINT16       softwareelementstate;
     UINT8        systembiosmajorversion;
     UINT8        systembiosminorversion;
+    UINT16       targetoperatingsystem;
+#else
+    UINT8        systembiosmajorversion;
+    UINT8        systembiosminorversion;
+#endif
     const WCHAR *version;
 };
 struct record_cache_memory
@@ -1147,8 +1379,20 @@ struct record_datafile
     const WCHAR *name;
     const WCHAR *version;
 };
+#ifdef __LIBERNT__
+struct record_dependentservice
+{
+    const WCHAR *antecedent;
+    const WCHAR *dependent;
+    UINT16       typeofdependency;
+};
 struct record_desktopmonitor
 {
+    const WCHAR *device_id;
+#else
+struct record_desktopmonitor
+{
+#endif
     const WCHAR *name;
     UINT32       pixelsperxlogicalinch;
     const WCHAR *status;
@@ -1205,13 +1449,26 @@ struct record_diskdrivetodiskpartition
 };
 struct record_diskpartition
 {
+#ifdef __LIBERNT__
+#ifdef __LIBERNT__
+    UINT64       blocksize;
+#endif
     int          bootable;
     int          bootpartition;
+#ifdef __LIBERNT__
+    const WCHAR *caption;
+    const WCHAR *description;
+#endif
+#else
+    int          bootable;
+    int          bootpartition;
+#endif
     const WCHAR *device_id;
     UINT32       diskindex;
     UINT32       index;
 #ifdef __LIBERNT__
     const WCHAR *name;
+    UINT64       numberofblocks;
 #endif
     const WCHAR *pnpdevice_id;
 #ifdef __LIBERNT__
@@ -1365,6 +1622,13 @@ struct record_networkadapterconfig
     const WCHAR        *mac_address;
     const WCHAR        *settingid;
 };
+#ifdef __LIBERNT__
+struct record_networkadaptersetting
+{
+    const WCHAR *element;
+    const WCHAR *setting;
+};
+#endif
 struct record_operatingsystem
 {
     const WCHAR *bootdevice;
@@ -1458,6 +1722,9 @@ struct record_physicalmemoryarray
     const WCHAR *model;
     const WCHAR *name;
     const WCHAR *status;
+#ifdef __LIBERNT__
+    const WCHAR *tag;
+#endif
 };
 struct record_pnpentity
 {
@@ -1491,6 +1758,56 @@ struct record_process
 {
     const WCHAR *caption;
     const WCHAR *commandline;
+#ifdef __LIBERNT__
+    const WCHAR *creationclassname;
+    const WCHAR *creationdate;
+    const WCHAR *cscreationclassname;
+    const WCHAR *csname;
+    const WCHAR *description;
+    const WCHAR *executablepath;
+    UINT16       executionstate;
+    const WCHAR *handle;
+    UINT32       handlecount;
+    const WCHAR *installdate;
+    UINT64       kernelmodetime;
+    UINT32       maximumworkingsetsize;
+    UINT32       minimumworkingsetsize;
+    const WCHAR *name;
+    const WCHAR *oscreationclassname;
+    const WCHAR *osname;
+    UINT64       otheroperationcount;
+    UINT64       othertransfercount;
+    UINT32       pagefaults;
+    UINT32       pagefileusage;
+    UINT32       parentprocessid;
+    UINT32       peakpagefileusage;
+    UINT64       peakvirtualsize;
+    UINT32       peakworkingsetsize;
+    UINT32       priority;
+    UINT64       privatepagecount;
+    UINT32       processid;
+    UINT32       quotanonpagedpoolusage;
+    UINT32       quotapagedpoolusage;
+    UINT32       quotapeaknonpagedpoolusage;
+    UINT32       quotapeakpagedpoolusage;
+    UINT64       readoperationcount;
+    UINT64       readtransfercount;
+    UINT32       sessionid;
+    const WCHAR *status;
+    const WCHAR *terminationdate;
+    UINT32       threadcount;
+    UINT64       usermodetime;
+    UINT64       virtualsize;
+    const WCHAR *windowsversion;
+    UINT64       workingsetsize;
+    UINT64       writeoperationcount;
+    UINT64       writetransfercount;
+    /* methods */
+    class_method *create;
+    class_method *get_owner;
+    class_method *get_owner_sid;
+    class_method *terminate;
+#else
     const WCHAR *description;
     const WCHAR *executablepath;
     const WCHAR *handle;
@@ -1502,6 +1819,7 @@ struct record_process
     /* methods */
     class_method *create;
     class_method *get_owner;
+#endif
 };
 struct record_processor
 {
@@ -1611,6 +1929,34 @@ struct record_serialport
 };
 struct record_service
 {
+#ifdef __LIBERNT__
+    int          acceptpause;
+    int          acceptstop;
+    const WCHAR *caption;
+    UINT32       checkpoint;
+    const WCHAR *creationclassname;
+    int          delayedautostart;
+    const WCHAR *description;
+    int          desktopinteract;
+    const WCHAR *displayname;
+    const WCHAR *errorcontrol;
+    UINT32       exitcode;
+    const WCHAR *installdate;
+    const WCHAR *name;
+    const WCHAR *pathname;
+    UINT32       processid;
+    UINT32       servicespecificexitcode;
+    const WCHAR *servicetype;
+    int          started;
+    const WCHAR *startmode;
+    const WCHAR *startname;
+    const WCHAR *state;
+    const WCHAR *status;
+    const WCHAR *systemcreationclassname;
+    const WCHAR *systemname;
+    UINT32       tagid;
+    UINT32       waithint;
+#else
     int          accept_pause;
     int          accept_stop;
     const WCHAR *displayname;
@@ -1621,6 +1967,7 @@ struct record_service
     const WCHAR *state;
     const WCHAR *systemname;
     /* methods */
+#endif
     class_method *pause_service;
     class_method *resume_service;
     class_method *start_service;
@@ -1706,6 +2053,18 @@ struct record_stdregprov
     class_method *setstringvalue;
     class_method *setdwordvalue;
     class_method *deletekey;
+#ifdef __LIBERNT__
+    class_method *deletevalue;
+    class_method *getdwordvalue;
+    class_method *getqwordvalue;
+    class_method *getmultistringvalue;
+    class_method *getexpandedstringvalue;
+    class_method *setqwordvalue;
+    class_method *setmultistringvalue;
+    class_method *setexpandedstringvalue;
+    class_method *setbinaryvalue;
+    class_method *checkaccess;
+#endif
 };
 struct record_sysrestore
 {
@@ -1724,6 +2083,37 @@ struct record_systemsecurity
 {
     class_method *getsd;
     class_method *setsd;
+#ifdef __LIBERNT__
+};
+struct record_systemdriver
+{
+    int          acceptpause;
+    int          acceptstop;
+    const WCHAR *caption;
+    const WCHAR *creationclassname;
+    const WCHAR *description;
+    int          desktopinteract;
+    const WCHAR *displayname;
+    const WCHAR *errorcontrol;
+    UINT32       exitcode;
+    const WCHAR *installdate;
+    const WCHAR *name;
+    const WCHAR *pathname;
+    UINT32       servicespecificexitcode;
+    const WCHAR *servicetype;
+    int          started;
+    const WCHAR *startmode;
+    const WCHAR *startname;
+    const WCHAR *state;
+    const WCHAR *status;
+    const WCHAR *systemcreationclassname;
+    const WCHAR *systemname;
+    UINT32       tagid;
+    class_method *pause_service;
+    class_method *resume_service;
+    class_method *start_service;
+    class_method *stop_service;
+#endif
 };
 struct record_systemenclosure
 {
@@ -1958,6 +2348,19 @@ static const struct record_param data_param[] =
     { L"__SystemSecurity", L"GetSD", -1, L"SD", CIM_UINT8|CIM_FLAG_ARRAY },
     { L"__SystemSecurity", L"SetSD", 1, L"SD", CIM_UINT8|CIM_FLAG_ARRAY },
     { L"__SystemSecurity", L"SetSD", -1, L"ReturnValue", CIM_UINT32 },
+#ifdef __LIBERNT__
+    { L"StdRegProv", L"CreateKey", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"CreateKey", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"CreateKey", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"DeleteKey", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"DeleteKey", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"DeleteKey", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"EnumKey", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"EnumKey", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"EnumKey", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"EnumKey", -1, L"sNames", CIM_STRING|CIM_FLAG_ARRAY },
+    { L"StdRegProv", L"EnumValues", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+#else
     { L"StdRegProv", L"CreateKey", 1, L"hDefKey", CIM_SINT32, 0x80000002 },
     { L"StdRegProv", L"CreateKey", 1, L"sSubKeyName", CIM_STRING },
     { L"StdRegProv", L"CreateKey", -1, L"ReturnValue", CIM_UINT32 },
@@ -1969,45 +2372,128 @@ static const struct record_param data_param[] =
     { L"StdRegProv", L"EnumKey", -1, L"ReturnValue", CIM_UINT32 },
     { L"StdRegProv", L"EnumKey", -1, L"sNames", CIM_STRING|CIM_FLAG_ARRAY },
     { L"StdRegProv", L"EnumValues", 1, L"hDefKey", CIM_SINT32, 0x80000002 },
+#endif
     { L"StdRegProv", L"EnumValues", 1, L"sSubKeyName", CIM_STRING },
     { L"StdRegProv", L"EnumValues", -1, L"ReturnValue", CIM_UINT32 },
     { L"StdRegProv", L"EnumValues", -1, L"sNames", CIM_STRING|CIM_FLAG_ARRAY },
     { L"StdRegProv", L"EnumValues", -1, L"Types", CIM_SINT32|CIM_FLAG_ARRAY },
+#ifdef __LIBERNT__
+    { L"StdRegProv", L"GetBinaryValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+#else
     { L"StdRegProv", L"GetBinaryValue", 1, L"hDefKey", CIM_SINT32, 0x80000002 },
+#endif
     { L"StdRegProv", L"GetBinaryValue", 1, L"sSubKeyName", CIM_STRING },
     { L"StdRegProv", L"GetBinaryValue", 1, L"sValueName", CIM_STRING },
     { L"StdRegProv", L"GetBinaryValue", -1, L"ReturnValue", CIM_UINT32 },
     { L"StdRegProv", L"GetBinaryValue", -1, L"uValue", CIM_UINT8|CIM_FLAG_ARRAY },
+#ifdef __LIBERNT__
+    { L"StdRegProv", L"GetStringValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+#else
     { L"StdRegProv", L"GetStringValue", 1, L"hDefKey", CIM_SINT32, 0x80000002 },
+#endif
     { L"StdRegProv", L"GetStringValue", 1, L"sSubKeyName", CIM_STRING },
     { L"StdRegProv", L"GetStringValue", 1, L"sValueName", CIM_STRING },
     { L"StdRegProv", L"GetStringValue", -1, L"ReturnValue", CIM_UINT32 },
     { L"StdRegProv", L"GetStringValue", -1, L"sValue", CIM_STRING },
+#ifdef __LIBERNT__
+    { L"StdRegProv", L"SetStringValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+#else
     { L"StdRegProv", L"SetStringValue", 1, L"hDefKey", CIM_SINT32, 0x80000002 },
+#endif
     { L"StdRegProv", L"SetStringValue", 1, L"sSubKeyName", CIM_STRING },
     { L"StdRegProv", L"SetStringValue", 1, L"sValueName", CIM_STRING },
     { L"StdRegProv", L"SetStringValue", 1, L"sValue", CIM_STRING },
     { L"StdRegProv", L"SetStringValue", -1, L"ReturnValue", CIM_UINT32 },
+#ifdef __LIBERNT__
+    { L"StdRegProv", L"SetDWORDValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+#else
     { L"StdRegProv", L"SetDWORDValue", 1, L"hDefKey", CIM_SINT32, 0x80000002 },
+#endif
     { L"StdRegProv", L"SetDWORDValue", 1, L"sSubKeyName", CIM_STRING },
     { L"StdRegProv", L"SetDWORDValue", 1, L"sValueName", CIM_STRING },
     { L"StdRegProv", L"SetDWORDValue", 1, L"uValue", CIM_UINT32 },
     { L"StdRegProv", L"SetDWORDValue", -1, L"ReturnValue", CIM_UINT32 },
+#ifdef __LIBERNT__
+    { L"StdRegProv", L"DeleteValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"DeleteValue", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"DeleteValue", 1, L"sValueName", CIM_STRING },
+    { L"StdRegProv", L"DeleteValue", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"GetDWORDValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"GetDWORDValue", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"GetDWORDValue", 1, L"sValueName", CIM_STRING },
+    { L"StdRegProv", L"GetDWORDValue", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"GetDWORDValue", -1, L"uValue", CIM_UINT32 },
+    { L"StdRegProv", L"GetQWORDValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"GetQWORDValue", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"GetQWORDValue", 1, L"sValueName", CIM_STRING },
+    { L"StdRegProv", L"GetQWORDValue", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"GetQWORDValue", -1, L"uValue", CIM_UINT64 },
+    { L"StdRegProv", L"GetMultiStringValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"GetMultiStringValue", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"GetMultiStringValue", 1, L"sValueName", CIM_STRING },
+    { L"StdRegProv", L"GetMultiStringValue", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"GetMultiStringValue", -1, L"sValue", CIM_STRING|CIM_FLAG_ARRAY },
+    { L"StdRegProv", L"GetExpandedStringValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"GetExpandedStringValue", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"GetExpandedStringValue", 1, L"sValueName", CIM_STRING },
+    { L"StdRegProv", L"GetExpandedStringValue", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"GetExpandedStringValue", -1, L"sValue", CIM_STRING },
+    { L"StdRegProv", L"SetQWORDValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"SetQWORDValue", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"SetQWORDValue", 1, L"sValueName", CIM_STRING },
+    { L"StdRegProv", L"SetQWORDValue", 1, L"uValue", CIM_UINT64 },
+    { L"StdRegProv", L"SetQWORDValue", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"SetMultiStringValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"SetMultiStringValue", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"SetMultiStringValue", 1, L"sValueName", CIM_STRING },
+    { L"StdRegProv", L"SetMultiStringValue", 1, L"sValue", CIM_STRING|CIM_FLAG_ARRAY },
+    { L"StdRegProv", L"SetMultiStringValue", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"SetExpandedStringValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"SetExpandedStringValue", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"SetExpandedStringValue", 1, L"sValueName", CIM_STRING },
+    { L"StdRegProv", L"SetExpandedStringValue", 1, L"sValue", CIM_STRING },
+    { L"StdRegProv", L"SetExpandedStringValue", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"SetBinaryValue", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"SetBinaryValue", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"SetBinaryValue", 1, L"sValueName", CIM_STRING },
+    { L"StdRegProv", L"SetBinaryValue", 1, L"uValue", CIM_UINT8|CIM_FLAG_ARRAY },
+    { L"StdRegProv", L"SetBinaryValue", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"CheckAccess", 1, L"hDefKey", CIM_UINT32, 0x80000002 },
+    { L"StdRegProv", L"CheckAccess", 1, L"sSubKeyName", CIM_STRING },
+    { L"StdRegProv", L"CheckAccess", 1, L"uRequired", CIM_UINT32, KEY_QUERY_VALUE | KEY_SET_VALUE },
+    { L"StdRegProv", L"CheckAccess", -1, L"ReturnValue", CIM_UINT32 },
+    { L"StdRegProv", L"CheckAccess", -1, L"bGranted", CIM_BOOLEAN },
+#endif
     { L"SystemRestore", L"Disable", 1, L"Drive", CIM_STRING },
     { L"SystemRestore", L"Disable", -1, L"ReturnValue", CIM_UINT32 },
     { L"SystemRestore", L"Enable", 1, L"Drive", CIM_STRING },
     { L"SystemRestore", L"Enable", -1, L"ReturnValue", CIM_UINT32 },
     { L"Win32_Process", L"Create", 1, L"CommandLine", CIM_STRING },
     { L"Win32_Process", L"Create", 1, L"CurrentDirectory", CIM_STRING },
+#ifdef __LIBERNT__
+    { L"Win32_Process", L"Create", 1, L"ProcessStartupInformation", CIM_OBJECT },
+#endif
     { L"Win32_Process", L"Create", -1, L"ProcessId", CIM_UINT32 },
     { L"Win32_Process", L"Create", -1, L"ReturnValue", CIM_UINT32 },
     { L"Win32_Process", L"GetOwner", -1, L"ReturnValue", CIM_UINT32 },
     { L"Win32_Process", L"GetOwner", -1, L"User", CIM_STRING },
     { L"Win32_Process", L"GetOwner", -1, L"Domain", CIM_STRING },
+#ifdef __LIBERNT__
+    { L"Win32_Process", L"GetOwnerSid", -1, L"ReturnValue", CIM_UINT32 },
+    { L"Win32_Process", L"GetOwnerSid", -1, L"Sid", CIM_STRING },
+    { L"Win32_Process", L"Terminate", 1, L"Reason", CIM_UINT32 },
+    { L"Win32_Process", L"Terminate", -1, L"ReturnValue", CIM_UINT32 },
+#endif
     { L"Win32_Service", L"PauseService", -1, L"ReturnValue", CIM_UINT32 },
     { L"Win32_Service", L"ResumeService", -1, L"ReturnValue", CIM_UINT32 },
     { L"Win32_Service", L"StartService", -1, L"ReturnValue", CIM_UINT32 },
     { L"Win32_Service", L"StopService", -1, L"ReturnValue", CIM_UINT32 },
+#ifdef __LIBERNT__
+    { L"Win32_SystemDriver", L"PauseService", -1, L"ReturnValue", CIM_UINT32 },
+    { L"Win32_SystemDriver", L"ResumeService", -1, L"ReturnValue", CIM_UINT32 },
+    { L"Win32_SystemDriver", L"StartService", -1, L"ReturnValue", CIM_UINT32 },
+    { L"Win32_SystemDriver", L"StopService", -1, L"ReturnValue", CIM_UINT32 },
+#endif
 };
 
 #define FLAVOR_ID (WBEM_FLAVOR_FLAG_PROPAGATE_TO_INSTANCE | WBEM_FLAVOR_NOT_OVERRIDABLE |\
@@ -2046,6 +2532,18 @@ static const struct record_stdregprov data_stdregprov[] =
         reg_set_stringvalue,
         reg_set_dwordvalue,
         reg_delete_key,
+#ifdef __LIBERNT__
+        reg_delete_value,
+        reg_get_dwordvalue,
+        reg_get_qwordvalue,
+        reg_get_multistringvalue,
+        reg_get_expandedstringvalue,
+        reg_set_qwordvalue,
+        reg_set_multistringvalue,
+        reg_set_expandedstringvalue,
+        reg_set_binaryvalue,
+        reg_check_access,
+#endif
     }
 };
 
@@ -2079,15 +2577,24 @@ static BOOL match_row( const struct table *table, UINT row, const struct expr *c
 {
     LONGLONG val;
     UINT type;
+#ifdef __LIBERNT__
+    HRESULT hr;
+#endif
 
     if (!cond)
     {
         *status = FILL_STATUS_UNFILTERED;
         return TRUE;
     }
+#ifdef __LIBERNT__
+    if ((hr = eval_cond( table, row, cond, &val, &type )) != S_OK)
+    {
+        *status = hr == WBEM_E_INVALID_QUERY ? FILL_STATUS_INVALID_QUERY : FILL_STATUS_FAILED;
+#else
     if (eval_cond( table, row, cond, &val, &type ) != S_OK)
     {
         *status = FILL_STATUS_FAILED;
+#endif
         return FALSE;
     }
     *status = FILL_STATUS_FILTERED;
@@ -2600,6 +3107,11 @@ static enum fill_status fill_bios( struct table *table, const struct expr *cond 
     rec->smbiosminorversion     = get_bios_smbiosminorversion( buf, len );
     rec->smbiospresent          = find_smbios_entry( SMBIOS_TYPE_BIOS, 0, buf, len ) ? VARIANT_TRUE : VARIANT_FALSE;
     rec->status                 = L"OK";
+#ifdef __LIBERNT__
+    rec->softwareelementid      = rec->name;
+    rec->softwareelementstate   = 3;
+    rec->targetoperatingsystem  = 0;
+#endif
     rec->systembiosmajorversion = get_bios_system_bios_major_release( buf, len );
     rec->systembiosminorversion = get_bios_system_bios_minor_release( buf, len );
     version = rec->biosversion ? ((WCHAR **)rec->biosversion->ptr)[0] : rec->smbiosbiosversion;
@@ -3394,6 +3906,9 @@ static enum fill_status fill_desktopmonitor( struct table *table, const struct e
     if (!resize_table( table, 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
 
     rec = (struct record_desktopmonitor *)table->data;
+#ifdef __LIBERNT__
+    rec->device_id             = L"DesktopMonitor1";
+#endif
     rec->name                  = L"Generic Non-PnP Monitor";
     rec->pixelsperxlogicalinch = get_pixelsperxlogicalinch();
     rec->status                = L"OK";
@@ -4377,13 +4892,17 @@ static enum fill_status fill_diskpartition( struct table *table, const struct ex
 
             swprintf( device_id, ARRAY_SIZE( device_id ), L"Disk #%u, Partition #%u", disks[d].number, i );
             rec = (struct record_diskpartition *)(table->data + offset);
+            rec->blocksize        = disks[d].bytes_per_sector;
             rec->bootable         = parts[i].bootable ? -1 : 0;
             rec->bootpartition    = parts[i].bootable ? -1 : 0;
             rec->device_id        = wcsdup( device_id );
+            rec->caption          = wcsdup( device_id );
+            rec->description      = wcsdup( parts[i].type );
             rec->diskindex        = disks[d].number;
             rec->index            = i;
             rec->name             = wcsdup( device_id );
             rec->pnpdevice_id     = wcsdup( device_id );
+            rec->numberofblocks   = parts[i].size / disks[d].bytes_per_sector;
             rec->primarypartition = parts[i].primary ? -1 : 0;
             rec->size             = parts[i].size;
             rec->startingoffset   = parts[i].offset;
@@ -6041,6 +6560,7 @@ static enum fill_status fill_physicalmemoryarray( struct table *table, const str
     const struct smbios_memarray *array;
     struct record_physicalmemoryarray *rec;
     UINT len, index = 0, row = 0;
+    WCHAR tag[40];
     char *buf;
 
     table->num_rows = 0;
@@ -6063,6 +6583,8 @@ static enum fill_status fill_physicalmemoryarray( struct table *table, const str
 
         rec = (struct record_physicalmemoryarray *)(table->data + row * sizeof(*rec));
         rec->caption = rec->name = L"Physical Memory Array";
+        swprintf( tag, ARRAY_SIZE(tag), L"Physical Memory Array %u", row );
+        rec->tag = wcsdup( tag );
         rec->memoryerrorcorrection = array->error_correction;
         if (array->maximum_capacity == 0x80000000)
         {
@@ -6356,6 +6878,12 @@ static enum fill_status fill_printer( struct table *table, const struct expr *co
     return status;
 }
 
+#ifdef __LIBERNT__
+static WCHAR *get_oscaption( OSVERSIONINFOEXW * );
+static WCHAR *get_osname( const WCHAR * );
+static WCHAR *get_osversion( OSVERSIONINFOEXW * );
+
+#endif
 static WCHAR *get_cmdline( DWORD process_id )
 {
 #ifdef __LIBERNT__
@@ -6405,11 +6933,93 @@ static WCHAR *get_executablepath( DWORD process_id )
     }
 
     CloseHandle( process );
+#ifdef __LIBERNT__
+    if (executable_path && !executable_path[0])
+    {
+        free( executable_path );
+        return NULL;
+    }
+#endif
     return executable_path;
 }
 
 static enum fill_status fill_process( struct table *table, const struct expr *cond )
 {
+#ifdef __LIBERNT__
+    struct record_process *rec;
+    WMI_PROCESS *processes, *process;
+    enum fill_status status = FILL_STATUS_FAILED;
+    RTL_OSVERSIONINFOEXW ver;
+    WCHAR handle[11], *caption, *osname;
+    ULONG i, count;
+    UINT row = 0, offset = 0;
+
+    if (!(processes = WmiListProcesses( &count ))) return FILL_STATUS_FAILED;
+
+    ver.dwOSVersionInfoSize = sizeof(ver);
+    RtlGetVersion( &ver );
+    caption = get_oscaption( &ver );
+    osname = caption ? get_osname( caption ) : NULL;
+    if (!resize_table( table, count, sizeof(*rec) )) goto done;
+
+    status = FILL_STATUS_UNFILTERED;
+    for (i = 0; i < count; i++)
+    {
+        process = &processes[i];
+        swprintf( handle, ARRAY_SIZE( handle ), L"%u", process->Id );
+
+        rec = (struct record_process *)(table->data + offset);
+        rec->caption                    = wcsdup( process->Name );
+        rec->commandline                = get_cmdline( process->Id );
+        rec->creationclassname          = L"Win32_Process";
+        rec->creationdate               = WmiFormatTime( process->CreationTime );
+        rec->cscreationclassname        = L"Win32_ComputerSystem";
+        rec->csname                     = get_computername();
+        rec->description                = wcsdup( process->Name );
+        rec->executablepath             = get_executablepath( process->Id );
+        rec->executionstate             = WBEMPROX_NULL_UINT16;
+        rec->handle                     = wcsdup( handle );
+        rec->handlecount                = process->Handles;
+        rec->installdate                = NULL;
+        rec->kernelmodetime             = process->KernelTime;
+        rec->maximumworkingsetsize      = process->MaximumWorkingSetSize;
+        rec->minimumworkingsetsize      = process->MinimumWorkingSetSize;
+        rec->name                       = wcsdup( process->Name );
+        rec->oscreationclassname        = L"Win32_OperatingSystem";
+        rec->osname                     = osname ? wcsdup( osname ) : NULL;
+        rec->otheroperationcount        = process->OtherOperationCount;
+        rec->othertransfercount         = process->OtherTransferCount;
+        rec->pagefaults                 = process->PageFaults;
+        rec->pagefileusage              = process->PageFileUsage;
+        rec->parentprocessid            = process->ParentId;
+        rec->peakpagefileusage          = process->PeakPageFileUsage;
+        rec->peakvirtualsize            = process->PeakVirtualSize;
+        rec->peakworkingsetsize         = process->PeakWorkingSetSize;
+        rec->priority                   = process->Priority;
+        rec->privatepagecount           = process->PrivatePageCount;
+        rec->processid                  = process->Id;
+        rec->quotanonpagedpoolusage     = process->QuotaNonPagedPoolUsage;
+        rec->quotapagedpoolusage        = process->QuotaPagedPoolUsage;
+        rec->quotapeaknonpagedpoolusage = process->QuotaPeakNonPagedPoolUsage;
+        rec->quotapeakpagedpoolusage    = process->QuotaPeakPagedPoolUsage;
+        rec->readoperationcount         = process->ReadOperationCount;
+        rec->readtransfercount          = process->ReadTransferCount;
+        rec->sessionid                  = process->SessionId;
+        rec->status                     = NULL;
+        rec->terminationdate            = NULL;
+        rec->threadcount                = process->Threads;
+        rec->usermodetime               = process->UserTime;
+        rec->virtualsize                = process->VirtualSize;
+        rec->windowsversion             = get_osversion( &ver );
+        rec->workingsetsize             = process->WorkingSetSize;
+        rec->writeoperationcount        = process->WriteOperationCount;
+        rec->writetransfercount         = process->WriteTransferCount;
+        /* methods */
+        rec->create                     = process_create;
+        rec->get_owner                  = process_get_owner;
+        rec->get_owner_sid              = process_get_owner_sid;
+        rec->terminate                  = process_terminate;
+#else
     WCHAR handle[11];
     struct record_process *rec;
     PROCESSENTRY32W entry;
@@ -6446,6 +7056,7 @@ static enum fill_status fill_process( struct table *table, const struct expr *co
         /* methods */
         rec->create         = process_create;
         rec->get_owner      = process_get_owner;
+#endif
         if (!match_row( table, row, cond, &status ))
         {
             free_row_values( table, row );
@@ -6453,13 +7064,23 @@ static enum fill_status fill_process( struct table *table, const struct expr *co
         }
         offset += sizeof(*rec);
         row++;
+#ifdef __LIBERNT__
+    }
+#else
     } while (Process32NextW( snap, &entry ));
+#endif
 
     TRACE("created %u rows\n", row);
     table->num_rows = row;
 
 done:
+#ifdef __LIBERNT__
+    free( osname );
+    free( caption );
+    WmiFreeProcesses( processes, count );
+#else
     CloseHandle( snap );
+#endif
     return status;
 }
 
@@ -6793,6 +7414,15 @@ static WCHAR *get_lastbootuptime(void)
 }
 static WCHAR *get_localdatetime(void)
 {
+#ifdef __LIBERNT__
+    ULARGE_INTEGER time;
+    FILETIME ft;
+
+    GetSystemTimeAsFileTime( &ft );
+    time.u.LowPart = ft.dwLowDateTime;
+    time.u.HighPart = ft.dwHighDateTime;
+    return WmiFormatTime( time.QuadPart );
+#else
     TIME_ZONE_INFORMATION tzi;
     SYSTEMTIME st;
     WCHAR *ret;
@@ -6813,6 +7443,7 @@ static WCHAR *get_localdatetime(void)
     swprintf( ret, 26, L"%04u%02u%02u%02u%02u%02u.%06u%+03d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute,
               st.wSecond, st.wMilliseconds * 1000, -Bias );
     return ret;
+#endif
 }
 static WCHAR *get_systemdirectory(void)
 {
@@ -7046,6 +7677,79 @@ static enum fill_status fill_operatingsystem( struct table *table, const struct 
     return status;
 }
 
+#ifdef __LIBERNT__
+static enum fill_status fill_dependentservice( struct table *table, const struct expr *cond )
+{
+    struct record_dependentservice *rec;
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    ULONG i, count;
+    UINT row = 0, offset = 0;
+    WMI_PAIR *pairs;
+
+    if (!(pairs = WmiListServiceDependencies( &count ))) return FILL_STATUS_FAILED;
+    if (count && !resize_table( table, count, sizeof(*rec) ))
+    {
+        WmiFreePairs( pairs, count );
+        return FILL_STATUS_FAILED;
+    }
+
+    for (i = 0; i < count; i++)
+    {
+        rec = (struct record_dependentservice *)(table->data + offset);
+        rec->antecedent = pairs[i].First;
+        rec->dependent = pairs[i].Second;
+        rec->typeofdependency = WBEMPROX_NULL_UINT16;
+        if (!match_row( table, row, cond, &status ))
+        {
+            free_row_values( table, row );
+            continue;
+        }
+        offset += sizeof(*rec);
+        row++;
+    }
+
+    free( pairs );
+
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+    return status;
+}
+
+static enum fill_status fill_networkadaptersetting( struct table *table, const struct expr *cond )
+{
+    struct record_networkadaptersetting *rec;
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    ULONG i, count;
+    UINT row = 0, offset = 0;
+    WMI_PAIR *pairs;
+
+    if (!(pairs = WmiListAdapterSettings( &count ))) return FILL_STATUS_FAILED;
+    if (count && !resize_table( table, count, sizeof(*rec) ))
+    {
+        WmiFreePairs( pairs, count );
+        return FILL_STATUS_FAILED;
+    }
+
+    for (i = 0; i < count; i++)
+    {
+        rec = (struct record_networkadaptersetting *)(table->data + offset);
+        rec->element = pairs[i].First;
+        rec->setting = pairs[i].Second;
+        if (!match_row( table, row, cond, &status ))
+        {
+            free_row_values( table, row );
+            continue;
+        }
+        offset += sizeof(*rec);
+        row++;
+    }
+
+    free( pairs );
+
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+    return status;
+#else
 static const WCHAR *get_service_type( DWORD type )
 {
     if (type & SERVICE_KERNEL_DRIVER)            return L"Kernel Driver";
@@ -7099,11 +7803,59 @@ static QUERY_SERVICE_CONFIGW *query_service_config( SC_HANDLE manager, const WCH
 done:
     CloseServiceHandle( service );
     return config;
+#endif
 }
 
 static enum fill_status fill_service( struct table *table, const struct expr *cond )
 {
     struct record_service *rec;
+#ifdef __LIBERNT__
+    const WMI_SERVICE *service;
+    WMI_SERVICE *services;
+    enum fill_status status = FILL_STATUS_FAILED;
+    ULONG i, count;
+    UINT row = 0, offset = 0;
+
+    if (!(services = WmiListServices( FALSE, &count ))) return FILL_STATUS_FAILED;
+    if (!resize_table( table, count, sizeof(*rec) )) goto done;
+
+    status = FILL_STATUS_UNFILTERED;
+    for (i = 0; i < count; i++)
+    {
+        service = &services[i];
+        rec = (struct record_service *)(table->data + offset);
+        rec->acceptpause             = service->AcceptPause ? -1 : 0;
+        rec->acceptstop              = service->AcceptStop ? -1 : 0;
+        rec->caption                 = wcsdup( service->DisplayName );
+        rec->checkpoint              = service->CheckPoint;
+        rec->creationclassname       = L"Win32_Service";
+        rec->delayedautostart        = service->Delayed ? -1 : 0;
+        rec->description             = service->Description ? wcsdup( service->Description ) : NULL;
+        rec->desktopinteract         = service->Interactive ? -1 : 0;
+        rec->displayname             = wcsdup( service->DisplayName );
+        rec->errorcontrol            = service->ErrorControl;
+        rec->exitcode                = service->ExitCode;
+        rec->installdate             = NULL;
+        rec->name                    = wcsdup( service->Name );
+        rec->pathname                = service->Path ? wcsdup( service->Path ) : NULL;
+        rec->processid               = service->ProcessId;
+        rec->servicespecificexitcode = service->SpecificExitCode;
+        rec->servicetype             = service->Type;
+        rec->started                 = service->Started ? -1 : 0;
+        rec->startmode               = service->StartMode;
+        rec->startname               = service->Account ? wcsdup( service->Account ) : NULL;
+        rec->state                   = service->State;
+        rec->status                  = L"OK";
+        rec->systemcreationclassname = L"Win32_ComputerSystem";
+        rec->systemname              = get_computername();
+        rec->tagid                   = service->TagId;
+        rec->waithint                = service->WaitHint;
+        rec->pause_service           = service_pause_service;
+        rec->resume_service          = service_resume_service;
+        rec->start_service           = service_start_service;
+        rec->stop_service            = service_stop_service;
+        if (!match_row( table, row, cond, &status ))
+#else
     SC_HANDLE manager;
     ENUM_SERVICE_STATUS_PROCESSW *tmp, *services = NULL;
     SERVICE_STATUS_PROCESS *status;
@@ -7162,6 +7914,7 @@ static enum fill_status fill_service( struct table *table, const struct expr *co
         rec->stop_service   = service_stop_service;
         free( config );
         if (!match_row( table, row, cond, &fill_status ))
+#endif
         {
             free_row_values( table, row );
             continue;
@@ -7174,9 +7927,74 @@ static enum fill_status fill_service( struct table *table, const struct expr *co
     table->num_rows = row;
 
 done:
+#ifdef __LIBERNT__
+    WmiFreeServices( services, count );
+    return status;
+}
+
+static enum fill_status fill_systemdriver( struct table *table, const struct expr *cond )
+{
+    struct record_systemdriver *rec;
+    const WMI_SERVICE *service;
+    WMI_SERVICE *services;
+    enum fill_status status = FILL_STATUS_FAILED;
+    ULONG i, count;
+    UINT row = 0, offset = 0;
+
+    if (!(services = WmiListServices( TRUE, &count ))) return FILL_STATUS_FAILED;
+    if (!resize_table( table, count, sizeof(*rec) )) goto done;
+
+    status = FILL_STATUS_UNFILTERED;
+    for (i = 0; i < count; i++)
+    {
+        service = &services[i];
+        rec = (struct record_systemdriver *)(table->data + offset);
+        rec->acceptpause             = service->AcceptPause ? -1 : 0;
+        rec->acceptstop              = service->AcceptStop ? -1 : 0;
+        rec->caption                 = wcsdup( service->DisplayName );
+        rec->creationclassname       = L"Win32_SystemDriver";
+        rec->description             = service->Description ? wcsdup( service->Description ) : NULL;
+        rec->desktopinteract         = service->Interactive ? -1 : 0;
+        rec->displayname             = wcsdup( service->DisplayName );
+        rec->errorcontrol            = service->ErrorControl;
+        rec->exitcode                = service->ExitCode;
+        rec->installdate             = NULL;
+        rec->name                    = wcsdup( service->Name );
+        rec->pathname                = service->Path ? wcsdup( service->Path ) : NULL;
+        rec->servicespecificexitcode = service->SpecificExitCode;
+        rec->servicetype             = service->Type;
+        rec->started                 = service->Started ? -1 : 0;
+        rec->startmode               = service->StartMode;
+        rec->startname               = service->Account ? wcsdup( service->Account ) : NULL;
+        rec->state                   = service->State;
+        rec->status                  = L"OK";
+        rec->systemcreationclassname = L"Win32_ComputerSystem";
+        rec->systemname              = get_computername();
+        rec->tagid                   = service->TagId;
+        rec->pause_service           = service_pause_service;
+        rec->resume_service          = service_resume_service;
+        rec->start_service           = service_start_service;
+        rec->stop_service            = service_stop_service;
+        if (!match_row( table, row, cond, &status ))
+        {
+            free_row_values( table, row );
+            continue;
+        }
+        offset += sizeof(*rec);
+        row++;
+    }
+
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+
+done:
+    WmiFreeServices( services, count );
+    return status;
+#else
     CloseServiceHandle( manager );
     free( services );
     return fill_status;
+#endif
 }
 
 static WCHAR *get_accountname( LSA_TRANSLATED_NAME *name )
@@ -8592,8 +9410,10 @@ static struct table cimv2_builtin_classes[] =
     { L"__QUALIFIERS", C(col_qualifier), D(data_qualifier) },
     { L"__SystemSecurity", C(col_systemsecurity), D(data_systemsecurity) },
     { L"CIM_DataFile", C(col_datafile), 0, 0, NULL, fill_datafile },
+#ifndef __LIBERNT__
     { L"CIM_LogicalDisk", C(col_logicaldisk), 0, 0, NULL, fill_logicaldisk },
     { L"CIM_Processor", C(col_processor), 0, 0, NULL, fill_processor },
+#endif
     { L"SoftwareLicensingProduct", C(col_softwarelicensingproduct), D(data_softwarelicensingproduct) },
     { L"StdRegProv", C(col_stdregprov), D(data_stdregprov) },
     { L"SystemRestore", C(col_sysrestore), D(data_sysrestore) },
@@ -8603,6 +9423,9 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_CDROMDrive", C(col_cdromdrive), 0, 0, NULL, fill_cdromdrive },
     { L"Win32_ComputerSystem", C(col_compsys), 0, 0, NULL, fill_compsys },
     { L"Win32_ComputerSystemProduct", C(col_compsysproduct), 0, 0, NULL, fill_compsysproduct },
+#ifdef __LIBERNT__
+    { L"Win32_DependentService", C(col_dependentservice), 0, 0, NULL, fill_dependentservice },
+#endif
     { L"Win32_DesktopMonitor", C(col_desktopmonitor), 0, 0, NULL, fill_desktopmonitor },
     { L"Win32_Directory", C(col_directory), 0, 0, NULL, fill_directory },
     { L"Win32_DiskDrive", C(col_diskdrive), 0, 0, NULL, fill_diskdrive },
@@ -8619,6 +9442,9 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_LogicalDiskToPartition", C(col_logicaldisktopartition), 0, 0, NULL, fill_logicaldisktopartition },
     { L"Win32_NetworkAdapter", C(col_networkadapter), 0, 0, NULL, fill_networkadapter },
     { L"Win32_NetworkAdapterConfiguration", C(col_networkadapterconfig), 0, 0, NULL, fill_networkadapterconfig },
+#ifdef __LIBERNT__
+    { L"Win32_NetworkAdapterSetting", C(col_networkadaptersetting), 0, 0, NULL, fill_networkadaptersetting },
+#endif
     { L"Win32_OperatingSystem", C(col_operatingsystem), 0, 0, NULL, fill_operatingsystem },
     { L"Win32_PageFileUsage", C(col_pagefileusage), 0, 0, NULL, fill_pagefileusage },
     { L"Win32_PerfRawData_Counters_ThermalZoneInformation", C(col_thermalzoneinformation), 0, 0, NULL, fill_thermalzoneinformation },
@@ -8628,6 +9454,9 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_PnPEntity", C(col_pnpentity), 0, 0, NULL, fill_pnpentity },
     { L"Win32_Printer", C(col_printer), 0, 0, NULL, fill_printer },
     { L"Win32_Process", C(col_process), 0, 0, NULL, fill_process },
+#ifdef __LIBERNT__
+    { L"Win32_ProcessStartup", C(col_processstartup), 0, 0, NULL, NULL },
+#endif
     { L"Win32_Processor", C(col_processor), 0, 0, NULL, fill_processor },
     { L"Win32_QuickFixEngineering", C(col_quickfixengineering), D(data_quickfixengineering) },
     { L"Win32_SID", C(col_sid), 0, 0, NULL, fill_sid },
@@ -8638,6 +9467,9 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_SoundDevice", C(col_sounddevice), 0, 0, NULL, fill_sounddevice },
 #ifdef __LIBERNT__
     { L"Win32_StartupCommand", C(col_startupcommand), 0, 0, NULL, fill_startupcommand },
+#endif
+#ifdef __LIBERNT__
+    { L"Win32_SystemDriver", C(col_systemdriver), 0, 0, NULL, fill_systemdriver },
 #endif
     { L"Win32_SystemEnclosure", C(col_systemenclosure), 0, 0, NULL, fill_systemenclosure },
 #ifdef __LIBERNT__
@@ -9364,7 +10196,11 @@ builtin_namespaces[WBEMPROX_NAMESPACE_LAST] =
 {
     {L"cimv2", cimv2_builtin_classes, ARRAY_SIZE(cimv2_builtin_classes)},
     {L"Microsoft\\Windows\\Storage", win_storage_builtin_classes, ARRAY_SIZE(win_storage_builtin_classes)},
+#ifdef __LIBERNT__
+    {L"StandardCimv2", WmiNetClasses, WMI_NET_CLASS_COUNT},
+#else
     {L"StandardCimv2", NULL, 0},
+#endif
     {L"wmi", wmi_builtin_classes, ARRAY_SIZE(wmi_builtin_classes)},
 };
 
