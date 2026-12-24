@@ -28,7 +28,8 @@ static LFONT Font;
 static PDEVOBJ Device;
 static SURFACE Screen, Redirected, Picture;
 static ULONGLONG AnswerAt;
-static BOOL Entered;
+static BOOL Entered, ProtectWhileWaiting;
+static DWORD Affinity;
 static LONG PictureLocks, RedirectedReferences;
 
 PMDEVOBJ gpmdev;
@@ -48,7 +49,7 @@ PWND FASTCALL co_GetDesktopWindow(PWND pWnd) { return &DesktopWindow; }
 PWND FASTCALL UserGetWindowObject(HWND hWnd) { return &Window; }
 HWND FASTCALL IntWindowFromDCEx(HDC hDc, ULONG Flags) { return UserHMGetHandle(&Window); }
 BOOL FASTCALL IntIsWindowVisible(PWND Wnd) { return TRUE; }
-DWORD FASTCALL IntGetWindowDisplayAffinity(PWND Wnd) { return WDA_NONE; }
+DWORD FASTCALL IntGetWindowDisplayAffinity(PWND Wnd) { return Affinity; }
 PGDIOBJ NTAPI GDIOBJ_LockObject(HGDIOBJ hobj, UCHAR objt) { return hobj; }
 VOID NTAPI GDIOBJ_vUnlockObject(POBJ pobj) { }
 HBITMAP NTAPI GreCreateBitmapEx(ULONG nWidth, ULONG nHeight, ULONG cjWidthBytes, ULONG iFormat, USHORT fjBitmap,
@@ -80,6 +81,8 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
         return STATUS_TIMEOUT;
     }
     Clock100ns = AnswerAt;
+    if (ProtectWhileWaiting)
+        Affinity = WDA_MONITOR;
     UserEnterExclusive();
     IntCompositionFramePresented();
     IntCompositionFrameIssued(TRUE);
@@ -94,6 +97,7 @@ static void Read(const char *Name, BOOL Drawing, ULONGLONG Answer, BOOL Answered
     PSURFACE Backing = NULL, Result;
 
     Clock100ns = 0;
+    Affinity = WDA_NONE;
     AnswerAt = Answer;
     g_DwmFramePresented = 9;
     g_DwmFrameIssued = Drawing ? 10 : 9;
@@ -137,5 +141,7 @@ int main(void)
     Read("slow frame", TRUE, 12 * SECOND, TRUE, 12 * SECOND);
     Read("no frame fetched", FALSE, MAXULONGLONG, FALSE, 5 * SECOND);
     Read("frame that never ends", TRUE, MAXULONGLONG, FALSE, 30 * SECOND);
+    ProtectWhileWaiting = TRUE;
+    Read("protected before the answer", FALSE, SECOND, FALSE, SECOND);
     return HOST_CHECK_DONE();
 }
