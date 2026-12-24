@@ -126,9 +126,21 @@ typedef struct
     UINT32 pressure;
 } POINTER_TOUCH_INFO32;
 
+typedef struct
+{
+    POINTER_INFO32 pointerInfo;
+    PEN_FLAGS penFlags;
+    PEN_MASK penMask;
+    UINT32 pressure;
+    UINT32 rotation;
+    INT32 tiltX;
+    INT32 tiltY;
+} POINTER_PEN_INFO32;
+
 C_ASSERT(FIELD_OFFSET(POINTER_INFO32, PerformanceCount) == 72);
 C_ASSERT(sizeof(POINTER_INFO32) == 88);
 C_ASSERT(sizeof(POINTER_TOUCH_INFO32) == 136);
+C_ASSERT(sizeof(POINTER_PEN_INFO32) == 112);
 
 typedef struct
 {
@@ -3250,18 +3262,76 @@ NTSTATUS WINAPI wow64_NtUserGetOpenClipboardWindow( UINT *args )
     return HandleToUlong( NtUserGetOpenClipboardWindow() );
 }
 
+static BOOL get_pointer_info_sizes( UINT type, SIZE_T *size, SIZE_T *size32 )
+{
+    switch (type)
+    {
+    case PT_POINTER:
+        *size = sizeof(POINTER_INFO);
+        *size32 = sizeof(POINTER_INFO32);
+        return TRUE;
+    case PT_PEN:
+        *size = sizeof(POINTER_PEN_INFO);
+        *size32 = sizeof(POINTER_PEN_INFO32);
+        return TRUE;
+    case PT_TOUCH:
+    case PT_TOUCHPAD:
+        *size = sizeof(POINTER_TOUCH_INFO);
+        *size32 = sizeof(POINTER_TOUCH_INFO32);
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static void put_pointer_info( POINTER_INFO32 *info32, const POINTER_INFO *info, SIZE_T size, SIZE_T size32 )
+{
+    info32->pointerType = info->pointerType;
+    info32->pointerId = info->pointerId;
+    info32->frameId = info->frameId;
+    info32->pointerFlags = info->pointerFlags;
+    info32->sourceDevice = HandleToUlong( info->sourceDevice );
+    info32->hwndTarget = HandleToUlong( info->hwndTarget );
+    info32->ptPixelLocation = info->ptPixelLocation;
+    info32->ptHimetricLocation = info->ptHimetricLocation;
+    info32->ptPixelLocationRaw = info->ptPixelLocationRaw;
+    info32->ptHimetricLocationRaw = info->ptHimetricLocationRaw;
+    info32->dwTime = info->dwTime;
+    info32->historyCount = info->historyCount;
+    info32->InputData = info->InputData;
+    info32->dwKeyStates = info->dwKeyStates;
+    info32->PerformanceCount = info->PerformanceCount;
+    info32->ButtonChangeType = info->ButtonChangeType;
+    memcpy( info32 + 1, info + 1, min( size - sizeof(*info), size32 - sizeof(*info32) ));
+}
+
 NTSTATUS WINAPI wow64_NtUserGetPointerInfoList( UINT *args )
 {
     UINT id = get_ulong( &args );
     UINT type = get_ulong( &args );
     UINT unk0 = get_ulong( &args );
     UINT unk1 = get_ulong( &args );
-    UINT size = get_ulong( &args );
-    void *entry_count = get_ptr( &args );
-    void *pointer_count = get_ptr( &args );
-    void *pointer_info = get_ptr( &args );
+    UINT size32 = get_ulong( &args );
+    UINT *entry_count = get_ptr( &args );
+    UINT *pointer_count = get_ptr( &args );
+    char *info32 = get_ptr( &args );
+    SIZE_T size, expected32;
+    ULONGLONG count, i;
+    char *info;
 
-    return NtUserGetPointerInfoList( id, type, unk0, unk1, size, entry_count, pointer_count, pointer_info );
+    if (!get_pointer_info_sizes( type, &size, &expected32 ) || size32 != expected32 || !entry_count ||
+        !pointer_count || !info32)
+        return NtUserGetPointerInfoList( id, type, unk0, unk1, 0, entry_count, pointer_count, info32 );
+
+    count = min( (ULONGLONG)*entry_count * *pointer_count, MAX_TOUCH_COUNT );
+    if (!count) return NtUserGetPointerInfoList( id, type, unk0, unk1, size, entry_count, pointer_count, info32 );
+    info = Wow64AllocateTemp( count * size );
+    if (!NtUserGetPointerInfoList( id, type, unk0, unk1, size, entry_count, pointer_count, info )) return FALSE;
+
+    count = min( (ULONGLONG)*entry_count * *pointer_count, count );
+    for (i = 0; i < count; i++)
+        put_pointer_info( (POINTER_INFO32 *)(info32 + i * size32), (const POINTER_INFO *)(info + i * size), size, size32 );
+    return TRUE;
 }
 
 NTSTATUS WINAPI wow64_NtUserGetPointerType( UINT *args )
