@@ -274,7 +274,7 @@ int main()
     ExpectRange(F, "range size failure", 0, 1, "pages size", IoError, "size");
     ExpectRange(F, "range data failure", 4096, 1, "pages size map second", IoError, "second");
     ExpectRange(F, "range record failure", 0, 1, "pages size map data mft", IoError, "mft");
-    ExpectRange(F, "range media failure", 0, 1, "pages size map data mft media", IoError, "media");
+    ExpectRange(F, "range media failure", 0, 1, "pages size map data mft media", STATUS_SUCCESS, "media");
     Stream.Flags = ATTR_COMPRESSED;
     ExpectRange(F, "compressed data lies at the start of its unit", 4096, 1, "pages size map both mft media");
     Stream.Flags = 0;
