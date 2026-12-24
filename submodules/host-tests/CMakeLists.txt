@@ -192,6 +192,7 @@ if(BUILD_TESTING AND HOST_TEST_ACPI)
     add_subdirectory(acpival)
     add_subdirectory(acpirouting)
     add_subdirectory(acpiids)
+    add_subdirectory(acpica)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_IOMMU)
