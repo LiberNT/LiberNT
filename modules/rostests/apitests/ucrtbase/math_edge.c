@@ -300,10 +300,19 @@ START_TEST(math_edge)
 
 #if defined(_M_IX86) || defined(_M_AMD64)
 #if defined(_M_AMD64)
-        CHECK_D("fmaqxyzpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), Bits64(0x7ff8000000000033ULL)),
-                0x7ff8000000000022, 7, 0x0);
-        CHECK_D("fmaqxyypayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), 1.0),
-                0x7ff8000000000022, 7, 0x0);
+        {
+            int InitialFma3 = _get_FMA3_enable();
+            unsigned long long ExpectedXy = InitialFma3 ? 0x7ff8000000000022ULL : 0x7ff8000000000011ULL;
+
+            errno = 7;
+            _clearfp();
+            CheckDoubleResult("fmaqxyzpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), Bits64(0x7ff8000000000033ULL)),
+                              ExpectedXy, 7, 0x0);
+            errno = 7;
+            _clearfp();
+            CheckDoubleResult("fmaqxyypayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), 1.0),
+                              ExpectedXy, 7, 0x0);
+        }
 #else
         CHECK_D("fmaqxyzpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), Bits64(0x7ff8000000000033ULL)),
                 0x7ff8000000000011, 7, 0x0);
@@ -327,10 +336,18 @@ START_TEST(math_edge)
                 0x7ff8000000000022, 7, _SW_INVALID);
 #if defined(_M_IX86) || defined(_M_AMD64)
 #if defined(_M_AMD64)
-        CHECK_F("fmafqxyzpayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), Bits32(0x7fc00033U)),
-                0x7fc00022, 7, 0x0);
-        CHECK_F("fmafqxyypayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), 1.0f),
-                0x7fc00022, 7, 0x0);
+        {
+            unsigned int ExpectedXy = _get_FMA3_enable() ? 0x7fc00022U : 0x7fc00011U;
+
+            errno = 7;
+            _clearfp();
+            CheckFloatResult("fmafqxyzpayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), Bits32(0x7fc00033U)),
+                             ExpectedXy, 7, 0x0);
+            errno = 7;
+            _clearfp();
+            CheckFloatResult("fmafqxyypayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), 1.0f),
+                             ExpectedXy, 7, 0x0);
+        }
 #else
         CHECK_F("fmafqxyzpayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), Bits32(0x7fc00033U)),
                 0x7fc00011, 7, 0x0);
