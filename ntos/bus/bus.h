@@ -20,6 +20,10 @@
 
 #define BUS_TAG 'suBL'
 
+/* A bridge has one window for I/O, one for memory and one for prefetchable memory */
+#define LBP_MAX_WINDOWS 3
+#define LBP_MEMORY_WINDOW_UNIT 0x100000
+
 typedef struct _BUS_DEVICE BUS_DEVICE, *PBUS_DEVICE;
 typedef struct _BUS_POWER_SET
 {
@@ -114,6 +118,14 @@ struct _BUS_DEVICE
     PVOID NotifyContext, NotifyThread;
 };
 
+FORCEINLINE BOOLEAN
+LbpIsWindow(UCHAR Type, USHORT Flags)
+{
+    if (Type == CmResourceTypePort)
+        return !!(Flags & CM_RESOURCE_PORT_WINDOW_DECODE);
+    return (Type == CmResourceTypeMemory || Type == CmResourceTypeMemoryLarge) && (Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE);
+}
+
 DRIVER_INITIALIZE LntAcpiDriverEntry;
 DRIVER_INITIALIZE LntPciDriverEntry;
 
@@ -141,6 +153,7 @@ NTSTATUS LbpReturnFunction(PBUS_DEVICE Device);
 VOID LbpMatchPayload(PBUS_DEVICE Device);
 NTSTATUS LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION Action);
 NTSTATUS LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State);
+VOID LbpAddWindows(PBUS_DEVICE Device, PCM_PARTIAL_RESOURCE_LIST List);
 VOID LbpInitializeBusList(VOID);
 VOID LbpListBus(PBUS_DEVICE Bus, BOOLEAN Listed);
 ULONG LbpReadRom(PBUS_DEVICE Device, PVOID Buffer, ULONG Offset, ULONG Length);

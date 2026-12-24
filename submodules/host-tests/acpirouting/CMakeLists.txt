@@ -248,6 +248,8 @@ host_c_test(NAME acpi.pci_functions SOURCE t_pci_functions.c COMPONENT ntoskrnl)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_query.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpResources LbpQueryResources)
 host_c_test(NAME acpi.bus_resources SOURCE t_resources.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/bus_query.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_c_test(NAME pnp.bridge_windows SOURCE t_bridge_windows.c COMPONENT ntoskrnl
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpStart)
 host_c_test(NAME acpi.device_start SOURCE t_acpi_start.c COMPONENT ntoskrnl SOURCES ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

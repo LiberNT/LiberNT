@@ -6,6 +6,7 @@
  */
 
 #include "ntos/bus/pci.c"
+#include "ntos/bus/pciwindow.c"
 #include "ntos/bus/pcicap.c"
 #include <hostrt.h>
 

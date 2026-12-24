@@ -66,7 +66,7 @@ LbpFindRomWindow(PBUS_DEVICE Device, ULONG Size, PULONG Register, PULONG Value)
     for (I = 0; I < List->Count; ++I)
     {
         Range = &List->PartialDescriptors[I];
-        if (Range->Type != CmResourceTypeMemory || Range->u.Memory.Length < Size ||
+        if (Range->Type != CmResourceTypeMemory || LbpIsWindow(Range->Type, Range->Flags) || Range->u.Memory.Length < Size ||
             (ULONGLONG)Range->u.Memory.Start.QuadPart > MAXULONG)
             continue;
         ASSERT(!(Range->u.Memory.Start.LowPart & (Size - 1)));

@@ -157,7 +157,7 @@ LbpPciResources(PBUS_DEVICE Device)
 {
     PPCI_COMMON_CONFIG Config = &Device->PciConfig;
     BUS_BAR_PROBE Probe = {0};
-    ULONG Count, Index, Value;
+    ULONG Count, Room, Index, Value;
     BOOLEAN Port, Wide;
     ULONG Line;
     UCHAR Pin, Trigger = HAL_ACPI_TRIGGER_LEVEL;
@@ -169,7 +169,8 @@ LbpPciResources(PBUS_DEVICE Device)
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     Count = PCI_CONFIGURATION_TYPE(Config) == PCI_DEVICE_TYPE ? PCI_TYPE0_ADDRESSES :
             PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE ? PCI_TYPE1_ADDRESSES : 0;
-    Device->Resources = LbpResources(Count + 1, PCIBus, Device->BusNumber);
+    Room = Count + 1 + (PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE ? LBP_MAX_WINDOWS : 0);
+    Device->Resources = LbpResources(Room, PCIBus, Device->BusNumber);
     if (!Device->Resources)
         return STATUS_INSUFFICIENT_RESOURCES;
     List = &Device->Resources->List->PartialResourceList;
@@ -227,6 +228,8 @@ LbpPciResources(PBUS_DEVICE Device)
     }
     if (!NT_SUCCESS(Status))
         return Status;
+    if (PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE)
+        LbpAddWindows(Device, List);
 
     Line = Config->u.type0.InterruptLine;
     Pin = Config->u.type0.InterruptPin;
@@ -244,7 +247,7 @@ LbpPciResources(PBUS_DEVICE Device)
         Resource->u.Interrupt.Vector = Line;
         Resource->u.Interrupt.Affinity = (KAFFINITY)-1;
     }
-    ASSERT(List->Count <= Count + 1);
+    ASSERT(List->Count <= Room);
     return STATUS_SUCCESS;
 }
 

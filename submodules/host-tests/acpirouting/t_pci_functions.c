@@ -335,8 +335,9 @@ TestReset(VOID)
 static VOID
 TestRom(VOID)
 {
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Range;
     UCHAR Before[256], Read[64];
-    ULONG I;
+    ULONG I, Register, Value;
 
     Prepare();
     for (I = 0; I < sizeof(Rom); ++I)
@@ -356,6 +357,15 @@ TestRom(VOID)
     HOST_CHECK(!LbpReadRom(&Devices[0], Read, 0, sizeof(Read)));
     HOST_CHECK(LbpSetFunctionPower(&Devices[0], PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS);
     CheckAwake(0, Before);
+
+    /* What a bridge forwards to others is no place for its own ROM, and it need not lie at a multiple of the ROM's size */
+    Range = &Devices[0].Resources->List[0].PartialResourceList.PartialDescriptors[0];
+    Range->Type = CmResourceTypeMemory;
+    Range->Flags = CM_RESOURCE_MEMORY_READ_WRITE | CM_RESOURCE_MEMORY_WINDOW_DECODE;
+    Range->u.Memory.Start.QuadPart = RANGE + 0x100000;
+    Range->u.Memory.Length = 0x300000;
+    Devices[0].Resources->List[0].PartialResourceList.Count = 1;
+    HOST_CHECK(!LbpFindRomWindow(&Devices[0], 0x200000, &Register, &Value));
 }
 
 int

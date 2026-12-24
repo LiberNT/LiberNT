@@ -439,7 +439,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource;
     PIO_RESOURCE_REQUIREMENTS_LIST Resources;
     PIO_RESOURCE_DESCRIPTOR Request;
-    ULONGLONG Start, Length;
+    ULONGLONG Start, Length, Alignment;
     NTSTATUS Status;
     SIZE_T Size;
     ULONG Count, I;
@@ -479,6 +479,9 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
         Request->Type = Resource->Type;
         Request->ShareDisposition = Resource->ShareDisposition;
         Request->Flags = Resource->Flags;
+        /* TODO: other places for a window, and one for a bridge that the firmware left closed */
+        if (Device->Pci && LbpIsWindow(Resource->Type, Resource->Flags))
+            Request->Option = IO_RESOURCE_PREFERRED;
         if (Resource->Type == CmResourceTypeInterrupt)
         {
             Request->u.Interrupt.MinimumVector = Resource->u.Interrupt.Level;
@@ -492,10 +495,12 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
         }
         else if (Resource->Type == CmResourceTypeMemoryLarge)
         {
-            /* Only a PCI function has one, and it lies at a multiple of its size */
+            /* Only a PCI function has one, and unless it is a window it lies at a multiple of its size */
             Length = RtlCmDecodeMemIoResource(Resource, &Start);
-            ASSERT(Length > MAXULONG && !(Start & (Length - 1)));
-            Status = RtlIoEncodeMemIoResource(Request, CmResourceTypeMemoryLarge, Length, Length, Start, Start + Length - 1);
+            Alignment = LbpIsWindow(Resource->Type, Resource->Flags) ? LBP_MEMORY_WINDOW_UNIT : Length;
+            ASSERT(Length > MAXULONG);
+            ASSERT(!(Start & (Alignment - 1)));
+            Status = RtlIoEncodeMemIoResource(Request, CmResourceTypeMemoryLarge, Length, Alignment, Start, Start + Length - 1);
             if (!NT_SUCCESS(Status))
             {
                 ExFreePoolWithTag(Resources, BUS_TAG);

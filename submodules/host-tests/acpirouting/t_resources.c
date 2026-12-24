@@ -1,11 +1,14 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     PCI resource discovery, firmware INTx routing and BAR restoration
+ * PURPOSE:     PCI resource discovery, bridge windows, firmware INTx routing and BAR restoration
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ntos/bus/pci.c"
+#if __has_include("ntos/bus/pciwindow.c")
+#include "ntos/bus/pciwindow.c"
+#endif
 #include <hostrt.h>
 #include "memio.h"
 #include "bus_query.h"
@@ -154,6 +157,13 @@ TestInterrupt(VOID)
     ExFreePoolWithTag(Device.Resources, BUS_TAG);
 }
 
+/* The test's own idea of a window */
+static BOOLEAN
+IsWindow(UCHAR Type, USHORT Flags)
+{
+    return Type == CmResourceTypePort ? !!(Flags & CM_RESOURCE_PORT_WINDOW_DECODE) : !!(Flags & CM_RESOURCE_MEMORY_WINDOW_DECODE);
+}
+
 /* What the device offers and asks for at one place of its lists */
 static VOID
 CheckRange(PBUS_DEVICE Device, ULONG Index, ULONG Count, UCHAR Type, ULONGLONG Address, ULONGLONG Size, USHORT Flags)
@@ -183,7 +193,8 @@ CheckRange(PBUS_DEVICE Device, ULONG Index, ULONG Count, UCHAR Type, ULONGLONG A
     if (Wanted && Index < Wanted->List[0].Count)
     {
         Request = &Wanted->List[0].Descriptors[Index];
-        HOST_CHECK(Request->Type == Type && Request->ShareDisposition == CmResourceShareDeviceExclusive && !Request->Option);
+        HOST_CHECK(Request->Type == Type && Request->ShareDisposition == CmResourceShareDeviceExclusive);
+        HOST_CHECK(Request->Option == (IsWindow(Type, Flags) ? IO_RESOURCE_PREFERRED : 0));
         HOST_CHECK((Request->Flags & ~CM_RESOURCE_MEMORY_LARGE) == Flags);
         HOST_CHECK(RtlIoDecodeMemIoResource(Request, &Alignment, &Minimum, &Maximum) == Size);
         HOST_CHECK(Minimum == Address && Maximum == Address + Size - 1);
@@ -234,10 +245,141 @@ TestSizes(VOID)
     }
 }
 
+#define PORT_WINDOW (CM_RESOURCE_PORT_IO | CM_RESOURCE_PORT_POSITIVE_DECODE | CM_RESOURCE_PORT_WINDOW_DECODE)
+#define MEMORY_WINDOW (CM_RESOURCE_MEMORY_READ_WRITE | CM_RESOURCE_MEMORY_WINDOW_DECODE)
+#define PREFETCH_WINDOW (MEMORY_WINDOW | CM_RESOURCE_MEMORY_PREFETCHABLE)
+
+static VOID
+Bridge(PBUS_DEVICE Device)
+{
+    Function(Device);
+    Config.HeaderType = PCI_BRIDGE_TYPE;
+    Config.BaseClass = PCI_CLASS_BRIDGE_DEV;
+    Config.SubClass = PCI_SUBCLASS_BR_PCI_TO_PCI;
+    Config.u.type1.PrimaryBus = BUS;
+    Config.u.type1.SecondaryBus = Config.u.type1.SubordinateBus = BUS + 1;
+    /* The way a bridge closes its windows (PCI-to-PCI Bridge Architecture Specification 1.2, 3.2.5.6 to 3.2.5.10) */
+    Config.u.type1.IOBase = 0xF1;
+    Config.u.type1.IOLimit = 0x01;
+    Config.u.type1.MemoryBase = 0xFFF0;
+    Config.u.type1.PrefetchBase = 0xFFF1;
+    Config.u.type1.PrefetchLimit = 0x0001;
+}
+
+static VOID
+OpenPorts(ULONG Base, ULONG Limit, UCHAR Kind)
+{
+    Config.u.type1.IOBase = (UCHAR)(((Base >> 8) & 0xF0) | Kind);
+    Config.u.type1.IOLimit = (UCHAR)(((Limit >> 8) & 0xF0) | Kind);
+    Config.u.type1.IOBaseUpper16 = (USHORT)(Base >> 16);
+    Config.u.type1.IOLimitUpper16 = (USHORT)(Limit >> 16);
+}
+
+static VOID
+OpenMemory(ULONG Base, ULONG Limit)
+{
+    Config.u.type1.MemoryBase = (USHORT)((Base >> 16) & 0xFFF0);
+    Config.u.type1.MemoryLimit = (USHORT)((Limit >> 16) & 0xFFF0);
+}
+
+static VOID
+OpenPrefetch(ULONGLONG Base, ULONGLONG Limit, USHORT Kind)
+{
+    Config.u.type1.PrefetchBase = (USHORT)(((ULONG)Base >> 16) & 0xFFF0) | Kind;
+    Config.u.type1.PrefetchLimit = (USHORT)(((ULONG)Limit >> 16) & 0xFFF0) | Kind;
+    Config.u.type1.PrefetchBaseUpper32 = (ULONG)(Base >> 32);
+    Config.u.type1.PrefetchLimitUpper32 = (ULONG)(Limit >> 32);
+}
+
+static ULONG
+Windows(PBUS_DEVICE Device)
+{
+    HOST_CHECK(Discover(Device) == STATUS_SUCCESS);
+    return Device->Resources->List->PartialResourceList.Count;
+}
+
+static VOID
+TestWindows(VOID)
+{
+    BUS_DEVICE Device;
+
+    Bridge(&Device);
+    HOST_CHECK(Windows(&Device) == 0);
+
+    /* Registers a bridge does not implement read zero */
+    Config.u.type1.IOBase = Config.u.type1.IOLimit = 0;
+    Config.u.type1.PrefetchBase = Config.u.type1.PrefetchLimit = 0;
+    HOST_CHECK(Windows(&Device) == 0);
+
+    OpenPorts(0x6000, 0x6FFF, 1);
+    OpenMemory(0x82300000, 0x823FFFFF);
+    OpenPrefetch(0x380000000000, 0x3807FFFFFFFF, 1);
+    HOST_CHECK(Windows(&Device) == 3);
+    CheckRange(&Device, 0, 3, CmResourceTypePort, 0x6000, 0x1000, PORT_WINDOW);
+    CheckRange(&Device, 1, 3, CmResourceTypeMemory, 0x82300000, 0x100000, MEMORY_WINDOW);
+    CheckRange(&Device, 2, 3, CmResourceTypeMemoryLarge, 0x380000000000, 0x800000000, PREFETCH_WINDOW);
+    Config.Command = 0;
+    HOST_CHECK(LbpConfigurePci(&Device, NULL, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Config.Command == (DECODES | PCI_ENABLE_BUS_MASTER));
+
+    /* What the bridge does not decode is not forwarded either */
+    Config.Command = PCI_ENABLE_MEMORY_SPACE;
+    HOST_CHECK(Windows(&Device) == 2);
+    CheckRange(&Device, 0, 2, CmResourceTypeMemory, 0x82300000, 0x100000, MEMORY_WINDOW);
+    Config.Command = PCI_ENABLE_IO_SPACE;
+    HOST_CHECK(Windows(&Device) == 1);
+    CheckRange(&Device, 0, 1, CmResourceTypePort, 0x6000, 0x1000, PORT_WINDOW);
+    Config.Command = 0;
+    HOST_CHECK(Windows(&Device) == 0);
+    Config.Command = DECODES;
+
+    /* The upper halves count only for a bridge that has them */
+    OpenPorts(0x16000, 0x18FFF, 1);
+    OpenMemory(0, 0);
+    Config.u.type1.MemoryBase = 0xFFF0;
+    OpenPrefetch(0x1C0000000, 0x1D7FFFFFF, 1);
+    HOST_CHECK(Windows(&Device) == 2);
+    CheckRange(&Device, 0, 2, CmResourceTypePort, 0x16000, 0x3000, PORT_WINDOW);
+    CheckRange(&Device, 1, 2, CmResourceTypeMemory, 0x1C0000000, 0x18000000, PREFETCH_WINDOW);
+    OpenPorts(0x16000, 0x18FFF, 0);
+    OpenPrefetch(0x1C0000000, 0x1D7FFFFFF, 0);
+    HOST_CHECK(Windows(&Device) == 2);
+    CheckRange(&Device, 0, 2, CmResourceTypePort, 0x6000, 0x3000, PORT_WINDOW);
+    CheckRange(&Device, 1, 2, CmResourceTypeMemory, 0xC0000000, 0x18000000, PREFETCH_WINDOW);
+
+    /* A window of 4 GB and more need not lie at a multiple of its length */
+    OpenPorts(0xF000, 0, 1);
+    OpenPrefetch(0x33FE000000, 0x37FFFFFFFF, 1);
+    HOST_CHECK(Windows(&Device) == 1);
+    CheckRange(&Device, 0, 1, CmResourceTypeMemoryLarge, 0x33FE000000, 0x402000000, PREFETCH_WINDOW);
+    OpenPrefetch(0x10000100000, 0x2FFFFFFFFFF, 1);
+    HOST_CHECK(Windows(&Device) == 1);
+    CheckRange(&Device, 0, 1, CmResourceTypeMemoryLarge, 0x10000100000, 0x1FFFFF00000, PREFETCH_WINDOW);
+
+    /* One that no descriptor can hold does not cost the bridge its others */
+    OpenMemory(0x82300000, 0x823FFFFF);
+    OpenPrefetch(0x100000, MAXULONGLONG, 1);
+    HOST_CHECK(Windows(&Device) == 1);
+    CheckRange(&Device, 0, 1, CmResourceTypeMemory, 0x82300000, 0x100000, MEMORY_WINDOW);
+
+    /* Between the registers of the bridge itself and its interrupt */
+    AddRange(0, 0x82400000, 0x100, 0);
+    Config.u.type0.InterruptPin = 2;
+    Config.u.type0.InterruptLine = 11;
+    HOST_CHECK(Windows(&Device) == 3);
+    CheckRange(&Device, 0, 3, CmResourceTypeMemory, 0x82400000, 0x100, CM_RESOURCE_MEMORY_READ_WRITE);
+    CheckRange(&Device, 1, 3, CmResourceTypeMemory, 0x82300000, 0x100000, MEMORY_WINDOW);
+    HOST_CHECK(Device.Resources->List->PartialResourceList.PartialDescriptors[2].Type == CmResourceTypeInterrupt);
+
+    ExFreePoolWithTag(Device.Resources, BUS_TAG);
+    HOST_CHECK(!Allocated);
+}
+
 int main(void)
 {
     TestInterrupt();
     TestSizes();
+    TestWindows();
     HOST_CHECK(!Allocated);
     return HOST_CHECK_DONE();
 }

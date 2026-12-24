@@ -667,7 +667,10 @@ IopPickBootSetting(
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Partial;
     CM_PARTIAL_RESOURCE_DESCRIPTOR Candidate;
     PCM_FULL_RESOURCE_DESCRIPTOR Full;
-    ULONGLONG Alignment;
+    ULONGLONG Alignment = 0;
+    ULONGLONG Minimum = 0;
+    ULONGLONG Maximum = 0;
+    ULONGLONG Length;
     ULONGLONG Start;
     ULONG ListIndex;
     ULONG Index;
@@ -675,15 +678,15 @@ IopPickBootSetting(
     PAGED_CODE();
     ASSERT(Descriptor->Type == Requirement->Type);
 
-    /* TODO: a boot interrupt, DMA channel, bus number or window of 4 GB and more is not tried before the search */
-    if (Boot == NULL ||
-        Requirement->u.Generic.Length == 0 ||
-        (Requirement->Type != CmResourceTypePort && Requirement->Type != CmResourceTypeMemory))
-    {
+    /* TODO: a boot interrupt, DMA channel or bus number is not tried before the search */
+    if (Boot == NULL)
         return FALSE;
-    }
 
-    Alignment = Requirement->u.Generic.Alignment ? Requirement->u.Generic.Alignment : 1;
+    Length = RtlIoDecodeMemIoResource(Requirement, &Alignment, &Minimum, &Maximum);
+    if (Length == 0)
+        return FALSE;
+    if (Alignment == 0)
+        Alignment = 1;
 
     Full = &Boot->List[0];
     for (ListIndex = 0; ListIndex < Boot->Count; ListIndex++)
@@ -691,14 +694,11 @@ IopPickBootSetting(
         Partial = &Full->PartialResourceList.PartialDescriptors[0];
         for (Index = 0; Index < Full->PartialResourceList.Count; Index++)
         {
-            Start = (ULONGLONG)Partial->u.Generic.Start.QuadPart;
             if (Partial->Type == Requirement->Type &&
-                Partial->u.Generic.Length == Requirement->u.Generic.Length &&
-                Start >= (ULONGLONG)Requirement->u.Generic.MinimumAddress.QuadPart &&
+                RtlCmDecodeMemIoResource(Partial, &Start) == Length &&
+                Start >= Minimum &&
                 (Start % Alignment) == 0 &&
-                IopRangeFits(Start,
-                             Requirement->u.Generic.Length,
-                             (ULONGLONG)Requirement->u.Generic.MaximumAddress.QuadPart))
+                IopRangeFits(Start, Length, Maximum))
             {
                 Candidate = *Descriptor;
                 Candidate.u.Generic.Start.QuadPart = (LONGLONG)Start;

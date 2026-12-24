@@ -6,6 +6,7 @@
  */
 
 #include "ntos/bus/pci.c"
+#include "ntos/bus/pciwindow.c"
 #include <hostrt.h>
 #include "memio.h"
 #include <pthread.h>
