@@ -40,6 +40,9 @@ static VOID Step(CHAR Device, CHAR What, ULONG State)
     HOST_CHECK(Written > 0 && (SIZE_T)Written < sizeof(Steps) - Length);
 }
 
+VOID NTAPI IopSleepIommu(VOID) { Step('I', 's', 3); }
+VOID NTAPI IopWakeIommu(VOID) { Step('I', 's', 0); }
+
 NTSTATUS IopTraverseDeviceTree(PDEVICETREE_TRAVERSE_CONTEXT Context)
 {
     ULONG i;
@@ -90,7 +93,7 @@ ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER Worker, ULONG_PTR Contex
 
 #define QUERY "Cq3 Aq3 Bq3 "
 #define STAY  "As0 Bs0 Cs0 "
-#define SLEEP "Cs3 As3 Bs3 Zz3 As0 Bs0 Cs0"
+#define SLEEP "Cs3 As3 Bs3 Is3 Zz3 Is0 As0 Bs0 Cs0"
 
 static VOID Sleep3(ULONG Flags, ULONG Refuse, PCSTR Order)
 {
