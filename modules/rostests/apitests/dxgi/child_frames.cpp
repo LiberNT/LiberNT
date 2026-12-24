@@ -9,6 +9,7 @@
 #include <initguid.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <dcomp.h>
 
 #define LEFT 200
 #define TOP 200
@@ -62,8 +63,8 @@ static BOOL CreateDevice(Device *Out)
     ZeroMemory(Out, sizeof(*Out));
     if (!Create)
         return FALSE;
-    if (FAILED(Create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &Out->Direct3D, NULL, &Out->Context)))
-        Create(NULL, D3D_DRIVER_TYPE_WARP, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &Out->Direct3D, NULL, &Out->Context);
+    if (FAILED(Create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, D3D11_SDK_VERSION, &Out->Direct3D, NULL, &Out->Context)))
+        Create(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, D3D11_SDK_VERSION, &Out->Direct3D, NULL, &Out->Context);
     if (Out->Direct3D && SUCCEEDED(Out->Direct3D->QueryInterface(IID_PPV_ARGS(&Dxgi))) && SUCCEEDED(Dxgi->GetAdapter(&Adapter)))
         Adapter->GetParent(IID_PPV_ARGS(&Out->Factory));
     if (Dxgi)
@@ -485,6 +486,133 @@ Done:
     DestroyTarget(Source, &Parent);
 }
 
+/* A topmost target is above the child windows, the other kind is below them */
+static void TestCompositionTarget(Device *Source, DWM_FLUSH Flush, BOOL Topmost)
+{
+    typedef HRESULT (WINAPI *CREATE_COMPOSITION)(IDXGIDevice *, REFIID, void **);
+    const DXGI_SWAP_EFFECT ParentEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, ChildEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    DXGI_SWAP_CHAIN_DESC1 Desc = { CHILD_SIZE, CHILD_SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, { 1, 0 },
+                                   DXGI_USAGE_RENDER_TARGET_OUTPUT, 2, DXGI_SCALING_STRETCH, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                                   DXGI_ALPHA_MODE_IGNORE, 0 };
+    CREATE_COMPOSITION Create = reinterpret_cast<CREATE_COMPOSITION>(GetProcAddress(LoadLibraryW(L"dcomp.dll"), "DCompositionCreateDevice"));
+    Target Parent = {}, Child = {}, Composed = {};
+    IDCompositionDevice *Composition = NULL;
+    IDCompositionTarget *Root = NULL;
+    IDCompositionVisual *Visual = NULL;
+    HRESULT Hr;
+
+    ok(Create != NULL, "DCompositionCreateDevice was not found\n");
+    if (!Create || !CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
+        !CreateTarget(Source, &Child, Parent.Window, 20, 20, CHILD_SIZE, CHILD_SIZE, ChildEffect))
+        goto Done;
+    Hr = Source->Factory->CreateSwapChainForComposition(Source->Direct3D, &Desc, NULL, &Composed.Chain);
+    ok(Hr == S_OK, "CreateSwapChainForComposition returned %#lx\n", Hr);
+    if (SUCCEEDED(Hr))
+        Hr = Create(Source->Queue, IID_PPV_ARGS(&Composition));
+    if (SUCCEEDED(Hr))
+        Hr = Composition->CreateTargetForHwnd(Parent.Window, Topmost, &Root);
+    if (SUCCEEDED(Hr))
+        Hr = Composition->CreateVisual(&Visual);
+    if (SUCCEEDED(Hr))
+        Hr = Visual->SetContent(Composed.Chain);
+    if (SUCCEEDED(Hr))
+        Hr = Visual->SetOffsetX(60.0f);
+    if (SUCCEEDED(Hr))
+        Hr = Visual->SetOffsetY(60.0f);
+    if (SUCCEEDED(Hr))
+        Hr = Root->SetRoot(Visual);
+    ok(Hr == S_OK, "The visual tree returned %#lx\n", Hr);
+    if (FAILED(Hr))
+        goto Done;
+    ok_present(&Parent, Blue);
+    ok_present(&Child, Green);
+    ok_present(&Composed, Red);
+    Hr = Composition->Commit();
+    ok(Hr == S_OK, "Commit returned %#lx\n", Hr);
+    Hr = Composition->WaitForCommitCompletion();
+    ok(Hr == S_OK, "WaitForCommitCompletion returned %#lx\n", Hr);
+    Capture(Source, Flush);
+    ok_pixel(Topmost ? "topmost target" : "lower target", 40, 40, Green);
+    ok_pixel(Topmost ? "topmost target" : "lower target", 80, 80, Topmost ? Red : Green);
+    ok_pixel(Topmost ? "topmost target" : "lower target", 120, 120, Red);
+    ok_pixel(Topmost ? "topmost target" : "lower target", 300, 200, Blue);
+
+Done:
+    if (Visual)
+        Visual->Release();
+    if (Root)
+        Root->Release();
+    if (Composition)
+        Composition->Release();
+    DestroyTarget(Source, &Composed);
+    DestroyTarget(Source, &Child);
+    DestroyTarget(Source, &Parent);
+}
+
+/* The frame stays with a window that becomes a top-level window: nothing is presented after the change */
+static void TestDetach(Device *Source, DWM_FLUSH Flush)
+{
+    const DXGI_SWAP_EFFECT ParentEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, ChildEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    Target Parent = {}, Child = {};
+    HWND Old;
+
+    if (!CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
+        !CreateTarget(Source, &Child, Parent.Window, 20, 20, CHILD_SIZE, CHILD_SIZE, ChildEffect))
+        goto Done;
+    ok_present(&Parent, Blue);
+    ok_present(&Child, Green);
+    Capture(Source, Flush);
+    ok_pixel("before SetParent", 60, 60, Green);
+
+    Old = SetParent(Child.Window, NULL);
+    ok(Old == Parent.Window, "SetParent returned %p, error %lu\n", Old, GetLastError());
+    SetWindowPos(Child.Window, HWND_TOPMOST, LEFT + APART_X, TOP, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    Capture(Source, Flush);
+    ok_pixel("after SetParent", APART_X + 40, 40, Green);
+    ok_pixel("after SetParent", 60, 60, Blue);
+
+Done:
+    DestroyTarget(Source, &Child);
+    DestroyTarget(Source, &Parent);
+}
+
+/* The children of one window do not take the place of the only child of another window */
+static void TestOtherWindow(Device *Source, DWM_FLUSH Flush)
+{
+    const DXGI_SWAP_EFFECT ParentEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, ChildEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    static Target Children[MANY_CHILDREN + 1];
+    Target Parent = {}, Apart = {}, Child = {};
+    UINT Count = 0;
+
+    if (!CreateTarget(Source, &Parent, NULL, LEFT, TOP, WIDTH, HEIGHT, ParentEffect) ||
+        !CreateTarget(Source, &Apart, NULL, LEFT + APART_X, TOP, CHILD_SIZE, CHILD_SIZE, ParentEffect) ||
+        !CreateTarget(Source, &Child, Apart.Window, 20, 20, 40, 40, ChildEffect))
+        goto Done;
+    ok_present(&Parent, Blue);
+    ok_present(&Apart, Magenta);
+    for (; Count < ARRAYSIZE(Children); ++Count)
+    {
+        if (!CreateTarget(Source, &Children[Count], Parent.Window, Count % 32 * 10, Count / 32 * 10, MANY_SIZE, MANY_SIZE, ChildEffect))
+            goto Done;
+    }
+    PresentAll(Source, Children, Count, Red, "children of the other window");
+    ok_present(&Child, Green);
+    Capture(Source, Flush);
+    ok_pixel("other window", 4, 4, Red);
+    ok_pixel("other window", APART_X + 40, 40, Green);
+    ok_pixel("other window", APART_X + 10, 10, Magenta);
+
+Done:
+    for (UINT Index = 0; Index < ARRAYSIZE(Children); ++Index)
+    {
+        if (Children[Index].Window)
+            DestroyTarget(Source, &Children[Index]);
+    }
+    DestroyTarget(Source, &Child);
+    DestroyTarget(Source, &Apart);
+    DestroyTarget(Source, &Parent);
+}
+
 static int RunPresenter(char **Argv)
 {
     HANDLE Ready = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(_strtoui64(Argv[4], NULL, 16)));
@@ -598,6 +726,10 @@ START_TEST(child_frames)
         TestTransitions(&Source, Flush);
         TestNested(&Source, Flush);
         TestPresenterEnds(&Source, Flush);
+        TestCompositionTarget(&Source, Flush, FALSE);
+        TestCompositionTarget(&Source, Flush, TRUE);
+        TestDetach(&Source, Flush);
+        TestOtherWindow(&Source, Flush);
         TestMany(&Source, Flush);
     }
     else
