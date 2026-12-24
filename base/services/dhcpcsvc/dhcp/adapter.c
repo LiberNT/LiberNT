@@ -650,6 +650,8 @@ DWORD WINAPI AdapterDiscoveryThread(LPVOID Context) {
 
                     read_client_conf(&Adapter->DhclientInfo);
 
+                    ApiLock();
+                    InsertTailList( &AdapterList, &Adapter->ListEntry );
                     if (Adapter->DhclientInfo.client->state == S_INIT)
                     {
                         add_protocol(Adapter->DhclientInfo.name,
@@ -660,8 +662,6 @@ DWORD WINAPI AdapterDiscoveryThread(LPVOID Context) {
                         state_init(&Adapter->DhclientInfo);
                     }
 
-                    ApiLock();
-                    InsertTailList( &AdapterList, &Adapter->ListEntry );
                     SetEvent(hAdapterStateChangedEvent);
                     ApiUnlock();
                 } else { FreeAdapter( Adapter ); Adapter = 0; }

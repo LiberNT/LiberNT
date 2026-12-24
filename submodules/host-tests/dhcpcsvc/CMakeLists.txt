@@ -32,3 +32,6 @@ dhcp_route_test(route_delete drivers/network/tcpip/ip/network/router.c
                 "NTSTATUS RouterRemoveRoute(" "NTSTATUS RouterCreateRoute(")
 dhcp_route_test(adapter_link base/services/dhcpcsvc/dhcp/adapter.c
                 "VOID\nAdapterRemove(" "static VOID NETIOAPI_API_ AdapterInterfaceChanged(")
+dhcp_route_test(adapter_add base/services/dhcpcsvc/dhcp/adapter.c
+                "                if( PrepareAdapterForService( Adapter ) ) {"
+                "            } else { FreeAdapter( Adapter ); Adapter = 0; }\n\n            if( !Adapter )")
