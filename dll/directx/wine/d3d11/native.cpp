@@ -9278,7 +9278,7 @@ HRESULT NativeSwapChain::RetirePublication()
         req.Flags = DWM_DCOMP_SURFACE_CLEAR;
         NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
         dcomp_published = false;
-        if (!AllReleased(5000)) return DXGI_ERROR_WAS_STILL_DRAWING;
+        (void)AllReleased(5000);
         return S_OK;
     }
     if (!publication.GlobalShare) return S_OK;
@@ -9291,7 +9291,7 @@ HRESULT NativeSwapChain::RetirePublication()
     HRESULT hr = PublicationToHresult(status);
     if (SUCCEEDED(hr)) ZeroMemory(&publication, sizeof(publication));
     /* DWM releases the retained frames it still holds on its next frame. */
-    if (SUCCEEDED(hr) && !AllReleased(5000)) hr = DXGI_ERROR_WAS_STILL_DRAWING;
+    if (SUCCEEDED(hr)) (void)AllReleased(5000);
     return hr;
 }
 
