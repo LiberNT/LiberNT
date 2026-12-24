@@ -276,6 +276,7 @@ list(APPEND SOURCE
     RtlDoesFileExists.c
     RtlDosApplyFileIsolationRedirection_Ustr.c
     RtlDosPathNameToNtPathName_U.c
+    RtlDosPathNameToNtPathName_U_PebLock.c
     RtlDosSearchPath_U.c
     RtlDosSearchPath_Ustr.c
     RtlExitUserProcess.c
