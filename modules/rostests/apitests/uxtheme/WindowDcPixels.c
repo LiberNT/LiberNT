@@ -29,7 +29,7 @@ TestPixel(HDC WindowDc, HDC CopyDc, HDC Screen, const RECT *WindowRect, const ch
 }
 
 static void
-TestWindow(int Backdrop, BOOL Active)
+TestWindow(int Backdrop, COLORREF Caption, BOOL Active)
 {
     SCROLLBARINFO Info = { sizeof(Info) };
     HDC WindowDc, CopyDc, Screen;
@@ -43,7 +43,7 @@ TestWindow(int Backdrop, BOOL Active)
     char Name[64];
     int Width, Height, Left, Bottom, Middle, x, y;
 
-    sprintf(Name, "caption, backdrop %d, %s", Backdrop, Active ? "active" : "inactive");
+    sprintf(Name, "caption, backdrop %d, color %08lx, %s", Backdrop, Caption, Active ? "active" : "inactive");
     Window = CreateWindowExW(WS_EX_TOPMOST, L"WindowDcPixels", L"", WS_POPUP | WS_CAPTION | WS_VSCROLL,
                              60, 60, 360, 240, NULL, NULL, GetModuleHandleW(NULL), NULL);
     ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
@@ -51,6 +51,7 @@ TestWindow(int Backdrop, BOOL Active)
         return;
     ok_hr(pDwmSetWindowAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &Disable, sizeof(Disable)), S_OK);
     ok_hr(pDwmSetWindowAttribute(Window, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
+    ok_hr(pDwmSetWindowAttribute(Window, DWMWA_CAPTION_COLOR, &Caption, sizeof(Caption)), S_OK);
     SetScrollRange(Window, SB_VERT, 0, 100, FALSE);
     ShowWindow(Window, Active ? SW_SHOW : SW_SHOWNOACTIVATE);
     RedrawWindow(Window, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
@@ -76,7 +77,12 @@ TestWindow(int Backdrop, BOOL Active)
     ok(BitBlt(CopyDc, 0, 0, Width, Height, WindowDc, 0, 0, SRCCOPY), "BitBlt failed, error %lu\n", GetLastError());
 
     for (x = Width / 4; x <= Width / 2; x += 10)
-        TestPixel(WindowDc, CopyDc, Screen, &Rect, Name, x, (Origin.y - Rect.top + Left) / 2);
+    {
+        y = (Origin.y - Rect.top + Left) / 2;
+        TestPixel(WindowDc, CopyDc, Screen, &Rect, Name, x, y);
+        if (Caption != DWMWA_COLOR_DEFAULT)
+            ok(GetPixel(CopyDc, x, y) == Caption, "%s: BitBlt copied %06lx at (%d,%d)\n", Name, GetPixel(CopyDc, x, y), x, y);
+    }
     TestPixel(WindowDc, CopyDc, NULL, &Rect, "left border", Left / 2, Middle);
     TestPixel(WindowDc, CopyDc, NULL, &Rect, "right border", Width - 1 - Left / 2, Middle);
     TestPixel(WindowDc, CopyDc, NULL, &Rect, "bottom border", Width / 2, Height - 1 - Bottom / 2);
@@ -129,8 +135,11 @@ START_TEST(WindowDcPixels)
     ok(RegisterClassW(&Class) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
     for (Backdrop = DWMSBT_AUTO; Backdrop <= DWMSBT_TABBEDWINDOW; Backdrop++)
     {
-        TestWindow(Backdrop, FALSE);
-        TestWindow(Backdrop, TRUE);
+        TestWindow(Backdrop, DWMWA_COLOR_DEFAULT, FALSE);
+        TestWindow(Backdrop, DWMWA_COLOR_DEFAULT, TRUE);
     }
+    TestWindow(DWMSBT_NONE, RGB(0x40, 0x80, 0xC0), FALSE);
+    TestWindow(DWMSBT_NONE, RGB(0x40, 0x80, 0xC0), TRUE);
+    TestWindow(DWMSBT_MAINWINDOW, RGB(0x40, 0x80, 0xC0), TRUE);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
