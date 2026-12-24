@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_alias_barrier(void);
 extern void func_allocator(void);
 extern void func_barrier(void);
 extern void func_blend_rules(void);
@@ -119,6 +120,7 @@ extern void func_warp(void);
 
 const struct test winetest_testlist[] =
 {
+    { "alias_barrier", func_alias_barrier },
     { "allocator", func_allocator },
     { "barrier", func_barrier },
     { "blend_rules", func_blend_rules },
