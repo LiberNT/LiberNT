@@ -76,8 +76,8 @@ static void AwaitWindow(PCWSTR Name)
         SetEvent(TitleEvent);
 }
 
-/* opens the folder in a window of its own, in front of all others */
-static HWND OpenFolderWindow(PCWSTR Folder, PCWSTR Name)
+/* opens a window of its own, in front of all others */
+static HWND OpenNamedWindow(PCWSTR File, PCWSTR Parameters, PCWSTR Name)
 {
     HANDLE Waits[2] = { TitleEvent, FrontEvent };
 
@@ -87,10 +87,10 @@ static HWND OpenFolderWindow(PCWSTR Folder, PCWSTR Name)
         ok(FALSE, "A window of an earlier run shows %S\n", Name);
         return NULL;
     }
-    if ((INT_PTR)ShellExecuteW(NULL, L"open", Folder, NULL, NULL, SW_SHOWNORMAL) <= 32 ||
+    if ((INT_PTR)ShellExecuteW(NULL, L"open", File, Parameters, NULL, SW_SHOWNORMAL) <= 32 ||
         WaitWithEvents(&Waits[0], 1) != WAIT_OBJECT_0)
     {
-        ok(FALSE, "%S does not open, error %lu\n", Folder, GetLastError());
+        ok(FALSE, "%S does not open, error %lu\n", Name, GetLastError());
         return NULL;
     }
     ResetEvent(FrontEvent);
@@ -98,11 +98,16 @@ static HWND OpenFolderWindow(PCWSTR Folder, PCWSTR Name)
         (!SetForegroundWindow(Awaited.Window) ||
          (GetForegroundWindow() != Awaited.Window && WaitWithEvents(&Waits[1], 1) != WAIT_OBJECT_0)))
     {
-        ok(FALSE, "The window of %S does not come to the front\n", Folder);
+        ok(FALSE, "The window of %S does not come to the front\n", Name);
         PostMessageW(Awaited.Window, WM_CLOSE, 0, 0);
         return NULL;
     }
     return Awaited.Window;
+}
+
+static inline HWND OpenFolderWindow(PCWSTR Folder, PCWSTR Name)
+{
+    return OpenNamedWindow(Folder, NULL, Name);
 }
 
 static inline DWORD WINAPI CallWindowThread(PVOID Parameter)
@@ -125,7 +130,7 @@ static void PressKey(WORD Key, WORD Scan, DWORD Flags)
 }
 
 /* everything goes through the input queue, so the window sees it in this order */
-static void TypeAddress(PCWSTR Text)
+static inline void TypeAddress(PCWSTR Text)
 {
     PressKey(VK_MENU, 0, 0);
     PressKey('D', 0, 0);
