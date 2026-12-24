@@ -68,6 +68,7 @@ typedef struct _CONNECTION_ENDPOINT
     LIST_ENTRY ConnectRequest;
     BOOLEAN ReceiveShutdown;
     NTSTATUS ReceiveShutdownStatus;
+    BOOLEAN WfpReceiveFinHeld;
     struct _CONNECTION_ENDPOINT *Next;
     int Locked;
 } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;
@@ -98,6 +99,7 @@ static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY Head)
 #define UnlockObject(o) do { HOST_CHECK((o)->Locked); (o)->Locked = 0; } while (0)
 #define ASSERT_TCPIP_OBJECT_LOCKED(o) HOST_CHECK((o)->Locked)
 #define DereferenceObject(o) ((void)(o))
+#define LibTCPCoreHeld() 1
 
 static void CompleteBucket(PCONNECTION_ENDPOINT Connection, PTDI_BUCKET Bucket, BOOLEAN Synchronous)
 {

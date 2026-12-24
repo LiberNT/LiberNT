@@ -870,6 +870,37 @@ WfpClassifyStreamFlow(
            Stream.IoPacket.streamAction != FWPS_STREAM_ACTION_DROP_CONNECTION;
 }
 
+/* Records that a direction of the stream went past all callouts to its end */
+static
+VOID
+WfpEndStreamDirection(
+    _In_ UINT64 FlowId,
+    _In_ ULONG StreamFlags)
+{
+    PWFP_FLOW Flow;
+    KIRQL OldIrql;
+
+    if (!(StreamFlags & WFP_SHIM_STREAM_DISCONNECT))
+    {
+        return;
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Flow = WfpFindFlowByIdLocked(FlowId);
+    if (Flow != NULL)
+    {
+        if (StreamFlags & WFP_SHIM_STREAM_SEND)
+        {
+            Flow->SendEnded = TRUE;
+        }
+        else
+        {
+            Flow->ReceiveEnded = TRUE;
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+}
+
 BOOLEAN
 NTAPI
 WfpShimClassifyStream(
@@ -904,7 +935,13 @@ WfpShimClassifyStream(
         return TRUE;
     }
 
-    return WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, 0);
+    if (!WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, 0))
+    {
+        return FALSE;
+    }
+
+    WfpEndStreamDirection(Flow.Id, StreamFlags);
+    return TRUE;
 }
 
 NTSTATUS
@@ -933,7 +970,11 @@ WfpClassifyStreamInjection(
         Flow = *Found;
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
-    if (Found == NULL || Flow.Protocol != IPPROTO_TCP)
+    if (Found == NULL || (Flow.SendEnded && Flow.ReceiveEnded))
+    {
+        return STATUS_NOT_FOUND;
+    }
+    if (Flow.Protocol != IPPROTO_TCP)
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -941,6 +982,10 @@ WfpClassifyStreamInjection(
     *EndpointId = Flow.EndpointId;
     *Permit = (StreamFlags & WFP_SHIM_STREAM_ABORT) != 0 ||
               WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, InjectorCalloutId);
+    if (*Permit)
+    {
+        WfpEndStreamDirection(FlowId, StreamFlags);
+    }
     return STATUS_SUCCESS;
 }
 

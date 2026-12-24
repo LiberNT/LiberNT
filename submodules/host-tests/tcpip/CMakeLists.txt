@@ -31,8 +31,9 @@ set(timeout "${CMAKE_CURRENT_BINARY_DIR}/connect-timeout.h")
 host_extract("${timeout}.tcp" SOURCE "${tcpip}/ip/transport/tcp/tcp.c" FUNCTIONS TCPTranslateError)
 host_extract("${timeout}.event" SOURCE "${tcpip}/ip/transport/tcp/event.c" FUNCTIONS TCPFinEventHandler TCPConnectEventHandler)
 host_extract("${timeout}.glue" SOURCE "${tcpip}/ip/lwip_glue/tcp.c" FUNCTIONS InternalErrorEventHandler)
-file(GENERATE OUTPUT "${timeout}" CONTENT "#include \"connect-timeout.h.tcp\"\n#include \"connect-timeout.h.event\"\n#include \"connect-timeout.h.glue\"\n")
-add_executable(tcpip_connect_timeout connect-timeout.c "${timeout}.tcp" "${timeout}.event" "${timeout}.glue")
+host_extract("${timeout}.wfp" SOURCE "${tcpip}/ip/lwip_glue/wfpreceive.c" FUNCTIONS LibTCPWfpEndConnection)
+file(GENERATE OUTPUT "${timeout}" CONTENT "#include \"connect-timeout.h.tcp\"\n#include \"connect-timeout.h.event\"\n#include \"connect-timeout.h.wfp\"\n#include \"connect-timeout.h.glue\"\n")
+add_executable(tcpip_connect_timeout connect-timeout.c "${timeout}.tcp" "${timeout}.event" "${timeout}.wfp" "${timeout}.glue")
 target_include_directories(tcpip_connect_timeout PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
 target_compile_definitions(tcpip_connect_timeout PRIVATE NO_SYS=1 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0)
@@ -54,3 +55,24 @@ add_executable(tcpip_loopback_destination loopback-destination.c "${destination}
 target_include_directories(tcpip_loopback_destination PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_features(tcpip_loopback_destination PRIVATE c_std_11)
 add_test(NAME tcpip.loopback_destination COMMAND tcpip_loopback_destination)
+
+set(held "${CMAKE_CURRENT_BINARY_DIR}/held-receive.h")
+host_extract("${held}.wfp" SOURCE "${tcpip}/ip/lwip_glue/wfpreceive.c"
+    FUNCTIONS LibTCPWfpQueueReceive LibTCPWfpDetachEnded LibTCPWfpHoldReceiveFin LibTCPWfpEndConnection)
+host_extract("${held}.glue" SOURCE "${tcpip}/ip/lwip_glue/tcp.c"
+    BLOCKS "typedef struct _TCP_WFP_INJECTION" "} TCP_WFP_INJECTION"
+    FUNCTIONS LibTCPEmptyQueue LibTCPEnqueuePacket LibTCPWfpReceive LibTCPWfpCompleteInjection LibTCPAbortConnection LibTCPReceiveFin
+              LibTCPWfpFinishSendDisconnect LibTCPWfpDrainInjections LibTCPWfpInjectReceive LibTCPWfpInjectCallback
+              InternalRecvEventHandler InternalErrorEventHandler LibTCPShutdownCallback LibTCPCloseCallback)
+file(GENERATE OUTPUT "${held}" CONTENT "#include \"held-receive.h.wfp\"\n#include \"held-receive.h.glue\"\n")
+add_executable(tcpip_held_receive held-receive.c "${held}.wfp" "${held}.glue"
+    "${core}/tcp.c" "${core}/tcp_out.c" "${core}/pbuf.c" "${core}/mem.c"
+    "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
+target_include_directories(tcpip_held_receive PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_held_receive PRIVATE
+    __LIBERNT__=1 NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
+    MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0
+    LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS LWIP_HOOK_FILENAME="test-hooks.h")
+target_compile_features(tcpip_held_receive PRIVATE c_std_11)
+add_test(NAME tcpip.held_receive COMMAND tcpip_held_receive)
