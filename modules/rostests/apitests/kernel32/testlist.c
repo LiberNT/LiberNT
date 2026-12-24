@@ -17,6 +17,7 @@ extern void func_GlobalMemoryStatusVirtual(void);
 extern void func_ActCtxWithXmlNamespaces(void);
 extern void func_ActCtxDependencyVersions(void);
 extern void func_AlternateComputerNames(void);
+extern void func_UncachedReadAfterGrowth(void);
 extern void func_UniversalThunks(void);
 extern void func_LoadAppInitDlls(void);
 extern void func_ComPlusPackageInstallStatus(void);
@@ -232,6 +233,7 @@ extern void func_PseudoConsoleNamedPipe(void);
 extern void func_PseudoConsoleTitle(void);
 extern void func_PseudoConsoleVtInput(void);
 extern void func_PseudoConsoleVtOutput(void);
+extern void func_PseudoConsoleWin32Input(void);
 extern void func_PssSnapshot(void);
 extern void func_PssWalk(void);
 extern void func_ResourceUILanguage(void);
@@ -334,6 +336,7 @@ extern void func_WriteFileSeekBack(void);
 extern void func_XState(void);
 
 extern void func_FileSecurityCache(void);
+extern void func_FragmentedFileGrowth(void);
 
 extern void func_CheckForReadOnlyResource(void);
 extern void func_CreateProcessParameters(void);
@@ -364,6 +367,7 @@ const struct test winetest_testlist[] =
     { "ActCtxDependencyVersions",    func_ActCtxDependencyVersions },
     { "AlternateComputerNames",      func_AlternateComputerNames },
     { "TerminateProcessOnMemoryExhaustion", func_TerminateProcessOnMemoryExhaustion },
+    { "UncachedReadAfterGrowth",     func_UncachedReadAfterGrowth },
     { "UniversalThunks",              func_UniversalThunks },
     { "LoadAppInitDlls",              func_LoadAppInitDlls },
     { "ComPlusPackageInstallStatus",  func_ComPlusPackageInstallStatus },
@@ -579,6 +583,7 @@ const struct test winetest_testlist[] =
     { "PseudoConsoleTitle",          func_PseudoConsoleTitle },
     { "PseudoConsoleVtInput",        func_PseudoConsoleVtInput },
     { "PseudoConsoleVtOutput",        func_PseudoConsoleVtOutput },
+    { "PseudoConsoleWin32Input",     func_PseudoConsoleWin32Input },
     { "PssSnapshot",                 func_PssSnapshot },
     { "PssWalk", func_PssWalk },
     { "ResourceUILanguage",          func_ResourceUILanguage },
@@ -644,6 +649,7 @@ const struct test winetest_testlist[] =
     { "TimeZoneKeepsTime",           func_TimeZoneKeepsTime },
     { "TimeZoneKeyNameType",         func_TimeZoneKeyNameType },
     { "FileTimeOrdering",             func_FileTimeOrdering },
+    { "FragmentedFileGrowth", func_FragmentedFileGrowth },
     { "CalendarInfoOutput",           func_CalendarInfoOutput },
     { "LocalFileTimeConversion",      func_LocalFileTimeConversion },
     { "ProcessPowerThrottling",      func_ProcessPowerThrottling },

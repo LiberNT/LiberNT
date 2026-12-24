@@ -1528,7 +1528,9 @@ MiSegmentLockForRead(
     MI_ASSERT(Data == NULL || Data->Kind == MiSegmentDataFile);
     MI_MUTEX_ACQUIRE(&Segment->Lock);
     MI_ASSERT(Segment->CachedData == NULL);
-    Segment->CachedData = Data;
+    /* A data segment never has one and reads the field while its lock is free */
+    if (Data != NULL)
+        Segment->CachedData = Data;
 }
 
 static
@@ -1538,7 +1540,9 @@ MiSegmentUnlockAfterRead(
 {
     PMI_SEGMENT Data = Segment->CachedData;
 
-    Segment->CachedData = NULL;
+    MI_ASSERT(Data == NULL || Segment->Kind == MiSegmentImage);
+    if (Data != NULL)
+        Segment->CachedData = NULL;
     MI_MUTEX_RELEASE(&Segment->Lock);
     if (Data != NULL)
         MiSegmentDereferenceCloseLater(Data);

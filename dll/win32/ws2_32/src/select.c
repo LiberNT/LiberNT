@@ -286,7 +286,7 @@ WSAPoll(IN OUT LPWSAPOLLFD fdArray,
         if (fdArray[Index].events & POLLRDBAND)
             Events |= AFD_EVENT_OOB_RECEIVE;
         if (fdArray[Index].events & POLLWRNORM)
-            Events |= AFD_EVENT_SEND;
+            Events |= AFD_EVENT_SEND | AFD_EVENT_CONNECT_FAIL;
 
         PollSocket = fdArray[Index].fd;
         PollInfo->Handles[PollInfo->HandleCount].Handle = fdArray[Index].fd;
@@ -349,6 +349,8 @@ WSAPoll(IN OUT LPWSAPOLLFD fdArray,
                     Revents |= POLLHUP;
                 if (Events & AFD_EVENT_ABORT)
                     Revents |= POLLERR;
+                if (Events & AFD_EVENT_CONNECT_FAIL)
+                    Revents |= POLLWRNORM | POLLHUP | POLLERR;
                 if (Events & AFD_EVENT_CLOSE)
                     Revents |= POLLNVAL;
 

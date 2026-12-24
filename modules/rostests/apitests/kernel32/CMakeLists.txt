@@ -32,6 +32,7 @@ list(APPEND SOURCE
     AlternateComputerNames.c
     ReplacePartitionUnit.c
     TerminateProcessOnMemoryExhaustion.c
+    UncachedReadAfterGrowth.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c
@@ -140,6 +141,7 @@ list(APPEND SOURCE
     FLS.c
     FlushProcessWriteBuffers.c
     FormatMessage.c
+    FragmentedFileGrowth.c
     GetComputerNameEx.c
     GetCPInfo.c
     GetCurrentDirectory.c
@@ -247,6 +249,7 @@ list(APPEND SOURCE
     PseudoConsoleTitle.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
+    PseudoConsoleWin32Input.c
     PssSnapshot.c
     PssWalk.c
     PrivMoveFileIdentityW.c

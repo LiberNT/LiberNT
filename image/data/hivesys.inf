@@ -9,6 +9,22 @@ HKLM,"SYSTEM\CurrentControlSet\Control","WaitToKillServiceTimeout",2,"20000"
 ;HKLM,"SYSTEM\CurrentControlSet\Control\Biosinfo","InfName",2,"biosinfo.inf"
 HKLM,"SYSTEM\CurrentControlSet\Control\PnP",,0x00000012
 HKLM,"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes","ActivePowerScheme",0x00000000,"381b4222-f694-41f0-9685-ff5bb260df2e"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1","FriendlyName",0x00000000,"Wireless Adapter Settings"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a","FriendlyName",0x00000000,"Power Saving Mode"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\0","FriendlyName",0x00000000,"Maximum Performance"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\0","SettingValue",0x00000001,4f,16,ab,c1,4f,83,3d,46,85,44,a4,0e,93,ab,54,72
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\1","FriendlyName",0x00000000,"Low Power Saving"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\1","SettingValue",0x00000001,cb,bc,7c,78,4b,cd,76,47,8b,e5,5f,8a,e4,72,6f,2b
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\2","FriendlyName",0x00000000,"Medium Power Saving"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\2","SettingValue",0x00000001,12,e4,28,67,d1,40,b0,4a,8d,15,f3,c5,6f,30,3e,b5
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\3","FriendlyName",0x00000000,"Maximum Power Saving"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\3","SettingValue",0x00000001,0f,dc,12,e0,97,83,b5,46,a0,60,0d,e8,4f,96,38,8e
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\381b4222-f694-41f0-9685-ff5bb260df2e","ACSettingIndex",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\381b4222-f694-41f0-9685-ff5bb260df2e","DCSettingIndex",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c","ACSettingIndex",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c","DCSettingIndex",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\a1841308-3541-4fab-bc81-f71556f20b4a","ACSettingIndex",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\a1841308-3541-4fab-bc81-f71556f20b4a","DCSettingIndex",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Control\Video",,0x00000012
 
 ; Critical Device Database
@@ -2030,7 +2046,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\DOS Devices","PRN",0x0000
 
 ; System environment settings
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","ComSpec",0x00020002,"%SystemRoot%\system32\cmd.exe"
-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","Path",0x00020002,"%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","Path",0x00020002,"%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SystemRoot%\System32\WindowsPowerShell\v1.0\"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PATHEXT",0x00000002,".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PSModulePath",0x00020002,"%ProgramFiles%\WindowsPowerShell\Modules;%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","TEMP",0x00020002,"%SystemRoot%\TEMP"
@@ -2047,6 +2063,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","_wow64cpu",0x
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","_wowarmhw",0x00000000,"wowarmhw.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","_xtajit",0x00000000,"xtajit.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","advapi32",0x00000000,"advapi32.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","bcryptprimitives",0x00000000,"bcryptprimitives.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","clbcatq",0x00000000,"clbcatq.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","combase",0x00000000,"combase.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","COMDLG32",0x00000000,"COMDLG32.dll"
@@ -2057,9 +2074,11 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","gdiplus",0x00
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","IMAGEHLP",0x00000000,"IMAGEHLP.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","IMM32",0x00000000,"IMM32.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","MSCTF",0x00000000,"MSCTF.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","msvcp_win",0x00000000,"msvcp_win.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","MSVCRT",0x00000000,"MSVCRT.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","NORMALIZ",0x00000000,"NORMALIZ.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","NSI",0x00000000,"NSI.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","ntdll",0x00000000,"ntdll.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","ole32",0x00000000,"ole32.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","OLEAUT32",0x00000000,"OLEAUT32.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","PSAPI",0x00000000,"PSAPI.DLL"

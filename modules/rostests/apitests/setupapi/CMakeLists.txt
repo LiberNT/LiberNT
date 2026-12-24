@@ -43,6 +43,7 @@ list(APPEND SOURCE
     InboxDriverDate.c
     InboxIdeControllers.c
     InboxNetworkAdapters.c
+    InboxNullDrivers.c
     InstallCatalog.c
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
