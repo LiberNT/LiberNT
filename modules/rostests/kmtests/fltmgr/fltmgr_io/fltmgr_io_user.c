@@ -128,6 +128,7 @@ TestPort(VOID)
     PORT_REPLY_BUFFER Answer;
     OVERLAPPED Overlapped;
     DWORD Bytes, Wait;
+    BOOL Received;
     HRESULT Result;
 
     FltLib = LoadLibraryW(L"fltlib.dll");
@@ -188,7 +189,8 @@ TestPort(VOID)
     Wait = WaitForSingleObject(Overlapped.hEvent, 10000);
     ok_eq_ulong(Wait, (DWORD)WAIT_OBJECT_0);
     Bytes = 0;
-    ok(GetOverlappedResult(Port, &Overlapped, &Bytes, FALSE), "GetOverlappedResult failed: %lu\n", GetLastError());
+    Received = GetOverlappedResult(Port, &Overlapped, &Bytes, FALSE);
+    ok(Received, "GetOverlappedResult failed: %lu\n", GetLastError());
     ok_eq_ulong(Bytes, (DWORD)sizeof(Message));
     ok_eq_ulong(Message.Header.ReplyLength, 0UL);
     ok_eq_ulong(Message.Body.Command, (ULONG)FLTIO_MSG_SEND_NOREPLY);
@@ -197,11 +199,14 @@ TestPort(VOID)
 
     /* The sender asked for no reply and is gone */
     RtlZeroMemory(&Answer, sizeof(Answer));
-    Answer.Header.MessageId = Message.Header.MessageId;
-    Result = pReply(Port, &Answer.Header, sizeof(Answer.Header));
-    ok_eq_hex(Result, ERROR_FLT_NO_WAITER_FOR_REPLY);
-    Result = pReply(Port, &Answer.Header, sizeof(Answer.Header) + sizeof(Answer.Body));
-    ok_eq_hex(Result, ERROR_FLT_NO_WAITER_FOR_REPLY);
+    if (!skip(Received && Bytes == sizeof(Message), "No message to reply to\n"))
+    {
+        Answer.Header.MessageId = Message.Header.MessageId;
+        Result = pReply(Port, &Answer.Header, sizeof(Answer.Header));
+        ok_eq_hex(Result, ERROR_FLT_NO_WAITER_FOR_REPLY);
+        Result = pReply(Port, &Answer.Header, sizeof(Answer.Header) + sizeof(Answer.Body));
+        ok_eq_hex(Result, ERROR_FLT_NO_WAITER_FOR_REPLY);
+    }
 
     ReplyPort = Port;
     RtlZeroMemory(&ReplyOverlapped, sizeof(ReplyOverlapped));
@@ -234,9 +239,12 @@ TestPort(VOID)
     CloseHandle(ReplyOverlapped.hEvent);
 
     /* The message has its reply already */
-    Answer.Header.MessageId = ReplyMessage.Header.MessageId;
-    Result = pReply(Port, &Answer.Header, sizeof(Answer.Header) + sizeof(Answer.Body));
-    ok_eq_hex(Result, ERROR_FLT_NO_WAITER_FOR_REPLY);
+    if (!skip(ReplyResult && ReplyBytes == sizeof(ReplyMessage) && ReplyStatus == S_OK, "The message has no reply\n"))
+    {
+        Answer.Header.MessageId = ReplyMessage.Header.MessageId;
+        Result = pReply(Port, &Answer.Header, sizeof(Answer.Header) + sizeof(Answer.Body));
+        ok_eq_hex(Result, ERROR_FLT_NO_WAITER_FOR_REPLY);
+    }
 
     ok(CloseHandle(Port), "CloseHandle failed: %lu\n", GetLastError());
 }

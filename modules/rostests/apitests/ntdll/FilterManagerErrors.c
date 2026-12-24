@@ -51,6 +51,18 @@ static const struct
     PAIR(WCOS_NOT_SUPPORTED),
 };
 
+/* Values of the facility that no header names */
+static const NTSTATUS Unassigned[] =
+{
+    (NTSTATUS)0xC01C0000,
+    (NTSTATUS)0xC01C001D,
+    (NTSTATUS)0xC01C001E,
+    (NTSTATUS)0xC01C001F,
+    (NTSTATUS)0xC01C0021,
+    (NTSTATUS)0xC01C0022,
+    (NTSTATUS)0xC01C0025,
+};
+
 START_TEST(FilterManagerErrors)
 {
     ULONG Index, Error;
@@ -61,4 +73,15 @@ START_TEST(FilterManagerErrors)
         ok(Error == (ULONG)Pairs[Index].Error, "%s: got 0x%08lx, expected 0x%08lx\n",
            Pairs[Index].Name, Error, (ULONG)Pairs[Index].Error);
     }
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Unassigned); ++Index)
+    {
+        Error = RtlNtStatusToDosError(Unassigned[Index]);
+        ok(Error == ERROR_MR_MID_NOT_FOUND, "0x%08lx: got 0x%08lx, expected ERROR_MR_MID_NOT_FOUND\n",
+           Unassigned[Index], Error);
+    }
+
+    /* The facilities next to it */
+    ok_eq_ulong(RtlNtStatusToDosError(STATUS_TRANSACTIONAL_CONFLICT), (ULONG)ERROR_TRANSACTIONAL_CONFLICT);
+    ok_eq_ulong(RtlNtStatusToDosError(STATUS_MONITOR_NO_DESCRIPTOR), (ULONG)ERROR_MONITOR_NO_DESCRIPTOR);
 }
