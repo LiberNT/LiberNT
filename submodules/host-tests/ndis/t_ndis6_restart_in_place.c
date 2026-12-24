@@ -31,6 +31,8 @@ static PVOID BugCheckBuffer;
 static ULONG BugCheckLength;
 static ULONG BugCheckRegistrations, BugCheckDeregistrations;
 
+VOID Ndis6DeregisterPowerSwitches(PNDIS6_ADAPTER_EXT AdapterExt) { (void)AdapterExt; HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL); }
+
 /* The miniport publishes its context and its general attributes from InitializeEx */
 static NDIS_STATUS NTAPI FakeInitializeEx(NDIS_HANDLE MiniportAdapterHandle, NDIS_HANDLE MiniportDriverContext,
                                           PNDIS_MINIPORT_INIT_PARAMETERS MiniportInitParameters)

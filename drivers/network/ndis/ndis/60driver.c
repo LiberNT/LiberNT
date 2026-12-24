@@ -1364,6 +1364,7 @@ Ndis6StartAdapter(
             InterlockedExchange(&Ext->ProtocolBindingsClosing, 0);
             Ndis6ReadWakePolicy(Ext);
             Ndis6StartWake(Ext);
+            Ndis6RegisterPowerSwitches(Ext);
         }
         Ndis6SetNetInterfaceState(Adapter, TRUE);
 
@@ -2264,6 +2265,7 @@ Ndis6DispatchSystemControl(
 {
     PLOGICAL_ADAPTER Adapter;
     PDEVICE_OBJECT   LowerDevice;
+    NTSTATUS         Status;
 
     /* Hybrid path: KMDF's own device objects keep KMDF's WMI dispatch. */
     PDRIVER_DISPATCH Original = Ndis6HybridGetOriginalDispatch(DeviceObject, IRP_MJ_SYSTEM_CONTROL);
@@ -2275,6 +2277,9 @@ Ndis6DispatchSystemControl(
 
     if (LowerDevice == NULL)
         return Ndis6CompleteIrp(Irp, STATUS_INVALID_DEVICE_STATE);
+
+    if (NDIS6_EXT(Adapter) != NULL && Ndis6DispatchPowerSwitch(NDIS6_EXT(Adapter), DeviceObject, Irp, &Status))
+        return Status;
 
     return Ndis6PassThroughIrp(LowerDevice, Irp);
 }

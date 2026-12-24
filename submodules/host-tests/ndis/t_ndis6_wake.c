@@ -179,6 +179,8 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
 {
     (void)Reason; (void)Mode; (void)Alertable;
     HOST_CHECK(Timeout == NULL);
+    if (Object == &Ext.WakePolicyMutex)
+        return STATUS_SUCCESS;
     HOST_CHECK(Object == &Ext.WakeIdleEvent);
     if (DeliverInWait)
         HOST_CHECK(Deliver() == STATUS_CANCELLED);

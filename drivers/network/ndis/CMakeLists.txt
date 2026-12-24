@@ -57,6 +57,7 @@ set(NDIS6_SOURCE
     ndis/60sriov.c
     ndis/60idle.c
     ndis/60wake.c
+    ndis/60wmi.c
     ndis/60nbl.c
     ndis/60io.c
     ndis/60driver.c
@@ -83,6 +84,6 @@ add_library(ndis MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/ndis.def)
 
 set_module_type(ndis kernelmodedriver)
-add_importlibs(ndis ntoskrnl hal)
+add_importlibs(ndis ntoskrnl hal wmilib)
 add_pch(ndis include/ndissys.h SOURCE)
 add_cd_file(TARGET ndis DESTINATION reactos/system32/drivers FOR all)

@@ -29,6 +29,7 @@ Ndis6InitializeWake(
 {
     KeInitializeSpinLock(&Ext->WakeLock);
     KeInitializeEvent(&Ext->WakeIdleEvent, NotificationEvent, TRUE);
+    KeInitializeMutex(&Ext->WakePolicyMutex, 0);
     Ext->WakeRequest = Ndis6WakeIdle;
 }
 
@@ -123,7 +124,8 @@ Ndis6ApplyWakePolicy(
                         (Packets || Ext->WakeFromLinkChange > PowerDeviceD0);
     Ext->WakeMagicPacketOnly = Ext->WakeFromMagicPacket > PowerDeviceD0 &&
                                (Ext->AllowedPower & NDIS_DEVICE_DISABLE_WAKE_ON_PATTERN_MATCH) != 0;
-    Ext->WakeEnabled = Ext->WakePossible && Packets && !(Ext->AllowedPower & NDIS_DEVICE_DISABLE_WAKE_UP);
+    Ext->WakeEnabled = Ext->WakePossible && Ext->WakeAllowed &&
+                       (Packets || Ext->WakeOnLinkChange);
 }
 
 /* Reads what the bus can do and what the user allows, once per start of the adapter */
@@ -174,6 +176,7 @@ Ndis6ReadWakePolicy(
     }
 
     Ext->AllowedPower = Allowed;
+    Ext->WakeAllowed = !(Allowed & NDIS_DEVICE_DISABLE_WAKE_UP);
     Ndis6ApplyWakePolicy(Ext);
 }
 
@@ -205,6 +208,8 @@ Ndis6ChooseDeviceState(
         Wake = min(Wake, Ext->WakeFromMagicPacket);
     if (Ext->WakeFromPattern > PowerDeviceD0 && !Ext->WakeMagicPacketOnly)
         Wake = min(Wake, Ext->WakeFromPattern);
+    if (Ext->WakeOnLinkChange)
+        Wake = min(Wake, Ext->WakeFromLinkChange);
     ASSERT(Wake > PowerDeviceD0 && Wake <= PowerDeviceD3);
     if (Wake < Ext->SleepDeviceState[SystemState])
         return FALSE;
@@ -379,7 +384,7 @@ Ndis6ArmWake(
 {
     KIRQL OldIrql;
 
-    ASSERT(Ext->WakeEnabled);
+    ASSERT(Ext->WakeStarted && Ext->WakeEnabled);
 
     if (Ext->PmCapabilities.Header.Size != 0 && Ext->WakeFromMagicPacket > PowerDeviceD0)
         Ndis6AddMagicPacketPattern(Ext);
@@ -394,13 +399,17 @@ VOID
 Ndis6StartWake(
     _In_ PNDIS6_ADAPTER_EXT Ext)
 {
+    (VOID)KeWaitForSingleObject(&Ext->WakePolicyMutex, Executive, KernelMode, FALSE, NULL);
+    ASSERT(!Ext->WakeStarted);
+    Ext->WakeStarted = TRUE;
     if (Ext->WakeEnabled)
         Ndis6ArmWake(Ext);
+    KeReleaseMutex(&Ext->WakePolicyMutex, FALSE);
 }
 
 /* Takes the wake request back and returns when nothing of it is left */
-VOID
-Ndis6StopWake(
+static VOID
+Ndis6DisarmWake(
     _In_ PNDIS6_ADAPTER_EXT Ext)
 {
     PIRP Irp = NULL;
@@ -435,6 +444,131 @@ Ndis6StopWake(
     KeWaitForSingleObject(&Ext->WakeIdleEvent, Executive, KernelMode, FALSE, NULL);
 }
 
+VOID
+Ndis6StopWake(
+    _In_ PNDIS6_ADAPTER_EXT Ext)
+{
+    (VOID)KeWaitForSingleObject(&Ext->WakePolicyMutex, Executive, KernelMode, FALSE, NULL);
+    Ext->WakeStarted = FALSE;
+    Ndis6DisarmWake(Ext);
+    KeReleaseMutex(&Ext->WakePolicyMutex, FALSE);
+}
+
+/* Windows 11 has no switch for something the adapter cannot do */
+BOOLEAN
+Ndis6HasPowerSwitch(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS6_POWER_SWITCH Switch)
+{
+    ASSERT(Switch < Ndis6SwitchMaximum);
+
+    if (Switch == Ndis6SwitchTurnOff)
+    {
+        return !(Ext->RegistrationAttrs.AttributeFlags & NDIS_MINIPORT_ATTRIBUTES_NO_HALT_ON_SUSPEND) &&
+               (Ext->PmCapabilities.Header.Size != 0 || Ext->PnpCapabilitiesGiven);
+    }
+    if (Switch == Ndis6SwitchMagicPacketOnly)
+        return Ext->WakePossible && Ext->WakeFromMagicPacket > PowerDeviceD0;
+    return Ext->WakePossible;
+}
+
+BOOLEAN
+Ndis6QueryPowerSwitch(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS6_POWER_SWITCH Switch)
+{
+    ASSERT(Ndis6HasPowerSwitch(Ext, Switch));
+
+    if (Switch == Ndis6SwitchTurnOff)
+        return !(Ext->AllowedPower & NDIS_DEVICE_DISABLE_PM);
+    if (Switch == Ndis6SwitchMagicPacketOnly)
+        return Ext->WakeMagicPacketOnly;
+    return Ext->WakeEnabled;
+}
+
+static NTSTATUS
+Ndis6WriteAllowedPower(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ ULONG Allowed)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"PnPCapabilities");
+    HANDLE DriverKey;
+    NTSTATUS Status;
+
+    Status = IoOpenDeviceRegistryKey(Ext->Adapter->NdisMiniportBlock.PhysicalDeviceObject, PLUGPLAY_REGKEY_DRIVER,
+                                     KEY_SET_VALUE, &DriverKey);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ZwSetValueKey(DriverKey, &Name, 0, REG_DWORD, &Allowed, sizeof(Allowed));
+    ZwClose(DriverKey);
+    return Status;
+}
+
+/* A switch of the user holds at once and after the next start of the adapter */
+NTSTATUS
+Ndis6SetPowerSwitch(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS6_POWER_SWITCH Switch,
+    _In_ BOOLEAN Enable)
+{
+    ULONG Pattern = NDIS_PM_PRIVATE_PATTERN_ID;
+    ULONG Allowed;
+    BOOLEAN WasEnabled;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    (VOID)KeWaitForSingleObject(&Ext->WakePolicyMutex, Executive, KernelMode, FALSE, NULL);
+    if (!Ext->WakeStarted)
+    {
+        KeReleaseMutex(&Ext->WakePolicyMutex, FALSE);
+        return STATUS_DEVICE_NOT_READY;
+    }
+    ASSERT(Ndis6HasPowerSwitch(Ext, Switch));
+
+    Allowed = Ext->AllowedPower;
+    if (Switch == Ndis6SwitchTurnOff)
+    {
+        Allowed |= NDIS_DEVICE_DISABLE_PM | NDIS_DEVICE_DISABLE_WAKE_UP;
+        if (Enable)
+            Allowed &= ~NDIS_DEVICE_DISABLE_PM;
+        if (Enable && (Ext->WakeAllowed || !Ext->WakePossible))
+            Allowed &= ~NDIS_DEVICE_DISABLE_WAKE_UP;
+    }
+    else if (Switch == Ndis6SwitchMagicPacketOnly)
+        Allowed = Enable ? Allowed | NDIS_DEVICE_DISABLE_WAKE_ON_PATTERN_MATCH : Allowed & ~NDIS_DEVICE_DISABLE_WAKE_ON_PATTERN_MATCH;
+    else
+        Allowed = Enable ? Allowed & ~NDIS_DEVICE_DISABLE_WAKE_UP : Allowed | NDIS_DEVICE_DISABLE_WAKE_UP;
+
+    if (Allowed != Ext->AllowedPower)
+        Status = Ndis6WriteAllowedPower(Ext, Allowed);
+    if (NT_SUCCESS(Status))
+    {
+        Ext->AllowedPower = Allowed;
+        if (Switch == Ndis6SwitchWake)
+        {
+            Ext->WakeAllowed = Enable;
+            Ext->WakeOnLinkChange = Enable && Ext->WakeFromLinkChange > PowerDeviceD0 &&
+                                    Ext->WakeFromMagicPacket <= PowerDeviceD0 && Ext->WakeFromPattern <= PowerDeviceD0;
+        }
+        WasEnabled = Ext->WakeEnabled;
+        Ndis6ApplyWakePolicy(Ext);
+        if (Ext->WakeEnabled && !WasEnabled)
+        {
+            Ndis6ArmWake(Ext);
+        }
+        else if (WasEnabled && !Ext->WakeEnabled)
+        {
+            Ndis6DisarmWake(Ext);
+            if (Ext->PmCapabilities.Header.Size != 0 && Ext->WakeFromMagicPacket > PowerDeviceD0)
+                (VOID)Ndis6SetMiniportInformation(Ext, OID_PM_REMOVE_WOL_PATTERN, &Pattern, sizeof(Pattern));
+        }
+    }
+    KeReleaseMutex(&Ext->WakePolicyMutex, FALSE);
+    return Status;
+}
+
+/* Tells the miniport which packets wake the system, before the stack above it is paused for the sleep */
 VOID
 Ndis6SetWakeParameters(
     _In_ PNDIS6_ADAPTER_EXT Ext)
