@@ -109,13 +109,17 @@ CheckClick(_In_ const SIDE_CASE *Case, _In_ HWND Window)
 {
     RECT Frame;
     POINT Arrow;
+    BOOL Posted;
 
     GetWindowRect(Window, &Frame);
     Arrow.x = Case->Left ? Frame.left + Edge + BarWidth / 2 : Frame.right - Edge - BarWidth / 2;
     Arrow.y = Frame.bottom - Edge - BarWidth / 2;
     LinesDown = Ends = 0;
     /* The release waits in the queue, so that the press ends at once */
-    ok(PostMessageW(Window, WM_LBUTTONUP, 0, 0), "%s: no release, error %lu\n", Case->Name, GetLastError());
+    Posted = PostMessageW(Window, WM_LBUTTONUP, 0, 0);
+    ok(Posted, "%s: no release, error %lu\n", Case->Name, GetLastError());
+    if (!Posted)
+        return;
     SendMessageW(Window, WM_SYSCOMMAND, SC_VSCROLL | HTVSCROLL, MAKELPARAM(Arrow.x, Arrow.y));
     ok(LinesDown == 1, "%s: the arrow scrolled %d lines\n", Case->Name, LinesDown);
     ok(Ends == 1, "%s: the scrolling ended %d times\n", Case->Name, Ends);
@@ -139,6 +143,7 @@ TestCase(_In_ const SIDE_CASE *Case, _In_ BOOL Later)
     SCROLLINFO Scroll = { sizeof(Scroll), SIF_ALL, 0, 100, 10, 0 };
     DWORD Bar = Later ? 0 : WS_VSCROLL;
     HWND Parent, Window, Kid;
+    RECT Frame = { 0 };
 
     Moves = 0;
     Parent = CreateWindowExW(Case->ParentExStyle | WS_EX_NOINHERITLAYOUT, L"MirroredScrollBar", NULL, WS_POPUP | WS_VISIBLE, PARENT_LEFT, 100, 500, 300, NULL, NULL, NULL, NULL);
@@ -148,6 +153,12 @@ TestCase(_In_ const SIDE_CASE *Case, _In_ BOOL Later)
     Kid = CreateWindowExW(0, L"MirroredScrollBar", NULL, WS_CHILD | WS_VISIBLE, KID_OFFSET, 10, KID_WIDTH, 20, Window, NULL, NULL, NULL);
 
     ok(Parent != NULL && Window != NULL && Kid != NULL, "no windows, error %lu\n", GetLastError());
+    if (Parent == NULL || Window == NULL || Kid == NULL)
+    {
+        DestroyWindow(Window);
+        DestroyWindow(Parent);
+        return;
+    }
     ok(Moves == 1, "%s: %d moves\n", Case->Name, Moves);
     Check(Case, "made", Window, Kid, !Later);
     Calculated = 0;
@@ -156,10 +167,13 @@ TestCase(_In_ const SIDE_CASE *Case, _In_ BOOL Later)
         CheckMessage(Case, "bar added", TRUE);
     Check(Case, "bar", Window, Kid, TRUE);
     Calculated = 0;
-    SetWindowPos(Window, NULL, 0, 0, 240, 150, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(SetWindowPos(Window, NULL, 0, 0, 240, 150, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
+       "%s: not made wider, error %lu\n", Case->Name, GetLastError());
+    ok(GetWindowRect(Window, &Frame) && Frame.right - Frame.left == 240, "%s: %ld wide\n", Case->Name, Frame.right - Frame.left);
     CheckMessage(Case, "wider", TRUE);
     Check(Case, "wider", Window, Kid, TRUE);
-    SetWindowPos(Window, NULL, 50, 30, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(SetWindowPos(Window, NULL, 50, 30, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
+       "%s: not moved, error %lu\n", Case->Name, GetLastError());
     ok(Moves == 1, "%s, moved: %d moves\n", Case->Name, Moves);
     Check(Case, "moved", Window, Kid, TRUE);
     CheckClick(Case, Window);

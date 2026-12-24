@@ -143,8 +143,8 @@ TestMirroredDialog(VOID)
        "Button y %ld-%ld, expected %ld-%ld\n", ButtonRect.top, ButtonRect.bottom,
        DialogRect.top + Item.top, DialogRect.top + Item.bottom);
 
-    SetWindowPos(Dialog, NULL, 0, 0, DialogRect.right - DialogRect.left + 40, DialogRect.bottom - DialogRect.top,
-                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(SetWindowPos(Dialog, NULL, 0, 0, DialogRect.right - DialogRect.left + 40, DialogRect.bottom - DialogRect.top,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE), "The dialog was not made wider, error %lu\n", GetLastError());
     GetWindowRect(Button, &Moved);
     ok(Moved.left == ButtonRect.left + 40 && Moved.right == ButtonRect.right + 40,
        "After widening the dialog by 40 the button is at %ld-%ld, expected %ld-%ld\n",
@@ -156,8 +156,8 @@ TestMirroredDialog(VOID)
     {
         GetWindowRect(Placeholder, &Target);
         MapWindowPoints(NULL, Dialog, (POINT *)&Target, 2);
-        SetWindowPos(Page, NULL, Target.left, Target.top, Target.right - Target.left, Target.bottom - Target.top,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+        ok(SetWindowPos(Page, NULL, Target.left, Target.top, Target.right - Target.left, Target.bottom - Target.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE), "The page was not placed, error %lu\n", GetLastError());
         GetWindowRect(Page, &PageRect);
         GetWindowRect(Placeholder, &Target);
         ok(EqualRect(&PageRect, &Target), "Page placed at %ld,%ld-%ld,%ld, placeholder at %ld,%ld-%ld,%ld\n",
@@ -346,7 +346,13 @@ static void TestFrames(void)
             BOOL Result;
 
             hdc = CreateCompatibleDC(NULL);
-            Bitmap = CreateDIBSection(hdc, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+            Bitmap = hdc ? CreateDIBSection(hdc, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0) : NULL;
+            ok(Bitmap != NULL, "%u.%u: no bitmap, error %lu\n", i, j, GetLastError());
+            if (!Bitmap)
+            {
+                DeleteDC(hdc);
+                return;
+            }
             OldBitmap = SelectObject(hdc, Bitmap);
             if (Modes[i].Layout)
                 SetLayout(hdc, Modes[i].Layout);
@@ -379,8 +385,13 @@ static HDC CreateLayoutDC(DWORD Layout, PULONG *Bits, HBITMAP *Bitmap)
     BITMAPINFO Info = {{ sizeof(BITMAPINFOHEADER), 40, -20, 1, 32, BI_RGB }};
     HDC hdc = CreateCompatibleDC(NULL);
 
-    *Bitmap = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (PVOID *)Bits, NULL, 0);
+    *Bitmap = hdc ? CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (PVOID *)Bits, NULL, 0) : NULL;
     ok(hdc != NULL && *Bitmap != NULL, "No bitmap, error %lu\n", GetLastError());
+    if (!*Bitmap)
+    {
+        DeleteDC(hdc);
+        return NULL;
+    }
     memset(*Bits, 0, 40 * 20 * sizeof(ULONG));
     SelectObject(hdc, *Bitmap);
     SetLayout(hdc, Layout);
@@ -520,7 +531,15 @@ static void TestCopies(void)
             for (t = 0; t < _countof(Targets); t++)
             {
                 From = CreateLayoutDC(Sources[s], &FromBits, &FromBitmap);
+                if (!From)
+                    return;
                 To = CreateLayoutDC(Targets[t], &ToBits, &ToBitmap);
+                if (!To)
+                {
+                    DeleteDC(From);
+                    DeleteObject(FromBitmap);
+                    return;
+                }
                 FillRect(From, &First, GetStockObject(WHITE_BRUSH));
                 FillRect(From, &Second, GetStockObject(WHITE_BRUSH));
                 Result = CopyBetweenLayouts(Copy, To, From);
@@ -554,6 +573,8 @@ static void TestScroll(void)
     for (i = 0; i < _countof(Scrolls); i++)
     {
         hdc = CreateLayoutDC(Scrolls[i].Layout, &Bits, &Bitmap);
+        if (!hdc)
+            return;
         FillRect(hdc, &First, GetStockObject(WHITE_BRUSH));
         FillRect(hdc, &Second, GetStockObject(WHITE_BRUSH));
         ok(BitBlt(hdc, 2 + Scrolls[i].Shift, 0, 6, 20, hdc, 2, 0, SRCCOPY), "%u: BitBlt fails, error %lu\n", i, GetLastError());
@@ -589,6 +610,14 @@ static void TestCompatibleDC(void)
         ok(LPtoDP(Memory, &Point, 1) && Point.x == 0, "%u: without a bitmap 0 is at %ld\n", i, Point.x);
 
         Bitmap = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+        ok(Memory != NULL && Bitmap != NULL, "%u: no bitmap, error %lu\n", i, GetLastError());
+        if (!Memory || !Bitmap)
+        {
+            DeleteObject(Bitmap);
+            DeleteDC(Memory);
+            DeleteDC(hdc);
+            return;
+        }
         memset(Bits, 0, 40 * 20 * sizeof(ULONG));
         OldBitmap = SelectObject(Memory, Bitmap);
         Point.x = 0;
