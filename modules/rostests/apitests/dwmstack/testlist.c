@@ -12,6 +12,7 @@
 extern void func_dx_client_extent(void);
 extern void func_composition_effects(void);
 extern void func_composition_info(void);
+extern void func_composition_timing(void);
 extern void func_damage_split(void);
 extern void func_dcomp_detach(void);
 extern void func_destroy_frames(void);
@@ -86,6 +87,7 @@ extern void func_material_key(void);
 extern void func_theme_glass(void);
 extern void func_theme_tint(void);
 extern void func_wallpaper_dim(void);
+extern void func_vblank_clock(void);
 extern void func_window_shadow(void);
 extern void func_window_thread(void);
 extern void func_progressive_blur(void);
@@ -97,6 +99,7 @@ const struct test winetest_testlist[] =
 {
     { "composition_effects", func_composition_effects },
     { "composition_info", func_composition_info },
+    { "composition_timing", func_composition_timing },
     { "damage_split", func_damage_split },
     { "dcomp_detach", func_dcomp_detach },
     { "destroy_frames", func_destroy_frames },
@@ -169,6 +172,7 @@ const struct test winetest_testlist[] =
     { "theme_glass", func_theme_glass },
     { "theme_tint", func_theme_tint },
     { "wallpaper_dim", func_wallpaper_dim },
+    { "vblank_clock", func_vblank_clock },
     { "window_shadow", func_window_shadow },
     { "window_thread", func_window_thread },
     { "progressive_blur", func_progressive_blur },
