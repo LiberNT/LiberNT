@@ -55,8 +55,8 @@ static const struct { int fn; uint64_t x, y, z, r32, r64; int fp32, fp64, en32, 
     { 0, 0x4000000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0, 1 },  /* pow(2,-1e65) — i386 underflow+inexact, amd64 silent (x416 oracle) */
     { 0, 0x3ff8000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0, 0, 0, 1 },  /* pow(1.5,-1e65) — i386 underflow+inexact, amd64 silent (x416 oracle) */
     { 0, 0xc000000000000000ULL, 0x4200000000080000ULL, 0, 0xfff0000000000000ULL, 0xfff0000000000000ULL, 5, 5, 34, 34 },  /* pow(-2,2^33+1) — odd integer exponent in [2^31,2^64): overflow keeps the negative sign (x425 oracle) */
-    { 0, 0xc000000000000000ULL, 0xc200000000080000ULL, 0, 0x8000000000000000ULL, 0x8000000000000000ULL, 3, 1, 0, 0, 1 },  /* pow(-2,-(2^33+1)) — odd exponent: negative zero, i386 underflow+inexact, amd64 inexact only (x425 oracle) */
-    { 0, 0xc000000000000000ULL, 0xc200000000000000ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 1, 0, 0, 1 },  /* pow(-2,-(2^33)) — even exponent control: positive zero (x425 oracle) */
+    { 0, 0xc000000000000000ULL, 0xc200000000080000ULL, 0, 0x8000000000000000ULL, 0x8000000000000000ULL, 3, 1, 0, 0, 0 },  /* pow(-2,-(2^33+1)) — odd exponent: negative zero, i386 underflow+inexact, amd64 inexact only (x425 oracle) */
+    { 0, 0xc000000000000000ULL, 0xc200000000000000ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 1, 0, 0, 0 },  /* pow(-2,-(2^33)) — even exponent control: positive zero (x425 oracle) */
     { 0, 0x4000000000000000ULL, 0x4090000000000000ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1024) */
     { 0, 0x4000000000000000ULL, 0x4090cc0000000000ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1075) */
     { 1, 0x7e37e43c8800759cULL, 0x7e37e43c8800759cULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 0 },  /* fma(1e300,1e300,0) */
