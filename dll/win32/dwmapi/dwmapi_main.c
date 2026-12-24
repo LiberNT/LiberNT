@@ -905,66 +905,6 @@ HRESULT WINAPI DwmRegisterThumbnail(HWND dest, HWND src, PHTHUMBNAIL thumbnail_i
     return E_NOTIMPL;
 }
 
-static int get_display_frequency(void)
-{
-    DEVMODEW mode;
-    BOOL ret;
-
-    memset(&mode, 0, sizeof(mode));
-    mode.dmSize = sizeof(mode);
-    ret = EnumDisplaySettingsExW(NULL, ENUM_CURRENT_SETTINGS, &mode, 0);
-    if (ret && mode.dmFields & DM_DISPLAYFREQUENCY && mode.dmDisplayFrequency > 1)
-    {
-        return mode.dmDisplayFrequency;
-    }
-    else
-    {
-        WARN("Failed to query display frequency, returning a fallback value.\n");
-        return 60;
-    }
-}
-
-/**********************************************************************
- *                  DwmFlush              (DWMAPI.@)
- */
-HRESULT WINAPI DwmFlush(void)
-{
-    LARGE_INTEGER qpf, qpc, delay;
-    LONG64 qpc_refresh_period;
-    int display_frequency;
-#ifdef __LIBERNT__
-    NTSTATUS status;
-
-    if (!GdiFlush())
-        return E_FAIL;
-    status = (NTSTATUS)NtUserCallOneParam(0, DWM_ROUTINE_FLUSH);
-    if (status == STATUS_DEVICE_NOT_READY)
-        return DWM_E_COMPOSITIONDISABLED;
-    if (status == STATUS_TIMEOUT)
-        return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-    if (status != STATUS_NOT_FOUND)
-        return NT_SUCCESS(status) ? S_OK : HRESULT_FROM_WIN32(RtlNtStatusToDosError(status));
-    /* There were no outstanding DirectX publications from this process.
-     * Pace the idle call without forcing the compositor to redraw. */
-#else
-    static BOOL once;
-
-    if (!once++)
-        FIXME("stub.\n");
-    else
-        TRACE("stub.\n");
-#endif
-
-    display_frequency = get_display_frequency();
-    NtQueryPerformanceCounter(&qpc, &qpf);
-    qpc_refresh_period = qpf.QuadPart / display_frequency;
-    delay.QuadPart = (qpc.QuadPart - ((qpc.QuadPart + qpc_refresh_period - 1) / qpc_refresh_period) * qpc_refresh_period)
-            * 10000000 / qpf.QuadPart;
-    NtDelayExecution(FALSE, &delay);
-
-    return S_OK;
-}
-
 /**********************************************************************
  *           DwmAttachMilContent         (DWMAPI.@)
  */
