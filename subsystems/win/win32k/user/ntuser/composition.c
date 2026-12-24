@@ -2676,13 +2676,72 @@ IntCompositionInReadableClient(_In_ const WND_REDIRECT *Redirect, _In_opt_ const
             Point->y - Redirect->DxClientY < (LONG)Redirect->DxDrawHeight);
 }
 
+static VOID
+IntCompositionClearWindow(_In_ PWND TopWnd, _In_ PWND Wnd, _Inout_ PSURFACE Image)
+{
+    PREGION Region = Wnd->hrgnClip && !(Wnd->style & WS_MINIMIZE) ? REGION_LockRgn(Wnd->hrgnClip) : NULL;
+    RECTL Visible = Wnd->rcWindow, Whole = {0, 0, Wnd->rcWindow.right - Wnd->rcWindow.left,
+                                            Wnd->rcWindow.bottom - Wnd->rcWindow.top};
+    const RECTL Bounds = {0, 0, Image->SurfObj.sizlBitmap.cx, Image->SurfObj.sizlBitmap.cy};
+    const RECTL *Shape = Region ? Region->Buffer : &Whole;
+    ULONG Count = Region ? Region->rdh.nCount : 1, Index;
+    PWND Parent = Wnd;
+    LONG y;
+
+    ASSERT(Wnd != TopWnd);
+    ASSERT(Image->SurfObj.iBitmapFormat == BMF_32BPP);
+    do
+    {
+        Parent = Parent->spwndParent;
+        ASSERT(Parent != NULL);
+        RECTL_bIntersectRect(&Visible, &Visible, &Parent->rcClient);
+    } while (Parent != TopWnd);
+    RECTL_vOffsetRect(&Visible, -TopWnd->rcWindow.left, -TopWnd->rcWindow.top);
+    RECTL_bIntersectRect(&Visible, &Visible, &Bounds);
+    for (Index = 0; Index < Count; ++Index)
+    {
+        RECTL Part = Shape[Index];
+
+        RECTL_vOffsetRect(&Part, Wnd->rcWindow.left - TopWnd->rcWindow.left, Wnd->rcWindow.top - TopWnd->rcWindow.top);
+        if (!RECTL_bIntersectRect(&Part, &Part, &Visible))
+            continue;
+        for (y = Part.top; y < Part.bottom; ++y)
+            RtlZeroMemory((PULONG)((PUCHAR)Image->SurfObj.pvScan0 + (LONG_PTR)y * Image->SurfObj.lDelta) + Part.left,
+                          (Part.right - Part.left) * sizeof(ULONG));
+    }
+    if (Region)
+        REGION_UnlockRgn(Region);
+}
+
+/* FIXME: without WS_CLIPCHILDREN the next frame covers a child until the child paints again; the child is kept here */
+static VOID
+IntCompositionClearCovered(_In_ PWND TopWnd, _In_ PWND SourceWnd, _Inout_ PSURFACE Image)
+{
+    PWND Parent = SourceWnd, Below = NULL, Wnd;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(IntCompositionTopLevel(SourceWnd) == TopWnd);
+    for (;;)
+    {
+        for (Wnd = Parent->spwndChild; Wnd != NULL && Wnd != Below; Wnd = Wnd->spwndNext)
+        {
+            if ((Wnd->style & WS_VISIBLE) && !(Wnd->ExStyle & WS_EX_TRANSPARENT) && !IntLayeredHasNoContent(Wnd))
+                IntCompositionClearWindow(TopWnd, Wnd, Image);
+        }
+        if (Parent == TopWnd)
+            break;
+        Below = Parent;
+        Parent = Parent->spwndParent;
+    }
+}
+
 PSURFACE
 IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _Out_ PSURFACE *Backing)
 {
     DWM_CHROME_READ Read = {0};
     DWM_FLUSH_CLOCK Clock;
     REDIRECT_ENTRY *Entry;
-    PWND Wnd;
+    PWND Wnd, FrameWnd;
     PDC Dc;
     BOOL Enter;
     NTSTATUS Status;
@@ -2770,6 +2829,14 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _Out_ PS
         GDIOBJ_vDereferenceObject(&(*Backing)->BaseObject);
         *Backing = NULL;
         Read.Image = NULL;
+    }
+    else if (Read.Client)
+    {
+        Entry = IntCompositionFind(Wnd);
+        FrameWnd = Entry && Entry->Redirect.DxWindow ?
+            ValidateHwndNoErr((HWND)(ULONG_PTR)Entry->Redirect.DxWindow) : NULL;
+        if (FrameWnd && IntCompositionTopLevel(FrameWnd) == Wnd)
+            IntCompositionClearCovered(Wnd, FrameWnd, Read.Image);
     }
 Exit:
     if (Enter)
