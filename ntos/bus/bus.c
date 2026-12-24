@@ -164,6 +164,8 @@ LbpCleanup(PBUS_DEVICE Device)
         RtlFreeUnicodeString(&Device->SystemInterface);
     }
     LbpFreeMessages(Device);
+    if (Device->Names)
+        ExFreePoolWithTag(Device->Names, BUS_TAG);
     if (Device->Resources)
         ExFreePoolWithTag(Device->Resources, BUS_TAG);
 }
@@ -246,9 +248,11 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
     else if (!Device->Fdo && Device->Pci)
         Status = LbpConfigurePci(Device, Stack->Parameters.StartDevice.AllocatedResources,
                                  Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
-    else if (!Device->Fdo && Device->Node &&
-             (Device->Node->Value.Kind == AmlProcessor || !wcscmp(Device->Hardware, L"ACPI0007")))
+    else if (!Device->Fdo && Device->Names && Device->Names->Processor)
+    {
+        LbpNameProcessor(Device->Physical);
         Status = LbpRegister(Device, &GUID_DEVICE_PROCESSOR, &Device->Interface);
+    }
     else if (!Device->Fdo && Device->Button.Caps)
     {
         LbpStartButton(Device);
@@ -348,62 +352,17 @@ static NTSTATUS
 LbpQueryId(PBUS_DEVICE Device, BUS_QUERY_ID_TYPE Type, PULONG_PTR Information)
 {
     UNICODE_STRING String = {0};
-    WCHAR Text[256];
     NTSTATUS Status;
-    SIZE_T Length;
 
-    if (Device->Pci)
+    if (!Device->Pci)
+        return LbpCopyNames(Device->Names, Type, Information);
+    switch (Type)
     {
-        switch (Type)
-        {
-            case BusQueryDeviceID: Status = PciCreateDeviceIDString(&String, Device); break;
-            case BusQueryInstanceID: Status = PciCreateInstanceIDString(&String, Device); break;
-            case BusQueryHardwareIDs: Status = PciCreateHardwareIDsString(&String, Device); break;
-            case BusQueryCompatibleIDs: Status = PciCreateCompatibleIDsString(&String, Device); break;
-            default: return STATUS_NOT_SUPPORTED;
-        }
-    }
-    else
-    {
-        switch (Type)
-        {
-            case BusQueryDeviceID:
-                Status = RtlStringCchPrintfW(Text, RTL_NUMBER_OF(Text), L"ACPI\\%ws", Device->Hardware);
-                break;
-            case BusQueryInstanceID:
-                Status = RtlStringCchCopyW(Text, RTL_NUMBER_OF(Text), Device->Instance);
-                break;
-            case BusQueryHardwareIDs:
-            case BusQueryCompatibleIDs:
-            {
-                PCWSTR Id = Type == BusQueryHardwareIDs ? Device->Hardware : Device->Compatible;
-                if (!*Id)
-                    return STATUS_NOT_SUPPORTED;
-                Status = RtlStringCchPrintfW(Text, RTL_NUMBER_OF(Text), L"ACPI\\%ws", Id);
-                if (!NT_SUCCESS(Status))
-                    return Status;
-                Length = wcslen(Text) + 1;
-                Status = RtlStringCchPrintfW(Text + Length, RTL_NUMBER_OF(Text) - Length, L"*%ws", Id);
-                if (!NT_SUCCESS(Status))
-                    return Status;
-                Length += wcslen(Text + Length) + 1;
-                Text[Length++] = 0;
-                String.Buffer = ExAllocatePoolWithTag(PagedPool, Length * sizeof(WCHAR), BUS_TAG);
-                if (!String.Buffer)
-                    return STATUS_INSUFFICIENT_RESOURCES;
-                RtlCopyMemory(String.Buffer, Text, Length * sizeof(WCHAR));
-                *Information = (ULONG_PTR)String.Buffer;
-                return STATUS_SUCCESS;
-            }
-            default:
-                return STATUS_NOT_SUPPORTED;
-        }
-        if (NT_SUCCESS(Status))
-        {
-            UNICODE_STRING Source;
-            RtlInitUnicodeString(&Source, Text);
-            Status = RtlDuplicateUnicodeString(RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE, &Source, &String);
-        }
+        case BusQueryDeviceID: Status = PciCreateDeviceIDString(&String, Device); break;
+        case BusQueryInstanceID: Status = PciCreateInstanceIDString(&String, Device); break;
+        case BusQueryHardwareIDs: Status = PciCreateHardwareIDsString(&String, Device); break;
+        case BusQueryCompatibleIDs: Status = PciCreateCompatibleIDsString(&String, Device); break;
+        default: return STATUS_NOT_SUPPORTED;
     }
     if (NT_SUCCESS(Status))
         *Information = (ULONG_PTR)String.Buffer;
@@ -601,13 +560,19 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
                 return STATUS_INVALID_PARAMETER;
             Caps->Address = Device->Address;
             Caps->UINumber = MAXULONG;
-            Caps->UniqueID = !Device->Pci;
             Caps->SilentInstall = !Device->Pci;
+            if (!Device->Pci)
+            {
+                Caps->UniqueID = Device->Names->Unique;
+                Caps->RawDeviceOK = Device->Names->Raw;
+                /* TODO: IRP_MN_EJECT does not run _EJ0 */
+                Caps->EjectSupported = Device->Ejectable;
+                Caps->Removable = Device->Removable;
+                Caps->NoDisplayInUI = Device->Hidden;
+            }
             /* A host bridge runs without a driver, no other PCI function does */
             if (Device->Pci && Device->PciConfig.BaseClass == PCI_CLASS_BRIDGE_DEV && Device->PciConfig.SubClass == PCI_SUBCLASS_BR_HOST)
                 Caps->RawDeviceOK = Caps->SurpriseRemovalOK = TRUE;
-            if (Device->Button.Caps || Device->Thermal.Present || Device->Fan)
-                Caps->RawDeviceOK = TRUE;
             Caps->DeviceState[PowerSystemWorking] = PowerDeviceD0;
             for (ULONG I = PowerSystemSleeping1; I < PowerSystemMaximum; I++)
                 Caps->DeviceState[I] = PowerDeviceD3;

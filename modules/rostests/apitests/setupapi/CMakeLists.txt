@@ -4,6 +4,7 @@ list(APPEND SOURCE
     CM_Set_DevNode_Registry_Property.c
     CopyFilesRenameList.c
     AcpiDeviceCapabilities.c
+    AcpiDeviceNames.c
     ClassAddProperty.c
     CfgMgr32EnumSubkeys.c
     ClassInstallParams.c

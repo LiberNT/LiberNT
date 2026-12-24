@@ -80,6 +80,15 @@ typedef struct _BUS_HEAP
     SIZE_T Bytes;
 } BUS_HEAP;
 
+/* What ACPI calls a device; each list of identifiers ends with an empty string */
+typedef struct _BUS_NAMES
+{
+    PWSTR Ids[BusQueryInstanceID + 1], Plain;
+    ULONG Length[BusQueryInstanceID + 1];
+    ULONG Number;
+    BOOLEAN Unique, Raw, Processor;
+} BUS_NAMES, *PBUS_NAMES;
+
 struct _BUS_DEVICE
 {
     PDEVICE_OBJECT Self, Lower, Physical;
@@ -105,7 +114,8 @@ struct _BUS_DEVICE
     ULONG BusNumber, LastBus, Address;
     PCI_SLOT_NUMBER SlotNumber;
     PCI_COMMON_CONFIG PciConfig;
-    WCHAR Hardware[48], Compatible[48], Instance[64];
+    PBUS_NAMES Names;
+    BOOLEAN Ejectable, Removable, Hidden;
     PCM_RESOURCE_LIST Resources;
     BUS_MESSAGES Messages;
     BUS_BUTTON Button;
@@ -135,6 +145,14 @@ NTSTATUS PciCreateHardwareIDsString(PUNICODE_STRING Id, PPCI_DEVICE Device);
 NTSTATUS PciCreateCompatibleIDsString(PUNICODE_STRING Id, PPCI_DEVICE Device);
 ULONG PciIdsSubsystem(PPCI_DEVICE Device);
 
+BOOLEAN LbpId(const AML_VALUE *Value, PWSTR Text, SIZE_T Capacity);
+NTSTATUS LbpReadNames(AML_CONTEXT *Context, AML_NODE *Node, PBUS_NAMES *Names);
+NTSTATUS LbpFixedNames(PCWSTR Id, PBUS_NAMES *Names);
+VOID LbpAssignNames(PBUS_DEVICE Device, PBUS_NAMES Names);
+NTSTATUS LbpCopyNames(const BUS_NAMES *Names, BUS_QUERY_ID_TYPE Type, PULONG_PTR Information);
+BOOLEAN LbpHasId(const BUS_NAMES *Names, PCWSTR Id);
+VOID LbpNameProcessor(PDEVICE_OBJECT Physical);
+BOOLEAN LbpValue(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, AML_VALUE *Result);
 NTSTATUS LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child);
 VOID LbpDeleteChild(PBUS_DEVICE Child);
 NTSTATUS LbpDiscoverPci(PBUS_DEVICE Bus);

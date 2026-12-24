@@ -30,11 +30,13 @@ PBUS_DEVICE LbpController(AML_NODE *Node) { return Node->Binding; }
 BOOLEAN LbpDebuggerPath(PBUS_DEVICE Device) { return FALSE; }
 NTSTATUS LbpAcpiControl(PBUS_DEVICE Device, PIRP Irp) { return STATUS_NOT_SUPPORTED; }
 VOID LbpFreeMessages(PBUS_DEVICE Device) { }
+NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Object, POWER_STATE_TYPE Type, POWER_STATE State) { return State; }
 VOID LbpSendNotify(AML_NODE *Node, ULONGLONG Code) { HOST_CHECK(0); }
 static VOID LbpNotifyButton(PBUS_DEVICE Device, ULONG Code) { HOST_CHECK(0); }
 static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code) { return 1; }
 #include "thermal_module.h"
+#include "ntos/bus/acpiids.c"
 #include "ntos/bus/bus.c"
 #include "ntos/bus/thermal.c"
 
@@ -294,7 +296,7 @@ TestEnumeration(VOID)
 
     for (I = 0; I < RTL_NUMBER_OF(Paths); ++I)
         Enumerate(Paths[I]);
-    HOST_CHECK(!wcscmp(Device("\\_SB.TZ00")->Hardware, L"ThermalZone"));
+    HOST_CHECK(!wcscmp(Device("\\_SB.TZ00")->Names->Ids[BusQueryDeviceID], L"ACPI\\ThermalZone"));
     for (I = 0; I < RTL_NUMBER_OF(Paths); ++I)
     {
         RtlZeroMemory(&Caps, sizeof(Caps));

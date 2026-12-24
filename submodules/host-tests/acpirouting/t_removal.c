@@ -41,7 +41,7 @@ typedef struct _BUS_DEVICE
     LINK Link, Children;
     MUTEX Lock;
     INTERFACE Interface, SystemInterface;
-    void *Resources;
+    void *Names, *Resources;
     AML_NODE Firmware, *Node;
     int Fdo, Pci, RemoveLock, Deleted, References;
     struct { unsigned Caps; int Waiting, Stopped; } Button;
@@ -81,7 +81,7 @@ typedef INTERFACE *PUNICODE_STRING;
 #define IoDetachDevice(lower) HOST_CHECK(0)
 #define ObReferenceObject(device) (++(device)->References)
 #define ObDereferenceObject(device) Dereference(device)
-#define ExFreePoolWithTag(pool,tag) FreeResources(pool)
+#define ExFreePoolWithTag(pool,tag) FreePool(pool)
 #define IoCompleteRequest(irp,boost) Complete(irp)
 #define NTAPI
 #define NT_SUCCESS(status) ((status) >= 0)
@@ -291,10 +291,20 @@ RtlFreeUnicodeString(INTERFACE *Name)
     Name->Buffer = NULL;
 }
 
+/* The names of a device are its address plus one */
 static void
-FreeResources(PBUS_DEVICE Device)
+FreePool(void *Pool)
 {
-    HOST_CHECK(Device->Resources == Device && !Device->Deleted);
+    PBUS_DEVICE Device = (PBUS_DEVICE)((uintptr_t)Pool & ~(uintptr_t)1);
+
+    HOST_CHECK(!Device->Deleted);
+    if (Pool != Device)
+    {
+        HOST_CHECK(Device->Names == Pool);
+        Device->Names = NULL;
+        return;
+    }
+    HOST_CHECK(Device->Resources == Device);
     Device->Resources = NULL;
 }
 
@@ -302,7 +312,7 @@ static void
 IoDeleteDevice(PBUS_DEVICE Device)
 {
     HOST_CHECK(!Device->Deleted && !Device->RemoveLock);
-    HOST_CHECK(!Device->Resources && !Device->Interface.Buffer && !Device->SystemInterface.Buffer);
+    HOST_CHECK(!Device->Resources && !Device->Names && !Device->Interface.Buffer && !Device->SystemInterface.Buffer);
     HOST_CHECK(Device->Link.Blink->Flink == Device->Link.Flink && Device->Link.Flink->Blink == Device->Link.Blink);
     HOST_CHECK(!Device->NextFunction && LbpFunctions != Device);
     HOST_CHECK(!Device->Firmware.Pins);
@@ -529,6 +539,7 @@ TestRemoval(void)
     Attach(&Middle);
     Attach(&Last);
     Middle.Interface.Buffer = Middle.SystemInterface.Buffer = Middle.Resources = &Middle;
+    Middle.Names = (char *)&Middle + 1;
     HOST_CHECK(LbpFunctions == &Last && Last.NextFunction == &Middle && Middle.NextFunction == &First);
     FailDisable = &Middle.Interface;
     Remove(&Middle);

@@ -1322,6 +1322,7 @@ NTSTATUS
 LbpCreateFixedButton(PBUS_DEVICE Bus)
 {
     PFADT Fadt = LbpFixedTable();
+    PBUS_NAMES Names;
     PBUS_DEVICE Device;
     ULONG Caps = 0;
     NTSTATUS Status;
@@ -1341,11 +1342,16 @@ LbpCreateFixedButton(PBUS_DEVICE Bus)
         Caps |= SYS_BUTTON_SLEEP;
     if (!Caps)
         return STATUS_SUCCESS;
-    Status = LbpCreateChild(Bus, &Device);
+    Status = LbpFixedNames(L"FixedButton", &Names);
     if (!NT_SUCCESS(Status))
         return Status;
-    RtlStringCchCopyW(Device->Hardware, RTL_NUMBER_OF(Device->Hardware), L"FixedButton");
-    RtlStringCchCopyW(Device->Instance, RTL_NUMBER_OF(Device->Instance), L"0");
+    Status = LbpCreateChild(Bus, &Device);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Names, BUS_TAG);
+        return Status;
+    }
+    LbpAssignNames(Device, Names);
     LbpCreateButton(Device, Caps);
     LbpAcquireAml();
     Bus->FixedButton = Device;

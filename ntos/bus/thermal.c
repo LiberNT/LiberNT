@@ -377,7 +377,7 @@ LbpDriveCooler(PBUS_DEVICE Device)
     else if (!On && !Set)
         Status = LbpSetPower(Device, PowerDeviceD3, FALSE);
     if (!NT_SUCCESS(Status))
-        DPRINT1("ACPI: cooling device %ws could not be turned %s: 0x%08lx\n", Device->Hardware, On ? "on" : "off", Status);
+        DPRINT1("ACPI: cooling device %ws could not be turned %s: 0x%08lx\n", Device->Names->Ids[BusQueryDeviceID], On ? "on" : "off", Status);
     return Status;
 }
 

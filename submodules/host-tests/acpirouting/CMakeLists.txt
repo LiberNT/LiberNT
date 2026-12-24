@@ -303,7 +303,7 @@ if(ACPI_IASL)
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${CONTROLLER_AML}.aml\"")
 
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/thermal_enum.h SOURCE ${BUS_DIR}/acpi.c
-        FUNCTIONS LbpStopGpioWaits LbpRegionRegistration LbpRequestCheck LbpDetachNode LbpInteger LbpId LbpPciRoot LbpDependenciesReady LbpPresent LbpFirmwareDevice
+        FUNCTIONS LbpStopGpioWaits LbpRegionRegistration LbpRequestCheck LbpDetachNode LbpInteger LbpPciRoot LbpDependenciesReady LbpPresent LbpFirmwareDevice
             LbpNextNode LbpRestorePower)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h SOURCE ${BUS_DIR}/acpievent.c FUNCTIONS LbpDeliverNotify)
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/thermal_module.h "#include \"thermal_enum.h\"\n#include \"thermal_notify.h\"\n")

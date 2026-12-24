@@ -30,6 +30,7 @@ LbpRegister(PBUS_DEVICE Device, const GUID *Class, PUNICODE_STRING Name)
     return STATUS_SUCCESS;
 }
 
+VOID LbpNameProcessor(PDEVICE_OBJECT Physical) { HOST_CHECK(!Registered); }
 VOID LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping) { HOST_CHECK(!Stopping && Device->Started); }
 VOID LbpStartButton(PBUS_DEVICE Device) { HOST_CHECK(Device->PowerState <= PowerDeviceD0); }
 VOID LbpBindFunction(PBUS_DEVICE Device) { HOST_CHECK(0); }
@@ -49,12 +50,15 @@ Start(DEVICE_POWER_STATE Tracked, NTSTATUS Result, BOOLEAN Processor)
     struct { IRP Irp; IO_STACK_LOCATION Stack[2]; } Request = {0};
     AML_NODE *Node = calloc(1, sizeof(*Node));
     BUS_DEVICE Device = {0};
+    BUS_NAMES Names = {0};
     BOOLEAN Wake = Tracked > PowerDeviceD0;
     NTSTATUS Status;
 
     HOST_CHECK(Node != NULL);
     Node->Value.Kind = Processor ? AmlProcessor : AmlDevice;
+    Names.Processor = Processor;
     Device.Node = Node;
+    Device.Names = &Names;
     Device.PowerState = Tracked;
     InitializeListHead(&Device.Children);
     Request.Irp.StackCount = 1;

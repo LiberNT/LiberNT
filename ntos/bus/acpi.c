@@ -884,7 +884,7 @@ LbpLoadNamespace(VOID)
     return STATUS_SUCCESS;
 }
 
-static BOOLEAN
+BOOLEAN
 LbpValue(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, AML_VALUE *Result)
 {
     return AmlEvaluate(Context, AmlChild(Scope, Name), NULL, 0, Result) != 0;
@@ -922,34 +922,6 @@ LbpFindFunction(AML_NODE *Root, ULONG Address)
     LbpFreeHeap(&Heap);
     LbpReleaseAml();
     return Node;
-}
-
-static BOOLEAN
-LbpId(AML_VALUE *Value, PWSTR Text, SIZE_T Capacity, BOOLEAN Eisa)
-{
-    ULONG Id;
-    if (Value->Kind == AmlPackage && Value->Size)
-        Value = Value->Items;
-    if (Value->Kind == AmlInteger)
-    {
-        if (!Eisa)
-            return NT_SUCCESS(RtlStringCchPrintfW(Text, Capacity, L"%I64X", (ULONGLONG)Value->Number));
-        Id = RtlUlongByteSwap((ULONG)Value->Number);
-        return NT_SUCCESS(RtlStringCchPrintfW(Text, Capacity, L"%c%c%c%04X",
-                                             '@' + ((Id >> 26) & 31), '@' + ((Id >> 21) & 31),
-                                             '@' + ((Id >> 16) & 31), Id & 0xffff));
-    }
-    if (Value->Kind != AmlString || Value->Size < 2 || Value->Size > Capacity)
-        return FALSE;
-    for (ULONG I = 0; I < Value->Size - 1; I++)
-    {
-        UCHAR Ch = Value->Bytes[I];
-        if (Ch <= ' ' || Ch > 0x7e || Ch == '\\' || Ch == ',' || Ch == '/')
-            return FALSE;
-        Text[I] = Ch;
-    }
-    Text[Value->Size - 1] = 0;
-    return TRUE;
 }
 
 static ULONGLONG
@@ -1426,8 +1398,7 @@ LbpInterruptModel(VOID)
 static BOOLEAN
 LbpPciRoot(PBUS_DEVICE Device)
 {
-    return !wcscmp(Device->Hardware, L"PNP0A08") || !wcscmp(Device->Hardware, L"PNP0A03") ||
-           !wcscmp(Device->Compatible, L"PNP0A03");
+    return LbpHasId(Device->Names, L"PNP0A08") || LbpHasId(Device->Names, L"PNP0A03");
 }
 
 static NTSTATUS
@@ -1856,11 +1827,11 @@ LbpPresent(AML_CONTEXT *Context, AML_NODE *Node)
 static NTSTATUS
 LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
 {
-    AML_VALUE Id, Value;
+    AML_VALUE Value;
     HAL_ACPI_PCI_ROOT_INFO Root = {0};
     PBUS_DEVICE Device;
     ULONGLONG Segment, Number, Base;
-    WCHAR Hardware[48] = {0};
+    PBUS_NAMES Names;
     BOOLEAN Pci;
     static const struct { PCWSTR Id; ULONG Caps; } Buttons[] = {
         {L"PNP0C0C", SYS_BUTTON_POWER}, {L"PNP0C0D", SYS_BUTTON_LID}, {L"PNP0C0E", SYS_BUTTON_SLEEP}
@@ -1883,30 +1854,31 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     }
     if (Node->Absent)
         return STATUS_SUCCESS;
-    if (Node->Value.Kind == AmlProcessor)
-        RtlStringCchCopyW(Hardware, RTL_NUMBER_OF(Hardware), L"ACPI0007");
-    else if (Node->Value.Kind == AmlThermal)
-        RtlStringCchCopyW(Hardware, RTL_NUMBER_OF(Hardware), L"ThermalZone");
-    else if (!LbpValue(Context, Node, "_HID", &Id) || !LbpId(&Id, Hardware, RTL_NUMBER_OF(Hardware), TRUE))
+    Status = LbpReadNames(Context, Node, &Names);
+    if (!NT_SUCCESS(Status) || !Names)
+        return Status;
+    /* An interrupt link is set up for the devices behind it and is no device itself */
+    if (LbpHasId(Names, L"PNP0C0F"))
+    {
+        ExFreePoolWithTag(Names, BUS_TAG);
         return STATUS_SUCCESS;
+    }
     Status = LbpCreateChild(Bus, &Device);
     if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Names, BUS_TAG);
         return Status;
+    }
     ASSERT(!Node->Binding);
     Device->Node = Node;
     Node->Binding = Device;
-    RtlCopyMemory(Device->Hardware, Hardware, sizeof(Hardware));
-    if (LbpValue(Context, Node, "_CID", &Value))
-        LbpId(&Value, Device->Compatible, RTL_NUMBER_OF(Device->Compatible), TRUE);
-    if (!LbpValue(Context, Node, "_UID", &Value) || !LbpId(&Value, Device->Instance, RTL_NUMBER_OF(Device->Instance), FALSE))
-    {
-        for (ULONG I = 0; I < sizeof(Node->Name); ++I)
-            Device->Instance[I] = (WCHAR)(UCHAR)Node->Name[I];
-        Device->Instance[sizeof(Node->Name)] = UNICODE_NULL;
-    }
+    LbpAssignNames(Device, Names);
+    Device->Ejectable = !Names->Processor && AmlChild(Node, "_EJ0");
+    Device->Removable = Device->Ejectable || (!Names->Processor && (LbpInteger(Context, Node, "_RMV", 0) & 1));
+    Device->Hidden = !(LbpInteger(Context, Node, "_STA", 0xf) & 4);
     for (ULONG I = 0; I < RTL_NUMBER_OF(Buttons); ++I)
     {
-        if (!wcscmp(Hardware, Buttons[I].Id) || !wcscmp(Device->Compatible, Buttons[I].Id))
+        if (LbpHasId(Names, Buttons[I].Id))
         {
             LbpCreateButton(Device, Buttons[I].Caps);
             break;
@@ -1914,7 +1886,7 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     }
     if (Node->Value.Kind == AmlThermal)
         LbpCreateThermal(Device);
-    Device->Fan = !wcscmp(Hardware, L"PNP0C0B") || !wcscmp(Device->Compatible, L"PNP0C0B");
+    Device->Fan = LbpHasId(Names, L"PNP0C0B");
     Device->Address = (ULONG)LbpInteger(Context, Node, "_ADR", MAXULONG);
     Pci = LbpPciRoot(Device);
     if (Pci)
@@ -2138,7 +2110,7 @@ LbpAddControllers(PBUS_DEVICE Bus, const AML_NODE *Boot)
         {
             LbpOpenContext(&Context, &Heap);
             Context.EventDevice = Bus;
-            if (LbpValue(&Context, Node, "_HID", &Id) && LbpId(&Id, Hardware, RTL_NUMBER_OF(Hardware), TRUE) &&
+            if (LbpValue(&Context, Node, "_HID", &Id) && LbpId(&Id, Hardware, RTL_NUMBER_OF(Hardware)) &&
                 !wcscmp(Hardware, L"PNP0C09") && LbpPresent(&Context, Node) && LbpControllerInfo(&Context, Node, &Info))
                 LbpAddController(Node, &Info);
             LbpFreeHeap(&Heap);
