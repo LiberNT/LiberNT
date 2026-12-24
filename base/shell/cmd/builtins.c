@@ -4733,6 +4733,31 @@ RETURN_CODE WCMD_volume(void)
  *
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_exit(const WCHAR *args)
+{
+    BOOL batch = args[0] == L'/' && (args[1] == L'b' || args[1] == L'B');
+    BOOL inBatch = batch && WCMD_is_in_context(NULL);
+    DWORD code = inBatch ? 0 : errorlevel;
+
+    if (batch)
+        args += 2 + wcsspn(args + 2, L" \t");
+    else if (*args == L'/')
+        args = param1;
+
+    if ((args[0] >= L'0' && args[0] <= L'9') ||
+        ((args[0] == L'+' || args[0] == L'-') && args[1] >= L'0' && args[1] <= L'9'))
+        code = wcstol(args, NULL, 10);
+
+    if (inBatch)
+    {
+        errorlevel = code;
+        context->file_position.QuadPart = WCMD_FILE_POSITION_EOF;
+        return RETURN_CODE_ABORTED;
+    }
+    ExitProcess(code);
+}
+#else
 RETURN_CODE WCMD_exit(void)
 {
     int rc = wcstol(param1, NULL, 10); /* Note: wcstol of empty parameter is 0 */
@@ -4745,6 +4770,7 @@ RETURN_CODE WCMD_exit(void)
     }
     ExitProcess(rc);
 }
+#endif
 
 
 /*****************************************************************************
