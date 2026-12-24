@@ -95,9 +95,11 @@ ExFatFsdDispatch(
         case IRP_MJ_SHUTDOWN:
             Status = ExFatShutdown(DeviceObject, Irp);
             break;
-        case IRP_MJ_DEVICE_CONTROL:
-        /* FIXME: a mounted volume does not dismount on query-remove, so its stream file keeps the device open and the removal is refused */
         case IRP_MJ_PNP:
+            Status = ExFatPnp(DeviceObject, Irp);
+            CompleteIrp = FALSE;
+            break;
+        case IRP_MJ_DEVICE_CONTROL:
             if (DeviceObject == ExFatGlobalData->DeviceObject)
             {
                 Status = STATUS_INVALID_DEVICE_REQUEST;
@@ -134,6 +136,7 @@ DriverEntry(
     PUNICODE_STRING RegistryPath)
 {
     UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(EXFAT_DEVICE_NAME);
+    FS_FILTER_CALLBACKS FilterCallbacks;
     PDEVICE_OBJECT DeviceObject;
     ULONG Index;
     NTSTATUS Status;
@@ -149,6 +152,16 @@ DriverEntry(
                             &DeviceObject);
     if (!NT_SUCCESS(Status))
         return Status;
+
+    RtlZeroMemory(&FilterCallbacks, sizeof(FilterCallbacks));
+    FilterCallbacks.SizeOfFsFilterCallbacks = sizeof(FilterCallbacks);
+    FilterCallbacks.PreAcquireForSectionSynchronization = ExFatPreAcquireForSectionSynchronization;
+    Status = FsRtlRegisterFileSystemFilterCallbacks(DriverObject, &FilterCallbacks);
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteDevice(DeviceObject);
+        return Status;
+    }
 
     ExFatGlobalData = DeviceObject->DeviceExtension;
     RtlZeroMemory(ExFatGlobalData, sizeof(*ExFatGlobalData));
@@ -188,7 +201,6 @@ DriverEntry(
     ExFatGlobalData->FastIoDispatch.MdlReadComplete = FsRtlMdlReadCompleteDev;
     ExFatGlobalData->FastIoDispatch.PrepareMdlWrite = FsRtlPrepareMdlWriteDev;
     ExFatGlobalData->FastIoDispatch.MdlWriteComplete = FsRtlMdlWriteCompleteDev;
-    ExFatGlobalData->FastIoDispatch.AcquireFileForNtCreateSection = ExFatAcquireFileForNtCreateSection;
     ExFatGlobalData->FastIoDispatch.ReleaseFileForNtCreateSection = ExFatReleaseFileForNtCreateSection;
     DriverObject->FastIoDispatch = &ExFatGlobalData->FastIoDispatch;
     DriverObject->DriverUnload = NULL;

@@ -204,6 +204,11 @@ E1000AllocateRxBuffers(
             {
                 i--;
                 RxBuffer = &RxQueue->Buffers[i];
+                if (RxBuffer->Mdl != NULL)
+                {
+                    NdisFreeMdl(RxBuffer->Mdl);
+                    RxBuffer->Mdl = NULL;
+                }
                 NdisMFreeSharedMemory(
                     Adapter->MiniportAdapterHandle,
                     E1000_RX_BUFFER_SIZE,
@@ -219,6 +224,13 @@ E1000AllocateRxBuffers(
         RxBuffer->PhysicalAddress = BufferPa;
         RxBuffer->BufferLength = E1000_RX_BUFFER_SIZE;
         RxBuffer->Flags = 0;
+
+        /* Persistent MDL over this buffer, length-adjusted per indication */
+        RxBuffer->Mdl = NdisAllocateMdl(
+            Adapter->MiniportAdapterHandle,
+            BufferVa,
+            E1000_RX_BUFFER_SIZE
+            );
 
         /* Setup descriptor to point to this buffer */
         RxDesc->Address = BufferPa.QuadPart;
@@ -289,6 +301,12 @@ E1000FreeRxQueue(
             {
                 NdisFreeNetBufferList(RxBuffer->NetBufferList);
                 RxBuffer->NetBufferList = NULL;
+            }
+
+            if (RxBuffer->Mdl != NULL)
+            {
+                NdisFreeMdl(RxBuffer->Mdl);
+                RxBuffer->Mdl = NULL;
             }
         }
 
@@ -442,18 +460,14 @@ E1000IndicateReceive(
             goto NextDescriptor;
         }
 
-        /* Allocate an NBL for this packet */
-        Mdl = NdisAllocateMdl(
-                Adapter->MiniportAdapterHandle,
-                RxBuffer->VirtualAddress,
-                PacketLength
-                );
-
+        /* Adjust the buffer's persistent MDL for this packet */
+        Mdl = RxBuffer->Mdl;
         if (Mdl == NULL)
         {
             RxQueue->DroppedPackets++;
             goto NextDescriptor;
         }
+        NdisAdjustMdlLength(Mdl, PacketLength);
 
         Nbl = NdisAllocateNetBufferAndNetBufferList(
                 Adapter->RxNblPool,
@@ -466,7 +480,6 @@ E1000IndicateReceive(
 
         if (Nbl == NULL)
         {
-            NdisFreeMdl(Mdl);
             RxQueue->DroppedPackets++;
             goto NextDescriptor;
         }
@@ -595,11 +608,8 @@ E1000ReturnNetBufferLists(
     PE1000_RX_QUEUE RxQueue = &Adapter->RxQueues[0];  /* Primary queue */
     PNET_BUFFER_LIST CurrentNbl;
     PNET_BUFFER_LIST NextNbl;
-    PNET_BUFFER Nb;
-    PMDL Mdl;
     ULONG RefillCount = 0;
     ULONG Tail;
-    BOOLEAN UpdateRdt = FALSE;
 
     UNREFERENCED_PARAMETER(ReturnFlags);
 
@@ -612,19 +622,7 @@ E1000ReturnNetBufferLists(
     {
         NextNbl = NET_BUFFER_LIST_NEXT_NBL(CurrentNbl);
 
-        /* Get the NET_BUFFER and its MDL */
-        Nb = NET_BUFFER_LIST_FIRST_NB(CurrentNbl);
-        if (Nb != NULL)
-        {
-            Mdl = NET_BUFFER_FIRST_MDL(Nb);
-            if (Mdl != NULL)
-            {
-                /* The MDL was allocated by us, free it */
-                NdisFreeMdl(Mdl);
-            }
-        }
-
-        /* Free the NBL */
+        /* Queue teardown frees the persistent RX buffer MDL. */
         NdisFreeNetBufferList(CurrentNbl);
 
         /* Find the corresponding RX buffer and mark it available */
@@ -656,27 +654,21 @@ E1000ReturnNetBufferLists(
          */
         if (RxQueue->CleanedCount >= E1000_RX_BUFFER_WRITE)
         {
-            UpdateRdt = TRUE;
+            /*
+             * Memory barrier before RDT write.
+             * Ensures all descriptor updates are visible before telling
+             * hardware about new buffers.
+             */
+            KeMemoryBarrier();
+
+            E1000_WRITE_REG(Adapter, E1000_REG_RDT, Tail);
+
+            /* Reset cleaned count after RDT update */
+            RxQueue->CleanedCount = 0;
         }
     }
 
     NdisReleaseSpinLock(&RxQueue->Lock);
-
-    /* Update RDT outside the lock to minimize lock hold time */
-    if (UpdateRdt)
-    {
-        /*
-         * Memory barrier before RDT write.
-         * Ensures all descriptor updates are visible before telling
-         * hardware about new buffers.
-         */
-        KeMemoryBarrier();
-
-        E1000_WRITE_REG(Adapter, E1000_REG_RDT, Tail);
-
-        /* Reset cleaned count after RDT update */
-        InterlockedExchange((LONG*)&RxQueue->CleanedCount, 0);
-    }
 }
 
 

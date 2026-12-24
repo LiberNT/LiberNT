@@ -20,7 +20,7 @@
 
 #define COBJMACROS
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <assert.h>
 #endif
 #include <stdarg.h>
@@ -51,7 +51,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD reason, LPVOID reserved)
     case DLL_PROCESS_ATTACH:
         dwrite_module = hinstDLL;
         DisableThreadLibraryCalls( hinstDLL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UNIX_CALL(process_attach, NULL);
 #else
         if (!__wine_init_unix_call())
@@ -812,7 +812,7 @@ struct dwritefactory
     IDWriteFactory7 IDWriteFactory7_iface;
     IDWriteFontDownloadQueue IDWriteFontDownloadQueue_iface;
     LONG refcount;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* COM references plus the references objects hold without counting in refcount */
     LONG lifetime;
 #endif
@@ -1024,7 +1024,7 @@ static ULONG WINAPI dwritefactory_AddRef(IDWriteFactory7 *iface)
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InterlockedIncrement(&factory->lifetime);
 #endif
     return refcount;
@@ -1037,7 +1037,7 @@ static ULONG WINAPI dwritefactory_Release(IDWriteFactory7 *iface)
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     assert(refcount != ~0u);
     if (!InterlockedDecrement(&factory->lifetime))
         release_dwritefactory(factory);
@@ -1049,7 +1049,7 @@ static ULONG WINAPI dwritefactory_Release(IDWriteFactory7 *iface)
     return refcount;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Collections and the font sets made from them keep the factory alive without a COM reference */
 void factory_internal_addref(IDWriteFactory7 *iface)
 {
@@ -1239,7 +1239,7 @@ HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct lis
     else {
         struct fileloader *fileloader = factory_get_file_loader(factory, loader);
         IDWriteFontFileLoader_Release(loader);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* A file whose loader belongs to another factory still makes a face, just not a cached one */
         if (!fileloader)
             return S_FALSE;
@@ -1302,7 +1302,7 @@ struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct lis
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     struct fontfacecached *cached;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!fontfaces)
         return NULL;
 #endif
@@ -1335,7 +1335,7 @@ HRESULT factory_create_fontface(struct fontface_desc *desc, IDWriteFontFace7 **f
     if (!desc->file || !is_face_type_supported(desc->face_type))
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Bare CFF data is a face type that cannot be created */
     if (desc->face_type == DWRITE_FONT_FACE_TYPE_RAW_CFF)
         return DWRITE_E_UNSUPPORTEDOPERATION;
@@ -1966,7 +1966,7 @@ static HRESULT create_system_path_list(HKEY root, WCHAR ***ret, unsigned int *re
                     WCHAR *ptrW;
 
                     ptrW = malloc((MAX_PATH + wcslen(value)) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     if (!ptrW)
                         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2272,7 +2272,7 @@ HRESULT compute_glyph_origins(DWRITE_GLYPH_RUN const *run, DWRITE_MEASURING_MODE
     {
         origins[i] = baseline_origin;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* A sideways glyph hangs from its vertical origin and advances by its vertical advance */
         if (run->isSideways)
         {
@@ -2829,7 +2829,7 @@ static void init_dwritefactory(struct dwritefactory *factory, DWRITE_FACTORY_TYP
             &shareddwritefactoryvtbl : &dwritefactoryvtbl;
     factory->IDWriteFontDownloadQueue_iface.lpVtbl = &dwritefontdownloadqueue_vtbl;
     factory->refcount = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     factory->lifetime = 1;
 #endif
     factory->localfontfileloader = get_local_fontfile_loader();

@@ -3226,6 +3226,8 @@ USBH_PdoRemoveDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
 
             if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_DELETE_PENDING)
             {
+                KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
+
                 Pdo = PortData->DeviceObject;
 
                 if (Pdo)
@@ -3241,6 +3243,8 @@ USBH_PdoRemoveDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
                                        &PortExt->PortLink);
                     }
                 }
+
+                KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
             }
         }
 
@@ -3843,6 +3847,10 @@ USBH_PdoPnP(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
             HubExtension = PortExtension->HubExtension;
             Status = HubExtension ? USBH_NotifyParentUsage(HubExtension->Common.SelfDevice, IoStack)
                                   : STATUS_NO_SUCH_DEVICE;
+            if (NT_SUCCESS(Status))
+                USBH_NoteDeviceUsage(PortExtension,
+                                     IoStack->Parameters.UsageNotification.Type,
+                                     IoStack->Parameters.UsageNotification.InPath);
             break;
 
         case IRP_MN_SURPRISE_REMOVAL:

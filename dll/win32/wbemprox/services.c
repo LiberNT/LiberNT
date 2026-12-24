@@ -214,10 +214,10 @@ static HRESULT queue_async( struct async_header *async )
     return HRESULT_FROM_WIN32( GetLastError() );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wmirepo.h"
 
-static const WCHAR *wbemprox_namespace_name( enum wbm_namespace ns )
+const WCHAR *wbemprox_namespace_name( enum wbm_namespace ns )
 {
     switch (ns)
     {
@@ -242,14 +242,14 @@ static BOOL wbemprox_repository_object( enum wbm_namespace ns, const WCHAR *oper
 struct wbem_services
 {
     IWbemServices IWbemServices_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IClientSecurity IClientSecurity_iface;
 #endif
     LONG refs;
     CRITICAL_SECTION cs;
     enum wbm_namespace ns;
     struct async_header *async;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WMI_WATCH **watches;
     UINT watch_count;
 #endif
@@ -285,7 +285,7 @@ static ULONG WINAPI wbem_services_Release(
             WaitForSingleObject( ws->async->wait, INFINITE );
             free_async( ws->async );
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         while (ws->watch_count) WmiWatchClose( ws->watches[--ws->watch_count] );
         free( ws->watches );
 #endif
@@ -314,7 +314,7 @@ static HRESULT WINAPI wbem_services_QueryInterface(
     }
     else if ( IsEqualGUID( riid, &IID_IClientSecurity ) )
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         *ppvObject = &ws->IClientSecurity_iface;
 #else
         *ppvObject = &client_security;
@@ -330,7 +330,7 @@ static HRESULT WINAPI wbem_services_QueryInterface(
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline struct wbem_services *services_from_IClientSecurity( IClientSecurity *iface )
 {
     return CONTAINING_RECORD( iface, struct wbem_services, IClientSecurity_iface );
@@ -383,7 +383,7 @@ static HRESULT WINAPI wbem_services_OpenNamespace(
     TRACE( "%p, %s, %#lx, %p, %p, %p\n", iface, debugstr_w(strNamespace), lFlags,
            pCtx, ppWorkingNamespace, ppResult );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ws->ns != WBEMPROX_NAMESPACE_LAST && strNamespace)
     {
         const WCHAR *parent = wbemprox_namespace_name( ws->ns );
@@ -417,7 +417,7 @@ static HRESULT WINAPI wbem_services_CancelAsyncCall(
 
     EnterCriticalSection( &services->cs );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         WMI_WATCH *watch = NULL;
         UINT i;
@@ -468,7 +468,7 @@ void free_path( struct path *path )
     free( path );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT convert_path_filter( struct path *path )
 {
     const WCHAR *p = path->filter, *end = path->filter + path->filter_len;
@@ -592,6 +592,17 @@ HRESULT parse_path( const WCHAR *str, struct path **ret )
         path->filter[len] = 0;
         path->filter_len = len;
     }
+#ifdef __LIBERNT__
+    else if (p[0] == '=' && p[1] == '@' && !p[2])
+    {
+        if (!WmiIsSingleton( path->class ))
+        {
+            free_path( path );
+            return WBEM_E_INVALID_OBJECT_PATH;
+        }
+        path->singleton = TRUE;
+    }
+#endif
     else if (p[0] == '=' && p[1])
     {
         WCHAR *key;
@@ -625,7 +636,7 @@ HRESULT parse_path( const WCHAR *str, struct path **ret )
         return WBEM_E_INVALID_OBJECT_PATH;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (path->filter && convert_path_filter( path ) != S_OK)
     {
         free_path( path );
@@ -645,7 +656,7 @@ WCHAR *query_from_path( const struct path *path )
 
     if (path->filter)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         WCHAR *filter, *out;
         const WCHAR *in;
         BOOL quoted = FALSE;
@@ -714,17 +725,28 @@ HRESULT get_object( enum wbm_namespace ns, const WCHAR *object_path, IWbemClassO
     hr = parse_path( object_path, &path );
     if (hr != S_OK) return hr;
 
+#ifdef __LIBERNT__
+    if (!path->filter && !path->singleton)
+    {
+        hr = WmiGetBuiltinClass( ns, path->class, obj );
+        if (hr != WBEM_E_NOT_FOUND || wcsncmp( path->class, L"__", 2 ))
+        {
+            free_path( path );
+            return hr;
+        }
+    }
+#endif
     hr = create_instance_enum( ns, path, &iter );
     if (hr != S_OK)
     {
         free_path( path );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hr == WBEM_E_INVALID_QUERY) hr = WBEM_E_INVALID_PARAMETER;
 #endif
         return hr;
     }
-#ifdef __REACTOS__
-    if (!path->filter)
+#ifdef __LIBERNT__
+    if (!path->filter && !path->singleton)
     {
         hr = create_class_definition( ns, path->class, iter, obj );
         IEnumWbemClassObject_Release( iter );
@@ -764,7 +786,7 @@ static HRESULT WINAPI wbem_services_GetObject(
     if (!strObjectPath || !strObjectPath[0])
         return create_class_object( services->ns, NULL, NULL, 0, NULL, ppObject );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         IWbemClassObject *object = NULL;
         HRESULT hr;
@@ -776,6 +798,8 @@ static HRESULT WINAPI wbem_services_GetObject(
             return hr;
         }
     }
+    if (ppObject && WmiRepoSystemClass( wbemprox_namespace_name( services->ns ), strObjectPath, ppObject ) == S_OK)
+        return S_OK;
 #endif
     return get_object( services->ns, strObjectPath, ppObject );
 }
@@ -798,7 +822,7 @@ static HRESULT WINAPI wbem_services_PutClass(
     IWbemContext *pCtx,
     IWbemCallResult **ppCallResult )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wbem_services *services = impl_from_IWbemServices( iface );
     HRESULT hr;
 
@@ -827,7 +851,7 @@ static HRESULT WINAPI wbem_services_DeleteClass(
     IWbemContext *pCtx,
     IWbemCallResult **ppCallResult )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wbem_services *services = impl_from_IWbemServices( iface );
     HRESULT hr;
 
@@ -856,8 +880,23 @@ static HRESULT WINAPI wbem_services_CreateClassEnum(
     IWbemContext *pCtx,
     IEnumWbemClassObject **ppEnum )
 {
+#ifdef __LIBERNT__
+    struct wbem_services *services = impl_from_IWbemServices( iface );
+    IWbemClassObject **classes;
+    ULONG count;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %#lx, %p, %p\n", iface, debugstr_w(strSuperclass), lFlags, pCtx, ppEnum );
+
+    if (!ppEnum) return WBEM_E_INVALID_PARAMETER;
+    *ppEnum = NULL;
+    hr = WmiListClasses( services->ns, strSuperclass, lFlags, &count, &classes );
+    if (FAILED( hr )) return hr;
+    return WmiEnumCreate( count, classes, ppEnum );
+#else
     FIXME("\n");
     return WBEM_E_FAILED;
+#endif
 }
 
 static HRESULT WINAPI wbem_services_CreateClassEnumAsync(
@@ -867,8 +906,23 @@ static HRESULT WINAPI wbem_services_CreateClassEnumAsync(
     IWbemContext *pCtx,
     IWbemObjectSink *pResponseHandler )
 {
+#ifdef __LIBERNT__
+    struct wbem_services *services = impl_from_IWbemServices( iface );
+    IWbemClassObject **classes = NULL;
+    ULONG count = 0;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %#lx, %p, %p\n", iface, debugstr_w(strSuperclass), lFlags, pCtx, pResponseHandler );
+
+    if (!pResponseHandler) return WBEM_E_INVALID_PARAMETER;
+    hr = WmiListClasses( services->ns, strSuperclass, lFlags, &count, &classes );
+    hr = WmiDeliver( pResponseHandler, hr, count, classes );
+    WmiFreeObjects( count, classes );
+    return hr;
+#else
     FIXME("\n");
     return WBEM_E_FAILED;
+#endif
 }
 
 static HRESULT WINAPI wbem_services_PutInstance(
@@ -878,7 +932,7 @@ static HRESULT WINAPI wbem_services_PutInstance(
     IWbemContext *pCtx,
     IWbemCallResult **ppCallResult )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wbem_services *services = impl_from_IWbemServices( iface );
     HRESULT hr;
 
@@ -907,7 +961,7 @@ static HRESULT WINAPI wbem_services_DeleteInstance(
     IWbemContext *pCtx,
     IWbemCallResult **ppCallResult )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wbem_services *services = impl_from_IWbemServices( iface );
     HRESULT hr;
 
@@ -939,6 +993,9 @@ static HRESULT WINAPI wbem_services_CreateInstanceEnum(
 {
     static LONG warned_flags;
     struct wbem_services *services = impl_from_IWbemServices( iface );
+#ifdef __LIBERNT__
+    struct table base;
+#endif
     struct path *path;
     HRESULT hr;
 
@@ -948,7 +1005,7 @@ static HRESULT WINAPI wbem_services_CreateInstanceEnum(
         FIXME( "unsupported flags %#lx\n", lFlags );
     else if (lFlags) TRACE( "repeated unsupported flags %#lx\n", lFlags );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         BOOL handled;
 
@@ -960,6 +1017,11 @@ static HRESULT WINAPI wbem_services_CreateInstanceEnum(
     hr = parse_path( strClass, &path );
     if (hr != S_OK) return hr;
 
+#ifdef __LIBERNT__
+    if (lFlags & WBEM_FLAG_SHALLOW && WmiGetAbstractClass( services->ns, path->class, &base ))
+        hr = WmiCreateEmptyEnum( services->ns, base.name, ppEnum );
+    else
+#endif
     hr = create_instance_enum( services->ns, path, ppEnum );
     free_path( path );
     return hr;
@@ -991,7 +1053,21 @@ static HRESULT WINAPI wbem_services_ExecQuery(
 
     if (!strQueryLanguage || !strQuery || !strQuery[0]) return WBEM_E_INVALID_PARAMETER;
     if (wcsicmp( strQueryLanguage, L"WQL" )) return WBEM_E_INVALID_QUERY_TYPE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+#ifdef __LIBERNT__
+    {
+        BOOL handled;
+        HRESULT hr = WmiBuiltinNamespaceEnum( wbemprox_namespace_name( services->ns ), L"ExecQuery", strQuery, lFlags,
+                                              ppEnum, &handled );
+        if (handled) return hr;
+        hr = exec_query( services->ns, strQuery, ppEnum );
+        return hr == S_OK && !(lFlags & WBEM_FLAG_RETURN_IMMEDIATELY) ? WmiCheckQuery( ppEnum ) : hr;
+    }
+#else
+    return exec_query( services->ns, strQuery, ppEnum );
+#endif
+#else
+#ifdef __LIBERNT__
     {
         BOOL handled;
         HRESULT hr = WmiBuiltinNamespaceEnum( wbemprox_namespace_name( services->ns ), L"ExecQuery", strQuery, lFlags,
@@ -1000,6 +1076,7 @@ static HRESULT WINAPI wbem_services_ExecQuery(
     }
 #endif
     return exec_query( services->ns, strQuery, ppEnum );
+#endif
 }
 
 static void async_exec_query( struct async_header *hdr )
@@ -1084,7 +1161,7 @@ done:
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT watch_enumerate( ULONG_PTR context, const WCHAR *class, IEnumWbemClassObject **result )
 {
     enum wbm_namespace ns = (enum wbm_namespace)context;
@@ -1130,7 +1207,24 @@ static HRESULT WINAPI wbem_services_ExecNotificationQuery(
     IWbemContext *pCtx,
     IEnumWbemClassObject **ppEnum )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+#ifdef __LIBERNT__
+    struct wbem_services *services = impl_from_IWbemServices( iface );
+    HRESULT hr;
+
+    TRACE( "%p, %s, %s, %#lx, %p, %p\n", iface, debugstr_w(strQueryLanguage), debugstr_w(strQuery),
+           lFlags, pCtx, ppEnum );
+
+    if (!ppEnum) return WBEM_E_INVALID_PARAMETER;
+    if (FAILED(hr = WmiCheckEventQuery( iface, strQueryLanguage, strQuery ))) return hr;
+    return WmiEventEnumCreate( wbemprox_namespace_name( services->ns ), strQuery, watch_enumerate, services->ns,
+                               ppEnum );
+#else
+    FIXME("\n");
+    return WBEM_E_FAILED;
+#endif
+#else
+#ifdef __LIBERNT__
     struct wbem_services *services = impl_from_IWbemServices( iface );
     HRESULT hr;
 
@@ -1147,6 +1241,7 @@ static HRESULT WINAPI wbem_services_ExecNotificationQuery(
 #endif
     FIXME("\n");
     return WBEM_E_FAILED;
+#endif
 }
 
 static HRESULT WINAPI wbem_services_ExecNotificationQueryAsync(
@@ -1158,16 +1253,24 @@ static HRESULT WINAPI wbem_services_ExecNotificationQueryAsync(
     IWbemObjectSink *pResponseHandler )
 {
     struct wbem_services *services = impl_from_IWbemServices( iface );
+#ifdef __LIBERNT__
+    HRESULT hr;
+#else
     IWbemObjectSink *sink;
     HRESULT hr = E_OUTOFMEMORY;
     struct async_header *async;
     struct async_query *query;
+#endif
 
     TRACE( "%p, %s, %s, %#lx, %p, %p\n", iface, debugstr_w(strQueryLanguage), debugstr_w(strQuery),
            lFlags, pCtx, pResponseHandler );
 
     if (!pResponseHandler) return WBEM_E_INVALID_PARAMETER;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    if (FAILED(hr = WmiCheckEventQuery( iface, strQueryLanguage, strQuery ))) return hr;
+    return add_watch( services, strQuery, pResponseHandler );
+#else
+#ifdef __LIBERNT__
     if (strQuery && WmiCheckInstanceEventQuery( strQuery ) == S_OK) return add_watch( services, strQuery, pResponseHandler );
 #endif
 
@@ -1207,6 +1310,7 @@ done:
     LeaveCriticalSection( &services->cs );
     IWbemObjectSink_Release( sink );
     return hr;
+#endif
 }
 
 static HRESULT WINAPI wbem_services_ExecMethod(
@@ -1258,10 +1362,18 @@ static HRESULT WINAPI wbem_services_ExecMethod(
     hr = create_class_object( services->ns, table->name, result, 0, NULL, &obj );
     if (hr != S_OK) goto done;
 
+#ifdef __LIBERNT__
+    hr = WmiCheckMethodTarget( table->name, strMethodName, path->filter || path->singleton, query->view->result_count );
+    if (hr != S_OK) goto done;
+
+#endif
     hr = get_method( table, strMethodName, &func );
     if (hr != S_OK) goto done;
 
     hr = func( obj, context ? context : services->context, pInParams, ppOutParams );
+#ifdef __LIBERNT__
+    if (hr == S_OK && ppOutParams) hr = WmiCompleteMethodResult( services->ns, table->name, strMethodName, ppOutParams );
+#endif
 
 done:
     if (result) IEnumWbemClassObject_Release( result );
@@ -1325,7 +1437,7 @@ HRESULT WbemServices_create( const WCHAR *namespace, IWbemContext *context, LPVO
     if (!namespace)
         ns = WBEMPROX_NAMESPACE_LAST;
     else if ((ns = get_namespace_from_string( namespace )) == WBEMPROX_NAMESPACE_LAST)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return WmiRepoServicesCreate( namespace, (IWbemServices **)ppObj );
 #else
         return WBEM_E_INVALID_NAMESPACE;
@@ -1334,7 +1446,7 @@ HRESULT WbemServices_create( const WCHAR *namespace, IWbemContext *context, LPVO
     if (!(ws = calloc( 1, sizeof(*ws) ))) return E_OUTOFMEMORY;
 
     ws->IWbemServices_iface.lpVtbl = &wbem_services_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ws->IClientSecurity_iface.lpVtbl = &services_security_vtbl;
 #endif
     ws->refs      = 1;
@@ -1362,7 +1474,7 @@ struct wbem_context
     IWbemContext IWbemContext_iface;
     LONG refs;
     struct list values;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct list *cursor;
     BOOL enumerating;
 #endif
@@ -1472,7 +1584,7 @@ static HRESULT WINAPI wbem_context_GetNames(
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI wbem_context_BeginEnumeration(
     IWbemContext *iface,
     LONG flags )
@@ -1645,7 +1757,7 @@ static HRESULT WINAPI wbem_context_DeleteValue(
 static HRESULT WINAPI wbem_context_DeleteAll(
     IWbemContext *iface )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wbem_context *context = impl_from_IWbemContext( iface );
 
     TRACE( "%p\n", iface );
@@ -1691,7 +1803,7 @@ HRESULT WbemContext_create( void **obj, REFIID riid )
     context->IWbemContext_iface.lpVtbl = &wbem_context_vtbl;
     context->refs = 1;
     list_init(&context->values);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     context->cursor = NULL;
     context->enumerating = FALSE;
 #endif

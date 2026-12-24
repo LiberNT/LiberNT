@@ -47,6 +47,11 @@ BOOL is_switch(const WCHAR *s, const WCHAR c);
 /* add.c */
 int reg_add(int argc, WCHAR *argvW[]);
 
+#ifdef __LIBERNT__
+/* compare.c */
+int reg_compare(int argc, WCHAR *argvW[]);
+
+#endif
 /* copy.c */
 int reg_copy(int argc, WCHAR *argvW[]);
 

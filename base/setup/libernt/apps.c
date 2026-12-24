@@ -154,6 +154,26 @@ IsOobeAppPreselected(
     return !GetInfString(hInf, Section, L"Preselected", Value, ARRAYSIZE(Value)) || _wcsicmp(Value, L"no") != 0;
 }
 
+static VOID
+LoadRemovedProducts(
+    _In_ HINF hInf,
+    _Inout_ POOBE_APP App)
+{
+    INFCONTEXT Context;
+    DWORD Field, Fields;
+
+    ASSERT(App->RemoveCount == 0);
+    if (!SetupFindFirstLineW(hInf, App->Section, L"Removes", &Context))
+        return;
+    Fields = SetupGetFieldCount(&Context);
+    ASSERT(Fields <= ARRAYSIZE(App->Removes));
+    for (Field = 1; Field <= Fields && App->RemoveCount < ARRAYSIZE(App->Removes); Field++)
+    {
+        if (SetupGetStringFieldW(&Context, Field, App->Removes[App->RemoveCount], ARRAYSIZE(App->Removes[0]), NULL))
+            App->RemoveCount++;
+    }
+}
+
 ULONG
 LoadOobeApps(
     _Out_ POOBE_APP* Apps,
@@ -203,8 +223,10 @@ LoadOobeApps(
                 break;
             Items = NewItems;
             App = &Items[Count];
+            ZeroMemory(App, sizeof(*App));
 
-            if (!GetInfString(hInf, AppSection, L"Name", App->Name, ARRAYSIZE(App->Name)) ||
+            if (FAILED(StringCchCopyW(App->Section, ARRAYSIZE(App->Section), AppSection)) ||
+                !GetInfString(hInf, AppSection, L"Name", App->Name, ARRAYSIZE(App->Name)) ||
                 !GetInfString(hInf, AppSection, L"Url", App->Url, ARRAYSIZE(App->Url)) ||
                 !GetInfString(hInf, AppSection, L"File", App->File, ARRAYSIZE(App->File)) ||
                 !GetInfString(hInf, AppSection, L"Type", Type, ARRAYSIZE(Type)))
@@ -213,8 +235,15 @@ LoadOobeApps(
                 continue;
             }
             GetInfString(hInf, AppSection, L"Arguments", App->Arguments, ARRAYSIZE(App->Arguments));
+            if (GetInfString(hInf, AppSection, L"Requires", App->Requires, ARRAYSIZE(App->Requires)) &&
+                IsOobeAppPresent(hInf, App->Requires))
+            {
+                App->Requires[0] = UNICODE_NULL;
+            }
             GetInfString(hInf, AppSection, L"Extract", App->Extract, ARRAYSIZE(App->Extract));
             GetInfString(hInf, AppSection, L"Package", App->Package, ARRAYSIZE(App->Package));
+            GetInfString(hInf, AppSection, L"WindowsLicense", App->WindowsLicense, ARRAYSIZE(App->WindowsLicense));
+            GetInfString(hInf, AppSection, L"Terms", App->Terms, ARRAYSIZE(App->Terms));
             GetInfString(hInf, AppSection, L"Signer", App->Signer, ARRAYSIZE(App->Signer));
             GetInfString(hInf, AppSection, L"Sha256", App->Sha256, ARRAYSIZE(App->Sha256));
             if (GetInfString(hInf, AppSection, L"Space", Space, ARRAYSIZE(Space)))
@@ -238,6 +267,13 @@ LoadOobeApps(
                 DPRINT1("Component %S has neither a signer nor a hash\n", AppSection);
                 continue;
             }
+            if (GetInfString(hInf, AppSection, L"ReplacedBy", App->ReplacedBy, ARRAYSIZE(App->ReplacedBy)) &&
+                IsOobeAppPresent(hInf, App->ReplacedBy))
+            {
+                DPRINT("Component %S is replaced by the installed %S\n", App->Name, App->ReplacedBy);
+                continue;
+            }
+            LoadRemovedProducts(hInf, App);
             App->Present = IsOobeAppPresent(hInf, AppSection);
             if (App->Present && !IncludePresent)
             {
@@ -252,6 +288,11 @@ LoadOobeApps(
                 DPRINT1("Component %S does not name the MSI its package carries\n", AppSection);
                 continue;
             }
+            if (App->WindowsLicense[0] && !App->Extract[0])
+            {
+                DPRINT1("Component %S has license terms but no package to read them from\n", AppSection);
+                continue;
+            }
             App->Selected = !App->Present && IsOobeAppPreselected(hInf, AppSection);
             App->Result = ERROR_SUCCESS;
             Count++;
@@ -260,6 +301,8 @@ LoadOobeApps(
 
     SetupCloseInfFile(hInf);
     *Apps = Items;
+    Count = DropOobeAppsWithoutRequirement(Items, Count);
+    SelectOobeAppRequirements(Items, Count);
     return Count;
 }
 
@@ -376,6 +419,107 @@ ApplyAppLanguage(
     }
 }
 
+static VOID
+ShowSelectedApps(
+    _In_ HWND hList)
+{
+    INT iItem, Items = ListView_GetItemCount(hList);
+    LVITEMW Item;
+
+    for (iItem = 0; iItem < Items; iItem++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = iItem;
+        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount)
+            ListView_SetCheckState(hList, iItem, OobeApps[Item.lParam].Selected);
+    }
+}
+
+static VOID
+ClearRivalApps(
+    _In_ HWND hList,
+    _In_ ULONG Chosen)
+{
+    INT iItem, Items = ListView_GetItemCount(hList);
+    LVITEMW Item;
+
+    if (Chosen >= OobeAppCount)
+        return;
+    for (iItem = 0; iItem < Items; iItem++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = iItem;
+        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount && (ULONG)Item.lParam != Chosen &&
+            AreOobeAppsRivals(&OobeApps[Chosen], &OobeApps[Item.lParam]) && ListView_GetCheckState(hList, iItem))
+        {
+            ListView_SetCheckState(hList, iItem, FALSE);
+        }
+    }
+}
+
+static INT
+FindAppItem(
+    _In_ HWND hList,
+    _In_ const OOBE_APP* App)
+{
+    INT iItem, Items = ListView_GetItemCount(hList);
+    LVITEMW Item;
+
+    for (iItem = 0; iItem < Items; iItem++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = iItem;
+        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount && &OobeApps[Item.lParam] == App)
+            return iItem;
+    }
+    return -1;
+}
+
+static VOID
+CheckRequiredApp(
+    _In_ HWND hList,
+    _In_ ULONG Chosen)
+{
+    POOBE_APP Required;
+    INT iItem;
+
+    if (Chosen >= OobeAppCount)
+        return;
+    Required = FindOobeAppRequirement(OobeApps, OobeAppCount, &OobeApps[Chosen]);
+    if (!Required || Required->Present)
+        return;
+    iItem = FindAppItem(hList, Required);
+    if (iItem >= 0 && !ListView_GetCheckState(hList, iItem))
+        ListView_SetCheckState(hList, iItem, TRUE);
+}
+
+static VOID
+ClearDependentApps(
+    _In_ HWND hList,
+    _In_ ULONG Cleared)
+{
+    INT iItem, Items = ListView_GetItemCount(hList);
+    LVITEMW Item;
+
+    if (Cleared >= OobeAppCount || OobeApps[Cleared].Present)
+        return;
+    for (iItem = 0; iItem < Items; iItem++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = iItem;
+        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount &&
+            FindOobeAppRequirement(OobeApps, OobeAppCount, &OobeApps[Item.lParam]) == &OobeApps[Cleared] &&
+            ListView_GetCheckState(hList, iItem))
+        {
+            ListView_SetCheckState(hList, iItem, FALSE);
+        }
+    }
+}
+
 static ULONG
 GetSelectedSpace(
     _In_ HWND hList)
@@ -440,7 +584,23 @@ AppsPageProc(
 
         case WM_NOTIFY:
             if (((LPNMHDR)lParam)->idFrom == IDC_APPLIST && ((LPNMHDR)lParam)->code == LVN_ITEMCHANGED)
+            {
+                LPNMLISTVIEW Change = (LPNMLISTVIEW)lParam;
+
+                if ((Change->uChanged & LVIF_STATE) &&
+                    (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))
+                {
+                    ClearRivalApps(hList, (ULONG)Change->lParam);
+                    CheckRequiredApp(hList, (ULONG)Change->lParam);
+                }
+                else if ((Change->uChanged & LVIF_STATE) &&
+                         (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(1) &&
+                         (Change->uOldState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))
+                {
+                    ClearDependentApps(hList, (ULONG)Change->lParam);
+                }
                 ShowAppSpace(hwndDlg);
+            }
             break;
 
         case SPN_SETACTIVE:
@@ -476,10 +636,17 @@ AppsPageProc(
                 if ((ULONG)Item.lParam < OobeAppCount)
                     OobeApps[Item.lParam].Selected = ListView_GetCheckState(hList, iItem);
             }
+            SelectOobeAppRequirements(OobeApps, OobeAppCount);
             if (IsSoftwareGraphicsCleared(OobeApps, OobeAppCount) &&
                 SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_YES_BUTTON | TDCBF_NO_BUTTON, IDNO,
                              MAKEINTRESOURCEW(IDS_OOBE_NO_SOFTGPU), MAKEINTRESOURCEW(IDS_OOBE_NO_SOFTGPU_TEXT)) != IDYES)
             {
+                SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
+                return TRUE;
+            }
+            if (!AskOobeAppTerms(GetParent(hwndDlg), OobeApps, OobeAppCount))
+            {
+                ShowSelectedApps(hList);
                 SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
                 return TRUE;
             }
@@ -815,22 +982,79 @@ InstallMsi(
     _In_ POOBE_APP App,
     _In_ PCWSTR Path)
 {
+    WCHAR Properties[ARRAYSIZE(App->Arguments) + 64];
+
+    if (FAILED(StringCchPrintfW(Properties, ARRAYSIZE(Properties), App->Arguments[0] ? L"%s %s" : L"%s",
+                                App->Present ? L"REBOOT=ReallySuppress REINSTALL=ALL REINSTALLMODE=amus"
+                                             : L"REBOOT=ReallySuppress",
+                                App->Arguments)))
+    {
+        return ERROR_BUFFER_OVERFLOW;
+    }
     MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-    return MsiInstallProductW(Path, App->Present ? L"REBOOT=ReallySuppress REINSTALL=ALL REINSTALLMODE=amus"
-                                                 : L"REBOOT=ReallySuppress");
+    return MsiInstallProductW(Path, Properties);
+}
+
+/* Windows Installer keeps both packages registered otherwise, and the runtime's own files would mix. */
+static DWORD
+RemoveReplacedProducts(
+    _Inout_ POOBE_APP App)
+{
+    WCHAR Product[39];
+    ULONG Index;
+    DWORD Error;
+
+    ASSERT(App->RemoveCount <= ARRAYSIZE(App->Removes));
+    for (Index = 0; Index < App->RemoveCount; Index++)
+    {
+        if (MsiEnumRelatedProductsW(App->Removes[Index], 0, 0, Product) != ERROR_SUCCESS)
+            continue;
+        MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+        Error = MsiConfigureProductExW(Product, INSTALLLEVEL_DEFAULT, INSTALLSTATE_ABSENT, L"REBOOT=ReallySuppress");
+        DPRINT1("Product %S, which %S replaces, was removed with result %lu\n", Product, App->Name, Error);
+        if (!IsInstallSuccess(Error))
+            return Error;
+        App->ProductsRemoved = TRUE;
+    }
+    return ERROR_SUCCESS;
+}
+
+/* The page shows the terms on its own thread; without a page nobody can accept them. */
+static BOOL
+IsLicenseAccepted(
+    _In_ POOBE_APP App,
+    _In_ PCWSTR Folder,
+    _In_opt_ HWND Notify)
+{
+    OOBE_LICENSE License;
+
+    if (!App->WindowsLicense[0])
+        return TRUE;
+    License.Name = App->Name;
+    License.Folder = Folder;
+    License.File = App->WindowsLicense;
+    License.IntroText = IDS_LICENSE_INTRO;
+    License.ConfirmText = IDS_LICENSE_CONFIRM;
+    License.Accepted = FALSE;
+    if (Notify)
+        SendMessageW(Notify, PM_COMPONENT_LICENSE, 0, (LPARAM)&License);
+    return License.Accepted;
 }
 
 /* A package with an Extract switch is an executable that carries the MSI to install. */
 static DWORD
 RunPackage(
     _In_ POOBE_APP App,
-    _In_ PCWSTR Path)
+    _In_ PCWSTR Path,
+    _In_opt_ HWND Notify)
 {
     WCHAR Arguments[MAX_PATH + 80];
     WCHAR Folder[MAX_PATH];
     WCHAR Package[MAX_PATH];
     DWORD Error;
 
+    ASSERT(!App->WindowsLicense[0] || App->Extract[0]);
+    ASSERT(!App->Terms[0] || App->TermsAccepted);
     if (!App->Extract[0])
         return App->Msi ? InstallMsi(App, Path) : RunProcess(Path, App->Arguments);
 
@@ -842,10 +1066,14 @@ RunPackage(
     }
     PkgqCacheDiscardFolder(Folder);
     Error = RunProcess(Path, Arguments);
+    if (Error != ERROR_SUCCESS)
+        DPRINT1("Component %S could not be extracted: %lu\n", App->Name, Error);
+    else if (!IsLicenseAccepted(App, Folder, Notify))
+        Error = ERROR_INSTALL_USEREXIT;
+    else
+        Error = RemoveReplacedProducts(App);
     if (Error == ERROR_SUCCESS)
         Error = InstallMsi(App, Package);
-    else
-        DPRINT1("Component %S could not be extracted: %lu\n", App->Name, Error);
     PkgqCacheDiscardFolder(Folder);
     return Error;
 }
@@ -896,6 +1124,11 @@ DownloadOobeApp(
     HRESULT hr;
     DWORD Error;
 
+    if (App->Terms[0] && !App->TermsAccepted)
+    {
+        DPRINT1("Component %S is not downloaded, its terms were not accepted\n", App->Name);
+        return App->Result = ERROR_INSTALL_USEREXIT;
+    }
     if (GetSystemDriveSpace(NULL, &FreeMb) && App->SpaceMb > FreeMb)
     {
         DPRINT1("Component %S needs %lu MB, drive has %I64u MB free\n", App->Name, App->SpaceMb, FreeMb);
@@ -944,7 +1177,8 @@ DownloadOobeApp(
 /* Install stage: runs the downloaded package; only an installed package leaves the download cache. */
 static DWORD
 InstallDownloadedOobeApp(
-    _Inout_ POOBE_APP App)
+    _Inout_ POOBE_APP App,
+    _In_opt_ HWND Notify)
 {
     WCHAR Path[MAX_PATH];
     DWORD Error;
@@ -953,7 +1187,7 @@ InstallDownloadedOobeApp(
     if (Error)
         return App->Result = Error;
 
-    App->Result = RunPackage(App, Path);
+    App->Result = RunPackage(App, Path, Notify);
 
     if (IsInstallSuccess(App->Result))
     {
@@ -974,6 +1208,7 @@ InstallDownloadedOobeApp(
 typedef struct _OOBE_QUEUE_CONTEXT
 {
     POOBE_APP Apps;
+    ULONG Count;
     PULONG Map;
     HWND Notify;
 } OOBE_QUEUE_CONTEXT, *POOBE_QUEUE_CONTEXT;
@@ -987,18 +1222,6 @@ OobeQueueDownload(
     POOBE_QUEUE_CONTEXT Oobe = Context;
 
     return DownloadOobeApp(&Oobe->Apps[Oobe->Map[Index]], Queue, Index);
-}
-
-static DWORD CALLBACK
-OobeQueueInstall(
-    _In_ PVOID Context,
-    _In_ PPKGQ_QUEUE Queue,
-    _In_ ULONG Index)
-{
-    POOBE_QUEUE_CONTEXT Oobe = Context;
-
-    UNREFERENCED_PARAMETER(Queue);
-    return InstallDownloadedOobeApp(&Oobe->Apps[Oobe->Map[Index]]);
 }
 
 static VOID CALLBACK
@@ -1016,6 +1239,46 @@ OobeQueueChanged(
         PostMessageW(Oobe->Notify, PM_COMPONENT_CHANGED, Index, MAKELPARAM(State, Percent > 100 ? 0xFFFF : Percent));
 }
 
+/* A component that was not installed leaves its row to the one it replaces, so that the user still gets one. */
+static DWORD CALLBACK
+OobeQueueInstall(
+    _In_ PVOID Context,
+    _In_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index)
+{
+    POOBE_QUEUE_CONTEXT Oobe = Context;
+    POOBE_APP App = &Oobe->Apps[Oobe->Map[Index]];
+    POOBE_APP Substitute;
+    DWORD Error;
+
+    if (IsOobeAppRequirementMet(Oobe->Apps, Oobe->Count, App))
+    {
+        Error = InstallDownloadedOobeApp(App, Oobe->Notify);
+    }
+    else
+    {
+        DPRINT1("Component %S is not installed because %S was not\n", App->Name, App->Requires);
+        Error = App->Result = ERROR_INSTALL_PREREQUISITE_FAILED;
+    }
+    if (Error == ERROR_SUCCESS)
+        return ERROR_SUCCESS;
+    Substitute = FindOobeAppSubstitute(Oobe->Apps, Oobe->Count, App);
+    if (!Substitute)
+        return Error;
+
+    ASSERT(Substitute != App);
+    Substitute->Present = FALSE;
+    DPRINT1("Component %S is installed instead of %S\n", Substitute->Name, App->Name);
+    App->Substitute = Substitute;
+    if (Oobe->Notify)
+        PostMessageW(Oobe->Notify, PM_COMPONENT_RENAMED, Index, (LPARAM)Substitute->Name);
+    Error = DownloadOobeApp(Substitute, Queue, Index);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    OobeQueueChanged(Context, Index, PkgqInstalling, (ULONG)-1, ERROR_SUCCESS);
+    return InstallDownloadedOobeApp(Substitute, Oobe->Notify);
+}
+
 DWORD
 InstallOobeApps(
     _Inout_updates_(Count) POOBE_APP Apps,
@@ -1026,18 +1289,21 @@ InstallOobeApps(
     PKGQ_CALLBACKS Callbacks = { 0 };
     OOBE_QUEUE_CONTEXT Context;
     PPKGQ_QUEUE Queue;
-    ULONG Index, Chosen = 0;
+    ULONG Index, Slot, Chosen = 0;
+    POOBE_APP Required;
+    BOOLEAN Added;
     DWORD Error;
 
     PkgqCacheCleanup(PKGQ_CACHE_KEEP_DAYS);
     Context.Apps = Apps;
+    Context.Count = Count;
     Context.Notify = Notify;
     Context.Map = HeapAlloc(ProcessHeap, 0, (Count ? Count : 1) * sizeof(*Context.Map));
     if (!Context.Map)
         return ERROR_NOT_ENOUGH_MEMORY;
     for (Index = 0; Index < Count; Index++)
     {
-        if (UnattendedOnly ? Apps[Index].Unattended : Apps[Index].Selected)
+        if (IsOobeAppChosen(Apps, Count, Index, UnattendedOnly))
             Context.Map[Chosen++] = Index;
     }
 
@@ -1050,6 +1316,19 @@ InstallOobeApps(
     {
         HeapFree(ProcessHeap, 0, Context.Map);
         return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    for (Index = 0; Index < Chosen; Index++)
+    {
+        Required = FindOobeAppRequirement(Apps, Count, &Apps[Context.Map[Index]]);
+        for (Slot = 0; Required && Slot < Chosen; Slot++)
+        {
+            if (&Apps[Context.Map[Slot]] != Required)
+                continue;
+            Added = PkgqRequire(Queue, Index, Slot);
+            ASSERT(Added);
+            DBG_UNREFERENCED_LOCAL_VARIABLE(Added);
+            break;
+        }
     }
     Error = PkgqRun(Queue);
     for (Index = 0; Index < Chosen; Index++)

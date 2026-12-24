@@ -32,6 +32,7 @@ ATOM gaGuiConsoleWndClass;
 ATOM AtomImeLevel;
 ATOM AtomTouchWindow;
 ATOM AtomSnapQuarter;
+ATOM AtomSnapPlace;
 ATOM AtomDwmDarkMode;
 ATOM AtomDwmSystemBackdropType;
 ATOM AtomDwmUxthemeBackdropType;
@@ -46,6 +47,7 @@ ATOM AtomDwmBackdropNcExtendLeft;
 ATOM AtomDwmBackdropNcExtendRight;
 ATOM AtomDwmBackdropNcExtendBottom;
 ATOM AtomDwmFrameAlpha;
+ATOM AtomDwmOpaqueFramePaint;
 ATOM AtomDwmResizeOnlyFrame;
 ATOM AtomDwmCaptionClose;
 ATOM AtomDwmCaptionMaximize;
@@ -167,6 +169,7 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_BACKDROP_NC_EXTEND_RIGHT,
     DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM,
     DWM_PROP_FRAME_ALPHA,
+    DWM_PROP_OPAQUE_FRAME_PAINT,
     DWM_PROP_RESIZE_ONLY_FRAME,
     DWM_PROP_CAPTION_CLOSE,
     DWM_PROP_CAPTION_MAXIMIZE,
@@ -259,6 +262,7 @@ InitUserAtoms(VOID)
     AtomImeLevel = IntAddGlobalAtom(L"SysIMEL", TRUE);
     AtomTouchWindow = IntAddGlobalAtom(L"LiberNT.TouchWindow", TRUE);
     AtomSnapQuarter = IntAddGlobalAtom(L"LiberNT.SnapQuarter", TRUE);
+    AtomSnapPlace = IntAddGlobalAtom(L"LiberNT.SnapPlace", TRUE);
     AtomDwmDarkMode = IntAddUserPropertyAtom(L"LiberNT.Dwm.ImmersiveDarkMode");
     AtomDwmSystemBackdropType = IntAddUserPropertyAtom(DWM_PROP_SYSTEM_BACKDROP_TYPE);
     AtomDwmUxthemeBackdropType = IntAddUserPropertyAtom(DWM_PROP_UXTHEME_BACKDROP_TYPE);
@@ -276,6 +280,7 @@ InitUserAtoms(VOID)
     AtomDwmBackdropNcExtendRight = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_NC_EXTEND_RIGHT);
     AtomDwmBackdropNcExtendBottom = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM);
     AtomDwmFrameAlpha = IntAddUserPropertyAtom(DWM_PROP_FRAME_ALPHA);
+    AtomDwmOpaqueFramePaint = IntAddUserPropertyAtom(DWM_PROP_OPAQUE_FRAME_PAINT);
     AtomDwmResizeOnlyFrame = IntAddUserPropertyAtom(DWM_PROP_RESIZE_ONLY_FRAME);
     AtomDwmCaptionClose = IntAddUserPropertyAtom(DWM_PROP_CAPTION_CLOSE);
     AtomDwmCaptionMaximize = IntAddUserPropertyAtom(DWM_PROP_CAPTION_MAXIMIZE);

@@ -9,6 +9,22 @@ HKLM,"SYSTEM\CurrentControlSet\Control","WaitToKillServiceTimeout",2,"20000"
 ;HKLM,"SYSTEM\CurrentControlSet\Control\Biosinfo","InfName",2,"biosinfo.inf"
 HKLM,"SYSTEM\CurrentControlSet\Control\PnP",,0x00000012
 HKLM,"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes","ActivePowerScheme",0x00000000,"381b4222-f694-41f0-9685-ff5bb260df2e"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1","FriendlyName",0x00000000,"Wireless Adapter Settings"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a","FriendlyName",0x00000000,"Power Saving Mode"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\0","FriendlyName",0x00000000,"Maximum Performance"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\0","SettingValue",0x00000001,4f,16,ab,c1,4f,83,3d,46,85,44,a4,0e,93,ab,54,72
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\1","FriendlyName",0x00000000,"Low Power Saving"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\1","SettingValue",0x00000001,cb,bc,7c,78,4b,cd,76,47,8b,e5,5f,8a,e4,72,6f,2b
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\2","FriendlyName",0x00000000,"Medium Power Saving"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\2","SettingValue",0x00000001,12,e4,28,67,d1,40,b0,4a,8d,15,f3,c5,6f,30,3e,b5
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\3","FriendlyName",0x00000000,"Maximum Power Saving"
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\3","SettingValue",0x00000001,0f,dc,12,e0,97,83,b5,46,a0,60,0d,e8,4f,96,38,8e
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\381b4222-f694-41f0-9685-ff5bb260df2e","ACSettingIndex",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\381b4222-f694-41f0-9685-ff5bb260df2e","DCSettingIndex",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c","ACSettingIndex",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c","DCSettingIndex",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\a1841308-3541-4fab-bc81-f71556f20b4a","ACSettingIndex",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a\DefaultPowerSchemeValues\a1841308-3541-4fab-bc81-f71556f20b4a","DCSettingIndex",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Control\Video",,0x00000012
 
 ; Critical Device Database
@@ -19,6 +35,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot","AlternateShell",2,"cmd.exe"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\Ahcache.sys","",0x00000000,"Driver"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AppInfo","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AppMgmt","",0x00000000,"Service"
+HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AudioEndpointBuilder","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AudioEndpointBuilder","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AudioSrv","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\Base","",0x00000000,"Driver Group"
@@ -110,6 +127,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AFD","",0x00000000,"Serv
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\Ahcache.sys","",0x00000000,"Driver"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AppInfo","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AppMgmt","",0x00000000,"Service"
+HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AudioEndpointBuilder","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AudioEndpointBuilder","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AudioSrv","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\Base","",0x00000000,"Driver Group"
@@ -256,7 +274,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\{D94EE5D8-D189-4994-83D2
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\{E6F1AA1C-7F3B-4473-B2E8-C97D8AC71D53}","",0x00000000,"USB Connector Managers"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\{F2E7DD72-6468-4E36-B6F1-6488F42C1B52}","",0x00000000,"Firmware"
 
-; ReactOS specific - required to load in Safe Mode and for debugging in Safe Mode (until vga.sys and vgasave.sys are implemented)
+; ReactOS specific - required to load in Safe Mode and for debugging in Safe Mode
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\Debug","",0x00000000,"Driver Group"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\Debug","",0x00000000,"Driver Group"
@@ -2028,8 +2046,9 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\DOS Devices","PRN",0x0000
 
 ; System environment settings
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","ComSpec",0x00020002,"%SystemRoot%\system32\cmd.exe"
-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","Path",0x00020002,"%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem"
-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PATHEXT",0x00000002,".COM;.EXE;.BAT;.CMD"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","Path",0x00020002,"%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SystemRoot%\System32\WindowsPowerShell\v1.0\"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PATHEXT",0x00000002,".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PSModulePath",0x00020002,"%ProgramFiles%\WindowsPowerShell\Modules;%SystemRoot%\system32\WindowsPowerShell\v1.0\Modules"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","TEMP",0x00020002,"%SystemRoot%\TEMP"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","TMP",0x00020002,"%SystemRoot%\TEMP"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","windir",0x00020002,"%SystemRoot%"
@@ -2102,7 +2121,7 @@ HKLM,"SYSTEM\CurrentControlSet\Enum\HTREE\ROOT\0","",0x00000000,""
 ; SWENUM driver
 HKLM,"SYSTEM\CurrentControlSet\Services\swenum","ErrorControl",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\swenum","ImagePath",0x00020000,"system32\drivers\swenum.sys"
-HKLM,"SYSTEM\CurrentControlSet\Services\swenum","Start",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\swenum","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\swenum","Type",0x00010001,0x00000001
 
 ; Base Filtering Engine (BFE) — stub, dev-nt6-1 branch
@@ -2127,14 +2146,29 @@ HKLM,"SYSTEM\CurrentControlSet\Services\MpsSvc","Type",0x00010001,0x00000010
 HKLM,"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules",,0x00000012
 
 ; Audio Service
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","DependOnService",0x00010000,"AudioEndpointBuilder","RpcSs"
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","DisplayName",0x00000000,%AUDIO_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Description",0x00000000,%AUDIO_SERVICE_DESCRIPTION%
-HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ErrorControl",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ErrorControl",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Group",0x00000000,"AudioGroup"
-HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ImagePath",0x00020000,"%SystemRoot%\system32\audiosrv.exe"
-HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k LocalServiceNetworkRestricted -p"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ObjectName",0x00000000,"NT AUTHORITY\LocalService"
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Type",0x00010001,0x00000010
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\audiosrv.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv\Parameters","ServiceDllUnloadOnStop",0x00010001,0x00000001
+
+; Audio endpoint builder service
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","DisplayName",0x00000000,"Audio Endpoint Builder"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","Description",0x00000000,"Manages the audio devices that programs play to and record from."
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","Group",0x00000000,"AudioGroup"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k LocalSystemNetworkRestricted -p"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","Type",0x00010001,0x00000020
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\audioendpointbuilder.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder\Parameters","ServiceDllUnloadOnStop",0x00010001,0x00000001
 
 ; Background Intelligent Transfer Service (BITS)
 HKLM,"SYSTEM\CurrentControlSet\Services\BITS","DisplayName",0x00000000,%BITS_SERVICE%
@@ -2162,6 +2196,8 @@ HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application",,0x00000010
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application","File",0x00020000,"%SystemRoot%\system32\config\AppEvent.Evt"
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application","MaxSize",0x00010003,5242880
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application","Retention",0x00010003,0
+HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application","CategoryCount",0x00010001,7
+HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application","CategoryMessageFile",0x00020000,"%SystemRoot%\system32\wevtapi.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application Error","EventMessageFile",0x00020000,"%SystemRoot%\system32\wer.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application Error","ProviderGuid",0x00000000,"{a0e9b465-b939-57d7-b27d-95d8e925ff57}"
 
@@ -2722,11 +2758,26 @@ HKLM,"SYSTEM\CurrentControlSet\Services\Pci\Parameters","10DE002F",0x00030003,00
 HKLM,"SYSTEM\CurrentControlSet\Services\Pci\Parameters","101300D6101880D6",0x00030003,00,00,00,00,00,00,00,00
 
 ; Plug and Play manager
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Library",0x00020000,"%SystemRoot%\System32\perfdisk.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Open",0x00000000,"OpenDiskObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Collect",0x00000000,"CollectDiskObjectData"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Close",0x00000000,"CloseDiskObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Object List",0x00000000,"234 236"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Library",0x00020000,"%SystemRoot%\System32\perfos.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Open",0x00000000,"OpenOSObject"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Collect",0x00000000,"CollectOSObjectData"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Close",0x00000000,"CloseOSObject"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Object List",0x00000000,"2 4 238 2738"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Library",0x00020000,"%SystemRoot%\System32\perfproc.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Open",0x00000000,"OpenSysProcessObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Collect",0x00000000,"CollectSysProcessObjectData"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Close",0x00000000,"CloseSysProcessObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Object List",0x00000000,"230 232"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Library",0x00020000,"%SystemRoot%\System32\perfctrs.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Open",0x00000000,"OpenTcpIpPerformanceData"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Collect",0x00000000,"CollectTcpIpPerformanceData"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Close",0x00000000,"CloseTcpIpPerformanceData"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Object List",0x00000000,"510 1820"
 
 HKLM,"SYSTEM\CurrentControlSet\Services\PlugPlay","DisplayName",0x00000000,%PLUGPLAY_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\PlugPlay","Description",0x00000000,%PLUGPLAY_SERVICE_DESCRIPTION%
@@ -3330,14 +3381,6 @@ HKLM,"SYSTEM\CurrentControlSet\Services\tcpsvcs","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\tcpsvcs","Type",0x00010001,0x00000020
 
 ; ReactOS Telnet Service
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","Description",0x00000000,%TELNETD_SERVICE_DESCRIPTION%
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","DisplayName",0x00000000,%TELNETD_SERVICE%
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","ErrorControl",0x00010001,0x00000001
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","Group",0x00000000,"Network"
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","ImagePath",0x00020000,"%SystemRoot%\system32\telnetd.exe"
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","ObjectName",0x00000000,"LocalSystem"
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","Start",0x00010001,0x00000003
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","Type",0x00010001,0x00000020
 
 ; Themes service
 HKLM,"SYSTEM\CurrentControlSet\Services\Themes","DisplayName",0x00000000,%THEMES_SERVICE%
@@ -3422,14 +3465,6 @@ HKLM,"SYSTEM\CurrentControlSet\Services\LSM","ObjectName",0x00000000,"LocalSyste
 HKLM,"SYSTEM\CurrentControlSet\Services\LSM","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\LSM","Type",0x00010001,0x00000020
 HKLM,"SYSTEM\CurrentControlSet\Services\LSM\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\lsm.dll"
-
-; Sound Blaster (NT4)
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","Description",0x00000000,"Sound Blaster (NT4)"
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","ErrorControl",0x00010001,0x00000001
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","Group",0x00000000,"Base"
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","ImagePath",0x00020000,"system32\drivers\sndblst.sys"
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","Start",0x00010001,0x00000003
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","Type",0x00010001,0x00000001
 
 ; Virtual FAT filesystem driver
 HKLM,"SYSTEM\CurrentControlSet\Services\fastfat","ErrorControl",0x00010001,0x00000001
@@ -3535,8 +3570,6 @@ SPOOLER_SERVICE_DESCRIPTION="Loads files to memory for later printing."
 TCPSVCS_SERVICE="Simple TCP/IP Services"
 TCPSVCS_SERVICE_DECRIPTION="Supports the following TCP/IP services: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="LiberNT Telnet Service"
-TELNETD_SERVICE_DESCRIPTION="LiberNT Telnet Service"
 
 THEMES_SERVICE="Themes"
 THEMES_SERVICE_DESCRIPTION="Themes support"
@@ -3698,8 +3731,6 @@ SPOOLER_SERVICE_DESCRIPTION="Carga los archivos a la memoria para una posterior 
 TCPSVCS_SERVICE="Servicios sencillos TCP/IP"
 TCPSVCS_SERVICE_DECRIPTION="Soporta los siguientes servicios de TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Servicio Telnet de LiberNT"
-TELNETD_SERVICE_DESCRIPTION="Servicio Telnet de LiberNT."
 
 THEMES_SERVICE="Temas"
 THEMES_SERVICE_DESCRIPTION="Soporte para los diferentes Temas."
@@ -3858,8 +3889,6 @@ SPOOLER_SERVICE_DESCRIPTION="Ładuje pliki do pamięci w celu późniejszego wyd
 TCPSVCS_SERVICE="Podstawowe usługi TCP/IP"
 TCPSVCS_SERVICE_DECRIPTION="Oferuje następujące usługi TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Usługa LiberNT Telnet"
-TELNETD_SERVICE_DESCRIPTION="Usługa LiberNT Telnet"
 
 THEMES_SERVICE="Motywy"
 THEMES_SERVICE_DESCRIPTION="Oferuje wsparcie dla motywów."
@@ -4018,8 +4047,6 @@ SPOOLER_SERVICE_DESCRIPTION="Carrega ficheiros na memória para impressão poste
 TCPSVCS_SERVICE="Serviços TCP/IP simples"
 TCPSVCS_SERVICE_DECRIPTION="Soporta os seguintes serviços TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Serviço Telnet do LiberNT"
-TELNETD_SERVICE_DESCRIPTION="Permite que um utilizador remoto inicie sessão e execute programas neste computador."
 
 THEMES_SERVICE="Temas"
 THEMES_SERVICE_DESCRIPTION="Fornece a gestão de temas por parte dos utilizadores.."
@@ -4175,8 +4202,6 @@ SPOOLER_SERVICE_DESCRIPTION="Încarcă fișierele în memorie pentru imprimare u
 TCPSVCS_SERVICE="Servicii TCP/IP simple"
 TCPSVCS_SERVICE_DECRIPTION="Permite următoarele servicii (protocoale) TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Serviciu Telnet"
-TELNETD_SERVICE_DESCRIPTION="Serviciul Telnet al LiberNT."
 
 THEMES_SERVICE="Teme"
 THEMES_SERVICE_DESCRIPTION="Permite teme pentru interfața grafică de utilizare."
@@ -4335,8 +4360,6 @@ SPOOLER_SERVICE_DESCRIPTION="Загружает файлы в память дл�
 TCPSVCS_SERVICE="Простые службы TCP/IP"
 TCPSVCS_SERVICE_DECRIPTION="Поддержка следующих служб TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Служба LiberNT Telnet"
-TELNETD_SERVICE_DESCRIPTION="Служба LiberNT Telnet"
 
 THEMES_SERVICE="Темы"
 THEMES_SERVICE_DESCRIPTION="Поддержка тем оформления."
@@ -4495,8 +4518,6 @@ SPOOLER_SERVICE_DESCRIPTION="Dosyaları, sonra yazdırılması için belleğe y�
 TCPSVCS_SERVICE="Basit TCP/IP Hizmetleri"
 TCPSVCS_SERVICE_DECRIPTION="Şu TCP/IP hizmetlerini destekler: Güçlendirme, Günışığı, Kesme, Yankı ve QOTD."
 
-TELNETD_SERVICE="LiberNT Telnet Hizmeti"
-TELNETD_SERVICE_DESCRIPTION="LiberNT Telnet Hizmeti"
 
 THEMES_SERVICE="Temalar"
 THEMES_SERVICE_DESCRIPTION="Tema desteği"

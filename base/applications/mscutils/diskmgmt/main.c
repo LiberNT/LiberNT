@@ -6,8 +6,10 @@
  */
 
 #include "diskmgmt.h"
+#include "theme.h"
 
 #include <dbt.h>
+#include <libernt/dwmframe.h>
 
 #define DU_MAIN_CLASS   L"LiberNTDiskManagement"
 #define IDT_REFRESH     1
@@ -825,6 +827,39 @@ PaintPanelEdge(
     DeleteObject(hbm);
 }
 
+static BOOL
+SidebarUsesGlass(VOID)
+{
+    BOOL Composition = FALSE;
+
+    return SUCCEEDED(DwmIsCompositionEnabled(&Composition)) && Composition;
+}
+
+static VOID
+ApplySidebarTheme(
+    _In_ HWND hwnd)
+{
+    BOOL Glass = SidebarUsesGlass();
+    COLORREF BkColor, TextColor;
+
+    DuComputeSidebarColors(Glass, GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_WINDOWTEXT), &BkColor, &TextColor);
+    if (Glass)
+    {
+        MARGINS Margins = { 0, 0, 0, 0 };
+
+        Margins.cxLeftWidth = Main.SidebarWidth + Main.Corner;
+        Margins.cyTopHeight = Main.Corner;
+        SetPropW(hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
+        DwmExtendFrameIntoClientArea(hwnd, &Margins);
+    }
+    if (Main.Tree)
+    {
+        TreeView_SetBkColor(Main.Tree, BkColor);
+        TreeView_SetTextColor(Main.Tree, TextColor);
+        InvalidateRect(Main.Tree, NULL, TRUE);
+    }
+}
+
 static VOID
 PaintMain(
     _In_ HWND hwnd)
@@ -837,7 +872,7 @@ PaintMain(
     GetClientRect(hwnd, &rc);
     Area = rc;
     Area.right = Main.SidebarWidth;
-    FillRect(hdc, &Area, GetStockObject(BLACK_BRUSH));
+    FillRect(hdc, &Area, SidebarUsesGlass() ? (HBRUSH)GetStockObject(BLACK_BRUSH) : GetSysColorBrush(COLOR_WINDOW));
     Area = rc;
     Area.left = Main.SidebarWidth + Main.Corner;
     Area.top = Main.Corner;
@@ -889,7 +924,6 @@ static VOID
 OnCreate(
     _In_ HWND hwnd)
 {
-    MARGINS Margins = { 0, 0, 0, 0 };
     SHFILEINFOW File;
     TEXTMETRICW Metrics;
     HDC hdc = GetDC(hwnd);
@@ -909,10 +943,6 @@ OnCreate(
     SelectObject(hdc, Old);
     ReleaseDC(hwnd, hdc);
 
-    Margins.cxLeftWidth = Main.SidebarWidth + Main.Corner;
-    Margins.cyTopHeight = Main.Corner;
-    DwmExtendFrameIntoClientArea(hwnd, &Margins);
-
     Main.SmallImages = (HIMAGELIST)SHGetFileInfoW(L"C:\\", 0, &File, sizeof(File), SHGFI_SYSICONINDEX | SHGFI_SMALLICON);
 
     Main.Tree = CreateWindowExW(0, WC_TREEVIEWW, NULL,
@@ -921,8 +951,7 @@ OnCreate(
                                 0, 0, 0, 0, hwnd, (HMENU)IDC_TREE, g_hInstance, NULL);
     SetWindowTheme(Main.Tree, L"Explorer", NULL);
     SendMessageW(Main.Tree, WM_SETFONT, (WPARAM)Main.Font, FALSE);
-    TreeView_SetBkColor(Main.Tree, RGB(0, 0, 0));
-    TreeView_SetTextColor(Main.Tree, RGB(0xFF, 0xFF, 0xFF));
+    ApplySidebarTheme(hwnd);
     TreeView_SetImageList(Main.Tree, Main.SmallImages, TVSIL_NORMAL);
     TreeView_SetItemHeight(Main.Tree, S(24));
     TreeView_SetIndent(Main.Tree, S(16));
@@ -1042,6 +1071,8 @@ MainWndProc(
 
         case WM_SYSCOLORCHANGE:
         case WM_THEMECHANGED:
+        case WM_DWMCOMPOSITIONCHANGED:
+            ApplySidebarTheme(hwnd);
             InvalidateRect(hwnd, NULL, TRUE);
             break;
 

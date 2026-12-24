@@ -24,6 +24,12 @@ DwmGpuComposePreparing(void)
     return DwmD3dPreparing();
 }
 
+BOOL
+DwmGpuComposeWaitPrepared(HANDLE Stop)
+{
+    return DwmD3dWaitPrepared(Stop);
+}
+
 DWM_GPU_INITIALIZE_RESULT
 DwmGpuComposeInitialize(LONG Width, LONG Height)
 {
@@ -310,7 +316,7 @@ DwmGpuComposeEnd(void)
 DWM_GPU_RESULT
 DwmGpuComposeAbort(void)
 {
-    return DWM_GPU_FAILED;
+    return DwmD3dPixelsPending() ? DwmGpuComposeRetry() : DWM_GPU_FAILED;
 }
 
 DWM_GPU_RESULT

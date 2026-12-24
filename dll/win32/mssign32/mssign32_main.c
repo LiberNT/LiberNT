@@ -19,16 +19,17 @@
  */
 
 #include <stdarg.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <stdlib.h>
 #endif
 
 #include "windef.h"
 #include "winbase.h"
 #include "wincrypt.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wintrust.h"
 #include "wininet.h"
+#include "ncrypt.h"
 #endif
 
 #include "wine/debug.h"
@@ -65,7 +66,7 @@ void WINAPI PvkFreeCryptProv(HCRYPTPROV hProv, LPCWSTR pwszCapiProvider, DWORD d
                     debugstr_w(pwszTmpContainer));
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define SIGNER_SUBJECT_FILE     1
 #define PVK_TYPE_KEYCONTAINER   2
 
@@ -523,6 +524,7 @@ static HRESULT signer_open_subject(SIGNER_SUBJECT_INFO *subject, void *sip_data,
 
 static void signer_close_subject(struct signer_subject *s)
 {
+    if (s->info.hProv) CryptReleaseContext(s->info.hProv, 0);
     if (s->close) CloseHandle(s->file);
 }
 
@@ -610,11 +612,18 @@ static HRESULT signer_sign(DWORD flags, SIGNER_SUBJECT_INFO *subject, SIGNER_CER
         keyspec = provider->dwKeySpec;
         free_prov = TRUE;
     }
-    else if (!CryptAcquireCertificatePrivateKey(store->pSigningCert, 0, NULL, &prov, &keyspec, &free_prov))
+    else if (!CryptAcquireCertificatePrivateKey(store->pSigningCert, CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG, NULL, &prov,
+                                                &keyspec, &free_prov))
+    {
+        if (GetLastError() == CRYPT_E_NO_KEY_PROPERTY)
+            SetLastError(CRYPT_E_NO_PROVIDER);
         goto error;
+    }
 
     s.info.DigestAlgorithm.pszObjId = (char *)hash_oid;
     s.info.dwFlags = flags;
+    if (!CryptAcquireContextW(&s.info.hProv, NULL, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_VERIFYCONTEXT))
+        goto error;
     if (!signer_get_content(&s.sip, &s.info, &inner_oid, &content, &content_len, &decoded))
         goto error;
 
@@ -716,7 +725,8 @@ done:
         LocalFree(values[i].pbData);
     free(content);
     free((void *)inner_oid);
-    if (free_prov) CryptReleaseContext(prov, 0);
+    if (free_prov && keyspec == CERT_NCRYPT_KEY_SPEC) NCryptFreeObject(prov);
+    else if (free_prov) CryptReleaseContext(prov, 0);
     signer_close_subject(&s);
     return hr;
 }
@@ -753,7 +763,7 @@ done:
 HRESULT WINAPI SignerSign(SIGNER_SUBJECT_INFO *subject, SIGNER_CERT *cert, SIGNER_SIGNATURE_INFO *signature,
         SIGNER_PROVIDER_INFO *provider, const WCHAR *timestamp, CRYPT_ATTRIBUTES *attrs, void *sip_data)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p %p %p %p %s %p %p\n", subject, cert, signature, provider, debugstr_w(timestamp), attrs, sip_data);
     return signer_sign(0, subject, cert, signature, provider, timestamp, attrs, sip_data, NULL);
 #else
@@ -767,7 +777,7 @@ HRESULT WINAPI SignerSignEx(DWORD flags, SIGNER_SUBJECT_INFO *subject_info, SIGN
                             const WCHAR *http_time_stamp, CRYPT_ATTRIBUTES *request, void *sip_data,
                             SIGNER_CONTEXT **signer_context)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%lx %p %p %p %p %s %p %p %p\n", flags, subject_info, signer_cert, signature_info, provider_info,
           debugstr_w(http_time_stamp), request, sip_data, signer_context);
     return signer_sign(flags, subject_info, signer_cert, signature_info, provider_info, http_time_stamp, request,
@@ -779,7 +789,7 @@ HRESULT WINAPI SignerSignEx(DWORD flags, SIGNER_SUBJECT_INFO *subject_info, SIGN
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI SignerTimeStamp(SIGNER_SUBJECT_INFO *subject, const WCHAR *http_time_stamp,
                                CRYPT_ATTRIBUTES *request, void *sip_data)
 {
@@ -797,7 +807,7 @@ HRESULT WINAPI SignerTimeStampEx(DWORD flags, SIGNER_SUBJECT_INFO *subject, cons
 #endif
 HRESULT WINAPI SignerFreeSignerContext(SIGNER_CONTEXT *signer_context)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(signer_context);
 #endif
     return S_OK;

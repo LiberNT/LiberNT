@@ -309,6 +309,45 @@ IsResolverMarshalledType(WORD Type)
     }
 }
 
+static
+VOID
+SetNativeDataLengths(PDNS_RECORD Record)
+{
+    for (; Record; Record = Record->pNext)
+    {
+        switch (Record->wType)
+        {
+        case DNS_TYPE_NS:
+        case DNS_TYPE_MD:
+        case DNS_TYPE_MF:
+        case DNS_TYPE_CNAME:
+        case DNS_TYPE_MB:
+        case DNS_TYPE_MG:
+        case DNS_TYPE_MR:
+        case DNS_TYPE_PTR:
+            Record->wDataLength = sizeof(DNS_PTR_DATAW);
+            break;
+        case DNS_TYPE_SOA:
+            Record->wDataLength = sizeof(DNS_SOA_DATAW);
+            break;
+        case DNS_TYPE_MINFO:
+        case DNS_TYPE_RP:
+            Record->wDataLength = sizeof(DNS_MINFO_DATAW);
+            break;
+        case DNS_TYPE_MX:
+        case DNS_TYPE_AFSDB:
+        case DNS_TYPE_RT:
+            Record->wDataLength = sizeof(DNS_MX_DATAW);
+            break;
+        case DNS_TYPE_SRV:
+            Record->wDataLength = sizeof(DNS_SRV_DATAW);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
 DNS_STATUS
 WINAPI
 DnsQuery_W(LPCWSTR Name,
@@ -378,6 +417,8 @@ DnsQuery_W(LPCWSTR Name,
                                  &dwRecords,
                                  (DNS_RECORDW **)QueryResultSet);
         DPRINT("R_ResolverQuery() returned %lu\n", Status);
+        if (Status == ERROR_SUCCESS)
+            SetNativeDataLengths(*QueryResultSet);
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -498,6 +539,58 @@ AppendAddressRecord(LPCWSTR Name, WORD Type, const VOID *Address, PDNS_RECORD **
 }
 
 static
+LPCWSTR
+FindLoopbackReverseName(LPCWSTR Name)
+{
+    static const LPCWSTR Names[] =
+    {
+        L"1.0.0.127.in-addr.arpa.",
+        L"1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa."
+    };
+    SIZE_T Length = wcslen(Name);
+    ULONG Index;
+
+    if (Length && Name[Length - 1] == L'.')
+        Length--;
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        if (Length == wcslen(Names[Index]) - 1 && !_wcsnicmp(Name, Names[Index], Length))
+            return Names[Index];
+    }
+    return NULL;
+}
+
+static
+DNS_STATUS
+QueryLoopbackPointer(LPCWSTR Name, PDNS_RECORD *Result)
+{
+    WCHAR Host[MAX_HOSTNAME_LEN + 1];
+    DWORD HostLength = ARRAYSIZE(Host);
+    PDNS_RECORD Record;
+
+    ASSERT(*Result == NULL);
+    if (!GetComputerNameExW(ComputerNameDnsHostname, Host, &HostLength))
+        return GetLastError();
+    Record = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(DNS_RECORD));
+    if (!Record)
+        return ERROR_OUTOFMEMORY;
+    Record->wType = DNS_TYPE_PTR;
+    Record->wDataLength = sizeof(DNS_PTR_DATAW);
+    Record->Flags.S.Section = DnsSectionQuestion;
+    Record->Flags.S.CharSet = DnsCharSetUnicode;
+    Record->dwTtl = 1200;
+    Record->pName = (LPSTR)xstrsave(Name);
+    Record->Data.PTR.pNameHost = (LPSTR)xstrsave(Host);
+    if (!Record->pName || !Record->Data.PTR.pNameHost)
+    {
+        DnsIntFreeRecordList(Record);
+        return ERROR_OUTOFMEMORY;
+    }
+    *Result = Record;
+    return ERROR_SUCCESS;
+}
+
+static
 DNS_STATUS
 QueryLocalName(LPCWSTR Name, WORD Type, PDNS_RECORD *Result)
 {
@@ -530,6 +623,12 @@ QueryLocalName(LPCWSTR Name, WORD Type, PDNS_RECORD *Result)
         if (Type == DNS_TYPE_AAAA)
             return AppendAddressRecord(Name, Type, &Loopback6, &Tail, 1200, DnsSectionQuestion) ? ERROR_SUCCESS : ERROR_OUTOFMEMORY;
         return DNS_INFO_NO_RECORDS;
+    }
+
+    if (Type == DNS_TYPE_PTR)
+    {
+        Name = FindLoopbackReverseName(Name);
+        return Name ? QueryLoopbackPointer(Name, Result) : ERROR_FILE_NOT_FOUND;
     }
 
     if ((Type != DNS_TYPE_A && Type != DNS_TYPE_AAAA) || !IsLocalHostName(Name))

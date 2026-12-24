@@ -44,6 +44,7 @@ extern ATOM AtomQOS;
 extern ATOM AtomImeLevel;
 extern ATOM AtomTouchWindow;
 extern ATOM AtomSnapQuarter;
+extern ATOM AtomSnapPlace;
 extern ATOM AtomDwmDarkMode;
 extern ATOM AtomDwmSystemBackdropType;
 extern ATOM AtomDwmUxthemeBackdropType;
@@ -58,6 +59,7 @@ extern ATOM AtomDwmBackdropNcExtendLeft;
 extern ATOM AtomDwmBackdropNcExtendRight;
 extern ATOM AtomDwmBackdropNcExtendBottom;
 extern ATOM AtomDwmFrameAlpha;
+extern ATOM AtomDwmOpaqueFramePaint;
 extern ATOM AtomDwmResizeOnlyFrame;
 extern ATOM AtomDwmCaptionClose;
 extern ATOM AtomDwmCaptionMaximize;
@@ -159,5 +161,23 @@ co_UserProcessDisplayConfigurationUpdate(VOID);
 VOID
 NTAPI
 UserQueueDisplayDetach(VOID);
+
+VOID
+UserForgetDepartedWindow(
+    _In_ HWND hwnd);
+
+BOOL
+UserGetDepartedRect(
+    _In_ PWND pWnd,
+    _Out_ PRECTL prcl);
+
+VOID
+UserPlaceDepartedWindow(
+    _In_ PWND pWnd,
+    _Inout_ PRECTL prcl);
+
+BOOL
+co_UserReturnWindowToMonitor(
+    _In_ PWND pWnd);
 
 /* EOF */

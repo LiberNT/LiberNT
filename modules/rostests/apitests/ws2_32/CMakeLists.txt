@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    AsyncSelectThreads.c
     BufferedRecv.c
     EventSelectPending.c
     SocketHandleInherit.c
@@ -15,6 +16,7 @@ list(APPEND SOURCE
     MulticastLoopback.c
     AcceptNullAddress.c
     Wsock32Options.c
+    SocketCreateFails.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
@@ -35,6 +37,7 @@ list(APPEND SOURCE
     getservbyport.c
     helpers.c
     loopback_pingpong.c
+    LoopbackRange.c
     ioctlsocket.c
     nonblocking.c
     nostartup.c
@@ -47,6 +50,7 @@ list(APPEND SOURCE
     tcp_failover.c
     tcp_keepalive.c
     tcp_nodelay.c
+    TransmitFile.c
     udp_connreset.c
     udp_queue.c
     udp_quic.c

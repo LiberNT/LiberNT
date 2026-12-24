@@ -455,6 +455,13 @@ typedef struct _USBPORT_TT_CLEAR_RUNDOWN {
   BOOLEAN WorkerActive;
 } USBPORT_TT_CLEAR_RUNDOWN, *PUSBPORT_TT_CLEAR_RUNDOWN;
 
+typedef struct _USBPORT_ASYNC_CALLBACK_RUNDOWN {
+  KSPIN_LOCK Lock;
+  ULONG Count;
+  BOOLEAN Stopping;
+  KEVENT Idle;
+} USBPORT_ASYNC_CALLBACK_RUNDOWN, *PUSBPORT_ASYNC_CALLBACK_RUNDOWN;
+
 /* HcWakeState */
 #define USBPORT_HC_WAKE_IDLE       0
 #define USBPORT_HC_WAKE_ARMED      1
@@ -600,6 +607,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
       PVOID DumpContext;
       PUSBPORT_TT_CLEAR_RUNDOWN TtClearRundown;
       PVOID KeyboardContext;
+      PUSBPORT_ASYNC_CALLBACK_RUNDOWN AsyncCallbackRundown;
     } Aux;
   };
 #else
@@ -614,6 +622,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
       PVOID DumpContext;
       PUSBPORT_TT_CLEAR_RUNDOWN TtClearRundown;
       PVOID KeyboardContext;
+      PUSBPORT_ASYNC_CALLBACK_RUNDOWN AsyncCallbackRundown;
     } Aux;
   };
 #endif
@@ -621,6 +630,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
 } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
 
 #define USBPORT_DUMP_CONTEXT_TAG 'pDsU'
+#define USBPORT_DUMP_MAX_TRANSFER 0x100000
 
 typedef struct _USBPORT_DUMP_CONTEXT {
   PUSBPORT_DEVICE_EXTENSION FdoExtension;
@@ -628,13 +638,20 @@ typedef struct _USBPORT_DUMP_CONTEXT {
   PUSBPORT_ENDPOINT ControlEndpoint;
   PUSBPORT_ENDPOINT BulkInEndpoint;
   PUSBPORT_ENDPOINT BulkOutEndpoint;
+  PUSBPORT_ENDPOINT DataOutEndpoint;
+  struct _USBPORT_DUMP_CONTEXT *StatusContext;
+  ULONG StatusStreamId;
+  ULONG DataOutStreamId;
+  ULONG ActiveStreamId;
   PUSBPORT_TRANSFER Transfer;
   SIZE_T TransferAllocationSize;
   PVOID BounceBuffer;
   PHYSICAL_ADDRESS BouncePhysicalAddress;
+  ULONG BounceLength;
   UCHAR InterfaceNumber;
   UCHAR BulkInEndpointAddress;
   UCHAR BulkOutEndpointAddress;
+  UCHAR DataOutEndpointAddress;
   volatile BOOLEAN DumpMode;
   volatile LONG Completed;
   USBD_STATUS TransferStatus;
@@ -984,6 +1001,22 @@ USBPORT_QueueTtClear(
 
 VOID
 USBPORT_StopTtClearRundown(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+NTSTATUS
+USBPORT_StartAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+VOID
+USBPORT_DrainAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+VOID
+USBPORT_AllowAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+VOID
+USBPORT_StopAsyncCallbacks(
   IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
 
 VOID
@@ -1362,6 +1395,16 @@ VOID
 NTAPI
 USBPORT_FlushClosedEndpointList(
   IN PDEVICE_OBJECT FdoDevice);
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointLock(
+  IN PUSBPORT_ENDPOINT Endpoint);
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointPin(
+  IN PUSBPORT_ENDPOINT Endpoint);
 
 VOID
 NTAPI

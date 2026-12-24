@@ -50,7 +50,7 @@ struct string
 static void *alloc_mem( struct parser *parser, UINT size )
 {
     struct list *mem = malloc( sizeof(struct list) + size );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!mem)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -87,7 +87,7 @@ static WCHAR *get_string( struct parser *parser, const struct string *str )
     const WCHAR *p = str->data;
     int len = str->len;
     WCHAR *ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL quoted = FALSE;
     int i, j;
 #endif
@@ -97,14 +97,14 @@ static WCHAR *get_string( struct parser *parser, const struct string *str )
     if ((p[0] == '\"' && p[len - 1] == '\"') ||
         (p[0] == '\'' && p[len - 1] == '\''))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         quoted = TRUE;
 #endif
         p++;
         len -= 2;
     }
     if (!(ret = alloc_mem( parser, (len + 1) * sizeof(WCHAR) ))) return NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (quoted)
     {
         for (i = j = 0; i < len; i++)
@@ -259,13 +259,13 @@ static int wql_lex( void *val, struct parser *parser );
 }
 
 %token TK_SELECT TK_FROM TK_STAR TK_COMMA TK_DOT TK_IS TK_LP TK_RP TK_NULL TK_FALSE TK_TRUE
-%token TK_INTEGER TK_WHERE TK_SPACE TK_MINUS TK_ILLEGAL TK_BY TK_ASSOCIATORS TK_OF
+%token TK_INTEGER TK_WHERE TK_SPACE TK_MINUS TK_ILLEGAL TK_BY TK_ASSOCIATORS TK_REFERENCES TK_OF
 %token <str> TK_STRING TK_ID TK_PATH
 
 %type <string> id path
 %type <proplist> prop proplist
 %type <keywordlist> keyword keywordlist
-%type <view> query select associatorsof
+%type <view> query select associatorsof referencesof
 %type <expr> expr prop_val const_val string_val
 %type <integer> number
 
@@ -277,6 +277,8 @@ query:
     select
   |
     associatorsof
+  |
+    referencesof
     ;
 
 path:
@@ -338,6 +340,39 @@ associatorsof:
             struct view *view;
 
             hr = create_view( VIEW_TYPE_ASSOCIATORS, ctx->ns, $3, $5, NULL, NULL, NULL, &view );
+            if (hr != S_OK)
+            {
+                ctx->error = hr;
+                YYABORT;
+            }
+
+            PARSER_BUBBLE_UP_VIEW( parser, $$, view );
+        }
+    ;
+
+referencesof:
+    TK_REFERENCES TK_OF path
+        {
+            HRESULT hr;
+            struct parser *parser = ctx;
+            struct view *view;
+
+            hr = create_view( VIEW_TYPE_REFERENCES, ctx->ns, $3, NULL, NULL, NULL, NULL, &view );
+            if (hr != S_OK)
+            {
+                ctx->error = hr;
+                YYABORT;
+            }
+
+            PARSER_BUBBLE_UP_VIEW( parser, $$, view );
+        }
+  | TK_REFERENCES TK_OF path TK_WHERE keywordlist
+        {
+            HRESULT hr;
+            struct parser *parser = ctx;
+            struct view *view;
+
+            hr = create_view( VIEW_TYPE_REFERENCES, ctx->ns, $3, $5, NULL, NULL, NULL, &view );
             if (hr != S_OK)
             {
                 ctx->error = hr;
@@ -705,6 +740,7 @@ static const struct wql_keyword keyword_table[] =
     { X(L"NULL"),        TK_NULL },
     { X(L"OF"),          TK_OF },
     { X(L"OR"),          TK_OR },
+    { X(L"REFERENCES"),  TK_REFERENCES },
     { X(L"SELECT"),      TK_SELECT },
     { X(L"TRUE"),        TK_TRUE },
     { X(L"WHERE"),       TK_WHERE }
@@ -820,7 +856,7 @@ static int get_token( const WCHAR *s, int *token )
     case '\'':
         for (i = 1; s[i]; i++)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (s[i] == '\\' && s[i + 1])
             {
                 i++;

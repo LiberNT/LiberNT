@@ -12,6 +12,7 @@
 
 #include <shellapi.h>
 #include <uxtheme.h>
+#include <libernt/dwmframe.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -128,6 +129,8 @@ CreateFrameFont(
     Font.lfWeight = Weight;
     Font.lfQuality = ANTIALIASED_QUALITY;
     FaceName = SetupUiFaceName();
+    if (!FaceName && Weight == FW_NORMAL)
+        FaceName = L"Tahoma";
     if (FaceName)
     {
         Font.lfCharSet = DEFAULT_CHARSET;
@@ -660,7 +663,10 @@ SetupFrameProc(
             Margins.cxLeftWidth = Frame.Watermark.cx + Frame.Corner;
             Margins.cyTopHeight = Frame.Corner;
             if (!pSetupData->bWindowsHost)
+            {
+                SetPropW(hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
                 DwmExtendFrameIntoClientArea(hwnd, &Margins);
+            }
 
             GetWindowRect(GetDlgItem(hwnd, IDC_FRAME_PAGE), &rc);
             MapWindowPoints(HWND_DESKTOP, hwnd, (LPPOINT)&rc, 2);

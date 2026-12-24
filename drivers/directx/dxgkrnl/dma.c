@@ -17,9 +17,11 @@
 
 #include "dxgkrnl_private.h"
 #include "present.h"
+#include "present_contract_core.h"
 #include "vidmm.h"
 #include "vidpn.h"
 #include "vidsch.h"
+#include "display_core.h"
 #include <libernt/drivers/directx/softgpu_2d_shared.h>
 
 /* ========================================================================
@@ -936,6 +938,7 @@ DxgkpOpenWindowBltShare(
     _Inout_ PDXGKRNL_DEVICE Device,
     _In_ ULONG GlobalShare)
 {
+    D3DKMT_QUERYRESOURCEINFO Query;
     D3DKMT_OPENRESOURCE Open;
     D3DDDI_OPENALLOCATIONINFO Info;
     PVOID RuntimeData = NULL;
@@ -943,14 +946,24 @@ DxgkpOpenWindowBltShare(
     PVOID TotalData = NULL;
     NTSTATUS Status;
 
+    ASSERT(Device != NULL);
+    ASSERT(GlobalShare != 0);
+    RtlZeroMemory(&Query, sizeof(Query));
+    Query.hDevice = Device->Handle;
+    Query.hGlobalShare = GlobalShare;
+    Status = DxgkQueryResourceInfo(&Query);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Query.NumAllocations != 1)
+        return STATUS_NOT_SUPPORTED;
+
     RtlZeroMemory(&Open, sizeof(Open));
     Open.hDevice = Device->Handle;
     Open.hGlobalShare = GlobalShare;
-    Status = DxgkOpenResource(&Open);
-    if (Status != STATUS_BUFFER_TOO_SMALL)
-        return NT_SUCCESS(Status) ? STATUS_INVALID_PARAMETER : Status;
-    if (Open.NumAllocations != 1)
-        return STATUS_NOT_SUPPORTED;
+    Open.NumAllocations = Query.NumAllocations;
+    Open.PrivateRuntimeDataSize = Query.PrivateRuntimeDataSize;
+    Open.ResourcePrivateDriverDataSize = Query.ResourcePrivateDriverDataSize;
+    Open.TotalPrivateDriverDataBufferSize = Query.TotalPrivateDriverDataSize;
 
     if (Open.PrivateRuntimeDataSize != 0)
         RuntimeData = ExAllocatePoolWithTag(NonPagedPool, Open.PrivateRuntimeDataSize, TAG_DXGK_PRESENT);
@@ -971,7 +984,7 @@ DxgkpOpenWindowBltShare(
         Open.pPrivateRuntimeData = RuntimeData;
         Open.pResourcePrivateDriverData = ResourceData;
         Open.pTotalPrivateDriverDataBuffer = TotalData;
-        Status = DxgkOpenResource(&Open);
+        Status = DxgkOpenResourceOnDevice(&Open, FALSE);
         if (NT_SUCCESS(Status))
         {
             Device->WindowBltShare = GlobalShare;
@@ -998,7 +1011,6 @@ DxgkpResolveWindowBltDestination(
     _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
     _Out_ PDXGKRNL_WINDOW_BLT_TARGET Target)
 {
-    PDXGKRNL_GDI_BLT_TEXTURE GdiBltTexture = NULL;
     RECT Destination;
     ULONG Share = 0;
     BOOLEAN Visible;
@@ -1023,12 +1035,8 @@ DxgkpResolveWindowBltDestination(
     }
     else
     {
+        /* FIXME: Windows presents into a device-owned STAGINGSURFACE and copies it through GDI; the Blt targets the CPU-visible staging redirection surface itself */
         Share = Target->GlobalShare;
-        Status = DxgkReferenceGdiBltTexture(Adapter, Target->GlobalShare, &GdiBltTexture);
-        if (NT_SUCCESS(Status))
-            Share = GdiBltTexture->TextureShare;
-        else if (Status == STATUS_NOT_SUPPORTED)
-            Status = STATUS_SUCCESS; /* FIXME: without GDI hardware acceleration the Blt targets the CPU-visible staging surface itself */
     }
     if (Visible && NT_SUCCESS(Status))
     {
@@ -1056,16 +1064,9 @@ DxgkpResolveWindowBltDestination(
     }
 
     if (NT_SUCCESS(Status))
-    {
         Entry->DstRect = Destination;
-        Entry->GdiBltTexture = GdiBltTexture;
-    }
     else
-    {
-        if (GdiBltTexture != NULL)
-            DxgkDereferenceGdiBltTexture(GdiBltTexture);
         DxgkCancelWindowBltTarget(Entry->Window, Target->UpdateId);
-    }
     return Status;
 }
 
@@ -1308,6 +1309,9 @@ DxgkpPresent(
     BOOLEAN                  DestinationIsInternal = FALSE;
     BOOLEAN                  WindowTargetIssued = FALSE;
     DXGKRNL_WINDOW_BLT_TARGET WindowTarget;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID PrimarySourceId = D3DDDI_ID_UNINITIALIZED;
+    ULONG                    ModeWidth;
+    ULONG                    ModeHeight;
 
     PAGED_CODE();
 
@@ -1366,15 +1370,20 @@ DxgkpPresent(
     Entry.FlipInterval   = pPresent->FlipInterval;
     Entry.DoNotWait      = pPresent->Flags.FlipDoNotWait;
 
-    /*
-     * Determine the VidPn source.  If RestrictVidPnSource is set, use the
-     * caller-specified VidPnSourceId.  Otherwise default to source 0
-     * (the primary display).
-     */
-    if (pPresent->Flags.RestrictVidPnSource)
-        Entry.VidPnSourceId = pPresent->VidPnSourceId;
-    else
-        Entry.VidPnSourceId = 0;
+    if (pPresent->Flags.Flip && Entry.hSource != 0)
+    {
+        PDXGKVMM_ALLOCATION Primary = NULL;
+
+        if (NT_SUCCESS(DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Entry.hSource, Adapter, Device, &Primary)))
+        {
+            PrimarySourceId = Primary->PrimaryVidPnSourceId;
+            ASSERT(PrimarySourceId == D3DDDI_ID_UNINITIALIZED || PrimarySourceId < Adapter->NumberOfVideoPresentSources);
+            DxgkVidMmDereferenceAllocation(Primary);
+        }
+    }
+    Entry.VidPnSourceId = DxgkPresentCoreResolveSource(pPresent->Flags.Flip, pPresent->Flags.RestrictVidPnSource,
+                                                       pPresent->VidPnSourceId, PrimarySourceId != D3DDDI_ID_UNINITIALIZED,
+                                                       PrimarySourceId);
 
     Entry.Window = (ULONG_PTR)pPresent->hWindow;
     Entry.CompositorGeneration = DxgkVidPnCaptureCompositorGeneration(
@@ -1384,33 +1393,6 @@ DxgkpPresent(
     {
         DxgkpReleasePresentEntry(&Entry);
         return STATUS_GRAPHICS_PRESENT_OCCLUDED;
-    }
-
-    /* Source rectangle. */
-    if (pPresent->Flags.SrcRectValid)
-    {
-        Entry.SrcRect = pPresent->SrcRect;
-    }
-    else
-    {
-        /* Default to the full committed display resolution. */
-        Entry.SrcRect.left   = 0;
-        Entry.SrcRect.top    = 0;
-        Entry.SrcRect.right  = (LONG)Entry.SharedSurface.CommittedWidth;
-        Entry.SrcRect.bottom = (LONG)Entry.SharedSurface.CommittedHeight;
-    }
-
-    /* Destination rectangle. */
-    if (pPresent->Flags.DstRectValid)
-    {
-        Entry.DstRect = pPresent->DstRect;
-    }
-    else
-    {
-        Entry.DstRect.left   = 0;
-        Entry.DstRect.top    = 0;
-        Entry.DstRect.right  = (LONG)Entry.SharedSurface.CommittedWidth;
-        Entry.DstRect.bottom = (LONG)Entry.SharedSurface.CommittedHeight;
     }
 
     /*
@@ -1505,6 +1487,22 @@ DxgkpPresent(
         DxgkpReleasePresentEntry(&Entry);
         return STATUS_INVALID_PARAMETER;
     }
+
+    ModeWidth = Entry.SharedSurface.CommittedWidth;
+    ModeHeight = Entry.SharedSurface.CommittedHeight;
+    if (DxgkPresentCoreFlipTakesSourceMode(pPresent->Flags.Flip, Entry.VidPnSourceId == Entry.SharedSurface.VidPnSourceId,
+                                           Entry.CompositorGeneration != 0,
+                                           PrimarySourceId != D3DDDI_ID_UNINITIALIZED && PrimarySourceId == Entry.VidPnSourceId))
+    {
+        Status = DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Entry.CompositorGeneration, &ModeWidth, &ModeHeight);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return DxgkFlipCoreScanoutStatus(Status);
+        }
+    }
+    DxgkPresentCoreDefaultRect(pPresent->Flags.SrcRectValid, &pPresent->SrcRect, ModeWidth, ModeHeight, &Entry.SrcRect);
+    DxgkPresentCoreDefaultRect(pPresent->Flags.DstRectValid, &pPresent->DstRect, ModeWidth, ModeHeight, &Entry.DstRect);
 
     /*
      * User-mode present callers may omit hDestination to mean "present to the
@@ -1682,26 +1680,14 @@ DxgkpPresent(
     if (Entry.DestinationAllocation != NULL)
     {
         PDXGKVMM_ALLOCATION Redirected = Entry.DestinationAllocation;
-        PDXGKVMM_ALLOCATION Staging = NULL;
         ULONG_PTR SurfaceHandle;
         D3DKMT_HANDLE RedirectedShare = 0;
 
-        /* A GDI blt texture stands in for the window's staging redirection surface. */
-        if (Entry.GdiBltTexture != NULL &&
-            NT_SUCCESS(DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Entry.GdiBltTexture->StagingAllocation,
-                                                    Adapter, NULL, &Staging)))
-        {
-            Redirected = Staging;
-        }
         SurfaceHandle = (ULONG_PTR)InterlockedCompareExchangePointer(
             (PVOID volatile *)&Redirected->RedirectionSurfaceHandle,
             NULL, NULL);
-        if (Entry.GdiBltTexture != NULL && Staging == NULL)
-            SurfaceHandle = 0;
         if (SurfaceHandle != 0 && Redirected->Resource != NULL)
             RedirectedShare = Redirected->Resource->GlobalShareHandle;
-        if (Staging != NULL)
-            DxgkVidMmDereferenceAllocation(Staging);
         if (SurfaceHandle != 0)
         {
             if (Entry.Type != DxgkPresentTypeBlt || RedirectedShare == 0 ||
@@ -1772,6 +1758,21 @@ DxgkpPresent(
         Entry.HdrMetadata = HdrMetadata;
         if (HdrMetadata == RXGK_PRESENT_HDR_METADATA_HDR10 && Hdr10 != NULL)
             Entry.Hdr10 = *Hdr10;
+    }
+
+    if (DxgkPresentCoreFlipMayTargetOtherAdapter(Entry.Type == DxgkPresentTypeFlip, Entry.hDestination != 0, Entry.Window != 0) &&
+        InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0 &&
+        InterlockedCompareExchange(&Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_ACTIVE &&
+        (Context == NULL || InterlockedCompareExchange(&Context->Destroying, 0, 0) == 0))
+    {
+        BOOLEAN CrossHandled = FALSE;
+
+        Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, &CrossHandled);
+        if (CrossHandled)
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return Status;
+        }
     }
 
     /* --- Submit to the present queue ----------------------------------- */

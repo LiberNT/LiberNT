@@ -508,6 +508,8 @@ HRESULT d3d12_runtime_check_descriptor_heap(const struct d3d12_runtime *runtime,
     *out = NULL;
     if (!desc)
         return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
     if ((desc->Flags & ~D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) || !d3d12_runtime_valid_node_mask(runtime, desc->NodeMask))
         return E_INVALIDARG;
     if ((desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)

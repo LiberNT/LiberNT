@@ -1,0 +1,16 @@
+WiFi firmware for the Marvell Avastar 88W8797 SDIO chip, as fitted to the
+Microsoft Surface RT. Installed to \SystemRoot\system32\drivers\mrvl\ and
+loaded by the mrvlwifi driver during chip bring-up.
+
+File: sd8797_uapsta.bin
+  Marvell firmware image W14.68.29.p59 (WLAN and SDIO Bluetooth combo),
+  distributed by linux-firmware as mrvl/sd8797_uapsta.bin, last changed in
+  linux-firmware commit d71dee4e5a86075c0ba6f81f00660ff999f171bc
+  (2019-03-15). sha256
+  8839aa899b4499a6a5e6f3645b38ab1bb458e0babda3047846b393e5e0dbdd97.
+  Redistributable in binary form solely for use with Marvell silicon products
+  under LICENCE.Marvell (this directory). Shipped byte for byte as a separate
+  file; never modified, compiled into source or disassembled.
+
+File: LICENCE.Marvell
+  Licence text, from linux-firmware LICENSES/LICENCE.Marvell.

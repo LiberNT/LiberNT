@@ -1,0 +1,137 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that a DHCP adapter keeps its lease over a link loss and re-requests it on reconnect
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+
+#define static
+#define VOID void
+#define ASSERT assert
+typedef int BOOL;
+typedef unsigned char BOOLEAN;
+typedef uint32_t ULONG, DWORD;
+typedef void *HANDLE;
+#define TRUE 1
+#define FALSE 0
+typedef struct { ULONG dwForwardNextHop, dwForwardIfIndex; } MIB_IPFORWARDROW;
+typedef struct { DWORD dwIndex, dwOperStatus; } MIB_IFROW;
+typedef struct { int unused; } LIST_ENTRY;
+enum { IF_OPER_STATUS_NON_OPERATIONAL, IF_OPER_STATUS_UNREACHABLE, IF_OPER_STATUS_DISCONNECTED,
+       IF_OPER_STATUS_CONNECTING, IF_OPER_STATUS_CONNECTED, IF_OPER_STATUS_OPERATIONAL };
+enum { S_REBOOTING, S_INIT, S_SELECTING, S_REQUESTING, S_BOUND, S_RENEWING, S_REBINDING, S_STATIC };
+enum { NO_ERROR = 0 };
+struct client_state { int state; int discover_cycle; };
+struct interface_info { char *name; int rfdesc; struct client_state *client; };
+struct protocol { int unused; };
+typedef struct
+{
+    LIST_ENTRY ListEntry;
+    MIB_IFROW IfMib;
+    MIB_IPFORWARDROW RouterMib;
+    ULONG NteContext;
+    BOOLEAN MediaDisconnected;
+    struct interface_info DhclientInfo;
+    struct client_state DhclientState;
+} DHCP_ADAPTER, *PDHCP_ADAPTER;
+
+static HANDLE hAdapterStateChangedEvent;
+static struct protocol the_protocol;
+static int registered;
+static unsigned protocol_adds, protocol_removes, reboots, inits, stops, cancels;
+static unsigned address_deletes, route_deletes, frees, removes;
+
+static struct protocol *find_protocol_by_adapter(struct interface_info *info) { (void)info; return registered ? &the_protocol : NULL; }
+static void remove_protocol(struct protocol *proto) { assert(proto == &the_protocol && registered); registered = 0; ++protocol_removes; }
+static void got_one(struct protocol *proto) { (void)proto; }
+static void add_protocol(char *name, int fd, void (*handler)(struct protocol *), void *info)
+{
+    (void)name; (void)fd; (void)info;
+    assert(handler == got_one && !registered);
+    registered = 1;
+    ++protocol_adds;
+}
+static void send_discover(void *p) { (void)p; }
+static void discover_panic(void *p) { (void)p; }
+static void send_request(void *p) { (void)p; }
+static void state_selecting(void *p) { (void)p; }
+static void state_bound(void *p) { (void)p; }
+static void cancel_timeout(void (*fn)(void *), void *p) { (void)fn; (void)p; ++cancels; }
+static void state_stop(void *p) { (void)p; ++stops; }
+static void state_reboot(void *p) { (void)p; ++reboots; }
+static void state_init(void *p) { (void)p; ++inits; }
+static BOOL SetEvent(HANDLE h) { (void)h; return TRUE; }
+static void RemoveEntryList(LIST_ENTRY *entry) { (void)entry; ++removes; }
+static void FreeAdapter(PDHCP_ADAPTER adapter) { (void)adapter; ++frees; }
+static void ApiSignalLeaseChange(void) { }
+static int InterfaceConnected(const MIB_IFROW *row)
+{
+    return row->dwOperStatus == IF_OPER_STATUS_CONNECTED || row->dwOperStatus == IF_OPER_STATUS_OPERATIONAL;
+}
+static BOOL IsReconnectHackNeeded(PDHCP_ADAPTER adapter, const MIB_IFROW *row) { (void)adapter; (void)row; return FALSE; }
+static DWORD DeleteIPAddress(ULONG context) { (void)context; ++address_deletes; return NO_ERROR; }
+static DWORD DeleteIpForwardEntry(MIB_IPFORWARDROW *row) { (void)row; ++route_deletes; return NO_ERROR; }
+
+@implementation@
+
+static void setup(PDHCP_ADAPTER adapter, int state)
+{
+    memset(adapter, 0, sizeof(*adapter));
+    adapter->IfMib.dwIndex = 7;
+    adapter->DhclientInfo.client = &adapter->DhclientState;
+    adapter->DhclientState.state = state;
+    adapter->NteContext = 0x0f02000a;
+    adapter->RouterMib.dwForwardNextHop = 0x0202000a;
+    adapter->RouterMib.dwForwardIfIndex = 7;
+    registered = 1;
+    protocol_adds = protocol_removes = reboots = inits = stops = cancels = 0;
+    address_deletes = route_deletes = frees = removes = 0;
+}
+
+int main(void)
+{
+    MIB_IFROW down = { 7, IF_OPER_STATUS_DISCONNECTED }, up = { 7, IF_OPER_STATUS_OPERATIONAL };
+    DHCP_ADAPTER adapter;
+    int state;
+
+    for (state = S_SELECTING; state < S_STATIC; state++)
+    {
+        setup(&adapter, state);
+
+        AdapterLinkUpdate(&adapter, &down);
+        assert(frees == 0 && removes == 0);
+        assert(address_deletes == 0 && route_deletes == 0);
+        assert(adapter.NteContext == 0x0f02000a);
+        assert(adapter.RouterMib.dwForwardNextHop == 0x0202000a);
+        assert(protocol_removes == 1 && !registered);
+        assert(stops == 1);
+        assert(reboots == 0 && inits == 0);
+
+        AdapterLinkUpdate(&adapter, &down);
+        assert(frees == 0 && protocol_removes == 1 && stops == 1);
+
+        AdapterLinkUpdate(&adapter, &up);
+        assert(protocol_adds == 1 && registered);
+        assert(reboots == 1 && inits == 0);
+        assert(address_deletes == 0 && route_deletes == 0);
+        assert(adapter.RouterMib.dwForwardNextHop == 0x0202000a);
+
+        AdapterLinkUpdate(&adapter, &up);
+        assert(protocol_adds == 1 && reboots == 1 && inits == 0);
+    }
+
+    setup(&adapter, S_BOUND);
+    AdapterLinkUpdate(&adapter, &up);
+    assert(protocol_adds == 0 && protocol_removes == 0 && reboots == 0 && inits == 0);
+
+    setup(&adapter, S_STATIC);
+    registered = 0;
+    AdapterLinkUpdate(&adapter, &down);
+    assert(removes == 1 && frees == 1);
+    assert(address_deletes == 0 && route_deletes == 0);
+    return 0;
+}

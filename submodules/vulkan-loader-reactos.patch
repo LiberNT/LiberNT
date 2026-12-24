@@ -5,7 +5,7 @@
  
      for (char *curr_filename = json_path; curr_filename[0] != '\0'; curr_filename += strlen(curr_filename) + 1) {
 +        const char *resolved_filename = curr_filename;
-+#ifdef __REACTOS__
++#ifdef __LIBERNT__
 +        /* LiberNT adapter manifest expansion */
 +        char expanded_filename[2048];
 +        if (strchr(curr_filename, '%') != NULL) {
@@ -47,7 +47,7 @@
                   (rtn_value = RegEnumValue(key, idx++, name, &name_size, NULL, NULL, (LPBYTE)&value, &value_size)) == ERROR_SUCCESS;
                   name_size = sizeof(name), value_size = sizeof(value)) {
                  if (value_size == sizeof(value) && value == 0) {
-+#ifdef __REACTOS__
++#ifdef __LIBERNT__
 +                    // ReactOS images can use different SystemRoot drive letters.
 +                    // Permit a machine-installed ICD to retain a portable path
 +                    // while keeping the standard DWORD-zero registry contract.

@@ -19,6 +19,10 @@
 
 #include "reg.h"
 #include <wine/debug.h>
+#ifdef __LIBERNT__
+#include <stdio.h>
+#include <libernt/lntcmd.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(reg);
 
@@ -58,14 +62,19 @@ void output_writeconsole(const WCHAR *str, DWORD wlen)
     {
         DWORD len;
         char  *msgA;
+#ifdef __LIBERNT__
+        UINT code_page = GetConsoleOutputCP();
 
-        /* On Windows WriteConsoleW() fails if the output is redirected. So fall
-         * back to WriteFile() with OEM code page.
-         */
-        len = WideCharToMultiByte(GetOEMCP(), 0, str, wlen, NULL, 0, NULL, NULL);
+        if (!code_page)
+            code_page = CP_ACP;
+#else
+        UINT code_page = GetOEMCP();
+#endif
+
+        len = WideCharToMultiByte(code_page, 0, str, wlen, NULL, 0, NULL, NULL);
         msgA = malloc(len);
 
-        WideCharToMultiByte(GetOEMCP(), 0, str, wlen, msgA, len, NULL, NULL);
+        WideCharToMultiByte(code_page, 0, str, wlen, msgA, len, NULL, NULL);
         WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), msgA, len, &count, FALSE);
         free(msgA);
     }
@@ -87,12 +96,117 @@ static void output_formatstring(const WCHAR *fmt, va_list va_args)
     LocalFree(str);
 }
 
+#ifdef __LIBERNT__
+enum message_kind
+{
+    MESSAGE_TEXT,
+    MESSAGE_OPERATION,
+    MESSAGE_SYSTEM
+};
+
+/* The messages scripts read, in the words and on the stream they expect */
+static const struct
+{
+    unsigned int id;
+    enum message_kind kind;
+    unsigned int text;
+    DWORD stream;
+} message_map[] =
+{
+    { STRING_USAGE, MESSAGE_TEXT, STRING_LNT_USAGE, STD_OUTPUT_HANDLE },
+    { STRING_SUCCESS, MESSAGE_SYSTEM, ERROR_SUCCESS, STD_OUTPUT_HANDLE },
+    { STRING_CANCELLED, MESSAGE_SYSTEM, ERROR_CANCELLED, STD_OUTPUT_HANDLE },
+    { STRING_LNT_IMPORTED, MESSAGE_SYSTEM, ERROR_SUCCESS, STD_ERROR_HANDLE },
+    { STRING_INVALID_SYNTAX, MESSAGE_TEXT, STRING_LNT_INVALID_SYNTAX, STD_ERROR_HANDLE },
+    { STRING_REG_HELP, MESSAGE_TEXT, STRING_LNT_REG_HELP, STD_ERROR_HANDLE },
+    { STRING_FUNC_HELP, MESSAGE_TEXT, STRING_LNT_FUNC_HELP, STD_ERROR_HANDLE },
+    { STRING_INVALID_OPTION, MESSAGE_TEXT, STRING_LNT_INVALID_OPTION, STD_ERROR_HANDLE },
+    { STRING_INVALID_KEY, MESSAGE_OPERATION, STRING_LNT_INVALID_KEY, STD_ERROR_HANDLE },
+    { STRING_INVALID_SYSTEM_KEY, MESSAGE_OPERATION, STRING_LNT_INVALID_KEY, STD_ERROR_HANDLE },
+    { STRING_KEY_NONEXIST, MESSAGE_TEXT, STRING_LNT_NOT_FOUND, STD_ERROR_HANDLE },
+    { STRING_VALUE_NONEXIST, MESSAGE_TEXT, STRING_LNT_NOT_FOUND, STD_ERROR_HANDLE },
+    { STRING_MISSING_NUMBER, MESSAGE_TEXT, STRING_LNT_BAD_NUMBER, STD_ERROR_HANDLE },
+    { STRING_INVALID_CMDLINE, MESSAGE_TEXT, STRING_LNT_BAD_NUMBER, STD_ERROR_HANDLE },
+    { STRING_MISSING_HEXDATA, MESSAGE_TEXT, STRING_LNT_BAD_HEX, STD_ERROR_HANDLE },
+    { STRING_UNSUPPORTED_TYPE, MESSAGE_TEXT, STRING_LNT_BAD_TYPE, STD_ERROR_HANDLE },
+    { STRING_INVALID_STRING, MESSAGE_TEXT, STRING_LNT_BAD_VALUE, STD_ERROR_HANDLE },
+    { STRING_COPY_SRC_DEST_SAME, MESSAGE_TEXT, STRING_LNT_COPY_ITSELF, STD_ERROR_HANDLE },
+    { STRING_HIVE_ROOT, MESSAGE_OPERATION, STRING_LNT_HIVE_ROOT, STD_ERROR_HANDLE },
+    { STRING_FILE_NOT_FOUND, MESSAGE_TEXT, STRING_LNT_FILE_OPEN, STD_ERROR_HANDLE },
+    { STRING_OVERWRITE_VALUE, MESSAGE_TEXT, STRING_LNT_OVERWRITE_VALUE, STD_OUTPUT_HANDLE },
+    { STRING_DELETE_VALUE, MESSAGE_TEXT, STRING_LNT_DELETE_VALUE, STD_OUTPUT_HANDLE },
+    { STRING_DELETE_VALUEALL, MESSAGE_TEXT, STRING_LNT_DELETE_VALUEALL, STD_OUTPUT_HANDLE },
+    { STRING_DELETE_SUBKEY, MESSAGE_TEXT, STRING_LNT_DELETE_KEY, STD_OUTPUT_HANDLE },
+    { STRING_OVERWRITE_FILE, MESSAGE_TEXT, STRING_LNT_OVERWRITE_FILE, STD_OUTPUT_HANDLE },
+};
+/* TODO: the Windows wording and stream of the other messages, still in Wine's words on standard output */
+
+static WCHAR operation_name[16];
+
+/* Written as text: each line feed goes out as a carriage return and a line feed */
+static BOOL output_mapped_message(unsigned int id, va_list va_args)
+{
+    WCHAR *format, *text;
+    va_list copy;
+    unsigned int i;
+    int length;
+
+    for (i = 0; i < ARRAY_SIZE(message_map) && message_map[i].id != id; i++)
+        ;
+    if (i == ARRAY_SIZE(message_map))
+        return FALSE;
+
+    if (message_map[i].kind == MESSAGE_SYSTEM)
+    {
+        if (FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS,
+                           NULL, message_map[i].text, 0, (WCHAR *)&text, 0, NULL))
+        {
+            CmdWrite(message_map[i].stream, text);
+            LocalFree(text);
+        }
+        return TRUE;
+    }
+
+    format = (WCHAR *)CmdLoadString(message_map[i].text);
+    if (message_map[i].kind == MESSAGE_OPERATION)
+    {
+        CmdPrint(message_map[i].stream, format, operation_name);
+        free(format);
+        return TRUE;
+    }
+
+    va_copy(copy, va_args);
+    length = _vscwprintf(format, copy);
+    va_end(copy);
+    text = length >= 0 ? malloc((length + 1) * sizeof(WCHAR)) : NULL;
+    if (text)
+    {
+        _vsnwprintf(text, length + 1, format, va_args);
+        text[length] = 0;
+        CmdWrite(message_map[i].stream, text);
+        free(text);
+    }
+    free(format);
+    return TRUE;
+}
+#endif
+
 void WINAPIV output_message(unsigned int id, ...)
 {
     WCHAR *fmt = NULL;
     int len;
     va_list va_args;
 
+#ifdef __LIBERNT__
+    BOOL mapped;
+
+    va_start(va_args, id);
+    mapped = output_mapped_message(id, va_args);
+    va_end(va_args);
+    if (mapped)
+        return;
+
+#endif
     if (!(len = LoadStringW(GetModuleHandleW(NULL), id, (WCHAR *)&fmt, 0)))
     {
         WINE_FIXME("LoadString failed with %ld\n", GetLastError());
@@ -121,6 +235,102 @@ void WINAPIV output_string(const WCHAR *fmt, ...)
     va_end(va_args);
 }
 
+#ifdef __LIBERNT__
+/* An answer is read one character at a time, a carriage return and line feed pair counting as one */
+static WCHAR answer_line[MAX_PATH];
+static DWORD answer_length, answer_next;
+static int answer_pending = -1;
+
+static int read_answer_byte(HANDLE input)
+{
+    BYTE byte;
+    DWORD count;
+    int value;
+
+    if (answer_pending >= 0)
+    {
+        value = answer_pending;
+        answer_pending = -1;
+        return value;
+    }
+    if (!ReadFile(input, &byte, 1, &count, NULL) || !count)
+        return -1;
+    return byte;
+}
+
+static WCHAR read_answer(void)
+{
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    WCHAR character;
+    DWORD mode;
+    CHAR byte;
+    int value;
+
+    if (GetConsoleMode(input, &mode))
+    {
+        if (answer_next >= answer_length)
+        {
+            answer_next = 0;
+            if (!ReadConsoleW(input, answer_line, ARRAY_SIZE(answer_line), &answer_length, NULL) || !answer_length)
+            {
+                answer_length = 0;
+                return WEOF;
+            }
+        }
+        character = answer_line[answer_next++];
+        if (character == '\r' && answer_next < answer_length && answer_line[answer_next] == '\n')
+            character = answer_line[answer_next++];
+        return character;
+    }
+
+    value = read_answer_byte(input);
+    if (value < 0)
+        return WEOF;
+    if (value == '\r')
+    {
+        answer_pending = read_answer_byte(input);
+        if (answer_pending == '\n')
+        {
+            answer_pending = -1;
+            return '\n';
+        }
+    }
+    byte = (CHAR)value;
+    if (!MultiByteToWideChar(GetConsoleCP() ? GetConsoleCP() : CP_OEMCP, 0, &byte, 1, &character, 1))
+        character = (WCHAR)value;
+    return character;
+}
+
+BOOL ask_confirm(unsigned int msgid, WCHAR *reg_info)
+{
+    HMODULE hmod;
+    WCHAR keys[4];
+    WCHAR defval[32];
+    WCHAR *str;
+    WCHAR answer;
+
+    hmod = GetModuleHandleW(NULL);
+    if (LoadStringW(hmod, STRING_LNT_CONFIRM_KEYS, keys, ARRAY_SIZE(keys)) != 2)
+        return FALSE;
+    LoadStringW(hmod, STRING_DEFAULT_VALUE, defval, ARRAY_SIZE(defval));
+
+    str = (reg_info && *reg_info) ? reg_info : defval;
+
+    while (1)
+    {
+        output_message(msgid, str);
+        answer = read_answer();
+        /* FIXME: the end of the input cancels the operation; Windows asks again for ever */
+        if (answer == WEOF)
+            return FALSE;
+        answer = towupper(answer);
+        if (answer == towupper(keys[0]))
+            return TRUE;
+        if (answer == towupper(keys[1]))
+            return FALSE;
+    }
+}
+#else
 /* ask_confirm() adapted from programs/cmd/builtins.c */
 BOOL ask_confirm(unsigned int msgid, WCHAR *reg_info)
 {
@@ -151,6 +361,7 @@ BOOL ask_confirm(unsigned int msgid, WCHAR *reg_info)
             return FALSE;
     }
 }
+#endif
 
 static inline BOOL path_rootname_cmp(const WCHAR *input_path, const WCHAR *rootkey_name)
 {
@@ -289,6 +500,9 @@ enum operations {
     REG_LOAD,
     REG_QUERY,
     REG_UNLOAD,
+#ifdef __LIBERNT__
+    REG_COMPARE,
+#endif
     REG_INVALID
 };
 
@@ -299,6 +513,9 @@ static enum operations get_operation(const WCHAR *str, int *op_help)
     static const struct op_info op_array[] =
     {
         { L"add",     REG_ADD,     STRING_ADD_USAGE },
+#ifdef __LIBERNT__
+        { L"compare", REG_COMPARE, STRING_LNT_COMPARE_USAGE },
+#endif
         { L"copy",    REG_COPY,    STRING_COPY_USAGE },
         { L"delete",  REG_DELETE,  STRING_DELETE_USAGE },
         { L"export",  REG_EXPORT,  STRING_EXPORT_USAGE },
@@ -350,6 +567,10 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
     }
     else if (argc == 2) /* Valid operation, no arguments supplied */
         goto invalid;
+#ifdef __LIBERNT__
+    lstrcpynW(operation_name, argvW[1], ARRAY_SIZE(operation_name));
+    wcsupr(operation_name);
+#endif
 
     if (is_help_switch(argvW[2]))
     {
@@ -364,6 +585,11 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
     if (op == REG_ADD)
         return reg_add(argc, argvW);
 
+#ifdef __LIBERNT__
+    if (op == REG_COMPARE)
+        return reg_compare(argc, argvW);
+
+#endif
     if (op == REG_COPY)
         return reg_copy(argc, argvW);
 

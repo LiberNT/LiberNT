@@ -79,7 +79,8 @@ AutomaticTimestampFieldsForAttribute(
     {
         return DataChanged
             ? (NTFS_BASIC_INFO_LAST_WRITE_TIME |
-               NTFS_BASIC_INFO_CHANGE_TIME)
+               NTFS_BASIC_INFO_CHANGE_TIME |
+               NTFS_BASIC_INFO_FILE_ATTRIBUTES)
             : NTFS_BASIC_INFO_CHANGE_TIME;
     }
     if (Type == TypeEA ||
@@ -1290,7 +1291,7 @@ Publish:
     {
         Standard->SecurityId = 0;
     }
-    Status = PrepareAutomaticTimestamps(NTFS_BASIC_INFO_CHANGE_TIME, NULL);
+    Status = PrepareAutomaticTimestamps(SecurityChangeFields(), NULL);
     if (!NT_SUCCESS(Status))
         goto Restore;
     if (MappingUpdate)
@@ -1575,7 +1576,7 @@ FileRecord::CreateNamedDataStream(
         Status = PrepareAutomaticTimestamps(
             NTFS_BASIC_INFO_CHANGE_TIME |
                 (RequestedLength != 0
-                 ? NTFS_BASIC_INFO_LAST_WRITE_TIME
+                 ? (NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES)
                  : 0),
             NULL);
         if (NT_SUCCESS(Status))
@@ -1728,7 +1729,7 @@ FileRecord::CreateNamedDataStreamInExtension(
         Extension,
         NTFS_BASIC_INFO_CHANGE_TIME |
             (RequestedLength != 0
-             ? NTFS_BASIC_INFO_LAST_WRITE_TIME
+             ? (NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES)
              : 0),
         RequestedLength == 0,
         &OwnerReferenced);
@@ -1761,115 +1762,6 @@ Rollback:
     delete Extension;
     if (NT_SUCCESS(Status))
         Status = CleanupStatus;
-    return Status;
-}
-
-NTSTATUS
-FileRecord::DeleteNamedDataStream(_In_ PWSTR StreamName)
-{
-    PAttribute StandardAttribute;
-    PAttribute TargetAttribute;
-    PStandardInformationEx Standard;
-    PDataRun OldRuns = NULL;
-    PDataRun* Link;
-    PUCHAR RecordBackup;
-    NTSTATUS Status;
-
-    if (!StreamName || StreamName[0] == 0 ||
-        !Header || !Data || !DiskVolume)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-    if (DiskVolume->IsReadOnly)
-        return STATUS_ACCESS_DENIED;
-    if (Header->BaseFileRecord != 0)
-        return STATUS_NOT_IMPLEMENTED;
-
-    TargetAttribute = GetAttribute(TypeData, StreamName);
-    if (!TargetAttribute)
-        return STATUS_NOT_FOUND;
-    if (FindAttributeInRecord(TypeAttributeList,
-                              NULL,
-                              NULL) ||
-        GetAttributeOwner(TargetAttribute) != this)
-    {
-        return STATUS_NOT_IMPLEMENTED;
-    }
-    if (TargetAttribute->IsNonResident)
-    {
-        if (TargetAttribute->NonResident.FirstVCN != 0)
-            return STATUS_NOT_IMPLEMENTED;
-        if (TargetAttribute->NonResident.AllocatedSize != 0)
-        {
-            OldRuns = FindNonResidentData(TargetAttribute);
-            if (!OldRuns)
-                return STATUS_FILE_CORRUPT_ERROR;
-            Link = &OldRuns;
-            while (*Link)
-            {
-                PDataRun Run = *Link;
-
-                if (Run->IsSparse)
-                {
-                    *Link = Run->NextRun;
-                    delete Run;
-                }
-                else
-                {
-                    Link = &Run->NextRun;
-                }
-            }
-        }
-    }
-
-    RecordBackup =
-        NtfsAcquireRecordScratch(DiskVolume, RecordBufferSize);
-    if (!RecordBackup)
-    {
-        FreeDataRun(OldRuns);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    RtlCopyMemory(RecordBackup,
-                  Data,
-                  RecordBufferSize);
-
-    Status = RemoveAttributeRecord(TargetAttribute);
-    if (NT_SUCCESS(Status))
-    {
-        Status = GetStandardInformationForUpdate(
-            &StandardAttribute,
-            &Standard);
-    }
-    if (NT_SUCCESS(Status))
-    {
-        UNREFERENCED_PARAMETER(StandardAttribute);
-        Standard->FilePermissions =
-            (Standard->FilePermissions & ~(ULONG)FILE_PERM_NORMAL) | FILE_PERM_ARCHIVE;
-        Status = PrepareAutomaticTimestamps(
-            NTFS_BASIC_INFO_CHANGE_TIME,
-            NULL);
-    }
-    if (NT_SUCCESS(Status))
-    {
-        Status =
-            DiskVolume->MFT->WriteFileRecordToMFT(
-                this);
-    }
-    if (!NT_SUCCESS(Status))
-    {
-        RtlCopyMemory(Data,
-                      RecordBackup,
-                      RecordBufferSize);
-        Header =
-            reinterpret_cast<PFileRecordHeader>(Data);
-        ClearDataRunCache();
-    }
-    else if (OldRuns)
-    {
-        Status = DiskVolume->ReleaseClusters(OldRuns);
-    }
-    FreeDataRun(OldRuns);
-    NtfsReleaseRecordScratch(DiskVolume, RecordBackup, RecordBufferSize);
     return Status;
 }
 
@@ -4106,7 +3998,8 @@ FileRecord::SetZeroData(
 
         Status = PrepareAutomaticTimestamps(
             NTFS_BASIC_INFO_LAST_WRITE_TIME |
-            NTFS_BASIC_INFO_CHANGE_TIME,
+            NTFS_BASIC_INFO_CHANGE_TIME |
+            NTFS_BASIC_INFO_FILE_ATTRIBUTES,
             NULL);
         if (NT_SUCCESS(Status))
         {
@@ -4387,7 +4280,8 @@ FileRecord::SetZeroData(
 
     Status = PrepareAutomaticTimestamps(
         NTFS_BASIC_INFO_LAST_WRITE_TIME |
-        NTFS_BASIC_INFO_CHANGE_TIME,
+        NTFS_BASIC_INFO_CHANGE_TIME |
+        NTFS_BASIC_INFO_FILE_ATTRIBUTES,
         NULL);
     if (!NT_SUCCESS(Status))
         goto Restore;

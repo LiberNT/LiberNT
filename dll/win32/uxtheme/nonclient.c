@@ -846,10 +846,14 @@ ThemeGetButtonState(DWORD htCurrect, DWORD htHot, DWORD htDown, BOOL Active)
     return (Active ? BUTTON_NORMAL : BUTTON_INACTIVE);
 }
 
-static BOOL
+BOOL
 ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
 {
     PWND_DATA pwndData;
+    LONG ClientTop = wi->rcClient.top - wi->rcWindow.top;
+    ULONG_PTR ExtendTop = 0;
+    BOOL OwnCaption = !(wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP) && !(wi->dwStyle & WS_MINIMIZE) &&
+                      ClientTop <= (LONG)wi->cyWindowBorders;
 
     if (!g_bThemeHooksActive || !UXTHEME_IsAppThemed() ||
         !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT) ||
@@ -858,6 +862,12 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
     if ((wi->dwStyle & WS_CHILD) ||
         (wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return FALSE;
+    if (OwnCaption)
+    {
+        ExtendTop = (ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND);
+        if (ExtendTop <= 1 || !GetPropW(hWnd, DWM_PROP_FRAME_ALPHA))
+            return FALSE;
+    }
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
         return FALSE;
@@ -866,15 +876,10 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
         INT btnHeight = GetSystemMetrics(wi->dwExStyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION);
         ThemeCalculateCaptionButtonsPosEx((WINDOWINFO *)wi, hWnd, NULL, btnHeight);
     }
-    return !IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]);
-}
-
-static BOOL
-ThemeHasCustomCaptionInset(HWND hWnd, const WINDOWINFO *wi)
-{
-    return !(wi->dwStyle & WS_MINIMIZE) &&
-           wi->rcClient.top - wi->rcWindow.top <= (LONG)wi->cyWindowBorders &&
-           !ThemeDwmHasCaptionButtons(hWnd, wi);
+    if (IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]))
+        return FALSE;
+    return !OwnCaption ||
+           (LONGLONG)ClientTop + (LONGLONG)(ExtendTop - 1) >= (LONGLONG)pwndData->rcCaptionButtons[CLOSEBUTTON].bottom;
 }
 
 static VOID
@@ -993,6 +998,8 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
     UINT Dpi = 96;
 
     if (!hDC || !prc || Button >= DWM_CAPTION_BUTTONS)
+        return FALSE;
+    if (!Dark && UXTHEME_WidgetStyleIsDark())
         return FALSE;
 
     if (State & DWM_CAPTION_STATE_DISABLED(Button))
@@ -1140,7 +1147,8 @@ ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
     if (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi))
     {
         ThemeDwmPublishCaptionButtons(pcontext->hWnd, &pcontext->wi, htHot, htDown);
-        return;
+        if (UXTHEME_IsDwmComposing())
+            return;
     }
 
     OffsetRect(&rcCurrent, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
@@ -1464,7 +1472,8 @@ ThemePaintWindow(PDRAW_CONTEXT pcontext, RECT* prcCurrent, BOOL bDoDoubleBufferi
     {
         if (!(pcontext->wi.dwStyle & WS_CHILD) &&
             (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi) ||
-             GetPropW(pcontext->hWnd, DWM_PROP_THEMED_FRAME) != NULL))
+             GetPropW(pcontext->hWnd, DWM_PROP_THEMED_FRAME) != NULL) &&
+            UXTHEME_IsDwmComposing())
         {
             /* DWM GPU is the sole renderer of top-level window frames and captions.
              * Only advance prcCurrent so menu bar and scrollbars paint accurately. */

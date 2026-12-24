@@ -40,18 +40,20 @@ FwArchDebugPutChar(
     return FALSE;
 }
 
+BOOLEAN
+FwArchHasDirectSerial(VOID)
+{
+    return FALSE;
+}
+
 static
 BOOLEAN
 FwArmWritable(
     _In_ ULONG_PTR Address)
 {
-    ULONG Low, High;
-
     _MoveToCoprocessor((unsigned int)Address, 15, 0, 7, 8, 1);
     __isb(_ARM_BARRIER_SY);
-    __asm__ __volatile__("mrrc p15, 0, %0, %1, c7" : "=r"(Low), "=r"(High));
-    UNREFERENCED_PARAMETER(High);
-    return (Low & 1) == 0;
+    return (_MoveFromCoprocessor(15, 0, 7, 4, 0) & 1) == 0;
 }
 
 BOOLEAN

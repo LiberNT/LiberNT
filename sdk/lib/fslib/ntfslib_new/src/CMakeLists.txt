@@ -11,6 +11,7 @@ target_sources(ntfslib_new PRIVATE
     capi/mft.cpp
     capi/volume.cpp
     filerecord/attributes/addattr.cpp
+    filerecord/attributes/attributelist.cpp
     filerecord/attributes/findattr.cpp
     filerecord/read/allocation.cpp
     filerecord/read/compression.cpp
@@ -28,6 +29,7 @@ target_sources(ntfslib_new PRIVATE
     filerecord/write/move.cpp
     filerecord/write/objectid.cpp
     filerecord/write/reparse.cpp
+    filerecord/write/streamdelete.cpp
     filerecord/write/streamrename.cpp
     filerecord/filerecord.cpp
     filerecord/fixup.cpp

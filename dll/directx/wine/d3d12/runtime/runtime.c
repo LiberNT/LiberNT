@@ -30,6 +30,20 @@ void d3d12_runtime_init(struct d3d12_runtime *runtime, const struct d3d12_runtim
     runtime->sample_positions_tier = D3D12_PROGRAMMABLE_SAMPLE_POSITIONS_TIER_NOT_SUPPORTED;
 }
 
+void d3d12_runtime_set_formats(struct d3d12_runtime *runtime, const struct d3d12_runtime_formats *formats)
+{
+    assert(formats);
+    WritePointerRelease((void *volatile *)&runtime->formats, (void *)formats);
+}
+
+const struct d3d12_runtime_formats *d3d12_runtime_formats(const struct d3d12_runtime *runtime)
+{
+    const struct d3d12_runtime_formats *formats = ReadPointerAcquire((void *volatile *)&runtime->formats);
+
+    assert(formats);
+    return formats;
+}
+
 BOOL d3d12_runtime_valid_node_mask(const struct d3d12_runtime *runtime, UINT mask)
 {
     return !(mask & (mask - 1)) && mask < 1u << runtime->node_count;
@@ -49,6 +63,11 @@ void d3d12_runtime_remove_device(const struct d3d12_runtime *runtime, HRESULT re
 {
     assert(FAILED(reason));
     InterlockedCompareExchange((LONG volatile *)runtime->removed_reason, reason, S_OK);
+}
+
+BOOL d3d12_runtime_device_removed(const struct d3d12_runtime *runtime)
+{
+    return FAILED(ReadAcquire((LONG volatile *)runtime->removed_reason));
 }
 
 HRESULT d3d12_runtime_feature_levels(D3D12_FEATURE_DATA_FEATURE_LEVELS *data, D3D_FEATURE_LEVEL device_level)

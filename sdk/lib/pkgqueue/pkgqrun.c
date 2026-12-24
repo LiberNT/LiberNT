@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT package queue
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Download thread and install loop driven by the queue scheduler
+ * PURPOSE:     Download threads and install loop driven by the queue scheduler
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -19,6 +19,7 @@ struct _PKGQ_QUEUE
     PULONG Ready;
     PDWORD Results;
     PULONG Flags;
+    PULONG Requires;
 };
 
 static VOID
@@ -67,8 +68,9 @@ PkgqCreate(
     Queue->Ready = HeapAlloc(GetProcessHeap(), 0, Slots * sizeof(*Queue->Ready));
     Queue->Results = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Slots * sizeof(*Queue->Results));
     Queue->Flags = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Slots * sizeof(*Queue->Flags));
+    Queue->Requires = HeapAlloc(GetProcessHeap(), 0, Slots * sizeof(*Queue->Requires));
     Queue->Wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!Queue->States || !Queue->Ready || !Queue->Results || !Queue->Flags || !Queue->Wake)
+    if (!Queue->States || !Queue->Ready || !Queue->Results || !Queue->Flags || !Queue->Requires || !Queue->Wake)
     {
         if (Queue->Wake)
             CloseHandle(Queue->Wake);
@@ -76,6 +78,7 @@ PkgqCreate(
         HeapFree(GetProcessHeap(), 0, Queue->Ready);
         HeapFree(GetProcessHeap(), 0, Queue->Results);
         HeapFree(GetProcessHeap(), 0, Queue->Flags);
+        HeapFree(GetProcessHeap(), 0, Queue->Requires);
         HeapFree(GetProcessHeap(), 0, Queue);
         return NULL;
     }
@@ -83,7 +86,7 @@ PkgqCreate(
         CopyMemory(Queue->Flags, Flags, Count * sizeof(*Flags));
     InitializeCriticalSection(&Queue->Lock);
     Queue->Callbacks = *Callbacks;
-    PkgqCoreInit(&Queue->Core, Count, Queue->Flags, Queue->States, Queue->Ready);
+    PkgqCoreInit(&Queue->Core, Count, Queue->Flags, Queue->States, Queue->Ready, Queue->Requires);
     return Queue;
 }
 
@@ -97,11 +100,12 @@ PkgqDownloadThread(
     {
         ULONG Index;
         BOOLEAN Started;
-        PKGQ_STATE State;
+        PKGQ_STATE Reported, State;
         DWORD Result;
 
         EnterCriticalSection(&Queue->Lock);
         Started = PkgqCoreNextDownload(&Queue->Core, &Index);
+        assert(Started || Queue->Core.Cancelled || Queue->Core.NextDownload == Queue->Core.Count);
         LeaveCriticalSection(&Queue->Lock);
         if (!Started)
             break;
@@ -109,35 +113,61 @@ PkgqDownloadThread(
         PkgqNotify(Queue, Index, PkgqDownloading, 0, ERROR_SUCCESS);
         Result = Queue->Callbacks.Download(Queue->Callbacks.Context, Queue, Index);
 
+        /* Reported before the scheduler can hand the item to the install loop, which reports PkgqInstalling */
+        Reported = Result == ERROR_SUCCESS ? PkgqDownloaded : PkgqFailed;
+        PkgqNotify(Queue, Index, Reported, Result == ERROR_SUCCESS ? 100 : (ULONG)-1, Result);
+
         EnterCriticalSection(&Queue->Lock);
+        assert(Queue->States[Index] == PkgqDownloading);
         Queue->Results[Index] = Result;
         PkgqCoreDownloadDone(&Queue->Core, Index, Result == ERROR_SUCCESS);
         State = Queue->States[Index];
-        assert(State != PkgqDownloading);
+        assert(State == Reported || (State == PkgqCancelled && Reported == PkgqDownloaded));
         LeaveCriticalSection(&Queue->Lock);
 
-        PkgqNotify(Queue, Index, State, Result == ERROR_SUCCESS ? 100 : (ULONG)-1, Result);
+        if (State != Reported)
+            PkgqNotify(Queue, Index, State, (ULONG)-1, ERROR_CANCELLED);
         SetEvent(Queue->Wake);
     }
     SetEvent(Queue->Wake);
     return 0;
 }
 
+BOOLEAN
+PkgqRequire(
+    _Inout_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index,
+    _In_ ULONG Required)
+{
+    BOOLEAN Added;
+
+    assert(Queue != NULL);
+    EnterCriticalSection(&Queue->Lock);
+    Added = PkgqCoreRequire(&Queue->Core, Index, Required);
+    LeaveCriticalSection(&Queue->Lock);
+    return Added;
+}
+
 DWORD
 PkgqRun(
     _Inout_ PPKGQ_QUEUE Queue)
 {
-    HANDLE Thread;
+    HANDLE Threads[PKGQ_DOWNLOAD_SLOTS];
+    ULONG ThreadCount, Index;
 
     assert(Queue != NULL);
 
-    Thread = CreateThread(NULL, 0, PkgqDownloadThread, Queue, 0, NULL);
-    if (!Thread)
+    for (ThreadCount = 0; ThreadCount < PKGQ_DOWNLOAD_SLOTS; ThreadCount++)
+    {
+        Threads[ThreadCount] = CreateThread(NULL, 0, PkgqDownloadThread, Queue, 0, NULL);
+        if (!Threads[ThreadCount])
+            break;
+    }
+    if (ThreadCount == 0)
         return GetLastError();
 
     for (;;)
     {
-        ULONG Index;
         BOOLEAN Started, Finished;
         DWORD Result;
 
@@ -164,8 +194,9 @@ PkgqRun(
         PkgqNotify(Queue, Index, Result == ERROR_SUCCESS ? PkgqInstalled : PkgqFailed, (ULONG)-1, Result);
     }
 
-    WaitForSingleObject(Thread, INFINITE);
-    CloseHandle(Thread);
+    WaitForMultipleObjects(ThreadCount, Threads, TRUE, INFINITE);
+    for (Index = 0; Index < ThreadCount; Index++)
+        CloseHandle(Threads[Index]);
     return ERROR_SUCCESS;
 }
 
@@ -252,5 +283,6 @@ PkgqDestroy(
     HeapFree(GetProcessHeap(), 0, Queue->Ready);
     HeapFree(GetProcessHeap(), 0, Queue->Results);
     HeapFree(GetProcessHeap(), 0, Queue->Flags);
+    HeapFree(GetProcessHeap(), 0, Queue->Requires);
     HeapFree(GetProcessHeap(), 0, Queue);
 }
