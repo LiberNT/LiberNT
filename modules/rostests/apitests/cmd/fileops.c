@@ -576,3 +576,24 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(echocmd)
+{
+    if (!SetupDirs("e"))
+        return;
+
+    CheckCmd("echo", NULL, "ECHO is on.\r\n", "", 0);
+    CheckCmd("echo  ", NULL, "ECHO is on.\r\n", "", 0);
+    CheckCmd("echo off&echo", NULL, "ECHO is off.\r\n", "", 0);
+    CheckCmd("echo off&echo on&echo", NULL, "ECHO is on.\r\n", "", 0);
+    CheckCmd("echo  text  ", NULL, " text  \r\n", "", 0);
+    CheckCmd("echo \"off\"", NULL, "\"off\"\r\n", "", 0);
+    CheckCmd("echo abc /?", NULL, "abc /?\r\n", "", 0);
+    CheckCmd("echo \"/?\"", NULL, "\"/?\"\r\n", "", 0);
+    CheckCmd("echo /x", NULL, "/x\r\n", "", 0);
+    CheckCmd("echo.", NULL, "\r\n", "", 0);
+    CheckCmd("echo:word", NULL, "word\r\n", "", 0);
+    CheckCmd("echo(on", NULL, "on\r\n", "", 0);
+
+    CleanupDirs();
+}
