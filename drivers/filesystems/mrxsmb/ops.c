@@ -221,6 +221,8 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
     if (SrvOpen == NULL || Fcb == NULL || SrvOpen->pAlreadyPrefixedName == NULL ||
         SrvOpen->Context == NULL)
         return STATUS_INVALID_PARAMETER;
+    if (BooleanFlagOn(RxContext->CurrentIrpSp->Flags, SL_OPEN_PAGING_FILE))
+        return STATUS_NOT_IMPLEMENTED;
     /* the NT parameters, 1:1 */
     RtlZeroMemory(&Create, sizeof(Create));
     Create.DesiredAccess = Params->DesiredAccess;
@@ -232,11 +234,8 @@ MrxsmbCreate(PRX_CONTEXT RxContext)
     Create.AllocationSize = Params->AllocationSize;
     Create.EaLength = RxContext->Create.EaLength;
     Create.EaErrorOffset = 0;
-    Create.Drive = 0;
+    Create.Drive = MrxsmbGetDrive(Prefix);
     Create.Reserved = 0;
-    /* \;X:<logon>\server\share came through a letter, \;:<session>\server\share by its network name */
-    if (Prefix->Length > 4 * sizeof(WCHAR) && Prefix->Buffer[1] == L';' && Prefix->Buffer[3] == L':')
-        Create.Drive = RtlUpcaseUnicodeChar(Prefix->Buffer[2]);
 
     if (!MrxsmbBeginOpenUpcall(&Request, SrvOpen, SMB2_OP_CREATE, &Create, sizeof(Create), FALSE))
         return STATUS_CONNECTION_DISCONNECTED;

@@ -113,6 +113,25 @@ static VOID CheckCancel(PCSTR Name, ULONG Expected, NTSTATUS (NTAPI *Routine)(PR
         HOST_CHECK(IsListEmpty(&Channel->Queue) && IsListEmpty(&Channel->InFlight) && Channel->QueuedCount == 0);
         Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
     }
+
+    /* the system must not page to a server */
+    if (Expected == SMB2_OP_CREATE)
+    {
+        RtlZeroMemory(&Context, sizeof(Context));
+        Smb2ChannelInitialize(Channel);
+        Context.CurrentIrp = &Irp;
+        Context.CurrentIrpSp = &Stack;
+        Context.RxDeviceObject = &Device.Rdbss;
+        Context.pRelevantSrvOpen = &SrvOpen;
+        Context.pFcb = &Fcb;
+        Stack.Flags = SL_OPEN_PAGING_FILE;
+        Fetched = FALSE;
+        Status = Routine(&Context);
+        Stack.Flags = 0;
+        HOST_CHECK_MSG(Status == STATUS_NOT_IMPLEMENTED, "a paging file: 0x%08X", (unsigned)Status);
+        HOST_CHECK_MSG(Context.MRxCancelRoutine == NULL, "the engine was asked");
+        Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
+    }
 }
 
 static NTSTATUS NTAPI QueryVolume(PRX_CONTEXT RxContext)
