@@ -154,6 +154,10 @@ DecodeText(_In_reads_bytes_(Size) const CHAR *Bytes, _In_ DWORD Size)
     if (!Text)
         return NULL;
 
+    Terminator = memchr(Bytes, 0x1a, Size);
+    if (Terminator)
+        End = Terminator;
+
     while (Bytes < End)
     {
         LineEnd = memchr(Bytes, '\n', End - Bytes);
