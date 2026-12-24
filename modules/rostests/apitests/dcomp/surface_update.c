@@ -183,7 +183,7 @@ static void Test_Resize(void *Surface)
 {
     const void *const *(WINAPI *pGetFunctionTableById)(ULONG, ULONG *, ULONG *);
     HMODULE Module = LoadLibraryW(L"Microsoft.Internal.FrameworkUdk.System.dll");
-    HRESULT (__cdecl *pResize)(void *, UINT, UINT);
+    HRESULT (WINAPI *pResize)(void *, UINT, UINT);
     ULONG Size, Version;
     HRESULT hr;
 

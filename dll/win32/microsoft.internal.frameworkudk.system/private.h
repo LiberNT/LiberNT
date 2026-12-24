@@ -7,10 +7,10 @@
 
 #pragma once
 
-HRESULT __cdecl DxPrivates_WarpPalCreateExtensionFactory(IUnknown *Device, void **Factory);
-HRESULT __cdecl DxPrivates_WarpPalGetDeviceCaps(INT Capability, INT *Value);
-HRESULT __cdecl DxPrivates_PartnerDeviceFromDevice(IUnknown *Device, void **Partner);
-HRESULT __cdecl InputPrivates_InputSite_GetForInputSink(HANDLE Sink, IUnknown **Site);
-HRESULT __cdecl InputPrivates_GetActivationConfiguration(IUnknown *Site, void **Configuration);
-HRESULT __cdecl TextInput_SetTextPrediction(HWND Window, INT Enabled);
-HRESULT __cdecl TextInput_SetKeyboardSkin(INT Skin, HWND Window);
+HRESULT WINAPI DxPrivates_WarpPalCreateExtensionFactory(IUnknown *Device, void **Factory);
+HRESULT WINAPI DxPrivates_WarpPalGetDeviceCaps(INT Capability, INT *Value);
+HRESULT WINAPI DxPrivates_PartnerDeviceFromDevice(IUnknown *Device, void **Partner);
+HRESULT WINAPI InputPrivates_InputSite_GetForInputSink(HANDLE Sink, IUnknown **Site);
+HRESULT WINAPI InputPrivates_GetActivationConfiguration(IUnknown *Site, void **Configuration);
+HRESULT WINAPI TextInput_SetTextPrediction(HWND Window);
+HRESULT WINAPI TextInput_SetKeyboardSkin(INT Skin, HWND Window);

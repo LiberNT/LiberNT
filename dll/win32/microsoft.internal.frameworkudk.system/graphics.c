@@ -298,14 +298,14 @@ static const void * const FactoryTable[] =
     Factory_CreateExtension
 };
 
-HRESULT __cdecl
+HRESULT WINAPI
 DxPrivates_WarpPalCreateExtensionFactory(IUnknown *Device, void **Factory)
 {
     return CreateDeviceObject(Device, FactoryTable, NULL, Factory);
 }
 
 /* TODO: only capability 0 is known */
-HRESULT __cdecl
+HRESULT WINAPI
 DxPrivates_WarpPalGetDeviceCaps(INT Capability, INT *Value)
 {
     if (Capability != 0)
@@ -418,7 +418,7 @@ static const void * const PartnerTable[] =
     Partner_GetGuardRect
 };
 
-HRESULT __cdecl
+HRESULT WINAPI
 DxPrivates_PartnerDeviceFromDevice(IUnknown *Device, void **Partner)
 {
     return CreateDeviceObject(Device, PartnerTable, NULL, Partner);
