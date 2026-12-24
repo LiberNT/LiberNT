@@ -47,7 +47,7 @@ ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
     Header->Count = 1;
     Header->ChromeRequest = ReadPending ? READ_REQUEST : 0;
     Header->ChromeWindow = READ_WINDOW;
-    Header->ChromeClient = TRUE;
+    Header->ChromeContent = DWM_READ_CLIENT;
     Window = (PDWM_WIN)((BYTE *)Header + DWM_WINARRAY_BASE);
     memset(Window, 0, sizeof(*Window));
     Window->WindowHandle = READ_WINDOW;
@@ -56,10 +56,10 @@ ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
     return STATUS_SUCCESS;
 }
 
-BOOL DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, BOOL ReadClient, LONG OriginX, LONG OriginY)
+BOOL DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY)
 {
     HOST_CHECK(Window != NULL && Window->WindowHandle == READ_WINDOW);
-    HOST_CHECK(Request == READ_REQUEST && ReadClient);
+    HOST_CHECK(Request == READ_REQUEST && Content == DWM_READ_CLIENT);
     if (Reads++ < LateReads)
         return FALSE;
     ReadPending = FALSE;

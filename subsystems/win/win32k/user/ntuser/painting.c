@@ -1336,6 +1336,28 @@ IntGetPaintMessage(
    return TRUE;
 }
 
+/* The copy goes through a bitmap, so a scaled or mirrored target gets the same picture */
+static BOOL
+IntPrintWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc)
+{
+    HDC hdcMem = NtGdiCreateCompatibleDC(hdcSrc);
+    HBITMAP hbmMem = NtGdiCreateCompatibleBitmap(hdcSrc, cx, cy), hbmOld;
+    BOOL Ret = FALSE;
+
+    if (hdcMem != NULL && hbmMem != NULL)
+    {
+        hbmOld = NtGdiSelectBitmap(hdcMem, hbmMem);
+        Ret = IntGdiCopyWindowContent(hdcMem, cx, cy, hdcSrc, xSrc, ySrc) &&
+              NtGdiBitBlt(hdcDest, 0, 0, cx, cy, hdcMem, 0, 0, SRCCOPY, CLR_INVALID, 0);
+        NtGdiSelectBitmap(hdcMem, hbmOld);
+    }
+    if (hbmMem != NULL)
+        GreDeleteObject(hbmMem);
+    if (hdcMem != NULL)
+        IntGdiDeleteDC(hdcMem, FALSE);
+    return Ret;
+}
+
 BOOL
 FASTCALL
 co_IntPrintWindow(
@@ -1348,7 +1370,7 @@ co_IntPrintWindow(
     INT cx, cy, xSrc, ySrc;
     BOOL Ret = FALSE;
     BOOL Redirected = FALSE;
-    BOOL Layered;
+    BOOL Layered, Bare;
     USER_REFERENCE_ENTRY RootRef;
 
     ASSERT(UserIsEnteredExclusive());
@@ -1370,7 +1392,6 @@ co_IntPrintWindow(
        ySrc = 0;
     }
 
-    /* TODO: PW_RENDERFULLCONTENT does not capture DirectComposition or flip-model swap chain content */
     pwndRoot = UserGetAncestor(pwnd, GA_ROOT);
     Layered = pwndRoot != NULL && IntIsUpdateLayeredWindow(pwndRoot);
 
@@ -1409,10 +1430,14 @@ co_IntPrintWindow(
     }
     else
     {
+        Bare = pwndRoot != NULL && IntCompositionIsEnabled() && IntCompositionHasNoRedirectionBitmap(pwndRoot);
         hdcSrc = UserGetDCEx(pwnd, NULL, DCX_CACHE | DCX_WINDOW);
         if (hdcSrc != NULL)
         {
-            Ret = NtGdiBitBlt(hdcBlt, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY, CLR_INVALID, 0);
+            if ((nFlags & PW_RENDERFULLCONTENT) && IntCompositionIsEnabled())
+                Ret = IntPrintWindowContent(hdcBlt, cx, cy, hdcSrc, xSrc, ySrc);
+            if (!Ret)
+                Ret = Bare || NtGdiBitBlt(hdcBlt, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY, CLR_INVALID, 0);
             UserReleaseDC(pwnd, hdcSrc, FALSE);
         }
     }
