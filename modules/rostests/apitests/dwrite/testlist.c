@@ -11,6 +11,7 @@ extern void func_FontListOrder(void);
 extern void func_FontNameLength(void);
 extern void func_FontSetMatchingFonts(void);
 extern void func_GlyphJustification(void);
+extern void func_GlyphRunGdiClearType(void);
 extern void func_GlyphRunSizes(void);
 extern void func_HasVariations(void);
 extern void func_LocaleLength(void);
@@ -30,6 +31,7 @@ const struct test winetest_testlist[] =
     { "FontNameLength", func_FontNameLength },
     { "FontSetMatchingFonts", func_FontSetMatchingFonts },
     { "GlyphJustification", func_GlyphJustification },
+    { "GlyphRunGdiClearType", func_GlyphRunGdiClearType },
     { "GlyphRunSizes", func_GlyphRunSizes },
     { "HasVariations", func_HasVariations },
     { "LocaleLength", func_LocaleLength },

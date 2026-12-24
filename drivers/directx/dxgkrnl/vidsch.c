@@ -733,6 +733,29 @@ VidSchDumpEngineDiagnostics(
     }
 }
 
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+static BOOLEAN
+VidSchpPacketAbortedByReset(
+    _In_ PVIDSCH_DMA_PACKET Packet)
+{
+    PVIDSCH_ENGINE Engine = Packet->OwnerEngine;
+    PDXGKRNL_ADAPTER Adapter;
+    ULONG CompletedFence;
+    ULONG TerminalFence;
+    ULONG Node;
+
+    if (Engine == NULL || (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0)
+        return FALSE;
+    Adapter = Engine->Adapter;
+    Node = Engine->SchedulerOrdinal;
+    ASSERT(Adapter != NULL);
+    ASSERT(Node < DXGK_MAX_TRACKED_NODES);
+    TerminalFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastTerminalFenceId[Node], 0, 0);
+    CompletedFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastCompletedFenceId[Node], 0, 0);
+    return VidSchPolicyFenceAbortedByReset(Packet->SubmissionFenceId, CompletedFence, TerminalFence);
+}
+#endif
+
 /* Drains retirement records and finalizes each packet exactly once.  Returns
  * how many packets reached a terminal state. */
 static ULONG
@@ -793,6 +816,18 @@ VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
                 Faulted = TRUE;
                 FaultStatus =
                     VidSchpDeviceWorkFailStatus(Packet->Device);
+            }
+            if (!Faulted &&
+                Records[Index].Reason == Dxgmms2RetireCompleted &&
+                VidSchpPacketAbortedByReset(Packet))
+            {
+                Faulted = TRUE;
+                FaultStatus = STATUS_DEVICE_REMOVED;
+                if (Packet->Device != NULL &&
+                    DxgkDeviceSetDmaFaultExecutionState(Packet->Device))
+                {
+                    InterlockedExchange(&Packet->CancelFaultedDevicePackets, 1);
+                }
             }
             if (Faulted)
             {
@@ -1940,7 +1975,7 @@ VidSchCancelDevicePackets(
     ASSERT(Device != NULL);
     ASSERT(Device->Adapter == Adapter);
     ASSERT(!NT_SUCCESS(CompletionStatus));
-    ASSERT(VidSchpDeviceWorkMustFail(Device));
+    ASSERT(InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE);
     if (VidSchpAcquireCall(Adapter))
     {
         VidSchpCancelOwnerPacketsActive(Adapter, Device, CompletionStatus);

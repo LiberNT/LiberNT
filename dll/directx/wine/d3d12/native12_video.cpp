@@ -200,6 +200,8 @@ bool Native12Device::EnsureVideo()
                         sizeof(video_areas))))
                     memset(&video_areas, 0, sizeof(video_areas));
             }
+            /* The feature changes what the driver answers about formats. */
+            FillFormatSupport(&video_formats);
         }
         TRACE("Video feature version %u, hr %#lx.\n", video_version, hr);
     }

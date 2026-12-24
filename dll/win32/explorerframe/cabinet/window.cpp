@@ -742,6 +742,7 @@ CCabinetWindow::ExtendFrame()
         margins.cyTopHeight = AddressBottom();
     }
 
+    SetPropW(m_hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
 }
 

@@ -47,3 +47,10 @@ add_executable(tcpip_route_create route-create.c "${route}.router" "${route}.inf
 target_include_directories(tcpip_route_create PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_features(tcpip_route_create PRIVATE c_std_11)
 add_test(NAME tcpip.route_create COMMAND tcpip_route_create)
+
+set(destination "${CMAKE_CURRENT_BINARY_DIR}/loopback-destination.h")
+host_extract("${destination}" SOURCE "${tcpip}/ip/network/interface.c" FUNCTIONS IPv4AcceptDestination)
+add_executable(tcpip_loopback_destination loopback-destination.c "${destination}")
+target_include_directories(tcpip_loopback_destination PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_features(tcpip_loopback_destination PRIVATE c_std_11)
+add_test(NAME tcpip.loopback_destination COMMAND tcpip_loopback_destination)

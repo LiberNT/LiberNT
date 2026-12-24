@@ -57,6 +57,7 @@ DxgkpDisplayCommitVidPnCandidate(
 
 VOID DxgkpDisplayPublishInitialMode(PDXGKRNL_ADAPTER Adapter, BOOLEAN RequestedMode) { }
 VOID DxgkDisplayNotifyMonitorEvent(PDXGKRNL_ADAPTER Adapter) { }
+NTSTATUS DxgkPnpEnumerateStartedAdapter(PDXGKRNL_ADAPTER Adapter) { return STATUS_RETRY; }
 VOID DxgkDisplayPresentBootScreen(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkBeginAdapterRundown(PDXGKRNL_ADAPTER Adapter) { HOST_CHECK_MSG(FALSE, "a hot-plug pass gave the adapter up"); }
 

@@ -52,6 +52,12 @@ static HRESULT StatusToHresult(NTSTATUS status)
     return status >= 0 ? S_OK : HRESULT_FROM_NT(status);
 }
 
+/* TODO: a frame dropped before the compositor runs is not shown once it starts */
+static HRESULT PublicationToHresult(NTSTATUS status)
+{
+    return status == STATUS_NOT_FOUND || status == STATUS_DEVICE_NOT_READY ? S_OK : StatusToHresult(status);
+}
+
 /* Named objects live in the session's BaseNamedObjects directory, as kernel32's do. */
 static void NativeSharedObjectAttributes(OBJECT_ATTRIBUTES *object, UNICODE_STRING *string,
         const SECURITY_ATTRIBUTES *attributes, const WCHAR *name)
@@ -475,7 +481,8 @@ public:
     void SetResourcePriority(const D3D10DDI_HRESOURCE &resource, UINT priority);
     HRESULT STDMETHODCALLTYPE EnqueueSetEvent(HANDLE event) override;
     HRESULT STDMETHODCALLTYPE CreateBuffer(const D3D11_BUFFER_DESC *pDesc, const D3D11_SUBRESOURCE_DATA *pInitialData, ID3D11Buffer **ppBuffer) override;
-    HRESULT CreateBufferObject(const D3D11_BUFFER_DESC &desc, const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out);
+    HRESULT CreateBufferObject(const D3D11_BUFFER_DESC &desc, const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out,
+            D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE decoder_buffer_type = D3D11_1DDI_VIDEO_DECODER_BUFFER_UNKNOWN);
     void RetrieveVideoFunctions();
     HRESULT STDMETHODCALLTYPE CreateVideoDecoder(const D3D11_VIDEO_DECODER_DESC *desc,
             const D3D11_VIDEO_DECODER_CONFIG *config, ID3D11VideoDecoder **out) override;
@@ -3972,7 +3979,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateBuffer(const D3D11_BUFFER_DESC *de
 }
 
 HRESULT NativeDevice::CreateBufferObject(const D3D11_BUFFER_DESC &normalized,
-        const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out)
+        const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out,
+        D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE decoder_buffer_type)
 {
     NativeLock guard(this);
     NativeBuffer *buffer = new NativeBuffer(this);
@@ -3998,6 +4006,7 @@ HRESULT NativeDevice::CreateBufferObject(const D3D11_BUFFER_DESC &normalized,
     args.SampleDesc.Count = 1;
     args.MipLevels = args.ArraySize = 1;
     args.ByteStride = normalized.StructureByteStride;
+    args.DecoderBufferType = decoder_buffer_type;
     SIZE_T size = functions.pfnCalcPrivateResourceSize(driver_device, &args);
     buffer->handle.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     if (!buffer->handle.pDrvPrivate) { buffer->Release(); return E_OUTOFMEMORY; }
@@ -6226,6 +6235,8 @@ void NativeContext::Update(ID3D11Resource *resource, UINT subresource, const D3D
             || subresource >= texture->desc.MipLevels * texture->desc.ArraySize) return;
     /* FIXME: an update box past the subresource is dropped; Windows 11 behaviour (drop or clip) is unmeasured */
     if (!NativeChromaRegionAligned(texture->desc.Format, box, 0, 0) || !NativeBoxInside(texture, subresource, box)) return;
+    /* Only volumes have a depth pitch; drivers look for the second plane of a video texture there. */
+    if (texture->dimension != D3D10DDIRESOURCE_TEXTURE3D) depth_pitch = 0;
     NativeLock guard(device);
     NativeWaitPendingRelease(resource, device);
     UINT level = subresource % texture->desc.MipLevels, edge = NativeBlockEdge(texture->desc.Format);
@@ -8732,7 +8743,7 @@ public:
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
         if (output) output->AddRef();
-        else if (FAILED(hr = GetContainingOutput(&output))) return hr;
+        else if (FAILED(hr = GetContainingOutput(&output))) return !fullscreen && fullscreen_desc.Windowed ? S_OK : hr;
         if (InterlockedExchange(&in_set_fullscreen_state, 1))
         {
             output->Release();
@@ -9277,7 +9288,7 @@ HRESULT NativeSwapChain::RetirePublication()
             reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
     /* A consumed tuple can already have been retired by window destruction
      * or resize. Never unregister a newer publication on that window. */
-    HRESULT hr = status == STATUS_NOT_FOUND ? S_OK : StatusToHresult(status);
+    HRESULT hr = PublicationToHresult(status);
     if (SUCCEEDED(hr)) ZeroMemory(&publication, sizeof(publication));
     /* DWM releases the retained frames it still holds on its next frame. */
     if (SUCCEEDED(hr) && !AllReleased(5000)) hr = DXGI_ERROR_WAS_STILL_DRAWING;
@@ -9750,7 +9761,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
         if (status >= 0) publication = exchange;
         else SetEvent(release);
         LeaveCriticalSection(&publish_lock);
-        hr = status == STATUS_NOT_FOUND ? S_OK : StatusToHresult(status);
+        hr = PublicationToHresult(status);
     }
     else
     {

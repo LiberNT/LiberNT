@@ -483,6 +483,14 @@ IopVtdIsPage(
 }
 
 static
+ULONG
+IopVtdPageAccess(
+    _In_ ULONG64 Entry)
+{
+    return ((Entry & VTD_READ) != 0 ? IOMMU_ACCESS_READ : 0) | ((Entry & VTD_WRITE) != 0 ? IOMMU_ACCESS_WRITE : 0);
+}
+
+static
 NTSTATUS
 IopVtdCheckDevice(
     _In_ USHORT RequesterId)
@@ -552,6 +560,7 @@ IopFindIntelRemapping(VOID)
     IopVtdHardware.TableEntry = IopVtdTableEntry;
     IopVtdHardware.PageEntry = IopVtdPageEntry;
     IopVtdHardware.IsPage = IopVtdIsPage;
+    IopVtdHardware.PageAccess = IopVtdPageAccess;
     IopVtdHardware.Enable = IopVtdEnable;
     IopVtdHardware.CheckDevice = IopVtdCheckDevice;
     IopVtdHardware.SetDevice = IopVtdSetContext;

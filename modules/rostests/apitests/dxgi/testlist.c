@@ -2,12 +2,14 @@
 #include <apitest.h>
 
 extern void func_adapter_removal(void);
+extern void func_render_stop(void);
 extern void func_format_support(void);
 extern void func_stub_surface(void);
 extern void func_d3d11_render_probe(void);
 extern void func_dwm_render(void);
 extern void func_completion_event(void);
 extern void func_driver_error(void);
+extern void func_no_compositor(void);
 extern void func_removed_state(void);
 extern void func_nt_open_bundle(void);
 extern void func_adapter_flags(void);
@@ -73,12 +75,14 @@ extern void func_present_interval(void);
 const struct test winetest_testlist[] =
 {
     { "adapter_removal", func_adapter_removal },
+    { "render_stop", func_render_stop },
     { "format_support", func_format_support },
     { "stub_surface", func_stub_surface },
     { "d3d11_render_probe", func_d3d11_render_probe },
     { "dwm_render", func_dwm_render },
     { "completion_event", func_completion_event },
     { "driver_error", func_driver_error },
+    { "no_compositor", func_no_compositor },
     { "removed_state", func_removed_state },
     { "nt_open_bundle", func_nt_open_bundle },
     { "adapter_flags", func_adapter_flags },

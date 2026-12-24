@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <checksum.h>
+#include "echoreply.h"
 
 typedef struct _ICMP_PACKET_CONTEXT
 {
@@ -21,9 +22,7 @@ typedef struct _ICMP_PACKET_CONTEXT
     LARGE_INTEGER TimerResolution;
     INT64 StartTicks;
     PIRP Irp;
-    PUCHAR CurrentReply;
-    UINT32 RemainingSize;
-    LONG nReplies;
+    ECHO_REPLY_BUFFER Replies;
     PIO_WORKITEM FinishWorker;
     KTIMER TimeoutTimer;
 } ICMP_PACKET_CONTEXT, *PICMP_PACKET_CONTEXT;
@@ -80,49 +79,6 @@ ClearReceiveHandler(
     UnlockObject(AddrFile);
 }
 
-static
-ULONG
-IcmpPackReplies(
-    _In_ PIRP Irp,
-    _In_ ULONG Replies,
-    _In_ ULONG Length)
-{
-    PUCHAR System = Irp->AssociatedIrp.SystemBuffer;
-    PUCHAR User = Irp->UserBuffer;
-    PICMP_ECHO_REPLY Reply = (PICMP_ECHO_REPLY)System;
-    ULONG Used = Replies * sizeof(ICMP_ECHO_REPLY);
-    PUCHAR Packed;
-    ULONG i;
-
-    Packed = ExAllocatePoolWithTag(NonPagedPool, Length, OUT_DATA_TAG);
-    if (!Packed)
-        return Length;
-
-    RtlCopyMemory(Packed, System, Used);
-    for (i = 0; i < Replies; i++)
-    {
-        PICMP_ECHO_REPLY Out = (PICMP_ECHO_REPLY)Packed + i;
-
-        if (Reply[i].Options.OptionsSize)
-        {
-            RtlCopyMemory(Packed + Used, System + ((PUCHAR)Reply[i].Options.OptionsData - User),
-                          Reply[i].Options.OptionsSize);
-            Out->Options.OptionsData = User + Used;
-            Used += Reply[i].Options.OptionsSize;
-        }
-        if (Reply[i].DataSize)
-        {
-            RtlCopyMemory(Packed + Used, System + ((PUCHAR)Reply[i].Data - User), Reply[i].DataSize);
-            Out->Data = User + Used;
-            Used += Reply[i].DataSize;
-        }
-    }
-
-    RtlCopyMemory(System, Packed, Used);
-    ExFreePoolWithTag(Packed, OUT_DATA_TAG);
-    return Used;
-}
-
 IO_WORKITEM_ROUTINE EndRequestHandler;
 
 VOID
@@ -134,7 +90,6 @@ EndRequestHandler(
     PICMP_PACKET_CONTEXT Context = (PICMP_PACKET_CONTEXT)_Context;
     PIO_STACK_LOCATION CurrentStack;
     PIRP Irp;
-    UINT32 nReplies;
     KIRQL OldIrql;
 
     /* A zero timeout can queue this worker before the sending thread exits. */
@@ -148,25 +103,22 @@ EndRequestHandler(
     Irp = Context->Irp;
     CurrentStack = IoGetCurrentIrpStackLocation(Irp);
 
-    if (Context->nReplies > 0)
+    if (Context->Replies.Count > 0)
     {
-        Irp->IoStatus.Information = IcmpPackReplies(Irp, Context->nReplies,
-                                                    CurrentStack->Parameters.DeviceIoControl.OutputBufferLength);
-        ((PICMP_ECHO_REPLY)Irp->AssociatedIrp.SystemBuffer)->Reserved = Context->nReplies;
+        Irp->IoStatus.Information = EchoReplyPack(&Context->Replies,
+                                                  CurrentStack->Parameters.DeviceIoControl.OutputBufferLength);
+        ((PICMP_ECHO_REPLY)Irp->AssociatedIrp.SystemBuffer)->Reserved = Context->Replies.Count;
         Irp->IoStatus.Status = STATUS_SUCCESS;
     }
     else
     {
         PICMP_ECHO_REPLY ReplyBuffer = (PICMP_ECHO_REPLY)Irp->AssociatedIrp.SystemBuffer;
-        RtlZeroMemory(ReplyBuffer, sizeof(*ReplyBuffer));
+        RtlZeroMemory(ReplyBuffer, EchoReplyHeaderSize(Context->Replies.Is32Bit));
         ReplyBuffer->Status = IP_REQ_TIMED_OUT;
 
         Irp->IoStatus.Status = STATUS_TIMEOUT;
-        Irp->IoStatus.Information = sizeof(*ReplyBuffer);
+        Irp->IoStatus.Information = EchoReplyHeaderSize(Context->Replies.Is32Bit);
     }
-
-    // for debugging
-    nReplies = ((PICMP_ECHO_REPLY)Irp->AssociatedIrp.SystemBuffer)->Reserved;
 
     // taken from dispatch.c:IRPFinish
     IoAcquireCancelSpinLock(&OldIrql);
@@ -182,7 +134,7 @@ EndRequestHandler(
     IoFreeWorkItem(Context->FinishWorker);
     ExFreePoolWithTag(Context, OUT_DATA_TAG);
 
-    TI_DbgPrint(DEBUG_ICMP, ("Leaving, nReplies: %u\n", nReplies));
+    TI_DbgPrint(DEBUG_ICMP, ("Leaving\n"));
 }
 
 /* Raw ICMP is delivered to every open ICMP address file. Only this echo's
@@ -271,8 +223,7 @@ ReceiveDatagram(
 
     INT64 CurrentTime;
     UINT32 RoundTripTime;
-    PICMP_ECHO_REPLY CurrentReply;
-    PUCHAR CurrentUserBuffer;
+    ICMP_ECHO_REPLY Reply;
     KIRQL OldIrql;
     BOOLEAN Finish = FALSE;
 
@@ -301,68 +252,18 @@ ReceiveDatagram(
     CurrentTime = KeQueryPerformanceCounter(NULL).QuadPart;
     RoundTripTime = (CurrentTime - Context->StartTicks) * 1000 / Context->TimerResolution.QuadPart;
     KeAcquireSpinLock(&Context->ReplyLock, &OldIrql);
-    if (Context->RemainingSize < sizeof(ICMP_ECHO_REPLY))
+    RtlZeroMemory(&Reply, sizeof(Reply));
+    RtlCopyMemory(&Reply.Address, SourceAddress, sizeof(Reply.Address));
+    Reply.Status = GetReplyStatus(IcmpHeader);
+    Reply.RoundTripTime = RoundTripTime;
+    Reply.Options.Ttl = IpHeader->Ttl;
+    Reply.Options.Tos = IpHeader->Tos;
+    Reply.Options.Flags = (WN2H(IpHeader->FlagsFragOfs) & IPv4_DF_MASK) ? IP_FLAG_DF : 0;
+    if (!EchoReplyStore(&Context->Replies, &Reply, DataBuffer, DataSize, Options, OptionsLength))
     {
         KeReleaseSpinLock(&Context->ReplyLock, OldIrql);
         return STATUS_SUCCESS;
     }
-    CurrentReply = (PICMP_ECHO_REPLY)Context->CurrentReply;
-
-    if (Context->RemainingSize >= sizeof(ICMP_ECHO_REPLY))
-    {
-        TI_DbgPrint(DEBUG_ICMP, ("RemainingSize: %u, RoundTripTime: %u\n", Context->RemainingSize, RoundTripTime));
-
-        memcpy(&CurrentReply->Address, SourceAddress, sizeof(CurrentReply->Address));
-        CurrentReply->Status = GetReplyStatus(IcmpHeader);
-        CurrentReply->RoundTripTime = RoundTripTime;
-        CurrentReply->Reserved = 0;
-        CurrentReply->Data = NULL;
-        CurrentReply->DataSize = 0;
-        CurrentReply->Options.Ttl = IpHeader->Ttl;
-        CurrentReply->Options.Tos = IpHeader->Tos;
-        CurrentReply->Options.Flags = (WN2H(IpHeader->FlagsFragOfs) & IPv4_DF_MASK) ? IP_FLAG_DF : 0;
-        CurrentReply->Options.OptionsData = NULL;
-        CurrentReply->Options.OptionsSize = 0;
-
-        Context->RemainingSize -= sizeof(ICMP_ECHO_REPLY);
-        Context->CurrentReply += sizeof(ICMP_ECHO_REPLY);
-    }
-
-    CurrentUserBuffer = (PUCHAR)Context->Irp->UserBuffer + (Context->CurrentReply - (PUCHAR)Context->Irp->AssociatedIrp.SystemBuffer);
-
-    if (DataSize > 0 && Context->RemainingSize > 0)
-    {
-        UINT32 _DataSize = min(Context->RemainingSize, DataSize);
-
-        memcpy(Context->CurrentReply + Context->RemainingSize - _DataSize, DataBuffer, _DataSize);
-        CurrentReply->Data = CurrentUserBuffer + Context->RemainingSize - _DataSize;
-        CurrentReply->DataSize = _DataSize;
-
-        Context->RemainingSize -= _DataSize;
-        // Context->ReplyBuffer += _DataSize;
-    }
-    else
-    {
-        TI_DbgPrint(DEBUG_ICMP, ("RemainingSize: %u, DataSize: %d\n", Context->RemainingSize, DataSize));
-    }
-
-    if (OptionsLength > 0 && Context->RemainingSize > 0)
-    {
-        UINT32 _OptSize = min(Context->RemainingSize, OptionsLength);
-
-        memcpy(Context->CurrentReply + Context->RemainingSize - _OptSize, Options, _OptSize);
-        CurrentReply->Options.OptionsData = CurrentUserBuffer + Context->RemainingSize - _OptSize;
-        CurrentReply->Options.OptionsSize = _OptSize;
-
-        Context->RemainingSize -= _OptSize;
-        // Context->ReplyBuffer += _OptSize;
-    }
-    else
-    {
-        TI_DbgPrint(DEBUG_ICMP, ("RemainingSize: %u, OptSize: %d\n", Context->RemainingSize, OptionsLength));
-    }
-
-    Context->nReplies++;
 
     // if the timer was inserted, that means DPC has not been queued yet
     if (KeCancelTimer(&Context->TimeoutTimer))
@@ -429,14 +330,15 @@ IcmpRefuseRequest(
     _In_ PIRP Irp,
     _In_ UINT32 IpStatus)
 {
+    const ULONG Size = EchoReplyHeaderSize(EchoReplyIs32Bit(Irp));
     PICMP_ECHO_REPLY Reply = Irp->AssociatedIrp.SystemBuffer;
 
-    RtlZeroMemory(Reply, sizeof(*Reply));
+    RtlZeroMemory(Reply, Size);
     Reply->Status = IpStatus;
 
     IoMarkIrpPending(Irp);
     Irp->IoStatus.Status = STATUS_SUCCESS;
-    Irp->IoStatus.Information = sizeof(*Reply);
+    Irp->IoStatus.Information = Size;
     IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
     return STATUS_PENDING;
 }
@@ -468,7 +370,7 @@ DispEchoRequest(
     TI_DbgPrint(DEBUG_ICMP, ("About to send datagram, OutputBufferLength: %u, SystemBuffer: %p\n", OutputBufferLength, Irp->AssociatedIrp.SystemBuffer));
 
     // check buffers
-    if (OutputBufferLength < sizeof(ICMP_ECHO_REPLY) || InputBufferLength < sizeof(ICMP_ECHO_REQUEST))
+    if (OutputBufferLength < EchoReplyHeaderSize(EchoReplyIs32Bit(Irp)) || InputBufferLength < sizeof(ICMP_ECHO_REQUEST))
         return STATUS_INVALID_PARAMETER;
 
     // check request parameters
@@ -535,9 +437,11 @@ DispEchoRequest(
 
     KeQueryPerformanceCounter(&SendContext->TimerResolution);
     SendContext->Irp = Irp;
-    SendContext->CurrentReply = Irp->AssociatedIrp.SystemBuffer;
-    SendContext->RemainingSize = OutputBufferLength;
-    SendContext->nReplies = 0;
+    SendContext->Replies.System = Irp->AssociatedIrp.SystemBuffer;
+    SendContext->Replies.User = Irp->UserBuffer;
+    SendContext->Replies.Free = OutputBufferLength;
+    SendContext->Replies.Count = 0;
+    SendContext->Replies.Is32Bit = EchoReplyIs32Bit(Irp);
     SendContext->SendFailed = FALSE;
     KeInitializeSpinLock(&SendContext->ReplyLock);
     SendContext->DestinationAddress = Request->Address;
@@ -639,7 +543,7 @@ DispEchoRequest(
     IoMarkIrpPending(Irp);
 
     KeAcquireSpinLock(&SendContext->ReplyLock, &OldIrql);
-    Replied = (SendContext->nReplies != 0);
+    Replied = (SendContext->Replies.Count != 0);
     if (!Replied)
         KeSetTimer(&SendContext->TimeoutTimer, RequestTimeout, &SendContext->TimeoutDpc);
     KeReleaseSpinLock(&SendContext->ReplyLock, OldIrql);

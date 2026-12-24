@@ -181,34 +181,35 @@ HRESULT d3d12_runtime_validate_resource_desc(const D3D12_RESOURCE_DESC *desc)
 }
 
 /* A format supports a use when it, or another format of its family, does. */
-static BOOL d3d12_family_supports(const struct d3d12_runtime *runtime, DXGI_FORMAT format, UINT support1)
+static BOOL d3d12_family_supports(const struct d3d12_runtime_formats *formats, DXGI_FORMAT format, UINT support1)
 {
     const DXGI_FORMAT family = d3d12_format_family(format);
 
-    for (UINT member = DXGI_FORMAT_UNKNOWN + 1; member < ARRAYSIZE(runtime->format_support); ++member)
+    for (UINT member = DXGI_FORMAT_UNKNOWN + 1; member < ARRAYSIZE(formats->support1); ++member)
     {
-        if ((runtime->format_support[member] & support1) && d3d12_format_family((DXGI_FORMAT)member) == family)
+        if ((formats->support1[member] & support1) && d3d12_format_family((DXGI_FORMAT)member) == family)
             return TRUE;
     }
     return FALSE;
 }
 
-static BOOL d3d12_check_samples(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc)
+static BOOL d3d12_check_samples(const struct d3d12_runtime *runtime, const struct d3d12_runtime_formats *formats,
+        const D3D12_RESOURCE_DESC *desc)
 {
     const UINT view = desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL ? D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL
             : D3D12_FORMAT_SUPPORT1_RENDER_TARGET;
     D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels = {desc->Format, desc->SampleDesc.Count};
     const DXGI_FORMAT family = d3d12_format_family(desc->Format);
 
-    for (UINT member = DXGI_FORMAT_UNKNOWN + 1; desc->Format == family && member < ARRAYSIZE(runtime->format_support); ++member)
+    for (UINT member = DXGI_FORMAT_UNKNOWN + 1; desc->Format == family && member < ARRAYSIZE(formats->support1); ++member)
     {
-        if ((runtime->format_support[member] & view) && d3d12_format_family((DXGI_FORMAT)member) == family)
+        if ((formats->support1[member] & view) && d3d12_format_family((DXGI_FORMAT)member) == family)
         {
             levels.Format = (DXGI_FORMAT)member;
             break;
         }
     }
-    if (!(runtime->format_support[levels.Format] & D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET))
+    if (!(formats->support1[levels.Format] & D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET))
         return FALSE;
     if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE)
         levels.Flags = D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_TILED_RESOURCE;
@@ -250,7 +251,8 @@ static BOOL d3d12_check_video_reference(const struct d3d12_runtime *runtime, con
             && (use != D3D12_RESOURCE_FLAG_VIDEO_DECODE_REFERENCE_ONLY || (support.Support1 & D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT));
 }
 
-HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc)
+static HRESULT d3d12_check_resource_desc(const struct d3d12_runtime *runtime, const struct d3d12_runtime_formats *formats,
+        const D3D12_RESOURCE_DESC *desc)
 {
     const UINT targets = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
     const UINT shared_writes = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
@@ -268,7 +270,7 @@ HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, c
         return flags & (D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | references) ? E_INVALIDARG : S_OK;
 
     /* TODO: the layout of sampler feedback maps */
-    if (desc->Format >= ARRAYSIZE(runtime->format_support))
+    if (desc->Format >= ARRAYSIZE(formats->support1))
         return runtime->sampler_feedback_tier ? S_OK : E_INVALIDARG;
     d3d12_format_get_info(desc->Format, &format);
     switch (desc->Dimension)
@@ -290,18 +292,18 @@ HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, c
     if (desc->DepthOrArraySize > D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION || ((desc->Width > limit || desc->Height > limit)
             && (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc->DepthOrArraySize != 1 || desc->SampleDesc.Count != 1)))
         return E_INVALIDARG;
-    if (!(runtime->format_support[desc->Format] & dimension))
+    if (!(formats->support1[desc->Format] & dimension))
         return E_INVALIDARG;
     if ((flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
-            && !d3d12_family_supports(runtime, desc->Format, D3D12_FORMAT_SUPPORT1_RENDER_TARGET))
+            && !d3d12_family_supports(formats, desc->Format, D3D12_FORMAT_SUPPORT1_RENDER_TARGET))
         return E_INVALIDARG;
     /* The texels of B8G8R8X8_TYPELESS can only be written as words. */
     if ((flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) && desc->Format != DXGI_FORMAT_B8G8R8X8_TYPELESS
-            && !d3d12_family_supports(runtime, desc->Format, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW))
+            && !d3d12_family_supports(formats, desc->Format, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW))
         return E_INVALIDARG;
     if ((flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) && ((flags & shared_writes)
             || desc->Format == DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM
-            || !d3d12_family_supports(runtime, desc->Format, D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL)))
+            || !d3d12_family_supports(formats, desc->Format, D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL)))
         return E_INVALIDARG;
     if ((flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) && !(flags & (D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | references)))
         return E_INVALIDARG;
@@ -313,11 +315,11 @@ HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, c
         return E_INVALIDARG;
     if (desc->SampleDesc.Count > 1 && (!(flags & targets) || (flags & sampled_writes)
             || desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc->MipLevels != 1
-            || !d3d12_check_samples(runtime, desc)))
+            || !d3d12_check_samples(runtime, formats, desc)))
         return E_INVALIDARG;
     if (format.block_width == 2 && (desc->Width & 1))
         return E_INVALIDARG;
-    if (d3d12_resource_mip_levels(desc) != 1 && !(runtime->format_support[desc->Format] & D3D12_FORMAT_SUPPORT1_MIP))
+    if (d3d12_resource_mip_levels(desc) != 1 && !(formats->support1[desc->Format] & D3D12_FORMAT_SUPPORT1_MIP))
         return E_INVALIDARG;
     if (d3d12_format_is_planar_video(desc->Format) && desc->Alignment == D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT)
         return E_INVALIDARG;
@@ -332,11 +334,18 @@ HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, c
     return S_OK;
 }
 
+HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc)
+{
+    return d3d12_check_resource_desc(runtime, d3d12_runtime_formats(runtime), desc);
+}
+
 HRESULT d3d12_runtime_validate_resource(const struct d3d12_runtime *runtime, D3D12_HEAP_TYPE heap_type,
         D3D12_HEAP_FLAGS heap_flags, const D3D12_RESOURCE_DESC *desc,
         D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value)
 {
+    const struct d3d12_runtime_formats *formats = d3d12_runtime_formats(runtime);
     BOOL buffer = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+
     if (heap_type == D3D12_HEAP_TYPE_UPLOAD || heap_type == D3D12_HEAP_TYPE_READBACK)
     {
         if (!buffer) return E_INVALIDARG;
@@ -350,18 +359,18 @@ HRESULT d3d12_runtime_validate_resource(const struct d3d12_runtime *runtime, D3D
     if ((desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER) && !(heap_flags & D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER))
         return E_INVALIDARG;
     if (!buffer && desc->Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR
-            && (!(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER) || desc->Format >= ARRAYSIZE(runtime->format_support)
-            || !(runtime->format_support[desc->Format] & D3D12_FORMAT_SUPPORT1_DISPLAY)))
+            && (!(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER) || desc->Format >= ARRAYSIZE(formats->support1)
+            || !(formats->support1[desc->Format] & D3D12_FORMAT_SUPPORT1_DISPLAY)))
         return E_INVALIDARG;
     if (clear_value && (!(desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
             || !d3d12_format_clears(desc->Format, clear_value->Format)
-            || clear_value->Format >= ARRAYSIZE(runtime->format_support)
-            || !(runtime->format_support[clear_value->Format] & (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+            || clear_value->Format >= ARRAYSIZE(formats->support1)
+            || !(formats->support1[clear_value->Format] & (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
             ? D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL : D3D12_FORMAT_SUPPORT1_RENDER_TARGET))
             || ((desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
             && !(clear_value->DepthStencil.Depth >= 0.0f && clear_value->DepthStencil.Depth <= 1.0f))))
         return E_INVALIDARG;
-    return d3d12_runtime_check_resource_desc(runtime, desc);
+    return d3d12_check_resource_desc(runtime, formats, desc);
 }
 
 static void d3d12_invalid_footprints(UINT count, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows,

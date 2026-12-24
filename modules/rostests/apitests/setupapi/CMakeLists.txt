@@ -43,6 +43,7 @@ list(APPEND SOURCE
     InboxDriverDate.c
     InboxIdeControllers.c
     InboxNetworkAdapters.c
+    InboxNullDrivers.c
     InstallCatalog.c
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
@@ -71,6 +72,7 @@ list(APPEND SOURCE
     AddRegRegistryView.c
     SetupInstallServicesFromInfSectionEx.c
     SetupOpenAppendInfFile.c
+    PublishedInfReuse.c
     RamdiskBus.c
     ReenumerateFlags.c
     ServiceFilterNoLegacyNode.c
