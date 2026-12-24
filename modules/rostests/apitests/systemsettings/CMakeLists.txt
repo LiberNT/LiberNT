@@ -14,6 +14,7 @@ list(APPEND SOURCE
     EaseOfAccessLink.c
     PageScroll.c
     RemoteDesktopPage.c
+    ScrollMotion.c
     SettingsBroadcast.c
     SettingsChoiceCommit.c
     SettingsChrome.c
