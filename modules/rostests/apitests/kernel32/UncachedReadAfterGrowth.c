@@ -145,7 +145,12 @@ TestKind(_In_ PCWSTR Path, _In_ PBYTE Buffer, _In_ FILE_KIND Kind, _In_ DWORD Vo
             CheckRead(Uncached, Buffer, Name, Places[i], Pages, LAST_PAGE + 1);
         /* the second time with nothing left to write */
         if (Pass == 0)
-            ok(FlushFileBuffers(Cached), "%s: not flushed after the growth, error %lu\n", Name, GetLastError());
+        {
+            Ready = FlushFileBuffers(Cached);
+            ok(Ready, "%s: not flushed after the growth, error %lu\n", Name, GetLastError());
+            if (!Ready)
+                break;
+        }
     }
 
 Done:
