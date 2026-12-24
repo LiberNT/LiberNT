@@ -550,6 +550,9 @@ extern WCHAR version_string[];
 #define WCMD_DATEYEAR         1124
 #define WCMD_DATEMONTH        1125
 #define WCMD_DATEDAY          1126
+#ifdef __LIBERNT__
+#define WCMD_LNT_SETLOCALERR  1151
+#endif
 #define WCMD_LNT_SYNTAXERR    1136
 #define WCMD_LNT_FILESMOVED   1137
 #define WCMD_LNT_DIRSMOVED    1138
