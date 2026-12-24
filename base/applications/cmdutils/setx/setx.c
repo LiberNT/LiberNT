@@ -147,35 +147,37 @@ ParsePosition(_In_ PCWSTR Text, _Out_ PPOSITION Position)
 static PWSTR
 DecodeText(_In_reads_bytes_(Size) const CHAR *Bytes, _In_ DWORD Size)
 {
-    UINT CodePage = CP_ACP;
-    PWSTR Text;
-    int Length;
+    const CHAR *End = Bytes + Size, *LineEnd, *Terminator;
+    PWSTR Text = malloc(((size_t)Size + 2) * sizeof(WCHAR)), Next = Text;
+    int Length, Converted;
 
-    if (Size >= 2 && (UCHAR)Bytes[0] == 0xFF && (UCHAR)Bytes[1] == 0xFE)
+    if (!Text)
+        return NULL;
+
+    while (Bytes < End)
     {
-        Length = (Size - 2) / sizeof(WCHAR);
-        Text = malloc((Length + 1) * sizeof(WCHAR));
-        if (Text)
-        {
-            memcpy(Text, Bytes + 2, Length * sizeof(WCHAR));
-            Text[Length] = UNICODE_NULL;
-        }
-        return Text;
-    }
-    if (Size >= 3 && !memcmp(Bytes, "\xEF\xBB\xBF", 3))
-    {
-        CodePage = CP_UTF8;
-        Bytes += 3;
-        Size -= 3;
-    }
-    Length = Size ? MultiByteToWideChar(CodePage, 0, Bytes, Size, NULL, 0) : 0;
-    Text = malloc((Length + 1) * sizeof(WCHAR));
-    if (Text)
-    {
+        LineEnd = memchr(Bytes, '\n', End - Bytes);
+        if (!LineEnd)
+            LineEnd = End;
+        Terminator = memchr(Bytes, 0, LineEnd - Bytes);
+        if (!Terminator)
+            Terminator = LineEnd;
+        Length = (int)(Terminator - Bytes);
         if (Length)
-            MultiByteToWideChar(CodePage, 0, Bytes, Size, Text, Length);
-        Text[Length] = UNICODE_NULL;
+        {
+            Converted = MultiByteToWideChar(CP_ACP, 0, Bytes, Length, Next, Length);
+            if (!Converted)
+            {
+                free(Text);
+                return NULL;
+            }
+            Next += Converted;
+        }
+        *Next++ = L'\n';
+        Bytes = LineEnd + (LineEnd != End);
     }
+
+    *Next = UNICODE_NULL;
     return Text;
 }
 

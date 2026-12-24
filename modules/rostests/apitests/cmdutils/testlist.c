@@ -33,6 +33,7 @@ extern void func_retired(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
 extern void func_setx_file_delimiters(void);
+extern void func_setx_file_encoding(void);
 extern void func_sort(void);
 extern void func_sort_file_output(void);
 extern void func_subst(void);
@@ -89,6 +90,7 @@ const struct test winetest_testlist[] =
     { "robocopy", func_robocopy },
     { "setx", func_setx },
     { "setx_file_delimiters", func_setx_file_delimiters },
+    { "setx_file_encoding", func_setx_file_encoding },
     { "sort", func_sort },
     { "sort_file_output", func_sort_file_output },
     { "subst", func_subst },
