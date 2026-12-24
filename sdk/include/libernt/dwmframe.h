@@ -646,6 +646,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONGLONG ChromeRequest;
     ULONGLONG ChromeWindow;
     ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
+    ULONG ChromeClient;       /* out: ChromeRequest also wants the client's DirectX or OpenGL frame */
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200
