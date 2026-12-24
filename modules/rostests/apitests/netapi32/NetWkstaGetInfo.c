@@ -73,30 +73,43 @@ static void CheckNames(PCSTR Context, PCUNICODE_STRING Expected, NETSETUP_JOIN_S
     }
 }
 
-static void CheckNamesAsStandardUser(PCUNICODE_STRING Expected, NETSETUP_JOIN_STATUS ExpectedType)
+/* Returns FALSE when the thread may still be impersonating */
+static BOOL CheckNamesAsStandardUser(PCUNICODE_STRING Expected, NETSETUP_JOIN_STATUS ExpectedType)
 {
     BYTE AdminsSid[SECURITY_MAX_SID_SIZE];
     DWORD SidSize = sizeof(AdminsSid);
     SID_AND_ATTRIBUTES Disable;
-    HANDLE Process = NULL;
-    HANDLE Restricted = NULL;
+    HANDLE Process, Restricted;
+    BOOL Ret;
 
-    ok(CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, AdminsSid, &SidSize), "CreateWellKnownSid failed with %lu\n", GetLastError());
-    ok(OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_IMPERSONATE, &Process), "OpenProcessToken failed with %lu\n", GetLastError());
+    Ret = CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, AdminsSid, &SidSize);
+    ok(Ret, "CreateWellKnownSid failed with %lu\n", GetLastError());
+    if (!Ret)
+        return TRUE;
+
+    Ret = OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_IMPERSONATE, &Process);
+    ok(Ret, "OpenProcessToken failed with %lu\n", GetLastError());
+    if (!Ret)
+        return TRUE;
+
     Disable.Sid = AdminsSid;
     Disable.Attributes = 0;
-    ok(CreateRestrictedToken(Process, DISABLE_MAX_PRIVILEGE, 1, &Disable, 0, NULL, 0, NULL, &Restricted), "CreateRestrictedToken failed with %lu\n", GetLastError());
-    if (ImpersonateLoggedOnUser(Restricted))
-    {
-        CheckNames("standard user", Expected, ExpectedType, TRUE);
-        RevertToSelf();
-    }
-    else
-    {
-        ok(FALSE, "ImpersonateLoggedOnUser failed with %lu\n", GetLastError());
-    }
-    CloseHandle(Restricted);
+    Ret = CreateRestrictedToken(Process, DISABLE_MAX_PRIVILEGE, 1, &Disable, 0, NULL, 0, NULL, &Restricted);
+    ok(Ret, "CreateRestrictedToken failed with %lu\n", GetLastError());
     CloseHandle(Process);
+    if (!Ret)
+        return TRUE;
+
+    Ret = ImpersonateLoggedOnUser(Restricted);
+    ok(Ret, "ImpersonateLoggedOnUser failed with %lu\n", GetLastError());
+    CloseHandle(Restricted);
+    if (!Ret)
+        return TRUE;
+
+    CheckNames("standard user", Expected, ExpectedType, TRUE);
+    Ret = RevertToSelf();
+    ok(Ret, "RevertToSelf failed with %lu\n", GetLastError());
+    return Ret;
 }
 
 static BOOL IsLiveCD(void)
@@ -141,7 +154,12 @@ START_TEST(NetWkstaGetInfo)
 
     JoinType = Domain->Sid ? NetSetupDomainName : NetSetupWorkgroupName;
     CheckNames("current name", &Domain->Name, JoinType, TRUE);
-    CheckNamesAsStandardUser(&Domain->Name, JoinType);
+    if (!CheckNamesAsStandardUser(&Domain->Name, JoinType))
+    {
+        LsaFreeMemory(Domain);
+        LsaClose(Policy);
+        return;
+    }
 
     if (Domain->Sid == NULL)
     {
