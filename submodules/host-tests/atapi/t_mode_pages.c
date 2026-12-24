@@ -69,6 +69,7 @@ static PUCHAR CheckPage(ULONG Index, BOOLEAN Six, BOOLEAN NoDescriptor)
     HOST_CHECK(NoDescriptor || (Data[Front - 3] == 0 && Data[Front - 2] == 2 && Data[Front - 1] == 0));
     HOST_CHECK((Page[0] & 0x3F) == Pages[Index].Code);
     HOST_CHECK(!!(Page[0] & 0x40) == !!Pages[Index].SubCode);
+    HOST_CHECK_MSG(!Pages[Index].SubCode || Page[1] == Pages[Index].SubCode, "page %02x/%u: subpage %u", Pages[Index].Code, Pages[Index].SubCode, Page[1]);
     Header = Pages[Index].SubCode ? 4 : 2;
     Size = Pages[Index].SubCode ? (Page[2] << 8) | Page[3] : Page[1];
     HOST_CHECK_MSG(Size == Pages[Index].Bytes - Header, "page %02x/%u: length %lu, not %lu", Pages[Index].Code, Pages[Index].SubCode,
@@ -76,9 +77,30 @@ static PUCHAR CheckPage(ULONG Index, BOOLEAN Six, BOOLEAN NoDescriptor)
     return Page;
 }
 
+/* A reply with more than one page: the pages behind each other, each one found with the length of the one in front of it */
+static void CheckList(UCHAR Code, UCHAR SubCode, BOOLEAN Six, ULONG Total)
+{
+    ULONG Index, Offset = Six ? 4 : 8, Bytes, SubPage;
+    UCHAR SrbStatus;
+
+    Bytes = ModeSense(Six, Code, SubCode, TRUE, sizeof(Data), &SrbStatus);
+    HOST_CHECK_MSG(Bytes == Offset + Total, "pages %02x/%02x, six %u: %lu bytes", Code, SubCode, Six, (unsigned long)Bytes);
+    HOST_CHECK((Six ? Data[0] + 1 : ((Data[0] << 8) | Data[1]) + 2) == Bytes);
+    for (Index = 0; Index < ARRAYSIZE(Pages) && Offset + 4 <= Bytes; Index++)
+    {
+        if ((Code != MODE_SENSE_RETURN_ALL && Code != Pages[Index].Code) || (SubCode != 0xFF && SubCode != Pages[Index].SubCode))
+            continue;
+        SubPage = Data[Offset] & 0x40 ? Data[Offset + 1] : 0;
+        HOST_CHECK_MSG((Data[Offset] & 0x3F) == Pages[Index].Code && SubPage == Pages[Index].SubCode, "pages %02x/%02x, six %u: at %lu is %02x/%lu, not %02x/%u",
+                       Code, SubCode, Six, (unsigned long)Offset, Data[Offset] & 0x3F, (unsigned long)SubPage, Pages[Index].Code, Pages[Index].SubCode);
+        Offset += Data[Offset] & 0x40 ? ((Data[Offset + 2] << 8) | Data[Offset + 3]) + 4 : Data[Offset + 1] + 2;
+    }
+    HOST_CHECK(Offset == Bytes);
+}
+
 int main(void)
 {
-    ULONG Index, Length, Cache, Offset, Bytes;
+    ULONG Index, Length, Cache, Bytes;
     UCHAR Whole[128], SrbStatus;
     PUCHAR Page;
 
@@ -112,16 +134,13 @@ int main(void)
         HOST_CHECK(!memcmp(Data, Whole, Length) && Data[Length] == FILLER);
     }
 
-    /* All pages behind each other, each one found with the length of the one in front of it */
-    Bytes = ModeSense(FALSE, MODE_SENSE_RETURN_ALL, 0xFF, TRUE, sizeof(Data), &SrbStatus);
-    HOST_CHECK_MSG(Bytes == 8 + 88, "all pages: %lu bytes", (unsigned long)Bytes);
-    HOST_CHECK(((Data[0] << 8) | Data[1]) + 2 == Bytes);
-    for (Index = 0, Offset = 8; Index < ARRAYSIZE(Pages) && Offset + 4 <= Bytes; Index++)
+    /* Subpage FFh asks for the subpages too, subpage 0 does not (SPC-5) */
+    for (Index = 0; Index < 2; Index++)
     {
-        HOST_CHECK_MSG((Data[Offset] & 0x3F) == Pages[Index].Code, "page %lu at %lu is %02x", (unsigned long)Index, (unsigned long)Offset, Data[Offset]);
-        Offset += Data[Offset] & 0x40 ? ((Data[Offset + 2] << 8) | Data[Offset + 3]) + 4 : Data[Offset + 1] + 2;
+        CheckList(MODE_SENSE_RETURN_ALL, 0xFF, Index, 88);
+        CheckList(MODE_SENSE_RETURN_ALL, 0, Index, 56);
+        CheckList(MODE_PAGE_CONTROL, 0xFF, Index, 44);
     }
-    HOST_CHECK(Index == ARRAYSIZE(Pages) && Offset == Bytes);
 
     return HOST_CHECK_DONE();
 }

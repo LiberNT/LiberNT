@@ -890,7 +890,7 @@ AtaReqControlExtensionModePage(
     PMODE_CONTROL_EXTENSION_PAGE PageData = Buffer;
 
     PageData->SubPageFormat = 1;
-    PageData->SubPageCode = 0x00;
+    PageData->SubPageCode = 0x01;
     PageData->PageCode = MODE_PAGE_CONTROL;
     PageData->PageLength[1] =
         sizeof(*PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CONTROL_EXTENSION_PAGE, PageLength);
