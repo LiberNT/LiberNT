@@ -1065,6 +1065,167 @@ Done:
     return Status;
 }
 
+static BOOLEAN
+RunListsOverlap(_In_opt_ PDataRun First, _In_opt_ PDataRun Second)
+{
+    for (PDataRun Left = First; Left; Left = Left->NextRun)
+    {
+        for (PDataRun Right = Second; Right; Right = Right->NextRun)
+        {
+            if (Left->LCN < Right->LCN + Right->Length && Right->LCN < Left->LCN + Left->Length)
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+void
+FileRecord::ForgetAttributeListRuns()
+{
+    FreeDataRun(DurableListRuns);
+    FreeDataRun(StagedListRuns);
+    DurableListRuns = NULL;
+    StagedListRuns = NULL;
+}
+
+/* The new list goes to clusters of its own, and the next write of the base record switches to it. */
+NTSTATUS
+FileRecord::StageAttributeList(
+    _In_reads_bytes_(Length) PUCHAR List,
+    _In_ ULONG Length)
+{
+    PAttribute ListAttribute = FindAttributeInRecord(TypeAttributeList, NULL, NULL);
+    ULONGLONG ClusterSize = BytesPerCluster(DiskVolume);
+    ULONG ClusterCount;
+    PDataRun Runs = NULL;
+    PDataRun *Tail = &StagedListRuns;
+    NTSTATUS Status;
+
+    ASSERT(Header->BaseFileRecord == 0);
+    if (!List || Length == 0 || ClusterSize == 0 || !ListAttribute || ListAttribute->Flags != 0 ||
+        (ListAttribute->IsNonResident && ListAttribute->NonResident.FirstVCN != 0))
+    {
+        return STATUS_FILE_CORRUPT_ERROR;
+    }
+    if (!ListAttribute->IsNonResident)
+    {
+        Status = ReplaceResidentData(ListAttribute, List, Length);
+        if (Status != STATUS_BUFFER_TOO_SMALL)
+            return Status;
+        ListAttribute = FindAttributeInRecord(TypeAttributeList, NULL, NULL);
+        if (!ListAttribute)
+            return STATUS_FILE_CORRUPT_ERROR;
+    }
+    else if (!DurableListRuns)
+    {
+        ASSERT(!StagedListRuns);
+        DurableListRuns = FindNonResidentData(ListAttribute);
+        if (!DurableListRuns)
+            return STATUS_FILE_CORRUPT_ERROR;
+    }
+
+    ClusterCount = (ULONG)(Length / ClusterSize + (Length % ClusterSize != 0));
+    Status = DiskVolume->AllocateClusters(0, ClusterCount, 1, &Runs);
+    if (Status == STATUS_DISK_FULL || Status == STATUS_BUFFER_TOO_SMALL)
+        Status = DiskVolume->AllocateClusters(0, ClusterCount, RecordBufferSize / 3, &Runs);
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(!RunListsOverlap(Runs, DurableListRuns));
+        Status = WriteRunBytes(DiskVolume, Runs, 0, List, Length);
+        if (NT_SUCCESS(Status))
+        {
+            Status = BuildNonResidentMappingSegment(ListAttribute, Runs, 0, 0, 0,
+                                                    ClusterCount * ClusterSize, Length, Length, 0);
+        }
+        if (NT_SUCCESS(Status))
+        {
+            while (*Tail)
+                Tail = &(*Tail)->NextRun;
+            *Tail = Runs;
+            ClearDataRunCache();
+            return STATUS_SUCCESS;
+        }
+        (void)DiskVolume->ReleaseClusters(Runs);
+        FreeDataRun(Runs);
+    }
+
+    /* Without a free cluster, a list that is short enough moves into the record. */
+    if ((Status == STATUS_DISK_FULL || Status == STATUS_BUFFER_TOO_SMALL) && ListAttribute->IsNonResident &&
+        ALIGN_UP_BY(0x18 + Length, sizeof(ULONGLONG)) <=
+            ListAttribute->Length + Header->AllocatedSize - Header->ActualSize)
+    {
+        Status = ConvertNonResidentToResidentEmpty(ListAttribute);
+        ListAttribute = FindAttributeInRecord(TypeAttributeList, NULL, NULL);
+        if (NT_SUCCESS(Status))
+            Status = ListAttribute ? ReplaceResidentData(ListAttribute, List, Length) : STATUS_FILE_CORRUPT_ERROR;
+        ClearDataRunCache();
+    }
+    return Status;
+}
+
+/* Gives back the runs that Kept does not use, and leaves the others in the list. */
+static void
+ReleaseUnusedRuns(_In_ PVolume DiskVolume, _Inout_ PDataRun *Runs, _In_opt_ PDataRun Kept)
+{
+    PDataRun Unused = NULL;
+
+    while (*Runs)
+    {
+        PDataRun Run = *Runs;
+        PDataRun Next = Run->NextRun;
+
+        Run->NextRun = NULL;
+        if (RunListsOverlap(Run, Kept))
+        {
+            Run->NextRun = Next;
+            Runs = &Run->NextRun;
+            continue;
+        }
+        *Runs = Next;
+        Run->NextRun = Unused;
+        Unused = Run;
+    }
+    if (Unused)
+        (void)DiskVolume->ReleaseClusters(Unused);
+    FreeDataRun(Unused);
+}
+
+/*
+ * Written: the disk holds this record as it is in memory, and only the list that it names is still in use.
+ * Otherwise the record on the disk still names the old list, and only new ones that this record does not name go.
+ */
+void
+FileRecord::SettleAttributeList(
+    _In_ BOOLEAN Written)
+{
+    PAttribute ListAttribute;
+    PDataRun Current = NULL;
+
+    if (!StagedListRuns && (!Written || !DurableListRuns))
+        return;
+    ListAttribute = FindAttributeInRecord(TypeAttributeList, NULL, NULL);
+    if (ListAttribute && ListAttribute->IsNonResident)
+    {
+        if (!StagedListRuns)
+            return;
+        Current = FindNonResidentData(ListAttribute);
+        if (!Current)
+            return;
+    }
+    ASSERT(!Current || RunListsOverlap(Current, DurableListRuns) || RunListsOverlap(Current, StagedListRuns));
+    ReleaseUnusedRuns(DiskVolume, &StagedListRuns, Current);
+    if (Written)
+    {
+        ReleaseUnusedRuns(DiskVolume, &DurableListRuns, Current);
+        ForgetAttributeListRuns();
+        DurableListRuns = Current;
+    }
+    else
+    {
+        FreeDataRun(Current);
+    }
+}
+
 NTSTATUS
 FileRecord::ReplaceSecurityDescriptorData(
     _In_reads_bytes_(BufferLength) const UCHAR* Buffer,
@@ -4963,6 +5124,12 @@ FileRecord::PromoteResidentData(
     if (!NT_SUCCESS(Status))
         goto Rollback;
 
+    if (IndexRuns)
+    {
+        /* The caller has more to change in this record and writes it once. */
+        ASSERT(!MappingUpdate && !SpillOwner);
+        goto Done;
+    }
     WriteAttempted = TRUE;
     if (MappingUpdate)
     {
