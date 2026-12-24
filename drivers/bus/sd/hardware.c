@@ -936,6 +936,7 @@ SdBusHardwareAttach(
     static const PCWSTR Bcm2847Ids[] = { L"BCM2847", L"brcm_bcm2835-sdhci" };
     static const PCWSTR GenesysGl975xIds[] = { L"VEN_17A0&DEV_9750", L"VEN_17A0&DEV_9755" };
     PDEVICE_OBJECT Pdo;
+    BOOLEAN IsAcpiDevice = FALSE;
     ULONG SupportedModes = 0;
     NTSTATUS Status;
 
@@ -954,10 +955,16 @@ SdBusHardwareAttach(
         GUID BusType;
         ULONG Length;
 
-        if (NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusTypeGuid, sizeof(BusType), &BusType, &Length)) &&
-            IsEqualGUID(&BusType, &GUID_BUS_TYPE_PCI))
+        if (NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusTypeGuid, sizeof(BusType), &BusType, &Length)))
         {
-            FdoExtension->PciDevice = TRUE;
+            if (IsEqualGUID(&BusType, &GUID_BUS_TYPE_PCI))
+            {
+                FdoExtension->PciDevice = TRUE;
+            }
+            else if (IsEqualGUID(&BusType, &GUID_BUS_TYPE_ACPI))
+            {
+                IsAcpiDevice = TRUE;
+            }
         }
     }
 
@@ -1011,7 +1018,8 @@ SdBusHardwareAttach(
         return STATUS_SUCCESS;
     }
 
-    if (SdBusDeviceMatchesAnyId(Pdo, AmdEmmcIds, RTL_NUMBER_OF(AmdEmmcIds)))
+    if (IsAcpiDevice &&
+        SdBusDeviceMatchesAnyId(Pdo, AmdEmmcIds, RTL_NUMBER_OF(AmdEmmcIds)))
     {
         ASSERT(!FdoExtension->PciDevice);
         Status = SdBusHardwareAttachOps(FdoExtension, &SdBusAmdEmmcOps);

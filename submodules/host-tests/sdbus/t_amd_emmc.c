@@ -45,7 +45,12 @@ typedef const wchar_t *PCWSTR;
 typedef wchar_t *PWCHAR, WCHAR;
 typedef struct { ULONG Data1; USHORT Data2, Data3; UCHAR Data4[8]; } GUID;
 typedef struct { int Unused; } BUS_INTERFACE_STANDARD, *PBUS_INTERFACE_STANDARD;
-typedef struct { const wchar_t *Id; } DEVICE_OBJECT, *PDEVICE_OBJECT;
+typedef struct
+{
+    const wchar_t *Id;
+    BOOLEAN HasBusType;
+    GUID BusType;
+} DEVICE_OBJECT, *PDEVICE_OBJECT;
 
 #include <libernt/drivers/sd/sdhci.h>
 
@@ -84,6 +89,7 @@ struct _FDO_EXTENSION
 };
 
 static const GUID GUID_BUS_TYPE_PCI = { 0xc8ebdfb0, 0xb510, 0x11d0, { 0x80, 0xe5, 0x00, 0xa0, 0xc9, 0x25, 0x42, 0xe3 } };
+static const GUID GUID_BUS_TYPE_ACPI = { 0xd7b46895, 0x001a, 0x4942, { 0x89, 0x1f, 0xa7, 0xd4, 0x66, 0x10, 0xa8, 0x43 } };
 static SDBUS_HARDWARE_OPS SdBusBcm2847Ops, SdBusBrcmstbOps;
 static VOID SdBusAmdEmmcGetSlotCapabilities(_In_ PFDO_EXTENSION FdoExtension, _Inout_ PULONG Capabilities, _Inout_ PULONG Capabilities2);
 
@@ -114,7 +120,13 @@ static BOOLEAN SdBusDeviceMatchesAnyId(PDEVICE_OBJECT Pdo, const PCWSTR *Ids, UL
 
 static NTSTATUS IoGetDeviceProperty(PDEVICE_OBJECT Pdo, int Property, ULONG Size, GUID *Buffer, PULONG Length)
 {
-    (void)Pdo; (void)Property; (void)Size; (void)Buffer; (void)Length;
+    if (Property == DevicePropertyBusTypeGuid && Pdo != NULL && Pdo->HasBusType && Size >= sizeof(GUID))
+    {
+        *Buffer = Pdo->BusType;
+        if (Length != NULL)
+            *Length = sizeof(GUID);
+        return STATUS_SUCCESS;
+    }
     return STATUS_NOT_SUPPORTED;
 }
 
@@ -138,7 +150,7 @@ static void Check(int Condition, const char *What)
     }
 }
 
-static void TestController(const wchar_t *HardwareId, BOOLEAN ExpectAmd)
+static void TestController(const wchar_t *HardwareId, const GUID *BusType, BOOLEAN ExpectAmd, BOOLEAN ExpectPci)
 {
     DEVICE_OBJECT Pdo;
     FDO_EXTENSION Fdo;
@@ -147,9 +159,20 @@ static void TestController(const wchar_t *HardwareId, BOOLEAN ExpectAmd)
 
     memset(&Fdo, 0, sizeof(Fdo));
     Pdo.Id = HardwareId;
+    if (BusType != NULL)
+    {
+        Pdo.HasBusType = TRUE;
+        Pdo.BusType = *BusType;
+    }
+    else
+    {
+        Pdo.HasBusType = FALSE;
+        memset(&Pdo.BusType, 0, sizeof(Pdo.BusType));
+    }
     Fdo.PhysicalDevice = &Pdo;
 
     Check(SdBusHardwareAttach(&Fdo) == STATUS_SUCCESS, "attach succeeds");
+    Check(Fdo.PciDevice == ExpectPci, "PCI bus flag matches bus type");
 
     Caps = SDHCI_CAP_64BIT_SYSTEM_BUS | SDHCI_CAP_SDMA_SUPPORT | SDHCI_CAP_VOLTAGE_330 | SDHCI_CAP_HIGH_SPEED;
     Caps2 = SDHCI_CAP2_SDR104_SUPPORT;
@@ -168,11 +191,11 @@ static void TestController(const wchar_t *HardwareId, BOOLEAN ExpectAmd)
     }
     else
     {
-        Check(Fdo.HardwareExtension == NULL, "generic ACPI host attaches no AMD ops");
-        Check((Caps & SDHCI_CAP_64BIT_SYSTEM_BUS) != 0, "generic ACPI host keeps 64-bit DMA bit");
+        Check(Fdo.HardwareExtension == NULL, "non-AMD or non-ACPI host attaches no AMD ops");
+        Check((Caps & SDHCI_CAP_64BIT_SYSTEM_BUS) != 0, "non-AMD or non-ACPI host keeps 64-bit DMA bit");
         Check((Caps & SDHCI_CAP_SLOT_TYPE_MASK) == SDHCI_CAP_SLOT_TYPE_REMOVABLE,
-              "generic ACPI host keeps slot type");
-        Check((Caps & SDHCI_CAP_8BIT_SUPPORT) == 0, "generic ACPI host keeps 8-bit bit");
+              "non-AMD or non-ACPI host keeps slot type");
+        Check((Caps & SDHCI_CAP_8BIT_SUPPORT) == 0, "non-AMD or non-ACPI host keeps 8-bit bit");
     }
 
     if (Fdo.HardwareExtension != NULL)
@@ -183,9 +206,11 @@ static void TestController(const wchar_t *HardwareId, BOOLEAN ExpectAmd)
 
 int main(void)
 {
-    TestController(L"ACPI\\AMDI0040", TRUE);
-    TestController(L"ACPI\\AMDI0041", TRUE);
-    TestController(L"ACPI\\PNP0D40", FALSE);
+    TestController(L"ACPI\\AMDI0040", &GUID_BUS_TYPE_ACPI, TRUE, FALSE);
+    TestController(L"ACPI\\AMDI0041", &GUID_BUS_TYPE_ACPI, TRUE, FALSE);
+    TestController(L"PCI\\AMDI0040", &GUID_BUS_TYPE_PCI, FALSE, TRUE);
+    TestController(L"ACPI\\AMDI0040", NULL, FALSE, FALSE);
+    TestController(L"ACPI\\PNP0D40", &GUID_BUS_TYPE_ACPI, FALSE, FALSE);
     printf("sdbus.amd_emmc: %d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
 }
