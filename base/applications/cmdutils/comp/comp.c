@@ -283,18 +283,20 @@ static VOID
 PrepareCaseFold(VOID)
 {
     static BOOL Prepared;
+    BOOL FoldExtended;
     UINT Byte;
 
     if (Prepared)
         return;
 
+    FoldExtended = GetOEMCP() == 437;
     for (Byte = 0; Byte < ARRAYSIZE(CaseFold); ++Byte)
     {
         WCHAR Key = (WCHAR)Byte;
 
         if (Byte >= 'a' && Byte <= 'z')
             Key -= 'a' - 'A';
-        else if (Byte > 0x7F)
+        else if (FoldExtended && Byte > 0x7F)
         {
             CHAR Character = (CHAR)Byte;
             WCHAR Wide;
