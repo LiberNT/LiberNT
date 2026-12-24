@@ -693,7 +693,7 @@ DcSetInformation(
                 break;
             }
 
-            DcSetPower(Adapter, GenericUlong);
+            Status = DcSetPower(Adapter, GenericUlong);
             break;
         }
 
@@ -710,6 +710,7 @@ DcSetGeneralAttributes(
     _In_ PDC21X4_ADAPTER Adapter)
 {
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General;
+    NDIS_PNP_CAPABILITIES PowerManagement;
     ULONG64 Speed;
 
     NdisZeroMemory(&General, sizeof(General));
@@ -763,6 +764,14 @@ DcSetGeneralAttributes(
                                   NDIS_STATISTICS_TRANSMIT_QUEUE_LENGTH_SUPPORTED |
                                   NDIS_STATISTICS_GEN_STATISTICS_SUPPORTED;
     General.SupportedPauseFunctions = NdisPauseFunctionsUnsupported;
+    if (Adapter->Features & DC_HAS_POWER_MANAGEMENT)
+    {
+        NdisZeroMemory(&PowerManagement, sizeof(PowerManagement));
+        PowerManagement.WakeUpCapabilities.MinMagicPacketWakeUp = NdisDeviceStateD3;
+        PowerManagement.WakeUpCapabilities.MinPatternWakeUp = NdisDeviceStateUnspecified;
+        PowerManagement.WakeUpCapabilities.MinLinkChangeWakeUp = NdisDeviceStateD3;
+        General.PowerManagementCapabilities = &PowerManagement;
+    }
     General.SupportedOidList = (PNDIS_OID)DcpSupportedOidList;
     General.SupportedOidListLength = sizeof(DcpSupportedOidList);
 

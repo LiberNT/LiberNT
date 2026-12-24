@@ -9,7 +9,7 @@ set(HOSTWDK_COMPONENTS
     hdaudbus hidusb ip iphlpapi lib_hal_acpi lib_hal_generic lntuas mmdevapi disk mountmgr msado15 msafd msv1_0 mup ndis netadaptercx
     nfs41_driver netapi32 ntdll ntfs ntfslib ntfslib_new_km oobe partmgr pci ramdisk rtl rxce sdbus sdport sercx2 setupapi softgpu
     softgpu_engine storport tcpip tpadhid usbasix usbaudio usbccgp usbhub usbohci usbport usbstor usbxhci user32
-    uxtheme vc4kmt vhdmp wddm_bridge wdf01000 win32k winload wlansvc wevtsvc bcmgenet btrfs d3d12_apitest e1000e exfat ext4
+    uxtheme vc4kmt vhdmp wddm_bridge wdf01000 win32k winload wlansvc wevtsvc bcmgenet btrfs d3d12_apitest dc21x4 e1000e exfat ext4
     kdnet kd_usbnet lsasrv samsrv scsiport stornvme usbrndis usbuhci videoprt vmbus rpcrt4 pcmcia fastfat wdfldr syssetup
     winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib services setuplib_static mscoree ks userenv hdaudio
     dbghelp opengl32 rdpserver umpnpmgr portcls wificx pcip kernel32)
