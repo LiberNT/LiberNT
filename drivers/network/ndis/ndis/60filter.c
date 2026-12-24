@@ -1442,6 +1442,13 @@ typedef struct _NDIS6_FILTER_OID_FRAME
     BOOLEAN CancelForwarded;
 } NDIS6_FILTER_OID_FRAME, *PNDIS6_FILTER_OID_FRAME;
 
+typedef enum _NDIS6_OID_CALL
+{
+    Ndis6OidNotCalled,
+    Ndis6OidInCall,
+    Ndis6OidCalled
+} NDIS6_OID_CALL;
+
 typedef struct _NDIS6_FILTER_OID_CONTEXT
 {
     ULONG Signature;
@@ -1464,6 +1471,7 @@ typedef struct _NDIS6_FILTER_OID_CONTEXT
     LIST_ENTRY QueueEntry;
     PNDIS_OID_REQUEST QueuedRequest;
     BOOLEAN Queued;
+    NDIS6_OID_CALL MiniportCall;
 } NDIS6_FILTER_OID_CONTEXT, *PNDIS6_FILTER_OID_CONTEXT;
 
 #define NDIS6_FILTER_OID_CONTEXT_SIGNATURE 'oFNn'
@@ -1688,6 +1696,8 @@ Ndis6FilterOidSetActiveRequest(
     KeAcquireSpinLock(&Context->Lock, &OldIrql);
     Context->ActiveRequestId = OidRequest->RequestId;
     Context->AtMiniport = AtMiniport;
+    if (AtMiniport)
+        Context->MiniportCall = Ndis6OidNotCalled;
     KeReleaseSpinLock(&Context->Lock, OldIrql);
 }
 
@@ -2144,6 +2154,44 @@ Ndis6QueryCachedMediumOid(
     return TRUE;
 }
 
+/* A cancel that comes during the call waits for its end: until then the miniport may not know the request */
+static NDIS_STATUS
+Ndis6FilterOidCallMiniport(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ PNDIS6_FILTER_OID_CONTEXT Context,
+    _In_ PNDIS_OID_REQUEST OidRequest)
+{
+    NDIS_STATUS Status;
+    BOOLEAN Cancel;
+    PVOID RequestId;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Context->Lock, &OldIrql);
+    if (Context->MiniportCancelIssued)
+    {
+        KeReleaseSpinLock(&Context->Lock, OldIrql);
+        return NDIS_STATUS_REQUEST_ABORTED;
+    }
+    Context->MiniportCall = Ndis6OidInCall;
+    Ndis6FilterOidReferenceContext(Context);
+    KeReleaseSpinLock(&Context->Lock, OldIrql);
+
+    Status = Ext->DriverBlock->Characteristics.OidRequestHandler(Ext->MiniportAdapterContext, OidRequest);
+
+    KeAcquireSpinLock(&Context->Lock, &OldIrql);
+    Context->MiniportCall = Ndis6OidCalled;
+    Cancel = Status == NDIS_STATUS_PENDING && Context->MiniportCancelIssued && !Context->Completing;
+    RequestId = Context->ActiveRequestId;
+    KeReleaseSpinLock(&Context->Lock, OldIrql);
+
+    if (Cancel && Ext->DriverBlock->Characteristics.CancelOidRequestHandler != NULL)
+    {
+        Ext->DriverBlock->Characteristics.CancelOidRequestHandler(Ext->MiniportAdapterContext, RequestId);
+    }
+    Ndis6FilterOidDereferenceContext(Context);
+    return Status;
+}
+
 NDIS_STATUS
 Ndis6FilterTerminalOidRequest(
     _In_ PLOGICAL_ADAPTER  Adapter,
@@ -2179,7 +2227,7 @@ Ndis6FilterTerminalOidRequest(
         return NDIS_STATUS_PENDING;
 
     ExReleaseRundownProtection(&Ext->LegacyRequestRundown);
-    Status = Ext->DriverBlock->Characteristics.OidRequestHandler(Ext->MiniportAdapterContext, OidRequest);
+    Status = Ndis6FilterOidCallMiniport(Ext, Context, OidRequest);
     if (Status != NDIS_STATUS_PENDING)
         Ndis6FilterOidQueueLeave(Ext, Context);
     return Status;
@@ -2226,7 +2274,6 @@ Ndis6FilterOidQueueWorker(
     PNDIS6_FILTER_OID_CONTEXT Context;
     PNDIS_OID_REQUEST OidRequest;
     NDIS_STATUS Status;
-    BOOLEAN Canceled;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&Ext->OidQueueLock, &OldIrql);
@@ -2235,18 +2282,10 @@ Ndis6FilterOidQueueWorker(
     OidRequest = Context->QueuedRequest;
     KeReleaseSpinLock(&Ext->OidQueueLock, OldIrql);
 
-    /* A cancel that came before this call named a request the miniport does not know */
-    KeAcquireSpinLock(&Context->Lock, &OldIrql);
-    Canceled = Context->MiniportCancelIssued;
-    KeReleaseSpinLock(&Context->Lock, OldIrql);
-
-    /* The handler may complete the request before it returns, which frees Context */
-    if (Canceled)
-        Status = NDIS_STATUS_REQUEST_ABORTED;
-    else if (!Ext->Initialized || Ext->MiniportAdapterContext == NULL)
+    if (!Ext->Initialized || Ext->MiniportAdapterContext == NULL)
         Status = NDIS_STATUS_ADAPTER_NOT_READY;
     else
-        Status = Ext->DriverBlock->Characteristics.OidRequestHandler(Ext->MiniportAdapterContext, OidRequest);
+        Status = Ndis6FilterOidCallMiniport(Ext, Context, OidRequest);
 
     if (Status != NDIS_STATUS_PENDING)
         Ndis6FilterCompleteOidFromMiniport(Adapter, OidRequest, Status);
@@ -2735,6 +2774,7 @@ Ndis6FilterOidCancelContext(
     PNDIS6_FILTER_MODULE Module = NULL;
     PNDIS6_ADAPTER_EXT Ext;
     BOOLEAN AtMiniport;
+    NDIS6_OID_CALL MiniportCall;
     BOOLEAN DirectRequest;
     PVOID RequestId = NULL;
     KIRQL OldIrql;
@@ -2772,6 +2812,7 @@ Ndis6FilterOidCancelContext(
         Frame = Ndis6FilterOidFindChildFrameLocked(Context, Frame);
     }
     AtMiniport = Context->AtMiniport;
+    MiniportCall = Context->MiniportCall;
     DirectRequest = Context->DirectRequest;
     if (Module == NULL && AtMiniport)
     {
@@ -2806,9 +2847,11 @@ Ndis6FilterOidCancelContext(
     if (Ext == NULL || Ext->DriverBlock == NULL)
         return;
 
-    /* The miniport has not seen a request that still waits for its turn */
-    if (!DirectRequest && Ndis6FilterOidQueueRemove(Ext, Context))
+    /* The miniport has not seen a request that waits. If it is on its way, Ndis6FilterOidCallMiniport cancels it. */
+    if (!DirectRequest && MiniportCall != Ndis6OidCalled)
     {
+        if (!Ndis6FilterOidQueueRemove(Ext, Context))
+            return;
         Ndis6FilterCompleteOidFromMiniport(Context->Adapter, Context->QueuedRequest, NDIS_STATUS_REQUEST_ABORTED);
         ExReleaseRundownProtection(&Ext->LegacyRequestRundown);
         Ndis6FilterOidDereferenceContext(Context);

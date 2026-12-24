@@ -39,6 +39,7 @@ static MINIPORT_MODE Mode;
 static NDIS_STATUS ReturnStatus;
 static ULONG Overlaps, Calls, Cancels;
 static BOOLEAN Completing, InWorker;
+static BOOLEAN CancelAtEntry, CancelCompletes;
 static PWORK_QUEUE_ITEM QueuedItem;
 static ULONG RunningWorkers, MaximumWorkers;
 static BOOLEAN SecondWorker;
@@ -80,7 +81,14 @@ static VOID RunWorker(VOID)
 static NDIS_STATUS NTAPI FakeOidRequest(NDIS_HANDLE MiniportAdapterContext, PNDIS_OID_REQUEST OidRequest)
 {
     TEST_REQUEST *Test = CONTAINING_RECORD(OidRequest, TEST_REQUEST, Request);
+    ULONG CancelsBefore;
 
+    if (CancelAtEntry)
+    {
+        CancelsBefore = Cancels;
+        Ndis6FilterCancelOidRequestFromProtocol(&Adapter, &Binding, &Test->Waiter, FALSE);
+        HOST_CHECK_MSG(Cancels == CancelsBefore, "the miniport got the cancel of a request it has not seen\n");
+    }
     (void)MiniportAdapterContext;
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
     HOST_CHECK_MSG(!Completing, "a request entered the miniport from its own completion\n");
@@ -111,8 +119,17 @@ static NDIS_STATUS NTAPI FakeOidRequest(NDIS_HANDLE MiniportAdapterContext, PNDI
 
 static VOID NTAPI FakeCancelOidRequest(NDIS_HANDLE MiniportAdapterContext, PVOID RequestId)
 {
-    (void)MiniportAdapterContext; (void)RequestId;
+    TEST_REQUEST *Local;
+
+    (void)MiniportAdapterContext;
     Cancels++;
+    HOST_CHECK_MSG(InMiniport != NULL && RequestId == &InMiniport->Waiter, "the miniport does not have the canceled request\n");
+    if (CancelCompletes && InMiniport != NULL)
+    {
+        Local = InMiniport;
+        InMiniport = NULL;
+        NdisMOidRequestComplete(&Adapter, &Local->Request, NDIS_STATUS_REQUEST_ABORTED);
+    }
 }
 
 static NDIS_STATUS NTAPI FakeDirectOidRequest(NDIS_HANDLE MiniportAdapterContext, PNDIS_OID_REQUEST OidRequest)
@@ -147,6 +164,8 @@ static VOID Start(MINIPORT_MODE NewMode)
     QueuedItem = NULL;
     RunningWorkers = MaximumWorkers = 0;
     SecondWorker = FALSE;
+    CancelAtEntry = FALSE;
+    CancelCompletes = FALSE;
     OrderCount = 0;
     DirectCalls = 0;
     RtlZeroMemory(RundownAtCall, sizeof(RundownAtCall));
@@ -292,6 +311,7 @@ static VOID TestCancel(VOID)
     Complete(0, NDIS_STATUS_REQUEST_ABORTED);
     Ndis6FilterCancelOidRequestFromProtocol(&Adapter, &Binding, &Requests[2].Waiter, FALSE);
     RunQueue();
+    HOST_CHECK(Cancels == 1);
     HOST_CHECK(Requests[2].Calls == 0);
     HOST_CHECK(Requests[2].Waiter.CompletionStatus == NDIS_STATUS_REQUEST_ABORTED);
 
@@ -407,6 +427,73 @@ static VOID TestDirectRequest(VOID)
     Finish();
 }
 
+/* The cancel comes after the last look at MiniportCancelIssued and before the first instruction of the handler */
+static VOID TestCancelAtCall(BOOLEAN Waited, MINIPORT_MODE CallMode, BOOLEAN CompletesOnCancel)
+{
+    ULONG Index = Waited ? 1 : 0;
+    NDIS_STATUS Status;
+    ULONG CancelsBefore;
+
+    Start(MiniportPends);
+    if (Waited)
+    {
+        HOST_CHECK(Send(0) == NDIS_STATUS_PENDING);
+        HOST_CHECK(Send(1) == NDIS_STATUS_PENDING);
+        HOST_CHECK(Send(2) == NDIS_STATUS_PENDING);
+    }
+    Mode = CallMode;
+    ReturnStatus = FIRST_STATUS + 5;
+    CancelAtEntry = TRUE;
+    CancelCompletes = CompletesOnCancel;
+    if (Waited)
+    {
+        InMiniport = &Requests[0];
+        Complete(0, FIRST_STATUS);
+        InWorker = TRUE;
+        RunWorker();
+        InWorker = FALSE;
+    }
+    else
+    {
+        Status = Send(0);
+        if (CallMode == MiniportReturns)
+            HOST_CHECK(Status == FIRST_STATUS + 5);
+        else
+            HOST_CHECK(Status == NDIS_STATUS_PENDING);
+    }
+    CancelAtEntry = FALSE;
+
+    HOST_CHECK(Requests[Index].Calls == 1);
+    HOST_CHECK(Cancels == (CallMode == MiniportPends ? 1 : 0));
+    CancelsBefore = Cancels;
+    Ndis6FilterCancelOidRequestFromProtocol(&Adapter, &Binding, &Requests[Index].Waiter, FALSE);
+    HOST_CHECK(Cancels == CancelsBefore);
+
+    if (CallMode == MiniportPends && !CompletesOnCancel)
+    {
+        HOST_CHECK(Requests[Index].Waiter.CompletionStatus == NDIS_STATUS_PENDING);
+        Complete(Index, NDIS_STATUS_REQUEST_ABORTED);
+    }
+    if (Waited || CallMode != MiniportReturns)
+    {
+        HOST_CHECK(Requests[Index].Waiter.CompletionStatus ==
+                   (CallMode == MiniportPends ? NDIS_STATUS_REQUEST_ABORTED : FIRST_STATUS + 5));
+    }
+
+    if (Waited)
+    {
+        CancelCompletes = FALSE;
+        Mode = MiniportPends;
+        RunQueue();
+        HOST_CHECK(Requests[2].Calls == 1);
+        InMiniport = &Requests[2];
+        Complete(2, NDIS_STATUS_SUCCESS);
+        HOST_CHECK(Requests[2].Waiter.CompletionStatus == NDIS_STATUS_SUCCESS);
+    }
+    HOST_CHECK(Ext->LegacyRequestRundown.Count == 0);
+    Finish();
+}
+
 int main(void)
 {
     HostIrql = PASSIVE_LEVEL;
@@ -414,6 +501,14 @@ int main(void)
     TestCompletionInsideHandler();
     TestSynchronousStatus();
     TestCancel();
+    TestCancelAtCall(FALSE, MiniportPends, FALSE);
+    TestCancelAtCall(TRUE, MiniportPends, FALSE);
+    TestCancelAtCall(FALSE, MiniportPends, TRUE);
+    TestCancelAtCall(TRUE, MiniportPends, TRUE);
+    TestCancelAtCall(FALSE, MiniportCompletesThenPends, FALSE);
+    TestCancelAtCall(TRUE, MiniportCompletesThenPends, FALSE);
+    TestCancelAtCall(FALSE, MiniportReturns, FALSE);
+    TestCancelAtCall(TRUE, MiniportReturns, FALSE);
     TestAdapterGone();
     TestHandoff(FALSE);
     TestHandoff(TRUE);
