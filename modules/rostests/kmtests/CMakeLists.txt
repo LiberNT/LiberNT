@@ -800,6 +800,7 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltstab/fltstab_user.c
 
     ntos_cm/CmFlushReaders_user.c
+    ntos_cm/CmQueryMultipleValues_user.c
     ntos_fsrtl/FsRtlUncProvider_user.c
 
     ntfs/NtfsTxfRecovery_user.c
