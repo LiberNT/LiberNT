@@ -1037,6 +1037,8 @@ windows/system32/wldp.dll
 windows/system32/wmi.dll
 windows/system32/wmvcore.dll
 windows/system32/wow64.dll
+windows/system32/wow64base.dll
+windows/system32/wow64con.dll
 windows/system32/wow64cpu.dll
 windows/system32/wow64win.dll
 windows/system32/wpd_ci.dll
