@@ -958,6 +958,8 @@ D3D12DDI_COMMAND_QUEUE_FLAGS Native12QueueFlags(D3D12_COMMAND_LIST_TYPE type);
 HRESULT Native12WriteBufferImmediate(PFND3D12DDI_WRITEBUFFERIMMEDIATE_0032 write, D3D12DDI_HCOMMANDLIST list, UINT count,
         const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *parameters, const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes);
 bool Native12VideoListError(HANDLE handle, HRESULT hr);
+/* An aliasing barrier reaches the driver as two, so |converted| holds this many for each barrier */
+#define NATIVE12_DDI_PER_BARRIER 2
 UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *barriers,
         D3D12DDIARG_RESOURCE_BARRIER_0022 *converted);
 
