@@ -122,7 +122,7 @@ START_TEST(ProcessorDeviceIds)
     WCHAR Vendor[64], Identifier[128], Name[128], Short[128], Family[128], Arch[64], DeviceId[512];
     WCHAR Id[MAX_DEVICE_ID_LEN], Hardware[1024], Compatible[512], ExpectedHw[1024], ExpectedCompat[32], Friendly[256];
     SP_DEVINFO_DATA Data;
-    WCHAR *Cut;
+    WCHAR *Cut, *First;
     ULONG Size, Type, Used, Caps, Checked = 0;
     HDEVINFO Set;
     DWORD Index;
@@ -185,7 +185,18 @@ START_TEST(ProcessorDeviceIds)
         Size = sizeof(Hardware) - 2 * sizeof(WCHAR);
         ok(CM_Get_DevNode_Registry_PropertyW(Data.DevInst, CM_DRP_HARDWAREID, &Type, Hardware, &Size, 0) == CR_SUCCESS,
            "%ls: no hardware IDs\n", Id);
-        CheckList(Id, L"hardware ID", Hardware, ExpectedHw);
+        /* A processor the firmware describes as a device keeps the vendor form of its _HID, a Processor object has none */
+        First = Hardware;
+        if (Cut && !_wcsicmp(First, L"ACPI\\VEN_ACPI&DEV_0007"))
+        {
+            ok(Cut[1] != L'_', "%ls: a Processor object has the hardware ID '%ls'\n", Id, First);
+            First += wcslen(First) + 1;
+        }
+        else if (Cut)
+        {
+            ok(wcslen(Cut + 1) > 1, "%ls: a processor device lacks the hardware ID of its _HID\n", Id);
+        }
+        CheckList(Id, L"hardware ID", First, ExpectedHw);
 
         ZeroMemory(Compatible, sizeof(Compatible));
         Size = sizeof(Compatible) - 2 * sizeof(WCHAR);
