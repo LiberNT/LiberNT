@@ -319,12 +319,12 @@ list(APPEND CRT_MATH_SOURCE
 list(REMOVE_DUPLICATES CRT_MATH_SOURCE)
 
 if(ARCH STREQUAL "amd64")
-    set(fma_second_quiet_nan_precedence "1")
+    set(fma_use_runtime_fma3_precedence "1")
 else()
-    set(fma_second_quiet_nan_precedence "0")
+    set(fma_use_runtime_fma3_precedence "0")
 endif()
 set_source_files_properties(math/fma.c math/fmaf.c
-    PROPERTIES COMPILE_DEFINITIONS "FMA_SECOND_QUIET_NAN_PRECEDENCE=${fma_second_quiet_nan_precedence}")
+    PROPERTIES COMPILE_DEFINITIONS "FMA_USE_RUNTIME_FMA3_PRECEDENCE=${fma_use_runtime_fma3_precedence}")
 
 list(APPEND CRT_MATH_ASM_SOURCE
     ${LIBCNTPR_MATH_ASM_SOURCE}
