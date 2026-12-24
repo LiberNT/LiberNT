@@ -9,3 +9,4 @@
 
 BOOLEAN LibTCPWfpEndSend(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, BOOLEAN Blocked, BOOLEAN Close);
 VOID LibTCPWfpLinger(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb);
+VOID LibTCPRetrySend(PTCP_PCB pcb);

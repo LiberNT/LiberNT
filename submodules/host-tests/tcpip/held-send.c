@@ -86,6 +86,17 @@ static void Shutdown(PCONNECTION_ENDPOINT Connection, int Receive)
     HOST_CHECK(Message.Output.Shutdown.Error == ERR_OK);
 }
 
+static void Queue(ULONG Flags)
+{
+    PTCP_WFP_INJECTION Injection = calloc(1, sizeof(*Injection));
+
+    if (!Injection)
+        abort();
+    Injection->Flags = Flags;
+    Injection->Complete = Complete;
+    LibTCPWfpInjectCallback(Injection);
+}
+
 /* The connection has let go of the PCB and of its own reference */
 static void Over(PCONNECTION_ENDPOINT Connection)
 {
@@ -170,13 +181,7 @@ static void EndQueued(enum tcp_state State, int How)
     }
     if (How == END_INJECTED)
     {
-        PTCP_WFP_INJECTION Injection = calloc(1, sizeof(*Injection));
-
-        if (!Injection)
-            abort();
-        Injection->Flags = WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT;
-        Injection->Complete = Complete;
-        LibTCPWfpInjectCallback(Injection);
+        Queue(WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT);
         HOST_CHECK(Completed == 0);
     }
 
@@ -282,6 +287,100 @@ static void CloseUnread(int Credited, int Blocked, int Both)
     ClosePcb(Pcb);
 }
 
+/* Memory runs out while nothing is on its way, so no acknowledgement will come */
+static void NoMemory(int Closed)
+{
+    CONNECTION_ENDPOINT Connection;
+    struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, FALSE);
+
+    Poor = TRUE;
+    Inject(&Connection, WFP_SHIM_STREAM_SEND, Flood, 100);
+    HOST_CHECK(Completed == 0);
+    if (Closed)
+        Close(&Connection);
+    tcp_slowtmr();
+    HOST_CHECK(Completed == 0);
+    HOST_CHECK(Pcb->unsent == NULL && Pcb->unacked == NULL);
+
+    Poor = FALSE;
+    tcp_slowtmr();
+    Take(Pcb);
+    HOST_CHECK_MSG(Sent == 100 && Wrong == 0, "%u of 100 bytes went out after the shortage", Sent);
+    HOST_CHECK(Completed == 1 && CompletedStatus == STATUS_SUCCESS);
+    HOST_CHECK(Fins == Closed);
+    HOST_CHECK(Pcb->poll == NULL);
+    if (Closed)
+        Over(&Connection);
+    else
+        HOST_CHECK(Connection.SocketContext == Pcb && Ends == 0);
+    if (Completed == 0)
+        LibTCPWfpFlushInjections(&Connection, STATUS_CONNECTION_ABORTED);
+    ClosePcb(Pcb);
+}
+
+static err_t Send(PCONNECTION_ENDPOINT Connection, ULONG Length)
+{
+    struct lwip_callback_msg Message;
+
+    Message.Input.Send.Connection = Connection;
+    Message.Input.Send.Data = Flood + Sent;
+    Message.Input.Send.DataLength = Length;
+    Message.Input.Send.Flags = 0;
+    LibTCPSendCallback(&Message);
+    return Message.Output.Send.Error;
+}
+
+/* The same for data of the program */
+static void NoMemoryToSend(int InFlight)
+{
+    CONNECTION_ENDPOINT Connection;
+    struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, FALSE);
+
+    if (InFlight)
+        HOST_CHECK(Send(&Connection, 100) == ERR_OK);
+    Poor = TRUE;
+    HOST_CHECK(Send(&Connection, TCP_SND_BUF / 2) == ERR_INPROGRESS);
+    tcp_slowtmr();
+    HOST_CHECK_MSG(SendEvents == !InFlight, "%d new tries after the shortage", SendEvents);
+    Poor = FALSE;
+    Take(Pcb);
+    HOST_CHECK(Sent == (InFlight ? 100 : 0));
+    HOST_CHECK(Send(&Connection, 100) == ERR_OK);
+    Take(Pcb);
+    HOST_CHECK(Wrong == 0);
+    tcp_slowtmr();
+    HOST_CHECK(SendEvents == !InFlight);
+    HOST_CHECK(Pcb->poll == NULL);
+    ClosePcb(Pcb);
+}
+
+/* The filter resets the connection behind its data: lwIP must hear that the PCB is gone */
+static void AbortQueued(int Closed)
+{
+    CONNECTION_ENDPOINT Connection;
+    struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, Closed);
+    err_t Error = ERR_OK;
+    int Rounds;
+
+    Inject(&Connection, WFP_SHIM_STREAM_SEND, Flood, FLOOD_LENGTH);
+    Queue(WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_ABORT);
+    if (Closed)
+        Close(&Connection);
+    HOST_CHECK(Completed == 0);
+    HOST_CHECK(Active(Pcb));
+    for (Rounds = 0; Rounds < 10 && Active(Pcb); Rounds++)
+    {
+        HOST_CHECK(Error == ERR_OK);
+        Take(Pcb);
+        Error = InternalSendEventHandler(&Connection, Pcb, 0);
+    }
+    HOST_CHECK(!Active(Pcb));
+    HOST_CHECK_MSG(Error == ERR_ABRT, "the callback freed the PCB and returned %d", Error);
+    HOST_CHECK(Completed == 2 && CompletedStatus == STATUS_SUCCESS);
+    HOST_CHECK(Fins == 0 && Wrong == 0);
+    Over(&Connection);
+}
+
 int main(void)
 {
     int How, State;
@@ -300,5 +399,11 @@ int main(void)
     FailHeld(TRUE);
     for (State = 0; State < 8; State++)
         CloseUnread(State & 1, (State & 2) != 0, (State & 4) != 0);
+    for (State = 0; State < 2; State++)
+    {
+        NoMemory(State);
+        NoMemoryToSend(State);
+        AbortQueued(State);
+    }
     return HOST_CHECK_DONE();
 }

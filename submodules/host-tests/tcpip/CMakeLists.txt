@@ -60,13 +60,13 @@ set(glue "${CMAKE_CURRENT_BINARY_DIR}/wfp-glue-code.h")
 host_extract("${glue}.receive" SOURCE "${tcpip}/ip/lwip_glue/wfpreceive.c"
     FUNCTIONS LibTCPWfpQueueReceive LibTCPWfpDetachEnded LibTCPWfpHoldReceiveFin LibTCPWfpEndConnection)
 host_extract("${glue}.send" SOURCE "${tcpip}/ip/lwip_glue/wfpsend.c"
-    FUNCTIONS LibTCPWfpEndSend LibTCPWfpLinger)
+    FUNCTIONS LibTCPWfpEndSend LibTCPWfpLinger LibTCPPollSend LibTCPRetrySend)
 host_extract("${glue}.tcp" SOURCE "${tcpip}/ip/lwip_glue/tcp.c"
     BLOCKS "typedef struct _TCP_WFP_INJECTION" "} TCP_WFP_INJECTION"
     FUNCTIONS LibTCPEmptyQueue LibTCPEnqueuePacket LibTCPRecvedChunked LibTCPRecvedDrainCredit LibTCPWfpReceive
               LibTCPWfpCompleteInjection LibTCPWfpFlushInjections LibTCPAbortConnection LibTCPReceiveFin
               LibTCPWfpFinishSendDisconnect LibTCPWfpDrainInjections LibTCPWfpInjectReceive LibTCPWfpInjectCallback
-              InternalSendEventHandler InternalRecvEventHandler InternalErrorEventHandler LibTCPShutdownCallback LibTCPCloseCallback)
+              InternalSendEventHandler InternalRecvEventHandler InternalErrorEventHandler LibTCPShutdownCallback LibTCPCloseCallback LibTCPSendCallback)
 file(GENERATE OUTPUT "${glue}" CONTENT
     "#include \"wfp-glue-code.h.receive\"\n#include \"wfp-glue-code.h.send\"\n#include \"wfp-glue-code.h.tcp\"\n")
 foreach(test receive send)
@@ -81,6 +81,6 @@ foreach(test receive send)
         LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS LWIP_HOOK_FILENAME="test-hooks.h")
     target_compile_features(tcpip_held_${test} PRIVATE c_std_11)
     target_compile_options(tcpip_held_${test} PRIVATE -g -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(tcpip_held_${test} PRIVATE -fsanitize=address,undefined)
+    target_link_options(tcpip_held_${test} PRIVATE -fsanitize=address,undefined -Wl,--wrap=malloc)
     add_test(NAME tcpip.held_${test} COMMAND tcpip_held_${test})
 endforeach()

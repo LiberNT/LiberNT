@@ -62,3 +62,21 @@ LibTCPWfpLinger(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb)
     TCPFinEventHandler(Connection, ERR_CLSD);
     Connection->SocketContext = pcb;
 }
+
+static
+err_t
+LibTCPPollSend(void *arg, PTCP_PCB pcb)
+{
+    tcp_poll(pcb, NULL, 0);
+    return pcb->sent != NULL ? pcb->sent(arg, pcb, 0) : ERR_OK;
+}
+
+/* Memory ran out: without data in flight no acknowledgement will start the next try */
+VOID
+LibTCPRetrySend(PTCP_PCB pcb)
+{
+    ASSERT(LibTCPCoreHeld());
+
+    if (pcb->unsent == NULL && pcb->unacked == NULL)
+        tcp_poll(pcb, LibTCPPollSend, 1);
+}
