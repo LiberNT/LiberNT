@@ -191,7 +191,7 @@ NpFsdQueryVolumeInformation(IN PDEVICE_OBJECT DeviceObject,
 
     Status = NpCommonQueryVolumeInformation(DeviceObject, Irp);
 
-    NpReleaseVcb();
+    NpReleaseSharedVcb();
     FsRtlExitFileSystem();
 
     if (Status != STATUS_PENDING)

@@ -229,7 +229,7 @@ NpFsdQuerySecurityInfo(IN PDEVICE_OBJECT DeviceObject,
 
     Status = NpCommonQuerySecurityInfo(DeviceObject, Irp);
 
-    NpReleaseVcb();
+    NpReleaseExclusiveVcb();
     FsRtlExitFileSystem();
 
     if (Status != STATUS_PENDING)
@@ -254,7 +254,7 @@ NpFsdSetSecurityInfo(IN PDEVICE_OBJECT DeviceObject,
 
     Status = NpCommonSetSecurityInfo(DeviceObject, Irp);
 
-    NpReleaseVcb();
+    NpReleaseExclusiveVcb();
     FsRtlExitFileSystem();
 
     if (Status != STATUS_PENDING)

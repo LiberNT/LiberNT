@@ -81,7 +81,7 @@ NpQueryClientProcess(IN PDEVICE_OBJECT DeviceObject,
     QueryBuffer = Irp->AssociatedIrp.SystemBuffer;
 
     /* Lock the Ccb */
-    ExAcquireResourceExclusiveLite(&Ccb->NonPagedCcb->Lock, TRUE);
+    ExAcquirePushLockExclusive(&Ccb->NonPagedCcb->Lock);
 
     /* Get the CCBs client session and check if it's set */
     ClientSession = Ccb->ClientSession;
@@ -129,7 +129,7 @@ NpQueryClientProcess(IN PDEVICE_OBJECT DeviceObject,
     }
 
     /* Unlock the Ccb */
-    ExReleaseResourceLite(&Ccb->NonPagedCcb->Lock);
+    ExReleasePushLockExclusive(&Ccb->NonPagedCcb->Lock);
 
     return STATUS_SUCCESS;
 }
@@ -185,7 +185,7 @@ NpSetClientProcess(IN PDEVICE_OBJECT DeviceObject,
     RtlCopyMemory(ClientSession, InputBuffer, Length);
 
     /* Lock the Ccb */
-    ExAcquireResourceExclusiveLite(&Ccb->NonPagedCcb->Lock, TRUE);
+    ExAcquirePushLockExclusive(&Ccb->NonPagedCcb->Lock);
 
     /* Get the old ClientSession and set the new */
     OldClientSession = Ccb->ClientSession;
@@ -195,7 +195,7 @@ NpSetClientProcess(IN PDEVICE_OBJECT DeviceObject,
     Ccb->Process = ClientSession->Process;
 
     /* Unlock the Ccb */
-    ExReleaseResourceLite(&Ccb->NonPagedCcb->Lock);
+    ExReleasePushLockExclusive(&Ccb->NonPagedCcb->Lock);
 
     /* Check if there was already a ClientSession */
     if (OldClientSession != NULL)
@@ -421,13 +421,13 @@ NpDisconnect(IN PDEVICE_OBJECT DeviceObject,
     {
         if (NamedPipeEnd == FILE_PIPE_SERVER_END)
         {
-            ExAcquireResourceExclusiveLite(&Ccb->NonPagedCcb->Lock, TRUE);
+            ExAcquirePushLockExclusive(&Ccb->NonPagedCcb->Lock);
 
             Status = NpSetDisconnectedPipeState(Ccb, List);
 
             NpUninitializeSecurity(Ccb);
 
-            ExReleaseResourceLite(&Ccb->NonPagedCcb->Lock);
+            ExReleasePushLockExclusive(&Ccb->NonPagedCcb->Lock);
         }
         else
         {
@@ -462,14 +462,14 @@ NpListen(IN PDEVICE_OBJECT DeviceObject,
     {
         if (NamedPipeEnd == FILE_PIPE_SERVER_END)
         {
-            ExAcquireResourceExclusiveLite(&Ccb->NonPagedCcb->Lock, TRUE);
+            ExAcquirePushLockExclusive(&Ccb->NonPagedCcb->Lock);
 
             Status = NpSetListeningPipeState(Ccb, Irp, List);
 
             if (Status != STATUS_PIPE_CONNECTED && Status != STATUS_PIPE_CLOSING)
                 NpUninitializeSecurity(Ccb);
 
-            ExReleaseResourceLite(&Ccb->NonPagedCcb->Lock);
+            ExReleasePushLockExclusive(&Ccb->NonPagedCcb->Lock);
         }
         else
         {
@@ -657,7 +657,7 @@ NpTransceive(IN PDEVICE_OBJECT DeviceObject,
     }
 
     NonPagedCcb = Ccb->NonPagedCcb;
-    ExAcquireResourceExclusiveLite(&NonPagedCcb->Lock, TRUE);
+    ExAcquirePushLockExclusive(&NonPagedCcb->Lock);
 
     if (Ccb->NamedPipeState != FILE_PIPE_CONNECTED_STATE)
     {
@@ -796,7 +796,7 @@ NpTransceive(IN PDEVICE_OBJECT DeviceObject,
     }
 
 Quickie:
-    ExReleaseResourceLite(&Ccb->NonPagedCcb->Lock);
+    ExReleasePushLockExclusive(&Ccb->NonPagedCcb->Lock);
     return Status;
 }
 
@@ -908,6 +908,7 @@ NpCommonFileSystemControl(IN PDEVICE_OBJECT DeviceObject,
 {
     ULONG Fsctl;
     BOOLEAN Overflow = FALSE;
+    BOOLEAN Shared = FALSE;
     LIST_ENTRY DeferredList;
     NTSTATUS Status;
     PAGED_CODE();
@@ -923,16 +924,19 @@ NpCommonFileSystemControl(IN PDEVICE_OBJECT DeviceObject,
             break;
 
         case FSCTL_PIPE_INTERNAL_WRITE:
+            Shared = TRUE;
             NpAcquireSharedVcb();
             Status = NpInternalWrite(DeviceObject, Irp, &DeferredList);
             break;
 
         case FSCTL_PIPE_TRANSCEIVE:
+            Shared = TRUE;
             NpAcquireSharedVcb();
             Status = NpTransceive(DeviceObject, Irp, &DeferredList);
             break;
 
         case FSCTL_PIPE_INTERNAL_TRANSCEIVE:
+            Shared = TRUE;
             NpAcquireSharedVcb();
             Status = NpInternalTransceive(DeviceObject, Irp, &DeferredList);
             break;
@@ -942,12 +946,14 @@ NpCommonFileSystemControl(IN PDEVICE_OBJECT DeviceObject,
             // on purpose
 
         case FSCTL_PIPE_INTERNAL_READ:
+            Shared = TRUE;
             NpAcquireSharedVcb();
             Status = NpInternalRead(DeviceObject, Irp, Overflow, &DeferredList);
             break;
 
         case FSCTL_PIPE_QUERY_CLIENT_PROCESS:
 
+            Shared = TRUE;
             NpAcquireSharedVcb();
             Status = NpQueryClientProcess(DeviceObject, Irp);
             break;
@@ -996,6 +1002,7 @@ NpCommonFileSystemControl(IN PDEVICE_OBJECT DeviceObject,
         case FSCTL_PIPE_GET_PIPE_ATTRIBUTE:
         case FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE:
         case FSCTL_PIPE_GET_HANDLE_ATTRIBUTE:
+            Shared = TRUE;
             NpAcquireSharedVcb();
             Status = NpPipeAttribute(DeviceObject, Irp, Fsctl);
             break;
@@ -1011,7 +1018,10 @@ NpCommonFileSystemControl(IN PDEVICE_OBJECT DeviceObject,
             return STATUS_NOT_SUPPORTED;
     }
 
-    NpReleaseVcb();
+    if (Shared)
+        NpReleaseSharedVcb();
+    else
+        NpReleaseExclusiveVcb();
     NpCompleteDeferredIrps(&DeferredList);
 
     return Status;

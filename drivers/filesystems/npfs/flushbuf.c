@@ -33,7 +33,7 @@ NpCommonFlushBuffers(IN PDEVICE_OBJECT DeviceObject,
                                       &NamedPipeEnd);
     if (NodeTypeCode != NPFS_NTC_CCB) return STATUS_PIPE_DISCONNECTED;
 
-    ExAcquireResourceExclusiveLite(&Ccb->NonPagedCcb->Lock, TRUE);
+    ExAcquirePushLockExclusive(&Ccb->NonPagedCcb->Lock);
 
     if (NamedPipeEnd == FILE_PIPE_SERVER_END)
     {
@@ -61,7 +61,7 @@ NpCommonFlushBuffers(IN PDEVICE_OBJECT DeviceObject,
         Status = STATUS_SUCCESS;
     }
 
-    ExReleaseResourceLite(&Ccb->NonPagedCcb->Lock);
+    ExReleasePushLockExclusive(&Ccb->NonPagedCcb->Lock);
     return Status;
 }
 
@@ -78,7 +78,7 @@ NpFsdFlushBuffers(IN PDEVICE_OBJECT DeviceObject,
 
     Status = NpCommonFlushBuffers(DeviceObject, Irp);
 
-    NpReleaseVcb();
+    NpReleaseSharedVcb();
     FsRtlExitFileSystem();
 
     if (Status != STATUS_PENDING)
