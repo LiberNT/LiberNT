@@ -15,7 +15,8 @@
 #define SNAP_LLC_SSAP       0xAA
 #define SNAP_LLC_CONTROL    0x03
 
-/* Space a miniport may retreat into to grow the 802.11 header in place. */
+/* Space a miniport may retreat into to grow the 802.11 header in place. A fourth address (6 bytes), QoS control (2),
+ * HT control (4) and a TKIP, CCMP or GCMP header (8) take 20; the rest is margin. NDIS adds an MDL to a longer retreat. */
 #define NWIFI_TX_HEADROOM   64
 
 /* Per-NBL context accessor (the pool rounds this structure for NDIS alignment). */

@@ -34,6 +34,7 @@ host_c_test(NAME ndis.ndis6_queued_start SOURCE t_ndis6_queued_start.c COMPONENT
 host_c_test(NAME ndis.wdi_connection_settings SOURCE t_wdi_connection_settings.c COMPONENT ndis)
 host_c_test(NAME ndis.ndis6_sg_offset SOURCE t_ndis6_sg_offset.c COMPONENT ndis)
 host_c_test(NAME nwifi.tx_headroom SOURCE t_nwifi_tx_headroom.c COMPONENT nwifi)
+host_c_test(NAME nwifi.tx_retreat SOURCE t_nwifi_tx_retreat.c COMPONENT ndis)
 host_c_test(NAME ndis.e1000_rx_return SOURCE t_e1000_rx_return.c COMPONENT e1000e)
 enable_language(CXX)
 host_c_test(NAME ndis.netcx_address_type SOURCE t_netcx_address_type.cpp COMPONENT netadaptercx DEFINES __nullptr=nullptr)
