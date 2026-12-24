@@ -74,6 +74,46 @@ FindScratchVolume(VOID)
     return UNICODE_NULL;
 }
 
+static BOOL
+GetPartitionInfo(
+    _In_ PCWSTR Device,
+    _In_ PCWSTR What,
+    _Out_ PPARTITION_INFORMATION_EX Info)
+{
+    HANDLE Volume;
+    DWORD Bytes;
+    BOOL Ret;
+
+    Volume = CreateFileW(Device, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Volume != INVALID_HANDLE_VALUE, "%ls: CreateFile(%ls) failed, error %lu\n", What, Device, GetLastError());
+    if (Volume == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Ret = DeviceIoControl(Volume, IOCTL_DISK_GET_PARTITION_INFO_EX, NULL, 0, Info, sizeof(*Info), &Bytes, NULL);
+    ok(Ret, "%ls: IOCTL_DISK_GET_PARTITION_INFO_EX failed, error %lu\n", What, GetLastError());
+    CloseHandle(Volume);
+    return Ret;
+}
+
+static VOID
+CheckPartitionType(
+    _In_ PCWSTR Device,
+    _In_ PCWSTR What,
+    _In_ const PARTITION_INFORMATION_EX *Before,
+    _In_ BYTE ExpectedMbrType)
+{
+    PARTITION_INFORMATION_EX After;
+
+    if (!GetPartitionInfo(Device, What, &After))
+        return;
+    ok(After.PartitionStyle == Before->PartitionStyle, "%ls: partition style changed from %d to %d\n",
+       What, Before->PartitionStyle, After.PartitionStyle);
+    if (After.PartitionStyle == PARTITION_STYLE_MBR)
+        ok(After.Mbr.PartitionType == ExpectedMbrType, "%ls: partition type is 0x%02x, expected 0x%02x\n",
+           What, After.Mbr.PartitionType, ExpectedMbrType);
+    else
+        ok(IsEqualGUID(&After.Gpt.PartitionType, &Before->Gpt.PartitionType), "%ls: GPT partition type changed\n", What);
+}
+
 static VOID
 FormatHeld(
     _In_ WCHAR Letter,
@@ -85,6 +125,8 @@ FormatHeld(
     WCHAR FileSystem[MAX_PATH + 1];
     WCHAR OldFileSystem[MAX_PATH + 1];
     WCHAR Label[MAX_PATH + 1];
+    WCHAR What[16];
+    PARTITION_INFORMATION_EX Before;
     BYTE Sector[512];
     HANDLE Held;
     DWORD Read;
@@ -95,6 +137,9 @@ FormatHeld(
     File[0] = Letter;
     OldFileSystem[0] = UNICODE_NULL;
     GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, OldFileSystem, ARRAYSIZE(OldFileSystem));
+    swprintf(What, ARRAYSIZE(What), L"Holder %d", Holder);
+    if (!GetPartitionInfo(Device, What, &Before))
+        return;
 
     if (Holder == HoldVolumeData)
         Held = CreateFileW(Device, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
@@ -139,6 +184,9 @@ FormatHeld(
     if (Holder == HoldFile)
         DeleteFileW(File);
 
+    if (Holder != HoldVolumeAttributes)
+        CheckPartitionType(Device, What, &Before, Before.Mbr.PartitionType);
+
     Label[0] = UNICODE_NULL;
     FileSystem[0] = UNICODE_NULL;
     Ret = GetVolumeInformationW(Root, Label, ARRAYSIZE(Label), NULL, NULL, NULL, FileSystem, ARRAYSIZE(FileSystem));
@@ -158,31 +206,6 @@ FormatHeld(
 }
 
 static VOID
-CheckPartitionType(
-    _In_ PCWSTR Device,
-    _In_ PCWSTR What,
-    _In_ BYTE Expected)
-{
-    PARTITION_INFORMATION_EX Info;
-    HANDLE Volume;
-    DWORD Bytes;
-    BOOL Ret;
-
-    Volume = CreateFileW(Device, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    ok(Volume != INVALID_HANDLE_VALUE, "%ls: CreateFile after the format failed, error %lu\n", What, GetLastError());
-    if (Volume == INVALID_HANDLE_VALUE)
-        return;
-    Ret = DeviceIoControl(Volume, IOCTL_DISK_GET_PARTITION_INFO_EX, NULL, 0, &Info, sizeof(Info), &Bytes, NULL);
-    ok(Ret, "%ls: IOCTL_DISK_GET_PARTITION_INFO_EX after the format failed, error %lu\n", What, GetLastError());
-    if (Ret && Info.PartitionStyle != PARTITION_STYLE_MBR)
-        skip("%ls: the scratch volume is not on an MBR disk\n", What);
-    else if (Ret)
-        ok(Info.Mbr.PartitionType == Expected, "%ls: partition type is 0x%02x, expected 0x%02x\n",
-           What, Info.Mbr.PartitionType, Expected);
-    CloseHandle(Volume);
-}
-
-static VOID
 FormatSetsPartitionType(
     _In_ WCHAR Letter,
     _In_ PCWSTR FileSystem,
@@ -191,10 +214,13 @@ FormatSetsPartitionType(
     WCHAR Root[] = L"?:\\";
     WCHAR Device[] = L"\\\\.\\?:";
     WCHAR Format[16];
+    PARTITION_INFORMATION_EX Before;
 
     Root[0] = Letter;
     Device[4] = Letter;
     wcscpy(Format, FileSystem);
+    if (!GetPartitionInfo(Device, FileSystem, &Before))
+        return;
 
     CommandCount = 0;
     InUseCount = 0;
@@ -211,7 +237,7 @@ FormatSetsPartitionType(
     if (DoneSuccess != TRUE)
         return;
 
-    CheckPartitionType(Device, FileSystem, Expected);
+    CheckPartitionType(Device, FileSystem, &Before, Expected);
 }
 
 static VOID
@@ -222,6 +248,7 @@ DiskpartSetsPartitionType(
 {
     WCHAR Device[] = L"\\\\.\\?:";
     WCHAR What[32];
+    WCHAR Temp[MAX_PATH + 1];
     WCHAR Script[MAX_PATH];
     WCHAR System[MAX_PATH];
     WCHAR Command[MAX_PATH * 3];
@@ -229,9 +256,10 @@ DiskpartSetsPartitionType(
     SECURITY_ATTRIBUTES Attributes;
     STARTUPINFOW Startup;
     PROCESS_INFORMATION Process;
+    PARTITION_INFORMATION_EX Before;
     HANDLE File;
     HANDLE Sink;
-    DWORD Written;
+    DWORD Written = 0;
     DWORD Exit = 0xFFFFFFFF;
     BOOL Ret;
     int Length;
@@ -240,27 +268,52 @@ DiskpartSetsPartitionType(
     _snwprintf(What, ARRAYSIZE(What) - 1, L"diskpart %ls", FileSystem);
     What[ARRAYSIZE(What) - 1] = UNICODE_NULL;
 
-    GetTempPathW(ARRAYSIZE(Script), Script);
-    wcscat(Script, L"lntfmtdp.txt");
-    Length = _snprintf(Text, sizeof(Text) - 1, "select volume %c\r\nformat fs=%ls quick override label=%ls\r\n",
-                       (CHAR)Letter, FileSystem, FORMAT_LABEL);
-    if (Length < 0)
-        Length = 0;
+    if (!GetPartitionInfo(Device, What, &Before))
+        return;
+
+    Length = GetSystemDirectoryW(System, ARRAYSIZE(System));
+    ok(Length > 0 && Length < ARRAYSIZE(System), "%ls: GetSystemDirectory returned %d\n", What, Length);
+    if (Length <= 0 || Length >= ARRAYSIZE(System))
+        return;
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    ok(Length > 0 && Length < ARRAYSIZE(Temp), "%ls: GetTempPath returned %d\n", What, Length);
+    if (Length <= 0 || Length >= ARRAYSIZE(Temp))
+        return;
+    Ret = GetTempFileNameW(Temp, L"fmt", 0, Script) != 0;
+    ok(Ret, "%ls: GetTempFileName(%ls) failed, error %lu\n", What, Temp, GetLastError());
+    if (!Ret)
+        return;
+
+    Length = sprintf(Text, "select volume %c\r\nformat fs=%ls quick override label=%ls\r\n",
+                     (CHAR)Letter, FileSystem, FORMAT_LABEL);
     File = CreateFileW(Script, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     ok(File != INVALID_HANDLE_VALUE, "%ls: CreateFile(%ls) failed, error %lu\n", What, Script, GetLastError());
     if (File == INVALID_HANDLE_VALUE)
+    {
+        DeleteFileW(Script);
         return;
-    WriteFile(File, Text, Length, &Written, NULL);
+    }
+    Ret = WriteFile(File, Text, Length, &Written, NULL);
+    ok(Ret && Written == Length, "%ls: wrote %lu of %d bytes, error %lu\n", What, Written, Length, GetLastError());
     CloseHandle(File);
+    if (!Ret || Written != Length)
+    {
+        DeleteFileW(Script);
+        return;
+    }
 
     Attributes.nLength = sizeof(Attributes);
     Attributes.lpSecurityDescriptor = NULL;
     Attributes.bInheritHandle = TRUE;
     Sink = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &Attributes, OPEN_EXISTING, 0, NULL);
+    ok(Sink != INVALID_HANDLE_VALUE, "%ls: CreateFile(NUL) failed, error %lu\n", What, GetLastError());
+    if (Sink == INVALID_HANDLE_VALUE)
+    {
+        DeleteFileW(Script);
+        return;
+    }
 
-    GetSystemDirectoryW(System, ARRAYSIZE(System));
-    _snwprintf(Command, ARRAYSIZE(Command) - 1, L"\"%ls\\diskpart.exe\" /s \"%ls\"", System, Script);
-    Command[ARRAYSIZE(Command) - 1] = UNICODE_NULL;
+    swprintf(Command, ARRAYSIZE(Command), L"\"%ls\\diskpart.exe\" /s \"%ls\"", System, Script);
     ZeroMemory(&Startup, sizeof(Startup));
     Startup.cb = sizeof(Startup);
     Startup.dwFlags = STARTF_USESTDHANDLES;
@@ -276,14 +329,13 @@ DiskpartSetsPartitionType(
         CloseHandle(Process.hThread);
         CloseHandle(Process.hProcess);
     }
-    if (Sink != INVALID_HANDLE_VALUE)
-        CloseHandle(Sink);
+    CloseHandle(Sink);
     DeleteFileW(Script);
     if (!Ret)
         return;
     ok(Exit == 0, "%ls: diskpart exited with %lu\n", What, Exit);
 
-    CheckPartitionType(Device, What, Expected);
+    CheckPartitionType(Device, What, &Before, Expected);
 }
 
 START_TEST(FormatEx)
@@ -312,6 +364,8 @@ START_TEST(FormatEx)
     FormatHeld(Letter, HoldVolumeAttributes);
     FormatSetsPartitionType(Letter, L"FAT32", PARTITION_FAT32_XINT13);
     FormatSetsPartitionType(Letter, L"FAT", PARTITION_XINT13);
+    FormatHeld(Letter, HoldVolumeData);
+    FormatHeld(Letter, HoldFile);
     FormatSetsPartitionType(Letter, L"NTFS", PARTITION_IFS);
     DiskpartSetsPartitionType(Letter, L"FAT32", PARTITION_FAT32_XINT13);
     DiskpartSetsPartitionType(Letter, L"NTFS", PARTITION_IFS);
