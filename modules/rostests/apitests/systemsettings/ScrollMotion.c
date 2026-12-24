@@ -60,7 +60,7 @@ CountLook(MSG *Message, HWND Window, UINT First, UINT Last, UINT Flags)
 #define DwmFlush CountFlush
 #define Sleep CountSleep
 #define PeekMessageW CountLook
-#include "scrollmotion.c"
+#include <systemsettings/scrollmotion.c>
 #undef QueryPerformanceCounter
 #undef QueryPerformanceFrequency
 #undef DwmFlush
