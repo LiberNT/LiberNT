@@ -4304,7 +4304,7 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     return Ok;
 }
 
-void
+BOOL
 DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, BOOL ReadClient, LONG OriginX, LONG OriginY)
 {
     DWM_CHROME_COPY Copy = {};
@@ -4316,12 +4316,20 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, BOOL ReadClien
     Copy.Request = Request;
     if (Window && (ReadClient || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
     {
-        Texture *Client = ReadClient ? Import(Window, TRUE) : NULL;
+        MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][TRUE], KeptMissed = *Missed;
+        BOOL KeptPending = State.PixelsPending;
 
-        if (State.PixelsPending)
-            return;
+        State.PixelsPending = FALSE;
+        Texture *Client = ReadClient ? Import(Window, TRUE) : NULL;
+        BOOL Late = State.PixelsPending;
+        State.PixelsPending = KeptPending;
+        if (ReadClient && Client == NULL)
+            *Missed = KeptMissed;
+        if (Late)
+            return FALSE;
         State.NextConstants = State.ConstantsHead;
-        if (FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY))
+        if ((!ReadClient || Client != NULL) &&
+            FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE, Client, OriginX, OriginY))
         {
             Image.Resource->GetDesc(&Desc);
             Desc.Usage = D3D11_USAGE_STAGING;
@@ -4346,6 +4354,7 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, BOOL ReadClien
         State.Context->Unmap(Staging, 0);
     Release(Staging);
     Image.Reset();
+    return TRUE;
 }
 
 static void
