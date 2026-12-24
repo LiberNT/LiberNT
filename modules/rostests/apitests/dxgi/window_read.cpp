@@ -153,9 +153,10 @@ static void CheckBorders(const char *Name, HWND Window, COLORREF Inside)
     ReleaseDC(NULL, Screen);
 }
 
-static void PresentFrame(const char *Name, IDXGISwapChain *Chain, ID3D11Device *Device, ID3D11DeviceContext *Context)
+static void PresentColor(const char *Name, IDXGISwapChain *Chain, ID3D11Device *Device, ID3D11DeviceContext *Context,
+                         COLORREF Value)
 {
-    const FLOAT Color[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    const FLOAT Color[4] = {GetRValue(Value) / 255.0f, GetGValue(Value) / 255.0f, GetBValue(Value) / 255.0f, 1.0f};
     ID3D11Texture2D *Buffer = NULL;
     ID3D11RenderTargetView *View = NULL;
     HRESULT Result;
@@ -168,6 +169,51 @@ static void PresentFrame(const char *Name, IDXGISwapChain *Chain, ID3D11Device *
     Result = Chain->Present(1, 0);
     ok(Result == S_OK, "%s: Present gives %08lx\n", Name, Result);
     ok(Flush() == S_OK, "%s: DwmFlush failed\n", Name);
+}
+
+static void PresentFrame(const char *Name, IDXGISwapChain *Chain, ID3D11Device *Device, ID3D11DeviceContext *Context)
+{
+    PresentColor(Name, Chain, Device, Context, RGB(0, 255, 0));
+}
+
+static void CheckRepeated(const char *Name, const char *After, HWND Window, COLORREF Expected)
+{
+    HDC Dc = GetDC(Window);
+
+    for (int Index = 0; Index < 20; ++Index)
+    {
+        COLORREF Color = GetPixel(Dc, 150 + Index, 100);
+
+        ok(Color == Expected, "%s: read %d after %s gives %06lx, expected %06lx\n", Name, Index, After, Color, Expected);
+    }
+    ReleaseDC(Window, Dc);
+}
+
+/* Reads that follow each other give the same pixels, and the first one after a change gives the new ones */
+static void CheckChanges(const char *Name, HWND Window, BOOL Readable, IDXGISwapChain *Chain, ID3D11Device *Device,
+                         ID3D11DeviceContext *Context)
+{
+    static const COLORREF Colors[] = {RGB(255, 0, 0), RGB(0, 0, 255), RGB(255, 0, 255), RGB(0, 255, 0)};
+    const COLORREF White = RGB(255, 255, 255);
+    RECT Frame;
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Colors); ++Index)
+    {
+        PresentColor(Name, Chain, Device, Context, Colors[Index]);
+        CheckRepeated(Name, "a present", Window, Readable ? Colors[Index] : White);
+    }
+    GetWindowRect(Window, &Frame);
+    SetWindowPos(Window, NULL, Frame.left + 40, Frame.top + 30, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    CheckRepeated(Name, "a move", Window, Readable ? RGB(0, 255, 0) : White);
+    SetWindowPos(Window, NULL, Frame.left, Frame.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    PresentColor(Name, Chain, Device, Context, Colors[0]);
+    CheckRepeated(Name, "a move and a present", Window, Readable ? Colors[0] : White);
+    ok(SetWindowDisplayAffinity(Window, WDA_MONITOR), "%s: protection failed: %lu\n", Name, GetLastError());
+    PresentColor(Name, Chain, Device, Context, Colors[1]);
+    ok(SetWindowDisplayAffinity(Window, WDA_NONE), "%s: no protection failed: %lu\n", Name, GetLastError());
+    PresentColor(Name, Chain, Device, Context, Colors[2]);
+    CheckRepeated(Name, "the end of the protection", Window, Readable ? Colors[2] : White);
+    PresentFrame(Name, Chain, Device, Context);
 }
 
 /* A new child covers the frame. GetPixel leaves the area of a child only with CS_PARENTDC, BitBlt always */
@@ -256,6 +302,7 @@ static void TestPresent(const char *Name, DWORD Style, DXGI_SWAP_EFFECT Effect, 
             PresentFrame(Name, Chain, Device, Context);
         CheckReads(Name, Window, Readable);
         CheckBorders(Name, Window, Readable ? RGB(0, 255, 0) : RGB(255, 255, 255));
+        CheckChanges(Name, Window, Readable, Chain, Device, Context);
         CheckChildren(Name, Window, Readable ? RGB(0, 255, 0) : RGB(255, 255, 255), Chain, Device, Context);
         Chain->Release();
         Context->Release();
