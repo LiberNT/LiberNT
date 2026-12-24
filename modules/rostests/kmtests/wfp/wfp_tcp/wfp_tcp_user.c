@@ -295,15 +295,141 @@ TestHeldReceive(
     ok_eq_int(Error, ERROR_SUCCESS);
 }
 
+/* The program ends while a filter still keeps what it has sent */
+static
+VOID
+TestHeldSend(
+    _In_ BOOL EndFirst,
+    _In_ BOOL Close,
+    _In_ BOOL PeerEnded)
+{
+    SOCKET Listener, Client, Server;
+    DWORD Error;
+
+    trace("holding what the program sent before it %s, the peer %s\n", !Close ? "ended" : EndFirst ? "ended and closed" : "closed", PeerEnded ? "has ended" : "goes on");
+    Error = KmtSendToDriver(IOCTL_WFPTCP_HOLD_SEND);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    Server = Connect(&Listener, &Client);
+    if (Server != INVALID_SOCKET && PeerEnded)
+    {
+        ok(shutdown(Server, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
+        ReceiveEnd(Client);
+    }
+    Send(Client, "last0008");
+    if (EndFirst)
+    {
+        ok(shutdown(Client, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
+    }
+    if (Close)
+    {
+        ok(closesocket(Client) == 0, "closesocket failed: %d\n", WSAGetLastError());
+    }
+    Error = KmtSendToDriver(IOCTL_WFPTCP_HELD);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_RELEASE);
+    ok_eq_int(Error, ERROR_SUCCESS);
+    if (Server != INVALID_SOCKET)
+    {
+        Receive(Server, "LAST0008");
+        ReceiveEnd(Server);
+        closesocket(Server);
+    }
+    if (!Close)
+    {
+        ReceiveEnd(Client);
+        closesocket(Client);
+    }
+    closesocket(Listener);
+    Error = KmtSendToDriver(IOCTL_WFPTCP_GONE);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_CLOSED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+}
+
+/* Reads what the filter has put into the stream and compares it */
+static
+VOID
+ReceiveFlood(
+    _In_ SOCKET Socket)
+{
+    static char Buffer[WFPTCP_FLOOD_BLOCK_SIZE];
+    ULONG Total = 0, Wrong = 0, Index;
+    int Received;
+
+    while (Total < WFPTCP_FLOOD_BLOCKS * WFPTCP_FLOOD_BLOCK_SIZE && Readable(Socket, 3000))
+    {
+        Received = recv(Socket, Buffer, sizeof(Buffer), 0);
+        if (Received <= 0)
+        {
+            break;
+        }
+        for (Index = 0; Index < (ULONG)Received; Index++)
+        {
+            if ((unsigned char)Buffer[Index] != WFPTCP_FLOOD_BYTE(Total + Index))
+            {
+                Wrong++;
+            }
+        }
+        Total += Received;
+    }
+    ok(Total == WFPTCP_FLOOD_BLOCKS * WFPTCP_FLOOD_BLOCK_SIZE && Wrong == 0, "read %lu bytes, %lu wrong\n", Total, Wrong);
+}
+
+/* A filter puts more data into the stream than the peer has room for, and the program closes its socket */
+static
+VOID
+TestSendFlood(
+    _In_ BOOL HoldEnd)
+{
+    SOCKET Listener, Client, Server;
+    DWORD Error;
+
+    trace("more data than the peer takes before the program's end, which the filter %s\n", HoldEnd ? "gives back" : "lets through");
+    Error = KmtSendToDriver(HoldEnd ? IOCTL_WFPTCP_HOLD_SEND : IOCTL_WFPTCP_HOLD_SEND_DATA);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    Server = Connect(&Listener, &Client);
+    Send(Client, "flood009");
+    if (HoldEnd)
+    {
+        ok(closesocket(Client) == 0, "closesocket failed: %d\n", WSAGetLastError());
+        Error = KmtSendToDriver(IOCTL_WFPTCP_HELD);
+        ok_eq_int(Error, ERROR_SUCCESS);
+    }
+    Error = KmtSendToDriver(IOCTL_WFPTCP_FLOOD);
+    ok_eq_int(Error, ERROR_SUCCESS);
+    if (!HoldEnd)
+    {
+        ok(closesocket(Client) == 0, "closesocket failed: %d\n", WSAGetLastError());
+    }
+    if (Server != INVALID_SOCKET)
+    {
+        ReceiveFlood(Server);
+        ReceiveEnd(Server);
+    }
+    Error = KmtSendToDriver(IOCTL_WFPTCP_FLOODED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+    if (Server != INVALID_SOCKET)
+    {
+        closesocket(Server);
+    }
+    closesocket(Listener);
+    Error = KmtSendToDriver(IOCTL_WFPTCP_GONE);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_CLOSED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+}
+
 /* A filter puts more data into the stream than the program has room for */
 static
 VOID
 TestFlood(VOID)
 {
-    static char Buffer[WFPTCP_FLOOD_BLOCK_SIZE];
-    ULONG Total = 0, Wrong = 0, Index;
     SOCKET Listener, Client, Server;
-    int Received;
     DWORD Error;
 
     Error = KmtSendToDriver(IOCTL_WFPTCP_HOLD_DATA);
@@ -318,24 +444,8 @@ TestFlood(VOID)
     ok_eq_int(Error, ERROR_SUCCESS);
     if (Server != INVALID_SOCKET)
     {
-        while (Total < WFPTCP_FLOOD_BLOCKS * WFPTCP_FLOOD_BLOCK_SIZE && Readable(Client, 3000))
-        {
-            Received = recv(Client, Buffer, sizeof(Buffer), 0);
-            if (Received <= 0)
-            {
-                break;
-            }
-            for (Index = 0; Index < (ULONG)Received; Index++)
-            {
-                if ((unsigned char)Buffer[Index] != WFPTCP_FLOOD_BYTE(Total + Index))
-                {
-                    Wrong++;
-                }
-            }
-            Total += Received;
-        }
+        ReceiveFlood(Client);
     }
-    ok(Total == WFPTCP_FLOOD_BLOCKS * WFPTCP_FLOOD_BLOCK_SIZE && Wrong == 0, "read %lu bytes, %lu wrong\n", Total, Wrong);
     Error = KmtSendToDriver(IOCTL_WFPTCP_FLOODED);
     ok_eq_int(Error, ERROR_SUCCESS);
     if (Server != INVALID_SOCKET)
@@ -471,6 +581,12 @@ START_TEST(WfpTcp)
     TestHeldReceive(TRUE, FALSE, TRUE);
     TestHeldReceive(FALSE, FALSE, FALSE);
     TestHeldReceive(FALSE, TRUE, FALSE);
+    TestHeldSend(FALSE, TRUE, FALSE);
+    TestHeldSend(TRUE, TRUE, FALSE);
+    TestHeldSend(TRUE, FALSE, FALSE);
+    TestHeldSend(TRUE, FALSE, TRUE);
+    TestSendFlood(TRUE);
+    TestSendFlood(FALSE);
     TestFlood();
 
     Error = KmtSendToDriver(IOCTL_WFPTCP_TEARDOWN);

@@ -313,6 +313,8 @@ typedef struct _CONNECTION_ENDPOINT {
     ULONG64 WfpEndpointId;
     LIST_ENTRY WfpInjectQueue;
     BOOLEAN WfpSendFinHeld;
+    BOOLEAN WfpSendFinQueued;
+    BOOLEAN WfpLingering;
     BOOLEAN WfpReceiveFinHeld;
 
     struct _CONNECTION_ENDPOINT *Next; /* Next connection in address file list */

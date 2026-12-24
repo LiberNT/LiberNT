@@ -54,6 +54,8 @@ typedef struct _PROXY_HELD
 #define PROXY_MODE_CLONE 3
 #define PROXY_MODE_HOLD_DATA 4
 #define PROXY_MODE_HOLD_ALL 5
+#define PROXY_MODE_HOLD_SEND 6
+#define PROXY_MODE_HOLD_SEND_DATA 7
 
 typedef struct _WFP_EVENT
 {
@@ -714,10 +716,10 @@ ProxyDeferSend(
     return ProxyInject(FlowHandle, Data);
 }
 
-/* Keeps what the client receives. Returns FALSE for an indication that goes on. */
+/* Keeps what the client receives or sends. Returns FALSE for an indication that goes on. */
 static
 BOOLEAN
-ProxyHoldReceive(
+ProxyHold(
     _In_ UINT64 FlowHandle,
     _In_ UINT16 LocalPort,
     _In_ const FWPS_STREAM_DATA0 *Data)
@@ -725,15 +727,16 @@ ProxyHoldReceive(
     PPROXY_HELD Held = &ProxyHeld[0];
     SIZE_T Copied = 0;
 
-    if (!(Data->flags & FWPS_STREAM_FLAG_RECEIVE) || LocalPort == WFPTCP_SERVER_PORT)
+    if (!(Data->flags & (ProxyMode >= PROXY_MODE_HOLD_SEND ? FWPS_STREAM_FLAG_SEND : FWPS_STREAM_FLAG_RECEIVE)) ||
+        LocalPort == WFPTCP_SERVER_PORT)
     {
         return FALSE;
     }
-    if (Data->flags & FWPS_STREAM_FLAG_RECEIVE_DISCONNECT)
+    if (Data->flags & (FWPS_STREAM_FLAG_RECEIVE_DISCONNECT | FWPS_STREAM_FLAG_SEND_DISCONNECT))
     {
         Held->FlowHandle = FlowHandle;
         KeSetEvent(&ProxyEnded, IO_NO_INCREMENT, FALSE);
-        return ProxyMode == PROXY_MODE_HOLD_ALL;
+        return ProxyMode != PROXY_MODE_HOLD_DATA && ProxyMode != PROXY_MODE_HOLD_SEND_DATA;
     }
     if (Held->Length == 0 && Data->dataLength <= sizeof(Held->Data))
     {
@@ -773,9 +776,9 @@ ProxyClassify(
         ClassifyOut->actionType = FWP_ACTION_PERMIT;
         return;
     }
-    if (ProxyMode == PROXY_MODE_HOLD_DATA || ProxyMode == PROXY_MODE_HOLD_ALL)
+    if (ProxyMode >= PROXY_MODE_HOLD_DATA)
     {
-        if (ProxyHoldReceive(Metadata->flowHandle, Values->incomingValue[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT].value.uint16, Packet->streamData))
+        if (ProxyHold(Metadata->flowHandle, Values->incomingValue[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT].value.uint16, Packet->streamData))
         {
             ClassifyOut->actionType = FWP_ACTION_BLOCK;
             ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
@@ -1737,16 +1740,18 @@ TestRelease(
 {
     LARGE_INTEGER Timeout;
     LONG Mode = ProxyMode;
+    UINT32 Flags = Mode == PROXY_MODE_HOLD_SEND ? FWPS_STREAM_FLAG_SEND : FWPS_STREAM_FLAG_RECEIVE;
+    UINT32 EndFlags = Mode == PROXY_MODE_HOLD_SEND ? FWPS_STREAM_FLAG_SEND_DISCONNECT : FWPS_STREAM_FLAG_RECEIVE_DISCONNECT;
     NTSTATUS Status;
 
-    Status = ProxyInjectBuffer(~ProxyHeld[0].FlowHandle, FWPS_STREAM_FLAG_RECEIVE, ProxyHeld[0].Data, ProxyHeld[0].Length);
+    Status = ProxyInjectBuffer(~ProxyHeld[0].FlowHandle, Flags, ProxyHeld[0].Data, ProxyHeld[0].Length);
     ok_eq_hex(Status, STATUS_NOT_FOUND);
-    Status = ProxyInjectBuffer(ProxyHeld[0].FlowHandle, FWPS_STREAM_FLAG_RECEIVE, ProxyHeld[0].Data, ProxyHeld[0].Length);
+    Status = ProxyInjectBuffer(ProxyHeld[0].FlowHandle, Flags, ProxyHeld[0].Data, ProxyHeld[0].Length);
     /* Once both directions have ended nothing goes into the stream anymore */
     ok_eq_hex(Status, Late ? STATUS_NOT_FOUND : STATUS_SUCCESS);
-    if (Mode == PROXY_MODE_HOLD_ALL)
+    if (Mode != PROXY_MODE_HOLD_DATA)
     {
-        Status = ProxyInjectBuffer(ProxyHeld[0].FlowHandle, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, NULL, 0);
+        Status = ProxyInjectBuffer(ProxyHeld[0].FlowHandle, Flags | EndFlags, NULL, 0);
         ok_eq_hex(Status, STATUS_SUCCESS);
     }
     Timeout.QuadPart = -10 * 1000 * 1000 * 5;
@@ -1787,13 +1792,14 @@ FloodComplete(
     }
 }
 
-/* Puts far more data into the stream than the program's receive buffer takes */
+/* Puts far more data into the stream than the receive buffer of its reader takes */
 static
 VOID
 TestFlood(VOID)
 {
     PNET_BUFFER_LIST NetBufferList;
     LARGE_INTEGER Timeout;
+    UINT32 Flags = ProxyMode >= PROXY_MODE_HOLD_SEND ? FWPS_STREAM_FLAG_SEND : FWPS_STREAM_FLAG_RECEIVE;
     NTSTATUS Status;
     ULONG Block, Index;
     PUCHAR Buffer;
@@ -1827,12 +1833,17 @@ TestFlood(VOID)
             KeClearEvent(&ProxyIdle);
         }
         Status = FwpsStreamInjectAsync0(InjectionHandle, NULL, 0, ProxyHeld[0].FlowHandle, ProxyCalloutId, FWPS_LAYER_STREAM_V4,
-                                        FWPS_STREAM_FLAG_RECEIVE, NetBufferList, WFPTCP_FLOOD_BLOCK_SIZE, FloodComplete, Mdl);
+                                        Flags, NetBufferList, WFPTCP_FLOOD_BLOCK_SIZE, FloodComplete, Mdl);
         ok_eq_hex(Status, STATUS_SUCCESS);
         if (!NT_SUCCESS(Status))
         {
             FloodComplete(Mdl, NetBufferList, FALSE);
         }
+    }
+    if (ProxyMode == PROXY_MODE_HOLD_SEND)
+    {
+        Status = ProxyInjectBuffer(ProxyHeld[0].FlowHandle, Flags | FWPS_STREAM_FLAG_SEND_DISCONNECT, NULL, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
     }
 }
 
@@ -1975,7 +1986,7 @@ TestCloned(VOID)
 
 static
 VOID
-TestClosed(VOID)
+WaitForFlows(VOID)
 {
     LARGE_INTEGER Delay;
     ULONG Tries;
@@ -1985,8 +1996,15 @@ TestClosed(VOID)
     {
         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
     }
-    ok_eq_long(EventCount, 0L);
     ok_eq_long(FlowDeleteCount, FlowCount);
+}
+
+static
+VOID
+TestClosed(VOID)
+{
+    WaitForFlows();
+    ok_eq_long(EventCount, 0L);
 }
 
 static
@@ -2160,6 +2178,19 @@ TestMessageHandler(
 
         case IOCTL_WFPTCP_HOLD_ALL:
             TestProxy(PROXY_MODE_HOLD_ALL);
+            break;
+
+        case IOCTL_WFPTCP_HOLD_SEND:
+            TestProxy(PROXY_MODE_HOLD_SEND);
+            break;
+
+        case IOCTL_WFPTCP_HOLD_SEND_DATA:
+            TestProxy(PROXY_MODE_HOLD_SEND_DATA);
+            break;
+
+        case IOCTL_WFPTCP_GONE:
+            WaitForFlows();
+            EventCount = 0;
             break;
 
         case IOCTL_WFPTCP_HELD:

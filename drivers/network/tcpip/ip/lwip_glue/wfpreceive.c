@@ -27,6 +27,10 @@ LibTCPWfpQueueReceive(PCONNECTION_ENDPOINT Connection, const UCHAR *Data, ULONG 
     ASSERT(LibTCPCoreHeld());
     ASSERT(Data != NULL || Length == 0);
 
+    /* The program has closed its socket, so nobody reads it */
+    if (Connection->WfpLingering)
+        return STATUS_SUCCESS;
+
     InitializeListHead(&Entries);
     for (Offset = 0; Offset < Length; Offset += Chunk)
     {
@@ -104,5 +108,12 @@ LibTCPWfpEndConnection(PCONNECTION_ENDPOINT Connection, err_t Error)
 
     Connection->WfpReceiveFinHeld = FALSE;
     LibTCPWfpFlushInjections(Connection, STATUS_CONNECTION_ABORTED);
+    if (Connection->WfpLingering)
+    {
+        /* The endpoint ended when the program closed its socket */
+        Connection->WfpLingering = FALSE;
+        DereferenceObject(Connection);
+        return;
+    }
     TCPFinEventHandler(Connection, Error);
 }
