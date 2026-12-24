@@ -4608,6 +4608,26 @@ RETURN_CODE WCMD_verify(void)
 #ifdef __LIBERNT__
 RETURN_CODE WCMD_version(const WCHAR *args)
 {
+    const WCHAR *p;
+    BOOL quoted = FALSE;
+
+    for (p = args; *p; ++p)
+    {
+        if (*p == L'"')
+            quoted = !quoted;
+        else if (!quoted && *p == L'/')
+        {
+            const WCHAR *option = p + 1 + wcsspn(p + 1, L" \t,;=");
+            if (*option == L'?')
+            {
+                WCMD_output_asis(WCMD_LoadMessage(WCMD_VER));
+                return ERROR_INVALID_FUNCTION;
+            }
+            if (!*option)
+                break;
+            p = option;
+        }
+    }
     if (*args == L'"' ? args[1] == L'/' : wcschr(args, L'/') != NULL)
     {
         WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
