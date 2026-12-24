@@ -2680,7 +2680,7 @@ PSURFACE
 IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _Out_ PSURFACE *Backing)
 {
     DWM_CHROME_READ Read = {0};
-    LARGE_INTEGER Timeout;
+    DWM_FLUSH_CLOCK Clock;
     REDIRECT_ENTRY *Entry;
     PWND Wnd;
     PDC Dc;
@@ -2743,13 +2743,26 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _Out_ PS
     KeInitializeEvent(&Read.Event, SynchronizationEvent, FALSE);
     InsertTailList(&g_ChromeReads, &Read.Link);
     IntCompositionDwmWake();
-    Timeout.QuadPart = -(LONGLONG)DWM_FLUSH_WAIT;
-    UserLeave();
-    Status = KeWaitForSingleObject(&Read.Event, WrUserRequest, KernelMode, FALSE, &Timeout);
-    UserEnterExclusive();
-    if (!IsListEmpty(&Read.Link))
-        IntCompositionCompleteChrome(&Read, FALSE);
-    if (Status != STATUS_SUCCESS || !Read.Ready || IntWindowFromDCEx(Source, 0) != Owner)
+    DwmFlushClockStart(&Clock, g_DwmFrameIssued + 1, g_DwmFramePresented, KeQueryInterruptTime());
+    while (!IsListEmpty(&Read.Link))
+    {
+        LARGE_INTEGER Timeout;
+        ULONGLONG Now = KeQueryInterruptTime();
+
+        if (DwmFlushClockExpired(&Clock, g_DwmFrameIssued, g_DwmFramePresented, Now))
+        {
+            IntCompositionCompleteChrome(&Read, FALSE);
+            break;
+        }
+        ASSERT(Now < Clock.Deadline);
+        Timeout.QuadPart = -(LONGLONG)(Clock.Deadline - Now);
+        UserLeave();
+        Status = KeWaitForSingleObject(&Read.Event, WrUserRequest, KernelMode, FALSE, &Timeout);
+        ASSERT(Status == STATUS_SUCCESS || Status == STATUS_TIMEOUT);
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
+        UserEnterExclusive();
+    }
+    if (!Read.Ready || IntWindowFromDCEx(Source, 0) != Owner)
     {
         SURFACE_ShareUnlockSurface(Read.Image);
         GDIOBJ_vDereferenceObject(&(*Backing)->BaseObject);
