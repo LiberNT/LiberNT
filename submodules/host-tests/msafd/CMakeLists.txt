@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME msafd.async_select SOURCE async-select.c COMPONENT msafd)
+host_c_test(NAME msafd.connect_error SOURCE connect-error.c COMPONENT msafd)

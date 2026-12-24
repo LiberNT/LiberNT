@@ -33,6 +33,7 @@ KMT_TESTFUNC Test_FltMgrNames;
 KMT_TESTFUNC Test_FltMgrScan;
 KMT_TESTFUNC Test_FltMgrTx;
 KMT_TESTFUNC Test_CmFlushReaders;
+KMT_TESTFUNC Test_CmQueryMultipleValues;
 KMT_TESTFUNC Test_FsRtlUncProvider;
 KMT_TESTFUNC Test_NtfsTxfRecovery;
 KMT_TESTFUNC Test_FltMgrLoad;
@@ -43,6 +44,7 @@ KMT_TESTFUNC Test_IoAddDeviceUnload;
 KMT_TESTFUNC Test_IoStartStateOrder;
 KMT_TESTFUNC Test_DxgkAsyncStart;
 KMT_TESTFUNC Test_DxgkBootDisplayOwner;
+KMT_TESTFUNC Test_DxgkDisplayOnlyRender;
 KMT_TESTFUNC Test_DxgkDriverCapsOnce;
 KMT_TESTFUNC Test_DxgkEnumHeldRelations;
 KMT_TESTFUNC Test_DxgkPowerStart;
@@ -59,6 +61,7 @@ KMT_TESTFUNC Test_IoHandleAccess;
 KMT_TESTFUNC Test_IoIs32bitProcess;
 KMT_TESTFUNC Test_IoQueryDirectory;
 KMT_TESTFUNC Test_IoQueryEa;
+KMT_TESTFUNC Test_IoRemoveIoCompletionCount;
 KMT_TESTFUNC Test_IoCustomTargetEvent;
 KMT_TESTFUNC Test_IoPlugPlayEvent;
 KMT_TESTFUNC Test_IoDeviceTree;
@@ -181,6 +184,7 @@ const KMT_TEST TestList[] =
     { "FltMgrScan",                   Test_FltMgrScan },
     { "FltMgrTx",                     Test_FltMgrTx },
     { "CmFlushReaders",               Test_CmFlushReaders },
+    { "CmQueryMultipleValues",        Test_CmQueryMultipleValues },
     { "FsRtlUncProvider",             Test_FsRtlUncProvider },
     { "NtfsTxfRecovery",              Test_NtfsTxfRecovery },
     { "-FltMgrLoad",                  Test_FltMgrLoad }, // TODO: WIP/untested/crashes.
@@ -191,6 +195,7 @@ const KMT_TEST TestList[] =
     { "IoStartStateOrder",            Test_IoStartStateOrder },
     { "DxgkAsyncStart",               Test_DxgkAsyncStart },
     { "DxgkBootDisplayOwner",         Test_DxgkBootDisplayOwner },
+    { "DxgkDisplayOnlyRender",        Test_DxgkDisplayOnlyRender },
     { "DxgkDriverCapsOnce",           Test_DxgkDriverCapsOnce },
     { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
     { "DxgkPowerStart",               Test_DxgkPowerStart },
@@ -207,6 +212,7 @@ const KMT_TEST TestList[] =
     { "IoIs32bitProcess",             Test_IoIs32bitProcess },
     { "IoQueryDirectory",             Test_IoQueryDirectory },
     { "IoQueryEa",                    Test_IoQueryEa },
+    { "IoRemoveIoCompletionCount",    Test_IoRemoveIoCompletionCount },
     { "-IoCustomTargetEvent",         Test_IoCustomTargetEvent },
     { "IoPlugPlayEvent",              Test_IoPlugPlayEvent },
     { "-IoDeviceTree",                Test_IoDeviceTree },

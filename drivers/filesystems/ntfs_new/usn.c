@@ -63,6 +63,7 @@ typedef struct _NTFS_USN_IDENTITY
 /* A captured identity that outlives the file record, for the record written after a delete */
 typedef struct _NTFS_USN_CLOSE
 {
+    ULONGLONG JournalId;
     NTFS_USN_IDENTITY Identity;
     WCHAR Buffer[1];
 } NTFS_USN_CLOSE, *PNTFS_USN_CLOSE;
@@ -70,6 +71,8 @@ typedef struct _NTFS_USN_CLOSE
 typedef struct _NTFS_USN_READ
 {
     USN StartUsn;
+    USN WaitFrom;
+    LONG Inserting;
     ULONG ReasonMask;
     ULONG ReturnOnlyOnClose;
     ULONGLONG BytesToWaitFor;
@@ -178,6 +181,7 @@ NtfsUsnCsqRemove(_In_ PIO_CSQ Csq,
 typedef struct _NTFS_USN_PEEK
 {
     PFILE_OBJECT FileObject;
+    PNTFS_USN_READ Read;
     USN NextUsn;
 } NTFS_USN_PEEK, *PNTFS_USN_PEEK;
 
@@ -205,7 +209,8 @@ NtfsUsnCsqPeek(_In_ PIO_CSQ Csq,
             if (IoGetCurrentIrpStackLocation(Next)->FileObject == Peek->FileObject)
                 return Next;
         }
-        else if (Peek->NextUsn - Read->StartUsn >= (LONGLONG)Read->BytesToWaitFor)
+        else if (Peek->NextUsn >= Read->WaitFrom &&
+                 (ULONGLONG)(Peek->NextUsn - Read->WaitFrom) >= Read->BytesToWaitFor)
         {
             return Next;
         }
@@ -243,7 +248,7 @@ NtfsUsnCompleteWait(_Inout_ PIRP Irp,
     ASSERT(Read != NULL);
     Irp->Tail.Overlay.DriverContext[0] = NULL;
     ExFreePoolWithTag(Read, TAG_NTFS_USN);
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) && Status != STATUS_JOURNAL_ENTRY_DELETED)
         Irp->IoStatus.Information = 0;
     Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_DISK_INCREMENT);
@@ -255,8 +260,31 @@ NTAPI
 NtfsUsnCsqCompleteCanceled(_In_ PIO_CSQ Csq,
                            _In_ PIRP Irp)
 {
+    PNTFS_USN_READ Read = Irp->Tail.Overlay.DriverContext[0];
+
     UNREFERENCED_PARAMETER(Csq);
-    NtfsUsnCompleteWait(Irp, STATUS_CANCELLED);
+    ASSERT(Read != NULL);
+    if (!InterlockedExchange(&Read->Inserting, FALSE))
+        NtfsUsnCompleteWait(Irp, STATUS_CANCELLED);
+}
+
+static
+VOID
+NtfsUsnQueueReadLocked(_In_ PVolumeContextBlock VolCB,
+                       _Inout_ PIRP Irp,
+                       _Inout_ PLIST_ENTRY Completed)
+{
+    PNTFS_USN_READ Read = Irp->Tail.Overlay.DriverContext[0];
+
+    ASSERT(VolCB->UsnMutex.Owner == KeGetCurrentThread());
+    ASSERT(Read != NULL);
+    InterlockedExchange(&Read->Inserting, TRUE);
+    IoCsqInsertIrp(&VolCB->UsnWaitQueue, Irp, NULL);
+    if (!InterlockedExchange(&Read->Inserting, FALSE))
+    {
+        Irp->IoStatus.Status = STATUS_CANCELLED;
+        InsertTailList(Completed, &Irp->Tail.Overlay.ListEntry);
+    }
 }
 
 VOID
@@ -464,7 +492,7 @@ NtfsUsnCopyRecords(_In_ PNTFS_USN_JOURNAL Journal,
                    _In_ ULONG Length,
                    _Out_ PULONG Copied)
 {
-    USN Position = Read->StartUsn;
+    USN Position = max(Read->WaitFrom, Journal->FirstUsn);
     PNTFS_USN_PAGE Page = NULL;
     ULONG Used = 0;
 
@@ -522,7 +550,7 @@ static
 NTSTATUS
 NtfsUsnFillRead(_In_ PNTFS_USN_JOURNAL Journal,
                 _Inout_ PIRP Irp,
-                _In_ PNTFS_USN_READ Read)
+                _Inout_ PNTFS_USN_READ Read)
 {
     ULONG Length = IoGetCurrentIrpStackLocation(Irp)->Parameters.FileSystemControl.OutputBufferLength;
     PUCHAR Out;
@@ -534,10 +562,50 @@ NtfsUsnFillRead(_In_ PNTFS_USN_JOURNAL Journal,
     Out = MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority | MdlMappingNoExecute);
     if (!Out)
         return STATUS_INSUFFICIENT_RESOURCES;
+    if (Read->StartUsn && Read->StartUsn < Journal->FirstUsn)
+    {
+        *(USN*)Out = Journal->FirstUsn;
+        Irp->IoStatus.Information = sizeof(USN);
+        return STATUS_JOURNAL_ENTRY_DELETED;
+    }
     Next = NtfsUsnCopyRecords(Journal, Read, Out + sizeof(USN), Length - sizeof(USN), &Copied);
+    if (Read->BytesToWaitFor && !Copied && Next >= Journal->NextUsn)
+    {
+        Read->WaitFrom = Next;
+        return STATUS_PENDING;
+    }
     *(USN*)Out = Next;
     Irp->IoStatus.Information = sizeof(USN) + Copied;
     return STATUS_SUCCESS;
+}
+
+static
+VOID
+NtfsUsnRetryReadLocked(_In_ PVolumeContextBlock VolCB,
+                       _Inout_ PIRP Irp,
+                       _Inout_ PLIST_ENTRY Completed)
+{
+    PNTFS_USN_READ Read = Irp->Tail.Overlay.DriverContext[0];
+    PNTFS_USN_JOURNAL Journal = VolCB->UsnJournal;
+    PFILE_OBJECT FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
+
+    ASSERT(VolCB->UsnMutex.Owner == KeGetCurrentThread());
+    ASSERT(Read != NULL);
+    ASSERT(Journal && Journal->JournalId == Read->UsnJournalId);
+    if (ReadBooleanAcquire(&NtfsGetFileContext(FileObject)->CleanupComplete))
+        Irp->IoStatus.Status = STATUS_CANCELLED;
+    else
+        Irp->IoStatus.Status = NtfsVolumeHandleStatus(VolCB, FileObject, STATUS_VOLUME_DISMOUNTED, FALSE);
+    if (NT_SUCCESS(Irp->IoStatus.Status))
+        Irp->IoStatus.Status = NtfsUsnFillRead(Journal, Irp, Read);
+    if (Irp->IoStatus.Status == STATUS_PENDING)
+    {
+        NtfsUsnQueueReadLocked(VolCB, Irp, Completed);
+    }
+    else
+    {
+        InsertTailList(Completed, &Irp->Tail.Overlay.ListEntry);
+    }
 }
 
 /* Takes the waiters the journal's growth satisfied; they are completed once the journal lock is dropped */
@@ -555,11 +623,7 @@ NtfsUsnCollectWaiters(_In_ PVolumeContextBlock VolCB,
     Peek.NextUsn = Journal->NextUsn;
     while ((Irp = IoCsqRemoveNextIrp(&VolCB->UsnWaitQueue, &Peek)) != NULL)
     {
-        PNTFS_USN_READ Read = Irp->Tail.Overlay.DriverContext[0];
-
-        ASSERT(Read != NULL);
-        Irp->IoStatus.Status = NtfsUsnFillRead(Journal, Irp, Read);
-        InsertTailList(Completed, &Irp->Tail.Overlay.ListEntry);
+        NtfsUsnRetryReadLocked(VolCB, Irp, Completed);
     }
 }
 
@@ -577,13 +641,20 @@ NtfsUsnCompleteWaiters(_Inout_ PLIST_ENTRY Completed)
 
 static
 VOID
-NtfsUsnFailWaiters(_In_ PVolumeContextBlock VolCB,
-                   _In_ NTSTATUS Status)
+NtfsUsnCollectFailedWaitersLocked(_In_ PVolumeContextBlock VolCB,
+                                  _In_opt_ PNTFS_USN_PEEK Peek,
+                                  _In_ NTSTATUS Status,
+                                  _Inout_ PLIST_ENTRY Completed)
 {
     PIRP Irp;
 
-    while ((Irp = IoCsqRemoveNextIrp(&VolCB->UsnWaitQueue, NULL)) != NULL)
-        NtfsUsnCompleteWait(Irp, Status);
+    ASSERT(VolCB->UsnMutex.Owner == KeGetCurrentThread());
+    ASSERT(!NT_SUCCESS(Status));
+    while ((Irp = IoCsqRemoveNextIrp(&VolCB->UsnWaitQueue, Peek)) != NULL)
+    {
+        Irp->IoStatus.Status = Status;
+        InsertTailList(Completed, &Irp->Tail.Overlay.ListEntry);
+    }
 }
 
 /*
@@ -678,6 +749,7 @@ NtfsUsnCloseLocked(_In_ PVolumeContextBlock VolCB,
                    _In_ BOOLEAN Forced)
 {
     PNTFS_USN_FILE File = NtfsUsnFindFile(Journal, Identity->FileReference);
+    BOOLEAN Created = File == NULL;
     NTFS_USN_IDENTITY Named = *Identity;
     ULONG Reason;
     USN Usn;
@@ -694,6 +766,12 @@ NtfsUsnCloseLocked(_In_ PVolumeContextBlock VolCB,
     }
     Reason = File->Reason | USN_REASON_CLOSE;
     Usn = NtfsUsnAppendLocked(VolCB, Journal, &Named, Reason);
+    if (Usn < 0 && Forced)
+    {
+        if (Created)
+            NtfsUsnFreeFile(File);
+        return Usn;
+    }
     NtfsUsnClearLink(File);
     File->Reason = 0;
     if (Usn >= 0)
@@ -705,7 +783,7 @@ NtfsUsnCloseLocked(_In_ PVolumeContextBlock VolCB,
 
 /* The caller holds the metadata lock; the name stays valid while it does */
 static
-BOOLEAN
+NTSTATUS
 NtfsUsnGetIdentity(_In_ PVolumeContextBlock VolCB,
                    _In_ PFileContextBlock FileCB,
                    _Out_ PNTFS_USN_IDENTITY Identity)
@@ -714,9 +792,11 @@ NtfsUsnGetIdentity(_In_ PVolumeContextBlock VolCB,
     NtfsFileBasicInformation Basic;
 
     ASSERT(ExIsResourceAcquiredSharedLite(&VolCB->MetadataResource));
+    if (ReadBooleanAcquire(&VolCB->Dismounted))
+        return STATUS_VOLUME_DISMOUNTED;
     RtlZeroMemory(Identity, sizeof(*Identity));
     if (!FileCB->FileRec || FileCB->IsVolumeOpen)
-        return FALSE;
+        return STATUS_INVALID_PARAMETER;
     Identity->FileReference = NtfsFileRecordGetReference(FileCB->FileRec);
     if (NT_SUCCESS(NtfsFileRecordGetBasicInformation(FileCB->FileRec, &Basic)))
         Identity->FileAttributes = Basic.FileAttributes;
@@ -736,10 +816,10 @@ NtfsUsnGetIdentity(_In_ PVolumeContextBlock VolCB,
                                                           &Identity->ParentReference,
                                                           &Identity->Name)))
         {
-            return FALSE;
+            return STATUS_INVALID_PARAMETER;
         }
     }
-    return Identity->Name.Length != 0;
+    return Identity->Name.Length ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }
 
 VOID
@@ -759,7 +839,7 @@ NtfsUsnPostChange(_In_ PVolumeContextBlock VolCB,
     KeEnterCriticalRegion();
     Acquired = NtfsAcquireMetadataSharedUnlessHeld(VolCB);
     Locked = NtfsLockOpenLinks(VolCB);
-    if (NtfsUsnGetIdentity(VolCB, FileCB, &Identity))
+    if (NT_SUCCESS(NtfsUsnGetIdentity(VolCB, FileCB, &Identity)))
     {
         ExAcquireFastMutex(&VolCB->UsnMutex);
         if (VolCB->UsnJournal)
@@ -835,21 +915,29 @@ NtfsUsnCaptureClose(_In_ PVolumeContextBlock VolCB,
 {
     PNTFS_USN_CLOSE Close = NULL;
     NTFS_USN_IDENTITY Identity;
+    ULONGLONG JournalId = 0;
     BOOLEAN Acquired;
     BOOLEAN Locked;
 
     if (!NtfsUsnActive(VolCB) || !VolCB->DiskVolume || !FileCB->StreamCB)
         return NULL;
+    ExAcquireFastMutex(&VolCB->UsnMutex);
+    if (VolCB->UsnJournal && !ReadBooleanAcquire(&VolCB->Dismounted))
+        JournalId = VolCB->UsnJournal->JournalId;
+    ExReleaseFastMutex(&VolCB->UsnMutex);
+    if (!JournalId)
+        return NULL;
     KeEnterCriticalRegion();
     Acquired = NtfsAcquireMetadataSharedUnlessHeld(VolCB);
     Locked = NtfsLockOpenLinks(VolCB);
-    if (NtfsUsnGetIdentity(VolCB, FileCB, &Identity))
+    if (NT_SUCCESS(NtfsUsnGetIdentity(VolCB, FileCB, &Identity)))
     {
         Close = ExAllocatePoolWithTag(PagedPool,
                                       FIELD_OFFSET(NTFS_USN_CLOSE, Buffer) + Identity.Name.Length,
                                       TAG_NTFS_USN);
         if (Close)
         {
+            Close->JournalId = JournalId;
             Close->Identity = Identity;
             RtlCopyMemory(Close->Buffer, Identity.Name.Buffer, Identity.Name.Length);
             Close->Identity.Name.Buffer = Close->Buffer;
@@ -894,7 +982,8 @@ NtfsUsnFinishClose(_In_ PVolumeContextBlock VolCB,
     if (!Open)
     {
         ExAcquireFastMutex(&VolCB->UsnMutex);
-        if (VolCB->UsnJournal)
+        if (VolCB->UsnJournal && VolCB->UsnJournal->JournalId == Close->JournalId &&
+            !ReadBooleanAcquire(&VolCB->Dismounted))
         {
             (void)NtfsUsnCloseLocked(VolCB, VolCB->UsnJournal, &Close->Identity, FALSE);
             NtfsUsnCollectWaiters(VolCB, VolCB->UsnJournal, &Completed);
@@ -974,19 +1063,44 @@ NtfsUsnOutput(_In_ PIRP Irp)
 }
 
 static
-ULONGLONG
-NtfsUsnVolumeBytes(_In_ PVolumeContextBlock VolCB)
+NTSTATUS
+NtfsUsnVolumeStatus(_In_ PVolumeContextBlock VolCB,
+                    _In_ PIO_STACK_LOCATION IrpSp)
 {
-    ULONGLONG Bytes;
+    NTSTATUS LockedStatus = STATUS_VOLUME_DISMOUNTED;
+
+    switch (IrpSp->Parameters.FileSystemControl.FsControlCode)
+    {
+        case FSCTL_CREATE_USN_JOURNAL:
+            LockedStatus = STATUS_VOLUME_NOT_UPGRADED;
+            break;
+        case FSCTL_READ_USN_JOURNAL:
+            LockedStatus = STATUS_JOURNAL_NOT_ACTIVE;
+            break;
+    }
+    return NtfsVolumeHandleStatus(VolCB, IrpSp->FileObject, LockedStatus, FALSE);
+}
+
+static
+NTSTATUS
+NtfsUsnVolumeBytes(_In_ PVolumeContextBlock VolCB,
+                   _In_ PIO_STACK_LOCATION IrpSp,
+                   _Out_ PULONGLONG Bytes)
+{
+    NTSTATUS Status;
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    Bytes = NtfsVolumeGetClustersInVolume(VolCB->DiskVolume) *
-            NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume) *
-            NtfsVolumeGetBytesPerSector(VolCB->DiskVolume);
+    Status = NtfsUsnVolumeStatus(VolCB, IrpSp);
+    if (NT_SUCCESS(Status) && NtfsVolumeIsReadOnly(VolCB->DiskVolume))
+        Status = STATUS_MEDIA_WRITE_PROTECTED;
+    if (NT_SUCCESS(Status))
+        *Bytes = NtfsVolumeGetClustersInVolume(VolCB->DiskVolume) *
+                 NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume) *
+                 NtfsVolumeGetBytesPerSector(VolCB->DiskVolume);
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
-    return Bytes;
+    return Status;
 }
 
 static
@@ -1018,6 +1132,20 @@ NtfsUsnJournalSize(_In_ ULONGLONG VolumeBytes,
 
 static
 NTSTATUS
+NtfsUsnJournalStatusLocked(_In_ PVolumeContextBlock VolCB,
+                           _In_ PIO_STACK_LOCATION IrpSp)
+{
+    NTSTATUS Status;
+
+    ASSERT(VolCB->UsnMutex.Owner == KeGetCurrentThread());
+    Status = NtfsUsnVolumeStatus(VolCB, IrpSp);
+    if (NT_SUCCESS(Status) && !VolCB->UsnJournal)
+        Status = STATUS_JOURNAL_NOT_ACTIVE;
+    return Status;
+}
+
+static
+NTSTATUS
 NtfsUsnQueryJournal(_In_ PVolumeContextBlock VolCB,
                     _Inout_ PIRP Irp,
                     _In_ PIO_STACK_LOCATION IrpSp)
@@ -1025,16 +1153,18 @@ NtfsUsnQueryJournal(_In_ PVolumeContextBlock VolCB,
     ULONG Length = IrpSp->Parameters.FileSystemControl.OutputBufferLength;
     PVOID Output = Irp->AssociatedIrp.SystemBuffer;
     USN_JOURNAL_DATA_V2 Data;
+    NTSTATUS Status;
     ULONG Size;
 
     if (Length < sizeof(USN_JOURNAL_DATA_V0) || !Output)
         return STATUS_INVALID_USER_BUFFER;
     RtlZeroMemory(&Data, sizeof(Data));
     ExAcquireFastMutex(&VolCB->UsnMutex);
-    if (!VolCB->UsnJournal)
+    Status = NtfsUsnJournalStatusLocked(VolCB, IrpSp);
+    if (!NT_SUCCESS(Status))
     {
         ExReleaseFastMutex(&VolCB->UsnMutex);
-        return STATUS_JOURNAL_NOT_ACTIVE;
+        return Status;
     }
     Data.UsnJournalID = VolCB->UsnJournal->JournalId;
     Data.FirstUsn = VolCB->UsnJournal->FirstUsn;
@@ -1061,7 +1191,7 @@ NtfsUsnCreateJournal(_In_ PVolumeContextBlock VolCB,
 {
     CREATE_USN_JOURNAL_DATA Create;
     PNTFS_USN_JOURNAL Journal;
-    ULONGLONG Maximum, Delta;
+    ULONGLONG Bytes, Maximum, Delta;
     LARGE_INTEGER Now;
     NTSTATUS Status;
     ULONG Index;
@@ -1071,9 +1201,10 @@ NtfsUsnCreateJournal(_In_ PVolumeContextBlock VolCB,
     Status = NtfsUsnCaptureInput(Irp, IrpSp, &Create, sizeof(Create));
     if (!NT_SUCCESS(Status))
         return Status;
-    if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
-        return STATUS_MEDIA_WRITE_PROTECTED;
-    NtfsUsnJournalSize(NtfsUsnVolumeBytes(VolCB), Create.MaximumSize, Create.AllocationDelta, &Maximum, &Delta);
+    Status = NtfsUsnVolumeBytes(VolCB, IrpSp, &Bytes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    NtfsUsnJournalSize(Bytes, Create.MaximumSize, Create.AllocationDelta, &Maximum, &Delta);
 
     Journal = ExAllocatePoolZero(PagedPool, sizeof(*Journal), TAG_NTFS_USN);
     if (!Journal)
@@ -1085,6 +1216,13 @@ NtfsUsnCreateJournal(_In_ PVolumeContextBlock VolCB,
     Journal->AllocationDelta = Delta;
 
     ExAcquireFastMutex(&VolCB->UsnMutex);
+    Status = NtfsUsnVolumeStatus(VolCB, IrpSp);
+    if (!NT_SUCCESS(Status))
+    {
+        ExReleaseFastMutex(&VolCB->UsnMutex);
+        NtfsUsnFreeJournal(Journal);
+        return Status;
+    }
     KeQuerySystemTime(&Now);
     Journal->JournalId = max((ULONGLONG)Now.QuadPart, VolCB->UsnLastJournalId + 1);
     if (VolCB->UsnJournal)
@@ -1112,6 +1250,7 @@ NtfsUsnDeleteJournal(_In_ PVolumeContextBlock VolCB,
                      _In_ PIO_STACK_LOCATION IrpSp)
 {
     PDELETE_USN_JOURNAL_DATA Delete = Irp->AssociatedIrp.SystemBuffer;
+    LIST_ENTRY Completed;
     PNTFS_USN_JOURNAL Journal = NULL;
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -1123,17 +1262,23 @@ NtfsUsnDeleteJournal(_In_ PVolumeContextBlock VolCB,
     }
     if (Delete->DeleteFlags & ~USN_DELETE_VALID_FLAGS)
         return STATUS_INVALID_PARAMETER;
+    InitializeListHead(&Completed);
     ExAcquireFastMutex(&VolCB->UsnMutex);
-    if (!VolCB->UsnJournal)
-        Status = STATUS_JOURNAL_NOT_ACTIVE;
-    else if (VolCB->UsnJournal->JournalId != Delete->UsnJournalID)
-        Status = STATUS_INVALID_PARAMETER;
-    else if (Delete->DeleteFlags & USN_DELETE_FLAG_DELETE)
-        Journal = InterlockedExchangePointer((PVOID volatile *)&VolCB->UsnJournal, NULL);
+    Status = NtfsUsnJournalStatusLocked(VolCB, IrpSp);
+    if (NT_SUCCESS(Status))
+    {
+        if (VolCB->UsnJournal->JournalId != Delete->UsnJournalID)
+            Status = STATUS_INVALID_PARAMETER;
+        else if (Delete->DeleteFlags & USN_DELETE_FLAG_DELETE)
+        {
+            Journal = InterlockedExchangePointer((PVOID volatile *)&VolCB->UsnJournal, NULL);
+            NtfsUsnCollectFailedWaitersLocked(VolCB, NULL, STATUS_JOURNAL_DELETE_IN_PROGRESS, &Completed);
+        }
+    }
     ExReleaseFastMutex(&VolCB->UsnMutex);
     if (Journal)
     {
-        NtfsUsnFailWaiters(VolCB, STATUS_JOURNAL_DELETE_IN_PROGRESS);
+        NtfsUsnCompleteWaiters(&Completed);
         NtfsUsnFreeJournal(Journal);
     }
     return Status;
@@ -1192,14 +1337,16 @@ NtfsUsnReadJournal(_In_ PVolumeContextBlock VolCB,
         return STATUS_INVALID_PARAMETER;
     if (Length < sizeof(USN))
         return STATUS_BUFFER_TOO_SMALL;
-    /* TODO: Timeout is not implemented; a read that waits waits until it is satisfied or cancelled */
     Read = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Read), TAG_NTFS_USN);
     if (!Read)
         return STATUS_INSUFFICIENT_RESOURCES;
     Read->StartUsn = Input.StartUsn;
+    Read->WaitFrom = Input.StartUsn;
     Read->ReasonMask = Input.ReasonMask;
     Read->ReturnOnlyOnClose = Input.ReturnOnlyOnClose;
     Read->BytesToWaitFor = Input.BytesToWaitFor;
+    if (Input.BytesToWaitFor && Input.Timeout && BooleanFlagOn(IrpSp->FileObject->Flags, FO_SYNCHRONOUS_IO))
+        Read->BytesToWaitFor = 1;
     Read->UsnJournalId = Input.UsnJournalID;
     Read->Version = Version;
     Status = NtfsUsnLockOutput(Irp, Length);
@@ -1211,28 +1358,19 @@ NtfsUsnReadJournal(_In_ PVolumeContextBlock VolCB,
 
     InitializeListHead(&Completed);
     ExAcquireFastMutex(&VolCB->UsnMutex);
-    if (!VolCB->UsnJournal)
-    {
-        Status = STATUS_JOURNAL_NOT_ACTIVE;
-    }
-    else if (VolCB->UsnJournal->JournalId != Read->UsnJournalId)
-    {
-        Status = STATUS_INVALID_PARAMETER;
-    }
+    if (ReadBooleanAcquire(&NtfsGetFileContext(IrpSp->FileObject)->CleanupComplete))
+        Status = STATUS_CANCELLED;
     else
+        Status = NtfsUsnJournalStatusLocked(VolCB, IrpSp);
+    if (NT_SUCCESS(Status))
     {
         PNTFS_USN_JOURNAL Journal = VolCB->UsnJournal;
 
-        if (Read->StartUsn == 0)
-            Read->StartUsn = Journal->FirstUsn;
-        if (Read->StartUsn < Journal->FirstUsn)
-            Status = STATUS_JOURNAL_ENTRY_DELETED;
-        else if (Read->StartUsn < Journal->NextUsn &&
+        if (Journal->JournalId != Read->UsnJournalId)
+            Status = STATUS_INVALID_PARAMETER;
+        else if (Read->StartUsn >= Journal->FirstUsn && Read->StartUsn < Journal->NextUsn &&
                  (Read->StartUsn % sizeof(LONGLONG) != 0 || !NtfsUsnIsRecordStart(Journal, Read->StartUsn)))
             Status = STATUS_INVALID_PARAMETER;
-        else if (Read->BytesToWaitFor != 0 &&
-                 Journal->NextUsn - Read->StartUsn < (LONGLONG)Read->BytesToWaitFor)
-            Status = STATUS_PENDING;
         else
             Status = NtfsUsnFillRead(Journal, Irp, Read);
     }
@@ -1240,8 +1378,9 @@ NtfsUsnReadJournal(_In_ PVolumeContextBlock VolCB,
     {
         Irp->Tail.Overlay.DriverContext[0] = Read;
         IoMarkIrpPending(Irp);
-        IoCsqInsertIrp(&VolCB->UsnWaitQueue, Irp, NULL);
+        NtfsUsnQueueReadLocked(VolCB, Irp, &Completed);
         ExReleaseFastMutex(&VolCB->UsnMutex);
+        NtfsUsnCompleteWaiters(&Completed);
         return STATUS_PENDING;
     }
     ExReleaseFastMutex(&VolCB->UsnMutex);
@@ -1268,7 +1407,7 @@ NtfsUsnEnumData(_In_ PVolumeContextBlock VolCB,
 {
     ULONG InputLength = IrpSp->Parameters.FileSystemControl.InputBufferLength;
     ULONG Length = IrpSp->Parameters.FileSystemControl.OutputBufferLength;
-    PNtfsMasterFileTable Mft = NtfsVolumeGetMft(VolCB->DiskVolume);
+    PNtfsMasterFileTable Mft = NULL;
     NtfsVolumeInformation Information;
     MFT_ENUM_DATA_V1 Input;
     PUCHAR RawRecord = NULL;
@@ -1292,8 +1431,6 @@ NtfsUsnEnumData(_In_ PVolumeContextBlock VolCB,
     }
     if (Length < sizeof(ULONGLONG))
         return STATUS_BUFFER_TOO_SMALL;
-    if (!Mft)
-        return STATUS_INVALID_DEVICE_STATE;
     Status = NtfsUsnLockOutput(Irp, Length);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -1303,7 +1440,12 @@ NtfsUsnEnumData(_In_ PVolumeContextBlock VolCB,
 
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsVolumeQueryInformation(VolCB->DiskVolume, &Information);
+    Status = NtfsUsnVolumeStatus(VolCB, IrpSp);
+    if (NT_SUCCESS(Status))
+    {
+        Mft = NtfsVolumeGetMft(VolCB->DiskVolume);
+        Status = Mft ? NtfsVolumeQueryInformation(VolCB->DiskVolume, &Information) : STATUS_INVALID_DEVICE_STATE;
+    }
     if (NT_SUCCESS(Status) && Information.BytesPerFileRecordSegment == 0)
         Status = STATUS_FILE_CORRUPT_ERROR;
     if (NT_SUCCESS(Status))
@@ -1422,11 +1564,10 @@ NtfsUsnReadFileData(_In_ PVolumeContextBlock VolCB,
     KeEnterCriticalRegion();
     Acquired = NtfsAcquireMetadataSharedUnlessHeld(VolCB);
     Locked = NtfsLockOpenLinks(VolCB);
-    if (!NtfsUsnGetIdentity(VolCB, FileCB, &Identity))
-    {
-        Status = STATUS_INVALID_PARAMETER;
-    }
-    else if (Length < NtfsUsnRecordLength(Version, Identity.Name.Length))
+    Status = NtfsUsnGetIdentity(VolCB, FileCB, &Identity);
+    if (!NT_SUCCESS(Status))
+        goto Unlock;
+    if (Length < NtfsUsnRecordLength(Version, Identity.Name.Length))
     {
         Status = STATUS_BUFFER_TOO_SMALL;
     }
@@ -1450,6 +1591,7 @@ NtfsUsnReadFileData(_In_ PVolumeContextBlock VolCB,
         NtfsUsnEmitRecord(Output, NtfsUsnRecordLength(Version, Identity.Name.Length), Version, &Identity, Usn, 0, 0);
         Irp->IoStatus.Information = NtfsUsnRecordLength(Version, Identity.Name.Length);
     }
+Unlock:
     NtfsUnlockOpenLinks(VolCB, Locked);
     if (Acquired)
         NtfsReleaseMetadataShared(VolCB);
@@ -1485,18 +1627,12 @@ NtfsUsnWriteCloseRecord(_In_ PVolumeContextBlock VolCB,
     KeEnterCriticalRegion();
     Acquired = NtfsAcquireMetadataSharedUnlessHeld(VolCB);
     Locked = NtfsLockOpenLinks(VolCB);
-    if (!NtfsUsnGetIdentity(VolCB, FileCB, &Identity))
-    {
-        Status = STATUS_INVALID_PARAMETER;
-    }
-    else
+    Status = NtfsUsnGetIdentity(VolCB, FileCB, &Identity);
+    if (NT_SUCCESS(Status))
     {
         ExAcquireFastMutex(&VolCB->UsnMutex);
-        if (!VolCB->UsnJournal)
-        {
-            Status = STATUS_JOURNAL_NOT_ACTIVE;
-        }
-        else
+        Status = NtfsUsnJournalStatusLocked(VolCB, IrpSp);
+        if (NT_SUCCESS(Status))
         {
             USN Usn = NtfsUsnCloseLocked(VolCB, VolCB->UsnJournal, &Identity, TRUE);
 
@@ -1557,11 +1693,28 @@ NtfsUsnFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_INVALID_DEVICE_REQUEST;
     if (Status == STATUS_PENDING)
         return Status;
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) && Status != STATUS_JOURNAL_ENTRY_DELETED)
         Irp->IoStatus.Information = 0;
     Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return Status;
+}
+
+VOID
+NtfsUsnCompleteVolumeReads(_In_ PVolumeContextBlock VolCB,
+                           _In_ PFILE_OBJECT FileObject,
+                           _In_ NTSTATUS Status)
+{
+    NTFS_USN_PEEK Peek;
+    LIST_ENTRY Completed;
+
+    InitializeListHead(&Completed);
+    RtlZeroMemory(&Peek, sizeof(Peek));
+    Peek.FileObject = FileObject;
+    ExAcquireFastMutex(&VolCB->UsnMutex);
+    NtfsUsnCollectFailedWaitersLocked(VolCB, &Peek, Status, &Completed);
+    ExReleaseFastMutex(&VolCB->UsnMutex);
+    NtfsUsnCompleteWaiters(&Completed);
 }
 
 /* Reads left waiting on a volume handle end with it */
@@ -1569,24 +1722,21 @@ VOID
 NtfsUsnCleanupVolumeOpen(_In_ PVolumeContextBlock VolCB,
                          _In_ PFILE_OBJECT FileObject)
 {
-    NTFS_USN_PEEK Peek;
-    PIRP Irp;
-
-    RtlZeroMemory(&Peek, sizeof(Peek));
-    Peek.FileObject = FileObject;
-    while ((Irp = IoCsqRemoveNextIrp(&VolCB->UsnWaitQueue, &Peek)) != NULL)
-        NtfsUsnCompleteWait(Irp, STATUS_CANCELLED);
+    NtfsUsnCompleteVolumeReads(VolCB, FileObject, STATUS_CANCELLED);
 }
 
 VOID
 NtfsUsnDismountVolume(_Inout_ PVolumeContextBlock VolCB)
 {
     PNTFS_USN_JOURNAL Journal;
+    LIST_ENTRY Completed;
 
+    InitializeListHead(&Completed);
     ExAcquireFastMutex(&VolCB->UsnMutex);
     Journal = InterlockedExchangePointer((PVOID volatile *)&VolCB->UsnJournal, NULL);
+    NtfsUsnCollectFailedWaitersLocked(VolCB, NULL, STATUS_VOLUME_DISMOUNTED, &Completed);
     ExReleaseFastMutex(&VolCB->UsnMutex);
-    NtfsUsnFailWaiters(VolCB, STATUS_VOLUME_DISMOUNTED);
+    NtfsUsnCompleteWaiters(&Completed);
     if (Journal)
         NtfsUsnFreeJournal(Journal);
 }

@@ -378,6 +378,10 @@ extern u_int cpu_feature2, cpu_stdext_feature, cpu_stdext_feature2, cpu_stdext_f
 /* EDX of CPUID leaf 7 subleaf 2, and the parts of it a guest gets */
 extern u_int HvpStdextSubleaf2;
 #define HV_CPUID_BHI_CTRL 0x00000010
+/* CPUID Fn8000_0021_EAX: fast short REP STOSB, REPE CMPSB and REP SCASB, enhanced REP MOVSB; 0F 01/7 reclaimed; EPSF */
+#define HV_CPUID_FAST_STRINGS 0x00088C00
+#define HV_CPUID_OPCODE_0F017 0x00010000
+#define HV_CPUID_EPSF 0x00040000
 #define HV_SPEC_CTRL_BHI_DIS_S 0x00000400
 extern uint64_t cpu_ia32_arch_caps;
 extern uint64_t tsc_freq;

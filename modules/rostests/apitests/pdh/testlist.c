@@ -12,12 +12,15 @@ extern void func_CounterData(void);
 extern void func_CounterSamples(void);
 extern void func_DataSource(void);
 extern void func_Defaults(void);
+extern void func_DiskData(void);
 extern void func_EnumObjectItems(void);
 extern void func_ExpandPath(void);
 extern void func_FormatFromRawValue(void);
 extern void func_MakePath(void);
 extern void func_NameLookup(void);
+extern void func_NetworkData(void);
 extern void func_ParsePath(void);
+extern void func_ProcessData(void);
 extern void func_ProcessorFrequency(void);
 extern void func_Statistics(void);
 
@@ -27,12 +30,15 @@ const struct test winetest_testlist[] =
     { "CounterSamples", func_CounterSamples },
     { "DataSource", func_DataSource },
     { "Defaults", func_Defaults },
+    { "DiskData", func_DiskData },
     { "EnumObjectItems", func_EnumObjectItems },
     { "ExpandPath", func_ExpandPath },
     { "FormatFromRawValue", func_FormatFromRawValue },
     { "MakePath", func_MakePath },
     { "NameLookup", func_NameLookup },
+    { "NetworkData", func_NetworkData },
     { "ParsePath", func_ParsePath },
+    { "ProcessData", func_ProcessData },
     { "ProcessorFrequency", func_ProcessorFrequency },
     { "Statistics", func_Statistics },
     { 0, 0 }

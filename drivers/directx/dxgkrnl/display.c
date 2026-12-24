@@ -3280,6 +3280,30 @@ DxgkpDisplayCommitSwitchesPrimary(
            DXGK_CB_FULL(Adapter, DxgkDdiSetVidPnSourceAddress) != NULL;
 }
 
+static LONG64
+DxgkpPinnedScanoutSize(
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId)
+{
+    PDXGKP_VIDPN_SOURCE_MODESET Set;
+    ULARGE_INTEGER Size;
+    SIZE_T Mode;
+
+    ASSERT(VidPn != NULL);
+    ASSERT(SourceId < DXGKP_MAX_SOURCES);
+    Size.QuadPart = 0;
+    Set = VidPn->SourceModeSets[SourceId];
+    for (Mode = 0; Set != NULL && Set->PinnedModeId != (UINT)-1 && Mode < Set->NumModes; Mode++)
+    {
+        if (Set->Modes[Mode].Id != Set->PinnedModeId || Set->Modes[Mode].Type != D3DKMDT_RMT_GRAPHICS)
+            continue;
+        Size.LowPart = Set->Modes[Mode].Format.Graphics.PrimSurfSize.cx;
+        Size.HighPart = Set->Modes[Mode].Format.Graphics.PrimSurfSize.cy;
+        break;
+    }
+    return (LONG64)Size.QuadPart;
+}
+
 NTSTATUS
 DxgkpDisplayCommitVidPnCandidateWithTarget(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -4529,7 +4553,10 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
             D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId = VidPn->Paths[i].VidPnSourceId;
 
             if (SourceId < RTL_NUMBER_OF(Adapter->ScanoutModeSetGeneration))
+            {
+                InterlockedExchange64(&Adapter->ScanoutSourceSize[SourceId], DxgkpPinnedScanoutSize(VidPn, SourceId));
                 InterlockedIncrement64(&Adapter->ScanoutModeSetGeneration[SourceId]);
+            }
         }
     }
 

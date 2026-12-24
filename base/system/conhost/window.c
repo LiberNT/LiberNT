@@ -2728,6 +2728,12 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     case WM_CREATE:
         return window_create( hwnd, (const CREATESTRUCTW *)lparam );
 
+#ifdef __LIBERNT__
+    case WM_CLOSE:
+        if (!console->stopped && close_console( console )) return 0;
+        return DefWindowProcW( hwnd, msg, wparam, lparam );
+#endif
+
     case WM_DESTROY:
         console->win = NULL;
         PostQuitMessage( 0 );

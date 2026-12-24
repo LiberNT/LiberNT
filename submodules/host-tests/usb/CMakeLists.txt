@@ -21,6 +21,7 @@ host_c_test(NAME usb.usbport_endpoint_flags SOURCE t_usbport_endpoint_flags.c CO
 host_c_test(NAME usb.usbport_async_callback SOURCE t_usbport_async_callback.c COMPONENT usbport)
 host_c_test(NAME usb.ufx_notification SOURCE t_ufx_notification.c COMPONENT ufx01000)
 host_c_test(NAME usb.usbhub_pdo_list SOURCE t_usbhub_pdo_list.c COMPONENT usbhub)
+host_c_test(NAME usb.usbhub_boot_reattach SOURCE t_usbhub_boot_reattach.c COMPONENT usbhub)
 host_c_test(NAME usb.usbport_failed_start SOURCE t_usbport_failed_start.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_restart_in_place SOURCE t_usbport_restart_in_place.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_restart_success SOURCE t_usbport_restart_success.c COMPONENT usbport)
@@ -29,3 +30,18 @@ host_c_test(NAME usb.usbaudio_descriptors SOURCE t_usbaudio_descriptors.c COMPON
     INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/kmtests/include)
 host_c_test(NAME usb.usbport_closed_endpoint SOURCE t_usbport_closed_endpoint.c COMPONENT usbport)
 host_c_test(NAME usb.usbaudio_volume SOURCE t_usbaudio_volume.c COMPONENT usbaudio)
+
+# xHCI miniport start/stop unwind host regression test: compiles the real
+# miniport translation unit against a kernel shim and drives StartController
+# failure exits with allocation injection against an emulated register file.
+add_executable(usbxhci_startunwind startunwind/t_startunwind.c)
+target_include_directories(usbxhci_startunwind PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/startunwind/shim
+    ${REACTOS_HOST_SOURCE_ROOT}/drivers/usb/usbxhci
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/ddk
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_definitions(usbxhci_startunwind PRIVATE _WIN64 HOSTSHIM_NO_CASSERT)
+target_compile_options(usbxhci_startunwind PRIVATE -fms-extensions -fshort-wchar -fgnu89-inline -w)
+add_test(NAME usb.xhci_startunwind COMMAND usbxhci_startunwind)

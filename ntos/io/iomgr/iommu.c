@@ -58,7 +58,7 @@ IopIommuProviderIsComplete(
             return FALSE;
     }
 
-    return TRUE;
+    return Provider->Sleep != NULL && Provider->Wake != NULL;
 }
 
 static
@@ -526,16 +526,11 @@ IopIommuSetDeviceFaultReportingEx(
     _In_ BOOLEAN Enable,
     _In_opt_ PDEVICE_FAULT_CONFIGURATION FaultConfig)
 {
-    const IOP_IOMMU_PROVIDER *Provider = IopGetIommuProvider();
-
-    if (Provider != NULL)
-    {
-        return Provider->Extended.SetDeviceFaultReportingEx(DmaDevice,
-                                                             InputMappingIdBase,
-                                                             Enable,
-                                                             FaultConfig);
-    }
-    return DmaDevice != NULL ? STATUS_NOT_SUPPORTED : STATUS_INVALID_PARAMETER_1;
+    UNREFERENCED_PARAMETER(DmaDevice);
+    UNREFERENCED_PARAMETER(InputMappingIdBase);
+    UNREFERENCED_PARAMETER(Enable);
+    UNREFERENCED_PARAMETER(FaultConfig);
+    return STATUS_NOT_IMPLEMENTED;
 }
 
 static
@@ -941,6 +936,30 @@ IopRegisterIommuProvider(
     }
 
     return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+IopSleepIommu(VOID)
+{
+    const IOP_IOMMU_PROVIDER *Provider = IopGetIommuProvider();
+
+    PAGED_CODE();
+
+    if (Provider != NULL)
+        Provider->Sleep();
+}
+
+VOID
+NTAPI
+IopWakeIommu(VOID)
+{
+    const IOP_IOMMU_PROVIDER *Provider = IopGetIommuProvider();
+
+    PAGED_CODE();
+
+    if (Provider != NULL)
+        Provider->Wake();
 }
 
 /* PUBLIC FUNCTIONS **********************************************************/

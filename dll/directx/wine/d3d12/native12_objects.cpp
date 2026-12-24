@@ -343,6 +343,7 @@ void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
     static const FLOAT blend_factor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     static const D3D12DDI_VERTEX_BUFFER_VIEW vertex_buffers[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
     static const D3D12DDI_STREAM_OUTPUT_BUFFER_VIEW stream_buffers[D3D12_SO_BUFFER_SLOT_COUNT] = {};
+    static const D3D12DDI_RECT scissors[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
     static const D3D12DDI_SHADING_RATE_COMBINER_0062 combiners[D3D12_RS_SET_SHADING_RATE_COMBINER_COUNT] = {};
     const D3D12DDI_HRESOURCE no_resource = {};
 
@@ -363,7 +364,7 @@ void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
         table->pfnSOSetTargets(driver, 0, ARRAYSIZE(stream_buffers), stream_buffers);
         table->pfnOMSetRenderTargets(driver, 0, NULL, FALSE, NULL);
         table->pfnRsSetViewports(driver, 0, NULL);
-        table->pfnRsSetScissorRects(driver, 0, NULL);
+        table->pfnRsSetScissorRects(driver, ARRAYSIZE(scissors), scissors);
         table->pfnOmSetBlendFactor(driver, blend_factor);
         table->pfnOmSetStencilRef(driver, 0);
         if (device->options.DepthBoundsTestSupported)

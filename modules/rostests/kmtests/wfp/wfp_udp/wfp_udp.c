@@ -842,6 +842,58 @@ TestCloneReferences(
     ExFreePoolWithTag(Data, 'UdpW');
 }
 
+/* The platform clones only what it indicated, and counts down for any clone it frees */
+static
+VOID
+TestCloneOwners(
+    _In_ NDIS_HANDLE Pool)
+{
+    PNET_BUFFER_LIST Parent = NULL, Clone;
+    NTSTATUS Status;
+    PVOID Data;
+    PMDL Mdl = NULL;
+
+    Data = ExAllocatePoolWithTag(NonPagedPoolNx, 64, TEST_TAG);
+    if (Data != NULL)
+        Mdl = IoAllocateMdl(Data, 64, FALSE, FALSE, NULL);
+    if (Mdl != NULL)
+    {
+        MmBuildMdlForNonPagedPool(Mdl);
+        Status = FwpsAllocateNetBufferAndNetBufferList0(Pool, 0, 0, Mdl, 0, 64, &Parent);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    ok(Parent != NULL, "Could not allocate the parent\n");
+
+    if (Parent != NULL)
+    {
+        Clone = NULL;
+        Status = FwpsAllocateCloneNetBufferList0(Parent, NULL, NULL, 0, &Clone);
+        ok_eq_hex(Status, STATUS_FWP_INVALID_PARAMETER);
+        if (NT_SUCCESS(Status))
+            FwpsFreeCloneNetBufferList0(Clone, 0);
+        ok_eq_long(Parent->ChildRefCount, 0L);
+        Parent->ChildRefCount = 0;
+
+        Clone = NdisAllocateCloneNetBufferList(Parent, Pool, NULL, 0);
+        ok(Clone != NULL, "Could not allocate the clone to free\n");
+        if (Clone != NULL)
+        {
+            Clone->ParentNetBufferList = Parent;
+            Parent->ChildRefCount = 5;
+            FwpsFreeCloneNetBufferList0(Clone, 0);
+            ok_eq_long(Parent->ChildRefCount, 4L);
+            Parent->ChildRefCount = 0;
+        }
+    }
+
+    if (Parent != NULL)
+        FwpsFreeNetBufferList0(Parent);
+    if (Mdl != NULL)
+        IoFreeMdl(Mdl);
+    if (Data != NULL)
+        ExFreePoolWithTag(Data, TEST_TAG);
+}
+
 static
 VOID
 TestPacketSecurityInformation(VOID)
@@ -902,6 +954,7 @@ TestPacketSecurityInformation(VOID)
         NdisFreeNetBufferList(Packet);
     }
     TestCloneReferences(Pool);
+    TestCloneOwners(Pool);
     NdisFreeNetBufferListPool(Pool);
 }
 
