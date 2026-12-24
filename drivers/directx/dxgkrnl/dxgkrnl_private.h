@@ -1778,6 +1778,9 @@ struct _DXGKRNL_DEVICE
     volatile LONG               StreamWakeQueued;
     WORK_QUEUE_ITEM             StreamWakeWorkItem;
 
+    /* Queued once, by the transition from active into an error state. */
+    WORK_QUEUE_ITEM             FailureWorkItem;
+
     /*
      * List of D3DKMT_SYNCHRONIZATIONOBJECT handles created against this
      * device.  Protected by DeviceMutex.
