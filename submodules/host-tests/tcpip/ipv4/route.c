@@ -88,6 +88,45 @@ static VOID CheckDelete(void)
     ASSERT(!Allocations);
 }
 
+static VOID CheckDistinctPaths(void)
+{
+    IP_INTERFACE Links[2] = {0};
+    IP_ADDRESS Zero = {0}, Destination = {0};
+    UINT Count[2] = {0};
+    NTSTATUS Status = RouterStartup();
+
+    ASSERT(NT_SUCCESS(Status));
+    AddrInitIPv4(&Zero, 0);
+    AddrInitIPv4(&Destination, DH2N(0xcb007109));
+    for (UINT i = 0; i < 2; i++)
+    {
+        BOOLEAN Added;
+
+        Links[i].Registered = TRUE;
+        Links[i].Index = i ? 106 : 2;
+        Hops[i].Interface = &Links[i];
+        Hops[i].RefCount = 1;
+        AddrInitIPv4(&Hops[i].Address, DH2N(i ? 0x0ad51c27 : 0x0a000001));
+        Added = RouterAddRoute(&Zero, &Zero, &Hops[i], 1);
+        ASSERT(Added);
+    }
+    for (UINT i = 0; i < 4096; ++i)
+    {
+        ULONG Flow = RouteFlowKey(0, IPPROTO_TCP, (USHORT)(i + 1), 443);
+        PNEIGHBOR_CACHE_ENTRY Hop = RouteIPv4(&Destination, NULL, Flow);
+
+        ASSERT(Hop == Hops || Hop == Hops + 1);
+        ++Count[Hop - Hops];
+        NBDereferenceNeighbor(Hop);
+    }
+    printf("distinct interface and gateway pairs %u %u\n", Count[0], Count[1]);
+    RouterShutdown();
+    ASSERT(!Allocations);
+    ASSERT(Hops[0].RefCount == 1);
+    ASSERT(Hops[1].RefCount == 1);
+    ASSERT(Count[0] > 1700 && Count[1] > 1700);
+}
+
 int main(int argc, char **argv)
 {
     IP_INTERFACE Links[3] = {0};
@@ -191,5 +230,6 @@ int main(int argc, char **argv)
     ASSERT(Allocations == 0);
     for (UINT i = 0; i < 4; i++)
         ASSERT(Hops[i].RefCount == 1);
+    CheckDistinctPaths();
     return 0;
 }

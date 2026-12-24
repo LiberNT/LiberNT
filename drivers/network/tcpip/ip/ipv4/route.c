@@ -445,7 +445,7 @@ SelectHop(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow)
             Total = (ULONGLONG)Route->Metric + IPInterfaceMetric(If);
             if (Best && Total > Cost)
                 continue;
-            Rank = Mix(Key ^ Mix(If->Index) ^ Hop->Address.Address.IPv4Address);
+            Rank = Mix(Mix(Key ^ If->Index) ^ Hop->Address.Address.IPv4Address);
             if (!Best || Total < Cost || Rank > Score ||
                 (Rank == Score && (If->Index < Best->Interface->Index ||
                  (If->Index == Best->Interface->Index && Hop->Address.Address.IPv4Address < Best->Address.Address.IPv4Address))))
