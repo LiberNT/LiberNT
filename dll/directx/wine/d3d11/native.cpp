@@ -9505,38 +9505,60 @@ HRESULT NativeSwapChain::FillTransport(UINT flags, const DXGI_PRESENT_PARAMETERS
         device->context->ResolveSubresource(resolved, 0, buffers[0], 0, desc.Format);
         source = resolved;
     }
-    if (NativeFormatFamily(publish_format) != NativeFormatFamily(desc.Format))
+    /* A blt chain leaves everything outside its dirty rectangles on screen */
+    const bool partial = desc.SwapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL && transport && parameters && parameters->DirtyRectsCount;
+    const bool convert = NativeFormatFamily(publish_format) != NativeFormatFamily(desc.Format);
+    NativeTexture2D *converted = NULL;
+    if (convert)
     {
         if (!device->dxgi_functions.pfnBlt) return DXGI_ERROR_UNSUPPORTED;
+        if (partial)
+        {
+            ID3D11Texture2D *created = NULL;
+            D3D11_TEXTURE2D_DESC converted_desc = target->desc;
+            converted_desc.MiscFlags = 0;
+            HRESULT hr = device->CreateTexture(&converted_desc, NULL, &created);
+            if (FAILED(hr)) return hr;
+            converted = static_cast<NativeTexture2D *>(created);
+        }
         DXGI_DDI_ARG_BLT blt = {};
         blt.hDevice = reinterpret_cast<DXGI_DDI_HDEVICE>(device->driver_device.pDrvPrivate);
-        blt.hDstResource = reinterpret_cast<DXGI_DDI_HRESOURCE>(target->handle.pDrvPrivate);
+        blt.hDstResource = reinterpret_cast<DXGI_DDI_HRESOURCE>((converted ? converted : target)->handle.pDrvPrivate);
         blt.DstRight = desc.Width;
         blt.DstBottom = desc.Height;
         blt.hSrcResource = reinterpret_cast<DXGI_DDI_HRESOURCE>(source->handle.pDrvPrivate);
         blt.Flags.Convert = 1;
         blt.Rotate = DXGI_DDI_MODE_ROTATION_IDENTITY;
         HRESULT hr = device->dxgi_functions.pfnBlt(&blt);
-        if (FAILED(hr)) return hr;
-    }
-    else if (EqualRect(&older, &full) || EqualRect(&damage, &full))
-    {
-        /* A stereo frame shows its left eye on a mono desktop. */
-        if (source->desc.ArraySize > 1) device->context->CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, NULL);
-        else device->context->CopyResource(target, source);
-    }
-    else
-    {
-        const RECT *rects = parameters->pDirtyRects;
-        for (UINT i = 0; i <= parameters->DirtyRectsCount; ++i)
+        if (FAILED(hr))
         {
-            const RECT &r = i < parameters->DirtyRectsCount ? rects[i] : older;
-            if (IsRectEmpty(&r)) continue;
-            D3D11_BOX box = {static_cast<UINT>(r.left), static_cast<UINT>(r.top), 0,
-                            static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1};
-            device->context->CopySubresourceRegion(target, 0, r.left, r.top, 0, source, 0, &box);
+            if (converted) converted->Release();
+            return hr;
+        }
+        if (converted) source = converted;
+    }
+    if (!convert || partial)
+    {
+        if (!partial && (EqualRect(&older, &full) || EqualRect(&damage, &full)))
+        {
+            /* A stereo frame shows its left eye on a mono desktop. */
+            if (source->desc.ArraySize > 1) device->context->CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, NULL);
+            else device->context->CopyResource(target, source);
+        }
+        else
+        {
+            const RECT *rects = parameters->pDirtyRects;
+            for (UINT i = 0; i <= parameters->DirtyRectsCount; ++i)
+            {
+                const RECT &r = i ? rects[i - 1] : older;
+                if (IsRectEmpty(&r)) continue;
+                D3D11_BOX box = {static_cast<UINT>(r.left), static_cast<UINT>(r.top), 0,
+                                static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1};
+                device->context->CopySubresourceRegion(target, 0, r.left, r.top, 0, partial && !i ? transport : source, 0, &box);
+            }
         }
     }
+    if (converted) converted->Release();
     if (FAILED(device->operation_error)) return device->operation_error;
     transport_fills = frame;
     transport_frame[index] = frame;
