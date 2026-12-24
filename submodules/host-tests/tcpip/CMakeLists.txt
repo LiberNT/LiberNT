@@ -30,6 +30,12 @@ add_library(tcpip_route_common OBJECT ipv4/route-fixture.c "${tcpip}/ip/ipv4/rou
 target_include_directories(tcpip_route_common PUBLIC ipv4 "${CMAKE_CURRENT_BINARY_DIR}/ipv4" "${tcpip}/include")
 target_compile_features(tcpip_route_common PUBLIC c_std_11)
 
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/lwip_glue/lwip_glue.h" CONTENT "")
+add_executable(tcpip_path ipv4/path.c)
+target_include_directories(tcpip_path PRIVATE "${tcpip}/ip/network")
+target_link_libraries(tcpip_path PRIVATE tcpip_route_common)
+add_test(NAME tcpip.path COMMAND tcpip_path)
+
 add_executable(tcpip_route ipv4/route.c)
 target_link_libraries(tcpip_route PRIVATE tcpip_route_common)
 add_test(NAME tcpip.route COMMAND tcpip_route)

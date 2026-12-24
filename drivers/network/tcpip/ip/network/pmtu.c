@@ -98,34 +98,12 @@ static BOOLEAN PathIsLocal(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination
     return IsInterfaceAddress(Interface, &Address) || IsInterfaceBroadcast(Interface, &Address);
 }
 
-VOID PathTouch(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRESS Destination,
-               IPv4_RAW_ADDRESS NextHop)
+static VOID PathUpdate(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRESS Destination,
+                       IPv4_RAW_ADDRESS NextHop)
 {
     ULONGLONG Now = KeQueryInterruptTime();
     PPMTU_ENTRY Pmtu, Fresh = NULL;
-    IP_ADDRESS Address;
     KIRQL OldIrql;
-
-    if (Interface == Loopback && (DN2H(Destination) & 0xFF000000) != 0x7F000000)
-    {
-        PIP_INTERFACE Owner;
-        BOOLEAN Unicast = FALSE;
-
-        AddrInitIPv4(&Address, Destination);
-        Owner = AddrLocateInterface(&Address);
-        if (Owner)
-        {
-            Unicast = IsInterfaceAddress(Owner, &Address);
-            if (Unicast)
-            {
-                Interface = Owner;
-                NextHop = Destination;
-            }
-            IPDereferenceInterface(Owner);
-        }
-        if (!Unicast && (DN2H(Source) & 0xFF000000) != 0x7F000000)
-            return;
-    }
 
     TcpipAcquireSpinLock(&PmtuLock, &OldIrql);
     Pmtu = PmtuFind(Interface, Destination);
@@ -161,6 +139,34 @@ VOID PathTouch(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRES
 
     if (Fresh)
         ExFreePoolWithTag(Fresh, PMTU_TAG);
+}
+
+VOID PathTouch(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Source, IPv4_RAW_ADDRESS Destination,
+               IPv4_RAW_ADDRESS NextHop)
+{
+    IP_ADDRESS Address;
+    PIP_INTERFACE Owner;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Interface);
+    if (Interface == Loopback && (DN2H(Destination) >> 24) != 127)
+    {
+        AddrInitIPv4(&Address, Destination);
+        Owner = AddrLocateInterface(&Address);
+        if (Owner)
+        {
+            if (IsInterfaceAddress(Owner, &Address))
+            {
+                PathUpdate(Owner, Source, Destination, Destination);
+                IPDereferenceInterface(Owner);
+                return;
+            }
+            IPDereferenceInterface(Owner);
+        }
+        if ((DN2H(Source) >> 24) != 127)
+            return;
+    }
+    PathUpdate(Interface, Source, Destination, NextHop);
 }
 
 VOID PathConfirmV4(IPv4_RAW_ADDRESS Destination)
