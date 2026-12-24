@@ -33,7 +33,7 @@ InputSinkCheckTarget(const COMPOSITION_INPUT_TARGET *Target)
         case INPUTSINK_TARGET_DEFAULT:
             return STATUS_SUCCESS;
         case INPUTSINK_TARGET_WINDOW:
-            Window = ValidateHwndNoErr((HWND)(ULONG_PTR)Target->Window);
+            Window = ValidateHwndNoErr(Target->Window);
             if (!Window || Window->head.pti->ppi != PsGetCurrentProcessWin32Process())
                 return STATUS_INVALID_PARAMETER;
             return STATUS_SUCCESS;
@@ -57,7 +57,7 @@ InputSinkGetMouseWindow(
 {
     const COMPOSITION_INPUT_TARGET *Target = &((const INPUTSINK *)Object)->Targets[0];
 
-    return Target->Type == INPUTSINK_TARGET_WINDOW ? (HWND)(ULONG_PTR)Target->Window : NULL;
+    return Target->Type == INPUTSINK_TARGET_WINDOW ? Target->Window : NULL;
 }
 
 NTSTATUS

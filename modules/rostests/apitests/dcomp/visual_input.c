@@ -6,7 +6,9 @@
  */
 
 #define COBJMACROS
+#define WIN32_NO_STATUS
 #include <apitest.h>
+#include <ntstatus.h>
 #include <stdio.h>
 #include <winuser.h>
 #include <d3d11.h>
@@ -17,17 +19,15 @@
 typedef struct
 {
     DWORD Type;
-    DWORD Padding;
     HWND hWnd;
-    ULONG_PTR Reserved[5];
+    ULONGLONG Reserved[5];
 } INPUT_SINK_TARGET;
 
 typedef struct
 {
     DWORD Size;
-    DWORD Padding;
     INPUT_SINK_TARGET Targets[5];
-    ULONG_PTR Last;
+    ULONGLONG Last;
 } INPUT_SINK_DESC;
 
 static const GUID IID_Device = {0xc37ea93a, 0xe7aa, 0x450d, {0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3}};
@@ -212,6 +212,35 @@ static HANDLE CreateSink(HWND hWnd)
     Desc.Targets[0].hWnd = hWnd;
     ok(pCreateSink(&Desc, &Sink) == 0, "no input sink\n");
     return Sink;
+}
+
+static void Test_SinkSize(void)
+{
+    static const DWORD Sizes[] = { FIELD_OFFSET(INPUT_SINK_DESC, Targets[4]), sizeof(INPUT_SINK_DESC) };
+    union
+    {
+        INPUT_SINK_DESC Desc;
+        BYTE Bytes[sizeof(INPUT_SINK_DESC) + 64];
+    } Buffer;
+    NTSTATUS Status, Expected;
+    BOOL Wow64 = FALSE;
+    HANDLE Sink;
+    DWORD Size;
+
+    IsWow64Process(GetCurrentProcess(), &Wow64);
+    for (Size = sizeof(DWORD); Size <= sizeof(Buffer); Size += sizeof(DWORD))
+    {
+        memset(&Buffer, 0, sizeof(Buffer));
+        Buffer.Desc.Size = Size;
+        Buffer.Desc.Targets[0].Type = 2;
+        Buffer.Desc.Targets[0].hWnd = Sinks[0];
+        Sink = NULL;
+        Expected = !Wow64 || Size == Sizes[0] || Size == Sizes[1] ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+        Status = pCreateSink(&Buffer.Desc, &Sink);
+        ok(Status == Expected && !Sink == !!Expected, "size %lu: got 0x%08lx, handle %p\n", Size, Status, Sink);
+        if (Sink)
+            CloseHandle(Sink);
+    }
 }
 
 static HRESULT SetSinkHandle(void *Visual, HANDLE Sink)
@@ -676,6 +705,7 @@ START_TEST(visual_input)
     for (i = 0; i < SINK_WINDOWS; i++)
         Sinks[i] = CreateWindowExW(0, L"visual_input", NULL, 0, 0, 0, 9, 9, HWND_MESSAGE, NULL, NULL, NULL);
 
+    Test_SinkSize();
     Sink = CreateSink(Sinks[0]);
     if (Sink)
     {
