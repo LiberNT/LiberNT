@@ -19,6 +19,7 @@ extern void func_move(void);
 extern void func_movevolume(void);
 extern void func_pushd(void);
 extern void func_redirect(void);
+extern void func_setlocal(void);
 extern void func_script(void);
 extern void func_time(void);
 extern void func_title(void);
@@ -46,6 +47,7 @@ const struct test winetest_testlist[] =
     { "movevolume", func_movevolume },
     { "pushd", func_pushd },
     { "redirect", func_redirect },
+    { "setlocal", func_setlocal },
     { "script", func_script },
     { "time", func_time },
     { "title", func_title },

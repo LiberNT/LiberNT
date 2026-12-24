@@ -2553,6 +2553,7 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
   BOOL newdelay;
 #ifdef __LIBERNT__
   BOOL newext;
+  RETURN_CODE result = NO_ERROR;
 #endif
   int argno = 0;
   WCHAR *argN = args;
@@ -2566,7 +2567,11 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
 #endif
   while (argN)
   {
+#ifdef __LIBERNT__
+      WCHAR *thisArg = WCMD_parameter(args, argno++, &argN, TRUE, FALSE);
+#else
       WCHAR *thisArg = WCMD_parameter (args, argno++, &argN, FALSE, FALSE);
+#endif
       if (!thisArg || !*thisArg) break;
       if (!wcsicmp(thisArg, L"ENABLEDELAYEDEXPANSION"))
           newdelay = TRUE;
@@ -2584,7 +2589,15 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
       {}
 #endif
       else
+#ifdef __LIBERNT__
+      {
+          WCMD_output_asis_stderr(WCMD_LoadMessage(WCMD_LNT_SETLOCALERR));
+          result = ERROR_INVALID_FUNCTION;
+          break;
+      }
+#else
           return errorlevel = ERROR_INVALID_FUNCTION;
+#endif
       TRACE("Setting delayed expansion to %d\n", newdelay);
   }
 
@@ -2612,7 +2625,11 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
     free(env_copy);
 
   FreeEnvironmentStringsW (env);
+#ifdef __LIBERNT__
+  return errorlevel = result;
+#else
   return errorlevel = NO_ERROR;
+#endif
 }
 
 /*****************************************************************************

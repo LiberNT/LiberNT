@@ -327,6 +327,47 @@ START_TEST(copy)
     CleanupDirs();
 }
 
+START_TEST(setlocal)
+{
+    static const CHAR Invalid[] = "Invalid parameter to SETLOCAL command\r\n";
+    static const CHAR Script[] =
+        "@echo off\r\nset LA_VAL=outer\r\ncmd /d /c exit 7\r\n"
+        "setlocal%s\r\necho %%errorlevel%%:!LA_VAL!\r\n"
+        "set LA_VAL=inner\r\nendlocal\r\necho %%LA_VAL%%\r\nexit /b 0\r\n";
+    static const struct
+    {
+        PCSTR Operand;
+        PCSTR Out;
+        PCSTR Err;
+    } Cases[] =
+    {
+        { "", "0:!LA_VAL!\r\nouter\r\n", "" },
+        { " enabledelayedexpansion", "0:outer\r\nouter\r\n", "" },
+        { " disabledelayedexpansion", "0:!LA_VAL!\r\nouter\r\n", "" },
+        { " enableextensions,enabledelayedexpansion", "0:outer\r\nouter\r\n", "" },
+        { " enabledelayedexpansion disabledelayedexpansion", "0:!LA_VAL!\r\nouter\r\n", "" },
+        { " no", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+        { " /q", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+        { " enabledelayedexpansion invalid", "1:outer\r\nouter\r\n", Invalid },
+        { " \"enabledelayedexpansion\"", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+        { " \"\"", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+        { " \"/?\"", "1:!LA_VAL!\r\nouter\r\n", Invalid },
+    };
+    CHAR Text[512];
+    SIZE_T Index;
+
+    if (!SetupDirs("l"))
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), Script, Cases[Index].Operand);
+        WriteText("scope.cmd", Text);
+        CheckCmd("scope.cmd", NULL, Cases[Index].Out, Cases[Index].Err, 0);
+    }
+    CleanupDirs();
+}
+
 START_TEST(move)
 {
     CHAR Expected[(MAX_PATH + 16) * 11];
