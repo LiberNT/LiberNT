@@ -81,7 +81,6 @@ START_TEST(PipeWriterSwitches)
         return;
     }
 
-    /* The buffer takes everything, so only the locks of the pipe can make the writer wait */
     ok(CreatePipe(&Read, &Write, NULL, WRITES * MESSAGE_SIZE), "error %lu\n", GetLastError());
     Thread = CreateThread(NULL, 0, ReaderThread, Read, 0, NULL);
     ok(Thread != NULL, "error %lu\n", GetLastError());
