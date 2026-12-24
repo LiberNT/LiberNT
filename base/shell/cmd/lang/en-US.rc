@@ -278,7 +278,11 @@ Enter HELP <command> for further information on any of the above commands.\n"
     WCMD_CALLINSCRIPT, "Cannot call batch label outside of a batch script\n"
     WCMD_ALL, "A"
     WCMD_DELPROMPT, "Delete %1?"
+#ifdef __LIBERNT__
+    WCMD_ECHOPROMPT, "ECHO is %1.\n"
+#else
     WCMD_ECHOPROMPT, "Echo is %1\n"
+#endif
     WCMD_VERIFYPROMPT, "Verify is %1\n"
     WCMD_VERIFYERR, "Verify must be ON or OFF\n"
     WCMD_ARGERR, "Parameter error\n"
