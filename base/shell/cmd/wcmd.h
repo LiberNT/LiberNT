@@ -212,7 +212,11 @@ RETURN_CODE WCMD_directory(WCHAR *);
 RETURN_CODE WCMD_echo(const WCHAR *);
 RETURN_CODE WCMD_endlocal(void);
 void WCMD_enter_paged_mode(const WCHAR *);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_exit(const WCHAR *args);
+#else
 RETURN_CODE WCMD_exit(void);
+#endif
 BOOL WCMD_get_fullpath(const WCHAR *, SIZE_T, WCHAR *, WCHAR **);
 RETURN_CODE WCMD_give_help(WCHAR *args);
 RETURN_CODE WCMD_goto(void);

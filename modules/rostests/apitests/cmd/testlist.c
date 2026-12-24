@@ -14,6 +14,7 @@ extern void func_date(void);
 extern void func_dir(void);
 extern void func_echo(void);
 extern void func_exit(void);
+extern void func_exitcode(void);
 extern void func_fc(void);
 extern void func_longcommand(void);
 extern void func_mklink(void);
@@ -46,6 +47,7 @@ const struct test winetest_testlist[] =
     { "dir", func_dir },
     { "echo", func_echo },
     { "exit", func_exit },
+    { "exitcode", func_exitcode },
     { "fc", func_fc },
     { "longcommand", func_longcommand },
     { "mklink", func_mklink },
