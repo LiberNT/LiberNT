@@ -14,6 +14,8 @@
 #define RANGES_PER_SECOND 1000
 #define CHECK_EQUAL(Actual, Expected) CheckEqual(__LINE__, (LONGLONG)(Actual), (LONGLONG)(Expected))
 
+const LUID SeTcbPrivilege = { SE_TCB_PRIVILEGE, 0 };
+
 static LONGLONG Clock;
 static BOOLEAN KeyAvailable, WriteFails;
 static ULONG StoredSequence = 0x123, Writes;
@@ -90,6 +92,12 @@ NTSTATUS NTAPI ZwClose(HANDLE Key)
     return STATUS_SUCCESS;
 }
 
+BOOLEAN NTAPI SeSinglePrivilegeCheck(LUID Privilege, KPROCESSOR_MODE Mode)
+{
+    (void)Privilege; (void)Mode;
+    return TRUE;
+}
+
 ULONG NTAPI RtlRandomEx(PULONG Seed)
 {
     return ++*Seed & MAXLONG;
@@ -161,6 +169,13 @@ static VOID AllocateAfterRollback(VOID)
     Allocate(&Sequence);
 }
 
+static VOID SetSeed(VOID)
+{
+    UCHAR Seed[6] = { 1, 2, 3, 4, 5, 6 };
+
+    CHECK_EQUAL(NtSetUuidSeed(Seed), STATUS_SUCCESS);
+}
+
 static VOID TestSavedSequence(VOID)
 {
     ULONG Sequence;
@@ -205,6 +220,14 @@ static VOID TestSavedSequence(VOID)
     SetClock(Clock + SECOND);
     Allocate(&Sequence);
     CHECK_EQUAL(Writes, 2);
+
+    StoredSequence = 0x200;
+    Restart();
+    SetSeed();
+    Allocate(&Sequence);
+    CHECK_EQUAL(Sequence, 0x200);
+    CheckSaved(0x200);
+    CHECK_EQUAL(ExpUuidCachedValues.NodeId[5], 6);
 
     StoredSequence = 0x300;
     Restart();

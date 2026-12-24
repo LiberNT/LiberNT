@@ -707,11 +707,11 @@ NtSetUuidSeed(
         RtlCopyMemory(SafeSeed, Seed, sizeof(SafeSeed));
     }
 
+    ExpUuidPrepareValues();
 
     ExAcquireFastMutex(&ExpUuidLock);
 
     RtlCopyMemory(ExpUuidCachedValues.NodeId, SafeSeed, sizeof(SafeSeed));
-    ExpUuidCacheValid = TRUE;
 
     ExReleaseFastMutex(&ExpUuidLock);
 
