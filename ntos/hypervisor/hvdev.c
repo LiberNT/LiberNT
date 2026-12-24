@@ -194,9 +194,10 @@ HvpCopyOut(
 {
     NTSTATUS Status = STATUS_SUCCESS;
 
+    /* A warning, because the I/O manager does not pass the size on with an error */
     *Written = Size;
     if (Length < Size)
-        return STATUS_BUFFER_TOO_SMALL;
+        return STATUS_BUFFER_OVERFLOW;
     _SEH2_TRY
     {
         ProbeForWrite(Buffer, Size, 1);

@@ -776,6 +776,178 @@ TestCpuidStates(VOID)
     DeleteGuest(&Guest);
 }
 
+/* Offset of a component in the packed state, behind the components that are stored before it (Intel SDM volume 1, 13.4.3) */
+static
+ULONG
+PackedOffset(
+    _In_ UINT64 Components,
+    _In_ ULONG Component)
+{
+    ULONG Offset = sizeof(XSAVE_AREA), Index;
+    int Regs[4];
+
+    for (Index = 2; Index <= Component; Index++)
+    {
+        if ((Components & (1ULL << Index)) == 0)
+            continue;
+        __cpuidex(Regs, 0xD, Index);
+        if (Regs[2] & 2)
+            Offset = (Offset + 63) & ~63;
+        if (Index != Component)
+            Offset += Regs[0];
+    }
+    return Offset;
+}
+
+/* The state of a processor goes in and out in the packed form that XSAVEC stores */
+static
+VOID
+TestExtendedState(VOID)
+{
+    static const UCHAR Code[] =
+    {
+        0x31, 0xC9,                                             /* xor ecx, ecx */
+        0x31, 0xD2,                                             /* xor edx, edx */
+        0xB8, 0x07, 0x00, 0x00, 0x00,                           /* mov eax, 7 */
+        0x0F, 0x01, 0xD1,                                       /* xsetbv */
+        0xC5, 0xFE, 0x7F, 0x0C, 0x25, 0x00, 0x20, 0x00, 0x00,   /* vmovdqu [2000h], ymm1 */
+        0xC5, 0xFE, 0x6F, 0x14, 0x25, 0x00, 0x21, 0x00, 0x00,   /* vmovdqu ymm2, [2100h] */
+        0xE6, 0x80                                              /* out 80h, al */
+    };
+    /* The upper halves of the YMM registers, the mask registers, both parts of the ZMM registers, and PKRU */
+    static const ULONG Plain[] = { 2, 5, 6, 7, 9 };
+    static DECLSPEC_ALIGN(64) UCHAR State[0x4000], Again[0x4000];
+    PXSAVE_AREA Area = (PXSAVE_AREA)State, Second = (PXSAVE_AREA)Again;
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+    UINT32 Needed = 0, Written = 0;
+    ULONG Index, Byte, Offset, Last;
+    UINT64 States;
+    GUEST Guest;
+    int Regs[4];
+
+    States = GetEnabledXStateFeatures();
+    if ((States & 4) == 0)
+    {
+        skip("The YMM registers are not there or not enabled\n");
+        return;
+    }
+    if (!CreateGuest(&Guest, TRUE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, 64, &Needed),
+          WHV_E_INSUFFICIENT_BUFFER);
+    ok(Needed >= sizeof(XSAVE_AREA) && Needed <= sizeof(State), "Needed = %u\n", Needed);
+    FillMemory(State, sizeof(State), 0xCC);
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, sizeof(State), &Written),
+          S_OK);
+    ok_int(Written, Needed);
+    ok(Written < sizeof(State) && State[Written] == 0xCC, "The state is longer than %u\n", Written);
+    ok((Area->Header.CompactionMask >> 63) == 1, "CompactionMask = 0x%I64x\n", Area->Header.CompactionMask);
+    ok((Area->Header.CompactionMask & States) == States, "CompactionMask = 0x%I64x, states 0x%I64x\n",
+       Area->Header.CompactionMask, States);
+    ok((Area->Header.Mask & ~Area->Header.CompactionMask) == 0, "Mask = 0x%I64x\n", Area->Header.Mask);
+    ok_int(Area->LegacyState.ControlWord, 0x37F);
+    ok_int(Area->LegacyState.MxCsr, 0x1F80);
+    if ((Area->Header.CompactionMask >> 63) == 0)
+        Area->Header.CompactionMask = States | (1ULL << 63);
+
+    Last = 1;
+    for (Index = 2; Index < 63; Index++)
+    {
+        if (Area->Header.CompactionMask & (1ULL << Index))
+            Last = Index;
+    }
+    __cpuidex(Regs, 0xD, Last);
+    ok_int(Written, PackedOffset(Area->Header.CompactionMask, Last) + Regs[0]);
+
+    /* Every register gets a value of its own */
+    Area->Header.Mask = 3;
+    for (Byte = 0; Byte < sizeof(Area->LegacyState.XmmRegisters); Byte++)
+        ((PUCHAR)Area->LegacyState.XmmRegisters)[Byte] = (UCHAR)(Byte * 7 + 1);
+    for (Index = 0; Index < RTL_NUMBER_OF(Plain); Index++)
+    {
+        if ((States & (1ULL << Plain[Index])) == 0)
+            continue;
+        __cpuidex(Regs, 0xD, Plain[Index]);
+        Offset = PackedOffset(Area->Header.CompactionMask, Plain[Index]);
+        Area->Header.Mask |= 1ULL << Plain[Index];
+        ZeroMemory(State + Offset, Regs[0]);
+        for (Byte = 0; Byte < (ULONG)(Plain[Index] == 9 ? 4 : Regs[0]); Byte++)
+            State[Offset + Byte] = (UCHAR)(Byte * 5 + Plain[Index]);
+    }
+    ok_hr(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Written), S_OK);
+
+    ZeroMemory(Again, sizeof(Again));
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, Again, sizeof(Again), &Written),
+          S_OK);
+    ok_int(Written, Needed);
+    ok((Second->Header.Mask & Area->Header.Mask) == Area->Header.Mask, "Mask = 0x%I64x, set 0x%I64x\n",
+       Second->Header.Mask, Area->Header.Mask);
+
+    /* The guest stores YMM1 and loads YMM2 */
+    LoadCode(&Guest, Code, sizeof(Code));
+    EnterLongMode(&Guest);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterCr4, GetRegister(&Guest, WHvX64RegisterCr4) | 0x40600), S_OK);
+    for (Byte = 0; Byte < 32; Byte++)
+        Guest.Memory[0x2100 + Byte] = (UCHAR)(0xE0 - Byte);
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64IoPortAccess);
+    ok(memcmp(Guest.Memory + 0x2000, &Area->LegacyState.XmmRegisters[1], 16) == 0, "The guest has another XMM1\n");
+    ok(memcmp(Guest.Memory + 0x2010, State + sizeof(XSAVE_AREA) + 16, 16) == 0, "The guest has another upper half of YMM1\n");
+
+    ZeroMemory(Again, sizeof(Again));
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, Again, sizeof(Again), &Written),
+          S_OK);
+    ok((Second->Header.CompactionMask >> 63) == 1, "CompactionMask = 0x%I64x\n", Second->Header.CompactionMask);
+    CopyMemory(&Area->LegacyState.XmmRegisters[2], Guest.Memory + 0x2100, 16);
+    CopyMemory(State + sizeof(XSAVE_AREA) + 32, Guest.Memory + 0x2110, 16);
+    ok(memcmp(Area->LegacyState.XmmRegisters, Second->LegacyState.XmmRegisters, sizeof(Area->LegacyState.XmmRegisters)) == 0,
+       "The XMM registers are different\n");
+    for (Index = 0; Index < RTL_NUMBER_OF(Plain); Index++)
+    {
+        if ((States & (1ULL << Plain[Index])) == 0)
+            continue;
+        __cpuidex(Regs, 0xD, Plain[Index]);
+        Offset = PackedOffset(Area->Header.CompactionMask, Plain[Index]);
+        ok(memcmp(State + Offset, Again + Offset, Regs[0]) == 0, "Component %lu at %lu is different\n", Plain[Index], Offset);
+    }
+
+    /* A component that is absent has its initial state */
+    Area->Header.Mask &= ~4ULL;
+    ok_hr(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Needed), S_OK);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterRip, CODE_ADDRESS), S_OK);
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64IoPortAccess);
+    ZeroMemory(Again, 16);
+    ok(memcmp(Guest.Memory + 0x2010, Again, 16) == 0, "The guest has an upper half of YMM1\n");
+
+    /* States that do not hold together are refused and change nothing */
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, Again, sizeof(Again), &Written),
+          S_OK);
+    CopyMemory(State, Again, sizeof(State));
+    FillMemory(Area->LegacyState.XmmRegisters, 16, 0x5A);
+    ok(FAILED(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Needed - 1)),
+       "A state that is cut off was taken\n");
+    ok(FAILED(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, 512)),
+       "A state without its header was taken\n");
+    Area->Header.CompactionMask &= ~4ULL;
+    Area->Header.Mask |= 4;
+    ok(FAILED(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Needed)),
+       "A component without a place was taken\n");
+    Area->Header.CompactionMask |= 4 | (1ULL << 62);
+    Area->Header.Mask |= 1ULL << 62;
+    ok(FAILED(WHvSetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, Needed)),
+       "A component that does not exist was taken\n");
+    ok_hr(WHvGetVirtualProcessorState(Guest.Partition, 0, WHvVirtualProcessorStateTypeXsaveState, State, sizeof(State), &Written),
+          S_OK);
+    ok(memcmp(State, Again, Needed) == 0, "The state changed\n");
+
+    DeleteGuest(&Guest);
+}
+
 /* Monitors unmap ranges without knowing whether anything was mapped there, as QEMU does for flash memory */
 static
 VOID
@@ -1064,6 +1236,7 @@ START_TEST(RunVirtualProcessor)
     TestLongMode();
     TestEferInLongMode();
     TestCpuidStates();
+    TestExtendedState();
     TestUnmap();
     TestLocalApicRegisters();
     TestSyscallMsrs();
