@@ -6,6 +6,7 @@
  */
 
 #include <hostcheck.h>
+#include <stddef.h>
 #include <string.h>
 #include "requests.h"
 #include "aml.h"
@@ -32,12 +33,12 @@ typedef struct
     } Parameters;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
 
-typedef struct _LINK { struct _LINK *Flink, *Blink; } LINK;
+typedef struct _LINK { struct _LINK *Flink, *Blink; } LINK, *PLIST_ENTRY;
 typedef struct { int OwnerThread; } MUTEX;
 typedef struct { void *Buffer; int Disabled; } INTERFACE;
 typedef struct _BUS_DEVICE
 {
-    struct _BUS_DEVICE *Self, *Lower, *Physical, *Parent, *NextFunction, *DeviceExtension;
+    struct _BUS_DEVICE *Self, *Lower, *Physical, *Parent, *PciRoot, *NextFunction, *DeviceExtension;
     LINK Link, Children;
     MUTEX Lock;
     INTERFACE Interface, SystemInterface;
@@ -84,6 +85,7 @@ typedef INTERFACE *PUNICODE_STRING;
 #define ExFreePoolWithTag(pool,tag) FreePool(pool)
 #define IoCompleteRequest(irp,boost) Complete(irp)
 #define NTAPI
+#define CONTAINING_RECORD(p,t,m) ((t *)((char *)(p) - offsetof(t,m)))
 #define NT_SUCCESS(status) ((status) >= 0)
 #define IoGetCurrentIrpStackLocation(irp) (&(irp)->Stack)
 #define LbpStart(...) STATUS_NOT_SUPPORTED

@@ -1396,7 +1396,7 @@ LbpInterruptModel(VOID)
     return 0;
 }
 
-static BOOLEAN
+BOOLEAN
 LbpPciRoot(PBUS_DEVICE Device)
 {
     return LbpHasId(Device->Names, L"PNP0A08") || LbpHasId(Device->Names, L"PNP0A03");
@@ -1875,6 +1875,19 @@ LbpPresent(AML_CONTEXT *Context, AML_NODE *Node)
     return (LbpInteger(Context, Node, "_STA", 0xf) & 1) != 0;
 }
 
+/* TODO: Windows lists a device below the PCI function that is its parent in the namespace, not below the root */
+static PBUS_DEVICE
+LbpFindRoot(AML_NODE *Node)
+{
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    for (Node = Node->Parent; Node && Node != LbpNamespace; Node = Node->Parent)
+    {
+        if (Node->Binding && LbpPciRoot(Node->Binding))
+            return Node->Binding;
+    }
+    return NULL;
+}
+
 static NTSTATUS
 LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
 {
@@ -1901,6 +1914,7 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     {
         ASSERT(Device->Parent == Bus);
         Device->Absent = Node->Absent;
+        Device->PciRoot = LbpFindRoot(Node);
         return STATUS_SUCCESS;
     }
     if (Node->Absent)
@@ -1923,6 +1937,7 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     ASSERT(!Node->Binding);
     Device->Node = Node;
     Node->Binding = Device;
+    Device->PciRoot = LbpFindRoot(Node);
     LbpAssignNames(Device, Names);
     Device->Ejectable = !Names->Processor && AmlChild(Node, "_EJ0");
     Device->Removable = Device->Ejectable || (!Names->Processor && (LbpInteger(Context, Node, "_RMV", 0) & 1));
@@ -2042,6 +2057,32 @@ LbpScanAcpi(PBUS_DEVICE Bus, BOOLEAN Initial)
     return Status;
 }
 
+/* A scan may have changed what a PCI root lists, and only the bus itself is being asked */
+static VOID
+LbpInvalidateRoots(PBUS_DEVICE Bus)
+{
+    PLIST_ENTRY First, Second;
+
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    for (First = Bus->Children.Flink; First != &Bus->Children; First = First->Flink)
+    {
+        PBUS_DEVICE Root = CONTAINING_RECORD(First, BUS_DEVICE, Link);
+
+        if (!Root->Reported || Root->Absent || Root->Missing || !LbpPciRoot(Root))
+            continue;
+        for (Second = Bus->Children.Flink; Second != &Bus->Children; Second = Second->Flink)
+        {
+            PBUS_DEVICE Child = CONTAINING_RECORD(Second, BUS_DEVICE, Link);
+
+            if (Child->PciRoot == Root && !Child->Missing && Child->Reported == Child->Absent)
+            {
+                IoInvalidateDeviceRelations(Root->Self, BusRelations);
+                break;
+            }
+        }
+    }
+}
+
 NTSTATUS
 LbpRefreshAcpi(PBUS_DEVICE Bus)
 {
@@ -2062,6 +2103,7 @@ LbpRefreshAcpi(PBUS_DEVICE Bus)
         ASSERT(!Child->Reported);
         Child->Self->Flags &= ~DO_DEVICE_INITIALIZING;
     }
+    LbpInvalidateRoots(Bus);
     return STATUS_SUCCESS;
 }
 

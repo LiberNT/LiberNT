@@ -192,6 +192,14 @@ LbpDeleteChild(PBUS_DEVICE Child)
     LbpForgetCooling(Child);
     LbpReleaseCooling();
     RemoveEntryList(&Child->Link);
+    for (PLIST_ENTRY Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        PBUS_DEVICE Other = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+
+        /* The next scan finds the root that took its place */
+        if (Other->PciRoot == Child)
+            Other->PciRoot = NULL;
+    }
     LbpCleanup(Child);
     IoDeleteDevice(Child->Self);
     ObDereferenceObject(Bus->Self);
@@ -276,37 +284,41 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
     return Status;
 }
 
+/* The firmware's devices below a PCI root belong to the relations of that root, whose windows their resources come from */
 static NTSTATUS
-LbpRelations(PBUS_DEVICE Device, PIRP Irp)
+LbpRelations(PBUS_DEVICE Device, PIRP Irp, DEVICE_RELATION_TYPE Type)
 {
+    PBUS_DEVICE Bus = Device->Fdo || Type != BusRelations ? Device : Device->Parent;
+    PBUS_DEVICE Root = Bus == Device ? NULL : Device;
     PDEVICE_RELATIONS Old = (PVOID)Irp->IoStatus.Information, List;
     PLIST_ENTRY Link;
     ULONGLONG Count = Old ? Old->Count : 0;
     SIZE_T Size;
 
     PAGED_CODE();
-    KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    ASSERT(Type == BusRelations || (Type == TargetDeviceRelation && !Device->Fdo));
+    KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
     if (Device->Fdo && !Device->Pci && !Device->Missing)
     {
         NTSTATUS Status = LbpRefreshAcpi(Device);
         if (!NT_SUCCESS(Status))
         {
-            KeReleaseMutex(&Device->Lock, FALSE);
+            KeReleaseMutex(&Bus->Lock, FALSE);
             return Status;
         }
     }
-    if (!Device->Fdo)
+    if (Type != BusRelations)
         Count++;
     else
-        for (Link = Device->Children.Flink; Link != &Device->Children; Link = Link->Flink)
+        for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
         {
             PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
-            if (!Child->Absent && !Child->Missing)
+            if (Child->PciRoot == Root && !Child->Absent && !Child->Missing)
                 Count++;
         }
     if (Count > MAXULONG || Count > (MAXULONG_PTR - FIELD_OFFSET(DEVICE_RELATIONS, Objects)) / sizeof(PDEVICE_OBJECT))
     {
-        KeReleaseMutex(&Device->Lock, FALSE);
+        KeReleaseMutex(&Bus->Lock, FALSE);
         return STATUS_INTEGER_OVERFLOW;
     }
     Size = FIELD_OFFSET(DEVICE_RELATIONS, Objects) + (SIZE_T)Count * sizeof(PDEVICE_OBJECT);
@@ -319,16 +331,18 @@ LbpRelations(PBUS_DEVICE Device, PIRP Irp)
             RtlCopyMemory((PVOID)List->Objects, (const VOID *)Old->Objects, List->Count * sizeof(PDEVICE_OBJECT));
             ExFreePool(Old);
         }
-        if (!Device->Fdo)
+        if (Type != BusRelations)
         {
             ObReferenceObject(Device->Self);
             List->Objects[List->Count++] = Device->Self;
         }
         else
         {
-            for (Link = Device->Children.Flink; Link != &Device->Children; Link = Link->Flink)
+            for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
             {
                 PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+                if (Child->PciRoot != Root)
+                    continue;
                 if (Child->Absent || Child->Missing)
                 {
                     if (Child->Reported)
@@ -344,7 +358,7 @@ LbpRelations(PBUS_DEVICE Device, PIRP Irp)
         ASSERT(List->Count == Count);
         Irp->IoStatus.Information = (ULONG_PTR)List;
     }
-    KeReleaseMutex(&Device->Lock, FALSE);
+    KeReleaseMutex(&Bus->Lock, FALSE);
     return List ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
@@ -657,8 +671,9 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             *Information = Length;
             return Length ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
         case IRP_MN_QUERY_DEVICE_RELATIONS:
-            if (Stack->Parameters.QueryDeviceRelations.Type == TargetDeviceRelation)
-                return LbpRelations(Device, Irp);
+            if (Stack->Parameters.QueryDeviceRelations.Type == TargetDeviceRelation ||
+                (Stack->Parameters.QueryDeviceRelations.Type == BusRelations && !Device->Pci && LbpPciRoot(Device)))
+                return LbpRelations(Device, Irp, Stack->Parameters.QueryDeviceRelations.Type);
             break;
         case IRP_MN_QUERY_PNP_DEVICE_STATE:
             if (!Device->Pci)
@@ -824,7 +839,12 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
             Status = LbpPdo(Device, Irp, Stack);
         else if (Stack->MinorFunction == IRP_MN_QUERY_DEVICE_RELATIONS &&
                  Stack->Parameters.QueryDeviceRelations.Type == BusRelations)
-            Status = LbpRelations(Device, Irp);
+        {
+            Status = LbpRelations(Device, Irp, BusRelations);
+            Forward = NT_SUCCESS(Status);
+            if (Forward)
+                Irp->IoStatus.Status = Status;
+        }
         else
             Forward = TRUE;
     }

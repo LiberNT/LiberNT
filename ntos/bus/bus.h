@@ -92,7 +92,7 @@ typedef struct _BUS_NAMES
 struct _BUS_DEVICE
 {
     PDEVICE_OBJECT Self, Lower, Physical;
-    PBUS_DEVICE Parent, Bridge, NextFunction;
+    PBUS_DEVICE Parent, PciRoot, Bridge, NextFunction;
     BOOLEAN Fdo, Pci, Started, Absent, Reported, Missing, Rescan, AmlStopping;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX Lock;
@@ -152,6 +152,7 @@ VOID LbpAssignNames(PBUS_DEVICE Device, PBUS_NAMES Names);
 NTSTATUS LbpCopyNames(const BUS_NAMES *Names, BUS_QUERY_ID_TYPE Type, PULONG_PTR Information);
 BOOLEAN LbpNodeHasId(AML_CONTEXT *Context, AML_NODE *Node, PCWSTR Id);
 BOOLEAN LbpHasId(const BUS_NAMES *Names, PCWSTR Id);
+BOOLEAN LbpPciRoot(PBUS_DEVICE Device);
 VOID LbpNameProcessor(PDEVICE_OBJECT Physical);
 BOOLEAN LbpValue(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, AML_VALUE *Result);
 NTSTATUS LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child);
