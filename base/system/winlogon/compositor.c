@@ -12,10 +12,12 @@
 
 typedef struct _COMPOSITOR_START
 {
+    LONG References;
+    LONG Finished;
+    HANDLE Process;
     HANDLE Token;
     PVOID Environment;
     HWND Window;
-    ULONG Generation;
     WCHAR Path[MAX_PATH];
 } COMPOSITOR_START, *PCOMPOSITOR_START;
 
@@ -49,9 +51,20 @@ IsConsoleBoot(VOID)
 }
 
 static VOID
-FreeCompositorStart(
+ReleaseCompositorStart(
     _In_ PCOMPOSITOR_START Start)
 {
+    LONG References = InterlockedDecrement(&Start->References);
+
+    ASSERT(References >= 0);
+    if (References != 0)
+        return;
+    if (Start->Process != NULL)
+    {
+        /* The session it was meant for ended while the process was being created */
+        TerminateProcess(Start->Process, ERROR_CANCELLED);
+        CloseHandle(Start->Process);
+    }
     if (Start->Token != NULL)
         CloseHandle(Start->Token);
     if (Start->Environment != NULL)
@@ -69,19 +82,20 @@ PrepareCompositorStart(
     Start = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Start));
     if (Start == NULL)
         return NULL;
+    Start->References = 1;
     Length = GetSystemDirectoryW(Start->Path, ARRAYSIZE(Start->Path));
     if (Length == 0 || Length >= ARRAYSIZE(Start->Path) ||
         FAILED(StringCchCatW(Start->Path, ARRAYSIZE(Start->Path), L"\\dwm.exe")))
     {
         ERR("WL: Failed to build the desktop compositor path\n");
-        FreeCompositorStart(Start);
+        ReleaseCompositorStart(Start);
         return NULL;
     }
     if (!CreateEnvironmentBlock(&Start->Environment, Session->UserToken, TRUE))
     {
         ERR("WL: CreateEnvironmentBlock() failed with error %lu\n", GetLastError());
         Start->Environment = NULL;
-        FreeCompositorStart(Start);
+        ReleaseCompositorStart(Start);
         return NULL;
     }
     /* TODO: run the compositor under its own Window Manager account instead of the user's token */
@@ -90,7 +104,7 @@ PrepareCompositorStart(
     {
         ERR("WL: DuplicateTokenEx() failed with error %lu\n", GetLastError());
         Start->Token = NULL;
-        FreeCompositorStart(Start);
+        ReleaseCompositorStart(Start);
         return NULL;
     }
     Start->Window = Session->SASWindow;
@@ -149,16 +163,12 @@ CreateCompositorProcess(
         ERR("WL: Failed to start the desktop compositor %s (error %lu)\n", debugstr_w(Start->Path), GetLastError());
         ProcessInformation.hProcess = NULL;
     }
-    if (!PostMessageW(Start->Window, WL_WM_DWM_STARTED, Start->Generation, (LPARAM)ProcessInformation.hProcess))
-    {
+    Start->Process = ProcessInformation.hProcess;
+    WriteRelease(&Start->Finished, TRUE);
+    /* The session's timer finds the process if the message is lost */
+    if (!PostMessageW(Start->Window, WL_WM_DWM_STARTED, 0, 0))
         ERR("WL: Failed to report the desktop compositor (error %lu)\n", GetLastError());
-        if (ProcessInformation.hProcess != NULL)
-        {
-            TerminateProcess(ProcessInformation.hProcess, ERROR_CANCELLED);
-            CloseHandle(ProcessInformation.hProcess);
-        }
-    }
-    FreeCompositorStart(Start);
+    ReleaseCompositorStart(Start);
     return 0;
 }
 
@@ -174,27 +184,21 @@ DesktopCompositorExited(
 
 VOID
 DesktopCompositorStarted(
-    _Inout_ PWLSESSION Session,
-    _In_ ULONG Generation,
-    _In_opt_ HANDLE Process)
+    _Inout_ PWLSESSION Session)
 {
-    if (Generation != Session->DwmGeneration)
-    {
-        /* The session it was meant for ended while the process was being created */
-        if (Process != NULL)
-        {
-            TerminateProcess(Process, ERROR_CANCELLED);
-            CloseHandle(Process);
-        }
+    PCOMPOSITOR_START Start = Session->DwmStart;
+
+    if (Start == NULL || !ReadAcquire(&Start->Finished))
         return;
-    }
-    ASSERT(Session->DwmStarting);
     ASSERT(Session->DwmProcess == NULL);
     ASSERT(Session->DwmWait == NULL);
-    Session->DwmStarting = FALSE;
-    if (Process == NULL)
+    KillTimer(Session->SASWindow, WL_TIMER_COMPOSITOR);
+    Session->DwmStart = NULL;
+    Session->DwmProcess = Start->Process;
+    Start->Process = NULL;
+    ReleaseCompositorStart(Start);
+    if (Session->DwmProcess == NULL)
         return;
-    Session->DwmProcess = Process;
     if (!RegisterWaitForSingleObject(&Session->DwmWait,
                                      Session->DwmProcess,
                                      DesktopCompositorExited,
@@ -211,6 +215,13 @@ VOID
 StopDesktopCompositorWatch(
     _Inout_ PWLSESSION Session)
 {
+    ASSERT(Session->DwmStart == NULL || Session->DwmProcess == NULL);
+    if (Session->DwmStart != NULL)
+    {
+        KillTimer(Session->SASWindow, WL_TIMER_COMPOSITOR);
+        ReleaseCompositorStart(Session->DwmStart);
+        Session->DwmStart = NULL;
+    }
     if (Session->DwmWait != NULL)
     {
         UnregisterWaitEx(Session->DwmWait, INVALID_HANDLE_VALUE);
@@ -221,8 +232,16 @@ StopDesktopCompositorWatch(
         CloseHandle(Session->DwmProcess);
         Session->DwmProcess = NULL;
     }
-    Session->DwmStarting = FALSE;
     Session->DwmGeneration++;
+}
+
+static VOID
+WatchCompositorStart(
+    _In_ PWLSESSION Session)
+{
+    ASSERT(Session->DwmStart != NULL);
+    if (!SetTimer(Session->SASWindow, WL_TIMER_COMPOSITOR, 1000, NULL))
+        ERR("WL: Failed to watch the desktop compositor's start (error %lu)\n", GetLastError());
 }
 
 VOID
@@ -231,7 +250,15 @@ RestartDesktopCompositor(
 {
     PCOMPOSITOR_START Start;
 
-    if ((Session->UserToken == NULL && !Session->LiveSystem) || Session->DwmStarting || Session->DwmProcess != NULL)
+    if (Session->UserToken == NULL && !Session->LiveSystem)
+        return;
+    DesktopCompositorStarted(Session);
+    if (Session->DwmStart != NULL)
+    {
+        WatchCompositorStart(Session);
+        return;
+    }
+    if (Session->DwmProcess != NULL)
         return;
     ASSERT(Session->DwmWait == NULL);
     if (IsConsoleBoot())
@@ -239,13 +266,15 @@ RestartDesktopCompositor(
     Start = PrepareCompositorStart(Session);
     if (Start == NULL)
         return;
-    Start->Generation = ++Session->DwmGeneration;
-    Session->DwmStarting = TRUE;
+    Start->References = 2;
     /* Creating a process waits for every driver that watches process creation */
     if (!QueueUserWorkItem(CreateCompositorProcess, Start, WT_EXECUTELONGFUNCTION))
     {
         ERR("WL: Failed to queue the desktop compositor's start (error %lu)\n", GetLastError());
-        Session->DwmStarting = FALSE;
-        FreeCompositorStart(Start);
+        Start->References = 1;
+        ReleaseCompositorStart(Start);
+        return;
     }
+    Session->DwmStart = Start;
+    WatchCompositorStart(Session);
 }
