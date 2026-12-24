@@ -304,6 +304,7 @@ BOOLEAN LbpAmlOwned(VOID);
 BOOLEAN LbpSuspendAml(VOID);
 VOID LbpResumeAml(VOID);
 VOID LbpAccessRegister(PUCHAR Register, unsigned Width, int Write, uint64_t *Value);
+PUCHAR LbpMapRegister(PHYSICAL_ADDRESS Address, ULONG Width);
 VOID LbpAccessPort(PUCHAR Port, unsigned Width, int Write, uint64_t *Value);
 int LbpSpaceAvailable(const AML_NODE *Region, unsigned Space);
 VOID LbpInitializeEvents(VOID);

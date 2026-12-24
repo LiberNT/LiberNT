@@ -60,38 +60,27 @@ LbpAccessController(AML_NODE *Region, uint64_t Address, unsigned Width, int Writ
 #define min(a,b) ((a) < (b) ? (a) : (b))
 #define KeMemoryBarrier() ((void)++Barriers)
 #define PCIBus 5
-#define MmNonCached 0
 static _Alignas(16) uint8_t Memory[64];
 static uint8_t Ports[16];
 static unsigned Transfers[9], PortTransfers[9], Maps, Barriers;
 static int PortWindow;
 
 static PUCHAR
-MmMapIoSpace(PHYSICAL_ADDRESS Address, size_t Size, int Type)
+LbpMapRegister(PHYSICAL_ADDRESS Address, ULONG Size)
 {
     uint64_t Offset = (uint64_t)Address.QuadPart - 0x1000;
 
-    (void)Type;
-    HOST_CHECK(Offset <= sizeof(Memory) && Size <= sizeof(Memory) - Offset);
+    HOST_CHECK(Offset <= sizeof(Memory) && Size <= sizeof(Memory) - Offset && !(Offset & (Size - 1)));
     if (Offset > sizeof(Memory) || Size > sizeof(Memory) - Offset)
         return NULL;
     ++Maps;
     return Memory + Offset;
 }
 
-static void
-MmUnmapIoSpace(PVOID Address, size_t Size)
-{
-    (void)Address;
-    (void)Size;
-    HOST_CHECK(Maps > 0);
-    --Maps;
-}
-
 static uint64_t
 RegisterIo(volatile void *Address, unsigned Width, int Write, uint64_t Value)
 {
-    HOST_CHECK(Maps == 1 && !((uintptr_t)Address & (Width - 1)));
+    HOST_CHECK(Maps && !((uintptr_t)Address & (Width - 1)));
     ++Transfers[Width];
     if (Write)
         memcpy((void *)Address, &Value, Width);
@@ -328,6 +317,7 @@ TestMemory(void)
     };
     const uint64_t Pattern = UINT64_C(0x8877665544332211);
     uint8_t Expected[sizeof(Memory)];
+    unsigned Unit, Units;
     uint64_t Value;
     size_t I;
 
@@ -347,7 +337,12 @@ TestMemory(void)
         HOST_CHECK_MSG(LbpAccessRegion(&Region, Cases[I].Offset, Width, 0, &Value), "read case %zu", I);
         HOST_CHECK(Value == (Pattern & (UINT64_MAX >> (64 - Width * 8))));
         HOST_CHECK(!memcmp(Transfers, Cases[I].Units, sizeof(Transfers)));
-        HOST_CHECK(!Maps && Barriers == (Width == 8 && !(Cases[I].Offset & 7) ? 4 : 0));
+        /* Each transfer of the write and of the read asks for its page */
+        for (Units = 0, Unit = 1; Unit < 8; Unit *= 2)
+            Units += Cases[I].Units[Unit];
+        HOST_CHECK(Maps == 2 * (Units ? Units : 1));
+        Maps = 0;
+        HOST_CHECK(Barriers == (Width == 8 && !(Cases[I].Offset & 7) ? 4 : 0));
         Barriers = 0;
     }
     memset(Transfers, 0, sizeof(Transfers));
@@ -387,7 +382,8 @@ TestPorts(void)
         HOST_CHECK(!memcmp(Memory + 0x20 + Offset, &Expected, Width));
         Value = UINT64_MAX;
         HOST_CHECK_MSG(LbpAccessRegion(&Region, Offset, Width, 0, &Value), "mapped port read %zu", I);
-        HOST_CHECK(Value == Expected && PortTransfers[Width] == 2 && !Maps);
+        HOST_CHECK(Value == Expected && PortTransfers[Width] == 2 && Maps == 2 * (Offset % Width ? Width : 1));
+        Maps = 0;
     }
     PortWindow = 0;
     memset(PortTransfers, 0, sizeof(PortTransfers));

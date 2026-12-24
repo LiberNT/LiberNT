@@ -518,30 +518,26 @@ LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint
     }
     else if (Node->Space != ACPI_OPREGION_REGION_SPACE_MEMORY)
         return 0;
-    Memory = MmMapIoSpace(Physical, Width, MmNonCached);
-    if (!Memory)
-        return 0;
     Unit = min(Width, sizeof(ULONG_PTR));
     while (Physical.QuadPart & (Unit - 1))
         Unit >>= 1;
     ASSERT(Unit);
-    if (Unit == Width)
-        LbpAccessRegister(Memory, Width, Write, Value);
-    else
+    if (!Write)
+        *Value = 0;
+    for (Done = 0; Done < Width; Done += Unit)
     {
-        if (!Write)
-            *Value = 0;
-        for (Done = 0; Done < Width; Done += Unit)
-        {
-            uint64_t Part = Write ? *Value >> (Done * 8) : 0;
+        uint64_t Part = Write ? *Value >> (Done * 8) : 0;
 
-            LbpAccessRegister(Memory + Done, Unit, Write, &Part);
-            if (!Write)
-                *Value |= Part << (Done * 8);
-        }
-        ASSERT(Done == Width);
+        /* A part is aligned, so it never crosses a page, but the whole register may */
+        Memory = LbpMapRegister(Physical, Unit);
+        if (!Memory)
+            return 0;
+        LbpAccessRegister(Memory, Unit, Write, &Part);
+        if (!Write)
+            *Value |= Part << (Done * 8);
+        Physical.QuadPart += Unit;
     }
-    MmUnmapIoSpace(Memory, Width);
+    ASSERT(Done == Width);
     return 1;
 }
 
