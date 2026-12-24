@@ -21,4 +21,9 @@ void UnitRun(void);
 uint64_t UnitAccess(uint16_t RequesterId, uint64_t Address, unsigned Access);
 /* Translations of a page the unit remembers */
 unsigned UnitCached(uint16_t DomainId, uint64_t Address);
+/* Faults in the log that the driver did not take yet, and whether one was lost because the log was full */
+unsigned UnitEvents(void);
+unsigned UnitOverflow(void);
+/* An entry that is still being written when the log fills up: until it is let go, the log runs and must not be restarted */
+void UnitHoldEvents(unsigned Hold);
 unsigned UnitErrors(void);
