@@ -576,3 +576,37 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+static VOID
+CheckHelpTopic(PCSTR Command, PCSTR Windows, PCSTR LiberNT, DWORD Exit)
+{
+    CMD_RESULT Result;
+
+    if (!RunCmd(Command, NULL, &Result))
+        return;
+    ok(strstr(Result.Out, Windows) || strstr(Result.Out, LiberNT), "%s printed %s\n", Command, Result.Out);
+    ok(!*Result.Err, "%s wrote %s to stderr\n", Command, Result.Err);
+    ok(Result.Exit == Exit, "%s returned %lu\n", Command, Result.Exit);
+}
+
+START_TEST(helpcmd)
+{
+    static const CHAR Usage[] = "HELP [command]";
+    static const CHAR Topic[] = "HELP <command> shows brief help";
+    static const CHAR Unsupported[] = "not supported by the help utility";
+    static const CHAR Missing[] = "No help available for";
+
+    if (!SetupDirs("h"))
+        return;
+
+    CheckHelpTopic("help", "For more information on a specific command", "CMD built-in commands are", 1);
+    CheckHelpTopic("help /?", Usage, Topic, 1);
+    CheckHelpTopic("help help", Usage, Topic, 1);
+    CheckHelpTopic("help echo", "ECHO [ON | OFF]", "ECHO <string> displays", 1);
+    CheckHelpTopic("help \"echo\"", "ECHO [ON | OFF]", "ECHO <string> displays", 1);
+    CheckHelpTopic("help nope", Unsupported, Missing, 0);
+    CheckHelpTopic("help /?x", Unsupported, Missing, 0);
+    CheckHelpTopic("help /?foo", Unsupported, Missing, 0);
+
+    CleanupDirs();
+}
