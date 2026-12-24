@@ -98,6 +98,7 @@ typedef struct _TRANSFER
     OVERLAPPED Io;
     WSABUF Data;
     SOCKET Socket;
+    BOOL Pending;
 } TRANSFER;
 
 static WCHAR Name[MAX_PATH];
@@ -189,7 +190,7 @@ Connect(VOID)
     return Receiver != INVALID_SOCKET;
 }
 
-static VOID
+static BOOL
 Begin(_Out_ TRANSFER *Transfer, _In_ BOOL Send, _In_ PCHAR Data, _In_ ULONG Length)
 {
     DWORD Done, Flags = 0;
@@ -202,8 +203,9 @@ Begin(_Out_ TRANSFER *Transfer, _In_ BOOL Send, _In_ PCHAR Data, _In_ ULONG Leng
     Transfer->Socket = Send ? Sender : Receiver;
     Result = Send ? WSASend(Sender, &Transfer->Data, 1, &Done, 0, &Transfer->Io, NULL)
                   : WSARecv(Receiver, &Transfer->Data, 1, &Done, &Flags, &Transfer->Io, NULL);
-    ok(Result == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING, "the transfer returned %d, error %d\n", Result,
-       WSAGetLastError());
+    Transfer->Pending = Result == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING;
+    ok(Transfer->Pending, "the transfer returned %d, error %d\n", Result, WSAGetLastError());
+    return Transfer->Pending;
 }
 
 static VOID
@@ -214,6 +216,20 @@ End(_Inout_ TRANSFER *Transfer)
     ok(WSAGetOverlappedResult(Transfer->Socket, &Transfer->Io, &Done, TRUE, &Flags) && Done == Transfer->Data.len,
        "the transfer ended with error %d, %lu bytes\n", WSAGetLastError(), Done);
     CloseHandle(Transfer->Io.hEvent);
+    ZeroMemory(Transfer, sizeof(*Transfer));
+}
+
+static VOID
+Drop(_Inout_ TRANSFER *Transfer)
+{
+    if (Transfer->Pending)
+    {
+        CancelIoEx((HANDLE)Transfer->Socket, &Transfer->Io);
+        WaitForSingleObject(Transfer->Io.hEvent, INFINITE);
+    }
+    if (Transfer->Io.hEvent)
+        CloseHandle(Transfer->Io.hEvent);
+    ZeroMemory(Transfer, sizeof(*Transfer));
 }
 
 static VOID
@@ -244,6 +260,7 @@ static BOOL
 BeginHold(_In_ HOLD Hold, _In_ BOOL Changed, _In_ BOOL Unmapped)
 {
     HANDLE Mapping;
+    BOOL Pending = TRUE;
     ULONG i;
 
     File = Open(CREATE_ALWAYS, 0);
@@ -262,18 +279,37 @@ BeginHold(_In_ HOLD Hold, _In_ BOOL Changed, _In_ BOOL Unmapped)
     if (Hold == HeldForReading)
     {
         /* Fills the window of the connection, so that the page has to wait */
-        Begin(&Fill, TRUE, Filler, FILL_BYTES);
-        Begin(&Held[0], TRUE, View + PAGE, PAGE);
+        Pending = Begin(&Fill, TRUE, Filler, FILL_BYTES) && Begin(&Held[0], TRUE, View + PAGE, PAGE);
     }
     else if (Hold == HeldForWriting)
     {
         /* Each part fits into one segment, so that it ends its receive whole */
+        for (i = 0; i < PARTS && Pending; i++)
+            Pending = Begin(&Held[i], FALSE, View + PAGE + i * PART, PART);
+    }
+    if (!Pending)
+    {
+        Drop(&Fill);
         for (i = 0; i < PARTS; i++)
-            Begin(&Held[i], FALSE, View + PAGE + i * PART, PART);
+            Drop(&Held[i]);
+        closesocket(Sender);
+        closesocket(Receiver);
+        return FALSE;
     }
     if (Unmapped)
         Unmap();
     return TRUE;
+}
+
+/* What was checked before this was checked while the transfer had the page */
+static VOID
+CheckHeld(_In_ PCSTR Case, _In_ HOLD Hold)
+{
+    ULONG Count = Hold == NotHeld ? 0 : Hold == HeldForReading ? 1 : PARTS;
+    ULONG i;
+
+    for (i = 0; i < Count; i++)
+        ok(WaitForSingleObject(Held[i].Io.hEvent, 0) == WAIT_TIMEOUT, "%s: transfer %lu ended before the check\n", Case, i);
 }
 
 static VOID
@@ -342,6 +378,7 @@ TestWrite(_In_ const WRITE_CASE *Case)
         CheckPage(Case->Name, "during the transfer", Case->Offset, Case->Length, 'B');
         if (Case->Offset)
             CheckPage(Case->Name, "in front, during the transfer", 0, Case->Offset, 'A');
+        CheckHeld(Case->Name, Case->Hold);
         EndHold(Case->Name, Case->Hold, Case->Offset, Case->Length, Case->Sent);
         if (Case->Offset)
         {
@@ -417,6 +454,7 @@ TestCut(_In_ const CUT_CASE *Case, _In_ HOLD Hold, _In_ BOOL Changed)
     {
         Good = CheckCut(Case, Hold == HeldForWriting ? "receiving" : "sending",
                         Hold == HeldForWriting ? Case->Error : ERROR_SUCCESS);
+        CheckHeld(Case->Name, Hold);
         if (Hold == HeldForWriting && Case->Error != ERROR_SUCCESS)
         {
             EndHold(Case->Name, Hold, 0, PAGE, 0);
