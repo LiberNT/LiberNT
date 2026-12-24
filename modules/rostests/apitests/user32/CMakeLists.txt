@@ -266,6 +266,7 @@ list(APPEND SOURCE
     UncoveredWindow.c
     UnpumpedWindow.c
     UpdateRegion.c
+    UserHandleCount.c
     UserHandleGrantAccess.c
     VirtualKey.c
     WaitForInputIdle.c
