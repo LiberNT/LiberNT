@@ -4623,8 +4623,9 @@ RETURN_CODE WCMD_version(void)
     return errorlevel = return_code;
 }
 
-BOOL WCMD_print_volume_information(const WCHAR *path)
+static BOOL WCMD_print_volume_details(const WCHAR *path, BOOL blank_line)
 {
+    WCHAR *format;
     WCHAR label[MAX_PATH];
     DWORD serial;
 
@@ -4641,8 +4642,23 @@ BOOL WCMD_print_volume_information(const WCHAR *path)
 #ifdef __LIBERNT__
     WCMD_output_asis(L" ");
 #endif
-    WCMD_output(WCMD_LoadMessage(WCMD_VOLUMESERIALNO), HIWORD(serial), LOWORD(serial));
+    format = WCMD_LoadMessage(WCMD_VOLUMESERIALNO);
+    if (!blank_line)
+    {
+        WCHAR *end = format + wcslen(format);
+        while (end > format && (end[-1] == L'\r' || end[-1] == L'\n'))
+            --end;
+        *end = 0;
+    }
+    WCMD_output(format, HIWORD(serial), LOWORD(serial));
+    if (!blank_line)
+        WCMD_output_asis(L"\r\n");
     return TRUE;
+}
+
+BOOL WCMD_print_volume_information(const WCHAR *path)
+{
+    return WCMD_print_volume_details(path, TRUE);
 }
 
 /****************************************************************************
@@ -4698,8 +4714,87 @@ RETURN_CODE WCMD_label(void)
     return errorlevel = NO_ERROR;
 }
 
-RETURN_CODE WCMD_volume(void)
+#ifdef __LIBERNT__
+static DWORD WCMD_volume_drive(const WCHAR *operand)
 {
+    WCHAR root[MAX_PATH];
+    if (!*operand)
+    {
+        DWORD length = GetCurrentDirectoryW(ARRAY_SIZE(root), root);
+        if (!length)
+            return GetLastError();
+        if (length >= ARRAY_SIZE(root) || root[1] != L':')
+            return ERROR_INVALID_DRIVE;
+    }
+    else
+    {
+        if (operand[1] != L':' || operand[2])
+            return ERROR_INVALID_DRIVE;
+        root[0] = operand[0];
+        root[1] = L':';
+    }
+    root[0] = towupper(root[0]);
+    if (root[0] < L'A' || root[0] > L'Z')
+        return ERROR_INVALID_DRIVE;
+    root[2] = L'\\';
+    root[3] = 0;
+    return WCMD_print_volume_details(root, FALSE) ? NO_ERROR : GetLastError();
+}
+#endif
+
+RETURN_CODE WCMD_volume(WCHAR *args)
+{
+#ifdef __LIBERNT__
+    int count, index;
+    BOOL syntax = FALSE;
+    RETURN_CODE result = NO_ERROR;
+
+    for (count = 0; ; ++count)
+    {
+        WCHAR *start;
+        const WCHAR *arg = WCMD_parameter(args, count, &start, TRUE, FALSE);
+        BOOL quoted = FALSE;
+        if (!start)
+            break;
+        if (arg[0] == L'"' && arg[1] == L'/')
+            syntax = TRUE;
+        for (; *arg; ++arg)
+        {
+            if (*arg == L'"')
+                quoted = !quoted;
+            else if (!quoted && *arg == L'/')
+            {
+                if (arg[1] == L'?')
+                {
+                    WCMD_output(WCMD_LoadMessage(WCMD_VOL));
+                    errorlevel = NO_ERROR;
+                    return ERROR_INVALID_FUNCTION;
+                }
+                syntax = TRUE;
+            }
+        }
+    }
+    if (syntax)
+    {
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+
+    for (index = 0; index < max(1, count); ++index)
+    {
+        const WCHAR *operand = WCMD_parameter(args, index, NULL, FALSE, FALSE);
+        DWORD error = WCMD_volume_drive(operand);
+        if (error == NO_ERROR)
+            continue;
+        WCMD_output_asis(L"\r\n");
+        WCMD_print_system_message(error);
+        if (count > 1)
+            WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_VOLPROCESSING), operand);
+        result = ERROR_INVALID_FUNCTION;
+    }
+    return errorlevel = result;
+#else
+    UNREFERENCED_PARAMETER(args);
     WCHAR curdir[MAX_PATH];
     RETURN_CODE return_code = NO_ERROR;
 
@@ -4724,6 +4819,7 @@ RETURN_CODE WCMD_volume(void)
         WCMD_print_error();
     }
     return errorlevel = return_code;
+#endif
 }
 
 /**************************************************************************

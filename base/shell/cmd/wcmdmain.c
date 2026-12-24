@@ -2632,7 +2632,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     WCMD_parse(parms_start, quals, param1, param2);
     TRACE("param1: %s, param2: %s\n", wine_dbgstr_w(param1), wine_dbgstr_w(param2));
 
-    if (cmd_index <= WCMD_EXIT && (parms_start[0] == '/') && (parms_start[1] == '?'))
+    if (cmd_index <= WCMD_EXIT &&
+#ifdef __LIBERNT__
+        cmd_index != WCMD_VOL &&
+#endif
+        (parms_start[0] == '/') && (parms_start[1] == '?'))
     {
         /* this is a help request for a builtin program */
         cmd_index = WCMD_HELP;
@@ -2747,7 +2751,7 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_verify();
         break;
     case WCMD_VOL:
-        return_code = WCMD_volume();
+        return_code = WCMD_volume(parms_start);
         break;
     case WCMD_PUSHD:
         return_code = WCMD_pushd(parms_start);
