@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Windows-11-pinned coverage for the internal _except1 helper
- * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
