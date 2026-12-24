@@ -537,7 +537,10 @@ NextCharacter(PFC_FILE File, PWCHAR Character)
     if (File->Unicode)
     {
         if (!NextByte(File, &High))
-            return FALSE;
+        {
+            *Character = UNICODE_NULL;
+            return !File->Failed;
+        }
         *Character = (WCHAR)(Low | (High << 8));
         return TRUE;
     }
