@@ -1672,6 +1672,18 @@ START_TEST(fc_text_boundaries)
         PAIR("/U", L"\xfeff\xfeff" L"a", L"\xfeff" L"a", 1, NULL),
         PAIR("/U", L"\r\n\xfeff" L"a", L"\r\na", 1, NULL),
         PAIR("/L", "\xef\xbb\xbf" "a", "a", 1, NULL),
+        PAIR("/U /W", L"\x00a0" L"a\x2003\r\n", L"a\r\n", 0, SAME),
+        PAIR("/U /W", L"\x202f" L"a\x3000\n", L"a\n", 0, SAME),
+        PAIR("/U /W", L"\x180e" L"a\x2028\n", L"a\n", 0, SAME),
+        PAIR("/U /W", L"\x0085" L"a\n", L"a\n", 1, NULL),
+        PAIR("/U /W", L"a\x200b" L"b\n", L"ab\n", 1, NULL),
+        PAIR("/U /W /T", L"a\x2003\x2003" L"b\n", L"a\x2003" L"b\n", 0, SAME),
+        PAIR("/U /W /T", L"a \x00a0 b\n", L"a b\n", 0, SAME),
+        PAIR("/U /W /T", L"a \x00a0" L"b\n", L"a b\n", 1, NULL),
+        PAIR("/W", "\v a\f\n", "a\n", 0, SAME),
+        PAIR("/W", "a \v b\n", "a b\n", 0, SAME),
+        PAIR("/W /T", "a \tb\n", "a b\n", 1,
+             HEADER "***** A.TXT\r\na \tb\r\n***** B.TXT\r\na b\r\n*****\r\n\r\n"),
     };
 #undef PAIR
 #undef SAME

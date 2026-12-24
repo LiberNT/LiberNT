@@ -616,25 +616,39 @@ Duplicate(PCWSTR Text, size_t Length)
     return Copy;
 }
 
-/* Each run of blanks is kept as its last blank, and blanks at the start and the end are dropped. */
-static PWSTR
-Compress(PCWSTR Text)
+static BOOL
+IsTextSpace(WCHAR Character)
 {
-    PWSTR Key = malloc((wcslen(Text) + 1) * sizeof(WCHAR));
-    size_t Used = 0;
+    WORD Type;
 
-    if (!Key)
-        return NULL;
-    while (IsBlank(*Text))
-        ++Text;
+    if (Character < 0x80)
+        return Character == L' ' || (Character >= L'\t' && Character <= L'\r');
+    if (Character == 0x180E)
+        return TRUE;
+    return Character != 0x0085 &&
+           GetStringTypeW(CT_CTYPE1, &Character, 1, &Type) && (Type & C1_SPACE);
+}
+
+static size_t
+Compress(PCWSTR Text, PWSTR Key)
+{
+    size_t Used = 0;
+    WCHAR Space = UNICODE_NULL;
+
     for (; *Text; ++Text)
     {
-        if (IsBlank(*Text) && (IsBlank(Text[1]) || !Text[1]))
+        if (IsTextSpace(*Text))
+        {
+            Space = *Text;
             continue;
+        }
+        if (Used && Space)
+            Key[Used++] = Space;
         Key[Used++] = *Text;
+        Space = UNICODE_NULL;
     }
     Key[Used] = UNICODE_NULL;
-    return Key;
+    return Used;
 }
 
 static VOID
@@ -652,6 +666,7 @@ static PFC_LINE
 ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
 {
     PFC_LINE Line;
+    WCHAR Key[FC_LINE_LIMIT + 1];
     size_t Length;
 
     if (!ReadPiece(Options, File, &Length))
@@ -666,7 +681,11 @@ ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
     Line->Text = Duplicate(Raw, Length);
     Line->Key = Line->Text;
     if (Line->Text && (Options->Seen & FC_SEEN_W))
-        Line->Key = Compress(Line->Text);
+    {
+        size_t KeyLength = Compress(Line->Text, Key);
+
+        Line->Key = Duplicate(Key, KeyLength);
+    }
     else if (Line->Text && (Options->Seen & FC_SEEN_C))
         Line->Key = Duplicate(Line->Text, wcslen(Line->Text));
     if (!Line->Text || !Line->Key)
