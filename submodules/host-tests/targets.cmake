@@ -58,6 +58,10 @@ if(TARGET umpnpmgr_rpc_headers)
     add_dependencies(host_tests_build umpnpmgr_rpc_headers)
 endif()
 
+if(TARGET eventlog_eventlogrpc_s_header)
+    add_dependencies(host_tests_build eventlog_eventlogrpc_s_header)
+endif()
+
 add_custom_target(host_tests
     COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${HOST_TEST_BUILD_DIR}
             --output-on-failure --parallel ${HOST_TEST_JOBS}
