@@ -12,6 +12,7 @@ list(APPEND SOURCE
     ArrangeLayout.c
     DisplayArrangement.c
     EaseOfAccessLink.c
+    PageScroll.c
     RemoteDesktopPage.c
     SettingsBroadcast.c
     SettingsChoiceCommit.c

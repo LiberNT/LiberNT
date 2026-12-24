@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "networkview.h"
 #include "arrangectl.h"
+#include "scrollpage.h"
 #include "refreshgate.h"
 #include "shadow.h"
 #include <winsock2.h>
@@ -2090,13 +2091,10 @@ private:
             return;
         }
         if (abs(distance) <= m_Theme.Scale(2))
-            m_Scroll = m_ScrollTarget;
+            ScrollTo(m_ScrollTarget);
         else
-            m_Scroll += distance / 3 ? distance / 3 : (distance > 0 ? 1 : -1);
-        ClampScroll();
+            ScrollTo(m_Scroll + (distance / 3 ? distance / 3 : (distance > 0 ? 1 : -1)));
         m_ScrollShown = m_Scroll;
-        InvalidateView();
-        UpdateWindow(m_hwnd);
         if (m_Scroll == m_ScrollTarget)
         {
             KillTimer(m_hwnd, TIMER_SCROLL);
@@ -2104,7 +2102,39 @@ private:
         }
     }
 
+    void ScrollTo(int position)
+    {
+        RECT page = ViewRect();
+        int before = m_Scroll;
+        std::vector<SCROLL_CHILD> children;
+
+        m_Scroll = position;
+        UpdateScrollBar();
+        if (m_Scroll == before)
+            return;
+        if (!m_Controls.empty() && !GalleryControlsMatch())
+        {
+            CreateControls();
+            InvalidateView();
+            UpdateWindow(m_hwnd);
+            return;
+        }
+        page.right -= GetSystemMetricsForDpi(SM_CXVSCROLL, m_Theme.Dpi());
+        for (const RowControl &control : m_Controls)
+            children.push_back({ control.Window, ScreenBox(ControlRect(control)) });
+        SettingsScrollPage(m_hwnd, &page, m_Scroll - before, children.data(), (UINT)children.size());
+    }
+
     void ClampScroll()
+    {
+        UpdateScrollBar();
+        if (m_Controls.empty() || GalleryControlsMatch())
+            PositionControls();
+        else
+            CreateControls();
+    }
+
+    void UpdateScrollBar()
     {
         RECT client;
         int view;
@@ -2126,10 +2156,6 @@ private:
                          SWP_NOZORDER | SWP_NOACTIVATE |
                          (m_ContentHeight - HeaderBottom() > view ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
         }
-        if (m_Controls.empty() || GalleryControlsMatch())
-            PositionControls();
-        else
-            CreateControls();
     }
 
     bool GalleryControlsMatch() const
@@ -4906,40 +4932,38 @@ private:
     {
         SCROLLINFO info = { sizeof(info), SIF_ALL };
         RECT client;
-        int line = m_Theme.Scale(48);
+        int line = m_Theme.Scale(48), position = m_Scroll;
 
         GetScrollInfo(m_ScrollBar, SB_CTL, &info);
         GetClientRect(m_hwnd, &client);
         switch (code)
         {
             case SB_LINEUP:
-                m_Scroll -= line;
+                position -= line;
                 break;
             case SB_LINEDOWN:
-                m_Scroll += line;
+                position += line;
                 break;
             case SB_PAGEUP:
-                m_Scroll -= (int)info.nPage;
+                position -= (int)info.nPage;
                 break;
             case SB_PAGEDOWN:
-                m_Scroll += (int)info.nPage;
+                position += (int)info.nPage;
                 break;
             case SB_THUMBTRACK:
             case SB_THUMBPOSITION:
-                m_Scroll = info.nTrackPos;
+                position = info.nTrackPos;
                 break;
             case SB_TOP:
-                m_Scroll = 0;
+                position = 0;
                 break;
             case SB_BOTTOM:
-                m_Scroll = m_ContentHeight;
+                position = m_ContentHeight;
                 break;
             default:
                 return;
         }
-        ClampScroll();
-        InvalidateView();
-        UpdateWindow(m_hwnd);
+        ScrollTo(position);
     }
 
     void OnSlider(int index, UINT code)
@@ -5067,7 +5091,7 @@ private:
     BOOL OnKey(UINT key)
     {
         RECT client;
-        int page;
+        int page, position = m_Scroll;
 
         GetClientRect(m_hwnd, &client);
         page = max(m_Theme.Scale(64), (int)client.bottom - HeaderBottom() - m_Theme.Scale(48));
@@ -5088,29 +5112,27 @@ private:
                 }
                 return FALSE;
             case VK_UP:
-                m_Scroll -= m_Theme.Scale(48);
+                position -= m_Theme.Scale(48);
                 break;
             case VK_DOWN:
-                m_Scroll += m_Theme.Scale(48);
+                position += m_Theme.Scale(48);
                 break;
             case VK_PRIOR:
-                m_Scroll -= page;
+                position -= page;
                 break;
             case VK_NEXT:
-                m_Scroll += page;
+                position += page;
                 break;
             case VK_HOME:
-                m_Scroll = 0;
+                position = 0;
                 break;
             case VK_END:
-                m_Scroll = m_ContentHeight;
+                position = m_ContentHeight;
                 break;
             default:
                 return FALSE;
         }
-        ClampScroll();
-        InvalidateView();
-        UpdateWindow(m_hwnd);
+        ScrollTo(position);
         return TRUE;
     }
 
