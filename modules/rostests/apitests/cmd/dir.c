@@ -9,6 +9,8 @@
 #include <strsafe.h>
 #include <stdio.h>
 
+static DWORD LastExit;
+
 static char *
 RunCmd(PCWSTR Cmd, PCWSTR Arguments, BOOL Stderr)
 {
@@ -21,6 +23,7 @@ RunCmd(PCWSTR Cmd, PCWSTR Arguments, BOOL Stderr)
     DWORD Total = 0, Got;
 
     Output[0] = 0;
+    LastExit = 0;
     if (!CreatePipe(&Read, &Write, &Inherit, 0))
         return Output;
     SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0);
@@ -37,6 +40,7 @@ RunCmd(PCWSTR Cmd, PCWSTR Arguments, BOOL Stderr)
         while (Total < sizeof(Output) - 1 && ReadFile(Read, Output + Total, sizeof(Output) - 1 - Total, &Got, NULL) && Got)
             Total += Got;
         WaitForSingleObject(Process.hProcess, 10000);
+        GetExitCodeProcess(Process.hProcess, &LastExit);
         CloseHandle(Process.hProcess);
         CloseHandle(Process.hThread);
     }
@@ -236,6 +240,54 @@ TestLargeTotals(PCWSTR Cmd)
         skip("No volume takes a 200 GB sparse file\n");
 }
 
+static void
+TestMissingVolume(PCWSTR Cmd, PCWSTR WorkingDir)
+{
+    WCHAR Root[] = L"Z:\\", Arguments[MAX_PATH + 32];
+    char Expected[1024], DirA[MAX_PATH], *Output;
+    DWORD Error = 0, Length = 0;
+    BOOL Found = FALSE;
+
+    for (Root[0] = L'Z'; Root[0] >= L'L'; Root[0]--)
+    {
+        if (GetDriveTypeW(Root) != DRIVE_NO_ROOT_DIR)
+            continue;
+        if (GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, NULL, 0))
+            continue;
+        Error = GetLastError();
+        Found = TRUE;
+        break;
+    }
+    if (!Found)
+    {
+        skip("No drive letter without a mounted volume\n");
+        return;
+    }
+
+    /* Windows 11 measures on this host: dir on such a letter writes nothing
+     * on stdout, returns 1, and its stderr is the system message of the error
+     * a volume query reports, in the OEM encoding the console uses. Compute
+     * the message at runtime so the check holds in any locale. */
+    Length = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM, NULL, Error, 0,
+                            Expected, ARRAYSIZE(Expected) - 1, NULL);
+    ok(Length > 0, "FormatMessageA for error %lu returned %lu\n", Error, Length);
+    Expected[Length] = 0;
+    CharToOemBuffA(Expected, Expected, Length);
+
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir %c:", Root[0]);
+    Output = RunCmd(Cmd, Arguments, FALSE);
+    ok(Output[0] == 0, "dir on the missing volume %lc wrote on stdout: \"%s\"\n", Root[0], Output);
+    ok(LastExit == 1, "dir on the missing volume %lc returned %lu, expected 1\n", Root[0], LastExit);
+    Output = RunCmd(Cmd, Arguments, TRUE);
+    ok(!strcmp(Output, Expected), "stderr mismatch: expected \"%s\", got \"%s\"\n", Expected, Output);
+
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir \"%s\"", WorkingDir);
+    Output = RunCmd(Cmd, Arguments, FALSE);
+    CharToOemBuffW(WorkingDir, DirA, lstrlenW(WorkingDir) + 1);
+    ok(strstr(Output, DirA) != NULL, "dir on a live volume did not list '%s':\n%s\n", DirA, Output);
+    ok(LastExit == 0, "dir on a live volume returned %lu, expected 0\n", LastExit);
+}
+
 START_TEST(dir)
 {
     WCHAR Cmd[MAX_PATH], Dir[MAX_PATH], Arguments[MAX_PATH + 32];
@@ -272,6 +324,7 @@ START_TEST(dir)
     ok(FindLine(Output, Expected) != NULL, "no match, stdout has no \"%s\" line:\n%s\n", Expected, Output);
     ok(strstr(Output, "File(s)") == NULL, "no match, stdout has totals:\n%s\n", Output);
 
+    TestMissingVolume(Cmd, Dir);
     TestRecursiveTotals(Cmd, Dir);
     TestLargeTotals(Cmd);
 
