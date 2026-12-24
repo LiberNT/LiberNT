@@ -294,6 +294,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_WINDOW_FRAME_ALPHA 0x01000000u
 #define DWM_WINDOW_DX_SCANOUT  0x02000000u /* see DWM_DX_PUBLISH_SCANOUT */
 #define DWM_WINDOW_DX_RETAINED 0x04000000u /* see DWM_DX_PUBLISH_RETAINED */
+#define DWM_WINDOW_DX_CLIPPED 0x00080000u /* the frame is shown only inside DxShownCount rectangles */
 #define DWM_WINDOW_DX_PREMULTIPLIED_ALPHA 0x08000000u
 #define DWM_WINDOW_PREMULTIPLIED_ALPHA 0x10000000u
 #define DWM_WINDOW_DARK      0x20000000u
@@ -575,6 +576,8 @@ typedef struct _DWM_WIN
     ULONGLONG IconHandle;
     ULONG ShapeRectBase;  /* index in the frame's RECTL shape array, window coordinates */
     ULONG ShapeRectCount;
+    ULONG DxShownBase;    /* index in the frame's RECTL shape array, window coordinates */
+    ULONG DxShownCount;
     ULONG BackdropGlass;  /* DWM_BACKDROP_GLASS, or 0 for the system material */
     ULONG ProgressiveBlur; /* DWM_BACKGROUND_EFFECT_PROGRESSIVE with DWM_BLUR_PROGRESSIVE */
     ULONG BaseClientWidth; /* logical client pixels in backing when DPI-virtualized, or 0 */
