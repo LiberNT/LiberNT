@@ -2762,7 +2762,9 @@ IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _Out_ PS
         DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
         UserEnterExclusive();
     }
-    if (!Read.Ready || IntWindowFromDCEx(Source, 0) != Owner)
+    Wnd = IntCompositionTopLevel(UserGetWindowObject(Owner));
+    if (!Read.Ready || IntWindowFromDCEx(Source, 0) != Owner || !Wnd ||
+        IntGetWindowDisplayAffinity(Wnd) != WDA_NONE)
     {
         SURFACE_ShareUnlockSurface(Read.Image);
         GDIOBJ_vDereferenceObject(&(*Backing)->BaseObject);
