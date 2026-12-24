@@ -76,6 +76,8 @@ TestInterfaces(
             Result = ConvertInterfaceLuidToNameW(&If.InterfaceLuid, ShownName, ARRAYSIZE(ShownName));
             ok(Result == NO_ERROR, "ConvertInterfaceLuidToNameW for interface %lu returned %lu\n", Row->InterfaceIndex,
                Result);
+            if (Result != NO_ERROR)
+                continue;
         }
         Length = WideCharToMultiByte(CP_UTF8, 0, ShownName, -1, AliasUtf8, sizeof(AliasUtf8), NULL, NULL);
         ok(Length > 0, "Converting the alias of interface %lu failed, error %lu\n", Row->InterfaceIndex, GetLastError());
@@ -106,6 +108,7 @@ TestError(
     WCHAR Text[256];
     CHAR Message[ARRAYSIZE(Text) * 3];
     DWORD Result;
+    int Length;
 
     Result = RunNetsh(Arguments, "", Output, sizeof(Output));
     ok(Result == 1, "netsh %ls returned %lu: '%s'\n", Arguments, Result, Output);
@@ -114,7 +117,10 @@ TestError(
     ok(Result != 0, "No message for error %lu\n", Error);
     if (Result == 0)
         return;
-    WideCharToMultiByte(CP_UTF8, 0, Text, -1, Message, sizeof(Message), NULL, NULL);
+    Length = WideCharToMultiByte(CP_UTF8, 0, Text, -1, Message, sizeof(Message), NULL, NULL);
+    ok(Length > 0, "Converting the message for error %lu failed, error %lu\n", Error, GetLastError());
+    if (Length <= 0)
+        return;
     ok(strstr(Output, Message) != NULL, "netsh %ls printed '%s', not '%s'\n", Arguments, Output, Message);
 }
 
@@ -259,19 +265,23 @@ static
 VOID
 RestoreName(
     _In_ PMIB_IF_ROW2 Original,
+    _In_ PCWSTR TemporaryName,
     _In_ PCWSTR Path,
     _In_ PCWSTR SavedName)
 {
-    MIB_IF_ROW2 Current = *Original;
+    MIB_IF_ROW2 Current;
     WCHAR Name[IF_MAX_STRING_SIZE + 1] = L"";
     DWORD Result, Size = sizeof(Name);
 
-    if (!HasAlias(Original->InterfaceIndex, Original->Alias))
+    Result = ReadAlias(Original->InterfaceIndex, &Current);
+    ok(Result == NO_ERROR, "GetIfEntry2 for interface %lu returned %lu\n", Original->InterfaceIndex, Result);
+    if (Result != NO_ERROR)
     {
-        ReadAlias(Original->InterfaceIndex, &Current);
-        Current.InterfaceIndex = Original->InterfaceIndex;
-        Rename(&Current, Path, Original->Alias);
+        Current = *Original;
+        wcscpy(Current.Alias, TemporaryName);
     }
+    if (wcscmp(Current.Alias, Original->Alias))
+        Rename(&Current, Path, Original->Alias);
     Result = RegGetValueW(HKEY_LOCAL_MACHINE, Path, L"Name", RRF_RT_REG_SZ, NULL, Name, &Size);
     if (Result != ERROR_SUCCESS || wcscmp(Name, SavedName))
     {
@@ -349,7 +359,7 @@ TestLongName(
                    Original.InterfaceIndex);
         TestInterfaces(Command, AF_INET, Original.InterfaceIndex);
     }
-    RestoreName(&Original, Path, SavedName);
+    RestoreName(&Original, Name, Path, SavedName);
 }
 
 START_TEST(ipv4)
