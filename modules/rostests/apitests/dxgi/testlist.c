@@ -43,6 +43,7 @@ extern void func_adapter_outputs(void);
 extern void func_detached_output(void);
 extern void func_duplicated_outputs(void);
 extern void func_render_only(void);
+extern void func_control_over_frame(void);
 extern void func_counters(void);
 extern void func_query_order(void);
 extern void func_composition(void);
@@ -117,6 +118,7 @@ const struct test winetest_testlist[] =
     { "detached_output", func_detached_output },
     { "duplicated_outputs", func_duplicated_outputs },
     { "render_only", func_render_only },
+    { "control_over_frame", func_control_over_frame },
     { "counters", func_counters },
     { "query_order", func_query_order },
     { "composition", func_composition },
