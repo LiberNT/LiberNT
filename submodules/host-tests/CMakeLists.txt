@@ -52,6 +52,7 @@ option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
 option(HOST_TEST_CYW43455 "Build native CYW43455 Wi-Fi miniport tests" ON)
 option(HOST_TEST_APPLAUNCH "Build native application disk launcher tests" ON)
 option(HOST_TEST_NWIFI "Build native Wi-Fi filter tests" ON)
+option(HOST_TEST_MRVLWIFI "Build native Marvell Wi-Fi miniport tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSADO15 "Build native ADO tests" ON)
 option(HOST_TEST_MSCOREE "Build native .NET runtime shim tests" ON)
@@ -234,6 +235,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_NWIFI)
     add_subdirectory(nwifi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MRVLWIFI)
+    add_subdirectory(mrvlwifi)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BUILDSYS)
