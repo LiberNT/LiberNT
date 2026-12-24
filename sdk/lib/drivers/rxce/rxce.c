@@ -5903,7 +5903,7 @@ RxOrphanSrvOpens(
         /* Of course, don't forget about NULL-entry */
         if (FcbTable->TableEntryForNull != NULL)
         {
-            Fcb = CONTAINING_RECORD(FcbTable->TableEntryForNull, FCB, FcbTableEntry.HashLinks);
+            Fcb = CONTAINING_RECORD(FcbTable->TableEntryForNull, FCB, FcbTableEntry);
             ASSERT(NodeTypeIsFcb(Fcb));
             RxOrphanSrvOpensForThisFcb(Fcb, ThisVNetRoot, FALSE);
         }
