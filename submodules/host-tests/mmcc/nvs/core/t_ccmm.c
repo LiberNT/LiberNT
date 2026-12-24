@@ -1792,6 +1792,26 @@ Cc3CopyPage(CC3_TEST_FILE *Test, ULONG64 Offset, UCHAR Fill, BOOLEAN ToCache)
     CHECK(NT_SUCCESS(CcCopyRange(&Test->NtMap->Map, Offset, PAGE_SIZE, ToCache, CcmmMove, &Move, NULL)));
 }
 
+/* Windows 11 clears the page behind the new end where it is, so a transfer that holds the page sees it */
+static
+void
+Cc3CutInsidePage(ULONG64 Size, ULONG Kept)
+{
+    CC3_TEST_FILE Test;
+    UCHAR Pages[3 * PAGE_SIZE] = { 0 };
+    ULONG Wrong = 0, i;
+
+    Cc3TestFileCreate(&Test, 3 * PAGE_SIZE);
+    for (i = 0; i < 3; i++)
+        Cc3CopyPage(&Test, i * PAGE_SIZE, 'A', TRUE);
+    Cc3SetFileSizes(&Test, Size);
+    MiSegmentCopyResident(Test.File.Segment, Pages, sizeof(Pages));
+    for (i = 0; i < (Kept + PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE; i++)
+        Wrong += Pages[i] != (i < Kept ? 'A' : 0);
+    CHECK(Wrong == 0);
+    Cc3TestFileDestroy(&Test);
+}
+
 static
 void
 Cc3ExpectBackingPage(CC3_TEST_FILE *Test, ULONG64 Offset, UCHAR Fill)
@@ -2558,6 +2578,10 @@ TestCcOnMm(void)
     CcmmCopyReadsSpannedPages();
     CcmmCopyReadsTailCluster();
     CcmmTruncation();
+    Cc3CutInsidePage(PAGE_SIZE + 100, PAGE_SIZE + 100);
+    Cc3CutInsidePage(1, 1);
+    Cc3CutInsidePage(3 * PAGE_SIZE - 1, 3 * PAGE_SIZE - 1);
+    Cc3CutInsidePage(2 * PAGE_SIZE, 2 * PAGE_SIZE);
     CcmmNtCloseReclaim(FALSE);
     CcmmNtCloseReclaim(TRUE);
     CcmmPurgeWithoutCache();
