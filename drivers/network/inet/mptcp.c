@@ -1,0 +1,529 @@
+/*
+ * PROJECT:     LiberNT TCP/IP protocol driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     RFC 8684 capability negotiation, join authentication and data mappings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "mptcp.h"
+#include <string.h>
+
+#define MP_KIND 30
+#define MP_VERSION 1
+#define MP_CHECKSUM 0x80
+#define MP_EXTENDED 0x40
+#define MP_NO_JOIN 0x20
+#define MP_SHA256 1
+#define MP_JOIN 0x10
+#define MP_DSS 0x20
+#define MP_ACK 1
+#define MP_ACK64 2
+#define MP_MAP 4
+#define MP_DSN64 8
+#define MP_FIN 16
+
+static void
+WriteNumber(uint8_t *Bytes, uint64_t Number, unsigned Size)
+{
+    while (Size)
+    {
+        Bytes[--Size] = (uint8_t)Number;
+        Number >>= 8;
+    }
+}
+
+static uint64_t
+ReadNumber(const uint8_t *Bytes, unsigned Size)
+{
+    uint64_t Value = 0;
+
+    while (Size--)
+        Value = (Value << 8) | *Bytes++;
+    return Value;
+}
+
+static int
+Equal(const uint8_t *First, const uint8_t *Second, unsigned Size)
+{
+    volatile uint8_t Difference = 0;
+
+    while (Size--)
+        Difference |= *First++ ^ *Second++;
+    return Difference == 0;
+}
+
+static int
+Decode(const MP_OPTION *Option, uint8_t Size, uint8_t Type)
+{
+    return Option && Size >= 4 && Size <= sizeof(Option->Bytes) && Option->Size == Size &&
+           Option->Bytes[0] == MP_KIND && Option->Bytes[1] == Size && (Option->Bytes[2] & 0xf0) == Type;
+}
+
+static void
+Encode(MP_OPTION *Option, uint8_t Size, uint8_t Type, uint8_t Flags)
+{
+    Option->Size = Size;
+    Option->Bytes[0] = MP_KIND;
+    Option->Bytes[1] = Size;
+    Option->Bytes[2] = Type;
+    Option->Bytes[3] = Flags;
+}
+
+static int
+Identify(MP_PEER *Peer)
+{
+    uint8_t Hash[32];
+
+    if (!MpDigest(NULL, 0, Peer->Key, sizeof(Peer->Key), Hash))
+        return 0;
+    memcpy(Peer->Token, Hash, 4);
+    Peer->Initial = ReadNumber(Hash + 24, 8);
+    MpClear(Hash, sizeof(Hash));
+    return 1;
+}
+
+static int
+Fallback(MP_CONNECTION *Connection)
+{
+    MpClear(Connection, sizeof(*Connection));
+    Connection->State = MpFallback;
+    return 0;
+}
+
+static int
+Capable(const MP_OPTION *Option, uint8_t Size)
+{
+    return Decode(Option, Size, 0) && Option->Bytes[2] == MP_VERSION &&
+           (Option->Bytes[3] & (MP_EXTENDED | MP_SHA256)) == MP_SHA256;
+}
+
+int
+MpOpen(MP_CONNECTION *Connection, const MP_OPTION *Syn, MP_OPTION *Output)
+{
+    Output->Size = 0;
+    if (Connection->State != MpClosed)
+        return 0;
+    if ((Syn && !Capable(Syn, 4)) || !MpRandom(Connection->Local.Key, 8) || !Identify(&Connection->Local))
+        return Fallback(Connection);
+    Connection->SendNext = Connection->SendUna = Connection->Local.Initial + 1;
+    Encode(Output, Syn ? 12 : 4, MP_VERSION, MP_SHA256 | MP_CHECKSUM);
+    if (Syn)
+    {
+        Connection->RemoteNoJoin = Syn->Bytes[3] & MP_NO_JOIN;
+        memcpy(Output->Bytes + 4, Connection->Local.Key, 8);
+    }
+    Connection->State = Syn ? MpSynReceived : MpSynSent;
+    return 1;
+}
+
+int
+MpConfirm(MP_CONNECTION *Connection, const MP_OPTION *Input, MP_OPTION *Output)
+{
+    int Active = Connection->State == MpSynSent;
+
+    Output->Size = 0;
+    if (!Active && Connection->State != MpSynReceived)
+        return 0;
+    if (!Capable(Input, Active ? 12 : 20) || !(Input->Bytes[3] & MP_CHECKSUM) ||
+        (Input->Bytes[3] & 0x1f) != MP_SHA256 ||
+        (!Active && !Equal(Input->Bytes + 12, Connection->Local.Key, 8)))
+        return Fallback(Connection);
+    memcpy(Connection->Remote.Key, Input->Bytes + 4, 8);
+    if (!Identify(&Connection->Remote))
+        return Fallback(Connection);
+    Connection->ReceiveNext = Connection->Remote.Initial + 1;
+    if (Active)
+    {
+        Connection->RemoteNoJoin = Input->Bytes[3] & MP_NO_JOIN;
+        Encode(Output, 20, MP_VERSION, MP_SHA256 | MP_CHECKSUM);
+        memcpy(Output->Bytes + 4, Connection->Local.Key, 8);
+        memcpy(Output->Bytes + 12, Connection->Remote.Key, 8);
+    }
+    Connection->State = MpEstablished;
+    return 1;
+}
+
+static int
+Proof(const MP_CONNECTION *Connection, const MP_SUBFLOW *Flow, int Local, uint8_t *Result)
+{
+    uint8_t Keys[16], Nonces[8];
+    int Success;
+
+    memcpy(Keys, Local ? Connection->Local.Key : Connection->Remote.Key, 8);
+    memcpy(Keys + 8, Local ? Connection->Remote.Key : Connection->Local.Key, 8);
+    memcpy(Nonces, Local ? Flow->LocalNonce : Flow->RemoteNonce, 4);
+    memcpy(Nonces + 4, Local ? Flow->RemoteNonce : Flow->LocalNonce, 4);
+    Success = MpDigest(Keys, sizeof(Keys), Nonces, sizeof(Nonces), Result);
+    MpClear(Keys, sizeof(Keys));
+    MpClear(Nonces, sizeof(Nonces));
+    return Success;
+}
+
+int
+MpJoin(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const MP_OPTION *Syn, MP_OPTION *Output)
+{
+    uint8_t Hash[32];
+
+    Output->Size = 0;
+    if (Connection->State != MpEstablished || !Connection->Confirmed || Flow->State != MpClosed ||
+        (!Syn && Connection->RemoteNoJoin))
+        return 0;
+    if ((Syn && (!Decode(Syn, 12, MP_JOIN) || !Equal(Syn->Bytes + 4, Connection->Local.Token, 4))) ||
+        !MpRandom(Flow->LocalNonce, 4))
+        goto Reject;
+    if (!Syn)
+    {
+        Encode(Output, 12, MP_JOIN | !!Flow->Backup, Flow->LocalId);
+        memcpy(Output->Bytes + 4, Connection->Remote.Token, 4);
+        memcpy(Output->Bytes + 8, Flow->LocalNonce, 4);
+        Flow->State = MpSynSent;
+    }
+    else
+    {
+        Flow->RemoteId = Syn->Bytes[3];
+        memcpy(Flow->RemoteNonce, Syn->Bytes + 8, 4);
+        if (!Proof(Connection, Flow, 1, Hash))
+            goto Reject;
+        Encode(Output, 16, MP_JOIN | !!Flow->Backup, Flow->LocalId);
+        memcpy(Output->Bytes + 4, Hash, 8);
+        MpClear(Hash, sizeof(Hash));
+        memcpy(Output->Bytes + 12, Flow->LocalNonce, 4);
+        Flow->Backup = Syn->Bytes[2] & 1;
+        Flow->State = MpSynReceived;
+    }
+    return 1;
+Reject:
+    Flow->State = MpRejected;
+    return 0;
+}
+
+int
+MpAuthenticate(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const MP_OPTION *Input, MP_OPTION *Output)
+{
+    int Active = Flow->State == MpSynSent;
+    uint8_t Hash[32];
+
+    Output->Size = 0;
+    if (Connection->State != MpEstablished || (!Active && Flow->State != MpSynReceived))
+        return 0;
+    if (!Decode(Input, Active ? 16 : 24, MP_JOIN))
+        goto Reject;
+    if (Active)
+    {
+        Flow->RemoteId = Input->Bytes[3];
+        Flow->Backup = Input->Bytes[2] & 1;
+        memcpy(Flow->RemoteNonce, Input->Bytes + 12, 4);
+    }
+    if (!Proof(Connection, Flow, 0, Hash) || !Equal(Hash, Input->Bytes + 4, Active ? 8 : 20))
+        goto Reject;
+    if (Active)
+    {
+        if (!Proof(Connection, Flow, 1, Hash))
+            goto Reject;
+        Encode(Output, 24, MP_JOIN, 0);
+        memcpy(Output->Bytes + 4, Hash, 20);
+    }
+    MpClear(Hash, sizeof(Hash));
+    Flow->State = Active ? MpPreEstablished : MpEstablished;
+    Flow->SendNext = 1;
+    return 1;
+Reject:
+    MpClear(Hash, sizeof(Hash));
+    Flow->State = MpRejected;
+    return 0;
+}
+
+int
+MpRetryJoin(const MP_CONNECTION *Connection, const MP_SUBFLOW *Flow, MP_OPTION *Output)
+{
+    uint8_t Hash[32];
+    int Success;
+
+    Output->Size = 0;
+    if (Connection->State != MpEstablished || Flow->State != MpPreEstablished)
+        return 0;
+    Success = Proof(Connection, Flow, 1, Hash);
+    if (Success)
+    {
+        Encode(Output, 24, MP_JOIN, 0);
+        memcpy(Output->Bytes + 4, Hash, 20);
+    }
+    MpClear(Hash, sizeof(Hash));
+    return Success;
+}
+
+int
+MpJoinAcknowledged(const MP_CONNECTION *Connection, MP_SUBFLOW *Flow)
+{
+    if (Connection->State != MpEstablished || Flow->State != MpPreEstablished)
+        return 0;
+    Flow->State = MpEstablished;
+    return 1;
+}
+
+MP_SUBFLOW *
+MpSelect(MP_SUBFLOW *Flows, size_t Count, uint32_t Size)
+{
+    MP_SUBFLOW *Best = NULL;
+    uint64_t BestCost = 0;
+    size_t i;
+
+    for (i = 0; i < Count; i++)
+    {
+        MP_SUBFLOW *Flow = &Flows[i];
+        uint64_t Cost;
+
+        if (Flow->State != MpEstablished || Flow->Credit < Size || !Flow->Credit || Flow->InFlight > UINT32_MAX - Size ||
+            (Best && !Best->Backup && Flow->Backup))
+            continue;
+        Cost = ((uint64_t)Flow->InFlight + Size) * (Flow->Rtt ? Flow->Rtt : 1) / Flow->Credit;
+        if (!Best || (Best->Backup && !Flow->Backup) || Cost < BestCost)
+        {
+            Best = Flow;
+            BestCost = Cost;
+        }
+    }
+    return Best;
+}
+
+static uint16_t
+Checksum(const MP_MAPPING *Mapping, const uint8_t *Bytes, uint16_t Size)
+{
+    uint64_t Sequence = Mapping->Sequence;
+    uint32_t Sum = Mapping->Length + (Mapping->Relative >> 16) + (Mapping->Relative & 65535);
+    unsigned i;
+
+    for (i = 0; i < 4; i++, Sequence >>= 16)
+        Sum += Sequence & 65535;
+    while (Size >= 2)
+    {
+        Sum += ((unsigned)Bytes[0] << 8) | Bytes[1];
+        Bytes += 2;
+        Size -= 2;
+    }
+    if (Size)
+        Sum += (unsigned)*Bytes << 8;
+    while (Sum >> 16)
+        Sum = (Sum & 65535) + (Sum >> 16);
+    return (uint16_t)~Sum;
+}
+
+static int
+Transmit(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, uint64_t Sequence, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output)
+{
+    MP_MAPPING Map = {0};
+
+    Output->Size = 0;
+    if (Connection->State != MpEstablished || Flow->State != MpEstablished)
+        return 0;
+    if (!Size && !Fin)
+    {
+        Encode(Output, 12, MP_DSS, MP_ACK | MP_ACK64);
+        WriteNumber(Output->Bytes + 4, Connection->ReceiveNext, 8);
+        return 1;
+    }
+    if ((Fin && Size == UINT16_MAX) || (Size && !Data) ||
+        Flow->Credit < Size || Flow->InFlight > UINT32_MAX - Size)
+        return 0;
+    Map.Sequence = Sequence;
+    Map.Relative = Size ? Flow->SendNext : 0;
+    Map.Length = (uint16_t)(Size + !!Fin);
+    Encode(Output, 28, MP_DSS, MP_ACK | MP_ACK64 | MP_MAP | MP_DSN64 | (Fin ? MP_FIN : 0));
+    WriteNumber(Output->Bytes + 4, Connection->ReceiveNext, 8);
+    WriteNumber(Output->Bytes + 12, Map.Sequence, 8);
+    WriteNumber(Output->Bytes + 20, Map.Relative, 4);
+    WriteNumber(Output->Bytes + 24, Map.Length, 2);
+    WriteNumber(Output->Bytes + 26, Checksum(&Map, Data, Size), 2);
+    Flow->SendNext += Size;
+    Flow->Credit -= Size;
+    Flow->InFlight += Size;
+    return 1;
+}
+
+int
+MpMap(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output)
+{
+    Output->Size = 0;
+    if (Connection->SendFin && (Size || Fin))
+        return 0;
+    if (!Transmit(Connection, Flow, Connection->SendNext, Data, Size, Fin, Output))
+        return 0;
+    Connection->SendNext += Size + !!Fin;
+    if (Fin)
+        Connection->SendFin = 1;
+    return 1;
+}
+
+int
+MpReinject(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, uint64_t Sequence, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output)
+{
+    uint64_t Outstanding = Connection->SendNext - Connection->SendUna;
+    uint64_t Offset = Sequence - Connection->SendUna;
+    uint32_t Length = Size + !!Fin;
+
+    Output->Size = 0;
+    if (!Length || Offset >= Outstanding || Length > Outstanding - Offset)
+        return 0;
+    if (!!Fin != (Connection->SendFin && Length == Outstanding - Offset))
+        return 0;
+    return Transmit(Connection, Flow, Sequence, Data, Size, Fin, Output);
+}
+
+static uint64_t
+Expand(const uint8_t *Bytes, int Wide, uint64_t Reference)
+{
+    uint32_t Delta;
+
+    if (Wide)
+        return ReadNumber(Bytes, 8);
+    Delta = (uint32_t)ReadNumber(Bytes, 4) - (uint32_t)Reference;
+    if (Delta <= INT32_MAX)
+        return Reference + Delta;
+    return Reference - (uint32_t)(0U - Delta);
+}
+
+int
+MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping)
+{
+    MP_MAPPING Map = {0};
+    uint8_t Flags;
+    unsigned AckSize, SequenceSize;
+    const uint8_t *Field;
+
+    if (Connection->State != MpEstablished || !Input || !Decode(Input, Input->Size, MP_DSS))
+        return 0;
+    Flags = Input->Bytes[3];
+    AckSize = Flags & MP_ACK ? (Flags & MP_ACK64 ? 8 : 4) : 0;
+    SequenceSize = Flags & MP_MAP ? (Flags & MP_DSN64 ? 8 : 4) : 0;
+    if ((!AckSize && !SequenceSize) || (!SequenceSize && (Size || (Flags & MP_FIN))) ||
+        Input->Size != 4 + AckSize + (SequenceSize ? SequenceSize + 8 : 0))
+        return 0;
+    Field = Input->Bytes + 4;
+    if (AckSize)
+    {
+        Map.HasAck = 1;
+        Map.Ack = Expand(Field, AckSize == 8, Connection->SendUna);
+        if (Map.Ack - Connection->SendUna <= INT64_MAX &&
+            Map.Ack - Connection->SendUna > Connection->SendNext - Connection->SendUna)
+            return 0;
+        Field += AckSize;
+    }
+    if (SequenceSize)
+    {
+        Map.Sequence = Expand(Field, SequenceSize == 8, Connection->ReceiveNext);
+        Field += SequenceSize;
+        Map.Relative = (uint32_t)ReadNumber(Field, 4);
+        Map.Length = (uint16_t)ReadNumber(Field + 4, 2);
+        Map.Fin = !!(Flags & MP_FIN);
+        if (!Map.Length || Map.Length != Size + Map.Fin || (Size && !Data) ||
+            Checksum(&Map, Data, Size) != ReadNumber(Field + 6, 2))
+            return 0;
+    }
+    if (Map.HasAck && Map.Ack - Connection->SendUna <= INT64_MAX)
+        Connection->SendUna = Map.Ack;
+    Connection->Confirmed = 1;
+    *Mapping = Map;
+    return 1;
+}
+
+int
+MpWindow(MP_WINDOW *Window, uint8_t *Storage, uint32_t Size)
+{
+    uint32_t Capacity = (Size / 9) * 8;
+
+    if (!Storage || !Capacity || Capacity > INT32_MAX)
+        return 0;
+    memset(Window, 0, sizeof(*Window));
+    Window->Capacity = Capacity;
+    Window->Data = Storage;
+    Window->Present = Storage + Capacity;
+    memset(Window->Present, 0, Capacity / 8);
+    return 1;
+}
+
+static uint32_t
+Slot(const MP_WINDOW *Window, uint32_t Offset)
+{
+    uint32_t Index = Window->Head + Offset;
+
+    return Index >= Window->Capacity ? Index - Window->Capacity : Index;
+}
+
+int
+MpReceive(MP_CONNECTION *Connection, MP_WINDOW *Window, const MP_MAPPING *Mapping, const uint8_t *Data, uint16_t Size)
+{
+    uint64_t Base = Connection->ReceiveNext - Window->Ready;
+    uint64_t Offset = Mapping->Sequence - Base;
+    uint32_t End, i, SlotIndex;
+
+    if (Connection->State != MpEstablished || Connection->ReceiveFin || !Window->Capacity ||
+        !Mapping->Length || Mapping->Length != Size + !!Mapping->Fin || (Size && !Data))
+        return 0;
+    if (Offset > INT64_MAX)
+    {
+        uint64_t Skip = Base - Mapping->Sequence;
+
+        if (Skip >= Mapping->Length)
+            return 0;
+        Data += (uint16_t)Skip;
+        Size -= (uint16_t)Skip;
+        Offset = 0;
+    }
+    if (Offset > Window->Capacity || Size > Window->Capacity - Offset)
+        return 0;
+    End = (uint32_t)Offset + Size;
+    if ((Window->Fin && End > Window->Span) || (Mapping->Fin && End < Window->Span))
+        return 0;
+    for (i = 0; i < Size; i++)
+    {
+        uint8_t Mask;
+        SlotIndex = Slot(Window, (uint32_t)Offset + i);
+        Mask = (uint8_t)(1U << (SlotIndex & 7));
+        if (!(Window->Present[SlotIndex / 8] & Mask))
+        {
+            Window->Data[SlotIndex] = Data[i];
+            Window->Present[SlotIndex / 8] |= Mask;
+        }
+    }
+    if (End > Window->Span)
+        Window->Span = End;
+    if (Mapping->Fin)
+        Window->Fin = 1;
+    while (Window->Ready < Window->Span)
+    {
+        SlotIndex = Slot(Window, Window->Ready);
+        if (!(Window->Present[SlotIndex / 8] & (1U << (SlotIndex & 7))))
+            break;
+        Window->Ready++;
+    }
+    Connection->ReceiveFin = Window->Fin && Window->Ready == Window->Span;
+    Connection->ReceiveNext = Base + Window->Ready + Connection->ReceiveFin;
+    return 1;
+}
+
+uint32_t
+MpDrain(MP_WINDOW *Window, uint8_t *Buffer, uint32_t Size)
+{
+    uint32_t First, i;
+
+    if (!Buffer || !Window->Ready || !Size)
+        return 0;
+    if (Size > Window->Ready)
+        Size = Window->Ready;
+    First = Window->Capacity - Window->Head;
+    if (First > Size)
+        First = Size;
+    memcpy(Buffer, Window->Data + Window->Head, First);
+    if (Size > First)
+        memcpy(Buffer + First, Window->Data, Size - First);
+    for (i = 0; i < Size; i++)
+    {
+        uint32_t Index = Slot(Window, i);
+
+        Window->Present[Index / 8] &= (uint8_t)~(1U << (Index & 7));
+    }
+    Window->Head = Slot(Window, Size);
+    Window->Ready -= Size;
+    Window->Span -= Size;
+    return Size;
+}

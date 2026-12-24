@@ -1,0 +1,101 @@
+/*
+ * PROJECT:     LiberNT TCP/IP protocol driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     MPTCP v1 connection, subflow and data sequence state
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#include <stdint.h>
+#include <stddef.h>
+
+typedef enum
+{
+    MpClosed,
+    MpSynSent,
+    MpSynReceived,
+    MpPreEstablished,
+    MpEstablished,
+    MpFallback,
+    MpRejected
+} MP_STATE;
+
+typedef struct
+{
+    uint8_t Bytes[40];
+    uint8_t Size;
+} MP_OPTION;
+
+typedef struct
+{
+    uint8_t Key[8];
+    uint8_t Token[4];
+    uint64_t Initial;
+} MP_PEER;
+
+typedef struct
+{
+    MP_STATE State;
+    MP_PEER Local;
+    MP_PEER Remote;
+    uint64_t SendNext;
+    uint64_t SendUna;
+    uint64_t ReceiveNext;
+    uint8_t Confirmed;
+    uint8_t RemoteNoJoin;
+    uint8_t SendFin;
+    uint8_t ReceiveFin;
+} MP_CONNECTION;
+
+typedef struct
+{
+    MP_STATE State;
+    uint8_t LocalId;
+    uint8_t RemoteId;
+    uint8_t Backup;
+    uint8_t LocalNonce[4];
+    uint8_t RemoteNonce[4];
+    uint32_t SendNext;
+    uint32_t Credit;
+    uint32_t Rtt;
+    uint32_t InFlight;
+} MP_SUBFLOW;
+
+typedef struct
+{
+    uint64_t Sequence;
+    uint64_t Ack;
+    uint32_t Relative;
+    uint16_t Length;
+    uint8_t Fin;
+    uint8_t HasAck;
+} MP_MAPPING;
+
+typedef struct
+{
+    uint8_t *Data;
+    uint8_t *Present;
+    uint32_t Capacity;
+    uint32_t Head;
+    uint32_t Ready;
+    uint32_t Span;
+    uint8_t Fin;
+} MP_WINDOW;
+
+int MpRandom(uint8_t *Buffer, uint32_t Size);
+int MpDigest(const uint8_t *Key, uint32_t KeySize, const uint8_t *Bytes, uint32_t Size, uint8_t *Hash);
+void MpClear(void *Buffer, size_t Size);
+int MpOpen(MP_CONNECTION *Connection, const MP_OPTION *Syn, MP_OPTION *Output);
+int MpConfirm(MP_CONNECTION *Connection, const MP_OPTION *Input, MP_OPTION *Output);
+int MpJoin(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const MP_OPTION *Syn, MP_OPTION *Output);
+int MpAuthenticate(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const MP_OPTION *Input, MP_OPTION *Output);
+int MpRetryJoin(const MP_CONNECTION *Connection, const MP_SUBFLOW *Flow, MP_OPTION *Output);
+int MpJoinAcknowledged(const MP_CONNECTION *Connection, MP_SUBFLOW *Flow);
+MP_SUBFLOW *MpSelect(MP_SUBFLOW *Flows, size_t Count, uint32_t Size);
+int MpMap(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output);
+int MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping);
+int MpReinject(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, uint64_t Sequence, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output);
+int MpWindow(MP_WINDOW *Window, uint8_t *Storage, uint32_t Size);
+int MpReceive(MP_CONNECTION *Connection, MP_WINDOW *Window, const MP_MAPPING *Mapping, const uint8_t *Data, uint16_t Size);
+uint32_t MpDrain(MP_WINDOW *Window, uint8_t *Buffer, uint32_t Size);
