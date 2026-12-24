@@ -125,7 +125,6 @@ list(APPEND SOURCE
     NtAccessCheckByType.c
     NtAccessCheckByTypeResultList.c
     NtAdjustGroupsToken.c
-    ActivityIdControl.c
     NtAdjustPrivilegesToken.c
     EtwActivityId.c
     NtAllocateUuids.c

@@ -64,7 +64,6 @@ typedef enum _ETWTRACECONTROLCODE
     EtwQueryLoggerCode = 3,
     EtwUpdateLoggerCode = 4,
     EtwFlushLoggerCode = 5,
-    EtwActivityIdCreate = 12,
     EtwRegisterGuidsCode = 15,
     EtwEnumTraceGuidListCode = 21,
     EtwGetTraceGuidInfoCode = 22,

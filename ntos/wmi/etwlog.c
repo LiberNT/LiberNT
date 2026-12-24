@@ -2531,35 +2531,6 @@ NtTraceEvent(
     return STATUS_NOT_IMPLEMENTED;
 }
 
-static
-NTSTATUS
-EtwpReturnActivityId(
-    _Out_writes_bytes_(OutBufferLen) PVOID OutBuffer,
-    _In_ ULONG OutBufferLen,
-    _In_ KPROCESSOR_MODE PreviousMode)
-{
-    NTSTATUS Status = STATUS_SUCCESS;
-    GUID ActivityId;
-
-    if (OutBufferLen != sizeof(ActivityId))
-        return STATUS_INVALID_PARAMETER;
-
-    EtwpCreateActivityId(&ActivityId);
-    _SEH2_TRY
-    {
-        if (PreviousMode != KernelMode)
-            ProbeForWrite(OutBuffer, sizeof(ActivityId), sizeof(UCHAR));
-        RtlCopyMemory(OutBuffer, &ActivityId, sizeof(ActivityId));
-    }
-    _SEH2_EXCEPT(ExSystemExceptionFilter())
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-
-    return Status;
-}
-
 NTSTATUS
 NTAPI
 NtTraceControl(
@@ -2578,8 +2549,6 @@ NtTraceControl(
 
     PAGED_CODE();
 
-    if (FunctionCode == EtwActivityIdCreate)
-        return EtwpReturnActivityId(OutBuffer, OutBufferLen, PreviousMode);
     if (FunctionCode == EtwRegisterGuidsCode)
         return EtwpRegisterGuid(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
     if (FunctionCode == EtwEnumTraceGuidListCode)

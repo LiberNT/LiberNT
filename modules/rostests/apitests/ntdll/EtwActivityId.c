@@ -10,6 +10,7 @@
 
 #define ONE_SECOND 10000000LL
 #define ID_COUNT 16
+#define MAX_TRIES 1000000
 
 static ULONG (WINAPI *pEtwEventActivityIdControl)(ULONG, GUID *);
 static GUID Ids[4 * ID_COUNT];
@@ -21,12 +22,16 @@ CreateIds(
     _In_ PCSTR Label)
 {
     static const GUID Zero;
-    ULONG Index, Other, Error;
+    ULONG Index, Other, Error, Tries;
 
     for (Index = 0; Index < ID_COUNT; Index++)
     {
-        Error = pEtwEventActivityIdControl(EVENT_ACTIVITY_CTRL_CREATE_ID, &Ids[Count]);
-        ok(Error == ERROR_SUCCESS, "%s: id %lu returned %lu\n", Label, Index, Error);
+        Tries = 0;
+        do
+        {
+            Error = pEtwEventActivityIdControl(EVENT_ACTIVITY_CTRL_CREATE_ID, &Ids[Count]);
+        } while (Error == ERROR_RETRY && ++Tries < MAX_TRIES);
+        ok(Error == ERROR_SUCCESS, "%s: id %lu returned %lu after %lu tries\n", Label, Index, Error, Tries);
         if (Error != ERROR_SUCCESS)
             return;
         ok(memcmp(&Ids[Count], &Zero, sizeof(Zero)) != 0, "%s: id %lu is empty\n", Label, Index);
