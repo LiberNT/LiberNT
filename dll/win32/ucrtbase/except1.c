@@ -18,10 +18,18 @@ void __ucrt_except1_write_control(unsigned long X87ControlWord)
 {
     unsigned short Current, Merged;
 
+#ifdef _MSC_VER
+    __asm { fstcw Current }
+#else
     __asm__ __volatile__( "fstcw %0" : "=m" (Current) );
+#endif
     Merged = (unsigned short)((Current & ~0x1f3f) |
                               ((unsigned int)X87ControlWord & 0x1f3f));
+#ifdef _MSC_VER
+    __asm { fldcw Merged }
+#else
     __asm__ __volatile__( "fldcw %0" : : "m" (Merged) );
+#endif
 }
 
 double __cdecl _except1(unsigned long Fpe, int Operation, double Arg, double Result,
