@@ -4877,6 +4877,8 @@ DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY
 {
     if (!State.Active || Window == NULL || Window->WindowHandle == 0)
         return TRUE;
+    if (Window->LayerFlags & (Topmost ? DWM_WINDOW_HAS_CHILD_LAYERS : DWM_WINDOW_LAST_CHILD_LAYER))
+        return TRUE;
     if (!DwmVisualTreeHasTarget(Window->WindowHandle, Topmost))
         return TRUE;
 

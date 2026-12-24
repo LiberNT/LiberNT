@@ -5722,7 +5722,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
 
         if (ChildPublished)
         {
-            const DWM_WIN *Top = &g_DwmFrameWindows[count - 1];
+            DWM_WIN *Top = &g_DwmFrameWindows[count - 1];
             ULONG LayerCount = IntCompositionListChildLayers(w, s_layers, ARRAYSIZE(s_layers));
             ULONG WindowsAbove = n - 1 - i;
             ULONG Room;
@@ -5740,6 +5740,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 IntCompositionExportChildLayer(w, e, Top, Frozen, s_layers[LayerCount], &g_DwmFrameWindows[count]);
                 if (IntCompositionDamageChildLayer(s_layers[LayerCount], &g_DwmFrameWindows[count], &rcDmg, &rcContent))
                     ReadyDamage = TRUE;
+                if (LayerCount == 0)
+                {
+                    Top->LayerFlags |= DWM_WINDOW_HAS_CHILD_LAYERS;
+                    g_DwmFrameWindows[count].LayerFlags |= DWM_WINDOW_LAST_CHILD_LAYER;
+                    g_DwmFrameWindows[count].WindowHandle = Top->WindowHandle;
+                    g_DwmFrameWindows[count].DCompTargetFlags = Top->DCompTargetFlags & DWM_DCOMP_TARGET_TOPMOST;
+                }
                 ++count;
             }
         }
