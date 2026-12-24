@@ -9,24 +9,92 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <commctrl.h>
+#include <strsafe.h>
 
 #define ROWS 4
 #define STEPS 4
+#define LIMIT 300000  /* only a test that fails waits this long */
 
+static WCHAR Name[32];
 static HWND Window;
 
-static VOID CALLBACK OnShow(HWINEVENTHOOK Hook, DWORD Event, HWND Shown, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+static BOOL CALLBACK FindHeader(HWND Child, LPARAM Found)
 {
     WCHAR Class[32];
+
+    *(BOOL *)Found = GetClassNameW(Child, Class, _countof(Class)) && !lstrcmpiW(Class, WC_HEADERW) && IsWindowVisible(Child);
+    return !*(BOOL *)Found;
+}
+
+/* the window that shows the folder of this test, once its list is there */
+static VOID CALLBACK OnEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Changed, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Text[MAX_PATH];
+    BOOL Found = FALSE;
     HWND Root;
 
-    if (Window || Object != OBJID_WINDOW || !GetClassNameW(Shown, Class, _countof(Class)) || lstrcmpiW(Class, L"SysHeader32"))
+    if (Window || Object != OBJID_WINDOW || (Event != EVENT_OBJECT_SHOW && Event != EVENT_OBJECT_NAMECHANGE))
         return;
-    Root = GetAncestor(Shown, GA_ROOT);
-    if (!Root || !GetClassNameW(Root, Class, _countof(Class)) || lstrcmpW(Class, L"CabinetWClass"))
+    Root = GetAncestor(Changed, GA_ROOT);
+    if (!Root || !GetClassNameW(Root, Text, _countof(Text)) || lstrcmpW(Text, L"CabinetWClass") ||
+        !GetWindowTextW(Root, Text, _countof(Text)) || !wcsstr(Text, Name))
         return;
-    Window = Root;
-    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+    EnumChildWindows(Root, FindHeader, (LPARAM)&Found);
+    if (Found)
+        Window = Root;
+}
+
+/* The program that was started may hand the folder to the shell and end. When neither is there any more, no window comes. */
+static BOOL OpenFolder(PCWSTR Folder)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info), SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI, NULL, L"open", L"explorer.exe",
+                               Folder, NULL, SW_SHOWNORMAL };
+    HANDLE Hosts[2];
+    DWORD Count = 0, Shell = 0, Code, Wait;
+    HWINEVENTHOOK Hook;
+    MSG Message;
+
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_NAMECHANGE, NULL, OnEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "The folder window could not be watched\n");
+    if (!Hook)
+        return FALSE;
+    if (GetShellWindow())
+        GetWindowThreadProcessId(GetShellWindow(), &Shell);
+    if (Shell && (Hosts[Count] = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, Shell)) != NULL)
+        Count++;
+    if (!ShellExecuteExW(&Info))
+        ok(FALSE, "Explorer could not be started, error %lu\n", GetLastError());
+    else
+    {
+        ok(Info.hProcess != NULL, "Explorer was started without a process\n");
+        if (Info.hProcess)
+            Hosts[Count++] = Info.hProcess;
+        while (!Window && Count)
+        {
+            Wait = MsgWaitForMultipleObjects(Count, Hosts, FALSE, LIMIT, QS_ALLINPUT);
+            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageW(&Message);
+            if (Wait >= WAIT_OBJECT_0 + Count)
+            {
+                if (Wait == WAIT_OBJECT_0 + Count)
+                    continue;
+                ok(FALSE, "The wait for the window failed with %lu, error %lu\n", Wait, GetLastError());
+                break;
+            }
+            if (!GetExitCodeProcess(Hosts[Wait], &Code) || Code)
+            {
+                ok(FALSE, "Explorer ended with %lu\n", Code);
+                break;
+            }
+            CloseHandle(Hosts[Wait]);
+            Hosts[Wait] = Hosts[--Count];
+        }
+        ok(Window != NULL, "Explorer did not show the folder\n");
+    }
+    while (Count)
+        CloseHandle(Hosts[--Count]);
+    UnhookWinEvent(Hook);
+    return Window != NULL;
 }
 
 static HWND FindTree(HWND Root)
@@ -38,7 +106,7 @@ static HWND FindTree(HWND Root)
     return Host ? FindWindowExW(Host, NULL, WC_TREEVIEWW, NULL) : NULL;
 }
 
-static VOID TakePicture(HWND Tree, LONG Left, LONG Width, LONG Height, COLORREF *Pixels)
+static BOOL TakePicture(HWND Tree, LONG Left, LONG Width, LONG Height, COLORREF *Pixels)
 {
     HDC Dc;
     LONG X, Y;
@@ -46,70 +114,89 @@ static VOID TakePicture(HWND Tree, LONG Left, LONG Width, LONG Height, COLORREF 
     RedrawWindow(Tree, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
     SendMessageW(Tree, WM_NULL, 0, 0);
     Dc = GetDC(Tree);
+    ok(Dc != NULL, "The list has no device context\n");
+    if (!Dc)
+        return FALSE;
     for (Y = 0; Y < Height; Y++)
     {
         for (X = 0; X < Width; X++)
             Pixels[Y * Width + X] = GetPixel(Dc, Left + X, Y);
     }
     ReleaseDC(Tree, Dc);
+    return TRUE;
 }
 
 static VOID TestRows(HWND Tree)
 {
     LONG Dpi = GetDpiForWindow(Tree), Left = MulDiv(53, Dpi, 96), Width = MulDiv(32, Dpi, 96);
-    LONG Row = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0), Height = Row * ROWS, Cut, Index, Wrong, Ink = 0;
+    LONG Row = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0), Step = Row / STEPS, Height = Row * ROWS, Cut, Index, Wrong;
+    LONG Ink = 0;
     COLORREF *Full, *Part;
     RECT Frame, Client;
 
-    GetWindowRect(Tree, &Frame);
-    GetClientRect(Tree, &Client);
-    ok(Row > 0 && Client.bottom >= Height, "The list is %ld high and a row %ld\n", Client.bottom, Row);
-    if (Row <= 0 || Client.bottom < Height)
+    if (!GetWindowRect(Tree, &Frame) || !GetClientRect(Tree, &Client))
+    {
+        ok(FALSE, "The list has no size, error %lu\n", GetLastError());
+        return;
+    }
+    ok(Step > 0 && Width > 0 && Client.bottom >= Height, "The list is %ld high, a row %ld and a name %ld wide\n",
+       Client.bottom, Row, Width);
+    if (Step <= 0 || Width <= 0 || Client.bottom < Height)
         return;
     Full = HeapAlloc(GetProcessHeap(), 0, Width * Height * sizeof(*Full));
     Part = HeapAlloc(GetProcessHeap(), 0, Width * Height * sizeof(*Part));
-    TakePicture(Tree, Left, Width, Height, Full);
-    for (Index = 0; Index < Width * Height; Index++)
-        Ink += Full[Index] != Full[0];
-    ok(Ink > 0, "The list shows no names\n");
-
-    for (Cut = Row + Row / STEPS; Cut < Height; Cut += Row / STEPS)
+    ok(Full != NULL && Part != NULL, "No memory for the pictures\n");
+    if (Full && Part && TakePicture(Tree, Left, Width, Height, Full))
     {
-        SetWindowPos(Tree, NULL, 0, 0, Frame.right - Frame.left, Cut + (Frame.bottom - Frame.top - Client.bottom),
+        for (Index = 0; Index < Width * Height; Index++)
+            Ink += Full[Index] != Full[0];
+        ok(Ink > 0, "The list shows no names\n");
+        for (Cut = Row + Step; Cut < Height; Cut += Step)
+        {
+            SetWindowPos(Tree, NULL, 0, 0, Frame.right - Frame.left, Cut + (Frame.bottom - Frame.top - Client.bottom),
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if (!TakePicture(Tree, Left, Width, Cut, Part))
+                break;
+            for (Index = Wrong = 0; Index < Width * Cut; Index++)
+                Wrong += Part[Index] != Full[Index];
+            ok(Wrong == 0, "Cut off at %ld with rows of %ld the names differ in %ld pixels\n", Cut, Row, Wrong);
+        }
+        SetWindowPos(Tree, NULL, 0, 0, Frame.right - Frame.left, Frame.bottom - Frame.top,
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        TakePicture(Tree, Left, Width, Cut, Part);
-        for (Index = Wrong = 0; Index < Width * Cut; Index++)
-            Wrong += Part[Index] != Full[Index];
-        ok(Wrong == 0, "Cut off at %ld with rows of %ld the names differ in %ld pixels\n", Cut, Row, Wrong);
     }
-    SetWindowPos(Tree, NULL, 0, 0, Frame.right - Frame.left, Frame.bottom - Frame.top,
-                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    HeapFree(GetProcessHeap(), 0, Part);
-    HeapFree(GetProcessHeap(), 0, Full);
+    if (Part)
+        HeapFree(GetProcessHeap(), 0, Part);
+    if (Full)
+        HeapFree(GetProcessHeap(), 0, Full);
 }
 
 START_TEST(FilesNavCutRow)
 {
-    WCHAR Root[MAX_PATH];
-    HWINEVENTHOOK Hook;
-    MSG Message;
+    WCHAR Folder[MAX_PATH];
+    POINT Cursor;
+    BOOL Moved;
+    DWORD Length;
     HWND Tree;
 
-    SetCursorPos(0, 0);
-    GetWindowsDirectoryW(Root, _countof(Root));
-    Root[3] = UNICODE_NULL;
-    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, OnShow, 0, 0, WINEVENT_OUTOFCONTEXT);
-    ok(Hook != NULL, "The folder window could not be watched\n");
-    if (!Hook)
+    Length = GetTempPathW(_countof(Folder), Folder);
+    StringCchPrintfW(Name, _countof(Name), L"cutrow%lu", GetCurrentProcessId());
+    if (!Length || Length >= _countof(Folder) || FAILED(StringCchCatW(Folder, _countof(Folder), Name)) ||
+        !CreateDirectoryW(Folder, NULL))
+    {
+        ok(FALSE, "The folder of the test could not be made, error %lu\n", GetLastError());
         return;
-    ShellExecuteW(NULL, L"open", L"explorer.exe", Root, NULL, SW_SHOWNORMAL);
-    while (!Window && GetMessageW(&Message, NULL, 0, 0))
-        DispatchMessageW(&Message);
-    UnhookWinEvent(Hook);
-    SetWindowPos(Window, HWND_TOPMOST, 40, 40, 900, 560, SWP_NOACTIVATE);
-    Tree = FindTree(Window);
-    ok(Tree != NULL, "The navigation list is missing\n");
-    if (Tree)
-        TestRows(Tree);
-    SendMessageW(Window, WM_CLOSE, 0, 0);
+    }
+    Moved = GetCursorPos(&Cursor) && SetCursorPos(0, 0);
+    if (OpenFolder(Folder))
+    {
+        SetWindowPos(Window, HWND_TOPMOST, 40, 40, 900, 560, SWP_NOACTIVATE);
+        Tree = FindTree(Window);
+        ok(Tree != NULL, "The navigation list is missing\n");
+        if (Tree)
+            TestRows(Tree);
+        SendMessageW(Window, WM_CLOSE, 0, 0);
+    }
+    if (Moved)
+        SetCursorPos(Cursor.x, Cursor.y);
+    ok(RemoveDirectoryW(Folder), "The folder of the test stays, error %lu\n", GetLastError());
 }
