@@ -34,3 +34,5 @@ dhcp_route_test(adapter_link base/services/dhcpcsvc/dhcp/adapter.c
 dhcp_route_test(adapter_add base/services/dhcpcsvc/dhcp/adapter.c
                 "                if( PrepareAdapterForService( Adapter ) ) {"
                 "            } else { FreeAdapter( Adapter ); Adapter = 0; }\n\n            if( !Adapter )")
+dhcp_route_test(dispatch_loop base/services/dhcpcsvc/dhcp/dispatch.c
+                "void\ndispatch(HANDLE hStopEvent)" "void\ngot_one(struct protocol *l)")
