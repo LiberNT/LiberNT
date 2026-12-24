@@ -53,7 +53,6 @@ BOOLEAN IPReferenceInterface(PIP_INTERFACE If)
 VOID IPDereferenceInterface(PIP_INTERFACE If) { ASSERT(If && References); References--; }
 UINT AddrCountPrefixBits(PIP_ADDRESS Mask) { return 0; }
 BOOLEAN HasPrefix(PIP_ADDRESS Address, PIP_ADDRESS Prefix, UINT Bits) { return FALSE; }
-#include "source.h"
 
 PIP_INTERFACE AddrLocateInterface(PIP_ADDRESS A) { return IPLocateUnicastInterface(A); }
 VOID NBReferenceNeighbor(PNEIGHBOR_CACHE_ENTRY N) { ASSERT(N->RefCount > 0); N->RefCount++; }

@@ -222,26 +222,43 @@ TestCancelReceive(VOID)
         KeClearEvent(&Event);
         IoSetCompletionRoutine(Irp, CancelTestCompletion, &Event, TRUE, TRUE, TRUE);
 
-        Context.Irp = Irp;
-        KeInitializeEvent(&Context.Go, NotificationEvent, FALSE);
-        Thread = KmtStartThread(CancelTestThread, &Context);
-        KeSetEvent(&Context.Go, IO_NO_INCREMENT, FALSE);
-        IoCallDriver(DeviceObject, Irp);
-
-        Timeout.QuadPart = -30000000LL;
-        Status = KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, &Timeout);
-        KmtFinishThread(Thread, NULL);
-        if (Status == STATUS_TIMEOUT)
+        if (Round == 0)
         {
-            ok(0, "Round %lu: the cancelled receive did not complete\n", Round);
-            ObDereferenceObject(ConnectionFileObject);
-            ConnectionFileObject = NULL;
-            ZwClose(ConnectionHandle);
-            ConnectionHandle = NULL;
+            BOOLEAN Cancelled;
+            KIRQL Irql;
+
+            Status = IoCallDriver(DeviceObject, Irp);
+            ok_eq_hex(Status, STATUS_PENDING);
+            Irql = KeRaiseIrqlToDpcLevel();
+            Cancelled = IoCancelIrp(Irp);
+            KeLowerIrql(Irql);
+            ok(Cancelled, "No cancel routine on queued receive\n");
             KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-            IoFreeMdl(Mdl);
-            IoFreeIrp(Irp);
-            break;
+            ok_eq_ulong(Irp->IoStatus.Information, 0);
+        }
+        else
+        {
+            Context.Irp = Irp;
+            KeInitializeEvent(&Context.Go, NotificationEvent, FALSE);
+            Thread = KmtStartThread(CancelTestThread, &Context);
+            KeSetEvent(&Context.Go, IO_NO_INCREMENT, FALSE);
+            IoCallDriver(DeviceObject, Irp);
+
+            Timeout.QuadPart = -30000000LL;
+            Status = KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, &Timeout);
+            KmtFinishThread(Thread, NULL);
+            if (Status == STATUS_TIMEOUT)
+            {
+                ok(0, "Round %lu: the cancelled receive did not complete\n", Round);
+                ObDereferenceObject(ConnectionFileObject);
+                ConnectionFileObject = NULL;
+                ZwClose(ConnectionHandle);
+                ConnectionHandle = NULL;
+                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+                IoFreeMdl(Mdl);
+                IoFreeIrp(Irp);
+                break;
+            }
         }
 
         ok_eq_hex(Irp->IoStatus.Status, STATUS_CANCELLED);

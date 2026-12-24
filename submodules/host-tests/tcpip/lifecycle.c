@@ -157,7 +157,14 @@ static void KeCancelTimer(KTIMER *Timer)
 static void KeFlushQueuedDpcs(void) { assert(NeedsFlush && !Armed); NeedsFlush = 0; }
 static void IPTimeoutDpcFn(void) { }
 static void NeighborTimeoutDpcFn(void) { }
-static void ChewInit(PDEVICE_OBJECT Device) { assert(Device == Objects && PacketPool && BufferPool); HasWorkers = 1; }
+static int ChewInit(PDEVICE_OBJECT Device)
+{
+    assert(Device == Objects && PacketPool && BufferPool);
+    if (Start())
+        return STATUS_INSUFFICIENT_RESOURCES;
+    HasWorkers = 1;
+    return STATUS_SUCCESS;
+}
 static void ChewShutdown(void) { assert(!HasLoop && !HasLan && HasWorkers); HasWorkers = 0; }
 static int IPStartup(PUNICODE_STRING Path) { if (Start()) return -1; HasIp = 1; return 0; }
 static void IPShutdown(void) { assert(!Protocols && HasIp); HasIp = 0; }
@@ -173,8 +180,8 @@ static int Name##Startup(void) { assert(HasPackets && Protocols == Id); if (Star
 static int Name##Shutdown(void) { assert(!HasLoop && HasIp && Protocols == Id + 1); Protocols--; return 0; }
 
 TRANSPORT(RawIP, 0)
-TRANSPORT(UDP, 1)
-TRANSPORT(TCP, 2)
+TRANSPORT(TCP, 1)
+TRANSPORT(UDP, 2)
 TRANSPORT(ICMP, 3)
 TRANSPORT(IGMP, 4)
 

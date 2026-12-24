@@ -61,6 +61,14 @@ typedef unsigned int UINT, *PUINT;
 typedef int INT, NTSTATUS, KIRQL, KSPIN_LOCK, FAST_MUTEX, EX_RUNDOWN_REF, NDIS_STATUS, WFP_SHIM_TAG;
 typedef uint32_t ULONG, *PULONG;
 typedef int32_t LONG;
+typedef uintptr_t ULONG_PTR;
+typedef KSPIN_LOCK *PKSPIN_LOCK;
+#define MAXUSHORT UINT16_MAX
+#define RtlFindLeastSignificantBit(n) __builtin_ctzll(n)
+VOID KeAcquireSpinLock(PKSPIN_LOCK, KIRQL *);
+VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK);
+VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK);
+VOID KeReleaseSpinLock(PKSPIN_LOCK, KIRQL);
 typedef uint64_t ULONG64, ULONGLONG, LARGE_INTEGER;
 typedef uint16_t USHORT, *PUSHORT;
 typedef uint8_t UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN;
@@ -72,13 +80,15 @@ typedef struct { unsigned char ProtocolReserved[128]; UINT Size; UCHAR Data[]; }
 
 #include <ip.h>
 #include <router.h>
+enum { IpDadStateTentative = 1, IpDadStatePreferred = 4 };
+UINT AddrCountPrefixBits(PIP_ADDRESS Mask);
+BOOLEAN HasPrefix(PIP_ADDRESS Address, PIP_ADDRESS Prefix, UINT Bits);
 
 typedef struct _IP4_ROUTE_INFO
 {
     ULONG Index, Destination, Mask, NextHop, Origin, ValidLifetime, Age, Reserved;
 } IP4_ROUTE_INFO, *PIP4_ROUTE_INFO;
 
-enum { IpDadStateTentative = 1, IpDadStatePreferred = 4 };
 extern NEIGHBOR_CACHE_ENTRY Hops[4];
 extern ULONG References;
 extern PIP_INTERFACE Loopback;

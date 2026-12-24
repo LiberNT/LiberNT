@@ -17,22 +17,15 @@ add_definitions(
     -D_NTDRIVER_)
 
 list(APPEND SOURCE
-    chew/workqueue.c
     datalink/lan.c
     tcpip/ainfo.c
-    tcpip/buffer.c
-    tcpip/cinfo.c
     tcpip/dispatch.c
     tcpip/echoreply.c
     tcpip/fileobjs.c
     tcpip/icmp.c
     tcpip/iinfo.c
     tcpip/info.c
-    tcpip/lock.c
     tcpip/ninfo.c
-    tcpip/proto.c
-    tcpip/tinfo.c
-    tcpip/wait.c
     include/precomp.h)
 
 add_library(inet_compat OBJECT ${SOURCE})

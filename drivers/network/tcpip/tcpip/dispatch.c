@@ -44,64 +44,19 @@ NTSTATUS IRPFinish( PIRP Irp, NTSTATUS Status ) {
     return Status;
 }
 
-static
-VOID
-DispFinishCancelledQueuedIrp(
-    PCONNECTION_ENDPOINT Connection,
-    PIRP Irp,
-    NTSTATUS Status)
+static NTSTATUS
+CheckRequest(PIRP Irp)
 {
-    if (Status == STATUS_PENDING && Irp->Cancel && TCPRemoveIRP(Connection, Irp))
-    {
-        Irp->IoStatus.Information = 0;
-        IRPFinish(Irp, STATUS_CANCELLED);
-    }
-}
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PTRANSPORT_CONTEXT Transport;
+    KIRQL Irql;
+    NTSTATUS Status;
 
-NTSTATUS DispPrepareIrpForCancel(
-    PTRANSPORT_CONTEXT Context,
-    PIRP Irp,
-    PDRIVER_CANCEL CancelRoutine)
-/*
- * FUNCTION: Prepare an IRP for cancellation
- * ARGUMENTS:
- *     Context       = Pointer to context information
- *     Irp           = Pointer to an I/O request packet
- *     CancelRoutine = Routine to be called when I/O request is cancelled
- * RETURNS:
- *     Status of operation
- */
-{
-    KIRQL OldIrql;
-    PIO_STACK_LOCATION IrpSp;
-    PTRANSPORT_CONTEXT TransContext;
-
-    TI_DbgPrint(DEBUG_IRP, ("Called.\n"));
-
-    IrpSp       = IoGetCurrentIrpStackLocation(Irp);
-    TransContext = (PTRANSPORT_CONTEXT)IrpSp->FileObject->FsContext;
-
-    IoAcquireCancelSpinLock(&OldIrql);
-
-    if (!Irp->Cancel && !TransContext->CancelIrps) {
-        (void)IoSetCancelRoutine(Irp, CancelRoutine);
-        IoReleaseCancelSpinLock(OldIrql);
-
-        TI_DbgPrint(DEBUG_IRP, ("Leaving (IRP at 0x%X can now be cancelled).\n", Irp));
-
-        return STATUS_SUCCESS;
-    }
-
-    /* IRP has already been cancelled */
-
-    IoReleaseCancelSpinLock(OldIrql);
-
-    Irp->IoStatus.Status      = STATUS_CANCELLED;
-    Irp->IoStatus.Information = 0;
-
-    TI_DbgPrint(DEBUG_IRP, ("Leaving (IRP was already cancelled).\n"));
-
-    return Irp->IoStatus.Status;
+    IoAcquireCancelSpinLock(&Irql);
+    Transport = Stack->FileObject->FsContext;
+    Status = !Transport || Irp->Cancel || Transport->CancelIrps ? STATUS_CANCELLED : STATUS_SUCCESS;
+    IoReleaseCancelSpinLock(Irql);
+    return Status;
 }
 
 VOID DispDataRequestComplete(
@@ -135,191 +90,6 @@ VOID DispDataRequestComplete(
     TI_DbgPrint(DEBUG_IRP, ("Done Completing IRP\n"));
 }
 
-VOID NTAPI DispCancelRequest(
-    PDEVICE_OBJECT Device,
-    PIRP Irp)
-/*
- * FUNCTION: Cancels an IRP
- * ARGUMENTS:
- *     Device = Pointer to device object
- *     Irp    = Pointer to an I/O request packet
- */
-{
-    PIO_STACK_LOCATION IrpSp;
-    PTRANSPORT_CONTEXT TranContext;
-    PFILE_OBJECT FileObject;
-    UCHAR MinorFunction;
-    PVOID ContextType;
-    PCONNECTION_ENDPOINT Connection = NULL;
-    PADDRESS_FILE AddressFile = NULL;
-    BOOLEAN DequeuedIrp = FALSE;
-
-    TI_DbgPrint(DEBUG_IRP, ("Called.\n"));
-
-    IrpSp         = IoGetCurrentIrpStackLocation(Irp);
-    FileObject    = IrpSp->FileObject;
-    TranContext   = (PTRANSPORT_CONTEXT)FileObject->FsContext;
-    ContextType   = FileObject->FsContext2;
-    MinorFunction = IrpSp->MinorFunction;
-
-    if (TranContext)
-    {
-        switch (MinorFunction)
-        {
-            case TDI_SEND:
-            case TDI_RECEIVE:
-            case TDI_CONNECT:
-            case TDI_DISCONNECT:
-                Connection = (PCONNECTION_ENDPOINT)TranContext->Handle.ConnectionContext;
-                if (Connection) ReferenceObject(Connection);
-                break;
-
-            case TDI_SEND_DATAGRAM:
-            case TDI_RECEIVE_DATAGRAM:
-                AddressFile = (PADDRESS_FILE)TranContext->Handle.AddressHandle;
-                if (AddressFile) ReferenceObject(AddressFile);
-                break;
-        }
-    }
-
-#if DBG
-    if (!Irp->Cancel)
-        TI_DbgPrint(MIN_TRACE, ("Irp->Cancel is FALSE, should be TRUE.\n"));
-#endif
-
-    /* IRP stack locations are no longer stable once completion acquires this lock. */
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
-
-    TI_DbgPrint(DEBUG_IRP, ("IRP at (0x%X)  MinorFunction (0x%X)  IrpSp (0x%X).\n", Irp, MinorFunction, IrpSp));
-
-    /* Try canceling the request */
-    switch(MinorFunction) {
-    case TDI_SEND:
-    case TDI_RECEIVE:
-        if (Connection) DequeuedIrp = TCPRemoveIRP(Connection, Irp);
-        break;
-
-    case TDI_SEND_DATAGRAM:
-        if (ContextType != (PVOID)TDI_TRANSPORT_ADDRESS_FILE) {
-            TI_DbgPrint(MIN_TRACE, ("TDI_SEND_DATAGRAM, but no address file.\n"));
-            break;
-        }
-
-        if (AddressFile) DequeuedIrp = DGRemoveIRP(AddressFile, Irp);
-        break;
-
-    case TDI_RECEIVE_DATAGRAM:
-        if (ContextType != (PVOID)TDI_TRANSPORT_ADDRESS_FILE) {
-            TI_DbgPrint(MIN_TRACE, ("TDI_RECEIVE_DATAGRAM, but no address file.\n"));
-            break;
-        }
-
-        if (AddressFile) DequeuedIrp = DGRemoveIRP(AddressFile, Irp);
-        break;
-
-    case TDI_CONNECT:
-        if (Connection) DequeuedIrp = TCPRemoveIRP(Connection, Irp);
-        break;
-
-    case TDI_DISCONNECT:
-        if (Connection) DequeuedIrp = TCPRemoveIRP(Connection, Irp);
-        if (DequeuedIrp)
-        {
-            if (KeCancelTimer(&Connection->DisconnectTimer))
-            {
-                DereferenceObject(Connection);
-            }
-        }
-        break;
-
-    default:
-        TI_DbgPrint(MIN_TRACE, ("Unknown IRP. MinorFunction (0x%X).\n", MinorFunction));
-        ASSERT(FALSE);
-        break;
-    }
-
-    if (DequeuedIrp)
-       IRPFinish(Irp, STATUS_CANCELLED);
-
-    if (AddressFile) DereferenceObject(AddressFile);
-    if (Connection) DereferenceObject(Connection);
-
-    TI_DbgPrint(MAX_TRACE, ("Leaving.\n"));
-}
-
-
-VOID NTAPI DispCancelListenRequest(
-    PDEVICE_OBJECT Device,
-    PIRP Irp)
-/*
- * FUNCTION: Cancels a listen IRP
- * ARGUMENTS:
- *     Device = Pointer to device object
- *     Irp    = Pointer to an I/O request packet
- */
-{
-    PIO_STACK_LOCATION IrpSp;
-    PTRANSPORT_CONTEXT TranContext;
-    PFILE_OBJECT FileObject;
-    PCONNECTION_ENDPOINT Connection;
-    PCONNECTION_ENDPOINT Listener = NULL;
-    PADDRESS_FILE AddressFile = NULL;
-    BOOLEAN DequeuedIrp = FALSE;
-
-    TI_DbgPrint(DEBUG_IRP, ("Called.\n"));
-
-    IrpSp         = IoGetCurrentIrpStackLocation(Irp);
-    FileObject    = IrpSp->FileObject;
-    TranContext   = (PTRANSPORT_CONTEXT)FileObject->FsContext;
-    ASSERT(TDI_LISTEN == IrpSp->MinorFunction);
-    Connection    = TranContext ? (PCONNECTION_ENDPOINT)TranContext->Handle.ConnectionContext : NULL;
-    if (Connection) ReferenceObject(Connection);
-
-#if DBG
-    if (!Irp->Cancel)
-        TI_DbgPrint(MIN_TRACE, ("Irp->Cancel is FALSE, should be TRUE.\n"));
-#endif
-
-    /* Capture the endpoint before completion can advance or release the IRP stack. */
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
-
-    TI_DbgPrint(DEBUG_IRP, ("IRP at (0x%X).\n", Irp));
-
-    if (Connection)
-    {
-        LockObject(Connection);
-        AddressFile = Connection->AddressFile;
-        if (AddressFile) ReferenceObject(AddressFile);
-        UnlockObject(Connection);
-    }
-
-    if (AddressFile)
-    {
-        LockObject(AddressFile);
-        Listener = AddressFile->Listener;
-        if (Listener) ReferenceObject(Listener);
-        UnlockObject(AddressFile);
-        DereferenceObject(AddressFile);
-    }
-
-    if (Listener)
-    {
-        DequeuedIrp = TCPAbortListenForSocket(Listener, Connection);
-        DereferenceObject(Listener);
-    }
-
-    if (DequeuedIrp)
-    {
-        Irp->IoStatus.Information = 0;
-        IRPFinish(Irp, STATUS_CANCELLED);
-    }
-
-    if (Connection) DereferenceObject(Connection);
-
-    TI_DbgPrint(MAX_TRACE, ("Leaving.\n"));
-}
-
-
 NTSTATUS DispTdiAccept(
   PIRP Irp)
 /*
@@ -336,132 +106,29 @@ NTSTATUS DispTdiAccept(
 }
 
 
-NTSTATUS DispTdiAssociateAddress(
-    PIRP Irp)
-/*
- * FUNCTION: TDI_ASSOCIATE_ADDRESS handler
- * ARGUMENTS:
- *     Irp = Pointer to an I/O request packet
- * RETURNS:
- *     Status of operation
- */
+NTSTATUS
+DispTdiAssociateAddress(PIRP Irp)
 {
-  PTDI_REQUEST_KERNEL_ASSOCIATE Parameters;
-  PTRANSPORT_CONTEXT TranContext;
-  PIO_STACK_LOCATION IrpSp;
-  PCONNECTION_ENDPOINT Connection, LastConnection;
-  PFILE_OBJECT FileObject;
-  PADDRESS_FILE AddrFile = NULL;
-  NTSTATUS Status;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PTDI_REQUEST_KERNEL_ASSOCIATE Parameters = (PTDI_REQUEST_KERNEL_ASSOCIATE)&Stack->Parameters;
+    PTRANSPORT_CONTEXT Transport = Stack->FileObject->FsContext;
+    PTRANSPORT_CONTEXT Address;
+    PFILE_OBJECT File;
+    NTSTATUS Status;
 
-  TI_DbgPrint(DEBUG_IRP, ("Called.\n"));
-
-  IrpSp = IoGetCurrentIrpStackLocation(Irp);
-
-  /* Get associated connection endpoint file object. Quit if none exists */
-
-  TranContext = IrpSp->FileObject->FsContext;
-  if (!TranContext) {
-    TI_DbgPrint(MID_TRACE, ("Bad transport context.\n"));
-    return STATUS_INVALID_PARAMETER;
-  }
-
-  Connection = (PCONNECTION_ENDPOINT)TranContext->Handle.ConnectionContext;
-  if (!Connection) {
-    TI_DbgPrint(MID_TRACE, ("No connection endpoint file object.\n"));
-    return STATUS_INVALID_PARAMETER;
-  }
-
-  Parameters = (PTDI_REQUEST_KERNEL_ASSOCIATE)&IrpSp->Parameters;
-
-  Status = ObReferenceObjectByHandle(
-    Parameters->AddressHandle,
-    0,
-    *IoFileObjectType,
-    KernelMode,
-    (PVOID*)&FileObject,
-    NULL);
-  if (!NT_SUCCESS(Status)) {
-    TI_DbgPrint(MID_TRACE, ("Bad address file object handle (0x%X): %x.\n",
-      Parameters->AddressHandle, Status));
-    return STATUS_INVALID_PARAMETER;
-  }
-
-  LockObject(Connection);
-
-  if (Connection->AddressFile) {
-    ObDereferenceObject(FileObject);
-    UnlockObject(Connection);
-    TI_DbgPrint(MID_TRACE, ("An address file is already associated.\n"));
-    return STATUS_INVALID_PARAMETER;
-  }
-
-  if (FileObject->FsContext2 != (PVOID)TDI_TRANSPORT_ADDRESS_FILE) {
-    TI_DbgPrint(MID_TRACE, ("Bad address file object. Magic (0x%X).\n",
-      FileObject->FsContext2));
-    ObDereferenceObject(FileObject);
-    UnlockObject(Connection);
-    return STATUS_INVALID_PARAMETER;
-  }
-
-  /* Get associated address file object. Quit if none exists */
-
-  TranContext = FileObject->FsContext;
-  if (!TranContext) {
-    ObDereferenceObject(FileObject);
-    UnlockObject(Connection);
-    TI_DbgPrint(MID_TRACE, ("Bad transport context.\n"));
-    return STATUS_INVALID_PARAMETER;
-  }
-
-  AddrFile = (PADDRESS_FILE)TranContext->Handle.AddressHandle;
-  if (!AddrFile) {
-      UnlockObject(Connection);
-      ObDereferenceObject(FileObject);
-      TI_DbgPrint(MID_TRACE, ("No address file object.\n"));
-      return STATUS_INVALID_PARAMETER;
-  }
-
-  LockObject(AddrFile);
-
-  ReferenceObject(AddrFile);
-  Connection->AddressFile = AddrFile;
-
-  /* Add connection endpoint to the address file */
-  ReferenceObject(Connection);
-  if (AddrFile->Connection == NULL)
-  {
-      AddrFile->Connection = Connection;
-      WriteULongRelease(&Connection->InitialRto, AddrFile->InitialRto);
-
-      if (AddrFile->PendingKeepAliveSet)
-          TCPSetKeepAlive(Connection, AddrFile->PendingKeepAlive);
-
-      if (AddrFile->PendingKeepAliveValuesSet)
-          TCPSetKeepAliveValues(Connection, AddrFile->PendingKeepAliveTime, AddrFile->PendingKeepAliveInterval);
-
-      if (AddrFile->PendingKeepAliveCountSet)
-          TCPSetKeepAliveCount(Connection, AddrFile->PendingKeepAliveCount);
-
-      if (AddrFile->PendingNoDelaySet)
-          TCPSetNoDelay(Connection, AddrFile->PendingNoDelay);
-  }
-  else
-  {
-      LastConnection = AddrFile->Connection;
-      while (LastConnection->Next != NULL)
-         LastConnection = LastConnection->Next;
-      LastConnection->Next = Connection;
-  }
-
-  ObDereferenceObject(FileObject);
-
-  UnlockObject(AddrFile);
-  UnlockObject(Connection);
-
-  return STATUS_SUCCESS;
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Transport || !Transport->Handle.ConnectionContext)
+        return STATUS_INVALID_PARAMETER;
+    Status = ObReferenceObjectByHandle(Parameters->AddressHandle, 0, *IoFileObjectType, KernelMode, (PVOID *)&File, NULL);
+    if (!NT_SUCCESS(Status))
+        return STATUS_INVALID_PARAMETER;
+    Address = File->FsContext;
+    Status = STATUS_INVALID_PARAMETER;
+    if ((ULONG_PTR)File->FsContext2 == TDI_TRANSPORT_ADDRESS_FILE && Address && Address->Handle.AddressHandle)
+        Status = TCPAssociate(Transport->Handle.ConnectionContext, Address->Handle.AddressHandle);
+    ObDereferenceObject(File);
+    return Status;
 }
-
 
 NTSTATUS DispTdiConnect(
   PIRP Irp)
@@ -503,9 +170,7 @@ NTSTATUS DispTdiConnect(
 
   Parameters = (PTDI_REQUEST_KERNEL)&IrpSp->Parameters;
 
-  Status = DispPrepareIrpForCancel(TranContext->Handle.ConnectionContext,
-                                   Irp,
-                                   DispCancelRequest);
+  Status = CheckRequest(Irp);
 
   if (NT_SUCCESS(Status)) {
       Status = TCPConnect(
@@ -604,10 +269,7 @@ NTSTATUS DispTdiDisconnect(
     goto done;
   }
 
-  Status = DispPrepareIrpForCancel
-    (TranContext->Handle.ConnectionContext,
-     Irp,
-     (PDRIVER_CANCEL)DispCancelRequest);
+  Status = CheckRequest(Irp);
 
   if (NT_SUCCESS(Status))
   {
@@ -631,154 +293,24 @@ done:
 }
 
 
-NTSTATUS DispTdiListen(
-  PIRP Irp)
-/*
- * FUNCTION: TDI_LISTEN handler
- * ARGUMENTS:
- *     Irp = Pointer to an I/O request packet
- * RETURNS:
- *     Status of operation
- */
+NTSTATUS
+DispTdiListen(PIRP Irp)
 {
-  PCONNECTION_ENDPOINT Connection;
-  PCONNECTION_ENDPOINT Listener = NULL;
-  PCONNECTION_ENDPOINT DrainListener = NULL;
-  PTDI_REQUEST_KERNEL Parameters;
-  PTRANSPORT_CONTEXT TranContext;
-  PIO_STACK_LOCATION IrpSp;
-  NTSTATUS Status = STATUS_SUCCESS;
-  BOOLEAN NewListener = FALSE;
-  BOOLEAN CloseListener = FALSE;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PTRANSPORT_CONTEXT Transport = Stack->FileObject->FsContext;
+    NTSTATUS Status = STATUS_INVALID_CONNECTION;
 
-  TI_DbgPrint(DEBUG_IRP, ("Called.\n"));
-
-  IrpSp = IoGetCurrentIrpStackLocation(Irp);
-
-  /* Get associated connection endpoint file object. Quit if none exists */
-
-  TranContext = IrpSp->FileObject->FsContext;
-  if (TranContext == NULL)
+    IoMarkIrpPending(Irp);
+    if (Transport && Transport->Handle.ConnectionContext)
     {
-      TI_DbgPrint(MID_TRACE, ("Bad transport context.\n"));
-      Status = STATUS_INVALID_PARAMETER;
-      goto done;
+        Status = CheckRequest(Irp);
+        if (NT_SUCCESS(Status))
+            Status = TCPPostListen(Transport->Handle.ConnectionContext, (PTDI_REQUEST_KERNEL)&Stack->Parameters, DispDataRequestComplete, Irp);
     }
-
-  Connection = (PCONNECTION_ENDPOINT)TranContext->Handle.ConnectionContext;
-  if (Connection == NULL)
-    {
-      TI_DbgPrint(MID_TRACE, ("No connection endpoint file object.\n"));
-      Status = STATUS_INVALID_PARAMETER;
-      goto done;
-    }
-
-  Parameters = (PTDI_REQUEST_KERNEL)&IrpSp->Parameters;
-
-  LockObject(Connection);
-
-  if (Connection->AddressFile == NULL)
-  {
-     TI_DbgPrint(MID_TRACE, ("No associated address file\n"));
-     UnlockObject(Connection);
-     Status = STATUS_INVALID_PARAMETER;
-     goto done;
-  }
-
-  LockObject(Connection->AddressFile);
-
-  /* Listening will require us to create a listening socket and store it in
-   * the address file.  It will be signalled, and attempt to complete an irp
-   * when a new connection arrives. */
-  /* The important thing to note here is that the irp we'll complete belongs
-   * to the socket to be accepted onto, not the listener */
-  if( !Connection->AddressFile->Listener ) {
-      Connection->AddressFile->Listener =
-	  TCPAllocateConnectionEndpoint( NULL );
-
-      if( !Connection->AddressFile->Listener )
-	  Status = STATUS_NO_MEMORY;
-
-      if( NT_SUCCESS(Status) ) {
-          ReferenceObject(Connection->AddressFile);
-	  Connection->AddressFile->Listener->AddressFile =
-	      Connection->AddressFile;
-          WriteULongRelease(&Connection->AddressFile->Listener->InitialRto, Connection->AddressFile->InitialRto);
-	  NewListener = TRUE;
-      }
-  }
-
-  if( NT_SUCCESS(Status) ) {
-      Listener = Connection->AddressFile->Listener;
-      ReferenceObject(Listener);
-  }
-
-  UnlockObject(Connection->AddressFile);
-
-  if( NewListener ) {
-      Status = TCPSocket( Listener,
-			  Connection->AddressFile->Family,
-			  SOCK_STREAM,
-			  Connection->AddressFile->Protocol );
-
-      if( NT_SUCCESS(Status) ) {
-	  ReferenceObject(Listener);
-	  Status = TCPListen( Listener, 1024 );
-	  /* BACKLOG */
-	  CloseListener = !NT_SUCCESS(Status);
-      }
-  }
-
-  if( !NT_SUCCESS(Status) ) {
-      UnlockObject(Connection);
-      if( CloseListener )
-	  TCPClose( Listener );
-      if( Listener )
-	  DereferenceObject(Listener);
-      goto done;
-  }
-
-  IoMarkIrpPending(Irp);
-
-  Status = DispPrepareIrpForCancel
-      (TranContext->Handle.ConnectionContext,
-       Irp,
-       (PDRIVER_CANCEL)DispCancelListenRequest);
-
-  if( NT_SUCCESS(Status) ) {
-      Status = TCPAccept
-	  ( (PTDI_REQUEST)Parameters,
-	    Listener,
-	    Connection,
-	    DispDataRequestComplete,
-	    Irp,
-	    &DrainListener );
-  }
-
-  UnlockObject(Connection);
-
-  if (Listener)
-      DereferenceObject(Listener);
-
-  if (DrainListener)
-      TCPDrainPendingAccept(DrainListener);
-
-  if (Status != STATUS_PENDING) {
-      DispDataRequestComplete(Irp, Status, 0);
-  }
-
-  TI_DbgPrint(MID_TRACE,("Leaving %x\n", Status));
-
-  return STATUS_PENDING;
-
-done:
-  DispDataRequestComplete(Irp, Status, 0);
-
-  TI_DbgPrint(MID_TRACE,("Leaving %x\n", Status));
-
-  return Status;
+    if (Status != STATUS_PENDING)
+        DispDataRequestComplete(Irp, Status, 0);
+    return STATUS_PENDING;
 }
-
 
 NTSTATUS DispTdiQueryInformation(
   PDEVICE_OBJECT DeviceObject,
@@ -967,309 +499,110 @@ NTSTATUS DispTdiQueryInformation(
 }
 
 
-NTSTATUS DispTdiReceive(
-  PIRP Irp)
-/*
- * FUNCTION: TDI_RECEIVE handler
- * ARGUMENTS:
- *     Irp = Pointer to an I/O request packet
- * RETURNS:
- *     Status of operation
- */
+NTSTATUS
+DispTdiReceive(PIRP Irp)
 {
-  PIO_STACK_LOCATION IrpSp;
-  PTDI_REQUEST_KERNEL_RECEIVE ReceiveInfo;
-  PTRANSPORT_CONTEXT TranContext;
-  NTSTATUS Status;
-  ULONG BytesReceived = 0;
-
-  TI_DbgPrint(DEBUG_IRP, ("Called.\n"));
-
-  IrpSp = IoGetCurrentIrpStackLocation(Irp);
-  ReceiveInfo = (PTDI_REQUEST_KERNEL_RECEIVE)&(IrpSp->Parameters);
-
-  IoMarkIrpPending(Irp);
-
-  TranContext = IrpSp->FileObject->FsContext;
-  if (TranContext == NULL)
-    {
-      TI_DbgPrint(MID_TRACE, ("Bad transport context.\n"));
-      Status = STATUS_INVALID_PARAMETER;
-      goto done;
-    }
-
-  if (TranContext->Handle.ConnectionContext == NULL)
-    {
-      TI_DbgPrint(MID_TRACE, ("No connection endpoint file object.\n"));
-      Status = STATUS_INVALID_PARAMETER;
-      goto done;
-    }
-
-  /* Initialize a receive request */
-  Status = DispPrepareIrpForCancel
-      (TranContext->Handle.ConnectionContext,
-       Irp,
-       (PDRIVER_CANCEL)DispCancelRequest);
-
-  TI_DbgPrint(MID_TRACE,("TCPIP<<< Got an MDL: %x\n", Irp->MdlAddress));
-  if (NT_SUCCESS(Status))
-    {
-      Status = TCPReceiveData(
-	  TranContext->Handle.ConnectionContext,
-	  (PNDIS_BUFFER)Irp->MdlAddress,
-	  ReceiveInfo->ReceiveLength,
-	  &BytesReceived,
-	  ReceiveInfo->ReceiveFlags,
-	  DispDataRequestComplete,
-	  Irp);
-      DispFinishCancelledQueuedIrp(TranContext->Handle.ConnectionContext, Irp, Status);
-    }
-
-done:
-  if (Status != STATUS_PENDING) {
-      DispDataRequestComplete(Irp, Status, BytesReceived);
-  }
-
-  TI_DbgPrint(DEBUG_IRP, ("Leaving. Status is (0x%X)\n", Status));
-
-  return STATUS_PENDING;
-}
-
-
-NTSTATUS DispTdiReceiveDatagram(
-    PIRP Irp)
-/*
- * FUNCTION: TDI_RECEIVE_DATAGRAM handler
- * ARGUMENTS:
- *     Irp = Pointer to an I/O request packet
- * RETURNS:
- *     Status of operation
- */
-{
-  PIO_STACK_LOCATION IrpSp;
-  PTDI_REQUEST_KERNEL_RECEIVEDG DgramInfo;
-  PTRANSPORT_CONTEXT TranContext;
-  TDI_REQUEST Request;
-  NTSTATUS Status;
-  ULONG BytesReceived = 0;
-
-  TI_DbgPrint(DEBUG_IRP, ("Called.\n"));
-
-  IrpSp     = IoGetCurrentIrpStackLocation(Irp);
-  DgramInfo = (PTDI_REQUEST_KERNEL_RECEIVEDG)&(IrpSp->Parameters);
-
-  IoMarkIrpPending(Irp);
-
-  TranContext = IrpSp->FileObject->FsContext;
-  if (TranContext == NULL)
-    {
-      TI_DbgPrint(MID_TRACE, ("Bad transport context.\n"));
-      Status = STATUS_INVALID_PARAMETER;
-      goto done;
-    }
-
-  /* Initialize a receive request */
-  Request.Handle.AddressHandle = TranContext->Handle.AddressHandle;
-  Request.RequestNotifyObject  = DispDataRequestComplete;
-  Request.RequestContext       = Irp;
-
-  Status = DispPrepareIrpForCancel(
-    IrpSp->FileObject->FsContext,
-    Irp,
-    (PDRIVER_CANCEL)DispCancelRequest);
-
-  if (NT_SUCCESS(Status))
-    {
-	PVOID DataBuffer;
-	UINT BufferSize;
-
-	NdisQueryBuffer( (PNDIS_BUFFER)Irp->MdlAddress,
-			 &DataBuffer,
-			 &BufferSize );
-
-      Status = DGReceiveDatagram(
-	  Request.Handle.AddressHandle,
-	  DgramInfo->ReceiveDatagramInformation,
-	  DataBuffer,
-	  DgramInfo->ReceiveLength,
-	  DgramInfo->ReceiveFlags,
-	  DgramInfo->ReturnDatagramInformation,
-	  &BytesReceived,
-	  (PDATAGRAM_COMPLETION_ROUTINE)DispDataRequestComplete,
-	  Irp,
-          Irp);
-    }
-
-done:
-   if (Status != STATUS_PENDING) {
-       DispDataRequestComplete(Irp, Status, BytesReceived);
-   }
-
-  TI_DbgPrint(DEBUG_IRP, ("Leaving. Status is (0x%X)\n", Status));
-
-  return STATUS_PENDING;
-}
-
-
-NTSTATUS DispTdiSend(
-    PIRP Irp)
-/*
- * FUNCTION: TDI_SEND handler
- * ARGUMENTS:
- *     Irp = Pointer to an I/O request packet
- * RETURNS:
- *     Status of operation
- */
-{
-  PIO_STACK_LOCATION IrpSp;
-  PTDI_REQUEST_KERNEL_SEND SendInfo;
-  PTRANSPORT_CONTEXT TranContext;
-  NTSTATUS Status;
-  ULONG BytesSent = 0;
-
-  TI_DbgPrint(DEBUG_IRP, ("Called.\n"));
-
-  IrpSp = IoGetCurrentIrpStackLocation(Irp);
-  SendInfo = (PTDI_REQUEST_KERNEL_SEND)&(IrpSp->Parameters);
-
-  IoMarkIrpPending(Irp);
-
-  TranContext = IrpSp->FileObject->FsContext;
-  if (TranContext == NULL)
-    {
-      TI_DbgPrint(MID_TRACE, ("Bad transport context.\n"));
-      Status = STATUS_INVALID_PARAMETER;
-      goto done;
-    }
-
-  if (TranContext->Handle.ConnectionContext == NULL)
-    {
-      TI_DbgPrint(MID_TRACE, ("No connection endpoint file object.\n"));
-      Status = STATUS_INVALID_PARAMETER;
-      goto done;
-    }
-
-  Status = DispPrepareIrpForCancel(
-    IrpSp->FileObject->FsContext,
-    Irp,
-    (PDRIVER_CANCEL)DispCancelRequest);
-
-  TI_DbgPrint(MID_TRACE,("TCPIP<<< Got an MDL: %x\n", Irp->MdlAddress));
-  if (NT_SUCCESS(Status))
-    {
-	PVOID Data;
-	UINT Len;
-
-	NdisQueryBuffer( Irp->MdlAddress, &Data, &Len );
-
-	TI_DbgPrint(MID_TRACE,("About to TCPSendData\n"));
-	Status = TCPSendData(
-	    TranContext->Handle.ConnectionContext,
-	    Data,
-	    SendInfo->SendLength,
-	    &BytesSent,
-	    SendInfo->SendFlags,
-	    DispDataRequestComplete,
-	    Irp);
-	DispFinishCancelledQueuedIrp(TranContext->Handle.ConnectionContext, Irp, Status);
-    }
-
-done:
-   if (Status != STATUS_PENDING) {
-       DispDataRequestComplete(Irp, Status, BytesSent);
-   }
-
-  TI_DbgPrint(DEBUG_IRP, ("Leaving. Status is (0x%X)\n", Status));
-
-  return STATUS_PENDING;
-}
-
-
-NTSTATUS DispTdiSendDatagram(
-    PIRP Irp)
-/*
- * FUNCTION: TDI_SEND_DATAGRAM handler
- * ARGUMENTS:
- *     Irp = Pointer to an I/O request packet
- * RETURNS:
- *     Status of operation
- */
-{
-    PIO_STACK_LOCATION IrpSp;
-    TDI_REQUEST Request;
-    PTDI_REQUEST_KERNEL_SENDDG DgramInfo;
-    PTRANSPORT_CONTEXT TranContext;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PTDI_REQUEST_KERNEL_RECEIVE Receive = (PTDI_REQUEST_KERNEL_RECEIVE)&Stack->Parameters;
+    PTRANSPORT_CONTEXT Transport = Stack->FileObject->FsContext;
     NTSTATUS Status;
-
-    TI_DbgPrint(DEBUG_IRP, ("Called.\n"));
-
-    IrpSp       = IoGetCurrentIrpStackLocation(Irp);
-    DgramInfo   = (PTDI_REQUEST_KERNEL_SENDDG)&(IrpSp->Parameters);
+    ULONG Bytes = 0;
 
     IoMarkIrpPending(Irp);
-
-    TranContext = IrpSp->FileObject->FsContext;
-    if (TranContext == NULL)
+    Status = CheckRequest(Irp);
+    if (NT_SUCCESS(Status))
     {
-      TI_DbgPrint(MID_TRACE, ("Bad transport context.\n"));
-      Status = STATUS_INVALID_PARAMETER;
-      goto done;
+        if (PtrToUlong(Stack->FileObject->FsContext2) != TDI_CONNECTION_FILE || !Transport->Handle.ConnectionContext)
+            Status = STATUS_INVALID_PARAMETER;
+        else if (Receive->ReceiveLength && (!Irp->MdlAddress || Receive->ReceiveLength > MmGetMdlByteCount(Irp->MdlAddress)))
+            Status = STATUS_INVALID_BUFFER_SIZE;
+        else
+            Status = TCPReceiveData(Transport->Handle.ConnectionContext, Irp->MdlAddress, Receive->ReceiveLength, &Bytes, Receive->ReceiveFlags, DispDataRequestComplete, Irp);
     }
-
-    /* Initialize a send request */
-    Request.Handle.AddressHandle = TranContext->Handle.AddressHandle;
-    Request.RequestNotifyObject  = DispDataRequestComplete;
-    Request.RequestContext       = Irp;
-
-    Status = DispPrepareIrpForCancel(
-        IrpSp->FileObject->FsContext,
-        Irp,
-        (PDRIVER_CANCEL)DispCancelRequest);
-
-    if (NT_SUCCESS(Status)) {
-	PVOID DataBuffer = NULL;
-	UINT BufferSize = 0;
-
-	TI_DbgPrint(MID_TRACE,("About to query buffer %x\n", Irp->MdlAddress));
-
-	if (Irp->MdlAddress)
-	    NdisQueryBuffer( (PNDIS_BUFFER)Irp->MdlAddress,
-			     &DataBuffer,
-			     &BufferSize );
-
-        /* FIXME: DgramInfo->SendDatagramInformation->RemoteAddress
-           must be of type PTDI_ADDRESS_IP */
-	TI_DbgPrint(MID_TRACE,
-		    ("About to call send routine %x\n",
-		     (*((PADDRESS_FILE)Request.Handle.AddressHandle)->Send)));
-
-        if( (*((PADDRESS_FILE)Request.Handle.AddressHandle)->Send != NULL) )
-        {
-	        ULONG DataUsed = 0;
-            Status = (*((PADDRESS_FILE)Request.Handle.AddressHandle)->Send)(
-                Request.Handle.AddressHandle,
-                DgramInfo->SendDatagramInformation,
-                DataBuffer,
-                BufferSize,
-                &DataUsed);
-            Irp->IoStatus.Information = DataUsed;
-        }
-        else {
-            Status = STATUS_UNSUCCESSFUL;
-            ASSERT(FALSE);
-        }
-    }
-
-done:
-    if (Status != STATUS_PENDING) {
-        DispDataRequestComplete(Irp, Status, Irp->IoStatus.Information);
-    }
-
-    TI_DbgPrint(DEBUG_IRP, ("Leaving.\n"));
-
+    if (Status != STATUS_PENDING)
+        DispDataRequestComplete(Irp, Status, Bytes);
     return STATUS_PENDING;
 }
 
+NTSTATUS
+DispTdiReceiveDatagram(PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PTDI_REQUEST_KERNEL_RECEIVEDG Receive = (PTDI_REQUEST_KERNEL_RECEIVEDG)&Stack->Parameters;
+    PTRANSPORT_CONTEXT Transport = Stack->FileObject->FsContext;
+    NTSTATUS Status;
+    PCHAR Data;
+    ULONG Bytes = 0;
+
+    IoMarkIrpPending(Irp);
+    Status = CheckRequest(Irp);
+    if (NT_SUCCESS(Status))
+    {
+        if (PtrToUlong(Stack->FileObject->FsContext2) != TDI_TRANSPORT_ADDRESS_FILE || !Transport->Handle.AddressHandle)
+            Status = STATUS_INVALID_PARAMETER;
+        else
+            Status = MapTransferBuffer(Irp->MdlAddress, Receive->ReceiveLength, &Data);
+    }
+    if (NT_SUCCESS(Status))
+        Status = DGReceiveDatagram(Transport->Handle.AddressHandle, Receive->ReceiveDatagramInformation, Data, Receive->ReceiveLength, Receive->ReceiveFlags, Receive->ReturnDatagramInformation, &Bytes, (PDATAGRAM_COMPLETION_ROUTINE)DispDataRequestComplete, Irp, Irp);
+    if (Status != STATUS_PENDING)
+        DispDataRequestComplete(Irp, Status, Bytes);
+    return STATUS_PENDING;
+}
+
+NTSTATUS
+DispTdiSend(PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PTDI_REQUEST_KERNEL_SEND Send = (PTDI_REQUEST_KERNEL_SEND)&Stack->Parameters;
+    PTRANSPORT_CONTEXT Transport = Stack->FileObject->FsContext;
+    NTSTATUS Status;
+    PCHAR Data;
+    ULONG Bytes = 0;
+
+    IoMarkIrpPending(Irp);
+    Status = CheckRequest(Irp);
+    if (NT_SUCCESS(Status))
+    {
+        if (PtrToUlong(Stack->FileObject->FsContext2) != TDI_CONNECTION_FILE || !Transport->Handle.ConnectionContext)
+            Status = STATUS_INVALID_PARAMETER;
+        else
+            Status = MapTransferBuffer(Irp->MdlAddress, Send->SendLength, &Data);
+    }
+    if (NT_SUCCESS(Status))
+        Status = TCPSendData(Transport->Handle.ConnectionContext, Data, Send->SendLength, &Bytes, Send->SendFlags, DispDataRequestComplete, Irp);
+    if (Status != STATUS_PENDING)
+        DispDataRequestComplete(Irp, Status, Bytes);
+    return STATUS_PENDING;
+}
+
+NTSTATUS
+DispTdiSendDatagram(PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PTDI_REQUEST_KERNEL_SENDDG Send = (PTDI_REQUEST_KERNEL_SENDDG)&Stack->Parameters;
+    PTRANSPORT_CONTEXT Transport = Stack->FileObject->FsContext;
+    NTSTATUS Status;
+    PADDRESS_FILE File;
+    PCHAR Data;
+    ULONG Bytes = 0;
+
+    IoMarkIrpPending(Irp);
+    Status = CheckRequest(Irp);
+    if (NT_SUCCESS(Status))
+    {
+        File = Transport->Handle.AddressHandle;
+        if (PtrToUlong(Stack->FileObject->FsContext2) != TDI_TRANSPORT_ADDRESS_FILE || !File || !File->Send)
+            Status = STATUS_INVALID_PARAMETER;
+        else
+            Status = MapTransferBuffer(Irp->MdlAddress, Send->SendLength, &Data);
+        if (NT_SUCCESS(Status))
+            Status = File->Send(File, Send->SendDatagramInformation, Data, Send->SendLength, &Bytes);
+    }
+    if (Status != STATUS_PENDING)
+        DispDataRequestComplete(Irp, Status, Bytes);
+    return STATUS_PENDING;
+}
 
 NTSTATUS DispTdiSetEventHandler(PIRP Irp)
 /*

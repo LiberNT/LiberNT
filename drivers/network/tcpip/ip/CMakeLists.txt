@@ -1,40 +1,46 @@
-
-if(ARCH STREQUAL "i386")
-    add_asm_files(ip_asm network/i386/checksum.S)
-endif()
-
 list(APPEND SOURCE
-    lwip_glue/ip.c
+    packet.c
+    worker.c
+    lwip_glue/input.c
+    lwip_glue/ip6.c
     lwip_glue/ip6cfg.c
-    lwip_glue/memory.c
-    lwip_glue/sys_arch.c
-    lwip_glue/tcp.c
-    network/address.c
+    lwip_glue/pool.c
+    lwip_glue/runtime.c
+    ipv4/address.c
     ipv4/arp.c
-    network/checksum.c
-    network/icmp.c
+    ipv4/checksum.c
+    ipv4/icmp.c
     network/igmp.c
-    network/interface.c
+    ipv4/interface.c
+    ipv4/source.c
     ipv4/core.c
+    ipv4/destination.c
     ipv4/fragment.c
-    network/loopback.c
+    ipv4/loopback.c
     ipv4/neighbor.c
     network/pmtu.c
-    network/ports.c
+    stream/ports.c
     network/rdisc.c
     ipv4/input.c
     ipv4/route.c
-    network/routines.c
+    ipv4/route-control.c
+    ipv4/utility.c
     ipv4/output.c
-    transport/datagram/datagram.c
-    transport/rawip/rawip.c
-    transport/tcp/accept.c
-    transport/tcp/event.c
-    transport/tcp/if.c
-    transport/tcp/tcp.c
-    transport/udp/udp.c)
+    ipv4/raw.c
+    stream/data.c
+    stream/endpoint.c
+    stream/error.c
+    stream/handshake.c
+    stream/inject.c
+    stream/initial-rto.c
+    stream/netif.c
+    stream/requests.c
+    stream/settings.c
+    datagram/receive.c
+    datagram/options.c
+    datagram/udp.c)
 
-add_library(ip OBJECT ${SOURCE} ${ip_asm})
+add_library(ip OBJECT ${SOURCE})
 target_compile_definitions(ip PRIVATE NDIS60 NDIS_LEGACY_DRIVER=1)
 add_dependencies(ip bugcodes xdk)
 

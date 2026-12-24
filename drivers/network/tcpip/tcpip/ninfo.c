@@ -12,8 +12,6 @@
 
 #include <tcpip_undoc.h>
 
-#define IP_ROUTE_TYPE_ADD 3
-#define IP_ROUTE_TYPE_DEL 2
 #define IP_NOT_FORWARDING 2
 
 /* Get IPRouteEntry s for each of the routes in the system */
@@ -284,12 +282,9 @@ TDI_STATUS InfoTdiQueryGetConnectionTcpTable(PADDRESS_FILE AddrFile,
         {
             for (Connection = AddrFile->Connection, i = 0; Connection; Connection = Connection->Next)
             {
-                if (Connection->SocketContext)
-                {
-                    ASSERT(i < ConnectionCount);
-                    ReferenceObject(Connection);
-                    Connections[i++] = Connection;
-                }
+                ASSERT(i < ConnectionCount);
+                ReferenceObject(Connection);
+                Connections[i++] = Connection;
             }
             ConnectionCount = i;
         }
@@ -353,12 +348,6 @@ TDI_STATUS InfoTdiQueryGetConnectionTcpTable(PADDRESS_FILE AddrFile,
         NTSTATUS RowStatus;
 
         Connection = Connections[i];
-        if (!Connection->SocketContext)
-        {
-            DereferenceObject(Connection);
-            continue;
-        }
-
         TcpRow.dwOwningPid = HandleToUlong(AddrFile->ProcessId);
         TcpRow.liCreateTimestamp = AddrFile->CreationTime;
 
@@ -437,8 +426,7 @@ TDI_STATUS InfoTdiSetConnectionTcp(PADDRESS_FILE AddrFile,
     if (!Connection)
         return TDI_INVALID_REQUEST;
 
-    if (Connection->SocketContext &&
-        NT_SUCCESS(TCPGetSockAddress(Connection, (PTRANSPORT_ADDRESS)&Local, sizeof(Local), FALSE)) &&
+    if (NT_SUCCESS(TCPGetSockAddress(Connection, (PTRANSPORT_ADDRESS)&Local, sizeof(Local), FALSE)) &&
         NT_SUCCESS(TCPGetSockAddress(Connection, (PTRANSPORT_ADDRESS)&Remote, sizeof(Remote), TRUE)) &&
         Local.Address[0].AddressType == TDI_ADDRESS_TYPE_IP &&
         Remote.Address[0].AddressType == TDI_ADDRESS_TYPE_IP &&
@@ -503,35 +491,6 @@ TDI_STATUS InfoTdiQueryGetConnectionUdpTable(PADDRESS_FILE AddrFile,
     return Status;
 }
 
-TDI_STATUS InfoTdiSetRoute(PIP_INTERFACE IF, PVOID Buffer, UINT BufferSize)
-{
-    IP_ADDRESS Address, Netmask, Router;
-    PIPROUTE_ENTRY Route = Buffer;
-
-    if (!Buffer || BufferSize < sizeof(IPROUTE_ENTRY))
-        return TDI_INVALID_PARAMETER;
-
-    AddrInitIPv4( &Address, Route->Dest );
-    AddrInitIPv4( &Netmask, Route->Mask );
-    AddrInitIPv4( &Router,  Route->Gw );
-
-    if (IF == Loopback)
-    {
-        DbgPrint("Failing attempt to add route to loopback adapter\n");
-        return TDI_INVALID_PARAMETER;
-    }
-
-    if( Route->Type == IP_ROUTE_TYPE_ADD ) { /* Add the route */
-        TI_DbgPrint(DEBUG_INFO,("Adding route (%s)\n", A2S(&Address)));
-	return RouterCreateRoute(&Address, &Netmask, &Router, IF, Route->Metric1);
-     } else if( Route->Type == IP_ROUTE_TYPE_DEL ) {
-	TI_DbgPrint(DEBUG_INFO,("Removing route (%s)\n", A2S(&Address)));
-	return RouterRemoveRoute(IF, &Address, &Netmask, &Router);
-     }
-
-     return TDI_INVALID_REQUEST;
-}
-
 static
 VOID
 InfoIp6CopyAddress(PCHAR TransportBuffer, PUCHAR Address, PUSHORT Port)
@@ -585,8 +544,15 @@ InfoIp6QueryEndpoints(PUCHAR Buffer, ULONG Length, PULONG Count, PULONG Needed, 
         PADDRESS_FILE AddrFile = Files[i];
         IP6_ENDPOINT_ROW Row;
         BOOLEAN Emit = TRUE;
+        BOOLEAN Listening;
+        PCONNECTION_ENDPOINT Connection;
 
         RtlZeroMemory(&Row, sizeof(Row));
+        LockObject(AddrFile);
+        Listening = AddrFile->Listener != NULL;
+        Connection = AddrFile->Connection;
+        if (Connection)
+            ReferenceObject(Connection);
         Row.Protocol = AddrFile->Protocol;
         RtlCopyMemory(Row.LocalAddress, AddrFile->Address.Address.IPv6Address, sizeof(Row.LocalAddress));
         Row.LocalPort = AddrFile->Port;
@@ -594,20 +560,21 @@ InfoIp6QueryEndpoints(PUCHAR Buffer, ULONG Length, PULONG Count, PULONG Needed, 
         Row.CreateTime = AddrFile->CreationTime;
         Row.ModuleInfo = (ULONG_PTR)AddrFile->SubProcessTag;
 
-        if (AddrFile->Protocol == IPPROTO_TCP)
+        UnlockObject(AddrFile);
+        if (Row.Protocol == IPPROTO_TCP)
         {
-            if (AddrFile->Listener)
+            if (Listening)
             {
                 Row.State = MIB_TCP_STATE_LISTEN;
             }
-            else if (AddrFile->Connection && AddrFile->Connection->SocketContext)
+            else if (Connection)
             {
                 CHAR Local[sizeof(TA_IP6_ADDRESS)], Remote[sizeof(TA_IP6_ADDRESS)];
 
-                if (NT_SUCCESS(TCPGetSockAddress(AddrFile->Connection, (PTRANSPORT_ADDRESS)Local, sizeof(Local), FALSE)) &&
-                    NT_SUCCESS(TCPGetSockAddress(AddrFile->Connection, (PTRANSPORT_ADDRESS)Remote, sizeof(Remote), TRUE)) &&
+                if (NT_SUCCESS(TCPGetSockAddress(Connection, (PTRANSPORT_ADDRESS)Local, sizeof(Local), FALSE)) &&
+                    NT_SUCCESS(TCPGetSockAddress(Connection, (PTRANSPORT_ADDRESS)Remote, sizeof(Remote), TRUE)) &&
                     ((PTA_IP6_ADDRESS)Local)->Address[0].AddressType == TDI_ADDRESS_TYPE_IP6 &&
-                    NT_SUCCESS(TCPGetSocketStatus(AddrFile->Connection, &Row.State)))
+                    NT_SUCCESS(TCPGetSocketStatus(Connection, &Row.State)))
                 {
                     InfoIp6CopyAddress(Local, Row.LocalAddress, &Row.LocalPort);
                     InfoIp6CopyAddress(Remote, Row.RemoteAddress, &Row.RemotePort);
@@ -622,6 +589,8 @@ InfoIp6QueryEndpoints(PUCHAR Buffer, ULONG Length, PULONG Count, PULONG Needed, 
                 Emit = FALSE;
             }
         }
+        if (Connection)
+            DereferenceObject(Connection);
 
         if (Emit)
         {

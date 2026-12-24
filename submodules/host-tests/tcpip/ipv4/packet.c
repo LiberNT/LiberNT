@@ -36,21 +36,6 @@ VOID TestFree(PVOID Pointer)
     free(Pointer);
 }
 
-ULONG ChecksumFold(ULONG Sum)
-{
-    while (Sum >> 16)
-        Sum = (Sum & 65535) + (Sum >> 16);
-    return Sum;
-}
-
-ULONG ChecksumCompute(PVOID Data, UINT Size, ULONG Seed)
-{
-    const UCHAR *Bytes = Data;
-    for (UINT i = 0; i < Size; i += 2)
-        Seed += Bytes[i] + ((ULONG)Bytes[i + 1] << 8);
-    return Seed;
-}
-
 NDIS_STATUS AllocatePacketWithBuffer(PNDIS_PACKET *Packet, PCHAR Data, UINT Size)
 {
     *Packet = TestAllocate(sizeof(**Packet) + Size);
@@ -213,6 +198,11 @@ static VOID Forward(USHORT Flags, UCHAR Ttl, UINT Size)
 
 int main(void)
 {
+    UCHAR Vector[] = {0xff, 0x00, 0x01, 0xf2, 0x03, 0xf4, 0xf5, 0xf6, 0xf7};
+
+    ASSERT(ChecksumFold(ChecksumCompute(Vector + 1, 8, 0)) == WH2N(0xddf2));
+    ASSERT(ChecksumFold(ChecksumCompute(Vector + 1, 7, 0)) == WH2N(0xdcfb));
+    ASSERT(ChecksumFold(ChecksumCompute(Vector + 1, 8, MAXULONG)) == WH2N(0xddf2));
     IP_PACKET Packet;
 
     Link.Index = 1;

@@ -22,8 +22,8 @@
 
 #if DBG
 
-PCHAR A2S(
-    PIP_ADDRESS Address);
+PCHAR AddrDescribe(PIP_ADDRESS Address, PCHAR Buffer);
+#define A2S(Address) AddrDescribe((Address), (CHAR[sizeof("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255%255")]){0})
 
 #endif /* DBG */
 

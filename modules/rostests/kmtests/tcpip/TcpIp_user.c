@@ -123,6 +123,13 @@ AcceptProc(
         ok_eq_long(AcceptAddressLength, sizeof(AcceptAddress));
         ok_eq_hex(AcceptAddress.sin_addr.S_un.S_addr, inet_addr("127.0.0.1"));
         ok_eq_hex(AcceptAddress.sin_port, htons(TEST_CONNECT_CLIENT_PORT));
+        {
+            static const char Payload[] = "LiberNT";
+            int Sent = send(AcceptSocket, Payload, sizeof(Payload), 0);
+
+            ok_eq_int(Sent, sizeof(Payload));
+            ok_eq_int(shutdown(AcceptSocket, SD_SEND), 0);
+        }
         closesocket(AcceptSocket);
     }
 

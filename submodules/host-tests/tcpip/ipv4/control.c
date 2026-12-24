@@ -24,8 +24,7 @@ typedef PVOID PDATAGRAM_SEND_REQUEST, PADDRESS_FILE, PDEVICE_OBJECT, PIRP, PIO_S
 #define TDI_CMSG_LEN(n) (sizeof(TDI_CMSGHDR) + (n))
 
 #include <udp.h>
-#define UDP_MAX_SEND_MSG_SIZE (65535 - sizeof(IPv4_HEADER) - sizeof(UDP_HEADER))
-#define UDP_MAX_SEND_MSG_SIZE6 (65535 - sizeof(UDP_HEADER))
+#include "options.h"
 #define STATUS_INVALID_ADDRESS (-7)
 
 PIP_INTERFACE Loopback;
@@ -35,7 +34,7 @@ static ULONG Required;
 static UINT Visits, Released;
 static BOOLEAN Pin;
 
-static NTSTATUS UDPLocatePktInfoInterface(const UDP_SEND_CONTROL *Control, PIP_INTERFACE *Interface)
+NTSTATUS UDPLocatePktInfoInterface(const UDP_SEND_CONTROL *Control, PIP_INTERFACE *Interface)
 {
     *Interface = Pin ? &Selected : NULL;
     return STATUS_SUCCESS;
@@ -56,7 +55,7 @@ PNEIGHBOR_CACHE_ENTRY RouteIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Interface
     return &Paths[Visits++];
 }
 
-#include "udp-control.h"
+#include "options.c"
 
 static void CheckRoute(void)
 {

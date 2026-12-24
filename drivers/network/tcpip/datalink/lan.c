@@ -12,7 +12,6 @@
 
 #include <ntifs.h>
 #include <receive.h>
-#include <wait.h>
 
 #define CCS_ROOT L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet"
 #define TCPIP_GUID L"{4D36E972-E325-11CE-BFC1-08002BE10318}"
@@ -1812,7 +1811,7 @@ NDIS_STATUS LANUnregisterAdapter(
 
         NdisStatus = NdisCloseAdapterEx(NdisHandle);
         if (NdisStatus == NDIS_STATUS_PENDING) {
-            TcpipWaitForSingleObject(&Adapter->Event,
+            KeWaitForSingleObject(&Adapter->Event,
                                      UserRequest,
                                      KernelMode,
                                      FALSE,

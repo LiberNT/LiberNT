@@ -19,15 +19,13 @@ typedef struct
 #define TDI_NO_RESOURCES              STATUS_INSUFFICIENT_RESOURCES
 #define TDI_INVALID_PARAMETER         ((NTSTATUS)0xC000000DL)
 #define TDI_INVALID_REQUEST           ((NTSTATUS)0xC0000010L)
-#define IP_ROUTE_TYPE_ADD 3
-#define IP_ROUTE_TYPE_DEL 2
 
 #define TI_DbgPrint(l, x) ((void)0)
 #define DbgPrint(...) ((void)0)
 
 unsigned int HostChecks, HostCheckFailures;
 
-#include "route-create.h"
+#include "route-control.c"
 
 static TDI_STATUS Add(PIP_INTERFACE Interface, ULONG Dest, ULONG Mask, ULONG Gateway)
 {

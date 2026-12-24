@@ -64,8 +64,8 @@ static const struct
 } Transports[] =
 {
     {RawIPStartup, RawIPShutdown},
-    {UDPStartup, UDPShutdown},
     {TCPStartup, TCPShutdown},
+    {UDPStartup, UDPShutdown},
     {ICMPStartup, ICMPShutdown},
     {IGMPStartup, IGMPShutdown}
 };
@@ -233,7 +233,9 @@ DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
     Status = (NTSTATUS)PoolStatus;
     if (!NT_SUCCESS(Status))
         goto Failed;
-    ChewInit(TCPDeviceObject);
+    Status = ChewInit(TCPDeviceObject);
+    if (!NT_SUCCESS(Status))
+        goto Failed;
     Workers = TRUE;
     Status = IPStartup(RegistryPath);
     if (!NT_SUCCESS(Status))

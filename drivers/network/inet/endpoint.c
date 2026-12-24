@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <dispatch.h>
+#include <datagram.h>
 
 static BOOLEAN
 ValidateAddress(PTA_IP_ADDRESS Address, ULONG Size)
@@ -33,6 +34,30 @@ ValidateAddress(PTA_IP_ADDRESS Address, ULONG Size)
     return Extra->AddressType == TDI_ADDRESS_TYPE_IP && Extra->AddressLength >= TDI_ADDRESS_LENGTH_IP &&
            Extra->AddressLength <= Size - Offset - FIELD_OFFSET(TA_ADDRESS, Address) &&
            ((PTDI_ADDRESS_IP)Extra->Address)->in_addr == 0;
+}
+
+NTSTATUS
+TiGetProtocolNumber(PUNICODE_STRING Name, PULONG Protocol)
+{
+    ULONG Index, Value = 0;
+
+    ASSERT(Name);
+    ASSERT(Protocol);
+    if (!Name->Buffer || Name->Length < 2 * sizeof(WCHAR) || Name->Length > Name->MaximumLength ||
+        Name->Length % sizeof(WCHAR) || Name->Buffer[0] != OBJ_NAME_PATH_SEPARATOR)
+        return STATUS_INVALID_PARAMETER;
+    for (Index = 1; Index < Name->Length / sizeof(WCHAR); ++Index)
+    {
+        WCHAR Digit = Name->Buffer[Index];
+
+        if (Digit < L'0' || Digit > L'9')
+            return STATUS_INVALID_PARAMETER;
+        Value = Value * 10 + (Digit - L'0');
+        if (Value > MAXUCHAR)
+            return STATUS_INVALID_PARAMETER;
+    }
+    *Protocol = Value;
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS
@@ -156,6 +181,7 @@ InetFile(PDEVICE_OBJECT Device, PIRP Irp)
     PFILE_OBJECT File = Stack->FileObject;
     NTSTATUS Status;
     KIRQL Irql;
+    PTRANSPORT_CONTEXT Transport;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     Irp->IoStatus.Information = 0;
@@ -168,9 +194,14 @@ InetFile(PDEVICE_OBJECT Device, PIRP Irp)
             break;
         case IRP_MJ_CLEANUP:
             IoAcquireCancelSpinLock(&Irql);
-            if (File->FsContext)
-                ((PTRANSPORT_CONTEXT)File->FsContext)->CancelIrps = TRUE;
+            Transport = File->FsContext;
+            if (Transport)
+                Transport->CancelIrps = TRUE;
             IoReleaseCancelSpinLock(Irql);
+            if (Transport && PtrToUlong(File->FsContext2) == TDI_CONNECTION_FILE)
+                TCPCleanup(Transport->Handle.ConnectionContext);
+            else if (Transport && PtrToUlong(File->FsContext2) == TDI_TRANSPORT_ADDRESS_FILE)
+                DGCloseReceivers(Transport->Handle.AddressHandle, File);
             Status = STATUS_SUCCESS;
             break;
         case IRP_MJ_CLOSE:
