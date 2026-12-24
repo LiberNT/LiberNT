@@ -1789,12 +1789,10 @@ Ndis6PowerCompletionRoutine(
         NT_SUCCESS(Irp->IoStatus.Status) &&
         InterlockedCompareExchange(&Ext->PowerWorkBusy, 1, 1) == 1)
     {
+        ASSERT(IoGetCurrentIrpStackLocation(Irp)->Control & SL_PENDING_RETURNED);
         Ext->PowerIrp = Irp;
         ExInitializeWorkItem(&Ext->PowerWorkItem, Ndis6PowerWorker, Adapter);
         ExQueueWorkItem(&Ext->PowerWorkItem, DelayedWorkQueue);
-
-        if (Irp->PendingReturned)
-            IoMarkIrpPending(Irp);
         return STATUS_MORE_PROCESSING_REQUIRED;
     }
 
