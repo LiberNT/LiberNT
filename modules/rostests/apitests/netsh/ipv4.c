@@ -226,29 +226,67 @@ ReadAlias(
 
 static
 BOOL
-Rename(
-    _In_ PMIB_IF_ROW2 Current,
+HasAlias(
+    _In_ NET_IFINDEX Index,
     _In_ PCWSTR Name)
 {
-    WCHAR Command[2 * IF_MAX_STRING_SIZE + 64], Path[160], Guid[40];
     MIB_IF_ROW2 If;
+
+    return ReadAlias(Index, &If) == NO_ERROR && !wcscmp(If.Alias, Name);
+}
+
+static
+BOOL
+Rename(
+    _In_ PMIB_IF_ROW2 Current,
+    _In_ PCWSTR Path,
+    _In_ PCWSTR Name)
+{
+    WCHAR Command[2 * IF_MAX_STRING_SIZE + 64];
 
     _snwprintf(Command, ARRAYSIZE(Command), L"interface set interface name=\"%ls\" newname=\"%ls\"", Current->Alias,
                Name);
     RunNetsh(Command, "", Output, sizeof(Output));
-    if (ReadAlias(Current->InterfaceIndex, &If) == NO_ERROR && !wcscmp(If.Alias, Name))
+    if (HasAlias(Current->InterfaceIndex, Name))
         return TRUE;
 
-    StringFromGUID2(&Current->InterfaceGuid, Guid, ARRAYSIZE(Guid));
-    _snwprintf(Path, ARRAYSIZE(Path),
-               L"SYSTEM\\CurrentControlSet\\Control\\Network\\{4D36E972-E325-11CE-BFC1-08002BE10318}\\%ls\\Connection",
-               Guid);
-    RegSetKeyValueW(HKEY_LOCAL_MACHINE, Path, L"Name", REG_SZ, Name, (wcslen(Name) + 1) * sizeof(WCHAR));
-    if (ReadAlias(Current->InterfaceIndex, &If) == NO_ERROR && !wcscmp(If.Alias, Name))
-        return TRUE;
-    RegSetKeyValueW(HKEY_LOCAL_MACHINE, Path, L"Name", REG_SZ, Current->Alias,
-                    (wcslen(Current->Alias) + 1) * sizeof(WCHAR));
-    return FALSE;
+    return RegSetKeyValueW(HKEY_LOCAL_MACHINE, Path, L"Name", REG_SZ, Name, (wcslen(Name) + 1) * sizeof(WCHAR)) ==
+               ERROR_SUCCESS &&
+           HasAlias(Current->InterfaceIndex, Name);
+}
+
+static
+VOID
+RestoreName(
+    _In_ PMIB_IF_ROW2 Original,
+    _In_ PCWSTR Path,
+    _In_ PCWSTR SavedName)
+{
+    MIB_IF_ROW2 Current = *Original;
+    WCHAR Name[IF_MAX_STRING_SIZE + 1] = L"";
+    DWORD Result, Size = sizeof(Name);
+
+    if (!HasAlias(Original->InterfaceIndex, Original->Alias))
+    {
+        ReadAlias(Original->InterfaceIndex, &Current);
+        Current.InterfaceIndex = Original->InterfaceIndex;
+        Rename(&Current, Path, Original->Alias);
+    }
+    Result = RegGetValueW(HKEY_LOCAL_MACHINE, Path, L"Name", RRF_RT_REG_SZ, NULL, Name, &Size);
+    if (Result != ERROR_SUCCESS || wcscmp(Name, SavedName))
+    {
+        Result = RegSetKeyValueW(HKEY_LOCAL_MACHINE, Path, L"Name", REG_SZ, SavedName,
+                                 (wcslen(SavedName) + 1) * sizeof(WCHAR));
+        ok(Result == ERROR_SUCCESS, "RegSetKeyValueW returned %lu\n", Result);
+        Size = sizeof(Name);
+        Result = RegGetValueW(HKEY_LOCAL_MACHINE, Path, L"Name", RRF_RT_REG_SZ, NULL, Name, &Size);
+    }
+    ok(Result == ERROR_SUCCESS && !wcscmp(Name, SavedName), "The saved name is '%ls' (%lu), not '%ls'\n", Name, Result,
+       SavedName);
+    Result = ReadAlias(Original->InterfaceIndex, &Current);
+    ok(Result == NO_ERROR, "GetIfEntry2 for interface %lu returned %lu\n", Original->InterfaceIndex, Result);
+    ok(Result == NO_ERROR && !wcscmp(Current.Alias, Original->Alias), "Interface %lu is '%ls', not '%ls'\n",
+       Original->InterfaceIndex, Current.Alias, Original->Alias);
 }
 
 static
@@ -256,12 +294,12 @@ VOID
 TestLongName(
     _In_ ULONG NameLength)
 {
-    WCHAR Command[IF_MAX_STRING_SIZE + 96], Name[IF_MAX_STRING_SIZE + 1];
+    WCHAR Command[IF_MAX_STRING_SIZE + 96], Name[IF_MAX_STRING_SIZE + 1], SavedName[IF_MAX_STRING_SIZE + 1];
+    WCHAR Path[160], Guid[40];
     PMIB_IPINTERFACE_TABLE Table;
-    MIB_IF_ROW2 Original = { 0 }, Renamed;
+    MIB_IF_ROW2 Original = { 0 };
     ULONG Index;
-    DWORD Result;
-    BOOL Changed;
+    DWORD Result, Size = sizeof(SavedName);
 
     Result = GetIpInterfaceTable(AF_INET, &Table);
     ok(Result == NO_ERROR, "GetIpInterfaceTable returned %lu\n", Result);
@@ -280,11 +318,19 @@ TestLongName(
         return;
     }
 
+    StringFromGUID2(&Original.InterfaceGuid, Guid, ARRAYSIZE(Guid));
+    _snwprintf(Path, ARRAYSIZE(Path),
+               L"SYSTEM\\CurrentControlSet\\Control\\Network\\{4D36E972-E325-11CE-BFC1-08002BE10318}\\%ls\\Connection",
+               Guid);
+    Result = RegGetValueW(HKEY_LOCAL_MACHINE, Path, L"Name", RRF_RT_REG_SZ, NULL, SavedName, &Size);
+    ok(Result == ERROR_SUCCESS, "RegGetValueW returned %lu\n", Result);
+    if (Result != ERROR_SUCCESS)
+        return;
+
     for (Index = 0; Index < NameLength; Index++)
         Name[Index] = L'a' + Index % 26;
     Name[NameLength] = UNICODE_NULL;
-    Changed = Rename(&Original, Name);
-    if (!Changed)
+    if (!Rename(&Original, Path, Name))
         skip("Interface %lu cannot be renamed to %lu characters\n", Original.InterfaceIndex, NameLength);
     else
     {
@@ -303,8 +349,7 @@ TestLongName(
                    Original.InterfaceIndex);
         TestInterfaces(Command, AF_INET, Original.InterfaceIndex);
     }
-    if (ReadAlias(Original.InterfaceIndex, &Renamed) == NO_ERROR && wcscmp(Renamed.Alias, Original.Alias))
-        ok(Rename(&Renamed, Original.Alias), "Interface %lu did not get its name back\n", Original.InterfaceIndex);
+    RestoreName(&Original, Path, SavedName);
 }
 
 START_TEST(ipv4)
