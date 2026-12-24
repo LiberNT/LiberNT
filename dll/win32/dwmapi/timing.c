@@ -5,6 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <ntstatus.h>
+#define WIN32_NO_STATUS
 #include <windows.h>
 #include <assert.h>
 #include <dwmapi.h>
@@ -15,8 +17,10 @@
 #define MILERR_MISMATCHED_SIZE _HRESULT_TYPEDEF_(0x88980090)
 #endif
 
+/* TimingDisplay holds one reference, every wait another; the last one closes the handles */
 typedef struct _DWMP_DISPLAY
 {
+    volatile LONG References;
     WCHAR Name[CCHDEVICENAME];
     D3DKMT_HANDLE Adapter;
     D3DKMT_HANDLE Device;
@@ -24,21 +28,35 @@ typedef struct _DWMP_DISPLAY
 } DWMP_DISPLAY;
 
 static SRWLOCK TimingLock = SRWLOCK_INIT;
-static DWMP_DISPLAY TimingDisplay;
+static DWMP_DISPLAY *TimingDisplay;
 static LONGLONG TimingVBlank;
 static ULONGLONG TimingRefreshes;
 
 static void
-DwmpCloseDisplay(void)
+DwmpReleaseDisplay(DWMP_DISPLAY *Display)
 {
-    D3DKMT_DESTROYDEVICE Destroy = { TimingDisplay.Device };
-    D3DKMT_CLOSEADAPTER Close = { TimingDisplay.Adapter };
+    const LONG References = InterlockedDecrement(&Display->References);
+    D3DKMT_DESTROYDEVICE Destroy = { Display->Device };
+    D3DKMT_CLOSEADAPTER Close = { Display->Adapter };
 
+    assert(References >= 0);
+    if (References)
+        return;
     if (Destroy.hDevice)
         D3DKMTDestroyDevice(&Destroy);
     if (Close.hAdapter)
         D3DKMTCloseAdapter(&Close);
-    ZeroMemory(&TimingDisplay, sizeof(TimingDisplay));
+    HeapFree(GetProcessHeap(), 0, Display);
+}
+
+static void
+DwmpCloseDisplay(void)
+{
+    DWMP_DISPLAY *Display = TimingDisplay;
+
+    TimingDisplay = NULL;
+    if (Display)
+        DwmpReleaseDisplay(Display);
 }
 
 static BOOL
@@ -47,15 +65,25 @@ DwmpOpenDisplay(const WCHAR *Name)
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
     D3DKMT_CREATEDEVICE Create;
 
-    if (TimingDisplay.Device && !lstrcmpW(TimingDisplay.Name, Name))
+    if (TimingDisplay && !lstrcmpW(TimingDisplay->Name, Name))
         return TRUE;
     DwmpCloseDisplay();
     ZeroMemory(&Open, sizeof(Open));
     lstrcpynW(Open.DeviceName, Name, ARRAYSIZE(Open.DeviceName));
     if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) < 0)
         return FALSE;
-    TimingDisplay.Adapter = Open.hAdapter;
-    TimingDisplay.Source = Open.VidPnSourceId;
+    TimingDisplay = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*TimingDisplay));
+    if (!TimingDisplay)
+    {
+        D3DKMT_CLOSEADAPTER Close = { Open.hAdapter };
+
+        D3DKMTCloseAdapter(&Close);
+        return FALSE;
+    }
+    TimingDisplay->References = 1;
+    TimingDisplay->Adapter = Open.hAdapter;
+    TimingDisplay->Source = Open.VidPnSourceId;
+    lstrcpynW(TimingDisplay->Name, Name, ARRAYSIZE(TimingDisplay->Name));
     ZeroMemory(&Create, sizeof(Create));
     Create.hAdapter = Open.hAdapter;
     if (D3DKMTCreateDevice(&Create) < 0)
@@ -63,8 +91,7 @@ DwmpOpenDisplay(const WCHAR *Name)
         DwmpCloseDisplay();
         return FALSE;
     }
-    TimingDisplay.Device = Create.hDevice;
-    lstrcpynW(TimingDisplay.Name, Name, ARRAYSIZE(TimingDisplay.Name));
+    TimingDisplay->Device = Create.hDevice;
     return TRUE;
 }
 
@@ -77,9 +104,9 @@ DwmpLastVBlank(LONGLONG *VBlank, ULONGLONG *Refreshes)
     *VBlank = 0;
     *Refreshes = 0;
     ZeroMemory(&State, sizeof(State));
-    State.hDevice = TimingDisplay.Device;
+    State.hDevice = TimingDisplay->Device;
     State.StateType = D3DKMT_DEVICESTATE_PRESENT;
-    State.PresentState.VidPnSourceId = TimingDisplay.Source;
+    State.PresentState.VidPnSourceId = TimingDisplay->Source;
     if (D3DKMTGetDeviceState(&State) < 0)
     {
         DwmpCloseDisplay();
@@ -97,12 +124,12 @@ DwmpRefreshPeriod(LONGLONG Frequency, UINT WholeRate)
     const D3DDDI_RATIONAL *Rate = &Mode.DisplayMode.RefreshRate;
     LONGLONG Period = Frequency / WholeRate;
 
-    if (TimingDisplay.Adapter)
+    if (TimingDisplay)
     {
         ZeroMemory(&Mode, sizeof(Mode));
-        Mode.VidPnSourceId = TimingDisplay.Source;
+        Mode.VidPnSourceId = TimingDisplay->Source;
         ZeroMemory(&Query, sizeof(Query));
-        Query.hAdapter = TimingDisplay.Adapter;
+        Query.hAdapter = TimingDisplay->Adapter;
         Query.Type = KMTQAITYPE_CURRENTDISPLAYMODE;
         Query.pPrivateDriverData = &Mode;
         Query.PrivateDriverDataSize = sizeof(Mode);
@@ -151,27 +178,35 @@ BOOL
 DwmpWaitForRefresh(void)
 {
     D3DKMT_WAITFORVERTICALBLANKEVENT Wait;
+    DWMP_DISPLAY *Display = NULL;
     MONITORINFOEXW Monitor;
-    BOOL Opened;
+    NTSTATUS Status;
 
-    ZeroMemory(&Wait, sizeof(Wait));
     DwmpPrimaryMonitor(&Monitor);
     AcquireSRWLockExclusive(&TimingLock);
-    Opened = DwmpOpenDisplay(Monitor.szDevice);
-    Wait.hAdapter = TimingDisplay.Adapter;
-    Wait.VidPnSourceId = TimingDisplay.Source;
+    if (DwmpOpenDisplay(Monitor.szDevice))
+    {
+        Display = TimingDisplay;
+        InterlockedIncrement(&Display->References);
+    }
     ReleaseSRWLockExclusive(&TimingLock);
-    if (!Opened)
+    if (!Display)
         return FALSE;
-    if (D3DKMTWaitForVerticalBlankEvent(&Wait) >= 0)
-        return TRUE;
-
-    /* The adapter may have restarted, so the next caller opens it again */
-    AcquireSRWLockExclusive(&TimingLock);
-    if (TimingDisplay.Adapter == Wait.hAdapter)
-        DwmpCloseDisplay();
-    ReleaseSRWLockExclusive(&TimingLock);
-    return FALSE;
+    ZeroMemory(&Wait, sizeof(Wait));
+    Wait.hAdapter = Display->Adapter;
+    Wait.VidPnSourceId = Display->Source;
+    Status = D3DKMTWaitForVerticalBlankEvent(&Wait);
+    if (Status < 0)
+    {
+        /* The adapter may have restarted, so the next caller opens it again */
+        AcquireSRWLockExclusive(&TimingLock);
+        if (TimingDisplay == Display)
+            DwmpCloseDisplay();
+        ReleaseSRWLockExclusive(&TimingLock);
+    }
+    DwmpReleaseDisplay(Display);
+    /* A wait that ran out saw no vertical blank */
+    return Status == STATUS_SUCCESS;
 }
 
 /**********************************************************************
