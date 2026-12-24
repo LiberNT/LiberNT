@@ -351,6 +351,8 @@ START_TEST(math_edge)
 
         CHECK_D_VALUE("fmainvstatus", fma(Inf, Bits64(0x8000000000000000ULL), 1.0),
                       InvalidDoubleBits, InvalidErrno, _SW_INVALID);
+        CHECK_D_VALUE("fmainfsumstatus", fma(Inf, 1.0, NegInf),
+                      InvalidDoubleBits, InvalidErrno, _SW_INVALID);
         CHECK_D("fmainvqnanstatus", fma(Inf, Bits64(0x8000000000000000ULL), Bits64(0xfff8000000000022ULL)),
                 0xfff8000000000022, 7, 0x0);
         CHECK_D("fmaxnanpayload", fma(Bits64(0x7ff8000000000011ULL), 1.0, Bits64(0xfff8000000000022ULL)),
@@ -358,6 +360,8 @@ START_TEST(math_edge)
         CHECK_D("fmaynanpayload", fma(1.0, Bits64(0x7ff8000000000011ULL), Bits64(0xfff8000000000022ULL)),
                 0x7ff8000000000011, 7, 0x0);
         CHECK_F_VALUE("fmafinvstatus", fmaf(FloatInf, Bits32(0x80000000U), 1.0f),
+                      InvalidFloatBits, InvalidErrno, _SW_INVALID);
+        CHECK_F_VALUE("fmafinfsumstatus", fmaf(FloatInf, 1.0f, -FloatInf),
                       InvalidFloatBits, InvalidErrno, _SW_INVALID);
         CHECK_F("fmafinvqnanstatus", fmaf(FloatInf, Bits32(0x80000000U), Bits32(0xffc00022U)),
                 0xffc00022, 7, 0x0);
@@ -466,6 +470,18 @@ START_TEST(math_edge)
                         0x7fc00022, 7, 0x0);
                 CHECK_F("fmafqonrevpayload", fmaf(Bits32(0x7fc00022U), Bits32(0x7fc00011U), 1.0f),
                         0x7fc00011, 7, 0x0);
+                CHECK_D("fmainvoninfsumstatus", fma(Inf, 1.0, NegInf),
+                        0xfff8000000000000, 7, _SW_INVALID);
+                CHECK_F("fmafinvoninfsumstatus", fmaf(FloatInf, 1.0f, -FloatInf),
+                        0xffc00000, 7, _SW_INVALID);
+                CHECK_D("fmainvonprodstatus", fma(Inf, Bits64(0x8000000000000000ULL), 1.0),
+                        0xfff8000000000000, 7, _SW_INVALID);
+                CHECK_F("fmafinvonprodstatus", fmaf(FloatInf, Bits32(0x80000000U), 1.0f),
+                        0xffc00000, 7, _SW_INVALID);
+                CHECK_D("fmasxonfinpayload", fma(Bits64(0x7ff0000000000011ULL), 1.0, 1.0),
+                        0x7ff8000000000011, 7, _SW_INVALID);
+                CHECK_F("fmafsxonfinpayload", fmaf(Bits32(0x7f800011U), 1.0f, 1.0f),
+                        0x7fc00011, 7, _SW_INVALID);
 
                 _set_FMA3_enable(0);
                 CHECK_D("fmaqoffpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), 1.0),
@@ -476,6 +492,18 @@ START_TEST(math_edge)
                         0x7fc00011, 7, 0x0);
                 CHECK_F("fmafqoffrevpayload", fmaf(Bits32(0x7fc00022U), Bits32(0x7fc00011U), 1.0f),
                         0x7fc00022, 7, 0x0);
+                CHECK_D("fmainvoffinfsumstatus", fma(Inf, 1.0, NegInf),
+                        0x7ff8000000000000, 33, _SW_INVALID);
+                CHECK_F("fmafinvoffinfsumstatus", fmaf(FloatInf, 1.0f, -FloatInf),
+                        0x7fc00000, 33, _SW_INVALID);
+                CHECK_D("fmainvoffprodstatus", fma(Inf, Bits64(0x8000000000000000ULL), 1.0),
+                        0x7ff8000000000000, 33, _SW_INVALID);
+                CHECK_F("fmafinvoffprodstatus", fmaf(FloatInf, Bits32(0x80000000U), 1.0f),
+                        0x7fc00000, 33, _SW_INVALID);
+                CHECK_D("fmasxofffinpayload", fma(Bits64(0x7ff0000000000011ULL), 1.0, 1.0),
+                        0x7ff0000000000011, 7, 0x0);
+                CHECK_F("fmafsxofffinpayload", fmaf(Bits32(0x7f800011U), 1.0f, 1.0f),
+                        0x7f800011, 7, 0x0);
 
                 _set_FMA3_enable(1);
                 CHECK_D("fmaqreonpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), 1.0),
