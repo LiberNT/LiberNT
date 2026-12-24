@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API Tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A page of a mapped file that a pending transfer holds, while the file is written through a handle
+ * PURPOSE:     A page of a mapped file that a pending transfer holds, while the file is written through a handle or cut
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -59,6 +59,38 @@ static const WRITE_CASE WriteCases[] =
     { "received, view gone, write-through", HeldForWriting, FALSE, TRUE, FILE_FLAG_WRITE_THROUGH, 0, PAGE, 0, 'D' },
     { "received, part written through", HeldForWriting, FALSE, FALSE, FILE_FLAG_WRITE_THROUGH, 100, 1000, 0, 'D' },
     { "received, cached", HeldForWriting, FALSE, FALSE, 0, 0, PAGE, 0, 'D' },
+};
+
+typedef enum _CUT_KIND
+{
+    CutEndOfFile,
+    CutAllocation,
+    CutByOverwriting,
+    CutByDeleting
+} CUT_KIND;
+
+typedef struct _CUT_CASE
+{
+    PCSTR Name;
+    CUT_KIND Kind;
+    LONGLONG Size;
+    DWORD Error;
+} CUT_CASE;
+
+/* What Windows 11 answers while a transfer writes to the second page, wherever the new end is */
+static const CUT_CASE CutCases[] =
+{
+    { "end of file at 0", CutEndOfFile, 0, ERROR_USER_MAPPED_FILE },
+    { "end of file in front of the page", CutEndOfFile, PAGE, ERROR_USER_MAPPED_FILE },
+    { "end of file in the page", CutEndOfFile, PAGE + 100, ERROR_USER_MAPPED_FILE },
+    { "end of file behind the page", CutEndOfFile, 8 * PAGE, ERROR_USER_MAPPED_FILE },
+    { "end of file one page less", CutEndOfFile, (FILE_PAGES - 1) * PAGE, ERROR_USER_MAPPED_FILE },
+    { "end of file unchanged", CutEndOfFile, FILE_PAGES * PAGE, ERROR_SUCCESS },
+    { "end of file further away", CutEndOfFile, 2 * FILE_PAGES * PAGE, ERROR_SUCCESS },
+    { "allocation in front of the page", CutAllocation, PAGE, ERROR_USER_MAPPED_FILE },
+    { "allocation behind the page", CutAllocation, 8 * PAGE, ERROR_USER_MAPPED_FILE },
+    { "overwritten", CutByOverwriting, 0, ERROR_USER_MAPPED_FILE },
+    { "deleted", CutByDeleting, FILE_PAGES * PAGE, ERROR_ACCESS_DENIED },
 };
 
 typedef struct _TRANSFER
@@ -321,6 +353,89 @@ TestWrite(_In_ const WRITE_CASE *Case)
     Finish();
 }
 
+static DWORD
+Cut(_In_ const CUT_CASE *Case)
+{
+    FILE_ALLOCATION_INFO Allocation;
+    FILE_DISPOSITION_INFO Disposition = { TRUE };
+    LARGE_INTEGER Size;
+    DWORD Error = ERROR_SUCCESS;
+    HANDLE Handle;
+
+    Size.QuadPart = Case->Size;
+    Allocation.AllocationSize.QuadPart = Case->Size;
+    if (Case->Kind == CutEndOfFile)
+    {
+        if (!SetFilePointerEx(File, Size, NULL, FILE_BEGIN) || !SetEndOfFile(File))
+            Error = GetLastError();
+        return Error;
+    }
+    if (Case->Kind == CutAllocation)
+    {
+        if (!SetFileInformationByHandle(File, FileAllocationInfo, &Allocation, sizeof(Allocation)))
+            Error = GetLastError();
+        return Error;
+    }
+    Handle = CreateFileW(Name, GENERIC_READ | GENERIC_WRITE | DELETE, ANY_SHARE, NULL,
+                         Case->Kind == CutByOverwriting ? CREATE_ALWAYS : OPEN_EXISTING, 0, NULL);
+    if (Handle == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    if (Case->Kind == CutByDeleting)
+    {
+        if (!SetFileInformationByHandle(Handle, FileDispositionInfo, &Disposition, sizeof(Disposition)))
+            Error = GetLastError();
+        Disposition.DeleteFile = FALSE;
+        if (Error == ERROR_SUCCESS)
+            ok(SetFileInformationByHandle(Handle, FileDispositionInfo, &Disposition, sizeof(Disposition)),
+               "%s: keeping the file failed: %lu\n", Case->Name, GetLastError());
+    }
+    CloseHandle(Handle);
+    return Error;
+}
+
+static BOOL
+CheckCut(_In_ const CUT_CASE *Case, _In_ PCSTR When, _In_ DWORD Expected)
+{
+    LONGLONG Left = Expected == ERROR_SUCCESS ? Case->Size : FILE_PAGES * PAGE;
+    DWORD Error = Cut(Case);
+    LARGE_INTEGER Size = { 0 };
+
+    ok(Error == Expected, "%s, %s: error %lu and not %lu\n", Case->Name, When, Error, Expected);
+    ok(GetFileSizeEx(File, &Size) && Size.QuadPart == Left, "%s, %s: the file has %I64d bytes and not %I64d\n",
+       Case->Name, When, Size.QuadPart, Left);
+    return Size.QuadPart == Left;
+}
+
+static VOID
+TestCut(_In_ const CUT_CASE *Case, _In_ HOLD Hold, _In_ BOOL Changed)
+{
+    CUT_CASE Whole = { Case->Name, CutEndOfFile, FILE_PAGES * PAGE, ERROR_SUCCESS };
+    DWORD Kept = Case->Size > PAGE && Case->Size < 2 * PAGE ? (DWORD)Case->Size - PAGE : PAGE;
+    BOOL Good;
+
+    if (BeginHold(Hold, Changed, TRUE))
+    {
+        Good = CheckCut(Case, Hold == HeldForWriting ? "receiving" : "sending",
+                        Hold == HeldForWriting ? Case->Error : ERROR_SUCCESS);
+        if (Hold == HeldForWriting && Case->Error != ERROR_SUCCESS)
+        {
+            EndHold(Case->Name, Hold, 0, PAGE, 0);
+            if (Good)
+                CheckPage(Case->Name, "received", 0, PAGE, 'D');
+        }
+        else
+        {
+            EndHold(Case->Name, Hold, 0, Kept, Changed ? 'M' : 'A');
+            CheckBytes(Case->Name, "sent behind the new end", "transfer", Aligned + Kept, PAGE - Kept, 0);
+        }
+        CheckCut(Case, "after the transfer", ERROR_SUCCESS);
+        Good = CheckCut(&Whole, "whole again", ERROR_SUCCESS);
+        if (Good && Case->Size <= PAGE)
+            CheckPage(Case->Name, "whole again", 0, PAGE, 0);
+    }
+    Finish();
+}
+
 START_TEST(LockedFilePages)
 {
     WCHAR Folder[MAX_PATH];
@@ -338,6 +453,8 @@ START_TEST(LockedFilePages)
     }
     for (i = 0; i < _countof(WriteCases); i++)
         TestWrite(&WriteCases[i]);
+    for (i = 0; i < 4 * _countof(CutCases); i++)
+        TestCut(&CutCases[i / 4], (i & 1) ? HeldForWriting : HeldForReading, (i & 2) != 0);
     VirtualFree(Filler, 0, MEM_RELEASE);
     VirtualFree(Aligned, 0, MEM_RELEASE);
     WSACleanup();
