@@ -20,7 +20,8 @@ RunCmd(PCWSTR Cmd, PCWSTR Arguments, BOOL Stderr)
     WCHAR Line[1024];
     HANDLE Read, Write, Null;
     static char Output[16384];
-    DWORD Total = 0, Got;
+    DWORD Total = 0, Got, Wait;
+    BOOL Queried;
 
     Output[0] = 0;
     LastExit = 0;
@@ -39,8 +40,10 @@ RunCmd(PCWSTR Cmd, PCWSTR Arguments, BOOL Stderr)
         Write = NULL;
         while (Total < sizeof(Output) - 1 && ReadFile(Read, Output + Total, sizeof(Output) - 1 - Total, &Got, NULL) && Got)
             Total += Got;
-        WaitForSingleObject(Process.hProcess, 10000);
-        GetExitCodeProcess(Process.hProcess, &LastExit);
+        Wait = WaitForSingleObject(Process.hProcess, 10000);
+        ok(Wait == WAIT_OBJECT_0, "cmd.exe did not exit within 10 s, wait result %lu\n", Wait);
+        Queried = GetExitCodeProcess(Process.hProcess, &LastExit);
+        ok(Queried, "GetExitCodeProcess failed, error %lu\n", GetLastError());
         CloseHandle(Process.hProcess);
         CloseHandle(Process.hThread);
     }
@@ -280,6 +283,19 @@ TestMissingVolume(PCWSTR Cmd, PCWSTR WorkingDir)
     ok(LastExit == 1, "dir on the missing volume %lc returned %lu, expected 1\n", Root[0], LastExit);
     Output = RunCmd(Cmd, Arguments, TRUE);
     ok(!strcmp(Output, Expected), "stderr mismatch: expected \"%s\", got \"%s\"\n", Expected, Output);
+
+    /* The shared printer's second call site: vol on the same letter fails a
+     * volume query too. Windows 11 measures: which system message its vol
+     * prints depends on the inherited std handles, so pin the shape of the
+     * shared output instead: one message line with a single trailing newline,
+     * never the doubled newline nor an empty line of its own. */
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"vol %c:", Root[0]);
+    Output = RunCmd(Cmd, Arguments, TRUE);
+    Length = (DWORD)strlen(Output);
+    ok(Length > 2 && strncmp(Output, "\r\n", 2) &&
+       !strncmp(Output + Length - 2, "\r\n", 2) &&
+       (Length < 4 || strncmp(Output + Length - 4, "\r\n\r\n", 4)),
+       "vol stderr is not one message line ending in a single newline: \"%s\"\n", Output);
 
     StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir \"%s\"", WorkingDir);
     Output = RunCmd(Cmd, Arguments, FALSE);
