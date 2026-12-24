@@ -33,6 +33,7 @@ typedef struct _IOP_DMA_HARDWARE
     ULONG64 (*TableEntry)(_In_ ULONG64 Address, _In_ ULONG Level);
     ULONG64 (*PageEntry)(_In_ ULONG64 Address, _In_ ULONG Level, _In_ ULONG Access);
     BOOLEAN (*IsPage)(_In_ ULONG64 Entry, _In_ ULONG Level);
+    ULONG (*PageAccess)(_In_ ULONG64 Entry);
     /* Turns translation on; devices without a domain keep the addresses they always used */
     NTSTATUS (*Enable)(VOID);
     NTSTATUS (*CheckDevice)(_In_ USHORT RequesterId);

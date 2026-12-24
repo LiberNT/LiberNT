@@ -55,6 +55,7 @@ extern void func_arm64ec_stack_probe(void);
 extern void func_wow64_startup(void);
 extern void func_wow64_native_process(void);
 extern void func_KnownDlls(void);
+extern void func_FilterManagerErrors(void);
 extern void func_LdrBaseAddressIndex(void);
 extern void func_LdrBoundImports(void);
 extern void func_LdrEnumResources(void);
@@ -433,6 +434,7 @@ const struct test winetest_testlist[] =
     { "arm64_chpe",                     func_arm64_chpe },
     { "arm64ec_stack_probe",             func_arm64ec_stack_probe },
     { "KnownDlls",                      func_KnownDlls },
+    { "FilterManagerErrors",            func_FilterManagerErrors },
     { "LdrBaseAddressIndex",            func_LdrBaseAddressIndex },
     { "LdrBoundImports",                func_LdrBoundImports },
     { "LdrEnumResources",               func_LdrEnumResources },

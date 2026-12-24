@@ -481,6 +481,14 @@ IopAmdviIsPage(
     return (Entry & AMDVI_PAGE_NEXT_LEVEL(7)) == 0;
 }
 
+static
+ULONG
+IopAmdviPageAccess(
+    _In_ ULONG64 Entry)
+{
+    return ((Entry & AMDVI_PAGE_READ) != 0 ? IOMMU_ACCESS_READ : 0) | ((Entry & AMDVI_PAGE_WRITE) != 0 ? IOMMU_ACCESS_WRITE : 0);
+}
+
 const IOP_DMA_HARDWARE *
 IopFindAmdRemapping(VOID)
 {
@@ -527,6 +535,7 @@ IopFindAmdRemapping(VOID)
     IopAmdviHardware.TableEntry = IopAmdviTableEntry;
     IopAmdviHardware.PageEntry = IopAmdviPageEntry;
     IopAmdviHardware.IsPage = IopAmdviIsPage;
+    IopAmdviHardware.PageAccess = IopAmdviPageAccess;
     IopAmdviHardware.Enable = IopAmdviEnable;
     IopAmdviHardware.CheckDevice = IopAmdviCheckDevice;
     IopAmdviHardware.SetDevice = IopAmdviSetDevice;
