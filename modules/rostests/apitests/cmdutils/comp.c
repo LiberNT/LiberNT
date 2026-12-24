@@ -925,3 +925,79 @@ START_TEST(comp)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(comp_quoted_switches)
+{
+#define BAD_COMMAND_LINE "Bad command line syntax\r\n\r\n"
+    static const COMP_FILE Files[] =
+    {
+        { L"A.TXT", "a\r\nb\r\n" },
+        { L"B.TXT", "a\r\nc\r\n" },
+        { L"A SPACE.TXT", "a\r\nb\r\n" },
+        { L"B SPACE.TXT", "a\r\nc\r\n" },
+    };
+    static const COMP_TEST Tests[] =
+    {
+        { L"A.TXT B.TXT /M \"/N=1 \"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/N= 1\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/N=1\t2\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/N=\t\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/N=1\f\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/N=1\x2003\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/D \"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/ D\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/D\v\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/C\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT \"/M\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/Q\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/N=x\"", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"\"A SPACE.TXT\" \"B SPACE.TXT\" /M /N=1", NULL, 0,
+          "Comparing A SPACE.TXT and B SPACE.TXT...\r\nFiles compare OK\r\n\r\n", "" },
+        { L"\"A SPACE.TXT\" \"B SPACE.TXT\" /M /N=2", NULL, 1,
+          "Comparing A SPACE.TXT and B SPACE.TXT...\r\n"
+          "Compare error at LINE 2\r\nfile1 = 62\r\nfile2 = 63\r\n", "" },
+        { L"A.TXT B.TXT /M /D /A", NULL, 1,
+          "Comparing A.TXT and B.TXT...\r\n"
+          "Compare error at OFFSET 3\r\nfile1 = b\r\nfile2 = c\r\n", "" },
+        { L"A.TXT B.TXT /M /N=1 /D", NULL, 0,
+          "Comparing A.TXT and B.TXT...\r\nFiles compare OK\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M /N=1 /N=2", NULL, 2, "Invalid switch - /N=2\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M /N=\"1\"", NULL, 2, "Invalid switch - /N=\"1\"\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M /\"N=1\"", NULL, 2, "Invalid switch - /\"N=1\"\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M \"/\"N=1", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M \"/N\"=1", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M /N=1\"\"", NULL, 2, "Invalid switch - /N=1\"\"\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M \"\"/N=1", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M /N=\"\"1", NULL, 2, "Invalid switch - /N=\"\"1\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M /N=1\" \"", NULL, 2, "Invalid switch - /N=1\" \"\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M /N=\" 1\"", NULL, 2, "Invalid switch - /N=\" 1\"\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M /\"D\"", NULL, 2, "Invalid switch - /\"D\"\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M \"/\"D", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M /D\"\"", NULL, 2, "Invalid switch - /D\"\"\r\n\r\n", "" },
+        { L"A\".TXT\" B.TXT /M /N=1", NULL, 0,
+          "Comparing A.TXT and B.TXT...\r\nFiles compare OK\r\n\r\n", "" },
+        { L"A.TXT B\".TXT\" /M /N=1", NULL, 0,
+          "Comparing A.TXT and B.TXT...\r\nFiles compare OK\r\n\r\n", "" },
+        { L"\"/N=1\" A.TXT B.TXT /M", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"/M \"/N=1\" A.TXT B.TXT", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT \"/N=1\" B.TXT /M", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M /Q \"/N=1\"", NULL, 2, "Invalid switch - /Q\r\n\r\n", "" },
+        { L"A.TXT B.TXT /M \"/Q\" /N=1", NULL, 2, BAD_COMMAND_LINE, "" },
+        { L"A.TXT B.TXT /M /D /\"A\"", NULL, 2, "Invalid switch - /\"A\"\r\n\r\n", "" },
+    };
+    WCHAR Current[MAX_PATH] = L"";
+    DWORD Length;
+    BOOL Entered;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    EnterTestFolder(Folder);
+    Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
+    Entered = Length && Length < ARRAYSIZE(Current) && !_wcsicmp(Current, Folder);
+    ok(Entered, "Could not enter the fixture folder '%ls'\n", Folder);
+    if (Entered && MakeFiles(Files, ARRAYSIZE(Files)))
+        RunCases(Tests, ARRAYSIZE(Tests));
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+#undef BAD_COMMAND_LINE
+}

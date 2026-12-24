@@ -4,6 +4,7 @@
 extern void func_attrib(void);
 extern void func_choice(void);
 extern void func_comp(void);
+extern void func_comp_quoted_switches(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
 extern void func_find(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "attrib", func_attrib },
     { "choice", func_choice },
     { "comp", func_comp },
+    { "comp_quoted_switches", func_comp_quoted_switches },
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },
     { "find", func_find },
