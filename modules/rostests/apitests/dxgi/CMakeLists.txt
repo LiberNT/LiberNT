@@ -50,6 +50,7 @@ add_executable(dxgi_apitest
     copy_depth_stencil.cpp
     volume_readback.cpp
     wait_vblank.cpp
+    window_cloak.cpp
     window_frames.cpp
     dwm_render.cpp
     viewport_levels.cpp
