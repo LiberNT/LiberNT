@@ -422,6 +422,138 @@ TestInterruptFromAnotherThread(VOID)
     DeleteGuest(&Guest);
 }
 
+typedef struct _RUNNER
+{
+    PGUEST Guest;
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+} RUNNER, *PRUNNER;
+
+static
+DWORD
+WINAPI
+RunUntilExit(
+    _In_ PVOID Parameter)
+{
+    PRUNNER Runner = Parameter;
+
+    WHvRunVirtualProcessor(Runner->Guest->Partition, 0, &Runner->Exit, sizeof(Runner->Exit));
+    return 0;
+}
+
+/* Returns once the thread sleeps in a request of its own, or FALSE when it ended instead */
+static
+BOOL
+WaitUntilThreadSleeps(
+    _In_ HANDLE Thread,
+    _In_ DWORD ThreadId)
+{
+    static UCHAR Buffer[0x100000];
+    PSYSTEM_PROCESS_INFORMATION Process;
+    PSYSTEM_THREAD_INFORMATION Threads;
+    NTSTATUS Status;
+    ULONG Index;
+
+    while (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
+    {
+        Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, sizeof(Buffer), NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            return FALSE;
+        }
+        for (Process = (PVOID)Buffer; HandleToUlong(Process->UniqueProcessId) != GetCurrentProcessId();
+             Process = (PVOID)((PUCHAR)Process + Process->NextEntryOffset))
+        {
+            if (Process->NextEntryOffset == 0)
+            {
+                ok(FALSE, "The process is not in the list\n");
+                return FALSE;
+            }
+        }
+        Threads = (PSYSTEM_THREAD_INFORMATION)(Process + 1);
+        for (Index = 0; Index < Process->NumberOfThreads; Index++)
+        {
+            if (HandleToUlong(Threads[Index].ClientId.UniqueThread) == ThreadId &&
+                Threads[Index].ThreadState == Waiting && Threads[Index].WaitReason == UserRequest)
+            {
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+/* A thread that sleeps because its guest halts can be terminated, and the guest does not run once more */
+static
+VOID
+TestTerminateWhileHalted(VOID)
+{
+    static const UCHAR Code[] =
+    {
+        0xC6, 0x06, 0x00, 0x20, 0x01,       /* mov byte [2000h], 1 */
+        0xFB,                               /* sti */
+        0xF4,                               /* hlt */
+        0xEB, 0xFD                          /* jmp to the hlt */
+    };
+    static const UCHAR Handler[] =
+    {
+        0xC6, 0x06, 0x01, 0x20, 0x01,       /* mov byte [2001h], 1 */
+        0xE6, 0x80,                         /* out 80h, al */
+        0xCF                                /* iret */
+    };
+    static ULONG Apic[1024];
+    WHV_INTERRUPT_CONTROL Interrupt = { 0 };
+    RUNNER Runner = { 0 };
+    DWORD ThreadId, Result = 0;
+    UINT32 Written = 0;
+    HANDLE Thread;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, TRUE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    LoadCode(&Guest, Code, sizeof(Code));
+    CopyMemory(Guest.Memory + 0x3000, Handler, sizeof(Handler));
+    *(USHORT *)(Guest.Memory + 0x40 * 4) = 0x3000;
+    *(USHORT *)(Guest.Memory + 0x40 * 4 + 2) = 0;
+
+    ok_hr(WHvGetVirtualProcessorInterruptControllerState2(Guest.Partition, 0, Apic, sizeof(Apic), &Written), S_OK);
+    Apic[0xF0 / 4] |= 0x100;
+    ok_hr(WHvSetVirtualProcessorInterruptControllerState2(Guest.Partition, 0, Apic, sizeof(Apic)), S_OK);
+
+    Runner.Guest = &Guest;
+    Thread = CreateThread(NULL, 0, RunUntilExit, &Runner, 0, &ThreadId);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (Thread == NULL)
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    while (*(volatile UCHAR *)(Guest.Memory + 0x2000) == 0)
+        YieldProcessor();
+    ok(WaitUntilThreadSleeps(Thread, ThreadId), "The run ended with exit reason 0x%x\n", Runner.Exit.ExitReason);
+
+    ok(TerminateThread(Thread, 0x55), "TerminateThread failed with %lu\n", GetLastError());
+
+    /* Ends the halt if the thread still sleeps in it */
+    Interrupt.Type = WHvX64InterruptTypeFixed;
+    Interrupt.DestinationMode = WHvX64InterruptDestinationModePhysical;
+    Interrupt.TriggerMode = WHvX64InterruptTriggerModeEdge;
+    Interrupt.Destination = 0;
+    Interrupt.Vector = 0x40;
+    ok_hr(WHvRequestInterrupt(Guest.Partition, &Interrupt, sizeof(Interrupt)), S_OK);
+
+    ok_int(WaitForSingleObject(Thread, INFINITE), WAIT_OBJECT_0);
+    ok(GetExitCodeThread(Thread, &Result), "GetExitCodeThread failed with %lu\n", GetLastError());
+    ok_int(Result, 0x55);
+    ok_int(Guest.Memory[0x2001], 0);
+    CloseHandle(Thread);
+
+    DeleteGuest(&Guest);
+}
+
 /* The guest writes EFER: the bits it may set are kept, and a reserved one raises #GP */
 static
 VOID
@@ -927,6 +1059,7 @@ START_TEST(RunVirtualProcessor)
     TestMemoryAndCpuid();
     TestInterrupt();
     TestInterruptFromAnotherThread();
+    TestTerminateWhileHalted();
     TestEferWrites();
     TestLongMode();
     TestEferInLongMode();
