@@ -846,6 +846,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoIs32bitProcess_user.c
     ntos_io/IoQueryDirectory_user.c
     ntos_io/IoQueryEa_user.c
+    ntos_io/IoRemoveIoCompletionCount_user.c
     ntos_io/IoCustomTargetEvent_user.c
     ntos_io/IoPlugPlayEvent_user.c
     ntos_io/IoDeviceTree_user.c
