@@ -25,6 +25,11 @@
  */
 
 #include "ndis6_internal.h"
+#include <ntpoapi.h>
+
+static VOID
+Ndis6NotifyPowerProfile(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
 
 LIST_ENTRY  g_Ndis6DriverList;
 KSPIN_LOCK  g_Ndis6DriverListLock;
@@ -1367,6 +1372,8 @@ Ndis6StartAdapter(
          * Running binding after the miniport restart succeeds. */
         {
             extern VOID Ndis6BindAllProtocolsToAdapter(PLOGICAL_ADAPTER);
+
+            Ndis6NotifyPowerProfile(Ext);
             NdisStatus = Ndis6AttachFiltersToAdapter(Adapter);
             if (NdisStatus == NDIS_STATUS_SUCCESS)
                 Ndis6BindAllProtocolsToAdapter(Adapter);
@@ -1516,7 +1523,7 @@ Ndis6DispatchPnp(
                 Ext->SurpriseRemoved = TRUE;
                 if (Ext->Initialized)
                 {
-                    Ndis6NotifyMiniportDevicePnPEvent(Ext, NdisDevicePnPEventSurpriseRemoved);
+                    Ndis6NotifyMiniportDevicePnPEvent(Ext, NdisDevicePnPEventSurpriseRemoved, NULL, 0);
                     Ndis6CallMiniportHaltEx(Adapter, NdisHaltDeviceSurpriseRemoved);
                     Ext->Initialized = FALSE;
                 }
@@ -1691,6 +1698,7 @@ Ndis6ApplyMiniportPowerState(
         {
             BOOLEAN Detached = Ext->StackDetached;
 
+            Ndis6NotifyPowerProfile(Ext);
             if (Detached)
                 Status = Ndis6AttachStackAfterSleep(Adapter);
             if (Status == NDIS_STATUS_SUCCESS)
@@ -1836,7 +1844,9 @@ Ndis6PowerCompletionRoutine(
 VOID
 Ndis6NotifyMiniportDevicePnPEvent(
     _In_ PNDIS6_ADAPTER_EXT     Ext,
-    _In_ NDIS_DEVICE_PNP_EVENT  Event)
+    _In_ NDIS_DEVICE_PNP_EVENT  Event,
+    _In_reads_bytes_opt_(Length) PVOID Information,
+    _In_ ULONG                  Length)
 {
     NET_DEVICE_PNP_EVENT NetEvent;
 
@@ -1851,10 +1861,27 @@ Ndis6NotifyMiniportDevicePnPEvent(
     NetEvent.Header.Size     = sizeof(NetEvent);
     NetEvent.DevicePnPEvent  = Event;
     NetEvent.PortNumber      = 0;
-    NetEvent.InformationBuffer       = NULL;
-    NetEvent.InformationBufferLength = 0;
+    NetEvent.InformationBuffer       = Information;
+    NetEvent.InformationBufferLength = Length;
 
     Ndis6FilterDispatchDevicePnPEvent(Ext->Adapter, &NetEvent);
+}
+
+/* A miniport hears where the power comes from before each restart after a start or a sleep */
+/* TODO: tell it when the power source changes in between */
+static VOID
+Ndis6NotifyPowerProfile(
+    _In_ PNDIS6_ADAPTER_EXT Ext)
+{
+    SYSTEM_BATTERY_STATE Battery;
+    ULONG Profile;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!NT_SUCCESS(ZwPowerInformation(SystemBatteryState, NULL, 0, &Battery, sizeof(Battery))))
+        return;
+    Profile = Battery.AcOnLine ? NdisPowerProfileAcOnLine : NdisPowerProfileBattery;
+    Ndis6NotifyMiniportDevicePnPEvent(Ext, NdisDevicePnPEventPowerProfileChanged, &Profile, sizeof(Profile));
 }
 
 VOID

@@ -26,6 +26,20 @@ static ULONG Inits, Forwards, Completions, InitsAtCompletion;
 static BOOLEAN InitializedAtCompletion, ResourcesAtInit;
 static struct { PIO_WORKITEM_ROUTINE_EX Routine; PVOID Context; PVOID Object; BOOLEAN Queued; ULONG Allocated, Freed; } Work;
 
+VOID Ndis6FilterDispatchDevicePnPEvent(PLOGICAL_ADAPTER LogicalAdapter, PNET_DEVICE_PNP_EVENT Event)
+{
+    (void)LogicalAdapter;
+    HOST_CHECK(Event->DevicePnPEvent == NdisDevicePnPEventPowerProfileChanged && *(PULONG)Event->InformationBuffer == NdisPowerProfileAcOnLine);
+}
+NTSTATUS NTAPI ZwPowerInformation(POWER_INFORMATION_LEVEL Level, PVOID Input, ULONG InputLength, PVOID Output, ULONG OutputLength)
+{
+    (void)Input; (void)InputLength;
+    HOST_CHECK(Level == SystemBatteryState && OutputLength == sizeof(SYSTEM_BATTERY_STATE));
+    RtlZeroMemory(Output, OutputLength);
+    ((PSYSTEM_BATTERY_STATE)Output)->AcOnLine = TRUE;
+    return STATUS_SUCCESS;
+}
+
 static NDIS_STATUS NTAPI FakeInitializeEx(NDIS_HANDLE MiniportAdapterHandle, NDIS_HANDLE MiniportDriverContext,
                                           PNDIS_MINIPORT_INIT_PARAMETERS MiniportInitParameters)
 {
