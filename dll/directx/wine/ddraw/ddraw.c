@@ -3391,16 +3391,16 @@ static HRESULT WINAPI ddraw7_EnumSurfaces(IDirectDraw7 *iface, DWORD flags,
     if (!callback)
         return DDERR_INVALIDPARAMS;
 
+    if (surface_desc && (surface_desc->dwSize != sizeof(*surface_desc) || (surface_desc->dwFlags & DDSD_LPSURFACE)
+            || !(surface_desc->dwFlags & DDSD_WIDTH) != !(surface_desc->dwFlags & DDSD_HEIGHT)))
+        return DDERR_INVALIDPARAMS;
+
     if (flags & ~(DDENUMSURFACES_ALL | DDENUMSURFACES_MATCH | DDENUMSURFACES_NOMATCH | DDENUMSURFACES_CANBECREATED
             | DDENUMSURFACES_DOESEXIST))
         return DDERR_INVALIDPARAMS;
 
     search = flags & (DDENUMSURFACES_ALL | DDENUMSURFACES_MATCH | DDENUMSURFACES_NOMATCH);
-    if (search != DDENUMSURFACES_ALL && search != DDENUMSURFACES_MATCH && search != DDENUMSURFACES_NOMATCH)
-        return DDERR_INVALIDPARAMS;
-
-    if ((flags & (DDENUMSURFACES_CANBECREATED | DDENUMSURFACES_DOESEXIST))
-            == (DDENUMSURFACES_CANBECREATED | DDENUMSURFACES_DOESEXIST))
+    if (search && search != DDENUMSURFACES_ALL && search != DDENUMSURFACES_MATCH && search != DDENUMSURFACES_NOMATCH)
         return DDERR_INVALIDPARAMS;
 
     if (search != DDENUMSURFACES_ALL && !surface_desc)
@@ -3414,7 +3414,7 @@ static HRESULT WINAPI ddraw7_EnumSurfaces(IDirectDraw7 *iface, DWORD flags,
             return DDERR_INVALIDPARAMS;
 
         if (!surface_desc || (surface_desc->dwFlags & (DDSD_CKDESTOVERLAY | DDSD_CKDESTBLT | DDSD_CKSRCOVERLAY
-                | DDSD_CKSRCBLT | DDSD_LPSURFACE)))
+                | DDSD_CKSRCBLT)))
             return DDERR_INVALIDPARAMS;
 
         wined3d_mutex_lock();
@@ -3525,7 +3525,12 @@ static HRESULT WINAPI ddraw2_EnumSurfaces(IDirectDraw2 *iface, DWORD flags,
     cbcontext.func = callback;
     cbcontext.context = context;
 
-    if (surface_desc) DDSD_to_DDSD2(surface_desc, &surface_desc2);
+    if (surface_desc)
+    {
+        if (surface_desc->dwSize != sizeof(*surface_desc))
+            return DDERR_INVALIDPARAMS;
+        DDSD_to_DDSD2(surface_desc, &surface_desc2);
+    }
     return ddraw7_EnumSurfaces(&ddraw->IDirectDraw7_iface, flags,
             surface_desc ? &surface_desc2 : NULL, &cbcontext, EnumSurfacesCallbackThunk);
 }
@@ -3543,7 +3548,12 @@ static HRESULT WINAPI ddraw1_EnumSurfaces(IDirectDraw *iface, DWORD flags,
     cbcontext.func = callback;
     cbcontext.context = context;
 
-    if (surface_desc) DDSD_to_DDSD2(surface_desc, &surface_desc2);
+    if (surface_desc)
+    {
+        if (surface_desc->dwSize != sizeof(*surface_desc))
+            return DDERR_INVALIDPARAMS;
+        DDSD_to_DDSD2(surface_desc, &surface_desc2);
+    }
     return ddraw7_EnumSurfaces(&ddraw->IDirectDraw7_iface, flags,
             surface_desc ? &surface_desc2 : NULL, &cbcontext, EnumSurfacesCallbackThunk);
 }
