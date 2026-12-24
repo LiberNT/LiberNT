@@ -280,13 +280,13 @@ WSAPoll(IN OUT LPWSAPOLLFD fdArray,
         }
         WsSockDereference(Socket);
 
-        Events = AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT | AFD_EVENT_CONNECT_FAIL;
+        Events = AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT;
         if (fdArray[Index].events & POLLRDNORM)
             Events |= AFD_EVENT_ACCEPT | AFD_EVENT_RECEIVE;
         if (fdArray[Index].events & POLLRDBAND)
             Events |= AFD_EVENT_OOB_RECEIVE;
         if (fdArray[Index].events & POLLWRNORM)
-            Events |= AFD_EVENT_SEND;
+            Events |= AFD_EVENT_SEND | AFD_EVENT_CONNECT_FAIL;
 
         PollSocket = fdArray[Index].fd;
         PollInfo->Handles[PollInfo->HandleCount].Handle = fdArray[Index].fd;
