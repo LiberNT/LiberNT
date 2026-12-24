@@ -33,7 +33,7 @@ static void MakeList(CLIP_LIST *list, const RECT *bound, const RECT *rects, DWOR
 static void CheckList(const char *name, IDirectDrawClipper *clipper, RECT *clip, const CLIP_LIST *expected,
                       DWORD needed)
 {
-    CLIP_LIST list;
+    CLIP_LIST list, untouched;
     DWORD size;
     HRESULT hr;
 
@@ -42,10 +42,25 @@ static void CheckList(const char *name, IDirectDrawClipper *clipper, RECT *clip,
     ok(hr == DD_OK, "%s: size query %#lx\n", name, hr);
     ok(size == needed, "%s: needs %lu bytes, expected %lu\n", name, size, needed);
 
+    memset(&untouched, 0xcc, sizeof(untouched));
+    memset(&list, 0xcc, sizeof(list));
     size = needed - 1;
     hr = IDirectDrawClipper_GetClipList(clipper, clip, (RGNDATA *)&list, &size);
     ok(hr == DDERR_REGIONTOOSMALL, "%s: small buffer %#lx\n", name, hr);
     ok(size == needed, "%s: small buffer needs %lu bytes, expected %lu\n", name, size, needed);
+    ok(list.header.nCount == 0, "%s: small buffer has %lu rectangles\n", name, list.header.nCount);
+    list.header.nCount = untouched.header.nCount;
+    ok(!memcmp(&list, &untouched, sizeof(list)), "%s: more than the count was written to the small buffer\n", name);
+
+    size = needed;
+    hr = IDirectDrawClipper_GetClipList(clipper, clip, (RGNDATA *)&list, &size);
+    ok(hr == DD_OK, "%s: exact buffer %#lx\n", name, hr);
+    ok(size == needed, "%s: exact buffer size became %lu, expected %lu\n", name, size, needed);
+    ok(!memcmp(&list.header, &expected->header, sizeof(list.header)), "%s: wrong header in the exact buffer\n", name);
+    ok(!memcmp(list.rects, expected->rects, expected->header.nCount * sizeof(RECT)),
+       "%s: wrong rectangles in the exact buffer\n", name);
+    ok(!memcmp((BYTE *)&list + needed, (BYTE *)&untouched + needed, sizeof(list) - needed),
+       "%s: written behind the exact buffer\n", name);
 
     memset(&list, 0xcc, sizeof(list));
     size = sizeof(list);
