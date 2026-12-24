@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Validate alphabetic and numeric wide ctype locale functions
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
