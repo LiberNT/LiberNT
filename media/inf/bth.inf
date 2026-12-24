@@ -104,6 +104,15 @@ BluetoothClassName="Bluetooth Radios"
 [Strings.0404]
 BTUSB.DeviceDesc="標準 USB 藍牙無線電"
 BluetoothClassName="藍牙無線電"
+ReactOS = "LiberNT 專案"
+BthMini.DeviceDesc = "一般藍牙無線電"
+BthAuth.DeviceDesc = "藍牙配對要求"
+BthLeDevice.DeviceDesc = "藍牙 LE 裝置"
+BthLeGap.DeviceDesc = "通用存取設定檔"
+BthLeGatt.DeviceDesc = "通用屬性設定檔"
+BthLeDis.DeviceDesc = "裝置資訊服務"
+BthLeScan.DeviceDesc = "掃描參數服務"
+BthLeService.DeviceDesc = "藍牙 LE 通用屬性服務"
 
 [Strings.0405]
 BTUSB.DeviceDesc="Obecný USB Bluetooth vysílač"
@@ -135,6 +144,16 @@ BluetoothClassName="Bluetooth Radyoları"
 
 [Strings.0804]
 BTUSB.DeviceDesc="通用 USB 蓝牙无线电"
+ReactOS = "LiberNT 项目"
+BthMini.DeviceDesc = "通用蓝牙无线电"
+BthAuth.DeviceDesc = "蓝牙配对请求"
+BthLeDevice.DeviceDesc = "蓝牙 LE 设备"
+BthLeGap.DeviceDesc = "通用访问配置文件"
+BthLeGatt.DeviceDesc = "通用属性配置文件"
+BthLeDis.DeviceDesc = "设备信息服务"
+BthLeScan.DeviceDesc = "扫描参数服务"
+BthLeService.DeviceDesc = "蓝牙 LE 通用属性服务"
+BluetoothClassName = "蓝牙无线电"
 
 [Strings.0816]
 BTUSB.DeviceDesc="Rádio Bluetooth USB genérico"

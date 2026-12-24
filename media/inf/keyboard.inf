@@ -122,6 +122,10 @@ KeyboardClassName = "鍵盤"
 
 StdMfg = "(標準鍵盤)"
 HID.KeyboardDevice    = "HID 鍵盤"
+ReactOS = "LiberNT 專案"
+*PNP0303.DeviceDesc = "標準 101/102 鍵或 Microsoft 自然 PS/2 鍵盤"
+*PNP030B.DeviceDesc = "PC/AT 加強型 PS/2 鍵盤 (101/102 鍵)"
+LocationOverride = "插入鍵盤連接埠"
 
 [Strings.0405]
 KeyboardClassName = "Klávesnice"
@@ -218,6 +222,10 @@ KeyboardClassName = "键盘"
 HID.KeyboardDevice = "HID 键盘"
 
 StdMfg = "(标准键盘)"
+ReactOS = "LiberNT 项目"
+*PNP0303.DeviceDesc = "标准 101/102 键或 Microsoft 自然 PS/2 键盘"
+*PNP030B.DeviceDesc = "PC/AT 增强型 PS/2 键盘 (101/102 键)"
+LocationOverride = "插入键盘端口"
 
 [Strings.0816]
 KeyboardClassName = "Teclados"
