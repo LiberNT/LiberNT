@@ -48,7 +48,7 @@ RunPage(PCWSTR Arguments, PCWSTR Kind, PCWSTR Title, PWSTR Detail, SIZE_T Chars,
                     !ReadProcessMemory(Info.hProcess, Event.u.DebugString.lpDebugStringData, Text, Bytes, &Read))
                     break;
                 Text[Read / sizeof(WCHAR)] = UNICODE_NULL;
-                Place = wcsncmp(Text, L"SETROWS: ", 9) ? NULL : wcsstr(Text, Row);
+                Place = wcsncmp(Text, L"SETROWS: ", 9) && wcsncmp(Text, L"SETTRAIL: ", 10) ? NULL : wcsstr(Text, Row);
                 if (!Place)
                     break;
                 *Found = TRUE;
