@@ -3876,6 +3876,18 @@ RETURN_CODE WCMD_setshow_path(const WCHAR *args)
  * Set or show the command prompt.
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_setshow_prompt(const WCHAR *args)
+{
+    args += wcsspn(args, L" \t,=;");
+    if (!SetEnvironmentVariableW(L"PROMPT", *args ? args : NULL))
+    {
+        WCMD_print_error();
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+    return WCMD_is_in_context(L".bat") ? NO_ERROR : (errorlevel = NO_ERROR);
+}
+#else
 RETURN_CODE WCMD_setshow_prompt(void)
 {
 
@@ -3894,6 +3906,7 @@ RETURN_CODE WCMD_setshow_prompt(void)
   }
   return WCMD_is_in_context(L".bat") ? NO_ERROR : (errorlevel = NO_ERROR);
 }
+#endif
 
 /****************************************************************************
  * WCMD_setshow_time

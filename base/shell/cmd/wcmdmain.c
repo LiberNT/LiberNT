@@ -2694,7 +2694,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_pause();
         break;
     case WCMD_PROMPT:
+#ifdef __LIBERNT__
+        return_code = WCMD_setshow_prompt(parms_start);
+#else
         return_code = WCMD_setshow_prompt();
+#endif
         break;
     case WCMD_REM:
         return_code = NO_ERROR;
