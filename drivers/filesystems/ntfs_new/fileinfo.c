@@ -1141,6 +1141,7 @@ NtfsRefreshFileSizes(_In_ PVolumeContextBlock VolCB,
 
     if (!FileCB || !FileCB->FileRec)
         return;
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
     Header = NtfsGetCommonFcbHeader(FileCB);
     SizePending = FileCB->StreamCB && FileCB->StreamCB->SizePending;
     FileSize = Header->FileSize.QuadPart;

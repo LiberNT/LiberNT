@@ -304,14 +304,21 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
     BOOLEAN Trim;
 
     if (!FileCB->StreamCB || !FileCB->FileRec ||
-        (!FileCB->StreamCB->SizePending && !(LastHandle && ReadAcquire(&FileCB->StreamCB->TrimOnClose))))
+        (!ReadBooleanAcquire(&FileCB->StreamCB->SizePending) && !(LastHandle && ReadAcquire(&FileCB->StreamCB->TrimOnClose))))
         return STATUS_SUCCESS;
+    ASSERT(ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB)));
 
     Header = NtfsGetCommonFcbHeader(FileCB);
-    FileSize = Header->FileSize.QuadPart;
-
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
+    if (FileCB->StreamCB->Deleted || (!FileCB->StreamCB->SizePending && !LastHandle))
+    {
+        /* another uncached read has written the size meanwhile, or the file is gone */
+        NtfsReleaseMetadata(VolCB);
+        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
+        return STATUS_SUCCESS;
+    }
+    FileSize = Header->FileSize.QuadPart;
     Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
     if (!NT_SUCCESS(Status))
     {
@@ -352,14 +359,13 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
     if (NT_SUCCESS(Status) && Trim)
         InterlockedExchange(&FileCB->StreamCB->TrimOnClose, FALSE);
     (void)NtfsFileRecordSetAutomaticTimestampMask(FileCB->FileRec, FileCB->AutomaticTimestampMask);
-    NtfsReleaseMetadata(VolCB);
-
     if (NT_SUCCESS(Status))
     {
         if (Allocation >= FileSize)
             Header->AllocationSize.QuadPart = Allocation;
-        FileCB->StreamCB->SizePending = FALSE;
+        WriteBooleanRelease(&FileCB->StreamCB->SizePending, FALSE);
     }
+    NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     return Status;
 }
