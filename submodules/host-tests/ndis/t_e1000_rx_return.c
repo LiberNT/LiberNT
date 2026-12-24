@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Receive buffers returned on two processors never move the e1000e receive tail back
+ * PURPOSE:     The e1000e driver gives each receive buffer back to the hardware once, and only when it is free
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -18,13 +18,19 @@ static VOID WriteRegister(volatile ULONG *Register, ULONG Value);
 #define RING 256
 
 static E1000_ADAPTER Adapter;
-static ULONG Rdt;
-static int FreedLists, MovedBack, OtherWrites;
-static BOOLEAN OtherProcessorReturns;
+static E1000_RECEIVE_DESCRIPTOR Descriptors[RING];
+static E1000_RX_BUFFER Buffers[RING];
+static NET_BUFFER_LIST Lists[RING], *Indicated[RING];
+static MDL Mdls[RING];
+static BOOLEAN ListUsed[RING], NoLists, OtherProcessorReturns;
+static ULONG DeviceHead, Rdt;
+static int IndicatedCount, FreedLists, MovedBack, OtherWrites, HeldGiven;
 
 /* The other processor returns its buffers while this write is on its way to the device */
 static VOID WriteRegister(volatile ULONG *Register, ULONG Value)
 {
+    ULONG Index;
+
     if ((PUCHAR)Register != (PUCHAR)Adapter.IoBase + E1000RegisterOffset(FALSE, E1000_REG_RDT))
     {
         OtherWrites++;
@@ -35,55 +41,149 @@ static VOID WriteRegister(volatile ULONG *Register, ULONG Value)
         OtherProcessorReturns = FALSE;
         HostRacePoint();
     }
-    MovedBack += Value < Rdt;
+    MovedBack += (Value + RING - DeviceHead) % RING < (Rdt + RING - DeviceHead) % RING;
+    for (Index = DeviceHead; Index != Value; Index = (Index + 1) % RING)
+        HeldGiven += (Buffers[Index].Flags & E1000_RX_BUFFER_IN_USE) != 0;
     Rdt = Value;
+}
+
+PNET_BUFFER_LIST NTAPI NdisAllocateNetBufferAndNetBufferList(NDIS_HANDLE PoolHandle, USHORT ContextSize,
+                                                             USHORT ContextBackFill, PMDL MdlChain, ULONG DataOffset,
+                                                             SIZE_T DataLength)
+{
+    ULONG Index = (ULONG)(MdlChain - Mdls);
+
+    if (NoLists)
+        return NULL;
+    HOST_CHECK_MSG(!ListUsed[Index], "buffer %u was filled while a protocol driver held it", (unsigned)Index);
+    ListUsed[Index] = TRUE;
+    RtlZeroMemory(&Lists[Index], sizeof(Lists[Index]));
+    return &Lists[Index];
 }
 
 VOID NTAPI NdisFreeNetBufferList(PNET_BUFFER_LIST NetBufferList)
 {
+    HOST_CHECK_MSG(ListUsed[NetBufferList - Lists], "a list was freed twice");
+    ListUsed[NetBufferList - Lists] = FALSE;
     FreedLists++;
 }
 
-static VOID Return(int Count)
+VOID NTAPI NdisMIndicateReceiveNetBufferLists(NDIS_HANDLE MiniportAdapterHandle, PNET_BUFFER_LIST NetBufferLists,
+                                              NDIS_PORT_NUMBER PortNumber, ULONG NumberOfNetBufferLists,
+                                              ULONG ReceiveFlags)
 {
-    static NET_BUFFER_LIST Lists[RING];
+    PNET_BUFFER_LIST List;
+
+    for (List = NetBufferLists; List; List = NET_BUFFER_LIST_NEXT_NBL(List))
+        Indicated[IndicatedCount++] = List;
+}
+
+/* The device stores frames until it reaches the tail */
+static int Receive(int Count, UCHAR Errors, USHORT Length)
+{
+    int Stored;
+
+    for (Stored = 0; Stored < Count && DeviceHead != Rdt; Stored++)
+    {
+        Descriptors[DeviceHead].Length = Length;
+        Descriptors[DeviceHead].Errors = Errors;
+        Descriptors[DeviceHead].Status = E1000_RXDESC_STAT_DD | E1000_RXDESC_STAT_EOP;
+        DeviceHead = (DeviceHead + 1) % RING;
+    }
+    IndicatedCount = 0;
+    while (E1000IndicateReceive(&Adapter.RxQueues[0], E1000_RX_DEFAULT_BUDGET))
+        ;
+    return Stored;
+}
+
+static VOID Return(int First, int Count)
+{
     int Index;
 
-    RtlZeroMemory(Lists, sizeof(Lists));
-    for (Index = 0; Index < Count - 1; Index++)
-        NET_BUFFER_LIST_NEXT_NBL(&Lists[Index]) = &Lists[Index + 1];
-    E1000ReturnNetBufferLists(&Adapter, Lists, 0);
+    for (Index = First; Index < First + Count; Index++)
+        NET_BUFFER_LIST_NEXT_NBL(Indicated[Index]) = Index + 1 < First + Count ? Indicated[Index + 1] : NULL;
+    E1000ReturnNetBufferLists(&Adapter, Indicated[First], 0);
 }
 
 static VOID OtherProcessor(VOID)
 {
-    Return(E1000_RX_BUFFER_WRITE);
-    Return(4);
+    Return(E1000_RX_BUFFER_WRITE, E1000_RX_BUFFER_WRITE);
+    Return(2 * E1000_RX_BUFFER_WRITE, 4);
+}
+
+static VOID TestDropped(PCSTR Name, UCHAR Errors, USHORT Length)
+{
+    int Round, Stored = 0;
+
+    for (Round = 0; Round < 100; Round++)
+        Stored += Receive(10, Errors, Length);
+    HOST_CHECK_MSG(Stored == 1000, "%s: the device stored %d of 1000 frames", Name, Stored);
+    HOST_CHECK_MSG(!IndicatedCount, "%s: %d frames were indicated", Name, IndicatedCount);
 }
 
 int main(void)
 {
     static UCHAR Registers[0x20000];
     PE1000_RX_QUEUE Queue = &Adapter.RxQueues[0];
+    ULONG Index, Tail;
+    int Stored;
 
     Adapter.IoBase = (PVOID)Registers;
+    Adapter.Flags = E1000_FLAG_ADAPTER_STARTED;
+    Queue->Adapter = &Adapter;
+    Queue->Descriptors = Descriptors;
+    Queue->Buffers = Buffers;
     Queue->Count = RING;
+    Queue->Tail = Rdt = RING - 1;
+    for (Index = 0; Index < RING; Index++)
+        Buffers[Index].Mdl = &Mdls[Index];
     NdisAllocateSpinLock(&Queue->Lock);
 
-    Return(E1000_RX_BUFFER_WRITE - 1);
-    HOST_CHECK_MSG(!Rdt && Queue->CleanedCount == E1000_RX_BUFFER_WRITE - 1, "a short batch was given to the hardware");
-    Return(1);
-    HOST_CHECK_MSG(Rdt == E1000_RX_BUFFER_WRITE && !Queue->CleanedCount, "a full batch left RDT at %u", (unsigned)Rdt);
+    HOST_CHECK_MSG(Receive(E1000_RX_BUFFER_WRITE, 0, 60) == IndicatedCount, "%d frames were indicated", IndicatedCount);
+    Tail = Rdt;
+    Return(0, E1000_RX_BUFFER_WRITE - 2);
+    HOST_CHECK_MSG(Rdt == Tail && Queue->CleanedCount == E1000_RX_BUFFER_WRITE - 1,
+                   "a short batch: RDT %u, %u counted", (unsigned)Rdt, (unsigned)Queue->CleanedCount);
+    Return(E1000_RX_BUFFER_WRITE - 2, 1);
+    HOST_CHECK_MSG(Rdt == (Tail + E1000_RX_BUFFER_WRITE) % RING && !Queue->CleanedCount, "a full batch left RDT at %u",
+                   (unsigned)Rdt);
+    Return(E1000_RX_BUFFER_WRITE - 1, 1);
 
+    Receive(3 * E1000_RX_BUFFER_WRITE, 0, 60);
     HostRaceLock = &Queue->Lock.SpinLock;
     HostRaceRoutine = OtherProcessor;
     OtherProcessorReturns = TRUE;
-    Return(E1000_RX_BUFFER_WRITE);
-    HOST_CHECK_MSG(FreedLists == 3 * E1000_RX_BUFFER_WRITE + 4 && Queue->Tail == (ULONG)FreedLists,
-                   "%d buffers returned, the software tail is %u", FreedLists, (unsigned)Queue->Tail);
+    Return(0, E1000_RX_BUFFER_WRITE);
+    HOST_CHECK_MSG(!OtherProcessorReturns && FreedLists == 3 * E1000_RX_BUFFER_WRITE + 4,
+                   "%d buffers were returned", FreedLists);
     HOST_CHECK_MSG(!MovedBack, "RDT moved back to %u", (unsigned)Rdt);
     HOST_CHECK_MSG(Queue->Tail - Rdt == Queue->CleanedCount, "%u buffers are not given to the hardware, %u are counted",
                    (unsigned)(Queue->Tail - Rdt), (unsigned)Queue->CleanedCount);
+    Return(2 * E1000_RX_BUFFER_WRITE + 4, E1000_RX_BUFFER_WRITE - 4);
+
+    Receive(100, 0, 60);
+    Tail = Queue->Tail;
+    Return(1, 99);
+    HOST_CHECK_MSG(Queue->Tail == Tail, "the tail passed a held buffer, %u to %u", (unsigned)Tail,
+                   (unsigned)Queue->Tail);
+    Return(0, 1);
+    HOST_CHECK_MSG((Queue->Tail + 1) % RING == Queue->Head, "all buffers are free, the tail is %u and the head %u",
+                   (unsigned)Queue->Tail, (unsigned)Queue->Head);
+
+    TestDropped("a bad frame", E1000_RXDESC_ERR_CE, 60);
+    TestDropped("a short frame", 0, E1000_MIN_FRAME_SIZE - 1);
+    NoLists = TRUE;
+    TestDropped("no memory", 0, 60);
+    NoLists = FALSE;
+
+    Stored = Receive(RING, 0, 60);
+    HOST_CHECK_MSG(Stored >= RING - E1000_RX_BUFFER_WRITE && IndicatedCount == Stored,
+                   "%d frames were stored in an empty ring, %d indicated", Stored, IndicatedCount);
+    HOST_CHECK_MSG(!Receive(1, 0, 60), "a frame was stored in a full ring");
+    for (Index = 0; Index < RING; Index++)
+        HOST_CHECK_MSG(!Buffers[Index].NetBufferList == !ListUsed[Index], "buffer %u has a list that was freed",
+                       (unsigned)Index);
+    HOST_CHECK_MSG(!HeldGiven, "%d held buffers were given to the hardware", HeldGiven);
     HOST_CHECK_MSG(!OtherWrites, "%d other registers were written", OtherWrites);
     return HOST_CHECK_DONE();
 }
