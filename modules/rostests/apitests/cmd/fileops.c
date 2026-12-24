@@ -520,6 +520,8 @@ START_TEST(shift)
     };
     CHAR Text[512];
     SIZE_T Index;
+    static const PCSTR Help[] = { " /?", " /1 /?", " /9/?", " / ?", " /?x" };
+    CMD_RESULT Result;
 
     if (!SetupDirs("s"))
         return;
@@ -531,6 +533,26 @@ START_TEST(shift)
         CheckCmd("shift.cmd a b c d e f g h i j k", NULL, Cases[Index].Out, Cases[Index].Err, 0);
     }
     CheckCmd("shift /9", NULL, "", "", 0);
+
+    for (Index = 0; Index < ARRAYSIZE(Help); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), Script, Help[Index]);
+        WriteText("shift.cmd", Text);
+        if (RunCmd("shift.cmd a b c d e f g h i j k", NULL, &Result))
+        {
+            ok(strstr(Result.Out, "SHIFT") != NULL, "shift%s printed %s\n", Help[Index], Result.Out);
+            ok(strstr(Result.Out, "7:abcdefghi:a b c d e f g h i j k\r\n") != NULL,
+               "shift%s changed status or arguments: %s\n", Help[Index], Result.Out);
+            ok(!*Result.Err, "shift%s wrote %s to stderr\n", Help[Index], Result.Err);
+            ok(Result.Exit == 0, "shift%s exited with %lu\n", Help[Index], Result.Exit);
+        }
+    }
+    if (RunCmd("shift /?", NULL, &Result))
+    {
+        ok(strstr(Result.Out, "SHIFT") != NULL, "shift /? printed %s\n", Result.Out);
+        ok(!*Result.Err, "shift /? wrote %s to stderr\n", Result.Err);
+        ok(Result.Exit == 1, "shift /? exited with %lu\n", Result.Exit);
+    }
     CleanupDirs();
 }
 

@@ -4074,6 +4074,20 @@ RETURN_CODE WCMD_shift(const WCHAR *args)
   int start;
 
 #ifdef __LIBERNT__
+  const WCHAR *p;
+  BOOL quoted = FALSE;
+
+  for (p = args; *p; ++p)
+  {
+    if (*p == L'"')
+      quoted = !quoted;
+    else if (!quoted && *p == L'/' && p[1 + wcsspn(p + 1, L" \t,;=")] == L'?')
+    {
+      WCMD_output_asis(WCMD_LoadMessage(WCMD_SHIFT));
+      return ERROR_INVALID_FUNCTION;
+    }
+  }
+
   if (WCMD_is_in_context(NULL)) {
     int i;
 
