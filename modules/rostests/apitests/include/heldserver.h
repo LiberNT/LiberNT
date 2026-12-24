@@ -133,12 +133,16 @@ static BOOL EndHeldServer(HELD_SERVER *Server)
     return Left;
 }
 
-/* A client remembers for a while that a server is gone, so every case of every test takes a number of its own */
+/* A client remembers for a while that a server is gone, so every case of every test takes a number of its own, and every
+ * run of a test a network of its own */
 static void HeldServerPath(UCHAR Number, PCWSTR Rest, PWSTR Path, UINT Chars)
 {
+    static USHORT Network;
     WCHAR Server[24];
 
-    wsprintfW(Server, L"\\\\127.0.0.%u", Number);
+    if (!Network)
+        Network = (USHORT)(GetTickCount64() / 64) | 1;
+    wsprintfW(Server, L"\\\\127.%u.%u.%u", HIBYTE(Network), LOBYTE(Network), Number);
     lstrcpynW(Path, Server, Chars);
     lstrcpynW(Path + lstrlenW(Path), Rest, Chars - lstrlenW(Path));
 }

@@ -115,7 +115,10 @@ static void TestBrowse(const BROWSE *Case)
     }
     if (Case->Drive)
     {
-        wsprintfW(Device, L"\\Device\\LanmanRedirector\\;%s0\\127.0.0.%u\\data", Case->Drive, Case->Number);
+        WCHAR Share[MAX_PATH];
+
+        HeldServerPath(Case->Number, L"\\data", Share, _countof(Share));
+        wsprintfW(Device, L"\\Device\\LanmanRedirector\\;%s0%s", Case->Drive, Share + 1);
         ok(DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_NO_BROADCAST_SYSTEM, Case->Drive, Device), "%s: error %lu\n", Case->Name, GetLastError());
         wsprintfW(Browsing.Path, L"%s%s", Case->Drive, Case->Folder);
     }

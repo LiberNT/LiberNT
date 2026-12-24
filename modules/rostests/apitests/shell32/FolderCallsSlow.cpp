@@ -336,7 +336,10 @@ static void TestCall(PCSTR What, UCHAR Number, BOOL Drive, void (*Ask)(IShellFol
     }
     if (Drive)
     {
-        wsprintfW(Target, L"\\Device\\LanmanRedirector\\;Q:\\127.0.0.%u\\lntheld", Number);
+        WCHAR Share[MAX_PATH];
+
+        HeldServerPath(Number, L"\\lntheld", Share, _countof(Share));
+        wsprintfW(Target, L"\\Device\\LanmanRedirector\\;Q:%s", Share + 1);
         ok(DefineDosDeviceW(DDD_RAW_TARGET_PATH, L"Q:", Target), "error %lu\n", GetLastError());
         ok(GetDriveTypeW(L"Q:\\") == DRIVE_REMOTE, "Type %u\n", GetDriveTypeW(L"Q:\\"));
     }

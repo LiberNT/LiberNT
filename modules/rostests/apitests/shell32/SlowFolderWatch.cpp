@@ -17,15 +17,17 @@ typedef struct
 {
     HWND Window;
     PCWSTR Path;
+    BOOL Ask;        /* the item comes from the folder itself, so it has its long name */
+    UINT Message;
     ULONG Id;
 } WATCH;
 
-static UINT Changes;
+static UINT Changes[2];
 
 static LRESULT CALLBACK WatchProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    if (Message == WM_FOLDER_CHANGED)
-        Changes++;
+    if (Message >= WM_FOLDER_CHANGED && Message < WM_FOLDER_CHANGED + _countof(Changes))
+        Changes[Message - WM_FOLDER_CHANGED]++;
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
@@ -59,10 +61,10 @@ static DWORD WINAPI WatchThread(PVOID Parameter)
 
     ok_hr(CreateBindCtx(0, &Context), S_OK);
     ok_hr(Context->RegisterObjectParam((LPOLESTR)STR_FILE_SYS_BIND_DATA, &Data), S_OK);
-    ok_hr(SHParseDisplayName(Watch->Path, Context, &Item, 0, NULL), S_OK);
+    ok_hr(SHParseDisplayName(Watch->Path, Watch->Ask ? NULL : Context, &Item, 0, NULL), S_OK);
     Entry.pidl = Item;
     Watch->Id = SHChangeNotifyRegister(Watch->Window, SHCNRF_InterruptLevel | SHCNRF_ShellLevel | SHCNRF_NewDelivery,
-                                       SHCNE_CREATE, WM_FOLDER_CHANGED, 1, &Entry);
+                                       SHCNE_CREATE, Watch->Message, 1, &Entry);
     ok(Watch->Id != 0, "%S is not watched\n", Watch->Path);
     return 0;
 }
@@ -100,8 +102,10 @@ static BOOL DoneFirst(HANDLE Asker, LPTHREAD_START_ROUTINE Work, WATCH *Watch)
 
 START_TEST(SlowFolderWatch)
 {
-    WCHAR Away[MAX_PATH], Folder[MAX_PATH], File[MAX_PATH];
-    WATCH Slow = { NULL, Away }, Local = { NULL, Folder };
+    WCHAR Away[MAX_PATH], Folder[MAX_PATH], ShortFolder[MAX_PATH], File[MAX_PATH];
+    WATCH Slow = { NULL, Away, FALSE, WM_FOLDER_CHANGED + 2 };
+    WATCH Local = { NULL, Folder, FALSE, WM_FOLDER_CHANGED };
+    WATCH Short = { NULL, ShortFolder, TRUE, WM_FOLDER_CHANGED + 1 };
     HELD_SERVER Server;
     HANDLE Asker, Waits[2];
     WSADATA Data;
@@ -117,10 +121,13 @@ START_TEST(SlowFolderWatch)
     }
     HeldServerPath(71, L"\\lntheld\\folder", Away, _countof(Away));
     GetTempPathW(_countof(Folder), Folder);
-    PathAppendW(Folder, L"lntwatch");
-    PathCombineW(File, Folder, L"new.txt");
+    PathAppendW(Folder, L"lnt watched folder");
     ok(CreateDirectoryW(Folder, NULL) || GetLastError() == ERROR_ALREADY_EXISTS, "No folder, error %lu\n", GetLastError());
-    Slow.Window = Local.Window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    ok(GetLongPathNameW(Folder, Folder, _countof(Folder)) != 0, "No long name, error %lu\n", GetLastError());
+    ok(GetShortPathNameW(Folder, ShortFolder, _countof(ShortFolder)) != 0, "No short name, error %lu\n", GetLastError());
+    PathCombineW(File, Folder, L"new.txt");
+    DeleteFileW(File);
+    Slow.Window = Local.Window = Short.Window = CreateWindowW(L"STATIC", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     SetWindowLongPtrW(Local.Window, GWLP_WNDPROC, (LONG_PTR)WatchProc);
 
     Asker = CreateThread(NULL, 0, AskThread, Away, 0, NULL);
@@ -143,19 +150,21 @@ START_TEST(SlowFolderWatch)
     }
     ok(DoneFirst(Asker, WatchThread, &Slow), "Watching the folder waited for the server\n");
     ok(DoneFirst(Asker, WatchThread, &Local), "Watching a local folder waited for the server\n");
+    ok(DoneFirst(Asker, WatchThread, &Short), "Watching a local folder by its short name waited for the server\n");
     CloseHandle(CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL));
     First = WAIT_OBJECT_0 + 1;
     End = GetTickCount64() + WAIT_LIMIT;
-    while (!Changes && First == WAIT_OBJECT_0 + 1)
+    while ((!Changes[0] || !Changes[1]) && First == WAIT_OBJECT_0 + 1)
     {
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
-        if (!Changes)
+        if (!Changes[0] || !Changes[1])
             First = WaitWithMessages(1, &Asker, QS_ALLINPUT, End);
     }
-    ok(First == WAIT_OBJECT_0 + 1, "The change of the local folder waited for the server\n");
+    ok(First == WAIT_OBJECT_0 + 1, "The change of the local folder waited for the server, %u and %u came\n", Changes[0], Changes[1]);
     ok(DoneFirst(Asker, UnwatchThread, &Slow), "The end of the watch waited for the server\n");
     ok(DoneFirst(Asker, UnwatchThread, &Local), "The end of the local watch waited for the server\n");
+    ok(DoneFirst(Asker, UnwatchThread, &Short), "The end of the watch by the short name waited for the server\n");
 
     EndHeldServer(&Server);
     AwaitThread(Asker);
