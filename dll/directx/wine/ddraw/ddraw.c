@@ -925,6 +925,8 @@ static HRESULT ddraw_set_cooperative_level(struct ddraw *ddraw, HWND window,
             DestroyWindow(ddraw->devicewindow);
         ddraw->devicewindow = NULL;
         ddraw->focuswindow = NULL;
+        if (ddraw->cooperative_level & DDSCL_EXCLUSIVE)
+            exclusive_window = NULL;
     }
 
     if ((cooplevel & DDSCL_EXCLUSIVE) && exclusive_window != window)
