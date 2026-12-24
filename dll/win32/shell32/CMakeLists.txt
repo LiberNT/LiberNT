@@ -58,6 +58,7 @@ list(APPEND SOURCE
     prop.cpp
     shlexec.cpp
     shlfileop.cpp
+    backgroundicons.cpp
     CDefView.cpp
     CDefViewUtil.cpp
     CDefViewDual.cpp

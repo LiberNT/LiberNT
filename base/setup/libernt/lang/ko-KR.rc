@@ -310,6 +310,8 @@ BEGIN
     IDS_LICENSE_CONFIRM "Windows 라이선스가 있으며 이 조건에 동의합니다"
     IDS_LICENSE_ACCEPT "동의"
     IDS_LICENSE_DECLINE "동의 안 함"
+    IDS_TERMS_INTRO "설치하려면 게시자의 사용 조건을 읽고 동의하세요: %s"
+    IDS_TERMS_CONFIRM "이 조건에 동의합니다"
     IDS_OOBE_APP_SUBSTITUTED "%s이(가) 설치되지 않았습니다. 대신 %s이(가) 설치되었습니다."
 END
 

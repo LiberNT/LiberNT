@@ -310,6 +310,8 @@ BEGIN
     IDS_LICENSE_CONFIRM "Windows のライセンスを所有しており、この条項に同意します"
     IDS_LICENSE_ACCEPT "同意する"
     IDS_LICENSE_DECLINE "同意しない"
+    IDS_TERMS_INTRO "インストールするには、発行元のライセンス条項を読んで同意してください: %s"
+    IDS_TERMS_CONFIRM "この条項に同意します"
     IDS_OOBE_APP_SUBSTITUTED "%s はインストールされませんでした。代わりに %s がインストールされました。"
 END
 

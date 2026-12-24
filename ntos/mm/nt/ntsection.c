@@ -2032,7 +2032,11 @@ MiCreateSectionWithMode(
         }
 
         if (NT_SUCCESS(Status))
-            Status = MiCreateDataControlArea(File, Size, &Control);
+        {
+            ULONG64 WholeSize = min((ULONG64)FileSize.QuadPart, MI_MAXIMUM_SEGMENT_PAGES * PAGE_SIZE);
+
+            Status = MiCreateDataControlArea(File, max(Size, WholeSize), &Control);
+        }
     }
 
     if (FileReferenced)

@@ -304,17 +304,29 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
     BOOLEAN Trim;
 
     if (!FileCB->StreamCB || !FileCB->FileRec ||
-        (!FileCB->StreamCB->SizePending && !(LastHandle && ReadAcquire(&FileCB->StreamCB->TrimOnClose))))
+        (!ReadBooleanAcquire(&FileCB->StreamCB->SizePending) && !(LastHandle && ReadAcquire(&FileCB->StreamCB->TrimOnClose))))
         return STATUS_SUCCESS;
+    ASSERT(ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB)));
 
     Header = NtfsGetCommonFcbHeader(FileCB);
-    FileSize = Header->FileSize.QuadPart;
-
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
-    Status = ReadBooleanAcquire(&VolCB->Dismounted)
-                 ? STATUS_VOLUME_DISMOUNTED
-                 : NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    if (ReadBooleanAcquire(&VolCB->Dismounted))
+    {
+        NtfsReleaseMetadata(VolCB);
+        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
+        return STATUS_VOLUME_DISMOUNTED;
+    }
+
+    if (FileCB->StreamCB->Deleted || (!FileCB->StreamCB->SizePending && !LastHandle))
+    {
+        /* another uncached read has written the size meanwhile, or the file is gone */
+        NtfsReleaseMetadata(VolCB);
+        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
+        return STATUS_SUCCESS;
+    }
+    FileSize = Header->FileSize.QuadPart;
+    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
     if (!NT_SUCCESS(Status))
     {
         NtfsReleaseMetadata(VolCB);
@@ -354,14 +366,13 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
     if (NT_SUCCESS(Status) && Trim)
         InterlockedExchange(&FileCB->StreamCB->TrimOnClose, FALSE);
     (void)NtfsFileRecordSetAutomaticTimestampMask(FileCB->FileRec, FileCB->AutomaticTimestampMask);
-    NtfsReleaseMetadata(VolCB);
-
     if (NT_SUCCESS(Status))
     {
         if (Allocation >= FileSize)
             Header->AllocationSize.QuadPart = Allocation;
         WriteBooleanRelease(&FileCB->StreamCB->SizePending, FALSE);
     }
+    NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     return Status;
 }
@@ -516,6 +527,30 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
     if (Handled && NT_SUCCESS(*Status))
         NtfsUsnPostChange(VolCB, FileCB, NtfsUsnWriteReason(FileCB, Offset.QuadPart, Length, OldSize), NULL);
     return Handled;
+}
+
+static
+VOID
+NtfsUpdateStreamCache(_In_ PFileContextBlock FileCB, _In_ PFILE_OBJECT FileObj,
+                      _In_ PLARGE_INTEGER ByteOffset, _In_ PVOID Buffer, _In_ ULONG Length)
+{
+    LARGE_INTEGER Offset = *ByteOffset;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
+    ASSERT(Offset.QuadPart >= 0);
+
+    _SEH2_TRY
+    {
+        if (FileObj->PrivateCacheMap == NULL)
+            NtfsInitializeStreamCache(FileCB, FileObj);
+        (void)CcCopyWrite(FileObj, &Offset, Length, TRUE, Buffer);
+    }
+    _SEH2_EXCEPT(FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
+                 EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+    }
+    _SEH2_END;
 }
 
 static
@@ -1030,8 +1065,19 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
               FileObj->SectionObjectPointer->DataSectionObject != NULL))
     {
         IO_STATUS_BLOCK FlushStatus;
+        LARGE_INTEGER FlushOffset = NtfsGetCommonFcbHeader(FileCB)->ValidDataLength;
+        ULONGLONG FlushLength;
+        BOOLEAN FlushRange;
 
-        CcFlushCache(FileObj->SectionObjectPointer, NULL, 0, &FlushStatus);
+        /* The gap between the valid data and the write is filled on the disk */
+        if (ByteOffset.QuadPart < FlushOffset.QuadPart)
+            FlushOffset = ByteOffset;
+        FlushLength = (ULONGLONG)(ByteOffset.QuadPart - FlushOffset.QuadPart) + Length;
+        FlushRange = FlushOffset.QuadPart >= 0 && FlushLength <= MAXULONG;
+        CcFlushCache(FileObj->SectionObjectPointer,
+                     FlushRange ? &FlushOffset : NULL,
+                     FlushRange ? (ULONG)FlushLength : 0,
+                     &FlushStatus);
         if (!NT_SUCCESS(FlushStatus.Status))
         {
             Status = FlushStatus.Status;
@@ -1279,8 +1325,14 @@ WriteDone:
     {
         if (!PagingIo && !ThroughRuns)
             NtfsRefreshFileSizes(VolCB, FileCB, FileObj);
-        if (!PagingIo && Length != 0 && RequestedType == TypeData)
-            NtfsPurgeStreamCache(FileCB, FileObj, &ByteOffset, Length);
+        if (!PagingIo && Length != 0 && RequestedType == TypeData &&
+            !NtfsPurgeStreamCache(FileCB, FileObj, &ByteOffset, Length) &&
+            WriteThrough &&
+            !BooleanFlagOn(Irp->Flags, IRP_NOCACHE) &&
+            !BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING))
+        {
+            NtfsUpdateStreamCache(FileCB, FileObj, &ByteOffset, Buffer, Length);
+        }
         InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
         if (!PagingIo)
             FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;

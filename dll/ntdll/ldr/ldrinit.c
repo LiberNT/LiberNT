@@ -1902,7 +1902,6 @@ LdrpHandleTlsData(IN PLDR_DATA_TABLE_ENTRY LdrEntry)
     PIMAGE_TLS_DIRECTORY TlsDirectory;
     PLDRP_TLS_DATA TlsData;
     PTEB Teb = NtCurrentTeb();
-    PVOID *TlsVector;
     ULONG Index, Size;
     NTSTATUS Status;
 
@@ -1954,23 +1953,11 @@ LdrpHandleTlsData(IN PLDR_DATA_TABLE_ENTRY LdrEntry)
      */
     if (Teb->ThreadLocalStoragePointer)
     {
-        /* Grow the loading thread's own vector in place (no other thread
-         * ever dereferences it, so a realloc is safe here) */
-        TlsVector = RtlReAllocateHeap(RtlGetProcessHeap(),
-                                      HEAP_ZERO_MEMORY,
-                                      Teb->ThreadLocalStoragePointer,
-                                      LdrpNumberOfTlsEntries * sizeof(PVOID));
-        if (!TlsVector)
-        {
-            Status = STATUS_NO_MEMORY;
-            goto Failure;
-        }
-        Teb->ThreadLocalStoragePointer = TlsVector;
-
-        Status = LdrpAllocateTlsBlock(&TlsData->TlsDirectory, &TlsVector[Index]);
+        Status = LdrpGrowThreadTlsVector(Teb, Index);
         if (!NT_SUCCESS(Status)) goto Failure;
 
-        /* ...and every sibling thread's vector aside-and-swap */
+        ASSERT(((PVOID *)Teb->ThreadLocalStoragePointer)[Index] != NULL);
+
         LdrpPropagateTlsToLiveThreads(Index);
     }
     else if (!LdrpInLdrInit)

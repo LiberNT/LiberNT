@@ -76,13 +76,13 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "剪切(&T)", IDM_CUT
         MENUITEM "复制(&C)", IDM_COPY
-        MENUITEM "粘贴", IDM_INSERT
+        MENUITEM "粘贴(&P)", IDM_INSERT
         MENUITEM SEPARATOR
-        MENUITEM "创建快捷方式(&L)", IDM_CREATELINK
+        MENUITEM "创建快捷方式(&S)", IDM_CREATELINK
         MENUITEM "删除(&D)", IDM_DELETE
-        MENUITEM "重命名(&R)", IDM_RENAME
+        MENUITEM "重命名(&M)", IDM_RENAME
         MENUITEM SEPARATOR
-        MENUITEM "属性(&P)", IDM_PROPERTIES
+        MENUITEM "属性(&R)", IDM_PROPERTIES
     END
 END
 
@@ -102,7 +102,7 @@ IDM_DVSELECT MENU
 BEGIN
     POPUP ""
     BEGIN
-        MENUITEM "Se&lect", 0
+        MENUITEM "选择(&L)", 0
     END
 END
 
@@ -393,7 +393,7 @@ BEGIN
     ICON IDI_SHELL_SECURITY, -1, 7, 7, 21, 20
     LTEXT "您想使用哪个用户帐户运行这个程序？", -1, 32, 12, 200, 16
     AUTORADIOBUTTON "当前用户 %s", IDC_RUNAS_CURRENT, 7, 35, 226, 10, WS_GROUP
-    AUTOCHECKBOX "&Protect my computer and data from unauthorized program activity\n\nThis option can prevent computer viruses from harming your computer or personal data, but selecting it might cause the program to function improperly.", IDC_RUNAS_SAFER, 18, 50, 210, 62, WS_DISABLED | WS_TABSTOP | BS_MULTILINE | BS_TOP
+    AUTOCHECKBOX "保护我的计算机和数据免受未经授权的程序活动(&P)\n\n此选项可以防止计算机病毒损害您的计算机或个人数据，但选择它可能导致程序运行不正常。", IDC_RUNAS_SAFER, 18, 50, 210, 62, WS_DISABLED | WS_TABSTOP | BS_MULTILINE | BS_TOP
     AUTORADIOBUTTON "下列用户:", IDC_RUNAS_OTHER, 7, 110, 226, 10
     LTEXT "用户名:", -1, 18, 124, 54, 10
     COMBOBOX IDC_RUNAS_NAME, 75, 122, 134, 40, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_VISIBLE | WS_TABSTOP
@@ -767,16 +767,16 @@ BEGIN
     IDS_VIEW_LIST "列表(&L)"
     IDS_VIEW_DETAILS "详细信息(&D)"
     IDS_SELECT "选择"
-    IDS_OPEN "打开"
+    IDS_OPEN "打开(&O)"
     IDS_CREATELINK "创建快捷方式(&S)"
     IDS_COPY "复制(&C)"
     IDS_DELETE "删除(&D)"
     IDS_PROPERTIES "属性(&R)"
-    IDS_CUT "剪切(&U)"
+    IDS_CUT "剪切(&T)"
     IDS_RESTORE "还原"
-    IDS_FORMATDRIVE "格式化..."
+    IDS_FORMATDRIVE "格式化(&A)..."
     IDS_RENAME "重命名(&M)"
-    IDS_PASTE "贴上"
+    IDS_PASTE "粘贴(&P)"
     IDS_EJECT "弹出"
     IDS_DISCONNECT "断开"
     IDS_OPENFILELOCATION "打开文件位置(&I)"
@@ -901,8 +901,8 @@ BEGIN
     FCIDM_SHVIEW_NEWFOLDER "文件夹(&F)"
     FCIDM_SHVIEW_NEWLINK "快捷方式(&L)"
     IDS_FOLDER_OPTIONS "文件夹选项"
-    IDS_TASKBAR_OPTIONS "Taskbar and Start Menu"
-    IDS_TASKBAR_OPTIONS_INFOTIP "Customize the Start Menu and the taskbar, such as the types of items to be displayed and how they should appear."
+    IDS_TASKBAR_OPTIONS "任务栏和开始菜单"
+    IDS_TASKBAR_OPTIONS_INFOTIP "自定义开始菜单和任务栏，例如要显示的项目类型以及它们的显示方式。"
     IDS_RECYCLEBIN_LOCATION "回收站位置"
     IDS_RECYCLEBIN_DISKSPACE "可用空间"
     IDS_EMPTY_BITBUCKET "清空回收站"
@@ -915,10 +915,10 @@ BEGIN
     IDS_CANTEJECTMEDIA "无法弹出媒体（错误代码：%lu）。"
     IDS_CANTSHOWPROPERTIES "无法显示属性（错误代码：%lu）。"
     IDS_CANTDISCONNECT "无法断开连接（错误代码：%lu）。"
-    IDS_NONE "(None)"
+    IDS_NONE "(无)"
 
-    IDS_EXPAND "Exp&and"
-    IDS_COLLAPSE "Coll&apse"
+    IDS_EXPAND "展开(&A)"
+    IDS_COLLAPSE "折叠(&A)"
 
     /* Friendly File Type Names */
     IDS_DIRECTORY "文件夹"
@@ -950,7 +950,7 @@ BEGIN
     IDS_ANY_FILE "%s 文件"
 
     IDS_OPEN_VERB "打开(&O)"
-    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_OPEN_NEW_WINDOW_VERB "在新窗口中打开(&E)"
     IDS_FOLDER_EMPTY "此文件夹为空。"
     IDS_EXPLORE_VERB "资源管理器(&X)"
     IDS_RUNAS_VERB "运行方式..."
@@ -959,8 +959,8 @@ BEGIN
     IDS_PRINT_VERB "打印"
     IDS_CMD_VERB "在此打开命令提示符"
 
-    IDS_MULTIPLETYPES   "Multiple Types"
-    IDS_VARIOUSFOLDERS  "Various Folders"
+    IDS_MULTIPLETYPES   "多种类型"
+    IDS_VARIOUSFOLDERS  "多个文件夹"
     IDS_FILE_FOLDER "%u 个文件，%u 个文件夹"
 
     IDS_PRINTERS "打印机"
@@ -969,7 +969,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "默认分配大小"
     IDS_COPY_OF "副本"
-    IDS_COPY_NAME "%s - Copy"
+    IDS_COPY_NAME "%s - 副本"
 
     IDS_SHLEXEC_NOASSOC "没有为 LiberNT 配置关联的程序以打开这种类型的文件。"
 
@@ -988,9 +988,9 @@ BEGIN
 
     IDS_SEARCH_BROWSEITEM "浏览..."
 
-    IDS_RECYCLE_CLEANER_DISPLAYNAME "Recycle Bin"
-    IDS_RECYCLE_CLEANER_DESCRIPTION "The Recycle Bin contains files you have deleted from your computer. These files are not permanently removed until you empty the Recycle Bin."
-    IDS_RECYCLE_CLEANER_BUTTON_TEXT "&View Files"
+    IDS_RECYCLE_CLEANER_DISPLAYNAME "回收站"
+    IDS_RECYCLE_CLEANER_DESCRIPTION "回收站包含您从计算机中删除的文件。在您清空回收站之前，这些文件不会被永久删除。"
+    IDS_RECYCLE_CLEANER_BUTTON_TEXT "查看文件(&V)"
 
     IDS_TITLE_MYCOMP "此电脑"
     IDS_TITLE_MYNET "网络"
@@ -1027,9 +1027,9 @@ BEGIN
     IDS_ADVANCED_DISPLAY_ADMINTOOLS "显示管理工具"
     IDS_ADVANCED_SMALL_START_MENU "在“开始”菜单中显示小图标"
 
-    IDS_VISEFFECT_DRAGFULL "Show window contents while dragging"
-    IDS_VISEFFECT_FONTSMOOTHING "Smooth edges of screen fonts"
-    IDS_VISEFFECT_LISTVIEWSHADOW "Use drop shadows for icon labels on the desktop"
+    IDS_VISEFFECT_DRAGFULL "拖动时显示窗口内容"
+    IDS_VISEFFECT_FONTSMOOTHING "平滑屏幕字体边缘"
+    IDS_VISEFFECT_LISTVIEWSHADOW "在桌面上为图标标签使用阴影"
 
     IDS_NEWEXT_ADVANCED_LEFT "<< 高级(&V)"
     IDS_NEWEXT_ADVANCED_RIGHT "高级(&V) >>"

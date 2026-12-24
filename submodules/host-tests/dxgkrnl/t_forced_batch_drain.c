@@ -16,6 +16,27 @@ static PWORK_QUEUE_ITEM Queued[4];
 static ULONG QueuedCount;
 static BOOLEAN ParkedWorker;
 
+static LONG ReservedCalls;
+static ULONG Reservations;
+static BOOLEAN Reserving;
+
+BOOLEAN DxgkReserveKmdCall(PDXGKRNL_ADAPTER CallAdapter)
+{
+    HOST_CHECK(CallAdapter == &Adapter);
+    HOST_CHECK_MSG(KeAreApcsDisabled(), "a thread that can be suspended reserves a driver call");
+    ReservedCalls++;
+    Reservations++;
+    Reserving = TRUE;
+    return TRUE;
+}
+
+VOID DxgkReleaseReservedKmdCall(PDXGKRNL_ADAPTER CallAdapter)
+{
+    HOST_CHECK(CallAdapter == &Adapter);
+    HOST_CHECK(ReservedCalls > 0);
+    ReservedCalls--;
+}
+
 BOOLEAN DxgkAcquireKmdCall(PDXGKRNL_ADAPTER CallAdapter)
 {
     HOST_CHECK(CallAdapter == &Adapter);
@@ -47,6 +68,9 @@ VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType)
     PDXGKVMM_DESTROY_BATCH Batch = WorkItem->Parameter;
 
     (void)QueueType;
+    if (Reserving)
+        HOST_CHECK_MSG(KeAreApcsDisabled(), "a thread can be suspended between its reservation and the worker that ends it");
+    Reserving = FALSE;
     if (InterlockedCompareExchange(&Batch->Listed, 0, 0) == 0 && !IsListEmpty(&Batch->QuarantineEntry))
         ParkedWorker = TRUE;
     HOST_CHECK(QueuedCount < ARRAYSIZE(Queued));
@@ -88,5 +112,23 @@ int main(void)
     HOST_CHECK_MSG(IsListEmpty(&DxgkVidMmDestroyBatchListHead), "a destroy batch was left on the list");
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Allocations, "%lu pool blocks were left", (unsigned long)(HostPoolAllocations - HostPoolFrees - Allocations));
     HOST_CHECK(Adapter.VidMmDestroyWorkerCount == 0);
+
+    for (Allocations = 0; Allocations < 2; ++Allocations)
+    {
+        Drained = NewQuarantinedBatch((LONG)Allocations);
+        Reservations = QueuedCount = 0;
+        ParkedWorker = FALSE;
+        InterlockedExchange(&Drained->AdmissionDeferred, 1);
+        if (Allocations != 0)
+            DxgkpVidMmNotifyDestroyBatchAllocationDrained(Drained);
+        else
+            DxgkVidMmKickDeferredDestroyBatches(&Adapter);
+        HOST_CHECK_MSG(QueuedCount == 1 && Reservations == 1 && ReservedCalls == 1, "%lu workers, %lu calls reserved, %ld held", (unsigned long)QueuedCount, (unsigned long)Reservations, (long)ReservedCalls);
+        HOST_CHECK(!KeAreApcsDisabled());
+        for (Index = 0; Index < QueuedCount; ++Index)
+            Queued[Index]->WorkerRoutine(Queued[Index]->Parameter);
+        HOST_CHECK_MSG(ReservedCalls == 0 && Adapter.VidMmDestroyWorkerCount == 0, "%ld calls left", (long)ReservedCalls);
+    }
+    HOST_CHECK(!KeAreApcsDisabled());
     return HOST_CHECK_DONE();
 }

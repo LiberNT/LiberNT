@@ -2967,7 +2967,9 @@ DiskGetInfoExceptionInformation(
                                  MODE_PAGE_FAULT_REPORTING,
                                  TRUE);
 
-    if (pageData != NULL) {
+    if ((pageData != NULL) &&
+        (pageData->PageLength >=
+         sizeof(*pageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_INFO_EXCEPTIONS, PageLength))) {
         RtlCopyMemory(ReturnPageData, pageData, sizeof(MODE_INFO_EXCEPTIONS));
         status =  STATUS_SUCCESS;
     } else {
@@ -3114,7 +3116,9 @@ Return Value:
     // Check if valid caching page exists.
     //
 
-    if (pageData == NULL) {
+    if ((pageData == NULL) ||
+        (pageData->PageLength <
+         sizeof(*pageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CACHING_PAGE, PageLength))) {
         TracePrint((TRACE_LEVEL_ERROR, TRACE_FLAG_IOCTL, "DiskGetCacheInformation: Unable to find caching mode page.\n"));
         FREE_POOL(modeData);
         return STATUS_NOT_SUPPORTED;
@@ -3259,7 +3263,9 @@ Return Value:
     // Check if valid caching page exists.
     //
 
-    if (pageData == NULL) {
+    if ((pageData == NULL) ||
+        (pageData->PageLength <
+         sizeof(*pageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CACHING_PAGE, PageLength))) {
         FREE_POOL(modeData);
         return STATUS_NOT_SUPPORTED;
     }

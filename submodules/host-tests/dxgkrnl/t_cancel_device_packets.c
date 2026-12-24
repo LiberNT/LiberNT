@@ -171,5 +171,10 @@ int main(void)
     HOST_CHECK_MSG(DeviceCancelled == 1, "a device with no contexts keeps its own packets");
     for (Index = 0; Index < CONTEXTS; Index++)
         HOST_CHECK_MSG(Cancelled[Index] == 0, "a device with no contexts cancels context %lu", Index);
+
+    DeviceCancelled = 0;
+    Device.ExecutionState = D3DKMT_DEVICEEXECUTION_STOPPED;
+    VidSchCancelDevicePackets(&Adapter, &Device, STATUS_DEVICE_REMOVED);
+    HOST_CHECK_MSG(DeviceCancelled == 1, "a hung device closed during its engine's reset keeps its own packets");
     return HOST_CHECK_DONE();
 }

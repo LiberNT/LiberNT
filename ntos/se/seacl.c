@@ -114,7 +114,7 @@ SepPlanAce(
             {
                 /* It applies to this container, and still reaches past it */
                 Plan->AceFlags &= ~INHERIT_ONLY_ACE;
-                Plan->Split = (Ace->AceFlags & (INHERIT_ONLY_ACE | NO_PROPAGATE_INHERIT_ACE)) == INHERIT_ONLY_ACE;
+                Plan->Split = !(Ace->AceFlags & NO_PROPAGATE_INHERIT_ACE);
             }
             else
             {
@@ -166,21 +166,45 @@ SepPlanAce(
      * with, to be read for whatever object it finally reaches.
      */
     if (!(Plan->AceFlags & INHERIT_ONLY_ACE))
+    {
         RtlMapGenericMask(&Plan->AccessMask, GenericMapping);
+        if (Ace->AceType == SYSTEM_AUDIT_ACE_TYPE)
+            Plan->AccessMask &= GenericMapping->GenericAll | ACCESS_SYSTEM_SECURITY;
+        else if (Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+            Plan->AccessMask &= GenericMapping->GenericAll;
+    }
 
     if (IsInherited)
     {
-        if (!(Plan->AceFlags & INHERIT_ONLY_ACE) && Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
-            Plan->AccessMask &= GenericMapping->GenericAll;
-
         /* What the creator was promised becomes the creator's */
-        if (Owner != NULL && RtlEqualSid(Sid, SeCreatorOwnerSid))
-            Plan->Sid = Owner;
-        else if (Group != NULL && RtlEqualSid(Sid, SeCreatorGroupSid))
-            Plan->Sid = Group;
+        if (!(Plan->AceFlags & INHERIT_ONLY_ACE))
+        {
+            if (Owner != NULL && RtlEqualSid(Sid, SeCreatorOwnerSid))
+                Plan->Sid = Owner;
+            else if (Group != NULL && RtlEqualSid(Sid, SeCreatorGroupSid))
+                Plan->Sid = Group;
+        }
+
+        if (Plan->AccessMask == 0 && Plan->Sid == Sid && Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+        {
+            if (!Plan->Split || ((PKNOWN_ACE)Ace)->Mask == 0)
+            {
+                Plan->Keep = FALSE;
+                return;
+            }
+
+            Plan->AceFlags |= INHERIT_ONLY_ACE;
+            Plan->AccessMask = ((PKNOWN_ACE)Ace)->Mask;
+            Plan->Split = FALSE;
+        }
+
+        if (Plan->AccessMask == ((PKNOWN_ACE)Ace)->Mask && Plan->Sid == Sid)
+            Plan->Split = FALSE;
 
         if (Plan->Split)
         {
+            ASSERT(IsDirectoryObject);
+            ASSERT(!(Plan->AceFlags & INHERIT_ONLY_ACE));
             Plan->SplitFlags = Plan->AceFlags | INHERIT_ONLY_ACE;
             Plan->AceFlags &= ~SEP_ACE_INHERIT_FLAGS;
         }
