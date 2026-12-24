@@ -784,7 +784,7 @@ AmlScopedChild(AML_CONTEXT *Context, AML_NODE *Scope, const char *Name)
 }
 
 static AML_NODE *
-AmlLookup(AML_CONTEXT *Context, const AML_PATH *Path, int Create)
+AmlLookup(AML_CONTEXT *Context, const AML_PATH *Path)
 {
     AML_NODE *Scope = Path->Scope, *Node;
     size_t I;
@@ -800,8 +800,6 @@ AmlLookup(AML_CONTEXT *Context, const AML_PATH *Path, int Create)
                 break;
             Scope = Scope->Parent;
         }
-        if (!Node && Create)
-            Node = AmlNew(Context, Scope, Name);
         if (!Node || !AmlDepend(Context, Node))
             return NULL;
         Scope = Node;
@@ -810,12 +808,12 @@ AmlLookup(AML_CONTEXT *Context, const AML_PATH *Path, int Create)
 }
 
 static AML_NODE *
-AmlName(AML_FRAME *Frame, AML_STREAM *Stream, int Create)
+AmlName(AML_FRAME *Frame, AML_STREAM *Stream)
 {
     AML_PATH Path;
-    if (!AmlParsePath(Frame, Stream, &Path, Create))
+    if (!AmlParsePath(Frame, Stream, &Path, 0))
         return NULL;
-    return AmlLookup(Frame->Context, &Path, Create);
+    return AmlLookup(Frame->Context, &Path);
 }
 
 static AML_FRAME *
@@ -844,7 +842,7 @@ AmlDeclare(AML_FRAME *Frame, AML_STREAM *Stream, int Load, AML_NODE **Result)
         return 0;
     --Path.Count;
     Name = Path.Segments + 4 * Path.Count;
-    Scope = AmlLookup(Context, &Path, 0);
+    Scope = AmlLookup(Context, &Path);
     if (!Scope)
         return 0;
     if (AmlScopedChild(Context, Scope, Name))
@@ -867,26 +865,11 @@ AmlDeclare(AML_FRAME *Frame, AML_STREAM *Stream, int Load, AML_NODE **Result)
     return 1;
 }
 
+/* What a table defines is new, only a field may repeat a name */
 static int
-AmlDefinition(AML_FRAME *Frame, AML_STREAM *Stream, int Load, int Container, AML_NODE **Result)
+AmlDefinition(AML_FRAME *Frame, AML_STREAM *Stream, int Load, AML_NODE **Result)
 {
-    AML_CONTEXT *Context = Frame->Context;
-    AML_NODE *Node;
-    AML_PATH Path;
-
-    if (!Load)
-        return AmlDeclare(Frame, Stream, 0, Result);
-    ASSERT(Frame->Module);
-    *Result = NULL;
-    if (!AmlParsePath(Frame, Stream, &Path, 1))
-        return 0;
-    Node = AmlLookup(Context, &Path, 1);
-    if (!Node)
-        return 0;
-    if (Node != Context->Root && Node->Table == Context->Table &&
-        (Node->Value.Kind == AmlEmpty || (Container && Node->Value.Kind == AmlScope)))
-        *Result = Node;
-    return 1;
+    return AmlDeclare(Frame, Stream, Load, Result) && *Result;
 }
 
 static int
@@ -919,7 +902,7 @@ AmlResolve(AML_CONTEXT *Context, const AML_VALUE *Element, AML_VALUE *Result)
         *Result = *Element;
         return 1;
     }
-    Node = AmlLookup(Context, Element->Path, 0);
+    Node = AmlLookup(Context, Element->Path);
     if (!Node || Node->Value.Kind == AmlEmpty)
         return 0;
     if (Node->Value.Kind == AmlField)
@@ -1135,7 +1118,10 @@ AmlWalkPackage(AML_CONTEXT *Context, AML_VALUE *Value, AML_PACKAGE_ACTION Action
         else
         {
             AML_PATH *Path = Slot->Path;
-            if (!AmlResolve(Context, Slot, &Item))
+            AML_NODE *Node = AmlLookup(Context, Path);
+
+            /* The other elements keep their meaning when nothing has this name */
+            if (!Node || Node->Value.Kind == AmlEmpty ? !AmlPackageName(Context, Path, &Item) : !AmlResolve(Context, Slot, &Item))
                 break;
             if (Item.Kind == AmlReference && Path->Search)
             {
@@ -1342,7 +1328,7 @@ AmlConnectedField(AML_CONTEXT *Context, AML_NODE *Field, int Write, AML_VALUE *V
     Resource = &Connection->Resource;
     if (Resource->Kind == AmlPending)
     {
-        Template = AmlLookup(Context, Resource->Path, 0);
+        Template = AmlLookup(Context, Resource->Path);
         if (!Template)
             return 0;
         Resource = &Template->Value;
@@ -1687,7 +1673,7 @@ AmlTarget(AML_FRAME *Frame, AML_STREAM *Stream, AML_TARGET *Target)
         Target->Indirect = 1;
         return 1;
     }
-    Node = AmlName(Frame, Stream, 0);
+    Node = AmlName(Frame, Stream);
     if (!Node)
         return 0;
     Target->Node = Node;
@@ -1759,7 +1745,7 @@ AmlReadTarget(AML_CONTEXT *Context, const AML_TARGET *Target, AML_VALUE *Result)
         return 0;
     if (Target->Slot->Kind == AmlPending)
     {
-        AML_NODE *Node = AmlLookup(Context, Target->Slot->Path, 0);
+        AML_NODE *Node = AmlLookup(Context, Target->Slot->Path);
         if (Context->Error == AmlNoMemory)
             return 0;
         Context->Error = AmlNoError;
@@ -2503,7 +2489,7 @@ AmlRefOf(AML_FRAME *Frame, AML_STREAM *Stream, int Conditional, AML_VALUE *Resul
     {
         if (!AmlParsePath(Frame, Stream, &Path, 0) || !Path.Count)
             return 0;
-        Node = AmlLookup(Context, &Path, 0);
+        Node = AmlLookup(Context, &Path);
         if (!Node || Node->Value.Kind == AmlEmpty)
         {
             AML_TARGET Unused;
@@ -2617,7 +2603,7 @@ AmlObjectType(AML_FRAME *Frame, AML_STREAM *Stream, uint64_t *Type)
     }
     else
     {
-        Node = AmlName(Frame, Stream, 0);
+        Node = AmlName(Frame, Stream);
         if (!Node)
             return 0;
         Value = &Node->Value;
@@ -2645,7 +2631,7 @@ AmlObjectType(AML_FRAME *Frame, AML_STREAM *Stream, uint64_t *Type)
     }
     if (Value->Kind == AmlPending)
     {
-        AML_NODE *Named = AmlLookup(Frame->Context, Value->Path, 0);
+        AML_NODE *Named = AmlLookup(Frame->Context, Value->Path);
         if (Frame->Context->Error == AmlNoMemory)
             return 0;
         Frame->Context->Error = AmlNoError;
@@ -3311,7 +3297,7 @@ AmlSynchronization(AML_FRAME *Frame, AML_STREAM *Stream, unsigned Op, AML_VALUE 
         Node = Object.Object;
     }
     else
-        Node = AmlName(Frame, Stream, 0);
+        Node = AmlName(Frame, Stream);
     if (!Node)
         return 0;
     if (Node->Value.Kind != Kind)
@@ -3639,7 +3625,8 @@ AmlInstall(AML_CONTEXT *Context, AML_NODE *Root, const uint8_t *Source, uint64_t
     else if (Context->Error != AmlNoMemory && Context->Error != AmlCancelled &&
              Context->Error != AmlRemoving && Context->Budget)
         Context->Error = AmlNoError;
-    if (!AmlTableBusy(Table) && (!Tables->CanUnload || Tables->CanUnload(Context)))
+    /* What was defined before a faulty statement stays */
+    if (Context->Error != AmlNoError && !AmlTableBusy(Table) && (!Tables->CanUnload || Tables->CanUnload(Context)))
         AmlRetireTable(Context, Table);
     else if (Tables->Changed)
         Tables->Changed(Table, 1);
@@ -3680,7 +3667,7 @@ AmlLoadRegion(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Result)
     Op = *Stream->At;
     if (AmlLead(Op) || Op == 0x5c || Op == '^' || Op == 0x2e || Op == 0x2f)
     {
-        Region = AmlName(Frame, Stream, 0);
+        Region = AmlName(Frame, Stream);
         if (!Region)
             return 0;
         if (Region->Value.Kind == AmlField && !(Region->Address & 7) && !(Region->Value.Size & 7) &&
@@ -4343,7 +4330,7 @@ AmlOperand(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
             return AmlStore(Frame, Stream, *Value);
         default:
             Stream->At--;
-            Node = AmlName(Frame, Stream, 0);
+            Node = AmlName(Frame, Stream);
             if (!Node)
                 return 0;
             if (Node->Value.Kind == AmlDevice || Node->Value.Kind == AmlPower || Node->Value.Kind == AmlProcessor ||
@@ -4394,7 +4381,7 @@ AmlPinBuffer(AML_CONTEXT *Context, AML_VALUE *Value)
 static int
 AmlFields(AML_FRAME *Frame, AML_STREAM Body, unsigned Op, int Load)
 {
-    AML_NODE *Region = AmlName(Frame, &Body, 0), *Node;
+    AML_NODE *Region = AmlName(Frame, &Body), *Node;
     AML_CONNECTION *Connection = NULL;
     AML_SELECTOR *Selector = NULL;
     uint32_t Bits, Offset = 0;
@@ -4411,11 +4398,11 @@ AmlFields(AML_FRAME *Frame, AML_STREAM Body, unsigned Op, int Load)
         if (Op == 0x5b86)
         {
             Selector->Register = Region;
-            Region = AmlName(Frame, &Body, 0);
+            Region = AmlName(Frame, &Body);
         }
         else
         {
-            Selector->Register = AmlName(Frame, &Body, 0);
+            Selector->Register = AmlName(Frame, &Body);
             if (!AmlNumber(Frame, &Body, &Selector->Bank))
                 return 0;
         }
@@ -4563,30 +4550,20 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
         {
             case 0x06:
             {
-                AML_PATH Source, Name;
+                AML_PATH Source;
                 if (!AmlParsePath(Frame, &Code, &Source, 0))
                     goto Fail;
-                Parent = AmlLookup(Context, &Source, 0);
-                if (!Parent)
-                {
-                    if (!Frame->Module || !AmlParsePath(Frame, &Code, &Name, 1))
-                        goto Fail;
-                    break;
-                }
-                if (!AmlDefinition(Frame, &Code, Load, 0, &Node))
+                Parent = AmlLookup(Context, &Source);
+                if (!Parent || !AmlDefinition(Frame, &Code, Load, &Node))
                     goto Fail;
-                if (!Node)
-                    break;
                 ASSERT(Parent != Node);
                 Node->Value.Kind = AmlAlias;
                 Node->Value.Object = Parent;
                 break;
             }
             case 0x08:
-                if (!AmlDefinition(Frame, &Code, Load, 0, &Node) || !AmlTerm(Frame, &Code, &Value))
+                if (!AmlDefinition(Frame, &Code, Load, &Node) || !AmlTerm(Frame, &Code, &Value))
                     goto Fail;
-                if (!Node)
-                    break;
                 if (Frame->Module && Value.Kind == AmlIndirect)
                 {
                     if (!AmlSaveValue(Context, &Node->Value, &Value))
@@ -4609,18 +4586,12 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
                     AML_PATH Name;
                     if (!AmlParsePath(Frame, &Body, &Name, 0))
                         goto Fail;
-                    Node = AmlLookup(Context, &Name, 0);
-                    if (Context->Error == AmlNoMemory)
+                    Node = AmlLookup(Context, &Name);
+                    if (!Node)
                         goto Fail;
                 }
-                else if (!AmlDefinition(Frame, &Body, Load, Op != 0x14, &Node))
+                else if (!AmlDefinition(Frame, &Body, Load, &Node))
                     goto Fail;
-                if (!Node)
-                {
-                    if (Load)
-                        break;
-                    goto Fail;
-                }
                 if (Op == 0x14)
                 {
                     if (Body.At == Body.End)
@@ -4631,8 +4602,6 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
                     Node->Value.Size = (uint32_t)(Body.End - Body.At);
                     break;
                 }
-                if (Load && Op == 0x10 && Node->Value.Kind == AmlEmpty && Node != Context->Root && Node->Table == Context->Table)
-                    Node->Value.Kind = AmlScope;
                 if (Op == 0x5b82)
                     Node->Value.Kind = AmlDevice;
                 if (Op == 0x5b83 || Op == 0x5b84)
@@ -4654,11 +4623,9 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
                 break;
             case 0x5b01:
             case 0x5b02:
-                if (!AmlDefinition(Frame, &Code, Load, 0, &Node) ||
+                if (!AmlDefinition(Frame, &Code, Load, &Node) ||
                     (Op == 0x5b01 && (!AmlRead(&Code, 1, &A) || A > 15)))
                     goto Fail;
-                if (!Node)
-                    break;
                 Node->Value.Kind = Op == 0x5b01 ? AmlMutex : AmlEvent;
                 Node->Address = Op == 0x5b01 ? A : 0;
                 break;
@@ -4671,10 +4638,8 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
                 size_t Size;
 
                 if (!AmlParsePath(Frame, &Code, &Path, 1) || !(Table = AmlFindTable(Frame, &Code, Args, &Size)) ||
-                    Size > UINT32_MAX || !AmlDefinition(Frame, &Name, Load, 0, &Node))
+                    Size > UINT32_MAX || !AmlDefinition(Frame, &Name, Load, &Node))
                     goto Fail;
-                if (!Node)
-                    break;
                 Node->Space = AML_TABLE_SPACE;
                 Node->Address = (uintptr_t)Table;
                 Node->Value.Kind = AmlRegion;
@@ -4684,13 +4649,11 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
                 break;
             }
             case 0x5b80:
-                if (!AmlDefinition(Frame, &Code, Load, 0, &Node) || Code.At == Code.End)
+                if (!AmlDefinition(Frame, &Code, Load, &Node) || Code.At == Code.End)
                     goto Fail;
                 Width = *Code.At++;
                 if (!AmlNumber(Frame, &Code, &B) || !AmlNumber(Frame, &Code, &A) || A > UINT32_MAX || A > UINT64_MAX - B)
                     goto Fail;
-                if (!Node)
-                    break;
                 if (Width == AML_TABLE_SPACE)
                 {
                     Context->Error = AmlUnsupported;
@@ -4731,7 +4694,7 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
                 break;
             }
             case 0x86:
-                Node = AmlName(Frame, &Code, 0);
+                Node = AmlName(Frame, &Code);
                 if (!Node || (Node->Value.Kind != AmlDevice && Node->Value.Kind != AmlProcessor &&
                     Node->Value.Kind != AmlThermal) || !AmlNumber(Frame, &Code, &A) ||
                     !Context->Notify || !Context->Notify(Context, Node, A))

@@ -217,7 +217,11 @@ TestPackageReferences(void)
           Value.Items[0].Object == Method);
     CHECK(AmlLoad(&Context, Links, sizeof(Links)));
     Package = AmlPath(Context.Root, "BUS0.PKG0", 9);
-    CHECK(Package && !AmlEvaluate(&Context, Package, NULL, 0, &Value));
+    CHECK(Package && AmlEvaluate(&Context, Package, NULL, 0, &Value) && Value.Kind == AmlPackage && Value.Size == 1);
+    Row = Value.Items[0].Items;
+    CHECK(Value.Items[0].Kind == AmlPackage && Value.Items[0].Size == 5);
+    CHECK(Row[1].Kind == AmlString && !strcmp((char *)Row[1].Bytes, "\\LNK0") && Row[2].Kind == AmlInteger && Row[2].Number == 42);
+    CHECK(Row[3].Kind == AmlReference && Row[3].Object == Method && Row[4].Kind == AmlString && !strcmp((char *)Row[4].Bytes, "LNK0"));
     CHECK(!Context.Depth);
     CHECK(AmlLoad(&Context, Later, sizeof(Later)));
     CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "SEES"), NULL, 0, &Value) &&
@@ -706,6 +710,7 @@ static void
 TestStoppedTable(void)
 {
     static const uint8_t Missing[] = {0x10,5,'M','I','S','S', 8,'L','A','T','E',1};
+    static const uint8_t Orphan[] = {8,'K','E','E','P',1, 8,0x2e,'M','I','S','S','N','A','M','E',1, 8,'L','A','T','E',1};
     static const uint8_t Alias[] = {6,'M','I','S','S','A','L','I','A'};
     static const uint8_t Duplicate[] = {8,'K','E','E','P',1, 8,'K','E','E','P',0, 8,'L','A','T','E',1};
     static const uint8_t Fields[] = {
@@ -720,13 +725,16 @@ TestStoppedTable(void)
     AML_CONTEXT Context;
     AML_NODE *Node;
 
-    CHECK(Load(&Context, Missing, sizeof(Missing)));
-    CHECK(!AmlChild(Context.Root, "MISS") && AmlChild(Context.Root, "LATE"));
-    CHECK(Load(&Context, Alias, sizeof(Alias)));
+    /* IoAcpiFaults pins that a table ends at the first statement that fails */
+    CHECK(!Load(&Context, Missing, sizeof(Missing)) && Context.Fault == Missing);
+    CHECK(!AmlChild(Context.Root, "MISS") && !AmlChild(Context.Root, "LATE"));
+    CHECK(!Load(&Context, Orphan, sizeof(Orphan)) && Context.Fault == Orphan + 6);
+    CHECK(AmlChild(Context.Root, "KEEP") && !AmlChild(Context.Root, "MISS") && !AmlChild(Context.Root, "LATE"));
+    CHECK(!Load(&Context, Alias, sizeof(Alias)));
     CHECK(!AmlChild(Context.Root, "ALIA"));
-    CHECK(Load(&Context, Duplicate, sizeof(Duplicate)));
+    CHECK(!Load(&Context, Duplicate, sizeof(Duplicate)) && Context.Fault == Duplicate + 6);
     Node = AmlChild(Context.Root, "KEEP");
-    CHECK(Node && Node->Value.Number == 1 && AmlChild(Context.Root, "LATE"));
+    CHECK(Node && Node->Value.Number == 1 && !AmlChild(Context.Root, "LATE"));
     CHECK(Load(&Context, Fields, sizeof(Fields)));
     Node = AmlChild(Context.Root, "FLD0");
     CHECK(Node && Node->Value.Size == 1 && AmlChild(Context.Root, "FLD1"));
@@ -1450,7 +1458,7 @@ SkipTerm(AML_FRAME *Frame, AML_STREAM *Stream, int Object)
     {
         if (!AmlParsePath(Frame, Stream, &Path, 0))
             return 0;
-        Node = Path.Count ? AmlLookup(Frame->Context, &Path, 0) : NULL;
+        Node = Path.Count ? AmlLookup(Frame->Context, &Path) : NULL;
         Count = !Object && Node && Node->Value.Kind == AmlMethod ? Node->Flags & 7 : 0;
         while (Count--)
             if (!SkipTerm(Frame, Stream, 0))
