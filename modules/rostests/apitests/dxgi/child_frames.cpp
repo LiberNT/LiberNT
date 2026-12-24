@@ -706,7 +706,7 @@ static void TestLimit(Device *Source, DWM_FLUSH Flush)
         ok(Hr == E_OUTOFMEMORY && !strcmp(Stage, "Present"), "%s without a free surface returned %#lx\n", Stage, Hr);
         Capture(Source, Flush);
         ok_pixel("limit reused", First % LIMIT_COLUMNS * LIMIT_STEP + 3, First / LIMIT_COLUMNS * LIMIT_STEP + 3, Green);
-        ok_pixel("limit reused", (First + 1) % LIMIT_COLUMNS * LIMIT_STEP + 3, (First + 1) / LIMIT_COLUMNS * LIMIT_STEP + 3, Blue);
+        ok_pixel("limit reused", (First + 1) % LIMIT_COLUMNS * LIMIT_STEP + 3, (First + 1) / LIMIT_COLUMNS * LIMIT_STEP + 3, GetSysColor(COLOR_BTNFACE));
     }
 
 Done:

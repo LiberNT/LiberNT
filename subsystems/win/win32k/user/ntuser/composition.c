@@ -5945,6 +5945,9 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             while (LayerCount-- > 0)
             {
                 IntCompositionExportChildLayer(w, e, Top, Frozen, s_layers[LayerCount], &g_DwmFrameWindows[count]);
+                if (!Frozen && IntCompositionPublishShown(w, &s_layers[LayerCount]->Redirect, 0, &g_DwmFrameWindows[count],
+                                                          &shapeRectCount))
+                    InterlockedExchange((volatile LONG *)&s_layers[LayerCount]->Damaged, TRUE);
                 if (IntCompositionDamageChildLayer(s_layers[LayerCount], &g_DwmFrameWindows[count], &rcDmg, &rcContent))
                     ReadyDamage = TRUE;
                 if (LayerCount == 0)
