@@ -5,6 +5,11 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+/* amd64/intrin_i.h includes clang's immintrin.h, which defines _mm_clflushopt as a static inline function.
+   Reached after the include below, the host intrinsics stub's rename macro has already rewritten that
+   definition into the replacement this test defines further down, and the two collide. Read first, the
+   definition keeps its real name */
+#include <immintrin.h>
 #include "ntos/ke/amd64/cpu.c"
 #include <hostrt.h>
 #include <sys/mman.h>
