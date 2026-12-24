@@ -11,12 +11,23 @@
 #define REGISTER(Offset) (*(volatile uint64_t *)&Registers[Offset])
 #define DEVICE_TABLE REGISTER(0x0000)
 #define COMMAND_BUFFER REGISTER(0x0008)
+#define EVENT_LOG REGISTER(0x0010)
 #define CONTROL REGISTER(0x0018)
 #define COMMAND_HEAD REGISTER(0x2000)
 #define COMMAND_TAIL REGISTER(0x2008)
+#define EVENT_HEAD REGISTER(0x2010)
+#define EVENT_TAIL REGISTER(0x2018)
+#define STATUS REGISTER(0x2020)
+#define CONTROL_ENABLE (1ULL << 0)
+#define CONTROL_EVENTS (1ULL << 2)
+#define CONTROL_COMMANDS (1ULL << 12)
+#define STATUS_OVERFLOW (1ULL << 0)
+#define STATUS_EVENTS_RUN (1ULL << 3)
+#define STATUS_COMMANDS_RUN (1ULL << 4)
 #define ADDRESS_MASK 0x000FFFFFFFFFF000ULL
 #define CACHE_ENTRIES 1024
 #define DEVICE_ENTRIES 16
+#define FAULT_ENTRIES 64
 
 typedef struct _TRANSLATION
 {
@@ -35,7 +46,8 @@ typedef struct _DEVICE
 static _Alignas(4096) uint8_t Registers[0x4000];
 static TRANSLATION Translations[CACHE_ENTRIES];
 static DEVICE Devices[DEVICE_ENTRIES];
-static unsigned NextTranslation, NextDevice, Errors;
+static struct { uint64_t Page; uint16_t RequesterId; unsigned Valid; } Faults[FAULT_ENTRIES];
+static unsigned NextTranslation, NextDevice, NextFault, Errors, Overflow, EventsRun, Held;
 
 void *UnitRegisters(void)
 {
@@ -60,13 +72,84 @@ static void InvalidatePages(uint16_t Domain, uint64_t Operand)
         Size = Bit < 63 ? 2ULL << Bit : 0;
         Start = Size != 0 ? Operand & ~(Size - 1) : 0;
     }
+    /* Of a large page only a command that covers all of it can be relied on */
     for (Index = 0; Index < CACHE_ENTRIES; Index++)
     {
         TRANSLATION *Entry = &Translations[Index];
 
-        if (Entry->Domain == Domain && (Size == 0 || (Entry->Start < Start + Size && Start < Entry->Start + Entry->Size)))
+        if (Entry->Domain == Domain &&
+            (Size == 0 || (Entry->Start >= Start && Entry->Start + Entry->Size <= Start + Size)))
+        {
             Entry->Valid = 0;
+        }
     }
+    memset(Faults, 0, sizeof(Faults));
+}
+
+/* The overflow bit is cleared by writing it alone; the run bits, which the unit always shows, tell such a write apart */
+static void UpdateStatus(void)
+{
+    if (STATUS == STATUS_OVERFLOW)
+    {
+        if (EventsRun)
+            Errors++;
+        Overflow = 0;
+    }
+    EventsRun = (CONTROL & (CONTROL_ENABLE | CONTROL_EVENTS)) == (CONTROL_ENABLE | CONTROL_EVENTS) && !Overflow;
+    EventsRun = EventsRun || (Overflow && Held);
+    STATUS = (Overflow ? STATUS_OVERFLOW : 0) | (EventsRun ? STATUS_EVENTS_RUN : 0) |
+             ((CONTROL & CONTROL_COMMANDS) ? STATUS_COMMANDS_RUN : 0);
+}
+
+static void ReportFault(const DEVICE *Device, uint64_t Address, unsigned Access, unsigned Present)
+{
+    uint64_t *Event, Size = 16ULL << ((EVENT_LOG >> 56) & 0xF), Next = (EVENT_TAIL + 16) % Size;
+    unsigned Index;
+
+    UpdateStatus();
+    if (!EventsRun || Overflow)
+        return;
+    /* The device entry can ask for one report per page */
+    if (Device->Data[1] & (1ULL << 33))
+    {
+        for (Index = 0; Index < FAULT_ENTRIES; Index++)
+        {
+            if (Faults[Index].Valid && Faults[Index].Page == Address >> 12 && Faults[Index].RequesterId == Device->RequesterId)
+                return;
+        }
+        Index = NextFault++ % FAULT_ENTRIES;
+        Faults[Index].Page = Address >> 12;
+        Faults[Index].RequesterId = Device->RequesterId;
+        Faults[Index].Valid = 1;
+    }
+    if (Next == EVENT_HEAD)
+    {
+        Overflow = 1;
+        UpdateStatus();
+        return;
+    }
+    Event = (uint64_t *)((EVENT_LOG & ADDRESS_MASK) + EVENT_TAIL);
+    Event[1] = Address;
+    Event[0] = 2ULL << 60 | (Access & UNIT_WRITE ? 1ULL << 53 : 0) | (uint64_t)Present << 52 |
+               (Device->Data[1] & 0xFFFF) << 32 | Device->RequesterId;
+    EVENT_TAIL = Next;
+}
+
+unsigned UnitEvents(void)
+{
+    return (unsigned)(((EVENT_TAIL - EVENT_HEAD) % (16ULL << ((EVENT_LOG >> 56) & 0xF))) / 16);
+}
+
+unsigned UnitOverflow(void)
+{
+    UpdateStatus();
+    return Overflow;
+}
+
+void UnitHoldEvents(unsigned Hold)
+{
+    Held = Hold;
+    UpdateStatus();
 }
 
 void UnitRun(void)
@@ -74,7 +157,8 @@ void UnitRun(void)
     const uint64_t *Command;
     unsigned Index;
 
-    if ((CONTROL & 1) == 0 || (CONTROL & (1ULL << 12)) == 0)
+    UpdateStatus();
+    if ((CONTROL & CONTROL_ENABLE) == 0 || (CONTROL & CONTROL_COMMANDS) == 0)
         return;
     while (COMMAND_HEAD != COMMAND_TAIL)
     {
@@ -183,7 +267,10 @@ uint64_t UnitAccess(uint16_t RequesterId, uint64_t Address, unsigned Access)
     if (Entry == NULL)
         Entry = Walk(Device, Address);
     if (Entry == NULL || (Entry->Access & (Device->Data[0] >> 61) & Access) != Access)
+    {
+        ReportFault(Device, Address, Access, Entry != NULL);
         return UNIT_BLOCKED;
+    }
     return Entry->Target + (Address - Entry->Start);
 }
 

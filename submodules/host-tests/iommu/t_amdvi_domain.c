@@ -19,10 +19,18 @@
 
 static const IOP_IOMMU_PROVIDER *Provider;
 static LONG TablesUntilFailure = -1;
+static CHAR Messages[0x4000];
 static struct { IVRS_TABLE Table; IVRS_BLOCK Block; UCHAR Entry[4]; } Firmware;
 
 const IOP_DMA_HARDWARE *IopFindIntelRemapping(VOID) { return NULL; }
 VOID _mm_pause(VOID) { UnitRun(); }
+ULONG vDbgPrintEx(ULONG Component, ULONG Level, PCSTR Format, va_list Arguments)
+{
+    SIZE_T Length = strlen(Messages);
+
+    vsnprintf(Messages + Length, sizeof(Messages) - Length, Format, Arguments);
+    return 0;
+}
 PHYSICAL_ADDRESS NTAPI MmGetPhysicalAddress(PVOID Address) { return (PHYSICAL_ADDRESS){ .QuadPart = (LONG64)Address }; }
 PVOID NTAPI MmGetVirtualForPhysical(PHYSICAL_ADDRESS Address) { return (PVOID)Address.QuadPart; }
 
@@ -233,6 +241,52 @@ static VOID CheckPartOfLargePage(PIOMMU_DMA_DOMAIN Domain)
     BLOCKED(Huge);
 }
 
+/* What a device was refused is told with the next change of its domain, and a full log does not end that */
+static VOID CheckFaults(PIOMMU_DMA_DOMAIN Domain)
+{
+    ULONG Index;
+
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    HOST_CHECK(UnitEvents() == 0);
+    Messages[0] = 0;
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    HOST_CHECK(Messages[0] == 0);
+
+    HOST_CHECK(UnitAccess(DEVICE, BASE + 0x123, UNIT_WRITE) == UNIT_BLOCKED);
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    HOST_CHECK(strstr(Messages, "device 0310") != NULL);
+    HOST_CHECK(strstr(Messages, "write") != NULL);
+    HOST_CHECK(strstr(Messages, "40000123") != NULL);
+    HOST_CHECK(UnitEvents() == 0);
+
+    for (Index = 0; Index < 300; Index++)
+        BLOCKED(BASE + PAGES(Index));
+    HOST_CHECK(UnitOverflow() == 1);
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    HOST_CHECK(UnitOverflow() == 0);
+    HOST_CHECK(UnitEvents() == 0);
+
+    Messages[0] = 0;
+    BLOCKED(BASE + 0x456);
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    HOST_CHECK(strstr(Messages, "40000456") != NULL);
+    HOST_CHECK(strstr(Messages, "read") != NULL);
+
+    UnitHoldEvents(1);
+    for (Index = 0; Index < 300; Index++)
+        BLOCKED(BASE + PAGES(Index));
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    HOST_CHECK(UnitOverflow() == 1);
+    HOST_CHECK(UnitErrors() == 0);
+    UnitHoldEvents(0);
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    HOST_CHECK(UnitOverflow() == 0);
+    Messages[0] = 0;
+    BLOCKED(BASE + 0x789);
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    HOST_CHECK(strstr(Messages, "40000789") != NULL);
+}
+
 static VOID CheckStatuses(PIOMMU_DMA_DOMAIN Domain, PIOMMU_DMA_DEVICE Device, PDEVICE_OBJECT Object)
 {
     IOMMU_DEVICE_CREATION_CONFIGURATION Configuration = { 0 };
@@ -275,6 +329,7 @@ int main(void)
     CheckFailedMapping(Domain);
     CheckLimits(Domain);
     CheckPartOfLargePage(Domain);
+    CheckFaults(Domain);
     CheckStatuses(Domain, Device, &Object);
 
     HOST_CHECK(Provider->Extended.DetachDeviceEx(Device) == STATUS_SUCCESS);
