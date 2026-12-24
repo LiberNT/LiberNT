@@ -145,7 +145,6 @@ set(COMPAT_RUNTIME_MODULES
     fmifs
     fontext
     fontsub
-    frameworkudk_system
     fwpuclnt
     gameinput
     gameux
