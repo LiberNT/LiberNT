@@ -85,7 +85,7 @@ LbpReadZone(PBUS_DEVICE Zone, PACPI_THERMAL_INFORMATION_EX Information)
     AML_VALUE List;
     CHAR Name[] = "_AC0";
     ULONG Index, Number;
-    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Read;
 
     RtlZeroMemory(Information, sizeof(*Information));
     for (Index = 0; Index < MAX_ACTIVE_COOLING_LEVELS; ++Index)
@@ -99,38 +99,45 @@ LbpReadZone(PBUS_DEVICE Zone, PACPI_THERMAL_INFORMATION_EX Information)
     /* The stamp goes first: a change reported while the objects are read has to end the next wait at once */
     Information->ThermalStamp = (ULONG)ReadAcquire(&Zone->Thermal.Stamp);
     LbpOpenThermal(&Context, &Heap, Zone);
-    if (!LbpThermalNumber(&Context, Zone->Node, "_TMP", &Information->CurrentTemperature))
-        Status = STATUS_ACPI_INVALID_DATA;
-    else
+    /* A temperature that cannot be read now is the last one that could: an error would end the watch over the zone */
+    Read = LbpThermalNumber(&Context, Zone->Node, "_TMP", &Zone->Thermal.Temperature);
+    if (!Read && Zone->AmlStopping)
     {
-        Information->PassiveTripPoint = LbpTripPoint(&Context, Zone->Node, "_PSV");
-        Information->ThermalStandbyTripPoint = LbpTripPoint(&Context, Zone->Node, "_CR3");
-        Information->S4TransitionTripPoint = LbpTripPoint(&Context, Zone->Node, "_HOT");
-        Information->CriticalTripPoint = LbpTripPoint(&Context, Zone->Node, "_CRT");
-        for (Index = 0; Index < MAX_ACTIVE_COOLING_LEVELS; ++Index)
-        {
-            Name[3] = (CHAR)('0' + Index);
-            if (!AmlChild(Zone->Node, Name))
-                break;
-            Information->ActiveTripPoint[Index] = LbpTripPoint(&Context, Zone->Node, Name);
-        }
-        Information->ActiveTripPointCount = (UCHAR)Index;
-        if (LbpThermalNumber(&Context, Zone->Node, "_TC1", &Number))
-            Information->ThermalConstant1 = Number;
-        if (LbpThermalNumber(&Context, Zone->Node, "_TC2", &Number))
-            Information->ThermalConstant2 = Number;
-        if (LbpThermalNumber(&Context, Zone->Node, "_TSP", &Number))
-            Information->SamplingPeriod = Number;
-        if (LbpThermalNumber(&Context, Zone->Node, "_MTL", &Number) && Number <= THERMAL_NO_LIMIT)
-            Information->MinimumThrottle = Number;
-        if (LbpThermalNumber(&Context, Zone->Node, "_TZP", &Number) && Number <= MAXULONG / 100)
-            Information->PollingPeriod = Number * 100;
-        Information->PassiveCoolingDevicesPresent =
-            AmlEvaluate(&Context, AmlChild(Zone->Node, "_PSL"), NULL, 0, &List) && List.Kind == AmlPackage && List.Size != 0;
+        LbpFreeHeap(&Heap);
+        LbpReleaseAml();
+        return STATUS_DELETE_PENDING;
     }
+    if (Read == Zone->Thermal.Unread)
+        DPRINT1("ACPI: thermal zone %.4s %s, error %u\n", Zone->Node->Name, Read ? "is read again" : "cannot be read", Context.Error);
+    Zone->Thermal.Unread = !Read;
+    Information->CurrentTemperature = Zone->Thermal.Temperature;
+    Information->PassiveTripPoint = LbpTripPoint(&Context, Zone->Node, "_PSV");
+    Information->ThermalStandbyTripPoint = LbpTripPoint(&Context, Zone->Node, "_CR3");
+    Information->S4TransitionTripPoint = LbpTripPoint(&Context, Zone->Node, "_HOT");
+    Information->CriticalTripPoint = LbpTripPoint(&Context, Zone->Node, "_CRT");
+    for (Index = 0; Index < MAX_ACTIVE_COOLING_LEVELS; ++Index)
+    {
+        Name[3] = (CHAR)('0' + Index);
+        if (!AmlChild(Zone->Node, Name))
+            break;
+        Information->ActiveTripPoint[Index] = LbpTripPoint(&Context, Zone->Node, Name);
+    }
+    Information->ActiveTripPointCount = (UCHAR)Index;
+    if (LbpThermalNumber(&Context, Zone->Node, "_TC1", &Number))
+        Information->ThermalConstant1 = Number;
+    if (LbpThermalNumber(&Context, Zone->Node, "_TC2", &Number))
+        Information->ThermalConstant2 = Number;
+    if (LbpThermalNumber(&Context, Zone->Node, "_TSP", &Number))
+        Information->SamplingPeriod = Number;
+    if (LbpThermalNumber(&Context, Zone->Node, "_MTL", &Number) && Number <= THERMAL_NO_LIMIT)
+        Information->MinimumThrottle = Number;
+    if (LbpThermalNumber(&Context, Zone->Node, "_TZP", &Number) && Number <= MAXULONG / 100)
+        Information->PollingPeriod = Number * 100;
+    Information->PassiveCoolingDevicesPresent =
+        AmlEvaluate(&Context, AmlChild(Zone->Node, "_PSL"), NULL, 0, &List) && List.Kind == AmlPackage && List.Size != 0;
     LbpFreeHeap(&Heap);
     LbpReleaseAml();
-    return Status;
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS

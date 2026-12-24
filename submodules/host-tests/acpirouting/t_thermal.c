@@ -335,8 +335,9 @@ TestInformation(VOID)
     HOST_CHECK(Info->PassiveTripPoint == NONE && Info->CriticalTripPoint == NONE && Info->S4TransitionTripPoint == NONE);
     HOST_CHECK(!Info->PassiveCoolingDevicesPresent && !Info->PollingPeriod);
 
-    /* No temperature, no information */
-    HOST_CHECK(Query(&Request, "\\_SB.TZ02", 0) == STATUS_ACPI_INVALID_DATA && !Request.Result.Information);
+    /* A zone that never gave a temperature reports 0 with its trip points, so that it stays watched */
+    HOST_CHECK(Query(&Request, "\\_SB.TZ02", 0) == STATUS_SUCCESS && !Info->CurrentTemperature);
+    HOST_CHECK(Info->ActiveTripPointCount == 1 && Info->ActiveTripPoint[0] == 3300);
 
     Slept = 0;
     HOST_CHECK(Query(&Request, "\\_SB.TZ03", 0) == STATUS_SUCCESS && Info->CurrentTemperature == 3123 && Slept == 3);
@@ -365,7 +366,8 @@ TestParameters(VOID)
     HOST_CHECK(Read("\\MODE") == 0xFF);
     HOST_CHECK(Control(&Request, Device("\\_SB.TZ03"), IOCTL_THERMAL_READ_TEMPERATURE, sizeof(THERMAL_WAIT_READ), sizeof(ULONG)) == STATUS_SUCCESS);
     HOST_CHECK(Request.Buffer.Number == 3123 && Request.Result.Information == sizeof(ULONG));
-    HOST_CHECK(Control(&Request, Device("\\_SB.TZ02"), IOCTL_THERMAL_READ_TEMPERATURE, sizeof(THERMAL_WAIT_READ), sizeof(ULONG)) == STATUS_ACPI_INVALID_DATA);
+    HOST_CHECK(Control(&Request, Device("\\_SB.TZ02"), IOCTL_THERMAL_READ_TEMPERATURE, sizeof(THERMAL_WAIT_READ), sizeof(ULONG)) == STATUS_SUCCESS);
+    HOST_CHECK(!Request.Buffer.Number && Request.Result.Information == sizeof(ULONG));
 }
 
 static VOID HeatUp(VOID) { Notify("\\_SB.TZ03", 0x80); }
@@ -406,6 +408,39 @@ TestNotifications(VOID)
     HOST_CHECK(Query(&Request, "\\_SB.TZ03", Request.Buffer.Info.ThermalStamp) == STATUS_PENDING);
     HOST_CHECK(Request.Irp && IoCancelIrp(Request.Irp) && Finish(&Request) == STATUS_CANCELLED);
     Notify("\\_SB.TZ03", 0x80);
+}
+
+/* An embedded controller that does not answer for a while: every answer has the last temperature, none is an error */
+static VOID
+TestLostTemperature(VOID)
+{
+    REQUEST Request;
+    PBUS_DEVICE Zone = Device("\\_SB.TZ01");
+    ULONG I, Stamp;
+
+    Set("\\TMP1", 3100);
+    HOST_CHECK(Query(&Request, "\\_SB.TZ01", 0) == STATUS_SUCCESS && Request.Buffer.Info.CurrentTemperature == 3100);
+    Set("\\LOST", 1);
+    Set("\\TMP1", 3400);
+    for (I = 0; I < 2; ++I)
+    {
+        Stamp = Request.Buffer.Info.ThermalStamp;
+        HOST_CHECK(Query(&Request, "\\_SB.TZ01", Stamp) == STATUS_PENDING);
+        Notify("\\_SB.TZ01", 0x80);
+        HOST_CHECK(Finish(&Request) == STATUS_SUCCESS && Request.Buffer.Info.CurrentTemperature == 3100);
+        HOST_CHECK(Request.Buffer.Info.ThermalStamp != Stamp && Request.Buffer.Info.ActiveTripPoint[1] == 3300);
+    }
+    Stamp = Request.Buffer.Info.ThermalStamp;
+    HOST_CHECK(Control(&Request, Zone, IOCTL_THERMAL_READ_TEMPERATURE, sizeof(THERMAL_WAIT_READ), sizeof(ULONG)) == STATUS_SUCCESS);
+    HOST_CHECK(Request.Buffer.Number == 3100);
+
+    HOST_CHECK(Query(&Request, "\\_SB.TZ01", Stamp) == STATUS_PENDING);
+    Set("\\LOST", 0);
+    Notify("\\_SB.TZ01", 0x80);
+    HOST_CHECK(Finish(&Request) == STATUS_SUCCESS && Request.Buffer.Info.CurrentTemperature == 3400);
+    Set("\\TMP1", 3000);
+    HOST_CHECK(Control(&Request, Zone, IOCTL_THERMAL_READ_TEMPERATURE, sizeof(THERMAL_WAIT_READ), sizeof(ULONG)) == STATUS_SUCCESS);
+    HOST_CHECK(Request.Buffer.Number == 3000);
 }
 
 static VOID
@@ -634,6 +669,7 @@ main(void)
     TestInformation();
     TestParameters();
     TestNotifications();
+    TestLostTemperature();
     TestActiveCooling();
     TestFanState();
     TestPassiveCooling();

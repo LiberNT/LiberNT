@@ -37,7 +37,8 @@ typedef struct _BUS_THERMAL
 {
     LIST_ENTRY Irps, Coolers;
     volatile LONG Stamp;
-    BOOLEAN Present, Removed;
+    ULONG Temperature;
+    BOOLEAN Present, Removed, Unread;
 } BUS_THERMAL;
 typedef struct _BUS_CONTROLLER_INFO
 {

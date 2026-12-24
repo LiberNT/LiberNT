@@ -24,6 +24,8 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "THERMAL1", 1)
     Name (OMOD, 0xFF)
     Name (TMP0, 3000)
     Name (TMP1, 3000)
+    Name (LOST, Zero)
+    Name (COLD, Package () { "cold" })
     Name (TRIP, 3400)
     Scope (\_SB)
     {
@@ -102,7 +104,7 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "THERMAL1", 1)
         }
         ThermalZone (TZ01)
         {
-            Method (_TMP) { Return (TMP1) }
+            Method (_TMP) { If (LOST) { Return (DerefOf (COLD [Zero])) } Return (TMP1) }
             Name (_AC0, Zero)
             Name (_AC1, 3300)
             Name (_AL0, Package () { FANB })
