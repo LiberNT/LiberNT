@@ -13,6 +13,7 @@ extern void func_more(void);
 extern void func_reg(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
+extern void func_setx_file_delimiters(void);
 extern void func_sort(void);
 extern void func_subst(void);
 extern void func_takeown(void);
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
     { "reg", func_reg },
     { "robocopy", func_robocopy },
     { "setx", func_setx },
+    { "setx_file_delimiters", func_setx_file_delimiters },
     { "sort", func_sort },
     { "subst", func_subst },
     { "takeown", func_takeown },
