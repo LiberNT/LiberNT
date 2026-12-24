@@ -64,9 +64,13 @@ TakePicture(void)
 {
     HDC Dc = GetDCEx(Window, NULL, DCX_CACHE);
 
-    BitBlt(PictureDc, 0, 0, WIDTH, HEADER + VIEW, Dc, 0, 0, SRCCOPY);
     GdiFlush();
-    ReleaseDC(Window, Dc);
+    ZeroMemory(Picture, WIDTH * (HEADER + VIEW) * sizeof(*Picture));
+    if (!Dc || !BitBlt(PictureDc, 0, 0, WIDTH, HEADER + VIEW, Dc, 0, 0, SRCCOPY))
+        ok(FALSE, "At %d: no picture could be taken of the window: %lu\n", Scroll, GetLastError());
+    GdiFlush();
+    if (Dc)
+        ReleaseDC(Window, Dc);
 }
 
 static BOOL
