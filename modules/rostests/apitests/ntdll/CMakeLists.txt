@@ -88,6 +88,7 @@ list(APPEND SOURCE
     wow64_startup.c
     wow64_native_process.c
     KnownDlls.c
+    FilterManagerErrors.c
     LdrBaseAddressIndex.c
     LdrBoundImports.c
     LdrEnumResources.c
