@@ -21,6 +21,7 @@ BOOLEAN KdBreakAfterSymbolLoad;
 static CHAR Question[] = "Break repeatedly, break Once, Ignore, terminate Process or terminate Thread (boipt)? ";
 static CHAR Key;
 static LONGLONG Clock;
+static BOOLEAN Entered;
 static ULONG Takes, Gives, MouseOff, MouseOn, Shown, Polls;
 
 CHAR KdbpTryGetCharSerial(ULONG Retry) { return (CHAR)-1; }
@@ -59,14 +60,22 @@ SIZE_T NTAPI KdIoReadLine(PCHAR Buffer, SIZE_T Size)
 
 BOOLEAN KdpScreenEnterStop(BOOLEAN Requested)
 {
-    HOST_CHECK(Requested && Takes == Gives);
-    Takes++;
+    HOST_CHECK(Requested && Takes == Gives && !Entered);
+    Entered = TRUE;
     return TRUE;
+}
+
+/* The screen is taken when someone is waited for, and has to show the question by then */
+VOID KdpScreenHoldOutput(BOOLEAN Hold)
+{
+    HOST_CHECK(!Hold && Entered && Shown == 1);
+    Takes++;
 }
 
 VOID KdpScreenRelease(BOOLEAN DisplayAcquired)
 {
-    HOST_CHECK(DisplayAcquired && Takes == Gives + 1);
+    HOST_CHECK(DisplayAcquired && Takes == Gives + 1 && Entered);
+    Entered = FALSE;
     Gives++;
 }
 
