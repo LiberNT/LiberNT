@@ -281,7 +281,7 @@ START_TEST(NdrStubCall3)
     HMODULE Rpc = GetModuleHandleW(L"rpcrt4.dll");
 
     StubCall3 = (void *)GetProcAddress(Rpc, "NdrStubCall3");
-    ok(StubCall3 != NULL, "rpcrt4 does not export NdrStubCall3\n");
+    ok(!StubCall3 == (sizeof(PVOID) == 4), "NdrStubCall3 is %p\n", StubCall3);
     if (!StubCall3)
         return;
 
