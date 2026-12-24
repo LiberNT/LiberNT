@@ -111,13 +111,14 @@ static const struct
 
 START_TEST(ItemizeSpaces)
 {
-    const SCRIPT_PROPERTIES **Properties;
+    const SCRIPT_PROPERTIES **Properties = NULL;
     HDC Dc = CreateCompatibleDC(NULL);
     HGDIOBJ Old = SelectObject(Dc, GetStockObject(DEFAULT_GUI_FONT));
     INT Scripts, Count, Glyphs, i, Mode, j, g;
 
+    ok(Dc != NULL, "no device context\n");
     ok_hex(ScriptGetProperties(&Properties, &Scripts), S_OK);
-    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    for (i = 0; Dc != NULL && Properties != NULL && i < ARRAYSIZE(Cases); i++)
     {
         INT Length = lstrlenW(Cases[i].Text);
 

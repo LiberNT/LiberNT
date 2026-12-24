@@ -220,8 +220,15 @@ TestPlacing(HDC hdc)
     int Left, Right;
     BOOL Outside, Inside;
 
-    ok(GetTextExtentPoint32W(hdc, Text, Count, &Size), "no extent\n");
-    ok(GetTextMetricsW(hdc, &Metrics), "no metrics\n");
+    Inside = GetTextExtentPoint32W(hdc, Text, Count, &Size) && GetTextMetricsW(hdc, &Metrics) && Size.cx > 2 &&
+             LEFT + Size.cx + 3 < WIDTH && Metrics.tmHeight > 0 && TOP + Metrics.tmHeight <= HEIGHT;
+    ok(Inside, "no size that fits\n");
+    if (!Inside)
+    {
+        SelectObject(hdc, Old);
+        DeleteObject(Font);
+        return;
+    }
     Draw(hdc, Text, WAY_TEXTOUT);
     ok(HasInk(s_Bits, 0, WIDTH), "blank\n");
     ok(!HasInk(s_Bits, LEFT + Size.cx + 3, WIDTH), "ink after the width %ld\n", Size.cx);
@@ -387,8 +394,9 @@ TestOutlines(HDC hdc, PCWSTR Face)
     int y, Changes;
     UINT i;
 
-    ok(GetTextMetricsW(hdc, &Metrics), "no metrics\n");
-    for (i = 0; i < _countof(s_Texts); i++)
+    Changes = GetTextMetricsW(hdc, &Metrics);
+    ok(Changes, "no metrics\n");
+    for (i = 0; Changes && i < _countof(s_Texts); i++)
     {
         Clear();
         ok(TextOutW(hdc, 0, HEIGHT - Metrics.tmAscent, s_Texts[i].Text, lstrlenW(s_Texts[i].Text)),
@@ -407,12 +415,15 @@ START_TEST(FontFallback)
 {
     BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), WIDTH, -HEIGHT, 1, 32, BI_RGB } };
     HDC hdc = CreateCompatibleDC(NULL);
-    HBITMAP Bitmap = CreateDIBSection(hdc, &Info, DIB_RGB_COLORS, (void **)&s_Bits, NULL, 0);
+    HBITMAP Bitmap = hdc ? CreateDIBSection(hdc, &Info, DIB_RGB_COLORS, (void **)&s_Bits, NULL, 0) : NULL;
     HGDIOBJ Old;
 
-    ok(s_Bits != NULL, "no bitmap\n");
-    if (!s_Bits)
+    ok(Bitmap != NULL && s_Bits != NULL, "no bitmap\n");
+    if (!Bitmap || !s_Bits)
+    {
+        DeleteDC(hdc);
         return;
+    }
     Old = SelectObject(hdc, Bitmap);
     SetBkMode(hdc, TRANSPARENT);
     TestScripts(hdc, L"Segoe UI");
