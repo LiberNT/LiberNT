@@ -10,14 +10,18 @@
 #include <ws2ipdef.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
+#include <objbase.h>
 #include <stdio.h>
 #include <string.h>
+
+#define LONGEST_SHOWN_NAME 255
 
 DWORD RunNetsh(PCWSTR Arguments, PCSTR Input, PSTR Output, DWORD OutputSize);
 
 static CHAR Output[32 * 1024];
 static CHAR AliasUtf8[(IF_MAX_STRING_SIZE + 1) * 3];
 static CHAR ExpectedLine[sizeof(AliasUtf8) + 64];
+static WCHAR ShownName[IF_MAX_STRING_SIZE + 1];
 
 static
 ULONG
@@ -62,9 +66,18 @@ TestInterfaces(
             continue;
         ZeroMemory(&If, sizeof(If));
         If.InterfaceIndex = Row->InterfaceIndex;
-        if (GetIfEntry2(&If) != NO_ERROR)
+        Result = GetIfEntry2(&If);
+        ok(Result == NO_ERROR, "GetIfEntry2 for interface %lu returned %lu\n", Row->InterfaceIndex, Result);
+        if (Result != NO_ERROR)
             continue;
-        Length = WideCharToMultiByte(CP_UTF8, 0, If.Alias, -1, AliasUtf8, sizeof(AliasUtf8), NULL, NULL);
+        wcscpy(ShownName, If.Alias);
+        if (wcslen(If.Alias) > LONGEST_SHOWN_NAME)
+        {
+            Result = ConvertInterfaceLuidToNameW(&If.InterfaceLuid, ShownName, ARRAYSIZE(ShownName));
+            ok(Result == NO_ERROR, "ConvertInterfaceLuidToNameW for interface %lu returned %lu\n", Row->InterfaceIndex,
+               Result);
+        }
+        Length = WideCharToMultiByte(CP_UTF8, 0, ShownName, -1, AliasUtf8, sizeof(AliasUtf8), NULL, NULL);
         ok(Length > 0, "Converting the alias of interface %lu failed, error %lu\n", Row->InterfaceIndex, GetLastError());
         if (Length <= 0)
             continue;
@@ -169,7 +182,9 @@ TestArguments(
     {
         ZeroMemory(&If, sizeof(If));
         If.InterfaceIndex = Table->Table[Index].InterfaceIndex;
-        if (GetIfEntry2(&If) == NO_ERROR && If.Type == IF_TYPE_SOFTWARE_LOOPBACK)
+        Result = GetIfEntry2(&If);
+        ok(Result == NO_ERROR, "GetIfEntry2 for interface %lu returned %lu\n", If.InterfaceIndex, Result);
+        if (Result == NO_ERROR && If.Type == IF_TYPE_SOFTWARE_LOOPBACK)
             Loopback = If.InterfaceIndex;
     }
     FreeMibTable(Table);
@@ -198,6 +213,100 @@ TestArguments(
     ok(Result == 1, "netsh %ls returned %lu: '%s'\n", Command, Result, Output);
 }
 
+static
+DWORD
+ReadAlias(
+    _In_ NET_IFINDEX Index,
+    _Out_ PMIB_IF_ROW2 If)
+{
+    ZeroMemory(If, sizeof(*If));
+    If->InterfaceIndex = Index;
+    return GetIfEntry2(If);
+}
+
+static
+BOOL
+Rename(
+    _In_ PMIB_IF_ROW2 Current,
+    _In_ PCWSTR Name)
+{
+    WCHAR Command[2 * IF_MAX_STRING_SIZE + 64], Path[160], Guid[40];
+    MIB_IF_ROW2 If;
+
+    _snwprintf(Command, ARRAYSIZE(Command), L"interface set interface name=\"%ls\" newname=\"%ls\"", Current->Alias,
+               Name);
+    RunNetsh(Command, "", Output, sizeof(Output));
+    if (ReadAlias(Current->InterfaceIndex, &If) == NO_ERROR && !wcscmp(If.Alias, Name))
+        return TRUE;
+
+    StringFromGUID2(&Current->InterfaceGuid, Guid, ARRAYSIZE(Guid));
+    _snwprintf(Path, ARRAYSIZE(Path),
+               L"SYSTEM\\CurrentControlSet\\Control\\Network\\{4D36E972-E325-11CE-BFC1-08002BE10318}\\%ls\\Connection",
+               Guid);
+    RegSetKeyValueW(HKEY_LOCAL_MACHINE, Path, L"Name", REG_SZ, Name, (wcslen(Name) + 1) * sizeof(WCHAR));
+    if (ReadAlias(Current->InterfaceIndex, &If) == NO_ERROR && !wcscmp(If.Alias, Name))
+        return TRUE;
+    RegSetKeyValueW(HKEY_LOCAL_MACHINE, Path, L"Name", REG_SZ, Current->Alias,
+                    (wcslen(Current->Alias) + 1) * sizeof(WCHAR));
+    return FALSE;
+}
+
+static
+VOID
+TestLongName(
+    _In_ ULONG NameLength)
+{
+    WCHAR Command[IF_MAX_STRING_SIZE + 96], Name[IF_MAX_STRING_SIZE + 1];
+    PMIB_IPINTERFACE_TABLE Table;
+    MIB_IF_ROW2 Original = { 0 }, Renamed;
+    ULONG Index;
+    DWORD Result;
+    BOOL Changed;
+
+    Result = GetIpInterfaceTable(AF_INET, &Table);
+    ok(Result == NO_ERROR, "GetIpInterfaceTable returned %lu\n", Result);
+    if (Result != NO_ERROR)
+        return;
+    for (Index = 0; Index < Table->NumEntries && Original.Type != IF_TYPE_ETHERNET_CSMACD; Index++)
+    {
+        Result = ReadAlias(Table->Table[Index].InterfaceIndex, &Original);
+        ok(Result == NO_ERROR, "GetIfEntry2 for interface %lu returned %lu\n", Table->Table[Index].InterfaceIndex,
+           Result);
+    }
+    FreeMibTable(Table);
+    if (Original.Type != IF_TYPE_ETHERNET_CSMACD)
+    {
+        skip("No Ethernet adapter to rename\n");
+        return;
+    }
+
+    for (Index = 0; Index < NameLength; Index++)
+        Name[Index] = L'a' + Index % 26;
+    Name[NameLength] = UNICODE_NULL;
+    Changed = Rename(&Original, Name);
+    if (!Changed)
+        skip("Interface %lu cannot be renamed to %lu characters\n", Original.InterfaceIndex, NameLength);
+    else
+    {
+        TestInterfaces(L"interface ipv4 show interfaces", AF_INET, 0);
+        _snwprintf(Command, ARRAYSIZE(Command), L"interface ipv4 show interfaces interface=\"%ls\" level=normal", Name);
+        if (NameLength > LONGEST_SHOWN_NAME)
+        {
+            TestError(Command, ERROR_NOT_FOUND);
+            Result = ConvertInterfaceLuidToNameW(&Original.InterfaceLuid, ShownName, ARRAYSIZE(ShownName));
+            ok(Result == NO_ERROR, "ConvertInterfaceLuidToNameW returned %lu\n", Result);
+            _snwprintf(Command, ARRAYSIZE(Command), L"interface ipv4 show interfaces interface=\"%ls\" level=normal",
+                       ShownName);
+        }
+        TestInterfaces(Command, AF_INET, Original.InterfaceIndex);
+        _snwprintf(Command, ARRAYSIZE(Command), L"interface ipv4 show interfaces interface=%lu level=normal",
+                   Original.InterfaceIndex);
+        TestInterfaces(Command, AF_INET, Original.InterfaceIndex);
+    }
+    if (ReadAlias(Original.InterfaceIndex, &Renamed) == NO_ERROR && wcscmp(Renamed.Alias, Original.Alias))
+        ok(Rename(&Renamed, Original.Alias), "Interface %lu did not get its name back\n", Original.InterfaceIndex);
+}
+
 START_TEST(ipv4)
 {
     TestInterfaces(L"interface ipv4 show interfaces", AF_INET, 0);
@@ -205,4 +314,6 @@ START_TEST(ipv4)
     TestInterfaces(L"interface ipv4 show interface", AF_INET, 0);
     TestArguments(L"ipv4", AF_INET);
     TestArguments(L"ipv6", AF_INET6);
+    TestLongName(LONGEST_SHOWN_NAME);
+    TestLongName(LONGEST_SHOWN_NAME + 1);
 }

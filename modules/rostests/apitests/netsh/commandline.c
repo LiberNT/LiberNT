@@ -18,7 +18,7 @@ DWORD RunNetsh(PCWSTR Arguments, PCSTR Input, PSTR Output, DWORD OutputSize)
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
-    WCHAR CommandLine[MAX_PATH + 64], System[MAX_PATH];
+    WCHAR CommandLine[MAX_PATH + 1024], System[MAX_PATH];
     HANDLE InputRead = NULL, InputWrite = NULL, OutputRead = NULL, OutputWrite = NULL;
     DWORD InputLength = strlen(Input), Length, Available, ExitCode = MAXDWORD;
 
