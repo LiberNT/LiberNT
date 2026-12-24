@@ -3412,7 +3412,7 @@ LsarRemoveAccountRights(
         }
 
         /* Get the system access flags, if the attribute exists */
-        Size = 0;
+        Size = sizeof(SystemAccess);
         Status = LsapGetObjectAttribute(AccountObject,
                                         L"ActSysAc",
                                         &SystemAccess,
@@ -3421,9 +3421,9 @@ LsarRemoveAccountRights(
             goto done;
         Status = STATUS_SUCCESS;
 
-        if ((Size != 0) && (RightsToRemove != 0))
+        if ((SystemAccess != 0) && (RightsToRemove != 0))
         {
-            ERR("Rights: 0x%lx\n", SystemAccess);
+            TRACE("Rights: 0x%lx\n", SystemAccess);
 
             /* Set the new access rights */
             for (i = 0; i < UserRights->Entries; i++)
@@ -3432,7 +3432,7 @@ LsarRemoveAccountRights(
                 if (Value != 0)
                     SystemAccess &= ~Value;
             }
-            ERR("New Rights: 0x%lx\n", SystemAccess);
+            TRACE("New Rights: 0x%lx\n", SystemAccess);
 
             /* Set the system access flags */
             Status = LsapSetObjectAttribute(AccountObject,
