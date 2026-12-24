@@ -1628,6 +1628,7 @@ Ndis6ApplyMiniportPowerState(
     PNDIS6_ADAPTER_EXT Ext;
     NDIS_STATUS Status;
     BOOLEAN WasRunning;
+    BOOLEAN Stopped = FALSE;
 
     if (Adapter == NULL || !Adapter->IsNdis6)
         return;
@@ -1655,10 +1656,21 @@ Ndis6ApplyMiniportPowerState(
             Ext->PowerPaused = TRUE;
         if (Status != NDIS_STATUS_SUCCESS)
             DbgPrint("NDIS6: device power-down stack pause failed 0x%08lx\n", (ULONG)Status);
+        else if (Ndis6StopsForSleep(Ext))
+            Stopped = Ndis6HaltMiniportForSleep(Adapter);
     }
 
-    Status = Ndis6SetMiniportDevicePowerState(Ext, NewState);
-    if (Status != NDIS_STATUS_SUCCESS)
+    if (Stopped)
+        Status = NDIS_STATUS_SUCCESS;
+    else if (Ext->MiniportHalted)
+        Status = (NewState == PowerDeviceD0) ? Ndis6InitializeMiniportAfterSleep(Adapter) : NDIS_STATUS_SUCCESS;
+    else
+        Status = Ndis6SetMiniportDevicePowerState(Ext, NewState);
+    if (Status != NDIS_STATUS_SUCCESS && Ext->MiniportHalted)
+    {
+        DbgPrint("NDIS6: the miniport did not start again after the sleep: 0x%08lx\n", (ULONG)Status);
+    }
+    else if (Status != NDIS_STATUS_SUCCESS)
     {
         DbgPrint("NDIS6: OID_PNP_SET_POWER D%u failed 0x%08lx\n", (ULONG)NewState - (ULONG)PowerDeviceD0, (ULONG)Status);
     }
@@ -1677,9 +1689,16 @@ Ndis6ApplyMiniportPowerState(
     {
         if (Status == NDIS_STATUS_SUCCESS)
         {
-            Status = Ndis6RestartDriverStack(Adapter);
+            BOOLEAN Detached = Ext->StackDetached;
+
+            if (Detached)
+                Status = Ndis6AttachStackAfterSleep(Adapter);
+            if (Status == NDIS_STATUS_SUCCESS)
+                Status = Ndis6RestartDriverStack(Adapter);
             if (Status == NDIS_STATUS_SUCCESS)
             {
+                if (Detached)
+                    ndisQueueProtocolBinding();
                 Status = Ndis6NotifyProtocolBindingsPower(Adapter, NewState);
                 if (Status != NDIS_STATUS_SUCCESS)
                 {
@@ -1851,12 +1870,13 @@ Ndis6FilterTerminalDevicePnPEvent(
     Ext = NDIS6_EXT(Adapter);
     if (Ext == NULL || !Ext->Initialized || Ext->DriverBlock == NULL ||
         Ext->DriverBlock->Characteristics.DevicePnPEventNotifyHandler == NULL ||
-        Ext->MiniportAdapterContext == NULL)
+        !Ndis6AcquireMiniport(Ext))
     {
         return;
     }
 
     Ext->DriverBlock->Characteristics.DevicePnPEventNotifyHandler(Ext->MiniportAdapterContext, NetDevicePnPEvent);
+    Ndis6ReleaseMiniport(Ext);
 }
 
 /* D3: Ndis6IndicateNetPnPEvent — fan a NET_PNP_EVENT out to every
@@ -2070,7 +2090,8 @@ Ndis6FollowSystemPower(
         if (Stack->MinorFunction == IRP_MN_QUERY_POWER)
         {
             ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-            (VOID)Ndis6QueryMiniportDevicePowerState(Ext, PowerState.DeviceState);
+            if (!Ndis6StopsForSleep(Ext))
+                (VOID)Ndis6QueryMiniportDevicePowerState(Ext, PowerState.DeviceState);
         }
         IoCopyCurrentIrpStackLocationToNext(Irp);
         IoSetCompletionRoutine(Irp, Ndis6SystemPowerCompletion, Adapter, TRUE, TRUE, TRUE);

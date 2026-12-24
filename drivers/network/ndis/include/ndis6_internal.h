@@ -164,6 +164,12 @@ typedef struct _NDIS6_ADAPTER_EXT
     EX_RUNDOWN_REF                  LegacyRequestRundown;
     BOOLEAN                         LegacyRequestsClosed;
 
+    /* Held by every call into the miniport while its adapter context must stay
+     * valid, a pended OID request included. Closed while MiniportHalted. */
+    EX_RUNDOWN_REF                  MiniportRundown;
+    BOOLEAN                         MiniportHalted;
+    BOOLEAN                         StackDetached;
+
     /* The driver block that registered this miniport. */
     PNDIS6_DRIVER_BLOCK             DriverBlock;
 
@@ -587,6 +593,31 @@ Ndis6CallMiniportAddDevice(
 
 VOID
 Ndis6CallMiniportRemoveDevice(
+    _In_ PLOGICAL_ADAPTER Adapter);
+
+_Must_inspect_result_
+BOOLEAN
+Ndis6AcquireMiniport(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
+
+VOID
+Ndis6ReleaseMiniport(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
+
+BOOLEAN
+Ndis6StopsForSleep(
+    _In_ PNDIS6_ADAPTER_EXT Ext);
+
+BOOLEAN
+Ndis6HaltMiniportForSleep(
+    _In_ PLOGICAL_ADAPTER Adapter);
+
+NDIS_STATUS
+Ndis6AttachStackAfterSleep(
+    _In_ PLOGICAL_ADAPTER Adapter);
+
+NDIS_STATUS
+Ndis6InitializeMiniportAfterSleep(
     _In_ PLOGICAL_ADAPTER Adapter);
 
 NDIS_STATUS

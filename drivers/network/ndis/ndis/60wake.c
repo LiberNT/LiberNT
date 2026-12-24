@@ -64,6 +64,16 @@ Ndis6KeepPowerCapabilities(
     }
 }
 
+/* Windows 11 halts a miniport that declares no power management for the sleep and initializes it again afterwards */
+BOOLEAN
+Ndis6StopsForSleep(
+    _In_ PNDIS6_ADAPTER_EXT Ext)
+{
+    /* TODO: keep what a WDI miniport says about its power management */
+    return Ext->PmCapabilities.Header.Size == 0 && !Ext->PnpCapabilitiesGiven &&
+           !Ext->IsWdfManaged && !Ext->DriverBlock->IsWdi && !Ext->DriverBlock->IsLwm;
+}
+
 static NTSTATUS
 Ndis6QueryDeviceCapabilities(
     _In_ PDEVICE_OBJECT DeviceObject,
