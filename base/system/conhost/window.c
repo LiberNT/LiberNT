@@ -1983,7 +1983,15 @@ static LRESULT WINAPI font_preview_proc( HWND hwnd, UINT msg, WPARAM wparam, LPA
 
                 old_font = SelectObject( ps.hdc, font );
                 bkcolor = get_color( di, IDC_FNT_COLOR_BK );
+#ifdef __LIBERNT__
+                {
+                    HBRUSH bkbrush = CreateSolidBrush( bkcolor );
+                    FillRect( ps.hdc, &ps.rcPaint, bkbrush );
+                    DeleteObject( bkbrush );
+                }
+#else
                 FillRect( ps.hdc, &ps.rcPaint, CreateSolidBrush( bkcolor ));
+#endif
                 SetBkColor( ps.hdc, bkcolor );
                 SetTextColor( ps.hdc, get_color( di, IDC_FNT_COLOR_FG ));
                 len = LoadStringW( GetModuleHandleW(NULL), IDS_FNT_PREVIEW, buf, ARRAY_SIZE(buf) );
