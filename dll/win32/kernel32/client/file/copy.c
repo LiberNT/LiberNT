@@ -258,23 +258,6 @@ BasepIsSameDestination(
     }
 
     NtClose(FileHandleDest);
-    if (SameFile)
-    {
-        /* a snapshot has the number of the file it was taken of; only the same file has the source open for reading */
-        /* FIXME: a file that somebody else reads counts as the same file */
-        FileHandleDest = CreateFileW(lpNewFileName,
-                                     GENERIC_READ,
-                                     FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                     NULL,
-                                     OPEN_EXISTING,
-                                     0,
-                                     NULL);
-        if (FileHandleDest != INVALID_HANDLE_VALUE)
-        {
-            NtClose(FileHandleDest);
-            SameFile = FALSE;
-        }
-    }
     return SameFile;
 }
 
@@ -297,16 +280,29 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
     BOOL RC = FALSE;
     BOOL KeepDestOnError = FALSE;
     BOOL NoDeleteAccess = FALSE;
+    BOOL SourceIsWritten = FALSE;
     DWORD SystemError;
 
     FileHandleSource = CreateFileW(lpExistingFileName,
                                    GENERIC_READ,
-                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                   FILE_SHARE_READ | FILE_SHARE_DELETE,
                                    NULL,
                                    OPEN_EXISTING,
                                    FILE_ATTRIBUTE_NORMAL |
                                    ((dwCopyFlags & COPY_FILE_NO_BUFFERING) ? FILE_FLAG_NO_BUFFERING : 0),
                                    NULL);
+    if (FileHandleSource == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION)
+    {
+        SourceIsWritten = TRUE;
+        FileHandleSource = CreateFileW(lpExistingFileName,
+                                       GENERIC_READ,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       NULL,
+                                       OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL |
+                                       ((dwCopyFlags & COPY_FILE_NO_BUFFERING) ? FILE_FLAG_NO_BUFFERING : 0),
+                                       NULL);
+    }
     if (INVALID_HANDLE_VALUE != FileHandleSource)
     {
         errCode = NtQueryInformationFile(FileHandleSource,
@@ -330,7 +326,8 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
                 TRACE("Status 0x%08x obtaining FileBasicInformation for source\n", errCode);
                 BaseSetLastNTError(errCode);
             }
-            else if (!(dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) &&
+            /* a source that others may write to does not keep the copy from opening and emptying it as the destination */
+            else if (SourceIsWritten && !(dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) &&
                      BasepIsSameDestination(FileHandleSource, lpNewFileName))
             {
                 SetLastError(ERROR_SHARING_VIOLATION);
@@ -339,11 +336,21 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
             {
                 FileHandleDest = CreateFileW(lpNewFileName,
                                              GENERIC_WRITE | DELETE,
-                                             FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                             0,
                                              NULL,
                                              (dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) ? CREATE_NEW : CREATE_ALWAYS,
                                              FileBasic.FileAttributes,
                                              NULL);
+                if (INVALID_HANDLE_VALUE == FileHandleDest && GetLastError() == ERROR_SHARING_VIOLATION)
+                {
+                    FileHandleDest = CreateFileW(lpNewFileName,
+                                                 GENERIC_WRITE | DELETE,
+                                                 FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                                 NULL,
+                                                 (dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) ? CREATE_NEW : CREATE_ALWAYS,
+                                                 FileBasic.FileAttributes,
+                                                 NULL);
+                }
                 if (INVALID_HANDLE_VALUE == FileHandleDest && GetLastError() == ERROR_SHARING_VIOLATION)
                 {
                     NoDeleteAccess = TRUE;
