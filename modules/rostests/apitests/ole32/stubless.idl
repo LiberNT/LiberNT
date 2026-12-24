@@ -17,6 +17,8 @@ interface ITestStubless : IPersist
 {
     int Square(int x);
     int Add3(int a, int b, int c);
+    HRESULT Next([in] ULONG Count, [out, size_is(Count), length_is(*Fetched)] IUnknown **Objects, [out] ULONG *Fetched);
+    HRESULT Fill([in] ULONG Count, [out, size_is(Count), length_is(*Filled)] ULONG *Values, [out] ULONG *Filled);
 }
 
 [
