@@ -886,6 +886,7 @@ MrvlOidResetRequest(
     PDOT11_RESET_REQUEST Reset = Buffer;
     PDOT11_STATUS_INDICATION Confirm = Buffer;
     BOOLEAN SetDefaultMib;
+    BOOLEAN ScanPending;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Request->DATA.METHOD_INFORMATION.Oid == OID_DOT11_RESET_REQUEST);
@@ -913,8 +914,14 @@ MrvlOidResetRequest(
 
     NdisAcquireSpinLock(&Adapter->Lock);
     ASSERT(Adapter->PendingConnect == NULL);
-    ASSERT(Adapter->PendingScan == NULL);
+    ScanPending = Adapter->ScanPending;
     NdisReleaseSpinLock(&Adapter->Lock);
+
+    if (ScanPending)
+    {
+        /* FIXME: the firmware scan cannot be aborted; the reset waits for it to end and confirm instead of cancelling it */
+        KeWaitForSingleObject(&Adapter->ScanIdle, Executive, KernelMode, FALSE, NULL);
+    }
 
     MrvlIoProcessEvents(Adapter);
     (VOID)MrvlDisconnectRequest(Adapter);

@@ -93,9 +93,12 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_ps.h SOURCE ${REACTOS_HOS
     FUNCTIONS MrvlPsPutLe16 MrvlPsValidLevel MrvlPsBuildMode MrvlPsHandleEvent MrvlPsSetLevel)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_oid.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/oid.c
     FUNCTIONS MrvlOidResetRequest MrvlMiniportOidRequest)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_bss.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/bss.c
+    FUNCTIONS MrvlScanComplete MrvlScanWorker MrvlOidScanRequest)
 add_executable(mrvlwifi_conn t_conn.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_defs.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_frame.h
     ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_key.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_conn.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_io.h
-    ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_oid.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_reorder.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_ps.h)
+    ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_oid.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_reorder.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_ps.h
+    ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_bss.h)
 target_compile_options(mrvlwifi_conn PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(mrvlwifi_conn PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)
 target_link_libraries(mrvlwifi_conn PRIVATE pthread)

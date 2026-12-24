@@ -154,7 +154,8 @@ typedef struct _MRVL_ADAPTER
     NDIS_SPIN_LOCK Lock;
     PMRVL_BSS_ENTRY Bss;
     ULONG BssCount;
-    PNDIS_OID_REQUEST PendingScan;
+    BOOLEAN ScanPending;
+    KEVENT ScanIdle;
     LONG Halting;
     LONG WorkItemsPending;
     KEVENT WorkItemsDrainedEvent;

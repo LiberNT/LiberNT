@@ -207,23 +207,19 @@ MrvlScanComplete(
     _In_ NDIS_STATUS ScanStatus)
 {
     DOT11_STATUS_INDICATION Confirm;
-    PNDIS_OID_REQUEST Request;
 
-    NdisAcquireSpinLock(&Adapter->Lock);
-    Request = Adapter->PendingScan;
-    Adapter->PendingScan = NULL;
-    NdisReleaseSpinLock(&Adapter->Lock);
-
-    if (Request == NULL)
-    {
-        return;
-    }
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     RtlZeroMemory(&Confirm, sizeof(Confirm));
     Confirm.uStatusType = DOT11_STATUS_SCAN_CONFIRM;
     Confirm.ndisStatus = ScanStatus;
     MrvlIndicateDot11Status(Adapter, NDIS_STATUS_DOT11_SCAN_CONFIRM, &Confirm, sizeof(Confirm));
-    NdisMOidRequestComplete(Adapter->MiniportAdapterHandle, Request, ScanStatus);
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    ASSERT(Adapter->ScanPending);
+    Adapter->ScanPending = FALSE;
+    KeSetEvent(&Adapter->ScanIdle, IO_NO_INCREMENT, FALSE);
+    NdisReleaseSpinLock(&Adapter->Lock);
 }
 
 static
@@ -303,23 +299,26 @@ MrvlOidScanRequest(
     Request->DATA.SET_INFORMATION.BytesRead = Request->DATA.SET_INFORMATION.InformationBufferLength;
 
     NdisAcquireSpinLock(&Adapter->Lock);
-    if (Adapter->PendingScan != NULL)
+    if (Adapter->ScanPending)
     {
         NdisReleaseSpinLock(&Adapter->Lock);
         return NDIS_STATUS_DOT11_MEDIA_IN_USE;
     }
-    Adapter->PendingScan = Request;
+    Adapter->ScanPending = TRUE;
+    KeClearEvent(&Adapter->ScanIdle);
     NdisReleaseSpinLock(&Adapter->Lock);
 
     /* TODO: honour the SSID list, channel list and scan type of DOT11_SCAN_REQUEST_V2; every scan is a broadcast scan of the fixed channel list */
     if (!MrvlQueueWorkItem(Adapter, MrvlScanWorker, Adapter))
     {
         NdisAcquireSpinLock(&Adapter->Lock);
-        Adapter->PendingScan = NULL;
+        ASSERT(Adapter->ScanPending);
+        Adapter->ScanPending = FALSE;
+        KeSetEvent(&Adapter->ScanIdle, IO_NO_INCREMENT, FALSE);
         NdisReleaseSpinLock(&Adapter->Lock);
         return NDIS_STATUS_NOT_ACCEPTED;
     }
-    return NDIS_STATUS_PENDING;
+    return NDIS_STATUS_SUCCESS;
 }
 
 VOID

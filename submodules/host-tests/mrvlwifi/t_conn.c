@@ -42,6 +42,7 @@ typedef struct _NDIS_OID_REQUEST
 } NDIS_OID_REQUEST, *PNDIS_OID_REQUEST;
 typedef struct { int Held; } NDIS_SPIN_LOCK;
 typedef struct { pthread_mutex_t M; int IsCmd; } KMUTEX;
+typedef struct { int Signaled; } KEVENT;
 typedef ULONG KIRQL;
 enum { Executive, KernelMode };
 #define PASSIVE_LEVEL 0
@@ -112,6 +113,27 @@ typedef struct
 } DOT11_RESET_REQUEST, *PDOT11_RESET_REQUEST;
 typedef struct
 {
+    ULONG dot11BSSType;
+    UCHAR dot11BSSID[6];
+    ULONG dot11ScanType;
+    BOOLEAN bRestrictedScan;
+    ULONG udot11SSIDsOffset;
+    ULONG uNumOfdot11SSIDs;
+    BOOLEAN bUseRequestIE;
+    ULONG uRequestIDsOffset;
+    ULONG uNumOfRequestIDs;
+    ULONG uPhyTypeInfosOffset;
+    ULONG uNumOfPhyTypeInfos;
+    ULONG uIEsOffset;
+    ULONG uIEsLength;
+    UCHAR ucBuffer[1];
+} DOT11_SCAN_REQUEST_V2;
+#define FIELD_OFFSET(t, f) ((ULONG)__builtin_offsetof(t, f))
+#define NDIS_STATUS_DOT11_SCAN_CONFIRM          ((NDIS_STATUS)0x40030000L)
+#define DOT11_STATUS_SCAN_CONFIRM               1
+#define IO_NO_INCREMENT                         0
+typedef struct
+{
     ULONG uStatusType;
     NDIS_STATUS ndisStatus;
 } DOT11_STATUS_INDICATION, *PDOT11_STATUS_INDICATION;
@@ -129,7 +151,8 @@ typedef struct _MRVL_ADAPTER
 {
     NDIS_SPIN_LOCK Lock;
     UCHAR CurrentAddress[MRVL_ADDRESS_LENGTH];
-    PNDIS_OID_REQUEST PendingScan;
+    BOOLEAN ScanPending;
+    KEVENT ScanIdle;
     volatile LONG EventFlags;
     KMUTEX EventLock;
     ULONG DisconnectEvent;
@@ -167,8 +190,8 @@ static void NdisReleaseSpinLock(NDIS_SPIN_LOCK *L) { CHECK(L->Held == 1); L->Hel
 /* Explicit rendezvous points for the reset/event race: the test waits only on these, never on time. */
 static pthread_mutex_t SyncLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t SyncCond = PTHREAD_COND_INITIALIZER;
-static int InIndication, IndicationGo, ResetBlocked, ResetDone;
-static __thread int IsServiceThread, IsResetThread;
+static int InIndication, IndicationGo, ResetBlocked, ResetDone, ScanRunning, ScanGo, ResetWaitsScan;
+static __thread int IsServiceThread, IsResetThread, IsScanThread;
 
 static void Signal(int *Flag) { pthread_mutex_lock(&SyncLock); *Flag = 1; pthread_cond_broadcast(&SyncCond); pthread_mutex_unlock(&SyncLock); }
 static void WaitFor(int *Flag) { pthread_mutex_lock(&SyncLock); while (!*Flag) pthread_cond_wait(&SyncCond, &SyncLock); pthread_mutex_unlock(&SyncLock); }
@@ -188,7 +211,16 @@ static NTSTATUS WaitMutex(KMUTEX *M)
         CmdLockDepth++;
     return STATUS_SUCCESS;
 }
-#define KeWaitForSingleObject(o, r, m, a, t) WaitMutex(o)
+static NTSTATUS WaitEvent(KEVENT *E)
+{
+    if (IsResetThread)
+        Signal(&ResetWaitsScan);
+    WaitFor(&E->Signaled);
+    return STATUS_SUCCESS;
+}
+static LONG KeSetEvent(KEVENT *E, LONG Increment, BOOLEAN Wait) { (void)Increment; (void)Wait; Signal(&E->Signaled); return 0; }
+static VOID KeClearEvent(KEVENT *E) { pthread_mutex_lock(&SyncLock); E->Signaled = 0; pthread_mutex_unlock(&SyncLock); }
+#define KeWaitForSingleObject(o, r, m, a, t) _Generic((o), KMUTEX *: WaitMutex, KEVENT *: WaitEvent)(o)
 static LONG KeReleaseMutex(KMUTEX *M, BOOLEAN Wait)
 {
     (void)Wait;
@@ -206,6 +238,9 @@ static ULONG Disassociations, LinkUps, LinkDowns, Wakes, Commands, QueueCalls;
 static ULONG64 LastXmitSpeed, LastRcvSpeed;
 static ULONG LastReason;
 static int DisassociatedAfterReset;
+static ULONG ScanConfirms, OidCompletes, WorkItemsCompleted;
+static NDIS_STATUS LastScanStatus;
+static int ScanConfirmedBeforeReset;
 static UCHAR LastMac[6];
 static USHORT LastCmd;
 static UCHAR LastBody[64];
@@ -243,6 +278,15 @@ static VOID MrvlIndicateDot11Status(PMRVL_ADAPTER A, NDIS_STATUS Code, PVOID Buf
             LinkUps++;
         else
             LinkDowns++;
+    }
+    else if (Code == NDIS_STATUS_DOT11_SCAN_CONFIRM)
+    {
+        DOT11_STATUS_INDICATION *S = Buffer;
+        CHECK(Size == sizeof(*S));
+        CHECK(S->uStatusType == DOT11_STATUS_SCAN_CONFIRM);
+        ScanConfirms++;
+        LastScanStatus = S->ndisStatus;
+        ScanConfirmedBeforeReset = !Read(&ResetDone);
     }
     else
     {
@@ -310,13 +354,37 @@ static NTSTATUS MrvlCmdExchange(PMRVL_ADAPTER A, USHORT CmdId, const UCHAR *Body
 
 static VOID MrvlIoWake(PMRVL_ADAPTER A) { (void)A; Wakes++; }
 static VOID MrvlConnectWorker(PVOID Context, NDIS_HANDLE WorkItem) { (void)Context; (void)WorkItem; }
+static VOID NTAPI MrvlScanWorker(PVOID WorkItemContext, NDIS_HANDLE NdisIoWorkItemHandle);
+static NDIS_IO_WORKITEM_ROUTINE QueuedRoutine;
 static BOOLEAN MrvlQueueWorkItem(PMRVL_ADAPTER A, NDIS_IO_WORKITEM_ROUTINE Routine, PVOID Context)
 {
-    CHECK(Routine == MrvlConnectWorker);
+    CHECK(Routine == MrvlConnectWorker || Routine == MrvlScanWorker);
     CHECK(Context == A);
     LockHeldAtQueue = A->Lock.Held;
+    QueuedRoutine = Routine;
     QueueCalls++;
     return QueueResult;
+}
+
+/* The scan worker's firmware scan: on the scan thread it stops at ScanRunning until the test lets it go. */
+static NTSTATUS MrvlRunScan(PMRVL_ADAPTER A, PULONG Count)
+{
+    CHECK(A == &Adapter);
+    if (IsScanThread)
+    {
+        Signal(&ScanRunning);
+        WaitFor(&ScanGo);
+    }
+    *Count = 1;
+    return STATUS_SUCCESS;
+}
+static VOID MrvlCompleteWorkItem(PMRVL_ADAPTER A, NDIS_HANDLE WorkItem) { CHECK(A == &Adapter); (void)WorkItem; WorkItemsCompleted++; }
+static VOID NdisMOidRequestComplete(NDIS_HANDLE Handle, PNDIS_OID_REQUEST Request, NDIS_STATUS Status)
+{
+    (void)Handle;
+    (void)Request;
+    (void)Status;
+    OidCompletes++;
 }
 
 #define OTHER_OID_STATUS ((NDIS_STATUS)0x12345678)
@@ -344,6 +412,7 @@ VOID MrvlIoResetReorder(PMRVL_ADAPTER Adapter);
 #include "mrvlwifi_conn_ps.h"
 #include "mrvlwifi_conn_io.h"
 #include "mrvlwifi_conn_oid.h"
+#include "mrvlwifi_conn_bss.h"
 
 static void HandleEvent(const UCHAR *Packet, ULONG Length)
 {
@@ -382,6 +451,10 @@ static void Reset(BOOLEAN Associated)
     memset(LastMac, 0, 6);
     CommandResult = STATUS_SUCCESS;
     QueueResult = TRUE;
+    Adapter.ScanIdle.Signaled = 1;
+    QueuedRoutine = NULL;
+    ScanConfirms = OidCompletes = WorkItemsCompleted = 0;
+    LastScanStatus = NDIS_STATUS_FAILURE;
 }
 
 /* SDIO event packet: length, type, LE32 event cause, then the event body, whose first LE16 is the 802.11 reason code
@@ -920,6 +993,81 @@ static void TestResetAfterEvent(void)
     CHECK(Commands == 0);
 }
 
+static void *ScanThread(void *Context)
+{
+    (void)Context;
+    IsScanThread = 1;
+    MrvlScanWorker(&Adapter, NULL);
+    return NULL;
+}
+
+static void MakeScanRequest(NDIS_OID_REQUEST *R, DOT11_SCAN_REQUEST_V2 *Scan)
+{
+    memset(Scan, 0, sizeof(*Scan));
+    memset(R, 0, sizeof(*R));
+    R->RequestType = NdisRequestSetInformation;
+    R->DATA.SET_INFORMATION.InformationBuffer = Scan;
+    R->DATA.SET_INFORMATION.InformationBufferLength = sizeof(*Scan);
+}
+
+/* OID_DOT11_SCAN_REQUEST completes at once with NDIS_STATUS_SUCCESS and the scan ends with an
+ * NDIS_STATUS_DOT11_SCAN_CONFIRM indication; a second request during the scan fails with
+ * NDIS_STATUS_DOT11_MEDIA_IN_USE. A reset during the scan makes that indication before it completes
+ * (Native 802.11 OID reference: OID_DOT11_SCAN_REQUEST, OID_DOT11_RESET_REQUEST). */
+static void TestResetDuringScan(void)
+{
+    DOT11_SCAN_REQUEST_V2 Scan;
+    NDIS_OID_REQUEST S, S2;
+    pthread_t Scanner, Resetter;
+
+    Reset(FALSE);
+    ScanRunning = ScanGo = ResetWaitsScan = ResetBlocked = ResetDone = 0;
+    MakeScanRequest(&S, &Scan);
+    CHECK(MrvlOidScanRequest(&Adapter, &S) == NDIS_STATUS_SUCCESS);
+    CHECK(QueueCalls == 1);
+    CHECK(QueuedRoutine == MrvlScanWorker);
+    MakeScanRequest(&S2, &Scan);
+    CHECK(MrvlOidScanRequest(&Adapter, &S2) == NDIS_STATUS_DOT11_MEDIA_IN_USE);
+    CHECK(QueueCalls == 1);
+
+    pthread_create(&Scanner, NULL, ScanThread, NULL);
+    WaitFor(&ScanRunning);
+    pthread_create(&Resetter, NULL, ResetThread, NULL);
+    WaitEither(&ResetWaitsScan, &ResetDone);
+    CHECK(Read(&ResetDone) == 0);
+    CHECK(ScanConfirms == 0);
+    Signal(&ScanGo);
+    pthread_join(Scanner, NULL);
+    pthread_join(Resetter, NULL);
+    CHECK(RaceResetStatus == NDIS_STATUS_SUCCESS);
+    CHECK(RaceBuffer.Confirm.uStatusType == DOT11_STATUS_RESET_CONFIRM);
+    CHECK(ScanConfirms == 1);
+    CHECK(ScanConfirmedBeforeReset == 1);
+    CHECK(LastScanStatus == NDIS_STATUS_SUCCESS);
+    CHECK(OidCompletes == 0);
+    CHECK(WorkItemsCompleted == 1);
+
+    /* The scan is over: the next request starts a new one. */
+    ResetDone = 0;
+    MakeScanRequest(&S2, &Scan);
+    CHECK(MrvlOidScanRequest(&Adapter, &S2) == NDIS_STATUS_SUCCESS);
+    CHECK(QueueCalls == 2);
+    MrvlScanWorker(&Adapter, NULL);
+    CHECK(ScanConfirms == 2);
+    CHECK(OidCompletes == 0);
+
+    /* A scan whose work item cannot be queued leaves no scan behind. */
+    QueueResult = FALSE;
+    MakeScanRequest(&S2, &Scan);
+    CHECK(MrvlOidScanRequest(&Adapter, &S2) == NDIS_STATUS_NOT_ACCEPTED);
+    QueueResult = TRUE;
+    MakeScanRequest(&S2, &Scan);
+    CHECK(MrvlOidScanRequest(&Adapter, &S2) == NDIS_STATUS_SUCCESS);
+    MrvlScanWorker(&Adapter, NULL);
+    CHECK(ScanConfirms == 3);
+    CHECK(OidCompletes == 0);
+}
+
 static ULONG MakeBaEvent(UCHAR *P, ULONG Id, const UCHAR *Body, ULONG Length)
 {
     memset(P, 0, 8 + Length);
@@ -1198,6 +1346,7 @@ int main(void)
     TestKeys();
     TestReset();
     TestResetAfterEvent();
+    TestResetDuringScan();
     TestBlockAck();
     TestTxBlockAck();
     TestChannelSwitch();

@@ -127,6 +127,7 @@ MrvlMiniportInitializeEx(
     KeInitializeEvent(&Adapter->ServiceStop, NotificationEvent, FALSE);
     KeInitializeEvent(&Adapter->ServiceWake, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Adapter->RxDrained, NotificationEvent, TRUE);
+    KeInitializeEvent(&Adapter->ScanIdle, NotificationEvent, TRUE);
     MrvlReorderInit(&Adapter->Reorder, MrvlIoDeliverRx, MrvlIoDiscardRx, Adapter);
     Adapter->Bss = MrvlAllocate(MRVL_BSS_MAX_ENTRIES * sizeof(*Adapter->Bss));
     if (Adapter->Bss == NULL)
