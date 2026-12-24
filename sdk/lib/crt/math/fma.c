@@ -44,16 +44,27 @@ static inline int fma_second_quiet_nan_precedence(void)
 	return 0;
 }
 #endif
-#if FMA_USE_FMA3_HARDWARE_STATE
+#if !FMA_USE_RUNTIME_FMA3_PRECEDENCE && FMA_USE_FMA3_HARDWARE_STATE
 extern int __fma3_is_available;
 static inline int fma_hardware_fma3_absent(void)
 {
 	return __fma3_is_available == 0;
 }
-#else
+#elif !FMA_USE_RUNTIME_FMA3_PRECEDENCE
 static inline int fma_hardware_fma3_absent(void)
 {
 	return 0;
+}
+#endif
+#if FMA_USE_RUNTIME_FMA3_PRECEDENCE
+static inline int fma_fma3_fallback(void)
+{
+	return __use_fma3_lib == 0;
+}
+#else
+static inline int fma_fma3_fallback(void)
+{
+	return fma_hardware_fma3_absent();
 }
 #endif
 
@@ -115,7 +126,7 @@ double __cdecl fma(double x, double y, double z)
 	/* normalize so top 10bits and last bit are 0 */
 	struct num nx, ny, nz;
 #if FMA_HARDWARE_ABSENT_NAN_UNQUIETED
-	if (fma_hardware_fma3_absent()) {
+	if (fma_fma3_fallback()) {
 		if (isnan(x))
 			return x;
 		if (isnan(y))
@@ -150,13 +161,20 @@ double __cdecl fma(double x, double y, double z)
 			 * compiled operand order of x*y+z. */
 			if (isnan(z))
 				return z + 0.0;
-			if (fma_hardware_fma3_absent()) {
+			if (fma_fma3_fallback()) {
 				fp_force_eval(xy);
 				errno = EDOM;
 				return __DOUBLE_FROM_BITS(0x7ff8000000000000ULL);
 			}
 		}
-		return xy + z;
+		double sum = xy + z;
+		if (fma_fma3_fallback() && isinf(xy) && isinf(z) &&
+			signbit(xy) != signbit(z)) {
+			fp_force_eval(sum);
+			errno = EDOM;
+			return __DOUBLE_FROM_BITS(0x7ff8000000000000ULL);
+		}
+		return sum;
 	}
 	if (nz.e >= ZEROINFNAN) {
 		if (nz.e > ZEROINFNAN) { /* z==0 */

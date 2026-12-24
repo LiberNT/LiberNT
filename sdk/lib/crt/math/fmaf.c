@@ -62,16 +62,27 @@ static inline int fmaf_second_quiet_nan_precedence(void)
 	return 0;
 }
 #endif
-#if FMA_USE_FMA3_HARDWARE_STATE
+#if !FMA_USE_RUNTIME_FMA3_PRECEDENCE && FMA_USE_FMA3_HARDWARE_STATE
 extern int __fma3_is_available;
 static inline int fma_hardware_fma3_absent(void)
 {
 	return __fma3_is_available == 0;
 }
-#else
+#elif !FMA_USE_RUNTIME_FMA3_PRECEDENCE
 static inline int fma_hardware_fma3_absent(void)
 {
 	return 0;
+}
+#endif
+#if FMA_USE_RUNTIME_FMA3_PRECEDENCE
+static inline int fma_fma3_fallback(void)
+{
+	return __use_fma3_lib == 0;
+}
+#else
+static inline int fma_fma3_fallback(void)
+{
+	return fma_hardware_fma3_absent();
 }
 #endif
 
@@ -103,7 +114,7 @@ float __cdecl fmaf(float x, float y, float z)
 	int e;
 
 #if FMA_HARDWARE_ABSENT_NAN_UNQUIETED
-	if (fma_hardware_fma3_absent()) {
+	if (fma_fma3_fallback()) {
 		if (fmaf_nan(x))
 			return x;
 		if (fmaf_nan(y))
@@ -133,13 +144,19 @@ float __cdecl fmaf(float x, float y, float z)
 		 * compiled operand order of xy+z. */
 		if (isnan(z))
 			return z + 0.0f;
-		if (fma_hardware_fma3_absent()) {
+		if (fma_fma3_fallback()) {
 			fp_force_eval(xy);
 			errno = EDOM;
 			return __FLOAT_FROM_BITS(0x7fc00000U);
 		}
 	}
 	result = xy + z;
+	if (fma_fma3_fallback() && isinf(xy) && isinf(z) &&
+		signbit(xy) != signbit(z)) {
+		fp_force_eval(result);
+		errno = EDOM;
+		return __FLOAT_FROM_BITS(0x7fc00000U);
+	}
 	u.f = result;
 	e = u.i>>52 & 0x7ff;
 	/* Common case: The double precision result is fine. */
