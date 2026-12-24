@@ -340,8 +340,11 @@ HalpAcpiGetTableFromBios(
         Fadt = HalpAcpiGetTable(LoaderBlock, FADT_SIGNATURE);
         if (!Fadt) return NULL;
 
-        /* The DSDT may be above 4GB */
-        PhysicalAddress = HalpAcpiSelectFadtPointer(Fadt->dsdt, Fadt->x_dsdt);
+        /* The DSDT may be above 4GB, but an ACPI 1.0 table ends before that field */
+        PhysicalAddress.QuadPart = 0;
+        if (Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, x_dsdt))
+            PhysicalAddress = Fadt->x_dsdt;
+        PhysicalAddress = HalpAcpiSelectFadtPointer(Fadt->dsdt, PhysicalAddress);
         if (!PhysicalAddress.QuadPart) return NULL;
 
         Header = HalpAcpiMapTable(LoaderBlock, PhysicalAddress,

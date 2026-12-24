@@ -83,6 +83,12 @@ host_c_test(NAME bootvid.memory_display SOURCE t_bootvid_memory_display.c
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/bootvid)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/short-fadt.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/hal/arch/common/acpi/tables.c
+    FUNCTIONS HalpAcpiSelectFadtPointer HalpAcpiGetTableFromBios)
+host_c_test(NAME hal.short_fadt SOURCE t_short_fadt.c COMPONENT lib_hal_smp INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+if(TARGET hal_short_fadt)
+    target_sources(hal_short_fadt PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/short-fadt.h)
+endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_hal.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/timer.c
     FUNCTIONS HalpGenericTimerReadCounter)
