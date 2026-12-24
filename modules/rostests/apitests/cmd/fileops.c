@@ -355,6 +355,8 @@ START_TEST(setlocal)
     };
     CHAR Text[512];
     SIZE_T Index;
+    static const PCSTR Requests[] = { " /?", " enabledelayedexpansion /?", " / ?", " invalid /?" };
+    CMD_RESULT Result;
 
     if (!SetupDirs("l"))
         return;
@@ -364,6 +366,20 @@ START_TEST(setlocal)
         StringCbPrintfA(Text, sizeof(Text), Script, Cases[Index].Operand);
         WriteText("scope.cmd", Text);
         CheckCmd("scope.cmd", NULL, Cases[Index].Out, Cases[Index].Err, 0);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), Script, Requests[Index]);
+        WriteText("scope.cmd", Text);
+        if (RunCmd("scope.cmd", NULL, &Result))
+        {
+            ok(strstr(Result.Out, "SETLOCAL") != NULL, "setlocal%s printed %s\n", Requests[Index], Result.Out);
+            ok(strstr(Result.Out, "7:!LA_VAL!\r\ninner\r\n") != NULL,
+               "setlocal%s changed the status or opened a scope: %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "setlocal%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 0, "setlocal%s exited with %lu\n", Requests[Index], Result.Exit);
+        }
     }
     CleanupDirs();
 }
