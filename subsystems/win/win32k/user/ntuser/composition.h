@@ -93,6 +93,8 @@ typedef struct _WND_REDIRECT
     ULONG     DxSourceY;
     ULONG     DxSourceWidth;
     ULONG     DxSourceHeight;
+    ULONG     DxRotation;
+    ULONG     DxColorSpace;
     LONG      DxLayerX;
     LONG      DxLayerY;
     RECTL     DxLayerClip;

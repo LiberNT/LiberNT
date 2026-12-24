@@ -81,6 +81,8 @@ typedef struct _REDIRECT_ENTRY
     ULONG        AnimDxDrawHeight;
     ULONG        AnimDxSourceWidth;
     ULONG        AnimDxSourceHeight;
+    ULONG        AnimDxRotation;
+    ULONG        AnimDxColorSpace;
     LONGLONG     AnimStart;
     LONGLONG     AnimDuration;
     RECTL        AnimRect;
@@ -1797,6 +1799,8 @@ IntCompositionFreeDxSurface(_Inout_ PWND_REDIRECT r)
     r->DxSourceY = 0;
     r->DxSourceWidth = 0;
     r->DxSourceHeight = 0;
+    r->DxRotation = 0;
+    r->DxColorSpace = 0;
     r->DxClientX = 0;
     r->DxClientY = 0;
     r->DxLayerX = 0;
@@ -2933,6 +2937,8 @@ IntCompositionStartAnimation(_Inout_ REDIRECT_ENTRY *Entry,
         Entry->AnimDxDrawHeight = Entry->Redirect.DxDrawHeight;
         Entry->AnimDxSourceWidth = Entry->Redirect.DxSourceWidth;
         Entry->AnimDxSourceHeight = Entry->Redirect.DxSourceHeight;
+        Entry->AnimDxRotation = Entry->Redirect.DxRotation;
+        Entry->AnimDxColorSpace = Entry->Redirect.DxColorSpace;
     }
     if (Flags == DWM_ANIM_MINIMIZE)
         Entry->AnimDuration = COMPOSITION_ANIM_MINIMIZE_100NS;
@@ -4887,6 +4893,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         g_DwmFrameWindows[count].DxSourceY = e->Redirect.DxSourceY;
         g_DwmFrameWindows[count].DxSourceWidth = e->Redirect.DxSourceWidth ? e->Redirect.DxSourceWidth : e->Redirect.DxInfo.Width;
         g_DwmFrameWindows[count].DxSourceHeight = e->Redirect.DxSourceHeight ? e->Redirect.DxSourceHeight : e->Redirect.DxInfo.Height;
+        g_DwmFrameWindows[count].DxRotation = e->Redirect.DxRotation;
+        g_DwmFrameWindows[count].DxColorSpace = e->Redirect.DxColorSpace;
         g_DwmFrameWindows[count].DxPitch = e->Redirect.DxInfo.Pitch;
         g_DwmFrameWindows[count].DxFormat = e->Redirect.DxInfo.Format;
         if (e->AnimDxValid && e->AnimFlags == DWM_ANIM_MINIMIZE)
@@ -4897,6 +4905,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             g_DwmFrameWindows[count].DxDrawHeight = e->AnimDxDrawHeight ? e->AnimDxDrawHeight : e->AnimDxInfo.Height;
             g_DwmFrameWindows[count].DxSourceWidth = e->AnimDxSourceWidth ? e->AnimDxSourceWidth : e->AnimDxInfo.Width;
             g_DwmFrameWindows[count].DxSourceHeight = e->AnimDxSourceHeight ? e->AnimDxSourceHeight : e->AnimDxInfo.Height;
+            g_DwmFrameWindows[count].DxRotation = e->AnimDxRotation;
+            g_DwmFrameWindows[count].DxColorSpace = e->AnimDxColorSpace;
             g_DwmFrameWindows[count].DxPitch = e->AnimDxInfo.Pitch;
             g_DwmFrameWindows[count].DxFormat = e->AnimDxInfo.Format;
         }
@@ -5239,6 +5249,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 lf |= DWM_WINDOW_DX_RETAINED;
             if (e->Redirect.DxFlags & DWM_DX_PUBLISH_SCANOUT)
                 lf |= DWM_WINDOW_DX_SCANOUT;
+            if (e->Redirect.DxFlags & DWM_DX_PUBLISH_UNSCALED)
+                lf |= DWM_WINDOW_DX_UNSCALED;
             g_DwmFrameWindows[count].LayerFlags = lf;
         }
         {
@@ -6466,7 +6478,14 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                     Request.Info.Pitch != 0 ||
                     (Request.Flags & ~(DWM_DX_PUBLISH_PREMULTIPLIED | DWM_DX_PUBLISH_RETAINED |
                                        DWM_DX_PUBLISH_SCANOUT | DWM_DX_PUBLISH_LAYER |
-                                       DWM_DX_PUBLISH_SOURCE_REGION | DWM_DX_PUBLISH_FLIP)) != 0 ||
+                                       DWM_DX_PUBLISH_SOURCE_REGION | DWM_DX_PUBLISH_FLIP |
+                                       DWM_DX_PUBLISH_UNSCALED)) != 0 ||
+                    Request.Rotation > DWM_DX_ROTATION_270 ||
+                    (Request.ColorSpace != 0 &&
+                     !DwmDxColorSpaceSupported(Request.Info.Format, Request.ColorSpace)) ||
+                    ((Request.Rotation > DWM_DX_ROTATION_IDENTITY || Request.ColorSpace != 0 ||
+                      (Request.Flags & DWM_DX_PUBLISH_UNSCALED)) &&
+                     (Request.Flags & (DWM_DX_PUBLISH_LAYER | DWM_DX_PUBLISH_SCANOUT))) ||
                     ((Request.Flags & DWM_DX_PUBLISH_FLIP) &&
                      !(Request.Flags & DWM_DX_PUBLISH_RETAINED)) ||
                     ((Request.Flags & DWM_DX_PUBLISH_SOURCE_REGION) &&
@@ -6621,6 +6640,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             ASSERT(Entry->Redirect.DxSourceY < Entry->Redirect.DxInfo.Height);
             ASSERT(Entry->Redirect.DxSourceWidth <= Entry->Redirect.DxInfo.Width - Entry->Redirect.DxSourceX);
             ASSERT(Entry->Redirect.DxSourceHeight <= Entry->Redirect.DxInfo.Height - Entry->Redirect.DxSourceY);
+            Entry->Redirect.DxRotation = Publish ? Request.Rotation : 0;
+            Entry->Redirect.DxColorSpace = Publish ? Request.ColorSpace : 0;
             Entry->Redirect.DxFlags = Publish ? Request.Flags : 0;
             Entry->Redirect.DxWindow = Request.Window;
             Entry->Redirect.DxProcess = PsGetCurrentProcess();

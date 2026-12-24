@@ -136,6 +136,8 @@ public:
     ULONGLONG dcomp_surface_token = 0;
     bool dcomp_published = false;
     DXGI_SWAP_CHAIN_DESC1 desc = {};
+    DXGI_MODE_ROTATION rotation = DXGI_MODE_ROTATION_IDENTITY;
+    DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     UINT source_width = 0, source_height = 0;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc = {};
     DXGI_RGBA background = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -615,13 +617,19 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override
     {
-        return DxgiCheckRotation(desc.SwapEffect, rotation);
+        HRESULT hr = DxgiCheckRotation(desc.SwapEffect, composition, rotation);
+        if (hr != S_OK) return hr;
+        AcquireSRWLockExclusive(&lock);
+        this->rotation = rotation;
+        ReleaseSRWLockExclusive(&lock);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *out) override
     {
-        if (!out) return DXGI_ERROR_INVALID_CALL;
-        *out = DXGI_MODE_ROTATION_IDENTITY;
-        return S_OK;
+        AcquireSRWLockShared(&lock);
+        HRESULT hr = DxgiGetRotation(desc.SwapEffect, rotation, out);
+        ReleaseSRWLockShared(&lock);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height) override
     {
@@ -673,13 +681,17 @@ public:
     HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE color_space, UINT *support) override
     {
         if (!support) return E_INVALIDARG;
-        *support = color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
+        *support = DxgiIsColorSpaceSupported(desc, composition, color_space)
                 ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space) override
     {
-        return color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+        AcquireSRWLockExclusive(&lock);
+        HRESULT hr = DxgiIsColorSpaceSupported(desc, composition, color_space) ? S_OK : E_INVALIDARG;
+        if (hr == S_OK) this->color_space = color_space;
+        ReleaseSRWLockExclusive(&lock);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
             const UINT *node_masks, IUnknown *const *queues) override
@@ -1644,7 +1656,11 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
             exchange.SourceWidth = source_width;
             exchange.SourceHeight = source_height;
         }
+        if (desc.Scaling == DXGI_SCALING_NONE) exchange.Flags |= DWM_DX_PUBLISH_UNSCALED;
+        exchange.Rotation = rotation;
+        exchange.ColorSpace = DwmDxColorSpaceSupported(desc.Format, color_space) ? color_space : 0;
         exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release_events[buffer]);
+        /* TODO: only the dirty rectangles; DWM shows the whole buffer */
         exchange.UpdateRect.right = desc.Width;
         exchange.UpdateRect.bottom = desc.Height;
     }
