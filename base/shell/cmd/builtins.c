@@ -4073,6 +4073,22 @@ RETURN_CODE WCMD_shift(const WCHAR *args)
 {
   int start;
 
+#ifdef __LIBERNT__
+  if (WCMD_is_in_context(NULL)) {
+    int i;
+
+    args += wcsspn(args, L" \t,;=");
+    if (!*args)
+      start = 0;
+    else if (args[0] == L'/' && args[1] >= L'0' && args[1] <= L'8')
+      start = args[1] - L'0';
+    else
+    {
+      WCMD_output_asis_stderr(WCMD_LoadMessage(WCMD_LNT_SHIFTERR));
+      return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+
+#else
   if (context != NULL) {
     WCHAR *pos = wcschr(args, '/');
     int   i;
@@ -4087,6 +4103,7 @@ RETURN_CODE WCMD_shift(const WCHAR *args)
       return errorlevel = ERROR_INVALID_FUNCTION;
     }
 
+#endif
     WINE_TRACE("Shifting variables, starting at %d\n", start);
     for (i=start;i<=8;i++) {
       context -> shift_count[i] = context -> shift_count[i+1] + 1;
