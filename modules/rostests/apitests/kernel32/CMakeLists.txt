@@ -67,6 +67,7 @@ list(APPEND SOURCE
     ProcessAddressSpaceIsolation.c
     ConsoleCloseEvent.c
     ConsoleCommandHistory.c
+    CompressedAllocation.c
     ConsoleCP.c
     ConsoleCtrlCRead.c
     ConsoleFontInfo.c

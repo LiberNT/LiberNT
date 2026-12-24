@@ -206,6 +206,11 @@ NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
         }
         DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType,
                                                    FileCB->RequestedStream);
+        if (DataAttribute && DataAttribute->IsNonResident && (DataAttribute->Flags & ATTR_COMPRESSION_MASK))
+        {
+            NtfsReleaseMetadata(VolCB);
+            return FALSE;
+        }
         if (EndOffset <= PAGE_SIZE &&
             (Allocation == 0 || (DataAttribute && !DataAttribute->IsNonResident)))
         {
@@ -345,7 +350,7 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
             Status = NtfsFileRecordSetWriteSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream,
                                                 (ULONGLONG)FileSize, Trim ? 0 : DataAttribute->NonResident.AllocatedSize);
         }
-        else if (Trim && !DataAttribute->Flags && DataAttribute->NonResident.AllocatedSize > (ULONGLONG)FileSize &&
+        else if (Trim && !(DataAttribute->Flags & ~ATTR_COMPRESSED) && DataAttribute->NonResident.AllocatedSize > (ULONGLONG)FileSize &&
                  DataAttribute->NonResident.AllocatedSize - FileSize >=
                      (ULONGLONG)VolCB->BytesPerSector * NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume))
         {
@@ -354,7 +359,7 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
         }
         DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream);
         if (NT_SUCCESS(Status) && DataAttribute)
-            Allocation = DataAttribute->IsNonResident ? (LONGLONG)NtfsAttributeGetPhysicalAllocationSize(DataAttribute)
+            Allocation = DataAttribute->IsNonResident ? NtfsGetCachedAllocation(DataAttribute)
                                                       : DataAttribute->Resident.DataLength;
         if (NT_SUCCESS(Status))
             InterlockedIncrement(&VolCB->DirGeneration);

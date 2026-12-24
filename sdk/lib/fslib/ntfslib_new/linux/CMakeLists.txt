@@ -244,6 +244,14 @@ if(BUILD_TESTING)
         COMMAND ntfslib_resident_update_test
     )
 
+    add_executable(ntfslib_reserved_units_test tests/reserved_units.cpp)
+    target_compile_features(ntfslib_reserved_units_test PRIVATE cxx_std_17)
+    target_link_libraries(ntfslib_reserved_units_test PRIVATE ntfslib_linux)
+    target_link_options(ntfslib_reserved_units_test PRIVATE -Wl,--wrap=NtfsWriteVolumeContext)
+    add_test(NAME ntfslib_linux_reserved_units COMMAND /bin/sh
+        "${CMAKE_CURRENT_LIST_DIR}/tests/reserved_units.sh" "$<TARGET_FILE:ntfslib_format_image>"
+        "$<TARGET_FILE:ntfslib_reserved_units_test>")
+
     add_executable(ntfslib_lznt1_roundtrip_test
         tests/lznt1_roundtrip.cpp
     )

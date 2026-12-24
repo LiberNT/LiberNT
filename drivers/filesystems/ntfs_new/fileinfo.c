@@ -1162,9 +1162,7 @@ NtfsRefreshFileSizes(_In_ PVolumeContextBlock VolCB,
     {
         if (DataAttribute->IsNonResident)
         {
-            Header->AllocationSize.QuadPart =
-                NtfsAttributeGetPhysicalAllocationSize(
-                    DataAttribute);
+            Header->AllocationSize.QuadPart = NtfsGetCachedAllocation(DataAttribute);
             Header->FileSize.QuadPart =
                 DataAttribute->NonResident.DataSize;
             Header->ValidDataLength.QuadPart =
