@@ -108,16 +108,14 @@ NtfsFastIoRead(
     _Out_ PIO_STATUS_BLOCK IoStatus,
     _In_ PDEVICE_OBJECT DeviceObject)
 {
+    PVolumeContextBlock VolCB = (PVolumeContextBlock)DeviceObject->DeviceExtension;
     PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
     PERESOURCE Resource;
     NTSTATUS Status;
     BOOLEAN Result;
 
     if (!FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec || !FileCB->StreamCB ||
-        ReadBooleanAcquire(&((PVolumeContextBlock)DeviceObject->DeviceExtension)->Dismounted) ||
-        FileObject->FsContext != FileCB->StreamCB ||
-        FsRtlAreThereCurrentFileLocks(&FileCB->StreamCB->FileLock) ||
-        !FsRtlOplockIsFastIoPossible(&FileCB->StreamCB->Oplock))
+        FileObject->FsContext != FileCB->StreamCB || ReadBooleanAcquire(&VolCB->Dismounted))
     {
         return FALSE;
     }
@@ -126,6 +124,14 @@ NtfsFastIoRead(
     FsRtlEnterFileSystem();
     if (!ExAcquireResourceSharedLite(Resource, Wait))
     {
+        FsRtlExitFileSystem();
+        return FALSE;
+    }
+    if (ReadBooleanAcquire(&VolCB->Dismounted) ||
+        FsRtlAreThereCurrentFileLocks(&FileCB->StreamCB->FileLock) ||
+        !FsRtlOplockIsFastIoPossible(&FileCB->StreamCB->Oplock))
+    {
+        ExReleaseResourceLite(Resource);
         FsRtlExitFileSystem();
         return FALSE;
     }

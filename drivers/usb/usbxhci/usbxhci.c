@@ -14566,12 +14566,102 @@ XHCI_ResumeDebugPort(
     XHCI_WritePortLinkState(PortStatusReg, Port, PORT_LINK_STATE_U0);
 }
 
+/*
+ * Undo every resource XHCI_StartController may have acquired before one of
+ * its failure exits. USBPORT only invokes XHCI_StopController for a
+ * controller whose start fully succeeded (USBPORT_FLAG_HC_STARTED), so a
+ * failed start is the miniport's own teardown responsibility: nothing else
+ * will ever free the per-CPU event tickets, the bounce pool or a privately
+ * allocated common buffer, and the xHC must never be left running while
+ * USBPORT releases the shared common buffer underneath it.
+ *
+ * Every release is field-guarded, making the helper a no-op for failure
+ * exits that happen before the corresponding acquisition and safe on
+ * re-entry after a previously failed attempt.
+ */
+static
+VOID
+XHCI_CleanupFailedStart(
+    _Inout_ PXHCI_EXTENSION Extension)
+{
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    /* Interrupts may already be connected by USBPORT while the start is in
+     * progress, so a start that fails after XHCI_EnableInterrupts can have
+     * event handling, DPCs and workers in flight. Mirror the rundown
+     * XHCI_StopController performs, then quiesce the controller and its
+     * interrupt sources before any memory they or the hardware can still
+     * touch is handed back. Every step is harmless when the start failed
+     * before the controller was ever reset or run. */
+    KeAcquireSpinLock(&Extension->WorkerRundownLock, &OldIrql);
+    InterlockedExchange(&Extension->StoppingOrRemoved, 1);
+    KeReleaseSpinLock(&Extension->WorkerRundownLock, OldIrql);
+
+    KeRemoveQueueDpc(&Extension->DeferredDrainDpc);
+    KeFlushQueuedDpcs();
+
+    KeAcquireSpinLock(&Extension->TransferPollLock, &OldIrql);
+    if (Extension->TransferPollScheduled != 0 &&
+        (KeCancelTimer(&Extension->TransferPollTimer) || KeRemoveQueueDpc(&Extension->TransferPollDpc)))
+    {
+        InterlockedExchange(&Extension->TransferPollScheduled, 0);
+        KeSetEvent(&Extension->TransferPollDpcEvent, IO_NO_INCREMENT, FALSE);
+    }
+    KeReleaseSpinLock(&Extension->TransferPollLock, OldIrql);
+    KeWaitForSingleObject(&Extension->TransferPollDpcEvent, Executive, KernelMode, FALSE, NULL);
+
+    KeWaitForSingleObject(&Extension->WorkerRundownEvent, Executive, KernelMode, FALSE, NULL);
+    while (InterlockedCompareExchange(&Extension->Ep0WorkerCount, 0, 0) != 0 ||
+           InterlockedCompareExchange(&Extension->SwEnumWorkerCount, 0, 0) != 0)
+    {
+        LARGE_INTEGER Interval;
+
+        Interval.QuadPart = -(LONGLONG)100 * 10; /* 100us */
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
+
+    XHCI_ShutdownController(Extension, FALSE);
+
+    XHCI_FreeBouncePool(Extension);
+
+    if (Extension->AllocatedCommonBuffer)
+    {
+        MmFreeContiguousMemory(Extension->AllocatedCommonBuffer);
+        Extension->AllocatedCommonBuffer = NULL;
+        Extension->AllocatedCommonBufferPhysical.QuadPart = 0;
+        Extension->AllocatedCommonBufferSize = 0;
+    }
+
+    if (Extension->EventTicketOnCpu)
+    {
+        volatile LONG *Tickets = Extension->EventTicketOnCpu;
+
+        XHCI_WaitForClaimedEvents(Extension);
+        Extension->EventTicketOnCpu = NULL;
+        ExFreePoolWithTag((PVOID)Tickets, XHCI_TAG);
+    }
+
+    if (Extension->DebugOffer)
+    {
+        ObfDereferenceObject(Extension->DebugOffer);
+        Extension->DebugOffer = NULL;
+    }
+
+    ASSERT(Extension->BouncePoolBase == NULL);
+    ASSERT(Extension->AllocatedCommonBuffer == NULL);
+    ASSERT(Extension->EventTicketOnCpu == NULL);
+    ASSERT(Extension->DebugOffer == NULL);
+}
+
 static MPSTATUS NTAPI
 XHCI_StartController(PVOID MiniPortExtension,
                      PUSBPORT_RESOURCES UsbPortResources)
 {
     PXHCI_EXTENSION Extension = MiniPortExtension;
     PUCHAR Base;
+    ULONG Length;
     ULONG DbOffset;
     ULONG RtOffset;
     ULONG HcsParams1;
@@ -14590,6 +14680,10 @@ XHCI_StartController(PVOID MiniPortExtension,
         DPRINT1("usbxhci: StartController missing resources\n");
         return MP_STATUS_NOT_SUPPORTED;
     }
+
+    Length = UsbPortResources->IoSpaceLength;
+    if (Length < sizeof(XHCI_CAPABILITY_REGISTERS))
+        return MP_STATUS_ERROR;
 
     Extension->Signature = 'ICHX';
     Extension->FatalError = FALSE;
@@ -14631,9 +14725,11 @@ XHCI_StartController(PVOID MiniPortExtension,
         Extension->HciVersion = (USHORT)((CapHeader0 >> 16) & 0xFFFF);
     }
     DPRINT("usbxhci: MMIO base=%p CAPLEN=%lu\n", Extension->MmioBase, Extension->CapabilityLength);
-    if (Extension->CapabilityLength < sizeof(XHCI_CAPABILITY_REGISTERS))
+    if (Extension->CapabilityLength < sizeof(XHCI_CAPABILITY_REGISTERS) ||
+        Extension->HciVersion == 0xFFFF)
     {
-        DPRINT1("usbxhci: invalid CAPLENGTH %lu\n", Extension->CapabilityLength);
+        DPRINT1("usbxhci: invalid capability header (length=%lu version=%04x)\n",
+                Extension->CapabilityLength, Extension->HciVersion);
         return MP_STATUS_ERROR;
     }
 
@@ -14645,12 +14741,27 @@ XHCI_StartController(PVOID MiniPortExtension,
             UsbPortResources->InterruptVector,
             UsbPortResources->InterruptFlags,
             UsbPortResources->InterruptMessageCount);
-    Extension->OperationalRegisters =
-        (PXHCI_OPERATIONAL_REGISTERS)(Base + Extension->CapabilityLength);
-
     DbOffset = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->DbOff) & ~0x3UL;
     RtOffset = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->Rtsoff) & ~0x1FUL;
 
+    HcsParams1 = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HcsParams1);
+    if (HcsParams1 == MAXULONG ||
+        Extension->CapabilityLength > Length ||
+        FIELD_OFFSET(XHCI_OPERATIONAL_REGISTERS, PortRegister) +
+            min(XHCI_HCS1_MAX_PORTS(HcsParams1), XHCI_MAX_PORTS) * sizeof(XHCI_PORT_REGISTER) >
+            Length - Extension->CapabilityLength ||
+        DbOffset < Extension->CapabilityLength || DbOffset > Length ||
+        (XHCI_HCS1_MAX_SLOTS(HcsParams1) + 1) * sizeof(ULONG) > Length - DbOffset ||
+        RtOffset < Extension->CapabilityLength || RtOffset > Length ||
+        sizeof(XHCI_RUNTIME_REGISTERS) > Length - RtOffset)
+    {
+        DPRINT1("usbxhci: invalid register layout (HCS1=%08lx DB=%lu RT=%lu length=%lu)\n",
+                HcsParams1, DbOffset, RtOffset, Length);
+        return MP_STATUS_ERROR;
+    }
+
+    Extension->OperationalRegisters =
+        (PXHCI_OPERATIONAL_REGISTERS)(Base + Extension->CapabilityLength);
     Extension->DoorbellArray = (PXHCI_DOORBELL_ARRAY)(Base + DbOffset);
     Extension->RuntimeRegisters = (PXHCI_RUNTIME_REGISTERS)(Base + RtOffset);
     DPRINT("usbxhci: DB offset=%lu RT offset=%lu Doorbell=%p Runtime=%p\n",
@@ -14763,7 +14874,6 @@ XHCI_StartController(PVOID MiniPortExtension,
     KeInitializeDpc(&Extension->DeferredDrainDpc, XHCI_DeferredDrainDpc, Extension);
     Extension->DeferredDrainActive = 0;
 
-    HcsParams1 = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HcsParams1);
     HcsParams2 = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HcsParams2);
     HcsParams3 = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HcsParams3);
     HccParams = XHCI_READ_REGISTER_ULONG(&Extension->CapabilityRegisters->HccParams);
@@ -14801,7 +14911,8 @@ XHCI_StartController(PVOID MiniPortExtension,
                 XHCI_READ_REGISTER_UCHAR((volatile UCHAR *)Base + 5),
                 XHCI_READ_REGISTER_UCHAR((volatile UCHAR *)Base + 6),
                 XHCI_READ_REGISTER_UCHAR((volatile UCHAR *)Base + 7));
-        return MP_STATUS_NOT_SUPPORTED;
+        Status = MP_STATUS_NOT_SUPPORTED;
+        goto FailedStart;
     }
     else if (Extension->HciVersion < 0x0100)
     {
@@ -14816,7 +14927,8 @@ XHCI_StartController(PVOID MiniPortExtension,
         DPRINT1("usbxhci: controller reports MaxSlots=%lu NumberOfPorts=%lu, treating as unsupported\n",
                 Extension->MaxSlots,
                 Extension->NumberOfPorts);
-        return MP_STATUS_NOT_SUPPORTED;
+        Status = MP_STATUS_NOT_SUPPORTED;
+        goto FailedStart;
     }
     if (Extension->MaxSlots > XHCI_MAX_SLOTS)
     {
@@ -14852,7 +14964,8 @@ XHCI_StartController(PVOID MiniPortExtension,
         DPRINT1("usbxhci: controller requests %lu scratchpads, max supported is %u – treating as unsupported\n",
                 Extension->ScratchpadCount,
                 XHCI_MAX_SCRATCHPADS);
-        return MP_STATUS_NOT_SUPPORTED;
+        Status = MP_STATUS_NOT_SUPPORTED;
+        goto FailedStart;
     }
     Extension->MaxU1ExitLatency = (UCHAR)XHCI_HCS3_U1_LATENCY(HcsParams3);
     Extension->MaxU2ExitLatency = (USHORT)XHCI_HCS3_U2_LATENCY(HcsParams3);
@@ -14899,11 +15012,11 @@ XHCI_StartController(PVOID MiniPortExtension,
 
     Status = XHCI_BuildCommonBufferLayout(Extension, UsbPortResources);
     if (Status != MP_STATUS_SUCCESS)
-        return Status;
+        goto FailedStart;
 
     Status = XHCI_InitBouncePool(Extension);
     if (Status != MP_STATUS_SUCCESS)
-        return Status;
+        goto FailedStart;
 
     if (!Extension->Supports64Bit ||
         (Extension->Quirks & XHCI_QUIRK_FORCE_32BIT_DMA))
@@ -14917,7 +15030,8 @@ XHCI_StartController(PVOID MiniPortExtension,
                     (ULONGLONG)CommonStart,
                     (SIZE_T)Extension->CommonBufferSize,
                     Extension->Quirks);
-            return MP_STATUS_NOT_SUPPORTED;
+            Status = MP_STATUS_NOT_SUPPORTED;
+            goto FailedStart;
         }
     }
 
@@ -14958,7 +15072,7 @@ XHCI_StartController(PVOID MiniPortExtension,
         Extension->PortIndicatorsSupported = FALSE;
 
     if (!XHCI_ValidateContextLayout(Extension))
-        return MP_STATUS_ERROR;
+        { Status = MP_STATUS_ERROR; goto FailedStart; }
 
     XHCI_ReadDebugShare(Extension);
     XHCI_OpenDebugOffer(Extension);
@@ -14970,7 +15084,7 @@ XHCI_StartController(PVOID MiniPortExtension,
      */
     Status = Extension->DebugShare ? XHCI_TakeOverFromDebugger(Extension) : XHCI_ResetController(Extension);
     if (Status != MP_STATUS_SUCCESS)
-        return Status;
+        goto FailedStart;
 
     XHCI_WRITE_REGISTER_ULONG(&Extension->OperationalRegisters->UsbSts,
                          XHCI_USBSTS_EINT |
@@ -14981,17 +15095,17 @@ XHCI_StartController(PVOID MiniPortExtension,
 
     Status = XHCI_ConfigurePageSize(Extension);
     if (Status != MP_STATUS_SUCCESS)
-        return Status;
+        goto FailedStart;
 
     Status = XHCI_InitializeScratchpads(Extension);
     if (Status != MP_STATUS_SUCCESS)
-        return Status;
+        goto FailedStart;
 
     XHCI_ApplyDebugShare(Extension);
 
     Status = XHCI_ProgramDcbaaCrcrAndConfig(Extension);
     if (Status != MP_STATUS_SUCCESS)
-        return Status;
+        goto FailedStart;
 
     XHCI_ProgramInterrupterState(Extension);
 
@@ -15002,7 +15116,7 @@ XHCI_StartController(PVOID MiniPortExtension,
         XHCI_HaltController(Extension, XHCI_WAIT_HALT_US);
         Status = XHCI_ResetController(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
 
         XHCI_WRITE_REGISTER_ULONG(&Extension->OperationalRegisters->UsbSts,
                              XHCI_USBSTS_EINT |
@@ -15013,21 +15127,21 @@ XHCI_StartController(PVOID MiniPortExtension,
 
         Status = XHCI_ConfigurePageSize(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
 
         Status = XHCI_InitializeScratchpads(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
 
         Status = XHCI_ProgramDcbaaCrcrAndConfig(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
 
         XHCI_ProgramInterrupterState(Extension);
 
         Status = XHCI_RunController(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
     }
 
     /* If the controller immediately asserts HCE after starting, try one recovery. */
@@ -15044,7 +15158,7 @@ XHCI_StartController(PVOID MiniPortExtension,
         XHCI_HaltController(Extension, XHCI_WAIT_HALT_US);
         Status = XHCI_ResetController(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
 
         XHCI_WRITE_REGISTER_ULONG(&Extension->OperationalRegisters->UsbSts,
                              XHCI_USBSTS_EINT |
@@ -15055,21 +15169,21 @@ XHCI_StartController(PVOID MiniPortExtension,
 
         Status = XHCI_ConfigurePageSize(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
 
         Status = XHCI_InitializeScratchpads(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
 
         Status = XHCI_ProgramDcbaaCrcrAndConfig(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
 
         XHCI_ProgramInterrupterState(Extension);
 
         Status = XHCI_RunController(Extension);
         if (Status != MP_STATUS_SUCCESS)
-            return Status;
+            goto FailedStart;
     }
 
     if (XHCI_READ_REGISTER_ULONG(&Extension->OperationalRegisters->UsbSts) & XHCI_USBSTS_HCE)
@@ -15093,7 +15207,8 @@ XHCI_StartController(PVOID MiniPortExtension,
         Extension->InterruptsEnabled = FALSE;
         Extension->RhIrqEnabled = FALSE;
 
-        return MP_STATUS_HW_ERROR;
+        Status = MP_STATUS_HW_ERROR;
+        goto FailedStart;
     }
 
     if (Extension->DebugShare)
@@ -15123,6 +15238,10 @@ XHCI_StartController(PVOID MiniPortExtension,
     }
 
     return MP_STATUS_SUCCESS;
+
+FailedStart:
+    XHCI_CleanupFailedStart(Extension);
+    return Status;
 }
 
 static VOID NTAPI
@@ -15304,6 +15423,11 @@ XHCI_StopController(PVOID MiniPortExtension,
         XHCI_WaitForClaimedEvents(Extension);
         Extension->EventTicketOnCpu = NULL;
         ExFreePoolWithTag((PVOID)Tickets, XHCI_TAG);
+    }
+    if (Extension->DebugOffer)
+    {
+        ObfDereferenceObject(Extension->DebugOffer);
+        Extension->DebugOffer = NULL;
     }
     Extension->ErstTable = NULL;
     Extension->ErstTablePhysical.QuadPart = 0;

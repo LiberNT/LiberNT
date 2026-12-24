@@ -767,6 +767,7 @@ NtRemoveIoCompletionEx(
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     LARGE_INTEGER CapturedTimeout;
     IO_STATUS_BLOCK KernelIosb;
+    SIZE_T Size;
     ULONG Removed = 0;
     PLIST_ENTRY Entry;
     NTSTATUS Status;
@@ -778,13 +779,20 @@ NtRemoveIoCompletionEx(
 
     if (Count == 0) return STATUS_INVALID_PARAMETER;
 
+    /* The size of the record array is told in 32 bits; a count whose size does not fit them is invalid */
+    if (PreviousMode != KernelMode &&
+        Count > MAXULONG / sizeof(FILE_IO_COMPLETION_INFORMATION))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Size = (SIZE_T)Count * sizeof(FILE_IO_COMPLETION_INFORMATION);
+
     if (PreviousMode != KernelMode)
     {
         _SEH2_TRY
         {
-            ProbeForWrite(IoCompletionInformation,
-                          Count * sizeof(FILE_IO_COMPLETION_INFORMATION),
-                          sizeof(ULONG_PTR));
+            ProbeForWrite(IoCompletionInformation, Size, sizeof(ULONG_PTR));
             ProbeForWriteUlong(NumEntriesRemoved);
 
             if (Timeout != NULL)
