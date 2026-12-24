@@ -88,6 +88,7 @@ list(APPEND SOURCE
     DpiVirtualization.c
     DrawIconEx.c
     DrawText.c
+    DriveLetterBroadcast.c
     desktop.c
     EditCompositionForm.c
     EmptyClipboard.c
