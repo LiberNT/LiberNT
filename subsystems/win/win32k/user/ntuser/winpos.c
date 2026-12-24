@@ -2095,7 +2095,6 @@ WinPosBatchAddRequest(PWINPOS_BATCH Batch, PWND Window, HWND hwndInsertAfter, IN
  * Update WindowRect and ClientRect of Window and all of its children
  * We keep both WindowRect and ClientRect in screen coordinates internally
  */
-static
 VOID FASTCALL
 WinPosInternalMoveWindow(PWND Window, INT MoveX, INT MoveY)
 {

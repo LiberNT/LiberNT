@@ -32,6 +32,7 @@ list(APPEND SOURCE
     AlternateComputerNames.c
     ReplacePartitionUnit.c
     TerminateProcessOnMemoryExhaustion.c
+    UncachedReadAfterGrowth.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c

@@ -13,6 +13,7 @@
 #define COMMAND_BUFFER REGISTER(0x0008)
 #define EVENT_LOG REGISTER(0x0010)
 #define CONTROL REGISTER(0x0018)
+#define FEATURES REGISTER(0x0030)
 #define COMMAND_HEAD REGISTER(0x2000)
 #define COMMAND_TAIL REGISTER(0x2008)
 #define EVENT_HEAD REGISTER(0x2010)
@@ -25,6 +26,8 @@
 #define STATUS_EVENTS_RUN (1ULL << 3)
 #define STATUS_COMMANDS_RUN (1ULL << 4)
 #define ADDRESS_MASK 0x000FFFFFFFFFF000ULL
+#define DEVICE_IOTLB (1ULL << 32)
+#define FEATURE_INVALIDATE_ALL (1ULL << 6)
 #define CACHE_ENTRIES 1024
 #define DEVICE_ENTRIES 16
 #define FAULT_ENTRIES 64
@@ -57,6 +60,28 @@ void *UnitRegisters(void)
 unsigned UnitErrors(void)
 {
     return Errors;
+}
+
+static void Forget(void)
+{
+    memset(Translations, 0, sizeof(Translations));
+    memset(Devices, 0, sizeof(Devices));
+    memset(Faults, 0, sizeof(Faults));
+}
+
+void UnitKnowsInvalidateAll(unsigned Known)
+{
+    FEATURES = Known ? FEATURE_INVALIDATE_ALL : 0;
+}
+
+void UnitLosePower(void)
+{
+    uint64_t Features = FEATURES;
+
+    memset(Registers, 0, sizeof(Registers));
+    FEATURES = Features;
+    Forget();
+    Overflow = EventsRun = Held = 0;
 }
 
 static void InvalidatePages(uint16_t Domain, uint64_t Operand)
@@ -101,9 +126,24 @@ static void UpdateStatus(void)
              ((CONTROL & CONTROL_COMMANDS) ? STATUS_COMMANDS_RUN : 0);
 }
 
-static void ReportFault(const DEVICE *Device, uint64_t Address, unsigned Access, unsigned Present)
+static void PushEvent(uint64_t Low, uint64_t Address)
 {
     uint64_t *Event, Size = 16ULL << ((EVENT_LOG >> 56) & 0xF), Next = (EVENT_TAIL + 16) % Size;
+
+    if (Next == EVENT_HEAD)
+    {
+        Overflow = 1;
+        UpdateStatus();
+        return;
+    }
+    Event = (uint64_t *)((EVENT_LOG & ADDRESS_MASK) + EVENT_TAIL);
+    Event[1] = Address;
+    Event[0] = Low;
+    EVENT_TAIL = Next;
+}
+
+static void ReportFault(const DEVICE *Device, uint64_t Address, unsigned Access, unsigned Present)
+{
     unsigned Index;
 
     UpdateStatus();
@@ -122,17 +162,17 @@ static void ReportFault(const DEVICE *Device, uint64_t Address, unsigned Access,
         Faults[Index].RequesterId = Device->RequesterId;
         Faults[Index].Valid = 1;
     }
-    if (Next == EVENT_HEAD)
-    {
-        Overflow = 1;
-        UpdateStatus();
-        return;
-    }
-    Event = (uint64_t *)((EVENT_LOG & ADDRESS_MASK) + EVENT_TAIL);
-    Event[1] = Address;
-    Event[0] = 2ULL << 60 | (Access & UNIT_WRITE ? 1ULL << 53 : 0) | (uint64_t)Present << 52 |
-               (Device->Data[1] & 0xFFFF) << 32 | Device->RequesterId;
-    EVENT_TAIL = Next;
+    PushEvent(2ULL << 60 | (Access & UNIT_WRITE ? 1ULL << 53 : 0) | (uint64_t)Present << 52 |
+                  (Device->Data[1] & 0xFFFF) << 32 | Device->RequesterId,
+              Address);
+}
+
+/* A request the unit does not take from this device at all; the type says why */
+static void ReportRequest(const DEVICE *Device, uint64_t Address, uint64_t Type, uint64_t Translation)
+{
+    UpdateStatus();
+    if (EventsRun && !Overflow)
+        PushEvent(8ULL << 60 | Type << 57 | Translation << 56 | Device->RequesterId, Address);
 }
 
 unsigned UnitEvents(void)
@@ -180,6 +220,13 @@ void UnitRun(void)
 
             case 3:
                 InvalidatePages((uint16_t)(Command[0] >> 32), Command[1]);
+                break;
+
+            case 8:
+                if ((FEATURES & FEATURE_INVALIDATE_ALL) == 0)
+                    Errors++;
+                else
+                    Forget();
                 break;
 
             default:
@@ -244,19 +291,20 @@ static const TRANSLATION *Walk(const DEVICE *Device, uint64_t Address)
     return Entry;
 }
 
-uint64_t UnitAccess(uint16_t RequesterId, uint64_t Address, unsigned Access)
+static uint64_t Access(const DEVICE *Device, uint64_t Address, unsigned Access, unsigned Report)
 {
     const TRANSLATION *Entry = NULL;
-    const DEVICE *Device;
     unsigned Index;
 
-    if ((CONTROL & 1) == 0)
-        return Address;
-    Device = FindDevice(RequesterId);
-    if ((Device->Data[0] & 1) == 0)
-        return Address;
-    if ((Device->Data[0] & 2) == 0)
+    /* Without a table the device's own permissions decide */
+    if (((Device->Data[0] >> 9) & 7) == 0)
+    {
+        if (((Device->Data[0] >> 61) & Access) == Access)
+            return Address;
+        if (Report)
+            ReportFault(Device, Address, Access, 1);
         return UNIT_BLOCKED;
+    }
     for (Index = 0; Index < CACHE_ENTRIES && Entry == NULL; Index++)
     {
         const TRANSLATION *Candidate = &Translations[Index];
@@ -268,10 +316,64 @@ uint64_t UnitAccess(uint16_t RequesterId, uint64_t Address, unsigned Access)
         Entry = Walk(Device, Address);
     if (Entry == NULL || (Entry->Access & (Device->Data[0] >> 61) & Access) != Access)
     {
-        ReportFault(Device, Address, Access, Entry != NULL);
+        if (Report)
+            ReportFault(Device, Address, Access, Entry != NULL);
         return UNIT_BLOCKED;
     }
     return Entry->Target + (Address - Entry->Start);
+}
+
+uint64_t UnitAccess(uint16_t RequesterId, uint64_t Address, unsigned Wanted)
+{
+    const DEVICE *Device;
+
+    if ((CONTROL & 1) == 0)
+        return Address;
+    Device = FindDevice(RequesterId);
+    if ((Device->Data[0] & 1) == 0)
+        return Address;
+    if ((Device->Data[0] & 2) == 0)
+        return UNIT_BLOCKED;
+    return Access(Device, Address, Wanted, 1);
+}
+
+/* 48882, table 64: type 0 of a translation request, type 1 of a request that claims to be translated already */
+uint64_t UnitTranslate(uint16_t RequesterId, uint64_t Address)
+{
+    const DEVICE *Device = FindDevice(RequesterId);
+
+    if ((Device->Data[0] & 3) != 3 || (Device->Data[1] & DEVICE_IOTLB) == 0)
+    {
+        ReportRequest(Device, Address, 0, 1);
+        return UNIT_BLOCKED;
+    }
+    return Access(Device, Address, UNIT_READ | UNIT_WRITE, 0);
+}
+
+uint64_t UnitAccessTranslated(uint16_t RequesterId, uint64_t Address)
+{
+    const DEVICE *Device = FindDevice(RequesterId);
+
+    if ((Device->Data[0] & 1) == 0 || (Device->Data[1] & DEVICE_IOTLB) == 0)
+    {
+        ReportRequest(Device, Address, 1, 0);
+        return UNIT_BLOCKED;
+    }
+    return Address;
+}
+
+unsigned UnitForwardsPort(uint16_t RequesterId)
+{
+    const DEVICE *Device = FindDevice(RequesterId);
+
+    return (Device->Data[0] & 1) == 0 || ((Device->Data[1] >> 35) & 3) == 1;
+}
+
+unsigned UnitForwardsSystemManagement(uint16_t RequesterId)
+{
+    const DEVICE *Device = FindDevice(RequesterId);
+
+    return (Device->Data[0] & 1) == 0 || ((Device->Data[1] >> 40) & 3) == 1;
 }
 
 unsigned UnitCached(uint16_t DomainId, uint64_t Address)

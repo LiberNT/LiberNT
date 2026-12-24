@@ -36,6 +36,7 @@ extern void func_blur_scale(void);
 extern void func_blur_strength(void);
 extern void func_dwmstack(void);
 extern void func_dwm_restart(void);
+extern void func_dwm_second(void);
 extern void func_rim_light(void);
 extern void func_caption_cache(void);
 extern void func_client_format(void);
@@ -43,6 +44,7 @@ extern void func_gpu_transition(void);
 extern void func_close_transition(void);
 extern void func_close_transition_exit(void);
 extern void func_close_transition_order(void);
+extern void func_close_transition_wallpaper(void);
 extern void func_composition_hold(void);
 extern void func_minimized_buffer(void);
 extern void func_replaced_buffer(void);
@@ -131,6 +133,7 @@ const struct test winetest_testlist[] =
     { "close_transition", func_close_transition },
     { "close_transition_exit", func_close_transition_exit },
     { "close_transition_order", func_close_transition_order },
+    { "close_transition_wallpaper", func_close_transition_wallpaper },
     { "composition_hold", func_composition_hold },
     { "minimized_buffer", func_minimized_buffer },
     { "replaced_buffer", func_replaced_buffer },
@@ -184,6 +187,7 @@ const struct test winetest_testlist[] =
     { "glass_edge", func_glass_edge },
     { "window_region", func_window_region },
     { "dwm_restart", func_dwm_restart },
+    { "dwm_second", func_dwm_second },
     { "screen_reads_restart", func_screen_reads_restart },
     { "dx_client_extent", func_dx_client_extent },
     { 0, 0 }

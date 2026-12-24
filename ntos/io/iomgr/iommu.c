@@ -58,7 +58,7 @@ IopIommuProviderIsComplete(
             return FALSE;
     }
 
-    return TRUE;
+    return Provider->Sleep != NULL && Provider->Wake != NULL;
 }
 
 static
@@ -936,6 +936,30 @@ IopRegisterIommuProvider(
     }
 
     return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+IopSleepIommu(VOID)
+{
+    const IOP_IOMMU_PROVIDER *Provider = IopGetIommuProvider();
+
+    PAGED_CODE();
+
+    if (Provider != NULL)
+        Provider->Sleep();
+}
+
+VOID
+NTAPI
+IopWakeIommu(VOID)
+{
+    const IOP_IOMMU_PROVIDER *Provider = IopGetIommuProvider();
+
+    PAGED_CODE();
+
+    if (Provider != NULL)
+        Provider->Wake();
 }
 
 /* PUBLIC FUNCTIONS **********************************************************/

@@ -215,6 +215,7 @@ extern void func_RealGetWindowClass(void);
 extern void func_RedrawWindow(void);
 extern void func_RemoveSubMenu(void);
 extern void func_RegisterHotKey(void);
+extern void func_RegisterHotKeyNoRepeat(void);
 extern void func_RegisterClassEx(void);
 extern void func_RegisterDeviceNotification(void);
 extern void func_ScrollBarRedraw(void);
@@ -504,6 +505,7 @@ const struct test winetest_testlist[] =
     { "RedrawWindow", func_RedrawWindow },
     { "RemoveSubMenu", func_RemoveSubMenu },
     { "RegisterHotKey", func_RegisterHotKey },
+    { "RegisterHotKeyNoRepeat", func_RegisterHotKeyNoRepeat },
     { "RegisterClassEx", func_RegisterClassEx },
     { "RegisterDeviceNotification", func_RegisterDeviceNotification },
     { "ScrollBarRedraw", func_ScrollBarRedraw },

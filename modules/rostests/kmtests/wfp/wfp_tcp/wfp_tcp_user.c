@@ -279,12 +279,16 @@ START_TEST(WfpTcp)
             fd_set Set;
             int Ready;
             Send(Client, "HOLD0001");
+            Send(Client, "HOLD0002");
             FD_ZERO(&Set);
             FD_SET(Server, &Set);
             Ready = select(0, &Set, NULL, NULL, &Timeout);
             ok(Ready == 0, "blocked marker: select returned %d\n", Ready);
             if (Ready == 1)
+            {
                 Receive(Server, "HOLD0001");
+                Receive(Server, "HOLD0002");
+            }
             Send(Client, "PASS0002");
             Receive(Server, "PASS0002");
             Send(Server, "ACK00002");
