@@ -4586,7 +4586,11 @@ RETURN_CODE WCMD_verify(void)
     RETURN_CODE return_code = NO_ERROR;
 
     if (!param1[0])
+#ifdef __LIBERNT__
+        WCMD_output(WCMD_LoadMessage(WCMD_VERIFYPROMPT), verify_mode ? L"on" : L"off");
+#else
         WCMD_output(WCMD_LoadMessage(WCMD_VERIFYPROMPT), verify_mode ? L"ON" : L"OFF");
+#endif
     else if (lstrcmpiW(param1, L"ON") == 0)
         verify_mode = TRUE;
     else if (lstrcmpiW(param1, L"OFF") == 0)

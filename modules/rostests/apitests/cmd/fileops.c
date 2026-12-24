@@ -247,6 +247,23 @@ CleanupDirs(VOID)
         RemoveTree(LogDir);
 }
 
+START_TEST(verify)
+{
+    static const CHAR On[] = "VERIFY is on.\r\n";
+    static const CHAR Off[] = "VERIFY is off.\r\n";
+    if (!SetupDirs("verify"))
+        return;
+
+    CheckCmd("verify", NULL, Off, "", 0);
+    CheckCmd("verify on", NULL, "", "", 0);
+    CheckCmd("verify OFF", NULL, "", "", 0);
+    CheckCmd("verify On &verify", NULL, On, "", 0);
+    CheckCmd("verify on&verify oFf\t&verify", NULL, Off, "", 0);
+    CheckCmd("verify on&verify&verify off&verify", NULL, "VERIFY is on.\r\nVERIFY is off.\r\n", "", 0);
+    CheckCmd("verify on&verify\t", NULL, On, "", 0);
+    CleanupDirs();
+}
+
 START_TEST(copy)
 {
     CHAR Expected[(MAX_PATH + 16) * 11];
