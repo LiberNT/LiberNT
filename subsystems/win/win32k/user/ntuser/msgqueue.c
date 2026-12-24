@@ -726,6 +726,7 @@ MsqPostMouseMove(PTHREADINFO pti, MSG* Msg, LONG_PTR ExtraInfo)
           Message->Msg = *Msg;
           Message->ExtraInfo = ExtraInfo;
           Message->Source = MessageQueue->MouseMoveSource;
+          Message->pti = pti;
 
           MsqWakeQueue(pti, QS_MOUSEMOVE, TRUE);
           return;
@@ -733,6 +734,17 @@ MsqPostMouseMove(PTHREADINFO pti, MSG* Msg, LONG_PTR ExtraInfo)
     }
 
     MsqPostMessageEx(pti, Msg, TRUE, QS_MOUSEMOVE, 0, ExtraInfo, &MessageQueue->MouseMoveSource);
+}
+
+VOID FASTCALL
+MsqCancelMouseMove(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue)
+{
+    ASSERT(UserIsEnteredExclusive());
+    if (!(MessageQueue->QF_flags & QF_MOUSEMOVED))
+        return;
+    ASSERT(gptiMouseMove && gptiMouseMove->MessageQueue == MessageQueue);
+    MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
+    gptiMouseMove = NULL;
 }
 
 /*
@@ -745,6 +757,9 @@ IntCoalesceMouseMove(PTHREADINFO pti)
     PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
     MSG Msg;
 
+    ASSERT(MessageQueue->QF_flags & QF_MOUSEMOVED);
+    ASSERT(gptiMouseMove && gptiMouseMove->MessageQueue == MessageQueue);
+
     // Build mouse move message.
     Msg.hwnd    = NULL;
     Msg.message = WM_MOUSEMOVE;
@@ -754,11 +769,35 @@ IntCoalesceMouseMove(PTHREADINFO pti)
     Msg.pt      = MessageQueue->ptMouseMove;
 
     // Post the move.
-    MsqPostMouseMove(pti, &Msg, MessageQueue->MouseMoveExtraInfo);
+    MsqPostMouseMove(gptiMouseMove, &Msg, MessageQueue->MouseMoveExtraInfo);
 
     // Clear flag since the move was posted.
-    MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
-    gptiMouseMove = NULL;
+    MsqCancelMouseMove(MessageQueue);
+}
+
+VOID FASTCALL
+MsqMoveMouseMessages(
+    _Inout_ PUSER_MESSAGE_QUEUE OldQueue,
+    _Inout_ PUSER_MESSAGE_QUEUE NewQueue,
+    _In_ PTHREADINFO pti)
+{
+    PLIST_ENTRY Entry, Next;
+    PUSER_MESSAGE Message;
+    BOOLEAN Domain;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(OldQueue != NewQueue);
+    Domain = UserDomainLockExclusive(DLT_POST);
+    for (Entry = OldQueue->HardwareMessagesListHead.Flink; Entry != &OldQueue->HardwareMessagesListHead; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Message = CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry);
+        if (Message->pti != pti || !IS_MOUSE_MESSAGE(Message->Msg.message))
+            continue;
+        RemoveEntryList(Entry);
+        InsertTailList(&NewQueue->HardwareMessagesListHead, Entry);
+    }
+    UserDomainUnlockExclusive(DLT_POST, Domain);
 }
 
 static VOID FASTCALL
@@ -870,8 +909,7 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
    if (Msg->message == WM_MOUSEMOVE && gptiMouseMove &&
        (!pwnd || pwnd->head.pti->MessageQueue != gptiMouseMove->MessageQueue))
    {
-       gptiMouseMove->MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
-       gptiMouseMove = NULL;
+       MsqCancelMouseMove(gptiMouseMove->MessageQueue);
    }
 
    hdcScreen = IntGetScreenDC();
@@ -3047,8 +3085,7 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
    }
    if (gptiMouseMove == pti)
    {
-      gptiMouseMove = NULL;
-      MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
+      MsqCancelMouseMove(MessageQueue);
    }
 }
 

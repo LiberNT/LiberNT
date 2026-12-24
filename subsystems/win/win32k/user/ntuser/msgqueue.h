@@ -234,6 +234,9 @@ co_MsqSendMessageAsync(PTHREADINFO ptiReceiver,
                        INT HookMessage);
 
 VOID FASTCALL IntCoalesceMouseMove(PTHREADINFO);
+VOID FASTCALL MsqCancelMouseMove(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue);
+VOID FASTCALL MsqMoveMouseMessages(_Inout_ PUSER_MESSAGE_QUEUE OldQueue, _Inout_ PUSER_MESSAGE_QUEUE NewQueue,
+                                   _In_ PTHREADINFO pti);
 LRESULT FASTCALL IntDispatchMessage(MSG* Msg);
 BOOL FASTCALL IntTranslateKbdMessage(LPMSG lpMsg, UINT flags);
 BOOL FASTCALL co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook);
