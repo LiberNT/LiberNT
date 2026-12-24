@@ -32,6 +32,7 @@ BOOL gbCompositionEnabled = FALSE;
  */
 #define COMPOSITION_MAX_WINDOWS DWM_MAX_SURFACES
 #define COMPOSITION_COMPOSE_MAX COMPOSITION_MAX_WINDOWS
+#define COMPOSITION_CLOAKED_OFFSET (-0x10000)
 /* A cache DC has no defined end: an application may hold one and draw
  * through it for as long as it likes. Publish a backing whose DC bracket is
  * older than this; a BeginPaint bracket is never published open. */
@@ -4963,6 +4964,9 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         }
         Shown = *(PRECTL)&w->rcWindow;
         IntCompositionHeldRect(&e->Redirect, (PRECTL)&w->rcWindow, &Shown);
+        /* DWM still takes the frames of a cloaked window, but shows it nowhere */
+        if (IntIsWindowCloaked(w))
+            RECTL_vOffsetRect(&Shown, COMPOSITION_CLOAKED_OFFSET, COMPOSITION_CLOAKED_OFFSET);
         g_DwmFrameWindows[count].x = Shown.left;
         g_DwmFrameWindows[count].y = Shown.top;
         g_DwmFrameWindows[count].cx = Frozen ? e->RestoreCx : NoRedirection ? w->rcWindow.right - w->rcWindow.left :
