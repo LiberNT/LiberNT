@@ -1,0 +1,124 @@
+/*
+ * PROJECT:     LiberNT Terminal
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE               "終端機"
+    IDS_NEW_TAB                 "新增索引標籤"
+    IDS_SETTINGS                "設定"
+    IDS_ABOUT                   "關於"
+    IDS_CLOSE_ALL_TABS          "這個視窗有多個索引標籤。要全部關閉嗎？"
+    IDS_CLOSE_ALL_TABS_TITLE    "關閉所有索引標籤"
+    IDS_PROCESS_EXITED          "[處理程序已結束，代碼為 %lu。按 Enter 鍵關閉此索引標籤。]"
+    IDS_START_FAILED            "無法啟動此設定檔。\r\n\r\n%s"
+    IDS_SETTINGS_ERROR          "終端機設定"
+    IDS_FIND_HINT               "尋找"
+    IDS_FIND_COUNT              "%d of %d"
+    IDS_FIND_NONE               "沒有結果"
+    IDS_RENAME_TAB              "重新命名索引標籤"
+    IDS_OPEN_SETTINGS_FILE      "開啟設定檔案"
+    IDS_DUPLICATE_TAB           "複製索引標籤"
+    IDS_CLOSE_TAB               "關閉索引標籤"
+    IDS_CLOSE_OTHER_TABS        "關閉其他索引標籤"
+    IDS_CLOSE_TABS_RIGHT        "關閉右方的索引標籤"
+    IDS_COPYRIGHT               "(C) 版權所有 2026 LiberNT 團隊。"
+    IDS_VERSION_LINE            "版本 1.0"
+    IDS_DESCRIPTION             "支援命令提示字元、PowerShell 與 Linux Shell 的多索引標籤終端機。"
+    IDS_COPY                    "複製"
+    IDS_PASTE                   "貼上"
+    IDS_SELECT_ALL              "全選"
+    IDS_FIND                    "尋找"
+    IDS_CLEAR_BUFFER            "清除緩衝區"
+    IDS_PROFILE_NEW             "新增設定檔"
+    IDS_SCHEME_NEW              "新增色彩配置"
+    IDS_SETTINGS_SAVED          "設定已儲存。"
+    IDS_SETTINGS_SAVE_FAILED    "未儲存設定"
+
+    IDS_THEME_SYSTEM            "使用系統設定"
+    IDS_THEME_LIGHT             "淺色"
+    IDS_THEME_DARK              "深色"
+    IDS_CURSOR_BAR              "垂直線"
+    IDS_CURSOR_BLOCK            "實心方塊"
+    IDS_CURSOR_UNDERLINE        "底線"
+    IDS_EXIT_GRACEFUL           "成功結束時關閉"
+    IDS_EXIT_ALWAYS             "一律關閉"
+    IDS_EXIT_NEVER              "保持索引標籤開啟"
+    IDS_COLUMN_ACTION           "動作"
+    IDS_COLUMN_KEYS             "按鍵"
+    IDS_COLOR_FOREGROUND        "前景"
+    IDS_COLOR_BACKGROUND        "背景"
+    IDS_COLOR_CURSOR            "游標"
+    IDS_COLOR_SELECTION         "選取範圍"
+
+    IDS_SETTINGS_WINDOW         "終端機設定"
+    IDS_SET_SECTION_PROFILES    "設定檔"
+    IDS_SET_SECTION_COLORS      "色彩"
+    IDS_SET_SECTION_WINDOW      "視窗"
+    IDS_SET_SECTION_KEYS        "按鍵"
+    IDS_SET_ADD                 "新增"
+    IDS_SET_NAME                "名稱"
+    IDS_SET_COMMAND             "命令列"
+    IDS_SET_DIRECTORY           "起始目錄"
+    IDS_SET_TAB_TITLE           "索引標籤標題"
+    IDS_SET_FONT                "字型與大小"
+    IDS_SET_BOLD                "粗體"
+    IDS_SET_CURSOR              "游標"
+    IDS_SET_BLINK               "閃爍"
+    IDS_SET_HISTORY             "歷程記錄行數"
+    IDS_SET_PADDING             "內距"
+    IDS_SET_ON_EXIT             "當處理程序結束時"
+    IDS_SET_KEEP_TITLE          "保留此處指定的索引標籤標題"
+    IDS_SET_BELL_SOUND          "響鈴時播放音效"
+    IDS_SET_HIDDEN              "從新增索引標籤功能表中隱藏"
+    IDS_SET_SCHEME_NAME         "色彩配置名稱"
+    IDS_SET_SCHEME_COLORS       "文字與游標"
+    IDS_SET_PALETTE             "調色盤"
+    IDS_SET_DEFAULT_PROFILE     "預設設定檔"
+    IDS_SET_THEME               "佈景主題"
+    IDS_SET_WINDOW_SIZE         "新視窗大小"
+    IDS_SET_COLUMNS             "欄"
+    IDS_SET_ROWS                "列"
+    IDS_SET_WORD_DELIMITERS     "單字分隔符號"
+    IDS_SET_COPY_ON_SELECT      "選取文字後立即複製"
+    IDS_SET_CONFIRM_CLOSE       "關閉包含多個索引標籤的視窗前先詢問"
+    IDS_SET_BELL_MARK           "標記發出響鈴的背景索引標籤"
+    IDS_SET_DUPLICATE           "複製"
+    IDS_SET_DELETE              "刪除"
+    IDS_SET_BROWSE              "瀏覽..."
+    IDS_SET_ASSIGN              "指派"
+    IDS_SET_REMOVE              "移除"
+    IDS_SET_RESET               "全部重設"
+    IDS_SET_SAVE                "儲存"
+    IDS_SET_CANCEL              "取消"
+    IDS_SET_OPEN_JSON           "編輯 settings.json"
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 250, 104
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "關於終端機"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    ICON            "", IDC_ABOUT_ICON, 12, 12, 32, 32
+    LTEXT           "", IDC_ABOUT_NAME, 54, 12, 186, 10
+    LTEXT           "", IDC_ABOUT_VERSION, 54, 25, 186, 10
+    LTEXT           "", IDC_ABOUT_COPYRIGHT, 54, 38, 186, 10
+    LTEXT           "", IDC_ABOUT_DESCRIPTION, 54, 54, 186, 22
+    DEFPUSHBUTTON   "確定", IDOK, 190, 82, 50, 14
+END
+
+IDD_RENAME DIALOGEX 0, 0, 220, 58
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "重新命名索引標籤"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    EDITTEXT        IDC_RENAME_EDIT, 7, 9, 206, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "確定", IDOK, 108, 36, 50, 14
+    PUSHBUTTON      "取消", IDCANCEL, 163, 36, 50, 14
+END

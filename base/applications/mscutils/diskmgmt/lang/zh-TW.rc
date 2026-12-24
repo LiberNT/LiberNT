@@ -1,0 +1,177 @@
+/*
+ * PROJECT:     LiberNT Disk Management
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+IDD_NEWVOLUME DIALOGEX 0, 0, 360, 200
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "新增磁碟區"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_SZ_TITLE, 12, 10, 336, 12
+    LTEXT "選擇新磁碟區要使用的可用空間大小。", -1, 12, 24, 336, 10
+    CONTROL "", IDC_SZ_SLIDER, TRACKBAR_CLASSA, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 8, 42, 344, 20
+    LTEXT "", IDC_SZ_SUMMARY, 12, 74, 336, 10
+    LTEXT "大小（MB）(&S)：", -1, 12, 94, 74, 10
+    EDITTEXT IDC_SZ_SIZE, 90, 92, 80, 14, ES_NUMBER
+    CONTROL "", IDC_SZ_SPIN, UPDOWN_CLASSA, UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 0, 0, 0, 0
+    LTEXT "", IDC_SZ_RANGE, 178, 94, 170, 10
+    LTEXT "名稱(&N)：", -1, 12, 114, 74, 10
+    EDITTEXT IDC_SZ_NAME, 90, 112, 150, 14, ES_AUTOHSCROLL
+    LTEXT "格式(&F)：", -1, 12, 134, 74, 10
+    COMBOBOX IDC_SZ_FS, 90, 132, 100, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "磁碟機代號(&D)：", -1, 12, 154, 74, 10
+    COMBOBOX IDC_SZ_LETTER, 90, 152, 100, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "新增", IDOK, 232, 178, 58, 14
+    PUSHBUTTON "取消", IDCANCEL, 294, 178, 58, 14
+END
+
+IDD_RESIZE DIALOGEX 0, 0, 360, 136
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "調整磁碟區大小"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_SZ_TITLE, 12, 10, 336, 12
+    LTEXT "壓縮磁碟區，或將其延伸至後方的可用空間。", -1, 12, 24, 336, 10
+    CONTROL "", IDC_SZ_SLIDER, TRACKBAR_CLASSA, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 8, 42, 344, 20
+    LTEXT "", IDC_SZ_SUMMARY, 12, 74, 336, 10
+    LTEXT "大小（MB）(&S)：", -1, 12, 94, 74, 10
+    EDITTEXT IDC_SZ_SIZE, 90, 92, 80, 14, ES_NUMBER
+    CONTROL "", IDC_SZ_SPIN, UPDOWN_CLASSA, UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 0, 0, 0, 0
+    LTEXT "", IDC_SZ_RANGE, 178, 94, 170, 10
+    DEFPUSHBUTTON "調整大小", IDOK, 232, 114, 58, 14
+    PUSHBUTTON "取消", IDCANCEL, 294, 114, 58, 14
+END
+
+IDD_ERASE DIALOGEX 0, 0, 300, 150
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "清除"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_ER_TITLE, 12, 10, 276, 12
+    LTEXT "清除將會刪除儲存在其中的所有資料，且無法復原。請輸入名稱並選擇格式。", -1, 12, 26, 276, 18
+    LTEXT "名稱(&N)：", -1, 12, 54, 64, 10
+    EDITTEXT IDC_ER_NAME, 80, 52, 150, 14, ES_AUTOHSCROLL
+    LTEXT "格式(&F)：", -1, 12, 74, 64, 10
+    COMBOBOX IDC_ER_FS, 80, 72, 100, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "配置(&S)：", IDC_ER_SCHEME_LABEL, 12, 94, 64, 10
+    COMBOBOX IDC_ER_SCHEME, 80, 92, 150, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "快速清除(&Q)", IDC_ER_QUICK, 80, 94, 150, 10
+    DEFPUSHBUTTON "清除", IDOK, 174, 126, 58, 14
+    PUSHBUTTON "取消", IDCANCEL, 236, 126, 58, 14
+END
+
+IDD_WORK DIALOGEX 0, 0, 260, 64
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION
+CAPTION ""
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_WORK_TEXT, 12, 10, 236, 10
+    LTEXT "", IDC_WORK_STATUS, 12, 24, 236, 10
+    CONTROL "", IDC_WORK_PROGRESS, PROGRESS_CLASSA, PBS_MARQUEE, 12, 40, 236, 10
+END
+
+IDD_CHECK DIALOGEX 0, 0, 320, 224
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION ""
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_WORK_TEXT, 12, 10, 296, 10
+    LTEXT "", IDC_WORK_STATUS, 12, 24, 296, 10
+    CONTROL "", IDC_WORK_PROGRESS, PROGRESS_CLASSA, PBS_MARQUEE, 12, 38, 296, 10
+    EDITTEXT IDC_WORK_OUTPUT, 12, 54, 296, 140, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL
+    PUSHBUTTON "取消", IDCANCEL, 250, 202, 58, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_APPTITLE "磁碟管理"
+    IDS_CAT_INTERNAL "內部"
+    IDS_CAT_EXTERNAL "外部"
+    IDS_CAT_IMAGE "磁碟映像"
+    IDS_DISK_N "磁碟 %lu"
+    IDS_UNKNOWN "不明"
+    IDS_UNTITLED "未命名"
+    IDS_NONE "無"
+    IDS_RAW "RAW"
+    IDS_KIND_DATA "基本資料磁碟分割"
+    IDS_KIND_PRIMARY "主要磁碟分割"
+    IDS_KIND_ESP "EFI 系統磁碟分割"
+    IDS_KIND_MSR "Microsoft 保留"
+    IDS_KIND_RECOVERY "復原磁碟分割"
+    IDS_KIND_OTHER "磁碟分割"
+    IDS_KIND_FREE "未配置"
+    IDS_SCHEME_GPT "GUID 磁碟分割表格"
+    IDS_SCHEME_MBR "主開機記錄"
+    IDS_SCHEME_RAW "尚未初始化"
+    IDS_SYSTEM_VOLUME "LiberNT 系統磁碟區"
+    IDS_BOOT_PARTITION "由開機管理程式使用"
+    IDS_CAPTION_PARTITIONS "%lu 個磁碟分割"
+    IDS_LOCATION "磁碟 %lu，磁碟分割 %lu"
+    IDS_USAGE "已使用 %s • 可用 %s"
+    IDS_COL_NAME "名稱"
+    IDS_COL_TYPE "類型"
+    IDS_COL_FS "檔案系統"
+    IDS_COL_CAPACITY "容量"
+    IDS_COL_FREE "可用"
+    IDS_INFO_UNALLOCATED "未配置："
+    IDS_INFO_SECTOR "磁區大小："
+    IDS_INFO_DEVICE "裝置："
+    IDS_INFO_DISKID "磁碟識別碼："
+    IDS_INFO_SERIAL "序號："
+    IDS_INFO_MOUNT "掛接點："
+    IDS_INFO_OFFSET "偏移量："
+    IDS_INFO_VOLSERIAL "磁碟區序號："
+    IDS_TB_NEW "新增(&N)"
+    IDS_TB_DELETE "刪除(&D)"
+    IDS_TB_CHECK "檢查(&K)"
+    IDS_TB_RESIZE "調整大小(&R)"
+    IDS_TB_ERASE "清除(&E)"
+    IDS_TB_MOUNT "掛接(&M)"
+    IDS_TB_UNMOUNT "卸載(&M)"
+    IDS_TB_INFO "資訊(&I)"
+    IDS_TB_REFRESH "重新整理(&F)"
+    IDS_NEW_VOLUME "新磁碟區"
+    IDS_NEW_TITLE "將磁碟區新增至 %s"
+    IDS_RESIZE_TITLE "調整 %s 的大小"
+    IDS_SIZE_RANGE "介於 %s 與 %s 之間"
+    IDS_RESIZE_GROW "%s（增加 %s）"
+    IDS_RESIZE_SHRINK "%s（釋放 %s）"
+    IDS_LETTER_AUTO "自動"
+    IDS_LETTER_NONE "無"
+    IDS_DELETE_MAIN "要刪除 %s 嗎？"
+    IDS_DELETE_CONTENT "此磁碟分割將從磁碟中移除，其中儲存的所有資料都將遺失。"
+    IDS_ERASE_TITLE "清除 %s"
+    IDS_ERASE_MAIN "要清除 %s 嗎？"
+    IDS_ERASE_CONTENT "此磁碟區中儲存的所有資料都將遺失。"
+    IDS_ERASE_DISK_CONTENT "此磁碟上的所有磁碟分割都將被移除，其中儲存的所有資料都將遺失。"
+    IDS_WORK_CREATE "正在建立磁碟區"
+    IDS_WORK_ERASE "正在清除"
+    IDS_WORK_CHECK "正在檢查磁碟區"
+    IDS_WORK_SHRINK "正在壓縮磁碟區"
+    IDS_WORK_EXTEND "正在延伸磁碟區"
+    IDS_STATUS_PARTITION "正在寫入磁碟分割表..."
+    IDS_STATUS_WAITING "正在等待磁碟區出現..."
+    IDS_STATUS_FORMATTING "正在格式化..."
+    IDS_STATUS_ERASING "正在清除磁碟..."
+    IDS_STATUS_SHRINKING "正在移動資料並壓縮..."
+    IDS_STATUS_EXTENDING "正在延伸..."
+    IDS_STATUS_DONE "完成。"
+    IDS_STATUS_FAILED "作業失敗。"
+    IDS_ERR_PARTITION "無法更新磁碟分割表。"
+    IDS_ERR_NOVOLUME "新的磁碟區並未出現。"
+    IDS_ERR_FORMAT "無法格式化該磁碟區。"
+    IDS_ERR_LETTER "無法變更磁碟機代號。"
+    IDS_ERR_CHECK "檢查發現該磁碟區存在問題。"
+    IDS_ERR_RESIZE "無法調整該磁碟區的大小。"
+    IDS_ERR_NOROOM "無法調整此磁碟區的大小：沒有可釋放的空間，其後方也沒有可用空間。"
+    IDS_ERR_INUSE "該磁碟區正在使用中。請關閉正在使用它的程式，然後再試一次。"
+    IDS_ERR_BUSY "已取消的檢查仍在停止中。請稍後再試。"
+    IDS_ERR_READONLY "此磁碟區為唯讀，無法調整大小。如果它包含已休眠或透過快速啟動關機的 Windows 安裝，請啟動 Windows 並將其完全關機，然後再試一次。"
+    IDS_CLOSE "關閉"
+END

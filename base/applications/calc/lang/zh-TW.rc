@@ -1,0 +1,25 @@
+/*
+ * PROJECT:     LiberNT Calculator
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "小算盤"
+    IDS_DIVIDE_BY_ZERO "無法除以零"
+    IDS_INVALID_INPUT "無效的輸入"
+    IDS_OVERFLOW "溢位"
+    IDS_UNDEFINED "結果未定義"
+    IDS_STANDARD "標準型"
+    IDS_SCIENTIFIC "工程型"
+    IDS_PROGRAMMER "程式設計人員"
+    IDS_ABOUT "關於"
+    IDS_COPY "複製"
+    IDS_PASTE "貼上"
+    IDS_NO_HISTORY "目前沒有歷程記錄"
+END

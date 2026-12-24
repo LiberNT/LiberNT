@@ -32,7 +32,7 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL "", IDC_DISKLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 290, 106
     LTEXT "", IDC_DISKINFO, 0, 110, 200, 9, SS_NOPREFIX | SS_ENDELLIPSIS
-    AUTOCHECKBOX "Show external disks", IDC_DISKSHOWEXT, 205, 109, 85, 10
+    AUTOCHECKBOX "顯示外部磁碟", IDC_DISKSHOWEXT, 205, 109, 85, 10
     PUSHBUTTON "新增(&W)", IDC_DISKNEW, 0, 123, 35, 14
     PUSHBUTTON "刪除(&D)", IDC_DISKDELETE, 37, 123, 35, 14
     PUSHBUTTON "格式化(&F)", IDC_DISKFORMAT, 74, 123, 42, 14
@@ -265,7 +265,7 @@ BEGIN
     IDS_FORMAT_FAILED "安裝程式無法將 %s 格式化為 %s。\n%s"
     IDS_CHECK_FAILED "安裝程式在 %s 上發現無法修復的錯誤 (狀態碼 0x%08lx)。安裝將繼續進行。"
     IDS_SETUPLIB_MISSING "安裝程式無法載入 %s。請從包含 system32 資料夾與 txtsetup.sif 的資料夾執行 libernt.exe。"
-    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
+    IDS_SETUP_ON_LIBERNT "LiberNT 正在此電腦上執行。若要安裝 LiberNT，請從 LiberNT 映像啟動電腦。若要升級此安裝，請使用 LiberNT 更新。"
 END
 
 STRINGTABLE
@@ -277,16 +277,16 @@ BEGIN
     IDS_APPS_COL_NAME "元件"
     IDS_APPS_COL_SOURCE "下載來源"
     IDS_APPS_INSTALLED "%s (已安裝)"
-    IDS_PKGQ_QUEUED "Waiting"
-    IDS_PKGQ_DOWNLOADING "Downloading"
-    IDS_PKGQ_PERCENT "Downloading %lu%%"
-    IDS_PKGQ_DOWNLOADED "Waiting to install"
-    IDS_PKGQ_INSTALLING "Installing..."
-    IDS_PKGQ_INSTALLED "Installed"
-    IDS_PKGQ_FAILED "Could not install"
-    IDS_PKGQ_CANCELLED "Skipped"
-    IDS_PKGQ_SUMMARY "%lu of %lu installed"
-    IDS_PKGQ_ACTIVE "%lu in progress"
+    IDS_PKGQ_QUEUED "等待中"
+    IDS_PKGQ_DOWNLOADING "正在下載"
+    IDS_PKGQ_PERCENT "正在下載 %lu%%"
+    IDS_PKGQ_DOWNLOADED "等待安裝"
+    IDS_PKGQ_INSTALLING "正在安裝..."
+    IDS_PKGQ_INSTALLED "已安裝"
+    IDS_PKGQ_FAILED "無法安裝"
+    IDS_PKGQ_CANCELLED "已略過"
+    IDS_PKGQ_SUMMARY "已安裝 %lu / %lu"
+    IDS_PKGQ_ACTIVE "%lu 項進行中"
     IDS_OOBE_FINISHTITLE "正在準備 LiberNT"
     IDS_OOBE_FINISHSUBTITLE "這可能需要幾分鐘的時間，請保持電腦開機。"
     IDS_OOBE_APPLY_REGION "正在套用您的語言與鍵盤..."

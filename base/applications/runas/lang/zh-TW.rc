@@ -1,0 +1,37 @@
+/*
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE01 "RUNAS USAGE\n\n"
+    IDS_USAGE02 "RUNAS [ [/noprofile | /profile] [/env] [/savecred | /netonly] ]\n"
+    IDS_USAGE03 "      /user:<UserName> program\n\n"
+    IDS_USAGE04 "RUNAS [ [/noprofile | /profile] [/env] [/savecred | /netonly] ]\n"
+    IDS_USAGE05 "      /smartcard [/user:<UserName>] program\n\n"
+    IDS_USAGE06 "   /noprofile      指定不應載入使用者的設定檔。\n"
+    IDS_USAGE07 "                   這會使應用程式載入得更快，但\n"
+    IDS_USAGE08 "                   可能會導致某些應用程式無法正常運作。\n"
+    IDS_USAGE09 "   /profile        指定應載入使用者的設定檔。\n"
+    IDS_USAGE10 "                   這是預設值。\n"
+    IDS_USAGE11 "   /env            使用目前的環境，而不是使用者的環境。\n"
+    IDS_USAGE12 "   /netonly        如果指定的認證僅用於遠端存取，\n"
+    IDS_USAGE13 "                   請使用此選項。\n"
+    IDS_USAGE14 "   /savecred       尚未實作。\n"
+    IDS_USAGE15 "   /smartcard      尚未實作。\n"
+    IDS_USAGE16 "   /user           <UserName> 的格式應為 USER@DOMAIN 或 DOMAIN\\USER\n"
+    IDS_USAGE17 "   program         EXE 的命令列。請參閱以下範例\n\n"
+    IDS_USAGE18 "範例：\n"
+    IDS_USAGE19 "> runas /noprofile /user:mymachine\\administrator cmd\n\n"
+    IDS_USAGE20 "注意： /profile 與 /netonly 不相容。\n"
+
+    IDS_START     "正在嘗試啟動 %s，使用者為 ""%s\\%s""...\n"
+    IDS_RUN_ERROR "RUNAS 錯誤: 無法執行 %s\n"
+    IDS_INTERNAL_ERROR "RUNAS 錯誤: 內部錯誤 %ld\n"
+
+    IDS_PASSWORD  "輸入 ""%s\\%s"" 的密碼: "
+END

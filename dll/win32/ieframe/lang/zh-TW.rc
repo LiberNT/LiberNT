@@ -50,7 +50,7 @@ IDR_BROWSE_MAIN_MENU MENU
 STRINGTABLE
 {
     IDS_INTERNET "Internet Browser"
-    IDS_INTERNET_DESCRIPTION "Opens a Web browser and displays information on the Internet."
+    IDS_INTERNET_DESCRIPTION "開啟 Web 瀏覽器並顯示網際網路上的資訊。"
 
     IDS_TB_BACK             "上一頁"
     IDS_TB_FORWARD          "下一頁"
@@ -92,20 +92,20 @@ FONT 9, "新細明體"
 #ifdef __LIBERNT__
 STRINGTABLE
 {
-    IDS_INTSHCUT_OPEN           "&Open"
-    IDS_INTSHCUT_NEWNAME        "New Internet Shortcut"
-    IDS_INTSHCUT_RUN_NORMAL     "Normal window"
-    IDS_INTSHCUT_RUN_MINIMIZED  "Minimized"
-    IDS_INTSHCUT_RUN_MAXIMIZED  "Maximized"
-    IDS_INTSHCUT_OPEN_HELP      "Opens this page."
-    IDS_COMMBAND_REFRESH        "&Refresh"
-    IDS_COMMBAND_OPENWINDOW     "&Open in window"
-    IDS_INTERNET_FOLDER         "The Internet"
+    IDS_INTSHCUT_OPEN           "開啟(&O)"
+    IDS_INTSHCUT_NEWNAME        "新增網際網路捷徑"
+    IDS_INTSHCUT_RUN_NORMAL     "一般視窗"
+    IDS_INTSHCUT_RUN_MINIMIZED  "最小化"
+    IDS_INTSHCUT_RUN_MAXIMIZED  "最大化"
+    IDS_INTSHCUT_OPEN_HELP      "開啟此頁面。"
+    IDS_COMMBAND_REFRESH        "重新整理(&R)"
+    IDS_COMMBAND_OPENWINDOW     "在視窗中開啟(&O)"
+    IDS_INTERNET_FOLDER         "網際網路"
 }
 
 IDD_INTSHCUT_PROP DIALOGEX 0, 0, 252, 218
 STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
-CAPTION "Web Document"
+CAPTION "Web 文件"
 FONT 8, "MS Shell Dlg"
 {
     ICON "", IDC_INTSHCUT_ICON, 8, 8, 21, 20
@@ -113,11 +113,11 @@ FONT 8, "MS Shell Dlg"
     CONTROL "", -1, "Static", SS_ETCHEDHORZ, 8, 35, 236, 1
     LTEXT "&URL:", -1, 8, 46, 60, 10
     EDITTEXT IDC_INTSHCUT_URL, 72, 44, 172, 12, ES_AUTOHSCROLL
-    LTEXT "Shortcut &key:", -1, 8, 64, 60, 10
+    LTEXT "快速鍵(&K)：", -1, 8, 64, 60, 10
     CONTROL "", IDC_INTSHCUT_HOTKEY, "msctls_hotkey32", WS_BORDER | WS_TABSTOP, 72, 62, 172, 12
-    LTEXT "&Run:", -1, 8, 82, 60, 10
+    LTEXT "執行(&R)：", -1, 8, 82, 60, 10
     COMBOBOX IDC_INTSHCUT_SHOWCMD, 72, 80, 172, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     CONTROL "", -1, "Static", SS_ETCHEDHORZ, 8, 102, 236, 1
-    PUSHBUTTON "&Change Icon...", IDC_INTSHCUT_CHANGEICON, 72, 110, 70, 14
+    PUSHBUTTON "變更圖示(&C)...", IDC_INTSHCUT_CHANGEICON, 72, 110, 70, 14
 }
 #endif

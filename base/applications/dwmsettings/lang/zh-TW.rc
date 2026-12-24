@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Ahmed ARIF <arif193@gmail.com>
+ * SPDX-FileCopyrightText: 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+IDD_SETTINGS DIALOGEX 0, 0, 282, 284
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "DWM 設定"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    LTEXT "自訂桌面視窗效果。每項變更都會立即儲存。", -1, 12, 12, 258, 26
+    GROUPBOX "GPU 視窗效果", IDC_EFFECTS_GROUP, 12, 42, 258, 110
+    AUTOCHECKBOX "視窗動畫(&W)", IDC_ANIMATIONS, 24, 58, 230, 12
+    AUTOCHECKBOX "視窗陰影(&S)", IDC_SHADOWS, 24, 76, 230, 12
+    AUTOCHECKBOX "啟用玻璃外觀(&G)", IDC_ACRYLIC, 24, 94, 230, 12
+    AUTOCHECKBOX "模糊視窗標題(&T)", IDC_BLUR, 36, 112, 218, 12
+    AUTOCHECKBOX "模糊視窗內容(&N)", IDC_CONTENT_BLUR, 36, 130, 218, 12
+    GROUPBOX "色彩配置", IDC_SCHEME_GROUP, 12, 158, 258, 60
+    AUTORADIOBUTTON "淺色(&L)", IDC_SCHEME_LIGHT, 24, 176, 100, 12, WS_GROUP
+    AUTORADIOBUTTON "深色(&D)", IDC_SCHEME_DARK, 140, 176, 100, 12
+    LTEXT "請先選取 Windows 8 視覺樣式，才能使用玻璃外觀與色彩配置。", IDC_THEME_NOTE, 24, 194, 238, 18
+    LTEXT "", IDC_STATUS, 12, 228, 258, 28
+    DEFPUSHBUTTON "關閉", IDCANCEL, 210, 262, 60, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ACTIVE "GPU 合成處於作用中狀態。變更無需重新啟動 DWM 即可生效。"
+    IDS_APPLIED "已儲存。DWM 已為下一個 GPU 畫格重新載入效果。無需重新啟動。"
+    IDS_INACTIVE "已儲存。DWM 已為下一個軟體畫格重新載入效果。無需重新啟動。"
+    IDS_UNAVAILABLE "已儲存。DWM 未確認此變更。如果效果未更新，請重新啟動 DWM。"
+    IDS_RELOAD_FAILED "已儲存，但 DWM 無法讀取所有喜好設定。部分效果可能仍使用先前的設定。"
+    IDS_READ_FAILED "無法讀取已儲存的設定。錯誤 %lu。"
+    IDS_WRITE_FAILED "無法儲存變更。錯誤 %lu。"
+    IDS_MISMATCH "已儲存，但使用中的 DWM 設定不同。請再次選取該選項以重試。"
+    IDS_DISCONNECTED "DWM 未連線到此面板。變更將會儲存；若未生效，請重新啟動 DWM。"
+    IDS_GPU_UNAVAILABLE "軟體合成處於作用中狀態。變更無需重新啟動 DWM 即可生效。"
+END

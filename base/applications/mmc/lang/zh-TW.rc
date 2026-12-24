@@ -1,0 +1,266 @@
+/*
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+IDM_CONSOLE_SMALL MENU
+BEGIN
+    POPUP "檔案(&F)"
+    BEGIN
+        MENUITEM "新增(&N)\tCtrl+N", IDM_FILE_NEW
+        MENUITEM "開啟(&O)...\tCtrl+O", IDM_FILE_OPEN
+        MENUITEM SEPARATOR
+        MENUITEM "結束(&X)\tAlt+F4", IDM_FILE_EXIT
+    END
+    POPUP "說明(&H)"
+    BEGIN
+        MENUITEM "關於 LiberNT 管理主控台(&A)", IDM_HELP_ABOUT_MMC
+    END
+END
+
+IDM_CONSOLE_LARGE MENU
+BEGIN
+    POPUP "檔案(&F)"
+    BEGIN
+        MENUITEM "新增(&N)\tCtrl+N", IDM_FILE_NEW
+        MENUITEM "開啟(&O)...\tCtrl+O", IDM_FILE_OPEN
+        MENUITEM "儲存(&S)\tCtrl+S", IDM_FILE_SAVE
+        MENUITEM "另存新檔(&A)...", IDM_FILE_SAVEAS
+        MENUITEM SEPARATOR
+        MENUITEM "新增/移除嵌入式管理單元...\tCtrl+M", IDM_FILE_ADD
+        MENUITEM "選項...", IDM_FILE_OPTIONS
+        MENUITEM SEPARATOR
+        MENUITEM "結束(&X)\tAlt+F4", IDM_FILE_EXIT
+    END
+    POPUP "執行(&A)"
+    BEGIN
+        MENUITEM "從這裡開啟新視窗(&W)", IDM_ACTION_NEW
+        MENUITEM SEPARATOR
+        MENUITEM "重新命名(&M)", IDM_ACTION_RENAME
+        MENUITEM "匯出清單(&L)", IDM_ACTION_EXPORT_LIST
+    END
+    POPUP "檢視(&V)"
+    BEGIN
+        MENUITEM "新增/移除欄", IDM_VIEW_COLUMNS
+        MENUITEM SEPARATOR
+        MENUITEM "大圖示", IDM_VIEW_LARGE_ICONS
+        MENUITEM "小圖示", IDM_VIEW_SMALL_ICONS
+        MENUITEM "清單", IDM_VIEW_LIST
+        MENUITEM "詳細資料", IDM_VIEW_DETAILS
+        MENUITEM SEPARATOR
+        MENUITEM "自訂...", IDM_VIEW_CUSTOMIZE
+    END
+    POPUP "我的最愛(&O)"
+    BEGIN
+        MENUITEM "加到我的最愛(&A)...", IDM_FAVORITES_ADD
+        MENUITEM "組織我的最愛(&O)...", IDM_FAVORITES_ORGANIZE
+    END
+    POPUP "&Windows"
+    BEGIN
+        MENUITEM "開新視窗(&N)\tCtrl+W", IDM_WINDOWS_NEW
+        MENUITEM SEPARATOR
+        MENUITEM "重疊顯示(&C)", IDM_WINDOWS_CASCADE
+        MENUITEM "水平並排(&T)", IDM_WINDOWS_TILE
+        MENUITEM "排列圖示(&I)", IDM_WINDOWS_ARRANGE
+    END
+    POPUP "說明(&H)"
+    BEGIN
+        MENUITEM "說明主題(&H)", IDM_HELP_TOPICS
+        MENUITEM SEPARATOR
+        MENUITEM "關於 LiberNT 管理主控台(&A)", IDM_HELP_ABOUT_MMC
+    END
+END
+
+IDM_TREEVIEW_CONTEXT MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "從這裡開啟新視窗(&W)", IDM_ACTION_NEW
+        MENUITEM SEPARATOR
+        MENUITEM "重新命名(&M)", IDM_ACTION_RENAME
+    END
+
+    POPUP ""
+    BEGIN
+        POPUP "檢視"
+        BEGIN
+            MENUITEM "新增/移除欄", IDM_VIEW_COLUMNS
+            MENUITEM SEPARATOR
+            MENUITEM "大圖示", IDM_VIEW_LARGE_ICONS
+            MENUITEM "小圖示", IDM_VIEW_SMALL_ICONS
+            MENUITEM "清單", IDM_VIEW_LIST
+            MENUITEM "詳細資料", IDM_VIEW_DETAILS
+            MENUITEM SEPARATOR
+            MENUITEM "自訂...", IDM_VIEW_CUSTOMIZE
+        END
+        MENUITEM "從這裡開啟新視窗(&W)", IDM_ACTION_NEW
+        MENUITEM SEPARATOR
+        MENUITEM "重新命名(&M)", IDM_ACTION_RENAME
+    END
+END
+
+IDD_DIALOG_ADD DIALOGEX 0, 0, 471, 274
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_VISIBLE | WS_CAPTION
+CAPTION "新增或移除嵌入式管理單元"
+FONT 9, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "您可以從電腦上可用的嵌入式管理單元中，為此主控台選取嵌入式管理單元，並設定所選的嵌入式管理單元集。對於可延伸的嵌入式管理單元，您可以設定要啟用哪些延伸模組。", IDC_STATIC, 8, 7, 457, 23
+    LTEXT           "可用的嵌入式管理單元：", IDC_STATIC, 7, 30, 163, 8
+    CONTROL         "", IDC_ADD_LIST_AVAILABLE, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_EX_FULLROWSELECT | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | LVS_SHAREIMAGELISTS | LVS_ALIGNLEFT | WS_BORDER | WS_TABSTOP, 7, 40, 163, 157
+    PUSHBUTTON      "新增(&A) >", IDC_ADD_BUTTON_ADD, 175, 40, 72, 14
+    PUSHBUTTON      "< 移除(&R)", IDC_ADD_BUTTON_REMOVE, 175, 58, 72, 14
+    LTEXT           "父嵌入式管理單元：", IDC_ADD_TEXT_PARENT, 256, 30, 127, 8, WS_CHILD | NOT WS_VISIBLE
+    CONTROL         "", IDC_ADD_LIST_PARENT, "ComboBoxEx32", CBS_DROPDOWNLIST | WS_CHILD | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP, 256, 40, 127, 81
+    LTEXT           "選取的嵌入式管理單元：", IDC_ADD_TEXT_SELECTED, 256, 30, 127, 8
+    CONTROL         "", IDC_ADD_LIST_SELECTED, "SysTreeView32", TVS_HASBUTTONS | TVS_HASLINES | TVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 256, 40, 127, 157
+    PUSHBUTTON      "上移(&U)", IDC_ADD_BUTTON_UP, 392, 40, 72, 14
+    PUSHBUTTON      "下移(&D)", IDC_ADD_BUTTON_DOWN, 392, 58, 72, 14
+
+    PUSHBUTTON      "進階...", IDC_ADD_ADVANCED, 392, 183, 72, 14
+
+    LTEXT           "描述：", IDC_STATIC, 7, 204, 162, 8
+    EDITTEXT        IDC_ADD_DESCRIPTION, 7, 214, 457, 33, ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_BORDER
+    DEFPUSHBUTTON   "確定", IDOK, 357, 254, 50, 14
+    PUSHBUTTON      "取消", IDCANCEL, 414, 254, 50, 14
+END
+
+IDD_CUSTOMIZE DIALOGEX 0, 0, 214, 223
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_VISIBLE | WS_CAPTION
+CAPTION "自訂檢視"
+FONT 9, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT "選取或清除核取方塊，以顯示或隱藏主控台視窗中的項目。", IDC_STATIC, 7, 7, 194, 22
+    GROUPBOX "MMC", IDC_STATIC, 7, 31, 200, 111
+    AUTOCHECKBOX "主控台樹狀目錄(&C)", IDC_CUSTOMIZE_SCOPEPANE, 13, 42, 160, 10
+    AUTOCHECKBOX "標準功能表（「動作」和「檢視」）(&E)", IDC_CUSTOMIZE_MENUS, 13, 56, 160, 10
+    AUTOCHECKBOX "標準工具列(&B)", IDC_CUSTOMIZE_TOOLBAR, 13, 70, 160, 10
+    AUTOCHECKBOX "狀態列(&S)", IDC_CUSTOMIZE_STATUSBAR, 13, 84, 160, 10
+    AUTOCHECKBOX "描述列(&D)", IDC_CUSTOMIZE_DESCRIPTIONBAR, 13, 98, 160, 10
+    AUTOCHECKBOX "工作區瀏覽索引標籤(&N)", IDC_CUSTOMIZE_TABS, 13, 112, 160, 10
+    AUTOCHECKBOX "動作窗格(&A)", IDC_CUSTOMIZE_ACTIONSPANE, 13, 126, 160, 10
+    GROUPBOX "嵌入式管理單元", IDC_STATIC, 7, 150, 200, 42
+    AUTOCHECKBOX "功能表(&M)", IDC_CUSTOMIZE_SNAPIN_MENUS, 13, 162, 160, 10
+    AUTOCHECKBOX "工具列(&T)", IDC_CUSTOMIZE_SNAPIN_TOOLBARS, 13, 176, 160, 10
+    DEFPUSHBUTTON "確定", IDOK, 157, 200, 50, 14
+END
+
+IDD_CONSOLEOPTIONS DIALOGEX 0, 0, 252, 218
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_VISIBLE | WS_CAPTION
+CAPTION "主控台"
+FONT 9, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    ICON "", IDC_CONSOLEICON, 7, 7, 20, 20
+    EDITTEXT IDC_CONSOLENAME, 37, 11, 134, 12, NOT WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL
+    PUSHBUTTON "變更圖示(&H)...", IDC_CONSOLESYMBOL, 177, 10, 68, 14
+
+    LTEXT "這些選項將在您下次開啟 MMC 時生效。", IDC_STATIC, 7, 44, 238, 19
+    LTEXT "主控台模式(&C)：", IDC_STATIC, 7, 70, 56, 8
+    COMBOBOX IDC_CONSOLEMODE, 67, 68, 178, 130, CBS_DROPDOWNLIST | WS_GROUP
+    GROUPBOX "描述", IDC_STATIC, 7, 87, 238, 60
+    LTEXT "", IDC_CONSOLEDESCRIPTION, 14, 100, 224, 43
+
+    AUTOCHECKBOX "不要儲存對此主控台的變更(&S)", IDC_CONSOLENOSAVE, 13, 160, 160, 10
+    AUTOCHECKBOX "允許使用者自訂檢視(&V)", IDC_CONSOLECUSTOM, 13, 172, 160, 10
+
+    DEFPUSHBUTTON   "確定",IDOK,140,197,50,14,WS_TABSTOP
+    PUSHBUTTON      "取消",IDCANCEL,194,197,50,14,WS_TABSTOP
+END
+
+IDD_ABOUT_SNAPIN DIALOGEX 0, 0, 206, 127
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "資訊"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_ABOUT_ICON, 9, 9, 20, 20
+    EDITTEXT IDC_ABOUT_INFO, 53, 9, 136, 31, NOT WS_BORDER | ES_LEFT | ES_MULTILINE | ES_READONLY | ES_WANTRETURN | WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    EDITTEXT IDC_ABOUT_DESCRIPTION, 9, 52, 188, 51, NOT WS_BORDER | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | ES_WANTRETURN | WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "確定", IDOK, 149, 106, 50, 14
+END
+
+IDD_ADVANCED DIALOGEX 0, 0, 300, 73
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "進階"
+FONT 9, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT "根據預設，嵌入式管理單元會新增至主控台根目錄。勾選此核取方塊後，您可以選取父嵌入式管理單元。", IDC_STATIC, 7, 7, 277, 27
+    AUTOCHECKBOX "啟用變更父嵌入式管理單元", IDC_ADVANCED_CHECK, 7, 37, 278, 10
+    DEFPUSHBUTTON "確定", IDOK, 189, 53, 50, 14
+    PUSHBUTTON "取消", IDCANCEL, 243, 53, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_APPTITLE "LiberNT 管理主控台"
+    IDS_CONSOLETITLE "主控台%1!u!"
+    IDS_MODULE "模組"
+    IDS_VENDOR "廠商"
+    IDS_ABOUTTITLE "關於"
+
+    IDS_CONSOLEROOT "主控台根目錄"
+    IDS_OPEN_FAILED "無法開啟主控台檔案 %s。該檔案可能不存在、可能不是主控台檔案，或者可能需要較新版本的主控台。"
+
+    IDS_AUTHORMODE "作者模式"
+    IDS_USERMODE_FULL "使用者模式 - 完全存取"
+    IDS_USERMODE_MULTIPLE "使用者模式 - 有限存取，多視窗"
+    IDS_USERMODE_SINGLE "使用者模式 - 有限存取，單一視窗"
+
+    IDS_AUTHORMODE_DESC "授與使用者所有 MMC 功能的完全存取權，包括新增或移除嵌入式管理單元、建立新視窗、建立工作區檢視，以及檢視樹狀目錄的所有部分。"
+    IDS_USERMODE_FULL_DESC "防止使用者新增或移除嵌入式管理單元，或變更嵌入式管理單元主控台內容。使用者對樹狀目錄具有完全存取權。"
+    IDS_USERMODE_MULTIPLE_DESC "防止使用者存取嵌入式管理單元主控台視窗中不可見的樹狀目錄區域。"
+    IDS_USERMODE_SINGLE_DESC "以單一視窗模式開啟嵌入式管理單元主控台，並防止使用者存取該嵌入式管理單元主控台視窗中不可見的樹狀目錄區域。"
+
+    IDS_ABOUT_VERSION "版本： "
+    IDS_ABOUT_SNAPIN "關於 %s(&B)..."
+END
+
+STRINGTABLE
+BEGIN
+    IDM_TB_UNDO         "復原"
+    IDM_TB_REDO         "取消復原"
+    IDM_TB_UP           "往上一層"
+    IDM_TB_SCOPE_PANE   "顯示/隱藏主控台樹狀目錄"
+    IDM_TB_EXPORT_LIST  "匯出清單"
+    IDM_TB_HELP         "說明"
+    IDM_TB_ACTIONS_PANE "顯示/隱藏動作窗格"
+END
+
+STRINGTABLE
+BEGIN
+    IDM_FILE_NEW      "建立新的主控台。"
+    IDM_FILE_OPEN     "開啟現有的主控台。"
+    IDM_FILE_SAVE     "儲存目前的主控台。"
+    IDM_FILE_SAVEAS   "將目前主控台的複本儲存到個別檔案中。"
+    IDM_FILE_ADD      "讓您新增或從嵌入式管理單元主控台移除嵌入式管理單元。"
+    IDM_FILE_OPTIONS  "變更使用者與/或嵌入式管理單元主控台的選項。"
+    IDM_FILE_RECENT1  "開啟此嵌入式管理單元主控台。"
+    IDM_FILE_RECENT2       "開啟此嵌入式管理單元主控台。"
+    IDM_FILE_RECENT3       "開啟此嵌入式管理單元主控台。"
+    IDM_FILE_RECENT4       "開啟此嵌入式管理單元主控台。"
+    IDM_FILE_EXIT          "結束程式並提示儲存文件。"
+
+    IDM_ACTION_NEW         "開啟以此節點為根的新視窗。"
+    IDM_ACTION_RENAME      "重新命名目前的選取項目。"
+    IDM_ACTION_EXPORT_LIST "將目前清單匯出至檔案。"
+
+    IDM_VIEW_COLUMNS       "開啟一個對話方塊，讓您修改結果窗格中的欄。"
+    IDM_VIEW_LARGE_ICONS   "使用大圖示顯示項目。"
+    IDM_VIEW_SMALL_ICONS   "使用小圖示顯示項目。"
+    IDM_VIEW_LIST          "以清單顯示項目。"
+    IDM_VIEW_DETAILS       "在視窗中顯示每個項目的相關資訊。"
+    IDM_VIEW_CUSTOMIZE     "變更檢視的選項。"
+
+    IDM_FAVORITES_ADD      "將目前檢視新增至「我的最愛」清單。"
+    IDM_FAVORITES_ORGANIZE "讓您將「我的最愛」整理到資料夾中。"
+
+    IDM_WINDOWS_NEW        "新增視窗。"
+    IDM_WINDOWS_CASCADE    "以重疊方式排列視窗。"
+    IDM_WINDOWS_TILE       "以並排方式排列視窗。"
+    IDM_WINDOWS_ARRANGE    "在視窗底部排列圖示。"
+
+    IDM_HELP_TOPICS        "開啟說明。"
+    IDM_HELP_ABOUT_MMC     "顯示程式資訊、版本編號和著作權。"
+    IDM_HELP_ABOUT_SNAPIN  "顯示嵌入式管理單元資訊、版本編號和著作權。"
+END

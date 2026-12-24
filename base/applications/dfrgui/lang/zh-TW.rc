@@ -1,0 +1,84 @@
+/*
+ * PROJECT:     LiberNT Optimize Drives
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+IDD_MAIN DIALOGEX 0, 0, 400, 253
+STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+CAPTION "最佳化磁碟機"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "您可以最佳化磁碟機以協助電腦更有效率地執行，或加以分析以查看是否需要最佳化。僅顯示此電腦上或已連線到此電腦的磁碟機。\n", IDC_INTRO, 7, 7, 359, 25
+    LTEXT "狀態", IDC_STATIC, 7, 35, 55, 8
+    CONTROL "", IDC_LINE_STATUS, "Static", SS_ETCHEDHORZ, 58, 40, 336, 1
+    CONTROL "", IDC_DRIVES, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 7, 50, 387, 81
+    AUTOCHECKBOX "進階檢視(&V)", IDC_ADVANCED, 7, 136, 79, 10
+    PUSHBUTTON "分析(&A)", IDC_ANALYZE, 245, 136, 70, 14
+    PUSHBUTTON "最佳化(&O)", IDC_OPTIMIZE, 323, 136, 70, 14
+    LTEXT "已排程的最佳化", IDC_STATIC, 7, 162, 85, 8
+    CONTROL "", IDC_LINE_SCHEDULE, "Static", SS_ETCHEDHORZ, 92, 166, 302, 1
+    LTEXT "", IDC_SCHEDULE_STATE, 19, 177, 232, 8
+    LTEXT "", IDC_SCHEDULE_TEXT, 19, 188, 285, 8
+    LTEXT "", IDC_FREQUENCY_TEXT, 19, 200, 232, 8
+    PUSHBUTTON "", IDC_CHANGE, 308, 174, 85, 14
+    CONTROL "", IDC_LINE_BOTTOM, "Static", SS_ETCHEDHORZ, 0, 228, 400, 1
+    DEFPUSHBUTTON "關閉(&C)", IDC_CLOSE, 342, 234, 50, 14
+END
+
+IDD_SCHEDULE DIALOGEX 0, 0, 230, 92
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "最佳化排程"
+FONT 9, "Segoe UI"
+BEGIN
+    AUTOCHECKBOX "依排程執行（建議）(&R)", IDC_SCHEDULE_ON, 10, 12, 210, 10
+    LTEXT "頻率(&F)", IDC_STATIC, 22, 34, 50, 8
+    COMBOBOX IDC_FREQUENCY, 76, 32, 90, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+    DEFPUSHBUTTON "確定", IDOK, 116, 70, 50, 14
+    PUSHBUTTON "取消", IDCANCEL, 172, 70, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_COLUMN_DRIVE    "磁碟機"
+    IDS_COLUMN_MEDIA    "媒體類型"
+    IDS_COLUMN_LAST     "上次分析或最佳化"
+    IDS_COLUMN_STATUS   "目前狀態"
+    IDS_MEDIA_HDD       "硬碟機"
+    IDS_MEDIA_SSD       "固態硬碟"
+    IDS_MEDIA_REMOVABLE "卸除式磁碟機"
+    IDS_NEVER           "永不執行"
+    IDS_STATUS_OK       "正常（%u%% 已分散）"
+    IDS_STATUS_NEEDED   "需要最佳化（%u%% 已分散）"
+    IDS_STATUS_UNKNOWN  "尚未分析"
+    IDS_STATUS_NONE     "無法進行最佳化"
+    IDS_STATUS_WAITING  "等待中"
+    IDS_STATUS_ANALYSIS "正在分析"
+    IDS_STATUS_DEFRAG   "已重組 %u%%"
+    IDS_STATUS_JOIN     "已合併 %u%%"
+    IDS_STATUS_BUSY     "正在由另一個最佳化作業使用"
+    IDS_STATUS_DENIED   "需要系統管理員權限"
+    IDS_STATUS_STOPPED  "已停止"
+    IDS_STATUS_FAILED   "失敗（錯誤 %u）"
+    IDS_ANALYZE         "分析(&A)"
+    IDS_ANALYZE_ALL     "全部分析(&A)"
+    IDS_OPTIMIZE        "最佳化(&O)"
+    IDS_OPTIMIZE_ALL    "全部最佳化(&O)"
+    IDS_STOP            "停止(&S)"
+    IDS_ON              "On"
+    IDS_OFF             "關閉"
+    IDS_SCHEDULE_ON     "正在依排程頻率分析磁碟機，並視需要進行最佳化。"
+    IDS_SCHEDULE_OFF    "目前未自動最佳化磁碟機。"
+    IDS_FREQUENCY       "頻率：%s"
+    IDS_DAILY           "每日"
+    IDS_WEEKLY          "每週"
+    IDS_MONTHLY         "每月"
+    IDS_CHANGE          "變更設定(&S)"
+    IDS_TURN_ON         "開啟(&T)"
+    IDS_SCHEDULE_FAILED "無法變更排程（錯誤 0x%08X）。"
+    IDS_TITLE           "最佳化磁碟機"
+END

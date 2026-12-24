@@ -101,7 +101,7 @@ IDM_DVSELECT MENU
 BEGIN
     POPUP ""
     BEGIN
-        MENUITEM "Se&lect", 0
+        MENUITEM "選取(&L)", 0
     END
 END
 
@@ -166,7 +166,7 @@ BEGIN
     ICON "", IDC_ABOUT_ICON, 7, 55, 21, 20
     LTEXT "", IDC_ABOUT_APPNAME, 35, 55, 200, 10, SS_NOPREFIX
     LTEXT "", IDC_ABOUT_VERSION, 35, 65, 250, 10, SS_NOPREFIX
-    LTEXT "Copyright 2026 LiberNT Team", IDC_STATIC, 35, 75, 200, 10
+    LTEXT "版權所有 2026 LiberNT Team", IDC_STATIC, 35, 75, 200, 10
     LTEXT "", IDC_ABOUT_OTHERSTUFF, 35, 90, 180, 20, SS_NOPREFIX
     LTEXT "這個版本授權予：", IDC_ABOUT_REG_TO, 35, 115, 180, 10
     LTEXT "", IDC_ABOUT_REG_USERNAME, 45, 125, 180, 10, SS_NOPREFIX
@@ -392,7 +392,7 @@ BEGIN
     ICON IDI_SHELL_SECURITY, -1, 7, 7, 21, 20
     LTEXT "您要使用哪個使用者帳戶來執行這個程式？", -1, 32, 12, 200, 16
     AUTORADIOBUTTON "目前使用者為 %s", IDC_RUNAS_CURRENT, 7, 35, 226, 10, WS_GROUP
-    AUTOCHECKBOX "&Protect my computer and data from unauthorized program activity\n\nThis option can prevent computer viruses from harming your computer or personal data, but selecting it might cause the program to function improperly.", IDC_RUNAS_SAFER, 18, 50, 210, 62, WS_DISABLED | WS_TABSTOP | BS_MULTILINE | BS_TOP
+    AUTOCHECKBOX "保護我的電腦和資料，避免未經授權的程式活動(&P)\n\n這個選項可以防止電腦病毒損害您的電腦或個人資料，但是選取這個選項可能會導致程式無法正常運作。", IDC_RUNAS_SAFER, 18, 50, 210, 62, WS_DISABLED | WS_TABSTOP | BS_MULTILINE | BS_TOP
     AUTORADIOBUTTON "以下使用者:", IDC_RUNAS_OTHER, 7, 110, 226, 10
     LTEXT "使用者名稱:", -1, 18, 124, 54, 10
     COMBOBOX IDC_RUNAS_NAME, 75, 122, 134, 40, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_VISIBLE | WS_TABSTOP
@@ -792,8 +792,8 @@ BEGIN
     IDS_MOVEERROR "無法移動「%s」：%s"
     IDS_COPYERROR "無法複製「%s」：%s"
 
-    IDS_CREATEFILE_DENIED "Could not create file %1"
-    IDS_CREATEFILE_CAPTION "Error creating file"
+    IDS_CREATEFILE_DENIED "無法建立檔案 %1"
+    IDS_CREATEFILE_CAPTION "建立檔案時發生錯誤"
     IDS_CREATEFOLDER_DENIED "無法建立資料夾「%1」"
     IDS_CREATEFOLDER_CAPTION "無法建立資料夾"
     IDS_DELETEITEM_CAPTION "確認刪除檔案"
@@ -814,7 +814,7 @@ BEGIN
     IDS_FILEOOP_DELETING "正在刪除..."
     IDS_FILEOOP_FROM_TO "從 %1 到 %2"
     IDS_FILEOOP_FROM "從 %1"
-    IDS_FILEOOP_PREFLIGHT "Preflight"
+    IDS_FILEOOP_PREFLIGHT "正在準備"
 
     /* message box strings */
     IDS_RESTART_TITLE "重新開機"
@@ -838,9 +838,9 @@ BEGIN
     IDS_RUNDLG_BROWSE_FILTER "可執行檔 (*.exe)\0*.exe\0所有檔案 (*.*)\0*.*\0"
 
     /* Shortcut property sheet */
-    IDS_SHORTCUT_RUN_NORMAL "Normal window"
-    IDS_SHORTCUT_RUN_MIN "Minimized"
-    IDS_SHORTCUT_RUN_MAX "Maximized"
+    IDS_SHORTCUT_RUN_NORMAL "一般視窗"
+    IDS_SHORTCUT_RUN_MIN "最小化"
+    IDS_SHORTCUT_RUN_MAX "最大化"
 
     /* ATTENTION: DO NOT change English folder names into Chinese unless necessary,
      * or it may cause problems in the system. */
@@ -868,14 +868,14 @@ BEGIN
     IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
     IDS_COMMON_DOCUMENTS "Documents"
     IDS_ADMINTOOLS "「開始」功能表\\程式\\Administrative Tools"
-    IDS_COMMON_MUSIC "Documents\\My Music"
-    IDS_COMMON_PICTURES "Documents\\My Pictures"
-    IDS_COMMON_VIDEO "Documents\\My Videos"
+    IDS_COMMON_MUSIC "Documents\\我的音樂"
+    IDS_COMMON_PICTURES "Documents\\我的圖片"
+    IDS_COMMON_VIDEO "Documents\\我的影片"
     IDS_CDBURN_AREA "Local Settings\\Application Data\\Microsoft\\CD Burning"
     IDS_NETWORKPLACE "網路上的芳鄰"
 
     IDS_NEWFOLDER "新資料夾"
-    IDS_NEWITEMFORMAT "New %s"
+    IDS_NEWITEMFORMAT "新增 %s"
 
     IDS_DRIVE_FIXED "本機磁碟"
     IDS_DRIVE_CDROM "CD 光碟機"
@@ -900,8 +900,8 @@ BEGIN
     FCIDM_SHVIEW_NEWFOLDER "新增資料夾(&F)"
     FCIDM_SHVIEW_NEWLINK "新增捷徑(&L)"
     IDS_FOLDER_OPTIONS "資料夾選項"
-    IDS_TASKBAR_OPTIONS "Taskbar and Start Menu"
-    IDS_TASKBAR_OPTIONS_INFOTIP "Customize the Start Menu and the taskbar, such as the types of items to be displayed and how they should appear."
+    IDS_TASKBAR_OPTIONS "工作列和開始功能表"
+    IDS_TASKBAR_OPTIONS_INFOTIP "自訂開始功能表和工作列，例如要顯示的項目類型以及顯示方式。"
     IDS_RECYCLEBIN_LOCATION "資源回收筒位置"
     IDS_RECYCLEBIN_DISKSPACE "可用空間"
     IDS_EMPTY_BITBUCKET "清空資源回收筒"
@@ -914,10 +914,10 @@ BEGIN
     IDS_CANTEJECTMEDIA "無法退出媒體。（錯誤碼：%lu）"
     IDS_CANTSHOWPROPERTIES "無法顯示內容。（錯誤碼：%lu）"
     IDS_CANTDISCONNECT "無法中斷。（錯誤碼：%lu）"
-    IDS_NONE "(None)"
+    IDS_NONE "(無)"
 
-    IDS_EXPAND "Exp&and"
-    IDS_COLLAPSE "Coll&apse"
+    IDS_EXPAND "展開(&A)"
+    IDS_COLLAPSE "摺疊(&A)"
 
     /* Friendly File Type Names */
     IDS_DIRECTORY "資料夾"
@@ -931,9 +931,9 @@ BEGIN
     IDS_DRV_FILE "裝置驅動程式"
     IDS_EFI_FILE "可延伸軔體介面 (EFI) 可執行檔"
     IDS_EXE_FILE "應用程式"
-    IDS_NLS_FILE "National Language Support File"
+    IDS_NLS_FILE "國家語言支援檔案"
     IDS_OCX_FILE "ActiveX 控制項"
-    IDS_TLB_FILE "Type Library"
+    IDS_TLB_FILE "類型程式庫"
     IDS_FON_FILE "字型檔案"
     IDS_TTF_FILE "TrueType 字型檔案"
     IDS_OTF_FILE "OpenType 字型檔案"
@@ -949,7 +949,7 @@ BEGIN
     IDS_ANY_FILE "%s-檔案"
 
     IDS_OPEN_VERB "開啟(&O)"
-    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_OPEN_NEW_WINDOW_VERB "在新視窗中開啟(&E)"
     IDS_FOLDER_EMPTY "這個資料夾是空的。"
     IDS_EXPLORE_VERB "檔案總管(&X)"
     IDS_RUNAS_VERB "執行身分..."
@@ -959,8 +959,8 @@ BEGIN
     IDS_CMD_VERB "在這裡開啟命令提示字元"
 
 
-    IDS_MULTIPLETYPES   "Multiple Types"
-    IDS_VARIOUSFOLDERS  "Various Folders"
+    IDS_MULTIPLETYPES   "多種類型"
+    IDS_VARIOUSFOLDERS  "多個資料夾"
     IDS_FILE_FOLDER "%u 個檔案，%u 個資料夾"
 
     IDS_PRINTERS "印表機"
@@ -969,7 +969,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "預設配置大小"
     IDS_COPY_OF "複製"
-    IDS_COPY_NAME "%s - Copy"
+    IDS_COPY_NAME "%s - 複製"
 
     IDS_SHLEXEC_NOASSOC "沒有為 LiberNT 設定關聯的程式以開啟這種類型的檔案。"
 
@@ -988,14 +988,14 @@ BEGIN
 
     IDS_SEARCH_BROWSEITEM "瀏覽..."
 
-    IDS_RECYCLE_CLEANER_DISPLAYNAME "Recycle Bin"
-    IDS_RECYCLE_CLEANER_DESCRIPTION "The Recycle Bin contains files you have deleted from your computer. These files are not permanently removed until you empty the Recycle Bin."
-    IDS_RECYCLE_CLEANER_BUTTON_TEXT "&View Files"
+    IDS_RECYCLE_CLEANER_DISPLAYNAME "資源回收筒"
+    IDS_RECYCLE_CLEANER_DESCRIPTION "資源回收筒包含您從電腦刪除的檔案。在您清理資源回收筒之前，這些檔案不會被永久移除。"
+    IDS_RECYCLE_CLEANER_BUTTON_TEXT "檢視檔案(&V)"
 
     IDS_TITLE_MYCOMP "我的電腦"
     IDS_TITLE_MYNET "網路上的芳鄰"
-    IDS_TITLE_BIN_1 "Recycle Bin (full)"
-    IDS_TITLE_BIN_0 "Recycle Bin (empty)"
+    IDS_TITLE_BIN_1 "資源回收筒（滿）"
+    IDS_TITLE_BIN_0 "資源回收筒（空）"
 
     IDS_ADVANCED_FOLDER "檔案和資料夾"
     IDS_ADVANCED_NET_CRAWLER "自動搜尋網路資料夾和印表機"
@@ -1016,20 +1016,20 @@ BEGIN
     IDS_ADVANCED_CONTROL_PANEL_IN_MY_COMPUTER "在我的電腦顯示控制台"
     IDS_ADVANCED_SHOW_COMP_COLOR "使用色彩來顯示加密或壓縮的 NTFS 檔案"
     IDS_ADVANCED_SHOW_INFO_TIP "顯示資料夾和桌面項目的快顯描述"
-    IDS_ADVANCED_DISPLAY_FAVORITES "Display Favorites"
-    IDS_ADVANCED_DISPLAY_LOG_OFF "Display Log Off"
-    IDS_ADVANCED_EXPAND_CONTROL_PANEL "Expand Control Panel"
-    IDS_ADVANCED_EXPAND_MY_DOCUMENTS "Expand My Documents"
-    IDS_ADVANCED_EXPAND_PRINTERS "Expand Printers"
-    IDS_ADVANCED_EXPAND_MY_PICTURES "Expand My Pictures"
-    IDS_ADVANCED_EXPAND_NET_CONNECTIONS "Expand Network Connections"
-    IDS_ADVANCED_DISPLAY_RUN "Display Run"
-    IDS_ADVANCED_DISPLAY_ADMINTOOLS "Display Administrative Tools"
-    IDS_ADVANCED_SMALL_START_MENU "Show Small Icons in Start menu"
+    IDS_ADVANCED_DISPLAY_FAVORITES "顯示我的最愛"
+    IDS_ADVANCED_DISPLAY_LOG_OFF "顯示登出"
+    IDS_ADVANCED_EXPAND_CONTROL_PANEL "展開控制台"
+    IDS_ADVANCED_EXPAND_MY_DOCUMENTS "展開我的文件"
+    IDS_ADVANCED_EXPAND_PRINTERS "展開印表機"
+    IDS_ADVANCED_EXPAND_MY_PICTURES "展開我的圖片"
+    IDS_ADVANCED_EXPAND_NET_CONNECTIONS "展開網路連線"
+    IDS_ADVANCED_DISPLAY_RUN "顯示執行"
+    IDS_ADVANCED_DISPLAY_ADMINTOOLS "顯示系統管理工具"
+    IDS_ADVANCED_SMALL_START_MENU "在「開始」功能表中顯示小圖示"
 
-    IDS_VISEFFECT_DRAGFULL "Show window contents while dragging"
-    IDS_VISEFFECT_FONTSMOOTHING "Smooth edges of screen fonts"
-    IDS_VISEFFECT_LISTVIEWSHADOW "Use drop shadows for icon labels on the desktop"
+    IDS_VISEFFECT_DRAGFULL "拖曳時顯示視窗內容"
+    IDS_VISEFFECT_FONTSMOOTHING "使螢幕字型邊緣平滑"
+    IDS_VISEFFECT_LISTVIEWSHADOW "對桌面上的圖示標籤使用下拉式陰影"
 
     IDS_NEWEXT_ADVANCED_LEFT "<< 進階(&V)"
     IDS_NEWEXT_ADVANCED_RIGHT "進階(&V) >>"
@@ -1070,13 +1070,19 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_DESKMENU_LARGEICONS "La&rge icons"
-    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
-    IDS_DESKMENU_SMALLICONS "Small ico&ns"
-    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
-    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
-    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
-    IDS_DESKMENU_SORTBY "S&ort by"
-    IDS_DESKMENU_DISPLAY "&Display settings"
-    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
+    IDS_DESKMENU_LARGEICONS "大圖示(&R)"
+    IDS_DESKMENU_MEDIUMICONS "中圖示(&M)"
+    IDS_DESKMENU_SMALLICONS "小圖示(&N)"
+    IDS_DESKMENU_AUTOARRANGE "自動排列圖示(&A)"
+    IDS_DESKMENU_ALIGNTOGRID "將圖示對齊格線(&I)"
+    IDS_DESKMENU_SHOWICONS "顯示桌面圖示(&D)"
+    IDS_DESKMENU_SORTBY "排序方式(&O)"
+    IDS_DESKMENU_DISPLAY "顯示設定(&D)"
+    IDS_DESKMENU_PERSONALIZE "個人化(&R)"
+    IDS_DISCIMAGEFILE "光碟映像檔"
+    IDS_MOUNT_ERROR_TEXT "抱歉，掛接檔案時發生問題。"
+    IDS_MOUNT_ERROR_TITLE "無法掛接檔案"
+    IDS_MOUNT_NO_VOLUME_TEXT "已掛接磁碟映像，但沒有任何磁碟區具有磁碟機代號。請使用「磁碟管理」來初始化磁碟，或將磁碟機代號指派給其磁碟區。"
+    IDS_MOUNT_VERB "掛接"
+    IDS_VHDFILE "磁碟映像檔"
 END

@@ -4,6 +4,8 @@
 add_rc_deps(dwmsettings.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/resource.h
     ${CMAKE_CURRENT_SOURCE_DIR}/lang/en-US.rc
+    ${CMAKE_CURRENT_SOURCE_DIR}/lang/zh-CN.rc
+    ${CMAKE_CURRENT_SOURCE_DIR}/lang/zh-TW.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/res/dwm-settings.ico)
 add_executable(dwmsettings
     dwmsettings.c
