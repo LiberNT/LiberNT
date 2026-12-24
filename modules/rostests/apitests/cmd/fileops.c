@@ -248,18 +248,19 @@ CleanupDirs(VOID)
 }
 
 static VOID
-CheckSettingHelp(PCSTR Topic, PCSTR Help, PCSTR WithValue, PCSTR Setting)
+CheckSettingHelp(PCSTR Usage, PCSTR Heading, PCSTR Help, PCSTR WithValue, PCSTR Setting)
 {
     CMD_RESULT First, Second;
     CHAR Expected[FILEOPS_OUTPUT_SIZE];
 
     if (!RunCmd(Help, NULL, &First) || !RunCmd(WithValue, NULL, &Second))
         return;
-    ok(strstr(First.Out, Topic) != NULL, "%s did not show its help: %s\n", Help, First.Out);
+    ok(strstr(First.Out, Usage) || !strncmp(First.Out, Heading, strlen(Heading)),
+       "%s did not show its help: %s\n", Help, First.Out);
     ok(!*First.Err && First.Exit == 1, "%s returned %lu, stderr %s\n", Help, First.Exit, First.Err);
     if (FAILED(StringCbPrintfA(Expected, sizeof(Expected), "%s%s", First.Out, Setting)))
     {
-        ok(FALSE, "The %s help output was too long\n", Topic);
+        ok(FALSE, "The %s help output was too long\n", Help);
         return;
     }
     ok(!strcmp(Second.Out, Expected), "%s: stdout %s, expected %s\n", WithValue,
@@ -292,8 +293,10 @@ START_TEST(prompt)
     CheckCmd("prompt initial&prompt =&if defined PROMPT echo present", NULL, "", "", 0);
     CheckCmd("prompt ;,= A B&set PROMPT", NULL, "PROMPT=A B\r\n", "", 0);
     CheckCmd("prompt \"x /?\"&set PROMPT", NULL, "PROMPT=\"x /?\"\r\n", "", 0);
-    CheckSettingHelp("PROMPT", "prompt /?", "prompt initial&prompt x /?&set PROMPT", "PROMPT=initial\r\n");
-    CheckSettingHelp("PROMPT", "prompt / ?", "prompt initial&prompt x / ?&set PROMPT", "PROMPT=initial\r\n");
+    CheckSettingHelp("PROMPT [text]", "PROMPT sets the command-line prompt.",
+                     "prompt /?", "prompt initial&prompt x /?&set PROMPT", "PROMPT=initial\r\n");
+    CheckSettingHelp("PROMPT [text]", "PROMPT sets the command-line prompt.",
+                     "prompt / ?", "prompt initial&prompt x / ?&set PROMPT", "PROMPT=initial\r\n");
     CleanupDirs();
 }
 
@@ -322,8 +325,10 @@ START_TEST(path)
     CheckCmd("path initial&path ; , =;&path", NULL, "PATH=(null)\r\n", "", 0);
     CheckCmd("path ,;x&path", NULL, "PATH=;x\r\n", "", 0);
     CheckCmd("path \"x /?\"&path", NULL, "PATH=\"x /?\"\r\n", "", 0);
-    CheckSettingHelp("PATH", "path /?", "path initial&path x /?&path", "PATH=initial\r\n");
-    CheckSettingHelp("PATH", "path / ?", "path initial&path x / ?&path", "PATH=initial\r\n");
+    CheckSettingHelp("PATH [[drive:]path", "PATH displays or changes the cmd search path.",
+                     "path /?", "path initial&path x /?&path", "PATH=initial\r\n");
+    CheckSettingHelp("PATH [[drive:]path", "PATH displays or changes the cmd search path.",
+                     "path / ?", "path initial&path x / ?&path", "PATH=initial\r\n");
     CleanupDirs();
 }
 
