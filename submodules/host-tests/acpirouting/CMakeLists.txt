@@ -319,7 +319,8 @@ endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_bus.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpBridgeBus)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_acpi.h SOURCE ${BUS_DIR}/acpi.c
-    FUNCTIONS LbpValue LbpLittle LbpDescriptor LbpInterrupt LbpRoute LbpLink LbpBusRoutes LbpInterruptModel LbpReadRoutes)
+    FUNCTIONS LbpValue LbpLittle LbpDescriptor LbpInterrupt LbpRoute LbpLink LbpBusRoutes LbpInterruptModel LbpInteger LbpNextNode LbpMarkLinks
+        LbpDisableLinks LbpReadRoutes)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_pci.h SOURCE ${BUS_DIR}/pci.c FUNCTIONS LbpPciRoute)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/bridge_routing.h "#include \"bridge_acpi.h\"\n#include \"bridge_pci.h\"\n")
 add_executable(acpi_bridge_routes t_bridge_routes.c ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 typedef char CHAR;
 typedef const char *PCSTR;
@@ -97,6 +98,18 @@ static PVOID LbpFirmwareTable(ULONG Index) { return Index ? NULL : &Madt; }
 static BOOLEAN LbpPciRoot(PBUS_DEVICE Device) { return Device == &RootDevice; }
 static void HalpSetAcpiInterruptShape(ULONG Gsi, UCHAR Polarity, UCHAR Trigger) { }
 
+static BOOLEAN LbpValue(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, AML_VALUE *Result);
+
+static BOOLEAN
+LbpNodeHasId(AML_CONTEXT *Context, AML_NODE *Node, const wchar_t *Id)
+{
+    AML_VALUE Value;
+
+    HOST_CHECK(!wcscmp(Id, L"PNP0C0F"));
+    return LbpValue(Context, Node, "_HID", &Value) &&
+           ((Value.Kind == AmlInteger && Value.Number == 0x0f0cd041) || (Value.Kind == AmlString && !strcmp((char *)Value.Bytes, "PNP0C0F")));
+}
+
 #include "bridge_bus.h"
 static void LbpRememberLink(AML_NODE *Node, const AML_VALUE *Settings) { HOST_CHECK(0); }
 #include "bridge_routing.h"
@@ -144,6 +157,53 @@ Read(void)
     Root->Binding = &RootDevice;
     HOST_CHECK(LbpReadRoutes(Namespace.Root, &LbpRoutes, &Count) == STATUS_SUCCESS);
     LbpRouteCount = (LONG)Count;
+}
+
+static void
+CheckLinks(unsigned A, unsigned B, unsigned C)
+{
+    static const char *const Names[] = {"DISA", "DISB", "DISC", "DISD", "DISE"};
+    const unsigned Expected[] = {A, B, C, 0, 0};
+
+    for (unsigned I = 0; I < RTL_NUMBER_OF(Names); ++I)
+    {
+        AML_NODE *Node = AmlPath(Namespace.Root, Names[I], 4);
+
+        HOST_CHECK(Node && Node->Value.Number == Expected[I]);
+        if (Node)
+            Node->Value.Number = 0;
+    }
+}
+
+/* A link that no _PRT names is switched off, but only when every _PRT could be read and an APIC takes the interrupts */
+static void
+TestLinks(void)
+{
+    AML_NODE *Bad = AmlPath(Namespace.Root, "BADP", 4), *Node;
+    UCHAR Type = Madt.Entries[8];
+    ULONG Count = LbpRouteCount;
+
+    HOST_CHECK(Bad != NULL);
+    for (Node = Namespace.Root->Child; Node; Node = LbpNextNode(Node))
+        Node->Linked = 0;
+    Bad->Value.Number = 1;
+    free(LbpRoutes);
+    LbpRoutes = NULL;
+    Read();
+    HOST_CHECK(LbpRouteCount == (LONG)Count);
+    CheckLinks(0, 0, 0);
+
+    Bad->Value.Number = 0;
+    Madt.Entries[8] = 0x7f;
+    free(LbpRoutes);
+    LbpRoutes = NULL;
+    Read();
+    CheckLinks(0, 0, 0);
+    Madt.Entries[8] = Type;
+    free(LbpRoutes);
+    LbpRoutes = NULL;
+    Read();
+    CheckLinks(1, 0, 1);
 }
 
 static int
@@ -203,6 +263,8 @@ main(int argc, char **argv)
     HOST_CHECK(Route(5, 0, 2, &Gsi) && Gsi == 41);
     HOST_CHECK(!Route(5, 1, 2, &Gsi));
     HOST_CHECK(Route(6, 0, 4, &Gsi) && Gsi == 41);
+    CheckLinks(1, 0, 1);
+    TestLinks();
     Madt.Entries[8] = 0x0b;
     HOST_CHECK(LbpInterruptModel() == 4);
     Madt.Entries[8] = 0x7f;

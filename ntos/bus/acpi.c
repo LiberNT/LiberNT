@@ -1317,17 +1317,18 @@ LbpLink(AML_CONTEXT *Context, AML_NODE *Node, ULONG Index, HAL_ACPI_PCI_ROUTE_EN
 }
 
 static NTSTATUS
-LbpBusRoutes(AML_CONTEXT *Context, AML_NODE *Node, USHORT Segment, UCHAR Bus, HAL_ACPI_PCI_ROUTE_ENTRY **Entries, PULONG Count)
+LbpBusRoutes(AML_CONTEXT *Context, const AML_VALUE *Table, USHORT Segment, UCHAR Bus, HAL_ACPI_PCI_ROUTE_ENTRY **Entries, PULONG Count)
 {
     HAL_ACPI_PCI_ROUTE_ENTRY *Routes, *Route;
-    AML_VALUE Table, *Fields;
+    AML_VALUE *Fields;
     ULONG I;
 
-    if (!LbpValue(Context, Node, "_PRT", &Table) || Table.Kind != AmlPackage || !Table.Size)
+    ASSERT(Table->Kind == AmlPackage);
+    if (!Table->Size)
         return STATUS_SUCCESS;
-    if (Table.Size > 65536 - *Count)
+    if (Table->Size > 65536 - *Count)
         return STATUS_ACPI_INVALID_DATA;
-    Routes = ExAllocatePoolWithTag(NonPagedPool, (*Count + Table.Size) * sizeof(*Routes), BUS_TAG);
+    Routes = ExAllocatePoolWithTag(NonPagedPool, (*Count + Table->Size) * sizeof(*Routes), BUS_TAG);
     if (!Routes)
         return STATUS_INSUFFICIENT_RESOURCES;
     if (*Entries)
@@ -1336,11 +1337,11 @@ LbpBusRoutes(AML_CONTEXT *Context, AML_NODE *Node, USHORT Segment, UCHAR Bus, HA
         ExFreePoolWithTag(*Entries, BUS_TAG);
     }
     *Entries = Routes;
-    for (I = 0; I < Table.Size; I++)
+    for (I = 0; I < Table->Size; I++)
     {
-        if (Table.Items[I].Kind != AmlPackage || Table.Items[I].Size != 4)
+        if (Table->Items[I].Kind != AmlPackage || Table->Items[I].Size != 4)
             continue;
-        Fields = Table.Items[I].Items;
+        Fields = Table->Items[I].Items;
         if (Fields[0].Kind != AmlInteger || Fields[0].Number >> 16 >= PCI_MAX_DEVICES ||
             Fields[1].Kind != AmlInteger || Fields[1].Number > 3 ||
             Fields[3].Kind != AmlInteger || Fields[3].Number > MAXULONG)
@@ -1401,15 +1402,75 @@ LbpPciRoot(PBUS_DEVICE Device)
     return LbpHasId(Device->Names, L"PNP0A08") || LbpHasId(Device->Names, L"PNP0A03");
 }
 
+static AML_NODE *
+LbpNextNode(AML_NODE *Node)
+{
+    if (Node->Child)
+        return Node->Child;
+    while (Node && !Node->Next)
+        Node = Node->Parent;
+    return Node ? Node->Next : NULL;
+}
+
+/* Marks the links a _PRT names; one that cannot be told leaves the table incomplete */
+static BOOLEAN
+LbpMarkLinks(const AML_VALUE *Table)
+{
+    const AML_VALUE *Entry, *Source;
+    BOOLEAN Complete = TRUE;
+
+    for (ULONG I = 0; I < Table->Size; ++I)
+    {
+        Entry = &Table->Items[I];
+        if (Entry->Kind != AmlPackage || Entry->Size != 4)
+        {
+            Complete = FALSE;
+            continue;
+        }
+        Source = &Entry->Items[2];
+        if (Source->Kind == AmlReference)
+            Source->Object->Linked = TRUE;
+        else if (Source->Kind != AmlInteger || Source->Number)
+            Complete = FALSE;
+    }
+    return Complete;
+}
+
+/* The firmware leaves its links routed to the interrupts of the PIC, which an APIC still sees */
+/* TODO: a sleep may switch the unused links on again; only the used ones are restored */
+static VOID
+LbpDisableLinks(AML_NODE *Namespace)
+{
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    AML_NODE *Node, *Method;
+    AML_VALUE Result;
+
+    for (Node = Namespace->Child; Node; Node = LbpNextNode(Node))
+    {
+        if (Node->Value.Kind != AmlDevice || Node->Linked)
+            continue;
+        Method = AmlChild(Node, "_DIS");
+        if (!Method)
+            continue;
+        LbpOpenContext(&Context, &Heap);
+        if (LbpNodeHasId(&Context, Node, L"PNP0C0F") && (LbpInteger(&Context, Node, "_STA", 0xf) & 9) &&
+            !AmlEvaluate(&Context, Method, NULL, 0, &Result))
+            DPRINT1("ACPI: interrupt link %.4s could not be disabled, error %u\n", Node->Name, Context.Error);
+        LbpFreeHeap(&Heap);
+    }
+}
+
 static NTSTATUS
 LbpReadRoutes(AML_NODE *Namespace, HAL_ACPI_PCI_ROUTE_ENTRY **Routes, PULONG Count)
 {
     BUS_HEAP Heap = {0};
     AML_CONTEXT Context;
-    AML_VALUE Model = {AmlInteger, 0, {0}}, Result;
+    AML_VALUE Model = {AmlInteger, 0, {0}}, Result, Table;
     AML_NODE *Method = AmlChild(Namespace, "_PIC"), *Node, *Scope;
     PBUS_DEVICE Root;
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Complete = TRUE;
     UCHAR Bus;
 
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
@@ -1422,32 +1483,32 @@ LbpReadRoutes(AML_NODE *Namespace, HAL_ACPI_PCI_ROUTE_ENTRY **Routes, PULONG Cou
             DPRINT1("ACPI: _PIC failed, error %u\n", Context.Error);
         LbpFreeHeap(&Heap);
     }
-    for (Node = Namespace->Child; Node && NT_SUCCESS(Status);)
+    for (Node = Namespace->Child; Node && NT_SUCCESS(Status); Node = LbpNextNode(Node))
     {
-        if (!Node->Absent && Node->Value.Kind == AmlDevice && AmlChild(Node, "_PRT"))
+        if (Node->Value.Kind != AmlDevice || !AmlChild(Node, "_PRT"))
+            continue;
+        LbpOpenContext(&Context, &Heap);
+        if (!LbpValue(&Context, Node, "_PRT", &Table) || Table.Kind != AmlPackage)
         {
+            DPRINT1("ACPI: _PRT of %.4s could not be read, error %u\n", Node->Name, Context.Error);
+            Complete = FALSE;
+        }
+        else
+        {
+            if (!LbpMarkLinks(&Table))
+                Complete = FALSE;
             for (Scope = Node; Scope && (!Scope->Binding || Scope == Namespace || !LbpPciRoot(Scope->Binding)); Scope = Scope->Parent)
                 ;
             Root = Scope ? Scope->Binding : NULL;
             if (Root && Scope == Node)
                 Bus = (UCHAR)Root->BusNumber;
-            if (Root && (Scope == Node || LbpBridgeBus(Node, &Bus)))
-            {
-                LbpOpenContext(&Context, &Heap);
-                Status = LbpBusRoutes(&Context, Node, Root->Segment, Bus, Routes, Count);
-                LbpFreeHeap(&Heap);
-            }
+            if (Root && !Node->Absent && (Scope == Node || LbpBridgeBus(Node, &Bus)))
+                Status = LbpBusRoutes(&Context, &Table, Root->Segment, Bus, Routes, Count);
         }
-        if (Node->Child)
-        {
-            Node = Node->Child;
-            continue;
-        }
-        while (Node && !Node->Next)
-            Node = Node->Parent;
-        if (Node)
-            Node = Node->Next;
+        LbpFreeHeap(&Heap);
     }
+    if (NT_SUCCESS(Status) && Complete && Model.Number)
+        LbpDisableLinks(Namespace);
     return Status;
 }
 
@@ -1549,16 +1610,6 @@ LbpPowerList(AML_CONTEXT *Context, AML_NODE *Device, PCSTR Name, PBUS_POWER_SET 
 Invalid:
     ExFreePoolWithTag(Set, BUS_TAG);
     return STATUS_ACPI_INVALID_DATA;
-}
-
-static AML_NODE *
-LbpNextNode(AML_NODE *Node)
-{
-    if (Node->Child)
-        return Node->Child;
-    while (Node && !Node->Next)
-        Node = Node->Parent;
-    return Node ? Node->Next : NULL;
 }
 
 /* The firmware may bring the system back with a power resource off that devices still use */

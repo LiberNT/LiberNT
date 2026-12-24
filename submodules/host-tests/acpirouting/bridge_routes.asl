@@ -8,6 +8,12 @@
 DefinitionBlock ("", "DSDT", 2, "LIBRNT", "ROUTES", 1)
 {
     Name (PICM, Zero)
+    Name (DISA, Zero)
+    Name (DISB, Zero)
+    Name (DISC, Zero)
+    Name (DISD, Zero)
+    Name (DISE, Zero)
+    Name (BADP, Zero)
     Method (_PIC, 1) { \_SB.PCI0.LPC.IDX = Arg0  PICM = Arg0 }
     Scope (\_SB)
     {
@@ -40,11 +46,47 @@ DefinitionBlock ("", "DSDT", 2, "LIBRNT", "ROUTES", 1)
                 Name (_ADR, 0x00080002)
                 Method (_PRT) { Return (Package () { Package () { 0xFFFF, 0, 0, 60 } }) }
             }
+            Device (GP19)
+            {
+                Name (_ADR, 0x00080003)
+                Method (_PRT)
+                {
+                    If (BADP) { Return (BADP) }
+                    Return (Package () { Package () { 0xFFFF, 0, \_SB.LNKB, 0 } })
+                }
+            }
         }
         Device (LNKA)
         {
             Name (_HID, EisaId ("PNP0C0F"))
             Name (_CRS, ResourceTemplate () { IRQNoFlags () {} })
+            Method (_DIS) { DISA++ }
+        }
+        Device (LNKB)
+        {
+            Name (_HID, EisaId ("PNP0C0F"))
+            Method (_DIS) { DISB++ }
+        }
+        Device (LNKC)
+        {
+            Name (_HID, "PNP0C0F")
+            Name (_STA, 0x09)
+            Method (_DIS) { DISC++ }
+        }
+        Device (LNKD)
+        {
+            Name (_HID, EisaId ("PNP0C0F"))
+        }
+        Device (LNKE)
+        {
+            Name (_HID, EisaId ("PNP0C0F"))
+            Name (_STA, Zero)
+            Method (_DIS) { DISD++ }
+        }
+        Device (PRTP)
+        {
+            Name (_HID, EisaId ("PNP0501"))
+            Method (_DIS) { DISE++ }
         }
     }
 }

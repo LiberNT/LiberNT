@@ -467,6 +467,20 @@ LbpReadNames(AML_CONTEXT *Context, AML_NODE *Node, PBUS_NAMES *Names)
     return Status;
 }
 
+BOOLEAN
+LbpNodeHasId(AML_CONTEXT *Context, AML_NODE *Node, PCWSTR Id)
+{
+    PBUS_NAMES Names;
+    BOOLEAN Found;
+
+    PAGED_CODE();
+    if (!NT_SUCCESS(LbpReadNames(Context, Node, &Names)) || !Names)
+        return FALSE;
+    Found = LbpHasId(Names, Id);
+    ExFreePoolWithTag(Names, BUS_TAG);
+    return Found;
+}
+
 NTSTATUS
 LbpFixedNames(PCWSTR Id, PBUS_NAMES *Names)
 {

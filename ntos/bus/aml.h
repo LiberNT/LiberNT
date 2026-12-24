@@ -72,7 +72,7 @@ struct _AML_NODE
     AML_VALUE Value;
     uint64_t Address;
     uint32_t Flags, PowerUsers;
-    uint8_t Space, Absent, Attribute, AccessLength, PowerTransition, Registered;
+    uint8_t Space, Absent, Attribute, AccessLength, PowerTransition, Registered, Linked;
     uint32_t Pins;
     struct _AML_CONNECTION *Connection;
     struct _AML_SELECTOR *Selector;

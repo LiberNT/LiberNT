@@ -150,6 +150,7 @@ NTSTATUS LbpReadNames(AML_CONTEXT *Context, AML_NODE *Node, PBUS_NAMES *Names);
 NTSTATUS LbpFixedNames(PCWSTR Id, PBUS_NAMES *Names);
 VOID LbpAssignNames(PBUS_DEVICE Device, PBUS_NAMES Names);
 NTSTATUS LbpCopyNames(const BUS_NAMES *Names, BUS_QUERY_ID_TYPE Type, PULONG_PTR Information);
+BOOLEAN LbpNodeHasId(AML_CONTEXT *Context, AML_NODE *Node, PCWSTR Id);
 BOOLEAN LbpHasId(const BUS_NAMES *Names, PCWSTR Id);
 VOID LbpNameProcessor(PDEVICE_OBJECT Physical);
 BOOLEAN LbpValue(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, AML_VALUE *Result);

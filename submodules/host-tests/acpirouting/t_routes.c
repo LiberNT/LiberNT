@@ -95,7 +95,7 @@ int main(void)
     HOST_CHECK(!AmlEvaluate(&Context, &Table, NULL, 0, &Value));
     HOST_CHECK(!Context.Depth && !LbpRoutes && !Count && !Updates);
     Rows[1].Items = Fields;
-    HOST_CHECK(LbpBusRoutes(&Context, Bus.Node, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_SUCCESS);
+    HOST_CHECK(LbpBusRoutes(&Context, &Table.Value, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_SUCCESS);
     HOST_CHECK(Count == 1 && Updates == 1);
     Old = LbpRoutes;
     Bus.Segment = 1;
@@ -108,10 +108,10 @@ int main(void)
     Fields[2].Object = &Link;
     Fields[3].Number = 0;
     Fail = 1;
-    HOST_CHECK(LbpBusRoutes(&Context, Bus.Node, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(LbpBusRoutes(&Context, &Table.Value, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_INSUFFICIENT_RESOURCES);
     HOST_CHECK(Count == 1 && Old == LbpRoutes && Updates == 1);
     Fail = 0;
-    HOST_CHECK(LbpBusRoutes(&Context, Bus.Node, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_SUCCESS);
+    HOST_CHECK(LbpBusRoutes(&Context, &Table.Value, Bus.Segment, Bus.BusNumber, &LbpRoutes, &Count) == STATUS_SUCCESS);
     HOST_CHECK(Count == 2 && Updates == 2 && Remembered == &Link);
     Remembered = NULL;
     if (!LbpRoutes || Count != 2)
