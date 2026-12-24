@@ -51,6 +51,9 @@ typedef struct _BUS_DEVICE
     struct _BUS_DEVICE *FixedButton;
     struct _BUS_POWER_REQUEST { struct _BUS_DEVICE *Device; struct _IRP *Irp; int Work; } PowerRequests[2];
     int PowerCalls, CurrentState, Removing, Started, Reported, Missing, AmlStopping;
+    int BusNumber, Debugger;
+    struct { struct { struct { int DeviceNumber, FunctionNumber; } bits; } u; } SlotNumber;
+    struct { int HeaderType; } PciConfig;
 } BUS_DEVICE, *PBUS_DEVICE, *PDEVICE_OBJECT;
 typedef struct _BUS_POWER_REQUEST BUS_POWER_REQUEST;
 typedef struct _IRP
@@ -63,7 +66,7 @@ typedef struct _IRP
 
 unsigned int HostChecks, HostCheckFailures;
 static PBUS_DEVICE LbpFunctions;
-static BUS_DEVICE Bus;
+static BUS_DEVICE Bus, Below;
 static int AmlHeld, CoolingHeld;
 static NTSTATUS FirmwareStatus;
 static int FirmwareCalls, FunctionCalls, Irql, SystemState, ForwardedState, SystemCalls, FunctionState;
@@ -78,8 +81,15 @@ typedef INTERFACE *PUNICODE_STRING;
 #define KeWaitForSingleObject(lock,...) AcquireBus(lock)
 #define KeReleaseMutex(lock,...) ReleaseBus(lock)
 #define IoSkipCurrentIrpStackLocation(irp) (++(irp)->Skipped)
-#define IoCallDriver(lower,irp) (-1)
-#define IoDetachDevice(lower) HOST_CHECK(0)
+#define IoCallDriver(lower,irp) CallLowerPnp(lower, irp)
+#define IoDetachDevice(lower) HOST_CHECK((lower) == &Below && !Below.Deleted)
+#define IsListEmpty(head) ((head)->Flink == (head))
+#define IoAcquireRemoveLock(lock,tag) _Generic((tag), PIRP: AcquireRemoveLock, PBUS_DEVICE: AcquireChildLock)(lock, tag)
+#define IoReleaseRemoveLockAndWait(lock,tag) _Generic((tag), PIRP: ReleaseRemoveLockAndWait, PBUS_DEVICE: ReleaseChildLockAndWait)(lock, tag)
+#define PCI_CONFIGURATION_TYPE(config) ((config)->HeaderType)
+#define PCI_DEVICE_TYPE 0
+#define PowerActionNone 0
+#define LbpDebuggerPath(device) ((device)->Debugger)
 #define ObReferenceObject(device) (++(device)->References)
 #define ObDereferenceObject(device) Dereference(device)
 #define ExFreePoolWithTag(pool,tag) FreePool(pool)
@@ -140,7 +150,32 @@ CallLowerPower(void *Lower, PIRP Irp)
 }
 
 static NTSTATUS
-IoAcquireRemoveLock(int *Lock, PIRP Irp)
+CallLowerPnp(PBUS_DEVICE Lower, PIRP Irp)
+{
+    HOST_CHECK(Lower == &Below && Irp->Child == &Bus && Irp->Skipped == 1 && Irp->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(IsListEmpty(&Bus.Children) && !Bus.Lock.OwnerThread && !Bus.Deleted);
+    return STATUS_SUCCESS;
+}
+
+/* The lock of the bus is free while the last requests of a child run out */
+static NTSTATUS
+AcquireChildLock(int *Lock, PBUS_DEVICE Child)
+{
+    HOST_CHECK(Lock == &Child->RemoveLock && !*Lock && !Child->Removing && !Child->Deleted && !Bus.Lock.OwnerThread);
+    ++*Lock;
+    return STATUS_SUCCESS;
+}
+
+static void
+ReleaseChildLockAndWait(int *Lock, PBUS_DEVICE Child)
+{
+    HOST_CHECK(Lock == &Child->RemoveLock && *Lock == 1 && !Bus.Lock.OwnerThread && !AmlHeld);
+    *Lock = 0;
+    Child->Removing = 1;
+}
+
+static NTSTATUS
+AcquireRemoveLock(int *Lock, PIRP Irp)
 {
     HOST_CHECK(Lock == &Irp->Child->RemoveLock && !*Lock);
     if (Irp->Child->Removing)
@@ -215,7 +250,7 @@ LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping)
 }
 
 static void
-IoReleaseRemoveLockAndWait(int *Lock, PIRP Irp)
+ReleaseRemoveLockAndWait(int *Lock, PIRP Irp)
 {
     HOST_CHECK(Lock == &Irp->Child->RemoveLock && *Lock == 1);
     HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld && !Irp->Child->Deleted);
@@ -252,7 +287,8 @@ LbpSetPower(PBUS_DEVICE Device, int State, BOOLEAN Cold)
 static NTSTATUS
 LbpSetFunctionPower(PBUS_DEVICE Device, int State, int Action)
 {
-    HOST_CHECK(Device->RemoveLock && State >= PowerDeviceD0 && State <= PowerDeviceD3 && Device->Pci && Action == 7 && !Irql);
+    HOST_CHECK(Device->RemoveLock && State >= PowerDeviceD0 && State <= PowerDeviceD3 && Device->Pci && !Irql);
+    HOST_CHECK(Action == (Device->Started || !Device->Reported ? 7 : PowerActionNone));
     FunctionCalls++;
     return FirmwareStatus;
 }
@@ -314,6 +350,12 @@ static void
 IoDeleteDevice(PBUS_DEVICE Device)
 {
     HOST_CHECK(!Device->Deleted && !Device->RemoveLock);
+    if (Device == &Bus)
+    {
+        HOST_CHECK(IsListEmpty(&Bus.Children) && Bus.References == 1 && !Bus.Lock.OwnerThread);
+        Device->Deleted = 1;
+        return;
+    }
     HOST_CHECK(!Device->Resources && !Device->Names && !Device->Interface.Buffer && !Device->SystemInterface.Buffer);
     HOST_CHECK(Device->Link.Blink->Flink == Device->Link.Flink && Device->Link.Flink->Blink == Device->Link.Blink);
     HOST_CHECK(!Device->NextFunction && LbpFunctions != Device);
@@ -325,6 +367,11 @@ IoDeleteDevice(PBUS_DEVICE Device)
 static void
 Dereference(PBUS_DEVICE Device)
 {
+    if (Device == &Below)
+    {
+        --Device->References;
+        return;
+    }
     HOST_CHECK(Device == &Bus && Device->References > 0);
     Device->References--;
     HOST_CHECK(Device->References || !Device->Lock.OwnerThread);
@@ -577,6 +624,45 @@ TestRemoval(void)
     HOST_CHECK(!LbpFunctions && !Bus.References && Head->Flink == Head && Head->Blink == Head);
 }
 
+/* A PCI device that stays listed is switched off, and goes together with its bus */
+static void
+TestBusRemoval(void)
+{
+    BUS_DEVICE Plain = {0}, Bridge = {0}, Debugger = {0}, Failing = {0}, Unseen = {0};
+    PBUS_DEVICE Devices[] = {&Plain, &Bridge, &Debugger, &Failing};
+    IRP Irp = {.Child = &Bus, .Stack = {.MajorFunction = IRP_MJ_PNP, .MinorFunction = IRP_MN_REMOVE_DEVICE}};
+    int Calls = FunctionCalls;
+
+    /* The bus is a device of its own as well */
+    Bus.References = 1;
+    Bus.Pci = 1;
+    Bridge.PciConfig.HeaderType = 1;
+    Debugger.Debugger = 1;
+    for (unsigned I = 0; I < sizeof(Devices) / sizeof(Devices[0]); ++I)
+    {
+        PBUS_DEVICE Device = Devices[I];
+        IRP Remove = {.Child = Device, .Stack = Irp.Stack};
+
+        Attach(Device);
+        Device->Started = Device->Reported = 1;
+        Device->CurrentState = PowerDeviceD0;
+        FirmwareStatus = Device == &Failing ? STATUS_ACPI_INVALID_DATA : STATUS_SUCCESS;
+        HOST_CHECK(LbpDispatch(Device, &Remove) == STATUS_SUCCESS && Remove.Completed);
+        HOST_CHECK(!Device->Deleted && !Device->Started && !Device->RemoveLock);
+        HOST_CHECK(Device->CurrentState == (Device == &Plain ? PowerDeviceD3 : PowerDeviceD0));
+    }
+    FirmwareStatus = STATUS_SUCCESS;
+    HOST_CHECK(FunctionCalls == Calls + 2 && Warnings == 1);
+    Attach(&Unseen);
+    HOST_CHECK(Bus.References == 6);
+
+    Below.References = 1;
+    Bus.Lower = Bus.Physical = &Below;
+    HOST_CHECK(LbpDispatch(&Bus, &Irp) == STATUS_SUCCESS);
+    HOST_CHECK(Plain.Deleted && Bridge.Deleted && Debugger.Deleted && Failing.Deleted && Unseen.Deleted);
+    HOST_CHECK(Bus.Deleted && !Below.References && !LbpFunctions && Irp.Skipped == 1);
+}
+
 static void
 TestButton(void)
 {
@@ -615,6 +701,8 @@ int main(int argc, char **argv)
     }
     else if (argc == 2 && !strcmp(argv[1], "remove"))
         TestRemoval();
+    else if (argc == 2 && !strcmp(argv[1], "bus"))
+        TestBusRemoval();
     else if (argc == 2 && !strcmp(argv[1], "button"))
         TestButton();
     else

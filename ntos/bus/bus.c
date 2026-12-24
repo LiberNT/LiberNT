@@ -254,8 +254,14 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
         }
     }
     else if (!Device->Fdo && Device->Pci)
+    {
+        POWER_STATE State = {.DeviceState = PowerDeviceD0};
+
         Status = LbpConfigurePci(Device, Stack->Parameters.StartDevice.AllocatedResources,
                                  Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
+        if (NT_SUCCESS(Status))
+            PoSetPowerState(Device->Self, DevicePowerState, State);
+    }
     else if (!Device->Fdo && Device->Names && Device->Names->Processor)
     {
         LbpNameProcessor(Device->Physical);
@@ -708,6 +714,54 @@ LbpComplete(PIRP Irp, NTSTATUS Status)
     return Status;
 }
 
+/* A PCI device nobody drives is switched off, unless it is gone or the debugger talks through it */
+static VOID
+LbpPowerDown(PBUS_DEVICE Device)
+{
+    POWER_STATE State = {.DeviceState = PowerDeviceD3};
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device->Pci && !Device->Fdo && !Device->Started);
+    /* TODO: a removed bridge stays in D0 */
+    if (PCI_CONFIGURATION_TYPE(&Device->PciConfig) != PCI_DEVICE_TYPE || LbpDebuggerPath(Device))
+        return;
+    Status = LbpSetFunctionPower(Device, State.DeviceState, PowerActionNone);
+    if (NT_SUCCESS(Status))
+        PoSetPowerState(Device->Self, DevicePowerState, State);
+    else
+        DPRINT1("PCI: %u:%u.%u could not be switched off after its removal, 0x%08lx\n", Device->BusNumber,
+                Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber, Status);
+}
+
+/* The devices behind a bus are removed before it; the ones it still lists go with it */
+static VOID
+LbpDeleteChildren(PBUS_DEVICE Bus)
+{
+    PBUS_DEVICE Child;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Bus->Fdo && Bus->Missing);
+    for (;;)
+    {
+        KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+        Child = IsListEmpty(&Bus->Children) ? NULL : CONTAINING_RECORD(Bus->Children.Flink, BUS_DEVICE, Link);
+        KeReleaseMutex(&Bus->Lock, FALSE);
+        if (!Child)
+            return;
+        ASSERT(!Child->Started);
+        /* A request that still runs may need the lock of the bus */
+        Status = IoAcquireRemoveLock(&Child->RemoveLock, Child);
+        ASSERT(NT_SUCCESS(Status));
+        if (NT_SUCCESS(Status))
+            IoReleaseRemoveLockAndWait(&Child->RemoveLock, Child);
+        KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+        LbpDeleteChild(Child);
+        KeReleaseMutex(&Bus->Lock, FALSE);
+    }
+}
+
 static NTSTATUS
 LbpRemove(PBUS_DEVICE Device, PIRP Irp)
 {
@@ -732,6 +786,8 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
             if (Device->Interface.Buffer)
                 LbpDisableInterface(&Device->Interface);
             KeReleaseMutex(&Device->Lock, FALSE);
+            if (Device->Pci)
+                LbpPowerDown(Device);
             IoReleaseRemoveLock(&Device->RemoveLock, Irp);
             return LbpComplete(Irp, STATUS_SUCCESS);
         }
@@ -747,6 +803,7 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
             LbpListBus(Device, FALSE);
         else
             LbpStopEvents(Device);
+        LbpDeleteChildren(Device);
         if (!Device->Pci && Device->Node)
             LbpDetachNode(Device);
         IoSkipCurrentIrpStackLocation(Irp);
