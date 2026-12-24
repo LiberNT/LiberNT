@@ -573,6 +573,11 @@ Ndis6SetMiniportDevicePowerState(
     _In_ DEVICE_POWER_STATE DevicePowerState);
 
 NDIS_STATUS
+Ndis6QueryMiniportDevicePowerState(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ DEVICE_POWER_STATE DevicePowerState);
+
+NDIS_STATUS
 Ndis6QueueMiniportReset(
     _In_ PLOGICAL_ADAPTER Adapter);
 
