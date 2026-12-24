@@ -398,6 +398,81 @@ void wait(void) {
 }
 """
 
+WAIT_EXPRESSION = """
+#define MS_TO_TICKS(x) ((x) * 10000LL)
+typedef union { long long QuadPart; } LARGE_INTEGER;
+void run(int variable) {
+    LARGE_INTEGER timeout;
+    const int ms = 30000;
+    timeout.QuadPart = MS_TO_TICKS(ms);
+    KeDelayExecutionThread(0, 0, &timeout);
+}
+"""
+
+WAIT_LOOP = """
+unsigned long GetTickCount(void);
+void run(void **handles, int count, unsigned long deadline) {
+    const unsigned long period = 30000;
+    for (int i = 0; i < count; ++i) {
+        WaitForSingleObject(handles[i], period);
+    }
+}
+"""
+
+STABILITY_PREAMBLE = """
+#define TRUE 1
+#define WAIT_OBJECT_0 0
+typedef long NTSTATUS;
+#define NT_SUCCESS(s) (((NTSTATUS)(s)) >= 0)
+#define WAIT_TIMEOUT 258
+#define SOL_SOCKET 0xffff
+#define SO_RCVTIMEO 0x1006
+#define SO_SNDTIMEO 0x1005
+struct timeval { long tv_sec, tv_usec; };
+"""
+
+STABILITY_CASES = {
+    "ntWaitSuccess": (
+        "if (NT_SUCCESS(KeWaitForSingleObject(h, 0, 0, 0, &msg))) work();",
+        "if (KeWaitForSingleObject(h, 0, 0, 0, &msg) == 0) work();"),
+    "pulseEventWakeup": (
+        "PulseEvent(h);",
+        "SetEvent(h);"),
+    "waitComparedToTrue": (
+        "if (WaitForSingleObject(h, 50) == TRUE) work();",
+        "if (WaitForSingleObject(h, 50) == WAIT_OBJECT_0) work();"),
+    "zeroTimeoutSpin": (
+        "while (WaitForSingleObject(h, 0) == WAIT_TIMEOUT) {}",
+        "while (WaitForSingleObject(h, 100) == WAIT_TIMEOUT) {}"),
+    "sleepWithLock": (
+        "EnterCriticalSection(lock); Sleep(20); LeaveCriticalSection(lock);",
+        "EnterCriticalSection(lock); LeaveCriticalSection(lock); Sleep(20);"),
+    "getMessageBoolean": (
+        "while (GetMessageW(&msg, 0, 0, 0)) { DispatchMessageW(&msg); }",
+        "while (GetMessageW(&msg, 0, 0, 0) > 0) { DispatchMessageW(&msg); }"),
+    "temporaryGdiBrush": (
+        "FillRect(h, rect, CreateSolidBrush(0));",
+        "void *brush = CreateSolidBrush(0); FillRect(h, rect, brush); DeleteObject(brush);"),
+    "mismatchedDcRelease": (
+        "void *dc = GetDC(h); Draw(dc); DeleteDC(dc);",
+        "void *dc = GetDC(h); Draw(dc); ReleaseDC(h, dc);"),
+    "socketTimeoutTimeval": (
+        "struct timeval tv; setsockopt(h, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));",
+        "unsigned long ms = 500; setsockopt(h, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms));"),
+    "ignoredOutputResult": (
+        "FlushFileBuffers(h); return TRUE;",
+        "return FlushFileBuffers(h);"),
+}
+
+
+def stability_source(*statements):
+    functions = []
+    for i, body in enumerate(statements):
+        result = "int" if "return " in body else "void"
+        functions.append(f"{result} trial{i}(int h, int msg, void *rect, void *lock) {{\n    {body}\n}}")
+    return STABILITY_PREAMBLE + "\n".join(functions) + "\n"
+
+
 BYTE_COPY = """
 typedef struct { unsigned char hi, lo; } *Bytes;
 #define REVERSE_BYTES(dst,src) { Bytes a = (Bytes)(dst); Bytes b = (Bytes)(src); a->hi = b->lo; a->lo = b->hi; }
@@ -428,12 +503,98 @@ class AddonControlTests(unittest.TestCase):
                              (GOTO_CLEANUP_POSITIVE, "uninitGotoCleanup"),
                              (LOOP_UAF_HELPER, "loopIteratorUaf"),
                              (WAIT_LITERAL, "absoluteWaitLiteral"),
+                             (WAIT_EXPRESSION, "absoluteWaitExpression"),
+                             (WAIT_LOOP, "repeatedWaitTimeout"),
                              (BYTE_COPY, "reversedByteCopy")):
             with self.subTest(rule=rule):
                 filename = make_dump(self, source)
                 expected = diagnostics(libernt_checks._reference_configurations(filename))
                 self.assertIn(rule, [result[-1] for result in expected])
                 self.assertEqual(expected, diagnostics(libernt_checks._fast_configurations(filename)))
+
+    def test_stability_rules(self):
+        for rule, (positive, control) in STABILITY_CASES.items():
+            with self.subTest(rule=rule):
+                filename = make_dump(self, stability_source(positive, control))
+                for parser in (libernt_checks._fast_configurations, libernt_checks._reference_configurations):
+                    reports = []
+                    libernt_checks._run_configurations(
+                        parser(filename),
+                        lambda token, level, msg, addon, key, out=reports: out.append((key, level, token.linenr)))
+                    self.assertEqual([(rule, "warning", STABILITY_PREAMBLE.count("\n") + 2)], reports)
+
+    def test_standalone_stability_addon(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.c"
+            for i, expected in ((0, list(STABILITY_CASES)), (1, [])):
+                path.write_text(stability_source(*(pair[i] for pair in STABILITY_CASES.values())))
+                run = subprocess.run([CPPCHECK, "--addon=" + str(HERE / "libernt_checks.py"),
+                                      "--platform=win64", "--enable=warning", "--quiet",
+                                      "--template={id} {severity}", str(path)],
+                                     check=True, capture_output=True, text=True)
+                self.assertCountEqual([f"libernt_checks-{key} warning" for key in expected],
+                                      run.stderr.splitlines())
+
+    def test_stability_variants(self):
+        variants = {
+            "ntWaitSuccess": "return NT_SUCCESS(ZwWaitForSingleObject(h, 0, &msg));",
+            "waitComparedToTrue": "if (TRUE != WaitForSingleObjectEx(h, 1, 1)) work();",
+            "zeroTimeoutSpin": "while (WAIT_TIMEOUT == WaitForSingleObject(h, 0));",
+            "sleepWithLock": "AcquireSRWLockExclusive(&h); SleepEx(20, 0); ReleaseSRWLockExclusive(&h);",
+            "getMessageBoolean": "int rc; while ((rc = GetMessageA(&msg, h, 0, 0))) work();",
+            "temporaryGdiBrush": "FrameRect(h, rect, CreateHatchBrush(3, 0));",
+            "mismatchedDcRelease": "void *dc = CreateCompatibleDC(h); Draw(dc); ReleaseDC(h, dc);",
+            "socketTimeoutTimeval": "struct timeval tv; setsockopt(h, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));",
+            "ignoredOutputResult": "EndDocPrinter(h); return 1;",
+        }
+        for rule, body in variants.items():
+            with self.subTest(rule=rule):
+                self.assertEqual([rule], [key for key, _ in run_checks(self, stability_source(body))])
+
+    def test_stability_exclusions(self):
+        for body in (
+                "if (NT_SUCCESS(KeWaitForSingleObject(h, 0, 0, 0, 0))) work();",
+                "if (NT_SUCCESS(KeDelayExecutionThread(0, 0, &msg))) work();",
+                "void PulseEvent(int);",
+                "obj.PulseEvent(h);",
+                "while (WaitForSingleObject(h, 0) == WAIT_TIMEOUT) { work(); }",
+                "if (WaitForSingleObject(h, 0) == WAIT_TIMEOUT) work();",
+                "EnterCriticalSection(lock); Sleep(0); LeaveCriticalSection(lock);",
+                "EnterCriticalSection(&h); Sleep(30); LeaveCriticalSection(&msg);",
+                "while (GetMessageA(&msg, 0, 0, 0) != -1) work();",
+                "FillRect(h, rect, GetStockObject(1));",
+                "void *dc = GetDC(h); ReleaseDC(h, dc); dc = CreateCompatibleDC(h); DeleteDC(dc);",
+                "void *dc = GetDC(h); replace(&dc); DeleteDC(dc);",
+                "struct timeval tv; setsockopt(h, SOL_SOCKET, 99, &tv, sizeof(tv));",
+                "if (!FlushFileBuffers(h)) return 0; return TRUE;",
+                "int ok = EndDocPrinter(h); return ok;"):
+            with self.subTest(body=body):
+                self.assertEqual([], run_checks(self, stability_source(body)))
+
+    def test_wait_expressions(self):
+        for expr, warn in (("ms", True), ("MS_TO_TICKS(ms)", True), ("MS_TO_TICKS(5)", True),
+                           ("-MS_TO_TICKS(ms)", False), ("MS_TO_TICKS(0)", False),
+                           ("MS_TO_TICKS(variable)", False), ("ms + 133800000000000000LL", False)):
+            with self.subTest(expr=expr):
+                reports = run_checks(self, WAIT_EXPRESSION.replace("MS_TO_TICKS(ms)", expr))
+                self.assertEqual([("absoluteWaitExpression", 8)] if warn else [], reports)
+
+    def test_loop_waits(self):
+        for args, warn in (("handles[i], period", True), ("handles[i], 1000", True),
+                           ("handles[i], 0", False), ("handles[i], 0xffffffffU", False),
+                           ("handles[0], period", False), ("handles[i], deadline - GetTickCount()", False)):
+            with self.subTest(args=args):
+                reports = run_checks(self, WAIT_LOOP.replace("handles[i], period", args))
+                self.assertEqual([("repeatedWaitTimeout", 6)] if warn else [], reports)
+
+    def test_wait_control_cases(self):
+        for source in (
+                WAIT_EXPRESSION.replace("KeDelayExecutionThread", "adjust(&timeout); KeDelayExecutionThread"),
+                WAIT_LOOP.replace("++i", "++count"),
+                WAIT_LOOP.replace("WaitForSingleObject(", "other.WaitForSingleObject("),
+                WAIT_LOOP.replace("for (int i = 0; i < count; ++i)", "int i = 0;")):
+            with self.subTest(source=source):
+                self.assertEqual([], run_checks(self, source))
 
     def test_variables_scanned_once_per_configuration(self):
         class CountedVariables(list):

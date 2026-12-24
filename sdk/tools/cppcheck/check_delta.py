@@ -7,13 +7,16 @@
 
 import argparse
 import json
+import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 
 try:
@@ -80,9 +83,30 @@ def commands(build, database, names):
     return selected
 
 
+@contextmanager
+def analysis_deadline(timeout):
+    """Bound both the CLI and the Python dump analysis on POSIX."""
+    if timeout is None or not hasattr(signal, "setitimer"):
+        yield
+        return
+
+    def expired(signum, frame):
+        raise subprocess.TimeoutExpired("cppcheck", timeout)
+
+    if signal.getitimer(signal.ITIMER_REAL)[0]:
+        raise RuntimeError("another real-time alarm is active")
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, timeout)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def analyze(name, contents, entry, flags, record_resets=False, timeout=None):
     source = Path(name)
-    with tempfile.TemporaryDirectory(prefix="libernt-check-") as directory:
+    with tempfile.TemporaryDirectory(prefix="libernt-check-") as directory, analysis_deadline(timeout):
         tmp = Path(directory).resolve()
         copy = tmp / source.name
         copy.write_bytes(contents)
@@ -151,7 +175,7 @@ def main():
     mode.add_argument("--base", help="local target ref (default upstream/master)")
     mode.add_argument("--audit-tree", action="store_true",
                       help="check every tracked C/C++ source in the working tree without a baseline")
-    parser.add_argument("--advisories", action="store_true", help="also show lower-confidence cleanup warnings")
+    parser.add_argument("--advisories", action="store_true", help="also show advisory diagnostics")
     parser.add_argument("--worktree", action="store_true", help="include tracked local edits")
     parser.add_argument("--timeout", type=float, default=120,
                         help="cppcheck analysis limit per file in seconds (default 120)")
@@ -159,6 +183,8 @@ def main():
     group.add_argument("--build-dir", type=Path, help="amd64 Ninja build (default output-Clang-amd64-debug)")
     group.add_argument("--compdb", type=Path, help="existing compile_commands.json for this checkout")
     args = parser.parse_args()
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout requires a finite positive number of seconds")
     if args.audit_tree and args.worktree:
         parser.error("--audit-tree already reads the working tree")
     root = Path(os.fsdecode(git("rev-parse", "--show-toplevel")).rstrip("\n"))
@@ -205,7 +231,7 @@ def main():
         except subprocess.TimeoutExpired:
             print(f"{name}: analysis incomplete: cppcheck timed out after {args.timeout:g} seconds", file=sys.stderr)
             incomplete += 1
-        except (OSError, RuntimeError, ValueError, ET.ParseError, subprocess.CalledProcessError) as exc:
+        except (OSError, RuntimeError, ValueError, OverflowError, ET.ParseError, subprocess.CalledProcessError) as exc:
             print(f"{name}: analysis incomplete: {exc}", file=sys.stderr)
             incomplete += 1
     if args.audit_tree:

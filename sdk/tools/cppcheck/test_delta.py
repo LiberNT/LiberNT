@@ -5,15 +5,22 @@
 
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import check_delta
 from test_libernt_checks import (
     DANGLING_NEGATIVE,
     GOTO_CLEANUP_POSITIVE,
     LOOP_UAF_INLINE,
+    STABILITY_CASES,
+    WAIT_EXPRESSION,
+    WAIT_LOOP,
+    stability_source,
 )
 from test_libernt_checks import (
     DANGLING_POSITIVE as OUTPUT_ONLY,
@@ -199,6 +206,44 @@ int start(void) {
             self.source("init.c", source.replace("status = install", repair + " status = install"))
             self.commit()
             self.assertEqual("", self.check(0))
+
+    def test_stability_advisories_are_optional_and_delta_only(self):
+        source = stability_source(*(pair[0] for pair in STABILITY_CASES.values()))
+        self.source("desktop.c", source)
+        self.commit()
+        self.assertEqual("", self.check(0))
+        report = self.check(0, "--advisories")
+        for key in STABILITY_CASES:
+            self.assertEqual(1, report.count("[libernt_checks-" + key + "]"), report)
+        self.assertIn(f"errors=0 warnings={len(STABILITY_CASES)}", self.check(0, "--audit-tree"))
+        self.git("branch", "-f", "target")
+        self.source("desktop.c", "\n" + source)
+        self.commit()
+        self.assertEqual("", self.check(0, "--advisories"))
+
+    def test_wait_advisories_do_not_block_push(self):
+        self.source("nt.c", WAIT_EXPRESSION)
+        self.source("events.c", WAIT_LOOP)
+        self.commit()
+        self.assertEqual("", self.check(0))
+        result = self.check(0, "--advisories")
+        for rule in ("absoluteWaitExpression", "repeatedWaitTimeout"):
+            self.assertEqual(1, result.count("[libernt_checks-" + rule + "]"), result)
+        self.assertIn("errors=0 warnings=2", self.check(0, "--audit-tree"))
+        self.git("branch", "-f", "target")
+        self.source("events.c", "\n" + WAIT_LOOP)
+        self.commit()
+        self.assertEqual("", self.check(0, "--advisories"))
+
+    def test_indexed_alertable_wait_in_cpp(self):
+        source = WAIT_LOOP.replace("++i", "i++").replace(
+            "WaitForSingleObject(handles[i], period);",
+            "if (handles[i]) WaitForSingleObjectEx(handles[i], period, 1);")
+        self.source("worker.cpp", source)
+        self.commit()
+        result = self.check(0, "--advisories")
+        self.assertEqual(1, result.count("repeatedWaitTimeout"), result)
+        self.assertIn("WaitForSingleObjectEx", result)
 
     def test_positive_nt_wait_literal(self):
         source = """
@@ -492,6 +537,28 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CONTEXT, GetContext)
         accepted = push()
         self.assertEqual(0, accepted.returncode, accepted.stderr)
         self.assertTrue((remote / "refs/heads/topic").exists())
+
+    @unittest.skipUnless(hasattr(signal, "setitimer"), "requires POSIX timers")
+    def test_python_analysis_timeout_and_cleanup(self):
+        name = str(self.root / "slow.c")
+        entry = {"directory": str(self.root), "file": name, "command": "cc -c " + name}
+        handler = signal.getsignal(signal.SIGALRM)
+
+        def expire(*args, **kwargs):
+            self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+            signal.raise_signal(signal.SIGALRM)
+
+        patched = mock.patch.object(check_delta.libernt_checks, "run_checks", side_effect=expire)
+        with patched, self.assertRaises(subprocess.TimeoutExpired):
+            check_delta.analyze(name, b"int x;", entry, [], timeout=30)
+        self.assertEqual(handler, signal.getsignal(signal.SIGALRM))
+        self.assertEqual((0.0, 0.0), signal.getitimer(signal.ITIMER_REAL))
+        self.assertEqual([], check_delta.analyze(name, b"int x;", entry, [], timeout=30))
+
+    def test_invalid_timeout(self):
+        for value in ("0", "-1", "nan", "inf"):
+            with self.subTest(value=value):
+                self.assertIn("finite positive", self.check(2, "--timeout", value))
 
     def test_cppcheck_timeout_is_incomplete(self):
         fakebin = self.root / "fakebin"

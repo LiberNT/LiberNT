@@ -64,7 +64,7 @@ ASSIGNMENT_OPS = {'=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>
 class _FastToken:
     __slots__ = ('str', 'next', 'previous', 'scope', 'isName', 'isNumber', 'link', 'varId',
                  'variable', 'function', 'astParent', 'astOperand1', 'astOperand2', 'file',
-                 'linenr', 'column', 'isSplittedVarDeclEq', 'macroName')
+                 'linenr', 'column', 'isSplittedVarDeclEq', 'macroName', '_known_int')
 
     def __init__(self, attrs):
         self.str = attrs.get('str')
@@ -86,6 +86,10 @@ class _FastToken:
         self.column = int(attrs.get('column', '0'))
         self.isSplittedVarDeclEq = attrs.get('isSplittedVarDeclEq') == 'true'
         self.macroName = attrs.get('macroName')
+        self._known_int = attrs.get('values')
+
+    def getKnownIntValue(self):
+        return self._known_int
 
 
 class _FastScope:
@@ -147,6 +151,9 @@ class _FastDumpParser:
         self.scopes = []
         self.functions = []
         self.variables = []
+        self.value_id = None
+        self.wait_seen = False
+        self.known_ints = {}
         self.current_function = None
         self.in_tokenlist = False
         self.in_scopes = False
@@ -161,6 +168,8 @@ class _FastDumpParser:
                 token = _FastToken(attrs)
                 self.idmap[attrs['id']] = token
                 self.tokens.append(token)
+                if not self.wait_seen and token.str in WAIT_APIS:
+                    self.wait_seen = True
             return
         if name == 'dump':
             if self.cfg is not None:
@@ -175,6 +184,10 @@ class _FastDumpParser:
             self.in_scopes = True
         elif name == 'variables':
             self.in_variables = True
+        elif name == 'values' and self.wait_seen:
+            self.value_id = attrs.get('id')
+        elif name == 'value' and self.value_id and attrs.get('known') == 'true' and 'intvalue' in attrs:
+            self.known_ints[self.value_id] = int(attrs['intvalue'])
         elif name == 'scope' and self.in_scopes:
             self.scopes.append(_FastScope(attrs))
         elif name == 'function' and self.in_scopes:
@@ -192,6 +205,8 @@ class _FastDumpParser:
             self.in_scopes = False
         elif name == 'variables':
             self.in_variables = False
+        elif name == 'values':
+            self.value_id = None
         elif name == 'function':
             self.current_function = None
         elif name == 'dump' and self.cfg is not None:
@@ -211,6 +226,8 @@ class _FastDumpParser:
                 previous.next = token
             previous = token
             token.scope = idmap.get(token.scope)
+            if token._known_int is not None:
+                token._known_int = self.known_ints.get(token._known_int)
             if token.link is not None:
                 token.link = idmap.get(token.link)
             if token.variable is not None:
@@ -239,6 +256,8 @@ class _FastDumpParser:
             variable.nameToken = idmap.get(variable.nameToken)
             variable.scope = idmap.get(variable.scope)
 
+        self.wait_seen = False
+        self.known_ints.clear()
         self.cfg.tokenlist = self.tokens
         self.cfg.scopes = self.scopes
         self.cfg.functions = self.functions
@@ -1081,6 +1100,219 @@ WAIT_ARGUMENTS = {'KeWaitForSingleObject': 4, 'KeWaitForMultipleObjects': 6, 'Ke
                   'NtDelayExecution': 1, 'ZwDelayExecution': 1}
 
 
+HANDLE_WAITS = {'WaitForSingleObject': 2, 'WaitForSingleObjectEx': 3}
+_LOCK_PAIRS = {
+    'EnterCriticalSection': 'LeaveCriticalSection',
+    'AcquireSRWLockExclusive': 'ReleaseSRWLockExclusive',
+    'AcquireSRWLockShared': 'ReleaseSRWLockShared',
+}
+
+
+def _win_call(tok):
+    if not tok or not _is_call(tok) or tok.astParent is not tok.next or not tok.next.link:
+        return False
+    return not tok.previous or tok.previous.str != '.'
+
+
+def _next_statement(call):
+    end = call.next.link.next
+    if end and end.str == ';' and not call.next.astParent:
+        return end.next
+    return None
+
+
+def _constant(token, spelling, number):
+    return token and (token.str == spelling or token.macroName == spelling or token.getKnownIntValue() == number)
+
+
+def _wake_advisory(call, args):
+    if len(args) == 1:
+        return 'pulseEventWakeup', 'PulseEvent can miss a waiting thread during a kernel APC. Review the wakeup protocol.'
+
+
+def _nt_wait_advisory(call, args):
+    index = WAIT_ARGUMENTS[call.str]
+    if index >= len(args) or _is_zero(_without_cast(args[index])):
+        return None
+    parent = call.next.astParent
+    while parent and parent.str == '(' and parent.macroName == 'NT_SUCCESS':
+        parent = parent.astParent
+    if parent and parent.str == '>=' and parent.macroName == 'NT_SUCCESS':
+        return 'ntWaitSuccess', 'NT_SUCCESS includes STATUS_TIMEOUT. Check the wait status before assuming a signal.'
+    return None
+
+
+def _wait_advisory(call, args):
+    comparison = call.next.astParent
+    if len(args) != HANDLE_WAITS[call.str] or not comparison or comparison.str not in ('==', '!='):
+        return None
+    other = comparison.astOperand2 if comparison.astOperand1 is call.next else comparison.astOperand1
+    if _constant(other, 'TRUE', 1):
+        return 'waitComparedToTrue', f'{call.str} returns a wait status. Compare with WAIT_OBJECT_0 for success.'
+    loop = comparison.astParent
+    if (comparison.str != '==' or not _constant(other, 'WAIT_TIMEOUT', 258)
+            or not _constant(args[1], 'NULL', 0) or not loop or loop.str != '('
+            or not loop.astOperand1 or loop.astOperand1.str != 'while' or not loop.link):
+        return None
+    body = loop.link.next
+    if body and body.str == '{':
+        body = body.next
+        while body and body.str == ';':
+            body = body.next
+        if not body or body.str != '}':
+            return None
+    elif not body or body.str != ';':
+        return None
+    return 'zeroTimeoutSpin', f'Empty loop polls {call.str} without blocking. Consider a blocking wait.'
+
+
+def _sleep_advisory(call, args):
+    if len(args) != 1:
+        return None
+    sleep = _next_statement(call)
+    if not _win_call(sleep) or sleep.str not in ('Sleep', 'SleepEx'):
+        return None
+    release = _next_statement(sleep)
+    if not _win_call(release) or release.str != _LOCK_PAIRS[call.str]:
+        return None
+    unlock = _call_args(release.next)
+    delay = _call_args(sleep.next)
+    if len(unlock) != 1 or not delay:
+        return None
+    lock = args[0]
+    if lock.str == '&' and unlock[0].str == '&':
+        lock, target = lock.astOperand1, unlock[0].astOperand1
+    else:
+        target = unlock[0]
+    if not lock or not lock.varId or not target or lock.varId != target.varId:
+        return None
+    if (delay[0].getKnownIntValue() or 0) > 0:
+        return 'sleepWithLock', f'{sleep.str} keeps the lock held during the delay. Check whether the delay can move outside.'
+    return None
+
+
+def _message_advisory(call, args):
+    condition = call.next.astParent
+    if condition and condition.str == '=' and condition.astOperand2 is call.next:
+        condition = condition.astParent
+    if (len(args) == 4 and condition and condition.str == '(' and condition.astOperand1
+            and condition.astOperand1.str == 'while'):
+        return 'getMessageBoolean', f'{call.str} can return -1. Dispatch only positive results and handle errors separately.'
+    return None
+
+
+def _direct_call_name(expr):
+    if expr and expr.str == '(' and expr.astOperand1 and _win_call(expr.astOperand1):
+        return expr.astOperand1.str
+    return None
+
+
+def _brush_advisory(call, args):
+    if len(args) == 3 and _direct_call_name(args[2]) in ('CreateSolidBrush', 'CreateHatchBrush', 'CreatePatternBrush'):
+        return 'temporaryGdiBrush', f'{call.str} does not own the new brush. Keep the handle and delete it after drawing.'
+    return None
+
+
+def _dc_advisory(call, args):
+    if len(args) != (1 if call.str == 'DeleteDC' else 2):
+        return None
+    dc = args[-1]
+    if not dc.variable or not dc.variable.isLocal:
+        return None
+    tok = call.previous
+    while tok and tok.scope is call.scope and tok.str not in ('{', '}', ':', 'goto'):
+        if tok.varId == dc.varId:
+            parent = tok.astParent
+            if not parent or parent.str in ('&', '++', '--'):
+                return None
+            if parent.str in ASSIGNMENT_OPS and parent.astOperand1 is tok:
+                acquired = _direct_call_name(parent.astOperand2) if parent.str == '=' else None
+                if call.str == 'DeleteDC' and acquired in ('GetDC', 'GetWindowDC', 'GetDCEx'):
+                    return 'mismatchedDcRelease', f'Use ReleaseDC for the window DC returned by {acquired}.'
+                if call.str == 'ReleaseDC' and acquired == 'CreateCompatibleDC':
+                    return 'mismatchedDcRelease', 'Use DeleteDC for the memory DC returned by CreateCompatibleDC.'
+                return None
+        tok = tok.previous
+    return None
+
+
+def _socket_advisory(call, args):
+    if len(args) != 5 or not _constant(args[1], 'SOL_SOCKET', 0xffff):
+        return None
+    if not (_constant(args[2], 'SO_RCVTIMEO', 0x1006) or _constant(args[2], 'SO_SNDTIMEO', 0x1005)):
+        return None
+    address = _without_cast(args[3])
+    if not address or address.str != '&' or not address.astOperand1:
+        return None
+    var = address.astOperand1.variable
+    if var and var.nameToken and var.nameToken.previous and var.nameToken.previous.str in ('timeval', 'TIMEVAL'):
+        return 'socketTimeoutTimeval', 'Winsock send and receive timeouts take a DWORD in milliseconds instead of timeval.'
+    return None
+
+
+def _output_advisory(call, args):
+    statement = _next_statement(call)
+    if (len(args) == 1 and statement and statement.str == 'return' and statement.next
+            and statement.next.str in ('TRUE', 'true', '1') and statement.next.next and statement.next.next.str == ';'):
+        return 'ignoredOutputResult', f'{call.str} can fail. Check its result before returning success.'
+    return None
+
+
+_STABILITY_CHECKS = {
+    'PulseEvent': _wake_advisory,
+    **dict.fromkeys(('KeWaitForSingleObject', 'KeWaitForMultipleObjects',
+                     'NtWaitForSingleObject', 'ZwWaitForSingleObject'), _nt_wait_advisory),
+    **dict.fromkeys(HANDLE_WAITS, _wait_advisory),
+    **dict.fromkeys(_LOCK_PAIRS, _sleep_advisory),
+    **dict.fromkeys(('GetMessage', 'GetMessageW', 'GetMessageA'), _message_advisory),
+    **dict.fromkeys(('FillRect', 'FrameRect'), _brush_advisory),
+    **dict.fromkeys(('DeleteDC', 'ReleaseDC'), _dc_advisory),
+    'setsockopt': _socket_advisory,
+    **dict.fromkeys(('FlushFileBuffers', 'EndDocPrinter', 'EndPagePrinter'), _output_advisory),
+}
+
+
+def check_stability(cfg, addon, report=None):
+    for call in cfg.tokenlist:
+        check = _STABILITY_CHECKS.get(call.str)
+        if not check or not _win_call(call) or _in_unevaluated_operand(call):
+            continue
+        finding = check(call, _call_args(call.next))
+        if finding:
+            rule, message = finding
+            (report or cppcheckdata.reportError)(call, 'warning', message, addon, rule)
+
+
+WAIT_APIS = HANDLE_WAITS.keys() | WAIT_ARGUMENTS.keys() | _LOCK_PAIRS.keys() | {"setsockopt"}
+
+
+def check_repeated_wait_timeout(cfg, addon, report=None):
+    for call in cfg.tokenlist:
+        if call.str not in HANDLE_WAITS or not _is_call(call) or (call.previous and call.previous.str == '.'):
+            continue
+        scope = call.scope
+        while scope and scope.type not in ('For', 'While', 'Do', 'Function', 'Lambda'):
+            scope = scope.nestedIn
+        if not scope or scope.type != 'For' or not scope.bodyStart:
+            continue
+        args = _call_args(call.next)
+        if len(args) != HANDLE_WAITS[call.str] or args[0].str != '[':
+            continue
+        index = args[0].astOperand2
+        timeout = args[1].getKnownIntValue()
+        if not index or not index.varId or timeout is None or not 0 < timeout < 0xffffffff:
+            continue
+        close = scope.bodyStart.previous
+        if not close or close.str != ')' or not close.previous:
+            continue
+        last = close.previous
+        op = last.previous if last.varId == index.varId else last
+        if op and op.str in ('++', '--') and op.astOperand1 and op.astOperand1.varId == index.varId:
+            (report or cppcheckdata.reportError)(
+                call, 'warning', f"{call.str} gives each handle the full timeout. "
+                "Consider a shared deadline for the batch.", addon, 'repeatedWaitTimeout')
+
+
 def check_absolute_wait_literal(cfg, addon, report=None):
     for call in cfg.tokenlist:
         if call.str not in WAIT_ARGUMENTS or not _is_call(call):
@@ -1099,12 +1331,22 @@ def check_absolute_wait_literal(cfg, addon, report=None):
             cur = cur.previous
         if not cur or cur.str != ';' or cur.scope is not call.scope:
             continue
-        literal = cur.previous
-        if not literal.isNumber or literal.previous.str != '=':
+        assign = cur.previous
+        while assign and assign.str not in ('=', ';', '{', '}'):
+            assign = assign.previous
+        if not assign or assign.str != '=' or assign.astParent or assign.scope is not call.scope:
             continue
-        field = literal.previous.astOperand1
+        field = assign.astOperand1
+        literal = assign.astOperand2
         if (not field or field.str != '.' or not field.astOperand2 or field.astOperand2.str != 'QuadPart'
-                or not field.astOperand1 or field.astOperand1.varId != local.varId):
+                or not field.astOperand1 or field.astOperand1.varId != local.varId or not literal):
+            continue
+        if not literal.isNumber or literal.previous is not assign or literal.next is not cur:
+            ticks = literal.getKnownIntValue()
+            if ticks is not None and 10000 <= ticks <= 864000000000:
+                (report or cppcheckdata.reportError)(
+                    call, 'warning', f"{call.str} receives a short positive {local.str}.QuadPart "
+                    "expression. Check whether the wait should be relative.", addon, 'absoluteWaitExpression')
             continue
         try:
             ticks = int(literal.str.rstrip('uUlL'), 0)
@@ -1174,8 +1416,12 @@ def _run_configurations(configurations, report=None, record_resets=False):
                 check_uninit_goto_cleanup(cfg, ADDON, report, index=index)
             if releases:
                 check_loop_iterator_uaf(cfg, ADDON, report, index=index)
+        if not names.isdisjoint(_STABILITY_CHECKS):
+            check_stability(cfg, ADDON, report)
         if not names.isdisjoint(WAIT_ARGUMENTS):
             check_absolute_wait_literal(cfg, ADDON, report)
+        if not names.isdisjoint(HANDLE_WAITS):
+            check_repeated_wait_timeout(cfg, ADDON, report)
         check_reversed_byte_copy(cfg, ADDON, report)
 
 
