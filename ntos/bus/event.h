@@ -105,6 +105,7 @@ AML_EVENT_STATUS AmlSuspendEvent(AML_EVENTS *Events, AML_NODE *Device, uint16_t 
 AML_EVENT_STATUS AmlFinishEvent(AML_EVENTS *Events, AML_NODE *Device, uint16_t Index);
 AML_EVENT_STATUS AmlMaskEvent(AML_EVENTS *Events, AML_NODE *Device, uint16_t Index, int Mask);
 AML_EVENT_STATUS AmlSetupWakeEvent(AML_EVENTS *Events, AML_NODE *Device, uint16_t Index, AML_NODE *Wake);
+AML_EVENT_STATUS AmlAllowWakeEvent(AML_EVENTS *Events, AML_NODE *Device, uint16_t Index);
 AML_EVENT_STATUS AmlEnableWakeEvent(AML_EVENTS *Events, AML_NODE *Device, uint16_t Index, int Enable);
 AML_EVENT_STATUS AmlDisableAllEvents(AML_EVENTS *Events);
 AML_EVENT_STATUS AmlEnableAllEvents(AML_EVENTS *Events, int Wake);

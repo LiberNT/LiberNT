@@ -11,6 +11,8 @@
 #define EVENTS_OFF  0xE0
 #define EVENTS_ON   0xE1
 #define ACPI_MODE   0xE2
+#define WAKE_ON     0xE3
+#define WAKE_OFF    0xE4
 #define CONTROL_A   0x604
 #define CONTROL_B   0x644
 #define STATUS_A    0x600
@@ -59,6 +61,21 @@ LbpWakeThermal(PBUS_DEVICE Device)
 {
     HOST_CHECK(Device == &Bus && EventState == PowerSystemWorking);
     ++ThermalWoken;
+}
+
+/* Before anything that the firmware hears of the sleep, and again once the system is back */
+VOID
+LbpArmSleep(SYSTEM_POWER_STATE State)
+{
+    HOST_CHECK(State > PowerSystemWorking && !LbpAmlOwned());
+    Note(WAKE_ON);
+}
+
+VOID
+LbpDisarmSleep(VOID)
+{
+    HOST_CHECK(EventState == PowerSystemWorking);
+    Note(WAKE_OFF);
 }
 
 #include "sleep_power.h"
@@ -302,22 +319,22 @@ TestOff(VOID)
 {
     (void)Order();
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemShutdown) == STATUS_SUCCESS);
-    HOST_CHECK(Order() == 0x5560E0 && EventState == PowerSystemShutdown);
+    HOST_CHECK(Order() == 0xE35560E0 && EventState == PowerSystemShutdown);
 
     /* A machine that is going off goes off, whatever its firmware says */
     Firmware("\\FAIL")->Value.Number = 1;
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemShutdown) == STATUS_SUCCESS);
-    HOST_CHECK(Order() == 0x5560E0);
+    HOST_CHECK(Order() == 0xE35560E0);
     Firmware("\\FAIL")->Value.Number = 0;
 
     Rename("\\_PTS", "HIDE");
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemShutdown) == STATUS_SUCCESS);
-    HOST_CHECK(Order() == 0x60E0);
+    HOST_CHECK(Order() == 0xE360E0);
     Rename("\\HIDE", "_PTS");
 
     Bus.AmlStopping = TRUE;
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemShutdown) == STATUS_SUCCESS);
-    HOST_CHECK(Order() == 0xE0);
+    HOST_CHECK(Order() == 0xE3E0);
     Bus.AmlStopping = FALSE;
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemUnspecified) == STATUS_INVALID_PARAMETER);
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemMaximum) == STATUS_INVALID_PARAMETER);
@@ -329,10 +346,10 @@ TestSleepAndWake(VOID)
 {
     static const struct { SYSTEM_POWER_STATE State; ULONGLONG Down, Up; } Cases[] =
     {
-        {PowerSystemSleeping1, 0x5163E0, 0xE262E17161},
-        {PowerSystemSleeping2, 0x5263E0, 0xE262E17261},
-        {PowerSystemSleeping3, 0x5363E0, 0xE262E17361},
-        {PowerSystemHibernate, 0x5464E0, 0xE262E17461},
+        {PowerSystemSleeping1, 0xE35163E0, 0xE262E17161E4},
+        {PowerSystemSleeping2, 0xE35263E0, 0xE262E17261E4},
+        {PowerSystemSleeping3, 0xE35363E0, 0xE262E17361E4},
+        {PowerSystemHibernate, 0xE35464E0, 0xE262E17461E4},
     };
     ULONG I;
 
@@ -350,7 +367,7 @@ TestSleepAndWake(VOID)
     /* The system stays awake with its events on when the firmware is not ready */
     Firmware("\\FAIL")->Value.Number = 1;
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemSleeping3) == STATUS_ACPI_INVALID_DATA);
-    HOST_CHECK(Order() == 0x53 && EventState == PowerSystemWorking);
+    HOST_CHECK(Order() == 0xE353E4 && EventState == PowerSystemWorking);
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemWorking) == STATUS_SUCCESS && !Order());
     Firmware("\\FAIL")->Value.Number = 0;
     ThermalWoken = ModeRestored = 0;
@@ -360,7 +377,7 @@ static ULONGLONG
 Wake(VOID)
 {
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemSleeping3) == STATUS_SUCCESS);
-    HOST_CHECK(Order() == 0x5363E0);
+    HOST_CHECK(Order() == 0xE35363E0);
     HOST_CHECK(LbpSetSystemState(&Bus, PowerSystemWorking) == STATUS_SUCCESS);
     return Order();
 }
@@ -393,7 +410,7 @@ TestLinks(VOID)
 
     HOST_CHECK(Now->Value.Kind == AmlBuffer && Now->Value.Size == sizeof(Changed));
     memcpy(Now->Value.Bytes, Changed, sizeof(Changed));
-    HOST_CHECK(Wake() == 0xE262E173D161);
+    HOST_CHECK(Wake() == 0xE262E173D161E4);
     HOST_CHECK(Now->Value.Size == sizeof(Changed) && !memcmp(Now->Value.Bytes, Before, sizeof(Changed)));
     ExFreePoolWithTag(LbpLinks, BUS_TAG);
     LbpLinks = NULL;
@@ -407,15 +424,15 @@ TestPowerResources(VOID)
 
     A->PowerUsers = 2;
     B->PowerUsers = 1;
-    HOST_CHECK(Wake() == 0xE262E17361);
+    HOST_CHECK(Wake() == 0xE262E17361E4);
 
     Firmware("\\STAA")->Value.Number = Firmware("\\STAB")->Value.Number = Firmware("\\STAC")->Value.Number = 0;
-    HOST_CHECK(Wake() == 0xE262E173A1B161);
+    HOST_CHECK(Wake() == 0xE262E173A1B161E4);
     HOST_CHECK(Read("\\STAA") == 1 && Read("\\STAB") == 1 && !Read("\\STAC"));
     HOST_CHECK(A->PowerUsers == 2 && B->PowerUsers == 1 && !C->PowerUsers);
 
     Firmware("\\STAB")->Value.Number = 0;
-    HOST_CHECK(Wake() == 0xE262E173B161);
+    HOST_CHECK(Wake() == 0xE262E173B161E4);
     HOST_CHECK(!A->PowerTransition && !B->PowerTransition && !C->PowerTransition);
     A->PowerUsers = B->PowerUsers = 0;
 }

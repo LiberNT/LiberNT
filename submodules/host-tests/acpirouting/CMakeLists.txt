@@ -205,7 +205,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h SOURCE ${BUS_DIR}/acpi.c
     FUNCTIONS LbpRequestCheck LbpNotify LbpRegionRegistration LbpUpdateSerial LbpRefreshSerial LbpSerialAccess
               LbpGpioConnect LbpGpioDisconnect LbpDetachNode LbpGpioAccess
               LbpLittle LbpDescriptor LbpGpioMethod LbpParseGpioEvents LbpQueryGpioEvents LbpDispatchGpioEvent
-              LbpValue LbpInteger LbpDependenciesReady LbpPresent LbpSwitchResource LbpDropPower LbpPowerList LbpLosesPower LbpChangePower)
+              LbpValue LbpInteger LbpDependenciesReady LbpPresent LbpSwitchResource LbpDropPower LbpPowerList LbpLosesPower LbpTakePower LbpChangePower)
 add_executable(acpi_connections t_connections.c ${BUS_DIR}/aml.c
     ${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h ${CMAKE_CURRENT_BINARY_DIR}/power_set.h)
 target_include_directories(acpi_connections PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include ${BUS_DIR} ${HOSTWDK_DIR}/include)
@@ -261,7 +261,7 @@ if(ACPI_IASL)
             "typedef struct _BUS_CALLOUT" "} BUS_CALLOUT;"
         FUNCTIONS LbpAcquireAml LbpAmlOwned LbpReleaseAml LbpSuspendAml LbpResumeAml LbpFinishWait LbpCancelWait LbpStopAml LbpWakeAml LbpWaitAml
             LbpAllocate LbpRewind LbpTemporary LbpFreeHeap LbpStackAvailable LbpRunCallout LbpRunBlock LbpTimer LbpStall LbpOpenContext
-            LbpValue LbpAwaitPower LbpSwitchResource LbpDropPower LbpPowerList LbpLosesPower LbpChangePower LbpSetPower LbpReleasePower LbpForgetPower)
+            LbpValue LbpAwaitPower LbpSwitchResource LbpDropPower LbpPowerList LbpLosesPower LbpTakePower LbpHoldPower LbpChangePower LbpSetPower LbpReleasePower LbpForgetPower)
     set(POWER_AML ${CMAKE_CURRENT_BINARY_DIR}/power_wait)
     add_custom_command(OUTPUT ${POWER_AML}.aml
         COMMAND ${ACPI_IASL} -oa -p ${POWER_AML} ${CMAKE_CURRENT_SOURCE_DIR}/power_wait.asl
@@ -288,6 +288,15 @@ if(ACPI_IASL)
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_types.h
             ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h ${CMAKE_CURRENT_BINARY_DIR}/sleep_power.h ${SLEEP_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${SLEEP_AML}.aml\"")
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/wake_integer.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpInteger)
+    set(WAKE_AML ${CMAKE_CURRENT_BINARY_DIR}/wake)
+    add_custom_command(OUTPUT ${WAKE_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${WAKE_AML} ${CMAKE_CURRENT_SOURCE_DIR}/wake.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/wake.asl VERBATIM)
+    host_c_test(NAME acpi.wake SOURCE t_wake.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/wake_integer.h ${WAKE_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${WAKE_AML}.aml\"")
 
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/controller_module.h "#include \"controller_registration.h\"\n#include \"controller_add.h\"\n")
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_registration.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpRegionRegistration)

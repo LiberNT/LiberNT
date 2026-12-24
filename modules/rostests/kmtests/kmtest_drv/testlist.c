@@ -671,6 +671,8 @@ KMT_TESTFUNC Test_IoActivityId;
 KMT_TESTFUNC Test_IoI8042Hook;
 KMT_TESTFUNC Test_IoI8042Sync;
 KMT_TESTFUNC Test_IoAcpiIoctl;
+KMT_TESTFUNC Test_IoAcpiWake;
+KMT_TESTFUNC Test_IoPciWake;
 KMT_TESTFUNC Test_IoErrorLogEntry;
 KMT_TESTFUNC Test_IoPciPdoPnp;
 KMT_TESTFUNC Test_IoRamdiskPnp;
@@ -1082,6 +1084,8 @@ const KMT_TEST TestList[] =
     { "IoI8042Hook",                        Test_IoI8042Hook },
     { "IoI8042Sync",                        Test_IoI8042Sync },
     { "IoAcpiIoctl",                        Test_IoAcpiIoctl },
+    { "IoAcpiWake",                         Test_IoAcpiWake },
+    { "IoPciWake",                          Test_IoPciWake },
     { "IoErrorLogEntry",                    Test_IoErrorLogEntry },
     { "IoPciPdoPnp",                        Test_IoPciPdoPnp },
     { "IoRamdiskPnp",                       Test_IoRamdiskPnp },

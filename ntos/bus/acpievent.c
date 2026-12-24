@@ -755,6 +755,8 @@ LbpDeliverNotify(void *Opaque, AML_NODE *Node, uint64_t Code)
         LbpNotifyButton(Device, (ULONG)Code);
     if (Device->Thermal.Present)
         LbpNotifyThermal(Device, (ULONG)Code);
+    if (Code == AML_NOTIFY_DEVICE_WAKE)
+        LbpSignalWake(Device);
     KeAcquireSpinLock(&Device->NotifyLock, &Irql);
     if (Device->NotifyCallback)
     {
@@ -1584,6 +1586,56 @@ LbpStopEvents(PBUS_DEVICE Bus)
     LbpEventBus = NULL;
 }
 
+BOOLEAN
+LbpWakeEventExists(AML_NODE *GpeDevice, USHORT Gpe)
+{
+    unsigned Information;
+
+    ASSERT(LbpAmlOwned());
+    return LbpEvents && AmlQueryEvent(LbpEvents, GpeDevice, Gpe, &Information) == AmlEventSuccess;
+}
+
+/* Without a method for the event, the event itself stands for the device */
+BOOLEAN
+LbpPrepareWakeEvent(AML_NODE *GpeDevice, USHORT Gpe, AML_NODE *Node)
+{
+    AML_EVENT_STATUS Status;
+
+    ASSERT(!LbpAmlOwned());
+    if (!ExAcquireRundownProtection(&LbpEventRundown))
+        return FALSE;
+    Status = Node ? AmlSetupWakeEvent(LbpEvents, GpeDevice, Gpe, Node) : AmlAllowWakeEvent(LbpEvents, GpeDevice, Gpe);
+    ExReleaseRundownProtection(&LbpEventRundown);
+    if (Status != AmlEventSuccess && Status != AmlEventExists)
+        DPRINT1("ACPI: event %u cannot wake the system, error %u\n", Gpe, Status);
+    return Status == AmlEventSuccess || Status == AmlEventExists;
+}
+
+VOID
+LbpSwitchWakeEvent(AML_NODE *GpeDevice, USHORT Gpe, BOOLEAN Enable)
+{
+    AML_EVENT_STATUS Status;
+
+    if (!ExAcquireRundownProtection(&LbpEventRundown))
+        return;
+    Status = (Enable ? AmlEnableEvent : AmlDisableEvent)(LbpEvents, GpeDevice, Gpe);
+    if (Status != AmlEventSuccess)
+        DPRINT1("ACPI: event %u not switched, error %u\n", Gpe, Status);
+    ExReleaseRundownProtection(&LbpEventRundown);
+}
+
+VOID
+LbpMaskWakeEvent(AML_NODE *GpeDevice, USHORT Gpe, BOOLEAN Enable)
+{
+    AML_EVENT_STATUS Status;
+
+    if (!ExAcquireRundownProtection(&LbpEventRundown))
+        return;
+    Status = AmlEnableWakeEvent(LbpEvents, GpeDevice, Gpe, Enable);
+    ASSERT(Status == AmlEventSuccess);
+    ExReleaseRundownProtection(&LbpEventRundown);
+}
+
 VOID
 LbpPowerEvents(SYSTEM_POWER_STATE State)
 {
@@ -1591,7 +1643,7 @@ LbpPowerEvents(SYSTEM_POWER_STATE State)
 
     if (KeGetCurrentIrql() != PASSIVE_LEVEL || !ExAcquireRundownProtection(&LbpEventRundown))
         return;
-    Status = State == PowerSystemWorking ? AmlResumeEvents(LbpEvents) : AmlDisableAllEvents(LbpEvents);
+    Status = State == PowerSystemWorking ? AmlResumeEvents(LbpEvents) : AmlEnableAllEvents(LbpEvents, 1);
     if (Status != AmlEventSuccess)
         DPRINT1("ACPI: events not switched for system state %d, error %u\n", State, Status);
     ExReleaseRundownProtection(&LbpEventRundown);

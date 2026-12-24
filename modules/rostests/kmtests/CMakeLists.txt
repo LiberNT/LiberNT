@@ -310,6 +310,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoStackKM.c
     ntos_io/IoActivityId.c
     ntos_io/IoAcpiIoctl.c
+    ntos_io/IoAcpiWake.c
     ntos_io/IoPciPdoPnp.c
     ntos_io/IoRamdiskPnp.c
     ntos_io/IoI8042Hook.c

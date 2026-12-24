@@ -80,6 +80,7 @@ typedef struct _BUS_DEVICE
     PBUS_POWER_SET Power, Retiring;
     DEVICE_POWER_STATE PowerState;
     BOOLEAN PowerLost;
+    struct { BOOLEAN Armed; struct _BUS_DEVICE *Source; } Wake;
 } BUS_DEVICE, *PBUS_DEVICE;
 static struct { PVOID OwnerThread; } LbpAmlMutex;
 static AML_NODE *LbpNamespace;
@@ -99,6 +100,8 @@ static NTSTATUS LbpTransferSerial(PBUS_DEVICE, const uint8_t *, unsigned, const 
 #define KeReadStateMutant(m) 0
 #define PASSIVE_LEVEL 0
 #define LbpStopGpioWaits(d) HOST_CHECK(LbpAmlMutex.OwnerThread && (d))
+#define LbpAmlOwned() (LbpAmlMutex.OwnerThread != NULL)
+#define DPRINT1(...) HOST_CHECK(0)
 #define ASSERT HOST_CHECK
 #define PAGED_CODE() ((void)0)
 #define KeGetCurrentThread() ((PVOID)&LbpAmlMutex)

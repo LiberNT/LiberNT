@@ -31,6 +31,7 @@ typedef struct _BUS_LINK
 static PBUS_DEVICE LbpSleepBus;
 static SYSTEM_POWER_STATE LbpSleepState = PowerSystemWorking;
 static PBUS_LINK LbpLinks;
+static ULONG LbpOffered = 1 << PowerSystemWorking | 1 << PowerSystemHibernate | 1 << PowerSystemShutdown;
 
 /* The first two values of a \_Sx package go to the two PM1 control registers; one value may hold both */
 static BOOLEAN
@@ -97,14 +98,35 @@ LbpRegisterSleepStates(PBUS_DEVICE Bus)
     PPM_DISPATCH_TABLE HalTable;
     NTSTATUS Status;
 
+    CHAR Name[] = "_S1_";
+    ULONG State, Offered = 1 << PowerSystemWorking;
+    UCHAR Types[2];
+
     PAGED_CODE();
     ASSERT(Bus->Fdo && !Bus->Pci);
     ASSERT(!LbpAmlOwned());
     LbpSleepBus = Bus;
+    LbpAcquireAml();
+    for (State = PowerSystemSleeping1; LbpFirmwareRoot() && State < PowerSystemMaximum; ++State)
+    {
+        Name[2] = (CHAR)('0' + State - PowerSystemWorking);
+        if (LbpReadSleepType(LbpFirmwareRoot(), Name, &Types[0], &Types[1]))
+            Offered |= 1 << State;
+    }
+    if (LbpFirmwareRoot())
+        LbpOffered = Offered;
+    LbpReleaseAml();
     Status = HalInitPowerManagement(&Table, &HalTable);
     if (!NT_SUCCESS(Status))
         DPRINT1("ACPI: the HAL offers no sleep state, status 0x%08lx\n", Status);
     LbpSleepBus = NULL;
+}
+
+BOOLEAN
+LbpSleepOffered(SYSTEM_POWER_STATE State)
+{
+    ASSERT(State >= PowerSystemWorking && State < PowerSystemMaximum);
+    return (LbpOffered >> State) & 1;
 }
 
 static BOOLEAN
@@ -208,6 +230,7 @@ LbpWakeSystem(PBUS_DEVICE Bus)
     }
     LbpIndicate(Bus, BusIndicatorWorking);
     LbpReleaseAml();
+    LbpDisarmSleep();
     LbpWakeThermal(Bus);
 }
 
@@ -232,6 +255,7 @@ LbpSetSystemState(PBUS_DEVICE Bus, SYSTEM_POWER_STATE State)
         return STATUS_SUCCESS;
     }
     ASSERT(LbpSleepState == PowerSystemWorking);
+    LbpArmSleep(State);
     LbpAcquireAml();
     Root = LbpFirmwareRoot();
     Ready = !Root || LbpTellFirmware(Bus, AmlChild(Root, "_PTS"), &Input);
@@ -240,7 +264,10 @@ LbpSetSystemState(PBUS_DEVICE Bus, SYSTEM_POWER_STATE State)
                          State == PowerSystemHibernate ? BusIndicatorHibernating : BusIndicatorSleeping);
     LbpReleaseAml();
     if (!Ready && State != PowerSystemShutdown)
+    {
+        LbpDisarmSleep();
         return STATUS_ACPI_INVALID_DATA;
+    }
     if (State != PowerSystemShutdown)
         LbpSleepState = State;
     LbpPowerEvents(State);

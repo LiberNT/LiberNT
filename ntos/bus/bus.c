@@ -32,6 +32,7 @@ LbpInitialize(PDEVICE_OBJECT Object, BOOLEAN Pci, BOOLEAN Fdo)
         Device->PowerRequests[I].Device = Device;
         ExInitializeWorkItem(&Device->PowerRequests[I].Work, LbpPowerWorker, &Device->PowerRequests[I]);
     }
+    LbpCreateWake(Device);
     InitializeListHead(&Device->Button.Irps);
     InitializeListHead(&Device->Thermal.Irps);
     InitializeListHead(&Device->Thermal.Coolers);
@@ -221,6 +222,8 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
         if (!NT_SUCCESS(Status))
             return Status;
     }
+    if (!Device->Fdo)
+        LbpStartWake(Device);
     KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
     /* LbpConfigurePci wakes a PCI function, which has registers to get back as well */
     if (!Device->Fdo && !Device->Pci && Device->Node && Device->PowerState > PowerDeviceD0)
@@ -593,11 +596,7 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             /* A host bridge runs without a driver, no other PCI function does */
             if (Device->Pci && Device->PciConfig.BaseClass == PCI_CLASS_BRIDGE_DEV && Device->PciConfig.SubClass == PCI_SUBCLASS_BR_HOST)
                 Caps->RawDeviceOK = Caps->SurpriseRemovalOK = TRUE;
-            Caps->DeviceState[PowerSystemWorking] = PowerDeviceD0;
-            for (ULONG I = PowerSystemSleeping1; I < PowerSystemMaximum; I++)
-                Caps->DeviceState[I] = PowerDeviceD3;
-            Caps->SystemWake = PowerSystemUnspecified;
-            Caps->DeviceWake = PowerDeviceUnspecified;
+            LbpQueryPower(Device, Caps);
             return STATUS_SUCCESS;
         case IRP_MN_QUERY_BUS_INFORMATION:
             Bus = ExAllocatePoolWithTag(PagedPool, sizeof(*Bus), BUS_TAG);
@@ -831,7 +830,14 @@ LbpSetChildPower(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack)
     PAGED_CODE();
     ASSERT(!Device->Fdo);
     if (Stack->Parameters.Power.Type == SystemPowerState)
-        return Device->Pci ? LbpSetFunctionSystem(Device, Stack->Parameters.Power.State.SystemState) : STATUS_SUCCESS;
+    {
+        if (!Device->Pci)
+            return STATUS_SUCCESS;
+        Status = LbpSetFunctionSystem(Device, Stack->Parameters.Power.State.SystemState);
+        if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
+            LbpCheckSignal(Device, FALSE);
+        return Status;
+    }
     if (Device->Pci)
         Status = LbpSetFunctionPower(Device, State, Stack->Parameters.Power.ShutdownType);
     else if (Device->Node)
@@ -872,6 +878,8 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
     ASSERT(Device->Self == Object);
     if (Stack->MajorFunction == IRP_MJ_PNP)
     {
+        if (!Device->Fdo && (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE || Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL))
+            LbpStopWake(Device);
         if (Device->Node && (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE ||
             Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL || Stack->MinorFunction == IRP_MN_STOP_DEVICE))
             LbpStopAml(Device, TRUE);
@@ -929,9 +937,12 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
                 return STATUS_PENDING;
             }
         }
-        /* Neither bus advertises a wake source in DEVICE_CAPABILITIES. */
         if (!Forward && Stack->MinorFunction == IRP_MN_WAIT_WAKE)
-            Status = Irp->Cancel ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED;
+        {
+            Status = LbpWaitWake(Device, Irp);
+            if (Status == STATUS_PENDING)
+                return Status;
+        }
         else if (Stack->MinorFunction != IRP_MN_SET_POWER && Stack->MinorFunction != IRP_MN_QUERY_POWER)
             Status = Irp->IoStatus.Status;
     }

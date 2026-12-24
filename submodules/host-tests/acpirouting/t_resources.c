@@ -76,6 +76,7 @@ LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULO
 
 NTSTATUS LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child) { return STATUS_NOT_SUPPORTED; }
 VOID LbpFindMessages(PBUS_DEVICE Device) { }
+VOID LbpReadPowerAbility(PBUS_DEVICE Device) { }
 NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requirements) { return STATUS_SUCCESS; }
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device) { return STATUS_SUCCESS; }
 VOID LbpMatchPayload(PBUS_DEVICE Device) { }

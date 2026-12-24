@@ -32,6 +32,7 @@ LbpRegister(PBUS_DEVICE Device, const GUID *Class, PUNICODE_STRING Name)
 
 VOID LbpNameProcessor(PDEVICE_OBJECT Physical) { HOST_CHECK(!Registered); }
 VOID LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping) { HOST_CHECK(!Stopping && Device->Started); }
+VOID LbpStartWake(PBUS_DEVICE Device) { HOST_CHECK(!Device->Started); }
 VOID LbpStartButton(PBUS_DEVICE Device) { HOST_CHECK(Device->PowerState <= PowerDeviceD0); }
 VOID LbpBindFunction(PBUS_DEVICE Device) { HOST_CHECK(0); }
 VOID LbpDeleteChild(PBUS_DEVICE Child) { HOST_CHECK(0); }

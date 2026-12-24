@@ -6,6 +6,7 @@
  */
 
 #include "aml_host.h"
+#include "ntos/bus/event.h"
 #include <wdmguid.h>
 #include <poclass.h>
 #include <oprghdlr.h>
@@ -33,6 +34,13 @@ VOID LbpFreeMessages(PBUS_DEVICE Device) { }
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Object, POWER_STATE_TYPE Type, POWER_STATE State) { return State; }
 VOID LbpSendNotify(AML_NODE *Node, ULONGLONG Code) { HOST_CHECK(0); }
+VOID LbpCreateWake(PBUS_DEVICE Device) { }
+VOID LbpStartWake(PBUS_DEVICE Device) { }
+VOID LbpQueryPower(PBUS_DEVICE Device, PDEVICE_CAPABILITIES Caps) { HOST_CHECK(!Device->Fdo); }
+VOID LbpStopWake(PBUS_DEVICE Device) { }
+VOID LbpCheckSignal(PBUS_DEVICE Device, BOOLEAN Named) { HOST_CHECK(0); }
+VOID LbpSignalWake(PBUS_DEVICE Device) { HOST_CHECK(!Device->Fdo); }
+NTSTATUS LbpWaitWake(PBUS_DEVICE Device, PIRP Irp) { HOST_CHECK(0); return STATUS_NOT_SUPPORTED; }
 static VOID LbpNotifyButton(PBUS_DEVICE Device, ULONG Code) { HOST_CHECK(0); }
 static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code) { return 1; }
 #include "thermal_module.h"

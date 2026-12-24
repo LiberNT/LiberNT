@@ -95,6 +95,7 @@ set(_bus_sources
     ${REACTOS_SOURCE_DIR}/ntos/bus/serial.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/sleep.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/thermal.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/wake.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/eval.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/bus.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/message.c

@@ -129,6 +129,7 @@ LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child)
 }
 
 VOID LbpFindMessages(PBUS_DEVICE Device) { }
+VOID LbpReadPowerAbility(PBUS_DEVICE Device) { }
 NTSTATUS LbpWakeFunction(PBUS_DEVICE Device) { return STATUS_SUCCESS; }
 NTSTATUS LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated) { return STATUS_SUCCESS; }
 AML_NODE *LbpFindFunction(AML_NODE *Root, ULONG Address) { return NULL; }

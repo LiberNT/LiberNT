@@ -331,6 +331,7 @@ LbpDiscoverPci(PBUS_DEVICE Bus)
             if (!NT_SUCCESS(Status))
                 return Status;
             LbpFindMessages(Child);
+            LbpReadPowerAbility(Child);
             if (!Function && !PCI_MULTIFUNCTION_DEVICE(&Header))
                 break;
         }

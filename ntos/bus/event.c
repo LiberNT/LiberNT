@@ -1118,6 +1118,28 @@ Done:
     return Status;
 }
 
+/* The method of the event names the device, so it goes on running while the system works */
+AML_EVENT_STATUS
+AmlAllowWakeEvent(AML_EVENTS *Events, AML_NODE *Device, uint16_t Index)
+{
+    AML_EVENT_STATUS Status = AmlEventNotFound;
+    AML_GPE *Gpe;
+    uintptr_t State = Events->Host->Lock();
+
+    Gpe = AmlFindGpe(Events, Device, Index);
+    if (Gpe)
+    {
+        Status = AmlEventNoHandler;
+        if (AmlGpeHandled(Gpe))
+        {
+            Gpe->Wake = 1;
+            Status = AmlEventSuccess;
+        }
+    }
+    Events->Host->Unlock(State);
+    return Status;
+}
+
 AML_EVENT_STATUS
 AmlEnableWakeEvent(AML_EVENTS *Events, AML_NODE *Device, uint16_t Index, int Enable)
 {

@@ -51,6 +51,7 @@ LbpBindFunction(PBUS_DEVICE Device)
     LbpAcquireAml();
     Device->NextFunction = LbpFunctions;
     LbpFunctions = Device;
+    LbpResetWake(Device);
     LbpReleaseAml();
 }
 

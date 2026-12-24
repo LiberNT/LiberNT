@@ -161,6 +161,7 @@ LbpInitializeAml(VOID)
     KeInitializeEvent(&LbpPowerChanged, NotificationEvent, FALSE);
     LbpInitializeCooling();
     LbpInitializeEvents();
+    LbpInitializeWake();
     LbpCaptureTableRanges(KeLoaderBlock);
 }
 
@@ -890,7 +891,7 @@ LbpValue(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, AML_VALUE *Result)
     return AmlEvaluate(Context, AmlChild(Scope, Name), NULL, 0, Result) != 0;
 }
 
-static ULONGLONG
+ULONGLONG
 LbpInteger(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, ULONGLONG Default)
 {
     AML_VALUE Value;
@@ -1542,7 +1543,7 @@ LbpSwitchResource(AML_CONTEXT *Context, AML_NODE *Node, PCSTR Method)
     return Switched;
 }
 
-static BOOLEAN
+BOOLEAN
 LbpDropPower(AML_CONTEXT *Context, PBUS_POWER_SET *Pointer, BOOLEAN Final)
 {
     PBUS_POWER_SET Set = *Pointer;
@@ -1567,32 +1568,32 @@ LbpDropPower(AML_CONTEXT *Context, PBUS_POWER_SET *Pointer, BOOLEAN Final)
 }
 
 static NTSTATUS
-LbpPowerList(AML_CONTEXT *Context, AML_NODE *Device, PCSTR Name, PBUS_POWER_SET *Pointer)
+LbpPowerList(AML_CONTEXT *Context, AML_NODE *Device, PCSTR Name, ULONG First, PBUS_POWER_SET *Pointer)
 {
     AML_VALUE List;
     AML_NODE *Node;
-    PBUS_POWER_SET Set;
-    ULONG I, J, Budget = 100000;
+    PBUS_POWER_SET Set, Old = *Pointer;
+    ULONG I, J, Held = Old ? Old->Count : 0, Budget = 100000;
 
-    ASSERT(!*Pointer);
     if (!AmlChild(Device, Name))
         return STATUS_SUCCESS;
     if (!LbpValue(Context, Device, Name, &List) || List.Kind != AmlPackage || List.Size > 65535)
         return STATUS_ACPI_INVALID_DATA;
-    if (!List.Size)
+    if (List.Size <= First)
         return STATUS_SUCCESS;
-    Set = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(BUS_POWER_SET, Nodes) + List.Size * sizeof(AML_NODE *), BUS_TAG);
+    Set = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(BUS_POWER_SET, Nodes) + (Held + List.Size - First) * sizeof(AML_NODE *), BUS_TAG);
     if (!Set)
         return STATUS_INSUFFICIENT_RESOURCES;
-    Set->Count = 0;
-    for (I = 0; I < List.Size; ++I)
+    if (Held)
+        RtlCopyMemory(Set->Nodes, Old->Nodes, Held * sizeof(AML_NODE *));
+    for (I = First; I < List.Size; ++I, ++Held)
     {
         if (List.Items[I].Kind != AmlReference)
             goto Invalid;
         Node = List.Items[I].Object;
         if (!Node || Node->Value.Kind != AmlPower || Node->PowerUsers == MAXULONG)
             goto Invalid;
-        for (J = I; J; --J)
+        for (J = Held; J; --J)
         {
             if (!Budget)
                 goto Invalid;
@@ -1603,7 +1604,9 @@ LbpPowerList(AML_CONTEXT *Context, AML_NODE *Device, PCSTR Name, PBUS_POWER_SET 
         }
         Set->Nodes[J] = Node;
     }
-    Set->Count = List.Size;
+    Set->Count = Held;
+    if (Old)
+        ExFreePoolWithTag(Old, BUS_TAG);
     *Pointer = Set;
     return STATUS_SUCCESS;
 
@@ -1686,15 +1689,53 @@ LbpLosesPower(PBUS_POWER_SET Now, PBUS_POWER_SET Next)
 }
 
 /* _PR3 names what D3hot needs; a device that may go to D3cold gets none of it */
+/* Count goes along with what was switched on, so that a set that failed can be dropped */
+static NTSTATUS
+LbpTakePower(AML_CONTEXT *Context, PBUS_POWER_SET Set)
+{
+    ULONG I, Count = Set ? Set->Count : 0;
+    AML_NODE *Node;
+
+    ASSERT(LbpAmlOwned());
+    if (Set)
+        Set->Count = 0;
+    for (I = 0; I < Count; ++I)
+    {
+        Node = Set->Nodes[I];
+        while (Node->PowerTransition)
+            if (!LbpAwaitPower())
+                return STATUS_DEVICE_BUSY;
+        if (Node->PowerUsers == MAXULONG || (!Node->PowerUsers && !LbpSwitchResource(Context, Node, "_ON_")))
+            return STATUS_ACPI_INVALID_DATA;
+        ++Node->PowerUsers;
+        ++Set->Count;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* The power a device needs to wake the system, until LbpDropPower lets it go */
+NTSTATUS
+LbpHoldPower(AML_CONTEXT *Context, PBUS_DEVICE Device, PBUS_POWER_SET *Pointer)
+{
+    NTSTATUS Status;
+
+    ASSERT(LbpAmlOwned());
+    ASSERT(!*Pointer);
+    Status = LbpPowerList(Context, Device->Node, "_PRW", 2, Pointer);
+    if (NT_SUCCESS(Status))
+        Status = LbpTakePower(Context, *Pointer);
+    if (!NT_SUCCESS(Status))
+        LbpDropPower(Context, Pointer, TRUE);
+    return Status;
+}
+
 static NTSTATUS
 LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 {
     CHAR List[] = "_PR0", Method[] = "_PS0";
     PBUS_POWER_SET Next = NULL;
-    AML_NODE *Node;
     AML_VALUE Result;
     NTSTATUS Status = STATUS_SUCCESS;
-    ULONG I, Count;
 
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
     if (State < PowerDeviceD0 || State > PowerDeviceD3)
@@ -1707,46 +1748,28 @@ LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE Stat
     Method[3] = List[3] = (CHAR)('0' + State - PowerDeviceD0);
     if (!Cold)
     {
-        Status = LbpPowerList(Context, Device->Node, List, &Next);
+        Status = LbpPowerList(Context, Device->Node, List, 0, &Next);
         if (!NT_SUCCESS(Status))
             return Status;
     }
-    if (Next)
+    /* The power to wake the system is switched along with the device */
+    if (Device->Wake.Armed && Device->Wake.Source == Device && !NT_SUCCESS(LbpPowerList(Context, Device->Node, "_PRW", 2, &Next)))
+        DPRINT1("ACPI: %.4s has no power to wake the system with\n", Device->Node->Name);
+    Status = LbpTakePower(Context, Next);
+    if (NT_SUCCESS(Status) && AmlChild(Device->Node, Method) && !LbpValue(Context, Device->Node, Method, &Result))
+        Status = STATUS_ACPI_INVALID_DATA;
+    if (!NT_SUCCESS(Status))
     {
-        Count = Next->Count;
-        Next->Count = 0;
-        for (I = 0; I < Count; ++I)
-        {
-            Node = Next->Nodes[I];
-            while (Node->PowerTransition)
-            {
-                if (!LbpAwaitPower())
-                {
-                    Status = STATUS_DEVICE_BUSY;
-                    goto Unwind;
-                }
-            }
-            if (Node->PowerUsers == MAXULONG)
-                goto Unwind;
-            if (!Node->PowerUsers && !LbpSwitchResource(Context, Node, "_ON_"))
-                goto Unwind;
-            ++Node->PowerUsers;
-            ++Next->Count;
-        }
+        Device->Retiring = Next;
+        LbpDropPower(Context, &Device->Retiring, FALSE);
+        return Status;
     }
-    if (AmlChild(Device->Node, Method) && !LbpValue(Context, Device->Node, Method, &Result))
-        goto Unwind;
     if (State > PowerDeviceD0 && LbpLosesPower(Device->Power, Next))
         Device->PowerLost = TRUE;
     Device->Retiring = Device->Power;
     Device->Power = Next;
     Device->PowerState = State;
     return LbpDropPower(Context, &Device->Retiring, FALSE) ? STATUS_SUCCESS : STATUS_ACPI_INVALID_DATA;
-
-Unwind:
-    Device->Retiring = Next;
-    LbpDropPower(Context, &Device->Retiring, FALSE);
-    return Status == STATUS_DEVICE_BUSY ? Status : STATUS_ACPI_INVALID_DATA;
 }
 
 NTSTATUS
@@ -2083,6 +2106,18 @@ LbpInvalidateRoots(PBUS_DEVICE Bus)
     }
 }
 
+static VOID
+LbpResetWakes(PBUS_DEVICE Bus)
+{
+    PLIST_ENTRY Link;
+
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    LbpAcquireAml();
+    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+        LbpResetWake(CONTAINING_RECORD(Link, BUS_DEVICE, Link));
+    LbpReleaseAml();
+}
+
 NTSTATUS
 LbpRefreshAcpi(PBUS_DEVICE Bus)
 {
@@ -2103,6 +2138,7 @@ LbpRefreshAcpi(PBUS_DEVICE Bus)
         ASSERT(!Child->Reported);
         Child->Self->Flags &= ~DO_DEVICE_INITIALIZING;
     }
+    LbpResetWakes(Bus);
     LbpInvalidateRoots(Bus);
     return STATUS_SUCCESS;
 }
@@ -2289,6 +2325,7 @@ LbpDiscoverAcpi(PBUS_DEVICE Bus, PCM_RESOURCE_LIST Resources)
     if (NT_SUCCESS(Status))
     {
         LbpEnableEvents();
+        LbpResetWakes(Bus);
         LbpRegisterSleepStates(Bus);
     }
     if (NT_SUCCESS(Status))

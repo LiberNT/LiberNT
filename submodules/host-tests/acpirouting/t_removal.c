@@ -50,7 +50,7 @@ typedef struct _BUS_DEVICE
     int Fan;
     struct _BUS_DEVICE *FixedButton;
     struct _BUS_POWER_REQUEST { struct _BUS_DEVICE *Device; struct _IRP *Irp; int Work; } PowerRequests[2];
-    int PowerCalls, CurrentState, Removing, Started, Reported, Missing, AmlStopping;
+    int PowerCalls, CurrentState, Removing, Started, Reported, Missing, AmlStopping, WakeStopped;
     int BusNumber, Debugger;
     struct { struct { struct { int DeviceNumber, FunctionNumber; } bits; } u; } SlotNumber;
     struct { int HeaderType; } PciConfig;
@@ -239,6 +239,7 @@ LbpReleaseAml(void)
     AmlHeld = 0;
 }
 
+#define LbpResetWake(device) HOST_CHECK(AmlHeld && (device)->Node)
 #include "bindings.h"
 
 static void
@@ -255,8 +256,31 @@ ReleaseRemoveLockAndWait(int *Lock, PIRP Irp)
     HOST_CHECK(Lock == &Irp->Child->RemoveLock && *Lock == 1);
     HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld && !Irp->Child->Deleted);
     HOST_CHECK(Irp->Child->AmlStopping || !Irp->Child->Node);
+    HOST_CHECK(Irp->Child->WakeStopped || Irp->Child->Fdo);
     HOST_CHECK(!Irp->Child->Button.Caps || (Irp->Child->Button.Stopped && !Irp->Child->Button.Waiting));
     *Lock = 0;
+}
+
+static void
+LbpStopWake(PBUS_DEVICE Device)
+{
+    HOST_CHECK(!Device->Fdo && Device->RemoveLock && !Device->Deleted);
+    HOST_CHECK(!AmlHeld && !Bus.Lock.OwnerThread);
+    Device->WakeStopped = 1;
+}
+
+static void
+LbpCheckSignal(PBUS_DEVICE Device, BOOLEAN Named)
+{
+    HOST_CHECK(Device->Pci && Device->RemoveLock && !Named && FunctionState == PowerSystemWorking && !Irql);
+}
+
+/* It keeps the remove lock of a request that waits */
+static NTSTATUS
+LbpWaitWake(PBUS_DEVICE Device, PIRP Irp)
+{
+    HOST_CHECK(!Device->Fdo && Device->RemoveLock == 1 && Irp->PowerStarted);
+    return Irp->Cancel ? STATUS_CANCELLED : STATUS_PENDING;
 }
 
 static void
@@ -555,9 +579,10 @@ TestPower(void)
         Wake.Cancel = Cancel;
         Wake.IoStatus.Status = STATUS_SUCCESS;
         Status = LbpDispatch(&Child, &Wake);
-        HOST_CHECK(Status == (Cancel ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED));
-        HOST_CHECK(Wake.IoStatus.Status == Status && Wake.Completed && Wake.PowerStarted);
-        HOST_CHECK(!Child.RemoveLock && Child.PowerCalls == 4 && Child.CurrentState == PowerDeviceD0);
+        HOST_CHECK(Status == (Cancel ? STATUS_CANCELLED : STATUS_PENDING));
+        HOST_CHECK(!!Wake.Completed == !!Cancel && Wake.PowerStarted);
+        HOST_CHECK(Child.RemoveLock == !Cancel && Child.PowerCalls == 4 && Child.CurrentState == PowerDeviceD0);
+        Child.RemoveLock = 0;
     }
     HOST_CHECK(FirmwareCalls == 4);
     FirmwareStatus = STATUS_ACPI_INVALID_DATA;

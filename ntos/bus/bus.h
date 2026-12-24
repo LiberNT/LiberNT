@@ -68,6 +68,25 @@ typedef struct _BUS_FUNCTION_POWER
     UCHAR Header[PCI_COMMON_HDR_LENGTH];
     D3COLD_LAST_TRANSITION_STATUS LastTransition;
 } BUS_FUNCTION_POWER;
+/* What _PRW says about the event of a device; Method: the firmware names the device itself */
+typedef struct _BUS_WAKE_EVENT
+{
+    AML_NODE *GpeDevice;
+    USHORT Gpe;
+    BOOLEAN Method;
+    SYSTEM_POWER_STATE State;
+} BUS_WAKE_EVENT;
+/* Signals: the function has a PME signal of its own. Source: the device whose event stands for it, itself or a bridge */
+typedef struct _BUS_WAKE
+{
+    LIST_ENTRY Irps, Ended, Link, Sleeper;
+    WORK_QUEUE_ITEM Work;
+    BOOLEAN Queued, Signalled, Removed, Reset, Prepared, Signals, Armed, Sleeping;
+    PBUS_DEVICE Source;
+    BUS_WAKE_EVENT Event, Mask;
+    DEVICE_POWER_STATE State;
+    PBUS_POWER_SET Power;
+} BUS_WAKE;
 typedef struct _BUS_POWER_REQUEST
 {
     PBUS_DEVICE Device;
@@ -107,6 +126,8 @@ struct _BUS_DEVICE
     PBUS_POWER_SET Power, Retiring;
     DEVICE_POWER_STATE PowerState;
     BUS_FUNCTION_POWER Idle;
+    BUS_WAKE Wake;
+    USHORT PowerAbility; /* The PMC register, 0 without the capability */
     BOOLEAN PowerLost, Quiet;
     PBUS_DEVICE QuietOwner;
     BUS_POWER_REQUEST PowerRequests[DevicePowerState + 1];
@@ -215,6 +236,28 @@ NTSTATUS NTAPI LbpQueryGpioEvents(PVOID Context, ULONG TotalPins, PACPI_GPIO_EVE
 NTSTATUS NTAPI LbpDispatchGpioEvent(PVOID Context, USHORT Pin, BOOLEAN Edge);
 VOID LbpDetachNode(PBUS_DEVICE Device);
 NTSTATUS LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold);
+ULONGLONG LbpInteger(AML_CONTEXT *Context, AML_NODE *Scope, PCSTR Name, ULONGLONG Default);
+NTSTATUS LbpHoldPower(AML_CONTEXT *Context, PBUS_DEVICE Device, PBUS_POWER_SET *Pointer);
+BOOLEAN LbpDropPower(AML_CONTEXT *Context, PBUS_POWER_SET *Pointer, BOOLEAN Final);
+VOID LbpInitializeWake(VOID);
+VOID LbpCreateWake(PBUS_DEVICE Device);
+VOID LbpStartWake(PBUS_DEVICE Device);
+VOID LbpStopWake(PBUS_DEVICE Device);
+VOID LbpResetWake(PBUS_DEVICE Device);
+VOID LbpQueryPower(PBUS_DEVICE Device, PDEVICE_CAPABILITIES Caps);
+NTSTATUS LbpWaitWake(PBUS_DEVICE Device, PIRP Irp);
+VOID LbpCheckSignal(PBUS_DEVICE Device, BOOLEAN Named);
+VOID LbpSignalWake(PBUS_DEVICE Device);
+VOID LbpArmSleep(SYSTEM_POWER_STATE State);
+VOID LbpDisarmSleep(VOID);
+VOID LbpReadPowerAbility(PBUS_DEVICE Device);
+VOID LbpSwitchSignal(PBUS_DEVICE Device, BOOLEAN Enable, BOOLEAN Clear);
+BOOLEAN LbpTakeSignal(PBUS_DEVICE Device, BOOLEAN Named);
+BOOLEAN LbpWakeEventExists(AML_NODE *GpeDevice, USHORT Gpe);
+BOOLEAN LbpPrepareWakeEvent(AML_NODE *GpeDevice, USHORT Gpe, AML_NODE *Node);
+VOID LbpSwitchWakeEvent(AML_NODE *GpeDevice, USHORT Gpe, BOOLEAN Enable);
+VOID LbpMaskWakeEvent(AML_NODE *GpeDevice, USHORT Gpe, BOOLEAN Enable);
+BOOLEAN LbpSleepOffered(SYSTEM_POWER_STATE State);
 VOID LbpQueryIdlePower(PBUS_DEVICE Device, PDEVICE_WAKE_DEPTH Depth, PBOOLEAN Cold);
 VOID LbpReleasePower(PBUS_DEVICE Device);
 VOID LbpInitializeAml(VOID);

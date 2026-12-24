@@ -13,6 +13,7 @@
 #define PCI_READY_POLL_MS   10
 #define PCI_RETRY_VENDORID  0x0001
 #define PCI_PMCSR_STATE     0x0003
+#define PCI_PMCSR_SIGNAL    0x0100
 #define PCI_PMCSR_STATUS    0x8000
 
 BOOLEAN
@@ -184,6 +185,55 @@ LbpWriteState(PBUS_DEVICE Device, DEVICE_POWER_STATE State, PBOOLEAN Changed)
     return TRUE;
 }
 
+VOID
+LbpReadPowerAbility(PBUS_DEVICE Device)
+{
+    USHORT Offset;
+
+    ASSERT(Device->Pci && !Device->Fdo);
+    if (!LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, &Offset) ||
+        !LbpConfig(Device, Offset + FIELD_OFFSET(PCI_PM_CAPABILITY, PMC), &Device->PowerAbility, sizeof(Device->PowerAbility), FALSE))
+        Device->PowerAbility = 0;
+}
+
+static BOOLEAN
+LbpReadSignal(PBUS_DEVICE Device, PUSHORT Offset, PUSHORT Control)
+{
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    if (!Device->PowerAbility || !LbpFindCapability(Device, PCI_CAPABILITY_ID_POWER_MANAGEMENT, Offset))
+        return FALSE;
+    *Offset += FIELD_OFFSET(PCI_PM_CAPABILITY, PMCSR);
+    return LbpConfig(Device, *Offset, Control, sizeof(*Control), FALSE) && *Control != MAXUSHORT;
+}
+
+/* Clear: a signal from before the function was armed, or from the one that is over, means nothing any more */
+VOID
+LbpSwitchSignal(PBUS_DEVICE Device, BOOLEAN Enable, BOOLEAN Clear)
+{
+    USHORT Offset, Control;
+
+    if (!LbpReadSignal(Device, &Offset, &Control))
+        return;
+    Control = (Control & ~(PCI_PMCSR_SIGNAL | PCI_PMCSR_STATUS)) | (Enable ? PCI_PMCSR_SIGNAL : 0) | (Clear ? PCI_PMCSR_STATUS : 0);
+    if (!LbpConfig(Device, Offset, &Control, sizeof(Control), TRUE))
+        DPRINT1("PCI: %02lx:%02x.%u keeps its wake signal as it was\n", Device->BusNumber,
+                Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber);
+}
+
+/* What the firmware says about a function counts where the function has no say, or no power to say it */
+BOOLEAN
+LbpTakeSignal(PBUS_DEVICE Device, BOOLEAN Named)
+{
+    USHORT Offset, Control;
+
+    if (!LbpReadSignal(Device, &Offset, &Control))
+        return Named;
+    if (!(Control & PCI_PMCSR_STATUS))
+        return FALSE;
+    (void)LbpConfig(Device, Offset, &Control, sizeof(Control), TRUE);
+    return TRUE;
+}
+
 /* A function is started in D0, whatever state its last driver or the firmware left it in */
 NTSTATUS
 LbpWakeFunction(PBUS_DEVICE Device)
@@ -231,6 +281,8 @@ LbpResumeFunction(PBUS_DEVICE Device)
             !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Saved->Command, sizeof(Saved->Command), TRUE))
             return STATUS_DEVICE_CONFIGURATION_ERROR;
         Device->Idle.Saved = Device->Idle.Slept = FALSE;
+        if (Device->Wake.Armed)
+            LbpSwitchSignal(Device, TRUE, FALSE);
     }
     Device->PowerLost = FALSE;
     return LbpRestoreMessages(Device);
