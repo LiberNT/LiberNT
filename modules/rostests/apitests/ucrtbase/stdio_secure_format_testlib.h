@@ -10,7 +10,95 @@
 
 #include <io.h>
 #include <stdio.h>
+#include <string.h>
+#include <wchar.h>
 #include <windows.h>
+
+static inline int SecureFormatNarrowEquals(const char *Actual, size_t ActualCapacity,
+                                           const char *Expected)
+{
+    size_t ExpectedLength = strlen(Expected);
+
+    if (ExpectedLength + 1 > ActualCapacity)
+        return FALSE;
+    return memcmp(Actual, Expected, ExpectedLength + 1) == 0;
+}
+
+static inline int SecureFormatWideEquals(const wchar_t *Actual, size_t ActualCapacity,
+                                         const wchar_t *Expected)
+{
+    size_t ExpectedLength = wcslen(Expected);
+
+    if (ExpectedLength + 1 > ActualCapacity)
+        return FALSE;
+    return memcmp(Actual, Expected, (ExpectedLength + 1) * sizeof(wchar_t)) == 0;
+}
+
+static inline void SecureFormatNarrowDiagnostic(char *Diagnostic, size_t DiagnosticCapacity,
+                                                const char *Actual, size_t ActualCapacity)
+{
+    static const char NoTerminator[] = "<no-nul>";
+    size_t Position = 0;
+    size_t Index;
+    int Terminated = FALSE;
+
+    if (DiagnosticCapacity == 0)
+        return;
+    for (Index = 0; Index < ActualCapacity; ++Index)
+    {
+        unsigned char Value = (unsigned char)Actual[Index];
+
+        if (Value == 0)
+        {
+            Terminated = TRUE;
+            break;
+        }
+        if (Position + 1 >= DiagnosticCapacity)
+            break;
+        Diagnostic[Position++] = (Value >= 32 && Value <= 126) ? (char)Value : '?';
+    }
+    if (!Terminated)
+    {
+        size_t Marker;
+
+        for (Marker = 0; NoTerminator[Marker] != '\0' && Position + 1 < DiagnosticCapacity; ++Marker)
+            Diagnostic[Position++] = NoTerminator[Marker];
+    }
+    Diagnostic[Position] = '\0';
+}
+
+static inline void SecureFormatWideDiagnostic(char *Diagnostic, size_t DiagnosticCapacity,
+                                              const wchar_t *Actual, size_t ActualCapacity)
+{
+    static const char NoTerminator[] = "<no-nul>";
+    size_t Position = 0;
+    size_t Index;
+    int Terminated = FALSE;
+
+    if (DiagnosticCapacity == 0)
+        return;
+    for (Index = 0; Index < ActualCapacity; ++Index)
+    {
+        wchar_t Value = Actual[Index];
+
+        if (Value == L'\0')
+        {
+            Terminated = TRUE;
+            break;
+        }
+        if (Position + 1 >= DiagnosticCapacity)
+            break;
+        Diagnostic[Position++] = (Value >= 32 && Value <= 126) ? (char)Value : '?';
+    }
+    if (!Terminated)
+    {
+        size_t Marker;
+
+        for (Marker = 0; NoTerminator[Marker] != '\0' && Position + 1 < DiagnosticCapacity; ++Marker)
+            Diagnostic[Position++] = NoTerminator[Marker];
+    }
+    Diagnostic[Position] = '\0';
+}
 
 static inline int CreateSecureFormatTempFile(const char *Tag, char *Path, size_t Capacity)
 {

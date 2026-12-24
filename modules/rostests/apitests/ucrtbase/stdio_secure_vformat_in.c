@@ -121,6 +121,8 @@ static FILE *OpenWideInput(const wchar_t *Text)
     { \
         size_t ExpectedLength = strlen(expected_text); \
         int CheckedResult; \
+        int Matches; \
+        char Produced[160]; \
         ResetState(); \
         FillMemoryWithSentinel((output), sizeof(output)); \
         CheckedResult = (expression); \
@@ -131,8 +133,10 @@ static FILE *OpenWideInput(const wchar_t *Text)
         ok((unsigned long)_doserrno == 7, "%s doserrno is %lu, expected 7\n", \
            label, (unsigned long)_doserrno); \
         ok(HandlerCalls == 0, "%s invoked the handler %u times\n", label, HandlerCalls); \
-        ok(strcmp((output), expected_text) == 0, "%s produced \"%s\", expected \"%s\"\n", \
-           label, (output), expected_text); \
+        Matches = SecureFormatNarrowEquals((output), sizeof(output), expected_text); \
+        SecureFormatNarrowDiagnostic(Produced, sizeof(Produced), (output), sizeof(output)); \
+        ok(Matches, "%s produced \"%s\", expected \"%s\"\n", \
+           label, Produced, expected_text); \
         ok((output)[ExpectedLength] == '\0', "%s is not null-terminated\n", label); \
         ok((unsigned char)(output)[ExpectedLength + 1] == 0x5c, \
            "%s modified data after the terminator\n", label); \
@@ -143,6 +147,9 @@ static FILE *OpenWideInput(const wchar_t *Text)
     { \
         size_t ExpectedLength = wcslen(expected_text); \
         int CheckedResult; \
+        int Matches; \
+        char Produced[160]; \
+        char WideExpected[160]; \
         ResetState(); \
         FillMemoryWithSentinel((output), sizeof(output)); \
         CheckedResult = (expression); \
@@ -153,10 +160,37 @@ static FILE *OpenWideInput(const wchar_t *Text)
         ok((unsigned long)_doserrno == 7, "%s doserrno is %lu, expected 7\n", \
            label, (unsigned long)_doserrno); \
         ok(HandlerCalls == 0, "%s invoked the handler %u times\n", label, HandlerCalls); \
-        ok(wcscmp((output), expected_text) == 0, "%s produced incorrect wide output\n", label); \
+        Matches = SecureFormatWideEquals((output), sizeof(output) / sizeof((output)[0]), expected_text); \
+        SecureFormatWideDiagnostic(Produced, sizeof(Produced), (output), sizeof(output) / sizeof((output)[0])); \
+        SecureFormatWideDiagnostic(WideExpected, sizeof(WideExpected), expected_text, ExpectedLength + 1); \
+        ok(Matches, "%s produced \"%s\", expected \"%s\"\n", label, Produced, WideExpected); \
         ok((output)[ExpectedLength] == L'\0', "%s is not null-terminated\n", label); \
         ok((output)[ExpectedLength + 1] == (wchar_t)0x5c5c, \
            "%s modified data after the terminator\n", label); \
+    } while (0)
+
+
+#define CHECK_NARROW_LITERAL(label, output, expected_text) \
+    do \
+    { \
+        int Matches; \
+        char Produced[160]; \
+        Matches = SecureFormatNarrowEquals((output), sizeof(output), (expected_text)); \
+        SecureFormatNarrowDiagnostic(Produced, sizeof(Produced), (output), sizeof(output)); \
+        ok(Matches, "%s produced \"%s\", expected \"%s\"\n", \
+           label, Produced, (expected_text)); \
+    } while (0)
+
+#define CHECK_WIDE_LITERAL(label, output, expected_text) \
+    do \
+    { \
+        int Matches; \
+        char Produced[160]; \
+        char WideExpected[160]; \
+        Matches = SecureFormatWideEquals((output), sizeof(output) / sizeof((output)[0]), (expected_text)); \
+        SecureFormatWideDiagnostic(Produced, sizeof(Produced), (output), sizeof(output) / sizeof((output)[0])); \
+        SecureFormatWideDiagnostic(WideExpected, sizeof(WideExpected), (expected_text), wcslen(expected_text) + 1); \
+        ok(Matches, "%s produced \"%s\", expected \"%s\"\n", label, Produced, WideExpected); \
     } while (0)
 
 #define CHECK_LONG_NARROW(label, output, expression, expected_result) \
@@ -221,7 +255,7 @@ static void TestNarrowStringInput(void)
     ok(errno == 7, "basic secure vsscanf errno is %d\n", errno);
     ok(HandlerCalls == 0, "basic secure vsscanf invoked the handler %u times\n", HandlerCalls);
     ok(Value == 123, "basic secure vsscanf value is %d\n", Value);
-    ok(strcmp(Buffer, "abc") == 0, "basic secure vsscanf string is \"%s\"\n", Buffer);
+    CHECK_NARROW_LITERAL("basic secure vsscanf string", Buffer, "abc");
     ok((unsigned char)Buffer[4] == 0x5c, "basic secure vsscanf modified data after the terminator\n");
     ok(Count == 7, "basic secure vsscanf count is %d\n", Count);
 
@@ -310,7 +344,7 @@ static void TestWideStringInput(void)
     ok(errno == 7, "basic secure vswscanf errno is %d\n", errno);
     ok(HandlerCalls == 0, "basic secure vswscanf invoked the handler %u times\n", HandlerCalls);
     ok(Value == 123, "basic secure vswscanf value is %d\n", Value);
-    ok(wcscmp(WideBuffer, L"abc") == 0, "basic secure vswscanf string differs\n");
+    CHECK_WIDE_LITERAL("basic secure vswscanf string", WideBuffer, L"abc");
     ok(WideBuffer[4] == (wchar_t)0x5c5c, "basic secure vswscanf modified data after the terminator\n");
     ok(Count == 7, "basic secure vswscanf count is %d\n", Count);
 
@@ -363,7 +397,7 @@ static void TestStreamInput(void)
         ok(errno == 7, "basic vfscanf_s errno is %d\n", errno);
         ok(HandlerCalls == 0, "basic vfscanf_s invoked the handler %u times\n", HandlerCalls);
         ok(Value == 123, "basic vfscanf_s value is %d\n", Value);
-        ok(strcmp(NarrowBuffer, "abc") == 0, "basic vfscanf_s string is \"%s\"\n", NarrowBuffer);
+        CHECK_NARROW_LITERAL("basic vfscanf_s string", NarrowBuffer, "abc");
         ok(Position == 7, "basic vfscanf_s position is %ld, expected 7\n", Position);
     }
 
@@ -410,7 +444,7 @@ static void TestStreamInput(void)
         ok(errno == 7, "basic vfwscanf_s errno is %d\n", errno);
         ok(HandlerCalls == 0, "basic vfwscanf_s invoked the handler %u times\n", HandlerCalls);
         ok(Value == 123, "basic vfwscanf_s value is %d\n", Value);
-        ok(wcscmp(WideBuffer, L"abc") == 0, "basic vfwscanf_s string differs\n");
+        CHECK_WIDE_LITERAL("basic vfwscanf_s string", WideBuffer, L"abc");
         ok(Position == 14, "basic vfwscanf_s position is %ld, expected 14\n", Position);
     }
 

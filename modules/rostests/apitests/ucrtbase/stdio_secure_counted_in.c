@@ -12,6 +12,8 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "stdio_secure_format_testlib.h"
+
 static unsigned HandlerCalls;
 
 static void __cdecl InvalidHandler(const wchar_t *Expression,
@@ -62,6 +64,8 @@ static void FillMemoryWithSentinel(void *Memory, size_t Size)
     { \
         size_t ExpectedLength = strlen(expected_text); \
         int CheckedResult; \
+        int Matches; \
+        char Produced[160]; \
         ResetState(); \
         FillMemoryWithSentinel((output), sizeof(output)); \
         CheckedResult = (expression); \
@@ -72,8 +76,10 @@ static void FillMemoryWithSentinel(void *Memory, size_t Size)
         ok((unsigned long)_doserrno == 7, "%s doserrno is %lu, expected 7\n", \
            label, (unsigned long)_doserrno); \
         ok(HandlerCalls == 0, "%s invoked the handler %u times\n", label, HandlerCalls); \
-        ok(strcmp((output), expected_text) == 0, "%s produced \"%s\", expected \"%s\"\n", \
-           label, (output), expected_text); \
+        Matches = SecureFormatNarrowEquals((output), sizeof(output), expected_text); \
+        SecureFormatNarrowDiagnostic(Produced, sizeof(Produced), (output), sizeof(output)); \
+        ok(Matches, "%s produced \"%s\", expected \"%s\"\n", \
+           label, Produced, expected_text); \
         ok((output)[ExpectedLength] == '\0', "%s is not null-terminated\n", label); \
         ok((unsigned char)(output)[ExpectedLength + 1] == 0x5c, \
            "%s modified data after the terminator\n", label); \
@@ -84,6 +90,9 @@ static void FillMemoryWithSentinel(void *Memory, size_t Size)
     { \
         size_t ExpectedLength = wcslen(expected_text); \
         int CheckedResult; \
+        int Matches; \
+        char Produced[160]; \
+        char WideExpected[160]; \
         ResetState(); \
         FillMemoryWithSentinel((output), sizeof(output)); \
         CheckedResult = (expression); \
@@ -94,7 +103,10 @@ static void FillMemoryWithSentinel(void *Memory, size_t Size)
         ok((unsigned long)_doserrno == 7, "%s doserrno is %lu, expected 7\n", \
            label, (unsigned long)_doserrno); \
         ok(HandlerCalls == 0, "%s invoked the handler %u times\n", label, HandlerCalls); \
-        ok(wcscmp((output), expected_text) == 0, "%s produced incorrect wide output\n", label); \
+        Matches = SecureFormatWideEquals((output), sizeof(output) / sizeof((output)[0]), expected_text); \
+        SecureFormatWideDiagnostic(Produced, sizeof(Produced), (output), sizeof(output) / sizeof((output)[0])); \
+        SecureFormatWideDiagnostic(WideExpected, sizeof(WideExpected), expected_text, ExpectedLength + 1); \
+        ok(Matches, "%s produced \"%s\", expected \"%s\"\n", label, Produced, WideExpected); \
         ok((output)[ExpectedLength] == L'\0', "%s is not null-terminated\n", label); \
         ok((output)[ExpectedLength + 1] == (wchar_t)0x5c5c, \
            "%s modified data after the terminator\n", label); \
@@ -138,6 +150,8 @@ static void TestNarrowCountedInput(void)
 {
     char Buffer[8];
     char NoNullInput[3] = { 'a', 'b', 'c' };
+    char ExactFiveInput[5] = { 'a', 'b', 'c', 'd', 'e' };
+    char OverFiveInput[6] = { 'a', 'b', 'c', 'd', 'e', 'f' };
     char EmbeddedNullInput[4] = { 'a', 'b', '\0', 'd' };
     int Value;
     int Count;
@@ -183,6 +197,10 @@ static void TestNarrowCountedInput(void)
                         Buffer, _snscanf_s(NoNullInput, 3, "%s", Buffer, (unsigned)4), 1, 7, "abc");
     CHECK_NARROW_STRING("counted secure input limits a string to the count",
                         Buffer, _snscanf_s("abcdef", 3, "%s", Buffer, (unsigned)4), 1, 7, "abc");
+    CHECK_NARROW_STRING("counted secure input accepts five characters at the input edge",
+                        Buffer, _snscanf_s(ExactFiveInput, 5, "%s", Buffer, (unsigned)6), 1, 7, "abcde");
+    CHECK_NARROW_STRING("counted secure input stops after five counted input characters",
+                        Buffer, _snscanf_s(OverFiveInput, 5, "%s", Buffer, (unsigned)6), 1, 7, "abcde");
     CHECK_NARROW_STRING("counted secure input stops a string at an embedded terminator",
                         Buffer, _snscanf_s(EmbeddedNullInput, 4, "%s", Buffer, (unsigned)4), 1, 7, "ab");
     CHECK_LONG_NARROW("counted secure input rejects a long string",
