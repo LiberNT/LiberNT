@@ -1264,6 +1264,8 @@ Directory::PlaceIndexAllocationInExtension(
             NULL,
             &IndexRuns);
     }
+    if (NT_SUCCESS(Status))
+        Status = DiskVolume->MFT->WriteFileRecordToMFT(Extension);
     for (ULONG Index = 0;
          NT_SUCCESS(Status) && Index < RTL_NUMBER_OF(Published);
          Index++)
@@ -1417,10 +1419,8 @@ Directory::PushDownRoot(
          */
         PAttribute IndexRootAttribute;
         PAttribute NewAttribute;
-        PFileRecord RootOwner;
-        PUCHAR BaseBackup = NULL;
-        PUCHAR OwnerBackup = NULL;
-        BOOLEAN BaseListed;
+        PDataRun IndexRuns = NULL;
+        PUCHAR BaseBackup;
         UCHAR InitialBitmap[8] = { 1 };
 
         Status = BuildIndexBufferImage(
@@ -1461,200 +1461,72 @@ Directory::PushDownRoot(
         if (!NT_SUCCESS(Status))
             goto Done;
 
-        for (ULONG Attempt = 0;; Attempt++)
+        if (!DirectoryFile->FindAttributeInRecord(TypeAttributeList, NULL, NULL))
         {
-            OwnerBackup = NULL;
-            BaseBackup = NULL;
-            IndexRootAttribute =
-                DirectoryFile->GetAttribute(
-                    TypeIndexRoot,
-                    const_cast<PWSTR>(IndexName));
-            if (!IndexRootAttribute ||
-                IndexRootAttribute->IsNonResident)
+            IndexRootAttribute = DirectoryFile->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(IndexName));
+            if (!IndexRootAttribute || IndexRootAttribute->IsNonResident ||
+                DirectoryFile->GetAttributeOwner(IndexRootAttribute) != DirectoryFile)
             {
                 Status = STATUS_FILE_CORRUPT_ERROR;
                 goto Done;
             }
-            RootOwner =
-                DirectoryFile->GetAttributeOwner(
-                    IndexRootAttribute);
-            if (!RootOwner)
-            {
-                Status = STATUS_FILE_CORRUPT_ERROR;
-                goto Done;
-            }
-
-            BaseBackup =
-                new(PagedPool, TAG_FILE_RECORD)
-                    UCHAR[DirectoryFile->
-                        RecordBufferSize];
+            BaseBackup = new(PagedPool, TAG_FILE_RECORD) UCHAR[DirectoryFile->RecordBufferSize];
             if (!BaseBackup)
             {
-                Status =
-                    STATUS_INSUFFICIENT_RESOURCES;
+                Status = STATUS_INSUFFICIENT_RESOURCES;
                 goto Done;
             }
-            RtlCopyMemory(
-                BaseBackup,
-                DirectoryFile->Data,
-                DirectoryFile->RecordBufferSize);
-            BaseListed =
-                DirectoryFile->FindAttributeInRecord(
-                    TypeAttributeList, NULL, NULL) != NULL;
-            if (RootOwner != DirectoryFile)
-            {
-                OwnerBackup =
-                    new(PagedPool, TAG_FILE_RECORD)
-                        UCHAR[RootOwner->
-                            RecordBufferSize];
-                if (!OwnerBackup)
-                {
-                    delete[] BaseBackup;
-                    Status =
-                        STATUS_INSUFFICIENT_RESOURCES;
-                    goto Done;
-                }
-                RtlCopyMemory(
-                    OwnerBackup,
-                    RootOwner->Data,
-                    RootOwner->RecordBufferSize);
-            }
+            RtlCopyMemory(BaseBackup, DirectoryFile->Data, DirectoryFile->RecordBufferSize);
 
-            Status = RootOwner->ReplaceResidentData(
-                IndexRootAttribute,
-                RootValue,
-                RootValueLength);
+            Status = DirectoryFile->ReplaceResidentData(IndexRootAttribute, RootValue, RootValueLength);
             if (NT_SUCCESS(Status))
             {
-                Status =
-                    DirectoryFile->
-                        InsertResidentAttribute(
-                            TypeBitmap,
-                            const_cast<PWSTR>(
-                                IndexName),
-                            &NewAttribute);
+                Status = DirectoryFile->InsertResidentAttribute(TypeBitmap, const_cast<PWSTR>(IndexName),
+                                                                &NewAttribute);
+            }
+            if (NT_SUCCESS(Status))
+                Status = DirectoryFile->ReplaceResidentData(NewAttribute, InitialBitmap, sizeof(InitialBitmap));
+            if (NT_SUCCESS(Status))
+            {
+                Status = DirectoryFile->InsertResidentAttribute(TypeIndexAllocation, const_cast<PWSTR>(IndexName),
+                                                                &NewAttribute);
             }
             if (NT_SUCCESS(Status))
             {
-                Status =
-                    DirectoryFile->
-                        ReplaceResidentData(
-                            NewAttribute,
-                            InitialBitmap,
-                            sizeof(InitialBitmap));
+                Status = DirectoryFile->PromoteResidentData(NewAttribute, Image, RecordSize, 0, RecordSize, RecordSize,
+                                                            NULL, NULL, &IndexRuns);
             }
             if (NT_SUCCESS(Status))
             {
-                Status =
-                    DirectoryFile->
-                        InsertResidentAttribute(
-                            TypeIndexAllocation,
-                            const_cast<PWSTR>(
-                                IndexName),
-                            &NewAttribute);
-            }
-            if (NT_SUCCESS(Status))
-            {
-                Status =
-                    DirectoryFile->
-                        PromoteResidentData(
-                            NewAttribute,
-                            Image,
-                            RecordSize,
-                            0,
-                            RecordSize,
-                            RecordSize);
-                if (NT_SUCCESS(Status) &&
-                    DirectoryFile->FindAttributeInRecord(
-                        TypeAttributeList, NULL, NULL))
-                {
-                    const AttributeType Published[] =
-                        { TypeIndexAllocation, TypeBitmap };
-
-                    for (ULONG Index = 0;
-                         NT_SUCCESS(Status) &&
-                             Index < RTL_NUMBER_OF(Published);
-                         Index++)
-                    {
-                        PAttribute Listed =
-                            DirectoryFile->FindAttributeInRecord(
-                                Published[Index],
-                                const_cast<PWSTR>(IndexName),
-                                NULL);
-                        BOOLEAN OwnerReferenced;
-
-                        Status = Listed
-                            ? DirectoryFile->InsertAttributeListEntry(
-                                  Listed,
-                                  DirectoryFile,
-                                  0,
-                                  FALSE,
-                                  &OwnerReferenced)
-                            : STATUS_FILE_CORRUPT_ERROR;
-                    }
-                }
-            }
-            if (NT_SUCCESS(Status) &&
-                RootOwner != DirectoryFile)
-            {
-                Status = DiskVolume->MFT->
-                    WriteFileRecordToMFT(RootOwner);
+                ASSERT(IndexRuns != NULL);
+                Status = DiskVolume->MFT->WriteFileRecordToMFT(DirectoryFile);
             }
             if (!NT_SUCCESS(Status))
             {
-                ASSERT(BaseListed ||
-                       !DirectoryFile->FindAttributeInRecord(
-                           TypeAttributeList, NULL, NULL));
-                RtlCopyMemory(
-                    DirectoryFile->Data,
-                    BaseBackup,
-                    DirectoryFile->
-                        RecordBufferSize);
-                DirectoryFile->Header =
-                    reinterpret_cast<
-                        PFileRecordHeader>(
-                            DirectoryFile->Data);
+                NTSTATUS RestoreStatus = STATUS_SUCCESS;
+
+                RtlCopyMemory(DirectoryFile->Data, BaseBackup, DirectoryFile->RecordBufferSize);
+                DirectoryFile->Header = reinterpret_cast<PFileRecordHeader>(DirectoryFile->Data);
                 DirectoryFile->ClearDataRunCache();
-                if (OwnerBackup)
-                {
-                    RtlCopyMemory(
-                        RootOwner->Data,
-                        OwnerBackup,
-                        RootOwner->RecordBufferSize);
-                    RootOwner->Header =
-                        reinterpret_cast<
-                            PFileRecordHeader>(
-                                RootOwner->Data);
-                    RootOwner->ClearDataRunCache();
-                }
+                if (IndexRuns)
+                    RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(DirectoryFile);
+                if (!NT_SUCCESS(RestoreStatus))
+                    DirectoryFile->DurableStateUnknown = TRUE;
+                else if (IndexRuns)
+                    (void)DiskVolume->ReleaseClusters(IndexRuns);
             }
-            delete[] OwnerBackup;
+            FreeDataRun(IndexRuns);
             delete[] BaseBackup;
-            if (Status == STATUS_BUFFER_TOO_SMALL &&
-                Attempt == 0 &&
-                !DirectoryFile->FindAttributeInRecord(
-                    TypeAttributeList, NULL, NULL))
-            {
-                /* A full base without a list first moves attributes into an extension. */
-                Status = DirectoryFile->CreateInitialAttributeList();
-                if (NT_SUCCESS(Status))
-                    continue;
-            }
-            else if (Status == STATUS_BUFFER_TOO_SMALL &&
-                     DirectoryFile->FindAttributeInRecord(
-                         TypeAttributeList, NULL, NULL))
-            {
-                Status = PlaceIndexAllocationInExtension(
-                    DiskVolume,
-                    DirectoryFile,
-                    IndexName,
-                    Image,
-                    RecordSize,
-                    RootValue,
-                    RootValueLength);
-            }
-            break;
+            if (Status != STATUS_BUFFER_TOO_SMALL)
+                goto Done;
+            /* A full base without a list first moves attributes into an extension. */
+            Status = DirectoryFile->CreateInitialAttributeList();
+            if (!NT_SUCCESS(Status))
+                goto Done;
         }
+        /* The record and the list cannot name the new attributes in one write, so they go to a record of their own. */
+        Status = PlaceIndexAllocationInExtension(DiskVolume, DirectoryFile, IndexName, Image, RecordSize, RootValue,
+                                                 RootValueLength);
         goto Done;
     }
     else

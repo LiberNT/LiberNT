@@ -1261,9 +1261,7 @@ public:
     CollectStreamSegments(
         _In_ PWSTR StreamName,
         _Outptr_ NTFS_STREAM_SEGMENT** Segments,
-        _Out_ PULONG SegmentCount,
-        _Outptr_ PUCHAR* OldList,
-        _Out_ PULONG OldListLength);
+        _Out_ PULONG SegmentCount);
 
     NTSTATUS
     RemoveStreamFromBase(
@@ -1376,6 +1374,8 @@ private:
     ULONG MappingReserve = 0;
     PUCHAR AttributeListData = NULL;
     ULONG AttributeListLength = 0;
+    PDataRun DurableListRuns = NULL;
+    PDataRun StagedListRuns = NULL;
     UINT32 AutomaticTimestampMask =
         NTFS_AUTOMATIC_TIMESTAMP_FIELDS;
     BOOLEAN FileNameUpdatesDeferred = FALSE;
@@ -1562,6 +1562,18 @@ private:
 
     NTSTATUS
     RemoveListedAttribute(_In_ PAttribute TargetAttribute);
+
+    NTSTATUS
+    StageAttributeList(
+        _In_reads_bytes_(Length) PUCHAR List,
+        _In_ ULONG Length);
+
+    void
+    SettleAttributeList(
+        _In_ BOOLEAN Written);
+
+    void
+    ForgetAttributeListRuns();
 
     NTSTATUS
     ReplaceAttributeList(

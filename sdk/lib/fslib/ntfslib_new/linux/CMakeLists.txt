@@ -227,6 +227,18 @@ if(BUILD_TESTING)
     target_compile_options(ntfslib_data_stream PRIVATE -Wall -Wextra)
     target_link_libraries(ntfslib_data_stream PRIVATE Threads::Threads)
 
+    add_executable(ntfslib_fragmented_power_cut_test tests/fragmented_power_cut.cpp)
+    target_compile_features(ntfslib_fragmented_power_cut_test PRIVATE cxx_std_17)
+    target_link_libraries(ntfslib_fragmented_power_cut_test PRIVATE ntfslib_linux)
+    target_link_options(ntfslib_fragmented_power_cut_test PRIVATE -Wl,--wrap=NtfsWriteVolumeContext)
+    foreach(_group "plain file" "plain stream" "compressed file" "sparse file" "sparse stream"
+            "full plain file" "full plain stream" "full compressed file" "full sparse file" "new folder")
+        string(REPLACE " " "_" _name "${_group}")
+        add_test(NAME ntfslib_linux_fragmented_power_cut_${_name} COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/fragmented_power_cut.sh" "$<TARGET_FILE:ntfslib_format_image>"
+            "$<TARGET_FILE:ntfslib_fragmented_power_cut_test>" "${_group}")
+    endforeach()
+
     add_executable(ntfslib_resident_update_test
         tests/resident_update.cpp
     )
