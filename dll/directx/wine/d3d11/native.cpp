@@ -9791,7 +9791,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     {
         return PublishDComp(texture);
     }
-    /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+    /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
     else if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
     {
         exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
