@@ -6198,6 +6198,13 @@ IntCompositionExportDxLayer(
     }
     Redirect->DxClientX = Client.left;
     Redirect->DxClientY = Client.top;
+    /* The frame of a flip chain follows the size of its window until the next one */
+    if ((Redirect->DxFlags & DWM_DX_PUBLISH_FLIP) && Client.right > Client.left && Client.bottom > Client.top)
+    {
+        ASSERT(!(Redirect->DxFlags & DWM_DX_PUBLISH_LAYER));
+        Redirect->DxDrawWidth = (ULONG)(Client.right - Client.left);
+        Redirect->DxDrawHeight = (ULONG)(Client.bottom - Client.top);
+    }
     if (!RECTL_bIntersectRect(Visible, &Client, &Backing))
     {
         RtlZeroMemory(Visible, sizeof(*Visible));
