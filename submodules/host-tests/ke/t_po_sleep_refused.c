@@ -8,10 +8,11 @@
 #include "ntos/po/sleep.c"
 #include <hostrt.h>
 
-static DEVICE_NODE RootNode, Node;
-static DEVICE_OBJECT Device;
+static DEVICE_NODE RootNode, Nodes[3];
+static DEVICE_OBJECT Devices[3];
 static union { IRP Irp; UCHAR Bytes[sizeof(IRP) + 2 * sizeof(IO_STACK_LOCATION)]; } Request;
-static BOOLEAN Refuse;
+static ULONG Refusing;
+static POWER_ACTION Expected;
 
 PDEVICE_NODE IopRootDeviceNode;
 POP_POWER_ACTION PopAction;
@@ -29,20 +30,23 @@ VOID NTAPI PopFlushVolumes(BOOLEAN Wait) { (void)Wait; }
 BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
 VOID NTAPI PopPpmResumeFromSystemState(SYSTEM_POWER_STATE SystemState) { (void)SystemState; }
 
-static CHAR Steps[32];
+static CHAR Steps[96];
 
-static VOID Step(CHAR What)
+static VOID Step(CHAR Device, CHAR What, ULONG State)
 {
     SIZE_T Length = strlen(Steps);
+    int Written = snprintf(Steps + Length, sizeof(Steps) - Length, "%s%c%c%u", Length ? " " : "", Device, What, (unsigned)State);
 
-    HOST_CHECK(Length + 1 < sizeof(Steps));
-    if (Length + 1 < sizeof(Steps))
-        Steps[Length] = What;
+    HOST_CHECK(Written > 0 && (SIZE_T)Written < sizeof(Steps) - Length);
 }
 
 NTSTATUS IopTraverseDeviceTree(PDEVICETREE_TRAVERSE_CONTEXT Context)
 {
-    return Context->Action(&Node, Context->Context);
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Nodes); i++)
+        HOST_CHECK(Context->Action(&Nodes[i], Context->Context) == STATUS_SUCCESS);
+    return STATUS_SUCCESS;
 }
 
 PDEVICE_OBJECT NTAPI IoGetAttachedDeviceReference(PDEVICE_OBJECT DeviceObject) { return DeviceObject; }
@@ -65,10 +69,13 @@ NTSTATUS NTAPI PoCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetNextIrpStackLocation(Irp);
     BOOLEAN Query = Stack->MinorFunction == IRP_MN_QUERY_POWER;
+    ULONG Index = (ULONG)(DeviceObject - Devices);
 
-    Step(Query ? 'q' : 's');
-    Step((CHAR)('0' + Stack->Parameters.Power.State.SystemState - PowerSystemWorking));
-    Irp->IoStatus.Status = (Query && Refuse) ? STATUS_POWER_STATE_INVALID : STATUS_SUCCESS;
+    HOST_CHECK(Index < RTL_NUMBER_OF(Devices));
+    HOST_CHECK(Stack->Parameters.Power.Type == SystemPowerState);
+    HOST_CHECK_MSG(Stack->Parameters.Power.ShutdownType == Expected, "action %u", (unsigned)Stack->Parameters.Power.ShutdownType);
+    Step((CHAR)('A' + Index), Query ? 'q' : 's', Stack->Parameters.Power.State.SystemState - PowerSystemWorking);
+    Irp->IoStatus.Status = (Query && (Refusing & (1u << Index))) ? STATUS_POWER_STATE_INVALID : STATUS_SUCCESS;
     HOST_CHECK(Stack->CompletionRoutine(DeviceObject, Irp, Stack->Context) == STATUS_MORE_PROCESSING_REQUIRED);
     return STATUS_SUCCESS;
 }
@@ -76,40 +83,57 @@ NTSTATUS NTAPI PoCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER Worker, ULONG_PTR Context)
 {
     (void)Worker;
-    Step('Z');
+    Step('Z', 'z', 3);
     ((PPOP_SLEEP_CALL)Context)->Status = STATUS_SUCCESS;
     return 0;
 }
 
-static VOID Sleep3(ULONG Flags, BOOLEAN Refused, PCSTR Expected)
+#define QUERY "Cq3 Aq3 Bq3 "
+#define STAY  "As0 Bs0 Cs0 "
+#define SLEEP "Cs3 As3 Bs3 Zz3 As0 Bs0 Cs0"
+
+static VOID Sleep3(ULONG Flags, ULONG Refuse, PCSTR Order)
 {
     NTSTATUS Status;
 
     RtlZeroMemory(Steps, sizeof(Steps));
-    Refuse = Refused;
+    Refusing = Refuse;
+    Expected = PowerActionSleep;
     Status = PopSleepSystem(PowerActionSleep, PowerSystemSleeping3, Flags);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "0x%08x", (unsigned)Status);
-    HOST_CHECK_MSG(!strcmp(Steps, Expected), "%s, not %s", Steps, Expected);
+    HOST_CHECK_MSG(!strcmp(Steps, Order), "refused by %u, flags 0x%x: %s, not %s", (unsigned)Refuse, (unsigned)Flags, Steps, Order);
     HOST_CHECK(PopSleepInProgress == FALSE && PopAction.Action == PowerActionNone);
 }
 
 int main(void)
 {
+    ULONG i;
+
     InitializeListHead(&PopSleepDisableList);
     KeInitializeGuardedMutex(&PopStateHandlerLock);
     PopStateHandlers[PowerStateSleeping3].Type = PowerStateSleeping3;
     PopStateHandlers[PowerStateSleeping3].Handler = (PENTER_STATE_HANDLER)(ULONG_PTR)1;
     PopCapabilities.SystemS3 = TRUE;
     IopRootDeviceNode = &RootNode;
-    Node.Level = 1;
-    Node.State = DeviceNodeStarted;
-    Node.PhysicalDeviceObject = &Device;
-    Device.StackSize = 1;
+    for (i = 0; i < RTL_NUMBER_OF(Nodes); i++)
+    {
+        Nodes[i].Level = i == 2 ? 2 : 1;
+        Nodes[i].State = DeviceNodeStarted;
+        Nodes[i].PhysicalDeviceObject = &Devices[i];
+        Devices[i].StackSize = 1;
+    }
 
-    Sleep3(POWER_ACTION_QUERY_ALLOWED, FALSE, "q3s3Zs0");
-    /* Measured on Windows 11 with SetSuspendState, with and without its Force */
-    Sleep3(POWER_ACTION_QUERY_ALLOWED | POWER_ACTION_UI_ALLOWED, TRUE, "q3s0s3Zs0");
-    Sleep3(POWER_ACTION_QUERY_ALLOWED | POWER_ACTION_CRITICAL, TRUE, "q3s0s3Zs0");
-    Sleep3(0, TRUE, "s3Zs0");
+    /* Bit 0 is A, bit 1 is B on the same level, bit 2 is C below a bridge; the order was measured on Windows 11 */
+    for (i = 0; i < 1u << RTL_NUMBER_OF(Nodes); i++)
+    {
+        PCSTR Order = i ? QUERY STAY SLEEP : QUERY SLEEP;
+
+        Sleep3(0, i, Order);
+        Sleep3(POWER_ACTION_QUERY_ALLOWED, i, Order);
+        Sleep3(POWER_ACTION_QUERY_ALLOWED | POWER_ACTION_UI_ALLOWED, i, Order);
+        Sleep3(POWER_ACTION_OVERRIDE_APPS, i, Order);
+        Sleep3(POWER_ACTION_CRITICAL, i, Order);
+        Sleep3(POWER_ACTION_QUERY_ALLOWED | POWER_ACTION_CRITICAL, i, Order);
+    }
     return HOST_CHECK_DONE();
 }
