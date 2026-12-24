@@ -446,3 +446,56 @@ START_TEST(setx_file_encoding)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(setx_file_eof)
+{
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/f dosend.txt /x", 0, "\r\n(0,0 first)(0,1 row)\r\n", "" },
+        { L"/f dosmid.txt /x", 0, "\r\n(0,0 one)\r\n", "" },
+        { L"/f dosonly.txt /x", 0, "\r\n", "" },
+        { L"/f dosfinal.txt /x", 0, "\r\n(0,0 one)(0,1 two)\r\n", "" },
+        { L"/f plain.txt /x", 0, "\r\n(0,0 first)(0,1 row)\r\n(1,0 second)(1,1 row)\r\n", "" },
+    };
+    WCHAR Folder[MAX_PATH];
+    DWORD Result;
+    HKEY Key;
+    LONG Error;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"dosend.txt", "first row\r\n\x1a" "second row\r\n");
+    CreateTestFile(Folder, L"dosmid.txt", "one\x1a" "two three\r\nlast row\r\n");
+    CreateTestFile(Folder, L"dosonly.txt", "\x1a");
+    CreateTestFile(Folder, L"dosfinal.txt", "one two\x1a");
+    CreateTestFile(Folder, L"plain.txt", "first row\r\nsecond row\r\n");
+    EnterTestFolder(Folder);
+    CheckFileCases(Tests, ARRAYSIZE(Tests));
+
+    Result = RunTool(L"setx", VARIABLE L" /f dosmid.txt /a 0,0", NULL);
+    ok(Result == 0, "DOS EOF extraction returned %lu\n", Result);
+    if (IsEnglish())
+    {
+        ok(!strcmp(Output, "\r\nExtracted value: one.\r\n\r\n" SAVED), "output '%s'\n", Output);
+        ok(!Errors[0], "errors '%s'\n", Errors);
+    }
+    CheckValue(HKEY_CURRENT_USER, L"Environment", VARIABLE, REG_SZ, L"one");
+
+    Result = RunTool(L"setx", VARIABLE L" /f dosend.txt /a 1,0", NULL);
+    ok(Result == 1, "row beyond DOS EOF returned %lu\n", Result);
+    ok(!OutputLength, "output '%s'\n", Output);
+    if (IsEnglish())
+        ok(!strcmp(Errors, "ERROR: Coordinates (1,0) do not exist.\r\n"), "errors '%s'\n", Errors);
+
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_SET_VALUE, &Key);
+    ok(Error == ERROR_SUCCESS, "cannot open the test value's key: %ld\n", Error);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = RegDeleteValueW(Key, VARIABLE);
+        ok(Error == ERROR_FILE_NOT_FOUND, "failed extraction left a value: %ld\n", Error);
+        RegCloseKey(Key);
+    }
+
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
