@@ -584,6 +584,7 @@ START_TEST(pausecmd)
         return;
 
     CheckCmd("pause", "A", Prompt, "", 0);
+    CheckCmd("pause", "", Prompt, "", 0);
     CheckCmd("pause more", "A", Prompt, "", 0);
     CheckCmd("pause /x", "A", Prompt, "", 0);
     CheckCmd("pause \"/?\"", "A", Prompt, "", 0);

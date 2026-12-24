@@ -2340,6 +2340,10 @@ RETURN_CODE WCMD_pause(void)
   return_code = WCMD_wait_for_input(GetStdHandle(STD_INPUT_HANDLE));
   WCMD_output_asis(L"\r\n");
 
+#ifdef __LIBERNT__
+  if (return_code == ERROR_INVALID_FUNCTION)
+      return NO_ERROR;
+#endif
   return return_code;
 }
 
