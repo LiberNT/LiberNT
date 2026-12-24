@@ -32,6 +32,7 @@ set(COMPAT_RUNTIME_MODULES
     cabinet
     cabview
     cfgmgr32
+    clbcatq
     clusapi
     colorcnv
     combase
@@ -266,6 +267,7 @@ set(COMPAT_RUNTIME_MODULES
     msvcp60
     msvcp70
     msvcp71
+    msvcp_win
     msvcr100
     msvcr110
     msvcr120
