@@ -8,6 +8,9 @@
 #include <kmt_test.h>
 #include <ntstrsafe.h>
 #include <acpiioct.h>
+#include <initguid.h>
+#include <devpkey.h>
+#include <cfg.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -56,6 +59,19 @@ Query(
     if (NT_SUCCESS(Status))
         *Answer = (PVOID)IoStatus.Information;
     return Status;
+}
+
+/* The debugger drives its device itself, so that one has to stay where it is */
+static
+BOOLEAN
+UsedByDebugger(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    DEVPROPTYPE Type;
+    ULONG Problem = 0, Size;
+
+    return NT_SUCCESS(IoGetDevicePropertyData(Pdo, &DEVPKEY_Device_ProblemCode, LOCALE_NEUTRAL, 0, sizeof(Problem), &Problem, &Size, &Type)) &&
+           Type == DEVPROP_TYPE_UINT32 && Problem == CM_PROB_USED_BY_DEBUGGER;
 }
 
 /* The next descriptor of a kind in the list of what the function has */
@@ -258,7 +274,9 @@ START_TEST(IoPciRanges)
                 Size = HalGetBusDataByOffset(PCIConfiguration, Function.Bus, Slot.u.AsULONG, &Function.Config, 0, PCI_COMMON_HDR_LENGTH);
                 if (Size == PCI_COMMON_HDR_LENGTH && Function.Config.VendorID != PCI_INVALID_VENDORID)
                 {
-                    if (PCI_CONFIGURATION_TYPE(&Function.Config) == PCI_DEVICE_TYPE)
+                    if (UsedByDebugger(Function.Pdo))
+                        trace("%lu:%lx is used by the debugger\n", Function.Bus, Function.Address);
+                    else if (PCI_CONFIGURATION_TYPE(&Function.Config) == PCI_DEVICE_TYPE)
                         CheckRanges(&Function, &Ranges);
                     CheckSlot(&Function, &Slots);
                 }
