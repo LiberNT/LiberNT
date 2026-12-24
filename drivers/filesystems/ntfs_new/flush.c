@@ -219,7 +219,12 @@ NtfsFlushFileRange(_In_ PVolumeContextBlock VolCB,
     KeLeaveCriticalRegion();
     Status = NtfsFlushStatus(VolCB, Status);
     if (NT_SUCCESS(Status))
+    {
         Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+        /* A write-through write succeeds on Windows 11 when only the disk refuses to empty its cache */
+        if (Offset && !NT_SUCCESS(Status))
+            Status = NtfsFlushStatus(VolCB, STATUS_SUCCESS);
+    }
     return Status;
 }
 

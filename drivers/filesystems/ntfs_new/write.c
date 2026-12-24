@@ -499,8 +499,6 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
             InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED);
             FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_LAST_WRITE;
             InterlockedExchange(&FileCB->ArchivePending, TRUE);
-            if (FileObj->Flags & FO_SYNCHRONOUS_IO)
-                FileObj->CurrentByteOffset.QuadPart = Offset.QuadPart + Length;
             Irp->IoStatus.Information = Length;
         }
     }
@@ -1016,6 +1014,8 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Status = NtfsFlushFileRange(VolCB, FileCB, FileObj, &ByteOffset, Length);
         if (!NT_SUCCESS(Status))
             Irp->IoStatus.Information = 0;
+        else if (BooleanFlagOn(FileObj->Flags, FO_SYNCHRONOUS_IO))
+            FileObj->CurrentByteOffset.QuadPart = ByteOffset.QuadPart + Length;
         goto Complete;
     }
 
