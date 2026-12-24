@@ -60,6 +60,7 @@ add_executable(dxgi_apitest
     first_adapter.cpp
     adapter_topology.cpp
     swapchain_upload.cpp
+    present_options.cpp
     tearing_present.cpp
     factory_media.cpp
     present_interval.cpp
