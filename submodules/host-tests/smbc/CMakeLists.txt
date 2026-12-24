@@ -49,6 +49,11 @@ host_c_test(NAME smbc.ccm SOURCE t_ccm.c INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sd
 host_c_test(NAME smbc.uio SOURCE t_uio.c SOURCES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/port/smb2_uio.c
     DEFINES _WINDOWS WIN32_LEAN_AND_MEAN SMB2_EXTERNAL_UIO __u_char_defined _SYS_SELECT_H __timeval_defined
     OPTIONS -O2 -w)
+host_c_test(NAME smbc.cancel SOURCE t_cancel.c INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include/smb2 ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/lib
+    DEFINES _WINDOWS WIN32_LEAN_AND_MEAN SMB2_EXTERNAL_UIO STDC_HEADERS HAVE_STDINT_H HAVE_STDLIB_H HAVE_STRING_H HAVE_TIME_H
+        __u_char_defined _SYS_SELECT_H __timeval_defined
+    OPTIONS -w)
 
 # The whole library as it is, over a socket pair
 set(Smb2 ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2)
