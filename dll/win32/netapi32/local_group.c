@@ -56,6 +56,24 @@ typedef struct _MEMBER_ENUM_CONTEXT
 
 
 static
+BOOL
+GetArraySize(ULONG Count,
+             ULONG More,
+             SIZE_T ElementSize,
+             SIZE_T Limit,
+             PSIZE_T Size)
+{
+    ASSERT(ElementSize != 0);
+
+    if (More > MAXDWORD - Count || Count + More > Limit / ElementSize)
+        return FALSE;
+
+    *Size = ((SIZE_T)Count + More) * ElementSize;
+    return TRUE;
+}
+
+
+static
 NET_API_STATUS
 BuildAliasInfoBuffer(PALIAS_GENERAL_INFORMATION AliasInfo,
                      DWORD level,
@@ -232,10 +250,19 @@ BuildSidListFromDomainAndName(IN PUNICODE_STRING ServerName,
     PLSA_REFERENCED_DOMAIN_LIST Domains = NULL;
     PLSA_TRANSLATED_SID Sids = NULL;
     PLOCALGROUP_MEMBERS_INFO_0 MemberBuffer = NULL;
+    SIZE_T NamesSize;
     NET_API_STATUS ApiStatus = NERR_Success;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    ApiStatus = NetApiBufferAllocate(sizeof(UNICODE_STRING) * EntryCount,
+    C_ASSERT(sizeof(LOCALGROUP_MEMBERS_INFO_0) <= sizeof(UNICODE_STRING));
+
+    if (!GetArraySize(0, EntryCount, sizeof(UNICODE_STRING), MAXDWORD, &NamesSize))
+    {
+        ApiStatus = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+
+    ApiStatus = NetApiBufferAllocate((DWORD)NamesSize,
                                      (LPVOID*)&NamesArray);
     if (ApiStatus != NERR_Success)
     {
@@ -981,6 +1008,7 @@ CollectAliases(PENUM_CONTEXT EnumContext,
     PSAM_RID_ENUMERATION Buffer;
     PENUM_ALIAS Grown;
     ULONG Returned, i;
+    SIZE_T Size;
     NTSTATUS Status;
 
     do
@@ -1001,12 +1029,12 @@ CollectAliases(PENUM_CONTEXT EnumContext,
         }
 
         Grown = NULL;
-        if (Returned != 0)
+        if (Returned != 0 &&
+            GetArraySize(EnumContext->Count, Returned, sizeof(*Grown), (SIZE_T)-1, &Size))
         {
             Grown = EnumContext->Aliases
-                        ? HeapReAlloc(GetProcessHeap(), 0, EnumContext->Aliases,
-                                      ((SIZE_T)EnumContext->Count + Returned) * sizeof(*Grown))
-                        : HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Returned * sizeof(*Grown));
+                        ? HeapReAlloc(GetProcessHeap(), 0, EnumContext->Aliases, Size)
+                        : HeapAlloc(GetProcessHeap(), 0, Size);
         }
         if (Grown != NULL)
             EnumContext->Aliases = Grown;
@@ -1460,7 +1488,7 @@ NetLocalGroupGetMembers(
     PLOCALGROUP_MEMBERS_INFO_2 MembersInfo2 = NULL;
     PLOCALGROUP_MEMBERS_INFO_3 MembersInfo3 = NULL;
     LPWSTR Ptr = NULL;
-    ULONG Size = 0;
+    ULONGLONG Size = 0;
     ULONG SidLength;
     ULONG i;
     NET_API_STATUS ApiStatus = NERR_Success;
@@ -1650,11 +1678,17 @@ NetLocalGroupGetMembers(
     }
 
     /* Allocate the member buffer */
-    ApiStatus = NetApiBufferAllocate(Size, &Buffer);
+    if (Size > MAXDWORD)
+    {
+        ApiStatus = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+
+    ApiStatus = NetApiBufferAllocate((DWORD)Size, &Buffer);
     if (ApiStatus != NERR_Success)
         goto done;
 
-    ZeroMemory(Buffer, Size);
+    ZeroMemory(Buffer, (SIZE_T)Size);
 
     /* Fill the member buffer */
     switch (level)
