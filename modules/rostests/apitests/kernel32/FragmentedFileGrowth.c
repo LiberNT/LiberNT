@@ -83,9 +83,27 @@ TestGrowth(_In_ PCWSTR Directory, _In_ GROWTH Growth, _In_ PBYTE Buffer)
 
     for (Index = 0; Index < FILES; Index++)
     {
-        ok(GetTempFileNameW(Directory, L"frg", 0, Path[Index]) != 0, "GetTempFileNameW failed %lu\n", GetLastError());
+        if (!GetTempFileNameW(Directory, L"frg", 0, Path[Index]))
+        {
+            ok(FALSE, "GetTempFileNameW failed %lu\n", GetLastError());
+            break;
+        }
         File[Index] = CreateFileW(Path[Index], GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_NO_BUFFERING, NULL);
         ok(File[Index] != INVALID_HANDLE_VALUE, "CreateFileW failed %lu\n", GetLastError());
+        if (File[Index] == INVALID_HANDLE_VALUE)
+        {
+            DeleteFileW(Path[Index]);
+            break;
+        }
+    }
+    if (Index < FILES)
+    {
+        while (Index-- > 0)
+        {
+            CloseHandle(File[Index]);
+            DeleteFileW(Path[Index]);
+        }
+        return;
     }
 
     /* each file takes the clusters the other one would have continued in */
@@ -120,6 +138,8 @@ TestGrowth(_In_ PCWSTR Directory, _In_ GROWTH Growth, _In_ PBYTE Buffer)
 
         File[Index] = CreateFileW(Path[Index], GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
         ok(File[Index] != INVALID_HANDLE_VALUE, "%s, file %lu does not open again, error %lu\n", GrowthNames[Growth], Index, GetLastError());
+        if (File[Index] == INVALID_HANDLE_VALUE)
+            continue;
         ReadError = ERROR_SUCCESS;
         Wrong = CountWrongPages(File[Index], Index, Buffer, &ReadError);
         ok(Wrong == 0, "%s, file %lu opened again: %lu pages are wrong, last error %lu\n", GrowthNames[Growth], Index, Wrong, ReadError);
@@ -135,11 +155,15 @@ START_TEST(FragmentedFileGrowth)
     GROWTH Growth;
     PBYTE Buffer;
 
-    ok(GetTempPathW(_countof(Directory), Directory) != 0, "GetTempPathW failed %lu\n", GetLastError());
+    if (!GetTempPathW(_countof(Directory), Directory))
+    {
+        ok(FALSE, "GetTempPathW failed %lu\n", GetLastError());
+        return;
+    }
     Buffer = VirtualAlloc(NULL, 16 * PAGE_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (Buffer == NULL)
     {
-        skip("no memory\n");
+        ok(FALSE, "no memory\n");
         return;
     }
     for (Growth = GrowByWrite; Growth <= GrowByAllocation; Growth++)
