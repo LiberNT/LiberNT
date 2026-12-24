@@ -858,7 +858,11 @@ HvpWaitForWork(
             HvpArmTimer(vcpu, 0, Timer->Deadline - Ahead - Now);
             Armed = TRUE;
         }
+        /* A critical region holds back the APCs that end or suspend the thread */
+        KeLeaveCriticalRegion();
+        ASSERT(!KeAreApcsDisabled());
         Status = KeWaitForSingleObject(&vcpu->WakeEvent, UserRequest, UserMode, FALSE, NULL);
+        KeEnterCriticalRegion();
         if (Status != STATUS_SUCCESS)
             break;
     }
@@ -1249,8 +1253,7 @@ HvpRunVp(
         {
             /* Success means that the guest may have something to do, which halting in the guest finds out */
             vcpu->DeepHalt = HvpWaitForWork(vcpu) != STATUS_SUCCESS;
-            if (vcpu->WaitForSipi || vcpu->DeepHalt || vcpu->reqidle)
-                continue;
+            continue;
         }
         if (vcpu->Halted)
             HvpBeginHalt(vcpu);
