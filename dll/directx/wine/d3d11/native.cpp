@@ -6235,6 +6235,8 @@ void NativeContext::Update(ID3D11Resource *resource, UINT subresource, const D3D
             || subresource >= texture->desc.MipLevels * texture->desc.ArraySize) return;
     /* FIXME: an update box past the subresource is dropped; Windows 11 behaviour (drop or clip) is unmeasured */
     if (!NativeChromaRegionAligned(texture->desc.Format, box, 0, 0) || !NativeBoxInside(texture, subresource, box)) return;
+    /* Only volumes have a depth pitch; drivers look for the second plane of a video texture there. */
+    if (texture->dimension != D3D10DDIRESOURCE_TEXTURE3D) depth_pitch = 0;
     NativeLock guard(device);
     NativeWaitPendingRelease(resource, device);
     UINT level = subresource % texture->desc.MipLevels, edge = NativeBlockEdge(texture->desc.Format);

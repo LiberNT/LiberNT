@@ -140,6 +140,7 @@ list(APPEND SOURCE
     FLS.c
     FlushProcessWriteBuffers.c
     FormatMessage.c
+    FragmentedFileGrowth.c
     GetComputerNameEx.c
     GetCPInfo.c
     GetCurrentDirectory.c
