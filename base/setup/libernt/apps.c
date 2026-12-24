@@ -545,8 +545,7 @@ AppsPageProc(
         {
             PSETUPDATA Data = (PSETUPDATA)lParam;
 
-            if (Data->HasOptionalIme)
-                SelectOobeAppsForLanguage(OobeApps, OobeAppCount, LANGIDFROMLCID(wcstoul(Data->DefaultLanguage, NULL, 16)));
+            SelectOobeAppsForLanguage(OobeApps, OobeAppCount, LANGIDFROMLCID(wcstoul(Data->DefaultLanguage, NULL, 16)));
             FillAppList(hList);
             SetWindowLongPtrW(hwndDlg, DWLP_USER, lParam);
             ShowAppSpace(hwndDlg);

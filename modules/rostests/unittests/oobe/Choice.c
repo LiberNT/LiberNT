@@ -93,6 +93,7 @@ TestLanguageChoice(HWND Owner)
         { L"00000409", L"00000409", L"00000411", FALSE },
         { L"00000411", L"00000409", L"00000407", TRUE },
         { L"00000804", L"00000409", L"00000411", FALSE },
+        { L"00000411", L"", L"", TRUE },
         { L"00000411", L"00000411", L"", TRUE },
     };
 
@@ -105,9 +106,9 @@ TestLanguageChoice(HWND Owner)
     Apps[1].Selected = TRUE;
     OobeApps = Apps;
     OobeAppCount = ARRAYSIZE(Apps);
-    Data.HasOptionalIme = TRUE;
     for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
     {
+        Data.HasOptionalIme = Cases[Index].Primary[0] != 0;
         StringCchCopyW(Data.DefaultLanguage, ARRAYSIZE(Data.DefaultLanguage), Cases[Index].Language);
         StringCchCopyW(Data.DefaultKBLayout, ARRAYSIZE(Data.DefaultKBLayout), Cases[Index].Primary);
         StringCchCopyW(Data.SecondKBLayout, ARRAYSIZE(Data.SecondKBLayout), Cases[Index].Secondary);
