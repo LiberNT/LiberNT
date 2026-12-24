@@ -1,0 +1,31 @@
+/*
+ * PROJECT:     LiberNT GetMac
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nGETMAC [/S 系统 [/U 用户名 [/P [密码]]]] [/FO 格式] [/NH] [/V]\n\n列出此计算机或另一台计算机上每个网络适配器的 MAC 地址。\n"
+              "\n选项：\n    /S     系统             要查询的计算机。默认为本地计算机。\n\n    /U     [域\\]用户        用于连接到 /S 的用户帐户。\n"
+              "\n    /P     [密码]           该帐户的密码。如果省略，则会提示输入。\n\n    /FO    格式             TABLE、LIST 或 CSV。默认为 TABLE。\n"
+              "\n    /NH                     在 TABLE 和 CSV 输出中省略列标题。\n\n    /V                      添加连接名称和适配器名称。\n"
+              "\n    /?                      显示此帮助。\n\n示例：\n    GETMAC /FO CSV\n"
+              "    GETMAC /V /FO LIST\n    GETMAC /S system /U domain\\user /NH\n"
+    IDS_CONNECTION_NAME     "连接名称"
+    IDS_NETWORK_ADAPTER     "网络适配器"
+    IDS_PHYSICAL_ADDRESS    "物理地址"
+    IDS_TRANSPORT_NAME      "传输名称"
+    IDS_NOT_AVAILABLE       "N/A"
+    IDS_NO_HEADER_LIST      "错误：语法无效。/NH 选项仅允许用于 TABLE 和 CSV 格式。\n"
+    IDS_INVALID_SYNTAX      "错误：语法无效\r\n"
+    IDS_NO_ADAPTERS         "信息：找不到网络适配器。\n"
+    IDS_DISABLED            "已禁用"
+    IDS_DISCONNECTED        "已断开连接"
+    IDS_NOT_PRESENT         "硬件不存在"
+    IDS_MEDIA_DISCONNECTED  "媒体已断开连接"
+END

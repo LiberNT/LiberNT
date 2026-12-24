@@ -1,0 +1,18 @@
+/*
+ * PROJECT:     LiberNT Hostname Command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "\r\n打印此计算机的网络名称。\r\n\r\nhostname\r\n\r\n"
+    IDS_NO_SET "sethostname：请使用“网络”控制面板小程序来设置主机名。\r\n不支持 hostname -s。\r\n"
+    IDS_BAD_ADDRESS "> gethostname：地址错误\r\n"
+    IDS_GET_FAILED "gethostname：%ls\r\n"
+    IDS_WSA_FAILED "hostname：WSAStartup：%ls\r\n"
+END

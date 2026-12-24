@@ -1,0 +1,32 @@
+/*
+ * PROJECT:     LiberNT Choice
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nCHOICE [/C characters] [/N] [/CS] [/T seconds /D character] [/M text]\n"
+              "\n等待从一组按键中按下一个键，并将其位置作为退出代码返回。\n\n选项：\n    /C     characters       要接受的按键：字母、数字以及大于 127 的字符。\n"
+              "                            默认值为 YN。\n\n    /N                      不在提示中显示按键列表。\n"
+              "\n    /CS                     区分大小写按键。\n\n    /T     seconds          经过此秒数后选用 /D 指定的按键，范围为 0 到 9999。\n"
+              "\n    /D     character        在 /T 时间到期后选用的按键。\n\n    /M     text             提示前显示的文本。\n"
+              "\n    /?                      显示此帮助。\n\n第一个键返回 1，第二个返回 2，依此类推。出错返回 255，\n"
+              "按 CTRL+C 或 CTRL+BREAK 返回 0。\n\n示例：\n    CHOICE /C YNC /M ""是、否或取消""\n"
+              "    CHOICE /T 10 /D N /M ""立即重启""\n    CHOICE /N /C 123 /M ""请选择 1、2 或 3。""\n"
+    IDS_NO_CHOICES      "错误：选择列表不能为空。\n"
+    IDS_DUPLICATE       "错误：不允许重复的选择。\n"
+    IDS_BAD_CHARACTER   "错误：选择无效。有效的选择字符为：a-z、A-Z、0-9 以及 128 到 254 的 ASCII 值。\n"
+    IDS_TIMEOUT_ALONE   "错误：语法无效。只有在指定 /D 时才能指定 /T。\n"
+    IDS_DEFAULT_ALONE   "错误：语法无效。只有在指定 /T 时才能指定 /D。\n"
+    IDS_DEFAULT_UNKNOWN "错误：语法无效。在指定的选择中找不到默认选择。\n"
+    IDS_DEFAULT_LONG    "错误：语法无效。/D 只接受单个字符。\n"
+    IDS_DEFAULT_EMPTY   "错误：默认选择不能为空。\n"
+    IDS_TIMEOUT_RANGE   "错误：语法无效。/T 的有效范围为 0 - 9999。\n"
+    IDS_TIMEOUT_INVALID "错误：超时系数无效。\n"
+    IDS_NO_INPUT        "\n错误：该文件为空或不包含有效选择。\n"
+END

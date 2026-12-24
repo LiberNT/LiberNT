@@ -1,0 +1,19 @@
+/*
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "以图形显示驱动器或路径的文件夹结构。\n\nTREE [drive:][path] [/F] [/A]\n\n   /F   显示每个文件夹中文件的名称。\n   /A   使用 ASCII 字符，而不使用扩展字符。\n\n"
+    IDS_FOLDER_LISTING "文件夹 PATH 列表\n"
+    IDS_FOLDER_LISTING_VOLUME "卷 %1 的文件夹 PATH 列表\n"
+    IDS_VOLUME_SERIAL "卷序列号为 %1!08X! %2!04X!:%3!04X!\n"
+    IDS_NO_SUBFOLDERS "没有子文件夹\n\n"
+    IDS_INVALID_PATH "无效路径 - %1\n"
+    IDS_INVALID_SWITCH "无效开关 - %1\n"
+    IDS_TOO_MANY_PARAMETERS "参数太多 - %1\n"
+END

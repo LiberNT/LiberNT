@@ -1,0 +1,31 @@
+/*
+ * PROJECT:     LiberNT More Command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "一次顯示一頁文字。\r\n\r\nMORE [/E [/C] [/P] [/S] [/Tn] [+n]] < [drive:][path]filename\r\n"
+             "command-name | MORE [/E [/C] [/P] [/S] [/Tn] [+n]]\r\nMORE /E [/C] [/P] [/S] [/Tn] [+n] [files]\r\n"
+             "\r\n  [drive:][path]filename  要顯示的檔案。\r\n  command-name            要顯示其輸出的命令。\r\n"
+             "\r\n  /E    開啟擴充選項。\r\n  /C    顯示每頁前清除螢幕。\r\n  /P    處理換頁字元。\r\n"
+             "  /S    將多個連續空白行顯示為單一空白行。\r\n  /Tn   將每個 Tab 字元替換為空格，直到下一個 n 的倍數（預設為 8）。\r\n"
+             "  +n    從第 n 行開始顯示第一個檔案。\r\n  files 要依序顯示的檔案。\r\n\r\n也可以在 MORE 環境變數中設定這些選項。若未使用 /E，\r\n"
+             "擴充選項會遵循命令處理器的 EnableExtensions 設定。\r\n\r\n在 -- 更多 -- 提示字元處：\r\n"
+             "  <空白鍵> 下一頁。\r\n  <Enter>  下一行。\r\n  P n      接下來 n 行。\r\n  S n      略過 n 行。\r\n"
+             "  F        下一個檔案。\r\n  Q        結束。\r\n  =        顯示行號。\r\n  ?        顯示按鍵。\r\n"
+    IDS_INVALID "無效的參數 - %s\r\n"
+    IDS_TOO_MANY "命令列中的引數過多。\r\n"
+    IDS_NO_ACCESS "無法存取檔案 %s\r\n"
+    IDS_NO_MEMORY "記憶體不足。\r\n"
+    IDS_PROMPT "-- 更多 %s%s%s -- %s"
+    IDS_PERCENT "(%lu%%)"
+    IDS_LINE "[行：%lu]"
+    IDS_OPTIONS "[選項：psfq=<空白鍵><Enter>]"
+    IDS_LINES "行數： "
+END

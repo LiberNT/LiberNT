@@ -1,0 +1,34 @@
+/*
+ * PROJECT:     LiberNT Network Assistance
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+IDD_ASSIST DIALOGEX 0, 0, 264, 204
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "網路協助"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    ICON IDI_ASSIST, -1, 12, 12, 20, 20
+    LTEXT "", IDC_STATE, 40, 16, 212, 12
+    LTEXT "", IDC_DETAIL, 12, 40, 240, 82
+    EDITTEXT IDC_KEY, 12, 126, 240, 14, ES_CENTER | ES_READONLY | ES_AUTOHSCROLL
+    PUSHBUTTON "複製金鑰(&C)", IDC_COPY, 12, 146, 64, 14
+    CONTROL "請先聯絡團隊：<a href=""https://discord.gg/ETvp4kxHDZ"">Discord</a> 或 <a href=""https://matrix.to/#/#libernt:matrix.org"">Matrix</a>。", IDC_LINKS, "SysLink", WS_TABSTOP, 12, 168, 240, 10
+    DEFPUSHBUTTON "關閉", IDCANCEL, 188, 182, 64, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ON "網路協助已開啟"
+    IDS_ON_DETAIL "本次開機已啟用網路協助。持有下方金鑰的 LiberNT 開發人員可以連線至這台電腦的核心偵錯工具並進行檢查。\n\n請透過私人訊息將金鑰傳送給協助您的開發人員。此金鑰在下次重新啟動前均有效。"
+    IDS_OFF "網路協助已關閉"
+    IDS_OFF_DETAIL "當這台電腦以網路協助模式啟動時，LiberNT 開發人員可以透過網路檢查這台電腦上的失敗狀況：\n\n1. 重新啟動電腦。\n2. 在開機功能表中選擇 ""Startup options""。\n3. 選擇 ""Remote assistance""。\n4. 再次啟動此程式，並將金鑰傳送給開發人員。"
+    IDS_DENIED_DETAIL "本次開機已啟用網路協助，但此帳戶無權讀取金鑰。金鑰也會顯示在桌面的角落。"
+    IDS_COPIED "已複製"
+    IDS_LINK_FAILED "無法在此處開啟此位址。請在另一台裝置上開啟：\n\n%s"
+END

@@ -1,0 +1,26 @@
+/*
+ * PROJECT:     LiberNT Attrib Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "顯示或變更檔案與資料夾的屬性。\n\nATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] [+O | -O] [+I | -I] [+X | -X] [+P | -P] [+U | -U]\n"
+             "       [drive:][path][filename] [/S [/D]] [/L]\n\n  +   開啟後續屬性。\n"
+             "  -   關閉後續屬性。\n  R   唯讀。\n  A   準備封存。\n  S   屬於系統。\n  H   在一般清單中隱藏。\n"
+             "  O   其資料為離線儲存。\n  I   排除於內容索引之外。\n  X   排除於背景資料清理之外。\n  V   受完整性檢查保護（僅顯示）。\n"
+             "  P   已釘選：一律保留在此裝置上。\n  U   未釘選：其資料可從此裝置釋放。\n  B   儲存為 SMR Blob（僅顯示）。\n"
+             "  [drive:][path][filename]\n      要顯示或變更的檔案。允許使用萬用字元。\n  /S  處理此資料夾及其下所有子資料夾中相符的檔案。\n"
+             "  /D  同時處理資料夾與檔案。\n  /L  對符號連結本身進行操作，而非對其指向的目標進行操作。\n\n若未指定 + 或 - 屬性，ATTRIB 將顯示找到的屬性。\n"
+    IDS_INVALID_SWITCH   "無效的參數 - %ls\n"
+    IDS_PARAMETER_FORMAT "參數格式不正確 -\n"
+    IDS_FILE_NOT_FOUND   "找不到檔案 - %ls\n"
+    IDS_PATH_NOT_FOUND   "找不到路徑 - %ls\n"
+    IDS_NOT_RESET_SYSTEM "未重設系統檔案 - %ls\n"
+    IDS_NOT_RESET_HIDDEN "未重設隱藏檔案 - %ls\n"
+END

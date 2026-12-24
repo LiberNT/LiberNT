@@ -1,0 +1,31 @@
+/*
+ * PROJECT:     LiberNT GetMac
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nGETMAC [/S 系統 [/U 使用者名稱 [/P [密碼]]]] [/FO 格式] [/NH] [/V]\n\n"
+              "列出這部或另一部電腦上每個網路介面卡的 MAC 位址。\n\n選項：\n    /S     系統             要查詢的電腦。預設為本機電腦。\n"
+              "\n    /U     [網域\\]使用者    用於連線到 /S 的使用者帳戶。\n\n    /P     [密碼]           該帳戶的密碼。若省略則會提示輸入。\n"
+              "\n    /FO    格式             TABLE、LIST 或 CSV。預設為 TABLE。\n\n    /NH                     在 TABLE 和 CSV 輸出中省略欄標題。\n"
+              "\n    /V                      新增連線名稱和介面卡名稱。\n\n    /?                      顯示此說明。\n"
+              "\n範例：\n    GETMAC /FO CSV\n    GETMAC /V /FO LIST\n    GETMAC /S system /U domain\\user /NH\n"
+    IDS_CONNECTION_NAME     "連線名稱"
+    IDS_NETWORK_ADAPTER     "網路介面卡"
+    IDS_PHYSICAL_ADDRESS    "實體位址"
+    IDS_TRANSPORT_NAME      "傳輸名稱"
+    IDS_NOT_AVAILABLE       "N/A"
+    IDS_NO_HEADER_LIST      "錯誤：語法無效。/NH 選項僅允許用於 TABLE 和 CSV 格式。\n"
+    IDS_INVALID_SYNTAX      "錯誤：語法無效\r\n"
+    IDS_NO_ADAPTERS         "資訊：找不到網路介面卡。\n"
+    IDS_DISABLED            "已停用"
+    IDS_DISCONNECTED        "已中斷連線"
+    IDS_NOT_PRESENT         "硬體不存在"
+    IDS_MEDIA_DISCONNECTED  "媒體已中斷連線"
+END

@@ -1,0 +1,31 @@
+/*
+ * PROJECT:     LiberNT More Command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "每次显示一屏文本。\r\n\r\nMORE [/E [/C] [/P] [/S] [/Tn] [+n]] < [drive:][path]filename\r\n"
+             "command-name | MORE [/E [/C] [/P] [/S] [/Tn] [+n]]\r\nMORE /E [/C] [/P] [/S] [/Tn] [+n] [files]\r\n"
+             "\r\n  [drive:][path]filename  要显示的文件。\r\n  command-name            要显示其输出的命令。\r\n"
+             "\r\n  /E    启用扩展选项。\r\n  /C    显示每页前清屏。\r\n  /P    处理换页符。\r\n"
+             "  /S    将连续多个空白行压缩为一个空白行显示。\r\n  /Tn   将每个制表符替换为到达下一个 n 的倍数的空格（默认为 8）。\r\n"
+             "  +n    从第 n 行开始显示第一个文件。\r\n  files 要依次显示的文件。\r\n\r\n也可以在 MORE 环境变量中设置这些选项。如果不使用 /E，\r\n"
+             "扩展选项将遵循命令处理器的 EnableExtensions 设置。\r\n\r\n在 -- 更多 -- 提示符处：\r\n"
+             "  <空格>   下一页。\r\n  <回车>   下一行。\r\n  P n      下面 n 行。\r\n  S n      跳过 n 行。\r\n"
+             "  F        下一个文件。\r\n  Q        退出。\r\n  =        显示行号。\r\n  ?        显示按键。\r\n"
+    IDS_INVALID "无效参数 - %s\r\n"
+    IDS_TOO_MANY "命令行中的参数过多。\r\n"
+    IDS_NO_ACCESS "无法访问文件 %s\r\n"
+    IDS_NO_MEMORY "内存不足。\r\n"
+    IDS_PROMPT "-- 更多 %s%s%s -- %s"
+    IDS_PERCENT "(%lu%%)"
+    IDS_LINE "[行：%lu]"
+    IDS_OPTIONS "[选项：psfq=<空格><回车>]"
+    IDS_LINES "行数： "
+END

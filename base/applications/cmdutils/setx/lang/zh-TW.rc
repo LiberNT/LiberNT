@@ -1,0 +1,46 @@
+/*
+ * PROJECT:     LiberNT SetX
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nSETX [/S system [/U [domain\\]user [/P [password]]]] name value [/M]\n"
+              "SETX [/S system [/U [domain\\]user [/P [password]]]] name /K key [/M]\n"
+              "SETX [/S system [/U [domain\\]user [/P [password]]]]\n     /F file {name {/A x,y | /R x,y text} [/M] | /X} [/D characters]\n"
+              "\n為目前使用者或整部電腦儲存環境變數。該值來自命令列、登錄或文字檔。\n已在執行的程式會保留其舊變數。\n\n選項：\n"
+              "    /S     system           要變更的電腦。預設為這部電腦。\n\n    /U     [domain\\]user    連線至 /S 時的使用者帳戶。\n"
+              "\n    /P     [password]       該帳戶的密碼。若省略則會提示輸入。\n\n    /K     key              從此登錄值取得值，格式為\n"
+              "                            HKLM\\key\\value 或 HKCU\\key\\value。\n"
+              "\n    /F     file             從此文字檔取得值。\n\n    /A     x,y              第 x 行的第 y 個項目。兩者皆從 0 開始。\n"
+              "\n    /R     x,y text         在 ""text"" 項目之後位移 x 行與 y 個項目的項目。\n"
+              "\n    /X                      列出檔案中的項目及其編號。\n\n    /D     characters       除空格、定位字元和行尾之外用於分隔項目的字元。\n"
+              "                            最多 11 個。\n\n    /M                      變更整部電腦的變數。\n"
+              "\n    /?                      顯示此說明。\n\n每次讀取包含 %%name%% 或寫作 ~name~ 的值時，都會將其展開。\n"
+              "超過 1024 個字元的值將被截斷。\n\n範例：\n    SETX EDITOR notepad.exe\n    SETX TOOLS ""C:\\My Tools"" /M\n"
+              "    SETX BUILD /K ""HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\CurrentBuild""\n"
+              "    SETX /F ipconfig.txt /X\n    SETX ADDRESS /F ipconfig.txt /A 5,11\n"
+    IDS_SAVED           "成功: 已儲存指定的值。\n"
+    IDS_EXTRACTED_KEY   "\n擷取的值: ""%s""。\n"
+    IDS_EXTRACTED_FILE  "\n擷取的值: %s。\n\n"
+    IDS_TRUNCATED       "\n警告: 正在儲存的資料會截斷為 1024 個字元。\n"
+    IDS_NAME_EMPTY      "錯誤: 環境變數名稱不可為空白。\n"
+    IDS_NAME_EQUALS     "錯誤: 環境變數名稱不可包含等號 (=)。\n"
+    IDS_USER_ALONE      "錯誤：語法無效。指定了使用者名稱，但未指定系統名稱。\n"
+    IDS_PASSWORD_ALONE  "錯誤: 語法無效。已指定密碼但未指定使用者名稱。\n"
+    IDS_BAD_HIVE        "錯誤: 指定的 Hive 無效。有效值為 HKEY_LOCAL_MACHINE (或 HKLM) 或 HKEY_CURRENT_USER (或 HKCU)。\n"
+    IDS_NO_KEY           "錯誤: 系統找不到指定的路徑。\n"
+    IDS_BAD_TYPE        "錯誤: 僅支援 REG_DWORD、REG_EXPAND_SZ、REG_SZ、REG_MULTI_SZ。\n"
+    IDS_NO_FILE         "錯誤: 無法開啟文字檔 ""%s""。\n"
+    IDS_BAD_COORDINATES "錯誤: 指定的座標無效。\n"
+    IDS_BAD_CHARACTERS  "錯誤: 用作座標的字元 ""%s"" 無效。\n"
+    IDS_NEGATIVE        "錯誤: 絕對座標不可為負數。\n"
+    IDS_NOT_FOUND       "錯誤: 座標 (%ld,%ld) 不存在。\n"
+    IDS_TEXT_NOT_FOUND  "錯誤: 座標 (%ld,%ld) 不存在或找不到指定的文字。\n"
+    IDS_DELIMITERS      "錯誤: 指定的分隔符號過多 (%s)！- 上限為 15。\n"
+END

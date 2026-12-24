@@ -1,0 +1,48 @@
+/*
+ * FILE:        base/applications/network/route/lang/en-US.rc
+ * PURPOSE:     Chinese (Traditional) resources
+ * TRANSLATORS:
+  * COPYRIGHT:   Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE1 "\n處理網路路由表。\n\nROUTE [-f] [-p] command [destination]\n                [MASK netmask] [gateway] [METRIC metric]\n"
+               "\n  -f           在執行命令之前，清除路由表中的所有閘道項目。\n               可與 ADD 和 DELETE 命令搭配使用。\n"
+               "\n  -p           使路由在系統重新開機之間持續有效。依預設，\n               系統重新啟動時不會保留路由。可與 ADD 命令搭配使用。\n"
+               "\n  command      下列選項之一：\n                 PRINT   列印路由。\n                 ADD     新增路由。\n"
+               "                 DELETE  刪除路由。\n  destination  指定主機。\n  netmask      指定此路由項目的網路遮罩值。\n"
+               "               若未指定，預設為 255.255.255.255。\n  gateway      指定閘道。\n"
+               "  metric       指定計量，即到達目的地的成本。\n  interface    指定此路由的介面編號。\n"
+
+    IDS_USAGE2 "\nroute add 用法：\nroute add <target> [mask <mask>] <gw> [metric <m>]\n  將路由新增至 IP 路由表。\n  <target> 是要新增路由的網路或主機。\n  <mask>   是要使用的網路遮罩（未指定時自動偵測）\n  <gw>     是存取該網路所要使用的閘道\n  <m>      是要使用的計量（數值越低越優先）\n"
+
+    IDS_USAGE3 "\n範例：\n    > route PRINT               ... 列印所有路由\n    > route PRINT 156*          ... 列印所有符合 156* 的路由\n"
+               "    > route ADD 156.0.0.0 MASK 255.0.0.0 156.0.1.12 METRIC 5\n"
+               "             destination^       netmask^   gateway^  metric^\n"
+               "\n    > route DELETE 156.0.0.0    ... 刪除一條路由\n    > route DELETE 156*         ... 刪除所有符合 156* 的路由\n"
+
+    IDS_ROUTE_ADD_ERROR "新增路由失敗\n"
+    IDS_ROUTE_DEL_ERROR "刪除路由失敗\n"
+    IDS_ROUTE_ENUM_ERROR "列舉路由失敗\n"
+    IDS_SEPARATOR "===========================================================================\n"
+    IDS_INTERFACE_LIST "介面清單\n"
+    IDS_INTERFACE_ENTRY "0x%-2lx ........................... %s\n"
+    IDS_ETHERNET_ENTRY "0x%-2lx ...%s...... %s\n"
+    IDS_IPV4_ROUTE_TABLE "\nIPv4 路由表\n"
+    IDS_ACTIVE_ROUTES "使用中路由:\n"
+    IDS_ROUTES_ENTRY "  %15s  %15s  %15s  %15s  %6ld\n"
+    IDS_PERSISTENT_ROUTES "持續性路由:\n"
+    IDS_PERSISTENT_ENTRY "  %15s  %15s  %15s  %8s\n"
+    IDS_DEFAULT_GATEWAY "預設閘道:%18s\n"
+    IDS_ROUTES_HEADER "       網路目的地         網路遮罩             閘道             介面  計量\n"
+    IDS_PERSISTENT_HEADER "       網路目的地         網路遮罩             閘道    計量\n"
+    IDS_NONE "  無\n"
+    IDS_IPV6_ROUTE_TABLE "\nIPv6 路由表\n"
+    IDS_ROUTES6_HEADER " 介面  計量  網路目的地             閘道\n"
+    IDS_ROUTES6_ENTRY "%3lu %6lu %-24s %s\n"
+    IDS_ROUTES6_LONG_ENTRY "%3lu %6lu %s\n                                    %s\n"
+    IDS_ONLINK "在連結上"
+END

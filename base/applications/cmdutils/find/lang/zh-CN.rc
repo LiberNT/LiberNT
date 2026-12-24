@@ -1,0 +1,27 @@
+/*
+ * PROJECT:     LiberNT Find Command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "在文件或标准输入中搜索并打印包含指定字符串的行。\r\n\r\nFIND [/V] [/C] [/N] [/I] [/OFF[LINE]] ""string"" [[drive:][path]filename[ ...]]\r\n"
+             "\r\n  /V         显示所有未包含指定字符串的行。\r\n  /C         仅显示包含指定字符串的行数。\r\n"
+             "  /N         在显示的每一行前加上行号。\r\n  /I         搜索字符串时忽略大小写。\r\n  /OFF[LINE] 搜索标记为脱机的文件，而不是跳过它们。\r\n"
+             "  ""string""   要查找的文本，需用双引号括起；内部引号请写作 """"。\r\n  [drive:][path]filename\r\n"
+             "             要搜索的文件；可使用通配符选择多个文件。\r\n\r\n如果不指定文件名，FIND 将搜索键入或通过管道传入的行。\r\n"
+    IDS_FORMAT "FIND: 参数格式不正确\r\n"
+    IDS_INVALID_SWITCH "FIND: 无效的开关\r\n"
+    IDS_NOT_FOUND "找不到文件 - %ls\r\n"
+    IDS_ACCESS_DENIED "拒绝访问 - %ls\r\n"
+    IDS_HEADER "\r\n---------- %ls\r\n"
+    IDS_HEADER_COUNT "\r\n---------- %ls: %lu\r\n"
+    IDS_OFFLINE_SKIPPED "已跳过带有脱机属性的文件。\r\n请使用 /OFFLINE 以不跳过此类文件。\r\n"
+    IDS_READ_FAILED "无法读取文件\r\n"
+    IDS_NO_MEMORY "内存不足\r\n"
+END

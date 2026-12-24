@@ -1,0 +1,68 @@
+/*
+ * PROJECT:     LiberNT Defrag
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nDefrag <卷> <操作> [<选项>]\n\n卷：\n  /C | /AllVolumes      每个卷，分别执行其介质所需的操作。\n"
+              "  /E | /VolumesExcept <卷路径>\n                        除列出的卷之外的所有卷。\n"
+              "  卷路径                带冒号的一个或多个驱动器、装入点或卷名。\n\n操作：\n  /A | /Analyze         报告卷的碎片程度。\n"
+              "  /B | /BootOptimize    整理启动时使用的文件。\n  /D | /Defrag          将每个文件的碎片合并在一起（默认）。\n"
+              "  /G | /TierOptimize    整理具有存储分层的卷上的文件。\n  /K | /SlabConsolidate 释放精简预配卷上的数据块。\n"
+              "  /L | /Retrim          通知驱动器哪些空间是可用的。\n  /O | /Optimize        选择适合介质的操作。\n"
+              "  /T | /TrackProgress   跟踪卷上正在运行的操作。\n  /U | /PrintProgress   显示进度。\n"
+              "  /V | /Verbose         报告所有统计信息。\n  /X | /FreespaceConsolidate\n"
+              "                        合并卷的可用空间。\n\n选项：\n  /H | /NormalPriority  以普通优先级而不是低优先级运行。\n"
+              "  /M | /MultiThread [n] 并行处理各个卷。\n       /OnlyPreferred   将列出的卷限制为其介质所需的操作。\n"
+              "\n示例：\n  Defrag C: /U /V\n  Defrag C:\\mountpoint /Analyze\n"
+              "  Defrag /C /O /H\n"
+    IDS_INVOKING            "\n正在调用 %s（在 %s 上）...\n\n"
+    IDS_VERB_ANALYZE        "分析"
+    IDS_VERB_DEFRAGMENT     "碎片整理"
+    IDS_VERB_CONSOLIDATE    "可用空间整合"
+    IDS_VERB_RETRIM         "重新修剪"
+    IDS_VERB_SLAB           "数据块整合"
+    IDS_VERB_BOOT           "启动优化"
+    IDS_VERB_TIER           "分层优化"
+    IDS_PHASE_ANALYSIS      "分析"
+    IDS_PHASE_DEFRAGMENT    "碎片整理"
+    IDS_PHASE_CONSOLIDATE   "可用空间整合"
+    IDS_PHASE_TIER          "分层优化"
+    IDS_SKIPPED             "\t%s：已跳过。        \n"
+    IDS_PROGRESS            "\t%s：已完成 %u%%。  "
+    IDS_PRE_REPORT          "\n优化前报告：\n"
+    IDS_POST_REPORT         "\n碎片整理后报告：\n"
+    IDS_SUCCESS             "\n操作成功完成。\n"
+    IDS_VOLUME              "\n\t卷信息：\n"
+    IDS_VOLUME_SIZE         "\t\t卷大小                      = %s\n"
+    IDS_CLUSTER_SIZE        "\t\t簇大小                  = %s\n"
+    IDS_USED_SPACE          "\t\t已用空间                    = %s\n"
+    IDS_FREE_SPACE          "\t\t可用空间                = %s\n"
+    IDS_FRAGMENTED_SPACE    "\t\t总碎片空间              = %u%%\n"
+    IDS_LARGEST_FREE        "\t\t最大可用空间大小        = %s\n"
+    IDS_FRAGMENTATION       "\n\t碎片：\n\t\t总碎片空间              = %u%%\n\t\t每个文件的平均碎片数    = %I64u.%02I64u\n\n\t\t可移动的文件和文件夹    = %I64u\n\t\t不可移动的文件和文件夹  = %I64u\n"
+    IDS_FILES               "\n\t文件：\n\t\t碎片文件数              = %I64u\n\t\t文件碎片总数            = %I64u\n"
+    IDS_FOLDERS             "\n\t文件夹：\n\t\t文件夹总数              = %I64u\n\t\t碎片文件夹数            = %I64u\n\t\t文件夹碎片总数          = %I64u\n"
+    IDS_FREE                "\n\t可用空间：\n\t\t可用空间数              = %I64u\n\t\t平均可用空间大小        = %s\n\t\t最大可用空间大小        = %s\n"
+    IDS_MFT                 "\n\t主文件表 (MFT):\n\t\tMFT 大小                    = %s\n\t\tMFT 记录数                  = %I64u\n\t\tMFT 使用率                  = %u%%\n\t\tMFT 碎片总数                = %u\n"
+    IDS_NOTE                "\n\t注意：大于 64MB 的文件碎片不包含在碎片统计信息中。\n"
+    IDS_RECOMMENDED         "\n\t建议您对此卷进行碎片整理。\n"
+    IDS_NOT_NEEDED          "\n\t您不需要对此卷进行碎片整理。\n"
+    IDS_ERROR               "\n%s (0x%08X)\n"
+    IDS_ERROR_PATH          "给定的卷路径无效。"
+    IDS_ERROR_NO_VOLUME     "请指定要执行操作的卷。"
+    IDS_ERROR_OPTION        "指定的命令行选项无效。"
+    IDS_ERROR_IDLE          "指定卷上没有正在进行的操作。"
+    IDS_ERROR_LAYOUT        "由于预读取布局文件丢失或无效，无法运行启动优化。"
+    IDS_ERROR_PRIVILEGE     "由于您没有足够的权限来执行此操作，存储优化器无法启动。"
+    IDS_ERROR_HARDWARE      "支持该卷的硬件不支持所请求的操作。"
+    IDS_ERROR_BUSY          "指定卷上已正在运行另一个操作。"
+    IDS_ERROR_FILESYSTEM    "该卷的文件系统不支持此操作。"
+    IDS_ERROR_CANCELLED     "操作已取消。"
+END

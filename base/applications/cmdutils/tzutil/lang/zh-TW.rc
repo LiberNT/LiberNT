@@ -1,0 +1,21 @@
+/*
+ * PROJECT:     LiberNT Time Zone Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Traditional) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "顯示、列出或變更時區。\n\nTZUTIL </? | /g | /s TimeZoneID[_dstoff] | /l>\n"
+              "\n    /?                      顯示此說明。\n\n    /g                      顯示目前時區的 ID。\n"
+              "\n    /s TimeZoneID[_dstoff]  將 TimeZoneID 設為目前的時區。若有\n                            _dstoff，則不會針對日光節約時間調整時鐘。\n"
+              "\n    /l                      列出時區：先列出顯示名稱，再列出其 ID。\n\n命令成功時結束代碼為 0。\n"
+    IDS_BAD_PARAMETER "TZUTIL: 無效的命令列參數 %ls。\n請使用 TZUTIL /? 檢視有效參數清單。\n"
+    IDS_ARGUMENTS "TZUTIL: %ls 的引數數目無效。\n請使用 TZUTIL /? 以取得有效選項的清單。\n"
+    IDS_BAD_ZONE "TZUTIL: 無效的時區 %ls。\n請使用 TZUTIL /l 檢視有效時區清單。\n"
+    IDS_RETIRED_ZONE "TZUTIL: 時區 %ls 已停用，無法設為目前的時區。\n"
+END

@@ -47,6 +47,9 @@ IDI_ICON1 ICON "res/terminal.ico"
 #ifdef LANGUAGE_ZH_CN
     #include "lang/zh-CN.rc"
 #endif
+#ifdef LANGUAGE_ZH_TW
+    #include "lang/zh-TW.rc"
+#endif
 #else
 /* @makedep: wcmd.ico */
 IDI_ICON1 ICON wcmd.ico

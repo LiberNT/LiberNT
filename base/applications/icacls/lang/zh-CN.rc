@@ -1,0 +1,51 @@
+/*
+ * PROJECT:     LiberNT
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "显示和更改可以访问文件和目录的用户。\n\nICACLS name [/T] [/C] [/L] [/Q]\n    显示与 name 匹配的每个文件的访问控制列表。\n"
+              "\nICACLS name edits [/T] [/C] [/L] [/Q]\n    更改访问控制列表；edits 的说明如下。\n"
+              "\nICACLS name /save file [/T] [/C] [/L] [/Q]\n    将访问控制列表写入 file，供 /restore 使用。\n"
+              "\nICACLS directory [/substitute OldSid NewSid [...]] /restore file [/C] [/L] [/Q]\n"
+              "    将保存的列表应用于 directory 中的文件。/substitute 将 OldSid 的\n    项替换为 NewSid。\n"
+              "\nICACLS name /reset [/T] [/C] [/L] [/Q]\n    删除所有显式项并从父目录继承。\n"
+              "\nICACLS name /setowner user [/T] [/C] [/L] [/Q]\n    将 user 设为所有者。\n"
+              "\nICACLS name /findsid Sid [/T] [/C] [/L] [/Q]\n    列出其访问控制列表中包含 Sid 的文件。\n"
+              "\nICACLS name /verify [/T] [/C] [/L] [/Q]\n    列出其访问控制列表顺序错误或已损坏的文件。\n"
+              "\n    /T  同时对所有子目录中匹配的文件进行操作。\n    /C  出现错误后继续操作。\n    /L  对符号链接本身而非其目标进行操作。\n"
+              "    /Q  不显示成功的文件。\n\n"
+    IDS_USAGE_EDIT "编辑操作（按给定顺序应用）：\n    /grant Sid:perm [...]     在 Sid 已有权限的基础上添加权限。\n"
+                   "    /grant:r Sid:perm [...]   替换明确授予 Sid 的权限。\n    /deny Sid:perm [...]      拒绝权限并从已授予权限中移除。\n"
+                   "    /remove[:g|:d] Sid [...]  移除 Sid 的项；使用 :g 仅移除授予项，\n                              使用 :d 仅移除拒绝项。\n"
+                   "    /inheritance:e|d|r        e  从父目录继承项\n                              d  禁用继承并保留这些项的副本\n"
+                   "                              r  禁用继承并移除这些项\n    /setintegritylevel [(OI)(CI)]level\n"
+                   "                              设置完整性级别：L[ow]、M[edium] 或\n                              H[igh]。\n"
+                   "\nSid 可以是帐户名，或前面带有 * 的数字 SID。\n\n"
+    IDS_USAGE_RIGHTS "perm 是一系列简单权限，或括号内以逗号分隔的权限列表。\n    简单权限：F  完全访问      M  修改      RX 读取和执行\n"
+                     "              R  读取          W  写入      D  删除\n    括号内还可使用：\n"
+                     "              DE   删除                  RC   读取权限\n              WDAC 更改权限              WO   取得所有权\n"
+                     "              S    同步                  AS   访问系统安全性\n              MA   最大允许              GR   一般读取\n"
+                     "              GW   一般写入              GE   一般执行\n              GA   一般全部              RD   读取数据、列出目录\n"
+                     "              WD   写入数据、添加文件    AD   附加数据、添加目录\n              REA  读取扩展属性\n"
+                     "              WEA  写入扩展属性\n              X    执行、遍历            DC   删除子项\n"
+                     "              RA   读取属性              WA   写入属性\n    在任一形式之前（仅适用于目录）：\n"
+                     "              (OI) 文件继承              (CI) 目录继承\n              (IO) 仅用于继承            (NP) 不超过第一级\n"
+                     "\n示例：\n    icacls C:\\Data /grant Users:(OI)(CI)RX\n    icacls C:\\Data\\* /save C:\\data.acl /T\n"
+                     "    icacls C:\\Data /restore C:\\data.acl\n    icacls C:\\Data\\file.txt /deny *S-1-1-0:(WD,AD)\n"
+    IDS_FIRST_PARAMETER "第一个参数必须是文件名模式或 ""/?""\n"
+    IDS_INVALID_PARAMETER "无效参数 ""%s""\n"
+    IDS_SUMMARY "已成功处理 %lu 个文件；处理失败 %lu 个文件\n"
+    IDS_PROCESSED "已处理的文件：%s\n"
+    IDS_NULL_DACL " 未设置任何权限。所有用户都具有完全控制权限。\n"
+    IDS_NOT_CANONICAL "：ACE 项未按规范顺序排列。\n"
+    IDS_BAD_LENGTH "：ACL 长度不正确。\n"
+    IDS_SID_FOUND "找到 SID：%s。\n"
+    IDS_SID_NOT_FOUND "找不到具有匹配 SID 的文件\n"
+END

@@ -1,0 +1,22 @@
+/*
+ * PROJECT:     LiberNT
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Cao Qiqi <coqimax@gmail.com>
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_NO_PWSH "Windows PowerShell 使用 PowerShell 7 运行脚本，但尚未安装 PowerShell 7。请安装 PowerShell 7 后重试。\n"
+    IDS_FILE_NOT_FOUND "提供给 -File 参数的文件 %s 不存在。\n"
+    IDS_UNSUPPORTED "此命令行使用了 PowerShell 7 不支持的参数。\n"
+    IDS_TOO_LONG "命令行太长。\n"
+    IDS_START_FAILED "无法启动 PowerShell 7 (%s)（错误 %lu）。\n"
+    IDS_BAD_ENCODED "-EncodedCommand 或 -EncodedArguments 参数的值不是 Base64 文本。\n"
+    IDS_MISSING_VALUE "命令行上的某个参数没有值。\n"
+    IDS_NOT_SCRIPT "提供给 -File 参数的文件没有 .ps1 扩展名。\n"
+    IDS_BAD_POLICY "-ExecutionPolicy 参数的值不是执行策略。\n"
+END
