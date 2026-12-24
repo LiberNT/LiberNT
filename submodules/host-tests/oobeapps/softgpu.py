@@ -302,6 +302,17 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {WScript});
                     with self.assertRaisesRegex(ValueError, "not a riscv64 DLL"):
                         validate(root, "riscv64")
 
+    def test_arm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_prefab(root, "arm", 0x1c4, 0x10b)
+            validate(root, "arm")
+            for machine, magic in ((0x14c, 0x10b), (0x1c4, 0x20b)):
+                with self.subTest(machine=machine, magic=magic):
+                    self.write_prefab(root, "arm", machine, magic)
+                    with self.assertRaisesRegex(ValueError, "not a arm DLL"):
+                        validate(root, "arm")
+
     def test_basicrender_release(self):
         with tempfile.TemporaryDirectory() as directory:
             tmp = Path(directory)

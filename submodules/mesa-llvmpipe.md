@@ -22,7 +22,7 @@ ARM64EC port changes. Fetch it before enabling a source build.
 
 ## Building system images
 
-On amd64, i386, arm64 and riscv64, run the usual configure script and
+On amd64, i386, arm, arm64 and riscv64, run the usual configure script and
 build the image. Preinstalled, BootCD and LiveCD images all include
 BasicRender. No graphics option or first-boot download is required.
 The ordinary build needs network access to populate its cache. It uses

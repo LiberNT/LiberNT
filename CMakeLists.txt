@@ -406,7 +406,7 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     add_subdirectory(image ${CMAKE_BINARY_DIR}/boot)
     add_subdirectory(bootloader)
     add_subdirectory(image/bcd ${CMAKE_BINARY_DIR}/bootloader/image)
-    if(ARCH MATCHES "^(amd64|i386|arm64|riscv64)$" AND NOT ARM64EC_RUNTIME AND
+    if(ARCH MATCHES "^(amd64|i386|arm|arm64|riscv64)$" AND NOT ARM64EC_RUNTIME AND
        (NOT WOW64_I386_RUNTIME OR _mesa_swcore_source))
         include(submodules/mesa-llvmpipe-payload.cmake)
     endif()

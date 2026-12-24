@@ -20,3 +20,40 @@
  #include <io.h>
  #ifndef STDIN_FILENO
  # define STDIN_FILENO 0
+--- a/llvm/lib/Target/ARM/ARMTargetMachine.cpp
++++ b/llvm/lib/Target/ARM/ARMTargetMachine.cpp
+@@ -117,7 +117,7 @@
+ static std::unique_ptr<TargetLoweringObjectFile> createTLOF(const Triple &TT) {
+   if (TT.isOSBinFormatMachO())
+     return std::make_unique<TargetLoweringObjectFileMachO>();
+-  if (TT.isOSWindows())
++  if (TT.isOSBinFormatCOFF())
+     return std::make_unique<TargetLoweringObjectFileCOFF>();
+   return std::make_unique<ARMElfTargetObjectFile>();
+ }
+--- a/llvm/lib/Target/ARM/MCTargetDesc/ARMMCTargetDesc.cpp
++++ b/llvm/lib/Target/ARM/MCTargetDesc/ARMMCTargetDesc.cpp
+@@ -338,9 +338,9 @@
+   MCAsmInfo *MAI;
+   if (TheTriple.isOSDarwin() || TheTriple.isOSBinFormatMachO())
+     MAI = new ARMMCAsmInfoDarwin(TheTriple);
+-  else if (TheTriple.isWindowsMSVCEnvironment())
++  else if (TheTriple.isOSBinFormatCOFF() && TheTriple.isWindowsMSVCEnvironment())
+     MAI = new ARMCOFFMCAsmInfoMicrosoft();
+-  else if (TheTriple.isOSWindows())
++  else if (TheTriple.isOSBinFormatCOFF())
+     MAI = new ARMCOFFMCAsmInfoGNU();
+   else
+     MAI = new ARMELFMCAsmInfo(TheTriple);
+--- a/llvm/lib/Target/ARM/MCTargetDesc/ARMMCAsmInfo.cpp
++++ b/llvm/lib/Target/ARM/MCTargetDesc/ARMMCAsmInfo.cpp
+@@ -93,6 +93,9 @@
+   case Triple::NetBSD:
+     ExceptionsType = ExceptionHandling::DwarfCFI;
+     break;
++  case Triple::Win32:
++    ExceptionsType = ExceptionHandling::None;
++    break;
+   default:
+     ExceptionsType = ExceptionHandling::ARM;
+     break;

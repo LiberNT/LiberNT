@@ -1,6 +1,6 @@
 include(host-tests/targets.cmake)
 
-if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT MSVC AND ARCH MATCHES "^(amd64|i386|arm64|riscv64)$")
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT MSVC AND ARCH MATCHES "^(amd64|i386|arm|arm64|riscv64)$")
     set(_softgpu_sdk_libs
         msvcrtex libucrtbase libmsvcrt libkernel32 libntdll ucrtoldnames libuser32 libgdi32
         libwinspool libshell32 libole32 liboleaut32 uuid libcomdlg32 libadvapi32 libcfgmgr32
