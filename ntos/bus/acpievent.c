@@ -750,6 +750,8 @@ LbpDeliverNotify(void *Opaque, AML_NODE *Node, uint64_t Code)
         return;
     if (Device->Button.Caps)
         LbpNotifyButton(Device, (ULONG)Code);
+    if (Device->Thermal.Present)
+        LbpNotifyThermal(Device, (ULONG)Code);
     KeAcquireSpinLock(&Device->NotifyLock, &Irql);
     if (Device->NotifyCallback)
     {

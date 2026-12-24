@@ -92,6 +92,7 @@ set(_bus_sources
     ${REACTOS_SOURCE_DIR}/ntos/bus/ec.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/event.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/serial.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/thermal.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/eval.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/bus.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/message.c

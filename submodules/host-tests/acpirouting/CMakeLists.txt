@@ -265,6 +265,19 @@ if(ACPI_IASL)
     host_c_test(NAME acpi.power_wait SOURCE t_power_wait.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${POWER_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${POWER_AML}.aml\"")
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/thermal_enum.h SOURCE ${BUS_DIR}/acpi.c
+        FUNCTIONS LbpStopGpioWaits LbpRegionRegistration LbpRequestCheck LbpDetachNode LbpInteger LbpId LbpPciRoot LbpDependenciesReady LbpPresent LbpFirmwareDevice)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h SOURCE ${BUS_DIR}/acpievent.c FUNCTIONS LbpDeliverNotify)
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/thermal_module.h "#include \"thermal_enum.h\"\n#include \"thermal_notify.h\"\n")
+    set(THERMAL_AML ${CMAKE_CURRENT_BINARY_DIR}/thermal)
+    add_custom_command(OUTPUT ${THERMAL_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${THERMAL_AML} ${CMAKE_CURRENT_SOURCE_DIR}/thermal.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/thermal.asl VERBATIM)
+    host_c_test(NAME acpi.thermal SOURCE t_thermal.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/thermal_enum.h
+            ${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h ${THERMAL_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${THERMAL_AML}.aml\"")
 endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_bus.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpBridgeBus)

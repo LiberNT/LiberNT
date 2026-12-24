@@ -159,6 +159,7 @@ LbpInitializeAml(VOID)
 {
     KeInitializeMutex(&LbpAmlMutex, 0);
     KeInitializeEvent(&LbpPowerChanged, NotificationEvent, FALSE);
+    LbpInitializeCooling();
     LbpInitializeEvents();
     LbpCaptureTableRanges(KeLoaderBlock);
 }
@@ -1770,6 +1771,9 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
             break;
         }
     }
+    if (Node->Value.Kind == AmlThermal)
+        LbpCreateThermal(Device);
+    Device->Fan = !wcscmp(Hardware, L"PNP0C0B") || !wcscmp(Device->Compatible, L"PNP0C0B");
     Device->Address = (ULONG)LbpInteger(Context, Node, "_ADR", MAXULONG);
     Pci = LbpPciRoot(Device);
     if (Pci)

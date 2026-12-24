@@ -27,6 +27,9 @@ LbpInitialize(PDEVICE_OBJECT Object, BOOLEAN Pci, BOOLEAN Fdo)
     KeInitializeMutex(&Device->Lock, 0);
     KeInitializeSpinLock(&Device->NotifyLock);
     InitializeListHead(&Device->Button.Irps);
+    InitializeListHead(&Device->Thermal.Irps);
+    InitializeListHead(&Device->Thermal.Coolers);
+    InitializeListHead(&Device->Coolers);
     InitializeListHead(&Device->Children);
     InitializeListHead(&Device->Link);
     Object->Flags |= DO_POWER_PAGABLE;
@@ -169,12 +172,15 @@ LbpDeleteChild(PBUS_DEVICE Child)
         Bus->FixedButton = NULL;
         LbpReleaseAml();
     }
+    LbpAcquireCooling();
     if (Child->Node)
         LbpReleasePower(Child);
     if (Child->Pci && Child->Node)
         LbpUnbindFunction(Child);
     if (!Child->Pci && Child->Node)
         LbpDetachNode(Child);
+    LbpForgetCooling(Child);
+    LbpReleaseCooling();
     RemoveEntryList(&Child->Link);
     LbpCleanup(Child);
     IoDeleteDevice(Child->Self);
@@ -240,9 +246,20 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
         LbpStartButton(Device);
         Status = LbpRegister(Device, &GUID_DEVICE_SYS_BUTTON, &Device->Interface);
     }
+    else if (!Device->Fdo && Device->Thermal.Present)
+    {
+        /* The power manager reads the zone as soon as the interface is there */
+        LbpStopAml(Device, FALSE);
+        LbpStopThermal(Device, FALSE);
+        Status = LbpRegister(Device, &GUID_DEVICE_THERMAL_ZONE, &Device->Interface);
+    }
+    else if (!Device->Fdo && Device->Fan)
+        Status = LbpRegister(Device, &GUID_DEVICE_FAN, &Device->Interface);
     Device->Started = NT_SUCCESS(Status);
     if (Device->Started && Device->Node)
         LbpStopAml(Device, FALSE);
+    if (Device->Started && Device->Fan)
+        LbpCoolerPowered(Device);
     KeReleaseMutex(&Device->Lock, FALSE);
     return Status;
 }
@@ -558,7 +575,7 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             Caps->UINumber = MAXULONG;
             Caps->UniqueID = !Device->Pci;
             Caps->SilentInstall = TRUE;
-            if (Device->Button.Caps)
+            if (Device->Button.Caps || Device->Thermal.Present || Device->Fan)
                 Caps->RawDeviceOK = TRUE;
             Caps->DeviceState[PowerSystemWorking] = PowerDeviceD0;
             for (ULONG I = PowerSystemSleeping1; I < PowerSystemMaximum; I++)
@@ -605,6 +622,9 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
                 (IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_INTERFACE_STANDARD) ||
                  IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_INTERFACE_STANDARD2)))
                 return LbpQueryAcpiInterface(Device, Stack);
+            if (Device->Fan && !Device->Pci &&
+                IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_THERMAL_COOLING_INTERFACE))
+                return LbpQueryCooling(Device, Stack, LbpReference, LbpDereference);
             if (Device->Pci &&
                 IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_MSIX_TABLE_CONFIG_INTERFACE))
                 return LbpQueryMessageTable(Device, Stack, LbpReference, LbpDereference);
@@ -743,6 +763,9 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
         if (Device->Button.Caps &&
             (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE || Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL))
             LbpStopButton(Device, TRUE);
+        if (Device->Thermal.Present &&
+            (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE || Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL))
+            LbpStopThermal(Device, TRUE);
         if (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE)
             return LbpRemove(Device, Irp);
         if (Device->Fdo && Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL)
@@ -774,6 +797,8 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
                 LbpSaveMessages(Device);
             if (Device->Node && (Stack->Parameters.Power.State.DeviceState == PowerDeviceD0 || !LbpDebuggerPath(Device)))
                 Status = LbpSetPower(Device, Stack->Parameters.Power.State.DeviceState);
+            if (NT_SUCCESS(Status) && Device->Fan && Stack->Parameters.Power.State.DeviceState == PowerDeviceD0)
+                LbpCoolerPowered(Device);
             if (NT_SUCCESS(Status) && Device->Pci && Stack->Parameters.Power.State.DeviceState == PowerDeviceD0)
                 Status = LbpRestoreMessages(Device);
             if (NT_SUCCESS(Status))
@@ -788,7 +813,10 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
     else if (Stack->MajorFunction == IRP_MJ_DEVICE_CONTROL || Stack->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL)
     {
         Irp->IoStatus.Information = 0;
-        Status = Device->Button.Caps ? LbpButtonControl(Device, Irp) : STATUS_NOT_SUPPORTED;
+        if (Device->Button.Caps)
+            Status = LbpButtonControl(Device, Irp);
+        else
+            Status = Device->Thermal.Present ? LbpThermalControl(Device, Irp) : STATUS_NOT_SUPPORTED;
         if (Status == STATUS_NOT_SUPPORTED)
             Status = LbpAcpiControl(Device, Irp);
         Forward = Device->Fdo && Status == STATUS_NOT_SUPPORTED;

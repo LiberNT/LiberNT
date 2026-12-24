@@ -42,6 +42,8 @@ typedef struct _BUS_DEVICE
     AML_NODE Firmware, *Node;
     int Fdo, Pci, RemoveLock, Deleted, References;
     struct { unsigned Caps; int Waiting, Stopped; } Button;
+    struct { int Present; } Thermal;
+    int Fan;
     struct _BUS_DEVICE *FixedButton;
     int PowerCalls, CurrentState, Removing, Started, Reported, Missing, AmlStopping;
 } BUS_DEVICE, *PBUS_DEVICE, *PDEVICE_OBJECT;
@@ -56,7 +58,7 @@ typedef struct
 unsigned int HostChecks, HostCheckFailures;
 static PBUS_DEVICE LbpFunctions;
 static BUS_DEVICE Bus;
-static int AmlHeld;
+static int AmlHeld, CoolingHeld;
 static NTSTATUS FirmwareStatus;
 static int FirmwareCalls;
 static INTERFACE *FailDisable;
@@ -90,6 +92,12 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpStopMessages(device) HOST_CHECK((device)->Lock.OwnerThread == KeGetCurrentThread())
 #define LbpSaveMessages(device) ((void)0)
 #define LbpRestoreMessages(device) STATUS_SUCCESS
+#define LbpAcquireCooling() do { HOST_CHECK(!CoolingHeld && !AmlHeld); CoolingHeld = 1; } while (0)
+#define LbpReleaseCooling() do { HOST_CHECK(CoolingHeld && !AmlHeld); CoolingHeld = 0; } while (0)
+#define LbpForgetCooling(device) HOST_CHECK(CoolingHeld && !AmlHeld && !(device)->Deleted)
+#define LbpCoolerPowered(device) HOST_CHECK(0)
+#define LbpStopThermal(device,removed) HOST_CHECK(0)
+#define LbpThermalControl(device,irp) STATUS_NOT_SUPPORTED
 
 static NTSTATUS
 IoAcquireRemoveLock(int *Lock, PIRP Irp)
@@ -207,13 +215,13 @@ LbpSetPower(PBUS_DEVICE Device, int State)
 static void
 LbpReleasePower(PBUS_DEVICE Device)
 {
-    HOST_CHECK(Device->Node && Bus.Lock.OwnerThread && !Device->Deleted);
+    HOST_CHECK(Device->Node && Bus.Lock.OwnerThread && CoolingHeld && !Device->Deleted);
 }
 
 static void
 LbpDetachNode(PBUS_DEVICE Device)
 {
-    HOST_CHECK(Device->Node && !Device->Pci && Bus.Lock.OwnerThread);
+    HOST_CHECK(Device->Node && !Device->Pci && Bus.Lock.OwnerThread && CoolingHeld);
 }
 
 static void

@@ -33,6 +33,12 @@ typedef struct _BUS_BUTTON
     ULONG Caps, Events;
     BOOLEAN Removed;
 } BUS_BUTTON;
+typedef struct _BUS_THERMAL
+{
+    LIST_ENTRY Irps, Coolers;
+    volatile LONG Stamp;
+    BOOLEAN Present, Removed;
+} BUS_THERMAL;
 typedef struct _BUS_CONTROLLER_INFO
 {
     ULONGLONG Address[2];
@@ -80,6 +86,9 @@ struct _BUS_DEVICE
     PCM_RESOURCE_LIST Resources;
     BUS_MESSAGES Messages;
     BUS_BUTTON Button;
+    BUS_THERMAL Thermal;
+    LIST_ENTRY Coolers;
+    BOOLEAN Fan, CoolingAsked;
     PBUS_DEVICE FixedButton;
     KSPIN_LOCK NotifyLock;
     PDEVICE_NOTIFY_CALLBACK NotifyCallback;
@@ -171,3 +180,13 @@ NTSTATUS LbpCreateFixedButton(PBUS_DEVICE Bus);
 NTSTATUS LbpButtonControl(PBUS_DEVICE Device, PIRP Irp);
 VOID LbpStartButton(PBUS_DEVICE Device);
 VOID LbpStopButton(PBUS_DEVICE Device, BOOLEAN Removed);
+VOID LbpInitializeCooling(VOID);
+VOID LbpAcquireCooling(VOID);
+VOID LbpReleaseCooling(VOID);
+VOID LbpForgetCooling(PBUS_DEVICE Device);
+VOID LbpCoolerPowered(PBUS_DEVICE Device);
+NTSTATUS LbpQueryCooling(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
+VOID LbpCreateThermal(PBUS_DEVICE Zone);
+VOID LbpStopThermal(PBUS_DEVICE Zone, BOOLEAN Removed);
+VOID LbpNotifyThermal(PBUS_DEVICE Zone, ULONG Code);
+NTSTATUS LbpThermalControl(PBUS_DEVICE Zone, PIRP Irp);
