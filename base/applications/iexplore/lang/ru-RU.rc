@@ -1,0 +1,42 @@
+/*
+ * PROJECT:     LiberNT Web Browser
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Russian resources
+ * COPYRIGHT:   Copyright 2026 Armen Mkrtchyan <mkrtchyanarmen200@gmail.com>
+ */
+
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE "Простой веб-браузер"
+    IDS_TITLE_FORMAT "%s - Простой веб-браузер"
+    IDS_BACK "Назад"
+    IDS_FORWARD "Вперед"
+    IDS_RELOAD "Обновить"
+    IDS_LOADING "Открытие %s..."
+    IDS_DONE "Готово"
+    IDS_LOAD_FAILED "Не удалось открыть эту страницу."
+    IDS_CERTIFICATE "Сертификат безопасности сайта недействителен, поэтому страница не была открыта."
+    IDS_UNSUPPORTED "Этот адрес не поддерживается."
+    IDS_START_FAILED "Не удалось открыть веб-браузер."
+    IDS_SAVED "%s сохранен"
+    IDS_SAVE_FAILED "Не удалось сохранить файл."
+    IDS_ALL_FILES "Все файлы"
+    IDS_STOP "Стоп"
+    IDS_MENU "Меню"
+    IDS_STOPPED "Остановлено"
+    IDS_RECEIVED "Получено %s"
+    IDS_RECEIVED_OF "Получено %s из %s"
+    IDS_SECURE "Защищенное соединение"
+    IDS_NOT_SECURE "Не защищено"
+    IDS_NEW_WINDOW "&Новое окно\tCtrl+N"
+    IDS_SAVE_PAGE "&Сохранить страницу как...\tCtrl+S"
+    IDS_VIEW_SOURCE "Посмотреть &исходный код страницы\tCtrl+U"
+    IDS_COPY_ADDRESS "&Копировать адрес"
+    IDS_ABOUT "&О программе"
+    IDS_ABOUT_TEXT "Простой веб-браузер\n\nПоказывает веб-страницы через веб-вью LiberNT: HTML и CSS через litehtml, JavaScript через QuickJS."
+    IDS_WEB_PAGES "Веб-страницы"
+    IDS_SUBMIT "Отправить"
+    IDS_NO_SCRIPTS "Эта страница использует скрипты, которые эта сборка браузера не выполняет, поэтому некоторые части страницы могут отсутствовать."
+END
