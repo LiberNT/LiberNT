@@ -262,3 +262,43 @@ START_TEST(timeout_value_whitespace)
 
     CheckArgumentErrors(Tests, ARRAYSIZE(Tests));
 }
+
+START_TEST(timeout_empty_values)
+{
+#define EMPTY_DEFAULT "ERROR: Value for default option cannot be empty.\r\n" USAGE_HINT
+#define EMPTY_T "ERROR: Value for '/t' option cannot be empty.\r\n" USAGE_HINT
+    static const TOOL_TEST Tests[] =
+    {
+        { L"\"\"", 1, "", EMPTY_DEFAULT },
+        { L"\"  \"", 1, "", EMPTY_DEFAULT },
+        { L"\"\t\"", 1, "", EMPTY_DEFAULT },
+        { L"\"\v\"", 1, "", OUT_OF_RANGE },
+        { L"\"\f\"", 1, "", OUT_OF_RANGE },
+        { L"\"\n\"", 1, "", OUT_OF_RANGE },
+        { L"\"\x00a0\"", 1, "", OUT_OF_RANGE },
+        { L"\"\x2003\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"\"", 1, "", EMPTY_T },
+        { L"/t \" \"", 1, "", EMPTY_T },
+        { L"/t \"\t\"", 1, "", EMPTY_T },
+        { L"/t \" \t\"", 1, "", EMPTY_T },
+        { L"/t \"\v\"", 1, "", OUT_OF_RANGE },
+        { L"/t \"\x00a0\"", 1, "", OUT_OF_RANGE },
+        { L"/t:", 1, "", EMPTY_T },
+        { L"/t:\" \"", 1, "", EMPTY_T },
+        { L"/t:\" \t \"", 1, "", EMPTY_T },
+        { L"/t \" \x00a0 \"", 1, "", OUT_OF_RANGE },
+        { L"/t \"\v \t\"", 1, "", OUT_OF_RANGE },
+        { L"/? /t \" \"", 1, "", EMPTY_T },
+        { L"/t \" \" /?", 1, "", EMPTY_T },
+        { L"/t 0 /t \" \"", 1, "", EMPTY_T },
+        { L"/t \" \" /t 0", 1, "", EMPTY_T },
+        { L"\" \" /t 0", 1, "", EMPTY_DEFAULT },
+        { L"/t 0 \" \"", 1, "", EMPTY_DEFAULT },
+        { L"/t 5 /t 6", 1, "", T_TWICE },
+        { L"/t 5 6", 1, "", DEFAULT_TWICE },
+    };
+
+    CheckArgumentErrors(Tests, ARRAYSIZE(Tests));
+#undef EMPTY_T
+#undef EMPTY_DEFAULT
+}
