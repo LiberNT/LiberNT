@@ -107,8 +107,7 @@ static ULONG WINAPI ddraw_clipper_Release(IDirectDrawClipper *iface)
 
     if (!refcount)
     {
-        if (clipper->region)
-            DeleteObject(clipper->region);
+        free(clipper->clip_list);
         /* make sure the object is no longer considered valid */
         SecureZeroMemory( &clipper->IDirectDrawClipper_iface.lpVtbl,
                           sizeof(clipper->IDirectDrawClipper_iface.lpVtbl) );
@@ -130,6 +129,12 @@ static HRESULT WINAPI ddraw_clipper_SetHWnd(IDirectDrawClipper *iface, DWORD fla
     if (flags)
     {
         FIXME("flags %#lx, not supported.\n", flags);
+        return DDERR_INVALIDPARAMS;
+    }
+
+    if (window && !IsWindow(window))
+    {
+        WARN("Invalid window %p.\n", window);
         return DDERR_INVALIDPARAMS;
     }
 
@@ -177,6 +182,31 @@ static HRGN get_window_region(HWND window)
     return rgn;
 }
 
+static DWORD clip_list_size_from_count(DWORD count)
+{
+    return offsetof(RGNDATA, Buffer) + count * sizeof(RECT);
+}
+
+static RGNDATA *get_window_clip_list(HWND window)
+{
+    RGNDATA *clip_list = NULL;
+    HRGN region;
+    DWORD size;
+
+    if (!(region = get_window_region(window)))
+        return NULL;
+
+    if ((size = GetRegionData(region, 0, NULL)) && (clip_list = malloc(size))
+            && !GetRegionData(region, size, clip_list))
+    {
+        free(clip_list);
+        clip_list = NULL;
+    }
+    DeleteObject(region);
+
+    return clip_list;
+}
+
 /*****************************************************************************
  * IDirectDrawClipper::GetClipList
  *
@@ -199,78 +229,72 @@ static HRESULT WINAPI ddraw_clipper_GetClipList(IDirectDrawClipper *iface, RECT 
         RGNDATA *clip_list, DWORD *clip_list_size)
 {
     struct ddraw_clipper *clipper = impl_from_IDirectDrawClipper(iface);
-    HRGN region;
+    RGNDATA *list, *window_list = NULL;
+    HRESULT hr = DD_OK;
+    RECT *src, *dst;
+    DWORD i, size;
 
     TRACE("iface %p, rect %s, clip_list %p, clip_list_size %p.\n",
             iface, wine_dbgstr_rect(rect), clip_list, clip_list_size);
 
-    if (!ddraw_clipper_is_valid(clipper))
+    if (!ddraw_clipper_is_valid(clipper) || !clip_list_size)
         return DDERR_INVALIDPARAMS;
 
     wined3d_mutex_lock();
 
     if (clipper->window)
     {
-        if (!(region = get_window_region(clipper->window)))
+        if (!(window_list = get_window_clip_list(clipper->window)))
         {
             wined3d_mutex_unlock();
-            WARN("Failed to get window region.\n");
+            WARN("Failed to get the clip list of the window.\n");
             return E_FAIL;
         }
+        list = window_list;
+    }
+    else if (!(list = clipper->clip_list))
+    {
+        wined3d_mutex_unlock();
+        WARN("No clip list set.\n");
+        return DDERR_NOCLIPLIST;
+    }
+
+    size = clip_list_size_from_count(list->rdh.nCount);
+    if (!clip_list)
+    {
+        *clip_list_size = size;
+    }
+    else if (*clip_list_size < size)
+    {
+        *clip_list_size = size;
+        hr = DDERR_REGIONTOOSMALL;
     }
     else
     {
-        if (!(region = clipper->region))
+        memcpy(clip_list, list, size);
+        if (rect && (rect->left > list->rdh.rcBound.left || rect->top > list->rdh.rcBound.top
+                || rect->right < list->rdh.rcBound.right || rect->bottom < list->rdh.rcBound.bottom))
         {
-            wined3d_mutex_unlock();
-            WARN("No clip list set.\n");
-            return DDERR_NOCLIPLIST;
+            src = (RECT *)list->Buffer;
+            dst = (RECT *)clip_list->Buffer;
+            clip_list->rdh.nCount = 0;
+            for (i = 0; i < list->rdh.nCount; ++i)
+            {
+                if (IntersectRect(&dst[clip_list->rdh.nCount], &src[i], rect))
+                    ++clip_list->rdh.nCount;
+            }
         }
     }
 
-    if (rect)
-    {
-        HRGN clip_region;
-
-        if (!(clip_region = CreateRectRgnIndirect(rect)))
-        {
-            wined3d_mutex_unlock();
-            ERR("Failed to create region.\n");
-            if (clipper->window)
-                DeleteObject(region);
-            return E_FAIL;
-        }
-
-        if (CombineRgn(clip_region, region, clip_region, RGN_AND) == ERROR)
-        {
-            wined3d_mutex_unlock();
-            ERR("Failed to combine regions.\n");
-            DeleteObject(clip_region);
-            if (clipper->window)
-                DeleteObject(region);
-            return E_FAIL;
-        }
-
-        if (clipper->window)
-            DeleteObject(region);
-        region = clip_region;
-    }
-
-    *clip_list_size = GetRegionData(region, *clip_list_size, clip_list);
-    if (rect || clipper->window)
-        DeleteObject(region);
-
+    free(window_list);
     wined3d_mutex_unlock();
-    return DD_OK;
+    return hr;
 }
 
 /*****************************************************************************
  * IDirectDrawClipper::SetClipList
  *
  * Sets or deletes (if region is NULL) the clip list
- *
- * This implementation is a stub and returns DD_OK always to make the app
- * happy.
  *
  * PARAMS
  *  region  Pointer to a LRGNDATA structure or NULL
@@ -281,30 +305,37 @@ static HRESULT WINAPI ddraw_clipper_GetClipList(IDirectDrawClipper *iface, RECT 
 static HRESULT WINAPI ddraw_clipper_SetClipList(IDirectDrawClipper *iface, RGNDATA *region, DWORD flags)
 {
     struct ddraw_clipper *clipper = impl_from_IDirectDrawClipper(iface);
+    RGNDATA *clip_list = NULL;
+    DWORD size;
 
     TRACE("iface %p, region %p, flags %#lx.\n", iface, region, flags);
 
-    if (!ddraw_clipper_is_valid(clipper))
+    if (!ddraw_clipper_is_valid(clipper) || flags)
         return DDERR_INVALIDPARAMS;
+
+    if (region && (region->rdh.dwSize != sizeof(region->rdh) || region->rdh.iType != RDH_RECTANGLES
+            || !region->rdh.nCount || region->rdh.nCount > (~0u - offsetof(RGNDATA, Buffer)) / sizeof(RECT)))
+        return DDERR_INVALIDCLIPLIST;
+
+    if (region)
+    {
+        size = clip_list_size_from_count(region->rdh.nCount);
+        if (!(clip_list = malloc(size)))
+            return E_OUTOFMEMORY;
+        memcpy(clip_list, region, size);
+    }
 
     wined3d_mutex_lock();
 
     if (clipper->window)
     {
         wined3d_mutex_unlock();
+        free(clip_list);
         return DDERR_CLIPPERISUSINGHWND;
     }
 
-    if (clipper->region)
-        DeleteObject(clipper->region);
-    if (!region)
-        clipper->region = NULL;
-    else if (!(clipper->region = ExtCreateRegion(NULL, 0, region)))
-    {
-        wined3d_mutex_unlock();
-        ERR("Failed to create region.\n");
-        return E_FAIL;
-    }
+    free(clipper->clip_list);
+    clipper->clip_list = clip_list;
 
     wined3d_mutex_unlock();
 
