@@ -159,7 +159,8 @@ TestFromConsole(PCWSTR User)
     Startup.lpDesktop = Desktop;
     Startup.dwFlags = STARTF_USESTDHANDLES;
     Startup.hStdOutput = Startup.hStdError = Output;
-    Started = CreateProcessAsUserW(Primary, NULL, GetCommandLineW(), NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process);
+    Started = CreateProcessAsUserW(Primary, NULL, GetCommandLineW(), NULL, NULL, TRUE, 0, NULL, NULL, &Startup,
+                                   &Process);
     ok(Started, "CreateProcessAsUserW in session %lu failed %lu\n", Console, GetLastError());
     SetEnvironmentVariableW(CONSOLE_VARIABLE, NULL);
     CloseHandle(Primary);
