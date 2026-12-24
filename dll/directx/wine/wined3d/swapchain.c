@@ -3178,7 +3178,7 @@ HRESULT wined3d_swapchain_state_setup_fullscreen(struct wined3d_swapchain_state 
     }
 
     s->flags = SWP_FRAMECHANGED | SWP_NOACTIVATE;
-    if (state->desc.flags & WINED3D_SWAPCHAIN_NO_WINDOW_CHANGES)
+    if (state->desc.flags & (WINED3D_SWAPCHAIN_NO_WINDOW_CHANGES | WINED3D_SWAPCHAIN_NO_ZORDER_CHANGE))
         s->flags |= SWP_NOZORDER;
 #ifdef __LIBERNT__
     else if (!(state->desc.flags & WINED3D_SWAPCHAIN_DXGI_WINDOW_STYLE))
