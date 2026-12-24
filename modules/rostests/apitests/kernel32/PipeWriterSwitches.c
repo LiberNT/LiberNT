@@ -9,6 +9,7 @@
 
 #define WRITES 20000
 #define MESSAGE_SIZE 14
+#define READER_TIMEOUT 30000
 
 static DWORD WINAPI
 ReaderThread(PVOID Parameter)
@@ -88,7 +89,8 @@ WriteMessages(HANDLE Write)
 START_TEST(PipeWriterSwitches)
 {
     HANDLE Read = NULL, Write = NULL, Thread;
-    BOOL Ready;
+    BOOL Ready, Resumed, Ended;
+    DWORD_PTR Affinity;
     DWORD Total = 0;
     SYSTEM_INFO Info;
 
@@ -111,22 +113,36 @@ START_TEST(PipeWriterSwitches)
         CloseHandle(Read);
         return;
     }
-    Ready = SetThreadAffinityMask(GetCurrentThread(), 1) != 0;
+    Affinity = SetThreadAffinityMask(GetCurrentThread(), 1);
+    Ready = Affinity != 0;
     ok(Ready, "error %lu\n", GetLastError());
     if (Ready)
     {
         Ready = SetThreadAffinityMask(Thread, 2) != 0;
         ok(Ready, "error %lu\n", GetLastError());
     }
-    ok(ResumeThread(Thread) == 1, "error %lu\n", GetLastError());
-    if (Ready)
+    Resumed = ResumeThread(Thread) == 1;
+    ok(Resumed, "error %lu\n", GetLastError());
+    if (!Resumed)
+        TerminateThread(Thread, 0);
+    else if (Ready)
         WriteMessages(Write);
 
     CloseHandle(Write);
-    ok(WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0, "error %lu\n", GetLastError());
-    ok(GetExitCodeThread(Thread, &Total), "error %lu\n", GetLastError());
-    ok(Total == (Ready ? WRITES * MESSAGE_SIZE : 0), "read %lu bytes\n", Total);
-
+    Ended = WaitForSingleObject(Thread, READER_TIMEOUT) == WAIT_OBJECT_0;
+    ok(Ended, "the reader did not end\n");
+    if (!Ended)
+    {
+        CancelSynchronousIo(Thread);
+        Ended = WaitForSingleObject(Thread, READER_TIMEOUT) == WAIT_OBJECT_0;
+    }
+    if (Ended)
+    {
+        ok(GetExitCodeThread(Thread, &Total), "error %lu\n", GetLastError());
+        ok(Total == (Ready && Resumed ? WRITES * MESSAGE_SIZE : 0), "read %lu bytes\n", Total);
+        CloseHandle(Read);
+    }
     CloseHandle(Thread);
-    CloseHandle(Read);
+    if (Affinity)
+        ok(SetThreadAffinityMask(GetCurrentThread(), Affinity) != 0, "error %lu\n", GetLastError());
 }
