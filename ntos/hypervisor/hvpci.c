@@ -276,7 +276,7 @@ HvpPciReset(
     HvpPciSetBusMaster(Device, FALSE);
     if (Device->Proxy.Reset.DeviceReset != NULL)
         Status = Device->Proxy.Reset.DeviceReset(Device->Proxy.Reset.Context, FunctionLevelDeviceReset, 0, NULL);
-    /* TODO: devices without a function level reset need one through their power state or their bridge */
+    /* TODO: devices that also keep their state in D3 need a reset through their bridge */
     if (!NT_SUCCESS(Status))
         DPRINT1("Hypervisor: device %I64x was not reset, status 0x%08lx\n", Device->Id, Status);
     HvpPciSetBusMaster(Device, FALSE);
