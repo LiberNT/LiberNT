@@ -14,7 +14,7 @@ set(HV_ROOT ${REACTOS_HOST_SOURCE_ROOT}/ntos/hypervisor)
 
 # The engine is x86-64 code that uses its instructions directly
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-    foreach(TEST halt_poll sleep_timer svm_debug_exit svm_halt)
+    foreach(TEST cpuid halt_poll sleep_timer svm_debug_exit svm_halt)
         add_executable(hypervisor_${TEST} t_${TEST}.c)
         target_include_directories(hypervisor_${TEST} PRIVATE
             include ${HV_ROOT} ${HV_ROOT}/compat ${HV_ROOT}/amd64 ${HV_ROOT}/amd64/io ${HV_ROOT}/amd64/intel

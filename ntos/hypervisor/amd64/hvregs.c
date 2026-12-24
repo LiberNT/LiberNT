@@ -629,6 +629,10 @@ HvpHideStatelessFeatures(
 
     if (Leaf == 1 && (States & XFEATURE_ENABLED_AVX) == 0)
         Regs[2] &= ~(CPUID2_AVX | CPUID2_FMA | CPUID2_F16C);
+    if (Leaf == 0x80000001 && (States & XFEATURE_ENABLED_AVX) == 0)
+        Regs[2] &= ~(AMDID2_XOP | AMDID2_FMA4);
+    if (Leaf == 0x80000021 && (States & XFEATURE_AVX512) != XFEATURE_AVX512)
+        Regs[0] &= ~AMDFE2_AVX512_BMM;
     if (Leaf != 7)
         return;
 
@@ -673,6 +677,91 @@ HvpNoteCr4(
     WriteNoFence64(&vcpu->KnownCr4, (LONG64)Cr4);
 }
 
+/* Leaf 4 has six bits for the number of cores */
+C_ASSERT(HV_MAXIMUM_VPS <= 64);
+
+/* The virtual processors are the cores of one package, with one thread each, and share the caches from level 3 on */
+static
+uint32_t
+HvpCacheSharing(
+    _In_ struct vm *vm,
+    _In_ uint32_t Properties)
+{
+    uint32_t Level = (Properties >> 5) & 7;
+
+    ASSERT(vm->ProcessorCount != 0);
+    return Level >= 3 ? (vm->ProcessorCount - 1) << 14 : 0;
+}
+
+/* A leaf that is not listed says nothing: what it means is not known, or the guest has no use for it */
+static
+void
+HvpExtendedCpuid(
+    _In_ struct vcpu *vcpu,
+    _In_ uint32_t Leaf,
+    _Inout_ uint32_t Regs[4])
+{
+    struct vm *vm = vcpu->vm;
+
+    switch (Leaf)
+    {
+        case 0x80000000:
+        case 0x80000002:
+        case 0x80000003:
+        case 0x80000004:
+        case 0x80000005:
+        case 0x80000006:
+        case 0x80000019:
+        case 0x8000001A:
+            break;
+
+        case 0x80000001:
+            Regs[2] &= AMDID2_LAHF | AMDID2_CR8 | AMDID2_ABM | AMDID2_SSE4A | AMDID2_MAS | AMDID2_PREFETCH | AMDID2_XOP |
+                       AMDID2_FMA4 | AMDID2_TCE | AMDID2_TBM | AMDID2_TOPOLOGY |
+                       (vm->ProcessorCount > 1 ? AMDID2_CMP : 0);
+            Regs[3] &= ~(CPUID_MCE | CPUID_MCA);
+            break;
+
+        case 0x80000007:
+            Regs[0] = Regs[1] = Regs[2] = 0;
+            Regs[3] &= AMDPM_TSC_INVARIANT;
+            break;
+
+        case 0x80000008:
+            Regs[0] &= 0xFFFF;
+            /* TODO: SPEC_CTRL and PRED_CMD of a guest on AMD; until then it has no IBPB, IBRS, STIBP, SSBD and PSFD */
+            Regs[1] &= AMDFEID_CLZERO | AMDFEID_XSAVEERPTR | AMDFEID_WBNOINVD | AMDFEID_INT_WBINVD | AMDFEID_NO_LMSLE |
+                       AMDFEID_SSB_NO | AMDFEID_BTC_NO;
+            /* The same width of the APIC ID as in leaf 0xB */
+            Regs[2] = vmm_is_svm() ? (7 << AMDID_COREID_SIZE_SHIFT) | (vm->ProcessorCount - 1) : 0;
+            Regs[3] = 0;
+            break;
+
+        case 0x8000001D:
+            Regs[0] = (Regs[0] & 0x3FFF) | HvpCacheSharing(vm, Regs[0]);
+            break;
+
+        case 0x8000001E:
+            Regs[0] = Regs[1] = (amd_feature2 & AMDID2_TOPOLOGY) ? vcpu->ApicId : 0;
+            Regs[2] = Regs[3] = 0;
+            break;
+
+        case 0x80000021:
+            /* Not what goes with an MSR the guest lacks, and no upper address ignore, which EFER refuses */
+            Regs[0] &= AMDFE2_NO_NESTED_DATA_BP | AMDFE2_FSGSKGSBASE_NS | AMDFE2_LFENCE_SERIALIZE | AMDFE2_VERW_CLEAR |
+                       AMDFE2_NULL_SEL_CLR_BASE | AMDFE2_AUTOIBRS | AMDFE2_NO_SMM_CTL_MSR | AMDFE2_L2TLB_SIZE_X32 |
+                       AMDFE2_PREFETCHI | AMDFE2_AVX512_BMM | AMDFE2_SRSO_NO | AMDFE2_SRSO_USER_KERNEL_NO |
+                       HV_CPUID_FAST_STRINGS | HV_CPUID_OPCODE_0F017 | HV_CPUID_EPSF;
+            Regs[1] = Regs[3] = 0;
+            Regs[2] &= AMDFE2_ECX_TSA_SQ_NO | AMDFE2_ECX_TSA_L1_NO | AMDFE2_ECX_BTB_CTX_ISOLATION;
+            break;
+
+        default:
+            Regs[0] = Regs[1] = Regs[2] = Regs[3] = 0;
+            break;
+    }
+}
+
 /* Called for a virtual processor that may be running: nothing here may depend on owning it */
 void
 HvpDefaultCpuid(
@@ -696,9 +785,20 @@ HvpDefaultCpuid(
 
     cpuid_count(Leaf, Index, Regs);
     HvpHideStatelessFeatures(Leaf, Index, Regs);
+    if (Leaf >= 0x80000000)
+    {
+        HvpExtendedCpuid(vcpu, Leaf, Regs);
+        return;
+    }
 
     switch (Leaf)
     {
+        case 0:
+        case 2:
+        case 0x15:
+        case 0x16:
+            break;
+
         case 1:
             Regs[1] = (Regs[1] & 0x0000FFFF) | (vcpu->vm->ProcessorCount << 16) | (vcpu->ApicId << 24);
             Regs[2] &= ~(CPUID2_VMX | CPUID2_SMX | CPUID2_MON | CPUID2_EST | CPUID2_TM2 | CPUID2_PDCM |
@@ -715,24 +815,9 @@ HvpDefaultCpuid(
                 Regs[3] |= CPUID_HTT;
             break;
 
-        case 2:
         case 4:
-            break;
-
-        case 5:
-        case 6:
-        case 0xA:
-        case 0xF:
-        case 0x10:
-        case 0x12:
-        case 0x14:
-        case 0x17:
-        case 0x18:
-        case 0x19:
-        case 0x1A:
-        case 0x1B:
-        case 0x1C:
-            Regs[0] = Regs[1] = Regs[2] = Regs[3] = 0;
+            if ((Regs[0] & 0x1F) != 0)
+                Regs[0] = (Regs[0] & 0x3FFF) | HvpCacheSharing(vcpu->vm, Regs[0]) | ((vcpu->vm->ProcessorCount - 1) << 26);
             break;
 
         case 7:
@@ -784,16 +869,9 @@ HvpDefaultCpuid(
             }
             break;
 
-        case 0x80000001:
-            Regs[2] &= ~AMDID2_SVM;
-            break;
-
-        case 0x80000007:
-            Regs[0] = Regs[1] = Regs[2] = 0;
-            Regs[3] &= AMDPM_TSC_INVARIANT;
-            break;
-
+        /* As with the extended leaves, one that is not listed says nothing */
         default:
+            Regs[0] = Regs[1] = Regs[2] = Regs[3] = 0;
             break;
     }
 }

@@ -12,6 +12,8 @@
 #define ROM_ADDRESS 0x100000
 #define HV_TEST_CR4_OSXSAVE 0x00040000
 #define HV_TEST_CPUID_XSAVE 0x04000000
+#define HV_TEST_CPUID_SVM 0x00000004
+#define HV_TEST_CPUID_TOPOLOGY 0x00400000
 #define HV_TEST_CPUID_OSXSAVE 0x08000000
 
 typedef struct _GUEST
@@ -779,6 +781,54 @@ TestCpuidStates(VOID)
     DeleteGuest(&Guest);
 }
 
+/* The one processor of this guest shares its caches with nobody, whatever the processor below it does */
+static
+VOID
+TestCpuidTopology(VOID)
+{
+    static const UINT32 CacheLeaves[] = { 4, 0x8000001D };
+    WHV_CPUID_OUTPUT Features, Output, Topology;
+    UINT32 Entry, Index;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, TRUE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    for (Entry = 0; Entry < RTL_NUMBER_OF(CacheLeaves); Entry++)
+    {
+        for (Index = 0; Index < 4; Index++)
+        {
+            ZeroMemory(&Output, sizeof(Output));
+            ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, CacheLeaves[Entry], Index, &Output), S_OK);
+            ok(((Output.Eax >> 14) & 0xFFF) == 0,
+               "Leaf 0x%x, cache %u: shared by %u processors\n",
+               CacheLeaves[Entry],
+               Index,
+               ((Output.Eax >> 14) & 0xFFF) + 1);
+        }
+    }
+
+    ZeroMemory(&Features, sizeof(Features));
+    ZeroMemory(&Topology, sizeof(Topology));
+    ZeroMemory(&Output, sizeof(Output));
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 0x80000001, 0, &Features), S_OK);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 0xB, 1, &Topology), S_OK);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 0x8000001E, 0, &Output), S_OK);
+    ok_hex(Output.Eax, (Features.Ecx & HV_TEST_CPUID_TOPOLOGY) ? Topology.Edx : 0);
+
+    ZeroMemory(&Output, sizeof(Output));
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 0x8000000A, 0, &Output), S_OK);
+    ok((Features.Ecx & HV_TEST_CPUID_SVM) != 0 || (Output.Eax | Output.Ebx | Output.Ecx | Output.Edx) == 0,
+       "SVM is not offered, but described: 0x%08x 0x%08x 0x%08x 0x%08x\n",
+       Output.Eax,
+       Output.Ebx,
+       Output.Ecx,
+       Output.Edx);
+    DeleteGuest(&Guest);
+}
+
 /* Any thread may ask for the CPUID values of a virtual processor, whether it runs or not */
 static
 VOID
@@ -996,6 +1046,9 @@ TestExtendedState(VOID)
     ok((Second->Header.CompactionMask >> 63) == 1, "CompactionMask = 0x%I64x\n", Second->Header.CompactionMask);
     CopyMemory(&Area->LegacyState.XmmRegisters[2], Guest.Memory + 0x2100, 16);
     CopyMemory(State + sizeof(XSAVE_AREA) + 32, Guest.Memory + 0x2110, 16);
+    /* A 256-bit load clears the rest of the register */
+    if (States & 0x40)
+        ZeroMemory(State + PackedOffset(Area->Header.CompactionMask, 6) + 2 * 32, 32);
     ok(memcmp(Area->LegacyState.XmmRegisters, Second->LegacyState.XmmRegisters, sizeof(Area->LegacyState.XmmRegisters)) == 0,
        "The XMM registers are different\n");
     for (Index = 0; Index < RTL_NUMBER_OF(Plain); Index++)
@@ -1328,6 +1381,7 @@ START_TEST(RunVirtualProcessor)
     TestLongMode();
     TestEferInLongMode();
     TestCpuidStates();
+    TestCpuidTopology();
     TestCpuidWhileRunning();
     TestExtendedState();
     TestUnmap();
