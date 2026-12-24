@@ -18,6 +18,104 @@ static HRESULT WINAPI CountSurface(IDirectDrawSurface7 *surface, DDSURFACEDESC2 
     return DDENUMRET_OK;
 }
 
+static HRESULT WINAPI CountSurface1(IDirectDrawSurface *surface, DDSURFACEDESC *desc, void *context)
+{
+    ++*(ULONG *)context;
+    if (surface)
+        IDirectDrawSurface_Release(surface);
+    return DDENUMRET_OK;
+}
+
+static void TestDescriptions(IDirectDraw7 *ddraw)
+{
+    static const struct
+    {
+        const char *name;
+        DWORD flags;
+        DWORD desc_flags;
+        DWORD size;
+        DWORD width;
+        HRESULT expected;
+        ULONG count;
+    }
+    tests[] =
+    {
+        { "existing, same size", DDENUMSURFACES_DOESEXIST, DDSD_WIDTH | DDSD_HEIGHT, sizeof(DDSURFACEDESC2), 8, DD_OK, 1 },
+        { "existing, other size", DDENUMSURFACES_DOESEXIST, DDSD_WIDTH | DDSD_HEIGHT, sizeof(DDSURFACEDESC2), 9, DD_OK, 0 },
+        { "existing, anything", DDENUMSURFACES_DOESEXIST, 0, sizeof(DDSURFACEDESC2), 8, DD_OK, 1 },
+        { "existing, width", DDENUMSURFACES_DOESEXIST, DDSD_WIDTH, sizeof(DDSURFACEDESC2), 8, DDERR_INVALIDPARAMS, 0 },
+        { "all, width", DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_ALL, DDSD_WIDTH, sizeof(DDSURFACEDESC2), 8,
+          DDERR_INVALIDPARAMS, 0 },
+        { "all, height", DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_ALL, DDSD_HEIGHT, sizeof(DDSURFACEDESC2), 8,
+          DDERR_INVALIDPARAMS, 0 },
+        { "all, memory", DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_ALL, DDSD_LPSURFACE, sizeof(DDSURFACEDESC2), 8,
+          DDERR_INVALIDPARAMS, 0 },
+        { "all, short", DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_ALL, 0, sizeof(DDSURFACEDESC2) - 1, 8,
+          DDERR_INVALIDPARAMS, 0 },
+        { "all, long", DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_ALL, 0, sizeof(DDSURFACEDESC2) + 1, 8,
+          DDERR_INVALIDPARAMS, 0 },
+        { "matching, width", DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_MATCH, DDSD_WIDTH, sizeof(DDSURFACEDESC2), 8,
+          DDERR_INVALIDPARAMS, 0 },
+        { "other, width", DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_NOMATCH, DDSD_WIDTH, sizeof(DDSURFACEDESC2), 8,
+          DDERR_INVALIDPARAMS, 0 },
+        { "creatable, width", DDENUMSURFACES_CANBECREATED | DDENUMSURFACES_MATCH, DDSD_WIDTH, sizeof(DDSURFACEDESC2), 8,
+          DDERR_INVALIDPARAMS, 0 },
+        { "creatable, short", DDENUMSURFACES_CANBECREATED | DDENUMSURFACES_MATCH, 0, sizeof(DDSURFACEDESC2) - 1, 8,
+          DDERR_INVALIDPARAMS, 0 },
+        { "creatable and existing", DDENUMSURFACES_CANBECREATED | DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_MATCH,
+          DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT, sizeof(DDSURFACEDESC2), 9, DD_OK, 1 },
+    };
+    IDirectDrawSurface7 *surface = NULL;
+    IDirectDraw *ddraw1 = NULL;
+    DDSURFACEDESC2 desc;
+    DDSURFACEDESC desc1;
+    ULONG count;
+    HRESULT hr;
+    UINT i;
+
+    memset(&desc, 0, sizeof(desc));
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
+    desc.dwWidth = desc.dwHeight = 8;
+    hr = IDirectDraw7_CreateSurface(ddraw, &desc, &surface, NULL);
+    ok(hr == DD_OK, "CreateSurface: %#lx\n", hr);
+    if (!surface)
+        return;
+
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        desc.dwSize = tests[i].size;
+        desc.dwFlags = tests[i].desc_flags;
+        desc.dwWidth = tests[i].width;
+        count = 0;
+        hr = IDirectDraw7_EnumSurfaces(ddraw, tests[i].flags, &desc, &count, CountSurface);
+        ok(hr == tests[i].expected, "%s: %#lx\n", tests[i].name, hr);
+        ok(count == tests[i].count, "%s: %lu surfaces\n", tests[i].name, count);
+    }
+    count = 0;
+    hr = IDirectDraw7_EnumSurfaces(ddraw, DDENUMSURFACES_DOESEXIST, NULL, &count, CountSurface);
+    ok(hr == DDERR_INVALIDPARAMS, "existing, no description: %#lx\n", hr);
+
+    hr = IDirectDraw7_QueryInterface(ddraw, &IID_IDirectDraw, (void **)&ddraw1);
+    ok(hr == S_OK, "QueryInterface: %#lx\n", hr);
+    if (ddraw1)
+    {
+        for (i = 0; i < 3; i++)
+        {
+            memset(&desc1, 0, sizeof(desc1));
+            desc1.dwSize = sizeof(desc1) + i - 1;
+            count = 0;
+            hr = IDirectDraw_EnumSurfaces(ddraw1, DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_ALL, &desc1, &count,
+                                          CountSurface1);
+            ok(hr == (i == 1 ? DD_OK : DDERR_INVALIDPARAMS), "version 1, size %lu: %#lx\n", desc1.dwSize, hr);
+            ok(count == (i == 1), "version 1, size %lu: %lu surfaces\n", desc1.dwSize, count);
+        }
+        IDirectDraw_Release(ddraw1);
+    }
+    IDirectDrawSurface7_Release(surface);
+}
+
 START_TEST(EnumSurfaces)
 {
     static const struct
@@ -103,6 +201,8 @@ START_TEST(EnumSurfaces)
         if (FAILED(flag_tests[i].expected))
             ok(count == 0, "flags %#lx: %lu surfaces\n", flag_tests[i].flags, count);
     }
+
+    TestDescriptions(ddraw);
 
     IDirectDraw7_Release(ddraw);
     DestroyWindow(window);
