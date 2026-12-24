@@ -40,8 +40,20 @@
 #ifdef _MSC_VER
 #pragma function(fmaf)
 #endif
-#ifndef FMA_SECOND_QUIET_NAN_PRECEDENCE
-#define FMA_SECOND_QUIET_NAN_PRECEDENCE 0
+#ifndef FMA_USE_RUNTIME_FMA3_PRECEDENCE
+#define FMA_USE_RUNTIME_FMA3_PRECEDENCE 0
+#endif
+#if FMA_USE_RUNTIME_FMA3_PRECEDENCE
+extern int __use_fma3_lib;
+static inline int fmaf_second_quiet_nan_precedence(void)
+{
+	return __use_fma3_lib != 0;
+}
+#else
+static inline int fmaf_second_quiet_nan_precedence(void)
+{
+	return 0;
+}
 #endif
 
 static inline int fmaf_quiet_nan(float x)
@@ -66,16 +78,22 @@ float __cdecl fmaf(float x, float y, float z)
 	union {double f; uint64_t i;} u;
 	int e;
 
-	if (fmaf_quiet_nan(x) && fmaf_quiet_nan(y) && !fmaf_signaling_nan(z))
-		return FMA_SECOND_QUIET_NAN_PRECEDENCE ? y : x;
+	if (fmaf_quiet_nan(x) && fmaf_quiet_nan(y)) {
+		if (fmaf_signaling_nan(z))
+			fp_force_evalf(z + 0.0f);
+		return fmaf_second_quiet_nan_precedence() ? y : x;
+	}
 	if (fmaf_quiet_nan(z) && !fmaf_signaling_nan(x) && !fmaf_signaling_nan(y) &&
 		((isinf(x) && y == 0.0f) || (x == 0.0f && isinf(y))))
 		return z;
 	xy = (double)x * y;
 	if (isnan(xy)) {
 		/* A NaN multiplicand already chose xy; do not let z replace it. */
-		if ((isnan(x) || isnan(y)) && !fmaf_signaling_nan(z))
+		if (isnan(x) || isnan(y)) {
+			if (fmaf_signaling_nan(z))
+				fp_force_evalf(z + 0.0f);
 			return xy;
+		}
 		/* Windows propagates z's NaN over the invalid product's NaN on every
 		 * architecture; select it explicitly rather than depending on the
 		 * compiled operand order of xy+z. */

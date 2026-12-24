@@ -22,8 +22,20 @@ static inline int a_clz_64(uint64_t x)
 
 #define ASUINT64(x) ((union {double f; uint64_t i;}){x}).i
 #define ZEROINFNAN (0x7ff-0x3ff-52-1)
-#ifndef FMA_SECOND_QUIET_NAN_PRECEDENCE
-#define FMA_SECOND_QUIET_NAN_PRECEDENCE 0
+#ifndef FMA_USE_RUNTIME_FMA3_PRECEDENCE
+#define FMA_USE_RUNTIME_FMA3_PRECEDENCE 0
+#endif
+#if FMA_USE_RUNTIME_FMA3_PRECEDENCE
+extern int __use_fma3_lib;
+static inline int fma_second_quiet_nan_precedence(void)
+{
+	return __use_fma3_lib != 0;
+}
+#else
+static inline int fma_second_quiet_nan_precedence(void)
+{
+	return 0;
+}
 #endif
 
 static inline int fma_quiet_nan(double x)
@@ -88,16 +100,22 @@ double __cdecl fma(double x, double y, double z)
 	nz = normalize(z);
 
 	if (nx.e >= ZEROINFNAN || ny.e >= ZEROINFNAN) {
-		if (fma_quiet_nan(x) && fma_quiet_nan(y) && !fma_signaling_nan(z))
-			return FMA_SECOND_QUIET_NAN_PRECEDENCE ? y : x;
+		if (fma_quiet_nan(x) && fma_quiet_nan(y)) {
+			if (fma_signaling_nan(z))
+				fp_force_eval(z + 0.0);
+			return fma_second_quiet_nan_precedence() ? y : x;
+		}
 		if (fma_quiet_nan(z) && !fma_signaling_nan(x) && !fma_signaling_nan(y) &&
 			((isinf(x) && y == 0.0) || (x == 0.0 && isinf(y))))
 			return z;
 		double xy = x * y;
 		if (isnan(xy)) {
 			/* A NaN multiplicand already chose xy; do not let z replace it. */
-			if ((isnan(x) || isnan(y)) && !fma_signaling_nan(z))
+			if (isnan(x) || isnan(y)) {
+				if (fma_signaling_nan(z))
+					fp_force_eval(z + 0.0);
 				return xy;
+			}
 			/* Windows propagates z's NaN over the invalid product's NaN on every
 			 * architecture; select it explicitly rather than depending on the
 			 * compiled operand order of x*y+z. */

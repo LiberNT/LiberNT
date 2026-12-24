@@ -352,5 +352,59 @@ START_TEST(math_edge)
                 0x7fc00011, 7, _SW_INVALID);
         CHECK_F("fmafsyfinpayload", fmaf(1.0f, Bits32(0x7f800022U), 1.0f),
                 0x7fc00022, 7, _SW_INVALID);
+
+        /* A NaN multiplicand keeps precedence over a signaling-NaN addend;
+         * evaluating the addend still raises invalid. */
+        CHECK_D("fmaqxsazpayload", fma(Bits64(0x7ff8000000000011ULL), 1.0, Bits64(0x7ff0000000000033ULL)),
+                0x7ff8000000000011, 7, _SW_INVALID);
+        CHECK_D("fmaqysazpayload", fma(1.0, Bits64(0x7ff8000000000022ULL), Bits64(0x7ff0000000000033ULL)),
+                0x7ff8000000000022, 7, _SW_INVALID);
+        CHECK_F("fmafqxsazpayload", fmaf(Bits32(0x7fc00011U), 1.0f, Bits32(0x7f800033U)),
+                0x7fc00011, 7, _SW_INVALID);
+        CHECK_F("fmafqysazpayload", fmaf(1.0f, Bits32(0x7fc00022U), Bits32(0x7f800033U)),
+                0x7fc00022, 7, _SW_INVALID);
+
+#if defined(_M_X64)
+        {
+            int InitialFma3 = _get_FMA3_enable();
+            int Fma3Available = _set_FMA3_enable(1);
+
+            if (Fma3Available)
+            {
+                /* With FMA3 enabled Windows selects the second quiet-NaN
+                 * multiplicand; disabling the FMA3 library selects the first.
+                 * The reversed controls make the operand precedence explicit. */
+                CHECK_D("fmaqonpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), 1.0),
+                        0x7ff8000000000022, 7, 0x0);
+                CHECK_D("fmaqonrevpayload", fma(Bits64(0x7ff8000000000022ULL), Bits64(0x7ff8000000000011ULL), 1.0),
+                        0x7ff8000000000011, 7, 0x0);
+                CHECK_F("fmafqonpayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), 1.0f),
+                        0x7fc00022, 7, 0x0);
+                CHECK_F("fmafqonrevpayload", fmaf(Bits32(0x7fc00022U), Bits32(0x7fc00011U), 1.0f),
+                        0x7fc00011, 7, 0x0);
+
+                _set_FMA3_enable(0);
+                CHECK_D("fmaqoffpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), 1.0),
+                        0x7ff8000000000011, 7, 0x0);
+                CHECK_D("fmaqoffrevpayload", fma(Bits64(0x7ff8000000000022ULL), Bits64(0x7ff8000000000011ULL), 1.0),
+                        0x7ff8000000000022, 7, 0x0);
+                CHECK_F("fmafqoffpayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), 1.0f),
+                        0x7fc00011, 7, 0x0);
+                CHECK_F("fmafqoffrevpayload", fmaf(Bits32(0x7fc00022U), Bits32(0x7fc00011U), 1.0f),
+                        0x7fc00022, 7, 0x0);
+
+                _set_FMA3_enable(1);
+                CHECK_D("fmaqreonpayload", fma(Bits64(0x7ff8000000000011ULL), Bits64(0x7ff8000000000022ULL), 1.0),
+                        0x7ff8000000000022, 7, 0x0);
+                CHECK_F("fmafqreonpayload", fmaf(Bits32(0x7fc00011U), Bits32(0x7fc00022U), 1.0f),
+                        0x7fc00022, 7, 0x0);
+            }
+            else
+            {
+                skip("FMA3 is not available on this host\n");
+            }
+            _set_FMA3_enable(InitialFma3);
+        }
+#endif
     }
 }
