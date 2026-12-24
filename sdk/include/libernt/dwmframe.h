@@ -39,6 +39,7 @@
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
 #define DWM_ROUTINE_DCOMP        0xfffe0022
 #define DWM_ROUTINE_CHROME       0xfffe0024
+#define DWM_ROUTINE_CLOAK        0xfffd005a /* NtUserCallTwoParam(window, cloaked) */
 
 typedef struct _DWM_CHROME_COPY
 {
@@ -344,6 +345,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_THEMED_FRAME         L"LiberNT.Dwm.ThemedFrame"
 #define DWM_PROP_RESIZE_ONLY_FRAME    L"LiberNT.Dwm.ResizeOnlyFrame"
 #define DWM_PROP_NC_RENDERING_POLICY  L"LiberNT.Dwm.NcRenderingPolicy"
+#define DWM_PROP_CLOAK                L"LiberNT.Dwm.Cloak"
 #define DWM_PROP_TRANSITION           L"LiberNT.Dwm.Transition"
 #define DWM_PROP_TRANSITION_FROM_LT   L"LiberNT.Dwm.TransitionFromLT"
 #define DWM_PROP_TRANSITION_FROM_RB   L"LiberNT.Dwm.TransitionFromRB"

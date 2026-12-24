@@ -4373,7 +4373,7 @@ co_WinPosSearchChildren(
     }
 
     /* not visible */
-    if (!(ScopeWin->style & WS_VISIBLE))
+    if (!(ScopeWin->style & WS_VISIBLE) || IntIsWindowCloaked(ScopeWin))
     {
         return NULL;
     }
