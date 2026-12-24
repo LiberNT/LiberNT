@@ -84,6 +84,12 @@ typedef struct _WFP_EVENT
     NTSTATUS CloneStatus;
     SIZE_T CloneLength;
     BOOLEAN HasClone;
+    BOOLEAN CloneHasParent;
+    LONG CloneAdded;
+    LONG CloneDiscarded;
+    LONG CloneFreed;
+    NTSTATUS SourceStatus;
+    NTSTATUS AgainStatus;
     BOOLEAN HasBuffer;
     BOOLEAN HasMdl;
     UCHAR CloneData[sizeof("REPLY001-and-more") - 1];
@@ -104,6 +110,9 @@ static HANDLE EngineHandle;
 static UINT32 FlowCalloutId, StreamCalloutId;
 static WFP_EVENT Events[MAX_EVENTS];
 static PNET_BUFFER_LIST HeldClone;
+static PNET_BUFFER_LIST HeldList;
+static NTSTATUS HeldListStatus;
+static volatile LONG HeldListReused;
 static UINT64 RetainFilterId;
 static volatile LONG EventCount;
 static volatile LONG SliceCount;
@@ -278,15 +287,40 @@ static
 VOID
 CaptureStreamClone(FWPS_STREAM_DATA0 *Data, PWFP_EVENT Event)
 {
-    NET_BUFFER_LIST *Chain = NULL;
+    NET_BUFFER_LIST *Chain = NULL, *Again = NULL;
+    LONG Children = Data->netBufferListChain != NULL ? Data->netBufferListChain->ChildRefCount : 0;
 
     Event->CloneStatus = FwpsCloneStreamData0(Data, NULL, NULL, 0, &Chain);
     if (!NT_SUCCESS(Event->CloneStatus))
         return;
     Event->HasClone = (Chain != NULL);
     Event->CloneStatus = ReadStreamClone(Chain, Event);
-    if (Chain != NULL)
-        FwpsDiscardClonedStreamData0(Chain, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+    if (Chain == NULL)
+        return;
+    Event->CloneHasParent = Chain->ParentNetBufferList == Data->netBufferListChain;
+    Event->CloneAdded = Data->netBufferListChain->ChildRefCount - Children;
+    FwpsDiscardClonedStreamData0(Chain, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+    Event->CloneDiscarded = Data->netBufferListChain->ChildRefCount - Children;
+
+    Children = Data->netBufferListChain->ChildRefCount;
+    if (NT_SUCCESS(FwpsCloneStreamData0(Data, NULL, NULL, 0, &Chain)) && Chain != NULL)
+    {
+        Event->AgainStatus = FwpsAllocateCloneNetBufferList0(Chain, NULL, NULL, 0, &Again);
+        if (NT_SUCCESS(Event->AgainStatus))
+            FwpsFreeCloneNetBufferList0(Again, 0);
+        while (Chain != NULL)
+        {
+            Again = NET_BUFFER_LIST_NEXT_NBL(Chain);
+            NET_BUFFER_LIST_NEXT_NBL(Chain) = NULL;
+            FwpsFreeCloneNetBufferList0(Chain, 0);
+            Chain = Again;
+        }
+    }
+    Event->CloneFreed = Data->netBufferListChain->ChildRefCount - Children;
+
+    Event->SourceStatus = FwpsAllocateCloneNetBufferList0(Data->netBufferListChain, NULL, NULL, 0, &Again);
+    if (NT_SUCCESS(Event->SourceStatus))
+        FwpsFreeCloneNetBufferList0(Again, 0);
 }
 
 static
@@ -348,6 +382,11 @@ StreamClassify(
         PNET_BUFFER_LIST Clone = NULL;
 
         ClassifyOut->actionType = FWP_ACTION_CONTINUE;
+        if (HeldList != NULL && Packet != NULL && Packet->streamData != NULL &&
+            Packet->streamData->netBufferListChain == HeldList->ParentNetBufferList)
+        {
+            InterlockedIncrement(&HeldListReused);
+        }
         if (Values->incomingValue[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT].value.uint16 != ClientPort ||
             Values->incomingValue[FWPS_FIELD_STREAM_V4_IP_REMOTE_ADDRESS].value.uint32 != 0x7f000001 ||
             !(ClassifyOut->rights & FWPS_RIGHT_ACTION_WRITE) || Packet == NULL ||
@@ -355,6 +394,15 @@ StreamClassify(
             Packet->streamData->dataLength != sizeof(Marker))
             return;
         FwpsCopyStreamDataToBuffer0(Packet->streamData, Marker, sizeof(Marker), &Copied);
+        if (Copied == sizeof(Marker) && HeldList == NULL && RtlEqualMemory(Marker, "HOLD0002", sizeof(Marker)))
+        {
+            HeldListStatus = FwpsAllocateCloneNetBufferList0(Packet->streamData->netBufferListChain, NULL, NULL, 0, &HeldList);
+            Packet->countBytesEnforced = Copied;
+            Packet->streamAction = FWPS_STREAM_ACTION_NONE;
+            ClassifyOut->actionType = FWP_ACTION_BLOCK;
+            ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+            return;
+        }
         if (Copied != sizeof(Marker) || !RtlEqualMemory(Marker, "HOLD0001", sizeof(Marker)))
             return;
         if (!NT_SUCCESS(FwpsCloneStreamData0(Packet->streamData, NULL, NULL, 0, &Clone)) || !Clone)
@@ -1431,6 +1479,13 @@ CheckStream(
        Event->StreamAction, (ULONG)Event->StreamOffset);
     if (Data != NULL)
     {
+        ok(Event->CloneHasParent && Event->CloneAdded == 1 && Event->CloneDiscarded == 1 && Event->CloneFreed == 0,
+           "%s[%lu]: stream clone parent %u, count %ld, discarded %ld, freed %ld\n",
+           Phase, Index, Event->CloneHasParent, Event->CloneAdded, Event->CloneDiscarded, Event->CloneFreed);
+        ok(Event->AgainStatus == STATUS_FWP_INVALID_PARAMETER, "%s[%lu]: clone of a stream clone %08lx\n",
+           Phase, Index, Event->AgainStatus);
+        ok(Event->SourceStatus == STATUS_SUCCESS, "%s[%lu]: clone of the stream data %08lx\n",
+           Phase, Index, Event->SourceStatus);
         ok(Event->CloneStatus == STATUS_SUCCESS && Event->CloneLength == Length &&
            RtlEqualMemory(Event->CloneData, Data, Length),
            "%s[%ld]: clone status %08lx length %Iu expected %Iu\n",
@@ -1783,6 +1838,9 @@ TestTeardown(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     Status = FwpsCalloutUnregisterById0(FlowCalloutId);
     ok_eq_hex(Status, STATUS_SUCCESS);
+    Clone = InterlockedExchangePointer((PVOID volatile *)&HeldList, NULL);
+    if (Clone != NULL)
+        FwpsFreeCloneNetBufferList0(Clone, 0);
     Clone = InterlockedExchangePointer((PVOID volatile *)&HeldClone, NULL);
     if (Clone != NULL)
         FwpsDiscardClonedStreamData0(Clone, 0, FALSE);
@@ -1853,6 +1911,21 @@ TestMessageHandler(
             PNET_BUFFER_LIST Clone;
             NTSTATUS Status = FwpmFilterDeleteById0(EngineHandle, RetainFilterId);
             ok_eq_hex(Status, STATUS_SUCCESS);
+            Clone = InterlockedExchangePointer((PVOID volatile *)&HeldList, NULL);
+            ok(NT_SUCCESS(HeldListStatus) && Clone != NULL, "cloning the send indication returned %08lx\n", HeldListStatus);
+            if (Clone != NULL)
+            {
+                /* The clone keeps the indicated list, although its classify returned */
+                ok_eq_long(HeldListReused, 0L);
+                ok(Clone->ParentNetBufferList != NULL, "the clone has no parent\n");
+                if (Clone->ParentNetBufferList != NULL)
+                    ok_eq_long(Clone->ParentNetBufferList->ChildRefCount, 1L);
+                Status = ReadStreamClone(Clone, &Saved);
+                ok(Status == STATUS_SUCCESS && Saved.CloneLength == 8 &&
+                   RtlEqualMemory(Saved.CloneData, "HOLD0002", 8),
+                   "clone of the send indication status %08lx length %Iu\n", Status, Saved.CloneLength);
+                FwpsFreeCloneNetBufferList0(Clone, 0);
+            }
             Clone = InterlockedExchangePointer((PVOID volatile *)&HeldClone, NULL);
             ok(Clone != NULL, "missing cloned send indication after blocking marker\n");
             if (Clone != NULL)
