@@ -10,6 +10,7 @@
 #define WRITES 20000
 #define MESSAGE_SIZE 14
 #define READER_TIMEOUT 30000
+#define CHILD_TIMEOUT 90000
 
 static DWORD WINAPI
 ReaderThread(PVOID Parameter)
@@ -86,13 +87,56 @@ WriteMessages(HANDLE Write)
     ok(After - Before < WRITES / 2, "the writer waited %lu times in %u writes\n", After - Before, WRITES);
 }
 
+static VOID
+RunChild(VOID)
+{
+    HANDLE Read, Write, Thread;
+    DWORD Total = 0;
+    BOOL Success;
+
+    Success = CreatePipe(&Read, &Write, NULL, WRITES * MESSAGE_SIZE);
+    ok(Success, "CreatePipe failed, error %lu\n", GetLastError());
+    if (!Success)
+        return;
+    Thread = CreateThread(NULL, 0, ReaderThread, Read, CREATE_SUSPENDED, NULL);
+    ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    if (!Thread)
+        return;
+    Success = SetThreadAffinityMask(GetCurrentThread(), 1) && SetThreadAffinityMask(Thread, 2);
+    ok(Success, "SetThreadAffinityMask failed, error %lu\n", GetLastError());
+    if (!Success)
+        return;
+    Success = ResumeThread(Thread) == 1;
+    ok(Success, "ResumeThread failed, error %lu\n", GetLastError());
+    if (!Success)
+        return;
+
+    WriteMessages(Write);
+
+    CloseHandle(Write);
+    Success = WaitForSingleObject(Thread, READER_TIMEOUT) == WAIT_OBJECT_0;
+    ok(Success, "the reader did not end\n");
+    if (!Success)
+        return;
+    ok(GetExitCodeThread(Thread, &Total), "GetExitCodeThread failed, error %lu\n", GetLastError());
+    ok(Total == WRITES * MESSAGE_SIZE, "read %lu bytes\n", Total);
+}
+
 START_TEST(PipeWriterSwitches)
 {
-    HANDLE Read = NULL, Write = NULL, Thread;
-    BOOL Ready, Resumed, Ended;
-    DWORD_PTR Affinity;
-    DWORD Total = 0;
+    WCHAR Program[MAX_PATH], CommandLine[MAX_PATH + 40];
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION Child;
     SYSTEM_INFO Info;
+    CHAR **Arguments;
+    DWORD Length;
+    BOOL Success;
+
+    if (winetest_get_mainargs(&Arguments) >= 3 && !strcmp(Arguments[2], "child"))
+    {
+        RunChild();
+        return;
+    }
 
     GetSystemInfo(&Info);
     if (Info.dwNumberOfProcessors < 2)
@@ -101,48 +145,23 @@ START_TEST(PipeWriterSwitches)
         return;
     }
 
-    Ready = CreatePipe(&Read, &Write, NULL, WRITES * MESSAGE_SIZE);
-    ok(Ready, "error %lu\n", GetLastError());
-    if (!Ready)
+    Length = GetModuleFileNameW(NULL, Program, _countof(Program));
+    Success = Length != 0 && Length < _countof(Program);
+    ok(Success, "GetModuleFileNameW gave %lu, error %lu\n", Length, GetLastError());
+    if (!Success)
         return;
-    Thread = CreateThread(NULL, 0, ReaderThread, Read, CREATE_SUSPENDED, NULL);
-    ok(Thread != NULL, "error %lu\n", GetLastError());
-    if (!Thread)
-    {
-        CloseHandle(Write);
-        CloseHandle(Read);
+    StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%s\" PipeWriterSwitches child", Program);
+    Success = CreateProcessW(Program, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &StartupInfo, &Child);
+    ok(Success, "CreateProcessW failed, error %lu\n", GetLastError());
+    if (!Success)
         return;
-    }
-    Affinity = SetThreadAffinityMask(GetCurrentThread(), 1);
-    Ready = Affinity != 0;
-    ok(Ready, "error %lu\n", GetLastError());
-    if (Ready)
-    {
-        Ready = SetThreadAffinityMask(Thread, 2) != 0;
-        ok(Ready, "error %lu\n", GetLastError());
-    }
-    Resumed = ResumeThread(Thread) == 1;
-    ok(Resumed, "error %lu\n", GetLastError());
-    if (!Resumed)
-        TerminateThread(Thread, 0);
-    else if (Ready)
-        WriteMessages(Write);
 
-    CloseHandle(Write);
-    Ended = WaitForSingleObject(Thread, READER_TIMEOUT) == WAIT_OBJECT_0;
-    ok(Ended, "the reader did not end\n");
-    if (!Ended)
-    {
-        CancelSynchronousIo(Thread);
-        Ended = WaitForSingleObject(Thread, READER_TIMEOUT) == WAIT_OBJECT_0;
-    }
-    if (Ended)
-    {
-        ok(GetExitCodeThread(Thread, &Total), "error %lu\n", GetLastError());
-        ok(Total == (Ready && Resumed ? WRITES * MESSAGE_SIZE : 0), "read %lu bytes\n", Total);
-        CloseHandle(Read);
-    }
-    CloseHandle(Thread);
-    if (Affinity)
-        ok(SetThreadAffinityMask(GetCurrentThread(), Affinity) != 0, "error %lu\n", GetLastError());
+    Success = WaitForSingleObject(Child.hProcess, CHILD_TIMEOUT) == WAIT_OBJECT_0;
+    ok(Success, "the child did not end\n");
+    if (Success)
+        winetest_wait_child_process(Child.hProcess);
+    else
+        ok(TerminateProcess(Child.hProcess, 1), "TerminateProcess failed, error %lu\n", GetLastError());
+    CloseHandle(Child.hThread);
+    CloseHandle(Child.hProcess);
 }
