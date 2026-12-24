@@ -1889,7 +1889,7 @@ RETURN_CODE WCMD_give_help(WCHAR *args)
     WCHAR *help_on;
 
     WCMD_parameter_with_delims(args, 1, &other, FALSE, FALSE, L" \t");
-    help_on = WCMD_parameter(args, 0, NULL, FALSE, FALSE);
+    help_on = WCMD_parameter_with_delims(args, 0, NULL, FALSE, FALSE, L" \t");
     if (other || !wcscmp(help_on, L"/?"))
     {
         WCMD_output_asis(WCMD_LoadMessage(WCMD_HELP));
@@ -1900,6 +1900,13 @@ RETURN_CODE WCMD_give_help(WCHAR *args)
 #endif
 
     /* yes, return code / errorlevel look inverted, but native does it this way */
+#ifdef __LIBERNT__
+    if (!*help_on && *args)
+    {
+        WCMD_output(WCMD_LoadMessage(WCMD_NOCMDHELP), help_on);
+        return errorlevel = NO_ERROR;
+    }
+#endif
     if (!*help_on)
         WCMD_output_asis(WCMD_LoadMessage(WCMD_ALLHELP));
     else
