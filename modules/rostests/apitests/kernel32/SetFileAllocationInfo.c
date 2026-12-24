@@ -54,12 +54,31 @@ TestSmall(_In_ PCWSTR Path, _In_ DWORD Cluster)
     }
 }
 
+/* asks the file and not the flags of the volume */
+static BOOL
+CanCompress(_In_ PCWSTR Path)
+{
+    USHORT Format = COMPRESSION_FORMAT_LZNT1;
+    HANDLE File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD Bytes;
+    BOOL Set, Now;
+
+    ok(File != INVALID_HANDLE_VALUE, "not opened, error %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Set = DeviceIoControl(File, FSCTL_SET_COMPRESSION, &Format, sizeof(Format), NULL, 0, &Bytes, NULL);
+    Format = COMPRESSION_FORMAT_NONE;
+    Now = DeviceIoControl(File, FSCTL_GET_COMPRESSION, NULL, 0, &Format, sizeof(Format), &Bytes, NULL);
+    CloseHandle(File);
+    return Set && Now && Format == COMPRESSION_FORMAT_LZNT1;
+}
+
 static VOID
 TestCompressed(_In_ PCWSTR Path, _In_ BOOL Random)
 {
     static const DWORD Sizes[] = { 0, 0x200, 0x5000, COMPRESSED_BUFFER };
     const char *Name = Random ? "random" : "repeated";
-    PBYTE Data = HeapAlloc(GetProcessHeap(), 0, 2 * COMPRESSED_BUFFER), Read = Data + COMPRESSED_BUFFER;
+    PBYTE Data = HeapAlloc(GetProcessHeap(), 0, 2 * COMPRESSED_BUFFER), Read;
     USHORT Format = COMPRESSION_FORMAT_LZNT1;
     DWORD Seed = 7, Bytes, i, j;
     BOOL Flushed;
@@ -67,6 +86,7 @@ TestCompressed(_In_ PCWSTR Path, _In_ BOOL Random)
     ok(Data != NULL, "no memory\n");
     if (Data == NULL)
         return;
+    Read = Data + COMPRESSED_BUFFER;
     for (i = 0; i < COMPRESSED_BUFFER; i++)
     {
         Seed = Seed * 1103515245 + 12345;
@@ -123,7 +143,7 @@ START_TEST(SetFileAllocationInfo)
     HANDLE file;
     DWORD count, sectors = 1, bytes = 512, unused, size;
     NTSTATUS status;
-    BOOL ret;
+    BOOL ret, compressed;
 
     SetInfo = (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetFileInformationByHandle");
     QueryInfo = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationFile");
@@ -190,9 +210,11 @@ START_TEST(SetFileAllocationInfo)
     if (!lstrcmpiW(system, L"NTFS"))
     {
         TestSmall(name, sectors * bytes);
-        ok(!!(count & FILE_FILE_COMPRESSION) == (sectors * bytes <= 4096), "flags %#lx, clusters of %lu bytes\n", count, sectors * bytes);
     }
-    if (count & FILE_FILE_COMPRESSION)
+    compressed = CanCompress(name);
+    ok(!!(count & FILE_FILE_COMPRESSION) == compressed, "flags %#lx, clusters of %lu bytes, a file can be compressed: %s\n",
+       count, sectors * bytes, compressed ? "yes" : "no");
+    if (compressed)
     {
         TestCompressed(name, FALSE);
         TestCompressed(name, TRUE);
