@@ -115,6 +115,8 @@ static int CallVfwprintfSL(FILE *Stream, const wchar_t *Format, _locale_t Locale
     { \
         size_t ExpectedLength = strlen(expected_text); \
         int CheckedResult; \
+        int Matches; \
+        char Produced[160]; \
         ResetState(); \
         FillMemoryWithSentinel((output), sizeof(output)); \
         CheckedResult = (expression); \
@@ -124,8 +126,10 @@ static int CallVfwprintfSL(FILE *Stream, const wchar_t *Format, _locale_t Locale
         ok((unsigned long)_doserrno == 7, "%s doserrno is %lu, expected 7\n", \
            label, (unsigned long)_doserrno); \
         ok(HandlerCalls == 0, "%s invoked the handler %u times\n", label, HandlerCalls); \
-        ok(strcmp((output), expected_text) == 0, "%s produced \"%s\", expected \"%s\"\n", \
-           label, (output), expected_text); \
+        Matches = SecureFormatNarrowEquals((output), sizeof(output), expected_text); \
+        SecureFormatNarrowDiagnostic(Produced, sizeof(Produced), (output), sizeof(output)); \
+        ok(Matches, "%s produced \"%s\", expected \"%s\"\n", \
+           label, Produced, expected_text); \
         ok((output)[ExpectedLength] == '\0', "%s is not null-terminated\n", label); \
         ok((unsigned char)(output)[ExpectedLength + 1] == 0x5c, \
            "%s modified data after the terminator\n", label); \
@@ -136,6 +140,9 @@ static int CallVfwprintfSL(FILE *Stream, const wchar_t *Format, _locale_t Locale
     { \
         size_t ExpectedLength = wcslen(expected_text); \
         int CheckedResult; \
+        int Matches; \
+        char Produced[160]; \
+        char WideExpected[160]; \
         ResetState(); \
         FillMemoryWithSentinel((output), sizeof(output)); \
         CheckedResult = (expression); \
@@ -145,7 +152,10 @@ static int CallVfwprintfSL(FILE *Stream, const wchar_t *Format, _locale_t Locale
         ok((unsigned long)_doserrno == 7, "%s doserrno is %lu, expected 7\n", \
            label, (unsigned long)_doserrno); \
         ok(HandlerCalls == 0, "%s invoked the handler %u times\n", label, HandlerCalls); \
-        ok(wcscmp((output), expected_text) == 0, "%s produced incorrect wide output\n", label); \
+        Matches = SecureFormatWideEquals((output), sizeof(output) / sizeof((output)[0]), expected_text); \
+        SecureFormatWideDiagnostic(Produced, sizeof(Produced), (output), sizeof(output) / sizeof((output)[0])); \
+        SecureFormatWideDiagnostic(WideExpected, sizeof(WideExpected), expected_text, ExpectedLength + 1); \
+        ok(Matches, "%s produced \"%s\", expected \"%s\"\n", label, Produced, WideExpected); \
         ok((output)[ExpectedLength] == L'\0', "%s is not null-terminated\n", label); \
         ok((output)[ExpectedLength + 1] == (wchar_t)0x5c5c, \
            "%s modified data after the terminator\n", label); \

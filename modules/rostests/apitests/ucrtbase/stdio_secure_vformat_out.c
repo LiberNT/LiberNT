@@ -148,6 +148,8 @@ static int CallVfwprintfS(FILE *Stream, const wchar_t *Format, ...)
         unsigned long CheckedDosErrno; \
         unsigned CheckedHandlerCalls; \
         size_t ExpectedLength = strlen(expected_text); \
+        int Matches; \
+        char Produced[160]; \
         ResetState(); \
         memset(Buffer, 0x5c, sizeof(Buffer)); \
         CheckedValue = (long long)(expression); \
@@ -164,9 +166,11 @@ static int CallVfwprintfS(FILE *Stream, const wchar_t *Format, ...)
         ok(CheckedHandlerCalls == (handler_count), \
            "%s invoked the invalid-parameter handler %u times, expected %u\n", \
            label, CheckedHandlerCalls, (unsigned)(handler_count)); \
-        ok(strcmp(Buffer, expected_text) == 0, \
+        Matches = SecureFormatNarrowEquals(Buffer, sizeof(Buffer), expected_text); \
+        SecureFormatNarrowDiagnostic(Produced, sizeof(Produced), Buffer, sizeof(Buffer)); \
+        ok(Matches, \
            "%s produced \"%s\", expected \"%s\"\n", \
-           label, Buffer, expected_text); \
+           label, Produced, expected_text); \
         ok(Buffer[ExpectedLength] == '\0', "%s is not null-terminated\n", label); \
         ok((unsigned char)Buffer[ExpectedLength + 1] == 0x5c, \
            "%s wrote past the terminator\n", label); \
@@ -181,6 +185,9 @@ static int CallVfwprintfS(FILE *Stream, const wchar_t *Format, ...)
         unsigned long CheckedDosErrno; \
         unsigned CheckedHandlerCalls; \
         size_t ExpectedLength = wcslen(expected_text); \
+        int Matches; \
+        char Produced[160]; \
+        char WideExpected[160]; \
         ResetState(); \
         memset(Buffer, 0x5c, sizeof(Buffer)); \
         CheckedValue = (long long)(expression); \
@@ -197,8 +204,11 @@ static int CallVfwprintfS(FILE *Stream, const wchar_t *Format, ...)
         ok(CheckedHandlerCalls == (handler_count), \
            "%s invoked the invalid-parameter handler %u times, expected %u\n", \
            label, CheckedHandlerCalls, (unsigned)(handler_count)); \
-        ok(wcscmp(Buffer, expected_text) == 0, \
-           "%s produced incorrect wide output\n", label); \
+        Matches = SecureFormatWideEquals(Buffer, sizeof(Buffer) / sizeof(Buffer[0]), expected_text); \
+        SecureFormatWideDiagnostic(Produced, sizeof(Produced), Buffer, sizeof(Buffer) / sizeof(Buffer[0])); \
+        SecureFormatWideDiagnostic(WideExpected, sizeof(WideExpected), expected_text, ExpectedLength + 1); \
+        ok(Matches, \
+           "%s produced \"%s\", expected \"%s\"\n", label, Produced, WideExpected); \
         ok(Buffer[ExpectedLength] == L'\0', "%s is not null-terminated\n", label); \
         ok(Buffer[ExpectedLength + 1] == (wchar_t)0x5c5c, \
            "%s wrote past the terminator\n", label); \
@@ -299,6 +309,8 @@ static void TestVsnprintfS(void)
     CHECK_FORMAT_STATE("secure vsnprintf basic output", CallLegacyVsnprintfS(Buffer, 32, 32, "A%04d%s", 7, "zy"), 7, 7, 0, "A0007zy");
     CHECK_FORMAT_STATE("secure vsnprintf fitting output", CallVsnprintfS(Buffer, 10, 10, "abc%d", 12), 5, 7, 0, "abc12");
     CHECK_FORMAT_STATE("secure vsnprintf exact output", CallVsnprintfS(Buffer, 5, 5, "abcd"), 4, 7, 0, "abcd");
+    CHECK_FORMAT_STATE("legacy secure vsnprintf accepts exact count at the buffer edge", CallLegacyVsnprintfS(Buffer, 5, 4, "abcd"), 4, 7, 0, "abcd");
+    CHECK_FORMAT_STATE("secure snprintf accepts exact count at the buffer edge", _snprintf_s(Buffer, 5, 4, "abcd"), 4, 7, 0, "abcd");
     CHECK_FORMAT_STATE("secure vsnprintf truncates with _TRUNCATE", CallVsnprintfS(Buffer, 4, _TRUNCATE, "abcdef"), -1, 7, 0, "abc");
     CHECK_SMALL_NARROW_OUTPUT("secure vsnprintf rejects truncation without enough room", CallVsnprintfS(Buffer, 4, 4, "abcdef"));
     CHECK_FORMAT_STATE("secure vsnprintf honors a smaller maximum count", CallVsnprintfS(Buffer, 32, 3, "abcdef"), -1, 7, 0, "abc");
@@ -385,6 +397,7 @@ static void TestVsnwprintfS(void)
 {
     CHECK_WFORMAT_STATE("secure vsnwprintf basic output", CallLegacyVsnwprintfS(Buffer, 32, 32, L"A%04d%s", 7, "zy"), 7, 7, 0, L"A0007zy");
     CHECK_WFORMAT_STATE("secure vsnwprintf fitting output", CallLegacyVsnwprintfS(Buffer, 10, 10, L"abc%d", 12), 5, 7, 0, L"abc12");
+    CHECK_WFORMAT_STATE("legacy secure vsnwprintf accepts exact count at the buffer edge", CallLegacyVsnwprintfS(Buffer, 5, 4, L"abcd"), 4, 7, 0, L"abcd");
     CHECK_WFORMAT_STATE("secure vsnwprintf truncates with _TRUNCATE", CallLegacyVsnwprintfS(Buffer, 4, _TRUNCATE, L"abcdef"), -1, 7, 0, L"abc");
     CHECK_SMALL_WIDE_OUTPUT("secure vsnwprintf rejects truncation without enough room", CallLegacyVsnwprintfS(Buffer, 4, 4, L"abcdef"));
     CHECK_WFORMAT_STATE("secure vsnwprintf honors a smaller maximum count", CallLegacyVsnwprintfS(Buffer, 32, 3, L"abcdef"), -1, 7, 0, L"abc");

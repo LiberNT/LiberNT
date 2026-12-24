@@ -13,6 +13,8 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "stdio_secure_format_testlib.h"
+
 static unsigned HandlerCalls;
 
 static void __cdecl InvalidHandler(const wchar_t *Expression,
@@ -103,6 +105,8 @@ static void CheckNarrowString(const char *Label, const char *Input, size_t Input
                               char Expected3, unsigned char Expected4)
 {
     char Output[5];
+    char Produced[160];
+    int Matches;
     int Result;
 
     memset(Output, 0x5c, sizeof(Output));
@@ -113,9 +117,10 @@ static void CheckNarrowString(const char *Label, const char *Input, size_t Input
     ok((unsigned long)_doserrno == 7, "%s doserrno is %lu, expected 7\n",
        Label, (unsigned long)_doserrno);
     ok(HandlerCalls == 0, "%s invoked the handler %u times\n", Label, HandlerCalls);
-    ok(Output[0] == Expected0 && Output[1] == Expected1 && Output[2] == Expected2 &&
-       Output[3] == Expected3 && (unsigned char)Output[4] == Expected4,
-       "%s output bytes differ\n", Label);
+    Matches = Output[0] == Expected0 && Output[1] == Expected1 && Output[2] == Expected2 &&
+              Output[3] == Expected3 && (unsigned char)Output[4] == Expected4;
+    SecureFormatNarrowDiagnostic(Produced, sizeof(Produced), Output, sizeof(Output));
+    ok(Matches, "%s output bytes are \"%s\"\n", Label, Produced);
 }
 
 static void CheckWideString(const char *Label, const wchar_t *Input, size_t InputCount,
@@ -124,6 +129,8 @@ static void CheckWideString(const char *Label, const wchar_t *Input, size_t Inpu
                             wchar_t Expected3, wchar_t Expected4)
 {
     wchar_t Output[5];
+    char Produced[160];
+    int Matches;
     int Result;
 
     memset(Output, 0x5c, sizeof(Output));
@@ -134,9 +141,10 @@ static void CheckWideString(const char *Label, const wchar_t *Input, size_t Inpu
     ok((unsigned long)_doserrno == 7, "%s doserrno is %lu, expected 7\n",
        Label, (unsigned long)_doserrno);
     ok(HandlerCalls == 0, "%s invoked the handler %u times\n", Label, HandlerCalls);
-    ok(Output[0] == Expected0 && Output[1] == Expected1 && Output[2] == Expected2 &&
-       Output[3] == Expected3 && Output[4] == Expected4,
-       "%s output characters differ\n", Label);
+    Matches = Output[0] == Expected0 && Output[1] == Expected1 && Output[2] == Expected2 &&
+              Output[3] == Expected3 && Output[4] == Expected4;
+    SecureFormatWideDiagnostic(Produced, sizeof(Produced), Output, sizeof(Output) / sizeof(Output[0]));
+    ok(Matches, "%s output characters are \"%s\"\n", Label, Produced);
 }
 
 static void CheckInvalidState(const char *Label, int Result)
