@@ -811,6 +811,26 @@ static void test_pushd_listing(void)
     check_cmd(__LINE__, "cmd /d /a /c \"pushd A && pushd \"\" && popd\"", NULL, 0, output, TRUE);
 }
 
+static void test_pushd_stack_switches(void)
+{
+    char output[MAX_PATH + 64];
+    static const char syntax[] = "The syntax of the command is incorrect.\r\n";
+
+    StringCbPrintfA(output, sizeof(output), "%s\\A\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd /x & cd & popd\"", NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd \"/x\" & cd & popd\"", NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd a/x & cd & popd\"", NULL, 0, output, TRUE);
+    StringCbPrintfA(output, sizeof(output), "%s\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd \"a /x\" && cd\"", NULL, 0, output, TRUE);
+
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        check_cmd(__LINE__, "cmd /d /a /c \"pushd /x 2>&1\"", NULL, 1, syntax, TRUE);
+        check_cmd(__LINE__, "cmd /d /a /c \"pushd A/B 2>&1\"", NULL, 1, syntax, TRUE);
+        check_cmd(__LINE__, "cmd /d /a /c \"popd /x 2>&1\"", NULL, 1, syntax, TRUE);
+    }
+}
+
 START_TEST(pushd_stack)
 {
     char temp[MAX_PATH], first[MAX_PATH], second[MAX_PATH];
@@ -838,7 +858,10 @@ START_TEST(pushd_stack)
     made_second = CreateDirectoryA(second, NULL);
     ok(made_second, "could not create %s, error %lu\n", second, GetLastError());
     if (made_first && made_second)
+    {
         test_pushd_listing();
+        test_pushd_stack_switches();
+    }
     if (made_second)
         RemoveDirectoryA(second);
     if (made_first)

@@ -1964,6 +1964,22 @@ RETURN_CODE WCMD_goto(void)
     return ERROR_INVALID_FUNCTION;
 }
 
+#ifdef __LIBERNT__
+static BOOL WCMD_dirstack_has_slash(const WCHAR *args)
+{
+    BOOL quoted = FALSE;
+
+    for (; *args; ++args)
+    {
+        if (*args == '"')
+            quoted = !quoted;
+        else if (*args == '/' && !quoted)
+            return TRUE;
+    }
+    return FALSE;
+}
+#endif
+
 /*****************************************************************************
  * WCMD_pushd
  *
@@ -1999,25 +2015,17 @@ RETURN_CODE WCMD_pushd(const WCHAR *args)
         return errorlevel = NO_ERROR;
 #endif
 
+#ifdef __LIBERNT__
+    if (WCMD_dirstack_has_slash(args))
+    {
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+#else
     if (*args == '/') {
       SetLastError(ERROR_INVALID_PARAMETER);
       WCMD_print_error();
       return errorlevel = ERROR_INVALID_FUNCTION;
-    }
-
-#ifdef __LIBERNT__
-    {
-      BOOL quoted = FALSE;
-      const WCHAR *pos;
-
-      for (pos = args; *pos; pos++) {
-        if (*pos == '"')
-          quoted = !quoted;
-        else if (*pos == '/' && !quoted) {
-          WCMD_output_stderr(WCMD_LoadMessage(WCMD_SYNTAXERR));
-          return errorlevel = ERROR_INVALID_FUNCTION;
-        }
-      }
     }
 #endif
 
@@ -2054,9 +2062,19 @@ RETURN_CODE WCMD_pushd(const WCHAR *args)
  *	Pop a directory from the stack
  */
 
-RETURN_CODE WCMD_popd(void)
+RETURN_CODE WCMD_popd(const WCHAR *args)
 {
     struct env_stack *temp = pushd_directories;
+
+#ifdef __LIBERNT__
+    if (*param1 == '/' || WCMD_dirstack_has_slash(args))
+    {
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+#else
+    UNREFERENCED_PARAMETER(args);
+#endif
 
     if (!pushd_directories)
         return ERROR_INVALID_FUNCTION;
