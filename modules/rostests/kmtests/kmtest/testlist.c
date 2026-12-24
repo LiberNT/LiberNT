@@ -78,6 +78,7 @@ KMT_TESTFUNC Test_IoAffinityPolicy;
 KMT_TESTFUNC Test_IoAffinityPolicyXhci;
 KMT_TESTFUNC Test_IoRemoveChildren;
 KMT_TESTFUNC Test_IoReadWrite;
+KMT_TESTFUNC Test_IoPowerData;
 KMT_TESTFUNC Test_IoSecureOpen;
 KMT_TESTFUNC Test_ExCpuSetInformation;
 KMT_TESTFUNC Test_ExHandleInformation;
@@ -229,6 +230,7 @@ const KMT_TEST TestList[] =
     { "-IoAffinityPolicyXhci",        Test_IoAffinityPolicyXhci },
     { "-IoRemoveChildren",            Test_IoRemoveChildren },
     { "IoReadWrite",                  Test_IoReadWrite },
+    { "IoPowerData",                  Test_IoPowerData },
     { "IoSecureOpen",                 Test_IoSecureOpen },
     { "ExCpuSetInformation",          Test_ExCpuSetInformation },
     { "ExHandleInformation",          Test_ExHandleInformation },

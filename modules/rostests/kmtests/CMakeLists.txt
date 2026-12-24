@@ -860,6 +860,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoRemovalPolicy_user.c
     ntos_io/IoRemoveChildren_user.c
     ntos_io/IoReadWrite_user.c
+    ntos_io/IoPowerData_user.c
     ntos_io/IoSecureOpen_user.c
     ntos_ps/PsThreadCpuSets_user.c
     ntos_ex/ExCpuSetInformation_user.c
@@ -974,6 +975,7 @@ add_dependencies(kmtest_drivers
     iohelper_drv
     ioi8042startinformation_drv
     ioreadwrite_drv
+    iopowerdata_drv
     iosecureopen_drv
     ioclassremove_drv
     ioremovechild_drv
