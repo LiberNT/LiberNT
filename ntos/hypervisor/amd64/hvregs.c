@@ -268,7 +268,13 @@ HvpSetRegister(
 
     Register = HvpPlainRegister(Name);
     if (Register >= 0)
-        return vm_set_register(vcpu, Register, Data) == 0 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    {
+        if (vm_set_register(vcpu, Register, Data) != 0)
+            return STATUS_INVALID_PARAMETER;
+        if (Register == VM_REG_GUEST_CR4)
+            HvpNoteCr4(vcpu);
+        return STATUS_SUCCESS;
+    }
 
     Register = HvpSegmentRegister(Name);
     if (Register >= 0)
@@ -655,6 +661,19 @@ HvpHideStatelessFeatures(
     }
 }
 
+/* Only the owner of a virtual processor can read its CR4, so it leaves the value where any thread can */
+void
+HvpNoteCr4(
+    struct vcpu *vcpu)
+{
+    uint64_t Cr4 = 0;
+
+    ASSERT(vcpu->Claimed != 0);
+    vm_get_register(vcpu, VM_REG_GUEST_CR4, &Cr4);
+    WriteNoFence64(&vcpu->KnownCr4, (LONG64)Cr4);
+}
+
+/* Called for a virtual processor that may be running: nothing here may depend on owning it */
 void
 HvpDefaultCpuid(
     struct vcpu *vcpu,
@@ -662,7 +681,8 @@ HvpDefaultCpuid(
     uint32_t Index,
     uint32_t Regs[4])
 {
-    uint64_t Cr4 = 0;
+    /* FIXME: what a running guest has done to CR4 since its last exit to the owner or its last CPUID is not seen */
+    uint64_t Cr4 = (uint64_t)ReadNoFence64(&vcpu->KnownCr4);
 
     if (HvpEnlightenedCpuid(vcpu, Leaf, Regs))
         return;
@@ -676,7 +696,6 @@ HvpDefaultCpuid(
 
     cpuid_count(Leaf, Index, Regs);
     HvpHideStatelessFeatures(Leaf, Index, Regs);
-    vm_get_register(vcpu, VM_REG_GUEST_CR4, &Cr4);
 
     switch (Leaf)
     {
@@ -791,6 +810,7 @@ vcpu_emulate_cpuid(
     struct vm *vm = vcpu->vm;
     ULONG Entry, Part;
 
+    HvpNoteCr4(vcpu);
     HvpDefaultCpuid(vcpu, Leaf, Index, Regs);
     for (Entry = 0; Entry < vm->CpuidResultCount; Entry++)
     {

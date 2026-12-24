@@ -10,6 +10,9 @@
 #define GUEST_SIZE 0x10000
 #define CODE_ADDRESS 0x1000
 #define ROM_ADDRESS 0x100000
+#define HV_TEST_CR4_OSXSAVE 0x00040000
+#define HV_TEST_CPUID_XSAVE 0x04000000
+#define HV_TEST_CPUID_OSXSAVE 0x08000000
 
 typedef struct _GUEST
 {
@@ -776,6 +779,95 @@ TestCpuidStates(VOID)
     DeleteGuest(&Guest);
 }
 
+/* Any thread may ask for the CPUID values of a virtual processor, whether it runs or not */
+static
+VOID
+TestCpuidWhileRunning(VOID)
+{
+    static const UCHAR Code[] =
+    {
+        0x0F, 0x20, 0xE0,                   /* mov eax, cr4 */
+        0x66, 0x0D, 0x00, 0x00, 0x04, 0x00, /* or eax, 40000h */
+        0x0F, 0x22, 0xE0,                   /* mov cr4, eax */
+        0x66, 0xB8, 0x01, 0x00, 0x00, 0x00, /* mov eax, 1 */
+        0x0F, 0xA2,                         /* cpuid */
+        0xC6, 0x06, 0x00, 0x20, 0x01,       /* mov byte [2000h], 1 */
+        0x80, 0x3E, 0x01, 0x20, 0x00,       /* cmp byte [2001h], 0 */
+        0x74, 0xF9,                         /* je to the cmp */
+        0x0F, 0x20, 0xE0,                   /* mov eax, cr4 */
+        0x66, 0x25, 0xFF, 0xFF, 0xFB, 0xFF, /* and eax, FFFBFFFFh */
+        0x0F, 0x22, 0xE0,                   /* mov cr4, eax */
+        0xE6, 0x80,                         /* out 80h, al */
+        0xF4                                /* hlt */
+    };
+    static const UINT32 Leaves[] = { 0, 1, 4, 7, 0xA, 0xB, 0xD, 0x12, 0x40000000, 0x80000000, 0x80000001, 0x80000008 };
+    WHV_CPUID_OUTPUT Before[RTL_NUMBER_OF(Leaves)], Output;
+    RUNNER Runner = { 0 };
+    HANDLE Thread;
+    GUEST Guest;
+    UINT64 Cr4;
+    ULONG Index;
+
+    if (!CreateGuest(&Guest, TRUE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    for (Index = 0; Index < RTL_NUMBER_OF(Leaves); Index++)
+        ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, Leaves[Index], 0, &Before[Index]), S_OK);
+    if ((Before[1].Ecx & HV_TEST_CPUID_XSAVE) == 0)
+    {
+        skip("The processor has no XSAVE\n");
+        DeleteGuest(&Guest);
+        return;
+    }
+
+    /* One bit tells what the guest has in CR4 */
+    ok((Before[1].Ecx & HV_TEST_CPUID_OSXSAVE) == 0, "Ecx = 0x%08x\n", Before[1].Ecx);
+    Cr4 = GetRegister(&Guest, WHvX64RegisterCr4);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterCr4, Cr4 | HV_TEST_CR4_OSXSAVE), S_OK);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 1, 0, &Output), S_OK);
+    ok_hex(Output.Ecx, Before[1].Ecx | HV_TEST_CPUID_OSXSAVE);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterCr4, Cr4), S_OK);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 1, 0, &Output), S_OK);
+    ok_hex(Output.Ecx, Before[1].Ecx);
+
+    LoadCode(&Guest, Code, sizeof(Code));
+    Runner.Guest = &Guest;
+    Thread = CreateThread(NULL, 0, RunUntilExit, &Runner, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (Thread == NULL)
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    while (*(volatile UCHAR *)(Guest.Memory + 0x2000) == 0 && WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
+        YieldProcessor();
+    ok_int(Guest.Memory[0x2000], 1);
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Leaves); Index++)
+    {
+        ZeroMemory(&Output, sizeof(Output));
+        ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, Leaves[Index], 0, &Output), S_OK);
+        if (Leaves[Index] == 1)
+            Before[Index].Ecx |= HV_TEST_CPUID_OSXSAVE;
+        ok(memcmp(&Output, &Before[Index], sizeof(Output)) == 0,
+           "Leaf 0x%x: 0x%08x 0x%08x 0x%08x 0x%08x instead of 0x%08x 0x%08x 0x%08x 0x%08x\n",
+           Leaves[Index],
+           Output.Eax, Output.Ebx, Output.Ecx, Output.Edx,
+           Before[Index].Eax, Before[Index].Ebx, Before[Index].Ecx, Before[Index].Edx);
+    }
+
+    *(volatile UCHAR *)(Guest.Memory + 0x2001) = 1;
+    ok_int(WaitForSingleObject(Thread, INFINITE), WAIT_OBJECT_0);
+    CloseHandle(Thread);
+    ok_int(Runner.Exit.ExitReason, WHvRunVpExitReasonX64IoPortAccess);
+    ok_hr(WHvGetVirtualProcessorCpuidOutput(Guest.Partition, 0, 1, 0, &Output), S_OK);
+    ok_hex(Output.Ecx, Before[1].Ecx & ~HV_TEST_CPUID_OSXSAVE);
+
+    DeleteGuest(&Guest);
+}
+
 /* Offset of a component in the packed state, behind the components that are stored before it (Intel SDM volume 1, 13.4.3) */
 static
 ULONG
@@ -1236,6 +1328,7 @@ START_TEST(RunVirtualProcessor)
     TestLongMode();
     TestEferInLongMode();
     TestCpuidStates();
+    TestCpuidWhileRunning();
     TestExtendedState();
     TestUnmap();
     TestLocalApicRegisters();

@@ -907,10 +907,7 @@ HvpControl(
         {
             uint32_t Regs[4];
 
-            if (!HvpClaimVp(vcpu))
-                return STATUS_DEVICE_BUSY;
             HvpDefaultCpuid(vcpu, Request.Cpuid.Function, Request.Cpuid.SubFunction, Regs);
-            HvpReleaseVp(vcpu);
             return HvpCopyOut(Output, OutputLength, Regs, sizeof(Regs), Information);
         }
 
