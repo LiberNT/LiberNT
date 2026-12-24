@@ -1949,7 +1949,7 @@ Ndis6FollowSystemPower(
     NTSTATUS Status;
 
     ASSERT(Adapter->NdisMiniportBlock.PhysicalDeviceObject != NULL);
-    /* TODO: keep an adapter that may wake the system in the lowest state it can wake it from */
+    /* TODO: wake-up is never armed (OID_PM_PARAMETERS, IRP_MN_WAIT_WAKE), so an adapter that could wake the system goes to D3 like any other */
     PowerState.DeviceState =
         IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
     IoMarkIrpPending(Irp);
