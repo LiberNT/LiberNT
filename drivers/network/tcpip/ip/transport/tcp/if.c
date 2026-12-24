@@ -141,7 +141,7 @@ TCPSendDataCallback(struct netif *netif, struct pbuf *p, const ip4_addr_t *dest)
 
     /* The caller frees the pbuf struct */
 
-    if (((*(u8_t*)p->payload) & 0xF0) == 0x40)
+    if (p->len >= sizeof(IPv4_HEADER) && ((*(u8_t*)p->payload) & 0xF0) == 0x40)
     {
         Header = p->payload;
 
@@ -159,17 +159,23 @@ TCPSendDataCallback(struct netif *netif, struct pbuf *p, const ip4_addr_t *dest)
     IPInitializePacket(&Packet, LocalAddress.Type);
 
     {
-        PIP_INTERFACE SourceInterface = AddrLocateInterface(&LocalAddress);
+        PIP_INTERFACE SourceInterface, Constraint;
+        USHORT Ports[2] = {0};
+        UINT Offset = (Header->VerIHL & 15) * 4;
+        ULONG Flow;
 
+        if (Offset < sizeof(*Header) || Offset > p->tot_len)
+            return ERR_IF;
+        if (!(WN2H(Header->FlagsFragOfs) & (IPv4_MF_MASK | IPv4_FRAGOFS_MASK)) &&
+            (Header->Protocol == IPPROTO_TCP || Header->Protocol == IPPROTO_UDP) &&
+            pbuf_copy_partial(p, Ports, sizeof(Ports), (u16_t)Offset) != sizeof(Ports))
+            return ERR_IF;
+        SourceInterface = AddrLocateInterface(&LocalAddress);
+        Constraint = SourceInterface && SourceInterface != Loopback && !SourceInterface->WeakHostSend ? SourceInterface : NULL;
+        Flow = RouteFlowKey(LocalAddress.Address.IPv4Address, Header->Protocol, Ports[0], Ports[1]);
+        NCE = RouteIPv4(&RemoteAddress, Constraint, Flow);
         if (SourceInterface)
-        {
-            NCE = RouteGetRouteFromSource(&RemoteAddress, SourceInterface);
             IPDereferenceInterface(SourceInterface);
-        }
-        else
-        {
-            NCE = RouteGetRouteToDestination(&RemoteAddress);
-        }
     }
     if (!NCE)
     {
@@ -200,7 +206,7 @@ TCPSendDataCallback(struct netif *netif, struct pbuf *p, const ip4_addr_t *dest)
     }
     ASSERT(Length == TotalLength);
 
-    Packet.HeaderSize = sizeof(IPv4_HEADER);
+    Packet.HeaderSize = (((PIPv4_HEADER)Packet.Header)->VerIHL & 15) * 4;
     Packet.TotalSize = TotalLength;
     Packet.SrcAddr = LocalAddress;
     Packet.DstAddr = RemoteAddress;

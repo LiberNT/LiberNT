@@ -456,6 +456,7 @@ static NTSTATUS UDPLocatePktInfoInterface(
 static NTSTATUS UDPRoutePktInfoOnInterface(
     const UDP_SEND_CONTROL *Control,
     ULONG MulticastSelector,
+    ULONG Flow,
     PIP_ADDRESS RemoteAddress,
     BOOLEAN IsMulticast,
     BOOLEAN IsBroadcast,
@@ -486,14 +487,14 @@ static NTSTATUS UDPRoutePktInfoOnInterface(
 
     if (IsBroadcast)
     {
-        NCE = RouteGetRouteOnInterface(RemoteAddress, Interface);
+        NCE = RouteIPv4(RemoteAddress, Interface, Flow);
         if (!NCE)
             return STATUS_NETWORK_UNREACHABLE;
         *Route = NCE;
         return STATUS_SUCCESS;
     }
 
-    NCE = RouteGetRouteToDestination(RemoteAddress);
+    NCE = RouteIPv4(RemoteAddress, NULL, Flow);
     if (!NCE)
         return STATUS_INVALID_ADDRESS;
 
@@ -511,7 +512,7 @@ static NTSTATUS UDPRoutePktInfoOnInterface(
         if (Selected != Interface)
         {
             NBDereferenceNeighbor(NCE);
-            NCE = RouteGetRouteOnInterface(RemoteAddress, Interface);
+            NCE = RouteIPv4(RemoteAddress, Interface, Flow);
             if (!NCE)
                 return STATUS_NETWORK_UNREACHABLE;
         }
@@ -524,6 +525,7 @@ static NTSTATUS UDPRoutePktInfoOnInterface(
 static NTSTATUS UDPRoutePktInfo(
     const UDP_SEND_CONTROL *Control,
     ULONG MulticastSelector,
+    ULONG Flow,
     PIP_ADDRESS RemoteAddress,
     BOOLEAN IsMulticast,
     BOOLEAN IsBroadcast,
@@ -540,8 +542,7 @@ static NTSTATUS UDPRoutePktInfo(
 
     if (Interface)
     {
-        Status = UDPRoutePktInfoOnInterface(Control, MulticastSelector, RemoteAddress,
-                                            IsMulticast, IsBroadcast, Interface, &NCE);
+        Status = UDPRoutePktInfoOnInterface(Control, MulticastSelector, Flow, RemoteAddress, IsMulticast, IsBroadcast, Interface, &NCE);
         IPDereferenceInterface(Interface);
         if (!NT_SUCCESS(Status))
             return Status;
@@ -552,7 +553,7 @@ static NTSTATUS UDPRoutePktInfo(
         if (IsMulticast)
             NCE = RouteGetMulticastRoute(RemoteAddress, MulticastSelector);
         else
-            NCE = RouteGetRouteToDestination(RemoteAddress);
+            NCE = RouteIPv4(RemoteAddress, NULL, Flow);
         if (!NCE)
             return STATUS_NETWORK_UNREACHABLE;
     }
@@ -605,6 +606,8 @@ static NTSTATUS UDPSendToAddress(
     BOOLEAN IsMulticast;
     BOOLEAN DontFragment;
     UCHAR QosTos;
+    ULONG Flow;
+    BOOLEAN UsePktInfo;
 
     IsBroadcast = UDPIsBroadcastAddress(&RemoteAddress);
     IsMulticast = ((DN2H(RemoteAddress.Address.IPv4Address) & 0xf0000000) == 0xe0000000);
@@ -619,10 +622,11 @@ static NTSTATUS UDPSendToAddress(
         ASSERT(AddrIsUnspecified(&LocalAddress));
         AddrInitIPv4(&LocalAddress, 0);
     }
-    if (Control && Control->PktInfo && AddrIsUnspecified(&LocalAddress))
+    UsePktInfo = Control && Control->PktInfo && AddrIsUnspecified(&LocalAddress);
+    Flow = RouteFlowKey(UsePktInfo ? Control->Source.Address.IPv4Address : LocalAddress.Address.IPv4Address, IPPROTO_UDP, AddrFile->Port, RemotePort);
+    if (UsePktInfo)
     {
-        Status = UDPRoutePktInfo(Control, AddrFile->MulticastInterface, &RemoteAddress,
-                                 IsMulticast, IsBroadcast, &LocalAddress, &NCE);
+        Status = UDPRoutePktInfo(Control, AddrFile->MulticastInterface, Flow, &RemoteAddress, IsMulticast, IsBroadcast, &LocalAddress, &NCE);
         if (!NT_SUCCESS(Status))
         {
             UnlockObject(AddrFile);
@@ -645,7 +649,7 @@ static NTSTATUS UDPSendToAddress(
     {
         PIP_INTERFACE Interface = GetMulticastInterface(AddrFile->UnicastInterface);
 
-        NCE = Interface ? RouteGetRouteOnInterface(&RemoteAddress, Interface) : NULL;
+        NCE = Interface ? RouteIPv4(&RemoteAddress, Interface, Flow) : NULL;
         if (Interface)
             IPDereferenceInterface(Interface);
         if (!NCE)
@@ -661,7 +665,7 @@ static NTSTATUS UDPSendToAddress(
          * then use the unicast address of the
          * interface we're sending over
          */
-        if(!(NCE = RouteGetRouteToDestination( &RemoteAddress ))) {
+        if (!(NCE = RouteIPv4(&RemoteAddress, NULL, Flow))) {
             UnlockObject(AddrFile);
             return STATUS_NETWORK_UNREACHABLE;
         }
@@ -677,7 +681,7 @@ static NTSTATUS UDPSendToAddress(
             return STATUS_INVALID_PARAMETER;
         }
 
-        NCE = RouteGetRouteFromSource(&RemoteAddress, Interface);
+        NCE = RouteIPv4(&RemoteAddress, Interface->WeakHostSend || Interface == Loopback ? NULL : Interface, Flow);
         IPDereferenceInterface(Interface);
         if (!NCE) {
             UnlockObject(AddrFile);

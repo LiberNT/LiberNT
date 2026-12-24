@@ -408,7 +408,7 @@ VOID ICMPSendFragmentationNeeded(PIP_INTERFACE Interface, PIP_PACKET IPPacket, U
     ICMPSendDestinationUnreachable(Interface, IPPacket, IPPacket->Data, ICMP_CODE_DU_FRAG_DF_SET, Mtu);
 }
 
-VOID ICMPSendDestinationUnreachable(PIP_INTERFACE Interface, PIP_PACKET IPPacket, PVOID Transport, UCHAR Code, ULONG Mtu)
+static VOID SendError(PIP_INTERFACE Interface, PIP_PACKET IPPacket, PVOID Transport, UCHAR Type, UCHAR Code, ULONG Mtu)
 {
     UINT QuotedSize = IPPacket->HeaderSize + min(8, IPPacket->TotalSize - IPPacket->HeaderSize);
     UINT DataSize = sizeof(ICMP_HEADER) + QuotedSize;
@@ -428,7 +428,7 @@ VOID ICMPSendDestinationUnreachable(PIP_INTERFACE Interface, PIP_PACKET IPPacket
         NBDereferenceNeighbor(NCE);
         return;
     }
-    Message[0] = ICMP_TYPE_DEST_UNREACH;
+    Message[0] = Type;
     Message[1] = Code;
     Message[6] = (UCHAR)(Mtu >> 8);
     Message[7] = (UCHAR)Mtu;
@@ -446,6 +446,16 @@ VOID ICMPSendDestinationUnreachable(PIP_INTERFACE Interface, PIP_PACKET IPPacket
 
     ExFreePoolWithTag(Message, PMTU_TAG);
     NBDereferenceNeighbor(NCE);
+}
+
+VOID ICMPSendDestinationUnreachable(PIP_INTERFACE Interface, PIP_PACKET Packet, PVOID Transport, UCHAR Code, ULONG Mtu)
+{
+    SendError(Interface, Packet, Transport, ICMP_TYPE_DEST_UNREACH, Code, Mtu);
+}
+
+VOID Ip4SendTimeExceeded(PIP_INTERFACE Interface, PIP_PACKET Packet)
+{
+    SendError(Interface, Packet, Packet->Data, ICMP_TYPE_TIME_EXCEEDED, ICMP_CODE_TE_TTL, 0);
 }
 
 VOID PmtuStartup(VOID)

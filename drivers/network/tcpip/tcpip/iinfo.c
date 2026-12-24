@@ -294,8 +294,7 @@ TDI_STATUS InfoTdiSetArptableMIB(PIP_INTERFACE IF, PVOID Buffer, UINT BufferSize
                         &Address,
                         ArpEntry->PhysAddr,
                         ArpEntry->AddrSize,
-                        NUD_PERMANENT,
-                        0);
+                        NUD_PERMANENT);
     if (NCE)
     {
         NBDereferenceNeighbor(NCE);

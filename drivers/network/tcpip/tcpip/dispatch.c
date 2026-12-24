@@ -1945,6 +1945,7 @@ WaitForHwAddress ( PDEVICE_OBJECT DeviceObject, PVOID Context) {
     PNEIGHBOR_CACHE_ENTRY NCE = NULL;
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
     ULONG Requests = 1;
+    UCHAR Mac[sizeof(NCE->LinkAddress)];
 
     IoFreeWorkItem(WorkItem->WorkItem);
     Irp = WorkItem->Irp;
@@ -1952,7 +1953,7 @@ WaitForHwAddress ( PDEVICE_OBJECT DeviceObject, PVOID Context) {
     KeQuerySystemTime(&Now);
     while (Now.QuadPart - WorkItem->StartTime.QuadPart < 3 * 10000 * 1000 && !Irp->Cancel) {
         NCE = NBLocateNeighbor(&Remote, WorkItem->Interface);
-        if (NCE && !(NCE->State & NUD_INCOMPLETE)) {
+        if (NCE && NBCopyLinkAddress(NCE, Mac)) {
             break;
         }
 
@@ -1976,7 +1977,7 @@ WaitForHwAddress ( PDEVICE_OBJECT DeviceObject, PVOID Context) {
             Status = STATUS_INSUFFICIENT_RESOURCES;
         } else {
             OutputBuffer = Irp->AssociatedIrp.SystemBuffer;
-            RtlCopyMemory(OutputBuffer, NCE->LinkAddress, NCE->LinkAddressLength);
+            RtlCopyMemory(OutputBuffer, Mac, NCE->LinkAddressLength);
             Irp->IoStatus.Information = NCE->LinkAddressLength;
             Status = STATUS_SUCCESS;
         }
@@ -2094,20 +2095,7 @@ NTSTATUS DispTdiQueryIpHwAddress( PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STA
             goto Exit;
         }
 
-        if (!(NCE->State & NUD_INCOMPLETE)) {
-            PVOID LinkAddress = ExAllocatePoolWithTag(NonPagedPool, NCE->LinkAddressLength, QUERY_CONTEXT_TAG);
-            if (LinkAddress == NULL) {
-                NBDereferenceNeighbor(NCE);
-                NCE = NULL;
-                IoFreeWorkItem(WorkItem->WorkItem);
-                ExFreePoolWithTag(WorkItem, QUERY_CONTEXT_TAG);
-                Status = STATUS_INSUFFICIENT_RESOURCES;
-                goto Exit;
-            }
-            memset(LinkAddress, 0xff, NCE->LinkAddressLength);
-            NBUpdateNeighbor(NCE, LinkAddress, NUD_INCOMPLETE);
-            ExFreePoolWithTag(LinkAddress, QUERY_CONTEXT_TAG);
-        }
+        NBUpdateNeighbor(NCE, NULL, NUD_INCOMPLETE);
         NBDereferenceNeighbor(NCE);
         NCE = NULL;
     }

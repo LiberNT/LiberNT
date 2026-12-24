@@ -28,7 +28,6 @@ endfunction()
 
 dhcp_route_test(gateway_renew base/services/dhcpcsvc/dhcp/dhclient.c
                 "static void\npublish_default_gateway(" "void setup_adapter(")
-dhcp_route_test(route_delete drivers/network/tcpip/ip/network/router.c
-                "NTSTATUS RouterRemoveRoute(" "NTSTATUS RouterCreateRoute(")
+add_test(NAME dhcpcsvc.route_delete COMMAND tcpip_route delete)
 dhcp_route_test(adapter_link base/services/dhcpcsvc/dhcp/adapter.c
                 "VOID\nAdapterRemove(" "static VOID NETIOAPI_API_ AdapterInterfaceChanged(")

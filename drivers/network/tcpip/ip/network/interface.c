@@ -608,14 +608,15 @@ BOOLEAN GetInterfaceSourceAddress(PIP_INTERFACE Interface, PIP_ADDRESS Destinati
     {
         PIP_NTE Nte = CONTAINING_RECORD(Entry, IP_NTE, ListEntry);
 
-        if (Nte->Interface != Interface || Nte->DadState != IpDadStatePreferred)
+        if (Nte->DadState != IpDadStatePreferred)
             continue;
-
-        if (AddrIsEqual(&Nte->Unicast, Destination))
+        if ((Nte->Interface == Interface || Interface == Loopback) && AddrIsEqual(&Nte->Unicast, Destination))
         {
             Best = Nte;
             break;
         }
+        if (Nte->Interface != Interface)
+            continue;
 
         OnLink = HasPrefix(Destination, &Nte->Unicast, AddrCountPrefixBits(&Nte->Netmask));
         Match = OffLink ? NteMatchLength(Nte->Unicast.Address.IPv4Address, NextHop->Address.IPv4Address) : 0;
@@ -750,7 +751,7 @@ NTSTATUS IPAddInterfaceAddress(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Address
     }
 
     NCE = NBAddNeighbor(Interface, &Nte->Unicast, Interface->Address,
-                        Interface->AddressLength, NUD_PERMANENT, 0);
+                        Interface->AddressLength, NUD_PERMANENT);
     if (NCE)
     {
         if (Nte->RouteOwner)

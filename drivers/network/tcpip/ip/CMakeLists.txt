@@ -10,21 +10,22 @@ list(APPEND SOURCE
     lwip_glue/sys_arch.c
     lwip_glue/tcp.c
     network/address.c
-    network/arp.c
+    ipv4/arp.c
     network/checksum.c
     network/icmp.c
     network/igmp.c
     network/interface.c
-    network/ip.c
+    ipv4/core.c
+    ipv4/fragment.c
     network/loopback.c
-    network/neighbor.c
+    ipv4/neighbor.c
     network/pmtu.c
     network/ports.c
     network/rdisc.c
-    network/receive.c
-    network/router.c
+    ipv4/input.c
+    ipv4/route.c
     network/routines.c
-    network/transmit.c
+    ipv4/output.c
     transport/datagram/datagram.c
     transport/rawip/rawip.c
     transport/tcp/accept.c
@@ -41,6 +42,7 @@ target_link_libraries(ip lwipcore)
 add_importlibs(lwipcore ntoskrnl)
 
 target_include_directories(ip BEFORE
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${LWIP_INCLUDE_DIRS}
     PRIVATE ${REACTOS_SOURCE_DIR}/drivers/network/tcpip/include)
 

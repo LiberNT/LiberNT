@@ -258,9 +258,6 @@ extern LIST_ENTRY NetTableListHead;
 extern KSPIN_LOCK NetTableListLock;
 extern FAST_MUTEX NetTableMutex;
 
-PIP_PACKET IPCreatePacket(
-  ULONG Type);
-
 PIP_PACKET IPInitializePacket(
     PIP_PACKET IPPacket,
     ULONG Type);

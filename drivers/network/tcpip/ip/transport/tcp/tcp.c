@@ -447,7 +447,9 @@ NTSTATUS TCPConnect
     if (RemoteAddress.Type == IP_ADDRESS_V4 &&
         AddrIsUnspecified(&Connection->AddressFile->Address))
     {
-        if (!(NCE = RouteGetRouteToDestination(&RemoteAddress)))
+        ULONG Flow = RouteFlowKey(0, IPPROTO_TCP, Connection->AddressFile->Port, RemotePort);
+
+        if (!(NCE = RouteIPv4(&RemoteAddress, NULL, Flow)))
         {
             UnlockObject(Connection);
             return STATUS_NETWORK_UNREACHABLE;

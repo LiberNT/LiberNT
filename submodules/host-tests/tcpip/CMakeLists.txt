@@ -39,18 +39,39 @@ target_compile_definitions(tcpip_connect_timeout PRIVATE NO_SYS=1 LWIP_TIMERS=0 
 target_compile_features(tcpip_connect_timeout PRIVATE c_std_11)
 add_test(NAME tcpip.connect_timeout COMMAND tcpip_connect_timeout)
 
-set(route "${CMAKE_CURRENT_BINARY_DIR}/route-create.h")
-host_extract("${route}.router" SOURCE "${tcpip}/ip/network/router.c" FUNCTIONS RouterCreateRoute)
-host_extract("${route}.info" SOURCE "${tcpip}/tcpip/ninfo.c" FUNCTIONS InfoTdiSetRoute)
-file(GENERATE OUTPUT "${route}" CONTENT "#include \"route-create.h.router\"\n#include \"route-create.h.info\"\n")
-add_executable(tcpip_route_create route-create.c "${route}.router" "${route}.info")
-target_include_directories(tcpip_route_create PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_compile_features(tcpip_route_create PRIVATE c_std_11)
-add_test(NAME tcpip.route_create COMMAND tcpip_route_create)
-
 set(destination "${CMAKE_CURRENT_BINARY_DIR}/loopback-destination.h")
 host_extract("${destination}" SOURCE "${tcpip}/ip/network/interface.c" FUNCTIONS IPv4AcceptDestination)
 add_executable(tcpip_loopback_destination loopback-destination.c "${destination}")
 target_include_directories(tcpip_loopback_destination PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_features(tcpip_loopback_destination PRIVATE c_std_11)
 add_test(NAME tcpip.loopback_destination COMMAND tcpip_loopback_destination)
+
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/nldef.h" CONTENT "")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/tcpip_undoc.h" CONTENT "")
+set(source "${CMAKE_CURRENT_BINARY_DIR}/ipv4/source.h")
+host_extract("${source}" SOURCE "${tcpip}/ip/network/interface.c" FUNCTIONS NteFindAddress NteMatchLength IPLocateUnicastInterface GetInterfaceSourceAddress)
+add_library(tcpip_route_common OBJECT ipv4/route-fixture.c "${tcpip}/ip/ipv4/route.c" "${source}")
+target_include_directories(tcpip_route_common PUBLIC ipv4 "${CMAKE_CURRENT_BINARY_DIR}/ipv4" "${tcpip}/include")
+target_compile_features(tcpip_route_common PUBLIC c_std_11)
+
+add_executable(tcpip_route ipv4/route.c)
+target_link_libraries(tcpip_route PRIVATE tcpip_route_common)
+add_test(NAME tcpip.route COMMAND tcpip_route)
+
+set(route "${CMAKE_CURRENT_BINARY_DIR}/ipv4/route-create.h")
+host_extract("${route}" SOURCE "${tcpip}/tcpip/ninfo.c" FUNCTIONS InfoTdiSetRoute)
+add_executable(tcpip_route_create route-create.c "${route}")
+target_link_libraries(tcpip_route_create PRIVATE tcpip_route_common)
+add_test(NAME tcpip.route_create COMMAND tcpip_route_create)
+
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/icmp.h" CONTENT "")
+add_executable(tcpip_packet ipv4/packet.c "${tcpip}/ip/ipv4/fragment.c"
+    "${tcpip}/ip/ipv4/input.c" "${tcpip}/ip/ipv4/output.c")
+target_include_directories(tcpip_packet PRIVATE ipv4 "${CMAKE_CURRENT_BINARY_DIR}/ipv4" "${tcpip}/include")
+target_compile_features(tcpip_packet PRIVATE c_std_11)
+add_test(NAME tcpip.packet COMMAND tcpip_packet)
+
+add_executable(tcpip_neighbor ipv4/neighbor.c "${tcpip}/ip/ipv4/neighbor.c" "${tcpip}/ip/ipv4/arp.c")
+target_include_directories(tcpip_neighbor PRIVATE ipv4 "${CMAKE_CURRENT_BINARY_DIR}/ipv4" "${tcpip}/include")
+target_compile_features(tcpip_neighbor PRIVATE c_std_11)
+add_test(NAME tcpip.neighbor COMMAND tcpip_neighbor)
