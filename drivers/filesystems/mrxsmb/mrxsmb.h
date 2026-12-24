@@ -48,6 +48,7 @@
 #define IOCTL_SMB2_WRITE         _SMB2_CTL_CODE(4, METHOD_BUFFERED)
 #define IOCTL_SMB2_CANCEL        _SMB2_CTL_CODE(5, METHOD_BUFFERED)
 #define IOCTL_SMB2_ECHO          _SMB2_CTL_CODE(6, METHOD_BUFFERED)
+#define IOCTL_SMB2_FLUSH         _SMB2_CTL_CODE(7, METHOD_BUFFERED)
 
 /* driver state, as IOCTL_SMB2_VERSION reports it */
 #define SMB2_RDR_STATE_NOT_STARTED   0
@@ -90,6 +91,12 @@ typedef struct _SMB2_CANCEL_REQUEST {
     NTSTATUS Status;       /* what its waiter receives */
     ULONG Reserved;
 } SMB2_CANCEL_REQUEST, *PSMB2_CANCEL_REQUEST;
+
+typedef struct _SMB2_FLUSH_REQUEST {
+    ULONG Size;            /* sizeof(SMB2_FLUSH_REQUEST) */
+    ULONG Drive;           /* the letter, in upper case */
+    LUID LogonId;          /* whose letter it is */
+} SMB2_FLUSH_REQUEST, *PSMB2_FLUSH_REQUEST;
 
 typedef enum _SMB2_OPCODE {
     SMB2_OP_ECHO = 0,          /* test: the engine sends the data back */
@@ -268,6 +275,7 @@ typedef struct _SMB2_CHANNEL {
     BOOLEAN Stopping;       /* STOP seen: READ returns STATUS_DEVICE_NOT_READY until START */
     /* the engine gone and its reader's IRP (IOCTL_SMB2_READ): appended, the wire structs above do not move */
     BOOLEAN Gone;           /* the engine is gone: upcalls are refused, READ answers STATUS_CANCELLED, until START */
+    BOOLEAN Down;           /* the system shuts down: upcalls are refused for good */
     struct _RX_CONTEXT *ReaderContext;   /* the reader's context while its IRP can be cancelled */
 } SMB2_CHANNEL, *PSMB2_CHANNEL;
 
@@ -342,6 +350,15 @@ typedef struct _SMB2_UPCALL_REQUEST {
 
 extern PRDBSS_DEVICE_OBJECT MrxsmbDevice;
 
+/* \;X:<logon>\server\share came through a letter, \;:<session>\server\share by its network name */
+FORCEINLINE ULONG
+MrxsmbGetDrive(PCUNICODE_STRING Prefix)
+{
+    if (Prefix->Length > 4 * sizeof(WCHAR) && Prefix->Buffer[1] == L';' && Prefix->Buffer[3] == L':')
+        return RtlUpcaseUnicodeChar(Prefix->Buffer[2]);
+    return 0;
+}
+
 /* channel.c */
 #define SMB2_POOL_TAG 0x32626D73UL /* 'smb2' */
 
@@ -349,12 +366,16 @@ NTSTATUS Smb2ChannelInitialize(PSMB2_CHANNEL Channel);
 NTSTATUS Smb2GetLogonId(PLUID LogonId);
 NTSTATUS NTAPI MrxsmbDeviceControl(PRX_CONTEXT RxContext);
 VOID Smb2ChannelEngineGone(PSMB2_CHANNEL Channel);
+VOID Smb2ChannelShutdown(PSMB2_CHANNEL Channel);
 NTSTATUS Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
                            PVOID Output, ULONG OutputSize, PULONG OutputLength);
 NTSTATUS Smb2ChannelSend(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request, PSMB2_UPCALL_COMPLETION Completion,
                          PVOID Context);
 ULONG Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner, NTSTATUS Status);
 VOID MrxsmbCancelWithCaller(PSMB2_UPCALL_REQUEST Request, PRX_CONTEXT RxContext);
+
+/* driver.c */
+VOID MrxsmbFlushDrive(PRDBSS_DEVICE_OBJECT Device, const SMB2_FLUSH_REQUEST *Drive);
 
 /* ops.c */
 NTSTATUS MrxsmbCopyName(PCUNICODE_STRING Name, PUNICODE_STRING Copy, PWCH Buffer, ULONG BufferChars);

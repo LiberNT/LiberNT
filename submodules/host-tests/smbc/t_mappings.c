@@ -15,7 +15,8 @@ static WCHAR Links[26][SMBC_MAPPING_TARGET_CHARS], BobLinks[26][SMBC_MAPPING_TAR
 static DWORD DefineError;
 static WCHAR Answer[SMBC_CTL_PAYLOAD_CHARS];
 /* the files of Alice on \\nas\data: opened through a letter, or by the network name */
-static ULONG OpenThrough[26], OpenByName;
+static ULONG OpenThrough[26], OpenByName, Flushed[26], DevicesOpen;
+static BOOL NoDevice;
 
 VOID SmbcLog(const char *Format, ...) { }
 VOID WINAPI AcquireSRWLockExclusive(PSRWLOCK Lock) { HOST_CHECK(Lock->Ptr == NULL); Lock->Ptr = Lock; }
@@ -58,14 +59,34 @@ VOID SmbcLettersEnumerate(PSMBC_LETTER_FOUND Found)
 HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition,
                           DWORD Flags, HANDLE Template)
 {
-    return (HANDLE)1;
+    if (NoDevice)
+        return INVALID_HANDLE_VALUE;
+    DevicesOpen++;
+    return (HANDLE)(ULONG_PTR)DevicesOpen;
+}
+
+BOOL WINAPI CloseHandle(HANDLE Handle)
+{
+    HOST_CHECK(Handle != g_MappingsDevice && DevicesOpen != 0);
+    DevicesOpen--;
+    return TRUE;
 }
 
 BOOL WINAPI DeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSize, LPVOID Out, DWORD OutSize,
                             LPDWORD Returned, LPOVERLAPPED Overlapped)
 {
     PSMB2_COMPLETION Completion = In;
+    PSMB2_FLUSH_REQUEST Flush = In;
 
+    if (Code == IOCTL_SMB2_FLUSH)
+    {
+        HOST_CHECK(InSize == sizeof(*Flush) && Flush->Size == sizeof(*Flush) && Flush->LogonId.LowPart == Alice.LowPart);
+        HOST_CHECK_MSG(g_MappingsLock.Ptr == NULL, "the files are written with the connections locked");
+        HOST_CHECK_MSG(Device != g_MappingsDevice, "nothing is answered while the files are written");
+        HOST_CHECK(OpenThrough[Flush->Drive - L'A'] != 0);
+        Flushed[Flush->Drive - L'A']++;
+        return TRUE;
+    }
     HOST_CHECK(Code == IOCTL_SMB2_WRITE && InSize == Completion->Size && Completion->Xid == 7);
     memcpy(Answer, Completion + 1, Completion->Data.Length);
     HOST_CHECK(Answer[Completion->Data.Length / sizeof(WCHAR) - 1] == 0);
@@ -118,6 +139,8 @@ VOID SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive)
 {
     HOST_CHECK(g_MappingsLock.Ptr == NULL);
     HOST_CHECK(LogonId->LowPart == Alice.LowPart);
+    HOST_CHECK_MSG(Flushed[Drive - L'A'] == 1 || NoDevice, "the files of %c: are given up and were not written", (char)Drive);
+    Flushed[Drive - L'A'] = 0;
     OpenThrough[Drive - L'A'] = 0;
 }
 
@@ -253,6 +276,13 @@ int main(void)
     CHECK(Alice, L"MAP|T:|nonsense||0", L"ERR|87");
     CHECK(Alice, L"MAP|T:|\\\\nas||0", L"ERR|87");
     CHECK(Alice, L"UNMAP|T:", L"ERR|87");
+    /* a drive goes away also when its files cannot be written */
+    CHECK(Alice, L"MAP|T:|\\\\nas\\data||0", L"OK|0");
+    OpenThrough['T' - 'A'] = 1;
+    NoDevice = TRUE;
+    CHECK(Alice, L"UNMAP|T:|1", L"OK|0");
+    NoDevice = FALSE;
+    HOST_CHECK(OpenThrough['T' - 'A'] == 0 && DevicesOpen == 1);
     /* the link of a letter was taken away: the letter is free again */
     Links['X' - 'A'][0] = 0;
     CHECK(Alice, L"MAP|X:|\\\\nas\\other|joe|0", L"OK|0");

@@ -406,6 +406,27 @@ SmbcMappingsUseServer(PCWSTR Server, const LUID *LogonId)
     return Used;
 }
 
+/* What programs left in mapped files of the drive reaches the server first. The writes come back to the engine as
+ * upcalls, so nothing is held here, and the handle of the completions stays free. */
+static VOID
+MappingFlushDrive(const LUID *LogonId, WCHAR Drive)
+{
+    SMB2_FLUSH_REQUEST Request = { sizeof(Request), Drive, *LogonId };
+    HANDLE Device;
+    DWORD Returned;
+
+    Device = CreateFileW(SMB2_RDR_USER_DEVICE_NAME, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                         OPEN_EXISTING, 0, NULL);
+    if (Device == INVALID_HANDLE_VALUE)
+    {
+        SmbcLog("smbc: mappings: the files of %c: are not written, error %lu\n", (char)Drive, GetLastError());
+        return;
+    }
+    if (!DeviceIoControl(Device, IOCTL_SMB2_FLUSH, &Request, sizeof(Request), NULL, 0, &Returned, NULL))
+        SmbcLog("smbc: mappings: the files of %c: are not written, error %lu\n", (char)Drive, GetLastError());
+    CloseHandle(Device);
+}
+
 /* TRUE when the payload was a command, which is completed; the plain echo of the channel has everything else */
 BOOL
 SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data)
@@ -479,7 +500,10 @@ SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data)
     }
     ReleaseSRWLockExclusive(&g_MappingsLock);
     if (Revoke != 0)
+    {
+        MappingFlushDrive(&Upcall->LogonId, Revoke);
         SmbcOpensRevoke(&Upcall->LogonId, Revoke);
+    }
 
 finish:
     ReplyBytes = ReplyChars * sizeof(WCHAR);

@@ -89,7 +89,7 @@ Smb2ChannelSubmit(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, const SMB2_UP
     NTSTATUS Status = STATUS_SUCCESS;
 
     ExAcquireFastMutex(&Channel->Lock);
-    if (Entry->WaiterPresent && (Channel->Stopping || Channel->Gone))
+    if (Entry->WaiterPresent && (Channel->Stopping || Channel->Gone || Channel->Down))
         Status = STATUS_CONNECTION_DISCONNECTED;
     else if (Request != NULL && Request->OwnerFlags != NULL && (*Request->OwnerFlags & Request->OwnerCancelled) != 0)
         Status = STATUS_CANCELLED;
@@ -279,6 +279,13 @@ Smb2ChannelEngineGone(PSMB2_CHANNEL Channel)
     Smb2ChannelRefuse(Channel, &Channel->Gone);
 }
 
+VOID
+Smb2ChannelShutdown(PSMB2_CHANNEL Channel)
+{
+    Smb2ChannelRefuse(Channel, &Channel->Down);
+    KeSetEvent(&Channel->UpcallEvent, IO_NO_INCREMENT, FALSE);
+}
+
 /* STOP: fail everything, make READ return until the next START, wake a reader */
 static VOID
 Smb2ChannelStop(PSMB2_CHANNEL Channel)
@@ -304,7 +311,7 @@ Smb2ChannelRead(PSMB2_CHANNEL Channel, PVOID Output, ULONG OutputLength, PULONG 
             ExReleaseFastMutex(&Channel->Lock);
             return STATUS_CANCELLED;
         }
-        if (Channel->Stopping)
+        if (Channel->Stopping || Channel->Down)
         {
             ExReleaseFastMutex(&Channel->Lock);
             return STATUS_DEVICE_NOT_READY;
@@ -793,6 +800,11 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
             return status;
         /* a live engine has a reader again: lift the gone mark the dead one left */
         ExAcquireFastMutex(&Channel->Lock);
+        if (Channel->Down)
+        {
+            ExReleaseFastMutex(&Channel->Lock);
+            return STATUS_SHUTDOWN_IN_PROGRESS;
+        }
         Channel->Stopping = FALSE;
         Channel->Gone = FALSE;
         ExReleaseFastMutex(&Channel->Lock);
@@ -887,6 +899,16 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
         status = Smb2ChannelEcho(Channel, Input, InputLength, OutputLength, &Returned);
         RxContext->InformationToReturn = Returned;
         return status;
+    }
+    case IOCTL_SMB2_FLUSH:
+    {
+        PSMB2_FLUSH_REQUEST Request = Input;
+
+        if (InputLength < sizeof(SMB2_FLUSH_REQUEST) || Request->Size != sizeof(SMB2_FLUSH_REQUEST) ||
+            Request->Drive < L'A' || Request->Drive > L'Z')
+            return STATUS_INVALID_PARAMETER;
+        MrxsmbFlushDrive(RxContext->RxDeviceObject, Request);
+        return STATUS_SUCCESS;
     }
     default:
         return STATUS_INVALID_DEVICE_REQUEST;

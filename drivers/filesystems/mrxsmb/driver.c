@@ -430,6 +430,175 @@ MrxsmbInitDispatch(VOID)
     /* the rest stays NULL: every caller is a guarded MINIRDR_CALL (rxcontx.h:389-395) */
 }
 
+typedef struct _MRXSMB_DIRTY_FILE {
+    LIST_ENTRY Links;
+    PFCB Fcb;
+    PMRX_SRV_CALL SrvCall;
+} MRXSMB_DIRTY_FILE, *PMRXSMB_DIRTY_FILE;
+
+static VOID
+MrxsmbGatherFile(PLIST_ENTRY Files, PFCB Fcb, PMRX_SRV_CALL SrvCall)
+{
+    PMRXSMB_DIRTY_FILE File;
+
+    if (NodeType(Fcb) != RDBSS_NTC_STORAGE_TYPE_FILE ||
+        (Fcb->NonPaged->SectionObjectPointers.DataSectionObject == NULL &&
+         Fcb->NonPaged->SectionObjectPointers.SharedCacheMap == NULL))
+    {
+        return;
+    }
+    File = ExAllocatePoolWithTag(PagedPool, sizeof(*File), SMB2_POOL_TAG);
+    if (File == NULL)
+    {
+        DbgPrint("mrxsmb: no memory to write %wZ out\n", &Fcb->FcbTableEntry.Path);
+        return;
+    }
+    RxReferenceNetFcb(Fcb);
+    File->Fcb = Fcb;
+    File->SrvCall = SrvCall;
+    InsertTailList(Files, &File->Links);
+}
+
+static BOOLEAN
+MrxsmbIsDrive(PV_NET_ROOT VNetRoot, const SMB2_FLUSH_REQUEST *Drive)
+{
+    return RtlEqualLuid(&VNetRoot->LogonId, &Drive->LogonId) && MrxsmbGetDrive(&VNetRoot->PrefixEntry.Prefix) == Drive->Drive;
+}
+
+/* The files of one drive, or all of them. A file that is referenced here stays while the tables are not locked */
+static VOID
+MrxsmbGatherFiles(PRX_PREFIX_TABLE Names, const SMB2_FLUSH_REQUEST *Drive, PLIST_ENTRY Files)
+{
+    PLIST_ENTRY Member, Link;
+    PNET_ROOT NetRoot;
+    USHORT Bucket;
+    PVOID Record;
+
+    RxAcquirePrefixTableLockShared(Names, TRUE);
+    for (Member = Names->MemberQueue.Flink; Member != &Names->MemberQueue; Member = Member->Flink)
+    {
+        Record = CONTAINING_RECORD(Member, RX_PREFIX_ENTRY, MemberQLinks)->ContainingRecord;
+        if (Drive == NULL && NodeType(Record) == RDBSS_NTC_NETROOT)
+            NetRoot = Record;
+        else if (Drive != NULL && NodeType(Record) == RDBSS_NTC_V_NETROOT && MrxsmbIsDrive(Record, Drive))
+            NetRoot = ((PV_NET_ROOT)Record)->NetRoot;
+        else
+            continue;
+        if (NetRoot == NULL)
+            continue;
+        ASSERT(NodeType(NetRoot) == RDBSS_NTC_NETROOT);
+
+        RxAcquireFcbTableLockShared(&NetRoot->FcbTable, TRUE);
+        for (Bucket = 0; Bucket < NetRoot->FcbTable.NumberOfBuckets; Bucket++)
+        {
+            for (Link = NetRoot->FcbTable.HashBuckets[Bucket].Flink; Link != &NetRoot->FcbTable.HashBuckets[Bucket]; Link = Link->Flink)
+                MrxsmbGatherFile(Files, CONTAINING_RECORD(Link, FCB, FcbTableEntry.HashLinks), NetRoot->pSrvCall);
+        }
+        if (NetRoot->FcbTable.TableEntryForNull != NULL)
+            MrxsmbGatherFile(Files, CONTAINING_RECORD(NetRoot->FcbTable.TableEntryForNull, FCB, FcbTableEntry), NetRoot->pSrvCall);
+        RxReleaseFcbTableLock(&NetRoot->FcbTable);
+    }
+    RxReleasePrefixTableLock(Names);
+}
+
+static BOOLEAN
+MrxsmbIsServerLost(NTSTATUS Status)
+{
+    switch (Status)
+    {
+    case STATUS_IO_TIMEOUT:
+    case STATUS_CONNECTION_DISCONNECTED:
+    case STATUS_CONNECTION_REFUSED:
+    case STATUS_CONNECTION_RESET:
+    case STATUS_NETWORK_UNREACHABLE:
+    case STATUS_HOST_UNREACHABLE:
+    case STATUS_BAD_NETWORK_PATH:
+    case STATUS_NETWORK_NAME_DELETED:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static VOID
+MrxsmbWriteFiles(PLIST_ENTRY Files)
+{
+    PMRXSMB_DIRTY_FILE File, Other;
+    PLIST_ENTRY Link;
+    NTSTATUS Status;
+
+    for (Link = Files->Flink; Link != Files; Link = Link->Flink)
+    {
+        File = CONTAINING_RECORD(Link, MRXSMB_DIRTY_FILE, Links);
+        if (File->SrvCall == NULL)
+            continue;
+        Status = RxAcquireExclusiveFcb(NULL, File->Fcb);
+        ASSERT(Status == STATUS_SUCCESS);
+        Status = RxFlushFcbInSystemCache(File->Fcb, TRUE);
+        RxReleaseFcb(NULL, File->Fcb);
+        if (NT_SUCCESS(Status))
+            continue;
+
+        DbgPrint("mrxsmb: %wZ was not written out: %08lx\n", &File->Fcb->FcbTableEntry.Path, Status);
+        if (!MrxsmbIsServerLost(Status))
+            continue;
+        for (PLIST_ENTRY Next = Link->Flink; Next != Files; Next = Next->Flink)
+        {
+            Other = CONTAINING_RECORD(Next, MRXSMB_DIRTY_FILE, Links);
+            if (Other->SrvCall == File->SrvCall)
+                Other->SrvCall = NULL;
+        }
+    }
+}
+
+static VOID
+MrxsmbReleaseFiles(PLIST_ENTRY Files)
+{
+    PMRXSMB_DIRTY_FILE File;
+    NTSTATUS Status;
+
+    while (!IsListEmpty(Files))
+    {
+        File = CONTAINING_RECORD(RemoveHeadList(Files), MRXSMB_DIRTY_FILE, Links);
+        Status = RxAcquireExclusiveFcb(NULL, File->Fcb);
+        ASSERT(Status == STATUS_SUCCESS);
+        if (!RxDereferenceAndFinalizeNetFcb(File->Fcb, NULL, FALSE, FALSE))
+            RxReleaseFcb(NULL, File->Fcb);
+        ExFreePoolWithTag(File, SMB2_POOL_TAG);
+    }
+}
+
+/* The I/O manager sends this while the engine still runs. Its threads are stopped next, and the memory manager
+ * closes files after that. */
+static VOID
+MrxsmbShutdown(PRDBSS_DEVICE_OBJECT Device, PSMB2_CHANNEL Channel)
+{
+    LIST_ENTRY Files;
+
+    PAGED_CODE();
+
+    InitializeListHead(&Files);
+    MrxsmbGatherFiles(Device->pRxNetNameTable, NULL, &Files);
+    MrxsmbWriteFiles(&Files);
+    Smb2ChannelShutdown(Channel);
+    MrxsmbReleaseFiles(&Files);
+}
+
+/* what a program left in a mapped file is written later, and the engine is about to give the files of the drive up */
+VOID
+MrxsmbFlushDrive(PRDBSS_DEVICE_OBJECT Device, const SMB2_FLUSH_REQUEST *Drive)
+{
+    LIST_ENTRY Files;
+
+    PAGED_CODE();
+    ASSERT(Drive->Drive >= L'A' && Drive->Drive <= L'Z');
+
+    InitializeListHead(&Files);
+    MrxsmbGatherFiles(Device->pRxNetNameTable, Drive, &Files);
+    MrxsmbWriteFiles(&Files);
+    MrxsmbReleaseFiles(&Files);
+}
+
 static NTSTATUS NTAPI
 MrxsmbFsdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
@@ -442,6 +611,18 @@ MrxsmbFsdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         Irp->IoStatus.Information = 0;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    if (IrpSp->MajorFunction == IRP_MJ_SHUTDOWN)
+    {
+        DevExt = (PSMB2_DEVICE_EXTENSION)((PBYTE)DeviceObject + sizeof(RDBSS_DEVICE_OBJECT));
+        FsRtlEnterFileSystem();
+        MrxsmbShutdown((PRDBSS_DEVICE_OBJECT)DeviceObject, &DevExt->Channel);
+        FsRtlExitFileSystem();
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
     }
 
     /* the engine's handle went away without STOP: fail what it left pending */
@@ -493,6 +674,13 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject, IN PUNICODE_STRING RegistryPath)
     if (status != STATUS_SUCCESS)
         goto out_unregister;
 
+    status = IoRegisterShutdownNotification((PDEVICE_OBJECT)MrxsmbDevice);
+    if (status != STATUS_SUCCESS)
+    {
+        IoDeleteSymbolicLink(&ShadowName);
+        goto out_unregister;
+    }
+
     DriverObject->DriverUnload = MrxsmbUnload;
     for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
         DriverObject->MajorFunction[i] = MrxsmbFsdDispatch;
@@ -511,6 +699,7 @@ MrxsmbUnload(IN PDRIVER_OBJECT DriverObject)
     UNICODE_STRING ShadowName;
 
     DevExt = (PSMB2_DEVICE_EXTENSION)((PBYTE)MrxsmbDevice + sizeof(RDBSS_DEVICE_OBJECT));
+    IoUnregisterShutdownNotification((PDEVICE_OBJECT)MrxsmbDevice);
     /* a reader blocked in IOCTL_SMB2_READ must not wait past the driver */
     Smb2ChannelEngineGone(&DevExt->Channel);
     DevExt->Channel.Stopping = TRUE;
