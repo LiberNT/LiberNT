@@ -3,6 +3,7 @@
 
 extern void func_SlowPins(void);
 extern void func_DriveGoneKeys(void);
+extern void func_DriveCount(void);
 extern void func_DriveGone(void);
 extern void func_AddressCommand(void);
 extern void func_AutostartUser(void);
@@ -82,6 +83,7 @@ const struct test winetest_testlist[] =
 {
     { "SlowPins", func_SlowPins },
     { "DriveGoneKeys", func_DriveGoneKeys },
+    { "DriveCount", func_DriveCount },
     { "DriveGone", func_DriveGone },
     { "AddressCommand", func_AddressCommand },
     { "BreadcrumbWait", func_BreadcrumbWait },

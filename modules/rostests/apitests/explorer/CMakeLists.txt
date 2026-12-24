@@ -6,6 +6,7 @@ list(APPEND SOURCE
     CommandLineWait.c
     ExplorerPin.c
     DockRunningDots.c
+    DriveCount.c
     DriveGoneKeys.c
     DriveGone.c
     FilesChrome.c

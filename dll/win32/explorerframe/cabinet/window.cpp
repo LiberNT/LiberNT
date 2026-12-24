@@ -2839,7 +2839,8 @@ CCabinetWindow::WatchFolder()
     m_ChangeNotify = SHChangeNotifyRegister(m_hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel,
                                             SHCNE_CREATE | SHCNE_DELETE | SHCNE_MKDIR | SHCNE_RMDIR |
                                             SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER | SHCNE_UPDATEDIR |
-                                            SHCNE_UPDATEITEM, WM_CABINET_CHANGED, 1, &entry);
+                                            SHCNE_UPDATEITEM | SHCNE_DRIVEADD | SHCNE_DRIVEREMOVED,
+                                            WM_CABINET_CHANGED, 1, &entry);
 }
 
 static BOOL
