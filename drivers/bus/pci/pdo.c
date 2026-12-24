@@ -651,10 +651,145 @@ PciPdoApplyStandardMessageInterruptPolicy(
 
 static
 NTSTATUS
+PciPdoGetDeviceNode(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _Out_ PDEVICE_NODE *DeviceNode)
+{
+    PEXTENDED_DEVOBJ_EXTENSION DeviceObjectExtension;
+
+    if (!DeviceNode)
+        return STATUS_INVALID_PARAMETER;
+
+    *DeviceNode = NULL;
+
+    if (!DeviceExtension ||
+        !DeviceExtension->PciDevice ||
+        !DeviceExtension->PciDevice->Pdo ||
+        !DeviceExtension->PciDevice->Pdo->DeviceObjectExtension)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    DeviceObjectExtension =
+        (PEXTENDED_DEVOBJ_EXTENSION)DeviceExtension->PciDevice->Pdo->DeviceObjectExtension;
+    if (!DeviceObjectExtension->DeviceNode)
+        return STATUS_INVALID_DEVICE_REQUEST;
+
+    *DeviceNode = DeviceObjectExtension->DeviceNode;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+PciPdoOpenEnumInstanceKey(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE KeyHandle)
+{
+    static const WCHAR RootKeyName[] =
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Enum\\";
+    PDEVICE_NODE DeviceNode;
+    UNICODE_STRING KeyName;
+    ULONG KeyNameLength;
+    NTSTATUS Status;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+
+    Status = PciPdoGetDeviceNode(DeviceExtension, &DeviceNode);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (DeviceNode->InstancePath.Length == 0)
+        return STATUS_INVALID_DEVICE_REQUEST;
+
+    KeyNameLength = sizeof(RootKeyName) - sizeof(UNICODE_NULL) +
+                    DeviceNode->InstancePath.Length +
+                    sizeof(UNICODE_NULL);
+    KeyName.Buffer = ExAllocatePoolWithTag(PagedPool, KeyNameLength, TAG_PCI);
+    if (!KeyName.Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    KeyName.Length = 0;
+    KeyName.MaximumLength = (USHORT)KeyNameLength;
+    RtlAppendUnicodeToString(&KeyName, RootKeyName);
+    Status = RtlAppendUnicodeStringToString(&KeyName, &DeviceNode->InstancePath);
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&ObjectAttributes,
+                                   &KeyName,
+                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                                   NULL,
+                                   NULL);
+        Status = ZwOpenKey(KeyHandle, DesiredAccess, &ObjectAttributes);
+    }
+
+    ExFreePoolWithTag(KeyName.Buffer, TAG_PCI);
+    return Status;
+}
+
+static
+NTSTATUS
+PciPdoOpenServiceKey(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE KeyHandle)
+{
+    static const WCHAR ServicesRootKeyName[] =
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\";
+    PDEVICE_NODE DeviceNode;
+    UNICODE_STRING KeyName;
+    ULONG KeyNameLength;
+    NTSTATUS Status;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+
+    *KeyHandle = NULL;
+
+    Status = PciPdoGetDeviceNode(DeviceExtension, &DeviceNode);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (DeviceNode->ServiceName.Length == 0)
+        return STATUS_INVALID_DEVICE_REQUEST;
+
+    if (DeviceNode->ServiceName.Length >
+        MAXUSHORT -
+        (sizeof(ServicesRootKeyName) - sizeof(UNICODE_NULL)) -
+        sizeof(UNICODE_NULL))
+    {
+        return STATUS_NAME_TOO_LONG;
+    }
+
+    KeyNameLength = sizeof(ServicesRootKeyName) - sizeof(UNICODE_NULL) +
+                    DeviceNode->ServiceName.Length +
+                    sizeof(UNICODE_NULL);
+
+    KeyName.Buffer = ExAllocatePoolWithTag(PagedPool, KeyNameLength, TAG_PCI);
+    if (!KeyName.Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    KeyName.Length = 0;
+    KeyName.MaximumLength = (USHORT)KeyNameLength;
+    Status = RtlAppendUnicodeToString(&KeyName, ServicesRootKeyName);
+    if (NT_SUCCESS(Status))
+        Status = RtlAppendUnicodeStringToString(&KeyName, &DeviceNode->ServiceName);
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&ObjectAttributes,
+                                   &KeyName,
+                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                                   NULL,
+                                   NULL);
+        Status = ZwOpenKey(KeyHandle, DesiredAccess, &ObjectAttributes);
+    }
+
+    ExFreePoolWithTag(KeyName.Buffer, TAG_PCI);
+    return Status;
+}
+
+static
+NTSTATUS
 PciPdoQueryStringProperty(
     _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
     _In_ CONST DEVPROPKEY *PropertyKey,
-    _In_opt_ const DEVICE_REGISTRY_PROPERTY *LegacyProperty,
+    _In_ DEVICE_REGISTRY_PROPERTY LegacyProperty,
     _Out_ PUNICODE_STRING Value)
 {
     DEVPROPTYPE PropertyType = DEVPROP_TYPE_EMPTY;
@@ -703,12 +838,8 @@ PciPdoQueryStringProperty(
     }
     else
     {
-        if (!LegacyProperty)
-            return NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL
-                ? STATUS_OBJECT_TYPE_MISMATCH : Status;
-
         Status = IoGetDeviceProperty(DeviceExtension->PciDevice->Pdo,
-                                     *LegacyProperty,
+                                     LegacyProperty,
                                      0,
                                      NULL,
                                      &RequiredLength);
@@ -723,7 +854,7 @@ PciPdoQueryStringProperty(
             return STATUS_INSUFFICIENT_RESOURCES;
 
         Status = IoGetDeviceProperty(DeviceExtension->PciDevice->Pdo,
-                                     *LegacyProperty,
+                                     LegacyProperty,
                                      RequiredLength,
                                      Buffer,
                                      &RequiredLength);
@@ -735,9 +866,7 @@ PciPdoQueryStringProperty(
         return Status;
     }
 
-    if (RequiredLength < sizeof(WCHAR) || RequiredLength > MAXUSHORT ||
-        RequiredLength % sizeof(WCHAR) != 0 ||
-        Buffer[RequiredLength / sizeof(WCHAR) - 1] != UNICODE_NULL)
+    if (RequiredLength < sizeof(WCHAR) || RequiredLength > MAXUSHORT)
     {
         ExFreePoolWithTag(Buffer, TAG_PCI);
         return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -751,101 +880,18 @@ PciPdoQueryStringProperty(
 
 static
 NTSTATUS
-PciPdoOpenDeviceNamedKey(
-    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
-    _In_ const UNICODE_STRING *RootKey,
-    _In_ const DEVPROPKEY *Property,
-    _In_ ACCESS_MASK DesiredAccess,
-    _Out_ PHANDLE KeyHandle)
-{
-    UNICODE_STRING Name;
-    UNICODE_STRING KeyName;
-    ULONG KeyNameLength;
-    NTSTATUS Status;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-
-    *KeyHandle = NULL;
-    Status = PciPdoQueryStringProperty(DeviceExtension, Property, NULL, &Name);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    KeyNameLength = RootKey->Length + Name.Length + sizeof(UNICODE_NULL);
-    if (Name.Length == 0 || KeyNameLength > MAXUSHORT)
-    {
-        ExFreePoolWithTag(Name.Buffer, TAG_PCI);
-        return Name.Length == 0 ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_NAME_TOO_LONG;
-    }
-
-    KeyName.Buffer = ExAllocatePoolWithTag(PagedPool, KeyNameLength, TAG_PCI);
-    if (!KeyName.Buffer)
-    {
-        ExFreePoolWithTag(Name.Buffer, TAG_PCI);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    KeyName.Length = 0;
-    KeyName.MaximumLength = (USHORT)KeyNameLength;
-    Status = RtlAppendUnicodeStringToString(&KeyName, RootKey);
-    if (NT_SUCCESS(Status))
-        Status = RtlAppendUnicodeStringToString(&KeyName, &Name);
-    if (NT_SUCCESS(Status))
-    {
-        InitializeObjectAttributes(&ObjectAttributes,
-                                   &KeyName,
-                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                                   NULL,
-                                   NULL);
-        Status = ZwOpenKey(KeyHandle, DesiredAccess, &ObjectAttributes);
-    }
-
-    ExFreePoolWithTag(KeyName.Buffer, TAG_PCI);
-    ExFreePoolWithTag(Name.Buffer, TAG_PCI);
-    return Status;
-}
-
-static
-NTSTATUS
-PciPdoOpenEnumInstanceKey(
-    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
-    _In_ ACCESS_MASK DesiredAccess,
-    _Out_ PHANDLE KeyHandle)
-{
-    static const UNICODE_STRING Root = RTL_CONSTANT_STRING(
-        L"\\Registry\\Machine\\System\\CurrentControlSet\\Enum\\");
-
-    return PciPdoOpenDeviceNamedKey(DeviceExtension, &Root, &DEVPKEY_Device_InstanceId,
-                                   DesiredAccess, KeyHandle);
-}
-
-static
-NTSTATUS
-PciPdoOpenServiceKey(
-    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
-    _In_ ACCESS_MASK DesiredAccess,
-    _Out_ PHANDLE KeyHandle)
-{
-    static const UNICODE_STRING Root = RTL_CONSTANT_STRING(
-        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\");
-
-    return PciPdoOpenDeviceNamedKey(DeviceExtension, &Root, &DEVPKEY_Device_Service,
-                                   DesiredAccess, KeyHandle);
-}
-
-static
-NTSTATUS
 PciPdoOpenDriverPropertyKey(
     _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
     _In_ ACCESS_MASK DesiredAccess,
     _Out_ PHANDLE KeyHandle)
 {
-    static const DEVICE_REGISTRY_PROPERTY LegacyProperty = DevicePropertyDriverKeyName;
     UNICODE_STRING DriverKeyName;
     OBJECT_ATTRIBUTES ObjectAttributes;
     NTSTATUS Status;
 
     Status = PciPdoQueryStringProperty(DeviceExtension,
                                        &DEVPKEY_Device_Driver,
-                                       &LegacyProperty,
+                                       DevicePropertyDriverKeyName,
                                        &DriverKeyName);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -1207,38 +1253,6 @@ PciPdoSelectDestinationId(
 #endif
 
 static
-NTSTATUS
-PciPdoQueryResourceProperty(
-    _In_ PDEVICE_OBJECT Pdo,
-    _In_ DEVICE_REGISTRY_PROPERTY Property,
-    _Outptr_result_maybenull_ PVOID *Value)
-{
-    ULONG Size = 0;
-    ULONG ActualSize;
-    PVOID Buffer;
-    NTSTATUS Status;
-
-    *Value = NULL;
-    Status = IoGetDeviceProperty(Pdo, Property, 0, NULL, &Size);
-    if (Status != STATUS_BUFFER_TOO_SMALL || Size == 0)
-        return Status;
-
-    Buffer = ExAllocatePoolWithTag(PagedPool, Size, TAG_PCI);
-    if (!Buffer)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    Status = IoGetDeviceProperty(Pdo, Property, Size, Buffer, &ActualSize);
-    if (!NT_SUCCESS(Status) || ActualSize == 0)
-    {
-        ExFreePoolWithTag(Buffer, TAG_PCI);
-        return Status;
-    }
-
-    *Value = Buffer;
-    return STATUS_SUCCESS;
-}
-
-static
 BOOLEAN
 PciPdoNeedsMessageInterruptRequirementsRefresh(
     _In_ PPDO_DEVICE_EXTENSION DeviceExtension)
@@ -1249,14 +1263,12 @@ PciPdoNeedsMessageInterruptRequirementsRefresh(
     BOOLEAN SupportsMsix;
     BOOLEAN HasMessageResource;
     BOOLEAN HasLegacyResource;
-    PDEVICE_OBJECT Pdo;
-    PVOID Property;
+    PDEVICE_NODE DeviceNode;
+    PCM_RESOURCE_LIST EffectiveResources;
     NTSTATUS Status;
 
-    if (!DeviceExtension || !DeviceExtension->PciDevice || !DeviceExtension->PciDevice->Pdo)
+    if (!DeviceExtension || !DeviceExtension->PciDevice)
         return FALSE;
-
-    Pdo = DeviceExtension->PciDevice->Pdo;
 
     if (!PciPdoShouldExposeInterruptResources(&DeviceExtension->PciDevice->PciConfig))
         return FALSE;
@@ -1271,32 +1283,26 @@ PciPdoNeedsMessageInterruptRequirementsRefresh(
     if (!SupportsMsi && !SupportsMsix)
         return FALSE;
 
-    Status = PciPdoQueryResourceProperty(Pdo, DevicePropertyAllocatedResources, &Property);
+    Status = PciPdoGetDeviceNode(DeviceExtension, &DeviceNode);
     if (!NT_SUCCESS(Status))
         return FALSE;
 
-    if (!Property)
-    {
-        Status = PciPdoQueryResourceProperty(Pdo, DevicePropertyBootConfiguration, &Property);
-        if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
-            return FALSE;
-    }
+    EffectiveResources = DeviceNode->ResourceList ?
+                         DeviceNode->ResourceList :
+                         DeviceNode->BootResources;
+    HasMessageResource = PciPdoResourceListHasMessageInterrupt(EffectiveResources);
+    HasLegacyResource = PciPdoResourceListHasLegacyInterrupt(EffectiveResources);
 
-    HasMessageResource = PciPdoResourceListHasMessageInterrupt(Property);
-    HasLegacyResource = PciPdoResourceListHasLegacyInterrupt(Property);
-    if (Property)
-        ExFreePoolWithTag(Property, TAG_PCI);
+    /* DDInstall.HW policy arrives after the first requirements query in
+     * this tree. If the device is still running on legacy INTx and the
+     * cached requirements list never advertised message interrupts, ask
+     * PnP for a fresh requirements pass instead of rewriting the assigned
+     * descriptor pair inside START_DEVICE. For first-start devices there is
+     * no live ResourceList yet; fall back to BootResources so MSI-only
+     * stacks like xHCI can refresh before their first START_DEVICE fails. */
     if (HasMessageResource)
         return FALSE;
-
-    Status = PciPdoQueryResourceProperty(Pdo, DevicePropertyResourceRequirements, &Property);
-    if (!NT_SUCCESS(Status))
-        return FALSE;
-
-    HasMessageResource = PciPdoRequirementsListHasMessageInterrupt(Property);
-    if (Property)
-        ExFreePoolWithTag(Property, TAG_PCI);
-    if (HasMessageResource)
+    if (PciPdoRequirementsListHasMessageInterrupt(DeviceNode->ResourceRequirements))
         return FALSE;
 
     /*
