@@ -553,6 +553,10 @@ START_TEST(shift)
         ok(!*Result.Err, "shift /? wrote %s to stderr\n", Result.Err);
         ok(Result.Exit == 1, "shift /? exited with %lu\n", Result.Exit);
     }
+
+    WriteText("shift.cmd", "@echo off\r\nsetlocal disableextensions\r\nshift /2\r\n"
+              "echo %0:%1:%2:%3\r\nshift /9\r\necho %0:%1:%2:%3\r\nendlocal\r\nexit /b 0\r\n");
+    CheckCmd("shift.cmd a b c d e", NULL, "a:b:c:d\r\nb:c:d:e\r\n", "", 0);
     CleanupDirs();
 }
 
