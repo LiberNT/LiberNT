@@ -151,6 +151,15 @@ USBSTOR_IsCSWValid(
         return FALSE;
     }
 
+    if (Context->Csw->Status != CSW_STATUS_PHASE_ERROR &&
+        Context->Csw->DataResidue > Context->Cbw->DataTransferLength)
+    {
+        DPRINT1("[USBSTOR] CSW residue %lu exceeds CBW length %lu\n",
+                Context->Csw->DataResidue,
+                Context->Cbw->DataTransferLength);
+        return FALSE;
+    }
+
     return TRUE;
 }
 
@@ -254,6 +263,21 @@ USBSTOR_CSWCompletionRoutine(
 
             Request = FDODeviceExtension->ActiveSrb;
             IoStack->Parameters.Scsi.Srb = Request;
+        }
+        else if (Context->Csw->DataResidue != 0)
+        {
+            ULONG Processed;
+
+            ASSERT(Context->Csw->DataResidue <= Context->Cbw->DataTransferLength);
+            Processed = Context->Cbw->DataTransferLength - Context->Csw->DataResidue;
+
+            if (Processed < Request->DataTransferLength)
+                Request->DataTransferLength = Processed;
+
+            if (Request->SrbFlags & SRB_FLAGS_DATA_IN)
+                Request->SrbStatus = SRB_STATUS_DATA_OVERRUN;
+            else
+                Request->SrbStatus = SRB_STATUS_ERROR;
         }
 
         Irp->IoStatus.Status = USBSTOR_SrbStatusToNtStatus(Request);
