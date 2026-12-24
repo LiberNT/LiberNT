@@ -11,6 +11,7 @@
 #include <winuser.h>
 #include <d3d11.h>
 
+#define MESSAGE_TIMEOUT 10000
 #define SINK_WINDOWS 2
 
 typedef struct
@@ -113,12 +114,32 @@ static const char *Name(HWND hWnd)
            hWnd ? "another window" : "nobody";
 }
 
+static BOOL WaitForRecord(UINT Last)
+{
+    ULONGLONG End = GetTickCount64() + MESSAGE_TIMEOUT, Now;
+    MSG Msg;
+
+    for (;;)
+    {
+        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&Msg);
+            DispatchMessageW(&Msg);
+            if (RecordCount && (Records[RecordCount - 1].Message == Last || !Last))
+                return TRUE;
+        }
+        Now = GetTickCount64();
+        if (Now >= End)
+            return FALSE;
+        MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)(End - Now), QS_ALLINPUT);
+    }
+}
+
 /* Injects one event with a number of its own and returns once a message that stands for it has been handled */
 static void Inject(int X, int Y, DWORD Flags, DWORD Data, UINT Last)
 {
     POINT Pt = { X, Y };
     INPUT Input;
-    MSG Msg;
 
     ClientToScreen(Main, &Pt);
     memset(&Input, 0, sizeof(Input));
@@ -129,14 +150,9 @@ static void Inject(int X, int Y, DWORD Flags, DWORD Data, UINT Last)
     Input.mi.dwFlags = Flags ? Flags : MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
     Input.mi.dwExtraInfo = ++Serial;
     RecordCount = 0;
+    memset(Records, 0, sizeof(Records));
     ok(SendInput(1, &Input, sizeof(Input)) == 1, "error %lu\n", GetLastError());
-    while (GetMessageW(&Msg, NULL, 0, 0) > 0)
-    {
-        TranslateMessage(&Msg);
-        DispatchMessageW(&Msg);
-        if (RecordCount && (Records[RecordCount - 1].Message == Last || !Last))
-            break;
-    }
+    ok(WaitForRecord(Last), "no message %04x for the event with flags %lx at %d,%d\n", Last, Flags, X, Y);
 }
 
 static void Commit(void)
@@ -598,20 +614,53 @@ static void Test_PointerQueries(void)
     IUnknown_Release((IUnknown *)A);
 }
 
-START_TEST(visual_input)
+static void RunTests(void)
 {
     HRESULT (WINAPI *pCreateDevice)(IDXGIDevice *, REFIID, void **);
     BOOL (WINAPI *pEnableMouseInPointer)(BOOL);
-    WNDCLASSW Class = { 0 };
     IDXGIDevice *Dxgi;
-    HANDLE Sink;
     HRESULT hr;
+
+    pCreateDevice = (void *)GetProcAddress(LoadLibraryW(L"dcomp.dll"), "DCompositionCreateDevice");
+    pEnableMouseInPointer = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "EnableMouseInPointer");
+    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, D3D11_SDK_VERSION, &D3dDevice,
+                           NULL, NULL);
+    ok(hr == S_OK, "got 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return;
+    ID3D11Device_QueryInterface(D3dDevice, &IID_IDXGIDevice, (void **)&Dxgi);
+    hr = pCreateDevice(Dxgi, &IID_Device, &Device);
+    IDXGIDevice_Release(Dxgi);
+    ok(hr == S_OK, "got 0x%08lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = CALL(CREATE_TARGET, Device, DeviceCreateTarget, Main, TRUE, &Target);
+        ok(hr == S_OK, "got 0x%08lx\n", hr);
+        CALL(CREATE_VISUAL, Device, DeviceCreateVisual, &Root);
+        CALL(OBJECT_CALL, Target, TargetSetRoot, Root);
+
+        Test_HitTest();
+        Test_SinkOwner();
+        Test_MouseMessages();
+        pEnableMouseInPointer(TRUE);
+        Test_PointerMessages();
+        Test_PointerQueries();
+
+        IUnknown_Release((IUnknown *)Root);
+        IUnknown_Release((IUnknown *)Target);
+        IUnknown_Release((IUnknown *)Device);
+    }
+    ID3D11Device_Release(D3dDevice);
+}
+
+START_TEST(visual_input)
+{
+    WNDCLASSW Class = { 0 };
+    HANDLE Sink;
     UINT i;
 
     pCreateSink = (void *)GetProcAddress(LoadLibraryW(L"win32u.dll"), "NtCreateCompositionInputSink");
-    pCreateDevice = (void *)GetProcAddress(LoadLibraryW(L"dcomp.dll"), "DCompositionCreateDevice");
     pDwmFlush = (void *)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
-    pEnableMouseInPointer = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "EnableMouseInPointer");
     pGetPointerInputTransform = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetPointerInputTransform");
     ok(pCreateSink != NULL, "NtCreateCompositionInputSink is missing\n");
     if (!pCreateSink)
@@ -626,38 +675,16 @@ START_TEST(visual_input)
     Main = CreateWindowExW(WS_EX_TOPMOST, L"visual_input", NULL, WS_POPUP | WS_VISIBLE, 40, 40, 400, 400, NULL, NULL, NULL, NULL);
     for (i = 0; i < SINK_WINDOWS; i++)
         Sinks[i] = CreateWindowExW(0, L"visual_input", NULL, 0, 0, 0, 9, 9, HWND_MESSAGE, NULL, NULL, NULL);
+
     Sink = CreateSink(Sinks[0]);
-    if (!Sink)
-        return;
-    CloseHandle(Sink);
-
-    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, D3D11_SDK_VERSION, &D3dDevice,
-                           NULL, NULL);
-    ok(hr == S_OK, "got 0x%08lx\n", hr);
-    if (FAILED(hr))
-        return;
-    ID3D11Device_QueryInterface(D3dDevice, &IID_IDXGIDevice, (void **)&Dxgi);
-    hr = pCreateDevice(Dxgi, &IID_Device, &Device);
-    ok(hr == S_OK, "got 0x%08lx\n", hr);
-    if (FAILED(hr))
-        return;
-    hr = CALL(CREATE_TARGET, Device, DeviceCreateTarget, Main, TRUE, &Target);
-    ok(hr == S_OK, "got 0x%08lx\n", hr);
-    CALL(CREATE_VISUAL, Device, DeviceCreateVisual, &Root);
-    CALL(OBJECT_CALL, Target, TargetSetRoot, Root);
-
-    Test_HitTest();
-    Test_SinkOwner();
-    Test_MouseMessages();
-    pEnableMouseInPointer(TRUE);
-    Test_PointerMessages();
-    Test_PointerQueries();
+    if (Sink)
+    {
+        CloseHandle(Sink);
+        RunTests();
+    }
 
     for (i = 0; i < SINK_WINDOWS; i++)
         DestroyWindow(Sinks[i]);
-    IUnknown_Release((IUnknown *)Root);
-    IUnknown_Release((IUnknown *)Target);
-    IUnknown_Release((IUnknown *)Device);
     DestroyWindow(Main);
     DestroyWindow(Other);
 }
