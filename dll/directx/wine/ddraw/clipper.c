@@ -107,7 +107,12 @@ static ULONG WINAPI ddraw_clipper_Release(IDirectDrawClipper *iface)
 
     if (!refcount)
     {
+#ifdef __LIBERNT__
         free(clipper->clip_list);
+#else
+        if (clipper->region)
+            DeleteObject(clipper->region);
+#endif
         /* make sure the object is no longer considered valid */
         SecureZeroMemory( &clipper->IDirectDrawClipper_iface.lpVtbl,
                           sizeof(clipper->IDirectDrawClipper_iface.lpVtbl) );
@@ -132,12 +137,14 @@ static HRESULT WINAPI ddraw_clipper_SetHWnd(IDirectDrawClipper *iface, DWORD fla
         return DDERR_INVALIDPARAMS;
     }
 
+#ifdef __LIBERNT__
     if (window && !IsWindow(window))
     {
         WARN("Invalid window %p.\n", window);
         return DDERR_INVALIDPARAMS;
     }
 
+#endif
     wined3d_mutex_lock();
     clipper->window = window;
     wined3d_mutex_unlock();
@@ -182,6 +189,7 @@ static HRGN get_window_region(HWND window)
     return rgn;
 }
 
+#ifdef __LIBERNT__
 static DWORD clip_list_size_from_count(DWORD count)
 {
     return offsetof(RGNDATA, Buffer) + count * sizeof(RECT);
@@ -206,6 +214,7 @@ static RGNDATA *get_window_clip_list(HWND window)
 
     return clip_list;
 }
+#endif
 
 /*****************************************************************************
  * IDirectDrawClipper::GetClipList
@@ -229,6 +238,7 @@ static HRESULT WINAPI ddraw_clipper_GetClipList(IDirectDrawClipper *iface, RECT 
         RGNDATA *clip_list, DWORD *clip_list_size)
 {
     struct ddraw_clipper *clipper = impl_from_IDirectDrawClipper(iface);
+#ifdef __LIBERNT__
     RGNDATA *list, *window_list = NULL;
     HRESULT hr = DD_OK;
     RECT *src, *dst;
@@ -289,12 +299,80 @@ static HRESULT WINAPI ddraw_clipper_GetClipList(IDirectDrawClipper *iface, RECT 
     free(window_list);
     wined3d_mutex_unlock();
     return hr;
+#else
+    HRGN region;
+
+    TRACE("iface %p, rect %s, clip_list %p, clip_list_size %p.\n",
+            iface, wine_dbgstr_rect(rect), clip_list, clip_list_size);
+
+    if (!ddraw_clipper_is_valid(clipper))
+        return DDERR_INVALIDPARAMS;
+
+    wined3d_mutex_lock();
+
+    if (clipper->window)
+    {
+        if (!(region = get_window_region(clipper->window)))
+        {
+            wined3d_mutex_unlock();
+            WARN("Failed to get window region.\n");
+            return E_FAIL;
+        }
+    }
+    else
+    {
+        if (!(region = clipper->region))
+        {
+            wined3d_mutex_unlock();
+            WARN("No clip list set.\n");
+            return DDERR_NOCLIPLIST;
+        }
+    }
+
+    if (rect)
+    {
+        HRGN clip_region;
+
+        if (!(clip_region = CreateRectRgnIndirect(rect)))
+        {
+            wined3d_mutex_unlock();
+            ERR("Failed to create region.\n");
+            if (clipper->window)
+                DeleteObject(region);
+            return E_FAIL;
+        }
+
+        if (CombineRgn(clip_region, region, clip_region, RGN_AND) == ERROR)
+        {
+            wined3d_mutex_unlock();
+            ERR("Failed to combine regions.\n");
+            DeleteObject(clip_region);
+            if (clipper->window)
+                DeleteObject(region);
+            return E_FAIL;
+        }
+
+        if (clipper->window)
+            DeleteObject(region);
+        region = clip_region;
+    }
+
+    *clip_list_size = GetRegionData(region, *clip_list_size, clip_list);
+    if (rect || clipper->window)
+        DeleteObject(region);
+
+    wined3d_mutex_unlock();
+    return DD_OK;
+#endif
 }
 
 /*****************************************************************************
  * IDirectDrawClipper::SetClipList
  *
  * Sets or deletes (if region is NULL) the clip list
+ *
+ * This implementation is a stub and returns DD_OK always to make the app
+ * happy.
  *
  * PARAMS
  *  region  Pointer to a LRGNDATA structure or NULL
@@ -305,6 +383,7 @@ static HRESULT WINAPI ddraw_clipper_GetClipList(IDirectDrawClipper *iface, RECT 
 static HRESULT WINAPI ddraw_clipper_SetClipList(IDirectDrawClipper *iface, RGNDATA *region, DWORD flags)
 {
     struct ddraw_clipper *clipper = impl_from_IDirectDrawClipper(iface);
+#ifdef __LIBERNT__
     RGNDATA *clip_list = NULL;
     DWORD size;
 
@@ -336,6 +415,32 @@ static HRESULT WINAPI ddraw_clipper_SetClipList(IDirectDrawClipper *iface, RGNDA
 
     free(clipper->clip_list);
     clipper->clip_list = clip_list;
+#else
+
+    TRACE("iface %p, region %p, flags %#lx.\n", iface, region, flags);
+
+    if (!ddraw_clipper_is_valid(clipper))
+        return DDERR_INVALIDPARAMS;
+
+    wined3d_mutex_lock();
+
+    if (clipper->window)
+    {
+        wined3d_mutex_unlock();
+        return DDERR_CLIPPERISUSINGHWND;
+    }
+
+    if (clipper->region)
+        DeleteObject(clipper->region);
+    if (!region)
+        clipper->region = NULL;
+    else if (!(clipper->region = ExtCreateRegion(NULL, 0, region)))
+    {
+        wined3d_mutex_unlock();
+        ERR("Failed to create region.\n");
+        return E_FAIL;
+    }
+#endif
 
     wined3d_mutex_unlock();
 

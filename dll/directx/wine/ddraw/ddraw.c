@@ -600,10 +600,15 @@ static HRESULT ddraw_attach_d3d_device(struct ddraw *ddraw, HWND window,
     swapchain_desc.windowed = !(cooplevel & DDSCL_FULLSCREEN);
     swapchain_desc.flags = DDRAW_WINED3D_SWAPCHAIN_FLAGS;
 
+#ifdef __LIBERNT__
     if (cooplevel & DDSCL_NOWINDOWCHANGES)
         swapchain_desc.flags |= WINED3D_SWAPCHAIN_NO_WINDOW_CHANGES;
     else if (window != GetForegroundWindow())
         swapchain_desc.flags |= WINED3D_SWAPCHAIN_NO_ZORDER_CHANGE;
+#else
+    if ((cooplevel & DDSCL_NOWINDOWCHANGES) || window != GetForegroundWindow())
+        swapchain_desc.flags |= WINED3D_SWAPCHAIN_NO_WINDOW_CHANGES;
+#endif
 
     if (ddraw->flags & DDRAW_NO3D)
         return wined3d_swapchain_create(ddraw->wined3d_device, &swapchain_desc,
@@ -3395,17 +3400,28 @@ static HRESULT WINAPI ddraw7_EnumSurfaces(IDirectDraw7 *iface, DWORD flags,
     if (!callback)
         return DDERR_INVALIDPARAMS;
 
+#ifdef __LIBERNT__
     if (surface_desc && (surface_desc->dwSize != sizeof(*surface_desc) || (surface_desc->dwFlags & DDSD_LPSURFACE)
             || !(surface_desc->dwFlags & DDSD_WIDTH) != !(surface_desc->dwFlags & DDSD_HEIGHT)))
         return DDERR_INVALIDPARAMS;
 
+#endif
     if (flags & ~(DDENUMSURFACES_ALL | DDENUMSURFACES_MATCH | DDENUMSURFACES_NOMATCH | DDENUMSURFACES_CANBECREATED
             | DDENUMSURFACES_DOESEXIST))
         return DDERR_INVALIDPARAMS;
 
     search = flags & (DDENUMSURFACES_ALL | DDENUMSURFACES_MATCH | DDENUMSURFACES_NOMATCH);
+#ifdef __LIBERNT__
     if (search && search != DDENUMSURFACES_ALL && search != DDENUMSURFACES_MATCH && search != DDENUMSURFACES_NOMATCH)
         return DDERR_INVALIDPARAMS;
+#else
+    if (search != DDENUMSURFACES_ALL && search != DDENUMSURFACES_MATCH && search != DDENUMSURFACES_NOMATCH)
+        return DDERR_INVALIDPARAMS;
+
+    if ((flags & (DDENUMSURFACES_CANBECREATED | DDENUMSURFACES_DOESEXIST))
+            == (DDENUMSURFACES_CANBECREATED | DDENUMSURFACES_DOESEXIST))
+        return DDERR_INVALIDPARAMS;
+#endif
 
     if (search != DDENUMSURFACES_ALL && !surface_desc)
         return DDERR_INVALIDPARAMS;
@@ -3418,7 +3434,7 @@ static HRESULT WINAPI ddraw7_EnumSurfaces(IDirectDraw7 *iface, DWORD flags,
             return DDERR_INVALIDPARAMS;
 
         if (!surface_desc || (surface_desc->dwFlags & (DDSD_CKDESTOVERLAY | DDSD_CKDESTBLT | DDSD_CKSRCOVERLAY
-                | DDSD_CKSRCBLT)))
+                | DDSD_CKSRCBLT | DDSD_LPSURFACE)))
             return DDERR_INVALIDPARAMS;
 
         wined3d_mutex_lock();
@@ -3529,12 +3545,16 @@ static HRESULT WINAPI ddraw2_EnumSurfaces(IDirectDraw2 *iface, DWORD flags,
     cbcontext.func = callback;
     cbcontext.context = context;
 
+#ifdef __LIBERNT__
     if (surface_desc)
     {
         if (surface_desc->dwSize != sizeof(*surface_desc))
             return DDERR_INVALIDPARAMS;
         DDSD_to_DDSD2(surface_desc, &surface_desc2);
     }
+#else
+    if (surface_desc) DDSD_to_DDSD2(surface_desc, &surface_desc2);
+#endif
     return ddraw7_EnumSurfaces(&ddraw->IDirectDraw7_iface, flags,
             surface_desc ? &surface_desc2 : NULL, &cbcontext, EnumSurfacesCallbackThunk);
 }
@@ -3552,12 +3572,16 @@ static HRESULT WINAPI ddraw1_EnumSurfaces(IDirectDraw *iface, DWORD flags,
     cbcontext.func = callback;
     cbcontext.context = context;
 
+#ifdef __LIBERNT__
     if (surface_desc)
     {
         if (surface_desc->dwSize != sizeof(*surface_desc))
             return DDERR_INVALIDPARAMS;
         DDSD_to_DDSD2(surface_desc, &surface_desc2);
     }
+#else
+    if (surface_desc) DDSD_to_DDSD2(surface_desc, &surface_desc2);
+#endif
     return ddraw7_EnumSurfaces(&ddraw->IDirectDraw7_iface, flags,
             surface_desc ? &surface_desc2 : NULL, &cbcontext, EnumSurfacesCallbackThunk);
 }
