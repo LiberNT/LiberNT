@@ -246,7 +246,7 @@ START_TEST(CaseMapping)
 
     sprintf(Input, "open 127.0.0.1 %u\ncase\nget %s\nquit\n",
             Server.ControlPort, FTP_REMOTE_NAME);
-    snprintf(LocalPath, sizeof(LocalPath), "%s\\%s", WorkDirectory, FTP_LOCAL_NAME);
+    sprintf(LocalPath, "%s\\%s", WorkDirectory, FTP_LOCAL_NAME);
     DeleteFileA(LocalPath);
 
     Started = StartFtpChild(Input, strlen(Input), WorkDirectory, &Child);
