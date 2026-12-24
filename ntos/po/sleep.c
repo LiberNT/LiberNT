@@ -871,11 +871,10 @@ PopSleepSystem(
     if (Flags & POWER_ACTION_QUERY_ALLOWED)
     {
         Status = PopSleepSendDevices(PowerDevice, IRP_MN_QUERY_POWER, SystemState, SystemAction);
-        if (!NT_SUCCESS(Status) && !(Flags & POWER_ACTION_CRITICAL))
+        if (!NT_SUCCESS(Status))
         {
-            DPRINT1("Sleep vetoed: 0x%08lx\n", Status);
+            DPRINT1("A device refused the sleep: 0x%08lx\n", Status);
             PopSleepSendDevices(PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionNone);
-            goto Done;
         }
     }
 
@@ -917,7 +916,6 @@ PopSleepSystem(
         ExReleaseTimeRefreshLock();
     }
 
-Done:
     ExNotifyCallback(PowerStateCallback, (PVOID)PO_CB_SYSTEM_STATE_LOCK, (PVOID)1);
 
     if (SystemState == PowerSystemHibernate)
