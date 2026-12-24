@@ -9,6 +9,7 @@
 #include "basicnic.h"
 
 #define RTL_REVISION_8139_CPLUS 0x20
+#define RTL_TX_REPEAT 100
 
 static
 UCHAR
@@ -855,6 +856,20 @@ RtlInitializeController(
     return STATUS_SUCCESS;
 }
 
+/* The controller loses requests that follow each other too closely: whoever waits for a descriptor repeats them */
+static
+VOID
+RtlRequestTransmit(
+    _In_ PRTL_ADAPTER Adapter)
+{
+    if (Adapter->ChipFlags & RTL_CHIP_8125)
+        RtlWrite16(Adapter, RTL_REG_TPPOLL_8125, RTL_TPPOLL_8125_NPQ);
+    else
+        RtlWrite8(Adapter,
+                  Adapter->Family == RtlFamily8139 ? RTL_REG_TPPOLL_8139 : RTL_REG_TPPOLL_8169,
+                  RTL_TPPOLL_NPQ);
+}
+
 VOID
 NTAPI
 RtlShutdownController(
@@ -875,6 +890,8 @@ RtlShutdownController(
             break;
 
         RtlStall(10);
+        if (i % RTL_TX_REPEAT == RTL_TX_REPEAT - 1)
+            RtlRequestTransmit(Adapter);
     }
 
     RtlWrite8(Adapter, RTL_REG_CR, 0);
@@ -949,7 +966,10 @@ RtlGetTxPacket(
     if (Adapter->TxSubmitted[Index])
     {
         if (Adapter->TxRing[Index].Flags & RTL_DESC_OWN)
+        {
+            RtlRequestTransmit(Adapter);
             return STATUS_IO_TIMEOUT;
+        }
 
         Adapter->TxSubmitted[Index] = FALSE;
     }
@@ -986,12 +1006,7 @@ RtlSendTxPacket(
     KeMemoryBarrier();
     Adapter->TxRing[Index].Flags = Flags;
     KeMemoryBarrier();
-    if (Adapter->ChipFlags & RTL_CHIP_8125)
-        RtlWrite16(Adapter, RTL_REG_TPPOLL_8125, RTL_TPPOLL_8125_NPQ);
-    else
-        RtlWrite8(Adapter,
-                  Adapter->Family == RtlFamily8139 ? RTL_REG_TPPOLL_8139 : RTL_REG_TPPOLL_8169,
-                  RTL_TPPOLL_NPQ);
+    RtlRequestTransmit(Adapter);
 
     if (Handle & TRANSMIT_ASYNC)
         return STATUS_SUCCESS;
@@ -1002,6 +1017,8 @@ RtlSendTxPacket(
             return STATUS_SUCCESS;
 
         RtlStall(10);
+        if (i % RTL_TX_REPEAT == RTL_TX_REPEAT - 1)
+            RtlRequestTransmit(Adapter);
     }
 
     return STATUS_IO_TIMEOUT;
