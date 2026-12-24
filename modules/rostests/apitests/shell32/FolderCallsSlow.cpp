@@ -11,6 +11,7 @@
 #include <shellutils.h>
 #include <heldserver.h>
 #include <uncshare.h>
+#include "../include/waitlimit.h"
 
 typedef struct _CALL
 {
@@ -117,7 +118,10 @@ static void AskBackground(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_
     SFVM_CUSTOMVIEWINFO_DATA Data = { sizeof(Data) };
 
     ok_hr(Parent->BindToObject(Child, NULL, IID_PPV_ARG(IShellFolder, &Folder)), S_OK);
-    ok_hr(CreateView(Folder, &View), S_OK);
+    if (Folder)
+        ok_hr(CreateView(Folder, &View), S_OK);
+    if (!View)
+        return;
     ok_hr(View->SetCallback(NULL, &Callback), S_OK);
     ok(Callback != NULL, "The view has no callback\n");
     if (Callback)
@@ -212,8 +216,11 @@ static void AskPin(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUT
         CMINVOKECOMMANDINFO Info = { sizeof(Info), CMIC_MASK_FLAG_NO_UI, NULL, "pintohome" };
 
         ok_hr(Parent->GetUIObjectOf(NULL, 1, &Child, IID_NULL_PPV_ARG(IContextMenu, &Menu)), S_OK);
-        ok(SUCCEEDED(Menu->QueryContextMenu(Popup, 0, 1, 0x7fff, CMF_NORMAL)), "The menu failed\n");
-        ok_hr(Menu->InvokeCommand(&Info), S_OK);
+        if (Menu)
+        {
+            ok(SUCCEEDED(Menu->QueryContextMenu(Popup, 0, 1, 0x7fff, CMF_NORMAL)), "The menu failed\n");
+            ok_hr(Menu->InvokeCommand(&Info), S_OK);
+        }
         DestroyMenu(Popup);
     }
 }
@@ -227,6 +234,8 @@ static void AskLink(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLU
     WIN32_FIND_DATAW Found;
 
     ok_hr(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &Link)), S_OK);
+    if (!Link)
+        return;
     ok_hr(Link->SetIDList(Item), S_OK);
     ok(SHGetPathFromIDListW(Item, Expected), "The item has no path\n");
     ok_hr(Link->GetPath(Path, _countof(Path), &Found, 0), S_OK);
@@ -234,7 +243,8 @@ static void AskLink(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLU
     ok(Found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY, "Attributes 0x%lx\n", Found.dwFileAttributes);
     ok_hr(CreateStreamOnHGlobal(NULL, TRUE, &Stream), S_OK);
     ok_hr(Link->QueryInterface(IID_PPV_ARG(IPersistStream, &Persist)), S_OK);
-    ok_hr(Persist->Save(Stream, TRUE), S_OK);
+    if (Persist && Stream)
+        ok_hr(Persist->Save(Stream, TRUE), S_OK);
 }
 
 /* the copy waits for the server on a thread of its own */
@@ -254,11 +264,16 @@ static void AskCopy(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLU
     ok_hr(SHCreateDataObject(NULL, 1, (PCUITEMID_CHILD_ARRAY)&File, NULL, IID_PPV_ARG(IDataObject, &Data)), S_OK);
     ILFree(File);
     Medium.hGlobal = GlobalAlloc(GMEM_MOVEABLE, sizeof(*Flags));
-    Flags = (DWORD *)GlobalLock(Medium.hGlobal);
+    Flags = Medium.hGlobal ? (DWORD *)GlobalLock(Medium.hGlobal) : NULL;
+    ok(Flags != NULL, "No memory\n");
+    if (!Flags || !Data)
+        return;
     *Flags = FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI | FOF_SILENT;
     GlobalUnlock(Medium.hGlobal);
     ok_hr(Data->SetData(&Format, &Medium, TRUE), S_OK);
     ok_hr(Parent->GetUIObjectOf(NULL, 1, &Child, IID_NULL_PPV_ARG(IDropTarget, &Target)), S_OK);
+    if (!Target)
+        return;
     ok_hr(Target->DragEnter(Data, MK_LBUTTON, Point, &Effect), S_OK);
     ok_hr(Target->Drop(Data, MK_LBUTTON, Point, &Effect), S_OK);
     ok(Effect == DROPEFFECT_COPY, "Effect %lu\n", Effect);
@@ -312,6 +327,13 @@ static void TestCall(PCSTR What, UCHAR Number, BOOL Drive, void (*Ask)(IShellFol
         winetest_pop_context();
         return;
     }
+    if (Drive && (GetLogicalDrives() & (1 << (L'Q' - L'A'))))
+    {
+        skip("Q: is in use\n");
+        EndHeldServer(&Server);
+        winetest_pop_context();
+        return;
+    }
     if (Drive)
     {
         wsprintfW(Target, L"\\Device\\LanmanRedirector\\;Q:\\127.0.0.%u\\lntheld", Number);
@@ -325,11 +347,14 @@ static void TestCall(PCSTR What, UCHAR Number, BOOL Drive, void (*Ask)(IShellFol
     }
     Events[1] = MayAsk ? Server.Left : Server.Asked;
     Events[0] = CreateThread(NULL, 0, AskThread, &Call, 0, NULL);
-    First = WaitForMultipleObjects(2, Events, FALSE, INFINITE);
+    First = Events[0] ? WaitForMultipleObjects(2, Events, FALSE, HELD_LIMIT) : WAIT_FAILED;
     ok(First == WAIT_OBJECT_0, MayAsk ? "The caller waited until the client gave up\n" : "The server was asked\n");
     EndHeldServer(&Server);
-    WaitForSingleObject(Events[0], INFINITE);
-    CloseHandle(Events[0]);
+    if (Events[0])
+    {
+        AwaitThread(Events[0]);
+        CloseHandle(Events[0]);
+    }
     if (Drive)
         DefineDosDeviceW(DDD_REMOVE_DEFINITION | DDD_RAW_TARGET_PATH | DDD_EXACT_MATCH_ON_REMOVE, L"Q:", Target);
     winetest_pop_context();
@@ -344,7 +369,7 @@ static void TestDesktopIni(void)
     CComPtr<IEnumIDList> Items;
     CComHeapPtr<ITEMIDLIST_ABSOLUTE> Item;
     CComPtr<IExtractIconW> Icon;
-    PITEMID_CHILD Child;
+    PITEMID_CHILD Child = NULL;
     CCoInit Init;
     STRRET String;
     UINT Flags;
@@ -365,13 +390,19 @@ static void TestDesktopIni(void)
     ok_hr(SHLoadIndirectString(Entry, Expected, _countof(Expected), NULL), S_OK);
 
     ok_hr(SHParseDisplayName(Path, NULL, &Item, 0, NULL), S_OK);
-    ok_hr(SHBindToParent(Item, IID_PPV_ARG(IShellFolder, &Parent), NULL), S_OK);
+    if (Item)
+        ok_hr(SHBindToParent(Item, IID_PPV_ARG(IShellFolder, &Parent), NULL), S_OK);
+    if (!Parent)
+        goto Cleanup;
     ok_hr(Parent->GetDisplayNameOf(ILFindLastID(Item), SHGDN_INFOLDER, &String), S_OK);
     ok_hr(StrRetToBufW(&String, NULL, Name, _countof(Name)), S_OK);
     ok(!wcscmp(Name, Expected), "The parsed folder is %S instead of %S\n", Name, Expected);
 
     ok_hr(Parent->EnumObjects(NULL, SHCONTF_FOLDERS, &Items), S_OK);
-    ok_hr(Items->Next(1, &Child, NULL), S_OK);
+    if (Items)
+        ok_hr(Items->Next(1, &Child, NULL), S_OK);
+    if (!Child)
+        goto Cleanup;
     ok_hr(Parent->GetDisplayNameOf(Child, SHGDN_INFOLDER, &String), S_OK);
     ok_hr(StrRetToBufW(&String, Child, Name, _countof(Name)), S_OK);
     ok(!wcscmp(Name, Expected), "The listed folder is %S instead of %S\n", Name, Expected);
@@ -379,10 +410,13 @@ static void TestDesktopIni(void)
     ok_hr(StrRetToBufW(&String, Child, Name, _countof(Name)), S_OK);
     ok(!wcscmp(Name, L"named"), "The listed folder is %S\n", Name);
     ok_hr(Parent->GetUIObjectOf(NULL, 1, &Child, IID_NULL_PPV_ARG(IExtractIconW, &Icon)), S_OK);
+    if (!Icon)
+        goto Cleanup;
     ok_hr(Icon->GetIconLocation(GIL_FORSHELL, Name, _countof(Name), &Index, &Flags), S_OK);
     ok(!_wcsicmp(PathFindFileNameW(Name), L"shell32.dll") && Index == -235, "The icon is %S,%d\n", Name, Index);
-    ILFree(Child);
 
+Cleanup:
+    ILFree(Child);
     SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL);
     ok(DeleteFileW(IniFile), "error %lu\n", GetLastError());
     ok(RemoveDirectoryW(Path) && RemoveDirectoryW(Root), "error %lu\n", GetLastError());
@@ -421,7 +455,7 @@ START_TEST(FolderCallsSlow)
     TestCall("Copy", 157, FALSE, AskCopy, TRUE);
     SHSetInstanceExplorer(NULL);
     Hold.Release();
-    WaitForSingleObject(WorkDone, INFINITE);
+    ok(WaitForSingleObject(WorkDone, WAIT_LIMIT) == WAIT_OBJECT_0, "The copy does not end\n");
     CloseHandle(WorkDone);
     WSACleanup();
     TestDesktopIni();

@@ -179,8 +179,12 @@ START_TEST(NetUse)
         skip("LNT_SMB_USER and LNT_SMB_PASSWORD name no account\n");
         return;
     }
-    for (Drive = L'Y'; Drive > L'D' && (GetLogicalDrives() & (1UL << (Drive - L'A'))); Drive--)
-        ;
+    Drive = UncFreeLetter();
+    if (Drive == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        return;
+    }
     StringCchPrintfW(Letter, _countof(Letter), L"%c:", Drive);
     StringCchPrintfW(Lower, _countof(Lower), L"%c:", Drive - L'A' + L'a');
     StringCchPrintfW(File, _countof(File), L"%s\\hello.txt", Letter);

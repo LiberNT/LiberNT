@@ -59,10 +59,12 @@ static void CALLBACK OnFocus(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG 
 /* the address had the focus before, and the list of the folder gets it after the title has changed. The window reads
  * a folder of this computer itself, between its messages, and the icons when it draws them, so the drive has to stay
  * until every item is there and drawn. */
-static void WaitForList(HWND Window, int Items)
+static BOOL WaitForList(HWND Window, int Items)
 {
     GUITHREADINFO Focus = { sizeof(Focus) };
     WCHAR Class[64];
+    LRESULT Count;
+    ULONGLONG Start;
 
     for (;;)
     {
@@ -72,11 +74,20 @@ static void WaitForList(HWND Window, int Items)
             GetClassNameW(Focus.hwndFocus, Class, ARRAYSIZE(Class));
         if (!wcscmp(Class, WC_LISTVIEWW))
             break;
-        WaitWithEvents(&FocusEvent, 1);
+        if (WaitWithEvents(&FocusEvent, 1) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "The list does not get the focus\n");
+            return FALSE;
+        }
     }
-    while (SendMessageW(Focus.hwndFocus, LVM_GETITEMCOUNT, 0, 0) < Items)
-        ;
+    /* only a test that fails goes on this long */
+    Start = GetTickCount64();
+    while ((Count = SendMessageW(Focus.hwndFocus, LVM_GETITEMCOUNT, 0, 0)) < Items && IsWindow(Focus.hwndFocus) &&
+           GetTickCount64() - Start < WINDOW_LIMIT)
+        SwitchToThread();
+    ok(Count >= Items, "The list has %d items instead of %d\n", (int)Count, Items);
     ok(RedrawWindow(Focus.hwndFocus, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW), "RedrawWindow failed\n");
+    return Count >= Items;
 }
 
 static WCHAR FreeDrive(void)
@@ -84,9 +95,12 @@ static WCHAR FreeDrive(void)
     DWORD Used = GetLogicalDrives();
     WCHAR Letter;
 
-    for (Letter = L'Z'; Letter > L'D' && (Used & (1 << (Letter - L'A'))); Letter--)
-        ;
-    return Letter;
+    for (Letter = L'Z'; Letter > L'D'; Letter--)
+    {
+        if (!(Used & (1 << (Letter - L'A'))))
+            return Letter;
+    }
+    return UNICODE_NULL;
 }
 
 static void PressAll(const WORD *Keys, UINT Count)
@@ -119,7 +133,8 @@ static void MakeFile(PCWSTR Folder, PCWSTR Name)
     StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Folder, Name);
     File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     ok(File != INVALID_HANDLE_VALUE, "%S: error %lu\n", Name, GetLastError());
-    CloseHandle(File);
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
 }
 
 START_TEST(DriveGoneKeys)
@@ -143,6 +158,11 @@ START_TEST(DriveGoneKeys)
     for (i = 0; i < ARRAYSIZE(Files); i++)
         MakeFile(Local, Files[i]);
     Drive[0] = FreeDrive();
+    if (Drive[0] == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        goto Cleanup;
+    }
     StringCchPrintfW(LocalTarget, ARRAYSIZE(LocalTarget), L"\\??\\%s", Temp);
     LocalTarget[wcslen(LocalTarget) - 1] = UNICODE_NULL;
     ok(DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_NO_BROADCAST_SYSTEM, Drive, LocalTarget), "no drive, error %lu\n", GetLastError());
@@ -156,23 +176,23 @@ START_TEST(DriveGoneKeys)
     FocusEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     FocusHook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, NULL, OnFocus, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     ok(FocusHook != NULL, "SetWinEventHook failed with error %lu\n", GetLastError());
-    AwaitWindow(FOLDER_NAME);
-    ok((INT_PTR)ShellExecuteW(NULL, L"open", Folder, NULL, NULL, SW_SHOWNORMAL) > 32, "ShellExecuteW failed\n");
-    WaitWithEvents(&TitleEvent, 1);
-    Window = Awaited.Window;
-    SetForegroundWindow(Window);
-    if (GetForegroundWindow() != Window)
-        WaitWithEvents(&FrontEvent, 1);
+    Window = Hook && FocusHook ? OpenFolderWindow(Folder, FOLDER_NAME) : NULL;
 
-    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    for (i = 0; Window && i < ARRAYSIZE(Cases); i++)
     {
         HELD_SERVER Server;
+        DWORD Result;
+
         if (!StartHeldServer(&Server))
         {
             skip("Port 445 of this computer is taken: error %d\n", WSAGetLastError());
             break;
         }
-        WaitForList(Window, ARRAYSIZE(Files) + 1);
+        if (!WaitForList(Window, ARRAYSIZE(Files) + 1))
+        {
+            EndHeldServer(&Server);
+            break;
+        }
         /* the drive that showed a folder of this computer belongs to a server from now on */
         HeldServerPath((UCHAR)(130 + i), L"\\lntheld", Share, ARRAYSIZE(Share));
         StringCchPrintfW(Target, ARRAYSIZE(Target), L"\\Device\\LanmanRedirector\\;%s0%s", Drive, Share + 1);
@@ -180,7 +200,8 @@ START_TEST(DriveGoneKeys)
         PressAll(Cases[i].Keys, ARRAYSIZE(Cases[i].Keys));
         AwaitWindow(OTHER_NAME);
         TypeAddress(Other);
-        WaitWithEvents(&TitleEvent, 1);
+        Result = WaitWithEvents(&TitleEvent, 1);
+        ok(Result == WAIT_OBJECT_0, "%s: another folder does not open, %lu\n", Cases[i].Name, Result);
         trace("%s: the server was %sasked\n", Cases[i].Name, WaitForSingleObject(Server.Asked, 0) == WAIT_OBJECT_0 ? "" : "not ");
         ok(!EndHeldServer(&Server), "%s: another folder did not open before the client gave up on the server\n", Cases[i].Name);
         ok(Awaited.Window == Window, "%s: the other folder opened in window %p instead of %p\n", Cases[i].Name, Awaited.Window, Window);
@@ -190,17 +211,25 @@ START_TEST(DriveGoneKeys)
             break;
         AwaitWindow(FOLDER_NAME);
         TypeAddress(Folder);
-        WaitWithEvents(&TitleEvent, 1);
+        Result = WaitWithEvents(&TitleEvent, 1);
+        ok(Result == WAIT_OBJECT_0, "%s: the folder does not come back, %lu\n", Cases[i].Name, Result);
+        if (Result != WAIT_OBJECT_0)
+            break;
     }
 
-    PostMessageW(Window, WM_CLOSE, 0, 0);
-    UnhookWinEvent(Hook);
-    UnhookWinEvent(FocusHook);
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    if (Hook)
+        UnhookWinEvent(Hook);
+    if (FocusHook)
+        UnhookWinEvent(FocusHook);
     ok(DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE | DDD_NO_BROADCAST_SYSTEM, Drive, LocalTarget),
        "the drive stays, error %lu\n", GetLastError());
     CloseHandle(TitleEvent);
     CloseHandle(FrontEvent);
     CloseHandle(FocusEvent);
+
+Cleanup:
     for (i = 0; i < ARRAYSIZE(Files); i++)
     {
         StringCchPrintfW(Target, ARRAYSIZE(Target), L"%s\\%s", Local, Files[i]);

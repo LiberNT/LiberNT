@@ -12,6 +12,7 @@
 #include <winsvc.h>
 #include <strsafe.h>
 #include <stdlib.h>
+#include "../include/waitlimit.h"
 
 #define NAME    "LntNetTest"
 #define DISPLAY "LiberNT Net Test"
@@ -54,7 +55,7 @@ static void Pass(DWORD Pending)
     Report(Pending);
     SetEvent(Held);
     CloseHandle(Held);
-    WaitForSingleObject(Go, INFINITE);
+    WaitForSingleObject(Go, WAIT_LIMIT);
     CloseHandle(Go);
     CloseHandle(Held);
     FreeLibrary(NetMsg);
@@ -142,7 +143,8 @@ static DWORD Run(const char *Arguments, SC_HANDLE Held, DWORD Pending)
     STARTUPINFOA Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
     char Command[1024];
-    HANDLE Read, Write, InRead, InWrite, Go = NULL, IsHeld = NULL;
+    HANDLE Read, Write, InRead, InWrite, Go = NULL, IsHeld = NULL, Either[2], Watch;
+    char Rest[256];
     BOOL Waiting = Held == NULL;
     DWORD Total = 0, Got, Code = 0xDEAD;
 
@@ -155,8 +157,21 @@ static DWORD Run(const char *Arguments, SC_HANDLE Held, DWORD Pending)
     GetSystemDirectoryA(Command, MAX_PATH);
     StringCchCatA(Command, sizeof(Command), "\\net.exe ");
     StringCchCatA(Command, sizeof(Command), Arguments);
-    CreatePipe(&Read, &Write, &Inherit, 0);
-    CreatePipe(&InRead, &InWrite, &Inherit, 0);
+    ok(Held == NULL || (Go != NULL && IsHeld != NULL), "no events, error %lu\n", GetLastError());
+    if (Held != NULL && (Go == NULL || IsHeld == NULL))
+        Waiting = TRUE;
+    if (!CreatePipe(&Read, &Write, &Inherit, 0))
+    {
+        ok(FALSE, "no pipe, error %lu\n", GetLastError());
+        return Code;
+    }
+    if (!CreatePipe(&InRead, &InWrite, &Inherit, 0))
+    {
+        ok(FALSE, "no pipe, error %lu\n", GetLastError());
+        CloseHandle(Read);
+        CloseHandle(Write);
+        return Code;
+    }
     SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(InWrite, HANDLE_FLAG_INHERIT, 0);
     CloseHandle(InWrite);
@@ -168,13 +183,17 @@ static DWORD Run(const char *Arguments, SC_HANDLE Held, DWORD Pending)
     {
         CloseHandle(Write);
         Write = NULL;
+        Watch = LimitProgram(Process.hProcess);
         while (Total < sizeof(Output) - 1 && ReadFile(Read, Output + Total, sizeof(Output) - 1 - Total, &Got, NULL) && Got)
         {
             Total += Got;
             Output[Total] = 0;
             if (!Waiting && strchr(Output, '.') != NULL)
             {
-                WaitForSingleObject(IsHeld, INFINITE);
+                Either[0] = IsHeld;
+                Either[1] = Process.hProcess;
+                ok(WaitForMultipleObjects(ARRAYSIZE(Either), Either, FALSE, WAIT_LIMIT) == WAIT_OBJECT_0,
+                   "net %s ended before the service was on its way\n", Arguments);
                 ok(State(Held) == Pending, "net %s: state %lu, expected %lu\n", Arguments, State(Held), Pending);
                 SetEvent(Go);
                 Waiting = TRUE;
@@ -182,12 +201,10 @@ static DWORD Run(const char *Arguments, SC_HANDLE Held, DWORD Pending)
         }
         ok(Waiting, "net %s ended while the service was on its way: [%s]\n", Arguments, Output);
         if (!Waiting)
-        {
-            WaitForSingleObject(IsHeld, INFINITE);
             SetEvent(Go);
-        }
-        WaitForSingleObject(Process.hProcess, INFINITE);
-        GetExitCodeProcess(Process.hProcess, &Code);
+        while (Total == sizeof(Output) - 1 && ReadFile(Read, Rest, sizeof(Rest), &Got, NULL) && Got)
+            ok(FALSE, "%lu bytes more than there is room for\n", Got);
+        Code = AwaitProgram(Process.hProcess, Watch);
         CloseHandle(Process.hProcess);
         CloseHandle(Process.hThread);
     }
@@ -209,13 +226,17 @@ static void EndProcess(SC_HANDLE Service)
     HANDLE Process;
     DWORD Size;
 
-    ok(QueryServiceStatusEx(Service, SC_STATUS_PROCESS_INFO, (BYTE *)&Now, sizeof(Now), &Size), "QueryServiceStatusEx failed: %lu\n", GetLastError());
+    if (!QueryServiceStatusEx(Service, SC_STATUS_PROCESS_INFO, (BYTE *)&Now, sizeof(Now), &Size) || Now.dwProcessId == 0)
+    {
+        ok(FALSE, "the service has no process, error %lu\n", GetLastError());
+        return;
+    }
     Process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, Now.dwProcessId);
     ok(Process != NULL, "OpenProcess failed: %lu\n", GetLastError());
     if (Process != NULL)
     {
-        TerminateProcess(Process, 0);
-        WaitForSingleObject(Process, INFINITE);
+        ok(TerminateProcess(Process, 0), "TerminateProcess failed: %lu\n", GetLastError());
+        ok(WaitForSingleObject(Process, WAIT_LIMIT) == WAIT_OBJECT_0, "the service does not end\n");
         CloseHandle(Process);
     }
 }

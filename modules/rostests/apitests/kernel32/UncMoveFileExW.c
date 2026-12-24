@@ -57,7 +57,7 @@ START_TEST(UncMoveFileExW)
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW(source) failed: %lu\n", GetLastError());
     if (File == INVALID_HANDLE_VALUE)
         return;
-    WriteFile(File, Buffer, 200, &Written, NULL);
+    ok(WriteFile(File, Buffer, 200, &Written, NULL) && Written == 200, "WriteFile(source) failed: %lu\n", GetLastError());
     CloseHandle(File);
     File = CreateFileW(Target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW(target) failed: %lu\n", GetLastError());
@@ -66,7 +66,7 @@ START_TEST(UncMoveFileExW)
         DeleteFileW(Source);
         return;
     }
-    WriteFile(File, Buffer, 50, &Written, NULL);
+    ok(WriteFile(File, Buffer, 50, &Written, NULL) && Written == 50, "WriteFile(target) failed: %lu\n", GetLastError());
     CloseHandle(File);
 
     /* a rename onto an existing name is ERROR_ALREADY_EXISTS (183) */

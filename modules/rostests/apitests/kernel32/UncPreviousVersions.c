@@ -264,7 +264,12 @@ Test_Restore(void)
 
     /* a version has the file number of the file it is a version of, but it is another file */
     StringCchCopyW(Current, _countof(Current), Path(L"\\versions\\file.txt", NULL, L""));
-    ok(CopyFileW(Current, Remote, FALSE), "error %lu\n", GetLastError());
+    if (!CopyFileW(Current, Remote, FALSE))
+    {
+        ok(FALSE, "the file is not saved, error %lu\n", GetLastError());
+        DeleteFileW(Remote);
+        return;
+    }
     ok(CopyFileW(Path(L"\\", Oldest, L"\\versions\\file.txt"), Current, FALSE), "error %lu\n", GetLastError());
     check_text(Current, "version 1");
     ok(CopyFileW(Path(L"\\versions\\", Newest, L"\\file.txt"), Current, FALSE), "error %lu\n", GetLastError());

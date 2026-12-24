@@ -36,7 +36,8 @@ RunPage(PCWSTR Arguments, PCWSTR Kind, PCWSTR Title, PWSTR Detail, SIZE_T Chars,
     wsprintfW(Command, L"\"%s\" /selftest %s", Path, Arguments);
     if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, DEBUG_ONLY_THIS_PROCESS, NULL, NULL, &Startup, &Info))
         return GetLastError();
-    while (!Exited && WaitForDebugEventEx(&Event, INFINITE))
+    /* only a test that fails waits this long */
+    while (!Exited && WaitForDebugEventEx(&Event, 300000))
     {
         Status = DBG_CONTINUE;
         switch (Event.dwDebugEventCode)
@@ -75,6 +76,8 @@ RunPage(PCWSTR Arguments, PCWSTR Kind, PCWSTR Title, PWSTR Detail, SIZE_T Chars,
         }
         ContinueDebugEvent(Event.dwProcessId, Event.dwThreadId, Status);
     }
+    if (!Exited)
+        TerminateProcess(Info.hProcess, Code);
     CloseHandle(Info.hThread);
     CloseHandle(Info.hProcess);
     return Code;

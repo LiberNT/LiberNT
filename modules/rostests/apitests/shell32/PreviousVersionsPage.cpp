@@ -9,6 +9,7 @@
 #include <strsafe.h>
 #include <commctrl.h>
 #include <shellutils.h>
+#include "../include/waitlimit.h"
 
 /*
  * APITEST_UNC_SHARE names a share with the folder "versions" that UncPreviousVersions of kernel32_apitest describes:
@@ -23,7 +24,10 @@ static const CLSID CLSID_PreviousVersionsPage =
 #define IDC_RESTORE     209
 
 static HPROPSHEETPAGE s_Page;
-static UINT s_Pages, s_Questions, s_Reports;
+static UINT s_Pages, s_Questions, s_Reports, s_Others;
+static HWND s_Sheet;
+
+#define LIMIT 300000    /* longer than a client waits for a server, so only a test that fails gets there */
 static BOOL s_Ready, s_Nothing, s_Refuse;
 static WNDPROC s_ButtonProc;
 
@@ -106,6 +110,9 @@ ShowPage(PCWSTR Path)
     s_Ready = s_Nothing = FALSE;
     Sheet = reinterpret_cast<HWND>(PropertySheetW(&Header));
     ok(Sheet != NULL && Sheet != reinterpret_cast<HWND>(-1), "no sheet: %lu\n", GetLastError());
+    if (Sheet == NULL || Sheet == reinterpret_cast<HWND>(-1))
+        return NULL;
+    s_Sheet = Sheet;
     Page = PropSheet_GetCurrentPageHwnd(Sheet);
     s_ButtonProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(GetDlgItem(Page, IDC_OPEN), GWLP_WNDPROC,
                                                                reinterpret_cast<LONG_PTR>(ButtonProc)));
@@ -116,16 +123,24 @@ ShowPage(PCWSTR Path)
 static void
 WaitUntilReady(HWND Sheet)
 {
+    ULONGLONG End = GetTickCount64() + LIMIT;
+    DWORD Result = WAIT_OBJECT_0;
     MSG Message;
 
-    while (!s_Ready && !s_Nothing && GetMessageW(&Message, NULL, 0, 0) > 0)
+    while (!s_Ready && !s_Nothing && Result == WAIT_OBJECT_0)
     {
-        if (!PropSheet_IsDialogMessage(Sheet, &Message))
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
         {
-            TranslateMessage(&Message);
-            DispatchMessageW(&Message);
+            if (!PropSheet_IsDialogMessage(Sheet, &Message))
+            {
+                TranslateMessage(&Message);
+                DispatchMessageW(&Message);
+            }
         }
+        if (!s_Ready && !s_Nothing)
+            Result = WaitWithMessages(0, NULL, QS_ALLINPUT, End);
     }
+    ok(s_Ready || s_Nothing, "the page does not say whether there are versions, %lu\n", Result);
 }
 
 struct BUTTONS
@@ -157,7 +172,7 @@ AnswerHook(int Code, WPARAM wParam, LPARAM lParam)
 {
     HWND Window = reinterpret_cast<HWND>(wParam);
     BUTTONS Buttons = { 0 };
-    WCHAR Title[40] = L"";
+    WCHAR Title[40] = L"", Class[20] = L"";
 
     if (Code == HCBT_ACTIVATE && GetWindowTextW(Window, Title, _countof(Title)) && !wcscmp(Title, L"Previous Versions"))
     {
@@ -173,6 +188,12 @@ AnswerHook(int Code, WPARAM wParam, LPARAM lParam)
             s_Reports++;
             PostMessageW(Buttons.Ok, BM_CLICK, 0, 0);
         }
+    }
+    else if (Code == HCBT_ACTIVATE && Window != s_Sheet && GetClassNameW(Window, Class, _countof(Class)) &&
+             !wcscmp(Class, L"#32770"))
+    {
+        s_Others++;
+        PostMessageW(Window, WM_CLOSE, 0, 0);
     }
     return CallNextHookEx(NULL, Code, wParam, lParam);
 }
@@ -210,7 +231,9 @@ Restore(HWND Sheet, BOOL Refuse, UINT Reports)
     HHOOK Hook = SetWindowsHookExW(WH_CBT, AnswerHook, NULL, GetCurrentThreadId());
 
     ok(Hook != NULL, "error %lu\n", GetLastError());
-    s_Questions = s_Reports = 0;
+    if (Hook == NULL)
+        return;
+    s_Questions = s_Reports = s_Others = 0;
     s_Refuse = Refuse;
     s_Ready = s_Nothing = FALSE;
     SendMessageW(Page, WM_COMMAND, MAKEWPARAM(IDC_RESTORE, BN_CLICKED),
@@ -218,6 +241,7 @@ Restore(HWND Sheet, BOOL Refuse, UINT Reports)
     UnhookWindowsHookEx(Hook);
     ok(s_Questions == 1, "%u questions\n", s_Questions);
     ok(s_Reports == Reports, "%u reports\n", s_Reports);
+    ok(s_Others == 0, "%u other windows\n", s_Others);
 }
 
 static void

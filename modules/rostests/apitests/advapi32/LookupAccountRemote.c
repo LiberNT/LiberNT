@@ -12,6 +12,7 @@
 #include <sddl.h>
 #include <strsafe.h>
 #include <heldserver.h>
+#include "../include/waitlimit.h"
 
 typedef struct
 {
@@ -66,10 +67,10 @@ static void TestHeld(PCSTR What, BOOL BySid, UCHAR Number)
     HeldServerPath(Number, L"", Question.Server, ARRAYSIZE(Question.Server));
     Waits[0] = Server.Asked;
     Waits[1] = CreateThread(NULL, 0, AskThread, &Question, 0, NULL);
-    Result = WaitForMultipleObjects(2, Waits, FALSE, INFINITE);
+    Result = WaitForMultipleObjects(2, Waits, FALSE, WAIT_LIMIT);
     ok(Result == WAIT_OBJECT_0, "%s: The server was not asked, error %lu\n", What, Question.Error);
     EndHeldServer(&Server);
-    WaitForSingleObject(Waits[1], INFINITE);
+    AwaitThread(Waits[1]);
     CloseHandle(Waits[1]);
     ok(!Question.Found, "%s: A server that says nothing gave an answer\n", What);
 }
@@ -109,6 +110,7 @@ START_TEST(LookupAccountRemote)
     }
     else
     {
+        skip("Port 445 of this computer is taken, so no server can be held\n");
         TestAnswer();
     }
     WSACleanup();

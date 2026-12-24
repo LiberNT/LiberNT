@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <strsafe.h>
 #include <wincred.h>
+#include "../include/waitlimit.h"
 
 #define ADDED "\nCMDKEY: Credential added successfully.\n"
 #define DELETED "\nCMDKEY: Credential deleted successfully.\n"
@@ -29,8 +30,8 @@ static DWORD Run(const char *Arguments)
     STARTUPINFOA Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
     DWORD Total = 0, Got, Code = 0xDEAD;
-    HANDLE Read, Write, InputRead, InputWrite;
-    char Command[1024];
+    HANDLE Read, Write, InputRead, InputWrite, Watch;
+    char Command[1024], Rest[256];
     char *From, *To;
 
     Output[0] = 0;
@@ -41,7 +42,7 @@ static DWORD Run(const char *Arguments)
         return Code;
     SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(InputWrite, HANDLE_FLAG_INHERIT, 0);
-    WriteFile(InputWrite, Input, lstrlenA(Input), &Got, NULL);
+    ok(WriteFile(InputWrite, Input, lstrlenA(Input), &Got, NULL), "WriteFile failed: %lu\n", GetLastError());
     CloseHandle(InputWrite);
     Startup.dwFlags = STARTF_USESTDHANDLES;
     Startup.hStdInput = InputRead;
@@ -51,10 +52,13 @@ static DWORD Run(const char *Arguments)
     {
         CloseHandle(Write);
         Write = NULL;
+        Watch = LimitProgram(Process.hProcess);
         while (Total < sizeof(Output) - 1 && ReadFile(Read, Output + Total, sizeof(Output) - 1 - Total, &Got, NULL) && Got)
             Total += Got;
-        WaitForSingleObject(Process.hProcess, INFINITE);
-        GetExitCodeProcess(Process.hProcess, &Code);
+        /* the program can only end when somebody reads all it prints */
+        while (Total == sizeof(Output) - 1 && ReadFile(Read, Rest, sizeof(Rest), &Got, NULL) && Got)
+            ok(FALSE, "%lu bytes more than there is room for\n", Got);
+        Code = AwaitProgram(Process.hProcess, Watch);
         CloseHandle(Process.hProcess);
         CloseHandle(Process.hThread);
     }

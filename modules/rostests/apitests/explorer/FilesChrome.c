@@ -18,6 +18,7 @@
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <strsafe.h>
+#include "../include/waitlimit.h"
 
 #define IDC_CABINET_NAVBAR 103
 #define IDC_CABINET_COMMANDS 107
@@ -1419,6 +1420,7 @@ CheckItemCommands(HWND Window, PCWSTR Path)
     DWORD Process = 0;
     HANDLE Handle = NULL;
     SIZE_T Done;
+    ULONGLONG End = GetTickCount64() + WAIT_LIMIT;
     HWINEVENTHOOK Hook;
     MSG Message;
 
@@ -1429,8 +1431,16 @@ CheckItemCommands(HWND Window, PCWSTR Path)
     ok(Remote != NULL && Count != 0, "The items of %ls could not be read\n", Path);
     /* the folder is read in the background */
     Hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, NULL, ItemAdded, Process, 0, WINEVENT_OUTOFCONTEXT);
-    while (Remote && Hook && (UINT)SendMessageW(List, LVM_GETITEMCOUNT, 0, 0) < Count && GetMessageW(&Message, NULL, 0, 0))
-        DispatchMessageW(&Message);
+    while (Remote && Hook && (UINT)SendMessageW(List, LVM_GETITEMCOUNT, 0, 0) < Count)
+    {
+        if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+        else if (WaitWithMessages(0, NULL, QS_ALLINPUT, End) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "The list of %ls does not get its %u items\n", Path, Count);
+            break;
+        }
+    }
     if (Hook)
         UnhookWinEvent(Hook);
     Rows = Remote ? (UINT)SendMessageW(List, LVM_GETITEMCOUNT, 0, 0) : 0;

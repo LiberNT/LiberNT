@@ -13,6 +13,7 @@
 #include <strsafe.h>
 #include "folderwindow.h"
 #include "../include/heldserver.h"
+#include "../include/waitlimit.h"
 
 #define FOLDER_NAME L"lntdrivegone"
 #define OTHER_NAME L"lntdriveother"
@@ -22,9 +23,12 @@ static WCHAR FreeDrive(void)
     DWORD Used = GetLogicalDrives();
     WCHAR Letter;
 
-    for (Letter = L'Z'; Letter > L'D' && (Used & (1 << (Letter - L'A'))); Letter--)
-        ;
-    return Letter;
+    for (Letter = L'Z'; Letter > L'D'; Letter--)
+    {
+        if (!(Used & (1 << (Letter - L'A'))))
+            return Letter;
+    }
+    return UNICODE_NULL;
 }
 
 /* The drive that showed a folder of this computer belongs to a server from now on */
@@ -63,12 +67,13 @@ static void CheckGoneDrive(HWND Window, PCWSTR Drive, UCHAR Number, WORD Modifie
     }
     ok(GiveDriveAway(Drive, Number, Target, ARRAYSIZE(Target)), "%s: the drive stays, error %lu\n", Name, GetLastError());
     PressShortcut(Modifier, Key);
-    WaitWithEvents(&Server.Asked, 1);
+    Result = WaitWithEvents(&Server.Asked, 1);
+    ok(Result == WAIT_OBJECT_0, "%s: the server was not asked, %lu\n", Name, Result);
 
     CallThread = CreateThread(NULL, 0, CallWindowThread, &Call, 0, NULL);
     Waits[0] = Call.Answered;
     Waits[1] = Server.Left;
-    Result = WaitWithEvents(Waits, ARRAYSIZE(Waits));
+    Result = CallThread ? WaitWithEvents(Waits, ARRAYSIZE(Waits)) : WAIT_FAILED;
     ok(Result == WAIT_OBJECT_0, "%s: the window did not answer before the client gave up on the server\n", Name);
     if (Result == WAIT_OBJECT_0)
     {
@@ -80,8 +85,11 @@ static void CheckGoneDrive(HWND Window, PCWSTR Drive, UCHAR Number, WORD Modifie
         ok(Awaited.Window == Window, "%s: the other folder opened in window %p instead of %p\n", Name, Awaited.Window, Window);
     }
     EndHeldServer(&Server);
-    WaitForSingleObject(CallThread, INFINITE);
-    CloseHandle(CallThread);
+    if (CallThread)
+    {
+        AwaitThread(CallThread);
+        CloseHandle(CallThread);
+    }
     CloseHandle(Call.Answered);
     ok(DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE | DDD_NO_BROADCAST_SYSTEM, Drive, Target),
        "%s: the drive stays with the server, error %lu\n", Name, GetLastError());
@@ -102,6 +110,11 @@ START_TEST(DriveGone)
     CreateDirectoryW(Local, NULL);
     CreateDirectoryW(Other, NULL);
     Drive[0] = FreeDrive();
+    if (Drive[0] == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        goto Cleanup;
+    }
     StringCchPrintfW(Target, ARRAYSIZE(Target), L"\\??\\%s", Temp);
     Target[wcslen(Target) - 1] = UNICODE_NULL;
     ok(DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_NO_BROADCAST_SYSTEM, Drive, Target), "no drive, error %lu\n", GetLastError());
@@ -112,23 +125,21 @@ START_TEST(DriveGone)
     Hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_NAMECHANGE, NULL, OnWindowEvent, 0, 0,
                            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     ok(Hook != NULL, "SetWinEventHook failed with error %lu\n", GetLastError());
-    AwaitWindow(FOLDER_NAME);
-    ok((INT_PTR)ShellExecuteW(NULL, L"open", Folder, NULL, NULL, SW_SHOWNORMAL) > 32, "ShellExecuteW failed\n");
-    WaitWithEvents(&TitleEvent, 1);
-    Window = Awaited.Window;
-    SetForegroundWindow(Window);
-    if (GetForegroundWindow() != Window)
-        WaitWithEvents(&FrontEvent, 1);
-
-    CheckGoneDrive(Window, Drive, 91, 0, VK_F5, Other, "refresh");
-    CheckGoneDrive(Window, Drive, 92, VK_MENU, VK_LEFT, Other, "back");
-
-    PostMessageW(Window, WM_CLOSE, 0, 0);
-    UnhookWinEvent(Hook);
+    Window = Hook ? OpenFolderWindow(Folder, FOLDER_NAME) : NULL;
+    if (Window)
+    {
+        CheckGoneDrive(Window, Drive, 91, 0, VK_F5, Other, "refresh");
+        CheckGoneDrive(Window, Drive, 92, VK_MENU, VK_LEFT, Other, "back");
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    }
+    if (Hook)
+        UnhookWinEvent(Hook);
     ok(DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE | DDD_NO_BROADCAST_SYSTEM, Drive, Target),
        "the drive stays, error %lu\n", GetLastError());
     CloseHandle(TitleEvent);
     CloseHandle(FrontEvent);
+
+Cleanup:
     RemoveDirectoryW(Local);
     RemoveDirectoryW(Other);
     WSACleanup();

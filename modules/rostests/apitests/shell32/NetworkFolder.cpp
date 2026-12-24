@@ -17,6 +17,8 @@
 #include <propkey.h>
 #include <libernt/netfolder.h>
 #include <libernt/netrestore.h>
+#include "../include/uncshare.h"
+#include "../include/waitlimit.h"
 
 /*
  * LNT_SMB_SERVER is a server that refuses the caller's own account and knows LNT_SMB_USER with LNT_SMB_PASSWORD. It
@@ -182,6 +184,8 @@ CheckValue(int Line, IShellFolder2 *Folder, PCUITEMID_CHILD Child, const PROPERT
     VARIANT Value;
     HRESULT hr;
     ULONG Id;
+    ULONGLONG End = GetTickCount64() + WAIT_LIMIT;
+    DWORD Result = WAIT_OBJECT_0;
     HWND Window;
     MSG Message;
 
@@ -191,8 +195,13 @@ CheckValue(int Line, IShellFolder2 *Folder, PCUITEMID_CHILD Child, const PROPERT
     ok_(__FILE__, Line)(Id != 0, "no notices\n");
     VariantInit(&Value);
     hr = Folder->GetDetailsEx(Child, &Column, &Value);
-    while (hr != S_OK && Id != 0 && GetMessageW(&Message, NULL, 0, 0) > 0)
+    while (hr != S_OK && Id != 0 && Result == WAIT_OBJECT_0)
     {
+        if (!PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        {
+            Result = WaitWithMessages(0, NULL, QS_ALLINPUT, End);
+            continue;
+        }
         DispatchMessageW(&Message);
         if (Message.message != WM_APP + 1)
             continue;
@@ -275,7 +284,7 @@ TestValidate(BOOL Session)
     if (!ValidateUnc)
         return;
     ok_long(Validate(ValidateUnc, Path(L"")), NO_ERROR);
-    ok_long(Validate(ValidateUnc, Path(L"\\data")), Session ? NO_ERROR : ERROR_INVALID_PASSWORD);
+    ok_long(Validate(ValidateUnc, Path(Session ? L"\\data" : L"\\ro")), Session ? NO_ERROR : ERROR_INVALID_PASSWORD);
     ok_long(Validate(ValidateUnc, L"\\\\nosuchhost\\data"), ERROR_BAD_NET_NAME);
     WCHAR Windows[MAX_PATH];
     GetWindowsDirectoryW(Windows, _countof(Windows));
@@ -336,6 +345,7 @@ TestWNetEnum(void)
 }
 
 static UINT s_Windows;
+static WCHAR s_Letter;
 static HWND s_Owner;
 
 /* gives up every window that opens */
@@ -372,7 +382,8 @@ static void
 TestPrompt(IShellFolder *ShareFolder)
 {
     PLNT_RESTORE_CONNECTIONS Restore;
-    WCHAR Drive[] = L"Z:\\", Key[] = L"Network\\Z";
+    WCHAR Letter[] = { s_Letter, L':', 0 }, Drive[] = { s_Letter, L':', L'\\', 0 };
+    WCHAR Key[] = L"Network\\?";
     CComHeapPtr<ITEMIDLIST> Pidl;
     CComPtr<IShellFolder> DriveFolder;
     DWORD Error, Type = 1, ProviderType = WNNC_NET_LANMAN;
@@ -384,11 +395,17 @@ TestPrompt(IShellFolder *ShareFolder)
         skip("the window of this system belongs to another process\n");
         return;
     }
+    Key[ARRAYSIZE(Key) - 2] = s_Letter;
     Restore = (PLNT_RESTORE_CONNECTIONS)GetProcAddress(LoadLibraryW(L"mpr.dll"), LNT_RESTORE_CONNECTIONS_ENTRY);
     ok(Restore != NULL, "mpr brings no drives back\n");
     s_Owner = CreateWindowW(L"STATIC", L"owner", WS_OVERLAPPEDWINDOW, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
     Hook = SetWindowsHookExW(WH_CBT, CancelWindow, NULL, GetCurrentThreadId());
     ok(s_Owner && Hook, "no window: %lu\n", GetLastError());
+    if (!s_Owner || !Hook)
+    {
+        DestroyWindow(s_Owner);
+        return;
+    }
 
     CheckRefused(__LINE__, ShareFolder, NULL, 0, HRESULT_FROM_WIN32(ERROR_LOGON_FAILURE));
     CheckRefused(__LINE__, ShareFolder, s_Owner, 1, HRESULT_FROM_WIN32(ERROR_CANCELLED));
@@ -402,7 +419,7 @@ TestPrompt(IShellFolder *ShareFolder)
     SHSetValueW(HKEY_CURRENT_USER, Key, L"ConnectionType", REG_DWORD, &Type, sizeof(Type));
     Error = Restore ? Restore() : ERROR_PROC_NOT_FOUND;
     ok_long(Error, NO_ERROR);
-    ok((GetLogicalDrives() & (1 << 25)) != 0 && GetDriveTypeW(Drive) == DRIVE_REMOTE, "drives %lx, type %u\n",
+    ok((GetLogicalDrives() & (1 << (s_Letter - L'A'))) != 0 && GetDriveTypeW(Drive) == DRIVE_REMOTE, "drives %lx, type %u\n",
        GetLogicalDrives(), GetDriveTypeW(Drive));
     hr = SHParseDisplayName(Drive, NULL, &Pidl, 0, NULL);
     ok(hr == S_OK, "hr %08lx\n", hr);
@@ -421,7 +438,7 @@ TestPrompt(IShellFolder *ShareFolder)
         CheckRefused(__LINE__, DriveFolder, s_Owner, 0, S_OK);
         WNetCancelConnection2W(Path(L"\\data"), 0, TRUE);
     }
-    Error = WNetCancelConnection2W(L"Z:", CONNECT_UPDATE_PROFILE, TRUE);
+    Error = WNetCancelConnection2W(Letter, CONNECT_UPDATE_PROFILE, TRUE);
     ok_long(Error, NO_ERROR);
     UnhookWindowsHookEx(Hook);
     DestroyWindow(s_Owner);
@@ -431,8 +448,8 @@ TestPrompt(IShellFolder *ShareFolder)
 static void
 TestDrive(void)
 {
-    WCHAR Letter[] = L"Z:", Drive[] = L"Z:\\";
-    CStringW Remote = Path(L"\\data"), Name = CStringW(L"data (") + Path(L") (Z:)");
+    WCHAR Letter[] = { s_Letter, L':', 0 }, Drive[] = { s_Letter, L':', L'\\', 0 };
+    CStringW Remote = Path(L"\\data"), Name = CStringW(L"data (") + Path(L") (") + Letter + L")";
     CComHeapPtr<ITEMIDLIST> Pidl;
     CComPtr<IShellFolder2> Folder;
     NETRESOURCEW Resource = { 0 };
@@ -488,6 +505,10 @@ START_TEST(NetworkFolder)
         skip("LNT_SMB_SERVER, LNT_SMB_USER and LNT_SMB_PASSWORD name no server\n");
         return;
     }
+    s_Letter = UncFreeLetter();
+    ok(s_Letter != 0, "no free drive letter\n");
+    if (!s_Letter)
+        return;
     CoInitialize(NULL);
 
     ok(SHGetSpecialFolderLocation(NULL, CSIDL_NETWORK, &NetworkPidl) == S_OK &&

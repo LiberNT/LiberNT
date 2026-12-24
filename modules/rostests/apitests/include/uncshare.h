@@ -9,6 +9,7 @@
 #define _UNC_APITEST_SHARE_H_
 
 #include <strsafe.h>
+#include <winreg.h>
 
 /*
  * The test share is selected with the APITEST_UNC_SHARE environment variable:
@@ -157,6 +158,27 @@ UncHaveShare(
         return FALSE;
     }
     return TRUE;
+}
+
+/* A letter that no drive has and that no drive is remembered with, or 0 */
+static inline
+WCHAR
+UncFreeLetter(VOID)
+{
+    DWORD Drives = GetLogicalDrives();
+    WCHAR Letter, Key[] = L"Network\\?";
+    HKEY Network;
+
+    for (Letter = L'Z'; Letter > L'D'; Letter--)
+    {
+        Key[8] = Letter;
+        if (Drives & (1u << (Letter - L'A')))
+            continue;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, Key, 0, KEY_READ, &Network) != ERROR_SUCCESS)
+            return Letter;
+        RegCloseKey(Network);
+    }
+    return UNICODE_NULL;
 }
 
 #endif /* _UNC_APITEST_SHARE_H_ */

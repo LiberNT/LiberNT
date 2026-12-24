@@ -139,8 +139,11 @@ static void TestSearchBar(void)
             SetDlgItemTextW(Bar, SEARCH_COMBOBOX, Path);
             Hook = SetWindowsHookExW(WH_CBT, RefuseDialog, NULL, GetCurrentThreadId());
             ok(Hook != NULL, "No hook, error %lu\n", GetLastError());
-            SendDlgItemMessageW(Bar, SEARCH_BUTTON, BM_CLICK, 0, 0);
-            UnhookWindowsHookEx(Hook);
+            if (Hook != NULL)
+            {
+                SendDlgItemMessageW(Bar, SEARCH_BUTTON, BM_CLICK, 0, 0);
+                UnhookWindowsHookEx(Hook);
+            }
             ok(!EndHeldServer(&Server), "The search bar waited until the client gave up on the server\n");
             ok(!Refused, "The search bar does not take the folder\n");
         }

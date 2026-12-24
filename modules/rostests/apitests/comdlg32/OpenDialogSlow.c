@@ -12,6 +12,7 @@
 #include <commdlg.h>
 #include <strsafe.h>
 #include <heldserver.h>
+#include "../include/waitlimit.h"
 
 typedef struct _SLOW_CASE
 {
@@ -23,6 +24,7 @@ static HHOOK Hook;
 static HWND Dialog;
 static HANDLE Activated, Complained;
 static BOOL PressOkNow;
+static HANDLE Returned;
 
 static LRESULT CALLBACK CbtProc(int Code, WPARAM wParam, LPARAM lParam)
 {
@@ -49,11 +51,17 @@ static LRESULT CALLBACK CbtProc(int Code, WPARAM wParam, LPARAM lParam)
 static DWORD WINAPI UserThread(PVOID Parameter)
 {
     SLOW_CASE *Case = Parameter;
-    HANDLE Events[] = { Case->Server.Asked, Complained };
+    HANDLE Events[] = { Case->Server.Asked, Complained, Returned }, First[] = { Activated, Returned };
+    DWORD Result;
 
-    WaitForSingleObject(Activated, INFINITE);
-    ok(WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE) == WAIT_OBJECT_0,
-       "%s: The dialog complained and asked no server\n", Case->What);
+    Result = WaitForMultipleObjects(ARRAYSIZE(First), First, FALSE, HELD_LIMIT);
+    ok(Result == WAIT_OBJECT_0, "%s: No dialog came up, %lu\n", Case->What, Result);
+    if (Result != WAIT_OBJECT_0)
+        return 0;
+    Result = WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, HELD_LIMIT);
+    ok(Result == WAIT_OBJECT_0, "%s: The dialog asked no server, %lu\n", Case->What, Result);
+    if (Result == WAIT_OBJECT_0 + 2)
+        return 0;
     SendMessageW(Dialog, WM_NULL, 0, 0);
     ok(WaitForSingleObject(Case->Server.Left, 0) == WAIT_TIMEOUT, "%s: The dialog waited until the client gave up on the server\n",
        Case->What);
@@ -78,6 +86,7 @@ static void TestSlow(PCSTR What, BOOL Old, BOOL Save, PCWSTR Folder, PCWSTR Name
 
     ResetEvent(Activated);
     ResetEvent(Complained);
+    ResetEvent(Returned);
     Dialog = NULL;
     PressOkNow = *Name != UNICODE_NULL;
     if (!StartHeldServer(&Case.Server))
@@ -86,6 +95,12 @@ static void TestSlow(PCSTR What, BOOL Old, BOOL Save, PCWSTR Folder, PCWSTR Name
         return;
     }
     User = CreateThread(NULL, 0, UserThread, &Case, 0, NULL);
+    ok(User != NULL, "%s: no thread, error %lu\n", What, GetLastError());
+    if (User == NULL)
+    {
+        EndHeldServer(&Case.Server);
+        return;
+    }
     StringCchCopyW(File, ARRAYSIZE(File), Name);
     Info.lpstrFile = File;
     Info.nMaxFile = ARRAYSIZE(File);
@@ -99,7 +114,8 @@ static void TestSlow(PCSTR What, BOOL Old, BOOL Save, PCWSTR Folder, PCWSTR Name
     }
     ok(!(Save ? GetSaveFileNameW(&Info) : GetOpenFileNameW(&Info)), "%s: The dialog returned %S\n", What, File);
     ok(CommDlgExtendedError() == 0, "%s: The error is %lu\n", What, CommDlgExtendedError());
-    WaitForSingleObject(User, INFINITE);
+    SetEvent(Returned);
+    AwaitThread(User);
     CloseHandle(User);
     ok(!EndHeldServer(&Case.Server), "%s: The dialog closed after the client gave up on the server\n", What);
 }
@@ -113,8 +129,12 @@ START_TEST(OpenDialogSlow)
     CoInitialize(NULL);
     Activated = CreateEventW(NULL, TRUE, FALSE, NULL);
     Complained = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Returned = CreateEventW(NULL, TRUE, FALSE, NULL);
     Hook = SetWindowsHookExW(WH_CBT, CbtProc, NULL, GetCurrentThreadId());
     ok(Hook != NULL, "SetWindowsHookExW failed with error %lu\n", GetLastError());
+    ok(Activated != NULL && Complained != NULL && Returned != NULL, "no events\n");
+    if (Hook == NULL || Activated == NULL || Complained == NULL || Returned == NULL)
+        return;
     GetWindowsDirectoryW(Local, ARRAYSIZE(Local));
 
     HeldServerPath(21, L"\\lntheld\\folder", Path, ARRAYSIZE(Path));
@@ -133,6 +153,7 @@ START_TEST(OpenDialogSlow)
     UnhookWindowsHookEx(Hook);
     CloseHandle(Activated);
     CloseHandle(Complained);
+    CloseHandle(Returned);
     CoUninitialize();
     WSACleanup();
 }

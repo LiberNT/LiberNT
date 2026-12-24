@@ -9,6 +9,7 @@
 #include <winsock2.h>
 #include <libernt/netfolder.h>
 #include <heldserver.h>
+#include "../include/waitlimit.h"
 
 typedef struct _REACH
 {
@@ -44,9 +45,9 @@ static void TestHeld(PLNT_REACH_NETWORK_FOLDER Reach, PCWSTR Path)
     Thread = CreateThread(NULL, 0, ReachThread, &Call, 0, NULL);
     Events[0] = Server.Asked;
     Events[1] = Thread;
-    ok(WaitForMultipleObjects(2, Events, FALSE, INFINITE) == WAIT_OBJECT_0, "%ls: the server was not asked\n", Path);
+    ok(WaitForMultipleObjects(2, Events, FALSE, WAIT_LIMIT) == WAIT_OBJECT_0, "%ls: the server was not asked\n", Path);
     EndHeldServer(&Server);
-    WaitForSingleObject(Thread, INFINITE);
+    AwaitThread(Thread);
     CloseHandle(Thread);
     ok(Call.Error != NO_ERROR, "%ls: a server that hung up counts as reached\n", Path);
 }

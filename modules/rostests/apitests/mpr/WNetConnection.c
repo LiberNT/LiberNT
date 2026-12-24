@@ -52,23 +52,6 @@ DriveWorks(
            Data.nFileSizeHigh == 0 && Data.nFileSizeLow == UNC_HELLO_SIZE;
 }
 
-/* The highest drive letter that is not in use, or 0 */
-static
-WCHAR
-FreeDriveLetter(
-    VOID)
-{
-    DWORD Mask = GetLogicalDrives();
-    WCHAR Letter;
-
-    for (Letter = L'Z'; Letter >= L'D'; Letter--)
-    {
-        if (!(Mask & (1UL << (Letter - L'A'))))
-            return Letter;
-    }
-    return 0;
-}
-
 START_TEST(WNetConnection)
 {
     static const WCHAR WrongPassword[] = L"apitest-wrong-password";
@@ -96,6 +79,8 @@ START_TEST(WNetConnection)
     FillResource(&Resource, Root, NULL);
     Error = WNetAddConnection2W(&Resource, WrongPassword, L"nobody1", 0);
     trace("an unknown account: %lu\n", Error);
+    if (Error == NO_ERROR)
+        WNetCancelConnection2W(Root, 0, TRUE);
 
     /* connections go through the LANMAN provider; without it the checks below would only measure another provider's refusal */
     Buffer[0] = 0;
@@ -169,7 +154,7 @@ START_TEST(WNetConnection)
     }
 
     /* a connection with a drive letter */
-    Drive = FreeDriveLetter();
+    Drive = UncFreeLetter();
     if (Drive == 0)
     {
         skip("No free drive letter\n");

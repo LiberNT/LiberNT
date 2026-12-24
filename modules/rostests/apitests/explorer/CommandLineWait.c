@@ -13,6 +13,7 @@
 #include <heldserver.h>
 #include <libernt/lnttheme.h>
 #include <libernt/colorscheme.h>
+#include "../include/waitlimit.h"
 
 typedef HRESULT (WINAPI *PFN_APPLY)(PCWSTR);
 typedef HRESULT (WINAPI *PFN_CLEAR)(VOID);
@@ -46,10 +47,11 @@ static void CALLBACK OnWindowEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Changed
 
 static DWORD WaitWithEvents(const HANDLE *Handles, DWORD Count)
 {
+    ULONGLONG End = GetTickCount64() + HELD_LIMIT;
     DWORD Result;
     MSG Message;
 
-    while ((Result = MsgWaitForMultipleObjects(Count, Handles, FALSE, INFINITE, QS_ALLINPUT)) == WAIT_OBJECT_0 + Count)
+    while ((Result = WaitWithMessages(Count, Handles, QS_ALLINPUT, End)) == WAIT_OBJECT_0 + Count)
     {
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Message);
@@ -112,11 +114,12 @@ static void TestCommand(PCSTR What, PCWSTR Switch, UCHAR Number, PCWSTR Rest, PC
     }
 
     Waits[0] = Server.Asked;
-    WaitWithEvents(Waits, 1);
+    Result = WaitWithEvents(Waits, 1);
+    ok(Result == WAIT_OBJECT_0, "%s: The server was not asked, %lu\n", What, Result);
     Waits[1] = Server.Left;
     Desktop = CreateThread(NULL, 0, AskDesktopThread, NULL, 0, NULL);
     Waits[0] = Desktop;
-    Result = WaitWithEvents(Waits, ARRAYSIZE(Waits));
+    Result = Desktop ? WaitWithEvents(Waits, ARRAYSIZE(Waits)) : WAIT_FAILED;
     ok(Result == WAIT_OBJECT_0, "%s: The desktop did not answer before the client gave up on the server\n", What);
     Waits[0] = Shown;
     Result = WaitWithEvents(Waits, ARRAYSIZE(Waits));
@@ -137,12 +140,15 @@ static void TestCommand(PCSTR What, PCWSTR Switch, UCHAR Number, PCWSTR Rest, PC
         Waits[1] = Server.Left;
         Result = WaitWithEvents(Waits, ARRAYSIZE(Waits));
         ok(Result == WAIT_OBJECT_0, "%s: The window did not close before the client gave up on the server\n", What);
-        WaitWithEvents(&Gone, 1);
+        ok(WaitWithEvents(&Gone, 1) == WAIT_OBJECT_0, "%s: The window does not close\n", What);
     }
     EndHeldServer(&Server);
-    WaitWithEvents(&Desktop, 1);
-    WaitWithEvents(&Process.hProcess, 1);
-    CloseHandle(Desktop);
+    if (Desktop)
+    {
+        WaitWithEvents(&Desktop, 1);
+        CloseHandle(Desktop);
+    }
+    ok(WaitWithEvents(&Process.hProcess, 1) == WAIT_OBJECT_0, "%s: The started program does not end\n", What);
     CloseHandle(Process.hThread);
     CloseHandle(Process.hProcess);
 }
@@ -175,8 +181,11 @@ START_TEST(CommandLineWait)
     Error = DwmSettingsWriteColorScheme(DWM_COLOR_SCHEME_LIGHT);
     ok(Error == ERROR_SUCCESS, "The light mode was not set, error %ld\n", Error);
     BroadcastColorMode();
-    TestCommand("folder", L"", 31, L"\\lntheld", L"lntheld");
-    TestCommand("select", L"/select,", 32, L"\\lntheld\\folder\\file.txt", L"folder");
+    if (Hook && Shown && Gone)
+    {
+        TestCommand("folder", L"", 31, L"\\lntheld", L"lntheld");
+        TestCommand("select", L"/select,", 32, L"\\lntheld\\folder\\file.txt", L"folder");
+    }
     if (Theme[0] && pApply)
         ok(pApply(Theme) == S_OK, "The theme did not come back\n");
     for (i = 0; i < ARRAYSIZE(ModeValues); i++)
@@ -187,7 +196,8 @@ START_TEST(CommandLineWait)
             RegDeleteKeyValueW(HKEY_CURRENT_USER, ModeValues[i].Key, ModeValues[i].Value);
     }
     BroadcastColorMode();
-    UnhookWinEvent(Hook);
+    if (Hook)
+        UnhookWinEvent(Hook);
     CloseHandle(Gone);
     CloseHandle(Shown);
     WSACleanup();

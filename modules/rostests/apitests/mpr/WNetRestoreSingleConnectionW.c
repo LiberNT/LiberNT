@@ -103,15 +103,19 @@ START_TEST(WNetRestoreSingleConnectionW)
     RESTORE_SINGLE Restore = (RESTORE_SINGLE)GetProcAddress(Mpr, "WNetRestoreSingleConnectionW");
     PLNT_RESTORE_CONNECTIONS RestoreAll = (PLNT_RESTORE_CONNECTIONS)GetProcAddress(Mpr, LNT_RESTORE_CONNECTIONS_ENTRY);
     WCHAR Server[MAX_PATH], Password[64];
-    CREDENTIALW Credential = { 0 };
-    DWORD Error, Mask = GetLogicalDrives();
+    CREDENTIALW Credential = { 0 }, *Saved;
+    DWORD Error;
     ULONG Size = _countof(Own);
 
     ok(Restore != NULL, "WNetRestoreSingleConnectionW is not exported\n");
     if (Restore == NULL)
         return;
-    while (Local[0] > L'D' && (Mask & (1 << (Local[0] - L'A'))))
-        Local[0]--;
+    Local[0] = UncFreeLetter();
+    if (Local[0] == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        return;
+    }
 
     Error = Restore(NULL, NULL, FALSE);
     ok(Error == ERROR_INVALID_PARAMETER, "NULL: %lu\n", Error);
@@ -180,6 +184,12 @@ START_TEST(WNetRestoreSingleConnectionW)
     Credential.CredentialBlob = (LPBYTE)Password;
     Credential.CredentialBlobSize = (DWORD)(wcslen(Password) * sizeof(WCHAR));
     Credential.Persist = CRED_PERSIST_SESSION;
+    if (CredReadW(Credential.TargetName, Credential.Type, 0, &Saved))
+    {
+        CredFree(Saved);
+        skip("This user has a saved account for the server, which the test would replace\n");
+        return;
+    }
     ok(CredWriteW(&Credential, 0), "CredWriteW: %lu\n", GetLastError());
     Error = Connect(NULL, NULL);
     ok(Error == NO_ERROR, "with the saved account: %lu\n", Error);

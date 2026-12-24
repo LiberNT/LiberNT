@@ -52,14 +52,18 @@ static void CheckUser(LPCWSTR Name, DWORD Error, LPCWSTR Expected)
 START_TEST(WNetGetUser)
 {
     WCHAR Root[MAX_PATH], Name[MAX_PATH + 8], Server[MAX_PATH], Own[256], Account[64], Password[64], Local[] = L"Z:";
-    DWORD Size = _countof(Own), Mask = GetLogicalDrives(), Error;
+    DWORD Size = _countof(Own), Error;
     NETRESOURCEW Resource = { 0 };
 
     ok(GetUserNameW(Own, &Size), "GetUserNameW failed with %lu\n", GetLastError());
     CheckUser(NULL, NO_ERROR, Own);
 
-    while (Local[0] > L'D' && (Mask & (1 << (Local[0] - L'A'))))
-        Local[0]--;
+    Local[0] = UncFreeLetter();
+    if (Local[0] == UNICODE_NULL)
+    {
+        skip("No letter is free\n");
+        return;
+    }
     CheckUser(Local, ERROR_NOT_CONNECTED, L"");
 
     if (!UncHaveShare(Root, _countof(Root)) || !UncServer(Server, _countof(Server)))
@@ -70,6 +74,7 @@ START_TEST(WNetGetUser)
         skip("Set LNT_SMB_USER and LNT_SMB_PASSWORD to an account of the server\n");
         return;
     }
+    WNetCancelConnection2W(Root, 0, TRUE);
     Resource.dwType = RESOURCETYPE_DISK;
     Resource.lpLocalName = Local;
     Resource.lpRemoteName = Root;
