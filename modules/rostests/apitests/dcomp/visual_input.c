@@ -223,11 +223,9 @@ static void Test_SinkSize(void)
         BYTE Bytes[sizeof(INPUT_SINK_DESC) + 64];
     } Buffer;
     NTSTATUS Status, Expected;
-    BOOL Wow64 = FALSE;
     HANDLE Sink;
     DWORD Size;
 
-    IsWow64Process(GetCurrentProcess(), &Wow64);
     for (Size = sizeof(DWORD); Size <= sizeof(Buffer); Size += sizeof(DWORD))
     {
         memset(&Buffer, 0, sizeof(Buffer));
@@ -235,7 +233,7 @@ static void Test_SinkSize(void)
         Buffer.Desc.Targets[0].Type = 2;
         Buffer.Desc.Targets[0].hWnd = Sinks[0];
         Sink = NULL;
-        Expected = !Wow64 || Size == Sizes[0] || Size == Sizes[1] ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+        Expected = sizeof(PVOID) == 8 || Size == Sizes[0] || Size == Sizes[1] ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
         Status = pCreateSink(&Buffer.Desc, &Sink);
         ok(Status == Expected && !Sink == !!Expected, "size %lu: got 0x%08lx, handle %p\n", Size, Status, Sink);
         if (Sink)
