@@ -36,10 +36,35 @@ static ULONG deviceStatus, deviceProblem;
 static int installs, signaled, destroyed, badOrder;
 
 #define InterlockedDecrement(p) (--*(p))
-#define SwDeviceClose(h) ((void)(h))
-#define CloseHandle(h) ((void)(h))
-#define HeapFree(heap, flags, ptr) ((void)(ptr))
-#define SetEvent(h) ((void)++signaled)
+static int displayToken, readyToken, displaysClosed, eventsClosed, releases;
+static void *expectedCreation;
+static DWORD waitResult;
+
+#define WAIT_OBJECT_0 0
+#define WAIT_TIMEOUT 258
+#define SwDeviceClose(h) RecordClose(h, &displayToken, &displaysClosed)
+#define CloseHandle(h) RecordClose(h, &readyToken, &eventsClosed)
+#define HeapFree(heap, flags, ptr) RecordClose(ptr, expectedCreation, &releases)
+#define SetEvent(h) Signal(h)
+#define WaitForSingleObject(h, timeout) Wait(h)
+
+static void RecordClose(void *value, void *expected, int *count)
+{
+    if (value != expected || !signaled || releases || *count) badOrder = 1;
+    ++*count;
+}
+
+static void Signal(HANDLE ready)
+{
+    if (ready != &readyToken || eventsClosed || releases) badOrder = 1;
+    ++signaled;
+}
+
+static DWORD Wait(HANDLE ready)
+{
+    if (ready != &readyToken || eventsClosed || releases) badOrder = 1;
+    return waitResult;
+}
 #define lstrcpynW(dst, src, count) wcscpy(dst, src)
 #define SetupDiCreateDeviceInfoList(c, h) ((HDEVINFO)&deviceStatus)
 #define SetupDiOpenDeviceInfoW(set, name, h, flags, data) (wcscmp(name, instanceId) == 0)
@@ -75,10 +100,74 @@ int Install(HDEVINFO set, SP_DEVINFO_DATA *device)
 
 @implementation@
 
+typedef struct
+{
+    HSWDEVICE Display;
+    WCHAR DisplayInstance[MAX_DEVICE_ID_LEN];
+} TEST_AGENT;
+
+static int FinishWait(TEST_AGENT *agent, DISPLAY_CREATION *creation)
+{
+    DWORD wait;
+    int created;
+    @wait_code@
+    return created;
+}
+
+static int CheckHandoff(const char *name, int callbackFirst, DWORD result)
+{
+    TEST_AGENT owner = {0};
+    DISPLAY_CREATION creation = {0};
+    int success = result == WAIT_OBJECT_0;
+
+    owner.Display = &displayToken;
+    creation.Ready = &readyToken;
+    creation.References = 2;
+    expectedCreation = &creation;
+    waitResult = result;
+    deviceStatus = DN_STARTED;
+    deviceProblem = 0;
+    hardwareId = matching;
+    installs = signaled = destroyed = badOrder = 0;
+    displaysClosed = eventsClosed = releases = 0;
+
+    if (callbackFirst)
+        DisplayCreated(NULL, 0, &creation, instanceId);
+    else if (FinishWait(&owner, &creation) || owner.Display ||
+             creation.AbandonedDisplay != &displayToken)
+        goto failed;
+
+    if (creation.References != 1 || displaysClosed || eventsClosed || releases)
+        goto failed;
+
+    if (callbackFirst)
+    {
+        if (FinishWait(&owner, &creation) != success)
+            goto failed;
+    }
+    else
+        DisplayCreated(NULL, 0, &creation, instanceId);
+
+    if (badOrder || signaled != 1 || eventsClosed != 1 || releases != 1 ||
+        displaysClosed != !success || owner.Display != (success ? &displayToken : NULL))
+        goto failed;
+    if (success && wcscmp(owner.DisplayInstance, instanceId))
+        goto failed;
+    expectedCreation = NULL;
+    return 0;
+
+failed:
+    expectedCreation = NULL;
+    fprintf(stderr, "%s: display closes %d, event closes %d, releases %d, signaled %d\n",
+            name, displaysClosed, eventsClosed, releases, signaled);
+    return 1;
+}
+
 static int Check(const char *name, HRESULT result, ULONG status, ULONG problem, const WCHAR *id, int expected)
 {
     DISPLAY_CREATION creation = {0};
     creation.References = 2;
+    creation.Ready = &readyToken;
     deviceStatus = status;
     deviceProblem = problem;
     hardwareId = id;
@@ -99,5 +188,8 @@ int main(void)
     failures += Check("other problem", 0, 0, 10, matching, 0);
     failures += Check("other hardware", 0, 0, CM_PROB_FAILED_INSTALL, other, 0);
     failures += Check("creation failed", -1, 0, CM_PROB_FAILED_INSTALL, matching, 0);
+    failures += CheckHandoff("callback before timeout handoff", 1, WAIT_TIMEOUT);
+    failures += CheckHandoff("callback after timeout handoff", 0, WAIT_TIMEOUT);
+    failures += CheckHandoff("successful wait retains display", 1, WAIT_OBJECT_0);
     return failures;
 }
