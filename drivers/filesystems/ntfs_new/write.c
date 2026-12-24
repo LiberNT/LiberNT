@@ -407,13 +407,22 @@ NtfsApplyPendingArchive(_In_ PVolumeContextBlock VolCB,
 
 static
 BOOLEAN
+NtfsIsStreamCached(_In_ PFILE_OBJECT FileObject)
+{
+    PSECTION_OBJECT_POINTERS Sections = FileObject->SectionObjectPointer;
+
+    return Sections != NULL && (Sections->SharedCacheMap != NULL || Sections->DataSectionObject != NULL);
+}
+
+static
+BOOLEAN
 NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
                 _In_ PFileContextBlock FileCB,
                 _In_ PFILE_OBJECT FileObj,
                 _In_ PIRP Irp,
                 _In_ PVOID Buffer,
                 _In_ ULONG Length,
-                _In_ PLARGE_INTEGER ByteOffset,
+                _Inout_ PLARGE_INTEGER ByteOffset,
                 _Out_ PNTSTATUS Status)
 {
     PFSRTL_ADVANCED_FCB_HEADER Header = NtfsGetCommonFcbHeader(FileCB);
@@ -524,6 +533,8 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
     }
 
     KeLeaveCriticalRegion();
+    if (Handled)
+        *ByteOffset = Offset;
     if (Handled && NT_SUCCESS(*Status))
         NtfsUsnPostChange(VolCB, FileCB, NtfsUsnWriteReason(FileCB, Offset.QuadPart, Length, OldSize), NULL);
     return Handled;
@@ -995,12 +1006,16 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     WriteThrough = !BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
                    (BooleanFlagOn(FileObj->Flags, FO_WRITE_THROUGH) || BooleanFlagOn(IrpSp->Flags, SL_WRITE_THROUGH));
     if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO | IRP_NOCACHE) &&
-        !WriteThrough && !BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING) &&
+        (!WriteThrough || NtfsIsStreamCached(FileObj)) && !BooleanFlagOn(FileObj->Flags, FO_NO_INTERMEDIATE_BUFFERING) &&
         Length != 0 &&
         RequestedType == TypeData &&
         FileObj->SectionObjectPointer != NULL &&
         NtfsCachedWrite(VolCB, FileCB, FileObj, Irp, Buffer, Length, &ByteOffset, &Status))
     {
+        if (WriteThrough && NT_SUCCESS(Status))
+            Status = NtfsFlushFileRange(VolCB, FileCB, FileObj, &ByteOffset, Length);
+        if (!NT_SUCCESS(Status))
+            Irp->IoStatus.Information = 0;
         goto Complete;
     }
 
@@ -1060,9 +1075,7 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Length = (ULONG)(FileSize - ByteOffset.QuadPart);
     }
     else if (Length != 0 &&
-             FileObj->SectionObjectPointer != NULL &&
-             (FileObj->SectionObjectPointer->SharedCacheMap != NULL ||
-              FileObj->SectionObjectPointer->DataSectionObject != NULL))
+             NtfsIsStreamCached(FileObj))
     {
         IO_STATUS_BLOCK FlushStatus;
         LARGE_INTEGER FlushOffset = NtfsGetCommonFcbHeader(FileCB)->ValidDataLength;

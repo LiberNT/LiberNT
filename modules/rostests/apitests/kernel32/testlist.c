@@ -346,6 +346,7 @@ extern void func_CheckForReadOnlyResource(void);
 extern void func_CreateProcessParameters(void);
 extern void func_IsValidRelativeSecurityDescriptor(void);
 extern void func_LoadStringBase(void);
+extern void func_LockedFilePages(void);
 extern void func_MappedFileCoherency(void);
 extern void func_MappedFileEdges(void);
 extern void func_NamedPipeAttribute(void);
@@ -696,6 +697,7 @@ const struct test winetest_testlist[] =
     { "CreateProcessParameters",     func_CreateProcessParameters },
     { "IsValidRelativeSecurityDescriptor", func_IsValidRelativeSecurityDescriptor },
     { "LoadStringBase", func_LoadStringBase },
+    { "LockedFilePages", func_LockedFilePages },
     { "MappedFileCoherency", func_MappedFileCoherency },
     { "MappedFileEdges", func_MappedFileEdges },
     { "NamedPipeAttribute", func_NamedPipeAttribute },
