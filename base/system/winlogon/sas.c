@@ -2225,9 +2225,9 @@ SASWindowProc(
                 KillTimer(hwndDlg, 1);
                 RestartUserShell(Session);
             }
-            else if (wParam == 2)
+            else if (wParam == WL_TIMER_COMPOSITOR)
             {
-                KillTimer(hwndDlg, 2);
+                KillTimer(hwndDlg, WL_TIMER_COMPOSITOR);
                 if (Session->LogonState != STATE_LOGGED_OFF &&
                     Session->LogonState != STATE_LOGGED_OFF_SAS)
                 {
@@ -2238,7 +2238,7 @@ SASWindowProc(
         }
         case WL_WM_DWM_STARTED:
         {
-            DesktopCompositorStarted(Session, (ULONG)wParam, (HANDLE)lParam);
+            DesktopCompositorStarted(Session);
             return TRUE;
         }
         case WL_WM_DWM_EXITED:
@@ -2250,7 +2250,7 @@ SASWindowProc(
                 if (Session->LogonState != STATE_LOGGED_OFF &&
                     Session->LogonState != STATE_LOGGED_OFF_SAS)
                 {
-                    SetTimer(hwndDlg, 2, 1000, NULL);
+                    SetTimer(hwndDlg, WL_TIMER_COMPOSITOR, 1000, NULL);
                 }
             }
             return TRUE;

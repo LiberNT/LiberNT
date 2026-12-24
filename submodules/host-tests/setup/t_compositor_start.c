@@ -23,7 +23,8 @@
 #define TOKEN_COPY ((HANDLE)0x200)
 #define PROCESS_BASE 0x1000
 #define THREAD_BASE 0x2000
-#define MAX_PENDING 4
+#define MAX_PENDING 8
+#define COMPOSITOR_TIMER 2
 
 typedef struct _POSTED_MESSAGE
 {
@@ -41,9 +42,9 @@ static PVOID WorkContext[MAX_PENDING];
 static POSTED_MESSAGE Messages[MAX_PENDING];
 static int WorkCount, WorkDone, MessageCount, MessageDone;
 static int Creations, CreationsBeforeShell, Shells, Tokens, Environments, ProcessHandles, ThreadHandles;
-static int Waits, Unwaits, EndedProcesses, Timers;
+static int Waits, Unwaits, EndedProcesses;
 static HANDLE LastWaitProcess, LastEnded;
-static BOOL CreationWorks, QueueWorks, PostWorks;
+static BOOL CreationWorks, QueueWorks, PostWorks, TimerSet;
 
 int ros_dbg_log(enum __wine_debug_class cls, struct __wine_debug_channel *ch, const char *file, const char *func,
                 const int line, const char *format, ...)
@@ -66,8 +67,22 @@ BOOL WINAPI PeekMessageW(LPMSG Msg, HWND Window, UINT First, UINT Last, UINT Rem
 DWORD WINAPI MsgWaitForMultipleObjects(DWORD Count, const HANDLE *Handles, BOOL All, DWORD Timeout, DWORD Mask) { return WAIT_OBJECT_0; }
 LONG_PTR WINAPI GetWindowLongPtrA(HWND Window, INT Index) { return (LONG_PTR)&TestSession; }
 LRESULT WINAPI DefWindowProcA(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam) { return 0; }
-UINT_PTR WINAPI SetTimer(HWND Window, UINT_PTR Id, UINT Elapse, TIMERPROC Procedure) { Timers++; return Id; }
-BOOL WINAPI KillTimer(HWND Window, UINT_PTR Id) { return TRUE; }
+
+UINT_PTR WINAPI SetTimer(HWND Window, UINT_PTR Id, UINT Elapse, TIMERPROC Procedure)
+{
+    CHECK(Window == SAS_WINDOW);
+    if (Id == COMPOSITOR_TIMER)
+        TimerSet = TRUE;
+    return Id;
+}
+
+BOOL WINAPI KillTimer(HWND Window, UINT_PTR Id)
+{
+    CHECK(Window == SAS_WINDOW);
+    if (Id == COMPOSITOR_TIMER)
+        TimerSet = FALSE;
+    return TRUE;
+}
 
 UINT WINAPI GetSystemDirectoryW(LPWSTR Buffer, UINT Size)
 {
@@ -117,7 +132,7 @@ BOOL WINAPI CreateProcessAsUserW(HANDLE Token, LPCWSTR Application, LPWSTR Comma
                                  LPSECURITY_ATTRIBUTES ThreadAttributes, BOOL Inherit, DWORD Flags, LPVOID Environment,
                                  LPCWSTR Directory, LPSTARTUPINFOW StartupInfo, LPPROCESS_INFORMATION Information)
 {
-    CHECK(Token == TOKEN_COPY && Tokens == 1);
+    CHECK(Token == TOKEN_COPY && Tokens >= 1);
     CHECK(Environment != NULL && Environments >= 1);
     Creations++;
     if (Shells == 0)
@@ -180,22 +195,38 @@ static BOOL WINAPI ActivateShell(PVOID Context, PWSTR Desktop, PWSTR Script, PVO
     return TRUE;
 }
 
+static VOID RunOneWork(VOID)
+{
+    int Item = WorkDone;
+
+    CHECK(Item < WorkCount);
+    if (Item == WorkCount)
+        return;
+    WorkDone++;
+    Work[Item](WorkContext[Item]);
+}
+
 static VOID RunWork(VOID)
 {
     while (WorkDone < WorkCount)
-    {
-        Work[WorkDone](WorkContext[WorkDone]);
-        WorkDone++;
-    }
+        RunOneWork();
 }
 
 static VOID RunMessages(VOID)
 {
     while (MessageDone < MessageCount)
     {
-        SASWindowProc(SAS_WINDOW, Messages[MessageDone].Message, Messages[MessageDone].wParam, Messages[MessageDone].lParam);
-        MessageDone++;
+        POSTED_MESSAGE Message = Messages[MessageDone++];
+
+        SASWindowProc(SAS_WINDOW, Message.Message, Message.wParam, Message.lParam);
     }
+}
+
+static VOID Tick(VOID)
+{
+    CHECK(TimerSet);
+    if (TimerSet)
+        SASWindowProc(SAS_WINDOW, WM_TIMER, COMPOSITOR_TIMER, 0);
 }
 
 static VOID SignIn(BOOL Works)
@@ -206,8 +237,8 @@ static VOID SignIn(BOOL Works)
     TestSession.LogonState = STATE_LOGGED_ON;
     TestSession.Gina.Functions.WlxActivateUserShell = ActivateShell;
     WorkCount = WorkDone = MessageCount = MessageDone = 0;
-    Creations = CreationsBeforeShell = Shells = Tokens = Environments = ProcessHandles = ThreadHandles = 0;
-    Waits = Unwaits = EndedProcesses = Timers = 0;
+    Creations = CreationsBeforeShell = Shells = 0;
+    Waits = Unwaits = EndedProcesses = 0;
     LastWaitProcess = LastEnded = NULL;
     CreationWorks = Works;
     QueueWorks = PostWorks = TRUE;
@@ -222,6 +253,23 @@ static VOID CheckReleased(int Processes)
     CHECK(ProcessHandles == Processes);
 }
 
+/* Nothing of a case is left when the next one starts */
+static VOID SignOut(VOID)
+{
+    StopDesktopCompositorWatch(&TestSession);
+    CHECK(WorkDone == WorkCount);
+    CHECK(MessageDone == MessageCount);
+    CHECK(TestSession.DwmProcess == NULL && TestSession.DwmWait == NULL);
+    CHECK(Waits == Unwaits);
+    CHECK(!TimerSet);
+    CheckReleased(0);
+}
+
+static HANDLE Process(int Creation)
+{
+    return (HANDLE)(ULONG_PTR)(PROCESS_BASE + Creation);
+}
+
 int main(void)
 {
     /* The shell comes up while the compositor's process is still being created */
@@ -229,49 +277,59 @@ int main(void)
     CHECK(Shells == 1);
     CHECK(CreationsBeforeShell == 0);
     RestartDesktopCompositor(&TestSession);
+    CHECK(WorkCount == 1);
     RunWork();
     RunMessages();
     CHECK(Creations == 1);
-    CHECK(TestSession.DwmProcess == (HANDLE)(ULONG_PTR)(PROCESS_BASE + 1));
-    CHECK(Waits == 1 && LastWaitProcess == TestSession.DwmProcess);
+    CHECK(TestSession.DwmProcess == Process(1));
+    CHECK(Waits == 1 && LastWaitProcess == Process(1));
+    CHECK(!TimerSet);
     CheckReleased(1);
 
     /* It is started again after it exits */
     SASWindowProc(SAS_WINDOW, WL_WM_DWM_EXITED, TestSession.DwmGeneration, 0);
-    CHECK(TestSession.DwmProcess == NULL && Unwaits == 1 && Timers == 1);
+    CHECK(TestSession.DwmProcess == NULL && Unwaits == 1);
     CheckReleased(0);
-    SASWindowProc(SAS_WINDOW, WM_TIMER, 2, 0);
+    Tick();
     RunWork();
     RunMessages();
-    CHECK(Creations == 2 && Waits == 2);
+    CHECK(Creations == 2 && Waits == 2 && TestSession.DwmProcess == Process(2));
     CheckReleased(1);
+    SignOut();
 
     /* A compositor that appears after the user signed out is ended */
     SignIn(TRUE);
     StopDesktopCompositorWatch(&TestSession);
+    CHECK(!TimerSet);
     RunWork();
     RunMessages();
     CHECK(TestSession.DwmProcess == NULL && Waits == 0);
-    CHECK(EndedProcesses == 1 && LastEnded == (HANDLE)(ULONG_PTR)(PROCESS_BASE + 1));
-    CheckReleased(0);
+    CHECK(EndedProcesses == 1 && LastEnded == Process(1));
+    SignOut();
+
+    /* So is one whose message the session has not seen when the user signs out */
+    SignIn(TRUE);
+    RunWork();
+    StopDesktopCompositorWatch(&TestSession);
+    CHECK(EndedProcesses == 1 && LastEnded == Process(1));
+    RunMessages();
+    CHECK(TestSession.DwmProcess == NULL && Waits == 0 && EndedProcesses == 1);
+    SignOut();
 
     /* The next user gets a compositor although the first one is still being created */
     SignIn(TRUE);
     StopDesktopCompositorWatch(&TestSession);
     RestartDesktopCompositor(&TestSession);
-    CHECK(WorkCount == 2);
+    CHECK(WorkCount == 2 && Tokens == 2 && Environments == 2);
+    RunOneWork();
     RunMessages();
-    Tokens = 1;
-    if (WorkCount == 2)
-        Work[0](WorkContext[0]);
+    CHECK(TestSession.DwmProcess == NULL && EndedProcesses == 1 && LastEnded == Process(1));
+    CHECK(TimerSet && Tokens == 1 && Environments == 1);
+    RunOneWork();
     RunMessages();
-    CHECK(TestSession.DwmProcess == NULL && EndedProcesses == 1);
-    Tokens = 1;
-    if (WorkCount == 2)
-        Work[1](WorkContext[1]);
-    RunMessages();
-    CHECK(TestSession.DwmProcess == (HANDLE)(ULONG_PTR)(PROCESS_BASE + 2) && EndedProcesses == 1 && Waits == 1);
+    CHECK(TestSession.DwmProcess == Process(2) && EndedProcesses == 1 && Waits == 1);
     CheckReleased(1);
+    SignOut();
 
     /* A creation that fails leaves the session able to try again */
     SignIn(FALSE);
@@ -283,25 +341,74 @@ int main(void)
     RestartDesktopCompositor(&TestSession);
     RunWork();
     RunMessages();
-    CHECK(TestSession.DwmProcess == (HANDLE)(ULONG_PTR)(PROCESS_BASE + 2));
+    CHECK(TestSession.DwmProcess == Process(2));
     CheckReleased(1);
+    SignOut();
 
     /* So does a work item that cannot be queued */
     SignIn(TRUE);
     StopDesktopCompositorWatch(&TestSession);
-    WorkCount = WorkDone = 0;
+    RunWork();
+    RunMessages();
     QueueWorks = FALSE;
     RestartDesktopCompositor(&TestSession);
+    CHECK(WorkCount == 1 && !TimerSet);
+    CheckReleased(0);
     QueueWorks = TRUE;
     RestartDesktopCompositor(&TestSession);
-    CHECK(WorkCount == 1);
+    CHECK(WorkCount == 2);
+    RunWork();
+    RunMessages();
+    CHECK(TestSession.DwmProcess == Process(2));
+    SignOut();
 
-    /* A compositor nobody can be told about is ended */
+    /* The timer finds a compositor whose message was lost, and waits while there is none yet */
+    SignIn(TRUE);
+    PostWorks = FALSE;
+    Tick();
+    CHECK(TimerSet && WorkCount == 1 && TestSession.DwmProcess == NULL);
+    RunWork();
+    CHECK(MessageCount == 0 && TestSession.DwmProcess == NULL);
+    Tick();
+    CHECK(TestSession.DwmProcess == Process(1) && Waits == 1 && EndedProcesses == 0);
+    CHECK(WorkCount == 1 && !TimerSet);
+    CheckReleased(1);
+    SignOut();
+
+    /* So does the next request for a compositor */
     SignIn(TRUE);
     PostWorks = FALSE;
     RunWork();
-    CHECK(EndedProcesses == 1);
-    CheckReleased(0);
+    PostWorks = TRUE;
+    RestartDesktopCompositor(&TestSession);
+    CHECK(TestSession.DwmProcess == Process(1) && WorkCount == 1 && Waits == 1);
+    SignOut();
+
+    /* A creation that failed and whose message was lost is tried again */
+    SignIn(FALSE);
+    PostWorks = FALSE;
+    RunWork();
+    CreationWorks = PostWorks = TRUE;
+    Tick();
+    CHECK(WorkCount == 2);
+    RunWork();
+    RunMessages();
+    CHECK(TestSession.DwmProcess == Process(2) && Waits == 1);
+    SignOut();
+
+    /* A lost message of an earlier user's compositor does not touch the next one */
+    SignIn(TRUE);
+    PostWorks = FALSE;
+    StopDesktopCompositorWatch(&TestSession);
+    RestartDesktopCompositor(&TestSession);
+    RunOneWork();
+    CHECK(EndedProcesses == 1 && LastEnded == Process(1));
+    Tick();
+    CHECK(TestSession.DwmProcess == NULL && WorkCount == 2);
+    RunOneWork();
+    Tick();
+    CHECK(TestSession.DwmProcess == Process(2) && EndedProcesses == 1 && Waits == 1);
+    SignOut();
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
