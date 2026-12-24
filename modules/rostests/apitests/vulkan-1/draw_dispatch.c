@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
+#include <stdlib.h>
 #include <windows.h>
 #include <wine/vulkan.h>
 #include <wine/test.h>
@@ -504,16 +505,22 @@ TestDevice(VkPhysicalDevice Physical, VkQueueFlags Kind, GPU_TEST Test)
     VkCommandPoolCreateInfo PoolInfo = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
     VkCommandBufferAllocateInfo CommandInfo = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
     VkFenceCreateInfo FenceInfo = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-    VkQueueFamilyProperties Families[16];
+    VkQueueFamilyProperties *Families;
     VkPhysicalDeviceProperties Properties;
-    uint32_t Count = ARRAYSIZE(Families), Family;
+    uint32_t Count = 0, Family;
     GPU Storage = {{0}}, *Gpu = &Storage;
 
     pGetPhysicalDeviceProperties(Physical, &Properties);
     memcpy(Gpu->Name, Properties.deviceName, sizeof(Gpu->Name));
     pGetPhysicalDeviceMemoryProperties(Physical, &Gpu->Memory);
+    pGetPhysicalDeviceQueueFamilyProperties(Physical, &Count, NULL);
+    Families = calloc(Count, sizeof(*Families));
+    ok(Families != NULL, "%s: no memory for %u queue families\n", Gpu->Name, Count);
+    if (!Families)
+        return;
     pGetPhysicalDeviceQueueFamilyProperties(Physical, &Count, Families);
     for (Family = 0; Family < Count && !(Families[Family].queueFlags & Kind); ++Family);
+    free(Families);
     if (Family == Count)
     {
         skip("%s: no queue with the flags %#x\n", Gpu->Name, Kind);
@@ -549,8 +556,8 @@ ForEachDevice(VkQueueFlags Kind, GPU_TEST Test)
     VkApplicationInfo App = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
     VkInstanceCreateInfo Info = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
     HMODULE Loader = LoadLibraryA("vulkan-1.dll");
-    VkPhysicalDevice Physical[8];
-    uint32_t Count = ARRAYSIZE(Physical), i;
+    VkPhysicalDevice *Physical = NULL;
+    uint32_t Count = 0, i;
     VkInstance Instance;
     VkResult Result;
 
@@ -565,19 +572,36 @@ ForEachDevice(VkQueueFlags Kind, GPU_TEST Test)
     App.apiVersion = VK_API_VERSION_1_0;
     Info.pApplicationInfo = &App;
     Result = pCreateInstance(&Info, NULL, &Instance);
-    if (Result != VK_SUCCESS)
+    if (Result == VK_ERROR_INCOMPATIBLE_DRIVER)
     {
-        skip("vkCreateInstance returned %d\n", Result);
+        skip("No Vulkan driver\n");
         return;
     }
-    Result = pEnumeratePhysicalDevices(Instance, &Count, Physical);
-    ok(Result == VK_SUCCESS || Result == VK_INCOMPLETE, "vkEnumeratePhysicalDevices returned %d\n", Result);
-    if (Result < 0)
-        Count = 0;
+    ok(Result == VK_SUCCESS, "vkCreateInstance returned %d\n", Result);
+    if (Result != VK_SUCCESS)
+        return;
+    Result = pEnumeratePhysicalDevices(Instance, &Count, NULL);
+    ok(Result == VK_SUCCESS, "vkEnumeratePhysicalDevices returned %d\n", Result);
+    if (Result != VK_SUCCESS)
+        goto Cleanup;
     if (!Count)
+    {
         skip("No Vulkan device\n");
+        goto Cleanup;
+    }
+    Physical = calloc(Count, sizeof(*Physical));
+    ok(Physical != NULL, "No memory for %u devices\n", Count);
+    if (!Physical)
+        goto Cleanup;
+    Result = pEnumeratePhysicalDevices(Instance, &Count, Physical);
+    ok(Result == VK_SUCCESS, "vkEnumeratePhysicalDevices returned %d\n", Result);
+    if (Result != VK_SUCCESS)
+        goto Cleanup;
     for (i = 0; i < Count; ++i)
         TestDevice(Physical[i], Kind, Test);
+
+Cleanup:
+    free(Physical);
     pDestroyInstance(Instance, NULL);
 }
 
