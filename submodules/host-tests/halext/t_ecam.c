@@ -243,6 +243,46 @@ TestMcfg(VOID)
     CHECK(HalpAcpiMcfgAllocations[HalpAcpiMcfgAllocationCount - 1].PciSegment == HalpAcpiMcfgAllocationCount - 1);
 }
 
+/* Two ranges of one segment with the same base, the higher buses first */
+static VOID
+TestSharedBase(VOID)
+{
+    static const struct { ULONG Bus, Device, Function; ULONGLONG Address; } Mapped[] =
+    {
+        {0x90, 0, 0, 0x29000000}, {0x91, 0, 0, 0x29100000}, {0xaf, 0, 0, 0x2af00000}, {0x90, 1, 2, 0x2900a000},
+        {0x00, 0, 0, 0x20000000}, {0x10, 0, 0, 0x21000000}, {0x3f, 31, 7, 0x23fff000},
+    };
+    struct
+    {
+        HALP_ACPI_MCFG Table;
+        HALP_ACPI_MCFG_ALLOCATION Entries[2];
+    } Input = {0};
+    PCI_SLOT_NUMBER Slot = {0};
+    UCHAR Bytes[4];
+    ULONG Before;
+
+    HalpAcpiMcfgAllocationCount = 0;
+    Faults = 0;
+    Input.Table.Header.Length = sizeof(Input);
+    Input.Entries[0] = (HALP_ACPI_MCFG_ALLOCATION){0x20000000, 0, 0x90, 0xaf, 0};
+    Input.Entries[1] = (HALP_ACPI_MCFG_ALLOCATION){0x20000000, 0, 0x00, 0x3f, 0};
+    HalpInstallMcfg(&Input);
+    CHECK(HalpAcpiMcfgAllocationCount == 2 && !Faults);
+    for (ULONG i = 0; i < RTL_NUMBER_OF(Mapped); ++i)
+    {
+        Slot.u.bits.DeviceNumber = Mapped[i].Device;
+        Slot.u.bits.FunctionNumber = Mapped[i].Function;
+        CHECK(HalpAcpiAccessConfigEcam(FALSE, 0, Mapped[i].Bus, Slot, Bytes, 0, sizeof(Bytes)));
+        CHECK(Address == Mapped[i].Address);
+    }
+    Slot.u.AsULONG = 0;
+    Before = Maps;
+    CHECK(!HalpAcpiAccessConfigEcam(FALSE, 0, 0x40, Slot, Bytes, 0, sizeof(Bytes)));
+    CHECK(!HalpAcpiAccessConfigEcam(FALSE, 0, 0x8f, Slot, Bytes, 0, sizeof(Bytes)));
+    CHECK(!HalpAcpiAccessConfigEcam(FALSE, 0, 0xb0, Slot, Bytes, 0, sizeof(Bytes)));
+    CHECK(Maps == Before);
+}
+
 int main(void)
 {
     PCI_SLOT_NUMBER Slot = {0};
@@ -333,6 +373,7 @@ int main(void)
     CHECK(!(HalpAcpiEcamCoverageFlags & HALP_ACPI_ECAM_COVERAGE_USED));
     FailMap = FALSE;
     TestMcfg();
+    TestSharedBase();
     TestDeviceTree();
     printf("ECAM: %u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
