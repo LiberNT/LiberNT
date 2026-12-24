@@ -50,6 +50,7 @@ static BOOL OpenFolder(PCWSTR Folder)
     SHELLEXECUTEINFOW Info = { sizeof(Info), SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI, NULL, L"open", L"explorer.exe",
                                Folder, NULL, SW_SHOWNORMAL };
     HANDLE Hosts[2];
+    ULONGLONG End = GetTickCount64() + LIMIT, Now;
     DWORD Count = 0, Shell = 0, Code, Wait;
     HWINEVENTHOOK Hook;
     MSG Message;
@@ -71,7 +72,8 @@ static BOOL OpenFolder(PCWSTR Folder)
             Hosts[Count++] = Info.hProcess;
         while (!Window && Count)
         {
-            Wait = MsgWaitForMultipleObjects(Count, Hosts, FALSE, LIMIT, QS_ALLINPUT);
+            Now = GetTickCount64();
+            Wait = Now < End ? MsgWaitForMultipleObjects(Count, Hosts, FALSE, (DWORD)(End - Now), QS_ALLINPUT) : WAIT_TIMEOUT;
             while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
                 DispatchMessageW(&Message);
             if (Wait >= WAIT_OBJECT_0 + Count)
@@ -81,7 +83,12 @@ static BOOL OpenFolder(PCWSTR Folder)
                 ok(FALSE, "The wait for the window failed with %lu, error %lu\n", Wait, GetLastError());
                 break;
             }
-            if (!GetExitCodeProcess(Hosts[Wait], &Code) || Code)
+            if (!GetExitCodeProcess(Hosts[Wait], &Code))
+            {
+                ok(FALSE, "Explorer ended and its exit code cannot be read, error %lu\n", GetLastError());
+                break;
+            }
+            if (Code)
             {
                 ok(FALSE, "Explorer ended with %lu\n", Code);
                 break;
@@ -126,6 +133,17 @@ static BOOL TakePicture(HWND Tree, LONG Left, LONG Width, LONG Height, COLORREF 
     return TRUE;
 }
 
+static BOOL SetHeight(HWND Tree, const RECT *Frame, LONG Height, LONG Expected)
+{
+    BOOL Set = SetWindowPos(Tree, NULL, 0, 0, Frame->right - Frame->left, Height,
+                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT Client = { 0 };
+
+    ok(Set, "The list was not made %ld high, error %lu\n", Expected, GetLastError());
+    ok(GetClientRect(Tree, &Client) && Client.bottom == Expected, "The list is %ld high, not %ld\n", Client.bottom, Expected);
+    return Set && Client.bottom == Expected;
+}
+
 static VOID TestRows(HWND Tree)
 {
     LONG Dpi = GetDpiForWindow(Tree), Left = MulDiv(53, Dpi, 96), Width = MulDiv(32, Dpi, 96);
@@ -153,16 +171,14 @@ static VOID TestRows(HWND Tree)
         ok(Ink > 0, "The list shows no names\n");
         for (Cut = Row + Step; Cut < Height; Cut += Step)
         {
-            SetWindowPos(Tree, NULL, 0, 0, Frame.right - Frame.left, Cut + (Frame.bottom - Frame.top - Client.bottom),
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-            if (!TakePicture(Tree, Left, Width, Cut, Part))
+            if (!SetHeight(Tree, &Frame, Cut + (Frame.bottom - Frame.top - Client.bottom), Cut) ||
+                !TakePicture(Tree, Left, Width, Cut, Part))
                 break;
             for (Index = Wrong = 0; Index < Width * Cut; Index++)
                 Wrong += Part[Index] != Full[Index];
             ok(Wrong == 0, "Cut off at %ld with rows of %ld the names differ in %ld pixels\n", Cut, Row, Wrong);
         }
-        SetWindowPos(Tree, NULL, 0, 0, Frame.right - Frame.left, Frame.bottom - Frame.top,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetHeight(Tree, &Frame, Frame.bottom - Frame.top, Client.bottom);
     }
     if (Part)
         HeapFree(GetProcessHeap(), 0, Part);
@@ -189,7 +205,8 @@ START_TEST(FilesNavCutRow)
     Moved = GetCursorPos(&Cursor) && SetCursorPos(0, 0);
     if (OpenFolder(Folder))
     {
-        SetWindowPos(Window, HWND_TOPMOST, 40, 40, 900, 560, SWP_NOACTIVATE);
+        ok(SetWindowPos(Window, HWND_TOPMOST, 40, 40, 900, 560, SWP_NOACTIVATE), "The window was not placed, error %lu\n",
+           GetLastError());
         Tree = FindTree(Window);
         ok(Tree != NULL, "The navigation list is missing\n");
         if (Tree)
