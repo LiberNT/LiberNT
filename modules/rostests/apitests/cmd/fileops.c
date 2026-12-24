@@ -580,6 +580,11 @@ START_TEST(movevolume)
 START_TEST(pausecmd)
 {
     static const CHAR Prompt[] = "Press any key to continue . . . \r\n";
+    static const PCSTR Requests[] = { "pause /?", "pause/?", "pause /?x", "pause / ?",
+                                      "pause x /?", "pause /q /?", "pause /,?", "pause /;?", "pause /=?" };
+    CMD_RESULT Result;
+    SIZE_T Index;
+
     if (!SetupDirs("p"))
         return;
 
@@ -593,6 +598,25 @@ START_TEST(pausecmd)
     CheckCmd("pause&set /p PAUSE_TEXT=&set PAUSE_TEXT", "ABCD\r\n",
              "Press any key to continue . . . \r\nPAUSE_TEXT=BCD\r\n", "", 0);
 
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        if (RunCmd(Requests[Index], "A", &Result))
+        {
+            ok(strstr(Result.Out, "Suspends processing of a batch program") ||
+               strstr(Result.Out, "PAUSE displays a message"), "%s printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+    WriteText("wait.cmd", "@echo off\r\ncmd /d /c exit 7\r\npause /?\r\n"
+              "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
+    if (RunCmd("wait.cmd", "A", &Result))
+    {
+        ok(strstr(Result.Out, "Suspends processing of a batch program") ||
+           strstr(Result.Out, "PAUSE displays a message"), "pause /? printed %s\n", Result.Out);
+        ok(!*Result.Err, "pause /? wrote %s to stderr\n", Result.Err);
+        ok(Result.Exit == 7, "pause /? changed the previous status: %lu\n", Result.Exit);
+    }
     WriteText("wait.cmd", "@echo off\r\ncmd /d /c exit 7\r\npause\r\n"
               "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
     CheckCmd("wait.cmd", "", Prompt, "", 7);
