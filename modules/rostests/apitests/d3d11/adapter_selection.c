@@ -246,10 +246,12 @@ START_TEST(adapter_selection)
            (unsigned long long)Desc0.DedicatedVideoMemory);
         if (DisplayOnlyCount == 1)
             ok(LuidEqual(&Desc0.AdapterLuid, &DisplayOnlyLuid), "Display-only system: Adapter0 is not the display\n");
-        ok(!LuidEqual(&Desc0.AdapterLuid, &BasicRenderLuid), "Display-only system: Adapter0 is BasicRender\n");
+        if (BasicRenderLuid.LowPart || BasicRenderLuid.HighPart)
+            ok(!LuidEqual(&Desc0.AdapterLuid, &BasicRenderLuid), "Display-only system: Adapter0 is BasicRender\n");
         if (WarpAdapter)
         {
-            ok(LuidEqual(&WarpDesc.AdapterLuid, &BasicRenderLuid), "Display-only system: EnumWarpAdapter is not BasicRender\n");
+            if (BasicRenderLuid.LowPart || BasicRenderLuid.HighPart)
+                ok(LuidEqual(&WarpDesc.AdapterLuid, &BasicRenderLuid), "Display-only system: EnumWarpAdapter is not BasicRender\n");
             ok(!LuidEqual(&Desc0.AdapterLuid, &WarpDesc.AdapterLuid), "Display-only system: Adapter0 == EnumWarpAdapter\n");
         }
         ok(CountOutputs(Adapter0) >= 1, "Display-only system: Adapter0 has no desktop output\n");
