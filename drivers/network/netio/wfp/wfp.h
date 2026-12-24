@@ -139,6 +139,8 @@ typedef struct _WFP_FLOW
     UCHAR Protocol;
     BOOLEAN Outbound;
     BOOLEAN Loopback;
+    BOOLEAN SendEnded;
+    BOOLEAN ReceiveEnded;
     LIST_ENTRY Contexts;
 } WFP_FLOW, *PWFP_FLOW;
 

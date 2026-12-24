@@ -52,6 +52,8 @@ typedef struct _PROXY_HELD
 #define PROXY_MODE_INJECT 1
 #define PROXY_MODE_DEFER_SEND 2
 #define PROXY_MODE_CLONE 3
+#define PROXY_MODE_HOLD_DATA 4
+#define PROXY_MODE_HOLD_ALL 5
 
 typedef struct _WFP_EVENT
 {
@@ -133,6 +135,10 @@ static volatile LONG CompleteCount;
 static NTSTATUS CompleteStatus[MAX_PROXIED];
 static KEVENT ProxyIdle;
 static PROXY_HELD ProxyHeld[2];
+static KEVENT ProxyEnded;
+static KEVENT ProxyHasData;
+static volatile LONG FloodCompleted;
+static volatile LONG FloodFailed;
 
 static
 BOOLEAN
@@ -708,6 +714,37 @@ ProxyDeferSend(
     return ProxyInject(FlowHandle, Data);
 }
 
+/* Keeps what the client receives. Returns FALSE for an indication that goes on. */
+static
+BOOLEAN
+ProxyHoldReceive(
+    _In_ UINT64 FlowHandle,
+    _In_ UINT16 LocalPort,
+    _In_ const FWPS_STREAM_DATA0 *Data)
+{
+    PPROXY_HELD Held = &ProxyHeld[0];
+    SIZE_T Copied = 0;
+
+    if (!(Data->flags & FWPS_STREAM_FLAG_RECEIVE) || LocalPort == WFPTCP_SERVER_PORT)
+    {
+        return FALSE;
+    }
+    if (Data->flags & FWPS_STREAM_FLAG_RECEIVE_DISCONNECT)
+    {
+        Held->FlowHandle = FlowHandle;
+        KeSetEvent(&ProxyEnded, IO_NO_INCREMENT, FALSE);
+        return ProxyMode == PROXY_MODE_HOLD_ALL;
+    }
+    if (Held->Length == 0 && Data->dataLength <= sizeof(Held->Data))
+    {
+        FwpsCopyStreamDataToBuffer0(Data, Held->Data, Data->dataLength, &Copied);
+        Held->FlowHandle = FlowHandle;
+        Held->Length = Copied;
+        KeSetEvent(&ProxyHasData, IO_NO_INCREMENT, FALSE);
+    }
+    return TRUE;
+}
+
 static
 VOID
 NTAPI
@@ -723,7 +760,6 @@ ProxyClassify(
     FWPS_STREAM_CALLOUT_IO_PACKET0 *Packet = LayerData;
     LONG Index;
 
-    UNREFERENCED_PARAMETER(Values);
     UNREFERENCED_PARAMETER(ClassifyContext);
     UNREFERENCED_PARAMETER(Filter);
     UNREFERENCED_PARAMETER(FlowContext);
@@ -735,6 +771,19 @@ ProxyClassify(
     if (Packet == NULL || Packet->streamData == NULL)
     {
         ClassifyOut->actionType = FWP_ACTION_PERMIT;
+        return;
+    }
+    if (ProxyMode == PROXY_MODE_HOLD_DATA || ProxyMode == PROXY_MODE_HOLD_ALL)
+    {
+        if (ProxyHoldReceive(Metadata->flowHandle, Values->incomingValue[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT].value.uint16, Packet->streamData))
+        {
+            ClassifyOut->actionType = FWP_ACTION_BLOCK;
+            ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+        }
+        else
+        {
+            ClassifyOut->actionType = FWP_ACTION_PERMIT;
+        }
         return;
     }
 
@@ -1360,6 +1409,8 @@ TestSetup(
         ok(NblPool != NULL, "NdisAllocateNetBufferListPool failed\n");
     }
     KeInitializeEvent(&ProxyIdle, NotificationEvent, TRUE);
+    KeInitializeEvent(&ProxyEnded, NotificationEvent, FALSE);
+    KeInitializeEvent(&ProxyHasData, NotificationEvent, FALSE);
 
     TestRedirectHandle();
     TestExportsAreCode();
@@ -1567,6 +1618,8 @@ TestProxy(
     RtlZeroMemory(ProxyEvents, sizeof(ProxyEvents));
     RtlZeroMemory(CompleteStatus, sizeof(CompleteStatus));
     RtlZeroMemory(ProxyHeld, sizeof(ProxyHeld));
+    KeClearEvent(&ProxyEnded);
+    KeClearEvent(&ProxyHasData);
     InterlockedExchange(&ProxyMode, Mode);
 }
 
@@ -1662,6 +1715,143 @@ TestProxied(VOID)
               Index, Events[Index].LayerId, Events[Index].StreamFlags, (ULONG)Events[Index].DataLength, (PCSTR)Events[Index].Data);
     }
     EventCount = 0;
+}
+
+static
+VOID
+TestHeld(VOID)
+{
+    LARGE_INTEGER Timeout;
+    NTSTATUS Status;
+
+    Timeout.QuadPart = -10 * 1000 * 1000 * 5;
+    Status = KeWaitForSingleObject(&ProxyEnded, Executive, KernelMode, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong((ULONG)ProxyHeld[0].Length, 8UL);
+}
+
+static
+VOID
+TestRelease(
+    _In_ BOOLEAN Late)
+{
+    LARGE_INTEGER Timeout;
+    LONG Mode = ProxyMode;
+    NTSTATUS Status;
+
+    Status = ProxyInjectBuffer(~ProxyHeld[0].FlowHandle, FWPS_STREAM_FLAG_RECEIVE, ProxyHeld[0].Data, ProxyHeld[0].Length);
+    ok_eq_hex(Status, STATUS_NOT_FOUND);
+    Status = ProxyInjectBuffer(ProxyHeld[0].FlowHandle, FWPS_STREAM_FLAG_RECEIVE, ProxyHeld[0].Data, ProxyHeld[0].Length);
+    /* Once both directions have ended nothing goes into the stream anymore */
+    ok_eq_hex(Status, Late ? STATUS_NOT_FOUND : STATUS_SUCCESS);
+    if (Mode == PROXY_MODE_HOLD_ALL)
+    {
+        Status = ProxyInjectBuffer(ProxyHeld[0].FlowHandle, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, NULL, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    Timeout.QuadPart = -10 * 1000 * 1000 * 5;
+    while (ProxyPending != 0 &&
+           KeWaitForSingleObject(&ProxyIdle, Executive, KernelMode, FALSE, &Timeout) == STATUS_SUCCESS)
+    {
+        NOTHING;
+    }
+    ok_eq_long(ProxyPending, 0L);
+    ok_eq_long(CompleteCount, Late ? 0L : 1L);
+    ok_eq_hex(CompleteStatus[0], STATUS_SUCCESS);
+    InterlockedExchange(&ProxyMode, 0);
+}
+
+static
+VOID
+NTAPI
+FloodComplete(
+    _In_ PVOID Context,
+    _Inout_ PNET_BUFFER_LIST NetBufferList,
+    _In_ BOOLEAN DispatchLevel)
+{
+    PMDL Mdl = Context;
+
+    UNREFERENCED_PARAMETER(DispatchLevel);
+
+    if (NetBufferList->Status != STATUS_SUCCESS)
+    {
+        InterlockedIncrement(&FloodFailed);
+    }
+    InterlockedIncrement(&FloodCompleted);
+    FwpsFreeNetBufferList0(NetBufferList);
+    ExFreePoolWithTag(MmGetMdlVirtualAddress(Mdl), PROXY_TAG);
+    IoFreeMdl(Mdl);
+    if (InterlockedDecrement(&ProxyPending) == 0)
+    {
+        KeSetEvent(&ProxyIdle, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+/* Puts far more data into the stream than the program's receive buffer takes */
+static
+VOID
+TestFlood(VOID)
+{
+    PNET_BUFFER_LIST NetBufferList;
+    LARGE_INTEGER Timeout;
+    NTSTATUS Status;
+    ULONG Block, Index;
+    PUCHAR Buffer;
+    PMDL Mdl;
+
+    Timeout.QuadPart = -10 * 1000 * 1000 * 5;
+    Status = KeWaitForSingleObject(&ProxyHasData, Executive, KernelMode, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    FloodCompleted = 0;
+    FloodFailed = 0;
+    for (Block = 0; Block < WFPTCP_FLOOD_BLOCKS; Block++)
+    {
+        Buffer = ExAllocatePoolZero(NonPagedPoolNx, WFPTCP_FLOOD_BLOCK_SIZE, PROXY_TAG);
+        Mdl = Buffer != NULL ? IoAllocateMdl(Buffer, WFPTCP_FLOOD_BLOCK_SIZE, FALSE, FALSE, NULL) : NULL;
+        ok(Mdl != NULL, "out of memory\n");
+        if (Mdl == NULL)
+        {
+            if (Buffer != NULL)
+                ExFreePoolWithTag(Buffer, PROXY_TAG);
+            break;
+        }
+        for (Index = 0; Index < WFPTCP_FLOOD_BLOCK_SIZE; Index++)
+        {
+            Buffer[Index] = WFPTCP_FLOOD_BYTE(Block * WFPTCP_FLOOD_BLOCK_SIZE + Index);
+        }
+        MmBuildMdlForNonPagedPool(Mdl);
+        Status = FwpsAllocateNetBufferAndNetBufferList0(NblPool, 0, 0, Mdl, 0, WFPTCP_FLOOD_BLOCK_SIZE, &NetBufferList);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (InterlockedIncrement(&ProxyPending) == 1)
+        {
+            KeClearEvent(&ProxyIdle);
+        }
+        Status = FwpsStreamInjectAsync0(InjectionHandle, NULL, 0, ProxyHeld[0].FlowHandle, ProxyCalloutId, FWPS_LAYER_STREAM_V4,
+                                        FWPS_STREAM_FLAG_RECEIVE, NetBufferList, WFPTCP_FLOOD_BLOCK_SIZE, FloodComplete, Mdl);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            FloodComplete(Mdl, NetBufferList, FALSE);
+        }
+    }
+}
+
+static
+VOID
+TestFlooded(VOID)
+{
+    LARGE_INTEGER Timeout;
+
+    Timeout.QuadPart = -10 * 1000 * 1000 * 5;
+    while (ProxyPending != 0 &&
+           KeWaitForSingleObject(&ProxyIdle, Executive, KernelMode, FALSE, &Timeout) == STATUS_SUCCESS)
+    {
+        NOTHING;
+    }
+    ok_eq_long(ProxyPending, 0L);
+    ok_eq_long(FloodCompleted, (LONG)WFPTCP_FLOOD_BLOCKS);
+    ok_eq_long(FloodFailed, 0L);
+    InterlockedExchange(&ProxyMode, 0);
 }
 
 static
@@ -1962,6 +2152,38 @@ TestMessageHandler(
 
         case IOCTL_WFPTCP_PROXY_CLONE:
             TestProxy(PROXY_MODE_CLONE);
+            break;
+
+        case IOCTL_WFPTCP_HOLD_DATA:
+            TestProxy(PROXY_MODE_HOLD_DATA);
+            break;
+
+        case IOCTL_WFPTCP_HOLD_ALL:
+            TestProxy(PROXY_MODE_HOLD_ALL);
+            break;
+
+        case IOCTL_WFPTCP_HELD:
+            TestHeld();
+            break;
+
+        case IOCTL_WFPTCP_RELEASE:
+            TestRelease(FALSE);
+            break;
+
+        case IOCTL_WFPTCP_RELEASE_LATE:
+            TestRelease(TRUE);
+            break;
+
+        case IOCTL_WFPTCP_FLOOD:
+            TestFlood();
+            break;
+
+        case IOCTL_WFPTCP_FLOODED:
+            TestFlooded();
+            break;
+
+        case IOCTL_WFPTCP_RELEASED:
+            EventCount = 0;
             break;
 
         case IOCTL_WFPTCP_CLONED:
