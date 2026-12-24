@@ -26,6 +26,14 @@ static HRESULT WINAPI CountSurface1(IDirectDrawSurface *surface, DDSURFACEDESC *
     return DDENUMRET_OK;
 }
 
+static HRESULT WINAPI CountSurface4(IDirectDrawSurface4 *surface, DDSURFACEDESC2 *desc, void *context)
+{
+    ++*(ULONG *)context;
+    if (surface)
+        IDirectDrawSurface4_Release(surface);
+    return DDENUMRET_OK;
+}
+
 static void TestDescriptions(IDirectDraw7 *ddraw)
 {
     static const struct
@@ -67,6 +75,8 @@ static void TestDescriptions(IDirectDraw7 *ddraw)
     };
     IDirectDrawSurface7 *surface = NULL;
     IDirectDraw *ddraw1 = NULL;
+    IDirectDraw2 *ddraw2 = NULL;
+    IDirectDraw4 *ddraw4 = NULL;
     DDSURFACEDESC2 desc;
     DDSURFACEDESC desc1;
     ULONG count;
@@ -112,6 +122,38 @@ static void TestDescriptions(IDirectDraw7 *ddraw)
             ok(count == (i == 1), "version 1, size %lu: %lu surfaces\n", desc1.dwSize, count);
         }
         IDirectDraw_Release(ddraw1);
+    }
+    hr = IDirectDraw7_QueryInterface(ddraw, &IID_IDirectDraw2, (void **)&ddraw2);
+    ok(hr == S_OK, "QueryInterface: %#lx\n", hr);
+    if (ddraw2)
+    {
+        for (i = 0; i < 3; i++)
+        {
+            memset(&desc1, 0, sizeof(desc1));
+            desc1.dwSize = sizeof(desc1) + i - 1;
+            count = 0;
+            hr = IDirectDraw2_EnumSurfaces(ddraw2, DDENUMSURFACES_DOESEXIST | DDENUMSURFACES_ALL, &desc1, &count,
+                                           CountSurface1);
+            ok(hr == (i == 1 ? DD_OK : DDERR_INVALIDPARAMS), "version 2, size %lu: %#lx\n", desc1.dwSize, hr);
+            ok(count == (i == 1), "version 2, size %lu: %lu surfaces\n", desc1.dwSize, count);
+        }
+        IDirectDraw2_Release(ddraw2);
+    }
+    hr = IDirectDraw7_QueryInterface(ddraw, &IID_IDirectDraw4, (void **)&ddraw4);
+    ok(hr == S_OK, "QueryInterface: %#lx\n", hr);
+    if (ddraw4)
+    {
+        for (i = 0; i < ARRAYSIZE(tests); i++)
+        {
+            desc.dwSize = tests[i].size;
+            desc.dwFlags = tests[i].desc_flags;
+            desc.dwWidth = tests[i].width;
+            count = 0;
+            hr = IDirectDraw4_EnumSurfaces(ddraw4, tests[i].flags, &desc, &count, CountSurface4);
+            ok(hr == tests[i].expected, "version 4, %s: %#lx\n", tests[i].name, hr);
+            ok(count == tests[i].count, "version 4, %s: %lu surfaces\n", tests[i].name, count);
+        }
+        IDirectDraw4_Release(ddraw4);
     }
     IDirectDrawSurface7_Release(surface);
 }

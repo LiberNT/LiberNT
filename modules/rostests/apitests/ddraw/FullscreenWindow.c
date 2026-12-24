@@ -32,24 +32,22 @@ START_TEST(FullscreenWindow)
         { "background popup", WS_POPUP, TRUE, FALSE, 0 },
         { "foreground popup", WS_POPUP, TRUE, TRUE, 0 },
     };
+    INPUT input = { INPUT_MOUSE };
     RECT screen, start, rect, *expected;
     LONG style, exstyle, topmost;
     IDirectDraw7 *ddraw;
-    HWND window, other, first;
-    DWORD thread;
+    HWND window, other, first, above;
     HRESULT hr;
     UINT i;
 
     SetRect(&screen, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     SetRect(&start, 40, 50, 240, 200);
 
-    /* A process that isn't in the foreground may not call SetForegroundWindow */
-    thread = GetWindowThreadProcessId(GetForegroundWindow(), NULL);
-    AttachThreadInput(GetCurrentThreadId(), thread, TRUE);
+    /* The process that sent the last input may call SetForegroundWindow */
+    SendInput(1, &input, sizeof(input));
     first = CreateWindowW(L"static", L"first", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 300, 300, 200, 150, NULL, NULL, NULL,
                           NULL);
     SetForegroundWindow(first);
-    AttachThreadInput(GetCurrentThreadId(), thread, FALSE);
     ok(GetForegroundWindow() == first, "the test isn't in the foreground\n");
 
     for (i = 0; i < ARRAYSIZE(tests); i++)
@@ -77,6 +75,9 @@ START_TEST(FullscreenWindow)
             GetWindowRect(window, &rect);
             ok(EqualRect(&rect, expected), "%s: exclusive %s\n", tests[i].name, wine_dbgstr_rect(&rect));
             ok(GetForegroundWindow() == window, "%s: not in the foreground\n", tests[i].name);
+            ok(IsWindowVisible(window) == tests[i].visible, "%s: visible %d\n", tests[i].name, IsWindowVisible(window));
+            for (above = GetWindow(window, GW_HWNDPREV); above && above != other; above = GetWindow(above, GW_HWNDPREV));
+            ok(!above, "%s: still behind the other window\n", tests[i].name);
             ok(GetWindowLongW(window, GWL_STYLE) == style, "%s: style %#lx, was %#lx\n", tests[i].name,
                GetWindowLongW(window, GWL_STYLE), style);
             ok(GetWindowLongW(window, GWL_EXSTYLE) == (exstyle | topmost), "%s: extended style %#lx, was %#lx\n",

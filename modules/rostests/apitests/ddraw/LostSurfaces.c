@@ -73,12 +73,11 @@ static void RefuseLevel(const char *Step, HWND Window, DWORD Level, HRESULT Expe
 
 static void Activate(HWND Window)
 {
-    DWORD Thread = GetWindowThreadProcessId(GetForegroundWindow(), NULL);
-    BOOL Attached = Thread && Thread != GetCurrentThreadId() && AttachThreadInput(GetCurrentThreadId(), Thread, TRUE);
+    /* The process that sent the last input may call SetForegroundWindow */
+    INPUT Input = { INPUT_MOUSE };
 
+    SendInput(1, &Input, sizeof(Input));
     SetForegroundWindow(Window);
-    if (Attached)
-        AttachThreadInput(GetCurrentThreadId(), Thread, FALSE);
     PumpMessages();
     ok(GetForegroundWindow() == Window, "The window is not in the foreground\n");
 }
