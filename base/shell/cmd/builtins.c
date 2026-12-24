@@ -3851,7 +3851,12 @@ RETURN_CODE WCMD_setshow_path(const WCHAR *args)
 {
   WCHAR string[1024];
 
+#ifdef __LIBERNT__
+  args += wcsspn(args, L" \t,=");
+  if (!*args) {
+#else
   if (!*param1 && !*param2) {
+#endif
     if (!GetEnvironmentVariableW(L"PATH", string, ARRAY_SIZE(string)))
       wcscpy(string, L"(null)");
     WCMD_output_asis(L"PATH=");
@@ -3859,8 +3864,12 @@ RETURN_CODE WCMD_setshow_path(const WCHAR *args)
     WCMD_output_asis(L"\r\n");
   }
   else {
+#ifdef __LIBERNT__
+    if (*args == L';' && !args[wcsspn(args, L" \t,=;")]) args = NULL;
+#else
     if (*args == '=') args++; /* Skip leading '=' */
     if (args[0] == L';' && *WCMD_skip_leading_spaces((WCHAR *)(args + 1)) == L'\0') args = NULL;
+#endif
     if (!SetEnvironmentVariableW(L"PATH", args))
     {
         WCMD_print_error();
