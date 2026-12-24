@@ -4092,7 +4092,7 @@ RETURN_CODE WCMD_shift(const WCHAR *args)
     int i;
 
     args += wcsspn(args, L" \t,;=");
-    if (!*args)
+    if (!extensions || !*args)
       start = 0;
     else if (args[0] == L'/' && args[1] >= L'0' && args[1] <= L'8')
       start = args[1] - L'0';
