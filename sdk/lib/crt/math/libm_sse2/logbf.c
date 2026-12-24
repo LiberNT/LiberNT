@@ -56,9 +56,11 @@ float _logbf(float x)
         return x;
       else
         {
-          /* x is NaN, result is NaN */
+          /* x is NaN; quiet it bitwise without raising invalid */
+          float result;
           errno = EDOM;
-          return x * x;
+          PUT_BITS_SP32(ux | QNANBITPATT_SP32, result);
+          return result;
         }
     }
   else

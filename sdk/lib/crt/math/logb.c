@@ -56,9 +56,13 @@ float _logbf(float x)
     }
     if (e == 0xff)                  /* inf or NaN */
     {
-        /* Windows 11 returns the input unchanged; a NaN input sets EDOM. */
         if ((m & 0x007fffffU) != 0)
+        {
+            /* Windows 11 quiets a NaN input bitwise, without invalid, and sets EDOM. */
             errno = EDOM;
+            u.i |= 0x00400000U;
+            return u.f;
+        }
         return x;
     }
     return (float)(e - 0x7f);
