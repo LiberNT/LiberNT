@@ -115,6 +115,70 @@ static VOID TestInParts(PCSTR Case, DWORD Length)
     NetApiBufferFree(Groups);
 }
 
+/* the first page and the start of the second one */
+static VOID CheckPages(PCSTR Case, const LOCALGROUP_INFO_1 *Groups, DWORD All, DWORD Length, DWORD Wanted, DWORD Bytes)
+{
+    LOCALGROUP_INFO_1 *Part = NULL;
+    DWORD Read = 0xDEADBEEF, Left = 0xDEADBEEF, Size = 0, Index;
+    DWORD_PTR Resume = 0;
+    NET_API_STATUS Status;
+
+    winetest_push_context("%s, %lu bytes", Case, Length);
+    Status = NetLocalGroupEnum(NULL, 1, (LPBYTE *)&Part, Length, &Read, &Left, &Resume);
+    if (Wanted == 0)
+        ok(Status == NERR_BufTooSmall, "The first page returned %lu\n", Status);
+    else
+        ok(Status == (Wanted == All ? NERR_Success : ERROR_MORE_DATA), "The first page returned %lu\n", Status);
+    ok(Read == Wanted, "The first page has %lu groups and not %lu\n", Read, Wanted);
+    for (Index = 0; Part != NULL && Index < min(Read, Wanted); Index++)
+        ok(!lstrcmpW(Part[Index].lgrpi1_name, Groups[Index].lgrpi1_name) &&
+           !lstrcmpW(Part[Index].lgrpi1_comment, Groups[Index].lgrpi1_comment), "Group %lu is %ls and not %ls\n", Index,
+           Part[Index].lgrpi1_name, Groups[Index].lgrpi1_name);
+    if (Wanted != 0)
+    {
+        ok(Part != NULL && NetApiBufferSize(Part, &Size) == NERR_Success && Size >= Bytes && Size <= (Length + 7) / 8 * 8,
+           "The first page has %lu bytes for %lu bytes of groups\n", Size, Bytes);
+    }
+    if (Part != NULL)
+        NetApiBufferFree(Part);
+    if (Status == ERROR_MORE_DATA)
+    {
+        Part = NULL;
+        Status = NetLocalGroupEnum(NULL, 1, (LPBYTE *)&Part, MAX_PREFERRED_LENGTH, &Read, &Left, &Resume);
+        ok(Status == NERR_Success && Read == All - Wanted, "The rest returned %lu with %lu groups\n", Status, Read);
+        ok(Part != NULL && Read != 0 && !lstrcmpW(Part[0].lgrpi1_name, Groups[Wanted].lgrpi1_name),
+           "The rest starts with %ls and not %ls\n", Part != NULL && Read != 0 ? Part[0].lgrpi1_name : L"nothing",
+            Groups[Wanted].lgrpi1_name);
+        if (Part != NULL)
+            NetApiBufferFree(Part);
+    }
+    winetest_pop_context();
+}
+
+/* the smallest size that lets each number of groups in, and one byte less */
+static VOID TestSizes(PCSTR Case)
+{
+    LOCALGROUP_INFO_1 *Groups = NULL;
+    DWORD All = 0, Total = 0, Count, Bytes = 0, Before, Least;
+    NET_API_STATUS Status;
+
+    Status = NetLocalGroupEnum(NULL, 1, (LPBYTE *)&Groups, MAX_PREFERRED_LENGTH, &All, &Total, NULL);
+    ok(Status == NERR_Success && Groups != NULL && All > 2, "%s: NetLocalGroupEnum returned %lu with %lu groups\n", Case,
+       Status, All);
+    for (Count = 1; Groups != NULL && Count <= All; Count++)
+    {
+        Before = Bytes;
+        Bytes += sizeof(*Groups) + (lstrlenW(Groups[Count - 1].lgrpi1_name) + 1) * sizeof(WCHAR) +
+                 (lstrlenW(Groups[Count - 1].lgrpi1_comment) + 1) * sizeof(WCHAR);
+        /* the first group needs all of its bytes, a page with more is rounded up to 8 bytes and may be 7 too large */
+        Least = Count == 1 ? Bytes : (Bytes + 7) / 8 * 8 - 7;
+        CheckPages(Case, Groups, All, Least, Count, Bytes);
+        CheckPages(Case, Groups, All, Least - 1, Count - 1, Before);
+    }
+    if (Groups != NULL)
+        NetApiBufferFree(Groups);
+}
+
 START_TEST(NetLocalGroupEnum)
 {
     LOCALGROUP_INFO_1 Own = { (LPWSTR)OWN_GROUP, (LPWSTR)OWN_COMMENT };
@@ -129,6 +193,7 @@ START_TEST(NetLocalGroupEnum)
     TestAtOnce("built-in groups", 0);
     TestTooSmall();
     TestInParts("built-in groups, 512 bytes", 512);
+    TestSizes("built-in groups");
 
     Status = NetLocalGroupAdd(NULL, 1, (LPBYTE)&Own, NULL);
     if (Status == ERROR_ACCESS_DENIED)
@@ -141,6 +206,7 @@ START_TEST(NetLocalGroupEnum)
         return;
     TestAtOnce("with an own group", 1);
     TestInParts("with an own group, 512 bytes", 512);
+    TestSizes("with an own group");
     Status = NetLocalGroupDel(NULL, OWN_GROUP);
     ok(Status == NERR_Success, "NetLocalGroupDel returned %lu\n", Status);
     TestAtOnce("own group deleted", 0);

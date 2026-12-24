@@ -1226,8 +1226,9 @@ NetLocalGroupEnum(
             ApiStatus = NERR_BufTooSmall;
             goto done;
         }
+        /* Windows 11 rounds the page up to 8 bytes and lets one in that is up to 7 bytes larger than asked for */
         if (EntryCount != 0 && prefmaxlen != MAX_PREFERRED_LENGTH &&
-            (UsedSize >= prefmaxlen || AliasSize > prefmaxlen - UsedSize))
+            (((ULONGLONG)UsedSize + AliasSize + 7) & ~7ULL) > (ULONGLONG)prefmaxlen + 7)
         {
             NetApiBufferFree(AliasBuffer);
             break;
