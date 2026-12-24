@@ -475,7 +475,8 @@ public:
     void SetResourcePriority(const D3D10DDI_HRESOURCE &resource, UINT priority);
     HRESULT STDMETHODCALLTYPE EnqueueSetEvent(HANDLE event) override;
     HRESULT STDMETHODCALLTYPE CreateBuffer(const D3D11_BUFFER_DESC *pDesc, const D3D11_SUBRESOURCE_DATA *pInitialData, ID3D11Buffer **ppBuffer) override;
-    HRESULT CreateBufferObject(const D3D11_BUFFER_DESC &desc, const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out);
+    HRESULT CreateBufferObject(const D3D11_BUFFER_DESC &desc, const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out,
+            D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE decoder_buffer_type = D3D11_1DDI_VIDEO_DECODER_BUFFER_UNKNOWN);
     void RetrieveVideoFunctions();
     HRESULT STDMETHODCALLTYPE CreateVideoDecoder(const D3D11_VIDEO_DECODER_DESC *desc,
             const D3D11_VIDEO_DECODER_CONFIG *config, ID3D11VideoDecoder **out) override;
@@ -3972,7 +3973,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateBuffer(const D3D11_BUFFER_DESC *de
 }
 
 HRESULT NativeDevice::CreateBufferObject(const D3D11_BUFFER_DESC &normalized,
-        const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out)
+        const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out,
+        D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE decoder_buffer_type)
 {
     NativeLock guard(this);
     NativeBuffer *buffer = new NativeBuffer(this);
@@ -3998,6 +4000,7 @@ HRESULT NativeDevice::CreateBufferObject(const D3D11_BUFFER_DESC &normalized,
     args.SampleDesc.Count = 1;
     args.MipLevels = args.ArraySize = 1;
     args.ByteStride = normalized.StructureByteStride;
+    args.DecoderBufferType = decoder_buffer_type;
     SIZE_T size = functions.pfnCalcPrivateResourceSize(driver_device, &args);
     buffer->handle.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     if (!buffer->handle.pDrvPrivate) { buffer->Release(); return E_OUTOFMEMORY; }
