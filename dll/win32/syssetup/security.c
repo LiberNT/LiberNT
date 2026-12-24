@@ -1651,6 +1651,8 @@ InstallLiveCDPrivileges(VOID)
     REGISTRATIONNOTIFY Notify;
     HINF hSecurityInf;
 
+    SetPrimaryDomain(L"WORKGROUP", NULL);
+
     ZeroMemory(&Notify, sizeof(Notify));
 
     hSecurityInf = SetupOpenInfFileW(L"defltwk.inf",

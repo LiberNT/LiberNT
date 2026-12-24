@@ -104,7 +104,10 @@ START_TEST(NetWkstaGetInfo)
         Counted.Name.MaximumLength = sizeof(CountedName);
         Counted.Sid = NULL;
         NtStatus = LsaSetInformationPolicy(Policy, PolicyPrimaryDomainInformation, &Counted);
-        ok(NtStatus == STATUS_SUCCESS, "Setting a counted workgroup name failed with %#lx\n", NtStatus);
+        if (NtStatus == STATUS_ACCESS_DENIED)
+            skip("Changing the workgroup name needs an administrator\n");
+        else
+            ok(NtStatus == STATUS_SUCCESS, "Setting a counted workgroup name failed with %#lx\n", NtStatus);
         if (NT_SUCCESS(NtStatus))
         {
             /* Level 100 may keep reporting the workgroup name the service read when it started */
