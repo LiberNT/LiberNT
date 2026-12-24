@@ -925,40 +925,6 @@ static int get_display_frequency(void)
 }
 
 /**********************************************************************
- *           DwmGetCompositionTimingInfo         (DWMAPI.@)
- */
-HRESULT WINAPI DwmGetCompositionTimingInfo(HWND hwnd, DWM_TIMING_INFO *info)
-{
-    LARGE_INTEGER performance_frequency, qpc;
-    static int i, display_frequency;
-
-    if (!info)
-        return E_INVALIDARG;
-
-    if (info->cbSize != sizeof(DWM_TIMING_INFO))
-        return MILERR_MISMATCHED_SIZE;
-
-    if(!i++) FIXME("(%p %p)\n", hwnd, info);
-
-    memset(info, 0, info->cbSize);
-    info->cbSize = sizeof(DWM_TIMING_INFO);
-
-    display_frequency = get_display_frequency();
-    info->rateRefresh.uiNumerator = display_frequency;
-    info->rateRefresh.uiDenominator = 1;
-    info->rateCompose.uiNumerator = display_frequency;
-    info->rateCompose.uiDenominator = 1;
-
-    QueryPerformanceFrequency(&performance_frequency);
-    info->qpcRefreshPeriod = performance_frequency.QuadPart / display_frequency;
-
-    QueryPerformanceCounter(&qpc);
-    info->qpcVBlank = (qpc.QuadPart / info->qpcRefreshPeriod) * info->qpcRefreshPeriod;
-
-    return S_OK;
-}
-
-/**********************************************************************
  *                  DwmFlush              (DWMAPI.@)
  */
 HRESULT WINAPI DwmFlush(void)
