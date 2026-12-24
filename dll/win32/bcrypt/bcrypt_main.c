@@ -2968,6 +2968,15 @@ static DWORD get_ecc_magic( enum alg_id alg, BOOL private )
     }
 }
 
+static SYMCRYPT_NUMBER_FORMAT get_ecc_number_format( enum ecc_curve_id curve_id )
+{
+#ifdef __LIBERNT__
+    /* Curve25519 uses little-endian numbers on Windows. */
+    if (curve_id == ECC_CURVE_25519) return SYMCRYPT_NUMBER_FORMAT_LSB_FIRST;
+#endif
+    return SYMCRYPT_NUMBER_FORMAT_MSB_FIRST;
+}
+
 static NTSTATUS export_ecc_key( const struct key *key, UCHAR *output, ULONG output_len, ULONG flags, ULONG *ret_len )
 {
     BCRYPT_ECCKEY_BLOB *blob = (BCRYPT_ECCKEY_BLOB *)output;
@@ -2996,7 +3005,8 @@ static NTSTATUS export_ecc_key( const struct key *key, UCHAR *output, ULONG outp
     blob->dwMagic = get_ecc_magic( key->alg_id, flags & KEY_EXPORT_FLAG_PRIVATE );
     blob->cbKey   = key_size;
 
-    if (SymCryptEckeyGetValue( key->a.ecc.handle, priv, priv_size, pub, pub_size, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST,
+    if (SymCryptEckeyGetValue( key->a.ecc.handle, priv, priv_size, pub, pub_size,
+                               get_ecc_number_format( key->a.ecc.curve_id ),
                                SYMCRYPT_ECPOINT_FORMAT_XY, 0 )) return STATUS_INTERNAL_ERROR;
     *ret_len = size;
     return STATUS_SUCCESS;
@@ -3657,7 +3667,8 @@ static NTSTATUS import_ecc_key( enum alg_id alg, enum ecc_curve_id curve, const 
     pub_size = SymCryptEckeySizeofPublicKey( key->a.ecc.handle, SYMCRYPT_ECPOINT_FORMAT_XY );
     if (key_flags & KEY_FLAG_PRIVATE) priv_size = SymCryptEckeySizeofPrivateKey( key->a.ecc.handle );
 
-    if (SymCryptEckeySetValue( priv, priv_size, pub, pub_size, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST,
+    if (SymCryptEckeySetValue( priv, priv_size, pub, pub_size,
+                               get_ecc_number_format( curve ),
                                SYMCRYPT_ECPOINT_FORMAT_XY, set_flags, key->a.ecc.handle ))
     {
         destroy_key( key );
@@ -4567,8 +4578,8 @@ NTSTATUS WINAPI BCryptSecretAgreement( BCRYPT_KEY_HANDLE privkey_handle, BCRYPT_
     case ALG_ID_ECDH_P384:
     case ALG_ID_ECDH_P521:
         if (SymCryptEcDhSecretAgreement( privkey->a.ecc.handle, pubkey->a.ecc.handle,
-                                         SYMCRYPT_NUMBER_FORMAT_MSB_FIRST, 0, secret->derived_key,
-                                         secret->derived_key_len ))
+                                         get_ecc_number_format( privkey->a.ecc.curve_id ),
+                                         0, secret->derived_key, secret->derived_key_len ))
         {
             destroy_secret( secret );
             return STATUS_INTERNAL_ERROR;
