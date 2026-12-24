@@ -110,6 +110,7 @@ extern void func_LsaPipeSecurityChild(void);
 extern void func_LsaPolicyAccess(void);
 extern void func_SechostExports(void);
 extern void func_WmiInstanceName(void);
+extern void func_WmiOpenBlock(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
 extern void func_ServiceRemovalNotify(void);
@@ -249,6 +250,7 @@ const struct test winetest_testlist[] =
     { "LsaPolicyAccess", func_LsaPolicyAccess },
     { "SechostExports", func_SechostExports },
     { "WmiInstanceName", func_WmiInstanceName },
+    { "WmiOpenBlock", func_WmiOpenBlock },
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
     { "ServiceRemovalNotify", func_ServiceRemovalNotify },

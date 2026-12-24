@@ -208,7 +208,14 @@ WmipIoControlQueryAllData(
 
     Size = Stack->Parameters.DeviceIoControl.OutputBufferLength;
 
-    Status = WmipQueryAllData(&GuidObject->Guid, &Size, Irp->AssociatedIrp.SystemBuffer);
+    if (WmipIsKernelDataBlock(&GuidObject->Guid))
+    {
+        Status = WmipQueryKernelDataBlock(&GuidObject->Guid, NULL, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
+    else
+    {
+        Status = WmipQueryAllData(&GuidObject->Guid, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
 
     ObDereferenceObject(GuidObject);
 
@@ -249,7 +256,14 @@ WmipIoControlSingleInstance(
 
     Size = Stack->Parameters.DeviceIoControl.OutputBufferLength;
 
-    Status = WmipQuerySingleInstance(&GuidObject->Guid, &InstanceName, &Size, Irp->AssociatedIrp.SystemBuffer);
+    if (WmipIsKernelDataBlock(&GuidObject->Guid))
+    {
+        Status = WmipQueryKernelDataBlock(&GuidObject->Guid, &InstanceName, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
+    else
+    {
+        Status = WmipQuerySingleInstance(&GuidObject->Guid, &InstanceName, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
 
     ObDereferenceObject(GuidObject);
 
@@ -733,6 +747,7 @@ WmipSystemControl(
             Size = Stack->Parameters.WMI.BufferSize;
 
             Status = WmipQueryKernelDataBlock((LPCGUID)Stack->Parameters.WMI.DataPath,
+                                              NULL,
                                               &Size,
                                               Stack->Parameters.WMI.Buffer);
             Irp->IoStatus.Information = Size;
