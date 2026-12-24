@@ -8,6 +8,7 @@
 #include "ntos/io/iommu/dmaremap.c"
 #include "ntos/io/iommu/amdvi.c"
 #include <hostrt.h>
+#include <setjmp.h>
 #include "amdvi_unit.h"
 
 #define DEVICE 0x0310
@@ -23,7 +24,17 @@ static CHAR Messages[0x4000];
 static struct { IVRS_TABLE Table; IVRS_BLOCK Block; UCHAR Entry[4]; } Firmware;
 
 const IOP_DMA_HARDWARE *IopFindIntelRemapping(VOID) { return NULL; }
-VOID _mm_pause(VOID) { UnitRun(); }
+static ULONG Pauses;
+static jmp_buf Stuck;
+VOID _mm_pause(VOID)
+{
+    if (++Pauses > 1000000)
+    {
+        HOST_CHECK_MSG(FALSE, "the unit never finished a command");
+        longjmp(Stuck, 1);
+    }
+    UnitRun();
+}
 ULONG vDbgPrintEx(ULONG Component, ULONG Level, PCSTR Format, va_list Arguments)
 {
     SIZE_T Length = strlen(Messages);
@@ -287,6 +298,87 @@ static VOID CheckFaults(PIOMMU_DMA_DOMAIN Domain)
     HOST_CHECK(strstr(Messages, "40000789") != NULL);
 }
 
+/* Nothing can begin to change a domain while its unit has no power */
+static VOID Sleep(VOID)
+{
+    if (Provider->Sleep == NULL)
+        return;
+    HOST_CHECK(!IopDmaLock.Locked);
+    Provider->Sleep();
+    HOST_CHECK(IopDmaLock.Locked);
+}
+
+static VOID Wake(VOID)
+{
+    if (Provider->Wake == NULL)
+        return;
+    Provider->Wake();
+    HOST_CHECK(!IopDmaLock.Locked);
+}
+
+/*
+ * A unit forgets its registers in a sleep state that takes its power, and lets every address through as it is. The
+ * addresses of an attached device are not physical ones, so the unit has to be back before the device is.
+ */
+static VOID CheckWake(PIOMMU_DMA_DOMAIN Domain)
+{
+    ULONG64 *Table;
+    ULONG Index;
+
+    HOST_CHECK(Map(Domain, BASE, FRAME, 2, READ | WRITE) == STATUS_SUCCESS);
+    REACHES(BASE, FRAME);
+    /* This refusal is not taken before the power goes, and is gone with it */
+    BLOCKED(BASE + PAGES(7));
+    HOST_CHECK(UnitEvents() == 1);
+
+    for (Index = 0; Index < 3; Index++)
+    {
+        Sleep();
+        UnitLosePower();
+        Messages[0] = 0;
+        Wake();
+        REACHES(BASE, FRAME);
+        REACHES(BASE + PAGES(1), FRAME + 1);
+        BLOCKED(BASE + PAGES(2));
+        HOST_CHECK(UnitAccess(OTHER_DEVICE, BASE, UNIT_READ | UNIT_WRITE) == BASE);
+        HOST_CHECK(UnitEvents() == 1);
+        HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+        HOST_CHECK(UnitEvents() == 0);
+        HOST_CHECK(strstr(Messages, "40002000") != NULL);
+        HOST_CHECK(strstr(Messages, "40007000") == NULL);
+        HOST_CHECK(Map(Domain, BASE + PAGES(2), FRAME + 2, 1, READ | WRITE) == STATUS_SUCCESS);
+        REACHES(BASE + PAGES(2), FRAME + 2);
+        HOST_CHECK(UNMAP(Domain, BASE + PAGES(2), 1) == STATUS_SUCCESS);
+        BLOCKED(BASE + PAGES(2));
+        HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    }
+
+    /* A lighter sleep state leaves the unit as it was, with the refusals the driver did not take yet */
+    BLOCKED(BASE + PAGES(9));
+    Messages[0] = 0;
+    Sleep();
+    Wake();
+    HOST_CHECK(UnitEvents() == 1);
+    REACHES(BASE, FRAME);
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    HOST_CHECK(strstr(Messages, "40009000") != NULL);
+
+    /* The firmware can hand the unit over with translation on and tables of its own */
+    Sleep();
+    UnitLosePower();
+    Table = aligned_alloc(PAGE_SIZE, 512 * PAGE_SIZE);
+    memset(Table, 0, 512 * PAGE_SIZE);
+    ((volatile ULONG64 *)UnitRegisters())[0] = (ULONG64)Table | 511;
+    ((volatile ULONG64 *)UnitRegisters())[3] = 1;
+    HOST_CHECK(UnitAccess(OTHER_DEVICE, BASE, UNIT_READ) == BASE);
+    Wake();
+    REACHES(BASE, FRAME);
+    HOST_CHECK(UNMAP(Domain, BASE, 2) == STATUS_SUCCESS);
+    BLOCKED(BASE);
+    HOST_CHECK(Provider->Extended.FlushDomain(Domain) == STATUS_SUCCESS);
+    free(Table);
+}
+
 static VOID CheckStatuses(PIOMMU_DMA_DOMAIN Domain, PIOMMU_DMA_DEVICE Device, PDEVICE_OBJECT Object)
 {
     IOMMU_DEVICE_CREATION_CONFIGURATION Configuration = { 0 };
@@ -311,6 +403,9 @@ int main(void)
     PIOMMU_DMA_DOMAIN Domain = NULL;
     PIOMMU_DMA_DEVICE Device = NULL;
 
+    if (setjmp(Stuck) != 0)
+        return HOST_CHECK_DONE();
+
     Firmware.Table.Header.Length = sizeof(Firmware);
     Firmware.Block.Type = IVRS_HARDWARE;
     Firmware.Block.Length = sizeof(Firmware.Block) + sizeof(Firmware.Entry);
@@ -322,6 +417,10 @@ int main(void)
     HOST_CHECK(Provider->Extended.CreateDomainEx(DomainTypeTranslate, Flags, NULL, NULL, &Domain) == STATUS_SUCCESS);
     HOST_CHECK(Provider->Extended.CreateDevice(&Object, NULL, &Device) == STATUS_SUCCESS);
     HOST_CHECK(UnitAccess(DEVICE, BASE, UNIT_READ) == BASE);
+    /* A unit nobody uses stays off */
+    Sleep();
+    Wake();
+    HOST_CHECK(((volatile ULONG64 *)UnitRegisters())[3] == 0);
     HOST_CHECK(Provider->Extended.AttachDeviceEx(Domain, Device) == STATUS_SUCCESS);
     BLOCKED(BASE);
 
@@ -330,6 +429,7 @@ int main(void)
     CheckLimits(Domain);
     CheckPartOfLargePage(Domain);
     CheckFaults(Domain);
+    CheckWake(Domain);
     CheckStatuses(Domain, Device, &Object);
 
     HOST_CHECK(Provider->Extended.DetachDeviceEx(Device) == STATUS_SUCCESS);

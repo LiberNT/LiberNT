@@ -482,13 +482,54 @@ IopAmdviPrepareUnit(
 }
 
 static
+ULONG64
+IopAmdviDeviceTable(VOID)
+{
+    ASSERT(IopAmdviDevices != NULL);
+    return MmGetPhysicalAddress(IopAmdviDevices).QuadPart | (AMDVI_DEVICE_TABLE_PAGES - 1);
+}
+
+static
+VOID
+IopAmdviStartUnit(
+    _In_ PAMDVI_UNIT Unit)
+{
+    ULONG64 Control = AMDVI_CONTROL_ENABLE | AMDVI_CONTROL_COMMANDS | AMDVI_CONTROL_EVENTS;
+
+    ASSERT(!(Unit->Registers->Control & AMDVI_CONTROL_ENABLE));
+    ASSERT(Unit->Commands != NULL);
+    ASSERT(Unit->Events != NULL);
+    ASSERT(Unit->Completion != NULL);
+
+    Unit->Registers->DeviceTable = IopAmdviDeviceTable();
+    Unit->Registers->CommandBuffer = MmGetPhysicalAddress(Unit->Commands).QuadPart | AMDVI_COMMAND_BUFFER_LENGTH;
+    Unit->Registers->CommandHead = 0;
+    Unit->Registers->CommandTail = 0;
+    Unit->Registers->EventLog = MmGetPhysicalAddress(Unit->Events).QuadPart | AMDVI_EVENT_LOG_LENGTH;
+    Unit->Registers->EventHead = 0;
+    Unit->Registers->EventTail = 0;
+
+    if (Unit->Flags & IVRS_FLAG_TUNNEL)
+        Control |= AMDVI_CONTROL_TUNNEL;
+    if (Unit->Flags & IVRS_FLAG_PASS_POSTED)
+        Control |= AMDVI_CONTROL_PASS_POSTED;
+    if (Unit->Flags & IVRS_FLAG_RESPONSE_PASS_POSTED)
+        Control |= AMDVI_CONTROL_RESPONSE_PASS_POSTED;
+    if (Unit->Flags & IVRS_FLAG_ISOCHRONOUS)
+        Control |= AMDVI_CONTROL_ISOCHRONOUS;
+    if (Unit->Flags & IVRS_FLAG_COHERENT)
+        Control |= AMDVI_CONTROL_COHERENT;
+    KeMemoryBarrier();
+    Unit->Registers->Control = Control;
+    IopAmdviFinish(Unit);
+}
+
+static
 NTSTATUS
 IopAmdviEnable(VOID)
 {
     PHYSICAL_ADDRESS Highest = { .QuadPart = IOP_DMA_ADDRESS_MASK };
-    PAMDVI_UNIT Unit;
     NTSTATUS Status;
-    ULONG64 Control;
     ULONG Index;
 
     for (Index = 0; Index < IopAmdviUnitCount; Index++)
@@ -507,32 +548,30 @@ IopAmdviEnable(VOID)
 
     for (Index = 0; Index < IopAmdviUnitCount; Index++)
     {
-        Unit = &IopAmdviUnits[Index];
-        Unit->Registers->DeviceTable = MmGetPhysicalAddress(IopAmdviDevices).QuadPart | (AMDVI_DEVICE_TABLE_PAGES - 1);
-        Unit->Registers->CommandBuffer = MmGetPhysicalAddress(Unit->Commands).QuadPart | AMDVI_COMMAND_BUFFER_LENGTH;
-        Unit->Registers->CommandHead = 0;
-        Unit->Registers->CommandTail = 0;
-        Unit->Registers->EventLog = MmGetPhysicalAddress(Unit->Events).QuadPart | AMDVI_EVENT_LOG_LENGTH;
-        Unit->Registers->EventHead = 0;
-        Unit->Registers->EventTail = 0;
-
-        Control = AMDVI_CONTROL_ENABLE | AMDVI_CONTROL_COMMANDS | AMDVI_CONTROL_EVENTS;
-        if (Unit->Flags & IVRS_FLAG_TUNNEL)
-            Control |= AMDVI_CONTROL_TUNNEL;
-        if (Unit->Flags & IVRS_FLAG_PASS_POSTED)
-            Control |= AMDVI_CONTROL_PASS_POSTED;
-        if (Unit->Flags & IVRS_FLAG_RESPONSE_PASS_POSTED)
-            Control |= AMDVI_CONTROL_RESPONSE_PASS_POSTED;
-        if (Unit->Flags & IVRS_FLAG_ISOCHRONOUS)
-            Control |= AMDVI_CONTROL_ISOCHRONOUS;
-        if (Unit->Flags & IVRS_FLAG_COHERENT)
-            Control |= AMDVI_CONTROL_COHERENT;
-        KeMemoryBarrier();
-        Unit->Registers->Control = Control;
-        IopAmdviFinish(Unit);
+        IopAmdviStartUnit(&IopAmdviUnits[Index]);
     }
     DPRINT1("AMD-Vi: translation on, %lu unit(s), other devices pass through\n", IopAmdviUnitCount);
     return STATUS_SUCCESS;
+}
+
+static
+VOID
+IopAmdviWake(VOID)
+{
+    PAMDVI_UNIT Unit;
+    ULONG Index;
+
+    for (Index = 0; Index < IopAmdviUnitCount; Index++)
+    {
+        Unit = &IopAmdviUnits[Index];
+        if ((Unit->Registers->Control & AMDVI_CONTROL_ENABLE) != 0 && Unit->Registers->DeviceTable == IopAmdviDeviceTable())
+            continue;
+        /* The firmware may have used it; the refusals that were not taken are lost with the log's position */
+        Unit->Registers->Control = 0;
+        RtlZeroMemory(Unit->Events, PAGE_SIZE);
+        IopAmdviStartUnit(Unit);
+        DPRINT1("AMD-Vi: translation of unit %lu on again\n", Index);
+    }
 }
 
 static
@@ -625,6 +664,7 @@ IopFindAmdRemapping(VOID)
     IopAmdviHardware.IsPage = IopAmdviIsPage;
     IopAmdviHardware.PageAccess = IopAmdviPageAccess;
     IopAmdviHardware.Enable = IopAmdviEnable;
+    IopAmdviHardware.Wake = IopAmdviWake;
     IopAmdviHardware.CheckDevice = IopAmdviCheckDevice;
     IopAmdviHardware.SetDevice = IopAmdviSetDevice;
     IopAmdviHardware.Invalidate = IopAmdviInvalidate;

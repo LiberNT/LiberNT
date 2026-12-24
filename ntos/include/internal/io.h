@@ -461,6 +461,9 @@ typedef struct _IOP_IOMMU_PROVIDER
 {
     DMA_IOMMU_INTERFACE_V1 Legacy;
     DMA_IOMMU_INTERFACE_V3 Extended;
+    /* Around the time without power: after the devices went to sleep, and before one of them wakes */
+    VOID (NTAPI *Sleep)(VOID);
+    VOID (NTAPI *Wake)(VOID);
 } IOP_IOMMU_PROVIDER, *PIOP_IOMMU_PROVIDER;
 
 typedef NTSTATUS
@@ -987,6 +990,14 @@ NTSTATUS
 NTAPI
 IopRegisterIommuProvider(
     _In_ const IOP_IOMMU_PROVIDER *Provider);
+
+VOID
+NTAPI
+IopSleepIommu(VOID);
+
+VOID
+NTAPI
+IopWakeIommu(VOID);
 
 PIRP
 NTAPI
