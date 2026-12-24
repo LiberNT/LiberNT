@@ -10,6 +10,7 @@ extern void func_FilesClassicChrome(void);
 extern void func_FilesDefaultChrome(void);
 extern void func_FilesCommands(void);
 extern void func_FilesComputer(void);
+extern void func_FilesRetroGlass(void);
 extern void func_FilesRows(void);
 extern void func_FilesFirstOpen(void);
 extern void func_FilesNavigationScroll(void);
@@ -77,6 +78,7 @@ const struct test winetest_testlist[] =
     { "FilesDefaultChrome", func_FilesDefaultChrome },
     { "FilesCommands", func_FilesCommands },
     { "FilesComputer", func_FilesComputer },
+    { "FilesRetroGlass", func_FilesRetroGlass },
     { "FilesRows", func_FilesRows },
     { "FilesFirstOpen", func_FilesFirstOpen },
     { "FilesNavigationScroll", func_FilesNavigationScroll },

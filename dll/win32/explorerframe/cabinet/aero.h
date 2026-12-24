@@ -39,7 +39,7 @@ public:
     void Refresh(int x, int y);
     void Magnifier(int x, int y);
     void Drop(int x, int y);
-    void Night(const RECT &rc, BOOL details);
+    void Night(const RECT &rc);
     void Button(const RECT &rc, BOOL pressed);
     void Arrow(int x, int y, COLORREF color);
     void Text(HFONT font, const RECT &rc, UINT format, PCWSTR text, COLORREF color);

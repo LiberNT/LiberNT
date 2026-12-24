@@ -5957,7 +5957,7 @@ CCabinetWindow::PaintAero(HDC dc)
 
         if (surface.Valid())
         {
-            surface.Night(night, FALSE);
+            surface.Night(night);
             surface.Present(dc);
         }
     }
@@ -5996,7 +5996,7 @@ CCabinetWindow::PaintAeroCommands(HWND bar)
     head.top += AddressBottom();
     head.bottom = head.top + Scale(CABINET_AERO_COMMANDS);
     middle = head.top + Scale(15);
-    surface.Night(head, FALSE);
+    surface.Night(head);
     for (int i = 0; i < count; i++)
     {
         TBBUTTON button = { };
@@ -6216,7 +6216,7 @@ CCabinetWindow::PaintAeroDetails(HDC target)
     if (!surface.Valid())
         return;
     oldFont = SelectObject(dc, m_Font);
-    surface.Night(client, TRUE);
+    surface.Night(client);
     if (LOWORD(SendMessageW(m_Status, SB_GETTEXTLENGTHW, 1, 0)))
     {
         IShellView *view = CurrentView();

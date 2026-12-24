@@ -612,22 +612,22 @@ CabinetAeroSurface::Magnifier(int x, int y)
 }
 
 void
-CabinetAeroSurface::Night(const RECT &rc, BOOL details)
+CabinetAeroSurface::Night(const RECT &rc)
 {
     int height = rc.bottom - rc.top, one = max(1, MulDiv(1, m_Dpi, 96));
 
     for (int y = max(0L, rc.top); y < min((LONG)m_Height, rc.bottom); y++)
     {
         int row = y - rc.top;
-        COLORREF color = Mix(RGB(0x14, 0x21, 0x3A), RGB(0x0E, 0x18, 0x29), (row + 0.5f) / height);
-        float share = details ? 0.78f : 0.72f;
+        COLORREF color = Mix(RGB(0x1C, 0x2C, 0x4C), RGB(0x0F, 0x1A, 0x2D), (row + 0.5f) / height);
+        float share = 0.92f;
 
         if (row < one)
         {
-            color = details ? RGB(0x3D, 0x54, 0x79) : RGB(0x5B, 0x70, 0x96);
+            color = RGB(0x5B, 0x70, 0x96);
             share = 1.0f;
         }
-        else if (!details && row >= height - one)
+        else if (row >= height - one)
         {
             color = RGB(0x0A, 0x11, 0x20);
             share = 1.0f;

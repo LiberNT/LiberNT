@@ -7,6 +7,7 @@ list(APPEND SOURCE
     FilesChrome.c
     FilesNavLane.c
     FilesQuickAccess.c
+    FilesRetroGlass.c
     FilesRows.c
     FolderNavigation.c
     LaunchMonitor.c
