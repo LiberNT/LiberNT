@@ -12,10 +12,13 @@
 #define SECOND_EXTRA 0x4c4e0002
 #define THIRD_EXTRA 0x4c4e0003
 #define LAST_EXTRA 0x4c4e1000
+#define FIRST_POSITION 15
 #define LAST_POSITION 20
 #define MESSAGE_TIMEOUT 10000
-#define MAX_TRIES 3
+#define SHORT_TIMEOUT 500
+#define MAX_LAST_MOVES 10
 #define MAX_MOVES 8
+#define MAX_RECEIVED 100
 #define RESIZE_FLAGS (SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
 
 typedef enum _STEP_TYPE
@@ -23,7 +26,9 @@ typedef enum _STEP_TYPE
     StepEnd,
     StepMove,
     StepLook,
-    StepResize
+    StepResize,
+    StepAttach,
+    StepDetach
 } STEP_TYPE;
 
 typedef struct _STEP
@@ -46,6 +51,7 @@ typedef enum _CHECK
 {
     CheckNothing,
     CheckNoMove,
+    CheckCanceledMove,
     CheckMoves
 } CHECK;
 
@@ -64,6 +70,16 @@ typedef struct _TEST_CASE
     EXPECTED Expected[2];
 } TEST_CASE;
 
+typedef enum _COMMAND
+{
+    CommandEnd,
+    CommandLook,
+    CommandReceive,
+    CommandDiscard,
+    CommandReceiveLast,
+    CommandReceiveSystem
+} COMMAND;
+
 typedef struct _QUEUE
 {
     ULONG Index;
@@ -74,19 +90,12 @@ typedef struct _QUEUE
     HANDLE Ready;
     HANDLE Request;
     HANDLE Done;
+    COMMAND Command;
     const TEST_CASE *Case;
-    BOOL StatusSet;
-    BOOL StatusCleared;
+    ULONG Received;
     ULONG Count;
     MOVE Moves[MAX_MOVES];
 } QUEUE;
-
-typedef enum _RESULT
-{
-    ResultSame,
-    ResultOtherMoves,
-    ResultWrong
-} RESULT;
 
 #define SYSTEM_MOVE_IN_PLACE { IMO_SYSTEM, 0, 0, 0 }
 
@@ -116,15 +125,17 @@ static const TEST_CASE TwoQueueCases[] =
 {
     { "the other queue", 0,
       { { StepMove, 0, 30, FIRST_EXTRA }, { StepMove, 1, 40, SECOND_EXTRA } },
-      { { CheckNoMove }, { CheckMoves, 1, { { IMO_INJECTED, 40, 40, SECOND_EXTRA } } } } },
+      { { CheckCanceledMove }, { CheckMoves, 1, { { IMO_INJECTED, 40, 40, SECOND_EXTRA } } } } },
     { "the other queue after a look", 1,
       { { StepMove, 0, 30, FIRST_EXTRA }, { StepLook, 0, 30 }, { StepMove, 1, 40, SECOND_EXTRA } },
       { { CheckMoves, 1, { { IMO_INJECTED, 30, 30, FIRST_EXTRA } } },
         { CheckMoves, 1, { { IMO_INJECTED, 40, 40, SECOND_EXTRA } } } } },
     { "back to the first queue", 1,
       { { StepMove, 0, 30, FIRST_EXTRA }, { StepMove, 1, 40, SECOND_EXTRA }, { StepMove, 0, 60, THIRD_EXTRA } },
-      { { CheckMoves, 1, { { IMO_INJECTED, 60, 60, THIRD_EXTRA } } }, { CheckNoMove } } },
+      { { CheckMoves, 1, { { IMO_INJECTED, 60, 60, THIRD_EXTRA } } }, { CheckCanceledMove } } },
 };
+
+static LONG MissingMessages;
 
 static VOID
 DispatchOthers(VOID)
@@ -141,7 +152,7 @@ WaitForMove(
     _In_ UINT Remove,
     _Out_ MSG *Msg)
 {
-    ULONGLONG End = GetTickCount64() + MESSAGE_TIMEOUT, Now;
+    ULONGLONG End = GetTickCount64() + (MissingMessages ? SHORT_TIMEOUT : MESSAGE_TIMEOUT), Now;
 
     for (Now = GetTickCount64(); Now < End; Now = GetTickCount64())
     {
@@ -150,6 +161,7 @@ WaitForMove(
         DispatchOthers();
         MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)(End - Now), QS_ALLINPUT);
     }
+    InterlockedIncrement(&MissingMessages);
     return FALSE;
 }
 
@@ -178,8 +190,14 @@ ReceiveMove(
     INPUT_MESSAGE_SOURCE Source;
     MSG Msg;
 
+    if (Queue->Received >= MAX_RECEIVED)
+    {
+        ok(FALSE, "queue %lu: the moves do not end\n", Queue->Index);
+        return FALSE;
+    }
     if (!WaitForMove(Queue->Window, PM_REMOVE, &Msg))
         return FALSE;
+    Queue->Received++;
     memset(&Source, 0xCC, sizeof(Source));
     ok(GetCurrentInputMessageSource(&Source), "GetCurrentInputMessageSource failed, error %lu\n", GetLastError());
     Move->Origin = Source.originId;
@@ -201,31 +219,44 @@ IsMove(
     return Move->Origin == Origin && Move->X == Position && Move->Y == Position && Move->Extra == Extra;
 }
 
-static BOOL
+static VOID
 ReceiveLastMove(
     _Inout_ QUEUE *Queue)
 {
-    ULONG Try;
+    ULONG Moves = 0, Count;
+    BOOL Received;
     MOVE Move;
 
-    for (Try = 0; Try < MAX_TRIES; Try++)
+    do
     {
         Queue->LastPosition = LAST_POSITION + (Queue->LastPosition == LAST_POSITION);
         Queue->LastExtra++;
+        Moves++;
         MoveTo(Queue->Window, Queue->LastPosition, Queue->LastExtra);
-        while (ReceiveMove(Queue, &Move))
+        do
         {
-            if (IsMove(&Move, IMO_INJECTED, Queue->LastPosition, Queue->LastExtra))
-            {
-                if (Queue->Count < MAX_MOVES)
-                    Queue->Count--;
-                return TRUE;
-            }
-            if (IsMove(&Move, IMO_SYSTEM, Queue->LastPosition, 0))
-                break;
-        }
-    }
-    return FALSE;
+            Count = Queue->Count;
+            Received = ReceiveMove(Queue, &Move);
+            if (Received && (Move.X == Queue->LastPosition || (Moves > 1 && Move.X <= LAST_POSITION + 1)))
+                Queue->Count = Count;
+        } while (Received && Move.X != Queue->LastPosition);
+    } while (Received && Move.Origin == IMO_SYSTEM && Moves < MAX_LAST_MOVES);
+    ok(Received && IsMove(&Move, IMO_INJECTED, Queue->LastPosition, Queue->LastExtra),
+       "%s: queue %lu: the last move is missing\n", Queue->Case ? Queue->Case->Name : "a new window", Queue->Index);
+    ok(Moves == 1 || !is_reactos(), "The system replaced %lu last moves\n", Moves - 1);
+    if (Moves > 1)
+        trace("queue %lu: the system replaced %lu last moves\n", Queue->Index, Moves - 1);
+}
+
+static VOID
+ReceiveSystemMove(
+    _Inout_ QUEUE *Queue)
+{
+    MOVE Move = { IMO_UNAVAILABLE };
+
+    while (ReceiveMove(Queue, &Move) && Move.Origin != IMO_SYSTEM);
+    ok(Move.Origin == IMO_SYSTEM && !Move.Extra, "queue %lu: no move of the system\n", Queue->Index);
+    ReceiveLastMove(Queue);
 }
 
 static VOID
@@ -236,58 +267,135 @@ ReceiveMoves(
     MOVE Move;
     MSG Msg;
 
-    Queue->Count = 0;
-    if (Expected->Check == CheckNoMove)
+    if (Expected->Check != CheckMoves)
     {
-        Queue->StatusSet = HIWORD(GetQueueStatus(QS_MOUSEMOVE)) == QS_MOUSEMOVE;
+        ok(Expected->Check != CheckCanceledMove || HIWORD(GetQueueStatus(QS_MOUSEMOVE)) == QS_MOUSEMOVE,
+           "%s: queue %lu: QS_MOUSEMOVE is not set\n", Queue->Case->Name, Queue->Index);
         if (PeekMessageW(&Msg, Queue->Window, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE))
             ReceiveMove(Queue, &Move);
-        Queue->StatusCleared = HIWORD(GetQueueStatus(QS_MOUSEMOVE)) == 0;
+        ok(Expected->Check != CheckCanceledMove || HIWORD(GetQueueStatus(QS_MOUSEMOVE)) == 0,
+           "%s: queue %lu: QS_MOUSEMOVE is still set\n",
+           Queue->Case->Name, Queue->Index);
         return;
     }
     while (Queue->Count < Expected->Count && ReceiveMove(Queue, &Move));
-    ok(ReceiveLastMove(Queue), "%s: queue %lu: the last move is missing\n", Queue->Case->Name, Queue->Index);
+    ReceiveLastMove(Queue);
 }
 
-static RESULT
-CompareMoves(
+static VOID
+RunCommand(
+    _Inout_ QUEUE *Queue)
+{
+    MSG Msg;
+    ULONG i;
+
+    Queue->Received = 0;
+    Queue->Count = 0;
+    if (Queue->Command == CommandLook)
+        ok(WaitForMove(Queue->Window, PM_NOREMOVE, &Msg), "%s: no move to look at\n", Queue->Case->Name);
+    else if (Queue->Command == CommandReceive)
+        ReceiveMoves(Queue);
+    else if (Queue->Command == CommandReceiveLast)
+        ReceiveLastMove(Queue);
+    else if (Queue->Command == CommandReceiveSystem)
+        ReceiveSystemMove(Queue);
+    else
+    {
+        for (i = 0; i < MAX_RECEIVED && PeekMessageW(&Msg, Queue->Window, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE); i++);
+        if (i == MAX_RECEIVED)
+            ok(FALSE, "queue %lu: the old moves do not end\n", Queue->Index);
+    }
+}
+
+static VOID
+Run(
+    _Inout_ QUEUE *Queue,
+    _In_ const TEST_CASE *Case,
+    _In_ COMMAND Command)
+{
+    Queue->Case = Case;
+    Queue->Command = Command;
+    if (!Queue->Index)
+    {
+        RunCommand(Queue);
+        return;
+    }
+    SetEvent(Queue->Request);
+    WaitForSingleObject(Queue->Done, INFINITE);
+}
+
+static BOOL
+IsExpected(
     _In_ const QUEUE *Queue,
+    _In_ const MOVE *Expected,
+    _In_ ULONG Count,
+    _In_ INT OldPosition)
+{
+    ULONG i;
+
+    if (Queue->Count != Count)
+        return FALSE;
+    for (i = 0; i < Count; i++)
+    {
+        if (!IsMove(&Queue->Moves[i], Expected[i].Origin, Expected[i].X ? Expected[i].X : OldPosition,
+                    Expected[i].Extra))
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static VOID
+RemoveRepeatedMoves(
+    _Inout_ QUEUE *Queue,
+    _In_ INT OldPosition)
+{
+    const MOVE *First = Queue->Case->Expected[Queue->Index].Moves;
+    BOOL InPlace = First->Origin == IMO_SYSTEM && !First->X;
+    ULONG Repeated = 0, i, j;
+    BOOL System = FALSE;
+    MOVE *Move;
+
+    for (i = 0, j = 0; i < Queue->Count; i++)
+    {
+        Move = &Queue->Moves[i];
+        if ((j && System && IsMove(Move, IMO_SYSTEM, Queue->Moves[j - 1].X, 0)) ||
+            (!j && !InPlace && IsMove(Move, IMO_SYSTEM, OldPosition, 0)))
+        {
+            Repeated++;
+            continue;
+        }
+        System |= Move->Origin == IMO_SYSTEM;
+        Queue->Moves[j++] = *Move;
+    }
+    Queue->Count = j;
+    ok(!Repeated || !is_reactos(), "%s: the system repeated %lu moves\n", Queue->Case->Name, Repeated);
+    if (Repeated)
+        trace("%s: the system repeated %lu moves\n", Queue->Case->Name, Repeated);
+}
+
+static VOID
+CheckReceivedMoves(
+    _Inout_ QUEUE *Queue,
     _In_ INT OldPosition)
 {
     const EXPECTED *Expected = &Queue->Case->Expected[Queue->Index];
-    BOOL Same = Queue->Count == Expected->Count && Queue->Count <= RTL_NUMBER_OF(Expected->Moves);
-    const MOVE *Move, *Other;
-    const STEP *Step;
-    BOOL Known;
+    const MOVE *Moves = Expected->Moves;
+    BOOL Same, Replaced;
     ULONG i;
 
-    if (Expected->Check == CheckNoMove && !Queue->Count && !(Queue->StatusSet && Queue->StatusCleared))
-        return ResultWrong;
-    for (i = 0; i < Queue->Count; i++)
+    RemoveRepeatedMoves(Queue, OldPosition);
+    Same = IsExpected(Queue, Moves, Expected->Count, OldPosition);
+    Replaced = !Same && Expected->Count == 2 && IsExpected(Queue, &Moves[1], 1, OldPosition);
+    ok(Same || (Replaced && !is_reactos()), "%s: queue %lu: not the expected moves\n", Queue->Case->Name, Queue->Index);
+    if (Replaced)
+        trace("%s: queue %lu: the second move replaced the first\n", Queue->Case->Name, Queue->Index);
+    for (i = 0; !Same && !Replaced && i < Queue->Count; i++)
     {
-        Move = &Queue->Moves[i];
-        if (Same)
-        {
-            Other = &Expected->Moves[i];
-            Same = IsMove(Move, Other->Origin, Other->X ? Other->X : OldPosition, Other->Extra);
-        }
-        if (IsMove(Move, IMO_SYSTEM, OldPosition, 0) || IsMove(Move, IMO_SYSTEM, LAST_POSITION, 0) ||
-            IsMove(Move, IMO_SYSTEM, LAST_POSITION + 1, 0))
-        {
-            continue;
-        }
-        Known = FALSE;
-        for (Step = Queue->Case->Steps; Step->Type != StepEnd; Step++)
-        {
-            if (Step->Type != StepMove || Step->Queue != Queue->Index)
-                continue;
-            Known |= IsMove(Move, IMO_INJECTED, Step->Position, Step->Extra);
-            Known |= IsMove(Move, IMO_SYSTEM, Step->Position, 0);
-        }
-        if (!Known)
-            return ResultWrong;
+        trace("move %lu of %lu: to %d,%d with origin %d and %p\n", i, Queue->Count, Queue->Moves[i].X,
+              Queue->Moves[i].Y, Queue->Moves[i].Origin, (PVOID)Queue->Moves[i].Extra);
     }
-    return Same ? ResultSame : ResultOtherMoves;
 }
 
 static VOID
@@ -299,17 +407,26 @@ Resize(
        GetLastError());
 }
 
-static RESULT
-RunCase(
+static VOID
+Attach(
+    _In_ const QUEUE *Queues,
+    _In_ ULONG From,
+    _In_ BOOL Attach)
+{
+    ok(AttachThreadInput(GetWindowThreadProcessId(Queues[From].Window, NULL),
+                         GetWindowThreadProcessId(Queues[!From].Window, NULL), Attach),
+       "AttachThreadInput failed, error %lu\n", GetLastError());
+}
+
+static VOID
+TestCase(
     _Inout_ QUEUE *Queues,
     _In_ const TEST_CASE *Case)
 {
     INT OldPositions[2] = { Queues[0].LastPosition, Queues[1].LastPosition };
-    RESULT Result = ResultSame, QueueResult;
     const STEP *Step;
     QUEUE *Queue;
     ULONG i;
-    MSG Msg;
 
     for (Step = Case->Steps; Step->Type != StepEnd; Step++)
     {
@@ -318,58 +435,66 @@ RunCase(
             MoveTo(Queue->Window, Step->Position, Step->Extra);
         else if (Step->Type == StepResize)
             Resize(Queue);
+        else if (Step->Type == StepLook)
+            Run(Queue, Case, CommandLook);
         else
-            ok(WaitForMove(Queue->Window, PM_NOREMOVE, &Msg), "%s: no move to look at\n", Case->Name);
+            Attach(Queues, Step->Queue, Step->Type == StepAttach);
     }
     for (i = 0; i < 2; i++)
     {
         Queue = &Queues[Case->FirstQueue ^ i];
         if (Case->Expected[Queue->Index].Check == CheckNothing)
             continue;
-        Queue->Case = Case;
-        if (Queue->Index)
-        {
-            SetEvent(Queue->Request);
-            WaitForSingleObject(Queue->Done, INFINITE);
-        }
-        else
-        {
-            ReceiveMoves(Queue);
-        }
+        Run(Queue, Case, CommandReceive);
+        CheckReceivedMoves(Queue, OldPositions[Queue->Index]);
     }
-    for (i = 0; i < 2; i++)
-    {
-        if (Case->Expected[i].Check == CheckNothing)
-            continue;
-        QueueResult = CompareMoves(&Queues[i], OldPositions[i]);
-        if (QueueResult > Result)
-            Result = QueueResult;
-    }
-    return Result;
 }
 
 static VOID
-TestCase(
+TestAttachedQueues(
     _Inout_ QUEUE *Queues,
-    _In_ const TEST_CASE *Case)
+    _In_ BOOL Attached,
+    _In_ ULONG From,
+    _In_ ULONG Target,
+    _In_ BOOL Look)
 {
-    RESULT Result;
-    ULONG Try = 0, i, j;
+    TEST_CASE Case = { NULL };
+    EXPECTED *Expected = &Case.Expected[Target];
+    INT Position = 60 + 10 * Look;
+    CHAR Name[100];
+    ULONG i = 0;
 
-    while ((Result = RunCase(Queues, Case)) == ResultOtherMoves && ++Try < MAX_TRIES)
-        trace("%s: other moves came between, trying again\n", Case->Name);
-    ok(Result == ResultSame, "%s: %s\n", Case->Name, Result == ResultWrong ? "a wrong move" : "not the expected moves");
-    if (Result == ResultSame)
-        return;
-    for (i = 0; i < 2; i++)
+    sprintf(Name, "thread %lu %s, move to %lu%s", From, Attached ? "attaches" : "detaches", Target,
+            Look ? " with a look" : "");
+    Case.Name = Name;
+    MoveTo(Queues[Target].Window, FIRST_POSITION, 0);
+    Run(&Queues[Target], &Case, CommandLook);
+    Run(&Queues[!Target], &Case, CommandDiscard);
+    if (!Attached)
+        Attach(Queues, From, TRUE);
+    Run(&Queues[Target], &Case, Attached ? CommandReceiveLast : CommandReceiveSystem);
+    Case.Steps[i++] = (STEP){ StepMove, Target, Position, FIRST_EXTRA };
+    if (Look)
+        Case.Steps[i++] = (STEP){ StepLook, Target };
+    Case.Steps[i] = (STEP){ Attached ? StepAttach : StepDetach, From };
+    Case.Expected[!Target].Check = CheckNoMove;
+    Expected->Check = CheckMoves;
+    Expected->Count = 2;
+    Expected->Moves[0] = (MOVE){ IMO_INJECTED, Position, Position, FIRST_EXTRA };
+    Expected->Moves[1] = (MOVE){ IMO_SYSTEM, Position, Position, 0 };
+    for (Case.FirstQueue = 0; Case.FirstQueue < 2; Case.FirstQueue++)
     {
-        for (j = 0; Case->Expected[i].Check != CheckNothing && j < Queues[i].Count; j++)
-        {
-            trace("queue %lu, move %lu of %lu: to %d,%d with origin %d and %p\n", i, j, Queues[i].Count,
-                  Queues[i].Moves[j].X, Queues[i].Moves[j].Y, Queues[i].Moves[j].Origin,
-                  (PVOID)Queues[i].Moves[j].Extra);
-        }
+        TestCase(Queues, &Case);
+        Attach(Queues, From, !Attached);
+        Run(&Queues[Target], &Case, CommandReceiveSystem);
     }
+    if (!Attached)
+    {
+        Attach(Queues, From, FALSE);
+        Run(&Queues[Target], &Case, CommandReceiveSystem);
+    }
+    Queues[0].Case = NULL;
+    Queues[1].Case = NULL;
 }
 
 static BOOL
@@ -387,7 +512,7 @@ CreateTestWindow(
     if (!Queue->Window)
         return FALSE;
     ok(ReceiveMove(Queue, &Move) && IsMove(&Move, IMO_SYSTEM, 10, 0), "a new window: no move of the system\n");
-    ok(ReceiveLastMove(Queue), "a new window: the last move is missing\n");
+    ReceiveLastMove(Queue);
     return TRUE;
 }
 
@@ -399,9 +524,9 @@ OtherThread(
 
     CreateTestWindow(Queue);
     SetEvent(Queue->Ready);
-    while (WaitForSingleObject(Queue->Request, INFINITE) == WAIT_OBJECT_0 && Queue->Case)
+    while (WaitForSingleObject(Queue->Request, INFINITE) == WAIT_OBJECT_0 && Queue->Command != CommandEnd)
     {
-        ReceiveMoves(Queue);
+        RunCommand(Queue);
         SetEvent(Queue->Done);
     }
     if (Queue->Window)
@@ -424,7 +549,11 @@ TestTwoQueues(
     WaitForSingleObject(Queues[1].Ready, INFINITE);
     for (i = 0; Queues[1].Window && i < RTL_NUMBER_OF(TwoQueueCases); i++)
         TestCase(Queues, &TwoQueueCases[i]);
-    Queues[1].Case = NULL;
+    for (i = 0; Queues[1].Window && i < 8; i++)
+        TestAttachedQueues(Queues, FALSE, i & 1, (i >> 1) & 1, (i >> 2) & 1);
+    for (i = 0; Queues[1].Window && i < 8; i++)
+        TestAttachedQueues(Queues, TRUE, i & 1, (i >> 1) & 1, (i >> 2) & 1);
+    Queues[1].Command = CommandEnd;
     SetEvent(Queues[1].Request);
     WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);
@@ -433,10 +562,12 @@ TestTwoQueues(
 START_TEST(MouseMoveExtraInfo)
 {
     QUEUE Queues[2] = { { 0 }, { 1 } };
+    BOOL Saved;
     POINT Old;
     ULONG i;
 
-    ok(GetCursorPos(&Old), "GetCursorPos failed, error %lu\n", GetLastError());
+    Saved = GetCursorPos(&Old);
+    ok(Saved, "GetCursorPos failed, error %lu\n", GetLastError());
     ok(SetCursorPos(60, 60), "SetCursorPos failed, error %lu\n", GetLastError());
     Queues[1].Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
     Queues[1].Request = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -456,5 +587,6 @@ START_TEST(MouseMoveExtraInfo)
         CloseHandle(Queues[1].Request);
     if (Queues[1].Done)
         CloseHandle(Queues[1].Done);
-    SetCursorPos(Old.x, Old.y);
+    if (Saved)
+        SetCursorPos(Old.x, Old.y);
 }
