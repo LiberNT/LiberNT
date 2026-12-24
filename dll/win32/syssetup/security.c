@@ -231,6 +231,47 @@ SetPrimaryDomain(LPCWSTR DomainName,
     return Status;
 }
 
+static
+VOID
+SetDefaultWorkgroup(VOID)
+{
+    PPOLICY_PRIMARY_DOMAIN_INFO Info;
+    LSA_OBJECT_ATTRIBUTES ObjectAttributes;
+    LSA_HANDLE PolicyHandle;
+    BOOL bUnset = FALSE;
+    NTSTATUS Status;
+
+    ZeroMemory(&ObjectAttributes, sizeof(ObjectAttributes));
+    ObjectAttributes.Length = sizeof(ObjectAttributes);
+
+    Status = LsaOpenPolicy(NULL,
+                           &ObjectAttributes,
+                           POLICY_VIEW_LOCAL_INFORMATION,
+                           &PolicyHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("LsaOpenPolicy failed (Status: 0x%08lx)\n", Status);
+        return;
+    }
+
+    Status = LsaQueryInformationPolicy(PolicyHandle,
+                                       PolicyPrimaryDomainInformation,
+                                       (PVOID *)&Info);
+    if (NT_SUCCESS(Status))
+    {
+        bUnset = (Info->Name.Length == 0 && Info->Sid == NULL);
+        LsaFreeMemory(Info);
+    }
+    else
+    {
+        DPRINT1("LsaQueryInformationPolicy failed (Status: 0x%08lx)\n", Status);
+    }
+
+    LsaClose(PolicyHandle);
+
+    if (bUnset)
+        SetPrimaryDomain(L"WORKGROUP", NULL);
+}
 
 static
 VOID
@@ -1651,7 +1692,7 @@ InstallLiveCDPrivileges(VOID)
     REGISTRATIONNOTIFY Notify;
     HINF hSecurityInf;
 
-    SetPrimaryDomain(L"WORKGROUP", NULL);
+    SetDefaultWorkgroup();
 
     ZeroMemory(&Notify, sizeof(Notify));
 

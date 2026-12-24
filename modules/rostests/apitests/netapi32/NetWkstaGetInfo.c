@@ -11,6 +11,7 @@
 #define WIN32_NO_STATUS
 #include <windef.h>
 #include <winbase.h>
+#include <winreg.h>
 #define NTOS_MODE_USER
 #include <ndk/rtlfuncs.h>
 #include <ntsecapi.h>
@@ -31,7 +32,7 @@ static void CheckName(PCSTR What, LPCWSTR Name, PCUNICODE_STRING Expected)
     ok(!wcsncmp(Name, Expected->Buffer, Length), "%s is '%ls', expected '%.*ls'\n", What, Name, Length, Expected->Buffer);
 }
 
-static void CheckNames(PCSTR Context, PCUNICODE_STRING Expected, BOOL CheckLevel100)
+static void CheckNames(PCSTR Context, PCUNICODE_STRING Expected, NETSETUP_JOIN_STATUS ExpectedType, BOOL CheckLevel100)
 {
     PWKSTA_INFO_100 Info100 = NULL;
     PWKSTA_INFO_101 Info101 = NULL;
@@ -65,15 +66,52 @@ static void CheckNames(PCSTR Context, PCUNICODE_STRING Expected, BOOL CheckLevel
     ok(Status == NERR_Success, "%s: NetGetJoinInformation failed with %lu\n", Context, Status);
     if (Status == NERR_Success)
     {
-        ok(JoinType == NetSetupWorkgroupName || JoinType == NetSetupDomainName, "%s: join type is %d\n", Context, JoinType);
+        ok(JoinType == ExpectedType, "%s: join type is %d, expected %d\n", Context, JoinType, ExpectedType);
         sprintf(What, "%s: join name", Context);
         CheckName(What, JoinName, Expected);
         NetApiBufferFree(JoinName);
     }
 }
 
+static void CheckNamesAsStandardUser(PCUNICODE_STRING Expected, NETSETUP_JOIN_STATUS ExpectedType)
+{
+    BYTE AdminsSid[SECURITY_MAX_SID_SIZE];
+    DWORD SidSize = sizeof(AdminsSid);
+    SID_AND_ATTRIBUTES Disable;
+    HANDLE Process = NULL;
+    HANDLE Restricted = NULL;
+
+    ok(CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, AdminsSid, &SidSize), "CreateWellKnownSid failed with %lu\n", GetLastError());
+    ok(OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_IMPERSONATE, &Process), "OpenProcessToken failed with %lu\n", GetLastError());
+    Disable.Sid = AdminsSid;
+    Disable.Attributes = 0;
+    ok(CreateRestrictedToken(Process, DISABLE_MAX_PRIVILEGE, 1, &Disable, 0, NULL, 0, NULL, &Restricted), "CreateRestrictedToken failed with %lu\n", GetLastError());
+    if (ImpersonateLoggedOnUser(Restricted))
+    {
+        CheckNames("standard user", Expected, ExpectedType, TRUE);
+        RevertToSelf();
+    }
+    else
+    {
+        ok(FALSE, "ImpersonateLoggedOnUser failed with %lu\n", GetLastError());
+    }
+    CloseHandle(Restricted);
+    CloseHandle(Process);
+}
+
+static BOOL IsLiveCD(void)
+{
+    WCHAR Options[512];
+    DWORD Size = sizeof(Options);
+
+    return RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control", L"SystemStartOptions",
+                        RRF_RT_REG_SZ, NULL, Options, &Size) == ERROR_SUCCESS && wcsstr(Options, L"MININT") != NULL;
+}
+
 START_TEST(NetWkstaGetInfo)
 {
+    UNICODE_STRING Workgroup = RTL_CONSTANT_STRING(L"WORKGROUP");
+    NETSETUP_JOIN_STATUS JoinType;
     static WCHAR CountedName[] = { L'L', L'N', L'T', L'G', L'R', L'O', L'U', L'P' };
     LSA_OBJECT_ATTRIBUTES Attributes;
     LSA_HANDLE Policy;
@@ -95,7 +133,15 @@ START_TEST(NetWkstaGetInfo)
     }
     ok(Domain->Name.Length != 0, "The primary domain name is empty\n");
 
-    CheckNames("current name", &Domain->Name, TRUE);
+    if (IsLiveCD())
+    {
+        ok(RtlEqualUnicodeString(&Domain->Name, &Workgroup, FALSE), "The live CD workgroup name is '%wZ'\n", &Domain->Name);
+        ok(Domain->Sid == NULL, "The live CD has a primary domain SID\n");
+    }
+
+    JoinType = Domain->Sid ? NetSetupDomainName : NetSetupWorkgroupName;
+    CheckNames("current name", &Domain->Name, JoinType, TRUE);
+    CheckNamesAsStandardUser(&Domain->Name, JoinType);
 
     if (Domain->Sid == NULL)
     {
@@ -111,7 +157,7 @@ START_TEST(NetWkstaGetInfo)
         if (NT_SUCCESS(NtStatus))
         {
             /* Level 100 may keep reporting the workgroup name the service read when it started */
-            CheckNames("counted name", &Counted.Name, FALSE);
+            CheckNames("counted name", &Counted.Name, JoinType, FALSE);
             NtStatus = LsaSetInformationPolicy(Policy, PolicyPrimaryDomainInformation, Domain);
             ok(NtStatus == STATUS_SUCCESS, "Restoring the workgroup name failed with %#lx\n", NtStatus);
         }
