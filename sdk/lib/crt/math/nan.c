@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT CRT
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Implementation of nan and nanf.
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <stdint.h>
