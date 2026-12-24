@@ -570,6 +570,11 @@ ReadPiece(PFC_OPTIONS Options, PFC_FILE File, size_t *Length)
 
     while (Used < FC_LINE_LIMIT && NextCharacter(File, &Character))
     {
+        if (!Any && !File->Number && File->Unicode && Character == 0xFEFF)
+        {
+            Any = TRUE;
+            continue;
+        }
         Any = TRUE;
         if (Character == L'\n' || Character == UNICODE_NULL)
             break;
@@ -938,13 +943,6 @@ OpenSide(PFC_FILE File, PCWSTR Path, PCWSTR Shown, BOOL Unicode)
     return FALSE;
 }
 
-static VOID
-SkipByteOrderMark(PFC_FILE File)
-{
-    if (Fill(File) && File->Filled >= 2 && File->Buffer[0] == 0xFF && File->Buffer[1] == 0xFE)
-        File->Used = 2;
-}
-
 static int
 CompareOpened(PFC_OPTIONS Options, BOOL Binary)
 {
@@ -965,8 +963,6 @@ CompareOpened(PFC_OPTIONS Options, BOOL Binary)
             Print(STD_ERROR_HANDLE, IDS_OUT_OF_MEMORY);
             return FC_ERROR;
         }
-        if (Files[Index].Unicode)
-            SkipByteOrderMark(&Files[Index]);
     }
     return CompareText(Options);
 }

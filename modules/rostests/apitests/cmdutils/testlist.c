@@ -6,6 +6,7 @@ extern void func_choice(void);
 extern void func_comp(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
+extern void func_fc_text_boundaries(void);
 extern void func_find(void);
 extern void func_forfiles(void);
 extern void func_hostname(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "comp", func_comp },
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },
+    { "fc_text_boundaries", func_fc_text_boundaries },
     { "find", func_find },
     { "forfiles", func_forfiles },
     { "hostname", func_hostname },

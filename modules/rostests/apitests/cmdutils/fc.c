@@ -1644,3 +1644,69 @@ START_TEST(fc)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(fc_text_boundaries)
+{
+#define HEADER "Comparing files A.TXT and B.TXT\r\n"
+#define SAME HEADER "FC: no differences encountered\r\n\r\n"
+#define PAIR(Options, Left, Right, Result, Output) \
+    { L##Options L" A.TXT B.TXT", Left, sizeof(Left) - sizeof((Left)[0]), \
+      Right, sizeof(Right) - sizeof((Right)[0]), Result, Output }
+    static const struct
+    {
+        PCWSTR Arguments;
+        const VOID *Left;
+        DWORD LeftSize;
+        const VOID *Right;
+        DWORD RightSize;
+        DWORD Result;
+        PCSTR Output;
+    } Tests[] =
+    {
+        PAIR("/U", L"\xfeff" L"a\r\n", L"a\r\n", 0, SAME),
+        PAIR("/U", L"\xfeff", L"", 1,
+             HEADER "***** A.TXT\r\n\r\n***** B.TXT\r\n*****\r\n\r\n"),
+        PAIR("/U", L"", L"\xfeff", 1,
+             HEADER "***** A.TXT\r\n***** B.TXT\r\n\r\n*****\r\n\r\n"),
+        PAIR("/U", L"\xfeff", L"\r\n", 0, SAME),
+        PAIR("/U", L"\xfeff\xfeff" L"a", L"\xfeff" L"a", 1, NULL),
+        PAIR("/U", L"\r\n\xfeff" L"a", L"\r\na", 1, NULL),
+        PAIR("/L", "\xef\xbb\xbf" "a", "a", 1, NULL),
+    };
+#undef PAIR
+#undef SAME
+#undef HEADER
+    WCHAR Current[MAX_PATH] = L"";
+    DWORD Length, Index;
+    BOOL Entered;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    EnterTestFolder(Folder);
+    Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
+    Entered = Length && Length < ARRAYSIZE(Current) && !_wcsicmp(Current, Folder);
+    ok(Entered, "The current folder is '%ls', not '%ls'\n", Current, Folder);
+    for (Index = 0; Entered && Index < ARRAYSIZE(Tests); ++Index)
+    {
+        DWORD Result = 0;
+        BOOL Ended;
+
+        if (!MakeData(L"A.TXT", Tests[Index].Left, Tests[Index].LeftSize) ||
+            !MakeData(L"B.TXT", Tests[Index].Right, Tests[Index].RightSize))
+        {
+            break;
+        }
+        Ended = RunToolBounded(L"fc", Tests[Index].Arguments, NULL, FALSE, &Result);
+        ok(Ended, "%lu: fc %ls did not end\n", Index, Tests[Index].Arguments);
+        ok(Result == Tests[Index].Result, "%lu: fc %ls returned %lu, expected %lu\n",
+           Index, Tests[Index].Arguments, Result, Tests[Index].Result);
+        ok(!Errors[0], "%lu: fc %ls reported '%s'\n", Index, Tests[Index].Arguments, Visible(1, Errors));
+        if (IsEnglish() && Tests[Index].Output)
+        {
+            ok(!strcmp(Output, Tests[Index].Output), "%lu: fc %ls wrote '%s'\n",
+               Index, Tests[Index].Arguments, Visible(0, Output));
+        }
+    }
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}
