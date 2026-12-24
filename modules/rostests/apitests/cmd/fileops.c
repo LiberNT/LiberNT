@@ -576,3 +576,33 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(vercmd)
+{
+    static const CHAR Syntax[] = "The syntax of the command is incorrect.\r\n";
+    CMD_RESULT Version;
+    if (!SetupDirs("v"))
+        return;
+
+    if (!RunCmd("ver", NULL, &Version))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(Version.Exit == 0, "ver returned %lu\n", Version.Exit);
+    ok(!*Version.Err, "ver wrote %s to stderr\n", Version.Err);
+    ok(!strncmp(Version.Out, "\r\nMicrosoft Windows [Version ", 29) && strstr(Version.Out, "]\r\n"),
+       "Unexpected version format: %s\n", Version.Out);
+
+    CheckCmd("ver ignored", NULL, Version.Out, "", 0);
+    CheckCmd("ver \"x /?\"", NULL, Version.Out, "", 0);
+    CheckCmd("ver ;", NULL, Version.Out, "", 0);
+    CheckCmd("ver /x", NULL, "", Syntax, 1);
+    CheckCmd("ver /", NULL, "", Syntax, 1);
+    CheckCmd("ver /q /x", NULL, "", Syntax, 1);
+    CheckCmd("ver x/q", NULL, "", Syntax, 1);
+    CheckCmd("ver x /q", NULL, "", Syntax, 1);
+    CheckCmd("ver / /?", NULL, "", Syntax, 1);
+    CheckCmd("ver //?", NULL, "", Syntax, 1);
+    CleanupDirs();
+}
