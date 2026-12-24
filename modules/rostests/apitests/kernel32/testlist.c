@@ -61,6 +61,7 @@ extern void func_ConsoleAttachAccess(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCloseEvent(void);
 extern void func_ConsoleCommandHistory(void);
+extern void func_CompressedAllocation(void);
 extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
 extern void func_ConsoleHostStart(void);
@@ -415,6 +416,7 @@ const struct test winetest_testlist[] =
     { "ExportStubs", func_ExportStubs },
     { "ConsoleCloseEvent",           func_ConsoleCloseEvent },
     { "ConsoleCommandHistory",     func_ConsoleCommandHistory },
+    { "CompressedAllocation",        func_CompressedAllocation },
     { "ConsoleCP",                   func_ConsoleCP },
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
     { "ConsoleHostStart",          func_ConsoleHostStart },

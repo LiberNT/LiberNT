@@ -1742,17 +1742,27 @@ private:
                          _In_ ULONG Length,
                          _In_ ULONGLONG Offset);
     NTSTATUS
-    ShrinkCompressedUnits(_Inout_ PAttribute* Attribute,
-                          _In_ ULONGLONG NewSize);
+    UndoCompressedGrowth(_In_opt_ PWSTR StreamName,
+                         _In_ ULONGLONG OldDataSize,
+                         _In_ ULONGLONG OldClusters);
+    NTSTATUS
+    SetCompressedUnits(_Inout_ PAttribute* Attribute,
+                       _In_ ULONGLONG NewSize,
+                       _In_ ULONGLONG ReservedClusters);
+    NTSTATUS
+    ReserveCompressedData(_In_opt_ PWSTR StreamName,
+                          _In_ ULONGLONG NewAllocationSize);
     NTSTATUS
     ResizeCompressedData(_In_opt_ PWSTR StreamName,
-                         _In_ ULONGLONG NewSize);
+                         _In_ ULONGLONG NewSize,
+                         _In_ ULONGLONG ReservedClusters = 0);
     NTSTATUS
     PromoteResidentCompressedData(_In_ PAttribute TargetAttribute,
                                   _In_opt_ PUCHAR Buffer,
                                   _In_ ULONG Length,
                                   _In_ ULONGLONG Offset,
-                                  _In_ ULONGLONG NewDataSize);
+                                  _In_ ULONGLONG NewDataSize,
+                                  _In_ ULONGLONG ReservedClusters = 0);
 } *PFileRecord;
 
 #define NTFS_FILE_RECORD_OPERATION(Fr) \

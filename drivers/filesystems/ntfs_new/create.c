@@ -1276,7 +1276,7 @@ NtfsReferenceStreamContext(
     {
         if (DataAttribute->IsNonResident)
         {
-            StreamCB->CommonFCBHeader.AllocationSize.QuadPart = NtfsAttributeGetPhysicalAllocationSize(DataAttribute);
+            StreamCB->CommonFCBHeader.AllocationSize.QuadPart = NtfsGetCachedAllocation(DataAttribute);
             StreamCB->CommonFCBHeader.FileSize.QuadPart = DataAttribute->NonResident.DataSize;
             StreamCB->CommonFCBHeader.ValidDataLength.QuadPart = DataAttribute->NonResident.InitalizedDataSize;
         }
