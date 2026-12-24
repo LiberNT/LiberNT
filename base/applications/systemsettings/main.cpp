@@ -5478,7 +5478,7 @@ ListSettingRows(LPCWSTR uri, LPCWSTR param)
     info->Build(page);
     for (const PageInfo *part : PageTrail(info, pageParam))
         trail += (trail.empty() ? L"" : L" > ") + Str(part->Title);
-    OutputDebugStringW(Printf(L"SETROWS:  | Trail | %s | \r\n", trail.c_str()).c_str());
+    OutputDebugStringW(Printf(L"SETTRAIL:  | Trail | %s | \r\n", trail.c_str()).c_str());
     for (const SettingGroup &group : page.Groups)
     {
         for (const SettingRow &row : group.Rows)
