@@ -54,6 +54,7 @@ extern void func_flush_alpha(void);
 extern void func_flush_dc(void);
 extern void func_first_use(void);
 extern void func_flush_gdi(void);
+extern void func_flush_idle(void);
 extern void func_flush_gone(void);
 extern void func_flush_held(void);
 extern void func_flush_remote(void);
@@ -140,6 +141,7 @@ const struct test winetest_testlist[] =
     { "flush_dc", func_flush_dc },
     { "first_use", func_first_use },
     { "flush_gdi", func_flush_gdi },
+    { "flush_idle", func_flush_idle },
     { "flush_gone", func_flush_gone },
     { "flush_held", func_flush_held },
     { "flush_remote", func_flush_remote },

@@ -9,6 +9,7 @@
 #include <assert.h>
 #include <dwmapi.h>
 #include <d3dkmthk.h>
+#include "timing.h"
 
 #ifndef MILERR_MISMATCHED_SIZE
 #define MILERR_MISMATCHED_SIZE _HRESULT_TYPEDEF_(0x88980090)
@@ -136,6 +137,43 @@ DwmpAdvanceTiming(LONGLONG Now, LONGLONG Period, LONGLONG VBlank, ULONGLONG Refr
     assert(TimingVBlank <= Now);
 }
 
+static void
+DwmpPrimaryMonitor(MONITORINFOEXW *Monitor)
+{
+    const POINT Origin = { 0, 0 };
+
+    ZeroMemory(Monitor, sizeof(*Monitor));
+    Monitor->cbSize = sizeof(*Monitor);
+    GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)Monitor);
+}
+
+BOOL
+DwmpWaitForRefresh(void)
+{
+    D3DKMT_WAITFORVERTICALBLANKEVENT Wait;
+    MONITORINFOEXW Monitor;
+    BOOL Opened;
+
+    ZeroMemory(&Wait, sizeof(Wait));
+    DwmpPrimaryMonitor(&Monitor);
+    AcquireSRWLockExclusive(&TimingLock);
+    Opened = DwmpOpenDisplay(Monitor.szDevice);
+    Wait.hAdapter = TimingDisplay.Adapter;
+    Wait.VidPnSourceId = TimingDisplay.Source;
+    ReleaseSRWLockExclusive(&TimingLock);
+    if (!Opened)
+        return FALSE;
+    if (D3DKMTWaitForVerticalBlankEvent(&Wait) >= 0)
+        return TRUE;
+
+    /* The adapter may have restarted, so the next caller opens it again */
+    AcquireSRWLockExclusive(&TimingLock);
+    if (TimingDisplay.Adapter == Wait.hAdapter)
+        DwmpCloseDisplay();
+    ReleaseSRWLockExclusive(&TimingLock);
+    return FALSE;
+}
+
 /**********************************************************************
  *           DwmGetCompositionTimingInfo         (DWMAPI.@)
  */
@@ -144,7 +182,6 @@ DwmGetCompositionTimingInfo(HWND Window, DWM_TIMING_INFO *Info)
 {
     MONITORINFOEXW Monitor;
     LARGE_INTEGER Frequency, Now;
-    const POINT Origin = { 0, 0 };
     LONGLONG VBlank = 0;
     ULONGLONG Refreshes = 0;
     UINT WholeRate = 60;
@@ -157,11 +194,9 @@ DwmGetCompositionTimingInfo(HWND Window, DWM_TIMING_INFO *Info)
     if (Window)
         return E_INVALIDARG;
 
-    ZeroMemory(&Monitor, sizeof(Monitor));
-    Monitor.cbSize = sizeof(Monitor);
+    DwmpPrimaryMonitor(&Monitor);
     ZeroMemory(&Mode, sizeof(Mode));
     Mode.dmSize = sizeof(Mode);
-    GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Monitor);
     if (EnumDisplaySettingsW(Monitor.szDevice[0] ? Monitor.szDevice : NULL, ENUM_CURRENT_SETTINGS, &Mode) &&
         Mode.dmDisplayFrequency > 1)
     {
