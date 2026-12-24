@@ -736,7 +736,7 @@ LbpThermalControl(PBUS_DEVICE Zone, PIRP Irp)
     }
 }
 
-static VOID NTAPI
+static VOID
 LbpAskCooling(PVOID Context, BOOLEAN Engaged)
 {
     PBUS_DEVICE Device = Context;
