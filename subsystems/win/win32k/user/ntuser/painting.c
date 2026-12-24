@@ -1336,7 +1336,28 @@ IntGetPaintMessage(
    return TRUE;
 }
 
-/* The copy goes through a bitmap, so a scaled or mirrored target gets the same picture */
+/* As on Windows 11, the full content of a visible window ignores the coordinates and the clip region of the target */
+static BOOL
+IntPrintCopy(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc, UINT nFlags)
+{
+    const BOOL Full = (nFlags & PW_RENDERFULLCONTENT) != 0;
+    BOOL Ret;
+
+    if (Full)
+    {
+        if (!NtGdiSaveDC(hdcDest))
+            return FALSE;
+        IntGdiCleanDC(hdcDest);
+    }
+    if (hdcSrc != NULL)
+        Ret = NtGdiBitBlt(hdcDest, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY | NOMIRRORBITMAP, CLR_INVALID, 0);
+    else
+        Ret = NtGdiPatBlt(hdcDest, 0, 0, cx, cy, BLACKNESS);
+    if (Full)
+        NtGdiRestoreDC(hdcDest, -1);
+    return Ret;
+}
+
 static BOOL
 IntPrintWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySrc)
 {
@@ -1348,7 +1369,7 @@ IntPrintWindowContent(HDC hdcDest, INT cx, INT cy, HDC hdcSrc, INT xSrc, INT ySr
     {
         hbmOld = NtGdiSelectBitmap(hdcMem, hbmMem);
         Ret = IntGdiCopyWindowContent(hdcMem, cx, cy, hdcSrc, xSrc, ySrc) &&
-              NtGdiBitBlt(hdcDest, 0, 0, cx, cy, hdcMem, 0, 0, SRCCOPY, CLR_INVALID, 0);
+              IntPrintCopy(hdcDest, cx, cy, hdcMem, 0, 0, PW_RENDERFULLCONTENT);
         NtGdiSelectBitmap(hdcMem, hbmOld);
     }
     if (hbmMem != NULL)
@@ -1420,7 +1441,7 @@ co_IntPrintWindow(
     {
         Ret = FALSE;
     }
-    else if (!NtGdiPatBlt(hdcBlt, 0, 0, cx, cy, BLACKNESS))
+    else if (!IntPrintCopy(hdcBlt, cx, cy, NULL, 0, 0, IntIsWindowVisible(pwnd) ? nFlags : 0))
     {
         Ret = FALSE;
     }
@@ -1454,7 +1475,7 @@ co_IntPrintWindow(
                 Protected = Root != NULL && IntGetWindowDisplayAffinity(Root) != WDA_NONE;
                 if (!Ret)
                     Ret = Bare || (Protected && (nFlags & PW_RENDERFULLCONTENT)) ||
-                          NtGdiBitBlt(hdcBlt, 0, 0, cx, cy, hdcSrc, xSrc, ySrc, SRCCOPY, CLR_INVALID, 0);
+                          IntPrintCopy(hdcBlt, cx, cy, hdcSrc, xSrc, ySrc, nFlags);
                 UserReleaseDC(pwnd, hdcSrc, FALSE);
             }
         }

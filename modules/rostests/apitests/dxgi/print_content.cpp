@@ -175,6 +175,192 @@ static void CheckPrint(const PRINT_CASE *Case, HWND Window, HWND Printed, UINT F
     ReleaseDC(NULL, Screen);
 }
 
+enum
+{
+    TARGET_VIEWPORT = 1,
+    TARGET_ORIGIN = 2,
+    TARGET_SCALE = 4,
+    TARGET_MIRROR = 8,
+    TARGET_WORLD = 16,
+    TARGET_CLIP = 32
+};
+
+typedef struct _PRINT_TARGET
+{
+    const char *Name;
+    UINT Change;
+} PRINT_TARGET;
+
+/* The full content of a visible window ignores the coordinates and the clip region of the target. A mirrored target gets
+ * a picture that is not mirrored. */
+static void CheckTarget(HWND Window, const char *Name, const PRINT_TARGET *Target, UINT Flags, COLORREF Left,
+                        COLORREF Right)
+{
+    const COLORREF Blue = RGB(0, 0, 255);
+    const BOOL Full = (Flags & PW_RENDERFULLCONTENT) != 0 && IsWindowVisible(Window);
+    HDC Screen = GetDC(NULL), Memory = CreateCompatibleDC(Screen);
+    HBITMAP Bitmap = CreateCompatibleBitmap(Screen, 1000, 800);
+    HGDIOBJ Old = SelectObject(Memory, Bitmap);
+    HBRUSH Brush = CreateSolidBrush(Blue);
+    RECT All = {0, 0, 1000, 800};
+    HRGN Region = CreateRectRgn(0, 0, 0, 0);
+    XFORM World = {2, 0, 0, 2, 10, 20};
+    POINT Points[3], Moved[3], Origin = {0, 0};
+    COLORREF Pixel;
+
+    if (!(Flags & PW_CLIENTONLY))
+    {
+        RECT Bounds;
+
+        GetWindowRect(Window, &Bounds);
+        ClientToScreen(Window, &Origin);
+        Origin.x -= Bounds.left;
+        Origin.y -= Bounds.top;
+    }
+    Points[0] = {Origin.x + 20, Origin.y + 20};
+    Points[1] = {Origin.x + CLIENT_WIDTH - 20, Origin.y + CLIENT_HEIGHT - 20};
+    Points[2] = {Origin.x + CLIENT_WIDTH + 30, Origin.y + CLIENT_HEIGHT + 30};
+    FillRect(Memory, &All, Brush);
+    if (Target->Change & TARGET_VIEWPORT)
+        SetViewportOrgEx(Memory, 60, 50, NULL);
+    if (Target->Change & TARGET_ORIGIN)
+        SetWindowOrgEx(Memory, -50, -40, NULL);
+    if (Target->Change & TARGET_SCALE)
+    {
+        SetMapMode(Memory, MM_ANISOTROPIC);
+        SetWindowExtEx(Memory, 1, 1, NULL);
+        SetViewportExtEx(Memory, 2, 2, NULL);
+    }
+    if (Target->Change & TARGET_MIRROR)
+        SetLayout(Memory, LAYOUT_RTL);
+    if (Target->Change & TARGET_WORLD)
+    {
+        SetGraphicsMode(Memory, GM_ADVANCED);
+        SetWorldTransform(Memory, &World);
+    }
+    if (Target->Change & TARGET_CLIP)
+        IntersectClipRect(Memory, 0, 0, Origin.x + CLIENT_WIDTH / 2, 800);
+    CopyMemory(Moved, Points, sizeof(Moved));
+    LPtoDP(Memory, Moved, ARRAYSIZE(Moved));
+    ok(PrintWindow(Window, Memory, Flags), "%s, %s, flags %u: PrintWindow failed\n", Name, Target->Name, Flags);
+    for (UINT Index = 0; Index < ARRAYSIZE(Points); ++Index)
+    {
+        POINT Point = Points[Index];
+
+        LPtoDP(Memory, &Point, 1);
+        ok(Point.x == Moved[Index].x && Point.y == Moved[Index].y, "%s, %s, flags %u: point %u moved to (%ld,%ld)\n",
+           Name, Target->Name, Flags, Index, Point.x, Point.y);
+    }
+    ok((GetClipRgn(Memory, Region) == 1) == ((Target->Change & TARGET_CLIP) != 0),
+       "%s, %s, flags %u: the clip region changed\n", Name, Target->Name, Flags);
+    SelectObject(Memory, Old);
+    DeleteDC(Memory);
+    Memory = CreateCompatibleDC(Screen);
+    Old = SelectObject(Memory, Bitmap);
+    if (!Full)
+    {
+        CopyMemory(Points, Moved, sizeof(Points));
+        if (Target->Change & TARGET_MIRROR)
+        {
+            Points[0] = Moved[1];
+            Points[1] = Moved[0];
+            Points[0].y = Moved[0].y;
+            Points[1].y = Moved[1].y;
+        }
+    }
+    Pixel = GetPixel(Memory, Points[0].x, Points[0].y);
+    ok(Near(Pixel, Left), "%s, %s, flags %u: the left half is %06lx, expected %06lx\n", Name, Target->Name, Flags, Pixel,
+       Left);
+    if (!Full && (Target->Change & TARGET_CLIP))
+        Right = Blue;
+    Pixel = GetPixel(Memory, Points[1].x, Points[1].y);
+    ok(Near(Pixel, Right), "%s, %s, flags %u: the right half is %06lx, expected %06lx\n", Name, Target->Name, Flags,
+       Pixel, Right);
+    Pixel = GetPixel(Memory, Points[2].x, Points[2].y);
+    ok(Pixel == Blue, "%s, %s, flags %u: beside the window is %06lx\n", Name, Target->Name, Flags, Pixel);
+    DeleteObject(Region);
+    DeleteObject(Brush);
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    ReleaseDC(NULL, Screen);
+}
+
+static void CheckTargets(HWND Window, const char *Name, BOOL FullOnly, COLORREF Gdi, COLORREF Left, COLORREF Right)
+{
+    static const PRINT_TARGET Targets[] =
+    {
+        {"moved viewport", TARGET_VIEWPORT},
+        {"moved window origin", TARGET_ORIGIN},
+        {"scaled", TARGET_SCALE},
+        {"scaled and moved", TARGET_SCALE | TARGET_VIEWPORT},
+        {"mirrored", TARGET_MIRROR},
+        {"world transform", TARGET_WORLD},
+        {"clipped", TARGET_CLIP},
+    };
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Targets); ++Index)
+    {
+        for (UINT Flags = FullOnly ? PW_RENDERFULLCONTENT : 0; Flags <= (PW_CLIENTONLY | PW_RENDERFULLCONTENT); ++Flags)
+        {
+            const BOOL Full = (Flags & PW_RENDERFULLCONTENT) != 0;
+
+            CheckTarget(Window, Name, &Targets[Index], Flags, Full ? Left : Gdi, Full ? Right : RGB(255, 255, 255));
+        }
+    }
+}
+
+static LRESULT CALLBACK HalfProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_PAINT)
+    {
+        const RECT Half = {0, 0, CLIENT_WIDTH / 2, CLIENT_HEIGHT};
+        HBRUSH Brush = CreateSolidBrush(RGB(0, 255, 0));
+        PAINTSTRUCT Paint;
+
+        FillRect(BeginPaint(Window, &Paint), &Half, Brush);
+        EndPaint(Window, &Paint);
+        DeleteObject(Brush);
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static void TestTargets(void)
+{
+    const COLORREF Green = RGB(0, 255, 0), White = RGB(255, 255, 255), Black = RGB(0, 0, 0);
+    BOOL NoTransitions = TRUE;
+    RECT Rect = {0, 0, CLIENT_WIDTH, CLIENT_HEIGHT};
+    HWND Window;
+
+    AdjustWindowRectEx(&Rect, WS_OVERLAPPEDWINDOW, FALSE, 0);
+    Window = CreateWindowExW(WS_EX_TOPMOST, L"PrintHalf", L"Print targets", WS_OVERLAPPEDWINDOW, 100, 100,
+                             Rect.right - Rect.left, Rect.bottom - Rect.top, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+    if (Window == NULL)
+        return;
+    SetAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransitions, sizeof(NoTransitions));
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    UpdateWindow(Window);
+    Settle();
+    CheckTargets(Window, "GDI", FALSE, Green, Green, White);
+    ok(SetWindowDisplayAffinity(Window, WDA_MONITOR), "SetWindowDisplayAffinity failed: %lu\n", GetLastError());
+    Settle();
+    CheckTargets(Window, "protected", TRUE, Green, Black, Black);
+    SetWindowDisplayAffinity(Window, WDA_NONE);
+    ShowWindow(Window, SW_HIDE);
+    Settle();
+    CheckTargets(Window, "hidden", TRUE, Green, Black, Black);
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    SetWindowLongW(Window, GWL_EXSTYLE, GetWindowLongW(Window, GWL_EXSTYLE) | WS_EX_LAYERED);
+    ok(SetLayeredWindowAttributes(Window, 0, 255, LWA_ALPHA), "No layered window: %lu\n", GetLastError());
+    RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW);
+    Settle();
+    CheckTargets(Window, "layered", FALSE, Green, Green, White);
+    DestroyWindow(Window);
+    Settle();
+}
+
 static void TestPrint(const PRINT_CASE *Case, UINT Flags)
 {
     IDCompositionDevice *Composition = NULL;
@@ -216,6 +402,8 @@ static void TestPrint(const PRINT_CASE *Case, UINT Flags)
         if (Content != Window)
             CheckPrint(Case, Content, Content, Flags);
         CheckPrint(Case, Content, Window, Flags);
+        if (Case->Content == VisualBelow && Case->Half && Flags == 0)
+            CheckTargets(Window, Case->Name, FALSE, RGB(255, 255, 255), RGB(0, 255, 0), RGB(255, 255, 255));
     }
     if (Cover != NULL)
         DestroyWindow(Cover);
@@ -286,6 +474,9 @@ START_TEST(print_content)
     Class.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
     Class.lpszClassName = L"PrintContent";
     RegisterClassW(&Class);
+    Class.lpfnWndProc = HalfProc;
+    Class.lpszClassName = L"PrintHalf";
+    RegisterClassW(&Class);
     if (Factory != NULL)
     {
         for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
@@ -293,6 +484,7 @@ START_TEST(print_content)
             for (UINT Flags = 0; Flags <= (PW_CLIENTONLY | PW_RENDERFULLCONTENT); ++Flags)
                 TestPrint(&Cases[Index], Flags);
         }
+        TestTargets();
         Factory->Release();
     }
     UnregisterClassW(Class.lpszClassName, Class.hInstance);

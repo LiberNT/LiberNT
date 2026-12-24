@@ -21,7 +21,7 @@ static DWORD Affinity;
 static HWND DcWindow;
 static DURING_WAIT DuringWait;
 static BOOL Bare;
-static int ReleasedDcs, GdiCopies;
+static int ReleasedDcs, GdiCopies, SavedStates;
 
 #define WINDOW_DC ((HDC)(ULONG_PTR)0x100)
 #define MEMORY_DC ((HDC)(ULONG_PTR)0x200)
@@ -42,6 +42,9 @@ HBITMAP APIENTRY NtGdiCreateCompatibleBitmap(HDC Dc, INT Width, INT Height) { re
 HBITMAP APIENTRY NtGdiSelectBitmap(HDC Dc, HBITMAP Bitmap) { return (HBITMAP)(ULONG_PTR)0x500; }
 BOOL NTAPI GreDeleteObject(HGDIOBJ Object) { return TRUE; }
 BOOL FASTCALL IntGdiDeleteDC(HDC Dc, BOOL Force) { return TRUE; }
+BOOL FASTCALL IntGdiCleanDC(HDC Dc) { return TRUE; }
+BOOL APIENTRY NtGdiRestoreDC(HDC Dc, INT Level) { return Level == -1 && SavedStates-- > 0; }
+INT APIENTRY NtGdiSaveDC(HDC Dc) { return ++SavedStates; }
 BOOL APIENTRY NtGdiPatBlt(HDC Dc, INT x, INT y, INT Width, INT Height, DWORD Rop) { return TRUE; }
 
 HDC FASTCALL UserGetDCEx(PWND Wnd, HANDLE Region, ULONG Flags)
@@ -86,6 +89,7 @@ static void Print(const char *Name, DURING_WAIT During, BOOL NoBitmap, BOOL Resu
     Printed = co_IntPrintWindow(&Window, TARGET_DC, PW_RENDERFULLCONTENT);
     HOST_CHECK_MSG(Printed == Result, "%s: PrintWindow gives %d", Name, Printed);
     HOST_CHECK_MSG(GdiCopies == Copies, "%s: %d copies from the window DC", Name, GdiCopies);
+    HOST_CHECK_MSG(SavedStates == 0, "%s: %d saved states are left", Name, SavedStates);
     HOST_CHECK_MSG(ReleasedDcs == Released, "%s: %d DCs released", Name, ReleasedDcs);
 }
 
