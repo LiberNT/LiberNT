@@ -293,6 +293,7 @@ START_TEST(prompt)
     CheckCmd("prompt ;,= A B&set PROMPT", NULL, "PROMPT=A B\r\n", "", 0);
     CheckCmd("prompt \"x /?\"&set PROMPT", NULL, "PROMPT=\"x /?\"\r\n", "", 0);
     CheckSettingHelp("PROMPT", "prompt /?", "prompt initial&prompt x /?&set PROMPT", "PROMPT=initial\r\n");
+    CheckSettingHelp("PROMPT", "prompt / ?", "prompt initial&prompt x / ?&set PROMPT", "PROMPT=initial\r\n");
     CleanupDirs();
 }
 
@@ -322,6 +323,7 @@ START_TEST(path)
     CheckCmd("path ,;x&path", NULL, "PATH=;x\r\n", "", 0);
     CheckCmd("path \"x /?\"&path", NULL, "PATH=\"x /?\"\r\n", "", 0);
     CheckSettingHelp("PATH", "path /?", "path initial&path x /?&path", "PATH=initial\r\n");
+    CheckSettingHelp("PATH", "path / ?", "path initial&path x / ?&path", "PATH=initial\r\n");
     CleanupDirs();
 }
 
