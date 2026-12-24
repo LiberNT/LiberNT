@@ -71,6 +71,7 @@ extern void func_swapchain_upload(void);
 extern void func_tearing_present(void);
 extern void func_factory_media(void);
 extern void func_present_interval(void);
+extern void func_window_across_displays(void);
 
 const struct test winetest_testlist[] =
 {
@@ -144,5 +145,6 @@ const struct test winetest_testlist[] =
     { "tearing_present", func_tearing_present },
     { "factory_media", func_factory_media },
     { "present_interval", func_present_interval },
+    { "window_across_displays", func_window_across_displays },
     { 0, 0 }
 };
