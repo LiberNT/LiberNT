@@ -1158,6 +1158,7 @@ SoftGpuDpcRoutine(
     PSOFTGPU_ENGINE              Engine;
     PSOFTGPU_DEVICE              Device;
     KIRQL                        OldIrql;
+    PKINTERRUPT                  Interrupt;
     ULONG                        CompletedFence = 0;
     DXGKARGCB_NOTIFY_INTERRUPT_DATA NotifyData;
     ULONGLONG                    Start100ns;
@@ -1314,6 +1315,9 @@ SoftGpuDpcRoutine(
         )
         return;
 
+    Interrupt = Device->VsyncInterrupt;
+    if (Interrupt)
+        OldIrql = KeAcquireInterruptSpinLock(Interrupt);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     /*
      * The engine has already performed the mapped fence write.  Publish its
@@ -1385,6 +1389,9 @@ SoftGpuDpcRoutine(
     }
 #endif
 
+    if (Interrupt)
+        KeReleaseInterruptSpinLock(Interrupt, OldIrql);
+
     /* Signal dxgkrnl only after every notification payload is published. */
     if (Device->DxgkInterface.DxgkCbNotifyDpc != NULL)
     {
@@ -1407,8 +1414,6 @@ SoftGpuDpcRoutine(
     }
 }
 
-
-#define SOFTGPU_VSYNC_PERIOD_100NS 166667ULL
 
 VOID
 SoftGpuVsyncTimerUpdateLocked(
@@ -1448,13 +1453,28 @@ SoftGpuVsyncTimerUpdateLocked(
 }
 
 VOID
+SoftGpuNotifyVsync(_In_ PSOFTGPU_DEVICE Device)
+{
+    DXGKARGCB_NOTIFY_INTERRUPT_DATA NotifyData;
+
+    RtlZeroMemory(&NotifyData, sizeof(NotifyData));
+    NotifyData.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
+    NotifyData.CrtcVsync.VidPnTargetId = 0;
+    NotifyData.CrtcVsync.PhysicalAddress = Device->FrameBufferPhys;
+    NotifyData.CrtcVsync.PhysicalAdapterMask = 0;
+    Device->DxgkInterface.DxgkCbNotifyInterrupt(
+        Device->DxgkInterface.DeviceHandle,
+        &NotifyData);
+    Device->DxgkInterface.DxgkCbQueueDpc(Device->DxgkInterface.DeviceHandle);
+}
+
+VOID
 NTAPI
 SoftGpuVsyncTimerCallback(
     _In_     PEX_TIMER Timer,
     _In_opt_ PVOID     Context)
 {
     PSOFTGPU_DEVICE Device = (PSOFTGPU_DEVICE)Context;
-    DXGKARGCB_NOTIFY_INTERRUPT_DATA NotifyData;
     KIRQL OldIrql;
     BOOLEAN PhaseActive;
     BOOLEAN Deliver;
@@ -1467,7 +1487,7 @@ SoftGpuVsyncTimerCallback(
         return;
 
     KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
-    PhaseActive = !Device->Stopped &&
+    PhaseActive = !Device->Stopped && !Device->VsyncSuspended &&
                   InterlockedCompareExchange(
                       &Device->VsyncPhaseEnabled, 0, 0) != 0;
     Deliver = SoftGpuVsyncCanDeliverNotification(PhaseActive, InterlockedCompareExchange(&Device->VsyncEnabled, 0, 0) != 0, Device->DxgkInterface.DxgkCbNotifyInterrupt != NULL, Device->DxgkInterface.DxgkCbQueueDpc != NULL);
@@ -1475,6 +1495,11 @@ SoftGpuVsyncTimerCallback(
     {
         Kick[NodeOrdinal] = !Device->Stopped &&
                             Device->Engines[NodeOrdinal].SubmitRingHead != Device->Engines[NodeOrdinal].SubmitRingTail;
+    }
+    if (Deliver && Device->PlatformVsync)
+    {
+        Device->PlatformVsync(Device, SoftGpuVsyncWatchdog);
+        Deliver = FALSE;
     }
     SoftGpuVsyncTimerUpdateLocked(Device);
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
@@ -1488,18 +1513,8 @@ SoftGpuVsyncTimerCallback(
             KeInsertQueueDpc(&Device->Engines[NodeOrdinal].DpcObject, NULL, NULL);
     }
 
-    if (!Deliver)
-        return;
-
-    RtlZeroMemory(&NotifyData, sizeof(NotifyData));
-    NotifyData.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
-    NotifyData.CrtcVsync.VidPnTargetId = 0;
-    NotifyData.CrtcVsync.PhysicalAddress = Device->FrameBufferPhys;
-    NotifyData.CrtcVsync.PhysicalAdapterMask = 0;
-    Device->DxgkInterface.DxgkCbNotifyInterrupt(
-        Device->DxgkInterface.DeviceHandle,
-        &NotifyData);
-    Device->DxgkInterface.DxgkCbQueueDpc(Device->DxgkInterface.DeviceHandle);
+    if (Deliver)
+        SoftGpuNotifyVsync(Device);
 }
 
 
@@ -1508,13 +1523,6 @@ SoftGpuVsyncTimerCallback(
  * =========================================================================
  */
 
-/*
- * SoftGpuDdiDpcRoutine
- *
- * Called by dxgkrnl from its own DPC when the miniport's KDPC fires.
- * On softgpu we already complete all work in SoftGpuDpcRoutine (the raw
- * KDPC); this entry point is a no-op.
- */
 VOID
 APIENTRY
 SoftGpuDdiDpcRoutine(
@@ -1526,7 +1534,15 @@ SoftGpuDdiDpcRoutine(
     if (Device != NULL && Device->Magic == SOFTGPU_DEVICE_MAGIC)
         SoftGpuPlatformDpcRoutine(Device);
 #else
-    UNREFERENCED_PARAMETER(MiniportDeviceContext);
+    PSOFTGPU_DEVICE Device = MiniportDeviceContext;
+
+    if (Device && Device->Magic == SOFTGPU_DEVICE_MAGIC)
+    {
+        KeAcquireSpinLockAtDpcLevel(&Device->FenceLock);
+        if (!Device->Stopped && Device->PlatformVsync && Device->DxgkInterface.DxgkCbNotifyDpc)
+            Device->DxgkInterface.DxgkCbNotifyDpc(Device->DxgkInterface.DeviceHandle);
+        KeReleaseSpinLockFromDpcLevel(&Device->FenceLock);
+    }
 #endif
 }
 
@@ -1536,15 +1552,6 @@ SoftGpuDdiDpcRoutine(
  * =========================================================================
  */
 
-/*
- * SoftGpuDdiInterruptRoutine
- *
- * softgpu does not use a real interrupt line.  This routine will never be
- * invoked by the kernel; it is registered as a placeholder in case dxgkrnl
- * ever calls into it.
- *
- * Returns FALSE (interrupt not claimed) unconditionally.
- */
 BOOLEAN
 APIENTRY
 SoftGpuDdiInterruptRoutine(

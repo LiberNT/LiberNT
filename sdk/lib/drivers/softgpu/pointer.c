@@ -69,8 +69,10 @@ SoftGpuPointerClip(
 
     if (Device->PointerRotation == D3DKMDT_VPPR_ROTATE180)
     {
-        Left = (LONGLONG)Device->Width - Left - Device->PointerWidth;
-        Top = (LONGLONG)Device->Height - Top - Device->PointerHeight;
+        Left = (LONGLONG)Device->SourceLeft + Device->SourceWidth - Device->PointerSourceX +
+               Device->PointerHotX - Device->PointerWidth;
+        Top = (LONGLONG)Device->SourceTop + Device->SourceHeight - Device->PointerSourceY +
+              Device->PointerHotY - Device->PointerHeight;
     }
     OriginX = Left;
     OriginY = Top;
@@ -79,20 +81,10 @@ SoftGpuPointerClip(
 
     *SourceX = 0;
     *SourceY = 0;
-    if (Left < 0)
-    {
-        *SourceX = (ULONG)-Left;
-        Left = 0;
-    }
-    if (Top < 0)
-    {
-        *SourceY = (ULONG)-Top;
-        Top = 0;
-    }
-    if (Right > (LONG)Device->Width)
-        Right = (LONG)Device->Width;
-    if (Bottom > (LONG)Device->Height)
-        Bottom = (LONG)Device->Height;
+    Left = max(Left, Device->SourceLeft);
+    Top = max(Top, Device->SourceTop);
+    Right = min(Right, (LONGLONG)Device->SourceLeft + Device->SourceWidth);
+    Bottom = min(Bottom, (LONGLONG)Device->SourceTop + Device->SourceHeight);
     if (Left >= Right || Top >= Bottom)
         return FALSE;
 
@@ -247,6 +239,18 @@ SoftGpuPointerStoreShape(
         ++Device->PointerShapeGeneration;
 }
 
+VOID
+SoftGpuPointerPositionLocked(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    Device->PointerSourceX = X;
+    Device->PointerSourceY = Y;
+    Device->PointerX = (LONG)min((LONGLONG)X + Device->SourceLeft, MAXLONG);
+    Device->PointerY = (LONG)min((LONGLONG)Y + Device->SourceTop, MAXLONG);
+}
+
 NTSTATUS
 APIENTRY
 SoftGpuDdiSetPointerPosition(
@@ -280,20 +284,22 @@ SoftGpuDdiSetPointerPosition(
 
     if (!Device->PlatformHardwarePointer)
     {
+        BOOLEAN Activate = !Device->PointerVisible && SetPointerPosition->Flags.Visible && Device->PointerShapeValid;
+
         KeAcquireSpinLock(&Device->PointerLock, &OldIrql);
         SoftGpuPointerRestoreLocked(Device);
-        Device->PointerX = SetPointerPosition->X;
-        Device->PointerY = SetPointerPosition->Y;
+        SoftGpuPointerPositionLocked(Device, SetPointerPosition->X, SetPointerPosition->Y);
         Device->PointerVisible = SetPointerPosition->Flags.Visible ? TRUE : FALSE;
         SoftGpuPointerDrawLocked(Device);
         KeMemoryBarrier();
         KeReleaseSpinLock(&Device->PointerLock, OldIrql);
+        if (Activate && Device->PlatformAcquirePointer)
+            Device->PlatformAcquirePointer(Device);
         Status = STATUS_SUCCESS;
         goto CleanupMutex;
     }
 
-    Device->PointerX = SetPointerPosition->X;
-    Device->PointerY = SetPointerPosition->Y;
+    SoftGpuPointerPositionLocked(Device, SetPointerPosition->X, SetPointerPosition->Y);
     Device->PointerVisible = SetPointerPosition->Flags.Visible ? TRUE : FALSE;
     Status = SoftGpuPlatformUpdatePointer(Device);
     if (!NT_SUCCESS(Status))
@@ -352,6 +358,8 @@ SoftGpuDdiSetPointerShape(
         SoftGpuPointerDrawLocked(Device);
         KeMemoryBarrier();
         KeReleaseSpinLock(&Device->PointerLock, OldIrql);
+        if (Device->PlatformAcquirePointer)
+            Device->PlatformAcquirePointer(Device);
         Status = STATUS_SUCCESS;
         goto CleanupMutex;
     }

@@ -1345,6 +1345,10 @@ SoftGpuStartDevice(
 
         Device->Width = PlatformConfig.Width;
         Device->Height = PlatformConfig.Height;
+        Device->SourceWidth = Device->Width;
+        Device->SourceHeight = Device->Height;
+        Device->SourceLeft = Device->SourceTop = 0;
+        Device->BordersDirty = FALSE;
         Device->Format = PlatformConfig.Format;
         Device->ModeCount = PlatformConfig.ModeCount;
         Device->CurrentMode = PlatformConfig.CurrentMode;
@@ -1579,6 +1583,7 @@ SoftGpuStartDevice(
                              ExAllocateTimer(SoftGpuVsyncTimerCallback, Device, EX_TIMER_HIGH_RESOLUTION);
     Device->VsyncTimerInitialized = Device->VsyncTimer != NULL;
     Device->VsyncTimerRunning = FALSE;
+    Device->VsyncSuspended = FALSE;
     Device->VsyncPhaseOrigin = 0;
     Device->DisplayPowerOff = FALSE;
     InterlockedExchange(&Device->VsyncPhaseEnabled, 0);
@@ -1592,13 +1597,19 @@ SoftGpuStartDevice(
 #if defined(SOFTGPU_PLATFORM_ADAPTER_SERVICES)
     SoftGpuPlatformAdapterStarted(Device);
 #endif
+    if (Device->PlatformAcquirePointer && !Device->PlatformHardwarePointer)
+        Device->PlatformAcquirePointer(Device);
 
     DPRINT("SOFTGPU: StartDevice success: %lu source(s), %lu child(ren)\n",
            Device->NumSources, Device->NumChildren);
     return STATUS_SUCCESS;
 
 CleanupStart:
-    SoftGpuScanoutStop(Device);
+    {
+        NTSTATUS StopStatus = SoftGpuScanoutStop(Device);
+        if (!NT_SUCCESS(StopStatus))
+            return StopStatus;
+    }
     (VOID)SoftGpuPlatformStopScanout(Device);
     return Status;
 }
@@ -1660,6 +1671,11 @@ SoftGpuDdiStopDevice(
      * closed, remove queued work and wait for any running callback to return. */
     KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
     Device->Stopped = 1;
+    if (Device->PlatformVsync && !Device->PlatformVsync(Device, SoftGpuVsyncDisarm))
+    {
+        KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+        return STATUS_DEVICE_DATA_ERROR;
+    }
 #if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
     Device->FeatureNegotiationActive = 0;
 #endif
@@ -1710,7 +1726,9 @@ SoftGpuDdiStopDevice(
             KeFlushQueuedDpcs();
         }
     }
-    SoftGpuScanoutStop(Device);
+    Status = SoftGpuScanoutStop(Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
     Status = SoftGpuPlatformStopScanout(Device);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -3599,6 +3617,49 @@ SoftGpuDdiSetPowerState(
     if (DevicePowerState < PowerDeviceD0 || DevicePowerState > PowerDeviceD3)
         return STATUS_INVALID_PARAMETER;
 
+    if (DeviceUid == DISPLAY_ADAPTER_HW_ID && Device && (Device->PlatformAcquirePointer || Device->PlatformVsync || Device->PlatformRestoreFrame))
+    {
+        KIRQL OldIrql;
+        BOOLEAN Serialize = Device->PlatformAcquirePointer || Device->PlatformRestoreFrame;
+
+        Off = DevicePowerState != PowerDeviceD0;
+        if (Serialize)
+        {
+            if (!ExAcquireRundownProtection(&Device->ScanoutRundown))
+                return STATUS_DELETE_PENDING;
+            Status = KeWaitForSingleObject(&Device->ScanoutMutex, Executive, KernelMode, FALSE, NULL);
+            if (!NT_SUCCESS(Status))
+            {
+                ExReleaseRundownProtection(&Device->ScanoutRundown);
+                return Status;
+            }
+            if (Off && Device->PlatformRestoreFrame && !Device->FrameSuspended)
+            {
+                Status = Device->PlatformRestoreFrame(Device, FALSE);
+                if (!NT_SUCCESS(Status))
+                    goto PowerDone;
+            }
+        }
+        Status = STATUS_SUCCESS;
+        KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
+        if (Device->PlatformVsync && Off && !Device->PlatformVsync(Device, SoftGpuVsyncDisarm))
+            Status = STATUS_DEVICE_DATA_ERROR;
+        else
+        {
+            if (Device->PlatformVsync && !Off && Device->VsyncSuspended && Device->VsyncEnabled && !Device->Stopped)
+                Device->PlatformVsync(Device, SoftGpuVsyncArm);
+            Device->VsyncSuspended = Off;
+            Device->FrameSuspended = Off && Device->PlatformRestoreFrame;
+        }
+        KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+PowerDone:
+        if (Serialize)
+        {
+            KeReleaseMutex(&Device->ScanoutMutex, FALSE);
+            ExReleaseRundownProtection(&Device->ScanoutRundown);
+        }
+        return Status;
+    }
     if (DeviceUid != SOFTGPU_CHILD_UID)
         return STATUS_SUCCESS;
 
@@ -3632,15 +3693,15 @@ SoftGpuSetVsyncState(
     SOFTGPU_VSYNC_POLICY Policy;
     KIRQL OldIrql;
 
-    if (!Device->VsyncTimerInitialized ||
-        !SoftGpuVsyncEvaluatePolicy((ULONG)VsyncState, &Policy))
-    {
-        return !Device->VsyncTimerInitialized
-                   ? STATUS_INVALID_DEVICE_STATE
-                   : STATUS_INVALID_PARAMETER;
-    }
+    if (!SoftGpuVsyncEvaluatePolicy((ULONG)VsyncState, &Policy))
+        return STATUS_INVALID_PARAMETER;
 
     KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
+    if (Device->Stopped || !Device->VsyncTimerInitialized)
+    {
+        KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+        return STATUS_INVALID_DEVICE_STATE;
+    }
     InterlockedExchange(
         &Device->VsyncEnabled,
         Policy.NotificationEnabled ? 1 : 0);
@@ -3648,8 +3709,17 @@ SoftGpuSetVsyncState(
     if (Policy.CancelTimer)
         Device->VsyncPhaseOrigin = 0;
     SoftGpuVsyncTimerUpdateLocked(Device);
+    if (Device->PlatformVsync && !Device->VsyncSuspended)
+    {
+        if (Policy.NotificationEnabled)
+            Device->PlatformVsync(Device, SoftGpuVsyncArm);
+        else if (!Device->PlatformVsync(Device, SoftGpuVsyncDisarm))
+        {
+            KeReleaseSpinLock(&Device->FenceLock, OldIrql);
+            return STATUS_DEVICE_DATA_ERROR;
+        }
+    }
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
-
     return STATUS_SUCCESS;
 }
 
