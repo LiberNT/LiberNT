@@ -36,6 +36,8 @@ typedef struct _IOP_DMA_HARDWARE
     ULONG (*PageAccess)(_In_ ULONG64 Entry);
     /* Turns translation on; devices without a domain keep the addresses they always used */
     NTSTATUS (*Enable)(VOID);
+    /* Turns translation on again, with the same tables, where a sleep state turned it off */
+    VOID (*Wake)(VOID);
     NTSTATUS (*CheckDevice)(_In_ USHORT RequesterId);
     VOID (*SetDevice)(_In_ USHORT RequesterId, _In_opt_ PIOMMU_DMA_DOMAIN Domain);
     VOID (*Invalidate)(_In_ PIOMMU_DMA_DOMAIN Domain);

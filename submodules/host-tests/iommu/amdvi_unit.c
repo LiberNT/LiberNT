@@ -59,6 +59,15 @@ unsigned UnitErrors(void)
     return Errors;
 }
 
+void UnitLosePower(void)
+{
+    memset(Registers, 0, sizeof(Registers));
+    memset(Translations, 0, sizeof(Translations));
+    memset(Devices, 0, sizeof(Devices));
+    memset(Faults, 0, sizeof(Faults));
+    Overflow = EventsRun = Held = 0;
+}
+
 static void InvalidatePages(uint16_t Domain, uint64_t Operand)
 {
     uint64_t Start = Operand & ~0xFFFULL, Size = 0x1000;

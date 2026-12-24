@@ -26,4 +26,6 @@ unsigned UnitEvents(void);
 unsigned UnitOverflow(void);
 /* An entry that is still being written when the log fills up: until it is let go, the log runs and must not be restarted */
 void UnitHoldEvents(unsigned Hold);
+/* Takes the power away: the registers and all the unit remembers are lost */
+void UnitLosePower(void);
 unsigned UnitErrors(void);
