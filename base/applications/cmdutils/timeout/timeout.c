@@ -119,7 +119,9 @@ ParseSeconds(_In_ PCWSTR Text, _Out_ PLONG Seconds)
 
     errno = 0;
     Value = wcstol(Text, &End, 10);
-    if (End == Text || *End || errno == ERANGE || Value < TIMEOUT_FOREVER || Value > TIMEOUT_LONGEST)
+    if (End == Text || errno == ERANGE || Value < TIMEOUT_FOREVER || Value > TIMEOUT_LONGEST)
+        return FALSE;
+    if (End[wcsspn(End, L" \t")] != UNICODE_NULL)
         return FALSE;
     *Seconds = Value;
     return TRUE;
