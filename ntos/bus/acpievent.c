@@ -616,6 +616,9 @@ LbpButtonControl(PBUS_DEVICE Device, PIRP Irp)
     if (Stack->Parameters.DeviceIoControl.IoControlCode != IOCTL_GET_SYS_BUTTON_CAPS &&
         Stack->Parameters.DeviceIoControl.IoControlCode != IOCTL_GET_SYS_BUTTON_EVENT)
         return STATUS_NOT_SUPPORTED;
+    /* Only the power manager hears of the buttons, a program gets nothing and does not wait */
+    if (Irp->RequestorMode != KernelMode)
+        return STATUS_SUCCESS;
     if (!Output || Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Output))
         return STATUS_BUFFER_TOO_SMALL;
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_GET_SYS_BUTTON_CAPS)
