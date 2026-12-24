@@ -83,6 +83,8 @@ static ULONG STDMETHODCALLTYPE dxgi_adapter_Release(IWineDXGIAdapter *iface)
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
         if (adapter->wddm_memory_adapter)
             dxgi_close_wddm_adapter(adapter->wddm_memory_adapter);
+        if (adapter->software_module)
+            FreeLibrary(adapter->software_module);
         dxgi_status_list_cleanup(&adapter->budget_changed);
         dxgi_status_list_cleanup(&adapter->protection_teardown);
         free(adapter->wddm_outputs);
@@ -224,7 +226,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_EnumOutputs(IWineDXGIAdapter *ifac
         return E_INVALIDARG;
 
 #ifdef __LIBERNT__
-    if (adapter->factory->software || adapter->wddm_warp_view)
+    if (adapter->factory->software || adapter->wddm_warp_view || adapter->software_module)
     {
         *output = NULL;
         return DXGI_ERROR_NOT_FOUND;
@@ -276,6 +278,11 @@ static HRESULT dxgi_adapter_get_desc(struct dxgi_adapter *adapter, DXGI_ADAPTER_
 {
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     memset(desc, 0, sizeof(*desc));
+    if (adapter->software_module)
+    {
+        desc->Flags = 0;
+        return S_OK;
+    }
     if (adapter->factory->software)
     {
         desc->Flags = DXGI_ADAPTER_FLAG3_SOFTWARE | DXGI_ADAPTER_FLAG3_ACG_COMPATIBLE
@@ -383,6 +390,15 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_CheckInterfaceSupport(IWineDXGIAda
     }
 
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    if (adapter->software_module)
+    {
+        if (!GetProcAddress(adapter->software_module, "OpenAdapter10_2")
+                && !GetProcAddress(adapter->software_module, "OpenAdapter10"))
+            return DXGI_ERROR_UNSUPPORTED;
+        if (umd_version)
+            umd_version->QuadPart = 0;
+        return S_OK;
+    }
     if (adapter->factory->null_driver)
     {
         if (umd_version)
@@ -510,7 +526,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_QueryVideoMemoryInfo(IWineDXGIAdap
 
     if (!info || segment_group > DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)
         return E_INVALIDARG;
-    if (adapter->factory->software)
+    if (adapter->factory->software || adapter->software_module)
     {
         memset(info, 0, sizeof(*info));
         return S_OK;
@@ -553,7 +569,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_SetVideoMemoryReservation(IWineDXG
 
     if (segment_group > DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)
         return E_INVALIDARG;
-    if (adapter->factory->software)
+    if (adapter->factory->software || adapter->software_module)
         return S_OK;
     if (!(kmt_adapter = dxgi_adapter_get_kmt_adapter(adapter)))
         return E_FAIL;
@@ -703,6 +719,7 @@ static void dxgi_adapter_init(struct dxgi_adapter *adapter, struct dxgi_factory 
     adapter->wddm_foreign = FALSE;
     adapter->wddm_warp_view = FALSE;
     adapter->wddm_memory_adapter = 0;
+    adapter->software_module = NULL;
     dxgi_status_list_init(&adapter->budget_changed);
     dxgi_status_list_init(&adapter->protection_teardown);
 #endif

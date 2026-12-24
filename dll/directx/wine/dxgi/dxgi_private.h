@@ -304,6 +304,7 @@ struct dxgi_adapter
     SRWLOCK wddm_outputs_lock;
     struct dxgi_adapter_output *wddm_outputs;
     unsigned int wddm_output_count;
+    HMODULE software_module;
 #endif
 };
 
