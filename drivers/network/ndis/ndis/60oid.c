@@ -210,6 +210,28 @@ Ndis6SendMiniportPowerOid(
     return Ndis6OidForward(Ext, &Request);
 }
 
+NDIS_STATUS
+Ndis6SetMiniportInformation(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ NDIS_OID Oid,
+    _In_reads_bytes_(Length) PVOID Information,
+    _In_ ULONG Length)
+{
+    NDIS_REQUEST Request;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Ext->MiniportAdapterContext == NULL)
+        return NDIS_STATUS_ADAPTER_NOT_READY;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.RequestType = NdisRequestSetInformation;
+    Request.DATA.SET_INFORMATION.Oid = Oid;
+    Request.DATA.SET_INFORMATION.InformationBuffer = Information;
+    Request.DATA.SET_INFORMATION.InformationBufferLength = Length;
+    return Ndis6OidForward(Ext, &Request);
+}
+
 /* Notify an NDIS 6 miniport of the device D-state selected by the power
  * manager. Pause/Restart only gates network traffic; OID_PNP_SET_POWER is
  * the operation that tells the driver to save or restore hardware state. */

@@ -10,6 +10,7 @@
 
 #include "drivers/network/ndis/ndis/60driver.c"
 #include "drivers/network/ndis/ndis/60adapter.c"
+#include "drivers/network/ndis/ndis/60wake.c"
 #include <hostrt.h>
 
 static DEVICE_OBJECT Fdo, LowerDevice;
@@ -84,6 +85,15 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     return LowerStatus;
 }
 
+/* The bus is not asked for its capabilities, so nothing is armed */
+PIRP NTAPI IoBuildSynchronousFsdRequest(ULONG MajorFunction, PDEVICE_OBJECT DeviceObject, PVOID Buffer, ULONG Length,
+                                        PLARGE_INTEGER StartingOffset, PKEVENT Event, PIO_STATUS_BLOCK IoStatusBlock)
+{
+    (void)MajorFunction; (void)Buffer; (void)Length; (void)StartingOffset; (void)Event; (void)IoStatusBlock;
+    HOST_CHECK(DeviceObject == &LowerDevice);
+    return NULL;
+}
+
 /* The driver key holds the mandatory keywords, each the DWORD 6 */
 NTSTATUS NTAPI IoOpenDeviceRegistryKey(PDEVICE_OBJECT DeviceObject, ULONG DevInstKeyType, ACCESS_MASK DesiredAccess,
                                        PHANDLE DevInstRegKey)
@@ -143,6 +153,7 @@ static VOID Start(const char *Name, UCHAR Minor, NTSTATUS Expected, BOOLEAN Pend
     Ext.DriverBlock = &Block;
     Ext.FunctionalDeviceObject = &Fdo;
     KeInitializeEvent(&Ext.TxDrainEvent, NotificationEvent, FALSE);
+    Ndis6InitializeWake(&Ext);
     KeInitializeMutex(&Ext.PauseRestartMutex, 0);
     KeInitializeMutex(&Ext.StackTransitionMutex, 0);
     Adapter.IsNdis6 = TRUE;

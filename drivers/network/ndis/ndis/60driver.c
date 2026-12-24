@@ -785,9 +785,8 @@ NdisMSetMiniportAttributes(
 
             /* These are nested, caller-owned descriptors. They are not yet
              * consumed by the bridge, so do not retain transient pointers. */
-            NewGen.PowerManagementCapabilities = NULL;
             NewGen.RecvScaleCapabilities = NULL;
-            NewGen.PowerManagementCapabilitiesEx = NULL;
+            Ndis6KeepPowerCapabilities(Ext, &NewGen);
 
             if (Ext->IsWdfManaged)
                 Ndis6ApplyInfInterfaceKeywords(Adapter->NdisMiniportBlock.PhysicalDeviceObject, &NewGen);
@@ -1358,6 +1357,8 @@ Ndis6StartAdapter(
         {
             Ext->Initialized = TRUE;
             InterlockedExchange(&Ext->ProtocolBindingsClosing, 0);
+            Ndis6ReadWakePolicy(Ext);
+            Ndis6StartWake(Ext);
         }
         Ndis6SetNetInterfaceState(Adapter, TRUE);
 
@@ -1638,6 +1639,10 @@ Ndis6ApplyMiniportPowerState(
     if (Operation == Ndis6PowerPauseAndForward &&
         Ext->DevicePowerState == PowerDeviceD0)
     {
+        Ndis6RequestWake(Ext);
+        if (!Ext->SleepTooDeepToWake)
+            Ndis6SetWakeParameters(Ext);
+
         Status = Ndis6NotifyProtocolBindingsPower(Adapter, NewState);
         if (Status != NDIS_STATUS_SUCCESS)
         {
@@ -1681,6 +1686,7 @@ Ndis6ApplyMiniportPowerState(
                     DbgPrint("NDIS6: protocol NetEventSetPower D0 failed 0x%08lx\n", (ULONG)Status);
                 }
                 Ext->PowerPaused = FALSE;
+                Ndis6RequestWake(Ext);
             }
             else
                 DbgPrint("NDIS6: device power-up restart failed 0x%08lx\n", (ULONG)Status);
@@ -1932,14 +1938,6 @@ Ndis6CompleteSystemPower(
     Ndis6DereferenceAdapterLifecycle(Adapter);
 }
 
-static DEVICE_POWER_STATE
-Ndis6DeviceStateForSystemState(
-    _In_ SYSTEM_POWER_STATE SystemState)
-{
-    /* TODO: wake-up is never armed (OID_PM_PARAMETERS, IRP_MN_WAIT_WAKE), so an adapter that could wake the system goes to D3 like any other */
-    return SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
-}
-
 static VOID NTAPI
 Ndis6DeviceSleepDone(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -2014,7 +2012,7 @@ Ndis6SystemPowerCompletion(
     ASSERT(Adapter != NULL);
     ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
 
-    PowerState.DeviceState = Ndis6DeviceStateForSystemState(Stack->Parameters.Power.State.SystemState);
+    (VOID)Ndis6ChooseDeviceState(NDIS6_EXT(Adapter), Stack->Parameters.Power.State.SystemState, &PowerState.DeviceState);
     if (Stack->MinorFunction == IRP_MN_SET_POWER)
     {
         ASSERT(PowerState.DeviceState == PowerDeviceD0);
@@ -2050,20 +2048,29 @@ Ndis6FollowSystemPower(
     _In_ PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PNDIS6_ADAPTER_EXT Ext = NDIS6_EXT(Adapter);
     POWER_STATE PowerState;
+    BOOLEAN CanWake;
     NTSTATUS Status;
 
     ASSERT(Adapter->NdisMiniportBlock.PhysicalDeviceObject != NULL);
     ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
 
     IoMarkIrpPending(Irp);
-    PowerState.DeviceState = Ndis6DeviceStateForSystemState(Stack->Parameters.Power.State.SystemState);
+    CanWake = Ndis6ChooseDeviceState(Ext, Stack->Parameters.Power.State.SystemState, &PowerState.DeviceState);
+    if (Stack->MinorFunction == IRP_MN_QUERY_POWER && !CanWake)
+    {
+        Ndis6CompleteSystemPower(Adapter, Irp, STATUS_POWER_STATE_INVALID);
+        return STATUS_PENDING;
+    }
+    if (Stack->MinorFunction == IRP_MN_SET_POWER)
+        Ext->SleepTooDeepToWake = !CanWake;
     if (Stack->MinorFunction == IRP_MN_QUERY_POWER || PowerState.DeviceState == PowerDeviceD0)
     {
         if (Stack->MinorFunction == IRP_MN_QUERY_POWER)
         {
             ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-            (VOID)Ndis6QueryMiniportDevicePowerState(NDIS6_EXT(Adapter), PowerState.DeviceState);
+            (VOID)Ndis6QueryMiniportDevicePowerState(Ext, PowerState.DeviceState);
         }
         IoCopyCurrentIrpStackLocationToNext(Irp);
         IoSetCompletionRoutine(Irp, Ndis6SystemPowerCompletion, Adapter, TRUE, TRUE, TRUE);
@@ -2115,11 +2122,14 @@ Ndis6DispatchPower(
         Ndis6CallMiniportShutdownEx(Adapter, NdisShutdownPowerOff);
     }
 
+    if (Ext != NULL && Stack->MinorFunction == IRP_MN_WAIT_WAKE)
+        return Ndis6DispatchWaitWake(Ext, Irp);
+
     if (Ext != NULL &&
         Ext->Initialized &&
         (Stack->MinorFunction == IRP_MN_SET_POWER || Stack->MinorFunction == IRP_MN_QUERY_POWER) &&
         Stack->Parameters.Power.Type == SystemPowerState &&
-        Stack->Parameters.Power.State.SystemState >= PowerSystemWorking &&
+        Stack->Parameters.Power.State.SystemState >= (Stack->MinorFunction == IRP_MN_SET_POWER ? PowerSystemWorking : PowerSystemSleeping1) &&
         Stack->Parameters.Power.State.SystemState <= PowerSystemHibernate &&
         Ndis6ReferenceAdapterLifecycle(Adapter))
     {

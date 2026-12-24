@@ -56,6 +56,7 @@ set(NDIS6_SOURCE
     ndis/60config.c
     ndis/60sriov.c
     ndis/60idle.c
+    ndis/60wake.c
     ndis/60nbl.c
     ndis/60io.c
     ndis/60driver.c
