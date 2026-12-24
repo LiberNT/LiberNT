@@ -496,6 +496,7 @@ typedef struct _DIRECTORY_KEY_BLOCK
 #define NTFS_SRAT_MAX_IDS 64
 #define NTFS_BASELINE_RESERVE_BYTES (4 * 1024 * 1024)
 #define NTFS_JOURNAL_RESERVE_OVERHEAD_DIVISOR 256
+#define NTFS_USN_MAX_USN 0x7FFFFFFFFFFF0000LL
 
 #define NTFS_FILE_NAME_UPDATE_SIZES ((UINT32)0x00000001)
 #define NTFS_FILE_NAME_UPDATE_EA_SIZE ((UINT32)0x00000002)
@@ -560,6 +561,7 @@ NtfsFlushVolumeContext(_In_opt_ void* Context);
 #define TAG_LOG_FILE_SERVICE 'LgFS'
 #define TAG_BTREE 'BTRE'
 #define TAG_SECURITY 'NTSD'
+#define TAG_USN_JOURNAL 'USNJ'
 
 #define NTFS_SECURITY_CACHE_ENTRIES 16
 
@@ -646,6 +648,7 @@ public:
     ULONGLONG ReservedClusters = 0;
     ULONGLONG StorageReserveClusters = 0;
     BOOLEAN ReservedClustersKnown = FALSE;
+    ULONGLONG UsnJournalLastId = 0;
 
     /* Clear bits of $Bitmap, counted once and kept by every allocation and release */
     ULONGLONG FreeClusterCount = 0;
@@ -1203,6 +1206,14 @@ public:
     SetBasicInformation(
         _In_ const NtfsFileBasicInformation* Information);
 
+    NTSTATUS
+    GetUpdateSequenceNumber(
+        _Out_ PUINT64 Usn);
+
+    NTSTATUS
+    SetUpdateSequenceNumber(
+        _In_ UINT64 Usn);
+
     BOOLEAN
     IsCaseSensitiveDirectory();
 
@@ -1288,6 +1299,11 @@ public:
     NTSTATUS
     SetFileAllocationSize(
         _In_ AttributeType AttrType,
+        _In_opt_ PWSTR StreamName,
+        _In_ ULONGLONG NewAllocationSize);
+
+    NTSTATUS
+    ExtendSparseAllocation(
         _In_opt_ PWSTR StreamName,
         _In_ ULONGLONG NewAllocationSize);
 
@@ -1592,7 +1608,8 @@ private:
         _Out_ PNonResidentMappingUpdate* MappingUpdate,
         _Out_opt_ FileRecord** ResultOwner = NULL,
         _In_opt_ FileRecord* StagedOwner = NULL,
-        _Out_opt_ NTSTATUS* RecoveryStatus = NULL);
+        _Out_opt_ NTSTATUS* RecoveryStatus = NULL,
+        _In_ BOOLEAN KeepSparse = FALSE);
 
     NTSTATUS
     CommitNonResidentMappingUpdate(
@@ -2168,6 +2185,14 @@ public:
         _Out_opt_ PUCHAR Buffer,
         _Inout_ PULONG BufferLength);
 
+    /* Reads one record image regardless of its in-use state; used by the
+     * host journal test to inspect the preserved freed $UsnJrnl record. */
+    NTSTATUS
+    ReadFileRecordImage(
+        _In_ ULONG FileRecordNumber,
+        _Out_writes_bytes_(BufferLength) PUCHAR Buffer,
+        _In_ ULONG BufferLength);
+
     NTSTATUS
     QueryVolumeInformation(
         _Out_ PNtfsVolumeInformation Information);
@@ -2219,6 +2244,18 @@ public:
         _In_ BOOLEAN CanDeleteRecord,
         _Out_opt_ PBOOLEAN RecordDeleted,
         _In_ BOOLEAN KeepUnlinkedRecord);
+
+    /*
+     * Unlinks a name from its parent's index but leaves the record image
+     * on disk: only the in-use bit is cleared and the sequence advances,
+     * preserving attributes, links and $J runs for the journal record.
+     */
+    NTSTATUS
+    UnlinkFileInDirectoryKeepingRecord(
+        _Inout_ PFileRecord Parent,
+        _In_reads_(NameLength) PWCHAR Name,
+        _In_ ULONG NameLength,
+        _Out_opt_ PBOOLEAN RecordUnlinked);
 
     NTSTATUS
     DeleteLookedUpChild(
@@ -2429,6 +2466,10 @@ private:
 
     NTSTATUS
     DeallocateBaseFileRecord(
+        _Inout_ PFileRecord File);
+
+    NTSTATUS
+    HideFileRecordKeepingImage(
         _Inout_ PFileRecord File);
 
     NTSTATUS

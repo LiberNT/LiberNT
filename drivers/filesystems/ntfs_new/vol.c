@@ -311,6 +311,7 @@ NtfsGetAttributeInfo(PNtfsVolume DiskVolume,
                                    | FILE_SUPPORTS_EXTENDED_ATTRIBUTES
                                    | FILE_SUPPORTS_POSIX_UNLINK_RENAME
                                    | FILE_SUPPORTS_OPEN_BY_FILE_ID
+                                   | FILE_SUPPORTS_USN_JOURNAL
                                    | FILE_SUPPORTS_CASE_SENSITIVE_DIRS;
 
     if (NtfsVolumeIsReadOnly(DiskVolume))
@@ -697,6 +698,8 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     FsRtlNotifyVolumeEvent(VolCB->StreamFileObject, FSRTL_VOLUME_MOUNT);
 
     Status = STATUS_SUCCESS;
+
+    NtfsUsnMountVolume(VolCB);
 
 Cleanup:
     if (!NT_SUCCESS(Status))

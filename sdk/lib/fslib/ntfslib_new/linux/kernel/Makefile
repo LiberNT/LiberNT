@@ -51,6 +51,7 @@ CORE_NAMES := \
 	volume/metadata/volume.cpp \
 	volume/disk.cpp \
 	volume/volume.cpp \
+	usn/usn.cpp \
 	util.cpp
 CORE_SOURCES := $(addprefix $(ROOT)/src/,$(CORE_NAMES))
 CORE_FLAGS := -std=gnu++17 -O2 -DNDEBUG -DNTFSLIB_PORTABLE=1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \

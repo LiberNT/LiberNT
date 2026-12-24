@@ -1224,6 +1224,13 @@ NtfsReferenceStreamContext(
     NtfsLockStreamBucket(VolCB, FileReference);
     Existing = NtfsLookupStreamContextLocked(Bucket, FileReference, RequestedType, &StreamName,
                                              BaseType, &BaseStreamName, &FileDeletePending, &FileDeleted);
+    if (Existing && Existing->Deleted &&
+        ReadAcquire(&Existing->UncleanCount) == 0)
+    {
+        RemoveEntryList(&Existing->HashEntry);
+        Existing->Unhashed = TRUE;
+        Existing = NULL;
+    }
     if (Existing)
     {
         Existing->ReferenceCount++;
@@ -1291,6 +1298,13 @@ NtfsReferenceStreamContext(
     NtfsLockStreamBucket(VolCB, FileReference);
     Existing = NtfsLookupStreamContextLocked(Bucket, FileReference, RequestedType, &StreamName,
                                              BaseType, &BaseStreamName, &FileDeletePending, &FileDeleted);
+    if (Existing && Existing->Deleted &&
+        ReadAcquire(&Existing->UncleanCount) == 0)
+    {
+        RemoveEntryList(&Existing->HashEntry);
+        Existing->Unhashed = TRUE;
+        Existing = NULL;
+    }
     if (Existing)
     {
         Existing->ReferenceCount++;
@@ -1317,7 +1331,8 @@ NtfsDereferenceStreamContext(
     StreamCB->ReferenceCount--;
     if (StreamCB->ReferenceCount == 0)
     {
-        RemoveEntryList(&StreamCB->HashEntry);
+        if (!StreamCB->Unhashed)
+            RemoveEntryList(&StreamCB->HashEntry);
         FreeContext = TRUE;
     }
     NtfsUnlockStreamBucket(VolCB, StreamCB->FileReference);

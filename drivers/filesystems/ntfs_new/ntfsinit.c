@@ -485,7 +485,7 @@ NtfsUnlinkOpenFile(_In_ PVolumeContextBlock VolCB,
     }
     NtfsAddTunnelName(VolCB, &Tunnel);
     NtfsRecordNameMissing(VolCB, DeletePath, (USHORT)DeletePathLength);
-    NtfsUsnNoteDelete(VolCB, BaseStream->FileReference, TRUE);
+    NtfsUsnNoteDelete(VolCB, BaseStream->FileReference, FileCB->UsnSourceInfo, TRUE);
     NtfsReportFileChange(VolCB,
                          FileCB,
                          IsDirectory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
@@ -847,7 +847,7 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
         NtfsDetachDeletedLink(FileCB->NativeCcb.Lcb);
     if (Deleted && !StreamOnly && !Unlinked)
     {
-        NtfsUsnNoteDelete(VolCB, FileCB->StreamCB->FileReference, LastLink);
+        NtfsUsnNoteDelete(VolCB, FileCB->StreamCB->FileReference, FileCB->UsnSourceInfo, LastLink);
         NtfsReportFileChange(VolCB,
                              FileCB,
                              IsDirectory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
@@ -1101,10 +1101,10 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         if (FileCB->IsVolumeOpen)
         {
             NtfsCancelShrink(VolCB, IrpSp->FileObject);
-            NtfsUsnCleanupVolumeOpen(VolCB, IrpSp->FileObject);
             if (NewVpb)
                 NtfsCompleteDismount(VolumeDeviceObject, NewVpb);
         }
+        NtfsUsnCleanupVolumeOpen(VolCB, IrpSp->FileObject);
 
         if (NotifyUnlock)
         {

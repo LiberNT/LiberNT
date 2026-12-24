@@ -1422,6 +1422,11 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
     UNICODE_STRING LeafName;
     UNICODE_STRING NewName;
     ULONGLONG ExistingRecordNumber;
+    ULONGLONG ReplacedReference = 0;
+    ULONGLONG ReplacedParentReference = 0;
+    ULONG ReplacedAttributes = 0;
+    BOOLEAN ReplacedLastLink = FALSE;
+    UNICODE_STRING ReplacedName;
     ULONG RemainingNameLength = 0;
     USHORT PrefixLength;
     USHORT Index;
@@ -1517,8 +1522,19 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
                                                          &RemainingNameLength, &ExistingRecord);
     if (NT_SUCCESS(Status) && RemainingNameLength == 0 && ExistingRecord)
     {
+        NtfsFileBasicInformation ReplacedBasic;
+
         ExistingRecordNumber = NtfsFileRecordGetNumber(ExistingRecord);
         ExistingIsDirectory = !!(NtfsFileRecordGetHeader(ExistingRecord)->Flags & FR_IS_DIRECTORY);
+        ReplacedReference = NtfsFileRecordGetReference(ExistingRecord);
+        ReplacedLastLink = NtfsFileRecordGetLinkCount(ExistingRecord) <= 1;
+        RtlZeroMemory(&ReplacedBasic, sizeof(ReplacedBasic));
+        if (NT_SUCCESS(NtfsFileRecordGetBasicInformation(ExistingRecord, &ReplacedBasic)))
+            ReplacedAttributes = ReplacedBasic.FileAttributes;
+        ReplacedName = LeafName;
+        ReplacedParentReference = TargetFileCB ? NtfsFileRecordGetReference(TargetFileCB->FileRec) :
+                                 FileCB->NativeCcb.Lcb && FileCB->NativeCcb.Lcb->ParentScb ?
+                                     CONTAINING_RECORD(FileCB->NativeCcb.Lcb->ParentScb, StreamContextBlock, NativeScb)->FileReference : 0;
         if (ReplaceIfExists &&
             ExistingRecordNumber != NtfsFileRecordGetNumber(FileCB->FileRec) &&
             !ExistingIsDirectory)
@@ -1556,7 +1572,6 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
             return STATUS_ACCESS_DENIED;
         }
 
-        /* TODO: the replaced file gets no FILE_DELETE close record in the change journal */
         Status = NtfsMasterFileTableDeleteFileEx(Mft, NewName.Buffer, NewName.Length / sizeof(WCHAR), FALSE,
                                                 NULL, TRUE, &RecordDeleted);
         if (RecordDeleted)
@@ -1569,6 +1584,8 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
             ExFreePoolWithTag(NewName.Buffer, TAG_NTFS);
             return Status;
         }
+        NtfsUsnCloseDeletedFile(VolCB, ReplacedReference, ReplacedParentReference, &ReplacedName,
+                                ReplacedAttributes, ReplacedLastLink);
     }
     else if (ExistingRecord)
     {
@@ -2213,7 +2230,6 @@ NtfsRenameStream(_In_ PVolumeContextBlock VolCB,
 
     InterlockedIncrement(&VolCB->DirGeneration);
     InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED);
-    /* TODO: no USN record is posted for a stream rename */
     return STATUS_SUCCESS;
 }
 
@@ -2430,6 +2446,9 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
     SIZE_T RenamedCount = 0;
     SIZE_T NameIndex;
     ULONGLONG ExistingRecordNumber;
+    ULONGLONG ReplacedReference = 0;
+    ULONG ReplacedAttributes = 0;
+    BOOLEAN ReplacedLastLink = FALSE;
     ULONG RemainingNameLength = 0;
     USHORT PrefixLength;
     NTSTATUS Status;
@@ -2627,8 +2646,15 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
     Status = NtfsMasterFileTableGetFileRecordFromQueryEx(NtfsVolumeGetMft(VolCB->DiskVolume), NewName.Buffer, NewName.Length / sizeof(WCHAR), TRUE, &RemainingNameLength, &ExistingRecord);
     if (NT_SUCCESS(Status) && RemainingNameLength == 0 && ExistingRecord)
     {
+        NtfsFileBasicInformation ReplacedBasic;
+
         ExistingRecordNumber = NtfsFileRecordGetNumber(ExistingRecord);
         ExistingIsDirectory = !!(NtfsFileRecordGetHeader(ExistingRecord)->Flags & FR_IS_DIRECTORY);
+        ReplacedReference = NtfsFileRecordGetReference(ExistingRecord);
+        ReplacedLastLink = NtfsFileRecordGetLinkCount(ExistingRecord) <= 1;
+        RtlZeroMemory(&ReplacedBasic, sizeof(ReplacedBasic));
+        if (NT_SUCCESS(NtfsFileRecordGetBasicInformation(ExistingRecord, &ReplacedBasic)))
+            ReplacedAttributes = ReplacedBasic.FileAttributes;
         if (ReplaceIfExists &&
             ExistingRecordNumber != NtfsFileRecordGetNumber(FileCB->FileRec) &&
             (!ExistingIsDirectory || (IsDirectory && (RenameFlags & FILE_RENAME_POSIX_SEMANTICS))))
@@ -2679,11 +2705,11 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
                 : STATUS_ACCESS_DENIED;
             if (!NT_SUCCESS(Status))
                 goto Finish;
+            NtfsUsnNoteDelete(VolCB, ReplacedReference, 0, ReplacedLastLink);
         }
         else
         {
             ASSERT(!ExistingIsDirectory || (IsDirectory && (RenameFlags & FILE_RENAME_POSIX_SEMANTICS)));
-            /* TODO: the replaced file gets no FILE_DELETE close record in the change journal */
             Status = NtfsMasterFileTableDeleteFileEx(NtfsVolumeGetMft(VolCB->DiskVolume), NewName.Buffer,
                                                     NewName.Length / sizeof(WCHAR), ExistingIsDirectory, NULL, TRUE, &RecordDeleted);
             if (RecordDeleted)
@@ -2695,6 +2721,8 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
             {
                 goto Finish;
             }
+            NtfsUsnCloseDeletedFile(VolCB, ReplacedReference, NewParent->FileReference, &NewLeaf,
+                                    ReplacedAttributes, ReplacedLastLink);
         }
     }
     else if (ExistingRecord)
@@ -3824,8 +3852,7 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
         FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
         PagingMapStale = FileCB->PagingFileOpen;
-        /* TODO: an allocation size below the end of file truncates the stream without a change journal reason */
-        if (!AllocationRequest)
+        if (!AllocationRequest || RequestedSize.QuadPart < UsnOldSize)
             UsnReason = NtfsUsnSizeReason(FileCB, RequestedSize.QuadPart, UsnOldSize);
     }
 

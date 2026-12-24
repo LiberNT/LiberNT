@@ -345,6 +345,7 @@ typedef struct _SCB
     LONG BasicChanges;
     LONG TrimOnClose;
     BOOLEAN Deleted;
+    BOOLEAN Unhashed;
     BOOLEAN DeletePending;
     BOOLEAN FinalizingDelete;
     BOOLEAN Unlinked;
@@ -514,6 +515,10 @@ typedef struct _FCB
 
     /* Links this block into the volume's idle list while it is not in use. */
     DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) SLIST_ENTRY IdleLink;
+
+    ULONG UsnSourceInfo;
+    BOOLEAN UsnProtectClusters;
+    BOOLEAN UsnFlushMapped;
 
     NTFS_NATIVE_CCB NativeCcb;
 

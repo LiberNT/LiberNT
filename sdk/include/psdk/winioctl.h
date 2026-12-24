@@ -1094,6 +1094,10 @@ typedef struct _FILE_OBJECTID_BUFFER {
 #define FSCTL_WRITE_USN_CLOSE_RECORD CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 59, METHOD_NEITHER, FILE_ANY_ACCESS)
 #define FSCTL_QUERY_USN_JOURNAL      CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 61, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define FSCTL_DELETE_USN_JOURNAL     CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 62, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define FSCTL_MARK_HANDLE            CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 63, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS1)
+#define FSCTL_READ_UNPRIVILEGED_USN_JOURNAL CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 234, METHOD_NEITHER, FILE_ANY_ACCESS)
+#endif
 
 typedef struct {
     DWORDLONG StartFileReferenceNumber;
@@ -1271,6 +1275,58 @@ typedef struct {
 #define USN_DELETE_FLAG_DELETE              (0x00000001)
 #define USN_DELETE_FLAG_NOTIFY              (0x00000002)
 #define USN_DELETE_VALID_FLAGS              (0x00000003)
+
+typedef struct {
+#if (_WIN32_WINNT >= _WIN32_WINNT_WIN8)
+    union {
+        DWORD UsnSourceInfo;
+        DWORD CopyNumber;
+    } DUMMYUNIONNAME;
+#else
+    DWORD UsnSourceInfo;
+#endif
+    HANDLE VolumeHandle;
+    DWORD HandleInfo;
+} MARK_HANDLE_INFO, *PMARK_HANDLE_INFO;
+
+#if defined(_WIN64)
+typedef struct {
+#if (_WIN32_WINNT >= _WIN32_WINNT_WIN8)
+    union {
+        DWORD UsnSourceInfo;
+        DWORD CopyNumber;
+    } DUMMYUNIONNAME;
+#else
+    DWORD UsnSourceInfo;
+#endif
+    UINT32 VolumeHandle;
+    DWORD HandleInfo;
+} MARK_HANDLE_INFO32, *PMARK_HANDLE_INFO32;
+#endif
+
+#define USN_SOURCE_DATA_MANAGEMENT                  (0x00000001)
+#define USN_SOURCE_AUXILIARY_DATA                   (0x00000002)
+#define USN_SOURCE_REPLICATION_MANAGEMENT           (0x00000004)
+#define USN_SOURCE_CLIENT_REPLICATION_MANAGEMENT    (0x00000008)
+
+#define USN_SOURCE_VALID_FLAGS      (USN_SOURCE_DATA_MANAGEMENT |               \
+                                     USN_SOURCE_AUXILIARY_DATA |                \
+                                     USN_SOURCE_REPLICATION_MANAGEMENT |        \
+                                     USN_SOURCE_CLIENT_REPLICATION_MANAGEMENT)
+
+#define MARK_HANDLE_PROTECT_CLUSTERS                    (0x00000001)
+#define MARK_HANDLE_TXF_SYSTEM_LOG                      (0x00000004)
+#define MARK_HANDLE_NOT_TXF_SYSTEM_LOG                  (0x00000008)
+#define MARK_HANDLE_REALTIME                            (0x00000020)
+#define MARK_HANDLE_NOT_REALTIME                        (0x00000040)
+#define MARK_HANDLE_READ_COPY                           (0x00000080)
+#define MARK_HANDLE_NOT_READ_COPY                       (0x00000100)
+#define MARK_HANDLE_FILTER_METADATA                     (0x00000200)
+#define MARK_HANDLE_RETURN_PURGE_FAILURE                (0x00000400)
+#define MARK_HANDLE_CLOUD_SYNC                          (0x00000800)
+#define MARK_HANDLE_DISABLE_FILE_METADATA_OPTIMIZATION  (0x00001000)
+#define MARK_HANDLE_ENABLE_USN_SOURCE_ON_PAGING_IO      (0x00002000)
+#define MARK_HANDLE_SKIP_COHERENCY_SYNC_DISALLOW_WRITES (0x00004000)
 #endif
 
 #endif /* _FILESYSTEMFSCTL_ */

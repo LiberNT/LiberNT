@@ -926,6 +926,31 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_INVALID_PARAMETER;
         goto Complete;
     }
+    /*
+     * Cache write-back runs on a file object that can outlive the handle
+     * which wrote the pages; its cached record may predate a rename or hard
+     * link change made since.  Pick up the current record before updating
+     * metadata for the paging write so stale names are not put back.
+     */
+    if (BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
+        !FileCB->IsVolumeOpen && FileCB->StreamCB && VolCB->DiskVolume &&
+        ReadAcquire(&FileCB->StreamCB->UncleanCount) == 0)
+    {
+        PNtfsFileRecord FreshRecord = NULL;
+        NTSTATUS FreshStatus;
+
+        FreshStatus = NtfsMasterFileTableGetFileRecordByReference(
+            NtfsVolumeGetMft(VolCB->DiskVolume),
+            FileCB->StreamCB->FileReference,
+            &FreshRecord);
+        if (NT_SUCCESS(FreshStatus))
+        {
+            FreshStatus = NtfsFileRecordRefresh(FileCB->FileRec, FreshRecord);
+            NtfsFileRecordDestroy(FreshRecord);
+            if (NT_SUCCESS(FreshStatus))
+                FileRec = FileCB->FileRec;
+        }
+    }
     if ((NtfsFileRecordGetHeader(FileRec)->Flags & FR_IS_DIRECTORY) &&
         !FileCB->RequestedStream &&
         !(Irp->Flags & IRP_PAGING_IO))
@@ -1026,10 +1051,11 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     /* Paging I/O is serviced while a caller may already hold MainResource,
      * so it synchronizes on PagingIoResource instead. */
     PagingIo = BooleanFlagOn(Irp->Flags, IRP_PAGING_IO);
-    /* A paging write outside the lazy and modified page writers, with the file not held, flushes a mapped view */
-    ViewFlush = PagingIo && IoGetTopLevelIrp() == NULL && !FileCB->PagingFileOpen &&
-                !ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB));
-    /* FIXME: pages of a mapped view written by the modified page writer post no change journal reason */
+    /* A paging write of a mapped view is either a flushed view or the modified page writer's write-back */
+    ViewFlush = PagingIo && !FileCB->PagingFileOpen &&
+                (FileCB->UsnFlushMapped ||
+                 IoGetTopLevelIrp() == (PIRP)FSRTL_MOD_WRITE_TOP_LEVEL_IRP ||
+                 (IoGetTopLevelIrp() == NULL && !ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB))));
     KeEnterCriticalRegion();
     if (PagingIo)
         ExAcquireResourceSharedLite(NtfsGetPagingIoResource(FileCB), TRUE);

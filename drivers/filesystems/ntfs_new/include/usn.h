@@ -21,6 +21,9 @@ VOID
 NtfsUsnInitializeVolume(_Out_ PVolumeContextBlock VolCB);
 
 VOID
+NtfsUsnMountVolume(_Inout_ PVolumeContextBlock VolCB);
+
+VOID
 NtfsUsnDismountVolume(_Inout_ PVolumeContextBlock VolCB);
 
 NTSTATUS
@@ -61,7 +64,16 @@ NtfsUsnCleanupVolumeOpen(_In_ PVolumeContextBlock VolCB,
 VOID
 NtfsUsnNoteDelete(_In_ PVolumeContextBlock VolCB,
                   _In_ ULONGLONG FileReference,
+                  _In_ ULONG SourceInfo,
                   _In_ BOOLEAN LastLink);
+
+VOID
+NtfsUsnCloseDeletedFile(_In_ PVolumeContextBlock VolCB,
+                        _In_ ULONGLONG FileReference,
+                        _In_ ULONGLONG ParentReference,
+                        _In_ PCUNICODE_STRING Name,
+                        _In_ ULONG FileAttributes,
+                        _In_ BOOLEAN LastLink);
 
 ULONG
 NtfsUsnWriteReason(_In_ PFileContextBlock FileCB,
