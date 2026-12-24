@@ -72,7 +72,7 @@ target_include_directories(acpi_wake_remove PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME acpi.wake_remove COMMAND acpi_wake_remove)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/global_lock_code.h SOURCE ${ACPICA_DIR}/events/evglock.c
-    FUNCTIONS AcpiEvInitGlobalLockHandler)
+    FUNCTIONS AcpiEvInitGlobalLockHandler AcpiEvRemoveGlobalLockHandler)
 add_executable(acpica_global_lock_early_sci t_global_lock_early_sci.c ${CMAKE_CURRENT_BINARY_DIR}/global_lock_code.h)
 target_compile_options(acpica_global_lock_early_sci PRIVATE -std=gnu11 -g -Wall -Werror -Wno-unused-function)
 target_include_directories(acpica_global_lock_early_sci PRIVATE ${CMAKE_CURRENT_BINARY_DIR})

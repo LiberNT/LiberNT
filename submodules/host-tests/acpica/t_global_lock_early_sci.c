@@ -29,8 +29,9 @@ typedef UINT32 (*ACPI_EVENT_HANDLER)(void *Context);
 
 static BOOLEAN AcpiGbl_ReducedHardware, AcpiGbl_UseGlobalLock, AcpiGbl_GlobalLockPresent, AcpiGbl_GlobalLockPending;
 static ACPI_SPINLOCK AcpiGbl_GlobalLockPendingLock;
-static int LockStorage, Created, Deleted, Events, EventsWithoutLock, EventPending, Installs;
+static int LockStorage, Created, Deleted, Events, EventsWithoutLock, EventPending, Installs, Removals, BadDeletes;
 static ACPI_STATUS InstallResult, CreateResult;
+static BOOLEAN NoGlobalLock, ReducedHardware;
 static const char *Case;
 static int Checks, Failures;
 
@@ -47,6 +48,8 @@ static void AcpiOsDeleteLock(ACPI_SPINLOCK Lock)
 {
     if (Lock == &LockStorage)
         Deleted++;
+    else
+        BadDeletes++;
 }
 
 static UINT32 AcpiEvGlobalLockHandler(void *Context)
@@ -67,6 +70,14 @@ static ACPI_STATUS AcpiInstallFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER
     return InstallResult;
 }
 
+static ACPI_STATUS AcpiRemoveFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER Handler)
+{
+    (void)Event;
+    (void)Handler;
+    Removals++;
+    return AE_OK;
+}
+
 #include "global_lock_code.h"
 
 #define CHECK(x) Check((x), #x, __LINE__)
@@ -80,15 +91,25 @@ static void Check(int Passed, const char *What, int Line)
     printf("FAIL %s: %d: %s\n", Case, Line, What);
 }
 
+static void CheckRemoval(void)
+{
+    CHECK(AcpiEvRemoveGlobalLockHandler() == AE_OK);
+    CHECK(Removals == 1);
+    CHECK(Created == Deleted);
+    CHECK(BadDeletes == 0);
+    CHECK(AcpiGbl_GlobalLockPendingLock == NULL);
+    CHECK(!AcpiGbl_GlobalLockPresent);
+}
+
 static ACPI_STATUS Run(const char *Name, ACPI_STATUS Result, int Pending, ACPI_STATUS Create)
 {
     Case = Name;
-    AcpiGbl_ReducedHardware = FALSE;
-    AcpiGbl_UseGlobalLock = TRUE;
+    AcpiGbl_ReducedHardware = ReducedHardware;
+    AcpiGbl_UseGlobalLock = !NoGlobalLock;
     AcpiGbl_GlobalLockPresent = FALSE;
     AcpiGbl_GlobalLockPending = TRUE;
     AcpiGbl_GlobalLockPendingLock = NULL;
-    Created = Deleted = Events = EventsWithoutLock = Installs = 0;
+    Created = Deleted = Events = EventsWithoutLock = Installs = Removals = BadDeletes = 0;
     InstallResult = Result;
     CreateResult = Create;
     EventPending = Pending;
@@ -106,6 +127,7 @@ int main(void)
     CHECK(AcpiGbl_GlobalLockPendingLock == &LockStorage);
     CHECK(AcpiGbl_GlobalLockPresent);
     CHECK(!AcpiGbl_GlobalLockPending);
+    CheckRemoval();
 
     Status = Run("no pending event", AE_OK, 0, AE_OK);
     CHECK(Status == AE_OK);
@@ -114,12 +136,14 @@ int main(void)
     CHECK(Deleted == 0);
     CHECK(AcpiGbl_GlobalLockPendingLock == &LockStorage);
     CHECK(AcpiGbl_GlobalLockPresent);
+    CheckRemoval();
 
     Status = Run("no global lock hardware", AE_NO_HARDWARE_RESPONSE, 0, AE_OK);
     CHECK(Status == AE_OK);
     CHECK(!AcpiGbl_GlobalLockPresent);
     CHECK(Created == Deleted);
     CHECK(AcpiGbl_GlobalLockPendingLock == NULL);
+    CheckRemoval();
 
     Status = Run("no memory for the pending lock", AE_OK, 1, AE_NO_MEMORY);
     CHECK(Status == AE_NO_MEMORY);
@@ -129,6 +153,7 @@ int main(void)
     CHECK(AcpiGbl_GlobalLockPendingLock == NULL);
     CHECK(!AcpiGbl_GlobalLockPresent);
     CHECK(AcpiGbl_GlobalLockPending);
+    CheckRemoval();
 
     Status = Run("handler installation fails", AE_ERROR, 1, AE_OK);
     CHECK(Status == AE_ERROR);
@@ -138,6 +163,22 @@ int main(void)
     CHECK(Deleted == 1);
     CHECK(AcpiGbl_GlobalLockPendingLock == NULL);
     CHECK(!AcpiGbl_GlobalLockPresent);
+    CheckRemoval();
+
+    ReducedHardware = TRUE;
+    Status = Run("reduced hardware", AE_OK, 1, AE_OK);
+    CHECK(Status == AE_OK);
+    CHECK(Installs == 0);
+    CHECK(Created == 0);
+    CheckRemoval();
+    ReducedHardware = FALSE;
+
+    NoGlobalLock = TRUE;
+    Status = Run("global lock not used", AE_OK, 1, AE_OK);
+    CHECK(Status == AE_OK);
+    CHECK(Installs == 0);
+    CHECK(Created == 0);
+    CheckRemoval();
 
     printf("%d checks, %d failed\n", Checks, Failures);
     return Failures != 0;
