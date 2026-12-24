@@ -52,6 +52,12 @@ static HRESULT StatusToHresult(NTSTATUS status)
     return status >= 0 ? S_OK : HRESULT_FROM_NT(status);
 }
 
+/* TODO: a frame dropped before the compositor runs is not shown once it starts */
+static HRESULT PublicationToHresult(NTSTATUS status)
+{
+    return status == STATUS_NOT_FOUND || status == STATUS_DEVICE_NOT_READY ? S_OK : StatusToHresult(status);
+}
+
 /* Named objects live in the session's BaseNamedObjects directory, as kernel32's do. */
 static void NativeSharedObjectAttributes(OBJECT_ATTRIBUTES *object, UNICODE_STRING *string,
         const SECURITY_ATTRIBUTES *attributes, const WCHAR *name)
@@ -273,6 +279,8 @@ public:
     IDXGIAdapter *adapter = NULL;
     D3DKMT_HANDLE km_adapter = 0;
     D3DKMT_HANDLE km_device = 0;
+    D3DKMT_HANDLE removal_fence = 0;
+    const volatile UINT64 *removal_value = NULL;
     HANDLE runtime_device = NULL;
     HMODULE umd = NULL;
     HMODULE runtime = NULL;
@@ -410,7 +418,9 @@ public:
     void ReclaimRetired(bool all = false);
     HRESULT OpenSharedResourceData(D3DKMT_OPENRESOURCE &open, const NativeSharedResourceData &data, REFIID iid, void **out);
     void Unimplemented(const char *method) { FIXME("Native D3D11 %s is not implemented.\n", method); operation_error = E_NOTIMPL; }
-    void BeginCall() { operation_error = removed.Reason(); }
+    void BeginCall() { operation_error = FAILED(removed.Reason()) ? DXGI_ERROR_DEVICE_REMOVED : S_OK; }
+    void WatchRemoval();
+    bool Lost(bool pending);
     D3D11_CONSERVATIVE_RASTERIZATION_TIER ConservativeRasterizationTier() const
     {
         if (feature_level < D3D_FEATURE_LEVEL_11_1) return D3D11_CONSERVATIVE_RASTERIZATION_NOT_SUPPORTED;
@@ -471,7 +481,8 @@ public:
     void SetResourcePriority(const D3D10DDI_HRESOURCE &resource, UINT priority);
     HRESULT STDMETHODCALLTYPE EnqueueSetEvent(HANDLE event) override;
     HRESULT STDMETHODCALLTYPE CreateBuffer(const D3D11_BUFFER_DESC *pDesc, const D3D11_SUBRESOURCE_DATA *pInitialData, ID3D11Buffer **ppBuffer) override;
-    HRESULT CreateBufferObject(const D3D11_BUFFER_DESC &desc, const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out);
+    HRESULT CreateBufferObject(const D3D11_BUFFER_DESC &desc, const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out,
+            D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE decoder_buffer_type = D3D11_1DDI_VIDEO_DECODER_BUFFER_UNKNOWN);
     void RetrieveVideoFunctions();
     HRESULT STDMETHODCALLTYPE CreateVideoDecoder(const D3D11_VIDEO_DECODER_DESC *desc,
             const D3D11_VIDEO_DECODER_CONFIG *config, ID3D11VideoDecoder **out) override;
@@ -2387,10 +2398,11 @@ static void APIENTRY NativeSetError(D3D10DDI_HRTCORELAYER layer, HRESULT error)
 {
     NativeDevice *device = static_cast<NativeDevice *>(layer.handle);
     error = NativeDriverErrorToApi(error);
-    device->operation_error = error;
     if (FAILED(error) && error != DXGI_ERROR_WAS_STILL_DRAWING)
         WARN("Native UMD reported error %#lx.\n", error);
     if (NativeRemovedState::IsRemoval(error)) device->removed.Set(error);
+    /* A lost device stays lost, whatever the driver reports afterwards. */
+    device->operation_error = FAILED(device->removed.Reason()) ? DXGI_ERROR_DEVICE_REMOVED : error;
 }
 
 static HRESULT APIENTRY NativeQueryAdapter2(HANDLE handle, const D3DDDICB_QUERYADAPTERINFO2 *args)
@@ -2796,6 +2808,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     create.hAdapter = km_adapter;
     if (FAILED(hr = StatusToHresult(D3DKMTCreateDevice(&create)))) return hr;
     km_device = create.hDevice;
+    WatchRemoval();
     runtime = LoadLibraryW(L"d3dumdrt.dll");
     if (!runtime) return HRESULT_FROM_WIN32(GetLastError());
     typedef HRESULT (WINAPI *CreateCallbacks)(D3DKMT_HANDLE, D3DKMT_HANDLE, D3DDDI_DEVICECALLBACKS *, HANDLE *);
@@ -2981,6 +2994,11 @@ NativeDevice::~NativeDevice()
         if (FAILED(hr)) ERR("Native UMD retained runtime objects at device teardown: %#lx.\n", hr);
     }
     HeapFree(GetProcessHeap(), 0, driver_device_storage);
+    if (removal_fence)
+    {
+        D3DKMT_DESTROYSYNCHRONIZATIONOBJECT args = {removal_fence};
+        D3DKMTDestroySynchronizationObject(&args);
+    }
     if (km_device)
     {
         D3DKMT_DESTROYDEVICE args = {};
@@ -3169,6 +3187,27 @@ HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateData(REFGUID guid, UINT size, 
 HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateDataInterface(REFGUID guid, const IUnknown *object) { NativeLock guard(this); return private_data.Set(guid, sizeof(object), &object, const_cast<IUnknown *>(object)); }
 D3D_FEATURE_LEVEL STDMETHODCALLTYPE NativeDevice::GetFeatureLevel() { return feature_level; }
 UINT STDMETHODCALLTYPE NativeDevice::GetCreationFlags() { return flags; }
+/* The kernel signals the monitored fences of a lost device to the maximum value, so one read tells whether it is gone. */
+void NativeDevice::WatchRemoval()
+{
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 create = {};
+    create.hDevice = km_device;
+    create.Info.Type = D3DDDI_MONITORED_FENCE;
+    create.Info.Flags.NoGPUAccess = 1;
+    if (FAILED(StatusToHresult(D3DKMTCreateSynchronizationObject2(&create)))) return;
+    removal_fence = create.hSyncObject;
+    removal_value = static_cast<const volatile UINT64 *>(create.Info.MonitoredFence.FenceValueCPUVirtualAddress);
+}
+
+bool NativeDevice::Lost(bool pending)
+{
+    if (FAILED(removed.Reason())) return true;
+    /* An adapter without monitored fences is asked only while the caller has to wait. */
+    if (removal_value ? *removal_value != ~0ull : !pending) return false;
+    GetDeviceRemovedReason();
+    return FAILED(removed.Reason());
+}
+
 HRESULT STDMETHODCALLTYPE NativeDevice::GetDeviceRemovedReason()
 {
     NativeLock guard(this);
@@ -3940,7 +3979,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateBuffer(const D3D11_BUFFER_DESC *de
 }
 
 HRESULT NativeDevice::CreateBufferObject(const D3D11_BUFFER_DESC &normalized,
-        const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out)
+        const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out,
+        D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE decoder_buffer_type)
 {
     NativeLock guard(this);
     NativeBuffer *buffer = new NativeBuffer(this);
@@ -3966,6 +4006,7 @@ HRESULT NativeDevice::CreateBufferObject(const D3D11_BUFFER_DESC &normalized,
     args.SampleDesc.Count = 1;
     args.MipLevels = args.ArraySize = 1;
     args.ByteStride = normalized.StructureByteStride;
+    args.DecoderBufferType = decoder_buffer_type;
     SIZE_T size = functions.pfnCalcPrivateResourceSize(driver_device, &args);
     buffer->handle.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     if (!buffer->handle.pDrvPrivate) { buffer->Release(); return E_OUTOFMEMORY; }
@@ -6194,6 +6235,8 @@ void NativeContext::Update(ID3D11Resource *resource, UINT subresource, const D3D
             || subresource >= texture->desc.MipLevels * texture->desc.ArraySize) return;
     /* FIXME: an update box past the subresource is dropped; Windows 11 behaviour (drop or clip) is unmeasured */
     if (!NativeChromaRegionAligned(texture->desc.Format, box, 0, 0) || !NativeBoxInside(texture, subresource, box)) return;
+    /* Only volumes have a depth pitch; drivers look for the second plane of a video texture there. */
+    if (texture->dimension != D3D10DDIRESOURCE_TEXTURE3D) depth_pitch = 0;
     NativeLock guard(device);
     NativeWaitPendingRelease(resource, device);
     UINT level = subresource % texture->desc.MipLevels, edge = NativeBlockEdge(texture->desc.Format);
@@ -8239,6 +8282,7 @@ HRESULT STDMETHODCALLTYPE NativeContext::GetData(ID3D11Asynchronous *async, void
     bool pending = device->operation_error == DXGI_DDI_ERR_WASSTILLDRAWING || device->operation_error == DXGI_ERROR_WAS_STILL_DRAWING;
     if (!(flags & D3D11_ASYNC_GETDATA_DONOTFLUSH)) query->pending_polls = NATIVE_QUERY_FLUSH_REQUESTED;
     else if (pending && query->pending_polls < NATIVE_QUERY_POLLS_BEFORE_FLUSH) ++query->pending_polls;
+    if (!(flags & D3D11_ASYNC_GETDATA_DONOTFLUSH) && device->Lost(pending)) return DXGI_ERROR_DEVICE_REMOVED;
     return pending ? S_FALSE : device->operation_error;
 }
 
@@ -8699,7 +8743,7 @@ public:
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
         if (output) output->AddRef();
-        else if (FAILED(hr = GetContainingOutput(&output))) return hr;
+        else if (FAILED(hr = GetContainingOutput(&output))) return !fullscreen && fullscreen_desc.Windowed ? S_OK : hr;
         if (InterlockedExchange(&in_set_fullscreen_state, 1))
         {
             output->Release();
@@ -9244,7 +9288,7 @@ HRESULT NativeSwapChain::RetirePublication()
             reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
     /* A consumed tuple can already have been retired by window destruction
      * or resize. Never unregister a newer publication on that window. */
-    HRESULT hr = status == STATUS_NOT_FOUND ? S_OK : StatusToHresult(status);
+    HRESULT hr = PublicationToHresult(status);
     if (SUCCEEDED(hr)) ZeroMemory(&publication, sizeof(publication));
     /* DWM releases the retained frames it still holds on its next frame. */
     if (SUCCEEDED(hr) && !AllReleased(5000)) hr = DXGI_ERROR_WAS_STILL_DRAWING;
@@ -9717,7 +9761,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
         if (status >= 0) publication = exchange;
         else SetEvent(release);
         LeaveCriticalSection(&publish_lock);
-        hr = status == STATUS_NOT_FOUND ? S_OK : StatusToHresult(status);
+        hr = PublicationToHresult(status);
     }
     else
     {

@@ -12,7 +12,9 @@ list(APPEND SOURCE
     ArrangeLayout.c
     DisplayArrangement.c
     EaseOfAccessLink.c
+    PageScroll.c
     RemoteDesktopPage.c
+    ScrollMotion.c
     SettingsBroadcast.c
     SettingsChoiceCommit.c
     SettingsChrome.c

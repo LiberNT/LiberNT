@@ -10,6 +10,10 @@
 #include <cstring>
 #include <ntfs_linux.h>
 
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #define _NTFSPROCS_
 #define NTAPI
 #define FORCEINLINE inline
@@ -446,7 +450,28 @@ static inline BOOLEAN ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEA
 static inline BOOLEAN ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN) { ++Resource->Acquisitions; return TRUE; }
 static inline void ExReleaseResourceLite(PERESOURCE Resource) { --Resource->Acquisitions; }
 #include <ntfs_km.h>
+/* This fixture never mounts a change journal or queues journal waiters. */
+struct IO_CSQ {};
+using KSPIN_LOCK = ULONG_PTR;
 #include "../include/ctxblks.h"
+#include "../include/usn.h"
+
+#define USN_REASON_RENAME_OLD_NAME 0x00001000
+#define USN_REASON_RENAME_NEW_NAME 0x00002000
+#define USN_REASON_BASIC_INFO_CHANGE 0x00008000
+#define USN_REASON_HARD_LINK_CHANGE 0x00010000
+#define USN_REASON_STREAM_CHANGE 0x00200000
+
+VOID NtfsUsnPostChange(PVolumeContextBlock Volume, PFileContextBlock, ULONG, PNTFS_USN_LINK)
+{
+    if (NtfsUsnActive(Volume))
+        std::abort();
+}
+
+ULONG NtfsUsnSizeReason(PFileContextBlock, LONGLONG, LONGLONG)
+{
+    return 0;
+}
 #undef Owner
 
 static int GetAttributeCalls;
@@ -505,12 +530,29 @@ extern "C" NTSTATUS NtfsVolumeQueryInformation(PNtfsVolume, PNtfsVolumeInformati
 }
 extern "C" NTSTATUS NtfsFileRecordReadExtendedAttributes(PNtfsFileRecord, PUCHAR, PULONG, PEAInformationEx) { return STATUS_NO_EAS_ON_FILE; }
 extern "C" NTSTATUS NtfsMasterFileTableEnumerateLinks(PNtfsMasterFileTable, PNtfsFileRecord, PULONG, PULONGLONG, PUNICODE_STRING) { return STATUS_NO_MORE_ENTRIES; }
+/* Test-controlled stream set: the default stream plus named streams, mirroring
+ * the capacity contract of the real NtfsFileRecordQueryDataStreams. */
+struct TestStream { UINT16 NameLength; WCHAR Name[32]; UINT64 DataSize; UINT64 AllocationSize; };
+static TestStream TestStreams[8];
+static ULONG TestStreamCount;
+
 extern "C" NTSTATUS NtfsFileRecordQueryDataStreams(PNtfsFileRecord, PNtfsDataStreamInformation Streams, PULONG StreamCount)
 {
-    if (!StreamCount || *StreamCount == 0)
+    if (!StreamCount)
+        return STATUS_INVALID_PARAMETER;
+    if (*StreamCount < TestStreamCount)
+    {
+        *StreamCount = TestStreamCount;
         return STATUS_BUFFER_TOO_SMALL;
-    *StreamCount = 0;
-    (void)Streams;
+    }
+    for (ULONG i = 0; i < TestStreamCount; i++)
+    {
+        Streams[i].DataSize = TestStreams[i].DataSize;
+        Streams[i].AllocationSize = TestStreams[i].AllocationSize;
+        Streams[i].NameLength = TestStreams[i].NameLength;
+        std::memcpy(Streams[i].Name, TestStreams[i].Name, (TestStreams[i].NameLength + 1) * sizeof(WCHAR));
+    }
+    *StreamCount = TestStreamCount;
     return STATUS_SUCCESS;
 }
 extern "C" NTSTATUS NtfsFileRecordGetCompression(PNtfsFileRecord, PWSTR, PBOOLEAN Compressed)
@@ -600,6 +642,242 @@ static NTSTATUS QueryStandard(VolumeContextBlock& Volume,
     const NTSTATUS Status = NtfsFsdQueryInformation(&Device, &Irp);
     Length = Irp.IoStatus.Information;
     return Status;
+}
+
+/*
+ * Stream enumeration boundary tests (MS-FSA 2.1.5.10 FileStreamInformation
+ * pseudocode; MS-FSCC 2.4.49 FILE_STREAM_INFORMATION alignment rules):
+ * GetFileStreamInformation must never write outside the caller-declared
+ * output length, the placement check must precede the write, entries must
+ * be 8-byte aligned with no padding after the last one, and the chain, the
+ * stride and the reported byte count must agree. Phase A walks a size matrix
+ * with a canary behind the declared length; phase B runs the query in a
+ * forked child with the buffer flush against a PROT_NONE guard page, so an
+ * out-of-bounds write kills the child with SIGSEGV instead of corrupting
+ * the test process silently.
+ */
+
+static int StreamFailures;
+
+static void StreamCheck(bool Condition, const char *Message)
+{
+    if (!Condition)
+    {
+        std::fprintf(stderr, "FAIL: %s\n", Message);
+        ++StreamFailures;
+    }
+}
+
+static void SetStreams(const WCHAR *Names[], const UINT16 Lengths[], ULONG Count)
+{
+    TestStreamCount = Count;
+    for (ULONG i = 0; i < Count; i++)
+    {
+        TestStreams[i].NameLength = Lengths[i];
+        std::memset(TestStreams[i].Name, 0, sizeof(TestStreams[i].Name));
+        for (UINT16 c = 0; c < Lengths[i]; c++)
+            TestStreams[i].Name[c] = Names[i][c];
+        TestStreams[i].DataSize = 1000 + i;
+        TestStreams[i].AllocationSize = 4096 * (i + 1);
+    }
+}
+
+struct StreamQueryResult
+{
+    NTSTATUS Status;
+    ULONG Information;
+};
+
+/* Run NtfsFsdQueryInformation(FileStreamInformation) against the test file.
+ * Buffer must point at exactly Length writable bytes. */
+static StreamQueryResult QueryStreamInformation(VolumeContextBlock& Volume,
+                                                FILE_OBJECT& Object,
+                                                void *Buffer,
+                                                ULONG Length)
+{
+    DEVICE_OBJECT Device = {};
+    IRP Irp = {};
+
+    Device.DeviceExtension = &Volume;
+    Irp.AssociatedIrp.SystemBuffer = Buffer;
+    Irp.Current.FileObject = &Object;
+    Irp.Current.Parameters.QueryFile.Length = Length;
+    Irp.Current.Parameters.QueryFile.FileInformationClass = FileStreamInformation;
+    StreamQueryResult Result = {};
+    Result.Status = NtfsFsdQueryInformation(&Device, &Irp);
+    Result.Information = (ULONG)Irp.IoStatus.Information;
+    return Result;
+}
+
+/* Walk the returned chain and validate every MS-FSCC invariant. Returns the
+ * number of complete entries. */
+static ULONG ValidateStreamChain(const UCHAR *Base, ULONG ReportedLength, ULONG DeclaredLength,
+                                 const char *CaseName)
+{
+    ULONG Offset = 0;
+    ULONG Entries = 0;
+    char Msg[160];
+
+    if (ReportedLength == 0)
+        return 0;
+
+    for (;;)
+    {
+        std::snprintf(Msg, sizeof Msg, "%s: entry header starts inside the reported length", CaseName);
+        StreamCheck(Offset + 24 <= ReportedLength, Msg);
+        if (Offset + 24 > ReportedLength)
+            return Entries;
+
+        const FILE_STREAM_INFORMATION *Entry =
+            reinterpret_cast<const FILE_STREAM_INFORMATION *>(Base + Offset);
+        std::snprintf(Msg, sizeof Msg, "%s: entry %lu is 8-byte aligned", CaseName, (unsigned long)Entries);
+        StreamCheck((Offset % 8) == 0, Msg);
+
+        ULONG NameBytes = Entry->StreamNameLength;
+        ULONG Content = 24 + NameBytes;
+        std::snprintf(Msg, sizeof Msg, "%s: entry %lu content inside the reported length", CaseName, (unsigned long)Entries);
+        StreamCheck(Offset + Content <= ReportedLength, Msg);
+
+        std::snprintf(Msg, sizeof Msg, "%s: entry %lu content inside the declared length", CaseName, (unsigned long)Entries);
+        StreamCheck(Offset + Content <= DeclaredLength, Msg);
+
+        ++Entries;
+        if (Entry->NextEntryOffset == 0)
+        {
+            /* Terminal entry: its end is the end of the reported data, no padding. */
+            std::snprintf(Msg, sizeof Msg, "%s: terminal entry end equals the reported length", CaseName);
+            StreamCheck(Offset + Content == ReportedLength, Msg);
+            break;
+        }
+
+        std::snprintf(Msg, sizeof Msg, "%s: stride of entry %lu is 8-aligned and moves forward", CaseName, (unsigned long)(Entries - 1));
+        StreamCheck((Entry->NextEntryOffset % 8) == 0 && Entry->NextEntryOffset >= Content, Msg);
+        std::snprintf(Msg, sizeof Msg, "%s: stride of entry %lu stays inside the reported length", CaseName, (unsigned long)(Entries - 1));
+        StreamCheck((ULONG)Entry->NextEntryOffset + Offset <= ReportedLength, Msg);
+        if (Entries > 8)
+        {
+            StreamCheck(false, "chain does not terminate");
+            break;
+        }
+        Offset += Entry->NextEntryOffset;
+    }
+    return Entries;
+}
+
+static int RunStreamEnumerationTests(VolumeContextBlock& Volume, FILE_OBJECT& Object)
+{
+    /* Three streams: default, "ab", "abcd".
+     * Content sizes: default 38 (stride 40), ab 42 (stride 48), abcd 46.
+     * Full enumeration needs 40 + 48 + 46 = 134 bytes. */
+    static const WCHAR N0[] = {0};
+    static const WCHAR N1[] = {'a', 'b', 0};
+    static const WCHAR N2[] = {'a', 'b', 'c', 'd', 0};
+    const WCHAR *Names[3] = {N0, N1, N2};
+    const UINT16 Lengths[3] = {0, 2, 4};
+    SetStreams(Names, Lengths, 3);
+
+    /* Phase A: canary plus chain validation over a size matrix. */
+    {
+        static UCHAR Arena[4096];
+        static const ULONG Sizes[] = {8, 25, 26, 37, 38, 39, 40, 41, 42, 47, 48,
+                                      78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88,
+                                      89, 90, 127, 128, 133, 134, 135, 512};
+        for (ULONG s = 0; s < RTL_NUMBER_OF(Sizes); s++)
+        {
+            ULONG Size = Sizes[s];
+            std::memset(Arena, 0xAB, sizeof Arena);
+            char CaseName[80];
+            std::snprintf(CaseName, sizeof CaseName, "size %lu", (unsigned long)Size);
+
+            StreamQueryResult R = QueryStreamInformation(Volume, Object, Arena, Size);
+
+            /* Canary: nothing may be written at or beyond the declared length. */
+            for (ULONG i = Size; i < sizeof Arena; i++)
+                if (Arena[i] != 0xAB)
+                {
+                    std::fprintf(stderr, "FAIL: size %lu: byte %lu beyond the declared length was written (0x%02x)\n",
+                                 (unsigned long)Size, (unsigned long)i, Arena[i]);
+                    ++StreamFailures;
+                    break;
+                }
+
+            ULONG Reported = R.Information;
+            char Msg[128];
+            if (Size < sizeof(FILE_STREAM_INFORMATION))
+            {
+                std::snprintf(Msg, sizeof Msg, "size %lu: tiny buffer rejected with INFO_LENGTH_MISMATCH", (unsigned long)Size);
+                StreamCheck(R.Status == STATUS_INFO_LENGTH_MISMATCH && Reported == 0, Msg);
+                continue;
+            }
+
+            /* No entry fits below 38 bytes, the content size of the first. */
+            if (Size < 38)
+            {
+                std::snprintf(Msg, sizeof Msg, "size %lu: no entries, BUFFER_OVERFLOW, nothing reported", (unsigned long)Size);
+                StreamCheck(R.Status == STATUS_BUFFER_OVERFLOW && Reported == 0, Msg);
+                continue;
+            }
+
+            ULONG Entries = ValidateStreamChain(Arena, Reported, Size, CaseName);
+
+            /* Expectations derived from the MS-FSA pseudocode: full enumeration
+             * fits at 134 bytes with no padding after the last entry; shorter
+             * buffers end at the last complete entry with BUFFER_OVERFLOW. */
+            if (Size >= 134)
+            {
+                std::snprintf(Msg, sizeof Msg, "size %lu: full enumeration succeeds with 3 entries", (unsigned long)Size);
+                StreamCheck(R.Status == STATUS_SUCCESS && Entries == 3 && Reported == 134, Msg);
+            }
+            else
+            {
+                std::snprintf(Msg, sizeof Msg, "size %lu: partial enumeration is a BUFFER_OVERFLOW", (unsigned long)Size);
+                StreamCheck(R.Status == STATUS_BUFFER_OVERFLOW, Msg);
+                std::snprintf(Msg, sizeof Msg, "size %lu: partial enumeration reports only complete entries", (unsigned long)Size);
+                StreamCheck(Entries >= 1, Msg);
+            }
+        }
+    }
+
+    /* Phase B: guard-page proof of the memory-safety violation.
+     * Size 82: the first entry's content (42) fits, its padded stride (48)
+     * crosses the end of the declared buffer. */
+    {
+        ULONG Size = 82;
+        long Page = sysconf(_SC_PAGESIZE);
+        UCHAR *Map = (UCHAR *)mmap(nullptr, 2 * Page, PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        StreamCheck(Map != MAP_FAILED, "mmap failed");
+        if (Map != MAP_FAILED)
+        {
+            if (mprotect(Map + Page, Page, PROT_NONE) != 0)
+                StreamCheck(false, "mprotect failed");
+
+            pid_t Pid = fork();
+            if (Pid == 0)
+            {
+                /* Child: the buffer end is flush with the guard page. */
+                UCHAR *Buffer = Map + Page - Size;
+                StreamQueryResult R = QueryStreamInformation(Volume, Object, Buffer, Size);
+                _exit(R.Status == STATUS_BUFFER_OVERFLOW ? 0 : 2);
+            }
+            int Status = 0;
+            waitpid(Pid, &Status, 0);
+            if (WIFSIGNALED(Status) && WTERMSIG(Status) == SIGSEGV)
+            {
+                std::fprintf(stderr, "FAIL: guard-page run crashed: the query wrote beyond the declared length\n");
+                ++StreamFailures;
+            }
+            else if (!WIFEXITED(Status) || WEXITSTATUS(Status) != 0)
+            {
+                std::fprintf(stderr, "FAIL: guard-page run unexpected child status 0x%x\n", Status);
+                ++StreamFailures;
+            }
+            munmap(Map, 2 * Page);
+        }
+    }
+
+    TestStreamCount = 0;
+    return StreamFailures;
 }
 
 #ifdef NTFS_ROLLBACK_DRIVER
@@ -708,6 +986,14 @@ int main()
     Check(Status == STATUS_FILE_CORRUPT_ERROR, "poisoned size query returns the wrong status");
     Check(Standard.EndOfFile.QuadPart == 0, "poisoned size query reports a stale stream size");
     Check(Stream.MainResource.Acquisitions == 0, "poisoned size query leaks its stream resource");
+
+    DurableStatus = STATUS_SUCCESS;
+    if (RunStreamEnumerationTests(Volume, Object) != 0)
+    {
+        std::fprintf(stderr, "stream enumeration: %d failure(s)\n", StreamFailures);
+        return 1;
+    }
+    std::printf("PASS: stream enumeration respects the declared length and the chain contract\n");
     return 0;
 }
 #endif

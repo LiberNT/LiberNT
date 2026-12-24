@@ -6,6 +6,7 @@ list(APPEND SOURCE
     TokenRegLsaAppMgmt.c
     InstallTraceGuids.c
     AuditPolicy.c
+    DefaultEnvironment.c
     EventAccess.c
     CredProtect.c
     BcdStoreAccess.c
@@ -39,9 +40,11 @@ list(APPEND SOURCE
     TraceQueryInformation.c
     TraceCallback.c
     EventLogDefaults.c
+    EventSource.c
     eventlog.c
     Hash.c
     HKEY_CLASSES_ROOT.c
+    ImportKeySalt.c
     InitiateShutdown.c
     IntegrityLabels.c
     ServiceWinsta.c
@@ -85,6 +88,7 @@ list(APPEND SOURCE
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c
+    RegRenameKeySaved.c
     RegSetValueEx.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
@@ -94,9 +98,13 @@ list(APPEND SOURCE
     SaferRules.c
     SeclogonCaller.c
     SetSecurityClosedFolder.c
+    SecurityInheritance.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
+    ServiceDependents.c
+    ServiceInitialStatus.c
+    ServiceDelayedStart.c
     ServiceControlDuringStart.c
     ServiceProcessAccess.c
     ServiceProcessIsolation.c
@@ -104,6 +112,7 @@ list(APPEND SOURCE
     ServiceDisplay.c
     ServiceEnv.c
     ServiceRegistryState.c
+    ServiceRemovalNotify.c
     ServiceNetwork.c
     ServicePowerSetting.c
     ServiceStartTogether.c

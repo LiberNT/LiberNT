@@ -7,6 +7,7 @@ extern void func_ExpandIcons(void);
 extern void func_FileNameDialog(void);
 extern void func_ListKeyboard(void);
 extern void func_PickFolders(void);
+extern void func_PickFoldersNavigation(void);
 extern void func_SaveExtension(void);
 
 const struct test winetest_testlist[] =
@@ -17,6 +18,7 @@ const struct test winetest_testlist[] =
     { "FileNameDialog", func_FileNameDialog },
     { "ListKeyboard", func_ListKeyboard },
     { "PickFolders", func_PickFolders },
+    { "PickFoldersNavigation", func_PickFoldersNavigation },
     { "SaveExtension", func_SaveExtension },
     { 0, 0 }
 };

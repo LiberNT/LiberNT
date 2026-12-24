@@ -4494,6 +4494,27 @@ static LRESULT LISTVIEW_MouseHover(LISTVIEW_INFO *infoPtr, INT x, INT y)
 #define SCROLL_UP     0x4
 #define SCROLL_DOWN   0x8
 
+#ifdef __LIBERNT__
+/* Only the frame of the marquee is drawn, what it surrounds stays as it is */
+static void LISTVIEW_InvalidateMarquee(const LISTVIEW_INFO *infoPtr)
+{
+    const RECT *frame = &infoPtr->marqueeDrawRect;
+    UINT width = 1, height = 1;
+    RECT edge;
+
+    SystemParametersInfoW(SPI_GETFOCUSBORDERWIDTH, 0, &width, 0);
+    SystemParametersInfoW(SPI_GETFOCUSBORDERHEIGHT, 0, &height, 0);
+    SetRect(&edge, frame->left, frame->top, frame->right, frame->top + height);
+    LISTVIEW_InvalidateRect(infoPtr, &edge);
+    SetRect(&edge, frame->left, frame->bottom - height, frame->right, frame->bottom);
+    LISTVIEW_InvalidateRect(infoPtr, &edge);
+    SetRect(&edge, frame->left, frame->top, frame->left + width, frame->bottom);
+    LISTVIEW_InvalidateRect(infoPtr, &edge);
+    SetRect(&edge, frame->right - width, frame->top, frame->right, frame->bottom);
+    LISTVIEW_InvalidateRect(infoPtr, &edge);
+}
+#endif
+
 /***
  * DESCRIPTION:
  * Utility routine to draw and highlight items within a marquee selection rectangle.
@@ -4551,7 +4572,11 @@ static void LISTVIEW_MarqueeHighlight(LISTVIEW_INFO *infoPtr, const POINT *coord
     }
 
     /* Cancel out the old marquee rectangle and draw the new one */
+#ifdef __LIBERNT__
+    LISTVIEW_InvalidateMarquee(infoPtr);
+#else
     LISTVIEW_InvalidateRect(infoPtr, &infoPtr->marqueeDrawRect);
+#endif
 
     /* Scroll by the appropriate distance if applicable - speed up scrolling as
        the cursor is further away */
@@ -4616,7 +4641,11 @@ static void LISTVIEW_MarqueeHighlight(LISTVIEW_INFO *infoPtr, const POINT *coord
     }
     iterator_destroy(&new_elems);
 
+#ifdef __LIBERNT__
+    LISTVIEW_InvalidateMarquee(infoPtr);
+#else
     LISTVIEW_InvalidateRect(infoPtr, &infoPtr->marqueeDrawRect);
+#endif
     UpdateWindow(infoPtr->hwndSelf);
 }
 
@@ -11910,10 +11939,18 @@ static LRESULT LISTVIEW_KillFocus(LISTVIEW_INFO *infoPtr)
     if (infoPtr->bMarqueeSelect)
     {
         /* Remove the marquee rectangle and release our mouse capture */
+#ifdef __LIBERNT__
+        LISTVIEW_InvalidateMarquee(infoPtr);
+        ReleaseCapture();
+
+        SetRectEmpty(&infoPtr->marqueeRect);
+        SetRectEmpty(&infoPtr->marqueeDrawRect);
+#else
         LISTVIEW_InvalidateRect(infoPtr, &infoPtr->marqueeRect);
         ReleaseCapture();
 
         SetRectEmpty(&infoPtr->marqueeRect);
+#endif
 
         infoPtr->bMarqueeSelect = FALSE;
         infoPtr->bScrolling = FALSE;
@@ -12171,7 +12208,11 @@ static LRESULT LISTVIEW_LButtonUp(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, INT 
         /* Remove the marquee rectangle and release our mouse capture */
         if (infoPtr->bMarqueeSelect)
         {
+#ifdef __LIBERNT__
+            LISTVIEW_InvalidateMarquee(infoPtr);
+#else
             LISTVIEW_InvalidateRect(infoPtr, &infoPtr->marqueeDrawRect);
+#endif
             ReleaseCapture();
         }
 

@@ -148,6 +148,7 @@ typedef struct _MI_SYSTEM
     volatile LONG64 AwePages;
     struct _MI_PAGEFILE *PageFile;
     struct _MI_SYSTEM_PTES *SystemPtes;
+    struct _MI_PROCESS_MANAGER *ProcessManager;
     MI_SPINLOCK SegmentListLock;
     MI_MUTEX CfgPageLock;
     LIST_ENTRY CfgPages;
@@ -741,6 +742,7 @@ typedef struct _MI_SEGMENT
     volatile LONG ReferenceCount;
     volatile LONG MappedViews;
     volatile LONG TruncationViews;
+    volatile LONG TruncationViewChanges;
     volatile LONG SectionObjects;
     volatile LONG WritableUserViews;
     volatile LONG WritableSections;
@@ -776,6 +778,8 @@ typedef struct _MI_SEGMENT
     LIST_ENTRY ReadDrains;
     ULONG PendingReadCount;
     ULONG64 ReadGeneration;
+    MI_SPINLOCK ReadsLock;
+    LIST_ENTRY Reads;
     PMI_CHUNK_INDEX ChunkIndex;
     MI_MUTEX ResetLock;
     MI_VAD_ROOT ResetRoot;
@@ -792,6 +796,14 @@ MiAdjustSegmentCount(_Inout_ volatile LONG *Count, _In_ LONG Delta)
     MI_ASSERT(Previous >= (Delta < 0 ? 1 : 0));
     MI_ASSERT(Delta < 0 || Previous < 0x7fffffff);
     UNREFERENCED_PARAMETER(Previous);
+}
+
+FORCEINLINE
+VOID
+MiAdjustTruncationViews(_Inout_ PMI_SEGMENT Segment, _In_ LONG Delta)
+{
+    MiAdjustSegmentCount(&Segment->TruncationViews, Delta);
+    MI_ATOMIC_ADD32(&Segment->TruncationViewChanges, 1);
 }
 
 #define MI_IMAGE_WINDOW_MAXIMUM_SLOTS 0x100000ULL
@@ -843,6 +855,7 @@ VOID MiSegmentDereferenceCloseLater(_Inout_ PMI_SEGMENT Segment);
 NTSTATUS MiSegmentExtend(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 NewSizeInBytes);
 NTSTATUS MiSegmentFlush(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentPurge(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
+BOOLEAN MiSegmentPurgeUnmodified(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentPurgeTruncation(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentHoldsFrames(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiSegmentIsResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
@@ -908,6 +921,7 @@ BOOLEAN MiViewProtectionAllowed(_In_ PMI_SEGMENT Segment, _In_ ULONG Maximum, _I
 BOOLEAN MiViewProtectionCompatible(_In_ PMI_VAD Vad, _In_ ULONG Protection);
 NTSTATUS MiFlushVirtualMemory(_Inout_ PMI_ADDRESS_SPACE Space, _Inout_ PULONG64 BaseAddress,
                               _Inout_ PULONG64 RegionSize, _In_ BOOLEAN AcquireFile);
+VOID MiCollectRangeModifiedLocked(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 BaseAddress, _In_ ULONG64 Length);
 NTSTATUS MiSetRangeModified(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 BaseAddress, _In_ ULONG64 Length);
 
 NTSTATUS MiProtectMappedView(_Inout_ PMI_ADDRESS_SPACE Space, _In_ PMI_VAD Vad, _In_ ULONG64 Start, _In_ ULONG64 End,
@@ -920,6 +934,9 @@ BOOLEAN MiTrimPrototypePage(_Inout_ PMI_ADDRESS_SPACE Space, _In_ PMI_VAD Vad, _
 NTSTATUS MiWritePrototypePage(_Inout_ struct _MI_SYSTEM *System, _In_ ULONG Frame);
 
 ULONG MiTrimAddressSpace(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG PageTarget, _In_ BOOLEAN Aggressive);
+LONG MiVisitSegmentViews(_Inout_ PMI_ADDRESS_SPACE Space, _In_ PMI_SEGMENT Segment, _In_ ULONG64 Offset,
+                         _In_ ULONG64 Length, _In_ BOOLEAN Release);
+VOID MiVisitSegment(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length, _In_ BOOLEAN Release);
 ULONG MiTrimRange(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
 BOOLEAN MiLockRangeLocked(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress, _Out_ PULONG64 Next);
 ULONG64 MiLockRangePages(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);

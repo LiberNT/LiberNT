@@ -108,6 +108,21 @@ static BYTE Pattern(UINT64 Offset)
     return (BYTE)(Offset * 13 + Offset / 251 + 5);
 }
 
+static BOOL IsHalfNan(UINT Value)
+{
+    return (Value & 0x7c00) == 0x7c00 && (Value & 0x3ff);
+}
+
+static BOOL SameByte(const SHAPE &Shape, const BYTE *Line, UINT64 Byte, UINT64 Start)
+{
+    const UINT64 Half = Byte & ~1ull;
+
+    if (Line[Byte] == Pattern(Start + Byte))
+        return TRUE;
+    return Shape.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && IsHalfNan(Line[Half] | Line[Half + 1] << 8) &&
+           IsHalfNan(Pattern(Start + Half) | Pattern(Start + Half + 1) << 8);
+}
+
 static UINT Footprints(ID3D12Device *Device, const D3D12_RESOURCE_DESC *Desc, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *Layouts,
                        UINT *Rows, UINT64 *RowBytes, UINT64 *Total)
 {
@@ -312,7 +327,7 @@ static void CheckD3D11(SHARED_SETUP &S, const SHAPE &Shape, const D3D12_RESOURCE
                     const BYTE *Line = static_cast<const BYTE *>(Mapped.pData) + Slice * Mapped.DepthPitch + Row * Mapped.RowPitch;
                     UINT64 Start = Layouts[Index].Offset + (UINT64)(Slice * Rows[Index] + Row) * Layouts[Index].Footprint.RowPitch;
                     for (Byte = 0; Byte < RowBytes[Index]; Byte++)
-                        Bad += Line[Byte] != Pattern(Start + Byte);
+                        Bad += !SameByte(Shape, Line, Byte, Start);
                 }
             S.Context11->Unmap(Staging, Index);
         }

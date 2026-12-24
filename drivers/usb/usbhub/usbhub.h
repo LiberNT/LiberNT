@@ -314,6 +314,7 @@ typedef struct _USBHUB_PORT_PDO_EXTENSION {
   LONG PendingSystemPoRequest;
   LONG PendingDevicePoRequest;
   LONG StateBehindD2;
+  LONG SystemPathCount;
   PIRP PdoWaitWakeIrp;
   LIST_ENTRY PortPowerList;
   KSPIN_LOCK PortPowerListSpinLock;
@@ -882,5 +883,17 @@ NTAPI
 DriverEntry(
   IN PDRIVER_OBJECT DriverObject,
   IN PUNICODE_STRING RegistryPath);
+
+/* reattach.c */
+VOID
+USBH_NoteDeviceUsage(
+    _Inout_ PUSBHUB_PORT_PDO_EXTENSION PortExtension,
+    _In_ DEVICE_USAGE_NOTIFICATION_TYPE Type,
+    _In_ BOOLEAN InPath);
+
+BOOLEAN
+USBH_WaitForPortReattach(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ PUSBHUB_PORT_PDO_EXTENSION PortExtension);
 
 #endif /* _USBHUB_H_ */

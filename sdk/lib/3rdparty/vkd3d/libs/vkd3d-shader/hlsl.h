@@ -244,7 +244,12 @@ struct hlsl_type
 
     bool is_typedef;
 
+#ifdef __LIBERNT__
+    /* The enum vkd3d_shader_minimum_precision of a variant of float or int. */
+    uint32_t is_minimum_precision : 3;
+#else
     uint32_t is_minimum_precision : 1;
+#endif
 };
 
 /* In HLSL, a semantic is a string linked to a variable (or a field) to be recognized across
@@ -487,6 +492,10 @@ struct hlsl_ir_var
     struct hlsl_buffer *buffer;
     /* Bitfield for storage modifiers (type modifiers are stored in data_type->modifiers). */
     uint32_t storage_modifiers;
+#ifdef __LIBERNT__
+    /* The enum vkd3d_shader_minimum_precision that a semantic variable has in the signature. */
+    uint32_t min_precision;
+#endif
     /* Optional reservations of registers and/or offsets for variables within constant buffers. */
     struct hlsl_reg_reservation reg_reservation;
 
