@@ -18,8 +18,8 @@ list(APPEND SOURCE
     timeout.c
     testlist.c
     tzutil.c
-    where.c
     wmic.c
+    where.c
     xcopy.c)
 
 add_executable(cmdutils_apitest ${SOURCE})

@@ -17,8 +17,8 @@ extern void func_subst(void);
 extern void func_takeown(void);
 extern void func_timeout(void);
 extern void func_tzutil(void);
-extern void func_where(void);
 extern void func_wmic(void);
+extern void func_where(void);
 extern void func_xcopy(void);
 
 const struct test winetest_testlist[] =
@@ -39,8 +39,8 @@ const struct test winetest_testlist[] =
     { "takeown", func_takeown },
     { "timeout", func_timeout },
     { "tzutil", func_tzutil },
-    { "where", func_where },
     { "wmic", func_wmic },
+    { "where", func_where },
     { "xcopy", func_xcopy },
     { 0, 0 }
 };
