@@ -2,7 +2,7 @@ Source: tema-frutiger-aero
 Repository: https://github.com/Almonfr3y/tema-frutiger-aero
 Revision: c7a2b57b0b0e6f3b9ba3865b2a2466fc716aeb16
 License: MIT (see LICENSE-tema-frutiger-aero)
-Files used: FrutigerAero.colors, with a [LiberNT:Shell] group added
+Files used: FrutigerAero.colors, shipped as RetroGlass.colors with a [LiberNT:Shell] group added
 
 Source: 7.css
 Repository: https://github.com/khang-nd/7.css
@@ -17,4 +17,4 @@ are LiberNT's own, in the colours of the scheme.
 
 gen.py writes the Plasma style, the Kvantum theme, the decoration and the global theme from those values:
 
-    python3 media/themes/KDE/sources/frutiger-aero/gen.py
+    python3 media/themes/KDE/sources/retro-glass/gen.py

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
- * PURPOSE:     Tests the Frutiger Aero global theme package
+ * PURPOSE:     Tests the Retro Glass global theme package
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -13,8 +13,8 @@
 #include <vssym32.h>
 #include <libernt/lnttheme.h>
 
-#define THEME_ID L"org.libernt.frutigeraero"
-#define THEME_STYLE L"frutiger-aero"
+#define THEME_ID L"org.libernt.retroglass"
+#define THEME_STYLE L"retro-glass"
 
 typedef struct _SURFACE
 {
@@ -31,7 +31,7 @@ FindTheme(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context)
 {
     if (Kind != LntThemeKindGlobal || lstrcmpW(Id, THEME_ID))
         return TRUE;
-    ok(!lstrcmpW(Name, L"Frutiger Aero"), "The theme is named '%ls'\n", Name);
+    ok(!lstrcmpW(Name, L"Retro Glass"), "The theme is named '%ls'\n", Name);
     *(BOOL *)Context = TRUE;
     return FALSE;
 }
@@ -251,7 +251,7 @@ TestControls(HMODULE Engine)
     pClose(Style);
 }
 
-START_TEST(lntfrutigeraero)
+START_TEST(lntretroglass)
 {
     HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
     HRESULT (WINAPI *pEnum)(LNT_ENUM_THEME_PROC, PVOID) = Engine ? (PVOID)GetProcAddress(Engine, "LntThemeEnumThemes") : NULL;
@@ -262,7 +262,7 @@ START_TEST(lntfrutigeraero)
         PCWSTR Value;
         PCWSTR Expected;
     } Selections[] = { { LNT_THEME_VALUE_GLOBAL, THEME_ID },
-                       { LNT_THEME_VALUE_WIDGETS, L"FrutigerAero" },
+                       { LNT_THEME_VALUE_WIDGETS, L"RetroGlass" },
                        { LNT_THEME_VALUE_DECORATION, THEME_STYLE } };
     WCHAR Previous[MAX_PATH] = L"", Text[MAX_PATH];
     DWORD Size = sizeof(Previous);
@@ -281,9 +281,9 @@ START_TEST(lntfrutigeraero)
         Previous[0] = 0;
     }
     pEnum(FindTheme, &Found);
-    ok(Found, "The Frutiger Aero theme is not installed\n");
+    ok(Found, "The Retro Glass theme is not installed\n");
     Result = pApply(THEME_ID);
-    ok(Result == S_OK, "The Frutiger Aero theme could not be applied: 0x%08lx\n", Result);
+    ok(Result == S_OK, "The Retro Glass theme could not be applied: 0x%08lx\n", Result);
     if (Result == S_OK)
     {
         for (i = 0; i < ARRAYSIZE(Selections); i++)

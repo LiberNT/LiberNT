@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 Miguel Astori Almonfrey (color-schemes/FrutigerAero.colors)
+Copyright (c) 2026 Miguel Astori Almonfrey (color-schemes/RetroGlass.colors)
 Copyright (c) 2021 Khang Nguyen Duy (7.css, the colours, gradients and sizes of the controls and frames)
 Copyright (c) 2020 Microsoft Corporation (Fluent UI System Icons, the caption glyphs)
 Copyright 2026 LiberNT

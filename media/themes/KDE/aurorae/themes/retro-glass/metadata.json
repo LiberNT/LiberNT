@@ -7,9 +7,9 @@
         ],
         "Category": "",
         "Description": "Glass window frame drawn with the values of 7.css",
-        "Id": "frutiger-aero",
+        "Id": "retro-glass",
         "License": "MIT",
-        "Name": "Frutiger Aero",
+        "Name": "Retro Glass",
         "Version": "1.0"
     },
     "KPackageStructure": "KWin/Decoration",

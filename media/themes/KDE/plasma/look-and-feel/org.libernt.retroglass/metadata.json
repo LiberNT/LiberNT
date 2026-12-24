@@ -7,9 +7,9 @@
         ],
         "Category": "",
         "Description": "Blue glass in the style of Windows 7",
-        "Id": "org.libernt.frutigeraero",
+        "Id": "org.libernt.retroglass",
         "License": "MIT",
-        "Name": "Frutiger Aero",
+        "Name": "Retro Glass",
         "Version": "1.0"
     },
     "KPackageStructure": "Plasma/LookAndFeel",

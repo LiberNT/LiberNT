@@ -131,8 +131,8 @@ ForegroundPositive=70,160,40
 ForegroundVisited=110,90,180
 
 [General]
-ColorScheme=FrutigerAero
-Name=Frutiger Aero
+ColorScheme=RetroGlass
+Name=Retro Glass
 shadeSortColumn=true
 
 [KDE]

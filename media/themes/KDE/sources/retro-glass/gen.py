@@ -2,7 +2,7 @@
 #
 # PROJECT:     LiberNT themes
 # LICENSE:     MIT (https://spdx.org/licenses/MIT)
-# PURPOSE:     Generate the Frutiger Aero Plasma style, Kvantum theme and Aurorae decoration from 7.css values
+# PURPOSE:     Generate the Retro Glass Plasma style, Kvantum theme and Aurorae decoration from 7.css values
 # COPYRIGHT:   Copyright 2026 LiberNT
 #
 
@@ -12,8 +12,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-NAME = "FrutigerAero"
-STYLE = "frutiger-aero"
+NAME = "RetroGlass"
+STYLE = "retro-glass"
 
 # gui/_variables.scss, _button.scss, _window.scss, _menu.scss, _listview.scss, _balloon.scss, _progressbar.scss of 7.css
 BORDER, BORDER_HOT, BORDER_PRESSED, BORDER_DISABLED = "#8e8f8f", "#3c7fb1", "#6d91ab", "#adb2b5"
@@ -30,7 +30,7 @@ CLOSE_HOT = [(0, "#fb9d8b"), (25, "#ee6d56"), (50, "#ee6d56"), (50, "#d42809"), 
 CLOSE_PRESSED = [(0, "#d1a894"), (25, "#b67562"), (50, "#b67562"), (50, "#7d0d01"), (100, "#ac6620")]
 PROGRESS = [(0, "#f3f3f3"), (20, "#fcfcfc"), (40, "#dbdbdb"), (40, "#cacaca"), (100, "#d5d5d5")]
 PROGRESS_FILL = [(0, "#acebb5"), (20, "#b2f1bb"), (40, "#99dda5"), (40, "#0bd82c"), (100, "#5fe574")]
-# color-schemes/FrutigerAero.colors, [WM] and [Colors:Selection]
+# color-schemes/RetroGlass.colors, [WM] and [Colors:Selection]
 GLASS, GLASS_INACTIVE, FOCUS = "#6fa5cf", "#86bee8", "#2696dc"
 
 
@@ -305,7 +305,7 @@ def plasma():
         sheet.hint("hint-handle-size", 11, 18)
 
     sheet_of("slider.svg", [], slider)
-    write(base + "metadata.json", metadata(STYLE, "Frutiger Aero", "Glass style drawn with the values of 7.css",
+    write(base + "metadata.json", metadata(STYLE, "Retro Glass", "Glass style drawn with the values of 7.css",
                                            **{"X-Plasma-API-Minimum-Version": "6.0"}))
     write(base + "plasmarc", """[AdaptiveTransparency]
 enabled=true
@@ -341,7 +341,7 @@ def kvantum():
     frame = "frame=true\nframe.element={0}\nframe.top={1}\nframe.bottom={1}\nframe.left={1}\nframe.right={1}\ninterior=true\ninterior.element={0}\n"
     write(f"Kvantum/{NAME}/{NAME}.kvconfig", f"""[%General]
 author=LiberNT
-comment=Frutiger Aero: controls drawn with the values of 7.css
+comment=Retro Glass: controls drawn with the values of 7.css
 scroll_width=17
 scroll_min_extent=36
 scroll_arrows=false
@@ -570,14 +570,14 @@ glow=43,82,117
 inactiveGlow=41,68,97
 opacity=0.21
 """)
-    write(base + "metadata.json", metadata(STYLE, "Frutiger Aero", "Glass window frame drawn with the values of 7.css",
+    write(base + "metadata.json", metadata(STYLE, "Retro Glass", "Glass window frame drawn with the values of 7.css",
                                            KPackageStructure="KWin/Decoration",
                                            **{"X-LiberNT-Glyphs": "Fluent UI System Icons (MIT), media/themes/KDE/sources/caption-glyphs"}))
 
 
 def look_and_feel():
-    base = "plasma/look-and-feel/org.libernt.frutigeraero/"
-    write(base + "metadata.json", metadata("org.libernt.frutigeraero", "Frutiger Aero", "Blue glass in the style of Windows 7",
+    base = "plasma/look-and-feel/org.libernt.retroglass/"
+    write(base + "metadata.json", metadata("org.libernt.retroglass", "Retro Glass", "Blue glass in the style of Windows 7",
                                            KPackageStructure="Plasma/LookAndFeel", **{"X-Plasma-APIVersion": "2"}))
     write(base + "contents/layouts/org.kde.plasma.desktop-layout.js", """var panel = new Panel
 panel.location = "bottom"

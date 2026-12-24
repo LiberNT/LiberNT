@@ -1,6 +1,6 @@
 [%General]
 author=LiberNT
-comment=Frutiger Aero: controls drawn with the values of 7.css
+comment=Retro Glass: controls drawn with the values of 7.css
 scroll_width=17
 scroll_min_extent=36
 scroll_arrows=false

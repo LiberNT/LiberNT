@@ -414,7 +414,7 @@ START_TEST(SettingsAeroText)
         return;
     SaveGlassState(&State);
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
-    ok(ChooseGlassTheme(L"Frutiger Aero") == 0, "The Frutiger Aero theme could not be chosen\n");
+    ok(ChooseGlassTheme(L"Retro Glass") == 0, "The Retro Glass theme could not be chosen\n");
     GetWindowsDirectoryW(Path, _countof(Path));
     lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
     if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
@@ -426,7 +426,7 @@ START_TEST(SettingsAeroText)
     WaitForInputIdle(Info.hProcess, INFINITE);
     Window = FindLaunchedSettings(Info.dwProcessId);
     Tree = Window ? FindWindowExW(Window, NULL, L"SysTreeView32", NULL) : NULL;
-    ok(Tree != NULL, "Under Frutiger Aero the Settings navigation list is missing\n");
+    ok(Tree != NULL, "Under Retro Glass the Settings navigation list is missing\n");
     if (Tree)
     {
         const UINT Dpi = GetDpiForWindow(Window);
@@ -458,7 +458,7 @@ START_TEST(SettingsAeroText)
             ReleaseDC(NULL, Dc);
         }
         ok(Lightest - Darkest >= 128,
-           "Under Frutiger Aero the second navigation label spans luma %ld to %ld over a black window\n", Darkest, Lightest);
+           "Under Retro Glass the second navigation label spans luma %ld to %ld over a black window\n", Darkest, Lightest);
         if (Backdrop)
             DestroyWindow(Backdrop);
     }

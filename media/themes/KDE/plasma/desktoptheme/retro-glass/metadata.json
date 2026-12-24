@@ -7,9 +7,9 @@
         ],
         "Category": "",
         "Description": "Glass style drawn with the values of 7.css",
-        "Id": "frutiger-aero",
+        "Id": "retro-glass",
         "License": "MIT",
-        "Name": "Frutiger Aero",
+        "Name": "Retro Glass",
         "Version": "1.0"
     },
     "X-Plasma-API-Minimum-Version": "6.0"

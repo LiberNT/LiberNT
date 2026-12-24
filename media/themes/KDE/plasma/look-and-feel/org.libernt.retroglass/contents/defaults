@@ -1,17 +1,17 @@
 [kdeglobals][General]
 AccentColor=38,150,220
-ColorScheme=FrutigerAero
+ColorScheme=RetroGlass
 font=Segoe UI,9
 
 [kdeglobals][KDE]
 widgetStyle=kvantum
 
 [Kvantum/kvantum.kvconfig][General]
-theme=FrutigerAero
+theme=RetroGlass
 
 [plasmarc][Theme]
-name=frutiger-aero
+name=retro-glass
 
 [kwinrc][org.kde.kdecoration2]
 library=org.kde.kwin.aurorae
-theme=__aurorae__svg__frutiger-aero
+theme=__aurorae__svg__retro-glass
