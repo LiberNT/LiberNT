@@ -252,6 +252,9 @@ START_TEST(verify)
     static const CHAR On[] = "VERIFY is on.\r\n";
     static const CHAR Off[] = "VERIFY is off.\r\n";
     static const CHAR Invalid[] = "An incorrect parameter was\r\nentered for the command.\r\n";
+    static const CHAR Syntax[] = "The syntax of the command is incorrect.\r\n";
+    CMD_RESULT Result;
+
     if (!SetupDirs("verify"))
         return;
 
@@ -273,6 +276,24 @@ START_TEST(verify)
     CheckCmd("verify on;off", NULL, "", Invalid, 1);
     CheckCmd("verify 1", NULL, "", Invalid, 1);
     CheckCmd("verify off&verify \"on\"&verify", NULL, Off, Invalid, 0);
+    CheckCmd("verify on /q", NULL, "", Syntax, 1);
+    CheckCmd("verify /on", NULL, "", Syntax, 1);
+    CheckCmd("verify off&verify on/x&verify", NULL, Off, Syntax, 0);
+    CheckCmd("verify on&verify /x&verify", NULL, On, Syntax, 0);
+
+    if (RunCmd("verify /?", NULL, &Result))
+    {
+        ok(strstr(Result.Out, "VERIFY") != NULL, "VERIFY /? did not show its help: %s\n", Result.Out);
+        ok(!*Result.Err, "VERIFY /? wrote to stderr: %s\n", Result.Err);
+        ok(Result.Exit == 1, "VERIFY /? returned %lu\n", Result.Exit);
+        CMD_RESULT Other;
+        if (RunCmd("verify on /?", NULL, &Other))
+        {
+            ok(!strcmp(Other.Out, Result.Out), "VERIFY on /? did not show the same help\n");
+            ok(!*Other.Err, "VERIFY on /? wrote to stderr: %s\n", Other.Err);
+            ok(Other.Exit == 1, "VERIFY on /? returned %lu\n", Other.Exit);
+        }
+    }
     CleanupDirs();
 }
 

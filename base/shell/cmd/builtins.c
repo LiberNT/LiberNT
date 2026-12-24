@@ -4584,8 +4584,28 @@ RETURN_CODE WCMD_more(WCHAR *args)
 #ifdef __LIBERNT__
 RETURN_CODE WCMD_verify(const WCHAR *args)
 {
+    const WCHAR *p;
+    BOOL quoted = FALSE, slash = FALSE;
     size_t length = wcslen(args);
 
+    for (p = args; *p; ++p)
+    {
+        if (*p == L'"')
+            quoted = !quoted;
+        if (*p != L'/' || (quoted && p[-1] != L'"'))
+            continue;
+        slash = TRUE;
+        if (!quoted && p[1 + wcsspn(p + 1, L" \t")] == L'?')
+        {
+            WCMD_output_asis(WCMD_LoadMessage(WCMD_VERIFY));
+            return ERROR_INVALID_FUNCTION;
+        }
+    }
+    if (slash)
+    {
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
     while (length && (args[length - 1] == L' ' || args[length - 1] == L'\t'))
         --length;
     if (!length)
