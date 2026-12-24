@@ -1283,12 +1283,15 @@ Phase1InitializationDiscard(
         KdpDebugLink->Initialize1(LoaderBlock);
     KdStartPrintWriter();
 
+#if DBG && defined(_WIN64)
+    KiSmpChecksEnabled = ExpFindLoadOption(LoaderBlock->LoadOptions, "NOSMPCHECKS") == NULL;
+#endif
     if (ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPDIAG") != NULL)
     {
         SmpDbgEnabled = TRUE;
-        KI_SMP_CHECK(KiConfigureSmpJitter(ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPJITTER=")));
-        SmpDbgStartWatchdog();
+        KI_SMP_TRACE(KiConfigureSmpJitter(ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPJITTER=")));
     }
+    SmpDbgStartWatchdog();
 
     KseInitialize();
 

@@ -227,7 +227,6 @@ KiReportSmpChecks(VOID)
 
     C_ASSERT(RTL_NUMBER_OF(Names) == KiLockCount);
     C_ASSERT(KiLockCount <= 32);
-    KiReportJitter();
     KiReportSample(&KiDpcDepth, "DpcDepth", "-", "-");
     KiReportSample(&KiDpcTail, "DpcTail", "-", "-");
     KiReportSample(&KiDpcSingleton, "DpcSingleton", "-", "-");

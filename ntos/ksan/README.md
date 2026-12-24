@@ -21,7 +21,12 @@ For a host check, run `python3 modules/rostests/tests/ksan/run.py` with Clang. I
 
 ## Repeating a scheduler stress run
 
-On a 64-bit checked kernel, add `/SMPDIAG /SMPJITTER=42` to the boot options.
+A 64-bit checked kernel enables queue and lock-order diagnostics by default.
+It emits only the startup marker and diagnostic findings. Use `/NOSMPCHECKS`
+to disable the invariant checks. Use `/SMPDIAG` for periodic SMP statistics
+and the watchdog. KCSAN remains a separate build option.
+
+To inject reproducible delays, add `/SMPDIAG /SMPJITTER=42` to the boot options.
 Use a decimal seed from 1 through 4294967295. Omitting the second option
 leaves the delays off. This works independently of the AMD64 KCSAN build
 option. To combine them, build with `-DENABLE_KERNEL_KCSAN=ON` and use the

@@ -4,7 +4,7 @@
  * PURPOSE:     Gated SMP runtime progress and deadlock diagnostics
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  *
- * All recording and output is gated at runtime by SmpDbgEnabled, set by the
+ * Progress telemetry is gated at runtime by SmpDbgEnabled, set by the
  * /SMPDIAG boot option. Architecture recorders live in ke/<arch>/smpdbg.c.
  */
 
@@ -19,6 +19,7 @@ BOOLEAN SmpDbgEnabled = FALSE;
 #ifdef _WIN64
 
 #if DBG
+BOOLEAN KiSmpChecksEnabled = FALSE;
 #include "smpreport.h"
 #endif
 
@@ -456,9 +457,13 @@ SmpDbgReporterThread(
         ULONG64 Now;
 
         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+        KI_SMP_CHECK(KiReportSmpChecks());
+        if (!SmpDbgEnabled)
+            continue;
+
+        KI_SMP_TRACE(KiReportJitter());
         Now = KeQueryInterruptTime();
         Sample++;
-        KI_SMP_CHECK(KiReportSmpChecks());
 
         DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "SMPSTAT sample=%I64u elapsed_ms=%I64u active=0x%Ix idle=0x%Ix reportcpu=%lu thraff=0x%Ix sysaff=0x%Ix\n",
                  Sample,
@@ -764,10 +769,13 @@ SmpDbgStartWatchdog(VOID)
     HANDLE Handle;
     NTSTATUS Status;
 
-    if (!SmpDbgEnabled)
+    BOOLEAN Report = SmpDbgEnabled;
+
+    KI_SMP_CHECK(Report = TRUE);
+    if (!Report)
         return;
 
-    if (InterlockedExchange(&SmpDbgWatchdogStarted, 1) == 0)
+    if (SmpDbgEnabled && InterlockedExchange(&SmpDbgWatchdogStarted, 1) == 0)
     {
         Status = PsCreateSystemThread(&Handle, THREAD_ALL_ACCESS, NULL, NULL, NULL,
                                       SmpDbgWatchdogThread, NULL);
@@ -791,7 +799,10 @@ SmpDbgStartWatchdog(VOID)
     if (NT_SUCCESS(Status))
     {
         ZwClose(Handle);
-        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "SMPSTAT reporter started kernel=%p\n", (PVOID)PsNtosImageBase);
+        if (SmpDbgEnabled)
+            DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "SMPSTAT reporter started kernel=%p\n", (PVOID)PsNtosImageBase);
+        else
+            DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "[SMP] Debug invariant checks enabled\n");
     }
     else
     {
