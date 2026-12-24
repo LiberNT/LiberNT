@@ -1788,7 +1788,11 @@ RETURN_CODE WCMD_delete(WCHAR *args)
  */
 RETURN_CODE WCMD_echo(const WCHAR *args)
 {
+#ifdef __LIBERNT__
+    const WCHAR *toskip = L".:;/(,=+[]";
+#else
     const WCHAR *toskip = L".:;/(";
+#endif
     const WCHAR *skipped = NULL;
     WCHAR *trimmed;
 

@@ -621,5 +621,15 @@ START_TEST(echocmd)
         }
     }
 
+    CheckCmd("echo,", NULL, "\r\n", "", 0);
+    CheckCmd("echo,off", NULL, "off\r\n", "", 0);
+    CheckCmd("echo=on", NULL, "on\r\n", "", 0);
+    CheckCmd("echo= x", NULL, " x\r\n", "", 0);
+    CheckCmd("echo+word", NULL, "word\r\n", "", 0);
+    CheckCmd("echo+", NULL, "\r\n", "", 0);
+    CheckCmd("echo[", NULL, "\r\n", "", 0);
+    CheckCmd("echo]word", NULL, "word\r\n", "", 0);
+    CheckCmd("echo[off", NULL, "off\r\n", "", 0);
+    CheckCmd("echo]on", NULL, "on\r\n", "", 0);
     CleanupDirs();
 }

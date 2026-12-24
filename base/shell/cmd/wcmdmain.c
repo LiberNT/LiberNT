@@ -2370,6 +2370,11 @@ static RETURN_CODE search_command(WCHAR *command, struct search_command *sc, BOO
                                firstParam, p - firstParam, inbuilt[sc->cmd_index], -1) == CSTR_EQUAL)
                 break;
     }
+#ifdef __LIBERNT__
+    else if (p - firstParam == 4 && (*p == L'[' || *p == L']') &&
+             !_wcsnicmp(firstParam, inbuilt[WCMD_ECHO], 4))
+        sc->cmd_index = WCMD_ECHO;
+#endif
     if (firstParam[1] == L':' && (!firstParam[2] || iswspace(firstParam[2])))
     {
         sc->cmd_index = WCMD_CHGDRIVE;
