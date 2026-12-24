@@ -283,6 +283,27 @@ HvpPciReset(
     return Status;
 }
 
+/* The firmware's screen may lie in the memory of the device; this system must not draw there once a guest has it */
+static
+NTSTATUS
+HvpPciTakeScreen(
+    _In_ PHV_PCI_DEVICE Device)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PHV_PCI_BAR Entry;
+    ULONG Bar;
+
+    PAGED_CODE();
+
+    for (Bar = 0; Bar < HV_PCI_BARS && NT_SUCCESS(Status); Bar++)
+    {
+        Entry = &Device->Proxy.Bars[Bar];
+        if (Entry->Length != 0 && !(Entry->Flags & HV_PCI_BAR_IO))
+            Status = InbvGiveUpScreenMemory(Entry->Address, Entry->Length);
+    }
+    return Status;
+}
+
 /* Reads or writes a register behind a base address, for what the guest does not reach by itself */
 static
 NTSTATUS
@@ -674,6 +695,9 @@ HvpPciSetUp(
         Device->DmaDevice = NULL;
         return Status;
     }
+    Status = HvpPciTakeScreen(Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
     HvpPciReset(Device);
     Status = vm->Iommu.V2.AttachDeviceEx(vm->DmaDomain, Device->DmaDevice);
     if (!NT_SUCCESS(Status))
