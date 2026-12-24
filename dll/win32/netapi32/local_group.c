@@ -1054,6 +1054,7 @@ PackAliasInfoBuffers(DWORD level,
     {
         NetApiBufferSize(Buffers[i], &Size);
         ASSERT(Size >= StructSize);
+        ASSERT(Size <= MAXDWORD - Total);
         Total += Size;
     }
 
@@ -1227,8 +1228,10 @@ NetLocalGroupEnum(
             goto done;
         }
         /* Windows 11 rounds the page up to 8 bytes and lets one in that is up to 7 bytes larger than asked for */
-        if (EntryCount != 0 && prefmaxlen != MAX_PREFERRED_LENGTH &&
-            (((ULONGLONG)UsedSize + AliasSize + 7) & ~7ULL) > (ULONGLONG)prefmaxlen + 7)
+        if (EntryCount != 0 &&
+            (AliasSize > MAXDWORD - UsedSize ||
+             (prefmaxlen != MAX_PREFERRED_LENGTH &&
+              (((ULONGLONG)UsedSize + AliasSize + 7) & ~7ULL) > (ULONGLONG)prefmaxlen + 7)))
         {
             NetApiBufferFree(AliasBuffer);
             break;
