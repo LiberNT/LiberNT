@@ -634,5 +634,15 @@ START_TEST(colorcmd)
     CheckColorHelp("color 123", 0);
     CheckColorHelp("color -1", 0);
     CheckColorHelp("color +1", 0);
+    CheckColorHelp("color 1 2", 0);
+    CheckColorHelp("color 1,2", 0);
+    CheckColorHelp("color 1;2", 0);
+    CheckColorHelp("color 0F extra", 0);
+    CheckColorHelp("color \"07\"", 0);
+    CheckColorHelp("color \"\"", 0);
+    CheckColorHelp("color \"/?\"", 0);
+    CheckColorHelp("color ;", 0);
+    CheckColorHelp("color ,", 0);
+    CheckColorHelp("color =", 0);
     CleanupDirs();
 }

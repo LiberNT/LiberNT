@@ -2654,7 +2654,7 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
                 p = option;
             }
         }
-        if (len > 2 || (*parms_start && !len))
+        if (len > 2 || *WCMD_skip_leading_spaces(parms_start + len))
         {
             WCMD_output_asis(WCMD_LoadMessage(WCMD_COLOR));
             return NO_ERROR;
