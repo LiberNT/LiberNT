@@ -5,11 +5,13 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+/* wgl_font.c calls abs. The compiler's own x86 intrinsic headers used to pull stdlib.h in through the
+   host intrinsics stub; read them no more, the test itself must declare it before the extraction */
+#include <stdlib.h>
 #include "../../../dll/opengl/opengl32/wgl_font.c"
 #include "../../../dll/opengl/opengl32/apistubs.c"
 
 #include <stdio.h>
-#include <stdlib.h>
 
 #define FONT_DC ((HDC)(ULONG_PTR)0x1234)
 #define MEMORY_DC ((HDC)(ULONG_PTR)0x5678)
