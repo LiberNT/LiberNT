@@ -18,6 +18,7 @@ typedef struct _BUS_BLOCK
 } BUS_BLOCK;
 
 static KMUTEX LbpAmlMutex;
+static KEVENT LbpPowerChanged;
 static BUS_HEAP LbpNamespaceHeap;
 static AML_NODE *LbpNamespace;
 static HAL_ACPI_PCI_ROUTE_ENTRY *LbpRoutes;
@@ -157,6 +158,7 @@ VOID
 LbpInitializeAml(VOID)
 {
     KeInitializeMutex(&LbpAmlMutex, 0);
+    KeInitializeEvent(&LbpPowerChanged, NotificationEvent, FALSE);
     LbpInitializeEvents();
     LbpCaptureTableRanges(KeLoaderBlock);
 }
@@ -1453,12 +1455,41 @@ LbpReadRoutes(AML_NODE *Namespace, HAL_ACPI_PCI_ROUTE_ENTRY **Routes, PULONG Cou
     return Status;
 }
 
+/* A transition gives up the AML lock while its firmware sleeps; whoever needs the same device or resource waits for its end */
+static BOOLEAN
+LbpAwaitPower(VOID)
+{
+    ASSERT(LbpAmlOwned());
+    KeClearEvent(&LbpPowerChanged);
+    if (!LbpSuspendAml())
+        return FALSE;
+    KeWaitForSingleObject(&LbpPowerChanged, Executive, KernelMode, FALSE, NULL);
+    LbpResumeAml();
+    return TRUE;
+}
+
+static BOOLEAN
+LbpSwitchResource(AML_CONTEXT *Context, AML_NODE *Node, PCSTR Method)
+{
+    AML_VALUE Result;
+    BOOLEAN Switched;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(!Node->PowerTransition);
+    Node->PowerTransition = TRUE;
+    Switched = LbpValue(Context, Node, Method, &Result);
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(Node->PowerTransition);
+    Node->PowerTransition = FALSE;
+    KeSetEvent(&LbpPowerChanged, IO_NO_INCREMENT, FALSE);
+    return Switched;
+}
+
 static BOOLEAN
 LbpDropPower(AML_CONTEXT *Context, PBUS_POWER_SET *Pointer, BOOLEAN Final)
 {
     PBUS_POWER_SET Set = *Pointer;
     AML_NODE *Node;
-    AML_VALUE Result;
 
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
     if (!Set)
@@ -1468,16 +1499,8 @@ LbpDropPower(AML_CONTEXT *Context, PBUS_POWER_SET *Pointer, BOOLEAN Final)
         Node = Set->Nodes[Set->Count - 1];
         ASSERT(Node->Value.Kind == AmlPower);
         ASSERT(Node->PowerUsers != 0);
-        if (Node->PowerUsers == 1)
-        {
-            BOOLEAN Off;
-            ASSERT(!Node->PowerTransition);
-            Node->PowerTransition = TRUE;
-            Off = LbpValue(Context, Node, "_OFF", &Result);
-            Node->PowerTransition = FALSE;
-            if (!Off && !Final)
-                return FALSE;
-        }
+        if (Node->PowerUsers == 1 && !LbpSwitchResource(Context, Node, "_OFF") && !Final)
+            return FALSE;
         --Node->PowerUsers;
         --Set->Count;
     }
@@ -1560,22 +1583,18 @@ LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE Stat
         for (I = 0; I < Count; ++I)
         {
             Node = Next->Nodes[I];
-            if (Node->PowerTransition)
+            while (Node->PowerTransition)
             {
-                Status = STATUS_DEVICE_BUSY;
-                goto Unwind;
+                if (!LbpAwaitPower())
+                {
+                    Status = STATUS_DEVICE_BUSY;
+                    goto Unwind;
+                }
             }
             if (Node->PowerUsers == MAXULONG)
                 goto Unwind;
-            if (!Node->PowerUsers)
-            {
-                BOOLEAN On;
-                Node->PowerTransition = TRUE;
-                On = LbpValue(Context, Node, "_ON_", &Result);
-                Node->PowerTransition = FALSE;
-                if (!On)
-                    goto Unwind;
-            }
+            if (!Node->PowerUsers && !LbpSwitchResource(Context, Node, "_ON_"))
+                goto Unwind;
             ++Node->PowerUsers;
             ++Next->Count;
         }
@@ -1603,15 +1622,21 @@ LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State)
     if (KeGetCurrentIrql() != PASSIVE_LEVEL)
         return STATUS_INVALID_DEVICE_STATE;
     LbpAcquireAml();
-    LbpOpenContext(&Context, &Heap);
-    if (Device->PowerBusy)
-        Status = STATUS_DEVICE_BUSY;
-    else
+    while (Device->PowerBusy)
     {
-        Device->PowerBusy = TRUE;
-        Status = LbpChangePower(&Context, Device, State);
-        Device->PowerBusy = FALSE;
+        if (!LbpAwaitPower())
+        {
+            LbpReleaseAml();
+            return STATUS_DEVICE_BUSY;
+        }
     }
+    LbpOpenContext(&Context, &Heap);
+    Context.EventDevice = Device->Parent;
+    Device->PowerBusy = TRUE;
+    Status = LbpChangePower(&Context, Device, State);
+    ASSERT(Device->PowerBusy);
+    Device->PowerBusy = FALSE;
+    KeSetEvent(&LbpPowerChanged, IO_NO_INCREMENT, FALSE);
     LbpFreeHeap(&Heap);
     LbpReleaseAml();
     return Status;
@@ -1627,6 +1652,7 @@ LbpReleasePower(PBUS_DEVICE Device)
     LbpAcquireAml();
     ASSERT(!Device->PowerBusy);
     LbpOpenContext(&Context, &Heap);
+    Context.EventDevice = Device->Parent;
     LbpDropPower(&Context, &Device->Retiring, TRUE);
     LbpDropPower(&Context, &Device->Power, TRUE);
     LbpFreeHeap(&Heap);

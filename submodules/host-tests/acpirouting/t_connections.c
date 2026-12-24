@@ -116,6 +116,8 @@ LbpOpenContext(AML_CONTEXT *Interpreter, BUS_HEAP *Arena)
     Interpreter->Notify = Context.Notify;
 }
 #define LbpFreeHeap(h) do { Used = (h)->Mark; } while (0)
+#define LbpAwaitPower() FALSE
+#define KeSetEvent(event,increment,wait) HOST_CHECK(LbpAmlMutex.OwnerThread != NULL)
 #include "gpio_binding.h"
 
 static NTSTATUS

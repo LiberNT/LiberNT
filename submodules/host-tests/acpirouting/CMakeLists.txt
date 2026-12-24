@@ -210,7 +210,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h SOURCE ${BUS_DIR}/acpi.c
     FUNCTIONS LbpRequestCheck LbpNotify LbpRegionRegistration LbpUpdateSerial LbpRefreshSerial LbpSerialAccess
               LbpGpioConnect LbpGpioDisconnect LbpDetachNode LbpGpioAccess
               LbpLittle LbpDescriptor LbpGpioMethod LbpParseGpioEvents LbpQueryGpioEvents LbpDispatchGpioEvent
-              LbpValue LbpInteger LbpDependenciesReady LbpPresent LbpDropPower LbpPowerList LbpChangePower)
+              LbpValue LbpInteger LbpDependenciesReady LbpPresent LbpSwitchResource LbpDropPower LbpPowerList LbpChangePower)
 add_executable(acpi_connections t_connections.c ${BUS_DIR}/aml.c
     ${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h ${CMAKE_CURRENT_BINARY_DIR}/power_set.h)
 target_include_directories(acpi_connections PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include ${BUS_DIR} ${HOSTWDK_DIR}/include)
@@ -250,6 +250,22 @@ host_c_test(NAME acpi.pci_start SOURCE t_pci_start.c COMPONENT ntoskrnl)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpStart)
 host_c_test(NAME acpi.device_start SOURCE t_acpi_start.c COMPONENT ntoskrnl SOURCES ${CMAKE_CURRENT_BINARY_DIR}/acpi_start.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+
+if(ACPI_IASL)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/aml_module.h SOURCE ${BUS_DIR}/acpi.c
+        BLOCKS "typedef struct _BUS_BLOCK" "} BUS_BLOCK;" "typedef enum" "static ULONG LbpSerialCalls"
+            "typedef struct _BUS_CALLOUT" "} BUS_CALLOUT;"
+        FUNCTIONS LbpAcquireAml LbpAmlOwned LbpReleaseAml LbpSuspendAml LbpResumeAml LbpFinishWait LbpCancelWait LbpStopAml LbpWakeAml LbpWaitAml
+            LbpAllocate LbpRewind LbpTemporary LbpFreeHeap LbpStackAvailable LbpRunCallout LbpRunBlock LbpTimer LbpStall LbpOpenContext
+            LbpValue LbpAwaitPower LbpSwitchResource LbpDropPower LbpPowerList LbpChangePower LbpSetPower LbpReleasePower)
+    set(POWER_AML ${CMAKE_CURRENT_BINARY_DIR}/power_wait)
+    add_custom_command(OUTPUT ${POWER_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${POWER_AML} ${CMAKE_CURRENT_SOURCE_DIR}/power_wait.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/power_wait.asl VERBATIM)
+    host_c_test(NAME acpi.power_wait SOURCE t_power_wait.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${POWER_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${POWER_AML}.aml\"")
+endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_bus.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpBridgeBus)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_acpi.h SOURCE ${BUS_DIR}/acpi.c
