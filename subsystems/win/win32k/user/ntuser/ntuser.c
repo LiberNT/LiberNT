@@ -47,6 +47,7 @@ ATOM AtomDwmBackdropNcExtendLeft;
 ATOM AtomDwmBackdropNcExtendRight;
 ATOM AtomDwmBackdropNcExtendBottom;
 ATOM AtomDwmFrameAlpha;
+ATOM AtomDwmOpaqueFramePaint;
 ATOM AtomDwmResizeOnlyFrame;
 ATOM AtomDwmCaptionClose;
 ATOM AtomDwmCaptionMaximize;
@@ -168,6 +169,7 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_BACKDROP_NC_EXTEND_RIGHT,
     DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM,
     DWM_PROP_FRAME_ALPHA,
+    DWM_PROP_OPAQUE_FRAME_PAINT,
     DWM_PROP_RESIZE_ONLY_FRAME,
     DWM_PROP_CAPTION_CLOSE,
     DWM_PROP_CAPTION_MAXIMIZE,
@@ -278,6 +280,7 @@ InitUserAtoms(VOID)
     AtomDwmBackdropNcExtendRight = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_NC_EXTEND_RIGHT);
     AtomDwmBackdropNcExtendBottom = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM);
     AtomDwmFrameAlpha = IntAddUserPropertyAtom(DWM_PROP_FRAME_ALPHA);
+    AtomDwmOpaqueFramePaint = IntAddUserPropertyAtom(DWM_PROP_OPAQUE_FRAME_PAINT);
     AtomDwmResizeOnlyFrame = IntAddUserPropertyAtom(DWM_PROP_RESIZE_ONLY_FRAME);
     AtomDwmCaptionClose = IntAddUserPropertyAtom(DWM_PROP_CAPTION_CLOSE);
     AtomDwmCaptionMaximize = IntAddUserPropertyAtom(DWM_PROP_CAPTION_MAXIMIZE);

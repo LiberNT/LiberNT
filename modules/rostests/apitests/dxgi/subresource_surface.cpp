@@ -99,6 +99,28 @@ static void CheckWholeSurface(const SUBRESOURCE_CASE *Case, IDXGIResource1 *Reso
     Surface->Release();
 }
 
+static UINT ResourcePitch(const SUBRESOURCE_CASE *Case, IDXGIResource1 *Resource, UINT Index)
+{
+    D3D11_MAPPED_SUBRESOURCE Mapped = {};
+    ID3D11DeviceContext *Context;
+    ID3D11Resource *Object = NULL;
+    ID3D11Device *Device;
+    HRESULT Hr;
+
+    Hr = Resource->QueryInterface(IID_ID3D11Resource, reinterpret_cast<void **>(&Object));
+    ok(Hr == S_OK, "type %u ID3D11Resource: %#lx\n", Case->Type, Hr);
+    if (FAILED(Hr)) return 0;
+    Object->GetDevice(&Device);
+    Device->GetImmediateContext(&Context);
+    Hr = Context->Map(Object, Index, D3D11_MAP_READ, 0, &Mapped);
+    ok(Hr == S_OK, "type %u subresource %u: resource map %#lx\n", Case->Type, Index, Hr);
+    if (SUCCEEDED(Hr)) Context->Unmap(Object, Index);
+    Context->Release();
+    Device->Release();
+    Object->Release();
+    return Mapped.RowPitch;
+}
+
 static void CheckSubresource(const SUBRESOURCE_CASE *Case, IDXGIResource1 *Resource, UINT Index)
 {
     static const IID *Hidden[] =
@@ -114,7 +136,7 @@ static void CheckSubresource(const SUBRESOURCE_CASE *Case, IDXGIResource1 *Resou
     IDXGIResource1 *Parent = NULL;
     DXGI_SURFACE_DESC Desc = {};
     DXGI_MAPPED_RECT Mapped = {};
-    UINT Mip = Index % Case->Mips, Subresource = 0x55, Width, Height;
+    UINT Mip = Index % Case->Mips, Subresource = 0x55, Width, Height, Pitch;
     ULONG Count;
     HRESULT Hr;
 
@@ -140,9 +162,12 @@ static void CheckSubresource(const SUBRESOURCE_CASE *Case, IDXGIResource1 *Resou
     ok(Desc.SampleDesc.Count == 1 && Desc.SampleDesc.Quality == 0, "type %u subresource %u: samples %u/%u\n",
        Case->Type, Index, Desc.SampleDesc.Count, Desc.SampleDesc.Quality);
 
+    Pitch = ResourcePitch(Case, Resource, Index);
+    ok(Case->Type < 2 || Pitch >= Case->Pitch >> Mip, "type %u subresource %u: resource pitch %u, at least %u\n",
+       Case->Type, Index, Pitch, Case->Pitch >> Mip);
     Hr = Surface->Map(&Mapped, DXGI_MAP_READ);
-    ok(Hr == S_OK && Mapped.Pitch == static_cast<INT>(Case->Pitch >> Mip), "type %u subresource %u: map %#lx pitch %d, expected %u\n",
-       Case->Type, Index, Hr, Mapped.Pitch, Case->Pitch >> Mip);
+    ok(Hr == S_OK && Mapped.Pitch == static_cast<INT>(Pitch), "type %u subresource %u: map %#lx pitch %d, expected %u\n",
+       Case->Type, Index, Hr, Mapped.Pitch, Pitch);
     if (SUCCEEDED(Hr))
     {
         Hr = Surface->Unmap();

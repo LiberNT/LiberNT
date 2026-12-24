@@ -10,7 +10,7 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 STRINGTABLE
 BEGIN
     IDS_DIRECTORY "文件夹"
-    IDS_ANY_FILE "%s-文件"
+    IDS_ANY_FILE "%s 文件"
     IDS_OPEN_VERB "打开(&O)"
     IDS_OPENFILELOCATION "打开文件位置(&I)"
     IDS_RUNAS_VERB "运行方式..."
@@ -47,7 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Program Files"
     IDS_SHORTCUT_INFOTIP_LOCATION "位置: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
-    IDS_QUICKACCESS_NAME "Home"
-    IDS_PINTOHOME "Pin to &Quick access"
-    IDS_UNPINFROMHOME "Unpin from &Quick access"
+    IDS_QUICKACCESS_NAME "主文件夹"
+    IDS_PINTOHOME "固定到“快速访问”(&Q)"
+    IDS_UNPINFROMHOME "从“快速访问”取消固定(&Q)"
 END

@@ -303,6 +303,8 @@ typedef struct _DXGKP_PROCESS_PRIORITY_REQUEST
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x131, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_LOCK \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x132, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_D3DKMT_LOCK2 \
+    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x139, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_UNLOCK \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x133, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_QUERYRESOURCEINFO \
@@ -2328,7 +2330,7 @@ D3DKMTLock2(
     Lock.hAllocation = Captured.hAllocation;
     Lock.Flags.LockEntire = 1;
     Lock.Flags.IgnoreSync = 1;
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_LOCK, &Lock, sizeof(Lock), &Lock, sizeof(Lock), &Information);
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_LOCK2, &Lock, sizeof(Lock), &Lock, sizeof(Lock), &Information);
     if (!NT_SUCCESS(Status))
         return Status;
     if (Information != sizeof(Lock))

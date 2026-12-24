@@ -9,6 +9,7 @@ list(APPEND SOURCE
     RecordNames.c
     ResolverCore.c
     ServerOrder.c
+    ReverseLoopback.c
     testlist.c)
 
 add_executable(dnsapi_apitest ${SOURCE})

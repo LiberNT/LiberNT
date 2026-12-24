@@ -25,6 +25,7 @@ list(APPEND SOURCE
     tcpip/buffer.c
     tcpip/cinfo.c
     tcpip/dispatch.c
+    tcpip/echoreply.c
     tcpip/fileobjs.c
     tcpip/icmp.c
     tcpip/iinfo.c

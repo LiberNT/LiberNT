@@ -343,6 +343,13 @@ IopCheckDeviceAndDriver(
         return STATUS_DELETE_PENDING;
     }
 
+    /* Create requests fail until the start request completes (design guidelines for starting devices) */
+    if ((DeviceObject->Flags & DO_DEVICE_INITIALIZING) ||
+        (Extension->ExtensionFlags & DOE_START_PENDING))
+    {
+        return STATUS_NO_SUCH_DEVICE;
+    }
+
     if (DeviceObject->DriverObject->Flags & DRVO_UNLOAD_INVOKED) return STATUS_DELETE_PENDING;
 
     if (OpenPacket != NULL &&
@@ -1070,6 +1077,7 @@ IoAttachDeviceToDeviceStackSafe(
 
     SourceExtension = IoGetDevObjExtension(SourceDevice);
     SourceExtension->AttachedTo = Top;
+    SourceExtension->ExtensionFlags |= TargetExtension->ExtensionFlags & DOE_START_PENDING;
 
     SourceDevice->StackSize = (CCHAR)(Top->StackSize + 1);
     SourceDevice->AlignmentRequirement = Top->AlignmentRequirement;
