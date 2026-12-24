@@ -69,6 +69,34 @@ static VOID CheckConnectionId(VOID)
     HOST_CHECK_MSG(RxEqualConnectionId(&Id, &None), "%x %x", (unsigned)Id.Luid.LowPart, (unsigned)Id.Luid.HighPart);
 }
 
+static ULONG Asserts;
+
+VOID NTAPI RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PCHAR Message) { Asserts++; }
+
+/* one user's connection ends while another user has the root of the share open */
+static VOID CheckOpenRoot(VOID)
+{
+    static RDBSS_DEVICE_OBJECT Device;
+    static FCB Root;
+    ULONG i;
+
+    Device.pRxNetNameTable = &Table;
+    Server.RxDeviceObject = &Device;
+    Share.pSrvCall = (PMRX_SRV_CALL)&Server;
+    Share.Type = NET_ROOT_DISK;
+    Connection.pNetRoot = (PMRX_NET_ROOT)&Share;
+    Share.FcbTable.NumberOfBuckets = RX_FCB_TABLE_NUMBER_OF_HASH_BUCKETS;
+    for (i = 0; i < RX_FCB_TABLE_NUMBER_OF_HASH_BUCKETS; i++)
+        InitializeListHead(&Share.FcbTable.HashBuckets[i]);
+    NodeType(&Root) = RDBSS_NTC_STORAGE_TYPE_DIRECTORY;
+    HOST_CHECK(RxFcbTableInsertFcb(&Share.FcbTable, &Root) == STATUS_SUCCESS);
+    HOST_CHECK(Share.FcbTable.TableEntryForNull == &Root.FcbTableEntry);
+    Asserts = 0;
+    RxOrphanSrvOpens(&Connection);
+    HOST_CHECK_MSG(Asserts == 0, "the open root is taken for something else: %u assertions", (unsigned)Asserts);
+    HOST_CHECK(Share.FcbTable.TableLock.ActiveCount == 0);
+}
+
 int main(void)
 {
     ULONG i;
@@ -99,5 +127,6 @@ int main(void)
     Look(L"\\server2\\share", NULL, 14);
     Look(L"\\server2", NULL, 8);
     CheckConnectionId();
+    CheckOpenRoot();
     return HOST_CHECK_DONE();
 }
