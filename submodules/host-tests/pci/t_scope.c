@@ -22,7 +22,7 @@ typedef struct _BUS_DEVICE
 
 unsigned int HostChecks, HostCheckFailures;
 static PBUS_DEVICE LbpFunctions;
-static int Locked;
+static int Locked, WakeResets;
 #define KeGetCurrentThread() 1
 #define ASSERT HOST_CHECK
 #define MAXUSHORT UINT16_MAX
@@ -40,6 +40,12 @@ static void LbpReleaseAml(void)
 {
     HOST_CHECK(Locked);
     Locked = 0;
+}
+
+static void LbpResetWake(PBUS_DEVICE Device)
+{
+    HOST_CHECK(Locked && LbpFunctions == Device);
+    WakeResets++;
 }
 
 #include "scope.h"
@@ -62,6 +68,7 @@ int main(void)
     LbpBindFunction(&A);
     LbpBindFunction(&B);
     LbpAcquireAml();
+    HOST_CHECK(WakeResets == 2);
     HOST_CHECK(LbpPciScope(&Acpi, 0, 3, 5, 0) == A.Node);
     HOST_CHECK(LbpPciScope(&Acpi, 0xffff, 3, 5, 0) == B.Node);
     HOST_CHECK(LbpPciScope(&A, 0xffff, 3, 5, 0) == A.Node);
