@@ -579,18 +579,239 @@ TestComLifecycle(_In_ HMODULE hMod)
     ok_hr(pfnCanUnload(), S_OK);
 }
 
+enum REENTER_POINT
+{
+    REENTER_NONE = 0,
+    REENTER_ON_UNADVISE_MGR,
+    REENTER_ON_UNADVISE_FOCUS,
+    REENTER_ON_UNADVISE_KEY,
+    REENTER_ON_ADVISE_MGR,
+    REENTER_ON_ADVISE_FOCUS,
+    REENTER_ON_ADVISE_KEY,
+    REENTER_ON_PRESERVE_KEY,
+    REENTER_ON_GET_FOCUS,
+    REENTER_ON_ADVISE_LAYOUT
+};
+
+class CReentrantFocusContext final : public ITfContext, public ITfSource
+{
+public:
+    CReentrantFocusContext()
+        : m_cRefs(1)
+        , m_bReenterOnAdvise(FALSE)
+        , m_bReactivateOnUnadvise(FALSE)
+        , m_bReentered(FALSE)
+        , m_pTipToReenter(NULL)
+        , m_pReactivateTm(NULL)
+        , m_tidReactivate(0)
+        , m_hrReactivate(S_OK)
+        , m_pLayoutSink(NULL)
+        , m_cAdvise(0)
+        , m_cUnadvise(0)
+    {
+    }
+
+    ~CReentrantFocusContext()
+    {
+        if (m_pLayoutSink)
+            m_pLayoutSink->Release();
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = NULL;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfContext))
+            *ppv = static_cast<ITfContext *>(this);
+        else if (IsEqualIID(riid, IID_ITfSource))
+            *ppv = static_cast<ITfSource *>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&m_cRefs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        ULONG c = (ULONG)InterlockedDecrement(&m_cRefs);
+        if (!c) delete this;
+        return c;
+    }
+
+    STDMETHODIMP RequestEditSession(TfClientId, ITfEditSession *, DWORD, HRESULT *phrSession) override
+    {
+        if (phrSession) *phrSession = E_NOTIMPL;
+        return E_NOTIMPL;
+    }
+    STDMETHODIMP InWriteSession(TfClientId, BOOL *pfWriteSession) override
+    {
+        if (pfWriteSession) *pfWriteSession = FALSE;
+        return S_OK;
+    }
+    STDMETHODIMP GetSelection(TfEditCookie, ULONG, ULONG, TF_SELECTION *, ULONG *pcFetched) override
+    {
+        if (pcFetched) *pcFetched = 0;
+        return E_NOTIMPL;
+    }
+    STDMETHODIMP SetSelection(TfEditCookie, ULONG, const TF_SELECTION *) override { return E_NOTIMPL; }
+    STDMETHODIMP GetStart(TfEditCookie, ITfRange **) override { return E_NOTIMPL; }
+    STDMETHODIMP GetEnd(TfEditCookie, ITfRange **) override { return E_NOTIMPL; }
+    STDMETHODIMP GetActiveView(ITfContextView **ppView) override { if (ppView) *ppView = NULL; return E_NOTIMPL; }
+    STDMETHODIMP EnumViews(IEnumTfContextViews **ppEnum) override { if (ppEnum) *ppEnum = NULL; return E_NOTIMPL; }
+    STDMETHODIMP GetStatus(TF_STATUS *pdcs) override
+    {
+        if (pdcs) ZeroMemory(pdcs, sizeof(*pdcs));
+        return S_OK;
+    }
+    STDMETHODIMP GetProperty(REFGUID, ITfProperty **ppProp) override { if (ppProp) *ppProp = NULL; return E_NOTIMPL; }
+    STDMETHODIMP GetAppProperty(REFGUID, ITfReadOnlyProperty **ppProp) override
+    {
+        if (ppProp) *ppProp = NULL;
+        return E_NOTIMPL;
+    }
+    STDMETHODIMP TrackProperties(const GUID **, ULONG, const GUID **, ULONG, ITfReadOnlyProperty **ppProp) override
+    {
+        if (ppProp) *ppProp = NULL;
+        return E_NOTIMPL;
+    }
+    STDMETHODIMP EnumProperties(IEnumTfProperties **ppEnum) override { if (ppEnum) *ppEnum = NULL; return E_NOTIMPL; }
+    STDMETHODIMP GetDocumentMgr(ITfDocumentMgr **ppDm) override { if (ppDm) *ppDm = NULL; return E_NOTIMPL; }
+    STDMETHODIMP CreateRangeBackup(TfEditCookie, ITfRange *, ITfRangeBackup **ppBackup) override
+    {
+        if (ppBackup) *ppBackup = NULL;
+        return E_NOTIMPL;
+    }
+
+    STDMETHODIMP AdviseSink(REFIID riid, IUnknown *punk, DWORD *pdwCookie) override
+    {
+        if (!punk || !pdwCookie) return E_INVALIDARG;
+        if (!IsEqualIID(riid, IID_ITfTextLayoutSink)) return E_NOINTERFACE;
+        if (m_pLayoutSink) return E_UNEXPECTED;
+        ++m_cAdvise;
+        m_pLayoutSink = punk;
+        m_pLayoutSink->AddRef();
+        if (m_bReenterOnAdvise && !m_bReentered && m_pTipToReenter)
+        {
+            m_bReentered = TRUE;
+            m_pTipToReenter->Deactivate();
+            if (m_pReactivateTm)
+                m_hrReactivate = m_pTipToReenter->Activate(m_pReactivateTm, m_tidReactivate);
+        }
+        *pdwCookie = 10;
+        return S_OK;
+    }
+    STDMETHODIMP UnadviseSink(DWORD dwCookie) override
+    {
+        ++m_cUnadvise;
+        if (dwCookie == 10 && m_pLayoutSink)
+        {
+            IUnknown *p = m_pLayoutSink;
+            m_pLayoutSink = NULL;
+            if (m_bReactivateOnUnadvise && !m_bReentered && m_pTipToReenter && m_pReactivateTm)
+            {
+                m_bReentered = TRUE;
+                m_hrReactivate = m_pTipToReenter->Activate(m_pReactivateTm, m_tidReactivate);
+            }
+            p->Release();
+            return S_OK;
+        }
+        return E_INVALIDARG;
+    }
+
+    LONG m_cRefs;
+    BOOL m_bReenterOnAdvise;
+    BOOL m_bReactivateOnUnadvise;
+    BOOL m_bReentered;
+    ITfTextInputProcessor *m_pTipToReenter;
+    ITfThreadMgr *m_pReactivateTm;
+    TfClientId m_tidReactivate;
+    HRESULT m_hrReactivate;
+    IUnknown *m_pLayoutSink;
+    ULONG m_cAdvise;
+    ULONG m_cUnadvise;
+};
+
+class CReentrantDocMgr final : public ITfDocumentMgr
+{
+public:
+    explicit CReentrantDocMgr(ITfContext *pTop)
+        : m_cRefs(1)
+        , m_pTop(pTop)
+    {
+        if (m_pTop) m_pTop->AddRef();
+    }
+
+    ~CReentrantDocMgr()
+    {
+        if (m_pTop) m_pTop->Release();
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = NULL;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfDocumentMgr))
+            *ppv = static_cast<ITfDocumentMgr *>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&m_cRefs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        ULONG c = (ULONG)InterlockedDecrement(&m_cRefs);
+        if (!c) delete this;
+        return c;
+    }
+
+    STDMETHODIMP CreateContext(TfClientId, DWORD, IUnknown *, ITfContext **, TfEditCookie *) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHODIMP Push(ITfContext *) override { return E_NOTIMPL; }
+    STDMETHODIMP Pop(DWORD) override { return E_NOTIMPL; }
+    STDMETHODIMP GetTop(ITfContext **ppic) override
+    {
+        if (!ppic) return E_INVALIDARG;
+        *ppic = m_pTop;
+        if (m_pTop) m_pTop->AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP GetBase(ITfContext **ppic) override { return GetTop(ppic); }
+    STDMETHODIMP EnumContexts(IEnumTfContexts **ppEnum) override { if (ppEnum) *ppEnum = NULL; return E_NOTIMPL; }
+
+    LONG m_cRefs;
+    ITfContext *m_pTop;
+};
+
 class CReentrantThreadMgr final : public ITfThreadMgr, public ITfSource, public ITfKeystrokeMgr
 {
 public:
     explicit CReentrantThreadMgr(BOOL bReenterOnUnadvise, BOOL bFailKeySink)
         : m_cRefs(1)
-        , m_bReenterOnUnadvise(bReenterOnUnadvise)
+        , m_reenterPoint(bReenterOnUnadvise ? REENTER_ON_UNADVISE_MGR : REENTER_NONE)
         , m_bFailKeySink(bFailKeySink)
+        , m_hrAdviseMgr(S_OK)
+        , m_hrAdviseFocus(S_OK)
+        , m_hrAdviseKey(S_OK)
+        , m_hrPreserveKey(S_OK)
+        , m_bReleaseTipOnReenter(FALSE)
+        , m_bActivateOnlyOnReenter(FALSE)
         , m_bReentered(FALSE)
         , m_pTipToReenter(NULL)
+        , m_pReactivateTm(NULL)
+        , m_tidReactivate(0)
+        , m_hrReactivate(S_OK)
+        , m_pFocusDoc(NULL)
         , m_pMgrSink(NULL)
         , m_pFocusSink(NULL)
         , m_pKeySink(NULL)
+        , m_bPreserved(FALSE)
+        , m_cAdviseKey(0)
+        , m_cPreserve(0)
+        , m_cUnpreserve(0)
+        , m_cGetFocus(0)
         , m_cUnadvise(0)
         , m_cUnadviseKey(0)
     {
@@ -598,9 +819,27 @@ public:
 
     ~CReentrantThreadMgr()
     {
+        if (m_pFocusDoc) m_pFocusDoc->Release();
         if (m_pKeySink) m_pKeySink->Release();
         if (m_pFocusSink) m_pFocusSink->Release();
         if (m_pMgrSink) m_pMgrSink->Release();
+    }
+
+    void TriggerReenter()
+    {
+        if (m_bReentered || !m_pTipToReenter)
+            return;
+        m_bReentered = TRUE;
+        if (!m_bActivateOnlyOnReenter)
+            m_pTipToReenter->Deactivate();
+        if (m_pReactivateTm)
+            m_hrReactivate = m_pTipToReenter->Activate(m_pReactivateTm, m_tidReactivate);
+        if (m_bReleaseTipOnReenter)
+        {
+            ITfTextInputProcessor *pDrop = m_pTipToReenter;
+            m_pTipToReenter = NULL;
+            pDrop->Release();
+        }
     }
 
     STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
@@ -631,7 +870,18 @@ public:
     STDMETHODIMP Deactivate() override { return S_OK; }
     STDMETHODIMP CreateDocumentMgr(ITfDocumentMgr **) override { return E_NOTIMPL; }
     STDMETHODIMP EnumDocumentMgrs(IEnumTfDocumentMgrs **) override { return E_NOTIMPL; }
-    STDMETHODIMP GetFocus(ITfDocumentMgr **ppdim) override { if (ppdim) *ppdim = NULL; return S_OK; }
+    STDMETHODIMP GetFocus(ITfDocumentMgr **ppdim) override
+    {
+        ++m_cGetFocus;
+        if (m_reenterPoint == REENTER_ON_GET_FOCUS)
+            TriggerReenter();
+        if (ppdim)
+        {
+            *ppdim = m_pFocusDoc;
+            if (m_pFocusDoc) m_pFocusDoc->AddRef();
+        }
+        return S_OK;
+    }
     STDMETHODIMP SetFocus(ITfDocumentMgr *) override { return S_OK; }
     STDMETHODIMP AssociateFocus(HWND, ITfDocumentMgr *, ITfDocumentMgr **) override { return E_NOTIMPL; }
     STDMETHODIMP IsThreadFocus(BOOL *pf) override { if (pf) *pf = TRUE; return S_OK; }
@@ -646,18 +896,30 @@ public:
         if (IsEqualIID(riid, IID_ITfThreadMgrEventSink))
         {
             if (m_pMgrSink) return E_UNEXPECTED;
-            m_pMgrSink = punk;
-            m_pMgrSink->AddRef();
-            *pdwCookie = 1;
-            return S_OK;
+            if (SUCCEEDED(m_hrAdviseMgr))
+            {
+                m_pMgrSink = punk;
+                m_pMgrSink->AddRef();
+            }
+            if (m_reenterPoint == REENTER_ON_ADVISE_MGR)
+                TriggerReenter();
+            if (SUCCEEDED(m_hrAdviseMgr))
+                *pdwCookie = 1;
+            return m_hrAdviseMgr;
         }
         if (IsEqualIID(riid, IID_ITfThreadFocusSink))
         {
             if (m_pFocusSink) return E_UNEXPECTED;
-            m_pFocusSink = punk;
-            m_pFocusSink->AddRef();
-            *pdwCookie = 2;
-            return S_OK;
+            if (SUCCEEDED(m_hrAdviseFocus))
+            {
+                m_pFocusSink = punk;
+                m_pFocusSink->AddRef();
+            }
+            if (m_reenterPoint == REENTER_ON_ADVISE_FOCUS)
+                TriggerReenter();
+            if (SUCCEEDED(m_hrAdviseFocus))
+                *pdwCookie = 2;
+            return m_hrAdviseFocus;
         }
         return E_NOINTERFACE;
     }
@@ -669,11 +931,8 @@ public:
         {
             IUnknown *p = m_pMgrSink;
             m_pMgrSink = NULL;
-            if (m_bReenterOnUnadvise && !m_bReentered && m_pTipToReenter)
-            {
-                m_bReentered = TRUE;
-                m_pTipToReenter->Deactivate();
-            }
+            if (m_reenterPoint == REENTER_ON_UNADVISE_MGR)
+                TriggerReenter();
             p->Release();
             return S_OK;
         }
@@ -681,6 +940,8 @@ public:
         {
             IUnknown *p = m_pFocusSink;
             m_pFocusSink = NULL;
+            if (m_reenterPoint == REENTER_ON_UNADVISE_FOCUS)
+                TriggerReenter();
             p->Release();
             return S_OK;
         }
@@ -690,12 +951,18 @@ public:
     /* ITfKeystrokeMgr */
     STDMETHODIMP AdviseKeyEventSink(TfClientId, ITfKeyEventSink *pSink, BOOL) override
     {
+        ++m_cAdviseKey;
         if (m_bFailKeySink) return E_FAIL;
         if (!pSink) return E_INVALIDARG;
-        if (m_pKeySink) m_pKeySink->Release();
-        m_pKeySink = pSink;
-        m_pKeySink->AddRef();
-        return S_OK;
+        if (SUCCEEDED(m_hrAdviseKey))
+        {
+            if (m_pKeySink) m_pKeySink->Release();
+            m_pKeySink = pSink;
+            m_pKeySink->AddRef();
+        }
+        if (m_reenterPoint == REENTER_ON_ADVISE_KEY)
+            TriggerReenter();
+        return m_hrAdviseKey;
     }
     STDMETHODIMP UnadviseKeyEventSink(TfClientId) override
     {
@@ -704,6 +971,8 @@ public:
         {
             ITfKeyEventSink *p = m_pKeySink;
             m_pKeySink = NULL;
+            if (m_reenterPoint == REENTER_ON_UNADVISE_KEY)
+                TriggerReenter();
             p->Release();
         }
         return S_OK;
@@ -715,20 +984,48 @@ public:
     STDMETHODIMP KeyUp(WPARAM, LPARAM, BOOL *pf) override { if (pf) *pf = FALSE; return S_OK; }
     STDMETHODIMP GetPreservedKey(ITfContext *, const TF_PRESERVEDKEY *, GUID *) override { return E_NOTIMPL; }
     STDMETHODIMP IsPreservedKey(REFGUID, const TF_PRESERVEDKEY *, BOOL *pf) override { if (pf) *pf = FALSE; return S_OK; }
-    STDMETHODIMP PreserveKey(TfClientId, REFGUID, const TF_PRESERVEDKEY *, const WCHAR *, ULONG) override { return S_OK; }
-    STDMETHODIMP UnpreserveKey(REFGUID, const TF_PRESERVEDKEY *) override { return S_OK; }
+    STDMETHODIMP PreserveKey(TfClientId, REFGUID, const TF_PRESERVEDKEY *, const WCHAR *, ULONG) override
+    {
+        ++m_cPreserve;
+        if (SUCCEEDED(m_hrPreserveKey))
+            m_bPreserved = TRUE;
+        if (m_reenterPoint == REENTER_ON_PRESERVE_KEY)
+            TriggerReenter();
+        return m_hrPreserveKey;
+    }
+    STDMETHODIMP UnpreserveKey(REFGUID, const TF_PRESERVEDKEY *) override
+    {
+        ++m_cUnpreserve;
+        m_bPreserved = FALSE;
+        return S_OK;
+    }
     STDMETHODIMP SetPreservedKeyDescription(REFGUID, const WCHAR *, ULONG) override { return S_OK; }
     STDMETHODIMP GetPreservedKeyDescription(REFGUID, BSTR *) override { return E_NOTIMPL; }
     STDMETHODIMP SimulatePreservedKey(ITfContext *, REFGUID, BOOL *pf) override { if (pf) *pf = FALSE; return S_OK; }
 
     LONG m_cRefs;
-    BOOL m_bReenterOnUnadvise;
+    REENTER_POINT m_reenterPoint;
     BOOL m_bFailKeySink;
+    HRESULT m_hrAdviseMgr;
+    HRESULT m_hrAdviseFocus;
+    HRESULT m_hrAdviseKey;
+    HRESULT m_hrPreserveKey;
+    BOOL m_bReleaseTipOnReenter;
+    BOOL m_bActivateOnlyOnReenter;
     BOOL m_bReentered;
     ITfTextInputProcessor *m_pTipToReenter;
+    ITfThreadMgr *m_pReactivateTm;
+    TfClientId m_tidReactivate;
+    HRESULT m_hrReactivate;
+    ITfDocumentMgr *m_pFocusDoc;
     IUnknown *m_pMgrSink;
     IUnknown *m_pFocusSink;
     ITfKeyEventSink *m_pKeySink;
+    BOOL m_bPreserved;
+    ULONG m_cAdviseKey;
+    ULONG m_cPreserve;
+    ULONG m_cUnpreserve;
+    ULONG m_cGetFocus;
     ULONG m_cUnadvise;
     ULONG m_cUnadviseKey;
 };
@@ -760,6 +1057,8 @@ TestReentrantDeactivate(_In_ HMODULE hMod)
         ok(pTm->m_bReentered, "Expected reentrant Deactivate callback\n");
         ok_long(pTm->m_cUnadvise, 2);
         ok_long(pTm->m_cUnadviseKey, 1);
+        ok_long(pTm->m_cUnpreserve, 1);
+        ok(!pTm->m_bPreserved, "Preserved key remained after Case A\n");
         ok_long(pTm->m_cRefs, 1);
         pTip->Release();
         pTip = NULL;
@@ -790,9 +1089,314 @@ TestReentrantDeactivate(_In_ HMODULE hMod)
         ok_hr(pTip->Deactivate(), S_OK);
         ok_long(pTm->m_cUnadvise, 2);
         ok_long(pTm->m_cUnadviseKey, 1);
+        ok_long(pTm->m_cUnpreserve, 1);
         ok_long(pTm->m_cRefs, 1);
         pTip = NULL;
         pTm->Release();
+    }
+
+    if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+    {
+        CReentrantThreadMgr *pTm = new CReentrantThreadMgr(FALSE, FALSE);
+        pTm->m_reenterPoint = REENTER_ON_ADVISE_MGR;
+        pTm->m_pTipToReenter = pTip;
+        ok_hr(pTip->Activate(pTm, 1), E_ABORT);
+        ok(pTm->m_bReentered, "Case D: expected reentrant Deactivate\n");
+        ok(pTm->m_pMgrSink == NULL, "Case D: orphan ThreadMgrEventSink remained\n");
+        ok(pTm->m_pFocusSink == NULL, "Case D: unexpected ThreadFocusSink\n");
+        ok(pTm->m_pKeySink == NULL, "Case D: unexpected KeyEventSink\n");
+        ok_long(pTm->m_cUnadvise, 1);
+        ok_long(pTm->m_cAdviseKey, 0);
+        ok_long(pTm->m_cPreserve, 0);
+        ok_long(pTm->m_cGetFocus, 0);
+        ok_long(pTm->m_cRefs, 1);
+        pTip->Release();
+        pTip = NULL;
+        pTm->Release();
+    }
+
+    for (int sub = 0; sub < 2; ++sub)
+    {
+        if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+        {
+            CReentrantThreadMgr *pTm = new CReentrantThreadMgr(FALSE, FALSE);
+            pTm->m_reenterPoint = REENTER_ON_ADVISE_FOCUS;
+            pTm->m_hrAdviseFocus = (sub == 0) ? S_OK : E_FAIL;
+            pTm->m_pTipToReenter = pTip;
+            ok_hr(pTip->Activate(pTm, 1), E_ABORT);
+            ok(pTm->m_bReentered, "Case E%d: expected reentrant Deactivate\n", sub + 1);
+            ok(pTm->m_pMgrSink == NULL, "Case E%d: orphan ThreadMgrEventSink remained\n", sub + 1);
+            ok(pTm->m_pFocusSink == NULL, "Case E%d: orphan ThreadFocusSink remained\n", sub + 1);
+            ok_long(pTm->m_cUnadvise, (sub == 0) ? 2 : 1);
+            ok_long(pTm->m_cAdviseKey, 0);
+            ok_long(pTm->m_cGetFocus, 0);
+            ok_long(pTm->m_cRefs, 1);
+            pTip->Release();
+            pTip = NULL;
+            pTm->Release();
+        }
+    }
+
+    if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+    {
+        CReentrantThreadMgr *pTm = new CReentrantThreadMgr(FALSE, FALSE);
+        pTm->m_reenterPoint = REENTER_ON_ADVISE_KEY;
+        pTm->m_pTipToReenter = pTip;
+        ok_hr(pTip->Activate(pTm, 1), E_ABORT);
+        ok(pTm->m_bReentered, "Case F: expected reentrant Deactivate\n");
+        ok(pTm->m_pMgrSink == NULL && pTm->m_pFocusSink == NULL && pTm->m_pKeySink == NULL,
+           "Case F: orphan sink remained after AdviseKeyEventSink reentrancy\n");
+        ok_long(pTm->m_cUnadvise, 2);
+        ok_long(pTm->m_cUnadviseKey, 1);
+        ok_long(pTm->m_cPreserve, 0);
+        ok_long(pTm->m_cGetFocus, 0);
+        ok_long(pTm->m_cRefs, 1);
+        pTip->Release();
+        pTip = NULL;
+        pTm->Release();
+    }
+
+    if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+    {
+        CReentrantThreadMgr *pTm = new CReentrantThreadMgr(FALSE, FALSE);
+        pTm->m_reenterPoint = REENTER_ON_PRESERVE_KEY;
+        pTm->m_pTipToReenter = pTip;
+        ok_hr(pTip->Activate(pTm, 1), E_ABORT);
+        ok(pTm->m_bReentered, "Case G: expected reentrant Deactivate\n");
+        ok(pTm->m_pMgrSink == NULL && pTm->m_pFocusSink == NULL && pTm->m_pKeySink == NULL,
+           "Case G: orphan sink remained after PreserveKey reentrancy\n");
+        ok(!pTm->m_bPreserved, "Case G: orphan preserved key remained\n");
+        ok_long(pTm->m_cUnadvise, 2);
+        ok_long(pTm->m_cUnadviseKey, 1);
+        ok_long(pTm->m_cUnpreserve, 1);
+        ok_long(pTm->m_cGetFocus, 0);
+        ok_long(pTm->m_cRefs, 1);
+        pTip->Release();
+        pTip = NULL;
+        pTm->Release();
+    }
+
+    {
+        struct
+        {
+            REENTER_POINT point;
+            HRESULT hrOuter;
+            HRESULT hrExpected;
+            ULONG cTm1Unadvise;
+            ULONG cTm1UnadviseKey;
+            ULONG cTm1Unpreserve;
+        } const cases[] = {
+            { REENTER_ON_ADVISE_MGR,   S_OK,   E_ABORT, 1, 0, 0 },
+            { REENTER_ON_ADVISE_MGR,   E_FAIL, E_FAIL,  0, 0, 0 },
+            { REENTER_ON_ADVISE_FOCUS, S_OK,   E_ABORT, 2, 0, 0 },
+            { REENTER_ON_ADVISE_FOCUS, E_FAIL, E_ABORT, 1, 0, 0 },
+            { REENTER_ON_ADVISE_KEY,   S_OK,   E_ABORT, 2, 1, 0 },
+            { REENTER_ON_PRESERVE_KEY, S_OK,   E_ABORT, 2, 1, 1 },
+            { REENTER_ON_GET_FOCUS,    S_OK,   E_ABORT, 2, 1, 1 },
+        };
+
+        for (SIZE_T i = 0; i < _countof(cases); ++i)
+        {
+            if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+            {
+                CReentrantThreadMgr *pTm1 = new CReentrantThreadMgr(FALSE, FALSE);
+                CReentrantThreadMgr *pTm2 = new CReentrantThreadMgr(FALSE, FALSE);
+                pTm1->m_reenterPoint = cases[i].point;
+                if (cases[i].point == REENTER_ON_ADVISE_MGR)
+                    pTm1->m_hrAdviseMgr = cases[i].hrOuter;
+                else if (cases[i].point == REENTER_ON_ADVISE_FOCUS)
+                    pTm1->m_hrAdviseFocus = cases[i].hrOuter;
+                pTm1->m_pTipToReenter = pTip;
+                pTm1->m_pReactivateTm = pTm2;
+                pTm1->m_tidReactivate = 2;
+
+                ok_hr(pTip->Activate(pTm1, 1), cases[i].hrExpected);
+                ok(pTm1->m_bReentered, "Case H%lu: expected reentrant Deactivate+Activate\n", (unsigned long)(i + 1));
+                ok_hr(pTm1->m_hrReactivate, S_OK);
+                ok(pTm1->m_pMgrSink == NULL && pTm1->m_pFocusSink == NULL && pTm1->m_pKeySink == NULL,
+                   "Case H%lu: orphan sink remained on pTm1\n", (unsigned long)(i + 1));
+                ok(!pTm1->m_bPreserved, "Case H%lu: orphan preserved key remained on pTm1\n", (unsigned long)(i + 1));
+                ok_long(pTm1->m_cUnadvise, cases[i].cTm1Unadvise);
+                ok_long(pTm1->m_cUnadviseKey, cases[i].cTm1UnadviseKey);
+                ok_long(pTm1->m_cUnpreserve, cases[i].cTm1Unpreserve);
+                ok_long(pTm1->m_cRefs, 1);
+
+                ok(pTm2->m_pMgrSink != NULL && pTm2->m_pFocusSink != NULL && pTm2->m_pKeySink != NULL,
+                   "Case H%lu: outer Activate clobbered pTm2 sinks\n", (unsigned long)(i + 1));
+                ok(pTm2->m_bPreserved, "Case H%lu: outer Activate clobbered pTm2 preserved key\n", (unsigned long)(i + 1));
+                ok_long(pTm2->m_cUnadvise, 0);
+                ok_long(pTm2->m_cUnadviseKey, 0);
+                ok_long(pTm2->m_cUnpreserve, 0);
+                ok_hr(pTip->Activate(pTm1, 3), E_UNEXPECTED);
+
+                ok_hr(pTip->Deactivate(), S_OK);
+                ok(pTm2->m_pMgrSink == NULL && pTm2->m_pFocusSink == NULL && pTm2->m_pKeySink == NULL,
+                   "Case H%lu: pTm2 sinks remained after Deactivate\n", (unsigned long)(i + 1));
+                ok(!pTm2->m_bPreserved, "Case H%lu: pTm2 preserved key remained after Deactivate\n", (unsigned long)(i + 1));
+                ok_long(pTm2->m_cUnadvise, 2);
+                ok_long(pTm2->m_cUnadviseKey, 1);
+                ok_long(pTm2->m_cUnpreserve, 1);
+                ok_long(pTm2->m_cRefs, 1);
+
+                pTip->Release();
+                pTip = NULL;
+                pTm2->Release();
+                pTm1->Release();
+            }
+        }
+    }
+
+    for (int sub = 0; sub < 2; ++sub)
+    {
+        if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+        {
+            CReentrantFocusContext *pCtx1 = new CReentrantFocusContext();
+            CReentrantDocMgr *pDoc1 = new CReentrantDocMgr(pCtx1);
+            CReentrantThreadMgr *pTm1 = new CReentrantThreadMgr(FALSE, FALSE);
+            CReentrantFocusContext *pCtx2 = (sub == 1) ? new CReentrantFocusContext() : NULL;
+            CReentrantDocMgr *pDoc2 = pCtx2 ? new CReentrantDocMgr(pCtx2) : NULL;
+            CReentrantThreadMgr *pTm2 = (sub == 1) ? new CReentrantThreadMgr(FALSE, FALSE) : NULL;
+
+            pTm1->m_pFocusDoc = pDoc1;
+            pDoc1->AddRef();
+            pCtx1->m_bReenterOnAdvise = TRUE;
+            pCtx1->m_pTipToReenter = pTip;
+            if (pTm2)
+            {
+                pTm2->m_pFocusDoc = pDoc2;
+                pDoc2->AddRef();
+                pCtx1->m_pReactivateTm = pTm2;
+                pCtx1->m_tidReactivate = 2;
+            }
+
+            ok_hr(pTip->Activate(pTm1, 1), E_ABORT);
+            ok(pCtx1->m_bReentered, "Case I%d: expected layout AdviseSink reentrancy\n", sub + 1);
+            ok(pCtx1->m_pLayoutSink == NULL, "Case I%d: orphan TextLayoutSink remained on pCtx1\n", sub + 1);
+            ok_long(pCtx1->m_cUnadvise, 1);
+            ok_long(pTm1->m_cUnadvise, 2);
+            ok_long(pTm1->m_cUnadviseKey, 1);
+            ok_long(pTm1->m_cUnpreserve, 1);
+            ok_long(pTm1->m_cRefs, 1);
+            ok_long(pDoc1->m_cRefs, 2);
+            ok_long(pCtx1->m_cRefs, 2);
+
+            if (pTm2)
+            {
+                ok_hr(pCtx1->m_hrReactivate, S_OK);
+                ok(pCtx2->m_pLayoutSink != NULL, "Case I2: outer AttachFocusDoc clobbered pCtx2 layout sink\n");
+                ok_long(pCtx2->m_cUnadvise, 0);
+                ok_hr(pTip->Deactivate(), S_OK);
+                ok(pCtx2->m_pLayoutSink == NULL, "Case I2: pCtx2 layout sink remained after Deactivate\n");
+                ok_long(pCtx2->m_cUnadvise, 1);
+                ok_long(pTm2->m_cRefs, 1);
+                pTm2->Release();
+                pDoc2->Release();
+                pCtx2->Release();
+            }
+
+            pTip->Release();
+            pTip = NULL;
+            pTm1->Release();
+            pDoc1->Release();
+            pCtx1->Release();
+        }
+    }
+
+    if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+    {
+        CReentrantThreadMgr *pTm = new CReentrantThreadMgr(FALSE, FALSE);
+        pTm->m_reenterPoint = REENTER_ON_ADVISE_MGR;
+        pTm->m_bReleaseTipOnReenter = TRUE;
+        pTm->m_pTipToReenter = pTip;
+        ok_hr(pTip->Activate(pTm, 1), E_ABORT);
+        ok(pTm->m_bReentered, "Case J: expected reentrant Deactivate + Release\n");
+        ok(pTm->m_pMgrSink == NULL, "Case J: orphan ThreadMgrEventSink remained\n");
+        ok_long(pTm->m_cUnadvise, 1);
+        ok_long(pTm->m_cRefs, 1);
+        pTip = NULL;
+        pTm->Release();
+    }
+
+    if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+    {
+        CReentrantFocusContext *pCtx = new CReentrantFocusContext();
+        CReentrantDocMgr *pDoc = new CReentrantDocMgr(pCtx);
+        CReentrantThreadMgr *pTm = new CReentrantThreadMgr(FALSE, FALSE);
+        pTm->m_pFocusDoc = pDoc;
+        pDoc->AddRef();
+
+        ok_hr(pTip->Activate(pTm, 1), S_OK);
+        pCtx->m_bReactivateOnUnadvise = TRUE;
+        pCtx->m_pTipToReenter = pTip;
+        pCtx->m_pReactivateTm = pTm;
+        pCtx->m_tidReactivate = 1;
+
+        ok_hr(pTip->Deactivate(), S_OK);
+        ok(pCtx->m_bReentered, "Case K1: expected Activate reentrancy during focus context UnadviseSink\n");
+        ok_hr(pCtx->m_hrReactivate, E_UNEXPECTED);
+        ok(pCtx->m_pLayoutSink == NULL, "Case K1: layout sink remained after Deactivate\n");
+        ok(pTm->m_pMgrSink == NULL && pTm->m_pFocusSink == NULL && pTm->m_pKeySink == NULL,
+           "Case K1: sink remained after Deactivate\n");
+        ok(!pTm->m_bPreserved, "Case K1: preserved key remained after Deactivate\n");
+        ok_long(pTm->m_cUnadvise, 2);
+        ok_long(pTm->m_cUnadviseKey, 1);
+        ok_long(pTm->m_cUnpreserve, 1);
+        ok_long(pTm->m_cRefs, 1);
+
+        pCtx->m_bReactivateOnUnadvise = FALSE;
+        ok_hr(pTip->Activate(pTm, 1), S_OK);
+        ok_hr(pTip->Deactivate(), S_OK);
+        ok_long(pTm->m_cRefs, 1);
+
+        pTip->Release();
+        pTip = NULL;
+        pTm->Release();
+        pDoc->Release();
+        pCtx->Release();
+    }
+
+    {
+        const REENTER_POINT kPoints[] = {
+            REENTER_ON_UNADVISE_KEY,
+            REENTER_ON_UNADVISE_FOCUS,
+            REENTER_ON_UNADVISE_MGR,
+        };
+
+        for (SIZE_T i = 0; i < _countof(kPoints); ++i)
+        {
+            if (SUCCEEDED(pFactory->CreateInstance(NULL, IID_ITfTextInputProcessor, (void **)&pTip)) && pTip)
+            {
+                CReentrantThreadMgr *pTm = new CReentrantThreadMgr(FALSE, FALSE);
+                ok_hr(pTip->Activate(pTm, 1), S_OK);
+                pTm->m_reenterPoint = kPoints[i];
+                pTm->m_bActivateOnlyOnReenter = TRUE;
+                pTm->m_pTipToReenter = pTip;
+                pTm->m_pReactivateTm = pTm;
+                pTm->m_tidReactivate = 1;
+
+                ok_hr(pTip->Deactivate(), S_OK);
+                ok(pTm->m_bReentered, "Case K%lu: expected Activate reentrancy during Unadvise\n",
+                   (unsigned long)(i + 2));
+                ok_hr(pTm->m_hrReactivate, E_UNEXPECTED);
+                ok(pTm->m_pMgrSink == NULL && pTm->m_pFocusSink == NULL && pTm->m_pKeySink == NULL,
+                   "Case K%lu: sink remained after Deactivate\n", (unsigned long)(i + 2));
+                ok(!pTm->m_bPreserved, "Case K%lu: preserved key remained after Deactivate\n",
+                   (unsigned long)(i + 2));
+                ok_long(pTm->m_cUnadvise, 2);
+                ok_long(pTm->m_cUnadviseKey, 1);
+                ok_long(pTm->m_cUnpreserve, 1);
+                ok_long(pTm->m_cRefs, 1);
+
+                pTm->m_reenterPoint = REENTER_NONE;
+                ok_hr(pTip->Activate(pTm, 1), S_OK);
+                ok_hr(pTip->Deactivate(), S_OK);
+                ok_long(pTm->m_cRefs, 1);
+
+                pTip->Release();
+                pTip = NULL;
+                pTm->Release();
+            }
+        }
     }
 
     pFactory->Release();

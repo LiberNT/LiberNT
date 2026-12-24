@@ -534,6 +534,11 @@ public:
 private:
     static VOID OnCandidateSelected(_In_opt_ PVOID pUserData, _In_ UINT uCandIndex);
 
+    BOOL IsActivationCurrent(_In_ ULONGLONG ullActivationSeq) const
+    {
+        return (m_ullActivationSeq == ullActivationSeq && m_pThreadMgr != NULL);
+    }
+    HRESULT DeactivateInternal();
     void AttachFocusDoc(_In_opt_ ITfDocumentMgr *pDocMgr);
     void DetachFocusContext();
     void ClearReplacedText();
@@ -541,6 +546,13 @@ private:
     void ClearPendingQueue();
     void TrackPendingSession(_In_ ITfContext *pContext, _In_ const LIBERPY_CORE *pPredicted);
     const LIBERPY_CORE *GetEffectiveCore(_In_opt_ ITfContext *pic, _Out_ LIBERPY_CORE *pTemp) const;
+    HRESULT CancelDetachedComposition(
+        _In_opt_ ITfThreadMgr *pThreadMgr,
+        _In_ TfClientId tid,
+        _In_opt_ ITfContext *pOldCtx,
+        _In_opt_ ITfComposition *pOldComp,
+        _In_opt_ PWSTR pwszRestore,
+        _In_ ULONG cchRestore);
     HRESULT DetachAndCancelActiveComposition(_In_opt_ ITfThreadMgr *pThreadMgr, _In_ TfClientId tid);
     HRESULT RequestLayoutRefresh(_In_ ITfContext *pContext, _In_opt_ ITfContextView *pViewOpt);
     HRESULT HandleKey(_In_ ITfContext *pic, _In_ WPARAM wParam, _In_ LPARAM lParam, _In_ BOOL bKeyUp, _Out_ BOOL *pfEaten);
@@ -561,6 +573,9 @@ private:
     BOOL m_bThreadFocused;
     BOOL m_bKeyForeground;
     TfGuidAtom m_gaDisplayAttrInput;
+    ULONGLONG m_ullActivationSeq;
+    ULONGLONG m_ullFocusSeq;
+    ULONG m_cDeactivating;
     ULONG m_ulGeneration;
     ULONG m_ulShiftEpoch;
 
@@ -857,6 +872,9 @@ CLiberPyTextService::CLiberPyTextService()
     , m_bThreadFocused(TRUE)
     , m_bKeyForeground(TRUE)
     , m_gaDisplayAttrInput(TF_INVALID_GUIDATOM)
+    , m_ullActivationSeq(0)
+    , m_ullFocusSeq(0)
+    , m_cDeactivating(0)
     , m_ulGeneration(1)
     , m_ulShiftEpoch(1)
     , m_pFocusContext(NULL)
@@ -877,7 +895,7 @@ CLiberPyTextService::CLiberPyTextService()
 CLiberPyTextService::~CLiberPyTextService()
 {
     if (m_pThreadMgr)
-        Deactivate();
+        DeactivateInternal();
     LiberPyUiDestroy(&m_Ui);
     ClearPendingQueue();
     ClearCompositionPointers();
@@ -932,59 +950,135 @@ STDMETHODIMP_(ULONG) CLiberPyTextService::Release()
 
 STDMETHODIMP CLiberPyTextService::Activate(ITfThreadMgr *ptim, TfClientId tid)
 {
+    ITfThreadMgr *pThreadMgr = NULL;
     ITfSource *pSource = NULL;
     ITfKeystrokeMgr *pKeyMgr = NULL;
     ITfCategoryMgr *pCatMgr = NULL;
     ITfDocumentMgr *pFocusDoc = NULL;
+    DWORD dwMgrCookie = TF_INVALID_COOKIE;
+    DWORD dwFocusCookie = TF_INVALID_COOKIE;
+    TfGuidAtom gaDisplayAttr = TF_INVALID_GUIDATOM;
+    ULONGLONG ullActivationSeq;
     HRESULT hr;
+    HRESULT hrFocus;
+    HRESULT hrPreserve;
+    HRESULT hrFocusDoc;
 
     if (!ptim || tid == TF_CLIENTID_NULL)
         return E_INVALIDARG;
 
-    if (m_pThreadMgr)
+    if (m_pThreadMgr || m_cDeactivating > 0)
         return E_UNEXPECTED;
 
     if (!LiberPyDictAcquire())
         return E_FAIL;
-    m_bDictAcquired = TRUE;
 
-    m_pThreadMgr = ptim;
+    AddRef();
+    pThreadMgr = ptim;
+    pThreadMgr->AddRef();
+
+    ullActivationSeq = ++m_ullActivationSeq;
+    m_bDictAcquired = TRUE;
+    m_pThreadMgr = pThreadMgr;
     m_pThreadMgr->AddRef();
     m_tid = tid;
     m_bThreadFocused = TRUE;
     m_bKeyForeground = TRUE;
+    m_gaDisplayAttrInput = TF_INVALID_GUIDATOM;
     ++m_ulGeneration;
     ++m_ulShiftEpoch;
     LiberPyCoreInit(&m_Core, NULL);
     ClearPendingQueue();
     LiberPyUiInit(&m_Ui, g_hInst, OnCandidateSelected, this);
 
-    hr = m_pThreadMgr->QueryInterface(IID_ITfSource, (void **)&pSource);
-    if (FAILED(hr))
+    hr = pThreadMgr->QueryInterface(IID_ITfSource, (void **)&pSource);
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        if (SUCCEEDED(hr) && pSource)
+            pSource->Release();
+        hr = FAILED(hr) ? hr : E_ABORT;
+        goto Exit;
+    }
+    if (FAILED(hr) || !pSource)
+    {
+        hr = FAILED(hr) ? hr : E_NOINTERFACE;
         goto Fail;
+    }
 
     hr = pSource->AdviseSink(IID_ITfThreadMgrEventSink,
                              static_cast<ITfThreadMgrEventSink *>(this),
-                             &m_dwThreadMgrEventSinkCookie);
+                             &dwMgrCookie);
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        if (SUCCEEDED(hr) && dwMgrCookie != TF_INVALID_COOKIE &&
+            !(m_pThreadMgr && IsSameComObject(pThreadMgr, m_pThreadMgr) &&
+              (m_dwThreadMgrEventSinkCookie == dwMgrCookie || m_dwThreadFocusSinkCookie == dwMgrCookie)))
+        {
+            pSource->UnadviseSink(dwMgrCookie);
+        }
+        pSource->Release();
+        hr = FAILED(hr) ? hr : E_ABORT;
+        goto Exit;
+    }
     if (FAILED(hr))
     {
         pSource->Release();
         goto Fail;
     }
+    m_dwThreadMgrEventSinkCookie = dwMgrCookie;
 
-    if (FAILED(pSource->AdviseSink(IID_ITfThreadFocusSink,
-                                   static_cast<ITfThreadFocusSink *>(this),
-                                   &m_dwThreadFocusSinkCookie)))
+    hrFocus = pSource->AdviseSink(IID_ITfThreadFocusSink,
+                                  static_cast<ITfThreadFocusSink *>(this),
+                                  &dwFocusCookie);
+    if (!IsActivationCurrent(ullActivationSeq))
     {
-        m_dwThreadFocusSinkCookie = TF_INVALID_COOKIE;
+        if (SUCCEEDED(hrFocus) && dwFocusCookie != TF_INVALID_COOKIE &&
+            !(m_pThreadMgr && IsSameComObject(pThreadMgr, m_pThreadMgr) &&
+              (m_dwThreadMgrEventSinkCookie == dwFocusCookie || m_dwThreadFocusSinkCookie == dwFocusCookie)))
+        {
+            pSource->UnadviseSink(dwFocusCookie);
+        }
+        pSource->Release();
+        hr = E_ABORT;
+        goto Exit;
     }
+    m_dwThreadFocusSinkCookie = SUCCEEDED(hrFocus) ? dwFocusCookie : TF_INVALID_COOKIE;
+
     pSource->Release();
+    pSource = NULL;
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        hr = E_ABORT;
+        goto Exit;
+    }
 
-    hr = m_pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&pKeyMgr);
-    if (FAILED(hr))
+    hr = pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&pKeyMgr);
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        if (SUCCEEDED(hr) && pKeyMgr)
+            pKeyMgr->Release();
+        hr = FAILED(hr) ? hr : E_ABORT;
+        goto Exit;
+    }
+    if (FAILED(hr) || !pKeyMgr)
+    {
+        hr = FAILED(hr) ? hr : E_NOINTERFACE;
         goto Fail;
+    }
 
-    hr = pKeyMgr->AdviseKeyEventSink(m_tid, static_cast<ITfKeyEventSink *>(this), TRUE);
+    hr = pKeyMgr->AdviseKeyEventSink(tid, static_cast<ITfKeyEventSink *>(this), TRUE);
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        if (SUCCEEDED(hr) &&
+            !(m_pThreadMgr && IsSameComObject(pThreadMgr, m_pThreadMgr) &&
+              m_tid == tid && m_bKeySinkAdvised))
+        {
+            pKeyMgr->UnadviseKeyEventSink(tid);
+        }
+        pKeyMgr->Release();
+        hr = FAILED(hr) ? hr : E_ABORT;
+        goto Exit;
+    }
     if (FAILED(hr))
     {
         pKeyMgr->Release();
@@ -992,39 +1086,97 @@ STDMETHODIMP CLiberPyTextService::Activate(ITfThreadMgr *ptim, TfClientId tid)
     }
     m_bKeySinkAdvised = TRUE;
 
-    if (SUCCEEDED(pKeyMgr->PreserveKey(m_tid,
-                                       GUID_LiberPyToggleModeKey,
-                                       &s_ToggleModeKey,
-                                       s_szToggleModeDesc,
-                                       (ULONG)(_countof(s_szToggleModeDesc) - 1))))
+    hrPreserve = pKeyMgr->PreserveKey(tid,
+                                      GUID_LiberPyToggleModeKey,
+                                      &s_ToggleModeKey,
+                                      s_szToggleModeDesc,
+                                      (ULONG)(_countof(s_szToggleModeDesc) - 1));
+    if (!IsActivationCurrent(ullActivationSeq))
     {
-        m_bPreservedKey = TRUE;
+        if (SUCCEEDED(hrPreserve) &&
+            !(m_pThreadMgr && IsSameComObject(pThreadMgr, m_pThreadMgr) && m_bPreservedKey))
+        {
+            pKeyMgr->UnpreserveKey(GUID_LiberPyToggleModeKey, &s_ToggleModeKey);
+        }
+        pKeyMgr->Release();
+        hr = E_ABORT;
+        goto Exit;
     }
-    pKeyMgr->Release();
+    if (SUCCEEDED(hrPreserve))
+        m_bPreservedKey = TRUE;
 
-    m_gaDisplayAttrInput = TF_INVALID_GUIDATOM;
+    pKeyMgr->Release();
+    pKeyMgr = NULL;
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        hr = E_ABORT;
+        goto Exit;
+    }
+
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, NULL, CLSCTX_INPROC_SERVER,
                                    IID_ITfCategoryMgr, (void **)&pCatMgr)) && pCatMgr)
     {
-        if (FAILED(pCatMgr->RegisterGUID(GUID_LiberPyDisplayAttrInput, &m_gaDisplayAttrInput)))
-            m_gaDisplayAttrInput = TF_INVALID_GUIDATOM;
+        if (!IsActivationCurrent(ullActivationSeq))
+        {
+            pCatMgr->Release();
+            hr = E_ABORT;
+            goto Exit;
+        }
+        if (SUCCEEDED(pCatMgr->RegisterGUID(GUID_LiberPyDisplayAttrInput, &gaDisplayAttr)) &&
+            IsActivationCurrent(ullActivationSeq))
+        {
+            m_gaDisplayAttrInput = gaDisplayAttr;
+        }
         pCatMgr->Release();
     }
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        hr = E_ABORT;
+        goto Exit;
+    }
 
-    if (SUCCEEDED(m_pThreadMgr->GetFocus(&pFocusDoc)) && pFocusDoc)
+    hrFocusDoc = pThreadMgr->GetFocus(&pFocusDoc);
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        if (SUCCEEDED(hrFocusDoc) && pFocusDoc)
+            pFocusDoc->Release();
+        hr = E_ABORT;
+        goto Exit;
+    }
+    if (SUCCEEDED(hrFocusDoc) && pFocusDoc)
     {
         AttachFocusDoc(pFocusDoc);
         pFocusDoc->Release();
+        if (!IsActivationCurrent(ullActivationSeq))
+        {
+            hr = E_ABORT;
+            goto Exit;
+        }
     }
 
-    return S_OK;
+    hr = S_OK;
+    goto Exit;
 
 Fail:
-    Deactivate();
+    if (IsActivationCurrent(ullActivationSeq))
+        DeactivateInternal();
+
+Exit:
+    if (pThreadMgr)
+        pThreadMgr->Release();
+    Release();
     return hr;
 }
 
 STDMETHODIMP CLiberPyTextService::Deactivate()
+{
+    AddRef();
+    HRESULT hr = DeactivateInternal();
+    Release();
+    return hr;
+}
+
+HRESULT CLiberPyTextService::DeactivateInternal()
 {
     ITfThreadMgr *pThreadMgr;
     TfClientId tid;
@@ -1033,9 +1185,19 @@ STDMETHODIMP CLiberPyTextService::Deactivate()
     BOOL bKeySinkAdvised;
     BOOL bPreservedKey;
     BOOL bDictAcquired;
+    ITfContext *pPendingContext;
+    ITfContext *pFocusContext;
+    DWORD dwTextLayoutSinkCookie;
+    ITfContext *pOldCtx;
+    ITfComposition *pOldComp;
+    PWSTR pwszRestore;
+    ULONG cchRestore;
     ITfSource *pSource = NULL;
     ITfKeystrokeMgr *pKeyMgr = NULL;
 
+    ++m_cDeactivating;
+    ++m_ullActivationSeq;
+    ++m_ullFocusSeq;
     ++m_ulGeneration;
     ++m_ulShiftEpoch;
 
@@ -1057,11 +1219,48 @@ STDMETHODIMP CLiberPyTextService::Deactivate()
     m_bThreadFocused = FALSE;
     m_bKeyForeground = FALSE;
 
-    ClearPendingQueue();
-    DetachAndCancelActiveComposition(pThreadMgr, tid);
+    pPendingContext = m_pPendingContext;
+    m_pPendingContext = NULL;
+    m_cPendingOps = 0;
+    m_ulPendingGen = m_ulGeneration;
+
+    pFocusContext = m_pFocusContext;
+    dwTextLayoutSinkCookie = m_dwTextLayoutSinkCookie;
+    m_pFocusContext = NULL;
+    m_dwTextLayoutSinkCookie = TF_INVALID_COOKIE;
+
+    pOldCtx = m_pCompContext;
+    pOldComp = m_pComposition;
+    pwszRestore = m_pwszReplacedText;
+    cchRestore = m_cchReplacedText;
+    m_pCompContext = NULL;
+    m_pComposition = NULL;
+    m_pwszReplacedText = NULL;
+    m_cchReplacedText = 0;
+
+    LiberPyCoreResetComposition(&m_Core);
     LiberPyCoreCancelShiftTap(&m_Core);
+    m_PredictedCore = m_Core;
     LiberPyUiDestroy(&m_Ui);
-    DetachFocusContext();
+
+    if (pPendingContext)
+        pPendingContext->Release();
+
+    CancelDetachedComposition(pThreadMgr, tid, pOldCtx, pOldComp, pwszRestore, cchRestore);
+
+    if (pFocusContext)
+    {
+        if (dwTextLayoutSinkCookie != TF_INVALID_COOKIE)
+        {
+            ITfSource *pFocusSource = NULL;
+            if (SUCCEEDED(pFocusContext->QueryInterface(IID_ITfSource, (void **)&pFocusSource)) && pFocusSource)
+            {
+                pFocusSource->UnadviseSink(dwTextLayoutSinkCookie);
+                pFocusSource->Release();
+            }
+        }
+        pFocusContext->Release();
+    }
 
     if (pThreadMgr)
     {
@@ -1089,6 +1288,7 @@ STDMETHODIMP CLiberPyTextService::Deactivate()
     if (bDictAcquired)
         LiberPyDictRelease();
 
+    --m_cDeactivating;
     return S_OK;
 }
 
@@ -1197,6 +1397,7 @@ void CLiberPyTextService::DetachFocusContext()
     ITfContext *pFocusContext = m_pFocusContext;
     DWORD dwCookie = m_dwTextLayoutSinkCookie;
 
+    ++m_ullFocusSeq;
     m_pFocusContext = NULL;
     m_dwTextLayoutSinkCookie = TF_INVALID_COOKIE;
 
@@ -1218,26 +1419,83 @@ void CLiberPyTextService::DetachFocusContext()
 void CLiberPyTextService::AttachFocusDoc(_In_opt_ ITfDocumentMgr *pDocMgr)
 {
     ITfContext *pTop = NULL;
+    ITfSource *pSource = NULL;
+    DWORD dwLayoutCookie = TF_INVALID_COOKIE;
+    ULONGLONG ullActivationSeq;
+    ULONGLONG ullFocusSeq;
 
+    AddRef();
     DetachFocusContext();
-    if (!pDocMgr)
+    if (!pDocMgr || !m_pThreadMgr)
+    {
+        Release();
         return;
+    }
+
+    ullActivationSeq = m_ullActivationSeq;
+    ullFocusSeq = ++m_ullFocusSeq;
 
     if (FAILED(pDocMgr->GetTop(&pTop)) || !pTop)
-        return;
-
-    m_pFocusContext = pTop;
-    ITfSource *pSource = NULL;
-    if (SUCCEEDED(m_pFocusContext->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
     {
+        Release();
+        return;
+    }
+
+    if (!IsActivationCurrent(ullActivationSeq) || m_ullFocusSeq != ullFocusSeq)
+    {
+        pTop->Release();
+        Release();
+        return;
+    }
+
+    if (SUCCEEDED(pTop->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
+    {
+        if (!IsActivationCurrent(ullActivationSeq) || m_ullFocusSeq != ullFocusSeq)
+        {
+            pSource->Release();
+            pTop->Release();
+            Release();
+            return;
+        }
+
         if (FAILED(pSource->AdviseSink(IID_ITfTextLayoutSink,
                                        static_cast<ITfTextLayoutSink *>(this),
-                                       &m_dwTextLayoutSinkCookie)))
+                                       &dwLayoutCookie)))
         {
-            m_dwTextLayoutSinkCookie = TF_INVALID_COOKIE;
+            dwLayoutCookie = TF_INVALID_COOKIE;
         }
+
+        if (!IsActivationCurrent(ullActivationSeq) || m_ullFocusSeq != ullFocusSeq)
+        {
+            if (dwLayoutCookie != TF_INVALID_COOKIE &&
+                !(m_pFocusContext && IsSameComObject(pTop, m_pFocusContext) &&
+                  m_dwTextLayoutSinkCookie == dwLayoutCookie))
+            {
+                pSource->UnadviseSink(dwLayoutCookie);
+            }
+            pSource->Release();
+            pTop->Release();
+            Release();
+            return;
+        }
+
+        m_pFocusContext = pTop;
+        m_dwTextLayoutSinkCookie = dwLayoutCookie;
         pSource->Release();
+        Release();
+        return;
     }
+
+    if (!IsActivationCurrent(ullActivationSeq) || m_ullFocusSeq != ullFocusSeq)
+    {
+        pTop->Release();
+        Release();
+        return;
+    }
+
+    m_pFocusContext = pTop;
+    m_dwTextLayoutSinkCookie = TF_INVALID_COOKIE;
+    Release();
 }
 
 BOOL CLiberPyTextService::IsContextReadOnly(_In_ ITfContext *pContext)
@@ -1252,24 +1510,15 @@ BOOL CLiberPyTextService::IsContextReadOnly(_In_ ITfContext *pContext)
     return FALSE;
 }
 
-HRESULT CLiberPyTextService::DetachAndCancelActiveComposition(
+HRESULT CLiberPyTextService::CancelDetachedComposition(
     _In_opt_ ITfThreadMgr *pThreadMgr,
-    _In_ TfClientId tid)
+    _In_ TfClientId tid,
+    _In_opt_ ITfContext *pOldCtx,
+    _In_opt_ ITfComposition *pOldComp,
+    _In_opt_ PWSTR pwszRestore,
+    _In_ ULONG cchRestore)
 {
-    ITfContext *pOldCtx = m_pCompContext;
-    ITfComposition *pOldComp = m_pComposition;
-    PWSTR pwszRestore = m_pwszReplacedText;
-    ULONG cchRestore = m_cchReplacedText;
     HRESULT hr = S_OK;
-
-    m_pCompContext = NULL;
-    m_pComposition = NULL;
-    m_pwszReplacedText = NULL;
-    m_cchReplacedText = 0;
-    LiberPyCoreResetComposition(&m_Core);
-    if (m_cPendingOps == 0)
-        m_PredictedCore = m_Core;
-    LiberPyUiHide(&m_Ui);
 
     if (!pOldCtx || !pOldComp)
     {
@@ -1312,6 +1561,27 @@ HRESULT CLiberPyTextService::DetachAndCancelActiveComposition(
     pOldComp->Release();
     pOldCtx->Release();
     return hr;
+}
+
+HRESULT CLiberPyTextService::DetachAndCancelActiveComposition(
+    _In_opt_ ITfThreadMgr *pThreadMgr,
+    _In_ TfClientId tid)
+{
+    ITfContext *pOldCtx = m_pCompContext;
+    ITfComposition *pOldComp = m_pComposition;
+    PWSTR pwszRestore = m_pwszReplacedText;
+    ULONG cchRestore = m_cchReplacedText;
+
+    m_pCompContext = NULL;
+    m_pComposition = NULL;
+    m_pwszReplacedText = NULL;
+    m_cchReplacedText = 0;
+    LiberPyCoreResetComposition(&m_Core);
+    if (m_cPendingOps == 0)
+        m_PredictedCore = m_Core;
+    LiberPyUiHide(&m_Ui);
+
+    return CancelDetachedComposition(pThreadMgr, tid, pOldCtx, pOldComp, pwszRestore, cchRestore);
 }
 
 HRESULT CLiberPyTextService::RequestLayoutRefresh(_In_ ITfContext *pContext, _In_opt_ ITfContextView *pViewOpt)
