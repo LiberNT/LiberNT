@@ -22,11 +22,8 @@ static PPAGED_LOOKASIDE_LIST pgSendMsgLookasideList;
 INT PostMsgCount = 0;
 INT SendMsgCount = 0;
 PUSER_MESSAGE_QUEUE gpqCursor;
-ULONG_PTR gdwMouseMoveExtraInfo = 0;
+static PTHREADINFO gptiMouseMove;
 INPUT_MESSAGE_SOURCE gMouseInputSource = { IMDT_UNAVAILABLE, IMO_SYSTEM };
-static INPUT_MESSAGE_SOURCE gMouseMoveSource = { IMDT_UNAVAILABLE, IMO_SYSTEM };
-DWORD gdwMouseMoveTimeStamp = 0;
-static POINT gptMouseMove;
 LIST_ENTRY usmList;
 
 /* FUNCTIONS *****************************************************************/
@@ -723,60 +720,45 @@ MsqPostMouseMove(PTHREADINFO pti, MSG* Msg, LONG_PTR ExtraInfo)
 
        // If the mouse move message is existing on the list,
        if (Message->Msg.message == WM_MOUSEMOVE &&
-           (Message->Source.originId == IMO_SYSTEM) == (gMouseMoveSource.originId == IMO_SYSTEM))
+           (Message->Source.originId == IMO_SYSTEM) == (MessageQueue->MouseMoveSource.originId == IMO_SYSTEM))
        {
           // Overwrite the message with updated data!
           Message->Msg = *Msg;
           Message->ExtraInfo = ExtraInfo;
-          Message->Source = gMouseMoveSource;
+          Message->Source = MessageQueue->MouseMoveSource;
 
           MsqWakeQueue(pti, QS_MOUSEMOVE, TRUE);
           return;
        }
     }
 
-    MsqPostMessageEx(pti, Msg, TRUE, QS_MOUSEMOVE, 0, ExtraInfo, &gMouseMoveSource);
+    MsqPostMessageEx(pti, Msg, TRUE, QS_MOUSEMOVE, 0, ExtraInfo, &MessageQueue->MouseMoveSource);
 }
 
 /*
     Bring together the mouse move message.
     Named "Coalesce" from Amine email ;^) (jt).
  */
-static VOID
-MsqPostPendingMouseMove(
-    _In_ PTHREADINFO pti,
-    _In_ POINT Point)
+VOID FASTCALL
+IntCoalesceMouseMove(PTHREADINFO pti)
 {
+    PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
     MSG Msg;
-
-    // Force time stamp to update, keeping message time in sync.
-    if (gdwMouseMoveTimeStamp == 0)
-    {
-        gdwMouseMoveTimeStamp = EngGetTickCount32();
-    }
 
     // Build mouse move message.
     Msg.hwnd    = NULL;
     Msg.message = WM_MOUSEMOVE;
     Msg.wParam  = 0;
-    Msg.lParam  = MAKELONG(Point.x, Point.y);
-    Msg.time    = gdwMouseMoveTimeStamp;
-    Msg.pt      = Point;
+    Msg.lParam  = MAKELONG(MessageQueue->ptMouseMove.x, MessageQueue->ptMouseMove.y);
+    Msg.time    = MessageQueue->MouseMoveTime ? MessageQueue->MouseMoveTime : EngGetTickCount32();
+    Msg.pt      = MessageQueue->ptMouseMove;
 
     // Post the move.
-    MsqPostMouseMove(pti, &Msg, gdwMouseMoveExtraInfo);
-
-    // Zero the time stamp.
-    gdwMouseMoveTimeStamp = 0;
+    MsqPostMouseMove(pti, &Msg, MessageQueue->MouseMoveExtraInfo);
 
     // Clear flag since the move was posted.
-    pti->MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
-}
-
-VOID FASTCALL
-IntCoalesceMouseMove(PTHREADINFO pti)
-{
-    MsqPostPendingMouseMove(pti, gpsi->ptCursor);
+    MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
+    gptiMouseMove = NULL;
 }
 
 static VOID FASTCALL
@@ -885,6 +867,13 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
            Msg->hwnd = NULL;
    }
 
+   if (Msg->message == WM_MOUSEMOVE && gptiMouseMove &&
+       (!pwnd || pwnd->head.pti->MessageQueue != gptiMouseMove->MessageQueue))
+   {
+       gptiMouseMove->MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
+       gptiMouseMove = NULL;
+   }
+
    hdcScreen = IntGetScreenDC();
    CurInfo = IntGetSysCursorInfo();
 
@@ -936,15 +925,16 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
            if (!ToSink && !RawInputIsNoLegacy(pti->ppi, RIM_TYPEMOUSE))
            {
                if ((MessageQueue->QF_flags & QF_MOUSEMOVED) &&
-                   (gMouseMoveSource.originId == IMO_SYSTEM) != (gMouseInputSource.originId == IMO_SYSTEM))
+                   (MessageQueue->MouseMoveSource.originId == IMO_SYSTEM) != (gMouseInputSource.originId == IMO_SYSTEM))
                {
-                   MsqPostPendingMouseMove(pti, gptMouseMove);
+                   IntCoalesceMouseMove(pti);
                }
                MessageQueue->QF_flags |= QF_MOUSEMOVED;
-               gptMouseMove = Msg->pt;
-               gdwMouseMoveExtraInfo = dwExtraInfo;
-               gMouseMoveSource = gMouseInputSource;
-               gdwMouseMoveTimeStamp = Msg->time;
+               MessageQueue->ptMouseMove = Msg->pt;
+               MessageQueue->MouseMoveExtraInfo = dwExtraInfo;
+               MessageQueue->MouseMoveSource = gMouseInputSource;
+               MessageQueue->MouseMoveTime = Msg->time;
+               gptiMouseMove = pti;
                MsqWakeQueue(pti, QS_MOUSEMOVE, TRUE);
            }
        }
@@ -3054,6 +3044,11 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
    if (gpqCursor == MessageQueue)
    {
       gpqCursor = NULL;
+   }
+   if (gptiMouseMove == pti)
+   {
+      gptiMouseMove = NULL;
+      MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
    }
 }
 

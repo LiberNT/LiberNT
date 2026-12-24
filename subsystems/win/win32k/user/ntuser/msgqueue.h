@@ -85,6 +85,12 @@ typedef struct _USER_MESSAGE_QUEUE
   /* Extra information of the last pointer message retrieved, naming its pointer frame */
   LPARAM PointerExtraInfo;
 
+  /* Mouse move that is not in the list of hardware messages yet, valid with QF_MOUSEMOVED */
+  POINT ptMouseMove;
+  DWORD MouseMoveTime;
+  ULONG_PTR MouseMoveExtraInfo;
+  INPUT_MESSAGE_SOURCE MouseMoveSource;
+
   /* State of each key */
   BYTE afKeyRecentDown[256 / 8]; // 1 bit per key
   BYTE afKeyState[256 * 2 / 8]; // 2 bits per key
