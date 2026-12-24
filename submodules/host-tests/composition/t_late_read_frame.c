@@ -69,8 +69,7 @@ BOOL DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, BOOL Read
 BOOL DwmGpuComposeBegin(ULONG Color, const BYTE *Backdrop, BOOL Refresh, const RECT *Damage, ULONG Count)
 {
     Frames++;
-    FullFrames += Refresh && Count == 1 && Damage->left == 0 && Damage->top == 0 && Damage->right == Width &&
-                  Damage->bottom == Height;
+    FullFrames += Damage == NULL;
     return TRUE;
 }
 
