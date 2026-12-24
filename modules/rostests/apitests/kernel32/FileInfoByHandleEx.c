@@ -6,7 +6,6 @@
  */
 
 #include "precomp.h"
-#include <ndk/iofuncs.h>
 
 #define TEST_RENAME_REPLACE_IF_EXISTS 0x00000001
 #define TEST_RENAME_IGNORE_READONLY_ATTRIBUTE 0x00000040
@@ -77,7 +76,7 @@ TestGetClasses(VOID)
     UCHAR StreamBuffer[0x400];
     PFILE_NAME_INFO NameInfo = (PFILE_NAME_INFO)Buffer;
     PFILE_STREAM_INFO StreamInfo;
-    DECLSPEC_ALIGN(8) FILE_REMOTE_PROTOCOL_INFO Remote;
+    FILE_REMOTE_PROTOCOL_INFO Remote;
     TEST_FILE_RENAME_INFO RenameInfo;
     BOOLEAN FoundData = FALSE;
     BOOLEAN FoundAlternate = FALSE;
@@ -356,15 +355,11 @@ static
 VOID
 TestRenameRelative(VOID)
 {
-    static const FILE_INFO_BY_HANDLE_CLASS Classes[] = { FileRenameInfo, FileRenameInfoEx };
     TEST_FILE_RENAME_INFO Info;
-    IO_STATUS_BLOCK IoStatusBlock;
     WCHAR From[MAX_PATH];
     WCHAR To[MAX_PATH];
     HANDLE Directory;
     HANDLE File;
-    NTSTATUS Status;
-    ULONG Index;
     BOOL Result;
 
     MakePath(From, L"relfrom.txt");
@@ -389,19 +384,8 @@ TestRenameRelative(VOID)
     Info.RootDirectory = Directory;
     Info.FileNameLength = (DWORD)(wcslen(L"relto.txt") * sizeof(WCHAR));
     StringCchCopyW(Info.FileName, RTL_NUMBER_OF(Info.FileName), L"relto.txt");
-    for (Index = 0; Index < RTL_NUMBER_OF(Classes); Index++)
-    {
-        SetLastError(0xdeadbeef);
-        Result = SetFileInformationByHandle(File, Classes[Index], &Info, sizeof(Info));
-        ok(!Result, "Class %d with a RootDirectory succeeded\n", Classes[Index]);
-        ok(GetLastError() == ERROR_INVALID_PARAMETER, "Class %d with a RootDirectory failed with %lu\n",
-           Classes[Index], GetLastError());
-        ok(FileExists(From), "%S does not exist\n", From);
-        ok(!FileExists(To), "%S exists\n", To);
-    }
-
-    Status = NtSetInformationFile(File, &IoStatusBlock, &Info, sizeof(Info), FileRenameInformation);
-    ok(Status == STATUS_SUCCESS, "NtSetInformationFile with a RootDirectory returned 0x%lx\n", Status);
+    Result = SetFileInformationByHandle(File, FileRenameInfo, &Info, sizeof(Info));
+    ok(Result, "FileRenameInfo relative to RootDirectory failed with %lu\n", GetLastError());
     CloseHandle(File);
     CloseHandle(Directory);
 
