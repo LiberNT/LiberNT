@@ -2744,7 +2744,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_version();
         break;
     case WCMD_VERIFY:
+#ifdef __LIBERNT__
+        return_code = WCMD_verify(parms_start);
+#else
         return_code = WCMD_verify();
+#endif
         break;
     case WCMD_VOL:
         return_code = WCMD_volume();

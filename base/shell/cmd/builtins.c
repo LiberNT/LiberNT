@@ -4581,16 +4581,34 @@ RETURN_CODE WCMD_more(WCHAR *args)
  * it...
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_verify(const WCHAR *args)
+{
+    size_t length = wcslen(args);
+
+    while (length && (args[length - 1] == L' ' || args[length - 1] == L'\t'))
+        --length;
+    if (!length)
+        WCMD_output(WCMD_LoadMessage(WCMD_VERIFYPROMPT), verify_mode ? L"on" : L"off");
+    else if (length == 2 && !_wcsnicmp(args, L"on", length))
+        verify_mode = TRUE;
+    else if (length == 3 && !_wcsnicmp(args, L"off", length))
+        verify_mode = FALSE;
+    else
+    {
+        if (wcscspn(args, L" \t") >= length)
+            WCMD_output_stderr(WCMD_LoadMessage(WCMD_VERIFYERR));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+    return errorlevel = NO_ERROR;
+}
+#else
 RETURN_CODE WCMD_verify(void)
 {
     RETURN_CODE return_code = NO_ERROR;
 
     if (!param1[0])
-#ifdef __LIBERNT__
-        WCMD_output(WCMD_LoadMessage(WCMD_VERIFYPROMPT), verify_mode ? L"on" : L"off");
-#else
         WCMD_output(WCMD_LoadMessage(WCMD_VERIFYPROMPT), verify_mode ? L"ON" : L"OFF");
-#endif
     else if (lstrcmpiW(param1, L"ON") == 0)
         verify_mode = TRUE;
     else if (lstrcmpiW(param1, L"OFF") == 0)
@@ -4602,6 +4620,7 @@ RETURN_CODE WCMD_verify(void)
     }
     return errorlevel = return_code;
 }
+#endif
 
 /****************************************************************************
  * WCMD_version

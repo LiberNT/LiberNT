@@ -251,6 +251,7 @@ START_TEST(verify)
 {
     static const CHAR On[] = "VERIFY is on.\r\n";
     static const CHAR Off[] = "VERIFY is off.\r\n";
+    static const CHAR Invalid[] = "An incorrect parameter was\r\nentered for the command.\r\n";
     if (!SetupDirs("verify"))
         return;
 
@@ -261,6 +262,17 @@ START_TEST(verify)
     CheckCmd("verify on&verify oFf\t&verify", NULL, Off, "", 0);
     CheckCmd("verify on&verify&verify off&verify", NULL, "VERIFY is on.\r\nVERIFY is off.\r\n", "", 0);
     CheckCmd("verify on&verify\t", NULL, On, "", 0);
+    CheckCmd("verify off&verify on extra", NULL, "", "", 1);
+    CheckCmd("verify on&verify off off", NULL, "", "", 1);
+    CheckCmd("verify on&verify off\textra&verify", NULL, On, "", 0);
+    CheckCmd("verify off&verify on extra&verify", NULL, Off, "", 0);
+    CheckCmd("verify \"on\"", NULL, "", Invalid, 1);
+    CheckCmd("verify \"\"", NULL, "", Invalid, 1);
+    CheckCmd("verify on,off", NULL, "", Invalid, 1);
+    CheckCmd("verify on=", NULL, "", Invalid, 1);
+    CheckCmd("verify on;off", NULL, "", Invalid, 1);
+    CheckCmd("verify 1", NULL, "", Invalid, 1);
+    CheckCmd("verify off&verify \"on\"&verify", NULL, Off, Invalid, 0);
     CleanupDirs();
 }
 
