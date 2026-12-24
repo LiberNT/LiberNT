@@ -2568,6 +2568,7 @@ typedef struct _DWM_CHROME_READ
     HWND Window;
     PSURFACE Image;
     BOOLEAN Ready;
+    BOOLEAN Client;
 } DWM_CHROME_READ;
 
 static LIST_ENTRY g_ChromeReads = { &g_ChromeReads, &g_ChromeReads };
@@ -2635,8 +2636,48 @@ IntCompositionDwmChrome(_In_ PVOID Buffer)
     return Status;
 }
 
+static VOID
+IntCompositionFrameSize(_In_ PWND Wnd, _In_ LONG ClientY, _In_ BOOLEAN HasCaption,
+                        _Out_ PLONG FrameX, _Out_ PLONG FrameY, _Out_ PLONG CaptionHeight)
+{
+    RECT Inside;
+
+    NC_GetInsideRect(Wnd, &Inside);
+    *FrameX = max(0L, Inside.left);
+    *FrameY = max(0L, Inside.top);
+    *CaptionHeight = 0;
+    if (HasCaption && ClientY > 0)
+    {
+        LONG BarHeight = UserGetSystemMetrics((Wnd->ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
+
+        *CaptionHeight = min(ClientY, *FrameY + max(1L, BarHeight));
+    }
+}
+
+static BOOLEAN
+IntCompositionInFrame(_In_ PWND Wnd, _In_ const POINTL *Point)
+{
+    LONG FrameX, FrameY, CaptionHeight;
+
+    IntCompositionFrameSize(Wnd, Wnd->rcClient.top - Wnd->rcWindow.top, TRUE, &FrameX, &FrameY, &CaptionHeight);
+    return Point->y < CaptionHeight || Point->x < FrameX ||
+           Point->x >= Wnd->rcWindow.right - Wnd->rcWindow.left - FrameX ||
+           Point->y >= Wnd->rcWindow.bottom - Wnd->rcWindow.top - FrameY;
+}
+
+static BOOLEAN
+IntCompositionInReadableClient(_In_ const WND_REDIRECT *Redirect, _In_opt_ const POINTL *Point)
+{
+    if (Redirect->DxPublishedUpdateId == 0 || (Redirect->DxFlags & DWM_DX_PUBLISH_FLIP))
+        return FALSE;
+    return Point == NULL ||
+           (Point->x >= Redirect->DxClientX && Point->y >= Redirect->DxClientY &&
+            Point->x - Redirect->DxClientX < (LONG)Redirect->DxDrawWidth &&
+            Point->y - Redirect->DxClientY < (LONG)Redirect->DxDrawHeight);
+}
+
 PSURFACE
-IntCompositionReadChrome(_In_ HDC Source, _Out_ PSURFACE *Backing)
+IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _Out_ PSURFACE *Backing)
 {
     DWM_CHROME_READ Read = {0};
     LARGE_INTEGER Timeout;
@@ -2646,6 +2687,9 @@ IntCompositionReadChrome(_In_ HDC Source, _Out_ PSURFACE *Backing)
     BOOL Enter;
     NTSTATUS Status;
     ULONG Stride, Bytes;
+    HWND Owner;
+    POINTL Point = {0};
+    BOOLEAN Frame;
 
     *Backing = NULL;
     if (!g_DwmAttached || IntCompositionIsAttachedProcess() || UserIsEnteredShared() ||
@@ -2659,18 +2703,30 @@ IntCompositionReadChrome(_In_ HDC Source, _Out_ PSURFACE *Backing)
         DC_UnlockDc(Dc);
         return NULL;
     }
+    if (Pixel)
+    {
+        Point = *Pixel;
+        IntLPtoDP(Dc, &Point, 1);
+        Point.x += Dc->ptlDCOrig.x;
+        Point.y += Dc->ptlDCOrig.y;
+    }
     DC_UnlockDc(Dc);
     Enter = !UserIsEnteredExclusive();
     if (Enter)
         UserEnterExclusive();
-    Read.Window = IntWindowFromDCEx(Source, DCX_WINDOW);
-    Wnd = Read.Window ? UserGetWindowObject(Read.Window) : NULL;
+    Owner = IntWindowFromDCEx(Source, 0);
+    Wnd = Owner ? IntCompositionTopLevel(UserGetWindowObject(Owner)) : NULL;
     if (!Wnd || !g_DwmAttached || IntCompositionHeld() || !IntIsWindowVisible(Wnd) ||
-        (Wnd->style & (WS_CHILD | WS_MINIMIZE)) || (Wnd->style & WS_CAPTION) != WS_CAPTION ||
-        IntCompositionWindowNcDisabled(Wnd) || IntGetWindowDisplayAffinity(Wnd) != WDA_NONE)
+        (Wnd->style & WS_MINIMIZE) || IntGetWindowDisplayAffinity(Wnd) != WDA_NONE)
         goto Exit;
     Entry = IntCompositionFind(Wnd);
-    if (!Entry || !Entry->Redirect.psurf ||
+    if (!Entry)
+        goto Exit;
+    Read.Window = UserHMGetHandle(Wnd);
+    Read.Client = IntCompositionInReadableClient(&Entry->Redirect, Pixel ? &Point : NULL);
+    Frame = IntWindowFromDCEx(Source, DCX_WINDOW) == Read.Window && (Wnd->style & WS_CAPTION) == WS_CAPTION &&
+            !IntCompositionWindowNcDisabled(Wnd) && (!Pixel || IntCompositionInFrame(Wnd, &Point));
+    if ((!Frame && !Read.Client) || !Entry->Redirect.psurf ||
         !IntCompositionGetBufferSize(Entry->Redirect.cx, Entry->Redirect.cy, &Stride, &Bytes))
         goto Exit;
     HBITMAP Bitmap = GreCreateBitmapEx(Entry->Redirect.cx, Entry->Redirect.cy, Stride,
@@ -2693,7 +2749,7 @@ IntCompositionReadChrome(_In_ HDC Source, _Out_ PSURFACE *Backing)
     UserEnterExclusive();
     if (!IsListEmpty(&Read.Link))
         IntCompositionCompleteChrome(&Read, FALSE);
-    if (Status != STATUS_SUCCESS || !Read.Ready || IntWindowFromDCEx(Source, DCX_WINDOW) != Read.Window)
+    if (Status != STATUS_SUCCESS || !Read.Ready || IntWindowFromDCEx(Source, 0) != Owner)
     {
         SURFACE_ShareUnlockSurface(Read.Image);
         GDIOBJ_vDereferenceObject(&(*Backing)->BaseObject);
@@ -5640,6 +5696,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         DWM_CHROME_READ *Read = CONTAINING_RECORD(g_ChromeReads.Flink, DWM_CHROME_READ, Link);
         Frame.ChromeRequest = Read->Request;
         Frame.ChromeWindow = (ULONGLONG)(ULONG_PTR)Read->Window;
+        Frame.ChromeClient = Read->Client;
     }
     Frame.DmgL = rcDmg.left;
     Frame.DmgT = rcDmg.top;

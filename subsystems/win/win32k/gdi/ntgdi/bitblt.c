@@ -1150,7 +1150,7 @@ NtGdiMaskBlt(
 
     PSURFACE Backing = NULL, Chrome = NULL;
     if (hdcSrc && hdcSrc != hdcDest && !hbmMask && (dwRop4 & 0x00FFFFFF) == SRCCOPY)
-        Chrome = IntCompositionReadChrome(hdcSrc, &Backing);
+        Chrome = IntCompositionReadChrome(hdcSrc, NULL, &Backing);
     Ret = IntGdiMaskBlt(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc,
                         hbmMask, xMask, yMask, dwRop4, crBackColor, Chrome, Backing);
     if (Chrome)
@@ -2761,14 +2761,22 @@ IntGdiGetPixel(
     BOOL Prepared = FALSE;
     POINTL ptlSrc;
     RECT rcDest;
-    PSURFACE psurfSrc, psurfDest;
+    PSURFACE psurfSrc, psurfDest, Chrome, Backing;
 
+    ptlSrc.x = x;
+    ptlSrc.y = y;
+    Chrome = IntCompositionReadChrome(hdc, &ptlSrc, &Backing);
     IntCompositionPrepareScreenRead(hdc);
 
     /* Lock the DC */
     pdc = DC_LockDc(hdc);
     if (!pdc)
     {
+        if (Chrome)
+        {
+            SURFACE_ShareUnlockSurface(Chrome);
+            GDIOBJ_vDereferenceObject(&Backing->BaseObject);
+        }
         EngSetLastError(ERROR_INVALID_HANDLE);
         return CLR_INVALID;
     }
@@ -2819,6 +2827,12 @@ IntGdiGetPixel(
         goto leave;
     }
 
+    if (Chrome && psurfSrc == Backing)
+    {
+        IntGdiCompositeChrome(Chrome, Backing);
+        psurfSrc = Chrome;
+    }
+
     /* Allocate a surface */
     psurfDest = SURFACE_AllocSurface(STYPE_BITMAP,
                                      1,
@@ -2835,7 +2849,7 @@ IntGdiGetPixel(
 
         /* Translate from the source palette to RGB color without BkColor */
         EXLATEOBJ_vInitialize(&exlo,
-                              psurfSrc->ppal,
+                              pdc->dclevel.pSurface->ppal,
                               &gpalRGB,
                               CLR_INVALID,
                               CLR_INVALID,
@@ -2866,6 +2880,11 @@ leave:
     if (Prepared)
         DC_vFinishRead(pdc);
     DC_UnlockDc(pdc);
+    if (Chrome)
+    {
+        SURFACE_ShareUnlockSurface(Chrome);
+        GDIOBJ_vDereferenceObject(&Backing->BaseObject);
+    }
 
     /* Return the new RGB color or -1 on failure */
     return ulRGBColor;

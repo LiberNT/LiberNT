@@ -137,7 +137,7 @@ VOID IntCompositionUnload(VOID);
 NTSTATUS IntCompositionDwmGetFrame(_In_ PVOID pUser);
 NTSTATUS IntCompositionDwmFlush(VOID);
 NTSTATUS IntCompositionDwmChrome(_In_ PVOID Buffer);
-PSURFACE IntCompositionReadChrome(_In_ HDC Source, _Out_ PSURFACE *Backing);
+PSURFACE IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _Out_ PSURFACE *Backing);
 NTSTATUS IntCompositionDwmPresented(_In_ DWORD_PTR Param);
 
 /* Open a window FRONT section into dwm's process (ONEPARAM_ROUTINE_
