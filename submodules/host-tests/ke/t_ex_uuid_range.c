@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test how UUID time ranges run out and recover with a controlled clock
+ * PURPOSE:     Test UUID time ranges and the saved sequence number with a controlled clock
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -15,6 +15,9 @@
 #define CHECK_EQUAL(Actual, Expected) CheckEqual(__LINE__, (LONGLONG)(Actual), (LONGLONG)(Expected))
 
 static LONGLONG Clock;
+static BOOLEAN KeyAvailable, WriteFails;
+static ULONG StoredSequence = 0x123, Writes;
+static VOID (*DuringWrite)(VOID);
 
 static VOID CheckEqual(int Line, LONGLONG Actual, LONGLONG Expected)
 {
@@ -28,17 +31,63 @@ static VOID SetClock(LONGLONG Time)
     HostSetSystemTime((ULONG64)Time);
 }
 
+static BOOLEAN IsSequence(PUNICODE_STRING Name)
+{
+    return Name->Buffer[0] == L'S';
+}
+
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
 {
-    (void)Key; (void)Access; (void)Attributes;
-    return STATUS_OBJECT_NAME_NOT_FOUND;
+    (void)Access; (void)Attributes;
+    *Key = (HANDLE)1;
+    return KeyAvailable ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 NTSTATUS NTAPI ZwCreateKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, ULONG TitleIndex,
                            PUNICODE_STRING Class, ULONG Options, PULONG Disposition)
 {
-    (void)Key; (void)Access; (void)Attributes; (void)TitleIndex; (void)Class; (void)Options; (void)Disposition;
-    return STATUS_ACCESS_DENIED;
+    (void)Access; (void)Attributes; (void)TitleIndex; (void)Class; (void)Options; (void)Disposition;
+    *Key = (HANDLE)1;
+    return KeyAvailable ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+}
+
+NTSTATUS NTAPI ZwQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Class, PVOID Value,
+                               ULONG Length, PULONG Returned)
+{
+    PKEY_VALUE_PARTIAL_INFORMATION Partial = Value;
+
+    (void)Key; (void)Class; (void)Length; (void)Returned;
+    if (!IsSequence(Name))
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    Partial->DataLength = sizeof(StoredSequence);
+    RtlCopyMemory(Partial->Data, &StoredSequence, sizeof(StoredSequence));
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwSetValueKey(HANDLE Key, PUNICODE_STRING Name, ULONG TitleIndex, ULONG Type, PVOID Data, ULONG Length)
+{
+    VOID (*Callback)(VOID) = DuringWrite;
+    ULONG Value;
+
+    (void)Key; (void)TitleIndex; (void)Type;
+    if (!IsSequence(Name))
+        return STATUS_SUCCESS;
+    HOST_CHECK(Length == sizeof(Value));
+    RtlCopyMemory(&Value, Data, sizeof(Value));
+    DuringWrite = NULL;
+    if (Callback != NULL)
+        Callback();
+    Writes++;
+    if (WriteFails)
+        return STATUS_ACCESS_DENIED;
+    StoredSequence = Value;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwClose(HANDLE Key)
+{
+    (void)Key;
+    return STATUS_SUCCESS;
 }
 
 ULONG NTAPI RtlRandomEx(PULONG Seed)
@@ -77,6 +126,91 @@ static VOID CheckRanges(LONGLONG First, ULONG Count, ULONG ExpectedSequence)
         CHECK_EQUAL(Sequence, ExpectedSequence);
     }
     CheckExhausted();
+}
+
+static VOID Restart(VOID)
+{
+    RtlZeroMemory(&ExpUuidCachedValues, sizeof(ExpUuidCachedValues));
+    ExpUuidSequenceNumber = 0;
+    ExpUuidSequenceNumberNotSaved = FALSE;
+    ExpUuidInitialization();
+    SetClock(START);
+}
+
+static VOID CheckSaved(ULONG Sequence)
+{
+    CHECK_EQUAL(ExpUuidSequenceNumber, Sequence);
+    CHECK_EQUAL(StoredSequence, Sequence + EXP_UUID_SEQUENCE_LEAP);
+    CHECK_EQUAL(ExpUuidSequenceNumberNotSaved, FALSE);
+}
+
+static VOID CreateAfterRollback(VOID)
+{
+    UUID Uuid;
+
+    ExpUuidCachedValues.AllocatedCount = 0;
+    SetClock(Clock - 3600 * SECOND);
+    CHECK_EQUAL(ExUuidCreate(&Uuid), RPC_NT_UUID_LOCAL_ONLY);
+}
+
+static VOID AllocateAfterRollback(VOID)
+{
+    ULONG Sequence;
+
+    SetClock(Clock - 3600 * SECOND);
+    Allocate(&Sequence);
+}
+
+static VOID TestSavedSequence(VOID)
+{
+    ULONG Sequence;
+
+    KeyAvailable = TRUE;
+    Restart();
+    Allocate(&Sequence);
+    CHECK_EQUAL(Sequence, 0x123);
+    CheckSaved(0x123);
+
+    CreateAfterRollback();
+    CHECK_EQUAL(StoredSequence, 0x123 + EXP_UUID_SEQUENCE_LEAP);
+    CHECK_EQUAL(ExpUuidSequenceNumberNotSaved, TRUE);
+    CreateAfterRollback();
+    CHECK_EQUAL(HostRunWorkItems(), 1);
+    CheckSaved(0x125);
+    AllocateAfterRollback();
+    CheckSaved(0x126);
+
+    DuringWrite = CreateAfterRollback;
+    AllocateAfterRollback();
+    CheckSaved(0x128);
+    CHECK_EQUAL(HostRunWorkItems(), 0);
+    DuringWrite = AllocateAfterRollback;
+    AllocateAfterRollback();
+    CheckSaved(0x12A);
+    DuringWrite = AllocateAfterRollback;
+    CreateAfterRollback();
+    CHECK_EQUAL(HostRunWorkItems(), 1);
+    CheckSaved(0x12C);
+
+    Writes = 0;
+    WriteFails = TRUE;
+    AllocateAfterRollback();
+    CHECK_EQUAL(Writes, 1);
+    CHECK_EQUAL(StoredSequence, 0x12C + EXP_UUID_SEQUENCE_LEAP);
+    CHECK_EQUAL(ExpUuidSequenceNumberNotSaved, TRUE);
+    WriteFails = FALSE;
+    Allocate(&Sequence);
+    CheckSaved(0x12D);
+    CHECK_EQUAL(Writes, 2);
+    SetClock(Clock + SECOND);
+    Allocate(&Sequence);
+    CHECK_EQUAL(Writes, 2);
+
+    StoredSequence = 0x300;
+    Restart();
+    DuringWrite = AllocateAfterRollback;
+    Allocate(&Sequence);
+    CheckSaved(0x301);
 }
 
 int main(void)
@@ -119,5 +253,7 @@ int main(void)
     CHECK_EQUAL(Uuid.Data2, (USHORT)(Time >> 32));
     CHECK_EQUAL(Uuid.Data3, (USHORT)((USHORT)(Time >> 48) | 0x1000));
     CheckExhausted();
+    CHECK_EQUAL(HostRunWorkItems(), 1);
+    TestSavedSequence();
     return HOST_CHECK_DONE();
 }

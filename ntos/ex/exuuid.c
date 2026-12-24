@@ -23,6 +23,9 @@ LARGE_INTEGER ExpUuidLastTimeAllocated = {{0, 0}};
 ULONG ExpUuidSequenceNumber = 0;
 BOOLEAN ExpUuidSequenceNumberValid = FALSE;
 BOOLEAN ExpUuidSequenceNumberNotSaved = FALSE;
+BOOLEAN ExpUuidSequenceNumberSaving = FALSE;
+
+static WORK_QUEUE_ITEM ExpUuidSaveItem;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -236,27 +239,78 @@ ExpUuidWriteValue(
  * that no name it handed out can collide with.
  */
 static
-VOID
-ExpUuidSaveSequenceNumber(VOID)
+BOOLEAN
+ExpUuidWriteSequenceNumber(
+    _In_ ULONG SequenceNumber)
 {
     HANDLE Key;
-    ULONG Value = ExpUuidSequenceNumber + EXP_UUID_SEQUENCE_LEAP;
+    ULONG Value = SequenceNumber + EXP_UUID_SEQUENCE_LEAP;
+    NTSTATUS Status;
 
-    if (!NT_SUCCESS(ExpUuidOpenKey(&Key, TRUE)))
+    Status = ExpUuidOpenKey(&Key, TRUE);
+    if (!NT_SUCCESS(Status))
     {
-        return;
+        return FALSE;
     }
 
-    if (NT_SUCCESS(ExpUuidWriteValue(Key,
-                                     EXP_UUID_SEQUENCE_VALUE,
-                                     REG_DWORD,
-                                     &Value,
-                                     sizeof(Value))))
-    {
-        ExpUuidSequenceNumberNotSaved = FALSE;
-    }
+    Status = ExpUuidWriteValue(Key,
+                               EXP_UUID_SEQUENCE_VALUE,
+                               REG_DWORD,
+                               &Value,
+                               sizeof(Value));
 
     ZwClose(Key);
+
+    return NT_SUCCESS(Status);
+}
+
+static
+BOOLEAN
+ExpUuidStartSaving(VOID)
+{
+    if (!ExpUuidSequenceNumberNotSaved || ExpUuidSequenceNumberSaving)
+    {
+        return FALSE;
+    }
+
+    ExpUuidSequenceNumberSaving = TRUE;
+
+    return TRUE;
+}
+
+static
+VOID
+NTAPI
+ExpUuidSaveSequenceNumber(
+    _In_opt_ PVOID Context)
+{
+    ULONG SequenceNumber;
+    BOOLEAN Written = TRUE;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    PAGED_CODE();
+
+    ExAcquireFastMutex(&ExpUuidLock);
+
+    while (Written && ExpUuidSequenceNumberNotSaved)
+    {
+        SequenceNumber = ExpUuidSequenceNumber;
+        ExReleaseFastMutex(&ExpUuidLock);
+
+        Written = ExpUuidWriteSequenceNumber(SequenceNumber);
+
+        ExAcquireFastMutex(&ExpUuidLock);
+
+        if (Written && ExpUuidSequenceNumber == SequenceNumber)
+        {
+            ExpUuidSequenceNumberNotSaved = FALSE;
+        }
+    }
+
+    ExpUuidSequenceNumberSaving = FALSE;
+
+    ExReleaseFastMutex(&ExpUuidLock);
 }
 
 /*
@@ -265,7 +319,7 @@ ExpUuidSaveSequenceNumber(VOID)
  * says nothing about what came before.
  */
 static
-VOID
+ULONG
 ExpUuidLoadSequenceNumber(VOID)
 {
     LARGE_INTEGER Counter;
@@ -294,11 +348,7 @@ ExpUuidLoadSequenceNumber(VOID)
         Value = RtlRandomEx(&Seed);
     }
 
-    ExpUuidSequenceNumber = Value & 0x3FFF;
-    ExpUuidSequenceNumberValid = TRUE;
-    ExpUuidSequenceNumberNotSaved = TRUE;
-
-    ExpUuidSaveSequenceNumber();
+    return Value & 0x3FFF;
 }
 
 /*
@@ -312,6 +362,7 @@ ExpUuidPrepareValues(VOID)
 {
     UCHAR Node[sizeof(ExpUuidCachedValues.NodeId)];
     BOOLEAN HaveNode;
+    ULONG SequenceNumber;
 
     PAGED_CODE();
 
@@ -320,7 +371,7 @@ ExpUuidPrepareValues(VOID)
         return;
     }
 
-    ExpUuidLoadSequenceNumber();
+    SequenceNumber = ExpUuidLoadSequenceNumber();
 
     RtlZeroMemory(Node, sizeof(Node));
     HaveNode = ExpUuidLoadNode(Node);
@@ -336,6 +387,9 @@ ExpUuidPrepareValues(VOID)
     {
         RtlCopyMemory(ExpUuidCachedValues.NodeId, Node, sizeof(Node));
 
+        ExpUuidSequenceNumber = SequenceNumber;
+        ExpUuidSequenceNumberValid = TRUE;
+        ExpUuidSequenceNumberNotSaved = TRUE;
         ExpUuidSetClockSequence();
 
         ExpUuidCachedValues.AllocatedCount = 0;
@@ -478,6 +532,7 @@ NTAPI
 ExpUuidInitialization(VOID)
 {
     ExInitializeFastMutex(&ExpUuidLock);
+    ExInitializeWorkItem(&ExpUuidSaveItem, ExpUuidSaveSequenceNumber, NULL);
 
     ExpUuidCacheValid = FALSE;
     ExpUuidLastTimeAllocated.QuadPart = 0;
@@ -497,6 +552,7 @@ ExUuidCreate(
 {
     LARGE_INTEGER Range;
     ULONGLONG Time;
+    BOOLEAN Save = FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -516,6 +572,7 @@ ExUuidCreate(
 
         ExpUuidCachedValues.Time = (ULONGLONG)Range.QuadPart + EXP_UUID_EPOCH_BIAS;
         ExpUuidCachedValues.AllocatedCount = EXP_UUID_VALUES_PER_TICK;
+        Save = ExpUuidStartSaving();
     }
 
     ExpUuidCachedValues.AllocatedCount--;
@@ -531,6 +588,11 @@ ExUuidCreate(
                   sizeof(Uuid->Data4));
 
     ExReleaseFastMutex(&ExpUuidLock);
+
+    if (Save)
+    {
+        ExQueueWorkItem(&ExpUuidSaveItem, DelayedWorkQueue);
+    }
 
     /*
      * The node part is drawn rather than taken from a network address, so the
@@ -552,6 +614,7 @@ NtAllocateUuids(
     ULONG SafeRange;
     ULONG SafeSequence;
     UCHAR SafeSeed[6];
+    BOOLEAN Save;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -586,12 +649,13 @@ NtAllocateUuids(
     SafeRange = EXP_UUID_VALUES_PER_TICK;
     SafeSequence = ExpUuidSequenceNumber;
     RtlCopyMemory(SafeSeed, ExpUuidCachedValues.NodeId, sizeof(SafeSeed));
+    Save = ExpUuidStartSaving();
 
     ExReleaseFastMutex(&ExpUuidLock);
 
-    if (ExpUuidSequenceNumberNotSaved)
+    if (Save)
     {
-        ExpUuidSaveSequenceNumber();
+        ExpUuidSaveSequenceNumber(NULL);
     }
 
     _SEH2_TRY
@@ -642,6 +706,7 @@ NtSetUuidSeed(
     {
         RtlCopyMemory(SafeSeed, Seed, sizeof(SafeSeed));
     }
+
 
     ExAcquireFastMutex(&ExpUuidLock);
 
