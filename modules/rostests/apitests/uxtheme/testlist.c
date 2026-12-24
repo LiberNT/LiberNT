@@ -54,6 +54,7 @@ extern void func_ThemeShellTransition(void);
 extern void func_ThemeSysSize(void);
 
 extern void func_PanningFeedback(void);
+extern void func_WindowDcPixels(void);
 const struct test winetest_testlist[] =
 {
     { "BufferedPaintMirrored", func_BufferedPaintMirrored },
@@ -107,5 +108,6 @@ const struct test winetest_testlist[] =
     { "ThemeShellTransition", func_ThemeShellTransition },
     { "ThemeSysSize", func_ThemeSysSize },
     { "PanningFeedback", func_PanningFeedback },
+    { "WindowDcPixels", func_WindowDcPixels },
     { 0, 0 }
 };
