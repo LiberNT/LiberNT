@@ -1701,6 +1701,17 @@ START_TEST(fc_text_boundaries)
                     "***** B.TXT\r\n    1:   \tbeta\v \r\n*****\r\n\r\n"),
         PAIR("/U /W", L"\x3000\r\na\n\x2009", L"a\n", 0, SAME),
         PAIR("/L", "a\n\n", "a\n", 1, NULL),
+        PAIR("/W /N /LB1", "\na\n", "a\n", 1,
+             HEADER "Resync Failed.  Files are too different.\r\n"
+                    "***** A.TXT\r\n    2:  a\r\n***** B.TXT\r\n    1:  a\r\n*****\r\n\r\n"),
+        PAIR("/W /N /LB1", "\n\n\na\n", "b\n", 1,
+             HEADER "Resync Failed.  Files are too different.\r\n"
+                    "***** A.TXT\r\n***** B.TXT\r\n    1:  b\r\n*****\r\n\r\n"),
+        PAIR("/W /N /LB1", "\na\n", "\nb\n", 0, SAME),
+        PAIR("/W /N /LB2", "\na\n", "a\n", 0, SAME),
+        PAIR("/W /N /LB2", "a\n\nb\n", "a\nb\n", 1,
+             HEADER "***** A.TXT\r\n    3:  b\r\n***** B.TXT\r\n    2:  b\r\n*****\r\n\r\n"),
+        PAIR("/W /N /LB3", "a\n\nb\n", "a\nb\n", 0, SAME),
     };
 #undef PAIR
 #undef SAME

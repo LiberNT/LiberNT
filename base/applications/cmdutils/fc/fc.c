@@ -666,7 +666,7 @@ FreeLine(PFC_LINE Line)
 }
 
 static PFC_LINE
-ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
+ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory, PULONG Remaining)
 {
     PFC_LINE Line;
     WCHAR Key[FC_LINE_LIMIT + 1];
@@ -675,8 +675,9 @@ ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
 
     do
     {
-        if (!ReadPiece(Options, File, &Length))
+        if (!*Remaining || !ReadPiece(Options, File, &Length))
             return NULL;
+        --*Remaining;
         ++File->Number;
         if (IgnoreWhitespace)
             KeyLength = Compress(Raw, Key);
@@ -708,9 +709,11 @@ ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
 static BOOL
 FillLines(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
 {
-    while (File->Count < (ULONG)Options->Buffer)
+    ULONG Remaining = (ULONG)Options->Buffer - File->Count;
+
+    while (Remaining)
     {
-        PFC_LINE Line = ReadLine(Options, File, NoMemory);
+        PFC_LINE Line = ReadLine(Options, File, NoMemory, &Remaining);
 
         if (!Line)
             return !*NoMemory;
@@ -827,6 +830,7 @@ static int
 CompareText(PFC_OPTIONS Options)
 {
     BOOL Different = FALSE, NoMemory = FALSE;
+    BOOL IgnoreWhitespace = (Options->Seen & FC_SEEN_W) != 0;
     ULONG Matched, Index1, Index2;
 
     for (;;)
@@ -844,15 +848,20 @@ CompareText(PFC_OPTIONS Options)
         {
             DropLines(&Files[0], Matched);
             DropLines(&Files[1], Matched);
-            continue;
+            if (!IgnoreWhitespace || (!Files[0].Count && !Files[1].Count))
+                continue;
+            Matched = 0;
         }
         Different = TRUE;
         if (Matched)
         {
             DropLines(&Files[0], Matched - 1);
             DropLines(&Files[1], Matched - 1);
-            if (!FillLines(Options, &Files[0], &NoMemory) || !FillLines(Options, &Files[1], &NoMemory))
-                break;
+        }
+        if ((Matched || IgnoreWhitespace) &&
+            (!FillLines(Options, &Files[0], &NoMemory) || !FillLines(Options, &Files[1], &NoMemory)))
+        {
+            break;
         }
         if (FindResync(Options, &Index1, &Index2))
         {
