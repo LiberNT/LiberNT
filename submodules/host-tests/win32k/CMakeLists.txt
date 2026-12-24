@@ -29,3 +29,14 @@ target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
 target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
 set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+
+set(NtUserDir ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/keyboard_files.h SOURCE ${NtUserDir}/kbdlayout.c
+    FUNCTIONS UnloadKbdFile UserReleaseKeyboardImages?)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/keyboard_driver.h SOURCE ${NtUserDir}/main.c
+    FUNCTIONS DriverUnload)
+add_executable(win32k_keyboard_images t_keyboard_images.c
+    ${CMAKE_CURRENT_BINARY_DIR}/keyboard_files.h ${CMAKE_CURRENT_BINARY_DIR}/keyboard_driver.h)
+target_include_directories(win32k_keyboard_images PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.keyboard_images COMMAND win32k_keyboard_images)
+set_tests_properties(win32k.keyboard_images PROPERTIES TIMEOUT 30)
