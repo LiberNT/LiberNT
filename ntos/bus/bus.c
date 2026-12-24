@@ -827,7 +827,7 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
         PoStartNextPowerIrp(Irp);
         Forward = Device->Fdo;
         if (Forward && !Device->Pci && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
-            LbpPowerEvents(Stack->Parameters.Power.State.SystemState);
+            LbpSetSystemState(Device, Stack->Parameters.Power.State.SystemState);
         if (!Forward && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == DevicePowerState)
         {
             if (KeGetCurrentIrql() == PASSIVE_LEVEL)

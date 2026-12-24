@@ -169,6 +169,9 @@ NTSTATUS LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 VOID LbpQueryIdlePower(PBUS_DEVICE Device, PDEVICE_WAKE_DEPTH Depth, PBOOLEAN Cold);
 VOID LbpReleasePower(PBUS_DEVICE Device);
 VOID LbpInitializeAml(VOID);
+AML_NODE *LbpFirmwareRoot(VOID);
+VOID LbpRegisterSleepStates(PBUS_DEVICE Bus);
+VOID LbpSetSystemState(PBUS_DEVICE Bus, SYSTEM_POWER_STATE State);
 PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object);
 BOOLEAN LbpAmlOwned(VOID);
 BOOLEAN LbpSuspendAml(VOID);

@@ -266,6 +266,24 @@ if(ACPI_IASL)
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${POWER_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${POWER_AML}.aml\"")
 
+    set(HAL_SLEEP ${REACTOS_HOST_SOURCE_ROOT}/hal/halx86/acpi/sleep.c)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_types.h SOURCE ${HAL_SLEEP}
+        BLOCKS "#define ACPI_FADT_HW_REDUCED" "#define ACPI_GAS_SYSTEM_IO"
+            "typedef struct _HALP_ACPI_REGISTER" "} HALP_SLEEP_STATE, *PHALP_SLEEP_STATE;"
+            "static HALP_SLEEP_STATE HalpSleepStates" "static HALP_SLEEP_STATE HalpPowerOffState;"
+            "static PFACS HalpSleepFacs;" "static HALP_ACPI_REGISTER HalpSleepStatus;")
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h SOURCE ${HAL_SLEEP}
+        FUNCTIONS HalpSleepMapRegister HalpSleepReadRegister HalpSleepWriteRegister HalpSleepMapFacs HalpSleepMapRegisters
+            HalpSleepEnterState HalpAcpiPowerOffHandler HalpRegisterPowerOff HalpInitPowerManagement)
+    set(SLEEP_AML ${CMAKE_CURRENT_BINARY_DIR}/sleep)
+    add_custom_command(OUTPUT ${SLEEP_AML}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${SLEEP_AML} ${CMAKE_CURRENT_SOURCE_DIR}/sleep.asl
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/sleep.asl VERBATIM)
+    host_c_test(NAME acpi.sleep SOURCE t_sleep.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
+        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_types.h
+            ${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_code.h ${SLEEP_AML}.aml
+        INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${SLEEP_AML}.aml\"")
+
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/controller_module.h "#include \"controller_registration.h\"\n#include \"controller_add.h\"\n")
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_registration.h SOURCE ${BUS_DIR}/acpi.c FUNCTIONS LbpRegionRegistration)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/controller_add.h SOURCE ${BUS_DIR}/acpievent.c

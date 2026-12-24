@@ -18,6 +18,7 @@ typedef int NTSTATUS, BOOLEAN;
 enum { FALSE, TRUE };
 enum { BusRelations };
 enum { SystemPowerState, DevicePowerState };
+enum { PowerSystemWorking = 1, PowerSystemShutdown = 6 };
 enum { PowerDeviceUnspecified, PowerDeviceD0, PowerDeviceD1, PowerDeviceD2, PowerDeviceD3 };
 typedef union { int SystemState, DeviceState; } POWER_STATE;
 typedef struct
@@ -35,7 +36,7 @@ typedef struct { int OwnerThread; } MUTEX;
 typedef struct { void *Buffer; int Disabled; } INTERFACE;
 typedef struct _BUS_DEVICE
 {
-    struct _BUS_DEVICE *Self, *Physical, *Parent, *NextFunction, *DeviceExtension;
+    struct _BUS_DEVICE *Self, *Lower, *Physical, *Parent, *NextFunction, *DeviceExtension;
     LINK Link, Children;
     MUTEX Lock;
     INTERFACE Interface, SystemInterface;
@@ -55,7 +56,7 @@ typedef struct _IRP
     struct { NTSTATUS Status; unsigned Information; } IoStatus;
     PBUS_DEVICE Child;
     IO_STACK_LOCATION Stack;
-    int Completed, PowerStarted, Cancel, Pending;
+    int Completed, PowerStarted, Cancel, Pending, Skipped;
 } IRP, *PIRP;
 
 unsigned int HostChecks, HostCheckFailures;
@@ -63,7 +64,7 @@ static PBUS_DEVICE LbpFunctions;
 static BUS_DEVICE Bus;
 static int AmlHeld, CoolingHeld;
 static NTSTATUS FirmwareStatus;
-static int FirmwareCalls, FunctionCalls, Irql;
+static int FirmwareCalls, FunctionCalls, Irql, SystemState, ForwardedState;
 static INTERFACE *FailDisable;
 static unsigned Warnings;
 #define DPRINT1(...) (++Warnings)
@@ -74,7 +75,7 @@ typedef INTERFACE *PUNICODE_STRING;
 #define KeGetCurrentThread() 1
 #define KeWaitForSingleObject(lock,...) AcquireBus(lock)
 #define KeReleaseMutex(lock,...) ReleaseBus(lock)
-#define IoSkipCurrentIrpStackLocation(irp) HOST_CHECK(0)
+#define IoSkipCurrentIrpStackLocation(irp) (++(irp)->Skipped)
 #define IoCallDriver(lower,irp) (-1)
 #define IoDetachDevice(lower) HOST_CHECK(0)
 #define ObReferenceObject(device) (++(device)->References)
@@ -89,8 +90,8 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpRelations(...) STATUS_NOT_SUPPORTED
 #define LbpAcpiControl(...) STATUS_NOT_SUPPORTED
 #define LbpStopEvents(device) HOST_CHECK(0)
-#define LbpPowerEvents(state) HOST_CHECK(0)
-#define PoCallDriver(...) STATUS_NOT_SUPPORTED
+#define LbpSetSystemState(device,state) SetSystemState(device, state)
+#define PoCallDriver(lower,irp) CallLowerPower(lower, irp)
 #define LbpFreeMessages(device) ((void)0)
 #define LbpStopMessages(device) HOST_CHECK((device)->Lock.OwnerThread == KeGetCurrentThread())
 #define KeGetCurrentIrql() Irql
@@ -106,6 +107,21 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpCoolerPowered(device) HOST_CHECK(0)
 #define LbpStopThermal(device,removed) HOST_CHECK(0)
 #define LbpThermalControl(device,irp) STATUS_NOT_SUPPORTED
+
+static void
+SetSystemState(PBUS_DEVICE Device, int State)
+{
+    HOST_CHECK(Device == &Bus && Device->RemoveLock == 1 && !AmlHeld);
+    SystemState = State;
+}
+
+static NTSTATUS
+CallLowerPower(void *Lower, PIRP Irp)
+{
+    HOST_CHECK(Lower == Irp->Child->Lower && Irp->Skipped == 1 && Irp->PowerStarted && !Irp->Completed);
+    ForwardedState = SystemState;
+    return STATUS_PENDING;
+}
 
 static NTSTATUS
 IoAcquireRemoveLock(int *Lock, PIRP Irp)
@@ -360,6 +376,22 @@ TestDispatchLevel(void)
     Remove(&Child);
 }
 
+/* The firmware hears of the system state before the drivers below the bus do */
+static void
+TestSystemState(void)
+{
+    IRP Set = {.Child = &Bus, .Stack = {.MajorFunction = IRP_MJ_POWER, .MinorFunction = IRP_MN_SET_POWER}};
+    IRP Query;
+
+    Set.Stack.Parameters.Power.Type = SystemPowerState;
+    Set.Stack.Parameters.Power.State.SystemState = PowerSystemShutdown;
+    Query = Set;
+    Query.Stack.MinorFunction = IRP_MN_QUERY_POWER;
+    HOST_CHECK(LbpDispatch(&Bus, &Query) == STATUS_PENDING && !SystemState && Query.Skipped == 1);
+    HOST_CHECK(LbpDispatch(&Bus, &Set) == STATUS_PENDING && !Set.Completed && !Bus.RemoveLock);
+    HOST_CHECK(SystemState == PowerSystemShutdown && ForwardedState == PowerSystemShutdown);
+}
+
 static void
 TestPower(void)
 {
@@ -486,13 +518,16 @@ TestButton(void)
 
 int main(int argc, char **argv)
 {
-    Bus.Self = &Bus;
+    Bus.Self = Bus.DeviceExtension = &Bus;
     Bus.Fdo = 1;
     Bus.Children.Flink = Bus.Children.Blink = &Bus.Children;
     if (argc == 2 && !strcmp(argv[1], "power"))
         TestPower();
     else if (argc == 2 && !strcmp(argv[1], "dispatch"))
+    {
         TestDispatchLevel();
+        TestSystemState();
+    }
     else if (argc == 2 && !strcmp(argv[1], "remove"))
         TestRemoval();
     else if (argc == 2 && !strcmp(argv[1], "button"))

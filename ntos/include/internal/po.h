@@ -340,6 +340,11 @@ NTAPI
 PopRegisterPowerStateHandler(
     _In_ PPOWER_STATE_HANDLER PowerStateHandler);
 
+BOOLEAN
+NTAPI
+PopGetPowerOffHandler(
+    _Out_ PPOWER_STATE_HANDLER Handler);
+
 NTSTATUS
 NTAPI
 PopShutdownSendDevices(

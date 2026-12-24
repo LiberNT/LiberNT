@@ -187,6 +187,13 @@ LbpReleaseAml(VOID)
     KeReleaseMutex(&LbpAmlMutex, FALSE);
 }
 
+AML_NODE *
+LbpFirmwareRoot(VOID)
+{
+    ASSERT(LbpAmlOwned());
+    return LbpNamespace;
+}
+
 BOOLEAN
 LbpSuspendAml(VOID)
 {
@@ -2142,7 +2149,10 @@ LbpDiscoverAcpi(PBUS_DEVICE Bus, PCM_RESOURCE_LIST Resources)
     if (NT_SUCCESS(Status))
         Status = LbpScanAcpi(Bus, TRUE);
     if (NT_SUCCESS(Status))
+    {
         LbpEnableEvents();
+        LbpRegisterSleepStates(Bus);
+    }
     if (NT_SUCCESS(Status))
         Status = LbpCreateFixedButton(Bus);
     if (NT_SUCCESS(Status))
