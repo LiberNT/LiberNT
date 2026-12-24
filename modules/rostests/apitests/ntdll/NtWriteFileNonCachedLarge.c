@@ -12,6 +12,9 @@
 #define CHECK_STRIDE (4UL * 1024 * 1024)
 #define VIEW_OFFSET (440UL * 1024 * 1024)
 #define VIEW_BYTES 0x10000
+#define PIECE_BYTES (16UL * 1024 * 1024)
+#define SECTOR_BYTES 512
+#define SMALL_BYTES (2 * PIECE_BYTES + 8 * PAGE_SIZE)
 
 static ULONG
 PageStamp(
@@ -156,6 +159,114 @@ TestWriteThrough(
     CheckFile(FileName, Case, WRITE_BYTES - TRIM_BYTES, Seed);
 }
 
+static VOID
+FillSmall(
+    _Out_writes_bytes_(SMALL_BYTES) PUCHAR Buffer,
+    _In_ ULONG Seed)
+{
+    ULONG i;
+
+    for (i = 0; i < SMALL_BYTES / sizeof(ULONG); i++)
+        ((PULONG)Buffer)[i] = i * 0x9E3779B1UL + Seed;
+}
+
+static ULONG
+FirstDifference(
+    _In_reads_bytes_(Length) const UCHAR *First,
+    _In_reads_bytes_(Length) const UCHAR *Second,
+    _In_ ULONG Length)
+{
+    return (ULONG)RtlCompareMemory(First, Second, Length);
+}
+
+static VOID
+TestPieceBoundary(
+    _In_ PCWSTR FileName,
+    _In_ PUCHAR Buffer,
+    _In_ BOOL Buffering,
+    _In_ BOOL Mapped,
+    _In_ ULONG Offset,
+    _In_ ULONG Length)
+{
+    PUCHAR Expected = Buffer + SMALL_BYTES, Read = Buffer + 2 * SMALL_BYTES, View = NULL;
+    HANDLE File, Section = NULL;
+    LARGE_INTEGER Size = { { 0 } };
+    OVERLAPPED Position = { 0 };
+    DWORD Bytes = 0;
+    ULONG Same;
+
+    winetest_push_context("%s%s, %lu bytes at %lu", Buffering ? "write-through" : "no buffering", Mapped ? " with a view" : "",
+                          Length, Offset);
+    File = CreateFileW(FileName, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
+                       FILE_FLAG_WRITE_THROUGH | (Buffering ? 0 : FILE_FLAG_NO_BUFFERING), NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed, error %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        winetest_pop_context();
+        return;
+    }
+
+    FillSmall(Expected, 0x44444444);
+    ok(WriteFile(File, Expected, SMALL_BYTES, &Bytes, &Position) && Bytes == SMALL_BYTES, "%lu bytes, error %lu\n", Bytes,
+       GetLastError());
+    if (Mapped)
+    {
+        Section = CreateFileMappingW(File, NULL, PAGE_READONLY, 0, 0, NULL);
+        ok(Section != NULL, "CreateFileMappingW failed, error %lu\n", GetLastError());
+        if (Section)
+            View = MapViewOfFile(Section, FILE_MAP_READ, 0, 0, SMALL_BYTES);
+        ok(View != NULL, "MapViewOfFile failed, error %lu\n", GetLastError());
+        if (View)
+        {
+            Same = FirstDifference(View, Expected, SMALL_BYTES);
+            ok(Same == SMALL_BYTES, "the view is different at %lu before the write\n", Same);
+        }
+    }
+
+    FillSmall(Buffer, 0x55555555);
+    RtlCopyMemory(Expected + Offset, Buffer, Length);
+    Position.Offset = Offset;
+    ok(WriteFile(File, Buffer, Length, &Bytes, &Position), "WriteFile failed, error %lu\n", GetLastError());
+    ok(Bytes == Length, "%lu bytes written\n", Bytes);
+    ok(GetFileSizeEx(File, &Size) && Size.QuadPart == SMALL_BYTES, "the size is %I64d\n", Size.QuadPart);
+    if (View)
+    {
+        Same = FirstDifference(View, Expected, SMALL_BYTES);
+        ok(Same == SMALL_BYTES, "the view is different at %lu\n", Same);
+        UnmapViewOfFile(View);
+    }
+    if (Section)
+        CloseHandle(Section);
+    Position.Offset = 0;
+    ok(ReadFile(File, Read, SMALL_BYTES, &Bytes, &Position) && Bytes == SMALL_BYTES, "%lu bytes, error %lu\n", Bytes,
+       GetLastError());
+    Same = FirstDifference(Read, Expected, SMALL_BYTES);
+    ok(Same == SMALL_BYTES, "the file is different at %lu\n", Same);
+    CloseHandle(File);
+    winetest_pop_context();
+}
+
+static VOID
+TestPieceBoundaries(
+    _In_ PCWSTR FileName,
+    _In_ PUCHAR Buffer)
+{
+    static const ULONG Lengths[] =
+    {
+        PIECE_BYTES - SECTOR_BYTES, PIECE_BYTES, PIECE_BYTES + SECTOR_BYTES, 2 * PIECE_BYTES, 2 * PIECE_BYTES + SECTOR_BYTES
+    };
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Lengths); i++)
+    {
+        TestPieceBoundary(FileName, Buffer, FALSE, FALSE, 0, Lengths[i]);
+        TestPieceBoundary(FileName, Buffer, FALSE, FALSE, SECTOR_BYTES, Lengths[i]);
+        TestPieceBoundary(FileName, Buffer, TRUE, FALSE, 0, Lengths[i] + 1);
+        TestPieceBoundary(FileName, Buffer, TRUE, TRUE, 1, Lengths[i]);
+        TestPieceBoundary(FileName, Buffer, TRUE, TRUE, PAGE_SIZE, Lengths[i] - 1);
+    }
+}
+
 START_TEST(NtWriteFileNonCachedLarge)
 {
     WCHAR TempPath[MAX_PATH], FileName[MAX_PATH];
@@ -170,6 +281,7 @@ START_TEST(NtWriteFileNonCachedLarge)
         TestNewFile(FileName, Buffer);
         TestWriteThrough(FileName, Buffer, FALSE);
         TestWriteThrough(FileName, Buffer, TRUE);
+        TestPieceBoundaries(FileName, Buffer);
         ok(DeleteFileW(FileName), "DeleteFileW failed, error %lu\n", GetLastError());
     }
     else
