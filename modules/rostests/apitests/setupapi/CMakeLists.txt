@@ -71,6 +71,7 @@ list(APPEND SOURCE
     AddRegRegistryView.c
     SetupInstallServicesFromInfSectionEx.c
     SetupOpenAppendInfFile.c
+    PublishedInfReuse.c
     RamdiskBus.c
     ReenumerateFlags.c
     ServiceFilterNoLegacyNode.c

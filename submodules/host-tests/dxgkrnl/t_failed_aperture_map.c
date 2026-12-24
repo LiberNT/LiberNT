@@ -44,6 +44,7 @@ VOID NTAPI DxgkRetireCompletedDmaBuffers(_In_ PDXGKRNL_ADAPTER CallAdapter)
 {
     HOST_CHECK(CallAdapter == &Adapter && Unmaps == 0);
     Adapter.LastCompletedSubmissionFenceId = Submissions;
+    Adapter.NodeLastCompletedFenceId[DxgkpPagingNode(&Adapter, 0)] = Submissions;
 }
 
 NTSTATUS
@@ -146,6 +147,7 @@ static void Reset(void)
     TwoPasses = FALSE;
     RefusedSubmission = 0;
     Adapter.LastCompletedSubmissionFenceId = 0;
+    Adapter.NodeLastCompletedFenceId[DxgkpPagingNode(&Adapter, 0)] = 0;
     HOST_CHECK(BuffersHeld == 0);
 }
 

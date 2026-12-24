@@ -593,6 +593,7 @@ KMT_TESTFUNC Test_NdisWdiStationCaps;
 KMT_TESTFUNC Test_NdisProcessorGroup;
 KMT_TESTFUNC Test_NdisLegacyHelpers;
 KMT_TESTFUNC Test_NdisMiniportCharacteristics;
+KMT_TESTFUNC Test_NdisWriteEventLogEntry;
 KMT_TESTFUNC Test_NpfsConnect;
 KMT_TESTFUNC Test_NpfsCreate;
 KMT_TESTFUNC Test_NpfsFileInfo;
@@ -620,6 +621,7 @@ KMT_TESTFUNC Test_PoFxState;
 KMT_TESTFUNC Test_PoRequestPowerIrpIrql;
 KMT_TESTFUNC Test_PoPowerLimit;
 KMT_TESTFUNC Test_TmTransactions;
+KMT_TESTFUNC Test_PoDefinedPowerSetting;
 KMT_TESTFUNC Test_PoPowerSettings;
 KMT_TESTFUNC Test_PoThermalZone;
 KMT_TESTFUNC Test_PoThermalZonePolicy;
@@ -1256,6 +1258,7 @@ const KMT_TEST TestList[] =
     { "NdisProcessorGroup",                 Test_NdisProcessorGroup },
     { "NdisLegacyHelpers",                  Test_NdisLegacyHelpers },
     { "NdisMiniportCharacteristics",        Test_NdisMiniportCharacteristics },
+    { "NdisWriteEventLogEntry",             Test_NdisWriteEventLogEntry },
     { "NpfsConnect",                        Test_NpfsConnect },
     { "NpfsCreate",                         Test_NpfsCreate },
     { "NpfsFileInfo",                       Test_NpfsFileInfo },
@@ -1287,6 +1290,7 @@ const KMT_TEST TestList[] =
     { "PoRequestPowerIrpIrql",              Test_PoRequestPowerIrpIrql },
     { "PoPowerLimit",                       Test_PoPowerLimit },
     { "TmTransactions",                     Test_TmTransactions },
+    { "PoDefinedPowerSetting",              Test_PoDefinedPowerSetting },
     { "PoPowerSettings",                    Test_PoPowerSettings },
     { "PoThermalZone",                      Test_PoThermalZone },
     { "PoThermalZonePolicy",                Test_PoThermalZonePolicy },

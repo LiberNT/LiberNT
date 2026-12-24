@@ -173,7 +173,6 @@ QueuedDispatch(
 /* The start of a thread of its own goes on once the request has been sent */
 static
 NTSTATUS
-NTAPI
 QueuedStart(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,

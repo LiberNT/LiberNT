@@ -529,6 +529,7 @@ windows/system32/hnetcfg.dll
 windows/system32/hostname.exe
 windows/system32/hotplug.dll
 windows/system32/httpapi.dll
+windows/system32/icacls.exe
 windows/system32/icmp.dll
 windows/system32/icu.dll
 windows/system32/icuin.dll
@@ -684,6 +685,7 @@ windows/system32/mfplay.dll
 windows/system32/mfreadwrite.dll
 windows/system32/mfsrcsnk.dll
 windows/system32/mgmtapi.dll
+windows/system32/mi.dll
 windows/system32/midimap.dll
 windows/system32/mlang.dll
 windows/system32/mmc.exe
@@ -952,6 +954,7 @@ windows/system32/webservices.dll
 windows/system32/wer.dll
 windows/system32/werfault.exe
 windows/system32/wevtapi.dll
+windows/system32/wevtutil.exe
 windows/system32/wevtsvc.dll
 windows/system32/where.exe
 windows/system32/whoami.exe
@@ -1212,6 +1215,7 @@ windows/syswow64/hlink.dll
 windows/syswow64/hnetcfg.dll
 windows/syswow64/hostname.exe
 windows/syswow64/httpapi.dll
+windows/syswow64/icacls.exe
 windows/syswow64/iccvid.dll
 windows/syswow64/icmp.dll
 windows/syswow64/icu.dll
@@ -1271,6 +1275,7 @@ windows/syswow64/mfplay.dll
 windows/syswow64/mfreadwrite.dll
 windows/syswow64/mfsrcsnk.dll
 windows/syswow64/mgmtapi.dll
+windows/syswow64/mi.dll
 windows/syswow64/midimap.dll
 windows/syswow64/mlang.dll
 windows/syswow64/mmc.exe
@@ -1476,6 +1481,7 @@ windows/syswow64/vbscript.dll
 windows/syswow64/verifier.dll
 windows/syswow64/version.dll
 windows/syswow64/vssapi.dll
+windows/syswow64/wbem/mofd.dll
 windows/syswow64/wbem/wbemdisp.dll
 windows/syswow64/wbem/wbemprox.dll
 windows/syswow64/wbem/wmiutils.dll
@@ -1484,6 +1490,7 @@ windows/syswow64/webservices.dll
 windows/syswow64/wer.dll
 windows/syswow64/werfault.exe
 windows/syswow64/wevtapi.dll
+windows/syswow64/wevtutil.exe
 windows/syswow64/where.exe
 windows/syswow64/whoami.exe
 windows/syswow64/win32u.dll

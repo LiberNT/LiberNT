@@ -319,6 +319,8 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_BACKDROP_NC_EXTEND_RIGHT L"LiberNT.Dwm.BackdropNcExtendRight"
 #define DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM L"LiberNT.Dwm.BackdropNcExtendBottom"
 #define DWM_PROP_FRAME_ALPHA          L"LiberNT.Dwm.FrameAlpha"
+/* The window's GDI painting in its extended frame is opaque, black aside, as LiberNT's shell windows expect */
+#define DWM_PROP_OPAQUE_FRAME_PAINT   L"LiberNT.Dwm.OpaqueFramePaint"
 #define DWM_PROP_CAPTION_CLOSE        L"LiberNT.Dwm.CaptionClose"
 #define DWM_PROP_CAPTION_MAXIMIZE     L"LiberNT.Dwm.CaptionMaximize"
 #define DWM_PROP_CAPTION_MINIMIZE     L"LiberNT.Dwm.CaptionMinimize"
@@ -468,6 +470,7 @@ DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
 #define DWM_CHROME_DWM_CAPTION    0x00000200u
 #define DWM_CHROME_CLASSIC        0x00000400u
 #define DWM_CHROME_DWM_FRAME      0x00000800u
+#define DWM_CHROME_OPAQUE_PAINT   0x00001000u /* see DWM_PROP_OPAQUE_FRAME_PAINT */
 
 #define DWM_ANIM_MINIMIZE 1u
 #define DWM_ANIM_RESTORE  2u

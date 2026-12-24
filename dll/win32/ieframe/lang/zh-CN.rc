@@ -43,8 +43,8 @@ IDR_BROWSE_MAIN_MENU MENU
 
 STRINGTABLE
 {
-    IDS_INTERNET "Internet浏览器"
-    IDS_INTERNET_DESCRIPTION "Opens a Web browser and displays information on the Internet."
+    IDS_INTERNET "Internet 浏览器"
+    IDS_INTERNET_DESCRIPTION "打开 Web 浏览器并显示 Internet 上的信息。"
 
     IDS_TB_BACK             "后退"
     IDS_TB_FORWARD          "前进"
@@ -86,32 +86,32 @@ FONT 9, "宋体"
 #ifdef __LIBERNT__
 STRINGTABLE
 {
-    IDS_INTSHCUT_OPEN           "&Open"
-    IDS_INTSHCUT_NEWNAME        "New Internet Shortcut"
-    IDS_INTSHCUT_RUN_NORMAL     "Normal window"
-    IDS_INTSHCUT_RUN_MINIMIZED  "Minimized"
-    IDS_INTSHCUT_RUN_MAXIMIZED  "Maximized"
-    IDS_INTSHCUT_OPEN_HELP      "Opens this page."
-    IDS_COMMBAND_REFRESH        "&Refresh"
-    IDS_COMMBAND_OPENWINDOW     "&Open in window"
-    IDS_INTERNET_FOLDER         "The Internet"
+    IDS_INTSHCUT_OPEN           "打开(&O)"
+    IDS_INTSHCUT_NEWNAME        "新建 Internet 快捷方式"
+    IDS_INTSHCUT_RUN_NORMAL     "正常窗口"
+    IDS_INTSHCUT_RUN_MINIMIZED  "最小化"
+    IDS_INTSHCUT_RUN_MAXIMIZED  "最大化"
+    IDS_INTSHCUT_OPEN_HELP      "打开此页。"
+    IDS_COMMBAND_REFRESH        "刷新(&R)"
+    IDS_COMMBAND_OPENWINDOW     "在窗口中打开(&O)"
+    IDS_INTERNET_FOLDER         "Internet"
 }
 
 IDD_INTSHCUT_PROP DIALOGEX 0, 0, 252, 218
 STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
-CAPTION "Web Document"
-FONT 8, "MS Shell Dlg"
+CAPTION "Web 文档"
+FONT 9, "宋体"
 {
     ICON "", IDC_INTSHCUT_ICON, 8, 8, 21, 20
     EDITTEXT IDC_INTSHCUT_NAME, 44, 12, 200, 12, ES_READONLY | ES_AUTOHSCROLL | NOT WS_BORDER | NOT WS_TABSTOP
     CONTROL "", -1, "Static", SS_ETCHEDHORZ, 8, 35, 236, 1
-    LTEXT "&URL:", -1, 8, 46, 60, 10
+    LTEXT "URL(&U)：", -1, 8, 46, 60, 10
     EDITTEXT IDC_INTSHCUT_URL, 72, 44, 172, 12, ES_AUTOHSCROLL
-    LTEXT "Shortcut &key:", -1, 8, 64, 60, 10
+    LTEXT "快捷键(&K)：", -1, 8, 64, 60, 10
     CONTROL "", IDC_INTSHCUT_HOTKEY, "msctls_hotkey32", WS_BORDER | WS_TABSTOP, 72, 62, 172, 12
-    LTEXT "&Run:", -1, 8, 82, 60, 10
+    LTEXT "运行方式(&R)：", -1, 8, 82, 60, 10
     COMBOBOX IDC_INTSHCUT_SHOWCMD, 72, 80, 172, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     CONTROL "", -1, "Static", SS_ETCHEDHORZ, 8, 102, 236, 1
-    PUSHBUTTON "&Change Icon...", IDC_INTSHCUT_CHANGEICON, 72, 110, 70, 14
+    PUSHBUTTON "更改图标(&C)...", IDC_INTSHCUT_CHANGEICON, 72, 110, 70, 14
 }
 #endif

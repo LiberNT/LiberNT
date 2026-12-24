@@ -119,5 +119,24 @@ HKCR
     ForceRemove JSFile = s 'JScript Script File'
     {
         ScriptEngine = s 'JScript'
+        Shell = s 'Open'
+        {
+            Edit
+            {
+                Command = s '%SystemRoot%\system32\notepad.exe %%1'
+            }
+            Open
+            {
+                Command = s '%SystemRoot%\system32\wscript.exe "%%1" %%*'
+            }
+            Open2
+            {
+                Command = s '%SystemRoot%\system32\cscript.exe "%%1" %%*'
+            }
+            Print
+            {
+                Command = s '%SystemRoot%\system32\notepad.exe /p %%1'
+            }
+        }
     }
 }

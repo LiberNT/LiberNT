@@ -195,7 +195,6 @@ set(COMPAT_RUNTIME_MODULES
     lz32
     magnification
     mapi32
-    mbedtls
     mciavi32
     mcicda
     mciqtz32
@@ -214,10 +213,12 @@ set(COMPAT_RUNTIME_MODULES
     mfreadwrite
     mfsrcsnk
     mgmtapi
+    mi
     midimap
     mlang
     mmcshext
     mmdevapi
+    mofd
     monofusion
     monohost
     mp3dmod
@@ -309,6 +310,10 @@ set(COMPAT_RUNTIME_MODULES
     opcservices
     opengl32
     pdh
+    perfctrs
+    perfdisk
+    perfos
+    perfproc
     photometadatahandler
     portabledevicetypes
     powrprof
@@ -318,6 +323,7 @@ set(COMPAT_RUNTIME_MODULES
     profapi
     propsys
     psapi
+    pwrshsip
     qasf
     qcap
     qedit
