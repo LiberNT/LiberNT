@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <libernt/dwmframe.h>
+#include <libernt/dwmprof.h>
 
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 
@@ -188,6 +189,97 @@ Done:
     if (Open)
         SetPropW(Desktop, DWM_PROP_OPEN_TRANSITION, Open);
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
+}
+
+typedef HRESULT (WINAPI *PFN_TRACE_START)(ULONG *);
+typedef HRESULT (WINAPI *PFN_TRACE_STOP)(ULONG, DPT_SNAPSHOT *, ULONG);
+
+/* What the compositor uploads in a few frames of a closing window, in screens; the window behind is not repainted */
+static double
+UploadedScreens(PFN_TRACE_START Start, PFN_TRACE_STOP Stop, PFN_DWM_FLUSH pFlush, PCWSTR Wallpaper, ULONGLONG *Frames)
+{
+    static DPT_SNAPSHOT Snapshot;
+    double Screen = (double)GetSystemMetrics(SM_CXVIRTUALSCREEN) * GetSystemMetrics(SM_CYVIRTUALSCREEN) * sizeof(ULONG);
+    ULONG Session = 0, Frame;
+    HRESULT hr;
+
+    *Frames = 0;
+    hr = Start(&Session);
+    ok(hr == S_OK, "DwmProfileStartCapture returned %#lx\n", hr);
+    if (FAILED(hr))
+        return 0.0;
+    if (Wallpaper)
+        ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Wallpaper, 0), "The wallpaper could not be set again\n");
+    for (Frame = 0; Frame < 4; ++Frame)
+        pFlush();
+    ZeroMemory(&Snapshot, sizeof(Snapshot));
+    hr = Stop(Session, &Snapshot, sizeof(Snapshot));
+    ok(SUCCEEDED(hr) && (Snapshot.Available & 1), "DwmProfileStopCapture returned %#lx, domains %#lx\n", hr,
+       Snapshot.Available);
+    *Frames = Snapshot.Domain[0].Counter[DPT_BEGIN].Completed;
+    return Snapshot.Domain[0].Counter[DPT_CPU_UPLOAD].Bytes / Screen;
+}
+
+START_TEST(close_transition_wallpaper)
+{
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll"), Profiler = LoadLibraryW(L"dwmprof.dll");
+    PFN_DWM_FLUSH pFlush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
+    PFN_TRACE_START Start = Profiler ? (PFN_TRACE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
+    PFN_TRACE_STOP Stop = Profiler ? (PFN_TRACE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
+    HWND Desktop = GetDesktopWindow(), Face;
+    HANDLE Open = GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION), Close = GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION);
+    ANIMATIONINFO Saved = { sizeof(Saved) }, Animate = { sizeof(Animate), 1 };
+    WCHAR Wallpaper[MAX_PATH] = L"";
+    WNDCLASSW Class = { 0 };
+    ULONGLONG Frames;
+    double Screens;
+
+    if (!pFlush || !Start || !Stop)
+    {
+        skip("The compositor has no presentation trace\n");
+        return;
+    }
+    SystemParametersInfoW(SPI_GETANIMATION, sizeof(Saved), &Saved, 0);
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Animate), &Animate, 0);
+    RemovePropW(Desktop, DWM_PROP_OPEN_TRANSITION);
+    SetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION, (HANDLE)(ULONG_PTR)DWM_OPEN_TRANSITION_PACK(950, 160));
+    SetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_PROGRESS, (HANDLE)(ULONG_PTR)(500 + 1));
+    Class.lpfnWndProc = CloseWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"DwmCloseTransition";
+    RegisterClassW(&Class);
+    Face = CloseFace();
+    ok(Face != NULL, "The window could not be created\n");
+    if (Face)
+    {
+        pFlush();
+        ShowWindow(Face, SW_HIDE);
+        pFlush();
+        pFlush();
+        Screens = UploadedScreens(Start, Stop, pFlush, NULL, &Frames);
+        ok(Frames != 0, "The closing window was not drawn\n");
+        ok(Screens < 1.0, "%I64u frames of a closing window uploaded the unchanged wallpaper, %.2f screens\n", Frames,
+           Screens);
+
+        ok(SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Wallpaper), Wallpaper, 0), "No wallpaper setting\n");
+        Screens = UploadedScreens(Start, Stop, pFlush, Wallpaper, &Frames);
+        ok(Screens >= 1.0, "%I64u frames after the wallpaper was set uploaded %.2f screens\n", Frames, Screens);
+
+        SetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_PROGRESS, (HANDLE)(ULONG_PTR)(1000 + 1));
+        pFlush();
+        DestroyWindow(Face);
+        pFlush();
+    }
+    UnregisterClassW(L"DwmCloseTransition", GetModuleHandleW(NULL));
+    RemovePropW(Desktop, DWM_PROP_CLOSE_TRANSITION_PROGRESS);
+    if (Close)
+        SetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION, Close);
+    else
+        RemovePropW(Desktop, DWM_PROP_CLOSE_TRANSITION);
+    if (Open)
+        SetPropW(Desktop, DWM_PROP_OPEN_TRANSITION, Open);
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
+    FreeLibrary(Profiler);
 }
 
 #define EXIT_ENV L"DWMSTACK_CLOSE_EXIT"
