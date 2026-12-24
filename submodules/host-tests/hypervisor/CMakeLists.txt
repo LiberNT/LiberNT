@@ -31,4 +31,11 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
         add_test(NAME hypervisor.${TEST} COMMAND hypervisor_${TEST})
         set_tests_properties(hypervisor.${TEST} PROPERTIES TIMEOUT 20)
     endforeach()
+
+    # Compiled against the kernel's own headers, which the main build provides
+    if(COMMAND host_c_test)
+        host_c_test(NAME hypervisor.pci_screen SOURCE t_pci_screen.c COMPONENT ntoskrnl
+                    INCLUDES ${HV_ROOT} ${HV_ROOT}/compat ${HV_ROOT}/amd64 ${HV_ROOT}/amd64/io ${HV_ROOT}/amd64/intel
+                             ${HV_ROOT}/amd64/amd)
+    endif()
 endif()
