@@ -29,6 +29,7 @@ option(HOST_TEST_CMFLUSHER "Build native registry lazy flusher tests" ON)
 option(HOST_TEST_NTDLL "Build native NT loader and runtime tests" ON)
 option(HOST_TEST_RTL "Build native kernel runtime library tests" ON)
 option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
+option(HOST_TEST_FTP "Build native FTP client tests" ON)
 option(HOST_TEST_GETMAC "Build native getmac tests" ON)
 option(HOST_TEST_POWERSHELL "Build native Windows PowerShell launcher tests" ON)
 option(HOST_TEST_LNTEXPAND "Build native storage expander tests" ON)
@@ -437,6 +438,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSTSC)
     add_subdirectory(mstsc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_FTP)
+    add_subdirectory(ftp)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_RDPSERVER)
