@@ -118,12 +118,14 @@ NTSTATUS SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered
 NTSTATUS SmbcLogonCommand(const LUID *LogonId, PCWSTR Command);
 BOOL SmbcLogonRefused(NTSTATUS Status);
 BOOL SmbcLogonExpire(PSMBC_SESSION Session);
+VOID SmbcLogonTend(VOID);
 VOID SmbcLogonLend(PCWSTR Server, const LUID *LogonId, const SMBC_CRED_RECORD *Account);
 
 /* credstore.c */
 BOOL SmbcStoreSetRecord(PCWSTR Server, PCWSTR User, PCWSTR Password, int PasswordChars, SMBC_CRED_RECORD *Record);
 BOOL SmbcStoreOwnAccount(const LUID *LogonId, PCWSTR Server, SMBC_CRED_RECORD *Record);
 BOOL SmbcStoreFind(const LUID *LogonId, PCWSTR Server, SMBC_CRED_RECORD *Record);
+BOOL SmbcStoreLogonEnded(const LUID *LogonId);
 
 /* link.c: the caller of SmbcLinkConnect holds Session->Lock */
 NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs);
@@ -137,5 +139,7 @@ VOID SmbcLinkStop(VOID);
  * data is the bytes the server took (a ULONG); NOTIFY's data is the server's notify list */
 NTSTATUS SmbcEngineWritePath(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params, PUCHAR Buffer,
                              ULONG Capacity, PULONG DataLength, PULONG Information, PCHAR Text, ULONG TextSize);
+/* a success of the write path that no caller waited for */
+VOID SmbcEngineTooLate(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params);
 
 #endif /* _SMBC_H_ */

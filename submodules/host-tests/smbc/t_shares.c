@@ -128,6 +128,44 @@ static void CheckError(DWORD Channel, DWORD Server, NET_API_STATUS Expected)
     ChannelError = ServerError = NO_ERROR;
 }
 
+static ULONG CountOf(const WCHAR *Text)
+{
+    ULONG Count = 0;
+
+    while (Text[Count] == L'r')
+        Count++;
+    return Count;
+}
+
+/* What a server says may be longer than what the page has room for: it is cut, and the next field is not read along */
+static void CheckLong(void)
+{
+    static char Long[400];
+    struct smb2_share_info_1 One = { 0 };
+    WCHAR Reply[1024], *Remark;
+    ULONG Length, Size;
+
+    for (Size = 254; Size < 400; Size += 29)
+    {
+        memset(Long, 'r', Size);
+        Long[Size] = 0;
+        One.netname = "data";
+        One.remark = Long;
+        Length = SmbcSharesPage(&One, 1, 0, 0, Reply, ARRAYSIZE(Reply));
+        HOST_CHECK(Length == wcslen(Reply) + 1);
+        Remark = wcsrchr(Reply, L'\t') + 1;
+        HOST_CHECK_MSG(CountOf(Remark) == min(Size, SMBC_MAX_NAME) && !wcscmp(Remark + CountOf(Remark), L"\n"),
+                       "a remark of %u characters: %u are left", (unsigned)Size, (unsigned)wcslen(Remark));
+        One.netname = Long;
+        One.remark = "remark";
+        Length = SmbcSharesPage(&One, 1, 0, 0, Reply, ARRAYSIZE(Reply));
+        HOST_CHECK(Length == wcslen(Reply) + 1);
+        HOST_CHECK_MSG(CountOf(Reply + 2) == min(Size, SMBC_MAX_NAME) && Reply[2 + CountOf(Reply + 2)] == L'\t',
+                       "a name of %u characters: %u, then %x", (unsigned)Size,
+                       (unsigned)CountOf(Reply + 2), Reply[2 + CountOf(Reply + 2)]);
+    }
+}
+
 int main(void)
 {
     ULONG i;
@@ -158,5 +196,6 @@ int main(void)
     CheckError(NO_ERROR, ERROR_NETNAME_DELETED, ERROR_BAD_NETPATH);
     CheckError(NO_ERROR, ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH);
     CheckError(NO_ERROR, ERROR_BAD_NETPATH, ERROR_BAD_NETPATH);
+    CheckLong();
     return HOST_CHECK_DONE();
 }

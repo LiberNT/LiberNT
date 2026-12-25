@@ -25,6 +25,7 @@
 #define SMBC_SERVER_STALE_SECONDS  (7 * 86400)
 #define SMBC_SERVER_PATH_MAX       160
 #define SMBC_SERVER_KEYS_MAX       4096
+#define SMBC_SERVER_FOUND_MAX      512      /* more are not learned from the network */
 
 /* the time as Unix seconds */
 static ULONGLONG
@@ -83,34 +84,6 @@ SmbcServersGetString(HKEY Key, const WCHAR *Value, PWSTR Out, ULONG Chars)
     Out[Size / sizeof(WCHAR) - 1] = 0;
 }
 
-BOOL
-SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learned, const WCHAR *Comment)
-{
-    HKEY Root = NULL, Key = NULL;
-    ULONGLONG Now;
-    LONG Status;
-
-    if (!SmbcServersValidName(Name))
-        return FALSE;
-    Status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, NULL, 0, KEY_WRITE | KEY_WOW64_64KEY, NULL, &Root, NULL);
-    if (Status == ERROR_SUCCESS)
-        Status = RegCreateKeyExW(Root, Name, 0, NULL, 0, KEY_WRITE | KEY_WOW64_64KEY, NULL, &Key, NULL);
-    if (Root != NULL)
-        RegCloseKey(Root);
-    if (Status != ERROR_SUCCESS)
-        return FALSE;
-    Now = SmbcServersNow();
-    Status = RegSetValueExW(Key, SMBC_SERVER_VALUE_LASTSEEN, 0, REG_QWORD, (const BYTE *)&Now, sizeof(Now));
-    if (Address != NULL && Address[0] != 0)
-        SmbcServersSetString(Key, SMBC_SERVER_VALUE_ADDRESS, Address);
-    if (Learned != NULL && Learned[0] != 0)
-        SmbcServersSetString(Key, SMBC_SERVER_VALUE_LEARNED, Learned);
-    if (Comment != NULL && Comment[0] != 0)
-        SmbcServersSetString(Key, SMBC_SERVER_VALUE_COMMENT, Comment);
-    RegCloseKey(Key);
-    return Status == ERROR_SUCCESS;
-}
-
 /* one key read into an entry; FALSE when its name does not fit or it is stale */
 static BOOL
 SmbcServersRead(const WCHAR *Name, ULONGLONG Now, PSMBC_SERVER_ENTRY Entry)
@@ -136,7 +109,7 @@ SmbcServersRead(const WCHAR *Name, ULONGLONG Now, PSMBC_SERVER_ENTRY Entry)
 }
 
 BOOL
-SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars)
+SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars, PBOOL ByHand)
 {
     SMBC_SERVER_ENTRY Entry;
 
@@ -147,27 +120,88 @@ SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars)
         return FALSE;
     wcsncpy(Address, Entry.Address, Chars - 1);
     Address[Chars - 1] = 0;
+    if (ByHand != NULL)
+        *ByHand = Entry.LastSeen == 0;
     return TRUE;
 }
 
-BOOL
-SmbcServersHost(const WCHAR *Name, PSTR Host, ULONG Size)
+static BOOL
+SmbcServersKnown(HKEY Root, const WCHAR *Name)
 {
-    WCHAR Address[1 + SMBC_SERVER_NAME_MAX + 1] = L"[";
-    const WCHAR *Target = Name, *Colon;
+    HKEY Key;
 
-    if (SmbcServersAddress(Name, Address + 1, SMBC_SERVER_NAME_MAX))
+    if (RegOpenKeyExW(Root, Name, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(Key);
+    return TRUE;
+}
+
+/* the servers that were not seen for a week leave the registry; returns how many are left */
+static ULONG
+SmbcServersPrune(HKEY Root, ULONGLONG Now)
+{
+    WCHAR Name[SMBC_SERVER_NAME_MAX];
+    SMBC_SERVER_ENTRY Entry;
+    DWORD Index = 0, Length;
+    LONG Status;
+
+    for (;;)
     {
-        Target = Address + 1;
-        Colon = wcschr(Target, L':');
-        /* libsmb2 takes what follows a colon for the port, so an IPv6 address goes in brackets */
-        if (Target[0] != L'[' && Colon != NULL && wcschr(Colon + 1, L':') != NULL)
+        Length = ARRAYSIZE(Name);
+        Status = RegEnumKeyExW(Root, Index, Name, &Length, NULL, NULL, NULL, NULL);
+        if (Status != ERROR_SUCCESS && Status != ERROR_MORE_DATA)
+            return Index;
+        if (Status == ERROR_MORE_DATA || SmbcServersRead(Name, Now, &Entry) || Entry.LastSeen == 0 ||
+            RegDeleteKeyExW(Root, Name, KEY_WOW64_64KEY, 0) != ERROR_SUCCESS)
         {
-            wcscat(Address, L"]");
-            Target = Address;
+            Index++;
         }
     }
-    return WideCharToMultiByte(CP_UTF8, 0, Target, -1, Host, Size, NULL, NULL) != 0;
+}
+
+BOOL
+SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learned, const WCHAR *Comment)
+{
+    WCHAR Known[SMBC_SERVER_NAME_MAX];
+    HKEY Root = NULL, Key = NULL;
+    BOOL ByHand;
+    ULONGLONG Now;
+    LONG Status;
+
+    if (!SmbcServersValidName(Name))
+        return FALSE;
+    if (SmbcServersAddress(Name, Known, ARRAYSIZE(Known), &ByHand) && ByHand)
+        return TRUE;
+    Now = SmbcServersNow();
+    Status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, SMBC_SERVERS_KEY, 0, NULL, 0, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, NULL, &Root, NULL);
+    if (Status == ERROR_SUCCESS && !SmbcServersKnown(Root, Name) && SmbcServersPrune(Root, Now) >= SMBC_SERVER_FOUND_MAX &&
+        wcscmp(Learned, L"connect") != 0)
+    {
+        Status = ERROR_TOO_MANY_NAMES;
+    }
+    if (Status == ERROR_SUCCESS)
+        Status = RegCreateKeyExW(Root, Name, 0, NULL, 0, KEY_WRITE | KEY_WOW64_64KEY, NULL, &Key, NULL);
+    if (Root != NULL)
+        RegCloseKey(Root);
+    if (Status != ERROR_SUCCESS)
+        return FALSE;
+    Status = RegSetValueExW(Key, SMBC_SERVER_VALUE_LASTSEEN, 0, REG_QWORD, (const BYTE *)&Now, sizeof(Now));
+    if (Address != NULL && Address[0] != 0)
+        SmbcServersSetString(Key, SMBC_SERVER_VALUE_ADDRESS, Address);
+    if (Learned != NULL && Learned[0] != 0)
+        SmbcServersSetString(Key, SMBC_SERVER_VALUE_LEARNED, Learned);
+    if (Comment != NULL && Comment[0] != 0)
+        SmbcServersSetString(Key, SMBC_SERVER_VALUE_COMMENT, Comment);
+    RegCloseKey(Key);
+    return Status == ERROR_SUCCESS;
+}
+
+static BOOL
+SmbcServersBefore(const SMBC_SERVER_ENTRY *First, const SMBC_SERVER_ENTRY *Second)
+{
+    BOOL Found = wcscmp(First->Learned, L"wsd") == 0, OtherFound = wcscmp(Second->Learned, L"wsd") == 0;
+
+    return Found != OtherFound ? OtherFound : First->LastSeen > Second->LastSeen;
 }
 
 ULONG
@@ -202,13 +236,13 @@ SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total)
                 SmbcServersRead(Name, Now, &All[Found]))
                 Found++;
         }
-        /* the most recently seen first (a handful of servers: an insertion sort) */
+        /* those that a logon reached first, whatever else calls itself a server, and the most recently seen first */
         for (i = 1; i < Found; i++)
         {
             SMBC_SERVER_ENTRY Entry = All[i];
             DWORD j = i;
 
-            while (j > 0 && All[j - 1].LastSeen < Entry.LastSeen)
+            while (j > 0 && SmbcServersBefore(&Entry, &All[j - 1]))
             {
                 All[j] = All[j - 1];
                 j--;

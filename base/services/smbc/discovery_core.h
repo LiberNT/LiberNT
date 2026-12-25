@@ -503,10 +503,13 @@ SmbcXmlAttribute(const char *Buf, size_t TagStart, size_t TagEnd, const char *Na
 /* ---- one probe cycle ---------------------------------------------------------------------------- */
 
 /* a device as a ProbeMatch announced it */
+#define SMBC_WSD_SENDER_SIZE 72
+
 typedef struct _SMBC_WSD_MATCH {
     char Endpoint[SMBC_WSD_UUID_SIZE + 10];              /* urn:uuid:... */
     char XAddrs[SMBC_WSD_XADDRS_SIZE];                   /* the first XAddr of its list */
     unsigned long MetadataVersion;
+    char Sender[SMBC_WSD_SENDER_SIZE];                   /* the address the answer came from */
 } SMBC_WSD_MATCH, *PSMBC_WSD_MATCH;
 
 /* the device as its GetResponse describes it */

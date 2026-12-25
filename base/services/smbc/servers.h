@@ -20,13 +20,12 @@ extern "C" {
 #endif
 
 /* the configuration of the discovery thread: HKLM\SOFTWARE\LiberNT\SmbClient\Discovery
- * (Enabled DWORD, ProbeHost SZ "host[:port]", IntervalSeconds DWORD, WindowMs DWORD,
- * LLMNRResponder SZ "a.b.c.d": the LLMNR query of resolve.c goes there instead of the group) */
+ * (Enabled DWORD, ProbeHost SZ "host[:port]", IntervalSeconds DWORD, WindowMs DWORD) */
 #define SMBC_DISCOVERY_KEY  L"SOFTWARE\\LiberNT\\SmbClient\\Discovery"
 
 /* the servers the client learned: HKLM\SOFTWARE\LiberNT\SmbClient\Servers\<name>, one subkey
  * per server named by the name a UNC uses, with Address (REG_SZ), LastSeen (REG_QWORD, Unix
- * seconds), Learned (REG_SZ: how: wsd, llmnr or connect), Comment (REG_SZ, optional) */
+ * seconds), Learned (REG_SZ: how: wsd or connect), Comment (REG_SZ, optional) */
 #define SMBC_SERVERS_KEY  L"SOFTWARE\\LiberNT\\SmbClient\\Servers"
 
 #define SMBC_SERVER_NAME_MAX     64
@@ -36,7 +35,7 @@ extern "C" {
 typedef struct _SMBC_SERVER_ENTRY {
     WCHAR Name[SMBC_SERVER_NAME_MAX];        /* the name a UNC names it by (\\NAME) */
     WCHAR Address[SMBC_SERVER_NAME_MAX];     /* where it was last reached, or empty */
-    WCHAR Learned[16];                       /* how it was learned: wsd, llmnr, connect */
+    WCHAR Learned[16];                       /* how it was learned: wsd, connect */
     WCHAR Comment[SMBC_SERVER_COMMENT_MAX];  /* its description, or empty */
     ULONGLONG LastSeen;                      /* Unix seconds, 0 when unknown */
 } SMBC_SERVER_ENTRY, *PSMBC_SERVER_ENTRY;
@@ -54,25 +53,17 @@ SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learne
 ULONG
 SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total);
 
-/* the address the cache knows for a name (the cache is the name resolver before
- * the system resolver): TRUE with the address text in Address when a fresh entry has one,
- * FALSE when the name is unknown, stale or has no address (the resolver is asked then) */
+/* the last address of a server; FALSE when it is unknown or was not seen for a week. ByHand (may be NULL): somebody wrote
+ * the entry, which then goes before every other source */
 BOOL
-SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars);
-
-/* what libsmb2 is told to connect to, in UTF-8: the address the cache knows for the name, or the name */
-BOOL
-SmbcServersHost(const WCHAR *Name, PSTR Host, ULONG Size);
+SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars, PBOOL ByHand);
 
 /* ---- the resolver (resolve.c) ------------------------------------------------------------------ */
 
-/* the engine's CONNECT calls it once with the server's name before the session is looked up:
- * a single-label name the cache has no address for is asked over LLMNR (three attempts 300 ms
- * apart, to the group or the configured LLMNRResponder) and a fresh entry keeps the answer.
- * TRUE when the name has an address the logon can aim at, FALSE when the resolver is to be
- * asked as before */
+/* what libsmb2 is told to connect to, in UTF-8: the address somebody wrote for the name, or the name, or the last known
+ * address when the name does not resolve */
 BOOL
-SmbcResolveServer(const WCHAR *Name);
+SmbcResolveServer(const WCHAR *Name, PSTR Host, ULONG Size);
 
 /* ---- the share listing for the other processes (smbc_console.c) ---------------------------------- */
 

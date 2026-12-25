@@ -12,6 +12,7 @@
 BOOL SmbcMappingsControl(PSMB2_UPCALL_HEADER Upcall, PUCHAR Data);
 BOOL SmbcMappingsIsSlow(const UCHAR *Data, ULONG Length);
 BOOL SmbcMappingsUseServer(PCWSTR Server, const LUID *LogonId);
+VOID SmbcMappingsTend(VOID);
 VOID SmbcMappingsRestore(VOID);
 
 #endif /* !_SMBC_MAPPINGS_H_ */

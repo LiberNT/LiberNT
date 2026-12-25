@@ -117,7 +117,7 @@ SmbcSharesList(const LUID *LogonId, PCWSTR Server, struct smb2_context **Ctx, st
     SmbcSessionRelease(Session);
     if (Status == SMBC_STATUS_SUCCESS)
     {
-        if (SmbcServersHost(Server, Host, sizeof(Host)))
+        if (SmbcResolveServer(Server, Host, sizeof(Host)))
             *Ctx = SmbcSharesConnect(Host, &Account, Sign, &Status);
         else
             Status = SMBC_STATUS_INVALID_PARAMETER;

@@ -187,7 +187,7 @@ SmbcWsdSendAll(SOCKET Sock, const char *Buffer, size_t Length, ULONGLONG Deadlin
 static void SmbcWsdLogNamespaces(const char *Packet, size_t Len);
 
 static int
-SmbcWsdGet(const char *XAddr, const char *Endpoint, PSMBC_WSD_DEVICE Device)
+SmbcWsdGet(const char *XAddr, const char *Sender, const char *Endpoint, PSMBC_WSD_DEVICE Device)
 {
     char Host[SMBC_WSD_HOST_SIZE], Path[SMBC_WSD_HOST_SIZE], HostHeader[SMBC_WSD_HOST_SIZE + 8];
     char Envelope[SMBC_WSD_ENVELOPE_SIZE], Request[SMBC_WSD_ENVELOPE_SIZE + 256];
@@ -205,13 +205,15 @@ SmbcWsdGet(const char *XAddr, const char *Endpoint, PSMBC_WSD_DEVICE Device)
         SmbcLog("smbc: wsd: not an http transport address: %s\n", XAddr);
         return -1;
     }
+    /* the device says where it is, and that must not send this service to another computer or to itself */
+    SmbcWsdCopyText(Host, sizeof(Host), Sender);
     SmbcWsdUuid(Uuid);
     SmbcWsdMessageId(Uuid, MessageId);
     Length = SmbcWsdBuildGet(Envelope, sizeof(Envelope), MessageId, Endpoint);
     if (Length < 0)
         return -1;
     if (strchr(Host, ':') != NULL)
-        Length = sprintf(HostHeader, "[%s]:%u", Host, (unsigned)Port);
+        Length = sprintf(HostHeader, "[%.*s]:%u", (int)strcspn(Host, "%"), Host, (unsigned)Port);
     else
         Length = sprintf(HostHeader, "%s:%u", Host, (unsigned)Port);
     if (Length < 0)
@@ -331,12 +333,18 @@ SmbcWsdLogNamespaces(const char *Packet, size_t Len)
 static void
 SmbcWsdReceive(SOCKET Sock, PSMBC_WSD_PROBE Probe, char *Packet, size_t PacketSize)
 {
-    int Length = (int)recvfrom(Sock, Packet, PacketSize, 0, NULL, NULL);
+    SOCKADDR_STORAGE From;
+    int FromLength = sizeof(From);
+    int Length = (int)recvfrom(Sock, Packet, PacketSize, 0, (struct sockaddr *)&From, &FromLength);
+    char Sender[SMBC_WSD_SENDER_SIZE];
+    size_t First = Probe->Count;
     int Fed;
 
-    if (Length <= 0)
+    if (Length <= 0 || getnameinfo((struct sockaddr *)&From, FromLength, Sender, sizeof(Sender), NULL, 0, NI_NUMERICHOST) != 0)
         return;
     Fed = SmbcWsdProbeFeed(Probe, Packet, (size_t)Length);
+    for (; First < Probe->Count; First++)
+        SmbcWsdCopyText(Probe->Matches[First].Sender, sizeof(Probe->Matches[First].Sender), Sender);
     if (Fed < 0)
         SmbcLog("smbc: wsd: a malformed ProbeMatches was ignored\n");
     else if (Fed > 0)
@@ -444,7 +452,7 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, ULONG WindowMs,
     {
         SMBC_WSD_DEVICE Device;
 
-        if (SmbcWsdGet(Match->XAddrs, Match->Endpoint, &Device) == 0)
+        if (SmbcWsdGet(Match->XAddrs, Match->Sender, Match->Endpoint, &Device) == 0)
         {
             FoundCount++;
             if (Found != NULL)
@@ -478,7 +486,7 @@ SmbcWsdUtf8ToWide(const char *Text, PWSTR Out, ULONG Chars)
 }
 
 /* the name a UNC can name the device by: pub:Computer's name, or the friendly name when it
- * reads like a computer name (a description, with spaces, does not) */
+ * reads like a computer name (a description, with spaces, does not). A name with a dot belongs to DNS. */
 static BOOL
 SmbcWsdServerName(const SMBC_WSD_DEVICE *Device, PWSTR Name, ULONG Chars)
 {
@@ -491,7 +499,7 @@ SmbcWsdServerName(const SMBC_WSD_DEVICE *Device, PWSTR Name, ULONG Chars)
     {
         char Ch = Source[i];
 
-        if ((unsigned char)Ch <= ' ' || strchr("\\/:*?\"<>|", Ch) != NULL)
+        if ((unsigned char)Ch <= ' ' || strchr("\\/:*?\"<>|.", Ch) != NULL)
             return FALSE;
     }
     return SmbcWsdUtf8ToWide(Source, Name, Chars);

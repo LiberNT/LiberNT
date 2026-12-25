@@ -7,7 +7,9 @@
  * CredRead leaves the password out of a domain credential, as Windows does; only the authentication packages see
  * it. The engine is in their place here and reads the store of advapi32 (cred.c) itself.
  */
+#define WIN32_NO_STATUS
 #include <windows.h>
+#include <ndk/cmfuncs.h>
 #include <ntsecapi.h>
 #include <sddl.h>
 #include <stdio.h>
@@ -66,6 +68,37 @@ SmbcStoreOwnAccount(const LUID *LogonId, PCWSTR Server, SMBC_CRED_RECORD *Record
     return Known;
 }
 
+BOOL
+SmbcStoreLogonEnded(const LUID *LogonId)
+{
+    static const LUID System = SYSTEM_LUID;
+    PSECURITY_LOGON_SESSION_DATA Data = NULL;
+    NTSTATUS Status;
+
+    /* those of the system and of the services never do, and the LSA has no data of them */
+    if (LogonId->HighPart == 0 && LogonId->LowPart <= System.LowPart)
+        return FALSE;
+    Status = LsaGetLogonSessionData((PLUID)LogonId, &Data);
+    if (Data != NULL)
+        LsaFreeReturnBuffer(Data);
+    return Status == (NTSTATUS)0xC000005F; /* STATUS_NO_SUCH_LOGON_SESSION */
+}
+
+/* A user can make a key of their own a link to one of another user, which this service may open */
+static BOOL
+SmbcStoreIsOf(HKEY Key, PCWSTR Sid)
+{
+    struct { KEY_NAME_INFORMATION Information; WCHAR Rest[768]; } Name;
+    WCHAR User[256];
+    ULONG Length;
+
+    RtlZeroMemory(&Name, sizeof(Name));
+    if (_snwprintf(User, ARRAYSIZE(User), L"\\REGISTRY\\USER\\%ls\\", Sid) < 0 ||
+        !NT_SUCCESS(NtQueryKey(Key, KeyNameInformation, &Name, sizeof(Name) - sizeof(WCHAR), &Length)))
+        return FALSE;
+    return _wcsnicmp(Name.Information.Name, User, wcslen(User)) == 0;
+}
+
 static HKEY
 SmbcStoreOpen(const LUID *LogonId)
 {
@@ -82,6 +115,11 @@ SmbcStoreOpen(const LUID *LogonId)
         Path[ARRAYSIZE(Path) - 1] = 0;
         if (RegOpenKeyExW(HKEY_USERS, Path, 0, KEY_READ, &Key) != ERROR_SUCCESS)
             Key = NULL;
+        else if (!SmbcStoreIsOf(Key, Sid))
+        {
+            RegCloseKey(Key);
+            Key = NULL;
+        }
         LocalFree(Sid);
     }
     LsaFreeReturnBuffer(Data);

@@ -152,6 +152,26 @@ SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId)
     return Session;
 }
 
+/* the caller has a reference: the session is not found any more, unless somebody else has one too */
+VOID
+SmbcSessionUnlist(PSMBC_SESSION Session)
+{
+    BOOL Unlisted = FALSE;
+
+    EnterCriticalSection(&g_TablesLock);
+    if (Session->Listed && Session->References == 2)
+    {
+        SmbcListRemove(&Session->Link);
+        Session->Listed = FALSE;
+        assert(g_SessionCount != 0);
+        g_SessionCount--;
+        Unlisted = TRUE;
+    }
+    LeaveCriticalSection(&g_TablesLock);
+    if (Unlisted)
+        SmbcSessionRelease(Session);
+}
+
 /* whether the logon has a connection to the server of \\server\share now */
 BOOL
 SmbcSessionIsConnected(PCWSTR Remote, const LUID *LogonId)
@@ -674,54 +694,38 @@ SmbcHeldUnlinkAll(PSMBC_SESSION Session)
     return Held;
 }
 
-/* the next open file of a session on a share after Open, or the first */
-static PSMBC_OPEN
-SmbcFilesNext(PSMBC_SESSION Session, PCWSTR Share, PSMBC_OPEN Open)
+static int __cdecl
+SmbcComparePaths(const void *First, const void *Second)
 {
-    ULONG i = Open != NULL ? (ULONG)(Open->Id % SMBC_OPEN_BUCKETS) : 0;
-    PLIST_ENTRY Entry = Open != NULL ? Open->Link.Flink : g_Opens[0].Flink;
-
-    for (;;)
-    {
-        for (; Entry != &g_Opens[i]; Entry = Entry->Flink)
-        {
-            Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
-            if (Open->Session == Session && !Open->Revoked && _wcsicmp(Open->Share, Share) == 0)
-                return Open;
-        }
-        if (++i == SMBC_OPEN_BUCKETS)
-            return NULL;
-        Entry = g_Opens[i].Flink;
-    }
+    return _stricmp(*(const PCSTR *)First, *(const PCSTR *)Second);
 }
 
 /* the files of a session that are open on a share, each once, with the closed ones that are kept for the next open */
 static ULONG
 SmbcFilesCountOf(PSMBC_SESSION Session, PCWSTR Share)
 {
-    PSMBC_OPEN Open, Other;
-    PSMBC_HELD Held, Before;
-    ULONG Count = 0;
+    ULONG Room = Session->OpenCount + Session->HeldCount, Paths = 0, Count = 0, i;
+    PCSTR *Path = Room != 0 ? malloc(Room * sizeof(*Path)) : NULL;
+    PLIST_ENTRY Entry;
+    PSMBC_HELD Held;
 
-    for (Open = SmbcFilesNext(Session, Share, NULL); Open != NULL; Open = SmbcFilesNext(Session, Share, Open))
-    {
-        for (Other = SmbcFilesNext(Session, Share, NULL); Other != Open; Other = SmbcFilesNext(Session, Share, Other))
-            if (_stricmp(Other->Path, Open->Path) == 0)
-                break;
-        Count += Other == Open;
-    }
-    for (Held = Session->Held; Held != NULL; Held = Held->Next)
-    {
-        if (_wcsicmp(Held->Share, Share) != 0)
-            continue;
-        for (Other = SmbcFilesNext(Session, Share, NULL); Other != NULL; Other = SmbcFilesNext(Session, Share, Other))
-            if (_stricmp(Other->Path, Held->Path) == 0)
-                break;
-        for (Before = Session->Held; Before != Held; Before = Before->Next)
-            if (_wcsicmp(Before->Share, Share) == 0 && _stricmp(Before->Path, Held->Path) == 0)
-                break;
-        Count += Other == NULL && Before == Held;
-    }
+    if (Path == NULL)
+        return 0;
+    for (i = 0; i < SMBC_OPEN_BUCKETS; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i]; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            if (Open->Session == Session && !Open->Revoked && _wcsicmp(Open->Share, Share) == 0 && Paths < Room)
+                Path[Paths++] = Open->Path;
+        }
+    for (Held = Session->Held; Held != NULL && Paths < Room; Held = Held->Next)
+        if (_wcsicmp(Held->Share, Share) == 0)
+            Path[Paths++] = Held->Path;
+    qsort(Path, Paths, sizeof(*Path), SmbcComparePaths);
+    for (i = 0; i < Paths; i++)
+        Count += i == 0 || _stricmp(Path[i - 1], Path[i]) != 0;
+    free(Path);
     return Count;
 }
 
@@ -843,6 +847,11 @@ SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, ULONG State, PUIN
             *TreeId = Open->TreeId;
             if (!(State & SMB2_LEASE_HANDLE_CACHING))
                 Open->Durable = FALSE;
+            if (!(State & SMB2_LEASE_READ_CACHING))
+            {
+                Open->ReadCaching = FALSE;
+                SmbcReadAheadStop(Open);
+            }
             if ((State & (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING)) ==
                 (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING))
                 continue;
@@ -869,6 +878,7 @@ SmbcOpensChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path)
             {
                 Open->Leased = FALSE;
                 SmbcDataDrop(&Open->Data);
+                SmbcReadAheadStop(Open);
             }
         }
     LeaveCriticalSection(&g_TablesLock);
