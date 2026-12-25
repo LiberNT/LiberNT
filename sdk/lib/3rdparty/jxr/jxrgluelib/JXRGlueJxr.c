@@ -1581,7 +1581,7 @@ ERR ParsePFDEntry(
 
         case WMP_tagTransformation:
             FailIf(1 != uCount, WMP_errUnsupportedFormat);
-            assert(uValue < O_MAX);
+            FailIf(uValue >= O_MAX, WMP_errUnsupportedFormat);
             pID->WMP.fOrientationFromContainer = TRUE;
             pID->WMP.oOrientationFromContainer = uValue;
             break;
@@ -2117,6 +2117,14 @@ ERR PKImageDecode_Copy_WMP(
 
         pID->WMP.wmiSCP_Alpha.fMeasurePerf = TRUE;
         Call(pWS->SetPos(pWS, pID->WMP.wmiDEMisc.uAlphaOffset));
+        {
+            CWMImageInfo wmiAlpha = { 0 };
+            CWMIStrCodecParam wmiSCPAlpha = pID->WMP.wmiSCP_Alpha;
+
+            FailIf(ICERR_OK != ImageStrDecGetInfo(&wmiAlpha, &wmiSCPAlpha), WMP_errFail);
+            FailIf(wmiAlpha.cWidth != pID->uWidth || wmiAlpha.cHeight != pID->uHeight, WMP_errFail);
+            FailIf(Y_ONLY != wmiSCPAlpha.cfColorFormat, WMP_errFail);
+        }
 #ifdef REENTRANT_MODE
         if (0 == pID->WMP.DecoderCurrAlphaMBRow) // add this to WMP struct!
         {

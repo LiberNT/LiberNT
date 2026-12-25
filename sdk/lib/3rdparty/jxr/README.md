@@ -16,6 +16,8 @@ Local integration changes:
 - Compare the length of a metadata value with the stream before allocating it.
 - Drop descriptive metadata whose type is not the expected one.
 - Check the low-pass quantizer index of images in frequency order.
+- Derive the output offset tables and the buffer check from the samples that are
+  written, and require a separate alpha image to match the main image.
 
 The WIC adapter is `dll/win32/windowscodecs/wmpformat.c`. The reference codec
 source does not come from a Windows binary or Windows disassembly.

@@ -564,6 +564,100 @@ static void Test_WmpRelease(void)
     CheckHeaps();
 }
 
+static BYTE *FindWmpHeader(BUFFER *Image, USHORT Tag)
+{
+    BYTE *Entry = FindEntry(Image, Tag);
+    BYTE *Header;
+
+    ok(Entry != NULL, "No tag %#x\n", Tag);
+    if (!Entry)
+        return NULL;
+    Header = Image->Data + *(ULONG *)(Entry + 8);
+    ok(!memcmp(Header, "WMPHOTO", 8), "No image header\n");
+    return Header;
+}
+
+static void SetWmpSize(BYTE *Header, UINT Width, UINT Height)
+{
+    if (Header[10] & 0x80)
+    {
+        Header[12] = (Width - 1) >> 8;
+        Header[13] = Width - 1;
+        Header[14] = (Height - 1) >> 8;
+        Header[15] = Height - 1;
+    }
+    else
+    {
+        *(ULONG *)(Header + 12) = _byteswap_ulong(Width - 1);
+        *(ULONG *)(Header + 16) = _byteswap_ulong(Height - 1);
+    }
+}
+
+static void Test_WmpFormat(void)
+{
+    static const struct
+    {
+        BYTE Format;
+        UINT Width, Height;
+    } Cases[] =
+    {
+        { 0x71, 64, 64 }, { 0x21, 64, 64 }, { 0x31, 64, 64 }, { 0x11, 64, 64 }, { 0x22, 64, 64 }, { 0x72, 64, 64 },
+        { 0x11, 64, 2 }, { 0x71, 65, 33 }, { 0x21, 65, 33 },
+    };
+    BUFFER Image = { 0 };
+    BYTE *Entry, *Header;
+    HRESULT hr;
+    ULONG i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        EncodeWmp(&Image, &GUID_WICPixelFormat24bppBGR, 24, Cases[i].Width, Cases[i].Height);
+        hr = DecodeWmp(&Image, Cases[i].Width, Cases[i].Height, 24, TRUE);
+        ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+        Entry = FindEntry(&Image, 0xbc01);
+        Header = FindWmpHeader(&Image, 0xbcc0);
+        if (Entry && Header)
+        {
+            Image.Data[*(ULONG *)(Entry + 8) + 15] = 0x08;
+            ok(Header[11] == 0x71, "Format %#x\n", Header[11]);
+            Header[11] = Cases[i].Format;
+            hr = DecodeWmp(&Image, Cases[i].Width, Cases[i].Height, 8, FALSE);
+            ok(FAILED(hr), "%lu: returned %#lx\n", i, hr);
+        }
+        FreeBuffer(&Image);
+    }
+}
+
+static void Test_WmpAlpha(void)
+{
+    static const struct
+    {
+        UINT Width, Height;
+        BOOL Valid;
+    } Cases[] =
+    {
+        { 64, 64, TRUE }, { 64, 16 }, { 64, 48 }, { 48, 64 }, { 64, 80 }, { 80, 64 },
+    };
+    BUFFER Image = { 0 };
+    BYTE *Header;
+    HRESULT hr;
+    ULONG i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        EncodeWmp(&Image, &GUID_WICPixelFormat32bppBGRA, 32, 64, 64);
+        Header = FindEntry(&Image, 0xbcc2) ? FindWmpHeader(&Image, 0xbcc2) : NULL;
+        ok(Header != NULL, "No separate alpha\n");
+        if (Header)
+        {
+            SetWmpSize(Header, Cases[i].Width, Cases[i].Height);
+            hr = DecodeWmp(&Image, 64, 64, 32, TRUE);
+            ok(Cases[i].Valid ? hr == S_OK : FAILED(hr), "%lu: returned %#lx\n", i, hr);
+        }
+        FreeBuffer(&Image);
+    }
+}
+
 static const struct
 {
     const char *Name;
@@ -574,6 +668,8 @@ static const struct
     { "Ifd", Test_Ifd },
     { "WmpMetadata", Test_WmpMetadata },
     { "WmpRelease", Test_WmpRelease },
+    { "WmpFormat", Test_WmpFormat },
+    { "WmpAlpha", Test_WmpAlpha },
 };
 
 static void RunChild(const char *Name)

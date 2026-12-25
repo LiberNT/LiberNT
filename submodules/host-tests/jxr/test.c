@@ -123,6 +123,8 @@ static size_t RowBytes(const PKPixelInfo *Info, U32 Width)
 }
 
 static BITSTREAMFORMAT BitstreamFormat = SPATIAL;
+static U8 AlphaMode = 2;
+
 static void Encode(MEMORY_STREAM *Memory, const PKPixelFormatGUID *Format, COLORFORMAT Internal, U32 Width, U32 Height)
 {
     CWMIStrCodecParam Parameters = { 0 };
@@ -146,7 +148,7 @@ static void Encode(MEMORY_STREAM *Memory, const PKPixelFormatGUID *Format, COLOR
     Parameters.sbSubband = SB_ALL;
     Parameters.uiDefaultQPIndex = 1;
     Parameters.uiDefaultQPIndexAlpha = 1;
-    Parameters.uAlphaMode = Info.grBit & PK_pixfmtHasAlpha ? 2 : 0;
+    Parameters.uAlphaMode = Info.grBit & PK_pixfmtHasAlpha ? AlphaMode : 0;
     err = PKImageEncode_Create_WMP(&Encoder);
     if (!err)
         err = Encoder->Initialize(Encoder, &Memory->Stream, &Parameters, sizeof(Parameters));
@@ -188,6 +190,29 @@ static U8 *FindHeader(MEMORY_STREAM *Memory, unsigned int Tag)
 static void SetFormat(MEMORY_STREAM *Memory, const PKPixelFormatGUID *Format)
 {
     memcpy(Memory->Data + Get(FindEntry(Memory, WMP_tagPixelFormat) + 8, 4), Format, sizeof(*Format));
+}
+
+static void SetSize(U8 *Header, U32 Width, U32 Height)
+{
+    Header[12] = (U8)((Width - 1) >> 8);
+    Header[13] = (U8)(Width - 1);
+    Header[14] = (U8)((Height - 1) >> 8);
+    Header[15] = (U8)(Height - 1);
+}
+
+static void SetMargins(MEMORY_STREAM *Memory, U32 Width, U32 Height, U32 Top, U32 Left)
+{
+    U8 *Header = FindHeader(Memory, WMP_tagImageOffset);
+    U32 Bottom = (16 - (Height + Top) % 16) % 16, Right = (16 - (Width + Left) % 16) % 16;
+    U32 Bits = Top << 18 | Left << 12 | Bottom << 6 | Right;
+
+    SetSize(Header, Width, Height);
+    Header[10] |= 0x20;
+    memmove(Header + 19, Header + 16, Memory->Data + Memory->Size - (Header + 16));
+    Memory->Size += 3;
+    Header[16] = (U8)(Bits >> 16);
+    Header[17] = (U8)(Bits >> 8);
+    Header[18] = (U8)Bits;
 }
 
 static ERR Decode(MEMORY_STREAM *Memory, U8 **Pixels, size_t *Stride, U32 *Width, U32 *Height)
@@ -258,6 +283,18 @@ static void CheckDecode(MEMORY_STREAM *Memory, const PKPixelFormatGUID *Format, 
     free(Pixels);
 }
 
+static void CheckReject(MEMORY_STREAM *Memory, int Line)
+{
+    U32 Width, Height;
+    size_t Stride;
+    U8 *Pixels;
+    ERR err;
+
+    err = Decode(Memory, &Pixels, &Stride, &Width, &Height);
+    CHECK(err, "line %d: accepted\n", Line);
+    free(Pixels);
+}
+
 static void CheckMetadata(U16 Tag, U16 Type, U32 Count)
 {
     MEMORY_STREAM Memory;
@@ -296,6 +333,33 @@ static void TestMetadataTypes(void)
                 CheckMetadata(Tags[i], (U16)Type, Counts[j]);
 }
 
+static void TestContainerFormat(void)
+{
+    static const struct
+    {
+        const PKPixelFormatGUID *Format;
+        COLORFORMAT Internal;
+    } Formats[] =
+    {
+        { &GUID_PKPixelFormat16bppYUV422, YUV_422 },
+        { &GUID_PKPixelFormat12bppYUV420, YUV_420 },
+        { &GUID_PKPixelFormat24bppBGR, YUV_444 },
+        { &GUID_PKPixelFormat16bppGray, Y_ONLY },
+        { &GUID_PKPixelFormat64bpp8Channels, NCOMPONENT },
+    };
+    MEMORY_STREAM Memory;
+    unsigned int i;
+
+    for (i = 0; i < sizeof(Formats) / sizeof(Formats[0]); i++)
+    {
+        Encode(&Memory, Formats[i].Format, Formats[i].Internal, 64, 64);
+        CheckDecode(&Memory, Formats[i].Format, 64, 64, 6000 + i);
+        SetFormat(&Memory, &GUID_PKPixelFormat8bppGray);
+        CheckReject(&Memory, 6000 + i);
+        free(Memory.Data);
+    }
+}
+
 static void TestQuantizer(void)
 {
     MEMORY_STREAM Memory;
@@ -311,6 +375,153 @@ static void TestQuantizer(void)
     free(Memory.Data);
 }
 
+static void TestLayouts(void)
+{
+    static const struct
+    {
+        const PKPixelFormatGUID *Format;
+        COLORFORMAT Internal;
+    } Formats[] =
+    {
+        { &GUID_PKPixelFormatBlackWhite, Y_ONLY },
+        { &GUID_PKPixelFormat8bppGray, Y_ONLY },
+        { &GUID_PKPixelFormat16bppGray, Y_ONLY },
+        { &GUID_PKPixelFormat24bppBGR, YUV_444 },
+        { &GUID_PKPixelFormat24bppBGR, YUV_422 },
+        { &GUID_PKPixelFormat24bppBGR, YUV_420 },
+        { &GUID_PKPixelFormat24bppBGR, Y_ONLY },
+        { &GUID_PKPixelFormat32bppBGR, YUV_444 },
+        { &GUID_PKPixelFormat32bppBGRA, YUV_444 },
+        { &GUID_PKPixelFormat48bppRGB, YUV_444 },
+        { &GUID_PKPixelFormat64bppRGBA, YUV_444 },
+        { &GUID_PKPixelFormat16bppRGB555, YUV_444 },
+        { &GUID_PKPixelFormat16bppRGB565, YUV_444 },
+        { &GUID_PKPixelFormat32bppRGB101010, YUV_444 },
+        { &GUID_PKPixelFormat32bppCMYK, CMYK },
+        { &GUID_PKPixelFormat40bppCMYKAlpha, CMYK },
+        { &GUID_PKPixelFormat24bpp3Channels, NCOMPONENT },
+        { &GUID_PKPixelFormat64bpp8Channels, NCOMPONENT },
+        { &GUID_PKPixelFormat72bpp8ChannelsAlpha, NCOMPONENT },
+        { &GUID_PKPixelFormat16bppYUV422, YUV_422 },
+        { &GUID_PKPixelFormat12bppYUV420, YUV_420 },
+        { &GUID_PKPixelFormat24bppYUV444, YUV_444 },
+    };
+    static const U32 Sizes[][2] = { { 33, 17 }, { 16, 2 }, { 1, 1 } };
+    unsigned int i, j, k, Color, Depth;
+    MEMORY_STREAM Memory;
+    size_t Stride;
+    U32 Width, Height;
+    U8 *Header, *Pixels;
+
+    for (i = 0; i < sizeof(Formats) / sizeof(Formats[0]); i++)
+        for (k = 0; k < sizeof(Sizes) / sizeof(Sizes[0]); k++)
+        {
+            Encode(&Memory, Formats[i].Format, Formats[i].Internal, Sizes[k][0], Sizes[k][1]);
+            CheckDecode(&Memory, Formats[i].Format, Sizes[k][0], Sizes[k][1], 1000 + i);
+            for (j = 0; j < sizeof(Formats) / sizeof(Formats[0]); j++)
+            {
+                SetFormat(&Memory, Formats[j].Format);
+                Decode(&Memory, &Pixels, &Stride, &Width, &Height);
+                free(Pixels);
+            }
+            Header = FindHeader(&Memory, WMP_tagImageOffset);
+            for (Color = 0; Color < CFT_MAX + 1; Color++)
+                for (Depth = 0; Depth < 16; Depth++)
+                {
+                    Header[11] = (U8)(Color << 4 | Depth);
+                    for (j = 0; j < sizeof(Formats) / sizeof(Formats[0]); j++)
+                    {
+                        SetFormat(&Memory, Formats[j].Format);
+                        Decode(&Memory, &Pixels, &Stride, &Width, &Height);
+                        free(Pixels);
+                    }
+                }
+            free(Memory.Data);
+        }
+}
+
+static void TestSubsampledSizes(void)
+{
+    static const struct
+    {
+        const PKPixelFormatGUID *Format;
+        COLORFORMAT Internal;
+    } Formats[] =
+    {
+        { &GUID_PKPixelFormat16bppYUV422, YUV_422 },
+        { &GUID_PKPixelFormat12bppYUV420, YUV_420 },
+        { &GUID_PKPixelFormat24bppBGR, YUV_420 },
+        { &GUID_PKPixelFormat8bppGray, Y_ONLY },
+        { &GUID_PKPixelFormat32bppBGRA, YUV_444 },
+    };
+    MEMORY_STREAM Memory;
+    unsigned int i, Orientation;
+    U32 Width, Height, Margin;
+    U8 *Entry;
+
+    for (i = 0; i < sizeof(Formats) / sizeof(Formats[0]); i++)
+        for (Width = 1; Width <= 33; Width++)
+            for (Height = 1; Height <= 33; Height += Width == 7 || Width == 16 ? 1 : 8)
+                for (Orientation = O_NONE; Orientation <= O_FLIPVH; Orientation++)
+                {
+                    Encode(&Memory, Formats[i].Format, Formats[i].Internal, Width, Height);
+                    Entry = FindEntry(&Memory, WMP_tagTransformation);
+                    Put(Entry + 8, Orientation, 4);
+                    CheckDecode(&Memory, Formats[i].Format, Width, Height, 2000 + i * 10 + Orientation);
+                    free(Memory.Data);
+                }
+    for (i = 0; i < 4; i++)
+        for (Margin = 0; Margin < 16; Margin += 2)
+            for (Width = 40; Width <= 48 - Margin / 2; Width++)
+                for (Orientation = O_NONE; Orientation <= O_FLIPVH; Orientation++)
+                {
+                    Encode(&Memory, Formats[i].Format, Formats[i].Internal, 64, 64);
+                    Entry = FindEntry(&Memory, WMP_tagTransformation);
+                    Put(Entry + 8, Orientation, 4);
+                    Height = Width - 7;
+                    if ((Width + Margin + 15) / 16 != 4 || (Height + Margin + 15) / 16 != 4)
+                    {
+                        free(Memory.Data);
+                        continue;
+                    }
+                    SetMargins(&Memory, Width, Height, Margin, Margin);
+                    CheckDecode(&Memory, Formats[i].Format, Width, Height, 3000 + i * 10 + Orientation);
+                    free(Memory.Data);
+                }
+}
+
+static void TestAlphaSize(void)
+{
+    static const PKPixelFormatGUID *Interleaved[] =
+    {
+        &GUID_PKPixelFormat32bppBGRA, &GUID_PKPixelFormat64bppRGBA, &GUID_PKPixelFormat64bppRGBAFixedPoint,
+        &GUID_PKPixelFormat40bppCMYKAlpha,
+    };
+    static const U32 Sizes[][2] = { { 64, 16 }, { 64, 48 }, { 48, 64 }, { 64, 80 }, { 80, 64 }, { 64, 63 }, { 1, 1 } };
+    MEMORY_STREAM Memory;
+    unsigned int i;
+
+    Encode(&Memory, &GUID_PKPixelFormat32bppBGRA, YUV_444, 64, 64);
+    CheckDecode(&Memory, &GUID_PKPixelFormat32bppBGRA, 64, 64, __LINE__);
+    for (i = 0; i < sizeof(Sizes) / sizeof(Sizes[0]); i++)
+    {
+        SetSize(FindHeader(&Memory, WMP_tagAlphaOffset), Sizes[i][0], Sizes[i][1]);
+        CheckReject(&Memory, 4000 + i);
+    }
+    SetSize(FindHeader(&Memory, WMP_tagAlphaOffset), 64, 64);
+    CheckDecode(&Memory, &GUID_PKPixelFormat32bppBGRA, 64, 64, __LINE__);
+    free(Memory.Data);
+
+    AlphaMode = 3;
+    for (i = 0; i < sizeof(Interleaved) / sizeof(Interleaved[0]); i++)
+    {
+        Encode(&Memory, Interleaved[i], i == 3 ? CMYK : YUV_444, 33, 17);
+        CheckDecode(&Memory, Interleaved[i], 33, 17, 7000 + i);
+        free(Memory.Data);
+    }
+    AlphaMode = 2;
+}
+
 int main(int Count, char **Arguments)
 {
     static const struct
@@ -322,6 +533,10 @@ int main(int Count, char **Arguments)
         { "metadata", TestMetadata },
         { "types", TestMetadataTypes },
         { "quantizer", TestQuantizer },
+        { "container", TestContainerFormat },
+        { "layouts", TestLayouts },
+        { "sizes", TestSubsampledSizes },
+        { "alpha", TestAlphaSize },
     };
     unsigned int i;
 
