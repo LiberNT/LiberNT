@@ -3,6 +3,7 @@
 
 extern void func_BidiLevels(void);
 extern void func_ColrPaintTree(void);
+extern void func_CustomFontCollection(void);
 extern void func_FallbackAddMappings(void);
 extern void func_FontAxisMetadata(void);
 extern void func_FontFallbackLocale(void);
@@ -23,6 +24,7 @@ const struct test winetest_testlist[] =
 {
     { "BidiLevels", func_BidiLevels },
     { "ColrPaintTree", func_ColrPaintTree },
+    { "CustomFontCollection", func_CustomFontCollection },
     { "FallbackAddMappings", func_FallbackAddMappings },
     { "FontAxisMetadata", func_FontAxisMetadata },
     { "FontFallbackLocale", func_FontFallbackLocale },
