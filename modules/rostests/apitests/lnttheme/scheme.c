@@ -124,6 +124,119 @@ Query(HWND Receiver)
     return Result & ~QUERY_ANSWERED;
 }
 
+#define SNAP_VALUES 32
+#define SNAP_NAME 256
+
+typedef struct _SNAP_VALUE
+{
+    WCHAR Name[SNAP_NAME];
+    DWORD Type, Size;
+    BYTE *Data;
+} SNAP_VALUE;
+
+static const struct
+{
+    PCWSTR Key, Value;
+} ModeValues[] =
+{
+    { REACTOS_PERSONALIZE_KEY, L"AppsUseLightTheme" },
+    { REACTOS_PERSONALIZE_KEY, L"SystemUsesLightTheme" },
+    { REACTOS_DWM_SETTINGS_KEY, REACTOS_DWM_COLOR_SCHEME },
+};
+
+/* The theme settings as they were before the test, restored exactly after it */
+static struct
+{
+    BOOL KeyExisted, ModePresent[ARRAYSIZE(ModeValues)];
+    DWORD Count, ModeValue[ARRAYSIZE(ModeValues)];
+    SNAP_VALUE Values[SNAP_VALUES];
+} Saved;
+
+static BOOL
+TakeSnapshot(VOID)
+{
+    HKEY Key;
+    LONG Error;
+    BOOL Complete = FALSE;
+    DWORD i;
+
+    for (i = 0; i < ARRAYSIZE(ModeValues); i++)
+        Saved.ModePresent[i] = DwmSettingsQueryDword(ModeValues[i].Key, ModeValues[i].Value, &Saved.ModeValue[i]);
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, KEY_QUERY_VALUE, &Key);
+    if (Error == ERROR_FILE_NOT_FOUND)
+        return TRUE;
+    if (Error != ERROR_SUCCESS)
+        return FALSE;
+    Saved.KeyExisted = TRUE;
+    for (Saved.Count = 0; Saved.Count < SNAP_VALUES; Saved.Count++)
+    {
+        SNAP_VALUE *Value = &Saved.Values[Saved.Count];
+        DWORD NameSize = SNAP_NAME;
+
+        Error = RegEnumValueW(Key, Saved.Count, Value->Name, &NameSize, NULL, NULL, NULL, NULL);
+        if (Error == ERROR_NO_MORE_ITEMS)
+        {
+            Complete = TRUE;
+            break;
+        }
+        if (Error != ERROR_SUCCESS || RegQueryValueExW(Key, Value->Name, NULL, &Value->Type, NULL, &Value->Size) != ERROR_SUCCESS)
+            break;
+        Value->Data = HeapAlloc(GetProcessHeap(), 0, Value->Size ? Value->Size : 1);
+        if (!Value->Data || RegQueryValueExW(Key, Value->Name, NULL, &Value->Type, Value->Data, &Value->Size) != ERROR_SUCCESS)
+            break;
+    }
+    RegCloseKey(Key);
+    return Complete;
+}
+
+static BOOL
+RestoreSnapshot(VOID)
+{
+    BOOL Restored = TRUE;
+    WCHAR Name[SNAP_NAME];
+    DWORD i, NameSize;
+    HKEY Key;
+    LONG Error;
+
+    if (!Saved.KeyExisted)
+    {
+        Error = RegDeleteTreeW(HKEY_CURRENT_USER, LNT_THEME_KEY);
+        Restored = Error == ERROR_SUCCESS || Error == ERROR_FILE_NOT_FOUND;
+    }
+    else if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        for (;;)
+        {
+            NameSize = ARRAYSIZE(Name);
+            if (RegEnumValueW(Key, 0, Name, &NameSize, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            if (RegDeleteValueW(Key, Name) != ERROR_SUCCESS)
+            {
+                Restored = FALSE;
+                break;
+            }
+        }
+        for (i = 0; i < Saved.Count; i++)
+        {
+            Error = RegSetValueExW(Key, Saved.Values[i].Name, 0, Saved.Values[i].Type, Saved.Values[i].Data, Saved.Values[i].Size);
+            Restored = Restored && Error == ERROR_SUCCESS;
+        }
+        RegCloseKey(Key);
+    }
+    else
+        Restored = FALSE;
+    for (i = 0; i < ARRAYSIZE(ModeValues); i++)
+    {
+        if (Saved.ModePresent[i])
+            Restored = Restored && DwmSettingsSetDword(ModeValues[i].Key, ModeValues[i].Value, Saved.ModeValue[i]) == ERROR_SUCCESS;
+        else
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, ModeValues[i].Key, ModeValues[i].Value);
+    }
+    for (i = 0; i < Saved.Count; i++)
+        HeapFree(GetProcessHeap(), 0, Saved.Values[i].Data);
+    return Restored;
+}
+
 START_TEST(lntscheme)
 {
     static const struct
@@ -139,25 +252,31 @@ START_TEST(lntscheme)
     };
     HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
     HRESULT (WINAPI *pApply)(PCWSTR) = Engine ? (PVOID)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
-    HRESULT (WINAPI *pClear)(VOID) = Engine ? (PVOID)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
-    WCHAR Previous[MAX_PATH] = L"";
-    DWORD Size = sizeof(Previous);
     HANDLE Receiver, Busy;
     HWND Window, Ready, Own;
     HRESULT Result;
     UINT i, Sends;
 
-    if (!pApply || !pClear)
+    if (!pApply)
     {
         skip("The theme engine is not available\n");
         return;
     }
-    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous, &Size) !=
-        ERROR_SUCCESS)
+    if (!TakeSnapshot())
     {
-        Previous[0] = 0;
+        skip("The theme settings could not be read, so the test does not change them\n");
+        return;
     }
     Receiver = Start(L"lntschemereceiver", RECEIVER_CLASS, &Window);
+    if (Receiver && Window)
+    {
+        DWORD Owner = 0;
+
+        GetWindowThreadProcessId(Window, &Owner);
+        ok(Owner == GetProcessId(Receiver), "the receiver window belongs to process %lu, not to the receiver\n", Owner);
+        if (Owner != GetProcessId(Receiver))
+            Window = NULL;
+    }
     Busy = Start(L"lntschemebusy", BUSY_READY_CLASS, &Ready);
     /* The system counts a window as hung after 5 s, so the busy windows are only met at first */
     if (Busy && Ready)
@@ -205,6 +324,5 @@ START_TEST(lntscheme)
         WaitForSingleObject(Receiver, 5000);
         CloseHandle(Receiver);
     }
-    Result = Previous[0] ? pApply(Previous) : pClear();
-    ok(Result == S_OK, "The previous theme could not be restored: 0x%08lx\n", Result);
+    ok(RestoreSnapshot(), "The theme settings could not be restored\n");
 }
