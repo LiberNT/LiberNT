@@ -67,6 +67,19 @@ int main()
     HOST_CHECK(A.Device.ReferenceCount == NTFS_CACHE_SETS && B.Device.ReferenceCount == NTFS_CACHE_SETS - 1);
     HOST_CHECK(!NtfsCacheMutex.Owner);
 
+    unsigned Wrong = 0;
+    ExAcquireFastMutex(&NtfsCacheMutex);
+    NtfsCacheSetDirtyLocked(&NtfsCacheSlots[NTFS_CACHE_SLOTS - 1], TRUE);
+    for (ULONG i = 32; i < NTFS_CACHE_SLOTS - 1; ++i)
+    {
+        NtfsCacheSetDirtyLocked(&NtfsCacheSlots[i], TRUE);
+        Wrong += NtfsCacheNextDirtyLocked(0) != i || NtfsCacheNextDirtyLocked(i) != i;
+        Wrong += NtfsCacheNextDirtyLocked(i + 1) != NTFS_CACHE_SLOTS - 1;
+        NtfsCacheSetDirtyLocked(&NtfsCacheSlots[i], FALSE);
+    }
+    NtfsCacheSetDirtyLocked(&NtfsCacheSlots[NTFS_CACHE_SLOTS - 1], FALSE);
+    HOST_CHECK(!Wrong && NtfsCacheNextDirtyLocked(0) == NTFS_CACHE_SLOTS);
+    ExReleaseFastMutex(&NtfsCacheMutex);
     NtfsDiskReleaseKm(&A.Device);
     NtfsDiskReleaseKm(&B.Device);
     HOST_CHECK(!A.Device.ReferenceCount && !B.Device.ReferenceCount);

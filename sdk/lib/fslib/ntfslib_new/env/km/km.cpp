@@ -213,14 +213,10 @@ NtfsCacheNextDirtyLocked(_In_ ULONG First)
 
     while (First < NTFS_CACHE_SLOTS)
     {
-        ULONG Bits = NtfsCacheDirtyBits[First / 32] >> (First % 32);
-        if (Bits)
+        ULONG Offset;
+        if (BitScanForward(&Offset, NtfsCacheDirtyBits[First / 32] >> (First % 32)))
         {
-            while (!(Bits & 1))
-            {
-                Bits >>= 1;
-                ++First;
-            }
+            First += Offset;
             ASSERT(First < NTFS_CACHE_SLOTS);
             ASSERT(NtfsCacheSlots[First].Dirty);
             ASSERT(NtfsCacheSlots[First].Owner != NULL);
