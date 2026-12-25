@@ -127,6 +127,11 @@ Nothing else in an imported file differs from the revision above.
 - `lib/smb2-cmd-ioctl.c`, `include/smb2/libsmb2-raw.h`: `smb2_cmd_ioctl_raw_async()` asks
   for exactly as much output as its caller has room for and returns it as it came.
 
+- `lib/libsmb2.c`, `lib/smb2-cmd-negotiate.c`, `include/libsmb2-private.h`: after the logon to a server
+  before SMB 3.1.1 the client asks it with a signature what the two had agreed on, and ends the connection
+  when somebody changed that on the way (MS-SMB2 3.2.5.5 and 3.2.5.14.12). The answer of the server to the
+  first message has no signature. It is not asked on a connection that is neither signed nor encrypted.
+
 - `lib/aes128ccm.c`, `lib/aes_reference.c`, `lib/aesni.h`: the encryption expands the key once
   per message instead of once per 16 bytes and uses the AES instructions of the processor where
   it has them, as the signatures did. `lib/aesni.h` holds what `lib/smb2-signing.c` had for that.

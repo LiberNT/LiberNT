@@ -202,6 +202,10 @@ struct smb2_context {
          */
         uint16_t offered_dialects[SMB2_NEGOTIATE_MAX_DIALECTS];
         uint16_t offered_dialect_count;
+        /* the rest of what smb2_validate_negotiate() compares */
+        uint16_t offered_security_mode;
+        uint32_t offered_capabilities;
+        uint16_t server_security_mode;
 
         const char *server;
         const char *share;
