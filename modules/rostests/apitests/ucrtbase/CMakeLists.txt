@@ -57,6 +57,9 @@ list(APPEND SOURCE
     math_nan.c
     memset.c
     runtime_fma3.c
+    fpclass_classify.c
+    fpclass_finite.c
+    fpclass_sign.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
     fpclass_float_sign.c
@@ -507,6 +510,7 @@ search_lfind.c
 if(ARCH STREQUAL "i386")
     add_asm_files(ucrtbase_apitest_asm
         i386/fabs_bits.s
+        i386/fpclass_bits.s
         i386/trig_regs.s
         ../crt/i386/setjmp_helper.s
     )
