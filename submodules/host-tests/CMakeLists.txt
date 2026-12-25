@@ -329,6 +329,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MUP)
     add_subdirectory(mup)
+    add_subdirectory(npfs)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_FASTFAT)

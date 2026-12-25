@@ -125,7 +125,7 @@ NpFsdSetInformation(IN PDEVICE_OBJECT DeviceObject,
 
     Status = NpCommonSetInformation(DeviceObject, Irp, &DeferredList);
 
-    NpReleaseVcb();
+    NpReleaseExclusiveVcb();
     NpCompleteDeferredIrps(&DeferredList);
     FsRtlExitFileSystem();
 
@@ -483,7 +483,7 @@ NpFsdQueryInformation(IN PDEVICE_OBJECT DeviceObject,
 
     Status = NpCommonQueryInformation(DeviceObject, Irp);
 
-    NpReleaseVcb();
+    NpReleaseSharedVcb();
     FsRtlExitFileSystem();
 
     if (Status != STATUS_PENDING)

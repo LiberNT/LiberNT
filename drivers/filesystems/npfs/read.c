@@ -56,7 +56,7 @@ NpCommonRead(IN PFILE_OBJECT FileObject,
     }
 
     NonPagedCcb = Ccb->NonPagedCcb;
-    ExAcquireResourceExclusiveLite(&NonPagedCcb->Lock, TRUE);
+    ExAcquirePushLockExclusive(&NonPagedCcb->Lock);
 
     if (Ccb->NamedPipeState == FILE_PIPE_DISCONNECTED_STATE || Ccb->NamedPipeState == FILE_PIPE_LISTENING_STATE)
     {
@@ -150,7 +150,7 @@ NpCommonRead(IN PFILE_OBJECT FileObject,
     }
 
 Quickie:
-    ExReleaseResourceLite(&Ccb->NonPagedCcb->Lock);
+    ExReleasePushLockExclusive(&Ccb->NonPagedCcb->Lock);
     return ReadOk;
 }
 
@@ -178,7 +178,7 @@ NpFsdRead(IN PDEVICE_OBJECT DeviceObject,
                  Irp,
                  &DeferredList);
 
-    NpReleaseVcb();
+    NpReleaseSharedVcb();
     NpCompleteDeferredIrps(&DeferredList);
     FsRtlExitFileSystem();
 
@@ -227,7 +227,7 @@ NpFastRead(
     else
         ++NpFastReadFalse;
 
-    NpReleaseVcb();
+    NpReleaseSharedVcb();
     NpCompleteDeferredIrps(&DeferredList);
     FsRtlExitFileSystem();
 

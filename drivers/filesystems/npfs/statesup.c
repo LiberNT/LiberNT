@@ -28,7 +28,7 @@ NpCancelListeningQueueIrp(IN PDEVICE_OBJECT DeviceObject,
     if (!IsListEmpty(&Irp->Tail.Overlay.ListEntry))
         RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
 
-    NpReleaseVcb();
+    NpReleaseExclusiveVcb();
     FsRtlExitFileSystem();
 
     Irp->IoStatus.Status = STATUS_CANCELLED;
@@ -207,7 +207,7 @@ NpSetListeningPipeState(IN PNP_CCB Ccb,
                 if (!NT_SUCCESS(Status)) return Status;
             }
 
-            ASSERT(ExIsResourceAcquiredExclusiveLite(&NpVcb->Lock));
+            ASSERT(NpIsVcbLockedExclusive());
             RemoveEntryList(&Ccb->CcbEntry);
             InsertTailList(&Ccb->Fcb->CcbList, &Ccb->CcbEntry);
 

@@ -101,6 +101,7 @@ extern void func_JobCloseAssign(void);
 extern void func_ProcessIdToSessionId(void);
 extern void func_ProcessImageRename(void);
 extern void func_PipeRelisten(void);
+extern void func_PipeWriterSwitches(void);
 extern void func_PipeZeroLengthRead(void);
 extern void func_WaitNamedPipeName(void);
 extern void func_DefaultActCtx(void);
@@ -451,6 +452,7 @@ const struct test winetest_testlist[] =
     { "ProcessIdToSessionId",        func_ProcessIdToSessionId },
     { "ProcessImageRename",          func_ProcessImageRename },
     { "PipeRelisten",                func_PipeRelisten },
+    { "PipeWriterSwitches",          func_PipeWriterSwitches },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
     { "WaitNamedPipeName",           func_WaitNamedPipeName },
     { "DefaultActCtx",               func_DefaultActCtx },

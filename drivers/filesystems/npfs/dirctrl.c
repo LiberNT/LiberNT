@@ -254,7 +254,7 @@ NpFsdDirectoryControl(IN PDEVICE_OBJECT DeviceObject,
     else
         Status = NpQueryDirectory(Dcb, Ccb, Irp);
 
-    NpReleaseVcb();
+    NpReleaseSharedVcb();
     FsRtlExitFileSystem();
 
     Irp->IoStatus.Status = Status;
