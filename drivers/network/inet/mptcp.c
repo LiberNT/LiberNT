@@ -126,7 +126,7 @@ MpConfirm(MP_CONNECTION *Connection, const MP_OPTION *Input, MP_OPTION *Output)
     if (!Active && Connection->State != MpSynReceived)
         return 0;
     if (!(Active ? Capable(Input, 12) : (Capable(Input, 20) || Capable(Input, 24))) ||
-        !(Input->Bytes[3] & MP_CHECKSUM) ||
+        (!Active && !(Input->Bytes[3] & MP_CHECKSUM)) ||
         (Input->Bytes[3] & 0x1f) != MP_SHA256 ||
         (!Active && !Equal(Input->Bytes + 12, Connection->Local.Key, 8)))
         return Fallback(Connection);

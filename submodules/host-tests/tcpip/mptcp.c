@@ -187,8 +187,9 @@ int main(void)
     assert(!memcmp(A.Local.Token, "\x8a\x85\x1f\xf8", 4));
     assert(MpOpen(&B, &Syn, &Reply));
     assert(Reply.Size == 12);
+    Reply.Bytes[3] &= 0x7f;
     assert(MpConfirm(&A, &Reply, &Ack));
-    assert(Ack.Size == 20 && MpConfirm(&B, &Ack, &Empty));
+    assert(Ack.Size == 20 && (Ack.Bytes[3] & 0x80) && MpConfirm(&B, &Ack, &Empty));
     assert(A.SendNext == B.ReceiveNext && B.SendNext == A.ReceiveNext);
     assert(!MpJoin(&A, Paths + 1, NULL, &Syn));
     Failed.State = MpEstablished;

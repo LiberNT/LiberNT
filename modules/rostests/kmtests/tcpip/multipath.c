@@ -26,8 +26,9 @@ CheckExchange(MP_CONNECTION *Client, MP_CONNECTION *Server)
     STEP(Syn.Size == 4 && Syn.Bytes[0] == 30 && Syn.Bytes[2] == 1);
     STEP(MpOpen(Server, &Syn, &Reply));
     STEP(Reply.Size == 12);
+    Reply.Bytes[3] &= 0x7f;
     STEP(MpConfirm(Client, &Reply, &Ack));
-    STEP(Ack.Size == 20);
+    STEP(Ack.Size == 20 && (Ack.Bytes[3] & 0x80));
     STEP(MpConfirm(Server, &Ack, &Out));
     STEP(Client->SendNext == Server->ReceiveNext);
     STEP(Client->ReceiveNext == Server->SendNext);
