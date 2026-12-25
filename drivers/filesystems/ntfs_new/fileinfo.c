@@ -3257,12 +3257,11 @@ NtfsSetDisposition(_In_ PVolumeContextBlock VolCB,
             return Status;
         if (FileCB->StreamCB)
         {
-            /* MS-FSCC 2.4.12: a POSIX delete ignores data views and, without FORCE_IMAGE_SECTION_CHECK, image sections */
             BOOLEAN Posix = (Flags & FILE_DISPOSITION_POSIX_SEMANTICS) != 0;
-            BOOLEAN CheckImage = !Posix || (Flags & FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK) != 0;
+            MMFLUSH_TYPE FlushType = Posix && !(Flags & FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK)
+                                         ? MmFlushForWrite : MmFlushForDelete;
 
-            if ((CheckImage &&
-                 !MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, MmFlushForDelete)) ||
+            if (!MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, FlushType) ||
                 (!Posix &&
                  !MmCanFileBeTruncated(&FileCB->StreamCB->SectionObjectPointers, NULL)))
             {
