@@ -3498,6 +3498,12 @@ static BOOL MENU_InitPopup( PWND pWndOwner, PMENU menu, UINT flags )
 
     if( !pWndCreated ) return FALSE;
 
+    if (pWndCreated->fnid != FNID_MENU)
+    {
+       co_UserDestroyWindow(pWndCreated);
+       return FALSE;
+    }
+
     //
     //  Setup pop up menu structure.
     //
@@ -4275,7 +4281,8 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   /* use default alignment for submenus */
   Flags &= ~(TPM_CENTERALIGN | TPM_RIGHTALIGN | TPM_VCENTERALIGN | TPM_BOTTOMALIGN);
 
-  MENU_InitPopup( WndOwner, Item->spSubMenu, Flags );
+  if (!MENU_InitPopup( WndOwner, Item->spSubMenu, Flags ))
+      return Menu;
   Item->spSubMenu->fFlags = (Item->spSubMenu->fFlags & ~MNF_UNDERLINE) | (Menu->fFlags & MNF_UNDERLINE);
 
   MENU_ShowPopup( WndOwner, Item->spSubMenu, Menu->iItem, Flags,

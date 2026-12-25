@@ -4499,6 +4499,14 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
 
    if ((INT)Index >= 0)
    {
+      if (!Window->fnid && Window->pcls->fnid == FNID_MENU &&
+          (ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(FNID_MENU))
+      {
+         EngSetLastError(ERROR_ACCESS_DENIED);
+         OldValue = 0;
+         goto Exit;
+      }
+
       if ((ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(Window->fnid) ||
           (ULONG)Index > Window->cbwndExtra ||
           (Window->cbwndExtra - (ULONG)Index) < Size)
@@ -4873,6 +4881,13 @@ NtUserSetWindowWord(HWND hWnd, INT Index, WORD NewValue)
    if (Index < 0)
    {
       EngSetLastError(ERROR_INVALID_INDEX);
+      goto Exit; // Return 0
+   }
+
+   if (!Window->fnid && Window->pcls->fnid == FNID_MENU &&
+       (ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(FNID_MENU))
+   {
+      EngSetLastError(ERROR_ACCESS_DENIED);
       goto Exit; // Return 0
    }
 

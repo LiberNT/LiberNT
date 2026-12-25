@@ -48,6 +48,7 @@ list(APPEND SOURCE
 #    ntuser/NtUserCallOneParam.c
     ntuser/ClassWindowBytes.c
     ntuser/MenuWindowCalls.c
+    ntuser/MenuWindowProcChange.c
     ntuser/NtUserConvertMemHandle.c
     ntuser/NtUserCountClipboardFormats.c
     ntuser/NtUserCreateAcceleratorTable.c
