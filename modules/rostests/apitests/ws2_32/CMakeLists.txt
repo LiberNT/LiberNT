@@ -6,6 +6,7 @@ list(APPEND SOURCE
     SocketHandleInherit.c
     OverlappedResultApc.c
     RefusedConnectClose.c
+    RefusedConnectPoll.c
     ConnectPeerName.c
     BusyLoopback.c
     CloseCompletion.c
@@ -37,6 +38,7 @@ list(APPEND SOURCE
     getservbyport.c
     helpers.c
     loopback_pingpong.c
+    LoopbackRange.c
     ioctlsocket.c
     nonblocking.c
     nostartup.c

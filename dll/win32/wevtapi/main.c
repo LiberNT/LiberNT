@@ -28,6 +28,8 @@
 #if defined(__LIBERNT__) || defined(__REACTOS__)
 #include "winmeta.h"
 #include "wine/winternl.h"
+#include "wevtapi_private.h"
+#include "logfile.h"
 #endif
 #include "wine/debug.h"
 
@@ -84,7 +86,6 @@ BOOL WINAPI EvtGetChannelConfigProperty(EVT_HANDLE ChannelConfig,
     return FALSE;
 }
 
-#endif
 BOOL WINAPI EvtSetChannelConfigProperty(EVT_HANDLE ChannelConfig,
                                         EVT_CHANNEL_CONFIG_PROPERTY_ID PropertyId,
                                         DWORD Flags,
@@ -94,6 +95,7 @@ BOOL WINAPI EvtSetChannelConfigProperty(EVT_HANDLE ChannelConfig,
     return TRUE;
 }
 
+#endif
 EVT_HANDLE WINAPI EvtSubscribe(EVT_HANDLE Session, HANDLE SignalEvent, LPCWSTR ChannelPath,
                                LPCWSTR Query, EVT_HANDLE Bookmark, PVOID context,
                                EVT_SUBSCRIBE_CALLBACK Callback, DWORD Flags)
@@ -104,63 +106,10 @@ EVT_HANDLE WINAPI EvtSubscribe(EVT_HANDLE Session, HANDLE SignalEvent, LPCWSTR C
 }
 
 #if defined(__LIBERNT__) || defined(__REACTOS__)
-struct channel_path
-{
-    struct channel_path *next;
-    DWORD length;
-    WCHAR name[1];
-};
-
-struct channel_config
-{
-    DWORD isolation;
-    DWORD max_size;
-    DWORD retention;
-    DWORD autobackup;
-    WCHAR file[1];
-};
-
-enum channel_kind
-{
-    CHANNEL_ENUM,
-    CHANNEL_CONFIG,
-    CHANNEL_LOG,
-    CHANNEL_QUERY,
-    CHANNEL_EVENT,
-    CHANNEL_SYSTEM_CONTEXT,
-    CHANNEL_PUBLISHER
-};
-
-struct event_query
-{
-    SRWLOCK lock;
-    struct channel_path *name;
-    DWORD flags;
-    BYTE *data;
-    DWORD size;
-    DWORD bytes;
-    DWORD offset;
-};
-
-struct channel_handle
-{
-    LONG refs;
-    enum channel_kind kind;
-    struct channel_handle *next;
-    EVT_HANDLE handle;
-    struct channel_path *paths;
-    struct channel_config *config;
-    HANDLE log;
-    struct event_query *query;
-    EVENTLOGRECORD *record;
-    LANGID language;
-    WCHAR *files;
-};
-
 static SRWLOCK channel_lock = SRWLOCK_INIT;
 static struct channel_handle *channel_handles;
 static ULONG_PTR next_handle;
-static const WCHAR eventlog[] = L"SYSTEM\\CurrentControlSet\\Services\\EventLog";
+static const WCHAR eventlog[] = EVENT_LOG_KEY;
 
 static struct channel_handle **find_channel_locked( EVT_HANDLE handle )
 {
@@ -171,7 +120,7 @@ static struct channel_handle **find_channel_locked( EVT_HANDLE handle )
     return entry;
 }
 
-static EVT_HANDLE register_channel( struct channel_handle *channel )
+EVT_HANDLE register_channel( struct channel_handle *channel )
 {
     EVT_HANDLE handle;
 
@@ -187,7 +136,7 @@ static EVT_HANDLE register_channel( struct channel_handle *channel )
     return handle;
 }
 
-static struct channel_handle *alloc_channel( enum channel_kind kind )
+struct channel_handle *alloc_channel( enum channel_kind kind )
 {
     struct channel_handle *channel;
 
@@ -202,7 +151,7 @@ static struct channel_handle *alloc_channel( enum channel_kind kind )
     return channel;
 }
 
-static struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_kind kind )
+struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_kind kind )
 {
     struct channel_handle *channel;
 
@@ -215,31 +164,47 @@ static struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_k
     return channel;
 }
 
-static void release_channel( struct channel_handle *channel )
+void free_channel_paths( struct channel_path *paths )
 {
     struct channel_path *path;
 
-    if (InterlockedDecrement( &channel->refs )) return;
-    if (channel->log) CloseEventLog( channel->log );
-    if (channel->query)
+    while ((path = paths))
     {
-        if (channel->query->data) HeapFree( GetProcessHeap(), 0, channel->query->data );
-        HeapFree( GetProcessHeap(), 0, channel->query );
-    }
-    if (channel->files) HeapFree( GetProcessHeap(), 0, channel->files );
-    if (channel->record) HeapFree( GetProcessHeap(), 0, channel->record );
-    if (channel->config) HeapFree( GetProcessHeap(), 0, channel->config );
-    while ((path = channel->paths))
-    {
-        channel->paths = path->next;
+        paths = path->next;
         HeapFree( GetProcessHeap(), 0, path );
     }
+}
+
+WCHAR *CopyText( const WCHAR *text )
+{
+    const SIZE_T size = (wcslen( text ) + 1) * sizeof(WCHAR);
+    WCHAR *copy = HeapAlloc( GetProcessHeap(), 0, size );
+
+    if (copy) memcpy( copy, text, size );
+    return copy;
+}
+
+void release_channel( struct channel_handle *channel )
+{
+    if (InterlockedDecrement( &channel->refs )) return;
+    if (channel->log) CloseEventLog( channel->log );
+    CloseEventQuery( channel->query );
+    FreeRenderContext( channel->context );
+    if (channel->category_files) HeapFree( GetProcessHeap(), 0, channel->category_files );
+    if (channel->files) HeapFree( GetProcessHeap(), 0, channel->files );
+    if (channel->record) HeapFree( GetProcessHeap(), 0, channel->record );
+    ReleaseBookmark( channel->bookmark );
+    FreeChannelSettings( channel->settings );
+    if (channel->config) HeapFree( GetProcessHeap(), 0, channel->config );
+    if (channel->log_name) HeapFree( GetProcessHeap(), 0, channel->log_name );
+    if (channel->source) HeapFree( GetProcessHeap(), 0, channel->source );
+    free_channel_paths( channel->paths );
     HeapFree( GetProcessHeap(), 0, channel );
 }
 
-static DWORD collect_channels( struct channel_handle *enumerator )
+DWORD collect_channels( struct channel_path **paths )
 {
-    struct channel_path **tail = &enumerator->paths, *path;
+    struct channel_path **tail = paths, *path;
     WCHAR name[256];
     DWORD index, len, error;
     HKEY key;
@@ -289,7 +254,7 @@ EVT_HANDLE WINAPI EvtOpenChannelEnum(EVT_HANDLE session, DWORD flags)
     }
     enumerator = alloc_channel( CHANNEL_ENUM );
     if (!enumerator) return NULL;
-    error = collect_channels( enumerator );
+    error = collect_channels( &enumerator->paths );
     if (error)
     {
         release_channel( enumerator );
@@ -300,15 +265,15 @@ EVT_HANDLE WINAPI EvtOpenChannelEnum(EVT_HANDLE session, DWORD flags)
     return register_channel( enumerator );
 }
 
-BOOL WINAPI EvtNextChannelPath(EVT_HANDLE channel_enum, DWORD buffer_len, WCHAR *buffer, DWORD *used)
+BOOL next_channel_path( EVT_HANDLE handle, enum channel_kind kind, DWORD buffer_len, WCHAR *buffer, DWORD *used )
 {
     struct channel_handle *enumerator;
     struct channel_path *path = NULL;
     DWORD length = 0, error;
 
     AcquireSRWLockExclusive( &channel_lock );
-    enumerator = *find_channel_locked( channel_enum );
-    if (!enumerator || enumerator->kind != CHANNEL_ENUM) error = ERROR_INVALID_HANDLE;
+    enumerator = *find_channel_locked( handle );
+    if (!enumerator || enumerator->kind != kind) error = ERROR_INVALID_HANDLE;
     else if (!used || (buffer_len && !buffer)) error = ERROR_INVALID_PARAMETER;
     else if (!enumerator->paths) error = ERROR_NO_MORE_ITEMS;
     else
@@ -334,18 +299,9 @@ BOOL WINAPI EvtNextChannelPath(EVT_HANDLE channel_enum, DWORD buffer_len, WCHAR 
     return !error;
 }
 
-static DWORD read_log_dword( HKEY key, const WCHAR *name, DWORD fallback, DWORD *value )
+BOOL WINAPI EvtNextChannelPath(EVT_HANDLE channel_enum, DWORD buffer_len, WCHAR *buffer, DWORD *used)
 {
-    DWORD size = sizeof(*value), error;
-
-    error = RegGetValueW( key, NULL, name, RRF_RT_REG_DWORD, NULL, value, &size );
-    if (error == ERROR_FILE_NOT_FOUND)
-    {
-        *value = fallback;
-        return ERROR_SUCCESS;
-    }
-    if (!error && size != sizeof(*value)) return ERROR_INVALID_DATA;
-    return error;
+    return next_channel_path( channel_enum, CHANNEL_ENUM, buffer_len, buffer, used );
 }
 
 static DWORD read_channel_config( HKEY key, const WCHAR *name, struct channel_handle *channel )
@@ -358,7 +314,7 @@ static DWORD read_channel_config( HKEY key, const WCHAR *name, struct channel_ha
     error = RegGetValueW( key, NULL, L"File", flags, NULL, NULL, &size );
     if (error) return error;
     if (size > MAXDWORD - sizeof(*config)) return ERROR_INVALID_DATA;
-    config = HeapAlloc( GetProcessHeap(), 0, sizeof(*config) + size );
+    config = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*config) + size );
     if (!config) return ERROR_OUTOFMEMORY;
 
     channel->config = config;
@@ -368,18 +324,10 @@ static DWORD read_channel_config( HKEY key, const WCHAR *name, struct channel_ha
     config->file[size / sizeof(WCHAR)] = 0;
     if (channel->kind == CHANNEL_LOG) return ERROR_SUCCESS;
 
-    if (!wcsicmp( name, L"Security" )) config->isolation = EvtChannelIsolationTypeCustom;
-    else if (!wcsicmp( name, L"System" )) config->isolation = EvtChannelIsolationTypeSystem;
-    else config->isolation = EvtChannelIsolationTypeApplication;
-
-    error = read_log_dword( key, L"MaxSize", 512 * 1024, &config->max_size );
-    if (error) return error;
-    error = read_log_dword( key, L"Retention", 0, &config->retention );
-    if (error) return error;
-    return read_log_dword( key, L"AutoBackupLogFiles", 0, &config->autobackup );
+    return ReadChannelSettings( key, name, channel );
 }
 
-static DWORD validate_channel_path( const WCHAR *path )
+DWORD validate_channel_path( const WCHAR *path )
 {
     DWORD i;
 
@@ -411,7 +359,7 @@ static EVT_HANDLE open_local_channel( const WCHAR *path, enum channel_kind kind 
     error = RegOpenKeyExW( HKEY_LOCAL_MACHINE, eventlog, 0, KEY_ENUMERATE_SUB_KEYS, &root );
     if (!error)
     {
-        error = RegOpenKeyExW( root, path, 0, KEY_QUERY_VALUE, &key );
+        error = RegOpenKeyExW( root, path, 0, KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS, &key );
         RegCloseKey( root );
         if (!error)
         {
@@ -452,14 +400,22 @@ EVT_HANDLE WINAPI EvtOpenChannelConfig(EVT_HANDLE session, const WCHAR *path, DW
 
 EVT_HANDLE WINAPI EvtOpenLog(EVT_HANDLE session, const WCHAR *path, DWORD flags)
 {
-    if (session || !path || flags != EvtOpenChannelPath)
+    struct channel_handle *log;
+    DWORD error;
+
+    if (session || !path || (flags != EvtOpenChannelPath && flags != EvtOpenFilePath))
     {
-        if (session) SetLastError( ERROR_INVALID_HANDLE );
-        else if (path && flags == EvtOpenFilePath) SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-        else SetLastError( ERROR_INVALID_PARAMETER );
+        SetLastError( session ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER );
         return NULL;
     }
-    return open_local_channel( path, CHANNEL_LOG );
+    if (flags == EvtOpenChannelPath) return open_local_channel( path, CHANNEL_LOG );
+    error = OpenSavedLog( path, &log );
+    if (error)
+    {
+        SetLastError( error );
+        return NULL;
+    }
+    return register_channel( log );
 }
 
 static DWORD get_log_file_info( const WCHAR *file, WIN32_FILE_ATTRIBUTE_DATA *data )
@@ -553,159 +509,45 @@ BOOL WINAPI EvtGetLogInfo(EVT_HANDLE handle, EVT_LOG_PROPERTY_ID id, DWORD size,
     return !error;
 }
 
-static DWORD get_config_property( const struct channel_config *config, EVT_CHANNEL_CONFIG_PROPERTY_ID id,
-                                  DWORD size, EVT_VARIANT *buffer, DWORD *used )
-{
-    const WCHAR *str = NULL;
-    DWORD type, required = sizeof(*buffer);
-    ULONGLONG value = 0;
-
-    switch (id)
-    {
-    case EvtChannelConfigEnabled:
-    case EvtChannelConfigClassicEventlog:
-        type = EvtVarTypeBoolean;
-        value = TRUE;
-        break;
-    case EvtChannelConfigIsolation:
-        type = EvtVarTypeUInt32;
-        value = config->isolation;
-        break;
-    case EvtChannelConfigType:
-        type = EvtVarTypeUInt32;
-        value = EvtChannelTypeAdmin;
-        break;
-    case EvtChannelConfigOwningPublisher:
-        type = EvtVarTypeString;
-        str = L"";
-        break;
-    case EvtChannelLoggingConfigLogFilePath:
-        type = EvtVarTypeString;
-        str = config->file;
-        break;
-    case EvtChannelLoggingConfigRetention:
-        type = EvtVarTypeBoolean;
-        value = !!config->retention;
-        break;
-    case EvtChannelLoggingConfigAutoBackup:
-        type = EvtVarTypeBoolean;
-        value = !!config->autobackup;
-        break;
-    case EvtChannelLoggingConfigMaxSize:
-        type = EvtVarTypeUInt64;
-        value = config->max_size;
-        break;
-    default:
-        FIXME( "Property %u not implemented\n", id );
-        return ERROR_CALL_NOT_IMPLEMENTED;
-    }
-
-    if (str) required += (wcslen( str ) + 1) * sizeof(WCHAR);
-    *used = required;
-    if (size < required) return ERROR_INSUFFICIENT_BUFFER;
-    buffer->Type = type;
-    if (str)
-    {
-        buffer->StringVal = (WCHAR *)(buffer + 1);
-        memcpy( buffer + 1, str, required - sizeof(*buffer) );
-    }
-    else if (type == EvtVarTypeUInt64) buffer->UInt64Val = value;
-    else if (type == EvtVarTypeBoolean) buffer->BooleanVal = value;
-    else buffer->UInt32Val = value;
-    return ERROR_SUCCESS;
-}
-
-BOOL WINAPI EvtGetChannelConfigProperty(EVT_HANDLE handle, EVT_CHANNEL_CONFIG_PROPERTY_ID id, DWORD flags,
-                                        DWORD size, EVT_VARIANT *buffer, DWORD *used)
-{
-    struct channel_handle *channel;
-    DWORD error;
-
-    if (flags || (unsigned int)id >= EvtChannelConfigPropertyIdEND || !used || (size && !buffer))
-    {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return FALSE;
-    }
-
-    channel = acquire_channel( handle, CHANNEL_CONFIG );
-    if (!channel) return FALSE;
-    error = get_config_property( channel->config, id, size, buffer, used );
-    release_channel( channel );
-    SetLastError( error );
-    return !error;
-}
-
 EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *filter, DWORD flags)
 {
     const DWORD directions = EvtQueryForwardDirection | EvtQueryReverseDirection;
+    const DWORD sources = EvtQueryChannelPath | EvtQueryFilePath;
     struct channel_handle *channel;
-    struct channel_path *name;
-    struct event_query *query;
     DWORD error;
 
+    SetQueryStatus( ERROR_SUCCESS, 0 );
     if (session)
     {
         SetLastError( ERROR_INVALID_HANDLE );
         return NULL;
     }
-    if (!(flags & EvtQueryChannelPath) || (flags & ~(EvtQueryChannelPath | directions | EvtQueryTolerateQueryErrors)) ||
-        (flags & directions) == directions)
+    if (!(flags & sources) || (flags & sources) == sources || (flags & directions) == directions ||
+        (flags & ~(sources | directions | EvtQueryTolerateQueryErrors)))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
-        return NULL;
-    }
-    error = validate_channel_path( path );
-    if (error)
-    {
-        SetLastError( error );
-        return NULL;
-    }
-    if (filter && wcscmp( filter, L"*" ) != 0)
-    {
-        SetLastError( *filter ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_EVT_INVALID_QUERY );
         return NULL;
     }
 
     channel = alloc_channel( CHANNEL_QUERY );
     if (!channel) return NULL;
-    error = collect_channels( channel );
-    if (error) goto failed;
-    for (name = channel->paths; name; name = name->next)
-        if (!wcsicmp( name->name, path )) break;
-    if (!name)
+    error = collect_channels( &channel->paths );
+    if (!error) error = OpenEventQuery( channel->paths, path, filter, flags, &channel->query );
+    if (error)
     {
-        error = ERROR_EVT_CHANNEL_NOT_FOUND;
-        goto failed;
+        if (!GetQueryStatus()) SetQueryStatus( error, 0 );
+        release_channel( channel );
+        SetLastError( error );
+        return NULL;
     }
-    channel->query = query = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*query) );
-    if (!query)
-    {
-        error = ERROR_OUTOFMEMORY;
-        goto failed;
-    }
-    InitializeSRWLock( &query->lock );
-    query->name = name;
-    query->flags = EVENTLOG_SEQUENTIAL_READ;
-    query->flags |= (flags & EvtQueryReverseDirection) ? EVENTLOG_BACKWARDS_READ : EVENTLOG_FORWARDS_READ;
-    channel->log = OpenEventLogW( NULL, name->name );
-    if (!channel->log)
-    {
-        error = GetLastError();
-        goto failed;
-    }
+    SetQueryStatus( ERROR_SUCCESS, 0 );
     return register_channel( channel );
-
-failed:
-    release_channel( channel );
-    SetLastError( error );
-    return NULL;
 }
 
 BOOL WINAPI EvtGetQueryInfo(EVT_HANDLE handle, EVT_QUERY_PROPERTY_ID id, DWORD size, EVT_VARIANT *buffer, DWORD *used)
 {
     struct channel_handle *channel;
-    const struct channel_path *name;
-    DWORD required, error;
+    DWORD error;
 
     if ((unsigned int)id >= EvtQueryPropertyIdEND || !used || (size && !buffer))
     {
@@ -714,28 +556,7 @@ BOOL WINAPI EvtGetQueryInfo(EVT_HANDLE handle, EVT_QUERY_PROPERTY_ID id, DWORD s
     }
     channel = acquire_channel( handle, CHANNEL_QUERY );
     if (!channel) return FALSE;
-    name = channel->query->name;
-    required = sizeof(*buffer) + (id == EvtQueryNames ? sizeof(WCHAR *) + name->length * sizeof(WCHAR) : sizeof(DWORD));
-    *used = required;
-    if (size < required) error = ERROR_INSUFFICIENT_BUFFER;
-    else
-    {
-        buffer->Count = 1;
-        if (id == EvtQueryNames)
-        {
-            buffer->Type = EvtVarTypeString | EVT_VARIANT_TYPE_ARRAY;
-            buffer->StringArr = (WCHAR **)(buffer + 1);
-            buffer->StringArr[0] = (WCHAR *)(buffer->StringArr + 1);
-            memcpy( buffer->StringArr[0], name->name, name->length * sizeof(WCHAR) );
-        }
-        else
-        {
-            buffer->Type = EvtVarTypeUInt32 | EVT_VARIANT_TYPE_ARRAY;
-            buffer->UInt32Arr = (UINT32 *)(buffer + 1);
-            buffer->UInt32Arr[0] = ERROR_SUCCESS;
-        }
-        error = ERROR_SUCCESS;
-    }
+    error = GetEventQueryProperty( channel->query, id, size, buffer, used );
     release_channel( channel );
     SetLastError( error );
     return !error;
@@ -766,12 +587,13 @@ EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *q
     return NULL;
 }
 
-#endif
 BOOL WINAPI EvtSaveChannelConfig(EVT_HANDLE channel, DWORD flags)
 {
     FIXME("(%p,%08lx) stub\n", channel, flags);
     return TRUE;
 }
+
+#endif
 
 BOOL WINAPI EvtClose(EVT_HANDLE handle)
 {
@@ -797,65 +619,19 @@ BOOL WINAPI EvtClose(EVT_HANDLE handle)
 }
 
 #if defined(__LIBERNT__) || defined(__REACTOS__)
-static DWORD read_event_batch( HANDLE log, struct event_query *query )
-{
-    DWORD error, needed, bytes, size = query->size;
-    BYTE *data;
-
-    if (!size) size = 0x10000;
-    for (;;)
-    {
-        if (size != query->size)
-        {
-            data = HeapAlloc( GetProcessHeap(), 0, size );
-            if (!data) return ERROR_OUTOFMEMORY;
-            if (query->data) HeapFree( GetProcessHeap(), 0, query->data );
-            query->data = data;
-            query->size = size;
-        }
-        if (ReadEventLogW( log, query->flags, 0, query->data, query->size, &bytes, &needed )) break;
-        error = GetLastError();
-        if (error == ERROR_HANDLE_EOF) return ERROR_NO_MORE_ITEMS;
-        if (error != ERROR_INSUFFICIENT_BUFFER || needed <= size || needed > 0x7ffff) return error;
-        size = needed;
-    }
-    if (!bytes) return ERROR_NO_MORE_ITEMS;
-    if (bytes > query->size) return ERROR_INVALID_DATA;
-    query->offset = 0;
-    query->bytes = bytes;
-    return ERROR_SUCCESS;
-}
-
 static DWORD next_event( struct channel_handle *channel, EVT_HANDLE *result )
 {
-    struct event_query *query = channel->query;
     struct channel_handle *event;
-    const EVENTLOGRECORD *record;
-    DWORD error, remaining, name_size;
+    DWORD error;
 
-    if (query->offset == query->bytes)
-    {
-        error = read_event_batch( channel->log, query );
-        if (error) return error;
-    }
-    remaining = query->bytes - query->offset;
-    record = (const EVENTLOGRECORD *)(query->data + query->offset);
-    if (remaining < sizeof(*record) || record->Length < sizeof(*record) + 2 * sizeof(WCHAR) + sizeof(DWORD) ||
-        record->Length > remaining || (record->Length % sizeof(DWORD))) return ERROR_INVALID_DATA;
-
-    name_size = query->name->length * sizeof(WCHAR);
-    if (record->Length > MAXDWORD - name_size) return ERROR_INVALID_DATA;
     event = alloc_channel( CHANNEL_EVENT );
     if (!event) return ERROR_OUTOFMEMORY;
-    event->record = HeapAlloc( GetProcessHeap(), 0, record->Length + name_size );
-    if (!event->record)
+    error = ReadQueryEvent( channel->query, &event->record, &event->bookmark );
+    if (error)
     {
         release_channel( event );
-        return ERROR_OUTOFMEMORY;
+        return error;
     }
-    memcpy( event->record, record, record->Length );
-    memcpy( (BYTE *)event->record + record->Length, query->name->name, name_size );
-    query->offset += record->Length;
     *result = register_channel( event );
     return ERROR_SUCCESS;
 }
@@ -876,9 +652,7 @@ BOOL WINAPI EvtNext(EVT_HANDLE result_set, DWORD size, EVT_HANDLE *array, DWORD 
     {
         EVT_HANDLE event;
 
-        AcquireSRWLockExclusive( &channel->query->lock );
         error = next_event( channel, &event );
-        ReleaseSRWLockExclusive( &channel->query->lock );
         if (error) break;
         array[count++] = event;
     }
@@ -897,6 +671,7 @@ BOOL WINAPI EvtNext(EVT_HANDLE result_set, DWORD size, EVT_HANDLE *array, DWORD 
 }
 
 #endif
+#if !defined(__LIBERNT__) && !defined(__REACTOS__)
 BOOL WINAPI EvtExportLog(EVT_HANDLE session, const WCHAR *path, const WCHAR *query, const WCHAR *file, DWORD flags)
 {
     FIXME("(%p %s %s %s %#lx) stub!\n", session, debugstr_w(path), debugstr_w(query), debugstr_w(file), flags);
@@ -911,20 +686,22 @@ EVT_HANDLE WINAPI EvtCreateBookmark(const WCHAR *bookmark_xml)
     return NULL;
 }
 
+#endif
 #if defined(__LIBERNT__) || defined(__REACTOS__)
 EVT_HANDLE WINAPI EvtCreateRenderContext(DWORD pathcount, const WCHAR **paths, DWORD flags)
 {
     struct channel_handle *context;
+    DWORD error;
 
-    if (flags != EvtRenderContextSystem || pathcount || paths)
+    context = alloc_channel( CHANNEL_RENDER_CONTEXT );
+    if (!context) return NULL;
+    error = CreateRenderContext( pathcount, paths, flags, &context->context );
+    if (error)
     {
-        if ((flags == EvtRenderContextUser && !pathcount && !paths) ||
-            (flags == EvtRenderContextValues && pathcount && paths)) SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-        else SetLastError( ERROR_INVALID_PARAMETER );
+        release_channel( context );
+        SetLastError( error );
         return NULL;
     }
-    context = alloc_channel( CHANNEL_SYSTEM_CONTEXT );
-    if (!context) return NULL;
     return register_channel( context );
 }
 
@@ -970,7 +747,7 @@ static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buff
     remaining -= provider_len + 1;
     computer_len = wcsnlen( computer, remaining );
     if (computer_len == remaining) return ERROR_INVALID_DATA;
-    name = (const WCHAR *)((const BYTE *)record + record->Length);
+    name = GetEventChannel( record );
     if (record->UserSidLength)
     {
         if (record->UserSidOffset < sizeof(*record) || record->UserSidOffset % sizeof(DWORD) ||
@@ -993,12 +770,17 @@ static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buff
     values[EvtSystemLevel].ByteVal = get_event_level( record->EventType );
     values[EvtSystemTask].Type = EvtVarTypeUInt16;
     values[EvtSystemTask].UInt16Val = record->EventCategory;
+    values[EvtSystemOpcode].Type = EvtVarTypeByte;
+    values[EvtSystemVersion].Type = EvtVarTypeByte;
+    /* FIXME: the event log service does not record which process reported the event, 0 is returned */
+    values[EvtSystemProcessID].Type = EvtVarTypeUInt32;
+    values[EvtSystemThreadID].Type = EvtVarTypeUInt32;
     values[EvtSystemKeywords].Type = EvtVarTypeHexInt64;
     values[EvtSystemKeywords].UInt64Val = keywords;
     values[EvtSystemTimeCreated].Type = EvtVarTypeFileTime;
     values[EvtSystemTimeCreated].FileTimeVal = time.QuadPart;
     values[EvtSystemEventRecordId].Type = EvtVarTypeUInt64;
-    values[EvtSystemEventRecordId].UInt64Val = record->RecordNumber;
+    values[EvtSystemEventRecordId].UInt64Val = GetEventRecordId( record );
 
     if (size) memset( buffer, 0, size );
     offset = append_value( &values[EvtSystemProviderName], EvtVarTypeString, provider, provider_len, buffer, size, sizeof(values) );
@@ -1011,44 +793,101 @@ static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buff
     return size < offset ? ERROR_INSUFFICIENT_BUFFER : ERROR_SUCCESS;
 }
 
+static DWORD store_text( WCHAR *text, DWORD size, void *buffer, DWORD *used, DWORD *count )
+{
+    DWORD error = ERROR_SUCCESS;
+
+    *used = (wcslen( text ) + 1) * sizeof(WCHAR);
+    if (count) *count = 1;
+    if (size < *used) error = ERROR_INSUFFICIENT_BUFFER;
+    else memcpy( buffer, text, *used );
+    HeapFree( GetProcessHeap(), 0, text );
+    return error;
+}
+
+static DWORD render_xml( const EVENT_DOCUMENT *document, DWORD size, void *buffer, DWORD *used, DWORD *count )
+{
+    WCHAR *text;
+    DWORD error = RenderEventXml( document, NULL, &text );
+
+    return error ? error : store_text( text, size, buffer, used, count );
+}
+
+static DWORD RenderBookmarkHandle( EVT_HANDLE handle, DWORD size, void *buffer, DWORD *used, DWORD *count )
+{
+    struct channel_handle *channel = acquire_channel( handle, CHANNEL_BOOKMARK );
+    PBOOKMARK bookmark;
+    WCHAR *text;
+    DWORD error;
+
+    if (!channel) return ERROR_INVALID_HANDLE;
+    bookmark = AcquireHandleBookmark( channel );
+    release_channel( channel );
+    error = RenderBookmark( bookmark, &text );
+    ReleaseBookmark( bookmark );
+    return error ? error : store_text( text, size, buffer, used, count );
+}
+
+static DWORD render_event( const struct channel_handle *renderer, const EVENTLOGRECORD *record, DWORD size, void *buffer,
+                           DWORD *used, DWORD *count )
+{
+    EVENT_DOCUMENT *document;
+    DWORD error;
+
+    if (renderer && IsSystemRenderContext( renderer->context )) return render_system( record, size, buffer, used, count );
+    error = CreateEventDocument( record, GetEventChannel( record ), &document );
+    if (error) return error;
+    if (renderer) error = RenderEventValues( renderer->context, document, size, buffer, used, count );
+    else error = render_xml( document, size, buffer, used, count );
+    FreeEventDocument( document );
+    return error;
+}
+
 BOOL WINAPI EvtRender(EVT_HANDLE context, EVT_HANDLE fragment, DWORD flags, DWORD size, void *buffer,
                       DWORD *used, DWORD *count)
 {
-    struct channel_handle *renderer, *event;
+    struct channel_handle *renderer = NULL, *event;
     DWORD error;
 
-    if (flags != EvtRenderEventValues || !context || !used || (size && !buffer))
+    if (!used || (size && !buffer) || flags > EvtRenderBookmark || (flags == EvtRenderEventValues && !context))
     {
-        if (flags == EvtRenderEventXml || flags == EvtRenderBookmark) SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-        else SetLastError( ERROR_INVALID_PARAMETER );
+        SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
-    renderer = acquire_channel( context, CHANNEL_SYSTEM_CONTEXT );
-    if (!renderer) return FALSE;
+    if (flags == EvtRenderBookmark)
+    {
+        error = RenderBookmarkHandle( fragment, size, buffer, used, count );
+        SetLastError( error );
+        return !error;
+    }
+    if (flags == EvtRenderEventValues)
+    {
+        renderer = acquire_channel( context, CHANNEL_RENDER_CONTEXT );
+        if (!renderer) return FALSE;
+    }
     event = acquire_channel( fragment, CHANNEL_EVENT );
-    release_channel( renderer );
-    if (!event)
+    if (event)
     {
-        SetLastError( ERROR_INVALID_HANDLE );
-        return FALSE;
+        error = render_event( renderer, event->record, size, buffer, used, count );
+        release_channel( event );
     }
-    error = render_system( event->record, size, buffer, used, count );
-    release_channel( event );
+    else error = ERROR_INVALID_HANDLE;
+    if (renderer) release_channel( renderer );
     SetLastError( error );
     return !error;
 }
 
-static DWORD read_message_files( HKEY key, const WCHAR *source, WCHAR **files )
+static DWORD read_message_files( HKEY key, const WCHAR *source, const WCHAR *value, WCHAR **files )
 {
     DWORD size, error;
     WCHAR *list, *p;
 
-    error = RegGetValueW( key, source, L"EventMessageFile", RRF_RT_REG_SZ, NULL, NULL, &size );
+    error = RegGetValueW( key, source, value, RRF_RT_REG_SZ, NULL, NULL, &size );
     if (error) return error;
     if (size > MAXDWORD - 2 * sizeof(WCHAR)) return ERROR_INVALID_DATA;
     list = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size + 2 * sizeof(WCHAR) );
     if (!list) return ERROR_OUTOFMEMORY;
-    error = RegGetValueW( key, source, L"EventMessageFile", RRF_RT_REG_SZ, NULL, list, &size );
+    error = RegGetValueW( key, source, value, RRF_RT_REG_SZ, NULL, list, &size );
     if (error || size % sizeof(WCHAR))
     {
         HeapFree( GetProcessHeap(), 0, list );
@@ -1060,6 +899,25 @@ static DWORD read_message_files( HKEY key, const WCHAR *source, WCHAR **files )
     return ERROR_SUCCESS;
 }
 
+static DWORD open_source( HKEY log, const WCHAR *name, const WCHAR *source, struct channel_handle *publisher )
+{
+    const BOOL own = !wcsicmp( name, source );
+    DWORD error;
+    HKEY key;
+
+    error = RegOpenKeyExW( log, own ? NULL : source, 0, KEY_QUERY_VALUE, &key );
+    if (error) return error;
+    error = read_message_files( key, NULL, L"EventMessageFile", &publisher->files );
+    if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
+    if (!error) error = read_message_files( key, NULL, L"CategoryMessageFile", &publisher->category_files );
+    if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
+    RegCloseKey( key );
+    if (error) return error;
+    publisher->log_name = CopyText( name );
+    publisher->source = CopyText( own ? L"" : source );
+    return publisher->log_name && publisher->source ? ERROR_SUCCESS : ERROR_OUTOFMEMORY;
+}
+
 static DWORD find_publisher( const WCHAR *source, struct channel_handle *publisher )
 {
     const struct channel_path *path;
@@ -1069,7 +927,7 @@ static DWORD find_publisher( const WCHAR *source, struct channel_handle *publish
     if (!source || !*source) return ERROR_SUCCESS;
     if (wcschr( source, '\\' )) return ERROR_FILE_NOT_FOUND;
 
-    error = collect_channels( publisher );
+    error = collect_channels( &publisher->paths );
     if (error) return error;
     error = RegOpenKeyExW( HKEY_LOCAL_MACHINE, eventlog, 0, KEY_ENUMERATE_SUB_KEYS, &root );
     if (error) return error;
@@ -1079,7 +937,7 @@ static DWORD find_publisher( const WCHAR *source, struct channel_handle *publish
         error = RegOpenKeyExW( root, path->name, 0, KEY_QUERY_VALUE, &key );
         if (!error)
         {
-            error = read_message_files( key, source, &publisher->files );
+            error = open_source( key, path->name, source, publisher );
             RegCloseKey( key );
         }
         if (error != ERROR_FILE_NOT_FOUND) break;
@@ -1093,10 +951,15 @@ EVT_HANDLE WINAPI EvtOpenPublisherMetadata(EVT_HANDLE session, const WCHAR *sour
     struct channel_handle *publisher;
     DWORD error;
 
-    if (flags || session || file)
+    if (flags || session)
     {
-        if (flags) SetLastError( ERROR_INVALID_PARAMETER );
-        else SetLastError( session ? ERROR_INVALID_HANDLE : ERROR_CALL_NOT_IMPLEMENTED );
+        SetLastError( flags ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE );
+        return NULL;
+    }
+    error = CheckPublisherFile( file );
+    if (error)
+    {
+        SetLastError( error );
         return NULL;
     }
     publisher = alloc_channel( CHANNEL_PUBLISHER );
@@ -1112,7 +975,7 @@ EVT_HANDLE WINAPI EvtOpenPublisherMetadata(EVT_HANDLE session, const WCHAR *sour
     return register_channel( publisher );
 }
 
-static DWORD load_message( const struct channel_handle *publisher, DWORD id, DWORD flags, WCHAR **args, WCHAR **text )
+DWORD load_message( const WCHAR *files, LANGID language, DWORD id, DWORD flags, WCHAR **args, WCHAR **text )
 {
     const WCHAR *path;
     HMODULE module;
@@ -1120,7 +983,7 @@ static DWORD load_message( const struct channel_handle *publisher, DWORD id, DWO
     void *previous;
     DWORD length;
 
-    for (path = publisher->files; path && *path; path += wcslen( path ) + 1)
+    for (path = files; path && *path; path += wcslen( path ) + 1)
     {
         if (path[1] != ':' || path[2] != '\\') continue;
         redirected = Wow64DisableWow64FsRedirection( &previous );
@@ -1133,7 +996,7 @@ static DWORD load_message( const struct channel_handle *publisher, DWORD id, DWO
         }
         if (!module) continue;
         length = FormatMessageW( FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_HMODULE | flags, module, id,
-                                 publisher->language, (WCHAR *)text, 0, (va_list *)args );
+                                 language, (WCHAR *)text, 0, (va_list *)args );
         FreeLibrary( module );
         if (length) return ERROR_SUCCESS;
     }
@@ -1194,9 +1057,42 @@ static DWORD format_record_message( const struct channel_handle *publisher, cons
             remaining -= length + 1;
         }
     }
-    error = load_message( publisher, id, count ? FORMAT_MESSAGE_ARGUMENT_ARRAY : FORMAT_MESSAGE_IGNORE_INSERTS, args, text );
+    error = load_message( publisher->files, publisher->language, id, count ? FORMAT_MESSAGE_ARGUMENT_ARRAY : FORMAT_MESSAGE_IGNORE_INSERTS, args, text );
 done:
     for (i = 0; i < allocated; ++i) HeapFree( GetProcessHeap(), 0, args[i] );
+    return error;
+}
+
+static DWORD format_event_message( const struct channel_handle *publisher, const EVENTLOGRECORD *record,
+                                   DWORD count, const EVT_VARIANT *values, WCHAR **text )
+{
+    if (publisher)
+    {
+        DWORD error = format_record_message( publisher, record, record->EventID, count, values, text );
+
+        return error == ERROR_EVT_MESSAGE_LOCALE_NOT_FOUND ? ERROR_EVT_MESSAGE_NOT_FOUND : error;
+    }
+    if (HIWORD(record->EventID) ||
+        !FormatMessageW( FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS |
+                         FORMAT_MESSAGE_MAX_WIDTH_MASK,
+                         NULL, record->EventID, 0, (WCHAR *)text, 0, NULL )) return ERROR_EVT_MESSAGE_NOT_FOUND;
+    return ERROR_SUCCESS;
+}
+
+static DWORD format_event_xml( const struct channel_handle *publisher, const EVENTLOGRECORD *record, WCHAR **text )
+{
+    WCHAR *message = NULL, *xml;
+    DWORD error;
+
+    error = format_event_message( publisher, record, 0, NULL, &message );
+    if (error && error != ERROR_EVT_MESSAGE_NOT_FOUND) return error;
+    error = RenderEventWithNames( publisher, record, message, &xml );
+    if (message) LocalFree( message );
+    if (error) return error;
+    *text = LocalAlloc( 0, (wcslen( xml ) + 1) * sizeof(WCHAR) );
+    if (*text) wcscpy( *text, xml );
+    else error = ERROR_OUTOFMEMORY;
+    HeapFree( GetProcessHeap(), 0, xml );
     return error;
 }
 
@@ -1204,7 +1100,7 @@ BOOL WINAPI EvtFormatMessage(EVT_HANDLE metadata, EVT_HANDLE handle, DWORD id, D
                              DWORD flags, DWORD size, WCHAR *buffer, DWORD *used)
 {
     struct channel_handle *event = NULL, *publisher = NULL;
-    DWORD error = ERROR_SUCCESS, length;
+    DWORD error = ERROR_SUCCESS, length = 0;
     WCHAR *text = NULL;
 
     if (!used || (size && !buffer) || (count && !values))
@@ -1213,7 +1109,7 @@ BOOL WINAPI EvtFormatMessage(EVT_HANDLE metadata, EVT_HANDLE handle, DWORD id, D
         return FALSE;
     }
     *used = 0;
-    if (!flags || flags > EvtFormatMessageXml || (flags != EvtFormatMessageId && !handle))
+    if (!flags || flags > EvtFormatMessageXml || (flags == EvtFormatMessageId) != !handle)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
@@ -1226,33 +1122,25 @@ BOOL WINAPI EvtFormatMessage(EVT_HANDLE metadata, EVT_HANDLE handle, DWORD id, D
     if (handle)
     {
         event = acquire_channel( handle, CHANNEL_EVENT );
-        if (!event)
-        {
-            error = ERROR_INVALID_HANDLE;
-            goto done;
-        }
+        if (!event) error = ERROR_INVALID_HANDLE;
     }
-    if (size) buffer[0] = 0;
-    if (flags == EvtFormatMessageLevel)
+    if (!error)
     {
-        DWORD level = get_event_level( event->record->EventType );
-        HMODULE module = GetModuleHandleW( L"wevtapi.dll" );
-        if (!module || !FormatMessageW( FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS,
-                                        module, level, publisher ? publisher->language : 0, (WCHAR *)&text, 0, NULL ))
-            error = ERROR_EVT_MESSAGE_NOT_FOUND;
+        if (size) buffer[0] = 0;
+        if (flags == EvtFormatMessageId)
+            error = publisher ? format_record_message( publisher, NULL, id, count, values, &text ) : ERROR_INVALID_HANDLE;
+        else if (flags == EvtFormatMessageEvent) error = format_event_message( publisher, event->record, count, values, &text );
+        else if (flags == EvtFormatMessageXml) error = format_event_xml( publisher, event->record, &text );
+        else error = GetEventName( publisher, event->record, flags, &text, &length );
     }
-    else if (flags == EvtFormatMessageId || flags == EvtFormatMessageEvent)
-    {
-        if (!publisher) error = ERROR_INVALID_HANDLE;
-        else if (flags == EvtFormatMessageId) error = format_record_message( publisher, NULL, id, count, values, &text );
-        else error = format_record_message( publisher, event->record, event->record->EventID, count, values, &text );
-    }
-    else error = ERROR_CALL_NOT_IMPLEMENTED;
 
     if (!error)
     {
-        length = wcslen( text );
-        while (length && (text[length - 1] == '\r' || text[length - 1] == '\n')) --length;
+        if (!length)
+        {
+            length = wcslen( text );
+            while (length && (text[length - 1] == '\r' || text[length - 1] == '\n')) --length;
+        }
         *used = length + 2;
         if (size < *used) error = ERROR_INSUFFICIENT_BUFFER;
         else
@@ -1261,10 +1149,44 @@ BOOL WINAPI EvtFormatMessage(EVT_HANDLE metadata, EVT_HANDLE handle, DWORD id, D
             buffer[length] = buffer[length + 1] = 0;
         }
     }
-done:
     if (text) LocalFree( text );
     if (event) release_channel( event );
     if (publisher) release_channel( publisher );
+    SetLastError( error );
+    return !error;
+}
+
+BOOL WINAPI EvtGetEventInfo(EVT_HANDLE handle, EVT_EVENT_PROPERTY_ID id, DWORD size, EVT_VARIANT *buffer, DWORD *used)
+{
+    struct channel_handle *event;
+    const WCHAR *path;
+    DWORD error = ERROR_SUCCESS, required;
+
+    if ((unsigned int)id >= EvtEventPropertyIdEND || !used || (size && !buffer))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    event = acquire_channel( handle, CHANNEL_EVENT );
+    if (!event) return FALSE;
+    path = GetEventPath( event->record );
+    required = sizeof(*buffer) + (id == EvtEventPath ? (wcslen( path ) + 1) * sizeof(WCHAR) : 0);
+    *used = required;
+    if (size < required) error = ERROR_INSUFFICIENT_BUFFER;
+    else if (id == EvtEventPath)
+    {
+        buffer->Type = EvtVarTypeString;
+        buffer->Count = 1;
+        buffer->StringVal = memcpy( buffer + 1, path, required - sizeof(*buffer) );
+    }
+    else
+    {
+        /* TODO: return the ids of the queries of a structured query that selected the event */
+        buffer->Type = EvtVarTypeUInt32 | EVT_VARIANT_TYPE_ARRAY;
+        buffer->Count = 0;
+        buffer->UInt32Arr = NULL;
+    }
+    release_channel( event );
     SetLastError( error );
     return !error;
 }

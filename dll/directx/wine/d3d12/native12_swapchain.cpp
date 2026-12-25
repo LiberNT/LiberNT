@@ -390,7 +390,7 @@ public:
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
         if (output) output->AddRef();
-        else if (FAILED(hr = GetContainingOutput(&output))) return hr;
+        else if (FAILED(hr = GetContainingOutput(&output))) return !fullscreen && fullscreen_desc.Windowed ? S_OK : hr;
         if (InterlockedExchange(&in_set_fullscreen_state, 1))
         {
             output->Release();
@@ -1331,7 +1331,7 @@ HRESULT Native12SwapChain::ConvertReadBack(ID3D12Resource *readback, UINT width_
     UINT width = readback_layout.Footprint.Width, height = readback_layout.Footprint.Height;
     DXGI_FORMAT format = readback_layout.Footprint.Format;
     if (format == DXGI_FORMAT_R16G16B16A16_FLOAT) InitOnceExecuteOnce(&native12_srgb_once, Native12InitSrgbTable, NULL, NULL);
-    /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+    /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
     if (width_limit && height_limit && (width_limit < width || height_limit < height))
     {
         width = width_limit;
@@ -1637,7 +1637,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         exchange.Info.Format = desc.Format;
         exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_NT_HANDLE;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
-        /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+        /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
         if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
         {
             exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
@@ -1921,6 +1921,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         current = (current + 1) % desc.BufferCount;
         if (release_values[current]) hr = queue->Wait(release_fences[current], release_values[current]);
     }
+    if (FAILED(hr) && FAILED(device->RefreshRemovedReason())) hr = DXGI_ERROR_DEVICE_REMOVED;
     ReleaseSRWLockExclusive(&lock);
     return hr;
 }

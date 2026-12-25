@@ -1634,7 +1634,8 @@ private:
                         _In_ ULONGLONG Offset,
                         _In_ ULONGLONG NewDataSize,
                         _In_ ULONGLONG RequestedAllocationSize,
-                        _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer = NULL, _In_opt_ void *Context = NULL);
+                        _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer = NULL, _In_opt_ void *Context = NULL,
+                        _Out_opt_ PDataRun *IndexRuns = NULL);
 
     NTSTATUS
     ExtendNonResidentData(_In_ PAttribute TargetAttribute,

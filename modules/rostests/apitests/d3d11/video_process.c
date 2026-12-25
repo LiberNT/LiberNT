@@ -458,6 +458,84 @@ static void TestInputBinds(ID3D11VideoProcessorEnumerator *Enumerator, ID3D11Tex
     }
 }
 
+static UINT OldSpace(ID3D11VideoProcessor *Processor, BOOL Output)
+{
+    UINT Value = 0xcccccccc;
+
+    if (Output)
+        ID3D11VideoContext_VideoProcessorGetOutputColorSpace(VideoContext, Processor, (D3D11_VIDEO_PROCESSOR_COLOR_SPACE *)&Value);
+    else
+        ID3D11VideoContext_VideoProcessorGetStreamColorSpace(VideoContext, Processor, 0, (D3D11_VIDEO_PROCESSOR_COLOR_SPACE *)&Value);
+    return Value;
+}
+
+static void SetOldSpace(ID3D11VideoProcessor *Processor, BOOL Output, UINT Value)
+{
+    if (Output)
+        ID3D11VideoContext_VideoProcessorSetOutputColorSpace(VideoContext, Processor, (const D3D11_VIDEO_PROCESSOR_COLOR_SPACE *)&Value);
+    else
+        ID3D11VideoContext_VideoProcessorSetStreamColorSpace(VideoContext, Processor, 0, (const D3D11_VIDEO_PROCESSOR_COLOR_SPACE *)&Value);
+}
+
+static UINT NewSpace(ID3D11VideoContext1 *Context1, ID3D11VideoProcessor *Processor, BOOL Output)
+{
+    DXGI_COLOR_SPACE_TYPE Space = 0xcc;
+
+    if (Output)
+        ID3D11VideoContext1_VideoProcessorGetOutputColorSpace1(Context1, Processor, &Space);
+    else
+        ID3D11VideoContext1_VideoProcessorGetStreamColorSpace1(Context1, Processor, 0, &Space);
+    return Space;
+}
+
+static void SetNewSpace(ID3D11VideoContext1 *Context1, ID3D11VideoProcessor *Processor, BOOL Output, UINT Space)
+{
+    if (Output)
+        ID3D11VideoContext1_VideoProcessorSetOutputColorSpace1(Context1, Processor, Space);
+    else
+        ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(Context1, Processor, 0, Space);
+}
+
+/* The newer calls also set what the older ones report, 0 for a space the older structure cannot name, but not the other way round. */
+static void TestSpaceStates(ID3D11VideoProcessor *Processor)
+{
+    /* Usage, RGB_Range, YCbCr_Matrix and YCbCr_xvYCC take a bit each, Nominal_Range two */
+    static const BYTE OldValues[] =
+    {
+        0x20, 0, 0x12, 0, 0, 0, 0x10, 0x20, 0x14, 0x24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    static const char *const Names[] = { "stream", "output" };
+    /* A space and an old value that the other state keeps meanwhile */
+    const UINT OtherSpace = DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709, OtherOld = 0x12, Old = 0x14;
+    ID3D11VideoContext1 *Context1 = NULL;
+    UINT Space, Output;
+    HRESULT hr;
+
+    hr = ID3D11VideoContext_QueryInterface(VideoContext, &IID_ID3D11VideoContext1, (void **)&Context1);
+    ok(hr == S_OK, "QueryInterface(ID3D11VideoContext1) returned 0x%08lx\n", hr);
+    if (!Context1)
+        return;
+    for (Output = 0; Output < 2; Output++)
+    {
+        SetNewSpace(Context1, Processor, !Output, OtherSpace);
+        SetOldSpace(Processor, !Output, OtherOld);
+        for (Space = 0; Space < ARRAYSIZE(OldValues); Space++)
+        {
+            SetNewSpace(Context1, Processor, Output, Space);
+            ok(OldSpace(Processor, Output) == OldValues[Space], "%s color space %u reads %#x\n", Names[Output], Space, OldSpace(Processor, Output));
+            SetOldSpace(Processor, Output, Old);
+            ok(OldSpace(Processor, Output) == Old, "%s color space %u: the old value reads %#x\n", Names[Output], Space, OldSpace(Processor, Output));
+            ok(NewSpace(Context1, Processor, Output) == Space, "%s color space %u became %u\n", Names[Output], Space, NewSpace(Context1, Processor, Output));
+            ok(OldSpace(Processor, !Output) == OtherOld && NewSpace(Context1, Processor, !Output) == OtherSpace,
+               "%s color space %u changed the %s to %#x, %u\n", Names[Output], Space, Names[!Output], OldSpace(Processor, !Output),
+               NewSpace(Context1, Processor, !Output));
+        }
+    }
+    for (Output = 0; Output < 2; Output++)
+        SetNewSpace(Context1, Processor, Output, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+    ID3D11VideoContext1_Release(Context1);
+}
+
 static void TestBlt(ID3D11VideoProcessorEnumerator *Enumerator, ID3D11VideoProcessor *Processor)
 {
     D3D11_TEXTURE2D_DESC OutputDesc = { FRAME_SIZE, FRAME_SIZE, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 },
@@ -510,6 +588,7 @@ static void TestBlt(ID3D11VideoProcessorEnumerator *Enumerator, ID3D11VideoProce
             CheckOutput(Output);
         hr = ID3D11VideoContext_VideoProcessorBlt(VideoContext, Processor, OutputView, 0, 0, &Stream);
         ok(hr == S_OK, "VideoProcessorBlt(no stream) returned 0x%08lx\n", hr);
+        TestSpaceStates(Processor);
     }
     if (InputView)
         ID3D11VideoProcessorInputView_Release(InputView);

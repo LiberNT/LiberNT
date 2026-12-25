@@ -32,7 +32,11 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(crypt);
 
+#ifdef __LIBERNT__
+static HCRYPTPROV import_key( cert_store_data_t data, DWORD flags, DWORD *key_spec )
+#else
 static HCRYPTPROV import_key( cert_store_data_t data, DWORD flags )
+#endif
 {
     HCRYPTPROV prov = 0;
     HCRYPTKEY cryptkey;
@@ -68,6 +72,9 @@ static HCRYPTPROV import_key( cert_store_data_t data, DWORD flags )
         CryptMemFree( key );
         goto done;
     }
+#ifdef __LIBERNT__
+    *key_spec = ((BLOBHEADER *)key)->aiKeyAlg == CALG_RSA_SIGN ? AT_SIGNATURE : AT_KEYEXCHANGE;
+#endif
     CryptDestroyKey( cryptkey );
     CryptMemFree( key );
 
@@ -155,12 +162,20 @@ static BOOL set_ncrypt_key_property( const void *ctx, NCRYPT_KEY_HANDLE key, con
     return CertSetCertificateContextProperty( ctx, CERT_KEY_PROV_INFO_PROP_ID, 0, &prov_info );
 }
 
+#ifdef __LIBERNT__
+static BOOL set_key_context( const void *ctx, HCRYPTPROV prov, DWORD key_spec )
+#else
 static BOOL set_key_context( const void *ctx, HCRYPTPROV prov )
+#endif
 {
     CERT_KEY_CONTEXT key_ctx;
     key_ctx.cbSize     = sizeof(key_ctx);
     key_ctx.hCryptProv = prov;
+#ifdef __LIBERNT__
+    key_ctx.dwKeySpec  = key_spec;
+#else
     key_ctx.dwKeySpec  = AT_KEYEXCHANGE;
+#endif
     return CertSetCertificateContextProperty( ctx, CERT_KEY_CONTEXT_PROP_ID, 0, &key_ctx );
 }
 
@@ -181,7 +196,11 @@ static WCHAR *get_provider_property( HCRYPTPROV prov, DWORD prop_id, DWORD *len 
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL set_key_prov_info( const void *ctx, HCRYPTPROV prov, DWORD key_spec )
+#else
 static BOOL set_key_prov_info( const void *ctx, HCRYPTPROV prov )
+#endif
 {
     CRYPT_KEY_PROV_INFO *prov_info;
     DWORD size, len_container, len_name;
@@ -215,8 +234,12 @@ static BOOL set_key_prov_info( const void *ctx, HCRYPTPROV prov )
     prov_info->dwFlags     = 0;
     prov_info->cProvParam  = 0;
     prov_info->rgProvParam = NULL;
+#ifdef __LIBERNT__
+    prov_info->dwKeySpec   = key_spec;
+#else
     size = sizeof(prov_info->dwKeySpec);
     CryptGetProvParam( prov, PP_KEYSPEC, (BYTE *)&prov_info->dwKeySpec, &size, 0 );
+#endif
 
     ret = CertSetCertificateContextProperty( ctx, CERT_KEY_PROV_INFO_PROP_ID, 0, prov_info );
 
@@ -263,6 +286,15 @@ static BOOL cert_has_public_key( const CERT_CONTEXT *ctx, const BYTE *key, DWORD
     return !pub->cUnusedBits && pub->cbData == len && !memcmp( pub->pbData, key, len );
 }
 
+#ifdef __LIBERNT__
+static BOOL set_key_property( const void *ctx, HCRYPTPROV prov, DWORD key_spec, NCRYPT_KEY_HANDLE ncrypt_key,
+                              const WCHAR *key_name, DWORD flags )
+{
+    if (ncrypt_key) return set_ncrypt_key_property( ctx, ncrypt_key, key_name );
+    if (!prov) return TRUE;
+    if (flags & PKCS12_NO_PERSIST_KEY) return set_key_context( ctx, prov, key_spec );
+    return set_key_prov_info( ctx, prov, key_spec );
+#else
 static BOOL set_key_property( const void *ctx, HCRYPTPROV prov, NCRYPT_KEY_HANDLE ncrypt_key, const WCHAR *key_name,
                               DWORD flags )
 {
@@ -270,11 +302,16 @@ static BOOL set_key_property( const void *ctx, HCRYPTPROV prov, NCRYPT_KEY_HANDL
     if (!prov) return TRUE;
     if (flags & PKCS12_NO_PERSIST_KEY) return set_key_context( ctx, prov );
     return set_key_prov_info( ctx, prov );
+#endif
 }
 
 HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *password, DWORD flags )
 {
+#ifdef __LIBERNT__
+    DWORD i = 0, size, public_key_len = 0, key_spec = 0;
+#else
     DWORD i = 0, size, public_key_len = 0;
+#endif
     unsigned int key_count = 0;
     BYTE *public_key = NULL;
     HCERTSTORE store = NULL;
@@ -300,7 +337,11 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
     if (key_count)
     {
         if (flags & PKCS12_ALWAYS_CNG_KSP) ncrypt_key = import_key_cng( data, flags, &key_name );
+#ifdef __LIBERNT__
+        else prov = import_key( data, flags, &key_spec );
+#else
         else prov = import_key( data, flags );
+#endif
         if ((!prov && !ncrypt_key) || !(public_key = get_public_key( data, &public_key_len ))) goto error;
     }
 
@@ -327,7 +368,11 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
             goto error;
         }
         if (public_key && cert_has_public_key( ctx, public_key, public_key_len ) &&
+#ifdef __LIBERNT__
+            !set_key_property( ctx, prov, key_spec, ncrypt_key, key_name, flags ))
+#else
             !set_key_property( ctx, prov, ncrypt_key, key_name, flags ))
+#endif
         {
             WARN( "failed to set key property %08lx\n", GetLastError() );
             CertFreeCertificateContext( ctx );

@@ -314,6 +314,8 @@ BEGIN
     IDS_LICENSE_CONFIRM "I have a Windows license and I accept these terms"
     IDS_LICENSE_ACCEPT "Accept"
     IDS_LICENSE_DECLINE "Don't accept"
+    IDS_TERMS_INTRO "Read and accept the publisher's license terms to install: %s"
+    IDS_TERMS_CONFIRM "I accept these terms"
     IDS_OOBE_APP_SUBSTITUTED "%s was not installed. %s was installed instead."
 END
 

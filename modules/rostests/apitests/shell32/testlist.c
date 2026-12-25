@@ -80,6 +80,7 @@ extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
 extern void func_FolderViewDuplicateItems(void);
+extern void func_FolderViewIconLoading(void);
 extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
@@ -100,6 +101,7 @@ extern void func_SHGetFolderPathToken(void);
 extern void func_SHSetFolderPath(void);
 extern void func_PIDL(void);
 extern void func_RealShellExecuteEx(void);
+extern void func_ScriptFiles(void);
 extern void func_RegItemDisplayName(void);
 extern void func_RegItemParse(void);
 extern void func_SHAppBarMessage(void);
@@ -267,6 +269,7 @@ const struct test winetest_testlist[] =
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
     { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
+    { "FolderViewIconLoading", func_FolderViewIconLoading },
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },
@@ -287,6 +290,7 @@ const struct test winetest_testlist[] =
     { "SHSetFolderPath", func_SHSetFolderPath },
     { "PIDL", func_PIDL },
     { "RealShellExecuteEx", func_RealShellExecuteEx },
+    { "ScriptFiles", func_ScriptFiles },
     { "RegItemDisplayName", func_RegItemDisplayName },
     { "RegItemParse", func_RegItemParse },
     { "SHAppBarMessage", func_SHAppBarMessage },

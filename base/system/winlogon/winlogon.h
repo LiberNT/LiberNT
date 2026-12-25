@@ -70,6 +70,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(winlogon);
 #define WLX_WM_REMOTE_LOCKED (WM_USER + 0x0103)
 #define WLX_WM_REMOTE_CONTENTION (WM_USER + 0x0104)
 #define WLX_WM_REMOTE_END (WM_USER + 0x0105)
+#define WL_WM_DWM_STARTED (WM_USER + 0x0106)
+#define WL_TIMER_COMPOSITOR 2
 
 typedef BOOL (WINAPI * PFWLXNEGOTIATE)  (DWORD, DWORD *);
 typedef BOOL (WINAPI * PFWLXINITIALIZE) (LPWSTR, HANDLE, PVOID, PVOID, PVOID *);
@@ -272,6 +274,7 @@ typedef struct _WLSESSION
     HANDLE DwmProcess;
     HANDLE DwmWait;
     ULONG DwmGeneration;
+    struct _COMPOSITOR_START *DwmStart;
 } WLSESSION, *PWLSESSION;
 
 typedef enum _NOTIFICATION_TYPE
@@ -325,6 +328,24 @@ IsFirstLogon(
     return (Session->LastLogon.QuadPart == 0);
 }
 
+/* compositor.c */
+VOID
+RestartDesktopCompositor(
+    _Inout_ PWLSESSION Session);
+
+VOID
+DesktopCompositorStarted(
+    _Inout_ PWLSESSION Session);
+
+VOID
+DesktopCompositorEnded(
+    _Inout_ PWLSESSION Session,
+    _In_ ULONG Generation);
+
+VOID
+StopDesktopCompositorWatch(
+    _Inout_ PWLSESSION Session);
+
 /* environment.c */
 BOOL
 CreateUserEnvironment(IN PWLSESSION Session);
@@ -361,10 +382,6 @@ HandleShutdown(IN OUT PWLSESSION Session,
 
 BOOL
 InitializeSAS(IN OUT PWLSESSION Session);
-
-VOID
-RestartDesktopCompositor(
-    _Inout_ PWLSESSION Session);
 
 VOID
 PlayLogonSound(

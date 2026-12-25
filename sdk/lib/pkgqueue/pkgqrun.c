@@ -19,6 +19,7 @@ struct _PKGQ_QUEUE
     PULONG Ready;
     PDWORD Results;
     PULONG Flags;
+    PULONG Requires;
 };
 
 static VOID
@@ -67,8 +68,9 @@ PkgqCreate(
     Queue->Ready = HeapAlloc(GetProcessHeap(), 0, Slots * sizeof(*Queue->Ready));
     Queue->Results = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Slots * sizeof(*Queue->Results));
     Queue->Flags = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Slots * sizeof(*Queue->Flags));
+    Queue->Requires = HeapAlloc(GetProcessHeap(), 0, Slots * sizeof(*Queue->Requires));
     Queue->Wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!Queue->States || !Queue->Ready || !Queue->Results || !Queue->Flags || !Queue->Wake)
+    if (!Queue->States || !Queue->Ready || !Queue->Results || !Queue->Flags || !Queue->Requires || !Queue->Wake)
     {
         if (Queue->Wake)
             CloseHandle(Queue->Wake);
@@ -76,6 +78,7 @@ PkgqCreate(
         HeapFree(GetProcessHeap(), 0, Queue->Ready);
         HeapFree(GetProcessHeap(), 0, Queue->Results);
         HeapFree(GetProcessHeap(), 0, Queue->Flags);
+        HeapFree(GetProcessHeap(), 0, Queue->Requires);
         HeapFree(GetProcessHeap(), 0, Queue);
         return NULL;
     }
@@ -83,7 +86,7 @@ PkgqCreate(
         CopyMemory(Queue->Flags, Flags, Count * sizeof(*Flags));
     InitializeCriticalSection(&Queue->Lock);
     Queue->Callbacks = *Callbacks;
-    PkgqCoreInit(&Queue->Core, Count, Queue->Flags, Queue->States, Queue->Ready);
+    PkgqCoreInit(&Queue->Core, Count, Queue->Flags, Queue->States, Queue->Ready, Queue->Requires);
     return Queue;
 }
 
@@ -128,6 +131,21 @@ PkgqDownloadThread(
     }
     SetEvent(Queue->Wake);
     return 0;
+}
+
+BOOLEAN
+PkgqRequire(
+    _Inout_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index,
+    _In_ ULONG Required)
+{
+    BOOLEAN Added;
+
+    assert(Queue != NULL);
+    EnterCriticalSection(&Queue->Lock);
+    Added = PkgqCoreRequire(&Queue->Core, Index, Required);
+    LeaveCriticalSection(&Queue->Lock);
+    return Added;
 }
 
 DWORD
@@ -265,5 +283,6 @@ PkgqDestroy(
     HeapFree(GetProcessHeap(), 0, Queue->Ready);
     HeapFree(GetProcessHeap(), 0, Queue->Results);
     HeapFree(GetProcessHeap(), 0, Queue->Flags);
+    HeapFree(GetProcessHeap(), 0, Queue->Requires);
     HeapFree(GetProcessHeap(), 0, Queue);
 }

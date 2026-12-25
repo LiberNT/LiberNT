@@ -5,6 +5,7 @@ list(APPEND SOURCE
     ExplorerPin.c
     DockRunningDots.c
     FilesChrome.c
+    FilesNavCutRow.c
     FilesNavLane.c
     FilesQuickAccess.c
     FilesRows.c

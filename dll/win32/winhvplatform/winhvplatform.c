@@ -35,6 +35,7 @@ HvpResult(
             return E_OUTOFMEMORY;
         case STATUS_NOT_SUPPORTED:
             return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        case STATUS_BUFFER_OVERFLOW:
         case STATUS_BUFFER_TOO_SMALL:
             return WHV_E_INSUFFICIENT_BUFFER;
         case STATUS_HV_FEATURE_UNAVAILABLE:

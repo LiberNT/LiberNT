@@ -12,6 +12,22 @@ if(NOT HOST_TEST_C_COMPILER AND HOST_TOOLS_C_COMPILER)
     set(HOST_TEST_C_COMPILER "${HOST_TOOLS_C_COMPILER}" CACHE FILEPATH "Native host test C compiler")
 endif()
 find_program(HOST_TEST_C_COMPILER NAMES cc clang gcc NO_CMAKE_FIND_ROOT_PATH)
+if(NOT HOST_TEST_CXX_COMPILER AND HOST_TOOLS_CXX_COMPILER)
+    set(HOST_TEST_CXX_COMPILER "${HOST_TOOLS_CXX_COMPILER}" CACHE FILEPATH "Native host test C++ compiler")
+endif()
+if(NOT HOST_TEST_CXX_COMPILER)
+    # A plain c++ is the distro default whatever the C compiler is; follow the flavor of the
+    # selected C compiler instead so one suite run comes from one toolchain.
+    execute_process(COMMAND "${HOST_TEST_C_COMPILER}" --version
+                    OUTPUT_VARIABLE HOST_TEST_C_VERSION
+                    ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(HOST_TEST_C_VERSION MATCHES "clang")
+        set(HOST_TEST_CXX_NAMES clang++ g++)
+    else()
+        set(HOST_TEST_CXX_NAMES g++ clang++)
+    endif()
+    find_program(HOST_TEST_CXX_COMPILER NAMES ${HOST_TEST_CXX_NAMES} NO_CMAKE_FIND_ROOT_PATH)
+endif()
 
 include(${HOST_TEST_SOURCE_DIR}/hostwdk/components.cmake)
 set(HOST_TEST_COMPONENT_ARGS "")
@@ -31,6 +47,7 @@ add_custom_target(host_tests_build
             -S ${HOST_TEST_SOURCE_DIR}
             -B ${HOST_TEST_BUILD_DIR} -G Ninja
             -DCMAKE_C_COMPILER:FILEPATH=${HOST_TEST_C_COMPILER}
+            -DCMAKE_CXX_COMPILER:FILEPATH=${HOST_TEST_CXX_COMPILER}
             -DBUILD_TESTING:BOOL=ON
             -DREACTOS_BINARY_DIR:PATH=${REACTOS_BINARY_DIR}
             -DHOSTWDK_TARGET_NTDDI:STRING=${REACTOS_TARGET_NTDDI}
@@ -40,6 +57,30 @@ add_custom_target(host_tests_build
 
 if(TARGET msado15_idlheader)
     add_dependencies(host_tests_build msado15_idlheader)
+endif()
+
+if(TARGET rpcrt4_epm_c_header)
+    add_dependencies(host_tests_build rpcrt4_epm_c_header)
+endif()
+
+if(TARGET bugcodes)
+    add_dependencies(host_tests_build bugcodes)
+endif()
+
+if(TARGET services_svcctl_s_header)
+    add_dependencies(host_tests_build services_svcctl_s_header)
+endif()
+
+if(TARGET umpnpmgr_rpc_headers)
+    add_dependencies(host_tests_build umpnpmgr_rpc_headers)
+endif()
+
+if(TARGET eventlog_eventlogrpc_s_header)
+    add_dependencies(host_tests_build eventlog_eventlogrpc_s_header)
+endif()
+
+if(TARGET wineheaders)
+    add_dependencies(host_tests_build wineheaders)
 endif()
 
 add_custom_target(host_tests

@@ -827,6 +827,10 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
         HCERTSTORE regStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_REGISTRY_W,
          0, 0, dwFlags, pvPara);
 
+#ifdef __LIBERNT__
+        if (!regStore)
+            regStore = CRYPT_OpenMissingSystemStore(pvPara, dwFlags);
+#endif
         if (regStore)
         {
             store = CertOpenStore(CERT_STORE_PROV_COLLECTION, 0, 0,

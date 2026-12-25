@@ -23,6 +23,7 @@ list(APPEND SOURCE
     MinimizeSizeMessage.c
     MinimizeZOrder.c
     CallWindowProc.c
+    CallbackCallerRegisters.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
     CaptionMetrics.c
@@ -96,6 +97,7 @@ list(APPEND SOURCE
     ForegroundLockClick.c
     ForegroundAfterHide.c
     FindWindowExBadName.c
+    FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundRetake.c

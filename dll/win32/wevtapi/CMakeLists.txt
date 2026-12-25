@@ -1,10 +1,27 @@
 
 add_definitions(-D__WINESRC__)
+include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/evtlib)
 add_message_headers(UNICODE RESOURCE_ONLY eventlevels.mc)
 spec2def(wevtapi.dll wevtapi.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     main.c
+    archive.c
+    bookmark.c
+    bookmarkapi.c
+    channelconfig.c
+    eventdoc.c
+    eventfilter.c
+    eventname.c
+    eventquery.c
+    eventrender.c
+    logapi.c
+    logfile.c
+    publisher.c
+    queryrules.c
+    querystatus.c
+    tagreader.c
+    textwriter.c
     ${CMAKE_CURRENT_BINARY_DIR}/eventlevels.rc
     ${CMAKE_CURRENT_BINARY_DIR}/wevtapi_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/wevtapi.def)

@@ -12,6 +12,7 @@
 #include "trust.hpp"
 
 #include <commctrl.h>
+#include <libernt/dwmframe.h>
 #include <libernt/pkgqueue.h>
 #include <dwmapi.h>
 #include <setupapi.h>
@@ -1801,6 +1802,7 @@ private:
             ReleaseDC(m_hwnd, hdc);
         margins.cxLeftWidth = m_WatermarkSize.cx + m_Corner;
         margins.cyTopHeight = m_Corner;
+        SetPropW(m_hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
         DwmExtendFrameIntoClientArea(m_hwnd, &margins);
 
         GetWindowRect(GetDlgItem(m_hwnd, IDC_FRAME_PAGE), &rc);

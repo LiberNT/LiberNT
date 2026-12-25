@@ -1096,7 +1096,7 @@ SoftGpuSetDisplayMode(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = Device->PlatformSetMode(Device, Mode);
+    Status = Device->ScanoutGivenUp ? STATUS_SUCCESS : Device->PlatformSetMode(Device, Mode);
     if (NT_SUCCESS(Status))
     {
         KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
@@ -1786,6 +1786,7 @@ SoftGpuScanoutStop(
     PVOID Copy = NULL;
     PVOID Mapping;
     SIZE_T MappingSize;
+    BOOLEAN GivenUp;
     KIRQL OldIrql;
 
     PAGED_CODE();
@@ -1818,6 +1819,8 @@ SoftGpuScanoutStop(
     }
     Mapping = Device->ScanoutShadowed ? NULL : Device->Scanout;
     MappingSize = Device->ScanoutSize;
+    GivenUp = Device->ScanoutGivenUp;
+    Device->ScanoutGivenUp = FALSE;
     Device->ScanoutShadowed = FALSE;
     Device->Scanout = NULL;
     Device->ScanoutPhys.QuadPart = 0;
@@ -1834,7 +1837,9 @@ SoftGpuScanoutStop(
 
     if (Copy != NULL)
         ExFreePoolWithTag(Copy, SOFTGPU_POOL_TAG);
-    if (Mapping != NULL && MappingSize != 0)
+    if (Mapping != NULL && GivenUp)
+        ExFreePoolWithTag(Mapping, SOFTGPU_POOL_TAG);
+    else if (Mapping != NULL && MappingSize != 0)
         MmUnmapIoSpace(Mapping, MappingSize);
 }
 
@@ -1846,7 +1851,7 @@ SoftGpuSystemDisplayScanout(
 
     if (Scanout == NULL)
         Scanout = (PUCHAR)*(PVOID volatile *)&Device->Scanout;
-    if (!Device->PlatformSystemDisplay || Scanout == NULL || Device->ScanoutShadowed ||
+    if (!Device->PlatformSystemDisplay || Scanout == NULL || Device->ScanoutShadowed || Device->ScanoutGivenUp ||
         Device->Width == 0 || Device->Height == 0 ||
         Device->ScanoutPitch < Device->Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL ||
         (ULONGLONG)Device->ScanoutPitch * Device->Height > Device->ScanoutSize)
