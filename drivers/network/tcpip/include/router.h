@@ -23,6 +23,7 @@ typedef struct _FIB_ENTRY {
     ULONGLONG Updated;
 } FIB_ENTRY, *PFIB_ENTRY;
 
+PNEIGHBOR_CACHE_ENTRY RouteTransportIPv4(PIP_ADDRESS Destination, ULONG Source, UCHAR Protocol, USHORT SourcePort, USHORT DestinationPort);
 ULONG RouteFlowKey(ULONG Source, UCHAR Protocol, USHORT SourcePort, USHORT DestinationPort);
 PNEIGHBOR_CACHE_ENTRY RouteIPv4(PIP_ADDRESS Destination, PIP_INTERFACE Interface, ULONG Flow);
 

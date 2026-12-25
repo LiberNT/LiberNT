@@ -1169,7 +1169,7 @@ tcp_connect(struct tcp_pcb *pcb, const ip_addr_t *ipaddr, u16_t port,
      The send MSS is updated when an MSS option is received. */
   pcb->mss = INITIAL_MSS;
 #if TCP_CALCULATE_EFF_SEND_MSS
-  pcb->mss = tcp_eff_send_mss_netif(pcb->mss, netif, &pcb->remote_ip);
+  pcb->mss = tcp_eff_send_mss_netif(pcb->mss, netif, pcb);
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
   pcb->cwnd = 1;
 #if LWIP_CALLBACK_API
@@ -2263,8 +2263,9 @@ tcp_next_iss(struct tcp_pcb *pcb)
  * netif (if not NULL).
  */
 u16_t
-tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif, const ip_addr_t *dest)
+tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif, const struct tcp_pcb *pcb)
 {
+  const ip_addr_t *dest = &pcb->remote_ip;
   u16_t mss_s;
   u16_t mtu;
 
@@ -2290,7 +2291,7 @@ tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif, const ip_addr_t *dest
       return sendmss;
     }
 #ifdef LWIP_HOOK_IP4_PATH_MTU
-    mtu = LWIP_HOOK_IP4_PATH_MTU(ip_2_ip4(dest), outif);
+    mtu = LWIP_HOOK_IP4_PATH_MTU(pcb, outif);
 #else
     mtu = outif->mtu;
 #endif

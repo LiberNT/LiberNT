@@ -137,9 +137,7 @@ TCPSendDataCallback(struct netif *Netif, struct pbuf *Buffer, const ip4_addr_t *
     PIPv4_HEADER Header;
     UINT Size;
     USHORT Ports[2] = {0};
-    PIP_INTERFACE Source, Constraint;
     PNEIGHBOR_CACHE_ENTRY Neighbor;
-    ULONG Flow;
     NTSTATUS Status;
     err_t Error = ERR_BUF;
 
@@ -174,12 +172,7 @@ TCPSendDataCallback(struct netif *Netif, struct pbuf *Buffer, const ip4_addr_t *
             goto Fail;
         RtlCopyMemory(Ports, Packet.Data, sizeof(Ports));
     }
-    Source = AddrLocateInterface(&Packet.SrcAddr);
-    Constraint = Source && Source != Loopback && !Source->WeakHostSend ? Source : NULL;
-    Flow = RouteFlowKey(Header->SrcAddr, Header->Protocol, Ports[0], Ports[1]);
-    Neighbor = RouteIPv4(&Packet.DstAddr, Constraint, Flow);
-    if (Source)
-        IPDereferenceInterface(Source);
+    Neighbor = RouteTransportIPv4(&Packet.DstAddr, Header->SrcAddr, Header->Protocol, Ports[0], Ports[1]);
     if (!Neighbor)
     {
         Error = ERR_RTE;

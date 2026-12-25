@@ -500,6 +500,26 @@ RouteFlowKey(ULONG Source, UCHAR Protocol, USHORT SourcePort, USHORT Destination
     return Mix(Source ^ Mix(((ULONG)SourcePort << 16) | DestinationPort) ^ Protocol);
 }
 
+PNEIGHBOR_CACHE_ENTRY
+RouteTransportIPv4(PIP_ADDRESS Destination, ULONG Source, UCHAR Protocol, USHORT SourcePort, USHORT DestinationPort)
+{
+    PIP_INTERFACE Owner, Constraint;
+    PNEIGHBOR_CACHE_ENTRY Hop;
+    IP_ADDRESS Local;
+    ULONG Flow = RouteFlowKey(Source, Protocol, SourcePort, DestinationPort);
+
+    if (!Source || (DN2H(Source) >> 24) == 127)
+        return RouteIPv4(Destination, NULL, Flow);
+    AddrInitIPv4(&Local, Source);
+    Owner = AddrLocateInterface(&Local);
+    if (!Owner)
+        return NULL;
+    Constraint = Owner->WeakHostSend || Owner == Loopback ? NULL : Owner;
+    Hop = RouteIPv4(Destination, Constraint, Flow);
+    IPDereferenceInterface(Owner);
+    return Hop;
+}
+
 static PNEIGHBOR_CACHE_ENTRY
 LocalHop(VOID)
 {

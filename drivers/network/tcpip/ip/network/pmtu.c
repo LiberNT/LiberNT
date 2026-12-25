@@ -350,21 +350,6 @@ ULONG PmtuQuery(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, PBOOLEAN 
     return Mtu;
 }
 
-ULONG PmtuForDestination(IPv4_RAW_ADDRESS Destination, ULONG Default)
-{
-    PNEIGHBOR_CACHE_ENTRY NCE;
-    IP_ADDRESS Address;
-    ULONG Mtu;
-
-    AddrInitIPv4(&Address, Destination);
-    NCE = RouteGetRouteToDestination(&Address);
-    if (!NCE)
-        return Default;
-    Mtu = PmtuQuery(NCE->Interface, Destination, NULL);
-    NBDereferenceNeighbor(NCE);
-    return Mtu;
-}
-
 VOID PmtuFlushInterface(PIP_INTERFACE Interface)
 {
     PathRemoveIf(Interface, 0, 0, FALSE);

@@ -112,9 +112,93 @@ static void CheckRundown(void)
     InitializeListHead(&NetTableListHead);
 }
 
+
+#include <lwip/priv/tcp_priv.h>
+typedef struct tcp_pcb *PTCP_PCB;
+struct tcp_pcb *tcp_active_pcbs;
+static unsigned Retransmits;
+#define tcp_rexmit_rto_prepare(p) ((void)0)
+#define tcp_split_unsent_seg(p, n) ERR_MEM
+#define tcp_output(p) (++Retransmits)
+#define tcpip_callback_wait(f, m) (f(m), 0)
+#define LibTCPCoreHeld() 1
+#undef LibTCPPathMtuExceeded
+#include "path-mtu.c"
+
+static void CheckFlows(void)
+{
+    IP_INTERFACE Links[2] = {0};
+    IP_NTE Addresses[2] = {0};
+    struct tcp_pcb Sockets[2] = {0};
+    IP_ADDRESS Zero = {0};
+    ULONG Remote = DH2N(0xcb007109);
+    NTSTATUS Status = RouterStartup();
+
+    HOST_CHECK(NT_SUCCESS(Status));
+    AddrInitIPv4(&Zero, 0);
+    for (UINT i = 0; i < 2; i++)
+    {
+        PTCP_PCB Pcb = &Sockets[i];
+        BOOLEAN Added;
+
+        Links[i].Registered = TRUE;
+        Links[i].Index = i + 1;
+        Links[i].MTU = i ? 1500 : 1280;
+        Links[i].PathMtuDiscoveryTimeout = 600000;
+        AddrInitIPv4(&Links[i].Unicast, DH2N(0xc000020b + i));
+        Addresses[i].Unicast = Links[i].Unicast;
+        Addresses[i].Interface = &Links[i];
+        Addresses[i].DadState = IpDadStatePreferred;
+        InsertTailList(&NetTableListHead, &Addresses[i].ListEntry);
+        Hops[i].Interface = &Links[i];
+        Hops[i].RefCount = 1;
+        AddrInitIPv4(&Hops[i].Address, DH2N(0xc0000201 + i));
+        Added = RouterAddRoute(&Zero, &Zero, &Hops[i], 1);
+        HOST_CHECK(Added);
+        ip4_addr_set_u32(ip_2_ip4(&Pcb->local_ip), Links[i].Unicast.Address.IPv4Address);
+        ip4_addr_set_u32(ip_2_ip4(&Pcb->remote_ip), Remote);
+        Pcb->local_port = 49152 + i;
+        Pcb->remote_port = 443;
+        Pcb->lastack = 10;
+        Pcb->snd_nxt = 100;
+        Pcb->base_mss = 1460;
+        Pcb->mss = 536;
+        Pcb->next = tcp_active_pcbs;
+        tcp_active_pcbs = Pcb;
+    }
+    StreamSyncMtu(&Sockets[0]);
+    StreamSyncMtu(&Sockets[1]);
+    struct netif Netif = {0};
+
+    Netif.mtu = 9000;
+    HOST_CHECK(LibIP4PathMtu(&Sockets[0], &Netif) == 1280);
+    HOST_CHECK(LibIP4PathMtu(&Sockets[1], &Netif) == 1500);
+    HOST_CHECK(Sockets[0].mss == 1240);
+    HOST_CHECK(Sockets[1].mss == 1460);
+    LibTCPPathMtuExceeded(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, 49152, 443, 100, 800);
+    HOST_CHECK(Retransmits == 0);
+    LibTCPPathMtuExceeded(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, 49152, 443, 10, 1120);
+    HOST_CHECK(Retransmits == 1);
+    HOST_CHECK(Sockets[0].mss == 1080);
+    HOST_CHECK(Sockets[1].mss == 1460);
+    StreamSyncMtu(&Sockets[0]);
+    HOST_CHECK(Sockets[0].mss == 1080);
+    Links[0].WeakHostSend = TRUE;
+    RemoveEntryList(&Addresses[0].ListEntry);
+    HOST_CHECK(!StreamRoute(&Sockets[0]));
+    HOST_CHECK(LibIP4PathMtu(&Sockets[1], &Netif) == 1500);
+    HOST_CHECK(!References);
+    PathFlush();
+    RouterShutdown();
+    HOST_CHECK(!Allocations);
+    tcp_active_pcbs = NULL;
+    InitializeListHead(&NetTableListHead);
+}
+
 int main(void)
 {
     PmtuStartup();
     CheckRundown();
+    CheckFlows();
     return HOST_CHECK_DONE();
 }

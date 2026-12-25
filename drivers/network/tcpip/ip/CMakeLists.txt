@@ -20,6 +20,7 @@ list(APPEND SOURCE
     ipv4/neighbor.c
     network/pmtu.c
     stream/ports.c
+    stream/path-mtu.c
     network/rdisc.c
     ipv4/input.c
     ipv4/route.c

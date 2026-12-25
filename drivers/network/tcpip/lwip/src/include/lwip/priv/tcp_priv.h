@@ -492,9 +492,9 @@ void  tcp_trigger_input_pcb_close(void);
 
 #if TCP_CALCULATE_EFF_SEND_MSS
 u16_t tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif,
-                             const ip_addr_t *dest);
-#define tcp_eff_send_mss(sendmss, src, dest) \
-    tcp_eff_send_mss_netif(sendmss, ip_route(src, dest), dest)
+                             const struct tcp_pcb *pcb);
+#define tcp_eff_send_mss(sendmss, pcb) \
+    tcp_eff_send_mss_netif(sendmss, ip_route(&(pcb)->local_ip, &(pcb)->remote_ip), pcb)
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
 
 #if LWIP_CALLBACK_API

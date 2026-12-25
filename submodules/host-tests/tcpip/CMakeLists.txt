@@ -32,7 +32,10 @@ target_compile_features(tcpip_route_common PUBLIC c_std_11)
 
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/lwip_glue/lwip_glue.h" CONTENT "")
 add_executable(tcpip_path ipv4/path.c)
-target_include_directories(tcpip_path PRIVATE "${tcpip}/ip/network")
+target_include_directories(tcpip_path PRIVATE "${tcpip}/ip/network" "${tcpip}/ip/stream"
+    "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_path PRIVATE NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0
+    LWIP_SOCKET=0 LWIP_NETCONN=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS LWIP_TCP_PCB_BASE_MSS=1)
 target_link_libraries(tcpip_path PRIVATE tcpip_route_common)
 add_test(NAME tcpip.path COMMAND tcpip_path)
 

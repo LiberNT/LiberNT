@@ -735,7 +735,7 @@ tcp_listen_input(struct tcp_pcb_listen *pcb)
     npcb->base_mss = npcb->mss;
 #endif
 #if TCP_CALCULATE_EFF_SEND_MSS
-    npcb->mss = tcp_eff_send_mss(npcb->mss, &npcb->local_ip, &npcb->remote_ip);
+    npcb->mss = tcp_eff_send_mss(npcb->mss, npcb);
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
 
     MIB2_STATS_INC(mib2.tcppassiveopens);
@@ -918,7 +918,7 @@ tcp_process(struct tcp_pcb *pcb)
         pcb->base_mss = pcb->mss;
 #endif
 #if TCP_CALCULATE_EFF_SEND_MSS
-        pcb->mss = tcp_eff_send_mss(pcb->mss, &pcb->local_ip, &pcb->remote_ip);
+        pcb->mss = tcp_eff_send_mss(pcb->mss, pcb);
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
 
         pcb->cwnd = LWIP_TCP_CALC_INITIAL_CWND(pcb->mss);

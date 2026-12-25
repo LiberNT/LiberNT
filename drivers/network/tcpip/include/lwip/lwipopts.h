@@ -80,7 +80,7 @@
 
 unsigned int Random(void);
 #define LWIP_RAND() ((u32_t)Random())
-#define LWIP_HOOK_IP4_PATH_MTU(dest, netif) LibIP4PathMtu(dest, netif)
+#define LWIP_HOOK_IP4_PATH_MTU(pcb, netif) LibIP4PathMtu(pcb, netif)
 #define LWIP_TCP_PCB_BASE_MSS           1
 
 #define ETH_PAD_SIZE                    2
