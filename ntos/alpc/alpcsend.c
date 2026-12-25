@@ -194,6 +194,7 @@ AlpcpReplyToMessage(
     if (!Message ||
         (Message->State & ALPC_MSG_STATE_CONNECTION) ||
         (Message->PortMessage.CallbackId != Header->CallbackId) ||
+        ((Message->State & (ALPC_MSG_STATE_CALLBACK | ALPC_MSG_STATE_CALLBACK_RECEIVED)) == ALPC_MSG_STATE_CALLBACK) ||
         Message->ActiveCallback)
     {
         AlpcpReleasePortLock(Port);
@@ -571,6 +572,7 @@ AlpcpReceiveToUser(
     Message = AlpcpFindThreadCallback(Port, Thread);
     if (!Message && (ReceivePort != Port)) Message = AlpcpFindThreadCallback(ReceivePort, Thread);
     ThreadCallback = (Message != NULL);
+    if (ThreadCallback) Message->State &= ~ALPC_MSG_STATE_CALLBACK_RECEIVED;
     AlpcpReleasePortLock(Port);
 
     if (!ThreadCallback)
@@ -582,7 +584,9 @@ AlpcpReceiveToUser(
     if (AvailableLength < (USHORT)Message->PortMessage.u1.s1.TotalLength)
     {
         if (!ThreadCallback) return AlpcpReturnMessageToQueue(ReceivePort, Message, BufferLength, PreviousMode);
-        return AlpcpDeliverToUser(Port, Message, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, UserReceiveAttributes, PreviousMode);
+        Status = AlpcpDeliverToUser(Port, Message, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, UserReceiveAttributes, PreviousMode);
+        AlpcpMarkCallbackReceived(Port, Message);
+        return Status;
     }
 
     if (ThreadCallback)
@@ -605,6 +609,7 @@ AlpcpReceiveToUser(
     }
 
     Status = AlpcpDeliverToUser(Port, Message, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, UserReceiveAttributes, PreviousMode);
+    if (ThreadCallback && NT_SUCCESS(Status)) AlpcpMarkCallbackReceived(Port, Message);
 
     if (Canceled && NT_SUCCESS(Status) &&
         ((Message->State & (ALPC_MSG_STATE_CONNECTION | ALPC_MSG_STATE_SYNC)) == ALPC_MSG_STATE_SYNC))
@@ -759,6 +764,8 @@ AlpcpSendWaitReceivePort(
                     Status = AlpcpDeliverToUser(Port, ReceivedMessage, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, ReceiveMessageAttributes, PreviousMode);
                     if (ReceivedMessage == ContinueMessage)
                         AlpcpFreeMessage(ContinueMessage);
+                    else
+                        AlpcpMarkCallbackReceived(Port, ReceivedMessage);
                     goto Exit;
                 }
             }
@@ -776,6 +783,7 @@ AlpcpSendWaitReceivePort(
                 if (ReceivedMessage && ReceivedMessage != Message)
                 {
                     Status = AlpcpDeliverToUser(Port, ReceivedMessage, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, ReceiveMessageAttributes, PreviousMode);
+                    AlpcpMarkCallbackReceived(Port, ReceivedMessage);
                     goto Exit;
                 }
 

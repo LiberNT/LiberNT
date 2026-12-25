@@ -934,6 +934,21 @@ AlpcpFindPendingMessageForReply(
     return NULL;
 }
 
+VOID
+NTAPI
+AlpcpMarkCallbackReceived(
+    _In_ PALPC_PORT Port,
+    _In_ PKALPC_MESSAGE Callback)
+{
+    AlpcpAcquirePortLock(Port);
+    if (PsGetCurrentThread()->AlpcMessage == Callback)
+    {
+        ASSERT(Callback->State & ALPC_MSG_STATE_CALLBACK);
+        Callback->State |= ALPC_MSG_STATE_CALLBACK_RECEIVED;
+    }
+    AlpcpReleasePortLock(Port);
+}
+
 PKALPC_MESSAGE
 NTAPI
 AlpcpFindThreadCallback(

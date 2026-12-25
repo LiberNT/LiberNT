@@ -139,6 +139,7 @@ AlpcpDeliverLegacyMessage(
 static
 NTSTATUS
 AlpcpFinishSynchronousRequest(
+    _In_ PALPC_PORT Port,
     _In_ PKALPC_MESSAGE RequestMessage,
     _In_opt_ PKALPC_MESSAGE ReceivedMessage,
     _In_ NTSTATUS WaitStatus,
@@ -163,7 +164,7 @@ AlpcpFinishSynchronousRequest(
             }
             _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
             {
-                _SEH2_YIELD(return _SEH2_GetExceptionCode());
+                WaitStatus = _SEH2_GetExceptionCode();
             }
             _SEH2_END;
         }
@@ -171,7 +172,8 @@ AlpcpFinishSynchronousRequest(
         {
             RtlCopyMemory(LpcReply, &Message->PortMessage, sizeof(PORT_MESSAGE) + CopyLength);
         }
-        return STATUS_SUCCESS;
+        AlpcpMarkCallbackReceived(Port, Message);
+        return WaitStatus;
     }
 
     if (!(Message->State & ALPC_MSG_STATE_REPLIED))
@@ -268,7 +270,7 @@ AlpcpLegacyRequestWaitReply(
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = AlpcpWaitForReply(Message, WaitMode, FALSE, NULL, &ReceivedMessage);
-    return AlpcpFinishSynchronousRequest(Message, ReceivedMessage, Status, LpcReply, PreviousMode);
+    return AlpcpFinishSynchronousRequest(Port, Message, ReceivedMessage, Status, LpcReply, PreviousMode);
 }
 
 NTSTATUS
@@ -485,6 +487,7 @@ AlpcpLegacyReply(
     if (!Message ||
         (Message->State & ALPC_MSG_STATE_CONNECTION) ||
         (Message->PortMessage.CallbackId != Header.CallbackId) ||
+        ((Message->State & (ALPC_MSG_STATE_CALLBACK | ALPC_MSG_STATE_CALLBACK_RECEIVED)) == ALPC_MSG_STATE_CALLBACK) ||
         Message->ActiveCallback)
     {
         AlpcpReleasePortLock(Port);
@@ -754,7 +757,7 @@ NtReplyWaitReplyPort(
     AlpcpReleasePortLock(Port);
 
     Status = AlpcpWaitForReply(Parent, AlpcpLegacyWaitMode(PreviousMode), FALSE, NULL, &ReceivedMessage);
-    Status = AlpcpFinishSynchronousRequest(Parent, ReceivedMessage, Status, ReplyMessage, PreviousMode);
+    Status = AlpcpFinishSynchronousRequest(Port, Parent, ReceivedMessage, Status, ReplyMessage, PreviousMode);
     ObDereferenceObject(Port);
     return Status;
 }
