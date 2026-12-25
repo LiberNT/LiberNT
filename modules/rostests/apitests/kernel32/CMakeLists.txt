@@ -219,6 +219,7 @@ list(APPEND SOURCE
     StdHandleStartupFlags.c
     StreamRename.c
     StrippedImageLayout.c
+    PosixDelete.c
     PosixRename.c
     LocaleNameToLCID.c
     lstrcpynW.c

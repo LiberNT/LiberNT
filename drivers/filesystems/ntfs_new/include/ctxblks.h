@@ -346,6 +346,7 @@ typedef struct _SCB
     LONG TrimOnClose;
     BOOLEAN Deleted;
     BOOLEAN DeletePending;
+    BOOLEAN FinalizingDelete;
     BOOLEAN Unlinked;
     BOOLEAN PagingFile;
     LONG UncleanCount;
@@ -726,6 +727,12 @@ VOID
 NtfsCleanupFailedCreate(_In_ PVolumeContextBlock VolCB,
                         _In_ PFileContextBlock FileCB,
                         _In_ PFILE_OBJECT FileObject);
+
+VOID
+NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
+                          _In_ PFileContextBlock FileCB,
+                          _In_ PFILE_OBJECT FileObject,
+                          _In_ BOOLEAN DeleteLink);
 
 VOID
 NtfsRemoveOpenLink(_In_ PVolumeContextBlock VolCB,
