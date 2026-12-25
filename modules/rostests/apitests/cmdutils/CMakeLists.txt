@@ -23,6 +23,7 @@ list(APPEND SOURCE
     timeout.c
     tree.c
     testlist.c
+    where_option_errors.c
     tzutil.c
     wevtutil.c
     wmic.c

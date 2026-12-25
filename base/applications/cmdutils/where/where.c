@@ -106,8 +106,6 @@ ReportSystemError(DWORD Error)
     PCWSTR In;
     DWORD Length;
 
-    if (Quiet)
-        return;
     Length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS,
                             NULL, Error, LANG_USER_DEFAULT, (PWSTR)&Message, 0, NULL);
     ConPuts(StdErr, L"ERROR: ");
@@ -526,6 +524,59 @@ SetFlag(BOOL *Flag, PCWSTR Option)
     return TRUE;
 }
 
+static PWSTR
+TrimArgument(PWSTR Argument)
+{
+    SIZE_T Length;
+
+    Argument += wcsspn(Argument, L" \t");
+    Length = wcslen(Argument);
+    while (Length && (Argument[Length - 1] == L' ' || Argument[Length - 1] == L'\t'))
+        Length--;
+    Argument[Length] = UNICODE_NULL;
+    return Argument;
+}
+
+static BOOL
+IsWhereOption(PCWSTR Argument)
+{
+    return Argument[0] == L'/' && Argument[1] && !Argument[2] &&
+           wcschr(L"?QFTR", towupper(Argument[1])) != NULL;
+}
+
+static BOOL
+CheckArgumentValues(INT argc, WCHAR **argv)
+{
+    PCWSTR RecursiveOption = NULL;
+    INT Index;
+
+    for (Index = 1; Index < argc; Index++)
+    {
+        PCWSTR Argument = argv[Index];
+
+        if (RecursiveOption && IsWhereOption(Argument))
+            break;
+        if (!Argument[wcsspn(Argument, L" \t")])
+        {
+            if (RecursiveOption)
+                ConResPrintf(StdErr, IDS_EMPTY_RECURSIVE, RecursiveOption);
+            else
+                ConResPuts(StdErr, IDS_EMPTY_DEFAULT);
+            ConResPuts(StdErr, IDS_TYPE_HELP);
+            return FALSE;
+        }
+        RecursiveOption = !RecursiveOption && !_wcsicmp(Argument, L"/R") ? Argument : NULL;
+    }
+
+    if (RecursiveOption)
+    {
+        ConResPrintf(StdErr, IDS_WANT_VALUE, RecursiveOption);
+        ConResPuts(StdErr, IDS_TYPE_HELP);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 static BOOL
 ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
 {
@@ -536,12 +587,12 @@ ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
     {
         PCWSTR Argument = argv[Index];
 
-        if ((Argument[0] != L'/' && Argument[0] != L'-') || !Argument[1] || Argument[2])
+        if (Argument[0] != L'/' || !Argument[1] || Argument[2])
         {
-            if (Argument[0] == L'/' || Argument[0] == L'-')
+            Argument = TrimArgument(argv[Index]);
+            if (Argument[0] == L'/')
             {
                 ConResPrintf(StdErr, IDS_BAD_ARG, Argument);
-                ConResPuts(StdErr, IDS_TYPE_HELP);
                 return FALSE;
             }
             if (!ListAdd(&Patterns, Argument, wcslen(Argument)))
@@ -573,17 +624,10 @@ ParseArguments(INT argc, WCHAR **argv, BOOL *Help)
             case L'R':
                 if (!SetFlag(&Recursive, Argument))
                     return FALSE;
-                if (Index + 1 >= argc)
-                {
-                    ConResPrintf(StdErr, IDS_WANT_VALUE, Argument);
-                    ConResPuts(StdErr, IDS_TYPE_HELP);
-                    return FALSE;
-                }
-                RecursiveRoot = argv[++Index];
+                RecursiveRoot = TrimArgument(argv[++Index]);
                 break;
             default:
                 ConResPrintf(StdErr, IDS_BAD_ARG, Argument);
-                ConResPuts(StdErr, IDS_TYPE_HELP);
                 return FALSE;
         }
     }
@@ -634,11 +678,6 @@ CheckRecursiveRoot(VOID)
 {
     DWORD Attributes;
 
-    if (wcschr(RecursiveRoot, L';'))
-    {
-        ReportError(IDS_BAD_NAME);
-        return FALSE;
-    }
     Attributes = GetFileAttributesW(RecursiveRoot);
     if (Attributes == INVALID_FILE_ATTRIBUTES)
     {
@@ -647,7 +686,7 @@ CheckRecursiveRoot(VOID)
     }
     if (!(Attributes & FILE_ATTRIBUTE_DIRECTORY))
     {
-        ReportError(IDS_BAD_DIR);
+        ConResPuts(StdErr, IDS_BAD_DIR);
         return FALSE;
     }
     return TRUE;
@@ -662,7 +701,7 @@ RunWhere(INT argc, WCHAR **argv)
     PVOID Redirection;
     ULONG Index;
 
-    if (!ParseArguments(argc, argv, &Help))
+    if (!CheckArgumentValues(argc, argv) || !ParseArguments(argc, argv, &Help))
         return WhereFailed;
     if (Help || !Patterns.Count)
     {

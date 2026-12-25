@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_where_option_errors(void);
 extern void func_attrib(void);
 extern void func_choice(void);
 extern void func_clip(void);
@@ -31,6 +32,7 @@ extern void func_where_match_order(void);
 
 const struct test winetest_testlist[] =
 {
+    { "where_option_errors", func_where_option_errors },
     { "attrib", func_attrib },
     { "choice", func_choice },
     { "clip", func_clip },
