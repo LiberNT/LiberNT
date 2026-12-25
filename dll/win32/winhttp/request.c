@@ -3358,6 +3358,13 @@ static DWORD receive_response( struct request *request )
 
     netconn_set_timeout( request->netconn, FALSE, get_receive_response_timeout( request ));
     ret = read_reply( request );
+#ifdef __LIBERNT__
+    if (ret && request->netconn)
+    {
+        netconn_release( request->netconn );
+        request->netconn = NULL;
+    }
+#endif
 
     request->state = REQUEST_STATE_RESPONSE_RECEIVED;
     send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_RESPONSE_RECEIVED, &request->reply_len, sizeof(request->reply_len) );

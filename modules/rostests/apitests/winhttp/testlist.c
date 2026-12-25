@@ -4,6 +4,7 @@
 
 extern void func_AutologonPolicy(void);
 extern void func_ConnectionHeaders(void);
+extern void func_FailedResponse(void);
 extern void func_GzipChunkedReuse(void);
 extern void func_HeaderGrowth(void);
 extern void func_LongHeader(void);
@@ -17,6 +18,7 @@ const struct test winetest_testlist[] =
 {
     { "AutologonPolicy", func_AutologonPolicy },
     { "ConnectionHeaders", func_ConnectionHeaders },
+    { "FailedResponse", func_FailedResponse },
     { "GzipChunkedReuse", func_GzipChunkedReuse },
     { "HeaderGrowth", func_HeaderGrowth },
     { "LongHeader", func_LongHeader },
