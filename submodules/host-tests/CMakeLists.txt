@@ -81,6 +81,7 @@ option(HOST_TEST_NTFS "Run native NTFS metadata and paging tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
+option(HOST_TEST_WINPRINT "Build the RAW print processor tests" ON)
 option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON)
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
@@ -544,6 +545,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINMM)
     add_subdirectory(winmm)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINPRINT)
+    add_subdirectory(winprint)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINTYPES)
