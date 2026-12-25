@@ -20,6 +20,12 @@ if(ARCH STREQUAL "i386")
         float/i386/fpreset.c
         float/i386/statfp.c
     )
+    # The i386 exp2f subnormal path clears the rounding flags the computation
+    # raised before re-raising the exact oracle combination; the freestanding
+    # composition needs the same provider.
+    list(APPEND LIBCNTPR_FLOAT_SOURCE
+        float/i386/clearfp.c
+    )
 elseif(ARCH STREQUAL "amd64")
     list(APPEND CRT_FLOAT_SOURCE
         float/amd64/_clearfp.c

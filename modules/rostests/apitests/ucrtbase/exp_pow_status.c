@@ -36,14 +36,39 @@
 #define D_EIGHT   0x4020000000000000ULL
 #define D_M1030   0xc090180000000000ULL
 #define D_2M1030  0x0000100000000000ULL
-#define D_HALF    0x3fe0000000000000ULL
+#define D_M7445   0xc087410000000000ULL  /* -744.5 */
+#define D_M7440   0xc087400000000000ULL  /* -744.0 */
+#define D_EXP_DENTH 0xc0874046dfefd9d0ULL /* exp denormal threshold */
+#define D_EXP_DENT1 0xc0874046dfefd9cfULL /* one ulp below it */
+#define D_EXP_MINTH 0xc0874910d52d3051ULL /* exp zero threshold */
+#define D_EXP_MINP1 0xc0874910d52d3052ULL /* one ulp past it */
+#define D_M7452   0xc087493333333333ULL  /* -745.2 */
+#define D_NZERO   0x8000000000000000ULL
+#define D_NTWO    0xc000000000000000ULL
+#define D_NTHREE  0xc008000000000000ULL
+#define D_NINF_HALF 0xbfe0000000000000ULL  /* -0.5 */
+#define D_HALF    0x3fe0000000000000ULL  /* 0.5 */
 #define D_Y1477_3125 0x4097154000000000ULL
 #define D_Y1477_375  0x4097158000000000ULL
-#define D_EXP_MINP1 0xc0874910d52d3052ULL
-#define D_M7452   0xc087493333333333ULL
 #define D_710     0x4086300000000000ULL
 #define D_70978   0x40862e3d70a3d70aULL
 #define D_E70978  0x7fefe9ce5c4c52b4ULL
+#define D_FOUR    0x4010000000000000ULL
+#define D_TEN     0x4024000000000000ULL
+#define D_NNEG1   0xbff0000000000000ULL  /* -1.0 */
+#define D_QNAN0   0x7ff8000000000000ULL
+#define D_SNAN1   0x7ff0000000000001ULL
+#define D_BIGY    0x43d0000000000000ULL
+#define D_NINF_RES 0xfff0000000000000ULL
+#define D_LOGQNAN_R 0x7ff8000000000000ULL
+#define D_LOGSNAN_R 0x7ff8000000000001ULL
+#define D_LOGNEG_R 0xfff8000000000000ULL
+#define D_LOGHALF_R 0xbfe62e42fefa39efULL
+#define D_NEG8    0xc020000000000000ULL  /* -8.0 */
+#define D_32      0x4040000000000000ULL  /* 32.0 */
+#define D_1024R   0x4090000000000000ULL  /* 1024.0 */
+#define D_HALF_R  0x3fe0000000000000ULL
+#define D_NEG8TH  0xbfc0000000000000ULL  /* -0.125 */
 
 #define F_QNAN    0x7fc00123UL
 #define F_NQNAN   0xffc00123UL
@@ -69,6 +94,7 @@ typedef enum _FUNC
 {
     Exp,
     Exp2,
+    Log,
     Pow,
     ExpF,
     Exp2F,
@@ -127,12 +153,53 @@ static const ROW Rows[] =
     { Exp2F, "exp2f(3)",        F_THREE, 0,       F_EIGHT, ERRNO_KEPT, 0 },
     { Exp2F, "exp2f(0.5)",      F_HALF,  0,       F_SQRT2, ERRNO_KEPT, _SW_INEXACT },
 
+    /* Measured on Windows 11 ucrtbase, both architectures (x326 round):
+       the exp subnormal boundary rows raise underflow, inexact and the
+       denormal bit through the computed range on both architectures, while
+       the bit-constructed results raise them on x87 only; log leaves errno
+       untouched for NaN inputs and the x87 evaluation rounds even on exact
+       results; exact integral powers of two raise inexact on amd64 but
+       nothing on x87. */
+    { Exp,   "exp(-744.5)",     D_M7445, 0,       D_TINY,  ERRNO_KEPT, 0 },
+    { Exp,   "exp(-744.0)",     D_M7440, 0,       0x2,     ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp,   "exp(den-thresh)", D_EXP_DENTH, 0,   0x2,     ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp,   "exp(den-thresh-1)", D_EXP_DENT1, 0, 0x2,     ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp,   "exp(zero-thresh)", D_EXP_MINTH, 0,  D_TINY,  ERRNO_KEPT, 0 },
     { Exp,   "exp(zero-thresh+1)", D_EXP_MINP1, 0, D_ZERO, ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
     { Exp,   "exp(-745.2)",     D_M7452, 0,       D_ZERO,  ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
+    { Log,   "log(qnan)",       D_QNAN0, 0,       D_LOGQNAN_R, ERRNO_KEPT, 0 },
+    { Log,   "log(snan)",       D_SNAN1, 0,       D_LOGSNAN_R, ERRNO_KEPT, 0 },
+    { Log,   "log(1)",          D_ONE,   0,       D_ZERO,  ERRNO_KEPT, 0 },
+    { Log,   "log(0)",          D_ZERO,  0,       D_NINF_RES, ERANGE, _SW_ZERODIVIDE },
+    { Log,   "log(-1)",         D_NNEG1, 0,       D_LOGNEG_R, EDOM,  _SW_INVALID },
+    { Log,   "log(inf)",        D_INF,   0,       D_INF,   ERRNO_KEPT, 0 },
+    { Log,   "log(0.5)",        D_HALF,  0,       D_LOGHALF_R, ERRNO_KEPT, _SW_INEXACT },
+    { Pow,   "pow(-2, 3)",      D_NTWO,  D_THREE, D_NEG8,  ERRNO_KEPT, 0 },
+    { Pow,   "pow(2, 3)",       D_TWO,   D_THREE, D_EIGHT, ERRNO_KEPT, 0 },
+    { Pow,   "pow(2, 4)",       D_TWO,   D_FOUR,  0x4030000000000000ULL, ERRNO_KEPT, 0 },
+    { Pow,   "pow(2, 10)",      D_TWO,   D_TEN,   D_1024R, ERRNO_KEPT, 0 },
+    { Pow,   "pow(2, -1)",      D_TWO,   D_NNEG1, D_HALF_R, ERRNO_KEPT, 0 },
+    { Pow,   "pow(-2, -3)",     D_NTWO,  D_NTHREE, D_NEG8TH, ERRNO_KEPT, 0 },
+    { Pow,   "pow(10, 5)",      D_TEN,   0x4014000000000000ULL, 0x40f86a0000000000ULL, ERRNO_KEPT, _SW_INEXACT },
+    { Pow,   "pow(2, 0.5)",     D_TWO,   D_HALF,  0x3ff6a09e667f3bcdULL, ERRNO_KEPT, _SW_INEXACT },
+    { Pow,   "pow(-0, 0.5)",    D_NZERO, D_HALF,  D_ZERO,  ERRNO_KEPT, 0 },
+    { Pow,   "pow(-0, -0.5)",   D_NZERO, D_NINF_HALF, D_INF, ERANGE, _SW_ZERODIVIDE },
+    { Pow,   "pow(-0, 2)",      D_NZERO, D_TWO,   D_ZERO,  ERRNO_KEPT, 0 },
+    { Pow,   "pow(-0, -2)",     D_NZERO, 0xc000000000000000ULL, D_INF, ERANGE, _SW_ZERODIVIDE },
+    { Pow,   "pow(-0, 3)",      D_NZERO, D_THREE, D_NZERO, ERRNO_KEPT, 0 },
+    { Pow,   "pow(-0, -3)",     D_NZERO, D_NTHREE, D_NINF_RES, ERANGE, _SW_ZERODIVIDE },
+    { Pow,   "pow(-inf, 0.5)",  D_NINF,  D_HALF,  D_INF,   ERRNO_KEPT, 0 },
+    { Pow,   "pow(-inf, -0.5)", D_NINF,  D_NINF_HALF, D_ZERO, ERRNO_KEPT, 0 },
+    { Pow,   "pow(-inf, 1)",    D_NINF,  D_ONE,   D_NINF_RES, ERRNO_KEPT, 0 },
+    { Pow,   "pow(-inf, -1)",   D_NINF,  D_NNEG1, D_NZERO, ERRNO_KEPT, 0 },
+    { Pow,   "pow(-inf, 2)",    D_NINF,  D_TWO,   D_INF,   ERRNO_KEPT, 0 },
+    { Pow,   "pow(-inf, -2)",   D_NINF,  0xc000000000000000ULL, D_ZERO, ERRNO_KEPT, 0 },
+    { Pow,   "pow(1, big)",     D_ONE,   D_BIGY,  D_ONE,   ERRNO_KEPT, 0 },
 };
 
 static double (__cdecl *volatile pExp)(double) = exp;
 static double (__cdecl *volatile pExp2)(double) = exp2;
+static double (__cdecl *volatile pLog)(double) = log;
 static double (__cdecl *volatile pPow)(double, double) = pow;
 static float (__cdecl *volatile pExpF)(float) = expf;
 static float (__cdecl *volatile pExp2F)(float) = exp2f;
@@ -185,13 +252,42 @@ static double CallExp(ULONGLONG Bits)
 #endif
 }
 
+static double Call1(double (__cdecl *volatile Func)(double), ULONGLONG Bits)
+{
+#ifdef _M_IX86
+    /* Same as CallExp: the operand goes on the stack as bits */
+    double (__cdecl *volatile FuncBits)(ULONGLONG) = (double (__cdecl *)(ULONGLONG))(PVOID)Func;
+    volatile ULONGLONG Operand;
+
+    memcpy((PVOID)&Operand, &Bits, sizeof(Operand));
+    return FuncBits(Operand);
+#else
+    return Func(ToDouble(Bits));
+#endif
+}
+
+static double Call2(double (__cdecl *volatile Func)(double, double), ULONGLONG X, ULONGLONG Y)
+{
+#ifdef _M_IX86
+    double (__cdecl *volatile FuncBits)(ULONGLONG, ULONGLONG) = (double (__cdecl *)(ULONGLONG, ULONGLONG))(PVOID)Func;
+    volatile ULONGLONG XOp, YOp;
+
+    memcpy((PVOID)&XOp, &X, sizeof(XOp));
+    memcpy((PVOID)&YOp, &Y, sizeof(YOp));
+    return FuncBits(XOp, YOp);
+#else
+    return Func(ToDouble(X), ToDouble(Y));
+#endif
+}
+
 static ULONGLONG Call(const ROW *Row)
 {
     switch (Row->Function)
     {
         case Exp:   return FromDouble(CallExp(Row->X));
         case Exp2:  return FromDouble(pExp2(ToDouble(Row->X)));
-        case Pow:   return FromDouble(pPow(ToDouble(Row->X), ToDouble(Row->Y)));
+        case Log:   return FromDouble(Call1(pLog, Row->X));
+        case Pow:   return FromDouble(Call2(pPow, Row->X, Row->Y));
         case ExpF:  return FromFloat(pExpF(ToFloat(Row->X)));
         case Exp2F: return FromFloat(pExp2F(ToFloat(Row->X)));
         case PowF:  return FromFloat(pPowF(ToFloat(Row->X), ToFloat(Row->Y)));
@@ -218,12 +314,69 @@ static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, int *Errno, unsigne
     if (Row->Function == Exp2F && (Row->X == F_M140 || Row->X == F_M1405))
         *Status |= _SW_DENORMAL;
 
+    /* Measured on Windows 11 ucrtbase: the x87 evaluation sequence rounds
+       even where the amd64 SSE2 result is exact — every log path raises
+       inexact on x87, and the bit-constructed exp subnormals raise
+       underflow, inexact and the denormal bit there while the amd64 build
+       leaves the status word clear. */
+    if (Row->Function == Log)
+        *Status |= _SW_INEXACT;
+    /* Probe x332: the x87 log path raises invalid on a signaling NaN input
+       where the amd64 build leaves the status word clear. */
+    if (Row->Function == Log && Row->X == D_SNAN1)
+        *Status |= _SW_INVALID;
+
+    /* Measured on Windows 11 WoW64 (probes x252/x253): the x87 pow sequence
+       raises inexact when the base is a quiet NaN with payload in the low 14
+       bits; an exponent-only NaN and the powf path stay quiet. A signaling
+       base behaves exactly as on amd64 — invalid through the error path, no
+       inexact — because the input quiets before the sequence evaluates it
+       (probe x332, the first measurement feeding unquieted signaling NaNs:
+       the x87 probe harness had been quieting them in transit). */
+    if (Row->Function == Pow && Row->X == D_QNAN)
+        *Status |= _SW_INEXACT;
+
     /* Windows WoW64 raises underflow on both sides of the deep-underflow transition and never sets ERANGE there */
     if (Row->Function == Pow && Row->X == D_HALF && (Row->Y == D_Y1477_3125 || Row->Y == D_Y1477_375))
     {
         *Status |= _SW_UNDERFLOW;
         *Errno = ERRNO_KEPT;
     }
+    if (Row->Function == Exp && (Row->X == D_M7445 || Row->X == D_EXP_MINTH))
+        *Status |= _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT;
+    /* Probe x332: the x87 exp path raises invalid on a signaling NaN input
+       where the amd64 build leaves the status word clear. */
+    if (Row->Function == Exp && Row->X == D_SNAN)
+        *Status |= _SW_INVALID;
+
+    /* Probe x332 (operands fed as raw bits, stock Windows 11 WoW64): the x87
+       exp2 build bit-constructs the exact subnormal result, so only the
+       denormal input exception of the st(0) result load is raised — no
+       underflow and no inexact where the amd64 SSE2 sequence rounds. Below
+       the denormal range the x87 build reports the underflow through the
+       error path with ERANGE where amd64 returns zero silently. */
+    if (Row->Function == Exp2 && (Row->X == D_M1074 || Row->X == D_M1030))
+        *Status = (*Status & ~(_SW_UNDERFLOW | _SW_INEXACT)) | _SW_DENORMAL;
+    if (Row->Function == Exp2 && Row->X == D_M1080)
+    {
+        *Status |= _SW_UNDERFLOW | _SW_INEXACT;
+        *Errno = ERANGE;
+    }
+    if (Row->Function == Exp2F && (Row->X == F_M150 || Row->X == F_M160))
+    {
+        *Status |= _SW_UNDERFLOW | _SW_INEXACT;
+        *Errno = ERANGE;
+    }
+    if (Row->Function == Exp2F && Row->X == F_M1405)
+        *Status &= ~_SW_UNDERFLOW;
+#else
+    /* Exact integral powers of two raise inexact through the amd64 SSE2
+       evaluation, where the x87 sequence is exact end to end and raises
+       nothing. */
+    if (Row->Function == Pow && (Row->X == D_TWO || Row->X == D_NTWO) &&
+        (Row->Y == D_THREE || Row->Y == D_FOUR || Row->Y == D_TEN ||
+         Row->Y == D_NNEG1 || Row->Y == D_NTHREE))
+        *Status |= _SW_INEXACT;
 #endif
 
     *Status &= STATUS_MASK;
