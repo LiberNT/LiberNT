@@ -1,0 +1,63 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Trace the original AMD64 interrupt dispatch routine
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+.intel_syntax noprefix
+.text
+.equ KTRAP_FRAME_ErrorCode, 0
+.equ KTRAP_FRAME_PreviousIrql, 8
+.equ KTRAP_FRAME_Rbx, 16
+.equ KTRAP_FRAME_Rsi, 24
+.equ KINTERRUPT_ActualLock, 0
+.equ KINTERRUPT_InterruptListEntry, 8
+.equ KINTERRUPT_ServiceContext, 16
+.equ KINTERRUPT_ServiceRoutine, 24
+.equ KINTERRUPT_DispatchCode, 32
+.equ KINTERRUPT_SynchronizeIrql, 40
+#define HEX(n) 0x##n
+.macro EnterTrap flags:vararg
+    push rbp
+    push rbx
+    push rsi
+    sub rsp, 32
+    mov rbp, rsp
+    mov [rbp + KTRAP_FRAME_ErrorCode], rdi
+    mov byte ptr [rbp + KTRAP_FRAME_PreviousIrql], 2
+.endm
+.macro ExitTrap flags:vararg
+    add rsp, 32
+    pop rsi
+    pop rbx
+    pop rbp
+    ret
+.endm
+.macro Record kind, value
+    pushfq
+    mov r10d, dword ptr [rip + EventCount]
+    cmp r10d, 24
+    jb 1f
+    ud2
+1:
+    lea r11, [rip + Events]
+    mov dword ptr [r11 + r10*8], \kind
+    mov dword ptr [r11 + r10*8 + 4], \value
+    inc dword ptr [rip + EventCount]
+    popfq
+.endm
+KeAcquireSpinLockAtDpcLevel:
+KeReleaseSpinLockFromDpcLevel:
+    ret
+KiCallInterruptServiceRoutine:
+    mov rdx, [rcx + KINTERRUPT_ServiceContext]
+    jmp qword ptr [rcx + KINTERRUPT_ServiceRoutine]
+.globl Handler
+Handler:
+    Record 3, edx
+    ret
+.globl InterruptDispatch
+InterruptDispatch:
+@INTERRUPT_DISPATCH@
+.section .note.GNU-stack,"",@progbits
