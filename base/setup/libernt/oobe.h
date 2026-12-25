@@ -20,6 +20,7 @@ typedef struct _OOBE_APP
     WCHAR Package[64];
     WCHAR WindowsLicense[64];
     WCHAR Terms[64];
+    WCHAR Contracts[32];
     WCHAR Signer[128];
     WCHAR Sha256[65];
     ULONG SpaceMb;
@@ -52,6 +53,16 @@ typedef struct _OOBE_INPUT_PLAN
     WCHAR PrimaryProfile[96];
     WCHAR SecondaryProfile[96];
 } OOBE_INPUT_PLAN, *POOBE_INPUT_PLAN;
+
+DWORD
+BuildMonoContracts(
+    _In_ PCWSTR MonoLibrary,
+    _In_ PCWSTR Sources,
+    _In_ PCWSTR Output);
+
+DWORD
+InstallMonoContracts(
+    _In_ PCWSTR Folder);
 
 ULONG
 LoadOobeApps(
