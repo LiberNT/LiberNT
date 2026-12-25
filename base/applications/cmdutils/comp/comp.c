@@ -746,16 +746,60 @@ ApplySwitch(ULONG Seen, PCOMP_OPTIONS Options)
         Print(STD_OUTPUT_HANDLE, IDS_LINE_FORMAT);
 }
 
+static PCWSTR
+SkipArgument(PCWSTR Text, PBOOL HasQuote)
+{
+    BOOL InQuotes = FALSE, Escaped = FALSE;
+
+    *HasQuote = FALSE;
+    while (*Text && (InQuotes || (*Text != L' ' && *Text != L'\t')))
+    {
+        if (*Text == L'"')
+        {
+            *HasQuote = TRUE;
+            if (!Escaped)
+            {
+                if (InQuotes && Text[1] == L'"')
+                    ++Text;
+                InQuotes = !InQuotes;
+            }
+        }
+        Escaped = *Text == L'\\' && !Escaped;
+        ++Text;
+    }
+    return Text;
+}
+
+static int
+ReportQuotedSwitch(PCWSTR Text, size_t Length)
+{
+    PWSTR Switch = malloc((Length + 1) * sizeof(WCHAR));
+
+    if (Switch)
+    {
+        memcpy(Switch, Text, Length * sizeof(WCHAR));
+        Switch[Length] = UNICODE_NULL;
+        Print(STD_OUTPUT_HANDLE, IDS_INVALID_SWITCH, Switch);
+        free(Switch);
+    }
+    return COMP_FAILED;
+}
+
 static int
 ParseCommandLine(int Count, WCHAR **Arguments, PCOMP_OPTIONS Options, PCWSTR *Names, ULONG *NameCount,
                  BOOL *AnySwitch)
 {
     ULONG Seen = 0, Index, Switch;
+    BOOL HasQuote;
+    PCWSTR Raw = SkipArgument(GetCommandLineW(), &HasQuote);
     int Argument;
 
     for (Argument = 1; Argument < Count; ++Argument)
     {
         PCWSTR Text = Arguments[Argument];
+        PCWSTR Start = Raw + wcsspn(Raw, L" \t");
+
+        Raw = SkipArgument(Start, &HasQuote);
 
         if (Text[0] != L'/')
         {
@@ -766,6 +810,13 @@ ParseCommandLine(int Count, WCHAR **Arguments, PCOMP_OPTIONS Options, PCWSTR *Na
             }
             Names[(*NameCount)++] = Text;
             continue;
+        }
+        if (HasQuote)
+        {
+            if (*Start == L'/')
+                return ReportQuotedSwitch(Start, Raw - Start);
+            Print(STD_OUTPUT_HANDLE, IDS_SYNTAX);
+            return COMP_FAILED;
         }
         *AnySwitch = TRUE;
         if (!wcscmp(Text, L"/?"))
