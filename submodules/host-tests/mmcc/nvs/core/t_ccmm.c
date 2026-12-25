@@ -1783,7 +1783,14 @@ CcmmFileMapLookupRacesUninitialize(void)
     MI_ATOMIC_WRITE32(&Race->ArmHook, 0);
 
     CHECK(CcUninitializeCacheMap(&Race->Object, NULL, NULL));
-    MI_ATOMIC_WRITE32(&Race->CloseDestroyed, Race->Pointers.SharedCacheMap == NULL);
+    {
+        PCC_NT_MAP_BUCKET Bucket = CcNtMapBucket(&Race->Pointers);
+        KIRQL OldIrql;
+
+        CC_LOCK_ACQUIRE(&Bucket->Lock, &OldIrql);
+        MI_ATOMIC_WRITE32(&Race->CloseDestroyed, Race->Pointers.SharedCacheMap == NULL);
+        CC_LOCK_RELEASE(&Bucket->Lock, OldIrql);
+    }
     MI_ATOMIC_WRITE32(&Race->ReleaseLookup, 1);
     CHECK(pthread_join(Lookup, NULL) == 0);
     CHECK(MI_ATOMIC_READ32(&Race->LookupDone) == 1);
