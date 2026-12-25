@@ -13,8 +13,8 @@ static DEVICE_OBJECT Device, Storage;
 static VolumeContextBlock Volume;
 static FILE_OBJECT Stream, Owner;
 static VPB Vpb;
-static NTSTATUS FlushStatus, LowerStatus;
-static ULONG Flushes, Forwards, Dismounts;
+static NTSTATUS FlushStatus, MediaStatus, LowerStatus;
+static ULONG Flushes, MediaFlushes, Forwards, Dismounts;
 static BOOLEAN SpinHeld;
 
 VOID NTAPI IoAcquireVpbSpinLock(PKIRQL Irql)
@@ -47,6 +47,16 @@ NTSTATUS NtfsFlushVolume(PVolumeContextBlock VolCB, BOOLEAN Purge)
     HOST_CHECK(VolCB->VolumeLockOwner == &Stream && (Vpb.Flags & VPB_LOCKED));
     Flushes++;
     return FlushStatus;
+}
+
+NTSTATUS NtfsDiskFlushMediaKm(PDEVICE_OBJECT DeviceObject)
+{
+    HOST_CHECK(DeviceObject == &Storage);
+    HOST_CHECK(!SpinHeld && !Volume.VolumeStateMutex.Owner);
+    HOST_CHECK(Volume.VolumeLockOwner == &Stream && (Vpb.Flags & VPB_LOCKED));
+    MediaFlushes++;
+    HOST_CHECK(MediaFlushes < Flushes);
+    return MediaStatus;
 }
 
 BOOLEAN NTAPI IoForwardIrpSynchronously(PDEVICE_OBJECT Target, PIRP Irp)
@@ -93,25 +103,29 @@ int main(void)
 
     FlushStatus = STATUS_IO_DEVICE_ERROR;
     Send(IRP_MN_QUERY_REMOVE_DEVICE, 2, STATUS_SUCCESS, FlushStatus, NULL);
-    HOST_CHECK(Flushes == 1 && Forwards == 0);
+    HOST_CHECK(Flushes == 1 && MediaFlushes == 0 && Forwards == 0);
     FlushStatus = STATUS_SUCCESS;
+    MediaStatus = STATUS_IO_DEVICE_ERROR;
+    Send(IRP_MN_QUERY_REMOVE_DEVICE, 2, STATUS_SUCCESS, MediaStatus, NULL);
+    HOST_CHECK(Flushes == 2 && MediaFlushes == 1 && Forwards == 0);
+    MediaStatus = STATUS_SUCCESS;
     LowerStatus = STATUS_ACCESS_DENIED;
     Send(IRP_MN_QUERY_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, LowerStatus, NULL);
-    HOST_CHECK(Flushes == 2 && Forwards == 1);
+    HOST_CHECK(Flushes == 3 && Forwards == 1);
     LowerStatus = STATUS_SUCCESS;
     Send(IRP_MN_QUERY_REMOVE_DEVICE, 1, STATUS_SUCCESS, STATUS_UNSUCCESSFUL, NULL);
-    HOST_CHECK(Flushes == 3 && Forwards == 2);
+    HOST_CHECK(Flushes == 4 && Forwards == 2);
     Send(IRP_MN_CANCEL_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, NULL);
     Send(IRP_MN_QUERY_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, &Stream);
     Send(IRP_MN_CANCEL_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, NULL);
-    HOST_CHECK(Flushes == 4 && Forwards == 5);
+    HOST_CHECK(Flushes == 5 && MediaFlushes == 4 && Forwards == 5);
     HOST_CHECK(Vpb.Flags == VPB_MOUNTED);
 
     Volume.VolumeLockOwner = &Owner;
     Vpb.Flags |= VPB_LOCKED;
     Send(IRP_MN_QUERY_REMOVE_DEVICE, 2, STATUS_SUCCESS, STATUS_ACCESS_DENIED, &Owner);
     Send(IRP_MN_CANCEL_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, &Owner);
-    HOST_CHECK(Flushes == 4 && Forwards == 6);
+    HOST_CHECK(Flushes == 5 && Forwards == 6);
     Volume.VolumeLockOwner = NULL;
     Vpb.Flags &= ~VPB_LOCKED;
     Volume.OpenHandleCount = 1;
@@ -119,6 +133,6 @@ int main(void)
     HOST_CHECK(Volume.Dismounted && !(Vpb.Flags & VPB_MOUNTED));
     Send(IRP_MN_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, NULL);
     HOST_CHECK(Volume.StreamFileObject == &Stream);
-    HOST_CHECK(Dismounts != 0 && Flushes == 4 && Forwards == 8);
+    HOST_CHECK(Dismounts != 0 && Flushes == 5 && MediaFlushes == 4 && Forwards == 8);
     return HOST_CHECK_DONE();
 }
