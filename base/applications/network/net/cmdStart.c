@@ -9,6 +9,9 @@
 
 #include "net.h"
 
+#define START_POLL_INTERVAL     1000
+#define START_PROGRESS_TIMEOUT  30000
+
 /* Enumerate all running services */
 static
 INT
@@ -94,6 +97,39 @@ done:
     return nError;
 }
 
+static
+DWORD
+WaitForServiceStart(
+    SC_HANDLE hService,
+    LPSERVICE_STATUS lpStatus)
+{
+    DWORD dwCheckPoint = 0, dwWaitHint = 0;
+    DWORD dwProgressTime = GetTickCount();
+
+    for (;;)
+    {
+        if (!QueryServiceStatus(hService, lpStatus))
+            return GetLastError();
+
+        if (lpStatus->dwCurrentState != SERVICE_START_PENDING)
+            return ERROR_SUCCESS;
+
+        if (lpStatus->dwCheckPoint != dwCheckPoint || lpStatus->dwWaitHint != dwWaitHint)
+        {
+            dwCheckPoint = lpStatus->dwCheckPoint;
+            dwWaitHint = lpStatus->dwWaitHint;
+            dwProgressTime = GetTickCount();
+        }
+        else if (GetTickCount() - dwProgressTime > max(dwWaitHint, START_PROGRESS_TIMEOUT))
+        {
+            return ERROR_SERVICE_REQUEST_TIMEOUT;
+        }
+
+        ConPuts(StdOut, L".");
+        Sleep(START_POLL_INTERVAL);
+    }
+}
+
 /* Start the service argv[2] */
 static
 INT
@@ -102,6 +138,9 @@ StartOneService(INT argc, WCHAR **argv)
     SC_HANDLE hManager = NULL;
     SC_HANDLE hService = NULL;
     LPCWSTR *lpArgVectors = NULL;
+    WCHAR szDisplayName[256];
+    DWORD dwLength = ARRAYSIZE(szDisplayName);
+    SERVICE_STATUS ServiceStatus;
     DWORD dwError = ERROR_SUCCESS;
     INT nError = 0;
     INT i;
@@ -118,7 +157,7 @@ StartOneService(INT argc, WCHAR **argv)
 
     hService = OpenServiceW(hManager,
                             argv[2],
-                            SERVICE_START);
+                            SERVICE_START | SERVICE_QUERY_STATUS);
     if (hService == NULL)
     {
         dwError = GetLastError();
@@ -147,6 +186,43 @@ StartOneService(INT argc, WCHAR **argv)
     {
         dwError = GetLastError();
         nError = 1;
+        goto done;
+    }
+
+    if (!GetServiceDisplayNameW(hManager, argv[2], szDisplayName, &dwLength))
+        StringCchCopyW(szDisplayName, ARRAYSIZE(szDisplayName), argv[2]);
+
+    PrintMessageStringV(3522, szDisplayName);
+    dwError = WaitForServiceStart(hService, &ServiceStatus);
+    ConPuts(StdOut, L"\n");
+    if (dwError != ERROR_SUCCESS)
+    {
+        nError = 1;
+        goto done;
+    }
+
+    if (ServiceStatus.dwCurrentState == SERVICE_RUNNING)
+    {
+        PrintMessageStringV(3524, szDisplayName);
+        goto done;
+    }
+
+    nError = 1;
+    PrintMessageStringV(3523, szDisplayName);
+    if (ServiceStatus.dwWin32ExitCode == ERROR_SERVICE_SPECIFIC_ERROR)
+    {
+        WCHAR szCode[16];
+
+        StringCchPrintfW(szCode, ARRAYSIZE(szCode), L"%lu", ServiceStatus.dwServiceSpecificExitCode);
+        PrintMessageStringV(3547, szCode);
+    }
+    else if (ServiceStatus.dwWin32ExitCode == NO_ERROR)
+    {
+        PrintMessageString(3534);
+    }
+    else
+    {
+        PrintErrorMessage(ServiceStatus.dwWin32ExitCode);
     }
 
 done:
