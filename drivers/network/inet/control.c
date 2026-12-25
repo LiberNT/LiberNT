@@ -8,6 +8,8 @@
 #include "precomp.h"
 #include <dispatch.h>
 #include <tcpip_undoc.h>
+#include <lwip/tcpip.h>
+#include "mptcp_tcp.h"
 
 static LIST_ENTRY TiChangeIrps;
 static KSPIN_LOCK TiChangeLock;
@@ -143,6 +145,7 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     if (Irp->RequestorMode == UserMode &&
         (ULONG_PTR)IrpSp->FileObject->FsContext2 != TDI_CONTROL_CHANNEL_FILE &&
         IrpSp->Parameters.DeviceIoControl.IoControlCode != IOCTL_TCP_QUERY_INFORMATION_EX &&
+        Code != IOCTL_LIBERNT_TCP_IS_MPTCP &&
         IrpSp->Parameters.DeviceIoControl.IoControlCode != IOCTL_TCP_SET_INFORMATION_EX)
     {
         return IRPFinish(Irp, STATUS_ACCESS_DENIED);
@@ -150,6 +153,24 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
     switch (Code)
     {
+        case IOCTL_LIBERNT_TCP_IS_MPTCP:
+            if (DeviceObject == TCPDeviceObject && PtrToUlong(IrpSp->FileObject->FsContext2) == TDI_CONNECTION_FILE)
+            {
+                PTRANSPORT_CONTEXT Transport = IrpSp->FileObject->FsContext;
+                PCONNECTION_ENDPOINT Connection = Transport->Handle.ConnectionContext;
+
+                if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < sizeof(ULONG))
+                    return IRPFinish(Irp, STATUS_BUFFER_TOO_SMALL);
+                ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+                LOCK_TCPIP_CORE();
+                LockObject(Connection);
+                *(PULONG)Irp->AssociatedIrp.SystemBuffer = MpTcpEstablished(Connection->SocketContext);
+                UnlockObject(Connection);
+                UNLOCK_TCPIP_CORE();
+                Irp->IoStatus.Information = sizeof(ULONG);
+                Status = STATUS_SUCCESS;
+            }
+            break;
         case IOCTL_TCP_QUERY_INFORMATION_EX:
             Status = DispTdiQueryInformationEx(Irp, IrpSp);
             break;
