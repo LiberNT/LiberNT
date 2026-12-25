@@ -10,7 +10,12 @@
 
 #define ROUNDS 10
 
-static const WCHAR ContainerName[] = L"LntVerifyContext";
+typedef struct _SAVED_KEY
+{
+    WCHAR Container[64];
+    BYTE Blob[512];
+    DWORD Size;
+} SAVED_KEY, *PSAVED_KEY;
 
 static VOID
 TestRandom(VOID)
@@ -39,45 +44,113 @@ TestRandom(VOID)
     trace("%d rounds took %lu ms\n", ROUNDS, GetTickCount() - Start);
 }
 
-static VOID
-TestSavedKey(VOID)
+static BOOL
+ExportPublicKey(HCRYPTKEY Key, PSAVED_KEY Saved)
 {
-    BYTE Saved[512], Loaded[512];
-    DWORD SavedSize = sizeof(Saved), LoadedSize = sizeof(Loaded);
+    BOOL Result;
+
+    Saved->Size = sizeof(Saved->Blob);
+    Result = CryptExportKey(Key, 0, PUBLICKEYBLOB, 0, Saved->Blob, &Saved->Size);
+    ok(Result, "CryptExportKey failed with 0x%lx\n", GetLastError());
+    if (!Result)
+        return FALSE;
+    ok(Saved->Size != 0 && Saved->Size <= sizeof(Saved->Blob), "the exported key has %lu bytes\n", Saved->Size);
+    return Saved->Size != 0 && Saved->Size <= sizeof(Saved->Blob);
+}
+
+/* A name that exists belongs to someone else, so the next one is tried */
+static BOOL
+CreateContainer(PSAVED_KEY Saved, HCRYPTPROV *Provider)
+{
+    ULONG Suffix;
+    DWORD Error;
+
+    for (Suffix = 0; ; Suffix++)
+    {
+        _snwprintf(Saved->Container, ARRAYSIZE(Saved->Container), L"LntVerifyContext-%lu-%lu", GetCurrentProcessId(), Suffix);
+        if (CryptAcquireContextW(Provider, Saved->Container, NULL, PROV_RSA_FULL, CRYPT_NEWKEYSET | CRYPT_SILENT))
+            return TRUE;
+        Error = GetLastError();
+        if (Error != (DWORD)NTE_EXISTS)
+        {
+            ok(0, "creating the key container failed with 0x%lx\n", Error);
+            return FALSE;
+        }
+    }
+}
+
+static VOID
+DeleteContainer(PSAVED_KEY Saved)
+{
+    HCRYPTPROV Provider;
+
+    ok(CryptAcquireContextW(&Provider, Saved->Container, NULL, PROV_RSA_FULL, CRYPT_DELETEKEYSET),
+       "deleting the key container failed with 0x%lx\n", GetLastError());
+}
+
+static BOOL
+CreateSavedKey(PSAVED_KEY Saved)
+{
     HCRYPTPROV Provider;
     HCRYPTKEY Key;
     BOOL Result;
 
-    CryptAcquireContextW(&Provider, ContainerName, NULL, PROV_RSA_FULL, CRYPT_DELETEKEYSET);
-    Result = CryptAcquireContextW(&Provider, ContainerName, NULL, PROV_RSA_FULL, CRYPT_NEWKEYSET | CRYPT_SILENT);
-    ok(Result, "creating the key container failed with 0x%lx\n", GetLastError());
-    if (!Result)
-        return;
+    if (!CreateContainer(Saved, &Provider))
+        return FALSE;
     Result = CryptGenKey(Provider, AT_SIGNATURE, 0, &Key);
     ok(Result, "CryptGenKey failed with 0x%lx\n", GetLastError());
     if (Result)
     {
-        ok(CryptExportKey(Key, 0, PUBLICKEYBLOB, 0, Saved, &SavedSize), "CryptExportKey failed with 0x%lx\n", GetLastError());
+        Result = ExportPublicKey(Key, Saved);
         CryptDestroyKey(Key);
     }
     CryptReleaseContext(Provider, 0);
+    if (!Result)
+        DeleteContainer(Saved);
+    return Result;
+}
 
-    Result = CryptAcquireContextW(&Provider, ContainerName, NULL, PROV_RSA_FULL, CRYPT_SILENT);
+static VOID
+CheckSavedKey(PSAVED_KEY Saved)
+{
+    SAVED_KEY Loaded;
+    HCRYPTPROV Provider;
+    HCRYPTKEY Key;
+    BOOL Result;
+
+    Result = CryptAcquireContextW(&Provider, Saved->Container, NULL, PROV_RSA_FULL, CRYPT_SILENT);
     ok(Result, "opening the key container failed with 0x%lx\n", GetLastError());
+    if (!Result)
+        return;
+    Result = CryptGetUserKey(Provider, AT_SIGNATURE, &Key);
+    ok(Result, "the saved key was not loaded, error 0x%lx\n", GetLastError());
     if (Result)
     {
-        Result = CryptGetUserKey(Provider, AT_SIGNATURE, &Key);
-        ok(Result, "the saved key was not loaded, error 0x%lx\n", GetLastError());
-        if (Result)
+        if (ExportPublicKey(Key, &Loaded))
         {
-            ok(CryptExportKey(Key, 0, PUBLICKEYBLOB, 0, Loaded, &LoadedSize), "CryptExportKey failed with 0x%lx\n", GetLastError());
-            ok(LoadedSize == SavedSize && !memcmp(Loaded, Saved, SavedSize), "the loaded key differs from the saved one\n");
-            CryptDestroyKey(Key);
+            ok(Loaded.Size == Saved->Size && !memcmp(Loaded.Blob, Saved->Blob, Saved->Size),
+               "the loaded key differs from the saved one\n");
         }
-        CryptReleaseContext(Provider, 0);
+        CryptDestroyKey(Key);
     }
-    ok(CryptAcquireContextW(&Provider, ContainerName, NULL, PROV_RSA_FULL, CRYPT_DELETEKEYSET),
-       "deleting the key container failed with 0x%lx\n", GetLastError());
+    CryptReleaseContext(Provider, 0);
+}
+
+static VOID
+TestSavedKey(VOID)
+{
+    SAVED_KEY Existing, Saved;
+
+    if (!CreateSavedKey(&Existing))
+        return;
+    if (CreateSavedKey(&Saved))
+    {
+        ok(wcscmp(Saved.Container, Existing.Container) != 0, "the existing container %ls was used again\n", Saved.Container);
+        CheckSavedKey(&Saved);
+        DeleteContainer(&Saved);
+    }
+    CheckSavedKey(&Existing);
+    DeleteContainer(&Existing);
 }
 
 START_TEST(VerifyContext)
