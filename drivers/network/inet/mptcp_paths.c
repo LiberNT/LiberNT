@@ -1434,6 +1434,17 @@ MpTcpCredit(struct tcp_pcb *Pcb, u16_t Length)
     return Length;
 }
 
+void
+MpTcpResume(struct tcp_pcb *Pcb)
+{
+    MP_LEG *Leg = MpLeg(Pcb);
+    MP_PRIMARY *State = Leg ? Leg->Root : NULL;
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    if (State && State->Paths && State->Paths->Pending && State->Leg[State->Owner].Pcb)
+        Pump(State);
+}
+
 err_t
 MpTcpDeliver(struct tcp_pcb *Pcb)
 {
@@ -1452,8 +1463,6 @@ MpTcpDeliver(struct tcp_pcb *Pcb)
         Paths->ReturningCredit = 0;
         Leg->Duplicate = 0;
     }
-    if (Owner && Paths->Pending)
-        Pump(State);
     if (!Owner || Owner->refused_data || (Owner->flags & TF_RXCLOSED))
         return ERR_OK;
     while (Window->Ready)

@@ -264,6 +264,8 @@ enum
     LimitPaths = 9,
     ManagedPaths,
     SignalPaths,
+    MappingBurst,
+    ReopenWindow,
     SplitPrimary,
     SplitJoined,
     CorruptJoined,
@@ -857,6 +859,30 @@ ExercisePaths(unsigned Scenario)
         CheckSegments(Other, Scenario);
         goto Cleanup;
     }
+    if (Scenario == MappingBurst)
+    {
+        tcp_nagle_enable(Client);
+        tcp_nagle_enable(Sibling);
+        for (unsigned i = 0; i < 4; ++i)
+            REQUIRE(tcp_write(Client, &"bcde"[i], 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        ok(Count == 4 && !Client->unsent && !Sibling->unsent, "only %u mappings left before ACK\n", Count);
+        ok(!tcp_nagle_disabled(Client) && !tcp_nagle_disabled(Sibling), "socket Nagle setting changed\n");
+        goto Cleanup;
+    }
+    if (Scenario == ReopenWindow)
+    {
+        Client->snd_wnd = 1;
+        Sibling->cwnd = 0;
+        for (unsigned i = 0; i < 4; ++i)
+            REQUIRE(tcp_write(Client, &"bcde"[i], 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(Count == 1 && Option(0, 2, 26));
+        Deliver(0);
+        REQUIRE(Count == 1 && Option(0, 2, 12));
+        Deliver(0);
+        REQUIRE(Client->snd_wnd >= 3 && Client->cwnd >= 3);
+        ok(Count == 3 && !Client->unsent, "only %u mappings sent after window update\n", Count);
+        goto Cleanup;
+    }
     if (Scenario == 4)
     {
         unsigned Steps;
@@ -1089,6 +1115,8 @@ TestMptcpPackets(void)
     ExercisePaths(RetryJoined);
     ExercisePaths(CloseJoined);
     ExercisePaths(CorruptPrefix);
+    ExercisePaths(MappingBurst);
+    ExercisePaths(ReopenWindow);
     ExercisePaths(LostInfinite);
     InterlockedExchange(&Busy, 0);
 }

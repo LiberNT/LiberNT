@@ -1378,6 +1378,10 @@ tcp_output(struct tcp_pcb *pcb)
      *   RST is no sent using tcp_write/tcp_output.
      */
     if ((tcp_do_output_nagle(pcb) == 0) &&
+#ifdef LWIP_HOOK_TCP_PATH_PAIRED
+        /* The mapping queue cannot append to an unsent DSS segment. */
+        !(seg->len && LWIP_HOOK_TCP_PATH_PAIRED(pcb)) &&
+#endif
         ((pcb->flags & (TF_NAGLEMEMERR | TF_FIN)) == 0)) {
       break;
     }

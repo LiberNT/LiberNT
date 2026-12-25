@@ -621,6 +621,9 @@ tcp_input(struct pbuf *p, struct netif *inp)
         }
         /* Try to send something out. */
         tcp_output(pcb);
+#ifdef LWIP_HOOK_TCP_PATH_RESUME
+        LWIP_HOOK_TCP_PATH_RESUME(pcb);
+#endif
 #if TCP_INPUT_DEBUG
 #if TCP_DEBUG
         tcp_debug_print_state(pcb->state);
