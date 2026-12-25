@@ -21,6 +21,10 @@ static PWSTR HostDuplicate(PCWSTR Text)
 }
 #define _wcsdup HostDuplicate
 
+static ULONG Compares;
+int CountedCompare(const char *First, const char *Second) { Compares++; return strcasecmp(First, Second); }
+#define _stricmp CountedCompare
+
 #include "base/services/smbc/engine.c"
 #include "base/services/smbc/engine_write.c"
 #include "base/services/smbc/engine_setinfo.c"
@@ -650,11 +654,13 @@ DWORD WINAPI WaitForSingleObject(HANDLE Event, DWORD Timeout)
 
 /* how long the connection takes for an answer, and what is left of it */
 static ULONG AnswerMs, AnswerLeft;
+static ULONG Pauses;                    /* waits of a second */
 
 BOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE Variable, PCRITICAL_SECTION Lock, DWORD Timeout)
 {
     BOOL Moved;
 
+    Pauses += Timeout == 1000;
     if (AnswerLeft == 0)
         AnswerLeft = AnswerMs;
     Clock += min(AnswerLeft, Timeout);
@@ -1195,15 +1201,30 @@ static void Start(void)
 }
 
 /* nothing that a test made is left behind */
+static ULONG Windows(void)
+{
+    PLIST_ENTRY Session, Pipe;
+    ULONG Count = 0;
+
+    for (Session = g_Sessions.Flink; Session != NULL && Session != &g_Sessions; Session = Session->Flink)
+    {
+        PLIST_ENTRY Head = &CONTAINING_RECORD(Session, SMBC_SESSION, Link)->ReadAheads;
+
+        for (Pipe = Head->Flink; Pipe != Head; Pipe = Pipe->Flink)
+            Count++;
+    }
+    return Count;
+}
+
 static void Stop(void)
 {
     g_Stopping = TRUE;
     DropAll("the test ends");
     RunReaders();
     SmbcTablesStop();
-    HOST_CHECK_MSG(Contexts == 0 && Pdus == 0 && EventCount == 0 && Workers == 0 && LocksHeld == 0 && g_Armed == 0,
+    HOST_CHECK_MSG(Contexts == 0 && Pdus == 0 && EventCount == 0 && Workers == 0 && LocksHeld == 0 && Windows() == 0,
                    "contexts %u commands %u events %u workers %u locks %u windows %d", Contexts, Pdus, EventCount, Workers,
-                   LocksHeld, (int)g_Armed);
+                   LocksHeld, (int)Windows());
 }
 
 /* ---- the tests ---- */
@@ -1517,12 +1538,19 @@ static VOID WriteSecond(VOID)
     OtherStatus = SmbcEngineWrite(&Request.Header, &Params, &OtherReturned);
 }
 
+static void ReadLeases(void)
+{
+    Start();
+    Dialect = SMB2_VERSION_0311;
+    LeaseOffer = SMB2_LEASE_READ_CACHING;
+}
+
 static void TestReadAhead(void)
 {
     ULONGLONG Offset;
     ULONG Returned, Reads;
 
-    Start();
+    ReadLeases();
     Open("server", "data", "a", &First);
     Open("server", "data", "A", &Second);
     for (Offset = 0; Offset < FILE_SIZE; Offset += Returned)
@@ -1536,10 +1564,10 @@ static void TestReadAhead(void)
 
     for (Offset = 0; Offset < 4 * CHUNK; Offset += CHUNK)
         ReadAt(First, Offset, CHUNK, &Returned);
-    HOST_CHECK(g_Armed == 1);
+    HOST_CHECK(Windows() == 1);
     WriteSecond();
     HOST_CHECK(OtherStatus == SMBC_STATUS_SUCCESS && OtherReturned == 8);
-    HOST_CHECK(g_Armed == 0);
+    HOST_CHECK(Windows() == 0);
     Reads = Sent[Read];
     HOST_CHECK(ReadAt(First, Offset, CHUNK, &Returned) == SMBC_STATUS_SUCCESS && Returned == CHUNK);
     HOST_CHECK(Sent[Read] > Reads);
@@ -1548,10 +1576,10 @@ static void TestReadAhead(void)
         ReadAt(First, Offset, CHUNK, &Returned);
     Meanwhile = CloseFirst;
     ReadAt(First, Offset, CHUNK, &Returned);
-    HOST_CHECK(OtherStatus == SMBC_STATUS_SUCCESS && g_Armed == 0);
+    HOST_CHECK(OtherStatus == SMBC_STATUS_SUCCESS && Windows() == 0);
     Stop();
 
-    Start();
+    ReadLeases();
     Open("server", "data", "a", &First);
     for (Offset = 0; Offset < 2 * CHUNK; Offset += CHUNK)
         ReadAt(First, Offset, CHUNK, &Returned);
@@ -1559,6 +1587,35 @@ static void TestReadAhead(void)
     Meanwhile = LoseServer;
     HOST_CHECK(ReadAt(First, Offset, CHUNK, &Returned) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
     Stop();
+}
+
+/* Files that nobody reads now do not keep the next ones from being read ahead */
+static void TestReadAheadMany(void)
+{
+    ULONGLONG Files[9], Offset;
+    ULONG Returned, Reads, i, Alone = 0;
+    char Name[2] = "";
+
+    for (i = 0; i < 2; i++)
+    {
+        ULONG k;
+
+        ReadLeases();
+        for (k = 0; k < (i == 0 ? 1 : ARRAYSIZE(Files)); k++)
+        {
+            Name[0] = (char)('a' + k);
+            HOST_CHECK(Open("server", "data", Name, &Files[k]) == SMBC_STATUS_SUCCESS);
+            Reads = Sent[Read];
+            for (Offset = 0; Offset < 6 * CHUNK; Offset += CHUNK)
+                HOST_CHECK(ReadAt(Files[k], Offset, CHUNK, &Returned) == SMBC_STATUS_SUCCESS && Returned == CHUNK);
+            Reads = Sent[Read] - Reads;
+            if (i == 0)
+                Alone = Reads;
+            HOST_CHECK_MSG(Reads == Alone, "file %u: %u reads, %u for a file alone", k, Reads, Alone);
+            Clock += 3000;
+        }
+        Stop();
+    }
 }
 
 static ULONG ReadsOfFile(ULONG Delay)
@@ -1678,6 +1735,111 @@ static void TestDirectory(void)
     Answers[Directory] = (int)SMBC_STATUS_NO_MORE_FILES;
     Status = List(SL_RESTART_SCAN, Buffer, &Returned);
     HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_NO_SUCH_FILE, "an empty listing: %08X", (unsigned)Status);
+    Stop();
+}
+
+static NTSTATUS ListInto(ULONG Flags, UCHAR *Buffer, ULONG Capacity, ULONG *Returned)
+{
+    SMB2_UPCALL_HEADER Header = { 0 };
+    SMB2_QUERY_DIRECTORY_PARAMS Params = { 0 };
+
+    Header.Handle = First;
+    Params.FileInformationClass = SMB2_FILE_DIRECTORY_INFORMATION;
+    Params.Flags = Flags;
+    return SmbcEngineQueryDirectory(&Header, &Params, Buffer, Capacity, Returned);
+}
+
+/* What is left of an answer goes out in what the caller has room for */
+static void TestDirectoryRest(void)
+{
+    UCHAR Buffer[512];
+    ULONG Returned, Size;
+    NTSTATUS Status;
+
+    Start();
+    DirectoryAnswer = DotsThenTwo;
+    Open("server", "data", "dir", &First);
+    HOST_CHECK(List(SL_RESTART_SCAN | SL_RETURN_SINGLE_ENTRY, Buffer, &Returned) == SMBC_STATUS_SUCCESS);
+    Size = Returned;
+    Status = ListInto(0, Buffer, 16, &Returned);
+    HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_BUFFER_TOO_SMALL && Returned <= 16, "16 bytes: %08X, %u bytes",
+                   (unsigned)Status, Returned);
+    Status = ListInto(SL_RETURN_SINGLE_ENTRY, Buffer, 16, &Returned);
+    HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_BUFFER_TOO_SMALL && Returned <= 16, "one entry in 16 bytes: %08X, %u bytes",
+                   (unsigned)Status, Returned);
+    Status = ListInto(SL_RETURN_SINGLE_ENTRY, Buffer, sizeof(Buffer), &Returned);
+    HOST_CHECK(Status == SMBC_STATUS_SUCCESS && Buffer[64] == '.' && *(ULONG *)(Buffer + 60) == 2 * sizeof(WCHAR));
+    HOST_CHECK(Sent[Directory] == 1);
+    Status = List(SL_RETURN_SINGLE_ENTRY | SL_RESTART_SCAN, Buffer, &Returned);
+    HOST_CHECK(Status == SMBC_STATUS_SUCCESS && Buffer[64] == '.');
+    Status = ListInto(0, Buffer, Size + 24, &Returned);
+    HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS && Returned <= Size + 24 && Buffer[64] == '.' && *(ULONG *)Buffer == 0,
+                   "room for one of the rest: %08X, %u bytes", (unsigned)Status, Returned);
+    Stop();
+}
+
+/* MS-FSCC 2.4: where an entry of each list has the length of its name, its name and its short name */
+static const struct { UCHAR Class; ULONG Length, Name, Short; } Lists[] =
+{
+    { 1, 60, 64, 0 }, { 2, 60, 68, 0 }, { 3, 60, 94, 70 }, { 12, 8, 12, 0 },
+    { 37, 60, 104, 70 }, { 38, 60, 80, 0 }, { 60, 60, 88, 0 }, { 63, 60, 114, 90 },
+};
+static ULONG ListAt, ListLength;
+
+static VOID ListNames(struct smb2_pdu *Query, struct smb2_query_directory_reply *Reply)
+{
+    static const WCHAR First[] = { 'g', 'o', 'o', 'd' }, Second[] = { '.', '.', '\\', 'a', '/', 'b' };
+    ULONG Size = (Lists[ListAt].Name + sizeof(Second) + 7) & ~7u;
+
+    RtlZeroMemory(Entries, sizeof(Entries));
+    *(ULONG *)Entries = Size;
+    *(ULONG *)(Entries + Lists[ListAt].Length) = sizeof(First);
+    memcpy(Entries + Lists[ListAt].Name, First, sizeof(First));
+    *(ULONG *)(Entries + Size + Lists[ListAt].Length) = ListLength;
+    if (Lists[ListAt].Short != 0)
+        memcpy(Entries + Size + Lists[ListAt].Short, Second, sizeof(Second));
+    memcpy(Entries + Size + Lists[ListAt].Name, Second, sizeof(Second));
+    Reply->output_buffer = Entries;
+    Reply->output_buffer_length = Size + Lists[ListAt].Name + sizeof(Second);
+}
+
+/* The programs that ask for a list trust its names: one that is longer than the list, or that leads out of the folder
+ * when it is put behind the name of another one, comes only from a server that means harm */
+static void TestDirectoryNames(void)
+{
+    static const WCHAR Safe[] = { '.', '.', 0xF05C, 'a', 0xF02F, 'b' };
+    static const ULONG Bad[] = { 14, 0x100, 0xFFFFFFF0, 0xFFFFFFFF, 11 };
+    SMB2_UPCALL_HEADER Header = { 0 };
+    SMB2_QUERY_DIRECTORY_PARAMS Params = { 0 };
+    ULONG Returned, Size, i;
+    UCHAR Buffer[512];
+    NTSTATUS Status;
+
+    Start();
+    DirectoryAnswer = ListNames;
+    Open("server", "data", "dir", &Header.Handle);
+    for (ListAt = 0; ListAt < sizeof(Lists) / sizeof(Lists[0]); ListAt++)
+    {
+        Params.FileInformationClass = Lists[ListAt].Class;
+        Size = (Lists[ListAt].Name + sizeof(Safe) + 7) & ~7u;
+        ListLength = sizeof(Safe);
+        Status = SmbcEngineQueryDirectory(&Header, &Params, Buffer, sizeof(Buffer), &Returned);
+        HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS && Returned == Size + Lists[ListAt].Name + sizeof(Safe),
+                       "class %u: %08X, %u bytes", Lists[ListAt].Class, (unsigned)Status, Returned);
+        HOST_CHECK(memcmp(Buffer, Entries, Size) == 0);
+        HOST_CHECK_MSG(memcmp(Buffer + Size + Lists[ListAt].Name, Safe, sizeof(Safe)) == 0,
+                       "class %u: a name leads out of the folder", Lists[ListAt].Class);
+        HOST_CHECK_MSG(Lists[ListAt].Short == 0 || memcmp(Buffer + Size + Lists[ListAt].Short, Safe, sizeof(Safe)) == 0,
+                       "class %u: a short name leads out of the folder", Lists[ListAt].Class);
+        for (i = 0; i < sizeof(Bad) / sizeof(Bad[0]); i++)
+        {
+            ListLength = Bad[i];
+            Status = SmbcEngineQueryDirectory(&Header, &Params, Buffer, sizeof(Buffer), &Returned);
+            HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_INVALID_NETWORK_RESPONSE && Returned == 0,
+                           "class %u, a name of %u bytes: %08X", Lists[ListAt].Class, Bad[i], (unsigned)Status);
+        }
+    }
+    HOST_CHECK(CloseHandleOf(Header.Handle) == SMBC_STATUS_SUCCESS);
     Stop();
 }
 
@@ -2284,6 +2446,95 @@ static void TestFilesCount(void)
     HOST_CHECK(CloseHandleOf(Root) == SMBC_STATUS_SUCCESS && SmbcFilesCount(&Luid, Data) == 2);
     DropAll("the cable is out");
     HOST_CHECK(SmbcFilesCount(&Luid, Data) == 0);
+    Stop();
+}
+
+/* a user may have thousands of files open, and everybody waits while they are counted */
+static void TestManyFilesCount(void)
+{
+    static ULONGLONG Handles[2000];
+    char Path[16];
+    ULONG i;
+
+    Start();
+    for (i = 0; i < ARRAYSIZE(Handles); i++)
+    {
+        snprintf(Path, sizeof(Path), "%s%u", i % 2 ? "F" : "f", i / 2);
+        Open("server", "data", Path, &Handles[i]);
+    }
+    Compares = 0;
+    HOST_CHECK(SmbcFilesCount(&Luid, L"\\\\server\\data") == ARRAYSIZE(Handles) / 2);
+    HOST_CHECK_MSG(Compares < 50 * ARRAYSIZE(Handles), "%u comparisons", Compares);
+    for (i = 0; i < ARRAYSIZE(Handles); i++)
+        CloseHandleOf(Handles[i]);
+    Stop();
+}
+
+/* a server that nobody uses is not remembered, and one that somebody else looks at is */
+static void TestUnlist(void)
+{
+    LUID Another = { 77, 0 };
+    PSMBC_SESSION Session, Same, *All;
+
+    Start();
+    Session = SmbcSessionAcquire(L"nowhere", &Another);
+    Same = SmbcSessionAcquire(L"NOWHERE", &Another);
+    HOST_CHECK(Session == Same);
+    SmbcSessionUnlist(Session);
+    HOST_CHECK(Session->Listed);
+    SmbcSessionRelease(Same);
+    SmbcSessionUnlist(Session);
+    HOST_CHECK(!Session->Listed && Session->References == 1);
+    HOST_CHECK(SmbcSessionsSnapshot(&All) == 0);
+    free(All);
+    SmbcSessionRelease(Session);
+    Stop();
+}
+
+static ULONG Stream(ULONGLONG Handle, ULONGLONG *Offset, ULONG Count)
+{
+    ULONG Returned, Reads = Sent[Read];
+
+    for (; Count != 0; Count--, *Offset += CHUNK)
+        HOST_CHECK(ReadAt(Handle, *Offset, CHUNK, &Returned) == SMBC_STATUS_SUCCESS && Returned == CHUNK);
+    return Sent[Read] - Reads;
+}
+
+/* What was read ahead is as good as the server's promise to say when another client writes, and no longer */
+static void TestReadAheadLease(void)
+{
+    ULONGLONG Offset = 0;
+    UCHAR Key[16];
+
+    ReadLeases();
+    First = Reader("a");
+    memcpy(Key, Asked.LeaseKey, sizeof(Key));
+    Stream(First, &Offset, 4);
+    HOST_CHECK(Windows() == 1);
+    Break(Key, SMB2_LEASE_READ_CACHING, 0, FALSE);
+    HOST_CHECK_MSG(Windows() == 0, "another client writes, and %d windows are left", (int)Windows());
+    HOST_CHECK(Stream(First, &Offset, 1) != 0);
+    HOST_CHECK_MSG(Stream(First, &Offset, 4) == 4 && Windows() == 0, "without a lease every read is the server's");
+    Stop();
+
+    /* a server that promises nothing */
+    Start();
+    Offset = 0;
+    First = Reader("a");
+    HOST_CHECK_MSG(Stream(First, &Offset, 5) == 5 && Windows() == 0, "no lease: %d windows", (int)Windows());
+    Stop();
+
+    /* the same computer empties the file */
+    ReadLeases();
+    Offset = 0;
+    First = Reader("a");
+    Stream(First, &Offset, 4);
+    HOST_CHECK(Windows() == 1);
+    CreateAction = FILE_OVERWRITTEN;
+    HOST_CHECK(OpenAs("a", CHANGE, SHARE_ALL, FILE_OVERWRITE_IF, FILE_NON_DIRECTORY_FILE, &Second) == SMBC_STATUS_SUCCESS);
+    CreateAction = FILE_OPENED;
+    HOST_CHECK_MSG(Windows() == 0, "the file was emptied, and %d windows are left", (int)Windows());
+    HOST_CHECK(Stream(First, &Offset, 1) != 0);
     Stop();
 }
 
@@ -2985,6 +3236,48 @@ static void TestLocks(void)
     HOST_CHECK(ReadAt(Second, 20, 5, &Returned) == SMBC_STATUS_FILE_LOCK_CONFLICT);
     CloseHandleOf(First);
     HOST_CHECK(ReadAt(Second, 20, 5, &Returned) == SMBC_STATUS_SUCCESS);
+    Stop();
+}
+
+/* Whoever has the range may keep it for a day: the wait for it ends with the server's answer, or with the caller */
+static void TestLockWaits(void)
+{
+    SMB2_UPCALL_HEADER Header = { 0 };
+    SMB2_LOCK_PARAMS Params = { 0 };
+
+    Start();
+    HOST_CHECK(Open("server", "data", "f", &First) == SMBC_STATUS_SUCCESS);
+    Waited = 0;
+    HOST_CHECK(LockAs(First, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(Waited == INFINITE, "a lock is waited for %u ms", Waited);
+    Waited = 0;
+    HOST_CHECK(LockAs(First, 200, 16, SMB2_LOCK_FLAG_EXCLUSIVE | SMB2_LOCK_FLAG_FAIL_IMMEDIATELY) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Waited != 0 && Waited <= SMB2_RDR_BUDGET_MS);
+    Waited = 0;
+    HOST_CHECK(LockAs(First, 200, 16, SMB2_LOCK_FLAG_UNLOCK) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Waited != 0 && Waited <= SMB2_RDR_BUDGET_MS);
+
+    /* one that came too late */
+    Header.Opcode = SMB2_OP_LOCK;
+    Header.Handle = First;
+    Params.ByteOffset.QuadPart = 100;
+    Params.Length = 16;
+    Params.Flags = SMB2_LOCK_FLAG_EXCLUSIVE;
+    LockRequests = 0;
+    SmbcEngineTooLate(&Header, (PSMB2_UPCALL_PARAMS)&Params);
+    HOST_CHECK(LockRequests == 1 && Locking.LockCount == 1 && Locking.Locks[0].offset == 100 && Locking.Locks[0].length == 16 &&
+               Locking.Locks[0].flags == SMB2_LOCK_FLAG_UNLOCK);
+    Params.Flags = SMB2_LOCK_FLAG_UNLOCK;
+    SmbcEngineTooLate(&Header, (PSMB2_UPCALL_PARAMS)&Params);
+    Params.Flags = 0;
+    Params.Count = 1;
+    SmbcEngineTooLate(&Header, (PSMB2_UPCALL_PARAMS)&Params);
+    Params.Flags = SMB2_LOCK_FLAG_EXCLUSIVE;
+    Params.Count = 0;
+    Header.Opcode = SMB2_OP_FLUSH;
+    SmbcEngineTooLate(&Header, (PSMB2_UPCALL_PARAMS)&Params);
+    HOST_CHECK(LockRequests == 1);
+    HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS);
     Stop();
 }
 
@@ -3898,6 +4191,79 @@ static void StopKeeping(void)
 }
 
 static VOID LoseOnce(VOID) { DropAll("the cable is out"); Silent[Read] = Silent[Write] = FALSE; }
+
+static const char LongName[] = "a-folder-of-the-share\\another-folder-of-the-share\\the-old-name";
+
+/* The path that a claim began with is given up while the server is asked */
+static VOID RenameMeanwhile(VOID)
+{
+    PSMBC_OPEN Open = SmbcOpenAcquire(First);
+    PSTR Old;
+
+    HOST_CHECK(Open != NULL && Open->Restoring);
+    Old = SmbcOpenRename(Open, strdup("short"));
+    memset(Old, 'X', strlen(Old));
+    free(Old);
+    SmbcOpenRelease(Open);
+}
+
+static void TestRenamedDuringClaim(void)
+{
+    Keeping();
+    First = Writer(LongName);
+    DropAll("the cable is out");
+    Meanwhile = RenameMeanwhile;
+    HOST_CHECK(RunOthers() == 1 && Meanwhile == NULL);
+    HOST_CHECK_MSG(strcmp(Asked.Durable, "DH2C") == 0 && strcmp(Asked.Name, LongName) == 0, "the claim is for \"%s\"", Asked.Name);
+    HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS);
+    StopKeeping();
+}
+
+static ULONG Losses;
+
+/* a server that ends the connection of a client that claims a file */
+static VOID LoseEveryClaim(VOID)
+{
+    struct smb2_pdu *Pdu;
+
+    for (Pdu = Server != NULL ? Server->Queue : NULL; Pdu != NULL && Pdu->Command != Create; Pdu = Pdu->Next)
+        ;
+    if (Losses >= 50)
+        return;
+    if (Pdu != NULL)
+    {
+        Losses++;
+        DropAll("the server had enough");
+    }
+    Meanwhile = LoseEveryClaim;
+}
+
+static void TestClaimEndsConnection(void)
+{
+    ULONG Case;
+
+    for (Case = 0; Case < 2; Case++)
+    {
+        Keeping();
+        if (Case == 0)
+            ReadAndClose("a");
+        else
+            First = Writer("a");
+        DropAll("the cable is out");
+        Losses = Pauses = 0;
+        Meanwhile = LoseEveryClaim;
+        while (RunOthers() != 0)
+            ;
+        Meanwhile = NULL;
+        HOST_CHECK_MSG(Losses != 0 && Losses <= 5, "case %u: the server ended %u connections", Case, Losses);
+        HOST_CHECK_MSG(Pauses >= Losses - 1, "case %u: %u connections with %u pauses", Case, Losses, Pauses);
+        HOST_CHECK(Only()->Lost == NULL);
+        if (Case == 1)
+            CloseHandleOf(First);
+        memset(Kept, 0, sizeof(Kept));
+        StopKeeping();
+    }
+}
 
 /* a file that is open stays usable when the connection is lost and there is a new one, as in Windows 11 */
 static void TestComesBack(void)
@@ -4885,6 +5251,8 @@ int main(void)
     TestLocksUnusual();
     TestLocksTwoOpens();
     TestLocksBreak();
+    TestRenamedDuringClaim();
+    TestClaimEndsConnection();
     TestComesBack();
     TestLostOnTheWay();
     TestLeftBehind();
@@ -4900,6 +5268,9 @@ int main(void)
     TestPipe();
     TestPipeDeafToCancel();
     TestFilesCount();
+    TestManyFilesCount();
+    TestUnlist();
+    TestReadAheadLease();
     TestHeldReopen();
     TestHeldMatch();
     TestHeldChange();
@@ -4910,6 +5281,7 @@ int main(void)
     TestLeaseKeyLives();
     TestHeldEnd();
     TestLocks();
+    TestLockWaits();
     TestLockedWrites();
     TestNames();
     TestNamesWatched();
@@ -4926,7 +5298,10 @@ int main(void)
     TestShareComesBack();
     TestReadAhead();
     TestReadAheadSlow();
+    TestReadAheadMany();
     TestDirectory();
+    TestDirectoryRest();
+    TestDirectoryNames();
     TestVolume();
     TestSecurity();
     TestCreateSecurity();

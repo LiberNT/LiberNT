@@ -396,6 +396,7 @@ extern void func_UncDfs(void);
 extern void func_UncFindFirstFileW(void);
 extern void func_UncGetFileAttributesW(void);
 extern void func_UncGetFileInformationByHandle(void);
+extern void func_UncLargeRequest(void);
 extern void func_UncLinks(void);
 extern void func_UncLockFileEx(void);
 extern void func_UncMoveFileExW(void);
@@ -840,6 +841,7 @@ const struct test winetest_testlist[] =
     { "UncFindFirstFileW", func_UncFindFirstFileW },
     { "UncGetFileAttributesW", func_UncGetFileAttributesW },
     { "UncGetFileInformationByHandle", func_UncGetFileInformationByHandle },
+    { "UncLargeRequest", func_UncLargeRequest },
     { "UncLinks", func_UncLinks },
     { "UncLockFileEx", func_UncLockFileEx },
     { "UncMoveFileExW", func_UncMoveFileExW },

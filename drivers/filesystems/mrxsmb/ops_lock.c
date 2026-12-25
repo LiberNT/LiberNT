@@ -22,6 +22,22 @@
 #include "mrxsmb.h"
 #include "mrxsmb_write.h"
 
+/* one upcall carries no more data than this many ranges are */
+#define MRXSMB_MAX_UNLOCKS (SMB2_RDR_MAX_DATA / sizeof(SMB2_LOCK_ELEMENT))
+
+static VOID
+MrxsmbLockComplete(PVOID Context, NTSTATUS Status, ULONG Information, const VOID *Data, ULONG DataLength)
+{
+    PRX_CONTEXT RxContext = Context;
+
+    UNREFERENCED_PARAMETER(Information);
+    UNREFERENCED_PARAMETER(Data);
+    UNREFERENCED_PARAMETER(DataLength);
+    RxContext->IoStatusBlock.Status = Status;
+    RxContext->IoStatusBlock.Information = 0;
+    RxLowIoCompletion(RxContext);
+}
+
 NTSTATUS NTAPI
 MrxsmbLock(PRX_CONTEXT RxContext)
 {
@@ -33,6 +49,8 @@ MrxsmbLock(PRX_CONTEXT RxContext)
     SMB2_LOCK_ELEMENT *Elements = NULL, *Element;
     PLOWIO_LOCK_LIST Entry;
     ULONG Count = 0, Returned;
+    BOOLEAN Waits = FALSE;
+    KEVENT Started;
     NTSTATUS status;
 
     RtlZeroMemory(&Lock, sizeof(Lock));
@@ -59,6 +77,8 @@ MrxsmbLock(PRX_CONTEXT RxContext)
     {
         if (BooleanFlagOn(LowIo->ParamsFor.Locks.Flags, LOWIO_LOCKSFLAG_FAIL_IMMEDIATELY))
             Lock.Flags |= SMB2_LOCK_FLAG_FAIL_IMMEDIATELY;
+        else
+            Waits = LowIo->Operation != LOWIO_OP_UNLOCK;
         Lock.ByteOffset.QuadPart = LowIo->ParamsFor.Locks.ByteOffset;
         Lock.Length = LowIo->ParamsFor.Locks.Length;
     }
@@ -69,30 +89,54 @@ MrxsmbLock(PRX_CONTEXT RxContext)
             Count++;
         if (Count == 0)
             return STATUS_SUCCESS;
-        Elements = RxAllocatePoolWithTag(NonPagedPool, Count * sizeof(SMB2_LOCK_ELEMENT), SMB2_POOL_TAG);
+        Elements = RxAllocatePoolWithTag(NonPagedPool, min(Count, MRXSMB_MAX_UNLOCKS) * sizeof(SMB2_LOCK_ELEMENT), SMB2_POOL_TAG);
         if (Elements == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
-        Element = Elements;
-        for (Entry = LowIo->ParamsFor.Locks.LockList; Entry != NULL; Entry = Entry->Next, Element++)
-        {
-            Element->Offset = (ULONGLONG)Entry->ByteOffset;
-            Element->Length = (ULONGLONG)Entry->Length;
-            Element->Flags = SMB2_LOCK_FLAG_UNLOCK;
-            Element->Reserved = 0;
-        }
-        Lock.Count = Count;
     }
 
     if (SrvOpen == NULL || !MrxsmbUpcallForOpen(&Request, SrvOpen, SMB2_OP_LOCK, &Lock, sizeof(Lock)))
     {
         status = STATUS_CONNECTION_DISCONNECTED;
     }
+    else if (Waits)
+    {
+        /* the range is free when whoever has it is done, or never */
+        Request.TimeoutMs = SMB2_RDR_NO_TIMEOUT;
+        MrxsmbCancelWithCaller(&Request, RxContext);
+        if (BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
+        {
+            KeInitializeEvent(&Started, NotificationEvent, FALSE);
+            Request.Started = &Started;
+            status = Smb2ChannelSend(&DevExt->Channel, &Request, MrxsmbLockComplete, RxContext);
+            if (status != STATUS_SUCCESS)
+                return status;
+            KeWaitForSingleObject(&Started, Executive, KernelMode, FALSE, NULL);
+            return STATUS_PENDING;
+        }
+        status = Smb2ChannelUpcall(&DevExt->Channel, &Request, NULL, 0, &Returned);
+    }
+    else if (Elements == NULL)
+    {
+        status = Smb2ChannelUpcall(&DevExt->Channel, &Request, NULL, 0, &Returned);
+    }
     else
     {
-        Request.Data = Elements;
-        Request.DataLength = Count * sizeof(SMB2_LOCK_ELEMENT);
-        Request.DataCapacity = Request.DataLength;
-        status = Smb2ChannelUpcall(&DevExt->Channel, &Request, NULL, 0, &Returned);
+        status = STATUS_SUCCESS;
+        for (Entry = LowIo->ParamsFor.Locks.LockList; Entry != NULL && status == STATUS_SUCCESS;)
+        {
+            for (Lock.Count = 0; Entry != NULL && Lock.Count < MRXSMB_MAX_UNLOCKS; Entry = Entry->Next, Lock.Count++)
+            {
+                Element = &Elements[Lock.Count];
+                Element->Offset = (ULONGLONG)Entry->ByteOffset;
+                Element->Length = (ULONGLONG)Entry->Length;
+                Element->Flags = SMB2_LOCK_FLAG_UNLOCK;
+                Element->Reserved = 0;
+            }
+            Request.Data = Elements;
+            Request.DataLength = Lock.Count * sizeof(SMB2_LOCK_ELEMENT);
+            Request.DataCapacity = Request.DataLength;
+            status = Smb2ChannelUpcall(&DevExt->Channel, &Request, NULL, 0, &Returned);
+        }
     }
     if (Elements != NULL)
         RxFreePool(Elements);

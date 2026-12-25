@@ -27,6 +27,51 @@ FileSize(
     return Data.nFileSizeLow;
 }
 
+/* a folder of the share may be called like the server, or begin like it */
+static
+VOID
+TestServerName(
+    _In_z_ PCWSTR Root)
+{
+    static const PCWSTR Tails[] = { L"", L"2", L"-backup" };
+    WCHAR Server[MAX_PATH], Folder[MAX_PATH], Inner[MAX_PATH], From[MAX_PATH], To[MAX_PATH];
+    PCWSTR Share = wcsrchr(Root, L'\\') + 1;
+    HANDLE File;
+    DWORD i;
+
+    ok(UncServer(Server, _countof(Server)), "no server name\n");
+    for (i = 0; i < _countof(Tails); i++)
+    {
+        StringCchPrintfW(Folder, _countof(Folder), L"%s\\%s%s", Root, Server + 2, Tails[i]);
+        StringCchPrintfW(Inner, _countof(Inner), L"%s\\%s", Folder, Share);
+        ok(CreateDirectoryW(Folder, NULL), "%ls: error %lu\n", Folder, GetLastError());
+        ok(CreateDirectoryW(Inner, NULL), "%ls: error %lu\n", Inner, GetLastError());
+
+        StringCchPrintfW(From, _countof(From), L"%s\\one.tmp", Folder);
+        StringCchPrintfW(To, _countof(To), L"%s\\two.tmp", Folder);
+        File = CreateFileW(From, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+        ok(File != INVALID_HANDLE_VALUE, "%ls: error %lu\n", From, GetLastError());
+        CloseHandle(File);
+        ok(MoveFileExW(From, To, 0), "%ls: a rename in the folder: error %lu\n", Folder, GetLastError());
+        ok(GetFileAttributesW(To) != INVALID_FILE_ATTRIBUTES, "%ls: the new name is missing\n", Folder);
+
+        StringCchPrintfW(From, _countof(From), L"%s\\three.tmp", Inner);
+        ok(MoveFileExW(To, From, 0), "%ls: a move into the inner folder: error %lu\n", Folder, GetLastError());
+        ok(GetFileAttributesW(From) != INVALID_FILE_ATTRIBUTES, "%ls: the moved file is missing\n", Folder);
+        StringCchPrintfW(To, _countof(To), L"%s\\three.tmp", Root);
+        ok(GetFileAttributesW(To) == INVALID_FILE_ATTRIBUTES, "%ls: the file went to the root of the share\n", Folder);
+
+        DeleteFileW(To);
+        DeleteFileW(From);
+        StringCchPrintfW(From, _countof(From), L"%s\\one.tmp", Folder);
+        DeleteFileW(From);
+        StringCchPrintfW(From, _countof(From), L"%s\\two.tmp", Folder);
+        DeleteFileW(From);
+        ok(RemoveDirectoryW(Inner), "%ls: error %lu\n", Inner, GetLastError());
+        ok(RemoveDirectoryW(Folder), "%ls: error %lu\n", Folder, GetLastError());
+    }
+}
+
 START_TEST(UncMoveFileExW)
 {
     WCHAR Root[MAX_PATH], Source[MAX_PATH], Target[MAX_PATH], Moved[MAX_PATH], Sub[MAX_PATH];
@@ -119,4 +164,6 @@ START_TEST(UncMoveFileExW)
     DeleteFileW(Source);
     DeleteFileW(Target);
     DeleteFileW(Sub);
+
+    TestServerName(Root);
 }

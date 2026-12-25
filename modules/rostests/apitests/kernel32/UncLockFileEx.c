@@ -118,6 +118,128 @@ BlockingLockThread(
     return 0;
 }
 
+static
+HANDLE
+OpenShared(
+    _In_ PCWSTR Path,
+    _In_ DWORD Flags)
+{
+    HANDLE File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, Flags, NULL);
+
+    ok(File != INVALID_HANDLE_VALUE, "CreateFileW(%ls) failed: %lu\n", Path, GetLastError());
+    return File;
+}
+
+/* While a program waits for a range, the one that has it goes on with the file */
+static
+void
+Test_Waiting(
+    _In_ PCWSTR Path,
+    _In_ BOOL Closes)
+{
+    BLOCKED_LOCK Blocked;
+    HANDLE Owner, Thread;
+    BYTE Buffer[LOCK_LENGTH] = { 0 };
+    DWORD Error, Wait;
+    ULONGLONG End;
+    BOOL Pending = FALSE;
+
+    Owner = OpenShared(Path, 0);
+    Blocked.File = OpenShared(Path, 0);
+    Blocked.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Blocked.Done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Blocked.Result = FALSE;
+    ok(LockRange(Owner, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH), "LockFileEx failed: %lu\n", GetLastError());
+    Thread = CreateThread(NULL, 0, BlockingLockThread, &Blocked, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (Thread != NULL)
+    {
+        End = GetTickCount64() + WAIT_LIMIT;
+        while (!Pending && GetTickCount64() < End && WaitForSingleObject(Blocked.Done, 0) == WAIT_TIMEOUT)
+        {
+            SwitchToThread();
+            if (!GetThreadIOPendingFlag(Thread, &Pending))
+                break;
+        }
+        ok(Pending, "the blocking lock is not on its way\n");
+        /* the server answers this one after it has the other */
+        ok(!UnlockRange(Owner, 100, LOCK_LENGTH), "UnlockFileEx of an unlocked range succeeded\n");
+        if (!Closes)
+        {
+            ok(WriteAt(Owner, 2 * FILE_SIZE, sizeof(Buffer), &Error), "a longer file: error %lu\n", Error);
+            ok(WaitForSingleObject(Blocked.Done, 0) == WAIT_TIMEOUT, "the lock ended while the file was written\n");
+            ok(UnlockRange(Owner, 0, LOCK_LENGTH), "UnlockFileEx failed: %lu\n", GetLastError());
+        }
+        else
+        {
+            ok(CloseHandle(Owner), "CloseHandle failed: %lu\n", GetLastError());
+            Owner = NULL;
+        }
+        /* only a test that fails waits this long */
+        Wait = WaitForSingleObject(Blocked.Done, 300000);
+        ok(Wait == WAIT_OBJECT_0, "WaitForSingleObject(done) returned %lu\n", Wait);
+        if (Wait != WAIT_OBJECT_0)
+            CancelIoEx(Blocked.File, NULL);
+        AwaitThread(Thread);
+        ok(Blocked.Result != FALSE, "the lock was not given to who waited for it, the owner %s\n", Closes ? "closed" : "wrote");
+        CloseHandle(Thread);
+    }
+    if (Owner != NULL)
+        CloseHandle(Owner);
+    CloseHandle(Blocked.File);
+    CloseHandle(Blocked.Started);
+    CloseHandle(Blocked.Done);
+}
+
+/* A handle for overlapped I/O: the call returns and the lock comes later, or is taken back */
+static
+void
+Test_Overlapped(
+    _In_ PCWSTR Path)
+{
+    OVERLAPPED Overlapped = { 0 };
+    HANDLE Owner, Waiter;
+    DWORD Bytes, Error;
+    BOOL Result;
+
+    Owner = OpenShared(Path, 0);
+    Waiter = OpenShared(Path, FILE_FLAG_OVERLAPPED);
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(LockRange(Owner, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH), "LockFileEx failed: %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Result = LockFileEx(Waiter, LOCKFILE_EXCLUSIVE_LOCK, 0, LOCK_LENGTH, 0, &Overlapped);
+    Error = GetLastError();
+    ok(!Result && Error == ERROR_IO_PENDING, "an overlapped lock: %d, error %lu\n", Result, Error);
+    ok(!GetOverlappedResult(Waiter, &Overlapped, &Bytes, FALSE) && GetLastError() == ERROR_IO_INCOMPLETE,
+       "the lock ended while the range was locked: error %lu\n", GetLastError());
+    ok(UnlockRange(Owner, 0, LOCK_LENGTH), "UnlockFileEx failed: %lu\n", GetLastError());
+    ok(Error != ERROR_IO_PENDING || GetOverlappedResult(Waiter, &Overlapped, &Bytes, TRUE), "the lock did not come: error %lu\n", GetLastError());
+    ok(!LockRange(Owner, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH), "the range is not locked\n");
+
+    /* now the other way round, and taken back */
+    ok(UnlockFileEx(Waiter, 0, LOCK_LENGTH, 0, &Overlapped) || GetLastError() == ERROR_IO_PENDING, "UnlockFileEx failed: %lu\n", GetLastError());
+    GetOverlappedResult(Waiter, &Overlapped, &Bytes, TRUE);
+    ok(LockRange(Owner, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH), "LockFileEx failed: %lu\n", GetLastError());
+    ResetEvent(Overlapped.hEvent);
+    Result = LockFileEx(Waiter, LOCKFILE_EXCLUSIVE_LOCK, 0, LOCK_LENGTH, 0, &Overlapped);
+    Error = GetLastError();
+    ok(!Result && Error == ERROR_IO_PENDING, "an overlapped lock: %d, error %lu\n", Result, Error);
+    ok(CancelIoEx(Waiter, &Overlapped), "CancelIoEx failed: %lu\n", GetLastError());
+    if (Error == ERROR_IO_PENDING)
+    {
+        SetLastError(0xdeadbeef);
+        ok(!GetOverlappedResult(Waiter, &Overlapped, &Bytes, TRUE) && GetLastError() == ERROR_OPERATION_ABORTED,
+           "a cancelled lock: error %lu\n", GetLastError());
+    }
+    ok(UnlockRange(Owner, 0, LOCK_LENGTH), "UnlockFileEx failed: %lu\n", GetLastError());
+    ok(LockRange(Owner, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH), "a cancelled lock was given: error %lu\n", GetLastError());
+
+    CloseHandle(Waiter);
+    CloseHandle(Owner);
+    CloseHandle(Overlapped.hEvent);
+}
+
 START_TEST(UncLockFileEx)
 {
     static const struct { DWORD Offset, Length; BOOL Expected; } Reads[] =
@@ -314,5 +436,9 @@ START_TEST(UncLockFileEx)
     CloseHandle(First);
     ok(ReadAt(Second, 8, LOCK_LENGTH, &Error), "ReadFile after the owner closed failed: %lu\n", Error);
     CloseHandle(Second);
+
+    Test_Waiting(Path, FALSE);
+    Test_Waiting(Path, TRUE);
+    Test_Overlapped(Path);
     DeleteFileW(Path);
 }

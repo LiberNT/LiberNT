@@ -12,6 +12,7 @@
 #define SMBC_KEPT_MS    60000       /* how long a server keeps the files of a client that is gone */
 #define SMBC_RETRY_MS   1000
 #define SMBC_NOTICE_MS  960000      /* a server that gets no answer has noticed the loss by then, and its minute is over */
+#define SMBC_MAX_LOSSES 3           /* a server that ends the connection of whoever claims the file does so again */
 #define SMBC_LATE_MS    10000       /* between two attempts once a minute is over */
 
 BOOL
@@ -35,13 +36,21 @@ SmbcOpenClaim(PSMBC_OPEN Open, DWORD TimeoutMs)
     NTSTATUS Status;
     UINT32 TreeId;
     BOOL Refused;
+    PSTR Path;
 
     assert(Open->Restoring && Session->Connected);
+    /* a rename that the server had already done ends while the server is asked here, and gives the old path up */
+    Path = _strdup(Open->Path);
+    if (Path == NULL)
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     memcpy(Claim.FileId, Open->FileId, sizeof(Claim.FileId));
     memcpy(Claim.CreateGuid, Open->CreateGuid, sizeof(Claim.CreateGuid));
     memcpy(Claim.LeaseKey, Open->LeaseKey, sizeof(Claim.LeaseKey));
-    Status = SmbcClaimFile(Session, Open->Share, Open->Path, &Open->Params, &Claim, TimeoutMs, &Facts, &TreeId, &LeaseState,
+    Status = SmbcClaimFile(Session, Open->Share, Path, &Open->Params, &Claim, TimeoutMs, &Facts, &TreeId, &LeaseState,
                            &Refused);
+    free(Path);
+    if (Status == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && ++Open->Losses >= SMBC_MAX_LOSSES)
+        Refused = TRUE;
     if (Status != SMBC_STATUS_SUCCESS)
     {
         SmbcLog("smbc: %S: a file of the lost connection did not come back: %08lX\n", Session->Server, (ULONG)Status);
@@ -55,6 +64,8 @@ SmbcOpenClaim(PSMBC_OPEN Open, DWORD TimeoutMs)
     SmbcReadAheadStop(Open);
     SmbcDataDrop(&Open->Data);
     memcpy(Open->FileId, Facts.FileId, sizeof(Open->FileId));
+    Open->Losses = 0;
+    Open->ReadCaching = (LeaseState & SMB2_LEASE_READ_CACHING) != 0;
     Open->Create = Facts;
     Open->CreatedAt = GetTickCount64();
     Open->TreeId = TreeId;
@@ -164,7 +175,7 @@ SmbcLostForget(PSMBC_SESSION Session)
 
 /* However late it is, the server is asked: its minute begins when it notices the loss, and that can be when the client
  * comes back. */
-static VOID
+static NTSTATUS
 SmbcLostClose(PSMBC_SESSION Session, PSMBC_HELD Lost, DWORD TimeoutMs)
 {
     PSMBC_HELD *Link = &Session->Lost;
@@ -195,10 +206,13 @@ SmbcLostClose(PSMBC_SESSION Session, PSMBC_HELD Lost, DWORD TimeoutMs)
     }
     Session->LostBusy = FALSE;
     WakeAllConditionVariable(&Session->Restored);
-    if (Status == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED)
+    if (Status == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && ++Lost->Losses < SMBC_MAX_LOSSES)
+    {
         SmbcLostPush(Session, Lost);
-    else
-        SmbcHeldRelease(Lost);
+        return Status;
+    }
+    SmbcHeldRelease(Lost);
+    return SMBC_STATUS_SUCCESS;
 }
 
 /* the caller closes a file that the server still has from the lost connection */
@@ -207,6 +221,7 @@ SmbcLostAdd(PSMBC_OPEN Open, DWORD TimeoutMs)
 {
     PSMBC_SESSION Session = Open->Session;
     PSMBC_HELD Lost = calloc(1, sizeof(*Lost));
+    PSTR Path;
 
     assert(Open->Closing && Open->Durable && Open->Generation != Session->Generation);
     if (Lost == NULL)
@@ -225,7 +240,12 @@ SmbcLostAdd(PSMBC_OPEN Open, DWORD TimeoutMs)
     Lost->Durable = TRUE;
     SmbcLostPush(Session, Lost);
     if (Session->Connected)
-        SmbcLostYield(Session, Open->Share, Open->Path, TimeoutMs);
+    {
+        Path = _strdup(Open->Path);
+        if (Path != NULL)
+            SmbcLostYield(Session, Open->Share, Path, TimeoutMs);
+        free(Path);
+    }
     else
         SmbcRestoreLater(Session);
 }
@@ -291,7 +311,7 @@ SmbcRestoreThread(PVOID Context)
             else if (Session->LostBusy)
                 SmbcRestoredWait(Session, GetTickCount64() + SMBC_RETRY_MS);
             else
-                SmbcLostClose(Session, Session->Lost, SMB2_RDR_COMMAND_BUDGET_MS);
+                Status = SmbcLostClose(Session, Session->Lost, SMB2_RDR_COMMAND_BUDGET_MS);
         }
         /* a file that the server refused is not asked for again, and the others are */
         if (Status != SMBC_STATUS_SUCCESS && (Open == NULL || Open->Durable))

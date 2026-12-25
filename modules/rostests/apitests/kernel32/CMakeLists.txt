@@ -400,6 +400,7 @@ list(APPEND SOURCE
     UncFindFirstFileW.c
     UncGetFileAttributesW.c
     UncGetFileInformationByHandle.c
+    UncLargeRequest.c
     UncLinks.c
     UncLockFileEx.c
     UncMoveFileExW.c

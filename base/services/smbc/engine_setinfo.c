@@ -171,7 +171,7 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     Pdu = smb2_cmd_set_info_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb);
     smb2_set_passthrough(Open->Session->Ctx, 0);
     Status = SmbcConnectionCommand(Open->Session, Pdu, &Cb, SmbcCommandBudget(Upcall), FALSE);
-    SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
+    SmbcReadAheadForget(Open->Session, Open->Share, Open->Path);
     if (RenameBuffer != NULL)
         SmbcNamesForget(Open->Session);
     if (Status == SMBC_STATUS_SUCCESS)
@@ -199,6 +199,7 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
     PSMBC_OPEN Open;
     SMBC_CB Cb;
     NTSTATUS Status;
+    BOOL Locks, Waits;
 
     C_ASSERT(sizeof(SMB2_LOCK_ELEMENT) == sizeof(struct smb2_lock_element));
     RtlZeroMemory(&Request, sizeof(Request));
@@ -222,6 +223,9 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
     Spare = Params->Count == 0 && !(Element.flags & SMB2_LOCK_FLAG_UNLOCK) ? calloc(1, sizeof(*Spare)) : NULL;
     if (Spare == NULL && Params->Count == 0 && !(Element.flags & SMB2_LOCK_FLAG_UNLOCK))
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+    /* the range is free when whoever has it is done */
+    Locks = Spare != NULL;
+    Waits = Locks && !(Element.flags & SMB2_LOCK_FLAG_FAIL_IMMEDIATELY);
     Status = SmbcOpenEnter(Upcall, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
     {
@@ -235,10 +239,11 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
         {
             memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
             RtlZeroMemory(&Cb, sizeof(Cb));
+            Cb.Announce = Waits;
             Open->Locking++;
             Status = SmbcConnectionCommand(Open->Session,
                                            smb2_cmd_lock_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
-                                           &Cb, SmbcCommandBudget(Upcall), TRUE);
+                                           &Cb, Waits ? INFINITE : SmbcCommandBudget(Upcall), Locks);
             Open->Locking--;
         }
         if (Status == SMBC_STATUS_SUCCESS)
@@ -247,9 +252,24 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
     SmbcOpenLocksFree(Spare);
     Open->Locked = TRUE;
     /* the owner of a lock reads what the file holds now */
-    SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
+    SmbcReadAheadForget(Open->Session, Open->Share, Open->Path);
     SmbcOpenLeave(Open);
     return Status;
+}
+
+/* a lock that came when its caller had given up goes back */
+VOID
+SmbcEngineTooLate(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params)
+{
+    SMB2_LOCK_PARAMS Back;
+
+    if (Upcall->Opcode != SMB2_OP_LOCK)
+        return;
+    Back = *(const SMB2_LOCK_PARAMS *)Params;
+    if (Back.Count != 0 || (Back.Flags & SMB2_LOCK_FLAG_UNLOCK))
+        return;
+    Back.Flags = SMB2_LOCK_FLAG_UNLOCK;
+    SmbcEngineLock(Upcall, &Back);
 }
 
 static NTSTATUS

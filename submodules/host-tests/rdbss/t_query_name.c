@@ -38,6 +38,8 @@ static NTSTATUS NTAPI QueryServer(PRX_CONTEXT RxContext)
     PFILE_NAME_INFORMATION Info = RxContext->Info.Buffer;
     ULONG Bytes = (ULONG)wcslen(ServerName) * sizeof(WCHAR);
 
+    if (RxContext->Info.FileInformationClass == FileInternalInformation)
+        return STATUS_NOT_SUPPORTED;
     HOST_CHECK(RxContext->Info.FileInformationClass == FileNormalizedNameInformation);
     if (ServerStatus != STATUS_SUCCESS)
         return ServerStatus;
@@ -50,6 +52,7 @@ static NTSTATUS NTAPI QueryServer(PRX_CONTEXT RxContext)
 }
 
 static ULONG Information;
+static PVOID AskedFcb;
 static PCWSTR Opened;                       /* where that differs from the path of the FCB */
 static union { FILE_NAME_INFORMATION Name; UCHAR Bytes[512]; } Answer;
 
@@ -73,6 +76,7 @@ static NTSTATUS Query(FILE_INFORMATION_CLASS Class, PCWSTR Path, BOOLEAN Folder,
     RtlZeroMemory(&Context, sizeof(Context));
     RtlZeroMemory(&VNetRoot, sizeof(VNetRoot));
     memset(&Answer, 0xCC, sizeof(Answer));
+    AskedFcb = &Fcb;
     Dispatch.NodeTypeCode = RDBSS_NTC_MINIRDR_DISPATCH;
     Dispatch.MRxQueryFileInfo = (PMRX_CALLDOWN)QueryServer;
     NetRoot.PrefixEntry.Prefix = Share;
@@ -122,6 +126,26 @@ static VOID Check(int Line, FILE_INFORMATION_CLASS Class, PCWSTR Path, BOOLEAN F
                    "line %d: a small buffer: %x, %u bytes", Line, (unsigned)Status, (unsigned)Answer.Name.FileNameLength);
 }
 
+/* A server without file numbers: the same name has the same one in every handle, and none tells where the kernel keeps things */
+static VOID TestNumbers(VOID)
+{
+    static const PCWSTR Paths[] = { L"\\a", L"\\b", L"\\ab", L"\\ba", L"\\a\\b", L"\\Sub\\file.txt", L"" };
+    LONGLONG Numbers[RTL_NUMBER_OF(Paths)], Again;
+    ULONG i, j;
+
+    for (i = 0; i < RTL_NUMBER_OF(Paths); i++)
+    {
+        HOST_CHECK(Query(FileInternalInformation, Paths[i], FALSE, FALSE, 8) == STATUS_SUCCESS);
+        Numbers[i] = ((PFILE_INTERNAL_INFORMATION)&Answer)->IndexNumber.QuadPart;
+        HOST_CHECK_MSG(Numbers[i] != (LONGLONG)(ULONG_PTR)AskedFcb, "path %u: the number is a kernel address", (unsigned)i);
+        for (j = 0; j < i; j++)
+            HOST_CHECK_MSG(Numbers[i] != Numbers[j], "paths %u and %u have one number", (unsigned)i, (unsigned)j);
+    }
+    HOST_CHECK(Query(FileInternalInformation, L"\\SUB\\FILE.TXT", FALSE, FALSE, 8) == STATUS_SUCCESS);
+    Again = ((PFILE_INTERNAL_INFORMATION)&Answer)->IndexNumber.QuadPart;
+    HOST_CHECK(Again == Numbers[5]);
+}
+
 int main(void)
 {
     Check(__LINE__, FileNameInformation, L"\\Sub\\file.txt", FALSE, FALSE, L"\\nas\\data\\Sub\\file.txt");
@@ -156,5 +180,6 @@ int main(void)
     /* one that does not know the question */
     ServerStatus = STATUS_NOT_SUPPORTED;
     HOST_CHECK(Query(FileNormalizedNameInformation, L"\\SUB", TRUE, FALSE, 400) == STATUS_NOT_SUPPORTED);
+    TestNumbers();
     return HOST_CHECK_DONE();
 }
