@@ -5064,8 +5064,8 @@ NtUserSetWindowFNID(HWND hWnd,
    // From user land we only set these.
    if (fnID != FNID_DESTROY)
    {
-      /* HACK: The minimum should be FNID_BUTTON, but menu code relies on this */
       if (fnID < FNID_FIRST || fnID > FNID_GHOST ||
+          (fnID >= FNID_ICONTITLE && fnID <= FNID_DEFWINDOWPROC) ||
           Wnd->fnid != 0)
       {
          EngSetLastError(ERROR_INVALID_PARAMETER);

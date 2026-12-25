@@ -5556,15 +5556,22 @@ PopupMenuWndProc(
            *lResult = IntDefWindowProc(Wnd, Message, wParam, lParam, FALSE);
            return TRUE;
         }
-        Wnd->fnid = FNID_MENU;
+        if ((Wnd->state2 & WNDS2_WMCREATEMSGPROCESSED) ||
+            Wnd->cbwndExtra < sizeof(MENUWND) - sizeof(WND))
+        {
+           ERR("Not a new menu window, extra bytes %lu\n", Wnd->cbwndExtra);
+           return TRUE;
+        }
         pPopupMenu = DesktopHeapAlloc( Wnd->head.rpdesk, sizeof(POPUPMENU) );
         if (pPopupMenu == NULL)
         {
             return TRUE;
         }
+        RtlZeroMemory(pPopupMenu, sizeof(*pPopupMenu));
         pPopupMenu->posSelectedItem = NO_SELECTED_ITEM;
         pPopupMenu->spwndPopupMenu = Wnd;
         ((PMENUWND)Wnd)->ppopupmenu = pPopupMenu;
+        Wnd->fnid = FNID_MENU;
         TRACE("Pop Up Menu is Setup! Msg %d\n",Message);
         *lResult = 1;
         return TRUE;
@@ -5577,6 +5584,8 @@ PopupMenuWndProc(
            return TRUE;
         }
         pPopupMenu = ((PMENUWND)Wnd)->ppopupmenu;
+        ASSERT(pPopupMenu != NULL);
+        ASSERT(pPopupMenu->spwndPopupMenu == Wnd);
      }
   }
 
@@ -5606,12 +5615,18 @@ PopupMenuWndProc(
       {
         PAINTSTRUCT ps;
         INT DpiLevel;
+        USER_REFERENCE_ENTRY Ref;
 
+        UserRefObjectCo(Wnd, &Ref);
         IntBeginPaint(Wnd, &ps);
-        DpiLevel = UserDpiBeginPhysicalDrawing(Wnd, ps.hdc);
-        MENU_DrawPopupMenu(Wnd, ps.hdc, pPopupMenu->spmenu);
-        UserDpiEndDrawing(ps.hdc, DpiLevel);
+        if (Wnd->fnid == FNID_MENU)
+        {
+           DpiLevel = UserDpiBeginPhysicalDrawing(Wnd, ps.hdc);
+           MENU_DrawPopupMenu(Wnd, ps.hdc, ((PMENUWND)Wnd)->ppopupmenu->spmenu);
+           UserDpiEndDrawing(ps.hdc, DpiLevel);
+        }
         IntEndPaint(Wnd, &ps);
+        UserDerefObjectCo(Wnd);
         break;
       }
 
