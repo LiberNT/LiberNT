@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Resource identifiers of the object picker
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #pragma once
 
 #define IDD_PICKER 101
