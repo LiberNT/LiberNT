@@ -351,6 +351,9 @@ add_cd_file(FILE
 _wow64_get_target_file(powershell _wow64_powershell_file)
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_powershell_file} DESTINATION reactos/SysWOW64/WindowsPowerShell/v1.0 FOR all)
 
+_wow64_get_target_file(iexplore _wow64_iexplore_file)
+add_cd_file(TARGET wow64_i386 FILE ${_wow64_iexplore_file} DESTINATION "Program Files (x86)/Internet Explorer" FOR all)
+
 if(WOW64_I386_OPTIONAL_FILES)
     add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_OPTIONAL_FILES}
         DESTINATION reactos/SysWOW64 OPTIONAL FOR all)
