@@ -1441,6 +1441,22 @@ def _driver_log_oracle(adapter_results_dir, mode, kit_dir=None):
     )
 
 
+# Winsock extension GUID Data1 values from the SDK mswsock.h, used to decode
+# the "Querying unknown extension function" lines an msafd-class provider
+# writes to the kernel log when an application probes an extension the stack
+# does not implement.
+_WINSOCK_EXTENSION_NAMES = {
+    0xB5367DF0: "TransmitFile",
+    0xB5367DF1: "AcceptEx",
+    0xD9689DA0: "TransmitPackets",
+    0x25A207B9: "ConnectEx",
+    0x7FDA2E11: "DisconnectEx",
+    0xF689D7C8: "WSARecvMsg",
+    0xA441E712: "WSASendMsg",
+    0x8509E081: "RIO extension table",
+}
+
+
 def _traffic_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """Grade a ctsTraffic loopback run.
 
@@ -1478,15 +1494,35 @@ def _traffic_log_oracle(adapter_results_dir, mode, kit_dir=None):
         serial = adapter_results_dir / "serial.log"
         if serial.is_file():
             serial_text = serial.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+            missing = []
+            fastfail = False
             for line in serial_text.splitlines():
-                if "ctstraffic.exe" in line.lower() and "c0000409" in line.lower():
+                lowered = line.lower()
+                if "ctstraffic.exe" in lowered and "c0000409" in lowered:
+                    fastfail = True
+                probe = re.search(r"unknown extension function: ([0-9a-fA-F]+)", line)
+                if probe:
+                    value = int(probe.group(1), 16)
+                    name = _WINSOCK_EXTENSION_NAMES.get(value, probe.group(1))
+                    if name not in missing:
+                        missing.append(name)
+            if fastfail:
+                if missing:
+                    named = ", ".join(missing)
                     return "failed", (
-                        "ctsTraffic fast-fails at startup on this guest (c0000409 in the kernel log): "
-                        "the platform does not satisfy the mandatory winsock extension ioctl contract "
-                        "(SIO_GET_EXTENSION_FUNCTION_POINTER for one of TransmitFile/AcceptEx/ConnectEx/"
-                        "DisconnectEx/TransmitPackets/WSARecvMsg/WSASendMsg). Root-caused via the ctl "
-                        "extension loader; identical failure observed under wine."
+                        f"ctsTraffic fast-fails at startup on this guest (c0000409 in the kernel log): "
+                        f"the socket provider does not implement the {named} extension "
+                        f"(kernel log: Querying unknown extension function). ctl::ctSocketExtensions "
+                        f"treats every extension except RIO as mandatory, so the process dies before "
+                        f"any traffic flows."
                     )
+                return "failed", (
+                    "ctsTraffic fast-fails at startup on this guest (c0000409 in the kernel log): "
+                    "the platform does not satisfy the mandatory winsock extension ioctl contract "
+                    "(SIO_GET_EXTENSION_FUNCTION_POINTER for one of TransmitFile/AcceptEx/ConnectEx/"
+                    "DisconnectEx/TransmitPackets/WSARecvMsg/WSASendMsg). Root-caused via the ctl "
+                    "extension loader; identical failure observed under wine."
+                )
     if not client.is_file() or not client.stat().st_size:
         return "incomplete", "no client.txt evidence; the client never ran or produced no output"
     client_text = client.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
