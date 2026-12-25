@@ -2375,6 +2375,9 @@ tcp_netif_ip_addr_changed_pcblist(const ip_addr_t *old_addr, struct tcp_pcb *pcb
       /* this connection must be aborted */
       struct tcp_pcb *next = pcb->next;
       LWIP_DEBUGF(NETIF_DEBUG | LWIP_DBG_STATE, ("netif_set_ipaddr: aborting TCP pcb %p\n", (void *)pcb));
+#ifdef LWIP_HOOK_TCP_PATH_LOST
+      LWIP_HOOK_TCP_PATH_LOST(pcb);
+#endif
       tcp_abort(pcb);
       pcb = next;
     } else {

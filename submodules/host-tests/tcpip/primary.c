@@ -430,6 +430,16 @@ void MpTcpReleasePort(struct tcp_pcb *Pcb, u16_t Port)
     --Reserved;
 }
 
+int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Address)
+{
+    return 0;
+}
+
+int MpTcpSource(struct tcp_pcb *Owner, const ip_addr_t *Peer, ip_addr_t *Address)
+{
+    return 0;
+}
+
 int MpTcpAllowPath(struct tcp_pcb *Pcb, struct tcp_pcb *Child)
 {
     ++Reserved;

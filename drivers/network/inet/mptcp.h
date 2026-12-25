@@ -110,6 +110,8 @@ int MpFindOption(const uint8_t *First, uint16_t FirstSize, const uint8_t *Second
 uint32_t MpUnmatchedSyn(const uint8_t *First, uint16_t FirstSize, const uint8_t *Second, uint16_t Size);
 int MpOpen(MP_CONNECTION *Connection, const MP_OPTION *Syn, MP_OPTION *Output);
 int MpConfirm(MP_CONNECTION *Connection, const MP_OPTION *Input, MP_OPTION *Output);
+int MpAdvertise(const MP_CONNECTION *Connection, uint8_t Id, const void *Address, uint8_t Size, MP_OPTION *Output);
+int MpCheckAddress(const MP_CONNECTION *Connection, const MP_OPTION *Option);
 int MpJoin(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const MP_OPTION *Syn, MP_OPTION *Output);
 int MpAuthenticate(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const MP_OPTION *Input, MP_OPTION *Output);
 int MpRetryJoin(const MP_CONNECTION *Connection, const MP_SUBFLOW *Flow, MP_OPTION *Output);

@@ -22,6 +22,7 @@ typedef struct
 
 static struct netif Link;
 static FRAME Wire[16];
+static unsigned FailRoutes, RouteErrors;
 static unsigned Count, Allocations, Ports, Accepted, Received, Closed;
 static struct tcp_pcb *Server, *Client;
 static volatile LONG Busy;
@@ -60,6 +61,12 @@ void MpTestFree(void *Buffer)
 
 struct netif *ip4_route(const ip4_addr_t *Address)
 {
+    if (FailRoutes && ip4_addr4(Address) == 12)
+    {
+        --FailRoutes;
+        ++RouteErrors;
+        return NULL;
+    }
     return &Link;
 }
 
@@ -92,6 +99,24 @@ int MpTcpCanHash(void)
     return MpTcpCoreHeld();
 }
 
+static unsigned Alternatives;
+
+int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local)
+{
+    if (!Alternatives || Owner != Server || Position >= 2)
+        return 0;
+    IP_ADDR4(Local, 192, 0, 2, 12 + Position * 10);
+    return 1;
+}
+
+int MpTcpSource(struct tcp_pcb *Owner, const ip_addr_t *Remote, ip_addr_t *Local)
+{
+    if (!Alternatives || Owner != Client)
+        return 0;
+    IP_ADDR4(Local, 192, 0, 2, ip4_addr4(Remote) - 1);
+    return 1;
+}
+
 int MpTcpAllowPath(struct tcp_pcb *Owner, struct tcp_pcb *Child)
 {
     if (Owner != Client || Owner->local_port == Child->local_port)
@@ -102,7 +127,7 @@ int MpTcpAllowPath(struct tcp_pcb *Owner, struct tcp_pcb *Child)
 
 void MpTcpReleasePort(struct tcp_pcb *Child, u16_t Port)
 {
-    ok(Ports == 1 && Port, "unexpected subflow port release\n");
+    ok(Ports > 0 && Ports <= 3 && Port, "unexpected subflow port release\n");
     --Ports;
 }
 
@@ -150,18 +175,32 @@ Deliver(unsigned Index)
     tcp_input(Frame.Packet, &Link);
 }
 
-static int
-Option(unsigned Index, u8_t Subtype, u8_t Size)
+static u8_t *
+OptionBytes(unsigned Index, u8_t Subtype, u8_t Size)
 {
     struct tcp_hdr *Header;
     MP_OPTION Result;
     u16_t Length;
 
+    u8_t *Options;
+
     if (Index >= Count)
-        return 0;
+        return NULL;
     Header = Wire[Index].Packet->payload;
     Length = TCPH_HDRLEN_BYTES(Header) - TCP_HLEN;
-    return MpFindOption((u8_t *)(Header + 1), Length, NULL, Length, Subtype, &Result) && Result.Size == Size;
+    Options = (u8_t *)(Header + 1);
+    if (!MpFindOption(Options, Length, NULL, Length, Subtype, &Result) || Result.Size != Size)
+        return NULL;
+    for (unsigned Offset = 0; Offset + Size <= Length; ++Offset)
+        if (RtlEqualMemory(Options + Offset, Result.Bytes, Size))
+            return Options + Offset;
+    return NULL;
+}
+
+static int
+Option(unsigned Index, u8_t Subtype, u8_t Size)
+{
+    return OptionBytes(Index, Subtype, Size) != NULL;
 }
 
 static err_t
@@ -205,7 +244,7 @@ ExercisePaths(unsigned Scenario)
     IP_ADDR4(&Local, 192, 0, 2, 1);
     IP_ADDR4(&Remote, 192, 0, 2, 2);
     Bound = tcp_new();
-    REQUIRE(Bound && tcp_bind(Bound, &Remote, 443) == ERR_OK);
+    REQUIRE(Bound && tcp_bind(Bound, Scenario >= 3 ? IP_ADDR_ANY : &Remote, 443) == ERR_OK);
     Listener = tcp_listen(Bound);
     REQUIRE(Listener);
     Bound = NULL;
@@ -287,6 +326,126 @@ ExercisePaths(unsigned Scenario)
             Other = Pcb;
     }
     REQUIRE(Sibling && Other && Sibling->local_port != Port && Sibling->local_port == Other->remote_port);
+    if (Scenario == 4)
+    {
+        unsigned Steps;
+
+        Alternatives = 1;
+        FailRoutes = 3;
+        for (Steps = 0; Steps < 64; ++Steps)
+        {
+            unsigned Packets;
+
+            tcp_fasttmr();
+            for (Packets = 0; Count && Packets < 16; ++Packets)
+                Deliver(0);
+            REQUIRE(!Count && !tcp_bound_pcbs);
+            if (Ports == 3)
+                break;
+        }
+        REQUIRE(RouteErrors == 3);
+        REQUIRE(Ports == 3 && Accepted == 1 && MpTcpEstablished(Client));
+        goto Cleanup;
+    }
+    if (Scenario == 3)
+    {
+        struct tcp_pcb *InitialClient = Client, *InitialServer = Server;
+        ip_addr_t LiveLocal, LiveRemote;
+        unsigned Steps, Pairs = 0;
+        u32_t Mask = 0;
+
+        Alternatives = 1;
+        tcp_fasttmr();
+        REQUIRE(Count == 1 && Option(0, 3, 16));
+        {
+            struct tcp_hdr *Header;
+
+            Wire[1] = Wire[0];
+            Wire[1].Packet = pbuf_clone(PBUF_RAW, PBUF_RAM, Wire[0].Packet);
+            REQUIRE(Wire[1].Packet);
+            ++Count;
+            Header = Wire[1].Packet->payload;
+            REQUIRE(Option(1, 3, 16));
+            OptionBytes(1, 3, 16)[15] ^= 1;
+            Header->chksum = 0;
+            Header->chksum = inet_chksum_pseudo(Wire[1].Packet, IP_PROTO_TCP, Wire[1].Packet->tot_len, &Remote, &Local);
+            Deliver(1);
+            tcp_fasttmr();
+            REQUIRE(Count == 1 && Ports == 1);
+        }
+        for (Steps = 0; Steps < 3; ++Steps)
+        {
+            unsigned Packets;
+            for (Packets = 0; Count && Packets < 16; ++Packets)
+                Deliver(0);
+            REQUIRE(!Count);
+            tcp_fasttmr();
+        }
+        REQUIRE(!Count && Ports == 3 && Accepted == 1);
+        for (Pcb = tcp_active_pcbs; Pcb; Pcb = Pcb->next)
+        {
+            REQUIRE(Pcb->state == ESTABLISHED && MpTcpEstablished(Pcb));
+            if (Pcb->remote_port == 443)
+            {
+                REQUIRE(ip4_addr4(&Pcb->local_ip) + 1 == ip4_addr4(&Pcb->remote_ip));
+                ++Pairs;
+            }
+        }
+        REQUIRE(Pairs == 4);
+        for (Steps = 0; Steps < 4; ++Steps)
+            REQUIRE(tcp_write(Client, &"bcde"[Steps], 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(Count == 4);
+        for (Steps = 0; Steps < 4; ++Steps)
+        {
+            REQUIRE(Option(Steps, 2, 26));
+            Mask |= 1U << (ip4_addr4(&Wire[Steps].Source) / 10);
+        }
+        REQUIRE(Mask == 7);
+        /* Lose the two packets on the disconnected NIC, retaining both live paths. */
+        for (Steps = Count; Steps; --Steps)
+        {
+            unsigned Index = Steps - 1;
+
+            if (ip_addr_cmp(&Wire[Index].Source, &Local))
+            {
+                pbuf_free(Wire[Index].Packet);
+                --Count;
+                RtlMoveMemory(Wire + Index, Wire + Index + 1, (Count - Index) * sizeof(FRAME));
+            }
+        }
+        REQUIRE(Count == 2);
+        MpTcpLinkState(&Local, 0);
+        MpTcpLinkState(&Remote, 0);
+        tcp_netif_ip_addr_changed(&Local, NULL);
+        tcp_netif_ip_addr_changed(&Remote, NULL);
+        REQUIRE(Client != InitialClient && Server != InitialServer);
+        tcp_fasttmr();
+        tcp_fasttmr();
+        REQUIRE(Ports == 2 && Accepted == 1);
+        REQUIRE(!ip_addr_cmp(&Client->local_ip, &Local) && !ip_addr_cmp(&Server->local_ip, &Remote));
+        REQUIRE(ip_addr_cmp(MpTcpAddress(Client, 0), &Local) && ip_addr_cmp(MpTcpAddress(Client, 1), &Remote));
+        REQUIRE(MpTcpPort(Client, 0) == Port && MpTcpPort(Server, 1) == Port);
+        for (Steps = 0; Count && Steps < 32; ++Steps)
+            Deliver(0);
+        REQUIRE(!Count && Received == 5 && RtlEqualMemory(Bytes, "abcde", 5));
+        REQUIRE(!MpTcpDeferFin(Client));
+        LiveLocal = Client->local_ip;
+        LiveRemote = Client->remote_ip;
+        MpTcpLinkState(&LiveLocal, 0);
+        MpTcpLinkState(&LiveRemote, 0);
+        tcp_fasttmr();
+        tcp_fasttmr();
+        REQUIRE(Ports == 1 && !ip_addr_cmp(&Client->local_ip, &LiveLocal));
+        REQUIRE(ip_addr_cmp(MpTcpAddress(Server, 0), &Remote) && ip_addr_cmp(MpTcpAddress(Server, 1), &Local));
+        REQUIRE(MpTcpEstablished(Client) && MpTcpEstablished(Server) && Accepted == 1);
+        REQUIRE(tcp_write(Client, "fg", 2, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(Count == 1 && ip_addr_cmp(&Wire[0].Source, &Client->local_ip));
+        for (Steps = 0; Count && Steps < 16; ++Steps)
+            Deliver(0);
+        REQUIRE(!Count && Received == 7 && RtlEqualMemory(Bytes, "abcdefg", 7));
+        REQUIRE(!MpTcpDeferFin(Client));
+        goto Cleanup;
+    }
     REQUIRE(tcp_write(Client, "bcdef", 5, TCP_WRITE_FLAG_COPY) == ERR_OK);
     REQUIRE(tcp_write(Client, "ghijk", 5, TCP_WRITE_FLAG_COPY) == ERR_OK);
     REQUIRE(Count == 2 && Option(0, 2, 26) && Option(1, 2, 26));
@@ -352,6 +511,7 @@ Cleanup:
         tcp_abandon(tcp_tw_pcbs, 0);
     if (Listener)
         tcp_close(Listener);
+    Alternatives = FailRoutes = RouteErrors = 0;
     Client = Server = NULL;
     ok(!tcp_bound_pcbs && !tcp_listen_pcbs.pcbs && !Ports, "leaked PCB or port\n");
     ok(!Allocations, "%u live allocations\n", Allocations);
@@ -368,5 +528,7 @@ TestMptcpPackets(void)
     ExercisePaths(0);
     ExercisePaths(1);
     ExercisePaths(2);
+    ExercisePaths(3);
+    ExercisePaths(4);
     InterlockedExchange(&Busy, 0);
 }

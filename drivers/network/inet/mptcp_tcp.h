@@ -9,6 +9,7 @@
 
 #include <lwip/arch.h>
 #include <lwip/err.h>
+#include <lwip/ip_addr.h>
 
 struct tcp_pcb;
 struct tcp_pcb_listen;
@@ -28,6 +29,11 @@ u8_t MpTcpAckLength(const struct tcp_pcb *Pcb, u8_t Base);
 u8_t MpTcpLength(const struct tcp_pcb *Pcb, u8_t Base);
 u32_t *MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp_pcb *Pcb, u32_t *Options);
 
+void MpTcpPin(struct tcp_pcb *Pcb);
+int MpTcpSource(struct tcp_pcb *Owner, const ip_addr_t *Remote, ip_addr_t *Local);
+int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local);
+void MpTcpLinkState(const ip_addr_t *Local, int Up);
+const ip_addr_t *MpTcpAddress(const struct tcp_pcb *Pcb, int Remote);
 u16_t MpTcpPort(const struct tcp_pcb *Pcb, int Remote);
 void MpTcpReleasePort(struct tcp_pcb *Child, u16_t Port);
 int MpTcpAllowPath(struct tcp_pcb *Owner, struct tcp_pcb *Child);

@@ -393,7 +393,7 @@ TCPGetSockAddress(PCONNECTION_ENDPOINT Connection, PTRANSPORT_ADDRESS Address, U
     }
     else
     {
-        LibIPAddressFromLwip(Remote ? &Pcb->remote_ip : &Pcb->local_ip, &Result);
+        LibIPAddressFromLwip(MpTcpAddress(Pcb, Remote), &Result);
         Port = MpTcpPort(Pcb, Remote);
     }
     if (Connection->AddressFile && Connection->AddressFile->Family == TDI_ADDRESS_TYPE_IP6)

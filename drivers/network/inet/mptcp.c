@@ -16,6 +16,7 @@
 #define MP_SHA256 1
 #define MP_JOIN 0x10
 #define MP_DSS 0x20
+#define MP_ADD_ADDR 0x30
 #define MP_ACK 1
 #define MP_ACK64 2
 #define MP_MAP 4
@@ -151,6 +152,54 @@ MpConfirm(MP_CONNECTION *Connection, const MP_OPTION *Input, MP_OPTION *Output)
     }
     Connection->State = MpEstablished;
     return 1;
+}
+
+static int
+AddressTag(const MP_CONNECTION *Connection, int Outbound, const uint8_t *Fields, uint8_t Size, uint8_t *Tag)
+{
+    uint8_t Key[16], Input[19] = {0}, Digest[32];
+    int Result;
+
+    if (Size != 5 && Size != 7 && Size != 17 && Size != 19)
+        return 0;
+    memcpy(Key, Outbound ? Connection->Local.Key : Connection->Remote.Key, 8);
+    memcpy(Key + 8, Outbound ? Connection->Remote.Key : Connection->Local.Key, 8);
+    memcpy(Input, Fields, Size);
+    Result = MpDigest(Key, sizeof(Key), Input, Size <= 7 ? 7 : 19, Digest);
+    if (Result)
+        memcpy(Tag, Digest + 24, 8);
+    MpClear(Key, sizeof(Key));
+    MpClear(Digest, sizeof(Digest));
+    return Result;
+}
+
+int
+MpAdvertise(const MP_CONNECTION *Connection, uint8_t Id, const void *Address, uint8_t Size, MP_OPTION *Output)
+{
+    Output->Size = 0;
+    if (Connection->State != MpEstablished || !Id || (Size != 4 && Size != 16))
+        return 0;
+    Encode(Output, 12 + Size, MP_ADD_ADDR, Id);
+    memcpy(Output->Bytes + 4, Address, Size);
+    if (AddressTag(Connection, 1, Output->Bytes + 3, 1 + Size, Output->Bytes + 4 + Size))
+        return 1;
+    Output->Size = 0;
+    return 0;
+}
+
+int
+MpCheckAddress(const MP_CONNECTION *Connection, const MP_OPTION *Option)
+{
+    uint8_t Tag[8];
+    int Valid;
+
+    if (Connection->State != MpEstablished || !Decode(Option, Option->Size, MP_ADD_ADDR) ||
+        (Option->Bytes[2] & 1) || Option->Size < 16)
+        return 0;
+    Valid = AddressTag(Connection, 0, Option->Bytes + 3, Option->Size - 11, Tag) &&
+            Equal(Tag, Option->Bytes + Option->Size - 8, sizeof(Tag));
+    MpClear(Tag, sizeof(Tag));
+    return Valid;
 }
 
 static int

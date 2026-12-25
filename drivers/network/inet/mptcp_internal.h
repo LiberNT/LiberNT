@@ -16,6 +16,26 @@
 typedef struct _MP_PRIMARY MP_PRIMARY;
 typedef struct _MP_PATHS MP_PATHS;
 
+#define MP_PATH_COUNT 4
+
+typedef struct
+{
+    ip_addr_t Address;
+    u16_t Port;
+    u8_t Id;
+    u8_t Slot;
+    u8_t Attempts;
+    u16_t Retry;
+} MP_TARGET;
+
+typedef struct
+{
+    ip_addr_t Address;
+    u16_t Retry;
+    u8_t Attempts;
+    u8_t Acked;
+} MP_LOCAL;
+
 typedef struct
 {
     MP_PRIMARY *Root;
@@ -25,6 +45,12 @@ typedef struct
     u8_t Index;
     u16_t Duplicate;
     MP_MAPPING Span;
+    MP_OPTION Join;
+    MP_OPTION Proof;
+    u16_t BoundPort;
+    u16_t Retry;
+    u8_t Retries;
+    u8_t Down;
 } MP_LEG;
 
 struct _MP_PRIMARY
@@ -32,7 +58,11 @@ struct _MP_PRIMARY
     MP_CONNECTION Connection;
     MP_COVERAGE Coverage;
     MP_OPTION Handshake;
-    MP_LEG Leg[2];
+    MP_LEG Leg[MP_PATH_COUNT];
+    MP_TARGET Remote[MP_PATH_COUNT - 1];
+    MP_LOCAL Local[MP_PATH_COUNT - 1];
+    MP_OPTION Signal;
+    u8_t Alive;
     MP_PRIMARY *Next;
     MP_PATHS *Paths;
     u8_t Owner;
@@ -42,13 +72,14 @@ struct _MP_PRIMARY
     u8_t DssSent;
     u8_t Attempted;
     u8_t EofDelivered;
-    u16_t BoundPort;
+    u8_t Pinned;
 };
 
 MP_LEG *MpLeg(const struct tcp_pcb *Pcb);
 void MpInstall(MP_PRIMARY *State, struct tcp_pcb *Pcb, u8_t Index);
 MP_PRIMARY *MpLookup(const u8_t *Token);
 void MpDetachPath(MP_LEG *Leg);
+void MpPathSignal(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length);
 int MpPathInput(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length, const struct pbuf *Packet);
 u8_t MpPathLength(MP_LEG *Leg, int Ack);
 int MpPathOutput(MP_LEG *Leg, const struct tcp_hdr *Header, const struct pbuf *Packet, MP_OPTION *Output);

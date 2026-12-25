@@ -191,11 +191,11 @@ DescribeSocket(PADDRESS_FILE File, PTCP_PCB Pcb, PIP6_ENDPOINT_ROW Row)
         ASSERT(LibTCPCoreHeld());
         Row->State = StreamMibState(Pcb);
         Row->LocalPort = WH2N(MpTcpPort(Pcb, FALSE));
-        if (!ip_addr_isany(&Pcb->local_ip))
-            LibIPAddressFromLwip(&Pcb->local_ip, &Local);
+        if (!ip_addr_isany(MpTcpAddress(Pcb, FALSE)))
+            LibIPAddressFromLwip(MpTcpAddress(Pcb, FALSE), &Local);
         if (Pcb->state != LISTEN)
         {
-            LibIPAddressFromLwip(&Pcb->remote_ip, &Peer);
+            LibIPAddressFromLwip(MpTcpAddress(Pcb, TRUE), &Peer);
             Row->RemotePort = WH2N(MpTcpPort(Pcb, TRUE));
         }
     }
@@ -344,8 +344,8 @@ InfoTdiSetConnectionTcp(PADDRESS_FILE File, PVOID Input, UINT Length)
 
         if (!Pcb || Pcb->state == CLOSED || Pcb->state == LISTEN || !IP_IS_V4(&Pcb->local_ip))
             continue;
-        if (Request.dwLocalAddr == ip_2_ip4(&Pcb->local_ip)->addr &&
-            Request.dwRemoteAddr == ip_2_ip4(&Pcb->remote_ip)->addr &&
+        if (Request.dwLocalAddr == ip_2_ip4(MpTcpAddress(Pcb, FALSE))->addr &&
+            Request.dwRemoteAddr == ip_2_ip4(MpTcpAddress(Pcb, TRUE))->addr &&
             Request.dwLocalPort == WH2N(MpTcpPort(Pcb, FALSE)) && Request.dwRemotePort == WH2N(MpTcpPort(Pcb, TRUE)))
         {
             Target = Connection;

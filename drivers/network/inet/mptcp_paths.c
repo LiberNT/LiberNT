@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT TCP/IP protocol driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Authenticated same-address subflows, data scheduling and loss recovery
+ * PURPOSE:     Authenticated TCP subflows, data scheduling and loss recovery
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -10,7 +10,6 @@
 
 #define MP_RX_BYTES (64U * 1024U)
 #define MP_TX_BYTES (256U * 1024U)
-#define MP_PATH_COUNT 2
 
 typedef struct _MP_TX
 {
@@ -18,6 +17,7 @@ typedef struct _MP_TX
     uint64_t Sequence;
     u32_t Start[MP_PATH_COUNT];
     u16_t Size;
+    u8_t Started;
     u8_t Sent;
     u8_t Flags;
     u8_t Data[1];
@@ -26,8 +26,8 @@ typedef struct _MP_TX
 struct _MP_PATHS
 {
     MP_SUBFLOW Flow[MP_PATH_COUNT];
-    MP_OPTION Join;
-    MP_OPTION Proof;
+    ip_addr_t Local;
+    ip_addr_t Remote;
     MP_WINDOW Window;
     MP_TX *Head;
     MP_TX *Tail;
@@ -36,8 +36,6 @@ struct _MP_PATHS
     u32_t Bytes;
     u16_t LocalPort;
     u16_t RemotePort;
-    u16_t Retry;
-    u8_t Retries;
     u8_t Writing;
     u8_t Eof;
     u8_t ReturningCredit;
@@ -45,86 +43,302 @@ struct _MP_PATHS
     u8_t Storage[MP_RX_BYTES + MP_RX_BYTES / 8];
 };
 
-static int
-Ready(MP_PRIMARY *State)
+const ip_addr_t *
+MpTcpAddress(const struct tcp_pcb *Pcb, int Remote)
 {
-    struct tcp_pcb *Owner = State->Leg[0].Pcb;
-    MP_CONNECTION *Connection = &State->Connection;
+    MP_LEG *Leg = MpLeg(Pcb);
 
-    return Owner && Owner->state == ESTABLISHED && !State->Paths && State->DssReceived &&
-           Connection->State == MpEstablished && Connection->Confirmed &&
-           !Connection->SendFin && !Connection->ReceiveFin && !Owner->refused_data &&
-           !Owner->unsent && !Owner->unacked && Connection->SendUna == Connection->SendNext &&
-           (!State->Coverage.Valid || State->Coverage.Highest == Connection->ReceiveNext) &&
-           (u32_t)(Connection->ReceiveNext - Connection->Remote.Initial) == Owner->rcv_nxt - State->Leg[0].RemoteIsn &&
-#if TCP_QUEUE_OOSEQ
-           !Owner->ooseq &&
-#endif
-           !(Owner->flags & (TF_RXCLOSED | TF_CLOSEPEND)) && MpTcpCanHash();
+    if (Leg && Leg->Root->Paths)
+        return Remote ? &Leg->Root->Paths->Remote : &Leg->Root->Paths->Local;
+    return Remote ? &Pcb->remote_ip : &Pcb->local_ip;
 }
 
 static int
-Prepare(MP_PRIMARY *State, struct tcp_pcb *Child, const MP_OPTION *Request)
+FreeSlot(MP_PRIMARY *State)
 {
-    MP_PATHS *Paths = mem_calloc(1, sizeof(*Paths));
-    struct tcp_pcb *Owner = State->Leg[0].Pcb;
+    for (unsigned i = 1; i < MP_PATH_COUNT; ++i)
+        if (!State->Leg[i].Pcb)
+            return i;
+    return 0;
+}
 
-    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
-    LWIP_ASSERT("unpaired", !State->Paths && !State->Leg[1].Pcb);
-    if (!Paths)
+static u8_t
+LocalId(MP_PRIMARY *State, const ip_addr_t *Address)
+{
+    if (ip_addr_cmp(Address, MpTcpAddress(State->Leg[State->Owner].Pcb, 0)))
         return 0;
-    if (!MpWindow(&Paths->Window, Paths->Storage, sizeof(Paths->Storage)) ||
-        !MpJoin(&State->Connection, &Paths->Flow[1], Request, &Paths->Join))
+    for (unsigned i = 0; i < LWIP_ARRAYSIZE(State->Local); ++i)
+        if (ip_addr_cmp(&State->Local[i].Address, Address))
+            return (u8_t)(i + 1);
+    for (unsigned i = 0; i < LWIP_ARRAYSIZE(State->Local); ++i)
     {
-        MpClear(Paths, offsetof(MP_PATHS, Storage));
-        mem_free(Paths);
-        return 0;
+        if (ip_addr_isany_val(State->Local[i].Address))
+        {
+            State->Local[i].Address = *Address;
+            return (u8_t)(i + 1);
+        }
     }
-    Paths->Flow[0].State = MpEstablished;
-    Paths->LocalPort = Owner->local_port;
-    Paths->RemotePort = Owner->remote_port;
-    Paths->End = State->Connection.SendNext;
-    if (tcp_nagle_disabled(Owner))
-        tcp_nagle_disable(Child);
-    State->Paths = Paths;
-    MpInstall(State, Child, 1);
-    return 1;
+    return 0;
+}
+
+static const void *
+AddressBytes(const ip_addr_t *Address)
+{
+#if LWIP_IPV6
+    if (IP_IS_V6(Address))
+        return ip_2_ip6(Address)->addr;
+#endif
+    return &ip_2_ip4(Address)->addr;
 }
 
 static void
-Start(MP_PRIMARY *State)
+Advertise(MP_PRIMARY *State, struct tcp_pcb *Pcb)
 {
-    struct tcp_pcb *Owner = State->Leg[0].Pcb;
-    struct tcp_pcb *Child;
+    unsigned i;
+    ip_addr_t Address;
 
-    if (!State->DssSent)
+    if (State->Connection.Initiator || State->Pinned || !State->Connection.Confirmed ||
+        State->Connection.SendFin || State->Connection.ReceiveFin || Pcb->state != ESTABLISHED ||
+        !MpTcpCanHash() || !FreeSlot(State))
+        return;
+    for (i = 0; i < LWIP_ARRAYSIZE(State->Local); ++i)
     {
-        tcp_send_empty_ack(Owner);
+        MP_LOCAL *Local = &State->Local[i];
+        u8_t Size;
+
+        if (Local->Acked || Local->Attempts >= TCP_SYNMAXRTX)
+            continue;
+        if (Local->Retry && --Local->Retry)
+            return;
+        if (ip_addr_isany_val(Local->Address))
+        {
+            if (!MpTcpAlternate(Pcb, i, &Address))
+                return;
+            if (LocalId(State, &Address) != i + 1)
+                continue;
+        }
+        Size = IP_IS_V6_VAL(Local->Address) ? 16 : 4;
+        if (MpAdvertise(&State->Connection, (u8_t)(i + 1), AddressBytes(&Local->Address), Size, &State->Signal))
+        {
+            ++Local->Attempts;
+            Local->Retry = (u16_t)((1000U / TCP_FAST_INTERVAL) << LWIP_MIN(Local->Attempts - 1, 5));
+            tcp_send_empty_ack(Pcb);
+            State->Signal.Size = 0;
+        }
         return;
     }
+}
+
+void
+MpPathSignal(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length)
+{
+    MP_OPTION Option;
+    MP_PRIMARY *State = Leg->Root;
+    struct tcp_pcb *Owner = State->Leg[State->Owner].Pcb;
+    MP_TARGET *Free = NULL;
+    ip_addr_t Address;
+    u16_t Port;
+    u8_t Id, Size;
+
+    if (!Owner || !MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 3, &Option) ||
+        Option.Size < 8 || !MpTcpCanHash())
+        return;
+    Id = Option.Bytes[3];
+    Size = IP_IS_V6_VAL(Owner->remote_ip) ? 16 : 4;
+    if (Option.Bytes[2] & 1)
+    {
+        if (Id && Id <= LWIP_ARRAYSIZE(State->Local) && Option.Size == Size + 4)
+        {
+            MP_LOCAL *Local = &State->Local[Id - 1];
+            if (Local->Attempts && !memcmp(AddressBytes(&Local->Address), Option.Bytes + 4, Size))
+                Local->Acked = 1;
+        }
+        return;
+    }
+    if (!Id || (Option.Size != Size + 12 && Option.Size != Size + 14) ||
+        !MpCheckAddress(&State->Connection, &Option))
+        return;
+    ip_addr_set_zero(&Address);
+    IP_SET_TYPE_VAL(Address, IP_GET_TYPE(&Owner->remote_ip));
+#if LWIP_IPV6
+    if (IP_IS_V6_VAL(Address))
+        memcpy(ip_2_ip6(&Address)->addr, Option.Bytes + 4, Size);
+    else
+#endif
+        memcpy(&ip_2_ip4(&Address)->addr, Option.Bytes + 4, 4);
+    Port = MpTcpPort(Owner, 1);
+    if (Option.Size == Size + 14)
+        Port = (u16_t)((Option.Bytes[4 + Size] << 8) | Option.Bytes[5 + Size]);
+    if (!Port || ip_addr_isany_val(Address) || ip_addr_ismulticast(&Address) ||
+        ip_addr_isloopback(&Address) || ip_addr_isloopback(&Owner->remote_ip))
+        return;
+    for (unsigned i = 0; i < LWIP_ARRAYSIZE(State->Remote); ++i)
+    {
+        MP_TARGET *Target = &State->Remote[i];
+
+        if (!Target->Id && !Free)
+            Free = Target;
+        if (Target->Id == Id)
+        {
+            if (Target->Port != Port || !ip_addr_cmp(&Target->Address, &Address))
+                return;
+            Free = NULL;
+            break;
+        }
+        if (Target->Port == Port && ip_addr_cmp(&Target->Address, &Address))
+            return;
+    }
+    if (Free)
+    {
+        Free->Address = Address;
+        Free->Port = Port;
+        Free->Id = Id;
+    }
+    State->Signal = Option;
+    State->Signal.Bytes[2] = 0x31;
+    State->Signal.Size -= 8;
+    State->Signal.Bytes[1] = State->Signal.Size;
+    tcp_send_empty_ack(Owner);
+    State->Signal.Size = 0;
+}
+
+static int
+Ready(MP_PRIMARY *State)
+{
+    struct tcp_pcb *Owner = State->Leg[State->Owner].Pcb;
+    MP_CONNECTION *Connection = &State->Connection;
+
+    if (!Owner || Owner->state != ESTABLISHED || Connection->State != MpEstablished || !Connection->Confirmed ||
+        Connection->SendFin || Connection->ReceiveFin || (Owner->flags & (TF_RXCLOSED | TF_CLOSEPEND)) ||
+        !MpTcpCanHash() || !FreeSlot(State))
+        return 0;
+    if (State->Paths)
+        return 1;
+    return State->DssReceived && !Owner->refused_data && !Owner->unsent && !Owner->unacked &&
+           Connection->SendUna == Connection->SendNext &&
+           (!State->Coverage.Valid || State->Coverage.Highest == Connection->ReceiveNext) &&
+#if TCP_QUEUE_OOSEQ
+           !Owner->ooseq &&
+#endif
+           (u32_t)(Connection->ReceiveNext - Connection->Remote.Initial) == Owner->rcv_nxt - State->Leg[0].RemoteIsn;
+}
+
+static MP_LEG *
+Prepare(MP_PRIMARY *State, struct tcp_pcb *Child, const ip_addr_t *Local, const MP_OPTION *Request)
+{
+    MP_PATHS *Paths = State->Paths;
+    struct tcp_pcb *Owner = State->Leg[State->Owner].Pcb;
+    unsigned Index = FreeSlot(State);
+    MP_LEG *Leg;
+    MP_SUBFLOW Flow = {0};
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    LWIP_ASSERT("slot available", Index != 0 && !State->Leg[Index].Pcb);
+    Leg = &State->Leg[Index];
+    MpClear(Leg, sizeof(*Leg));
+    Flow.LocalId = LocalId(State, Local);
+    if (!Flow.LocalId && !ip_addr_cmp(Local, MpTcpAddress(Owner, 0)))
+        return NULL;
+    if (!MpJoin(&State->Connection, &Flow, Request, &Leg->Join))
+        return NULL;
+    if (!Paths)
+    {
+        Paths = mem_calloc(1, sizeof(*Paths));
+        if (!Paths)
+            return NULL;
+        if (!MpWindow(&Paths->Window, Paths->Storage, sizeof(Paths->Storage)))
+        {
+            mem_free(Paths);
+            return NULL;
+        }
+        Paths->Flow[0].State = MpEstablished;
+        Paths->LocalPort = Owner->local_port;
+        Paths->RemotePort = Owner->remote_port;
+        Paths->Local = Owner->local_ip;
+        Paths->Remote = Owner->remote_ip;
+        Paths->End = State->Connection.SendNext;
+        State->Paths = Paths;
+    }
+    if (tcp_nagle_disabled(Owner))
+        tcp_nagle_disable(Child);
+    Paths->Flow[Index] = Flow;
+    MpInstall(State, Child, (u8_t)Index);
+    return Leg;
+}
+
+static void
+Start(MP_PRIMARY *State, MP_TARGET *Target)
+{
+    struct tcp_pcb *Owner = State->Leg[State->Owner].Pcb;
+    struct tcp_pcb *Child;
+    ip_addr_t Local = Owner->local_ip;
+    ip_addr_t Remote = Target ? Target->Address : Owner->remote_ip;
+    u16_t Port = Target ? Target->Port : Owner->remote_port;
+    MP_LEG *Leg;
+
+    if (Target)
+    {
+        LWIP_ASSERT("no duplicate join", !Target->Slot);
+        Target->Retry = (u16_t)((1000U / TCP_FAST_INTERVAL) << LWIP_MIN(Target->Attempts, 5));
+        if (Target->Attempts < TCP_SYNMAXRTX)
+            ++Target->Attempts;
+        if (!MpTcpSource(Owner, &Remote, &Local))
+            return;
+    }
+    if (State->Pinned && !ip_addr_cmp(&Local, &Owner->local_ip))
+        return;
     Child = tcp_alloc_spare(Owner->prio);
     if (!Child)
         return;
     Child->netif_idx = Owner->netif_idx;
     Child->tos = Owner->tos;
     Child->ttl = Owner->ttl;
-    IP_SET_TYPE_VAL(Child->local_ip, IP_GET_TYPE(&Owner->local_ip));
-    IP_SET_TYPE_VAL(Child->remote_ip, IP_GET_TYPE(&Owner->remote_ip));
+    IP_SET_TYPE_VAL(Child->local_ip, IP_GET_TYPE(&Local));
+    Child->remote_ip = Remote;
+    Child->remote_port = Port;
     State->Attempted = 1;
-    if (tcp_bind(Child, &Owner->local_ip, 0) != ERR_OK || !MpTcpAllowPath(Owner, Child))
+    if (tcp_bind(Child, &Local, 0) != ERR_OK || !MpTcpAllowPath(Owner, Child))
     {
         tcp_abandon(Child, 0);
         return;
     }
-    if (!Prepare(State, Child, NULL))
+    Leg = Prepare(State, Child, &Local, NULL);
+    if (!Leg)
     {
         MpTcpReleasePort(Child, Child->local_port);
         tcp_abandon(Child, 0);
         return;
     }
-    State->BoundPort = Child->local_port;
-    if (tcp_connect(Child, &Owner->remote_ip, Owner->remote_port, NULL) != ERR_OK)
+    Leg->BoundPort = Child->local_port;
+    if (Target)
+        Target->Slot = Leg->Index;
+    if (tcp_connect(Child, &Remote, Port, NULL) != ERR_OK)
         tcp_abandon(Child, 0);
+}
+
+static void
+OpenPaths(MP_PRIMARY *State, int AllowSame)
+{
+    if (!State->Connection.Initiator || State->Connection.RemoteNoJoin || !Ready(State))
+        return;
+    if (!State->DssSent)
+    {
+        if (AllowSame)
+            tcp_send_empty_ack(State->Leg[State->Owner].Pcb);
+        return;
+    }
+    for (unsigned i = 0; i < LWIP_ARRAYSIZE(State->Remote) && FreeSlot(State); ++i)
+    {
+        MP_TARGET *Target = &State->Remote[i];
+
+        if (!Target->Id || Target->Slot)
+            continue;
+        if (Target->Retry && (!AllowSame || --Target->Retry))
+            continue;
+        Start(State, Target);
+    }
+    if (AllowSame && !State->Attempted && !State->Paths)
+        Start(State, NULL);
 }
 
 struct tcp_pcb *
@@ -132,6 +346,7 @@ MpTcpJoin(struct tcp_pcb_listen *Listener, const struct tcp_hdr *Header, u16_t F
 {
     MP_PRIMARY *State;
     struct tcp_pcb *Owner, *Child;
+    MP_LEG *Leg;
     MP_OPTION Request;
 
     if (!MpTcpListenerMatches((struct tcp_pcb *)Listener, 1) ||
@@ -140,19 +355,29 @@ MpTcpJoin(struct tcp_pcb_listen *Listener, const struct tcp_hdr *Header, u16_t F
     State = MpLookup(Request.Bytes + 4);
     if (!State || !Ready(State))
         return NULL;
-    Owner = State->Leg[0].Pcb;
-    if (Owner->local_port != Header->dest || !ip_addr_cmp(&Owner->local_ip, ip_current_dest_addr()) ||
-        !ip_addr_cmp(&Owner->remote_ip, ip_current_src_addr()))
+    Owner = State->Leg[State->Owner].Pcb;
+    if (MpTcpPort(Owner, 0) != Header->dest || IP_GET_TYPE(&Owner->local_ip) != IP_GET_TYPE(ip_current_dest_addr()) ||
+        ip_addr_isloopback(&Owner->remote_ip) != ip_addr_isloopback(ip_current_src_addr()))
         return NULL;
+    if (!ip_addr_cmp(MpTcpAddress(Owner, 0), ip_current_dest_addr()))
+    {
+        unsigned i;
+        for (i = 0; i < LWIP_ARRAYSIZE(State->Local); ++i)
+            if (State->Local[i].Attempts && ip_addr_cmp(&State->Local[i].Address, ip_current_dest_addr()))
+                break;
+        if (i == LWIP_ARRAYSIZE(State->Local))
+            return NULL;
+    }
     Child = tcp_alloc_spare(Owner->prio);
     if (!Child)
         return NULL;
-    if (!Prepare(State, Child, &Request))
+    Leg = Prepare(State, Child, ip_current_dest_addr(), &Request);
+    if (!Leg)
     {
         tcp_abandon(Child, 0);
         return NULL;
     }
-    State->Leg[1].RemoteIsn = Header->seqno;
+    Leg->RemoteIsn = Header->seqno;
     return Child;
 }
 
@@ -171,7 +396,7 @@ MpTcpJoined(const struct tcp_pcb *Pcb)
 {
     MP_LEG *Leg = MpLeg(Pcb);
 
-    return Leg && Leg->Index == 1;
+    return Leg && Leg->Index != 0;
 }
 
 int
@@ -202,8 +427,26 @@ MpDetachPath(MP_LEG *Leg)
 
     LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
     LWIP_ASSERT("detached", !Leg->Pcb);
+    /* Slot numbers are reusable. Invalidate the old TCP sequence ranges
+     * without losing the fact that their DSNs have already been assigned. */
+    for (MP_TX *Tx = Paths->Head; Tx && Tx->Started; Tx = Tx->Next)
+        Tx->Sent &= (u8_t)~(1U << Leg->Index);
+    for (unsigned i = 0; Leg->Index && i < LWIP_ARRAYSIZE(State->Remote); ++i)
+    {
+        MP_TARGET *Target = &State->Remote[i];
+
+        if (Target->Slot == Leg->Index)
+        {
+            Target->Slot = 0;
+            if (Paths->Flow[Leg->Index].State == MpEstablished)
+            {
+                Target->Attempts = 0;
+                Target->Retry = 1000U / TCP_FAST_INTERVAL;
+            }
+        }
+    }
     Paths->Flow[Leg->Index].State = MpClosed;
-    if (!State->Leg[1 - Leg->Index].Pcb)
+    if (!State->Alive)
     {
         FreeList(Paths->Head);
         MpClear(Paths, offsetof(MP_PATHS, Storage));
@@ -212,20 +455,35 @@ MpDetachPath(MP_LEG *Leg)
     }
 }
 
+static int
+Available(MP_PRIMARY *State, unsigned Index)
+{
+    MP_LEG *Leg = &State->Leg[Index];
+
+    return Leg->Pcb && !Leg->Down && Leg->Pcb->state == ESTABLISHED && State->Paths->Flow[Index].State == MpEstablished;
+}
+
 void
 MpTcpLost(struct tcp_pcb *Pcb)
 {
     MP_LEG *Leg = MpLeg(Pcb);
     MP_PRIMARY *State;
-    MP_LEG *Other;
+    MP_LEG *Other = NULL;
 
     if (!Leg || !Leg->Root->Paths)
         return;
     State = Leg->Root;
-    Other = &State->Leg[1 - Leg->Index];
-    if (!State->Paths->Eof && State->Owner == Leg->Index && Other->Pcb && Other->Pcb->state == ESTABLISHED &&
-        State->Paths->Flow[Other->Index].State == MpEstablished && !Pcb->refused_data &&
-        !(Pcb->flags & TF_RXCLOSED) && MpTcpPromote(Pcb, Other->Pcb))
+    if (State->Paths->Eof || State->Owner != Leg->Index || Pcb->refused_data || (Pcb->flags & TF_RXCLOSED))
+        return;
+    for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
+    {
+        if (i == Leg->Index || !Available(State, i))
+            continue;
+        Other = &State->Leg[i];
+        if (!State->Paths->Flow[i].Backup)
+            break;
+    }
+    if (Other && MpTcpPromote(Pcb, Other->Pcb))
     {
         State->Owner = Other->Index;
         tcp_arg(Pcb, NULL);
@@ -236,13 +494,30 @@ MpTcpLost(struct tcp_pcb *Pcb)
     }
 }
 
+void
+MpTcpLinkState(const ip_addr_t *Local, int Up)
+{
+    struct tcp_pcb *Pcb;
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    if (ip_addr_isany(Local))
+        return;
+    for (Pcb = tcp_active_pcbs; Pcb; Pcb = Pcb->next)
+    {
+        MP_LEG *Leg = MpLeg(Pcb);
+
+        if (Leg && ip_addr_cmp(&Pcb->local_ip, Local))
+            Leg->Down = !Up;
+    }
+}
+
 static void
 Retire(MP_PRIMARY *State)
 {
     MP_PATHS *Paths = State->Paths;
     MP_TX *Tx;
 
-    while ((Tx = Paths->Head) != NULL && Tx->Sent &&
+    while ((Tx = Paths->Head) != NULL && Tx->Started &&
            State->Connection.SendUna - (Tx->Sequence + Tx->Size) <= INT64_MAX)
     {
         unsigned i;
@@ -276,7 +551,7 @@ Measure(MP_PRIMARY *State, MP_SUBFLOW *Flows, int Sending)
 
         *Flow = State->Paths->Flow[i];
         Flow->Credit = 0;
-        if (!Pcb || Flow->State != MpEstablished || (Pcb->state != ESTABLISHED && Pcb->state != CLOSE_WAIT))
+        if (!Pcb || State->Leg[i].Down || Flow->State != MpEstablished || (Pcb->state != ESTABLISHED && Pcb->state != CLOSE_WAIT))
         {
             Flow->State = MpClosed;
             continue;
@@ -309,7 +584,10 @@ MpTcpIncrease(struct tcp_pcb *Pcb, u32_t Acked)
         return 0;
     Measure(Leg->Root, Flows, 0);
     Flow = &Flows[Leg->Index];
-    if (Flows[1 - Leg->Index].State != MpEstablished || Flow->Credit < Acked)
+    unsigned Active = 0;
+    for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
+        Active += Flows[i].State == MpEstablished;
+    if (Active < 2 || Flow->State != MpEstablished || Flow->Credit < Acked)
         return 0;
     Flow->InFlight += Acked;
     Flow->Credit -= Acked;
@@ -334,8 +612,9 @@ Send(MP_PRIMARY *State, MP_TX *Tx, unsigned Index)
     Paths->Writing = 0;
     if (Error != ERR_OK)
         return 0;
-    if (!Tx->Sent)
+    if (!Tx->Started)
     {
+        Tx->Started = 1;
         LWIP_ASSERT("in sequence", State->Connection.SendNext == Tx->Sequence);
         State->Connection.SendNext += Tx->Size;
         Paths->Pending = Tx->Next;
@@ -355,16 +634,31 @@ Pump(MP_PRIMARY *State)
 
     LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
     Retire(State);
-    for (Tx = Paths->Head; Tx && Tx->Sent; Tx = Tx->Next)
+    for (Tx = Paths->Head; Tx && Tx->Started; Tx = Tx->Next)
     {
-        unsigned From = Tx->Sent == 1 ? 0 : 1;
-        struct tcp_pcb *Original = State->Leg[From].Pcb;
+        int Outstanding = 0;
 
-        if (Tx->Sent == 3 || (Original && !Original->nrtx && !(Original->flags & TF_INFR)) ||
-            State->Connection.SendUna - (Tx->Sequence + Tx->Size) <= INT64_MAX)
+        if (State->Connection.SendUna - (Tx->Sequence + Tx->Size) <= INT64_MAX)
+            continue;
+        for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
+        {
+            struct tcp_pcb *Original = State->Leg[i].Pcb;
+
+            if ((Tx->Sent & (1U << i)) && Available(State, i) && !Original->nrtx &&
+                !(Original->flags & TF_INFR))
+            {
+                Outstanding = 1;
+                break;
+            }
+        }
+        if (Outstanding)
             continue;
         Measure(State, Flows, 1);
-        if (Flows[1 - From].Credit < Tx->Size || !Send(State, Tx, 1 - From))
+        for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
+            if (Tx->Sent & (1U << i))
+                Flows[i].Credit = 0;
+        Best = MpSelect(Flows, MP_PATH_COUNT, Tx->Size);
+        if (!Best || !Send(State, Tx, (unsigned)(Best - Flows)))
             break;
     }
     while ((Tx = Paths->Pending) != NULL)
@@ -401,6 +695,8 @@ MpTcpWrite(struct tcp_pcb *Pcb, const void *Data, u16_t Size, u8_t Flags, err_t 
     MP_SUBFLOW Flows[MP_PATH_COUNT];
     u32_t Available;
 
+    if (Leg && !Leg->Root->Paths && Leg->Root->Remote[0].Id)
+        OpenPaths(Leg->Root, 0);
     Paths = Leg ? Leg->Root->Paths : NULL;
     if (!Paths || Paths->Writing || !Size)
         return 0;
@@ -411,7 +707,9 @@ MpTcpWrite(struct tcp_pcb *Pcb, const void *Data, u16_t Size, u8_t Flags, err_t 
     Retire(Leg->Root);
     Limit = Pcb->mss > 40 ? Pcb->mss - 40 : 1;
     Measure(Leg->Root, Flows, 1);
-    Available = LWIP_MAX(Flows[0].Credit, Flows[1].Credit);
+    Available = 0;
+    for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
+        Available = LWIP_MAX(Available, Flows[i].Credit);
     if (Available && Available < Limit && (Size + Available - 1) / Available <= 1024)
         Limit = (u16_t)Available;
     *Result = ERR_MEM;
@@ -471,15 +769,15 @@ Authenticate(MP_LEG *Leg, const struct tcp_hdr *Header, const MP_OPTION *Request
 
     if ((!Active && Header->seqno != Leg->Pcb->rcv_nxt) || !MpTcpCanHash())
         return 0;
-    if (!MpAuthenticate(&State->Connection, Flow, Request, &Paths->Join))
+    if (!MpAuthenticate(&State->Connection, Flow, Request, &Leg->Join))
         return 0;
     if (Active)
     {
         Leg->RemoteIsn = Header->seqno;
-        Paths->Retry = 1;
+        Leg->Retry = 1;
     }
     else
-        Paths->Proof = *Request;
+        Leg->Proof = *Request;
     return 1;
 }
 
@@ -514,17 +812,19 @@ MpPathInput(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *
         if (Header->ackno != Pcb->snd_nxt || Size || (Flags & TCP_FIN) ||
             !MpJoinAcknowledged(&Next, Flow))
             return 0;
-        Paths->Join.Size = 0;
+        Leg->Join.Size = 0;
     }
     if (Flow->State != MpEstablished)
         return 0;
     if (MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 1, &Option))
     {
-        if (!Leg->Index || Size || Option.Size != Paths->Proof.Size || memcmp(Option.Bytes, Paths->Proof.Bytes, Option.Size) != 0)
+        if (!Leg->Index || Size || Option.Size != Leg->Proof.Size || memcmp(Option.Bytes, Leg->Proof.Bytes, Option.Size) != 0)
             return 0;
         tcp_ack_now(Pcb);
         return 1;
     }
+    if (!Size && !(Flags & TCP_FIN))
+        MpPathSignal(Leg, Header, First, Second, Length);
     MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 2, &Option);
     Data = MpPayload(Packet, 0, 1, &Copy);
     Valid = MpReadSpan(&Next, &Span, Option.Size ? &Option : NULL, Data, Size, Header->seqno - Leg->RemoteIsn, &Map);
@@ -556,10 +856,8 @@ MpPathInput(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *
 u8_t
 MpPathLength(MP_LEG *Leg, int Ack)
 {
-    MP_PATHS *Paths = Leg->Root->Paths;
-
-    if (Leg->Index && Paths->Join.Size)
-        return Paths->Join.Size;
+    if (Leg->Index && Leg->Join.Size)
+        return Leg->Join.Size;
     return Ack ? 12 : 28;
 }
 
@@ -578,11 +876,11 @@ MpPathOutput(MP_LEG *Leg, const struct tcp_hdr *Header, const struct pbuf *Packe
     void *Copy;
     int Valid;
 
-    if (Leg->Index && Paths->Join.Size)
+    if (Leg->Index && Leg->Join.Size)
     {
         if (TCPH_FLAGS(Header) & TCP_SYN)
             Leg->LocalIsn = Sequence;
-        *Output = Paths->Join;
+        *Output = Leg->Join;
         return !Size;
     }
     if (Size)
@@ -628,13 +926,17 @@ MpTcpCredit(struct tcp_pcb *Pcb, u16_t Length)
 
     if (!Leg || !Leg->Root->Paths || Leg->Root->Paths->ReturningCredit || Leg->Index != Leg->Root->Owner)
         return Length;
-    Other = Leg->Root->Leg[1 - Leg->Index].Pcb;
-    if (!Other || Other->state != ESTABLISHED)
-        return Length;
-    Credit = (u16_t)LWIP_MIN(Length, TCP_WND_MAX(Other) - Other->rcv_wnd);
-    if (Credit)
-        tcp_recved(Other, Credit);
-    return Length - Credit;
+    for (unsigned i = 0; i < MP_PATH_COUNT && Length; ++i)
+    {
+        Other = Leg->Root->Leg[i].Pcb;
+        if (Other == Pcb || !Other || Other->state != ESTABLISHED)
+            continue;
+        Credit = (u16_t)LWIP_MIN(Length, TCP_WND_MAX(Other) - Other->rcv_wnd);
+        if (Credit)
+            tcp_recved(Other, Credit);
+        Length -= Credit;
+    }
+    return Length;
 }
 
 err_t
@@ -700,13 +1002,25 @@ MpTcpTimer(struct tcp_pcb *Pcb)
         return;
     State = Leg->Root;
     Paths = State->Paths;
-    if (!Paths)
+    Owner = State->Leg[State->Owner].Pcb;
+    if (Leg->Down && Owner == Pcb)
     {
-        if (State->Connection.Initiator && !State->Connection.RemoteNoJoin && !State->Attempted && Ready(State))
-            Start(State);
+        MpTcpLost(Pcb);
+        Owner = State->Leg[State->Owner].Pcb;
+    }
+    if (Owner != Pcb && Leg->Down)
+    {
+        tcp_abandon(Pcb, 0);
         return;
     }
-    Owner = State->Leg[State->Owner].Pcb;
+    if (Owner == Pcb && !Leg->Down)
+    {
+        Advertise(State, Pcb);
+        OpenPaths(State, 1);
+        Paths = State->Paths;
+    }
+    if (!Paths)
+        return;
     if (Owner != Pcb)
     {
         MP_SUBFLOW *Flow = &Paths->Flow[Leg->Index];
@@ -716,22 +1030,22 @@ MpTcpTimer(struct tcp_pcb *Pcb)
             tcp_abandon(Pcb, 0);
             return;
         }
-        if (Flow->State == MpPreEstablished && Paths->Retry)
-            --Paths->Retry;
-        if (Flow->State == MpPreEstablished && !Paths->Retry)
+        if (Flow->State == MpPreEstablished && Leg->Retry)
+            --Leg->Retry;
+        if (Flow->State == MpPreEstablished && !Leg->Retry)
         {
-            if (Paths->Retries >= TCP_SYNMAXRTX)
+            if (Leg->Retries >= TCP_SYNMAXRTX)
             {
                 tcp_abandon(Pcb, 1);
                 return;
             }
-            ++Paths->Retries;
-            Paths->Retry = (u16_t)(1U << LWIP_MIN(Paths->Retries, 7));
+            ++Leg->Retries;
+            Leg->Retry = (u16_t)(1U << LWIP_MIN(Leg->Retries, 7));
             tcp_send_empty_ack(Pcb);
         }
         return;
     }
-    if (!State->Connection.SendFin && Paths->Head && Paths->Head->Sent && State->Connection.SendUna != State->Connection.SendNext &&
+    if (!State->Connection.SendFin && Paths->Head && Paths->Head->Started && State->Connection.SendUna != State->Connection.SendNext &&
         ++Paths->DataAge >= (u32_t)LWIP_MAX(Pcb->rto, 1) * (TCP_SLOW_INTERVAL / TCP_FAST_INTERVAL))
     {
         MP_TX *Tx = Paths->Head;
@@ -739,23 +1053,30 @@ MpTcpTimer(struct tcp_pcb *Pcb)
 
         while (Tx && State->Connection.SendUna - (Tx->Sequence + Tx->Size) <= INT64_MAX)
             Tx = Tx->Next;
-        LWIP_ASSERT("outstanding data", Tx && Tx->Sent);
-        Measure(State, Flows, 1);
-        for (unsigned i = 0; Tx && Tx->Sent && i < MP_PATH_COUNT; ++i)
+        LWIP_ASSERT("outstanding data", Tx && Tx->Started);
+        if (Tx && Tx->Started)
         {
-            unsigned Target = Tx->Sent == 1 ? 1 - i : i;
-            struct tcp_pcb *Other = State->Leg[Target].Pcb;
+            MP_SUBFLOW *Best;
 
-            if (Flows[Target].Credit < Tx->Size)
-                continue;
-            if (Tx->Sent & (1U << Target))
+            Measure(State, Flows, 1);
+            for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
+                if (Tx->Sent & (1U << i))
+                    Flows[i].Credit = 0;
+            Best = MpSelect(Flows, MP_PATH_COUNT, Tx->Size);
+            if (!Best)
             {
-                if (TCP_SEQ_LT(Other->lastack, Tx->Start[Target] + Tx->Size))
-                    continue;
+                Measure(State, Flows, 1);
+                for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
+                {
+                    struct tcp_pcb *Other = State->Leg[i].Pcb;
+
+                    if ((Tx->Sent & (1U << i)) && Other && TCP_SEQ_LT(Other->lastack, Tx->Start[i] + Tx->Size))
+                        Flows[i].Credit = 0;
+                }
+                Best = MpSelect(Flows, MP_PATH_COUNT, Tx->Size);
             }
-            if (Send(State, Tx, Target))
+            if (Best && Send(State, Tx, (unsigned)(Best - Flows)))
                 Paths->DataAge = 0;
-            break;
         }
     }
     Pump(State);

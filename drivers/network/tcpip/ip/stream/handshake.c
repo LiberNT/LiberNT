@@ -55,11 +55,11 @@ MpTcpAllowPath(PTCP_PCB Owner, PTCP_PCB Child)
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (!Connection || Owner->errf != TCPFinEventHandler)
         return FALSE;
-    LibIPAddressFromLwip(&Owner->local_ip, &Local);
-    LibIPAddressFromLwip(&Owner->remote_ip, &Remote);
+    LibIPAddressFromLwip(&Child->local_ip, &Local);
+    LibIPAddressFromLwip(&Child->remote_ip, &Remote);
     LockObject(Connection);
     Allow = Connection->SocketContext == Owner && !Connection->Closing && Connection->AddressFile &&
-            (Local.Type == IP_ADDRESS_V6 || TCPAuthorizeConnect(Connection, &Local, &Remote, WH2N(Owner->remote_port), Child->local_port));
+            (Local.Type == IP_ADDRESS_V6 || TCPAuthorizeConnect(Connection, &Local, &Remote, WH2N(Child->remote_port), Child->local_port));
     UnlockObject(Connection);
     return Allow && TCPAllocatePortForAddress(&Local, WH2N(Child->local_port)) != (UINT)-1;
 }
@@ -137,6 +137,7 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
     PNEIGHBOR_CACHE_ENTRY Neighbor;
     IP_ADDRESS Local;
     ip_addr_t Destination;
+    BOOLEAN Pinned;
     NTSTATUS Status;
     err_t Error;
 
@@ -150,6 +151,7 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
         (File->Address.Type != Remote->Type && !(File->DualStack && Remote->Type == IP_ADDRESS_V4)))
         return STATUS_INVALID_ADDRESS;
     Local = File->Address;
+    Pinned = !AddrIsUnspecified(&Local);
     if (Remote->Type == IP_ADDRESS_V4 && AddrIsUnspecified(&Local))
     {
         ULONG Flow = RouteFlowKey(0, IPPROTO_TCP, File->Port, Port);
@@ -179,6 +181,8 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
             return STATUS_INVALID_DEVICE_STATE;
         if (!MpTcpConnect(Connection->SocketContext))
             return STATUS_INSUFFICIENT_RESOURCES;
+        if (Pinned)
+            MpTcpPin(Connection->SocketContext);
     }
     Status = StreamQueue(Connection, &Connection->ConnectRequest, Request);
     if (Status != STATUS_PENDING)

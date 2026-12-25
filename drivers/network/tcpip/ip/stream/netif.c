@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <lwip/tcpip.h>
+#include "../../../inet/mptcp_tcp.h"
 #include "lwip/ethip6.h"
 #include "lwip/mld6.h"
 #include "lwip/prot/ethernet.h"
@@ -190,14 +191,143 @@ Fail:
     return Error;
 }
 
+int
+MpTcpSource(struct tcp_pcb *Owner, const ip_addr_t *Remote, ip_addr_t *Local)
+{
+    struct netif *Netif;
+
+    LWIP_ASSERT_CORE_LOCKED();
+    if (Owner->netif_idx != NETIF_NO_INDEX || ip_addr_isloopback(&Owner->local_ip))
+        return 0;
+    if (IP_IS_V6(Remote))
+    {
+        const ip_addr_t *Source;
+
+        if (ip6_addr_islinklocal(ip_2_ip6(Remote)) || ip6_addr_isipv4mappedipv6(ip_2_ip6(Remote)))
+            return 0;
+        Netif = ip6_route(IP6_ADDR_ANY6, ip_2_ip6(Remote));
+        if (!Netif || !netif_is_up(Netif) || !netif_is_link_up(Netif))
+            return 0;
+        Source = ip6_select_source_address(Netif, ip_2_ip6(Remote));
+        if (!Source || ip_addr_isloopback(Source) || ip6_addr_islinklocal(ip_2_ip6(Source)))
+            return 0;
+        *Local = *Source;
+        return 1;
+    }
+    else
+    {
+        IP_ADDRESS Destination, Address;
+        PNEIGHBOR_CACHE_ENTRY Neighbor;
+        BOOLEAN Selected;
+
+        LibIPAddressFromLwip(Remote, &Destination);
+        Neighbor = RouteIPv4(&Destination, NULL, 0);
+        if (!Neighbor)
+            return 0;
+        Netif = Neighbor->Interface->TCPContext;
+        Selected = Netif && netif_is_up(Netif) && netif_is_link_up(Netif) &&
+                   !ip4_addr_isbroadcast(ip_2_ip4(Remote), Netif) &&
+                   GetInterfaceSourceAddress(Neighbor->Interface, &Destination, &Neighbor->Address, &Address);
+        NBDereferenceNeighbor(Neighbor);
+        if (!Selected)
+            return 0;
+        LibIPAddressToLwip(&Address, Local);
+        return !ip_addr_isloopback(Local) && !ip_addr_cmp(Local, Remote);
+    }
+}
+
+int
+MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local)
+{
+    struct netif *Netif;
+
+    LWIP_ASSERT_CORE_LOCKED();
+    if (Owner->netif_idx != NETIF_NO_INDEX || ip_addr_isloopback(&Owner->local_ip))
+        return 0;
+    NETIF_FOREACH(Netif)
+    {
+        if (!netif_is_up(Netif) || !netif_is_link_up(Netif) || !Netif->hwaddr_len)
+            continue;
+        if (IP_IS_V4_VAL(Owner->local_ip))
+        {
+            const ip_addr_t *Candidate = netif_ip_addr4(Netif);
+
+            if (!ip_addr_isany(Candidate) && !ip_addr_isloopback(Candidate) &&
+                !ip_addr_cmp(Candidate, &Owner->local_ip) && !Position--)
+            {
+                *Local = *Candidate;
+                return 1;
+            }
+        }
+        else
+        {
+            for (unsigned i = 0; i < LWIP_IPV6_NUM_ADDRESSES; ++i)
+            {
+                const ip_addr_t *Candidate = netif_ip_addr6(Netif, i);
+
+                if (!ip6_addr_ispreferred(netif_ip6_addr_state(Netif, i)) ||
+                    ip6_addr_islinklocal(ip_2_ip6(Candidate)) || ip_addr_isloopback(Candidate) ||
+                    ip_addr_cmp(Candidate, &Owner->local_ip))
+                    continue;
+                if (!Position--)
+                {
+                    *Local = *Candidate;
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* IPv4 alias netifs deliberately have no state pointer. Their NTE still
+ * identifies the physical link. The TCP core keeps the netif alive. */
+static BOOLEAN
+OnInterface(struct netif *Netif, PIP_INTERFACE Interface)
+{
+    PLIST_ENTRY Entry;
+    KIRQL Irql;
+    BOOLEAN Found = FALSE;
+
+    LWIP_ASSERT_CORE_LOCKED();
+    if (Netif->state)
+        return Netif->state == Interface;
+    KeAcquireSpinLock(&NetTableListLock, &Irql);
+    for (Entry = NetTableListHead.Flink; Entry != &NetTableListHead; Entry = Entry->Flink)
+    {
+        PIP_NTE Nte = CONTAINING_RECORD(Entry, IP_NTE, ListEntry);
+
+        if (Nte->Interface == Interface && Nte->TCPContext == Netif)
+        {
+            Found = TRUE;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&NetTableListLock, Irql);
+    return Found;
+}
+
 static VOID
 UpdateCarrier(PIP_INTERFACE Interface)
 {
+    struct netif *Netif;
+    BOOLEAN Up;
+
     LWIP_ASSERT_CORE_LOCKED();
-    if (!Interface->AddressLength || IsInterfaceOperational(Interface))
-        netif_set_link_up(Interface->TCPContext);
-    else
-        netif_set_link_down(Interface->TCPContext);
+    Up = !Interface->AddressLength || IsInterfaceOperational(Interface);
+    NETIF_FOREACH(Netif)
+    {
+        if (!OnInterface(Netif, Interface))
+            continue;
+        if (Up)
+            netif_set_link_up(Netif);
+        else
+            netif_set_link_down(Netif);
+        MpTcpLinkState(netif_ip_addr4(Netif), Up);
+        for (unsigned i = 0; i < LWIP_IPV6_NUM_ADDRESSES; ++i)
+            if (ip6_addr_isvalid(netif_ip6_addr_state(Netif, i)))
+                MpTcpLinkState(netif_ip_addr6(Netif, i), Up);
+    }
 }
 
 VOID

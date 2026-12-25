@@ -531,11 +531,15 @@ CloseBinding(PLAN_ADAPTER Adapter)
     ASSERT(!Adapter->PendingSends);
     ASSERT(!Adapter->ReconfigureActive);
     Interface = Adapter->Context;
+    WriteUCharRelease(&Adapter->State, LAN_STATE_STOPPED);
     Adapter->Context = NULL;
     KeReleaseSpinLock(&Adapter->Lock, Irql);
     IoFreeWorkItem(Adapter->LinkWork);
     if (Interface && ReadBooleanAcquire(&Interface->Registered))
+    {
+        TCPUpdateInterfaceLinkStatus(Interface);
         IPUnregisterInterface(Interface);
+    }
     if (Interface)
         IPDestroyInterface(Interface);
     ExWaitForRundownProtectionRelease(&Adapter->RequestRundown);
