@@ -265,7 +265,92 @@ static void CheckChildren(const char *Name, HWND Window, COLORREF Parent, IDXGIS
     ReleaseDC(NULL, Screen);
 }
 
-static void TestPresent(const char *Name, DWORD Style, DXGI_SWAP_EFFECT Effect, BOOL Readable)
+/* The left half of the frame is red and the right half blue. The DC counts from the right */
+static void CheckMirrored(const char *Name, HWND Window, IDXGISwapChain *Chain, ID3D11Device *Device,
+                          ID3D11DeviceContext *Context)
+{
+    static UINT Pixels[400 * 300];
+    const COLORREF Red = RGB(255, 0, 0), Blue = RGB(0, 0, 255);
+    RECT Client, Frame, Area;
+    HDC Screen = GetDC(NULL);
+    ID3D11Texture2D *Buffer = NULL;
+
+    GetClientRect(Window, &Client);
+    GetWindowRect(Window, &Frame);
+    Area = Client;
+    MapWindowPoints(Window, NULL, (POINT *)&Area, 2);
+    ok(Area.left < Area.right, "%s: the client area is %ld to %ld\n", Name, Area.left, Area.right);
+    for (LONG Index = 0; Index < Client.right * Client.bottom; ++Index)
+        Pixels[Index] = Index % Client.right < Client.right / 2 ? 0xffff0000 : 0xff0000ff;
+    for (int Index = 0; Index < 3; ++Index)
+    {
+        ok(Chain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&Buffer) == S_OK, "%s: GetBuffer failed\n", Name);
+        Context->UpdateSubresource(Buffer, 0, NULL, Pixels, Client.right * sizeof(UINT), 0);
+        Buffer->Release();
+        ok(Chain->Present(1, 0) == S_OK, "%s: Present failed\n", Name);
+        ok(Flush() == S_OK, "%s: DwmFlush failed\n", Name);
+    }
+    ok(GetPixel(Screen, Area.left + 5, Area.top + 5) == Red, "%s: the left side is not red\n", Name);
+    ok(GetPixel(Screen, Area.right - 6, Area.top + 5) == Blue, "%s: the right side is not blue\n", Name);
+    for (int Whole = 0; Whole < 2; ++Whole)
+    {
+        const RECT *Bounds = Whole ? &Frame : &Area;
+        const int Width = Bounds->right - Bounds->left, Height = Bounds->bottom - Bounds->top;
+        const int Middle = (Area.left + Area.right) / 2;
+        const POINT Points[] = {{Area.left, Area.top}, {Area.right - 1, Area.top}, {Area.left, Area.bottom - 1},
+                                {Area.right - 1, Area.bottom - 1}, {Middle - 20, Area.top + 40},
+                                {Middle + 20, Area.top + 40}};
+        HDC Dc = Whole ? GetWindowDC(Window) : GetDC(Window);
+        HDC Memory = CreateCompatibleDC(Screen), Mirrored = CreateCompatibleDC(Screen);
+        HBITMAP Bitmap = CreateCompatibleBitmap(Screen, 1, 1), Large = CreateCompatibleBitmap(Screen, Width, Height);
+        HGDIOBJ Old = SelectObject(Memory, Bitmap), OldLarge = SelectObject(Mirrored, Large);
+
+        ok(GetLayout(Dc) == LAYOUT_RTL, "%s: the layout is %lx\n", Name, GetLayout(Dc));
+        SetLayout(Mirrored, LAYOUT_RTL);
+        ok(BitBlt(Mirrored, 0, 0, Width, Height, Dc, 0, 0, SRCCOPY), "%s: BitBlt failed\n", Name);
+        for (UINT Index = 0; Index < ARRAYSIZE(Points); ++Index)
+        {
+            const int X = Bounds->right - 1 - Points[Index].x, Y = Points[Index].y - Bounds->top;
+            const COLORREF Expected = GetPixel(Screen, Points[Index].x, Points[Index].y);
+            COLORREF Color = GetPixel(Dc, X, Y);
+
+            ok(Color == Expected, "%s: GetPixel %d, %u gives %06lx, expected %06lx\n", Name, Whole, Index, Color,
+               Expected);
+            ok(BitBlt(Memory, 0, 0, 1, 1, Dc, X, Y, SRCCOPY), "%s: BitBlt failed\n", Name);
+            Color = GetPixel(Memory, 0, 0);
+            ok(Color == Expected, "%s: BitBlt %d, %u gives %06lx, expected %06lx\n", Name, Whole, Index, Color,
+               Expected);
+            Color = GetPixel(Mirrored, X, Y);
+            ok(Color == Expected, "%s: the copy %d, %u gives %06lx, expected %06lx\n", Name, Whole, Index, Color,
+               Expected);
+        }
+        SelectObject(Memory, Old);
+        SelectObject(Mirrored, OldLarge);
+        DeleteObject(Bitmap);
+        DeleteObject(Large);
+        DeleteDC(Memory);
+        DeleteDC(Mirrored);
+        ReleaseDC(Window, Dc);
+    }
+    ReleaseDC(NULL, Screen);
+}
+
+/* A cloaked window is not on the screen, but its frames can still be read */
+static void CheckCloaked(const char *Name, HWND Window, IDXGISwapChain *Chain, ID3D11Device *Device,
+                         ID3D11DeviceContext *Context)
+{
+    const COLORREF Magenta = RGB(255, 0, 255);
+    BOOL Cloak = TRUE;
+
+    ok(SetAttribute(Window, DWMWA_CLOAK, &Cloak, sizeof(Cloak)) == S_OK, "%s: no cloak\n", Name);
+    PresentColor(Name, Chain, Device, Context, Magenta);
+    CheckRepeated(Name, "a present to a cloaked window", Window, Magenta);
+    Cloak = FALSE;
+    ok(SetAttribute(Window, DWMWA_CLOAK, &Cloak, sizeof(Cloak)) == S_OK, "%s: still cloaked\n", Name);
+    PresentFrame(Name, Chain, Device, Context);
+}
+
+static void TestPresent(const char *Name, DWORD Style, DXGI_SWAP_EFFECT Effect, BOOL Readable, DWORD ExStyle = 0)
 {
     DXGI_SWAP_CHAIN_DESC Desc = {};
     IDXGISwapChain *Chain = NULL;
@@ -273,8 +358,8 @@ static void TestPresent(const char *Name, DWORD Style, DXGI_SWAP_EFFECT Effect, 
     ID3D11DeviceContext *Context = NULL;
     HRESULT Result;
     BOOL NoTransitions = TRUE;
-    HWND Window = CreateWindowExW(WS_EX_TOPMOST, L"WindowRead", L"Window read", Style, 100, 100, 400, 300, NULL, NULL,
-                                  GetModuleHandleW(NULL), NULL);
+    HWND Window = CreateWindowExW(WS_EX_TOPMOST | ExStyle, L"WindowRead", L"Window read", Style, 100, 100, 400, 300,
+                                  NULL, NULL, GetModuleHandleW(NULL), NULL);
 
     ok(Window != NULL, "%s: CreateWindowExW failed: %lu\n", Name, GetLastError());
     if (Window == NULL)
@@ -300,10 +385,19 @@ static void TestPresent(const char *Name, DWORD Style, DXGI_SWAP_EFFECT Effect, 
     {
         for (int Frame = 0; Frame < 4; ++Frame)
             PresentFrame(Name, Chain, Device, Context);
-        CheckReads(Name, Window, Readable);
-        CheckBorders(Name, Window, Readable ? RGB(0, 255, 0) : RGB(255, 255, 255));
-        CheckChanges(Name, Window, Readable, Chain, Device, Context);
-        CheckChildren(Name, Window, Readable ? RGB(0, 255, 0) : RGB(255, 255, 255), Chain, Device, Context);
+        if (ExStyle & WS_EX_LAYOUTRTL)
+        {
+            CheckMirrored(Name, Window, Chain, Device, Context);
+        }
+        else
+        {
+            CheckReads(Name, Window, Readable);
+            CheckBorders(Name, Window, Readable ? RGB(0, 255, 0) : RGB(255, 255, 255));
+            CheckChanges(Name, Window, Readable, Chain, Device, Context);
+            CheckChildren(Name, Window, Readable ? RGB(0, 255, 0) : RGB(255, 255, 255), Chain, Device, Context);
+            if (Readable)
+                CheckCloaked(Name, Window, Chain, Device, Context);
+        }
         Chain->Release();
         Context->Release();
         Device->Release();
@@ -342,6 +436,7 @@ START_TEST(window_read)
     TestPresent("blt, caption, clipped children", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, DXGI_SWAP_EFFECT_DISCARD,
                 TRUE);
     TestPresent("blt, popup, clipped children", WS_POPUP | WS_CLIPCHILDREN, DXGI_SWAP_EFFECT_DISCARD, TRUE);
+    TestPresent("blt, right to left", WS_OVERLAPPEDWINDOW, DXGI_SWAP_EFFECT_DISCARD, TRUE, WS_EX_LAYOUTRTL);
     TestPresent("flip, caption", WS_OVERLAPPEDWINDOW, DXGI_SWAP_EFFECT_FLIP_DISCARD, FALSE);
     TestPresent("flip, popup", WS_POPUP, DXGI_SWAP_EFFECT_FLIP_DISCARD, FALSE);
     UnregisterClassW(L"WindowRead", Class.hInstance);
