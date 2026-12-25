@@ -292,8 +292,22 @@ static HRESULT CDECL png_decoder_initialize(struct decoder *iface, IStream *stre
         This->decoder_frame.num_colors = 0;
     }
 
+#ifdef __LIBERNT__
+    {
+        ULONGLONG row_size = ((ULONGLONG)This->decoder_frame.width * This->decoder_frame.bpp + 7) / 8;
+
+        if (!row_size || !This->decoder_frame.height || row_size > UINT_MAX / This->decoder_frame.height)
+        {
+            hr = WINCODEC_ERR_BADIMAGE;
+            goto end;
+        }
+        This->stride = row_size;
+        image_size = This->stride * This->decoder_frame.height;
+    }
+#else
     This->stride = (This->decoder_frame.width * This->decoder_frame.bpp + 7) / 8;
     image_size = This->stride * This->decoder_frame.height;
+#endif
 
     This->image_bits = malloc(image_size);
     if (!This->image_bits)
@@ -310,7 +324,11 @@ static HRESULT CDECL png_decoder_initialize(struct decoder *iface, IStream *stre
     }
 
     for (i=0; i<This->decoder_frame.height; i++)
+#ifdef __LIBERNT__
+        row_pointers[i] = This->image_bits + (SIZE_T)i * This->stride;
+#else
         row_pointers[i] = This->image_bits + i * This->stride;
+#endif
 
     png_read_image(png_ptr, row_pointers);
 

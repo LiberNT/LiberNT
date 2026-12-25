@@ -1,0 +1,304 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test images whose declared sizes do not fit the data or 32 bits
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#define COBJMACROS
+#include <apitest.h>
+#include <windows.h>
+#include <objbase.h>
+#include <wincodec.h>
+
+#define FILL 0x55
+
+typedef struct _BUFFER
+{
+    BYTE *Data;
+    ULONG Size;
+    ULONG Room;
+} BUFFER;
+
+static IWICImagingFactory *Factory;
+
+static void Append(BUFFER *Buffer, const void *Data, ULONG Size)
+{
+    if (Buffer->Size + Size > Buffer->Room)
+    {
+        Buffer->Room = (Buffer->Size + Size) * 2;
+        Buffer->Data = realloc(Buffer->Data, Buffer->Room);
+    }
+    if (Data)
+        memcpy(Buffer->Data + Buffer->Size, Data, Size);
+    else
+        memset(Buffer->Data + Buffer->Size, FILL, Size);
+    Buffer->Size += Size;
+}
+
+static void AppendByte(BUFFER *Buffer, BYTE Value)
+{
+    Append(Buffer, &Value, sizeof(Value));
+}
+
+static void AppendShort(BUFFER *Buffer, USHORT Value)
+{
+    Append(Buffer, &Value, sizeof(Value));
+}
+
+static void AppendLong(BUFFER *Buffer, ULONG Value)
+{
+    Append(Buffer, &Value, sizeof(Value));
+}
+
+static void AppendBigLong(BUFFER *Buffer, ULONG Value)
+{
+    AppendLong(Buffer, _byteswap_ulong(Value));
+}
+
+static void FreeBuffer(BUFFER *Buffer)
+{
+    free(Buffer->Data);
+    memset(Buffer, 0, sizeof(*Buffer));
+}
+
+static IStream *CreateStream(const void *Data, ULONG Size)
+{
+    HGLOBAL Memory = GlobalAlloc(GMEM_MOVEABLE, Size);
+    IStream *Stream = NULL;
+    HRESULT hr;
+
+    memcpy(GlobalLock(Memory), Data, Size);
+    GlobalUnlock(Memory);
+    hr = CreateStreamOnHGlobal(Memory, TRUE, &Stream);
+    ok(hr == S_OK, "CreateStreamOnHGlobal returned %#lx\n", hr);
+    return Stream;
+}
+
+static void CheckHeaps(void)
+{
+    HANDLE Heaps[64];
+    DWORD Count, i;
+
+    Count = GetProcessHeaps(ARRAY_SIZE(Heaps), Heaps);
+    ok(Count && Count <= ARRAY_SIZE(Heaps), "%lu heaps\n", Count);
+    for (i = 0; i < min(Count, ARRAY_SIZE(Heaps)); i++)
+        ok(HeapValidate(Heaps[i], 0, NULL), "Heap %lu is damaged\n", i);
+}
+
+static HRESULT OpenFrame(const BUFFER *Image, IWICBitmapFrameDecode **Frame)
+{
+    IWICBitmapDecoder *Decoder = NULL;
+    IStream *Stream = CreateStream(Image->Data, Image->Size);
+    HRESULT hr;
+
+    *Frame = NULL;
+    hr = IWICImagingFactory_CreateDecoderFromStream(Factory, Stream, NULL, WICDecodeMetadataCacheOnDemand, &Decoder);
+    if (SUCCEEDED(hr))
+    {
+        hr = IWICBitmapDecoder_GetFrame(Decoder, 0, Frame);
+        IWICBitmapDecoder_Release(Decoder);
+    }
+    IStream_Release(Stream);
+    return hr;
+}
+
+static ULONG Crc(const BYTE *Data, ULONG Size)
+{
+    ULONG Value = ~0u, i;
+
+    while (Size--)
+    {
+        Value ^= *Data++;
+        for (i = 0; i < 8; i++)
+            Value = (Value >> 1) ^ (Value & 1 ? 0xedb88320 : 0);
+    }
+    return ~Value;
+}
+
+static void AppendChunk(BUFFER *Image, const char *Type, const BUFFER *Body)
+{
+    ULONG Start;
+
+    AppendBigLong(Image, Body->Size);
+    Start = Image->Size;
+    Append(Image, Type, 4);
+    if (Body->Size)
+        Append(Image, Body->Data, Body->Size);
+    AppendBigLong(Image, Crc(Image->Data + Start, Image->Size - Start));
+}
+
+static void AppendPngHeader(BUFFER *Image, ULONG Width, ULONG Height, BYTE Depth, BYTE Color, BYTE Interlace)
+{
+    static const BYTE Signature[] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
+    BUFFER Body = { 0 };
+
+    Append(Image, Signature, sizeof(Signature));
+    AppendBigLong(&Body, Width);
+    AppendBigLong(&Body, Height);
+    AppendByte(&Body, Depth);
+    AppendByte(&Body, Color);
+    AppendByte(&Body, 0);
+    AppendByte(&Body, 0);
+    AppendByte(&Body, Interlace);
+    AppendChunk(Image, "IHDR", &Body);
+    FreeBuffer(&Body);
+}
+
+static ULONG Adler(const BUFFER *Rows)
+{
+    ULONG a = 1, b = 0, i;
+
+    for (i = 0; i < Rows->Size; i++)
+    {
+        a = (a + Rows->Data[i]) % 65521;
+        b = (b + a) % 65521;
+    }
+    return b << 16 | a;
+}
+
+static void BuildPng(BUFFER *Image, ULONG Width, ULONG Height, BYTE Depth, BYTE Color, BYTE Interlace,
+                     ULONG RowSize, ULONG RowCount)
+{
+    BUFFER Rows = { 0 }, Body = { 0 }, Empty = { 0 };
+    ULONG Offset, Chunk;
+
+    AppendPngHeader(Image, Width, Height, Depth, Color, Interlace);
+    while (RowCount--)
+    {
+        AppendByte(&Rows, 0);
+        Append(&Rows, NULL, RowSize);
+    }
+    AppendShort(&Body, 0x0178);
+    for (Offset = 0; Offset < Rows.Size; Offset += Chunk)
+    {
+        Chunk = min(Rows.Size - Offset, 0xffff);
+        AppendByte(&Body, Offset + Chunk == Rows.Size);
+        AppendShort(&Body, (USHORT)Chunk);
+        AppendShort(&Body, (USHORT)~Chunk);
+        Append(&Body, Rows.Data + Offset, Chunk);
+    }
+    AppendBigLong(&Body, Adler(&Rows));
+    AppendChunk(Image, "IDAT", &Body);
+    AppendChunk(Image, "IEND", &Empty);
+    FreeBuffer(&Rows);
+    FreeBuffer(&Body);
+}
+
+static void Test_Png(void)
+{
+    static const struct
+    {
+        ULONG Width, Height;
+        BYTE Depth, Color, Interlace;
+        ULONG RowSize, RowCount;
+        HRESULT Result;
+    } Cases[] =
+    {
+        { 4296, 20, 8, 0, 0, 4296, 20, S_OK },
+        { 1074, 20, 8, 6, 0, 4296, 20, S_OK },
+        { 34368, 20, 1, 0, 0, 4296, 20, S_OK },
+        { 4296, 999760, 8, 0, 0, 4296, 2, WINCODEC_ERR_BADIMAGE },
+        { 1074, 999760, 8, 6, 0, 4296, 2, WINCODEC_ERR_BADIMAGE },
+        { 34368, 999760, 1, 0, 0, 4296, 2, WINCODEC_ERR_BADIMAGE },
+        { 4296, 999760, 8, 0, 1, 537, 2, WINCODEC_ERR_BADIMAGE },
+    };
+    IWICBitmapFrameDecode *Frame;
+    BUFFER Image = { 0 };
+    BYTE *Pixels;
+    ULONG i, j, Size;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        BuildPng(&Image, Cases[i].Width, Cases[i].Height, Cases[i].Depth, Cases[i].Color, Cases[i].Interlace,
+                 Cases[i].RowSize, Cases[i].RowCount);
+        hr = OpenFrame(&Image, &Frame);
+        ok(hr == Cases[i].Result, "%lu: returned %#lx\n", i, hr);
+        if (hr == S_OK)
+        {
+            Size = Cases[i].RowSize * Cases[i].RowCount;
+            Pixels = calloc(1, Size);
+            hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, Cases[i].RowSize, Size, Pixels);
+            ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+            for (j = 0; j < Size && Pixels[j] == FILL; j++);
+            ok(j == Size, "%lu: wrong byte at %lu\n", i, j);
+            free(Pixels);
+            IWICBitmapFrameDecode_Release(Frame);
+        }
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
+static const struct
+{
+    const char *Name;
+    void (*Function)(void);
+} Tests[] =
+{
+    { "Png", Test_Png },
+};
+
+static void RunChild(const char *Name)
+{
+    ULONG i;
+    HRESULT hr;
+
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(hr == S_OK, "CoInitializeEx returned %#lx\n", hr);
+    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory,
+                          (void **)&Factory);
+    ok(hr == S_OK, "CoCreateInstance returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    for (i = 0; i < ARRAY_SIZE(Tests); i++)
+        if (!strcmp(Name, Tests[i].Name))
+            Tests[i].Function();
+    IWICImagingFactory_Release(Factory);
+    CoUninitialize();
+}
+
+START_TEST(ImageSizes)
+{
+    char Path[MAX_PATH], Command[MAX_PATH + 64];
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limit = { 0 };
+    PROCESS_INFORMATION Process;
+    STARTUPINFOA Startup;
+    HANDLE Job;
+    DWORD ExitCode;
+    char **Arguments;
+    ULONG i;
+
+    if (winetest_get_mainargs(&Arguments) >= 3)
+    {
+        RunChild(Arguments[2]);
+        return;
+    }
+    GetModuleFileNameA(NULL, Path, ARRAY_SIZE(Path));
+    Job = CreateJobObjectA(NULL, NULL);
+    ok(Job != NULL, "CreateJobObject failed with %lu\n", GetLastError());
+    Limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+    Limit.ProcessMemoryLimit = 0x20000000;
+    ok(SetInformationJobObject(Job, JobObjectExtendedLimitInformation, &Limit, sizeof(Limit)),
+       "SetInformationJobObject failed with %lu\n", GetLastError());
+    for (i = 0; i < ARRAY_SIZE(Tests); i++)
+    {
+        memset(&Startup, 0, sizeof(Startup));
+        Startup.cb = sizeof(Startup);
+        sprintf(Command, "\"%s\" ImageSizes %s", Path, Tests[i].Name);
+        fflush(stdout);
+        ok(CreateProcessA(NULL, Command, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &Startup, &Process),
+           "CreateProcess failed with %lu\n", GetLastError());
+        ok(AssignProcessToJobObject(Job, Process.hProcess), "AssignProcessToJobObject failed with %lu\n", GetLastError());
+        ResumeThread(Process.hThread);
+        WaitForSingleObject(Process.hProcess, INFINITE);
+        ExitCode = ~0u;
+        GetExitCodeProcess(Process.hProcess, &ExitCode);
+        ok(ExitCode == 0, "%s: the child process ended with %#lx\n", Tests[i].Name, ExitCode);
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+    }
+    CloseHandle(Job);
+}
