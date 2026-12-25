@@ -50,13 +50,21 @@ extern void func_ShortNameReplace(void);
 extern void func_ShortNameReuse(void);
 extern void func_ShortNameMove(void);
 extern void func_UsnJournalLifecycle(void);
+extern void func_UsnJournalPersist(void);
 extern void func_UsnJournalMapped(void);
 extern void func_UsnJournalRecords(void);
 extern void func_UsnJournalFileData(void);
 extern void func_UsnJournalPage(void);
 extern void func_UsnJournalWait(void);
+extern void func_UsnJournalTimeout(void);
 extern void func_UsnJournalLock(void);
 extern void func_UsnJournalMetadata(void);
+extern void func_UsnJournalAllocation(void);
+extern void func_UsnJournalStreamRename(void);
+extern void func_UsnJournalMarkHandle(void);
+extern void func_UsnJournalReplace(void);
+extern void func_UsnJournalTrim(void);
+extern void func_UsnJournalMappedWriter(void);
 extern void func_StreamAfterChange(void);
 
 const struct test winetest_testlist[] =
@@ -103,13 +111,21 @@ const struct test winetest_testlist[] =
     { "ShortNameReuse", func_ShortNameReuse },
     { "ShortNameMove", func_ShortNameMove },
     { "UsnJournalLifecycle", func_UsnJournalLifecycle },
+    { "UsnJournalPersist", func_UsnJournalPersist },
     { "UsnJournalMapped", func_UsnJournalMapped },
     { "UsnJournalRecords", func_UsnJournalRecords },
     { "UsnJournalFileData", func_UsnJournalFileData },
     { "UsnJournalPage", func_UsnJournalPage },
     { "UsnJournalWait", func_UsnJournalWait },
+    { "UsnJournalTimeout", func_UsnJournalTimeout },
     { "UsnJournalLock", func_UsnJournalLock },
     { "UsnJournalMetadata", func_UsnJournalMetadata },
+    { "UsnJournalAllocation", func_UsnJournalAllocation },
+    { "UsnJournalStreamRename", func_UsnJournalStreamRename },
+    { "UsnJournalMarkHandle", func_UsnJournalMarkHandle },
+    { "UsnJournalReplace", func_UsnJournalReplace },
+    { "UsnJournalTrim", func_UsnJournalTrim },
+    { "UsnJournalMappedWriter", func_UsnJournalMappedWriter },
     { "StreamAfterChange", func_StreamAfterChange },
     { 0, 0 }
 };

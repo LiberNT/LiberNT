@@ -1174,3 +1174,92 @@ MasterFileTable::DeallocateFileRecord(
         ByteOffset,
         (UCHAR)(BitmapByte & ~BitMask));
 }
+
+NTSTATUS
+MasterFileTable::HideFileRecordKeepingImage(
+    _Inout_ PFileRecord File)
+{
+    PAttribute BitmapAttribute;
+    ULONG FileRecordNumber;
+    USHORT OldSequenceNumber;
+    ULONG OldFlags;
+    USHORT SequenceNumber;
+    ULONGLONG ByteOffset;
+    UCHAR BitmapByte;
+    UCHAR BitMask;
+    NTSTATUS Status;
+
+    if (!DiskVolume || DiskVolume->IsReadOnly ||
+        !MFTFile || !File || !File->Data || !File->Header ||
+        !(File->Header->Flags & FR_IN_USE) ||
+        File->Header->BaseFileRecord != 0 ||
+        File->RecordNumber < MFT_FIRST_ORDINARY_FILE_RECORD)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    FileRecordNumber = File->RecordNumber;
+    BitmapAttribute = MFTFile->GetAttribute(TypeBitmap, NULL);
+    if (!BitmapAttribute)
+        return STATUS_FILE_CORRUPT_ERROR;
+    ByteOffset = FileRecordNumber >> 3;
+    Status = ReadMftBitmapByte(
+        MFTFile,
+        BitmapAttribute,
+        ByteOffset,
+        &BitmapByte);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    BitMask = (UCHAR)(1u << (FileRecordNumber & 7));
+    if (!(BitmapByte & BitMask))
+        return STATUS_NOT_FOUND;
+
+    /*
+     * Keep the record image (attributes, links and the $J run list) for
+     * a raw-layout match with Windows.  Only the in-use bit is dropped and
+     * the sequence advances; the allocation bitmap is updated after the
+     * record itself so a failure leaves the slot allocated rather than a
+     * later allocation overwriting a live record.
+     */
+    OldSequenceNumber = File->Header->SequenceNumber;
+    OldFlags = File->Header->Flags;
+    SequenceNumber = (USHORT)(OldSequenceNumber + 1);
+    if (SequenceNumber == 0)
+        SequenceNumber = 1;
+    File->Header->SequenceNumber = SequenceNumber;
+    File->Header->Flags = OldFlags & ~FR_IN_USE;
+    Status = WriteFileRecordToMFT(File);
+    if (!NT_SUCCESS(Status))
+    {
+        File->Header->SequenceNumber = OldSequenceNumber;
+        File->Header->Flags = OldFlags;
+        return Status;
+    }
+    if (FileRecordNumber < FreeRecordHint)
+        FreeRecordHint = FileRecordNumber;
+    return WriteMftBitmapByte(
+        MFTFile,
+        ByteOffset,
+        (UCHAR)(BitmapByte & ~BitMask));
+}
+
+NTSTATUS
+MasterFileTable::ReadFileRecordImage(
+    _In_ ULONG FileRecordNumber,
+    _Out_writes_bytes_(BufferLength) PUCHAR Buffer,
+    _In_ ULONG BufferLength)
+{
+    ULONG Length;
+
+    if (!MFTFile || !MFTDataAttr || !Buffer ||
+        FileRecordSize == 0 || BufferLength < FileRecordSize)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Length = FileRecordSize;
+    return MFTFile->CopyData(
+        MFTDataAttr,
+        Buffer,
+        &Length,
+        (ULONGLONG)FileRecordNumber * FileRecordSize);
+}

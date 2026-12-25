@@ -519,6 +519,100 @@ Restore:
     return Status;
 }
 
+NTSTATUS
+FileRecord::GetUpdateSequenceNumber(
+    _Out_ PUINT64 Usn)
+{
+    PAttribute Attribute;
+    PStandardInformationEx Standard;
+    NTSTATUS Status;
+
+    if (!Usn)
+        return STATUS_INVALID_PARAMETER;
+    *Usn = 0;
+    Status = GetStandardInformationForUpdate(
+        &Attribute,
+        &Standard);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Attribute->Resident.DataLength <
+        FIELD_OFFSET(StandardInformationEx, UpdateSequenceNumber) +
+            sizeof(UINT64))
+    {
+        return STATUS_SUCCESS;
+    }
+    *Usn = Standard->UpdateSequenceNumber;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FileRecord::SetUpdateSequenceNumber(
+    _In_ UINT64 Usn)
+{
+    PAttribute Attribute;
+    PStandardInformationEx Standard;
+    PUCHAR RecordBackup;
+    NTSTATUS Status;
+
+    if (!DiskVolume || !Header || !Data)
+        return STATUS_INVALID_PARAMETER;
+    if (DiskVolume->IsReadOnly)
+        return STATUS_MEDIA_WRITE_PROTECTED;
+    if (!(Header->Flags & FR_IN_USE) ||
+        Header->BaseFileRecord != 0)
+    {
+        return STATUS_FILE_DELETED;
+    }
+
+    Status = GetStandardInformationForUpdate(
+        &Attribute,
+        &Standard);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Attribute->Resident.DataLength <
+        FIELD_OFFSET(StandardInformationEx, UpdateSequenceNumber) +
+            sizeof(UINT64))
+    {
+        if (Usn == 0)
+            return STATUS_SUCCESS;
+        Status = ResizeResidentData(
+            Attribute,
+            sizeof(StandardInformationEx));
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Status = GetStandardInformationForUpdate(
+            &Attribute,
+            &Standard);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    if (Standard->UpdateSequenceNumber == Usn)
+        return STATUS_SUCCESS;
+
+    RecordBackup =
+        new(PagedPool, TAG_FILE_RECORD)
+            UCHAR[RecordBufferSize];
+    if (!RecordBackup)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(RecordBackup,
+                  Data,
+                  RecordBufferSize);
+
+    Standard->UpdateSequenceNumber = Usn;
+    Status = DiskVolume->MFT->WriteFileRecordToMFT(this);
+    if (!NT_SUCCESS(Status))
+    {
+        RtlCopyMemory(Data,
+                      RecordBackup,
+                      RecordBufferSize);
+        Header =
+            reinterpret_cast<PFileRecordHeader>(Data);
+        ClearDataRunCache();
+    }
+    delete[] RecordBackup;
+    return Status;
+}
+
 BOOLEAN
 FileRecord::IsCaseSensitiveDirectory()
 {

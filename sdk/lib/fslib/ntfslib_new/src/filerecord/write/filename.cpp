@@ -465,6 +465,7 @@ FileRecord::SynchronizeFileNameInformation(
     _In_ ULONG StorageFlags)
 {
     ULONGLONG FileReference;
+    ULONG RecordStorageFlags;
     ULONG Offset;
     NTSTATUS Status;
 
@@ -512,6 +513,15 @@ FileRecord::SynchronizeFileNameInformation(
     FileReference =
         ((ULONGLONG)Header->SequenceNumber << 48) |
         RecordNumber;
+    /*
+     * The journal's own $FILE_NAME never carries the sparse bit, even
+     * though its named $J stream makes the file (and its index entry)
+     * sparse on disk.  Keep that record name at its original flags while
+     * still propagating the storage flags to the parent index entry.
+     */
+    RecordStorageFlags = StorageFlags;
+    if ((Header->Flags & FR_IS_EXTENSION) && Header->BaseFileRecord == 0)
+        RecordStorageFlags &= ~(FILE_PERM_SPARSE | FILE_PERM_COMPRESSED);
 
     /* Names in extension records are listed; every name's parent entry carries the copy. */
     if (FindAttributeInRecord(TypeAttributeList, NULL, NULL))
@@ -561,7 +571,7 @@ FileRecord::SynchronizeFileNameInformation(
                                          DataSize,
                                          EaInformation,
                                          ReparseTag,
-                                         StorageFlags);
+                                         RecordStorageFlags);
     }
 
     Offset = Header->AttributeOffset;
@@ -640,7 +650,7 @@ FileRecord::SynchronizeFileNameInformation(
         DataSize,
         EaInformation,
         ReparseTag,
-        StorageFlags);
+        RecordStorageFlags);
 }
 
 BOOLEAN

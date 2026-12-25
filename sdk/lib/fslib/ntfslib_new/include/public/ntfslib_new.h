@@ -309,6 +309,27 @@ typedef struct NtfsExtendedAttributeUpdate
     const UCHAR* Value;
 } NtfsExtendedAttributeUpdate, *PNtfsExtendedAttributeUpdate;
 
+/* USNs are byte offsets into $Extend\$UsnJrnl:$J. */
+typedef struct NtfsUsnJournalInformation
+{
+    UINT64 JournalId;
+    UINT64 FirstUsn;
+    UINT64 NextUsn;
+    UINT64 LowestValidUsn;
+    UINT64 MaxUsn;
+    UINT64 MaximumSize;
+    UINT64 AllocationDelta;
+} NtfsUsnJournalInformation, *PNtfsUsnJournalInformation;
+
+#define NTFS_USN_PAGE_SIZE 0x1000
+
+/* Receives one raw USN_RECORD_V2 from $J; a failing status stops the walk. */
+typedef NTSTATUS (*PNtfsUsnJournalRecordCallback)(
+    void* Context,
+    const UCHAR* Record,
+    ULONG RecordLength,
+    UINT64 Usn);
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -807,6 +828,96 @@ NtfsFileRecordQueryDataStreams(
     _In_ NtfsFileRecord *FileRecord,
     _Out_opt_ PNtfsDataStreamInformation Streams,
     _Inout_ PULONG StreamCount);
+
+/* Change journal functions; mutating calls need PASSIVE_LEVEL and exclusive metadata. */
+
+/* Sizes Windows uses for a journal created with the requested values. */
+NTSTATUS
+NtfsVolumeUsnJournalComputeSize(
+    _In_ PNtfsVolume DiskVolume,
+    _In_ UINT64 RequestedMaximumSize,
+    _In_ UINT64 RequestedAllocationDelta,
+    _Out_ PUINT64 MaximumSize,
+    _Out_ PUINT64 AllocationDelta);
+
+/* Returns STATUS_JOURNAL_NOT_ACTIVE when $Extend does not link $UsnJrnl. */
+NTSTATUS
+NtfsVolumeUsnJournalLoad(
+    _In_ PNtfsVolume DiskVolume,
+    _Out_ PNtfsUsnJournalInformation Information);
+
+/* Lenient iterator; zero starts at FirstUsn; validate starts with ValidateStart first. */
+NTSTATUS
+NtfsVolumeUsnJournalRead(
+    _In_ PNtfsVolume DiskVolume,
+    _In_ UINT64 StartUsn,
+    _In_ PNtfsUsnJournalRecordCallback Callback,
+    _In_opt_ void* Context,
+    _Out_opt_ PUINT64 NextUsn);
+
+/* StartUsn zero means FirstUsn; negative values are invalid; below FirstUsn is ENTRY_DELETED. */
+NTSTATUS
+NtfsVolumeUsnJournalValidateStart(
+    _In_ PNtfsVolume DiskVolume,
+    _In_ UINT64 StartUsn);
+
+/* Creates $UsnJrnl under $Extend when absent, or reconfigures an active journal. */
+NTSTATUS
+NtfsVolumeUsnJournalCreate(
+    _In_ PNtfsVolume DiskVolume,
+    _In_ UINT64 RequestedMaximumSize,
+    _In_ UINT64 RequestedAllocationDelta,
+    _Out_ PNtfsUsnJournalInformation Information);
+
+/* Unlinks $UsnJrnl and clears every file's persisted $STANDARD_INFORMATION USN. */
+NTSTATUS
+NtfsVolumeUsnJournalDelete(
+    _In_ PNtfsVolume DiskVolume);
+
+/* FirstUsn advances to floor((NextUsn - MaximumSize) / AllocationDelta) * AllocationDelta. */
+NTSTATUS
+NtfsVolumeUsnJournalTrim(
+    _In_ PNtfsVolume DiskVolume,
+    _Out_opt_ PNtfsUsnJournalInformation Information);
+
+/* A matching File or FileReference persists the close USN; other files are skipped. */
+NTSTATUS
+NtfsVolumeUsnJournalAppend(
+    _In_ PNtfsVolume DiskVolume,
+    _In_opt_ PNtfsFileRecord File,
+    _In_ UINT64 FileReference,
+    _Inout_updates_bytes_(RecordLength) PUCHAR Record,
+    _In_ ULONG RecordLength,
+    _Out_opt_ PUINT64 Usn,
+    _Out_opt_ PNtfsUsnJournalInformation Information);
+
+/* Clears every file's persisted $STANDARD_INFORMATION USN. */
+NTSTATUS
+NtfsVolumeUsnJournalResetFileUsns(
+    _In_ PNtfsVolume DiskVolume);
+
+/* NTFS 3.x $STANDARD_INFORMATION carries the persisted USN at 0x40. */
+NTSTATUS
+NtfsFileRecordGetUsn(
+    _In_ PNtfsFileRecord File,
+    _Out_ PUINT64 Usn);
+
+NTSTATUS
+NtfsFileRecordSetUsn(
+    _In_ PNtfsFileRecord File,
+    _In_ UINT64 Usn);
+
+NTSTATUS
+NtfsVolumeReadFileUsn(
+    _In_ PNtfsVolume DiskVolume,
+    _In_ UINT64 FileReference,
+    _Out_ PUINT64 Usn);
+
+NTSTATUS
+NtfsVolumeWriteFileUsn(
+    _In_ PNtfsVolume DiskVolume,
+    _In_ UINT64 FileReference,
+    _In_ UINT64 Usn);
 
 /* LFS functions */
 ULONG

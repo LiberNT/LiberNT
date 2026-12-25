@@ -186,6 +186,7 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     IO_STATUS_BLOCK IoStatus;
     BOOLEAN WriteAcquired = FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN UsnMappedFlush = FALSE;
 
     if (!FileCB)
     {
@@ -215,6 +216,15 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         goto Complete;
     }
     WriteAcquired = TRUE;
+    if (FileCB->FileRec && FileCB->StreamCB &&
+        FileCB->RequestedType == TypeData &&
+        !(FileCB->RequestedStream && FileCB->RequestedStream[0]) &&
+        FileObject->SectionObjectPointer != NULL &&
+        (FileObject->PrivateCacheMap == NULL ||
+         FileObject->SectionObjectPointer->DataSectionObject != NULL))
+    {
+        UsnMappedFlush = TRUE;
+    }
 
     /* Hold the file still so no new data lands while its pages are written. */
     KeEnterCriticalRegion();
@@ -223,7 +233,11 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     Status = NtfsFlushStatus(VolCB, STATUS_SUCCESS);
     if (NT_SUCCESS(Status) && FileObject->SectionObjectPointer)
     {
+        if (UsnMappedFlush)
+            FileCB->UsnFlushMapped = TRUE;
         CcFlushCache(FileObject->SectionObjectPointer, NULL, 0, &IoStatus);
+        if (UsnMappedFlush)
+            FileCB->UsnFlushMapped = FALSE;
         Status = NtfsFlushStatus(VolCB, IoStatus.Status);
     }
     if (NT_SUCCESS(Status))
@@ -237,6 +251,8 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
+    if (NT_SUCCESS(Status) && UsnMappedFlush)
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_DATA_OVERWRITE, NULL);
 
 Complete:
     Status = NtfsFlushStatus(VolCB, Status);

@@ -1074,6 +1074,108 @@ MasterFileTable::DeleteFileInDirectory(
 }
 
 NTSTATUS
+MasterFileTable::UnlinkFileInDirectoryKeepingRecord(
+    _Inout_ PFileRecord Parent,
+    _In_reads_(NameLength) PWCHAR Name,
+    _In_ ULONG NameLength,
+    _Out_opt_ PBOOLEAN RecordUnlinked)
+{
+    PFileRecord Child = NULL;
+    ULONGLONG ChildReference;
+    PAttribute NameAttribute;
+    PAttribute AliasAttribute;
+    PFileNameEx NameValue;
+    PFileNameEx AliasValue;
+    ULONGLONG ParentReference;
+    UNICODE_STRING NameString;
+    UNICODE_STRING AliasString = {};
+    WCHAR AliasName[NTFS_MAX_FILE_NAME_LENGTH + 1];
+    NTSTATUS Status;
+
+    if (RecordUnlinked)
+        *RecordUnlinked = FALSE;
+    if (!Parent || !Name || !DiskVolume ||
+        NameLength == 0 ||
+        NameLength > NTFS_MAX_FILE_NAME_LENGTH ||
+        Name[NameLength] != 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (DiskVolume->IsReadOnly)
+        return STATUS_ACCESS_DENIED;
+    if (Parent->DiskVolume != DiskVolume ||
+        !Parent->Header ||
+        Parent->BaseRecordOwner ||
+        !(Parent->Header->Flags & FR_IN_USE) ||
+        !(Parent->Header->Flags & FR_IS_DIRECTORY))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Status = LookupChildInParent(
+        Parent,
+        Name,
+        &Child,
+        &ChildReference);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Child->Header->Flags & FR_IS_DIRECTORY)
+    {
+        Status = STATUS_FILE_IS_A_DIRECTORY;
+        goto Done;
+    }
+    if (Child->Header->BaseFileRecord != 0)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto Done;
+    }
+
+    ParentReference = MakeFileReference(Parent);
+    NameString = NtfsMakeCountedUnicodeString(
+        Name,
+        NameLength * sizeof(WCHAR));
+    Status = FindFileNamePair(
+        Child,
+        ParentReference,
+        &NameString,
+        &NameAttribute,
+        &NameValue,
+        &AliasAttribute,
+        &AliasValue);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+    if (AliasAttribute)
+        AliasString = CaptureAlias(AliasValue, AliasName);
+
+    {
+        Directory ParentIndex(DiskVolume);
+
+        Status = ParentIndex.RemoveFileFromDirectory(
+            Parent,
+            ChildReference,
+            &NameString);
+        if (!NT_SUCCESS(Status))
+            goto Done;
+        if (AliasAttribute)
+        {
+            Status = ParentIndex.RemoveFileFromDirectory(
+                Parent,
+                ChildReference,
+                &AliasString);
+            if (!NT_SUCCESS(Status))
+                goto Done;
+        }
+    }
+
+    Status = HideFileRecordKeepingImage(Child);
+    if (NT_SUCCESS(Status) && RecordUnlinked)
+        *RecordUnlinked = TRUE;
+
+Done:
+    delete Child;
+    return Status;
+}
+
+NTSTATUS
 MasterFileTable::DeleteLookedUpChild(
     _Inout_ PFileRecord Parent,
     _Inout_ PFileRecord Child,

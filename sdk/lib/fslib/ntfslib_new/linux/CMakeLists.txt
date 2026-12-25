@@ -63,6 +63,7 @@ add_library(ntfslib_linux STATIC
     "${NTFSLIB_ROOT}/src/volume/metadata/volume.cpp"
     "${NTFSLIB_ROOT}/src/volume/disk.cpp"
     "${NTFSLIB_ROOT}/src/volume/volume.cpp"
+    "${NTFSLIB_ROOT}/src/usn/usn.cpp"
     "${NTFSLIB_ROOT}/src/util.cpp"
 )
 
@@ -189,6 +190,12 @@ if(BUILD_TESTING)
         "${NTFSLIB_ROOT}/include/internal")
     target_link_libraries(ntfslib_corrupt_mft_test PRIVATE ntfslib_linux ntfslib_format_host)
     add_test(NAME ntfslib_linux_corrupt_mft COMMAND ntfslib_corrupt_mft_test)
+
+    add_executable(ntfslib_usn_journal_test tests/usn_journal.cpp)
+    target_include_directories(ntfslib_usn_journal_test PRIVATE
+        "${NTFSLIB_ROOT}/include/internal")
+    target_link_libraries(ntfslib_usn_journal_test PRIVATE ntfslib_linux ntfslib_format_host)
+    add_test(NAME ntfslib_linux_usn_journal COMMAND ntfslib_usn_journal_test)
 
     add_executable(ntfslib_damaged_sizes_test tests/damaged_sizes.cpp)
     target_include_directories(ntfslib_damaged_sizes_test PRIVATE

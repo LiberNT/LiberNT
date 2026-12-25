@@ -2883,9 +2883,11 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                     case FSCTL_CREATE_USN_JOURNAL:
                     case FSCTL_DELETE_USN_JOURNAL:
                     case FSCTL_READ_USN_JOURNAL:
+                    case FSCTL_READ_UNPRIVILEGED_USN_JOURNAL:
                     case FSCTL_ENUM_USN_DATA:
                     case FSCTL_READ_FILE_USN_DATA:
                     case FSCTL_WRITE_USN_CLOSE_RECORD:
+                    case FSCTL_MARK_HANDLE:
                         Status = NtfsUsnFileSystemControl(VolumeDeviceObject, Irp);
                         if (TopLevel) { IoSetTopLevelIrp(NULL); }
                         FsRtlExitFileSystem();

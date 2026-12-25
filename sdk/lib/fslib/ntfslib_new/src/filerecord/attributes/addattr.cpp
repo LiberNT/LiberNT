@@ -2041,7 +2041,8 @@ FileRecord::ReplaceNonResidentMappingPairs(
     _Out_ PNonResidentMappingUpdate* MappingUpdate,
     _Out_opt_ PFileRecord* ResultOwner,
     _In_opt_ PFileRecord StagedOwner,
-    _Out_opt_ NTSTATUS* RecoveryStatus)
+    _Out_opt_ NTSTATUS* RecoveryStatus,
+    _In_ BOOLEAN KeepSparse)
 {
     PNonResidentMappingUpdate Update = NULL;
     PNONRESIDENT_MAPPING_NEW_EXTENT NewTail = NULL;
@@ -2098,6 +2099,10 @@ FileRecord::ReplaceNonResidentMappingPairs(
     if (ResultOwner)
         *ResultOwner = NULL;
     Attribute = *TargetAttribute;
+    /* A preallocating sparse writer keeps ATTR_SPARSE without sparse runs. */
+    Sparse = KeepSparse &&
+             Attribute->IsNonResident &&
+             (Attribute->Flags & ATTR_SPARSE) != 0;
 
     /*
      * Mutation helpers for an extension-owned stream execute on that extent
@@ -2119,7 +2124,8 @@ FileRecord::ReplaceNonResidentMappingPairs(
                 MappingUpdate,
                 ResultOwner,
                 StagedOwner,
-                RecoveryStatus);
+                RecoveryStatus,
+                KeepSparse);
     }
 
     AttributeOwner = StagedOwner
