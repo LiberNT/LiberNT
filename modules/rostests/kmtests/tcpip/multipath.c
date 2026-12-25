@@ -94,6 +94,28 @@ CheckExchange(MP_CONNECTION *Client, MP_CONNECTION *Server)
     MpClear(Client, sizeof(*Client));
     STEP(MpOpen(Client, NULL, &Syn));
     STEP(!MpConfirm(Client, NULL, &Out) && Client->State == MpFallback);
+    MpClear(Client, sizeof(*Client));
+    MpClear(Server, sizeof(*Server));
+    STEP(MpOpen(Client, NULL, &Syn));
+    STEP(Syn.Bytes[3] == 1);
+    STEP(MpOpen(Server, &Syn, &Reply));
+    STEP(MpConfirm(Client, &Reply, &Ack));
+    STEP(Ack.Bytes[3] == 1);
+    RtlZeroMemory(Flows, sizeof(Flows));
+    Flows[0].State = MpEstablished;
+    Flows[0].Credit = sizeof(Data);
+    Flows[0].SendNext = 1;
+    STEP(MpMap(Client, Flows, Data, 3, 0, &First));
+    STEP(First.Size == 22);
+    STEP(MpConfirm(Server, &First, &Out));
+    STEP(MpReadMapping(Server, &First, Data, 3, &Map));
+    STEP(MpMap(Client, Flows, Data + 3, 5, 1, &Second));
+    STEP(Second.Size == 26);
+    Retry = Second;
+    Retry.Bytes[1] = Retry.Size = 28;
+    STEP(!MpReadMapping(Server, &Retry, Data + 3, 5, &Map));
+    STEP(MpReadMapping(Server, &Second, Data + 3, 5, &Map));
+    STEP(Map.Relative == 4 && Map.Length == 6 && Map.Fin);
 #undef STEP
     return TRUE;
 }
@@ -103,7 +125,7 @@ KMT_MESSAGE_HANDLER TestMptcp;
 NTSTATUS
 TestMptcp(PDEVICE_OBJECT DeviceObject, ULONG ControlCode, PVOID Buffer, SIZE_T InLength, PSIZE_T OutLength)
 {
-    MP_CONNECTION Client = {0}, Server = {0};
+    MP_CONNECTION Client = {.Checksum = 1}, Server = {0};
 
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(ControlCode);

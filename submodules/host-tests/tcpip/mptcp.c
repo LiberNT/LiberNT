@@ -96,10 +96,53 @@ static void CheckScheduler(void)
     assert(MpSelect(Flows, 2, 1000) == Flows + 1);
 }
 
+static void CheckChecksums(void)
+{
+    static const uint8_t Payload[] = {7, 8, 9};
+
+    for (unsigned Flags = 0; Flags < 4; ++Flags)
+    {
+        MP_CONNECTION A = {.Checksum = Flags & 1}, B = {.Checksum = Flags >> 1}, Waiting;
+        MP_SUBFLOW Flow = {.State = MpEstablished, .SendNext = 1, .Credit = 100};
+        MP_OPTION Syn, Reply, Ack, First, Second, Wrong, Ignored;
+        MP_MAPPING Map;
+        unsigned Extra = Flags ? 2 : 0;
+
+        assert(MpOpen(&A, NULL, &Syn));
+        assert(Syn.Bytes[3] == ((Flags & 1) ? 0x81 : 1));
+        assert(MpOpen(&B, &Syn, &Reply));
+        assert(Reply.Bytes[3] == (Flags ? 0x81 : 1));
+        assert(MpConfirm(&A, &Reply, &Ack));
+        assert(Ack.Bytes[3] == (Flags ? 0x81 : 1));
+        Waiting = B;
+        Wrong = Ack;
+        Wrong.Bytes[3] ^= 0x80;
+        assert(!MpConfirm(&Waiting, &Wrong, &Ignored) && Waiting.State == MpFallback);
+        Waiting = B;
+        assert(MpConfirm(&B, &Ack, &Ignored));
+        assert(MpMap(&A, &Flow, Payload, sizeof(Payload), 0, &First));
+        assert(First.Size == 22 + Extra && First.Bytes[1] == First.Size);
+        assert(MpConfirm(&Waiting, &First, &Ignored));
+        assert(MpReadMapping(&Waiting, &First, Payload, sizeof(Payload), &Map));
+        assert(Map.Relative == 1 && Map.Sequence == B.ReceiveNext);
+        Wrong = First;
+        Wrong.Bytes[1] = Wrong.Size = Flags ? 22 : 24;
+        assert(!MpReadMapping(&B, &Wrong, Payload, sizeof(Payload), &Map) && !B.Confirmed);
+        assert(MpReadMapping(&B, &First, Payload, sizeof(Payload), &Map));
+        assert(MpMap(&A, &Flow, Payload, sizeof(Payload), 1, &Second));
+        assert(Second.Size == 26 + Extra && Second.Bytes[1] == Second.Size);
+        Wrong = Second;
+        Wrong.Bytes[1] = Wrong.Size = Flags ? 26 : 28;
+        assert(!MpReadMapping(&B, &Wrong, Payload, sizeof(Payload), &Map));
+        assert(MpReadMapping(&B, &Second, Payload, sizeof(Payload), &Map));
+        assert(Map.Fin && Map.Relative == 4 && Map.Length == 4);
+    }
+}
+
 static void CheckFirstData(void)
 {
     static const uint8_t Payload[] = {1, 2, 3};
-    MP_CONNECTION Client = {0}, Server = {0}, Waiting;
+    MP_CONNECTION Client = {.Checksum = 1}, Server = {0}, Waiting;
     MP_SUBFLOW Path = {.State = MpEstablished, .SendNext = 1, .Credit = 100};
     MP_OPTION Syn, Reply, Ack, First, Bad, Ignored;
     MP_MAPPING Mapping;
@@ -170,7 +213,7 @@ static void CheckWrap(void)
 
 int main(void)
 {
-    MP_CONNECTION A = {0}, B = {0}, Plain = {0};
+    MP_CONNECTION A = {.Checksum = 1}, B = {0}, Plain = {0};
     MP_SUBFLOW Paths[2] = {{.State = MpEstablished, .SendNext = 1, .Credit = 100, .Rtt = 100}};
     MP_SUBFLOW Receiver = {0}, Failed = {0};
     MP_OPTION Syn, Reply, Ack, Empty, First, Second, Bad;
@@ -284,6 +327,7 @@ int main(void)
     CheckCongestion();
     CheckScheduler();
     CheckFirstData();
+    CheckChecksums();
     Fail = 1;
     assert(!MpOpen(&Plain, NULL, &Syn) && Plain.State == MpFallback && !Syn.Size);
     puts("MP_CAPABLE, MP_JOIN, DSS, DATA_FIN, fallback, reinjection and reordering passed");
