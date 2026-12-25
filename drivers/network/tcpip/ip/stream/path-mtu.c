@@ -99,6 +99,31 @@ LibTCPResegment(PTCP_PCB pcb)
     tcp_output(pcb);
 }
 
+static VOID
+StreamReduceMss(PTCP_PCB pcb, u16_t mss)
+{
+    ASSERT(LibTCPCoreHeld());
+    ASSERT(mss && mss < pcb->mss);
+    if (!pcb->base_mss)
+        pcb->base_mss = pcb->mss;
+    pcb->mss = mss;
+    pcb->persist_backoff = 0;
+    pcb->persist_cnt = 0;
+    pcb->persist_probe = 0;
+#if TCP_OVERSIZE
+    pcb->unsent_oversize = 0;
+#if TCP_OVERSIZE_DBGCHECK
+    {
+        struct tcp_seg *seg;
+
+        for (seg = pcb->unsent; seg; seg = seg->next)
+            seg->oversize_left = 0;
+    }
+#endif
+#endif
+    LibTCPResegment(pcb);
+}
+
 static
 void
 LibTCPApplyPathMtu(PNEIGHBOR_CACHE_ENTRY Hop, const ip4_addr_t *Destination)
@@ -113,24 +138,7 @@ LibTCPApplyPathMtu(PNEIGHBOR_CACHE_ENTRY Hop, const ip4_addr_t *Destination)
             continue;
         if (pcb->mss <= mss || !StreamUsesPath(pcb, Hop))
             continue;
-        if (!pcb->base_mss)
-            pcb->base_mss = pcb->mss;
-        pcb->mss = mss;
-        pcb->persist_backoff = 0;
-        pcb->persist_cnt = 0;
-        pcb->persist_probe = 0;
-#if TCP_OVERSIZE
-        pcb->unsent_oversize = 0;
-#if TCP_OVERSIZE_DBGCHECK
-        {
-            struct tcp_seg *seg;
-
-            for (seg = pcb->unsent; seg; seg = seg->next)
-                seg->oversize_left = 0;
-        }
-#endif
-#endif
-        LibTCPResegment(pcb);
+        StreamReduceMss(pcb, mss);
     }
 }
 
@@ -203,13 +211,16 @@ StreamSyncMtu(PTCP_PCB pcb)
     ULONG Mtu;
     u16_t mss;
 
-    if (!pcb->base_mss || !IP_IS_V4(&pcb->remote_ip))
+    ASSERT(LibTCPCoreHeld());
+    if (!IP_IS_V4(&pcb->remote_ip))
         return;
     Mtu = StreamMtu(pcb, 0);
     if (Mtu <= IP_HLEN + TCP_HLEN)
         return;
-    mss = (u16_t)LWIP_MIN(pcb->base_mss, Mtu - IP_HLEN - TCP_HLEN);
-    if (mss > pcb->mss)
+    mss = (u16_t)LWIP_MIN(pcb->base_mss ? pcb->base_mss : pcb->mss, Mtu - IP_HLEN - TCP_HLEN);
+    if (mss < pcb->mss)
+        StreamReduceMss(pcb, mss);
+    else if (mss > pcb->mss)
         pcb->mss = mss;
 }
 

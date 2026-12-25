@@ -385,6 +385,16 @@ static void CheckGateways(void)
         HOST_CHECK(LibIP4PathMtu(&Sockets[0], &Netif) == 1360);
         HOST_CHECK(LibIP4PathMtu(&Sockets[1], &Netif) == 1360);
         HOST_CHECK(Retransmits == 2);
+        Sockets[0].unacked = NULL;
+        Sockets[0].unsent = &Segments[0];
+        Sockets[0].persist_backoff = 2;
+        Segments[0].len = 1400;
+        SplitSize = 0;
+        StreamSyncMtu(&Sockets[0]);
+        HOST_CHECK(Sockets[0].mss == 1320 && Sockets[0].base_mss == 1460);
+        HOST_CHECK(SplitSize == 1320 && !Sockets[0].persist_backoff);
+        HOST_CHECK(Retransmits == 3 && Sockets[0].unsent == &Segments[0]);
+        HOST_CHECK(Sockets[1].mss == 1320 && Sockets[1].unacked == &Segments[1]);
     }
     for (unsigned i = 0; i < 2; ++i)
         if (Paths[i])
