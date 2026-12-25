@@ -345,6 +345,77 @@ static void CheckStrippedAck(struct tcp_pcb *Client)
     HOST_CHECK(Received == 6 && !memcmp(Stream, "onetwo", 6));
 }
 
+static FRAME
+Piece(FRAME Frame, unsigned Offset, unsigned Size, int Strip)
+{
+    unsigned Header = TCPH_HDRLEN_BYTES(&Frame.Header);
+
+    if (Header + Offset + Size > Frame.Length)
+        abort();
+    if (Strip)
+        memset(Frame.Bytes + TCP_HLEN, 1, Header - TCP_HLEN);
+    Frame.Header.seqno = lwip_htonl(lwip_ntohl(Frame.Header.seqno) + Offset);
+    memmove(Frame.Bytes + Header, Frame.Bytes + Header + Offset, Size);
+    Frame.Length = (u16_t)(Header + Size);
+    return Frame;
+}
+
+static void
+CheckSpanning(struct tcp_pcb *Client)
+{
+    static const char Text[] = "first-two-three";
+    FRAME First, Whole, Extra, Wrong;
+    unsigned Length = sizeof(Text) - 1;
+    unsigned Header;
+    u32_t Start = Server->rcv_nxt;
+
+    Count = 0;
+    tcp_nagle_disable(Client);
+    HOST_CHECK(tcp_write(Client, Text, 5, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    HOST_CHECK(tcp_output(Client) == ERR_OK && Count == 1);
+    First = Frames[0];
+    Deliver(First, 3);
+    HOST_CHECK(Received == 5 && Server->rcv_nxt == Start + 5);
+    if (!Count)
+        HOST_CHECK(tcp_send_empty_ack(Server) == ERR_OK);
+    HOST_CHECK(Count == 1);
+    Deliver(Frames[0], 4);
+
+    Count = 0;
+    HOST_CHECK(tcp_write(Client, Text + 5, Length - 5, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    HOST_CHECK(tcp_output(Client) == ERR_OK && Count == 1);
+    Whole = Frames[0];
+    Find(&Whole, 2, 26);
+    Header = TCPH_HDRLEN_BYTES(&Whole.Header);
+    HOST_CHECK(Whole.Length == Header + Length - 5);
+    Deliver(Piece(Whole, 0, 3, 0), 9);
+    HOST_CHECK(Received == 8 && Server->rcv_nxt == Start + 8);
+    HOST_CHECK(tcp_write(Server, "r", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    HOST_CHECK(tcp_output(Server) == ERR_OK && Server->unacked);
+    Extra = Piece(Whole, 3, Length - 8, 1);
+    Extra.Header.ackno = lwip_htonl(Server->snd_nxt);
+    Extra.Bytes[Extra.Length++] = 0xee;
+    Deliver(Extra, 1);
+    HOST_CHECK(Received == 8 && Server->rcv_nxt == Start + 8);
+    HOST_CHECK(MpTcpEstablished(Server) && Server->unacked);
+    Wrong = Piece(Whole, 3, 4, 0);
+    Wrong.Bytes[Header - 28 + 19] ^= 1;
+    Deliver(Wrong, 5);
+    HOST_CHECK(Received == 8 && Server->rcv_nxt == Start + 8);
+    Extra = Piece(Whole, 7, Length - 12, 1);
+    Extra.Header.ackno = lwip_htonl(Server->snd_nxt);
+    Deliver(Extra, 0);
+    HOST_CHECK(MpTcpEstablished(Server) && !Server->unacked);
+    HOST_CHECK(Received == 8 && Server->rcv_nxt == Start + 8);
+    Deliver(Piece(Whole, 3, 4, 0), 8);
+    HOST_CHECK(Received == Length && Server->rcv_nxt == Start + Length);
+    HOST_CHECK(!memcmp(Stream, Text, Length) && MpTcpEstablished(Server));
+    Extra = Piece(Whole, Length - 5, 0, 1);
+    Extra.Bytes[Extra.Length++] = 0xff;
+    Deliver(Extra, 4);
+    HOST_CHECK(Received == Length && Server->rcv_nxt == Start + Length);
+}
+
 int main(void)
 {
     struct tcp_pcb *Listener = tcp_new();
@@ -372,6 +443,12 @@ int main(void)
     Connected = Received = Closed = 0;
     Client = Open(Listener);
     CheckStrippedAck(Client);
+    tcp_abandon(Client, 0);
+    tcp_abandon(Server, 0);
+    Server = NULL;
+    Connected = Received = Closed = 0;
+    Client = Open(Listener);
+    CheckSpanning(Client);
     tcp_abandon(Client, 0);
     tcp_abandon(Server, 0);
     HOST_CHECK(tcp_close(Listener) == ERR_OK);

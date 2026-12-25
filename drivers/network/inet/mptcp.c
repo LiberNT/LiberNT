@@ -513,8 +513,8 @@ MpReadInfinite(const MP_CONNECTION *Connection, const MP_OPTION *Input)
            ReadNumber(Input->Bytes + 12, 4) == (uint32_t)(Sequence - Connection->Remote.Initial);
 }
 
-int
-MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping)
+static int
+ReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping, int Partial)
 {
     MP_MAPPING Map = {0};
     uint8_t Flags;
@@ -527,11 +527,11 @@ MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *
     {
         Map.Sequence = Connection->Remote.Initial + 1;
         Map.Relative = 1;
-        Map.Length = Size;
+        Map.Length = (uint16_t)ReadNumber(Input->Bytes + 20, 2);
         if (!Size || !Data || (Input->Bytes[3] & (MP_CHECKSUM | 0x1f)) != CapabilityFlags(Connection) ||
             !Equal(Input->Bytes + 4, Connection->Remote.Key, 8) ||
             !Equal(Input->Bytes + 12, Connection->Local.Key, 8) ||
-            ReadNumber(Input->Bytes + 20, 2) != Size ||
+            (Partial ? Map.Length < Size : Map.Length != Size) ||
             (Connection->Checksum && ReadNumber(Input->Bytes + 22, 2) != Checksum(&Map, Data, Size)))
             return 0;
         Connection->Confirmed = 1;
@@ -543,7 +543,7 @@ MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *
     Flags = Input->Bytes[3];
     AckSize = Flags & MP_ACK ? (Flags & MP_ACK64 ? 8 : 4) : 0;
     SequenceSize = Flags & MP_MAP ? (Flags & MP_DSN64 ? 8 : 4) : 0;
-    if ((!AckSize && !SequenceSize) || (!SequenceSize && (Size || (Flags & MP_FIN))) ||
+    if ((!AckSize && !SequenceSize) || (!SequenceSize && ((!Partial && Size) || (Flags & MP_FIN))) ||
         Input->Size != 4 + AckSize + (SequenceSize ? SequenceSize + (Connection->Checksum ? 8 : 6) : 0))
         return 0;
     Field = Input->Bytes + 4;
@@ -563,7 +563,8 @@ MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *
         Map.Relative = (uint32_t)ReadNumber(Field, 4);
         Map.Length = (uint16_t)ReadNumber(Field + 4, 2);
         Map.Fin = !!(Flags & MP_FIN);
-        if (!Map.Length || Map.Length != Size + Map.Fin || (Size && !Data) ||
+        if (!Map.Length || (Partial ? Map.Length < Size + Map.Fin : Map.Length != Size + Map.Fin) ||
+            (Size && !Data) ||
             (Connection->Checksum && Checksum(&Map, Data, Size) != ReadNumber(Field + 6, 2)))
             return 0;
     }
@@ -571,6 +572,121 @@ MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *
         Connection->SendUna = Map.Ack;
     Connection->Confirmed = 1;
     *Mapping = Map;
+    return 1;
+}
+
+int
+MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping)
+{
+    return ReadMapping(Connection, Input, Data, Size, Mapping, 0);
+}
+
+static int
+Before(uint64_t Left, uint64_t Right)
+{
+    return Left - Right > INT64_MAX;
+}
+
+static int
+Covered(const MP_COVERAGE *Coverage, uint64_t Sequence, uint32_t Span, int Fin)
+{
+    for (unsigned i = 0; i < Coverage->Count; ++i)
+    {
+        const MP_RANGE *Range = &Coverage->Ranges[i];
+        uint64_t Offset = Sequence - Range->Start;
+
+        if (Offset < Range->End - Range->Start && Span <= Range->End - Sequence)
+            return !!Fin == (Coverage->Fin && Sequence + Span == Coverage->Highest);
+    }
+    return 0;
+}
+
+static int
+Remember(MP_COVERAGE *Coverage, uint64_t Next, const MP_MAPPING *Map)
+{
+    MP_RANGE Range = {Map->Sequence, Map->Sequence + Map->Length};
+    unsigned Limit = sizeof(Coverage->Ranges) / sizeof(Coverage->Ranges[0]);
+    unsigned First = 0, Last, Count = Coverage->Count;
+
+    if (Coverage->Fin)
+    {
+        if (Map->Fin ? Range.End != Coverage->Highest : !Before(Range.End, Coverage->Highest))
+            return 0;
+    }
+    else if (Map->Fin && Coverage->Valid && !Before(Coverage->Highest, Range.End))
+        return 0;
+
+    while (First < Count && !Before(Next, Coverage->Ranges[First].End))
+        ++First;
+    if (First)
+    {
+        Count -= First;
+        if (Count)
+            memmove(Coverage->Ranges, Coverage->Ranges + First, Count * sizeof(Range));
+    }
+    First = 0;
+    while (First < Count && Before(Coverage->Ranges[First].End, Range.Start))
+        ++First;
+    Last = First;
+    while (Last < Count && !Before(Range.End, Coverage->Ranges[Last].Start))
+    {
+        if (Before(Coverage->Ranges[Last].Start, Range.Start))
+            Range.Start = Coverage->Ranges[Last].Start;
+        if (Before(Range.End, Coverage->Ranges[Last].End))
+            Range.End = Coverage->Ranges[Last].End;
+        ++Last;
+    }
+    if (First == Last && Count == Limit)
+    {
+        if (First == Limit)
+            return 0;
+        --Count;
+    }
+    if (Last < Count)
+        memmove(Coverage->Ranges + First + 1, Coverage->Ranges + Last, (Count - Last) * sizeof(Range));
+    Coverage->Ranges[First] = Range;
+    Coverage->Count = (uint8_t)(Count - (Last - First) + 1);
+    if (!Coverage->Valid || Before(Coverage->Highest, Range.End))
+        Coverage->Highest = Range.End;
+    Coverage->Valid = 1;
+    Coverage->Fin |= Map->Fin;
+    return 1;
+}
+
+int
+MpReadPrimary(MP_CONNECTION *Connection, MP_COVERAGE *Coverage, const MP_OPTION *Input, const uint8_t *Data,
+              uint16_t Size, uint64_t Sequence, int Fin)
+{
+    MP_CONNECTION Next = *Connection;
+    MP_MAPPING Map = {0};
+    uint32_t Span = (uint32_t)Size + !!Fin;
+
+    if (Next.State != MpEstablished || (Size && !Data) ||
+        Coverage->Count > sizeof(Coverage->Ranges) / sizeof(Coverage->Ranges[0]))
+        return 0;
+    if (Input && !ReadMapping(&Next, Input, Data, Size, &Map, !Next.Checksum))
+        return 0;
+    if (!Span)
+    {
+        if (!Input || Map.Length)
+            return 0;
+    }
+    else if (Map.Length)
+    {
+        uint64_t Offset = Sequence - Map.Sequence;
+
+        if (Offset >= Map.Length || Span > Map.Length - Offset ||
+            !!Fin != (Map.Fin && Offset + Span == Map.Length) ||
+            Map.Relative != (Map.Length == Map.Fin ? 0 : (uint32_t)(Map.Sequence - Next.Remote.Initial)))
+            return 0;
+        if (Next.Checksum && (Offset || Span != Map.Length))
+            return 0;
+        if (!Remember(Coverage, Next.ReceiveNext, &Map))
+            return 0;
+    }
+    else if (Next.Checksum || !Covered(Coverage, Sequence, Span, Fin))
+        return 0;
+    *Connection = Next;
     return 1;
 }
 

@@ -14,6 +14,7 @@
 typedef struct
 {
     MP_CONNECTION Connection;
+    MP_COVERAGE Coverage;
     MP_OPTION Handshake;
     u32_t LocalIsn;
     u32_t RemoteIsn;
@@ -151,21 +152,23 @@ Payload(const struct pbuf *Packet, u16_t Offset, int Checksum, void **Copy)
 }
 
 static int
-Validate(MP_CONNECTION *Connection, const MP_OPTION *Option, const struct pbuf *Packet, u32_t Relative, int Fin)
+Validate(MP_PRIMARY *State, MP_CONNECTION *Connection, const MP_OPTION *Option, const struct pbuf *Packet, u32_t Relative, int Fin)
 {
-    MP_MAPPING Mapping;
     void *Copy;
-    const u8_t *Data = Payload(Packet, 0, Connection->Checksum, &Copy);
-    int Valid = MpReadMapping(Connection, Option, Data, Packet->tot_len, &Mapping);
+    uint64_t Sequence;
+    const u8_t *Data;
+    int Valid;
 
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    LWIP_ASSERT("negotiated mapping", Connection->State == MpEstablished);
+    LWIP_ASSERT("range count", State->Coverage.Count <= LWIP_ARRAYSIZE(State->Coverage.Ranges));
+    Sequence = Absolute(&Connection->Remote, Relative, Connection->ReceiveNext);
+    Data = Payload(Packet, 0, Connection->Checksum, &Copy);
+    Valid = MpReadPrimary(Connection, &State->Coverage, Option, Data, Packet->tot_len, Sequence, Fin);
+    LWIP_ASSERT("range capacity", State->Coverage.Count <= LWIP_ARRAYSIZE(State->Coverage.Ranges));
     if (Copy)
         mem_free(Copy);
-    if (!Valid || Mapping.Fin != Fin)
-        return 0;
-    if (!Mapping.Length)
-        return !Packet->tot_len;
-    return Mapping.Relative == (Packet->tot_len ? Relative : 0) &&
-           Mapping.Sequence == Absolute(&Connection->Remote, Relative, Connection->ReceiveNext);
+    return Valid;
 }
 
 static void
@@ -232,7 +235,7 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
         if (!MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 2, &Option) &&
             !MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 0, &Option))
         {
-            if (TCP_SEQ_GT(Header->ackno, Pcb->lastack) && Next.SendUna == Next.Local.Initial + 1 &&
+            if (!Next.Confirmed && TCP_SEQ_GT(Header->ackno, Pcb->lastack) && Next.SendUna == Next.Local.Initial + 1 &&
                 Next.SendNext != Next.SendUna)
             {
                 Revert(Pcb, State, 1);
@@ -243,7 +246,12 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
                 Revert(Pcb, State, 0);
                 return 1;
             }
-            return !Packet->tot_len && !Fin;
+            if (!Packet->tot_len && !Fin)
+                return 1;
+            if (!Validate(State, &Next, NULL, Packet, Header->seqno - State->RemoteIsn, Fin))
+                return 0;
+            State->Connection = Next;
+            return 1;
         }
         if (MpReadInfinite(&Next, &Option))
         {
@@ -254,7 +262,7 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
             return 1;
     }
     if ((!Handshake || Packet->tot_len || Fin) &&
-        !Validate(&Next, &Option, Packet, Header->seqno - State->RemoteIsn, Fin))
+        !Validate(State, &Next, &Option, Packet, Header->seqno - State->RemoteIsn, Fin))
         return 0;
     if (Handshake)
         State->Handshake = Reply;

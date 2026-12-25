@@ -78,6 +78,21 @@ typedef struct
 
 typedef struct
 {
+    uint64_t Start;
+    uint64_t End;
+} MP_RANGE;
+
+typedef struct
+{
+    MP_RANGE Ranges[4];
+    uint64_t Highest;
+    uint8_t Count;
+    uint8_t Fin;
+    uint8_t Valid;
+} MP_COVERAGE;
+
+typedef struct
+{
     uint8_t *Data;
     uint8_t *Present;
     uint32_t Capacity;
@@ -103,6 +118,7 @@ MP_SUBFLOW *MpSelect(MP_SUBFLOW *Flows, size_t Count, uint32_t Size);
 int MpMap(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output);
 int MpSendInfinite(const MP_CONNECTION *Connection, MP_OPTION *Output);
 int MpReadInfinite(const MP_CONNECTION *Connection, const MP_OPTION *Input);
+int MpReadPrimary(MP_CONNECTION *Connection, MP_COVERAGE *Coverage, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, uint64_t Sequence, int Fin);
 int MpReadMapping(MP_CONNECTION *Connection, const MP_OPTION *Input, const uint8_t *Data, uint16_t Size, MP_MAPPING *Mapping);
 int MpReinject(MP_CONNECTION *Connection, MP_SUBFLOW *Flow, uint64_t Sequence, const uint8_t *Data, uint16_t Size, int Fin, MP_OPTION *Output);
 int MpWindow(MP_WINDOW *Window, uint8_t *Storage, uint32_t Size);
