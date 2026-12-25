@@ -206,7 +206,7 @@ static struct tcp_pcb *Open(struct tcp_pcb *Listener)
     MP_OPTION Request, Response, Acknowledgment;
     err_t Result;
 
-    HOST_CHECK(MpTcpConnect(Client));
+    HOST_CHECK(MpTcpConnect(Client, 0));
     Result = tcp_bind(Client, &Local, 0);
     HOST_CHECK(Result == ERR_OK);
     Count = 0;

@@ -19,7 +19,7 @@ struct pbuf;
 int MpTcpCanHash(void);
 int MpTcpCoreHeld(void);
 int MpTcpPending(const struct tcp_pcb *Pcb);
-int MpTcpConnect(struct tcp_pcb *Pcb);
+int MpTcpConnect(struct tcp_pcb *Pcb, int Pinned);
 void MpTcpListen(struct tcp_pcb *Pcb);
 int MpTcpListenerMatches(const struct tcp_pcb *Listener, int Multipath);
 void MpTcpPassive(struct tcp_pcb_listen *Listener, struct tcp_pcb *Child, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length);
@@ -29,7 +29,6 @@ u8_t MpTcpAckLength(const struct tcp_pcb *Pcb, u8_t Base);
 u8_t MpTcpLength(const struct tcp_pcb *Pcb, u8_t Base);
 u32_t *MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp_pcb *Pcb, u32_t *Options);
 
-void MpTcpPin(struct tcp_pcb *Pcb);
 int MpTcpSource(struct tcp_pcb *Owner, const ip_addr_t *Remote, ip_addr_t *Local);
 int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local);
 void MpTcpLinkState(const ip_addr_t *Local, int Up);

@@ -256,7 +256,7 @@ ExercisePaths(unsigned Scenario)
     MpTcpListen(Listener);
     tcp_accept(Listener, Accept);
     Client = tcp_new();
-    REQUIRE(Client && MpTcpConnect(Client));
+    REQUIRE(Client && MpTcpConnect(Client, Scenario == 8));
     REQUIRE(tcp_bind(Client, &Local, 0) == ERR_OK);
     Port = Client->local_port;
     REQUIRE(tcp_connect(Client, &Remote, 443, NULL) == ERR_OK && Option(0, 0, 4));
@@ -277,6 +277,19 @@ ExercisePaths(unsigned Scenario)
     Deliver(0);
     REQUIRE(tcp_send_empty_ack(Client) == ERR_OK && Option(0, 2, 12));
     Deliver(0);
+    if (Scenario == 8)
+    {
+        Alternatives = 1;
+        MpTcpTimer(Server);
+        REQUIRE(Count == 1 && Option(0, 3, 16));
+        Deliver(0);
+        REQUIRE(Count == 1 && Option(0, 3, 8));
+        Deliver(0);
+        MpTcpTimer(Client);
+        REQUIRE(Count == 1 && Option(0, 1, 12) && Ports == 1);
+        REQUIRE(ip_addr_cmp(&Wire[0].Source, &Local) && ip_addr_cmp(&Wire[0].Destination, &Remote));
+        goto Cleanup;
+    }
     if (Scenario == 7)
     {
         Alternatives = 1;
@@ -590,5 +603,6 @@ TestMptcpPackets(void)
     ExercisePaths(5);
     ExercisePaths(6);
     ExercisePaths(7);
+    ExercisePaths(8);
     InterlockedExchange(&Busy, 0);
 }

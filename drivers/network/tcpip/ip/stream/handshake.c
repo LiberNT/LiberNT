@@ -179,10 +179,8 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
     {
         if (KeGetCurrentIrql() != PASSIVE_LEVEL)
             return STATUS_INVALID_DEVICE_STATE;
-        if (!MpTcpConnect(Connection->SocketContext))
+        if (!MpTcpConnect(Connection->SocketContext, Pinned))
             return STATUS_INSUFFICIENT_RESOURCES;
-        if (Pinned)
-            MpTcpPin(Connection->SocketContext);
     }
     Status = StreamQueue(Connection, &Connection->ConnectRequest, Request);
     if (Status != STATUS_PENDING)

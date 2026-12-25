@@ -228,7 +228,9 @@ Advertise(MP_PRIMARY *State, struct tcp_pcb *Pcb)
 
         if (Local->Acked || Local->Attempts >= TCP_SYNMAXRTX)
             continue;
-        if (Local->Retry && --Local->Retry)
+        if (Local->Retry)
+            --Local->Retry;
+        if (Local->Retry)
             return;
         if (ip_addr_isany_val(Local->Address))
         {
@@ -347,7 +349,9 @@ OpenPaths(MP_PRIMARY *State, int AllowSame)
 
         if (!Target->Id || Target->Slot)
             continue;
-        if (Target->Retry && (!AllowSame || --Target->Retry))
+        if (AllowSame && Target->Retry)
+            --Target->Retry;
+        if (Target->Retry)
             continue;
         Start(State, Target);
     }

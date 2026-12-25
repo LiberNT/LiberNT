@@ -128,7 +128,7 @@ ResetPrimary(MP_PRIMARY *State)
 }
 
 static int
-Attach(struct tcp_pcb *Pcb, const MP_OPTION *Syn)
+Attach(struct tcp_pcb *Pcb, const MP_OPTION *Syn, int Pinned)
 {
     MP_PRIMARY *State = Primary(Pcb);
     MP_PRIMARY **Bucket;
@@ -154,6 +154,7 @@ Attach(struct tcp_pcb *Pcb, const MP_OPTION *Syn)
             return 0;
         if (!MpLookup(State->Connection.Local.Token))
         {
+            State->Pinned = !!Pinned;
             Bucket = &Registry[State->Connection.Local.Token[0]];
             State->Next = *Bucket;
             *Bucket = State;
@@ -166,19 +167,10 @@ Attach(struct tcp_pcb *Pcb, const MP_OPTION *Syn)
     return 0;
 }
 
-void
-MpTcpPin(struct tcp_pcb *Pcb)
-{
-    MP_PRIMARY *State = Primary(Pcb);
-
-    LWIP_ASSERT("primary state", State && !State->Paths);
-    State->Pinned = 1;
-}
-
 int
-MpTcpConnect(struct tcp_pcb *Pcb)
+MpTcpConnect(struct tcp_pcb *Pcb, int Pinned)
 {
-    return Pcb && Pcb->state == CLOSED && MpTcpCanHash() && Attach(Pcb, NULL);
+    return Pcb && Pcb->state == CLOSED && MpTcpCanHash() && Attach(Pcb, NULL, Pinned);
 }
 
 void
@@ -208,11 +200,9 @@ MpTcpPassive(struct tcp_pcb_listen *Listener, struct tcp_pcb *Child, const struc
     LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
     if (MpTcpListenerMatches((const struct tcp_pcb *)Listener, 1) &&
         MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 0, &Syn) &&
-        MpTcpCanHash() && Attach(Child, &Syn))
+        MpTcpCanHash() && Attach(Child, &Syn, !ip_addr_isany(&Listener->local_ip)))
     {
         MpLeg(Child)->RemoteIsn = Header->seqno;
-        if (!ip_addr_isany(&Listener->local_ip))
-            MpTcpPin(Child);
     }
 }
 
