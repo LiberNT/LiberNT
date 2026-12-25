@@ -116,7 +116,7 @@ CoreMsgWindowDestroyed(PWND Window)
     if (Item)
     {
         if (RemoveEntryList(&Item->Entry))
-            pti->pClientInfo->CI_flags &= ~CI_ROS_COMPLETIONS;
+            UserSetClientInfoFlag(pti, CI_ROS_COMPLETIONS, FALSE);
         ExFreePoolWithTag(Item, TAG_COREMSG);
     }
 }
@@ -382,7 +382,7 @@ NtUserInitThreadCoreMessagingIocp2(
 
     Item->hWnd = hWnd;
     InsertTailList(&pti->CompletionWindows, &Item->Entry);
-    pti->pClientInfo->CI_flags |= CI_ROS_COMPLETIONS;
+    UserSetClientInfoFlag(pti, CI_ROS_COMPLETIONS, TRUE);
     Result = pti->hCompletionPortClient;
 
 Exit:
