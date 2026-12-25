@@ -131,7 +131,7 @@ python3 lab.py sqlite wal   --run-id wal   --output kit/wal.cmd
 python3 lab.py sqlite crash --run-id crash --output kit/crash.cmd
 ```
 
-Copy the SQLite test executable and the full matching `mptest` folder into the kit. Build from a complete [SQLite source distribution](https://sqlite.org/download.html) with `nmake /f Makefile.msc mptester.exe` in a Visual Studio developer prompt. Use a fresh copy of the same kit for each OS. Run the following from the writable kit directory in either guest.
+`provision.py fetch sqlite` performs the next step automatically. To build manually instead, copy the SQLite test executable and the full matching `mptest` folder into the kit. Build from a complete [SQLite source distribution](https://sqlite.org/download.html) with `nmake /f Makefile.msc mptester.exe` in a Visual Studio developer prompt. Use a fresh copy of the same kit for each OS. Run the following from the writable kit directory in either guest.
 
 ```bat
 call query.cmd > inventory.txt 2>&1
@@ -158,6 +158,29 @@ python3 batch.py app-kit --apps first-probe.exe second-probe.exe --disposable --
 ```
 
 Choose only profiles whose prerequisites you can supply. Place the tools, DLLs, self-testing EXEs and data beside the generated scripts. Launch `run.cmd` in a fresh kit. It records discovery and all job return codes under `batch-results`, continues after a failed job and exits nonzero if any job failed. A guest hang still requires an external timeout when the batch is launched manually. Copy the entire kit back. The collector expects a separate `.status` file next to each log because child processes may retain the log handle briefly after the parent exits.
+
+## Provisioning tool binaries
+
+`provision.py` downloads and stages the redistributable tools from their official sources, pinned by SHA-256, and writes a manifest with versions, hashes and licenses. Nothing is ever downloaded inside a guest: provisioning happens on the operator host into the kit directory.
+
+```sh
+python3 provision.py list --kit kit           # inventory: present/missing/staged per tool
+python3 provision.py fetch fio --kit kit      # download the official fio MSI, extract fio.exe
+python3 provision.py fetch sqlite --kit kit   # download SQLite sources, cross-build mptester.exe
+python3 provision.py fetch all --kit kit --manifest kit/manifest.json
+```
+
+Pipelines per tool:
+
+| tool | pipeline | result |
+|---|---|---|
+| fio | official MSI from the axboe/fio GitHub release, extracted with 7z | `fio.exe` in the kit |
+| sqlite | SQLite source + amalgamation from sqlite.org, cross-built with the zig C compiler (downloaded and hash-verified into the toolchain cache) | `mptester.exe` plus the `mptest/` scripts in the kit |
+| fs, traffic | source archives staged with a generated `build.cmd` | `stage-fs/`, `stage-traffic/` need one MSVC build on a Windows machine |
+
+The Microsoft components (verifier.exe, appverif.exe, umdh.exe, pwrtest.exe) are licensed operating system or SDK/WDK components and cannot be redistributed. `provision.py list` reports them as `external` with per-tool guidance; verifier.exe already ships in System32 on every Windows install.
+
+Supply-chain rules: every download URL is pinned in the script with its SHA-256; a mismatch aborts before anything is written to the kit. The toolchain cache defaults to `~/.cache/libernt-verification-toolchain` and never enters the kit or the guest.
 
 ## Portable workloads
 

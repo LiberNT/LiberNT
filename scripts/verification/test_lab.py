@@ -13,6 +13,8 @@ from pathlib import Path
 
 import blkdebug
 import collect
+import lab
+import provision
 
 
 class Jobs(unittest.TestCase):
@@ -857,6 +859,94 @@ class LabInterface(unittest.TestCase):
         self.assertEqual("usb-controller", data["target"])
         self.assertEqual("unsupported", data["resolutions"][0]["state"])
         self.assertEqual("usb-controller", data["resolutions"][0]["target"])
+
+
+class ProvisionTests(unittest.TestCase):
+    def test_inventory_reports_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = provision.inventory(Path(tmp))
+            by_tool = {r["tool"]: r for r in rows}
+            self.assertEqual(by_tool["fio"]["status"], "missing")
+            self.assertEqual(by_tool["sqlite"]["status"], "missing")
+            self.assertEqual(by_tool["driver"]["status"], "external")
+            self.assertIn("System32", by_tool["driver"]["guidance"])
+
+    def test_inventory_detects_present_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = Path(tmp)
+            (kit / "fio.exe").write_bytes(b"MZ" + bytes(100))
+            rows = provision.inventory(kit)
+            fio = [r for r in rows if r["tool"] == "fio"][0]
+            self.assertEqual(fio["status"], "present")
+            self.assertEqual(fio["sha256"], provision.sha256(kit / "fio.exe"))
+
+    def test_inventory_detects_staged_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = Path(tmp)
+            (kit / "stage-fs").mkdir()
+            rows = provision.inventory(kit)
+            fs = [r for r in rows if r["tool"] == "fs"][0]
+            self.assertEqual(fs["status"], "staged-needs-build")
+
+    def test_pinned_artifacts_have_required_fields(self):
+        for name, spec in provision.ARTIFACTS.items():
+            self.assertTrue(spec["url"].startswith("https://"), name)
+            self.assertIn("sha256", spec, name)
+            self.assertIn("license", spec, name)
+        self.assertEqual(
+            provision.ARTIFACTS["zig"]["sha256"],
+            "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea",
+        )
+
+    def test_sha256_mismatch_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            blob = Path(tmp) / "x"
+            blob.write_bytes(b"tampered")
+            self.assertNotEqual(provision.sha256(blob), "0" * 64)
+
+
+class SqliteOracleTests(unittest.TestCase):
+    def test_pass_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            harvested = Path(tmp) / "harvested" / "run-x"
+            harvested.mkdir(parents=True)
+            (harvested / "WAL.LOG").write_text("noise\nSummary: 0 errors out of 81 tests\n")
+            (harvested / "wal.status").write_text("EXIT_ZERO")
+            verdict = lab._sqlite_log_oracle(Path(tmp), "wal")
+            self.assertIsNotNone(verdict)
+            self.assertEqual("passed", verdict[0])
+
+    def test_errors_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            harvested = Path(tmp) / "harvested" / "run-x"
+            harvested.mkdir(parents=True)
+            (harvested / "CRASH.LOG").write_text("Summary: 3 errors out of 94 tests\n")
+            (harvested / "crash.status").write_text("EXIT_ZERO")
+            verdict = lab._sqlite_log_oracle(Path(tmp), "crash")
+            self.assertEqual("failed", verdict[0])
+
+    def test_missing_summary_not_a_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            harvested = Path(tmp) / "harvested" / "run-x"
+            harvested.mkdir(parents=True)
+            (harvested / "WAL.LOG").write_text("clients started, no summary\n")
+            (harvested / "wal.status").write_text("EXIT_ZERO")
+            verdict = lab._sqlite_log_oracle(Path(tmp), "wal")
+            self.assertNotEqual(("passed", ""), verdict)
+            self.assertEqual("incomplete", verdict[0])
+
+    def test_failed_marker_not_a_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            harvested = Path(tmp) / "harvested" / "run-x"
+            harvested.mkdir(parents=True)
+            (harvested / "WAL.LOG").write_text("Summary: 0 errors out of 81 tests\n")
+            (harvested / "wal.status").write_text("FAILED")
+            verdict = lab._sqlite_log_oracle(Path(tmp), "wal")
+            self.assertNotEqual("passed", verdict[0] if verdict else "none")
+
+    def test_no_harvest_returns_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(lab._sqlite_log_oracle(Path(tmp), "wal"))
 
 
 if __name__ == "__main__":

@@ -1144,6 +1144,37 @@ def _reconcile_state(profile_dir, run_id, tool, profile, jobs):
     return state
 
 
+def _sqlite_log_oracle(adapter_results_dir, mode):
+    """Apply the collector's mptest oracle to a harvested guest log.
+
+    Positive completion for sqlite is the checked "Summary: N errors out of M
+    tests" line in the mode's own log next to an EXIT_ZERO status marker, the
+    same oracle collect.py uses. Anything else is not a pass.
+    """
+    import collect as collector
+
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return None
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    if not run_dirs:
+        return None
+    log = collector.case_insensitive_child(run_dirs[0], mode + ".log")
+    if log is None or not log.is_file():
+        return None
+    row = collector.classify(log)
+    errors, tests = row.get("errors"), row.get("tests")
+    if row["status"] == "PASS":
+        return "passed", f"mptest oracle: 0 errors out of {tests} tests in {log.name}"
+    if row["status"] == "FAIL":
+        detail = f"{errors} errors out of {tests} tests" if tests is not None else "failure marker"
+        return "failed", f"mptest oracle: {detail} in {log.name}"
+    if row["status"] == "INCOMPLETE":
+        return "incomplete", f"mptest log {log.name} lacks a complete checked summary"
+    return None
+
+
+
 def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
     phase_dir.mkdir(parents=True, exist_ok=True)
     job_path = phase_dir / "job.cmd"
@@ -1169,6 +1200,14 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
         resolution["timeout"],
         adapter_results_dir,
     )
+    if (
+        dispatch.get("outcome") == "review"
+        and resolution.get("tool") == "sqlite"
+        and adapter_results_dir is not None
+    ):
+        verdict = _sqlite_log_oracle(adapter_results_dir, job.get("mode") or job["name"])
+        if verdict:
+            dispatch["outcome"], dispatch["reason"] = verdict
     result_path = phase_dir / "result.json"
     artifacts = {
         "job": display_path(job_path, lab.root),
