@@ -137,6 +137,7 @@ typedef struct FileDialogImpl {
     HWND gate_hwnd;
     LPWSTR slow_folder;
     UINT browse_flags;
+    UINT reach_flags; /* those of the navigation that waits for its folder */
     PCIDLIST_ABSOLUTE reached;
     BOOL ok_waits;
     BOOL ok_reached;
@@ -834,6 +835,7 @@ static BOOL reach_folder(FileDialogImpl *This, PCIDLIST_ABSOLUTE pidl, LPCWSTR p
     if (!This->gate_hwnd)
         return FALSE;
     place_gate(This);
+    This->reach_flags = This->browse_flags;
     return SendMessageW(This->gate_hwnd, LNT_GATE_REACH, (WPARAM)pidl, (LPARAM)path);
 }
 
@@ -849,7 +851,7 @@ static void WINAPI folder_reached(void *context, PCIDLIST_ABSOLUTE folder)
         return;
     }
     This->reached = folder;
-    IExplorerBrowser_BrowseToIDList(This->peb, folder, This->browse_flags);
+    IExplorerBrowser_BrowseToIDList(This->peb, folder, This->reach_flags);
     This->reached = NULL;
 }
 

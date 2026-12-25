@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func_BrowseQuit(void);
 extern void func_BrowseSlow(void);
 extern void func_DriveReach(void);
 extern void func_WindowPropertyStore(void);
@@ -190,6 +191,7 @@ extern void func_RunFileDlgHistorySpaces(void);
 
 const struct test winetest_testlist[] =
 {
+    { "BrowseQuit", func_BrowseQuit },
     { "BrowseSlow", func_BrowseSlow },
     { "DriveReach", func_DriveReach },
     { "LargeFileSize", func_LargeFileSize },

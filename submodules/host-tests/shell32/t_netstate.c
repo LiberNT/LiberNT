@@ -60,7 +60,7 @@ static VOID Ask(VOID)
     HOST_CHECK_MSG(InThread, "the caller waits for the server");
 }
 
-BOOL SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars)
+BOOL SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars, PBOOL ByHand)
 {
     Ask();
     if (KnownAddress == NULL)

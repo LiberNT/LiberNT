@@ -320,5 +320,17 @@ START_TEST(PreviousVersionsPage)
     Sheet = ShowPage(File);
     if (Sheet != NULL)
         DestroyWindow(Sheet);
+
+    /* and after the program was told to quit, which it hears */
+    Sheet = ShowPage(File);
+    if (Sheet != NULL)
+    {
+        MSG Message = { 0 };
+
+        PostQuitMessage(7);
+        DestroyWindow(Sheet);
+        ok(PeekMessageW(&Message, NULL, WM_QUIT, WM_QUIT, PM_REMOVE) && Message.message == WM_QUIT && Message.wParam == 7,
+           "the page took WM_QUIT away\n");
+    }
     UnhookWindowsHookEx(Hook);
 }

@@ -3,6 +3,7 @@
 
 extern void func_SlowPins(void);
 extern void func_DriveGoneKeys(void);
+extern void func_FolderRetry(void);
 extern void func_DriveCount(void);
 extern void func_DriveGone(void);
 extern void func_AddressCommand(void);
@@ -84,6 +85,7 @@ const struct test winetest_testlist[] =
 {
     { "SlowPins", func_SlowPins },
     { "DriveGoneKeys", func_DriveGoneKeys },
+    { "FolderRetry", func_FolderRetry },
     { "DriveCount", func_DriveCount },
     { "DriveGone", func_DriveGone },
     { "AddressCommand", func_AddressCommand },

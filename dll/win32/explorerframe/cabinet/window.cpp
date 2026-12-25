@@ -3787,6 +3787,11 @@ CCabinetWindow::OnFolderOpened(ULONG ticket, CFolderOpen *open)
     else if (tab->Pidl && ILIsEqual(tab->Pidl, pidl))
     {
         RefreshNow();
+        if (tab == ActiveTab() && (m_FocusViewOnNavigate || GetFocus() == m_FolderPage.Window()))
+        {
+            m_FocusViewOnNavigate = FALSE;
+            FocusView();
+        }
     }
     else
     {

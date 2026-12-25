@@ -8,6 +8,7 @@ list(APPEND SOURCE
     DockRunningDots.c
     DriveCount.c
     DriveGoneKeys.c
+    FolderRetry.c
     DriveGone.c
     FilesChrome.c
     FilesNavCutRow.c

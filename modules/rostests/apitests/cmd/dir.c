@@ -175,6 +175,35 @@ TestMissingDirectory(PCWSTR Cmd, PCWSTR Dir)
     }
 }
 
+/* a drive keeps its name behind the prefix of a device path */
+static void
+TestDevicePath(PCWSTR Cmd, PCWSTR Dir)
+{
+    static const struct { PCWSTR Format; PCSTR Prefix; BOOL Root; } Tests[] =
+    {
+        { L"dir \"\\\\?\\%s\"", "\\\\?\\", FALSE },
+        { L"dir \"\\\\?\\%s\\\"", "\\\\?\\", FALSE },
+        { L"dir \"\\\\.\\%s\"", "\\\\.\\", FALSE },
+        { L"dir /ad \\\\?\\%.3s", "\\\\?\\", TRUE },
+        { L"dir /ad \\\\.\\%.3s", "\\\\.\\", TRUE },
+    };
+    WCHAR Arguments[MAX_PATH + 32];
+    char Volume[64], Folder[MAX_PATH + 32], *Output;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), Tests[i].Format, Dir);
+        StringCchPrintfA(Volume, sizeof(Volume), " Volume in drive %s%c: ", Tests[i].Prefix, (char)Dir[0]);
+        StringCchPrintfA(Folder, sizeof(Folder), Tests[i].Root ? "\r\n Directory of %s%.2ls\r\n" : "\r\n Directory of %s%ls\r\n",
+                         Tests[i].Prefix, Dir);
+        Output = RunCmd(Cmd, Arguments, FALSE);
+        ok(!strncmp(Output, Volume, strlen(Volume)) && strstr(Output, Folder) != NULL, "%ls printed:\n%.300s\n", Arguments, Output);
+        Output = RunCmd(Cmd, Arguments, TRUE);
+        ok(Output[0] == 0, "%ls reported \"%s\"\n", Arguments, Output);
+    }
+}
+
 /* LNT_SMB_SERVER is a server whose share "data" the caller can open and which has no share "nosuch" */
 static void
 TestShare(PCWSTR Cmd)
@@ -348,6 +377,7 @@ START_TEST(dir)
     ok(strstr(Output, "File(s)") == NULL, "no match, stdout has totals:\n%s\n", Output);
 
     TestMissingDirectory(Cmd, Dir);
+    TestDevicePath(Cmd, Dir);
     TestShare(Cmd);
     TestRecursiveTotals(Cmd, Dir);
     TestLargeTotals(Cmd);
