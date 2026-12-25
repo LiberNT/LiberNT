@@ -245,6 +245,9 @@ struct domdoc_properties
     bool runtime;
     DWORD safeopt;
     IUri *base_uri;
+    bool allow_xslt_script;
+    bool allow_document_function;
+    bool resolve_externals;
 #endif
 };
 

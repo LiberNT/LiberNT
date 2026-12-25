@@ -12,6 +12,7 @@ list(APPEND SOURCE
     SchemaUtf16Patterns.c
     SchemaWordBoundary.c
     SelectionRemoveAll.c
+    StylesheetProperties.c
     StylesheetScript.c
     TextNodeValue.c
     XsltOutput.c

@@ -94,7 +94,9 @@ struct domdoc
     IConnectionPointContainer IConnectionPointContainer_iface;
     LONG refcount;
     VARIANT_BOOL async;
+#ifndef __LIBERNT__
     VARIANT_BOOL resolving;
+#endif
     HRESULT error;
 #ifdef __LIBERNT__
     int error_line;
@@ -1869,7 +1871,11 @@ static HRESULT WINAPI domdoc_get_resolveExternals(IXMLDOMDocument3 *iface, VARIA
 
     TRACE("%p, %p.\n", iface, v);
 
+#ifdef __LIBERNT__
+    *v = doc->node->properties->resolve_externals ? VARIANT_TRUE : VARIANT_FALSE;
+#else
     *v = doc->resolving;
+#endif
     return S_OK;
 }
 
@@ -1879,7 +1885,11 @@ static HRESULT WINAPI domdoc_put_resolveExternals(IXMLDOMDocument3 *iface, VARIA
 
     TRACE("%p, %d.\n", iface, v);
 
+#ifdef __LIBERNT__
+    doc->node->properties->resolve_externals = !!v;
+#else
     doc->resolving = v;
+#endif
     return S_OK;
 }
 
@@ -2120,11 +2130,31 @@ static HRESULT WINAPI domdoc_setProperty(IXMLDOMDocument3 *iface, BSTR p, VARIAN
             return S_OK;
         }
     }
+#ifdef __LIBERNT__
+    else if (wcsicmp(p, L"ResolveExternals") == 0 ||
+             wcsicmp(p, L"AllowXsltScript") == 0 ||
+             wcsicmp(p, L"AllowDocumentFunction") == 0)
+    {
+        if (FAILED(hr = variant_get_bool_property(&value, &b)))
+            return hr;
+
+        if (wcsicmp(p, L"ResolveExternals") == 0)
+            properties->resolve_externals = !!b;
+        else if (wcsicmp(p, L"AllowXsltScript") == 0)
+            properties->allow_xslt_script = !!b;
+        else
+            properties->allow_document_function = !!b;
+        return S_OK;
+    }
+    else if (wcsicmp(p, L"NewParser") == 0 ||
+             wcsicmp(p, L"UseInlineSchema") == 0)
+#else
     else if (wcsicmp(p, L"NewParser") == 0 ||
              wcsicmp(p, L"ResolveExternals") == 0 ||
              wcsicmp(p, L"AllowXsltScript") == 0 ||
              wcsicmp(p, L"AllowDocumentFunction") == 0 ||
              wcsicmp(p, L"UseInlineSchema") == 0)
+#endif
     {
         /* Ignore */
         FIXME("Ignoring property %s, value %s\n", debugstr_w(p), debugstr_variant(&value));
@@ -2197,6 +2227,28 @@ static HRESULT WINAPI domdoc_getProperty(IXMLDOMDocument3 *iface, BSTR p, VARIAN
             return S_OK;
         }
     }
+
+#ifdef __LIBERNT__
+    if (!wcsicmp(p, L"AllowXsltScript") || !wcsicmp(p, L"AllowDocumentFunction"))
+    {
+        bool allowed = wcsicmp(p, L"AllowXsltScript") ? properties->allow_document_function :
+                properties->allow_xslt_script;
+
+        V_VT(var) = VT_BOOL;
+        V_BOOL(var) = allowed ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+
+    if (!wcsicmp(p, L"ResolveExternals"))
+    {
+        if (properties->version < MSXML6)
+            return E_FAIL;
+
+        V_VT(var) = VT_BOOL;
+        V_BOOL(var) = properties->resolve_externals ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+#endif
 
     if (!wcscmp(p, L"SelectionNamespaces"))
     {

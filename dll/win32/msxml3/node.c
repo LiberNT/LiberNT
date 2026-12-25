@@ -1695,6 +1695,11 @@ struct domdoc_properties *domdoc_create_properties(MSXML_VERSION version)
     properties->prohibit_dtd = version == MSXML6;
     properties->normalize_attribute_values = false;
     properties->max_element_depth = version > MSXML3 ? 256 : 5000;
+#ifdef __LIBERNT__
+    properties->allow_xslt_script = version != MSXML6;
+    properties->allow_document_function = version != MSXML6;
+    properties->resolve_externals = version != MSXML6;
+#endif
 
     return properties;
 }
@@ -1746,6 +1751,9 @@ static struct domdoc_properties* domdoc_properties_clone(struct domdoc_propertie
         pcopy->base_uri = properties->base_uri;
         if (pcopy->base_uri)
             IUri_AddRef(pcopy->base_uri);
+        pcopy->allow_xslt_script = properties->allow_xslt_script;
+        pcopy->allow_document_function = properties->allow_document_function;
+        pcopy->resolve_externals = properties->resolve_externals;
 #endif
     }
 
@@ -3076,6 +3084,38 @@ static HRESULT xslt_doc_get_uri(const xmlChar *uri, void *_ctxt, xsltLoadType ty
     return hr;
 }
 
+#ifdef __LIBERNT__
+struct xslt_access
+{
+    const struct domdoc_properties *sheet;
+    HRESULT hr;
+};
+
+static bool xslt_can_load_document(xsltTransformContextPtr ctxt)
+{
+    struct xslt_access *access = ctxt->_private;
+
+    if (access->sheet->allow_document_function)
+        return true;
+
+    WARN("The document() function is not allowed.\n");
+    access->hr = E_FAIL;
+    ctxt->state = XSLT_STATE_STOPPED;
+    return false;
+}
+
+static bool xslt_can_load_stylesheet(xsltStylesheetPtr style)
+{
+    struct xslt_access *access;
+
+    while (style->parent)
+        style = style->parent;
+    access = style->_private;
+
+    return access->sheet->resolve_externals;
+}
+#endif
+
 xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int options,
     void *_ctxt, xsltLoadType type)
 {
@@ -3089,6 +3129,11 @@ xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int optio
     BSTR uriW;
 
     TRACE("%s, %p, %#x, %p, %d\n", debugstr_a((const char *)uri), dict, options, _ctxt, type);
+
+#ifdef __LIBERNT__
+    if (type == XSLT_LOAD_DOCUMENT && !xslt_can_load_document(_ctxt))
+        return NULL;
+#endif
 
     pctxt = xmlNewParserCtxt();
     if (!pctxt)
@@ -3107,6 +3152,18 @@ xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int optio
     }
 
     xmlCtxtUseOptions(pctxt, options);
+
+#ifdef __LIBERNT__
+    if (type == XSLT_LOAD_STYLESHEET && !xslt_can_load_stylesheet(_ctxt))
+    {
+        static const char empty[] =
+                "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"/>";
+
+        WARN("External stylesheet %s is ignored.\n", debugstr_a((const char *)uri));
+        doc = xmlCtxtReadMemory(pctxt, empty, sizeof(empty) - 1, NULL, NULL, options);
+        goto failed;
+    }
+#endif
 
     hr = xslt_doc_get_uri(uri, _ctxt, type, &import_uri);
     if (FAILED(hr))
@@ -3541,11 +3598,6 @@ static HRESULT msxsl_create_script_site(IXMLDOMDocument *doc, IActiveScriptSite 
 }
 
 #ifdef __LIBERNT__
-struct xslt_access
-{
-    HRESULT hr;
-};
-
 static xsltSecurityPrefsPtr xslt_security_prefs;
 
 static int xslt_refuse_output(xsltSecurityPrefsPtr prefs, xsltTransformContextPtr ctxt, const char *value)
@@ -3672,7 +3724,7 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
                  HRESULT hr;
 
 #ifdef __LIBERNT__
-                 if (enabled && FAILED(xslt_check_script(owner_doc)))
+                 if (!access->sheet->allow_xslt_script || (enabled && FAILED(xslt_check_script(owner_doc))))
                  {
                      WARN("Scripts are not allowed in this stylesheet.\n");
                      access->hr = E_FAIL;
@@ -3785,7 +3837,7 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
     xmlNodePtr xmlnode;
     HRESULT hr = S_OK;
 #ifdef __LIBERNT__
-    struct xslt_access access = { S_OK };
+    struct xslt_access access = { 0 };
 #endif
 
     if (!stylesheet || (!p && !stream))
@@ -3814,7 +3866,20 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
     sheet_doc = create_xmldoc_from_domdoc(sheet_domdoc, &xmlnode);
     node_doc = create_xmldoc_from_domdoc(node, &xmlnode);
 
+#ifdef __LIBERNT__
+    access.sheet = sheet_domdoc->properties;
+    if ((xsltSS = xsltNewStylesheet()))
+    {
+        xsltSS->_private = &access;
+        if (xsltParseStylesheetUser(xsltSS, sheet_doc))
+        {
+            xsltFreeStylesheet(xsltSS);
+            xsltSS = NULL;
+        }
+    }
+#else
     xsltSS = xsltParseStylesheetDoc(sheet_doc);
+#endif
     if (xsltSS)
     {
         struct xsl_scripts scripts = { 0 };
