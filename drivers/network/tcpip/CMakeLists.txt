@@ -18,7 +18,6 @@ add_definitions(
 
 list(APPEND SOURCE
     datalink/lan.c
-    tcpip/dispatch.c
     tcpip/echoreply.c
     tcpip/icmp.c
     include/precomp.h)

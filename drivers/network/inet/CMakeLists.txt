@@ -7,6 +7,8 @@ spec2def(tcpip.sys tcpip.spec)
 
 add_library(tcpip MODULE
     control.c
+    requests.c
+    ioctl.c
     bindings.c
     entities.c
     tables.c

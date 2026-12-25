@@ -558,6 +558,7 @@ DGReceiveDatagram(PADDRESS_FILE File, PTDI_CONNECTION_INFORMATION Filter, PCHAR 
     ReferenceObject(File);
     Pending->SavedContext = Irp->Tail.Overlay.DriverContext[0];
     Irp->Tail.Overlay.DriverContext[0] = Pending;
+    IoMarkIrpPending(Irp);
     InsertTailList(&File->ReceiveQueue, &Pending->ListEntry);
     IoSetCancelRoutine(Irp, CancelReceive);
     IoReleaseCancelSpinLock(Irql);

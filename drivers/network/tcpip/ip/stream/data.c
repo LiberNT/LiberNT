@@ -510,6 +510,7 @@ Transfer(PCONNECTION_ENDPOINT Connection, PVOID Buffer, ULONG Length, PULONG Cou
             }
             else
             {
+                IoMarkIrpPending(Irp);
                 CompleteSend(Request, Status, *Count);
                 Status = STATUS_PENDING;
             }

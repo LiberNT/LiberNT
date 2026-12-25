@@ -294,6 +294,27 @@ CancelListens(PCONNECTION_ENDPOINT Connection)
     }
 }
 
+NTSTATUS
+TCPDisassociate(PCONNECTION_ENDPOINT Connection)
+{
+    NTSTATUS Status = STATUS_INVALID_CONNECTION;
+    PTCP_PCB Pcb;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    LOCK_TCPIP_CORE();
+    CancelListens(Connection);
+    LockObject(Connection);
+    Pcb = Connection->SocketContext;
+    if (Connection->AddressFile && (!Pcb || Pcb->state == CLOSED))
+    {
+        UnlinkAddress(Connection);
+        Status = STATUS_SUCCESS;
+    }
+    UnlockObject(Connection);
+    UNLOCK_TCPIP_CORE();
+    return Status;
+}
+
 VOID
 TCPCleanup(PCONNECTION_ENDPOINT Connection)
 {
@@ -361,8 +382,20 @@ TCPGetSockAddress(PCONNECTION_ENDPOINT Connection, PTRANSPORT_ADDRESS Address, U
         UNLOCK_TCPIP_CORE();
         return STATUS_INVALID_CONNECTION;
     }
-    LibIPAddressFromLwip(Remote ? &Pcb->remote_ip : &Pcb->local_ip, &Result);
-    Port = MpTcpPort(Pcb, Remote);
+    if (!Remote && !Pcb->local_port && Connection->AddressFile)
+    {
+        PADDRESS_FILE File = Connection->AddressFile;
+
+        LockObject(File);
+        Result = File->Address;
+        Port = WN2H(File->Port);
+        UnlockObject(File);
+    }
+    else
+    {
+        LibIPAddressFromLwip(Remote ? &Pcb->remote_ip : &Pcb->local_ip, &Result);
+        Port = MpTcpPort(Pcb, Remote);
+    }
     if (Connection->AddressFile && Connection->AddressFile->Family == TDI_ADDRESS_TYPE_IP6)
         TCPMapToDualStack(&Result);
     UnlockObject(Connection);

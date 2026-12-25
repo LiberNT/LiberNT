@@ -108,6 +108,7 @@ StreamQueue(PCONNECTION_ENDPOINT QueueOwner, PLIST_ENTRY Queue, PSTREAM_REQUEST 
     Request->Status = STATUS_PENDING;
     Request->SavedContext = Irp->Tail.Overlay.DriverContext[0];
     Irp->Tail.Overlay.DriverContext[0] = Request;
+    IoMarkIrpPending(Irp);
     InsertTailList(Queue, &Request->Link);
     IoSetCancelRoutine(Irp, CancelStream);
     IoReleaseCancelSpinLock(Irql);

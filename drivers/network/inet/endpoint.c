@@ -243,7 +243,13 @@ InetInternal(PDEVICE_OBJECT Device, PIRP Irp)
         case TDI_DISCONNECT: Status = DispTdiDisconnect(Irp); break;
         case TDI_SEND: Status = DispTdiSend(Irp); break;
         case TDI_RECEIVE: Status = DispTdiReceive(Irp); break;
-        case TDI_SEND_DATAGRAM: Status = DispTdiSendDatagram(Irp); break;
+        case TDI_SEND_DATAGRAM:
+            /* AFD transfers ownership to its completion routine even for inline sends. */
+            IoMarkIrpPending(Irp);
+            Status = DispTdiSendDatagram(Irp);
+            if (Status != STATUS_PENDING)
+                IRPFinish(Irp, Status);
+            return STATUS_PENDING;
         case TDI_RECEIVE_DATAGRAM: Status = DispTdiReceiveDatagram(Irp); break;
         case TDI_SET_EVENT_HANDLER: Status = DispTdiSetEventHandler(Irp); break;
         case TDI_QUERY_INFORMATION: Status = DispTdiQueryInformation(Device, Irp); break;

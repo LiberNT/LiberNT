@@ -18,6 +18,7 @@ static IP_INTERFACE Links[2];
 static UCHAR Placement[4096];
 static LONG Active, References;
 static UINT Changes, Unexpected;
+static ULONG Probes;
 
 BOOLEAN IPReferenceInterface(PIP_INTERFACE Interface)
 {
@@ -92,6 +93,11 @@ VOID PathUnreachable(PIP_INTERFACE Interface, ULONG NextHop) { Unexpected++; }
 
 BOOLEAN ARPTransmit(PIP_ADDRESS Address, PVOID HardwareAddress, PIP_INTERFACE Interface)
 {
+    if (Address->Address.IPv4Address == DH2N(0xc0000251))
+    {
+        ++Probes;
+        return TRUE;
+    }
     Unexpected++;
     return FALSE;
 }
@@ -321,6 +327,75 @@ CheckProviders(VOID)
     ok(NT_SUCCESS(Status) && !NBCopyNeighbors(Links, NULL, 0), "remove neighbor %08lx\n", Status);
 }
 
+static NTSTATUS NTAPI
+ResolutionComplete(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
+{
+    ULONG *Count = Context;
+
+    ++*Count;
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static VOID
+CheckResolution(PDEVICE_OBJECT Device)
+{
+    IP_ADDRESS Destination;
+    UCHAR Mac[6] = {2, 0, 0, 0, 0, 9};
+    ULONG i;
+
+    AddrInitIPv4(&Destination, DH2N(0xc0000251));
+    for (i = 0; i != 3; ++i)
+    {
+        PNEIGHBOR_CACHE_ENTRY Neighbor = NBFindOrCreateNeighbor(Links, &Destination);
+        PIRP Irp = IoAllocateIrp(2, FALSE);
+        UCHAR Result[sizeof(Mac)] = {0};
+        PIO_STACK_LOCATION Stack;
+        ULONG Completed = 0;
+        NTSTATUS Status;
+
+        ok(Irp && Neighbor, "could not prepare resolution\n");
+        if (!Neighbor || !Irp)
+        {
+            if (Irp)
+                IoFreeIrp(Irp);
+            if (Neighbor)
+            {
+                NBRemoveNeighbor(Neighbor);
+                NBDereferenceNeighbor(Neighbor);
+            }
+            return;
+        }
+        IoSetNextIrpStackLocation(Irp);
+        IoGetCurrentIrpStackLocation(Irp)->DeviceObject = Device;
+        IoSetCompletionRoutine(Irp, ResolutionComplete, &Completed, TRUE, TRUE, TRUE);
+        IoSetNextIrpStackLocation(Irp);
+        Stack = IoGetCurrentIrpStackLocation(Irp);
+        Stack->DeviceObject = Device;
+        Stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(Result);
+        Irp->AssociatedIrp.SystemBuffer = Result;
+        Irp->Tail.Overlay.DriverContext[0] = &Completed;
+        Probes = 0;
+        Status = NBResolveAddress(Neighbor, Irp);
+        ok(Status == STATUS_PENDING && !Completed && Probes == 1, "resolve %08lx completions %lu probes %lu\n", Status, Completed, Probes);
+        if (i == 1 && Status == STATUS_PENDING)
+        {
+            BOOLEAN Cancelled = IoCancelIrp(Irp);
+
+            ok(Cancelled && Completed == 1, "cancel %u completions %lu\n", Cancelled, Completed);
+        }
+        if (i != 2)
+            NBUpdateNeighbor(Neighbor, Mac, 0);
+        NBRemoveNeighbor(Neighbor);
+        NBDereferenceNeighbor(Neighbor);
+        ok(Completed == 1 && Irp->Tail.Overlay.DriverContext[0] == &Completed, "completion count %lu\n", Completed);
+        Status = i == 0 ? STATUS_SUCCESS : i == 1 ? STATUS_CANCELLED : STATUS_HOST_UNREACHABLE;
+        ok(Irp->IoStatus.Status == Status, "resolution %lu returned %08lx\n", i, Irp->IoStatus.Status);
+        ok(Irp->IoStatus.Information == (i ? 0 : sizeof(Mac)), "resolution %lu size %Iu\n", i, Irp->IoStatus.Information);
+        ok(i ? !Result[0] : RtlEqualMemory(Result, Mac, sizeof(Mac)), "resolution %lu returned wrong bytes\n", i);
+        IoFreeIrp(Irp);
+    }
+}
+
 NTSTATUS
 TestEcmp(PDEVICE_OBJECT DeviceObject, ULONG ControlCode, PVOID Buffer, SIZE_T InLength, PSIZE_T OutLength)
 {
@@ -345,6 +420,7 @@ TestEcmp(PDEVICE_OBJECT DeviceObject, ULONG ControlCode, PVOID Buffer, SIZE_T In
     }
     NBStartup();
     CheckProviders();
+    CheckResolution(DeviceObject);
     CheckMulticast();
     Status = RouterStartup();
     ok(Status == STATUS_SUCCESS, "Start route table returned %08lx\n", Status);

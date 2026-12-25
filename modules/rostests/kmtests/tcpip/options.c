@@ -327,6 +327,73 @@ CheckEntities(VOID)
     ZwClose(Handle);
 }
 
+static NTSTATUS NTAPI
+SendComplete(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
+{
+    KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static VOID
+CheckDatagramCompletion(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(DD_UDP_DEVICE_NAME);
+    UCHAR Storage[FIELD_OFFSET(FILE_FULL_EA_INFORMATION, EaName[TDI_TRANSPORT_ADDRESS_LENGTH + 1]) + sizeof(TA_IP_ADDRESS)] = {0};
+    PFILE_FULL_EA_INFORMATION Ea = (PVOID)Storage;
+    TA_IP_ADDRESS Local = {0}, Remote;
+    TDI_CONNECTION_INFORMATION Info = {0};
+    PFILE_OBJECT File = NULL;
+    PDEVICE_OBJECT Device;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+    HANDLE Handle;
+    PIRP Irp;
+    KEVENT Event;
+
+    Ea->EaNameLength = TDI_TRANSPORT_ADDRESS_LENGTH;
+    Ea->EaValueLength = sizeof(Local);
+    RtlCopyMemory(Ea->EaName, TdiTransportAddress, TDI_TRANSPORT_ADDRESS_LENGTH);
+    Local.TAAddressCount = 1;
+    Local.Address[0].AddressType = TDI_ADDRESS_TYPE_IP;
+    Local.Address[0].AddressLength = TDI_ADDRESS_LENGTH_IP;
+    Local.Address[0].Address[0].in_addr = LOOPBACK_ADDRESS_IPv4;
+    RtlCopyMemory(Ea->EaName + TDI_TRANSPORT_ADDRESS_LENGTH + 1, &Local, sizeof(Local));
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateFile(&Handle, GENERIC_READ | GENERIC_WRITE, &Attributes, &IoStatus, NULL, FILE_ATTRIBUTE_NORMAL,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN_IF, 0, Ea, sizeof(Storage));
+    ok(NT_SUCCESS(Status), "UDP bind %08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = ObReferenceObjectByHandle(Handle, GENERIC_WRITE, *IoFileObjectType, KernelMode, (PVOID *)&File, NULL);
+    ok(NT_SUCCESS(Status), "UDP reference %08lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        Device = IoGetRelatedDeviceObject(File);
+        Irp = IoAllocateIrp(Device->StackSize, FALSE);
+        ok(Irp != NULL, "allocate send IRP\n");
+        if (Irp)
+        {
+            Remote = Local;
+            Remote.Address[0].Address[0].sin_port = WH2N(9);
+            Info.RemoteAddress = &Remote;
+            Info.RemoteAddressLength = sizeof(Remote);
+            KeInitializeEvent(&Event, NotificationEvent, FALSE);
+            TdiBuildSendDatagram(Irp, Device, File, NULL, NULL, NULL, 0, &Info);
+            IoSetCompletionRoutine(Irp, SendComplete, &Event, TRUE, TRUE, TRUE);
+            Status = IoCallDriver(Device, Irp);
+            if (Status == STATUS_PENDING)
+                KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+            ok(Status == STATUS_PENDING && Irp->PendingReturned, "UDP send returned %08lx pending %u\n", Status, Irp->PendingReturned);
+            ok(KeReadStateEvent(&Event) && NT_SUCCESS(Irp->IoStatus.Status) && !Irp->IoStatus.Information,
+               "send completed %08lx %Iu\n", Irp->IoStatus.Status, Irp->IoStatus.Information);
+            IoFreeIrp(Irp);
+        }
+        ObDereferenceObject(File);
+    }
+    ZwClose(Handle);
+}
+
 KMT_MESSAGE_HANDLER TestSocketOptions;
 
 NTSTATUS
@@ -344,6 +411,7 @@ TestSocketOptions(PDEVICE_OBJECT DeviceObject, ULONG Code, PVOID Buffer, SIZE_T 
     CheckQueries(&File);
     CheckInterfaceQuery();
     CheckEntities();
+    CheckDatagramCompletion();
     ExDeleteResourceLite(&File.Resource);
     return STATUS_SUCCESS;
 }

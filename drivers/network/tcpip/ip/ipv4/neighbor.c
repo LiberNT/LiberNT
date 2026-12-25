@@ -22,6 +22,8 @@ typedef struct _IP4_WAITING
 {
     LIST_ENTRY Link;
     PNDIS_PACKET Frame;
+    PIRP Irp;
+    PVOID SavedContext;
 } IP4_WAITING, *PIP4_WAITING;
 
 static IP4_NEIGHBORS Cache[IP4_NEIGHBOR_BINS];
@@ -165,6 +167,53 @@ DetachLocked(PNEIGHBOR_CACHE_ENTRY Entry, PLIST_ENTRY Queue)
     }
 }
 
+static VOID NTAPI
+CancelResolution(PDEVICE_OBJECT Device, PIRP Irp)
+{
+    PIP4_WAITING Item = Irp->Tail.Overlay.DriverContext[0];
+
+    UNREFERENCED_PARAMETER(Device);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Item->Irp == Irp);
+    Item->Irp = NULL;
+    Irp->Tail.Overlay.DriverContext[0] = Item->SavedContext;
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static VOID
+CompleteResolution(PIP4_WAITING Item, PIP_INTERFACE Interface, PUCHAR Mac)
+{
+    PIRP Irp;
+    KIRQL Irql;
+
+    IoAcquireCancelSpinLock(&Irql);
+    Irp = Item->Irp;
+    if (Irp)
+    {
+        PDRIVER_CANCEL Routine = IoSetCancelRoutine(Irp, NULL);
+
+        ASSERT(Routine == CancelResolution);
+        Irp->Tail.Overlay.DriverContext[0] = Item->SavedContext;
+    }
+    IoReleaseCancelSpinLock(Irql);
+    if (!Irp)
+        return;
+    Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Status = STATUS_HOST_UNREACHABLE;
+    if (Interface)
+    {
+        ASSERT(Mac);
+        ASSERT(Interface->AddressLength <= IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.OutputBufferLength);
+        RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, Mac, Interface->AddressLength);
+        Irp->IoStatus.Information = Interface->AddressLength;
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+    }
+    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+}
+
 static VOID
 Finish(PLIST_ENTRY Queue, PIP_INTERFACE Interface, PUCHAR Mac)
 {
@@ -174,6 +223,12 @@ Finish(PLIST_ENTRY Queue, PIP_INTERFACE Interface, PUCHAR Mac)
         PNDIS_PACKET Frame = Item->Frame;
 
         RemoveEntryList(&Item->Link);
+        if (!Frame)
+        {
+            CompleteResolution(Item, Interface, Mac);
+            ExFreePoolWithTag(Item, NEIGHBOR_PACKET_TAG);
+            continue;
+        }
         ExFreePoolWithTag(Item, NEIGHBOR_PACKET_TAG);
         if (Interface)
             Interface->Transmit(Interface->Context, Frame, 0, Mac, LAN_PROTO_IPv4);
@@ -251,6 +306,67 @@ ProbeLocked(PNEIGHBOR_CACHE_ENTRY Entry, ULONGLONG Now)
     ASSERT(Entry->Attempts < IP4_PROBES);
     Entry->Attempts++;
     Entry->Deadline = Now + (ULONGLONG)max(Entry->Interface->RetransmitTime, 1) * 10000;
+}
+
+NTSTATUS
+NBResolveAddress(PNEIGHBOR_CACHE_ENTRY Entry, PIRP Irp)
+{
+    PIP_INTERFACE Interface = Entry->Interface;
+    PIP4_NEIGHBORS Bin = GetBin(Interface, &Entry->Address);
+    PIP4_WAITING Item;
+    KIRQL Irql, CancelIrql;
+    NTSTATUS Status = STATUS_INSUFFICIENT_RESOURCES;
+    BOOLEAN Probe = FALSE;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (!Irp->AssociatedIrp.SystemBuffer || IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.OutputBufferLength < Entry->LinkAddressLength)
+        return STATUS_BUFFER_TOO_SMALL;
+    KeAcquireSpinLock(&Bin->Lock, &Irql);
+    if (Entry->Removed || !ReadBooleanAcquire(&Interface->Registered))
+        Status = STATUS_HOST_UNREACHABLE;
+    else if (Entry->State != NUD_INCOMPLETE)
+    {
+        RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, Entry->LinkAddress, Entry->LinkAddressLength);
+        Irp->IoStatus.Information = Entry->LinkAddressLength;
+        Status = STATUS_SUCCESS;
+    }
+    else if (Entry->Pending < IP4_QUEUE_LIMIT)
+    {
+        Item = ExAllocatePoolZero(NonPagedPool, sizeof(*Item), NEIGHBOR_PACKET_TAG);
+        if (Item)
+        {
+            IoAcquireCancelSpinLock(&CancelIrql);
+            if (Irp->Cancel)
+                Status = STATUS_CANCELLED;
+            else
+            {
+                ASSERT(!Irp->CancelRoutine);
+                Item->Irp = Irp;
+                Item->SavedContext = Irp->Tail.Overlay.DriverContext[0];
+                Irp->Tail.Overlay.DriverContext[0] = Item;
+                IoMarkIrpPending(Irp);
+                IoSetCancelRoutine(Irp, CancelResolution);
+                Status = STATUS_PENDING;
+            }
+            IoReleaseCancelSpinLock(CancelIrql);
+            if (Status == STATUS_PENDING)
+            {
+                InsertTailList(&Entry->Queue, &Item->Link);
+                ++Entry->Pending;
+                if (!Entry->Attempts)
+                {
+                    ProbeLocked(Entry, KeQueryInterruptTime());
+                    Probe = TRUE;
+                }
+            }
+            else
+                ExFreePoolWithTag(Item, NEIGHBOR_PACKET_TAG);
+        }
+    }
+    KeReleaseSpinLock(&Bin->Lock, Irql);
+    if (Probe)
+        ARPTransmit(&Entry->Address, NULL, Interface);
+    return Status;
 }
 
 BOOLEAN
