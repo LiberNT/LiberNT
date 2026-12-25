@@ -93,9 +93,9 @@ static void CheckJoin(u16_t Port)
     static const unsigned char Options[] = {2, 4, 5, 180, 1, 1, 30, 12, 0x11, 3, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0};
     static const unsigned char Refused[] = {30, 4, 0x80, 1};
 
-    for (u16_t Split = 0; Split <= sizeof(Options); ++Split)
+    for (size_t Split = 0; Split <= sizeof(Options); ++Split)
     {
-        Deliver(Options, sizeof(Options), Split, Port);
+        Deliver(Options, sizeof(Options), (u16_t)Split, Port);
         HOST_CHECK(TCPH_FLAGS(&Response) == (TCP_RST | TCP_ACK));
         HOST_CHECK(TCPH_HDRLEN_BYTES(&Response) == TCP_HLEN + sizeof(Refused));
         HOST_CHECK(!memcmp(Wire, Refused, sizeof(Refused)));
@@ -103,6 +103,57 @@ static void CheckJoin(u16_t Port)
         if (tcp_active_pcbs)
             tcp_abandon(tcp_active_pcbs, 0);
     }
+}
+
+static const struct tcp_pcb *Mapped;
+
+u8_t TestOptionLength(const struct tcp_pcb *Pcb, u8_t Length)
+{
+    return Mapped && Pcb == Mapped ? Length + 28 : Length;
+}
+
+static void CheckSplit(void)
+{
+    u8_t Data[160], Copy[160];
+    struct tcp_pcb *Pcb = tcp_new();
+    struct tcp_seg *Head, *Tail;
+    err_t Result;
+    u32_t Next;
+
+    if (!Pcb)
+        abort();
+    for (unsigned i = 0; i < sizeof(Data); ++i)
+        Data[i] = (u8_t)i;
+    Mapped = Pcb;
+    Pcb->state = ESTABLISHED;
+    Pcb->mss = 512;
+    Pcb->snd_wnd_max = 4096;
+    Pcb->snd_lbb = 0xfffffff0;
+    TCP_REG_ACTIVE(Pcb);
+    Result = tcp_write(Pcb, Data, sizeof(Data), TCP_WRITE_FLAG_COPY);
+    HOST_CHECK(Result == ERR_OK);
+    Next = Pcb->snd_lbb;
+    Head = Pcb->unsent;
+    HOST_CHECK(Head && Head->len == sizeof(Data) && !Head->next);
+    if (!Head || Head->next)
+        goto Close;
+    Result = tcp_split_unsent_seg(Pcb, 61);
+    HOST_CHECK(Result == ERR_OK);
+    Tail = Head->next;
+    HOST_CHECK(Head->len == 61 && Tail && Tail->len == sizeof(Data) - 61);
+    if (!Tail)
+        goto Close;
+    HOST_CHECK(Pcb->snd_lbb == Next);
+    HOST_CHECK(lwip_ntohl(Tail->tcphdr->seqno) == 45);
+    HOST_CHECK(TCPH_HDRLEN_BYTES(Head->tcphdr) == TCP_HLEN + 28);
+    HOST_CHECK(TCPH_HDRLEN_BYTES(Tail->tcphdr) == TCP_HLEN + 28);
+    memset(Copy, 0, sizeof(Copy));
+    HOST_CHECK(pbuf_copy_partial(Head->p, Copy, 61, TCP_HLEN + 28) == 61);
+    HOST_CHECK(pbuf_copy_partial(Tail->p, Copy + 61, sizeof(Data) - 61, TCP_HLEN + 28) == sizeof(Data) - 61);
+    HOST_CHECK(!memcmp(Data, Copy, sizeof(Data)));
+Close:
+    tcp_abandon(Pcb, 0);
+    Mapped = NULL;
 }
 
 int main(void)
@@ -130,6 +181,7 @@ int main(void)
     HOST_CHECK(!MpFindOption(Truncated, 4, NULL, 8, 1, &Option));
     HOST_CHECK(!MpFindOption(Truncated, 4, Truncated, 41, 1, &Option));
     HOST_CHECK(!Option.Size);
+    CheckSplit();
     CheckJoin(443);
     CheckJoin(444);
     Deliver(Ordinary, sizeof(Ordinary), 4, 444);

@@ -8,3 +8,5 @@
 #include "test-hooks.h"
 #include "mptcp.h"
 #define LWIP_HOOK_TCP_UNMATCHED_SYN MpUnmatchedSyn
+u8_t TestOptionLength(const struct tcp_pcb *Pcb, u8_t Length);
+#define LWIP_HOOK_TCP_OUT_TCPOPT_LENGTH TestOptionLength

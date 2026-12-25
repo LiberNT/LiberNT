@@ -69,7 +69,14 @@ LibTCPResegment(PTCP_PCB pcb)
     head = pcb->unsent;
     for (seg = head; seg; seg = seg->next)
     {
-        u16_t split = (u16_t)(pcb->mss - (LWIP_TCP_OPT_LENGTH(seg->flags)));
+        u16_t Header = TCPH_HDRLEN_BYTES(seg->tcphdr);
+        u16_t split;
+
+        ASSERT(Header >= TCP_HLEN);
+        ASSERT(Header <= TCP_HLEN + TCP_MAX_OPTION_BYTES);
+        if (Header < TCP_HLEN || Header - TCP_HLEN >= pcb->mss)
+            break;
+        split = (u16_t)(pcb->mss - (Header - TCP_HLEN));
 
         while (seg->len > split)
         {

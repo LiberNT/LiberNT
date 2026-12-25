@@ -118,7 +118,8 @@ typedef struct tcp_pcb *PTCP_PCB;
 struct tcp_pcb *tcp_active_pcbs;
 static unsigned Retransmits;
 #define tcp_rexmit_rto_prepare(p) ((void)0)
-#define tcp_split_unsent_seg(p, n) ERR_MEM
+static u16_t SplitSize;
+#define tcp_split_unsent_seg(p, n) (SplitSize = (n), ERR_MEM)
 #define tcp_output(p) (++Retransmits)
 #define tcpip_callback_wait(f, m) (f(m), 0)
 #define LibTCPCoreHeld() 1
@@ -130,6 +131,8 @@ static void CheckFlows(void)
     IP_INTERFACE Links[2] = {0};
     IP_NTE Addresses[2] = {0};
     struct tcp_pcb Sockets[2] = {0};
+    struct tcp_seg Segment = {0};
+    struct tcp_hdr Header = {0};
     IP_ADDRESS Zero = {0};
     ULONG Remote = DH2N(0xcb007109);
     NTSTATUS Status = RouterStartup();
@@ -177,8 +180,14 @@ static void CheckFlows(void)
     HOST_CHECK(Sockets[1].mss == 1460);
     LibTCPPathMtuExceeded(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, 49152, 443, 100, 800);
     HOST_CHECK(Retransmits == 0);
+    Segment.tcphdr = &Header;
+    Segment.len = 1070;
+    TCPH_HDRLEN_SET(&Header, 15);
+    Sockets[0].unsent = &Segment;
     LibTCPPathMtuExceeded(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, 49152, 443, 10, 1120);
     HOST_CHECK(Retransmits == 1);
+    HOST_CHECK(SplitSize == 1040);
+    HOST_CHECK(Sockets[0].unsent == &Segment);
     HOST_CHECK(Sockets[0].mss == 1080);
     HOST_CHECK(Sockets[1].mss == 1460);
     StreamSyncMtu(&Sockets[0]);
