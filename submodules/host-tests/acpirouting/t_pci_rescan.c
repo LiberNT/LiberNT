@@ -42,6 +42,12 @@ HalGetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Number, ULONG Slot, PVOID Buffer
 {
     FUNCTION *Function = Find(Slot);
 
+    if (Number == Bridge.BusNumber && Slot == Bridge.SlotNumber.u.AsULONG)
+    {
+        HOST_CHECK(Offset + Length <= sizeof(Bridge.PciConfig));
+        memcpy(Buffer, (PUCHAR)&Bridge.PciConfig + Offset, Length);
+        return Length;
+    }
     HOST_CHECK(Number == BUS && Offset + Length <= sizeof(Function->Config));
     if (Function->Present)
         memcpy(Buffer, (PUCHAR)&Function->Config + Offset, Length);
@@ -274,6 +280,31 @@ StopBus(VOID)
     while (!IsListEmpty(&Bus.Children))
         LbpDeleteChild(CONTAINING_RECORD(Bus.Children.Flink, BUS_DEVICE, Link));
     Bus.Lock.OwnerThread = NULL;
+}
+
+static VOID
+TestPort(PCI_EXPRESS_DEVICE_TYPE Type)
+{
+    PPCI_EXPRESS_CAPABILITY Express;
+
+    StartBus();
+    Bridge.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
+    Bridge.PciConfig.u.type1.SecondaryBus = Bridge.PciConfig.u.type1.SubordinateBus = BUS;
+    Bridge.PciConfig.Status = PCI_STATUS_CAPABILITIES_LIST;
+    Bridge.PciConfig.u.type1.CapabilitiesPtr = PCI_COMMON_HDR_LENGTH;
+    Express = (PVOID)((PUCHAR)&Bridge.PciConfig + PCI_COMMON_HDR_LENGTH);
+    Express->Header.CapabilityID = PCI_CAPABILITY_ID_PCI_EXPRESS;
+    Express->ExpressCapabilities.CapabilityVersion = 2;
+    Express->ExpressCapabilities.DeviceType = Type;
+    Plug(7, 0, ID(1));
+    Discover();
+    HOST_CHECK(Child(7, 0, FALSE) != NULL);
+    HOST_CHECK(Relations() == (1ULL << 56));
+    Plug(0, 0, ID(1))->Config.HeaderType = PCI_MULTIFUNCTION;
+    Plug(0, 7, ID(2));
+    HOST_CHECK(Relations() == ((1ULL << 56) | 0x81));
+    HOST_CHECK(Child(7, 0, FALSE) != Child(0, 0, FALSE));
+    StopBus();
 }
 
 static VOID
@@ -526,6 +557,7 @@ TestPlace(VOID)
     Range(Function, 1, 0, 0x100, PCI_ADDRESS_IO_SPACE);
     Range(Function, 2, 0, 0x4000000, WIDE);
     Discover();
+    HOST_CHECK(Relations() == 0x100);
     Device = Child(1, 0, FALSE);
     for (ULONG I = 0; I < RTL_NUMBER_OF(Wrong); ++I)
     {
@@ -585,7 +617,8 @@ TestPlace(VOID)
     Function = Plug(1, 0, ID(7));
     Range(Function, 0, 0x82000000, 0x1000, PCI_TYPE_32BIT);
     Writes = 0;
-    HOST_CHECK(Start(Device, Low, RTL_NUMBER_OF(Low)) != STATUS_SUCCESS && !Writes);
+    HOST_CHECK(!Deleted && Child(1, 0, TRUE) == Device && Device->Absent &&
+               Start(Device, Low, RTL_NUMBER_OF(Low)) != STATUS_SUCCESS && !Writes);
     HOST_CHECK(Function->Config.u.type0.BaseAddresses[0] == 0x82000000);
     StopBus();
 }
@@ -619,6 +652,9 @@ TestDebugger(VOID)
 int
 main(void)
 {
+    TestPort(PciExpressRootPort);
+    TestPort(PciExpressDownstreamSwitchPort);
+    TestPort(PciExpressToPciXBridge);
     TestPlug();
     TestSilence();
     TestBroken();

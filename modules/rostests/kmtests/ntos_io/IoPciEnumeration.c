@@ -17,9 +17,52 @@
 typedef struct _PCI_SCAN_CONTEXT
 {
     BOOLEAN SeenBus[PCI_MAX_BRIDGE_NUMBER + 1];
+    UCHAR Present[PCI_MAX_BRIDGE_NUMBER + 1][PCI_MAX_DEVICES];
     ULONG Functions;
     ULONG FunctionsAfterDeviceZeroGap;
 } PCI_SCAN_CONTEXT, *PPCI_SCAN_CONTEXT;
+
+static
+BOOLEAN
+CollectDevices(
+    _Inout_ PPCI_SCAN_CONTEXT Context)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\PCI");
+    PDRIVER_OBJECT Driver;
+    PDEVICE_OBJECT *Devices;
+    ULONG Count = 0, Size, Bus, Address, Index;
+    NTSTATUS Status;
+
+    Status = ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    IoEnumerateDeviceObjectList(Driver, NULL, 0, &Count);
+    Devices = ExAllocatePoolWithTag(NonPagedPoolNx, (Count + 16) * sizeof(*Devices), 'tPmK');
+    if (!Devices)
+    {
+        ObDereferenceObject(Driver);
+        return FALSE;
+    }
+    Status = IoEnumerateDeviceObjectList(Driver, Devices, (Count + 16) * sizeof(*Devices), &Count);
+    ObDereferenceObject(Driver);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    for (Index = 0; NT_SUCCESS(Status) && Index < Count; ++Index)
+    {
+        PDEVICE_OBJECT Pdo = Devices[Index];
+
+        if ((Pdo->Flags & DO_BUS_ENUMERATED_DEVICE) &&
+            NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusNumber, sizeof(Bus), &Bus, &Size)) &&
+            NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyAddress, sizeof(Address), &Address, &Size)) &&
+            Bus <= PCI_MAX_BRIDGE_NUMBER && (Address >> 16) < PCI_MAX_DEVICES && (Address & 0xFFFF) < PCI_MAX_FUNCTION)
+        {
+            Context->Present[Bus][Address >> 16] |= (UCHAR)(1u << (Address & 0xFFFF));
+        }
+        ObDereferenceObject(Pdo);
+    }
+    ExFreePoolWithTag(Devices, 'tPmK');
+    return NT_SUCCESS(Status);
+}
 
 static
 HANDLE
@@ -168,6 +211,8 @@ ScanBus(
             if (Bus != 0 && !DeviceZeroPresent)
                 Context->FunctionsAfterDeviceZeroGap++;
 
+            ok((Context->Present[Bus][Device] & (1u << Function)) != 0,
+               "%02lx:%02lx.%lx has no PCI PDO at this bus and address\n", Bus, Device, Function);
             ok(FunctionHasDevice(Header.VendorID, Header.DeviceID, (Device << 16) | Function),
                "%02lx:%02lx.%lx %04x:%04x has no PnP device\n",
                Bus, Device, Function, Header.VendorID, Header.DeviceID);
@@ -195,6 +240,11 @@ START_TEST(IoPciEnumeration)
         return;
     }
 
+    if (skip(CollectDevices(Context), "Cannot list the PCI devices\n"))
+    {
+        ExFreePoolWithTag(Context, 'tPmK');
+        return;
+    }
     ScanBus(Context, 0, 0);
     ok(Context->Functions != 0, "no PCI function found on bus 0\n");
     trace("%lu PCI functions, %lu on a secondary bus without a device 0\n",
