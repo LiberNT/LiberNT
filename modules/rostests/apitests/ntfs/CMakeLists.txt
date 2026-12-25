@@ -27,6 +27,7 @@ list(APPEND SOURCE
     OverwriteStreams.c
     UsnJournal.c
     StreamAfterChange.c
+    StreamGrowth.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})
