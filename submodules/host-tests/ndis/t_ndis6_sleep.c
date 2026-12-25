@@ -175,12 +175,41 @@ VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType)
     Queued = WorkItem;
 }
 
-/* The bus finishes a request at once, at DISPATCH_LEVEL */
-NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+static BOOLEAN BusIsLate;
+static PIRP Late;
+
+static VOID BusFinishes(PIRP Irp)
 {
     PIO_STACK_LOCATION Next = IoGetNextIrpStackLocation(Irp);
     BOOLEAN System = Next->Parameters.Power.Type == SystemPowerState;
     KIRQL Irql = HostIrql;
+
+    HostIrql = DISPATCH_LEVEL;
+    Irp->IoStatus.Status = BusStatus;
+    if ((Next->CompletionRoutine == NULL || Next->CompletionRoutine(&Fdo, Irp, Next->Context) != STATUS_MORE_PROCESSING_REQUIRED) && System)
+    {
+        SystemCompletions++;
+        SystemStatus = Irp->IoStatus.Status;
+        Step('c');
+    }
+    HostIrql = Irql;
+}
+
+/* What a bus that took its time does after everybody has returned */
+static VOID LateBusFinishes(VOID)
+{
+    PIRP Irp = Late;
+
+    Late = NULL;
+    if (Irp != NULL)
+        BusFinishes(Irp);
+}
+
+/* The bus finishes a request at once, at DISPATCH_LEVEL, unless it is late */
+NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    PIO_STACK_LOCATION Next = IoGetNextIrpStackLocation(Irp);
+    BOOLEAN System = Next->Parameters.Power.Type == SystemPowerState;
 
     HOST_CHECK(DeviceObject == &LowerDevice);
     Step(System ? 'S' : 'D');
@@ -188,26 +217,13 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         SystemForwards++;
     else
         DeviceForwards++;
-    if (Next->CompletionRoutine == NULL)
+    if (BusIsLate)
     {
-        if (System)
-        {
-            SystemCompletions++;
-            SystemStatus = BusStatus;
-            Step('c');
-        }
-        return BusStatus;
+        HOST_CHECK(Late == NULL);
+        Late = Irp;
+        return STATUS_PENDING;
     }
-
-    HostIrql = DISPATCH_LEVEL;
-    Irp->IoStatus.Status = BusStatus;
-    if (Next->CompletionRoutine(&Fdo, Irp, Next->Context) != STATUS_MORE_PROCESSING_REQUIRED && System)
-    {
-        SystemCompletions++;
-        SystemStatus = Irp->IoStatus.Status;
-        Step('c');
-    }
-    HostIrql = Irql;
+    BusFinishes(Irp);
     return BusStatus;
 }
 
@@ -372,6 +388,10 @@ static VOID RunDeviceRequest(KIRQL Irql, NTSTATUS Result)
     HostIrql = Irql;
     Status = Ndis6DispatchPower(&Fdo, Irp);
     HostIrql = PASSIVE_LEVEL;
+    if (BusIsLate && RequestedMinor == IRP_MN_SET_POWER && RequestedState == PowerDeviceD0)
+        HOST_CHECK_MSG(Late == Irp && Queued == NULL, "the miniport starts before the bus is done");
+    if (Queued == NULL)
+        LateBusFinishes();
     HOST_CHECK((Queued != NULL) == (RequestedMinor == IRP_MN_SET_POWER && (RequestedState == PowerDeviceD0 || Irql != PASSIVE_LEVEL)));
     if (Queued != NULL)
     {
@@ -382,6 +402,37 @@ static VOID RunDeviceRequest(KIRQL Irql, NTSTATUS Result)
         Queued = NULL;
         Item->WorkerRoutine(Item->Parameter);
     }
+    LateBusFinishes();
+    Iosb.Status = Result;
+    State.DeviceState = RequestedState;
+    if (RequestDone != NULL)
+    {
+        HostIrql = DISPATCH_LEVEL;
+        RequestDone(&Pdo, RequestedMinor, State, RequestContext, &Iosb);
+        HostIrql = PASSIVE_LEVEL;
+    }
+    free(Irp);
+}
+
+static VOID RunFailedDeviceRequest(KIRQL Irql, NTSTATUS Result)
+{
+    PIRP Irp = PowerIrp(RequestedMinor, DevicePowerState, RequestedState);
+    IO_STATUS_BLOCK Iosb = { 0 };
+    POWER_STATE State;
+
+    HostIrql = Irql;
+    Ndis6DispatchPower(&Fdo, Irp);
+    HostIrql = PASSIVE_LEVEL;
+    if (Queued != NULL)
+    {
+        PWORK_QUEUE_ITEM Item = Queued;
+
+        HOST_CHECK_MSG(RequestedState != PowerDeviceD0, "the miniport is started on a bus that refused");
+        Queued = NULL;
+        Item->WorkerRoutine(Item->Parameter);
+    }
+    LateBusFinishes();
+    HOST_CHECK(Queued == NULL);
     Iosb.Status = Result;
     State.DeviceState = RequestedState;
     if (RequestDone != NULL)
@@ -406,6 +457,9 @@ static VOID Follow(UCHAR Minor, SYSTEM_POWER_STATE System, DEVICE_POWER_STATE Ex
     Steps[0] = 0;
     SystemIrp = Irp;
     Status = Ndis6DispatchPower(&Fdo, Irp);
+    if (BusIsLate && (Minor == IRP_MN_QUERY_POWER || System == PowerSystemWorking))
+        HOST_CHECK_MSG(Late == Irp && Requests == 0, "S%d: %u device requests before the bus is done", System - PowerSystemWorking, Requests);
+    LateBusFinishes();
     HOST_CHECK_MSG(Requests == 1, "S%d: %lu device requests", System - PowerSystemWorking, Requests);
     if (Requests == 1)
     {
@@ -414,6 +468,7 @@ static VOID Follow(UCHAR Minor, SYSTEM_POWER_STATE System, DEVICE_POWER_STATE Ex
         HOST_CHECK(RequestedMinor == Minor);
         HOST_CHECK_MSG(RequestedState == Expected, "S%d: asked for D%d", System - PowerSystemWorking, RequestedState - PowerDeviceD0);
         RunDeviceRequest(Irql, Result);
+        LateBusFinishes();
     }
     HOST_CHECK_MSG(!strcmp(Steps, Order), "S%d minor %u: %s, not %s", System - PowerSystemWorking, Minor, Steps, Order);
     HOST_CHECK_MSG(SystemForwards == 1 && SystemCompletions == 1, "S%d: went down %lu times, done %lu times",
@@ -593,6 +648,36 @@ static VOID WifiSleeps(BOOLEAN Wdi)
     HOST_CHECK(WakeRequests == 0 && Ext.TxAccepting && Ext.MiniportAdapterContext == MINIPORT_CONTEXT);
 }
 
+/* A bus whose driver has no power routine fails every request: each one still ends once, and nothing is left busy */
+static VOID BusWithoutPower(SYSTEM_POWER_STATE System, KIRQL Irql, NTSTATUS Failure)
+{
+    static const UCHAR Minors[] = { IRP_MN_QUERY_POWER, IRP_MN_SET_POWER, IRP_MN_SET_POWER };
+    ULONG Step;
+
+    Reset(TRUE);
+    BusStatus = Failure;
+    for (Step = 0; Step < RTL_NUMBER_OF(Minors); Step++)
+    {
+        PIRP Irp = PowerIrp(Minors[Step], SystemPowerState, Step == 2 ? PowerSystemWorking : System);
+
+        Requests = SystemForwards = SystemCompletions = 0;
+        Steps[0] = 0;
+        SystemIrp = Irp;
+        Ndis6DispatchPower(&Fdo, Irp);
+        LateBusFinishes();
+        if (Requests != 0)
+            RunFailedDeviceRequest(Irql, Failure);
+        LateBusFinishes();
+        HOST_CHECK_MSG(SystemForwards == 1 && SystemCompletions == 1, "step %u went down %u times, done %u times", Step, SystemForwards, SystemCompletions);
+        HOST_CHECK_MSG(SystemStatus == Failure, "step %u done with 0x%x", Step, (ULONG)SystemStatus);
+        HOST_CHECK(Ext.PowerWorkBusy == 0 && Queued == NULL && Late == NULL);
+        free(Irp);
+    }
+    HOST_CHECK(ExAcquireRundownProtection(&Ext.LifecycleRundown));
+    ExReleaseRundownProtection(&Ext.LifecycleRundown);
+    BusStatus = STATUS_SUCCESS;
+}
+
 /* An adapter that is removed while it sleeps was halted already, and a new start opens it again */
 static VOID RemovedAsleep(VOID)
 {
@@ -617,6 +702,17 @@ int main(void)
 
     for (System = PowerSystemSleeping1; System <= PowerSystemHibernate; System++)
     {
+        for (BusIsLate = FALSE; BusIsLate <= TRUE; BusIsLate++)
+        {
+            BusWithoutPower(System, PASSIVE_LEVEL, STATUS_INVALID_DEVICE_REQUEST);
+            BusWithoutPower(System, DISPATCH_LEVEL, STATUS_NOT_SUPPORTED);
+        }
+        BusIsLate = TRUE;
+        SleepAndWake(System, PASSIVE_LEVEL);
+        SleepAndWake(System, DISPATCH_LEVEL);
+        StopAndStart(System, PASSIVE_LEVEL);
+        StopAndStart(System, DISPATCH_LEVEL);
+        BusIsLate = FALSE;
         SleepAndWake(System, PASSIVE_LEVEL);
         SleepAndWake(System, DISPATCH_LEVEL);
         StopAndStart(System, PASSIVE_LEVEL);

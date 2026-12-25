@@ -15,6 +15,7 @@ static VOID WriteRegister(volatile ULONG *Register, ULONG Value);
 #define READ_REGISTER_ULONG ReadRegister
 #define WRITE_REGISTER_ULONG WriteRegister
 #include "drivers/network/dd/e1000e/hardware.c"
+#include "drivers/network/dd/e1000e/igc.c"
 #include "drivers/network/dd/e1000e/power_ndis6.c"
 #include "drivers/network/dd/e1000e/control_ndis6.c"
 #include <hostrt.h>
@@ -29,6 +30,7 @@ static E1000_RECEIVE_DESCRIPTOR RxRing[RING];
 static E1000_TRANSMIT_DESCRIPTOR TxRing[RING];
 static E1000_RX_BUFFER RxBuffers[RING];
 static E1000_TX_BUFFER TxBuffers[RING];
+static BOOLEAN Igc, Igb;
 static ULONG Resets, Enables, SendsFailed;
 static BOOLEAN Listening;
 
@@ -52,9 +54,17 @@ static VOID CheckReceive(VOID)
                    *At(E1000_REG_RDBAH), *At(E1000_REG_RDBAL), *At(E1000_REG_RDLEN));
     HOST_CHECK_MSG(*At(E1000_REG_RDH) == Queue->Head && *At(E1000_REG_RDT) == Queue->Tail, "the device has %u to %u, the driver %u to %u",
                    *At(E1000_REG_RDH), *At(E1000_REG_RDT), (unsigned)Queue->Head, (unsigned)Queue->Tail);
-    HOST_CHECK(Queue->CleanedCount == 0);
+    HOST_CHECK(Adapter.IsIgc || Queue->CleanedCount == 0);
     for (Index = *At(E1000_REG_RDH); Index != *At(E1000_REG_RDT) && Index < RING; Index = (Index + 1) % RING)
-        HOST_CHECK_MSG(RxRing[Index].Status == 0 && RxRing[Index].Address == 0x9000ULL + Index, "descriptor %u is not ready", (unsigned)Index);
+    {
+        const E1000_ADV_RECEIVE_DESCRIPTOR *Advanced = (const VOID *)&RxRing[Index];
+
+        HOST_CHECK_MSG(RxRing[Index].Address == 0x9000ULL + Index && RxRing[Index].Length == 0, "descriptor %u is not ready", (unsigned)Index);
+        if (Adapter.IsIgc)
+            HOST_CHECK_MSG(Advanced->StatusError == 0 && Advanced->Length == 0, "descriptor %u still has a frame", (unsigned)Index);
+        else
+            HOST_CHECK_MSG(RxRing[Index].Status == 0 && RxRing[Index].Errors == 0, "descriptor %u still has a frame", (unsigned)Index);
+    }
 }
 
 static VOID CheckTransmit(VOID)
@@ -76,12 +86,23 @@ static VOID WriteRegister(volatile ULONG *Register, ULONG Value)
 {
     ULONG Offset = (ULONG)((PUCHAR)Register - Registers);
 
-    if (Offset == E1000_REG_CTRL && (Value & E1000_CTRL_RST))
+    if (Offset == E1000_REG_CTRL && (Value & (E1000_CTRL_RST | (Adapter.IsIgc ? E1000_IGC_CTRL_DEV_RST : 0))))
     {
+        HOST_CHECK(Adapter.IsIgc && !Adapter.IsIgb ? !(Value & E1000_CTRL_RST) : !!(Value & E1000_CTRL_RST));
         RtlZeroMemory(Registers, sizeof(Registers));
+        *At(E1000_REG_EECD) = E1000_IGC_EECD_AUTO_RD;
         Resets++;
         return;
     }
+    if (Offset == E1000_REG_MDIC && Adapter.IsIgb)
+        Value |= E1000_MDIC_R;
+    /* These devices take a queue over when it is enabled, and the ring may not move after that */
+    if (Offset == E1000_REG_IGC_RXDCTL && Adapter.IsIgc && (Value & E1000_IGC_DCTL_ENABLE))
+        HOST_CHECK(RingIs(E1000_REG_RDBAL, E1000_REG_RDBAH, E1000_REG_RDLEN, RX_RING_ADDRESS));
+    if (Offset == E1000_REG_TXDCTL && Adapter.IsIgc && (Value & E1000_IGC_DCTL_ENABLE))
+        CheckTransmit();
+    if (Adapter.IsIgc && (Offset == E1000_REG_RDBAL || Offset == E1000_REG_RDLEN || Offset == E1000_REG_RDH))
+        HOST_CHECK(!(*At(E1000_REG_IGC_RXDCTL) & E1000_IGC_DCTL_ENABLE));
     if (Offset == E1000_REG_RCTL && (Value & E1000_RCTL_EN) && !(*Register & E1000_RCTL_EN))
     {
         Enables++;
@@ -98,6 +119,7 @@ static VOID WriteRegister(volatile ULONG *Register, ULONG Value)
     *Register = Value;
 }
 
+VOID NTAPI NdisMSleep(ULONG Microseconds) { HOST_CHECK(Microseconds <= 10000); }
 VOID E1000EnableInterrupts(PE1000_ADAPTER Unused) { (void)Unused; }
 VOID E1000DisableInterrupts(PE1000_ADAPTER Unused) { (void)Unused; }
 VOID E1000RestoreInterruptConfiguration(PE1000_ADAPTER Unused) { (void)Unused; }
@@ -119,6 +141,8 @@ static VOID Start(ULONG RxHead, ULONG RxTail, ULONG TxHead, ULONG TxTail)
     RtlZeroMemory(Registers, sizeof(Registers));
     RtlZeroMemory(TxBuffers, sizeof(TxBuffers));
     Adapter.IoBase = (PVOID)Registers;
+    Adapter.IsIgc = Igc;
+    Adapter.IsIgb = Igb;
     Adapter.NdisPowerState = NdisDeviceStateD0;
     Adapter.RxQueueCount = Adapter.TxQueueCount = 1;
     Adapter.PacketFilter = NDIS_PACKET_TYPE_DIRECTED;
@@ -142,6 +166,13 @@ static VOID Start(ULONG RxHead, ULONG RxTail, ULONG TxHead, ULONG TxTail)
         RxBuffers[Index].PhysicalAddress.QuadPart = 0x9000ULL + Index;
         RxRing[Index].Address = 0x9000ULL + Index;
         RxRing[Index].Status = E1000_RXDESC_STAT_DD;
+        RxRing[Index].Errors = 1;
+        RxRing[Index].Length = 1514;
+        if (Igc)
+        {
+            ((E1000_ADV_RECEIVE_DESCRIPTOR *)&RxRing[Index])->StatusError = E1000_RXDESC_STAT_DD;
+            ((E1000_ADV_RECEIVE_DESCRIPTOR *)&RxRing[Index])->Length = 1514;
+        }
     }
     Resets = Enables = SendsFailed = 0;
 }
@@ -225,11 +256,23 @@ int main(void)
 {
     static NET_BUFFER_LIST List;
     BOOLEAN AddressingReset = TRUE;
+    ULONG Kind, Head, Tail;
 
     Wake(0, RING - 1, 0, 0);
     Wake(20, 19, 7, 7);
     Wake(60, 59, 62, 3);
     Wake(10, 40, 5, 9);
+
+    /* Every place of the rings, with frames that came in before the sleep in all descriptors */
+    for (Kind = 0; Kind < 3; Kind++)
+    {
+        Igc = Kind != 0;
+        Igb = Kind == 2;
+        for (Head = 0; Head < RING; Head++)
+            for (Tail = 0; Tail < RING; Tail++)
+                Wake(Head, Tail, Tail, Head);
+    }
+    Igc = Igb = FALSE;
 
     Promise("no state", 0x01, 0, 0x0022, FALSE, FALSE);
     Promise("D0 only", 0x01, 0, 0x0822, FALSE, FALSE);
