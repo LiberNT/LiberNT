@@ -45,6 +45,7 @@ extern void func_duplicated_outputs(void);
 extern void func_render_only(void);
 extern void func_control_over_frame(void);
 extern void func_counters(void);
+extern void func_gdi_over_frame(void);
 extern void func_query_order(void);
 extern void func_composition(void);
 extern void func_composition_damage(void);
@@ -125,6 +126,7 @@ const struct test winetest_testlist[] =
     { "render_only", func_render_only },
     { "control_over_frame", func_control_over_frame },
     { "counters", func_counters },
+    { "gdi_over_frame", func_gdi_over_frame },
     { "query_order", func_query_order },
     { "composition", func_composition },
     { "composition_damage", func_composition_damage },
