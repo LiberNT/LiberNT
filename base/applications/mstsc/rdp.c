@@ -47,23 +47,6 @@ uint32 g_rdp_shareid;
 
 extern RDPCOMP g_mppc_dict;
 
-/* Session Directory support */
-extern RD_BOOL g_redirect;
-extern char *g_redirect_server;
-extern uint32 g_redirect_server_len;
-extern char *g_redirect_domain;
-extern uint32 g_redirect_domain_len;
-extern char *g_redirect_username;
-extern uint32 g_redirect_username_len;
-extern uint8 *g_redirect_lb_info;
-extern uint32 g_redirect_lb_info_len;
-extern uint8 *g_redirect_cookie;
-extern uint32 g_redirect_cookie_len;
-extern uint32 g_redirect_flags;
-extern uint32 g_redirect_session_id;
-
-/* END Session Directory support */
-
 extern uint32 g_reconnect_logonid;
 extern char g_reconnect_random[16];
 extern time_t g_reconnect_random_ts;
@@ -270,8 +253,8 @@ void
 rdp_in_unistr(STREAM s, int in_len, char **string, uint32 * str_size)
 {
 	/* Dynamic allocate of destination string if not provided */
-	*string = xmalloc(in_len * 2);
-	*str_size = in_len * 2;
+	*string = xmalloc(in_len * 2 + 1);
+	*str_size = in_len * 2 + 1;
 
 #ifdef HAVE_ICONV
 	size_t ibl = in_len, obl = *str_size - 1;
@@ -319,25 +302,17 @@ rdp_in_unistr(STREAM s, int in_len, char **string, uint32 * str_size)
 	else
 #endif
 	{
-		int i = 0;
-		int rem = 0;
+		uint32 i;
 		uint32 len = in_len / 2;
 
-		if (len > *str_size - 1)
+		for (i = 0; i < len; i++)
 		{
-			warning("server sent an unexpectedly long string, truncating\n");
-			len = *str_size - 1;
-			rem = in_len - 2 * len;
-		}
-
-		while (i < len)
-		{
-			in_uint8a(s, &string[i++], 1);
+			in_uint8(s, (*string)[i]);
 			in_uint8s(s, 1);
 		}
 
-		in_uint8s(s, rem);
-		string[len] = 0;
+		in_uint8s(s, in_len % 2);
+		(*string)[len] = 0;
 		*str_size = len;
 	}
 }
@@ -1552,6 +1527,18 @@ process_data_pdu(STREAM s, uint32 * ext_disc_reason)
 	return False;
 }
 
+static RD_BOOL
+rdp_in_redirect_length(STREAM s, uint32 * length)
+{
+	in_uint32_le(s, *length);
+	if (s_check_rem(s, *length))
+		return True;
+
+	error("redirection field length %u\n", *length);
+	g_redirect = False;
+	return False;
+}
+
 /* Process redirect PDU from Session Directory */
 static RD_BOOL
 process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_reason */ )
@@ -1601,7 +1588,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 	if (g_redirect_flags & LB_TARGET_NET_ADDRESS)
 	{
 		/* read length of ip string */
-		in_uint32_le(s, len);
+		if (!rdp_in_redirect_length(s, &len))
+			return False;
 
 		/* read ip string */
 		rdp_in_unistr(s, len, &g_redirect_server, &g_redirect_server_len);
@@ -1610,7 +1598,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 	if (g_redirect_flags & LB_LOAD_BALANCE_INFO)
 	{
 		/* read length of load balance info blob */
-		in_uint32_le(s, g_redirect_lb_info_len);
+		if (!rdp_in_redirect_length(s, &g_redirect_lb_info_len))
+			return False;
 
 		/* reallocate a loadbalance info blob */
 		if (g_redirect_lb_info != NULL)
@@ -1619,13 +1608,14 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 		g_redirect_lb_info = xmalloc(g_redirect_lb_info_len);
 
 		/* read load balance info blob */
-		in_uint8p(s, g_redirect_lb_info, g_redirect_lb_info_len);
+		in_uint8a(s, g_redirect_lb_info, g_redirect_lb_info_len);
 	}
 
 	if (g_redirect_flags & LB_USERNAME)
 	{
 		/* read length of username string */
-		in_uint32_le(s, len);
+		if (!rdp_in_redirect_length(s, &len))
+			return False;
 
 		/* read username string */
 		rdp_in_unistr(s, len, &g_redirect_username, &g_redirect_username_len);
@@ -1634,7 +1624,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 	if (g_redirect_flags & LB_DOMAIN)
 	{
 		/* read length of domain string */
-		in_uint32_le(s, len);
+		if (!rdp_in_redirect_length(s, &len))
+			return False;
 
 		/* read domain string */
 		rdp_in_unistr(s, len, &g_redirect_domain, &g_redirect_domain_len);
@@ -1646,7 +1637,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 		   should be passed though as blob and not parsed as a unicode string */
 
 		/* read blob length */
-		in_uint32_le(s, g_redirect_cookie_len);
+		if (!rdp_in_redirect_length(s, &g_redirect_cookie_len))
+			return False;
 
 		/* reallocate cookie blob */
 		if (g_redirect_cookie != NULL)
@@ -1655,7 +1647,7 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 		g_redirect_cookie = xmalloc(g_redirect_cookie_len);
 
 		/* read cookie as is */
-		in_uint8p(s, g_redirect_cookie, g_redirect_cookie_len);
+		in_uint8a(s, g_redirect_cookie, g_redirect_cookie_len);
 	}
 
 	if (g_redirect_flags & LB_DONTSTOREUSERNAME)
@@ -1677,7 +1669,8 @@ process_redirect_pdu(STREAM s, RD_BOOL enhanced_redirect /*, uint32 * ext_disc_r
 
 	if (g_redirect_flags & LB_TARGET_FQDN)
 	{
-		in_uint32_le(s, len);
+		if (!rdp_in_redirect_length(s, &len))
+			return False;
 
 		/* Let target fqdn replace target ip address */
 		if (g_redirect_server)

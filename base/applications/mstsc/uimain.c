@@ -53,15 +53,15 @@ int pal_entries[256];
 
 /* Session Directory redirection */
 RD_BOOL g_redirect = False;
-char g_redirect_server[256];
+char * g_redirect_server = NULL;
 uint32 g_redirect_server_len;
-char g_redirect_domain[256];
+char * g_redirect_domain = NULL;
 uint32 g_redirect_domain_len;
-char g_redirect_username[256];
+char * g_redirect_username = NULL;
 uint32 g_redirect_username_len;
-uint8 g_redirect_lb_info[256];
+uint8 * g_redirect_lb_info = NULL;
 uint32 g_redirect_lb_info_len;
-uint8 g_redirect_cookie[256];
+uint8 * g_redirect_cookie = NULL;
 uint32 g_redirect_cookie_len;
 uint32 g_redirect_flags = 0;
 uint32 g_redirect_session_id = 0;
