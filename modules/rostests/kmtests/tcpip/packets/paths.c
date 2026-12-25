@@ -269,6 +269,7 @@ enum
     MappingBurst,
     ReopenWindow,
     ResidualWindow,
+    SmallerPath,
     CumulativeFin,
     SplitPrimary,
     SplitJoined,
@@ -904,6 +905,22 @@ ExercisePaths(unsigned Scenario)
         ok(!tcp_nagle_disabled(Client) && !tcp_nagle_disabled(Sibling), "socket Nagle setting changed\n");
         goto Cleanup;
     }
+    if (Scenario == SmallerPath)
+    {
+        Client->snd_wnd = sizeof(Data);
+        Sibling->cwnd = 0;
+        REQUIRE(tcp_write(Client, Data, 128, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(Count == 1);
+        Sibling->cwnd = 128;
+        Sibling->mss = 128;
+        REQUIRE(tcp_write(Client, Data, sizeof(Data), TCP_WRITE_FLAG_COPY) == ERR_OK);
+        Deliver(0);
+        REQUIRE(Count && Option(Count - 1, 2, 12));
+        Client->cwnd = 0;
+        Deliver(Count - 1);
+        ok(Count && Sibling->unacked, "pending mapping stuck on smaller path\n");
+        goto Cleanup;
+    }
     if (Scenario == ResidualWindow)
     {
         Client->snd_wnd = sizeof(Data);
@@ -1166,6 +1183,7 @@ TestMptcpPackets(void)
     ExercisePaths(MappingBurst);
     ExercisePaths(ReopenWindow);
     ExercisePaths(ResidualWindow);
+    ExercisePaths(SmallerPath);
     ExercisePaths(LostInfinite);
     ExercisePaths(CumulativeFin);
     InterlockedExchange(&Busy, 0);

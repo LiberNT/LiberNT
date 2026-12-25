@@ -1080,6 +1080,28 @@ Send(MP_PRIMARY *State, MP_TX *Tx, unsigned Index)
     return 1;
 }
 
+static MP_SUBFLOW *
+SelectMapping(MP_PRIMARY *State, MP_SUBFLOW *Flows, const MP_TX *Tx)
+{
+    MP_SUBFLOW *Best = MpSelect(Flows, MP_PATH_COUNT, Tx->Size);
+
+    if (Best)
+        return Best;
+    for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
+    {
+        const struct tcp_pcb *Pcb = State->Leg[i].Pcb;
+
+        /* TCP can segment a mapping for a smaller surviving path. */
+        if (Flows[i].State != MpEstablished || Flows[i].InFlight || !Flows[i].Credit ||
+            Flows[i].Credit < Pcb->mss || Pcb->snd_buf < Tx->Size)
+            continue;
+        LWIP_ASSERT("idle subflow", !Pcb->unsent);
+        if (!Best || (Best->Backup && !Flows[i].Backup))
+            Best = &Flows[i];
+    }
+    return Best;
+}
+
 static void
 Pump(MP_PRIMARY *State)
 {
@@ -1112,14 +1134,14 @@ Pump(MP_PRIMARY *State)
         for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
             if (Tx->Sent & (1U << i))
                 Flows[i].Credit = 0;
-        Best = MpSelect(Flows, MP_PATH_COUNT, Tx->Size);
+        Best = SelectMapping(State, Flows, Tx);
         if (!Best || !Send(State, Tx, (unsigned)(Best - Flows)))
             break;
     }
     while ((Tx = Paths->Pending) != NULL)
     {
         Measure(State, Flows, 1);
-        Best = MpSelect(Flows, MP_PATH_COUNT, Tx->Size);
+        Best = SelectMapping(State, Flows, Tx);
         if (!Best)
         {
             for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
@@ -1581,7 +1603,7 @@ MpTcpTimer(struct tcp_pcb *Pcb)
             for (unsigned i = 0; i < MP_PATH_COUNT; ++i)
                 if (Tx->Sent & (1U << i))
                     Flows[i].Credit = 0;
-            Best = MpSelect(Flows, MP_PATH_COUNT, Tx->Size);
+            Best = SelectMapping(State, Flows, Tx);
             if (!Best)
             {
                 Measure(State, Flows, 1);
@@ -1592,7 +1614,7 @@ MpTcpTimer(struct tcp_pcb *Pcb)
                     if ((Tx->Sent & (1U << i)) && Other && TCP_SEQ_LT(Other->lastack, Tx->Start[i] + Tx->Size))
                         Flows[i].Credit = 0;
                 }
-                Best = MpSelect(Flows, MP_PATH_COUNT, Tx->Size);
+                Best = SelectMapping(State, Flows, Tx);
             }
             if (Best && Send(State, Tx, (unsigned)(Best - Flows)))
                 Paths->DataAge = 0;
