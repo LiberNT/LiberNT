@@ -8466,6 +8466,7 @@ public:
     HRESULT EnsureWindowTexture(NativeTexture2D **texture, UINT width, UINT height, bool staging);
     HRESULT WriteWindow(NativeTexture2D *region);
     HRESULT PublishForeign(NativeTexture2D *);
+    bool BeginDirect();
     void DumpTrace();
     bool primary = false;
     bool cross_adapter_primary = false;
@@ -9700,6 +9701,18 @@ HRESULT NativeSwapChain::EnsureWindowTexture(NativeTexture2D **texture, UINT wid
     return S_OK;
 }
 
+/* GDI draws into a window whose frames are presented: the next frame belongs into the same picture */
+bool NativeSwapChain::BeginDirect()
+{
+    if (composition || DxgiIsFlipEffect(desc.SwapEffect) || !GetPropW(window, DWM_PROP_DIRECT_PRESENT)) return false;
+    DrainPublishes();
+    DWM_DX_SURFACE_EXCHANGE exchange = {};
+    exchange.StructSize = sizeof(exchange);
+    exchange.Action = DWM_DX_SURFACE_DIRECT;
+    exchange.Window = reinterpret_cast<ULONG_PTR>(window);
+    return static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE)) >= 0;
+}
+
 HRESULT NativeSwapChain::WriteWindow(NativeTexture2D *region)
 {
     RECT client;
@@ -9721,7 +9734,9 @@ HRESULT NativeSwapChain::WriteWindow(NativeTexture2D *region)
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    HDC dc = GetDC(window);
+    DWORD style = GetWindowLongW(window, GWL_STYLE);
+    HDC dc = GetDCEx(window, NULL, DCX_CACHE | (style & WS_CLIPCHILDREN ? DCX_CLIPCHILDREN : 0)
+            | (style & WS_CLIPSIBLINGS ? DCX_CLIPSIBLINGS : 0));
     if (!dc || !SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, mapped.pData, &info, DIB_RGB_COLORS))
         hr = E_FAIL;
     if (dc) ReleaseDC(window, dc);
@@ -11066,7 +11081,13 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         }
         else if (window)
         {
-            hr = ForeignAdapter() ? PublishForeign(source) : Publish(source);
+            NativeTexture2D *region = source;
+            if (BeginDirect())
+            {
+                hr = CropSource(source, &region);
+                if (SUCCEEDED(hr)) hr = WriteWindow(region);
+            }
+            else hr = ForeignAdapter() ? PublishForeign(source) : Publish(source);
             if (FAILED(hr)) return hr;
         }
     }

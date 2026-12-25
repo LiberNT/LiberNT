@@ -109,6 +109,11 @@ typedef struct _WND_REDIRECT
     ULONGLONG DxIssuedUpdateId;
     ULONGLONG DxPublishedUpdateId;
     ULONGLONG DxConsumedUpdateId;
+    ULONGLONG DxMergedUpdateId;  /* frame copied into psurf, below newer GDI drawing */
+    ULONGLONG DxHiddenUpdateId;  /* merged frame that psurfFront holds as well */
+    volatile LONG DxDirectPresents; /* presents left that go into psurf, until GDI draws again */
+    LONG      DxDirectLinger;    /* what a drawing over the frame sets DxDirectPresents to */
+    PETHREAD  DxDirectWriter;    /* thread whose next drawing is such a present */
     ULONGLONG GdiIssuedUpdateId;
     ULONGLONG GdiAdmittedUpdateId;
     ULONGLONG GdiPublishedUpdateId;
@@ -139,8 +144,14 @@ NTSTATUS IntCompositionDwmFlush(VOID);
 NTSTATUS IntCompositionDwmChrome(_In_ PVOID Buffer);
 VOID IntCompositionDropChrome(_In_ PWND Wnd);
 PSURFACE IntCompositionReadChrome(_In_ HDC Source, _In_opt_ const POINTL *Pixel, _In_opt_ const RECTL *Area,
-                                  _In_ BOOL FullContent, _Out_ PSURFACE *Backing);
+                                  _In_ BOOL FullContent, _Out_ PSURFACE *Backing,
+                                  _Out_opt_ PULONGLONG FrameUpdateId);
 BOOL IntCompositionHasNoRedirectionBitmap(_In_ PWND TopWnd);
+VOID IntCompositionMergeFrameEx(_In_ HDC Dest, _In_opt_ const RECTL *Bounds, _In_ BOOLEAN NewClip);
+VOID IntCompositionMergeFrame(_In_ HDC Dest);
+VOID IntCompositionMergeRect(_In_ HDC Dest, _In_ LONG x, _In_ LONG y, _In_ LONG cx, _In_ LONG cy);
+VOID IntCompositionMergeWindowFrame(_In_ HWND hWnd);
+VOID IntGdiCompositeChrome(_Inout_ PSURFACE Chrome, _In_ PSURFACE Backing, _In_ const POINTL *Origin);
 NTSTATUS IntCompositionDwmPresented(_In_ DWORD_PTR Param);
 
 /* Open a window FRONT section into dwm's process (ONEPARAM_ROUTINE_

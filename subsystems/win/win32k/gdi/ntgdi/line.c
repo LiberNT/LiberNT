@@ -1130,6 +1130,7 @@ NtGdiLineTo(HDC  hDC,
     BOOL Ret;
     RECT rcLockRect ;
 
+    IntCompositionMergeFrame(hDC);
     dc = DC_LockDc(hDC);
     if (!dc)
     {
@@ -1339,6 +1340,7 @@ NtGdiPolyDraw(
         return FALSE;
     }
 
+    IntCompositionMergeFrame(hdc);
     /* Calculate size for a buffer */
     cjSizePt = cpt * sizeof(*ppt);
     ASSERT(cjSizePt + cpt > cjSizePt);

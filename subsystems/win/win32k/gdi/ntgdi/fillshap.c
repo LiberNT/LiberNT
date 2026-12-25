@@ -236,6 +236,7 @@ NtGdiEllipse(
     PBRUSH pFillBrushObj;
     BRUSH tmpFillBrushObj;
 
+    IntCompositionMergeFrame(hDC);
     dc = DC_LockDc(hDC);
     if (dc == NULL)
     {
@@ -453,6 +454,7 @@ NtGdiPolyPolyDraw( IN HDC hDC,
         return FALSE;
     }
 
+    IntCompositionMergeFrame(hDC);
     /* Validate drawing DCs before touching caller buffers. */
     if (iFunc != GdiPolyPolyRgn)
     {
@@ -846,6 +848,7 @@ NtGdiRectangle(HDC  hDC,
     DC   *dc;
     BOOL ret; // Default to failure
 
+    IntCompositionMergeFrame(hDC);
     dc = DC_LockDc(hDC);
     if (!dc)
     {
@@ -1032,8 +1035,11 @@ NtGdiRoundRect(
     int  Width,
     int  Height)
 {
-    DC   *dc = DC_LockDc(hDC);
+    DC   *dc;
     BOOL  ret = FALSE; /* Default to failure */
+
+    IntCompositionMergeFrame(hDC);
+    dc = DC_LockDc(hDC);
 
     DPRINT("NtGdiRoundRect(0x%p,%i,%i,%i,%i,%i,%i)\n",hDC,LeftRect,TopRect,RightRect,BottomRect,Width,Height);
     if ( !dc )
@@ -1254,6 +1260,7 @@ NtGdiGradientFill(
     _SEH2_END;
 
     /* Call the internal function */
+    IntCompositionMergeFrame(hdc);
     bRet = GreGradientFill(hdc, SafeVertex, nVertex, SafeMesh, nMesh, ulMode);
 
     /* Cleanup and return result */
@@ -1281,6 +1288,7 @@ NtGdiExtFloodFill(
     ULONG      ConvColor;
     PREGION    prgn;
 
+    IntCompositionMergeFrame(hDC);
     dc = DC_LockDc(hDC);
     if (!dc)
     {

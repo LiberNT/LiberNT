@@ -146,6 +146,7 @@ typedef HRESULT (WINAPI *PFN_DWM_DX_PUBLISH_WINDOW_SURFACE)(
     HWND, LUID, HANDLE, UINT, UINT, HANDLE, DWORD);
 typedef HRESULT (WINAPI *PFN_DWM_DX_GET_WINDOW_GPU_SURFACE)(HWND, LUID, HANDLE *);
 typedef HRESULT (WINAPI *PFN_DWM_DX_PUBLISH_WINDOW_GPU_SURFACE)(HWND);
+typedef HRESULT (WINAPI *PFN_DWM_DX_BEGIN_DIRECT_PRESENT)(HWND);
 
 static INIT_ONCE DwmDxInitOnce = INIT_ONCE_STATIC_INIT;
 static PFN_DWM_DX_GET_WINDOW_SHARED_SURFACE DwmDxGetWindowSharedSurface;
@@ -153,6 +154,7 @@ static PFN_DWM_DX_UPDATE_WINDOW_SHARED_SURFACE DwmDxUpdateWindowSharedSurface;
 static PFN_DWM_DX_PUBLISH_WINDOW_SURFACE DwmDxPublishWindowSurface;
 static PFN_DWM_DX_GET_WINDOW_GPU_SURFACE DwmDxGetWindowGpuSurface;
 static PFN_DWM_DX_PUBLISH_WINDOW_GPU_SURFACE DwmDxPublishWindowGpuSurface;
+static PFN_DWM_DX_BEGIN_DIRECT_PRESENT DwmDxBeginDirectPresent;
 static LONG DwmDxPresentFailureLogged;
 
 typedef struct _WGL_ASYNC_PRESENT
@@ -545,6 +547,9 @@ IntLoadDwmDxCallbacks(PINIT_ONCE InitOnce, PVOID Parameter, PVOID *Context)
     DwmDxGetWindowGpuSurface =
         (PFN_DWM_DX_GET_WINDOW_GPU_SURFACE)
             GetProcAddress(Module, "DwmpDxGetWindowGpuSurface");
+    DwmDxBeginDirectPresent =
+        (PFN_DWM_DX_BEGIN_DIRECT_PRESENT)
+            GetProcAddress(Module, "DwmpDxBeginDirectPresent");
     DwmDxPublishWindowGpuSurface =
         (PFN_DWM_DX_PUBLISH_WINDOW_GPU_SURFACE)
             GetProcAddress(Module, "DwmpDxPublishWindowGpuSurface");
@@ -643,6 +648,33 @@ wglPresentBuffersDirect(HDC hdc,
     return IcdData->DrvPresentBuffers(hdc, &PresentData);
 }
 
+/* GDI draws into a window whose frames are presented: the next frame belongs into the same picture. The frames
+ * that are still queued come first. */
+static BOOL
+IntBeginDirectPresent(HWND Window)
+{
+    ULONG Start, Elapsed;
+
+    if (GetPropW(Window, DWM_PROP_DIRECT_PRESENT) == NULL || DwmDxBeginDirectPresent == NULL)
+        return FALSE;
+    if (DwmDxPublishQueue.Usable)
+    {
+        Start = GetTickCount();
+        InterlockedIncrement(&DwmDxPublishQueue.SlotWaiters);
+        while (InterlockedCompareExchange(&DwmDxPublishQueue.InFlight, 0, 0) != 0)
+        {
+            Elapsed = GetTickCount() - Start;
+            if (Elapsed >= WGL_PUBLISH_QUEUE_STALL_MS ||
+                WaitForSingleObject(DwmDxPublishQueue.SlotFreed, WGL_PUBLISH_QUEUE_STALL_MS - Elapsed) != WAIT_OBJECT_0)
+            {
+                break;
+            }
+        }
+        InterlockedDecrement(&DwmDxPublishQueue.SlotWaiters);
+    }
+    return DwmDxBeginDirectPresent(Window) == S_OK;
+}
+
 /* A retained buffer that is presented directly is the ICD's again. */
 static BOOL
 IntPresentRetainedDirect(HDC hdc,
@@ -735,6 +767,8 @@ IntPresentRetainedBuffers(HDC hdc, const WGL_PRESENTBUFFERS_CB_RETAINED *Retaine
 
     (void)InitOnceExecuteOnce(&DwmDxInitOnce, IntLoadDwmDxCallbacks,
                               NULL, NULL);
+    if (IntBeginDirectPresent(Window))
+        return IntPresentRetainedDirect(hdc, IcdData, Retained);
     return IntPresentRetained(hdc, Window, IcdData, Retained);
 }
 
@@ -869,6 +903,9 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
         IntReportDwmDxPresentFailure("load_callbacks", E_NOINTERFACE);
         return wglPresentBuffersDirect(hdc, IcdData, CallbackData);
     }
+
+    if (IntBeginDirectPresent(Window))
+        return wglPresentBuffersDirect(hdc, IcdData, CallbackData);
 
     /* The compositor takes a redirected window's frames from a texture the adapter's D3D driver shares with it;
      * an OS-created surface only serves an adapter without one. */

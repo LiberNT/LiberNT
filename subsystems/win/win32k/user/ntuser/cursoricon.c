@@ -2585,6 +2585,7 @@ NtUserDrawIconEx(
     BOOL Ret;
 
     TRACE("Enter NtUserDrawIconEx\n");
+    IntCompositionMergeFrame(hdc);
     UserEnterShared();
 
     if (!(pIcon = UserGetCurIconObject(hIcon)))
