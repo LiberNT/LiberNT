@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Boundary conversion tests for _itoa/_ltoa/_ultoa/_i64toa/_ui64toa/_itow
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  *
  * Every expectation in the case table was harvested from a Windows 11
  * reference run; the table is generated mechanically from that oracle.
