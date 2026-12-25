@@ -84,10 +84,13 @@ BEGIN
     IDS_DEVICES_TITLE "這部電腦的驅動程式"
     IDS_DEVICES_SUBTITLE "沒有驅動程式或使用第三方驅動程式，且在 Microsoft Update 目錄中有較新驅動程式的裝置。請勾選要安裝的項目。"
     IDS_ABOUT_MENU "關於 LiberNT 驅動程式安裝程式(&A)..."
-    IDS_ABOUT_TEXT "LiberNT 驅動程式安裝程式\nCopyright (C) 2026 Ahmed ARIF\n依 GNU 通用公共授權條款第 3 版或更新版本授權。\n"
-                   "\n驅動程式會從 Windows Update 與 Microsoft Update 目錄下載，這兩者皆為 Microsoft Corporation 提供的服務。\n"
-                   "Windows Update、Microsoft Update 目錄：Copyright (c) Microsoft Corporation. 保留所有權利。\n"
-                   "每個驅動程式套件皆屬於其發行者，並受該發行者的授權條款規範。"
+    IDS_ABOUT_TEXT "LiberNT 驅動程式安裝程式\n\
+Copyright (C) 2026 Ahmed ARIF\n\
+依 GNU 通用公共授權條款第 3 版或更新版本授權。\n\
+\n\
+驅動程式會從 Windows Update 與 Microsoft Update 目錄下載，這兩者皆為 Microsoft Corporation 提供的服務。\n\
+Windows Update、Microsoft Update 目錄：Copyright (c) Microsoft Corporation. 保留所有權利。\n\
+每個驅動程式套件皆屬於其發行者，並受該發行者的授權條款規範。"
     IDS_INSTALL_TITLE "正在安裝驅動程式"
     IDS_DONE_TITLE "已完成"
     IDS_DONE_SUBTITLE "每個裝置的結果。"
@@ -194,10 +197,11 @@ BEGIN
     IDS_RESULT_UNSIGNED "簽章未驗證"
     IDS_SCAN_THROTTLED "搜尋將於 %1 繼續。Microsoft Update 目錄正在限制來自這部電腦的搜尋。"
     IDS_CATALOG_LINK "<a>法律聲明</a>"
-    IDS_CATALOG_NOTICE "驅動程式會從 Windows Update 與 Microsoft Update 目錄下載，這兩者皆為 Microsoft Corporation 提供的服務。\n"
-                       "Windows Update、Microsoft Update 目錄：Copyright (c) Microsoft Corporation. 保留所有權利。\n"
-                       "Microsoft 與 Windows 是 Microsoft 集團公司的商標。LiberNT 與 Microsoft Corporation 無關。\n"
-                       "\n每個驅動程式套件皆屬於其發行者，並受發行者本身的授權條款規範。"
+    IDS_CATALOG_NOTICE "驅動程式會從 Windows Update 與 Microsoft Update 目錄下載，這兩者皆為 Microsoft Corporation 提供的服務。\n\
+Windows Update、Microsoft Update 目錄：Copyright (c) Microsoft Corporation. 保留所有權利。\n\
+Microsoft 與 Windows 是 Microsoft 集團公司的商標。LiberNT 與 Microsoft Corporation 無關。\n\
+\n\
+每個驅動程式套件皆屬於其發行者，並受發行者本身的授權條款規範。"
     IDS_PROGRESS_DOWNLOADING "正在下載 %1"
     IDS_SPEED_KB "%1 KB/s"
     IDS_SPEED_MB "%1 MB/s"
