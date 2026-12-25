@@ -419,6 +419,12 @@ DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
     ((((ULONG)((LONG)(x) + 0x8000)) & 0xFFFFu) | \
      ((((ULONG)((LONG)(y) + 0x8000)) & 0xFFFFu) << 16))
 #define DWM_PROP_GPU_OUTPUT           L"LiberNT.Dwm.GpuOutput"
+/* Set by win32k on a window that mixes GDI drawing with presents: DWM_DX_SURFACE_DIRECT asks for the next frame */
+#define DWM_PROP_DIRECT_PRESENT       L"LiberNT.Dwm.DirectPresent"
+#define DWM_DX_SURFACE_DIRECT  14u
+/* Presents that go into the window after GDI drew over a frame, and after it did so again within that many */
+#define DWM_DX_DIRECT_PRESENTS 8
+#define DWM_DX_DIRECT_REPEAT   128
 
 /* Values intentionally match DWM_SYSTEMBACKDROP_TYPE in dwmapi.h. */
 #define DWM_BACKDROP_NONE       1u

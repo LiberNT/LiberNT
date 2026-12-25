@@ -757,6 +757,7 @@ NtGdiSetDIBitsToDeviceInternal(
     if (!Bits) return 0;
     if (cjMaxInfo < sizeof(BITMAPCOREHEADER)) return 0;
 
+    IntCompositionMergeRect(hDC, XDest, YDest, Width, Height);
     pbmiSafe = ExAllocatePoolZero(PagedPool, sizeof(BITMAPV5HEADER) + 256 * sizeof(RGBQUAD), 'pmTG');
     if (!pbmiSafe) return 0;
 
@@ -1768,6 +1769,7 @@ NtGdiStretchDIBitsInternal(
     /* Check for bad iUsage */
     if (dwUsage > 2) return 0;
 
+    IntCompositionMergeRect(hdc, xDst, yDst, cxDst, cyDst);
     /* We must have LPBITMAPINFO */
     if (!pbmi)
     {
