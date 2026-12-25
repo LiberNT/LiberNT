@@ -16,8 +16,10 @@ typedef union
 } FPCLASS_DOUBLE;
 
 #ifdef _M_IX86
-typedef double (__cdecl *CHGSIGN_BITS_FN)(unsigned long long);
-static CHGSIGN_BITS_FN ChangeSignBits;
+typedef double (__cdecl *CHGSIGN_FN)(double);
+static CHGSIGN_FN ChangeSign;
+
+unsigned long long __cdecl CallChgsignBits(CHGSIGN_FN Function, unsigned long long Bits);
 #define CHG_SNAN_EXPECTED 0xfff8000000000001ull
 #else
 #define CHG_SNAN_EXPECTED 0xfff0000000000001ull
@@ -34,7 +36,7 @@ static void CheckChangeSign(const char *Label, unsigned long long Value,
     Input.Bits = Value;
     errno = 7;
 #ifdef _M_IX86
-    Output.Value = ChangeSignBits(Input.Bits);
+    Output.Bits = CallChgsignBits(ChangeSign, Input.Bits);
 #else
     Output.Value = _chgsign(Input.Value);
 #endif
@@ -68,9 +70,9 @@ static void CheckCopySign(const char *Label, unsigned long long Magnitude,
 START_TEST(fpclass_sign)
 {
 #ifdef _M_IX86
-    ChangeSignBits = (CHGSIGN_BITS_FN)GetProcAddress(GetModuleHandleW(L"ucrtbase.dll"), "_chgsign");
-    ok(ChangeSignBits != NULL, "_chgsign export is missing\n");
-    if (!ChangeSignBits)
+    ChangeSign = (CHGSIGN_FN)GetProcAddress(GetModuleHandleW(L"ucrtbase.dll"), "_chgsign");
+    ok(ChangeSign != NULL, "_chgsign export is missing\n");
+    if (!ChangeSign)
         return;
 #endif
 
