@@ -176,6 +176,20 @@ static U8 *FindEntry(MEMORY_STREAM *Memory, unsigned int Tag)
     abort();
 }
 
+static U8 *FindHeader(MEMORY_STREAM *Memory, unsigned int Tag)
+{
+    U8 *Header = Memory->Data + Get(FindEntry(Memory, Tag) + 8, 4);
+
+    CHECK(!memcmp(Header, "WMPHOTO", 8), "no image header\n");
+    CHECK(Header[10] & 0x80, "long sizes\n");
+    return Header;
+}
+
+static void SetFormat(MEMORY_STREAM *Memory, const PKPixelFormatGUID *Format)
+{
+    memcpy(Memory->Data + Get(FindEntry(Memory, WMP_tagPixelFormat) + 8, 4), Format, sizeof(*Format));
+}
+
 static ERR Decode(MEMORY_STREAM *Memory, U8 **Pixels, size_t *Stride, U32 *Width, U32 *Height)
 {
     PKImageDecode *Decoder = NULL;
@@ -282,6 +296,21 @@ static void TestMetadataTypes(void)
                 CheckMetadata(Tags[i], (U16)Type, Counts[j]);
 }
 
+static void TestQuantizer(void)
+{
+    MEMORY_STREAM Memory;
+    size_t Stride;
+    U32 Width, Height;
+    U8 *Pixels;
+
+    Encode(&Memory, &GUID_PKPixelFormat8bppGray, Y_ONLY, 33, 17);
+    SetFormat(&Memory, &GUID_PKPixelFormat32bppGrayFloat);
+    FindHeader(&Memory, WMP_tagImageOffset)[11] = Y_ONLY << 4 | BD_32F;
+    Decode(&Memory, &Pixels, &Stride, &Width, &Height);
+    free(Pixels);
+    free(Memory.Data);
+}
+
 int main(int Count, char **Arguments)
 {
     static const struct
@@ -292,6 +321,7 @@ int main(int Count, char **Arguments)
     {
         { "metadata", TestMetadata },
         { "types", TestMetadataTypes },
+        { "quantizer", TestQuantizer },
     };
     unsigned int i;
 
