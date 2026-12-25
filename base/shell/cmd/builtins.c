@@ -4307,6 +4307,86 @@ static BOOL WCMD_type_copy(HANDLE in, HANDLE out, BOOL ascii)
 }
 #endif
 
+#ifdef __LIBERNT__
+static int WCMD_type_slash_scan(const WCHAR *args)
+{
+    const WCHAR *p;
+    BOOL quoted = FALSE;
+    int result = 0;
+
+    for (p = args; *p; ++p)
+    {
+        if (*p == L'"')
+            quoted = !quoted;
+        else if (!quoted && *p == L'/')
+        {
+            const WCHAR *option = p + 1 + wcsspn(p + 1, L" \t,;=");
+            if (*option == L'?')
+                result |= 1;
+            else
+                result |= 2;
+            if (*option)
+                p = option;
+        }
+    }
+    return result;
+}
+
+static BOOL WCMD_type_quoted_help_token(const WCHAR *args)
+{
+    static const WCHAR separators[] = L" \t,;=";
+    const WCHAR *p = args;
+
+    while (*p)
+    {
+        BOOL quoted = FALSE;
+
+        p += wcsspn(p, separators);
+        if (!*p)
+            break;
+        if (p[0] == L'"' && p[1] == L'/' && p[2] == L'?' && p[3] == L'"' &&
+            (!p[4] || wcschr(separators, p[4])))
+            return TRUE;
+        while (*p && (quoted || !wcschr(separators, *p)))
+        {
+            if (*p == L'"')
+                quoted = !quoted;
+            ++p;
+        }
+    }
+    return FALSE;
+}
+
+static int WCMD_type_parameter_count(WCHAR *args)
+{
+    int count = 0;
+    WCHAR *start = args;
+
+    while (start)
+    {
+        WCMD_parameter(args, count, &start, FALSE, FALSE);
+        if (start)
+            count++;
+    }
+    return count;
+}
+
+static void WCMD_type_print_error(void)
+{
+    LPVOID lpMsgBuf;
+    DWORD error_code = GetLastError();
+
+    if (!FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM,
+                        NULL, error_code, 0, (LPWSTR)&lpMsgBuf, 0, NULL))
+    {
+        WCMD_print_error();
+        return;
+    }
+    WCMD_output_stderr(L"%1", lpMsgBuf);
+    LocalFree(lpMsgBuf);
+}
+#endif
+
 RETURN_CODE WCMD_type(WCHAR *args)
 {
   RETURN_CODE return_code;
@@ -4317,13 +4397,35 @@ RETURN_CODE WCMD_type(WCHAR *args)
   BOOL is_ascii_out;
   DWORD console_mode;
   DWORD file_share_access_flags;
+  BOOL multipleFiles = FALSE;
+#ifdef __LIBERNT__
+  int slash_scan = WCMD_type_slash_scan(args);
+  int parameter_count = WCMD_type_parameter_count(args);
 
+  multipleFiles = parameter_count > 1;
+
+  if (!parameter_count || WCMD_type_quoted_help_token(args) ||
+      ((slash_scan & 2) && !(slash_scan & 1)))
+  {
+    WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+    return errorlevel = ERROR_INVALID_FUNCTION;
+  }
+
+  if (slash_scan & 1)
+  {
+    WCMD_output_asis(WCMD_LoadMessage(WCMD_TYPE));
+    return ERROR_INVALID_FUNCTION;
+  }
+
+  if (multipleFiles) writeHeaders = TRUE;
+#else
   if (param1[0] == 0x00) {
     WCMD_output_stderr(WCMD_LoadMessage(WCMD_NOARG));
     return errorlevel = ERROR_INVALID_FUNCTION;
   }
 
   if (param2[0] != 0x00) writeHeaders = TRUE;
+#endif
 
   return_code = NO_ERROR;
   hOut = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -4358,8 +4460,21 @@ RETURN_CODE WCMD_type(WCHAR *args)
           /* Store GetLastError right after CreateFileW so that it isn't overwritten */
           is_dir_error = GetLastError();
 
+#ifdef __LIBERNT__
+          return_code = ERROR_INVALID_FUNCTION;
+#endif
+#ifdef __LIBERNT__
+          WCMD_type_print_error();
+#else
           WCMD_print_error ();
+#endif
+#ifdef __LIBERNT__
+          if (multipleFiles) {
+            WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_PROCESSFAIL), thisArg);
+          }
+#else
           WCMD_output_stderr(WCMD_LoadMessage(WCMD_READFAIL), thisArg);
+#endif
 
           /* Invalid directory path; Return immediately */
           if(is_dir_error == ERROR_PATH_NOT_FOUND) {
@@ -4384,7 +4499,7 @@ RETURN_CODE WCMD_type(WCHAR *args)
           /* Compute fileNamePart and till_file_name_part_len only for the first time */
           if (fileNamePart == NULL) {
             fileNamePart = PathFindFileNameW(thisArg);
-            till_file_name_part_len = thisArg - fileNamePart;
+            till_file_name_part_len = (DWORD)(fileNamePart - thisArg);
           }
 
           /* Calculate length till fileNamePart */
@@ -4399,7 +4514,7 @@ RETURN_CODE WCMD_type(WCHAR *args)
 
           /* Copy to srcpath only if it is empty */
           if (!srcpath[0]) {
-              StringCbCopyNW(srcpath, MAX_PATH, thisArg, till_file_name_part_len);
+              StringCbCopyNW(srcpath, sizeof(srcpath), thisArg, till_file_name_part_len * sizeof(WCHAR));
           }
 
           lstrcpyW(srcpath + till_file_name_part_len, fd.cFileName);
@@ -4443,8 +4558,18 @@ RETURN_CODE WCMD_type(WCHAR *args)
             is_dir_error = GetLastError();
 
             return_code = ERROR_INVALID_FUNCTION;
+#ifdef __LIBERNT__
+            WCMD_type_print_error();
+#else
             WCMD_print_error ();
+#endif
+#ifdef __LIBERNT__
+            if (multipleFiles) {
+              WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_PROCESSFAIL), thisArg);
+            }
+#else
             WCMD_output_stderr(WCMD_LoadMessage(WCMD_READFAIL), thisArg);
+#endif
 
             /* Invalid directory path; Return immediately */
             if(is_dir_error == ERROR_PATH_NOT_FOUND) {
