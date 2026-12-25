@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_GetDIBitsCoreTable(void);
 extern void func_NtGdiArcInternal(void);
 extern void func_NtGdiBitBlt(void);
 extern void func_NtGdiCombineRgn(void);
@@ -74,6 +75,7 @@ extern void func_SendMessageCopyDataSize(void);
 const struct test winetest_testlist[] =
 {
     /* ntgdi */
+    { "GetDIBitsCoreTable", func_GetDIBitsCoreTable },
     { "NtGdiArcInternal", func_NtGdiArcInternal },
     { "NtGdiBitBlt", func_NtGdiBitBlt },
     { "NtGdiCombineRgn", func_NtGdiCombineRgn },
