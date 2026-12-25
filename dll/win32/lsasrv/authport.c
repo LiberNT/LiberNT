@@ -26,14 +26,28 @@ LsapDeregisterLogonProcess(PLSA_API_MSG RequestMsg,
     if (LogonContext == NULL)
         return STATUS_SUCCESS;
 
+    NtClose(LogonContext->ClientProcessHandle);
+    LogonContext->ClientProcessHandle = NULL;
+
+    return STATUS_SUCCESS;
+}
+
+
+static VOID
+LsapFreeLogonContext(PLSAP_LOGON_CONTEXT LogonContext)
+{
+    TRACE("LsapFreeLogonContext(%p)\n", LogonContext);
+
+    if (LogonContext == NULL)
+        return;
+
     RemoveEntryList(&LogonContext->Entry);
 
-    NtClose(LogonContext->ClientProcessHandle);
+    if (LogonContext->ClientProcessHandle != NULL)
+        NtClose(LogonContext->ClientProcessHandle);
     NtClose(LogonContext->ConnectionHandle);
 
     RtlFreeHeap(RtlGetProcessHeap(), 0, LogonContext);
-
-    return STATUS_SUCCESS;
 }
 
 
@@ -282,6 +296,7 @@ AuthPortThreadRoutine(PVOID Param)
 
             case LPC_PORT_CLOSED:
                 TRACE("Port closed\n");
+                LsapFreeLogonContext(LogonContext);
                 ReplyMsg = NULL;
                 break;
 
@@ -292,6 +307,9 @@ AuthPortThreadRoutine(PVOID Param)
 
             default:
                 TRACE("Received request (ApiNumber: %lu)\n", RequestMsg.ApiNumber);
+
+                if (LogonContext != NULL && LogonContext->ClientProcessHandle == NULL)
+                    LogonContext = NULL;
 
                 if (LogonContext == NULL &&
                     (RequestMsg.ApiNumber == LSASS_REQUEST_CALL_AUTHENTICATION_PACKAGE ||
@@ -314,22 +332,9 @@ AuthPortThreadRoutine(PVOID Param)
                         break;
 
                     case LSASS_REQUEST_DEREGISTER_LOGON_PROCESS:
-
+                        RequestMsg.Status = LsapDeregisterLogonProcess(&RequestMsg,
+                                                                       LogonContext);
                         ReplyMsg = &RequestMsg;
-                        RequestMsg.Status = STATUS_SUCCESS;
-                        NtAlpcSendWaitReceivePort(AuthPortHandle,
-                                                  ALPC_MSGFLG_REPLY_MESSAGE,
-                                                  &ReplyMsg->h,
-                                                  NULL,
-                                                  NULL,
-                                                  NULL,
-                                                  NULL,
-                                                  NULL);
-
-                        LsapDeregisterLogonProcess(&RequestMsg,
-                                                   LogonContext);
-
-                        ReplyMsg = NULL;
                         break;
 
                     case LSASS_REQUEST_LOGON_USER:
