@@ -8,6 +8,7 @@ spec2def(tcpip.sys tcpip.spec)
 add_library(tcpip MODULE
     control.c
     socket_options.c
+    multicast.c
     driver.c
     endpoint.c
     mptcp.c

@@ -73,6 +73,8 @@ typedef struct LAN_ADAPTER {
     UCHAR MulticastList[LAN_MAX_MULTICAST][IEEE_802_ADDR_LENGTH];
     ULONG MulticastRefs[LAN_MAX_MULTICAST];
     ULONG MulticastCount;
+    KMUTEX MulticastMutex;
+    BOOLEAN MulticastReady;
 } LAN_ADAPTER, *PLAN_ADAPTER;
 
 /* LAN adapter state constants */

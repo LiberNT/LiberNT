@@ -52,7 +52,10 @@ typedef struct _IGMP_GROUP
     PIP_INTERFACE Interface;
     IPv4_RAW_ADDRESS Group;
     ULONG References;
+    BOOLEAN Reported;
     BOOLEAN Filtered;
+    BOOLEAN FilterPending;
+    BOOLEAN RetryFilter;
     BOOLEAN ReportDue;
     UCHAR PendingType;
     UCHAR PendingReports;
@@ -70,7 +73,9 @@ typedef struct _IGMP_MEMBERSHIP
 typedef struct _IGMP_SEND
 {
     PIP_INTERFACE Interface;
-    ULONG FilterChanges;
+    ULONG FilterCount;
+    ULONG FilterAdds;
+    IPv4_RAW_ADDRESS Filters[IGMP_MAX_RECORDS];
     ULONG Count;
     IGMP_V3_RECORD Records[IGMP_MAX_RECORDS];
 } IGMP_SEND, *PIGMP_SEND;
@@ -185,23 +190,26 @@ PrepareReportLocked(PIGMP_SEND Send)
 {
     PLIST_ENTRY Link, Next;
 
-    C_ASSERT(IGMP_MAX_RECORDS <= sizeof(Send->FilterChanges) * 8);
+    C_ASSERT(IGMP_MAX_RECORDS <= sizeof(Send->FilterAdds) * 8);
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     ASSERT(!KeTestSpinLock(&IGMPLock));
     ASSERT(Reporting);
     Send->Interface = NULL;
-    Send->FilterChanges = Send->Count = 0;
+    Send->FilterCount = Send->FilterAdds = Send->Count = 0;
     for (Link = IGMPGroups.Flink; Link != &IGMPGroups; Link = Next)
     {
         PIGMP_GROUP Entry = CONTAINING_RECORD(Link, IGMP_GROUP, ListEntry);
         BOOLEAN Joined = Entry->References != 0;
-        BOOLEAN Change = Joined != Entry->Filtered;
+        BOOLEAN Change = Joined != Entry->Reported;
+        BOOLEAN Filter = Joined != Entry->Filtered && !Entry->RetryFilter;
+        BOOLEAN Report = Change || (Entry->ReportDue && (Joined || Entry->PendingReports));
         IGMP_V3_RECORD *Record;
 
         Next = Link->Flink;
-        if (!Change && (!Entry->ReportDue || (!Joined && !Entry->PendingReports)))
+        ASSERT(!Entry->FilterPending);
+        if (!Filter && !Report)
         {
-            if (!Joined && !Entry->PendingReports)
+            if (!Joined && !Entry->Filtered && !Entry->PendingReports)
             {
                 RemoveEntryList(Link);
                 ExFreePoolWithTag(Entry, IGMP_TAG);
@@ -216,11 +224,23 @@ PrepareReportLocked(PIGMP_SEND Send)
                 continue;
             Send->Interface = Entry->Interface;
         }
+        if (Filter)
+        {
+            Entry->FilterPending = TRUE;
+            if (Joined)
+                Send->FilterAdds |= 1UL << Send->FilterCount;
+            Send->Filters[Send->FilterCount++] = Entry->Group;
+        }
+        if (!Report)
+        {
+            if (Send->FilterCount == IGMP_MAX_RECORDS)
+                break;
+            continue;
+        }
         Record = &Send->Records[Send->Count];
         if (Change)
         {
-            Send->FilterChanges |= 1UL << Send->Count;
-            Entry->Filtered = Joined;
+            Entry->Reported = Joined;
             Entry->PendingType = Joined ? IGMP_RECORD_TO_EXCLUDE : IGMP_RECORD_TO_INCLUDE;
             Entry->PendingReports = IGMP_ROBUSTNESS - 1;
             Record->Type = Entry->PendingType;
@@ -241,11 +261,12 @@ PrepareReportLocked(PIGMP_SEND Send)
         Record->AuxLength = 0;
         Record->Sources = 0;
         Record->Group = Entry->Group;
-        if (++Send->Count == IGMP_MAX_RECORDS)
+        ++Send->Count;
+        if (Send->Count == IGMP_MAX_RECORDS || Send->FilterCount == IGMP_MAX_RECORDS)
             break;
     }
-    ASSERT((Send->Interface == NULL) == (Send->Count == 0));
-    return Send->Count != 0;
+    ASSERT((Send->Interface == NULL) == (Send->Count == 0 && Send->FilterCount == 0));
+    return Send->Interface != NULL;
 }
 
 static VOID
@@ -259,20 +280,34 @@ ProcessReports(PVOID Context)
     while (PrepareReportLocked(&Send))
     {
         PIP_INTERFACE Interface = Send.Interface;
-        UCHAR Mac[6];
-
         TcpipReleaseSpinLock(&IGMPLock, Irql);
-        if (Interface->Context && Interface->AddressLength == sizeof(Mac))
+        for (UINT i = 0; i < Send.FilterCount; ++i)
         {
-            for (UINT i = 0; i < Send.Count; ++i)
+            BOOLEAN Add = (Send.FilterAdds & (1UL << i)) != 0;
+            NDIS_STATUS Status = NDIS_STATUS_SUCCESS;
+            PIGMP_GROUP Entry;
+            UCHAR Mac[6];
+
+            if (Interface->Context && Interface->AddressLength == sizeof(Mac))
             {
-                if (!(Send.FilterChanges & (1UL << i)))
-                    continue;
-                IGMPMulticastMac(Send.Records[i].Group, Mac);
-                LANUpdateMulticastList(Interface->Context, Mac, Send.Records[i].Type == IGMP_RECORD_TO_EXCLUDE);
+                IGMPMulticastMac(Send.Filters[i], Mac);
+                Status = LANUpdateMulticastList(Interface->Context, Mac, Add);
             }
+            TcpipAcquireSpinLock(&IGMPLock, &Irql);
+            Entry = FindGroupLocked(Interface->Index, Send.Filters[i]);
+            if (Entry && Entry->Interface == Interface)
+            {
+                ASSERT(Entry->FilterPending);
+                ASSERT(Entry->Filtered != Add);
+                Entry->FilterPending = FALSE;
+                Entry->RetryFilter = Status != NDIS_STATUS_SUCCESS;
+                if (!Entry->RetryFilter)
+                    Entry->Filtered = Add;
+            }
+            TcpipReleaseSpinLock(&IGMPLock, Irql);
         }
-        IGMPTransmitReport(&Send);
+        if (Send.Count)
+            IGMPTransmitReport(&Send);
         IPDereferenceInterface(Interface);
         TcpipAcquireSpinLock(&IGMPLock, &Irql);
     }
@@ -518,7 +553,7 @@ IGMPTimeout(VOID)
         PIGMP_GROUP Entry = CONTAINING_RECORD(Link, IGMP_GROUP, ListEntry);
 
         Next = Link->Flink;
-        if (!Entry->References && !Entry->Filtered && !Entry->PendingReports)
+        if (!Entry->References && !Entry->Reported && !Entry->Filtered && !Entry->FilterPending && !Entry->PendingReports)
         {
             RemoveEntryList(Link);
             ExFreePoolWithTag(Entry, IGMP_TAG);
@@ -526,7 +561,8 @@ IGMPTimeout(VOID)
         }
         if (Entry->PendingReports || (Entry->QueryPending && Entry->References))
             Entry->ReportDue = TRUE;
-        if (Entry->ReportDue || Entry->Filtered != (Entry->References != 0))
+        Entry->RetryFilter = FALSE;
+        if (Entry->ReportDue || Entry->Filtered != (Entry->References != 0) || Entry->Reported != (Entry->References != 0))
             Pending = TRUE;
     }
     TcpipReleaseSpinLock(&IGMPLock, Irql);
