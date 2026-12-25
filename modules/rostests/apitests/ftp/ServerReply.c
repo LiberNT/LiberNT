@@ -15,9 +15,16 @@
 
 #define FTP_TIMEOUT_MS 20000
 
-static UINT ServeReplies(SOCKET Listen, PCSTR Reply, SIZE_T Length)
+typedef enum _REPLY_KIND
+{
+    ReplyComplete,
+    ReplyReset,
+} REPLY_KIND;
+
+static UINT ServeReplies(SOCKET Listen, PCSTR Reply, SIZE_T Length, REPLY_KIND Kind)
 {
     CHAR Line[FTP_SERVER_LINE_CHARS];
+    struct linger Linger = { 1, 0 };
     DWORD Deadline = GetTickCount() + FTP_TIMEOUT_MS;
     SOCKET Control;
     UINT Commands = 0;
@@ -41,6 +48,11 @@ static UINT ServeReplies(SOCKET Listen, PCSTR Reply, SIZE_T Length)
         {
             if (!FtpTestSendAll(Control, Reply, Length))
                 break;
+            if (Kind == ReplyReset)
+            {
+                setsockopt(Control, SOL_SOCKET, SO_LINGER, (const char *)&Linger, sizeof(Linger));
+                break;
+            }
             Commands |= 1;
         }
         else if (!_stricmp(Line, "second"))
@@ -63,7 +75,7 @@ static UINT ServeReplies(SOCKET Listen, PCSTR Reply, SIZE_T Length)
     return Commands;
 }
 
-static void CheckReply(PCSTR Name, PCSTR Reply, SIZE_T Length, UINT Expected)
+static void CheckReply(PCSTR Name, PCSTR Reply, SIZE_T Length, REPLY_KIND Kind, UINT Expected)
 {
     static FTP_CHILD_RESULT Result;
     FTP_CHILD Child;
@@ -84,7 +96,7 @@ static void CheckReply(PCSTR Name, PCSTR Reply, SIZE_T Length, UINT Expected)
         closesocket(Listen);
         return;
     }
-    Commands = ServeReplies(Listen, Reply, Length);
+    Commands = ServeReplies(Listen, Reply, Length, Kind);
     FinishFtpChild(&Child, FTP_TIMEOUT_MS, &Result);
     closesocket(Listen);
 
@@ -106,12 +118,13 @@ static void CheckPassiveReply(PCSTR Name, SIZE_T Digits)
     Length += Digits;
     memcpy(Reply + Length, ")\r\n", 3);
     Length += 3;
-    CheckReply(Name, Reply, Length, 7);
+    CheckReply(Name, Reply, Length, ReplyComplete, 7);
     free(Reply);
 }
 
 START_TEST(ServerReply)
 {
+    static const char Partial[] = "200 part";
     WSADATA WsaData;
 
     if (WSAStartup(MAKEWORD(2, 2), &WsaData))
@@ -122,5 +135,6 @@ START_TEST(ServerReply)
     CheckPassiveReply("ordinary passive reply", 16);
     CheckPassiveReply("200 digit passive reply", 200);
     CheckPassiveReply("256 KB passive reply", 256 * 1024);
+    CheckReply("connection reset inside a reply", Partial, sizeof(Partial) - 1, ReplyReset, 0);
     WSACleanup();
 }
