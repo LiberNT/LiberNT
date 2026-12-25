@@ -23,3 +23,11 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/uninstall_oem.h SOURCE ${REACTOS_HOST_S
     FUNCTIONS SetupUninstallOEMInfW)
 host_c_test(NAME setup.inf_detach SOURCE t_inf_detach.c COMPONENT setupapi INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/uninstall_oem.h)
+
+set(update_check "${CMAKE_CURRENT_BINARY_DIR}/update_check.h")
+host_extract("${update_check}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/updagent.c"
+    BLOCKS "typedef struct _UPDATE_INFO" "} UPDATE_INFO,"
+    FUNCTIONS CheckForUpdate)
+add_executable(setup_update_check t_update_check.c "${update_check}")
+target_include_directories(setup_update_check PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME setup.update_check COMMAND setup_update_check)
