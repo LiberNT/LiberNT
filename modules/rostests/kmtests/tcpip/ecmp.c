@@ -81,7 +81,7 @@ PIP_INTERFACE FindOnLinkInterface(PIP_ADDRESS Address) { return NULL; }
 PIP_INTERFACE IPLocateInterfaceByIndex(ULONG Index)
 {
     for (UINT i = 0; i < RTL_NUMBER_OF(Links); ++i)
-        if (Links[i].Index == Index && IPReferenceInterface(&Links[i]))
+        if (Links[i].Index == Index && ReadBooleanAcquire(&Links[i].Registered) && IPReferenceInterface(&Links[i]))
             return &Links[i];
     return NULL;
 }
@@ -136,6 +136,8 @@ CheckSelection(PIP_ADDRESS Target, PIP_ADDRESS Gateways, PIP_INTERFACE Ingress, 
     }
 }
 
+VOID CheckMembership(PIP_INTERFACE Links, PIP_NTE Addresses);
+
 static VOID
 CheckMulticast(VOID)
 {
@@ -167,6 +169,7 @@ CheckMulticast(VOID)
     ok(Selected == &Links[0], "Broadcast selection must work during DHCP\n");
     if (Selected)
         IPDereferenceInterface(Selected);
+    CheckMembership(Links, Addresses);
     Addresses[0].DadState = IpDadStatePreferred;
     Selected = GetMulticastInterface(0);
     ok(Selected == &Links[0], "Lower metric ignored after address assignment\n");
@@ -280,8 +283,8 @@ TestEcmp(PDEVICE_OBJECT DeviceObject, ULONG ControlCode, PVOID Buffer, SIZE_T In
         AddrInitIPv4(&Links[i].Unicast, DH2N(0xc0000201 + i));
         WriteBooleanRelease(&Links[i].Registered, TRUE);
     }
-    CheckMulticast();
     NBStartup();
+    CheckMulticast();
     Status = RouterStartup();
     ok(Status == STATUS_SUCCESS, "Start route table returned %08lx\n", Status);
     if (NT_SUCCESS(Status))

@@ -8,6 +8,7 @@ add_library(tcpip_route_test OBJECT
     ${tcpip_root}/ip/ipv4/selector.c
     ${tcpip_root}/ip/ipv4/neighbor.c
     ${tcpip_root}/../inet/socket_options.c
+    membership.c
     options.c
     ecmp.c)
 add_dependencies(tcpip_route_test xdk bugcodes)

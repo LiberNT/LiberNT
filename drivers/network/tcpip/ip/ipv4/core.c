@@ -193,6 +193,7 @@ IPUnregisterInterface(PIP_INTERFACE Interface)
     TcpipAcquireSpinLock(&InterfaceListLock, &Irql);
     ASSERT(Interface->Registered);
     WriteBooleanRelease(&Interface->Registered, FALSE);
+    IGMPRemoveInterface(Interface);
     RemoveEntryList(&Interface->ListEntry);
     TcpipReleaseSpinLock(&InterfaceListLock, Irql);
     DrainInterface(Interface);

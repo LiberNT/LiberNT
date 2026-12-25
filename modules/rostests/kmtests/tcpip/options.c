@@ -11,18 +11,6 @@
 #include <libernt/drivers/udprecv.h>
 
 NTSTATUS
-IGMPJoinGroup(PVOID Owner, ULONG Index, IPv4_RAW_ADDRESS Group)
-{
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-IGMPLeaveGroup(PVOID Owner, ULONG Index, IPv4_RAW_ADDRESS Group)
-{
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
 LibIP6ChangeMembership(PVOID Owner, ULONG Index, const UCHAR *Group, BOOLEAN Join)
 {
     return STATUS_NOT_SUPPORTED;

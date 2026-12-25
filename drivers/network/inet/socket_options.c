@@ -25,14 +25,18 @@ InetChangeMembership(PVOID Owner, PIP_MEMBERSHIP_REQUEST Request)
         return LibIP6ChangeMembership(Owner, Request->Interface, Request->Group, Request->Join != 0);
     if (Request->Family != TDI_ADDRESS_TYPE_IP)
         return STATUS_INVALID_PARAMETER;
+    RtlCopyMemory(&Group, Request->Group, sizeof(Group));
     Interface = GetMulticastInterface(Request->Interface);
     if (!Interface)
+    {
+        if (!Request->Join && !Request->Interface)
+            return IGMPLeaveGroup(Owner, NULL, Group, TRUE);
         return STATUS_INVALID_PARAMETER;
-    RtlCopyMemory(&Group, Request->Group, sizeof(Group));
+    }
     if (Request->Join)
-        Status = IGMPJoinGroup(Owner, Interface->Index, Group);
+        Status = IGMPJoinGroup(Owner, Interface, Group, !Request->Interface);
     else
-        Status = IGMPLeaveGroup(Owner, Interface->Index, Group);
+        Status = IGMPLeaveGroup(Owner, Interface, Group, !Request->Interface);
     IPDereferenceInterface(Interface);
     return Status;
 }
