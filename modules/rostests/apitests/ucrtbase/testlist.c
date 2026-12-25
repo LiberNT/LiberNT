@@ -86,9 +86,6 @@ extern void func_memory_memcpy(void);
 extern void func_memory_memmove(void);
 extern void func_memory_memmove_overlap(void);
 extern void func_memory_swab(void);
-extern void func_legacy_atoflt(void);
-extern void func_legacy_atodbl(void);
-extern void func_legacy_atoldbl(void);
 extern void func_string_casecmp(void);
 extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
@@ -299,6 +296,9 @@ extern void func_strrchr(void);
 extern void func_wcstol_status(void);
 extern void func_numeric_convert(void);
 extern void func_numeric_atof(void);
+extern void func_legacy_atoflt(void);
+extern void func_legacy_atodbl(void);
+extern void func_legacy_atoldbl(void);
 extern void func_numeric_float(void);
 extern void func_numeric_imax(void);
 extern void func_numeric_simple(void);
@@ -516,9 +516,6 @@ const struct test winetest_testlist[] =
     { "memory_memmove", func_memory_memmove },
     { "memory_memmove_overlap", func_memory_memmove_overlap },
     { "memory_swab", func_memory_swab },
-    { "legacy_atoflt", func_legacy_atoflt },
-    { "legacy_atodbl", func_legacy_atodbl },
-    { "legacy_atoldbl", func_legacy_atoldbl },
     { "string_casecmp", func_string_casecmp },
     { "strtoi_boundary", func_strtoi_boundary },
     { "string_ncasecmp", func_string_ncasecmp },
@@ -729,6 +726,9 @@ const struct test winetest_testlist[] =
     { "wcstol_status", func_wcstol_status },
     { "numeric_convert", func_numeric_convert },
     { "numeric_atof", func_numeric_atof },
+    { "legacy_atoflt", func_legacy_atoflt },
+    { "legacy_atodbl", func_legacy_atodbl },
+    { "legacy_atoldbl", func_legacy_atoldbl },
     { "numeric_float", func_numeric_float },
     { "numeric_imax", func_numeric_imax },
     { "numeric_simple", func_numeric_simple },
