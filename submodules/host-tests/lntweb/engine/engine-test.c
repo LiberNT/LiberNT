@@ -163,6 +163,28 @@ Evaluate(JSContext *Context, const char *Script, int Flags)
     return JS_Eval(Context, Script, strlen(Script), "test", Flags);
 }
 
+static void
+TestRegExpReference(JSContext *Context)
+{
+    JSValue Value = Evaluate(Context, "(() => { let o = {}; return [/ab/g, o, o]; })()", JS_EVAL_TYPE_GLOBAL), Copy;
+    size_t Length = 0;
+    uint8_t *Data = JS_WriteObject(Context, &Length, Value, JS_WRITE_OBJ_REFERENCE);
+    JSValue Global = JS_GetGlobalObject(Context);
+
+    CHECK(Data != NULL);
+    JS_FreeValue(Context, Value);
+    Copy = JS_ReadObject(Context, Data, Length, JS_READ_OBJ_REFERENCE);
+    js_free(Context, Data);
+    CHECK(!JS_IsException(Copy));
+    if (JS_IsException(Copy))
+        JS_FreeValue(Context, JS_GetException(Context));
+    JS_SetPropertyStr(Context, Global, "copy", Copy);
+    Value = Evaluate(Context, "copy[0].source === 'ab' && copy[1] !== copy && copy[1] === copy[2]", JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_ToBool(Context, Value) == 1);
+    JS_FreeValue(Context, Value);
+    JS_FreeValue(Context, Global);
+}
+
 static int
 Interrupt(JSContext *Context, void *Opaque)
 {
@@ -232,6 +254,7 @@ TestApi(const char *Name)
         const char *Name;
         void (*Run)(JSContext *);
     } Tests[] = {
+        {"TestRegExpReference", TestRegExpReference},
         {"TestInterruptedFind", TestInterruptedFind},
         {"TestTypedArrayLength", TestTypedArrayLength},
         {"TestPendingModule", TestPendingModule},
