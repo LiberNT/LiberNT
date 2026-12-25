@@ -135,6 +135,7 @@ ParseCalendarDate(_In_ PCWSTR Text, _Out_ PLONGLONG Day)
     SYSTEMTIME Time = { 0 };
     ULARGE_INTEGER Value;
     FILETIME FileTime;
+    LONGLONG OffsetDays = 0;
 
     GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IDATE | LOCALE_RETURN_NUMBER, (PWSTR)&Order, sizeof(Order) / sizeof(WCHAR));
     GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SDATE, Separator, ARRAYSIZE(Separator));
@@ -159,11 +160,18 @@ ParseCalendarDate(_In_ PCWSTR Text, _Out_ PLONGLONG Day)
     Time.wYear = (WORD)Parts[0];
     Time.wMonth = (WORD)Parts[1];
     Time.wDay = (WORD)Parts[2];
+    if (!Time.wYear)
+        return FALSE;
+    while (Time.wYear < 1601)
+    {
+        Time.wYear += 400;
+        OffsetDays += 146097;
+    }
     if (!SystemTimeToFileTime(&Time, &FileTime))
         return FALSE;
     Value.LowPart = FileTime.dwLowDateTime;
     Value.HighPart = FileTime.dwHighDateTime;
-    *Day = (LONGLONG)(Value.QuadPart / TICKS_PER_DAY);
+    *Day = (LONGLONG)(Value.QuadPart / TICKS_PER_DAY) - OffsetDays;
     return TRUE;
 }
 
@@ -176,6 +184,8 @@ ParseDate(_In_ PCWSTR Text)
     if (*Text == L'+' || *Text == L'-')
         Newer = *Text++ == L'+';
     End = Text;
+    while (*End == L'0' && End[1] >= L'0' && End[1] <= L'9')
+        ++End;
     if (ReadDigits(&End, 5, &Days, &Digits) && !*End)
     {
         LimitDay = Newer ? Today() + Days : Today() - Days;

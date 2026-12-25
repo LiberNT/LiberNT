@@ -9,6 +9,7 @@ extern void func_eventmanifest(void);
 extern void func_fc(void);
 extern void func_find(void);
 extern void func_forfiles(void);
+extern void func_forfiles_dates(void);
 extern void func_hostname(void);
 extern void func_hvpci(void);
 extern void func_more(void);
@@ -38,6 +39,7 @@ const struct test winetest_testlist[] =
     { "fc", func_fc },
     { "find", func_find },
     { "forfiles", func_forfiles },
+    { "forfiles_dates", func_forfiles_dates },
     { "hostname", func_hostname },
     { "hvpci", func_hvpci },
     { "more", func_more },
