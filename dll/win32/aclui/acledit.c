@@ -357,6 +357,8 @@ Change(
     _In_ ULONGLONG Drop,
     _In_ ULONG Add)
 {
+    /* without the right to wait, what is left of an entry could not be used */
+    ACCESS_MASK Stays = Deny ? 0 : SYNCHRONIZE;
     ULONGLONG Shown = 0;
     PGRANT Grant;
     ULONG Line, i, j, Kept;
@@ -371,7 +373,7 @@ Change(
             continue;
         for (i = 0; i < Grants->Count; i++)
             if (Has(Grants->Items[i].For, ScopeOf(Rights->Lines[Line].Inherit)))
-                Grants->Items[i].Mask &= ~Rights->Lines[Line].Mask;
+                Grants->Items[i].Mask &= ~Rights->Lines[Line].Mask | (Grants->Items[i].Mask & Stays);
     }
     for (Line = 0; Line < Rights->Count; Line++)
     {
@@ -396,7 +398,7 @@ Change(
         for (j = 0; j < Grants->Count; j++)
             if (i != j && GrantWithin(&Grants->Items[i], &Grants->Items[j]))
                 break;
-        if (j != Grants->Count || Grants->Items[i].Mask == 0)
+        if (j != Grants->Count || (Grants->Items[i].Mask & ~Stays) == 0)
             Grants->Items[i].Mask = 0;
     }
     for (i = 0; i < Grants->Count; i++)
