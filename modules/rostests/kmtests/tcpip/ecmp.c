@@ -9,6 +9,7 @@
 #include "precomp.h"
 #include <icmp.h>
 #include <nldef.h>
+#include "../../../../drivers/network/inet/entities.h"
 
 PIP_INTERFACE Loopback;
 LIST_ENTRY InterfaceListHead, NetTableListHead;
@@ -261,6 +262,65 @@ CheckRoutes(VOID)
 
 KMT_MESSAGE_HANDLER TestEcmp;
 
+static TDIEntityInfo Providers[6];
+TDIEntityInfo *EntityList = Providers;
+ULONG EntityCount, EntityMax = RTL_NUMBER_OF(Providers);
+KSPIN_LOCK EntityListLock;
+
+static VOID
+CheckProviders(VOID)
+{
+    TDIEntityID Id = {IF_ENTITY, 0};
+    PIP_INTERFACE Interface;
+    IPARP_ENTRY Row = {0}, Result = {0};
+    IP_ADDRESS Destination;
+    NTSTATUS Status;
+    PNEIGHBOR_CACHE_ENTRY Neighbor;
+    UCHAR Learned[6] = {2, 0, 0, 0, 0, 3};
+    ULONG Count;
+
+    KeInitializeSpinLock(&EntityListLock);
+    WriteBooleanRelease(&Links[0].Registered, FALSE);
+    InsertTDIInterfaceEntity(Links);
+    Interface = InetReferenceLink(Id);
+    ok(!Interface, "unpublished interface became visible\n");
+    if (Interface)
+        IPDereferenceInterface(Interface);
+    WriteBooleanRelease(&Links[0].Registered, TRUE);
+    Interface = InetReferenceLink(Id);
+    ok(Interface == Links, "missing registered link\n");
+    RemoveTDIInterfaceEntity(Links);
+    ok(!EntityCount, "provider count %lu\n", EntityCount);
+    if (Interface)
+        IPDereferenceInterface(Interface);
+
+    Row.Index = Links[0].Index;
+    Row.LogAddr = DH2N(0xc0000250);
+    Row.AddrSize = sizeof(Learned);
+    Row.PhysAddr[0] = 2;
+    Row.PhysAddr[5] = 1;
+    Row.Type = ARP_ENTRY_STATIC;
+    Status = InfoTdiSetArptableMIB(Links, &Row, sizeof(Row));
+    ok(NT_SUCCESS(Status), "add neighbor %08lx\n", Status);
+    Row.PhysAddr[5] = 2;
+    Status = InfoTdiSetArptableMIB(Links, &Row, sizeof(Row));
+    ok(NT_SUCCESS(Status), "update neighbor %08lx\n", Status);
+    AddrInitIPv4(&Destination, Row.LogAddr);
+    Neighbor = NBLocateNeighbor(&Destination, Links);
+    ok(Neighbor != NULL, "neighbor missing\n");
+    if (Neighbor)
+    {
+        NBUpdateNeighbor(Neighbor, Learned, 0);
+        NBDereferenceNeighbor(Neighbor);
+    }
+    Count = NBCopyNeighbors(Links, &Result, 1);
+    ok(Count == 1 && Result.Type == ARP_ENTRY_STATIC && RtlEqualMemory(Result.PhysAddr, Row.PhysAddr, Row.AddrSize),
+       "expected updated static neighbor, got %lu rows, type %lu, last byte %u\n", Count, Result.Type, Result.PhysAddr[5]);
+    Row.Type = ARP_ENTRY_INVALID;
+    Status = InfoTdiSetArptableMIB(Links, &Row, sizeof(Row));
+    ok(NT_SUCCESS(Status) && !NBCopyNeighbors(Links, NULL, 0), "remove neighbor %08lx\n", Status);
+}
+
 NTSTATUS
 TestEcmp(PDEVICE_OBJECT DeviceObject, ULONG ControlCode, PVOID Buffer, SIZE_T InLength, PSIZE_T OutLength)
 {
@@ -284,6 +344,7 @@ TestEcmp(PDEVICE_OBJECT DeviceObject, ULONG ControlCode, PVOID Buffer, SIZE_T In
         WriteBooleanRelease(&Links[i].Registered, TRUE);
     }
     NBStartup();
+    CheckProviders();
     CheckMulticast();
     Status = RouterStartup();
     ok(Status == STATUS_SUCCESS, "Start route table returned %08lx\n", Status);

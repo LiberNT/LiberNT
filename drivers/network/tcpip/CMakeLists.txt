@@ -22,9 +22,6 @@ list(APPEND SOURCE
     tcpip/echoreply.c
     tcpip/fileobjs.c
     tcpip/icmp.c
-    tcpip/iinfo.c
-    tcpip/info.c
-    tcpip/ninfo.c
     include/precomp.h)
 
 add_library(inet_compat OBJECT ${SOURCE})

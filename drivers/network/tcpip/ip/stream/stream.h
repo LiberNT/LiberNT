@@ -53,6 +53,7 @@ VOID StreamCancelListens(PCONNECTION_ENDPOINT Listener, PCONNECTION_ENDPOINT Tar
 VOID StreamFlush(PLIST_ENTRY Queue, NTSTATUS Status);
 VOID StreamClearInput(PCONNECTION_ENDPOINT Connection);
 VOID StreamDetach(PTCP_PCB Pcb);
+ULONG StreamMibState(PTCP_PCB Pcb);
 VOID StreamAttach(PCONNECTION_ENDPOINT Connection, PTCP_PCB Pcb);
 VOID StreamRejectPending(PCONNECTION_ENDPOINT Connection);
 VOID StreamAbort(PCONNECTION_ENDPOINT Connection, PTCP_PCB Pcb, NTSTATUS Status);

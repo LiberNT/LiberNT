@@ -7,6 +7,11 @@ spec2def(tcpip.sys tcpip.spec)
 
 add_library(tcpip MODULE
     control.c
+    entities.c
+    tables.c
+    links.c
+    providers.c
+    neighbors.c
     socket_options.c
     multicast.c
     driver.c

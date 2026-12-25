@@ -197,18 +197,22 @@ NBCopyLinkAddress(PNEIGHBOR_CACHE_ENTRY Entry, PUCHAR Mac)
     return Ready;
 }
 
-VOID
-NBUpdateNeighbor(PNEIGHBOR_CACHE_ENTRY Entry, PVOID Mac, UCHAR State)
+static BOOLEAN
+UpdateNeighbor(PNEIGHBOR_CACHE_ENTRY Entry, PVOID Mac, UCHAR State, BOOLEAN Configure)
 {
     PIP_INTERFACE Interface = Entry->Interface;
     PIP4_NEIGHBORS Bin = GetBin(Interface, &Entry->Address);
     KIRQL Irql;
     LIST_ENTRY Queue;
     UCHAR Target[8];
+    BOOLEAN Update;
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Entry->LinkAddressLength <= sizeof(Target));
     InitializeListHead(&Queue);
     TcpipAcquireSpinLock(&Bin->Lock, &Irql);
-    if (!Entry->Removed && Entry->State != NUD_PERMANENT)
+    Update = !Entry->Removed && (Configure || Entry->State != NUD_PERMANENT);
+    if (Update)
     {
         Entry->State = State;
         Entry->Attempts = 0;
@@ -223,6 +227,21 @@ NBUpdateNeighbor(PNEIGHBOR_CACHE_ENTRY Entry, PVOID Mac, UCHAR State)
     }
     TcpipReleaseSpinLock(&Bin->Lock, Irql);
     Finish(&Queue, Interface, Target);
+    return Update;
+}
+
+VOID
+NBUpdateNeighbor(PNEIGHBOR_CACHE_ENTRY Entry, PVOID Mac, UCHAR State)
+{
+    UpdateNeighbor(Entry, Mac, State, FALSE);
+}
+
+BOOLEAN
+NBConfigureNeighbor(PNEIGHBOR_CACHE_ENTRY Entry, PVOID Mac, UCHAR State)
+{
+    ASSERT(Mac != NULL);
+    ASSERT(!State || State == NUD_PERMANENT);
+    return UpdateNeighbor(Entry, Mac, State, TRUE);
 }
 
 static VOID

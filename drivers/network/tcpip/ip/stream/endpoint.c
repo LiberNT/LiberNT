@@ -385,10 +385,9 @@ TCPGetSockPort(PCONNECTION_ENDPOINT Connection, PUSHORT Port)
     return Pcb ? STATUS_SUCCESS : STATUS_INVALID_CONNECTION;
 }
 
-NTSTATUS
-TCPGetSocketStatus(PCONNECTION_ENDPOINT Connection, PULONG State)
+ULONG
+StreamMibState(PTCP_PCB Pcb)
 {
-    PTCP_PCB Pcb;
     static const ULONG States[] = {
         MIB_TCP_STATE_CLOSED, MIB_TCP_STATE_LISTEN, MIB_TCP_STATE_SYN_SENT, MIB_TCP_STATE_SYN_RCVD,
         MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_FIN_WAIT1, MIB_TCP_STATE_FIN_WAIT2, MIB_TCP_STATE_CLOSE_WAIT,
@@ -396,15 +395,21 @@ TCPGetSocketStatus(PCONNECTION_ENDPOINT Connection, PULONG State)
     };
 
     C_ASSERT(RTL_NUMBER_OF(States) == TIME_WAIT + 1);
+    ASSERT(LibTCPCoreHeld());
+    ASSERT((UINT)Pcb->state < RTL_NUMBER_OF(States));
+    return States[Pcb->state];
+}
+
+NTSTATUS
+TCPGetSocketStatus(PCONNECTION_ENDPOINT Connection, PULONG State)
+{
+    PTCP_PCB Pcb;
+
     LOCK_TCPIP_CORE();
     LockObject(Connection);
     Pcb = Connection->SocketContext;
     if (Pcb)
-    {
-        enum tcp_state Current = Pcb->state;
-        ASSERT((UINT)Current < RTL_NUMBER_OF(States));
-        *State = States[Current];
-    }
+        *State = StreamMibState(Pcb);
     UnlockObject(Connection);
     UNLOCK_TCPIP_CORE();
     return Pcb ? STATUS_SUCCESS : STATUS_INVALID_CONNECTION;

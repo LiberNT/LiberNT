@@ -231,6 +231,102 @@ CheckInterfaceQuery(VOID)
     ZwClose(Handle);
 }
 
+static NTSTATUS
+QueryEntity(HANDLE Handle, TDIEntityID Entity, ULONG Class, ULONG Selector, PVOID Output, ULONG Size, PULONG Returned)
+{
+    TCP_REQUEST_QUERY_INFORMATION_EX Request = {0};
+    IO_STATUS_BLOCK IoStatus = {0};
+    NTSTATUS Status;
+
+    Request.ID.toi_entity = Entity;
+    Request.ID.toi_class = Class;
+    Request.ID.toi_type = INFO_TYPE_PROVIDER;
+    Request.ID.toi_id = Selector;
+    Status = ZwDeviceIoControlFile(Handle, NULL, NULL, NULL, &IoStatus, IOCTL_TCP_QUERY_INFORMATION_EX, &Request, sizeof(Request), Output, Size);
+    *Returned = (ULONG)IoStatus.Information;
+    return Status;
+}
+
+static VOID
+CheckEntities(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(DD_TCP_DEVICE_NAME);
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    TDIEntityID Root = {GENERIC_ENTITY, 0}, *List;
+    NTSTATUS Status;
+    HANDLE Handle;
+    ULONG Length, Size, i, Links = 0, Networks = 0, Type;
+    union
+    {
+        IFEntry Link;
+        IPSNMPInfo Network;
+        UCHAR Bytes[sizeof(IFEntry) + MAX_IFDESCR_LEN];
+    } Data;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenFile(&Handle, SYNCHRONIZE, &Attributes, &IoStatus, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT);
+    ok(NT_SUCCESS(Status), "open TCP returned %08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    Size = sizeof(*List) * MAX_TDI_ENTITIES;
+    List = ExAllocatePoolWithTag(NonPagedPool, Size, 'eTKM');
+    if (!List)
+    {
+        ok(FALSE, "entity allocation failed\n");
+        ZwClose(Handle);
+        return;
+    }
+    Status = QueryEntity(Handle, Root, INFO_CLASS_GENERIC, ENTITY_LIST_ID, List, Size, &Length);
+    ok(NT_SUCCESS(Status) && Length <= Size && !(Length % sizeof(*List)), "entity list %08lx, %lu bytes\n", Status, Length);
+    for (i = 0; NT_SUCCESS(Status) && Length <= Size && i < Length / sizeof(*List); ++i)
+    {
+        TDIEntityID Entity = List[i];
+        ULONG Used = 0;
+
+        if (Entity.tei_entity != IF_ENTITY && Entity.tei_entity != CL_NL_ENTITY)
+            continue;
+        Type = 0;
+        Status = QueryEntity(Handle, Entity, INFO_CLASS_GENERIC, ENTITY_TYPE_ID, &Type, sizeof(Type), &Used);
+        ok(NT_SUCCESS(Status) && Used == sizeof(Type), "type status %08lx, %lu bytes\n", Status, Used);
+        if (!NT_SUCCESS(Status))
+            break;
+        RtlFillMemory(&Data, sizeof(Data), 0xaa);
+        if (Entity.tei_entity == IF_ENTITY)
+        {
+            ++Links;
+            ok(Type == IF_MIB, "link type %lx\n", Type);
+            Status = QueryEntity(Handle, Entity, INFO_CLASS_PROTOCOL, IF_MIB_STATS_ID, &Data, sizeof(Data), &Used);
+            ok(NT_SUCCESS(Status) && Used >= FIELD_OFFSET(IFEntry, if_descr) && Used <= sizeof(Data), "link status %08lx size %lu\n", Status, Used);
+            if (!NT_SUCCESS(Status))
+                break;
+            ok(Data.Link.if_index && Data.Link.if_mtu && Data.Link.if_physaddrlen <= MAX_PHYSADDR_SIZE, "invalid interface %lu\n", Data.Link.if_index);
+            ok(Data.Link.if_descrlen <= MAX_IFDESCR_LEN && FIELD_OFFSET(IFEntry, if_descr) + Data.Link.if_descrlen <= Used, "invalid description %lu\n", Data.Link.if_descrlen);
+        }
+        else
+        {
+            ++Networks;
+            ok(Type == CL_NL_IP, "network type %lx\n", Type);
+            Status = QueryEntity(Handle, Entity, INFO_CLASS_PROTOCOL, IP_MIB_STATS_ID, &Data, sizeof(Data), &Used);
+            ok(NT_SUCCESS(Status) && Used == sizeof(IPSNMPInfo), "network status %08lx size %lu\n", Status, Used);
+            ok(Data.Network.ipsi_numif != 0, "missing interface count\n");
+            ok(Data.Network.ipsi_numaddr != 0, "missing address slot on entity %lu\n", Entity.tei_instance);
+            {
+                IPAddrEntry Addresses[16] = {0};
+                NTSTATUS Query = QueryEntity(Handle, Entity, INFO_CLASS_PROTOCOL, IP_MIB_ADDRTABLE_ENTRY_ID, Addresses, sizeof(Addresses), &Used);
+
+                ok(Query == STATUS_BUFFER_OVERFLOW || (NT_SUCCESS(Query) && Used >= sizeof(Addresses[0]) &&
+                   Used <= sizeof(Addresses) && !(Used % sizeof(Addresses[0])) && Addresses[0].iae_index != 0),
+                   "address table for %lu returned %08lx, %lu bytes, index %lu\n", Entity.tei_instance, Query, Used, Addresses[0].iae_index);
+            }
+        }
+    }
+    ok(Links && Networks, "interfaces %lu network entities %lu\n", Links, Networks);
+    ExFreePoolWithTag(List, 'eTKM');
+    ZwClose(Handle);
+}
+
 KMT_MESSAGE_HANDLER TestSocketOptions;
 
 NTSTATUS
@@ -247,6 +343,7 @@ TestSocketOptions(PDEVICE_OBJECT DeviceObject, ULONG Code, PVOID Buffer, SIZE_T 
     CheckAddressOptions(&File);
     CheckQueries(&File);
     CheckInterfaceQuery();
+    CheckEntities();
     ExDeleteResourceLite(&File.Resource);
     return STATUS_SUCCESS;
 }

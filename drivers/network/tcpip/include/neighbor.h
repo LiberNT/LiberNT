@@ -38,6 +38,7 @@ VOID NBFastTimeout(VOID);
 VOID NBReferenceNeighbor(PNEIGHBOR_CACHE_ENTRY Neighbor);
 VOID NBDereferenceNeighbor(PNEIGHBOR_CACHE_ENTRY Neighbor);
 PNEIGHBOR_CACHE_ENTRY NBAddNeighbor(PIP_INTERFACE Interface, PIP_ADDRESS Address, PVOID LinkAddress, UINT Length, UCHAR State);
+BOOLEAN NBConfigureNeighbor(PNEIGHBOR_CACHE_ENTRY Neighbor, PVOID LinkAddress, UCHAR State);
 VOID NBUpdateNeighbor(PNEIGHBOR_CACHE_ENTRY Neighbor, PVOID LinkAddress, UCHAR State);
 BOOLEAN NBCopyLinkAddress(PNEIGHBOR_CACHE_ENTRY Neighbor, PUCHAR LinkAddress);
 PNEIGHBOR_CACHE_ENTRY NBLocateNeighbor(PIP_ADDRESS Address, PIP_INTERFACE Interface);
