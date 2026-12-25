@@ -9,7 +9,7 @@
 #include <hostcheck.h>
 
 static ULONGLONG Clock;
-static t_socket Socket = 5;
+static t_socket Socket[100] = { 5 };
 static size_t SocketCount;
 static int PollResult, ServiceResult, WinsockError, CompleteAfter, CompleteStatus, NtError, Polls;
 static BOOL Reached;
@@ -29,7 +29,7 @@ const t_socket *smb2_get_fds(struct smb2_context *Ctx, size_t *Count, int *Timeo
     UNREFERENCED_PARAMETER(Ctx);
     *Count = SocketCount;
     *Timeout = -1;
-    return &Socket;
+    return Socket;
 }
 
 int smb2_service_fd(struct smb2_context *Ctx, t_socket Fd, int Events)
@@ -58,7 +58,7 @@ int WSAAPI WSAPoll(LPWSAPOLLFD Fds, ULONG Count, INT Timeout)
 
 static NTSTATUS Run(void)
 {
-    struct smb2_context *Ctx = (struct smb2_context *)&Socket;
+    struct smb2_context *Ctx = (struct smb2_context *)Socket;
 
     RtlZeroMemory(&Cb, sizeof(Cb));
     Polls = 0;
@@ -69,7 +69,7 @@ static NTSTATUS Run(void)
 static ULONGLONG Connect(NTSTATUS *Status)
 {
     static const volatile LONG Running = SMBC_CONNECT_RUNNING;
-    struct smb2_context *Ctx = (struct smb2_context *)&Socket;
+    struct smb2_context *Ctx = (struct smb2_context *)Socket;
     ULONGLONG Started = Clock;
 
     RtlZeroMemory(&Cb, sizeof(Cb));
@@ -109,6 +109,17 @@ int main(void)
     ServiceResult = -1;
     Status = Run();
     HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED, "the connection was lost: %08X", (unsigned)Status);
+
+    /* a server with many addresses, all of which are tried by now */
+    for (SocketCount = 9; SocketCount <= ARRAYSIZE(Socket); SocketCount += 91)
+    {
+        PollResult = 1;
+        ServiceResult = 0;
+        CompleteAfter = 2;
+        CompleteStatus = 0;
+        Status = Run();
+        HOST_CHECK_MSG(Status == SMBC_STATUS_SUCCESS, "%u addresses: %08X", (unsigned)SocketCount, (unsigned)Status);
+    }
 
     Reset();
     PollResult = SOCKET_ERROR;

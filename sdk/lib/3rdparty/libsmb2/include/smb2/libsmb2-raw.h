@@ -297,7 +297,8 @@ struct smb2_pdu *smb2_cmd_change_notify_reply_async(struct smb2_context *smb2,
  */
 /*
  * The same query, whose reply carries the server's bytes in output_buffer
- * instead of a decoded structure.
+ * instead of a decoded structure. They are there until the callback returns
+ * and are not freed.
  */
 struct smb2_pdu *smb2_cmd_query_info_raw_async(struct smb2_context *smb2,
                                            struct smb2_query_info_request *req,
@@ -359,7 +360,8 @@ struct smb2_pdu *smb2_cmd_ioctl_async(struct smb2_context *smb2,
 /* The names in the command are paths of a DFS namespace; before it is queued */
 void smb2_pdu_set_dfs(struct smb2_pdu *pdu);
 
-/* The output is what the server sent, at most max_output_response bytes of it */
+/* The output is what the server sent, at most max_output_response bytes of it.
+ * It is there until the callback returns and is not freed */
 struct smb2_pdu *smb2_cmd_ioctl_raw_async(struct smb2_context *smb2,
                                           struct smb2_ioctl_request *req,
                                           smb2_command_cb cb, void *cb_data);

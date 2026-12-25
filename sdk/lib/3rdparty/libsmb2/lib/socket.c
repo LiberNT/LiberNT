@@ -679,7 +679,6 @@ read_more_data:
                                         return -1;
                                 }
                                 if (smb2_add_iovector(smb2, &smb2->in,tmp,len, free) == NULL) {
-                                        free(tmp);
                                         smb2_set_error(smb2, "Failed to add iovector for TRFM payload");
                                         return -1;
                                 }
@@ -842,7 +841,6 @@ read_more_data:
                                         return -1;
                                 }
                                 if (smb2_add_iovector(smb2, &smb2->in,tmp, len, free) == NULL) {
-                                        free(tmp);
                                         return -1;
                                 }
                         }
@@ -907,7 +905,6 @@ read_more_data:
                                                         return -1;
                                                 }
                                                 if (smb2_add_iovector(smb2, &smb2->in, tmp, len, free) == NULL) {
-                                                        free(tmp);
                                                         return -1;
                                                 }
                                         }
@@ -985,7 +982,6 @@ read_more_data:
                         if (smb2_add_iovector(smb2, &smb2->in,
                                   tmp,
                                   alen, free) == NULL) {
-                                free(tmp);
                                 return -1;
                         }
                 }
@@ -1035,7 +1031,6 @@ read_more_data:
                                         if (smb2_add_iovector(smb2, &smb2->in,
                                                   tmp,
                                                   len, free) == NULL) {
-                                                free(tmp);
                                                 return -1;
                                         }
                                 }
@@ -1063,7 +1058,6 @@ read_more_data:
                                 if (smb2_add_iovector(smb2, &smb2->in,
                                           tmp,
                                           len, free) == NULL) {
-                                        free(tmp);
                                         return -1;
                                 }
                         }
@@ -1100,7 +1094,6 @@ read_more_data:
                         if (smb2_add_iovector(smb2, &smb2->in,
                                               tmp,
                                               len, free) == NULL) {
-                                free(tmp);
                                 smb2_set_error(smb2, "Failed to add iovector for PAD");
                                 return -1;
                         }
@@ -1202,7 +1195,7 @@ read_more_data:
          * and never executes it, so there is no key to check it with and
          * nothing to protect.
          */
-        if (smb2->sign &&
+        if ((smb2->sign || (!smb2_is_server(smb2) && pdu->must_sign)) &&
             (smb2->hdr.command != SMB2_NEGOTIATE) &&
             (smb2->hdr.command != SMB2_SESSION_SETUP) &&
             !(smb2_is_server(smb2) && smb2->hdr.session_id != smb2->session_id) &&
@@ -1245,6 +1238,11 @@ read_more_data:
                 smb2->next_pdu = NULL;
         } else {
                 if (pdu->cb) {
+                        if (pdu->header.command == SMB2_IOCTL ||
+                            pdu->header.command == SMB2_QUERY_INFO) {
+                                /* the callback frees the decoded output */
+                                pdu->free_payload = NULL;
+                        }
                         pdu->cb(smb2, smb2->hdr.status, pdu->payload, pdu->cb_data);
                 }
                 if (!pdu->caller_frees_pdu) {
@@ -1373,6 +1371,29 @@ smb2_close_connecting_fd(struct smb2_context *smb2, t_socket fd)
         }
 }
 
+/* The attempt on fd failed. Returns 1 when another address may still answer:
+ * one that is tried by now, or one that this starts to try. Returns 0 when fd
+ * was the last one, which is then left to the caller.
+ */
+static int
+smb2_other_address(struct smb2_context *smb2, t_socket fd)
+{
+        if (SMB2_VALID_SOCKET(smb2->fd)) {
+                return 0;
+        }
+        if (smb2->next_addrinfo != NULL) {
+                smb2_connect_async_next_addr(smb2, smb2->next_addrinfo);
+        }
+        if (smb2->connecting_fds_count < 2) {
+                return 0;
+        }
+        if (smb2->change_fd) {
+                smb2->change_fd(smb2, fd, SMB2_DEL_FD);
+        }
+        smb2_close_connecting_fd(smb2, fd);
+        return 1;
+}
+
 int
 smb2_service_fd(struct smb2_context *smb2, t_socket fd, int revents)
 {
@@ -1383,7 +1404,7 @@ smb2_service_fd(struct smb2_context *smb2, t_socket fd, int revents)
                 if (smb2->next_addrinfo != NULL) {
                     int err = smb2_connect_async_next_addr(smb2,
                                                            smb2->next_addrinfo);
-                    return err == 0 ? 0 : -1;
+                    return err == 0 || smb2->connecting_fds_count != 0 ? 0 : -1;
                 }
                 goto out;
         } else if (fd != smb2->fd) {
@@ -1483,16 +1504,10 @@ smb2_service_fd(struct smb2_context *smb2, t_socket fd, int revents)
                 int err = 0;
                 socklen_t err_size = sizeof(err);
 
-                if (!SMB2_VALID_SOCKET(smb2->fd) && smb2->next_addrinfo != NULL) {
-                        /* Connecting fd failed, try to connect to the next addr */
-                        smb2_close_connecting_fd(smb2, fd);
-
-                        err = smb2_connect_async_next_addr(smb2, smb2->next_addrinfo);
-                        /* error already set by connect_async_ai() */
-                        if (err == 0) {
-                                return 0;
-                        }
-                } else if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (char *)&err, &err_size) != 0 || err != 0) {
+                if (smb2_other_address(smb2, fd)) {
+                        return 0;
+                }
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (char *)&err, &err_size) != 0 || err != 0) {
                         if (err == 0) {
                                 err = errno;
                         }
@@ -1529,14 +1544,8 @@ smb2_service_fd(struct smb2_context *smb2, t_socket fd, int revents)
                                 err = errno;
                         }
                         if (err != 0) {
-                                if (!SMB2_VALID_SOCKET(smb2->fd) &&
-                                    smb2->next_addrinfo != NULL) {
-                                        smb2_close_connecting_fd(smb2, fd);
-                                        err = smb2_connect_async_next_addr(
-                                                smb2, smb2->next_addrinfo);
-                                        if (err == 0) {
-                                                return 0;
-                                        }
+                                if (smb2_other_address(smb2, fd)) {
+                                        return 0;
                                 }
                                 smb2_set_error(smb2, "smb2_service: socket error "
                                                 "%s(%d).",
@@ -1574,20 +1583,12 @@ smb2_service_fd(struct smb2_context *smb2, t_socket fd, int revents)
                         if (err == 0) {
                                 err = errno;
                         }
-                        if (smb2->next_addrinfo != NULL) {
-                                /* Connecting fd failed, try to connect to the next addr */
-                                smb2_close_connecting_fd(smb2, fd);
-
-                                err = smb2_connect_async_next_addr(smb2, smb2->next_addrinfo);
-                                /* error already set by connect_async_ai() */
-                                if (err == 0) {
-                                        return 0;
-                                }
-                        } else {
-                                smb2_set_error(smb2, "smb2_service: socket error "
-                                                "%s(%d) while connecting.",
-                                                strerror(err), err);
+                        if (smb2_other_address(smb2, fd)) {
+                                return 0;
                         }
+                        smb2_set_error(smb2, "smb2_service: socket error "
+                                        "%s(%d) while connecting.",
+                                        strerror(err), err);
 
                         if (smb2->connect_cb) {
                                 smb2->connect_cb(smb2, err,
@@ -1800,6 +1801,9 @@ smb2_connect_async_next_addr(struct smb2_context *smb2, const struct addrinfo *b
 {
         int err = -1;
         const struct addrinfo *ai;
+
+        /* none of these is tried twice */
+        smb2->next_addrinfo = NULL;
         for (ai = base; ai != NULL; ai = ai->ai_next) {
                 int fd;
 #ifdef HAVE_LIBRDMACM
