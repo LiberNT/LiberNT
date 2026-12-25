@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_AutologonPolicy(void);
+extern void func_ConnectionHeaders(void);
 extern void func_GzipChunkedReuse(void);
 extern void func_LongHeader(void);
 extern void func_SecureFailure(void);
@@ -11,6 +12,7 @@ extern void func_WinHttpOpen(void);
 const struct test winetest_testlist[] =
 {
     { "AutologonPolicy", func_AutologonPolicy },
+    { "ConnectionHeaders", func_ConnectionHeaders },
     { "GzipChunkedReuse", func_GzipChunkedReuse },
     { "LongHeader", func_LongHeader },
     { "SecureFailure", func_SecureFailure },
