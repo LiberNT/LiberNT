@@ -83,6 +83,7 @@ option(HOST_TEST_CDD "Build native display driver tests" ON)
 option(HOST_TEST_NTFS "Run native NTFS metadata and paging tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
+option(HOST_TEST_MSI "Build native installer database tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
 option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON)
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
@@ -572,6 +573,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WIMEXTRACT AND NOT CMAKE_HOST_WIN32)
     add_subdirectory(wimextract)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MSI)
+    add_subdirectory(msi)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINMM)
