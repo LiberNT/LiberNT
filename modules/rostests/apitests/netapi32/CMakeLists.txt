@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     DcLocator.c
+    DsRoleCxxLinkage.cpp
     DsRoleGetPrimaryDomainInformation.c
     NetGetAadJoinInformation.c
     NetLocalGroupAddMembers.c
