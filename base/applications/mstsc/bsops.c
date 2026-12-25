@@ -24,15 +24,15 @@
 static char * g_bs = 0;
 static int g_bs_size = 0;
 
-static int g_width1 = 800;
-static int g_height1 = 600;
+static int g_width1 = 0;
+static int g_height1 = 0;
 static int g_bpp = 8;
 static int g_Bpp = 1;
 
 static int g_clip_left1 = 0;
 static int g_clip_top1 = 0;
-static int g_clip_right1 = 800;
-static int g_clip_bottom1 = 600;
+static int g_clip_right1 = 0;
+static int g_clip_bottom1 = 0;
 
 /* for bs_patblt */
 static char g_hatch_patterns[] =
@@ -188,10 +188,10 @@ bs_exit(void)
 void
 bs_set_clip(int x, int y, int cx, int cy)
 {
-  g_clip_left1 = x;
-  g_clip_top1 = y;
-  g_clip_right1 = x + cx;
-  g_clip_bottom1 = y + cy;
+  g_clip_left1 = MAX(x, 0);
+  g_clip_top1 = MAX(y, 0);
+  g_clip_right1 = MIN(x + cx, g_width1);
+  g_clip_bottom1 = MIN(y + cy, g_height1);
 }
 
 /*****************************************************************************/
@@ -382,6 +382,20 @@ bs_warp_coords(int * x, int * y, int * cx, int * cy,
 }
 
 /*****************************************************************************/
+static int
+bs_clip_source(int * src, int * dst, int * size, int limit)
+{
+  if (*src < 0)
+  {
+    *dst -= *src;
+    *size += *src;
+    *src = 0;
+  }
+  *size = MIN(*size, limit - *src);
+  return *size > 0;
+}
+
+/*****************************************************************************/
 void
 bs_rect(int x, int y, int cx, int cy, int colour, int rop)
 {
@@ -475,7 +489,9 @@ bs_screenblt(int rop, int x, int y, int cx, int cy,
   char * src;
   char * dst;
 
-  if (bs_warp_coords(&x, &y, &cx, &cy, &srcx, &srcy))
+  if (bs_warp_coords(&x, &y, &cx, &cy, &srcx, &srcy) &&
+      bs_clip_source(&srcx, &x, &cx, g_width1) &&
+      bs_clip_source(&srcy, &y, &cy, g_height1))
   {
     if (rop == 12) /* copy */
     {
@@ -567,7 +583,9 @@ bs_memblt(int opcode, int x, int y, int cx, int cy,
   char * dst;
   char * src;
 
-  if (bs_warp_coords(&x, &y, &cx, &cy, &srcx, &srcy))
+  if (bs_warp_coords(&x, &y, &cx, &cy, &srcx, &srcy) &&
+      bs_clip_source(&srcx, &x, &cx, srcwidth) &&
+      bs_clip_source(&srcy, &y, &cy, srcheight))
   {
     if (opcode == 12) /* copy */
     {
@@ -758,7 +776,11 @@ bs_patblt(int opcode, int x, int y, int cx, int cy,
       bs_rect(x, y, cx, cy, fgcolour, opcode);
       break;
     case 2: /* Hatch */
-      b = g_hatch_patterns + brush_pattern[0] * 8;
+      i = (unsigned char) brush_pattern[0] * 8;
+      if (i < (int) sizeof(g_hatch_patterns))
+      {
+        b = g_hatch_patterns + i;
+      }
       break;
     case 3:
       for (i = 0; i < 8; i++)
@@ -774,8 +796,8 @@ bs_patblt(int opcode, int x, int y, int cx, int cy,
     {
       for (j = 0; j < cx; j++)
       {
-        if (bs_is_pixel_on(b, (x + j + brush_x_org) % 8,
-                           (y + i + brush_y_org) % 8, 8, 1))
+        if (bs_is_pixel_on(b, (x + j + brush_x_org) & 7,
+                           (y + i + brush_y_org) & 7, 8, 1))
         {
           bs_set_pixel(x + j, y + i, fgcolour, opcode, 1);
         }

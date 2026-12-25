@@ -31,3 +31,4 @@ function(mstsc_test NAME)
 endfunction()
 
 mstsc_test(packet_bounds)
+mstsc_test(surface_bounds)
