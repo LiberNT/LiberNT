@@ -13,6 +13,7 @@ extern void func_CertImplicitProperties(void);
 extern void func_CertUpdateStore(void);
 extern void func_ChainEngineRoots(void);
 extern void func_ChainNotBefore(void);
+extern void func_ChainPolicy(void);
 extern void func_ChainRevocation(void);
 extern void func_ChainServerName(void);
 extern void func_Countersign(void);
@@ -55,6 +56,7 @@ const struct test winetest_testlist[] =
     { "CertUpdateStore", func_CertUpdateStore },
     { "ChainEngineRoots", func_ChainEngineRoots },
     { "ChainNotBefore", func_ChainNotBefore },
+    { "ChainPolicy", func_ChainPolicy },
     { "ChainRevocation", func_ChainRevocation },
     { "ChainServerName", func_ChainServerName },
     { "Countersign", func_Countersign },

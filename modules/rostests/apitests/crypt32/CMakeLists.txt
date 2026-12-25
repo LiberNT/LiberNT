@@ -10,6 +10,7 @@ list(APPEND SOURCE
     CertUpdateStore.c
     ChainEngineRoots.c
     ChainNotBefore.c
+    ChainPolicy.c
     ChainRevocation.c
     ChainServerName.c
     CmsEnvelope.c
