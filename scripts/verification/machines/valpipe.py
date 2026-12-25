@@ -954,9 +954,8 @@ def harvest_payload(payload, original_manifest, harvest_dir, manifest_output):
         "deleted": deleted,
         "errors": errors,
     }
+    document["read_errors"] = errors
     manifest_output.write_text(json.dumps(document, indent=2) + "\n")
-    if errors:
-        raise ValpipeError(f"payload harvest read errors: {len(errors)}")
     return document
 
 
@@ -1162,6 +1161,12 @@ def run_job(args, result):
                 return 1, "incomplete"
             raise
         entries = harvest_document.get("entries", [])
+        read_errors = harvest_document.get("read_errors") or []
+        if read_errors:
+            result["harvest_read_errors"] = read_errors
+            result["notes"].append(
+                "payload harvest read errors on %d file(s); completion contract is unaffected unless listed missing" % len(read_errors)
+            )
         paths, missing = result_file_state(entries)
         job_exit_code = parse_job_exit_code(harvest_dir)
         status_rows = collect_status_files(harvest_dir)

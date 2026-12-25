@@ -882,7 +882,7 @@ def _outcome_from_adapter(returncode, timed_out, adapter_data, protocol_error):
     if returncode == 2:
         return "blocked", supplied_reason or "adapter reported a missing prerequisite or unreachable machine"
     if returncode == 1:
-        return "failed", supplied_reason or "adapter reported job failure"
+        return "incomplete", supplied_reason or "adapter reported an incomplete completion contract or harvest failure"
     if returncode == 0:
         if supplied:
             return supplied, supplied_reason or "completed"
@@ -1175,6 +1175,74 @@ def _sqlite_log_oracle(adapter_results_dir, mode):
 
 
 
+def _fio_write_carry_forward(kit_dir, adapter_results_dir, guest_run_id):
+    """Carry the persisted payload from a completed fio write phase forward.
+
+    The fio persist profile means: write a checksummed payload, reboot, then
+    verify it. Each phase is a separate guest boot, and the guest writes the
+    payload inside its copy of the kit. Without carry-forward the verify phase
+    would start from the pristine host kit and honestly refuse (exit 2). This
+    copies exactly the two files the verify job requires from the harvested
+    write-phase payload back into the host kit, which is what preserving the
+    scratch volume across the reboot means in this architecture.
+    """
+    import collect as collector
+
+    if kit_dir is None or adapter_results_dir is None:
+        return []
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return []
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower() == ("run-" + guest_run_id).lower()]
+    if not run_dirs:
+        return []
+    target = kit_dir / ("run-" + guest_run_id)
+    target.mkdir(exist_ok=True)
+    copied = []
+    for name in ("payload.bin", "fio-written.ok"):
+        src_file = collector.case_insensitive_child(run_dirs[0], name)
+        if src_file is not None and src_file.is_file():
+            shutil.copy2(src_file, target / name)
+            copied.append(name)
+    return copied
+
+
+
+def _fio_log_oracle(adapter_results_dir, mode):
+    """Apply a checked fio oracle to a harvested guest log.
+
+    The jobs run fio with verify_fatal=1, but a positive verdict still needs
+    the log itself: the mode's log must sit beside an EXIT_ZERO marker, reach
+    fio's own completion block, and carry none of fio's failure signatures.
+    """
+    import collect as collector
+
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return None
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    if not run_dirs:
+        return None
+    log = collector.case_insensitive_child(run_dirs[0], mode + ".log")
+    if log is None or not log.is_file():
+        return None
+    status = collector.case_insensitive_child(run_dirs[0], mode + ".status")
+    if status is None or not status.is_file():
+        return "incomplete", f"fio log {log.name} has no status marker"
+    marker = status.read_bytes().replace(b"\x00", b"").strip()
+    text = log.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    failures = [sig for sig in ("verify: bad", "type mismatch", "bad crc", "fio: io error", "error=1") if sig in text.lower()]
+    completed = "Run status group" in text
+    if marker == b"FAILED":
+        return "failed", f"fio job marked FAILED in {log.name}"
+    if failures:
+        return "failed", f"fio failure signature in {log.name}: {failures[0]}"
+    if marker == b"EXIT_ZERO" and completed:
+        return "passed", f"fio oracle: completed with no failure signatures in {log.name}"
+    return "incomplete", f"fio log {log.name} lacks the completion block"
+
+
+
 def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
     phase_dir.mkdir(parents=True, exist_ok=True)
     job_path = phase_dir / "job.cmd"
@@ -1202,12 +1270,26 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
     )
     if (
         dispatch.get("outcome") == "review"
-        and resolution.get("tool") == "sqlite"
         and adapter_results_dir is not None
     ):
-        verdict = _sqlite_log_oracle(adapter_results_dir, job.get("mode") or job["name"])
-        if verdict:
-            dispatch["outcome"], dispatch["reason"] = verdict
+        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle}.get(resolution.get("tool"))
+        if oracle is not None:
+            verdict = oracle(adapter_results_dir, job.get("mode") or job["name"])
+            if verdict:
+                dispatch["outcome"], dispatch["reason"] = verdict
+    if (
+        resolution.get("tool") == "fio"
+        and job.get("mode") == "write"
+        and dispatch.get("execution") == "completed"
+        and adapter_results_dir is not None
+    ):
+        copied = _fio_write_carry_forward(
+            lab.machine_kit(machine),
+            adapter_results_dir,
+            resolution.get("guest_run_id", ""),
+        )
+        if copied:
+            dispatch["carry_forward"] = copied
     result_path = phase_dir / "result.json"
     artifacts = {
         "job": display_path(job_path, lab.root),
@@ -1283,6 +1365,8 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
     }
     if isinstance(adapter_data, dict) and adapter_data.get("simulated") is True:
         record["simulated"] = True
+    if dispatch.get("carry_forward"):
+        record["carry_forward"] = dispatch["carry_forward"]
     if not multi_phase:
         record["artifacts"]["phase_result"] = display_path(phase_dir / "phase-result.json", lab.root)
     write_json(result_path, record)
