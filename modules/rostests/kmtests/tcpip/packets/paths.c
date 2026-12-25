@@ -111,6 +111,11 @@ static unsigned Alternatives;
 
 int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local, u32_t Interface)
 {
+    if (Alternatives == 3 && Owner == Client && Interface == 42 && Position < 2)
+    {
+        IP_ADDR4(Local, 192, 0, 2, 11 + Position * 10);
+        return 1;
+    }
     if (Alternatives == 2 && Owner == Client && Interface == 42 && !Position)
     {
         IP_ADDR4(Local, 192, 0, 2, 11);
@@ -258,6 +263,7 @@ enum
 {
     LimitPaths = 9,
     ManagedPaths,
+    SignalPaths,
     SplitPrimary,
     SplitJoined,
     CorruptJoined,
@@ -484,7 +490,7 @@ ExercisePaths(unsigned Scenario)
     tcp_accept(Listener, Accept);
     Client = tcp_new();
     REQUIRE(Client && MpTcpConnect(Client, Scenario == 8));
-    if (Scenario == LimitPaths || Scenario == ManagedPaths)
+    if (Scenario == LimitPaths || Scenario == ManagedPaths || Scenario == SignalPaths)
     {
         Policy = ExAllocatePoolZero(NonPagedPool, sizeof(*Policy), 'lPtM');
         REQUIRE(Policy != NULL);
@@ -540,6 +546,52 @@ ExercisePaths(unsigned Scenario)
         Scenario == CorruptPrefix || Scenario == LostInfinite)
     {
         CheckSegments(Server, Scenario);
+        goto Cleanup;
+    }
+    if (Scenario == SignalPaths)
+    {
+        MP_ENDPOINTS *Table = &Policy->Endpoints;
+        MP_SOCKET_INFO Snapshot;
+
+        unsigned Signals = 0, Echoes = 0;
+
+        Alternatives = 3;
+        WriteULongRelease(&Policy->Value, 3 | (3 << 8));
+        Table->Count = 2;
+        for (unsigned i = 0; i < Table->Count; ++i)
+        {
+            MP_ENDPOINT *Endpoint = &Table->Items[i];
+
+            Endpoint->Id = (u8_t)(51 + i);
+            Endpoint->Flags = MP_ENDPOINT_SIGNAL;
+            Endpoint->NtIndex = Endpoint->Interface = 42;
+            Endpoint->Port = (u16_t)(43111 + i);
+            RtlCopyMemory(Endpoint->Address, "\xc0\x00\x02\x0b", 4);
+            Endpoint->Address[3] += (u8_t)(i * 10);
+        }
+        /* The client has a clean DSS boundary now, but need never have one at a timer tick. */
+        REQUIRE(tcp_write(Client, "b", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(Option(0, 3, 18));
+        for (unsigned Step = 0; Count && Step < 16; ++Step)
+        {
+            u8_t *Signal = OptionBytes(0, 3, 18);
+
+            if (Signal)
+            {
+                REQUIRE(Signal[3] == 51 + Signals);
+                REQUIRE(((Signal[8] << 8) | Signal[9]) == (int)(43111 + Signals));
+                ++Signals;
+            }
+            if (Option(0, 3, 10))
+                ++Echoes;
+            Deliver(0);
+        }
+        REQUIRE(!Count && Signals == 2 && Echoes == 2);
+        REQUIRE(Received == 2 && Bytes[1] == 'b');
+        MpTcpSnapshot(Client, &Snapshot);
+        REQUIRE(Snapshot.Announced == 2);
+        MpTcpSnapshot(Server, &Snapshot);
+        REQUIRE(Snapshot.Accepted == 2);
         goto Cleanup;
     }
     if (Scenario == ManagedPaths)
@@ -1028,6 +1080,7 @@ TestMptcpPackets(void)
     ExercisePaths(8);
     ExercisePaths(LimitPaths);
     ExercisePaths(ManagedPaths);
+    ExercisePaths(SignalPaths);
     ExercisePaths(SplitPrimary);
     ExercisePaths(SplitJoined);
     ExercisePaths(CorruptJoined);

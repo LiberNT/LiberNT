@@ -268,6 +268,8 @@ UpdateEndpoints(MP_PRIMARY *State, struct tcp_pcb *Owner)
     }
 }
 
+static void Advertise(MP_PRIMARY *State, struct tcp_pcb *Pcb);
+
 void
 MpPathSignal(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t *Second, u16_t Length)
 {
@@ -324,10 +326,17 @@ MpPathSignal(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t 
     {
         MP_LOCAL *Local = Id ? FindLocal(State, Id) : NULL;
 
-        if (Local && Local->Attempts && Option.Size == Size + (Local->Port ? 6 : 4) &&
+        if (Local && Local->Attempts && !Local->Acked && Option.Size == Size + (Local->Port ? 6 : 4) &&
             (!Local->Port || Local->Port == ((Option.Bytes[4 + Size] << 8) | Option.Bytes[5 + Size])) &&
             !memcmp(AddressBytes(&Local->Address), Option.Bytes + 4, Size))
+        {
             Local->Acked = 1;
+            if (State->Policy)
+            {
+                UpdateEndpoints(State, Owner);
+                Advertise(State, Owner);
+            }
+        }
         return;
     }
     if (!Id || (Option.Size != Size + 12 && Option.Size != Size + 14) ||
@@ -1136,12 +1145,19 @@ MpTcpWrite(struct tcp_pcb *Pcb, const void *Data, u16_t Size, u8_t Flags, err_t 
 
     if (Leg && !Leg->Root->Paths && Size)
     {
-        if (!Leg->Root->Connection.Initiator || Leg->Root->Remote[0].Id)
-            UpdateEndpoints(Leg->Root, Pcb);
-        if (!Leg->Root->Connection.Initiator)
-            Advertise(Leg->Root, Pcb);
-        else if (Leg->Root->Remote[0].Id)
-            OpenPaths(Leg->Root, 0);
+        MP_PRIMARY *State = Leg->Root;
+
+        /* A busy stream can be quiescent only between a data ACK and this write. */
+        if (State->Policy && Ready(State, MpPolicyRead(State->Policy)))
+        {
+            UpdateEndpoints(State, Pcb);
+            Advertise(State, Pcb);
+            OpenPaths(State, 0);
+        }
+        else if (!State->Policy && !State->Connection.Initiator)
+            Advertise(State, Pcb);
+        else if (!State->Policy && State->Remote[0].Id)
+            OpenPaths(State, 0);
     }
     Paths = Leg ? Leg->Root->Paths : NULL;
     if (!Paths || Paths->Writing || !Size)
