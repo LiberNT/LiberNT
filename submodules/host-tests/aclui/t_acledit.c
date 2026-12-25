@@ -184,6 +184,10 @@ static const struct
     { 1, "A;OICI;1f01ff", "x-x-x-x-x-x---", { { 6, "--------x-x---" } }, "A;OICI;12019f", 0, 0 },
     { 1, "A;OICI;1f01ff", "x-x-x-x-x-x---", { { 8, "------x---x---" } }, "A;CI;1200a9 A;OICI;100116", 0, 0 },
     { 1, "A;OICI;1f01ff", "x-x-x-x-x-x---", { { 10, "----x-x-x-----" } }, "A;OICI;1200a9", 0, 0 },
+    { 0, "A;;120116 A;ID;1200a9", NULL, { { 8, "" } }, "A;;120000", 0, 0 },
+    { 0, "A;;120116 A;ID;1200a9", NULL, { { 9, "" } }, "D;;116 A;;120000", 1, 0 },
+    { 0, "A;;120116 A;ID;1200a9", NULL, { { 1, "" } }, "D;;1f01ff A;;120000", 1, 0 },
+    { 1, "A;CI;1301bf", NULL, { { 1, "" } }, "D;OICI;1f01ff A;CI;110116", 1, 0 },
 };
 
 static BYTE FlagsFrom(const char *Text, size_t Length)
@@ -247,7 +251,7 @@ static const char *BoxesOf(PACL Acl, const ACLEDIT_RIGHTS *Rights)
     return Boxes;
 }
 
-/* What the account has of its own, for one kind and scope of entry. The right to wait makes no difference in it:
+/* What the account has of its own, for one kind and scope of entry. The right to wait alone makes no difference:
  * Windows 11 leaves it behind in an entry of its own in some cases. */
 static ACCESS_MASK OwnRights(PACL Acl, UCHAR Type, UCHAR Flags)
 {
@@ -257,8 +261,8 @@ static ACCESS_MASK OwnRights(PACL Acl, UCHAR Type, UCHAR Flags)
 
     for (i = 0; i < Acl->AceCount && NT_SUCCESS(RtlGetAce(Acl, i, (PVOID *)&Ace)); i++)
         if (Ace->Header.AceType == Type && Ace->Header.AceFlags == Flags && RtlEqualSid(&Ace->SidStart, &Guests))
-            Mask |= Ace->Mask & ~SYNCHRONIZE;
-    return Mask;
+            Mask |= Ace->Mask;
+    return Mask == SYNCHRONIZE ? 0 : Mask;
 }
 
 /* denials of the object, then what it allows, then what comes from the parent, which no click changes */
@@ -339,7 +343,7 @@ static void TestRecorded(void)
             if (Box == REMOVE)
                 continue;
             Boxes = BoxesOf(Acl, Rights);
-            HOST_CHECK_MSG(!strcmp(Boxes, Cases[Case].Clicks[i].Boxes), "case %u, %s, click %d: %s, not %s", Case,
+            HOST_CHECK_MSG(!*Cases[Case].Clicks[i].Boxes || !strcmp(Boxes, Cases[Case].Clicks[i].Boxes), "case %u, %s, click %d: %s, not %s", Case,
                            Cases[Case].Entries, Box, Boxes, Cases[Case].Clicks[i].Boxes);
         }
         HOST_CHECK_MSG(AclEditDeniesMore(First, Acl) == Cases[Case].Asks, "case %u, %s: asks", Case, Cases[Case].Entries);
@@ -366,7 +370,7 @@ static void TestPlain(void)
     HOST_CHECK(!strcmp(BoxesOf(Acl, &Kinds[0]), "-----------x"));
     HOST_CHECK(AclEditSet(Acl, &Guests, &Kinds[0], 4, FALSE, TRUE, &New) == ERROR_SUCCESS);
     HOST_CHECK(!strcmp(BoxesOf(New, &Kinds[0]), "--------x--x"));
-    HOST_CHECK(OwnRights(New, ACCESS_DENIED_ACE_TYPE, 0) == 0x116 && OwnRights(New, ACCESS_ALLOWED_ACE_TYPE, 0) == 0x116);
+    HOST_CHECK(OwnRights(New, ACCESS_DENIED_ACE_TYPE, 0) == 0x116 && OwnRights(New, ACCESS_ALLOWED_ACE_TYPE, 0) == 0x100116);
     LocalFree(New);
     free(Acl);
 
@@ -377,7 +381,7 @@ static void TestPlain(void)
     Acl = AclFrom("A;;1200a9", TRUE);
     HOST_CHECK(AclEditSet(Acl, &Guests, &Kinds[0], 4, TRUE, TRUE, &New) == ERROR_SUCCESS);
     HOST_CHECK(!strcmp(BoxesOf(New, &Kinds[0]), "----x-x--x--"));
-    HOST_CHECK(OwnRights(New, ACCESS_DENIED_ACE_TYPE, 0) == 0x116 && OwnRights(New, ACCESS_ALLOWED_ACE_TYPE, 0) == 0x200a9);
+    HOST_CHECK(OwnRights(New, ACCESS_DENIED_ACE_TYPE, 0) == 0x100116 && OwnRights(New, ACCESS_ALLOWED_ACE_TYPE, 0) == 0x1200a9);
     LocalFree(New);
     free(Acl);
     HOST_CHECK(Blocks == 0);
