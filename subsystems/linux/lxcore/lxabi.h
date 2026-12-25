@@ -1362,7 +1362,37 @@ typedef struct _LX_TCP_PATH_INFO
     ULONG SendThreshold;
     ULONG Cwnd;
     ULONG AdvertisedMss;
-    UCHAR Extended[160];
+    ULONG Reordering;
+    ULONG ReceiveRtt;
+    ULONG ReceiveSpace;
+    ULONG TotalRetrans;
+    ULONG64 PacingRate;
+    ULONG64 MaxPacingRate;
+    ULONG64 BytesAcked;
+    ULONG64 BytesReceived;
+    ULONG SegmentsOut;
+    ULONG SegmentsIn;
+    ULONG Pending;
+    ULONG MinRtt;
+    ULONG DataIn;
+    ULONG DataOut;
+    ULONG64 DeliveryRate;
+    ULONG64 BusyTime;
+    ULONG64 ReceiveLimited;
+    ULONG64 SendLimited;
+    ULONG Delivered;
+    ULONG DeliveredCe;
+    ULONG64 BytesSent;
+    ULONG64 BytesRetransmitted;
+    ULONG DsackDuplicates;
+    ULONG Reordered;
+    ULONG OutOfOrder;
+    ULONG SendWindow;
+    ULONG ReceiveWindow;
+    ULONG Rehash;
+    USHORT TotalRto;
+    USHORT Recoveries;
+    ULONG RtoTime;
 } LX_TCP_PATH_INFO;
 
 C_ASSERT(sizeof(LX_MPTCP_SOCKET_INFO) == 96);
@@ -1374,6 +1404,9 @@ C_ASSERT(sizeof(LX_MPTCP_SUBFLOW) == 264);
 C_ASSERT(sizeof(LX_MPTCP_FULL) == 136);
 C_ASSERT(FIELD_OFFSET(LX_MPTCP_FULL, Info) == 40);
 C_ASSERT(sizeof(LX_TCP_PATH_INFO) == 248);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, BytesAcked) == 120);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, BytesSent) == 200);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, SendWindow) == 228);
 C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, Rtt) == 68);
 
 #define LX_SO_DEBUG         1

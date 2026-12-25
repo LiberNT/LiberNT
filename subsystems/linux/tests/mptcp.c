@@ -120,6 +120,10 @@ static void details(int fd, int family, uint16_t port, size_t bytes)
         CHECK(IN6_ARE_ADDR_EQUAL(&subflow.addrs.sin6_local.sin6_addr, &paths.pair.sin6_local.sin6_addr));
         CHECK(IN6_ARE_ADDR_EQUAL(&subflow.addrs.sin6_remote.sin6_addr, &paths.pair.sin6_remote.sin6_addr));
     }
+    CHECK(tcp.tcpi_bytes_sent >= bytes && tcp.tcpi_bytes_received >= bytes);
+    CHECK(tcp.tcpi_data_segs_in && tcp.tcpi_data_segs_out);
+    CHECK(tcp.tcpi_segs_in >= tcp.tcpi_data_segs_in && tcp.tcpi_segs_out >= tcp.tcpi_data_segs_out);
+    CHECK(tcp.tcpi_snd_wnd && tcp.tcpi_rcv_space);
     CHECK(full.mptcp_info.mptcpi_bytes_received == bytes && full.mptcp_info.mptcpi_bytes_sent >= bytes);
 }
 

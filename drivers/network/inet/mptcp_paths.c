@@ -490,6 +490,7 @@ MpTcpSnapshot(const struct tcp_pcb *Pcb, MP_SOCKET_INFO *Info)
     MP_LEG *Owner = MpLeg(Pcb);
     MP_PRIMARY *State = Owner ? Owner->Root : NULL;
     const MP_CONNECTION *Connection;
+    u32_t Now;
     const u32_t TickUs = TCP_SLOW_INTERVAL * 1000U;
 
     LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
@@ -499,7 +500,13 @@ MpTcpSnapshot(const struct tcp_pcb *Pcb, MP_SOCKET_INFO *Info)
         return;
 
     Connection = &State->Connection;
+    Now = sys_now();
     Info->Established = 1;
+    Info->Retransmitted = State->Retransmitted;
+    Info->Retransmits = State->Retransmits;
+    Info->LastSent = Now - State->LastSent;
+    Info->LastReceived = Now - State->LastReceived;
+    Info->LastAck = Now - State->LastAck;
     Info->Checksum = Connection->Checksum;
     Info->SendNext = Connection->SendNext;
     Info->SendUna = Connection->SendUna;
@@ -533,6 +540,17 @@ MpTcpSnapshot(const struct tcp_pcb *Pcb, MP_SOCKET_INFO *Info)
         memcpy(Row->Remote, AddressBytes(&Path->remote_ip), Row->Ipv6 ? 16 : 4);
         Row->LocalPort = lwip_htons(Path->local_port);
         Row->RemotePort = lwip_htons(Path->remote_port);
+        Row->Traffic = Leg->Traffic;
+        Row->Traffic.LastSent = Now - Leg->Traffic.LastSent;
+        Row->Traffic.LastReceived = Now - Leg->Traffic.LastReceived;
+        Row->Traffic.LastAck = Now - Leg->Traffic.LastAck;
+        Row->Traffic.Received += Path->rcv_nxt - Leg->RemoteIsn - 1 - (u32_t)Leg->Traffic.Received;
+        if (Path->state == CLOSE_WAIT && Row->Traffic.Received)
+            --Row->Traffic.Received;
+        Row->SendWindow = Path->snd_wnd;
+        Row->ReceiveWindow = Path->rcv_wnd;
+        if (TCP_SEQ_GT(Path->snd_lbb, Path->snd_nxt))
+            Row->Pending = Path->snd_lbb - Path->snd_nxt;
         Row->Retries = Path->nrtx;
         Row->Mss = Path->mss;
         if (Row->Mss)
@@ -706,6 +724,11 @@ Send(MP_PRIMARY *State, MP_TX *Tx, unsigned Index)
         LWIP_ASSERT("in sequence", State->Connection.SendNext == Tx->Sequence);
         State->Connection.SendNext += Tx->Size;
         Paths->Pending = Tx->Next;
+    }
+    else
+    {
+        ++State->Retransmits;
+        State->Retransmitted += Tx->Size;
     }
     Tx->Start[Index] = Start;
     Tx->Sent |= (u8_t)(1U << Index);

@@ -22,6 +22,7 @@ typedef struct
 
 static struct netif Link;
 static FRAME Wire[16];
+static int RefuseOutput;
 static unsigned FailRoutes, RouteErrors, Refuse, FailAllocation;
 static unsigned Count, Allocations, Ports, Accepted, Received, Closed;
 static struct tcp_pcb *Server, *Client;
@@ -155,7 +156,7 @@ err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_add
 {
     FRAME *Frame;
 
-    if (Count >= RTL_NUMBER_OF(Wire))
+    if (RefuseOutput || Count >= RTL_NUMBER_OF(Wire))
         return ERR_MEM;
     ok(Interface == &Link && Protocol == IP_PROTO_TCP, "wrong protocol or link\n");
     ok(inet_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, Source, Destination) == 0, "bad checksum\n");
@@ -501,6 +502,18 @@ ExercisePaths(unsigned Scenario)
     REQUIRE(Server && Accepted == 1 && MpTcpEstablished(Client) && MpTcpEstablished(Server));
     tcp_nagle_disable(Client);
     REQUIRE(tcp_write(Client, "a", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    if (Scenario == LimitPaths)
+    {
+        MP_SOCKET_INFO Snapshot;
+        err_t Result;
+
+        RefuseOutput = 1;
+        Result = tcp_output(Client);
+        RefuseOutput = 0;
+        REQUIRE(Result == ERR_MEM && !Count);
+        MpTcpSnapshot(Client, &Snapshot);
+        ok(!Snapshot.Paths[0].Traffic.Sent, "failed output counted as sent\n");
+    }
     REQUIRE(tcp_output(Client) == ERR_OK && Count == 1);
     Deliver(0);
     REQUIRE(Received == 1);
@@ -527,6 +540,8 @@ ExercisePaths(unsigned Scenario)
         MP_SOCKET_INFO Snapshot;
         unsigned Steps;
 
+        MpTcpSnapshot(Client, &Snapshot);
+        ok(Snapshot.Paths[0].Traffic.Sent == 1 && !Snapshot.Paths[0].Traffic.Retransmits, "first send counted as retransmission\n");
         REQUIRE(ReadAcquire(&Policy->References) == 4);
         Alternatives = 1;
         MpTcpTimer(Server);
@@ -829,6 +844,13 @@ ExercisePaths(unsigned Scenario)
     Client->nrtx = 1;
     tcp_fasttmr();
     REQUIRE(Count == 2 && Option(1, 2, 26));
+    {
+        MP_SOCKET_INFO Snapshot;
+
+        MpTcpSnapshot(Client, &Snapshot);
+        ok(Snapshot.Retransmitted == 5 && Snapshot.Retransmits == 1, "wrong MPTCP reinjection totals\n");
+        ok(!Snapshot.Paths[1].Traffic.Retransmitted, "reinjection repeated a TCP sequence\n");
+    }
     Deliver(1);
     REQUIRE(Received == 11 && RtlEqualMemory(Bytes, "abcdefghijk", 11));
     Deliver(0);

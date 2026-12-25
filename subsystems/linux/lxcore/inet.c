@@ -2482,6 +2482,22 @@ LxInetMptcpPath(
     Tcp->Cwnd = Path->Cwnd;
     Tcp->SendThreshold = Path->Ssthresh;
     Tcp->Unacked = Path->Unacked;
+    Tcp->Times[0] = Path->Traffic.LastSent;
+    Tcp->Times[2] = Path->Traffic.LastReceived;
+    Tcp->Times[3] = Path->Traffic.LastAck;
+    Tcp->ReceiveSpace = Path->ReceiveWindow;
+    Tcp->TotalRetrans = Path->Traffic.Retransmits;
+    Tcp->BytesAcked = Path->Traffic.Acked;
+    Tcp->BytesReceived = Path->Traffic.Received;
+    Tcp->SegmentsOut = Path->Traffic.SegmentsOut;
+    Tcp->SegmentsIn = Path->Traffic.SegmentsIn;
+    Tcp->Pending = Path->Pending;
+    Tcp->DataIn = Path->Traffic.DataIn;
+    Tcp->DataOut = Path->Traffic.DataOut;
+    Tcp->BytesSent = Path->Traffic.Sent;
+    Tcp->BytesRetransmitted = Path->Traffic.Retransmitted;
+    Tcp->SendWindow = Path->SendWindow;
+    Tcp->ReceiveWindow = Path->ReceiveWindow;
 }
 
 static
@@ -2618,6 +2634,11 @@ LxInetMptcpOption(
     Info->BytesSent = Snapshot.Sent;
     Info->BytesReceived = Snapshot.Received;
     Info->BytesAcked = Snapshot.Acked;
+    Info->Retransmits = Snapshot.Retransmits;
+    Info->BytesRetransmitted = Snapshot.Retransmitted;
+    Info->LastDataSent = Snapshot.LastSent;
+    Info->LastDataReceived = Snapshot.LastReceived;
+    Info->LastAckReceived = Snapshot.LastAck;
     if (Name == LX_MPTCP_INFO)
         return LxSockoptReturn(Call, Info, sizeof(*Info));
     return LxInetMptcpArray(Call, &Snapshot, Name, &Full);

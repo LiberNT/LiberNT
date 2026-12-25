@@ -86,6 +86,22 @@ MpPolicyRelease(MP_POLICY *Policy)
 #endif
 }
 
+typedef struct _MP_TRAFFIC
+{
+    uint64_t Sent;
+    uint64_t Received;
+    uint64_t Acked;
+    uint64_t Retransmitted;
+    uint32_t Retransmits;
+    uint32_t LastSent;
+    uint32_t LastReceived;
+    uint32_t LastAck;
+    uint32_t SegmentsIn;
+    uint32_t SegmentsOut;
+    uint32_t DataIn;
+    uint32_t DataOut;
+} MP_TRAFFIC;
+
 typedef struct _MP_PATH_INFO
 {
     uint8_t Local[16];
@@ -102,6 +118,10 @@ typedef struct _MP_PATH_INFO
     uint32_t Cwnd;
     uint32_t Ssthresh;
     uint32_t Unacked;
+    uint32_t SendWindow;
+    uint32_t ReceiveWindow;
+    uint32_t Pending;
+    MP_TRAFFIC Traffic;
 } MP_PATH_INFO;
 
 typedef struct _MP_SOCKET_INFO
@@ -113,6 +133,11 @@ typedef struct _MP_SOCKET_INFO
     uint64_t Received;
     uint64_t Acked;
     uint32_t Token;
+    uint32_t Retransmits;
+    uint64_t Retransmitted;
+    uint32_t LastSent;
+    uint32_t LastReceived;
+    uint32_t LastAck;
     uint8_t Established;
     uint8_t Checksum;
     uint8_t Count;

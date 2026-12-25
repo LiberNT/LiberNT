@@ -1647,6 +1647,11 @@ tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb, struct netif *netif
   err = ip_output_if(seg->p, &pcb->local_ip, &pcb->remote_ip, pcb->ttl,
                      pcb->tos, IP_PROTO_TCP, netif);
   NETIF_RESET_HINTS(netif);
+#ifdef LWIP_HOOK_TCP_SENT_SEGMENT
+  if (err == ERR_OK) {
+    LWIP_HOOK_TCP_SENT_SEGMENT(pcb, lwip_ntohl(seg->tcphdr->seqno), seg->len);
+  }
+#endif
 
 #if TCP_CHECKSUM_ON_COPY
   if (seg_chksum_was_swapped) {
@@ -2010,6 +2015,11 @@ tcp_output_control_segment_netif(const struct tcp_pcb *pcb, struct pbuf *p,
 #endif
   err = ip_output_if(p, src, dst, ttl, tos, IP_PROTO_TCP, netif);
   NETIF_RESET_HINTS(netif);
+#ifdef LWIP_HOOK_TCP_SENT_SEGMENT
+  if (pcb != NULL && err == ERR_OK) {
+    LWIP_HOOK_TCP_SENT_SEGMENT(pcb, 0, 0);
+  }
+#endif
 
   pbuf_free(p);
   return err;

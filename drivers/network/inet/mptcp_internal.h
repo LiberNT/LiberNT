@@ -9,6 +9,7 @@
 
 #include <lwip/priv/tcp_priv.h>
 #include <lwip/mem.h>
+#include <lwip/sys.h>
 #include <string.h>
 #include "mptcp.h"
 #include "mptcp_tcp.h"
@@ -40,6 +41,8 @@ typedef struct
 {
     MP_PRIMARY *Root;
     struct tcp_pcb *Pcb;
+    MP_TRAFFIC Traffic;
+    u32_t HighSequence;
     u32_t LocalIsn;
     u32_t RemoteIsn;
     u8_t Index;
@@ -61,6 +64,11 @@ struct _MP_PRIMARY
     MP_CONNECTION Connection;
     MP_POLICY *Policy;
     MP_COVERAGE Coverage;
+    uint64_t Retransmitted;
+    u32_t Retransmits;
+    u32_t LastSent;
+    u32_t LastReceived;
+    u32_t LastAck;
     MP_OPTION Handshake;
     MP_LEG Leg[MP_PATH_COUNT];
     MP_TARGET Remote[MP_PATH_COUNT - 1];

@@ -110,6 +110,7 @@ MpInstall(MP_PRIMARY *State, struct tcp_pcb *Pcb, u8_t Index)
     if (Slot == LWIP_TCP_PCB_NUM_EXT_ARG_ID_INVALID)
         Slot = tcp_ext_arg_alloc_id();
     LWIP_ASSERT("subflow count", State->Alive < MP_PATH_COUNT);
+    Leg->Traffic.LastSent = Leg->Traffic.LastReceived = Leg->Traffic.LastAck = sys_now();
     ++State->Alive;
     Leg->Pcb = Pcb;
     Leg->Root = State;
@@ -133,6 +134,8 @@ ResetPrimary(MP_PRIMARY *State)
     Unregister(State);
     MpPolicyRelease(State->Policy);
     MpClear(State, sizeof(*State));
+    MpClear(&Original.Traffic, sizeof(Original.Traffic));
+    Original.HighSequence = 0;
     State->Leg[0] = Original;
     State->Alive = 1;
 }
@@ -164,6 +167,10 @@ Attach(struct tcp_pcb *Pcb, const MP_OPTION *Syn, int Pinned)
             return 0;
         if (!MpLookup(State->Connection.Local.Token))
         {
+            MP_TRAFFIC *Traffic = &State->Leg[0].Traffic;
+
+            State->LastSent = State->LastReceived = State->LastAck = sys_now();
+            Traffic->LastSent = Traffic->LastReceived = Traffic->LastAck = State->LastAck;
             State->Pinned = !!Pinned;
             Bucket = &Registry[State->Connection.Local.Token[0]];
             State->Next = *Bucket;
@@ -554,8 +561,8 @@ MpTcpDataFin(struct tcp_pcb *Pcb, int TcpFin)
     return 1;
 }
 
-int
-MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
+static int
+ProcessInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
            const u8_t *Second, u16_t Length, const struct pbuf *Packet)
 {
     MP_PRIMARY *State = Primary(Pcb);
@@ -695,6 +702,39 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
     return 1;
 }
 
+int
+MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
+           const u8_t *Second, u16_t Length, const struct pbuf *Packet)
+{
+    MP_LEG *Leg = MpLeg(Pcb);
+    u16_t Size = Packet->tot_len;
+    int Result = ProcessInput(Pcb, Header, First, Second, Length, Packet);
+
+    if (Result && Leg && Leg->Root->Connection.State == MpEstablished)
+    {
+        MP_TRAFFIC *Traffic = &Leg->Traffic;
+        u32_t Now = sys_now();
+
+        ++Traffic->SegmentsIn;
+        if (TCPH_FLAGS(Header) & TCP_ACK)
+        {
+            u32_t Ack = Header->ackno - Leg->LocalIsn - 1;
+            uint64_t Sent = Traffic->Sent - Traffic->Retransmitted;
+
+            if (TCP_SEQ_GT(Ack, (u32_t)Traffic->Acked))
+                Traffic->Acked += LWIP_MIN(Ack - (u32_t)Traffic->Acked, Sent - Traffic->Acked);
+            Traffic->LastAck = Leg->Root->LastAck = Now;
+        }
+        if (Size)
+        {
+            ++Traffic->DataIn;
+            Traffic->LastReceived = Leg->Root->LastReceived = Now;
+            Traffic->Received += Pcb->rcv_nxt - Leg->RemoteIsn - 1 - (u32_t)Traffic->Received;
+        }
+    }
+    return Result;
+}
+
 u8_t
 MpTcpLength(const struct tcp_pcb *Pcb, u8_t Base)
 {
@@ -773,6 +813,32 @@ EncodeData(MP_PRIMARY *State, const struct tcp_hdr *Header, const struct pbuf *P
     }
     State->Connection.ReceiveNext = Next.ReceiveNext;
     return 1;
+}
+
+void
+MpTcpSent(const struct tcp_pcb *Pcb, u32_t Seq, u16_t Size)
+{
+    MP_LEG *Leg = MpLeg(Pcb);
+    MP_TRAFFIC *Traffic;
+
+    if (!Leg)
+        return;
+    Traffic = &Leg->Traffic;
+    ++Traffic->SegmentsOut;
+    if (!Size)
+        return;
+    if (Traffic->DataOut && TCP_SEQ_LT(Seq, Leg->HighSequence))
+    {
+        u32_t Repeated = LWIP_MIN(Leg->HighSequence - Seq, Size);
+
+        ++Traffic->Retransmits;
+        Traffic->Retransmitted += Repeated;
+    }
+    if (!Traffic->DataOut || TCP_SEQ_GT(Seq + Size, Leg->HighSequence))
+        Leg->HighSequence = Seq + Size;
+    ++Traffic->DataOut;
+    Traffic->Sent += Size;
+    Traffic->LastSent = Leg->Root->LastSent = sys_now();
 }
 
 u32_t *
