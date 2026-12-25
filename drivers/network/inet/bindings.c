@@ -147,6 +147,7 @@ DeleteBinding(PVOID Object)
     ReleaseReservation(Binding);
     DGFreeQueuedDatagrams(File);
     ASSERT(!File->QueuedBytes);
+    MpPolicyRelease(File->MptcpPolicy);
     WfpShimEndpointClosed(File->WfpEndpointId);
     ExDeleteResourceLite(&File->Resource);
     ExFreePoolWithTag(Binding, ADDR_FILE_TAG);

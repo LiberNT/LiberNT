@@ -100,7 +100,7 @@ MpPathSignal(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t 
     MP_TARGET *Free = NULL;
     ip_addr_t Address;
     u16_t Port;
-    u8_t Id, Size;
+    u8_t Id, Size, Accepted;
 
     if (!Owner || !MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 3, &Option) ||
         Option.Size < 8 || !MpTcpCanHash())
@@ -134,11 +134,12 @@ MpPathSignal(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t 
     if (!Port || ip_addr_isany_val(Address) || ip_addr_ismulticast(&Address) ||
         ip_addr_isloopback(&Address) || ip_addr_isloopback(&Owner->remote_ip))
         return;
+    Accepted = MpPolicyRead(State->Policy).Accepted;
     for (unsigned i = 0; i < LWIP_ARRAYSIZE(State->Remote); ++i)
     {
         MP_TARGET *Target = &State->Remote[i];
 
-        if (!Target->Id && !Free)
+        if (!Target->Id && !Free && i < Accepted)
             Free = Target;
         if (Target->Id == Id)
         {
@@ -165,14 +166,14 @@ MpPathSignal(MP_LEG *Leg, const struct tcp_hdr *Header, u16_t First, const u8_t 
 }
 
 static int
-Ready(MP_PRIMARY *State)
+Ready(MP_PRIMARY *State, MP_LIMITS Limits)
 {
     struct tcp_pcb *Owner = State->Leg[State->Owner].Pcb;
     MP_CONNECTION *Connection = &State->Connection;
 
     if (!Owner || Owner->state != ESTABLISHED || Connection->State != MpEstablished || !Connection->Confirmed ||
         Connection->SendFin || Connection->ReceiveFin || (Owner->flags & (TF_RXCLOSED | TF_CLOSEPEND)) ||
-        !MpTcpCanHash() || !FreeSlot(State))
+        !MpTcpCanHash() || !FreeSlot(State) || State->Alive > Limits.Subflows)
         return 0;
     if (State->Paths)
         return 1;
@@ -219,7 +220,7 @@ Advertise(MP_PRIMARY *State, struct tcp_pcb *Pcb)
     unsigned i;
     ip_addr_t Address;
 
-    if (State->Connection.Initiator || State->Pinned || !State->DssReceived || !Ready(State))
+    if (State->Connection.Initiator || State->Pinned || !State->DssReceived || !Ready(State, MpPolicyRead(State->Policy)))
         return;
     for (i = 0; i < LWIP_ARRAYSIZE(State->Local); ++i)
     {
@@ -335,7 +336,9 @@ Start(MP_PRIMARY *State, MP_TARGET *Target)
 static void
 OpenPaths(MP_PRIMARY *State, int AllowSame)
 {
-    if (!State->Connection.Initiator || State->Connection.RemoteNoJoin || !Ready(State))
+    MP_LIMITS Limits = MpPolicyRead(State->Policy);
+
+    if (!State->Connection.Initiator || State->Connection.RemoteNoJoin || !Ready(State, Limits))
         return;
     if (!State->DssSent)
     {
@@ -343,7 +346,8 @@ OpenPaths(MP_PRIMARY *State, int AllowSame)
             tcp_send_empty_ack(State->Leg[State->Owner].Pcb);
         return;
     }
-    for (unsigned i = 0; i < LWIP_ARRAYSIZE(State->Remote) && FreeSlot(State); ++i)
+    LWIP_ASSERT("remote limit", Limits.Accepted <= LWIP_ARRAYSIZE(State->Remote));
+    for (unsigned i = 0; i < LWIP_ARRAYSIZE(State->Remote) && i < Limits.Accepted && State->Alive <= Limits.Subflows && FreeSlot(State); ++i)
     {
         MP_TARGET *Target = &State->Remote[i];
 
@@ -355,7 +359,7 @@ OpenPaths(MP_PRIMARY *State, int AllowSame)
             continue;
         Start(State, Target);
     }
-    if (AllowSame && !State->Attempted && !State->Paths)
+    if (AllowSame && !State->Policy && !State->Attempted && !State->Paths)
         Start(State, NULL);
 }
 
@@ -371,7 +375,7 @@ MpTcpJoin(struct tcp_pcb_listen *Listener, const struct tcp_hdr *Header, u16_t F
         !MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 1, &Request) || Request.Size != 12)
         return NULL;
     State = MpLookup(Request.Bytes + 4);
-    if (!State || !Ready(State))
+    if (!State || State->Policy != MpListenerPolicy(Listener) || !Ready(State, MpPolicyRead(State->Policy)))
         return NULL;
     Owner = State->Leg[State->Owner].Pcb;
     if (MpTcpPort(Owner, 0) != Header->dest || IP_GET_TYPE(&Owner->local_ip) != IP_GET_TYPE(ip_current_dest_addr()) ||

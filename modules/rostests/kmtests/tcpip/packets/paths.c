@@ -250,7 +250,8 @@ Accept(void *Context, struct tcp_pcb *Pcb, err_t Error)
 
 enum
 {
-    SplitPrimary = 9,
+    LimitPaths = 9,
+    SplitPrimary,
     SplitJoined,
     CorruptJoined,
     CorruptPrimary,
@@ -458,6 +459,7 @@ ExercisePaths(unsigned Scenario)
     struct tcp_pcb *Listener = NULL, *Bound = NULL, *Sibling = NULL, *Other = NULL, *Pcb;
     ip_addr_t Local, Remote;
     char Data[256] = {0};
+    MP_POLICY *Policy = NULL;
     u16_t Port;
 
     ASSERT(Busy);
@@ -475,6 +477,14 @@ ExercisePaths(unsigned Scenario)
     tcp_accept(Listener, Accept);
     Client = tcp_new();
     REQUIRE(Client && MpTcpConnect(Client, Scenario == 8));
+    if (Scenario == LimitPaths)
+    {
+        Policy = ExAllocatePoolZero(NonPagedPool, sizeof(*Policy), 'lPtM');
+        REQUIRE(Policy != NULL);
+        Policy->References = 1;
+        MpTcpSetPolicy(Listener, Policy);
+        MpTcpSetPolicy(Client, Policy);
+    }
     REQUIRE(tcp_bind(Client, &Local, 0) == ERR_OK);
     Port = Client->local_port;
     REQUIRE(tcp_connect(Client, &Remote, 443, NULL) == ERR_OK && Option(0, 0, 4));
@@ -510,6 +520,58 @@ ExercisePaths(unsigned Scenario)
         Scenario == CorruptPrefix || Scenario == LostInfinite)
     {
         CheckSegments(Server, Scenario);
+        goto Cleanup;
+    }
+    if (Scenario == LimitPaths)
+    {
+        MP_SOCKET_INFO Snapshot;
+        unsigned Steps;
+
+        REQUIRE(ReadAcquire(&Policy->References) == 4);
+        Alternatives = 1;
+        MpTcpTimer(Server);
+        MpTcpTimer(Client);
+        REQUIRE(!Count && !Ports);
+        WriteULongRelease(&Policy->Value, 1 | (1 << 8));
+        MpTcpTimer(Server);
+        REQUIRE(Count == 1 && Option(0, 3, 16));
+        Deliver(0);
+        REQUIRE(Count == 1 && Option(0, 3, 8));
+        Deliver(0);
+        MpTcpTimer(Client);
+        REQUIRE(Count == 1 && Option(0, 1, 12));
+        {
+            struct tcp_pcb_listen Native = {0};
+            struct tcp_hdr *Header = Wire[0].Packet->payload;
+            u16_t Length = TCPH_HDRLEN_BYTES(Header) - TCP_HLEN;
+            struct tcp_pcb *Joined;
+
+            Native.state = LISTEN;
+            Native.local_port = Listener->local_port;
+            MpTcpListen((struct tcp_pcb *)&Native);
+            *ip_current_src_addr() = Wire[0].Source;
+            *ip_current_dest_addr() = Wire[0].Destination;
+            Header->dest = lwip_ntohs(Header->dest);
+            Joined = MpTcpJoin(&Native, Header, Length, NULL, Length);
+            Header->dest = lwip_htons(Header->dest);
+            ok(!Joined, "join crossed a path manager namespace\n");
+            if (Joined)
+            {
+                tcp_abandon(Joined, 0);
+                goto Cleanup;
+            }
+        }
+        for (Steps = 0; Count && Steps < 16; ++Steps)
+            Deliver(0);
+        REQUIRE(!Count && Ports == 1 && Accepted == 1);
+        MpTcpSnapshot(Client, &Snapshot);
+        REQUIRE(Snapshot.Count == 2 && Snapshot.Accepted == 1);
+        MpTcpTimer(Server);
+        MpTcpTimer(Client);
+        REQUIRE(!Count && Ports == 1);
+        WriteULongRelease(&Policy->Value, 0);
+        MpTcpSnapshot(Client, &Snapshot);
+        REQUIRE(Snapshot.Count == 2);
         goto Cleanup;
     }
     if (Scenario == 8)
@@ -826,6 +888,11 @@ Cleanup:
     Alternatives = FailRoutes = RouteErrors = Refuse = FailAllocation = 0;
     Client = Server = NULL;
     ok(!tcp_bound_pcbs && !tcp_listen_pcbs.pcbs && !Ports, "leaked PCB or port\n");
+    if (Policy)
+    {
+        ok(ReadAcquire(&Policy->References) == 1, "path policy still held after close\n");
+        MpPolicyRelease(Policy);
+    }
     ok(!Allocations, "%u live allocations\n", Allocations);
 }
 
@@ -846,6 +913,7 @@ TestMptcpPackets(void)
     ExercisePaths(6);
     ExercisePaths(7);
     ExercisePaths(8);
+    ExercisePaths(LimitPaths);
     ExercisePaths(SplitPrimary);
     ExercisePaths(SplitJoined);
     ExercisePaths(CorruptJoined);

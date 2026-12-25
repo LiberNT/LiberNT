@@ -133,6 +133,34 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
     switch (Code)
     {
+        case IOCTL_LIBERNT_MPTCP_LIMITS:
+            if (Irp->RequestorMode != KernelMode)
+                return IRPFinish(Irp, STATUS_ACCESS_DENIED);
+            if (DeviceObject == TCPDeviceObject && PtrToUlong(IrpSp->FileObject->FsContext2) == TDI_TRANSPORT_ADDRESS_FILE)
+            {
+                PTRANSPORT_CONTEXT Transport = IrpSp->FileObject->FsContext;
+                PADDRESS_FILE File = Transport->Handle.AddressHandle;
+                const MP_POLICY_BINDING *Binding = Irp->AssociatedIrp.SystemBuffer;
+                MP_POLICY *Policy;
+
+                if (IrpSp->Parameters.DeviceIoControl.InputBufferLength != sizeof(*Binding) || !Binding->Policy)
+                    return IRPFinish(Irp, STATUS_INVALID_PARAMETER);
+                Policy = Binding->Policy;
+                ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+                LockObject(File);
+                if (File->MptcpPolicy == Policy)
+                    Status = STATUS_SUCCESS;
+                else if (File->Listener || File->Connection || File->MptcpPolicy)
+                    Status = STATUS_INVALID_DEVICE_STATE;
+                else
+                {
+                    MpPolicyReference(Policy);
+                    File->MptcpPolicy = Policy;
+                    Status = STATUS_SUCCESS;
+                }
+                UnlockObject(File);
+            }
+            break;
         case IOCTL_LIBERNT_MPTCP_QUERY:
             if (Irp->RequestorMode != KernelMode)
                 return IRPFinish(Irp, STATUS_ACCESS_DENIED);

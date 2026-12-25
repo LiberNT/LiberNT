@@ -1,16 +1,90 @@
 /*
  * PROJECT:     LiberNT TCP/IP protocol driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Kernel snapshot of one multipath connection
+ * PURPOSE:     Multipath connection snapshots and shared path limits
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
 
 #include <stdint.h>
+#ifndef _WDMDDK_
+#include <stdlib.h>
+#endif
 
 #define IOCTL_LIBERNT_MPTCP_QUERY _TCP_CTL_CODE(0x814, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_LIBERNT_MPTCP_LIMITS _TCP_CTL_CODE(0x815, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define LIBERNT_MPTCP_PATHS 4
+
+typedef struct _MP_LIMITS
+{
+    uint8_t Subflows;
+    uint8_t Accepted;
+} MP_LIMITS;
+
+typedef struct _MP_POLICY
+{
+#ifdef _WDMDDK_
+    volatile LONG References;
+    volatile ULONG Value;
+#else
+    _Atomic int References;
+    _Atomic unsigned Value;
+#endif
+} MP_POLICY;
+
+typedef struct _MP_POLICY_BINDING
+{
+    MP_POLICY *Policy;
+} MP_POLICY_BINDING;
+
+static inline MP_LIMITS
+MpPolicyRead(const MP_POLICY *Policy)
+{
+    MP_LIMITS Limits = {LIBERNT_MPTCP_PATHS - 1, LIBERNT_MPTCP_PATHS - 1};
+
+    if (Policy)
+    {
+#ifdef _WDMDDK_
+        ULONG Value = ReadULongAcquire(&Policy->Value);
+#else
+        unsigned Value = Policy->Value;
+#endif
+        Limits.Subflows = (uint8_t)Value;
+        Limits.Accepted = (uint8_t)(Value >> 8);
+    }
+    return Limits;
+}
+
+static inline void
+MpPolicyReference(MP_POLICY *Policy)
+{
+#ifdef _WDMDDK_
+    LONG Count = InterlockedIncrement(&Policy->References);
+
+    ASSERT(Count > 1);
+    UNREFERENCED_PARAMETER(Count);
+#else
+    ++Policy->References;
+#endif
+}
+
+static inline void
+MpPolicyRelease(MP_POLICY *Policy)
+{
+    if (!Policy)
+        return;
+#ifdef _WDMDDK_
+    LONG Count = InterlockedDecrement(&Policy->References);
+
+    ASSERT(Count >= 0);
+    if (!Count)
+        ExFreePoolWithTag(Policy, 'lPtM');
+#else
+    if (--Policy->References == 0)
+        free(Policy);
+#endif
+}
 
 typedef struct _MP_PATH_INFO
 {

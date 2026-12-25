@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <libernt/mptcp.h>
+
 /*
  * VOID ReferenceObject(
  *     PVOID Object)
@@ -123,6 +125,7 @@ typedef struct _ADDRESS_FILE {
     BOOLEAN Reuse;
     BOOLEAN Exclusive;
     BOOLEAN DualStack;
+    MP_POLICY *MptcpPolicy;
     BOOLEAN Raw;
     UCHAR TTL;                            /* Time to live stored in packets sent from this address file */
     UINT DF;                              /* Don't fragment */

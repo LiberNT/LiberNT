@@ -55,6 +55,11 @@
 #define LX_RTM_MAX                  123
 
 #define LX_GENL_ID_CTRL             0x10
+#define LX_GENL_ID_MPTCP            (LX_GENL_ID_CTRL + 3)
+#define LX_MPTCP_PM_SET_LIMITS      5
+#define LX_MPTCP_PM_GET_LIMITS      6
+#define LX_MPTCP_PM_RCV_ADD_ADDRS   2
+#define LX_MPTCP_PM_SUBFLOWS        3
 #define LX_CTRL_CMD_NEWFAMILY       1
 #define LX_CTRL_CMD_GETFAMILY       3
 #define LX_CTRL_ATTR_FAMILY_ID      1
@@ -1304,19 +1309,90 @@ VOID
 LxNlEmitControlFamily(
     _Inout_ PLX_NL_BUILDER Builder,
     _In_ PLX_NLMSGHDR Request,
-    _In_ USHORT Flags)
+    _In_ USHORT Flags,
+    _In_ USHORT Id)
 {
     PLX_GENLMSGHDR Header = LxNlBegin(Builder, Request, LX_GENL_ID_CTRL, Flags, sizeof(LX_GENLMSGHDR));
-    USHORT Id = LX_GENL_ID_CTRL;
+    BOOLEAN Mptcp = Id == LX_GENL_ID_MPTCP;
 
     Header->Command = LX_CTRL_CMD_NEWFAMILY;
     Header->Version = 2;
-    LxNlAttrString(Builder, LX_CTRL_ATTR_FAMILY_NAME, "nlctrl");
+    LxNlAttrString(Builder, LX_CTRL_ATTR_FAMILY_NAME, Mptcp ? "mptcp_pm" : "nlctrl");
     LxNlAttr(Builder, LX_CTRL_ATTR_FAMILY_ID, &Id, sizeof(Id));
-    LxNlAttrU32(Builder, LX_CTRL_ATTR_VERSION, 2);
+    LxNlAttrU32(Builder, LX_CTRL_ATTR_VERSION, Mptcp ? 1 : 2);
     LxNlAttrU32(Builder, LX_CTRL_ATTR_HDRSIZE, 0);
-    LxNlAttrU32(Builder, LX_CTRL_ATTR_MAXATTR, 10);
+    LxNlAttrU32(Builder, LX_CTRL_ATTR_MAXATTR, Mptcp ? 6 : 10);
     LxNlEnd(Builder);
+}
+
+static
+LONG
+LxNlMptcp(
+    _Inout_ PLX_NL_BUILDER Builder,
+    _In_ PLX_NLMSGHDR Request,
+    _Out_ PBOOLEAN Replied)
+{
+    PLX_NS Ns = Builder->Socket->NetNs;
+    PLX_GENLMSGHDR Header = (PLX_GENLMSGHDR)(Request + 1);
+    ULONG Remaining = Request->Length - sizeof(*Request) - sizeof(*Header);
+    PUCHAR Attribute = (PUCHAR)(Header + 1);
+    PLX_THREAD Thread;
+    ULONG Subflows = MAXULONG, Accepted = MAXULONG;
+    MP_LIMITS Limits;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Ns != NULL);
+    ASSERT(Ns->Kind == LxNsNet);
+    if ((Request->Flags & LX_NLM_F_DUMP) == LX_NLM_F_DUMP)
+        return -LX_EOPNOTSUPP;
+    if (Header->Command == LX_MPTCP_PM_GET_LIMITS)
+    {
+        Limits = MpPolicyRead(Ns->Net.MptcpPolicy);
+        Header = LxNlBegin(Builder, Request, LX_GENL_ID_MPTCP, 0, sizeof(*Header));
+        Header->Command = LX_MPTCP_PM_GET_LIMITS;
+        Header->Version = 1;
+        LxNlAttrU32(Builder, LX_MPTCP_PM_RCV_ADD_ADDRS, Limits.Accepted);
+        LxNlAttrU32(Builder, LX_MPTCP_PM_SUBFLOWS, Limits.Subflows);
+        LxNlEnd(Builder);
+        *Replied = TRUE;
+        return 0;
+    }
+    if (Header->Command != LX_MPTCP_PM_SET_LIMITS)
+        return -LX_EOPNOTSUPP;
+    Thread = LxCurrentThread();
+    if (!Thread || !LxNsCapable(Thread->Process, LxNsOwner(Ns), LX_CAP_NET_ADMIN))
+        return -LX_EPERM;
+    while (Remaining)
+    {
+        USHORT Type;
+        ULONG Value;
+
+        if (Remaining < 8 || *(PUSHORT)Attribute != 8)
+            return -LX_EINVAL;
+        Type = *(PUSHORT)(Attribute + 2);
+        RtlCopyMemory(&Value, Attribute + 4, sizeof(Value));
+        if (Value >= LIBERNT_MPTCP_PATHS)
+            return -LX_EINVAL;
+        if (Type == LX_MPTCP_PM_SUBFLOWS)
+            Subflows = Value;
+        else if (Type == LX_MPTCP_PM_RCV_ADD_ADDRS)
+            Accepted = Value;
+        else
+            return -LX_EOPNOTSUPP;
+        Remaining -= 8;
+        Attribute += 8;
+    }
+    ExAcquireFastMutex(&Ns->Net.MptcpLock);
+    Limits = MpPolicyRead(Ns->Net.MptcpPolicy);
+    if (Subflows == MAXULONG)
+        Subflows = Limits.Subflows;
+    if (Accepted == MAXULONG)
+        Accepted = Limits.Accepted;
+    ASSERT(Subflows < LIBERNT_MPTCP_PATHS);
+    ASSERT(Accepted < LIBERNT_MPTCP_PATHS);
+    WriteULongRelease(&Ns->Net.MptcpPolicy->Value, Subflows | (Accepted << 8));
+    ExReleaseFastMutex(&Ns->Net.MptcpLock);
+    return 0;
 }
 
 static
@@ -1334,30 +1410,42 @@ LxNlGeneric(
     ULONG Length;
 
     *Replied = FALSE;
+    if (Payload < sizeof(*Header))
+        return -LX_EINVAL;
+    if (Request->Type == LX_GENL_ID_MPTCP)
+        return LxNlMptcp(Builder, Request, Replied);
     if (Request->Type != LX_GENL_ID_CTRL)
         return -LX_ENOENT;
-    if ((Payload < sizeof(LX_GENLMSGHDR)) || (Header->Command != LX_CTRL_CMD_GETFAMILY))
+    if (Header->Command != LX_CTRL_CMD_GETFAMILY)
         return -LX_EOPNOTSUPP;
 
     if ((Request->Flags & LX_NLM_F_DUMP) == LX_NLM_F_DUMP)
     {
-        LxNlEmitControlFamily(Builder, Request, LX_NLM_F_MULTI);
+        LxNlEmitControlFamily(Builder, Request, LX_NLM_F_MULTI, LX_GENL_ID_CTRL);
+        LxNlEmitControlFamily(Builder, Request, LX_NLM_F_MULTI, LX_GENL_ID_MPTCP);
         LxNlDone(Builder, Request);
         *Replied = TRUE;
         return 0;
     }
 
     Name = LxNlFindAttribute(Attributes, Payload - sizeof(LX_GENLMSGHDR), LX_CTRL_ATTR_FAMILY_NAME, &Length);
-    if ((Name != NULL) && (LxNlStringLength(Name, Length) == 6) && (strncmp(Name, "nlctrl", 6) == 0))
+    if (Name != NULL)
     {
-        LxNlEmitControlFamily(Builder, Request, 0);
+        ULONG Size = LxNlStringLength(Name, Length);
+
+        if (Size == 6 && RtlEqualMemory(Name, "nlctrl", 6))
+            LxNlEmitControlFamily(Builder, Request, 0, LX_GENL_ID_CTRL);
+        else if (Size == 8 && RtlEqualMemory(Name, "mptcp_pm", 8))
+            LxNlEmitControlFamily(Builder, Request, 0, LX_GENL_ID_MPTCP);
+        else
+            return -LX_ENOENT;
         *Replied = TRUE;
         return 0;
     }
     Id = (PUSHORT)LxNlFindAttribute(Attributes, Payload - sizeof(LX_GENLMSGHDR), LX_CTRL_ATTR_FAMILY_ID, &Length);
-    if ((Id != NULL) && (Length >= sizeof(USHORT)) && (*Id == LX_GENL_ID_CTRL))
+    if ((Id != NULL) && (Length >= sizeof(USHORT)) && (*Id == LX_GENL_ID_CTRL || *Id == LX_GENL_ID_MPTCP))
     {
-        LxNlEmitControlFamily(Builder, Request, 0);
+        LxNlEmitControlFamily(Builder, Request, 0, *Id);
         *Replied = TRUE;
         return 0;
     }

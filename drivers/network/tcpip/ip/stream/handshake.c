@@ -137,6 +137,7 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
     PNEIGHBOR_CACHE_ENTRY Neighbor;
     IP_ADDRESS Local;
     ip_addr_t Destination;
+    MP_POLICY *Policy;
     BOOLEAN Pinned;
     NTSTATUS Status;
     err_t Error;
@@ -166,6 +167,7 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
             return STATUS_INVALID_ADDRESS;
     }
     LockObject(File);
+    Policy = File->MptcpPolicy;
     Status = BindEndpoint(Connection, &Local, FALSE);
     if (NT_SUCCESS(Status) && !File->DualStack)
         File->Address = Local;
@@ -181,6 +183,7 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
             return STATUS_INVALID_DEVICE_STATE;
         if (!MpTcpConnect(Connection->SocketContext, Pinned))
             return STATUS_INSUFFICIENT_RESOURCES;
+        MpTcpSetPolicy(Connection->SocketContext, Policy);
     }
     Status = StreamQueue(Connection, &Connection->ConnectRequest, Request);
     if (Status != STATUS_PENDING)
@@ -273,7 +276,10 @@ CreateListener(PADDRESS_FILE File, BOOLEAN Multipath)
         {
             Listener->SocketContext = Listening;
             if (Multipath)
+            {
                 MpTcpListen(Listening);
+                MpTcpSetPolicy(Listening, File->MptcpPolicy);
+            }
             tcp_arg(Listening, Listener);
             tcp_accept(Listening, StreamAccepted);
             ReferenceObject(File);

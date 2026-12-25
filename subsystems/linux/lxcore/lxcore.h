@@ -15,6 +15,7 @@
 #include <ndk/psfuncs.h>
 #include <ndk/iofuncs.h>
 #include <libernt/pico.h>
+#include <libernt/mptcp.h>
 #include <pseh/pseh2.h>
 #include <bcrypt.h>
 #include <ntstrsafe.h>
@@ -433,6 +434,8 @@ struct _LX_NS
         {
             BOOLEAN LoopbackUp;
             BOOLEAN LoopbackAddressed;
+            FAST_MUTEX MptcpLock;
+            MP_POLICY *MptcpPolicy;
             LONG Sysctl[LX_NET_SYSCTL_COUNT];
         } Net;
         struct

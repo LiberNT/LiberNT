@@ -90,6 +90,7 @@ Destroy(u8_t Id, void *Data)
     if (!State->Alive)
     {
         LWIP_ASSERT("retired token", !State->Registered);
+        MpPolicyRelease(State->Policy);
         MpClear(State, sizeof(*State));
         mem_free(State);
     }
@@ -130,6 +131,7 @@ ResetPrimary(MP_PRIMARY *State)
         Original.Filled = 0;
     }
     Unregister(State);
+    MpPolicyRelease(State->Policy);
     MpClear(State, sizeof(*State));
     State->Leg[0] = Original;
     State->Alive = 1;
@@ -191,12 +193,57 @@ MpTcpListen(struct tcp_pcb *Pcb)
     tcp_ext_arg_set(Pcb, Slot, &ListenerMarker);
 }
 
+static void
+FreePolicy(u8_t Id, void *Data)
+{
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    LWIP_ASSERT("listener slot", Id == Slot);
+    LWIP_ASSERT("listener policy", Data != &ListenerMarker);
+    LWIP_UNUSED_ARG(Id);
+    MpPolicyRelease(Data);
+}
+
+void
+MpTcpSetPolicy(struct tcp_pcb *Pcb, MP_POLICY *Policy)
+{
+    static const struct tcp_ext_arg_callbacks Callbacks = {FreePolicy, NULL};
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    if (!Policy)
+        return;
+    MpPolicyReference(Policy);
+    if (Pcb->state == LISTEN)
+    {
+        LWIP_ASSERT("new listener", tcp_ext_arg_get(Pcb, Slot) == &ListenerMarker);
+        tcp_ext_arg_set_callbacks(Pcb, Slot, &Callbacks);
+        tcp_ext_arg_set(Pcb, Slot, Policy);
+    }
+    else
+    {
+        MP_PRIMARY *State = Primary(Pcb);
+
+        LWIP_ASSERT("new primary", State && !State->Policy);
+        State->Policy = Policy;
+    }
+}
+
 int
 MpTcpListenerMatches(const struct tcp_pcb *Listener, int Multipath)
 {
     LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
     LWIP_ASSERT("listener", Listener->state == LISTEN);
-    return (Slot != LWIP_TCP_PCB_NUM_EXT_ARG_ID_INVALID && tcp_ext_arg_get(Listener, Slot) == &ListenerMarker) == !!Multipath;
+    return (Slot != LWIP_TCP_PCB_NUM_EXT_ARG_ID_INVALID && tcp_ext_arg_get(Listener, Slot) != NULL) == !!Multipath;
+}
+
+MP_POLICY *
+MpListenerPolicy(const struct tcp_pcb_listen *Listener)
+{
+    const struct tcp_pcb *Pcb = (const struct tcp_pcb *)Listener;
+    void *Policy;
+
+    LWIP_ASSERT("multipath listener", MpTcpListenerMatches(Pcb, 1));
+    Policy = tcp_ext_arg_get(Pcb, Slot);
+    return Policy == &ListenerMarker ? NULL : Policy;
 }
 
 void
@@ -210,6 +257,7 @@ MpTcpPassive(struct tcp_pcb_listen *Listener, struct tcp_pcb *Child, const struc
         MpFindOption((const u8_t *)(Header + 1), First, Second, Length, 0, &Syn) &&
         MpTcpCanHash() && Attach(Child, &Syn, !ip_addr_isany(&Listener->local_ip)))
     {
+        MpTcpSetPolicy(Child, MpListenerPolicy(Listener));
         MpLeg(Child)->RemoteIsn = Header->seqno;
     }
 }

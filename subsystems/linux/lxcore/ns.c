@@ -152,6 +152,17 @@ LxNsCreate(
             break;
 
         case LxNsNet:
+            ExInitializeFastMutex(&Ns->Net.MptcpLock);
+            Ns->Net.MptcpPolicy = ExAllocatePoolZero(NonPagedPool, sizeof(MP_POLICY), 'lPtM');
+            if (Ns->Net.MptcpPolicy == NULL)
+            {
+                if (Ns->Owner != NULL)
+                    LxNsDereference(Ns->Owner);
+                LxFree(Ns);
+                return NULL;
+            }
+            Ns->Net.MptcpPolicy->References = 1;
+            WriteULongRelease(&Ns->Net.MptcpPolicy->Value, 2);
             Ns->Net.LoopbackUp = (From == NULL);
             Ns->Net.Sysctl[LxNetSomaxconn] = 4096;
             if ((From != NULL) && (Instance->RootNs[LxNsNet] != NULL))
@@ -295,6 +306,9 @@ LxNsDereference(
     {
         case LxNsMnt:
             LxMountNsRelease(Ns);
+            break;
+        case LxNsNet:
+            MpPolicyRelease(Ns->Net.MptcpPolicy);
             break;
         case LxNsIpc:
             LxIpcNamespaceCleanup(Ns);

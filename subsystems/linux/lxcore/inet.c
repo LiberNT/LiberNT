@@ -12,7 +12,6 @@
 #include <tdi.h>
 #include <tdiinfo.h>
 #include <tcpioctl.h>
-#include <libernt/mptcp.h>
 #include <libernt/drivers/afd/shared.h>
 
 #define NDEBUG
@@ -68,6 +67,7 @@ typedef struct _LX_INET_SOCKET
     BOOLEAN PeerValid;
     BOOLEAN PeerLoopbackV6;
     BOOLEAN V6Only;
+    MP_POLICY *MptcpPolicy;
     LX_SOCKADDR_IN6 Peer6;
     volatile LONG Error;
     ULONG PeerAddress;
@@ -186,6 +186,7 @@ LxInetDereference(
         return;
     if (Socket->FileObject != NULL)
         ObDereferenceObject(Socket->FileObject);
+    MpPolicyRelease(Socket->MptcpPolicy);
     LxFree(Socket);
 }
 
@@ -1119,6 +1120,14 @@ LxInetSocket(
                           ((Type == LX_SOCK_STREAM) ? LX_IPPROTO_TCP : LX_IPPROTO_UDP), &Error);
     if (Socket == NULL)
         return Error;
+    if (Socket->Protocol == LX_IPPROTO_MPTCP)
+    {
+        PLX_NS Ns = LxProcessNs(Process, LxNsNet);
+
+        ASSERT(Ns != NULL);
+        Socket->MptcpPolicy = Ns->Net.MptcpPolicy;
+        MpPolicyReference(Socket->MptcpPolicy);
+    }
     File = LxInetFileCreate(Socket, Flags);
     if (File == NULL)
     {
@@ -1394,6 +1403,39 @@ LxInetReleaseBinding(
     return 0;
 }
 
+static
+LONG
+LxInetPrepareStream(
+    _In_ PLX_INET_SOCKET Socket)
+{
+    AFD_TDI_HANDLE_DATA Handles = {0};
+    MP_POLICY_BINDING Binding;
+    ULONG Flags = AFD_ADDRESS_HANDLE;
+    NTSTATUS Status;
+    LONG Error;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Socket->Type == LX_SOCK_STREAM);
+    if (Socket->State == LX_INET_CREATED)
+    {
+        Error = LxInetBindAddress(Socket, 0, 0, NULL);
+        if (Error)
+            return Error;
+    }
+    if (Socket->Protocol != LX_IPPROTO_MPTCP)
+        return 0;
+    ASSERT(Socket->MptcpPolicy != NULL);
+    Status = LxAfdIoctl(Socket, IOCTL_AFD_GET_TDI_HANDLES, &Flags, sizeof(Flags), &Handles, sizeof(Handles), NULL);
+    if (!NT_SUCCESS(Status))
+        return -LxInetErrno(Status);
+    if (!Handles.TdiAddressHandle)
+        return -LX_EINVAL;
+    Binding.Policy = Socket->MptcpPolicy;
+    Status = LxAfdIoctlHandle(Handles.TdiAddressHandle, IOCTL_LIBERNT_MPTCP_LIMITS, &Binding, sizeof(Binding), NULL, 0, NULL);
+    ZwClose(Handles.TdiAddressHandle);
+    return NT_SUCCESS(Status) ? 0 : -LxInetErrno(Status);
+}
+
 LONG64
 LxInetListen(
     _In_ PLX_CALL Call,
@@ -1419,8 +1461,7 @@ LxInetListen(
         LxInetUnlock(Socket);
         return -LX_EINVAL;
     }
-    if (Socket->State == LX_INET_CREATED)
-        Error = LxInetBindAddress(Socket, 0, 0, NULL);
+    Error = LxInetPrepareStream(Socket);
     if (Error == 0)
     {
         RtlZeroMemory(&Listen, sizeof(Listen));
@@ -1573,21 +1614,18 @@ LxInetConnect(
         return -LX_EINVAL;
     }
 
-    if (LxInetStream6(Socket) && LxInetMapped(&Address6))
+    if (LxInetStream6(Socket) && Socket->V6Only && LxInetMapped(&Address6))
     {
-        if (Socket->V6Only)
+        LxInetUnlock(Socket);
+        return -LX_ENETUNREACH;
+    }
+    if (Socket->Protocol == LX_IPPROTO_MPTCP || (LxInetStream6(Socket) && LxInetMapped(&Address6)))
+    {
+        Error = LxInetPrepareStream(Socket);
+        if (Error)
         {
             LxInetUnlock(Socket);
-            return -LX_ENETUNREACH;
-        }
-        if (Socket->State == LX_INET_CREATED)
-        {
-            Error = LxInetBindAddress(Socket, 0, 0, NULL);
-            if (Error)
-            {
-                LxInetUnlock(Socket);
-                return Error;
-            }
+            return Error;
         }
     }
     RtlZeroMemory(Socket->ConnectBuffer, sizeof(Socket->ConnectBuffer));
@@ -1746,6 +1784,11 @@ LxInetAccept(
     }
     Child->ReuseAddress = Socket->ReuseAddress;
     Child->V6Only = Socket->V6Only;
+    if (Child->Protocol == LX_IPPROTO_MPTCP)
+    {
+        Child->MptcpPolicy = Socket->MptcpPolicy;
+        MpPolicyReference(Child->MptcpPolicy);
+    }
 
     ChildFile = LxInetFileCreate(Child, Flags);
     if (ChildFile == NULL)
@@ -2554,9 +2597,14 @@ LxInetMptcpOption(
         return -LX_EOPNOTSUPP;
 
     RtlZeroMemory(&Full, sizeof(Full));
-    Info->MaxSubflows = LIBERNT_MPTCP_PATHS - 1;
-    Info->MaxAccepted = LIBERNT_MPTCP_PATHS - 1;
-    Info->MaxAnnounced = LIBERNT_MPTCP_PATHS - 1;
+    if (Socket->State != LX_INET_LISTENING)
+    {
+        MP_LIMITS Limits = MpPolicyRead(Socket->MptcpPolicy);
+
+        Info->MaxSubflows = Limits.Subflows;
+        Info->MaxAccepted = Limits.Accepted;
+        Info->MaxAnnounced = Snapshot.Announced ? LIBERNT_MPTCP_PATHS - 1 : 0;
+    }
     Info->Total = Snapshot.Count;
     Info->Subflows = Snapshot.Count ? Snapshot.Count - 1 : 0;
     Info->Announced = Snapshot.Announced;

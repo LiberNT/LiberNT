@@ -59,6 +59,7 @@ typedef struct
 struct _MP_PRIMARY
 {
     MP_CONNECTION Connection;
+    MP_POLICY *Policy;
     MP_COVERAGE Coverage;
     MP_OPTION Handshake;
     MP_LEG Leg[MP_PATH_COUNT];
@@ -78,6 +79,7 @@ struct _MP_PRIMARY
     u8_t Pinned;
 };
 
+MP_POLICY *MpListenerPolicy(const struct tcp_pcb_listen *Listener);
 uint64_t MpReceiveSequence(const MP_PRIMARY *State);
 MP_LEG *MpLeg(const struct tcp_pcb *Pcb);
 void MpInstall(MP_PRIMARY *State, struct tcp_pcb *Pcb, u8_t Index);
