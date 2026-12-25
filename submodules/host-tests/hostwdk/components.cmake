@@ -12,5 +12,4 @@ set(HOSTWDK_COMPONENTS
     uxtheme vc4kmt vhdmp wddm_bridge wdf01000 win32k winload wlansvc wevtsvc bcmgenet btrfs d3d12_apitest e1000e exfat ext4
     kdnet kd_usbnet lsasrv samsrv scsiport stornvme usbrndis videoprt vmbus rpcrt4 pcmcia fastfat wdfldr syssetup
     winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib services setuplib_static mscoree ks userenv hdaudio
-    dbghelp opengl32 rdpserver umpnpmgr portcls wificx pcip)
-    ntfs ntfslib_new_km oobe partmgr pci pcix ramdisk rtl rxce sdbus serenum sercx2 setupapi softgpu softgpu_engine storport
+    dbghelp opengl32 rdpserver umpnpmgr portcls wificx pcip serenum)
