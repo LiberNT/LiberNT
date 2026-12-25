@@ -158,6 +158,21 @@ Nothing else in an imported file differs from the revision above.
 - `lib/ntlmssp.c`, `ntlmssp_init_context()`: the error path frees the context too, not only its
   strings, when memory runs out during a logon.
 
+- `lib/ntlmssp.c`, `lib/unicode.c`, `lib/spnego-wrapper.c`, `include/libsmb2-private.h`: the answer to a
+  challenge is built as MS-NLMP 3.1.5.1.2 has it. The list of the server is read with lengths of 32 bits and
+  copied into a buffer of the size it needs; a server that sends its time gets that time and a MIC over the three
+  messages, and is told so; the target name is always ours. The user name is upper-cased outside of ASCII too, and
+  the domain is left as it is. A message that ran out of memory or is longer than its length field is not sent.
+
+- `lib/init.c`, `lib/libsmb2.c`, `lib/ntlmssp.c`, `include/libsmb2-private.h`: passwords, their hashes and the keys
+  of a session are wiped before their memory is given back (`smb2_wipe()`, `smb2_free_secret()`,
+  `smb2_forget_keys()`).
+
+- `lib/libsmb2.c`, `lib/socket.c`, `include/libsmb2-private.h`: `keyed` says that the keys of a session come from a
+  password that both sides know. Such a session asks an older server what the two had agreed on whether it is signed
+  or not, and wants the signature of an SMB 3.1.1 server under the last answer to the logon; both answers must be
+  signed. A request that was sent for a signed answer (`must_sign`) is not completed without one.
+
 ## Build settings in `CMakeLists.txt`
 
 Upstream's own Windows build adds `WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS

@@ -45,7 +45,7 @@ static struct smb2_context *Connect(int *Server, uint16_t Version, int Sign)
     Ctx->dialect = Version;
     Ctx->session_id = 0x1234;
     Ctx->credits = 10;
-    Ctx->sign = Sign;
+    Ctx->sign = Ctx->keyed = Sign;
     Ctx->session_key_size = SMB2_KEY_SIZE;
     Ctx->session_key = calloc(1, SMB2_KEY_SIZE);
     Ctx->capabilities = 0x47;
@@ -150,6 +150,54 @@ static void TestAnswer(uint32_t Status, CHANGE Change, int Good)
     HOST_CHECK(Ended == 1);
 }
 
+/* A server that does not know the password says that the logon is done. There is no key, whatever it says about encryption */
+static void TestNoProof(uint16_t Version, uint16_t Flags, const char *Password, int Signed)
+{
+    uint8_t Bytes[4 + HEADER + 8] = { 0 }, Sent[2000], *Header = Bytes + 4;
+    struct smb2_context *Ctx = smb2_init_context();
+    struct connect_data *Data = calloc(1, sizeof(*Data));
+    int Pair[2];
+    ssize_t Size;
+
+    HOST_CHECK(Ctx != NULL && Data != NULL && socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, Pair) == 0);
+    Ctx->fd = Pair[0];
+    Ctx->dialect = Version;
+    Ctx->credits = 10;
+    Ctx->sign = 1;
+    Ctx->sec = SMB2_SEC_NTLMSSP;
+    Ended = 0;
+    Result = 1;
+    Data->cb = OnConnect;
+    Data->server = strdup("server");
+    Data->share = strdup("IPC$");
+    Data->user = strdup("user");
+    Data->utf16_unc = smb2_utf8_to_utf16("\\\\server\\IPC$");
+    Data->auth_data = ntlmssp_init_context("user", Password, "", "client", "12345678");
+    Ctx->connect_data = Data;
+    Ctx->connect_data_owned = 1;
+    HOST_CHECK(send_session_setup_request(Ctx, Data, NULL, 0) == 0 && smb2_service(Ctx, POLLOUT) == 0);
+    HOST_CHECK(read(Pair[1], Sent, sizeof(Sent)) > 4 + HEADER);
+
+    Bytes[3] = HEADER + 8;
+    memcpy(Header, "\xfeSMB", 4);
+    Put(Header + 4, HEADER, 2);
+    Put(Header + 12, SMB2_SESSION_SETUP, 2);
+    Put(Header + 14, 10, 2);
+    Put(Header + 16, SMB2_FLAGS_SERVER_TO_REDIR | (Signed ? SMB2_FLAGS_SIGNED : 0), 4);
+    Put(Header + 40, 0x1234, 8);
+    Put(Header + HEADER, 9, 2);
+    Put(Header + HEADER + 2, Flags, 2);
+    Put(Header + HEADER + 4, HEADER + 8, 2);
+    HOST_CHECK(write(Pair[1], Bytes, sizeof(Bytes)) == sizeof(Bytes));
+    smb2_service(Ctx, POLLIN);
+    HOST_CHECK_MSG(Ended == 1 && Result != 0, "dialect %x, flags %x, signed %d: %d ends, result %d", Version, Flags, Signed, Ended, Result);
+    if (Ended == 0)
+        smb2_service(Ctx, POLLOUT);
+    Size = read(Pair[1], Sent, sizeof(Sent));
+    HOST_CHECK_MSG(Size <= 0, "dialect %x, flags %x, signed %d: the client goes on with %zd bytes", Version, Flags, Signed, Size);
+    Close(Ctx, Pair[1]);
+}
+
 int main(void)
 {
     static const uint16_t Before[] = { SMB2_VERSION_0202, SMB2_VERSION_0210, SMB2_VERSION_0300, SMB2_VERSION_0302 };
@@ -170,7 +218,18 @@ int main(void)
     TestAnswer(SMB2_STATUS_NOT_SUPPORTED, Right, 1);
     TestAnswer(SMB2_STATUS_INVALID_DEVICE_REQUEST, Right, 1);
 
-    /* SMB 3.1.1 has the negotiation in its keys, and without a signature the answer would prove nothing */
+    for (i = 0; i < 8; i++)
+    {
+        static const uint16_t Encrypting[] = { SMB2_VERSION_0300, SMB2_VERSION_0302, SMB2_VERSION_0311, SMB2_VERSION_0210 };
+
+        TestNoProof(Encrypting[i % 4], 0, "password", i >= 4);
+        TestNoProof(Encrypting[i % 4], SMB2_SESSION_FLAG_IS_ENCRYPT_DATA, "password", i >= 4);
+        TestNoProof(Encrypting[i % 4], SMB2_SESSION_FLAG_IS_NULL, "password", i >= 4);
+        TestNoProof(Encrypting[i % 4], SMB2_SESSION_FLAG_IS_ENCRYPT_DATA | SMB2_SESSION_FLAG_IS_NULL, "password", i >= 4);
+        TestNoProof(Encrypting[i % 4], SMB2_SESSION_FLAG_IS_ENCRYPT_DATA, NULL, i >= 4);
+    }
+
+    /* SMB 3.1.1 has the negotiation in its keys, and a guest has no key to ask with */
     for (i = 0; i < 2; i++)
     {
         Ctx = Connect(&Server, i ? SMB2_VERSION_0302 : SMB2_VERSION_0311, !i);

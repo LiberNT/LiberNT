@@ -255,6 +255,8 @@ struct smb2_context {
         uint8_t guest:1;
         /* the server logged nobody in particular on */
         uint8_t nobody:1;
+        /* the keys come from a password that both sides know */
+        uint8_t keyed:1;
         /* server: the client's NEGOTIATE had an encryption context */
         uint8_t enc_cap_offered:1;
         uint8_t signing_key[SMB2_KEY_SIZE];
@@ -872,6 +874,29 @@ int smb2_write_to_socket(struct smb2_context *smb2);
 void free_smb2fh(struct smb2_context *smb2, struct smb2fh *fh);
 void free_smb2dir(struct smb2_context *smb2, struct smb2dir *dir);
         
+void smb2_forget_keys(struct smb2_context *smb2);
+
+static inline void
+smb2_wipe(void *buf, size_t len)
+{
+        volatile uint8_t *p = buf;
+
+        while (len--) {
+                *p++ = 0;
+        }
+}
+
+static inline void
+smb2_free_secret(char *secret)
+{
+        if (secret != NULL) {
+                smb2_wipe(secret, strlen(secret));
+        }
+        free(secret);
+}
+
+uint16_t smb2_utf16_upcase(uint16_t c);
+
 #ifdef __cplusplus
 }
 #endif
