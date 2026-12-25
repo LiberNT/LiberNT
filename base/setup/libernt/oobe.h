@@ -20,7 +20,6 @@ typedef struct _OOBE_APP
     WCHAR Package[64];
     WCHAR WindowsLicense[64];
     WCHAR Terms[64];
-    WCHAR Contracts[32];
     WCHAR Signer[128];
     WCHAR Sha256[65];
     ULONG SpaceMb;
@@ -46,16 +45,6 @@ typedef struct _OOBE_PROGRESS
     HWND hwndItem;
     HWND hwndProgress;
 } OOBE_PROGRESS, *POOBE_PROGRESS;
-
-DWORD
-BuildMonoContracts(
-    _In_ PCWSTR MonoLibrary,
-    _In_ PCWSTR Sources,
-    _In_ PCWSTR Output);
-
-DWORD
-InstallMonoContracts(
-    _In_ PCWSTR Folder);
 
 ULONG
 LoadOobeApps(
