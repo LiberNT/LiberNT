@@ -72,6 +72,7 @@ option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
 option(HOST_TEST_EXPLORER "Run native shell taskbar tests" ON)
 option(HOST_TEST_DISKMGMT "Build native Disk Management theme tests" ON)
 option(HOST_TEST_CDD "Build native display driver tests" ON)
+option(HOST_TEST_NPFS "Build native named pipe file system tests" ON)
 option(HOST_TEST_NTFS "Run native NTFS metadata and paging tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
@@ -354,6 +355,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_NETIO)
     add_subdirectory(netio)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_NPFS)
+    add_subdirectory(npfs)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_ATAPI)
