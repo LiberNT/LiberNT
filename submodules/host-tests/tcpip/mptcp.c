@@ -35,6 +35,23 @@ int MpDigest(const uint8_t *Key, uint32_t KeySize, const uint8_t *Bytes, uint32_
     return SHA256(Bytes, Size, Hash) != NULL;
 }
 
+static void CheckScheduler(void)
+{
+    MP_SUBFLOW Flows[2] = {
+        {.State = MpEstablished, .Credit = 65535, .Rtt = 80},
+        {.State = MpEstablished, .Credit = 65535, .Rtt = 10}
+    };
+
+    assert(MpSelect(Flows, 2, 1) == Flows + 1);
+    Flows[1].Backup = 1;
+    assert(MpSelect(Flows, 2, 1) == Flows);
+    Flows[1].Backup = 0;
+    Flows[0].Rtt = UINT32_MAX;
+    Flows[1].Rtt = UINT32_MAX - 1;
+    Flows[0].InFlight = Flows[1].InFlight = UINT32_MAX - 65535;
+    assert(MpSelect(Flows, 2, 1000) == Flows + 1);
+}
+
 static void CheckFirstData(void)
 {
     static const uint8_t Payload[] = {1, 2, 3};
@@ -219,6 +236,7 @@ int main(void)
     assert(MpOpen(&Plain, NULL, &Syn));
     assert(!MpConfirm(&Plain, NULL, &Empty) && Plain.State == MpFallback);
     MpClear(&Plain, sizeof(Plain));
+    CheckScheduler();
     CheckFirstData();
     Fail = 1;
     assert(!MpOpen(&Plain, NULL, &Syn) && Plain.State == MpFallback && !Syn.Size);

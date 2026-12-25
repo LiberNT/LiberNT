@@ -268,21 +268,27 @@ MpSelect(MP_SUBFLOW *Flows, size_t Count, uint32_t Size)
 {
     MP_SUBFLOW *Best = NULL;
     uint64_t BestCost = 0;
+    uint32_t BestRemainder = 0;
     size_t i;
 
     for (i = 0; i < Count; i++)
     {
         MP_SUBFLOW *Flow = &Flows[i];
-        uint64_t Cost;
+        uint64_t Weighted, Cost;
+        uint32_t Remainder;
 
         if (Flow->State != MpEstablished || Flow->Credit < Size || !Flow->Credit || Flow->InFlight > UINT32_MAX - Size ||
             (Best && !Best->Backup && Flow->Backup))
             continue;
-        Cost = ((uint64_t)Flow->InFlight + Size) * (Flow->Rtt ? Flow->Rtt : 1) / Flow->Credit;
-        if (!Best || (Best->Backup && !Flow->Backup) || Cost < BestCost)
+        Weighted = ((uint64_t)Flow->InFlight + Size) * (Flow->Rtt ? Flow->Rtt : 1);
+        Cost = Weighted / Flow->Credit;
+        Remainder = (uint32_t)(Weighted % Flow->Credit);
+        if (!Best || (Best->Backup && !Flow->Backup) || Cost < BestCost ||
+            (Cost == BestCost && (uint64_t)Remainder * Best->Credit < (uint64_t)BestRemainder * Flow->Credit))
         {
             Best = Flow;
             BestCost = Cost;
+            BestRemainder = Remainder;
         }
     }
     return Best;
