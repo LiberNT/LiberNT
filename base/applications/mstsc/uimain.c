@@ -766,7 +766,7 @@ xrealloc(void * in, size_t size)
 
 /*****************************************************************************/
 void *
-xmalloc(int size)
+xmalloc(size_t size)
 {
   if (size < 1)
   {
