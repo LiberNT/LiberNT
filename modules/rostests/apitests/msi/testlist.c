@@ -10,6 +10,7 @@ extern void func_logpolicy(void);
 extern void func_msgbox(void);
 extern void func_protectedfile(void);
 extern void func_reboot(void);
+extern void func_removeinuse(void);
 extern void func_textcolor(void);
 extern void func_uiphase(void);
 
@@ -24,6 +25,7 @@ const struct test winetest_testlist[] =
     { "msgbox", func_msgbox },
     { "protectedfile", func_protectedfile },
     { "reboot", func_reboot },
+    { "removeinuse", func_removeinuse },
     { "textcolor", func_textcolor },
     { "uiphase", func_uiphase },
     { 0, 0 }
