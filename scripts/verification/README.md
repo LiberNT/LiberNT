@@ -1,0 +1,208 @@
+# LiberNT verification kit
+
+Use Python 3.10+ on the build host. Generated jobs use native `cmd.exe` in the guest. No Python installation, network connection, SDK or package manager is required in the guest to launch a job. Each job still requires its named tool and that tool's dependencies.
+
+Read the [design and rollout plan](SDD.md) and [acceptance criteria](DoD.md). Run these commands from this directory. Use fresh test volumes, VM overlays and trusted test binaries. Keep results outside the checkout when the data is large or sensitive.
+
+## Discover, configure and run
+
+```sh
+python3 lab.py list
+python3 -B -m unittest -v test_lab.py
+cp lab.sample.json lab.json
+python3 lab.py query --lab lab.json --all
+python3 lab.py query --lab lab.json --tool hlk --target usb-controller
+python3 lab.py run --lab lab.json --tool sqlite --profile wal --target libernt
+python3 lab.py run --lab lab.json --suite all --plan-only
+python3 lab.py run --lab lab.json --suite all --run-id nightly-01
+python3 lab.py status --lab lab.json --run-id nightly-01
+python3 lab.py collect --lab lab.json --run-id nightly-01
+```
+
+Copy `lab.sample.json` and edit the copy for a real lab. The sample uses only `null` machines. They record the jobs they would run and report simulated success; their passes are harness evidence, never guest or tool evidence. `run --plan-only` performs resolution and prints the execution plan without creating the results directory or dispatching work.
+
+`list` still prints the ten tools, modes and paths found on the current host as JSON. `query --lab` validates and resolves the lab configuration without launching anything. `run` dispatches independent profiles sequentially and continues after a blocked or failed profile. A suite exits zero only when every requested profile is `passed`; `failed`, `blocked`, `unsupported`, `skipped`, `timeout`, `incomplete` and `review` are all non-pass outcomes. `status` reads an existing run. `collect` re-classifies existing artifacts and writes `collect.json`; neither command launches new work. `status` and `collect` may also report `missing` when a manifest selection has no recorded result; it is a reporting outcome, not a successful adapter verdict.
+
+The suite named `all` enumerates all ten tool IDs and every required profile from the SDD, plus any additional configured low-level profiles. A required profile absent from the configuration is reported `skipped`; the runner never guesses its arguments or silently omits it. The final report must therefore account for unsupported and unconfigured tools as well as executed jobs. A comma-separated list such as `--suite sqlite,fs` is accepted for focused development, but it is not a coverage claim.
+
+## Lab configuration
+
+`lab.sample.json` is schema version 1. `lab.schema.json` is the machine-readable JSON Schema for editors and external tooling; the loader performs the same validation plus cross-reference checks without requiring a Python JSON Schema package. It rejects unknown keys, unknown tools or profiles, bad types, bad references and unsafe values with dotted error paths such as `machines.vm1.type`. Paths in the configuration are relative to the configuration file unless absolute. `results_dir` defaults to `results` and `kit_dir` to `kit` beside the configuration.
+
+A machine entry has this shape:
+
+```json
+"windows-vm": {
+  "type": "script",
+  "enabled": true,
+  "os": "win11",
+  "arch": "amd64",
+  "version": "replace-with-windows-build",
+  "adapter": "machines/valpipe.py",
+  "kit_dir": "kit-windows",
+  "timeout": 300,
+  "disposable": true,
+  "tools": {
+    "sqlite": {"available": true, "version": "3.x.y", "path": "mptester.exe"}
+  }
+}
+```
+
+* `type` is `script`, `exec` or `null`. `enabled: false` makes every job using the machine resolve to `skipped` with the reason recorded.
+* `os` is `win11`, `libernt` or `host`. A target may override it with `win11` or `libernt` when the target identity is more specific than the machine. `arch` and `version` record the machine architecture and exact OS build or LiberNT commit in every result.
+* `disposable: true` is the explicit authorization required by destructive driver, application-verifier and power profiles. It may be set on the machine, target or individual profile arguments.
+* `tools` is optional provisioning metadata. An entry with `available: false` blocks resolution before dispatch and supplies the missing-prerequisite reason. If no entry exists, the generated job still probes the executable in the guest and the adapter can report prerequisite failure.
+* Timeout precedence is profile, machine, then `defaults.timeout` (300 seconds when omitted). The runner enforces the timeout around every adapter invocation.
+
+A target names the machine on which a tool-specific identity executes:
+
+```json
+"usb-controller": {
+  "machine": "windows-vm",
+  "device": "PCI\\VEN_...",
+  "description": "xHCI controller under test"
+}
+```
+
+A tool entry selects its default target and the profiles enabled for suite use. Profile `arguments` use `file` for a driver or EXE, `case` for FileSystemTest, `peer` for ctsTraffic, `pid` for UMDH and `disposable` for a profile-specific destructive authorization. An explicitly requested `run --tool ... --target ...` may use a target without a suite default, but required arguments still come from the matching configured profile.
+
+## Machine adapters
+
+The `null` type is built in. It does not execute anything. It writes `null-job.txt`, empty or fixed adapter streams, and a simulated pass. Use it only for runner tests and dry-run demonstrations.
+
+The `exec` type runs the job on the host through `cmd.exe`. It is supported only on a Windows host; on other hosts resolution reports `unsupported` without crashing. The runner copies the audited job into the configured kit, runs it there and captures the command streams. It does not provision binaries or copy the guest `run-*` evidence back into the results directory.
+
+A `script` machine names an external adapter executable. For each phase the runner creates an empty `adapter/` subdirectory, passes it as the adapter results directory, and invokes the adapter exactly as:
+
+```sh
+<adapter> --job <file.cmd> --kit <dir> --results <dir> --timeout <secs>
+```
+
+The adapter contract is:
+
+* exit 0: the job completed; classify it in `result.json`
+* exit 1: the job failed
+* exit 2: a prerequisite is missing or the machine is unreachable
+* write `result.json` in the results directory even for failure
+
+The preferred result fields are `outcome` (`passed`, `failed`, `review`, `blocked` or `incomplete`), `reason`, `version` or `versions`, and adapter-specific artifact paths in an `artifacts` object (`evidence_paths` is accepted as an alias). Relative artifact paths are interpreted inside the adapter results directory. `status` is accepted as an alias for `outcome`. Exit 0 without a result oracle becomes `review`, not a pass. The runner preserves the adapter's raw object under `adapter_result` in the normalized phase record. Adapter standard output and error are saved as `adapter.stdout` and `adapter.stderr` beside the job; adapter-written evidence remains under `adapter/`. A missing adapter, a non-executable adapter or missing `result.json` is a clean `blocked`/`incomplete` result, not a runner crash. VM adapters such as valpipe plug in through this contract; this directory does not provision VMs or tools.
+
+## Results, resume and collection
+
+Results are rooted at `results/<run-id>` under the configured results directory:
+
+```text
+run.json                 immutable selection manifest for resume
+summary.json             machine-readable run summary
+collect.json             optional offline collection report
+sqlite-wal/
+  job.cmd
+  adapter.stdout
+  adapter.stderr
+  adapter/result.json    raw result written by a script adapter
+  result.json            normalized per-profile record
+  phase-result.json      phase evidence for a single-phase profile
+  state.json
+fio-persist/
+  result.json
+  state.json
+  write/job.cmd
+  write/result.json
+  write/adapter/result.json
+  verify/job.cmd
+  verify/result.json
+  verify/adapter/result.json
+```
+
+Each per-profile record contains the target, machine, OS lane, architecture, target device when configured, timeout, configured tool path/version, commands, declared or adapter-supplied versions, start/end timing, outcome, reason and artifact paths. Paths are relative to the lab configuration directory when possible. The guest-side working directory uses a unique derivative of the suite run ID, tool and profile so independent jobs in one suite do not collide.
+
+A run ID is resumable and its completed evidence is immutable. Repeating the same command reuses phases whose state is `completed`, including a completed failure; use a new run ID to retry a completed negative result. Timeout, incomplete and prerequisite-blocked phases may be retried under the same ID after the lab is repaired. A completed checkpoint is reused only when its commands and recorded execution-affecting identity still match the current configuration: target, machine type/version/adapter/kit/timeout/disposition, OS, architecture, target device, declared tool path/version, profile arguments, effective timeout/disposition and guest-run identity. Otherwise the run stops as `incomplete` and requires a new run ID. The canonical case is `fio/persist`: once `write` is complete, an interrupted run resumes at `verify` and does not write the payload again. The runner records the phase boundary; a real VM adapter remains responsible for preserving the scratch disk and providing the required real reboot/recovery behavior between those invocations.
+
+`collect --lab ... --run-id ...` reads the manifest, phase records and any copied `.log`/`.status` evidence. It can downgrade a positive adapter verdict when retained logs fail classification and can upgrade a completed SQLite result when the retained summary passes. It never dispatches an adapter. Its exit status is 0 only for an all-pass collection, 1 when a failure is present, and 2 for missing, incomplete, skipped, unsupported, timed-out or review-only evidence.
+
+## Direct job generation
+
+The original offline interface remains available. It writes auditable CMD files without requiring a lab configuration:
+
+```sh
+mkdir kit
+python3 lab.py query --output kit/query.cmd
+python3 lab.py sqlite wal   --run-id wal   --output kit/wal.cmd
+python3 lab.py sqlite crash --run-id crash --output kit/crash.cmd
+```
+
+Copy the SQLite test executable and the full matching `mptest` folder into the kit. Build from a complete [SQLite source distribution](https://sqlite.org/download.html) with `nmake /f Makefile.msc mptester.exe` in a Visual Studio developer prompt. Use a fresh copy of the same kit for each OS. Run the following from the writable kit directory in either guest.
+
+```bat
+call query.cmd > inventory.txt 2>&1
+call wal.cmd
+call crash.cmd
+```
+
+On Windows with Python installed, add `--run` when generating a job to run it immediately. Without `--output`, the generator prints the job for review. Use simple ASCII directory names and local drives. The job searches its directory first, then PATH. Include the SDK and kit tool directories in PATH when installed elsewhere. Discovery proves only that a file exists.
+
+Copy the kit back with its `run-*` directories. Never put production data in these directories. SQLite deletes its database on startup. Each job creates a new directory and refuses reuse, except fio verification which needs its write phase.
+
+```sh
+python3 collect.py kit --system WIN11_BUILD --expect wal/wal crash/crash > windows.json
+python3 collect.py candidate --system LIBERNT_SHA --expect wal/wal crash/crash > candidate.json
+```
+
+Guest exit codes are 0 for completed commands, 1 for command failure and 2 for missing prerequisites or a reused directory. Capture both output streams of the launcher as well. The collector returns 0 for checked passes, 1 for a failure, 2 for missing or incomplete results or required manual review. It parses SQLite summaries and hashes the logs and local kit tools. A missing PATH-only binary hash must be supplied separately. A successful invocation alone never establishes a clean verifier log.
+
+## Generate a batch
+
+```sh
+python3 batch.py storage-kit --portable wal crash fs
+python3 batch.py app-kit --apps first-probe.exe second-probe.exe --disposable --layer basics
+```
+
+Choose only profiles whose prerequisites you can supply. Place the tools, DLLs, self-testing EXEs and data beside the generated scripts. Launch `run.cmd` in a fresh kit. It records discovery and all job return codes under `batch-results`, continues after a failed job and exits nonzero if any job failed. A guest hang still requires an external timeout when the batch is launched manually. Copy the entire kit back. The collector expects a separate `.status` file next to each log because child processes may retain the log handle briefly after the parent exits.
+
+## Portable workloads
+
+```sh
+python3 lab.py fs quiet --run-id fs --output kit/fs.cmd
+python3 lab.py fs quiet --case 42 --run-id fs42 --output kit/case42.cmd
+python3 lab.py compare --logs reference/run-fs/cases.txt candidate/run-fs/cases.txt
+python3 lab.py traffic listen --peer 192.168.50.2 --run-id listen --output kit/listen.cmd
+python3 lab.py traffic connect --peer 192.168.50.2 --run-id client --output kit/client.cmd
+python3 lab.py fio write --run-id disk --output kit/write.cmd
+python3 lab.py fio verify --run-id disk --output kit/verify.cmd
+```
+
+Use identical empty scratch volumes for FileSystemTest. Compare only completed runs with nonempty captures. Exit 1 shows a unified diff, 2 flags empty captures or usage errors. Review `details.txt` separately. For ctsTraffic, start the listener on its own isolated address first. Use a second VM on the same lab network for the client. Loopback only measures the local stack. For fio, preserve the scratch disk across a real reboot between write and verify. Use identical fio builds. The job never selects a device or repartitions a disk.
+
+The lab runner exposes low-level `traffic` profiles `listen` and `connect` in addition to the required `duplex` profile. Full duplex orchestration—two peers, readiness, stop control and role reversal—is still reported as `unsupported` rather than approximated by one endpoint.
+
+## Windows 11 jobs
+
+These are examples for a disposable test machine only. Create a clean checkpoint, ensure there are no pre-existing verifier settings and check that rollback works from the host. Run elevated where required. Use one compatible, independently installed non-boot test driver at a time. Never replace Windows system files. The generator cannot establish driver compatibility, image signing, boot criticality or isolation.
+
+```sh
+python3 lab.py driver query --os win11 --run-id before --output kit/before.cmd
+python3 lab.py driver standard --os win11 --disposable --target sample.sys --run-id standard --output kit/standard.cmd
+python3 lab.py driver systematic --os win11 --disposable --target sample.sys --run-id systematic --output kit/systematic.cmd
+python3 lab.py app basics --os win11 --disposable --target probe.exe --run-id basics --output kit/basics.cmd
+python3 lab.py heap snapshots --os win11 --pid 1234 --run-id leak --output kit/leak.cmd
+python3 lab.py power s3 --os win11 --disposable --run-id sleep --output kit/sleep.cmd
+```
+
+* Driver jobs configure one boot. Record settings, reboot from the controller, query active verification, exercise the driver, capture logs and revert the checkpoint. Use separate VMs for standard and systematic modes. Restore the checkpoint on any setup failure. The generator does not reboot or reset global settings.
+* App jobs enable one layer for the exact EXE name and disable it after return. Use separate runs for `basics`, `lowres` and `cuzz`. Place a self-testing EXE in the kit. For DLLs supply a uniquely named harness that loads the candidate by absolute path, verifies the loaded path, calls documented exports and returns a test status. A DLL name cannot be a verifier target. Export the verifier logs and revert even after a hang. For batches generate one job per harness with a distinct run ID and an outer VM timeout.
+* UMDH needs symbols, user-mode stack tracing enabled before process startup and a kit-local `workload.cmd` exercising the same live PID between snapshots. Review `delta.txt`. PwrTest requires supported S3, a wake source and external recovery. It can suspend the whole machine.
+* HLK Studio discovery is informational. Follow the controller workflow in the SDD. This kit does not install or schedule HLK; the `hlk/device-fundamentals` lab profile currently resolves to `unsupported` until controller automation is implemented.
+
+## Disk fault injection
+
+```sh
+python3 blkdebug.py write --second --out second.ini
+python3 blkdebug.py read --sector 8 --out sector.ini
+python3 blkdebug.py flush --out flush.ini
+```
+
+For a guest test attach a **second**, disposable raw data image using the rule, for example
+`-drive if=none,id=testdisk,format=raw,cache=writeback,file=blkdebug:second.ini:scratch.raw -device virtio-blk-pci,drive=testdisk`.
+Select an emulated controller with a known working driver on both guests. Use a plain raw image for the control. A rule can trigger during discovery or mount. Record which request consumed it before interpreting workload results. The second-event state transition counts events before sector filtering. Only the injected I/O fails once. Host smoke tests never open a supplied disk.
+
+The blkdebug host rule generator and smoke test are implemented in `blkdebug.py`. Guest orchestration for the five required lab profiles is not yet implemented, so the runner reports those profiles `unsupported` instead of treating host smoke coverage as guest coverage.

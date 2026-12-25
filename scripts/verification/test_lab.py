@@ -1,0 +1,863 @@
+"""Offline tests for the job generator and the local fault profiles."""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import blkdebug
+import collect
+
+
+class Jobs(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def cli(self, *args, code=0):
+        result = subprocess.run(
+            [sys.executable, "lab.py", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(code, result.returncode, result.stderr)
+        return result.stdout
+
+    def test_discovery(self):
+        rows = json.loads(self.cli("list"))
+        self.assertEqual(list(range(1, 11)), [r["rank"] for r in rows])
+        cmd = self.cli("query")
+        for row in rows:
+            if row["lane"] != "host":
+                self.assertIn(row["executable"], cmd)
+        self.assertNotIn("/reset", cmd)
+
+    def test_guest_profiles(self):
+        for tool, mode, arg in [
+            ("sqlite", "wal", "multiwrite01.test"),
+            ("sqlite", "crash", "crash01.test"),
+            ("fs", "quiet", "fsprobe"),
+            ("traffic", "listen", "-serverexitlimit:2"),
+            ("traffic", "connect", "-target:127.0.0.1"),
+            ("fio", "write", "--end_fsync=1"),
+        ]:
+            script = self.cli(tool, mode)
+            self.assertIn(arg, script)
+            self.assertLess(script.index('mkdir "run-test"'), script.index("EXIT_ZERO"))
+            self.assertIn("exit /b 2", script)
+        self.assertIn("-c 42", self.cli("fs", "quiet", "--case", "42"))
+        script = self.cli("fio", "verify")
+        self.assertIn("fio-written.ok", script)
+        self.assertIn("--verify_only=1", script)
+        self.assertNotIn("mkdir", script)
+
+    def test_reject_unsafe_or_unsupported_jobs(self):
+        for args in [
+            ["app", "cuzz", "--target", "test.exe", "--os", "win11"],
+            ["driver", "standard", "--target", "test.sys", "--disposable"],
+            ["power", "s3", "--os", "win11"],
+            ["hlk", "inventory"],
+            ["sqlite", "wal", "--run-id", "../old"],
+            ["traffic", "listen", "--peer", "0.0.0.0"],
+            ["fs", "quiet", "--case", "-4"],
+        ]:
+            self.cli(*args, code=2)
+        for target in ("pci.sys", "*.sys", "a & b.sys", "../demo.sys"):
+            self.cli(
+                "driver",
+                "systematic",
+                "--target",
+                target,
+                "--os",
+                "win11",
+                "--disposable",
+                code=2,
+            )
+
+    def test_windows_jobs(self):
+        flags = ["--os", "win11", "--disposable"]
+        driver = self.cli("driver", "systematic", "--target", "test.sys", *flags)
+        self.assertIn("/flags 0x40000 /driver test.sys", driver)
+        self.assertIn("/bootmode oneboot", driver)
+        self.assertNotIn("/all", driver)
+        for layer in ("basics", "lowres", "cuzz"):
+            app = self.cli("app", layer, "--target", "probe.exe", *flags)
+            self.assertLess(app.index("-enable"), app.index("APP_RC="))
+            self.assertLess(app.index("-disable"), app.index("%APP_RC%"))
+        self.assertIn("/s:3", self.cli("power", "s3", *flags))
+        self.assertIn("-p:10", self.cli("heap", "snapshots", "--pid", "10", *flags))
+
+    def test_emit_once(self):
+        out = self.root / "query.cmd"
+        self.cli("query", "--output", out)
+        self.assertTrue(out.read_bytes().startswith(b"@echo off\r\n"))
+        self.cli("query", "--output", out, code=2)
+
+    def test_compare(self):
+        a, b = self.root / "a", self.root / "b"
+        a.write_bytes(b"1 OK\r\n")
+        b.write_bytes(b"1 OK\n")
+        self.cli("compare", "--logs", a, b)
+        b.write_bytes(b"1 FAIL\n")
+        self.assertIn("+1 FAIL", self.cli("compare", "--logs", a, b, code=1))
+        b.write_bytes(b"")
+        self.cli("compare", "--logs", a, b, code=2)
+
+    def test_batch(self):
+        root = self.root / "suite"
+        cmd = [
+            sys.executable,
+            "batch.py",
+            str(root),
+            "--portable",
+            "wal",
+            "crash",
+            "--apps",
+            "probe.exe",
+        ]
+        denied = subprocess.run(cmd, capture_output=True, check=False)
+        self.assertEqual(denied.returncode, 2)
+        self.assertFalse(root.exists())
+        subprocess.run([*cmd, "--disposable"], check=True)
+        script = (root / "run.cmd").read_text()
+        for name in ("query", "wal", "crash", "app-1"):
+            self.assertIn("call " + name + ".cmd", script)
+            self.assertTrue((root / (name + ".cmd")).is_file())
+        self.assertEqual(script.count('set "LAST=%ERRORLEVEL%"'), 4)
+        reused = subprocess.run(
+            [*cmd, "--disposable"], capture_output=True, check=False
+        )
+        self.assertEqual(reused.returncode, 2)
+
+    def test_classification(self):
+        log = self.root / "wal.log"
+        for text, status in [
+            ("Summary: 0 errors out of 5 tests\r\nEXIT_ZERO", "PASS"),
+            ("Summary: 1 errors out of 5 tests\nEXIT_ZERO", "FAIL"),
+            ("Summary: 0 errors out of 0 tests\nEXIT_ZERO", "INCOMPLETE"),
+            ("Summary: 0 errors out of 5 tests", "INCOMPLETE"),
+            ("EXIT_ZERO", "INCOMPLETE"),
+            ("FAILED", "FAIL"),
+        ]:
+            summary, _, marker = text.rpartition("\n")
+            if marker.startswith("Summary"):
+                summary, marker = marker, ""
+            log.write_bytes(summary.encode())
+            log.with_suffix(".status").write_bytes(marker.encode())
+            self.assertEqual(collect.classify(log)["status"], status)
+
+    def test_classification_accepts_uppercase_fat_names(self):
+        log = self.root / "WAL.LOG"
+        log.write_text("Summary: 0 errors out of 5 tests\n", encoding="utf-8")
+        (self.root / "WAL.STATUS").write_text("EXIT_ZERO", encoding="utf-8")
+        self.assertEqual(collect.classify(log)["status"], "PASS")
+
+    def test_block_rules(self):
+        with self.assertRaises(ValueError):
+            blkdebug.config("flush", 5)
+        self.assertIn('sector = "8"', blkdebug.config("read", 8))
+        self.assertIn("[set-state]", blkdebug.config("write", second=True))
+
+    @unittest.skipUnless(shutil.which("qemu-io"), "qemu-io missing")
+    def test_real_injection(self):
+        for args in [
+            ("read",),
+            ("write",),
+            ("write", True),
+            ("read", False, 8),
+            ("flush",),
+        ]:
+            report = blkdebug.probe(self.root, shutil.which("qemu-io"), *args)
+            self.assertTrue(report["passed"], report)
+
+
+class LabInterface(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def invoke(self, *args):
+        return subprocess.run(
+            [sys.executable, "lab.py", *map(str, args)],
+            capture_output=True,
+            text=True,
+            timeout=25,
+            check=False,
+        )
+
+    def cli(self, *args, code=0):
+        result = self.invoke(*args)
+        self.assertEqual(code, result.returncode, result.stderr + result.stdout)
+        return result.stdout
+
+    def write_lab(self, config):
+        path = self.root / "lab.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        return path
+
+    def simple_config(self, machine=None):
+        return {
+            "schema_version": 1,
+            "results_dir": "results",
+            "kit_dir": "kit",
+            "machines": {
+                "ln": machine
+                or {
+                    "type": "null",
+                    "os": "libernt",
+                    "disposable": True,
+                    "tools": {"sqlite": {"version": "test-sqlite"}},
+                }
+            },
+            "targets": {"libernt": {"machine": "ln"}},
+            "tools": {
+                "sqlite": {
+                    "target": "libernt",
+                    "profiles": {"wal": {}, "crash": {}},
+                }
+            },
+        }
+
+    def full_config(self):
+        config = self.simple_config()
+        config["machines"].update(
+            {
+                "win": {"type": "null", "os": "win11", "disposable": True},
+                "host": {"type": "null", "os": "host"},
+            }
+        )
+        config["targets"].update(
+            {
+                "windows11": {"machine": "win"},
+                "usb-controller": {"machine": "win", "device": "test-device"},
+                "qemu-host": {"machine": "host"},
+            }
+        )
+        config["tools"] = {
+            "driver": {
+                "target": "windows11",
+                "profiles": {
+                    "standard": {"arguments": {"file": "sample.sys"}},
+                    "systematic": {"arguments": {"file": "sample.sys"}},
+                },
+            },
+            "app": {
+                "target": "windows11",
+                "profiles": {
+                    layer: {"arguments": {"file": "probe.exe"}}
+                    for layer in ("basics", "lowres", "cuzz")
+                },
+            },
+            "blkdebug": {
+                "target": "qemu-host",
+                "profiles": {name: {} for name in ("read", "write", "flush", "sector", "second")},
+            },
+            "sqlite": config["tools"]["sqlite"],
+            "fs": {
+                "target": "libernt",
+                "profiles": {
+                    "quiet": {},
+                    "case": {"arguments": {"case": 1}},
+                },
+            },
+            "hlk": {
+                "target": "usb-controller",
+                "profiles": {"device-fundamentals": {}},
+            },
+            "traffic": {
+                "target": "libernt",
+                "profiles": {"duplex": {"arguments": {"peer": "192.168.50.2"}}},
+            },
+            "heap": {
+                "target": "windows11",
+                "profiles": {"snapshots": {"arguments": {"pid": 1234}}},
+            },
+            "power": {
+                "target": "windows11",
+                "profiles": {"sleep-resume": {}},
+            },
+            "fio": {
+                "target": "libernt",
+                "profiles": {"persist": {"timeout": 30}},
+            },
+        }
+        return config
+
+    def test_config_validation_errors(self):
+        cases = []
+        bad = self.simple_config()
+        bad["machines"]["ln"]["type"] = "bogus"
+        cases.append((bad, "machines.ln.type"))
+        bad = self.simple_config()
+        bad["tools"]["sqlite"]["target"] = "absent"
+        cases.append((bad, "tools.sqlite.target"))
+        bad = self.simple_config()
+        bad["tools"]["sqlite"]["profiles"]["wal"]["timeout"] = 0
+        cases.append((bad, "tools.sqlite.profiles.wal.timeout"))
+        bad = self.simple_config()
+        bad["machines"]["ln"]["unexpected"] = True
+        cases.append((bad, "machines.ln.unexpected"))
+        bad = self.simple_config()
+        bad["tools"]["sqlite"]["profiles"]["wal"].setdefault("arguments", {})["case"] = "1"
+        cases.append((bad, "arguments.case"))
+        bad = self.simple_config()
+        bad["schema_version"] = True
+        cases.append((bad, "schema_version"))
+        for config, fragment in cases:
+            lab = self.write_lab(config)
+            result = self.invoke("query", "--lab", lab, "--all")
+            self.assertEqual(2, result.returncode, result.stdout)
+            self.assertIn(fragment, result.stderr)
+        duplicate = self.root / "duplicate.json"
+        duplicate.write_text(
+            '{"machines":{"ln":{"type":"null","type":"null","os":"libernt"}},"targets":{}}',
+            encoding="utf-8",
+        )
+        result = self.invoke("query", "--lab", duplicate, "--all")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("duplicate JSON key", result.stderr)
+
+    def test_invalid_query_and_suite_selections_are_rejected(self):
+        lab = self.write_lab(self.simple_config())
+        result = self.invoke("query", "--lab", lab, "--all", "--tool", "sqlite")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("--all cannot be combined", result.stderr)
+        result = self.invoke("query", "--lab", lab, "--profile", "wal")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("require --tool", result.stderr)
+        result = self.invoke("run", "--lab", lab, "--suite", "sqlite,sqlite", "--plan-only")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("duplicate suite tool", result.stderr)
+
+    def test_plan_only_covers_all_tools_and_writes_nothing(self):
+        lab = self.write_lab(self.full_config())
+        output = self.cli(
+            "run", "--lab", lab, "--suite", "all", "--run-id", "plan", "--plan-only"
+        )
+        for tool in ("driver", "app", "blkdebug", "sqlite", "fs", "hlk", "traffic", "heap", "power", "fio"):
+            self.assertIn(tool + "/", output)
+        self.assertIn("tools represented 10/10", output)
+        self.assertIn("fio/persist: ready", output)
+        self.assertIn("write, verify", output)
+        self.assertIn("hlk/device-fundamentals: unsupported", output)
+        self.assertFalse((self.root / "results").exists())
+
+    def test_null_adapter_end_to_end_suite_run(self):
+        lab = self.write_lab(self.full_config())
+        output = self.cli(
+            "run", "--lab", lab, "--suite", "all", "--run-id", "nullsuite", code=1
+        )
+        self.assertIn("tools accounted 10/10", output)
+        run_root = self.root / "results" / "nullsuite"
+        summary = json.loads((run_root / "summary.json").read_text())
+        self.assertEqual(10, summary["tools_accounted"])
+        self.assertEqual(19, summary["profiles_total"])
+        self.assertEqual(12, summary["counts"].get("passed"))
+        self.assertEqual(7, summary["counts"].get("unsupported"))
+        wal = json.loads((run_root / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("passed", wal["outcome"])
+        self.assertEqual("libernt", wal["target"])
+        self.assertIn("multiwrite01.test", (run_root / "sqlite-wal" / "null-job.txt").read_text())
+        self.assertTrue((run_root / "fio-persist" / "write" / "job.cmd").is_file())
+        self.assertTrue((run_root / "fio-persist" / "verify" / "job.cmd").is_file())
+        hlk = json.loads((run_root / "hlk-device-fundamentals" / "result.json").read_text())
+        self.assertEqual("unsupported", hlk["outcome"])
+        self.assertIn("usb-controller", hlk["target"])
+
+    def test_missing_tool_continues_independent_jobs(self):
+        config = self.simple_config()
+        config["machines"]["ln"]["tools"] = {
+            "sqlite": {"available": False, "version": "missing"},
+            "fs": {"version": "test-fs"},
+        }
+        config["tools"]["fs"] = {
+            "target": "libernt",
+            "profiles": {
+                "quiet": {},
+                "case": {"arguments": {"case": 1}},
+            },
+        }
+        lab = self.write_lab(config)
+        self.cli(
+            "run", "--lab", lab, "--suite", "sqlite,fs", "--run-id", "missing", code=1
+        )
+        summary = json.loads((self.root / "results" / "missing" / "summary.json").read_text())
+        rows = {(row["tool"], row["profile"]): row for row in summary["profiles"]}
+        self.assertEqual("blocked", rows[("sqlite", "wal")]["outcome"])
+        self.assertIn("unavailable", rows[("sqlite", "wal")]["reason"])
+        self.assertEqual("passed", rows[("fs", "quiet")]["outcome"])
+        self.assertTrue((self.root / "results" / "missing" / "fs-quiet" / "job.cmd").is_file())
+
+    def test_unconfigured_required_profile_is_skipped_not_executed(self):
+        config = self.simple_config()
+        del config["tools"]["sqlite"]["profiles"]["crash"]
+        lab = self.write_lab(config)
+        self.cli("run", "--lab", lab, "--suite", "sqlite", "--run-id", "partial", code=1)
+        run_root = self.root / "results" / "partial"
+        summary = json.loads((run_root / "summary.json").read_text())
+        rows = {(row["tool"], row["profile"]): row for row in summary["profiles"]}
+        self.assertEqual("passed", rows[("sqlite", "wal")]["outcome"])
+        self.assertEqual("skipped", rows[("sqlite", "crash")]["outcome"])
+        self.assertIn("not configured", rows[("sqlite", "crash")]["reason"])
+        self.assertFalse((run_root / "sqlite-crash" / "job.cmd").exists())
+        self.assertTrue((run_root / "sqlite-crash" / "result.json").is_file())
+
+    def test_fio_resume_after_interrupted_verify_does_not_repeat_write(self):
+        counter = self.root / "fio-adapter-count"
+        marker = self.root / "verify-failed-once"
+        adapter = self.root / "fio_adapter.py"
+        adapter.write_text(
+            "#!/usr/bin/env python3\n"
+            "import argparse, json\n"
+            "from pathlib import Path\n"
+            "ap = argparse.ArgumentParser()\n"
+            "for name in ('job', 'kit', 'results'):\n"
+            "    ap.add_argument('--' + name)\n"
+            "ap.add_argument('--timeout', type=int)\n"
+            "args = ap.parse_args()\n"
+            f"counter = Path({str(counter)!r})\n"
+            "count = int(counter.read_text()) if counter.exists() else 0\n"
+            "counter.write_text(str(count + 1))\n"
+            "job = Path(args.job).read_text()\n"
+            "verify = '--verify_only=1' in job\n"
+            f"marker = Path({str(marker)!r})\n"
+            "rc = 0\n"
+            "outcome = 'passed'\n"
+            "if verify and not marker.exists():\n"
+            "    marker.write_text('interrupted')\n"
+            "    rc = 2\n"
+            "    outcome = 'blocked'\n"
+            "Path(args.results).mkdir(parents=True, exist_ok=True)\n"
+            "(Path(args.results) / 'result.json').write_text(json.dumps({'outcome': outcome, 'reason': 'phase adapter'}))\n"
+            "raise SystemExit(rc)\n",
+            encoding="utf-8",
+        )
+        adapter.chmod(0o755)
+        config = self.simple_config(
+            {
+                "type": "script",
+                "os": "libernt",
+                "adapter": adapter.name,
+                "disposable": True,
+                "tools": {"fio": {"version": "script-fio"}},
+            }
+        )
+        config["tools"] = {"fio": {"target": "libernt", "profiles": {"persist": {}}}}
+        lab = self.write_lab(config)
+        args = ("run", "--lab", lab, "--tool", "fio", "--profile", "persist", "--target", "libernt", "--run-id", "fio-resume")
+        self.cli(*args, code=1)
+        self.assertEqual("2", counter.read_text())
+        self.cli(*args)
+        self.assertEqual("3", counter.read_text())
+        result = json.loads((self.root / "results" / "fio-resume" / "fio-persist" / "result.json").read_text())
+        phases = {row["phase"]: row for row in result["phases"]}
+        self.assertTrue(phases["write"].get("reused"))
+        self.assertEqual("passed", phases["write"]["outcome"])
+        self.assertEqual("passed", phases["verify"]["outcome"])
+
+    def test_interrupted_fio_checkpoint_is_not_reused_after_machine_identity_change(self):
+        config = self.simple_config()
+        config["machines"]["ln"]["version"] = "build-one"
+        config["machines"]["ln"]["arch"] = "amd64"
+        config["tools"] = {
+            "fio": {"target": "libernt", "profiles": {"persist": {}}}
+        }
+        lab = self.write_lab(config)
+        args = ("run", "--lab", lab, "--tool", "fio", "--profile", "persist", "--target", "libernt", "--run-id", "identity")
+        self.cli(*args)
+        profile = self.root / "results" / "identity" / "fio-persist"
+        shutil.rmtree(profile / "verify")
+        state_path = profile / "state.json"
+        state = json.loads(state_path.read_text())
+        del state["phases"]["verify"]
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        config["machines"]["ln"]["version"] = "build-two"
+        lab.write_text(json.dumps(config), encoding="utf-8")
+        self.cli(*args, code=1)
+        result = json.loads((profile / "result.json").read_text())
+        phases = {row["phase"]: row for row in result["phases"]}
+        self.assertEqual("incomplete", phases["write"]["outcome"])
+        self.assertIn("machine_version", phases["write"]["reason"])
+        self.assertEqual("not-started", phases["verify"]["execution"])
+        self.assertFalse((profile / "verify").exists())
+
+    def test_completed_checkpoint_is_not_reused_after_timeout_configuration_change(self):
+        config = self.simple_config()
+        config["machines"]["ln"]["timeout"] = 10
+        lab = self.write_lab(config)
+        args = ("run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "timeout-identity")
+        self.cli(*args)
+        config["machines"]["ln"]["timeout"] = 20
+        lab.write_text(json.dumps(config), encoding="utf-8")
+        self.cli(*args, code=1)
+        result = json.loads((self.root / "results" / "timeout-identity" / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("incomplete", result["outcome"])
+        self.assertIn("timeout", result["reason"])
+        self.assertIn("use a new run id", result["reason"])
+
+    def test_missing_checkpoint_record_does_not_count_as_passed(self):
+        config = self.simple_config()
+        config["tools"] = {
+            "fio": {"target": "libernt", "profiles": {"persist": {}}}
+        }
+        lab = self.write_lab(config)
+        args = ("run", "--lab", lab, "--tool", "fio", "--profile", "persist", "--target", "libernt", "--run-id", "evidence")
+        self.cli(*args)
+        profile = self.root / "results" / "evidence" / "fio-persist"
+        (profile / "write" / "result.json").unlink()
+        self.cli(*args, code=1)
+        result = json.loads((profile / "result.json").read_text())
+        phases = {row["phase"]: row for row in result["phases"]}
+        self.assertEqual("incomplete", phases["write"]["outcome"])
+        self.assertIn("missing its phase record", phases["write"]["reason"])
+
+    def test_fio_resume_reuses_completed_write_phase(self):
+        config = self.simple_config()
+        config["tools"] = {
+            "fio": {"target": "libernt", "profiles": {"persist": {}}}
+        }
+        lab = self.write_lab(config)
+        args = ("run", "--lab", lab, "--tool", "fio", "--profile", "persist", "--target", "libernt", "--run-id", "resume")
+        self.cli(*args)
+        profile = self.root / "results" / "resume" / "fio-persist"
+        write_record = profile / "write" / "null-job.txt"
+        write_record.write_text("write phase was already complete", encoding="ascii")
+        shutil.rmtree(profile / "verify")
+        state_path = profile / "state.json"
+        state = json.loads(state_path.read_text())
+        del state["phases"]["verify"]
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        self.cli(*args)
+        self.assertEqual("write phase was already complete", write_record.read_text(encoding="ascii"))
+        verify_text = (profile / "verify" / "null-job.txt").read_text(encoding="ascii")
+        self.assertIn("--verify_only=1", verify_text)
+        result = json.loads((profile / "result.json").read_text())
+        self.assertEqual("passed", result["outcome"])
+        phases = {row["phase"]: row for row in result["phases"]}
+        self.assertTrue(phases["write"].get("reused"))
+        self.assertFalse(phases["verify"].get("reused", False))
+
+    def make_counting_adapter(self, outcome="passed", sleep=0, exit_code=0):
+        counter = self.root / "adapter-count"
+        adapter = self.root / "adapter.py"
+        adapter.write_text(
+            "#!/usr/bin/env python3\n"
+            "import argparse, json, time\n"
+            "from pathlib import Path\n"
+            "ap = argparse.ArgumentParser()\n"
+            "for name in ('job', 'kit', 'results'):\n"
+            "    ap.add_argument('--' + name)\n"
+            "ap.add_argument('--timeout', type=int)\n"
+            "args = ap.parse_args()\n"
+            f"counter = Path({str(counter)!r})\n"
+            "count = int(counter.read_text()) if counter.exists() else 0\n"
+            "counter.write_text(str(count + 1))\n"
+            f"time.sleep({sleep})\n"
+            "results = Path(args.results)\n"
+            "results.mkdir(parents=True, exist_ok=True)\n"
+            "(results / 'result.json').write_text(json.dumps({\n"
+            f"    'outcome': {outcome!r},\n"
+            "    'reason': 'counting adapter',\n"
+            "    'version': 'adapter-tool-1',\n"
+            "    'timeout_seen': args.timeout,\n"
+            "    'job_exists': Path(args.job).is_file(),\n"
+            "    'results_entries_at_start': sorted(p.name for p in results.iterdir()),\n"
+            "}))\n"
+            f"raise SystemExit({exit_code})\n",
+            encoding="utf-8",
+        )
+        adapter.chmod(0o755)
+        return adapter, counter
+
+    def script_config(self, adapter, timeout=17):
+        config = self.simple_config(
+            {
+                "type": "script",
+                "os": "libernt",
+                "adapter": adapter.name,
+                "timeout": timeout,
+                "disposable": True,
+                "tools": {"sqlite": {"version": "script-sqlite"}},
+            }
+        )
+        return config
+
+    def test_status_and_collect_do_not_launch_work(self):
+        adapter, counter = self.make_counting_adapter()
+        lab = self.write_lab(self.script_config(adapter))
+        args = ("run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "inspect")
+        self.cli(*args)
+        self.assertEqual("1", counter.read_text())
+        record = json.loads((self.root / "results" / "inspect" / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("passed", record["outcome"])
+        self.assertEqual("adapter-tool-1", record["versions"]["tool"])
+        self.assertTrue(record["adapter_result"]["job_exists"])
+        self.assertEqual([], record["adapter_result"]["results_entries_at_start"])
+        self.assertEqual(17, record["adapter_result"]["timeout_seen"])
+        status = self.cli("status", "--lab", lab, "--run-id", "inspect")
+        self.assertIn("sqlite/wal: passed", status)
+        collected = self.cli("collect", "--lab", lab, "--run-id", "inspect")
+        report = json.loads(collected)
+        self.assertEqual("passed", report["outcome"])
+        self.assertEqual("1", counter.read_text())
+        self.cli(*args)
+        self.assertEqual("1", counter.read_text())
+        record = json.loads((self.root / "results" / "inspect" / "sqlite-wal" / "result.json").read_text())
+        self.assertTrue(record["phases"][0].get("reused"))
+        self.assertTrue(record["phases"][0]["adapter_result"]["job_exists"])
+
+    def test_collect_reclassifies_retained_sqlite_log_evidence(self):
+        adapter, counter = self.make_counting_adapter(outcome="review")
+        lab = self.write_lab(self.script_config(adapter))
+        self.cli(
+            "run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "reclass", code=1
+        )
+        profile = self.root / "results" / "reclass" / "sqlite-wal"
+        log = profile / "adapter" / "harvested" / "run-reclass-sqlite-wal" / "WAL.LOG"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        status = log.with_name("WAL.STATUS")
+        log.write_text("worker output\nSummary: 0 errors out of 5 tests\n", encoding="utf-8")
+        status.write_text("EXIT_ZERO", encoding="utf-8")
+        (profile / "launcher.log").write_text("adapter noise without a verdict\n", encoding="utf-8")
+        collected = self.cli("collect", "--lab", lab, "--run-id", "reclass")
+        report = json.loads(collected)
+        self.assertEqual("passed", report["outcome"])
+        self.assertEqual("passed", report["profiles"][0]["outcome"])
+        log.write_text("worker output\nSummary: 1 errors out of 5 tests\n", encoding="utf-8")
+        status.write_text("FAILED", encoding="utf-8")
+        collected = self.cli("collect", "--lab", lab, "--run-id", "reclass", code=1)
+        report = json.loads(collected)
+        self.assertEqual("failed", report["profiles"][0]["outcome"])
+        self.assertEqual("1", counter.read_text())
+
+    def test_collect_does_not_override_adapter_pass_with_review_only_log(self):
+        adapter, _counter = self.make_counting_adapter()
+        config = self.script_config(adapter)
+        config["tools"] = {"traffic": {"target": "libernt", "profiles": {"listen": {}}}}
+        lab = self.write_lab(config)
+        self.cli(
+            "run", "--lab", lab, "--tool", "traffic", "--profile", "listen", "--target", "libernt", "--run-id", "oracle"
+        )
+        profile = self.root / "results" / "oracle" / "traffic-listen"
+        (profile / "listen.log").write_text("tool output without a parsed oracle\n", encoding="utf-8")
+        (profile / "listen.status").write_text("EXIT_ZERO", encoding="utf-8")
+        collected = self.cli("collect", "--lab", lab, "--run-id", "oracle")
+        report = json.loads(collected)
+        self.assertEqual("passed", report["outcome"])
+        self.assertEqual("passed", report["profiles"][0]["outcome"])
+
+    def test_missing_adapter_result_is_retried_under_same_run_id(self):
+        counter = self.root / "missing-result-count"
+        adapter = self.root / "missing_result_adapter.py"
+        adapter.write_text(
+            "#!/usr/bin/env python3\n"
+            "import argparse, json\n"
+            "from pathlib import Path\n"
+            "ap = argparse.ArgumentParser()\n"
+            "for name in ('job', 'kit', 'results'):\n"
+            "    ap.add_argument('--' + name)\n"
+            "ap.add_argument('--timeout', type=int)\n"
+            "args = ap.parse_args()\n"
+            f"counter = Path({str(counter)!r})\n"
+            "count = int(counter.read_text()) if counter.exists() else 0\n"
+            "count += 1\n"
+            "counter.write_text(str(count))\n"
+            "if count > 1:\n"
+            "    results = Path(args.results)\n"
+            "    results.mkdir(parents=True, exist_ok=True)\n"
+            "    (results / 'result.json').write_text(json.dumps({'outcome': 'passed', 'reason': 'adapter repaired'}))\n"
+            "raise SystemExit(0)\n",
+            encoding="utf-8",
+        )
+        adapter.chmod(0o755)
+        lab = self.write_lab(self.script_config(adapter))
+        args = ("run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "missing-result")
+        self.cli(*args, code=1)
+        self.assertEqual("1", counter.read_text())
+        self.cli(*args)
+        self.assertEqual("2", counter.read_text())
+        record = json.loads((self.root / "results" / "missing-result" / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("passed", record["outcome"])
+        self.assertEqual("adapter repaired", record["phases"][0]["reason"])
+
+    def test_script_prerequisite_exit_is_blocked_and_recorded(self):
+        adapter, _counter = self.make_counting_adapter(outcome="blocked", exit_code=2)
+        lab = self.write_lab(self.script_config(adapter))
+        self.cli(
+            "run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "prereq", code=1
+        )
+        record = json.loads((self.root / "results" / "prereq" / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("blocked", record["outcome"])
+        self.assertEqual(2, record["adapter_returncode"])
+        self.assertEqual("incomplete", record["execution"])
+        self.assertIn("counting adapter", record["reason"])
+
+    def test_script_timeout_is_enforced_by_runner(self):
+        adapter, _counter = self.make_counting_adapter(sleep=8)
+        lab = self.write_lab(self.script_config(adapter, timeout=1))
+        self.cli(
+            "run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "timeout", code=1
+        )
+        record = json.loads((self.root / "results" / "timeout" / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("timeout", record["outcome"])
+        self.assertLess(record["duration_seconds"], 6)
+        self.assertTrue((self.root / "results" / "timeout" / "sqlite-wal" / "adapter.stdout").is_file())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group interruption test")
+    def test_interrupt_marks_phase_incomplete_and_kills_adapter(self):
+        pid_path = self.root / "adapter.pid"
+        adapter = self.root / "sleeping_adapter.py"
+        adapter.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, time\n"
+            "from pathlib import Path\n"
+            f"Path({str(pid_path)!r}).write_text(str(os.getpid()))\n"
+            "time.sleep(30)\n",
+            encoding="utf-8",
+        )
+        adapter.chmod(0o755)
+        config = self.script_config(adapter, timeout=20)
+        lab = self.write_lab(config)
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "lab.py",
+                "run",
+                "--lab",
+                str(lab),
+                "--tool",
+                "sqlite",
+                "--profile",
+                "wal",
+                "--target",
+                "libernt",
+                "--run-id",
+                "interrupt",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + 5
+        while not pid_path.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(pid_path.is_file())
+        process.send_signal(signal.SIGINT)
+        _stdout, stderr = process.communicate(timeout=5)
+        self.assertEqual(130, process.returncode)
+        self.assertIn("interrupted", stderr.decode("utf-8", errors="replace"))
+        adapter_pid = int(pid_path.read_text())
+        alive = True
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                os.kill(adapter_pid, 0)
+            except ProcessLookupError:
+                alive = False
+                break
+            time.sleep(0.05)
+        self.assertFalse(alive)
+        state = json.loads((self.root / "results" / "interrupt" / "sqlite-wal" / "state.json").read_text())
+        self.assertEqual("incomplete", state["phases"]["wal"]["state"])
+        self.assertEqual("incomplete", state["phases"]["wal"]["outcome"])
+        status = self.cli("status", "--lab", lab, "--run-id", "interrupt")
+        self.assertIn("sqlite/wal: incomplete", status)
+
+    def test_disabled_machine_and_exec_machine_are_clean_resolution_states(self):
+        disabled = self.simple_config({"type": "null", "os": "libernt", "enabled": False})
+        lab = self.write_lab(disabled)
+        self.cli(
+            "run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "disabled", code=1
+        )
+        record = json.loads((self.root / "results" / "disabled" / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("skipped", record["outcome"])
+        self.assertIn("disabled", record["reason"])
+
+        exec_config = self.simple_config({"type": "exec", "os": "libernt"})
+        lab = self.write_lab(exec_config)
+        output = self.cli(
+            "run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "execplan", "--plan-only"
+        )
+        if os.name == "nt":
+            self.assertIn("sqlite/wal: ready", output)
+        else:
+            self.assertIn("sqlite/wal: unsupported", output)
+            self.assertIn("exec machines require a Windows host", output)
+
+
+    def make_vmstyle_adapter(self, job_rc, statuses):
+        adapter = self.root / "vm-adapter.py"
+        adapter.write_text(
+            "#!/usr/bin/env python3\n"
+            "import argparse, json\n"
+            "from pathlib import Path\n"
+            "ap = argparse.ArgumentParser()\n"
+            "for name in ('job', 'kit', 'results'):\n"
+            "    ap.add_argument('--' + name)\n"
+            "ap.add_argument('--timeout', type=int)\n"
+            "args = ap.parse_args()\n"
+            "results = Path(args.results)\n"
+            "results.mkdir(parents=True, exist_ok=True)\n"
+            "(results / 'result.json').write_text(json.dumps({\n"
+            "    'status': 'completed',\n"
+            "    'exit_code': 0,\n"
+            f"    'job_exit_code': {job_rc},\n"
+            f"    'job_status_files': {statuses},\n"
+            "}))\n"
+            "raise SystemExit(0)\n",
+            encoding="utf-8",
+        )
+        adapter.chmod(0o755)
+        return adapter
+
+    def test_vm_adapter_kit_oracle_maps_negative_verdicts(self):
+        # Adapters that only harvest the guest job's own artifacts supply no
+        # outcome of their own; the kit-level exit codes are definitive evidence.
+        adapter = self.make_vmstyle_adapter(2, {"RESULTS/job.status": "FAILED"})
+        lab = self.write_lab(self.script_config(adapter))
+        self.cli(
+            "run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "kitoracle", code=1
+        )
+        record = json.loads((self.root / "results" / "kitoracle" / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("blocked", record["outcome"])
+        self.assertIn("missing prerequisite", record["reason"])
+
+        adapter = self.make_vmstyle_adapter(1, {"RESULTS/job.status": "FAILED"})
+        lab = self.write_lab(self.script_config(adapter))
+        self.cli(
+            "run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "kitfail", code=1
+        )
+        record = json.loads((self.root / "results" / "kitfail" / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("failed", record["outcome"])
+
+        # A bare EXIT_ZERO without a log oracle is not a pass: it stays review.
+        adapter = self.make_vmstyle_adapter(0, {"RESULTS/job.status": "EXIT_ZERO"})
+        lab = self.write_lab(self.script_config(adapter))
+        self.cli(
+            "run", "--lab", lab, "--tool", "sqlite", "--profile", "wal", "--target", "libernt", "--run-id", "kitreview", code=1
+        )
+        record = json.loads((self.root / "results" / "kitreview" / "sqlite-wal" / "result.json").read_text())
+        self.assertEqual("review", record["outcome"])
+
+    def test_sample_config_and_targeted_query(self):
+        output = self.cli(
+            "query", "--lab", "lab.sample.json", "--tool", "hlk", "--target", "usb-controller"
+        )
+        data = json.loads(output)
+        self.assertEqual("hlk", data["tool"])
+        self.assertEqual("usb-controller", data["target"])
+        self.assertEqual("unsupported", data["resolutions"][0]["state"])
+        self.assertEqual("usb-controller", data["resolutions"][0]["target"])
+
+
+if __name__ == "__main__":
+    unittest.main()
