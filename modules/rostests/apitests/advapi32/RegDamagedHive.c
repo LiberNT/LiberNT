@@ -77,6 +77,12 @@ static VOID ValueCountWraps(PHIVE_FILE Hive)
     *Field(Hive->First, KEY_VALUE_COUNT) = 0x40000001;
 }
 
+static VOID ValueListUncounted(PHIVE_FILE Hive)
+{
+    *Field(Hive->First, KEY_VALUE_COUNT) = 0;
+    *Field(Hive->First, KEY_VALUE_LIST) = 0x21;
+}
+
 static VOID SubkeyListOutside(PHIVE_FILE Hive)
 {
     *Field(Hive->First, KEY_SUBKEY_LIST) = 0x00400020;
@@ -259,6 +265,7 @@ static const struct
     { "value list inside of a cell", ValueListInsideCell, ERROR_SUCCESS, { 7, 1, 0 }, WHOLE },
     { "value list of another key", ValueListShared, ERROR_SUCCESS, WHOLE, { 7, 1, 0 } },
     { "value count that wraps", ValueCountWraps, ERROR_SUCCESS, { 7, 1, 0 }, WHOLE },
+    { "value list without values", ValueListUncounted, ERROR_SUCCESS, { 7, 1, 0 }, WHOLE },
     { "subkey list outside of the hive", SubkeyListOutside, ERROR_SUCCESS, { 7, 0, 4 }, WHOLE },
     { "class outside of the hive", ClassOutside, ERROR_SUCCESS, { 0, 1, 4 }, WHOLE },
     { "class longer than its cell", ClassTooLong, ERROR_SUCCESS, { 0, 1, 4 }, WHOLE },

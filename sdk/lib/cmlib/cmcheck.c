@@ -923,6 +923,13 @@ CmpValidateValueList(
             DPRINT1("%u values removed in the list\n", ValuesRemoved);
         }
     }
+    else if (ValueListCell != HCELL_NIL)
+    {
+        DPRINT1("The key has no values but a value list, resetting it\n");
+        if (!Hive->ReadOnly)
+            HvMarkCellDirty(Hive, CurrentCell, FALSE);
+        CellData->u.KeyNode.ValueList.List = HCELL_NIL;
+    }
 
     return CM_CHECK_REGISTRY_GOOD;
 }

@@ -534,6 +534,25 @@ FreeDamaged(ULONG Kind)
         CHECK(CountCells(&Hive.Hive, Stable) == Cells);
 }
 
+static VOID
+LoadUncounted(ULONG Index)
+{
+    PCHILD_LIST List;
+    IMAGE Image;
+    CMHIVE Hive;
+
+    BuildImage(&Image, HSYS_MINOR);
+    List = &((PCM_KEY_NODE)Data(&Image, Image.Root))->ValueList;
+    List->Count = 0;
+    List->List = Index;
+    LoadImage(&Image, &Hive);
+    CHECK(CmCheckRegistry(&Hive, CHECK_FLAGS) == CM_CHECK_REGISTRY_GOOD);
+    List = RootValues(&Hive.Hive);
+    CHECK(List->Count == 0);
+    CHECK(List->List == HCELL_NIL);
+    CHECK((Hive.Hive.DirtyCount != 0) == (Index != HCELL_NIL));
+}
+
 static ULONG
 Run(const char *Name, const char *Detail, VOID (*Test)(ULONG), ULONG Argument)
 {
@@ -581,6 +600,9 @@ main(void)
         Failed += Run("dirty", DamageNames[Kind], DirtyDamaged, Kind);
         Failed += Run("free", DamageNames[Kind], FreeDamaged, Kind);
     }
+    Failed += Run("no values", "no list", LoadUncounted, HCELL_NIL);
+    Failed += Run("no values", "list outside of the hive", LoadUncounted, OUTSIDE);
+    Failed += Run("no values", "odd list index", LoadUncounted, 0x21);
     printf("value_cells: %u cases, %u failed\n", (unsigned)Cases, (unsigned)Failed);
     return Failed != 0;
 }
