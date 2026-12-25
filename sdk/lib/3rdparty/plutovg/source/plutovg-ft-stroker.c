@@ -259,6 +259,8 @@ static PVG_FT_Error ft_stroke_border_grow(PVG_FT_StrokeBorder border,
             goto Exit;
         }
 
+        border->points = new_pts;
+
         new_tags = (PVG_FT_Byte*)realloc(border->tags,
                                          cur_max * sizeof(PVG_FT_Byte));
         if (!new_tags) {
@@ -267,7 +269,6 @@ static PVG_FT_Error ft_stroke_border_grow(PVG_FT_StrokeBorder border,
         }
 
         border->max_points = cur_max;
-        border->points = new_pts;
         border->tags = new_tags;
     }
 
