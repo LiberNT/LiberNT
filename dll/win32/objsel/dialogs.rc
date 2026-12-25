@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Dialogs and icons of the object picker
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
 IDI_USER ICON "res/person.ico"
