@@ -12,6 +12,12 @@
 enum { WAITING, FOLLOWING, FENCES };
 enum { KEPT, FREED, PARTLY_FREED, REPLACED, CASES };
 
+struct RANGE
+{
+    D3DGPU_VIRTUAL_ADDRESS Address;
+    UINT64 Size;
+};
+
 static const char *const CaseNames[CASES] = { "kept", "freed", "partly freed", "replaced" };
 
 static PFND3DKMT_RESERVEGPUVIRTUALADDRESS pfnReserve;
@@ -44,6 +50,7 @@ static NTSTATUS SignalValue(D3DKMT_HANDLE Device, D3DKMT_HANDLE Fence, UINT64 Va
     return pfnSignal(&Signal);
 }
 
+/* Address is also set when the range is reserved but waiting for the paging queue failed. */
 static NTSTATUS ReserveRange(D3DKMT_HANDLE Device, const D3DKMT_CREATEPAGINGQUEUE *Queue, D3DGPU_VIRTUAL_ADDRESS Base, D3DGPU_VIRTUAL_ADDRESS *Address)
 {
     D3DDDI_RESERVEGPUVIRTUALADDRESS Reserve;
@@ -96,50 +103,81 @@ static NTSTATUS QueueUnmap(D3DKMT_HANDLE Device, D3DKMT_HANDLE Context, D3DKMT_H
     return pfnUpdate(&Update);
 }
 
-static void TestCase(UINT Case, D3DKMT_HANDLE Adapter, D3DKMT_HANDLE Device, D3DKMT_HANDLE Context, const D3DKMT_CREATEPAGINGQUEUE *Queue,
-                     const D3DKMT_HANDLE *Fences, volatile const UINT64 *const *Values, D3DGPU_VIRTUAL_ADDRESS Following)
+/* Returns TRUE when both fences are at Value + 1, so that the next case can use them. Left is what the caller has to free. */
+static BOOL TestCase(UINT Case, D3DKMT_HANDLE Adapter, D3DKMT_HANDLE Device, D3DKMT_HANDLE Context, const D3DKMT_CREATEPAGINGQUEUE *Queue,
+                     const D3DKMT_HANDLE *Fences, volatile const UINT64 *const *Values, D3DGPU_VIRTUAL_ADDRESS Following, struct RANGE *Left)
 {
     UINT64 Value = Case * 2 + 1;
     D3DGPU_VIRTUAL_ADDRESS Address, Replacement = 0;
+    BOOL Reusable = TRUE;
     NTSTATUS Status;
 
     Status = ReserveRange(Device, Queue, 0, &Address);
     ok(NT_SUCCESS(Status) && Address != 0, "%s: reservation: 0x%08lx\n", CaseNames[Case], Status);
-    if (!Address)
-        return;
+    Left->Address = Address;
+    Left->Size = Address ? RANGE_SIZE : 0;
+    if (!NT_SUCCESS(Status) || !Address)
+        return FALSE;
     Status = QueueUnmap(Device, Context, Fences[WAITING], Value, Address);
     ok(Status == STATUS_SUCCESS, "%s: waiting update: 0x%08lx\n", CaseNames[Case], Status);
+    if (Status != STATUS_SUCCESS)
+        return FALSE;
     Status = QueueUnmap(Device, Context, Fences[FOLLOWING], Value, Following);
     ok(Status == STATUS_SUCCESS, "%s: following update: 0x%08lx\n", CaseNames[Case], Status);
+    if (Status != STATUS_SUCCESS)
+        return FALSE;
     ok(*Values[WAITING] == Value - 1, "%s: the fence is at %I64u before its value is reached\n", CaseNames[Case], *Values[WAITING]);
 
     if (Case != KEPT)
     {
-        Status = FreeRange(Adapter, Address, Case == PARTLY_FREED ? RANGE_SIZE / 2 : RANGE_SIZE);
+        UINT64 Size = Case == PARTLY_FREED ? RANGE_SIZE / 2 : RANGE_SIZE;
+
+        Status = FreeRange(Adapter, Address, Size);
         ok(Status == STATUS_SUCCESS, "%s: freeing the range: 0x%08lx\n", CaseNames[Case], Status);
+        if (Status == STATUS_SUCCESS)
+        {
+            Left->Address += Size;
+            Left->Size -= Size;
+        }
     }
-    if (Case == REPLACED)
+    if (Case == REPLACED && !Left->Size)
     {
         Status = ReserveRange(Device, Queue, Address, &Replacement);
         ok(NT_SUCCESS(Status) && Replacement == Address, "%s: new reservation: 0x%08lx at %#I64x, freed %#I64x\n", CaseNames[Case], Status, Replacement, Address);
+        Left->Address = Replacement;
+        Left->Size = Replacement ? RANGE_SIZE : 0;
+        Reusable = NT_SUCCESS(Status);
     }
 
     Status = SignalValue(Device, Fences[FOLLOWING], Value);
     ok(Status == STATUS_SUCCESS, "%s: signal for the following update: 0x%08lx\n", CaseNames[Case], Status);
+    if (Status != STATUS_SUCCESS)
+        return FALSE;
     Status = SignalValue(Device, Fences[WAITING], Value);
     ok(Status == STATUS_SUCCESS, "%s: signal for the waiting update: 0x%08lx\n", CaseNames[Case], Status);
+    if (Status != STATUS_SUCCESS)
+        return FALSE;
     /* Updates of one context run in order, so the first one is over when the second one signals. */
     Status = WaitValue(Device, Fences[FOLLOWING], Value + 1);
     ok(Status == STATUS_SUCCESS, "%s: waiting for the following update: 0x%08lx\n", CaseNames[Case], Status);
+    if (Status != STATUS_SUCCESS)
+        return FALSE;
     ok(*Values[WAITING] == Value + 1, "%s: the finished update left its fence at %I64u, expected %I64u\n", CaseNames[Case], *Values[WAITING], Value + 1);
 
     if (*Values[WAITING] != Value + 1)
-        SignalValue(Device, Fences[WAITING], Value + 1);
-    if (Case == KEPT || Replacement)
-        Status = FreeRange(Adapter, Address, RANGE_SIZE);
-    else if (Case == PARTLY_FREED)
-        Status = FreeRange(Adapter, Address + RANGE_SIZE / 2, RANGE_SIZE / 2);
-    ok(Status == STATUS_SUCCESS, "%s: freeing what is left: 0x%08lx\n", CaseNames[Case], Status);
+    {
+        Status = SignalValue(Device, Fences[WAITING], Value + 1);
+        ok(Status == STATUS_SUCCESS, "%s: signal in place of the update: 0x%08lx\n", CaseNames[Case], Status);
+        if (Status != STATUS_SUCCESS)
+            return FALSE;
+    }
+    if (Left->Size)
+    {
+        Status = FreeRange(Adapter, Left->Address, Left->Size);
+        ok(Status == STATUS_SUCCESS, "%s: freeing what is left: 0x%08lx\n", CaseNames[Case], Status);
+        Left->Size = 0;
+    }
+    return Reusable;
 }
 
 START_TEST(gpuva_update)
@@ -148,6 +186,7 @@ START_TEST(gpuva_update)
     D3DKMT_HANDLE Adapter, Device, Fences[FENCES] = { 0 };
     volatile const UINT64 *Values[FENCES] = { NULL };
     D3DGPU_VIRTUAL_ADDRESS Following = 0;
+    struct RANGE Left = { 0 };
     D3DKMT_CREATEPAGINGQUEUE Queue;
     D3DKMT_CREATECONTEXTVIRTUAL Context;
     NTSTATUS Status;
@@ -206,28 +245,42 @@ START_TEST(gpuva_update)
     if (NT_SUCCESS(Status))
     {
         Status = ReserveRange(Device, &Queue, 0, &Following);
-        if (!NT_SUCCESS(Status))
+        if (NT_SUCCESS(Status))
+        {
+            for (Index = 0; Index < CASES; Index++)
+            {
+                if (!TestCase(Index, Adapter, Device, Context.hContext, &Queue, Fences, Values, Following, &Left))
+                    break;
+            }
+        }
+        else if (Following)
+            ok(FALSE, "waiting for the following range: 0x%08lx\n", Status);
+        else
             skip("the adapter has no GPU virtual address space: 0x%08lx\n", Status);
     }
-    if (Following)
-    {
-        for (Index = 0; Index < CASES; Index++)
-            TestCase(Index, Adapter, Device, Context.hContext, &Queue, Fences, Values, Following);
-        Status = FreeRange(Adapter, Following, RANGE_SIZE);
-        ok(Status == STATUS_SUCCESS, "freeing the following range: 0x%08lx\n", Status);
-    }
 
+    /* A case that failed can leave updates waiting. They end with their context and their fences, before their ranges are freed. */
+    if (Context.hContext)
+    {
+        D3DKMT_DESTROYCONTEXT Destroy = { Context.hContext };
+
+        D3DKMTDestroyContext(&Destroy);
+    }
     for (Index = 0; Index < FENCES; Index++)
     {
         D3DKMT_DESTROYSYNCHRONIZATIONOBJECT Destroy = { Fences[Index] };
 
         if (Fences[Index]) D3DKMTDestroySynchronizationObject(&Destroy);
     }
-    if (Context.hContext)
+    if (Left.Size)
     {
-        D3DKMT_DESTROYCONTEXT Destroy = { Context.hContext };
-
-        D3DKMTDestroyContext(&Destroy);
+        Status = FreeRange(Adapter, Left.Address, Left.Size);
+        ok(Status == STATUS_SUCCESS, "freeing the range of the failed case: 0x%08lx\n", Status);
+    }
+    if (Following)
+    {
+        Status = FreeRange(Adapter, Following, RANGE_SIZE);
+        ok(Status == STATUS_SUCCESS, "freeing the following range: 0x%08lx\n", Status);
     }
     if (Queue.hPagingQueue)
     {
