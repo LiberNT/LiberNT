@@ -59,6 +59,30 @@ if(TARGET msado15_idlheader)
     add_dependencies(host_tests_build msado15_idlheader)
 endif()
 
+if(TARGET rpcrt4_epm_c_header)
+    add_dependencies(host_tests_build rpcrt4_epm_c_header)
+endif()
+
+if(TARGET bugcodes)
+    add_dependencies(host_tests_build bugcodes)
+endif()
+
+if(TARGET services_svcctl_s_header)
+    add_dependencies(host_tests_build services_svcctl_s_header)
+endif()
+
+if(TARGET umpnpmgr_rpc_headers)
+    add_dependencies(host_tests_build umpnpmgr_rpc_headers)
+endif()
+
+if(TARGET eventlog_eventlogrpc_s_header)
+    add_dependencies(host_tests_build eventlog_eventlogrpc_s_header)
+endif()
+
+if(TARGET wineheaders)
+    add_dependencies(host_tests_build wineheaders)
+endif()
+
 add_custom_target(host_tests
     COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${HOST_TEST_BUILD_DIR}
             --output-on-failure --parallel ${HOST_TEST_JOBS}
