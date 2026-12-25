@@ -946,6 +946,12 @@ NtGdiSetDIBitsToDeviceInternal(
     }
     else
     {
+        if (!IntIsDibBitCount(bmi->bmiHeader.biBitCount))
+        {
+            ret = 0;
+            goto Exit;
+        }
+
         cjNeeded = (((ULONGLONG)(ULONG)bmi->bmiHeader.biWidth * bmi->bmiHeader.biBitCount + 31) & ~31ULL) >> 3;
         cjNeeded *= (ULONG)lBandHeight;
     }
@@ -989,7 +995,7 @@ NtGdiSetDIBitsToDeviceInternal(
                                       BitmapFormat(bmi->bmiHeader.biBitCount,
                                                    bmi->bmiHeader.biCompression),
                                       bTopDown ? BMF_TOPDOWN : 0,
-                                      bCompressed ? (ULONG)cjNeeded : bmi->bmiHeader.biSizeImage,
+                                      (ULONG)cjNeeded,
                                       Bits,
                                       0);
 

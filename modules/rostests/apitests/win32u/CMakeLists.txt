@@ -38,6 +38,7 @@ list(APPEND SOURCE
     ntgdi/NtGdiSetDIBitsToDeviceInternal.c
     ntgdi/NtGdiSetPixel.c
     ntgdi/NtGdiTransformPoints.c
+    ntgdi/SetDIBitsFormats.c
 
 #    ntuser/NtUserCallHwnd.c
 #    ntuser/NtUserCallHwndLock.c

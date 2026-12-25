@@ -37,6 +37,7 @@ extern void func_NtGdiSetBitmapBits(void);
 extern void func_NtGdiSetDIBitsToDeviceInternal(void);
 extern void func_NtGdiSetPixel(void);
 extern void func_NtGdiTransformPoints(void);
+extern void func_SetDIBitsFormats(void);
 //extern void func_NtUserCallHwnd(void);
 //extern void func_NtUserCallHwndLock(void);
 //extern void func_NtUserCallHwndOpt(void);
@@ -114,6 +115,7 @@ const struct test winetest_testlist[] =
     { "NtGdiSetDIBitsToDeviceInternal", func_NtGdiSetDIBitsToDeviceInternal },
     { "NtGdiSetPixel", func_NtGdiSetPixel },
     { "NtGdiTransformPoints", func_NtGdiTransformPoints },
+    { "SetDIBitsFormats", func_SetDIBitsFormats },
 
     /* ntuser */
     //{ "NtUserCallHwnd", func_NtUserCallHwnd },
