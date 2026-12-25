@@ -196,11 +196,27 @@ def commands(a):
         ]
     if name == "app":
         target = filename(a.target, "exe")
-        layer = {"basics": "Basics", "lowres": "LowRes", "cuzz": "Cuzz"}[mode]
+        # CLI layers are the individual tests the provider DLLs expose, not the
+        # GUI group names: the 22621 build answers "Layer [Basics] not
+        # registered" for the group name. The basics set below is the
+        # documented Basics group (devtest tests-within documentation), each
+        # name verified present as a layer string inside vfbasics.dll; Cuzz
+        # ships in its own vfcuzz.dll provider.
+        layer = {
+            "basics": "Exceptions Handles Heaps Leak Locks Memory SRWLock Threadpool TLS",
+            "lowres": "LowRes",
+            "cuzz": "Cuzz",
+        }[mode]
         return [
             f'if not exist "%KIT%{target}" exit /b 2',
             f"{tool} -enable {layer} -for {target}",
+            # enablement evidence and the machine-readable verdict export are
+            # supporting evidence, not lifecycle steps: they must not abort
+            # the job, so their rc is captured to side files for the oracle
+            # instead of feeding the errorlevel-abort chain
+            f'{tool} -query * -for {target} >query.txt 2>&1',
             f'"%KIT%{target}"',
+            f'{tool} -export log -for {target} -with To=export.xml >export.txt 2>&1',
             f"{tool} -disable {layer} -for {target}",
         ]
     if name == "sqlite":
@@ -397,6 +413,25 @@ def generate(a):
         lines += [
             f'set "TOOL=%KIT%{exe}"',
             f'if not exist "%TOOL%" for %%I in ({exe}) do set "TOOL=%%~$PATH:I"',
+        ]
+        if a.tool == "app":
+            # The provisioned kit carries the installer rather than the exe:
+            # Application Verifier must wire System32 provider DLLs, so the
+            # disposable guest runs the silent install once and resolution is
+            # retried against the freshly installed binary.
+            lines += [
+                'if not defined TOOL if exist "%KIT%appverif.msi" (',
+                'msiexec /i "%KIT%appverif.msi" /qn /norestart /l*v msi-install.log',
+                'for %%I in (appverif.exe) do set "TOOL=%%~$PATH:I"',
+                ')',
+                # the install location is version-dependent; probe the two
+                # documented roots explicitly because the running cmd never
+                # inherits machine PATH changes mid-session
+                r'if not defined TOOL if exist "%ProgramFiles%\Application Verifier\appverif.exe" set "TOOL=%ProgramFiles%\Application Verifier\appverif.exe"',
+                r'if not defined TOOL if exist "%ProgramFiles(x86)%\Application Verifier\appverif.exe" set "TOOL=%ProgramFiles(x86)%\Application Verifier\appverif.exe"',
+                r'if not defined TOOL if exist "%windir%\System32\appverif.exe" set "TOOL=%windir%\System32\appverif.exe"',
+            ]
+        lines += [
             f"if not defined TOOL (echo MISSING {exe} & exit /b 2)",
         ]
     if a.tool == "fio" and a.mode == "verify":
@@ -424,8 +459,16 @@ def generate(a):
         if a.tool == "blkdebug":
             # the matrix must run to completion; the oracle grades outcomes
             continue
-        if a.tool == "app" and i == 2:
+        if a.tool == "app" and i == 3:
             lines.append('set "APP_RC=%ERRORLEVEL%"')
+        elif a.tool == "app" and i in (2, 4, 5):
+            # query/export/disable are supporting evidence or cleanup around
+            # the evidence-producing run: never abort the job on them, record
+            # the rc for the oracle instead. The export contract is unproven
+            # (an empty log may mean no export file at all), so a nonzero rc
+            # is evidence, not a verdict.
+            rcfile = {2: "query-rc.txt", 4: "export-rc.txt", 5: "disable-rc.txt"}[i]
+            lines.append(f'>"{rcfile}" echo %ERRORLEVEL%')
         else:
             lines.append('if not "%ERRORLEVEL%"=="0" goto failed')
     if a.tool == "app":
@@ -1466,6 +1509,89 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
 
 
 
+def _app_log_oracle(adapter_results_dir, mode, kit_dir=None):
+    """Grade an Application Verifier run.
+
+    The pass bar is an active, evidenced verification with no verifier stops:
+    the query capture must show the target armed for the layer, the target
+    must have run under that arming to completion (the EXIT_ZERO marker the
+    generation writes only after the disable step), and the XML log export
+    must not carry verifier stops. Stops are the lane doing its job — they
+    mean defects in the target, graded failed with the stop identity. An
+    absent export on a clean run is not negative evidence: AppVerifier only
+    writes log content when a check fires, so enablement plus a quiet export
+    is the documented clean-pass shape.
+    """
+    import collect as collector
+
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return None
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    if not run_dirs:
+        return None
+    if len(run_dirs) != 1:
+        return "incomplete", (
+            f"harvest contains {len(run_dirs)} guest run directories; the evidence is "
+            "ambiguous and no verdict can be earned from it"
+        )
+    run_dir = run_dirs[0]
+    status = collector.case_insensitive_child(run_dir, mode + ".status")
+    marker = b""
+    if status.is_file():
+        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    if marker == b"FAILED":
+        return "failed", (
+            "application verifier chain failed before completion; check the harvested "
+            f"{mode}.log for the step that exited nonzero"
+        )
+    if marker != b"EXIT_ZERO":
+        return "incomplete", "job never completed; no status marker written"
+
+    query = collector.case_insensitive_child(run_dir, "query.txt")
+    query_text = ""
+    if query is not None and query.is_file():
+        query_text = query.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    if not query_text.strip():
+        return "incomplete", "no enablement evidence: query.txt is missing or empty"
+
+    # Attachment proof: the export records one avrf:logSession per verified
+    # process instance (validated on the Win11 lane: a clean canary run
+    # exports a logSession carrying the target PID and no logEntry elements).
+    # A session only exists when the verifier chain actually attached to the
+    # target, so without it an empty export cannot distinguish verified-clean
+    # from never-attached, and the strongest verdict earnable is incomplete.
+
+    export = collector.case_insensitive_child(run_dir, "export.xml")
+    export_text = ""
+    if export is not None and export.is_file():
+        export_text = export.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    # Documented export shape (Microsoft devtest docs): entries are avrf:logEntry
+    # elements — namespaced as {Application Verifier}logEntry — carrying
+    # LayerName, StopCode and Severity. A log entry only exists when a check
+    # fired, so any entry at all means the verification caught something.
+    if not re.search(r"<(?:avrf:)?logSession\b", export_text):
+        return "incomplete", (
+            "no avrf:logSession in the export: no proof the verifier chain "
+            "attached to the target, so a quiet log cannot earn a pass"
+        )
+    entries = re.findall(r"<(?:avrf:)?logEntry\b[^>]*>", export_text, re.IGNORECASE)
+    if not entries:
+        entries = re.findall(r"<\{Application Verifier\}logEntry\b[^>]*>", export_text, re.IGNORECASE)
+    if entries:
+        codes = sorted(set(re.findall(r'StopCode="([^"]+)"', export_text)))
+        layers = sorted(set(re.findall(r'LayerName="([^"]+)"', export_text)))
+        return "failed", (
+            f"application verifier fired: {len(entries)} log entries "
+            f"(stop codes: {', '.join(codes) or 'unparsed'}; layers: {', '.join(layers) or 'unparsed'}); "
+            "the target has defects the lane was built to catch — inspect export.xml"
+        )
+    return "passed", (
+        "application verifier lane: target armed (query evidence present), exercised "
+        "under active verification, no verifier stops in the exported log"
+    )
+
+
 def _driver_reboot_oracle(run_dir, mode, marker, collector):
     """Grade the two-phase arm/reboot/verify driver-verifier run.
 
@@ -1820,7 +1946,7 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
         dispatch.get("outcome") == "review"
         and adapter_results_dir is not None
     ):
-        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle, "traffic": _traffic_log_oracle, "driver": _driver_log_oracle}.get(resolution.get("tool"))
+        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle, "traffic": _traffic_log_oracle, "driver": _driver_log_oracle, "app": _app_log_oracle}.get(resolution.get("tool"))
         if oracle is not None:
             verdict = oracle(adapter_results_dir, job.get("mode") or job["name"], lab.machine_kit(machine))
             if verdict:

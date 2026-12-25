@@ -213,9 +213,12 @@ def process_alive(pid):
 
 def sha256_file(path):
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for data in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(data)
+    try:
+        with path.open("rb") as handle:
+            for data in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(data)
+    except OSError as exc:
+        raise MkNoaluError(f"cannot hash {path}: {exc}") from exc
     return digest.hexdigest()
 
 
@@ -437,12 +440,10 @@ class FuseExport:
         self.size = size
         self.pid = None
         self.closed = False
-        self.mountpoint_created = False
 
     def start(self):
         try:
             self.mountpoint.touch(exist_ok=False)
-            self.mountpoint_created = True
         except OSError as exc:
             raise MkNoaluError(f"cannot create FUSE mountpoint file {self.mountpoint}: {exc}") from exc
         command = [
@@ -472,6 +473,18 @@ class FuseExport:
         except OSError as exc:
             raise MkNoaluError(f"cannot run qemu-storage-daemon: {exc}") from exc
 
+        def recover_pidfile():
+            try:
+                self.pid = read_pidfile(self.pidfile)
+            except MkNoaluError:
+                pass
+
+        def reap_after_kill():
+            try:
+                proc.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+
         def fail_start(message):
             cleanup_errors = self.close()
             if cleanup_errors:
@@ -482,11 +495,19 @@ class FuseExport:
             stdout, stderr = proc.communicate(timeout=STORAGE_DAEMON_TIMEOUT)
         except subprocess.TimeoutExpired:
             proc.kill()
-            proc.communicate()
+            reap_after_kill()
+            recover_pidfile()
             fail_start(
                 f"qemu-storage-daemon startup timed out after {STORAGE_DAEMON_TIMEOUT} seconds"
             )
+        except BaseException:
+            proc.kill()
+            reap_after_kill()
+            recover_pidfile()
+            self.close()
+            raise
         if proc.returncode:
+            recover_pidfile()
             detail = detail_text(stderr or stdout)
             fail_start(f"qemu-storage-daemon failed ({proc.returncode}): {detail}")
         try:
@@ -512,23 +533,14 @@ class FuseExport:
         except OSError:
             return False
         first = cmdline.split(b"\0", 1)[0]
-        if b"qemu-storage-daemon" in first:
-            return True
-        try:
-            executable = os.readlink(f"/proc/{self.pid}/exe")
-        except OSError:
+        if b"qemu-storage-daemon" not in first:
             return False
-        return os.path.realpath(executable) == os.path.realpath(self.qsd)
+        return os.fsencode(str(self.pidfile)) in cmdline
 
     def unmount_once(self):
         return run_cleanup_command(
             [self.fusermount, "-u", str(self.mountpoint)], CLEANUP_TIMEOUT
         )
-
-    @staticmethod
-    def unmount_was_absent(detail):
-        lowered = detail.lower()
-        return "not mounted" in lowered or "not found" in lowered or "no mount" in lowered
 
     def terminate_daemon(self):
         errors = []
@@ -577,24 +589,20 @@ class FuseExport:
             return []
         self.closed = True
         errors = []
-        unmounted = not self.mountpoint_created
         last_detail = ""
-        if not unmounted:
-            for _attempt in range(3):
-                rc, detail = self.unmount_once()
-                if rc == 0 or self.unmount_was_absent(detail):
-                    unmounted = True
-                    break
-                last_detail = detail or f"exit {rc}"
-                time.sleep(0.2)
-        errors.extend(self.terminate_daemon())
-        if not unmounted:
+        for _attempt in range(3):
+            if not os.path.ismount(self.mountpoint):
+                break
             rc, detail = self.unmount_once()
-            if rc == 0 or self.unmount_was_absent(detail):
-                unmounted = True
-            else:
-                last_detail = detail or last_detail or f"exit {rc}"
-        if not unmounted:
+            last_detail = detail or f"exit {rc}"
+            if rc == 0 and not os.path.ismount(self.mountpoint):
+                break
+            time.sleep(0.2)
+        errors.extend(self.terminate_daemon())
+        if os.path.ismount(self.mountpoint):
+            rc, detail = self.unmount_once()
+            last_detail = detail or last_detail or f"exit {rc}"
+        if os.path.ismount(self.mountpoint):
             errors.append(f"cannot unmount FUSE export {self.mountpoint}: {last_detail}")
         return errors
 
@@ -629,11 +637,21 @@ def extract_hive(ntfscat, mountpoint, destination):
 
 
 def write_hive(ntfscp, mountpoint, patched_hive):
-    run_checked(
+    proc = run_checked(
         [ntfscp, str(mountpoint), str(patched_hive), SOFTWARE_HIVE_PATH],
         f"ntfscp {patched_hive} into the Windows SOFTWARE hive",
         NTFS_TOOL_TIMEOUT,
     )
+    # ntfsprogs ntfscp can print ERROR lines and still exit 0 — observed with
+    # "ERROR: ntfs_attr_pwrite failed: No space left on device" when the host
+    # filesystem could not grow the backing overlay. The readback verification
+    # is the final net, but failing here keeps the real cause in the message.
+    output = (proc.stderr or "") + (proc.stdout or "")
+    for line in output.splitlines():
+        if line.strip().upper().startswith("ERROR"):
+            raise MkNoaluError(
+                f"ntfscp reported an error despite exiting 0: {line.strip()}"
+            )
 
 
 def read_policy_values(hive_path):
@@ -854,7 +872,7 @@ def run_pipeline(args):
             raise MkNoaluError("FUSE export cleanup failed: " + "; ".join(close_errors))
         verify_overlay_backing(tools["qemu-img"], args.output, args.base, base_info)
         success = True
-        step(f"success: {args.output} has EnableLUA=0 verified by hive readback")
+        step("final backing chain verified")
     except BaseException as exc:  # noqa: BLE001 - cleanup must run for interruption and every failure
         primary_error = exc
     finally:
@@ -886,10 +904,19 @@ def run_pipeline(args):
         raise primary_error
     if cleanup_errors:
         raise MkNoaluError("cleanup failed: " + "; ".join(cleanup_errors))
+    step(f"success: {args.output} has EnableLUA=0 verified by hive readback")
+
+
+def termination_handler(signum, _frame):
+    raise MkNoaluError(f"received signal {signum}; cleaning up")
 
 
 def main(argv=None):
     args = parse_args(argv)
+    previous_handlers = {}
+    for signum in (signal.SIGHUP, signal.SIGTERM):
+        previous_handlers[signum] = signal.getsignal(signum)
+        signal.signal(signum, termination_handler)
     try:
         run_pipeline(args)
     except MkNoaluError as exc:
@@ -901,6 +928,9 @@ def main(argv=None):
     except Exception as exc:  # noqa: BLE001 - cleanup already ran; report adapter bugs without a traceback cascade
         print(f"mknoalu: internal error: {exc!r}", file=sys.stderr)
         return 1
+    finally:
+        for signum, previous in previous_handlers.items():
+            signal.signal(signum, previous)
     return 0
 
 
