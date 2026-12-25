@@ -8,6 +8,7 @@ list(APPEND SOURCE
     LogonLocalGroups.c
     LogonRights.c
     LogonTypes.c
+    MessageStream.c
     Negotiate.c
     S4ULogon.c
     SchannelAlgs.c
