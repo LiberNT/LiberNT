@@ -9655,8 +9655,8 @@ IntExtTextOutW(
                           IntGetFontRenderMode(plf) == FT_RENDER_MODE_NORMAL);
 
     /* Is there no transformation? */
-    bNoTransform = ((mat.xy == 0) && (mat.yx == 0) &&
-                    (mat.xx == (1 << 16)) && (mat.yy == (1 << 16)));
+    bNoTransform = ((Cache.Hashed.matTransform.xy == 0) && (Cache.Hashed.matTransform.yx == 0) &&
+                    (Cache.Hashed.matTransform.xx == (1 << 16)) && (Cache.Hashed.matTransform.yy == (1 << 16)));
     /* TODO: Glyphs of vertical fonts and glyphs turned by other angles than quarter circles are not cut yet */
     bClipGlyphs = FT_IS_SCALABLE(face) && !FontGDI->IsVertical &&
                   ((Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0) ||
