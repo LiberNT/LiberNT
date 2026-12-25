@@ -28,6 +28,11 @@ target_compile_options(acpica_forward_connection PRIVATE -std=gnu11 -g -Wall -Wn
 target_link_libraries(acpica_forward_connection PRIVATE acpica_hostosl)
 add_test(NAME acpica.forward_connection COMMAND acpica_forward_connection)
 
+add_executable(acpica_class_code t_class_code.c)
+target_compile_options(acpica_class_code PRIVATE -std=gnu11 -g -Wall -Wno-unused-parameter)
+target_link_libraries(acpica_class_code PRIVATE acpica_hostosl)
+add_test(NAME acpica.class_code COMMAND acpica_class_code)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpio_events_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/gpioevent.c
     FROM "#define ACPI_GPIO_EVENT_TAG")
 add_executable(acpica_gpio_events t_gpio_events.c ${CMAKE_CURRENT_BINARY_DIR}/gpio_events_code.h)
