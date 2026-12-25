@@ -1823,6 +1823,14 @@ static HRESULT WINAPI domdoc_save(IXMLDOMDocument3 *iface, VARIANT dest)
 
             path = V_VT(&dest) & VT_BYREF ? *V_BSTRREF(&dest) : V_BSTR(&dest);
 
+#ifdef __LIBERNT__
+            if (doc->node->properties->safeopt)
+            {
+                WARN("Refused to save to %s.\n", debugstr_w(path));
+                return E_ACCESSDENIED;
+            }
+
+#endif
             hr = SHCreateStreamOnFileEx(path, STGM_CREATE | STGM_WRITE, FILE_ATTRIBUTE_NORMAL, TRUE, NULL, &stream);
             if (FAILED(hr))
             {

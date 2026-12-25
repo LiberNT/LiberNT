@@ -62,6 +62,86 @@ TestOwner(UINT Version)
 }
 
 static void
+CheckSave(void *Object, PCSTR Path, HRESULT Expected)
+{
+    IXMLDOMDocument *Document;
+    VARIANT Target, ByRef;
+    HRESULT hr;
+
+    hr = IUnknown_QueryInterface((IUnknown *)Object, &IID_IXMLDOMDocument, (void **)&Document);
+    ok(hr == S_OK, "IXMLDOMDocument returned %#lx\n", hr);
+    V_VT(&Target) = VT_BSTR;
+    V_BSTR(&Target) = AllocString(Path);
+    V_VT(&ByRef) = VT_BSTR | VT_BYREF;
+    V_BSTRREF(&ByRef) = &V_BSTR(&Target);
+
+    DeleteFileA(Path);
+    hr = IXMLDOMDocument_save(Document, Target);
+    ok(hr == Expected, "save returned %#lx, expected %#lx\n", hr, Expected);
+    ok(FileExists(Path) == (Expected == S_OK), "The file %s\n", Expected == S_OK ? "is missing" : "was written");
+    DeleteFileA(Path);
+    hr = IXMLDOMDocument_save(Document, ByRef);
+    ok(hr == Expected, "save by reference returned %#lx, expected %#lx\n", hr, Expected);
+    ok(FileExists(Path) == (Expected == S_OK), "The file %s\n", Expected == S_OK ? "is missing" : "was written");
+    DeleteFileA(Path);
+
+    VariantClear(&Target);
+    IXMLDOMDocument_Release(Document);
+}
+
+static void
+TestSave(UINT Version)
+{
+    static const DWORD Options[] = { 0, 1, 2, 3, 8, 9, 11 };
+    IXMLDOMDocument2 *Document = CreateDocument(Version), *Other;
+    char Path[MAX_PATH], Url[MAX_PATH + 16];
+    IXMLDOMDocument *Owner;
+    IXMLDOMElement *Root;
+    IXMLDOMNode *Clone;
+    VARIANT Target;
+    UINT Index;
+    HRESULT hr;
+
+    TempNames("docsave.xml", Path, Url);
+    LoadText(Document, "<r/>");
+    for (Index = 0; Index < _countof(Options); ++Index)
+    {
+        HRESULT Expected = Options[Index] ? E_ACCESSDENIED : S_OK;
+
+        winetest_push_context("Document %u, options %#lx", Version, Options[Index]);
+        SetSafety(Document, Options[Index]);
+        CheckSave(Document, Path, Expected);
+        hr = IXMLDOMDocument2_get_documentElement(Document, &Root);
+        ok(hr == S_OK, "documentElement returned %#lx\n", hr);
+        hr = IXMLDOMElement_get_ownerDocument(Root, &Owner);
+        ok(hr == S_OK, "ownerDocument returned %#lx\n", hr);
+        CheckSave(Owner, Path, Expected);
+        hr = IXMLDOMDocument2_cloneNode(Document, VARIANT_TRUE, &Clone);
+        ok(hr == S_OK, "cloneNode returned %#lx\n", hr);
+        CheckSave(Clone, Path, Expected);
+
+        V_VT(&Target) = VT_UNKNOWN;
+        hr = CreateStreamOnHGlobal(NULL, TRUE, (IStream **)&V_UNKNOWN(&Target));
+        ok(hr == S_OK, "CreateStreamOnHGlobal returned %#lx\n", hr);
+        hr = IXMLDOMDocument2_save(Document, Target);
+        ok(hr == S_OK, "save to a stream returned %#lx\n", hr);
+        VariantClear(&Target);
+        Other = CreateDocument(Version);
+        V_VT(&Target) = VT_UNKNOWN;
+        V_UNKNOWN(&Target) = (IUnknown *)Other;
+        hr = IXMLDOMDocument2_save(Document, Target);
+        ok(hr == S_OK, "save to a document returned %#lx\n", hr);
+        VariantClear(&Target);
+
+        IXMLDOMNode_Release(Clone);
+        IXMLDOMDocument_Release(Owner);
+        IXMLDOMElement_Release(Root);
+        winetest_pop_context();
+    }
+    IXMLDOMDocument2_Release(Document);
+}
+
+static void
 TestResponse(UINT Version, PCSTR Url)
 {
     static const DWORD Options[] = { 0, 1, 2, 3, 8, 9, 11 };
@@ -118,6 +198,7 @@ START_TEST(DocumentSafety)
     for (Version = 0; Version < _countof(DocumentClasses); ++Version)
     {
         TestOwner(Version);
+        TestSave(Version);
         TestResponse(Version, Url);
     }
     DeleteFileA(Path);
