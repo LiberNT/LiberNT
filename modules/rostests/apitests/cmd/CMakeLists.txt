@@ -8,6 +8,7 @@ list(APPEND SOURCE
     dir.c
     fc.c
     fileops.c
+    longcommand.c
     mode.c
     more.c
     redirect.c
