@@ -16,8 +16,10 @@ typedef union
 } FPCLASS_DOUBLE;
 
 #ifdef _M_IX86
-typedef int (__cdecl *FPCLASS_BITS_FN)(unsigned long long);
-static FPCLASS_BITS_FN FpclassBits;
+typedef int (__cdecl *FPCLASS_FN)(double);
+static FPCLASS_FN Fpclass;
+
+int __cdecl CallFpclassBits(FPCLASS_FN Function, unsigned long long Bits);
 #endif
 
 static void CheckClass(const char *Label, unsigned long long Value, int Expected)
@@ -29,7 +31,7 @@ static void CheckClass(const char *Label, unsigned long long Value, int Expected
     Input.Bits = Value;
     errno = 7;
 #ifdef _M_IX86
-    Result = FpclassBits(Input.Bits);
+    Result = CallFpclassBits(Fpclass, Input.Bits);
 #else
     Result = _fpclass(Input.Value);
 #endif
@@ -41,9 +43,9 @@ static void CheckClass(const char *Label, unsigned long long Value, int Expected
 START_TEST(fpclass_classify)
 {
 #ifdef _M_IX86
-    FpclassBits = (FPCLASS_BITS_FN)GetProcAddress(GetModuleHandleW(L"ucrtbase.dll"), "_fpclass");
-    ok(FpclassBits != NULL, "_fpclass export is missing\n");
-    if (!FpclassBits)
+    Fpclass = (FPCLASS_FN)GetProcAddress(GetModuleHandleW(L"ucrtbase.dll"), "_fpclass");
+    ok(Fpclass != NULL, "_fpclass export is missing\n");
+    if (!Fpclass)
         return;
 #endif
 

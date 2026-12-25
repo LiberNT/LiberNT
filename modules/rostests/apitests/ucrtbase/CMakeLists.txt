@@ -494,6 +494,7 @@ search_lfind.c
 if(ARCH STREQUAL "i386")
     add_asm_files(ucrtbase_apitest_asm
         i386/fabs_bits.s
+        i386/fpclass_bits.s
         i386/trig_regs.s
         ../crt/i386/setjmp_helper.s
     )
