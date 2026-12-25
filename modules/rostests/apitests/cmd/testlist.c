@@ -16,6 +16,7 @@ extern void func_exit(void);
 extern void func_fc(void);
 extern void func_mklink(void);
 extern void func_mode(void);
+extern void func_mode_status_switches(void);
 extern void func_more(void);
 extern void func_move(void);
 extern void func_movevolume(void);
@@ -46,6 +47,7 @@ const struct test winetest_testlist[] =
     { "fc", func_fc },
     { "mklink", func_mklink },
     { "mode", func_mode },
+    { "mode_status_switches", func_mode_status_switches },
     { "more", func_more },
     { "move", func_move },
     { "movevolume", func_movevolume },
