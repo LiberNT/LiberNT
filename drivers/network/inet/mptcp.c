@@ -177,11 +177,23 @@ AddressTag(const MP_CONNECTION *Connection, int Outbound, const uint8_t *Fields,
 int
 MpAdvertise(const MP_CONNECTION *Connection, uint8_t Id, const void *Address, uint8_t Size, MP_OPTION *Output)
 {
+    return MpAdvertisePort(Connection, Id, Address, Size, 0, Output);
+}
+
+int
+MpAdvertisePort(const MP_CONNECTION *Connection, uint8_t Id, const void *Address, uint8_t Size, uint16_t Port, MP_OPTION *Output)
+{
     Output->Size = 0;
     if (Connection->State != MpEstablished || !Id || (Size != 4 && Size != 16))
         return 0;
-    Encode(Output, 12 + Size, MP_ADD_ADDR, Id);
+    Encode(Output, 12 + Size + (Port ? 2 : 0), MP_ADD_ADDR, Id);
     memcpy(Output->Bytes + 4, Address, Size);
+    if (Port)
+    {
+        Output->Bytes[4 + Size] = (uint8_t)(Port >> 8);
+        Output->Bytes[5 + Size] = (uint8_t)Port;
+        Size += 2;
+    }
     if (AddressTag(Connection, 1, Output->Bytes + 3, 1 + Size, Output->Bytes + 4 + Size))
         return 1;
     Output->Size = 0;

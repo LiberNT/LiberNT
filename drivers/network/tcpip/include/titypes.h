@@ -126,6 +126,7 @@ typedef struct _ADDRESS_FILE {
     BOOLEAN Exclusive;
     BOOLEAN DualStack;
     MP_POLICY *MptcpPolicy;
+    BOOLEAN MptcpJoinOnly;
     BOOLEAN Raw;
     UCHAR TTL;                            /* Time to live stored in packets sent from this address file */
     UINT DF;                              /* Don't fragment */

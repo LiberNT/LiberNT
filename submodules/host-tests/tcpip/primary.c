@@ -430,7 +430,7 @@ void MpTcpReleasePort(struct tcp_pcb *Pcb, u16_t Port)
     --Reserved;
 }
 
-int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Address)
+int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Address, u32_t Interface)
 {
     return 0;
 }

@@ -22,20 +22,120 @@ typedef struct _MP_LIMITS
     uint8_t Accepted;
 } MP_LIMITS;
 
+#define MP_MAX_ENDPOINTS 8
+#define MP_ENDPOINT_SIGNAL 0x01
+#define MP_ENDPOINT_SUBFLOW 0x02
+#define MP_ENDPOINT_BACKUP 0x04
+#define MP_ENDPOINT_FULLMESH 0x08
+
+typedef struct _MP_ENDPOINT
+{
+    uint8_t Address[16];
+    uint32_t Interface;
+    uint32_t NtIndex;
+    uint32_t Flags;
+    uint16_t Port;
+    uint8_t Id;
+    uint8_t Ipv6;
+} MP_ENDPOINT;
+
+typedef struct _MP_ENDPOINTS
+{
+    MP_ENDPOINT Items[MP_MAX_ENDPOINTS];
+    uint8_t Count;
+} MP_ENDPOINTS;
+
+enum
+{
+    MpEventCreated = 1,
+    MpEventEstablished = 2,
+    MpEventClosed = 3,
+    MpEventAnnounced = 6,
+    MpEventRemoved = 7,
+    MpEventSubEstablished = 10,
+    MpEventSubClosed = 11,
+    MpEventSubPriority = 13,
+    MpEventListenerCreated = 15,
+    MpEventListenerClosed = 16
+};
+
+typedef struct _MP_EVENT
+{
+    uint32_t Token;
+    uint32_t Interface;
+    uint8_t Local[16];
+    uint8_t Remote[16];
+    uint16_t LocalPort;
+    uint16_t RemotePort;
+    uint8_t Kind;
+    uint8_t Ipv6;
+    uint8_t LocalId;
+    uint8_t RemoteId;
+    uint8_t Backup;
+    uint8_t Server;
+} MP_EVENT;
+
+typedef struct _MP_OBSERVER
+{
+    struct _MP_OBSERVER *Next;
+    void (*Notify)(struct _MP_OBSERVER *, const MP_EVENT *);
+} MP_OBSERVER;
+
 typedef struct _MP_POLICY
 {
 #ifdef _WDMDDK_
     volatile LONG References;
     volatile ULONG Value;
+    KSPIN_LOCK Lock;
+    MP_OBSERVER *Observers;
 #else
     _Atomic int References;
     _Atomic unsigned Value;
 #endif
+    MP_ENDPOINTS Endpoints;
 } MP_POLICY;
+
+static inline void
+MpReadEndpoints(MP_POLICY *Policy, MP_ENDPOINTS *Result)
+{
+    Result->Count = 0;
+    if (!Policy)
+        return;
+#ifdef _WDMDDK_
+    KIRQL Irql;
+
+    KeAcquireSpinLock(&Policy->Lock, &Irql);
+    ASSERT(Policy->Endpoints.Count <= MP_MAX_ENDPOINTS);
+    *Result = Policy->Endpoints;
+    KeReleaseSpinLock(&Policy->Lock, Irql);
+#else
+    *Result = Policy->Endpoints;
+#endif
+}
+
+static inline void
+MpPublish(MP_POLICY *Policy, const MP_EVENT *Event)
+{
+#ifdef _WDMDDK_
+    KIRQL Irql;
+    MP_OBSERVER *Observer;
+
+    if (!Policy)
+        return;
+    KeAcquireSpinLock(&Policy->Lock, &Irql);
+    for (Observer = Policy->Observers; Observer; Observer = Observer->Next)
+        Observer->Notify(Observer, Event);
+    KeReleaseSpinLock(&Policy->Lock, Irql);
+#else
+    (void)Policy;
+    (void)Event;
+#endif
+}
 
 typedef struct _MP_POLICY_BINDING
 {
     MP_POLICY *Policy;
+    uint8_t JoinOnly;
 } MP_POLICY_BINDING;
 
 static inline MP_LIMITS
@@ -143,5 +243,6 @@ typedef struct _MP_SOCKET_INFO
     uint8_t Count;
     uint8_t Announced;
     uint8_t Accepted;
+    uint8_t LocalUsed;
     MP_PATH_INFO Paths[LIBERNT_MPTCP_PATHS];
 } MP_SOCKET_INFO;

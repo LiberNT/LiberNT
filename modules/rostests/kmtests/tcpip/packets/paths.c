@@ -109,8 +109,13 @@ int MpTcpCanHash(void)
 
 static unsigned Alternatives;
 
-int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local)
+int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local, u32_t Interface)
 {
+    if (Alternatives == 2 && Owner == Client && Interface == 42 && !Position)
+    {
+        IP_ADDR4(Local, 192, 0, 2, 11);
+        return 1;
+    }
     if (!Alternatives || Owner != Server || Position >= 2)
         return 0;
     IP_ADDR4(Local, 192, 0, 2, 12 + Position * 10);
@@ -252,6 +257,7 @@ Accept(void *Context, struct tcp_pcb *Pcb, err_t Error)
 enum
 {
     LimitPaths = 9,
+    ManagedPaths,
     SplitPrimary,
     SplitJoined,
     CorruptJoined,
@@ -478,10 +484,11 @@ ExercisePaths(unsigned Scenario)
     tcp_accept(Listener, Accept);
     Client = tcp_new();
     REQUIRE(Client && MpTcpConnect(Client, Scenario == 8));
-    if (Scenario == LimitPaths)
+    if (Scenario == LimitPaths || Scenario == ManagedPaths)
     {
         Policy = ExAllocatePoolZero(NonPagedPool, sizeof(*Policy), 'lPtM');
         REQUIRE(Policy != NULL);
+        KeInitializeSpinLock(&Policy->Lock);
         Policy->References = 1;
         MpTcpSetPolicy(Listener, Policy);
         MpTcpSetPolicy(Client, Policy);
@@ -535,6 +542,71 @@ ExercisePaths(unsigned Scenario)
         CheckSegments(Server, Scenario);
         goto Cleanup;
     }
+    if (Scenario == ManagedPaths)
+    {
+        MP_SOCKET_INFO Snapshot;
+        ip_addr_t Source;
+        unsigned Steps;
+        MP_ENDPOINTS *Table = &Policy->Endpoints;
+
+        Alternatives = 2;
+        WriteULongRelease(&Policy->Value, 3 | (3 << 8));
+        Table->Count = 2;
+        Table->Items[0].Id = 37;
+        Table->Items[0].Flags = MP_ENDPOINT_SIGNAL;
+        RtlCopyMemory(Table->Items[0].Address, "\xc0\x00\x02\x0c", 4);
+        Table->Items[1].Id = 73;
+        Table->Items[1].Flags = MP_ENDPOINT_SUBFLOW | MP_ENDPOINT_BACKUP | MP_ENDPOINT_FULLMESH;
+        Table->Items[1].NtIndex = 42;
+        Table->Items[1].Interface = 42;
+        RtlCopyMemory(Table->Items[1].Address, "\xc0\x00\x02\x0b", 4);
+        MpTcpTimer(Server);
+        REQUIRE(Count == 1 && Option(0, 3, 16));
+        Deliver(0);
+        REQUIRE(Count == 1 && Option(0, 3, 8));
+        Deliver(0);
+        /* A write can race the first path-manager timer after ADD_ADDR. */
+        REQUIRE(tcp_write(Client, "b", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(Count >= 2);
+        for (Steps = 0; Steps < 2; ++Steps)
+        {
+            u8_t *Join = OptionBytes(Steps, 1, 12);
+
+            REQUIRE(Join && Join[3] == 73 && (Join[2] & 1));
+        }
+        for (Steps = 0; Count && Steps < 16; ++Steps)
+            Deliver(0);
+        MpTcpSnapshot(Client, &Snapshot);
+        REQUIRE(Snapshot.Count == 3 && Accepted == 1 && Ports == 2);
+        ok(Snapshot.LocalUsed == 1, "fullmesh counted the same local endpoint twice\n");
+        Table->Items[1].Flags &= ~MP_ENDPOINT_BACKUP;
+        MpTcpTimer(Client);
+        REQUIRE(Count == 2 && Option(0, 5, 3) && Option(1, 5, 3));
+        for (Steps = 0; Count && Steps < 16; ++Steps)
+            Deliver(0);
+        REQUIRE(!Count);
+        Table->Items[1].Flags = MP_ENDPOINT_SUBFLOW;
+        MpTcpTimer(Client);
+        ok(!Count, "clearing fullmesh started a duplicate pair\n");
+        for (Steps = 0; Count && Steps < 16; ++Steps)
+            Deliver(0);
+        Table->Count = 1;
+        MpTcpTimer(Client);
+        IP_ADDR4(&Source, 192, 0, 2, 11);
+        MpTcpLinkState(&Source, 0);
+        MpTcpLinkState(&Source, 1);
+        MpTcpSnapshot(Client, &Snapshot);
+        ok(Snapshot.Count == 1, "link up revived a retired endpoint\n");
+        Table->Count = 0;
+        MpTcpTimer(Server);
+        ok(Count == 1 && Option(0, 4, 4), "REMOVE_ADDR got %u packets\n", Count);
+        REQUIRE(Count && Option(0, 4, 4));
+        REQUIRE(OptionBytes(0, 4, 4)[3] == 37);
+        Deliver(0);
+        MpTcpSnapshot(Client, &Snapshot);
+        ok(!Snapshot.Accepted, "remote endpoint survived REMOVE_ADDR\n");
+        goto Cleanup;
+    }
     if (Scenario == LimitPaths)
     {
         MP_SOCKET_INFO Snapshot;
@@ -544,17 +616,27 @@ ExercisePaths(unsigned Scenario)
         ok(Snapshot.Paths[0].Traffic.Sent == 1 && !Snapshot.Paths[0].Traffic.Retransmits, "first send counted as retransmission\n");
         REQUIRE(ReadAcquire(&Policy->References) == 4);
         Alternatives = 1;
+        Policy->Endpoints.Count = 2;
+        /* Even a configured address that is offline reserves its endpoint ID. */
+        Policy->Endpoints.Items[1].Id = 1;
+        Policy->Endpoints.Items[1].Flags = MP_ENDPOINT_SUBFLOW;
+        RtlCopyMemory(Policy->Endpoints.Items[1].Address, "\xc0\x00\x02\x63", 4);
+        Policy->Endpoints.Items[0].Id = 37;
+        Policy->Endpoints.Items[0].Flags = MP_ENDPOINT_SIGNAL;
+        RtlCopyMemory(Policy->Endpoints.Items[0].Address, "\xc0\x00\x02\x0c", 4);
         MpTcpTimer(Server);
         MpTcpTimer(Client);
         REQUIRE(!Count && !Ports);
         WriteULongRelease(&Policy->Value, 1 | (1 << 8));
         MpTcpTimer(Server);
         REQUIRE(Count == 1 && Option(0, 3, 16));
+        ok(OptionBytes(0, 3, 16)[3] == 37, "endpoint id missing on wire\n");
         Deliver(0);
         REQUIRE(Count == 1 && Option(0, 3, 8));
         Deliver(0);
         MpTcpTimer(Client);
         REQUIRE(Count == 1 && Option(0, 1, 12));
+        ok(OptionBytes(0, 1, 12)[3] != 1, "implicit join reused an offline endpoint id\n");
         {
             struct tcp_pcb_listen Native = {0};
             struct tcp_hdr *Header = Wire[0].Packet->payload;
@@ -570,6 +652,15 @@ ExercisePaths(unsigned Scenario)
             Joined = MpTcpJoin(&Native, Header, Length, NULL, Length);
             Header->dest = lwip_htons(Header->dest);
             ok(!Joined, "join crossed a path manager namespace\n");
+            if (!Joined)
+            {
+                Policy->Endpoints.Items[0].Id = 38;
+                Header->dest = lwip_ntohs(Header->dest);
+                Joined = MpTcpJoin((struct tcp_pcb_listen *)Listener, Header, Length, NULL, Length);
+                Header->dest = lwip_htons(Header->dest);
+                Policy->Endpoints.Items[0].Id = 37;
+                ok(!Joined, "join accepted after endpoint id replacement before timer\n");
+            }
             if (Joined)
             {
                 tcp_abandon(Joined, 0);
@@ -936,6 +1027,7 @@ TestMptcpPackets(void)
     ExercisePaths(7);
     ExercisePaths(8);
     ExercisePaths(LimitPaths);
+    ExercisePaths(ManagedPaths);
     ExercisePaths(SplitPrimary);
     ExercisePaths(SplitJoined);
     ExercisePaths(CorruptJoined);

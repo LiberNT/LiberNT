@@ -733,6 +733,13 @@ tcp_listen_input(struct tcp_pcb_listen *pcb)
                     ip_current_src_addr(), tcphdr->dest, tcphdr->src, reason);
       return;
     }
+#ifdef LWIP_HOOK_TCP_JOIN_ONLY
+    if (pcb->accept == LWIP_HOOK_TCP_JOIN_ONLY) {
+      tcp_rst_netif(ip_data.current_input_netif, 0, seqno + tcplen, ip_current_dest_addr(),
+                    ip_current_src_addr(), tcphdr->dest, tcphdr->src, 0);
+      return;
+    }
+#endif
     LWIP_DEBUGF(TCP_DEBUG, ("TCP connection request %"U16_F" -> %"U16_F".\n", tcphdr->src, tcphdr->dest));
 #if TCP_LISTEN_BACKLOG
     if (pcb->accepts_pending >= pcb->backlog) {
@@ -1182,6 +1189,11 @@ tcp_process(struct tcp_pcb *pcb)
     default:
       break;
   }
+#ifdef LWIP_HOOK_TCP_TIME_WAIT
+  if (pcb->state == TIME_WAIT) {
+    LWIP_HOOK_TCP_TIME_WAIT(pcb);
+  }
+#endif
   return ERR_OK;
 }
 

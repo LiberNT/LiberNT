@@ -236,8 +236,33 @@ MpTcpSource(struct tcp_pcb *Owner, const ip_addr_t *Remote, ip_addr_t *Local)
     }
 }
 
+static u32_t
+InterfaceIndex(struct netif *Netif)
+{
+    PLIST_ENTRY Entry;
+    KIRQL Irql;
+    u32_t Index = 0;
+
+    LWIP_ASSERT_CORE_LOCKED();
+    if (Netif->state)
+        return ((PIP_INTERFACE)Netif->state)->Index;
+    KeAcquireSpinLock(&NetTableListLock, &Irql);
+    for (Entry = NetTableListHead.Flink; Entry != &NetTableListHead; Entry = Entry->Flink)
+    {
+        PIP_NTE Nte = CONTAINING_RECORD(Entry, IP_NTE, ListEntry);
+
+        if (Nte->TCPContext == Netif)
+        {
+            Index = Nte->Interface->Index;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&NetTableListLock, Irql);
+    return Index;
+}
+
 int
-MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local)
+MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local, u32_t Interface)
 {
     struct netif *Netif;
 
@@ -246,7 +271,8 @@ MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local)
         return 0;
     NETIF_FOREACH(Netif)
     {
-        if (!netif_is_up(Netif) || !netif_is_link_up(Netif) || !Netif->hwaddr_len)
+        if (!netif_is_up(Netif) || !netif_is_link_up(Netif) || !Netif->hwaddr_len ||
+            (Interface && InterfaceIndex(Netif) != Interface))
             continue;
         if (IP_IS_V4_VAL(Owner->local_ip))
         {

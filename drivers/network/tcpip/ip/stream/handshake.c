@@ -241,6 +241,17 @@ StreamConnected(PVOID Context, PTCP_PCB Pcb, err_t Error)
     return ERR_OK;
 }
 
+err_t
+LibTCPJoinOnly(void *Context, PTCP_PCB Child, err_t Error)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Error);
+    ASSERT(LibTCPCoreHeld());
+    if (Child)
+        tcp_abort(Child);
+    return ERR_ABRT;
+}
+
 static NTSTATUS
 CreateListener(PADDRESS_FILE File, BOOLEAN Multipath)
 {
@@ -281,7 +292,7 @@ CreateListener(PADDRESS_FILE File, BOOLEAN Multipath)
                 MpTcpSetPolicy(Listening, File->MptcpPolicy);
             }
             tcp_arg(Listening, Listener);
-            tcp_accept(Listening, StreamAccepted);
+            tcp_accept(Listening, File->MptcpJoinOnly ? LibTCPJoinOnly : StreamAccepted);
             ReferenceObject(File);
             ReferenceObject(Listener);
             File->Listener = Listener;

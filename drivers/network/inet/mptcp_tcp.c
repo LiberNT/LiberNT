@@ -67,6 +67,34 @@ Unregister(MP_PRIMARY *State)
 }
 
 static void
+RetireEvents(MP_LEG *Leg)
+{
+    MP_PRIMARY *State = Leg->Root;
+
+    LWIP_ASSERT("TCP core lock", MpTcpCoreHeld());
+    if (Leg->Joined)
+    {
+        Leg->Joined = 0;
+        MpPathEvent(Leg, MpEventSubClosed, NULL);
+    }
+    if (State->Created && Leg->Index == State->Owner)
+    {
+        State->Created = 0;
+        MpPathEvent(Leg, MpEventClosed, NULL);
+    }
+}
+
+void
+MpTcpTimeWait(struct tcp_pcb *Pcb)
+{
+    MP_LEG *Leg = MpLeg(Pcb);
+
+    LWIP_ASSERT("retiring socket", Pcb->state == TIME_WAIT);
+    if (Leg)
+        RetireEvents(Leg);
+}
+
+static void
 Destroy(u8_t Id, void *Data)
 {
     MP_LEG *Leg = Data;
@@ -83,6 +111,7 @@ Destroy(u8_t Id, void *Data)
         pbuf_free(Leg->Staged);
     if (Leg->BoundPort)
         MpTcpReleasePort(Leg->Pcb, Leg->BoundPort);
+    RetireEvents(Leg);
     --State->Alive;
     Leg->Pcb = NULL;
     if (State->Paths)
@@ -131,6 +160,8 @@ ResetPrimary(MP_PRIMARY *State)
         Original.Staged = NULL;
         Original.Filled = 0;
     }
+    if (State->Created)
+        MpPathEvent(&State->Leg[0], MpEventClosed, NULL);
     Unregister(State);
     MpPolicyRelease(State->Policy);
     MpClear(State, sizeof(*State));
@@ -715,6 +746,16 @@ MpTcpInput(struct tcp_pcb *Pcb, const struct tcp_hdr *Header, u16_t First,
         MP_TRAFFIC *Traffic = &Leg->Traffic;
         u32_t Now = sys_now();
 
+        if (!Leg->Root->Created && !Leg->Index)
+        {
+            Leg->Root->Created = 1;
+            MpPathEvent(Leg, MpEventCreated, NULL);
+        }
+        if (!Leg->Root->Established && Leg->Root->Connection.Confirmed)
+        {
+            Leg->Root->Established = 1;
+            MpPathEvent(Leg, MpEventEstablished, NULL);
+        }
         ++Traffic->SegmentsIn;
         if (TCPH_FLAGS(Header) & TCP_ACK)
         {
@@ -763,7 +804,7 @@ MpTcpAckLength(const struct tcp_pcb *Pcb, u8_t Base)
 {
     MP_PRIMARY *State = Primary(Pcb);
 
-    if (State && State->Signal.Size && State->Leg[State->Owner].Pcb == Pcb)
+    if (State && State->Signal.Size && State->Leg[State->SignalLeg].Pcb == Pcb)
         return Base + ((State->Signal.Size + 3) & ~3U);
     if (State && State->Paths)
         return Base + MpPathLength(MpLeg(Pcb), 1);
@@ -866,7 +907,7 @@ MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp
     }
     else if (!(TCPH_FLAGS(Header) & TCP_RST))
     {
-        if (State->Signal.Size && State->Leg[State->Owner].Pcb == Pcb && Packet->tot_len == TCPH_HDRLEN_BYTES(Header) &&
+        if (State->Signal.Size && State->Leg[State->SignalLeg].Pcb == Pcb && Packet->tot_len == TCPH_HDRLEN_BYTES(Header) &&
             (TCPH_FLAGS(Header) & (TCP_ACK | TCP_FIN | TCP_SYN)) == TCP_ACK)
             Output = State->Signal;
         else if (State->Paths)

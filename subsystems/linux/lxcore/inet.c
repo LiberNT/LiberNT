@@ -1431,6 +1431,7 @@ LxInetPrepareStream(
     if (!Handles.TdiAddressHandle)
         return -LX_EINVAL;
     Binding.Policy = Socket->MptcpPolicy;
+    Binding.JoinOnly = FALSE;
     Status = LxAfdIoctlHandle(Handles.TdiAddressHandle, IOCTL_LIBERNT_MPTCP_LIMITS, &Binding, sizeof(Binding), NULL, 0, NULL);
     ZwClose(Handles.TdiAddressHandle);
     return NT_SUCCESS(Status) ? 0 : -LxInetErrno(Status);

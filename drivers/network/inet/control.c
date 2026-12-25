@@ -148,7 +148,7 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                 Policy = Binding->Policy;
                 ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
                 LockObject(File);
-                if (File->MptcpPolicy == Policy)
+                if (File->MptcpPolicy == Policy && File->MptcpJoinOnly == !!Binding->JoinOnly)
                     Status = STATUS_SUCCESS;
                 else if (File->Listener || File->Connection || File->MptcpPolicy)
                     Status = STATUS_INVALID_DEVICE_STATE;
@@ -156,6 +156,7 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                 {
                     MpPolicyReference(Policy);
                     File->MptcpPolicy = Policy;
+                    File->MptcpJoinOnly = !!Binding->JoinOnly;
                     Status = STATUS_SUCCESS;
                 }
                 UnlockObject(File);

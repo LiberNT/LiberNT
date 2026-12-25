@@ -30,11 +30,12 @@ int MpTcpEstablished(const struct tcp_pcb *Pcb);
 void MpTcpSnapshot(const struct tcp_pcb *Pcb, MP_SOCKET_INFO *Info);
 u8_t MpTcpAckLength(const struct tcp_pcb *Pcb, u8_t Base);
 u8_t MpTcpLength(const struct tcp_pcb *Pcb, u8_t Base);
+void MpTcpTimeWait(struct tcp_pcb *Pcb);
 void MpTcpSent(const struct tcp_pcb *Pcb, u32_t Seq, u16_t Size);
 u32_t *MpTcpOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp_pcb *Pcb, u32_t *Options);
 
 int MpTcpSource(struct tcp_pcb *Owner, const ip_addr_t *Remote, ip_addr_t *Local);
-int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local);
+int MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local, u32_t Interface);
 void MpTcpLinkState(const ip_addr_t *Local, int Up);
 const ip_addr_t *MpTcpAddress(const struct tcp_pcb *Pcb, int Remote);
 u16_t MpTcpPort(const struct tcp_pcb *Pcb, int Remote);
@@ -71,6 +72,7 @@ u16_t MpTcpCredit(struct tcp_pcb *Pcb, u16_t Length);
 #define LWIP_HOOK_TCP_ACK_LENGTH MpTcpAckLength
 #define LWIP_HOOK_TCP_OUT_TCPOPT_LENGTH MpTcpLength
 #define LWIP_HOOK_TCP_OUT_ADD_TCPOPTS MpTcpOptions
+#define LWIP_HOOK_TCP_TIME_WAIT MpTcpTimeWait
 #define LWIP_HOOK_TCP_SENT_SEGMENT MpTcpSent
 #define LWIP_HOOK_TCP_HANDSHAKE_PENDING MpTcpPending
 #define LWIP_HOOK_TCP_SEPARATE_FIN MpTcpEstablished
