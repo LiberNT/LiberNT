@@ -344,6 +344,13 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
         add_test(NAME ntfslib_linux_many_streams COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
             "$<TARGET_FILE:ntfslib_many_streams_test>" "${MKNTFS_EXECUTABLE}")
+        add_executable(ntfslib_release_status_test tests/release_status.cpp)
+        target_compile_features(ntfslib_release_status_test PRIVATE cxx_std_17)
+        target_link_libraries(ntfslib_release_status_test PRIVATE ntfslib_linux)
+        target_link_options(ntfslib_release_status_test PRIVATE -Wl,--wrap=NtfsWriteVolumeContext)
+        add_test(NAME ntfslib_linux_release_status COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/release_status.sh" "$<TARGET_FILE:ntfslib_release_status_test>"
+            "$<TARGET_FILE:ntfslib_fuse>" "${MKNTFS_EXECUTABLE}")
     endif()
     find_program(XXD_EXECUTABLE NAMES xxd)
     find_library(WIM_LIBRARY NAMES wim libwim.so.15)

@@ -278,7 +278,7 @@ FileRecord::DeleteNamedDataStream(_In_ PWSTR StreamName)
     {
         Status = RemoveStreamFromExtensions(StreamName, Segments, SegmentCount);
         if (NT_SUCCESS(Status) && OldRuns)
-            Status = DiskVolume->ReleaseClusters(OldRuns);
+            (void)DiskVolume->ReleaseClusters(OldRuns);
     }
     delete[] Segments;
     FreeDataRun(OldRuns);
