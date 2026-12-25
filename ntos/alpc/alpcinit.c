@@ -949,6 +949,30 @@ AlpcpMarkCallbackReceived(
     AlpcpReleasePortLock(Port);
 }
 
+VOID
+NTAPI
+AlpcpFinishCallback(
+    _In_ PKALPC_MESSAGE Callback,
+    _In_ BOOLEAN KeepRequest)
+{
+    PKALPC_MESSAGE Request = Callback->CallbackParent;
+
+    if (!Request || (Request->ActiveCallback != Callback)) return;
+
+    ASSERT(Callback->State & ALPC_MSG_STATE_CALLBACK_RECEIVED);
+    Request->ActiveCallback = NULL;
+    Callback->CallbackParent = NULL;
+    if (Callback->ServerThread)
+    {
+        AlpcpReplaceThreadMessage(Callback->ServerThread, Callback, KeepRequest ? Request : NULL);
+    }
+    if (KeepRequest) return;
+
+    Request->WaitingThread = NULL;
+    AlpcpRemovePending(Request);
+    AlpcpFreeMessage(Request);
+}
+
 PKALPC_MESSAGE
 NTAPI
 AlpcpFindThreadCallback(

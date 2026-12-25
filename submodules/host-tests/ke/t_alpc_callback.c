@@ -252,6 +252,46 @@ static VOID TestAnswer(BOOLEAN LegacyRequest, BOOLEAN Legacy, PETHREAD Answerer)
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && (Callback->State & ALPC_MSG_STATE_REPLIED) &&
                    KeReadStateSemaphore(&ServerThread.AlpcWaitSemaphore) == 1,
                    "request %d answer %d: the callback was not answered: 0x%x", LegacyRequest, Legacy, (unsigned)Status);
+    HOST_CHECK_MSG(!ClientThread.AlpcMessage,
+                   "request %d answer %d: the client still refers to a message that others free", LegacyRequest, Legacy);
+    HOST_CHECK_MSG(IsFreed(Request) && !IsFreed(Callback) && !ConnectionPort.PendingQueueLength,
+                   "request %d answer %d: the request the client no longer waits for was kept", LegacyRequest, Legacy);
+}
+
+static VOID ServerAnswersRequest(VOID)
+{
+    PORT_MESSAGE Header = Request->PortMessage;
+
+    RunAs(&ServerThread);
+    Header.u1.s1.DataLength = 0;
+    Header.u1.s1.TotalLength = sizeof(Header);
+    CallbackStatus = AlpcpReplyToMessage(&ServerPort, &Header, &Header + 1, NULL, KernelMode, NULL);
+}
+
+/* The client answers the callback and goes on waiting for the reply to its request in one call */
+static VOID TestAnswerAndWait(VOID)
+{
+    UCHAR Buffer[MESSAGE_SIZE] = { 0 };
+    PORT_MESSAGE Header = { 0 };
+    PORT_MESSAGE *Reply = (PPORT_MESSAGE)Buffer;
+    NTSTATUS Status;
+
+    Setup();
+    LegacyAnswer = TRUE;
+    WhileWaiting = ServerCallsBack;
+    Header.u1.s1.TotalLength = sizeof(Header);
+    RunAs(&ClientThread);
+    Status = AlpcpLegacyRequestWaitReply(&ClientPort, &Header, Reply, KernelMode, KernelMode);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Reply->CallbackId == Callback->PortMessage.CallbackId,
+                   "the client did not get the callback: 0x%x", (unsigned)Status);
+    Reply->u2.ZeroInit = 0;
+    WhileWaiting = ServerAnswersRequest;
+    Status = NtReplyWaitReplyPort(&ClientPort, Reply);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && CallbackStatus == STATUS_SUCCESS && Reply->u2.s2.Type == LPC_REPLY &&
+                   !Reply->CallbackId, "the client did not get the reply to its request: 0x%x, 0x%x", (unsigned)Status,
+                   (unsigned)CallbackStatus);
+    HOST_CHECK_MSG(IsFreed(Request) && !IsFreed(Callback) && !ClientThread.AlpcMessage,
+                   "the request was kept or the client still refers to it");
 }
 
 int main(void)
@@ -264,5 +304,6 @@ int main(void)
     TestConnection(ALPC_MSG_STATE_LPC_MODE);
     for (Case = 0; Case < 8; Case++)
         TestAnswer(Case & 1, (Case >> 1) & 1, (Case & 4) ? &OtherThread : &ClientThread);
+    TestAnswerAndWait();
     return HOST_CHECK_DONE();
 }

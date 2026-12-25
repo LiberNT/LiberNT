@@ -233,21 +233,7 @@ AlpcpReplyToMessage(
         AlpcpReleasePortLock(Port);
         return STATUS_REQUEST_CANCELED;
     }
-    if (Message->CallbackParent &&
-        Message->CallbackParent->ActiveCallback == Message)
-    {
-        PKALPC_MESSAGE Parent = Message->CallbackParent;
-
-        Parent->ActiveCallback = NULL;
-        Message->CallbackParent = NULL;
-        if (Message->ServerThread)
-        {
-            AlpcpReplaceThreadMessage(Message->ServerThread, Message, NULL);
-        }
-        Parent->WaitingThread = NULL;
-        AlpcpRemovePending(Parent);
-        AlpcpFreeMessage(Parent);
-    }
+    AlpcpFinishCallback(Message, FALSE);
     ReplyPort = Message->ReplyPort;
     if (ReplyPort)
     {

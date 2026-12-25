@@ -607,6 +607,12 @@ AlpcpMarkCallbackReceived(
     _In_ PALPC_PORT Port,
     _In_ PKALPC_MESSAGE Callback);
 
+VOID
+NTAPI
+AlpcpFinishCallback(
+    _In_ PKALPC_MESSAGE Callback,
+    _In_ BOOLEAN KeepRequest);
+
 PKALPC_MESSAGE
 NTAPI
 AlpcpFindThreadCallback(

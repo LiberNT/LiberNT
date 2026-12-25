@@ -437,6 +437,7 @@ NTSTATUS
 AlpcpLegacyReply(
     _In_ PALPC_PORT Port,
     _In_ PPORT_MESSAGE ReplyMessage,
+    _In_ BOOLEAN KeepRequest,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     NTSTATUS Status;
@@ -507,12 +508,7 @@ AlpcpLegacyReply(
     Message->PortMessage.u2.s2.Type = LPC_REPLY;
     Message->PortMessage.ClientViewSize = Header.ClientViewSize;
     if (CopyLength) RtlCopyMemory(&Message->PortMessage + 1, Buffer, CopyLength);
-    if (Message->CallbackParent &&
-        Message->CallbackParent->ActiveCallback == Message)
-    {
-        Message->CallbackParent->ActiveCallback = NULL;
-        Message->CallbackParent = NULL;
-    }
+    AlpcpFinishCallback(Message, KeepRequest);
     AlpcpCompleteReply(Message);
     AlpcpReleasePortLock(Port);
 
@@ -535,7 +531,7 @@ NtReplyPort(
     Status = AlpcpReferencePortByHandle(PortHandle, 0, PreviousMode, &Port);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = AlpcpLegacyReply(Port, ReplyMessage, PreviousMode);
+    Status = AlpcpLegacyReply(Port, ReplyMessage, FALSE, PreviousMode);
     ObDereferenceObject(Port);
     return Status;
 }
@@ -683,7 +679,7 @@ NtReplyWaitReceivePortEx(
 
     if (ReplyMessage)
     {
-        Status = AlpcpLegacyReply(Port, ReplyMessage, PreviousMode);
+        Status = AlpcpLegacyReply(Port, ReplyMessage, FALSE, PreviousMode);
         if (!NT_SUCCESS(Status))
         {
             ObDereferenceObject(ReceivePort);
@@ -745,16 +741,12 @@ NtReplyWaitReplyPort(
     Parent = Callback->CallbackParent;
     AlpcpReleasePortLock(Port);
 
-    Status = AlpcpLegacyReply(Port, ReplyMessage, PreviousMode);
+    Status = AlpcpLegacyReply(Port, ReplyMessage, TRUE, PreviousMode);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(Port);
         return Status;
     }
-
-    AlpcpAcquirePortLock(Port);
-    AlpcpSetThreadMessage(Thread, Parent);
-    AlpcpReleasePortLock(Port);
 
     Status = AlpcpWaitForReply(Parent, AlpcpLegacyWaitMode(PreviousMode), FALSE, NULL, &ReceivedMessage);
     Status = AlpcpFinishSynchronousRequest(Port, Parent, ReceivedMessage, Status, ReplyMessage, PreviousMode);
