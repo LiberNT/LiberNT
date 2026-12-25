@@ -157,7 +157,7 @@ static void Read(const char *Name, BOOL FullContent, BOOL Drawing, ULONGLONG Ans
     g_DwmFramePresented = 9;
     g_DwmFrameIssued = Drawing ? 10 : 9;
     PictureLocks = RedirectedReferences = 0;
-    Result = IntCompositionReadChrome((HDC)&WindowDc, NULL, NULL, FullContent, &Backing);
+    Result = IntCompositionReadChrome((HDC)&WindowDc, NULL, NULL, FullContent, &Backing, NULL);
     HOST_CHECK_MSG(Result == (Answered ? &Picture : NULL), "%s: the read gives %p", Name, Result);
     HOST_CHECK_MSG(Backing == (Answered ? &Redirected : NULL), "%s: the backing is %p", Name, Backing);
     HOST_CHECK_MSG(Clock100ns == End, "%s: the read ended at %llu, not %llu", Name, Clock100ns, End);
@@ -196,7 +196,7 @@ static ULONG ReadPixel(LONG x, LONG y, int Part)
     const RECTL *Area = Part == FrameArea ? &Inside : Part == LargerArea ? &Outside : NULL;
     const BOOL OnePixel = Part == FramePixel || Part == CaptionPixel || Part == SeeThroughPixel;
     const POINTL Point = {x, y}, *Single = OnePixel ? &Point : NULL;
-    PSURFACE Backing = NULL, Result = IntCompositionReadChrome((HDC)&WindowDc, Single, Area, Part == FullPrint, &Backing);
+    PSURFACE Backing = NULL, Result = IntCompositionReadChrome((HDC)&WindowDc, Single, Area, Part == FullPrint, &Backing, NULL);
     ULONG Pixel;
 
     HOST_CHECK(!Entered && IsListEmpty(&g_ChromeReads));
