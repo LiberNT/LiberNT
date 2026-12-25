@@ -51,6 +51,7 @@ static const char ExpectedLocaleLockTrace[] =
     "schedule:ok\n"
     "thread-create:ok\n"
     "thread-start:0\n"
+    "worker-schedule:ok\n"
     "main-recursive:7:7\n"
     "before-acquire:0\n"
     "pre-unlock-blocked:1\n"
@@ -347,7 +348,7 @@ static void RunLocaleLockChild(const char *TracePath)
         ProcessAffinity != 0)
         ThreadAffinity = ProcessAffinity & (0 - ProcessAffinity);
     ScheduleOk = SetThreadAffinityMask(GetCurrentThread(), ThreadAffinity) != 0 &&
-                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) &&
+                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL) &&
                  SetThreadPriorityBoost(GetCurrentThread(), TRUE);
     TraceFormat(TraceFd, "schedule:%s\n", ScheduleOk ? "ok" : "bad");
     if (!ScheduleOk)
@@ -357,10 +358,6 @@ static void RunLocaleLockChild(const char *TracePath)
                                           CREATE_SUSPENDED, NULL);
     if (Data->Thread)
     {
-        Data->ScheduledContention = ScheduleOk &&
-                                    SetThreadAffinityMask(Data->Thread, ThreadAffinity) != 0 &&
-                                    SetThreadPriority(Data->Thread, THREAD_PRIORITY_HIGHEST) &&
-                                    SetThreadPriorityBoost(Data->Thread, TRUE);
         ResumeResult = ResumeThread(Data->Thread);
         ResumeOk = ResumeResult != (DWORD)-1;
     }
@@ -372,6 +369,14 @@ static void RunLocaleLockChild(const char *TracePath)
     Wait = WaitForSingleObject(Data->Started, 5000);
     TraceFormat(TraceFd, "thread-start:%lu\n", Wait);
     if (Wait != WAIT_OBJECT_0)
+        goto Done;
+
+    Data->ScheduledContention = ScheduleOk &&
+                                SetThreadAffinityMask(Data->Thread, ThreadAffinity) != 0 &&
+                                SetThreadPriority(Data->Thread, THREAD_PRIORITY_HIGHEST) &&
+                                SetThreadPriorityBoost(Data->Thread, TRUE);
+    TraceFormat(TraceFd, "worker-schedule:%s\n", Data->ScheduledContention ? "ok" : "bad");
+    if (!Data->ScheduledContention)
         goto Done;
 
     ResetState();
