@@ -36,6 +36,13 @@ static const RGBQUAD DefLogPaletteQuads[20] =   /* Copy of Default Logical Palet
     { 0xff, 0xff, 0xff, 0x00 }
 };
 
+static BOOL
+IntIsDibBitCount(WORD BitCount)
+{
+    return BitCount == 1 || BitCount == 4 || BitCount == 8 ||
+           BitCount == 16 || BitCount == 24 || BitCount == 32;
+}
+
 PPALETTE
 NTAPI
 CreateDIBPalette(
@@ -2193,6 +2200,9 @@ IntCreateDIBitmap(
     BOOL fColor;
     ULONG BmpFormat = 0;
 
+    if ((init & CBM_CREATDIB) && !IntIsDibBitCount(bpp))
+        return NULL;
+
     if (planes && bpp)
         BmpFormat = BitmapFormat(planes * bpp, compression);
 
@@ -2227,7 +2237,7 @@ IntCreateDIBitmap(
             PPALETTE Palette;
 
             /* Undocumented flag which creates a DDB of the format specified by the bitmap info. */
-            handle = IntCreateCompatibleBitmap(Dc, width, height, planes, bpp);
+            handle = IntCreateCompatibleBitmap(Dc, width, height, 1, bpp);
             if (!handle)
             {
                 DPRINT1("IntCreateCompatibleBitmap() failed!\n");
@@ -2744,8 +2754,15 @@ DIB_CreateDIBSection(
     }
 
     if ((bi->biWidth <= 0) || (bi->biHeight == 0) ||
-        (bi->biHeight == LONG_MIN) || (bi->biBitCount == 0))
+        (bi->biHeight == LONG_MIN) || (bi->biPlanes == 0) ||
+        !IntIsDibBitCount(bi->biBitCount))
     {
+        return (HBITMAP)NULL;
+    }
+
+    if (bi->biPlanes != 1)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
         return (HBITMAP)NULL;
     }
 
@@ -2840,7 +2857,7 @@ DIB_CreateDIBSection(
     res = GreCreateBitmapEx(bm.bmWidth,
                             abs(bm.bmHeight),
                             bm.bmWidthBytes,
-                            BitmapFormat(bi->biBitCount * bi->biPlanes, bi->biCompression),
+                            BitmapFormat(bi->biBitCount, bi->biCompression),
                             BMF_DONTCACHE | BMF_USERMEM | BMF_NOZEROINIT |
                             ((bi->biHeight < 0) ? BMF_TOPDOWN : 0),
                             totalSize,
