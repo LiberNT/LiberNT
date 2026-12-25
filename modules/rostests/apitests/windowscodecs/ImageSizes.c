@@ -802,6 +802,50 @@ static void Test_DdsSize(void)
     }
 }
 
+static void Test_DdsBlocks(void)
+{
+    static const struct
+    {
+        ULONG Flags, DataSize, Format, BitCount, Pixel;
+        BOOL Optional;
+    } Cases[] =
+    {
+        { 0x4, 2048, 0, 0, 0xff52aaad },
+        { 0x44, 2048, 0, 0, 0xff52aaad },
+        { 0x6, 2048, 0, 0, 0xff52aaad },
+        { 0x4, 2048, 71, 0, 0xff52aaad },
+        { 0x4, 2048, 70, 0, 0xff52aaad, TRUE },
+        { 0x4, 2048, 72, 0, 0xff52aaad, TRUE },
+        { 0x4, 16384, 28, 0, 0x55555555, TRUE },
+        { 0x44, 16384, 28, 8, 0x55555555, TRUE },
+        { 0x44, 16384, 28, 0, 0x55555555, TRUE },
+    };
+    static ULONG Pixels[64 * 64];
+    IWICBitmapFrameDecode *Frame;
+    BUFFER Image = { 0 };
+    HRESULT hr;
+    ULONG i, j;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        BuildDds(&Image, Cases[i].Flags, Cases[i].BitCount, 64, 64, Cases[i].Format,
+                 Cases[i].DataSize);
+        hr = OpenFrame(&Image, &Frame);
+        ok(hr == S_OK || (Cases[i].Optional && hr == WINCODEC_ERR_BADHEADER), "%lu: returned %#lx\n", i, hr);
+        if (hr == S_OK)
+        {
+            memset(Pixels, 0, sizeof(Pixels));
+            hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, 256, sizeof(Pixels), (BYTE *)Pixels);
+            ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+            for (j = 0; j < ARRAY_SIZE(Pixels) && Pixels[j] == Cases[i].Pixel; j++);
+            ok(j == ARRAY_SIZE(Pixels), "%lu: wrong pixel at %lu\n", i, j);
+            IWICBitmapFrameDecode_Release(Frame);
+        }
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
 static const struct
 {
     const char *Name;
@@ -816,6 +860,7 @@ static const struct
     { "WmpAlpha", Test_WmpAlpha },
     { "IcoPng", Test_IcoPng },
     { "DdsSize", Test_DdsSize },
+    { "DdsBlocks", Test_DdsBlocks },
 };
 
 static void RunChild(const char *Name)
