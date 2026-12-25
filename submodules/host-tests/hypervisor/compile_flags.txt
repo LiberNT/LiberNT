@@ -1,0 +1,12 @@
+-std=gnu11
+-fms-extensions
+-fshort-wchar
+-DDBG=1
+-Iinclude
+-I../../../ntos/hypervisor
+-I../../../ntos/hypervisor/compat
+-I../../../ntos/hypervisor/amd64
+-I../../../ntos/hypervisor/amd64/io
+-I../../../ntos/hypervisor/amd64/intel
+-I../../../ntos/hypervisor/amd64/amd
+-I../../../sdk/include/psdk

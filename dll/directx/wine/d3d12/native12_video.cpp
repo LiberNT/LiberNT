@@ -1629,10 +1629,9 @@ void Native12VideoListCore::CoreResourceBarrier(UINT count, const D3D12_RESOURCE
     UINT used;
 
     if (!count || !barriers) return;
-    if (count > ARRAYSIZE(local))
+    if (count > ARRAYSIZE(local) / NATIVE12_DDI_PER_BARRIER)
     {
-        converted = static_cast<D3D12DDIARG_RESOURCE_BARRIER_0022 *>(
-                HeapAlloc(GetProcessHeap(), 0, count * sizeof(*converted)));
+        converted = Native12AllocateBarriers(count);
         if (!converted) return;
     }
     used = Native12ConvertResourceBarriers(count, barriers, converted);

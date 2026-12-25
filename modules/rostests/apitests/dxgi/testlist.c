@@ -9,6 +9,7 @@ extern void func_d3d11_render_probe(void);
 extern void func_dwm_render(void);
 extern void func_completion_event(void);
 extern void func_driver_error(void);
+extern void func_held_frame(void);
 extern void func_no_compositor(void);
 extern void func_removed_state(void);
 extern void func_nt_open_bundle(void);
@@ -42,6 +43,7 @@ extern void func_adapter_outputs(void);
 extern void func_detached_output(void);
 extern void func_duplicated_outputs(void);
 extern void func_render_only(void);
+extern void func_control_over_frame(void);
 extern void func_counters(void);
 extern void func_query_order(void);
 extern void func_composition(void);
@@ -71,6 +73,7 @@ extern void func_swapchain_upload(void);
 extern void func_tearing_present(void);
 extern void func_factory_media(void);
 extern void func_present_interval(void);
+extern void func_window_across_displays(void);
 
 const struct test winetest_testlist[] =
 {
@@ -82,6 +85,7 @@ const struct test winetest_testlist[] =
     { "dwm_render", func_dwm_render },
     { "completion_event", func_completion_event },
     { "driver_error", func_driver_error },
+    { "held_frame", func_held_frame },
     { "no_compositor", func_no_compositor },
     { "removed_state", func_removed_state },
     { "nt_open_bundle", func_nt_open_bundle },
@@ -115,6 +119,7 @@ const struct test winetest_testlist[] =
     { "detached_output", func_detached_output },
     { "duplicated_outputs", func_duplicated_outputs },
     { "render_only", func_render_only },
+    { "control_over_frame", func_control_over_frame },
     { "counters", func_counters },
     { "query_order", func_query_order },
     { "composition", func_composition },
@@ -144,5 +149,6 @@ const struct test winetest_testlist[] =
     { "tearing_present", func_tearing_present },
     { "factory_media", func_factory_media },
     { "present_interval", func_present_interval },
+    { "window_across_displays", func_window_across_displays },
     { 0, 0 }
 };

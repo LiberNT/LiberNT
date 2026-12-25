@@ -1286,6 +1286,7 @@ Phase1InitializationDiscard(
     if (ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPDIAG") != NULL)
     {
         SmpDbgEnabled = TRUE;
+        KI_SMP_CHECK(KiConfigureSmpJitter(ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPJITTER=")));
         SmpDbgStartWatchdog();
     }
 

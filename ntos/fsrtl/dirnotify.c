@@ -203,73 +203,13 @@ FsRtlpCompleteQueued(
 
 static
 VOID
-NTAPI
-FsRtlCancelNotify(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIRP Irp)
-{
-    PNOTIFY_CHANGE Notify = (PNOTIFY_CHANGE)
-        Irp->Tail.Overlay.DriverContext[0];
-    PREAL_NOTIFY_SYNC Sync;
-    BOOLEAN Found = FALSE;
-    PLIST_ENTRY Entry;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
-
-    if (Notify == NULL)
-    {
-        FsRtlNotifyCompleteIrp(Irp, STATUS_CANCELLED, 0);
-        return;
-    }
-
-    Sync = Notify->NotifySync;
-
-    FsRtlNotifyAcquireFastMutex(Sync);
-
-    for (Entry = Notify->NotifyIrps.Flink;
-         Entry != &Notify->NotifyIrps;
-         Entry = Entry->Flink)
-    {
-        if (Entry == &Irp->Tail.Overlay.ListEntry)
-        {
-            RemoveEntryList(Entry);
-            Found = TRUE;
-            break;
-        }
-    }
-
-    FsRtlNotifyReleaseFastMutex(Sync);
-
-    if (Found) FsRtlNotifyCompleteIrp(Irp, STATUS_CANCELLED, 0);
-}
-
-static
-BOOLEAN
-FsRtlNotifySetCancelRoutine(
-    _In_ PIRP Irp,
-    _In_ PNOTIFY_CHANGE Notify)
-{
-    IoMarkIrpPending(Irp);
-    Irp->Tail.Overlay.DriverContext[0] = Notify;
-    InsertTailList(&Notify->NotifyIrps, &Irp->Tail.Overlay.ListEntry);
-    IoSetCancelRoutine(Irp, FsRtlCancelNotify);
-
-    if (Irp->Cancel && (IoSetCancelRoutine(Irp, NULL) != NULL))
-    {
-        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-static
-VOID
 FsRtlpReferenceNotify(
     _Inout_ PNOTIFY_CHANGE Notify)
 {
+    ASSERT(Notify->NotifySync->OwningThread == (ULONG_PTR)KeGetCurrentThread());
+    ASSERT(Notify->ReferenceCount != 0);
+    ASSERT(Notify->ReferenceCount != MAXULONG);
+
     Notify->ReferenceCount++;
 }
 
@@ -318,6 +258,9 @@ BOOLEAN
 FsRtlpDereferenceNotify(
     _Inout_ PNOTIFY_CHANGE Notify)
 {
+    ASSERT(Notify->NotifySync->OwningThread == (ULONG_PTR)KeGetCurrentThread());
+    ASSERT(Notify->ReferenceCount != 0);
+
     if (Notify->ReferenceCount > 1)
     {
         Notify->ReferenceCount--;
@@ -325,6 +268,102 @@ FsRtlpDereferenceNotify(
     }
 
     Notify->ReferenceCount = 0;
+
+    return TRUE;
+}
+
+static
+BOOLEAN
+FsRtlpRemoveNotifyIrp(
+    _Inout_ PNOTIFY_CHANGE Notify,
+    _In_ PIRP Irp)
+{
+    BOOLEAN LastReference;
+
+    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+
+    if (IoSetCancelRoutine(Irp, NULL) == NULL)
+    {
+        ASSERT(Irp->Cancel);
+        InitializeListHead(&Irp->Tail.Overlay.ListEntry);
+        return FALSE;
+    }
+
+    LastReference = FsRtlpDereferenceNotify(Notify);
+    ASSERT(!LastReference);
+    (VOID)LastReference;
+
+    return TRUE;
+}
+
+static
+VOID
+NTAPI
+FsRtlCancelNotify(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp)
+{
+    PNOTIFY_CHANGE Notify = (PNOTIFY_CHANGE)
+        Irp->Tail.Overlay.DriverContext[0];
+    PREAL_NOTIFY_SYNC Sync;
+    BOOLEAN LastReference;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    ASSERT(Notify != NULL);
+
+    if (Notify == NULL)
+    {
+        FsRtlNotifyCompleteIrp(Irp, STATUS_CANCELLED, 0);
+        return;
+    }
+
+    Sync = Notify->NotifySync;
+
+    FsRtlNotifyAcquireFastMutex(Sync);
+
+    if (Irp->Tail.Overlay.ListEntry.Flink != &Irp->Tail.Overlay.ListEntry)
+    {
+        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    }
+    else
+    {
+        ASSERT(Irp->Tail.Overlay.ListEntry.Blink == &Irp->Tail.Overlay.ListEntry);
+    }
+
+    LastReference = FsRtlpDereferenceNotify(Notify);
+
+    FsRtlNotifyReleaseFastMutex(Sync);
+
+    FsRtlNotifyCompleteIrp(Irp, STATUS_CANCELLED, 0);
+
+    if (LastReference) FsRtlpFreeNotify(Notify);
+}
+
+static
+BOOLEAN
+FsRtlNotifySetCancelRoutine(
+    _In_ PIRP Irp,
+    _In_ PNOTIFY_CHANGE Notify)
+{
+    BOOLEAN LastReference;
+
+    IoMarkIrpPending(Irp);
+    Irp->Tail.Overlay.DriverContext[0] = Notify;
+    FsRtlpReferenceNotify(Notify);
+    InsertTailList(&Notify->NotifyIrps, &Irp->Tail.Overlay.ListEntry);
+    IoSetCancelRoutine(Irp, FsRtlCancelNotify);
+
+    if (Irp->Cancel && (IoSetCancelRoutine(Irp, NULL) != NULL))
+    {
+        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+        LastReference = FsRtlpDereferenceNotify(Notify);
+        ASSERT(!LastReference);
+        (VOID)LastReference;
+        return FALSE;
+    }
 
     return TRUE;
 }
@@ -523,30 +562,35 @@ FsRtlpCompleteWithBuffered(
     _Inout_ PNOTIFY_CHANGE Notify,
     _Inout_ PLIST_ENTRY Completed)
 {
-    PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&Notify->NotifyIrps),
-                                 IRP,
-                                 Tail.Overlay.ListEntry);
+    PIRP Irp;
     ULONG Length = 0;
     PVOID Buffer;
 
-    IoSetCancelRoutine(Irp, NULL);
-
-    Buffer = FsRtlpIrpBuffer(Irp, &Length);
-
-    if (!FlagOn(Notify->Flags, NOTIFY_IMMEDIATELY) &&
-        (Buffer != NULL) &&
-        (Length >= Notify->DataLength))
+    while (!IsListEmpty(&Notify->NotifyIrps))
     {
-        RtlCopyMemory(Buffer, Notify->Buffer, Notify->DataLength);
-        FsRtlpQueueCompletion(Completed, Irp, STATUS_SUCCESS, Notify->DataLength);
-    }
-    else
-    {
-        FsRtlpQueueCompletion(Completed, Irp, STATUS_NOTIFY_ENUM_DIR, 0);
-    }
+        Irp = CONTAINING_RECORD(Notify->NotifyIrps.Flink,
+                                IRP,
+                                Tail.Overlay.ListEntry);
+        if (!FsRtlpRemoveNotifyIrp(Notify, Irp)) continue;
 
-    ClearFlag(Notify->Flags, NOTIFY_IMMEDIATELY);
-    FsRtlpFreeNotifyBuffer(Notify);
+        Buffer = FsRtlpIrpBuffer(Irp, &Length);
+
+        if (!FlagOn(Notify->Flags, NOTIFY_IMMEDIATELY) &&
+            (Buffer != NULL) &&
+            (Length >= Notify->DataLength))
+        {
+            RtlCopyMemory(Buffer, Notify->Buffer, Notify->DataLength);
+            FsRtlpQueueCompletion(Completed, Irp, STATUS_SUCCESS, Notify->DataLength);
+        }
+        else
+        {
+            FsRtlpQueueCompletion(Completed, Irp, STATUS_NOTIFY_ENUM_DIR, 0);
+        }
+
+        ClearFlag(Notify->Flags, NOTIFY_IMMEDIATELY);
+        FsRtlpFreeNotifyBuffer(Notify);
+        return;
+    }
 }
 
 static
@@ -574,12 +618,12 @@ FsRtlpReportToNotify(
     /* The old name of a rename waits for its new name, so a watcher is told about both at once */
     Held = (Action == FILE_ACTION_RENAMED_OLD_NAME);
 
-    if (!IsListEmpty(&Notify->NotifyIrps) &&
-        !Held &&
-        (Notify->DataLength == 0) &&
-        !FlagOn(Notify->Flags, NOTIFY_IMMEDIATELY))
+    while (!IsListEmpty(&Notify->NotifyIrps) &&
+           !Held &&
+           (Notify->DataLength == 0) &&
+           !FlagOn(Notify->Flags, NOTIFY_IMMEDIATELY))
     {
-        PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&Notify->NotifyIrps),
+        PIRP Irp = CONTAINING_RECORD(Notify->NotifyIrps.Flink,
                                      IRP,
                                      Tail.Overlay.ListEntry);
         ULONG Length = 0;
@@ -587,7 +631,7 @@ FsRtlpReportToNotify(
         ULONG DataLength = 0;
         ULONG LastEntry = 0;
 
-        IoSetCancelRoutine(Irp, NULL);
+        if (!FsRtlpRemoveNotifyIrp(Notify, Irp)) continue;
 
         Buffer = FsRtlpIrpBuffer(Irp, &Length);
 
@@ -663,12 +707,12 @@ FsRtlNotifyCleanupOneEntry(
 {
     while (!IsListEmpty(&Notify->NotifyIrps))
     {
-        PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&Notify->NotifyIrps),
+        PIRP Irp = CONTAINING_RECORD(Notify->NotifyIrps.Flink,
                                      IRP,
                                      Tail.Overlay.ListEntry);
 
-        IoSetCancelRoutine(Irp, NULL);
-        InsertTailList(Collected, &Irp->Tail.Overlay.ListEntry);
+        if (FsRtlpRemoveNotifyIrp(Notify, Irp))
+            InsertTailList(Collected, &Irp->Tail.Overlay.ListEntry);
     }
 }
 

@@ -103,6 +103,7 @@ KiIdleAcquirePrcbLock(
             YieldProcessor();
         _disable();
     }
+    KI_SMP_CHECK(KiTrackAcquire(KiLockPrcb, FALSE));
 }
 
 DECLSPEC_NORETURN

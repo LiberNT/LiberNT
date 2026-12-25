@@ -788,6 +788,31 @@ IopDmaNotSupported(VOID)
     return STATUS_NOT_SUPPORTED;
 }
 
+/* A change that has begun waits for its unit, which would not answer any more: it ends first, and the next one waits */
+static
+VOID
+NTAPI
+IopDmaSleep(VOID)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    IopDmaAcquire();
+}
+
+/* An attached device uses addresses that lead to other memory while its unit is off, so no device may run before this */
+static
+VOID
+NTAPI
+IopDmaWake(VOID)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IopDmaLock.Locked);
+
+    if (IopDmaEnabled)
+        IopDmaHardware->Wake();
+    IopDmaRelease();
+}
+
 static IOP_IOMMU_PROVIDER IopDmaProvider;
 
 static
@@ -817,6 +842,8 @@ IopDmaFillProvider(VOID)
     IopDmaProvider.Extended.QueryAvailableDomainTypes = IopDmaQueryDomainTypes;
     IopDmaProvider.Extended.CreateDevice = IopDmaCreateDevice;
     IopDmaProvider.Extended.DeleteDevice = IopDmaDeleteDevice;
+    IopDmaProvider.Sleep = IopDmaSleep;
+    IopDmaProvider.Wake = IopDmaWake;
 }
 
 /* Finds the remapping hardware. Nothing about it changes before the first device is attached to a domain. */

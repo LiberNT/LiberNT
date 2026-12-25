@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "networkview.h"
 #include "arrangectl.h"
+#include "scrollmotion.h"
 #include "scrollpage.h"
 #include "refreshgate.h"
 #include "shadow.h"
@@ -42,7 +43,6 @@ using namespace ShellFrame;
 #define GALLERY_CELL (100 + 6 + 15)
 #define TIMER_REFRESH 1
 #define TIMER_SETTING 2
-#define TIMER_SCROLL 3
 #define WM_SETTINGS_CONTROL (WM_APP + 16)
 #define WM_SETTINGS_NAVIGATE (WM_APP + 17)
 #define WM_SETTINGS_DEFERRED_REFRESH (WM_APP + 18)
@@ -308,9 +308,7 @@ public:
     SettingsWindow() :
         m_Page(PageId::System),
         m_Scroll(0),
-        m_ScrollTarget(0),
-        m_ScrollShown(0),
-        m_ScrollAnimating(FALSE),
+        m_ScrollMotion(),
         m_ContentHeight(0),
         m_HotAccount(FALSE),
         m_TrackingClient(FALSE),
@@ -364,18 +362,23 @@ public:
 
     bool NextMessage(MSG &msg)
     {
-        while (!m_Apps.Events.empty())
+        for (;;)
         {
-            DWORD count = (DWORD)m_Apps.Events.size();
-            DWORD result = MsgWaitForMultipleObjectsEx(count, m_Apps.Events.data(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (result < WAIT_OBJECT_0 + count)
-                Rebuild(FALSE);
-            else if (result == WAIT_FAILED)
-                break;
-            else if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-                return msg.message != WM_QUIT;
+            switch (SettingsNextWork(&m_ScrollMotion, m_Apps.Events.data(), (DWORD)m_Apps.Events.size(), &msg))
+            {
+                case SettingsWorkQuit:
+                    return false;
+                case SettingsWorkMessage:
+                    return true;
+                case SettingsWorkEvent:
+                    Rebuild(FALSE);
+                    break;
+                case SettingsWorkFrame:
+                    ScrollTo(SettingsScrollStep(&m_ScrollMotion, m_Scroll, m_Theme.Scale(2)));
+                    SettingsScrollWait();
+                    break;
+            }
         }
-        return GetMessageW(&msg, NULL, 0, 0) > 0;
     }
 
     void Open(PageId page, const std::wstring &param) override
@@ -691,7 +694,8 @@ protected:
                 }
                 break;
             case WM_MOUSEWHEEL:
-                ScrollSmooth(-MulDiv(GET_WHEEL_DELTA_WPARAM(wParam), m_Theme.Scale(64), WHEEL_DELTA));
+                SettingsScrollBy(&m_ScrollMotion, m_Scroll, -MulDiv(GET_WHEEL_DELTA_WPARAM(wParam), m_Theme.Scale(64), WHEEL_DELTA),
+                                 MaxScroll());
                 return 0;
             case WM_VSCROLL:
                 if ((HWND)lParam == m_ScrollBar)
@@ -895,11 +899,6 @@ protected:
                     Rebuild(FALSE);
                 return 0;
             case WM_TIMER:
-                if (wParam == TIMER_SCROLL)
-                {
-                    OnScrollTimer();
-                    return 0;
-                }
                 if (wParam == TIMER_REFRESH || wParam == TIMER_SETTING)
                 {
                     KillTimer(m_hwnd, wParam);
@@ -2063,43 +2062,6 @@ private:
 
         GetClientRect(m_hwnd, &client);
         return max(0, m_ContentHeight - HeaderBottom() - ((int)client.bottom - HeaderBottom()));
-    }
-
-    void ScrollSmooth(int delta)
-    {
-        if (!m_ScrollAnimating || m_Scroll != m_ScrollShown)
-            m_ScrollTarget = m_Scroll;
-        m_ScrollTarget = max(0, min(m_ScrollTarget + delta, MaxScroll()));
-        if (m_ScrollTarget == m_Scroll)
-            return;
-        m_ScrollShown = m_Scroll;
-        if (!m_ScrollAnimating)
-        {
-            m_ScrollAnimating = TRUE;
-            SetTimer(m_hwnd, TIMER_SCROLL, USER_TIMER_MINIMUM, NULL);
-        }
-    }
-
-    void OnScrollTimer()
-    {
-        int distance = m_ScrollTarget - m_Scroll;
-
-        if (m_Scroll != m_ScrollShown || distance == 0)
-        {
-            KillTimer(m_hwnd, TIMER_SCROLL);
-            m_ScrollAnimating = FALSE;
-            return;
-        }
-        if (abs(distance) <= m_Theme.Scale(2))
-            ScrollTo(m_ScrollTarget);
-        else
-            ScrollTo(m_Scroll + (distance / 3 ? distance / 3 : (distance > 0 ? 1 : -1)));
-        m_ScrollShown = m_Scroll;
-        if (m_Scroll == m_ScrollTarget)
-        {
-            KillTimer(m_hwnd, TIMER_SCROLL);
-            m_ScrollAnimating = FALSE;
-        }
     }
 
     void ScrollTo(int position)
@@ -5266,9 +5228,7 @@ private:
     std::vector<bool> m_GroupIcons;
     std::vector<SearchEntry> m_Index;
     int m_Scroll;
-    int m_ScrollTarget;
-    int m_ScrollShown;
-    BOOL m_ScrollAnimating;
+    SCROLL_MOTION m_ScrollMotion;
     int m_ContentHeight;
     BOOL m_HotAccount;
     BOOL m_TrackingClient;

@@ -1241,6 +1241,73 @@ START_TEST(UsnJournalPage)
     CloseHandle(Volume);
 }
 
+static
+VOID
+CheckCloseFilter(HANDLE Volume, HANDLE Query, PUCHAR Buffer, LPOVERLAPPED Overlapped)
+{
+    USN_JOURNAL_DATA_V0 Data;
+    READ_USN_JOURNAL_DATA_V0 Read = {0};
+    BY_HANDLE_FILE_INFORMATION Info;
+    ULONGLONG Reference = 0;
+    WCHAR Path[MAX_PATH];
+    DWORD Returned, Wait;
+    BOOL Result;
+    HANDLE File;
+
+    if (!QueryJournal(Query, &Data))
+    {
+        ok(FALSE, "Query before filtered read failed: %lu\n", GetLastError());
+        return;
+    }
+    Read.StartUsn = Data.NextUsn;
+    Read.UsnJournalID = Data.UsnJournalID;
+    Read.ReasonMask = USN_REASON_FILE_CREATE | USN_REASON_CLOSE;
+    Read.ReturnOnlyOnClose = TRUE;
+    Read.BytesToWaitFor = 1;
+    ResetEvent(Overlapped->hEvent);
+    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
+                             &Returned, Overlapped);
+    if (Result || GetLastError() != ERROR_IO_PENDING)
+    {
+        ok(FALSE, "Filtered read did not wait: %d, %lu\n", Result, GetLastError());
+        return;
+    }
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%lsusnclose-%lu.tmp", VolumeRoot, GetCurrentProcessId());
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Creating %ls failed: %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        CancelIoEx(Volume, Overlapped);
+        GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
+        return;
+    }
+    Result = GetFileInformationByHandle(File, &Info);
+    ok(Result, "Querying file reference failed: %lu\n", GetLastError());
+    if (Result)
+        Reference = ((ULONGLONG)Info.nFileIndexHigh << 32) | Info.nFileIndexLow;
+    Wait = WaitForSingleObject(Overlapped->hEvent, 100);
+    ok(Wait == WAIT_TIMEOUT, "Filtered read finished while the file was open: %lu\n", Wait);
+    ok(CloseHandle(File), "Closing %ls failed: %lu\n", Path, GetLastError());
+    Wait = WaitForSingleObject(Overlapped->hEvent, 30000);
+    ok(Wait == WAIT_OBJECT_0, "Filtered read did not complete after close: %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+        CancelIoEx(Volume, Overlapped);
+    Returned = 0;
+    Result = GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
+    ok(Result && Returned > sizeof(USN) + V2_NAME_OFFSET,
+       "Filtered read returned %d, %lu bytes, error %lu\n", Result, Returned, GetLastError());
+    if (Result && Returned > sizeof(USN) + V2_NAME_OFFSET)
+    {
+        const USN_RECORD_V2 *Record = (const USN_RECORD_V2 *)(Buffer + sizeof(USN));
+
+        ok(Record->MajorVersion == 2 && Record->RecordLength == Returned - sizeof(USN) &&
+           Record->FileReferenceNumber == Reference && Record->Usn > Data.NextUsn &&
+           Record->Reason == (USN_REASON_FILE_CREATE | USN_REASON_FILE_DELETE | USN_REASON_CLOSE),
+           "Unexpected close record: %I64x %I64d %08lx\n", Record->FileReferenceNumber, Record->Usn, Record->Reason);
+    }
+}
+
 /* Returns TRUE once it has deleted the journal itself */
 static
 BOOL
@@ -1304,6 +1371,7 @@ CheckWaitingReads(_In_ HANDLE Volume,
            Record->Usn, Data->NextUsn);
     }
 
+    CheckCloseFilter(Volume, Query, Buffer, Overlapped);
     ok(QueryJournal(Query, Data), "Query failed: %lu\n", GetLastError());
     ResetEvent(Overlapped->hEvent);
     Read.StartUsn = Data->NextUsn;
@@ -1349,6 +1417,122 @@ CheckWaitingReads(_In_ HANDLE Volume,
         GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
     }
     return TRUE;
+}
+
+static
+BOOL
+ControlJournalVolume(HANDLE Volume, ULONG Code)
+{
+    OVERLAPPED Operation = {0};
+    DWORD Returned, Wait;
+    BOOL Result;
+
+    Operation.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Operation.hEvent != NULL, "Control event failed: %lu\n", GetLastError());
+    if (!Operation.hEvent)
+        return FALSE;
+    Result = DeviceIoControl(Volume, Code, NULL, 0, NULL, 0, &Returned, &Operation);
+    if (!Result && GetLastError() == ERROR_IO_PENDING)
+    {
+        Wait = WaitForSingleObject(Operation.hEvent, 30000);
+        ok(Wait == WAIT_OBJECT_0, "Volume control %08lx did not finish: %lu\n", Code, Wait);
+        if (Wait != WAIT_OBJECT_0)
+            CancelIoEx(Volume, &Operation);
+        Result = GetOverlappedResult(Volume, &Operation, &Returned, TRUE);
+    }
+    ok(Result, "Volume control %08lx failed: %lu\n", Code, GetLastError());
+    CloseHandle(Operation.hEvent);
+    return Result;
+}
+
+static
+VOID
+CheckReadOnLock(HANDLE Volume, const USN_JOURNAL_DATA_V0 *Data, PUCHAR Buffer)
+{
+    READ_USN_JOURNAL_DATA_V0 Read = {0};
+    IO_STATUS_BLOCK Io;
+    NTSTATUS Status;
+    HANDLE Event;
+    BOOL Locked;
+    DWORD Wait;
+
+    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Event != NULL, "Read event failed: %lu\n", GetLastError());
+    if (!Event)
+        return;
+    Read.StartUsn = Data->NextUsn;
+    Read.ReasonMask = USN_REASON_FILE_CREATE;
+    Read.BytesToWaitFor = 1;
+    Read.UsnJournalID = Data->UsnJournalID;
+    Status = NtFsControlFile(Volume, Event, NULL, NULL, &Io, FSCTL_READ_USN_JOURNAL,
+                             &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE);
+    ok(Status == STATUS_PENDING, "Waiting for a journal entry returned %08lx\n", Status);
+    if (Status == STATUS_PENDING)
+    {
+        Locked = ControlJournalVolume(Volume, FSCTL_LOCK_VOLUME);
+        Wait = WaitForSingleObject(Event, Locked ? 5000 : 0);
+        if (Locked)
+        {
+            ok(Wait == WAIT_OBJECT_0, "Journal read still pending after lock: %lu\n", Wait);
+            if (Wait == WAIT_OBJECT_0)
+            {
+                ok(Io.Status == STATUS_VOLUME_DISMOUNTED && !Io.Information,
+                   "Read at lock returned %08lx, %Iu bytes\n", Io.Status, (size_t)Io.Information);
+            }
+            ControlJournalVolume(Volume, FSCTL_UNLOCK_VOLUME);
+        }
+        if (Wait != WAIT_OBJECT_0)
+        {
+            CancelIoEx(Volume, NULL);
+            WaitForSingleObject(Event, INFINITE);
+        }
+    }
+    CloseHandle(Event);
+}
+
+START_TEST(UsnJournalLock)
+{
+    USN_JOURNAL_DATA_V0 Data, Current;
+    HANDLE Volume, Query;
+    PUCHAR Buffer;
+    BOOL Result;
+
+    if (!FindTestVolume())
+        return;
+    Query = OpenVolume(FALSE);
+    if (Query == INVALID_HANDLE_VALUE)
+        return;
+    if (!StartJournal(Query, &Data))
+    {
+        CloseHandle(Query);
+        return;
+    }
+    Volume = OpenVolume(TRUE);
+    CloseHandle(Query);
+    if (Volume != INVALID_HANDLE_VALUE)
+    {
+        Buffer = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)READ_BUFFER_SIZE);
+        ok(Buffer != NULL, "Allocating the read buffer failed\n");
+        if (Buffer)
+        {
+            CheckReadOnLock(Volume, &Data, Buffer);
+            HeapFree(GetProcessHeap(), 0, Buffer);
+        }
+        CloseHandle(Volume);
+    }
+    Query = OpenVolume(FALSE);
+    if (Query == INVALID_HANDLE_VALUE)
+        return;
+    Result = QueryJournal(Query, &Current);
+    ok(Result, "Journal after lock failed: %lu\n", GetLastError());
+    if (Result)
+    {
+        ok(Current.UsnJournalID == Data.UsnJournalID, "Journal ID changed from %I64u to %I64u\n",
+           Data.UsnJournalID, Current.UsnJournalID);
+        if (Current.UsnJournalID == Data.UsnJournalID)
+            StopJournal(Query, Data.UsnJournalID);
+    }
+    CloseHandle(Query);
 }
 
 START_TEST(UsnJournalWait)

@@ -13,6 +13,7 @@ add_executable(dxgi_apitest
     composition_lifetime.cpp
     completion_event.cpp
     driver_error.cpp
+    held_frame.c
     no_compositor.c
     removed_state.cpp
     nt_open_bundle.cpp
@@ -42,6 +43,7 @@ add_executable(dxgi_apitest
     d3d10_create.cpp
     copy_regions.cpp
     adapter_outputs.cpp
+    control_over_frame.cpp
     counters.cpp
     query_order.cpp
     buffer_copy.cpp
@@ -63,6 +65,7 @@ add_executable(dxgi_apitest
     tearing_present.cpp
     factory_media.cpp
     present_interval.cpp
+    window_across_displays.cpp
     detached_output.cpp
     duplicated_outputs.cpp
     testlist.c)

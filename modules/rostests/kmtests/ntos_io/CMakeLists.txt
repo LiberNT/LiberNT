@@ -144,6 +144,14 @@ add_importlibs(iofilterrequirements_drv ntoskrnl hal)
 add_rostests_file(TARGET iofilterrequirements_drv)
 
 #
+# IoPowerData
+#
+add_library(iopowerdata_drv MODULE IoPowerData_drv.c)
+set_module_type(iopowerdata_drv kernelmodedriver)
+add_importlibs(iopowerdata_drv ntoskrnl hal)
+add_rostests_file(TARGET iopowerdata_drv)
+
+#
 # IoRemoveChild
 #
 add_library(ioremovechild_drv MODULE IoRemoveChild_drv.c)

@@ -5450,6 +5450,7 @@ NtUserGetWindowDisplayAffinity(
 }
 
 /* FIXME: WDA_EXCLUDEFROMCAPTURE windows come out black like WDA_MONITOR ones instead of being left out of the capture */
+/* FIXME: a protected layered window without a picture reads black; Windows 11 shows what lies beneath it */
 /* FIXME: another process reading a protected window through that window's own DC still gets its content */
 /* TODO: DXGI desktop duplication, Windows.Graphics.Capture and the AlphaBlend, TransparentBlt and PlgBlt screen reads do not exclude protected windows */
 /* Another process reading a protected window through a DC of that window gets none of its content (documented-safe:

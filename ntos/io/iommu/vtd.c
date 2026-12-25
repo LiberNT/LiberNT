@@ -359,6 +359,62 @@ IopVtdSetContext(
     IopVtdInvalidate(TRUE);
 }
 
+static
+VOID
+IopVtdStartUnits(VOID)
+{
+    PVTD_REGISTERS Registers;
+    ULONG Unit;
+
+    ASSERT(IopVtdRoot != NULL);
+
+    for (Unit = 0; Unit < IopVtdUnitCount; Unit++)
+    {
+        Registers = IopVtdUnits[Unit].Registers;
+        IopVtdFlushWrites(Registers);
+        Registers->RootTable = MmGetPhysicalAddress(IopVtdRoot).QuadPart;
+        IopVtdCommand(Registers, VTD_COMMAND_SET_ROOT_TABLE, 0);
+        while ((Registers->GlobalStatus & VTD_COMMAND_SET_ROOT_TABLE) == 0)
+            YieldProcessor();
+    }
+    IopVtdInvalidate(TRUE);
+    for (Unit = 0; Unit < IopVtdUnitCount; Unit++)
+    {
+        Registers = IopVtdUnits[Unit].Registers;
+        IopVtdCommand(Registers, VTD_COMMAND_TRANSLATION, 0);
+        while ((Registers->GlobalStatus & VTD_COMMAND_TRANSLATION) == 0)
+            YieldProcessor();
+    }
+}
+
+static
+VOID
+IopVtdWake(VOID)
+{
+    PVTD_REGISTERS Registers;
+    BOOLEAN Lost = FALSE;
+    ULONG Unit;
+
+    for (Unit = 0; Unit < IopVtdUnitCount; Unit++)
+    {
+        Registers = IopVtdUnits[Unit].Registers;
+        if ((Registers->GlobalStatus & VTD_COMMAND_TRANSLATION) != 0 &&
+            Registers->RootTable == (ULONG64)MmGetPhysicalAddress(IopVtdRoot).QuadPart)
+        {
+            continue;
+        }
+        Lost = TRUE;
+        /* The firmware may have used it */
+        IopVtdCommand(Registers, 0, VTD_COMMAND_TRANSLATION);
+        while ((Registers->GlobalStatus & VTD_COMMAND_TRANSLATION) != 0)
+            YieldProcessor();
+    }
+    if (!Lost)
+        return;
+    IopVtdStartUnits();
+    DPRINT1("VT-d: translation on again, %lu unit(s)\n", IopVtdUnitCount);
+}
+
 /* Prepares the contexts of all devices and turns translation on */
 static
 NTSTATUS
@@ -416,23 +472,7 @@ IopVtdEnable(VOID)
         IopVtdRoot[Bus * 2] = MmGetPhysicalAddress(IopVtdContexts[Bus]).QuadPart | VTD_PRESENT;
     }
 
-    for (Unit = 0; Unit < IopVtdUnitCount; Unit++)
-    {
-        Registers = IopVtdUnits[Unit].Registers;
-        IopVtdFlushWrites(Registers);
-        Registers->RootTable = MmGetPhysicalAddress(IopVtdRoot).QuadPart;
-        IopVtdCommand(Registers, VTD_COMMAND_SET_ROOT_TABLE, 0);
-        while ((Registers->GlobalStatus & VTD_COMMAND_SET_ROOT_TABLE) == 0)
-            YieldProcessor();
-    }
-    IopVtdInvalidate(TRUE);
-    for (Unit = 0; Unit < IopVtdUnitCount; Unit++)
-    {
-        Registers = IopVtdUnits[Unit].Registers;
-        IopVtdCommand(Registers, VTD_COMMAND_TRANSLATION, 0);
-        while ((Registers->GlobalStatus & VTD_COMMAND_TRANSLATION) == 0)
-            YieldProcessor();
-    }
+    IopVtdStartUnits();
     DPRINT1("VT-d: translation on, %lu unit(s), other devices %s\n",
             IopVtdUnitCount, PassThrough ? "pass through" : "mapped one to one");
     return STATUS_SUCCESS;
@@ -562,6 +602,7 @@ IopFindIntelRemapping(VOID)
     IopVtdHardware.IsPage = IopVtdIsPage;
     IopVtdHardware.PageAccess = IopVtdPageAccess;
     IopVtdHardware.Enable = IopVtdEnable;
+    IopVtdHardware.Wake = IopVtdWake;
     IopVtdHardware.CheckDevice = IopVtdCheckDevice;
     IopVtdHardware.SetDevice = IopVtdSetContext;
     IopVtdHardware.Invalidate = IopVtdInvalidateDomain;
