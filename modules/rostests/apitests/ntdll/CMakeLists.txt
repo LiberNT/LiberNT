@@ -237,6 +237,7 @@ list(APPEND SOURCE
     NtWnfState.c
     NtWriteFile.c
     NtWriteFileNonCached.c
+    NtWriteFileNonCachedLarge.c
     NtWriteVirtualMemory.c
     NtdllDefWindowProc.c
     PsAttributeProbe.c
