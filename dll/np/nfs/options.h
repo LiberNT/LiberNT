@@ -59,7 +59,7 @@ typedef struct _CONNECTION_INFO {
 } CONNECTION_INFO, *PCONNECTION_INFO;
 
 #define MAX_CONNECTION_BUFFER_SIZE(EaSize) ( \
-	sizeof(CONNECTION_BUFFER) + MAX_PATH + (EaSize) )
+	sizeof(CONNECTION_BUFFER) + MAX_PATH * sizeof(WCHAR) + (EaSize) )
 
 
 /* options.c */

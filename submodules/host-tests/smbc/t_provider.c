@@ -373,6 +373,23 @@ static VOID CheckHeard(VOID)
     ShareError = NO_ERROR;
 }
 
+/* mpr asks for the size without a buffer first */
+static VOID CheckConnection(VOID)
+{
+    WCHAR Local[] = L"Z:", Name[32];
+    DWORD Size = 0, Error;
+
+    Mapping = L"Z:|\\\\nas\\data|nasuser|1|0|0|1";
+    Error = NPGetConnection(Local, NULL, &Size);
+    HOST_CHECK_MSG(Error == WN_MORE_DATA && Size == 11, "%u, %u characters", (unsigned)Error, (unsigned)Size);
+    Size--;
+    Error = NPGetConnection(Local, Name, &Size);
+    HOST_CHECK(Error == WN_MORE_DATA && Size == 11);
+    Error = NPGetConnection(Local, Name, &Size);
+    HOST_CHECK(Error == WN_SUCCESS && !wcscmp(Name, L"\\\\nas\\data"));
+    Mapping = NULL;
+}
+
 int main(void)
 {
     static const TYPED Right[] = { { L"nasuser", L"right", FALSE } };
@@ -489,14 +506,15 @@ int main(void)
 
     ShareError = ERROR_BAD_NET_NAME;
     Error = Connect(Plain, Good, CONNECT_INTERACTIVE, Right, 1);
-    HOST_CHECK(Error == ERROR_BAD_NET_NAME && Prompts == 0 && Maps == 1 && Unmaps == 1);
+    HOST_CHECK(Error == ERROR_BAD_NET_NAME && Prompts == 0 && Maps == 0 && Unmaps == 0);
     ShareError = ERROR_ACCESS_DENIED;
     Error = Connect(Plain, Good, CONNECT_INTERACTIVE, NULL, 0);
-    HOST_CHECK(Error == WN_CANCEL && Prompts == 1 && Reasons[0] == ERROR_ACCESS_DENIED && Unmaps == 1);
+    HOST_CHECK(Error == WN_CANCEL && Prompts == 1 && Reasons[0] == ERROR_ACCESS_DENIED && Maps == 0 && Unmaps == 0);
     ShareError = NO_ERROR;
 
     CheckUser();
     CheckHeard();
+    CheckConnection();
 
     /* a drive that comes back at sign-in: no server is asked, not even one that is away, and nobody is prompted */
     HOST_CHECK((NPGetCaps(WNNC_CONNECTION) & WNNC_CON_DEFER) != 0);

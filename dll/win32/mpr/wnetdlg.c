@@ -181,7 +181,7 @@ MapThread(PVOID Context)
     if (InterlockedCompareExchange(&Map->Given, 1, 0) == 0)
         PostMessageW(Map->Dialog, WM_CONNECTED, 0, 0);
     else if (Map->Error == NO_ERROR)
-        WNetCancelConnection2W(Map->Letter, CONNECT_UPDATE_PROFILE, TRUE);
+        WNetCancelConnection2W(Map->Letter, Map->Flags & CONNECT_UPDATE_PROFILE, TRUE);
     MapRelease(Map);
     FreeLibraryAndExitThread(Module, 0);
 }
