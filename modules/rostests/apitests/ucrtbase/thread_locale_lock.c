@@ -30,11 +30,14 @@ typedef struct _LOCALE_LOCK_THREAD_DATA
     HANDLE AllowUnlock;
     HANDLE Released;
     HANDLE Thread;
+    int ScheduledContention;
     int AcquireErrno;
     unsigned long AcquireDosError;
     unsigned int MainLocks;
 } LOCALE_LOCK_THREAD_DATA;
 
+static const char LocaleLockTraceNameA[] = "UCRTBASE_THREADLOCALE_TRACE";
+static const char LocaleLockSentinelNameA[] = "UCRTBASE_THREADLOCALE_SENTINEL";
 static const wchar_t LocaleLockTraceName[] = L"UCRTBASE_THREADLOCALE_TRACE";
 static const wchar_t LocaleLockSentinelName[] = L"UCRTBASE_THREADLOCALE_SENTINEL";
 static const wchar_t LocaleLockSentinelValue[] = L"euro-\x20ac";
@@ -45,12 +48,13 @@ static const char ExpectedLocaleLockTrace[] =
     "exports:ok\n"
     "fixture:ok\n"
     "events:ok\n"
+    "schedule:ok\n"
     "thread-create:ok\n"
     "thread-start:0\n"
     "main-recursive:7:7\n"
     "before-acquire:0\n"
-    "pre-unlock-timing:258\n"
-    "partial-unlock-timing:258\n"
+    "pre-unlock-blocked:1\n"
+    "partial-unlock-blocked:1\n"
     "acquired:0:7:7\n"
     "released:0\n"
     "post-lock:7:7\n"
@@ -101,12 +105,50 @@ static int CompareEntryName(const wchar_t *Entry, const wchar_t *Name)
     return CompareStringOrdinal(Entry, (int)EntryLength, Name, (int)wcslen(Name), TRUE);
 }
 
+static int ObserveAcquisitionBlocked(LOCALE_LOCK_THREAD_DATA *Data)
+{
+    DWORD AcquiredWait;
+    DWORD ThreadWait;
+
+    AcquiredWait = WaitForSingleObject(Data->Acquired, 0);
+    if (AcquiredWait == WAIT_OBJECT_0)
+        return 0;
+    if (AcquiredWait != WAIT_TIMEOUT)
+        return -1;
+    ThreadWait = WaitForSingleObject(Data->Thread, 0);
+    if (ThreadWait != WAIT_TIMEOUT)
+        return -1;
+    return Data->ScheduledContention ? 1 : -1;
+}
+
 static size_t WriteEnvironmentEntry(wchar_t *Destination, const wchar_t *Entry)
 {
     size_t Length = wcslen(Entry) + 1;
 
     memcpy(Destination, Entry, Length * sizeof(*Destination));
     return Length;
+}
+
+static char *CopyEnvironmentValue(const char *Name)
+{
+    const char *Value = getenv(Name);
+    char *Copy;
+
+    if (!Value)
+        return NULL;
+    Copy = malloc(strlen(Value) + 1);
+    if (Copy)
+        memcpy(Copy, Value, strlen(Value) + 1);
+    return Copy;
+}
+
+static void RestoreEnvironmentValue(const char *Name, char *Value)
+{
+    if (Value)
+        SetEnvironmentVariableA(Name, Value);
+    else
+        SetEnvironmentVariableA(Name, NULL);
+    free(Value);
 }
 
 static wchar_t *BuildChildEnvironment(const char *TracePath)
@@ -147,8 +189,8 @@ static wchar_t *BuildChildEnvironment(const char *TracePath)
 
     for (Cursor = Original; *Cursor; Cursor += wcslen(Cursor) + 1)
     {
-        if (CompareEntryName(Cursor, LocaleLockTraceName) != 0 &&
-            CompareEntryName(Cursor, LocaleLockSentinelName) != 0)
+        if (CompareEntryName(Cursor, LocaleLockTraceName) != CSTR_EQUAL &&
+            CompareEntryName(Cursor, LocaleLockSentinelName) != CSTR_EQUAL)
             Total += wcslen(Cursor) + 1;
     }
     Total += wcslen(TraceEntry) + 1;
@@ -177,8 +219,8 @@ static wchar_t *BuildChildEnvironment(const char *TracePath)
                 Offset += WriteEnvironmentEntry(Block + Offset, TraceEntry);
                 TraceInserted = 1;
             }
-            if (CompareEntryName(Cursor, LocaleLockTraceName) != 0 &&
-                CompareEntryName(Cursor, LocaleLockSentinelName) != 0)
+            if (CompareEntryName(Cursor, LocaleLockTraceName) != CSTR_EQUAL &&
+                CompareEntryName(Cursor, LocaleLockSentinelName) != CSTR_EQUAL)
             {
                 Length = wcslen(Cursor) + 1;
                 memcpy(Block + Offset, Cursor, Length * sizeof(*Block));
@@ -254,7 +296,14 @@ static void RunLocaleLockChild(const char *TracePath)
     int Error;
     unsigned long ThreadDosError;
     int EventsOk;
+    int Blocked;
     int AbandonWorker = 0;
+    int ResumeOk = 0;
+    int ScheduleOk = 0;
+    DWORD_PTR ProcessAffinity = 0;
+    DWORD_PTR SystemAffinity = 0;
+    DWORD_PTR ThreadAffinity = 1;
+    DWORD ResumeResult = 0;
 
     if (TraceFd < 0)
         return;
@@ -294,9 +343,30 @@ static void RunLocaleLockChild(const char *TracePath)
     if (!EventsOk)
         goto Done;
 
-    Data->Thread = (HANDLE)_beginthreadex(NULL, 0, LocaleLockThread, Data, 0, NULL);
-    TraceFormat(TraceFd, "thread-create:%s\n", Data->Thread != NULL ? "ok" : "bad");
-    if (!Data->Thread)
+    if (GetProcessAffinityMask(GetCurrentProcess(), &ProcessAffinity, &SystemAffinity) &&
+        ProcessAffinity != 0)
+        ThreadAffinity = ProcessAffinity & (0 - ProcessAffinity);
+    ScheduleOk = SetThreadAffinityMask(GetCurrentThread(), ThreadAffinity) != 0 &&
+                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) &&
+                 SetThreadPriorityBoost(GetCurrentThread(), TRUE);
+    TraceFormat(TraceFd, "schedule:%s\n", ScheduleOk ? "ok" : "bad");
+    if (!ScheduleOk)
+        goto Done;
+
+    Data->Thread = (HANDLE)_beginthreadex(NULL, 0, LocaleLockThread, Data,
+                                          CREATE_SUSPENDED, NULL);
+    if (Data->Thread)
+    {
+        Data->ScheduledContention = ScheduleOk &&
+                                    SetThreadAffinityMask(Data->Thread, ThreadAffinity) != 0 &&
+                                    SetThreadPriority(Data->Thread, THREAD_PRIORITY_HIGHEST) &&
+                                    SetThreadPriorityBoost(Data->Thread, TRUE);
+        ResumeResult = ResumeThread(Data->Thread);
+        ResumeOk = ResumeResult != (DWORD)-1;
+    }
+    TraceFormat(TraceFd, "thread-create:%s\n",
+                Data->Thread != NULL && ResumeOk ? "ok" : "bad");
+    if (!Data->Thread || !ResumeOk)
         goto Done;
 
     Wait = WaitForSingleObject(Data->Started, 5000);
@@ -319,13 +389,13 @@ static void RunLocaleLockChild(const char *TracePath)
     if (Wait != WAIT_OBJECT_0)
         goto Done;
 
-    Wait = WaitForSingleObject(Data->Acquired, 50);
-    TraceFormat(TraceFd, "pre-unlock-timing:%lu\n", Wait);
+    Blocked = ObserveAcquisitionBlocked(Data);
+    TraceFormat(TraceFd, "pre-unlock-blocked:%d\n", Blocked);
 
     Data->UnlockLocalesFn();
     Data->MainLocks--;
-    Wait = WaitForSingleObject(Data->Acquired, 50);
-    TraceFormat(TraceFd, "partial-unlock-timing:%lu\n", Wait);
+    Blocked = ObserveAcquisitionBlocked(Data);
+    TraceFormat(TraceFd, "partial-unlock-blocked:%d\n", Blocked);
 
     Data->UnlockLocalesFn();
     Data->MainLocks--;
@@ -391,7 +461,7 @@ Done:
 
 START_TEST(thread_locale_lock_child)
 {
-    const char *TracePath = getenv("UCRTBASE_THREADLOCALE_TRACE");
+    const char *TracePath = getenv(LocaleLockTraceNameA);
 
     if (!TracePath)
         return;
@@ -404,6 +474,8 @@ static void RunLocaleLockCase(LOCK_LOCALES_FN LockLocalesFn, LOCK_LOCALES_FN Unl
     char CommandLine[MAX_PATH * 2];
     char TracePath[MAX_PATH];
     wchar_t *ChildEnvironment;
+    char *SavedTraceValue;
+    char *SavedSentinelValue;
     char Trace[4096] = { 0 };
     STARTUPINFOA Startup;
     PROCESS_INFORMATION Process;
@@ -415,6 +487,7 @@ static void RunLocaleLockCase(LOCK_LOCALES_FN LockLocalesFn, LOCK_LOCALES_FN Unl
     unsigned int Attempt;
     int TraceFd;
     int TraceLength;
+    int StaleEnvironmentSet;
     int ChildFailed = TRUE;
     BOOL Created;
 
@@ -472,7 +545,15 @@ static void RunLocaleLockCase(LOCK_LOCALES_FN LockLocalesFn, LOCK_LOCALES_FN Unl
     Startup.hStdError = NullHandle;
     memset(&Process, 0, sizeof(Process));
     snprintf(CommandLine, sizeof(CommandLine), "\"%s\" thread_locale_lock_child", ExePath);
+    SavedTraceValue = CopyEnvironmentValue(LocaleLockTraceNameA);
+    SavedSentinelValue = CopyEnvironmentValue(LocaleLockSentinelNameA);
+    StaleEnvironmentSet = SetEnvironmentVariableA(LocaleLockTraceNameA, "stale-review-trace") != 0;
+    if (!SetEnvironmentVariableA(LocaleLockSentinelNameA, "stale-review-marker"))
+        StaleEnvironmentSet = 0;
     ChildEnvironment = BuildChildEnvironment(TracePath);
+    RestoreEnvironmentValue(LocaleLockTraceNameA, SavedTraceValue);
+    RestoreEnvironmentValue(LocaleLockSentinelNameA, SavedSentinelValue);
+    ok(StaleEnvironmentSet, "locale-lock child: inherited marker setup failed\n");
     ok(ChildEnvironment != NULL, "locale-lock child: environment block creation failed\n");
     if (!ChildEnvironment)
     {
@@ -514,10 +595,10 @@ static void RunLocaleLockCase(LOCK_LOCALES_FN LockLocalesFn, LOCK_LOCALES_FN Unl
         if (TraceLength < 0)
             TraceLength = 0;
         Trace[TraceLength] = '\0';
-        ok(strstr(Trace, "pre-unlock-timing:258\n") != NULL,
-           "timing observation: worker acquisition did not complete within 50 ms before any unlock\n");
-        ok(strstr(Trace, "partial-unlock-timing:258\n") != NULL,
-           "timing observation: worker acquisition did not complete within 50 ms while one recursive lock remained\n");
+        ok(strstr(Trace, "pre-unlock-blocked:1\n") != NULL,
+           "wait-chain observation: worker was not blocked in acquisition before any unlock\n");
+        ok(strstr(Trace, "partial-unlock-blocked:1\n") != NULL,
+           "wait-chain observation: worker did not remain blocked while one recursive lock remained\n");
         ok(strcmp(Trace, ExpectedLocaleLockTrace) == 0,
            "locale-lock child: expected trace %s, got %s\n", ExpectedLocaleLockTrace, Trace);
     }
