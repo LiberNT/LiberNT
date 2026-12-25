@@ -4785,11 +4785,11 @@ The ordinal %ld could not be located in the dynamic link library %hs.
 .
 Language=Chinese
 {无法找到序数}
-无法在动态链接库 %hs 上定位序数 %ld。
+无法定位序数 %ld（于动态链接库 %hs 上）。
 .
 Language=Taiwanese
 {找不到序數}
-無法在動態連結程式庫 %hs 中找到序數 %ld。
+找不到序數 %ld（於動態連結程式庫 %hs 中）。
 .
 
 MessageId=0x139
@@ -6754,11 +6754,11 @@ The %hs device driver could not locate the ordinal %ld in driver %hs.
 .
 Language=Chinese
 {找不到驱动程序入口点}
-%hs 设备驱动程序无法在驱动程序 %hs 中定位序数 %ld。
+%hs 设备驱动程序无法定位序数 %ld（位于驱动程序 %hs 中）。
 .
 Language=Taiwanese
 {找不到驅動程式進入點}
-%hs 裝置驅動程式無法在驅動程式 %hs 中找到序數 %ld。
+%hs 裝置驅動程式找不到序數 %ld（位於驅動程式 %hs 中）。
 .
 
 MessageId=0x263
