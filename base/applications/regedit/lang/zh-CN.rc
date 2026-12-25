@@ -25,16 +25,31 @@ END
 /* Command-line strings */
 STRINGTABLE
 BEGIN
-    STRING_USAGE "用法：\n  regedit [选项] [文件名] [注册表项]\n\n选项：\n  [无选项]       启动此程序的图形界面版本。\n"
-                 "  /L:system.dat  要修改的 system.dat 文件的位置。\n                 与任何其他开关兼容。已忽略。\n"
-                 "  /R:user.dat    要修改的 user.dat 文件的位置。\n                 与任何其他开关兼容。已忽略。\n"
-                 "  /C             导入注册表文件的内容。\n  /D             删除指定的注册表项。\n  /E             将指定的注册表项的内容导出到文件。\n"
-                 "                 如果未指定项，则导出整个注册表。\n  /S             静默模式。不显示任何消息。\n"
-                 "  /V             以高级模式启动图形界面。已忽略。\n  /?             显示此信息并退出。\n"
-                 "  [文件名]       包含要导入的注册表信息的文件的位置。\n                 与 [/E] 一起使用时，此选项指定\n"
-                 "                 将注册表信息导出到的文件位置。\n  [注册表项]     要修改的注册表项。\n\n"
-                 "用法示例：\n  regedit ""import.reg""\n  regedit /E ""export.reg"" ""HKEY_CURRENT_USER\\Console""\n"
-                 "  regedit /D ""HKEY_LOCAL_MACHINE\\Error\\Path""\n"
+    STRING_USAGE "用法：\n\
+  regedit [选项] [文件名] [注册表项]\n\
+\n\
+选项：\n\
+  [无选项]       启动此程序的图形界面版本。\n\
+  /L:system.dat  要修改的 system.dat 文件的位置。\n\
+                 与任何其他开关兼容。已忽略。\n\
+  /R:user.dat    要修改的 user.dat 文件的位置。\n\
+                 与任何其他开关兼容。已忽略。\n\
+  /C             导入注册表文件的内容。\n\
+  /D             删除指定的注册表项。\n\
+  /E             将指定的注册表项的内容导出到文件。\n\
+                 如果未指定项，则导出整个注册表。\n\
+  /S             静默模式。不显示任何消息。\n\
+  /V             以高级模式启动图形界面。已忽略。\n\
+  /?             显示此信息并退出。\n\
+  [文件名]       包含要导入的注册表信息的文件的位置。\n\
+                 与 [/E] 一起使用时，此选项指定\n\
+                 将注册表信息导出到的文件位置。\n\
+  [注册表项]     要修改的注册表项。\n\
+\n\
+用法示例：\n\
+  regedit ""import.reg""\n\
+  regedit /E ""export.reg"" ""HKEY_CURRENT_USER\\Console""\n\
+  regedit /D ""HKEY_LOCAL_MACHINE\\Error\\Path""\n"
     STRING_INVALID_SWITCH "regedit: 无效或无法识别的开关 [%1]\n"
     STRING_HELP "键入 ""regedit /?"" 获取帮助。\n"
     STRING_NO_FILENAME "regedit: 未指定文件名。\n"
