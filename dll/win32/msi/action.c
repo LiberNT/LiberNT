@@ -5277,6 +5277,11 @@ static UINT ACTION_UnpublishProduct(MSIPACKAGE *package)
 {
     MSIPATCHINFO *patch;
 
+#ifdef __LIBERNT__
+    /* A failed uninstall must not unpublish a product that predates this transaction. */
+    if (package->script == SCRIPT_ROLLBACK && msi_get_property_int( package->db, L"Installed", 0 ))
+        return ERROR_SUCCESS;
+#endif
     MSIREG_DeleteProductKey(package->ProductCode);
     MSIREG_DeleteUserDataProductKey(package->ProductCode, package->Context);
     MSIREG_DeleteUninstallKey(package->ProductCode, package->platform);
