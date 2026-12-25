@@ -127,6 +127,7 @@ START_TEST(InboxHdAudioControllers)
     HDEVINFO Set;
     ULONG Index, Member, BusDrivers;
     BOOL Result, IsX86, Matches;
+    DWORD Error;
 
     GetNativeSystemInfo(&System);
     IsX86 = System.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL ||
@@ -148,8 +149,15 @@ START_TEST(InboxHdAudioControllers)
 
         BusDrivers = 0;
         BusPackage[0] = UNICODE_NULL;
-        for (Member = 0; Result && SetupDiEnumDriverInfoW(Set, &Info, SPDIT_COMPATDRIVER, Member, &Driver); Member++)
+        for (Member = 0; Result; Member++)
         {
+            if (!SetupDiEnumDriverInfoW(Set, &Info, SPDIT_COMPATDRIVER, Member, &Driver))
+            {
+                Error = GetLastError();
+                ok(Error == ERROR_NO_MORE_ITEMS, "SetupDiEnumDriverInfoW(%lu) failed, error %lu\n", Member, Error);
+                break;
+            }
+            Package[0] = UNICODE_NULL;
             if (InstallsHdAudioBus(Set, &Info, &Driver, Package, ARRAYSIZE(Package)))
             {
                 BusDrivers++;
