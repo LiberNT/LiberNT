@@ -3723,15 +3723,18 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
     {
       /* Output the prompt */
       *p++ = '\0';
+#ifdef __LIBERNT__
+      while (*p == L' ' || *p == L'\t') p++;
+#endif
       if (*p) {
         if (*p == L'"') {
           WCHAR* last = wcsrchr(p+1, L'"');
           p++;
           if (last) *last = L'\0';
-        }
 #ifdef __LIBERNT__
-        while (*p == L' ' || *p == L'\t') p++;
+          while (*p == L' ' || *p == L'\t') p++;
 #endif
+        }
         WCMD_output_asis(p);
         WCMD_output_asis(NULL);
       }
@@ -3741,8 +3744,17 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
       {
         TRACE("set /p: Setting var '%s' to '%s'\n", wine_dbgstr_w(s),
               wine_dbgstr_w(string));
+#ifdef __LIBERNT__
+        if (!SetEnvironmentVariableW(s, string))
+          return_code = ERROR_INVALID_FUNCTION;
+#else
         if (*string) SetEnvironmentVariableW(s, string);
+#endif
       }
+#ifdef __LIBERNT__
+      else
+        return_code = ERROR_INVALID_FUNCTION;
+#endif
     }
 
   /* See if /A supplied, and if so calculate the results of all the expressions */
