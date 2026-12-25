@@ -45,18 +45,14 @@
 #include "usp10.h"
 
 #include "usp10_internal.h"
+#include "fallback_cache.h"
 
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(uniscribe);
 
 #ifdef __LIBERNT__
-#if DBG
-NTSYSAPI void WINAPI RtlAssert(void *FailedAssertion, void *FileName, ULONG LineNumber, char *Message);
-#define ASSERT(x) do { if (!(x)) RtlAssert((void *)#x, (void *)__FILE__, __LINE__, NULL); } while (0)
-#else
-#define ASSERT(x) ((void)0)
-#endif
+HFONT WINAPI GdiSelectFontUnrecorded(HDC hdc, HFONT hfont);
 #endif
 
 #ifdef __LIBERNT__
@@ -2108,6 +2104,7 @@ struct fallback_search
     int count;
     LOGFONTW lf;
     HFONT font;
+    WCHAR face[LF_FACESIZE];
     int missing;
 };
 
@@ -2137,6 +2134,7 @@ static BOOL try_fallback_font(struct fallback_search *search, const WCHAR *face)
     if (search->font)
         DeleteObject(search->font);
     search->font = font;
+    lstrcpynW(search->face, face, ARRAY_SIZE(search->face));
     search->missing = missing;
     return !missing;
 }
@@ -2176,7 +2174,9 @@ static BOOL try_linked_fonts(struct fallback_search *search, HKEY links_key, con
 static HFONT select_fallback_font(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa, const WCHAR *str, int count)
 {
     static const WCHAR links_path[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink";
-    struct fallback_search search = { hdc, psa, str, count };
+    struct fallback_search search = { NULL, psa, str, count };
+    struct fallback_cache_entry key;
+    BOOL cacheable = count > 0 && count <= FALLBACK_CACHE_CHARS;
     WCHAR requested[LF_FACESIZE], actual[LF_FACESIZE], script_face[LF_FACESIZE];
     HKEY links_key = NULL;
     TEXTMETRICW metrics;
@@ -2192,6 +2192,22 @@ static HFONT select_fallback_font(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *p
     if (!GetTextFaceW(hdc, ARRAY_SIZE(actual), actual))
         actual[0] = 0;
     search.lf.lfCharSet = DEFAULT_CHARSET;
+
+    if (cacheable)
+    {
+        fallback_cache_key(&key, &search.lf, actual, psa->eScript, str, count);
+        if (fallback_cache_find(&key))
+        {
+            if (!key.face[0])
+                return NULL;
+            lstrcpynW(search.lf.lfFaceName, key.face, ARRAY_SIZE(search.lf.lfFaceName));
+            return CreateFontIndirectW(&search.lf);
+        }
+    }
+
+    /* The search selects many fonts, which a metafile would record */
+    if (!(search.hdc = CreateCompatibleDC(NULL)))
+        return NULL;
     script_face[0] = 0;
     find_fallback_font(psa->eScript, script_face);
 
@@ -2218,7 +2234,36 @@ static HFONT select_fallback_font(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *p
 
     if (links_key)
         RegCloseKey(links_key);
+    DeleteDC(search.hdc);
+    if (cacheable)
+        fallback_cache_add(&key, search.font ? search.face : L"");
     return search.font;
+}
+
+/* Moves a point along the line of the text and down from it, for a turned font and for axes that point the other way */
+static void move_text_point(HDC hdc, const LOGFONTW *lf, int along, int down, int *x, int *y)
+{
+    int move_x = along, move_y = down;
+    SIZE window, viewport;
+
+    if (lf->lfEscapement % 3600)
+    {
+        double angle = lf->lfEscapement * 3.14159265358979323846 / 1800.0;
+
+        move_x = (int)floor(along * cos(angle) + down * sin(angle) + 0.5);
+        move_y = (int)floor(down * cos(angle) - along * sin(angle) + 0.5);
+    }
+    /* the advanced mode turns and mirrors the letters together with the place of the text */
+    if (GetGraphicsMode(hdc) != GM_ADVANCED && GetMapMode(hdc) != MM_TEXT &&
+        GetWindowExtEx(hdc, &window) && GetViewportExtEx(hdc, &viewport))
+    {
+        if ((window.cx < 0) != (viewport.cx < 0))
+            move_x = -move_x;
+        if ((window.cy < 0) != (viewport.cy < 0))
+            move_y = -move_y;
+    }
+    *x += move_x;
+    *y += move_y;
 }
 
 static void apply_logical_widths(const int *widths, int chars, const WORD *clusters, int glyphs, BOOL rtl, int *advances)
@@ -2377,7 +2422,8 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
                 if (analysis->glyphs[i].fallbackFont)
                 {
                     ScriptFreeCache(sc);
-                    originalFont = SelectObject(hdc, analysis->glyphs[i].fallbackFont);
+                    /* A metafile records nothing here: this only measures */
+                    originalFont = GdiSelectFontUnrecorded(hdc, analysis->glyphs[i].fallbackFont);
                 }
             }
 #else
@@ -2445,8 +2491,13 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
                 break;
             }
 
+#ifdef __LIBERNT__
+            if (originalFont)
+                GdiSelectFontUnrecorded(hdc, originalFont);
+#else
             if (originalFont)
                 SelectObject(hdc,originalFont);
+#endif
 
             if (FAILED(hr))
             {
@@ -2547,6 +2598,10 @@ static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
     HFONT oldFont = 0x0;
     RECT  crc;
     int i;
+#ifdef __LIBERNT__
+    LOGFONTW lfBase = { 0 };
+    int iDown = 0, xText, yText;
+#endif
 
     TRACE("(%p,%d,%d,%d,%d,%d, 0x%1x, %d, %d)\n",
          ssa, iX, iY, iItem, cStart, cEnd, uOptions, fSelected, fDisabled);
@@ -2576,6 +2631,8 @@ static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
 #ifdef __LIBERNT__
         TEXTMETRICW tmBase, tmFallback;
         BOOL fBase = GetTextMetricsW(analysis->hdc, &tmBase);
+
+        GetObjectW(GetCurrentObject(analysis->hdc, OBJ_FONT), sizeof(lfBase), &lfBase);
 #endif
         oldFont = SelectObject(analysis->hdc, analysis->glyphs[iItem].fallbackFont);
 #ifdef __LIBERNT__
@@ -2584,12 +2641,18 @@ static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
             UINT uAlign = GetTextAlign(analysis->hdc) & (TA_TOP | TA_BASELINE | TA_BOTTOM);
 
             if (uAlign == TA_TOP)
-                iY += tmBase.tmAscent - tmFallback.tmAscent;
+                iDown = tmBase.tmAscent - tmFallback.tmAscent;
             else if (uAlign == TA_BOTTOM)
-                iY += tmFallback.tmDescent - tmBase.tmDescent;
+                iDown = tmFallback.tmDescent - tmBase.tmDescent;
         }
 #endif
     }
+#ifdef __LIBERNT__
+    else
+    {
+        GetObjectW(GetCurrentObject(analysis->hdc, OBJ_FONT), sizeof(lfBase), &lfBase);
+    }
+#endif
 
     if (cStart >= 0 && analysis->pItem[iItem+1].iCharPos > cStart && analysis->pItem[iItem].iCharPos <= cStart)
         runStart = cStart - analysis->pItem[iItem].iCharPos;
@@ -2666,9 +2729,18 @@ static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
         }
     }
 
+#ifdef __LIBERNT__
+    xText = iX;
+    yText = iY;
+    move_text_point(analysis->hdc, &lfBase, off_x, iDown, &xText, &yText);
+    hr = ScriptTextOut(analysis->hdc,
+                       (SCRIPT_CACHE *)&analysis->glyphs[iItem].sc, xText,
+                       yText, uOptions, &crc, &analysis->pItem[iItem].a, NULL, 0,
+#else
     hr = ScriptTextOut(analysis->hdc,
                        (SCRIPT_CACHE *)&analysis->glyphs[iItem].sc, iX + off_x,
                        iY, uOptions, &crc, &analysis->pItem[iItem].a, NULL, 0,
+#endif
                        &analysis->glyphs[iItem].glyphs[iGlyph], cGlyphs,
                        &analysis->glyphs[iItem].piAdvance[iGlyph], NULL,
                        &analysis->glyphs[iItem].pGoffset[iGlyph]);
@@ -4212,7 +4284,7 @@ HRESULT WINAPI ScriptLayout(int runs, const BYTE *level, int *vistolog, int *log
  */
 HRESULT WINAPI ScriptStringGetLogicalWidths(SCRIPT_STRING_ANALYSIS ssa, int *piDx)
 {
-    int i, j, next = 0;
+    int i;
     StringAnalysis *analysis = ssa;
 
     TRACE("%p, %p\n", ssa, piDx);
@@ -4222,27 +4294,11 @@ HRESULT WINAPI ScriptStringGetLogicalWidths(SCRIPT_STRING_ANALYSIS ssa, int *piD
 
     for (i = 0; i < analysis->numItems; i++)
     {
-        int cChar = analysis->pItem[i+1].iCharPos - analysis->pItem[i].iCharPos;
-        int direction = 1;
+        const SCRIPT_ITEM *item = &analysis->pItem[i];
+        const StringGlyphs *glyphs = &analysis->glyphs[i];
 
-        if (analysis->pItem[i].a.fRTL && ! analysis->pItem[i].a.fLogicalOrder)
-            direction = -1;
-
-        for (j = 0; j < cChar; j++)
-        {
-            int k;
-            int glyph = analysis->glyphs[i].pwLogClust[j];
-            int clust_size = get_cluster_size(analysis->glyphs[i].pwLogClust,
-                                              cChar, j, direction, NULL, NULL);
-            int advance = get_glyph_cluster_advance(analysis->glyphs[i].piAdvance, analysis->glyphs[i].psva, analysis->glyphs[i].pwLogClust, analysis->glyphs[i].numGlyphs, cChar, glyph, direction);
-
-            for (k = 0; k < clust_size; k++)
-            {
-                piDx[next] = advance / clust_size;
-                next++;
-                if (k) j++;
-            }
-        }
+        ScriptGetLogicalWidths(&item->a, item[1].iCharPos - item->iCharPos, glyphs->numGlyphs, glyphs->piAdvance,
+                               glyphs->pwLogClust, glyphs->psva, piDx + item->iCharPos);
     }
     return S_OK;
 }
