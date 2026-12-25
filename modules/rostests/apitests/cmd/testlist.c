@@ -22,6 +22,7 @@ extern void func_redirect(void);
 extern void func_script(void);
 extern void func_time(void);
 extern void func_title(void);
+extern void func_titlecmd(void);
 extern void func_tree(void);
 extern void func_type(void);
 extern void func_where(void);
@@ -49,6 +50,7 @@ const struct test winetest_testlist[] =
     { "script", func_script },
     { "time", func_time },
     { "title", func_title },
+    { "titlecmd", func_titlecmd },
     { "tree", func_tree },
     { "type", func_type },
     { "where", func_where },

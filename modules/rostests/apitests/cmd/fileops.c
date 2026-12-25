@@ -576,3 +576,52 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(titlecmd)
+{
+    static const PCSTR Requests[] =
+    {
+        "title /?", "title/?", "title /?x", "title \t/?", "title /? /?"
+    };
+    static const PCSTR Ordinary[] =
+    {
+        "title", "title /x", "title /", "title x", "title \"?\"", "title \"/?\"", "title hello world",
+        "title ;", "title ,", "title =", "title //?", "title / /?", "title \"\"", "title  test  ",
+        "title a/b", "title a\"/?\"", "title \"a b\""
+    };
+    CMD_RESULT Result;
+    CHAR Batch[256];
+    SIZE_T Index;
+
+    if (!SetupDirs("t"))
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Ordinary); ++Index)
+        CheckCmd(Ordinary[Index], NULL, "", "", 0);
+
+    WriteText("caption.cmd", "@echo off\r\ncmd /d /c exit 7\r\ntitle new caption\r\n"
+              "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
+    CheckCmd("caption.cmd", NULL, "", "", 7);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        if (RunCmd(Requests[Index], NULL, &Result))
+        {
+            ok(strstr(Result.Out, "TITLE [string]") || strstr(Result.Out, "TITLE <string>"),
+               "%s printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+        StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\n"
+                        "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n", Requests[Index]);
+        WriteText("caption.cmd", Batch);
+        if (RunCmd("caption.cmd", NULL, &Result))
+        {
+            ok(strstr(Result.Out, "TITLE [string]") || strstr(Result.Out, "TITLE <string>"),
+               "%s in batch printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s in batch wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 7, "%s changed the previous status: %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+    CleanupDirs();
+}
