@@ -27,6 +27,9 @@ static PCI_COMMON_CONFIG Config;
 
 static ULONG Waited, Written, Firmware, Early, Slept, NotReady, SavedMessages, RestoredMessages;
 static BOOLEAN Dark, Held, WentCold;
+static BOOLEAN Delayed, PowerPending;
+static USHORT PendingControl;
+static ULONG Transitions;
 
 /* The bridge above the function */
 #define PORT_BUS 7
@@ -57,6 +60,8 @@ ULONG NTAPI
 HalGetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
 {
     HOST_CHECK(Offset + Length <= sizeof(Config));
+    if (PowerPending && Bus != PORT_BUS)
+        ++Early;
     memcpy(Buffer, (PUCHAR)(Bus == PORT_BUS ? &Port : &Config) + Offset, Length);
     if (Bus == PORT_BUS)
         return Length;
@@ -75,10 +80,22 @@ HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVOID Buffer, U
     HOST_CHECK(Offset + Length <= sizeof(Config));
     HOST_CHECK(!Dark && !NotReady);
     HOST_CHECK(Bus != PORT_BUS);
+    if (PowerPending)
+        ++Early;
     if (Offset == PMCSR)
     {
         HOST_CHECK(Length == sizeof(USHORT));
         Value = *(PUSHORT)Buffer;
+        if (Delayed && ((Before ^ Value) & PMCSR_STATE))
+        {
+            HOST_CHECK(Held);
+            HOST_CHECK(((Before ^ Value) & PMCSR_STATE) == 3);
+            HOST_CHECK(!(Value & PMCSR_PME_STATUS));
+            PendingControl = Value | (Before & PMCSR_PME_STATUS);
+            Waited = 0;
+            PowerPending = TRUE;
+            return Length;
+        }
         *Register(PMCSR) = (USHORT)((Value & ~PMCSR_PME_STATUS) | (Before & ~Value & PMCSR_PME_STATUS));
         if ((Before & PMCSR_STATE) != (Value & PMCSR_STATE))
             Waited = 0;
@@ -113,6 +130,19 @@ KeDelayExecutionThread(KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER I
     HOST_CHECK(Mode == KernelMode && !Alertable && Interval->QuadPart < 0);
     Waited += (ULONG)(-Interval->QuadPart / 10000);
     Slept += (ULONG)(-Interval->QuadPart / 10000);
+    if (PowerPending && Waited >= 10)
+    {
+        if (!(PendingControl & (PMCSR_STATE | PMCSR_NO_SOFT_RESET)))
+        {
+            ULONG Elapsed = Waited;
+
+            Reset();
+            Waited = Elapsed;
+        }
+        *Register(PMCSR) = PendingControl;
+        PowerPending = FALSE;
+        ++Transitions;
+    }
     if (NotReady)
         --NotReady;
     return STATUS_SUCCESS;
@@ -122,6 +152,8 @@ NTSTATUS
 LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
 {
     HOST_CHECK(Device->Node != NULL);
+    if (PowerPending)
+        ++Early;
     ++Firmware;
     if (State == PowerDeviceD0 && Device->PowerState == PowerDeviceD3 && Dark)
     {
@@ -158,6 +190,8 @@ LONG NTAPI
 KeReleaseMutex(PKMUTEX Mutex, BOOLEAN Wait)
 {
     HOST_CHECK(Held);
+    if (Delayed)
+        HOST_CHECK(!PowerPending);
     Held = FALSE;
     Mutex->OwnerThread = NULL;
     return 0;
@@ -414,6 +448,42 @@ Run(PBUS_DEVICE Device, UCHAR Header)
     Dark = WentCold = FALSE;
 }
 
+static VOID
+TestImmediateRestart(BOOLEAN FirmwareNode)
+{
+    BUS_DEVICE Device;
+    AML_NODE Node = {0};
+    CM_RESOURCE_LIST Assigned = {0};
+
+    Run(&Device, PCI_DEVICE_TYPE);
+    if (FirmwareNode)
+        Device.Node = &Node;
+    *Register(PMCSR) = PMCSR_PME_STATUS;
+    Assigned.Count = 1;
+    Assigned.List[0].PartialResourceList.Count = 1;
+    Assigned.List[0].PartialResourceList.PartialDescriptors[0].Type = CmResourceTypeMemory;
+    Transitions = 0;
+    Delayed = TRUE;
+    HOST_CHECK(LbpSetFunctionPower(&Device, PowerDeviceD3, PowerActionNone) == STATUS_SUCCESS);
+    HOST_CHECK(!Held && Device.Idle.Saved);
+    HOST_CHECK(!PowerPending && Transitions == 1 && (*Register(PMCSR) & PMCSR_STATE) == 3);
+    HOST_CHECK(Slept == 10 && !Early && !Written);
+    KeWaitForSingleObject(&Device.Lock, Executive, KernelMode, FALSE, NULL);
+    HOST_CHECK(LbpConfigurePci(&Device, &Assigned, NULL) == STATUS_SUCCESS);
+    KeReleaseMutex(&Device.Lock, FALSE);
+    HOST_CHECK(!Early && !PowerPending && Transitions == 2);
+    HOST_CHECK(Slept == 20 && !Device.Idle.Saved);
+    HOST_CHECK(Firmware == (FirmwareNode ? 2 : 0));
+    HOST_CHECK(Device.PowerState == PowerDeviceD0 && !Device.PowerLost);
+    HOST_CHECK(*Register(PMCSR) == PMCSR_PME_STATUS);
+    HOST_CHECK(Config.Command == Device.PciConfig.Command);
+    HOST_CHECK(Config.u.type0.BaseAddresses[0] == 0xFE000000);
+    HOST_CHECK(*Register(EXPRESS_CONTROL) == 0x2937);
+    HOST_CHECK(*Register(EXPRESS_LINK) == 0x0143);
+    HOST_CHECK(*Register(EXPRESS_CONTROL2) == 0x0406);
+    Delayed = FALSE;
+}
+
 /* The system sleeps while the driver of the function leaves it in D0 */
 static VOID
 TestSystemSleep(UCHAR Header)
@@ -650,6 +720,8 @@ main(void)
     Wake(PCI_DEVICE_TYPE, 0, PowerDeviceD3);
     Wake(PCI_DEVICE_TYPE, 3, PowerDeviceD3);
     Wake(PCI_BRIDGE_TYPE, 3, PowerDeviceUnspecified);
+    TestImmediateRestart(FALSE);
+    TestImmediateRestart(TRUE);
 
     for (UCHAR Version = 1; Version <= 2; ++Version)
         for (DEVICE_POWER_STATE State = PowerDeviceD1; State <= PowerDeviceD3; ++State)
