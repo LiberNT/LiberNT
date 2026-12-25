@@ -30,7 +30,7 @@ set(CMAKE_CXX_STANDARD 11)
 
 # check that the ARCH (target architecture) variable is defined
 if(NOT ARCH)
-    message(FATAL_ERROR "Target architecture (ARCH) is not defined. Please, choose one of: i386, amd64, arm, arm64, riscv64, ppc")
+    message(FATAL_ERROR "Target architecture (ARCH) is not defined. Please, choose one of: i386, amd64, arm, arm64, riscv64, loongarch64, ppc")
 endif()
 # Now the ARCH variable will be in lowercase.
 # It is needed because STREQUAL comparison
@@ -40,13 +40,35 @@ endif()
 string(TOLOWER ${ARCH} ARCH)
 
 # set possible values for cmake GUI
-set_property(CACHE ARCH PROPERTY STRINGS "i386" "amd64" "arm" "arm64" "riscv64" "ppc")
+set_property(CACHE ARCH PROPERTY STRINGS "i386" "amd64" "arm" "arm64" "riscv64" "loongarch64" "ppc")
+
+option(REACTOS_BOOTSTRAP_BOOTLOADER
+    "Build only the boot chain, for bringing up an architecture whose kernel backends do not exist yet"
+    OFF)
+
+option(REACTOS_BOOTSTRAP_KERNEL
+    "Build the kernel and the boot chain only, for bringing up an architecture whose user mode does not exist yet"
+    OFF)
 
 # Alternative WinNT-compatible architecture string
 if(ARCH STREQUAL "i386")
     set(WINARCH "x86")
 else()
     set(WINARCH ${ARCH})
+endif()
+
+if(ARCH STREQUAL "amd64")
+    set(PRINTER_DRIVER_DIR x64)
+elseif(ARCH STREQUAL "arm64")
+    set(PRINTER_DRIVER_DIR arm64)
+elseif(ARCH STREQUAL "arm")
+    set(PRINTER_DRIVER_DIR ARM)
+elseif(ARCH MATCHES "^(riscv64|loongarch64)$")
+    set(PRINTER_DRIVER_DIR ${ARCH})
+elseif(ARCH STREQUAL "ppc")
+    set(PRINTER_DRIVER_DIR w32ppc)
+else()
+    set(PRINTER_DRIVER_DIR w32x86)
 endif()
 
 # set CMAKE_BUILD_TYPE if not set
@@ -308,6 +330,12 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
         # Clang defines _M_RISCV64 with the Microsoft-compatible value (100).
         add_compile_definitions(_RISCV64_ _WIN64)
         set(ARCH_64BIT TRUE)
+    elseif(ARCH STREQUAL "loongarch64")
+        add_compile_definitions(_LOONGARCH64_ __loongarch64__ _WIN32 _WIN64)
+        if(CMAKE_C_COMPILER_TARGET STREQUAL "loongarch64-unknown-elf")
+            add_compile_definitions(__ROS_LONG64__)
+        endif()
+        set(ARCH_64BIT TRUE)
     elseif(ARCH STREQUAL "ppc")
         # Clang defines _M_PPC with the Microsoft-compatible CPU value.
         add_compile_definitions(_PPC_ WIN32)
@@ -413,17 +441,36 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     if(MESA_LLVMPIPE_WOW64_PAYLOAD AND NOT MESA_SWCORE_WOW64)
         message(FATAL_ERROR "MESA_LLVMPIPE_WOW64_PAYLOAD requires WoW64 and a native swcore-v1 payload.")
     endif()
-    add_subdirectory(base)
-    add_subdirectory(dll)
+    if(NOT REACTOS_BOOTSTRAP_BOOTLOADER AND NOT REACTOS_BOOTSTRAP_KERNEL)
+        add_subdirectory(base)
+        add_subdirectory(dll)
+    endif()
     set(FEX_ARM64EC_AVAILABLE OFF)
     add_subdirectory(submodules)
-    add_subdirectory(drivers)
-    add_subdirectory(hal)
+    if(NOT REACTOS_BOOTSTRAP_BOOTLOADER)
+        if(NOT REACTOS_BOOTSTRAP_KERNEL)
+            add_subdirectory(drivers)
+        else()
+            add_subdirectory(drivers/base/bootvid)
+            if(_WINKD_)
+                add_subdirectory(drivers/base/kdcom)
+            else()
+                add_subdirectory(drivers/base/kdrosdbg)
+            endif()
+        endif()
+        add_subdirectory(hal)
+    endif()
     add_subdirectory(sdk/lib)
-    add_subdirectory(media)
-    add_subdirectory(modules)
-    add_subdirectory(ntos)
-    add_subdirectory(subsystems)
+    if(NOT REACTOS_BOOTSTRAP_BOOTLOADER)
+        if(NOT REACTOS_BOOTSTRAP_KERNEL)
+            add_subdirectory(media)
+            add_subdirectory(modules)
+        endif()
+        add_subdirectory(ntos)
+        if(NOT REACTOS_BOOTSTRAP_KERNEL)
+            add_subdirectory(subsystems)
+        endif()
+    endif()
     add_subdirectory(sdk/tools/wpp)
 
     if(ARCH STREQUAL "arm64" AND ENABLE_FEX_ARM64EC AND FEX_ARM64EC_AVAILABLE AND NOT ARM64EC_RUNTIME)

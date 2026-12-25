@@ -472,6 +472,7 @@ static unsigned int get_stack_size( const var_t *var, unsigned int *stack_align,
             break;
         case CPU_ARM64:
         case CPU_RISCV64:
+        case CPU_LOONGARCH64:
             by_val = (stack_size <= 2 * pointer_size);
             break;
         case CPU_ARM:
@@ -1510,7 +1511,7 @@ static unsigned int fill_params_array( const type_t *iface, const var_t *func,
         offset = ROUND_SIZE( offset, align );
         pos = offset / pointer_size;
 
-        if (target.cpu == CPU_ARM64 || target.cpu == CPU_RISCV64)
+        if (target.cpu == CPU_ARM64 || target.cpu == CPU_RISCV64 || target.cpu == CPU_LOONGARCH64)
         {
             switch (type)
             {
@@ -1518,7 +1519,7 @@ static unsigned int fill_params_array( const type_t *iface, const var_t *func,
             case TYPE_BASIC_DOUBLE:
                 /* The current RISC-V Windows target uses the soft-float
                  * lp64 ABI: even scalar FP arguments use integer slots. */
-                if (target.cpu == CPU_ARM64)
+                if (target.cpu == CPU_ARM64 || (target.cpu == CPU_LOONGARCH64 && double_count < 8))
                 {
                     if (double_count >= 8) break;
                     params[pos] = 0x88 + double_count++;
@@ -1529,13 +1530,14 @@ static unsigned int fill_params_array( const type_t *iface, const var_t *func,
 
             default:
                 reg_count = ROUND_SIZE( reg_count, align / pointer_size );
-                if (reg_count > 8 - size / pointer_size) break;
-                while (size)
+                if (target.cpu != CPU_LOONGARCH64 && reg_count > 8 - size / pointer_size) break;
+                while (size && reg_count < 8)
                 {
                     params[pos++] = 0x80 + reg_count++;
                     offset += pointer_size;
                     size -= pointer_size;
                 }
+                if (size) break;
                 continue;
             }
         }
@@ -1735,6 +1737,7 @@ static void write_proc_func_interp( FILE *file, int indent, const type_t *iface,
     case CPU_ARM:
     case CPU_ARM64:
     case CPU_RISCV64:
+    case CPU_LOONGARCH64:
     {
         unsigned int i, len, count = stack_size / pointer_size;
         unsigned char *params = xmalloc( count );

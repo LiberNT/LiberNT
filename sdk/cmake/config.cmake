@@ -17,6 +17,9 @@ elseif(ARCH STREQUAL "arm64")
     set(OARCH "armv8-a" CACHE STRING
     "Generate instructions for this CPU type. Specify one of:
      armv8-a armv8.1-a armv8.2-a armv8.3-a armv8.4-a armv8.5-a armv8.6-a")
+elseif(ARCH STREQUAL "loongarch64")
+    set(OARCH "loongarch64" CACHE STRING
+    "Generate instructions for this CPU type.")
 elseif(ARCH STREQUAL "ppc")
     set(OARCH "604" CACHE STRING
     "Generate instructions for this CPU type. Specify one of:
@@ -33,6 +36,9 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
 elseif(ARCH STREQUAL "arm")
     set(TUNE "generic-armv7-a" CACHE STRING
     "Which CPU ReactOS should be optimized for.")
+elseif(ARCH STREQUAL "loongarch64")
+    set(TUNE "loongarch64" CACHE STRING
+    "Which CPU to optimize for.")
 elseif(ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64")
     set(TUNE "generic" CACHE STRING
     "Which CPU ReactOS should be optimized for.")
