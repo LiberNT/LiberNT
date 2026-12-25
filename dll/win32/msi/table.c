@@ -1545,6 +1545,9 @@ static UINT table_create_new_row( struct tagMSIVIEW *view, UINT *num, BOOL tempo
         free( row );
         return ERROR_NOT_ENOUGH_MEMORY;
     }
+#ifdef __LIBERNT__
+    *data_ptr = p;
+#endif
 
     sz = (*row_count + 1) * sizeof (BOOL);
     if( *data_persist_ptr )
@@ -1554,7 +1557,9 @@ static UINT table_create_new_row( struct tagMSIVIEW *view, UINT *num, BOOL tempo
     if( !b )
     {
         free( row );
+#ifndef __LIBERNT__
         free( p );
+#endif
         return ERROR_NOT_ENOUGH_MEMORY;
     }
 
