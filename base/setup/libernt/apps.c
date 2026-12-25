@@ -280,6 +280,7 @@ LoadOobeApps(
             GetInfString(hInf, AppSection, L"Package", App->Package, ARRAYSIZE(App->Package));
             GetInfString(hInf, AppSection, L"WindowsLicense", App->WindowsLicense, ARRAYSIZE(App->WindowsLicense));
             GetInfString(hInf, AppSection, L"Terms", App->Terms, ARRAYSIZE(App->Terms));
+            GetInfString(hInf, AppSection, L"Contracts", App->Contracts, ARRAYSIZE(App->Contracts));
             GetInfString(hInf, AppSection, L"Signer", App->Signer, ARRAYSIZE(App->Signer));
             GetInfString(hInf, AppSection, L"Sha256", App->Sha256, ARRAYSIZE(App->Sha256));
             if (GetInfString(hInf, AppSection, L"Space", Space, ARRAYSIZE(Space)))
@@ -1230,6 +1231,8 @@ InstallDownloadedOobeApp(
         return App->Result = Error;
 
     App->Result = OobeNormalizeInstallResult(App, RunPackage(App, Path, Notify));
+    if (App->Result == ERROR_SUCCESS && App->Contracts[0])
+        App->Result = InstallMonoContracts(App->Contracts);
 
     if (App->Result == ERROR_SUCCESS)
     {
