@@ -173,6 +173,14 @@ Nothing else in an imported file differs from the revision above.
   or not, and wants the signature of an SMB 3.1.1 server under the last answer to the logon; both answers must be
   signed. A request that was sent for a signed answer (`must_sign`) is not completed without one.
 
+- `lib/smb2-cmd-ioctl.c`, `lib/smb2-cmd-query-info.c`, `include/smb2/libsmb2-raw.h`: the output of a raw query or
+  control stays in the buffer of the reply until the callback returns, and is not copied. What was decoded for a
+  reply that nobody takes is freed.
+
+- `lib/socket.c`: a server with several addresses is given up when the last of them failed. The connection used to
+  end with the first failure after the last address was tried, though others had not answered yet, and when there was
+  no way to one of them.
+
 ## Build settings in `CMakeLists.txt`
 
 Upstream's own Windows build adds `WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS

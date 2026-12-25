@@ -38,7 +38,7 @@ SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs)
     while (!Cb->Done)
     {
         const t_socket *Sockets;
-        WSAPOLLFD PollFds[8];
+        WSAPOLLFD PollFds[64];
         size_t Count = 0, i, Serviced;
         int Fallback = -1, Wait, Ready;
         ULONGLONG Now = GetTickCount64();
@@ -50,11 +50,12 @@ SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs)
         if (Cb->ConnectState != NULL && Now - Started >= SMBC_REACH_MS && !smb2_is_connected(Ctx))
             return -WSAETIMEDOUT;
         Sockets = smb2_get_fds(Ctx, &Count, &Fallback);
-        if (Count == 0 || Count > ARRAYSIZE(PollFds))
+        if (Count == 0)
         {
-            SmbcLog("smbc: wait: %lu sockets to poll (%s)\n", (ULONG)Count, smb2_get_error(Ctx));
+            SmbcLog("smbc: wait: no socket to poll (%s)\n", smb2_get_error(Ctx));
             return -EIO;
         }
+        Count = min(Count, ARRAYSIZE(PollFds));
         for (i = 0; i < Count; i++)
         {
             PollFds[i].fd = Sockets[i];

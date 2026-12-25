@@ -420,6 +420,13 @@ smb2_process_ioctl_fixed(struct smb2_context *smb2,
         return IOV_OFFSET_IOCTL + PAD_TO_64BIT(rep->input_count) + rep->output_count;
 }
 
+/* until the callback has it */
+static void
+free_ioctl_reply(struct smb2_context *smb2, void *payload)
+{
+        smb2_free_data(smb2, ((struct smb2_ioctl_reply *)payload)->output);
+}
+
 int
 smb2_process_ioctl_variable(struct smb2_context *smb2,
                             struct smb2_pdu *pdu)
@@ -437,7 +444,12 @@ smb2_process_ioctl_variable(struct smb2_context *smb2,
         vec.buf = &iov->buf[IOV_OFFSET_IOCTL];
         vec.len = iov->len - IOV_OFFSET_IOCTL;
 
-        switch (pdu->raw_reply ? 0 : rep->ctl_code) {
+        if (pdu->raw_reply) {
+                rep->output = vec.buf;
+                return 0;
+        }
+
+        switch (rep->ctl_code) {
         case SMB2_FSCTL_GET_REPARSE_POINT:
                 ptr = smb2_alloc_init(smb2,
                                       sizeof(struct smb2_reparse_data_buffer));
@@ -448,6 +460,7 @@ smb2_process_ioctl_variable(struct smb2_context *smb2,
                         smb2_set_error(smb2, "could not decode reparse "
                                        "data buffer. %s",
                                        smb2_get_error(smb2));
+                        smb2_free_data(smb2, ptr);
                         return -1;
                 }
                 break;
@@ -498,6 +511,7 @@ smb2_process_ioctl_variable(struct smb2_context *smb2,
         }
 
         rep->output = ptr;
+        pdu->free_payload = free_ioctl_reply;
 
         return 0;
 }
