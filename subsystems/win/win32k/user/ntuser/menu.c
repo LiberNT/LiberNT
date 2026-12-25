@@ -6917,7 +6917,7 @@ NtUserGetMenuBarInfo(
         }
         // Windows does this! Wine checks for Atom and uses GetWindowLongPtrW.
         hMenu = (HMENU)co_IntSendMessage(hwnd, MN_GETHMENU, 0, 0);
-        pPopupMenu = ((PMENUWND)pWnd)->ppopupmenu;
+        pPopupMenu = pWnd->fnid == FNID_MENU ? ((PMENUWND)pWnd)->ppopupmenu : NULL;
         if (pPopupMenu && pPopupMenu->spmenu)
         {
            if (UserHMGetHandle(pPopupMenu->spmenu) != hMenu)
@@ -6925,6 +6925,8 @@ NtUserGetMenuBarInfo(
               ERR("Window Pop Up hMenu %p not the same as Get hMenu %p!\n", UserHMGetHandle(pPopupMenu->spmenu), hMenu);
            }
         }
+        if (!hMenu)
+            EngSetLastError(ERROR_INVALID_MENU_HANDLE);
         break;
     case OBJID_MENU:
         if (pWnd->style & WS_CHILD)

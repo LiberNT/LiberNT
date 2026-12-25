@@ -50,6 +50,7 @@ list(APPEND SOURCE
     ntuser/ClassWindowBytes.c
     ntuser/DesktopWindowCalls.c
     ntuser/MenuWindowCalls.c
+    ntuser/MenuWindowInfoEarly.c
     ntuser/MenuWindowProcChange.c
     ntuser/NotifyWinEventCall.c
     ntuser/NtUserConvertMemHandle.c

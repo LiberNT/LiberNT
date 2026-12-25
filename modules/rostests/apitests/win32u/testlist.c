@@ -49,6 +49,7 @@ extern void func_ClassWindowBytes(void);
 extern void func_DesktopWindowCalls(void);
 extern void func_DesktopWindowCallsChild(void);
 extern void func_MenuWindowCalls(void);
+extern void func_MenuWindowInfoEarly(void);
 extern void func_MenuWindowProcChange(void);
 extern void func_NotifyWinEventCall(void);
 extern void func_NtUserConvertMemHandle(void);
@@ -131,6 +132,7 @@ const struct test winetest_testlist[] =
     { "DesktopWindowCalls", func_DesktopWindowCalls },
     { "DesktopWindowCallsChild", func_DesktopWindowCallsChild },
     { "MenuWindowCalls", func_MenuWindowCalls },
+    { "MenuWindowInfoEarly", func_MenuWindowInfoEarly },
     { "MenuWindowProcChange", func_MenuWindowProcChange },
     { "NotifyWinEventCall", func_NotifyWinEventCall },
     { "NtUserConvertMemHandle", func_NtUserConvertMemHandle },
