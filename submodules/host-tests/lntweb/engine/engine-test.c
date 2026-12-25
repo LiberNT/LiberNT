@@ -163,11 +163,53 @@ Evaluate(JSContext *Context, const char *Script, int Flags)
     return JS_Eval(Context, Script, strlen(Script), "test", Flags);
 }
 
+static void
+TestPendingModule(JSContext *Context)
+{
+    JSValue Value;
+
+    Value = Evaluate(Context, "globalThis.p = new Promise(() => {});\nawait globalThis.p;\n", JS_EVAL_TYPE_MODULE);
+    CHECK(JS_IsPromise(Value) && JS_PromiseState(Context, Value) == JS_PROMISE_PENDING);
+    JS_FreeValue(Context, Value);
+}
+
+static void
+TestApi(const char *Name)
+{
+    static const struct
+    {
+        const char *Name;
+        void (*Run)(JSContext *);
+    } Tests[] = {
+        {"TestPendingModule", TestPendingModule},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(Tests) / sizeof(Tests[0]); i++)
+    {
+        JSRuntime *Runtime;
+        JSContext *Context;
+
+        if (strcmp(Name, Tests[i].Name))
+            continue;
+        Runtime = JS_NewRuntime();
+        Context = NewContext(Runtime);
+        Tests[i].Run(Context);
+        JS_FreeContext(Context);
+        JS_FreeRuntime(Runtime);
+        return;
+    }
+    Failures++;
+}
+
 int
 main(int argc, char **argv)
 {
-    if (argc != 2)
+    if (argc == 2)
+        RunScript(argv[1]);
+    else if (argc == 3 && !strcmp(argv[1], "api"))
+        TestApi(argv[2]);
+    else
         return 2;
-    RunScript(argv[1]);
     return Failures != 0;
 }
