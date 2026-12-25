@@ -1150,6 +1150,20 @@ class TrafficOracleTest(unittest.TestCase):
             self.assertEqual(verdict[0], "failed")
             self.assertIn("winsock extension", verdict[1])
 
+    def test_fastfail_names_missing_extension_from_kernel_log(self):
+        import tempfile
+        serial = (
+            "err:(dll\\win32\\msafd\\misc\\dllmain.c:3317) Querying unknown extension function: d9689da0\n"
+            "(ntos\\ke\\excdispatch.c:272) Kill ctsTraffic.exe, ExceptionCode: c0000409, ExceptionAddress: 00007FF8BA780DD8\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adapter = self._stage(root, "", server_text="")
+            (adapter / "serial.log").write_text(serial)
+            verdict = lab._traffic_log_oracle(adapter, "loopback")
+            self.assertEqual(verdict[0], "failed")
+            self.assertIn("TransmitPackets", verdict[1])
+
     def test_failed_on_client_crash(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
