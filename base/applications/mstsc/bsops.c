@@ -19,6 +19,7 @@
 */
 
 #include "precomp.h"
+#include "bsops.h"
 
 /* globals */
 static char * g_bs = 0;
@@ -74,6 +75,45 @@ bs_do_rop(int rop, int src, int dst)
 }
 
 /*****************************************************************************/
+static int
+bs_load_pixel(char * p)
+{
+  unsigned char * p8;
+
+  p8 = (unsigned char *) p;
+  switch (g_Bpp)
+  {
+    case 1: return *p8;
+    case 2: return *((unsigned short *) p);
+    case 3: return p8[0] | (p8[1] << 8) | (p8[2] << 16);
+  }
+  return *((unsigned int *) p);
+}
+
+/*****************************************************************************/
+static void
+bs_store_pixel(char * p, int pixel)
+{
+  switch (g_Bpp)
+  {
+    case 1:
+      *p = pixel;
+      break;
+    case 2:
+      *((unsigned short *) p) = pixel;
+      break;
+    case 3:
+      p[0] = pixel;
+      p[1] = pixel >> 8;
+      p[2] = pixel >> 16;
+      break;
+    default:
+      *((unsigned int *) p) = pixel;
+      break;
+  }
+}
+
+/*****************************************************************************/
 /* get a pixel from the in memory copy of whats on the screen */
 int
 bs_get_pixel(int x, int y)
@@ -83,18 +123,7 @@ bs_get_pixel(int x, int y)
   if (x >= 0 && x < g_width1 && y >= 0 && y < g_height1)
   {
     p = g_bs + (y * g_width1 * g_Bpp) + (x * g_Bpp);
-    if (g_Bpp == 1)
-    {
-      return *((unsigned char *) p);
-    }
-    else if (g_Bpp == 2)
-    {
-      return *((unsigned short *) p);
-    }
-    else
-    {
-      return *((unsigned int *) p);
-    }
+    return bs_load_pixel(p);
   }
   else
   {
@@ -120,18 +149,7 @@ bs_set_pixel(int x, int y, int pixel, int rop, int use_clip)
       {
         pixel = bs_do_rop(rop, pixel, bs_get_pixel(x, y));
       }
-      if (g_Bpp == 1)
-      {
-        *((unsigned char *) p) = pixel;
-      }
-      else if (g_Bpp == 2)
-      {
-        *((unsigned short *) p) = pixel;
-      }
-      else
-      {
-        *((unsigned int *) p) = pixel;
-      }
+      bs_store_pixel(p, pixel);
     }
   }
 }
@@ -154,7 +172,7 @@ get_bs_ptr(int x, int y)
 }
 
 /*****************************************************************************/
-void
+int
 bs_init(int width, int height, int bpp)
 {
   if (g_bs != 0)
@@ -167,11 +185,16 @@ bs_init(int width, int height, int bpp)
   g_Bpp = (bpp + 7) / 8;
   g_bs_size = width * height * g_Bpp;
   g_bs = malloc(g_bs_size);
+  if (g_bs == 0)
+  {
+    g_width1 = 0;
+    g_height1 = 0;
+    bs_reset_clip();
+    return 0;
+  }
   memset(g_bs, 0, g_bs_size);
-  g_clip_left1 = 0;
-  g_clip_top1 = 0;
-  g_clip_right1 = width;
-  g_clip_bottom1 = height;
+  bs_reset_clip();
+  return 1;
 }
 
 /*****************************************************************************/
@@ -228,7 +251,13 @@ bs_is_pixel_on(char * data, int x, int y, int width, int bpp)
     return data[(y * 2) * width + (x * 2)] != 0 ||
            data[(y * 2) * width + (x * 2) + 1] != 0;
   }
-  else if (bpp == 24 || bpp == 32)
+  else if (bpp == 24)
+  {
+    return data[(y * 3) * width + (x * 3)] != 0 ||
+           data[(y * 3) * width + (x * 3) + 1] != 0 ||
+           data[(y * 3) * width + (x * 3) + 2] != 0;
+  }
+  else if (bpp == 32)
   {
     return data[(y * 4) * width + (x * 4)] != 0 ||
            data[(y * 4) * width + (x * 4) + 1] != 0 ||
@@ -449,6 +478,21 @@ bs_rect(int x, int y, int cx, int cy, int colour, int rop)
           }
         }
       }
+      else if (g_Bpp == 3)
+      {
+        for (i = 0; i < cy; i++)
+        {
+          p8 = (unsigned char *) get_bs_ptr(x, y + i);
+          if (p8 != 0)
+          {
+            for (j = 0; j < cx; j++)
+            {
+              bs_store_pixel((char *) p8, colour);
+              p8 += 3;
+            }
+          }
+        }
+      }
       else
       {
         for (i = 0; i < cy; i++)
@@ -587,20 +631,9 @@ bs_memblt(int opcode, int x, int y, int cx, int cy,
       bs_clip_source(&srcx, &x, &cx, srcwidth) &&
       bs_clip_source(&srcy, &y, &cy, srcheight))
   {
+    src = (char *) srcdata + (srcy * srcwidth + srcx) * g_Bpp;
     if (opcode == 12) /* copy */
     {
-      if (g_Bpp == 1)
-      {
-        src = (char *) (((unsigned char *) srcdata) + srcy * srcwidth + srcx);
-      }
-      else if (g_Bpp == 2)
-      {
-        src = (char *) (((unsigned short *) srcdata) + srcy * srcwidth + srcx);
-      }
-      else
-      {
-        src = (char *) (((unsigned int *) srcdata) + srcy * srcwidth + srcx);
-      }
       for (i = 0; i < cy; i++)
       {
         dst = get_bs_ptr(x, y + i);
@@ -613,40 +646,12 @@ bs_memblt(int opcode, int x, int y, int cx, int cy,
     }
     else /* slow */
     {
-      if (g_Bpp == 1)
+      for (i = 0; i < cy; i++)
       {
-        for (i = 0; i < cy; i++)
+        for (j = 0; j < cx; j++)
         {
-          for (j = 0; j < cx; j++)
-          {
-            p = *(((unsigned char *) srcdata) +
-                         ((i + srcy) * srcwidth + (j + srcx)));
-            bs_set_pixel(x + j, y + i, p, opcode, 0);
-          }
-        }
-      }
-      else if (g_Bpp == 2)
-      {
-        for (i = 0; i < cy; i++)
-        {
-          for (j = 0; j < cx; j++)
-          {
-            p = *(((unsigned short *) srcdata) +
-                         ((i + srcy) * srcwidth + (j + srcx)));
-            bs_set_pixel(x + j, y + i, p, opcode, 0);
-          }
-        }
-      }
-      else
-      {
-        for (i = 0; i < cy; i++)
-        {
-          for (j = 0; j < cx; j++)
-          {
-            p = *(((unsigned int *) srcdata) +
-                         ((i + srcy) * srcwidth + (j + srcx)));
-            bs_set_pixel(x + j, y + i, p, opcode, 0);
-          }
+          p = bs_load_pixel(src + (i * srcwidth + j) * g_Bpp);
+          bs_set_pixel(x + j, y + i, p, opcode, 0);
         }
       }
     }

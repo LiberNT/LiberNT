@@ -996,10 +996,11 @@ rdp_process_general_caps(STREAM s)
 }
 
 /* Process a bitmap capability set */
-static void
+static RD_BOOL
 rdp_process_bitmap_caps(STREAM s)
 {
 	uint16 width, height, depth;
+	RD_BOOL changed;
 
 	in_uint16_le(s, depth);
 	in_uint8s(s, 6);
@@ -1008,6 +1009,15 @@ rdp_process_bitmap_caps(STREAM s)
 	in_uint16_le(s, height);
 
 	DEBUG(("setting desktop size and depth to: %dx%dx%d\n", width, height, depth));
+
+	if ((depth != 8 && depth != 15 && depth != 16 && depth != 24 && depth != 32) ||
+	    width < 1 || width > RDP_MAX_DESKTOP_SIZE ||
+	    height < 1 || height > RDP_MAX_DESKTOP_SIZE)
+	{
+		error("unsupported desktop %dx%dx%d\n", width, height, depth);
+		return False;
+	}
+	changed = (g_server_depth != depth || g_width != width || g_height != height);
 
 	/*
 	 * The server may limit depth and change the size of the desktop (for
@@ -1025,12 +1035,14 @@ rdp_process_bitmap_caps(STREAM s)
 			width, height);
 		g_width = width;
 		g_height = height;
-		ui_resize_window();
 	}
+	if (changed)
+		ui_resize_window();
+	return True;
 }
 
 /* Process server capabilities */
-static void
+static RD_BOOL
 rdp_process_server_caps(STREAM s, uint16 length)
 {
 	int n;
@@ -1045,7 +1057,7 @@ rdp_process_server_caps(STREAM s, uint16 length)
 	for (n = 0; n < ncapsets; n++)
 	{
 		if (s->p > start + length)
-			return;
+			return True;
 
 		in_uint16_le(s, capset_type);
 		in_uint16_le(s, capset_length);
@@ -1059,16 +1071,18 @@ rdp_process_server_caps(STREAM s, uint16 length)
 				break;
 
 			case RDP_CAPSET_BITMAP:
-				rdp_process_bitmap_caps(s);
+				if (!rdp_process_bitmap_caps(s))
+					return False;
 				break;
 		}
 
 		s->p = next;
 	}
+	return True;
 }
 
 /* Respond to a demand active PDU */
-static void
+static RD_BOOL
 process_demand_active(STREAM s)
 {
 	uint8 type;
@@ -1080,7 +1094,8 @@ process_demand_active(STREAM s)
 	in_uint8s(s, len_src_descriptor);
 
 	DEBUG(("DEMAND_ACTIVE(id=0x%x)\n", g_rdp_shareid));
-	rdp_process_server_caps(s, len_combined_caps);
+	if (!rdp_process_server_caps(s, len_combined_caps))
+		return False;
 
 	rdp_send_confirm_active();
 	rdp_send_synchronise();
@@ -1105,6 +1120,7 @@ process_demand_active(STREAM s)
 
 	rdp_recv(&type);	/* RDP_PDU_UNKNOWN 0x28 (Fonts?) */
 	reset_order_state();
+	return True;
 }
 
 /* Process a colour pointer PDU */
@@ -1727,7 +1743,8 @@ rdp_loop(RD_BOOL * deactivated, uint32 * ext_disc_reason)
 		switch (type)
 		{
 			case RDP_PDU_DEMAND_ACTIVE:
-				process_demand_active(s);
+				if (!process_demand_active(s))
+					return False;
 				*deactivated = False;
 				break;
 			case RDP_PDU_DEACTIVATE:
