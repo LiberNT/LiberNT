@@ -208,7 +208,7 @@ public:
         STGMEDIUM Medium;
         HRESULT hr;
         HDROP Drop;
-        UINT Length;
+        UINT Length, Count;
 
         m_Path.Empty();
         if (Data == NULL)
@@ -217,15 +217,16 @@ public:
         if (FAILED(hr))
             return hr;
         Drop = static_cast<HDROP>(Medium.hGlobal);
-        /* TODO: the permissions of several files at once */
-        if (DragQueryFileW(Drop, 0xffffffff, NULL, 0) == 1)
+        Count = DragQueryFileW(Drop, 0xffffffff, NULL, 0);
+        if (Count == 1)
         {
             Length = DragQueryFileW(Drop, 0, NULL, 0);
             DragQueryFileW(Drop, 0, m_Path.GetBuffer(Length), Length + 1);
             m_Path.ReleaseBuffer();
         }
         ReleaseStgMedium(&Medium);
-        return m_Path.IsEmpty() ? E_FAIL : S_OK;
+        /* Several files have no page together, which is no error on Windows 11 */
+        return Count == 1 && m_Path.IsEmpty() ? E_FAIL : S_OK;
     }
 
     STDMETHOD(AddPages)(LPFNADDPROPSHEETPAGE Add, LPARAM Param) override
