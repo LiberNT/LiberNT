@@ -794,6 +794,47 @@ static void test_set_p_prompt(void)
     delete_file("sp.txt");
 }
 
+START_TEST(script)
+{
+    char temp[MAX_PATH];
+    char **argv;
+    int argc;
+
+    argc = winetest_get_mainargs(&argv);
+    if (argc >= 3 && !strcmp(argv[2], "cmdline"))
+    {
+        write_own_command_line();
+        return;
+    }
+
+    GetTempPathA(sizeof(temp), temp);
+    StringCbPrintfA(s_dir, sizeof(s_dir), "%scmd_script_test", temp);
+    CreateDirectoryA(s_dir, NULL);
+
+    check_cmd(__LINE__, "cmd /d /c set /a 6*7", NULL, 0, "42", TRUE);
+    test_echo_on_display();
+    test_echo_on_redirections_and_keywords();
+    test_set_filter_redirections();
+    test_echo_on_noecho_chains();
+    test_digit_redirections();
+    test_all_arguments();
+    test_syntax_errors();
+    test_choice_options();
+    test_exit_codes();
+    test_if_redirections();
+    test_redirection_before_block();
+    test_for_f_code_page();
+    test_external_help();
+    test_dir_double_backslash();
+    test_dir_symlink_target();
+    test_start_passes_arguments_verbatim();
+    test_nul_bytes();
+    test_choice_prompt();
+    test_set_p_prompt();
+
+    RemoveDirectoryA(s_dir);
+}
+
 static void test_pushd_listing(void)
 {
     char output[3 * MAX_PATH + 16];
@@ -878,46 +919,5 @@ START_TEST(pushd_stack)
         RemoveDirectoryA(second);
     if (made_first)
         RemoveDirectoryA(first);
-    RemoveDirectoryA(s_dir);
-}
-
-START_TEST(script)
-{
-    char temp[MAX_PATH];
-    char **argv;
-    int argc;
-
-    argc = winetest_get_mainargs(&argv);
-    if (argc >= 3 && !strcmp(argv[2], "cmdline"))
-    {
-        write_own_command_line();
-        return;
-    }
-
-    GetTempPathA(sizeof(temp), temp);
-    StringCbPrintfA(s_dir, sizeof(s_dir), "%scmd_script_test", temp);
-    CreateDirectoryA(s_dir, NULL);
-
-    check_cmd(__LINE__, "cmd /d /c set /a 6*7", NULL, 0, "42", TRUE);
-    test_echo_on_display();
-    test_echo_on_redirections_and_keywords();
-    test_set_filter_redirections();
-    test_echo_on_noecho_chains();
-    test_digit_redirections();
-    test_all_arguments();
-    test_syntax_errors();
-    test_choice_options();
-    test_exit_codes();
-    test_if_redirections();
-    test_redirection_before_block();
-    test_for_f_code_page();
-    test_external_help();
-    test_dir_double_backslash();
-    test_dir_symlink_target();
-    test_start_passes_arguments_verbatim();
-    test_nul_bytes();
-    test_choice_prompt();
-    test_set_p_prompt();
-
     RemoveDirectoryA(s_dir);
 }
