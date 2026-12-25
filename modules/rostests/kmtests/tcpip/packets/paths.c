@@ -277,6 +277,29 @@ ExercisePaths(unsigned Scenario)
     Deliver(0);
     REQUIRE(tcp_send_empty_ack(Client) == ERR_OK && Option(0, 2, 12));
     Deliver(0);
+    if (Scenario == 7)
+    {
+        Alternatives = 1;
+        MpTcpTimer(Server);
+        REQUIRE(Count == 1 && Option(0, 3, 16));
+        /* Keep a primary mapping unacknowledged throughout the join. */
+        REQUIRE(tcp_write(Server, "z", 1, TCP_WRITE_FLAG_COPY) == ERR_OK);
+        REQUIRE(tcp_output(Server) == ERR_OK && Count == 2 && Option(1, 2, 26));
+        Deliver(0);
+        REQUIRE(Count == 2 && Option(1, 3, 8));
+        Deliver(1);
+        MpTcpTimer(Client);
+        REQUIRE(Count == 2 && Option(1, 1, 12));
+        Deliver(1);
+        REQUIRE(Count == 2 && Option(1, 1, 16));
+        Deliver(1);
+        REQUIRE(Count == 2 && Option(1, 1, 24));
+        Deliver(1);
+        REQUIRE(Count == 2 && Accepted == 1);
+        Deliver(1);
+        REQUIRE(Count == 1 && Server->unacked && MpTcpPaired(Server));
+        goto Cleanup;
+    }
     if (Scenario == 5 || Scenario == 6)
     {
         struct tcp_hdr *Header;
@@ -566,5 +589,6 @@ TestMptcpPackets(void)
     ExercisePaths(4);
     ExercisePaths(5);
     ExercisePaths(6);
+    ExercisePaths(7);
     InterlockedExchange(&Busy, 0);
 }
