@@ -93,7 +93,11 @@ HRESULT copy_pixels(UINT bpp, const BYTE *srcbuffer,
     const WICRect *rc, UINT dststride, UINT dstbuffersize, BYTE *dstbuffer)
 {
     UINT bytesperrow;
+#ifdef __LIBERNT__
+    ULONGLONG row_offset;
+#else
     UINT row_offset; /* number of bits into the source rows where the data starts */
+#endif
     WICRect rect;
 
     if (!rc)
@@ -112,21 +116,34 @@ HRESULT copy_pixels(UINT bpp, const BYTE *srcbuffer,
 
     bytesperrow = ((bpp * rc->Width)+7)/8;
 
+#ifdef __LIBERNT__
+    if (!pixel_buffer_fits(bpp, rc, dststride, dstbuffersize))
+        return E_INVALIDARG;
+#else
     if (dststride < bytesperrow)
         return E_INVALIDARG;
 
     if ((dststride * (rc->Height-1)) + bytesperrow > dstbuffersize)
         return E_INVALIDARG;
+#endif
 
     /* if the whole bitmap is copied and the buffer format matches then it's a matter of a single memcpy */
     if (rc->X == 0 && rc->Y == 0 && rc->Width == srcwidth && rc->Height == srcheight &&
         srcstride == dststride && srcstride == bytesperrow)
     {
+#ifdef __LIBERNT__
+        memcpy(dstbuffer, srcbuffer, (SIZE_T)dststride * srcheight);
+#else
         memcpy(dstbuffer, srcbuffer, srcstride * srcheight);
+#endif
         return S_OK;
     }
 
+#ifdef __LIBERNT__
+    row_offset = (ULONGLONG)rc->X * bpp;
+#else
     row_offset = rc->X * bpp;
+#endif
 
     if (row_offset % 8 == 0)
     {
@@ -135,7 +152,11 @@ HRESULT copy_pixels(UINT bpp, const BYTE *srcbuffer,
         const BYTE *src;
         BYTE *dst;
 
+#ifdef __LIBERNT__
+        src = srcbuffer + (row_offset / 8) + (SSIZE_T)srcstride * rc->Y;
+#else
         src = srcbuffer + (row_offset / 8) + srcstride * rc->Y;
+#endif
         dst = dstbuffer;
         for (row=0; row < rc->Height; row++)
         {

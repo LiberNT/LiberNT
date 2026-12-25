@@ -1192,6 +1192,66 @@ static void Test_LargeConversion(void)
     CheckHeaps();
 }
 
+static void Test_LargeBitmap(void)
+{
+    IWICBitmap *Bitmap;
+    SOURCE Source;
+    HRESULT hr;
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(LargeCases); i++)
+    {
+        InitSource(&Source, LargeCases[i].Format, LargeCases[i].Bits, LargeCases[i].Width, LargeCases[i].Height);
+        hr = IWICImagingFactory_CreateBitmapFromSource(Factory, &Source.Interface, WICBitmapCacheOnLoad, &Bitmap);
+        ok(hr == LargeCases[i].CreateResult, "%u: returned %#lx\n", i, hr);
+        ok(!Source.Overrun, "%u: asked for more than the buffer holds\n", i);
+        hr = IWICImagingFactory_CreateBitmap(Factory, LargeCases[i].Width, LargeCases[i].Height, LargeCases[i].Format,
+                                             WICBitmapCacheOnLoad, &Bitmap);
+        ok(hr == (LargeCases[i].CreateResult == E_ABORT ? S_OK : LargeCases[i].CreateResult), "%u: returned %#lx\n", i, hr);
+        if (hr == S_OK)
+            IWICBitmap_Release(Bitmap);
+    }
+    CheckHeaps();
+}
+
+static void Test_LargeWrite(void)
+{
+    IWICBitmapFrameEncode *Frame;
+    IWICBitmapEncoder *Encoder;
+    WICPixelFormatGUID Format;
+    IStream *Stream;
+    SOURCE Source;
+    HRESULT hr;
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(LargeCases); i++)
+    {
+        InitSource(&Source, LargeCases[i].Format, LargeCases[i].Bits, LargeCases[i].Width, LargeCases[i].Height);
+        hr = CreateStreamOnHGlobal(NULL, TRUE, &Stream);
+        ok(hr == S_OK, "returned %#lx\n", hr);
+        hr = IWICImagingFactory_CreateEncoder(Factory, &GUID_ContainerFormatTiff, NULL, &Encoder);
+        ok(hr == S_OK, "returned %#lx\n", hr);
+        hr = IWICBitmapEncoder_Initialize(Encoder, Stream, WICBitmapEncoderNoCache);
+        ok(hr == S_OK, "returned %#lx\n", hr);
+        hr = IWICBitmapEncoder_CreateNewFrame(Encoder, &Frame, NULL);
+        ok(hr == S_OK, "returned %#lx\n", hr);
+        hr = IWICBitmapFrameEncode_Initialize(Frame, NULL);
+        ok(hr == S_OK, "returned %#lx\n", hr);
+        hr = IWICBitmapFrameEncode_SetSize(Frame, LargeCases[i].Width, LargeCases[i].Height);
+        ok(hr == S_OK, "%u: returned %#lx\n", i, hr);
+        Format = *LargeCases[i].Format;
+        hr = IWICBitmapFrameEncode_SetPixelFormat(Frame, &Format);
+        ok(hr == S_OK, "%u: returned %#lx\n", i, hr);
+        hr = IWICBitmapFrameEncode_WriteSource(Frame, &Source.Interface, NULL);
+        ok(FAILED(hr), "%u: returned %#lx\n", i, hr);
+        ok(!Source.Overrun, "%u: asked for more than the buffer holds\n", i);
+        IWICBitmapFrameEncode_Release(Frame);
+        IWICBitmapEncoder_Release(Encoder);
+        IStream_Release(Stream);
+    }
+    CheckHeaps();
+}
+
 static const struct
 {
     const char *Name;
@@ -1212,6 +1272,8 @@ static const struct
     { "BmpRow", Test_BmpRow },
     { "ConverterBuffer", Test_ConverterBuffer },
     { "LargeConversion", Test_LargeConversion },
+    { "LargeBitmap", Test_LargeBitmap },
+    { "LargeWrite", Test_LargeWrite },
 };
 
 static void RunChild(const char *Name)
