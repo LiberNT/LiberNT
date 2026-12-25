@@ -91,6 +91,7 @@ struct bitmap
   uint8 * data;
   uint32 width;
   uint32 height;
+  int Bpp;
 };
 
 /* in ui specific file eg win32.c, qt.c, df.c, ... */
@@ -279,17 +280,18 @@ ui_destroy_glyph(void * glyph)
 
 /*****************************************************************************/
 void *
-ui_create_bitmap(int width, int height, uint8 * data)
+ui_create_bitmap(int width, int height, uint8 * data, int Bpp)
 {
   struct bitmap * b;
   int size;
 
-  size = width * height * ((g_server_depth + 7) / 8);
+  size = width * height * Bpp;
   b = (struct bitmap *) xmalloc(sizeof(struct bitmap));
   b->data = (uint8 *) xmalloc(size);
   memcpy(b->data, data, size);
   b->width = width;
   b->height = height;
+  b->Bpp = Bpp;
   return b;
 }
 
@@ -310,13 +312,14 @@ ui_destroy_bitmap(void * bmp)
 /*****************************************************************************/
 void
 ui_paint_bitmap(int x, int y, int cx, int cy,
-                int width, int height, uint8 * data)
+                int width, int height, uint8 * data, int Bpp)
 {
   struct bitmap b;
 
   b.width = width;
   b.height = height;
   b.data = data;
+  b.Bpp = Bpp;
   ui_memblt(12, x, y, cx, cy, &b, 0, 0);
 }
 
@@ -561,6 +564,10 @@ ui_memblt(uint8 opcode, int x, int y, int cx, int cy,
   struct bitmap* b;
 
   b = (struct bitmap*)src;
+  if (b->Bpp != (g_server_depth + 7) / 8)
+  {
+    return;
+  }
   bs_memblt(opcode, x, y, cx, cy, b->data, b->width, b->height,
             srcx, srcy);
   ui_invalidate(x, y, cx, cy);

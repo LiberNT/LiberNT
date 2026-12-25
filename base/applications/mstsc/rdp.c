@@ -1288,7 +1288,7 @@ process_bitmap_updates(STREAM s)
 				in_uint8a(s, &bmpdata[(height - y - 1) * (width * Bpp)],
 					  width * Bpp);
 			}
-			ui_paint_bitmap(left, top, cx, cy, width, height, bmpdata);
+			ui_paint_bitmap(left, top, cx, cy, width, height, bmpdata, Bpp);
 			xfree(bmpdata);
 			continue;
 		}
@@ -1308,7 +1308,7 @@ process_bitmap_updates(STREAM s)
 		bmpdata = (uint8 *) xmalloc(width * height * Bpp);
 		if (bitmap_decompress(bmpdata, width, height, data, size, Bpp))
 		{
-			ui_paint_bitmap(left, top, cx, cy, width, height, bmpdata);
+			ui_paint_bitmap(left, top, cx, cy, width, height, bmpdata, Bpp);
 		}
 		else
 		{
