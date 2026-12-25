@@ -12,6 +12,9 @@ host_c_test(NAME win32k.region_count SOURCE t_region_count.c COMPONENT win32k)
 host_c_test(NAME win32k.debug_channels SOURCE t_debug_channels.c COMPONENT win32k
     OPTIONS -fsanitize=pointer-overflow -fno-sanitize-recover=pointer-overflow
     LIBS -fsanitize=pointer-overflow)
+host_c_test(NAME win32k.rle_delta SOURCE t_rle_delta.c COMPONENT win32k
+    OPTIONS -fsanitize=address,undefined -fno-sanitize-recover=undefined
+    LIBS -fsanitize=address,undefined)
 host_c_test(NAME win32k.system_menu_bar SOURCE t_system_menu_bar.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_text SOURCE t_desktop_text.c COMPONENT win32k)
