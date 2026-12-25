@@ -21,14 +21,16 @@ static const struct
     DWORD ClassCode;
     BOOL Matches;
     BOOL X86Only;
+    BOOL LiberNTOnly;
 } Controllers[] =
 {
-    { 0x1234, 0x5678, 0x00011234, 0x00, 0x040300, TRUE, FALSE },
-    { 0x1234, 0x5678, 0x00011234, 0x00, 0x040100, FALSE, FALSE },
-    { 0x8086, 0xA0C8, 0x00011234, 0x00, 0x040100, TRUE, TRUE },
-    { 0x8086, 0x43C8, 0x00011234, 0x00, 0x040300, TRUE, FALSE },
-    { 0x8086, 0x43C8, 0x00011234, 0x00, 0x040100, TRUE, TRUE },
-    { 0x8086, 0x43C7, 0x00011234, 0x00, 0x040100, FALSE, FALSE },
+    { 0x1234, 0x5678, 0x00011234, 0x00, 0x040300, TRUE, FALSE, FALSE },
+    { 0x1234, 0x5678, 0x00011234, 0x00, 0x040100, FALSE, FALSE, FALSE },
+    /* LiberNTOnly: the inbox driver of Windows 11 does not match these, LiberNT has no other driver for them */
+    { 0x8086, 0xA0C8, 0x00011234, 0x00, 0x040100, TRUE, TRUE, TRUE },
+    { 0x8086, 0x43C8, 0x00011234, 0x00, 0x040300, TRUE, FALSE, FALSE },
+    { 0x8086, 0x43C8, 0x00011234, 0x00, 0x040100, TRUE, TRUE, TRUE },
+    { 0x8086, 0x43C7, 0x00011234, 0x00, 0x040100, FALSE, FALSE, FALSE },
 };
 
 static DWORD
@@ -166,7 +168,8 @@ START_TEST(InboxHdAudioControllers)
             trace("driver %lu: %ls\n", Member, Package);
         }
 
-        Matches = Controllers[Index].Matches && (IsX86 || !Controllers[Index].X86Only);
+        Matches = Controllers[Index].Matches && (IsX86 || !Controllers[Index].X86Only) &&
+                  (is_reactos() || !Controllers[Index].LiberNTOnly);
         if (Matches)
             ok(BusDrivers > 0, "no HD Audio bus driver matches this controller\n");
         else
