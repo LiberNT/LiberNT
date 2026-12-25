@@ -150,6 +150,7 @@ static const PCWSTR PrivatePropertyNames[] =
     L"LiberNT.Dwm.HasIconicBitmap",
     L"LiberNT.Dwm.DisallowPeek",
     L"LiberNT.Dwm.ExcludedFromPeek",
+    DWM_PROP_CLOAK,
     L"LiberNT.Dwm.FreezeRepresentation",
     L"LiberNT.Dwm.PassiveUpdateMode",
     L"LiberNT.Dwm.UseHostBackdropBrush",

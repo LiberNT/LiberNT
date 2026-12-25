@@ -107,11 +107,42 @@ static void ok_own_pixel(const char *Step, HWND Window, COLORREF Color)
     ok(Pixel == Color, "%s: the window DC holds %06lx, expected %06lx\n", Step, Pixel, Color);
 }
 
+static BOOL CALLBACK CountProperty(HWND Window, LPWSTR Name, HANDLE Data, ULONG_PTR Count)
+{
+    ++*reinterpret_cast<UINT *>(Count);
+    return TRUE;
+}
+
+static UINT CountProperties(HWND Window)
+{
+    UINT Count = 0;
+
+    EnumPropsExW(Window, CountProperty, reinterpret_cast<LPARAM>(&Count));
+    return Count;
+}
+
+/* Programs neither find nor remove what the system keeps with a window */
+static void ok_no_atoms(const char *Step, HWND Window)
+{
+    UINT Found = 0, Removed = 0;
+
+    for (UINT Atom = MAXINTATOM; Atom <= 0xffff; ++Atom)
+    {
+        if (GetPropW(Window, MAKEINTRESOURCEW(Atom)))
+            ++Found;
+        if (RemovePropW(Window, MAKEINTRESOURCEW(Atom)))
+            ++Removed;
+    }
+    ok(Found == 0, "%s: GetProp finds %u properties\n", Step, Found);
+    ok(Removed == 0, "%s: RemoveProp removes %u properties\n", Step, Removed);
+}
+
 static void TestKind(const char *Name, DWORD ExStyle, DWORD Style, BOOL Bitmap)
 {
     HWND Window = CreateColored(Red, WS_EX_TOPMOST | ExStyle, Style, 100, 100, 300, 200, NULL);
     const RECT Client = { 0, 0, 300, 200 };
     DWORD Value = 0;
+    UINT Listed, Properties;
     HBRUSH Brush;
     HRESULT Hr;
     HDC Dc;
@@ -120,6 +151,7 @@ static void TestKind(const char *Name, DWORD ExStyle, DWORD Style, BOOL Bitmap)
     ShowWindow(Window, SW_SHOW);
     UpdateWindow(Window);
     ok_window("shown", Window, 250, 200, 0, Bitmap ? Red : Yellow, TRUE);
+    Properties = CountProperties(Window);
 
     Hr = Cloak(Window, TRUE);
     ok(Hr == S_OK, "DWMWA_CLOAK returned %#lx\n", Hr);
@@ -127,6 +159,10 @@ static void TestKind(const char *Name, DWORD ExStyle, DWORD Style, BOOL Bitmap)
     ok(IsWindowVisible(Window), "The cloaked window is not visible\n");
     if (Bitmap)
         ok_own_pixel("cloaked", Window, Red);
+    Listed = CountProperties(Window);
+    ok(Listed == Properties, "EnumPropsEx lists %u properties of the cloaked window, %u before\n", Listed, Properties);
+    ok_no_atoms("cloaked", Window);
+    ok_window("cloaked, properties looked up", Window, 250, 200, DWM_CLOAKED_APP, Yellow, FALSE);
     Hr = GetAttribute(Window, DWMWA_CLOAK, &Value, sizeof(Value));
     ok(Hr == E_INVALIDARG, "Reading DWMWA_CLOAK returned %#lx\n", Hr);
 
@@ -213,10 +249,13 @@ static void TestChild(void)
 {
     HWND Parent = CreateColored(Red, WS_EX_TOPMOST, WS_POPUP, 100, 100, 300, 200, NULL);
     HWND Child = CreateColored(Green, 0, WS_CHILD | WS_VISIBLE, 100, 50, SIZE, SIZE, Parent);
+    UINT Listed;
     HRESULT Hr;
 
     Hr = Cloak(Parent, TRUE);
     ok(Hr == S_OK, "Cloaking a hidden window returned %#lx\n", Hr);
+    Listed = CountProperties(Parent);
+    ok(Listed == 0, "EnumPropsEx lists %u properties of a window that was never shown\n", Listed);
     ShowWindow(Parent, SW_SHOWNOACTIVATE);
     UpdateWindow(Parent);
     ok_window("parent cloaked before it is shown", Parent, 120, 110, DWM_CLOAKED_APP, Yellow, FALSE);
