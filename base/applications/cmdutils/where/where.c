@@ -29,6 +29,20 @@ typedef struct _WHERE_LIST
     ULONG Capacity;
 } WHERE_LIST, *PWHERE_LIST;
 
+typedef struct _WHERE_DIRECTORY_MATCH
+{
+    WIN32_FIND_DATAW Data;
+    SIZE_T Copies;
+    BOOL Direct;
+} WHERE_DIRECTORY_MATCH, *PWHERE_DIRECTORY_MATCH;
+
+typedef struct _WHERE_DIRECTORY_MATCHES
+{
+    PWHERE_DIRECTORY_MATCH Items;
+    SIZE_T Count;
+    SIZE_T Capacity;
+} WHERE_DIRECTORY_MATCHES, *PWHERE_DIRECTORY_MATCHES;
+
 static BOOL Quiet;
 static BOOL Quote;
 static BOOL Details;
@@ -192,13 +206,6 @@ PrintMatch(PCWSTR Path, PWIN32_FIND_DATAW Data)
     FILETIME Local;
     SYSTEMTIME System;
 
-    if (ListContains(&Results, Path))
-        return TRUE;
-    if (!ListAdd(&Results, Path, wcslen(Path)))
-        return FALSE;
-    if (Quiet)
-        return TRUE;
-
     if (Details)
     {
         FileTimeToLocalFileTime(&Data->ftLastWriteTime, &Local);
@@ -230,14 +237,133 @@ PrintMatch(PCWSTR Path, PWIN32_FIND_DATAW Data)
     return TRUE;
 }
 
+static PWHERE_DIRECTORY_MATCH
+FindDirectoryMatch(PWHERE_DIRECTORY_MATCHES Matches, PCWSTR Name)
+{
+    SIZE_T Index;
+
+    for (Index = 0; Index < Matches->Count; Index++)
+    {
+        if (!wcscmp(Matches->Items[Index].Data.cFileName, Name))
+            return &Matches->Items[Index];
+    }
+    return NULL;
+}
+
+static BOOL
+AddDirectoryMatch(PWHERE_DIRECTORY_MATCHES Matches, PWIN32_FIND_DATAW Data, BOOL Direct)
+{
+    PWHERE_DIRECTORY_MATCH Match, Items;
+    SIZE_T Capacity;
+
+    Match = FindDirectoryMatch(Matches, Data->cFileName);
+    if (Match)
+    {
+        if (!Match->Direct)
+            Match->Copies++;
+        return TRUE;
+    }
+
+    if (Matches->Count == Matches->Capacity)
+    {
+        if (Matches->Capacity > (SIZE_T)-1 / 2 / sizeof(*Items))
+            return FALSE;
+        Capacity = Matches->Capacity ? Matches->Capacity * 2 : 16;
+        Items = realloc(Matches->Items, Capacity * sizeof(*Items));
+        if (!Items)
+            return FALSE;
+        Matches->Items = Items;
+        Matches->Capacity = Capacity;
+    }
+
+    Match = &Matches->Items[Matches->Count++];
+    Match->Data = *Data;
+    Match->Copies = 1;
+    Match->Direct = Direct;
+    return TRUE;
+}
+
+static BOOL
+EmitDirectoryMatch(PCWSTR Directory, PWHERE_DIRECTORY_MATCH Match)
+{
+    PWSTR Path;
+    SIZE_T Index;
+    BOOL Success = TRUE;
+
+    Path = JoinPath(Directory, Match->Data.cFileName, L"");
+    if (Path)
+    {
+        if (!ListContains(&Results, Path))
+        {
+            Success = ListAdd(&Results, Path, wcslen(Path));
+            if (Success && !Quiet)
+            {
+                for (Index = 0; Success && Index < Match->Copies; Index++)
+                    Success = PrintMatch(Path, &Match->Data);
+            }
+        }
+        free(Path);
+    }
+
+    Match->Copies = 0;
+    return Success;
+}
+
+static BOOL
+PrintDirectoryMatches(PCWSTR Directory, PWHERE_DIRECTORY_MATCHES Matches)
+{
+    WIN32_FIND_DATAW Data;
+    PWHERE_DIRECTORY_MATCH Match;
+    HANDLE Find;
+    PWSTR Query;
+    SIZE_T Index, Remaining = Matches->Count;
+    BOOL Success = TRUE;
+
+    if (Remaining > 1)
+    {
+        Query = JoinPath(Directory, L"*", L"");
+        if (Query)
+        {
+            Find = FindFirstFileExW(Query, FindExInfoBasic, &Data, FindExSearchNameMatch, NULL, 0);
+            free(Query);
+            if (Find != INVALID_HANDLE_VALUE)
+            {
+                do
+                {
+                    if (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                        continue;
+                    Match = FindDirectoryMatch(Matches, Data.cFileName);
+                    if (Match && Match->Copies)
+                    {
+                        Success = EmitDirectoryMatch(Directory, Match);
+                        Remaining--;
+                    }
+                } while (Success && Remaining && FindNextFileW(Find, &Data));
+                FindClose(Find);
+            }
+        }
+    }
+
+    for (Index = 0; Success && Remaining && Index < Matches->Count; Index++)
+    {
+        if (Matches->Items[Index].Copies)
+        {
+            Success = EmitDirectoryMatch(Directory, &Matches->Items[Index]);
+            Remaining--;
+        }
+    }
+    return Success;
+}
+
 /* Prints the files of Directory that match Pattern, as given and with every PATHEXT extension. */
 static BOOL
 SearchDirectory(PCWSTR Directory, PCWSTR Pattern)
 {
+    WHERE_DIRECTORY_MATCHES Matches = { 0 };
     WIN32_FIND_DATAW Data;
     ULONG Index;
     HANDLE Find;
-    PWSTR Query, Path;
+    PWSTR Query;
     BOOL Success = TRUE;
 
     for (Index = 0; Success && Index < Extensions.Count; Index++)
@@ -253,14 +379,14 @@ SearchDirectory(PCWSTR Directory, PCWSTR Pattern)
         {
             if (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                 continue;
-            Path = JoinPath(Directory, Data.cFileName, L"");
-            if (!Path)
-                continue;
-            Success = PrintMatch(Path, &Data);
-            free(Path);
+            Success = AddDirectoryMatch(&Matches, &Data, Index == 0);
         } while (Success && FindNextFileW(Find, &Data));
         FindClose(Find);
     }
+
+    if (Success)
+        Success = PrintDirectoryMatches(Directory, &Matches);
+    free(Matches.Items);
     return Success;
 }
 
@@ -380,7 +506,7 @@ LoadExtensions(VOID)
         Next = wcschr(Entry, L';');
         if (Next)
             *Next++ = UNICODE_NULL;
-        if (*Entry)
+        if (*Entry == L'.')
             Success = ListAdd(&Extensions, Entry, wcslen(Entry));
     }
     free(Value);
