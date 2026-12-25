@@ -286,6 +286,8 @@ TestMsi(VOID)
     LbpStopMessages(&Device);
     HOST_CHECK(!(Word(MSI_AT + MSI_CONTROL) & MSI_ENABLE) && !Device.Messages.Active);
 
+    HOST_CHECK(Start(1, 3) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(!(Word(MSI_AT + MSI_CONTROL) & MSI_ENABLE) && !Device.Messages.Active && !Device.Messages.Routes);
     HOST_CHECK(Start(1, 8) == STATUS_DEVICE_CONFIGURATION_ERROR);
     RouteFails = TRUE;
     HOST_CHECK(Start(1, 1) == STATUS_UNSUCCESSFUL);
@@ -294,6 +296,54 @@ TestMsi(VOID)
     PutWord(MSI_AT + MSI_CONTROL, MSI_WIDE | MSI_ENABLE);
     HOST_CHECK(LbpStartMessages(&Device, NULL, NULL) == STATUS_SUCCESS);
     HOST_CHECK(!(Word(MSI_AT + MSI_CONTROL) & MSI_ENABLE));
+}
+
+static VOID
+TestAssignedAlternative(VOID)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST Offered;
+    PIO_RESOURCE_LIST Msi;
+    PIO_RESOURCE_DESCRIPTOR Request;
+    PCM_RESOURCE_LIST Raw, Translated;
+    ULONG Block;
+
+    Setup(TRUE, TRUE);
+    Offered = Offer(TRUE);
+    HOST_CHECK(Offered->AlternativeLists == 3);
+    Msi = (PVOID)&Offered->List->Descriptors[Offered->List->Count];
+    Request = &Msi->Descriptors[1];
+    HOST_CHECK(IsMessage(Request, 4, 0));
+    Block = Request->u.Interrupt.MaximumVector - Request->u.Interrupt.MinimumVector + 1;
+    ExFreePoolWithTag(Offered, BUS_TAG);
+
+    HOST_CHECK(Start(2, 1) == STATUS_SUCCESS && Mapped == 1);
+    HOST_CHECK(Start(1, Block) == STATUS_SUCCESS);
+    HOST_CHECK(Device.Messages.Active == Block && !Device.Messages.Extended);
+    HOST_CHECK(!Mapped && !Device.Messages.Table && !(Word(MSIX_AT + MSIX_CONTROL) & MSIX_ENABLE));
+    HOST_CHECK((Word(MSI_AT + MSI_CONTROL) & (MSI_GRANTED | MSI_ENABLE)) == ((2 << 4) | MSI_ENABLE));
+    HOST_CHECK(Long(MSI_AT + MSI_ADDRESS) == 0xFEE01000 && Word(MSI_AT + MSI_DATA_WIDE) == FIRST_VECTOR);
+    PutWord(MSI_AT + MSI_CONTROL, MSI_WIDE | (2 << 1));
+    HOST_CHECK(LbpRestoreMessages(&Device) == STATUS_SUCCESS);
+    HOST_CHECK(Word(MSI_AT + MSI_CONTROL) & MSI_ENABLE);
+
+    Raw = Assign(1, 1, FALSE);
+    Translated = Assign(1, 1, TRUE);
+    Raw->List->PartialResourceList.PartialDescriptors[1].Flags = CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE;
+    Translated->List->PartialResourceList.PartialDescriptors[1].Flags = CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE;
+    HOST_CHECK(LbpStartMessages(&Device, Raw, Translated) == STATUS_SUCCESS);
+    HOST_CHECK(!(Word(MSI_AT + MSI_CONTROL) & MSI_ENABLE) && !(Word(MSIX_AT + MSIX_CONTROL) & MSIX_ENABLE));
+    HOST_CHECK(!Mapped && !Device.Messages.Active && !Device.Messages.Routes);
+    free(Raw);
+    free(Translated);
+
+    HOST_CHECK(Start(1, 1) == STATUS_SUCCESS && Device.Messages.Extended && Mapped == 1);
+    HOST_CHECK(Start(2, Block) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(!Mapped && !Device.Messages.Routes && !Device.Messages.Active);
+    HOST_CHECK(Start(1, 3) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(Start(1, Block * 2) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    Setup(FALSE, TRUE);
+    HOST_CHECK(Start(1, Block) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    HOST_CHECK(!Mapped && !Device.Messages.Routes && !Device.Messages.Active);
 }
 
 static VOID TestReference(PVOID Context) { ++References; }
@@ -343,6 +393,7 @@ main(void)
     TestPolicy();
     TestMsi();
     TestMsix();
+    TestAssignedAlternative();
     LbpFreeMessages(&Device);
     HOST_CHECK(Mapped == 0);
     return HOST_CHECK_DONE();

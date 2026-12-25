@@ -428,7 +428,9 @@ LbpProgramMessages(PBUS_DEVICE Device, PCM_PARTIAL_RESOURCE_LIST Raw, PCM_PARTIA
     NTSTATUS Status;
 
     ASSERT(!Messages->Routes && !Messages->Active);
-    Messages->Extended = Messages->Msix != 0;
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Count > 0);
+    ASSERT(!Messages->Extended || Messages->Msix != 0);
     if (!Messages->Extended && (!Messages->Msi || Count != 1))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     if (Messages->Extended && Count > Messages->Entries)
@@ -448,7 +450,7 @@ LbpProgramMessages(PBUS_DEVICE Device, PCM_PARTIAL_RESOURCE_LIST Raw, PCM_PARTIA
             continue;
         ASSERT(Next < Count);
         Block = max(Raw->PartialDescriptors[I].u.MessageInterrupt.Raw.MessageCount, 1);
-        if (Block > (Messages->Extended ? 1 : Messages->MsiCount))
+        if (Block > (Messages->Extended ? 1 : Messages->MsiCount) || (Block & (Block - 1)))
             return STATUS_DEVICE_CONFIGURATION_ERROR;
         Descriptor = &Translated->PartialDescriptors[I];
         Status = LbpRouteMessage(Descriptor->u.MessageInterrupt.Translated.Vector,
@@ -482,6 +484,7 @@ LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Tr
     BUS_MESSAGES *Messages = &Device->Messages;
     PCM_PARTIAL_RESOURCE_LIST List;
     ULONG I, Count = 0;
+    BOOLEAN MsiBlock = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -496,11 +499,17 @@ LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Tr
     for (I = 0; I < List->Count; ++I)
         if (List->PartialDescriptors[I].Type == CmResourceTypeInterrupt &&
             (List->PartialDescriptors[I].Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+        {
+            if (List->PartialDescriptors[I].u.MessageInterrupt.Raw.MessageCount > 1)
+                MsiBlock = TRUE;
             ++Count;
+        }
     if (!Count)
         return STATUS_SUCCESS;
     if (!Translated || !Translated->Count || Translated->List->PartialResourceList.Count != List->Count)
         return STATUS_INVALID_PARAMETER;
+    /* Several messages at one address select MSI even on a function with an MSI-X table. */
+    Messages->Extended = Messages->Msix && !MsiBlock;
     Status = LbpProgramMessages(Device, List, &Translated->List->PartialResourceList, Count);
     if (!NT_SUCCESS(Status))
     {
