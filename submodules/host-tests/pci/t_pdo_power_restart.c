@@ -67,6 +67,7 @@ static int g_D0WriteCount;
 static int g_D3WriteCount;
 static int g_EatenD0Writes;
 static int g_IgnoreD0Writes;
+static int g_ShortRead;
 
 static void PmcsrWrite(uint16_t Value)
 {
@@ -127,6 +128,11 @@ PciReadDeviceConfig(
     EmuAdvance();
     if (Offset + Length > sizeof(g_Config))
         return 0;
+    if (g_ShortRead && Offset == PM_CAP_OFFSET + 4 && Length == sizeof(USHORT))
+    {
+        *(UCHAR *)Buffer = EMU_D0;
+        return 1;
+    }
     memcpy(Buffer, g_Config + Offset, Length);
     if (Offset <= (ULONG)(PM_CAP_OFFSET + 4) && Offset + Length > (ULONG)(PM_CAP_OFFSET + 4))
     {
@@ -239,6 +245,7 @@ static void EmuReset(void)
     g_D3WriteCount = 0;
     g_EatenD0Writes = 0;
     g_IgnoreD0Writes = 0;
+    g_ShortRead = 0;
     g_PlatformWakes = 0;
     g_AcpiCalls = 0;
     g_StateAtAcpi = -1;
@@ -588,8 +595,34 @@ static void TestRecentPowerDownAfterResume(void)
           "do not wake over the second pending entry");
 }
 
+static void TestShortPmcsrRead(void)
+{
+    BOOLEAN Woke;
+
+    EmuReset();
+    EmuSetupDevice();
+    g_ShortRead = 1;
+    PciSetPowerLevel(&g_Dev, PowerDeviceD3);
+    CHECK(!g_D3WriteCount, "do not modify PMCSR from a partial read");
+    CHECK(PciGetPowerLevel(&g_Dev) == PowerDeviceUnspecified,
+          "a partial PMCSR read cannot identify the power state");
+    CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD0, &Woke) == STATUS_DEVICE_POWER_FAILURE,
+          "a partial D0 read cannot authorize resource programming");
+    CHECK(!Woke && !g_D0WriteCount, "no wake or write without a complete PMCSR");
+
+    EmuReset();
+    EmuSetupDevice();
+    PciSetPowerLevel(&g_Dev, PowerDeviceD3);
+    g_ShortRead = 1;
+    CHECK(PciPdoEnsureD0ForStart(&g_Dev, PowerDeviceD3, &Woke) == STATUS_DEVICE_POWER_FAILURE,
+          "a partial read cannot confirm a recent D3 entry");
+    CHECK(!Woke && !g_AcpiCalls && !g_D0WriteCount && g_VtimeUs == 25000,
+          "stop before platform wake if PMCSR stays unreadable");
+}
+
 int main(void)
 {
+    TestShortPmcsrRead();
     TestResumeInD0(60000000);
     TestResumeInD0(100000);
     TestRecentPowerDownAfterResume();

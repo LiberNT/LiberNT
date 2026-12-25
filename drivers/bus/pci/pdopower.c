@@ -38,7 +38,8 @@ PciSetPowerLevel(
     }
 
     /* Read current PMCSR (2 bytes at PM capability offset + 4) */
-    PciReadDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(USHORT));
+    if (PciReadDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(Pmcsr)) != sizeof(Pmcsr))
+        return;
 
     /* Map DEVICE_POWER_STATE to hardware D-state bits */
     switch (DeviceState)
@@ -98,7 +99,8 @@ PciGetPowerLevel(
     if (Device->PmCapability == 0)
         return PowerDeviceD0;
 
-    PciReadDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(USHORT));
+    if (PciReadDeviceConfig(Device, &Pmcsr, Device->PmCapability + 4, sizeof(Pmcsr)) != sizeof(Pmcsr))
+        return PowerDeviceUnspecified;
 
     DStateBits = (UCHAR)(Pmcsr & 0x3);
 
@@ -165,19 +167,14 @@ PciPdoEnsureD0ForStart(
      * preemption after the read cannot age a transient D0 into a real one. */
     ReadTime = KeQueryInterruptTime();
     HwState = PciGetPowerLevel(Device);
-    if (Device->PmCapability && TrackedLow && HwState == PowerDeviceD0 &&
+    if (Device->PmCapability && TrackedLow &&
+        (HwState == PowerDeviceD0 || HwState == PowerDeviceUnspecified) &&
         ReadTime - Device->LowPowerWriteTime < PCI_RECENT_POWER_DOWN_100NS)
     {
-        /* The bus driver powered this device down and the readout still
-         * reports D0: the entry into the low-power state is either still in
-         * flight inside the device or the write never reached it.  A D0
-         * write issued now can lose against the in-flight entry, and no
-         * readback afterwards can prove otherwise, because the readout keeps
-         * reporting the pre-transition D0 until the entry completes.  Wait
-         * for the entry to become visible first, bounded so that a write
-         * that never reached the device does not stall the start.  Once the
-         * readout reports the low-power state the transition has completed
-         * inside the device and the D0 write is ordered after it. */
+        /* Neither a transient D0 nor a partial PMCSR read confirms
+         * entry. A wake issued now can lose to the pending power-down.
+         * Wait for a complete low-state read, with a bounded timeout
+         * in case the write never reached the device. */
         ULONG WaitMs;
 
         for (WaitMs = 0; WaitMs < 25; WaitMs++)
@@ -194,13 +191,13 @@ PciPdoEnsureD0ForStart(
             }
 
             HwState = PciGetPowerLevel(Device);
-            if (HwState != PowerDeviceD0)
+            if (HwState != PowerDeviceD0 && HwState != PowerDeviceUnspecified)
                 break;
         }
 
-        if (HwState == PowerDeviceD0)
+        if (HwState == PowerDeviceD0 || HwState == PowerDeviceUnspecified)
         {
-            DPRINT1("PCI PDO: %u:%02x:%02x.%u never entered D%u after the power-down write\n",
+            DPRINT1("PCI PDO: %u:%02x:%02x.%u could not confirm entry into D%u after the power-down write\n",
                     Device->Segment,
                     (UCHAR)Device->BusNumber,
                     Device->SlotNumber.u.bits.DeviceNumber,
@@ -235,6 +232,8 @@ PciPdoEnsureD0ForStart(
         return STATUS_SUCCESS;
 
     HwState = PciGetPowerLevel(Device);
+    if (HwState == PowerDeviceUnspecified)
+        return STATUS_DEVICE_POWER_FAILURE;
     if (HwState == PowerDeviceD0)
     {
         /* A reset during sleep can invalidate the cached header too. */
@@ -253,6 +252,8 @@ PciPdoEnsureD0ForStart(
     {
         PciSetPowerLevel(Device, PowerDeviceD0);
         HwState = PciGetPowerLevel(Device);
+        if (HwState == PowerDeviceUnspecified)
+            return STATUS_DEVICE_POWER_FAILURE;
         if (HwState == PowerDeviceD0)
         {
             *Woke = TRUE;
