@@ -39,6 +39,7 @@ extern void func_wmic(void);
 extern void func_where(void);
 extern void func_where_absolute(void);
 extern void func_where_relative(void);
+extern void func_where_recursive_case(void);
 extern void func_where_qualified(void);
 extern void func_xcopy(void);
 extern void func_where_match_order(void);
@@ -83,6 +84,7 @@ const struct test winetest_testlist[] =
     { "where", func_where },
     { "where_absolute", func_where_absolute },
     { "where_relative", func_where_relative },
+    { "where_recursive_case", func_where_recursive_case },
     { "where_qualified", func_where_qualified },
     { "xcopy", func_xcopy },
     { "where_match_order", func_where_match_order },
