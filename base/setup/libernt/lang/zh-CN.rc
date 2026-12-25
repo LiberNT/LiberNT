@@ -59,8 +59,12 @@ BEGIN
     LTEXT "语言和区域(&L):", IDC_STATIC, 0, 4, 95, 9
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "键盘或输入法(&K):", IDC_STATIC, 0, 24, 95, 9
-    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "选择键盘后，它会立即在安装程序中生效，因此你可以用它输入帐户名和密码。", IDC_STATIC, 0, 128, 290, 26
+    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "第二键盘或输入法(&S):", IDC_SECONDLAYOUTLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_SECONDLAYOUTLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "所选的第二键盘或输入法将在首次启动设置（OOBE）完成后生效。", IDC_SECONDHINT, 0, 60, 290, 18
+    LTEXT "目前暂无内建的语言输入法可供选用；原先如 Google 日语输入法等可选的外部输入法，请君于后续的可选组件下载页自行勾选下载。", IDC_IMEHINT, 0, 62, 290, 38
+    LTEXT "选择键盘和输入法后，它会立即在安装程序中生效，因此你可以用它输入帐户名和密码。", IDC_STATIC, 0, 128, 290, 26
 END
 
 IDD_APPSPAGE DIALOGEX 0, 0, 290, 160
@@ -250,8 +254,8 @@ BEGIN
     IDS_READY_ACCOUNT "帐户: %s"
     IDS_READY_TIMEZONE "时区: %s"
     IDS_READY_LANGUAGE "语言和区域: %s"
-    IDS_READY_KEYBOARD "键盘: %s"
-    IDS_LANGUAGETITLE "选择你的语言和键盘"
+    IDS_READY_KEYBOARD "键盘和输入法: %s"
+    IDS_LANGUAGETITLE "选择你的语言、键盘和输入法"
     IDS_LANGUAGESUBTITLE "安装程序和 LiberNT 使用此语言，以及它的日期、时间、数字和货币格式。"
 END
 
@@ -267,8 +271,8 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_OOBE_REGIONTITLE "选择你的语言和键盘"
-    IDS_OOBE_REGIONSUBTITLE "LiberNT 使用此语言及其日期、时间、数字和货币格式，并使用此键盘进行输入。"
+    IDS_OOBE_REGIONTITLE "选择你的语言、键盘和输入法"
+    IDS_OOBE_REGIONSUBTITLE "LiberNT 使用此语言及其日期、时间、数字和货币格式，并使用所选键盘和输入法进行输入。"
     IDS_APPSTITLE "获取大多数程序需要的组件"
     IDS_APPSSUBTITLE "LiberNT 从发布者处下载这些组件，并为所有帐户安装。"
     IDS_APPS_COL_NAME "组件"
@@ -286,7 +290,7 @@ BEGIN
     IDS_PKGQ_ACTIVE "%lu 项进行中"
     IDS_OOBE_FINISHTITLE "正在准备 LiberNT"
     IDS_OOBE_FINISHSUBTITLE "这可能需要几分钟。请保持计算机开机。"
-    IDS_OOBE_APPLY_REGION "正在应用你的语言和键盘..."
+    IDS_OOBE_APPLY_REGION "正在应用你的语言、键盘和输入法..."
     IDS_OOBE_APPLY_TIMEZONE "正在设置时区..."
     IDS_OOBE_APPLY_NAME "正在命名你的计算机..."
     IDS_OOBE_APPLY_ACCOUNT "正在创建你的帐户..."
@@ -313,6 +317,7 @@ BEGIN
     IDS_TERMS_INTRO "请阅读并接受发布者的许可条款以安装：%s"
     IDS_TERMS_CONFIRM "我接受这些条款"
     IDS_OOBE_APP_SUBSTITUTED "未安装 %s，已改为安装 %s。"
+    IDS_OOBE_SECOND_NONE "无"
 END
 
 /* Progress Strings */

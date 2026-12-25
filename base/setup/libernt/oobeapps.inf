@@ -2,6 +2,7 @@
 Signature = "$Windows NT$"
 
 [Apps.amd64]
+GJI.x64
 FFmpeg.amd64
 ICU.amd64
 ICU.x86
@@ -12,9 +13,9 @@ WineMono.x86
 Chrome.x64
 Firefox.x64
 Steam.x64
-GJI.x64
 
 [Apps.arm64]
+GJI.x64
 FFmpeg.arm64
 ICU.arm64
 ICU.x86
@@ -25,7 +26,6 @@ VCRedist.x86
 WineMono.arm64
 Chrome.arm64
 Firefox.arm64
-GJI.x64
 
 [Apps.riscv64]
 
@@ -252,4 +252,5 @@ Space = 210
 Arguments = "/silent /install"
 Signer = "Google LLC"
 Detect = "%16426%\Google\Google Japanese Input\GoogleIMEJaConverter.exe"
+Preselected = no
 Languages = 0411

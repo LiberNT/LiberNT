@@ -60,8 +60,12 @@ BEGIN
     LTEXT "語言同地區(&L):", IDC_STATIC, 0, 4, 95, 9
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "鍵盤或者輸入法(&K):", IDC_STATIC, 0, 24, 95, 9
-    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "一揀好鍵盤就會即刻喺安裝程式入面生效，方便你用嚟打帳戶名同密碼。", IDC_STATIC, 0, 128, 290, 26
+    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "第二鍵盤或輸入法(&S):", IDC_SECONDLAYOUTLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_SECONDLAYOUTLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "所選的第二鍵盤或輸入法將在首次啟動設定（OOBE）完成後生效。", IDC_SECONDHINT, 0, 60, 290, 18
+    LTEXT "目前暫無內建的語言輸入法可供選用；原先如 Google 日語輸入法等可選的外部輸入法，請君於後續的可選組件下載頁自行勾選下載。", IDC_IMEHINT, 0, 62, 290, 38
+    LTEXT "一揀好鍵盤同輸入法就會即刻喺安裝程式入面生效，方便你用嚟打帳戶名同密碼。", IDC_STATIC, 0, 128, 290, 26
 END
 
 IDD_APPSPAGE DIALOGEX 0, 0, 290, 160
@@ -251,8 +255,8 @@ BEGIN
     IDS_READY_ACCOUNT "帳戶: %s"
     IDS_READY_TIMEZONE "時區: %s"
     IDS_READY_LANGUAGE "語言同地區: %s"
-    IDS_READY_KEYBOARD "鍵盤: %s"
-    IDS_LANGUAGETITLE "揀你用嘅語言同鍵盤"
+    IDS_READY_KEYBOARD "鍵盤同輸入法: %s"
+    IDS_LANGUAGETITLE "揀你用嘅語言、鍵盤同輸入法"
     IDS_LANGUAGESUBTITLE "安裝程式同 LiberNT 都會用呢種語言，同埋佢嘅日期、時間、數字、貨幣格式。"
 END
 
@@ -268,8 +272,8 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_OOBE_REGIONTITLE "揀你用嘅語言同鍵盤"
-    IDS_OOBE_REGIONSUBTITLE "LiberNT 會用呢種語言同佢嘅日期、時間、數字、貨幣格式，亦會用呢個鍵盤嚟打字。"
+    IDS_OOBE_REGIONTITLE "揀你用嘅語言、鍵盤同輸入法"
+    IDS_OOBE_REGIONSUBTITLE "LiberNT 會用呢種語言同佢嘅日期、時間、數字、貨幣格式，亦會用所揀嘅鍵盤同輸入法嚟打字。"
     IDS_APPSTITLE "下載大部份程式都會用到嘅組件"
     IDS_APPSSUBTITLE "LiberNT 會直接由發佈者度下載呢啲組件，再幫所有帳戶裝好。"
     IDS_APPS_COL_NAME "組件"
@@ -287,7 +291,7 @@ BEGIN
     IDS_PKGQ_ACTIVE "%lu in progress"
     IDS_OOBE_FINISHTITLE "準備緊 LiberNT"
     IDS_OOBE_FINISHSUBTITLE "呢步可能要幾分鐘，請唔好熄機。"
-    IDS_OOBE_APPLY_REGION "套用緊你揀嘅語言同鍵盤..."
+    IDS_OOBE_APPLY_REGION "套用緊你揀嘅語言、鍵盤同輸入法..."
     IDS_OOBE_APPLY_TIMEZONE "設定緊時區..."
     IDS_OOBE_APPLY_NAME "設定緊電腦名稱..."
     IDS_OOBE_APPLY_ACCOUNT "建立緊你嘅帳戶..."
@@ -314,6 +318,7 @@ BEGIN
     IDS_TERMS_INTRO "請睇完並接受發行者嘅授權條款先安裝：%s"
     IDS_TERMS_CONFIRM "我接受呢啲條款"
     IDS_OOBE_APP_SUBSTITUTED "未安裝 %s，已改為安裝 %s。"
+    IDS_OOBE_SECOND_NONE "無"
 END
 
 /* Progress Strings */

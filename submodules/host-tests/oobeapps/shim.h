@@ -16,11 +16,19 @@
 #define OOBE_APPLANG_HOST 1
 
 #define _In_
+#define _In_opt_
 #define _In_reads_(x)
+#define _In_reads_opt_(x)
 #define _Inout_updates_(x)
+#define _Out_
+#define _Out_writes_(x)
 #define TRUE 1
 #define FALSE 0
 #define MAX_PATH 260
+#define LANG_CHINESE  0x04
+#define LANG_JAPANESE 0x11
+#define LANG_KOREAN   0x12
+#define PRIMARYLANGID(lgid) ((uint16_t)(lgid) & 0x3ff)
 #define ASSERT(x) assert(x)
 #define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define ERROR_SUCCESS 0
@@ -32,7 +40,9 @@ typedef void VOID;
 typedef int BOOL;
 typedef uint16_t LANGID;
 typedef uint32_t ULONG, DWORD;
-typedef wchar_t WCHAR;
+typedef size_t SIZE_T;
+typedef wchar_t WCHAR, *PWSTR;
+typedef const wchar_t *PCWSTR;
 
 typedef struct _OOBE_APP
 {
@@ -50,18 +60,49 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
-    BOOL SoftwareGraphics;
-    DWORD Result;
+    BOOL SelectionChanged;
     ULONG LanguageCount;
     LANGID Languages[8];
+    BOOL SoftwareGraphics;
+    DWORD Result;
     BOOL ProductsRemoved;
 } OOBE_APP, *POOBE_APP;
 
+typedef struct _OOBE_INPUT_PLAN
+{
+    WCHAR PrimaryProfile[96];
+    WCHAR SecondaryProfile[96];
+} OOBE_INPUT_PLAN, *POOBE_INPUT_PLAN;
+
+typedef struct _SETUP_CHOICE
+{
+    WCHAR Id[96];
+    WCHAR Name[128];
+} SETUP_CHOICE, *PSETUP_CHOICE;
+
 VOID
 SelectOobeAppsForLanguage(
-    POOBE_APP Apps,
-    ULONG Count,
-    LANGID LangId);
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ LANGID LangId);
+
+LANGID
+ParseOobeTipLanguage(
+    PCWSTR ChoiceId);
+
+VOID
+NormalizeOobeLayoutOrTip(
+    LANGID UiLang,
+    PCWSTR ChoiceId,
+    PWSTR Profile,
+    SIZE_T cchProfile);
+
+VOID
+BuildOobeInputPlan(
+    LANGID UiLang,
+    PCWSTR PrimaryChoice,
+    PCWSTR SecondaryChoice,
+    POOBE_INPUT_PLAN Plan);
 
 BOOL
 IsSoftwareGraphicsCleared(

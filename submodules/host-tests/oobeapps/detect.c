@@ -340,6 +340,51 @@ CheckPowerShell(const char *Architecture, const char *Component, const char *Icu
     }
 }
 
+static const char *
+FirstSectionItem(int Section)
+{
+    int Index;
+
+    if (Section < 0)
+        return NULL;
+    for (Index = Section + 1; Index < LineCount && Lines[Index][0] != '['; Index++)
+    {
+        if (Lines[Index][0] && Lines[Index][0] != ';')
+            return Lines[Index];
+    }
+    return NULL;
+}
+
+static void
+CheckDownloadableImeDefaults(void)
+{
+    static const char *ArchSections[] = { "Apps.amd64", "Apps.arm64" };
+    int Gji = FindSection("GJI.x64");
+    const char *Preselected = Gji < 0 ? NULL : SectionValue(Gji, "Preselected");
+    size_t Arch;
+
+    if (Gji < 0 || !Preselected || strcmp(Preselected, "no") != 0 || SectionHasKey(Gji, "Unattended"))
+    {
+        printf("GJI.x64: downloadable IME must default to off outside interactive language selection\n");
+        Failures++;
+    }
+    for (Arch = 0; Arch < sizeof(ArchSections) / sizeof(ArchSections[0]); Arch++)
+    {
+        const char *First = FirstSectionItem(FindSection(ArchSections[Arch]));
+        if (!First || strcmp(First, "GJI.x64") != 0)
+        {
+            printf("%s: downloadable IME GJI.x64 must be listed first (got %s)\n",
+                   ArchSections[Arch], First ? First : "none");
+            Failures++;
+        }
+    }
+    if (Gji < 0 || !FieldEquals(Gji, "Languages", "0411"))
+    {
+        printf("GJI.x64: recommend only for the Japanese display language\n");
+        Failures++;
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -392,6 +437,7 @@ main(int argc, char **argv)
     CheckPackageSpace();
     CheckDotNetChoice();
     CheckNoWebView2();
+    CheckDownloadableImeDefaults();
     CheckTerms(argv[1]);
     CheckRequirements();
     CheckPowerShell("Apps.amd64", "PowerShell.x64", "ICU.amd64", "PowerShell-7.6.11-win-x64.msi");

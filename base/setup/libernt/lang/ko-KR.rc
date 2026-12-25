@@ -59,8 +59,12 @@ BEGIN
     LTEXT "언어 및 국가/지역(&L):", IDC_STATIC, 0, 4, 95, 9
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "키보드 또는 입력기(&K):", IDC_STATIC, 0, 24, 95, 9
-    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "선택한 키보드는 설치 프로그램에서 바로 적용되므로 계정 이름과 암호를 입력할 때 사용할 수 있습니다.", IDC_STATIC, 0, 128, 290, 26
+    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "두 번째 키보드(&S):", IDC_SECONDLAYOUTLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_SECONDLAYOUTLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "The selected second keyboard or input method will take effect after first-boot setup (OOBE) finishes.", IDC_SECONDHINT, 0, 60, 290, 18
+    LTEXT "No built-in language input method is currently available. For optional external input methods such as Google Japanese Input, kindly select them for download on the upcoming optional components page.", IDC_IMEHINT, 0, 62, 290, 38
+    LTEXT "선택한 키보드와 입력기는 설치 프로그램에서 바로 적용되므로 계정 이름과 암호를 입력할 때 사용할 수 있습니다.", IDC_STATIC, 0, 128, 290, 26
 END
 
 IDD_APPSPAGE DIALOGEX 0, 0, 290, 160
@@ -313,6 +317,7 @@ BEGIN
     IDS_TERMS_INTRO "설치하려면 게시자의 사용 조건을 읽고 동의하세요: %s"
     IDS_TERMS_CONFIRM "이 조건에 동의합니다"
     IDS_OOBE_APP_SUBSTITUTED "%s이(가) 설치되지 않았습니다. 대신 %s이(가) 설치되었습니다."
+    IDS_OOBE_SECOND_NONE "없음"
 END
 
 /* Progress Strings */

@@ -323,6 +323,13 @@ LayoutList_GetByHkl(HKL hkl)
 }
 
 
+BOOL
+LayoutList_IsCarrier(const LAYOUT_LIST_NODE *Layout)
+{
+    return !Layout->bTip && Layout->dwKLID != 0x00000409 && !IS_IME_KLID(Layout->dwKLID) &&
+           _wcsicmp(Layout->pszFile, L"kbdus.dll") == 0;
+}
+
 LAYOUT_LIST_NODE*
 LayoutList_GetFirst(VOID)
 {

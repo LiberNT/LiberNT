@@ -391,35 +391,6 @@ FillAppList(
 }
 
 static VOID
-ApplyAppLanguage(
-    _In_ HWND hList,
-    _In_ PCWSTR LocaleId)
-{
-    static LANGID AppliedLanguage;
-    LANGID LangId = LANGIDFROMLCID(wcstoul(LocaleId, NULL, 16));
-    INT iItem, Items;
-    LVITEMW Item;
-
-    if (LangId == AppliedLanguage)
-        return;
-    AppliedLanguage = LangId;
-    SelectOobeAppsForLanguage(OobeApps, OobeAppCount, LangId);
-
-    Items = ListView_GetItemCount(hList);
-    for (iItem = 0; iItem < Items; iItem++)
-    {
-        ZeroMemory(&Item, sizeof(Item));
-        Item.mask = LVIF_PARAM;
-        Item.iItem = iItem;
-        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount &&
-            OobeApps[Item.lParam].LanguageCount != 0)
-        {
-            ListView_SetCheckState(hList, iItem, OobeApps[Item.lParam].Selected);
-        }
-    }
-}
-
-static VOID
 ShowSelectedApps(
     _In_ HWND hList)
 {
@@ -572,8 +543,11 @@ AppsPageProc(
     {
         case WM_INITDIALOG:
         {
-            SetWindowLongPtrW(hwndDlg, DWLP_USER, lParam);
+            PSETUPDATA Data = (PSETUPDATA)lParam;
+
+            SelectOobeAppsForLanguage(OobeApps, OobeAppCount, LANGIDFROMLCID(wcstoul(Data->DefaultLanguage, NULL, 16)));
             FillAppList(hList);
+            SetWindowLongPtrW(hwndDlg, DWLP_USER, lParam);
             ShowAppSpace(hwndDlg);
             return FALSE;
         }
@@ -588,23 +562,32 @@ AppsPageProc(
                 LPNMLISTVIEW Change = (LPNMLISTVIEW)lParam;
 
                 if ((Change->uChanged & LVIF_STATE) &&
-                    (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))
+                    ((Change->uOldState ^ Change->uNewState) & LVIS_STATEIMAGEMASK))
                 {
-                    ClearRivalApps(hList, (ULONG)Change->lParam);
-                    CheckRequiredApp(hList, (ULONG)Change->lParam);
-                }
-                else if ((Change->uChanged & LVIF_STATE) &&
-                         (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(1) &&
-                         (Change->uOldState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))
-                {
-                    ClearDependentApps(hList, (ULONG)Change->lParam);
+                    ULONG Index = (ULONG)Change->lParam;
+                    BOOL Checked = (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2);
+
+                    if (GetWindowLongPtrW(hwndDlg, DWLP_USER) && Index < OobeAppCount && OobeApps[Index].LanguageCount)
+                    {
+                        OobeApps[Index].SelectionChanged = TRUE;
+                        OobeApps[Index].Selected = Checked;
+                    }
+                    if (Checked)
+                    {
+                        ClearRivalApps(hList, Index);
+                        CheckRequiredApp(hList, Index);
+                    }
+                    else if ((Change->uOldState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2) &&
+                             (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(1))
+                    {
+                        ClearDependentApps(hList, Index);
+                    }
                 }
                 ShowAppSpace(hwndDlg);
             }
             break;
 
         case SPN_SETACTIVE:
-            ApplyAppLanguage(hList, ((PSETUPDATA)GetWindowLongPtrW(hwndDlg, DWLP_USER))->DefaultLanguage);
             ShowAppSpace(hwndDlg);
             SetFocus(hList);
             return TRUE;

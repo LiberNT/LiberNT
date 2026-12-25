@@ -27,11 +27,12 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL SelectionChanged;
     BOOL TermsAccepted;
-    BOOL SoftwareGraphics;
-    DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
+    BOOL SoftwareGraphics;
+    DWORD Result;
     ULONG RemoveCount;
     WCHAR Removes[2][39];
     BOOL ProductsRemoved;
@@ -45,6 +46,12 @@ typedef struct _OOBE_PROGRESS
     HWND hwndProgress;
 } OOBE_PROGRESS, *POOBE_PROGRESS;
 
+typedef struct _OOBE_INPUT_PLAN
+{
+    WCHAR PrimaryProfile[96];
+    WCHAR SecondaryProfile[96];
+} OOBE_INPUT_PLAN, *POOBE_INPUT_PLAN;
+
 ULONG
 LoadOobeApps(
     _Out_ POOBE_APP* Apps,
@@ -55,6 +62,24 @@ SelectOobeAppsForLanguage(
     _Inout_updates_(Count) POOBE_APP Apps,
     _In_ ULONG Count,
     _In_ LANGID LangId);
+
+LANGID
+ParseOobeTipLanguage(
+    _In_opt_ PCWSTR ChoiceId);
+
+VOID
+NormalizeOobeLayoutOrTip(
+    _In_ LANGID UiLang,
+    _In_opt_ PCWSTR ChoiceId,
+    _Out_writes_(cchProfile) PWSTR Profile,
+    _In_ SIZE_T cchProfile);
+
+VOID
+BuildOobeInputPlan(
+    _In_ LANGID UiLang,
+    _In_opt_ PCWSTR PrimaryChoice,
+    _In_opt_ PCWSTR SecondaryChoice,
+    _Out_ POOBE_INPUT_PLAN Plan);
 
 BOOL
 IsSoftwareGraphicsCleared(

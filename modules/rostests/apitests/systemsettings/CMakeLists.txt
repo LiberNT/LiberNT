@@ -8,6 +8,7 @@ list(APPEND SOURCE
     ContentScrollBar.c
     InputPrompt.c
     InstalledApps.c
+    LanguagePage.c
     ArrangeControl.c
     ArrangeLayout.c
     DisplayArrangement.c

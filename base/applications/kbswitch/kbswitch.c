@@ -7,6 +7,7 @@
  *              Copyright 2022-2025 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
  */
 #include "kbswitch.h"
+#include <libernt/inputlayout.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <shlwapi_undoc.h>
@@ -14,6 +15,8 @@
 #include <imm.h>
 #include <immdev.h>
 #include <imm32_undoc.h>
+#include <uxtheme.h>
+#include <libernt/colorscheme.h>
 #include <assert.h>
 #include "imemenu.h"
 
@@ -59,6 +62,7 @@ FN_SetPenMenuData SetPenMenuData = NULL;
 HINSTANCE g_hInst = NULL;
 HMODULE   g_hHookDLL = NULL;
 HICON     g_hTrayIcon = NULL;
+BOOL      g_bTrayIconAdded = FALSE;
 HWND      g_hwndLastActive = NULL;
 HWND      g_hwndLastFocus = NULL;
 HWND      g_hwndIndicator = NULL;
@@ -678,9 +682,102 @@ UpdatePenIcon(HWND hwnd, UINT iKL)
 }
 
 static HICON
-CreateTrayIcon(LPTSTR szKLID, LPCTSTR szImeFile OPTIONAL)
+CreateModernTextIcon(LPCTSTR pszText, INT cxIcon, INT cyIcon)
 {
-    LANGID LangID;
+    BITMAPINFO bmi;
+    PULONG pBits = NULL;
+    HDC hdcScreen, hdc;
+    HBITMAP hbmColor, hbmMask;
+    HGDIOBJ hbmOld, hFontOld;
+    HFONT hFont;
+    RECT rect;
+    ICONINFO IconInfo;
+    HICON hIcon;
+    HWND hwndPanel;
+    BOOL bLight;
+    COLORREF crInk;
+    ULONG rInk, gInk, bInk;
+    INT i, cPixels = cxIcon * cyIcon;
+
+    if (cxIcon <= 0 || cyIcon <= 0)
+        return NULL;
+
+    hdcScreen = GetDC(NULL);
+    hdc = CreateCompatibleDC(hdcScreen);
+    ZeroMemory(&bmi, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+    bmi.bmiHeader.biWidth = cxIcon;
+    bmi.bmiHeader.biHeight = -cyIcon;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    hbmColor = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, (PVOID *)&pBits, NULL, 0);
+    ReleaseDC(NULL, hdcScreen);
+    hbmMask = CreateBitmap(cxIcon, cyIcon, 1, 1, NULL);
+
+    if (!hdc || !hbmColor || !pBits || !hbmMask)
+    {
+        if (hbmMask)
+            DeleteObject(hbmMask);
+        if (hbmColor)
+            DeleteObject(hbmColor);
+        if (hdc)
+            DeleteDC(hdc);
+        return NULL;
+    }
+
+    ZeroMemory(pBits, (SIZE_T)cPixels * sizeof(ULONG));
+    hFont = CreateFontW(-MulDiv(cyIcon, 11, 16), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                        ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    if (!hFont)
+        hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+
+    SetRect(&rect, 0, 0, cxIcon, cyIcon);
+    hbmOld = SelectObject(hdc, hbmColor);
+    hFontOld = SelectObject(hdc, hFont);
+    SetTextColor(hdc, RGB(255, 255, 255));
+    SetBkMode(hdc, TRANSPARENT);
+    DrawText(hdc, pszText, -1, &rect, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(hdc, hFontOld);
+    GdiFlush();
+
+    hwndPanel = FindWindowW(L"PlasmaTrayPanel", NULL);
+    bLight = !(hwndPanel && !GetPropW(hwndPanel, L"LiberNT.Shell.TrayPanelSolid")) &&
+             (DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT);
+    crInk = bLight ? RGB(25, 25, 25) : RGB(255, 255, 255);
+    rInk = GetRValue(crInk);
+    gInk = GetGValue(crInk);
+    bInk = GetBValue(crInk);
+
+    for (i = 0; i < cPixels; ++i)
+    {
+        ULONG px = pBits[i];
+        ULONG a = max((px >> 16) & 0xFF, max((px >> 8) & 0xFF, px & 0xFF));
+        pBits[i] = a ? ((a << 24) | (rInk << 16) | (gInk << 8) | bInk) : 0;
+    }
+
+    SelectObject(hdc, hbmMask);
+    PatBlt(hdc, 0, 0, cxIcon, cyIcon, BLACKNESS);
+    SelectObject(hdc, hbmOld);
+
+    ZeroMemory(&IconInfo, sizeof(IconInfo));
+    IconInfo.fIcon = TRUE;
+    IconInfo.hbmColor = hbmColor;
+    IconInfo.hbmMask = hbmMask;
+    hIcon = CreateIconIndirect(&IconInfo);
+
+    if (hFont && hFont != GetStockObject(DEFAULT_GUI_FONT))
+        DeleteObject(hFont);
+    DeleteObject(hbmMask);
+    DeleteObject(hbmColor);
+    DeleteDC(hdc);
+    return hIcon;
+}
+
+static HICON
+CreateTrayIcon(LPTSTR szKLID, LPCTSTR szImeFile OPTIONAL, LANGID wLangID)
+{
     TCHAR szBuf[4];
     HDC hdcScreen, hdc;
     HBITMAP hbmColor, hbmMono, hBmpOld;
@@ -699,16 +796,12 @@ CreateTrayIcon(LPTSTR szKLID, LPCTSTR szImeFile OPTIONAL)
             return FakeExtractIcon(szPath, 0);
     }
 
-    /* Getting "EN", "FR", etc. from English, French, ... */
-    LangID = LANGIDFROMLCID(_tcstoul(szKLID, NULL, 16));
-    if (GetLocaleInfo(LangID,
-                      LOCALE_SABBREVLANGNAME | LOCALE_NOUSEROVERRIDE,
-                      szBuf,
-                      _countof(szBuf)) == 0)
-    {
-        szBuf[0] = szBuf[1] = _T('?');
-    }
-    szBuf[2] = 0; /* Truncate the identifier to two characters: "ENG" --> "EN" etc. */
+    if (!wLangID && szKLID)
+        wLangID = LANGIDFROMLCID(_tcstoul(szKLID, NULL, 16));
+    GetLanguageIndicatorAbbrev(wLangID, szBuf, _countof(szBuf));
+
+    if (IsThemeActive())
+        return CreateModernTextIcon(szBuf, cxIcon, cyIcon);
 
     /* Create hdc, hbmColor and hbmMono */
     hdcScreen = GetDC(NULL);
@@ -774,83 +867,30 @@ CreateTrayIcon(LPTSTR szKLID, LPCTSTR szImeFile OPTIONAL)
     return hIcon;
 }
 
+static VOID SyncLanguageTrayIcon(HWND hwnd, HKL hKL OPTIONAL);
+
 static VOID
 AddTrayIcon(HWND hwnd)
 {
-    NOTIFYICONDATA tnid =
-    {
-        sizeof(tnid), hwnd, NOTIFY_ICON_ID_LANGUAGE, NIF_ICON | NIF_MESSAGE | NIF_TIP
-    };
-    TCHAR szKLID[CCH_LAYOUT_ID + 1], szName[MAX_PATH], szImeFile[80];
-
-    GetKLIDFromLayoutNum(g_iKL, szKLID, _countof(szKLID));
-    GetLayoutName(g_iKL, szName, _countof(szName));
-    GetImeFile(szImeFile, _countof(szImeFile), szKLID);
-
-    tnid.uCallbackMessage = WM_NOTIFYICONMSG;
-    tnid.hIcon = CreateTrayIcon(szKLID, szImeFile);
-    StringCchCopy(tnid.szTip, _countof(tnid.szTip), szName);
-
-    if (g_cKLs <= 1)
-    {
-        DestroyIcon(tnid.hIcon);
-        return;
-    }
-
-    if (!Shell_NotifyIcon(NIM_ADD, &tnid))
-        ERR("Shell_NotifyIcon(NIM_ADD) failed\n");
-
-    if (g_hTrayIcon)
-        DestroyIcon(g_hTrayIcon);
-    g_hTrayIcon = tnid.hIcon;
+    SyncLanguageTrayIcon(hwnd, NULL);
 }
 
 static VOID
 DeleteTrayIcon(HWND hwnd)
 {
-    NOTIFYICONDATA tnid = { sizeof(tnid), hwnd, NOTIFY_ICON_ID_LANGUAGE };
-    if (!Shell_NotifyIcon(NIM_DELETE, &tnid))
-        ERR("Shell_NotifyIcon(NIM_DELETE) failed\n");
+    if (g_bTrayIconAdded)
+    {
+        NOTIFYICONDATA tnid = { sizeof(tnid), hwnd, NOTIFY_ICON_ID_LANGUAGE };
+        if (!Shell_NotifyIcon(NIM_DELETE, &tnid))
+            ERR("Shell_NotifyIcon(NIM_DELETE) failed\n");
+        g_bTrayIconAdded = FALSE;
+    }
 
     if (g_hTrayIcon)
     {
         DestroyIcon(g_hTrayIcon);
         g_hTrayIcon = NULL;
     }
-}
-
-static VOID
-UpdateTrayIcon(HWND hwnd, LPTSTR szKLID, LPTSTR szName)
-{
-    NOTIFYICONDATA tnid =
-    {
-        sizeof(tnid), hwnd, NOTIFY_ICON_ID_LANGUAGE, NIF_ICON | NIF_MESSAGE | NIF_TIP
-    };
-    TCHAR szImeFile[80];
-
-    GetImeFile(szImeFile, _countof(szImeFile), szKLID);
-
-    tnid.uCallbackMessage = WM_NOTIFYICONMSG;
-    tnid.hIcon = CreateTrayIcon(szKLID, szImeFile);
-    StringCchCopy(tnid.szTip, _countof(tnid.szTip), szName);
-
-    if (g_cKLs <= 1)
-    {
-        DestroyIcon(tnid.hIcon);
-        if (g_hTrayIcon)
-            DeleteTrayIcon(hwnd);
-        return;
-    }
-
-    if (!Shell_NotifyIcon(NIM_MODIFY, &tnid) &&
-        !Shell_NotifyIcon(NIM_ADD, &tnid))
-    {
-        ERR("Shell_NotifyIcon failed\n");
-    }
-
-    if (g_hTrayIcon)
-        DestroyIcon(g_hTrayIcon);
-    g_hTrayIcon = tnid.hIcon;
 }
 
 static BOOL CALLBACK
@@ -864,19 +904,13 @@ static VOID
 ActivateLayout(HWND hwnd, UINT iKL, HWND hwndTarget OPTIONAL, BOOL bNoActivate)
 {
     HKL hKl;
-    TCHAR szKLID[CCH_LAYOUT_ID + 1], szLangName[MAX_PATH];
-    LANGID LangID;
 
     if (iKL >= g_cKLs) /* Invalid */
         return;
 
     hKl = g_ahKLs[iKL];
-    GetKLIDFromHKL(hKl, szKLID, _countof(szKLID));
-    LangID = LOWORD(hKl);
-
-    /* Switch to the new keyboard layout */
-    GetLocaleInfo(LangID, LOCALE_SLANGUAGE, szLangName, _countof(szLangName));
-    UpdateTrayIcon(hwnd, szKLID, szLangName);
+    g_iKL = iKL;
+    SyncLanguageTrayIcon(hwnd, hKl);
 
     if (hwndTarget && !bNoActivate)
         SetForegroundWindow(hwndTarget);
@@ -893,8 +927,260 @@ ActivateLayout(HWND hwnd, UINT iKL, HWND hwndTarget OPTIONAL, BOOL bNoActivate)
     {
         EnumWindows(EnumWindowsProc, (LPARAM) hKl);
     }
+}
 
-    g_iKL = iKL;
+typedef UINT (WINAPI *FN_EnumEnabledLayoutOrTip)(LPCWSTR, LPCWSTR, LPCWSTR, KBSWITCH_PROFILE *, UINT);
+typedef BOOL (WINAPI *FN_SetDefaultLayoutOrTip)(LPCWSTR, DWORD);
+
+static KBSWITCH_PROFILE g_MenuProfiles[MAX_KLS];
+static UINT g_cMenuProfiles = 0;
+
+static FARPROC
+GetInputDllProc(LPCSTR pszName)
+{
+    static HMODULE s_hInput;
+
+    if (!s_hInput)
+        s_hInput = LoadLibraryW(L"input.dll");
+    return s_hInput ? GetProcAddress(s_hInput, pszName) : NULL;
+}
+
+static UINT
+RefreshMenuProfiles(BOOL *pbHasEnum OPTIONAL)
+{
+    KBSWITCH_PROFILE rawProfiles[MAX_KLS];
+    FN_EnumEnabledLayoutOrTip pEnum = (FN_EnumEnabledLayoutOrTip)GetInputDllProc("EnumEnabledLayoutOrTip");
+    UINT cRaw;
+
+    if (pbHasEnum)
+        *pbHasEnum = (pEnum != NULL);
+    if (!pEnum)
+    {
+        g_cMenuProfiles = 0;
+        return 0;
+    }
+
+    cRaw = pEnum(NULL, NULL, NULL, rawProfiles, _countof(rawProfiles));
+    if (cRaw > _countof(rawProfiles))
+        cRaw = _countof(rawProfiles);
+    g_cMenuProfiles = FilterEnabledProfiles(rawProfiles, cRaw, g_MenuProfiles, _countof(g_MenuProfiles));
+    return g_cMenuProfiles;
+}
+
+static HICON
+LoadTipProfileIcon(const KBSWITCH_PROFILE *pItem)
+{
+    WCHAR szKey[200], szClsid[40], szProf[40], szRawPath[MAX_PATH] = L"", szPath[MAX_PATH] = L"";
+    DWORD cbPath = sizeof(szRawPath), dwIndex = 0, cbIndex = sizeof(dwIndex);
+    HICON hIcon = NULL;
+    HKEY hKey;
+
+    if (!pItem || pItem->dwProfileType != 1 || wcslen(pItem->szId) < 81 || pItem->szId[4] != L':')
+        return NULL;
+
+    StringCchCopyNW(szClsid, _countof(szClsid), pItem->szId + 5, 38);
+    StringCchCopyNW(szProf, _countof(szProf), pItem->szId + 43, 38);
+    StringCchPrintfW(szKey, _countof(szKey),
+                     L"SOFTWARE\\Microsoft\\CTF\\TIP\\%s\\LanguageProfile\\0x%08x\\%s",
+                     szClsid, (UINT)pItem->langid, szProf);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+        return NULL;
+
+    if (RegGetValueW(hKey, NULL, L"IconFile", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                     NULL, szRawPath, &cbPath) != ERROR_SUCCESS || !szRawPath[0])
+    {
+        RegCloseKey(hKey);
+        return NULL;
+    }
+    RegGetValueW(hKey, NULL, L"IconIndex", RRF_RT_REG_DWORD, NULL, &dwIndex, &cbIndex);
+    RegCloseKey(hKey);
+
+    if (!ExpandEnvironmentStringsW(szRawPath, szPath, _countof(szPath)) || !szPath[0])
+        StringCchCopyW(szPath, _countof(szPath), szRawPath);
+    if (!wcschr(szPath, L'\\') && !wcschr(szPath, L'/') && GetFileAttributesW(szPath) == INVALID_FILE_ATTRIBUTES)
+    {
+        WCHAR szSysPath[MAX_PATH];
+        if (GetSystemLibraryPath(szSysPath, _countof(szSysPath), szPath))
+            StringCchCopyW(szPath, _countof(szPath), szSysPath);
+    }
+
+    if (ExtractIconExW(szPath, (INT)dwIndex, NULL, &hIcon, 1) == 0 || hIcon == (HICON)1)
+        return NULL;
+    return hIcon;
+}
+
+static BOOL
+GetMenuProfileName(const KBSWITCH_PROFILE *pItem, LPTSTR pszOut, UINT cchOut)
+{
+    WCHAR szLang[96] = L"", szDetail[96] = L"", szKey[200], szClsid[40], szProf[40];
+    HKEY hKey;
+    DWORD cbLoaded = 0, cbDetail = sizeof(szDetail);
+
+    LANGID displayLang = pItem->langid;
+
+    if (displayLang == 0x081a)
+        displayLang = 0x241a;
+    else if (displayLang == 0x0c1a)
+        displayLang = 0x281a;
+
+    GetLocaleInfoW(MAKELCID(displayLang, SORT_DEFAULT), LOCALE_SLANGUAGE, szLang, _countof(szLang));
+    if (pItem->dwProfileType == 1 && wcslen(pItem->szId) >= 81 && pItem->szId[4] == L':')
+    {
+        StringCchCopyNW(szClsid, _countof(szClsid), pItem->szId + 5, 38);
+        StringCchCopyNW(szProf, _countof(szProf), pItem->szId + 43, 38);
+        StringCchPrintfW(szKey, _countof(szKey),
+                         L"SOFTWARE\\Microsoft\\CTF\\TIP\\%s\\LanguageProfile\\0x%08x\\%s",
+                         szClsid, (UINT)pItem->langid, szProf);
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKey, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS)
+        {
+            if (RegLoadMUIStringW(hKey, L"Display Description", szDetail, sizeof(szDetail), &cbLoaded, 0, NULL) != ERROR_SUCCESS)
+                RegGetValueW(hKey, NULL, L"Description", RRF_RT_REG_SZ, NULL, szDetail, &cbDetail);
+            RegCloseKey(hKey);
+        }
+    }
+    else
+    {
+        LPCWSTR pszColon = wcschr(pItem->szId, L':');
+        DWORD dwKlid = pItem->dwSubstituteLayout ? pItem->dwSubstituteLayout
+                                                 : wcstoul(pszColon ? pszColon + 1 : pItem->szId, NULL, 16);
+        StringCchPrintfW(szKey, _countof(szKey),
+                         L"SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\%08lX", dwKlid);
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKey, 0, KEY_QUERY_VALUE, &hKey) == ERROR_SUCCESS)
+        {
+            if (RegLoadMUIStringW(hKey, L"Layout Display Name", szDetail, sizeof(szDetail), &cbLoaded, 0, NULL) != ERROR_SUCCESS)
+                RegGetValueW(hKey, NULL, L"Layout Text", RRF_RT_REG_SZ, NULL, szDetail, &cbDetail);
+            RegCloseKey(hKey);
+        }
+    }
+
+    if (szLang[0] && szDetail[0] && _wcsicmp(szLang, szDetail) != 0)
+        return SUCCEEDED(StringCchPrintf(pszOut, cchOut, TEXT("%s - %s"), szLang, szDetail));
+    if (szDetail[0])
+        return SUCCEEDED(StringCchCopy(pszOut, cchOut, szDetail));
+    if (szLang[0])
+        return SUCCEEDED(StringCchCopy(pszOut, cchOut, szLang));
+    return FALSE;
+}
+
+static UINT
+FindKlIndexForProfile(const KBSWITCH_PROFILE *pItem)
+{
+    LPCWSTR pszColon = wcschr(pItem->szId, L':');
+    DWORD dwPhys = pItem->dwSubstituteLayout ? pItem->dwSubstituteLayout
+                                             : wcstoul(pszColon ? pszColon + 1 : pItem->szId, NULL, 16);
+    return FindInputLayout(g_ahKLs, g_cKLs, pItem->langid, pItem->dwProfileType == 2 ? dwPhys : 0);
+}
+
+static UINT
+FindCheckedMenuProfile(VOID)
+{
+    HKL hklCur = (g_iKL < g_cKLs) ? g_ahKLs[g_iKL] : GetKeyboardLayout(0);
+    LANGID curLang = LOWORD(HandleToUlong(hklCur));
+    WCHAR szAsmKey[160], szDefault[48] = L"", szProfile[48] = L"";
+    DWORD cbDefault = sizeof(szDefault), cbProfile = sizeof(szProfile);
+    static const WCHAR szZeroGuid[] = L"{00000000-0000-0000-0000-000000000000}";
+    UINT i;
+
+    StringCchPrintfW(szAsmKey, _countof(szAsmKey),
+                     L"Software\\Microsoft\\CTF\\Assemblies\\0x%08x\\{34745C63-B2F0-4784-8B67-5E12C8701A31}",
+                     (UINT)curLang);
+    RegGetValueW(HKEY_CURRENT_USER, szAsmKey, L"Default", RRF_RT_REG_SZ, NULL, szDefault, &cbDefault);
+    RegGetValueW(HKEY_CURRENT_USER, szAsmKey, L"Profile", RRF_RT_REG_SZ, NULL, szProfile, &cbProfile);
+
+    if (szProfile[0] && _wcsicmp(szProfile, szZeroGuid) != 0)
+    {
+        for (i = 0; i < g_cMenuProfiles; ++i)
+        {
+            if (g_MenuProfiles[i].langid == curLang && g_MenuProfiles[i].dwProfileType == 1 &&
+                wcslen(g_MenuProfiles[i].szId) >= 81 && !_wcsicmp(g_MenuProfiles[i].szId + 43, szProfile))
+            {
+                return i;
+            }
+        }
+    }
+    if (!szDefault[0] || _wcsicmp(szDefault, szZeroGuid) != 0)
+    {
+        for (i = 0; i < g_cMenuProfiles; ++i)
+        {
+            if (g_MenuProfiles[i].langid == curLang && g_MenuProfiles[i].dwProfileType == 1)
+                return i;
+        }
+    }
+    for (i = 0; i < g_cMenuProfiles; ++i)
+    {
+        if (g_MenuProfiles[i].langid == curLang && g_MenuProfiles[i].dwProfileType == 2)
+        {
+            UINT Index = FindKlIndexForProfile(&g_MenuProfiles[i]);
+            if (Index < g_cKLs && g_ahKLs[Index] == hklCur)
+                return i;
+        }
+    }
+    return 0;
+}
+
+static VOID
+SyncLanguageTrayIcon(HWND hwnd, HKL hKL OPTIONAL)
+{
+    NOTIFYICONDATA tnid =
+    {
+        sizeof(tnid), hwnd, NOTIFY_ICON_ID_LANGUAGE, NIF_ICON | NIF_MESSAGE | NIF_TIP
+    };
+    TCHAR szKLID[CCH_LAYOUT_ID + 1], szName[MAX_PATH], szImeFile[80];
+    BOOL bHasEnum = FALSE;
+    LANGID wLangID;
+    HICON hIcon = NULL;
+
+    if (!hKL)
+        hKL = GetHKLFromLayoutNum(g_iKL);
+
+    RefreshMenuProfiles(&bHasEnum);
+    if (!ShouldShowLanguageIndicator(bHasEnum, g_cMenuProfiles, g_cKLs))
+    {
+        DeleteTrayIcon(hwnd);
+        return;
+    }
+
+    GetKLIDFromHKL(hKL, szKLID, _countof(szKLID));
+    GetImeFile(szImeFile, _countof(szImeFile), szKLID);
+    wLangID = LOWORD(HandleToUlong(hKL));
+    szName[0] = 0;
+
+    if (g_cMenuProfiles > 0)
+    {
+        UINT iChecked = FindCheckedMenuProfile();
+        if (iChecked < g_cMenuProfiles)
+        {
+            wLangID = g_MenuProfiles[iChecked].langid;
+            GetMenuProfileName(&g_MenuProfiles[iChecked], szName, _countof(szName));
+            hIcon = LoadTipProfileIcon(&g_MenuProfiles[iChecked]);
+        }
+    }
+
+    if (!szName[0] && !GetLocaleInfo(MAKELCID(wLangID, SORT_DEFAULT), LOCALE_SLANGUAGE, szName, _countof(szName)))
+        GetLayoutName(g_iKL, szName, _countof(szName));
+
+    if (!hIcon)
+        hIcon = CreateTrayIcon(szKLID, szImeFile, wLangID);
+    if (!hIcon)
+        return;
+
+    tnid.uCallbackMessage = WM_NOTIFYICONMSG;
+    tnid.hIcon = hIcon;
+    StringCchCopy(tnid.szTip, _countof(tnid.szTip), szName);
+
+    if (g_bTrayIconAdded)
+    {
+        if (!Shell_NotifyIcon(NIM_MODIFY, &tnid) && Shell_NotifyIcon(NIM_ADD, &tnid))
+            g_bTrayIconAdded = TRUE;
+    }
+    else if (Shell_NotifyIcon(NIM_ADD, &tnid))
+    {
+        g_bTrayIconAdded = TRUE;
+    }
+
+    if (g_hTrayIcon)
+        DestroyIcon(g_hTrayIcon);
+    g_hTrayIcon = hIcon;
 }
 
 static HMENU
@@ -904,7 +1190,52 @@ BuildLeftPopupMenu(VOID)
     TCHAR szName[MAX_PATH], szKLID[CCH_LAYOUT_ID + 1], szImeFile[80];
     HICON hIcon;
     MENUITEMINFO mii = { sizeof(mii) };
-    UINT iKL;
+    BOOL bModern = IsThemeActive();
+    UINT iKL, iProf;
+
+    RefreshMenuProfiles(NULL);
+    if (g_cMenuProfiles > 0)
+    {
+        for (iProf = 0; iProf < g_cMenuProfiles; ++iProf)
+        {
+            if (!GetMenuProfileName(&g_MenuProfiles[iProf], szName, _countof(szName)))
+                continue;
+
+            iKL = FindKlIndexForProfile(&g_MenuProfiles[iProf]);
+            if (iKL < g_cKLs)
+            {
+                GetKLIDFromHKL(g_ahKLs[iKL], szKLID, _countof(szKLID));
+                GetImeFile(szImeFile, _countof(szImeFile), szKLID);
+            }
+            else
+            {
+                StringCchPrintf(szKLID, _countof(szKLID), TEXT("%08X"), (UINT)g_MenuProfiles[iProf].langid);
+                szImeFile[0] = 0;
+            }
+
+            ZeroMemory(&mii, sizeof(mii));
+            mii.cbSize     = sizeof(mii);
+            mii.fMask      = MIIM_ID | MIIM_STRING;
+            mii.wID        = ID_LANG_BASE + iProf;
+            mii.dwTypeData = szName;
+
+            hIcon = LoadTipProfileIcon(&g_MenuProfiles[iProf]);
+            if (!hIcon && (!bModern || szImeFile[0]))
+                hIcon = CreateTrayIcon(szKLID, szImeFile, g_MenuProfiles[iProf].langid);
+            if (hIcon)
+            {
+                mii.hbmpItem = BitmapFromIcon(hIcon);
+                if (mii.hbmpItem)
+                    mii.fMask |= MIIM_BITMAP;
+            }
+            InsertMenuItem(hMenu, -1, TRUE, &mii);
+            if (hIcon)
+                DestroyIcon(hIcon);
+        }
+
+        CheckMenuItem(hMenu, ID_LANG_BASE + FindCheckedMenuProfile(), MF_CHECKED);
+        return hMenu;
+    }
 
     for (iKL = 0; iKL < g_cKLs; ++iKL)
     {
@@ -914,11 +1245,15 @@ BuildLeftPopupMenu(VOID)
         if (!GetLayoutName(iKL, szName, _countof(szName)))
             continue;
 
+        ZeroMemory(&mii, sizeof(mii));
+        mii.cbSize      = sizeof(mii);
         mii.fMask       = MIIM_ID | MIIM_STRING;
         mii.wID         = ID_LANG_BASE + iKL;
         mii.dwTypeData  = szName;
 
-        hIcon = CreateTrayIcon(szKLID, szImeFile);
+        hIcon = (!bModern || szImeFile[0])
+                    ? CreateTrayIcon(szKLID, szImeFile, LOWORD(HandleToUlong(g_ahKLs[iKL])))
+                    : NULL;
         if (hIcon)
         {
             mii.hbmpItem = BitmapFromIcon(hIcon);
@@ -927,7 +1262,8 @@ BuildLeftPopupMenu(VOID)
         }
 
         InsertMenuItem(hMenu, -1, TRUE, &mii);
-        DestroyIcon(hIcon);
+        if (hIcon)
+            DestroyIcon(hIcon);
     }
 
     CheckMenuItem(hMenu, ID_LANG_BASE + g_iKL, MF_CHECKED);
@@ -994,15 +1330,8 @@ static UINT GetLayoutNum(HKL hKL)
 UINT
 UpdateLanguageDisplay(HWND hwnd, HKL hKL)
 {
-    TCHAR szKLID[MAX_PATH], szLangName[MAX_PATH];
-    LANGID LangID;
-
-    GetKLIDFromHKL(hKL, szKLID, _countof(szKLID));
-    LangID = LOWORD(hKL);
-    GetLocaleInfo(LangID, LOCALE_SLANGUAGE, szLangName, _countof(szLangName));
-    UpdateTrayIcon(hwnd, szKLID, szLangName);
     g_iKL = GetLayoutNum(hKL);
-
+    SyncLanguageTrayIcon(hwnd, hKL);
     return 0;
 }
 
@@ -1111,6 +1440,9 @@ KbSwitch_OnNotifyIconMsg(HWND hwnd, UINT uMouseMsg)
         return;
 
     UpdateLayoutList(NULL);
+    SyncLanguageTrayIcon(hwnd, NULL);
+    if (!g_bTrayIconAdded)
+        return;
 
     POINT pt;
     GetCursorPos(&pt);
@@ -1390,10 +1722,16 @@ KbSwitch_OnCommand(HWND hwnd, UINT nID)
         case ID_PREFERENCES:
         {
             INT_PTR ret = (INT_PTR)ShellExecute(hwnd, NULL,
-                                                TEXT("control.exe"), TEXT("input.dll"),
+                                                TEXT("ms-settings:regionlanguage"), NULL,
                                                 NULL, SW_SHOWNORMAL);
             if (ret <= 32)
-                MessageBox(hwnd, _T("Can't start input.dll"), NULL, MB_ICONERROR);
+            {
+                ret = (INT_PTR)ShellExecute(hwnd, NULL,
+                                            TEXT("control.exe"), TEXT("input.dll"),
+                                            NULL, SW_SHOWNORMAL);
+            }
+            if (ret <= 32)
+                MessageBox(hwnd, _T("Can't start language settings"), NULL, MB_ICONERROR);
             break;
         }
 
@@ -1401,11 +1739,24 @@ KbSwitch_OnCommand(HWND hwnd, UINT nID)
         {
             if (nID >= ID_LANG_BASE)
             {
+                UINT iChoice = nID - ID_LANG_BASE;
+
                 if (!IsWindow(g_hwndLastActive))
                 {
                     g_hwndLastActive = NULL;
                 }
-                ActivateLayout(hwnd, nID - ID_LANG_BASE, g_hwndLastActive, FALSE);
+                if (g_cMenuProfiles > 0 && iChoice < g_cMenuProfiles)
+                {
+                    FN_SetDefaultLayoutOrTip pSetDef =
+                        (FN_SetDefaultLayoutOrTip)GetInputDllProc("SetDefaultLayoutOrTip");
+                    if (pSetDef)
+                        pSetDef(g_MenuProfiles[iChoice].szId, 0);
+                    ActivateLayout(hwnd, FindKlIndexForProfile(&g_MenuProfiles[iChoice]), g_hwndLastActive, FALSE);
+                }
+                else
+                {
+                    ActivateLayout(hwnd, iChoice, g_hwndLastActive, FALSE);
+                }
             }
             break;
         }
@@ -1493,8 +1844,11 @@ KbSwitch_OnCopyData(HWND hwnd, HWND hwndSender, PCOPYDATASTRUCT pcds)
 static void
 KbSwitch_OnSettingChange(HWND hwnd, WPARAM wParam, LPARAM lParam)
 {
-    if (wParam == SPI_SETNONCLIENTMETRICS)
-        PostMessage(hwnd, WM_WINDOW_ACTIVATE, 0, 0);
+    UNREFERENCED_PARAMETER(lParam);
+    if (!wParam || wParam == SPI_SETNONCLIENTMETRICS || wParam == SPI_SETDEFAULTINPUTLANG)
+    {
+        UpdateLanguageDisplayCurrent(hwnd);
+    }
 }
 
 static LRESULT
@@ -1502,6 +1856,8 @@ KbSwitch_OnDefault(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     if (uMsg == g_uTaskbarRestartMsg)
     {
+        g_bTrayIconAdded = FALSE;
+        g_bSysPenNotifyAdded = FALSE;
         UpdateTrayInfo();
         UpdateLayoutList(NULL);
         AddTrayIcon(hwnd);
@@ -1619,7 +1975,7 @@ WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
         case WM_SYSCOLORCHANGE:
         case WM_THEMECHANGED:
-            PostMessage(hwnd, WM_WINDOW_ACTIVATE, 0, 0);
+            UpdateLanguageDisplayCurrent(hwnd);
             break;
 
         case WM_COPYDATA:

@@ -70,6 +70,8 @@ FillLayoutCombo(HWND hwndLayoutCombo, LOCALE_LIST_NODE *pLocale)
          pCurrentLayout != NULL;
          pCurrentLayout = pCurrentLayout->pNext)
     {
+        if (LayoutList_IsCarrier(pCurrentLayout))
+            continue;
         if (pCurrentLayout->bTip && (!pLocale || pCurrentLayout->wTipLangId != LOWORD(pLocale->dwId)))
             continue;
 

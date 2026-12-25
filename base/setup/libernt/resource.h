@@ -78,6 +78,10 @@
 #define IDD_LANGUAGEPAGE     2250
 #define IDC_LANGUAGELIST     2251
 #define IDC_LAYOUTLIST       2252
+#define IDC_SECONDLAYOUTLABEL 2253
+#define IDC_SECONDLAYOUTLIST 2254
+#define IDC_IMEHINT          2255
+#define IDC_SECONDHINT       2256
 
 #define IDD_APPSPAGE         2260
 #define IDC_APPLIST          2261
@@ -364,6 +368,7 @@
 #define IDS_OOBE_APP_SUBSTITUTED    5646
 #define IDS_TERMS_INTRO             5647
 #define IDS_TERMS_CONFIRM           5648
+#define IDS_OOBE_SECOND_NONE        5649
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701
