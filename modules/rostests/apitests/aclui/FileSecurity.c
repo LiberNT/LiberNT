@@ -283,6 +283,56 @@ static void ShowSecurity(PCWSTR Path)
 }
 
 /* the list as text; the entries of the account itself are counted and can be left out */
+/* Files that are selected together have no page, whatever their permissions are */
+static void TestSeveral(PCWSTR First, PCWSTR Second)
+{
+    LPITEMIDLIST Full[2] = { NULL, NULL };
+    IShellPropSheetExt *Pages = NULL;
+    IDataObject *Data = NULL;
+    IShellExtInit *Init = NULL;
+    LPCITEMIDLIST Child[2];
+    IShellFolder *Folder;
+    HRESULT hr;
+
+    hr = SHParseDisplayName(First, NULL, &Full[0], 0, NULL);
+    ok(hr == S_OK, "SHParseDisplayName gives 0x%08lx\n", hr);
+    hr = SHParseDisplayName(Second, NULL, &Full[1], 0, NULL);
+    ok(hr == S_OK, "SHParseDisplayName gives 0x%08lx\n", hr);
+    if (Full[0] != NULL && Full[1] != NULL && SHBindToParent(Full[0], &IID_IShellFolder, (void **)&Folder, &Child[0]) == S_OK)
+    {
+        Child[1] = ILFindLastID(Full[1]);
+        hr = IShellFolder_GetUIObjectOf(Folder, NULL, 2, Child, &IID_IDataObject, NULL, (void **)&Data);
+        ok(hr == S_OK, "GetUIObjectOf gives 0x%08lx\n", hr);
+        IShellFolder_Release(Folder);
+    }
+    hr = CoCreateInstance(&CLSID_FileSecurity, NULL, CLSCTX_INPROC_SERVER, &IID_IShellExtInit, (void **)&Init);
+    ok(hr == S_OK, "CoCreateInstance gives 0x%08lx\n", hr);
+    ok(Data != NULL, "There are no files\n");
+    if (hr == S_OK && Data != NULL)
+    {
+        hr = IShellExtInit_Initialize(Init, NULL, Data, NULL);
+        ok(hr == S_OK, "Initialize gives 0x%08lx\n", hr);
+        hr = IShellExtInit_QueryInterface(Init, &IID_IShellPropSheetExt, (void **)&Pages);
+        ok(hr == S_OK, "QueryInterface gives 0x%08lx\n", hr);
+    }
+    if (Pages != NULL)
+    {
+        Added = NULL;
+        hr = Pages->lpVtbl->AddPages(Pages, TakePage, 0);
+        ok(hr == S_OK, "AddPages gives 0x%08lx\n", hr);
+        ok(Added == NULL, "There is a page\n");
+        if (Added != NULL)
+            DestroyPropertySheetPage(Added);
+        Pages->lpVtbl->Release(Pages);
+    }
+    if (Init != NULL)
+        IShellExtInit_Release(Init);
+    if (Data != NULL)
+        IDataObject_Release(Data);
+    CoTaskMemFree(Full[0]);
+    CoTaskMemFree(Full[1]);
+}
+
 static void ReadPermissions(PCWSTR Path, BOOL LeaveOut, PWSTR Text, size_t Length, ULONG *Own, ULONG *Flags, ACCESS_MASK *Mask)
 {
     PSECURITY_DESCRIPTOR Descriptor = NULL;
@@ -347,7 +397,7 @@ static void TestObject(PCSTR What, PCWSTR Path, ULONG ExpectedFlags)
 
 START_TEST(FileSecurity)
 {
-    WCHAR Place[MAX_PATH], Folder[MAX_PATH], File[MAX_PATH], Server[MAX_PATH] = L"", Domain[100];
+    WCHAR Place[MAX_PATH], Folder[MAX_PATH], File[MAX_PATH], Second[MAX_PATH], Server[MAX_PATH] = L"", Domain[100];
     DWORD Size = sizeof(AccountSid), Length = ARRAYSIZE(Domain);
     WNDCLASSW Class = { 0 };
     SID_NAME_USE Use;
@@ -405,6 +455,10 @@ START_TEST(FileSecurity)
         TestObject("file", File, 0);
         TestObject("folder", Folder, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);
     }
+    StringCchPrintfW(Second, ARRAYSIZE(Second), L"%s\\second.txt", Folder);
+    ok(CopyFileW(File, Second, TRUE), "CopyFile fails with error %lu\n", GetLastError());
+    TestSeveral(File, Second);
+    ok(DeleteFileW(Second), "DeleteFile fails with error %lu\n", GetLastError());
 
     UnhookWindowsHookEx(Hook);
     DestroyWindow(Helper);
