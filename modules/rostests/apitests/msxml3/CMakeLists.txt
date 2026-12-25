@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     AttributeXml.c
     CDataText.c
+    CloneNode.c
     ReferenceWhitespace.c
     SchemaCategoryRanges.c
     SchemaHexEscape.c

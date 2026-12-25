@@ -3,6 +3,7 @@
 
 extern void func_AttributeXml(void);
 extern void func_CDataText(void);
+extern void func_CloneNode(void);
 extern void func_ReferenceWhitespace(void);
 extern void func_SchemaCategoryRanges(void);
 extern void func_SchemaHexEscape(void);
@@ -17,6 +18,7 @@ const struct test winetest_testlist[] =
 {
     { "AttributeXml", func_AttributeXml },
     { "CDataText", func_CDataText },
+    { "CloneNode", func_CloneNode },
     { "ReferenceWhitespace", func_ReferenceWhitespace },
     { "SchemaCategoryRanges", func_SchemaCategoryRanges },
     { "SchemaHexEscape", func_SchemaHexEscape },
