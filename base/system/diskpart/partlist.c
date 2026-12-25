@@ -1140,6 +1140,8 @@ AddDiskToList(
     GET_LENGTH_INFORMATION LengthInfo;
     SCSI_ADDRESS ScsiAddress;
     BOOLEAN HasScsiAddress;
+    NTSTATUS ScsiStatus;
+    ULONG ScsiAddressBytes;
     PDISKENTRY DiskEntry;
     IO_STATUS_BLOCK Iosb;
     NTSTATUS Status;
@@ -1174,18 +1176,24 @@ AddDiskToList(
         return;
     }
 
-    /* Only SCSI disks have an address. An SD or eMMC disk answers with an
-     * error and must stay in the list, with no address to report. */
-    HasScsiAddress = NT_SUCCESS(NtDeviceIoControlFile(FileHandle,
-                                                      NULL,
-                                                      NULL,
-                                                      NULL,
-                                                      &Iosb,
-                                                      IOCTL_SCSI_GET_ADDRESS,
-                                                      NULL,
-                                                      0,
-                                                      &ScsiAddress,
-                                                      sizeof(SCSI_ADDRESS)));
+    /* Only SCSI disks have an address. The class driver of an SD or eMMC disk
+     * does not implement the query and answers it with an unsupported status;
+     * any other failure is an unrelated I/O error. Neither takes the disk out
+     * of the list, but the entry records that there is no address to report.
+     * The address counts only if the driver returned a whole SCSI_ADDRESS. */
+    ScsiStatus = NtDeviceIoControlFile(FileHandle,
+                                       NULL,
+                                       NULL,
+                                       NULL,
+                                       &Iosb,
+                                       IOCTL_SCSI_GET_ADDRESS,
+                                       NULL,
+                                       0,
+                                       &ScsiAddress,
+                                       sizeof(SCSI_ADDRESS));
+    ScsiAddressBytes = Iosb.Information;
+    HasScsiAddress = NT_SUCCESS(ScsiStatus) &&
+                     ScsiAddressBytes >= sizeof(SCSI_ADDRESS);
 
     PBYTE pBuffer = NULL;
 
@@ -1471,9 +1479,20 @@ AddDiskToList(
 
         GetDriverName(DiskEntry);
     }
-    else
+    else if (NT_SUCCESS(ScsiStatus))
+    {
+        DPRINT1("Disk %lu returned only %lu bytes for its SCSI address.\n",
+                DiskNumber, ScsiAddressBytes);
+    }
+    else if (ScsiStatus == STATUS_INVALID_DEVICE_REQUEST ||
+             ScsiStatus == STATUS_NOT_SUPPORTED)
     {
         DPRINT1("Disk %lu reports no SCSI address (SD or eMMC).\n", DiskNumber);
+    }
+    else
+    {
+        DPRINT1("Disk %lu SCSI address query failed with status 0x%lx.\n",
+                DiskNumber, ScsiStatus);
     }
 
     InsertAscendingList(&DiskListHead, DiskEntry, DISKENTRY, ListEntry, DiskNumber);
