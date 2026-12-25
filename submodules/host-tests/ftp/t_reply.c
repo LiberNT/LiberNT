@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     FTP client: replies of any length
+ * PURPOSE:     FTP client: replies of any length, and connections that end inside one
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -151,6 +151,27 @@ static void closed(void)
     CHECK(code == 421 && lost == 1);
 }
 
+static void failed(void)
+{
+    CHECK(reply("220 rea", 7, 1) == 4);
+    CHECK(code == 421 && lost == 1);
+}
+
+static void failed_passive(void)
+{
+    CHECK(reply("227 (1,2,3", 10, 1) == 4);
+    CHECK(code == 421 && lost == 1);
+}
+
+static void high_bytes(void)
+{
+    CHECK(reply("220 \xe9t\xe9\r\n", 9, 0) == 2);
+    CHECK(code == 220 && !lost);
+    CHECK(reply("\xff\xfb\x01" "220 ready\r\n", 14, 0) == 2);
+    CHECK(code == 220 && !lost);
+    CHECK(answered == 3 && !memcmp(answer, "\xff\xfe\x01", 3));
+}
+
 static void run_case(const char *name, void (*test)(void))
 {
     int status, before = results->failures;
@@ -187,6 +208,9 @@ int main(void)
     run_case("5000 character address", passive5000);
     run_case("address across lines", passive_lines);
     run_case("connection closed", closed);
+    run_case("connection failed", failed);
+    run_case("connection failed in an address", failed_passive);
+    run_case("bytes above 127", high_bytes);
     printf("ftp.reply: %d checks, %d failures\n", results->checks, results->failures);
     return results->failures != 0;
 }
