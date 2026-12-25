@@ -246,6 +246,10 @@ search_lfind.c
     ../crt/_ultoa.c
     ../crt/_ltoa.c
     ../crt/_itoa.c
+    intstring_narrow32.c
+    intstring_narrow64.c
+    intstring_wide32.c
+    intstring_wide64.c
     ../crt/fpcontrol.c
     fpcontrol_set.c
     fpcontrol_reset.c

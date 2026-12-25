@@ -194,6 +194,10 @@ extern void func_mbsconv_to_wide(void);
 extern void func_mbsconv_wctomb(void);
 extern void func_iswxdigit(void);
 extern void func__itoa(void);
+extern void func_intstring_narrow32(void);
+extern void func_intstring_narrow64(void);
+extern void func_intstring_wide32(void);
+extern void func_intstring_wide64(void);
 extern void func__ltoa(void);
 extern void func__ultoa(void);
 extern void func__i64toa(void);
@@ -658,6 +662,10 @@ const struct test winetest_testlist[] =
     { "mbsconv_wctomb", func_mbsconv_wctomb },
     { "iswxdigit", func_iswxdigit },
     { "_itoa", func__itoa },
+    { "intstring_narrow32", func_intstring_narrow32 },
+    { "intstring_narrow64", func_intstring_narrow64 },
+    { "intstring_wide32", func_intstring_wide32 },
+    { "intstring_wide64", func_intstring_wide64 },
     { "_ltoa", func__ltoa },
     { "_ultoa", func__ultoa },
     { "_i64toa", func__i64toa },
