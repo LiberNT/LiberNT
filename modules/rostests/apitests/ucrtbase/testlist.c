@@ -84,6 +84,11 @@ extern void func_fenv_update(void);
 extern void func_fenv_rounding(void);
 extern void func_math_edge(void);
 extern void func_startup_command_line(void);
+extern void func_runtime_app_type(void);
+extern void func_runtime_fmode(void);
+extern void func_runtime_maxstdio(void);
+extern void func_runtime_printf_count(void);
+extern void func_runtime_new_handler(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_lowio_get_osfhandle(void);
@@ -101,11 +106,6 @@ extern void func_memory_memcpy(void);
 extern void func_memory_memmove(void);
 extern void func_memory_memmove_overlap(void);
 extern void func_memory_swab(void);
-extern void func_runtime_app_type(void);
-extern void func_runtime_fmode(void);
-extern void func_runtime_maxstdio(void);
-extern void func_runtime_printf_count(void);
-extern void func_runtime_new_handler(void);
 extern void func_string_casecmp(void);
 extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
@@ -541,6 +541,11 @@ const struct test winetest_testlist[] =
     { "fenv_rounding", func_fenv_rounding },
     { "math_edge", func_math_edge },
     { "startup_command_line", func_startup_command_line },
+    { "runtime_app_type", func_runtime_app_type },
+    { "runtime_fmode", func_runtime_fmode },
+    { "runtime_maxstdio", func_runtime_maxstdio },
+    { "runtime_printf_count", func_runtime_printf_count },
+    { "runtime_new_handler", func_runtime_new_handler },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
     { "lowio_get_osfhandle", func_lowio_get_osfhandle },
@@ -562,11 +567,6 @@ const struct test winetest_testlist[] =
     { "memory_memmove", func_memory_memmove },
     { "memory_memmove_overlap", func_memory_memmove_overlap },
     { "memory_swab", func_memory_swab },
-    { "runtime_app_type", func_runtime_app_type },
-    { "runtime_fmode", func_runtime_fmode },
-    { "runtime_maxstdio", func_runtime_maxstdio },
-    { "runtime_printf_count", func_runtime_printf_count },
-    { "runtime_new_handler", func_runtime_new_handler },
     { "string_casecmp", func_string_casecmp },
     { "strtoi_boundary", func_strtoi_boundary },
     { "string_ncasecmp", func_string_ncasecmp },
