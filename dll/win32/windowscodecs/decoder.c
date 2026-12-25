@@ -539,12 +539,18 @@ static ULONG WINAPI CommonDecoder_Release(IWICBitmapDecoder *iface)
 
     if (ref == 0)
     {
+#ifndef __LIBERNT__
         if (This->stream)
             IStream_Release(This->stream);
+#endif
         This->lock.DebugInfo->Spare[0] = 0;
         DeleteCriticalSection(&This->lock);
         metadata_block_reader_cleanup(&This->block_reader);
         decoder_destroy(This->decoder);
+#ifdef __LIBERNT__
+        if (This->stream)
+            IStream_Release(This->stream);
+#endif
         free(This);
     }
 

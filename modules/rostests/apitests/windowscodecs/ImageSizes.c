@@ -422,6 +422,148 @@ static void Test_WmpMetadata(void)
     }
 }
 
+typedef struct _TRACKED_STREAM
+{
+    IStream Interface;
+    IStream *Target;
+    LONG References;
+    ULONG LateCalls;
+} TRACKED_STREAM;
+
+static IStream *GetTarget(IStream *Interface)
+{
+    TRACKED_STREAM *Stream = CONTAINING_RECORD(Interface, TRACKED_STREAM, Interface);
+
+    if (!Stream->References)
+        Stream->LateCalls++;
+    return Stream->Target;
+}
+
+static HRESULT WINAPI Stream_QueryInterface(IStream *Interface, REFIID Iid, void **Object)
+{
+    if (!IsEqualIID(Iid, &IID_IUnknown) && !IsEqualIID(Iid, &IID_ISequentialStream) && !IsEqualIID(Iid, &IID_IStream))
+    {
+        *Object = NULL;
+        return E_NOINTERFACE;
+    }
+    IStream_AddRef(Interface);
+    *Object = Interface;
+    return S_OK;
+}
+
+static ULONG WINAPI Stream_AddRef(IStream *Interface)
+{
+    GetTarget(Interface);
+    return InterlockedIncrement(&CONTAINING_RECORD(Interface, TRACKED_STREAM, Interface)->References);
+}
+
+static ULONG WINAPI Stream_Release(IStream *Interface)
+{
+    GetTarget(Interface);
+    return InterlockedDecrement(&CONTAINING_RECORD(Interface, TRACKED_STREAM, Interface)->References);
+}
+
+static HRESULT WINAPI Stream_Read(IStream *Interface, void *Data, ULONG Size, ULONG *Count)
+{
+    return IStream_Read(GetTarget(Interface), Data, Size, Count);
+}
+
+static HRESULT WINAPI Stream_Write(IStream *Interface, const void *Data, ULONG Size, ULONG *Count)
+{
+    return IStream_Write(GetTarget(Interface), Data, Size, Count);
+}
+
+static HRESULT WINAPI Stream_Seek(IStream *Interface, LARGE_INTEGER Move, DWORD Origin, ULARGE_INTEGER *Position)
+{
+    return IStream_Seek(GetTarget(Interface), Move, Origin, Position);
+}
+
+static HRESULT WINAPI Stream_SetSize(IStream *Interface, ULARGE_INTEGER Size)
+{
+    return IStream_SetSize(GetTarget(Interface), Size);
+}
+
+static HRESULT WINAPI Stream_CopyTo(IStream *Interface, IStream *Stream, ULARGE_INTEGER Size, ULARGE_INTEGER *Read,
+                                    ULARGE_INTEGER *Written)
+{
+    return IStream_CopyTo(GetTarget(Interface), Stream, Size, Read, Written);
+}
+
+static HRESULT WINAPI Stream_Commit(IStream *Interface, DWORD Flags)
+{
+    return IStream_Commit(GetTarget(Interface), Flags);
+}
+
+static HRESULT WINAPI Stream_Revert(IStream *Interface)
+{
+    return IStream_Revert(GetTarget(Interface));
+}
+
+static HRESULT WINAPI Stream_LockRegion(IStream *Interface, ULARGE_INTEGER Offset, ULARGE_INTEGER Size, DWORD Type)
+{
+    return IStream_LockRegion(GetTarget(Interface), Offset, Size, Type);
+}
+
+static HRESULT WINAPI Stream_UnlockRegion(IStream *Interface, ULARGE_INTEGER Offset, ULARGE_INTEGER Size, DWORD Type)
+{
+    return IStream_UnlockRegion(GetTarget(Interface), Offset, Size, Type);
+}
+
+static HRESULT WINAPI Stream_Stat(IStream *Interface, STATSTG *Stat, DWORD Flags)
+{
+    return IStream_Stat(GetTarget(Interface), Stat, Flags);
+}
+
+static HRESULT WINAPI Stream_Clone(IStream *Interface, IStream **Stream)
+{
+    return IStream_Clone(GetTarget(Interface), Stream);
+}
+
+static IStreamVtbl StreamVtbl =
+{
+    Stream_QueryInterface, Stream_AddRef, Stream_Release, Stream_Read, Stream_Write, Stream_Seek, Stream_SetSize,
+    Stream_CopyTo, Stream_Commit, Stream_Revert, Stream_LockRegion, Stream_UnlockRegion, Stream_Stat, Stream_Clone
+};
+
+static void Test_WmpRelease(void)
+{
+    static const ULONG Missing[] = { 0, 1, 8, 32 };
+    TRACKED_STREAM Stream = { { &StreamVtbl } };
+    IWICBitmapFrameDecode *Frame;
+    IWICBitmapDecoder *Decoder;
+    static BYTE Pixels[64 * 64];
+    BUFFER Image = { 0 };
+    HRESULT hr;
+    ULONG i;
+
+    EncodeWmp(&Image, &GUID_WICPixelFormat8bppGray, 8, 64, 64);
+    for (i = 0; i < ARRAY_SIZE(Missing); i++)
+    {
+        Stream.Target = CreateStream(Image.Data, Image.Size - Missing[i]);
+        Stream.References = 1;
+        hr = IWICImagingFactory_CreateDecoderFromStream(Factory, &Stream.Interface, NULL, WICDecodeMetadataCacheOnDemand,
+                                                        &Decoder);
+        Stream_Release(&Stream.Interface);
+        if (hr == S_OK)
+        {
+            hr = IWICBitmapDecoder_GetFrame(Decoder, 0, &Frame);
+            if (hr == S_OK)
+            {
+                hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, 64, sizeof(Pixels), Pixels);
+                IWICBitmapFrameDecode_Release(Frame);
+            }
+            IWICBitmapDecoder_Release(Decoder);
+        }
+        ok(Missing[i] || hr == S_OK, "%lu: returned %#lx\n", i, hr);
+        ok(Stream.References == 0, "%lu: %ld references left\n", i, Stream.References);
+        ok(Stream.LateCalls == 0, "%lu: the stream was used after it was released\n", i);
+        IStream_Release(Stream.Target);
+        Stream.LateCalls = 0;
+    }
+    FreeBuffer(&Image);
+    CheckHeaps();
+}
+
 static const struct
 {
     const char *Name;
@@ -431,6 +573,7 @@ static const struct
     { "Png", Test_Png },
     { "Ifd", Test_Ifd },
     { "WmpMetadata", Test_WmpMetadata },
+    { "WmpRelease", Test_WmpRelease },
 };
 
 static void RunChild(const char *Name)
