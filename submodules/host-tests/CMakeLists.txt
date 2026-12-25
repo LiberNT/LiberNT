@@ -60,6 +60,7 @@ option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSADO15 "Build native ADO tests" ON)
 option(HOST_TEST_MSCOREE "Build native .NET runtime shim tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
+option(HOST_TEST_WINLOGON "Run native sign-in takeover tests" ON)
 option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
 option(HOST_TEST_UMPNPMGR "Build native Plug and Play service tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
@@ -432,6 +433,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
     add_subdirectory(msgina)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINLOGON)
+    add_subdirectory(winlogon)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_RDPSERVER)
