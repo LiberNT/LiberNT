@@ -73,6 +73,23 @@ ARTIFACTS = {
         "provides": "ctsTraffic.exe",
         "license": "MIT (per upstream repository)",
     },
+    "app": {
+        # The MSI itself is the payload: Application Verifier is a multi-DLL
+        # product that must be properly installed (System32 provider DLLs and
+        # registry wiring), so the kit carries the installer and the guest job
+        # runs msiexec /qn inside the disposable machine. The URL lives under
+        # the current SDK release's download-layout GUID path, discovered
+        # through the fwlink redirect of the official winsdksetup bootstrapper;
+        # the sha256 is independently cross-confirmed by the WAPT packaging
+        # manifest of the same SDK layout. Downloaded at provisioning time
+        # from Microsoft's CDN; nothing is redistributed in the kit itself.
+        "kind": "msi-payload",
+        "url": "https://download.microsoft.com/download/7/9/6/7962e9ce-cd69-4574-978c-1202654bd729/windowssdk/Installers/Application%20Verifier%20x64%20External%20Package%20%28OnecoreUAP%29-x64_en-us.msi",
+        "sha256": "d700b203f048abb7298f16548c41fc6551685c59c770c0a722a8bf773ef449ee",
+        "version": "sdk-10.0.26100",
+        "provides": "appverif.msi",
+        "license": "Microsoft proprietary; provisioned from Microsoft's own CDN, not redistributed",
+    },
 }
 
 MICROSOFT_TOOLS = {
@@ -87,6 +104,7 @@ TOOLS = {
     "sqlite": {"provides": "mptester.exe", "pipeline": "zig-crossbuild"},
     "fs": {"provides": "FileSystemTest.exe", "pipeline": "zig-crossbuild-fs"},
     "traffic": {"provides": "ctsTraffic.exe", "pipeline": "binary-repo"},
+    "app": {"provides": "appverif.msi", "pipeline": "msi-payload"},
 }
 
 
@@ -888,6 +906,23 @@ def provision_fs_zig(kit, work, cache):
 
 
 
+def provision_msi_payload(tool, kit, work):
+    """Copy a hash-pinned installer payload into the kit unchanged.
+
+    Used for products whose correct deployment is the installer itself
+    (Application Verifier wires System32 provider DLLs and registry state):
+    the guest job performs the silent installation inside the disposable
+    machine rather than the host trying to second-guess the file layout.
+    """
+    blob, source_hash = fetch_pinned(tool, work)
+    provides = ARTIFACTS[tool]["provides"]
+    dest = kit / provides
+    shutil.copy2(blob, dest)
+    if sha256(dest) != ARTIFACTS[tool]["sha256"]:
+        raise ValueError(f"{provides} copy verification failed")
+    return {"file": provides, "sha256": sha256(dest), "source_sha256": source_hash, "method": "msi-payload"}
+
+
 def provision_fio(kit, work):
     blob, source_hash = fetch_pinned("fio", work)
     extract = work / "msi"
@@ -1060,6 +1095,8 @@ def provision(tool, kit, cache):
             return provision_fs_zig(kit, work, cache)
         if pipeline == "binary-repo":
             return provision_traffic(kit, work)
+        if pipeline == "msi-payload":
+            return provision_msi_payload(tool, kit, work)
         return provision_source_msvc(tool, kit, work)
 
 

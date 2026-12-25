@@ -1293,6 +1293,62 @@ class DriverRebootOracleTest(unittest.TestCase):
             self.assertIn("ambiguous", verdict[1])
 
 
+class AppOracleTest(unittest.TestCase):
+    QUERY = "Application Verifier\ntest.exe: Basics enabled\n"
+    EXPORT_CLEAN = ("<?xml version=\"1.0\"?><avrf:logfile xmlns:avrf=\"Application Verifier\">"
+                    "<avrf:logSession TimeStarted=\"t\" PID=\"100\" Version=\"2\"/></avrf:logfile>")
+    EXPORT_STOP = ("<?xml version=\"1.0\"?><avrf:logfile xmlns:avrf=\"Application Verifier\">"
+                   "<avrf:logSession TimeStarted=\"t\" PID=\"100\" Version=\"2\"/>"
+                   "<avrf:logEntry Time=\"t\" LayerName=\"Heaps\" StopCode=\"0x6\" Severity=\"Error\"/></avrf:logfile>")
+
+    LOG_PROOF = "avcanary: verifier.dll=loaded vfbasics.dll=loaded\navcanary: clean\n"
+
+    def _stage(self, root, status="EXIT_ZERO", query=QUERY, export=EXPORT_CLEAN, log=LOG_PROOF):
+        run = root / "harvested" / "run-apptest"
+        run.mkdir(parents=True)
+        (run / "basics.status").write_text(status)
+        if query is not None:
+            (run / "query.txt").write_text(query)
+        if export is not None:
+            (run / "export.xml").write_text(export)
+        if log is not None:
+            (run / "basics.log").write_text(log)
+        return root
+
+    def test_passes_clean_verification(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_log_oracle(self._stage(Path(tmp)), "basics")
+            self.assertEqual("passed", verdict[0])
+
+    def test_verifier_stop_is_failed(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_log_oracle(self._stage(Path(tmp), export=self.EXPORT_STOP), "basics")
+            self.assertEqual("failed", verdict[0])
+            self.assertIn("application verifier fired", verdict[1])
+            self.assertIn("0x6", verdict[1])
+            self.assertIn("Heaps", verdict[1])
+
+    def test_missing_logsession_is_incomplete(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            nosession = "<?xml version=\"1.0\"?><avrf:logfile xmlns:avrf=\"Application Verifier\"></avrf:logfile>"
+            verdict = lab._app_log_oracle(self._stage(Path(tmp), export=nosession), "basics")
+            self.assertEqual("incomplete", verdict[0])
+            self.assertIn("logSession", verdict[1])
+
+    def test_missing_query_is_incomplete(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_log_oracle(self._stage(Path(tmp), query=None), "basics")
+            self.assertEqual("incomplete", verdict[0])
+
+
 class DriverOracleTest(unittest.TestCase):
     INVENTORY = """driver query "verifier.exe"
   \xefff flags mojibake 0x00000000
