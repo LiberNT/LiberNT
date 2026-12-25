@@ -755,13 +755,11 @@ ERR ReadPropvar(__in_ecount(1) struct WMPStream* pWS,
             }
             else
             {
-                assert(FALSE); // NYI
                 FailIf(TRUE, WMP_errNotYetImplemented);
             }
             break;
 
         default:
-            assert(FALSE); // Unhandled type
             FailIf(TRUE, WMP_errNotYetImplemented);
             break;
     }

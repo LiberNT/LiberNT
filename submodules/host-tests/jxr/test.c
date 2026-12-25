@@ -270,6 +270,18 @@ static void TestMetadata(void)
         CheckMetadata(WMP_tagImageDescription, WMP_typASCII, Counts[i]);
 }
 
+static void TestMetadataTypes(void)
+{
+    static const U16 Tags[] = { WMP_tagImageDescription, WMP_tagCaption, WMP_tagRatingValue, WMP_tagPageNumber };
+    static const U32 Counts[] = { 0, 1, 2, 3, 5, 64, 65, 0xffffffff };
+    unsigned int i, j, Type;
+
+    for (i = 0; i < sizeof(Tags) / sizeof(Tags[0]); i++)
+        for (j = 0; j < sizeof(Counts) / sizeof(Counts[0]); j++)
+            for (Type = 0; Type <= 13; Type++)
+                CheckMetadata(Tags[i], (U16)Type, Counts[j]);
+}
+
 int main(int Count, char **Arguments)
 {
     static const struct
@@ -279,6 +291,7 @@ int main(int Count, char **Arguments)
     } Tests[] =
     {
         { "metadata", TestMetadata },
+        { "types", TestMetadataTypes },
     };
     unsigned int i;
 

@@ -390,6 +390,12 @@ static void Test_WmpMetadata(void)
         { 0x010e, 2, 0x10000 },
         { 0x010e, 2, 0xffffffff },
         { 0x010e, 2, 0xfffffffe },
+        { 0x9c9b, 1, 16 },
+        { 0x9c9b, 1, 0 },
+        { 0x9c9b, 1, 0x10000 },
+        { 0x9c9b, 3, 2 },
+        { 0x9c9b, 2, 16 },
+        { 0x010e, 1, 16 },
     };
     BUFFER Image = { 0 };
     BYTE *Entry;
