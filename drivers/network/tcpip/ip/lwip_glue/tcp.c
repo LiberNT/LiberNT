@@ -11,7 +11,7 @@
 
 static void LibTCPPathMtuSync(PTCP_PCB pcb);
 static void LibTCPReceiveFin(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb);
-static void LibTCPAbortConnection(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, NTSTATUS ReceiveStatus);
+static void LibTCPAbortConnection(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, NTSTATUS ReceiveStatus, err_t Error);
 
 static
 void
@@ -426,10 +426,21 @@ LibTCPWfpInPacket(PTCP_PCB pcb, struct tcp_hdr *hdr)
 
 static
 NTSTATUS
+LibTCPWfpActionStatus(WFP_SHIM_STREAM_ACTION Action)
+{
+    ASSERT(Action <= WfpShimStreamDrop);
+
+    if (Action == WfpShimStreamDrop)
+        return STATUS_CONNECTION_ABORTED;
+    return Action == WfpShimStreamBlock ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 LibTCPWfpReceive(PCONNECTION_ENDPOINT Connection, struct pbuf *p)
 {
     ULONG Flags = (p->flags & PBUF_FLAG_PUSH) ? WFP_SHIM_STREAM_PUSH : 0;
-    BOOLEAN Permit;
+    WFP_SHIM_STREAM_ACTION Action;
     PVOID Buffer;
 
     if (!WfpShimStreamActive())
@@ -437,8 +448,8 @@ LibTCPWfpReceive(PCONNECTION_ENDPOINT Connection, struct pbuf *p)
 
     if (p->next == NULL)
     {
-        Permit = WfpShimClassifyStream(Connection->WfpEndpointId, Flags, p->payload, p->len);
-        return Permit ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+        Action = WfpShimClassifyStream(Connection->WfpEndpointId, Flags, p->payload, p->len);
+        return LibTCPWfpActionStatus(Action);
     }
 
     Buffer = ExAllocatePoolWithTag(NonPagedPool, p->tot_len, PACKET_BUFFER_TAG);
@@ -446,9 +457,9 @@ LibTCPWfpReceive(PCONNECTION_ENDPOINT Connection, struct pbuf *p)
         return STATUS_INSUFFICIENT_RESOURCES;
 
     pbuf_copy_partial(p, Buffer, p->tot_len, 0);
-    Permit = WfpShimClassifyStream(Connection->WfpEndpointId, Flags, Buffer, p->tot_len);
+    Action = WfpShimClassifyStream(Connection->WfpEndpointId, Flags, Buffer, p->tot_len);
     ExFreePoolWithTag(Buffer, PACKET_BUFFER_TAG);
-    return Permit ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    return LibTCPWfpActionStatus(Action);
 }
 
 typedef struct _TCP_WFP_INJECTION
@@ -587,7 +598,7 @@ LibTCPWfpDrainInjections(PCONNECTION_ENDPOINT Connection)
         if (Injection->Flags & WFP_SHIM_STREAM_ABORT)
         {
             LibTCPWfpCompleteInjection(Injection, STATUS_SUCCESS);
-            LibTCPAbortConnection(Connection, pcb, STATUS_CONNECTION_RESET);
+            LibTCPAbortConnection(Connection, pcb, STATUS_CONNECTION_RESET, ERR_ABRT);
             return ERR_ABRT;
         }
         if (Injection->Flags & WFP_SHIM_STREAM_DISCONNECT)
@@ -638,7 +649,7 @@ LibTCPWfpInjectReceive(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, PTCP_WFP_I
     {
         LibTCPWfpCompleteInjection(Injection, STATUS_SUCCESS);
         /* FIXME: an injected receive abort also resets the peer */
-        LibTCPAbortConnection(Connection, pcb, STATUS_CONNECTION_RESET);
+        LibTCPAbortConnection(Connection, pcb, STATUS_CONNECTION_RESET, ERR_ABRT);
         return;
     }
 
@@ -730,6 +741,7 @@ static
 err_t
 InternalSendEventHandler(void *arg, PTCP_PCB pcb, const u16_t space)
 {
+    PCONNECTION_ENDPOINT Connection = arg;
     err_t Error;
 
     /* Make sure the socket didn't get closed */
@@ -740,9 +752,18 @@ InternalSendEventHandler(void *arg, PTCP_PCB pcb, const u16_t space)
     if (Error != ERR_OK)
         return Error == ERR_ABRT ? ERR_ABRT : ERR_OK;
 
-    TCPSendEventHandler(arg, (pcb == ((PCONNECTION_ENDPOINT)arg)->SocketContext) ? tcp_sndbuf(pcb) : space);
+    if (Connection->SocketContext != pcb)
+    {
+        TCPSendEventHandler(Connection, space);
+        return ERR_OK;
+    }
 
-    return ERR_OK;
+    /* A filter that drops the connection while waiting data goes out frees the PCB */
+    ReferenceObject(Connection);
+    TCPSendEventHandler(Connection, tcp_sndbuf(pcb));
+    Error = Connection->SocketContext == pcb ? ERR_OK : ERR_ABRT;
+    DereferenceObject(Connection);
+    return Error;
 }
 
 static
@@ -813,6 +834,12 @@ InternalRecvEventHandler(void *arg, PTCP_PCB pcb, struct pbuf *p, const err_t er
             ExFreeToNPagedLookasideList(&QueueEntryLookasideList, qp);
             if (Status == STATUS_INSUFFICIENT_RESOURCES)
                 return ERR_MEM;
+            if (Status == STATUS_CONNECTION_ABORTED)
+            {
+                pbuf_free(p);
+                LibTCPAbortConnection(Connection, pcb, STATUS_CONNECTION_RESET, ERR_RST);
+                return ERR_ABRT;
+            }
 
             tcp_recved(pcb, p->tot_len);
             pbuf_free(p);
@@ -824,7 +851,13 @@ InternalRecvEventHandler(void *arg, PTCP_PCB pcb, struct pbuf *p, const err_t er
     }
     else if (err == ERR_OK)
     {
-        if (WfpShimClassifyStream(Connection->WfpEndpointId, WFP_SHIM_STREAM_DISCONNECT, NULL, 0))
+        Status = LibTCPWfpActionStatus(WfpShimClassifyStream(Connection->WfpEndpointId, WFP_SHIM_STREAM_DISCONNECT, NULL, 0));
+        if (Status == STATUS_CONNECTION_ABORTED)
+        {
+            LibTCPAbortConnection(Connection, pcb, STATUS_CONNECTION_RESET, ERR_RST);
+            return ERR_ABRT;
+        }
+        if (NT_SUCCESS(Status))
             LibTCPReceiveFin(Connection, pcb);
         else
             LibTCPWfpHoldReceiveFin(Connection, pcb);
@@ -1184,6 +1217,7 @@ LibTCPSendCallback(void *arg)
     ULONG SendLength;
     UCHAR SendFlags;
     BOOLEAN Urgent, NoDelay = TRUE;
+    WFP_SHIM_STREAM_ACTION Action;
 
     ASSERT(msg);
 
@@ -1226,10 +1260,17 @@ LibTCPSendCallback(void *arg)
         SendFlags &= ~TCP_WRITE_FLAG_URG;
     }
 
-    if (!WfpShimClassifyStream(msg->Input.Send.Connection->WfpEndpointId,
-                               WFP_SHIM_STREAM_SEND,
-                               msg->Input.Send.Data,
-                               SendLength))
+    Action = WfpShimClassifyStream(msg->Input.Send.Connection->WfpEndpointId,
+                                   WFP_SHIM_STREAM_SEND,
+                                   msg->Input.Send.Data,
+                                   SendLength);
+    if (Action == WfpShimStreamDrop)
+    {
+        LibTCPAbortConnection(msg->Input.Send.Connection, pcb, STATUS_CONNECTION_ABORTED, ERR_ABRT);
+        msg->Output.Send.Error = ERR_ABRT;
+        goto done;
+    }
+    if (Action == WfpShimStreamBlock)
     {
         msg->Output.Send.Error = ERR_OK;
         msg->Output.Send.Information = SendLength;
@@ -1349,7 +1390,7 @@ LibTCPShutdownCallback(void *arg)
 {
     struct lwip_callback_msg *msg = arg;
     PTCP_PCB pcb = msg->Input.Shutdown.Connection->SocketContext;
-    BOOLEAN HoldFin = FALSE;
+    WFP_SHIM_STREAM_ACTION Action = WfpShimStreamPermit;
 
     if (!msg->Input.Shutdown.Connection->SocketContext)
     {
@@ -1365,10 +1406,16 @@ LibTCPShutdownCallback(void *arg)
      */
     if (msg->Input.Shutdown.shut_tx && !msg->Input.Shutdown.Connection->SendShutdown)
     {
-        HoldFin = !WfpShimClassifyStream(msg->Input.Shutdown.Connection->WfpEndpointId,
-                                         WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT,
-                                         NULL,
-                                         0);
+        Action = WfpShimClassifyStream(msg->Input.Shutdown.Connection->WfpEndpointId,
+                                       WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT,
+                                       NULL,
+                                       0);
+        if (Action == WfpShimStreamDrop)
+        {
+            LibTCPAbortConnection(msg->Input.Shutdown.Connection, pcb, STATUS_CONNECTION_ABORTED, ERR_ABRT);
+            msg->Output.Shutdown.Error = ERR_ABRT;
+            goto done;
+        }
     }
 
     if (msg->Input.Shutdown.shut_rx && msg->Input.Shutdown.shut_tx)
@@ -1376,7 +1423,7 @@ LibTCPShutdownCallback(void *arg)
 
     /* A FIN that waits leaves the stream when a callout injects it or when the injections before it are out */
     if (msg->Input.Shutdown.shut_tx &&
-        LibTCPWfpEndSend(msg->Input.Shutdown.Connection, pcb, HoldFin, msg->Input.Shutdown.shut_rx != 0))
+        LibTCPWfpEndSend(msg->Input.Shutdown.Connection, pcb, Action == WfpShimStreamBlock, msg->Input.Shutdown.shut_rx != 0))
     {
         msg->Output.Shutdown.Error = ERR_OK;
     }
@@ -1453,7 +1500,7 @@ LibTCPShutdown(PCONNECTION_ENDPOINT Connection, const int shut_rx, const int shu
 
 static
 void
-LibTCPAbortConnection(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, NTSTATUS ReceiveStatus)
+LibTCPAbortConnection(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, NTSTATUS ReceiveStatus, err_t Error)
 {
     ASSERT(LibTCPCoreHeld());
     ASSERT(pcb != NULL || Connection->WfpReceiveFinHeld);
@@ -1469,7 +1516,7 @@ LibTCPAbortConnection(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, NTSTATUS Re
         tcp_abort(pcb);
     }
 
-    LibTCPWfpEndConnection(Connection, ERR_ABRT);
+    LibTCPWfpEndConnection(Connection, Error);
 }
 
 static
@@ -1494,7 +1541,7 @@ LibTCPAbortCallback(void *arg)
                               0);
     }
 
-    LibTCPAbortConnection(Connection, pcb, STATUS_FILE_CLOSED);
+    LibTCPAbortConnection(Connection, pcb, STATUS_FILE_CLOSED, ERR_ABRT);
     msg->Output.Shutdown.Error = ERR_OK;
 }
 
@@ -1552,7 +1599,7 @@ LibTCPCloseCallback(void *arg)
 {
     struct lwip_callback_msg *msg = arg;
     PTCP_PCB pcb = msg->Input.Close.Connection->SocketContext;
-    BOOLEAN HoldFin = FALSE;
+    WFP_SHIM_STREAM_ACTION Action = WfpShimStreamPermit;
 
     LibTCPAbortPendingAccepts(msg->Input.Close.Connection);
 
@@ -1581,16 +1628,24 @@ LibTCPCloseCallback(void *arg)
 
     if (!msg->Input.Close.Connection->SendShutdown && (pcb->state == ESTABLISHED || pcb->state == CLOSE_WAIT))
     {
-        HoldFin = !WfpShimClassifyStream(msg->Input.Close.Connection->WfpEndpointId,
-                                         WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT,
-                                         NULL,
-                                         0);
+        Action = WfpShimClassifyStream(msg->Input.Close.Connection->WfpEndpointId,
+                                       WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT,
+                                       NULL,
+                                       0);
+        if (Action == WfpShimStreamDrop)
+        {
+            /* Without a callback the endpoint goes on with another PCB, which only one that never connected does */
+            ASSERT(msg->Input.Close.Callback);
+            LibTCPAbortConnection(msg->Input.Close.Connection, pcb, STATUS_FILE_CLOSED, ERR_ABRT);
+            msg->Output.Close.Error = ERR_OK;
+            goto done;
+        }
     }
 
     /* Data the program has read is not unread because its credit is still on the way */
     LibTCPRecvedChunked(pcb, (u32_t)LibTCPRecvedDrainCredit(msg->Input.Close.Connection));
 
-    if (msg->Input.Close.Callback && LibTCPWfpEndSend(msg->Input.Close.Connection, pcb, HoldFin, TRUE))
+    if (msg->Input.Close.Callback && LibTCPWfpEndSend(msg->Input.Close.Connection, pcb, Action == WfpShimStreamBlock, TRUE))
     {
         LibTCPWfpLinger(msg->Input.Close.Connection, pcb);
         msg->Output.Close.Error = ERR_OK;

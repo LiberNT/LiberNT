@@ -107,6 +107,8 @@ LibTCPWfpEndConnection(PCONNECTION_ENDPOINT Connection, err_t Error)
     ASSERT(Connection->SocketContext == NULL);
 
     Connection->WfpReceiveFinHeld = FALSE;
+    Connection->WfpSendFinHeld = FALSE;
+    Connection->WfpSendFinQueued = FALSE;
     LibTCPWfpFlushInjections(Connection, STATUS_CONNECTION_ABORTED);
     if (Connection->WfpLingering)
     {
