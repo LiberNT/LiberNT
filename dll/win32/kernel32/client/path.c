@@ -80,17 +80,7 @@ BASE_SEARCH_PATH_TYPE BaseProcessOrder[BaseSearchPathMax] =
     BaseSearchPathInvalid
 };
 
-BASE_SEARCH_PATH_TYPE BaseProcessOrderSafe[BaseSearchPathMax] =
-{
-    BaseSearchPathApp,
-    BaseSearchPathDefault,
-    BaseSearchPathCurrent,
-    BaseSearchPathEnv,
-    BaseSearchPathInvalid
-};
-
 BASE_CURRENT_DIR_PLACEMENT BasepDllCurrentDirPlacement = BaseCurrentDirPlacementInvalid;
-static LONG BasepSearchPathMode;
 
 extern UNICODE_STRING BasePathVariableName;
 
@@ -418,12 +408,11 @@ LPWSTR
 WINAPI
 BaseComputeProcessSearchPath(VOID)
 {
-    PBASE_SEARCH_PATH_TYPE PathOrder;
+    PWSTR Path;
 
-    DPRINT("Computing Process Search path\n");
-
-    PathOrder = BasepSearchPathMode ? BaseProcessOrderSafe : BaseProcessOrder;
-    return BasepComputeProcessPath(PathOrder, NULL, NULL, NULL);
+    if (!NT_SUCCESS(RtlGetSearchPath(&Path)))
+        return NULL;
+    return Path;
 }
 
 LPWSTR
@@ -1380,43 +1369,14 @@ BOOL
 WINAPI
 SetSearchPathMode(IN DWORD Flags)
 {
-    LONG Mode, PreviousMode;
+    NTSTATUS Status = RtlSetSearchPathMode(Flags);
 
-    switch (Flags)
+    if (!NT_SUCCESS(Status))
     {
-        case BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE:
-            Mode = 1;
-            break;
-
-        case BASE_SEARCH_PATH_DISABLE_SAFE_SEARCHMODE:
-            Mode = 0;
-            break;
-
-        case BASE_SEARCH_PATH_ENABLE_SAFE_SEARCHMODE | BASE_SEARCH_PATH_PERMANENT:
-            InterlockedExchange(&BasepSearchPathMode, 2);
-            return TRUE;
-
-        default:
-            SetLastError(ERROR_INVALID_PARAMETER);
-            return FALSE;
+        BaseSetLastNTError(Status);
+        return FALSE;
     }
-
-    for (;;)
-    {
-        PreviousMode = BasepSearchPathMode;
-        if (PreviousMode == 2)
-        {
-            SetLastError(ERROR_ACCESS_DENIED);
-            return FALSE;
-        }
-
-        if (InterlockedCompareExchange(&BasepSearchPathMode,
-                                       Mode,
-                                       PreviousMode) == PreviousMode)
-        {
-            return TRUE;
-        }
-    }
+    return TRUE;
 }
 
 /*
@@ -1570,7 +1530,7 @@ Quickie:
     if ((PathString.Buffer != lpPath) && (PathString.Buffer))
     {
         /* And free it */
-        RtlFreeHeap(RtlGetProcessHeap(), 0, PathString.Buffer);
+        RtlReleasePath(PathString.Buffer);
     }
 
     /* Return the final result length */
