@@ -28,6 +28,7 @@
 #ifdef __LIBERNT__
 #include <shellapi.h>
 #include <libernt/dwmsettings.h>
+#include <dwmapi.h>
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(console);
@@ -660,6 +661,19 @@ static void shape_cursor( struct console *console )
 }
 
 #ifdef __LIBERNT__
+static void update_frame_mode( HWND hwnd )
+{
+    DWORD light;
+    BOOL dark;
+
+    if (DwmSettingsQueryDword( REACTOS_PERSONALIZE_KEY, L"AppsUseLightTheme", &light ))
+        dark = !light;
+    else
+        dark = DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK;
+
+    DwmSetWindowAttribute( hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark) );
+}
+
 static void update_content_backdrop( struct console *console )
 {
     COLORREF fill;
@@ -2749,6 +2763,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
 #ifdef __LIBERNT__
     case WM_SETTINGCHANGE:
+        update_frame_mode( hwnd );
         console->window->backdrop_set = FALSE;
         update_content_backdrop( console );
         InvalidateRect( hwnd, NULL, TRUE );
@@ -3414,6 +3429,7 @@ BOOL init_window( struct console *console )
         return FALSE;
 
 #ifdef __LIBERNT__
+    update_frame_mode( console->win );
     DragAcceptFiles( console->win, TRUE );
     set_client_icons( console );
     if ((!config.face_name[0] || !wcscmp( config.face_name, L"__DefaultTTFont__" )) &&
