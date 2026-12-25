@@ -571,6 +571,61 @@ TestMethods(void)
 }
 
 static void
+TestHeldLevel(void)
+{
+    AML_NODE *Wake = AmlPath(Context.Root, "\\_SB.WAKE", 9);
+    uint64_t Level = Number("LVLC"), Edge = Number("EDGC");
+    AML_EVENTS *Events;
+    unsigned I;
+
+    memset(&Pc, 0, sizeof(Pc));
+    Notifications = 0;
+    Events = Start();
+    if (!Events)
+        return;
+    AmlFinalizeEvents(Events);
+    HOST_CHECK(Wake && AmlInstallNotify(Events, Wake, Notify, &Notifications) == AmlEventSuccess);
+    HOST_CHECK(AmlInstallFixedEvent(Events, AmlFixedPowerButton, Button, &Buttons) == AmlEventSuccess);
+    Pc.Source[0] = 0x02;
+    Interrupt();
+    for (I = 0; I < 32; ++I)
+    {
+        HOST_CHECK(Pc.Gpe[4] == 0x04 && Pc.Gpe[0] == 0x02);
+        Pc.Gpe[0] |= 0x04;
+        Interrupt();
+        HOST_CHECK(AmlSendNotify(Events, Wake, I) == AmlEventSuccess);
+        HOST_CHECK(RunWork() == 3);
+        HOST_CHECK(Number("LVLC") == Level + 1);
+        HOST_CHECK(Number("EDGC") == Edge + 1);
+        ++Level;
+        ++Edge;
+        HOST_CHECK(Notifications == I + 1 && Notified == Wake && NotifiedValue == I);
+        HOST_CHECK(Pc.Services == 1 + 2 * (I + 1) && !Pc.Storm && !Pc.Unhandled);
+    }
+
+    HOST_CHECK(AmlRemoveFixedEvent(Events, AmlFixedPowerButton) == AmlEventSuccess);
+    HOST_CHECK(Number("LVLC") == Level + 1);
+    HOST_CHECK(AmlRemoveNotify(Events, Wake, Notify) == AmlEventSuccess);
+    HOST_CHECK(Number("LVLC") == Level + 2);
+    HOST_CHECK(AmlMaskEvent(Events, NULL, 1, 1) == AmlEventSuccess);
+    HOST_CHECK(Number("LVLC") == Level + 3 && !RunWork());
+    HOST_CHECK(Pc.Gpe[4] == 0x04);
+    HOST_CHECK(AmlMaskEvent(Events, NULL, 1, 0) == AmlEventSuccess);
+    HOST_CHECK(RunWork() == 1);
+    HOST_CHECK(Number("LVLC") == Level + 4);
+    Pc.Source[2] = 0x08;
+    Interrupt();
+    HOST_CHECK(AmlMaskEvent(Events, NULL, 2, 1) == AmlEventSuccess);
+    HOST_CHECK(Number("LVLC") == Level + 0x105);
+    HOST_CHECK(!Pc.Gpe[4] && !Pc.Gpe[6]);
+    HOST_CHECK(RunWork() == 2);
+    HOST_CHECK(Number("LVLC") == Level + 0x206);
+    Stop(Events);
+    HOST_CHECK(Number("LVLC") == Level + 0x307);
+    HOST_CHECK(!Pc.Gpe[4] && !Pc.Gpe[6]);
+}
+
+static void
 TestFixedEvents(void)
 {
     AML_NODE *Wake = AmlPath(Context.Root, "\\_SB.WAKE", 9);
@@ -707,6 +762,7 @@ main(int argc, char **argv)
     TestInitialization();
     TestFirmwareLeftovers();
     TestMethods();
+    TestHeldLevel();
     TestFixedEvents();
     TestControllerQueries();
     TestAllocationFailures();

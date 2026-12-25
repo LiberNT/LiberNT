@@ -36,9 +36,10 @@ typedef struct _AML_GPE
     AML_GPE_HANDLER Handler;
     void *Context, *Work;
     AML_WAKE *Devices;
+    struct _AML_GPE *NextDeferred;
     uint8_t Users, MethodEdge, HandlerEdge, Raw;
     uint8_t Automatic, Withheld, Wake, WakeEnabled;
-    uint8_t Masked, Suspended, Quiescing, Handling, Pending, ClearLater;
+    uint8_t Masked, Suspended, Quiescing, Handling, Pending, ClearLater, Deferred;
 } AML_GPE;
 
 typedef struct _AML_LINE
@@ -97,6 +98,8 @@ struct _AML_EVENTS
     volatile uint32_t *GlobalLock;
     uint32_t LockSequence;
     int LockHeld;
+    int Draining;
+    AML_GPE *Deferred;
 };
 
 static const uint16_t AmlFixedBits[AmlFixedCount] = {0x0001, 0x0100, 0x0200, 0x0400};
@@ -132,7 +135,7 @@ static int
 AmlGpeWanted(const AML_GPE *Gpe)
 {
     return Gpe->Users && AmlGpeHandled(Gpe) && !Gpe->Masked && !Gpe->Suspended && !Gpe->Quiescing &&
-           !Gpe->Handling && !Gpe->Block->Removing;
+           !Gpe->Handling && !Gpe->Deferred && !Gpe->Block->Removing;
 }
 
 static int
@@ -219,7 +222,45 @@ AmlRunGpe(void *Opaque)
     State = Host->Lock();
     ASSERT(Gpe->Pending);
     Gpe->Pending = 0;
+    if (Gpe->ClearLater && Events->Draining && !Gpe->Block->Removing)
+    {
+        ASSERT(!Gpe->Deferred);
+        ASSERT(!Gpe->NextDeferred);
+        Gpe->Deferred = 1;
+        Gpe->NextDeferred = Events->Deferred;
+        Events->Deferred = Gpe;
+    }
     AmlFinishGpe(Gpe);
+    Host->Unlock(State);
+}
+
+/* A held level must not refill the work queue while a handler is being detached. */
+static void
+AmlDrainEvents(AML_EVENTS *Events)
+{
+    const AML_EVENT_HOST *Host = Events->Host;
+    AML_GPE *Gpe;
+    uintptr_t State = Host->Lock();
+
+    ASSERT(!Events->Draining);
+    ASSERT(!Events->Deferred);
+    Events->Draining = 1;
+    Host->Unlock(State);
+    Host->Drain();
+    State = Host->Lock();
+    ASSERT(Events->Draining);
+    Events->Draining = 0;
+    while ((Gpe = Events->Deferred) != NULL)
+    {
+        ASSERT(Gpe->Deferred);
+        ASSERT(!Gpe->Pending);
+        Events->Deferred = Gpe->NextDeferred;
+        Gpe->NextDeferred = NULL;
+        Gpe->Deferred = 0;
+        (void)AmlApplyGpe(Gpe);
+        Host->Unlock(State);
+        State = Host->Lock();
+    }
     Host->Unlock(State);
 }
 
@@ -487,7 +528,7 @@ AmlCloseLine(AML_EVENTS *Events, AML_LINE *Line)
         ASSERT(*Link != NULL);
     *Link = Line->Next;
     Events->Host->Disconnect(Line->Handle);
-    Events->Host->Drain();
+    AmlDrainEvents(Events);
     Events->Host->Free(Line);
 }
 
@@ -602,6 +643,8 @@ AmlFreeBlock(AML_GPE_BLOCK *Block)
     for (I = 0; I < Block->Registers * 8; ++I)
     {
         ASSERT(!Block->Items[I].Pending);
+        ASSERT(!Block->Items[I].Deferred);
+        ASSERT(!Block->Items[I].NextDeferred);
         while ((Wake = Block->Items[I].Devices) != NULL)
         {
             Block->Items[I].Devices = Wake->Next;
@@ -691,15 +734,18 @@ AmlAddEventBlock(AML_EVENTS *Events, AML_NODE *Device, unsigned Space, uint64_t 
 }
 
 static void
-AmlDeleteBlock(AML_GPE_BLOCK *Block)
+AmlStopBlock(AML_GPE_BLOCK *Block)
 {
-    AML_EVENTS *Events = Block->Events;
-    const AML_EVENT_HOST *Host = Events->Host;
-    AML_GPE_BLOCK **Link;
+    const AML_EVENT_HOST *Host = Block->Events->Host;
     unsigned I;
     uintptr_t State;
 
     State = Host->Lock();
+    if (Block->Removing)
+    {
+        Host->Unlock(State);
+        return;
+    }
     Block->Removing = 1;
     Host->Unlock(State);
     for (I = 0; I < Block->Registers; ++I)
@@ -708,7 +754,18 @@ AmlDeleteBlock(AML_GPE_BLOCK *Block)
         (void)Host->Write(Block->Handle, Block->Registers + I, 1, 0);
         Host->Unlock(State);
     }
-    Host->Drain();
+}
+
+static void
+AmlDeleteBlock(AML_GPE_BLOCK *Block)
+{
+    AML_EVENTS *Events = Block->Events;
+    const AML_EVENT_HOST *Host = Events->Host;
+    AML_GPE_BLOCK **Link;
+    uintptr_t State;
+
+    AmlStopBlock(Block);
+    AmlDrainEvents(Events);
     Host->EnterNamespace();
     State = Host->Lock();
     for (Link = &Events->Blocks; *Link != Block; Link = &(*Link)->Next)
@@ -716,7 +773,7 @@ AmlDeleteBlock(AML_GPE_BLOCK *Block)
     *Link = Block->Next;
     Host->Unlock(State);
     Host->LeaveNamespace();
-    Host->Drain();
+    AmlDrainEvents(Events);
     ASSERT(Block->Line->Blocks);
     --Block->Line->Blocks;
     AmlCloseLine(Events, Block->Line);
@@ -790,7 +847,7 @@ AmlQuiesceGpe(AML_GPE *Gpe)
     Host->Unlock(State);
     if (!Success)
         return AmlEventHardware;
-    Host->Drain();
+    AmlDrainEvents(Gpe->Block->Events);
     return AmlEventSuccess;
 }
 
@@ -1272,7 +1329,7 @@ AmlRemoveFixedEvent(AML_EVENTS *Events, unsigned Event)
         Host->Unlock(State);
         if (Status == AmlEventSuccess)
         {
-            Host->Drain();
+            AmlDrainEvents(Events);
             State = Host->Lock();
             memset(&Events->Fixed[Event], 0, sizeof(Events->Fixed[Event]));
             (void)AmlEnableFixed(Events, AmlFixedBits[Event], 0);
@@ -1445,7 +1502,9 @@ AmlRemoveNotify(AML_EVENTS *Events, AML_NODE *Node, AML_NOTIFY_HANDLER Handler)
     Host->Unlock(State);
     if (!Entry)
         return AmlEventNotFound;
-    Host->Drain();
+    Host->Enter();
+    AmlDrainEvents(Events);
+    Host->Leave();
     Host->Free(Entry);
     return AmlEventSuccess;
 }
@@ -1604,9 +1663,12 @@ AmlStopEvents(AML_EVENTS *Events)
     const AML_EVENT_HOST *Host = Events->Host;
     AML_NOTIFY *Entry;
     AML_LINE *Line;
+    AML_GPE_BLOCK *Block;
     unsigned I;
 
     (void)AmlEnableFixed(Events, AML_FIXED_ALL, 0);
+    for (Block = Events->Blocks; Block; Block = Block->Next)
+        AmlStopBlock(Block);
     Host->Drain();
     while (Events->Blocks)
         AmlDeleteBlock(Events->Blocks);
