@@ -931,7 +931,7 @@ process_raw_bmpcache(STREAM s)
 	Bpp = (bpp + 7) / 8;
 	in_uint16_le(s, bufsize);
 	in_uint16_le(s, cache_idx);
-	if (!s_check_rem(s, bufsize))
+	if (!s_check_rem(s, bufsize) || bufsize < width * height * Bpp)
 		return;
 	in_uint8p(s, data, bufsize);
 
@@ -1049,7 +1049,7 @@ process_bmpcache2(STREAM s, uint16 flags, RD_BOOL compressed)
 		cache_idx = ((cache_idx ^ LONG_FORMAT) << 8) + cache_idx_low;
 	}
 
-	if (!s_check_rem(s, bufsize))
+	if (!s_check_rem(s, bufsize) || (!compressed && bufsize < width * height * Bpp))
 		return;
 	in_uint8p(s, data, bufsize);
 

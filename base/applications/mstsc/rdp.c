@@ -1279,10 +1279,20 @@ process_bitmap_updates(STREAM s)
 		DEBUG(("BITMAP_UPDATE(l=%d,t=%d,r=%d,b=%d,w=%d,h=%d,Bpp=%d,cmp=%d)\n",
 		       left, top, right, bottom, width, height, Bpp, compress));
 
+		if (Bpp < 1 || Bpp > 4 || width > RDP_MAX_DESKTOP_SIZE || height > RDP_MAX_DESKTOP_SIZE)
+		{
+			error("bitmap update %dx%dx%d\n", width, height, bpp);
+			return;
+		}
+
 		if (!compress)
 		{
 			int y;
+			if (!s_check_rem(s, width * height * Bpp))
+				return;
 			bmpdata = (uint8 *) xmalloc(width * height * Bpp);
+			if (bmpdata == NULL)
+				return;
 			for (y = 0; y < height; y++)
 			{
 				in_uint8a(s, &bmpdata[(height - y - 1) * (width * Bpp)],
@@ -1304,8 +1314,12 @@ process_bitmap_updates(STREAM s)
 			in_uint16_le(s, size);
 			in_uint8s(s, 4);	/* line_size, final_size */
 		}
+		if (!s_check_rem(s, size))
+			return;
 		in_uint8p(s, data, size);
 		bmpdata = (uint8 *) xmalloc(width * height * Bpp);
+		if (bmpdata == NULL)
+			return;
 		if (bitmap_decompress(bmpdata, width, height, data, size, Bpp))
 		{
 			ui_paint_bitmap(left, top, cx, cy, width, height, bmpdata, Bpp);
