@@ -113,6 +113,21 @@ class Jobs(unittest.TestCase):
         b.write_bytes(b"")
         self.cli("compare", "--logs", a, b, code=2)
 
+
+    def test_batch_traffic_portable(self):
+        root = self.root / "suite-traffic"
+        cmd = [
+            sys.executable,
+            "batch.py",
+            str(root),
+            "--portable",
+            "traffic",
+        ]
+        subprocess.run(cmd, check=True)
+        script = (root / "traffic.cmd").read_text()
+        self.assertIn("listen:127.0.0.1", script)
+        self.assertIn("start /b", script)
+
     def test_batch(self):
         root = self.root / "suite"
         cmd = [
@@ -363,8 +378,8 @@ class LabInterface(unittest.TestCase):
         summary = json.loads((run_root / "summary.json").read_text())
         self.assertEqual(10, summary["tools_accounted"])
         self.assertEqual(19, summary["profiles_total"])
-        self.assertEqual(12, summary["counts"].get("passed"))
-        self.assertEqual(7, summary["counts"].get("unsupported"))
+        self.assertEqual(10, summary["counts"].get("passed"))
+        self.assertEqual(9, summary["counts"].get("unsupported"))
         wal = json.loads((run_root / "sqlite-wal" / "result.json").read_text())
         self.assertEqual("passed", wal["outcome"])
         self.assertEqual("libernt", wal["target"])
@@ -1141,6 +1156,64 @@ class TrafficOracleTest(unittest.TestCase):
             adapter = self._stage(Path(tmp), "unhandled exception c0000005\n" + self.REAL_SUCCESS)
             verdict = lab._traffic_log_oracle(adapter, "loopback")
             self.assertEqual(verdict[0], "failed")
+
+
+class DriverOracleTest(unittest.TestCase):
+    INVENTORY = """driver query "verifier.exe"
+  \xefff flags mojibake 0x00000000
+    [ ] 0x00000001 a
+    [ ] 0x00000002 b
+    [ ] 0x00000008 c
+    [ ] 0x00000010 d
+    [ ] 0x00000020 e
+    [ ] 0x00000080 f
+    [ ] 0x00000100 g
+    [ ] 0x00000800 h
+    [ ] 0x00020000 i
+    [ ] 0x00000004 j
+    [ ] 0x00000200 k
+    [ ] 0x00000400 l
+No drivers are currently verified.
+"""
+
+    def _stage(self, root, log_text, marker=b"EXIT_ZERO"):
+        adapter = root / "adapter"
+        run = adapter / "harvested" / "run-t-driver-query"
+        run.mkdir(parents=True)
+        if log_text is not None:
+            (run / "query.log").write_bytes(log_text.encode())
+        (run / "query.status").write_bytes(marker)
+        return adapter
+
+    def test_passed_on_full_inventory(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), self.INVENTORY)
+            verdict = lab._driver_log_oracle(adapter, "query")
+            self.assertEqual(verdict[0], "passed")
+            self.assertIn("distinct values", verdict[1])
+
+    def test_failed_on_truncated_inventory(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), "[ ] 0x00000001 x\nNo drivers are currently verified.\n")
+            verdict = lab._driver_log_oracle(adapter, "query")
+            self.assertEqual(verdict[0], "failed")
+            self.assertIn("truncated", verdict[1])
+
+    def test_failed_when_query_nonzero(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), self.INVENTORY, marker=b"FAILED")
+            verdict = lab._driver_log_oracle(adapter, "query")
+            self.assertEqual(verdict[0], "failed")
+
+    def test_incomplete_without_log(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = self._stage(Path(tmp), None)
+            verdict = lab._driver_log_oracle(adapter, "query")
+            self.assertEqual(verdict[0], "incomplete")
 
 
 if __name__ == "__main__":

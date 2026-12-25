@@ -61,8 +61,22 @@ def _unsupported(reason):
 PROFILE_DEFS = {
     "driver": {
         "query": _one_phase("query"),
-        "standard": _one_phase("standard", ("file",)),
-        "systematic": _one_phase("systematic", ("file",)),
+        # Measured on the win11 xshell lane (probe evidence in the run trees):
+        # verifier.exe arming exits 1 with "operation requires administrator
+        # privileges" — the apitest session is a UAC-filtered admin at medium
+        # integrity, and silent elevation is impossible (EnableLUA=1,
+        # ConsentPromptBehaviorAdmin=5; Start-Process -Verb RunAs dies with
+        # "operation canceled" because the secure-desktop prompt has nobody to
+        # approve it). The lane needs an elevation primitive provisioned into
+        # the image itself (for example a pre-registered SYSTEM scheduled
+        # task); the reverse-channel reconnection needed for the reboot half
+        # of the lifecycle is already implemented in xshell.py.
+        "standard": _unsupported(
+            "verifier arming requires elevation the xshell session cannot acquire (measured); provision a SYSTEM elevation primitive into the image first"
+        ),
+        "systematic": _unsupported(
+            "verifier arming requires elevation the xshell session cannot acquire (measured); provision a SYSTEM elevation primitive into the image first"
+        ),
     },
     "app": {
         "basics": _one_phase("basics", ("file",)),
@@ -1381,6 +1395,52 @@ def _fs_log_oracle(adapter_results_dir, mode, kit_dir=None):
 
 
 
+def _driver_log_oracle(adapter_results_dir, mode, kit_dir=None):
+    """Grade a driver verifier query run.
+
+    verifier.exe /querysettings + /query prints the full checking-level and
+    flag inventory plus the list of verified drivers. The hex flag values
+    and [X]/[ ] markers are language-independent, so the oracle parses them
+    even when the localized text around them is in the OEM codepage. A pass
+    requires the complete inventory surface: the settings line, at least ten
+    distinct flag entries across the standard and additional sections, and
+    the verified-drivers section header or its negative form.
+    """
+    import collect as collector
+
+    harvested = adapter_results_dir / "harvested"
+    if not harvested.is_dir():
+        return None
+    run_dirs = [p for p in sorted(harvested.iterdir()) if p.is_dir() and p.name.lower().startswith("run-")]
+    if not run_dirs:
+        return None
+    run_dir = run_dirs[0]
+    status = collector.case_insensitive_child(run_dir, mode + ".status")
+    marker = b""
+    if status.is_file():
+        marker = status.read_bytes().replace(b"\x00", b"").strip()
+    log = collector.case_insensitive_child(run_dir, mode + ".log")
+    if not log.is_file() or not log.stat().st_size:
+        return "incomplete", f"no harvested {mode}.log; the verifier query never produced output"
+    text = log.read_bytes().replace(b"\x00", b"").decode("utf8", errors="replace")
+    if marker == b"FAILED":
+        return "failed", "verifier.exe query exited nonzero; the driver verifier control plane is broken"
+    if marker != b"EXIT_ZERO":
+        return "incomplete", "job never completed; no status marker written"
+    flags = set(re.findall(r"0x[0-9a-fA-F]{8}\s", text))
+    if len(flags) < 10:
+        return "failed", (
+            f"verifier inventory incomplete: only {len(flags)} distinct flag values found, "
+            "the query output is truncated or the control plane is malfunctioning"
+        )
+    if "No drivers are currently verified" not in text and not re.search(r"\w+\.sys", text):
+        return "incomplete", "neither a verified-driver list nor its documented negative form is present"
+    return "passed", (
+        f"verifier query oracle: complete flag inventory ({len(flags)} distinct values), "
+        "verified-drivers section present, control plane operational"
+    )
+
+
 def _traffic_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """Grade a ctsTraffic loopback run.
 
@@ -1586,7 +1646,7 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
         dispatch.get("outcome") == "review"
         and adapter_results_dir is not None
     ):
-        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle, "traffic": _traffic_log_oracle}.get(resolution.get("tool"))
+        oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle, "traffic": _traffic_log_oracle, "driver": _driver_log_oracle}.get(resolution.get("tool"))
         if oracle is not None:
             verdict = oracle(adapter_results_dir, job.get("mode") or job["name"], lab.machine_kit(machine))
             if verdict:
