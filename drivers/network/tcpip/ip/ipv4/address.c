@@ -16,7 +16,7 @@ AddrDescribe(PIP_ADDRESS Address, PCHAR Buffer)
     if (!Address)
         return "<null>";
     if (Address->Type == IP_ADDRESS_V4)
-        ip_addr_set_ip4_u32(&Ip, Address->Address.IPv4Address);
+        ip_addr_set_ip4_u32_val(Ip, Address->Address.IPv4Address);
     else if (Address->Type == IP_ADDRESS_V6)
     {
         ip_addr_set_zero_ip6(&Ip);
