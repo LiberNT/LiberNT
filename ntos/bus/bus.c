@@ -63,6 +63,7 @@ LbpAttach(PDRIVER_OBJECT Driver, PDEVICE_OBJECT Physical, BOOLEAN Pci)
         Parent = Physical->DeviceExtension;
         ASSERT(!Parent->Fdo);
         Bus->Node = Parent->Node;
+        Bus->NativeExpress = Parent->NativeExpress;
         Bus->Segment = Parent->Segment;
         Bus->BusNumber = Parent->BusNumber;
         Bus->LastBus = Parent->LastBus;
@@ -120,6 +121,7 @@ LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child)
     Device->BusNumber = Bus->BusNumber;
     Device->Segment = Bus->Segment;
     Device->Bridge = Bus->Bridge;
+    Device->NativeExpress = Bus->NativeExpress;
     Object->Flags |= DO_BUS_ENUMERATED_DEVICE;
     InsertTailList(&Bus->Children, &Device->Link);
     *Child = Device;

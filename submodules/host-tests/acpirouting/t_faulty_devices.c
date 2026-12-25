@@ -134,6 +134,50 @@ CheckRoutes(VOID)
     LbpReleaseAml();
 }
 
+static VOID
+CheckOsc(VOID)
+{
+    static const struct
+    {
+        ULONG Calls, Status, Requested, Granted;
+        BOOLEAN Failed;
+    } Cases[] =
+    {
+        {2, 0, 16, 16, FALSE},
+        {2, 16, 0, 0, FALSE},
+        {1, 3, 16, 0, TRUE},
+        {1, 0, 16, 0, TRUE},
+        {2, 4, 16, 0, TRUE},
+        {2, 8, 16, 0, TRUE},
+        {2, 0, 16, 0, TRUE},
+        {2, 0, 16, 0, TRUE},
+        {2, 16, 16, 0, FALSE},
+        {2, 0, 16, 16, FALSE},
+        {2, 0, 16, 0, TRUE},
+    };
+    AML_NODE *Mode = Firmware("\\_SB.PCIF.MODE"), *Calls = Firmware("\\_SB.PCIF.CALL");
+    ULONG I;
+
+    for (I = 0; I < RTL_NUMBER_OF(Cases); ++I)
+    {
+        const HAL_ACPI_PCI_OSC_INFO *Osc = &Roots[1].Osc;
+
+        Mode->Value.Number = I;
+        Calls->Value.Number = 0;
+        HOST_CHECK(Scan() == STATUS_SUCCESS && RootCount == 2);
+        HOST_CHECK(!Roots[0].Osc.Evaluated && !Roots[0].Osc.ControlGranted);
+        HOST_CHECK(Osc->Evaluated && Osc->SupportSet == 0x11);
+        HOST_CHECK(Osc->Failed == Cases[I].Failed);
+        HOST_CHECK(Osc->StatusFlags == Cases[I].Status);
+        HOST_CHECK(Osc->ControlRequest == Cases[I].Requested);
+        HOST_CHECK(Osc->ControlGranted == Cases[I].Granted);
+        HOST_CHECK(((PBUS_DEVICE)Firmware("\\_SB.PCIF")->Binding)->NativeExpress == !!Cases[I].Granted);
+        HOST_CHECK(Scan() == STATUS_SUCCESS && RootCount == 2);
+        HOST_CHECK(Calls->Value.Number == Cases[I].Calls);
+        Forget();
+    }
+}
+
 int
 main(void)
 {
@@ -180,6 +224,7 @@ main(void)
     HOST_CHECK(Scan() == STATUS_SUCCESS && Children == Total);
     Forget();
 
+    CheckOsc();
     LbpFreeHeap(&LbpNamespaceHeap);
     return HOST_CHECK_DONE();
 }

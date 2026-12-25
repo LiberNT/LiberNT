@@ -125,7 +125,7 @@ struct _BUS_DEVICE
 {
     PDEVICE_OBJECT Self, Lower, Physical;
     PBUS_DEVICE Parent, PciRoot, Bridge, NextFunction;
-    BOOLEAN Fdo, Pci, Started, Absent, Reported, Missing, Rescan, AmlStopping;
+    BOOLEAN Fdo, Pci, NativeExpress, Started, Absent, Reported, Missing, Rescan, AmlStopping;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX Lock;
     LIST_ENTRY Children, Link;
@@ -253,6 +253,8 @@ PCM_RESOURCE_LIST LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber
 VOID LbpFreeHeap(BUS_HEAP *Heap);
 VOID LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap);
 BOOLEAN LbpRegionRegistration(PBUS_DEVICE Bus, AML_NODE *Node, ULONG Space, BOOLEAN Available);
+VOID LbpPlatformOsc(AML_CONTEXT *Context);
+VOID LbpPciOsc(AML_CONTEXT *Context, AML_NODE *Node, HAL_ACPI_PCI_OSC_INFO *Osc);
 VOID LbpAcquireAml(VOID);
 VOID LbpReleaseAml(VOID);
 VOID LbpStopAml(PBUS_DEVICE Device, BOOLEAN Stopping);

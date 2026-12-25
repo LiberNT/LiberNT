@@ -88,6 +88,7 @@ endif()
 set(_bus_sources
     ${REACTOS_SOURCE_DIR}/ntos/bus/aml.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/acpi.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/osc.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/acpievent.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/acpiids.c
     ${REACTOS_SOURCE_DIR}/ntos/bus/ec.c

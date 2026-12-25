@@ -340,7 +340,7 @@ if(ACPI_IASL)
         COMMAND ${ACPI_IASL} -oa -p ${THERMAL_AML} ${CMAKE_CURRENT_SOURCE_DIR}/thermal.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/thermal.asl VERBATIM)
     host_c_test(NAME acpi.thermal SOURCE t_thermal.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
-        SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/thermal_enum.h
+        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/thermal_enum.h
             ${CMAKE_CURRENT_BINARY_DIR}/thermal_notify.h ${THERMAL_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${THERMAL_AML}.aml\"")
 
@@ -353,7 +353,7 @@ if(ACPI_IASL)
         COMMAND ${ACPI_IASL} -oa -f -p ${FAULTY_AML} ${CMAKE_CURRENT_SOURCE_DIR}/faulty_devices.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/faulty_devices.asl VERBATIM)
     host_c_test(NAME acpi.faulty_devices SOURCE t_faulty_devices.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
-        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/firmres.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
+        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
             ${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h ${FAULTY_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${FAULTY_AML}.aml\"")
 
@@ -367,7 +367,7 @@ if(ACPI_IASL)
         COMMAND ${ACPI_IASL} -oa -f -D LOADED -p ${UNLOAD_AML}1 ${CMAKE_CURRENT_SOURCE_DIR}/table_unload.asl
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/table_unload.asl VERBATIM)
     host_c_test(NAME acpi.table_unload SOURCE t_table_unload.c COMPONENT ntoskrnl TIMEOUT 30 LIBS pthread
-        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/firmres.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
+        SOURCES ${BUS_DIR}/aml.c ${BUS_DIR}/osc.c ${BUS_DIR}/firmres.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${CMAKE_CURRENT_BINARY_DIR}/faulty_devices.h
             ${CMAKE_CURRENT_BINARY_DIR}/faulty_resources.h ${CMAKE_CURRENT_BINARY_DIR}/table_unload.h ${CMAKE_CURRENT_BINARY_DIR}/table_unload_controller.h
             ${CMAKE_CURRENT_BINARY_DIR}/table_unload_events.h ${UNLOAD_AML}0.aml ${UNLOAD_AML}1.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} ${BUS_DIR}

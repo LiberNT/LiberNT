@@ -1914,6 +1914,8 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context)
     {
         if (!AmlChild(Node, "_BBN") && Root.BusRangePresent)
             Device->BusNumber = Root.Bus = Root.BusStart;
+        LbpPciOsc(Context, Node, &Root.Osc);
+        Device->NativeExpress = !!(Root.Osc.ControlGranted & HAL_ACPI_OSC_CONTROL_EXPRESS_CAP);
         HalpConfigurePciRootBridge(&Root);
     }
     return STATUS_SUCCESS;
@@ -2222,6 +2224,7 @@ LbpPrepareAcpi(PBUS_DEVICE Bus, PCM_RESOURCE_LIST Resources)
         LbpRegisterPciSpace(Bus);
         LbpOpenContext(&Context, &Heap);
         Context.EventDevice = Bus;
+        LbpPlatformOsc(&Context);
         if (!AmlInitializeDevices(&Context))
             DPRINT1("ACPI: an _INI method failed, last error %u\n", Context.Error);
         LbpFreeHeap(&Heap);

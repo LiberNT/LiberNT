@@ -305,6 +305,7 @@ Sleep(BOOLEAN Node, DEVICE_POWER_STATE State, USHORT Flags, UCHAR Version, BOOLE
     *Register(EXPRESS_CONTROL2) = 0x0406;
     Before = Config;
     Device.Pci = TRUE;
+    Device.NativeExpress = TRUE;
     Device.Node = Node ? calloc(1, 4096) : NULL;
     Device.PowerState = PowerDeviceD0;
     Device.Idle.ColdEnabled = Cold;
@@ -405,6 +406,7 @@ Run(PBUS_DEVICE Device, UCHAR Header)
     *Register(EXPRESS_LINK) = 0x0143;
     *Register(EXPRESS_CONTROL2) = 0x0406;
     Device->Pci = TRUE;
+    Device->NativeExpress = TRUE;
     Device->PciConfig = Config;
     Device->PowerState = PowerDeviceD0;
     Waited = 10;
@@ -574,6 +576,18 @@ TestPayload(VOID)
 
     Bridge.Pci = TRUE;
     Bridge.BusNumber = PORT_BUS;
+    Run(&Device, PCI_DEVICE_TYPE);
+    Device.Bridge = &Bridge;
+    Device.NativeExpress = FALSE;
+    AddExpress(&Port, 5, PAYLOAD(2));
+    AddExpress(&Config, 5, PAYLOAD(1));
+    LbpMatchPayload(&Device);
+    HOST_CHECK(*Register(EXPRESS_CONTROL) == PAYLOAD(2));
+    HOST_CHECK(LbpMoveControls(&Device, FALSE));
+    *Register(EXPRESS_CONTROL) = 0;
+    HOST_CHECK(LbpMoveControls(&Device, TRUE));
+    HOST_CHECK(*Register(EXPRESS_CONTROL) == PAYLOAD(2));
+
     for (Above = 0; Above <= 5; ++Above)
         for (Supported = 0; Supported <= 5; ++Supported)
             for (Now = 0; Now <= Supported; ++Now)

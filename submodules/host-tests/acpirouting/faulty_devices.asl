@@ -61,6 +61,28 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "FAULTDEV", 1)
         {
             Name (_HID, EisaId ("PNP0A03"))
             Method (_BBN) { Return (FAIL (Zero)) }
+            Name (MODE, Zero)
+            Name (CALL, Zero)
+            Method (_OSC, 4, Serialized)
+            {
+                CALL++
+                CreateDWordField (Arg3, 0, STAT)
+                CreateDWordField (Arg3, 8, CTRL)
+                If (MODE == 1) { CTRL = Zero STAT |= 0x10 }
+                If (MODE == 2) { STAT |= 2 }
+                If (MODE == 3) { Return (Buffer (8) {}) }
+                If (!(STAT & One))
+                {
+                    If (MODE == 4) { STAT |= 4 }
+                    If (MODE == 5) { STAT |= 8 }
+                    If (MODE == 6) { Return (Zero) }
+                    If (MODE == 7) { Return (Buffer (11) {}) }
+                    If (MODE == 8) { CTRL = Zero STAT |= 0x10 }
+                    If (MODE == 9) { CTRL = Ones }
+                    If (MODE == 10) { Return (Buffer (16) {}) }
+                }
+                Return (Arg3)
+            }
             Method (_CRS) { Return (GIVE (One)) }
             Name (_PRT, Package ()
             {
