@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_where_option_errors(void);
 extern void func_attrib(void);
 extern void func_choice(void);
 extern void func_comp(void);
@@ -19,10 +20,10 @@ extern void func_timeout(void);
 extern void func_tzutil(void);
 extern void func_wmic(void);
 extern void func_xcopy(void);
-extern void func_where_option_errors(void);
 
 const struct test winetest_testlist[] =
 {
+    { "where_option_errors", func_where_option_errors },
     { "attrib", func_attrib },
     { "choice", func_choice },
     { "comp", func_comp },
@@ -41,6 +42,5 @@ const struct test winetest_testlist[] =
     { "tzutil", func_tzutil },
     { "wmic", func_wmic },
     { "xcopy", func_xcopy },
-    { "where_option_errors", func_where_option_errors },
     { 0, 0 }
 };
