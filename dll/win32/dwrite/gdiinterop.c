@@ -665,6 +665,21 @@ static ULONG WINAPI gdiinterop_AddRef(IDWriteGdiInterop1 *iface)
     return refcount;
 }
 
+BOOL gdiinterop_addref_if_alive(IDWriteGdiInterop1 *iface)
+{
+    struct gdiinterop *interop = impl_from_IDWriteGdiInterop1(iface);
+    LONG refcount = ReadNoFence(&interop->refcount), previous;
+
+    while (refcount)
+    {
+        previous = InterlockedCompareExchange(&interop->refcount, refcount + 1, refcount);
+        if (previous == refcount)
+            return TRUE;
+        refcount = previous;
+    }
+    return FALSE;
+}
+
 static ULONG WINAPI gdiinterop_Release(IDWriteGdiInterop1 *iface)
 {
     struct gdiinterop *interop = impl_from_IDWriteGdiInterop1(iface);
