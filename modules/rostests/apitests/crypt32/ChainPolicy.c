@@ -333,45 +333,46 @@ static const BYTE NamesLeafCert[] =
     0x37, 0xc2, 0x93, 0xee, 0x7b, 0xad, 0x6c, 0x12,
 };
 
-#define NAME_ERROR  { CERT_E_INVALID_NAME, CERT_E_INVALID_NAME }
-#define SCOPE_ERROR { CERT_E_INVALID_POLICY, CERT_E_INVALID_POLICY }
+#define NAME_ERROR  { CERT_E_INVALID_NAME, CERT_E_INVALID_NAME, CERT_E_CN_NO_MATCH }
+#define SCOPE_ERROR { CERT_E_INVALID_POLICY, CERT_E_INVALID_POLICY, CERT_E_PURPOSE }
 
-enum { BASE, AUTHENTICODE, POLICIES };
+enum { BASE, AUTHENTICODE, SSL, POLICIES };
 
-static const LPCSTR Policies[POLICIES] = { CERT_CHAIN_POLICY_BASE, CERT_CHAIN_POLICY_AUTHENTICODE };
+static const LPCSTR Policies[POLICIES] = { CERT_CHAIN_POLICY_BASE, CERT_CHAIN_POLICY_AUTHENTICODE, CERT_CHAIN_POLICY_SSL };
 
 static const struct
 {
     DWORD Error;
     DWORD Result[POLICIES];
     DWORD Ignore;
+    DWORD SslIgnore;
 } Errors[] =
 {
-    { CERT_TRUST_IS_NOT_SIGNATURE_VALID, { TRUST_E_CERT_SIGNATURE, TRUST_E_CERT_SIGNATURE } },
-    { CERT_TRUST_IS_UNTRUSTED_ROOT, { CERT_E_UNTRUSTEDROOT, CERT_E_UNTRUSTEDROOT },
-      CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG },
-    { CERT_TRUST_IS_PARTIAL_CHAIN, { CERT_E_CHAINING, CERT_E_CHAINING },
-      CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG },
-    { CERT_TRUST_IS_REVOKED, { CRYPT_E_REVOKED, CERT_E_REVOKED } },
-    { CERT_TRUST_IS_NOT_VALID_FOR_USAGE, { CERT_E_WRONG_USAGE, CERT_E_WRONG_USAGE },
-      CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG },
-    { CERT_TRUST_IS_NOT_TIME_VALID, { CERT_E_EXPIRED, CERT_E_EXPIRED },
-      CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG },
+    { CERT_TRUST_IS_NOT_SIGNATURE_VALID, { TRUST_E_CERT_SIGNATURE, TRUST_E_CERT_SIGNATURE, TRUST_E_CERT_SIGNATURE } },
+    { CERT_TRUST_IS_UNTRUSTED_ROOT, { CERT_E_UNTRUSTEDROOT, CERT_E_UNTRUSTEDROOT, CERT_E_UNTRUSTEDROOT },
+      CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG, SECURITY_FLAG_IGNORE_UNKNOWN_CA },
+    { CERT_TRUST_IS_PARTIAL_CHAIN, { CERT_E_CHAINING, CERT_E_CHAINING, CERT_E_UNTRUSTEDROOT },
+      CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG, SECURITY_FLAG_IGNORE_UNKNOWN_CA },
+    { CERT_TRUST_IS_REVOKED, { CRYPT_E_REVOKED, CERT_E_REVOKED, CRYPT_E_REVOKED } },
+    { CERT_TRUST_IS_NOT_VALID_FOR_USAGE, { CERT_E_WRONG_USAGE, CERT_E_WRONG_USAGE, CERT_E_WRONG_USAGE },
+      CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG, SECURITY_FLAG_IGNORE_WRONG_USAGE },
+    { CERT_TRUST_IS_NOT_TIME_VALID, { CERT_E_EXPIRED, CERT_E_EXPIRED, CERT_E_EXPIRED },
+      CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG, SECURITY_FLAG_IGNORE_CERT_DATE_INVALID },
     { CERT_TRUST_INVALID_NAME_CONSTRAINTS, NAME_ERROR,
-      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG },
+      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG, SECURITY_FLAG_IGNORE_CERT_CN_INVALID },
     { CERT_TRUST_HAS_NOT_SUPPORTED_NAME_CONSTRAINT, NAME_ERROR,
-      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG },
+      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG, SECURITY_FLAG_IGNORE_CERT_CN_INVALID },
     { CERT_TRUST_HAS_NOT_DEFINED_NAME_CONSTRAINT, NAME_ERROR,
-      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG },
+      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG, SECURITY_FLAG_IGNORE_CERT_CN_INVALID },
     { CERT_TRUST_HAS_NOT_PERMITTED_NAME_CONSTRAINT, NAME_ERROR,
-      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG },
+      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG, SECURITY_FLAG_IGNORE_CERT_CN_INVALID },
     { CERT_TRUST_HAS_EXCLUDED_NAME_CONSTRAINT, NAME_ERROR,
-      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG },
+      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG, SECURITY_FLAG_IGNORE_CERT_CN_INVALID },
     { CERT_TRUST_INVALID_POLICY_CONSTRAINTS, SCOPE_ERROR, CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG },
     { CERT_TRUST_NO_ISSUANCE_CHAIN_POLICY, SCOPE_ERROR, CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG },
-    { CERT_TRUST_INVALID_BASIC_CONSTRAINTS, { TRUST_E_BASIC_CONSTRAINTS, TRUST_E_BASIC_CONSTRAINTS },
+    { CERT_TRUST_INVALID_BASIC_CONSTRAINTS, { TRUST_E_BASIC_CONSTRAINTS, TRUST_E_BASIC_CONSTRAINTS, CERT_E_ROLE },
       CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG },
-    { CERT_TRUST_HAS_NOT_SUPPORTED_CRITICAL_EXT, { CERT_E_CRITICAL, CERT_E_CRITICAL },
+    { CERT_TRUST_HAS_NOT_SUPPORTED_CRITICAL_EXT, { CERT_E_CRITICAL, CERT_E_CRITICAL, CERT_E_CRITICAL },
       CERT_CHAIN_POLICY_IGNORE_NOT_SUPPORTED_CRITICAL_EXT_FLAG },
 };
 
@@ -385,11 +386,11 @@ static const struct
     DWORD Result[POLICIES];
 } Leaves[] =
 {
-    { CERT(LeafCert), { NO_ERROR, NO_ERROR } },
-    { CERT(EndLeafCert), { CERT_E_WRONG_USAGE, CERT_E_WRONG_USAGE } },
-    { CERT(EndNoUsageLeafCert), { TRUST_E_BASIC_CONSTRAINTS, TRUST_E_BASIC_CONSTRAINTS } },
-    { CERT(Sub0LeafCert), { TRUST_E_BASIC_CONSTRAINTS, TRUST_E_BASIC_CONSTRAINTS } },
-    { CERT(NamesLeafCert), { CERT_E_INVALID_NAME, CERT_E_INVALID_NAME } },
+    { CERT(LeafCert), { NO_ERROR, NO_ERROR, NO_ERROR } },
+    { CERT(EndLeafCert), { CERT_E_WRONG_USAGE, CERT_E_WRONG_USAGE, CERT_E_WRONG_USAGE } },
+    { CERT(EndNoUsageLeafCert), { TRUST_E_BASIC_CONSTRAINTS, TRUST_E_BASIC_CONSTRAINTS, CERT_E_ROLE } },
+    { CERT(Sub0LeafCert), { TRUST_E_BASIC_CONSTRAINTS, TRUST_E_BASIC_CONSTRAINTS, CERT_E_ROLE } },
+    { CERT(NamesLeafCert), { CERT_E_INVALID_NAME, CERT_E_INVALID_NAME, CERT_E_CN_NO_MATCH } },
 };
 
 static
@@ -398,9 +399,11 @@ Verify(
     _In_ ULONG Policy,
     _In_ PCCERT_CHAIN_CONTEXT Chain,
     _In_ DWORD Flags,
+    _In_ DWORD Checks,
     _Out_ PCERT_CHAIN_POLICY_STATUS Status)
 {
-    CERT_CHAIN_POLICY_PARA Para = { sizeof(Para), Flags };
+    SSL_EXTRA_CERT_CHAIN_POLICY_PARA Ssl = { { sizeof(Ssl) }, AUTHTYPE_SERVER, Checks, L"test.example" };
+    CERT_CHAIN_POLICY_PARA Para = { sizeof(Para), Flags, Policy == SSL ? &Ssl : NULL };
 
     ZeroMemory(Status, sizeof(*Status));
     Status->cbSize = sizeof(*Status);
@@ -443,20 +446,25 @@ TestErrors(
 
                 for (k = 0; k < 3; k++)
                     Elements[k].TrustStatus.dwErrorStatus = j == k ? Errors[i].Error : 0;
-                Verify(Policy, &Chain, 0, &Status);
+                Verify(Policy, &Chain, 0, 0, &Status);
                 ok(Status.dwError == Errors[i].Result[Policy], "result 0x%lx\n", Status.dwError);
                 ok(Status.lChainIndex == 0 && Status.lElementIndex == Element, "chain %ld, element %ld instead of %ld\n",
                    Status.lChainIndex, Status.lElementIndex, Element);
             }
 
-            Verify(Policy, &Chain, ~Errors[i].Ignore & 0xffff, &Status);
+            Verify(Policy, &Chain, ~Errors[i].Ignore & 0xffff, 0, &Status);
             ok(Status.dwError == Errors[i].Result[Policy], "ignoring other errors: result 0x%lx\n", Status.dwError);
             if (Errors[i].Ignore)
             {
                 BOOL Fixed = Policy == AUTHENTICODE && Errors[i].Error == CERT_TRUST_INVALID_BASIC_CONSTRAINTS;
 
-                Verify(Policy, &Chain, Errors[i].Ignore, &Status);
+                Verify(Policy, &Chain, Errors[i].Ignore, 0, &Status);
                 ok(Status.dwError == (Fixed ? TRUST_E_BASIC_CONSTRAINTS : NO_ERROR), "ignored: result 0x%lx\n", Status.dwError);
+            }
+            if (Policy == SSL && Errors[i].SslIgnore)
+            {
+                Verify(Policy, &Chain, 0, Errors[i].SslIgnore, &Status);
+                ok(Status.dwError == NO_ERROR, "ignored by the SSL checks: result 0x%lx\n", Status.dwError);
             }
 
             for (j = i + 1; j < ARRAYSIZE(Errors); j++)
@@ -467,7 +475,7 @@ TestErrors(
                     Elements[k].TrustStatus.dwErrorStatus = Errors[i].Error;
                     Elements[!k].TrustStatus.dwErrorStatus = Errors[j].Error;
                     Elements[2].TrustStatus.dwErrorStatus = 0;
-                    Verify(Policy, &Chain, 0, &Status);
+                    Verify(Policy, &Chain, 0, 0, &Status);
                     ok(Status.dwError == Errors[i].Result[Policy], "with 0x%lx: result 0x%lx\n", Errors[j].Error, Status.dwError);
                 }
             }
@@ -567,7 +575,7 @@ START_TEST(ChainPolicy)
         Chain = BuildChain(Engine, Store, Leaves[i].Certificate, Leaves[i].Size);
         for (Policy = 0; Chain && Policy < POLICIES; Policy++)
         {
-            Verify(Policy, Chain, 0, &Status);
+            Verify(Policy, Chain, 0, 0, &Status);
             ok(Status.dwError == Leaves[i].Result[Policy], "policy %lu: result 0x%lx, expected 0x%lx, chain error 0x%lx\n", Policy,
                Status.dwError, Leaves[i].Result[Policy], Chain->TrustStatus.dwErrorStatus);
         }

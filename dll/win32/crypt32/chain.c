@@ -3906,12 +3906,41 @@ static void dump_ssl_extra_chain_policy_para(HTTPSPolicyCallbackData *sslPara)
     }
 }
 
+#ifdef __LIBERNT__
+static const struct policy_error ssl_policy_errors[] =
+{
+    { CERT_TRUST_IS_NOT_SIGNATURE_VALID, 0, TRUST_E_CERT_SIGNATURE },
+    { CERT_TRUST_IS_UNTRUSTED_ROOT, CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG,
+      CERT_E_UNTRUSTEDROOT },
+    { CERT_TRUST_IS_PARTIAL_CHAIN, CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG,
+      CERT_E_UNTRUSTEDROOT },
+    { CERT_TRUST_IS_CYCLIC, 0, CERT_E_UNTRUSTEDROOT },
+    { CERT_TRUST_IS_REVOKED, 0, CRYPT_E_REVOKED },
+    { CERT_TRUST_IS_NOT_VALID_FOR_USAGE,
+      CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG, CERT_E_WRONG_USAGE },
+    { CERT_TRUST_IS_NOT_TIME_VALID,
+      CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG, CERT_E_EXPIRED },
+    { CERT_TRUST_NAME_CONSTRAINT_ERRORS,
+      CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG, CERT_E_CN_NO_MATCH },
+    { CERT_TRUST_INVALID_POLICY_CONSTRAINTS | CERT_TRUST_NO_ISSUANCE_CHAIN_POLICY,
+      CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG, CERT_E_PURPOSE },
+    { CERT_TRUST_INVALID_BASIC_CONSTRAINTS,
+      CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG, CERT_E_ROLE },
+    { CERT_TRUST_HAS_NOT_SUPPORTED_CRITICAL_EXT,
+      CERT_CHAIN_POLICY_IGNORE_NOT_SUPPORTED_CRITICAL_EXT_FLAG,
+      CERT_E_CRITICAL },
+};
+#endif
+
 static BOOL WINAPI verify_ssl_policy(LPCSTR szPolicyOID,
  PCCERT_CHAIN_CONTEXT pChainContext, PCERT_CHAIN_POLICY_PARA pPolicyPara,
  PCERT_CHAIN_POLICY_STATUS pPolicyStatus)
 {
     HTTPSPolicyCallbackData *sslPara = NULL;
     DWORD checks = 0, baseChecks = 0;
+#ifdef __LIBERNT__
+    DWORD errors;
+#endif
 
     if (pPolicyPara)
     {
@@ -3922,6 +3951,27 @@ static BOOL WINAPI verify_ssl_policy(LPCSTR szPolicyOID,
         dump_ssl_extra_chain_policy_para(sslPara);
     if (sslPara && sslPara->cbSize >= sizeof(HTTPSPolicyCallbackData))
         checks = sslPara->fdwChecks;
+#ifdef __LIBERNT__
+    errors = pChainContext->TrustStatus.dwErrorStatus;
+    if (checks & SECURITY_FLAG_IGNORE_UNKNOWN_CA)
+        baseChecks |= CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG;
+    if (checks & SECURITY_FLAG_IGNORE_CERT_DATE_INVALID)
+        baseChecks |= CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG;
+    if (checks & SECURITY_FLAG_IGNORE_WRONG_USAGE)
+        baseChecks |= CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG;
+    if (checks & SECURITY_FLAG_IGNORE_CERT_CN_INVALID)
+        baseChecks |= CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG;
+    if (checks & SECURITY_FLAG_IGNORE_REVOCATION)
+        errors &= ~(CERT_TRUST_IS_REVOKED | CERT_TRUST_REVOCATION_STATUS_UNKNOWN);
+    if (!find_policy_error(pChainContext, errors, baseChecks, ssl_policy_errors,
+     ARRAY_SIZE(ssl_policy_errors), pPolicyStatus) &&
+     errors & CERT_TRUST_REVOCATION_STATUS_UNKNOWN &&
+     !(baseChecks & CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG) &&
+     find_chain_first_element_with_error(pChainContext,
+     CERT_TRUST_REVOCATION_STATUS_UNKNOWN, &pPolicyStatus->lChainIndex,
+     &pPolicyStatus->lElementIndex))
+        pPolicyStatus->dwError = CRYPT_E_REVOCATION_OFFLINE;
+#else
     pPolicyStatus->lChainIndex = pPolicyStatus->lElementIndex = -1;
     if (pChainContext->TrustStatus.dwErrorStatus &
      CERT_TRUST_IS_NOT_SIGNATURE_VALID)
@@ -3995,6 +4045,7 @@ static BOOL WINAPI verify_ssl_policy(LPCSTR szPolicyOID,
     }
     else
         pPolicyStatus->dwError = NO_ERROR;
+#endif
     /* We only need bother checking whether the name in the end certificate
      * matches if the chain is otherwise okay.
      */
