@@ -517,7 +517,10 @@ Return Value:
 
         if ( FlushType ) {
 
-            (VOID)FatFlushFile( IrpContext, Fcb, FlushType );
+            NTSTATUS Status = FatFlushFile( IrpContext, Fcb, FlushType );
+            if (!NT_SUCCESS(Status)) {
+                FatNormalizeAndRaiseStatus( IrpContext, Status );
+            }
         }
 
         //

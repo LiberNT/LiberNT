@@ -887,6 +887,134 @@ SectionReservedPageFileSparse(void)
 
 static
 void
+SectionReservedPageFileHuge(void)
+{
+    static const ULONG64 Pages[] = { 1ULL << 31, 1ULL << 35, 1ULL << 39 };
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A;
+    MI_MEMORY_INFORMATION Info;
+    PMI_SEGMENT Segment;
+    ULONG64 View = 0x10000000ULL;
+    NTSTATUS Status;
+    ULONG i;
+
+    WorldCreate(&World, 512, 1, 1000);
+    World.Machine.StrictTlb = TRUE;
+    WorldAttachPageFile(&World, 1024);
+    SpaceCreate(&World, 0, &A);
+
+    for (i = 0; i < RTL_NUMBER_OF(Pages); i++)
+    {
+        ULONG64 Far = Pages[i] - 0x10000;
+        ULONG64 Base = 0;
+
+        View = 0x10000000ULL;
+        Status = MiSegmentCreateReserved(&World.System, Pages[i] << PAGE_SHIFT, MI_PROT_READWRITE, NULL, NULL, &Segment);
+        CHECK(NT_SUCCESS(Status));
+        if (!NT_SUCCESS(Status))
+            continue;
+        CHECK(MI_ATOMIC_READ64(&Segment->PageCount) == (LONG64)Pages[i] && SegmentChunks(Segment) == 0);
+        CHECK(!MiSegmentHoldsFrames(Segment));
+
+        CHECK(MiSegmentCommitPages(Segment, 0, Pages[i]) == STATUS_COMMITMENT_LIMIT);
+        CHECK(MiSegmentCommitPages(Segment, 5, 1001) == STATUS_COMMITMENT_LIMIT);
+        CHECK(SegmentChunks(Segment) == 0 && MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+
+        CHECK(NT_SUCCESS(MiMapViewEx(&A, Segment, &Base, Far << PAGE_SHIFT, &View, MI_PROT_READWRITE, 0, ~0ULL, 0, FALSE)));
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base, &Info)));
+        CHECK(Info.State == MI_MEM_RESERVE && Info.RegionSize == View);
+
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Far + 0x2003, 2)));
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Pages[i] - 1, 1)));
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, 0, 1)));
+        CHECK(SegmentChunks(Segment) == 3 && MI_ATOMIC_READ64(&World.System.CommittedPages) == 4);
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Far + 0x2000, 8)));
+        CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 10);
+
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base, &Info)));
+        CHECK(Info.State == MI_MEM_RESERVE && Info.RegionSize == 0x2000ULL << PAGE_SHIFT);
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + (0x2000ULL << PAGE_SHIFT), &Info)));
+        CHECK(Info.State == MI_MEM_COMMIT && Info.RegionSize == 8ULL << PAGE_SHIFT);
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + (0x2008ULL << PAGE_SHIFT), &Info)));
+        CHECK(Info.State == MI_MEM_RESERVE && Info.RegionSize == (0x10000ULL - 0x2009) << PAGE_SHIFT);
+        CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + (0xFFFFULL << PAGE_SHIFT), &Info)));
+        CHECK(Info.State == MI_MEM_COMMIT && Info.RegionSize == PAGE_SIZE);
+
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + (0xFFFFULL << PAGE_SHIFT), 0x5EC0000000000003ULL)));
+        CHECK(UserRead64(&World, 0, Base + (0xFFFFULL << PAGE_SHIFT), &Status) == 0x5EC0000000000003ULL);
+        CHECK(MiSegmentHoldsFrames(Segment));
+        CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
+        MiSegmentDereference(Segment);
+        CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+    }
+
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 512);
+    WorldDestroy(&World);
+}
+
+static
+void
+SectionReservedGrowsTree(void)
+{
+    TEST_WORLD World;
+    PMI_SEGMENT Segment;
+    ULONG64 Pages = 16;
+    ULONG Commits = 0;
+    ULONG64 Page;
+
+    WorldCreate(&World, 512, 1, 1000);
+    CHECK(NT_SUCCESS(MiSegmentCreateReserved(&World.System, Pages << PAGE_SHIFT, MI_PROT_READWRITE, NULL, NULL,
+                                             &Segment)));
+    for (; Pages <= 1ULL << 42; Pages <<= 1)
+    {
+        CHECK(NT_SUCCESS(MiSegmentExtend(Segment, Pages << PAGE_SHIFT)));
+        CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Pages - 1, 1)));
+        CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == (LONG64)++Commits);
+        for (Page = 16; Page <= Pages; Page <<= 1)
+        {
+            CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Page - 1, 1)));
+        }
+        CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == (LONG64)Commits);
+    }
+    MiSegmentDereference(Segment);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+    WorldExpectClean(&World, 512);
+    WorldDestroy(&World);
+}
+
+#ifdef MM_HOST_ALLOC_TEST
+static
+void
+SectionReservedCommitAllocationFailure(void)
+{
+    TEST_WORLD World;
+    PMI_SEGMENT Segment;
+    ULONG Allocated;
+
+    WorldCreate(&World, 512, 1, 3000);
+    CHECK(NT_SUCCESS(MiSegmentCreateReserved(&World.System, 1ULL << 43, MI_PROT_READWRITE, NULL, NULL, &Segment)));
+    CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, 16, 1)));
+    MiHostFailAllocationSize = sizeof(MI_CHUNK_INDEX);
+    CHECK(MiSegmentCommitPages(Segment, 16, 2048) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(MiHostFailAllocationSize == 0);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 1 && Segment->CommitCharge == 1);
+    MiHostFailAllocationSize = 32 * sizeof(PVOID);
+    CHECK(MiSegmentCommitPages(Segment, 1ULL << 30, 1) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(MiHostFailAllocationSize == 0);
+    Allocated = SegmentChunks(Segment);
+    CHECK(Allocated == 1 && MI_ATOMIC_READ64(&World.System.CommittedPages) == 1);
+    CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, 16, 2048)));
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 2048);
+    MiSegmentDereference(Segment);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+    WorldExpectClean(&World, 512);
+    WorldDestroy(&World);
+}
+#endif
+
+static
+void
 SectionCopyOnWrite(void)
 {
     TEST_WORLD World;
@@ -2582,6 +2710,113 @@ SectionPurgeFlushWriterNoCycle(void)
     WorldDestroy(&World);
 }
 
+typedef struct _SECTION_FLUSH_IN_FLIGHT
+{
+    TEST_FILE File;
+    PMI_SYSTEM System;
+    ULONG Frame;
+    ULONG Finished;
+    BOOLEAN Busy;
+    NTSTATUS Status;
+} SECTION_FLUSH_IN_FLIGHT;
+
+static
+NTSTATUS
+SectionFlushInFlightRead(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    return TestFileOps.Read(&((SECTION_FLUSH_IN_FLIGHT *)Context)->File, Offset, Length, Buffer);
+}
+
+static
+NTSTATUS
+SectionFlushInFlightWrite(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    return TestFileOps.Write(&((SECTION_FLUSH_IN_FLIGHT *)Context)->File, Offset, Length, Buffer);
+}
+
+static
+NTSTATUS
+SectionFlushInFlightAcquire(PVOID Context, ULONG64 EndingOffset, PVOID *Token)
+{
+    UNREFERENCED_PARAMETER(EndingOffset);
+    *Token = NULL;
+    return ((SECTION_FLUSH_IN_FLIGHT *)Context)->Busy ? STATUS_CANT_WAIT : STATUS_SUCCESS;
+}
+
+static
+void
+SectionFlushInFlightFinish(PVOID Context)
+{
+    SECTION_FLUSH_IN_FLIGHT *State = Context;
+
+    if (State->Finished++ == 0)
+        State->Status = MiWritePrototypePage(State->System, State->Frame);
+}
+
+static
+void
+SectionFlushWaitsForWriter(void)
+{
+    ULONG Pages, Busy;
+
+    for (Pages = 1; Pages <= 3; Pages += 2)
+    {
+        for (Busy = 0; Busy < 2; Busy++)
+        {
+            MI_FILE_OPS Ops = { .Read = SectionFlushInFlightRead, .Write = SectionFlushInFlightWrite,
+                                .AcquireForModWrite = SectionFlushInFlightAcquire };
+            SECTION_FLUSH_IN_FLIGHT State = {0};
+            MI_ADDRESS_SPACE Space;
+            PMI_SEGMENT Segment;
+            TEST_WORLD World;
+            ULONG64 Base = 0;
+            NTSTATUS Status;
+            ULONG i;
+
+            WorldCreate(&World, 256, 1, 100000);
+            FileCreate(&State.File, KB64);
+            SpaceCreate(&World, 0, &Space);
+            State.System = &World.System;
+            State.Busy = (BOOLEAN)Busy;
+            CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, KB64, MI_PROT_READWRITE,
+                                             &Ops, &State, NULL, 0, &Segment)));
+            CHECK(NT_SUCCESS(Map(&Space, Segment, &Base, 0, KB64, MI_PROT_READWRITE)));
+            for (i = 0; i < Pages; i++)
+                CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + i * PAGE_SIZE, 0x1111 + i)));
+            CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
+
+            State.Frame = MiPfnTakeModified(&World.System.Pfn, TRUE);
+            CHECK(State.Frame != MI_FRAME_INVALID);
+            MiHostPauseHook = SectionFlushInFlightFinish;
+            MiHostPauseHookContext = &State;
+            CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, KB64)));
+            MiHostPauseHook = NULL;
+            CHECK(State.Finished == 1);
+            for (i = 0; i < Pages; i++)
+                CHECK(*(ULONG64 *)(State.File.Data + i * PAGE_SIZE) == 0x1111 + i);
+            if (State.Finished == 0)
+                SectionFlushInFlightFinish(&State);
+            CHECK(State.Status == STATUS_CANT_WAIT);
+
+            for (i = 0; i < Pages; i++)
+                *(ULONG64 *)(State.File.Data + i * PAGE_SIZE) = 0x2222 + i;
+            CHECK(MiSegmentPurgeUnmodified(Segment, 0, KB64));
+            Base = 0;
+            CHECK(NT_SUCCESS(Map(&Space, Segment, &Base, 0, KB64, MI_PROT_READONLY)));
+            for (i = 0; i < Pages; i++)
+                CHECK(UserRead64(&World, 0, Base + i * PAGE_SIZE, &Status) == 0x2222 + i && NT_SUCCESS(Status));
+
+            SpaceDestroy(&World, 0, &Space);
+            MiSegmentDereference(Segment);
+            for (i = 0; i < Pages; i++)
+                CHECK(*(ULONG64 *)(State.File.Data + i * PAGE_SIZE) == 0x2222 + i);
+            WorldExpectClean(&World, 256);
+            FileDestroy(&State.File);
+            WorldDestroy(&World);
+        }
+    }
+}
+
 static PMI_PTE SectionDirtySlot;
 
 static void
@@ -2766,6 +3001,210 @@ SectionPrefetchClusters(void)
     WorldDestroy(&World);
 }
 
+typedef struct _READ_RACE
+{
+    TEST_FILE File;
+    TEST_WORLD *World;
+    PMI_ADDRESS_SPACE Space;
+    PMI_SEGMENT Segment;
+    void (*During)(struct _READ_RACE *Race);
+    ULONG Calls, UnderLock, Raced;
+} READ_RACE;
+
+/* the read has its data, and nobody but its caller knows that yet */
+static void
+ReadRaceStep(READ_RACE *Race)
+{
+    void (*During)(READ_RACE *Race) = Race->During;
+
+    Race->Calls++;
+    if (!MI_MUTEX_TRY_ACQUIRE(&Race->Segment->Lock))
+    {
+        Race->UnderLock++;
+        return;
+    }
+    MI_MUTEX_RELEASE(&Race->Segment->Lock);
+    if (During != NULL)
+    {
+        Race->During = NULL;
+        Race->Raced++;
+        During(Race);
+    }
+}
+
+static NTSTATUS
+ReadRaceRead(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    READ_RACE *Race = Context;
+    NTSTATUS Status = TestFileOps.Read(&Race->File, Offset, Length, Buffer);
+
+    ReadRaceStep(Race);
+    return Status;
+}
+
+static NTSTATUS
+ReadRaceWrite(PVOID Context, ULONG64 Offset, ULONG Length, PVOID Buffer)
+{
+    READ_RACE *Race = Context;
+
+    return TestFileOps.Write(&Race->File, Offset, Length, Buffer);
+}
+
+static NTSTATUS
+ReadRaceReadPages(PVOID Context, ULONG64 Offset, const ULONG *Frames, ULONG Count, PULONG Transferred)
+{
+    READ_RACE *Race = Context;
+    ULONG i;
+
+    CHECK(Offset + Count * PAGE_SIZE <= Race->File.Size);
+    for (i = 0; i < Count; i++)
+    {
+        PVOID Buffer = MiArchMapFrame(Frames[i]);
+        memcpy(Buffer, Race->File.Data + Offset + i * PAGE_SIZE, PAGE_SIZE);
+        MiArchUnmapFrame(Buffer);
+    }
+    *Transferred = Count * PAGE_SIZE;
+    ReadRaceStep(Race);
+    return STATUS_SUCCESS;
+}
+
+static void
+ReadRacePurge(READ_RACE *Race)
+{
+    memset(Race->File.Data, 0x5A, 4 * PAGE_SIZE);
+    CHECK(MiSegmentPurgeUnmodified(Race->Segment, 0, 4 * PAGE_SIZE));
+}
+
+static void
+ReadRaceOtherReader(READ_RACE *Race)
+{
+    CHECK(NT_SUCCESS(MiSegmentMakeResident(Race->Segment, 0, PAGE_SIZE)));
+    CHECK(MiSegmentIsResident(Race->Segment, 0, PAGE_SIZE));
+}
+
+/* a page comes in, changes, is written and is taken for other uses: its prototype looks as if nothing had happened */
+static void
+ReadRaceChange(READ_RACE *Race, BOOLEAN ModifiedWriter)
+{
+    PMI_PFN_DATABASE Pfn = &Race->World->System.Pfn;
+    ULONG Taken[256], Count = 0;
+    ULONG64 Base = 0;
+
+    CHECK(NT_SUCCESS(Map(Race->Space, Race->Segment, &Base, 0, 0, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(UserWrite64(Race->World, 0, Base, 0x1122334455667788ULL)));
+    CHECK(NT_SUCCESS(MiUnmapView(Race->Space, Base)));
+    CHECK(MiSegmentIsResident(Race->Segment, 0, PAGE_SIZE));
+    if (ModifiedWriter)
+        MiWriteModifiedPages(&Race->World->System, 16);
+    else
+        CHECK(NT_SUCCESS(MiSegmentFlush(Race->Segment, 0, PAGE_SIZE)));
+    CHECK(*(ULONG64 *)Race->File.Data == 0x1122334455667788ULL);
+    while (Count < RTL_NUMBER_OF(Taken) && (Taken[Count] = MiPfnAllocatePage(Pfn, 0)) != MI_FRAME_INVALID)
+        Count++;
+    CHECK(Count < RTL_NUMBER_OF(Taken));
+    while (Count != 0)
+        MiPfnShareDecrement(Pfn, Taken[--Count], TRUE);
+    CHECK(!MiSegmentIsResident(Race->Segment, 0, PAGE_SIZE));
+}
+
+static void
+ReadRaceFlush(READ_RACE *Race)
+{
+    ReadRaceChange(Race, FALSE);
+}
+
+static void
+ReadRaceModifiedWriter(READ_RACE *Race)
+{
+    ReadRaceChange(Race, TRUE);
+}
+
+static void
+ReadRaceExtend(READ_RACE *Race)
+{
+    CHECK(NT_SUCCESS(MiSegmentExtend(Race->Segment, 4 * PAGE_SIZE)));
+}
+
+static
+void
+SectionReadWithoutLock(void)
+{
+    static const struct
+    {
+        void (*During)(READ_RACE *Race);
+        ULONG64 Size;
+        ULONG Calls;
+    } Cases[] =
+    {
+        { NULL, 4 * PAGE_SIZE, 1 },
+        { ReadRacePurge, 4 * PAGE_SIZE, 2 },
+        { ReadRaceOtherReader, 4 * PAGE_SIZE, 2 },
+        { ReadRaceFlush, 4 * PAGE_SIZE, 3 },
+        { ReadRaceModifiedWriter, 4 * PAGE_SIZE, 3 },
+        { ReadRaceExtend, 0x100, 2 },
+    };
+    ULONG Case, Clustered;
+
+    for (Case = 0; Case < RTL_NUMBER_OF(Cases); Case++)
+    {
+        for (Clustered = 0; Clustered < 2; Clustered++)
+        {
+            ULONG Pages = Clustered && Cases[Case].Size >= 4 * PAGE_SIZE ? 4 : 1;
+            TEST_WORLD World;
+            READ_RACE Race = {0};
+            MI_FILE_OPS Ops = { .Read = ReadRaceRead, .Write = ReadRaceWrite };
+            MI_ADDRESS_SPACE Space;
+            ULONG64 Base = 0;
+            NTSTATUS Status;
+            ULONG Bad = 0, i;
+
+            WorldCreate(&World, 128, 1, 100000);
+            FileCreate(&Race.File, 4 * PAGE_SIZE);
+            SpaceCreate(&World, 0, &Space);
+            if (Clustered)
+                Ops.ReadPages = ReadRaceReadPages;
+            CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, Cases[Case].Size, MI_PROT_READWRITE,
+                                             &Ops, &Race, NULL, 0, &Race.Segment)));
+            Race.World = &World;
+            Race.Space = &Space;
+            Race.During = Cases[Case].During;
+
+            CHECK(NT_SUCCESS(MiSegmentMakeResident(Race.Segment, 0, Pages * PAGE_SIZE)));
+            CHECK(Race.UnderLock == 0);
+            CHECK(Race.Raced == (Cases[Case].During != NULL));
+            CHECK(Clustered || Race.Calls == Cases[Case].Calls);
+            CHECK(IsListEmpty(&Race.Segment->Reads));
+            CHECK(MiSegmentIsResident(Race.Segment, 0, Pages * PAGE_SIZE));
+            CHECK(NT_SUCCESS(Map(&Space, Race.Segment, &Base, 0, 0, MI_PROT_READONLY)));
+            for (i = 0; i < Pages * PAGE_SIZE; i += sizeof(ULONG64))
+                Bad += UserRead64(&World, 0, Base + i, &Status) !=
+                       (i < (ULONG64)Race.Segment->SizeInBytes ? *(ULONG64 *)(Race.File.Data + i) : 0);
+            CHECK(Bad == 0);
+            CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
+
+            /* the same through a page fault, and a read that fails leaves nothing behind */
+            CHECK(MiSegmentPurge(Race.Segment, 0, 0));
+            Base = 0;
+            CHECK(NT_SUCCESS(Map(&Space, Race.Segment, &Base, 0, 0, MI_PROT_READONLY)));
+            if (Cases[Case].During == ReadRacePurge || Cases[Case].During == ReadRaceOtherReader)
+                Race.During = Cases[Case].During;
+            CHECK(UserRead64(&World, 0, Base, &Status) == *(ULONG64 *)Race.File.Data && NT_SUCCESS(Status));
+            CHECK(Race.UnderLock == 0 && Race.During == NULL);
+            CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
+            CHECK(MiSegmentPurge(Race.Segment, 0, 0));
+            MI_ATOMIC_ADD32(&Race.File.FailReads, 1);
+            CHECK(Clustered || !NT_SUCCESS(MiSegmentMakeResident(Race.Segment, 0, PAGE_SIZE)));
+            CHECK(IsListEmpty(&Race.Segment->Reads));
+
+            MiSegmentDereference(Race.Segment);
+            SpaceDestroy(&World, 0, &Space);
+            WorldExpectClean(&World, 128);
+            FileDestroy(&Race.File);
+            WorldDestroy(&World);
+        }
+    }
+}
+
 static
 void
 SectionCacheViewPrefault(void)
@@ -2830,6 +3269,7 @@ TestSection(void)
 {
     SectionPrefetchVirtualRange();
     SectionPrefetchClusters();
+    SectionReadWithoutLock();
     SectionTrimConcurrentDirty();
     SectionWriterAdmission();
     SectionVadCache();
@@ -2837,6 +3277,7 @@ TestSection(void)
     SectionUnmapBatch();
     SectionPurgeWaitsForWriter();
     SectionPurgeFlushWriterNoCycle();
+    SectionFlushWaitsForWriter();
     SectionFullUnmapBatches();
     SectionSharedDataFile();
     SectionSparseDataFile();
@@ -2844,6 +3285,11 @@ TestSection(void)
     SectionViewCommitCompatibility();
     SectionReservedPageFile();
     SectionReservedPageFileSparse();
+    SectionReservedPageFileHuge();
+    SectionReservedGrowsTree();
+#ifdef MM_HOST_ALLOC_TEST
+    SectionReservedCommitAllocationFailure();
+#endif
     SectionCopyOnWrite();
     SectionCopyOnWriteOwnerCharge();
     SectionSystemSpaceView();

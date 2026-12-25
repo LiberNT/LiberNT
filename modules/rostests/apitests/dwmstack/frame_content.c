@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that only black pixels of a client-extended frame show the material and other colours stay opaque
+ * PURPOSE:     Check how painted colours blend with an extended window frame
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -9,43 +9,115 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
+#include <dwm/settings.h>
 
-typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
-typedef HRESULT (WINAPI *PFN_DWM_IS_COMPOSITION_ENABLED)(BOOL *);
-typedef HRESULT (WINAPI *PFN_DWM_EXTEND_FRAME)(HWND, const MARGINS *);
+#define FRAME_BACKDROP_TYPE 38
+#define FRAME_DARK_MODE     20
+#define FRAME_BACK          RGB(200, 60, 30)
+#define FRAME_CELL          24
+#define FRAME_BAND          40
+#define FRAME_TOLERANCE     4
 
-#define CONTENT_KEY   RGB(0xEE, 0xF4, 0xFD)
-#define CONTENT_NEAR  RGB(0xE8, 0xEE, 0xF7)
-#define CONTENT_BACK  RGB(200, 40, 40)
-#define CONTENT_BAND  60
+enum { CellBlack, CellGdi, CellDibEmpty, CellDibZero, CellDibHalf, CellDibOpaque, CellCount };
+
+/* Premultiplied, as DWM reads it; black and the GDI colour carry no alpha */
+static const struct
+{
+    PCSTR Name;
+    BOOL Gdi;
+    BYTE Alpha, Red, Green, Blue;
+} FrameCells[CellCount] =
+{
+    { "GDI black", TRUE, 0, 0, 0, 0 },
+    { "GDI colour", TRUE, 0, 64, 96, 128 },
+    { "bitmap with alpha 0 and no colour", FALSE, 0, 0, 0, 0 },
+    { "bitmap with alpha 0 and a colour", FALSE, 0, 64, 96, 128 },
+    { "bitmap with alpha 128", FALSE, 128, 32, 48, 64 },
+    { "bitmap with alpha 255", FALSE, 255, 64, 96, 128 },
+};
+
+static const struct
+{
+    PCSTR Name;
+    int Type;
+    BOOL Dark;
+    BOOL Activate;
+} FrameCases[] =
+{
+    { "no material, light", 1, FALSE, FALSE },
+    { "no material, light, active", 1, FALSE, TRUE },
+    { "no material, dark", 1, TRUE, FALSE },
+    { "no material, dark, active", 1, TRUE, TRUE },
+    { "Mica, light", 2, FALSE, FALSE },
+    { "Mica, dark", 2, TRUE, FALSE },
+    { "Acrylic, light", 3, FALSE, FALSE },
+    { "Acrylic, dark", 3, TRUE, FALSE },
+    { "Tabbed, light", 4, FALSE, FALSE },
+    { "Tabbed, dark", 4, TRUE, FALSE },
+};
+
+static VOID
+PaintCell(HDC Dc, int Index, int Height)
+{
+    RECT Rect = { Index * FRAME_CELL, 0, (Index + 1) * FRAME_CELL, Height };
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 1, 1, 1, 32, BI_RGB } };
+    DWORD Pixel = ((DWORD)FrameCells[Index].Alpha << 24) | ((DWORD)FrameCells[Index].Red << 16) |
+                  ((DWORD)FrameCells[Index].Green << 8) | FrameCells[Index].Blue;
+
+    if (FrameCells[Index].Gdi)
+    {
+        HBRUSH Brush = CreateSolidBrush(RGB(FrameCells[Index].Red, FrameCells[Index].Green, FrameCells[Index].Blue));
+
+        FillRect(Dc, &Rect, Brush);
+        DeleteObject(Brush);
+    }
+    else
+    {
+        HDC Memory = CreateCompatibleDC(Dc);
+        PDWORD Bits = NULL;
+        HBITMAP Bitmap;
+        HGDIOBJ Old;
+        int i;
+
+        Info.bmiHeader.biWidth = FRAME_CELL;
+        Info.bmiHeader.biHeight = -Height;
+        Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+        if (Bitmap)
+        {
+            for (i = 0; i < FRAME_CELL * Height; i++)
+                Bits[i] = Pixel;
+            Old = SelectObject(Memory, Bitmap);
+            BitBlt(Dc, Rect.left, 0, FRAME_CELL, Height, Memory, 0, 0, SRCCOPY);
+            SelectObject(Memory, Old);
+            DeleteObject(Bitmap);
+        }
+        DeleteDC(Memory);
+    }
+}
 
 static LRESULT CALLBACK
-ContentWndProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+FrameWndProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     if (Message == WM_PAINT)
     {
         PAINTSTRUCT Paint;
         HDC Dc = BeginPaint(Window, &Paint);
-        RECT Client, Rect;
-        HBRUSH Brush;
+        RECT Client;
+        int i;
 
         GetClientRect(Window, &Client);
         if (GetWindowLongPtrW(Window, GWLP_USERDATA))
         {
-            Brush = CreateSolidBrush(CONTENT_BACK);
+            HBRUSH Brush = CreateSolidBrush(FRAME_BACK);
+
             FillRect(Dc, &Client, Brush);
             DeleteObject(Brush);
         }
         else
         {
-            SetRect(&Rect, 0, 0, Client.right / 2, CONTENT_BAND);
-            FillRect(Dc, &Rect, (HBRUSH)GetStockObject(BLACK_BRUSH));
-            SetRect(&Rect, Client.right / 2, 0, Client.right, CONTENT_BAND);
-            Brush = CreateSolidBrush(CONTENT_NEAR);
-            FillRect(Dc, &Rect, Brush);
-            DeleteObject(Brush);
-            SetRect(&Rect, 0, CONTENT_BAND, Client.right, Client.bottom);
-            FillRect(Dc, &Rect, (HBRUSH)GetStockObject(WHITE_BRUSH));
+            FillRect(Dc, &Client, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            for (i = 0; i < CellCount; i++)
+                PaintCell(Dc, i, Client.bottom);
         }
         EndPaint(Window, &Paint);
         return 0;
@@ -55,100 +127,165 @@ ContentWndProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
-static const struct
+static HWND
+ShowFrame(int Type, BOOL Dark, BOOL Activate, BOOL OpaquePaint)
 {
-    PCSTR Name;
-    ULONG_PTR Type;
-    ULONG_PTR Glass;
-} ContentCases[] =
-{
-    { "mica", DWM_BACKDROP_MAIN, 0 },
-    { "theme glass", DWM_BACKDROP_TRANSIENT, DWM_BACKDROP_GLASS(30, 150) },
-    { "plain", DWM_BACKDROP_NONE, 0 },
-};
+    MARGINS Margins = { 0, 0, FRAME_BAND, 0 };
+    BOOL Off = TRUE;
+    HWND Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"DwmFrameContent", L"Frame content",
+                                  WS_OVERLAPPEDWINDOW, 300, 280, 320, 240, NULL, NULL, GetModuleHandleW(NULL), NULL);
 
-START_TEST(frame_content)
+    ok(Window != NULL, "Creating the window failed\n");
+    if (!Window)
+        return NULL;
+    ok(DwmSetWindowAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &Off, sizeof(Off)) == S_OK,
+       "The transitions could not be disabled\n");
+    ok(DwmSetWindowAttribute(Window, FRAME_BACKDROP_TYPE, &Type, sizeof(Type)) == S_OK,
+       "Backdrop type %d could not be set\n", Type);
+    ok(DwmSetWindowAttribute(Window, FRAME_DARK_MODE, &Dark, sizeof(Dark)) == S_OK,
+       "Dark mode %d could not be set\n", Dark);
+    if (OpaquePaint)
+        ok(SetPropW(Window, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1), "The opaque paint prop could not be set\n");
+    ok(DwmExtendFrameIntoClientArea(Window, &Margins) == S_OK, "The frame could not be extended\n");
+    ShowWindow(Window, Activate ? SW_SHOW : SW_SHOWNOACTIVATE);
+    if (Activate)
+        SetForegroundWindow(Window);
+    UpdateWindow(Window);
+    GdiFlush();
+    ok(DwmFlush() == S_OK, "DwmFlush failed\n");
+    ok(DwmFlush() == S_OK, "DwmFlush failed\n");
+    return Window;
+}
+
+static COLORREF
+CellColor(HWND Window, int Index, BOOL InBand)
 {
-    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
-    PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled =
-        DwmApi ? (PFN_DWM_IS_COMPOSITION_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled") : NULL;
-    PFN_DWM_EXTEND_FRAME ExtendFrame =
-        DwmApi ? (PFN_DWM_EXTEND_FRAME)GetProcAddress(DwmApi, "DwmExtendFrameIntoClientArea") : NULL;
-    PFN_DWM_FLUSH Flush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
+    POINT Point = { Index * FRAME_CELL + FRAME_CELL / 2, InBand ? FRAME_BAND / 2 : FRAME_BAND + 40 };
+    HDC Screen = GetDC(NULL);
+    COLORREF Color;
+
+    ClientToScreen(Window, &Point);
+    Color = GetPixel(Screen, Point.x, Point.y);
+    ReleaseDC(NULL, Screen);
+    return Color;
+}
+
+static BOOL
+Near(COLORREF Color, COLORREF Expected, int Tolerance)
+{
+    return abs(GetRValue(Color) - GetRValue(Expected)) <= Tolerance &&
+           abs(GetGValue(Color) - GetGValue(Expected)) <= Tolerance &&
+           abs(GetBValue(Color) - GetBValue(Expected)) <= Tolerance;
+}
+
+static BYTE
+Over(BYTE Painted, BYTE Alpha, BYTE Material)
+{
+    return (BYTE)min(255, Painted + (Material * (255 - Alpha) + 127) / 255);
+}
+
+static COLORREF
+CellOver(int Index, COLORREF Material)
+{
+    BYTE Alpha = FrameCells[Index].Alpha;
+
+    return RGB(Over(FrameCells[Index].Red, Alpha, GetRValue(Material)),
+               Over(FrameCells[Index].Green, Alpha, GetGValue(Material)),
+               Over(FrameCells[Index].Blue, Alpha, GetBValue(Material)));
+}
+
+static HWND
+FrameSetup(VOID)
+{
     WNDCLASSW Class = { 0 };
-    MARGINS Margins = { 0, 0, CONTENT_BAND, 0 };
     BOOL Enabled = FALSE;
-    HWND Back = NULL, Window = NULL;
-    COLORREF Black, Near;
-    RECT Client;
-    POINT Probe;
-    HDC Screen;
-    UINT i;
+    HWND Back;
 
-    if (!IsCompositionEnabled || !ExtendFrame || !Flush || FAILED(IsCompositionEnabled(&Enabled)) || !Enabled)
+    if (FAILED(DwmIsCompositionEnabled(&Enabled)) || !Enabled)
     {
         skip("Desktop composition is off\n");
-        return;
+        return NULL;
     }
-    Class.lpfnWndProc = ContentWndProc;
+    Class.lpfnWndProc = FrameWndProc;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"DwmFrameContent";
     RegisterClassW(&Class);
-    Back = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"DwmFrameContent", L"", WS_POPUP, 250, 250, 400, 300,
+    Back = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"DwmFrameContent", L"", WS_POPUP, 250, 250, 420, 300,
                            NULL, NULL, Class.hInstance, NULL);
-    ok(Back != NULL, "Creating the backdrop window failed\n");
-    if (!Back)
-        goto Cleanup;
-    SetWindowLongPtrW(Back, GWLP_USERDATA, 1);
-    ShowWindow(Back, SW_SHOWNOACTIVATE);
-    UpdateWindow(Back);
-    for (i = 0; i < _countof(ContentCases); i++)
+    ok(Back != NULL, "Creating the window behind failed\n");
+    if (Back)
     {
-        Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"DwmFrameContent", L"Frame content",
-                                 WS_OVERLAPPEDWINDOW, 300, 280, 320, 240, NULL, NULL, Class.hInstance, NULL);
-        ok(Window != NULL, "Creating the %s window failed\n", ContentCases[i].Name);
+        SetWindowLongPtrW(Back, GWLP_USERDATA, 1);
+        ShowWindow(Back, SW_SHOWNOACTIVATE);
+        UpdateWindow(Back);
+    }
+    return Back;
+}
+
+START_TEST(frame_content)
+{
+    HWND Back = FrameSetup(), Window;
+    COLORREF Material, Color, Expected;
+    UINT i;
+    int Cell;
+
+    if (!Back)
+        return;
+    for (i = 0; i < _countof(FrameCases); i++)
+    {
+        Window = ShowFrame(FrameCases[i].Type, FrameCases[i].Dark, FrameCases[i].Activate, FALSE);
         if (!Window)
             continue;
-        ok(SetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)ContentCases[i].Type) &&
-               SetPropW(Window, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(80 + 1)) &&
-               SetPropW(Window, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)(CONTENT_KEY + 1)) &&
-               SetPropW(Window, DWM_PROP_BACKDROP_REGION, (HANDLE)(ULONG_PTR)DWM_BACKDROP_REGION_NONCLIENT) &&
-               (!ContentCases[i].Glass || SetPropW(Window, DWM_PROP_BACKDROP_GLASS, (HANDLE)ContentCases[i].Glass)),
-           "The %s props could not be set\n", ContentCases[i].Name);
-        ok(ExtendFrame(Window, &Margins) == S_OK, "The %s frame could not be extended\n", ContentCases[i].Name);
-        ShowWindow(Window, SW_SHOWNOACTIVATE);
-        UpdateWindow(Window);
-        GdiFlush();
-        ok(Flush() == S_OK, "DwmFlush failed\n");
-
-        GetClientRect(Window, &Client);
-        Screen = GetDC(NULL);
-        Probe.x = 40;
-        Probe.y = CONTENT_BAND / 2;
-        ClientToScreen(Window, &Probe);
-        Black = GetPixel(Screen, Probe.x, Probe.y);
-        Probe.x = Client.right - 40;
-        Probe.y = CONTENT_BAND / 2;
-        ClientToScreen(Window, &Probe);
-        Near = GetPixel(Screen, Probe.x, Probe.y);
-        ReleaseDC(NULL, Screen);
-        if (ContentCases[i].Type == DWM_BACKDROP_NONE)
-            ok(Black == GetSysColor(COLOR_INACTIVECAPTION),
-               "The black part of an extended frame without a material shows 0x%06lx instead of the caption colour "
-               "0x%06lx\n", Black, GetSysColor(COLOR_INACTIVECAPTION));
-        ok(Black != RGB(0, 0, 0), "The black part of the %s extended frame shows black instead of the material\n",
-           ContentCases[i].Name);
-        ok(Near == CONTENT_NEAR,
-           "A colour 6 levels from the material key in the %s extended frame shows 0x%06lx instead of staying opaque "
-           "0x%06lx\n", ContentCases[i].Name, Near, CONTENT_NEAR);
+        if (FrameCases[i].Activate)
+            ok(GetForegroundWindow() == Window, "%s: the window is not active\n", FrameCases[i].Name);
+        Material = CellColor(Window, CellBlack, TRUE);
+        if (FrameCases[i].Type == 1)
+        {
+            Expected = !FrameCases[i].Dark ? RGB(255, 255, 255) :
+                       GetForegroundWindow() == Window ? RGB(0, 0, 0) : RGB(43, 43, 43);
+            ok(Material == Expected, "%s: the extended frame shows 0x%06lx, expected 0x%06lx\n", FrameCases[i].Name,
+               Material, Expected);
+        }
+        for (Cell = 0; Cell < CellCount; Cell++)
+        {
+            Color = CellColor(Window, Cell, TRUE);
+            Expected = CellOver(Cell, Material);
+            ok(Near(Color, Expected, FRAME_TOLERANCE),
+               "%s: %s in the extended frame shows 0x%06lx, expected 0x%06lx over the material 0x%06lx\n",
+               FrameCases[i].Name, FrameCells[Cell].Name, Color, Expected, Material);
+            Color = CellColor(Window, Cell, FALSE);
+            Expected = RGB(FrameCells[Cell].Red, FrameCells[Cell].Green, FrameCells[Cell].Blue);
+            ok(Color == Expected, "%s: %s below the extended frame shows 0x%06lx, expected 0x%06lx\n",
+               FrameCases[i].Name, FrameCells[Cell].Name, Color, Expected);
+        }
         DestroyWindow(Window);
-        Window = NULL;
     }
+    DestroyWindow(Back);
+    UnregisterClassW(L"DwmFrameContent", GetModuleHandleW(NULL));
+}
 
-Cleanup:
+START_TEST(frame_opaque_paint)
+{
+    HWND Back, Window;
+    COLORREF Color;
+
+    if (!FindWindowW(DWM_SETTINGS_CLASS, NULL))
+    {
+        skip("the LiberNT compositor is not running\n");
+        return;
+    }
+    Back = FrameSetup();
+    if (!Back)
+        return;
+    Window = ShowFrame(2, TRUE, FALSE, TRUE);
     if (Window)
+    {
+        Color = CellColor(Window, CellGdi, TRUE);
+        ok(Color == RGB(64, 96, 128), "A GDI colour in an opaque-paint frame shows 0x%06lx\n", Color);
+        Color = CellColor(Window, CellBlack, TRUE);
+        ok(Color != RGB(0, 0, 0), "Black in an opaque-paint frame shows black instead of the material\n");
         DestroyWindow(Window);
-    if (Back)
-        DestroyWindow(Back);
+    }
+    DestroyWindow(Back);
     UnregisterClassW(L"DwmFrameContent", GetModuleHandleW(NULL));
 }

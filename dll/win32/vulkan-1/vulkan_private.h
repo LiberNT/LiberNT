@@ -32,12 +32,19 @@ struct vk_table
     PFN_vkVoidFunction Functions[1];
 };
 
+struct vk_instance_entry
+{
+    struct vk_instance_entry *Next;
+    VkInstance Instance;
+    VkPhysicalDevice *PhysicalDevices;
+    ULONG PhysicalDeviceCount;
+    struct vk_table Table;
+};
+
 #include "loader_gen.h"
 
-static inline struct vk_table *vk_instance_table(const void *Handle)
-{
-    return *(struct vk_table *const *)Handle;
-}
+struct vk_table *vk_instance_table(VkInstance Instance);
+struct vk_table *vk_physical_device_table(VkPhysicalDevice PhysicalDevice);
 
 static inline struct vk_table *vk_device_table(const void *Handle)
 {

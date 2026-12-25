@@ -396,6 +396,7 @@ NTSYSAPI NTSTATUS WINAPI NtQueryDriverEntryOrder( ULONG *, ULONG * );
 NTSYSAPI NTSTATUS WINAPI NtQueryInformationByName( OBJECT_ATTRIBUTES *, IO_STATUS_BLOCK *, void *, ULONG, FILE_INFORMATION_CLASS );
 NTSYSAPI NTSTATUS WINAPI NtQueryOpenSubKeysEx( OBJECT_ATTRIBUTES *, ULONG, void *, ULONG * );
 NTSYSAPI NTSTATUS WINAPI NtQueryPortInformationProcess( void );
+NTSYSAPI NTSTATUS WINAPI NtSerializeBoot( void );
 NTSYSAPI NTSTATUS WINAPI NtQueryQuotaInformationFile( HANDLE, IO_STATUS_BLOCK *, void *, ULONG, BOOLEAN, void *, ULONG, SID *, BOOLEAN );
 NTSYSAPI NTSTATUS WINAPI NtQueryWnfStateData( const WNF_STATE_NAME *, const WNF_TYPE_ID *, const void *, ULONG *, void *, ULONG * );
 NTSYSAPI NTSTATUS WINAPI NtQueryWnfStateNameInformation( const WNF_STATE_NAME *, ULONG, const void *, void *, ULONG );
@@ -1807,6 +1808,16 @@ NTSTATUS WINAPI wow64_NtQueryPortInformationProcess( UINT *args )
 {
     UNREFERENCED_PARAMETER(args);
     return NtQueryPortInformationProcess();
+}
+
+
+/**********************************************************************
+ *           wow64_NtSerializeBoot
+ */
+NTSTATUS WINAPI wow64_NtSerializeBoot( UINT *args )
+{
+    UNREFERENCED_PARAMETER( args );
+    return NtSerializeBoot();
 }
 
 

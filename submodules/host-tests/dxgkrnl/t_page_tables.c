@@ -12,6 +12,7 @@
 #define INDEX_BITS 9
 #define DIRTY 0xCC
 #define POOL_VA 0x7000000ULL
+#define PAGING_FENCE 7
 
 typedef enum _PLACE
 {
@@ -24,13 +25,19 @@ typedef enum _PLACE
 static DECLSPEC_ALIGN(16) UCHAR Backing[TABLE_BYTES], Local[TABLE_BYTES];
 static DXGKRNL_SEGMENT Segment;
 static DXGKRNL_ADAPTER Adapter;
+static DXGKP_GPUVA_TABLE_POOL Pool;
 static DXGKRNL_DEVICE PagingDevice;
 static DXGKRNL_PROCESS Process;
 static PDXGKRNL_GPUVA_PAGE_TABLE Shared;
 static PLACE Place;
 static ULONG Maps, Device;
 static LONG Transactions, OuterTransactions, OtherFlushes, BlockedWaits, FlushOwners;
-static BOOLEAN BackingClear, OtherWaits;
+static BOOLEAN BackingClear, OtherWaits, PagingSupported;
+static LONG Holds;
+static ULONG IdleCalls, Releases, Batches, Waits, Updates, Flushes;
+static BOOLEAN Retired;
+static NTSTATUS IdleStatus;
+static VOID (*HeldPoint)(VOID);
 static VOID (*RacingPoint)(VOID);
 
 static BOOLEAN
@@ -107,12 +114,86 @@ DxgkVidMmMapPageTableSegment(PDXGKRNL_ADAPTER a, HANDLE MiniportDevice, ULONG Se
 BOOLEAN DxgkCapsCoreInterfaceVersionAtLeast(ULONG Version, ULONG Level) { return TRUE; }
 
 /* Stops a flush right after it has the mutex */
-BOOLEAN DxgkPagingOperationSupported(PDXGKRNL_ADAPTER a, DXGKRNL_PAGING_OP_TYPE Type) { return FALSE; }
+BOOLEAN DxgkPagingOperationSupported(PDXGKRNL_ADAPTER a, DXGKRNL_PAGING_OP_TYPE Type) { return PagingSupported; }
+
+DXGK_GPUVA_TABLE_SNAPSHOT
+DxgkGpuVaCoreTableSnapshot(BOOLEAN PlacementPending, BOOLEAN InitialUpdatePending, BOOLEAN ResendSpan, BOOLEAN Dirty)
+{
+    if (PlacementPending)
+        return DxgkGpuVaTableSnapshotAwaitPlacement;
+    return InitialUpdatePending ? DxgkGpuVaTableSnapshotWhole : DxgkGpuVaTableSnapshotNone;
+}
+
+NTSTATUS
+VidSchIdleAddressSpace(PDXGKRNL_ADAPTER a, PDXGKRNL_PROCESS p)
+{
+    VOID (*Other)(VOID) = HeldPoint;
+
+    HOST_CHECK(a == &Adapter && p == &Process);
+    IdleCalls++;
+    if (!NT_SUCCESS(IdleStatus))
+        return IdleStatus;
+    Holds++;
+    HeldPoint = NULL;
+    if (Other != NULL)
+        Other();
+    return STATUS_SUCCESS;
+}
+
+VOID
+VidSchReleaseAddressSpace(PDXGKRNL_ADAPTER a, PDXGKRNL_PROCESS p)
+{
+    HOST_CHECK(a == &Adapter && p == &Process && FlushOwners == 0);
+    Releases++;
+    Holds--;
+}
+
+ULONG DxgkpPagingNode(PDXGKRNL_ADAPTER a, ULONG RequestedNode) { return RequestedNode; }
+VOID VidSchOpenAddressSpaceEngine(PDXGKRNL_ADAPTER a, PDXGKRNL_PROCESS p, ULONG NodeOrdinal) { HOST_CHECK(Holds == 1); }
+ULONG DxgkGpuVaCoreTableUpdateMode(ULONG Mode, BOOLEAN HasPagingVa, BOOLEAN PagingProcessInit) { return DXGK_PAGETABLEUPDATE_CPU_VIRTUAL; }
+DXGK_GPUVA_64KB_ENTRIES DxgkGpuVaCore64KBEntries(BOOLEAN DualPte, ULONG Level, BOOLEAN Repeat) { return DxgkGpuVa64KBEntriesNone; }
+
+BOOLEAN
+DxgkGpuVaCoreNextWriteRun(const ULONGLONG *Entries, const ULONGLONG *Entries64KB, ULONG Count, BOOLEAN ZeroFilled, PULONG Cursor,
+                          PULONG RunLength)
+{
+    HOST_CHECK(ZeroFilled);
+    return FALSE;
+}
+
+NTSTATUS
+DxgkPagingExecuteBatch(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d, CONST DXGKRNL_PAGING_OP *Operations, ULONG OperationCount,
+                       PDXGKVMM_ALLOCATION const *References, UINT ReferenceCount, D3DKMT_HANDLE SyncObject, ULONG64 FenceValue,
+                       PDXGKRNL_DEVICE SignalDevice, PULONG OutFenceId, PBOOLEAN OutQueued)
+{
+    ULONG i;
+
+    HOST_CHECK_MSG(Holds == 1 && Releases == 0, "the update runs with %d holds of the address space", Holds);
+    Batches++;
+    for (i = 0; i < OperationCount; i++)
+    {
+        Updates += Operations[i].Type == DxgkPagingOpUpdatePageTable;
+        Flushes += Operations[i].Type == DxgkPagingOpFlushTlb;
+    }
+    *OutFenceId = PAGING_FENCE;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+DxgkPagingWaitForFence(PDXGKRNL_ADAPTER a, ULONG PagingFenceId, ULONG TimeoutMs)
+{
+    HOST_CHECK(PagingFenceId == PAGING_FENCE);
+    HOST_CHECK_MSG(Holds == 1 && Releases == 0, "the address space resumed before the update retired");
+    Waits++;
+    Retired = TRUE;
+    return STATUS_SUCCESS;
+}
 
 BOOLEAN
 DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a)
 {
     a->KmdTransactionDepth = ++Transactions;
+    a->KmdTransactionOwnerThread = PsGetCurrentThread();
     return TRUE;
 }
 
@@ -121,6 +202,8 @@ DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a)
 {
     HOST_CHECK(Transactions > 0);
     a->KmdTransactionDepth = --Transactions;
+    if (Transactions == 0)
+        a->KmdTransactionOwnerThread = NULL;
 }
 
 NTSTATUS NTAPI
@@ -163,9 +246,11 @@ Create(ULONG SegmentId, PLACE Where)
     Adapter.PageTableLevels[0].PageTableSizeInBytes = TABLE_BYTES;
     Adapter.PageTableLevels[0].PageTableSegmentId = SegmentId;
     Adapter.PagingSystemDevice = &PagingDevice;
-    Adapter.PageTablePoolVa = Where == PlacePool ? POOL_VA : 0;
+    Pool.Size = 1024 * PAGE_SIZE;
+    Pool.PagingVa = POOL_VA;
+    Pool.Bitmap.SizeOfBitMap = 1024;
+    Adapter.PageTablePools = Where == PlacePool ? &Pool : NULL;
     Adapter.PageTablePoolSegmentId = 1;
-    Adapter.PageTablePoolBitmap.SizeOfBitMap = 1024;
     Process.Adapter = &Adapter;
     Process.GpuVaPageTableBudget = 1ULL << 30;
     InitializeListHead(&Process.GpuVaPageTableList);
@@ -292,11 +377,106 @@ TestContention(VOID)
     Delete(Table);
 }
 
+static VOID
+OtherAllocation(VOID)
+{
+    ExAcquireFastMutex(&Process.GpuVaLock);
+    Shared = GpuVaAllocPageTable(&Process, 0, 1ULL << 40, NULL, 0);
+    ExReleaseFastMutex(&Process.GpuVaLock);
+    HOST_CHECK(Shared != NULL && Shared->PlacementPending);
+}
+
+static VOID
+TestAddressSpaceHold(BOOLEAN NeedsIdle, BOOLEAN Restart, NTSTATUS Idle)
+{
+    static DXGKRNL_DEVICE Owned;
+    PDXGKRNL_GPUVA_PAGE_TABLE Table = Create(1, PlaceMapped);
+    NTSTATUS Expected = NeedsIdle ? Idle : STATUS_SUCCESS;
+    NTSTATUS Status;
+
+    Owned.ProcessRecord = &Process;
+    Owned.Adapter = &Adapter;
+    Owned.hMiniportDevice = &Device;
+    Adapter.GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle = NeedsIdle;
+    Process.PageTableUpdatePending = TRUE;
+    PagingSupported = TRUE;
+    IdleStatus = Idle;
+    IdleCalls = 0;
+    Holds = 0;
+    Shared = NULL;
+    HeldPoint = Restart ? OtherAllocation : NULL;
+    Status = DxgkpGpuVaFlushPageTableUpdatesOnce(&Process, &Owned, NULL);
+    HOST_CHECK(HeldPoint == NULL);
+    HOST_CHECK_MSG(Status == (NT_SUCCESS(Expected) ? STATUS_DATA_ERROR : Expected), "the flush returned %#x", Status);
+    HOST_CHECK_MSG(Holds == 0, "%d holds of the address space are left (restart %d)", Holds, Restart);
+    HOST_CHECK_MSG(IdleCalls == (ULONG)NeedsIdle, "the address space is held %u times in one flush", IdleCalls);
+    HOST_CHECK_MSG(!Restart || (Shared != NULL && !Shared->PlacementPending), "the flush started over and placed the new table");
+    PagingSupported = FALSE;
+    Adapter.GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle = FALSE;
+    if (Shared != NULL)
+    {
+        ExFreePoolWithTag(Shared->Entries, TAG_DXGK_GPUVA_PT);
+        ExFreePoolWithTag(Shared, TAG_DXGK_GPUVA_PT);
+    }
+    Delete(Table);
+}
+
+static VOID
+TestCompletedUpdate(BOOLEAN Restart, BOOLEAN Queued)
+{
+    static DXGKRNL_DEVICE Owned;
+    static volatile LONG64 Counter;
+    DXGK_GPUVA_FLUSH_SIGNAL Signal = { &Owned, 1, &Counter, 0 };
+    PDXGKRNL_GPUVA_PAGE_TABLE Table = Create(1, PlaceMapped);
+    NTSTATUS Status;
+
+    Owned.ProcessRecord = &Process;
+    Owned.Adapter = &Adapter;
+    Owned.hMiniportDevice = &Device;
+    Adapter.GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle = TRUE;
+    Process.PageTableUpdatePending = TRUE;
+    Process.PageTableUpdateEnd = PAGE_SIZE;
+    PagingSupported = TRUE;
+    IdleStatus = STATUS_SUCCESS;
+    Counter = 0;
+    IdleCalls = Releases = Batches = Waits = Updates = Flushes = 0;
+    Holds = 0;
+    Retired = FALSE;
+    Shared = NULL;
+    HeldPoint = Restart ? OtherAllocation : NULL;
+    Status = DxgkpGpuVaFlushPageTableUpdatesOnce(&Process, &Owned, Queued ? &Signal : NULL);
+    HOST_CHECK(HeldPoint == NULL);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the update returned %#x", Status);
+    HOST_CHECK_MSG(Updates == 1 + (ULONG)Restart && Batches == Updates && Flushes == Batches, "%u packets, %u tables, %u TLB flushes", Batches, Updates, Flushes);
+    HOST_CHECK_MSG(IdleCalls == 1, "the address space is held %u times in one update", IdleCalls);
+    HOST_CHECK_MSG(Retired && Waits == 1, "the update waited %u times for its fence", Waits);
+    HOST_CHECK_MSG(Releases == 1 && Holds == 0, "%u releases, %d holds left (restart %d)", Releases, Holds, Restart);
+    HOST_CHECK(Counter == Queued && Signal.FenceValue == (ULONGLONG)Queued);
+    HOST_CHECK(!Process.PageTableUpdatePending && !Table->InitialUpdatePending && Process.GpuVaChangedTableCount == 0);
+    HOST_CHECK(!Restart || (Shared != NULL && !Shared->PlacementPending && !Shared->InitialUpdatePending));
+    PagingSupported = FALSE;
+    Adapter.GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle = FALSE;
+    if (Shared != NULL)
+    {
+        ExFreePoolWithTag(Shared->Entries, TAG_DXGK_GPUVA_PT);
+        ExFreePoolWithTag(Shared, TAG_DXGK_GPUVA_PT);
+    }
+    Delete(Table);
+}
+
 int
 main(void)
 {
     TestClear();
     TestContextCreation();
     TestContention();
+    TestAddressSpaceHold(FALSE, FALSE, STATUS_SUCCESS);
+    TestAddressSpaceHold(TRUE, FALSE, STATUS_SUCCESS);
+    TestAddressSpaceHold(TRUE, FALSE, STATUS_DELETE_PENDING);
+    TestAddressSpaceHold(TRUE, TRUE, STATUS_SUCCESS);
+    TestCompletedUpdate(FALSE, FALSE);
+    TestCompletedUpdate(TRUE, FALSE);
+    TestCompletedUpdate(FALSE, TRUE);
+    TestCompletedUpdate(TRUE, TRUE);
     return HOST_CHECK_DONE();
 }

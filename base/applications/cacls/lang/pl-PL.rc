@@ -11,13 +11,19 @@ LANGUAGE LANG_POLISH, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "Pokaż lub modyfikuj listę kontroli dostępu (Access Control List) plików\n\n\
-CACLS nazwa pliku [/T] [/E] [/C] [/G użytkownik:dostęp [...]] [/R użytkownik [...]]\n\
+CACLS nazwa pliku [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G użytkownik:dostęp [...]] [/R użytkownik [...]]\n\
                [/P użytkownik:dostęp [...]] [/D użytkownik [...]]\n\
    nazwa pliku   Pokaż ACL.\n\
    /T            Zmiana ACL określonych plików w\n\
                  aktualnym katalogu i wszystkich podkatalogach.\n\
    /E            Umożliwia edycję listy ACL zamiast jej zamiany.\n\
    /C            Kontynuuje mimo błędów braku dostępu.\n\
+   /M            Działa na woluminach zainstalowanych w folderach.\n\
+   /L            Działa na samym łączu symbolicznym, a nie na jego celu.\n\
+   /S            Wyświetla listy ACL jako ciągi SDDL.\n\
+   /S:SDDL       Zastępuje listy ACL listą z ciągu SDDL\n\
+                 (nie razem z /E, /G, /R, /P, /D).\n\
    /G użytkownik:dostęp  Przyznaje określonemu użytkownikowi prawa dostępu.\n\
                          Poziom dostęu:\n\
                               R  Odczyt\n\
@@ -43,16 +49,18 @@ Skróty:\n\
    OI - Dziedziczenie obiektu.\n\
         ACE będzie dziedziczony przez pliki.\n\
    IO - Tylko dziedziczenie.\n\
-        ACE nie odnosi się do bieżącego pliku / katalogu.\n"
+        ACE nie odnosi się do bieżącego pliku / katalogu.\n\
+   NP - Bez propagacji.\n\
+        Wpis ACE dziedziczą tylko bezpośrednie elementy podrzędne.\n\
+   ID - Odziedziczone.\n\
+        Wpis ACE pochodzi z katalogu nadrzędnego.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(ODMÓW)"
     IDS_SPECIAL_ACCESS "(dostęp specjalny:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -81,4 +89,12 @@ Skróty:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Nie znaleziono domeny konta>"
+    IDS_NO_ACL "Nie ustawiono uprawnień. Wszyscy użytkownicy mają pełną kontrolę."
+    IDS_PROCESSED_FILE "przetworzono plik: "
+    IDS_PROCESSED_DIR "przetworzono katalog: "
+    IDS_ARE_YOU_SURE "Czy na pewno (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Nieprawidłowe argumenty."
 END

@@ -5,7 +5,9 @@ spec2def(dwmapi.dll dwmapi.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
      dwmapi_main.c
      dwmapi_private.c
-     dxsurface.c)
+     dxsurface.c
+     flush.c
+     timing.c)
 
 add_library(dwmapi MODULE
     ${SOURCE}

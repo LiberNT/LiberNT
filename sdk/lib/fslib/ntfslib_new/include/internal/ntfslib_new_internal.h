@@ -1084,6 +1084,8 @@ NtfsResidentAllocatedSize(_In_ ULONGLONG DataLength)
     return (DataLength + 7) & ~(ULONGLONG)7;
 }
 
+struct NTFS_STREAM_SEGMENT;
+
 typedef class FileRecord
 {
 public:
@@ -1254,6 +1256,26 @@ public:
 
     NTSTATUS
     DeleteNamedDataStream(_In_ PWSTR StreamName);
+
+    NTSTATUS
+    CollectStreamSegments(
+        _In_ PWSTR StreamName,
+        _Outptr_ NTFS_STREAM_SEGMENT** Segments,
+        _Out_ PULONG SegmentCount,
+        _Outptr_ PUCHAR* OldList,
+        _Out_ PULONG OldListLength);
+
+    NTSTATUS
+    RemoveStreamFromBase(
+        _In_ PWSTR StreamName,
+        _In_reads_(SegmentCount) const NTFS_STREAM_SEGMENT* Segments,
+        _In_ ULONG SegmentCount);
+
+    NTSTATUS
+    RemoveStreamFromExtensions(
+        _In_ PWSTR StreamName,
+        _In_reads_(SegmentCount) const NTFS_STREAM_SEGMENT* Segments,
+        _In_ ULONG SegmentCount);
 
     NTSTATUS
     SetFileDataSize(_In_ AttributeType AttrType,
@@ -1612,7 +1634,8 @@ private:
                         _In_ ULONGLONG Offset,
                         _In_ ULONGLONG NewDataSize,
                         _In_ ULONGLONG RequestedAllocationSize,
-                        _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer = NULL, _In_opt_ void *Context = NULL);
+                        _In_opt_ NTFS_TRANSFER_RESIDENT_WRITE *Transfer = NULL, _In_opt_ void *Context = NULL,
+                        _Out_opt_ PDataRun *IndexRuns = NULL);
 
     NTSTATUS
     ExtendNonResidentData(_In_ PAttribute TargetAttribute,

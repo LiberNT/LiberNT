@@ -225,6 +225,67 @@ Test_OpenRefusals(_In_ D3DKMT_HANDLE hDevice, _In_ HANDLE NtHandle)
     }
 }
 
+/* NoGPUAccess is part of a shared fence: the opener names it, as the creator set it. */
+static VOID
+Test_NoGpuAccessShare(_In_ D3DKMT_HANDLE hDeviceA, _In_ D3DKMT_HANDLE hFenceA, _In_ D3DKMT_HANDLE hDeviceB)
+{
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Create;
+    D3DKMT_OPENSYNCOBJECTFROMNTHANDLE2 Open;
+    HANDLE NtHandle;
+    NTSTATUS Status;
+
+    Status = ShareSync(hFenceA, D3DDDI_SYNC_OBJECT_ALL_ACCESS, &NtHandle);
+    ok(Status == STATUS_SUCCESS, "ShareObjects(GPU fence) 0x%lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        Status = OpenSync2(NtHandle, hDeviceB, 0x83, &Open);
+        ok(Status == STATUS_INVALID_PARAMETER, "OpenSyncObjectFromNtHandle2(NoGPUAccess, GPU fence) 0x%lx\n", Status);
+        if (NT_SUCCESS(Status))
+            DestroySync(Open.hSyncObject);
+        CloseHandle(NtHandle);
+    }
+
+    memset(&Create, 0, sizeof(Create));
+    Create.hDevice = hDeviceA;
+    Create.Info.Type = D3DDDI_MONITORED_FENCE;
+    Create.Info.Flags.Value = 0x83;
+    Create.Info.MonitoredFence.InitialFenceValue = 4;
+    Status = pCreateSync2(&Create);
+    ok(Status == STATUS_SUCCESS, "CreateFence(Shared|NtSecuritySharing|NoGPUAccess) 0x%lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    ok(Create.Info.MonitoredFence.FenceValueCPUVirtualAddress != NULL, "NoGPUAccess shared fence has no CPU value address\n");
+    ok(Create.Info.MonitoredFence.FenceValueGPUVirtualAddress == 0, "NoGPUAccess shared fence has GPU VA %I64x\n",
+       Create.Info.MonitoredFence.FenceValueGPUVirtualAddress);
+    Status = ShareSync(Create.hSyncObject, D3DDDI_SYNC_OBJECT_ALL_ACCESS, &NtHandle);
+    ok(Status == STATUS_SUCCESS, "ShareObjects(NoGPUAccess fence) 0x%lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        Status = OpenSync2(NtHandle, hDeviceB, 0x3, &Open);
+        ok(Status == STATUS_INVALID_PARAMETER, "OpenSyncObjectFromNtHandle2(GPU access, NoGPUAccess fence) 0x%lx\n", Status);
+        if (NT_SUCCESS(Status))
+            DestroySync(Open.hSyncObject);
+        Status = OpenSync2(NtHandle, hDeviceB, 0x83, &Open);
+        ok(Status == STATUS_SUCCESS, "OpenSyncObjectFromNtHandle2(NoGPUAccess, NoGPUAccess fence) 0x%lx\n", Status);
+        if (NT_SUCCESS(Status))
+        {
+            ok(Open.MonitoredFence.FenceValueCPUVirtualAddress != NULL, "NoGPUAccess view has no CPU value address\n");
+            ok(Open.MonitoredFence.FenceValueGPUVirtualAddress == 0, "NoGPUAccess view has GPU VA %I64x\n",
+               Open.MonitoredFence.FenceValueGPUVirtualAddress);
+            if (Open.MonitoredFence.FenceValueCPUVirtualAddress != NULL)
+                ok(*(volatile UINT64 *)Open.MonitoredFence.FenceValueCPUVirtualAddress == 4, "NoGPUAccess view reads %I64u\n",
+                   *(volatile UINT64 *)Open.MonitoredFence.FenceValueCPUVirtualAddress);
+            Status = SignalCpu(hDeviceB, Open.hSyncObject, 9);
+            ok(Status == STATUS_SUCCESS, "SignalFromCpu through the NoGPUAccess view 0x%lx\n", Status);
+            ok(*(volatile UINT64 *)Create.Info.MonitoredFence.FenceValueCPUVirtualAddress == 9, "creator reads %I64u after 9\n",
+               *(volatile UINT64 *)Create.Info.MonitoredFence.FenceValueCPUVirtualAddress);
+            DestroySync(Open.hSyncObject);
+        }
+        CloseHandle(NtHandle);
+    }
+    DestroySync(Create.hSyncObject);
+}
+
 /* Both views read and move one fence value, from either device. */
 static VOID
 Test_OpenedViewSharesTheFence(
@@ -624,6 +685,7 @@ START_TEST(syncshare)
             CloseHandle(NtHandle);
         }
         Test_AccessBecomesViewFlags(hDeviceA, hFenceA, hDeviceB);
+        Test_NoGpuAccessShare(hDeviceA, hFenceA, hDeviceB);
         Test_GenericAccessMapping(hFenceA, hDeviceB);
         Test_NamedShare(hFenceA, hDeviceB);
         DestroySync(hFenceA);

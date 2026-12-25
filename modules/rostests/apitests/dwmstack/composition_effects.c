@@ -281,6 +281,60 @@ TestMaterialResizeBorder(PCWSTR ClassName, PCWSTR FramedClassName)
     Compose();
 }
 
+static void
+CheckThemeGlassBorder(HWND Lower, HWND Framed)
+{
+    static const MARGINS TopOnly = {0, 0, 40, 0};
+    RECT Window;
+    LONG Y;
+    BYTE OverRed[3], OverWhite[3];
+
+    ok_hr(DwmExtendFrameIntoClientArea(Framed, &TopOnly), S_OK);
+    SetWindowPos(Framed, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    ShowWindow(Lower, SW_SHOWNOACTIVATE);
+    ShowWindow(Framed, SW_SHOW);
+    SetForegroundWindow(Framed);
+    RedrawWindow(Lower, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    Compose();
+    if (GetPropW(Framed, DWM_PROP_UXTHEME_BACKDROP_TYPE) != (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT)
+    {
+        skip("The active theme does not make its frames of glass\n");
+        return;
+    }
+
+    ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
+    Y = (Window.top + Window.bottom) / 2;
+    ReadScreenColor(Window.left + 4, Y, OverRed);
+    SetWindowLongPtrW(Lower, GWLP_USERDATA, 1);
+    RedrawWindow(Lower, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    Compose();
+    ReadScreenColor(Window.left + 4, Y, OverWhite);
+    ok(OverWhite[1] > OverRed[1] + 4 && OverWhite[2] > OverRed[2] + 4,
+       "the glass border of an own-caption window is %u, %u, %u over red and %u, %u, %u over white\n",
+       OverRed[0], OverRed[1], OverRed[2], OverWhite[0], OverWhite[1], OverWhite[2]);
+}
+
+static void
+TestThemeGlassBorder(PCWSTR ClassName, PCWSTR FramedClassName)
+{
+    HWND Lower, Framed = NULL;
+
+    Lower = CreateEffectsWindow(ClassName, WS_EX_TOPMOST | WS_EX_TOOLWINDOW, WS_POPUP,
+                                PATTERN_LEFT, PATTERN_TOP, PATTERN_WIDTH, PATTERN_HEIGHT, NULL, 3);
+    if (Lower)
+        Framed = CreateEffectsWindow(FramedClassName, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+                                     PATTERN_LEFT + 96, PATTERN_TOP + 48, 288, 160, NULL, 2);
+    if (Framed)
+    {
+        CheckThemeGlassBorder(Lower, Framed);
+        DestroyWindow(Framed);
+    }
+    if (Lower)
+        DestroyWindow(Lower);
+    Compose();
+}
+
 static BOOL
 NeutralColor(const BYTE Rgb[3])
 {
@@ -446,6 +500,7 @@ START_TEST(composition_effects)
     Class.lpszClassName = FramedClassName;
     ok(RegisterClassW(&Class) != 0, "RegisterClassW failed: %lu\n", GetLastError());
     TestMaterialResizeBorder(ClassName, FramedClassName);
+    TestThemeGlassBorder(ClassName, FramedClassName);
     TestMaterialTransparencyOff(FramedClassName);
     TestDarkMicaTint(FramedClassName);
     UnregisterClassW(FramedClassName, Class.hInstance);

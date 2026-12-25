@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <libernt/drivers/bootvid/screenowner.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -17,6 +18,7 @@ PCALLBACK_OBJECT SetSystemTimeCallback = NULL;
 PCALLBACK_OBJECT SetSystemStateCallback = NULL;
 PCALLBACK_OBJECT PowerStateCallback = NULL;
 PCALLBACK_OBJECT ProcessorAddCallback = NULL;
+PCALLBACK_OBJECT BootScreenGivenUpCallback = NULL;
 
 GENERIC_MAPPING ExpCallbackMapping =
 {
@@ -43,6 +45,7 @@ SYSTEM_CALLBACKS ExpInitializeCallback[] =
     { &SetSystemStateCallback, L"\\Callback\\SetSystemState" },
     { &PowerStateCallback, L"\\Callback\\PowerState" },
     { &ProcessorAddCallback, L"\\Callback\\ProcessorAdd" },
+    { &BootScreenGivenUpCallback, INBV_SCREEN_GIVEN_UP_CALLBACK },
     { NULL, NULL }
 };
 

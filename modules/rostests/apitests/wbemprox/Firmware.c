@@ -59,7 +59,6 @@ FirstInstance(IWbemServices *Services, const WCHAR *Text)
     BSTR Language = SysAllocString(L"WQL"), Query = SysAllocString(Text);
     IEnumWbemClassObject *Enum = NULL;
     IWbemClassObject *Object = NULL;
-    ULONG Got = 0;
     HRESULT hr;
 
     hr = IWbemServices_ExecQuery(Services, Language, Query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, NULL,
@@ -67,8 +66,7 @@ FirstInstance(IWbemServices *Services, const WCHAR *Text)
     ok_hex(hr, S_OK);
     if (Enum)
     {
-        if (IEnumWbemClassObject_Next(Enum, WBEM_INFINITE, 1, &Object, &Got) != S_OK || !Got)
-            Object = NULL;
+        WmiNextRow(Enum, 0, &Object);
         IEnumWbemClassObject_Release(Enum);
     }
     SysFreeString(Language);
@@ -212,5 +210,229 @@ START_TEST(Firmware)
     }
 
     IWbemServices_Release(Services);
+    HeapFree(GetProcessHeap(), 0, Smbios);
+}
+
+static
+ULONG
+CollectArrays(const BYTE *Entry, const BYTE *End, const BYTE **Arrays)
+{
+    ULONG Count = 0;
+
+    while (End - Entry >= 4 && Entry[0] != 127 && Entry[1] >= 4 && Entry[1] <= End - Entry)
+    {
+        if (Entry[0] == 16 && Entry[1] >= 0x0f)
+        {
+            if (Arrays)
+                Arrays[Count] = Entry;
+            Count++;
+        }
+        Entry += Entry[1];
+        while (End - Entry >= 2 && (Entry[0] || Entry[1]))
+            Entry++;
+        if (End - Entry < 2)
+            break;
+        Entry += 2;
+    }
+    return Count;
+}
+
+static
+BOOL
+MatchesArray(const BYTE *Entry, ULONG Maximum, LONG Correction, BSTR Extended)
+{
+    ULONG Kilobytes;
+    ULONGLONG Capacity;
+    WCHAR Expected[32];
+
+    if (Entry[6] != Correction || !Extended)
+        return FALSE;
+    memcpy(&Kilobytes, Entry + 7, sizeof(Kilobytes));
+    Capacity = Kilobytes;
+    if (Kilobytes == 0x80000000)
+    {
+        Kilobytes = 0;
+        Capacity = 0;
+        if (Entry[1] >= 0x17)
+            memcpy(&Capacity, Entry + 0x0f, sizeof(Capacity));
+    }
+    swprintf(Expected, ARRAYSIZE(Expected), L"%I64u", Capacity);
+    return Maximum == Kilobytes && !wcscmp(Extended, Expected);
+}
+
+static
+void
+CheckArrayCapacity(IWbemClassObject *Object, ULONG Row, const BYTE **Arrays, ULONG *Remaining)
+{
+    ULONG Maximum = GetLong(Object, L"MaxCapacity", CIM_UINT32), Index;
+    LONG Correction = GetLong(Object, L"MemoryErrorCorrection", CIM_UINT16);
+    VARIANT Value;
+    CIMTYPE Type;
+    BSTR Extended;
+    HRESULT hr;
+
+    hr = WmiGet(Object, L"MaxCapacityEx", &Value, &Type, NULL);
+    ok_hex(hr, S_OK);
+    ok_long(Type, CIM_UINT64);
+    Extended = V_VT(&Value) == VT_BSTR ? V_BSTR(&Value) : NULL;
+    for (Index = 0; Index < *Remaining; Index++)
+    {
+        if (MatchesArray(Arrays[Index], Maximum, Correction, Extended))
+            break;
+    }
+    ok(Index < *Remaining, "Array %lu: no remaining SMBIOS match for MaxCapacity %lu, "
+       "MaxCapacityEx %ls (vt %u), MemoryErrorCorrection %ld\n",
+       Row, Maximum, Extended ? Extended : L"(null)", V_VT(&Value), Correction);
+
+    /* Each SMBIOS record can satisfy just one row, even for identical arrays. */
+    if (Index < *Remaining)
+    {
+        (*Remaining)--;
+        Arrays[Index] = Arrays[*Remaining];
+    }
+    VariantClear(&Value);
+}
+
+START_TEST(PhysicalMemoryArray)
+{
+    ULONG Size = GetSystemFirmwareTable(RSMB_SIGNATURE, 0, NULL, 0), Length, Got, Count, Remaining, Row;
+    BYTE *Table, *Entry, *End;
+    const BYTE **Arrays = NULL;
+    IWbemServices *Services;
+    IEnumWbemClassObject *Enum = NULL;
+    IWbemClassObject *Object;
+    BSTR Name;
+    HRESULT hr;
+
+    if (Size < 8)
+    {
+        skip("No SMBIOS table\n");
+        return;
+    }
+    Table = HeapAlloc(GetProcessHeap(), 0, Size);
+    ok(Table != NULL, "Could not allocate %lu bytes\n", Size);
+    if (!Table)
+        return;
+    Got = GetSystemFirmwareTable(RSMB_SIGNATURE, 0, Table, Size);
+    ok_long(Got, Size);
+    if (Got != Size)
+        goto done;
+    memcpy(&Length, Table + 4, sizeof(Length));
+    Entry = Table + 8;
+    End = Entry + min(Length, Size - 8);
+    Count = CollectArrays(Entry, End, NULL);
+    Remaining = Count;
+    if (Count)
+    {
+        /* Each entry occupies at least 15 bytes in the original DWORD-sized table. */
+        C_ASSERT(sizeof(*Arrays) <= 0x0f);
+        Arrays = (const BYTE **)HeapAlloc(GetProcessHeap(), 0, Count * sizeof(*Arrays));
+        ok(!!Arrays, "Could not allocate %lu array pointers\n", Count);
+        if (!Arrays)
+            goto done;
+        CollectArrays(Entry, End, Arrays);
+    }
+
+    hr = WmiInitialize();
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto done;
+    Services = WmiConnect(L"ROOT\\CIMV2", &hr);
+    ok_hex(hr, S_OK);
+    if (Services)
+    {
+        Name = SysAllocString(L"Win32_PhysicalMemoryArray");
+        hr = IWbemServices_CreateInstanceEnum(Services, Name, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, NULL, &Enum);
+        SysFreeString(Name);
+        ok_hex(hr, S_OK);
+        IWbemServices_Release(Services);
+    }
+    if (Enum)
+    {
+        for (Row = 0; Row < Count; Row++)
+        {
+            hr = WmiNextRow(Enum, Row, &Object);
+            if (hr != S_OK)
+                break;
+            CheckArrayCapacity(Object, Row, Arrays, &Remaining);
+            IWbemClassObject_Release(Object);
+        }
+        if (SUCCEEDED(hr))
+            ok(!Remaining, "%lu of %lu memory arrays missing\n", Remaining, Count);
+        if (Row == Count && WmiNextRow(Enum, Row, &Object) == S_OK)
+        {
+            ok(0, "Unexpected memory array after %lu rows\n", Row);
+            IWbemClassObject_Release(Object);
+        }
+        IEnumWbemClassObject_Release(Enum);
+    }
+    CoUninitialize();
+done:
+    if (Arrays)
+        HeapFree(GetProcessHeap(), 0, (void *)Arrays);
+    HeapFree(GetProcessHeap(), 0, Table);
+}
+
+START_TEST(ProcessorStatus)
+{
+    IWbemServices *Services;
+    IWbemClassObject *Object;
+    UCHAR *Entry, *Strings;
+    LONG Count;
+    HRESULT hr;
+
+    SmbiosSize = GetSystemFirmwareTable(RSMB_SIGNATURE, 0, NULL, 0);
+    if (SmbiosSize < 8)
+    {
+        skip("No SMBIOS table\n");
+        return;
+    }
+    Smbios = HeapAlloc(GetProcessHeap(), 0, SmbiosSize);
+    ok(Smbios != NULL, "Could not allocate %lu bytes\n", SmbiosSize);
+    if (!Smbios)
+        return;
+    if (GetSystemFirmwareTable(RSMB_SIGNATURE, 0, Smbios, SmbiosSize) != SmbiosSize)
+    {
+        ok(0, "Could not read SMBIOS table\n");
+        goto done;
+    }
+    Entry = FindStructure(4, &Strings);
+    if (!Entry || Entry[1] <= 0x18 || !(Entry[0x18] & 0x40))
+    {
+        skip("First processor socket is not populated\n");
+        goto done;
+    }
+
+    hr = WmiInitialize();
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto done;
+    Services = WmiConnect(L"ROOT\\CIMV2", &hr);
+    ok_hex(hr, S_OK);
+    if (Services)
+    {
+        Object = FirstInstance(Services, L"SELECT * FROM Win32_Processor WHERE DeviceID = 'CPU0'");
+        ok(Object != NULL, "No CPU0\n");
+        if (Object)
+        {
+            VARIANT Value;
+            CIMTYPE Type;
+
+            ok_long(GetLong(Object, L"CpuStatus", CIM_UINT16), Entry[0x18] & 7);
+            hr = WmiGet(Object, L"Status", &Value, &Type, NULL);
+            ok(hr == S_OK && Type == CIM_STRING, "Status: hr %#lx, type %ld\n", hr, Type);
+            ok(V_VT(&Value) == VT_BSTR && V_BSTR(&Value) && !wcscmp(V_BSTR(&Value), L"OK"),
+               "Status type %u, value %ls\n", V_VT(&Value),
+               V_VT(&Value) == VT_BSTR && V_BSTR(&Value) ? V_BSTR(&Value) : L"(null)");
+            VariantClear(&Value);
+            IWbemClassObject_Release(Object);
+        }
+        hr = WmiQuery(Services, L"SELECT DeviceID FROM Win32_Processor WHERE DeviceID = 'CPU0' AND Status = 'OK'", &Count);
+        ok_hex(hr, S_OK);
+        ok_long(Count, 1);
+        IWbemServices_Release(Services);
+    }
+    CoUninitialize();
+done:
     HeapFree(GetProcessHeap(), 0, Smbios);
 }

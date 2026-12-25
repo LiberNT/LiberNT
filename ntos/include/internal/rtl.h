@@ -25,11 +25,72 @@ ULONG
 NTAPI
 RtlRosGetAppcompatVersion(VOID);
 
+#define INVERTED_FUNCTION_TABLE_KERNEL_SIZE 256
+
+typedef struct _INVERTED_FUNCTION_TABLE_ENTRY
+{
+    union
+    {
+        PVOID FunctionTable;
+        PVOID DynamicTable;
+    };
+    PVOID ImageBase;
+    ULONG SizeOfImage;
+    ULONG SizeOfTable;
+} INVERTED_FUNCTION_TABLE_ENTRY, *PINVERTED_FUNCTION_TABLE_ENTRY;
+
+typedef struct _INVERTED_FUNCTION_TABLE_KERNEL_MODE
+{
+    ULONG CurrentSize;
+    ULONG MaximumSize;
+    volatile ULONG Epoch;
+    UCHAR Overflow;
+    INVERTED_FUNCTION_TABLE_ENTRY TableEntry[INVERTED_FUNCTION_TABLE_KERNEL_SIZE];
+} INVERTED_FUNCTION_TABLE_KERNEL_MODE, *PINVERTED_FUNCTION_TABLE_KERNEL_MODE;
+
+extern INVERTED_FUNCTION_TABLE_KERNEL_MODE PsInvertedFunctionTable;
+
 PVOID
 NTAPI
 RtlPcToFileHeader(
     _In_ PVOID PcValue,
     _Out_ PVOID *BaseOfImage);
+
+VOID
+NTAPI
+RtlQueryImageFunctionTable(
+    _In_ PVOID ImageBase,
+    _In_ ULONG SizeOfImage,
+    _Out_ PVOID *FunctionTable,
+    _Out_ PULONG SizeOfTable);
+
+VOID
+NTAPI
+RtlInsertInvertedFunctionTableEntry(
+    _In_ PVOID ImageBase,
+    _In_ ULONG SizeOfImage,
+    _In_opt_ PVOID FunctionTable,
+    _In_ ULONG SizeOfTable);
+
+VOID
+NTAPI
+RtlInsertInvertedFunctionTable(
+    _In_ PVOID ImageBase,
+    _In_ ULONG SizeOfImage);
+
+VOID
+NTAPI
+RtlRemoveInvertedFunctionTable(
+    _In_ PVOID ImageBase);
+
+BOOLEAN
+NTAPI
+RtlLookupInvertedFunctionTable(
+    _In_ PVOID PcValue,
+    _Out_ PVOID *ImageBase,
+    _Out_opt_ PVOID *FunctionTable,
+    _Out_opt_ PULONG SizeOfTable,
+    _Out_ PBOOLEAN Complete);
 
 NTSTATUS
 NTAPI

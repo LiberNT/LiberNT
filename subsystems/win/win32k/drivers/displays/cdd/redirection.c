@@ -87,7 +87,8 @@ RcddCreateDeviceBitmapEx(
    if (BytesReturned < sizeof(Create) || Create.Pitch == 0 ||
        Create.AllocationBytes < (ULONGLONG)Create.Pitch * Create.Height ||
        Create.AllocationHandle == 0 || Create.ResourceHandle == 0 ||
-       Create.GlobalShare == 0 || Create.CpuAddress == 0)
+       Create.GlobalShare == 0 || Create.CpuAddress == 0 ||
+       (Create.Flags & ~DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY) != 0)
    {
       RcddDestroyRedirectionAllocation(ppdev, &Create);
       EngFreeMem(Bitmap);
@@ -107,7 +108,9 @@ RcddCreateDeviceBitmapEx(
 
    hBitmap = EngCreateRedirectionDeviceBitmap((DHSURF)Bitmap, sizl, iFormat);
    if (hBitmap != NULL &&
-       EngModifySurface((HSURF)hBitmap, ppdev->hDevEng, 0, MS_SHAREDACCESS,
+       EngModifySurface((HSURF)hBitmap, ppdev->hDevEng, 0,
+                        MS_SHAREDACCESS |
+                        ((Create.Flags & DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY) ? MS_NOTSYSTEMMEMORY : 0),
                         (DHSURF)Bitmap, (PVOID)(ULONG_PTR)Create.CpuAddress,
                         (LONG)Create.Pitch, NULL))
    {

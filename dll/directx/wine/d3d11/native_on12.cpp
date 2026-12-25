@@ -21,8 +21,6 @@ extern "C" void d3d11_native_describe_wrapped(ID3D11Resource *resource, const D3
 
 static const GUID NativeOn12WrapGuid =
     { 0x6f1e5a3c, 0x2b7d, 0x4c41, { 0x9a, 0x0e, 0x51, 0x8d, 0x3c, 0x72, 0xb4, 0x16 } };
-static const GUID Native12LegacyShareGuid =
-    { 0xb76833be, 0x2939, 0x4a19, { 0x81, 0x2a, 0xc4, 0xd6, 0xb4, 0x80, 0x1a, 0x6c } };
 
 /* One Direct3D 12 resource seen through a Direct3D 11 one. A resource whose heap cannot be opened by the Direct3D 11
  * device is mirrored by a shareable twin, copied on the application's queue at each change of owner. */
@@ -221,11 +219,7 @@ public:
 
     HRESULT Open(ID3D12Resource *resource, REFIID iid, void **out)
     {
-        UINT legacy = 0, legacy_size = sizeof(legacy);
         HANDLE shared = NULL;
-
-        if (SUCCEEDED(resource->GetPrivateData(Native12LegacyShareGuid, &legacy_size, &legacy)) && legacy)
-            return device11->OpenSharedResource(reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(legacy)), iid, out);
         HRESULT hr = device12->CreateSharedHandle(resource, NULL, GENERIC_ALL, NULL, &shared);
         if (FAILED(hr)) return hr;
         hr = d3d11_native_open_wrapped(device11, shared, iid, out);

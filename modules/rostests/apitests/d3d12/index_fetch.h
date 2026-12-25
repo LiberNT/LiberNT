@@ -21,6 +21,12 @@ struct INDEX_CASE
 
 typedef UINT INDEX_VALUE[4];
 
+/* Set for a hardware adapter: it does not wrap vertex addresses at 32 bits and may read the index across the end of the view. */
+static BOOL IndexHardware;
+static UINT IndexWhole[INDEX_MAX];
+/* Set where the interface leaves open whether a cut value ends the points, lines and triangles of a list. */
+static BOOL IndexListCutsOpen;
+
 static const char IndexShader[] =
     "struct O { float4 p : SV_Position; uint4 v : V; };\n"
     "O main(uint a : A, uint v : SV_VertexID, uint i : SV_InstanceID) { O o; o.p = 0; o.v = uint4(a, v, i, 77); return o; }\n";
@@ -57,6 +63,17 @@ static UINT IndexRead(const INDEX_CASE *Case, const BYTE *Data, UINT Position)
     return Value;
 }
 
+/* The index across the end of the view as the buffer holds it, 0 for every other one. */
+static UINT IndexAcross(const INDEX_CASE *Case, const BYTE *Data, UINT Position)
+{
+    const UINT64 Address = ((UINT64)Case->First + Position) * Case->Bytes;
+    UINT Value = 0;
+
+    if (!Case->Unbound && Address < max(Case->ViewSize, 1u) && Address + Case->Bytes > Case->ViewSize)
+        memcpy(&Value, Data + Case->ViewOffset + Address, Case->Bytes);
+    return Value;
+}
+
 static UINT IndexModel(const INDEX_CASE *Case, const BYTE *Data, INDEX_VALUE *Values)
 {
     const BOOL Strip = Case->Topology == D3D_PRIMITIVE_TOPOLOGY_LINESTRIP || Case->Topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
@@ -67,7 +84,7 @@ static UINT IndexModel(const INDEX_CASE *Case, const BYTE *Data, INDEX_VALUE *Va
 
     for (UINT Instance = 0; Instance < Case->Instances; Instance++)
     {
-        UINT Run[3], Length = 0, Odd = 0;
+        UINT Run[3], Whole[3], Length = 0, Odd = 0;
 
         for (UINT Position = 0; Position < Case->Count; Position++)
         {
@@ -78,13 +95,16 @@ static UINT IndexModel(const INDEX_CASE *Case, const BYTE *Data, INDEX_VALUE *Va
                 Length = Odd = 0;
                 continue;
             }
+            Whole[Length] = IndexAcross(Case, Data, Position);
             Run[Length++] = Index;
             if (Length < Corners)
                 continue;
             for (UINT Corner = 0; Corner < Corners; Corner++)
             {
-                const UINT From = Run[Corner && Corners == 3 && Odd ? 3 - Corner : Corner], Address = (From + Case->Base) * (UINT)sizeof(UINT);
+                const UINT Place = Corner && Corners == 3 && Odd ? 3 - Corner : Corner;
+                const UINT From = Run[Place], Address = (From + Case->Base) * (UINT)sizeof(UINT);
 
+                IndexWhole[Written] = Whole[Place];
                 Values[Written][0] = Address < INDEX_VERTICES * sizeof(UINT) ? INDEX_FIRST_VALUE + Address / (UINT)sizeof(UINT) : 0;
                 Values[Written][1] = From;
                 Values[Written][2] = Instance;
@@ -94,7 +114,10 @@ static UINT IndexModel(const INDEX_CASE *Case, const BYTE *Data, INDEX_VALUE *Va
             if (Strip)
             {
                 for (; Length < Corners - 1; Length++)
+                {
                     Run[Length] = Run[Length + 1];
+                    Whole[Length] = Whole[Length + 1];
+                }
                 Odd = !Odd;
             }
         }
@@ -152,16 +175,45 @@ static BOOL IndexNext(UINT Number, INDEX_CASE *Case)
     return FALSE;
 }
 
+static UINT IndexCompare(const INDEX_CASE *Case, const BYTE *Data, const INDEX_VALUE *Values, INDEX_VALUE *Wanted, UINT *First, UINT *Drawn)
+{
+    UINT Wrong = 0;
+
+    memset(Wanted, 0, INDEX_MAX * sizeof(*Wanted));
+    memset(IndexWhole, 0, sizeof(IndexWhole));
+    *First = 0;
+    *Drawn = IndexModel(Case, Data, Wanted);
+    for (UINT Index = 0; Index < INDEX_MAX; Index++)
+    {
+        const INT64 Vertex = (INT64)Wanted[Index][1] + Case->Base;
+
+        if (!memcmp(Values[Index], Wanted[Index], sizeof(Wanted[Index])))
+            continue;
+        if (IndexHardware && !Values[Index][0] && !memcmp(&Values[Index][1], &Wanted[Index][1], 3 * sizeof(UINT)) && (Vertex < 0 || Vertex >= INDEX_VERTICES))
+            continue;
+        if (IndexHardware && IndexWhole[Index] && Values[Index][1] == IndexWhole[Index] && !memcmp(&Values[Index][2], &Wanted[Index][2], 2 * sizeof(UINT)))
+            continue;
+        if (!Wrong++)
+            *First = Index;
+    }
+    return Wrong;
+}
+
 static void IndexCheck(const INDEX_CASE *Case, UINT Number, const BYTE *Data, const INDEX_VALUE *Values)
 {
+    const BOOL Strip = Case->Topology == D3D_PRIMITIVE_TOPOLOGY_LINESTRIP || Case->Topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
     static INDEX_VALUE Wanted[INDEX_MAX];
-    UINT Count, Wrong = 0, Bad = 0;
+    UINT Count, Wrong, Bad;
 
-    memset(Wanted, 0, sizeof(Wanted));
-    Count = IndexModel(Case, Data, Wanted);
-    for (UINT Index = 0; Index < INDEX_MAX; Index++)
-        if (memcmp(Values[Index], Wanted[Index], sizeof(Wanted[Index])) && !Wrong++)
-            Bad = Index;
+    if (IndexListCutsOpen && Case->Cuts && !Strip)
+    {
+        INDEX_CASE Uncut = *Case;
+
+        Uncut.Cuts = 0;
+        if (!IndexCompare(&Uncut, Data, Values, Wanted, &Bad, &Count))
+            return;
+    }
+    Wrong = IndexCompare(Case, Data, Values, Wanted, &Bad, &Count);
     ok(!Wrong, "case %u, %u bytes, view %u of %u, first %#x of %u, topology %u, instances %u, cuts %u, unbound %u, base %#x: %u wrong, %u of %u: %u %#x %u %u, expected %u %#x %u %u\n",
        Number, Case->Bytes, Case->ViewSize, Case->ViewOffset, Case->First, Case->Count, Case->Topology, Case->Instances, Case->Cuts, Case->Unbound, Case->Base, Wrong, Bad, Count,
        Values[Bad][0], Values[Bad][1], Values[Bad][2], Values[Bad][3], Wanted[Bad][0], Wanted[Bad][1], Wanted[Bad][2], Wanted[Bad][3]);

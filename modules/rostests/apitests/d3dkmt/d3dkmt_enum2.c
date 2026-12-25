@@ -324,11 +324,146 @@ static void Test_EnumAdapters3_Filters(void)
     }
 }
 
+#define ENUM2_EXITING_CHILD_ARG "exiting_child"
+
+typedef struct _ENUM2_EXIT_RESULT
+{
+    LONG Done;
+    LONG TerminateStatus;
+    DWORD ExitCode;
+    LONG CountStatus;
+    ULONG Count;
+    LONG EnumStatus;
+    ULONG Enumerated;
+    ULONG Handles;
+    LONG OpenStatus;
+    ULONG OpenHandle;
+} ENUM2_EXIT_RESULT;
+
+typedef NTSTATUS (NTAPI *PFN_NT_TERMINATE_PROCESS)(HANDLE, NTSTATUS);
+
+static void Enum2ExitingChild(const char *MappingName)
+{
+    HANDLE Mapping;
+    ENUM2_EXIT_RESULT *Result;
+    PFN_NT_TERMINATE_PROCESS pTerminate;
+    D3DKMT_ENUMADAPTERS2 ea;
+    D3DKMT_ADAPTERINFO Adapters[16];
+    D3DKMT_OPENADAPTERFROMLUID OpenData;
+    PFND3DKMT_ENUMADAPTERS2 pEnum;
+    PFND3DKMT_OPENADAPTERFROMLUID pOpen;
+    ULONG i;
+
+    Mapping = OpenFileMappingA(FILE_MAP_WRITE, FALSE, MappingName);
+    if (!Mapping)
+        ExitProcess(2);
+    Result = MapViewOfFile(Mapping, FILE_MAP_WRITE, 0, 0, sizeof(*Result));
+    pTerminate = (PFN_NT_TERMINATE_PROCESS)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtTerminateProcess");
+    pEnum = (PFND3DKMT_ENUMADAPTERS2)LoadD3DKMTProc("D3DKMTEnumAdapters2");
+    pOpen = (PFND3DKMT_OPENADAPTERFROMLUID)LoadD3DKMTProc("D3DKMTOpenAdapterFromLuid");
+    if (!Result || !pTerminate || !pEnum || !pOpen)
+        ExitProcess(3);
+
+    Result->TerminateStatus = pTerminate(NULL, 0x1234);
+    if (!GetExitCodeProcess(GetCurrentProcess(), &Result->ExitCode))
+        Result->ExitCode = 0xFFFFFFFF;
+
+    memset(&ea, 0, sizeof(ea));
+    Result->CountStatus = pEnum(&ea);
+    Result->Count = ea.NumAdapters;
+
+    memset(Adapters, 0, sizeof(Adapters));
+    memset(&ea, 0, sizeof(ea));
+    ea.pAdapters = Adapters;
+    ea.NumAdapters = ARRAYSIZE(Adapters);
+    Result->EnumStatus = pEnum(&ea);
+    Result->Enumerated = NT_SUCCESS(Result->EnumStatus) ? ea.NumAdapters : 0;
+    for (i = 0; i < Result->Enumerated && i < ARRAYSIZE(Adapters); i++)
+    {
+        if (Adapters[i].hAdapter != 0)
+            Result->Handles++;
+    }
+
+    Result->OpenStatus = STATUS_NOT_FOUND;
+    if (Result->Enumerated != 0)
+    {
+        memset(&OpenData, 0, sizeof(OpenData));
+        OpenData.AdapterLuid = Adapters[0].AdapterLuid;
+        Result->OpenStatus = pOpen(&OpenData);
+        Result->OpenHandle = OpenData.hAdapter;
+    }
+    InterlockedExchange(&Result->Done, 1);
+    UnmapViewOfFile(Result);
+    CloseHandle(Mapping);
+    ExitProcess(0x1234);
+}
+
+static void Test_EnumAdapters2_WhileExiting(void)
+{
+    char MappingName[64];
+    WCHAR Path[MAX_PATH];
+    WCHAR Command[MAX_PATH + 128];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    HANDLE Mapping;
+    ENUM2_EXIT_RESULT *Result;
+    DWORD ExitCode = 0;
+
+    sprintf(MappingName, "Local\\d3dkmt_enum2_exiting_%lu", GetCurrentProcessId());
+    Mapping = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(*Result), MappingName);
+    ok(Mapping != NULL, "CreateFileMapping failed %lu\n", GetLastError());
+    if (!Mapping)
+        return;
+    Result = MapViewOfFile(Mapping, FILE_MAP_READ, 0, 0, sizeof(*Result));
+    ok(Result != NULL, "MapViewOfFile failed %lu\n", GetLastError());
+    if (!Result || !GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path)))
+    {
+        CloseHandle(Mapping);
+        return;
+    }
+    _snwprintf(Command, ARRAYSIZE(Command), L"\"%s\" enum2 %S %S", Path, ENUM2_EXITING_CHILD_ARG, MappingName);
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+    ok(CreateProcessW(NULL, Command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "CreateProcess failed %lu\n", GetLastError());
+    if (pi.hProcess)
+    {
+        ok(WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0, "the child did not end\n");
+        ok(GetExitCodeProcess(pi.hProcess, &ExitCode), "GetExitCodeProcess failed %lu\n", GetLastError());
+        ok(ExitCode == 0x1234, "the child ended with %lu\n", ExitCode);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+
+    ok(Result->Done == 1, "the exiting child did not finish its calls\n");
+    ok(Result->TerminateStatus == STATUS_SUCCESS, "ending the other threads returned 0x%08lX\n", Result->TerminateStatus);
+    trace("exit code seen while exiting: 0x%lX\n", Result->ExitCode);
+    ok(NT_SUCCESS(Result->CountStatus) && Result->Count >= 1, "the count query while exiting returned 0x%08lX with %lu adapters\n", Result->CountStatus, Result->Count);
+    ok(Result->EnumStatus == STATUS_SUCCESS, "enumerating while exiting returned 0x%08lX\n", Result->EnumStatus);
+    ok(Result->Enumerated >= 1, "enumerating while exiting returned %lu adapters\n", Result->Enumerated);
+    ok(Result->Handles == Result->Enumerated, "%lu of %lu adapters came back with a handle while exiting\n", Result->Handles, Result->Enumerated);
+    ok(Result->OpenStatus == STATUS_SUCCESS && Result->OpenHandle != 0, "opening an adapter while exiting returned 0x%08lX handle 0x%lX\n", Result->OpenStatus, Result->OpenHandle);
+
+    UnmapViewOfFile(Result);
+    CloseHandle(Mapping);
+}
+
 START_TEST(enum2)
 {
+    int argc;
+    char **argv;
+
+    argc = winetest_get_mainargs(&argv);
+    if (argc > 3 && strcmp(argv[2], ENUM2_EXITING_CHILD_ARG) == 0)
+    {
+        Enum2ExitingChild(argv[3]);
+        return;
+    }
+
     Test_EnumAdapters2_NullArg();
     Test_EnumAdapters3_NullArg();
     Test_EnumAdapters2_TwoPass();
     Test_EnumAdapters2_CurrentDisplayMode();
     Test_EnumAdapters3_Filters();
+    Test_EnumAdapters2_WhileExiting();
 }

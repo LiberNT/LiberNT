@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that a window's material without theme glass shows through the colours the window paints for it
+ * PURPOSE:     Test that a window's material without theme glass leaves the colours the window paints unchanged
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -112,9 +112,11 @@ KeyCheck(HDC Screen, INT Y, COLORREF Painted, PCSTR Where)
     ULONG Glass = KeyGlass();
     INT Red = KeyChannel(Painted, Glass, 0), Green = KeyChannel(Painted, Glass, 8), Blue = KeyChannel(Painted, Glass, 16);
 
-    ok(abs(GetRValue(Seen) - Red) <= 3 && abs(GetGValue(Seen) - Green) <= 3 && abs(GetBValue(Seen) - Blue) <= 3,
-       "The %s material shows %u, %u, %u where the window painted %s instead of %d, %d, %d\n", g_KeyCase->Name,
-       GetRValue(Seen), GetGValue(Seen), GetBValue(Seen), Where, Red, Green, Blue);
+    ok(abs(GetRValue(Painted) - Red) > 8 || abs(GetGValue(Painted) - Green) > 8 || abs(GetBValue(Painted) - Blue) > 8,
+       "The %s material would look like %s: %d, %d, %d\n", g_KeyCase->Name, Where, Red, Green, Blue);
+    ok(Seen == Painted, "The %s material shows %u, %u, %u where the window painted %s, %u, %u, %u\n", g_KeyCase->Name,
+       GetRValue(Seen), GetGValue(Seen), GetBValue(Seen), Where, GetRValue(Painted), GetGValue(Painted),
+       GetBValue(Painted));
 }
 
 static VOID
@@ -122,13 +124,11 @@ KeyCheckEdge(HDC Screen)
 {
     static const float Edges[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
     COLORREF Edge = GetPixel(Screen, KEY_LEFT + 30, KEY_TOP);
-    COLORREF Inside = GetPixel(Screen, KEY_LEFT + 30, KEY_TOP + 20);
     INT Light = (INT)DwmMaterialRimLight(30.5f, 0.5f, KEY_SIZE, KEY_SIZE, 0.0f, Edges);
-    INT Want = min(GetGValue(Inside) + Light, 255);
 
     ok(Light > 8, "The edge light is only %d\n", Light);
-    ok(abs(GetGValue(Edge) - Want) <= 3, "The edge of the %s material is %u instead of %d, its inside %u lit by %d\n",
-       g_KeyCase->Name, GetGValue(Edge), Want, GetGValue(Inside), Light);
+    ok(Edge == g_KeyCase->Key, "The edge of the %s material is 0x%06lx instead of the painted 0x%06lx\n", g_KeyCase->Name,
+       Edge, g_KeyCase->Key);
 }
 
 static HWND

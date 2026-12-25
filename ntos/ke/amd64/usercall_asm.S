@@ -34,17 +34,18 @@ PUBLIC KiCallUserMode
 
 .ENDP
 
- /* KiUserCallbackExit(PKTRAP_FRAME rcx): back to user mode with only rsp and rip restored, the rest zeroed */
+ /* KiUserCallbackExit(PKTRAP_FRAME rcx): back to user mode with only rsp, rbp and rip restored, the rest zeroed */
  PUBLIC KiUserCallbackExit
 KiUserCallbackExit:
 
     mov rsp, rcx
 
-    /* Zero the nonvolatiles for KiUserCallbackDispatcher before any pending user APC runs */
+    /* Zero the nonvolatiles for KiUserCallbackDispatcher before any pending user APC runs. Unwinding needs the rbp of
+       the caller */
     xor rbx, rbx
     xor rdi, rdi
     xor rsi, rsi
-    xor rbp, rbp
+    mov rbp, [rsp + KTRAP_FRAME_Rbp]
     xor r12, r12
     xor r13, r13
     xor r14, r14

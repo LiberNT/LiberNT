@@ -18,3 +18,30 @@ The two access sanitizers are independently selectable. The project uses the Ros
 The sanitizer runtime, allocator internals and debugger reporting path have instrumentation exclusions. Shared user/kernel libraries normally retain their existing build. NTFS gets a separate instrumented build of its shared filesystem engine.
 
 For a host check, run `python3 modules/rostests/tests/ksan/run.py` with Clang. In a two-CPU AMD64 guest, run `kmtest KernelPoolShadow`, `kmtest KernelRaceSampling`, `kmtest KubsanHandlers`, and `ntfs_apitest AppendWrite`. The race test issues conflicting callbacks on two CPUs against a private sample address and checks that the runtime recorded the overlap.
+
+## Repeating a scheduler stress run
+
+On a 64-bit checked kernel, add `/SMPDIAG /SMPJITTER=42` to the boot options.
+Use a decimal seed from 1 through 4294967295. Omitting the second option
+leaves the delays off. This works independently of the AMD64 KCSAN build
+option. To combine them, build with `-DENABLE_KERNEL_KCSAN=ON` and use the
+same boot options.
+
+The four entry points for inserting and removing APCs and DPCs have separate
+call counters. At passive IRQL, the seed, entry point and call number select
+a delay of up to 64 processor pause hints before the queue lock. The same
+seed repeats the delay sequence for each entry point. Thread scheduling,
+CPU assignment and the order of callers can still change between runs.
+
+Keep the serial log and the matching kernel symbols. Check for the startup
+seed and subsequent `[SMP] Jitter site=` lines with increasing delay counts.
+Run the workload again with delays off. The SMP reporter also emits
+`LockOrderCycle` for edges in a cycle between lock classes, and `DpcDepth`,
+`DpcTail` or `DpcSingleton` for inconsistent queue state. Review the actual
+lock instances and call paths before concluding that a deadlock is possible.
+
+In KCSAN reports each `pcr=` value identifies the processor control region
+at the time of that access. A full report queue increments a drop counter
+which the reporting thread prints on its next pass. A hang may prevent
+either reporter from running. For host checks use the `ke.smp_check`
+CTest target and `python3 modules/rostests/tests/ksan/run.py`.

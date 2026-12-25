@@ -53,6 +53,8 @@ static struct _PRIMARY { DXGKVMM_ALLOCATION Allocation; DXGKVMM_RESOURCE Resourc
 static NTSTATUS PinnedAnswer = STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
 static ULONG FirstTarget, Timed;
 static TIMED_OUTPUT TimedOutput[DXGKP_MAX_PATHS];
+static DXGK_PATH_UPDATE Update[OUTPUTS];
+static DXGK_CONNECTION_STATUS LinkAnswer[OUTPUTS];
 static LONG Calls, Transactions;
 static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
@@ -367,6 +369,8 @@ DriverSetTimings(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_SETTIMINGSFROMVIDPN Ar
         if (Timing == NULL || Source == NULL)
             return STATUS_UNSUCCESSFUL;
         HOST_CHECK(v->Paths[i].ContentTransformation.Rotation == (Portrait ? D3DKMDT_VPPR_ROTATE90 : D3DKMDT_VPPR_IDENTITY));
+        Update[Target - TARGET_BASE] = Args->pSetTimingPathInfo[i].Input.VidPnPathUpdates;
+        Args->pSetTimingPathInfo[i].TargetState.ConnectionStatus = LinkAnswer[Target - TARGET_BASE];
         Output->Target = Target;
         Output->Rate = Timing->VideoSignalInfo.VSyncFreq.Numerator;
         Output->Size = Timing->VideoSignalInfo.ActiveSize;
@@ -897,6 +901,43 @@ SetFormats(VOID)
     OtherFormat = D3DDDIFMT_A16B16G16R16F;
 }
 
+static VOID
+CommitAgain(PCSTR Case, DXGK_PATH_UPDATE First, DXGK_PATH_UPDATE Second)
+{
+    /* The retries are used up, so that no rebuild is queued */
+    Adapter.LinkRetrainAttempts = DXGKP_MAX_LINK_RETRAIN_ATTEMPTS;
+    HOST_CHECK(DxgkDisplayCommitVidPn(&Adapter) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Update[0] == First && Update[1] == Second, "%s: the outputs are sent as %d and %d, expected %d and %d", Case,
+                   Update[0], Update[1], First, Second);
+}
+
+/* The driver trains a link anew only for an output it is told is added */
+static VOID
+LostLinks(VOID)
+{
+    LinkAnswer[0] = LinkAnswer[1] = LinkConfigurationSucceeded;
+    StartOutputs(AnySource, 2);
+    CommitAgain("the outputs are new", DXGK_PATH_UPDATE_ADDED, DXGK_PATH_UPDATE_ADDED);
+    CommitAgain("both links work", DXGK_PATH_UPDATE_MODIFIED, DXGK_PATH_UPDATE_MODIFIED);
+    LinkAnswer[1] = LinkConfigurationFailed;
+    CommitAgain("the second link fails now", DXGK_PATH_UPDATE_MODIFIED, DXGK_PATH_UPDATE_MODIFIED);
+    CommitAgain("the second link failed", DXGK_PATH_UPDATE_MODIFIED, DXGK_PATH_UPDATE_ADDED);
+    LinkAnswer[1] = LinkConfigurationSucceeded;
+    CommitAgain("the second link still failed", DXGK_PATH_UPDATE_MODIFIED, DXGK_PATH_UPDATE_ADDED);
+    CommitAgain("the second link is back", DXGK_PATH_UPDATE_MODIFIED, DXGK_PATH_UPDATE_MODIFIED);
+    DxgkDisplayMarkLinksLost(&Adapter);
+    CommitAgain("after a reset", DXGK_PATH_UPDATE_ADDED, DXGK_PATH_UPDATE_ADDED);
+    CommitAgain("after the links are back", DXGK_PATH_UPDATE_MODIFIED, DXGK_PATH_UPDATE_MODIFIED);
+    DxgkDisplaySetLinkFailed(&Adapter, TARGET_BASE, TRUE);
+    CommitAgain("the first link was lost", DXGK_PATH_UPDATE_ADDED, DXGK_PATH_UPDATE_MODIFIED);
+    DxgkDisplayMarkLinksLost(&Adapter);
+    Failure = DriverFails;
+    HOST_CHECK(!NT_SUCCESS(DxgkDisplayCommitVidPn(&Adapter)));
+    CommitAgain("after a reset and a refused commit", DXGK_PATH_UPDATE_ADDED, DXGK_PATH_UPDATE_ADDED);
+    LinkAnswer[0] = LinkAnswer[1] = ConnectionStatusUninitialized;
+    StopOutputs("lost links");
+}
+
 int
 main(void)
 {
@@ -906,6 +947,7 @@ main(void)
     ListDisplayModes();
     SetModes();
     SetFormats();
+    LostLinks();
     for (Kind = ListsOneOutput; Kind <= AnySource; Kind++)
     {
         for (Rasters = PlainFirst; Rasters <= BlankedOnly; Rasters++)

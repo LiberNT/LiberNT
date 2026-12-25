@@ -50,24 +50,34 @@ static int scale_overflowed(double value, int scale, double result, double maxim
     return scale > maximum_exponent - exponent;
 }
 
+static int scale_overflowed_double(double value, int scale, double result, double maximum, int maximum_exponent)
+{
+    int exponent;
+
+    /* _finite is bit inspection and must classify before the fp
+       comparisons: on the x87 a comparison with a quiet NaN raises the
+       invalid status bit even when the exception is masked, while
+       Windows 11 leaves it clear for _scalb(qnan, n). */
+    if (scale <= 0 || !_finite(value) || fabs(result) < maximum)
+        return 0;
+
+    frexp(value, &exponent);
+    return scale > maximum_exponent - exponent;
+}
+
 /* The overflow result is built from its bits: INFINITY is computed at run time and rounds to the largest finite value toward zero */
 static double scale_overflow_result(double value)
 {
-    uint64_t bits = value < 0.0 ? 0xfff0000000000000ULL : 0x7ff0000000000000ULL;
+    uint64_t bits;
     double result;
 
+    memcpy(&bits, &value, sizeof(bits));
+    bits = (bits & 0x8000000000000000ULL) | 0x7ff0000000000000ULL;
     memcpy(&result, &bits, sizeof(result));
     return result;
 }
 
-static float scale_overflow_resultf(float value)
-{
-    uint32_t bits = value < 0.0f ? 0xff800000U : 0x7f800000U;
-    float result;
-
-    memcpy(&result, &bits, sizeof(result));
-    return result;
-}
+float scale_overflow_resultf(float value);
 
 static void raise_underflow_inexact(void)
 {
@@ -85,12 +95,12 @@ double __cdecl ucrt_scalbn(double value, int scale)
     fegetenv(&env);
     result = scalbn(value, scale);
 
-    if (scale_overflowed(value, scale, result, DBL_MAX, DBL_MAX_EXP))
+    if (scale_overflowed_double(value, scale, result, DBL_MAX, DBL_MAX_EXP))
     {
         errno = ERANGE;
         return scale_overflow_result(value);
     }
-    total_underflow = scale < 0 && value != 0.0 && _finite(value) && result == 0.0;
+    total_underflow = scale < 0 && _finite(value) && value != 0.0 && result == 0.0;
     fesetenv(&env);
     if (total_underflow)
     {
@@ -124,51 +134,7 @@ float __cdecl ucrt_scalbnf(float value, int scale)
     return result;
 }
 
-static double scalb_truncated_subnormal(double value, long scale)
-{
-    uint64_t bits;
-    uint64_t significand;
-    int64_t shift;
-    uint64_t units;
-
-    memcpy(&bits, &value, sizeof(bits));
-    if ((bits & 0x7ff0000000000000ULL) == 0)
-        units = 0;
-    else
-    {
-        significand = (bits & 0x000fffffffffffffULL) | 0x0010000000000000ULL;
-        shift = 1 - (int64_t)((bits >> 52) & 0x7ff) - scale;
-        if (shift <= 0)
-            return scalbn(value, scale);
-        units = shift >= 64 ? 0 : significand >> shift;
-    }
-    bits = (bits & 0x8000000000000000ULL) | units;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
-}
-
-static float scalb_truncated_subnormalf(float value, long scale)
-{
-    uint32_t bits;
-    uint32_t significand;
-    int64_t shift;
-    uint32_t units;
-
-    memcpy(&bits, &value, sizeof(bits));
-    if ((bits & 0x7f800000U) == 0)
-        units = 0;
-    else
-    {
-        significand = (bits & 0x007fffffU) | 0x00800000U;
-        shift = 1 - (int64_t)((bits >> 23) & 0xff) - scale;
-        if (shift <= 0)
-            return scalbnf(value, scale);
-        units = shift >= 32 ? 0 : significand >> shift;
-    }
-    bits = (bits & 0x80000000U) | units;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
-}
+double __cdecl ucrt_scalb_result(double value, long scale, double result, fenv_t *env);
 
 double __cdecl _scalb(double value, long scale)
 {
@@ -177,35 +143,12 @@ double __cdecl _scalb(double value, long scale)
 
     fegetenv(&env);
     result = scalbn(value, scale);
-    if (scale_overflowed(value, scale, result, DBL_MAX, DBL_MAX_EXP))
+    if (scale_overflowed_double(value, scale, result, DBL_MAX, DBL_MAX_EXP))
     {
         errno = ERANGE;
         return scale_overflow_result(value);
     }
-    if (scale < 0 && value != 0.0 && _finite(value) && fabs(result) < DBL_MIN)
-        result = scalb_truncated_subnormal(value, scale);
-    fesetenv(&env);
-    return result;
-}
-
-float __cdecl _scalbf(float value, long scale)
-{
-    fenv_t env;
-    float result;
-
-    fegetenv(&env);
-    if (_isnan(value))
-        errno = EDOM;
-    result = scalbnf(value, scale);
-    if (scale_overflowed(value, scale, result, FLT_MAX, FLT_MAX_EXP))
-    {
-        errno = ERANGE;
-        return scale_overflow_resultf(value);
-    }
-    if (scale < 0 && value != 0.0f && _finite(value) && fabsf(result) < FLT_MIN)
-        result = scalb_truncated_subnormalf(value, scale);
-    fesetenv(&env);
-    return result;
+    return ucrt_scalb_result(value, scale, result, &env);
 }
 
 static void RaiseIntegerRoundingDomain(void)

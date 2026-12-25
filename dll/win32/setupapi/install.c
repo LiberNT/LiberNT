@@ -3252,7 +3252,12 @@ static BOOL copy_oem_inf(
             if (HasSourcePath && !SETUPAPI_StageDriverPackage(SourceInfFileName))
                 goto cleanup;
 
+#ifdef __LIBERNT__
+            if (!SETUPAPI_IsDriverPackageRecorded(pFullFileName, SourceInfFileName))
+                SETUPAPI_RecordPublishedDriverPackage(pFullFileName, SourceInfFileName);
+#else
             SETUPAPI_RecordPublishedDriverPackage(pFullFileName, SourceInfFileName);
+#endif
 
             if (CopyStyle & SP_COPY_OEMINF_CATALOG_ONLY)
                 install_oem_inf_catalog(SourceInfFileName, pFileName);

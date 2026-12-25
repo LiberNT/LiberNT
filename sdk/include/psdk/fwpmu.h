@@ -83,6 +83,36 @@ FwpmProviderDeleteByKey0(
 
 DWORD
 WINAPI
+FwpmProviderGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER0 **provider);
+
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+DWORD
+WINAPI
+FwpmProviderContextAdd2(
+    _In_ HANDLE engineHandle,
+    _In_ const FWPM_PROVIDER_CONTEXT2 *providerContext,
+    _In_opt_ PSECURITY_DESCRIPTOR sd,
+    _Out_opt_ UINT64 *id);
+
+DWORD
+WINAPI
+FwpmProviderContextGetByKey2(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER_CONTEXT2 **providerContext);
+#endif
+
+DWORD
+WINAPI
+FwpmProviderContextDeleteByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key);
+
+DWORD
+WINAPI
 FwpmSubLayerAdd0(
     _In_ HANDLE engineHandle,
     _In_ const FWPM_SUBLAYER0 *subLayer,

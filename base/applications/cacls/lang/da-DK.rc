@@ -5,13 +5,19 @@ LANGUAGE LANG_DANISH, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "Ændringer fil-ACL'er (Access Control List) eller viser dem.\n\n\
-CACLS Filenavn [/T] [/E] [/C] [/G Bruger:Adgang] [/R Bruger [...]]\n\
+CACLS Filenavn [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+                [/G Bruger:Adgang] [/R Bruger [...]]\n\
                 [/P Bruger:Adgang [...]] [/D Bruger [...]]\n\
   Filnavn              Viser ACL'er for angivet filer.\n\
   /T                   Ændre ACL'er for angivene filer i mapper\n\
                        og alle undermapper.\n\
   /E                   Bearbejde ACL i stedet for at erstatte.\n\
   /C                   Forandre ACL'er ved adgangfejl videre.\n\
+  /M                   Arbejder med de diskenheder, der er tilsluttet i mapper.\n\
+  /L                   Arbejder med selve det symbolske link, ikke dets mål.\n\
+  /S                   Viser ACL'erne som SDDL-strenge.\n\
+  /S:SDDL              Erstatter ACL'erne med den i SDDL-strengen\n\
+                       (ikke sammen med /E, /G, /R, /P, /D).\n\
   /G Bruger:Adgang     Tillade angivene adgangsformer.\n\
                        Adgang kan være:   R  læse\n\
                                           W  skrive\n\
@@ -34,16 +40,18 @@ Forkortninger:\n\
         ACE-Bidragen bliver overtaget fra filerne.\n\
    IO - Kun overtagelse.\n\
         ACE'ens egenskab passer ikke sammen med\n\
-        de aktuelle filer/mapper.\n"
+        de aktuelle filer/mapper.\n\
+   NP - Videreføres ikke.\n\
+        Kun de direkte underordnede arver ACE'en.\n\
+   ID - Nedarvet.\n\
+        ACE'en kommer fra den overordnede mappe.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -72,4 +80,12 @@ Forkortninger:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Kontoens domæne blev ikke fundet>"
+    IDS_NO_ACL "Der er ikke angivet tilladelser. Alle brugere har fuld kontrol."
+    IDS_PROCESSED_FILE "behandlet fil: "
+    IDS_PROCESSED_DIR "behandlet mappe: "
+    IDS_ARE_YOU_SURE "Er du sikker (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Ugyldige argumenter."
 END

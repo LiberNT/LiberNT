@@ -101,7 +101,7 @@
 @ stdcall GetInvertedIfStackTable( ptr )
 @ stdcall GetIpAddrTable( ptr ptr long )
 @ stub GetIpAddrTableFromStack
-#@ stub GetIpErrorString
+@ stdcall GetIpErrorString( long ptr ptr )
 @ stdcall GetIpForwardEntry2( ptr )
 @ stdcall GetIpForwardTable( ptr ptr long )
 @ stdcall GetIpForwardTable2( long ptr )
@@ -239,7 +239,7 @@
 @ stdcall NotifyRouteChange( ptr ptr )
 @ stdcall NotifyRouteChange2( long ptr ptr long ptr )
 @ stub NotifyRouteChangeEx
-#@ stub NotifyStableUnicastIpAddressTable
+@ stdcall NotifyStableUnicastIpAddressTable(long ptr ptr ptr ptr)
 #@ stub NotifyTeredoPortChange
 @ stdcall NotifyUnicastIpAddressChange(long ptr ptr long ptr)
 #@ stub NTPTimeToNTFileTime
@@ -296,3 +296,6 @@
 @ stub SetTcpEntryToStack
 @ stdcall SetUnicastIpAddressEntry( ptr )
 @ stdcall UnenableRouter( ptr ptr )
+@ stdcall FreeInterfaceDnsSettings( ptr )
+@ stdcall GetInterfaceDnsSettings( int128 ptr )
+@ stdcall SetInterfaceDnsSettings( int128 ptr )

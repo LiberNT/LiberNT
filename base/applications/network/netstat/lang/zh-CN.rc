@@ -100,12 +100,12 @@ STRINGTABLE
 BEGIN
     IDS_ETHERNET_INTERFACE_STAT     "接口统计\n\n"
     IDS_ETHERNET_THEADER            "                           已接收              已发送\n\n"
-    IDS_ETHERNET_BYTES "字节                 %14lu %15lu\n"
-    IDS_ETHERNET_UNICAST_PACKET "单播数据包           %14lu %15lu\n"
-    IDS_ETHERNET_NON_UNICAST_PACKET "非单播数据包         %14lu %15lu\n"
-    IDS_ETHERNET_DISCARD "丢弃                 %14lu %15lu\n"
-    IDS_ETHERNET_ERROR "错误                 %14lu %15lu\n"
-    IDS_ETHERNET_UNKNOWN "未知协议             %14lu\n"
+    IDS_ETHERNET_BYTES "字节                 %14I64u %15I64u\n"
+    IDS_ETHERNET_UNICAST_PACKET "单播数据包           %14I64u %15I64u\n"
+    IDS_ETHERNET_NON_UNICAST_PACKET "非单播数据包         %14I64u %15I64u\n"
+    IDS_ETHERNET_DISCARD "丢弃                 %14I64u %15I64u\n"
+    IDS_ETHERNET_ERROR "错误                 %14I64u %15I64u\n"
+    IDS_ETHERNET_UNKNOWN "未知协议             %14I64u\n"
 END
 
 STRINGTABLE

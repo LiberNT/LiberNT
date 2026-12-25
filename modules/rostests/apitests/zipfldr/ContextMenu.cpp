@@ -7,6 +7,103 @@
 
 #include "precomp.h"
 
+static void test_ArchiveMenu(LPCWSTR Filename)
+{
+    CComHeapPtr<ITEMIDLIST> pidl;
+    HRESULT hr = SHParseDisplayName(Filename, NULL, &pidl, 0, NULL);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    PCUITEMID_CHILD child;
+    CComPtr<IShellFolder> parent;
+    hr = SHBindToParent(pidl, IID_PPV_ARG(IShellFolder, &parent), &child);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    HKEY key;
+    LONG error = RegOpenKeyExW(HKEY_CLASSES_ROOT, L"SystemFileAssociations\\.zip", 0, KEY_READ, &key);
+    ok(error == ERROR_SUCCESS, "Opening the .zip system association failed with %ld\n", error);
+    if (error != ERROR_SUCCESS)
+        return;
+
+    CComPtr<IContextMenu> menu;
+    DEFCONTEXTMENU dcm = { NULL, NULL, NULL, parent, 1, &child, NULL, 1, &key };
+    hr = SHCreateDefaultContextMenu(&dcm, IID_PPV_ARG(IContextMenu, &menu));
+    RegCloseKey(key);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "CreatePopupMenu failed with %lu\n", GetLastError());
+    if (!popup)
+        return;
+    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(hr), "QueryContextMenu failed with 0x%lx\n", hr);
+    UINT extracts = 0;
+    int count = GetMenuItemCount(popup);
+    for (int i = 0; i < count; ++i)
+    {
+        UINT id = GetMenuItemID(popup, i);
+        if (!id || id == (UINT)-1)
+            continue;
+        char verb[64] = {};
+        if (menu->GetCommandString(id - 1, GCS_VERBA, NULL, verb, ARRAYSIZE(verb)) == S_OK && !lstrcmpiA(verb, "extract"))
+            ++extracts;
+    }
+    ok(extracts == 1, "Found %u extract commands from the .zip system association\n", extracts);
+    DestroyMenu(popup);
+}
+
+START_TEST(ArchiveMenu)
+{
+    WCHAR TempPath[MAX_PATH], Directory[MAX_PATH], Guid[39], Filename[MAX_PATH] = {};
+    GUID Id;
+
+    DWORD Length = GetTempPathW(ARRAYSIZE(TempPath), TempPath);
+    ok(Length && Length < ARRAYSIZE(TempPath), "GetTempPathW returned %lu\n", Length);
+    if (!Length || Length >= ARRAYSIZE(TempPath))
+        return;
+
+    HRESULT hr = CoCreateGuid(&Id);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    int GuidLength = StringFromGUID2(Id, Guid, ARRAYSIZE(Guid));
+    ok(GuidLength == ARRAYSIZE(Guid), "StringFromGUID2 returned %d\n", GuidLength);
+    if (GuidLength != ARRAYSIZE(Guid))
+        return;
+
+    hr = StringCchPrintfW(Directory, ARRAYSIZE(Directory) - ARRAYSIZE(L"\\TMP0.zip"),
+                          L"%sLntArchive%s", TempPath, Guid);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    BOOL Created = CreateDirectoryW(Directory, NULL);
+    ok(Created, "CreateDirectoryW failed with %lu\n", GetLastError());
+    if (!Created)
+        return;
+
+    size_t DirectoryLength = wcslen(Directory);
+    PathAddBackslashW(Directory);
+    hr = OleInitialize(NULL);
+    ok_hr(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        if (extract_resource(Filename, MAKEINTRESOURCEW(IDR_ZIP_TEST_FILE), Directory))
+            test_ArchiveMenu(Filename);
+        OleUninitialize();
+    }
+    if (*Filename && GetFileAttributesW(Filename) != INVALID_FILE_ATTRIBUTES)
+        ok(DeleteFileW(Filename), "DeleteFileW failed with %lu\n", GetLastError());
+    Directory[DirectoryLength] = L'\0';
+    ok(RemoveDirectoryW(Directory), "RemoveDirectoryW failed with %lu\n", GetLastError());
+}
+
 static void test_ItemVerb(IShellFolder *pFolder, PCUITEMID_CHILD child, LPCSTR Verb)
 {
     CComPtr<IContextMenu> spMenu;

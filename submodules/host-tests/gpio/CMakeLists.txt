@@ -31,7 +31,8 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpioclx_region_descriptor.h SOURCE ${GP
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpioclx_region_connection.h SOURCE ${GPIOCLX}
     BLOCKS "typedef struct _GPIOCLX_REGION_CONNECTION" "} GPIOCLX_REGION_CONNECTION")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpioclx_region_code.h SOURCE ${GPIOCLX}
-    FUNCTIONS GpioCxParseDescriptor GpioCxConnectPins GpioCxDisconnectPins GpioCxReadPins GpioCxWritePins
+    FUNCTIONS GpioCxParseDescriptor GpioCxConnectPins GpioCxDisconnectPins GpioCxReadPinTable GpioCxWritePinTable
+              GpioCxReadPins GpioCxWritePins
               GpioCxFindRegionConnection GpioCxRegionAccess GpioCxConnectRegion GpioCxDisconnectRegion)
 add_executable(gpio_gpioclx_region t_gpioclx_region.c
     ${CMAKE_CURRENT_BINARY_DIR}/gpioclx_region_defines.h ${CMAKE_CURRENT_BINARY_DIR}/gpioclx_region_file.h

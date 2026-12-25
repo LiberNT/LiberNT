@@ -702,6 +702,7 @@ KiPushUserExceptionFrame(
     TrapFrame->SegEs = Ke386SanitizeSeg(KGDT_R3_DATA, UserMode);
     TrapFrame->SegFs = Ke386SanitizeSeg(KGDT_R3_TEB, UserMode);
     TrapFrame->SegGs = 0;
+    TrapFrame->EFlags &= ~EFLAGS_TF;
     TrapFrame->Eip = (ULONG)KeUserExceptionDispatcher;
 }
 

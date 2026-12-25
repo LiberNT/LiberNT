@@ -75,7 +75,7 @@ MiReleaseLargePagesLocked(PMI_ADDRESS_SPACE Space, PMI_VAD Vad)
     if (Segment != NULL)
     {
         MiAdjustSegmentCount(&Segment->MappedViews, -1);
-        MiAdjustSegmentCount(&Segment->TruncationViews, -1);
+        MiAdjustTruncationViews(Segment, -1);
         if (Vad->WritableUser)
             MiAdjustSegmentCount(&Segment->WritableUserViews, -1);
     }
@@ -175,7 +175,7 @@ MiCreateLargeView(PMI_ADDRESS_SPACE Space, PULONG64 BaseAddress, PULONG64 Region
     {
         MiSegmentReference(Segment);
         MiAdjustSegmentCount(&Segment->MappedViews, 1);
-        MiAdjustSegmentCount(&Segment->TruncationViews, 1);
+        MiAdjustTruncationViews(Segment, 1);
         if (Vad->WritableUser)
             MiAdjustSegmentCount(&Segment->WritableUserViews, 1);
     }

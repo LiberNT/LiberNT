@@ -8,6 +8,47 @@
 
 #pragma once
 
+#include <drivers/bootvid/framebuf.h>
+
+NTSTATUS
+FindBootDisplay(
+    _Out_ PPHYSICAL_ADDRESS VideoRamAddress,
+    _Out_ PULONG VideoRamSize,
+    _Out_ PCM_FRAMEBUF_DEVICE_DATA VideoConfigData,
+    _Out_opt_ PCM_MONITOR_DEVICE_DATA MonitorConfigData,
+    _Out_opt_ PINTERFACE_TYPE Interface,
+    _Out_opt_ PULONG BusNumber);
+
+BOOLEAN
+NTAPI
+BootTranslateBusAddress(
+    _In_ INTERFACE_TYPE InterfaceType,
+    _In_ ULONG BusNumber,
+    _In_ PHYSICAL_ADDRESS BusAddress,
+    _Inout_ PULONG AddressSpace,
+    _Out_ PPHYSICAL_ADDRESS TranslatedAddress);
+
+NTSTATUS
+VidpStartMemoryDisplay(
+    _In_opt_ PVOID Surface);
+
+NTSTATUS
+VidpFindDisplay(
+    _Out_ PPHYSICAL_ADDRESS VideoRamAddress,
+    _Out_ PULONG VideoRamSize,
+    _Out_ PCM_FRAMEBUF_DEVICE_DATA VideoConfigData,
+    _Out_ PCM_MONITOR_DEVICE_DATA MonitorConfigData,
+    _Out_ PINTERFACE_TYPE Interface,
+    _Out_ PULONG BusNumber);
+
+BOOLEAN
+VidpTranslateDisplayAddress(
+    _In_ INTERFACE_TYPE Interface,
+    _In_ ULONG BusNumber,
+    _In_ PHYSICAL_ADDRESS BusAddress,
+    _Inout_ PULONG AddressSpace,
+    _Out_ PPHYSICAL_ADDRESS TranslatedAddress);
+
 VOID
 VidpInitializeFrameBufferFlush(
     _In_ PHYSICAL_ADDRESS PhysicalAddress,

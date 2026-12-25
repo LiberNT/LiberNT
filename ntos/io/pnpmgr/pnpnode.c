@@ -349,6 +349,27 @@ IopFreeDeviceNode(
     return STATUS_SUCCESS;
 }
 
+static
+VOID
+PiClearSafeRemovalRequired(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    DEVPROP_BOOLEAN Required = DEVPROP_FALSE;
+    HANDLE InstanceKey;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode->State == DeviceNodeRemoved);
+
+    if (DeviceNode->PhysicalDeviceObject == NULL) return;
+
+    Status = PnpDeviceObjectToDeviceInstance(DeviceNode->PhysicalDeviceObject, &InstanceKey, KEY_ALL_ACCESS);
+    if (!NT_SUCCESS(Status)) return;
+
+    PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_SafeRemovalRequired, DEVPROP_TYPE_BOOLEAN, sizeof(Required), &Required);
+    ZwClose(InstanceKey);
+}
+
 VOID
 NTAPI
 PiUpdateServiceEnum(
@@ -484,7 +505,10 @@ PiSetDevNodeState(
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 
     if (NewState == DeviceNodeRemoved && Previous != DeviceNodeRemoved)
+    {
         PiUpdateServiceEnum(DeviceNode, FALSE);
+        PiClearSafeRemovalRequired(DeviceNode);
+    }
 
     DPRINT("PnP: %wZ moved from %s to %s\n",
            &DeviceNode->InstancePath,

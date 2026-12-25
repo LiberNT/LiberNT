@@ -1096,7 +1096,7 @@ FatForceCacheMiss (
 //
 
 _Requires_lock_held_(_Global_critical_region_)
-VOID
+NTSTATUS
 FatFlushAndCleanVolume(
     IN PIRP_CONTEXT IrpContext,
     IN PIRP Irp,
@@ -2600,9 +2600,8 @@ FatFlushVolume (
     );
 
 NTSTATUS
-FatHijackIrpAndFlushDevice (
-    IN PIRP_CONTEXT IrpContext,
-    IN PIRP Irp,
+FatFlushDevice (
+    IN PIRP Irp OPTIONAL,
     IN PDEVICE_OBJECT TargetDeviceObject
     );
 

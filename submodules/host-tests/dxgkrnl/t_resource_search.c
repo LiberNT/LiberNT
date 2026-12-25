@@ -48,7 +48,7 @@ main(void)
     for (i = 0; i < RESOURCES; i++)
     {
         Steps = 0;
-        Status = DxgkpVidMmDestroyResourceBehindWork(&Adapter, &Resources[i], NULL);
+        Status = DxgkpVidMmDestroyResourceBehindWork(&Adapter, &Resources[i], NULL, FALSE);
         Worst = max(Worst, Steps);
         HOST_CHECK_MSG(Status == STATUS_DEVICE_BUSY, "resource %u: 0x%08X", i, Status);
         HOST_CHECK_MSG(Resources[i].ReferenceCount == 1, "resource %u has %d references", i, Resources[i].ReferenceCount);
@@ -56,12 +56,12 @@ main(void)
     }
     HOST_CHECK_MSG(Worst <= STEP_LIMIT, "destroying one of %u resources looked at %u entries", RESOURCES, Worst);
 
-    Status = DxgkpVidMmDestroyResourceBehindWork(&Adapter, &Resources[RESOURCES], NULL);
+    Status = DxgkpVidMmDestroyResourceBehindWork(&Adapter, &Resources[RESOURCES], NULL, FALSE);
     HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER, "a resource that was never published: 0x%08X", Status);
     HOST_CHECK(Resources[RESOURCES].ReferenceCount == 1);
 
     Resources[0].Destroying = 1;
-    Status = DxgkpVidMmDestroyResourceBehindWork(&Adapter, &Resources[0], NULL);
+    Status = DxgkpVidMmDestroyResourceBehindWork(&Adapter, &Resources[0], NULL, FALSE);
     HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER, "a resource that is being destroyed: 0x%08X", Status);
     HOST_CHECK(Resources[0].ReferenceCount == 1);
     HOST_CHECK(HostPoolAllocations == HostPoolFrees);

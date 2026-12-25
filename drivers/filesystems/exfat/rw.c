@@ -175,6 +175,8 @@ ExFatRead(
         return STATUS_INVALID_HANDLE;
     if (Fcb->IsDirectory)
         return STATUS_INVALID_DEVICE_REQUEST;
+    if (!Vcb->Mounted)
+        return STATUS_FILE_INVALID;
     if (!Length)
         return STATUS_SUCCESS;
 
@@ -380,6 +382,8 @@ ExFatWrite(
         return STATUS_INVALID_HANDLE;
     if (Fcb->IsDirectory)
         return STATUS_INVALID_DEVICE_REQUEST;
+    if (!Vcb->Mounted)
+        return STATUS_FILE_INVALID;
     if (Vcb->ReadOnly)
         return STATUS_MEDIA_WRITE_PROTECTED;
 
@@ -565,17 +569,15 @@ ExFatWrite(
                              &Offset,
                              Length,
                              &FlushStatus);
-                if (!NT_SUCCESS(FlushStatus.Status) ||
-                    !CcPurgeCacheSection(&Fcb->SectionObjectPointers,
-                                         &Offset,
-                                         Length,
-                                         FALSE))
+                if (!NT_SUCCESS(FlushStatus.Status))
                 {
-                    Status = NT_SUCCESS(FlushStatus.Status) ?
-                             STATUS_USER_MAPPED_FILE : FlushStatus.Status;
                     ExReleaseResourceLite(&Fcb->MainResource);
-                    return Status;
+                    return FlushStatus.Status;
                 }
+                CcPurgeCacheSection(&Fcb->SectionObjectPointers,
+                                    &Offset,
+                                    Length,
+                                    FALSE);
             }
 
             ExFatAcquireFatFs(Vcb);

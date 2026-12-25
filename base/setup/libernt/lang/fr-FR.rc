@@ -303,6 +303,8 @@ BEGIN
     IDS_LICENSE_CONFIRM "Je possède une licence Windows et j'accepte ces termes"
     IDS_LICENSE_ACCEPT "Accepter"
     IDS_LICENSE_DECLINE "Refuser"
+    IDS_TERMS_INTRO "Lisez et acceptez les termes du contrat de licence de l'éditeur pour installer : %s"
+    IDS_TERMS_CONFIRM "J'accepte ces termes"
     IDS_OOBE_APP_SUBSTITUTED "%s n'a pas été installé. %s a été installé à la place."
 END
 

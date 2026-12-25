@@ -927,6 +927,7 @@ enum wined3d_memory_segment_group
 #define WINED3D_SWAPCHAIN_ALLOW_MS_LOCKABLE_BACKBUFFER          0x00200000u
 #define WINED3D_SWAPCHAIN_FRAME_LATENCY_WAITABLE_OBJECT         0x00400000u
 #ifdef __LIBERNT__
+#define WINED3D_SWAPCHAIN_NO_ZORDER_CHANGE                      0x40000000u
 #define WINED3D_SWAPCHAIN_DXGI_WINDOW_STYLE                     0x80000000u
 #endif
 

@@ -103,12 +103,12 @@ STRINGTABLE
 BEGIN
     IDS_ETHERNET_INTERFACE_STAT     "Статистика интерфейса\n\n"
     IDS_ETHERNET_THEADER            "                           Получено      Отправлено\n\n"
-    IDS_ETHERNET_BYTES              "Байт                      %14lu %15lu\n"
-    IDS_ETHERNET_UNICAST_PACKET     "Одноадресные пакеты       %14lu %15lu\n"
-    IDS_ETHERNET_NON_UNICAST_PACKET "Многоадресные пакеты      %14lu %15lu\n"
-    IDS_ETHERNET_DISCARD            "Отброшено                 %14lu %15lu\n"
-    IDS_ETHERNET_ERROR              "Ошибки                    %14lu %15lu\n"
-    IDS_ETHERNET_UNKNOWN            "Неизвестный протокол      %14lu\n"
+    IDS_ETHERNET_BYTES              "Байт                      %14I64u %15I64u\n"
+    IDS_ETHERNET_UNICAST_PACKET     "Одноадресные пакеты       %14I64u %15I64u\n"
+    IDS_ETHERNET_NON_UNICAST_PACKET "Многоадресные пакеты      %14I64u %15I64u\n"
+    IDS_ETHERNET_DISCARD            "Отброшено                 %14I64u %15I64u\n"
+    IDS_ETHERNET_ERROR              "Ошибки                    %14I64u %15I64u\n"
+    IDS_ETHERNET_UNKNOWN            "Неизвестный протокол      %14I64u\n"
 END
 
 STRINGTABLE

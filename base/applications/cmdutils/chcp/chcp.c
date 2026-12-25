@@ -15,8 +15,10 @@
  *     Remove all hardcoded strings in En.rc
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <wchar.h>
 
 #include <windef.h>
 #include <winbase.h>
@@ -26,42 +28,89 @@
 
 #include "resource.h"
 
+static PCWSTR SkipProgramName(PCWSTR Line)
+{
+    BOOL Quoted = FALSE;
+
+    Line += wcsspn(Line, L" \t");
+    for (; *Line; ++Line)
+    {
+        if (*Line == L'"')
+            Quoted = !Quoted;
+        else if (!Quoted && (*Line == L' ' || *Line == L'\t'))
+            break;
+    }
+
+    return Line;
+}
+
+static PWSTR NextArgument(PWSTR *Cursor)
+{
+    PWSTR Argument = *Cursor + wcsspn(*Cursor, L" \t");
+    PWSTR End = Argument + wcscspn(Argument, L" \t");
+
+    if (*End)
+        *End++ = L'\0';
+    *Cursor = End;
+    return Argument;
+}
+
 // INT CommandChcp(LPTSTR cmd, LPTSTR param)
-int wmain(int argc, WCHAR* argv[])
+int wmain(VOID)
 {
     UINT uOldCodePage, uNewCodePage;
+    PWSTR Arguments, Cursor, Argument;
+    LONG CodePage;
 
     /* Initialize the Console Standard Streams */
     ConInitStdStreams();
 
+    Arguments = _wcsdup(SkipProgramName(GetCommandLineW()));
+    if (!Arguments)
+    {
+        ConMsgPuts(StdErr, FORMAT_MESSAGE_FROM_SYSTEM, NULL, ERROR_NOT_ENOUGH_MEMORY, LANG_USER_DEFAULT);
+        return 1;
+    }
+
+    Cursor = Arguments;
+    Argument = NextArgument(&Cursor);
+
     /* Print help */
-    if (argc > 1 && wcscmp(argv[1], L"/?") == 0)
+    if (wcscmp(Argument, L"/?") == 0)
     {
         ConResPuts(StdOut, STRING_CHCP_HELP);
+        free(Arguments);
         return 0;
     }
 
-    if (argc == 1)
+    if (!*Argument)
     {
         /* Display the active code page number */
         ConResPrintf(StdOut, STRING_CHCP_ERROR1, GetConsoleOutputCP());
+        free(Arguments);
         return 0;
     }
 
-    if (argc > 2)
+    if (Argument[wcsspn(Argument, L"0123456789+-")])
+        goto InvalidFormat;
+
+    errno = 0;
+    CodePage = wcstol(Argument, NULL, 10);
+    if (errno == ERANGE)
+        goto InvalidFormat;
+
+    Argument = NextArgument(&Cursor);
+    if (*Argument)
+        goto InvalidFormat;
+
+    free(Arguments);
+    if (CodePage <= 0)
     {
-        /* Too many parameters */
-        ConResPrintf(StdErr, STRING_ERROR_INVALID_PARAM_FORMAT, argv[2]);
+        ConResPuts(StdErr, STRING_CHCP_ERROR4);
         return 1;
     }
 
-    uNewCodePage = (UINT)_wtoi(argv[1]);
-
-    if (uNewCodePage == 0)
-    {
-        ConResPrintf(StdErr, STRING_ERROR_INVALID_PARAM_FORMAT, argv[1]);
-        return 1;
-    }
+    uNewCodePage = (UINT)CodePage;
 
 /**
  ** IMPORTANT NOTE: This code must be kept synchronized with MODE.COM!SetConsoleCPState()
@@ -99,5 +148,10 @@ int wmain(int argc, WCHAR* argv[])
 
     /* An error happened, display an error and bail out */
     ConResPuts(StdErr, STRING_CHCP_ERROR4);
+    return 1;
+
+InvalidFormat:
+    ConResPrintf(StdErr, STRING_ERROR_INVALID_PARAM_FORMAT, Argument);
+    free(Arguments);
     return 1;
 }

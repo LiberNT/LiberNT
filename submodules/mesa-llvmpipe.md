@@ -1,7 +1,13 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Ahmed ARIF -->
 
-# Modern Mesa in the ReactOS build
+# BasicRender software graphics in LiberNT
+
+[EARZU CHAN](https://github.com/EarzuChan) led the
+[BasicDisplay and BasicRender split and the move to a Direct3D-only DWM](https://github.com/LiberNT/LiberNT/pull/2043).
+BasicDisplay handles scanout. BasicRender exposes the software drivers.
+Sharing `mesa_swcore.dll` across the four graphics APIs does not merge
+the two adapters or change which one an application selects.
 
 Fetch the vendored `submodules/mesa` source with `scripts/feeds update mesa`,
 using the entry in `feeds.conf` or `feeds.conf.default`. Its upstream base is
@@ -14,133 +20,130 @@ notice does not relicense Mesa or LLVM.
 The source feed contains the Windows WGL, Raspberry Pi VC4/V3D D3DKMT and
 ARM64EC port changes. Fetch it before enabling a source build.
 
-## Enable and build
+## Building system images
 
-In menuconfig, choose **System components and compatibility -> Graphics
-stack -> Modern Mesa LLVMpipe OpenGL and Lavapipe Vulkan**.
-It defaults off.
-The common CMake option is `ENABLE_MESA_LLVMPIPE`; both configure frontends
-consume it. Current build support is llvm-mingw Clang, AMD64 or native ARM64.
+On amd64, i386, arm64 and riscv64, run the usual configure script and
+build the image. Preinstalled, BootCD and LiveCD images all include
+BasicRender. No graphics option or first-boot download is required.
+The ordinary build needs network access to populate its cache. It uses
+the Mesa feed for Vulkan headers and skips building LLVM for BasicRender.
+On Windows, install Git for Windows so `configure.cmd` can fetch missing
+headers, or run `scripts/feeds update mesa` from a POSIX shell first.
 
-### Release payload (default)
+CMake downloads the [BasicRender 26.2.2-1 archives](https://github.com/LiberNT/LiberNT/releases/tag/basicrender-26.2.2-1)
+and checks the SHA-256 values pinned in `mesa-llvmpipe-payload.cmake`.
+Each ABI has one `mesa_swcore.dll` shared by four drivers.
 
-`ENABLE_MESA_LLVMPIPE=ON` alone builds nothing from LLVM or Mesa. Configure
-downloads `libernt-mesa-llvmpipe-<release>-<arch>.zip` from the
-`mesa-llvmpipe-<release>` LiberNT GitHub release, verifies the SHA-256 pinned in
-`submodules/mesa-llvmpipe-payload.cmake`, and packages:
+| Driver | API |
+| --- | --- |
+| `softgpud3d.dll` | Direct3D 10 and 11 |
+| `softgpud3d12.dll` | Direct3D 12 |
+| `mesa_llvmpipe.dll` | Desktop OpenGL and WGL |
+| `vulkan_lvp.dll` | Vulkan via Lavapipe |
 
-- `mesa_llvmpipe.dll`: an LLVMpipe-only WGL ICD registered as the `MSOGL`
-  fallback. On ARM64 it is an ARM64X image, so x64 applications under
-  emulation load the same file.
-- `vulkan_lvp.dll` and `lvp_icd.json`: the Lavapipe Vulkan ICD, registered in
-  the machine-wide Vulkan Drivers key for the in-tree `vulkan-1.dll`.
-- `softgpud3d.dll` and `softgpud3d12.dll`: the Direct3D 10/11 and Direct3D 12
-  user-mode drivers of the Microsoft Basic Render adapter, on LLVMpipe and
-  Lavapipe. The adapter's registration names them; without them, Direct3D
-  devices on Basic Render and WARP are refused.
-- The Mesa, LLVM and DirectX-Headers licenses in
-  `reactos/3rdParty/mesa-llvmpipe-licenses.zip`.
+The archive also supplies `lvp_icd.json` and licenses. LiberNT builds
+`vulkan-1.dll`. WoW64 images use the same release's i386 archive in
+SysWOW64, with independent validation, registration and code integrity
+catalogue entries. The arm64 archive contains ARM64X drivers for native
+and emulated x64 applications. The legacy LLVMpipe archives lack the
+required `swcore-v1` layout.
 
-Amd64 and arm64 Clang builds package `softgpud3d.dll` and the licenses by
-default (`SOFTGPU_D3D_PAYLOAD`), with or without `ENABLE_MESA_LLVMPIPE`: the
-desktop compositor draws with Direct3D 11. `softgpud3d12.dll` is packaged only
-with `ENABLE_MESA_LLVMPIPE` or `MESA_SOFTGPU_D3D`; other images get it from the
-optional package below. `MESA_SOFTGPU_D3D=ON` or
-`MESA_LLVMPIPE_FROM_SOURCE=ON` builds both from source instead. When the Mesa
-feed is not checked out, or `MESA_GALLIUM_FROM_SOURCE` is off and only
-`MESA_LLVMPIPE_FROM_SOURCE` is on, nothing builds them and the payload is kept.
+### Testing another release
 
-`mesa_gallium.dll` is unchanged in this mode. `MESA_LLVMPIPE_PAYLOAD=<zip>`
-uses a local payload instead of the download. `sdk/tools/mesa_llvmpipe_payload.py`
-builds a payload from the vendored Mesa source and static Windows LLVM
-installations; publish a new release name and update the pinned hashes when
-Mesa or LLVM changes.
+Use Mesa's `softgpu_prefab` target with a single `MESA_PREFAB_RELEASE`
+for every ABI. The `basicrender-<release>` tag in `LiberNT/LiberNT` holds
+`libernt-basicrender-<release>-<arch>.zip` for each architecture.
 
-### Installed systems
+To override the pins, pass `-DBASICRENDER_RELEASE=<release>` and
+`-DBASICRENDER_SHA256_<arch>=<sha256>` for the native architecture.
+With WoW64 enabled also supply `-DBASICRENDER_SHA256_i386=<sha256>`.
+Both manifests must identify the selected release. Clear these overrides
+before switching to local archives or a source build.
 
-On an installed AMD64 system with a basic display adapter, select
-**LLVMpipe and Lavapipe software OpenGL and Vulkan (x64)** in LiberNT Setup
-or install the matching AMD64 MSI from the Mesa payload release. Restart
-after installing it so applications see the new graphics driver registration.
+### Local archives
 
-On QEMU standard VGA, the package restored Direct3D 10 and 11 device creation
-on an image without the Vulkan loader. After building and installing a
-separate AMD64 image with the loader, the Mesa 26.2.2-2 MSI and a restart
-enabled both default and WARP Direct3D 12 device creation through Lavapipe.
+Pass `-DMESA_LLVMPIPE_PAYLOAD=/absolute/path/to/native.zip` for the native
+`swcore-v1` archive. With WoW64 enabled, also specify
+`-DMESA_LLVMPIPE_WOW64_PAYLOAD=/absolute/path/to/i386.zip`.
+The build rejects an incomplete pair. Neither archive enables an
+instruction translator.
 
-For a source-built image, run `scripts/feeds update mesa` before configuring
-the build to include `vulkan-1.dll`. If CMake prints that the Mesa feed is
-missing, fetch the feed, reconfigure and rebuild the image. The optional
-MSI supplies the Vulkan driver and manifest. The image supplies the loader.
+For ARM64 with `ENABLE_FEX_ARM64EC=ON`, use an `arm64` shared package
+produced with `MESA_ARM64EC_BUILD_DIR` (see Mesa's `cmake/README.md`).
+The installer input check requires ARM64X metadata and the AMD64 machine
+relocation in the core and each entry DLL. A native-only ARM64 package
+is suitable only with the emulator option off. Native and x64 applications
+use the same five System32 files; x86 applications still need the separate
+i386 package in SysWOW64. Neither ZIP supplies the Vulkan loader.
+
+### Installed systems with older payloads
+
+The old MSI and the new ZIP are not an upgrade pair. For pre-release systems
+with a legacy LiberNT LLVMpipe MSI, back up user data and perform a clean
+installation. An in-place upgrade can leave Windows Installer able to repair
+or remove files and registry values now owned by the system. Do not repair
+or uninstall the old package on top of the new drivers.
+
+Before upgrading, run this optional read-only check in an administrator
+command prompt on the **old** installation, not on the build host:
+
+```bat
+cscript //nologo //E:JScript check_basicrender.js
+```
+
+The script is in `sdk/tools` and is not installed in the image. It queries
+Windows Installer for the historical AMD64, ARM64 and RISC-V64 UpgradeCodes.
+Exit code 2 means a legacy registration was found, 1 means the check failed
+and 0 means none was reported. A negative result does not certify an upgrade:
+damaged or inaccessible registrations can be missed. The script does not
+remove anything and is not a required step for clean installations.
 
 ### From source
 
-`MESA_LLVMPIPE_FROM_SOURCE=ON` keeps the previous integration described below:
-it requires `MESA_GALLIUM_FROM_SOURCE` and builds LLVM and LLVMpipe into
-`mesa_gallium.dll`. For an already configured, compatible build directory:
+Use llvm-mingw Clang and a Mesa feed containing `cmake/softgpu-sdk.cmake`. The hardware Gallium
+ICD is independent of the BasicRender build. Clear the release and ZIP overrides
+when switching an existing build directory to source:
 
 ```sh
-cmake -S . -B output-Clang-arm64-debug -DENABLE_MESA_LLVMPIPE=ON -DMESA_LLVMPIPE_FROM_SOURCE=ON
+cmake -S . -B output-Clang-arm64-debug -UBASICRENDER_RELEASE \
+  -DMESA_LLVMPIPE_FROM_SOURCE=ON -UMESA_LLVMPIPE_PAYLOAD -UMESA_LLVMPIPE_WOW64_PAYLOAD
 cmake --build output-Clang-arm64-debug --target mesa-llvmpipe
 ```
 
-The same option on an AMD64 tree builds AMD64, not the host architecture.
+`MESA_SOFTGPU_D3D=ON` on AMD64 or ARM64 selects the same full build.
+WoW64 builds its own i386 package unless a local i386 archive is supplied.
+With FEX, the ARM64 build includes an ARM64EC build for ARM64X packaging.
 Mesa and LLVM inherit the invoking build's `-jN` / `--parallel N` at runtime;
 `CMAKE_BUILD_PARALLEL_LEVEL` is also supported. There is no separate fixed Mesa
 job limit. The first build needs
 network access and several GB of free space. Required host tools are CMake 3.24+,
-Ninja, Bison 2.7+, Flex, Python with Mako, packaging and PyYAML, and llvm-mingw.
-Disabled builds do not probe these optional dependencies or download LLVM.
+Ninja, Bison 2.7+, Flex, glslangValidator, Python with Mako, packaging and
+PyYAML, and llvm-mingw.
+Prebuilt BasicRender packages do not require these generator tools.
 `MESA_BISON`, `MESA_FLEX`, and `MESA_PYTHON` select host generator tools.
-AMD64 and native ARM64 OpenGL and Lavapipe use one CMake Mesa sub-build. The
-ReactOS build does not invoke Mesa's alternative build-system files.
 
 CMake builds static Windows LLVM **22.1.8** from its official, SHA-256-pinned
 source archive, including the native TableGen tools needed for cross builds.
-The Vulkan loader and header archives are likewise pinned to Khronos release
-**1.4.354**, matching Mesa's Vulkan headers. Microsoft DirectX-Headers
-**1.619.1** supplies the build-only Windows WSI declarations.
-Both Mesa DLLs use that target LLVM installation. Host LLVM libraries must
+Mesa supplies Vulkan headers. Microsoft DirectX-Headers **1.619.1** supplies
+the build-only Windows WSI declarations. `MESA_DIRECTX_HEADERS_ROOT` can
+point to a matching extracted source tree with its licence.
+Host LLVM libraries must
 not be substituted for Windows libraries. A matching existing static Windows
 LLVM installation can be supplied with `MESA_LLVM_ROOT` and its
-`MESA_LLVM_LICENSE_FILE`.
+`MESA_LLVM_LICENSE_FILE`. The corresponding secondary ABI options use
+`MESA_I386_` and `MESA_ARM64EC_` instead of the `MESA_` prefix.
 Alternatively, `MESA_LLVM_SOURCE_ROOT` can reuse an already extracted LLVM
 22.1.8 source tree across architectures, retaining separate target build and
 install directories. Do not extract or update that shared source while a
 consumer is building it.
 
-Compiler caches are disabled for the external builds. LLVM, the Vulkan loader,
-and their downloaded dependencies live under the selected build tree's
-`submodules/mesa-llvmpipe/`. WGL and Lavapipe are compiled together under
-`dll/opengl/mesa_gallium/mesa-source/cmake-build`, sharing generated sources and
-common static libraries. The vendored Mesa source is not copied, patched, or
-updated by CMake, and dependency fallbacks are disabled.
+The source target runs `softgpu_prefab` under
+`submodules/mesa-llvmpipe/softgpu-build`. Its `libernt-basicrender-source-<arch>.zip`
+is a build intermediate, not a release. Both routes validate and stage the
+same files, register `mesa_llvmpipe.dll` for BasicRender and `MSOGL`, and
+include the drivers in the system code integrity catalogue.
 
-## Outputs and boundaries
-
-- `dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll`: the single WGL ICD.
-  On native ARM64 it contains V3D, VC4, and LLVMpipe with static LLVM, in that
-  default order. Thus Raspberry Pi hardware is tried first and LLVMpipe is the
-  CPU fallback. `GALLIUM_DRIVER=llvmpipe` forces the CPU driver. Softpipe is
-  not compiled into this optional ARM64 configuration.
-- `vulkan_lvp.dll` and `lvp_icd.json`: Mesa Lavapipe's software Vulkan ICD
-  and loader manifest, packaged in `reactos/system32`.
-- `vulkan-1.dll`: Khronos Vulkan Loader 1.4.354, packaged in
-  `reactos/system32`. The small ReactOS adaptation expands environment strings
-  in machine-wide ICD registry value names, allowing an image-independent
-  `%SystemRoot%` path.
-- `mesa-licenses.zip`: Mesa, LLVM, Vulkan-Headers, Vulkan-Loader and
-  DirectX-Headers licensing, packaged under
-  `reactos/3rdParty`.
-- No Mesa replacement `opengl32.dll` or D3D12 backend is built by this target.
-  Existing ReactOS OpenGL and RPi hardware-driver paths remain.
-- Enabled image builds register `mesa_gallium.dll` as the `MSOGL` fallback ICD.
-  ReactOS tries this only when neither WDDM nor XPDM publishes an ICD; missing
-  or unusable registration retains the built-in software fallback.
-- Enabled image builds register the Lavapipe manifest in the standard
-  machine-wide Vulkan Drivers key and also set `VK_ADD_DRIVER_FILES` for
-  non-elevated processes. Both are additive: a later Intel or other vendor
-  Vulkan ICD remains visible to the same Khronos loader.
+## Earlier standalone ICD tests
 
 Building/packaging the DLL does **not** prove that ReactOS discovers the ICD or
 that an application renders correctly. A focused ARM64 ReactOS QEMU probe on

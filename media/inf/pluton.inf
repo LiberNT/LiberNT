@@ -1,0 +1,30 @@
+; PROJECT:     LiberNT device installation
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Microsoft Pluton security processor
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature   = "$WINDOWS NT$"
+LayoutFile  = layout.inf
+Class       = SecurityDevices
+ClassGuid   = {d94ee5d8-d189-4994-83d2-f68d7d41b0e6}
+Provider    = %LiberNT%
+DriverVer   = 12/24/2026,1.00
+PnpLockdown = 1
+
+[Manufacturer]
+%Microsoft% = Microsoft
+
+; TODO: a driver that offers the TPM of the Pluton processor; without one the device is known but idle
+[Microsoft]
+%Pluton.DeviceDesc% = Pluton_Inst, ACPI\MSFT0200
+
+[Pluton_Inst.NT]
+
+[Pluton_Inst.NT.Services]
+AddService = , 0x00000002
+
+[Strings]
+LiberNT = "LiberNT Project"
+Microsoft = "Microsoft"
+Pluton.DeviceDesc = "Microsoft Pluton Security Processor"

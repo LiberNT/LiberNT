@@ -18,7 +18,7 @@ static void ScreenToWindow( HWND hWnd, POINT* pt)
 {
     RECT rcWnd;
     GetWindowRect(hWnd, &rcWnd);
-    pt->x -= rcWnd.left;
+    pt->x = (GetWindowLongW(hWnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) ? rcWnd.right - 1 - pt->x : pt->x - rcWnd.left;
     pt->y -= rcWnd.top;
 }
 
@@ -288,14 +288,14 @@ static void SCROLL_DrawInterior( PDRAW_CONTEXT pcontext, SCROLLBARINFO* psbi,
     if (vertical)
     {
         if (thumb)
-            thumbPos += pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
+            thumbPos += psbi->rcScrollBar.top;
         r.top    += psbi->dxyLineButton;
         r.bottom -= (psbi->dxyLineButton);
     }
     else
     {
         if (thumb)
-            thumbPos += pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
+            thumbPos += psbi->rcScrollBar.left;
         r.left  += psbi->dxyLineButton;
         r.right -= psbi->dxyLineButton;
     }
@@ -395,7 +395,7 @@ ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POIN
     }
 
     /* The scrollbar rect is in screen coordinates */
-    OffsetRect(&psbi->rcScrollBar, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
+    ThemeScreenRectToWindow(&pcontext->wi, &psbi->rcScrollBar);
 
     if(pt)
     {
@@ -517,7 +517,7 @@ SCROLL_HandleScrollEvent(PWND_DATA pwndData, HWND hwnd, INT nBar, UINT msg, POIN
     ThemeInitDrawContext(&context, hwnd, 0);
 
     /* The scrollbar rect is in screen coordinates */
-    OffsetRect(&sbi.rcScrollBar, -context.wi.rcWindow.left, -context.wi.rcWindow.top);
+    ThemeScreenRectToWindow(&context.wi, &sbi.rcScrollBar);
 
     hwndOwner = (nBar == SB_CTL) ? GetParent(hwnd) : hwnd;
     hwndCtl   = (nBar == SB_CTL) ? hwnd : 0;

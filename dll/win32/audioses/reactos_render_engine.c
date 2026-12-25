@@ -910,7 +910,7 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
 {
     struct pending_consumption consumed[RENDER_CLIENT_CAPACITY];
     UINT32 writable, period, frames;
-    BOOL started = FALSE;
+    BOOL started = FALSE, has_data = FALSE;
     UINT32 frame, client_index;
     WORD sample_size, channel, channels;
     float gain, volumes[RENDER_MAX_CHANNELS];
@@ -936,12 +936,20 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     {
         const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
 
-        if (slot->occupied && slot->started)
-            started = TRUE;
+        if (!slot->occupied || !slot->started)
+            continue;
+        started = TRUE;
+        if (slot->queued_frames)
+        {
+            has_data = TRUE;
+            break;
+        }
     }
 
     frames = period;
-    if (!started || !ensure_mix_buffer(endpoint, frames))
+    if (!started ||
+        (!has_data && endpoint->pending_chunk_count > endpoint->transport_ops.lead_periods(endpoint->transport)) ||
+        !ensure_mix_buffer(endpoint, frames))
     {
         unlock_endpoint(endpoint);
         return FALSE;

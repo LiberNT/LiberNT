@@ -15,6 +15,15 @@
 #define GL_BGRA_EXT 0x80E1
 #endif
 
+#ifndef GL_COMPILE_STATUS
+#define GL_COMPILE_STATUS 0x8B81
+#define GL_LINK_STATUS 0x8B82
+#endif
+
+#ifndef GL_FRAGMENT_SHADER
+#define GL_FRAGMENT_SHADER 0x8B30
+#endif
+
 #ifndef GL_VERTEX_SHADER
 #define GL_VERTEX_SHADER 0x8B31
 #endif
@@ -28,6 +37,8 @@ typedef void (APIENTRY *GLATTACHSHADER)(GLuint, GLuint);
 typedef void (APIENTRY *GLLINKPROGRAM)(GLuint);
 typedef void (APIENTRY *GLUSEPROGRAM)(GLuint);
 typedef void (APIENTRY *GLDELETEPROGRAM)(GLuint);
+typedef void (APIENTRY *GLGETOBJECTIV)(GLuint object, GLenum name, GLint *value);
+typedef void (APIENTRY *GLGETINFOLOG)(GLuint object, GLsizei size, GLsizei *length, GLSLCHAR *log);
 typedef void (APIENTRY *GLDELETESHADER)(GLuint);
 
 #define SIZE 128
@@ -69,6 +80,13 @@ static unsigned int CountPixelsNear(DWORD expected, int tolerance)
 static unsigned int CountPixels(DWORD expected)
 {
     return CountPixelsNear(expected, 0);
+}
+
+static void CheckError(const char *name)
+{
+    GLenum error = glGetError();
+
+    ok(error == GL_NO_ERROR, "%s: GL error %#x\n", name, error);
 }
 
 static void Test_Clear(void)
@@ -236,6 +254,12 @@ static void Test_ClipPlane(void)
         "    gl_ClipVertex = gl_ModelViewMatrix * gl_Vertex;\n"
         "    gl_FrontColor = gl_Color;\n"
         "}\n";
+    static const GLSLCHAR *fragmentSource =
+        "#version 120\n"
+        "void main()\n"
+        "{\n"
+        "    gl_FragColor = gl_Color;\n"
+        "}\n";
     GLCREATESHADER createShader = (GLCREATESHADER)wglGetProcAddress("glCreateShader");
     GLSHADERSOURCE shaderSource = (GLSHADERSOURCE)wglGetProcAddress("glShaderSource");
     GLCOMPILESHADER compileShader = (GLCOMPILESHADER)wglGetProcAddress("glCompileShader");
@@ -245,27 +269,116 @@ static void Test_ClipPlane(void)
     GLUSEPROGRAM useProgram = (GLUSEPROGRAM)wglGetProcAddress("glUseProgram");
     GLDELETEPROGRAM deleteProgram = (GLDELETEPROGRAM)wglGetProcAddress("glDeleteProgram");
     GLDELETESHADER deleteShader = (GLDELETESHADER)wglGetProcAddress("glDeleteShader");
+    GLGETOBJECTIV getShaderiv = (GLGETOBJECTIV)wglGetProcAddress("glGetShaderiv");
+    GLGETOBJECTIV getProgramiv = (GLGETOBJECTIV)wglGetProcAddress("glGetProgramiv");
+    GLGETINFOLOG getShaderInfoLog = (GLGETINFOLOG)wglGetProcAddress("glGetShaderInfoLog");
+    GLGETINFOLOG getProgramInfoLog = (GLGETINFOLOG)wglGetProcAddress("glGetProgramInfoLog");
 
     glClipPlane(GL_CLIP_PLANE0, plane);
     glEnable(GL_CLIP_PLANE0);
     glColor3f(0.0f, 1.0f, 0.0f);
     CheckClippedQuad("fixed-function");
+    CheckError("CheckClippedQuad(fixed-function)");
 
     if (createShader && shaderSource && compileShader && createProgram && attachShader && linkProgram && useProgram &&
-        deleteProgram && deleteShader)
+        deleteProgram && deleteShader && getShaderiv && getProgramiv && getShaderInfoLog && getProgramInfoLog)
     {
         GLuint shader = createShader(GL_VERTEX_SHADER);
-        GLuint program = createProgram();
+        GLuint fragment = 0, program = 0, vertexOnly;
+        GLSLCHAR log[1024] = "";
+        GLint status = 0;
 
+        if (!shader)
+        {
+            ok(0, "Failed to create vertex shader\n");
+            goto cleanup;
+        }
         shaderSource(shader, 1, &source, NULL);
         compileShader(shader);
+        CheckError("compileShader(shader)");
+        getShaderiv(shader, GL_COMPILE_STATUS, &status);
+        getShaderInfoLog(shader, sizeof(log), NULL, log);
+        ok(status == GL_TRUE, "Shader not compiled: %s\n", log);
+        if (status != GL_TRUE)
+            goto cleanup;
+
+        vertexOnly = createProgram();
+        if (vertexOnly)
+        {
+            attachShader(vertexOnly, shader);
+            linkProgram(vertexOnly);
+            CheckError("linkProgram(vertexOnly)");
+            status = 0;
+            log[0] = 0;
+            getProgramiv(vertexOnly, GL_LINK_STATUS, &status);
+            getProgramInfoLog(vertexOnly, sizeof(log), NULL, log);
+            ok(status == GL_TRUE, "Vertex-only program not linked: %s\n", log);
+            deleteProgram(vertexOnly);
+            CheckError("deleteProgram(vertexOnly)");
+        }
+        else
+        {
+            ok(0, "Failed to create vertex-only program\n");
+        }
+
+        fragment = createShader(GL_FRAGMENT_SHADER);
+        if (!fragment)
+        {
+            ok(0, "Failed to create fragment shader\n");
+            goto cleanup;
+        }
+        shaderSource(fragment, 1, &fragmentSource, NULL);
+        compileShader(fragment);
+        CheckError("compileShader(fragment)");
+        status = 0;
+        log[0] = 0;
+        getShaderiv(fragment, GL_COMPILE_STATUS, &status);
+        getShaderInfoLog(fragment, sizeof(log), NULL, log);
+        ok(status == GL_TRUE, "Fragment shader not compiled: %s\n", log);
+        if (status != GL_TRUE)
+            goto cleanup;
+
+        program = createProgram();
+        if (!program)
+        {
+            ok(0, "Failed to create program\n");
+            goto cleanup;
+        }
         attachShader(program, shader);
+        attachShader(program, fragment);
         linkProgram(program);
+        CheckError("linkProgram(program)");
+        status = 0;
+        log[0] = 0;
+        getProgramiv(program, GL_LINK_STATUS, &status);
+        getProgramInfoLog(program, sizeof(log), NULL, log);
+        ok(status == GL_TRUE, "Program not linked: %s\n", log);
+        if (status != GL_TRUE)
+            goto cleanup;
+
         useProgram(program);
+        CheckError("useProgram(program)");
         CheckClippedQuad("gl_ClipVertex");
+        CheckError("CheckClippedQuad(gl_ClipVertex)");
         useProgram(0);
-        deleteProgram(program);
-        deleteShader(shader);
+        CheckError("useProgram(0)");
+
+cleanup:
+        if (program)
+        {
+            deleteProgram(program);
+            CheckError("deleteProgram(program)");
+        }
+        if (shader)
+        {
+            deleteShader(shader);
+            CheckError("deleteShader(shader)");
+        }
+        if (fragment)
+        {
+            deleteShader(fragment);
+            CheckError("deleteShader(fragment)");
+        }
     }
     else
     {
@@ -278,7 +391,8 @@ static void Test_ClipPlane(void)
 
 static void Test_Frames(HDC dc)
 {
-    unsigned int frame;
+    unsigned int frame, failed = 0, first = 0;
+    GLenum error, first_error = GL_NO_ERROR;
     BOOL ret = TRUE;
 
     for (frame = 0; frame < 120 && ret; frame++)
@@ -292,7 +406,13 @@ static void Test_Frames(HDC dc)
         glVertex2f(0.9f, 0.1f);
         glEnd();
         ret = SwapBuffers(dc);
+        if ((error = glGetError()) != GL_NO_ERROR && !failed++)
+        {
+            first = frame;
+            first_error = error;
+        }
     }
+    ok(!failed, "%u of %u frames raised a GL error, frame %u first with %#x\n", failed, frame, first, first_error);
     ok(ret, "SwapBuffers failed at frame %u: %lu\n", frame, GetLastError());
     glFinish();
     ok(glGetError() == GL_NO_ERROR, "GL error after the frame loop\n");
@@ -378,13 +498,20 @@ START_TEST(wgl_render)
     glLoadIdentity();
     glDrawBuffer(GL_BACK);
     glReadBuffer(GL_BACK);
+    CheckError("Setup");
 
     Test_Clear();
+    CheckError("Clear");
     Test_Triangle();
+    CheckError("Triangle");
     Test_Texture();
+    CheckError("Texture");
     Test_Depth();
+    CheckError("Depth");
     Test_AlphaTest();
+    CheckError("AlphaTest");
     Test_ClipPlane();
+    CheckError("ClipPlane");
     Test_Frames(dc);
     Test_TwoContexts(dc, context);
     ok(glGetError() == GL_NO_ERROR, "GL error at the end\n");

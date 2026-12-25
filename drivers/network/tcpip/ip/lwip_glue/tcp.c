@@ -996,6 +996,10 @@ InternalErrorEventHandler(void *arg, const err_t err)
     Connection->ReceiveShutdownStatus = (err == ERR_RST) ? STATUS_CONNECTION_RESET : TCPTranslateError(err);
     TCPRecvEventHandler(Connection);
 
+    /* lwIP aborts a connection whose handshake timed out with ERR_ABRT */
+    if (err == ERR_ABRT)
+        TCPConnectEventHandler(Connection, ERR_TIMEOUT);
+
     /* Terminate the connection */
     TCPFinEventHandler(Connection, err);
 }

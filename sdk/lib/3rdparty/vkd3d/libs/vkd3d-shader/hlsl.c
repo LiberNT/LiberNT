@@ -4941,6 +4941,12 @@ static void declare_predefined_types(struct hlsl_ctx *ctx)
 
     static const char *const variants_float[] = {"min10float", "min16float"};
     static const char *const variants_int[] = {"min12int", "min16int"};
+#ifdef __LIBERNT__
+#define HLSL_VARIANT_PRECISION(base_type, variant) ((base_type) == HLSL_TYPE_INT ? VKD3D_SHADER_MINIMUM_PRECISION_INT_16 \
+        : (variant) ? VKD3D_SHADER_MINIMUM_PRECISION_FLOAT_16 : VKD3D_SHADER_MINIMUM_PRECISION_FIXED_8_2)
+#else
+#define HLSL_VARIANT_PRECISION(base_type, variant) 1
+#endif
 
     static const char *const sampler_names[] =
     {
@@ -5046,7 +5052,7 @@ static void declare_predefined_types(struct hlsl_ctx *ctx)
                     vkd3d_string_buffer_clear(name);
                     vkd3d_string_buffer_printf(name, "%s%ux%u", variants[v], y, x);
                     type = hlsl_new_type(ctx, name->buffer, HLSL_CLASS_MATRIX, bt, x, y);
-                    type->is_minimum_precision = 1;
+                    type->is_minimum_precision = HLSL_VARIANT_PRECISION(bt, v);
                     hlsl_scope_add_type(ctx->globals, type);
 
                     if (y == 1)
@@ -5054,7 +5060,7 @@ static void declare_predefined_types(struct hlsl_ctx *ctx)
                         vkd3d_string_buffer_clear(name);
                         vkd3d_string_buffer_printf(name, "%s%u", variants[v], x);
                         type = hlsl_new_type(ctx, name->buffer, HLSL_CLASS_VECTOR, bt, x, y);
-                        type->is_minimum_precision = 1;
+                        type->is_minimum_precision = HLSL_VARIANT_PRECISION(bt, v);
                         hlsl_scope_add_type(ctx->globals, type);
 
                         if (x == 1)
@@ -5062,7 +5068,7 @@ static void declare_predefined_types(struct hlsl_ctx *ctx)
                             vkd3d_string_buffer_clear(name);
                             vkd3d_string_buffer_printf(name, "%s", variants[v]);
                             type = hlsl_new_type(ctx, name->buffer, HLSL_CLASS_SCALAR, bt, x, y);
-                            type->is_minimum_precision = 1;
+                            type->is_minimum_precision = HLSL_VARIANT_PRECISION(bt, v);
                             hlsl_scope_add_type(ctx->globals, type);
                         }
                     }

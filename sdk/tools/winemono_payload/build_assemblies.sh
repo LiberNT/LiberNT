@@ -45,7 +45,8 @@ if [ ! -d "$P/.git" ]; then
     git -C "$P" checkout -q 9178bf7cb4d5d33dfd36f0611153c9f95a337595
     git -C "$P" apply "$HERE/patches/wpf-seekable-parts.patch"
 fi
-mkdir -p "$W/winrt" && cp "$HERE/winrt/Windows.cs" "$W/winrt/Windows.cs"
+mkdir -p "$W/winrt" && cp "$HERE"/winrt/* "$W/winrt/"
+printf '\0\0\0\0\0\0\0\0\004\0\0\0\0\0\0\0' > "$W/winrt/ecma.pub"
 mkdir -p "$W/tlbgen" && cp "$HERE"/tlbgen/* "$W/tlbgen/"
 curl -sSL -o "$W/resx2srid.cs" https://raw.githubusercontent.com/wine-mono/wine-mono/wine-mono-11.3.0/tools/resx2srid/resx2srid.cs
 mkdir -p "$W/msi" && 7zz x -y -o"$W/msi" "$MSI" >/dev/null
@@ -113,7 +114,12 @@ mono /w/tlbgen/comshape.exe /w/mscorlib.patched.dll /w/tlbgen/mscorlib-com.txt /
 mv /w/mscorlib.shaped.dll /w/mscorlib.patched.dll
 mono /w/tlbgen/tlbgen.exe /w/mscorlib.patched.dll win32 /w/mscorlib32.idl /w/tlbgen/mscorlib-com.txt
 mono /w/tlbgen/tlbgen.exe /w/mscorlib.patched.dll win64 /w/mscorlib64.idl /w/tlbgen/mscorlib-com.txt
-mono /w/mono/external/roslyn-binaries/Microsoft.Net.Compilers/3.9.0/csc.exe -nologo -noconfig -nostdlib -target:library -optimize+ -deterministic -r:/w/msi/lib/mono/4.5/mscorlib.dll -out:/w/Windows.built.dll /w/winrt/Windows.cs
+mono /w/mono/external/roslyn-binaries/Microsoft.Net.Compilers/3.9.0/csc.exe -nologo -noconfig -nostdlib -target:library -optimize+ -deterministic -r:/w/msi/lib/mono/4.5/mscorlib.dll -out:/w/Windows.built.dll /w/winrt/Windows.cs /w/winrt/WinRT.cs
+mkdir -p /w/winrt/out
+mono /w/mono/external/roslyn-binaries/Microsoft.Net.Compilers/3.9.0/csc.exe -nologo -noconfig -nostdlib -target:library -optimize+ -deterministic -r:/w/msi/lib/mono/4.5/mscorlib.dll -publicsign -keyfile:/w/winrt/ecma.pub -out:/w/winrt/out/System.Runtime.WindowsRuntime.dll /w/winrt/WindowsRuntime.cs
+mono /w/mono/external/roslyn-binaries/Microsoft.Net.Compilers/3.9.0/csc.exe -nologo -noconfig -nostdlib -target:library -optimize+ -deterministic -r:/w/msi/lib/mono/4.5/mscorlib.dll -out:/w/winrt/out/Windows.Foundation.FoundationContract.dll /w/winrt/FoundationContract.cs /w/winrt/WinRT.cs
+mono /w/mono/external/roslyn-binaries/Microsoft.Net.Compilers/3.9.0/csc.exe -nologo -noconfig -nostdlib -target:library -optimize+ -deterministic -r:/w/msi/lib/mono/4.5/mscorlib.dll -r:/w/winrt/out/System.Runtime.WindowsRuntime.dll -r:/w/winrt/out/Windows.Foundation.FoundationContract.dll -out:/w/winrt/out/Windows.Foundation.UniversalApiContract.dll /w/winrt/UniversalApiContract.cs /w/winrt/WinRT.cs
+for a in System.Runtime.WindowsRuntime Windows.Foundation.FoundationContract Windows.Foundation.UniversalApiContract; do cp /w/winrt/out/$a.dll /w/$a.built.dll; done
 mkdir -p /w/bin
 printf "#!/bin/sh\nexec mono /w/mono/mcs/class/lib/build/resgen.exe \"\$@\"\n" > /w/bin/resgen
 printf "#!/bin/sh\nexec mono /w/mono/external/roslyn-binaries/Microsoft.Net.Compilers/3.9.0/csc.exe \"\$@\"\n" > /w/bin/csc
@@ -126,4 +132,4 @@ cd /w/wpf/src/Microsoft.DotNet.Wpf/src/WindowsBase && rm -f WindowsBase.dll
 make MONO_PREFIX=/w/refs RESX2SRID=/w/resx2srid.exe ACCESSIBILITY_DLL=/w/msi/lib/mono/gac/Accessibility/4.0.0.0__b03f5f7f11d50a3a/Accessibility.dll "LIB_REFS=$REFS" >/w/build-wb.log 2>&1
 cp WindowsBase.dll /w/WindowsBase.patched.dll'
 docker rm -f "$CN" >/dev/null
-ls -la "$W"/System.patched.dll "$W"/System.ServiceProcess.patched.dll "$W"/System.Security.patched.dll "$W"/mscorlib.patched.dll "$W"/WindowsBase.patched.dll "$W"/Windows.built.dll
+ls -la "$W"/System.patched.dll "$W"/System.ServiceProcess.patched.dll "$W"/System.Security.patched.dll "$W"/mscorlib.patched.dll "$W"/WindowsBase.patched.dll "$W"/*.built.dll

@@ -7,6 +7,7 @@
 
 #include "drivers/usb/usbxhci/usbxhci.c"
 #include <hostrt.h>
+#include "xhci_superspeedplus.h"
 
 static XHCI_EXTENSION Extension;
 
@@ -52,5 +53,7 @@ int main(void)
     Place(3, 0, 1, 0);
     Place(4, 0, 2, 0x4);
     Expect("other bus positions", 0);
+
+    TestSuperSpeedPlus();
     return HOST_CHECK_DONE();
 }

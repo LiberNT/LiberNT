@@ -24,6 +24,12 @@ DwmGpuComposePreparing(void)
     return DwmD3dPreparing();
 }
 
+BOOL
+DwmGpuComposeWaitPrepared(HANDLE Stop)
+{
+    return DwmD3dWaitPrepared(Stop);
+}
+
 DWM_GPU_INITIALIZE_RESULT
 DwmGpuComposeInitialize(LONG Width, LONG Height)
 {

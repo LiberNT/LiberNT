@@ -79,6 +79,10 @@ UINT get_type_size( CIMTYPE type )
         return sizeof(WCHAR *);
     case CIM_REAL32:
         return sizeof(FLOAT);
+#ifdef __LIBERNT__
+    case CIM_OBJECT:
+        return sizeof(IUnknown *);
+#endif
     default:
         ERR( "unhandled type %lu\n", type );
         break;
@@ -154,6 +158,11 @@ HRESULT get_value( const struct table *table, UINT row, UINT column, LONGLONG *v
     case CIM_REAL32:
         memcpy( val, ptr, sizeof(FLOAT) );
         break;
+#ifdef __LIBERNT__
+    case CIM_OBJECT:
+        *val = (INT_PTR)*(IUnknown * const *)ptr;
+        break;
+#endif
     default:
         ERR("invalid column type %u\n", table->columns[column].type & COL_TYPE_MASK);
         *val = 0;
@@ -254,6 +263,11 @@ HRESULT set_value( const struct table *table, UINT row, UINT column, LONGLONG va
     case CIM_STRING:
         *(WCHAR **)ptr = (WCHAR *)(INT_PTR)val;
         break;
+#ifdef __LIBERNT__
+    case CIM_BOOLEAN:
+        *(int *)ptr = val;
+        break;
+#endif
     case CIM_SINT8:
         *(INT8 *)ptr = val;
         break;
@@ -447,6 +461,30 @@ struct table *create_table( enum wbm_namespace ns, const WCHAR *name )
     return NULL;
 }
 
+#ifdef __LIBERNT__
+const struct table *get_next_builtin_table( enum wbm_namespace ns, const struct table *prev )
+{
+    const struct table *ret = NULL;
+    struct list *entry;
+
+    if (ns == WBEMPROX_NAMESPACE_LAST) return NULL;
+
+    EnterCriticalSection( &table_list_cs );
+
+    entry = prev ? list_next( table_list[ns], &prev->entry ) : list_head( table_list[ns] );
+    while (entry && !ret)
+    {
+        struct table *table = LIST_ENTRY( entry, struct table, entry );
+
+        if (!(table->flags & TABLE_FLAG_DYNAMIC)) ret = table;
+        entry = list_next( table_list[ns], entry );
+    }
+
+    LeaveCriticalSection( &table_list_cs );
+    return ret;
+}
+
+#endif
 BOOL add_table( enum wbm_namespace ns, struct table *table )
 {
     struct table *iter;

@@ -96,8 +96,9 @@ DefWndHandleWindowPosChanged(PWND pWnd, WINDOWPOS* Pos)
    RECT Rect;
    LONG style = pWnd->style;
 
-   IntGetClientRect(pWnd, &Rect);
-   IntMapWindowPoints(pWnd, (style & WS_CHILD ? IntGetParent(pWnd) : NULL), (LPPOINT) &Rect, 2);
+   Rect = pWnd->rcClient;
+   if (style & WS_CHILD)
+      RECTL_vOffsetRect(&Rect, -pWnd->spwndParent->rcClient.left, -pWnd->spwndParent->rcClient.top);
 
    if (!(Pos->flags & SWP_NOCLIENTMOVE))
    {

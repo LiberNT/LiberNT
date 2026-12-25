@@ -6,10 +6,8 @@
 #define IDS_ABBR_IO        104
 #define IDS_ABBR_FULL      105
 #define IDS_ABBR_READ      106
-#define IDS_ABBR_WRITE     107
 #define IDS_ABBR_CHANGE    108
 #define IDS_ABBR_NONE      109
-#define IDS_ALLOW          110
 #define IDS_DENY           111
 #define IDS_SPECIAL_ACCESS 112
 
@@ -39,3 +37,11 @@
 #define IDS_READ_CONTROL             137
 #define IDS_DELETE                   138
 #define IDS_STANDARD_RIGHTS_ALL      139
+#define IDS_ABBR_NP                  140
+#define IDS_ABBR_ID                  141
+#define IDS_UNKNOWN_ACCOUNT          142
+#define IDS_NO_ACL                   143
+#define IDS_PROCESSED_FILE           144
+#define IDS_PROCESSED_DIR            145
+#define IDS_ARE_YOU_SURE             146
+#define IDS_INVALID_ARGUMENTS        147

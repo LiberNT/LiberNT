@@ -49,6 +49,7 @@ extern HRESULT WINAPI DCompositionCreateDevice3(IUnknown *, REFIID, void **);
 static HRESULT (WINAPI * volatile dcomp_create_device3_import)(IUnknown *, REFIID, void **)
         = DCompositionCreateDevice3;
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
+DWORD_PTR NTAPI NtUserCallTwoParam(DWORD_PTR Param1, DWORD_PTR Param2, DWORD Routine);
 #endif
 
 /* Shared with the themed non-client renderer in uxtheme.dll. */
@@ -61,7 +62,7 @@ static const WCHAR force_iconic_propW[] = L"LiberNT.Dwm.ForceIconicRepresentatio
 static const WCHAR has_iconic_bitmap_propW[] = L"LiberNT.Dwm.HasIconicBitmap";
 static const WCHAR disallow_peek_propW[] = L"LiberNT.Dwm.DisallowPeek";
 static const WCHAR excluded_from_peek_propW[] = L"LiberNT.Dwm.ExcludedFromPeek";
-static const WCHAR cloak_propW[] = L"LiberNT.Dwm.Cloak";
+static const WCHAR cloak_propW[] = DWM_PROP_CLOAK;
 static const WCHAR freeze_representation_propW[] = L"LiberNT.Dwm.FreezeRepresentation";
 static const WCHAR passive_update_propW[] = L"LiberNT.Dwm.PassiveUpdateMode";
 static const WCHAR host_backdrop_propW[] = L"LiberNT.Dwm.UseHostBackdropBrush";
@@ -273,6 +274,26 @@ dwm_get_dword_attribute(HWND hwnd, DWORD attribute)
     return (DWORD)(ULONG_PTR)GetPropW(hwnd, property);
 }
 
+static DWORD
+dwm_get_cloaked(HWND hwnd)
+{
+    HWND root = GetAncestor(hwnd, GA_ROOT);
+
+    if (!root || !dwm_get_dword_attribute(root, DWMWA_CLOAK))
+        return 0;
+    return root == hwnd ? DWM_CLOAKED_APP : DWM_CLOAKED_APP | DWM_CLOAKED_INHERITED;
+}
+
+static HRESULT
+dwm_set_cloak(HWND hwnd, DWORD value)
+{
+    NTSTATUS status = (NTSTATUS)NtUserCallTwoParam((DWORD_PTR)hwnd, value != 0, DWM_ROUTINE_CLOAK);
+
+    if (NT_SUCCESS(status))
+        return S_OK;
+    return HRESULT_FROM_WIN32(RtlNtStatusToDosError(status));
+}
+
 static HRESULT
 dwm_set_dword_attribute(HWND hwnd, DWORD attribute, DWORD value)
 {
@@ -392,7 +413,8 @@ static void dwm_inset_resize_borders(HWND hwnd, RECT *rect)
         return;
     }
     if (!GetWindowInfo(hwnd, &info) || (info.dwStyle & (WS_CHILD | WS_MINIMIZE)) ||
-        info.rcClient.top != info.rcWindow.top ||
+        info.rcClient.top - info.rcWindow.top >
+            ((info.dwStyle & WS_CAPTION) == WS_CAPTION ? (LONG)info.cyWindowBorders : 0) ||
         ((ULONG_PTR)GetPropW(hwnd, DWM_PROP_CAPTION_STATE) & DWM_CAPTION_STATE_VALID) ||
         (!(info.dwStyle & WS_THICKFRAME) && (info.dwStyle & WS_CAPTION) != WS_CAPTION))
         return;
@@ -549,7 +571,6 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attributenum, LPCVOID attr
         case DWMWA_HAS_ICONIC_BITMAP:
         case DWMWA_DISALLOW_PEEK:
         case DWMWA_EXCLUDED_FROM_PEEK:
-        case DWMWA_CLOAK:
         case DWMWA_FREEZE_REPRESENTATION:
         case DWMWA_PASSIVE_UPDATE_MODE:
         case 19:
@@ -561,6 +582,9 @@ HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attributenum, LPCVOID attr
         case DWMWA_SYSTEMBACKDROP_TYPE:
         case 39:
             return dwm_set_dword_attribute(hwnd, attributenum, value);
+
+        case DWMWA_CLOAK:
+            return dwm_set_cloak(hwnd, value);
 
         case DWMWA_USE_HOSTBACKDROPBRUSH:
             /* Native's special path requires the exact DWORD shape. */
@@ -756,7 +780,6 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
     case DWMWA_HAS_ICONIC_BITMAP:
     case DWMWA_DISALLOW_PEEK:
     case DWMWA_EXCLUDED_FROM_PEEK:
-    case DWMWA_CLOAK:
     case DWMWA_FREEZE_REPRESENTATION:
     case DWMWA_PASSIVE_UPDATE_MODE:
     case DWMWA_USE_HOSTBACKDROPBRUSH:
@@ -862,7 +885,7 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
     {
         DWORD *cloaked = (DWORD *)pv_attribute;
 
-        *cloaked = dwm_get_dword_attribute(hwnd, DWMWA_CLOAK) != 0;
+        *cloaked = dwm_get_cloaked(hwnd);
         hr = S_OK;
         break;
     }
@@ -902,100 +925,6 @@ HRESULT WINAPI DwmRegisterThumbnail(HWND dest, HWND src, PHTHUMBNAIL thumbnail_i
     FIXME("(%p %p %p) stub\n", dest, src, thumbnail_id);
 
     return E_NOTIMPL;
-}
-
-static int get_display_frequency(void)
-{
-    DEVMODEW mode;
-    BOOL ret;
-
-    memset(&mode, 0, sizeof(mode));
-    mode.dmSize = sizeof(mode);
-    ret = EnumDisplaySettingsExW(NULL, ENUM_CURRENT_SETTINGS, &mode, 0);
-    if (ret && mode.dmFields & DM_DISPLAYFREQUENCY && mode.dmDisplayFrequency > 1)
-    {
-        return mode.dmDisplayFrequency;
-    }
-    else
-    {
-        WARN("Failed to query display frequency, returning a fallback value.\n");
-        return 60;
-    }
-}
-
-/**********************************************************************
- *           DwmGetCompositionTimingInfo         (DWMAPI.@)
- */
-HRESULT WINAPI DwmGetCompositionTimingInfo(HWND hwnd, DWM_TIMING_INFO *info)
-{
-    LARGE_INTEGER performance_frequency, qpc;
-    static int i, display_frequency;
-
-    if (!info)
-        return E_INVALIDARG;
-
-    if (info->cbSize != sizeof(DWM_TIMING_INFO))
-        return MILERR_MISMATCHED_SIZE;
-
-    if(!i++) FIXME("(%p %p)\n", hwnd, info);
-
-    memset(info, 0, info->cbSize);
-    info->cbSize = sizeof(DWM_TIMING_INFO);
-
-    display_frequency = get_display_frequency();
-    info->rateRefresh.uiNumerator = display_frequency;
-    info->rateRefresh.uiDenominator = 1;
-    info->rateCompose.uiNumerator = display_frequency;
-    info->rateCompose.uiDenominator = 1;
-
-    QueryPerformanceFrequency(&performance_frequency);
-    info->qpcRefreshPeriod = performance_frequency.QuadPart / display_frequency;
-
-    QueryPerformanceCounter(&qpc);
-    info->qpcVBlank = (qpc.QuadPart / info->qpcRefreshPeriod) * info->qpcRefreshPeriod;
-
-    return S_OK;
-}
-
-/**********************************************************************
- *                  DwmFlush              (DWMAPI.@)
- */
-HRESULT WINAPI DwmFlush(void)
-{
-    LARGE_INTEGER qpf, qpc, delay;
-    LONG64 qpc_refresh_period;
-    int display_frequency;
-#ifdef __LIBERNT__
-    NTSTATUS status;
-
-    if (!GdiFlush())
-        return E_FAIL;
-    status = (NTSTATUS)NtUserCallOneParam(0, DWM_ROUTINE_FLUSH);
-    if (status == STATUS_DEVICE_NOT_READY)
-        return DWM_E_COMPOSITIONDISABLED;
-    if (status == STATUS_TIMEOUT)
-        return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-    if (status != STATUS_NOT_FOUND)
-        return NT_SUCCESS(status) ? S_OK : HRESULT_FROM_WIN32(RtlNtStatusToDosError(status));
-    /* There were no outstanding DirectX publications from this process.
-     * Pace the idle call without forcing the compositor to redraw. */
-#else
-    static BOOL once;
-
-    if (!once++)
-        FIXME("stub.\n");
-    else
-        TRACE("stub.\n");
-#endif
-
-    display_frequency = get_display_frequency();
-    NtQueryPerformanceCounter(&qpc, &qpf);
-    qpc_refresh_period = qpf.QuadPart / display_frequency;
-    delay.QuadPart = (qpc.QuadPart - ((qpc.QuadPart + qpc_refresh_period - 1) / qpc_refresh_period) * qpc_refresh_period)
-            * 10000000 / qpf.QuadPart;
-    NtDelayExecution(FALSE, &delay);
-
-    return S_OK;
 }
 
 /**********************************************************************

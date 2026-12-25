@@ -52,6 +52,7 @@ __flag_x_neg_y_notint           DD 00000006
 __flag_z_zero                   DD 00000007
 __flag_z_denormal               DD 00000008
 __flag_z_inf                    DD 00000009
+__flag_z_deepzero               DD 00000010
 
 ALIGN 16
    
@@ -713,6 +714,8 @@ __real_p65536                   DQ 40f0000000000000h    ; 65536
                                 DQ 0
 __real_m68800                   DQ 0c0f0cc0000000000h   ; -68800
                                 DQ 0
+__real_m94548                   DQ 0c0f71547652b82feh   ; -94548.4622 = -64*1024/ln(2)
+                                DQ 0
 __real_64_by_log2               DQ 40571547652b82feh    ; 64/ln(2)
                                 DQ 0
 __real_log2_by_64_head          DQ 3f862e42f0000000h    ; log2_by_64_head
@@ -805,7 +808,7 @@ Lpow_sse2:
     mov         r10, QWORD PTR __exp_mask
     and         r10, r8
     cmp         r10, QWORD PTR __ay_max_bound
-    jg          Lpow_sse2_ay_is_very_large
+    jge         Lpow_sse2_ay_is_very_large
 
     mov         r10, QWORD PTR __exp_mask
     and         r10, r8
@@ -996,8 +999,10 @@ Lpow_sse2_log_x_continue:
     comisd      xmm7, QWORD PTR __real_p65536
     ja          Lpow_sse2_process_result_inf
 
+    comisd      xmm7, QWORD PTR __real_m94548
+    jbe         Lpow_sse2_process_result_deepzero
     comisd      xmm7, QWORD PTR __real_m68800
-    jb          Lpow_sse2_process_result_zero
+    jbe         Lpow_sse2_process_result_zero
 
     ; n = int( v * (64/ln(2)) )
     cvtpd2dq    xmm4, xmm7
@@ -1130,6 +1135,17 @@ Lpow_sse2_process_denormal_tiny:
     jmp         Lpow_sse2_z_denormal
 
 ALIGN 16
+Lpow_sse2_process_result_deepzero:
+    mov         r11, QWORD PTR __real_zero
+    or          r11, QWORD PTR [negate_result+rsp]
+    movsd       xmm0, QWORD PTR [save_x+rsp]
+    movsd       xmm1, QWORD PTR [save_y+rsp]
+    movd        xmm2, r11
+    mov         r9d, DWORD PTR __flag_z_deepzero
+    call        fname_special
+    jmp         Lpow_sse2_final_check
+
+ALIGN 16
 Lpow_sse2_process_result_zero:
     mov         r11, QWORD PTR __real_zero
     or          r11, QWORD PTR [negate_result+rsp]
@@ -1159,7 +1175,7 @@ Lpow_sse2_x_is_neg:
     mov         r10, QWORD PTR __exp_mask
     and         r10, r8
     cmp         r10, QWORD PTR __ay_max_bound
-    jg          Lpow_sse2_ay_is_very_large
+    jge         Lpow_sse2_ay_is_very_large
 
     ; determine if y is an integer
     mov         r10, QWORD PTR __exp_mant_mask
@@ -1482,6 +1498,11 @@ Lpow_sse2_adjust_for_nan:
     test        rax, rax
     jnz         Lpow_sse2_y_is_inf
 
+    test        r11, r11
+    jnz         Lpow_sse2_z_is_zero_or_inf
+    movd        xmm0, r11
+    jmp         Lpow_sse2_final_check
+
 ALIGN 16
 Lpow_sse2_z_is_zero_or_inf:
 
@@ -1609,7 +1630,7 @@ Lpow_fma3:
     mov          r10, QWORD PTR __exp_mask
     and          r10, r8
     cmp          r10, QWORD PTR __ay_max_bound
-    jg           Lpow_fma3_ay_is_very_large
+    jge          Lpow_fma3_ay_is_very_large
 
     mov          r10, QWORD PTR __exp_mask
     and          r10, r8
@@ -1797,8 +1818,10 @@ Lpow_fma3_log_x_continue:
     vcomisd      xmm7, QWORD PTR __real_p65536
     ja           Lpow_fma3_process_result_inf
 
+    vcomisd      xmm7, QWORD PTR __real_m94548
+    jbe          Lpow_fma3_process_result_deepzero
     vcomisd      xmm7, QWORD PTR __real_m68800
-    jb           Lpow_fma3_process_result_zero
+    jbe          Lpow_fma3_process_result_zero
 
     ; n = int( v * (64/ln(2)) )
     vcvtpd2dq    xmm4, xmm7
@@ -1939,6 +1962,17 @@ Lpow_fma3_process_denormal_tiny:
     jmp          Lpow_fma3_z_denormal
 
 ALIGN 16
+Lpow_fma3_process_result_deepzero:
+    mov          r11, QWORD PTR __real_zero
+    or           r11, QWORD PTR [negate_result+rsp]
+    vmovsd       xmm0, QWORD PTR [save_x+rsp]
+    vmovsd       xmm1, QWORD PTR [save_y+rsp]
+    vmovq        xmm2, r11
+    mov          r9d, DWORD PTR __flag_z_deepzero
+    call         fname_special
+    jmp          Lpow_fma3_final_check
+
+ALIGN 16
 Lpow_fma3_process_result_zero:
     mov          r11, QWORD PTR __real_zero
     or           r11, QWORD PTR [negate_result+rsp]
@@ -1968,7 +2002,7 @@ Lpow_fma3_x_is_neg:
     mov          r10, QWORD PTR __exp_mask
     and          r10, r8
     cmp          r10, QWORD PTR __ay_max_bound
-    jg           Lpow_fma3_ay_is_very_large
+    jge          Lpow_fma3_ay_is_very_large
 
     ; determine if y is an integer
     mov          r10, QWORD PTR __exp_mant_mask
@@ -2315,6 +2349,11 @@ Lpow_fma3_adjust_for_nan:
 
     test         rax, rax
     jnz          Lpow_fma3_y_is_inf
+
+    test         r11, r11
+    jnz          Lpow_fma3_z_is_zero_or_inf
+    vmovq        xmm0, r11
+    jmp          Lpow_fma3_final_check
 
 ALIGN 16
 Lpow_fma3_z_is_zero_or_inf:

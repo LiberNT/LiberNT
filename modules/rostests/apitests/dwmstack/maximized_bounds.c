@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 
 #define STRIP_ROWS 8
 #define STRIP_WIDTH 200
@@ -119,20 +120,36 @@ START_TEST(maximized_bounds)
     PFN_GET_ATTRIBUTE pGet = Dwmapi ? (PFN_GET_ATTRIBUTE)GetProcAddress(Dwmapi, "DwmGetWindowAttribute") : NULL;
     PFN_FLUSH pFlush = Dwmapi ? (PFN_FLUSH)GetProcAddress(Dwmapi, "DwmFlush") : NULL;
     PFN_COMPOSED pComposed = Dwmapi ? (PFN_COMPOSED)GetProcAddress(Dwmapi, "DwmIsCompositionEnabled") : NULL;
-    RECT Saved, Work;
+    APPBARDATA Bar = { sizeof(Bar) };
     BOOL Composed = FALSE;
+    RECT Work;
 
     if (!pGet || !pFlush || !pComposed || FAILED(pComposed(&Composed)) || !Composed)
     {
         skip("DWM composition is not available\n");
         return;
     }
-    ok(SystemParametersInfoW(SPI_GETWORKAREA, 0, &Saved, 0), "The work area could not be read\n");
-    Work = Saved;
-    Work.bottom -= 80;
-    ok(SystemParametersInfoW(SPI_SETWORKAREA, 0, &Work, 0), "The work area could not be set\n");
+    /* The shell undoes SPI_SETWORKAREA while it handles an earlier mode change, but it keeps the room of an appbar */
+    Bar.hWnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", NULL, WS_POPUP, 0, 0, 10, 10, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Bar.hWnd != NULL, "The appbar window could not be created: %lu\n", GetLastError());
+    if (!Bar.hWnd)
+        return;
+    if (!SHAppBarMessage(ABM_NEW, &Bar))
+    {
+        skip("The shell has no appbars\n");
+        DestroyWindow(Bar.hWnd);
+        return;
+    }
+    Bar.uEdge = ABE_BOTTOM;
+    SetRect(&Bar.rc, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    SHAppBarMessage(ABM_QUERYPOS, &Bar);
+    Bar.rc.top = Bar.rc.bottom - 80;
+    SHAppBarMessage(ABM_SETPOS, &Bar);
+    ok(SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0), "The work area could not be read\n");
+    ok(Work.bottom == Bar.rc.top, "The work area ends at %ld instead of the appbar's top %ld\n", Work.bottom, Bar.rc.top);
     SetCursorPos(0, 0);
     CheckMaximized(L"MaximizedStandardFrame", StandardProc, &Work, pGet, pFlush);
     CheckMaximized(L"MaximizedClientCaption", ClientCaptionProc, &Work, pGet, pFlush);
-    SystemParametersInfoW(SPI_SETWORKAREA, 0, &Saved, 0);
+    SHAppBarMessage(ABM_REMOVE, &Bar);
+    DestroyWindow(Bar.hWnd);
 }

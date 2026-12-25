@@ -578,6 +578,8 @@
 @ stdcall -thunk -version=0x600+ RegDeleteKeyValueA(long str str) kernelbase.RegDeleteKeyValueA
 @ stdcall -thunk -version=0x600+ RegDeleteKeyValueW(long wstr wstr) kernelbase.RegDeleteKeyValueW
 @ stdcall RegDeleteKeyW(long wstr)
+@ stdcall -version=0x600+ RegDeleteKeyTransactedA(long str long long ptr ptr)
+@ stdcall -version=0x600+ RegDeleteKeyTransactedW(long wstr long long ptr ptr)
 @ stdcall -thunk -version=0x600+ RegDeleteTreeA(long str) kernelbase.RegDeleteTreeA
 @ stdcall -thunk -version=0x600+ RegDeleteTreeW(long wstr) kernelbase.RegDeleteTreeW
 @ stdcall -thunk RegDeleteValueA(long str) kernelbase.RegDeleteValueA

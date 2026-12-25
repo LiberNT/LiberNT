@@ -906,6 +906,7 @@ SdBusHardwareAttach(
     static const PCWSTR Bcm2835SdHostIds[] = { L"BCM2855", L"brcm_bcm2835-sdhost" };
     static const PCWSTR BrcmstbIds[] = { L"BRCM5D12", L"80860F16" };
     static const PCWSTR Bcm2711Emmc2Ids[] = { L"BRCME88C" };
+    static const PCWSTR Tegra3Ids[] = { L"NVDA0112" };
     static const PCWSTR Bcm2847Ids[] = { L"BCM2847", L"brcm_bcm2835-sdhci" };
     static const PCWSTR GenesysGl975xIds[] = { L"VEN_17A0&DEV_9750", L"VEN_17A0&DEV_9755" };
     PDEVICE_OBJECT Pdo;
@@ -972,6 +973,15 @@ SdBusHardwareAttach(
     {
         ASSERT(!FdoExtension->PciDevice);
         FdoExtension->Adma2ViaAdapter = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    if (SdBusDeviceMatchesAnyId(Pdo, Tegra3Ids, RTL_NUMBER_OF(Tegra3Ids)))
+    {
+        ASSERT(!FdoExtension->PciDevice);
+        FdoExtension->Adma2ViaAdapter = TRUE;
+        /* Tegra 3 SDHCI fails a 64 KiB ADMA2 descriptor, which the spec encodes as length 0. */
+        FdoExtension->Adma2NoZeroLengthDescriptor = TRUE;
         return STATUS_SUCCESS;
     }
 

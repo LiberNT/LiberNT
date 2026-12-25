@@ -1735,6 +1735,11 @@ static HRESULT ddraw_surface_blt_clipped(struct ddraw_surface *dst_surface, cons
     {
         RECT src_rect_clipped = src_rect;
 
+#ifdef __LIBERNT__
+        if (IsRectEmpty(&clip_rect[i]))
+            continue;
+
+#endif
         if (src_surface)
         {
             src_rect_clipped.left += (LONG)((clip_rect[i].left - dst_rect.left) * scale_x);

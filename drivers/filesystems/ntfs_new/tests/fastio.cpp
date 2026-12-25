@@ -33,9 +33,9 @@ using PFILE_BASIC_INFORMATION = FILE_BASIC_INFORMATION*;
 using PFILE_STANDARD_INFORMATION = FILE_STANDARD_INFORMATION*;
 using PFILE_NETWORK_OPEN_INFORMATION = FILE_NETWORK_OPEN_INFORMATION*;
 using PUNICODE_STRING = UNICODE_STRING*;
-struct FILE_LOCK { int Unused; };
+struct FILE_LOCK { BOOLEAN Locked; };
 using PFILE_LOCK = FILE_LOCK*;
-struct OPLOCK { int Unused; };
+struct OPLOCK { BOOLEAN Breaking; };
 struct StreamContextBlock
 {
     FILE_LOCK FileLock;
@@ -62,6 +62,7 @@ struct FILE_OBJECT
 };
 using PFILE_OBJECT = FILE_OBJECT*;
 
+static BOOLEAN *ChangeOnAcquire;
 static int CopyReadCalls;
 static NTSTATUS DurableStatus = STATUS_SUCCESS;
 
@@ -80,6 +81,11 @@ static void FsRtlEnterFileSystem() {}
 static void FsRtlExitFileSystem() {}
 static BOOLEAN ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN)
 {
+    if (ChangeOnAcquire)
+    {
+        *ChangeOnAcquire = TRUE;
+        ChangeOnAcquire = nullptr;
+    }
     ++Resource->Acquisitions;
     return TRUE;
 }
@@ -95,8 +101,8 @@ static void ExReleaseResourceLite(PERESOURCE Resource)
 static void KeEnterCriticalRegion() {}
 static void KeLeaveCriticalRegion() {}
 static void IoSetTopLevelIrp(PIRP) {}
-static BOOLEAN FsRtlAreThereCurrentFileLocks(PFILE_LOCK) { return FALSE; }
-static BOOLEAN FsRtlOplockIsFastIoPossible(OPLOCK*) { return TRUE; }
+static BOOLEAN FsRtlAreThereCurrentFileLocks(PFILE_LOCK Lock) { return Lock->Locked; }
+static BOOLEAN FsRtlOplockIsFastIoPossible(OPLOCK *Oplock) { return !Oplock->Breaking; }
 static BOOLEAN FsRtlCopyRead(PFILE_OBJECT, PLARGE_INTEGER, ULONG Length, BOOLEAN, ULONG,
                              void*, PIO_STATUS_BLOCK IoStatus, PDEVICE_OBJECT)
 {
@@ -114,12 +120,14 @@ extern "C" NTSTATUS NtfsFileRecordCheckDurableState(PNtfsFileRecord)
 
 #include "../fastio.c"
 
+static int Failures;
+
 static void Check(bool Condition, const char *Message)
 {
     if (!Condition)
     {
         std::fprintf(stderr, "%s\n", Message);
-        std::exit(1);
+        ++Failures;
     }
 }
 
@@ -160,6 +168,23 @@ int main()
           "fast cached read on a dismounted volume leaks its stream resource");
     Volume.Dismounted = FALSE;
 
+    BOOLEAN *Changes[] = { &Volume.Dismounted, &Stream.FileLock.Locked, &Stream.Oplock.Breaking };
+    for (auto Flag : Changes)
+    {
+        CopyReadCalls = 0;
+        ChangeOnAcquire = Flag;
+        IoStatus.Status = STATUS_FILE_CORRUPT_ERROR;
+        IoStatus.Information = 9;
+        Check(!NtfsFastIoRead(&Object, &Offset, 1, TRUE, 0, &Byte, &IoStatus, &Device),
+              "fast read accepted a state changed during stream acquisition");
+        Check(!ChangeOnAcquire && *Flag, "fast read did not reach the transition");
+        Check(!CopyReadCalls && IoStatus.Status == STATUS_FILE_CORRUPT_ERROR && IoStatus.Information == 9,
+              "declined fast read touched the cache or completion status");
+        Check(!Stream.MainResource.Acquisitions, "declined fast read did not release the stream");
+        *Flag = FALSE;
+        ChangeOnAcquire = nullptr;
+    }
+
     CopyReadCalls = 0;
     IoStatus = {};
     DurableStatus = STATUS_FILE_CORRUPT_ERROR;
@@ -171,5 +196,5 @@ int main()
           "poisoned fast cached read reports the wrong status");
     Check(Stream.MainResource.Acquisitions == 0,
           "poisoned fast cached read leaks its stream resource");
-    return 0;
+    return Failures ? 1 : 0;
 }

@@ -75,6 +75,22 @@ static inline void mirror_rect(const RECT *window_rect, RECT *rect)
     rect->right = width - tmp;
 }
 
+static VOID
+co_IntInvalidateScrollBar(PWND Window, INT nBar, const RECTL *Bar)
+{
+   RECTL UpdateRect = *Bar;
+
+   ASSERT_REFS_CO(Window);
+
+   if (nBar != SB_CTL)
+   {
+      if (Window->ExStyle & WS_EX_LAYOUTRTL)
+         mirror_rect(&Window->rcWindow, &UpdateRect);
+      RECTL_vOffsetRect(&UpdateRect, Window->rcWindow.left - Window->rcClient.left, Window->rcWindow.top - Window->rcClient.top);
+   }
+   co_UserRedrawWindow(Window, &UpdateRect, 0, RDW_INVALIDATE | RDW_FRAME);
+}
+
 PSBDATA FASTCALL
 IntGetSBData(PWND pwnd, INT Bar)
 {
@@ -674,12 +690,7 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
             if (action & SA_SSI_REPAINT_ARROWS)
             {
                // Redraw the entire bar
-               RECTL UpdateRect = psbi->rcScrollBar;
-               UpdateRect.left -= Window->rcClient.left - Window->rcWindow.left;
-               UpdateRect.right -= Window->rcClient.left - Window->rcWindow.left;
-               UpdateRect.top -= Window->rcClient.top - Window->rcWindow.top;
-               UpdateRect.bottom -= Window->rcClient.top - Window->rcWindow.top;
-               co_UserRedrawWindow(Window, &UpdateRect, 0, RDW_INVALIDATE | RDW_FRAME);
+               co_IntInvalidateScrollBar(Window, nBar, &psbi->rcScrollBar);
             }
             else
             {
@@ -689,15 +700,10 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
          }
          else // Using Themes
          {
-            RECTL UpdateRect = psbi->rcScrollBar;
-            UpdateRect.left -= Window->rcClient.left - Window->rcWindow.left;
-            UpdateRect.right -= Window->rcClient.left - Window->rcWindow.left;
-            UpdateRect.top -= Window->rcClient.top - Window->rcWindow.top;
-            UpdateRect.bottom -= Window->rcClient.top - Window->rcWindow.top;
             /* A caller that says it is the theme engine draws the window's bar itself, at once */
             if ((nBar == SB_CTL || !(lpsi->fMask & SIF_THEMED)) &&
                 (bChangeParams || (OldPos != pSBData->pos)))
-               co_UserRedrawWindow(Window, &UpdateRect, 0, RDW_INVALIDATE | RDW_FRAME);
+               co_IntInvalidateScrollBar(Window, nBar, &psbi->rcScrollBar);
          }
       }
       if (bRedraw && (bVisible || nBar == SB_CTL))

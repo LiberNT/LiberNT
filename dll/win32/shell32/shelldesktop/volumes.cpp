@@ -233,7 +233,7 @@ DesktopVolumeChange(
         }
         else
         {
-            SHChangeNotify((Volume->dbcv_flags & DBTF_NET) ? SHCNE_DRIVEREMOVED : SHCNE_MEDIAREMOVED, SHCNF_PATHW, Root,
+            SHChangeNotify((Volume->dbcv_flags & DBTF_MEDIA) ? SHCNE_MEDIAREMOVED : SHCNE_DRIVEREMOVED, SHCNF_PATHW, Root,
                            NULL);
             *KnownDrives &= ~Bit;
         }

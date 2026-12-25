@@ -37,7 +37,7 @@
 #define VWIFI_BEACON_PERIOD         100
 
 /* Maximum number of simulated BSS entries. */
-#define VWIFI_MAX_BSS               6
+#define VWIFI_MAX_BSS               8
 
 #define VWIFI_MAX_JOBS              8
 
@@ -68,6 +68,8 @@ typedef struct _VWIFI_FAKE_BSS
     DOT11_AUTH_ALGORITHM AuthAlgorithm; /* what this AP requires            */
     BOOLEAN RoamAfterConnect;
     BOOLEAN RoamFails;
+    BOOLEAN RoamPeerKick;
+    BOOLEAN RoamIncomplete;
     BOOLEAN RejoinAfterDisconnect;
     PCSTR Passphrase;
     UCHAR Pmk[VWIFI_PMK_LENGTH];
@@ -158,6 +160,7 @@ typedef struct _VWIFI_ADAPTER
     ULONG ConnectedBssIndex;        /* index into Bss[] while Connected       */
     BOOLEAN Rejoined;
     BOOLEAN Operating;
+    BOOLEAN ExhaustConnects;
     NDIS_SPIN_LOCK Lock;            /* guards ConnState / job queue           */
 
     /* Lifecycle. */

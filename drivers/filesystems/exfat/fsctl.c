@@ -639,6 +639,41 @@ ExFatFlushVolumeFiles(
     return Status;
 }
 
+static VOID
+ExFatPurgeVolumeFiles(
+    PEXFAT_VCB Vcb)
+{
+    PSECTION_OBJECT_POINTERS Section;
+    PLIST_ENTRY Entry;
+    PEXFAT_FCB Fcb;
+    PEXFAT_FCB Next;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->Resource));
+    ASSERT(Vcb->Mounted);
+
+    Entry = Vcb->FcbListHead.Flink;
+    Fcb = (Entry != &Vcb->FcbListHead) ? CONTAINING_RECORD(Entry, EXFAT_FCB, ListEntry) : NULL;
+    if (Fcb)
+        ExFatPinFcb(Fcb);
+    while (Fcb)
+    {
+        Section = &Fcb->SectionObjectPointers;
+        if (!Fcb->IsVolume && Section->DataSectionObject)
+        {
+            ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+            CcPurgeCacheSection(Section, NULL, 0, FALSE);
+            ExReleaseResourceLite(&Fcb->MainResource);
+        }
+
+        Entry = Fcb->ListEntry.Flink;
+        Next = (Entry != &Vcb->FcbListHead) ? CONTAINING_RECORD(Entry, EXFAT_FCB, ListEntry) : NULL;
+        if (Next)
+            ExFatPinFcb(Next);
+        ExFatDereferenceFcb(Fcb);
+        Fcb = Next;
+    }
+}
+
 /* irp-mn-query-remove-device: a volume with open files fails the query; otherwise its data is written out and the volume locked */
 static NTSTATUS
 ExFatPrepareRemoval(
@@ -702,22 +737,16 @@ ExFatPrepareRemoval(
     return Status;
 }
 
-/* The volume stays locked: a create that was waiting for it fails instead of reaching a drive number another volume may reuse */
-static BOOLEAN
-ExFatDismountVolume(
+static VOID
+ExFatUnmountVolume(
     PEXFAT_VCB Vcb)
 {
     PFILE_OBJECT StreamFileObject;
     TCHAR DrivePath[3];
-    BOOLEAN Unreferenced;
-    KIRQL OldIrql;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&ExFatGlobalData->VolumeListResource));
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->Resource));
     ASSERT(Vcb->Mounted);
-    ASSERT(Vcb->Locked);
-    ASSERT(Vcb->LockOwner == NULL);
-    ASSERT(Vcb->OpenHandleCount == 0);
     ASSERT(Vcb->DriveNumber < FF_VOLUMES);
     ASSERT(ExFatGlobalData->Volumes[Vcb->DriveNumber] == Vcb);
     ASSERT(Vcb->StreamFileObject != NULL);
@@ -727,12 +756,26 @@ ExFatDismountVolume(
     f_mount(NULL, DrivePath, 0);
     Vcb->Mounted = FALSE;
     ExFatReleaseFatFs(Vcb);
-    ExFatGlobalData->Volumes[Vcb->DriveNumber] = NULL;
     ExFatDropDirIndexes(Vcb);
 
     StreamFileObject = Vcb->StreamFileObject;
     Vcb->StreamFileObject = NULL;
     ObDereferenceObject(StreamFileObject);
+
+    ExFatAcquireFatFs(Vcb);
+    ExFatFreeSectorCache(Vcb);
+    ExFatReleaseFatFs(Vcb);
+}
+
+static BOOLEAN
+ExFatReleaseVpb(
+    PEXFAT_VCB Vcb)
+{
+    BOOLEAN Unreferenced;
+    KIRQL OldIrql;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->Resource));
+    ASSERT(!Vcb->Mounted);
 
     IoAcquireVpbSpinLock(&OldIrql);
     ASSERT(Vcb->Vpb->Flags & VPB_MOUNTED);
@@ -741,11 +784,56 @@ ExFatDismountVolume(
     Vcb->Vpb->Flags &= ~VPB_MOUNTED;
     Vcb->Vpb->DeviceObject = NULL;
     IoReleaseVpbSpinLock(OldIrql);
-
-    ExFatAcquireFatFs(Vcb);
-    ExFatFreeSectorCache(Vcb);
-    ExFatReleaseFatFs(Vcb);
     return Unreferenced;
+}
+
+/* The volume stays locked: a create that was waiting for it fails instead of reaching a drive number another volume may reuse */
+static BOOLEAN
+ExFatDismountVolume(
+    PEXFAT_VCB Vcb)
+{
+    ASSERT(Vcb->Locked);
+    ASSERT(Vcb->LockOwner == NULL);
+    ASSERT(Vcb->OpenHandleCount == 0);
+
+    ExFatUnmountVolume(Vcb);
+    ExFatGlobalData->Volumes[Vcb->DriveNumber] = NULL;
+    return ExFatReleaseVpb(Vcb);
+}
+
+/* A volume whose device is gone keeps its VPB and its drive number, which its open files still reach, until none is left */
+static BOOLEAN
+ExFatReleaseIdleVolume(
+    PEXFAT_VCB Vcb)
+{
+    PLIST_ENTRY Entry;
+    PEXFAT_FCB Fcb;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&ExFatGlobalData->VolumeListResource));
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->Resource));
+    ASSERT(!Vcb->Mounted);
+    ASSERT(Vcb->VolumeFcb != NULL);
+    ASSERT(Vcb->DriveNumber < FF_VOLUMES);
+    ASSERT(ExFatGlobalData->Volumes[Vcb->DriveNumber] == Vcb);
+
+    ExFatPurgeCachedFcbs(Vcb);
+    if (Vcb->OpenHandleCount != 0)
+        return FALSE;
+    for (Entry = Vcb->FcbListHead.Flink; Entry != &Vcb->FcbListHead; Entry = Entry->Flink)
+    {
+        Fcb = CONTAINING_RECORD(Entry, EXFAT_FCB, ListEntry);
+        if (Fcb != Vcb->VolumeFcb || Fcb->ReferenceCount != 1)
+            return FALSE;
+    }
+
+    ExFatGlobalData->Volumes[Vcb->DriveNumber] = NULL;
+    /* FIXME: a volume whose VPB a racing create still references keeps its device and VCB until shutdown */
+    if (!ExFatReleaseVpb(Vcb))
+        return FALSE;
+
+    ExFatDereferenceFcb(Vcb->VolumeFcb);
+    Vcb->VolumeFcb = NULL;
+    return TRUE;
 }
 
 static VOID
@@ -845,6 +933,68 @@ ExFatPnpQueryRemove(
     return Status;
 }
 
+static NTSTATUS
+ExFatPnpSurpriseRemoval(
+    PEXFAT_VCB Vcb,
+    PIRP Irp)
+{
+    KEVENT Event;
+    NTSTATUS Status;
+    BOOLEAN Delete = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    IoSetCompletionRoutine(Irp, ExFatPnpCompletion, &Event, TRUE, TRUE, TRUE);
+    if (IoCallDriver(Vcb->StorageDevice, Irp) == STATUS_PENDING)
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+    Status = Irp->IoStatus.Status;
+
+    ExAcquireResourceExclusiveLite(&ExFatGlobalData->VolumeListResource, TRUE);
+    ExAcquireResourceExclusiveLite(&Vcb->Resource, TRUE);
+    if (Vcb->Mounted)
+    {
+        ExFatPurgeVolumeFiles(Vcb);
+        ExFatUnmountVolume(Vcb);
+        Delete = ExFatReleaseIdleVolume(Vcb);
+    }
+    ExReleaseResourceLite(&Vcb->Resource);
+    ExReleaseResourceLite(&ExFatGlobalData->VolumeListResource);
+
+    if (Delete)
+        ExFatDeleteVolume(Vcb);
+
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+/* irp-mn-remove-device: comes once nothing holds the device open, so a volume left to its open files can go */
+static NTSTATUS
+ExFatPnpRemove(
+    PEXFAT_VCB Vcb,
+    PIRP Irp)
+{
+    NTSTATUS Status;
+    BOOLEAN Delete = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    ExAcquireResourceExclusiveLite(&ExFatGlobalData->VolumeListResource, TRUE);
+    ExAcquireResourceExclusiveLite(&Vcb->Resource, TRUE);
+    if (!Vcb->Mounted)
+        Delete = ExFatReleaseIdleVolume(Vcb);
+    ExReleaseResourceLite(&Vcb->Resource);
+    ExReleaseResourceLite(&ExFatGlobalData->VolumeListResource);
+
+    IoSkipCurrentIrpStackLocation(Irp);
+    Status = IoCallDriver(Vcb->StorageDevice, Irp);
+
+    if (Delete)
+        ExFatDeleteVolume(Vcb);
+    return Status;
+}
+
 NTSTATUS
 ExFatPnp(
     PDEVICE_OBJECT DeviceObject,
@@ -863,8 +1013,11 @@ ExFatPnp(
     Vcb = DeviceObject->DeviceExtension;
     if (Stack->MinorFunction == IRP_MN_QUERY_REMOVE_DEVICE)
         return ExFatPnpQueryRemove(Vcb, Irp);
+    if (Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL)
+        return ExFatPnpSurpriseRemoval(Vcb, Irp);
+    if (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE)
+        return ExFatPnpRemove(Vcb, Irp);
 
-    /* FIXME: a surprise-removed volume is not dismounted: its device, caches and drive number stay until shutdown */
     IoSkipCurrentIrpStackLocation(Irp);
     return IoCallDriver(Vcb->StorageDevice, Irp);
 }

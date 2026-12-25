@@ -317,3 +317,33 @@ Enter HELP <command> for further information on any of the above commands.\n"
     WCMD_NUMCOPIED, "%t%1!u! file(s) copied\n"
     WCMD_NOCOPYTOSELF, "File cannot be copied onto itself.\n"
 }
+
+/* Compiled into every language set: a block with no translation falls back to it */
+/* TODO: translations of the move, mklink and copy messages */
+STRINGTABLE
+{
+    WCMD_LNT_SYNTAXERR, "The syntax of the command is incorrect.\n"
+    WCMD_LNT_FILESMOVED, "%1!9u! file(s) moved.\n"
+    WCMD_LNT_DIRSMOVED, "%1!9u! dir(s) moved.\n"
+    WCMD_LNT_NOFILEFOUND, "A duplicate file name exists, or the file\ncannot be found.\n"
+    WCMD_LNT_MOVEMULTIPLE, "Cannot move multiple files to a single file.\n"
+    WCMD_LNT_BADSWITCH, "Invalid switch - ""%1"".\n"
+    WCMD_LNT_HARDLINKED, "Hardlink created for %1 <<===>> %2\n"
+    WCMD_LNT_SYMLINKED, "symbolic link created for %1 <<===>> %2\n"
+    WCMD_LNT_JUNCTIONED, "Junction created for %1 <<===>> %2\n"
+    WCMD_LNT_OVERWRITE_KEYS, "YNA"
+    WCMD_LNT_OVERWRITE, "Overwrite %1? (Yes/No/All): "
+    WCMD_LNT_FILESCOPIED, "%1!9u! file(s) copied.\n"
+    WCMD_LNT_NOCOPYTOSELF, "The file cannot be copied onto itself.\n"
+    WCMD_LNT_MKLINKUSAGE, "Use a new name to refer to a file or directory.\n\
+\n\
+MKLINK [[/D] | [/H] | [/J]] Link Target\n\
+\n\
+  Link    Choose a name that is not already in use.\n\
+  Target  Give the relative or absolute path to the file or directory.\n\
+\n\
+With no switch, MKLINK creates a symbolic link to a file.\n\
+  /D      Use a directory symbolic link for a folder.\n\
+  /H      Add a hard link to an existing file on the same volume.\n\
+  /J      Point a directory junction at a local folder.\n"
+}

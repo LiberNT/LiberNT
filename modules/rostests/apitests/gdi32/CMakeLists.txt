@@ -96,6 +96,7 @@ list(APPEND SOURCE
     SetSysColors.c
     SetWindowExtEx.c
     SetWorldTransform.c
+    LayoutTextAlign.c
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c

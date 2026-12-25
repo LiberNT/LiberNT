@@ -92,7 +92,7 @@ HalpAcpiEcamOffsetInAllocation(
 {
     ULONGLONG Offset;
 
-    Offset = ((ULONGLONG)(BusNumber - Allocation->StartBusNumber) << 20);
+    Offset = ((ULONGLONG)BusNumber << 20);
     Offset += ((ULONGLONG)DeviceNumber << 15);
     Offset += ((ULONGLONG)FunctionNumber << 12);
     Offset += RegisterOffset;
@@ -1106,6 +1106,8 @@ HalpAcpiAccessConfigEcam(
                                                   Slot.u.bits.DeviceNumber,
                                                   Slot.u.bits.FunctionNumber,
                                                   Offset);
+
+    AccessOffset -= ((ULONGLONG)Allocation->StartBusNumber << 20);
 
     if ((AccessOffset + Length) > WindowLength)
     {

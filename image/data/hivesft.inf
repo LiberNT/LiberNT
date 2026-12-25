@@ -6345,6 +6345,12 @@ HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Controls Folder\Device\shellex\P
 HKLM,"SOFTWARE\Microsoft\Ole","EnableDCOM",0x00000000,"Y"
 HKLM,"SOFTWARE\Microsoft\Ole","EnableRemoteConnect",0x00000000,"N"
 
+HKLM,"SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell","Path",0x00000000,"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+HKLM,"SOFTWARE\Microsoft\PowerShell\3","Install",0x00010001,0x00000001
+HKLM,"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine","ApplicationBase",0x00000000,"C:\Windows\System32\WindowsPowerShell\v1.0"
+HKLM,"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine","PowerShellVersion",0x00000000,"5.1.26100.1882"
+HKLM,"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine","PSCompatibleVersion",0x00000000,"1.0, 2.0, 3.0, 4.0, 5.0, 5.1"
+
 ; SvcHost services
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost",,0x00000012
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","DcomLaunch",0x00010000,"DcomLaunch","LSM","PlugPlay"

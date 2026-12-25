@@ -94,7 +94,7 @@ LicenseDlgProc(
         case WM_INITDIALOG:
         {
             POOBE_LICENSE License = (POOBE_LICENSE)lParam;
-            WCHAR Path[MAX_PATH], Text[384];
+            WCHAR Path[MAX_PATH], Text[768];
 
             if (!FindLicenseTerms(License->Folder, License->File, GetThreadUILanguage(), Path, ARRAYSIZE(Path)) ||
                 !LoadTerms(GetDlgItem(hwndDlg, IDC_LICENSE_TERMS), Path))
@@ -104,14 +104,15 @@ LicenseDlgProc(
                 return TRUE;
             }
             SetResText(hwndDlg, IDS_LICENSE_CAPTION);
-            LoadPrintfW(Text, ARRAYSIZE(Text), IDS_LICENSE_INTRO, License->Name);
+            LoadPrintfW(Text, ARRAYSIZE(Text), License->IntroText, License->Name);
             SetDlgItemTextW(hwndDlg, IDC_LICENSE_INTRO, Text);
-            SetResText(GetDlgItem(hwndDlg, IDC_LICENSE_CONFIRM), IDS_LICENSE_CONFIRM);
+            SetResText(GetDlgItem(hwndDlg, IDC_LICENSE_CONFIRM), License->ConfirmText);
             SetResText(GetDlgItem(hwndDlg, IDOK), IDS_LICENSE_ACCEPT);
             SetResText(GetDlgItem(hwndDlg, IDCANCEL), IDS_LICENSE_DECLINE);
             EnableWindow(GetDlgItem(hwndDlg, IDOK), FALSE);
             SetupApplyDialogFont(hwndDlg);
-            return TRUE;
+            SetFocus(GetDlgItem(hwndDlg, IDC_LICENSE_TERMS));
+            return FALSE;
         }
 
         case WM_COMMAND:
@@ -154,4 +155,72 @@ AskLicense(
     License->Accepted = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_LICENSE), hwndOwner,
                                         LicenseDlgProc, (LPARAM)License) == IDOK;
     FreeLibrary(hRichEdit);
+}
+
+static BOOL
+GetTermsFolder(
+    _Out_writes_(cchPath) PWSTR Path,
+    _In_ DWORD cchPath)
+{
+    DWORD Length = GetModuleFileNameW(NULL, Path, cchPath);
+    PWSTR Name;
+
+    if (Length == 0 || Length >= cchPath || !(Name = wcsrchr(Path, L'\\')))
+        return FALSE;
+    *Name = UNICODE_NULL;
+    return SUCCEEDED(StringCchCatW(Path, cchPath, L"\\terms"));
+}
+
+static BOOL
+NeedsTerms(
+    _In_ const OOBE_APP* App,
+    _In_ PCWSTR Terms)
+{
+    return App->Selected && App->Terms[0] && !App->TermsAccepted && _wcsicmp(App->Terms, Terms) == 0;
+}
+
+BOOL
+AskOobeAppTerms(
+    _In_ HWND hwndOwner,
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count)
+{
+    WCHAR Folder[MAX_PATH], Names[512];
+    OOBE_LICENSE License = { Names, Folder, NULL, IDS_TERMS_INTRO, IDS_TERMS_CONFIRM, FALSE };
+    BOOL HaveFolder = GetTermsFolder(Folder, ARRAYSIZE(Folder));
+    BOOL AllAccepted = TRUE;
+    ULONG Index, Other;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (!NeedsTerms(&Apps[Index], Apps[Index].Terms))
+            continue;
+
+        Names[0] = UNICODE_NULL;
+        for (Other = Index; Other < Count; Other++)
+        {
+            if (!NeedsTerms(&Apps[Other], Apps[Index].Terms))
+                continue;
+            if (Names[0])
+                StringCchCatW(Names, ARRAYSIZE(Names), L", ");
+            StringCchCatW(Names, ARRAYSIZE(Names), Apps[Other].Name);
+        }
+
+        License.File = Apps[Index].Terms;
+        License.Accepted = FALSE;
+        if (HaveFolder)
+            AskLicense(hwndOwner, &License);
+        DPRINT1("The terms %S were %s\n", License.File, License.Accepted ? "accepted" : "not accepted");
+
+        for (Other = Index; Other < Count; Other++)
+        {
+            if (!NeedsTerms(&Apps[Other], Apps[Index].Terms))
+                continue;
+            Apps[Other].TermsAccepted = License.Accepted;
+            Apps[Other].Selected = License.Accepted;
+        }
+        AllAccepted = AllAccepted && License.Accepted;
+        ASSERT(!NeedsTerms(&Apps[Index], Apps[Index].Terms));
+    }
+    return AllAccepted;
 }

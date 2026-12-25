@@ -1,0 +1,65 @@
+/*
+ * PROJECT:     LiberNT Registry Console Tool
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English wording of the messages scripts read
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    STRING_LNT_INVALID_SYNTAX, "ERROR: Invalid syntax.\n"
+    STRING_LNT_REG_HELP, "Type ""REG /?"" for usage.\n"
+    STRING_LNT_FUNC_HELP, "Type ""REG %s /?"" for usage.\n"
+    STRING_LNT_INVALID_OPTION, "ERROR: Invalid Argument/Option - '%s'.\n"
+    STRING_LNT_INVALID_KEY, "ERROR: Invalid key name.\nType ""REG %s /?"" for usage.\n"
+    STRING_LNT_NOT_FOUND, "ERROR: The system was unable to find the specified registry key or value.\n"
+    STRING_LNT_BAD_NUMBER, "ERROR: Invalid syntax. Specify valid numeric value for '/d'.\nType ""REG ADD /?"" for usage.\n"
+    STRING_LNT_BAD_HEX, "ERROR: Invalid syntax. Specify valid hex value for '/d'.\nType ""REG ADD /?"" for usage.\n"
+    STRING_LNT_BAD_TYPE, "ERROR: Invalid syntax.\nType ""REG ADD /?"" for usage.\n"
+    STRING_LNT_BAD_VALUE, "ERROR: Invalid value specified for '/d'.\nType ""REG ADD /?"" for usage.\n"
+    STRING_LNT_COPY_ITSELF, "ERROR: The registry entry cannot be copied onto itself.\nType ""REG COPY /?"" for usage.\n"
+    STRING_LNT_HIVE_ROOT, "ERROR: The root key must be HKLM or HKU for LOAD/UNLOAD.\nType ""REG %s /?"" for usage.\n"
+    STRING_LNT_FILE_OPEN, "ERROR: Error opening the file. There may be a disk or file system error.\n"
+    STRING_LNT_CONFIRM_KEYS, "YN"
+    STRING_LNT_OVERWRITE_VALUE, "Value %s exists, overwrite(Yes/No)? "
+    STRING_LNT_DELETE_VALUE, "Delete the registry value %s (Yes/No)? "
+    STRING_LNT_DELETE_VALUEALL, "Delete all values under the registry key %s (Yes/No)? "
+    STRING_LNT_DELETE_KEY, "Permanently delete the registry key %s (Yes/No)? "
+    STRING_LNT_OVERWRITE_FILE, "File %s already exists. Overwrite (Yes/No)?"
+    STRING_LNT_USAGE, "Usage:\n\
+  REG operation [parameters]\n\n\
+Operations:\n\
+  ADD | COMPARE | COPY | DELETE | EXPORT | IMPORT | LOAD | QUERY | UNLOAD\n\n\
+For the parameters of an operation, type:\n\
+  REG operation /?\n\n\
+REG COMPARE returns 0 when the keys are identical, 1 when it fails and\n\
+2 when they differ; every other operation returns 0 on success and 1\n\
+on failure.\n"
+    STRING_LNT_COMPARE_USAGE, "REG COMPARE key1 key2 [/v value_name | /ve] [/oa | /od | /os | /on] [/s]\n\n\
+  Compares the values of two registry keys, or one value of both.\n\n\
+  key1, key2\n\
+     The keys to compare, as ROOT\\Subkey. A key2 of \\\\. names key1 itself.\n\n\
+  /v <value_name>\n\
+     Compare only this value.\n\n\
+  /ve\n\
+     Compare only the unnamed (Default) value.\n\n\
+  /oa  List the values and subkeys that match and those that differ.\n\
+  /od  List only those that differ; this is the default.\n\
+  /os  List only those that match.\n\
+  /on  List nothing, only the result.\n\
+     The output option goes before /v or /ve.\n\n\
+  /s\n\
+     Compare the subkeys as well, at every level. Not with /v or /ve.\n\n\
+  A line starting with = is the same in both keys, < is the data of key1\n\
+  that differs and > the data of key2 that differs.\n\n\
+  Returns 0 when identical, 1 on failure and 2 when different.\n\n"
+    STRING_LNT_COMPARE_ITSELF, "ERROR: The registry entry is being compared with itself.\n"
+    STRING_LNT_COMPARE_VALUE, "%c Value: %s  %s %s %s\n"
+    STRING_LNT_COMPARE_KEY, "%c Key: %s\\%s\n"
+    STRING_LNT_COMPARE_DIFFERENT, "\nResult Compared:  Different\n"
+    STRING_LNT_COMPARE_IDENTICAL, "\nResult Compared:  Identical\n"
+    STRING_LNT_COMPARE_FAILED, "ERROR: %s"
+    STRING_LNT_COMPARE_INCOMPLETE, "\nNot all keys were successfully accessed. You may have insufficient privileges to perform this operation.\n"
+}

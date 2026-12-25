@@ -352,6 +352,7 @@ KMT_TESTFUNC Test_PcMidi;
 KMT_TESTFUNC Test_PcPorts;
 KMT_TESTFUNC Test_PcAdapter;
 KMT_TESTFUNC Test_PcForward;
+KMT_TESTFUNC Test_PcStart;
 KMT_TESTFUNC Test_PcResources;
 KMT_TESTFUNC Test_PcServiceGroup;
 KMT_TESTFUNC Test_PcTime;
@@ -396,6 +397,7 @@ KMT_TESTFUNC Test_ZwWriteFileAppend;
 KMT_TESTFUNC Test_IoFilesystem;
 KMT_TESTFUNC Test_IoInterrupt;
 KMT_TESTFUNC Test_IoIommu;
+KMT_TESTFUNC Test_IoIommuDma;
 KMT_TESTFUNC Test_InbvVirtualFrameBuffer;
 KMT_TESTFUNC Test_IoIrp;
 KMT_TESTFUNC Test_IoWaitCompletionPacket;
@@ -591,6 +593,7 @@ KMT_TESTFUNC Test_NdisWdiStationCaps;
 KMT_TESTFUNC Test_NdisProcessorGroup;
 KMT_TESTFUNC Test_NdisLegacyHelpers;
 KMT_TESTFUNC Test_NdisMiniportCharacteristics;
+KMT_TESTFUNC Test_NdisWriteEventLogEntry;
 KMT_TESTFUNC Test_NpfsConnect;
 KMT_TESTFUNC Test_NpfsCreate;
 KMT_TESTFUNC Test_NpfsFileInfo;
@@ -618,6 +621,7 @@ KMT_TESTFUNC Test_PoFxState;
 KMT_TESTFUNC Test_PoRequestPowerIrpIrql;
 KMT_TESTFUNC Test_PoPowerLimit;
 KMT_TESTFUNC Test_TmTransactions;
+KMT_TESTFUNC Test_PoDefinedPowerSetting;
 KMT_TESTFUNC Test_PoPowerSettings;
 KMT_TESTFUNC Test_PoThermalZone;
 KMT_TESTFUNC Test_PoThermalZonePolicy;
@@ -981,6 +985,7 @@ const KMT_TEST TestList[] =
     { "PcPorts",                            Test_PcPorts },
     { "PcAdapter",                          Test_PcAdapter },
     { "PcForward",                          Test_PcForward },
+    { "PcStart",                            Test_PcStart },
     { "PcResources",                        Test_PcResources },
     { "PcServiceGroup",                     Test_PcServiceGroup },
     { "PcTime",                             Test_PcTime },
@@ -1025,6 +1030,7 @@ const KMT_TEST TestList[] =
     { "IoFilesystem",                       Test_IoFilesystem },
     { "IoInterrupt",                        Test_IoInterrupt },
     { "IoIommu",                            Test_IoIommu },
+    { "IoIommuDma",                         Test_IoIommuDma },
     { "InbvVirtualFrameBuffer",              Test_InbvVirtualFrameBuffer },
     { "IoIrp",                              Test_IoIrp },
     { "IoWaitCompletionPacket",             Test_IoWaitCompletionPacket },
@@ -1253,6 +1259,7 @@ const KMT_TEST TestList[] =
     { "NdisProcessorGroup",                 Test_NdisProcessorGroup },
     { "NdisLegacyHelpers",                  Test_NdisLegacyHelpers },
     { "NdisMiniportCharacteristics",        Test_NdisMiniportCharacteristics },
+    { "NdisWriteEventLogEntry",             Test_NdisWriteEventLogEntry },
     { "NpfsConnect",                        Test_NpfsConnect },
     { "NpfsCreate",                         Test_NpfsCreate },
     { "NpfsFileInfo",                       Test_NpfsFileInfo },
@@ -1284,6 +1291,7 @@ const KMT_TEST TestList[] =
     { "PoRequestPowerIrpIrql",              Test_PoRequestPowerIrpIrql },
     { "PoPowerLimit",                       Test_PoPowerLimit },
     { "TmTransactions",                     Test_TmTransactions },
+    { "PoDefinedPowerSetting",              Test_PoDefinedPowerSetting },
     { "PoPowerSettings",                    Test_PoPowerSettings },
     { "PoThermalZone",                      Test_PoThermalZone },
     { "PoThermalZonePolicy",                Test_PoThermalZonePolicy },

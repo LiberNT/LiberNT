@@ -6,6 +6,7 @@
  */
 
 #include "usbport.h"
+#include "fdostart.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -2288,10 +2289,8 @@ USBPORT_FdoPnP(IN PDEVICE_OBJECT FdoDevice,
     PUSBPORT_DEVICE_EXTENSION FdoExtension;
     PUSBPORT_COMMON_DEVICE_EXTENSION FdoCommonExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
-    PUSBPORT_RESOURCES UsbPortResources;
     PIO_STACK_LOCATION IoStack;
     UCHAR Minor;
-    KEVENT Event;
     NTSTATUS Status;
     DEVICE_RELATION_TYPE RelationType;
     PDEVICE_RELATIONS DeviceRelations;
@@ -2299,7 +2298,6 @@ USBPORT_FdoPnP(IN PDEVICE_OBJECT FdoDevice,
 
     FdoExtension = FdoDevice->DeviceExtension;
     FdoCommonExtension = &FdoExtension->CommonExtension;
-    UsbPortResources = &FdoExtension->UsbPortResources;
     Packet = &FdoExtension->MiniPortInterface->Packet;
 
     IoStack = IoGetCurrentIrpStackLocation(Irp);
@@ -2312,74 +2310,7 @@ USBPORT_FdoPnP(IN PDEVICE_OBJECT FdoDevice,
     switch (Minor)
     {
         case IRP_MN_START_DEVICE:
-            DPRINT("IRP_MN_START_DEVICE\n");
-
-            KeInitializeEvent(&Event, NotificationEvent, FALSE);
-
-            IoCopyCurrentIrpStackLocationToNext(Irp);
-
-            IoSetCompletionRoutine(Irp,
-                                   USBPORT_FdoStartCompletion,
-                                   &Event,
-                                   TRUE,
-                                   TRUE,
-                                   TRUE);
-
-            Status = IoCallDriver(FdoCommonExtension->LowerDevice,
-                                  Irp);
-
-            if (Status == STATUS_PENDING)
-            {
-                KeWaitForSingleObject(&Event,
-                                      Suspended,
-                                      KernelMode,
-                                      FALSE,
-                                      NULL);
-
-                Status = Irp->IoStatus.Status;
-            }
-
-            if (!NT_SUCCESS(Status))
-            {
-                goto Exit;
-            }
-
-            Status = USBPORT_ParseResources(FdoDevice,
-                                            Irp,
-                                            UsbPortResources);
-
-            if (!NT_SUCCESS(Status))
-            {
-                FdoCommonExtension->PnpStateFlags |= USBPORT_PNP_STATE_STOPPED;
-                goto Exit;
-            }
-
-            Status = USBPORT_StartDevice(FdoDevice, UsbPortResources);
-
-            if (!NT_SUCCESS(Status))
-            {
-                FdoCommonExtension->PnpStateFlags |= USBPORT_PNP_STATE_STOPPED;
-                goto Exit;
-            }
-
-            FdoCommonExtension->PnpStateFlags &= ~USBPORT_PNP_STATE_NOT_INIT;
-            FdoCommonExtension->PnpStateFlags |= USBPORT_PNP_STATE_STARTED;
-
-            FdoCommonExtension->DevicePowerState = PowerDeviceD0;
-
-            if (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB2)
-            {
-                USBPORT_AddUSB2Fdo(FdoDevice);
-            }
-            else
-            {
-                USBPORT_AddUSB1Fdo(FdoDevice);
-            }
-
-Exit:
-            Irp->IoStatus.Status = Status;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            return Status;
+            return USBPORT_FdoStartDevice(FdoDevice, Irp);
 
         case IRP_MN_QUERY_REMOVE_DEVICE:
             DPRINT("IRP_MN_QUERY_REMOVE_DEVICE\n");

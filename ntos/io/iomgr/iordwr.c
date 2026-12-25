@@ -746,8 +746,11 @@ NtReadFile(
                      Buffer,
                      &FastIoStatus))
     {
-        Request.FileObject->CurrentByteOffset.QuadPart =
-            CapturedOffset.QuadPart + FastIoStatus.Information;
+        if (FastIoStatus.Information != 0)
+        {
+            Request.FileObject->CurrentByteOffset.QuadPart =
+                CapturedOffset.QuadPart + FastIoStatus.Information;
+        }
 
         return IopFinishFastIo(&Request,
                                &FastIoStatus,

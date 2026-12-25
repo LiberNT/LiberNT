@@ -51,3 +51,47 @@ KcsanMatch(KCSAN_WATCH *Watch, unsigned long long Sequence, const KCSAN_ACCESS *
     return __atomic_compare_exchange_n(&Watch->Sequence, &Sequence, Sequence + 1, 0,
                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
 }
+
+typedef struct
+{
+    unsigned State;
+    unsigned long long MatchSequence;
+    KSAN_ADDRESS MatchAddress;
+    KCSAN_ACCESS Current;
+    KCSAN_ACCESS Other;
+} KCSAN_REPORT;
+
+typedef struct
+{
+    KCSAN_REPORT Reports[16];
+    unsigned Next;
+    unsigned Dropped;
+} KCSAN_QUEUE;
+
+static inline void
+KcsanPublish(KCSAN_QUEUE *Queue, unsigned long long Sequence,
+             const KCSAN_ACCESS *Current, const KCSAN_ACCESS *Other)
+{
+    unsigned Start = __atomic_fetch_add(&Queue->Next, 1, __ATOMIC_RELAXED);
+    unsigned Count = sizeof(Queue->Reports) / sizeof(Queue->Reports[0]);
+    KSAN_ADDRESS Address = Current->Address > Other->Address ? Current->Address : Other->Address;
+
+    for (unsigned Index = 0; Index < Count; ++Index)
+    {
+        KCSAN_REPORT *Report = &Queue->Reports[(Start + Index) % Count];
+        unsigned Free = 0;
+
+        if (__atomic_load_n(&Report->State, __ATOMIC_RELAXED) != 0 ||
+            !__atomic_compare_exchange_n(&Report->State, &Free, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            continue;
+
+        __atomic_store_n(&Report->MatchSequence, Sequence | 1, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&Report->MatchAddress, Address, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&Report->MatchSequence, Sequence, __ATOMIC_SEQ_CST);
+        Report->Current = *Current;
+        Report->Other = *Other;
+        __atomic_store_n(&Report->State, 2, __ATOMIC_RELEASE);
+        return;
+    }
+    __atomic_fetch_add(&Queue->Dropped, 1, __ATOMIC_RELAXED);
+}

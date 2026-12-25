@@ -24,7 +24,9 @@ typedef VOID (NTAPI *PDISPLAY_WRITE_ROUTINE)(
 NTSTATUS
 NTAPI
 InbvSetDisplayWriteRoutine(
-    _In_opt_ PDISPLAY_WRITE_ROUTINE Routine);
+    _In_opt_ PDISPLAY_WRITE_ROUTINE Routine,
+    _In_ ULONG ShownWidth,
+    _In_ ULONG ShownHeight);
 
 BOOLEAN
 NTAPI
@@ -124,7 +126,7 @@ TestDisplayWriteRoutine(VOID)
 
     Owned = InbvCheckDisplayOwnership();
     StartRecording();
-    ok_eq_hex(InbvSetDisplayWriteRoutine(RecordDisplayWrite), STATUS_SUCCESS);
+    ok_eq_hex(InbvSetDisplayWriteRoutine(RecordDisplayWrite, 0, 0), STATUS_SUCCESS);
     InbvNotifyDisplayOwnershipChange(TRUE);
 
     /* The first drawing call resets the display, which covers all of it */
@@ -151,7 +153,7 @@ TestDisplayWriteRoutine(VOID)
     ok_eq_ulong(WritesFromFrameBuffer, 0UL);
 
     InbvNotifyDisplayOwnershipChange(Owned);
-    ok_eq_hex(InbvSetDisplayWriteRoutine(NULL), STATUS_SUCCESS);
+    ok_eq_hex(InbvSetDisplayWriteRoutine(NULL, 0, 0), STATUS_SUCCESS);
 }
 
 START_TEST(InbvVirtualFrameBuffer)
@@ -160,7 +162,7 @@ START_TEST(InbvVirtualFrameBuffer)
 
     Status = InbvSetVirtualFrameBuffer(NULL);
     trace("InbvSetVirtualFrameBuffer(NULL) returned 0x%08lx\n", Status);
-    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Status, InbvIsBootDriverInstalled() ? STATUS_SUCCESS : STATUS_NOT_IMPLEMENTED);
 
     TestDisplayWriteRoutine();
 }

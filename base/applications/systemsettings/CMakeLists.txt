@@ -5,6 +5,8 @@ list(APPEND SOURCE
     page_system.cpp
     arrangectl.c
     arrangeacc.c
+    scrollmotion.c
+    scrollpage.c
     page_sound.cpp
     page_devices.cpp
     page_network.cpp

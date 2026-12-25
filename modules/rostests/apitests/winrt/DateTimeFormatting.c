@@ -68,13 +68,21 @@ static void CheckTemplates(IDateTimeFormatterFactory *Factory)
         { L"ja-JP", L"24HourClock", L"year", M L"{year.full}" M L"\x5e74", M L"2024" M L"\x5e74" },
         { L"ja-JP", L"24HourClock", L"day", M L"{day.integer}" M L"\x65e5", M L"29" M L"\x65e5" },
     };
-    const DateTime Time = { 133536855091234567LL };
+    static const SYSTEMTIME LocalTime = { 2024, 2, 4, 29, 13, 5, 9, 0 };
+    DateTime Time = { 0 };
+    SYSTEMTIME SystemTime;
+    FILETIME FileTime;
     IVectorView_HSTRING *Patterns;
     IDateTimeFormatter *Formatter;
     HSTRING Text;
     UINT32 Count;
     HRESULT hr;
     UINT i;
+
+    /* The formatter shows the time in the zone of the machine */
+    ok(TzSpecificLocalTimeToSystemTime(NULL, &LocalTime, &SystemTime) && SystemTimeToFileTime(&SystemTime, &FileTime),
+       "converting the time failed %lu\n", GetLastError());
+    Time.UniversalTime = ((LONGLONG)FileTime.dwHighDateTime << 32) | FileTime.dwLowDateTime;
 
     for (i = 0; i < ARRAYSIZE(Templates); i++)
     {

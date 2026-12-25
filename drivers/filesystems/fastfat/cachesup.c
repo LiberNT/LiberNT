@@ -1119,7 +1119,11 @@ Return Value:
 
         if (FlushFirst) {
 
-            CcFlushCache( Vcb->VirtualEaFile->SectionObjectPointer, NULL, 0, NULL );
+            IO_STATUS_BLOCK Iosb;
+            CcFlushCache( EaFileObject->SectionObjectPointer, NULL, 0, &Iosb );
+            if (!NT_SUCCESS(Iosb.Status)) {
+                FatNormalizeAndRaiseStatus( IrpContext, Iosb.Status );
+            }
         }
 
         Vcb->VirtualEaFile = NULL;

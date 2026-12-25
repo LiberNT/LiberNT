@@ -50,6 +50,7 @@ BOOL RdpTestCreateJunction(PCWSTR Directory, PCWSTR NtTarget);
 BOOL RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser);
 BOOL RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password);
 BOOL RdpClientStartSized(PRDP_CLIENT Client, const char *User, UINT32 Width, UINT32 Height);
+BOOL RdpClientStartSizedAs(PRDP_CLIENT Client, const char *User, const char *Password, UINT32 Width, UINT32 Height);
 BOOL RdpClientWaitConnected(PRDP_CLIENT Client);
 BOOL RdpClientCopyFrame(PRDP_CLIENT Client);
 VOID RdpClientStop(PRDP_CLIENT Client);

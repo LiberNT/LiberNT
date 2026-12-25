@@ -1,8 +1,17 @@
+/*
+ * PROJECT:     LiberNT Hostname Command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "\nPrint the current host's name.\n\nhostname\n"
-    IDS_NOSET "sethostname: Open the ""Computer Name"" tab in the ""System"" Control Panel applet\nto change the host name.\nhostname -s is not supported.\n"
-    IDS_ERROR "Error: "
+    IDS_HELP "\r\nPrint the network name of this computer.\r\n\r\nhostname\r\n\r\n"
+    IDS_NO_SET "sethostname: Use the Network Control Panel Applet to set hostname.\r\nhostname -s is not supported.\r\n"
+    IDS_BAD_ADDRESS "> gethostname:Bad address\r\n"
+    IDS_GET_FAILED "gethostname: %ls\r\n"
+    IDS_WSA_FAILED "hostname: WSAStartup: %ls\r\n"
 END

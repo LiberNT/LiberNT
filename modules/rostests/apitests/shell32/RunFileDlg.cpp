@@ -6,6 +6,7 @@
  */
 
 #include "shelltest.h"
+#include <strsafe.h>
 
 typedef void (WINAPI *FN_RunFileDlg)(HWND, HICON, LPCWSTR, LPCWSTR, LPCWSTR, UINT);
 
@@ -67,6 +68,132 @@ static void PumpMessages(DWORD dwMilliseconds)
             DispatchMessageW(&msg);
         Sleep(20);
     }
+}
+
+static struct
+{
+    PCWSTR command;
+    UINT_PTR timer;
+    DWORD start;
+    BOOL submitted;
+    BOOL timedOut;
+} historySubmission;
+
+static void CALLBACK HistoryCommandTimer(HWND, UINT, UINT_PTR timer, DWORD)
+{
+    if (timer != historySubmission.timer || historySubmission.timedOut)
+        return;
+
+    if (GetTickCount() - historySubmission.start >= 5000)
+    {
+        historySubmission.timedOut = TRUE;
+        PostQuitMessage(0);
+        return;
+    }
+
+    if (historySubmission.submitted)
+        return;
+
+    HWND dialog = NULL;
+    EnumThreadWindows(GetCurrentThreadId(), FindDialogProc, (LPARAM)&dialog);
+    HWND combo = dialog ? FindWindowExW(dialog, NULL, WC_COMBOBOXW, NULL) : NULL;
+    if (combo)
+    {
+        historySubmission.submitted = SetWindowTextW(combo, historySubmission.command);
+        PostMessageW(dialog, WM_COMMAND, historySubmission.submitted ? IDOK : IDCANCEL, 0);
+    }
+}
+
+static BOOL SubmitHistoryCommand(PCWSTR command)
+{
+    HWND owner = CreateWindowExW(0, WC_STATICW, NULL, WS_OVERLAPPED | WS_DISABLED | WS_BORDER,
+                                 0, 0, 40, 40, NULL, NULL, NULL, NULL);
+    ok(owner != NULL, "Could not create the Run dialog owner with error %lu\n", GetLastError());
+    if (!owner)
+        return FALSE;
+
+    historySubmission = { command, 0, GetTickCount(), FALSE, FALSE };
+    historySubmission.timer = SetTimer(NULL, 0, 50, HistoryCommandTimer);
+    ok(historySubmission.timer != 0, "Could not create the Run dialog timer with error %lu\n", GetLastError());
+    if (historySubmission.timer)
+    {
+        g_pRunFileDlg(owner, NULL, NULL, NULL, NULL, 0);
+        KillTimer(NULL, historySubmission.timer);
+        historySubmission.timer = 0;
+        if (historySubmission.timedOut)
+        {
+            MSG quit;
+            PeekMessageW(&quit, NULL, WM_QUIT, WM_QUIT, PM_REMOVE);
+        }
+    }
+    DestroyWindow(owner);
+    BOOL completed = historySubmission.submitted && !historySubmission.timedOut;
+    ok(completed, "Run command did not complete, submitted %d, timed out %d\n",
+       historySubmission.submitted, historySubmission.timedOut);
+    return completed;
+}
+
+static const WCHAR HistoryKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU";
+
+static void ExpectHistoryString(HKEY profile, PCWSTR name, PCWSTR expected)
+{
+    WCHAR text[128];
+    DWORD size = sizeof(text);
+    LONG error = RegGetValueW(profile, HistoryKey, name, RRF_RT_REG_SZ, NULL, text, &size);
+
+    ok_long(error, ERROR_SUCCESS);
+    if (error == ERROR_SUCCESS)
+        ok(!lstrcmpW(text, expected), "History value %s is %s, expected %s\n",
+           wine_dbgstr_w(name), wine_dbgstr_w(text), wine_dbgstr_w(expected));
+}
+
+START_TEST(RunFileDlgHistorySpaces)
+{
+    static const WCHAR first[] = L"cmd.exe /d /c rem  HistoryFirst\\1";
+    static const WCHAR second[] = L"cmd.exe /d /c rem  HistorySecond\\1";
+    static const WCHAR order[] = L"ba";
+    static const DWORD enabled = 1;
+    WCHAR profileName[96];
+    HKEY profile;
+
+    g_pRunFileDlg = (FN_RunFileDlg)GetProcAddress(GetModuleHandleW(L"shell32.dll"), MAKEINTRESOURCEA(61));
+    ok(g_pRunFileDlg != NULL, "RunFileDlg is not exported\n");
+    if (!g_pRunFileDlg)
+        return;
+
+    StringCchPrintfW(profileName, ARRAYSIZE(profileName), L"Software\\LiberNT Run history spaces %lu %lu",
+                     GetCurrentProcessId(), GetTickCount());
+    LONG error = RegCreateKeyExW(HKEY_CURRENT_USER, profileName, 0, NULL, REG_OPTION_NON_VOLATILE,
+                                 KEY_ALL_ACCESS, NULL, &profile, NULL);
+    ok_long(error, ERROR_SUCCESS);
+    if (error != ERROR_SUCCESS)
+        return;
+
+    error = RegOverridePredefKey(HKEY_CURRENT_USER, profile);
+    ok_long(error, ERROR_SUCCESS);
+    if (error == ERROR_SUCCESS)
+    {
+        ok_long(RegSetKeyValueW(profile, HistoryKey, L"MRUList", REG_SZ, order, sizeof(order)), ERROR_SUCCESS);
+        ok_long(RegSetKeyValueW(profile, HistoryKey, L"a", REG_SZ, first, sizeof(first)), ERROR_SUCCESS);
+        ok_long(RegSetKeyValueW(profile, HistoryKey, L"b", REG_SZ, second, sizeof(second)), ERROR_SUCCESS);
+        ok_long(RegSetKeyValueW(profile, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                               L"Start_TrackProgs", REG_DWORD, &enabled, sizeof(enabled)), ERROR_SUCCESS);
+
+        if (SubmitHistoryCommand(L"  CMD.EXE /D /C REM  HISTORYFIRST  "))
+        {
+            ExpectHistoryString(profile, L"MRUList", L"ab");
+            ExpectHistoryString(profile, L"a", first);
+            ExpectHistoryString(profile, L"b", second);
+            if (SubmitHistoryCommand(L"  cmd.exe /d /c rem  HistoryNew  "))
+            {
+                ExpectHistoryString(profile, L"MRUList", L"cab");
+                ExpectHistoryString(profile, L"c", L"cmd.exe /d /c rem  HistoryNew\\1");
+            }
+        }
+        ok_long(RegOverridePredefKey(HKEY_CURRENT_USER, NULL), ERROR_SUCCESS);
+    }
+    RegCloseKey(profile);
+    ok_long(RegDeleteTreeW(HKEY_CURRENT_USER, profileName), ERROR_SUCCESS);
 }
 
 static int FindShellMessage(WPARAM code, HWND hwnd)

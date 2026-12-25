@@ -344,6 +344,7 @@ typedef struct _DRIVER_REINIT_ITEM
     PDRIVER_OBJECT DriverObject;
     PDRIVER_REINITIALIZE ReinitRoutine;
     PVOID Context;
+    LONG64 Sequence;
 } DRIVER_REINIT_ITEM, *PDRIVER_REINIT_ITEM;
 
 typedef
@@ -393,6 +394,7 @@ typedef enum _DEVICE_ACTION
     PiActionQueryRemoveDevice,
     PiActionCloseRemovedDevice,
     PiActionEjectDevice,
+    PiActionStartSystemDevices,
 } DEVICE_ACTION;
 
 extern BOOLEAN PnpEnableParallelEnum;
@@ -459,6 +461,9 @@ typedef struct _IOP_IOMMU_PROVIDER
 {
     DMA_IOMMU_INTERFACE_V1 Legacy;
     DMA_IOMMU_INTERFACE_V3 Extended;
+    /* Around the time without power: after the devices went to sleep, and before one of them wakes */
+    VOID (NTAPI *Sleep)(VOID);
+    VOID (NTAPI *Wake)(VOID);
 } IOP_IOMMU_PROVIDER, *PIOP_IOMMU_PROVIDER;
 
 typedef NTSTATUS
@@ -534,6 +539,10 @@ PnpSwDeviceAddChildren(
 VOID
 PnpSwDeviceParentRemoved(
     _In_ PDEVICE_OBJECT Parent);
+
+BOOLEAN
+PnpSwIsDevice(
+    _In_ PDEVICE_OBJECT DeviceObject);
 
 VOID
 NTAPI
@@ -981,6 +990,14 @@ NTSTATUS
 NTAPI
 IopRegisterIommuProvider(
     _In_ const IOP_IOMMU_PROVIDER *Provider);
+
+VOID
+NTAPI
+IopSleepIommu(VOID);
+
+VOID
+NTAPI
+IopWakeIommu(VOID);
 
 PIRP
 NTAPI

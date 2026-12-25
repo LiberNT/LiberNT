@@ -9,6 +9,8 @@ extern ATOM AtomIconSmall2;
 
 VOID FASTCALL DefWndDestroySmallIcon2(PWND pWnd);
 DWORD FASTCALL IntGetWindowDisplayAffinity(_In_ PWND pWnd);
+BOOL FASTCALL IntIsWindowCloaked(_In_ PWND pWnd);
+NTSTATUS FASTCALL IntSetWindowCloak(_In_opt_ PWND pWnd, _In_ BOOL Cloaked);
 struct _REGION *FASTCALL UserCaptureExcludedRegion(_In_ HDC hdcSrc);
 struct _REGION *FASTCALL UserCaptureExcludeFromCaptureRegion(_In_ HDC hdcSrc);
 typedef BOOL (*PUSER_CAPTURE_MAP_RECT)(_In_ PVOID Context, _In_ const RECTL *prclScreen, _Out_ PRECTL prclDest);

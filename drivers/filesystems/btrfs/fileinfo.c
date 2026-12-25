@@ -596,15 +596,22 @@ BtrfsRenameOrLink(
         if (Location.Type != BTRFS_INODE_ITEM_KEY || Type == BTRFS_FT_DIR) return STATUS_ACCESS_DENIED;
         Victim = BtrfsFindOpenFcb(Vcb, Fcb->Root.Id, Location.ObjectId);
         if (Victim != NULL && Victim->OpenHandles != 0) return STATUS_ACCESS_DENIED;
-        if (Victim != NULL)
-        {
-            if (!MmFlushImageSection(&Victim->SectionObjectPointers, MmFlushForDelete)) return STATUS_ACCESS_DENIED;
-            CcPurgeCacheSection(&Victim->SectionObjectPointers, NULL, 0, FALSE);
-        }
     }
 
     Status = BtrfsBuildName(&DirectoryName, &NewName, &FullName);
     if (!NT_SUCCESS(Status)) return Status;
+
+    if (Victim != NULL)
+    {
+        BtrfsReferenceFcb(Victim);
+        if (!MmFlushImageSection(&Victim->SectionObjectPointers, MmFlushForDelete))
+        {
+            BtrfsDereferenceFcb(Victim);
+            ExFreePoolWithTag(FullName.Buffer, TAG_BTRFS);
+            return STATUS_ACCESS_DENIED;
+        }
+        CcPurgeCacheSection(&Victim->SectionObjectPointers, NULL, 0, FALSE);
+    }
 
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
@@ -630,6 +637,7 @@ BtrfsRenameOrLink(
 
     if (!NT_SUCCESS(Status))
     {
+        if (Victim != NULL) BtrfsDereferenceFcb(Victim);
         ExFreePoolWithTag(FullName.Buffer, TAG_BTRFS);
         return Status;
     }
@@ -638,10 +646,14 @@ BtrfsRenameOrLink(
     Fcb->InodeItem.ChangeTime = Item.ChangeTime;
     Fcb->InodeItem.TransId = Item.TransId;
     Fcb->InodeItem.Sequence = Item.Sequence;
-    if (Victim != NULL && VictimItem.LinkCount == 0)
+    if (Victim != NULL)
     {
-        Victim->Removed = TRUE;
-        BtrfsReleaseAllReservations(Victim);
+        if (VictimItem.LinkCount == 0)
+        {
+            Victim->Removed = TRUE;
+            BtrfsReleaseAllReservations(Victim);
+        }
+        BtrfsDereferenceFcb(Victim);
     }
 
     if (Exists)

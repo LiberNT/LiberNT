@@ -135,14 +135,33 @@ double __cdecl expm1(double x)
 		if (isinf(x))
 			return sign ? -1 : x;
 		if (sign) {
+#ifdef EXPM1_EXP_REPORT_LIMIT
 			if (x < u_threshold)
 				__acrt_report_math_error(_UNDERFLOW, "exp", x, 0, 0, 0);
-			return -1;
+			if (x < EXPM1_EXP_REPORT_LIMIT) {
+				if (x < u_threshold)
+					fp_force_eval(fp_barrier(DBL_MIN) * DBL_MIN);
+				return fp_barrier(DBL_MIN) - 1.0;
+			}
+			return exp(x) - 1.0;
+#else
+			/* A handler can replace the subnormal exp result before the subtraction. */
+			y = x < u_threshold ? 0.0 : exp(x);
+			if (y < DBL_MIN) {
+				y = __acrt_report_math_error(_UNDERFLOW, "exp", x, 0, y, 0);
+				fp_force_eval(fp_barrier(DBL_MIN) * DBL_MIN);
+			}
+			return y - 1.0;
+#endif
 		}
 		if (x > o_threshold) {
 			y = x * 0x1p1023;
+#ifdef EXPM1_EXP_REPORT_LIMIT
 			__acrt_report_math_error(_OVERFLOW, "exp", x, 0, y, ERANGE);
 			return y;
+#else
+			return __acrt_report_math_error(_OVERFLOW, "exp", x, 0, y, ERANGE) - 1.0;
+#endif
 		}
 	}
 
@@ -166,9 +185,21 @@ double __cdecl expm1(double x)
 		}
 		x = hi-lo;
 		c = (hi-x)-lo;
-	} else if (hx < 0x3c900000) {  /* |x| < 2**-54, return x */
-		if (hx < 0x00100000)
-			FORCE_EVAL((float)x);
+	} else if (hx < 0x3c900000) {  /* |x| < 2**-54 */
+		if (x != 0.0) {
+			double P, Q;
+			P = x*2.59766943573417e-06 + 0.00011305370687423614;
+			Q = 0.0006049978699162782 - x*1.757061517257875e-05;
+			P = P*x + 0.0010906679297077834;
+			Q = Q*x - 0.009560331104590007;
+			P = P*x + 0.027845649093295143;
+			Q = Q*x + 0.08520625381341307;
+			P = P*x + 0.03926190614812718;
+			Q = Q*x - 0.4226874406169659;
+			P = P*x + 0.9238986935301859;
+			Q = Q*x + 0.9238986935301859;
+			return x*(P/Q);
+		}
 		return x;
 	} else
 		k = 0;

@@ -9,13 +9,19 @@ LANGUAGE LANG_CZECH, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "Zobrazí nebo změní seznamy řízení přístupu (ACL) k souborům\n\n\
-CACLS názvu [/T] [/E] [/C] [/G uživatel:oprávnění [...]] [/R uživatel [...]]\n\
+CACLS názvu [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G uživatel:oprávnění [...]] [/R uživatel [...]]\n\
                [/P uživatel:oprávnění [...]] [/D uživatel [...]]\n\
    názvu_soubori Zobrazí ACL.\n\
    /T            Změní ACL určených souborů\n\
                  v aktuálním adresáři a všech podadresářích.\n\
    /E            Místo nahrazení ACL jej upraví.\n\
    /C            Při chybách odmítnutí přístupu pokračuje.\n\
+   /M            Pracuje se svazky připojenými do složek.\n\
+   /L            Pracuje se samotným symbolickým odkazem, ne s jeho cílem.\n\
+   /S            Zobrazí seznamy ACL jako řetězce SDDL.\n\
+   /S:SDDL       Nahradí seznamy ACL seznamem z řetězce SDDL\n\
+                 (ne společně s /E, /G, /R, /P, /D).\n\
    /G uživatel:oprávnění  Udělí určenému uživateli přístupová oprávnění.\n\
                  Oprávnění může být: R  Číst\n\
                                      W  Zapisovat\n\
@@ -38,16 +44,18 @@ Zkratky:\n\
    OI - Dědit objekt.\n\
         ACE bude děděno soubory.\n\
    IO - Pouze dědit.\n\
-        ACE se nepoužije na aktuální adresář či soubor.\n"
+        ACE se nepoužije na aktuální adresář či soubor.\n\
+   NP - Nešířit dál.\n\
+        ACE zdědí pouze přímí potomci.\n\
+   ID - Zděděno.\n\
+        ACE pochází z nadřazeného adresáře.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(zvláštní přístup:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -76,4 +84,12 @@ Zkratky:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Doména účtu nebyla nalezena>"
+    IDS_NO_ACL "Nejsou nastavena žádná oprávnění. Všichni uživatelé mají úplné řízení."
+    IDS_PROCESSED_FILE "zpracovaný soubor: "
+    IDS_PROCESSED_DIR "zpracovaný adresář: "
+    IDS_ARE_YOU_SURE "Jste si jisti (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Neplatné argumenty."
 END

@@ -14,6 +14,7 @@
 #include <fwpmk.h>
 #include <ntstrsafe.h>
 #include <drivers/wfp/wfpshim.h>
+#include <drivers/wfp/wfpioctl.h>
 
 #define WFP_TAG 'pfWN'
 
@@ -35,14 +36,16 @@ typedef struct _WFP_SESSION
     UINT32 Flags;
     UINT32 TransactionTimeout;
     BOOLEAN InTransaction;
+    BOOLEAN ReadOnly;
 } WFP_SESSION, *PWFP_SESSION;
 
 typedef struct _WFP_PROVIDER
 {
     LIST_ENTRY Link;
-    GUID Key;
     PWFP_SESSION Owner;
     UCHAR State;
+    ULONG Length;
+    WFP_IOCTL_PROVIDER Data;
 } WFP_PROVIDER, *PWFP_PROVIDER;
 
 typedef struct _WFP_MANAGEMENT
@@ -244,6 +247,34 @@ WfpCreatePacket(
 VOID
 WfpDereferencePacket(
     _In_ PWFP_PACKET Packet);
+
+NTSTATUS
+WfpAddGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_reads_bytes_(Length) const WFP_IOCTL_GENERAL_CONTEXT *Data,
+    _In_ ULONG Length,
+    _Out_ PUINT64 Id);
+
+NTSTATUS
+WfpGetProviderObject(
+    _In_ HANDLE EngineHandle,
+    _In_ BOOLEAN IsContext,
+    _In_ const GUID *Key,
+    _Out_writes_bytes_(Capacity) PVOID Buffer,
+    _In_ ULONG Capacity,
+    _Out_ PULONG Length);
+
+NTSTATUS
+WfpDeleteGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_ const GUID *Key);
+
+NTSTATUS
+WfpSnapshotFilters(
+    _In_ HANDLE EngineHandle,
+    _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *Template,
+    _Outptr_result_buffer_(*Count) FWPM_FILTER0 ***Filters,
+    _Out_ UINT32 *Count);
 
 NTSTATUS
 WfpQueryFilter(

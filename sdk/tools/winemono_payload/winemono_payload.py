@@ -40,6 +40,9 @@ RUNTIMES = {
 }
 ADDITIONS = {
     "Windows.built.dll": ("lib\\mono\\4.5\\Windows.dll", "lib|mono|4.5", "Windows.dll"),
+    "System.Runtime.WindowsRuntime.built.dll": ("lib\\mono\\4.5\\Facades\\System.Runtime.WindowsRuntime.dll", "lib|mono|4.5|Facades", "System.Runtime.WindowsRuntime.dll"),
+    "Windows.Foundation.FoundationContract.built.dll": ("lib\\mono\\4.5\\Facades\\Windows.Foundation.FoundationContract.dll", "lib|mono|4.5|Facades", "Windows.Foundation.FoundationContract.dll"),
+    "Windows.Foundation.UniversalApiContract.built.dll": ("lib\\mono\\4.5\\Facades\\Windows.Foundation.UniversalApiContract.dll", "lib|mono|4.5|Facades", "Windows.Foundation.UniversalApiContract.dll"),
 }
 TYPELIBS = {
     32: ("Framework\\v4.0.30319\\mscorlib.tlb", "mscorlib-tlb", "mscorlib.tlb"),

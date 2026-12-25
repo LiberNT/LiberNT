@@ -1,28 +1,43 @@
 /*
- * PROJECT:     ReactOS Attrib Command
+ * PROJECT:     LiberNT Attrib Utility
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     English (United States) resource file
- * TRANSLATORS: Copyright 2005 Magnus Olsen <magnus@greatlord.com>
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    STRING_ATTRIB_HELP "Displays or changes file attributes.\n\n\
-ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] file ...\n\
-       [/S [/D]]\n\n\
-  +   Sets an attribute\n\
-  -   Clears an attribute\n\
-  R   Read-only file attribute\n\
-  A   Archive file attribute\n\
-  S   System file attribute\n\
-  H   Hidden file attribute\n\
-  /S  Processes matching files in the current directory\n\
-      and all subdirectories\n\
-  /D  Processes directories as well\n\n\
-Type ATTRIB without a parameter to display the attributes of all files.\n"
-    STRING_CONSOLE_ERROR "Unknown error: %d\n"
-    STRING_FILE_NOT_FOUND "File not found - '%s'\n"
-    STRING_ERROR_INVALID_PARAM_FORMAT "Invalid parameter format - %s\n"
+    IDS_HELP "Show or change the attributes of files and folders.\n\
+\n\
+ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] [+O | -O] [+I | -I] [+X | -X] [+P | -P] [+U | -U]\n\
+       [drive:][path][filename] [/S [/D]] [/L]\n\
+\n\
+  +   Turn the attribute that follows on.\n\
+  -   Turn the attribute that follows off.\n\
+  R   Read-only.\n\
+  A   Ready to be archived.\n\
+  S   Belongs to the system.\n\
+  H   Hidden from normal listings.\n\
+  O   Its data is stored offline.\n\
+  I   Left out of content indexing.\n\
+  X   Left out of background data scrubbing.\n\
+  V   Protected by integrity checks (shown only).\n\
+  P   Pinned: always kept on this device.\n\
+  U   Unpinned: its data may be freed from this device.\n\
+  B   Stored as an SMR blob (shown only).\n\
+  [drive:][path][filename]\n\
+      The files to show or change. Wildcards are allowed.\n\
+  /S  Take matching files in this folder and every folder below it.\n\
+  /D  Take folders as well as files.\n\
+  /L  Act on a symbolic link itself, not on what it points to.\n\
+\n\
+With no + or - attribute, ATTRIB shows the attributes it finds.\n"
+    IDS_INVALID_SWITCH   "Invalid switch - %ls\n"
+    IDS_PARAMETER_FORMAT "Parameter format not correct -\n"
+    IDS_FILE_NOT_FOUND   "File not found - %ls\n"
+    IDS_PATH_NOT_FOUND   "Path not found - %ls\n"
+    IDS_NOT_RESET_SYSTEM "Not resetting system file - %ls\n"
+    IDS_NOT_RESET_HIDDEN "Not resetting hidden file - %ls\n"
 END

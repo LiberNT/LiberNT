@@ -1467,6 +1467,9 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             return AfdConnectedSocketWriteData( DeviceObject, Irp, IrpSp,
                                                 FALSE );
 
+        case IOCTL_AFD_TRANSMIT_FILE:
+            return AfdTransmitFile(DeviceObject, Irp, IrpSp);
+
         case IOCTL_AFD_SEND_DATAGRAM:
             return AfdPacketSocketWriteData( DeviceObject, Irp, IrpSp );
 
@@ -1817,9 +1820,17 @@ AfdCancelHandler(PDEVICE_OBJECT DeviceObject,
 
         if (CurrentIrp == Irp)
         {
+            NTSTATUS CompletionStatus = STATUS_CANCELLED;
+
             RemoveEntryList(CurrentEntry);
+            if (Function == FUNCTION_RECV)
+            {
+                PAFD_RECV_INFO RecvReq = GetLockedData(Irp, IrpSp);
+                if ((RecvReq->AfdFlags & AFD_WAITALL) && Irp->IoStatus.Information)
+                    CompletionStatus = STATUS_SUCCESS;
+            }
             CleanupPendingIrp(FCB, Irp, IrpSp, NULL);
-            UnlockAndMaybeComplete(FCB, STATUS_CANCELLED, Irp, 0);
+            UnlockAndMaybeComplete(FCB, CompletionStatus, Irp, 0);
             ObDereferenceObject(FileObject);
             return;
         }

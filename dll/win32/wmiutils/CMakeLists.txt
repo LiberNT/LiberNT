@@ -5,6 +5,7 @@ list(APPEND SOURCE
     main.c
     path.c
     statuscode.c
+    statustext.c
     ${CMAKE_CURRENT_BINARY_DIR}/wmiutils.def)
 
 add_library(wmiutils MODULE ${SOURCE} wmiutils.rc)

@@ -914,6 +914,33 @@ WddmBridgeValidateSharedResourceOwner(
 }
 
 NTSTATUS
+WddmBridgeResolveSharedResourceNtHandle(
+    _In_ HANDLE NtHandle,
+    _Out_ PULONG GlobalShare)
+{
+    RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET Packet;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    ASSERT(GlobalShare != NULL);
+    *GlobalShare = 0;
+    if (NtHandle == NULL)
+        return STATUS_INVALID_HANDLE;
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)NtHandle;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE,
+                                                &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Information != sizeof(Packet) || Packet.GlobalShareHandle == 0)
+        return STATUS_INVALID_HANDLE;
+    *GlobalShare = Packet.GlobalShareHandle;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
 WddmBridgeSetCompositorSourceOwner(
     _In_ const LUID *AdapterLuid,
     _In_ ULONG VidPnSourceId,

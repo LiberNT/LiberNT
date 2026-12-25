@@ -9,3 +9,9 @@ host_c_test(NAME classpnp.firmware_download_send SOURCE t_firmware_download_send
     SOURCES ${CLASSPNP}/class.c ${CLASSPNP}/lock.c ${CLASSPNP}/obsolete.c)
 host_c_test(NAME classpnp.autorun_registry_type SOURCE t_autorun_registry_type.c COMPONENT classpnp)
 host_c_test(NAME classpnp.dump_transfer_limit SOURCE t_dump_transfer_limit.c COMPONENT classpnp)
+host_c_test(NAME classpnp.update_disk_properties_lock SOURCE t_update_disk_properties_lock.c COMPONENT classpnp
+    SOURCES classpart.c autorunpart.c)
+if(TARGET classpnp_update_disk_properties_lock)
+    target_compile_options(classpnp_update_disk_properties_lock PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(classpnp_update_disk_properties_lock PRIVATE -fsanitize=address,undefined)
+endif()

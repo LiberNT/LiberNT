@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ PROJECT:     LiberNT PowerShell modules
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Cmdlet definition of Get-NetRoute
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+<PowerShellMetadata xmlns="http://schemas.microsoft.com/cmdlets-over-objects/2009/11">
+  <Class ClassName="ROOT/StandardCimv2/MSFT_NetRoute" ClassVersion="1.0.0">
+    <Version>1.0.0</Version>
+    <DefaultNoun>NetRoute</DefaultNoun>
+    <InstanceCmdlets>
+      <GetCmdletParameters DefaultCmdletParameterSet="ByName">
+        <QueryableProperties>
+          <Property PropertyName="DestinationPrefix">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" Position="0" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="InterfaceIndex">
+            <Type PSType="System.UInt32" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="ifIndex" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="InterfaceAlias">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="ifAlias" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="NextHop">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="AddressFamily">
+            <Type PSType="NetRoute.AddressFamily" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="Publish">
+            <Type PSType="NetRoute.Publish" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="RouteMetric">
+            <Type PSType="System.UInt16" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="Protocol">
+            <Type PSType="NetRoute.Protocol" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="CompartmentId">
+            <Type PSType="System.UInt32" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="ValidLifetime">
+            <Type PSType="System.TimeSpan" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="PreferredLifetime">
+            <Type PSType="System.TimeSpan" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="State">
+            <Type PSType="NetRoute.State" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="InterfaceMetric">
+            <Type PSType="System.UInt32" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" CmdletParameterSets="ByName" />
+            </RegularQuery>
+          </Property>
+        </QueryableProperties>
+        <QueryOptions>
+          <Option OptionName="PolicyStore">
+            <Type PSType="System.String" />
+            <CmdletParameterMetadata IsMandatory="false" />
+          </Option>
+          <Option OptionName="IncludeAllCompartments">
+            <Type PSType="System.Management.Automation.SwitchParameter" />
+            <CmdletParameterMetadata IsMandatory="false" />
+          </Option>
+        </QueryOptions>
+      </GetCmdletParameters>
+    </InstanceCmdlets>
+  </Class>
+  <Enums>
+    <Enum EnumName="NetRoute.AddressFamily" UnderlyingType="System.UInt16">
+      <Value Name="IPv4" Value="2" />
+      <Value Name="IPv6" Value="23" />
+    </Enum>
+    <Enum EnumName="NetRoute.Protocol" UnderlyingType="System.UInt16">
+      <Value Name="Other" Value="1" />
+      <Value Name="Local" Value="2" />
+      <Value Name="NetMgmt" Value="3" />
+      <Value Name="Icmp" Value="4" />
+      <Value Name="Egp" Value="5" />
+      <Value Name="Ggp" Value="6" />
+      <Value Name="Hello" Value="7" />
+      <Value Name="Rip" Value="8" />
+      <Value Name="IsIs" Value="9" />
+      <Value Name="EsIs" Value="10" />
+      <Value Name="Igrp" Value="11" />
+      <Value Name="Bbn" Value="12" />
+      <Value Name="Ospf" Value="13" />
+      <Value Name="Bgp" Value="14" />
+      <Value Name="Idpr" Value="15" />
+      <Value Name="Eigrp" Value="16" />
+      <Value Name="Dvmrp" Value="17" />
+      <Value Name="Rpl" Value="18" />
+      <Value Name="Dhcp" Value="19" />
+    </Enum>
+    <Enum EnumName="NetRoute.Publish" UnderlyingType="System.Byte">
+      <Value Name="No" Value="0" />
+      <Value Name="Age" Value="1" />
+      <Value Name="Yes" Value="2" />
+    </Enum>
+    <Enum EnumName="NetRoute.State" UnderlyingType="System.Byte">
+      <Value Name="Alive" Value="0" />
+      <Value Name="Dead" Value="1" />
+      <Value Name="Probe" Value="2" />
+    </Enum>
+    <Enum EnumName="NetRoute.Store" UnderlyingType="System.Byte">
+      <Value Name="PersistentStore" Value="0" />
+      <Value Name="ActiveStore" Value="1" />
+    </Enum>
+  </Enums>
+</PowerShellMetadata>

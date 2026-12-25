@@ -7,6 +7,7 @@
 
 #include "shelltest.h"
 #include <shobjidl.h>
+#include <strsafe.h>
 
 #define EXT         L".lntuserchoice"
 #define PROGID_A    L"LiberNT.UserChoiceTest.A"
@@ -18,9 +19,9 @@
 
 static WCHAR ExeA[MAX_PATH], ExeB[MAX_PATH];
 
-static void set_string(PCWSTR key, PCWSTR name, PCWSTR value)
+static void set_string(PCWSTR key, PCWSTR name, PCWSTR value, HKEY root = HKEY_CURRENT_USER)
 {
-    LSTATUS err = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ, value,
+    LSTATUS err = RegSetKeyValueW(root, key, name, REG_SZ, value,
                                   (DWORD)((wcslen(value) + 1) * sizeof(WCHAR)));
     ok(err == ERROR_SUCCESS, "RegSetKeyValueW %ls: %ld\n", key, err);
 }
@@ -185,6 +186,197 @@ static void test_url_choice(void)
     query_url(L"missing url choice", command, _countof(command), current, _countof(current));
     ok(wcsstr(command, L"child scheme") != NULL, "missing url choice command '%ls'\n", command);
     ok_long(execute_url(), 1);
+}
+
+#define MENU_EXT L".lntmenutest"
+#define MENU_CLASS L"LiberNT.MenuTest"
+#define MENU_APP L"Applications\\LntMenuTest.exe"
+#define MENU_FILEEXT L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" MENU_EXT
+
+static void check_file_menu(PCWSTR path, PCWSTR expected, UINT flags)
+{
+    CComHeapPtr<ITEMIDLIST> pidl;
+    CComPtr<IShellFolder> parent;
+    CComPtr<IContextMenu> menu;
+    PCUITEMID_CHILD child;
+    WCHAR command[MAX_PATH * 2] = {}, label[64] = {};
+    DWORD size = _countof(command);
+    PCWSTR extension = PathFindExtensionW(path);
+    bool zip = !lstrcmpiW(extension, L".zip");
+    HRESULT hr = AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_COMMAND, extension, L"open", command, &size);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    if (zip && !wcsstr(command, L"ChoiceHandler"))
+    {
+        skip("Private ZIP opener not selected, command '%ls'\n", command);
+        return;
+    }
+    if (!expected)
+        expected = wcsstr(command, L"ChoiceHandler") ? L"ChoiceHandler" : L"ClassHandler";
+    ok(wcsstr(command, expected) != NULL, "Unexpected command '%ls'\n", command);
+
+    hr = SHParseDisplayName(path, NULL, &pidl, 0, NULL);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = SHBindToParent(pidl, IID_IShellFolder, (void **)&parent, &child);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = parent->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, (void **)&menu);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "CreatePopupMenu failed: %lu\n", GetLastError());
+    if (!popup)
+        return;
+    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, flags);
+    ok(SUCCEEDED(hr), "QueryContextMenu failed: 0x%lx\n", hr);
+    UINT id = GetMenuDefaultItem(popup, FALSE, 0);
+    ok(id != (UINT)-1, "No default file verb\n");
+    if (id != (UINT)-1)
+    {
+        GetMenuStringW(popup, id, label, _countof(label), MF_BYCOMMAND);
+        trace("Effective command '%ls', menu '%ls'\n", command, label);
+        ok(!lstrcmpW(label, expected), "Expected '%ls' for '%ls', got '%ls'\n", expected, command, label);
+    }
+    if (flags == CMF_NORMAL)
+    {
+        bool foundPrint = false;
+        UINT extracts = 0;
+        for (int i = 0; i < GetMenuItemCount(popup); ++i)
+        {
+            if (zip)
+            {
+                UINT item = GetMenuItemID(popup, i);
+                char verb[64] = {};
+                if (item && item != (UINT)-1 && menu->GetCommandString(item - 1, GCS_VERBA, NULL, verb, _countof(verb)) == S_OK && !lstrcmpiA(verb, "extract"))
+                    ++extracts;
+            }
+            if (GetMenuStringW(popup, i, label, _countof(label), MF_BYPOSITION) && !lstrcmpW(label, L"ClassPrint"))
+                foundPrint = true;
+        }
+        if (zip)
+            ok(extracts == 1, "Found %u Extract All commands with the selected ZIP opener\n", extracts);
+        ok(foundPrint == !lstrcmpW(expected, L"ClassHandler"),
+           "ClassPrint is %s with default '%ls'\n", foundPrint ? "present" : "absent", expected);
+    }
+    DestroyMenu(popup);
+}
+
+static void check_zip_menu(PCWSTR path)
+{
+    WCHAR zip[MAX_PATH];
+    HKEY profile;
+    LSTATUS err;
+
+    if (FAILED(StringCchCopyW(zip, _countof(zip), path)) || !PathRenameExtensionW(zip, L".zip"))
+    {
+        ok(FALSE, "Could not form the ZIP path\n");
+        return;
+    }
+    HANDLE file = CreateFileW(zip, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "Creating the ZIP failed with %lu\n", GetLastError());
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+
+    static const BYTE empty_zip[22] = { 'P', 'K', 5, 6 };
+    DWORD written = 0;
+    BOOL saved = WriteFile(file, empty_zip, sizeof(empty_zip), &written, NULL);
+    CloseHandle(file);
+    if (!saved || written != sizeof(empty_zip))
+    {
+        ok(FALSE, "Could not write an empty ZIP\n");
+        DeleteFileW(zip);
+        return;
+    }
+    err = RegOpenKeyExW(HKEY_CURRENT_USER, MENU_FILEEXT, 0, KEY_READ | KEY_WRITE, &profile);
+    ok_long(err, ERROR_SUCCESS);
+    if (err == ERROR_SUCCESS)
+    {
+        set_string(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.zip\\UserChoice", L"ProgId", MENU_APP, profile);
+        err = RegOverridePredefKey(HKEY_CURRENT_USER, profile);
+        ok_long(err, ERROR_SUCCESS);
+        if (err == ERROR_SUCCESS)
+        {
+            check_file_menu(zip, L"ChoiceHandler", CMF_NORMAL);
+            ok_long(RegOverridePredefKey(HKEY_CURRENT_USER, NULL), ERROR_SUCCESS);
+        }
+        RegCloseKey(profile);
+    }
+    ok(DeleteFileW(zip), "Deleting the ZIP failed with %lu\n", GetLastError());
+}
+
+static void check_file_menus(PCWSTR path, PCWSTR expected)
+{
+    check_file_menu(path, expected, CMF_DEFAULTONLY);
+    check_file_menu(path, expected, CMF_NORMAL);
+}
+
+START_TEST(AssocFileMenu)
+{
+    const struct { HKEY root; PCWSTR name; } keys[] = {
+        { HKEY_CLASSES_ROOT, MENU_EXT },
+        { HKEY_CLASSES_ROOT, MENU_CLASS },
+        { HKEY_CLASSES_ROOT, MENU_APP },
+        { HKEY_CURRENT_USER, MENU_FILEEXT }
+    };
+    WCHAR dir[MAX_PATH], temp[MAX_PATH], path[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(dir), dir);
+    if (!length || length >= _countof(dir) || !GetTempFileNameW(dir, L"ucm", 0, temp))
+    {
+        ok(FALSE, "Could not create temporary file: %lu\n", GetLastError());
+        return;
+    }
+    if (FAILED(StringCchPrintfW(path, _countof(path), L"%s%s", temp, MENU_EXT)) || !MoveFileW(temp, path))
+    {
+        ok(FALSE, "Could not add the test extension: %lu\n", GetLastError());
+        DeleteFileW(temp);
+        return;
+    }
+
+    UINT count = 0;
+    for (; count < _countof(keys); ++count)
+    {
+        HKEY key;
+        DWORD disposition;
+        LSTATUS err = RegCreateKeyExW(keys[count].root, keys[count].name, 0, NULL, 0, KEY_WRITE, NULL, &key, &disposition);
+        if (err == ERROR_SUCCESS)
+            RegCloseKey(key);
+        if (err != ERROR_SUCCESS || disposition != REG_CREATED_NEW_KEY)
+        {
+            skip("Cannot create private key %ls, error %ld\n", keys[count].name, err);
+            break;
+        }
+    }
+    HRESULT hr = CoInitialize(NULL);
+    ok(SUCCEEDED(hr), "CoInitialize failed: 0x%lx\n", hr);
+    if (SUCCEEDED(hr) && count == _countof(keys))
+    {
+        set_string(MENU_CLASS L"\\shell\\open\\command", NULL, L"cmd.exe /d /c rem ClassHandler \"%1\"", HKEY_CLASSES_ROOT);
+        set_string(MENU_CLASS L"\\shell\\print\\command", NULL, L"cmd.exe /d /c rem ClassPrint \"%1\"", HKEY_CLASSES_ROOT);
+        set_string(MENU_CLASS L"\\shell\\print", NULL, L"ClassPrint", HKEY_CLASSES_ROOT);
+        set_string(MENU_APP L"\\shell\\open\\command", NULL, L"cmd.exe /d /c rem ChoiceHandler \"%1\"", HKEY_CLASSES_ROOT);
+        set_string(MENU_CLASS L"\\shell\\open", NULL, L"ClassHandler", HKEY_CLASSES_ROOT);
+        set_string(MENU_APP L"\\shell\\open", NULL, L"ChoiceHandler", HKEY_CLASSES_ROOT);
+        set_string(MENU_EXT, NULL, MENU_CLASS, HKEY_CLASSES_ROOT);
+        check_file_menus(path, L"ClassHandler");
+        set_string(MENU_FILEEXT L"\\UserChoice", L"ProgId", MENU_APP);
+        check_file_menus(path, NULL);
+        check_zip_menu(path);
+        set_string(MENU_FILEEXT L"\\UserChoice", L"ProgId", L"LiberNT.MenuTest.Missing");
+        check_file_menus(path, L"ClassHandler");
+    }
+    if (SUCCEEDED(hr))
+        CoUninitialize();
+    while (count)
+    {
+        --count;
+        ok_long(SHDeleteKeyW(keys[count].root, keys[count].name), ERROR_SUCCESS);
+    }
+    DeleteFileW(path);
 }
 
 START_TEST(AssocUserChoice)

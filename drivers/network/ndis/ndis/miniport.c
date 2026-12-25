@@ -4067,6 +4067,7 @@ NdisMRegisterDevice(
          DeviceBlock->MajorFunction[i] = MajorFunctions[i];
 
     DeviceBlock->DeviceObject = DeviceObject;
+    DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
     *pDeviceObject = DeviceObject;
     *NdisDeviceHandle = DeviceBlock;

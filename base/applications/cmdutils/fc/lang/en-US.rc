@@ -1,41 +1,50 @@
+/*
+ * PROJECT:     LiberNT File Compare Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "Compares two files or sets of files and displays the differences between\n\
-them.\n\
-\n\
-FC [/A] [/C] [/L] [/LBn] [/N] [/OFF[LINE]] [/T] [/U] [/W] [/nnnn]\n\
-   [drive1:][path1]filename1 [drive2:][path2]filename2\n\
-FC /B [drive1:][path1]filename1 [drive2:][path2]filename2\n\
-\n\
-  /A         Displays only first and last lines for each set of differences.\n\
-  /B         Performs a binary comparison.\n\
-  /C         Disregards the case of letters.\n\
-  /L         Compares files as ASCII text.\n\
-  /LBn       Sets the maximum consecutive mismatches to the specified\n\
-             number of lines (default: 100).\n\
-  /N         Displays the line numbers on an ASCII comparison.\n\
-  /OFF[LINE] Doesn't skip files with offline attribute set.\n\
-  /T         Doesn't expand tabs to spaces (default: expand).\n\
-  /U         Compare files as UNICODE text files.\n\
-  /W         Compresses white space (tabs and spaces) for comparison.\n\
-  /nnnn      Specifies the number of consecutive lines that must match\n\
-             after a mismatch (default: 2).\n\
-  [drive1:][path1]filename1\n\
-             Specifies the first file or set of files to compare.\n\
-  [drive2:][path2]filename2\n\
-             Specifies the second file or set of files to compare.\n"
-    IDS_NO_DIFFERENCE "FC: no differences encountered\n"
-    IDS_LONGER_THAN "FC: %ls longer than %ls\n"
-    IDS_COMPARING "Comparing files %ls and %ls\n"
-    IDS_OUT_OF_MEMORY "FC: Out of memory\n"
-    IDS_CANNOT_READ "FC: cannot read from %ls\n"
-    IDS_INVALID_SWITCH "FC: Invalid Switch\n"
-    IDS_CANNOT_OPEN "FC: cannot open %ls - No such file or folder\n"
-    IDS_NEEDS_FILES "FC: Insufficient number of file specifications\n"
-    IDS_CANT_USE_WILDCARD "Wildcard ('*' and '?') are not supported yet\n"
-    IDS_DIFFERENT "FC: File %ls and %ls are different\n"
-    IDS_TOO_LARGE "FC: File %ls too large\n"
-    IDS_RESYNC_FAILED "Resync Failed.  Files are too different.\n"
+    IDS_HELP "Compare two files, or two sets of files, and show where they differ.\r\n\
+\r\n\
+FC [/A] [/C] [/L] [/LBn] [/N] [/OFF[LINE]] [/T] [/U] [/W] [/nnnn]\r\n\
+   [drive1:][path1]filename1 [drive2:][path2]filename2\r\n\
+FC /B [drive1:][path1]filename1 [drive2:][path2]filename2\r\n\
+\r\n\
+  /A         Show only the first and the last line of each block of differences.\r\n\
+  /B         Compare the files byte by byte.\r\n\
+  /C         Treat upper and lower case letters as equal.\r\n\
+  /L         Compare the files as text.\r\n\
+  /LBn       Give up after n lines in a row that cannot be matched (100 by default).\r\n\
+  /N         Put the line number before each line shown.\r\n\
+  /OFF[LINE] Compare files marked offline instead of skipping them.\r\n\
+  /T         Keep tabs as they are instead of expanding them to spaces.\r\n\
+  /U         Compare the files as Unicode text.\r\n\
+  /W         Treat each run of spaces and tabs as one space, and ignore them at the\r\n\
+             start and the end of a line.\r\n\
+  /nnnn      Number of lines that must match again after a difference (2 by default).\r\n\
+  [drive1:][path1]filename1\r\n\
+             The first file, or a wildcard name for a set of files.\r\n\
+  [drive2:][path2]filename2\r\n\
+             The second file; its wildcards take the matching part of each first name.\r\n\
+\r\n"
+    IDS_INCOMPATIBLE "FC: Incompatible Switches\r\n\r\n"
+    IDS_INVALID_SWITCH "FC: Invalid Switch\r\n\r\n"
+    IDS_INSUFFICIENT "FC: Insufficient number of file specifications\r\n\r\n"
+    IDS_COMPARING "Comparing files %ls and %ls\r\n"
+    IDS_CANT_OPEN "FC: cannot open %ls - No such file or folder\r\n\r\n"
+    IDS_CANT_EXPAND "%ls      %ls\r\nCould not expand second file name so as to match first\r\n\r\n"
+    IDS_NO_DIFFERENCES "FC: no differences encountered\r\n\r\n"
+    IDS_CAPTION "***** %ls\r\n"
+    IDS_BLOCK_END "*****\r\n\r\n"
+    IDS_LONGER "FC: %ls longer than %ls\r\n\r\n\r\n"
+    IDS_RESYNC_FAILED "Resync Failed.  Files are too different.\r\n"
+    IDS_CANT_READ "FC: Unable to open %ls.  File unavailable for read access.\r\n\r\n"
+    IDS_DOTS "...\r\n"
+    IDS_OUT_OF_MEMORY "FC: Out of memory\r\n"
+    IDS_OFFLINE_SKIPPED "Files with offline attribute were skipped.\r\nUse /OFFLINE for not skipping such files.\r\n"
 END

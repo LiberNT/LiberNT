@@ -45,7 +45,7 @@ PNEIGHBOR_CACHE_ENTRY RouteGetRouteOnInterface(PIP_ADDRESS Destination, PIP_INTE
 
 NTSTATUS RouterRemoveRoute(PIP_INTERFACE Interface, PIP_ADDRESS Target, PIP_ADDRESS Mask, PIP_ADDRESS Router);
 
-PFIB_ENTRY RouterCreateRoute(
+NTSTATUS RouterCreateRoute(
     PIP_ADDRESS NetworkAddress,
     PIP_ADDRESS Netmask,
     PIP_ADDRESS RouterAddress,

@@ -1892,7 +1892,7 @@ ExFatFastIoCheckIfPossible(
     UNREFERENCED_PARAMETER(IoStatus);
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!Fcb || !Ccb || Ccb->CleanedUp ||
+    if (!Fcb || !Ccb || Ccb->CleanedUp || !Fcb->Vcb->Mounted ||
         Fcb->IsDirectory || Fcb->IsVolume || Fcb->DeletePending ||
         FileOffset->QuadPart < 0 || Length > MAXLONGLONG - FileOffset->QuadPart)
     {

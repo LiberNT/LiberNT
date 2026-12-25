@@ -56,6 +56,7 @@ typedef struct _CMD_COLUMN
     ULONG Width;
 } CMD_COLUMN, *PCMD_COLUMN;
 
+VOID CmdSetOutputCodePage(_In_ UINT CodePage);
 VOID CmdWrite(_In_ DWORD StdHandle, _In_ PCWSTR Text);
 VOID CmdPrint(_In_ DWORD StdHandle, _In_ PCWSTR Format, ...);
 VOID CmdPrintResource(_In_ DWORD StdHandle, _In_ UINT Id, ...);

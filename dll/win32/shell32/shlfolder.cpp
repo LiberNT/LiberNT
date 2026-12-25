@@ -486,8 +486,11 @@ void AddFSClassKeysToArray(UINT cidl, PCUITEMID_CHILD_ARRAY apidl, HKEY* array, 
         {
             WCHAR wszClass[MAX_PATH], wszSFA[23 + _countof(wszClass)];
             DWORD dwSize = sizeof(wszClass);
-            if (RegGetValueW(HKEY_CLASSES_ROOT, extension, NULL, RRF_RT_REG_SZ, NULL, wszClass, &dwSize) != ERROR_SUCCESS ||
-                !*wszClass || AddClassKeyToArray(wszClass, array, cKeys) != ERROR_SUCCESS)
+            bool added = HCR_GetUserChoiceProgIdW(extension, wszClass, _countof(wszClass)) &&
+                         AddClassKeyToArray(wszClass, array, cKeys) == ERROR_SUCCESS;
+            if (!added &&
+                (RegGetValueW(HKEY_CLASSES_ROOT, extension, NULL, RRF_RT_REG_SZ, NULL, wszClass, &dwSize) != ERROR_SUCCESS ||
+                 !*wszClass || AddClassKeyToArray(wszClass, array, cKeys) != ERROR_SUCCESS))
             {
                 // Only add the extension key if the ProgId is not valid
                 AddClassKeyToArray(extension, array, cKeys);

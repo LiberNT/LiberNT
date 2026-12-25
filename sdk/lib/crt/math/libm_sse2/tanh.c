@@ -89,6 +89,8 @@ double tanh(double x)
       /* If x is large then exp(-x) is negligible and
          formula 1 reduces to plus or minus 1.0 */
       z = 1.0;
+      if (TANH_SATURATED_FLAGS != 0)
+        z = val_with_flags(z, TANH_SATURATED_FLAGS);
     }
   else if (y <= 1.0)
     {

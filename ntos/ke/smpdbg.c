@@ -18,6 +18,10 @@ BOOLEAN SmpDbgEnabled = FALSE;
 
 #ifdef _WIN64
 
+#if DBG
+#include "smpreport.h"
+#endif
+
 typedef struct DECLSPEC_CACHEALIGN _SMPDBG_CPU
 {
     volatile ULONG64 RuntimeTicks;
@@ -454,6 +458,7 @@ SmpDbgReporterThread(
         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
         Now = KeQueryInterruptTime();
         Sample++;
+        KI_SMP_CHECK(KiReportSmpChecks());
 
         DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "SMPSTAT sample=%I64u elapsed_ms=%I64u active=0x%Ix idle=0x%Ix reportcpu=%lu thraff=0x%Ix sysaff=0x%Ix\n",
                  Sample,

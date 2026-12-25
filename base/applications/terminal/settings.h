@@ -110,6 +110,7 @@ struct Settings
     int InitialRows = 25;
     std::wstring WordDelimiters = L" ()[]{}'\",;:|<>`";
     std::vector<Profile> Profiles;
+    std::vector<std::wstring> GeneratedProfiles;
     std::vector<ColorScheme> Schemes;
     std::vector<KeyBinding> Bindings;
 
@@ -120,10 +121,21 @@ struct Settings
     std::wstring KeysFor(Action command, int argument) const;
 };
 
+struct DetectedPrograms
+{
+    bool WindowsPowerShell = false;
+    std::wstring PowerShell;
+    bool Ubuntu = false;
+};
+
 namespace SettingsStore
 {
 
 std::wstring FilePath();
+std::vector<std::wstring> PowerShellRoots();
+std::wstring FindPowerShell(const std::vector<std::wstring> &roots);
+DetectedPrograms DetectPrograms();
+void MergeDetectedProfiles(Settings &settings, const Profile &base, const DetectedPrograms &found);
 Settings Defaults();
 /* Loads the settings file, creating it with the defaults when it does not exist. */
 Settings Load(std::wstring *error);

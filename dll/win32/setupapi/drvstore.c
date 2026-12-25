@@ -956,6 +956,38 @@ SETUPAPI_RecordPublishedDriverPackage(
 }
 
 BOOL
+SETUPAPI_IsDriverPackageRecorded(
+    IN PCWSTR PublishedInfFileName,
+    IN PCWSTR SourceInfFileName)
+{
+    WCHAR Path[2 * MAX_PATH], PackageId[MAX_PATH], Active[MAX_PATH];
+    PCWSTR PublishedName, InfName;
+    DWORD Size = sizeof(Active);
+    HKEY Package;
+
+    PublishedName = wcsrchr(PublishedInfFileName, L'\\');
+    PublishedName = PublishedName ? PublishedName + 1 : PublishedInfFileName;
+    InfName = wcsrchr(SourceInfFileName, L'\\');
+    InfName = InfName ? InfName + 1 : SourceInfFileName;
+
+    if (!SETUPAPI_GetDriverPackageId(PublishedInfFileName, InfName, PackageId, ARRAY_SIZE(PackageId)))
+        return FALSE;
+
+    swprintf(Path, ARRAY_SIZE(Path), L"SYSTEM\\DriverDatabase\\DriverInfFiles\\%s", PublishedName);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, Path, L"Active", RRF_RT_REG_SZ, NULL, Active, &Size) != ERROR_SUCCESS ||
+        lstrcmpiW(Active, PackageId) != 0)
+    {
+        return FALSE;
+    }
+
+    swprintf(Path, ARRAY_SIZE(Path), L"SYSTEM\\DriverDatabase\\DriverPackages\\%s", PackageId);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_QUERY_VALUE, &Package) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(Package);
+    return TRUE;
+}
+
+BOOL
 SETUPAPI_GetOriginalInfName(
     IN PCWSTR PublishedInfFileName,
     OUT PWSTR OriginalName,

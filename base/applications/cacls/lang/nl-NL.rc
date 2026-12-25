@@ -4,13 +4,19 @@ STRINGTABLE
 BEGIN
     IDS_HELP "ACL's (Access Control Lists, toegangslijsten) van bestanden weergeven\n\
 of bewerken\n\n\
-CACLS bestandsnaam [/T] [/E] [/C] [/G gebr:toeg] [/R gebruiker [...]]\n\
+CACLS bestandsnaam [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+                   [/G gebr:toeg] [/R gebruiker [...]]\n\
                    [/P gebr:toeg [...]] [/D gebruiker [...]]\n\
    bestandsnaam    ACL's weergeven.\n\
    /T              ACL's wijzigen van opgegeven bestanden in\n\
                    de huidige map en alle submappen.\n\
    /E              ACL bewerken in plaats van vervangen.\n\
    /C              Doorgaan bij toegang geweigerd.\n\
+   /M              Werkt met de volumes die in mappen zijn gekoppeld.\n\
+   /L              Werkt met de symbolische koppeling zelf, niet met het doel.\n\
+   /S              Toont de ACL's als SDDL-tekenreeksen.\n\
+   /S:SDDL         Vervangt de ACL's door die in de SDDL-tekenreeks\n\
+                   (niet samen met /E, /G, /R, /P, /D).\n\
    /G gebr:toeg    Opgegeven gebruiker toegangsrechten verlenen.\n\
                    Toeg kan zijn: R  Lezen\n\
                                   W  Schrijven\n\
@@ -34,16 +40,18 @@ Afkortingen:\n\
         De toegangslijst wordt door bestanden overgenomen.\n\
    IO - Inherit Only.\n\
         De toegangslijst is niet van toepassing op het huidige bestand of\n\
-        de huidige map.\n"
+        de huidige map.\n\
+   NP - Niet doorgeven.\n\
+        Alleen directe onderliggende items nemen de ACE over.\n\
+   ID - Overgenomen.\n\
+        De ACE komt van de bovenliggende map.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(speciale toegang:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -72,4 +80,12 @@ Afkortingen:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Accountdomein niet gevonden>"
+    IDS_NO_ACL "Er zijn geen machtigingen ingesteld. Alle gebruikers hebben volledig beheer."
+    IDS_PROCESSED_FILE "verwerkt bestand: "
+    IDS_PROCESSED_DIR "verwerkte map: "
+    IDS_ARE_YOU_SURE "Weet u het zeker (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Ongeldige argumenten."
 END

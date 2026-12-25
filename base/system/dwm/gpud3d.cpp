@@ -931,10 +931,21 @@ BOOL HasNativeDriver(const LUID &Luid)
     Query.pPrivateDriverData = &Name;
     Query.PrivateDriverDataSize = sizeof(Name);
     NTSTATUS Status = D3DKMTQueryAdapterInfo(&Query);
+    BOOL Native = Status >= 0 && Name.UmdFileName[0] != 0;
+    if (Native)
+    {
+        /* A display-only adapter can name its partner's UMD without owning any render allocations. */
+        D3DKMT_ADAPTERTYPE Type = {};
+        Query.Type = KMTQAITYPE_ADAPTERTYPE;
+        Query.pPrivateDriverData = &Type;
+        Query.PrivateDriverDataSize = sizeof(Type);
+        if (D3DKMTQueryAdapterInfo(&Query) >= 0 && Type.DisplaySupported && !Type.RenderSupported)
+            Native = FALSE;
+    }
     D3DKMT_CLOSEADAPTER Close = {};
     Close.hAdapter = Open.hAdapter;
     D3DKMTCloseAdapter(&Close);
-    return Status >= 0 && Name.UmdFileName[0] != 0;
+    return Native;
 }
 
 BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
@@ -2555,7 +2566,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         (Client && !!(Window->LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA));
     Data.Flags[2] = !Client && (Window->BlurFlags & DWM_BLUR_ENABLE) != 0 ? 1.0f : 0.0f;
     Data.Flags[3] = !!(Window->LayerFlags & DWM_LWA_COLORKEY);
-    Data.Extra[2] = Frame ? 1.0f : 0.0f;
+    Data.Extra[2] = !Frame ? 0.0f : (Window->ChromeFlags & DWM_CHROME_OPAQUE_PAINT) != 0 ? 2.0f : 1.0f;
     Data.Extra[3] = (FLOAT)Premultiplied;
     BOOL HasLayer1NcBackdrop = Window->BackdropType >= DWM_BACKDROP_MAIN &&
                                Window->BackdropType <= DWM_BACKDROP_TABBED &&
@@ -2872,6 +2883,12 @@ BOOL
 DwmD3dPreparing(void)
 {
     return DwmGpuPrepareRunning(&State.Prepare);
+}
+
+BOOL
+DwmD3dWaitPrepared(HANDLE Stop)
+{
+    return DwmGpuPrepareWait(&State.Prepare, Stop);
 }
 
 static BOOL
@@ -3497,7 +3514,7 @@ OpaqueClientRect(const DWM_WIN *Window, RECT *Rect)
         Window->DxGlobalShare == 0 || Window->DxUpdateId == 0 || Window->AnimFlags != 0 ||
         ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA |
-                               DWM_WINDOW_DX_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED)) ||
+                               DWM_WINDOW_DX_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED | DWM_WINDOW_DX_CLIPPED)) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) ||
         (Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropOpacity < 255 &&
          Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW) ||
@@ -3899,7 +3916,7 @@ FadingClientRect(const DWM_WIN *Window, LONG OriginX, LONG OriginY, RECT *Rect)
 static BOOL
 DrawBaseLayer(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY, const Texture *Client)
 {
-    RECT Covered;
+    RECT Covered, Hidden;
 
     if (Client == NULL || !FadingClientRect(Window, OriginX, OriginY, &Covered))
         return DrawLayer(Window, Pixels, FALSE, OriginX, OriginY);
@@ -3910,6 +3927,23 @@ DrawBaseLayer(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG Orig
     for (ULONG Index = 0; Index < ARRAYSIZE(Around); ++Index)
         if (!IsRectEmpty(&Around[Index]) &&
             !DrawLayer(Window, Pixels, FALSE, OriginX, OriginY, NULL, &Around[Index]))
+            return FALSE;
+    for (ULONG Index = 0; DwmFrameHiddenRect(Window, Index, OriginX, OriginY, &Covered, &Hidden); ++Index)
+        if (!IsRectEmpty(&Hidden) && !DrawLayer(Window, Pixels, FALSE, OriginX, OriginY, NULL, &Hidden))
+            return FALSE;
+    return TRUE;
+}
+
+/* Draws the frame of a window where the windows above it leave it visible. */
+static BOOL
+DrawClientLayer(const DWM_WIN *Window, LONG OriginX, LONG OriginY, Texture *Client)
+{
+    RECT Shown;
+
+    if (!(Window->LayerFlags & DWM_WINDOW_DX_CLIPPED))
+        return DrawLayer(Window, NULL, TRUE, OriginX, OriginY, Client);
+    for (ULONG Index = 0; DwmFrameShownRect(Window, Index, OriginX, OriginY, &Shown); ++Index)
+        if (!DrawLayer(Window, NULL, TRUE, OriginX, OriginY, Client, &Shown))
             return FALSE;
     return TRUE;
 }
@@ -3930,7 +3964,7 @@ DrawWindowLayers(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG O
     for (ULONG Index = 0; Client != NULL && Index < State.OverlayCount; ++Index)
         if (State.Overlays[Index].SurfaceId == Window->SurfaceId)
             return TRUE;
-    if (Client != NULL && !DrawLayer(Window, NULL, TRUE, OriginX, OriginY, Client))
+    if (Client != NULL && !DrawClientLayer(Window, OriginX, OriginY, Client))
         return FALSE;
     return TRUE;
 }
@@ -3977,7 +4011,7 @@ DrawExistingWindowLayers(const DWM_WIN *Window, LONG OriginX, LONG OriginY,
 {
     if (Base != NULL && !DrawLayer(Window, NULL, FALSE, OriginX, OriginY, Base))
         return FALSE;
-    if (Client != NULL && !DrawLayer(Window, NULL, TRUE, OriginX, OriginY, Client))
+    if (Client != NULL && !DrawClientLayer(Window, OriginX, OriginY, Client))
         return FALSE;
     return TRUE;
 }
@@ -4891,7 +4925,14 @@ DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY
     State.VisualHostBounds[3] = (FLOAT)Geometry.Height;
     State.VisualHostCornerRadius = (FLOAT)min(Window->CornerRadius,
                                               (ULONG)min(Geometry.Width / 2, Geometry.Height / 2));
-    BOOL Ok = DwmVisualTreeRenderWindow(Window->WindowHandle, Topmost, ClientX, ClientY, &Clip, WindowAlpha);
+    BOOL Ok = TRUE;
+    RECT Shown;
+    if (Topmost || !(Window->LayerFlags & DWM_WINDOW_DX_CLIPPED))
+        Ok = DwmVisualTreeRenderWindow(Window->WindowHandle, Topmost, ClientX, ClientY, &Clip, WindowAlpha);
+    else
+        for (ULONG Index = 0; Ok && DwmFrameShownRect(Window, Index, OriginX, OriginY, &Shown); ++Index)
+            if (IntersectRect(&Shown, &Shown, &Clip))
+                Ok = DwmVisualTreeRenderWindow(Window->WindowHandle, FALSE, ClientX, ClientY, &Shown, WindowAlpha);
     State.VisualHostCornerRadius = 0.0f;
     State.OccluderActive = PrevOccluder;
     return Ok;

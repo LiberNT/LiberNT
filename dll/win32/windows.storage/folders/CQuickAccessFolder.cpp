@@ -319,6 +319,72 @@ ResolvePinTarget(IShellItem *Item, PIDLIST_ABSOLUTE *Pidl)
     return SHGetIDListFromObject(Item, Pidl);
 }
 
+static HRESULT
+QuickAccessInsertPins(IShellItemArray *Items, PCWSTR Before)
+{
+    CComHeapPtr<ITEMIDLIST> Anchor;
+    HRESULT hr = SHParseDisplayName(Before, NULL, &Anchor, 0, NULL);
+    if (FAILED(hr))
+        return hr;
+
+    CComPtr<IStream> Stream;
+    CQuickAccessPins Pins;
+    CStringW Path;
+    hr = QuickAccessStorePath(TRUE, Path);
+    if (SUCCEEDED(hr))
+        hr = OpenStore(Path, TRUE, TRUE, &Stream);
+    if (FAILED(hr))
+        return hr;
+    if (!Pins.Load(Stream))
+        Pins.AddDefaults();
+    int Index = Pins.Find(Anchor);
+    if (Index < 0)
+        return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+
+    DWORD Count;
+    hr = Items->GetCount(&Count);
+    if (FAILED(hr))
+        return hr;
+    bool Changed = false;
+    for (DWORD i = 0; i < Count; ++i)
+    {
+        CComPtr<IShellItem> Item;
+        SFGAOF Attributes;
+        hr = Items->GetItemAt(i, &Item);
+        if (SUCCEEDED(hr))
+            hr = Item->GetAttributes(SFGAO_FOLDER | SFGAO_FILESYSTEM, &Attributes);
+        if (FAILED(hr))
+            return hr;
+        if ((Attributes & (SFGAO_FOLDER | SFGAO_FILESYSTEM)) != (SFGAO_FOLDER | SFGAO_FILESYSTEM))
+            return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+
+        CComHeapPtr<ITEMIDLIST> Pidl;
+        hr = ResolvePinTarget(Item, &Pidl);
+        if (FAILED(hr))
+            return hr;
+        if (Pins.Find(Pidl) >= 0)
+            continue;
+        hr = Pins.Add(Pidl.Detach());
+        if (FAILED(hr))
+            return hr;
+
+        int Last = Pins.m_Pins.GetSize() - 1;
+        PIDLIST_ABSOLUTE Added = Pins.m_Pins[Last];
+        for (; Last > Index; --Last)
+            Pins.m_Pins[Last] = Pins.m_Pins[Last - 1];
+        Pins.m_Pins[Index++] = Added;
+        Changed = true;
+    }
+
+    if (!Changed)
+        return S_FALSE;
+    hr = Pins.Save(Stream);
+    Stream.Release();
+    if (SUCCEEDED(hr))
+        QuickAccessNotify();
+    return hr;
+}
+
 class CQuickAccessEnum :
     public CEnumIDListBase
 {
@@ -679,6 +745,10 @@ STDMETHODIMP CFrequentCommand::SetKeyState(DWORD grfKeyState)
 
 STDMETHODIMP CFrequentCommand::SetParameters(LPCWSTR pszParameters)
 {
+    m_PinBefore.Free();
+    const WCHAR Prefix[] = L"/insert-before ";
+    if (!m_UnpinOnly && pszParameters && !wcsncmp(pszParameters, Prefix, _countof(Prefix) - 1))
+        return SHStrDupW(pszParameters + _countof(Prefix) - 1, &m_PinBefore);
     return S_OK;
 }
 
@@ -709,6 +779,8 @@ STDMETHODIMP CFrequentCommand::Execute()
 
     if (!m_Selection)
         return E_UNEXPECTED;
+    if (m_PinBefore)
+        return QuickAccessInsertPins(m_Selection, m_PinBefore);
     hr = m_Selection->GetCount(&Count);
     for (DWORD i = 0; SUCCEEDED(hr) && i < Count; i++)
     {

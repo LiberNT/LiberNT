@@ -1,5 +1,6 @@
 add_executable(cacls_apitest
     EditVerbs.c
+    Output.c
     testlist.c)
 
 target_include_directories(cacls_apitest PRIVATE ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include)

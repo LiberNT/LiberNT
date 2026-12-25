@@ -82,6 +82,7 @@ typedef struct _WMI_QUALIFIER_SET
     WCHAR *Method;
     ULONG EnumIndex;
     LONG EnumFlags;
+    BOOL EnumType;
 } WMI_QUALIFIER_SET;
 
 static const IWbemClassObjectVtbl WmiObjectVtbl;
@@ -2000,15 +2001,9 @@ WmiObject_GetPropertyOrigin(IWbemClassObject *Iface, LPCWSTR Name, BSTR *Result)
 static HRESULT WINAPI
 WmiObject_InheritsFrom(IWbemClassObject *Iface, LPCWSTR Ancestor)
 {
-    WMI_OBJECT *Object = WmiObjectFromIface(Iface);
-    ULONG Index;
-
     if (!Ancestor)
         return WBEM_E_INVALID_PARAMETER;
-    for (Index = 0; Index < Object->DerivationCount; Index++)
-        if (!_wcsicmp(Object->Derivation[Index], Ancestor))
-            return WBEM_S_NO_ERROR;
-    return WBEM_S_FALSE;
+    return WmiObjectDerivesFrom(Iface, Ancestor) ? WBEM_S_NO_ERROR : WBEM_S_FALSE;
 }
 
 static HRESULT WINAPI
@@ -2234,6 +2229,12 @@ WmiQualifierSetList(WMI_QUALIFIER_SET *Set, WMI_PROPERTY **Property)
     return &Set->Owner->Qualifiers;
 }
 
+static BOOL
+WmiListsTypeQualifier(const WMI_PROPERTY *Property, const WMI_QUALIFIERS *List, LONG Flags)
+{
+    return Property && !WmiQualifierFind(List, L"CIMTYPE") && !(Flags & WBEM_FLAG_LOCAL_ONLY);
+}
+
 static HRESULT WINAPI
 WmiQualifierSet_QueryInterface(IWbemQualifierSet *Iface, REFIID Iid, void **Result)
 {
@@ -2365,8 +2366,16 @@ WmiQualifierSet_GetNames(IWbemQualifierSet *Iface, LONG Flags, SAFEARRAY **Names
         return WBEM_E_INVALID_PARAMETER;
     if (!List)
         return WBEM_E_NOT_FOUND;
-    if (!(Array = SafeArrayCreateVector(VT_BSTR, 0, List->Count)))
+    if (!(Array = SafeArrayCreateVector(VT_BSTR, 0, List->Count + 1)))
         return WBEM_E_OUT_OF_MEMORY;
+    if (WmiListsTypeQualifier(Property, List, Flags))
+    {
+        BSTR Name = SysAllocString(L"CIMTYPE");
+
+        SafeArrayPutElement(Array, &Count, Name);
+        SysFreeString(Name);
+        Count++;
+    }
     for (Index = 0; Index < List->Count; Index++)
     {
         BSTR Name;
@@ -2396,6 +2405,7 @@ WmiQualifierSet_BeginEnumeration(IWbemQualifierSet *Iface, LONG Flags)
 
     Set->EnumIndex = 0;
     Set->EnumFlags = Flags;
+    Set->EnumType = TRUE;
     return S_OK;
 }
 
@@ -2408,6 +2418,13 @@ WmiQualifierSet_Next(IWbemQualifierSet *Iface, LONG Flags, BSTR *Name, VARIANT *
 
     if (!List)
         return WBEM_E_NOT_FOUND;
+    if (Set->EnumType && WmiListsTypeQualifier(Property, List, Set->EnumFlags))
+    {
+        Set->EnumType = FALSE;
+        if (Name && !(*Name = SysAllocString(L"CIMTYPE")))
+            return WBEM_E_OUT_OF_MEMORY;
+        return WmiQualifierSet_Get(Iface, L"CIMTYPE", 0, Value, Flavor);
+    }
     while (Set->EnumIndex < List->Count)
     {
         WMI_QUALIFIER *Qualifier = &List->Items[Set->EnumIndex++];

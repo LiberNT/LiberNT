@@ -100,7 +100,7 @@ static const char DwmD3dShaderSource[] =
     "  float through = (1.0-extra.x)*weight;\n"
     "  return float4(s.rgb-brush.rgb*through+(colorization.rgb-brush.rgb)*extra.x*weight, 1.0-through);\n"
     "}\n"
-    /* GDI leaves alpha zero: a frame pixel it painted in any colour but black is opaque */
+    /* GDI leaves alpha zero: in an opaque-paint window a frame pixel of any colour but black is opaque */
     "float4 frameContent(float4 s) {\n"
     "  if (s.a < 0.5/255.0 && max(s.r,max(s.g,s.b)) >= 0.5/255.0) s.a = 1.0;\n"
     "  return s;\n"
@@ -131,7 +131,7 @@ static const char DwmD3dShaderSource[] =
     "    bool inFrameClient = p.x >= frameClient.x && p.y >= frameClient.y &&\n"
     "                         p.x < frameClient.z && p.y < frameClient.w;\n"
     "    if (!inInterior && (inFrameClient || frameClient.y <= 0.5)) {\n"
-    "      s = frameContent(s);\n"
+    "      if (extra.z > 1.5) s = frameContent(s);\n"
     "      return (s+brush*(1.0-s.a))*wAlpha;\n"
     "    }\n"
     "  }\n"

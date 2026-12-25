@@ -3,7 +3,8 @@ set(MODULE_HEADER ${CMAKE_CURRENT_LIST_DIR}/framebuf.h) # For precomp.h
 list(APPEND SOURCE
     ${MODULE_HEADER}
     ${CMAKE_CURRENT_LIST_DIR}/bootvid.c
-    ${CMAKE_CURRENT_LIST_DIR}/ftglue.c)
+    ${CMAKE_CURRENT_LIST_DIR}/ftglue.c
+    ${CMAKE_CURRENT_LIST_DIR}/memdisp.c)
 if(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE ${CMAKE_CURRENT_LIST_DIR}/riscv64/flush.c)
 else()

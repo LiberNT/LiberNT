@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <libernt/lnttheme.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -25,6 +27,9 @@ DwmFrameButtonSignature(const DWM_WIN *Window);
 
 BOOL
 DwmFrameButtonBounds(const DWM_WIN *Window, RECTL *Bounds);
+
+BOOL
+DwmFrameCaptionLayout(const DWM_WIN *Window, PLNT_CAPTION_METRICS Metrics);
 
 BOOL
 DwmFrameOutlineColor(const DWM_WIN *Window, ULONG *Rgb);

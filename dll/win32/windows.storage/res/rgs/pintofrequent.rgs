@@ -21,7 +21,7 @@ HKCR
 				val CommandStateHandler = s '{b455f46e-e4af-4035-b0a4-cf18d2f6f28e}'
 				val CommandStateSync = s ''
 				val SkipCloudDownload = d '0'
-				command
+				command = s ''
 				{
 					val DelegateExecute = s '{b455f46e-e4af-4035-b0a4-cf18d2f6f28e}'
 				}

@@ -777,9 +777,10 @@ START_TEST(IAutoComplete)
     HMONITOR hMon = MonitorFromWindow(GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi = { sizeof(mi) };
     GetMonitorInfoW(hMon, &mi);
-    const RECT& rcWork = mi.rcWork;
-    trace("rcWork: (%ld, %ld, %ld, %ld)\n",
-          rcWork.left, rcWork.top, rcWork.right, rcWork.bottom);
+    /* The list may cover the taskbar: the monitor decides whether it fits below the edit control */
+    const RECT& rcMonitor = mi.rcMonitor;
+    trace("rcMonitor: (%ld, %ld, %ld, %ld)\n",
+          rcMonitor.left, rcMonitor.top, rcMonitor.right, rcMonitor.bottom);
     trace("SM_CXVSCROLL: %d, SM_CYHSCROLL: %d\n",
           GetSystemMetrics(SM_CXVSCROLL), GetSystemMetrics(SM_CYHSCROLL));
 
@@ -814,7 +815,7 @@ START_TEST(IAutoComplete)
     SHStrDupW(L"test/AA", &pList[0]);
     SHStrDupW(L"test/BBB", &pList[0]);
     SHStrDupW(L"test/CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", &pList[1]);
-    DoTestCaseA(rcWork.right - 100, rcWork.bottom - 30, 80, 40, L"test/",
+    DoTestCaseA(rcMonitor.right - 100, rcMonitor.bottom - 30, 80, 40, L"test/",
                 pList, nCount, FALSE, FALSE);
 
     // Test case #4 (A)
@@ -824,7 +825,7 @@ START_TEST(IAutoComplete)
     SHStrDupW(L"testtest\\AA", &pList[0]);
     SHStrDupW(L"testtest\\BBB", &pList[0]);
     SHStrDupW(L"testtest\\CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", &pList[1]);
-    DoTestCaseA(rcWork.right - 100, rcWork.bottom - 30, 80, 40, L"testtest\\",
+    DoTestCaseA(rcMonitor.right - 100, rcMonitor.bottom - 30, 80, 40, L"testtest\\",
                 pList, nCount, FALSE, FALSE);
 
 #ifdef MANUAL_DEBUGGING
@@ -840,7 +841,7 @@ START_TEST(IAutoComplete)
         StringCbPrintfW(szText, sizeof(szText), L"testtest/%u", i);
         SHStrDupW(szText, &pList[i]);
     }
-    DoTestCaseA(0, rcWork.bottom - 30, 80, 30, L"testtest/", pList, nCount, FALSE, TRUE);
+    DoTestCaseA(0, rcMonitor.bottom - 30, 80, 30, L"testtest/", pList, nCount, FALSE, TRUE);
 
     // Test case #6 (A)
     trace("Testcase #6 (upper, long) ------------------------------\n");
@@ -851,7 +852,7 @@ START_TEST(IAutoComplete)
         StringCbPrintfW(szText, sizeof(szText), L"testtest\\item-%u", i);
         SHStrDupW(szText, &pList[i]);
     }
-    DoTestCaseA(0, rcWork.bottom - 30, 80, 40, L"testtest\\", pList, nCount, FALSE, TRUE);
+    DoTestCaseA(0, rcMonitor.bottom - 30, 80, 40, L"testtest\\", pList, nCount, FALSE, TRUE);
 
     // Test case #7 (B)
     trace("Testcase #7 ------------------------------\n");
@@ -925,7 +926,7 @@ START_TEST(IAutoComplete)
         { __LINE__, WM_KEYDOWN, VK_DELETE, 0, L"te\\", FALSE, 2, 2, -1, TRUE, TRUE, L"te\\" },
         { __LINE__, WM_KEYDOWN, VK_DELETE, 0, L"te", TRUE, 2, 2, -1, TRUE },
     };
-    DoTestCaseB(rcWork.right - 100, rcWork.bottom - 30, 80, 40, pList, nCount, testcase8_entries, _countof(testcase8_entries));
+    DoTestCaseB(rcMonitor.right - 100, rcMonitor.bottom - 30, 80, 40, pList, nCount, testcase8_entries, _countof(testcase8_entries));
 
     // Test case #9 (B)
     trace("Testcase #9 ------------------------------\n");

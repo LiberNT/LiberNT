@@ -3,8 +3,10 @@ add_subdirectory(makeimg)
 list(APPEND SOURCE
     CompositionInputSink.c
     DelegateInput.c
+    FrameChangeUpdateRegion.c
     FrameworkExports.c
     LayeredHitTest.c
+    LayeredNoAttributes.c
     LayeredWindowAlpha.c
     PointerData.c
     ThreadCompletions.c
@@ -21,6 +23,7 @@ list(APPEND SOURCE
     MinimizeSizeMessage.c
     MinimizeZOrder.c
     CallWindowProc.c
+    CallbackCallerRegisters.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
     CaptionMetrics.c
@@ -88,12 +91,16 @@ list(APPEND SOURCE
     EditCompositionForm.c
     EmptyClipboard.c
     EditCreationTitle.c
+    EditMirroring.c
+    MirroredScrollLook.c
+    MirroredScrollBar.c
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterClick.c
     ForegroundLockClick.c
     ForegroundAfterHide.c
     FindWindowExBadName.c
+    FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
@@ -112,6 +119,7 @@ list(APPEND SOURCE
     GetKeyState.c
     MouseLLNoMotion.c
     MouseMoveOnWindowChange.c
+    MoveSizeCapture.c
     GuiThreadConversion.c
     KeyboardTypeAhead.c
     GetMessageTime.c
@@ -289,8 +297,8 @@ target_include_directories(user32_apitest PRIVATE ${REACTOS_SOURCE_DIR}/subsyste
 
 target_link_libraries(user32_apitest wine win32ksys ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
-add_importlibs(user32_apitest advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
-add_importlibs(user32_apitest advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
+add_importlibs(user32_apitest usp10 advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
+add_importlibs(user32_apitest usp10 advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
 add_pch(user32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_apitest)
 

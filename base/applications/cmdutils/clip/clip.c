@@ -10,6 +10,8 @@
 
 #include <windef.h>
 #include <winbase.h>
+#include <wincon.h>
+#include <winnls.h>
 #include <winuser.h>
 
 #include <conutils.h>
@@ -25,22 +27,65 @@ VOID PrintError(DWORD dwError)
                NULL, dwError, LANG_USER_DEFAULT);
 }
 
-static BOOL IsDataUnicode(HGLOBAL hGlobal)
+static HGLOBAL DecodeConsoleText(LPCSTR Bytes)
 {
-    BOOL bReturn;
-    LPVOID lpBuffer;
+    UINT CodePage = GetConsoleOutputCP();
+    HGLOBAL Buffer;
+    LPWSTR Text;
+    int Length;
+    DWORD Error;
 
-    lpBuffer = GlobalLock(hGlobal);
-    bReturn = IsTextUnicode(lpBuffer, GlobalSize(hGlobal), NULL);
-    GlobalUnlock(hGlobal);
+    if (!CodePage)
+        CodePage = CP_ACP;
 
-    return bReturn;
+    Length = MultiByteToWideChar(CodePage, 0, Bytes, -1, NULL, 0);
+    if (!Length)
+        return NULL;
+
+    Buffer = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)Length * sizeof(WCHAR));
+    if (!Buffer)
+        return NULL;
+
+    Text = GlobalLock(Buffer);
+    if (Text && MultiByteToWideChar(CodePage, 0, Bytes, -1, Text, Length))
+    {
+        GlobalUnlock(Buffer);
+        return Buffer;
+    }
+
+    Error = GetLastError();
+    if (Text)
+        GlobalUnlock(Buffer);
+    GlobalFree(Buffer);
+    SetLastError(Error);
+    return NULL;
+}
+
+static HGLOBAL GetUnicodeText(HGLOBAL Buffer)
+{
+    LPCSTR Bytes = GlobalLock(Buffer);
+    HGLOBAL Text;
+    DWORD Error;
+
+    if (!Bytes)
+        return NULL;
+
+    if (IsTextUnicode(Bytes, GlobalSize(Buffer), NULL))
+        Text = Buffer;
+    else
+        Text = DecodeConsoleText(Bytes);
+
+    Error = GetLastError();
+    GlobalUnlock(Buffer);
+    if (!Text)
+        SetLastError(Error);
+    return Text;
 }
 
 int wmain(int argc, wchar_t** argv)
 {
     HANDLE hInput;
-    DWORD dwBytesRead;
+    DWORD dwBytesRead, dwError;
     BOOL bStatus;
     HGLOBAL hBuffer;
     HGLOBAL hTemp;
@@ -101,30 +146,34 @@ int wmain(int argc, wchar_t** argv)
     if (hTemp)
         hBuffer = hTemp;
 
+    hTemp = GetUnicodeText(hBuffer);
+    if (!hTemp)
+        goto Failure;
+    if (hTemp != hBuffer)
+    {
+        GlobalFree(hBuffer);
+        hBuffer = hTemp;
+    }
+
     /* Attempt to open the clipboard */
     if (!OpenClipboard(NULL))
         goto Failure;
 
     /* Empty it, copy our data, then close it */
-
-    EmptyClipboard();
-
-    if (IsDataUnicode(hBuffer))
+    if (!EmptyClipboard() || !SetClipboardData(CF_UNICODETEXT, hBuffer))
     {
-        SetClipboardData(CF_UNICODETEXT, hBuffer);
-    }
-    else
-    {
-        // TODO: Convert text from current console page to standard ANSI.
-        // Alternatively one can use CF_OEMTEXT as done here.
-        SetClipboardData(CF_OEMTEXT, hBuffer);
+        dwError = GetLastError();
+        CloseClipboard();
+        SetLastError(dwError);
+        goto Failure;
     }
 
     CloseClipboard();
     return 0;
 
 Failure:
+    dwError = GetLastError();
     if (hBuffer) GlobalFree(hBuffer);
-    PrintError(GetLastError());
+    PrintError(dwError);
     return -1;
 }

@@ -32,7 +32,7 @@ static BOOL is_raster_font( HDC hdc )
 }
 
 /* GDI gives no glyph outlines or metrics for a raster font, so its letters are drawn and read back */
-static BOOL draw_raster_glyph( const GLDISPATCHTABLE *funcs, HDC hdc, unsigned int glyph, DWORD list, BOOL unicode )
+static BOOL draw_raster_glyph( HDC hdc, unsigned int glyph, DWORD list, BOOL unicode )
 {
     struct { BITMAPINFOHEADER header; RGBQUAD colors[2]; } info =
         { { sizeof(info.header), 0, 0, 1, 1, BI_RGB }, { { 0 }, { 255, 255, 255, 0 } } };
@@ -67,12 +67,12 @@ static BOOL draw_raster_glyph( const GLDISPATCHTABLE *funcs, HDC hdc, unsigned i
         if (!ret) goto done;
     }
 
-    funcs->NewList( list, GL_COMPILE );
+    glNewList( list, GL_COMPILE );
     if (bits)
-        funcs->Bitmap( extent.cx, metrics.tmHeight, 0, metrics.tmDescent, extent.cx, 0, bits );
+        glBitmap( extent.cx, metrics.tmHeight, 0, metrics.tmDescent, extent.cx, 0, bits );
     else
-        funcs->Bitmap( 0, 0, 0, 0, extent.cx, 0, NULL );
-    funcs->EndList();
+        glBitmap( 0, 0, 0, 0, extent.cx, 0, NULL );
+    glEndList();
     ret = TRUE;
 
 done:
@@ -87,7 +87,6 @@ done:
  */
 static BOOL wglUseFontBitmaps_common( HDC hdc, DWORD first, DWORD count, DWORD listBase, BOOL unicode )
 {
-    const GLDISPATCHTABLE * funcs = IntGetCurrentDispatchTable();
     GLYPHMETRICS gm;
     unsigned int glyph, size = 0;
     void *bitmap = NULL, *gl_bitmap = NULL;
@@ -95,8 +94,8 @@ static BOOL wglUseFontBitmaps_common( HDC hdc, DWORD first, DWORD count, DWORD l
     BOOL ret = TRUE;
     BOOL raster = is_raster_font(hdc);
 
-    funcs->GetIntegerv(GL_UNPACK_ALIGNMENT, &org_alignment);
-    funcs->PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &org_alignment);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
     for (glyph = first; glyph < first + count; glyph++) {
         static const MAT2 identity = { {0,1},{0,0},{0,0},{0,1} };
@@ -104,7 +103,7 @@ static BOOL wglUseFontBitmaps_common( HDC hdc, DWORD first, DWORD count, DWORD l
 
         if (raster)
         {
-            ret = draw_raster_glyph(funcs, hdc, glyph, listBase++, unicode);
+            ret = draw_raster_glyph(hdc, glyph, listBase++, unicode);
             if (!ret) break;
             continue;
         }
@@ -177,20 +176,20 @@ static BOOL wglUseFontBitmaps_common( HDC hdc, DWORD first, DWORD count, DWORD l
             }
         }
 
-        funcs->NewList(listBase++, GL_COMPILE);
+        glNewList(listBase++, GL_COMPILE);
         if (needed_size != 0) {
-            funcs->Bitmap(gm.gmBlackBoxX, gm.gmBlackBoxY,
+            glBitmap(gm.gmBlackBoxX, gm.gmBlackBoxY,
                     0 - gm.gmptGlyphOrigin.x, (int) gm.gmBlackBoxY - gm.gmptGlyphOrigin.y,
                     gm.gmCellIncX, gm.gmCellIncY,
                     gl_bitmap);
         } else {
             /* This is the case of 'empty' glyphs like the space character */
-            funcs->Bitmap(0, 0, 0, 0, gm.gmCellIncX, gm.gmCellIncY, NULL);
+            glBitmap(0, 0, 0, 0, gm.gmCellIncX, gm.gmCellIncY, NULL);
         }
-        funcs->EndList();
+        glEndList();
     }
 
-    funcs->PixelStorei(GL_UNPACK_ALIGNMENT, org_alignment);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, org_alignment);
     HeapFree(GetProcessHeap(), 0, bitmap);
     HeapFree(GetProcessHeap(), 0, gl_bitmap);
     return ret;
@@ -270,24 +269,21 @@ static void fixed_to_double(POINTFX fixed, UINT em_size, GLdouble vertex[3])
 
 static void WINAPI tess_callback_vertex(GLvoid *vertex)
 {
-    const GLDISPATCHTABLE * funcs = IntGetCurrentDispatchTable();
     GLdouble *dbl = vertex;
     TRACE("%f, %f, %f\n", dbl[0], dbl[1], dbl[2]);
-    funcs->Vertex3dv(vertex);
+    glVertex3dv(vertex);
 }
 
 static void WINAPI tess_callback_begin(GLenum which)
 {
-    const GLDISPATCHTABLE * funcs = IntGetCurrentDispatchTable();
     TRACE("%d\n", which);
-    funcs->Begin(which);
+    glBegin(which);
 }
 
 static void WINAPI tess_callback_end(void)
 {
-    const GLDISPATCHTABLE * funcs = IntGetCurrentDispatchTable();
     TRACE("\n");
-    funcs->End();
+    glEnd();
 }
 
 typedef struct _bezier_vector {
@@ -505,46 +501,46 @@ static void smooth_contour(outline_point *points, int count)
     }
 }
 
-static void draw_side(const GLDISPATCHTABLE *funcs, const outline_point *points, int count, FLOAT extrusion)
+static void draw_side(const outline_point *points, int count, FLOAT extrusion)
 {
     int i;
 
-    funcs->Begin(GL_QUADS);
+    glBegin(GL_QUADS);
     for(i = 0; i < count; i++)
     {
         const outline_point *a = &points[i], *b = &points[(i + 1) % count];
 
-        funcs->Normal3d(-a->out.y, a->out.x, 0.0);
-        funcs->Vertex3d(a->pos[0], a->pos[1], 0.0);
-        funcs->Vertex3d(a->pos[0], a->pos[1], -extrusion);
-        funcs->Normal3d(-b->in.y, b->in.x, 0.0);
-        funcs->Vertex3d(b->pos[0], b->pos[1], -extrusion);
-        funcs->Vertex3d(b->pos[0], b->pos[1], 0.0);
+        glNormal3d(-a->out.y, a->out.x, 0.0);
+        glVertex3d(a->pos[0], a->pos[1], 0.0);
+        glVertex3d(a->pos[0], a->pos[1], -extrusion);
+        glNormal3d(-b->in.y, b->in.x, 0.0);
+        glVertex3d(b->pos[0], b->pos[1], -extrusion);
+        glVertex3d(b->pos[0], b->pos[1], 0.0);
     }
-    funcs->End();
+    glEnd();
 }
 
-static void draw_loop(const GLDISPATCHTABLE *funcs, const outline_point *points, int count, FLOAT z)
+static void draw_loop(const outline_point *points, int count, FLOAT z)
 {
     int i;
 
-    funcs->Begin(GL_LINE_LOOP);
+    glBegin(GL_LINE_LOOP);
     for(i = 0; i < count; i++)
-        funcs->Vertex3d(points[i].pos[0], points[i].pos[1], z);
-    funcs->End();
+        glVertex3d(points[i].pos[0], points[i].pos[1], z);
+    glEnd();
 }
 
-static void draw_depth_lines(const GLDISPATCHTABLE *funcs, const outline_point *points, int count, FLOAT extrusion)
+static void draw_depth_lines(const outline_point *points, int count, FLOAT extrusion)
 {
     int i;
 
-    funcs->Begin(GL_LINES);
+    glBegin(GL_LINES);
     for(i = 0; i < count; i++)
     {
-        funcs->Vertex3d(points[i].pos[0], points[i].pos[1], 0.0);
-        funcs->Vertex3d(points[i].pos[0], points[i].pos[1], -extrusion);
+        glVertex3d(points[i].pos[0], points[i].pos[1], 0.0);
+        glVertex3d(points[i].pos[0], points[i].pos[1], -extrusion);
     }
-    funcs->End();
+    glEnd();
 }
 
 static void draw_face(GLUtesselator *tess, outline_point *points, const int *counts, int contours, GLdouble z)
@@ -567,7 +563,7 @@ static void draw_face(GLUtesselator *tess, outline_point *points, const int *cou
 }
 
 /* Draws the outline of one glyph into the open display list. */
-static BOOL draw_outline(const GLDISPATCHTABLE *funcs, GLUtesselator *tess, const BYTE *outline, DWORD size,
+static BOOL draw_outline(GLUtesselator *tess, const BYTE *outline, DWORD size,
                          UINT em_size, FLOAT deviation, FLOAT extrusion)
 {
     const TTPOLYGONHEADER *pph;
@@ -587,7 +583,7 @@ static BOOL draw_outline(const GLDISPATCHTABLE *funcs, GLUtesselator *tess, cons
     if(!contours)
     {
         if(tess && extrusion > 0.0)
-            funcs->FrontFace(GL_CW);
+            glFrontFace(GL_CW);
         return TRUE;
     }
 
@@ -614,17 +610,17 @@ static BOOL draw_outline(const GLDISPATCHTABLE *funcs, GLUtesselator *tess, cons
     {
         if(extrusion > 0.0)
         {
-            funcs->FrontFace(GL_CW);
+            glFrontFace(GL_CW);
             for(i = 0, contour = points; i < contours; contour += counts[i++])
-                draw_side(funcs, contour, counts[i], extrusion);
-            funcs->FrontFace(GL_CCW);
+                draw_side(contour, counts[i], extrusion);
+            glFrontFace(GL_CCW);
         }
-        funcs->Normal3d(0.0, 0.0, 1.0);
+        glNormal3d(0.0, 0.0, 1.0);
         draw_face(tess, points, counts, contours, 0.0);
         if(extrusion > 0.0)
         {
-            funcs->FrontFace(GL_CW);
-            funcs->Normal3d(0.0, 0.0, -1.0);
+            glFrontFace(GL_CW);
+            glNormal3d(0.0, 0.0, -1.0);
             draw_face(tess, points, counts, contours, -extrusion);
         }
     }
@@ -632,11 +628,11 @@ static BOOL draw_outline(const GLDISPATCHTABLE *funcs, GLUtesselator *tess, cons
     {
         for(i = 0, contour = points; i < contours; contour += counts[i++])
         {
-            draw_loop(funcs, contour, counts[i], 0.0);
+            draw_loop(contour, counts[i], 0.0);
             if(extrusion > 0.0)
             {
-                draw_loop(funcs, contour, counts[i], -extrusion);
-                draw_depth_lines(funcs, contour, counts[i], extrusion);
+                draw_loop(contour, counts[i], -extrusion);
+                draw_depth_lines(contour, counts[i], extrusion);
             }
         }
     }
@@ -659,7 +655,6 @@ static BOOL wglUseFontOutlines_common(HDC hdc,
                                       LPGLYPHMETRICSFLOAT lpgmf,
                                       BOOL unicode)
 {
-    const GLDISPATCHTABLE * funcs = IntGetCurrentDispatchTable();
     UINT glyph;
     const MAT2 identity = {{0,1},{0,0},{0,0},{0,1}};
     GLUtesselator *tess = NULL;
@@ -756,11 +751,11 @@ static BOOL wglUseFontOutlines_common(HDC hdc,
             lpgmf++;
         }
 
-        funcs->NewList(listBase++, GL_COMPILE);
-        funcs->FrontFace(GL_CCW);
-        ret = draw_outline(funcs, tess, buf, needed, em_size, deviation, extrusion);
-        funcs->Translated((GLdouble)gm.gmCellIncX / em_size, (GLdouble)gm.gmCellIncY / em_size, 0.0);
-        funcs->EndList();
+        glNewList(listBase++, GL_COMPILE);
+        glFrontFace(GL_CCW);
+        ret = draw_outline(tess, buf, needed, em_size, deviation, extrusion);
+        glTranslated((GLdouble)gm.gmCellIncX / em_size, (GLdouble)gm.gmCellIncY / em_size, 0.0);
+        glEndList();
 
         HeapFree(GetProcessHeap(), 0, buf);
     }

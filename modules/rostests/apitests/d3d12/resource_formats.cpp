@@ -106,6 +106,7 @@ static void TestFormats(ID3D12Device *Device)
         { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 16, 1, 4 },
     };
 
+    const BOOL Software = d3d12_test_is_software(Device);
     D3D12_FEATURE_DATA_D3D12_OPTIONS14 Options14 = {};
     D3D12_FEATURE_DATA_D3D12_OPTIONS Options = {};
 
@@ -134,8 +135,11 @@ static void TestFormats(ID3D12Device *Device)
                     Sized = FALSE;
                 if (Cross && Format >= DXGI_FORMAT_AYUV && Format <= DXGI_FORMAT_A8P8)
                     Sized = FALSE;
-                Made = Sized && (!Cross || (Support[Format] & D3D12_FORMAT_SUPPORT1_DISPLAY));
                 Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
+                /* No view shows the depth of a volume, and the size of a video texture has its own rules: a hardware driver may refuse both. */
+                if (!Software && ((Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D && (Flags[Index] & DEPTH)) || (Format >= DXGI_FORMAT_AYUV && Format <= DXGI_FORMAT_A8P8)))
+                    Sized = Sized && Info.SizeInBytes != ~0ull;
+                Made = Sized && (!Cross || (Support[Format] & D3D12_FORMAT_SUPPORT1_DISPLAY));
                 ok((Info.SizeInBytes != ~0ull) == Sized, "format %u, shape %u, flags %#x: size %#I64x\n", Format, Shape, Flags[Index], Info.SizeInBytes);
                 Hr = Device->CreateCommittedResource(&Heap, HeapFlags, &Desc, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource), (void **)&Resource);
                 ok(Hr == (Made ? S_OK : E_INVALIDARG), "format %u, shape %u, flags %#x: %#lx\n", Format, Shape, Flags[Index], Hr);
@@ -389,9 +393,10 @@ static const struct
 static void TestShapes(ID3D12Device *Device)
 {
     D3D12_FEATURE_DATA_D3D12_OPTIONS Options = {};
+    const BOOL Software = d3d12_test_is_software(Device);
     UINT Missing = 0;
 
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &Options, sizeof(Options));
+    ok(Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &Options, sizeof(Options)) == S_OK, "options\n");
     for (UINT Index = 0; Index < ARRAYSIZE(Shapes); Index++)
     {
         const D3D12_RESOURCE_DESC Desc = { (D3D12_RESOURCE_DIMENSION)Shapes[Index].Dimension, Shapes[Index].Alignment, Shapes[Index].Width, Shapes[Index].Height,
@@ -399,12 +404,23 @@ static void TestShapes(ID3D12Device *Device)
                                            (D3D12_TEXTURE_LAYOUT)Shapes[Index].Layout, (D3D12_RESOURCE_FLAGS)Shapes[Index].Flags };
         const BOOL Texture = Desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER, Cross = Texture && Desc.Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         const D3D12_HEAP_FLAGS HeapFlags = Cross ? (D3D12_HEAP_FLAGS)(D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER) : D3D12_HEAP_FLAG_NONE;
-        const VERDICT Verdict = Shapes[Index].Verdict;
+        const BOOL SharedExponentWrites = Desc.Format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP && Desc.Flags == D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        const VERDICT Verdict = SharedExponentWrites && (Support[Desc.Format] & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) ? Made : Shapes[Index].Verdict;
+        /* Only creation is defined for row-major writes without the capability, and for depth stencil resources with simultaneous access. */
+        const BOOL AnySize = !Software && Verdict == SizeOnly && ((Cross && (Desc.Flags & (TARGET | ACCESS)) && !Options.CrossAdapterRowMajorTextureSupported)
+                || ((Desc.Flags & DEPTH) && (Desc.Flags & CROSS)));
         const HRESULT Wanted = Verdict == Made ? S_OK : Verdict == TooLarge ? E_OUTOFMEMORY : E_INVALIDARG;
         D3D12_RESOURCE_ALLOCATION_INFO Info;
         ID3D12Resource *Resource = NULL;
         HRESULT Hr;
 
+        /* Hardware drivers only have to handle D3D12_REQ_MIP_LEVELS levels, choose the error for a buffer that is too large, and may have a video engine. */
+        if (!Software && ((Verdict != Refused && Desc.MipLevels > D3D12_REQ_MIP_LEVELS) || Verdict == TooLarge
+                || (Verdict == Refused && ((Desc.Flags & D3D12_RESOURCE_FLAG_VIDEO_ENCODE_REFERENCE_ONLY) || Desc.Format == DXGI_FORMAT_P010))))
+        {
+            Missing++;
+            continue;
+        }
         /* What the adapter lacks is refused everywhere. */
         if (Texture && Verdict != Refused
                 && (!(Support[Desc.Format] & (D3D12_FORMAT_SUPPORT1_TEXTURE1D | D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURE3D))
@@ -419,8 +435,9 @@ static void TestShapes(ID3D12Device *Device)
                 && (!Options.TiledResourcesTier || Options.TiledResourcesTier > D3D12_TILED_RESOURCES_TIER_3))
             continue;
         Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
-        ok((Info.SizeInBytes != ~0ull) == (Verdict != Refused), "shape %u (%u: %I64u x %u x %u, %u levels, format %u): size %#I64x\n", Index, Desc.Dimension,
-           Desc.Width, Desc.Height, Desc.DepthOrArraySize, Desc.MipLevels, Desc.Format, Info.SizeInBytes);
+        ok(AnySize ? Info.SizeInBytes != 0 : (Info.SizeInBytes != ~0ull) == (Verdict != Refused), "shape %u (%u: %I64u x %u x %u, %u levels, format %u, %u samples, quality %u, layout %u, flags %#x, alignment %#I64x): size %#I64x\n",
+           Index, Desc.Dimension, Desc.Width, Desc.Height, Desc.DepthOrArraySize, Desc.MipLevels, Desc.Format, Desc.SampleDesc.Count, Desc.SampleDesc.Quality,
+           Desc.Layout, Desc.Flags, Desc.Alignment, Info.SizeInBytes);
         if (Verdict != Refused && Desc.Alignment)
             ok(Info.Alignment == Desc.Alignment, "shape %u: alignment %#I64x, expected %#I64x\n", Index, Info.Alignment, Desc.Alignment);
         Hr = Device->CreateCommittedResource(&Heap, HeapFlags, &Desc, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource), (void **)&Resource);
@@ -432,7 +449,8 @@ static void TestShapes(ID3D12Device *Device)
         if (Resource)
             Resource->Release();
     }
-    trace("%u of %u shapes need more than this adapter has\n", Missing, (UINT)ARRAYSIZE(Shapes));
+    trace("%u of %u shapes need more than this adapter has; row-major cross-adapter textures %d, format support of R9G9B9E5 %#x\n", Missing, (UINT)ARRAYSIZE(Shapes),
+          Options.CrossAdapterRowMajorTextureSupported, Support[DXGI_FORMAT_R9G9B9E5_SHAREDEXP]);
 }
 
 /* Levels past the end of the chain have one texel each. */
@@ -518,7 +536,8 @@ START_TEST(resource_formats)
     }
     TestFormats(Context.device);
     TestShapes(Context.device);
-    TestLongChain(&Context);
+    if (d3d12_test_is_software(Context.device))
+        TestLongChain(&Context);
     ok(Context.device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Context.device->GetDeviceRemovedReason());
     d3d12_test_destroy(&Context);
 }

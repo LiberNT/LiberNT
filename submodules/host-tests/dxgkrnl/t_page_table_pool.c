@@ -1,0 +1,375 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The page tables of all processes can fill the segment the miniport declares for them
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "drivers/directx/dxgkrnl/gpuva.c"
+#include <hostrt.h>
+
+#define TABLE_BYTES   0x10000
+#define LEAF_BITS     9
+#define ROOT_BITS     10
+#define LEAF_COVERAGE (1ULL << (LEAF_BITS + PAGE_SHIFT))
+#define SEGMENT_SIZE  (256ULL << 20)
+#define MAX_TABLES    (SEGMENT_SIZE / TABLE_BYTES)
+#define MAX_RANGES    64
+
+typedef struct _RANGE
+{
+    ULONGLONG Offset;
+    ULONGLONG Size;
+    ULONGLONG Cookie;
+} RANGE;
+
+static RANGE Ranges[MAX_RANGES];
+static ULONGLONG SegmentLimit;
+static DXGKRNL_SEGMENT Segment;
+static DXGKRNL_ADAPTER Adapter;
+static DXGKRNL_MINIPORT_CONTEXT Miniport;
+static DXGKRNL_DEVICE PagingDevice;
+static DXGKRNL_CONTEXT PagingContext;
+static DXGKRNL_PROCESS PagingProcess, Client;
+static DXGKRNL_DMA_BUFFER Buffers[GPUVA_PAGING_BUFFER_COUNT];
+static ULONG BufferCount, Transactions, Batches, FailBatch, StopBatch, Fallbacks;
+static NTSTATUS BatchStatus;
+static ULONG Device;
+
+static ULONG
+RangeCount(VOID)
+{
+    ULONG Index, Count = 0;
+
+    for (Index = 0; Index < MAX_RANGES; Index++)
+        Count += Ranges[Index].Size != 0;
+    return Count;
+}
+
+NTSTATUS
+DxgkVidMmReserveSegmentRange(PDXGKRNL_ADAPTER a, ULONG SegmentId, ULONGLONG Size, ULONGLONG Alignment, ULONGLONG OwnerCookie,
+                             PULONGLONG OutSegmentOffset)
+{
+    ULONGLONG Offset = 0;
+    ULONG Index, Free = MAX_RANGES;
+    BOOLEAN Moved = TRUE;
+
+    HOST_CHECK(a == &Adapter && SegmentId == 1 && Size != 0 && OwnerCookie != 0);
+    while (Moved)
+    {
+        Moved = FALSE;
+        for (Index = 0; Index < MAX_RANGES; Index++)
+        {
+            if (Ranges[Index].Size == 0)
+            {
+                Free = Index;
+                continue;
+            }
+            HOST_CHECK_MSG(Ranges[Index].Cookie != OwnerCookie, "two ranges of the segment have one owner");
+            if (Offset < Ranges[Index].Offset + Ranges[Index].Size && Ranges[Index].Offset < Offset + Size)
+            {
+                Offset = (Ranges[Index].Offset + Ranges[Index].Size + Alignment - 1) & ~(Alignment - 1);
+                Moved = TRUE;
+            }
+        }
+    }
+    *OutSegmentOffset = 0;
+    if (Offset + Size > SegmentLimit)
+        return STATUS_NO_MEMORY;
+    Ranges[Free].Offset = Offset;
+    Ranges[Free].Size = Size;
+    Ranges[Free].Cookie = OwnerCookie;
+    *OutSegmentOffset = Offset;
+    return STATUS_SUCCESS;
+}
+
+VOID
+DxgkVidMmReleaseSegmentRange(PDXGKRNL_ADAPTER a, ULONG SegmentId, ULONGLONG OwnerCookie)
+{
+    ULONG Index;
+
+    HOST_CHECK(SegmentId == 1);
+    for (Index = 0; Index < MAX_RANGES; Index++)
+    {
+        if (Ranges[Index].Size != 0 && Ranges[Index].Cookie == OwnerCookie)
+        {
+            Ranges[Index].Size = 0;
+            return;
+        }
+    }
+    HOST_CHECK_MSG(FALSE, "a range that is not reserved is released");
+}
+
+/* The GPU alone reaches the segment, as on an adapter that updates its page tables by GPU virtual address */
+NTSTATUS
+DxgkVidMmPlaceLocalPageTable(PDXGKRNL_ADAPTER a, ULONG SegmentId, ULONG Size, ULONG Alignment, ULONGLONG OwnerCookie, BOOLEAN CpuAccess,
+                             PULONGLONG OutSegmentOffset, PVOID *OutCpuVa, PDXGKVMM_HOST_APERTURE_RUN OutRun)
+{
+    Fallbacks++;
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+DxgkVidMmMapPageTableSegment(PDXGKRNL_ADAPTER a, HANDLE MiniportDevice, ULONG SegmentId, PVOID KernelVa, ULONG Size, ULONG Alignment,
+                             ULONGLONG OwnerCookie, PULONGLONG OutSegmentOffset, PMDL *OutMdl)
+{
+    return STATUS_NOT_SUPPORTED;
+}
+
+BOOLEAN DxgkVidMmPageTableSegmentCpuReachable(PDXGKRNL_ADAPTER a, ULONG SegmentId, BOOLEAN PagingProcessTable) { return SegmentId == 0; }
+ULONG DxgkVidMmPagingBufferPrivateDataSize(PDXGKRNL_ADAPTER a) { return 0; }
+
+NTSTATUS
+DxgkAllocateDmaBufferWithPrivateData(PDXGKRNL_ADAPTER a, ULONG Size, ULONG PrivateDataSize, PDXGKRNL_DMA_BUFFER *DmaBuffer)
+{
+    PDXGKRNL_DMA_BUFFER Buffer = &Buffers[BufferCount];
+
+    HOST_CHECK(BufferCount < GPUVA_PAGING_BUFFER_COUNT);
+    RtlZeroMemory(Buffer, sizeof(*Buffer));
+    Buffer->BackingKind = DxgkDmaBackingContiguousMemory;
+    Buffer->Capacity = Size;
+    Buffer->SegmentAddress.QuadPart = 0x40000000 + BufferCount++ * Size;
+    *DmaBuffer = Buffer;
+    return STATUS_SUCCESS;
+}
+
+VOID DxgkFreeDmaBuffer(PDXGKRNL_DMA_BUFFER DmaBuffer) { }
+BOOLEAN DxgkPagingOperationSupported(PDXGKRNL_ADAPTER a, DXGKRNL_PAGING_OP_TYPE Type) { return TRUE; }
+BOOLEAN DxgkAcquireKmdCall(PDXGKRNL_ADAPTER a) { return TRUE; }
+BOOLEAN DxgkAcquireKmdCallForDispatch(PDXGKRNL_ADAPTER a) { return TRUE; }
+VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER a) { }
+
+NTSTATUS
+DxgkPagingExecuteBatch(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d, CONST DXGKRNL_PAGING_OP *Operations, ULONG OperationCount,
+                       PDXGKVMM_ALLOCATION const *References, UINT ReferenceCount, D3DKMT_HANDLE SyncObject, ULONG64 FenceValue,
+                       PDXGKRNL_DEVICE SignalDevice, PULONG OutFenceId, PBOOLEAN OutQueued)
+{
+    HOST_CHECK(Transactions != 0);
+    if (++Batches == FailBatch)
+        return BatchStatus;
+    if (Batches == StopBatch)
+        DxgkGpuVaReleasePageTablePool(a);
+    *OutFenceId = 0;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS DxgkPagingWaitForFence(PDXGKRNL_ADAPTER a, ULONG PagingFenceId, ULONG TimeoutMs) { return STATUS_SUCCESS; }
+
+BOOLEAN
+DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a)
+{
+    a->KmdTransactionDepth = ++Transactions;
+    a->KmdTransactionOwnerThread = PsGetCurrentThread();
+    return TRUE;
+}
+
+VOID
+DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a)
+{
+    HOST_CHECK(Transactions > 0);
+    a->KmdTransactionDepth = --Transactions;
+}
+
+/* The miniport writes the tables, so no test reads their system memory */
+PVOID NTAPI
+MmAllocateContiguousMemorySpecifyCache(SIZE_T Bytes, PHYSICAL_ADDRESS Low, PHYSICAL_ADDRESS High, PHYSICAL_ADDRESS Boundary,
+                                       MEMORY_CACHING_TYPE CacheType)
+{
+    static DECLSPEC_ALIGN(PAGE_SIZE) UCHAR Backing[TABLE_BYTES];
+
+    HOST_CHECK(Bytes == sizeof(Backing));
+    return Backing;
+}
+
+VOID NTAPI MmFreeContiguousMemorySpecifyCache(PVOID BaseAddress, SIZE_T Bytes, MEMORY_CACHING_TYPE CacheType) { }
+
+PHYSICAL_ADDRESS NTAPI
+MmGetPhysicalAddress(PVOID Address)
+{
+    PHYSICAL_ADDRESS Physical;
+
+    Physical.QuadPart = (LONGLONG)(ULONG_PTR)Address;
+    return Physical;
+}
+
+static VOID APIENTRY SetRoot(CONST HANDLE Context, CONST DXGKARG_SETROOTPAGETABLE *Arguments) { }
+static SIZE_T APIENTRY RootSize(CONST HANDLE Context, DXGKARG_GETROOTPAGETABLESIZE *Arguments) { return TABLE_BYTES; }
+
+static VOID
+InitializeProcess(PDXGKRNL_PROCESS Process)
+{
+    HOST_CHECK(NT_SUCCESS(DxgkGpuVaCreateProcess(&Adapter, Process)));
+    Process->hMiniportProcess = &Device;
+    Process->GpuVaPageTableBudget = 1ULL << 40;
+}
+
+static VOID
+Start(ULONGLONG Limit)
+{
+    ULONG Level;
+
+    RtlZeroMemory(&Adapter, sizeof(Adapter));
+    RtlZeroMemory(&PagingProcess, sizeof(PagingProcess));
+    RtlZeroMemory(&Client, sizeof(Client));
+    RtlZeroMemory(&PagingDevice, sizeof(PagingDevice));
+    RtlZeroMemory(&PagingContext, sizeof(PagingContext));
+    SegmentLimit = Limit;
+    BufferCount = Batches = FailBatch = StopBatch = Fallbacks = 0;
+    Segment.SegmentId = 1;
+    Segment.Size = SEGMENT_SIZE;
+    Miniport.InitData.s.Version = DXGKDDI_INTERFACE_VERSION;
+    Miniport.InitData.s.DxgkDdiBuildPagingBuffer = (PVOID)&Device;
+    Miniport.InitData.s.DxgkDdiGetRootPageTableSize = (PVOID)RootSize;
+    Miniport.InitData.s.DxgkDdiSetRootPageTable = (PVOID)SetRoot;
+    Adapter.MiniportContext = &Miniport;
+    Adapter.MiniportDeviceContext = &Device;
+    Adapter.Segments = &Segment;
+    Adapter.SegmentCount = 1;
+    Adapter.GpuMmuCapsValid = TRUE;
+    Adapter.PageTableLevelsValid = TRUE;
+    Adapter.GpuMmuCaps.PageTableUpdateMode = DXGK_PAGETABLEUPDATE_GPU_VIRTUAL;
+    Adapter.GpuMmuCaps.PageTableLevelCount = 2;
+    Adapter.GpuMmuCaps.VirtualAddressBitCount = LEAF_BITS + ROOT_BITS + PAGE_SHIFT;
+    for (Level = 0; Level < 2; Level++)
+    {
+        Adapter.PageTableLevels[Level].PageTableIndexBitCount = Level == 0 ? LEAF_BITS : ROOT_BITS;
+        Adapter.PageTableLevels[Level].PageTableSizeInBytes = TABLE_BYTES;
+        Adapter.PageTableLevels[Level].PageTableAlignmentInBytes = TABLE_BYTES;
+        Adapter.PageTableLevels[Level].PageTableSegmentId = 1;
+    }
+    ExInitializeFastMutex(&Adapter.PageTablePoolLock);
+    KeInitializeSpinLock(&Adapter.PagingBufferPoolLock);
+    InitializeListHead(&Adapter.PagingBufferPoolList);
+    PagingDevice.Adapter = &Adapter;
+    PagingDevice.ProcessRecord = &PagingProcess;
+    PagingDevice.hMiniportDevice = &Device;
+    PagingDevice.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    PagingContext.Device = &PagingDevice;
+    PagingContext.GpuMmuNodeKnown = TRUE;
+    PagingContext.GpuMmuNode = TRUE;
+    Adapter.PagingSystemDevice = &PagingDevice;
+    Adapter.PagingSystemContext = &PagingContext;
+    InitializeProcess(&PagingProcess);
+    InitializeProcess(&Client);
+    PagingProcess.PagingProcess = TRUE;
+    HOST_CHECK(DxgkGpuVaInitializePageTablePool(&Adapter) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Adapter.PagingVirtualReady == 1 && RangeCount() == 1, "the paging process is ready with one range");
+}
+
+static NTSTATUS
+Place(ULONG Count)
+{
+    NTSTATUS Status;
+    ULONG Index;
+
+    ExAcquireFastMutex(&Client.GpuVaLock);
+    for (Index = 0; Index < Count; Index++)
+        HOST_CHECK(GpuVaAllocPageTable(&Client, 0, Client.GpuVaPageTableCount * LEAF_COVERAGE, NULL, 0) != NULL);
+    ExReleaseFastMutex(&Client.GpuVaLock);
+    HOST_CHECK(DxgkBeginKmdTransaction(&Adapter));
+    Status = DxgkGpuVaPlacePendingPageTables(&Adapter, &Client, &Device);
+    DxgkEndKmdTransaction(&Adapter);
+    return Status;
+}
+
+/* Every placed table has its own pages, inside a reserved range, and the paging process reaches exactly those pages */
+static ULONG
+CheckTables(VOID)
+{
+    static UCHAR Used[MAX_TABLES];
+    PLIST_ENTRY Entry;
+    ULONG Placed = 0, Wrong = 0, Index;
+
+    RtlZeroMemory(Used, sizeof(Used));
+    for (Entry = Client.GpuVaPageTableList.Flink; Entry != &Client.GpuVaPageTableList; Entry = Entry->Flink)
+    {
+        PDXGKRNL_GPUVA_PAGE_TABLE Table = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry);
+        PDXGKRNL_GPUVA_PAGE_TABLE Leaf;
+        const DXGK_PTE *Pte;
+        BOOLEAN Inside = FALSE;
+
+        if (Table->PlacementPending)
+            continue;
+        Placed++;
+        for (Index = 0; Index < MAX_RANGES; Index++)
+            Inside |= Table->SegmentOffset >= Ranges[Index].Offset && Table->SegmentOffset + TABLE_BYTES <= Ranges[Index].Offset + Ranges[Index].Size;
+        ExAcquireFastMutex(&PagingProcess.GpuVaLock);
+        Leaf = GpuVaGetLeafTable(&PagingProcess, Table->PagingVa, FALSE);
+        ExReleaseFastMutex(&PagingProcess.GpuVaLock);
+        Pte = Leaf != NULL ? &Leaf->Entries[GpuVaPteIndexFor(&Adapter, Table->PagingVa, 0)] : NULL;
+        if (!Inside || Table->SegmentOffset % TABLE_BYTES != 0 || Used[Table->SegmentOffset / TABLE_BYTES]++ != 0 || Pte == NULL ||
+            !Pte->Valid || Pte->Segment != 1 || Pte->PageAddress != Table->SegmentOffset >> PAGE_SHIFT)
+        {
+            Wrong++;
+        }
+    }
+    HOST_CHECK_MSG(Wrong == 0, "%u of %u tables have no pages of their own", Wrong, Placed);
+    HOST_CHECK_MSG(!PagingProcess.PageTableUpdatePending, "the paging process still waits for an update");
+    return Placed;
+}
+
+static VOID
+Stop(VOID)
+{
+    ExAcquireFastMutex(&Client.GpuVaLock);
+    GpuVaFreePageTables(&Client);
+    ExReleaseFastMutex(&Client.GpuVaLock);
+    DxgkGpuVaReleasePageTablePool(&Adapter);
+    HOST_CHECK_MSG(RangeCount() == 0, "%u ranges of the segment stay reserved", RangeCount());
+    DxgkGpuVaDestroyProcess(&Adapter, &PagingProcess);
+    DxgkGpuVaDestroyProcess(&Adapter, &Client);
+    HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%lld pool blocks are left", (long long)(HostPoolAllocations - HostPoolFrees));
+    HOST_CHECK(Transactions == 0);
+}
+
+int
+main(void)
+{
+    NTSTATUS Status;
+    ULONG Placed, Ranges1;
+
+    Start(SEGMENT_SIZE);
+    Status = Place(1100);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "placing more tables than the first range holds returned %#x", Status);
+    HOST_CHECK_MSG(CheckTables() == 1100, "all tables are placed");
+    HOST_CHECK_MSG(Fallbacks == 0, "%u tables were offered to the CPU", Fallbacks);
+    Status = Place(MAX_TABLES - 1100);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && CheckTables() == MAX_TABLES, "tables fill the segment: %#x", Status);
+    HOST_CHECK_MSG(!NT_SUCCESS(Place(1)), "a full segment takes one more table");
+    HOST_CHECK(CheckTables() == MAX_TABLES);
+    Ranges1 = RangeCount();
+    ExAcquireFastMutex(&Client.GpuVaLock);
+    GpuVaFreePageTables(&Client);
+    ExReleaseFastMutex(&Client.GpuVaLock);
+    HOST_CHECK_MSG(Place(MAX_TABLES) == STATUS_SUCCESS && CheckTables() == MAX_TABLES, "freed tables make room for new ones");
+    HOST_CHECK_MSG(RangeCount() == Ranges1, "the ranges are reused");
+    Stop();
+
+    /* Less is left in the segment than another range of the first size */
+    Start(GPUVA_PAGE_TABLE_POOL_BYTES + (4ULL << 20));
+    Status = Place(1024 + 64);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && CheckTables() == 1024 + 64, "the rest of the segment is used: %#x", Status);
+    Stop();
+
+    /* The update that maps the new range fails once: nothing of it stays, and the next attempt works */
+    Start(SEGMENT_SIZE);
+    HOST_CHECK(Place(1024) == STATUS_SUCCESS);
+    FailBatch = Batches + 1;
+    BatchStatus = STATUS_DEVICE_BUSY;
+    Status = Place(1);
+    HOST_CHECK_MSG(Status == STATUS_DEVICE_BUSY, "a busy adapter is reported to the retry loop: %#x", Status);
+    HOST_CHECK_MSG(RangeCount() == 1, "%u ranges are left after the failure", RangeCount());
+    Placed = 0;
+    HOST_CHECK_MSG(Place(0) == STATUS_SUCCESS && (Placed = CheckTables()) == 1025, "%u tables after the retry", Placed);
+    Stop();
+
+    /* The adapter stops while the pool grows */
+    Start(SEGMENT_SIZE);
+    HOST_CHECK(Place(1024) == STATUS_SUCCESS);
+    StopBatch = Batches + 1;
+    Status = Place(1);
+    HOST_CHECK_MSG(!NT_SUCCESS(Status) && Batches >= StopBatch, "a stopped adapter places a table: %#x", Status);
+    HOST_CHECK_MSG(RangeCount() == 0, "%u ranges stay reserved on a stopped adapter", RangeCount());
+    Stop();
+    return HOST_CHECK_DONE();
+}

@@ -8,6 +8,9 @@ static KSAN_BYTE *Banks[] = {First, Second, 0};
 static unsigned Reports, Reads, Writes;
 static KSAN_ADDRESS Bad;
 static KSAN_BYTE Kind;
+static KCSAN_WATCH ProbeWatch;
+static KCSAN_QUEUE ProbeQueue;
+static unsigned ProbeCpu;
 
 extern int ProbeRead(const int *Address);
 extern void ProbeWrite(int *Address, int Value);
@@ -30,6 +33,10 @@ void
 KsanRaceAccess(KSAN_ADDRESS Address, KSAN_SIZE Size, unsigned Write, KSAN_ADDRESS Caller)
 {
     assert(Address && Size && Caller);
+    KCSAN_ACCESS Current = {Address, Size, Caller, ProbeCpu, Write & 1}, Other;
+    unsigned long long Sequence = ProbeWatch.Sequence;
+    if (KcsanMatch(&ProbeWatch, Sequence, &Current, &Other))
+        KcsanPublish(&ProbeQueue, Sequence, &Current, &Other);
     if (Write & 1)
         ++Writes;
     else
@@ -67,21 +74,57 @@ int main(void)
     KCSAN_ACCESS Writer = {Base, 8, 10, 0, 1};
     KCSAN_ACCESS Reader = {Base + 7, 2, 20, 1, 0}, Other;
     unsigned long long Armed = KcsanArm(&Watch, 0, &Writer);
-    assert(Armed && KcsanMatch(&Watch, Armed, &Reader, &Other));
+    assert(Armed);
+    int Matched = KcsanMatch(&Watch, Armed, &Reader, &Other);
+    assert(Matched);
     assert(Other.Caller == Writer.Caller && Other.Write);
-    assert(!KcsanMatch(&Watch, Armed, &Reader, &Other));
+    Matched = KcsanMatch(&Watch, Armed, &Reader, &Other);
+    assert(!Matched);
     Watch.Sequence = Armed + 2;
     Armed = KcsanArm(&Watch, Watch.Sequence, &Writer);
     Reader.Cpu = Writer.Cpu;
-    assert(!KcsanMatch(&Watch, Armed, &Reader, &Other));
+    Matched = KcsanMatch(&Watch, Armed, &Reader, &Other);
+    assert(!Matched);
     Reader.Cpu = 1;
     Reader.Address = Base + 8;
-    assert(!KcsanMatch(&Watch, Armed, &Reader, &Other));
+    Matched = KcsanMatch(&Watch, Armed, &Reader, &Other);
+    assert(!Matched);
     Watch.Sequence = Armed + 2;
     Writer.Write = 0;
     Reader.Address = Base;
     Armed = KcsanArm(&Watch, Watch.Sequence, &Writer);
-    assert(!KcsanMatch(&Watch, Armed, &Reader, &Other));
+    Matched = KcsanMatch(&Watch, Armed, &Reader, &Other);
+    assert(!Matched);
+    Writer.Write = 1;
+    Armed = KcsanArm(&ProbeWatch, 0, &Writer);
+    ProbeRead((const int *)Storage);
+    assert(ProbeQueue.Next == 0);
+    ProbeCpu = 1;
+    ProbeRead((const int *)(Storage + 8));
+    assert(ProbeQueue.Next == 0);
+    ProbeRead((const int *)(Storage + 4));
+    KCSAN_REPORT *Report = &ProbeQueue.Reports[0];
+    assert(ProbeQueue.Next == 1 && Report->State == 2 && Report->MatchSequence == Armed);
+    assert(Report->MatchAddress == Base + 4 && Report->Other.Address == Base);
+    assert(Report->Current.Cpu == 1 && Report->Other.Cpu == 0);
+    assert(!Report->Current.Write && Report->Other.Write && Report->Current.Caller);
+    assert(Report->Other.Caller == Writer.Caller && Report->Current.Size == 4);
+    ProbeWrite((int *)Storage, 1);
+    assert(ProbeQueue.Next == 1);
+
+    unsigned Count = sizeof(ProbeQueue.Reports) / sizeof(ProbeQueue.Reports[0]);
+    for (unsigned Index = 1; Index < Count; ++Index)
+        KcsanPublish(&ProbeQueue, Armed + Index * 4ULL, &Reader, &Writer);
+    ProbeQueue.Reports[Count - 1].State = 0;
+    KcsanPublish(&ProbeQueue, 102, &Reader, &Writer);
+    assert(ProbeQueue.Reports[Count - 1].MatchSequence == 102 && ProbeQueue.Dropped == 0);
+    KcsanPublish(&ProbeQueue, 106, &Reader, &Writer);
+    assert(ProbeQueue.Dropped == 1 && Report->MatchSequence == Armed);
+    ProbeQueue.Next = (unsigned)-1;
+    Report->State = 0;
+    KcsanPublish(&ProbeQueue, 110, &Reader, &Writer);
+    assert(Report->State == 2 && Report->MatchSequence == 110 && ProbeQueue.Next == 0);
+    puts("PASS: instrumented overlap, same-CPU exclusion, report retention, overflow and wraparound");
     puts("PASS: instrumented loads, stores and copies, pool boundaries, free/reuse, and watchpoint matching");
     return 0;
 }

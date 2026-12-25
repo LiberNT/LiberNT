@@ -10,6 +10,7 @@
 
 #include <initguid.h>
 #include <devguid.h>
+#include <devpkey.h>
 
 #define MAX_DEVICE_DISPLAYNAME_LEN 256
 
@@ -153,8 +154,9 @@ EnumHotpluggedDevices(
     SP_DEVINFO_DATA did = { 0 };
     HDEVINFO hdev;
     int idev;
-    DWORD dwCapabilities, dwSize;
-    ULONG ulStatus, ulProblem;
+    DEVPROP_BOOLEAN SafeRemovalRequired;
+    DEVPROPTYPE PropertyType;
+    ULONG ulSize, ulStatus, ulProblem;
     HTREEITEM hTreeItem;
     CONFIGRET cr;
 
@@ -179,22 +181,22 @@ EnumHotpluggedDevices(
         if (cr != CR_SUCCESS)
             continue;
 
-        dwCapabilities = 0,
-        dwSize = sizeof(dwCapabilities);
-        cr = CM_Get_DevNode_Registry_Property(did.DevInst,
-                                              CM_DRP_CAPABILITIES,
-                                              NULL,
-                                              &dwCapabilities,
-                                              &dwSize,
-                                              0);
+        SafeRemovalRequired = DEVPROP_FALSE;
+        PropertyType = DEVPROP_TYPE_EMPTY;
+        ulSize = sizeof(SafeRemovalRequired);
+        cr = CM_Get_DevNode_PropertyW(did.DevInst,
+                                      &DEVPKEY_Device_SafeRemovalRequired,
+                                      &PropertyType,
+                                      (PBYTE)&SafeRemovalRequired,
+                                      &ulSize,
+                                      0);
         if (cr != CR_SUCCESS)
             continue;
 
         /* Add devices that require safe removal to the device tree */
-        if ( (dwCapabilities & CM_DEVCAP_REMOVABLE) &&
-            !(dwCapabilities & CM_DEVCAP_DOCKDEVICE) &&
-            !(dwCapabilities & CM_DEVCAP_SURPRISEREMOVALOK) &&
-            ((dwCapabilities & CM_DEVCAP_EJECTSUPPORTED) || (ulStatus & DN_DISABLEABLE)) &&
+        if (PropertyType == DEVPROP_TYPE_BOOLEAN &&
+            ulSize == sizeof(SafeRemovalRequired) &&
+            SafeRemovalRequired != DEVPROP_FALSE &&
             ulProblem == 0)
         {
             hTreeItem = InsertDeviceTreeItem(TVI_ROOT,

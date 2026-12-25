@@ -51,18 +51,32 @@ int main(void)
     static VPB Mounted, Other;
     static DEVICE_OBJECT Device;
     static IRP_CONTEXT IrpContext;
+    const ULONG PendingState = VCB_STATE_FLAG_VOLUME_DIRTY | VCB_STATE_FLAG_LOCKED;
     BOOLEAN Marked;
 
     Mounted.RealDevice = &Device;
     Device.Vpb = &Mounted;
     Vcb.Vpb = &Mounted;
-    Vcb.VcbState = VCB_STATE_FLAG_VOLUME_DIRTY | VCB_STATE_FLAG_LOCKED;
+    Vcb.VcbState = PendingState;
 
-    HostAtomicWatch((PVOID)&Vcb.VcbState);
+    KeInitializeTimer(&Vcb.CleanVolumeTimer);
+    KeInitializeDpc(&Vcb.CleanVolumeDpc, FatCleanVolumeDpc, &Vcb);
+    HostPoolFailAfter = 0;
     HostIrql = DISPATCH_LEVEL;
     FatCleanVolumeDpc(&Vcb.CleanVolumeDpc, &Vcb, NULL, NULL);
     HostIrql = PASSIVE_LEVEL;
-    Check("the clean-volume DPC", Vcb.VcbState, VCB_STATE_FLAG_LOCKED);
+    HOST_CHECK(HostPoolFailAfter == -1);
+    HOST_CHECK(HostQueuedWorkItems() == 0);
+    HOST_CHECK(Vcb.VcbState == PendingState);
+    HOST_CHECK(HostTimerSet(&Vcb.CleanVolumeTimer));
+
+    HostAtomicWatch((PVOID)&Vcb.VcbState);
+    if (HostTimerSet(&Vcb.CleanVolumeTimer))
+    {
+        HostExpireTimer(&Vcb.CleanVolumeTimer);
+        HostRunDpc(&Vcb.CleanVolumeDpc);
+    }
+    Check("queuing cleanup before the flush completes", Vcb.VcbState, PendingState);
     HOST_CHECK_MSG(HostQueuedWorkItems() == 1, "the clean-volume DPC queued %u work items", (unsigned)HostQueuedWorkItems());
 
     HostAtomicWatch(&Device.Flags);
@@ -73,16 +87,16 @@ int main(void)
     Device.Vpb = &Other;
     HostAtomicWatch((PVOID)&Vcb.VcbState);
     Marked = FatMarkDevForVerifyIfVcbMounted(&Vcb);
-    Check("marking a volume that left its device", Vcb.VcbState, VCB_STATE_FLAG_LOCKED | VCB_STATE_VPB_NOT_ON_DEVICE);
+    Check("marking a volume that left its device", Vcb.VcbState, PendingState | VCB_STATE_VPB_NOT_ON_DEVICE);
     HOST_CHECK(!Marked);
 
     FatToggleMediaEjectDisable(&IrpContext, &Vcb, TRUE);
     FatToggleMediaEjectDisable(&IrpContext, &Vcb, TRUE);
     Check("preventing the removal twice", Vcb.VcbState,
-          VCB_STATE_FLAG_LOCKED | VCB_STATE_VPB_NOT_ON_DEVICE | VCB_STATE_FLAG_REMOVAL_PREVENTED);
+          PendingState | VCB_STATE_VPB_NOT_ON_DEVICE | VCB_STATE_FLAG_REMOVAL_PREVENTED);
     HOST_CHECK_MSG(EjectRequests == 1, "preventing the removal twice sent %d requests", EjectRequests);
     FatToggleMediaEjectDisable(&IrpContext, &Vcb, FALSE);
-    Check("allowing the removal", Vcb.VcbState, VCB_STATE_FLAG_LOCKED | VCB_STATE_VPB_NOT_ON_DEVICE);
+    Check("allowing the removal", Vcb.VcbState, PendingState | VCB_STATE_VPB_NOT_ON_DEVICE);
     HOST_CHECK_MSG(EjectRequests == 2, "allowing the removal sent %d requests", EjectRequests - 1);
     return HOST_CHECK_DONE();
 }

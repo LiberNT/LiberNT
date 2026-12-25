@@ -175,7 +175,8 @@ typedef struct _PS_CREATE_NOTIFY_INFO {
     _In_ ULONG Flags;
     _ANONYMOUS_STRUCT struct {
       _In_ ULONG FileOpenNameAvailable:1;
-      _In_ ULONG Reserved:31;
+      _In_ ULONG IsSubsystemProcess:1;
+      _In_ ULONG Reserved:30;
     } DUMMYSTRUCTNAME;
   } DUMMYUNIONNAME;
   _In_ HANDLE ParentProcessId;

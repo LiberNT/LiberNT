@@ -7,6 +7,7 @@ add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/winreg.idl)
 add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/wine/plugplay.idl)
 
 list(APPEND SOURCE
+    compositor.c
     devnodes.c
     environment.c
     notify.c

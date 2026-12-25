@@ -404,6 +404,10 @@ int reg_export(int argc, WCHAR *argvW[])
 
     RegCloseKey(hkey);
 
+#ifdef __LIBERNT__
+    if (!ret)
+        output_message(STRING_SUCCESS);
+#endif
     return ret;
 
 invalid:

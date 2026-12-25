@@ -7,6 +7,7 @@ list(APPEND SOURCE
     composition.cpp
     editsession.cpp
     inputmode.cpp
+    inputmodefocus.cpp
     keyroute.cpp
     langbar.cpp
     langbarmgr.cpp

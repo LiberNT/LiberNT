@@ -238,8 +238,8 @@ KiDispatchExceptionToUser(
     TrapFrame->SegGs = KGDT64_R3_DATA | RPL_MASK;
     TrapFrame->SegSs = KGDT64_R3_DATA | RPL_MASK;
 
-    /* The dispatcher runs without the alignment checking the faulting code asked for */
-    TrapFrame->EFlags &= ~EFLAGS_ALIGN_CHECK;
+    /* The dispatcher runs without the alignment checking and single stepping the faulting code asked for */
+    TrapFrame->EFlags &= ~(EFLAGS_ALIGN_CHECK | EFLAGS_TF);
 
     TrapFrame->Rip = (ULONG64)KeUserExceptionDispatcher;
     KiInstrumentTrapFrame(TrapFrame);

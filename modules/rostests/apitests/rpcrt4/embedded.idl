@@ -99,6 +99,8 @@ interface EmbeddedPointers
     long SetValues([in] handle_t Binding, [in] unsigned long Count, [in, size_is(Count)] TAGGED_VALUE *Values);
     long SumArrays([in] handle_t Binding, [in] SIZED_ARRAYS *Arrays);
     long SetInfo([in] handle_t Binding, [in] unsigned long Class, [in, switch_is(Class)] INFO *Info);
+    long SetNamedInfo([in] handle_t Binding, [in, string] wchar_t *Name, [in] unsigned long Class,
+                      [in, switch_is(Class)] INFO *Info);
     long QueryInfo([in] handle_t Binding, [in] unsigned long Class, [out, switch_is(Class)] INFO **Info);
     long QueryDomains([in] handle_t Binding, [in] unsigned long Count, [out] DOMAIN_LIST **List);
     long QueryDisplay([in] handle_t Binding, [in] unsigned long Count, [out] DISPLAY_BUFFER *Buffer);

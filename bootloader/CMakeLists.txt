@@ -112,6 +112,14 @@ if(ARCH STREQUAL "ppc")
     list(APPEND BOOTGUI_FIRMWARE_SOURCE
         ofw/console.c)
 else()
+    option(UEFI_MIRROR_FIRMWARE_SERIAL
+        "Enable UEFI serial output including fallback without COM1 (slow on phantom UARTs)" OFF)
+    if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
+        set_property(SOURCE uefi/serial.c APPEND PROPERTY COMPILE_DEFINITIONS UEFI_DIRECT_COM1)
+    endif()
+    if(UEFI_MIRROR_FIRMWARE_SERIAL)
+        set_property(SOURCE uefi/serial.c APPEND PROPERTY COMPILE_DEFINITIONS UEFI_MIRROR_FIRMWARE_SERIAL)
+    endif()
     list(APPEND BOOTLIB_SOURCE
         net/udplog.c
         net/uefinet_hw.c

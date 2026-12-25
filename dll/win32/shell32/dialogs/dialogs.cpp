@@ -779,6 +779,7 @@ static void FillList(HWND hCb, LPWSTR pszLatest, UINT cchStr, BOOL fShowDefault)
      */
     if (pszLatest)
     {
+        StrTrimW(pszLatest, L" ");
         cchLatest = wcslen(pszLatest);
         if (cchStr < cchLatest + 2 + 1)
         {

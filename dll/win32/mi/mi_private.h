@@ -97,6 +97,13 @@ typedef enum _MI_Type
     MI_ARRAY = 16
 } MI_Type;
 
+#define MI_FLAG_PROPERTY (1 << 2)
+#define MI_FLAG_ENABLEOVERRIDE (1 << 7)
+#define MI_FLAG_DISABLEOVERRIDE (1 << 8)
+#define MI_FLAG_RESTRICTED (1 << 9)
+#define MI_FLAG_TOSUBCLASS (1 << 10)
+#define MI_OPERATIONFLAGS_REPORT_OPERATION_STARTED 0x0200
+
 #define MI_FLAG_KEY (1 << 12)
 #define MI_FLAG_READONLY (1 << 21)
 #define MI_FLAG_NULL (1 << 29)
@@ -243,6 +250,41 @@ struct _MI_Instance
     ptrdiff_t reserved[4];
 };
 
+typedef struct _MI_QualifierSetFT
+{
+    MI_Result (MI_CALL *GetQualifierCount)(const MI_QualifierSet *self, MI_Uint32 *count);
+    MI_Result (MI_CALL *GetQualifierAt)(const MI_QualifierSet *self, MI_Uint32 index, const MI_Char **name,
+                                        MI_Type *qualifierType, MI_Uint32 *qualifierFlags, MI_Value *qualifierValue);
+    MI_Result (MI_CALL *GetQualifier)(const MI_QualifierSet *self, const MI_Char *name, MI_Type *qualifierType,
+                                      MI_Uint32 *qualifierFlags, MI_Value *qualifierValue, MI_Uint32 *index);
+} MI_QualifierSetFT;
+
+struct _MI_QualifierSet
+{
+    MI_Uint64 reserved1;
+    ptrdiff_t reserved2;
+    const MI_QualifierSetFT *ft;
+};
+
+typedef struct _MI_ParameterSetFT
+{
+    MI_Result (MI_CALL *GetMethodReturnType)(const MI_ParameterSet *self, MI_Type *returnType,
+                                             MI_QualifierSet *qualifierSet);
+    MI_Result (MI_CALL *GetParameterCount)(const MI_ParameterSet *self, MI_Uint32 *count);
+    MI_Result (MI_CALL *GetParameterAt)(const MI_ParameterSet *self, MI_Uint32 index, const MI_Char **name,
+                                        MI_Type *parameterType, MI_Char **referenceClass,
+                                        MI_QualifierSet *qualifierSet);
+    MI_Result (MI_CALL *GetParameter)(const MI_ParameterSet *self, const MI_Char *name, MI_Type *parameterType,
+                                      MI_Char **referenceClass, MI_QualifierSet *qualifierSet, MI_Uint32 *index);
+} MI_ParameterSetFT;
+
+struct _MI_ParameterSet
+{
+    MI_Uint64 reserved1;
+    ptrdiff_t reserved2;
+    const MI_ParameterSetFT *ft;
+};
+
 typedef struct _MI_ClassFT
 {
     MI_Result (MI_CALL *GetClassName)(const MI_Class *self, const MI_Char **className);
@@ -267,6 +309,15 @@ typedef struct _MI_ClassFT
     MI_Result (MI_CALL *Clone)(const MI_Class *self, MI_Class **newClass);
 } MI_ClassFT;
 
+struct _MI_Class
+{
+    const MI_ClassFT *ft;
+    const MI_ClassDecl *classDecl;
+    const MI_Char *namespaceName;
+    const MI_Char *serverName;
+    ptrdiff_t reserved[4];
+};
+
 typedef void (MI_CALL *MI_OperationCallback_Instance)(MI_Operation *operation, void *callbackContext,
                                                       const MI_Instance *instance, MI_Boolean moreResults,
                                                       MI_Result resultCode, const MI_Char *errorString,
@@ -278,6 +329,13 @@ typedef void (MI_CALL *MI_OperationCallback_Class)(MI_Operation *operation, void
                                                    const MI_Instance *errorDetails,
                                                    MI_Result (MI_CALL *resultAcknowledgement)(MI_Operation *operation));
 
+typedef void (MI_CALL *MI_OperationCallback_Indication)(MI_Operation *Operation, void *CallbackContext,
+                                                        const MI_Instance *Instance, const MI_Char *Bookmark,
+                                                        const MI_Char *MachineID, MI_Boolean MoreResults,
+                                                        MI_Result ResultCode, const MI_Char *ErrorString,
+                                                        const MI_Instance *ErrorDetails,
+                                                        MI_Result (MI_CALL *ResultAcknowledgement)(MI_Operation *));
+
 typedef struct _MI_OperationCallbacks
 {
     void *callbackContext;
@@ -286,7 +344,7 @@ typedef struct _MI_OperationCallbacks
     void *writeMessage;
     void *writeProgress;
     MI_OperationCallback_Instance instanceResult;
-    void *indicationResult;
+    MI_OperationCallback_Indication indicationResult;
     MI_OperationCallback_Class classResult;
     void *streamedParameterResult;
 } MI_OperationCallbacks;

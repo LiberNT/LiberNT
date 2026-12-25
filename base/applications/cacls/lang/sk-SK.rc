@@ -5,7 +5,8 @@ LANGUAGE LANG_SLOVAK, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "Zobrazí alebo zmení zoznamy prístupových práv (Access Control List) súborov.\n\n\
-CACLS názov_súboru [/T] [/E] [/C] [/G používateľ:povolenia [...]]\n\
+CACLS názov_súboru [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+                   [/G používateľ:povolenia [...]]\n\
                    [/R používateľ [...]] [/P používateľ:povolenia [...]]\n\
                    [/D používateľ [...]]\n\
     názov_súboru   Zobrazí zoznamy ACL.\n\
@@ -13,6 +14,11 @@ CACLS názov_súboru [/T] [/E] [/C] [/G používateľ:povolenia [...]]\n\
                    v aktuálnom adresári a vo všetkých podadresároch.\n\
     /E             Upraví zoznam ACL namiesto jeho nahradenia.\n\
     /C             Pokračovanie pri chybách odmietnutia prístupu.\n\
+    /M             Pracuje so zväzkami pripojenými do priečinkov.\n\
+    /L             Pracuje so samotným symbolickým odkazom, nie s jeho cieľom.\n\
+    /S             Zobrazí zoznamy ACL ako reťazce SDDL.\n\
+    /S:SDDL        Nahradí zoznamy ACL zoznamom z reťazca SDDL\n\
+                   (nie spolu s /E, /G, /R, /P, /D).\n\
     /G používateľ:povolenia\n\
                    Udelí špecifikovanému používateľovi prístupové práva.\n\
                    Povolenia môžu byť: R  čítanie\n\
@@ -37,16 +43,18 @@ Skratky:\n\
     OI - Objektové dedenie.\n\
          ACE bude zdedené po súboroch.\n\
     IO - Iba zdediť.\n\
-         ACE sa neaplikuje na aktuálny súbor alebo adresár.\n"
+         ACE sa neaplikuje na aktuálny súbor alebo adresár.\n\
+    NP - Nešíriť ďalej.\n\
+         ACE zdedia iba priami potomkovia.\n\
+    ID - Zdedené.\n\
+         ACE pochádza z nadradeného adresára.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(špeciálny prístup:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -75,4 +83,12 @@ Skratky:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Doména konta sa nenašla>"
+    IDS_NO_ACL "Nie sú nastavené žiadne povolenia. Všetci používatelia majú úplnú kontrolu."
+    IDS_PROCESSED_FILE "spracovaný súbor: "
+    IDS_PROCESSED_DIR "spracovaný adresár: "
+    IDS_ARE_YOU_SURE "Ste si istý (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Neplatné argumenty."
 END

@@ -8,6 +8,9 @@
 #include <apitest.h>
 #include <windows.h>
 #include <libernt/dwmframe.h>
+#include <libernt/dwmprof.h>
+
+#include "wallpaper.h"
 
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 
@@ -188,6 +191,184 @@ Done:
     if (Open)
         SetPropW(Desktop, DWM_PROP_OPEN_TRANSITION, Open);
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);
+}
+
+typedef HRESULT (WINAPI *PFN_TRACE_START)(ULONG *);
+typedef HRESULT (WINAPI *PFN_TRACE_STOP)(ULONG, DPT_SNAPSHOT *, ULONG);
+
+#define WALLPAPER_LEVEL 0x3A
+
+/* What the compositor uploads in a few frames of a closing window, in screens; no window is repainted meanwhile */
+static double
+UploadedScreens(PFN_TRACE_START Start, PFN_TRACE_STOP Stop, PFN_DWM_FLUSH pFlush, PCWSTR Wallpaper, ULONGLONG *Frames)
+{
+    static DPT_SNAPSHOT Snapshot;
+    double Screen = (double)GetSystemMetrics(SM_CXVIRTUALSCREEN) * GetSystemMetrics(SM_CYVIRTUALSCREEN) * sizeof(ULONG);
+    ULONG Session = 0, Frame;
+    HRESULT hr;
+
+    *Frames = 0;
+    hr = Start(&Session);
+    ok(hr == S_OK, "DwmProfileStartCapture returned %#lx\n", hr);
+    if (FAILED(hr))
+        return 0.0;
+    if (Wallpaper)
+        ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Wallpaper, 0), "The wallpaper could not be set\n");
+    for (Frame = 0; Frame < 4; ++Frame)
+        ok_hr(pFlush(), S_OK);
+    ZeroMemory(&Snapshot, sizeof(Snapshot));
+    hr = Stop(Session, &Snapshot, sizeof(Snapshot));
+    ok(SUCCEEDED(hr) && (Snapshot.Available & 1), "DwmProfileStopCapture returned %#lx, domains %#lx\n", hr,
+       Snapshot.Available);
+    *Frames = Snapshot.Domain[0].Counter[DPT_BEGIN].Completed;
+    return Snapshot.Domain[0].Counter[DPT_CPU_UPLOAD].Bytes / Screen;
+}
+
+/* A value that does not exist reads as absent, every other failure as an error */
+static BOOL
+ReadDesktopSetting(HKEY Key, PCWSTR Name, PWSTR Value, DWORD Bytes, BOOL *Present)
+{
+    DWORD Type = REG_NONE, Size = Bytes - sizeof(WCHAR);
+    LONG Error = RegQueryValueExW(Key, Name, NULL, &Type, (PBYTE)Value, &Size);
+
+    *Present = Error == ERROR_SUCCESS;
+    ok(Error == ERROR_FILE_NOT_FOUND || (Error == ERROR_SUCCESS && Type == REG_SZ),
+       "%ls could not be read, error %ld, type %lu\n", Name, Error, Type);
+    return Error == ERROR_FILE_NOT_FOUND || (Error == ERROR_SUCCESS && Type == REG_SZ);
+}
+
+static VOID
+WriteDesktopSetting(HKEY Key, PCWSTR Name, PCWSTR Value)
+{
+    LONG Error;
+
+    if (Value)
+        Error = RegSetValueExW(Key, Name, 0, REG_SZ, (const BYTE *)Value, (lstrlenW(Value) + 1) * sizeof(WCHAR));
+    else
+        Error = RegDeleteValueW(Key, Name);
+    ok(Error == ERROR_SUCCESS, "%ls could not be %ls, error %ld\n", Name, Value ? L"written" : L"removed", Error);
+}
+
+static VOID
+RestoreDesktopProp(HWND Desktop, PCWSTR Name, HANDLE Value)
+{
+    if (Value)
+        SetPropW(Desktop, Name, Value);
+    else
+        RemovePropW(Desktop, Name);
+}
+
+static VOID
+CheckClosingUploads(PFN_TRACE_START Start, PFN_TRACE_STOP Stop, PFN_DWM_FLUSH pFlush, PCWSTR Wallpaper)
+{
+    POINT Probe = { GetSystemMetrics(SM_CXSCREEN) - 40, 40 };
+    HWND Desktop = GetDesktopWindow(), Face, Cover;
+    ULONGLONG Frames;
+    double Screens;
+    COLORREF Color;
+    HDC Dc;
+
+    Face = CloseFace();
+    ok(Face != NULL, "The window could not be created\n");
+    if (!Face)
+        return;
+    ok_hr(pFlush(), S_OK);
+    ShowWindow(Face, SW_HIDE);
+    ok_hr(pFlush(), S_OK);
+    ok_hr(pFlush(), S_OK);
+    Screens = UploadedScreens(Start, Stop, pFlush, NULL, &Frames);
+    ok(Frames != 0, "The closing window was not drawn\n");
+    ok(Screens < 1.0, "%I64u frames of a closing window uploaded the unchanged wallpaper, %.2f screens\n", Frames,
+       Screens);
+
+    Screens = UploadedScreens(Start, Stop, pFlush, Wallpaper, &Frames);
+    ok(Screens >= 1.0, "%I64u frames after the wallpaper was set uploaded %.2f screens\n", Frames, Screens);
+    Cover = WindowFromPoint(Probe);
+    ok(Cover == Desktop, "Window %p covers the wallpaper at %ld,%ld\n", Cover, Probe.x, Probe.y);
+    Dc = GetDC(NULL);
+    Color = GetPixel(Dc, Probe.x, Probe.y);
+    ReleaseDC(NULL, Dc);
+    ok(Color == RGB(WALLPAPER_LEVEL, WALLPAPER_LEVEL, WALLPAPER_LEVEL), "The desktop shows 0x%06lx, not the new wallpaper\n",
+       Color);
+
+    SetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_PROGRESS, (HANDLE)(ULONG_PTR)(1000 + 1));
+    ok_hr(pFlush(), S_OK);
+    DestroyWindow(Face);
+    ok_hr(pFlush(), S_OK);
+}
+
+START_TEST(close_transition_wallpaper)
+{
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll"), Profiler = LoadLibraryW(L"dwmprof.dll");
+    PFN_DWM_FLUSH pFlush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
+    PFN_TRACE_START Start = Profiler ? (PFN_TRACE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
+    PFN_TRACE_STOP Stop = Profiler ? (PFN_TRACE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
+    HWND Desktop = GetDesktopWindow(), Shell = GetShellWindow();
+    HANDLE Open = GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION), Close = GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION);
+    HANDLE Progress = GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_PROGRESS);
+    ANIMATIONINFO Saved = { sizeof(Saved) }, Animate = { sizeof(Animate), 1 };
+    WCHAR Previous[MAX_PATH] = L"", Folder[MAX_PATH], Path[MAX_PATH], Style[16] = L"", Tile[16] = L"";
+    BOOL StylePresent = FALSE, TilePresent = FALSE;
+    WNDCLASSW Class = { 0 };
+    HKEY Key = NULL;
+    DWORD Length;
+
+    if (!pFlush || !Start || !Stop)
+    {
+        skip("The compositor has no presentation trace\n");
+    }
+    else if (!SystemParametersInfoW(SPI_GETANIMATION, sizeof(Saved), &Saved, 0) ||
+             !SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Previous), Previous, 0) ||
+             RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) !=
+                 ERROR_SUCCESS ||
+             !ReadDesktopSetting(Key, L"WallpaperStyle", Style, sizeof(Style), &StylePresent) ||
+             !ReadDesktopSetting(Key, L"TileWallpaper", Tile, sizeof(Tile), &TilePresent))
+    {
+        ok(FALSE, "The desktop settings could not be read, error %lu\n", GetLastError());
+    }
+    else if ((Length = GetTempPathW(_countof(Folder), Folder)) == 0 || Length >= _countof(Folder) ||
+             !GetTempFileNameW(Folder, L"dwm", 0, Path))
+    {
+        ok(FALSE, "No temporary file for the wallpaper, error %lu\n", GetLastError());
+    }
+    else
+    {
+        WriteDesktopSetting(Key, L"WallpaperStyle", L"10");
+        WriteDesktopSetting(Key, L"TileWallpaper", L"0");
+        ok(WriteSolidWallpaper(Path, WALLPAPER_LEVEL), "%ls could not be written, error %lu\n", Path, GetLastError());
+
+        ok(SystemParametersInfoW(SPI_SETANIMATION, sizeof(Animate), &Animate, 0), "The animations could not be enabled\n");
+        RemovePropW(Desktop, DWM_PROP_OPEN_TRANSITION);
+        SetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION, (HANDLE)(ULONG_PTR)DWM_OPEN_TRANSITION_PACK(950, 160));
+        SetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_PROGRESS, (HANDLE)(ULONG_PTR)(500 + 1));
+        Class.lpfnWndProc = CloseWndProc;
+        Class.hInstance = GetModuleHandleW(NULL);
+        Class.lpszClassName = L"DwmCloseTransition";
+        RegisterClassW(&Class);
+        /* The shell's window paints the wallpaper itself and would hide what the compositor draws */
+        if (Shell)
+            ShowWindow(Shell, SW_HIDE);
+
+        CheckClosingUploads(Start, Stop, pFlush, Path);
+
+        UnregisterClassW(L"DwmCloseTransition", GetModuleHandleW(NULL));
+        RestoreDesktopProp(Desktop, DWM_PROP_CLOSE_TRANSITION_PROGRESS, Progress);
+        RestoreDesktopProp(Desktop, DWM_PROP_CLOSE_TRANSITION, Close);
+        RestoreDesktopProp(Desktop, DWM_PROP_OPEN_TRANSITION, Open);
+        ok(SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0), "The animations could not be restored\n");
+        WriteDesktopSetting(Key, L"WallpaperStyle", StylePresent ? Style : NULL);
+        WriteDesktopSetting(Key, L"TileWallpaper", TilePresent ? Tile : NULL);
+        ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Previous, 0), "The wallpaper could not be restored\n");
+        if (Shell)
+            ShowWindow(Shell, SW_SHOWNA);
+        ok(DeleteFileW(Path), "%ls could not be deleted, error %lu\n", Path, GetLastError());
+    }
+    if (Key)
+        RegCloseKey(Key);
+    if (Profiler)
+        FreeLibrary(Profiler);
+    if (DwmApi)
+        FreeLibrary(DwmApi);
 }
 
 #define EXIT_ENV L"DWMSTACK_CLOSE_EXIT"

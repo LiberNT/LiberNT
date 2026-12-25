@@ -7,5 +7,26 @@
 
 #pragma once
 
+FORCEINLINE
+PVPB
+NtfsTakeDismountVpb(_Inout_ PVolumeContextBlock VolCB,
+                    _Inout_ PFileContextBlock FileCB)
+{
+    PVPB NewVpb;
+
+    ASSERT(VolCB->VolumeStateMutex.Owner == KeGetCurrentThread());
+    ASSERT(FileCB->IsVolumeOpen);
+    if (!FileCB->DismountedVolume)
+        return NULL;
+
+    ASSERT(VolCB->Dismounted);
+    NewVpb = VolCB->DismountVpb;
+    ASSERT(NewVpb != NULL);
+    VolCB->DismountVpb = NULL;
+    FileCB->DismountedVolume = FALSE;
+    return NewVpb;
+}
+
 VOID
-NtfsCompleteDismount(_In_ PDEVICE_OBJECT VolumeDeviceObject);
+NtfsCompleteDismount(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                      _Inout_ PVPB NewVpb);

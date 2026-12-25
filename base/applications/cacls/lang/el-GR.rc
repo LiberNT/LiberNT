@@ -3,13 +3,19 @@ LANGUAGE LANG_GREEK, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "Εμφανίζει ή τροποποιεί τις access control lists (ACLs) των αρχείων\n\n\
-CACLS όνομα_αρχείου [/T] [/E] [/C] [/G χρήστης:άδειες [...]] [/R χρήστης [...]]\n\
+CACLS όνομα_αρχείου [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G χρήστης:άδειες [...]] [/R χρήστης [...]]\n\
                [/P χρήστης:άδειες [...]] [/D χρήστης [...]]\n\
    filename      Εμφανίζει τις ACLs.\n\
    /T            Αλλάζει τις ACLs των συγκκριμένων αρχείων στο\n\
                  συγκεκριμένο φάκελο και σε όλους τους υποφακέλους.\n\
    /E            Επεξεργάζεται την ACL αντίνα την αντικαταστήσει.n\
    /C            Συνεχίζει και σε περίπτωση σφάλματος μη πρόσβασης.\n\
+   /M            Εργασία με τους τόμους που είναι προσαρτημένοι σε φακέλους.\n\
+   /L            Εργασία με την ίδια τη συμβολική σύνδεση, όχι με τον προορισμό της.\n\
+   /S            Εμφανίζει τις ACL ως συμβολοσειρές SDDL.\n\
+   /S:SDDL       Αντικαθιστά τις ACL με εκείνη της συμβολοσειράς SDDL\n\
+                 (όχι μαζί με /E, /G, /R, /P, /D).\n\
    /G χρήστης:άδειες  Δίνει δικαιώματα στο χρήστη.\n\
                  Οι άδειες μπορεί αν είναι: R  Ανάγνωση\n\
                               W  Εγγραφή\n\
@@ -32,16 +38,18 @@ Abbreviations:\n\
    OI - Object Inherit.\n\
         The ACE will be inherited by files.\n\
    IO - Inherit Only.\n\
-        Το ACE δεν υφίσταται για αυτό το αρχείο/κατάλογο.\n"
+        Το ACE δεν υφίσταται για αυτό το αρχείο/κατάλογο.\n\
+   NP - Χωρίς διάδοση.\n\
+        Μόνο τα άμεσα θυγατρικά κληρονομούν την ACE.\n\
+   ID - Κληρονομημένη.\n\
+        Η ACE προέρχεται από τον γονικό κατάλογο.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(ειδική άδεια:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -70,4 +78,12 @@ Abbreviations:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Ο τομέας του λογαριασμού δεν βρέθηκε>"
+    IDS_NO_ACL "Δεν έχουν οριστεί δικαιώματα. Όλοι οι χρήστες έχουν πλήρη έλεγχο."
+    IDS_PROCESSED_FILE "επεξεργασμένο αρχείο: "
+    IDS_PROCESSED_DIR "επεξεργασμένος κατάλογος: "
+    IDS_ARE_YOU_SURE "Είστε βέβαιοι (Y/N);"
+    IDS_INVALID_ARGUMENTS "Μη έγκυρα ορίσματα."
 END

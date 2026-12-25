@@ -1248,6 +1248,9 @@ static unsigned char get_parameter_fc( const var_t *var, int is_return, unsigned
 #endif
                 *flags |= MustFree | IsSimpleRef;
                 *typestring_offset = ref->typestring_offset;
+#ifdef __LIBERNT__
+                if (var->union_typestring_offset) *typestring_offset = var->union_typestring_offset;
+#endif
                 if (!is_in && is_out) server_size = type_memsize( ref );
                 break;
             case TGT_ARRAY:
@@ -4103,6 +4106,17 @@ static void process_tfs_iface(type_t *iface, FILE *file, int indent, unsigned in
                 current_arg = var;
                 var->typestring_offset = write_type_tfs( file, var->attrs, TRUE, var->declspec.type, var->name,
                                                          TYPE_CONTEXT_TOPLEVELPARAM, offset );
+#ifdef __LIBERNT__
+                /* The next parameter with this union overwrites the offset in the type */
+                var->union_typestring_offset = 0;
+                if (is_ptr( var->declspec.type ))
+                {
+                    const type_t *ref = type_pointer_get_ref_type( var->declspec.type );
+
+                    if (typegen_detect_type( ref, var->attrs, TDT_ALL_TYPES ) == TGT_UNION)
+                        var->union_typestring_offset = ref->typestring_offset;
+                }
+#endif
             }
             break;
 
@@ -4896,7 +4910,11 @@ static void write_remoting_arg(FILE *file, int indent, const var_t *func, const 
                 else if (type_get_type(ref) == TYPE_ENCAPSULATED_UNION)
                     type_str = "EncapsulatedUnion";
 
+#ifdef __LIBERNT__
+                start_offset = var->union_typestring_offset ? var->union_typestring_offset : ref->typestring_offset;
+#else
                 start_offset = ref->typestring_offset;
+#endif
             }
 
             print_phase_function(file, indent, type_str, local_var_prefix,

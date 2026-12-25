@@ -198,7 +198,7 @@ static void test_pick_folder(LPCWSTR parent, LPCWSTR name, LPCWSTR expected)
     hr = IFileOpenDialog_Show(pfod, NULL);
     ok_hex(hr, S_OK);
     ok_int(g_extra_window, FALSE);
-    todo_ros ok_int(events.changes, 2);
+    ok_int(events.changes, 2);
     if (events.navigated)
     {
         ok(!lstrcmpiW(events.navigated, expected), "Navigated to %ls, expected %ls\n", events.navigated, expected);

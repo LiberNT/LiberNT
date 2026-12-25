@@ -73,6 +73,41 @@ static const INHERITANCE_CASE Cases[] =
         { { 0x03, 0x000f000f, SidWorld } },
         { { 0x00, 0x000f0003, SidWorld } }
     },
+    {
+        L"D:(A;;GA;;;WD)(A;OICI;GA;;;CO)",
+        { { 0x00, 0x000f000f, SidObjectOwner }, { 0x0b, 0x000f000f, SidCreatorOwner } },
+        { { 0x00, 0x000f0003, SidObjectOwner } }
+    },
+    {
+        L"D:(A;;GA;;;WD)(A;OICIIO;0xf000f;;;CO)",
+        { { 0x00, 0x000f000f, SidObjectOwner }, { 0x0b, 0x000f000f, SidCreatorOwner } },
+        { { 0x00, 0x000f0003, SidObjectOwner } }
+    },
+    {
+        L"D:(A;;GA;;;WD)(A;OICIIO;0xf000f;;;WD)",
+        { { 0x03, 0x000f000f, SidWorld } },
+        { { 0x00, 0x000f0003, SidWorld } }
+    },
+    {
+        L"D:(A;;GA;;;WD)(A;CI;0xf000f;;;CO)",
+        { { 0x00, 0x000f000f, SidObjectOwner }, { 0x0a, 0x000f000f, SidCreatorOwner } },
+        { { 0 } }
+    },
+    {
+        L"D:(A;;GA;;;WD)(A;OICINP;0xf000f;;;CO)",
+        { { 0x00, 0x000f000f, SidObjectOwner } },
+        { { 0 } }
+    },
+    {
+        L"D:(A;OICI;0x1f000f;;;WD)",
+        { { 0x03, 0x000f000f, SidWorld } },
+        { { 0 } }
+    },
+    {
+        L"D:(A;;GA;;;WD)(A;OICIIO;0x31f000f;;;WD)",
+        { { 0x00, 0x000f000f, SidWorld }, { 0x0b, 0x031f000f, SidWorld } },
+        { { 0 } }
+    },
 };
 
 static
@@ -153,6 +188,232 @@ CheckDacl(
     }
 }
 
+static
+VOID
+TestExplicitMasks(VOID)
+{
+    static const EXPECTED_ACE Expected[MAX_ACES] = { { 0x00, 0x000f000f, SidWorld }, { 0x0b, 0x031f000f, SidWorld } };
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PSECURITY_DESCRIPTOR Descriptor;
+    HANDLE Directory;
+    NTSTATUS Status;
+    BOOL Ret;
+
+    Ret = ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;0x31f000f;;;WD)(A;OICIIO;0x31f000f;;;WD)",
+                                                               SDDL_REVISION_1, &Descriptor, NULL);
+    ok(Ret, "The descriptor was not converted: %lu\n", GetLastError());
+    if (!Ret)
+        return;
+
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, Descriptor);
+    Status = NtCreateDirectoryObject(&Directory, DIRECTORY_ALL_ACCESS, &ObjectAttributes);
+    ok(Status == STATUS_SUCCESS, "The directory was not created: 0x%lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        CheckDacl(Directory, Expected, 0, "created directory");
+        Status = NtSetSecurityObject(Directory, DACL_SECURITY_INFORMATION, Descriptor);
+        ok(Status == STATUS_SUCCESS, "The descriptor was not set: 0x%lx\n", Status);
+        CheckDacl(Directory, Expected, 0, "changed directory");
+        NtClose(Directory);
+    }
+    LocalFree(Descriptor);
+}
+
+static
+VOID
+CheckAuditMasks(
+    _In_ HANDLE Object,
+    _In_ const EXPECTED_ACE *Expected,
+    _In_ PCSTR What)
+{
+    UCHAR Buffer[1024];
+    PSECURITY_DESCRIPTOR Descriptor = Buffer;
+    PSYSTEM_AUDIT_ACE Ace;
+    BOOLEAN Present = FALSE, Defaulted;
+    PACL Sacl = NULL;
+    ULONG Length, Count, i;
+    NTSTATUS Status;
+
+    for (Count = 0; Count < MAX_ACES && Expected[Count].Sid != SidNone; Count++)
+        ;
+
+    Status = NtQuerySecurityObject(Object, SACL_SECURITY_INFORMATION, Descriptor, sizeof(Buffer), &Length);
+    ok(Status == STATUS_SUCCESS, "%s: NtQuerySecurityObject returned 0x%lx\n", What, Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    RtlGetSaclSecurityDescriptor(Descriptor, &Present, &Sacl, &Defaulted);
+    ok(Present && Sacl != NULL, "%s: no audit list\n", What);
+    if (!Present || Sacl == NULL)
+        return;
+
+    ok(Sacl->AceCount == Count, "%s: %u entries, expected %lu\n", What, Sacl->AceCount, Count);
+    for (i = 0; i < Count && i < Sacl->AceCount; i++)
+    {
+        Status = RtlGetAce(Sacl, i, (PVOID *)&Ace);
+        ok(Status == STATUS_SUCCESS, "%s: RtlGetAce(%lu) returned 0x%lx\n", What, i, Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        ok(Ace->Header.AceType == SYSTEM_AUDIT_ACE_TYPE, "%s: entry %lu has type %u\n", What, i, Ace->Header.AceType);
+        ok(Ace->Header.AceFlags == Expected[i].Flags, "%s: entry %lu has flags 0x%02x, expected 0x%02x\n",
+           What, i, Ace->Header.AceFlags, Expected[i].Flags);
+        ok(Ace->Mask == Expected[i].Mask, "%s: entry %lu audits 0x%08lx, expected 0x%08lx\n",
+           What, i, Ace->Mask, Expected[i].Mask);
+        ok(SidMatches(&Ace->SidStart, Expected[i].Sid, NULL), "%s: entry %lu names an unexpected holder\n", What, i);
+    }
+}
+
+static
+VOID
+TestAuditMasks(VOID)
+{
+    static const EXPECTED_ACE Expected[MAX_ACES] = { { 0x40, 0x010f000f, SidWorld }, { 0x4b, 0x031f000f, SidWorld } };
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PSECURITY_DESCRIPTOR Descriptor;
+    UNICODE_STRING Name;
+    HANDLE Root, Directory;
+    BOOLEAN Enabled;
+    NTSTATUS Status;
+    BOOL Ret;
+
+    Status = RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, TRUE, FALSE, &Enabled);
+    if (Status == STATUS_PRIVILEGE_NOT_HELD)
+    {
+        skip("Audit lists need the security privilege\n");
+        return;
+    }
+    ok(Status == STATUS_SUCCESS, "RtlAdjustPrivilege returned 0x%lx\n", Status);
+
+    Ret = ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;WD)S:(AU;SA;0x31f000f;;;WD)(AU;OICIIOSA;0x31f000f;;;WD)",
+                                                               SDDL_REVISION_1, &Descriptor, NULL);
+    ok(Ret, "The descriptor was not converted: %lu\n", GetLastError());
+    if (Ret)
+    {
+        InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, Descriptor);
+        Status = NtCreateDirectoryObject(&Root, DIRECTORY_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, &ObjectAttributes);
+        ok(Status == STATUS_SUCCESS, "The root was not created: 0x%lx\n", Status);
+        if (NT_SUCCESS(Status))
+        {
+            CheckAuditMasks(Root, Expected, "created root");
+            Status = NtSetSecurityObject(Root, SACL_SECURITY_INFORMATION, Descriptor);
+            ok(Status == STATUS_SUCCESS, "The descriptor was not set: 0x%lx\n", Status);
+            CheckAuditMasks(Root, Expected, "changed root");
+
+            RtlInitUnicodeString(&Name, L"Directory");
+            InitializeObjectAttributes(&ObjectAttributes, &Name, 0, Root, NULL);
+            Status = NtCreateDirectoryObject(&Directory, DIRECTORY_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, &ObjectAttributes);
+            ok(Status == STATUS_SUCCESS, "The directory was not created: 0x%lx\n", Status);
+            if (NT_SUCCESS(Status))
+            {
+                CheckAuditMasks(Directory, Expected, "directory");
+                NtClose(Directory);
+            }
+            NtClose(Root);
+        }
+        LocalFree(Descriptor);
+    }
+    RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, Enabled, FALSE, &Enabled);
+}
+
+static
+VOID
+TestInheritedEntries(VOID)
+{
+    static const struct
+    {
+        PCWSTR Root;
+        PCWSTR Prefix;
+        PCWSTR Suffix;
+    } Entries[] =
+    {
+        { L"D:(A;;GA;;;WD)(A;OICIIO;0x100000;;;WD)", L"D:(A;OICIIO;0x100000;;;WD)", NULL },
+        { L"D:(A;;GA;;;WD)(D;OICIIO;0x100000;;;WD)", L"D:(D;OICIIO;0x100000;;;WD)", NULL },
+        { L"D:(A;;GA;;;WD)(A;OICI;0x100000;;;WD)", NULL, NULL },
+        { L"D:(A;;GA;;;WD)(A;OICINP;0x100000;;;WD)", NULL, NULL },
+        { L"D:(A;;GA;;;WD)(A;OI;0x100000;;;WD)", NULL, NULL },
+        { L"D:(A;;GA;;;WD)(A;OI;0x100000;;;CO)", NULL, NULL },
+        { L"D:(A;;GA;;;WD)(A;OIIO;0x100000;;;CO)", L"D:(A;OIIO;0x100000;;;CO)", NULL },
+        { L"D:(A;;GA;;;WD)(A;OIIO;0x1;;;CO)", L"D:(A;OIIO;CC;;;CO)", NULL },
+        { L"D:(A;;GA;;;WD)(A;OICIIO;0x100000;;;CO)", L"D:(A;;;;;", L")(A;OICIIO;0x100000;;;CO)" },
+        { L"D:(A;;GA;;;WD)S:(AU;OICIIOSA;0x100000;;;WD)", L"S:(AU;OICIIOSA;0x100000;;;WD)", NULL },
+    };
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PSECURITY_DESCRIPTOR Descriptor;
+    SECURITY_INFORMATION Wanted;
+    UNICODE_STRING Name;
+    ACCESS_MASK Access;
+    HANDLE Root, Directory;
+    BOOLEAN Audit, Enabled = FALSE, Privilege;
+    ULONG Buffer[256];
+    PWSTR Text, Found;
+    NTSTATUS Status;
+    ULONG Length, i;
+    BOOL Ret;
+
+    Privilege = NT_SUCCESS(RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, TRUE, FALSE, &Enabled));
+    for (i = 0; i < RTL_NUMBER_OF(Entries); i++)
+    {
+        Audit = wcsstr(Entries[i].Root, L"S:(") != NULL;
+        if (Audit && !Privilege)
+        {
+            skip("%lu: audit lists need the security privilege\n", i);
+            continue;
+        }
+        Access = DIRECTORY_ALL_ACCESS | (Audit ? ACCESS_SYSTEM_SECURITY : 0);
+        Wanted = Audit ? SACL_SECURITY_INFORMATION : DACL_SECURITY_INFORMATION;
+
+        Ret = ConvertStringSecurityDescriptorToSecurityDescriptorW(Entries[i].Root, SDDL_REVISION_1,
+                                                                   &Descriptor, NULL);
+        ok(Ret, "%lu: the descriptor was not converted: %lu\n", i, GetLastError());
+        if (!Ret)
+            continue;
+
+        InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, Descriptor);
+        Status = NtCreateDirectoryObject(&Root, Access, &ObjectAttributes);
+        ok(Status == STATUS_SUCCESS, "%lu: the root was not created: 0x%lx\n", i, Status);
+        LocalFree(Descriptor);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        RtlInitUnicodeString(&Name, L"Directory");
+        InitializeObjectAttributes(&ObjectAttributes, &Name, 0, Root, NULL);
+        Status = NtCreateDirectoryObject(&Directory, Access, &ObjectAttributes);
+        ok(Status == STATUS_SUCCESS, "%lu: the directory was not created: 0x%lx\n", i, Status);
+        if (NT_SUCCESS(Status))
+        {
+            Status = NtQuerySecurityObject(Directory, Wanted, Buffer, sizeof(Buffer), &Length);
+            ok(Status == STATUS_SUCCESS, "%lu: NtQuerySecurityObject returned 0x%lx\n", i, Status);
+            Ret = NT_SUCCESS(Status) &&
+                  ConvertSecurityDescriptorToStringSecurityDescriptorW(Buffer, SDDL_REVISION_1, Wanted, &Text, NULL);
+            ok(Ret, "%lu: the list was not converted: %lu\n", i, GetLastError());
+            if (Ret)
+            {
+                if (!Entries[i].Prefix)
+                {
+                    ok(!wcsstr(Text, L";;;WD)") && !wcsstr(Text, L";;;CO)") && !wcsstr(Text, L";;;;;") && !wcsstr(Text, L"IO;"),
+                       "%lu: inherited %ls\n", i, Text);
+                }
+                else if (!Entries[i].Suffix)
+                {
+                    ok(!wcscmp(Text, Entries[i].Prefix), "%lu: got %ls\n", i, Text);
+                }
+                else
+                {
+                    Found = wcsstr(Text, Entries[i].Suffix);
+                    ok(!wcsncmp(Text, Entries[i].Prefix, wcslen(Entries[i].Prefix)) && Found &&
+                       !wcscmp(Found, Entries[i].Suffix), "%lu: got %ls\n", i, Text);
+                }
+                LocalFree(Text);
+            }
+            NtClose(Directory);
+        }
+        NtClose(Root);
+    }
+    if (Privilege)
+        RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, Enabled, FALSE, &Enabled);
+}
+
 START_TEST(ObjectAceInheritance)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -217,4 +478,8 @@ START_TEST(ObjectAceInheritance)
 
         NtClose(Root);
     }
+
+    TestExplicitMasks();
+    TestAuditMasks();
+    TestInheritedEntries();
 }

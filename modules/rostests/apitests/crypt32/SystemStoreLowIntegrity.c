@@ -82,6 +82,8 @@ START_TEST(SystemStoreLowIntegrity)
     WCHAR Counts[256] = L"", Command[MAX_PATH + 64], Path[MAX_PATH];
     TOKEN_MANDATORY_LABEL Label = { { 0 } };
     TOKEN_MANDATORY_POLICY Policy = { TOKEN_MANDATORY_POLICY_NO_WRITE_UP };
+    TOKEN_MANDATORY_POLICY Current = { 0 };
+    DWORD Length;
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
     HANDLE Token, LowToken;
@@ -122,6 +124,12 @@ START_TEST(SystemStoreLowIntegrity)
         LocalFree(LowSid);
     }
     if (Ok)
+    {
+        Ok = GetTokenInformation(LowToken, TokenMandatoryPolicy, &Current, sizeof(Current), &Length);
+        ok(Ok, "Reading the mandatory policy failed with %lu\n", GetLastError());
+    }
+    /* Changing the policy needs SeTcbPrivilege, which an administrator does not hold. */
+    if (Ok && !(Current.Policy & TOKEN_MANDATORY_POLICY_NO_WRITE_UP))
     {
         Ok = SetTokenInformation(LowToken, TokenMandatoryPolicy, &Policy, sizeof(Policy));
         ok(Ok, "Setting the no-write-up policy failed with %lu\n", GetLastError());

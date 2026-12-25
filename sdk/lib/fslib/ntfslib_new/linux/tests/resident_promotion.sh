@@ -11,3 +11,8 @@ printf seed > "$work/prefix"
 "$1" --create-dir "$image" /dir
 "$1" --link "$image" /first /dir/second
 "$2" "$image"
+for step in --index --bitmap --root --restore-root; do
+    "$3" -FQ -c 4096 -L INDEX "$image" >/dev/null 2>&1
+    "$1" --short-names --create-dir "$image" "/$(printf '%0255d' 0)" >/dev/null
+    "$2" "$step" "$image"
+done

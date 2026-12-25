@@ -965,6 +965,8 @@ IPv4AcceptDestination(PIP_INTERFACE Interface, PIP_ADDRESS Destination, PBOOLEAN
     *Forward = FALSE;
     if (Interface == Loopback || Address == 0xFFFFFFFF || (Address & 0xF0000000) == 0xE0000000)
         return TRUE;
+    if ((Address >> 24) == 127)
+        return FALSE;
     if (AddrIsUnspecified(&Interface->Unicast) || IsInterfaceAddress(Interface, Destination) ||
         IsInterfaceBroadcast(Interface, Destination))
         return TRUE;

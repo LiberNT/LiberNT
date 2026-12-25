@@ -239,3 +239,88 @@ START_TEST(RegisterHotKey)
 
     expect_no_hotkey();
 }
+
+static void
+CheckHotKeyMessages(const char *Stage, INT Id, UINT Modifiers, UINT Key, UINT Expected)
+{
+    MSG Message;
+    UINT Count = 0;
+
+    while (PeekMessageW(&Message, NULL, WM_HOTKEY, WM_HOTKEY, PM_REMOVE))
+    {
+        ok(Message.hwnd == NULL, "%s: unexpected window %p\n", Stage, Message.hwnd);
+        ok(Message.wParam == (WPARAM)Id, "%s: hotkey id %#Ix, expected %u\n",
+           Stage, (size_t)Message.wParam, Id);
+        ok(Message.lParam == MAKELONG(Modifiers, Key), "%s: hotkey lParam %#Ix, expected %#lx\n",
+           Stage, (size_t)Message.lParam, MAKELONG(Modifiers, Key));
+        Count++;
+    }
+
+    ok(Count == Expected, "%s: received %u hotkey messages, expected %u\n", Stage, Count, Expected);
+}
+
+START_TEST(RegisterHotKeyNoRepeat)
+{
+    const UINT Modifiers = MOD_CONTROL | MOD_SHIFT;
+    BOOL Registered, Duplicate;
+    DWORD Error;
+
+    SetLastError(0xdeadbeef);
+    Registered = RegisterHotKey(NULL, 1, Modifiers | 0x80000000, VK_F8);
+    Error = GetLastError();
+    ok(!Registered && Error == ERROR_INVALID_FLAGS, "unknown flag: result %d error %lu\n",
+       Registered, Error);
+    if (Registered)
+        UnregisterHotKey(NULL, 1);
+
+    Registered = RegisterHotKey(NULL, 1, Modifiers, VK_F8);
+    ok(Registered, "ordinary registration failed: %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Duplicate = RegisterHotKey(NULL, 2, Modifiers | MOD_NOREPEAT, VK_F8);
+    Error = GetLastError();
+    ok(!Duplicate && Error == ERROR_HOTKEY_ALREADY_REGISTERED,
+       "flagged duplicate: result %d error %lu\n", Duplicate, Error);
+    if (Duplicate)
+        UnregisterHotKey(NULL, 2);
+
+    keybd_event(VK_CONTROL, 0, 0, 0);
+    keybd_event(VK_SHIFT, 0, 0, 0);
+    keybd_event(VK_F8, 0, 0, 0);
+    CheckHotKeyMessages("ordinary first down", 1, Modifiers, VK_F8, 1);
+    keybd_event(VK_F8, 0, 0, 0);
+    CheckHotKeyMessages("ordinary repeated down", 1, Modifiers, VK_F8, 1);
+    keybd_event(VK_F8, 0, KEYEVENTF_KEYUP, 0);
+    CheckHotKeyMessages("ordinary keyup", 1, Modifiers, VK_F8, 0);
+    if (Registered)
+        ok(UnregisterHotKey(NULL, 1), "ordinary unregistration failed: %lu\n", GetLastError());
+
+    Registered = RegisterHotKey(NULL, 3, Modifiers | MOD_NOREPEAT, VK_F8);
+    ok(Registered, "no-repeat registration failed: %lu\n", GetLastError());
+
+    if (Registered)
+    {
+        SetLastError(0xdeadbeef);
+        Duplicate = RegisterHotKey(NULL, 4, Modifiers, VK_F8);
+        Error = GetLastError();
+        ok(!Duplicate && Error == ERROR_HOTKEY_ALREADY_REGISTERED,
+           "ordinary duplicate: result %d error %lu\n", Duplicate, Error);
+        if (Duplicate)
+            UnregisterHotKey(NULL, 4);
+    }
+
+    keybd_event(VK_F8, 0, 0, 0);
+    CheckHotKeyMessages("no-repeat first down", 3, Modifiers, VK_F8, 1);
+    keybd_event(VK_F8, 0, 0, 0);
+    CheckHotKeyMessages("no-repeat repeated down", 3, Modifiers, VK_F8, 0);
+    keybd_event(VK_F8, 0, KEYEVENTF_KEYUP, 0);
+    CheckHotKeyMessages("no-repeat keyup", 3, Modifiers, VK_F8, 0);
+    keybd_event(VK_F8, 0, 0, 0);
+    CheckHotKeyMessages("no-repeat down after keyup", 3, Modifiers, VK_F8, 1);
+    keybd_event(VK_F8, 0, KEYEVENTF_KEYUP, 0);
+    keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0);
+    keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0);
+    CheckHotKeyMessages("no-repeat release", 3, Modifiers, VK_F8, 0);
+    if (Registered)
+        ok(UnregisterHotKey(NULL, 3), "no-repeat unregistration failed: %lu\n", GetLastError());
+}

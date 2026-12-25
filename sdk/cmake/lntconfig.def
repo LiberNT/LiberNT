@@ -337,45 +337,18 @@ config MESA_GALLIUM_FROM_SOURCE
       Build and package mesa_gallium.dll with Clang against the SDK. AMD64 and
       i386 use softpipe for CPU rendering. ARM64 includes the V3D and VC4
       Raspberry Pi hardware drivers in the same DLL, followed by softpipe.
-      No LLVM runtime is needed unless LLVMpipe is enabled below.
-
-config ENABLE_MESA_LLVMPIPE
-    prompt "LLVMpipe OpenGL and Lavapipe Vulkan"
-    type bool
-    default n
-    depends TOOLCHAIN=clang
-    depends ARCH=amd64 || ARCH=arm64
-    help
-      Package the LLVMpipe OpenGL ICD (mesa_llvmpipe.dll, the software
-      OpenGL driver) and the Lavapipe Vulkan ICD. Configure downloads the
-      prebuilt, SHA-256-pinned mesa-llvmpipe release payload from the
-      LiberNT GitHub releases; on ARM64 its OpenGL ICD is an ARM64X image
-      that also serves x64 applications. mesa_gallium.dll keeps the V3D and
-      VC4 hardware drivers and softpipe. opengl32.dll is not replaced.
-
-config SOFTGPU_D3D_PAYLOAD
-    prompt "Software Direct3D (Basic Render)"
-    type bool
-    default y
-    depends TOOLCHAIN=clang
-    depends ARCH=amd64 || ARCH=arm64
-    help
-      Package softgpud3d.dll, the Direct3D 10/11 driver of the Microsoft
-      Basic Render adapter, from the prebuilt mesa-llvmpipe release payload.
-      Without it, the desktop is composed only on a GPU that has its own
-      Direct3D driver. The Direct3D 12 driver comes with the optional
-      software graphics package that Setup offers.
+      The prebuilt BasicRender package supplies its own LLVM implementation.
 
 config MESA_LLVMPIPE_FROM_SOURCE
-    prompt "Build LLVMpipe from source"
+    prompt "Build BasicRender from source instead of using prebuilt drivers"
     type bool
     default n
-    depends ENABLE_MESA_LLVMPIPE=y
-    depends MESA_GALLIUM_FROM_SOURCE=y
+    depends TOOLCHAIN=clang
+    depends ARCH=amd64 || ARCH=arm64 || ARCH=i386 || ARCH=riscv64
     help
-      Instead of the release payload, replace softpipe with LLVMpipe in
-      mesa_gallium.dll and package the Lavapipe Vulkan ICD with the Khronos
-      Vulkan loader. LLVM's Windows static libraries and native
+      Build the shared BasicRender core and four drivers as one system
+      package, independently of the hardware Gallium ICD. LiberNT supplies
+      the Vulkan loader. LLVM's Windows static libraries and native
       code-generation tools are built automatically; the first build
       downloads pinned sources and needs several GB of free space.
 

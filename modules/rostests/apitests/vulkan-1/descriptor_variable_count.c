@@ -26,6 +26,8 @@
 VK_FUNCS
 #undef X
 
+static UINT max_pool_descriptors;
+
 typedef void (*DEVICE_TEST)(VkPhysicalDevice Physical, const char *Name, UINT MaxDescriptors);
 
 static SIZE_T ProcessCommit(void)
@@ -211,6 +213,11 @@ static void TestOutOfMemory(VkPhysicalDevice physical, const char *name, UINT ma
         skip("%s: only %u sampled images per set\n", name, max_descriptors);
         return;
     }
+    if (max_pool_descriptors < LAYOUT_MAX_DESCRIPTORS * 2)
+    {
+        skip("%s: only %u descriptors in all pools\n", name, max_pool_descriptors);
+        return;
+    }
     device = CreateDevice(physical, name, FALSE);
     if (!device)
         return;
@@ -286,6 +293,7 @@ static void ForEachDevice(DEVICE_TEST test)
     for (i = 0; i < count; ++i)
     {
         pvkGetPhysicalDeviceProperties2(physical[i], &props);
+        max_pool_descriptors = indexing_props.maxUpdateAfterBindDescriptorsInAllPools;
         test(physical[i], props.properties.deviceName,
              min(LAYOUT_MAX_DESCRIPTORS, indexing_props.maxDescriptorSetUpdateAfterBindSampledImages));
     }

@@ -4,7 +4,7 @@
 static PIMAGE_IMPORT_DESCRIPTOR FindImportDescriptor(PBYTE DllBase, PCSTR DllName)
 {
     ULONG Size;
-    PIMAGE_IMPORT_DESCRIPTOR ImportDescriptor = RtlImageDirectoryEntryToData((HMODULE)DllBase, TRUE, IMAGE_DIRECTORY_ENTRY_IMPORT, &Size);
+    PIMAGE_IMPORT_DESCRIPTOR ImportDescriptor = (PIMAGE_IMPORT_DESCRIPTOR)RtlImageDirectoryEntryToData((HMODULE)DllBase, TRUE, IMAGE_DIRECTORY_ENTRY_IMPORT, &Size);
     if (!ImportDescriptor)
         return NULL;
     while (ImportDescriptor->Name && ImportDescriptor->OriginalFirstThunk)
@@ -22,7 +22,7 @@ static PIMAGE_IMPORT_DESCRIPTOR FindImportDescriptor(PBYTE DllBase, PCSTR DllNam
 static PIMAGE_DELAYLOAD_DESCRIPTOR FindDelayImportDescriptor(PBYTE DllBase, PCSTR DllName)
 {
     ULONG Size;
-    PIMAGE_DELAYLOAD_DESCRIPTOR DelayDescriptor = RtlImageDirectoryEntryToData((HMODULE)DllBase, TRUE, IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT, &Size);
+    PIMAGE_DELAYLOAD_DESCRIPTOR DelayDescriptor = (PIMAGE_DELAYLOAD_DESCRIPTOR)RtlImageDirectoryEntryToData((HMODULE)DllBase, TRUE, IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT, &Size);
     if (!DelayDescriptor)
         return NULL;
     while (DelayDescriptor->DllNameRVA && DelayDescriptor->ImportNameTableRVA && DelayDescriptor->ImportAddressTableRVA)

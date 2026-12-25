@@ -310,6 +310,8 @@ BEGIN
     IDS_LICENSE_CONFIRM "У меня есть лицензия на Windows, и я принимаю эти условия"
     IDS_LICENSE_ACCEPT "Принять"
     IDS_LICENSE_DECLINE "Отклонить"
+    IDS_TERMS_INTRO "Прочитайте и примите условия лицензии издателя, чтобы установить: %s"
+    IDS_TERMS_CONFIRM "Я принимаю эти условия"
     IDS_OOBE_APP_SUBSTITUTED "Компонент %s не установлен. Вместо него установлен %s."
 END
 

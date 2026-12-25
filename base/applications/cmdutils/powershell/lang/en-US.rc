@@ -1,0 +1,21 @@
+/*
+ * PROJECT:     LiberNT
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings of the launcher
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_NO_PWSH "Windows PowerShell runs scripts with PowerShell 7, which is not installed. Install PowerShell 7 and try again.\n"
+    IDS_FILE_NOT_FOUND "The file %s given to the -File parameter does not exist.\n"
+    IDS_UNSUPPORTED "This command line uses a parameter that PowerShell 7 does not support.\n"
+    IDS_TOO_LONG "The command line is too long.\n"
+    IDS_START_FAILED "PowerShell 7 (%s) could not be started (error %lu).\n"
+    IDS_BAD_ENCODED "The value of an -EncodedCommand or -EncodedArguments parameter is not Base64 text.\n"
+    IDS_MISSING_VALUE "A parameter on the command line has no value.\n"
+    IDS_NOT_SCRIPT "The file given to the -File parameter does not have a .ps1 extension.\n"
+    IDS_BAD_POLICY "The value of the -ExecutionPolicy parameter is not an execution policy.\n"
+END

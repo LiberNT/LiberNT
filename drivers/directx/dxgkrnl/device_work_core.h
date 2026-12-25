@@ -18,6 +18,7 @@ typedef struct _DXGK_DEVICE_WORK_TERMINAL_STATE
     volatile LONG *Destroying;
     volatile LONG *ExecutionState;
     LONG ActiveExecutionState;
+    LONG StoppedExecutionState;
     NTSTATUS TerminalStatus;
     PDXGK_DEVICE_WORK_TERMINAL_QUERY Query;
     PVOID QueryContext;
@@ -59,6 +60,7 @@ typedef struct _DXGK_DEVICE_WORK_ITEM
     ULONGLONG Sequence;
     volatile LONG State;
     BOOLEAN IdleOnly;
+    BOOLEAN MemoryWork;
 } DXGK_DEVICE_WORK_ITEM, *PDXGK_DEVICE_WORK_ITEM;
 
 typedef struct _DXGK_DEVICE_WORK_SNAPSHOT
@@ -71,6 +73,8 @@ VOID DxgkDeviceWorkCoreInitializeLedger(_Out_ PDXGK_DEVICE_WORK_LEDGER Ledger, _
 VOID DxgkDeviceWorkCoreInitializeItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger);
 /* Counts for an idle wait only: it holds no memory, and a snapshot waiter may be the one that has to release it. */
 VOID DxgkDeviceWorkCoreInitializeIdleItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger);
+/* Moves or fills the owner's memory: accepted after the owner failed, until it is stopped or destroyed. */
+VOID DxgkDeviceWorkCoreInitializeMemoryItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger);
 NTSTATUS DxgkDeviceWorkCoreActivate(_Inout_ PDXGK_DEVICE_WORK_ITEM Item);
 VOID DxgkDeviceWorkCoreComplete(_Inout_opt_ PDXGK_DEVICE_WORK_ITEM Item);
 VOID DxgkDeviceWorkCoreNotifyStateChange(_Inout_opt_ PDXGK_DEVICE_WORK_LEDGER Ledger);

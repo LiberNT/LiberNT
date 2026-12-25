@@ -1,0 +1,14 @@
+/*
+ * PROJECT:     LiberNT Windows Runtime
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     PowerManager activation registration
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma winrt ns_prefix
+
+import "windows.system.power.idl";
+
+namespace Windows.System.Power {
+    runtimeclass PowerManager;
+}

@@ -166,7 +166,61 @@ Restart(
     return 0;
 }
 
-/* FIXME: the filter drivers of the device and of its class stay above the proxy driver */
+/* The filters of the device were installed for its own driver, and would sit between the proxy driver and its users */
+static
+DWORD
+ReplaceFilters(
+    _In_ HKEY DeviceKey,
+    _In_ HDEVINFO Set,
+    _In_ PSP_DEVINFO_DATA Device,
+    _In_ BOOL Take)
+{
+    static const struct
+    {
+        DWORD Property;
+        PCWSTR SavedName;
+    } Lists[] =
+    {
+        { SPDRP_UPPERFILTERS, L"HypervisorSavedUpperFilters" },
+        { SPDRP_LOWERFILTERS, L"HypervisorSavedLowerFilters" }
+    };
+    WCHAR Filters[1024];
+    DWORD Index, Size, Error;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Lists); Index++)
+    {
+        Size = sizeof(Filters);
+        if (Take)
+        {
+            RegDeleteValueW(DeviceKey, Lists[Index].SavedName);
+            if (!SetupDiGetDeviceRegistryPropertyW(Set, Device, Lists[Index].Property, NULL, (PBYTE)Filters, Size, &Size))
+            {
+                Error = GetLastError();
+                if (Error == ERROR_INVALID_DATA)
+                    continue;
+                return Error;
+            }
+            Error = RegSetValueExW(DeviceKey, Lists[Index].SavedName, 0, REG_MULTI_SZ, (PBYTE)Filters, Size);
+            if (Error != ERROR_SUCCESS)
+                return Error;
+            if (!SetupDiSetDeviceRegistryPropertyW(Set, Device, Lists[Index].Property, NULL, 0))
+                return GetLastError();
+            continue;
+        }
+
+        Error = RegQueryValueExW(DeviceKey, Lists[Index].SavedName, NULL, NULL, (PBYTE)Filters, &Size);
+        if (Error == ERROR_FILE_NOT_FOUND)
+            continue;
+        if (Error != ERROR_SUCCESS)
+            return Error;
+        if (!SetupDiSetDeviceRegistryPropertyW(Set, Device, Lists[Index].Property, (PBYTE)Filters, Size))
+            return GetLastError();
+        RegDeleteValueW(DeviceKey, Lists[Index].SavedName);
+    }
+    return ERROR_SUCCESS;
+}
+
+/* TODO: the filter drivers of the whole class stay above the proxy driver */
 static
 int
 Assign(
@@ -194,6 +248,8 @@ Assign(
             Error = AllowMessages(Key);
         if (Error == ERROR_SUCCESS)
             Error = ReplaceSecurity(Key, Device->DevInst, TRUE);
+        if (Error == ERROR_SUCCESS)
+            Error = ReplaceFilters(Key, Set, Device, TRUE);
         lstrcpyW(Saved, PROXY_SERVICE);
     }
     else
@@ -202,6 +258,8 @@ Assign(
         RegDeleteValueW(Key, SAVED_SERVICE);
         if (Error == ERROR_SUCCESS)
             Error = ReplaceSecurity(Key, Device->DevInst, FALSE);
+        if (Error == ERROR_SUCCESS)
+            Error = ReplaceFilters(Key, Set, Device, FALSE);
     }
     RegCloseKey(Key);
     if (Error != ERROR_SUCCESS)

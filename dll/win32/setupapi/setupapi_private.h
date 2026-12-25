@@ -415,6 +415,11 @@ SETUPAPI_GetDriverPackageId(
     OUT PWSTR PackageId,
     IN DWORD PackageIdSize);
 
+BOOL
+SETUPAPI_IsDriverPackageRecorded(
+    IN PCWSTR PublishedInfFileName,
+    IN PCWSTR SourceInfFileName);
+
 VOID
 SETUPAPI_RecordPublishedDriverPackage(
     IN PCWSTR PublishedInfFileName,
@@ -450,6 +455,14 @@ SETUPAPI_GetCatalogSignerScore(
 VOID
 SETUPAPI_DeleteDriverDatabasePackage(
     IN PCWSTR PublishedName);
+
+BOOL
+SETUPAPI_IsInfInUse(
+    IN PCWSTR InfFileName);
+
+DWORD
+SETUPAPI_DetachInf(
+    IN PCWSTR InfFileName);
 
 VOID
 SETUPAPI_InstallFilters(

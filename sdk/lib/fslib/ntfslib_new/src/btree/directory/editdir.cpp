@@ -1204,15 +1204,31 @@ Directory::PlaceIndexAllocationInExtension(
     PFileRecord RootOwner;
     PAttribute IndexRootAttribute;
     PAttribute NewAttribute = NULL;
+    PDataRun IndexRuns = NULL;
+    PUCHAR OldList;
+    ULONG OldListLength;
+    PUCHAR RootBackup = NULL;
     BOOLEAN Referenced = FALSE;
+    NTSTATUS RestoreStatus = STATUS_SUCCESS;
     NTSTATUS Status;
 
     ASSERT(DirectoryFile->FindAttributeInRecord(TypeAttributeList, NULL, NULL));
+    Status = DirectoryFile->LoadAttributeList();
+    if (!NT_SUCCESS(Status))
+        return Status;
+    OldListLength = DirectoryFile->AttributeListLength;
+    if (!OldListLength || !DirectoryFile->AttributeListData)
+        return STATUS_FILE_CORRUPT_ERROR;
+    OldList = new(PagedPool, TAG_FILE_RECORD) UCHAR[OldListLength];
+    if (!OldList)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(OldList, DirectoryFile->AttributeListData, OldListLength);
+
     Status = DiskVolume->MFT->AllocateExtensionFileRecord(
         MakeFileReference(DirectoryFile),
         &Extension);
     if (!NT_SUCCESS(Status))
-        return Status;
+        goto Done;
     Status = Extension->SetAutomaticTimestampMask(0);
     if (NT_SUCCESS(Status))
     {
@@ -1243,7 +1259,10 @@ Directory::PlaceIndexAllocationInExtension(
             RecordSize,
             0,
             RecordSize,
-            RecordSize);
+            RecordSize,
+            NULL,
+            NULL,
+            &IndexRuns);
     }
     for (ULONG Index = 0;
          NT_SUCCESS(Status) && Index < RTL_NUMBER_OF(Published);
@@ -1266,15 +1285,9 @@ Directory::PlaceIndexAllocationInExtension(
         Referenced = Referenced || OwnerReferenced;
     }
     if (!NT_SUCCESS(Status))
-    {
-        /* FIXME: clusters a successful promotion allocated stay allocated on this failure. */
-        if (!Referenced)
-            (void)DiskVolume->MFT->DeallocateExtensionFileRecord(Extension);
-        delete Extension;
-        return Status;
-    }
-    delete Extension;
+        goto Rollback;
 
+    ASSERT(Referenced && IndexRuns != NULL);
     IndexRootAttribute = DirectoryFile->GetAttribute(
         TypeIndexRoot,
         const_cast<PWSTR>(IndexName));
@@ -1282,14 +1295,59 @@ Directory::PlaceIndexAllocationInExtension(
         ? DirectoryFile->GetAttributeOwner(IndexRootAttribute)
         : NULL;
     if (!RootOwner || IndexRootAttribute->IsNonResident)
-        return STATUS_FILE_CORRUPT_ERROR;
+    {
+        Status = STATUS_FILE_CORRUPT_ERROR;
+        goto Rollback;
+    }
+    RootBackup = new(PagedPool, TAG_FILE_RECORD) UCHAR[RootOwner->RecordBufferSize];
+    if (!RootBackup)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Rollback;
+    }
+    RtlCopyMemory(RootBackup, RootOwner->Data, RootOwner->RecordBufferSize);
     Status = RootOwner->ReplaceResidentData(
         IndexRootAttribute,
         RootValue,
         RootValueLength);
     if (NT_SUCCESS(Status))
+    {
         Status = DiskVolume->MFT->WriteFileRecordToMFT(RootOwner);
-    return Status;
+        if (NT_SUCCESS(Status))
+            goto Done;
+        RtlCopyMemory(RootOwner->Data, RootBackup, RootOwner->RecordBufferSize);
+        RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(RootOwner);
+        if (!NT_SUCCESS(RestoreStatus))
+        {
+            RootOwner->DurableStateUnknown = TRUE;
+            DirectoryFile->DurableStateUnknown = TRUE;
+            goto Done;
+        }
+    }
+
+Rollback:
+    ASSERT(!NT_SUCCESS(Status));
+    if (Referenced)
+    {
+        RestoreStatus = DirectoryFile->ReplaceAttributeList(OldList, OldListLength);
+        if (NT_SUCCESS(RestoreStatus))
+            RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(DirectoryFile);
+        if (!NT_SUCCESS(RestoreStatus))
+        {
+            DirectoryFile->DurableStateUnknown = TRUE;
+            goto Done;
+        }
+    }
+    RestoreStatus = DiskVolume->MFT->DeallocateExtensionFileRecord(Extension);
+    if (NT_SUCCESS(RestoreStatus) && IndexRuns)
+        RestoreStatus = DiskVolume->ReleaseClusters(IndexRuns);
+
+Done:
+    delete[] RootBackup;
+    delete[] OldList;
+    FreeDataRun(IndexRuns);
+    delete Extension;
+    return NT_SUCCESS(RestoreStatus) ? Status : RestoreStatus;
 }
 
 NTSTATUS

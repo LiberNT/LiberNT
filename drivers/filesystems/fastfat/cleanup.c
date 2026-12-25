@@ -476,9 +476,7 @@ Return Value:
             } else if (FileObject->WriteAccess &&
                        FlagOn(FileObject->Flags, FO_FILE_MODIFIED)) {
 
-                (VOID)FatHijackIrpAndFlushDevice( IrpContext,
-                                                  Irp,
-                                                  Vcb->TargetDeviceObject );
+                (VOID)FatFlushDevice( Irp, Vcb->TargetDeviceObject );
 
                 FatInterlockedSetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
             }

@@ -1,347 +1,965 @@
 /*
- * PROJECT:     ReactOS Find Command
+ * PROJECT:     LiberNT Find Command
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Prints all lines of a file that contain a string.
- * COPYRIGHT:   Copyright 1994-2002 Jim Hall (jhall@freedos.org)
- *              Copyright 2019 Paweł Cholewa (DaMcpg@protonmail.com)
- *              Copyright 2019 Hermes Belusca-Maito
+ * PURPOSE:     Print the lines of files or of standard input that contain a string
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <assert.h>
+#include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
 
 #include <windef.h>
 #include <winbase.h>
+#include <wincon.h>
 #include <winnls.h>
-
-#include <conutils.h>
-#include <strsafe.h>
+#include <winuser.h>
 
 #include "resource.h"
 
-#define FIND_LINE_BUFFER_SIZE 4096
+#define FIND_FOUND 0
+#define FIND_NOT_FOUND 1
+#define FIND_FAILED 2
 
-static BOOL bInvertSearch = FALSE;
-static BOOL bCountLines = FALSE;
-static BOOL bDisplayLineNumbers = FALSE;
-static BOOL bIgnoreCase = FALSE;
-static BOOL bDoNotSkipOfflineFiles = FALSE;
+#define FIND_FORMAT_LENGTH 2048
+#define FIND_PATH_LENGTH 32768
+#define FIND_MESSAGE_LENGTH (FIND_PATH_LENGTH + FIND_FORMAT_LENGTH)
+#define FIND_READ_SIZE 65536
+#define FIND_OUTPUT_SIZE 65536
 
-/**
- * @name StrStrCase
- * @implemented
- *
- * Locates a substring inside a NULL-terminated wide string.
- *
- * @param[in] pszStr
- *     The NULL-terminated string to be scanned.
- *
- * @param[in] pszSearch
- *     The NULL-terminated string to search for.
- *
- * @param[in] bIgnoreCase
- *     TRUE if case has to be ignored, FALSE otherwise.
- *
- * @return
- *     Returns a pointer to the first occurrence of pszSearch in pszStr,
- *     or NULL if pszSearch does not appear in pszStr. If pszSearch points
- *     to a string of zero length, the function returns pszStr.
- */
-static PWSTR
-StrStrCase(
-    IN PCWSTR pszStr,
-    IN PCWSTR pszSearch,
-    IN BOOL bIgnoreCase)
+#define FIND_SEEN_INVERT 0x0001
+#define FIND_SEEN_COUNT 0x0002
+#define FIND_SEEN_NUMBERS 0x0004
+#define FIND_SEEN_IGNORE_CASE 0x0008
+#define FIND_SEEN_OFF 0x0010
+#define FIND_SEEN_OFFLINE 0x0020
+#define FIND_SEEN_HELP 0x0040
+
+typedef enum _FIND_WORD_KIND
 {
-    if (bIgnoreCase)
+    FindWordSwitch,
+    FindWordQuoted,
+    FindWordPlain
+} FIND_WORD_KIND;
+
+typedef struct _FIND_WORD
+{
+    FIND_WORD_KIND Kind;
+    PCWSTR Start;
+    size_t Length;
+} FIND_WORD, *PFIND_WORD;
+typedef const FIND_WORD *PCFIND_WORD;
+
+typedef struct _FIND_SWITCH
+{
+    PCWSTR Name;
+    ULONG Seen;
+} FIND_SWITCH;
+
+typedef struct _FIND_ENTRY
+{
+    PWSTR Path;
+    BOOL Expanded;
+    DWORD Attributes;
+} FIND_ENTRY, *PFIND_ENTRY;
+
+typedef struct _FIND_OPTIONS
+{
+    ULONG Seen;
+    BOOL Invert;
+    BOOL Count;
+    BOOL Numbers;
+    BOOL IgnoreCase;
+    BOOL Offline;
+    PWSTR String;
+    size_t StringLength;
+} FIND_OPTIONS, *PFIND_OPTIONS;
+
+typedef struct _FIND_READER
+{
+    HANDLE File;
+    BOOL Unicode;
+    BOOL Failed;
+    BOOL Ended;
+    DWORD Used;
+    DWORD Filled;
+    BYTE Buffer[FIND_READ_SIZE];
+} FIND_READER, *PFIND_READER;
+
+typedef struct _FIND_LINE
+{
+    PBYTE Bytes;
+    size_t Size;
+    size_t Capacity;
+    PWSTR Text;
+    size_t TextLength;
+    size_t TextCapacity;
+} FIND_LINE, *PFIND_LINE;
+
+static const FIND_SWITCH Switches[] =
+{
+    { L"V", FIND_SEEN_INVERT },
+    { L"C", FIND_SEEN_COUNT },
+    { L"N", FIND_SEEN_NUMBERS },
+    { L"I", FIND_SEEN_IGNORE_CASE },
+    { L"OFF", FIND_SEEN_OFF },
+    { L"OFFLINE", FIND_SEEN_OFFLINE },
+    { L"?", FIND_SEEN_HELP },
+};
+
+static WCHAR Format[FIND_FORMAT_LENGTH];
+static WCHAR Message[FIND_MESSAGE_LENGTH];
+static CHAR MessageBytes[3 * FIND_MESSAGE_LENGTH];
+static WCHAR Display[FIND_PATH_LENGTH];
+static BYTE Output[FIND_OUTPUT_SIZE];
+static DWORD OutputUsed;
+static HANDLE StdOut;
+static BOOL StdOutConsole;
+static FIND_READER Reader;
+static FIND_LINE Line;
+static PWSTR Folded;
+static size_t FoldedCapacity;
+
+static BOOL
+IsConsole(HANDLE Handle)
+{
+    DWORD Mode;
+
+    return Handle && Handle != INVALID_HANDLE_VALUE && GetConsoleMode(Handle, &Mode);
+}
+
+static VOID
+FlushOutput(VOID)
+{
+    DWORD Written;
+
+    if (OutputUsed && StdOut && StdOut != INVALID_HANDLE_VALUE)
+        WriteFile(StdOut, Output, OutputUsed, &Written, NULL);
+    OutputUsed = 0;
+}
+
+static VOID
+WriteBytes(const VOID *Data, size_t Size)
+{
+    const BYTE *Next = Data;
+    DWORD Written;
+
+    assert(!StdOutConsole);
+    if (!StdOut || StdOut == INVALID_HANDLE_VALUE)
+        return;
+    while (Size)
     {
-        LCID LocaleId;
-        UINT cch1, cch2;
-        INT i;
+        size_t Part;
 
-        LocaleId = GetThreadLocale();
-
-        cch1 = (UINT)wcslen(pszStr);
-        cch2 = (UINT)wcslen(pszSearch);
-
-        if (cch2 == 0)
-            return (PWSTR)pszStr;
-        if (cch1 < cch2)
-            return NULL;
-
-        for (i = 0; i <= cch1 - cch2; ++i)
+        if (OutputUsed == sizeof(Output))
+            FlushOutput();
+        if (!OutputUsed && Size >= sizeof(Output))
         {
-            if (CompareStringW(LocaleId /* LOCALE_SYSTEM_DEFAULT */,
-                               NORM_IGNORECASE /* | NORM_LINGUISTIC_CASING */,
-                               pszStr + i, cch2, pszSearch, cch2) == CSTR_EQUAL)
-            {
-                return (PWSTR)(pszStr + i);
-            }
+            Part = Size > MAXDWORD ? MAXDWORD : Size;
+            WriteFile(StdOut, Next, (DWORD)Part, &Written, NULL);
         }
-        return NULL;
+        else
+        {
+            Part = sizeof(Output) - OutputUsed;
+            if (Part > Size)
+                Part = Size;
+            memcpy(Output + OutputUsed, Next, Part);
+            OutputUsed += (DWORD)Part;
+        }
+        Next += Part;
+        Size -= Part;
     }
+}
+
+static VOID
+WriteText(DWORD StdHandle, PCWSTR Text, size_t Length)
+{
+    HANDLE Handle = GetStdHandle(StdHandle);
+    DWORD Written;
+    int Size;
+
+    assert(Length <= FIND_MESSAGE_LENGTH);
+    if (!Handle || Handle == INVALID_HANDLE_VALUE || !Length)
+        return;
+    if (StdHandle == STD_ERROR_HANDLE)
+        FlushOutput();
+    if (IsConsole(Handle))
+    {
+        WriteConsoleW(Handle, Text, (DWORD)Length, &Written, NULL);
+        return;
+    }
+    Size = WideCharToMultiByte(CP_ACP, 0, Text, (int)Length, MessageBytes, sizeof(MessageBytes), NULL, NULL);
+    if (Size <= 0)
+        return;
+    if (StdHandle == STD_OUTPUT_HANDLE)
+        WriteBytes(MessageBytes, (size_t)Size);
     else
-    {
-        return wcsstr(pszStr, pszSearch);
-    }
+        WriteFile(Handle, MessageBytes, (DWORD)Size, &Written, NULL);
 }
 
-/**
- * @name FindString
- * @implemented
- *
- * Prints all lines of the stream that contain a string.
- *
- * @param[in] pStream
- *     The stream to read from.
- *
- * @param[in] pszFilePath
- *     The file name to print out. Can be NULL.
- *
- * @param[in] pszSearchString
- *     The NULL-terminated string to search for.
- *
- * @return
- *     0 if the string was found at least once, 1 otherwise.
- */
-static int
-FindString(
-    IN FILE* pStream,
-    IN PCWSTR pszFilePath OPTIONAL,
-    IN PCWSTR pszSearchString)
+static PCWSTR
+LoadText(UINT Id)
 {
-    LONG lLineCount = 0;
-    LONG lLineNumber = 0;
-    BOOL bSubstringFound;
-    int iReturnValue = 1;
-    WCHAR szLineBuffer[FIND_LINE_BUFFER_SIZE];
+    if (LoadStringW(GetModuleHandleW(NULL), Id, Format, ARRAYSIZE(Format)) <= 0)
+        Format[0] = UNICODE_NULL;
+    return Format;
+}
 
-    if (pszFilePath != NULL)
+static VOID
+Print(DWORD StdHandle, UINT Id, ...)
+{
+    va_list Arguments;
+    int Length;
+
+    va_start(Arguments, Id);
+    Length = _vsnwprintf(Message, ARRAYSIZE(Message) - 1, LoadText(Id), Arguments);
+    va_end(Arguments);
+    if (Length < 0)
+        Length = ARRAYSIZE(Message) - 1;
+    Message[Length] = UNICODE_NULL;
+    WriteText(StdHandle, Message, (size_t)Length);
+}
+
+static PCWSTR
+ShownName(PCWSTR Path)
+{
+    size_t Length = wcslen(Path);
+
+    if (Length >= ARRAYSIZE(Display))
+        Length = ARRAYSIZE(Display) - 1;
+    memcpy(Display, Path, Length * sizeof(WCHAR));
+    Display[Length] = UNICODE_NULL;
+    CharUpperBuffW(Display, (DWORD)Length);
+    return Display;
+}
+
+static BOOL
+IsBlank(WCHAR Character)
+{
+    return Character == L' ' || Character == L'\t';
+}
+
+static PCWSTR
+SkipProgramName(PCWSTR Line)
+{
+    if (*Line == L'"')
     {
-        /* Print the file's header */
-        ConPrintf(StdOut, L"\n---------- %s%s",
-                  pszFilePath, bCountLines ? L": " : L"\n");
+        ++Line;
+        while (*Line && *Line != L'"')
+            ++Line;
+        if (*Line)
+            ++Line;
     }
+    while (*Line && !IsBlank(*Line))
+        ++Line;
+    return Line;
+}
 
-    /* Loop through every line in the file */
-    // FIXME: What if the string we search for crosses the boundary of our szLineBuffer ?
-    while (fgetws(szLineBuffer, _countof(szLineBuffer), pStream) != NULL)
+/* A quote opening after unquoted text starts a new word: x"ab" is the path x and the string "ab". */
+static ULONG
+SplitWords(PCWSTR Line, PFIND_WORD Words, PBOOL Unclosed)
+{
+    ULONG Count = 0;
+
+    *Unclosed = FALSE;
+    while (*Line)
     {
-        ++lLineNumber;
+        PCWSTR Start;
+        BOOL Quoted = FALSE;
 
-        bSubstringFound = (*pszSearchString != UNICODE_NULL &&
-                           StrStrCase(szLineBuffer, pszSearchString, bIgnoreCase) != NULL);
-
-        /* Check if this line can be counted */
-        if (bSubstringFound != bInvertSearch)
+        while (IsBlank(*Line))
+            ++Line;
+        if (!*Line)
+            break;
+        Start = Line;
+        while (*Line)
         {
-            iReturnValue = 0;
-
-            if (bCountLines)
+            if (Quoted)
             {
-                ++lLineCount;
-            }
-            else
-            {
-                /* Display the line number if needed */
-                if (bDisplayLineNumbers)
+                if (*Line == L'"' && Line[1] == L'"')
+                    Line += 2;
+                else
                 {
-                    ConPrintf(StdOut, L"[%ld]", lLineNumber);
+                    Quoted = *Line != L'"';
+                    ++Line;
                 }
-                ConPrintf(StdOut, L"%s", szLineBuffer);
+                continue;
             }
+            if (IsBlank(*Line) || (*Line == L'"' && Line != Start))
+                break;
+            Quoted = *Line == L'"';
+            ++Line;
         }
+        if (Quoted)
+            *Unclosed = TRUE;
+        Words[Count].Start = Start;
+        Words[Count].Length = (size_t)(Line - Start);
+        if (*Start == L'/')
+            Words[Count].Kind = FindWordSwitch;
+        else if (*Start == L'"' && Line[-1] == L'"' && Line - Start >= 2)
+            Words[Count].Kind = FindWordQuoted;
+        else
+            Words[Count].Kind = FindWordPlain;
+        ++Count;
     }
-
-    if (bCountLines)
-    {
-        /* Print the matching line count */
-        ConPrintf(StdOut, L"%ld\n", lLineCount);
-    }
-#if 0
-    else if (pszFilePath != NULL && iReturnValue == 0)
-    {
-        /* Print a newline for formatting */
-        ConPrintf(StdOut, L"\n");
-    }
-#endif
-
-    return iReturnValue;
+    return Count;
 }
 
-int wmain(int argc, WCHAR* argv[])
+static BOOL
+IsWholeString(PCFIND_WORD Word)
 {
-    int i;
-    int iReturnValue = 2;
-    int iSearchedStringIndex = -1;
-    BOOL bFoundFileParameter = FALSE;
-    HANDLE hFindFile;
-    WIN32_FIND_DATAW FindData;
-    FILE* pOpenedFile;
-    PWCHAR ptr;
-    WCHAR szFullFilePath[MAX_PATH];
+    size_t Index = 1;
 
-    /* Initialize the Console Standard Streams */
-    ConInitStdStreams();
-
-    if (argc == 1)
+    assert(Word->Kind == FindWordQuoted);
+    while (Index < Word->Length)
     {
-        /* If no argument were provided by the user, display program usage and exit */
-        ConResPuts(StdOut, IDS_USAGE);
-        return 0;
-    }
-
-    /* Parse the command line arguments */
-    for (i = 1; i < argc; ++i)
-    {
-        /* Check if this argument contains a switch */
-        if (wcslen(argv[i]) == 2 && argv[i][0] == L'/')
+        if (Word->Start[Index] != L'"')
         {
-            switch (towupper(argv[i][1]))
-            {
-                case L'?':
-                    ConResPuts(StdOut, IDS_USAGE);
-                    return 0;
-                case L'V':
-                    bInvertSearch = TRUE;
-                    break;
-                case L'C':
-                    bCountLines = TRUE;
-                    break;
-                case L'N':
-                    bDisplayLineNumbers = TRUE;
-                    break;
-                case L'I':
-                    bIgnoreCase = TRUE;
-                    break;
-                default:
-                    /* Report invalid switch error */
-                    ConResPuts(StdErr, IDS_INVALID_SWITCH);
-                    return 2;
-            }
+            ++Index;
+            continue;
         }
-        else if (wcslen(argv[i]) > 2 && argv[i][0] == L'/')
+        if (Index + 1 < Word->Length && Word->Start[Index + 1] == L'"')
         {
-            /* Check if this parameter is /OFF or /OFFLINE */
-            if (_wcsicmp(argv[i], L"/off") == 0 || _wcsicmp(argv[i], L"/offline") == 0)
+            Index += 2;
+            continue;
+        }
+        return Index + 1 == Word->Length;
+    }
+    return FALSE;
+}
+
+static PWSTR
+StringValue(PCFIND_WORD Word, size_t *Length)
+{
+    PWSTR Value = malloc(Word->Length * sizeof(WCHAR));
+    size_t Index, Used = 0;
+
+    if (!Value)
+        return NULL;
+    for (Index = 1; Index + 1 < Word->Length; ++Index)
+    {
+        Value[Used++] = Word->Start[Index];
+        if (Word->Start[Index] == L'"')
+            ++Index;
+    }
+    Value[Used] = UNICODE_NULL;
+    *Length = Used;
+    return Value;
+}
+
+static PWSTR
+PathValue(PCFIND_WORD Word)
+{
+    PWSTR Value = malloc((Word->Length + 1) * sizeof(WCHAR));
+    size_t Index, Used = 0;
+
+    if (!Value)
+        return NULL;
+    for (Index = 0; Index < Word->Length; ++Index)
+    {
+        if (Word->Start[Index] != L'"')
+            Value[Used++] = Word->Start[Index];
+    }
+    Value[Used] = UNICODE_NULL;
+    return Value;
+}
+
+static BOOL
+ParseSwitch(PCFIND_WORD Word, PFIND_OPTIONS Options)
+{
+    ULONG Index;
+
+    assert(Word->Kind == FindWordSwitch);
+    for (Index = 0; Index < ARRAYSIZE(Switches); ++Index)
+    {
+        size_t NameLength = wcslen(Switches[Index].Name);
+
+        if (Word->Length - 1 != NameLength || _wcsnicmp(Word->Start + 1, Switches[Index].Name, NameLength) != 0)
+            continue;
+        if (Options->Seen & Switches[Index].Seen)
+            return FALSE;
+        Options->Seen |= Switches[Index].Seen;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+HasWildcard(PCWSTR Path)
+{
+    return wcspbrk(Path, L"*?") != NULL;
+}
+
+static BOOL
+AddEntry(PFIND_ENTRY *Entries, ULONG *Count, ULONG *Capacity, PWSTR Path, BOOL Expanded, DWORD Attributes)
+{
+    if (*Count == *Capacity)
+    {
+        ULONG Grown = *Capacity ? *Capacity * 2 : 16;
+        PFIND_ENTRY Larger;
+
+        if (Grown <= *Capacity)
+            return FALSE;
+        Larger = realloc(*Entries, Grown * sizeof(**Entries));
+        if (!Larger)
+            return FALSE;
+        *Entries = Larger;
+        *Capacity = Grown;
+    }
+    (*Entries)[*Count].Path = Path;
+    (*Entries)[*Count].Expanded = Expanded;
+    (*Entries)[*Count].Attributes = Attributes;
+    ++*Count;
+    return TRUE;
+}
+
+static PWSTR
+JoinFound(PCWSTR Pattern, PCWSTR Name)
+{
+    PCWSTR Last = NULL, Scan;
+    size_t Prefix, NameLength = wcslen(Name);
+    PWSTR Path;
+
+    for (Scan = Pattern; *Scan; ++Scan)
+    {
+        if (*Scan == L'\\' || *Scan == L'/' || *Scan == L':')
+            Last = Scan;
+    }
+    Prefix = Last ? (size_t)(Last + 1 - Pattern) : 0;
+    Path = malloc((Prefix + NameLength + 1) * sizeof(WCHAR));
+    if (!Path)
+        return NULL;
+    memcpy(Path, Pattern, Prefix * sizeof(WCHAR));
+    memcpy(Path + Prefix, Name, (NameLength + 1) * sizeof(WCHAR));
+    return Path;
+}
+
+static int
+ExpandPattern(PCWSTR Pattern, PFIND_ENTRY *Entries, ULONG *Count, ULONG *Capacity, PBOOL NoMemory)
+{
+    WIN32_FIND_DATAW Data;
+    HANDLE Find;
+    DWORD Error;
+
+    Find = FindFirstFileW(Pattern, &Data);
+    if (Find == INVALID_HANDLE_VALUE)
+    {
+        Error = GetLastError();
+        if (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_NO_MORE_FILES)
+        {
+            Print(STD_ERROR_HANDLE, IDS_NOT_FOUND, Pattern);
+            return FIND_FAILED;
+        }
+        return FIND_FOUND;
+    }
+    do
+    {
+        PWSTR Path;
+
+        if (!wcscmp(Data.cFileName, L".") || !wcscmp(Data.cFileName, L".."))
+            continue;
+        Path = JoinFound(Pattern, Data.cFileName);
+        if (!Path || !AddEntry(Entries, Count, Capacity, Path, TRUE, Data.dwFileAttributes))
+        {
+            free(Path);
+            *NoMemory = TRUE;
+            break;
+        }
+    } while (FindNextFileW(Find, &Data));
+    FindClose(Find);
+    return FIND_FOUND;
+}
+
+static BOOL
+Fill(PFIND_READER Reader)
+{
+    DWORD Read = 0;
+
+    assert(Reader->Used == Reader->Filled);
+    Reader->Used = 0;
+    Reader->Filled = 0;
+    if (Reader->Ended)
+        return FALSE;
+    if (!ReadFile(Reader->File, Reader->Buffer, sizeof(Reader->Buffer), &Read, NULL))
+    {
+        if (GetLastError() != ERROR_BROKEN_PIPE && GetLastError() != ERROR_HANDLE_EOF)
+            Reader->Failed = TRUE;
+        Read = 0;
+    }
+    if (!Read)
+    {
+        Reader->Ended = TRUE;
+        return FALSE;
+    }
+    Reader->Filled = Read;
+    return TRUE;
+}
+
+static VOID
+StartReader(PFIND_READER Reader, HANDLE File)
+{
+    INT Tests;
+
+    Reader->File = File;
+    Reader->Unicode = FALSE;
+    Reader->Failed = FALSE;
+    Reader->Ended = FALSE;
+    Reader->Used = 0;
+    Reader->Filled = 0;
+    if (!Fill(Reader))
+        return;
+    /* Short byte files pass the statistics and null-byte tests, so only these three count. */
+    Tests = IS_TEXT_UNICODE_ASCII16 | IS_TEXT_UNICODE_CONTROLS | IS_TEXT_UNICODE_SIGNATURE;
+    if (Reader->Filled < 2 || !IsTextUnicode(Reader->Buffer, (int)Reader->Filled, &Tests))
+        return;
+    Reader->Unicode = TRUE;
+    if (Reader->Buffer[0] == 0xFF && Reader->Buffer[1] == 0xFE)
+        Reader->Used = 2;
+}
+
+static BOOL
+AtEnd(PFIND_READER Reader)
+{
+    return Reader->Used == Reader->Filled && !Fill(Reader);
+}
+
+static BOOL
+NextUnit(PFIND_READER Reader, PWCHAR Unit)
+{
+    BYTE Low;
+
+    if (AtEnd(Reader))
+        return FALSE;
+    Low = Reader->Buffer[Reader->Used++];
+    if (!Reader->Unicode)
+    {
+        *Unit = Low;
+        return TRUE;
+    }
+    if (AtEnd(Reader))
+        return FALSE;
+    *Unit = (WCHAR)(Low | (Reader->Buffer[Reader->Used++] << 8));
+    return TRUE;
+}
+
+static BOOL
+GrowBytes(PFIND_LINE Line, size_t Size)
+{
+    PBYTE Larger;
+    size_t Capacity;
+
+    if (Size <= Line->Capacity)
+        return TRUE;
+    Capacity = Line->Capacity ? Line->Capacity : 256;
+    while (Capacity < Size)
+    {
+        if (Capacity > ((size_t)-1) / 2)
+            return FALSE;
+        Capacity *= 2;
+    }
+    Larger = realloc(Line->Bytes, Capacity);
+    if (!Larger)
+        return FALSE;
+    Line->Bytes = Larger;
+    Line->Capacity = Capacity;
+    return TRUE;
+}
+
+static BOOL
+GrowText(PWSTR *Text, size_t *Capacity, size_t Length)
+{
+    PWSTR Larger;
+    size_t Grown;
+
+    if (Length < *Capacity)
+        return TRUE;
+    Grown = *Capacity ? *Capacity : 256;
+    while (Grown <= Length)
+    {
+        if (Grown > ((size_t)-1) / (2 * sizeof(WCHAR)))
+            return FALSE;
+        Grown *= 2;
+    }
+    Larger = realloc(*Text, Grown * sizeof(WCHAR));
+    if (!Larger)
+        return FALSE;
+    *Text = Larger;
+    *Capacity = Grown;
+    return TRUE;
+}
+
+/* A NUL ends a line as LF does. */
+static BOOL
+ReadLine(PFIND_READER Reader, PFIND_LINE Line, PBOOL NoMemory)
+{
+    BOOL Consumed = FALSE;
+    WCHAR Unit;
+
+    Line->Size = 0;
+    Line->TextLength = 0;
+    while (NextUnit(Reader, &Unit))
+    {
+        Consumed = TRUE;
+        if (Unit == L'\n' || Unit == UNICODE_NULL)
+            break;
+        if (Reader->Unicode)
+        {
+            if (!GrowText(&Line->Text, &Line->TextCapacity, Line->TextLength + 1))
             {
-                bDoNotSkipOfflineFiles = TRUE;
+                *NoMemory = TRUE;
+                return FALSE;
             }
-            else
+            Line->Text[Line->TextLength++] = Unit;
+        }
+        else
+        {
+            if (!GrowBytes(Line, Line->Size + 1))
             {
-                /* Report invalid switch error */
-                ConResPuts(StdErr, IDS_INVALID_SWITCH);
-                return 2;
+                *NoMemory = TRUE;
+                return FALSE;
+            }
+            Line->Bytes[Line->Size++] = (BYTE)Unit;
+        }
+    }
+    if (!Consumed)
+        return FALSE;
+    if (Reader->Unicode && Line->TextLength && Line->Text[Line->TextLength - 1] == L'\r')
+        --Line->TextLength;
+    else if (!Reader->Unicode && Line->Size && Line->Bytes[Line->Size - 1] == '\r')
+        --Line->Size;
+    return TRUE;
+}
+
+static BOOL
+DecodeLine(PFIND_READER Reader, PFIND_LINE Line)
+{
+    int Length = 0;
+
+    if (Reader->Unicode)
+    {
+        if (!GrowText(&Line->Text, &Line->TextCapacity, Line->TextLength))
+            return FALSE;
+        Line->Text[Line->TextLength] = UNICODE_NULL;
+        return TRUE;
+    }
+    if (Line->Size)
+    {
+        if (Line->Size > INT_MAX)
+            return FALSE;
+        Length = MultiByteToWideChar(CP_OEMCP, 0, (LPCSTR)Line->Bytes, (int)Line->Size, NULL, 0);
+        if (Length <= 0)
+            return FALSE;
+    }
+    if (!GrowText(&Line->Text, &Line->TextCapacity, (size_t)Length))
+        return FALSE;
+    if (Length)
+    {
+        Length = MultiByteToWideChar(CP_OEMCP, 0, (LPCSTR)Line->Bytes, (int)Line->Size, Line->Text, Length);
+        if (Length <= 0)
+            return FALSE;
+    }
+    Line->Text[Length] = UNICODE_NULL;
+    Line->TextLength = (size_t)Length;
+    return TRUE;
+}
+
+static BOOL
+Contains(PFIND_OPTIONS Options, PFIND_LINE Line, PBOOL NoMemory)
+{
+    if (!Options->StringLength || Line->TextLength < Options->StringLength)
+        return FALSE;
+    if (!Options->IgnoreCase)
+        return wcsstr(Line->Text, Options->String) != NULL;
+    if (!GrowText(&Folded, &FoldedCapacity, Line->TextLength))
+    {
+        *NoMemory = TRUE;
+        return FALSE;
+    }
+    memcpy(Folded, Line->Text, (Line->TextLength + 1) * sizeof(WCHAR));
+    CharUpperBuffW(Folded, (DWORD)Line->TextLength);
+    return wcsstr(Folded, Options->String) != NULL;
+}
+
+static VOID
+WriteLine(PFIND_READER Reader, PFIND_LINE Line, ULONG Number, BOOL Numbered)
+{
+    WCHAR WidePrefix[16];
+    CHAR Prefix[16];
+    int PrefixLength = 0, Index;
+    DWORD Written;
+
+    if (Numbered)
+    {
+        PrefixLength = _snprintf(Prefix, sizeof(Prefix), "[%lu]", Number);
+        assert(PrefixLength > 0 && PrefixLength < (int)sizeof(Prefix));
+    }
+    if (StdOutConsole)
+    {
+        for (Index = 0; Index < PrefixLength; ++Index)
+            WidePrefix[Index] = (WCHAR)Prefix[Index];
+        if (PrefixLength > 0)
+            WriteConsoleW(StdOut, WidePrefix, (DWORD)PrefixLength, &Written, NULL);
+        WriteConsoleW(StdOut, Line->Text, (DWORD)Line->TextLength, &Written, NULL);
+        WriteConsoleW(StdOut, L"\r\n", 2, &Written, NULL);
+        return;
+    }
+    if (PrefixLength > 0)
+        WriteBytes(Prefix, (size_t)PrefixLength);
+    if (!Reader->Unicode)
+    {
+        WriteBytes(Line->Bytes, Line->Size);
+    }
+    else if (Line->TextLength && Line->TextLength <= INT_MAX)
+    {
+        int Size = WideCharToMultiByte(CP_OEMCP, 0, Line->Text, (int)Line->TextLength, NULL, 0, NULL, NULL);
+
+        if (Size > 0 && GrowBytes(Line, (size_t)Size))
+        {
+            Size = WideCharToMultiByte(CP_OEMCP, 0, Line->Text, (int)Line->TextLength, (LPSTR)Line->Bytes, Size,
+                                       NULL, NULL);
+            if (Size > 0)
+                WriteBytes(Line->Bytes, (size_t)Size);
+        }
+    }
+    WriteBytes("\r\n", 2);
+}
+
+/* An empty line that ends the input is not a line. */
+static ULONG
+SearchStream(PFIND_OPTIONS Options, HANDLE File, PBOOL NoMemory)
+{
+    ULONG Number = 0, Selected = 0;
+
+    StartReader(&Reader, File);
+    while (!*NoMemory && ReadLine(&Reader, &Line, NoMemory))
+    {
+        BOOL Found;
+
+        if ((Reader.Unicode ? !Line.TextLength : !Line.Size) && AtEnd(&Reader))
+            break;
+        ++Number;
+        if (!DecodeLine(&Reader, &Line))
+        {
+            *NoMemory = TRUE;
+            break;
+        }
+        Found = Contains(Options, &Line, NoMemory);
+        if (Found == Options->Invert)
+            continue;
+        ++Selected;
+        if (!Options->Count)
+            WriteLine(&Reader, &Line, Number, Options->Numbers);
+    }
+    if (Reader.Failed)
+        Print(STD_ERROR_HANDLE, IDS_READ_FAILED);
+    return Selected;
+}
+
+static int
+SearchEntry(PFIND_OPTIONS Options, PFIND_ENTRY Entry, PBOOL SkippedOffline, PBOOL NoMemory)
+{
+    DWORD Attributes = Entry->Attributes;
+    ULONG Selected;
+    HANDLE File;
+
+    if (!Entry->Expanded)
+    {
+        Attributes = GetFileAttributesW(Entry->Path);
+        if (Attributes == INVALID_FILE_ATTRIBUTES)
+        {
+            Print(STD_ERROR_HANDLE, IDS_NOT_FOUND, ShownName(Entry->Path));
+            return FIND_NOT_FOUND;
+        }
+    }
+    if (Attributes & FILE_ATTRIBUTE_DIRECTORY)
+    {
+        Print(STD_ERROR_HANDLE, IDS_ACCESS_DENIED, ShownName(Entry->Path));
+        return FIND_NOT_FOUND;
+    }
+    if ((Attributes & FILE_ATTRIBUTE_OFFLINE) && !Options->Offline)
+    {
+        *SkippedOffline = TRUE;
+        return FIND_NOT_FOUND;
+    }
+    File = CreateFileW(Entry->Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                       FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        Print(STD_ERROR_HANDLE, GetLastError() == ERROR_ACCESS_DENIED ? IDS_ACCESS_DENIED : IDS_NOT_FOUND,
+              ShownName(Entry->Path));
+        return FIND_NOT_FOUND;
+    }
+    if (GetFileType(File) != FILE_TYPE_DISK)
+    {
+        CloseHandle(File);
+        Print(STD_ERROR_HANDLE, IDS_NOT_FOUND, ShownName(Entry->Path));
+        return FIND_NOT_FOUND;
+    }
+    if (!Options->Count)
+        Print(STD_OUTPUT_HANDLE, IDS_HEADER, ShownName(Entry->Path));
+    Selected = SearchStream(Options, File, NoMemory);
+    CloseHandle(File);
+    if (Options->Count)
+        Print(STD_OUTPUT_HANDLE, IDS_HEADER_COUNT, ShownName(Entry->Path), Selected);
+    return Selected ? FIND_FOUND : FIND_NOT_FOUND;
+}
+
+static int
+Search(PFIND_OPTIONS Options, PFIND_ENTRY Entries, ULONG EntryCount, BOOL AnyPath)
+{
+    BOOL SkippedOffline = FALSE, NoMemory = FALSE;
+    int Result = FIND_NOT_FOUND;
+    ULONG Index;
+
+    if (Options->Seen & FIND_SEEN_HELP)
+    {
+        Print(STD_OUTPUT_HANDLE, IDS_HELP);
+        return FIND_FOUND;
+    }
+    if (!Options->String)
+    {
+        Print(STD_ERROR_HANDLE, IDS_FORMAT);
+        return FIND_FAILED;
+    }
+    if (Options->IgnoreCase)
+        CharUpperBuffW(Options->String, (DWORD)Options->StringLength);
+    if (!AnyPath)
+    {
+        ULONG Selected = SearchStream(Options, GetStdHandle(STD_INPUT_HANDLE), &NoMemory);
+
+        if (Options->Count && !NoMemory)
+        {
+            int Length = _snwprintf(Message, ARRAYSIZE(Message) - 1, L"%lu\r\n", Selected);
+
+            assert(Length > 0);
+            WriteText(STD_OUTPUT_HANDLE, Message, (size_t)Length);
+        }
+        Result = Selected ? FIND_FOUND : FIND_NOT_FOUND;
+    }
+    for (Index = 0; Index < EntryCount && !NoMemory; ++Index)
+    {
+        if (SearchEntry(Options, &Entries[Index], &SkippedOffline, &NoMemory) == FIND_FOUND)
+            Result = FIND_FOUND;
+    }
+    if (SkippedOffline)
+        Print(STD_ERROR_HANDLE, IDS_OFFLINE_SKIPPED);
+    if (NoMemory)
+    {
+        Print(STD_ERROR_HANDLE, IDS_NO_MEMORY);
+        Result = FIND_FAILED;
+    }
+    return Result;
+}
+
+static int
+Run(VOID)
+{
+    PCWSTR CommandLine = SkipProgramName(GetCommandLineW());
+    FIND_OPTIONS Options = { 0 };
+    PFIND_ENTRY Entries = NULL;
+    ULONG WordCount, Index, EntryCount = 0, EntryCapacity = 0;
+    BOOL Unclosed, NoMemory = FALSE, AnyPath = FALSE;
+    PFIND_WORD Words;
+    int Result = FIND_NOT_FOUND;
+
+    Words = malloc((wcslen(CommandLine) + 1) * sizeof(*Words));
+    if (!Words)
+    {
+        Print(STD_ERROR_HANDLE, IDS_NO_MEMORY);
+        return FIND_FAILED;
+    }
+    WordCount = SplitWords(CommandLine, Words, &Unclosed);
+    if (Unclosed)
+    {
+        Print(STD_ERROR_HANDLE, IDS_FORMAT);
+        free(Words);
+        return FIND_FAILED;
+    }
+    for (Index = 0; Index < WordCount; ++Index)
+    {
+        if (Words[Index].Kind == FindWordSwitch && !ParseSwitch(&Words[Index], &Options))
+        {
+            Print(STD_ERROR_HANDLE, IDS_INVALID_SWITCH);
+            free(Words);
+            return FIND_FAILED;
+        }
+    }
+    Options.Invert = (Options.Seen & FIND_SEEN_INVERT) != 0;
+    Options.Count = (Options.Seen & FIND_SEEN_COUNT) != 0;
+    Options.Numbers = (Options.Seen & FIND_SEEN_NUMBERS) != 0;
+    Options.IgnoreCase = (Options.Seen & FIND_SEEN_IGNORE_CASE) != 0;
+    Options.Offline = (Options.Seen & (FIND_SEEN_OFF | FIND_SEEN_OFFLINE)) != 0;
+
+    for (Index = 0; Index < WordCount && !NoMemory && Result != FIND_FAILED; ++Index)
+    {
+        PFIND_WORD Word = &Words[Index];
+        PWSTR Path;
+
+        if (Word->Kind == FindWordSwitch)
+            continue;
+        if (Word->Kind == FindWordQuoted && !Options.String && IsWholeString(Word))
+        {
+            Options.String = StringValue(Word, &Options.StringLength);
+            NoMemory = !Options.String;
+            continue;
+        }
+        AnyPath = TRUE;
+        Path = PathValue(Word);
+        if (!Path)
+        {
+            NoMemory = TRUE;
+        }
+        else if (!HasWildcard(Path))
+        {
+            if (!AddEntry(&Entries, &EntryCount, &EntryCapacity, Path, FALSE, 0))
+            {
+                free(Path);
+                NoMemory = TRUE;
             }
         }
         else
         {
-            if (iSearchedStringIndex == -1)
-            {
-                iSearchedStringIndex = i;
-            }
-            else
-            {
-                /* There's a file specified in the parameters, no need to read from stdin */
-                bFoundFileParameter = TRUE;
-            }
+            if (ExpandPattern(Path, &Entries, &EntryCount, &EntryCapacity, &NoMemory) == FIND_FAILED)
+                Result = FIND_FAILED;
+            free(Path);
         }
     }
+    free(Words);
 
-    if (iSearchedStringIndex == -1)
+    if (NoMemory)
     {
-        /* User didn't provide the string to search for, display program usage and exit */
-        ConResPuts(StdErr, IDS_USAGE);
-        return 2;
+        Print(STD_ERROR_HANDLE, IDS_NO_MEMORY);
+        Result = FIND_FAILED;
+    }
+    else if (Result != FIND_FAILED)
+    {
+        Result = Search(&Options, Entries, EntryCount, AnyPath);
     }
 
-    if (bFoundFileParameter)
-    {
-        /* After the command line arguments were parsed, iterate through them again to get the filenames */
-        for (i = 1; i < argc; ++i)
-        {
-            /* If the value is a switch or the searched string, continue */
-            if ((wcslen(argv[i]) > 0 && argv[i][0] == L'/') || i == iSearchedStringIndex)
-            {
-                continue;
-            }
+    for (Index = 0; Index < EntryCount; ++Index)
+        free(Entries[Index].Path);
+    free(Entries);
+    free(Options.String);
+    return Result;
+}
 
-            hFindFile = FindFirstFileW(argv[i], &FindData);
-            if (hFindFile == INVALID_HANDLE_VALUE)
-            {
-                ConResPrintf(StdErr, IDS_NO_SUCH_FILE, argv[i]);
-                continue;
-            }
+int
+wmain(int argc, WCHAR *argv[])
+{
+    int Result;
 
-            do
-            {
-                /* Check if the file contains offline attribute and should be skipped */
-                if ((FindData.dwFileAttributes & FILE_ATTRIBUTE_OFFLINE) && !bDoNotSkipOfflineFiles)
-                {
-                    continue;
-                }
-
-                /* Skip directory */
-                // FIXME: Implement recursivity?
-                if (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                {
-                    continue;
-                }
-
-                /*
-                 * Build the full file path from the file specification pattern.
-                 *
-                 * Note that we could use GetFullPathName() instead, however
-                 * we want to keep compatibility with Windows' find.exe utility
-                 * that does not use this function as it keeps the file name
-                 * directly based on the pattern.
-                 */
-                ptr = wcsrchr(argv[i], L'\\');    // Check for last directory.
-                if (!ptr)
-                    ptr = wcsrchr(argv[i], L':'); // Check for drive.
-                if (ptr)
-                {
-                    /* The pattern contains a drive or directory part: keep it and concatenate the full file name */
-                    StringCchCopyNW(szFullFilePath, _countof(szFullFilePath),
-                                    argv[i], ptr + 1 - argv[i]);
-                    StringCchCatW(szFullFilePath, _countof(szFullFilePath),
-                                  FindData.cFileName);
-                }
-                else
-                {
-                    /* The pattern does not contain any drive or directory part: just copy the full file name */
-                    StringCchCopyW(szFullFilePath, _countof(szFullFilePath),
-                                   FindData.cFileName);
-                }
-
-                // FIXME: Windows' find.exe supports searching inside binary files.
-                pOpenedFile = _wfopen(szFullFilePath, L"r");
-                if (pOpenedFile == NULL)
-                {
-                    ConResPrintf(StdErr, IDS_CANNOT_OPEN, szFullFilePath);
-                    continue;
-                }
-
-                /* NOTE: Convert the file path to uppercase for formatting */
-                if (FindString(pOpenedFile, _wcsupr(szFullFilePath), argv[iSearchedStringIndex]) == 0)
-                {
-                    iReturnValue = 0;
-                }
-                else if (iReturnValue != 0)
-                {
-                    iReturnValue = 1;
-                }
-
-                fclose(pOpenedFile);
-            } while (FindNextFileW(hFindFile, &FindData));
-
-            FindClose(hFindFile);
-        }
-    }
-    else
-    {
-        iReturnValue = FindString(stdin, NULL, argv[iSearchedStringIndex]);
-    }
-
-    return iReturnValue;
+    UNREFERENCED_PARAMETER(argc);
+    UNREFERENCED_PARAMETER(argv);
+    StdOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    StdOutConsole = IsConsole(StdOut);
+    Result = Run();
+    FlushOutput();
+    free(Line.Bytes);
+    free(Line.Text);
+    free(Folded);
+    return Result;
 }

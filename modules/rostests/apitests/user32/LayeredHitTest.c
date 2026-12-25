@@ -132,6 +132,94 @@ TestTransparentWhileShown(
     DestroyWindow(Window);
 }
 
+static VOID
+TestLayeredPixels(
+    _In_ HWND Below)
+{
+    BITMAPINFO Info = {0};
+    BLENDFUNCTION Blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    POINT Position = {HIT_X, HIT_Y}, Origin = {0, 0};
+    POINT First = {HIT_X + 31, HIT_Y + 17};
+    POINT Second = {First.x + 1, First.y};
+    SIZE Size = {HIT_SIZE, HIT_SIZE};
+    DWORD *Pixels = NULL, *Pair;
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    HDC Memory;
+    HWND Window = CreateHitWindow(0);
+
+    ok(Window != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (!Window)
+        return;
+    SetLayered(Window, TRUE);
+    Memory = CreateCompatibleDC(NULL);
+    ok(Memory != NULL, "CreateCompatibleDC failed with %lu\n", GetLastError());
+    if (!Memory)
+        goto Destroy;
+
+    Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+    Info.bmiHeader.biWidth = HIT_SIZE;
+    Info.bmiHeader.biHeight = -HIT_SIZE;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0);
+    ok(Bitmap && Pixels, "CreateDIBSection failed with %lu\n", GetLastError());
+    if (!Bitmap || !Pixels)
+        goto Cleanup;
+    Old = SelectObject(Memory, Bitmap);
+    ok(Old != NULL, "SelectObject failed with %lu\n", GetLastError());
+    if (!Old)
+        goto Cleanup;
+
+    memset(Pixels, 0xff, sizeof(*Pixels) * HIT_SIZE * HIT_SIZE);
+    Pair = Pixels + (First.y - HIT_Y) * HIT_SIZE + (First.x - HIT_X);
+    Pair[0] = 0;
+    ok(UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Origin, 0, &Blend, ULW_ALPHA),
+       "Alpha update failed with %lu\n", GetLastError());
+    ShowWindow(Window, SW_SHOWNA);
+    ok(WindowFromPoint(First) == Below, "Transparent pixel blocked the window below\n");
+    ok(WindowFromPoint(Second) == Window, "Opaque neighbor missed the layered window\n");
+
+    Pair[0] = 0xff000000;
+    Pair[1] = 0;
+    ok(WindowFromPoint(First) == Below, "Editing the source changed the window before the update\n");
+    ok(UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Origin, 0, &Blend, ULW_ALPHA),
+       "Second alpha update failed with %lu\n", GetLastError());
+    ok(WindowFromPoint(First) == Window, "Repainted pixel still transparent\n");
+    ok(WindowFromPoint(Second) == Below, "New transparent pixel blocked the window below\n");
+
+    Pair[0] = 0x00123456;
+    Pair[1] = 0x00563412;
+    ok(UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Origin, RGB(0x12, 0x34, 0x56), NULL, ULW_COLORKEY),
+       "Color key update failed with %lu\n", GetLastError());
+    ok(WindowFromPoint(First) == Below, "Color key blocked the window below\n");
+    ok(WindowFromPoint(Second) == Window, "Non-key pixel missed the layered window\n");
+
+    Pair[0] = 0xff123456;
+    ok(UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Origin, RGB(0x12, 0x34, 0x56), NULL, ULW_COLORKEY),
+       "High byte update failed with %lu\n", GetLastError());
+    ok(WindowFromPoint(First) == Below, "Matching RGB with a nonzero high byte blocked the window below\n");
+
+    Pair[1] = 0;
+    EnableWindow(Window, FALSE);
+    ok(UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Origin, RGB(0, 0, 0), NULL, ULW_COLORKEY),
+       "Black key update failed with %lu\n", GetLastError());
+    ok(WindowFromPoint(Second) == Below, "Disabled overlay blocked a black key pixel\n");
+    EnableWindow(Window, TRUE);
+    ok(WindowFromPoint(First) == Window, "Old color key still transparent\n");
+    ok(UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Origin, 0, NULL, ULW_OPAQUE),
+       "Opaque update failed with %lu\n", GetLastError());
+    ok(WindowFromPoint(Second) == Window, "Opaque black pixel missed the layered window\n");
+
+    SelectObject(Memory, Old);
+Cleanup:
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    DeleteDC(Memory);
+Destroy:
+    DestroyWindow(Window);
+}
+
 START_TEST(LayeredHitTest)
 {
     WNDCLASSW Class = {0};
@@ -153,6 +241,7 @@ START_TEST(LayeredHitTest)
 
     TestTransparentBeforeShow(Below);
     TestTransparentWhileShown(Below);
+    TestLayeredPixels(Below);
 
     DestroyWindow(Below);
     UnregisterClassW(HIT_CLASS, GetModuleHandleW(NULL));

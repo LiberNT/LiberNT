@@ -3,13 +3,19 @@ LANGUAGE LANG_NORWEGIAN, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_HELP "Viser eller endrer tilgang kontroll lister (ACL) av filer\n\n\
-CACLS filnavn  [/T] [/E] [/C] [/G bruker:perm [...]] [/R user [...]]\n\
+CACLS filnavn  [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G bruker:perm [...]] [/R user [...]]\n\
                [/P bruker:perm [...]] [/D bruker [...]]\n\
    filnavn       Viser ACL.\n\
    /T            Endrer ACL av spesifiserte filer i\n\
                  nåværende katalog og alle under-mapper.\n\
    /E            Rediger ACL isteden for erstatte det.\n\
    /C            Fortsett på tilgang nektet feiler.\n\
+   /M            Arbeider med volumene som er montert i mapper.\n\
+   /L            Arbeider med selve den symbolske koblingen, ikke målet.\n\
+   /S            Viser ACL-ene som SDDL-strenger.\n\
+   /S:SDDL       Erstatter ACL-ene med den i SDDL-strengen\n\
+                 (ikke sammen med /E, /G, /R, /P, /D).\n\
    /G user:perm  Innrømme spesifiert bruker tilgang rettigheter.\n\
                  Perm kan bli: L  Les\n\
                               S  Skriv\n\
@@ -31,16 +37,18 @@ Forkortelse:\n\
    OI - Object Inherit.\n\
         ACE will be inherited by files.\n\
    IO - Inherit Only.\n\
-        ACE gjelder ikke til nåværende fil/katalog.\n"
+        ACE gjelder ikke til nåværende fil/katalog.\n\
+   NP - Ingen videreføring.\n\
+        Bare direkte underordnede arver ACE-en.\n\
+   ID - Arvet.\n\
+        ACE-en kommer fra den overordnede mappen.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(NEKTE)"
     IDS_SPECIAL_ACCESS "(spesiell tilgang:)"
     IDS_GENERIC_READ "GENERISK_LESE"
@@ -69,4 +77,12 @@ Forkortelse:\n\
     IDS_READ_CONTROL "LESE_KONTROLL"
     IDS_DELETE "SLETT"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RETTIGHETER_ALT"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Fant ikke kontodomenet>"
+    IDS_NO_ACL "Ingen tillatelser er angitt. Alle brukere har full kontroll."
+    IDS_PROCESSED_FILE "behandlet fil: "
+    IDS_PROCESSED_DIR "behandlet mappe: "
+    IDS_ARE_YOU_SURE "Er du sikker (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Ugyldige argumenter."
 END

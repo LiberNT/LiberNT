@@ -1354,7 +1354,6 @@ CmpAddSubKey(IN PHHIVE Hive,
         {
             /* Release the cell and fail */
             HvReleaseCell(Hive, Child);
-            ASSERT(FALSE);
             return FALSE;
         }
 
@@ -1394,12 +1393,7 @@ CmpAddSubKey(IN PHHIVE Hive,
         OldList = KeyNode->SubKeyLists[Type];
         /* Allocate a fast leaf */
         IndexCell = HvAllocateCell(Hive, sizeof(CM_KEY_FAST_INDEX), Type, HCELL_NIL);
-        if (IndexCell == HCELL_NIL)
-        {
-            /* Not handled */
-            ASSERT(FALSE);
-            goto Exit;
-        }
+        if (IndexCell == HCELL_NIL) goto Exit;
 
         /* Get the leaf cell */
         Index = (PCM_KEY_INDEX)HvGetCell(Hive, IndexCell);
@@ -1478,12 +1472,7 @@ CmpAddSubKey(IN PHHIVE Hive,
                                       sizeof(HCELL_INDEX),
                                       Type,
                                       HCELL_NIL);
-            if (IndexCell == HCELL_NIL)
-            {
-                /* Not handled */
-                ASSERT(FALSE);
-                goto Exit;
-            }
+            if (IndexCell == HCELL_NIL) goto Exit;
 
             /* Get the index cell */
             Index = (PCM_KEY_INDEX)HvGetCell(Hive, IndexCell);
@@ -1516,22 +1505,12 @@ CmpAddSubKey(IN PHHIVE Hive,
          * the splitting if necessary)
          */
         LeafCell = CmpSelectLeaf(Hive, KeyNode, &Name, Type, &RootPointer);
-        if (LeafCell == HCELL_NIL)
-        {
-            /* Not handled */
-            ASSERT(FALSE);
-            goto Exit;
-        }
+        if (LeafCell == HCELL_NIL) goto Exit;
     }
 
     /* Add our leaf cell */
     LeafCell = CmpAddToLeaf(Hive, LeafCell, Child, &Name);
-    if (LeafCell == HCELL_NIL)
-    {
-        /* Not handled */
-        ASSERT(FALSE);
-        goto Exit;
-    }
+    if (LeafCell == HCELL_NIL) goto Exit;
 
     /* Update the key counts */
     KeyNode->SubKeyCounts[Type]++;
@@ -1577,7 +1556,7 @@ CmpRemoveSubKey(IN PHHIVE Hive,
     PCM_KEY_NODE Node;
     UNICODE_STRING SearchName;
     BOOLEAN IsCompressed;
-    WCHAR Buffer[50];
+    WCHAR Buffer[256];
     HCELL_INDEX RootCell = HCELL_NIL, LeafCell, ChildCell;
     PCM_KEY_INDEX Root = NULL, Leaf;
     PCM_KEY_FAST_INDEX Child;

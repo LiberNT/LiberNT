@@ -9,6 +9,7 @@ LiberNT is available thanks to the work of:
 - Ostap Brehin (https://github.com/osbre)
 - Vivyy (https://github.com/enginelesscc)
 - mikuta0407 (https://github.com/mikuta0407)
+- EARZU CHAN (https://github.com/EarzuChan)
 
 To be listed here, add your name to this section in your pull request.
 

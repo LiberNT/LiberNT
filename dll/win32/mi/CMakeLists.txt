@@ -3,6 +3,12 @@ spec2def(mi.dll mi.spec)
 
 add_library(mi MODULE
     mi.c
+    miassoc.c
+    miclass.c
+    mierror.c
+    mimethod.c
+    mipath.c
+    misubscribe.c
     ${CMAKE_CURRENT_BINARY_DIR}/mi.def)
 
 set_module_type(mi win32dll)

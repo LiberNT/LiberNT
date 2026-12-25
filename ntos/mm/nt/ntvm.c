@@ -418,7 +418,7 @@ MiAllocateVirtualMemoryNt(
     {
         if (AllocationType != (MEM_RESERVE | MEM_PHYSICAL))
             return STATUS_INVALID_PARAMETER;
-        if (Protect != PAGE_READWRITE)
+        if ((Protect & ~MI_PAGE_GRAPHICS_MASK) != PAGE_READWRITE)
             return STATUS_INVALID_PAGE_PROTECTION;
     }
 
@@ -433,14 +433,8 @@ MiAllocateVirtualMemoryNt(
             return STATUS_PRIVILEGE_NOT_HELD;
     }
 
-    if (Protect & (PAGE_GRAPHICS_NOACCESS | PAGE_GRAPHICS_READONLY | PAGE_GRAPHICS_READWRITE | PAGE_GRAPHICS_EXECUTE |
-                   PAGE_GRAPHICS_EXECUTE_READ | PAGE_GRAPHICS_EXECUTE_READWRITE | PAGE_GRAPHICS_COHERENT |
-                   PAGE_GRAPHICS_NOCACHE))
-    {
-        if (Protect & 0xFF)
-            return STATUS_INVALID_PAGE_PROTECTION;
+    if (Protect & MI_PAGE_GRAPHICS_MASK)
         return STATUS_NOT_SUPPORTED;
-    }
 
     if (!MiAllocationProtectionFromWin32(Protect, &Protection) ||
         (MI_PROT_IS_COPY(Protection) && (AllocationType & MEM_RESERVE)))

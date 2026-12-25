@@ -87,3 +87,40 @@
 #define STRING_LOAD_USAGE             500
 #define STRING_UNLOAD_USAGE           501
 #define STRING_HIVE_ROOT              502
+
+#ifdef __LIBERNT__
+/* reg.c, the wording of the messages scripts read, in string blocks of their own */
+#define STRING_LNT_INVALID_SYNTAX     1024
+#define STRING_LNT_REG_HELP           1025
+#define STRING_LNT_FUNC_HELP          1026
+#define STRING_LNT_INVALID_OPTION     1027
+#define STRING_LNT_INVALID_KEY        1028
+#define STRING_LNT_NOT_FOUND          1029
+#define STRING_LNT_BAD_NUMBER         1030
+#define STRING_LNT_BAD_HEX            1031
+#define STRING_LNT_BAD_TYPE           1032
+#define STRING_LNT_BAD_VALUE          1033
+#define STRING_LNT_COPY_ITSELF        1034
+#define STRING_LNT_HIVE_ROOT          1035
+#define STRING_LNT_FILE_OPEN          1036
+
+/* Load the reply keys and all five questions from the same 16-string block. */
+#define STRING_LNT_CONFIRM_KEYS       1052
+#define STRING_LNT_OVERWRITE_VALUE    1053
+#define STRING_LNT_DELETE_VALUE       1054
+#define STRING_LNT_DELETE_VALUEALL    1055
+#define STRING_LNT_DELETE_KEY         1040
+#define STRING_LNT_OVERWRITE_FILE     1041
+/* compare.c */
+#define STRING_LNT_USAGE              1043
+#define STRING_LNT_COMPARE_USAGE      1044
+#define STRING_LNT_COMPARE_ITSELF     1045
+#define STRING_LNT_COMPARE_VALUE      1046
+#define STRING_LNT_COMPARE_KEY        1047
+#define STRING_LNT_COMPARE_DIFFERENT  1048
+#define STRING_LNT_COMPARE_IDENTICAL  1049
+#define STRING_LNT_COMPARE_FAILED     1050
+#define STRING_LNT_COMPARE_INCOMPLETE 1051
+/* Written from the system message table, with no string of its own */
+#define STRING_LNT_IMPORTED           1042
+#endif

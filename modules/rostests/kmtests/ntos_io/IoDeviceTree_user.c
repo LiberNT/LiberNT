@@ -229,12 +229,11 @@ IsNullDriverDevice(
     return !(Flags & (CONFIGFLAG_REINSTALL | CONFIGFLAG_FAILEDINSTALL));
 }
 
-/* A bus-reported device left needing install was offered to user mode: its install or its failure gave it a class */
+/* A bus-reported device left needing install was offered to user mode, which marked it as failed; Windows 11 gives it no class */
 static VOID CheckInstallOffered(PCWSTR Id, DEVINST Device, DEVINST Root)
 {
-    ULONG Status = 0, Problem = 0;
-    WCHAR Guid[64];
-    ULONG Size = sizeof(Guid);
+    ULONG Status = 0, Problem = 0, Flags = 0;
+    ULONG Size = sizeof(Flags);
     DEVINST Parent;
 
     if (CM_Get_DevNode_Status(&Status, &Problem, Device, 0) != CR_SUCCESS || !(Status & DN_HAS_PROBLEM) ||
@@ -243,8 +242,23 @@ static VOID CheckInstallOffered(PCWSTR Id, DEVINST Device, DEVINST Root)
         return;
     }
 
-    ok(CM_Get_DevNode_Registry_PropertyW(Device, CM_DRP_CLASSGUID, NULL, Guid, &Size, 0) == CR_SUCCESS,
-       "%ls needs install and was not offered to user mode\n", Id);
+    ok(CM_Get_DevNode_Registry_PropertyW(Device, CM_DRP_CONFIGFLAGS, NULL, &Flags, &Size, 0) == CR_SUCCESS &&
+       (Flags & CONFIGFLAG_FAILEDINSTALL),
+       "%ls needs install and was not offered to user mode (flags 0x%lx)\n", Id, Flags);
+}
+
+/* Asks the firmware table provider, not the registry; without ACPI it has no tables or reports ERROR_NOT_FOUND */
+static BOOLEAN MachineHasAcpi(VOID)
+{
+    DWORD Size, Error;
+
+    SetLastError(ERROR_SUCCESS);
+    Size = EnumSystemFirmwareTables('ACPI', NULL, 0);
+    Error = GetLastError();
+    ok(Size != 0 || Error == ERROR_SUCCESS || Error == ERROR_NOT_FOUND, "The ACPI tables could not be listed: error %lu\n", Error);
+    trace("ACPI table list: %lu bytes, error %lu\n", Size, Error);
+
+    return Size != 0 || (Error != ERROR_SUCCESS && Error != ERROR_NOT_FOUND);
 }
 
 /* A null-driver device that cannot run raw stays down without a problem, also after a setup (Windows 11: "Configured" only) */
@@ -252,6 +266,7 @@ static VOID CheckNullDrivers(VOID)
 {
     ULONG Status, Problem, Size = 0, Checked = 0;
     DEVINST Device, Root = 0;
+    BOOLEAN Acpi;
     PWSTR List, Id;
 
     ok_once(CMP_WaitNoPendingInstallEvents(5000), (ULONG)WAIT_OBJECT_0);
@@ -282,7 +297,12 @@ static VOID CheckNullDrivers(VOID)
     }
 
     HeapFree(GetProcessHeap(), 0, List);
-    ok(Checked != 0, "No present device is configured with a null driver\n");
+
+    /* The null drivers are those of the ACPI motherboard devices (machine.inf) */
+    Acpi = MachineHasAcpi();
+    trace("The null driver check is %s, %lu devices\n", Acpi ? "armed" : "skipped", Checked);
+    if (!skip(Acpi, "No ACPI firmware, whose devices have the null drivers\n"))
+        ok(Checked != 0, "No present device is configured with a null driver\n");
 }
 
 START_TEST(IoDeviceTree)

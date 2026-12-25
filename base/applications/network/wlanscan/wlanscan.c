@@ -122,13 +122,36 @@ ListBss(HANDLE hClient, const GUID *pGuid)
     WlanFreeMemory(pBssList);
 }
 
+typedef struct _SCAN_WAIT_CONTEXT
+{
+    HANDLE Event;
+    GUID InterfaceGuid;
+    DWORD NotificationCode;
+    WLAN_REASON_CODE ReasonCode;
+} SCAN_WAIT_CONTEXT;
+
 static VOID WINAPI
 ScanNotify(PWLAN_NOTIFICATION_DATA Data, PVOID Context)
 {
-    if (Data != NULL && Data->NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM && (Data->NotificationCode == wlan_notification_acm_scan_complete || Data->NotificationCode == wlan_notification_acm_scan_fail))
+    SCAN_WAIT_CONTEXT *Wait = (SCAN_WAIT_CONTEXT *)Context;
+
+    if (Data == NULL || Data->NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM)
+        return;
+
+    if (Data->NotificationCode != wlan_notification_acm_scan_complete &&
+        Data->NotificationCode != wlan_notification_acm_scan_fail)
+        return;
+
+    if (!IsEqualGUID(&Data->InterfaceGuid, &Wait->InterfaceGuid) || Wait->NotificationCode != 0)
+        return;
+
+    Wait->NotificationCode = Data->NotificationCode;
+    if (Data->NotificationCode == wlan_notification_acm_scan_fail &&
+        Data->pData != NULL && Data->dwDataSize >= sizeof(WLAN_REASON_CODE))
     {
-        SetEvent((HANDLE)Context);
+        Wait->ReasonCode = *(WLAN_REASON_CODE *)Data->pData;
     }
+    SetEvent(Wait->Event);
 }
 
 static DWORD
@@ -136,29 +159,77 @@ ScanInterface(HANDLE hClient, const GUID *pGuid)
 {
     DWORD dwResult, i;
     PWLAN_AVAILABLE_NETWORK_LIST pNetList = NULL;
-    HANDLE ScanDone;
+    SCAN_WAIT_CONTEXT Wait;
     DWORD PrevSource = 0;
+    DWORD WaitResult;
+    DWORD WaitError = ERROR_SUCCESS;
+    BOOLEAN ScanFresh = FALSE;
 
     wprintf(L"  Scanning...\n");
 
-    ScanDone = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (ScanDone != NULL)
-        WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_ACM, FALSE, ScanNotify, ScanDone, NULL, &PrevSource);
+    Wait.Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Wait.InterfaceGuid = *pGuid;
+    Wait.NotificationCode = 0;
+    Wait.ReasonCode = WLAN_REASON_CODE_SUCCESS;
+    if (Wait.Event != NULL &&
+        WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_ACM, FALSE, ScanNotify, &Wait, NULL, &PrevSource) != ERROR_SUCCESS)
+    {
+        CloseHandle(Wait.Event);
+        Wait.Event = NULL;
+    }
 
     dwResult = WlanScan(hClient, pGuid, NULL, NULL, NULL);
     if (dwResult != ERROR_SUCCESS)
-        wprintf(L"  (WlanScan returned %lu; reading cached results anyway)\n", dwResult);
+        wprintf(L"  Scan status: WlanScan request failed (error %lu); showing cached results\n", dwResult);
 
-    if (ScanDone != NULL)
+    if (Wait.Event != NULL)
     {
-        WaitForSingleObject(ScanDone, 10000);
+        WaitResult = WAIT_FAILED;
+        if (dwResult == ERROR_SUCCESS)
+        {
+            WaitResult = WaitForSingleObject(Wait.Event, 10000);
+            if (WaitResult == WAIT_FAILED)
+                WaitError = GetLastError();
+        }
         WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_NONE, FALSE, NULL, NULL, NULL, &PrevSource);
-        CloseHandle(ScanDone);
+        CloseHandle(Wait.Event);
     }
     else
     {
-        Sleep(4000);
+        if (dwResult == ERROR_SUCCESS)
+            Sleep(4000);
+        WaitResult = WAIT_FAILED;
+        WaitError = ERROR_INVALID_HANDLE;
     }
+
+    if (dwResult == ERROR_SUCCESS)
+    {
+        if (WaitResult == WAIT_TIMEOUT)
+        {
+            wprintf(L"  Scan status: timeout (no completion within 10000 ms); showing cached results\n");
+        }
+        else if (WaitResult == WAIT_OBJECT_0)
+        {
+            if (Wait.NotificationCode == wlan_notification_acm_scan_complete)
+            {
+                wprintf(L"  Scan status: complete\n");
+                ScanFresh = TRUE;
+            }
+            else if (Wait.NotificationCode == wlan_notification_acm_scan_fail)
+            {
+                wprintf(L"  Scan status: failed (reason 0x%lx); showing cached results\n", Wait.ReasonCode);
+            }
+            else
+            {
+                wprintf(L"  Scan status: indeterminate (no scan notification received); showing cached results\n");
+            }
+        }
+        else
+        {
+            wprintf(L"  Scan status: wait error %lu; showing cached results\n", WaitError);
+        }
+    }
+    wprintf(L"  Results: %s\n", ScanFresh ? L"fresh scan data" : L"scan cache (may be stale)");
 
     dwResult = WlanGetAvailableNetworkList(hClient, pGuid,
                    WLAN_AVAILABLE_NETWORK_INCLUDE_ALL_MANUAL_HIDDEN_PROFILES,

@@ -1,4 +1,5 @@
 list(APPEND SOURCE
+    alias_barrier.cpp
     allocator.cpp
     barrier.cpp
     blend_rules.cpp
@@ -24,6 +25,7 @@ list(APPEND SOURCE
     fencekill.cpp
     clear_formats.cpp
     clip_cull.cpp
+    removedfence.cpp
     so_declarations.cpp
     so_streams.cpp
     so_values.cpp
@@ -76,6 +78,7 @@ list(APPEND SOURCE
     sampling.cpp sampling_lod.cpp
     shaderops.cpp so_stages.cpp
     shaders.cpp
+    removed_calls.cpp
     stablepower.cpp
     swapchain.cpp
     swapformat.cpp
@@ -102,7 +105,7 @@ list(APPEND SOURCE
     word_views.cpp
     testlist.c)
 
-set_source_files_properties(ddibuild.cpp PROPERTIES COMPILE_FLAGS "-UD3D_UMD_INTERFACE_VERSION -DD3D_UMD_INTERFACE_VERSION=0x11000")
+set_source_files_properties(alias_barrier.cpp ddibuild.cpp PROPERTIES COMPILE_FLAGS "-UD3D_UMD_INTERFACE_VERSION -DD3D_UMD_INTERFACE_VERSION=0x11000")
 add_executable(d3d12_apitest ${SOURCE})
 set_module_type(d3d12_apitest win32cui)
 target_compile_definitions(d3d12_apitest PRIVATE WIDL_EXPLICIT_AGGREGATE_RETURNS)
@@ -113,6 +116,6 @@ add_rostests_file(TARGET d3d12_apitest)
 spec2def(vkhardware.dll vkhardware.spec)
 add_library(vkhardware MODULE vkhardware.c ${CMAKE_CURRENT_BINARY_DIR}/vkhardware.def)
 set_module_type(vkhardware win32dll ENTRYPOINT 0)
-add_importlibs(vkhardware msvcrt kernel32)
+add_importlibs(vkhardware user32 msvcrt kernel32)
 add_dependencies(d3d12_apitest vkhardware)
 add_rostests_file(TARGET vkhardware)

@@ -35,6 +35,23 @@
 #define ETHERTYPE_AARP              0x80F3
 #define ETHERTYPE_IPX              0x8137
 
+#define NWIFI_CAPABILITY_INFO_APSD  0x0800
+#define NWIFI_ELEMENT_ID_VENDOR     221
+#define NWIFI_WMM_OUI_TYPE          2
+#define NWIFI_WMM_INFO_SUBTYPE      0
+#define NWIFI_WMM_PARAM_SUBTYPE     1
+#define NWIFI_WMM_QOS_INFO_UAPSD    0x80
+
+/* Wireless Adapter Settings > Power Saving Mode, in the order of its setting indexes */
+typedef enum _NWIFI_POWER_MODE
+{
+    NwifiPowerMaximumPerformance = 0,
+    NwifiPowerLowSaving,
+    NwifiPowerMediumSaving,
+    NwifiPowerMaximumSaving,
+    NwifiPowerModeCount
+} NWIFI_POWER_MODE, *PNWIFI_POWER_MODE;
+
 /* ===========================================================================
  *  Driver-wide state
  * ===========================================================================
@@ -61,6 +78,9 @@ typedef struct _NWIFI_GLOBALS
     ULONG          NotifyHead;      /* next slot to write */
     ULONG          NotifyTail;      /* next slot to read */
     ULONG          NotifyCount;     /* queued events with no waiter */
+
+    PVOID          PowerSettingHandle;
+    volatile LONG  PowerMode;
 } NWIFI_GLOBALS, *PNWIFI_GLOBALS;
 
 extern NWIFI_GLOBALS gNwifi;
@@ -253,6 +273,25 @@ NDIS_STATUS NwifiInjectL2Frame(
     _In_ ULONG PayloadLength,
     _In_ BOOLEAN SendUnencrypted,
     _In_opt_ PNWIFI_SEND_WAIT SendWait);
+
+/* --- power.c : power saving level from the power setting ------------------ */
+BOOLEAN NwifiPowerModeFromValue(
+    _In_reads_bytes_(Length) const VOID *Value,
+    _In_ ULONG Length,
+    _Out_ PNWIFI_POWER_MODE Mode);
+
+BOOLEAN NwifiBssSupportsApsd(
+    _In_ USHORT CapabilityInformation,
+    _In_reads_bytes_(IeLength) const UCHAR *Ie,
+    _In_ ULONG IeLength);
+
+ULONG NwifiPowerSavingLevel(
+    _In_ NWIFI_POWER_MODE Mode,
+    _In_ BOOLEAN Associated,
+    _In_ BOOLEAN ApSupportsApsd);
+
+VOID NwifiPowerRegister(VOID);
+VOID NwifiPowerUnregister(VOID);
 
 PNWIFI_SEND_WAIT NwifiAllocateSendWait(VOID);
 

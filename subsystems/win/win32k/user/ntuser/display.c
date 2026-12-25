@@ -1969,7 +1969,7 @@ UserHasNewDetachedDisplay(VOID)
             PDEVOBJ_vRelease(ppdev);
         else
             bNew = EngpDetachedDisplayRejoins(EngpIsDisplayAttached(pGraphicsDevice), EngpIsKeptOffForSession(pGraphicsDevice),
-                                              EngpDisplayLostMonitor(pGraphicsDevice));
+                                              EngpDisplayLostMonitor(pGraphicsDevice, NULL));
     }
     return bNew;
 }
@@ -2501,7 +2501,7 @@ UserApplyStoredDisplaySettings(
         if (((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
                  ? !bKeepSessionDetach && EngpIsSavedOffDesktop(pGraphicsDevice) : !EngpIsDisplayAttached(pGraphicsDevice)) ||
             (bKeepSessionDetach && ppdev == NULL &&
-             (EngpIsKeptOffForSession(pGraphicsDevice) || EngpDisplayLostMonitor(pGraphicsDevice))))
+             (EngpIsKeptOffForSession(pGraphicsDevice) || EngpDisplayLostMonitor(pGraphicsDevice, NULL))))
         {
             if (ppdev == NULL)
                 continue;
@@ -3801,7 +3801,7 @@ UserDetachDisplaysRearranged(
 {
     PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS];
     RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
-    BOOL abLeaving[MULTI_LAYOUT_MAX_DISPLAYS];
+    BOOL abLeaving[MULTI_LAYOUT_MAX_DISPLAYS], abRemoved[MULTI_LAYOUT_MAX_DISPLAYS];
     UNICODE_STRING ustrName;
     DEVMODEW dm;
     LONG lResult;
@@ -3818,10 +3818,15 @@ UserDetachDisplaysRearranged(
         ASSERT(appdev[i] != gpmdev->ppdevGlobal);
         PDEVOBJ_vReference(appdev[i]);
         MultiDisplayRect(appdev[i], &arcl[i]);
-        abLeaving[i] = ppdevLeaving != NULL ? appdev[i] == ppdevLeaving
-                                            : appdev[i]->pGraphicsDevice != NULL && EngpDisplayLostMonitor(appdev[i]->pGraphicsDevice);
+        abRemoved[i] = FALSE;
+        if (ppdevLeaving != NULL)
+            abLeaving[i] = appdev[i] == ppdevLeaving;
+        else
+            abLeaving[i] = appdev[i]->pGraphicsDevice != NULL && EngpDisplayLostMonitor(appdev[i]->pGraphicsDevice, &abRemoved[i]);
+        ASSERT(!abRemoved[i] || abLeaving[i]);
         bLeaving |= abLeaving[i];
     }
+    MultiLayoutKeepPresent(arcl, cDev, abRemoved, abLeaving);
     cStay = bLeaving ? MultiLayoutWithout(arcl, cDev, abLeaving) : cDev;
     if (cStay != 0 && cStay != cDev)
     {
@@ -3914,7 +3919,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
             continue;
         }
 
-        if (gpmdev != NULL && gpmdev->cDev > 1 && EngpDisplayLostMonitor(pGraphicsDevice))
+        if (gpmdev != NULL && gpmdev->cDev > 1 && EngpDisplayLostMonitor(pGraphicsDevice, NULL))
         {
             PDEVOBJ_vRelease(ppdev);
             continue;

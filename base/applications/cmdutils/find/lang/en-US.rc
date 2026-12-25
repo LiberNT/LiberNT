@@ -1,15 +1,35 @@
+/*
+ * PROJECT:     LiberNT Find Command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "FIND: Prints all lines of a file that contain a string.\n\n\
-FIND [/V] [/C] [/N] [/I] [/OFF[LINE]] ""string"" [file...]\n\
-  /V         Print lines that do not contain the string.\n\
-  /C         Count the number of lines that contain the string.\n\
-  /N         Number the displayed lines, starting at 1.\n\
-  /I         Ignore case.\n\
-  /OFF[LINE] Do not skip files that have the offline attribute set."
-    IDS_NO_SUCH_FILE "FIND: %s: No such file\n"
-    IDS_CANNOT_OPEN "FIND: %s: Cannot open file\n"
-    IDS_INVALID_SWITCH "FIND: Invalid switch\n"
+    IDS_HELP "Print the lines of files, or of standard input, that contain a string.\r\n\
+\r\n\
+FIND [/V] [/C] [/N] [/I] [/OFF[LINE]] ""string"" [[drive:][path]filename[ ...]]\r\n\
+\r\n\
+  /V         Print the lines that do not contain the string.\r\n\
+  /C         Print only how many lines contain the string.\r\n\
+  /N         Put the line number before each printed line.\r\n\
+  /I         Treat upper and lower case letters as equal.\r\n\
+  /OFF[LINE] Search files marked offline instead of skipping them.\r\n\
+  ""string""   The text to look for, in double quotes; write """" for a quote inside it.\r\n\
+  [drive:][path]filename\r\n\
+             A file to search; wildcards select several files.\r\n\
+\r\n\
+Without a file name, the lines typed or piped to FIND are searched.\r\n"
+    IDS_FORMAT "FIND: Parameter format not correct\r\n"
+    IDS_INVALID_SWITCH "FIND: Invalid switch\r\n"
+    IDS_NOT_FOUND "File not found - %ls\r\n"
+    IDS_ACCESS_DENIED "Access denied - %ls\r\n"
+    IDS_HEADER "\r\n---------- %ls\r\n"
+    IDS_HEADER_COUNT "\r\n---------- %ls: %lu\r\n"
+    IDS_OFFLINE_SKIPPED "Files with offline attribute were skipped.\r\nUse /OFFLINE for not skipping such files.\r\n"
+    IDS_READ_FAILED "Unable to read file\r\n"
+    IDS_NO_MEMORY "Insufficient memory\r\n"
 END

@@ -6,331 +6,135 @@
  * PROGRAMMERS:     Sam Arun Raj
  *                  Peter Hater
  *                  Hermes Belusca-Maito
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
-/* INCLUDES *****************************************************************/
-
 #include <stdio.h>
+#include <wchar.h>
 
 #include <windef.h>
 #include <winbase.h>
+#include <strsafe.h>
 
 #include <conutils.h>
 
 #include "resource.h"
 
-/* FUNCTIONS ****************************************************************/
+#define PATH_LENGTH 32768
 
-VOID PrintError(IN DWORD ErrCode)
+static WCHAR Target[PATH_LENGTH];
+static WCHAR FullPath[PATH_LENGTH];
+
+static int
+Fail(UINT Id, PCWSTR Parameter)
 {
-    // DWORD dwLength = 0;
-    PWSTR pMsgBuf  = NULL;
-
-#if 0
-    if (ErrCode == ERROR_SUCCESS)
-        return;
-#endif
-
-    /* Retrieve the message string without appending extra newlines */
-    // dwLength =
-    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
-                   FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK,
-                   NULL,
-                   ErrCode,
-                   LANG_USER_DEFAULT,
-                   (PWSTR)&pMsgBuf,
-                   0, NULL);
-    if (pMsgBuf /* && dwLength */)
-    {
-        ConResPrintf(StdErr, IDS_FAILED_WITH_ERRORCODE,
-                     ErrCode, pMsgBuf);
-        LocalFree(pMsgBuf);
-    }
+    ConResPrintf(StdOut, Id, Parameter);
+    return 1;
 }
 
-ULONG QuerySubstedDrive(IN WCHAR DriveLetter,
-                        IN OUT PWSTR* TargetPath OPTIONAL,
-                        IN OUT PULONG Size)
+static BOOL
+IsDrive(PCWSTR Text)
 {
-    ULONG Result = ERROR_INVALID_DRIVE;
+    return Text[0] != UNICODE_NULL && Text[1] == L':' && Text[2] == UNICODE_NULL;
+}
+
+static PCWSTR
+GetSubstitute(PCWSTR Drive)
+{
+    static const WCHAR Prefix[] = L"\\??\\";
+    const size_t Length = ARRAYSIZE(Prefix) - 1;
+
+    if (QueryDosDeviceW(Drive, Target, ARRAYSIZE(Target)) == 0 || wcsncmp(Target, Prefix, Length) != 0)
+        return NULL;
+    return Target + Length;
+}
+
+static int
+ListSubstitutes(VOID)
+{
     WCHAR Drive[] = L"A:";
-    DWORD dwSize, CharCount = 0;
-    PWSTR lpTargetPath = NULL, tmp;
+    PCWSTR Path;
 
-    Drive[0] = DriveLetter;
-
-    /* Check whether the user has given a pointer to a target path buffer */
-    if (!TargetPath)
+    for (; Drive[0] <= L'Z'; Drive[0]++)
     {
-        /* No, therefore use a local buffer */
-        dwSize = MAX_PATH;
-        lpTargetPath = (PWSTR)HeapAlloc(GetProcessHeap(), 0, dwSize * sizeof(WCHAR));
-        if (!lpTargetPath)
-            return ERROR_NOT_ENOUGH_MEMORY;
+        Path = GetSubstitute(Drive);
+        if (Path != NULL)
+            ConPrintf(StdOut, L"%s\\: => %s%s\n", Drive, Path, IsDrive(Path) ? L"\\" : L"");
     }
-    else
-    {
-        /* Just use the user-given pointer to a buffer; Size should point to a valid ULONG */
-        if (!Size)
-            return ERROR_INVALID_PARAMETER;
-
-        lpTargetPath = *TargetPath;
-        dwSize = *Size;
-    }
-
-Retry:
-    /* Try querying DOS device information */
-    CharCount = QueryDosDeviceW(Drive, lpTargetPath, dwSize);
-    if (!CharCount)
-        Result = GetLastError();
-
-    if (!CharCount && (Result == ERROR_INSUFFICIENT_BUFFER))
-    {
-        /* Reallocate the buffer with double size */
-        dwSize *= 2;
-        tmp = (PWSTR)HeapReAlloc(GetProcessHeap(), 0, lpTargetPath, dwSize * sizeof(WCHAR));
-        if (!tmp)
-        {
-            /* Memory problem, bail out */
-            CharCount = 0;
-            Result = ERROR_NOT_ENOUGH_MEMORY;
-        }
-        else
-        {
-            /* Retry again */
-            lpTargetPath = tmp;
-            goto Retry;
-        }
-    }
-
-    if (CharCount)
-    {
-        if ( wcsncmp(lpTargetPath, L"\\??\\", 4) == 0 &&
-             ( (lpTargetPath[4] >= L'A' && lpTargetPath[4] <= L'Z') ||
-               (lpTargetPath[4] >= L'a' && lpTargetPath[4] <= L'z') ) )
-        {
-            /* The drive exists and is SUBSTed */
-            Result = ERROR_IS_SUBSTED;
-        }
-#if 0
-        else
-        {
-            /* The drive exists but is not SUBSTed */
-            Result = ERROR_INVALID_DRIVE;
-        }
-#endif
-    }
-
-    if (!TargetPath)
-    {
-        /* Free the local buffer */
-        HeapFree(GetProcessHeap(), 0, lpTargetPath);
-    }
-    else
-    {
-        /* Update the user-given pointers */
-        *TargetPath = lpTargetPath;
-        *Size = dwSize;
-    }
-
-    return Result;
-}
-
-VOID DumpSubstedDrives(VOID)
-{
-    WCHAR DriveLetter;
-    PWSTR lpTargetPath = NULL;
-    DWORD dwSize;
-    UCHAR i = 0;
-
-    dwSize = MAX_PATH;
-    lpTargetPath = (PWSTR)HeapAlloc(GetProcessHeap(), 0, dwSize * sizeof(WCHAR));
-    if (!lpTargetPath)
-        return;
-
-    while (i < 26)
-    {
-        DriveLetter = L'A' + i;
-        if (QuerySubstedDrive(DriveLetter, &lpTargetPath, &dwSize) == ERROR_IS_SUBSTED)
-        {
-            ConPrintf(StdOut, L"%c:\\: => %s\n", DriveLetter, lpTargetPath + 4);
-        }
-
-        i++;
-    }
-
-    HeapFree(GetProcessHeap(), 0, lpTargetPath);
-}
-
-INT DeleteSubst(IN PWSTR Drive)
-{
-    DWORD dwResult;
-
-    if ((wcslen(Drive) != 2) || (Drive[1] != L':'))
-    {
-        dwResult = ERROR_INVALID_PARAMETER;
-        goto Quit;
-    }
-
-    if (QuerySubstedDrive(Drive[0], NULL, NULL) != ERROR_IS_SUBSTED)
-    {
-        dwResult = ERROR_INVALID_PARAMETER;
-        goto Quit;
-    }
-
-    if (!DefineDosDeviceW(DDD_REMOVE_DEFINITION, Drive, NULL))
-        dwResult = GetLastError();
-    else
-        dwResult = ERROR_SUCCESS;
-
-Quit:
-    switch (dwResult)
-    {
-        case ERROR_SUCCESS:
-            break;
-
-        // case ERROR_INVALID_DRIVE:
-        case ERROR_INVALID_PARAMETER:
-        {
-            ConResPrintf(StdErr, IDS_INVALID_PARAMETER2, Drive);
-            return 1;
-        }
-
-        case ERROR_ACCESS_DENIED:
-        {
-            ConResPrintf(StdErr, IDS_ACCESS_DENIED, Drive);
-            return 1;
-        }
-
-        default:
-        {
-            PrintError(GetLastError());
-            return 1;
-        }
-    }
-
     return 0;
 }
 
-INT AddSubst(IN PWSTR Drive, IN PWSTR Path)
+static int
+RemoveSubstitute(PWSTR Drive)
 {
-    DWORD dwResult, dwPathAttr;
-
-    if ((wcslen(Drive) != 2) || (Drive[1] != L':'))
-    {
-        dwResult = ERROR_INVALID_PARAMETER;
-        goto Quit;
-    }
-
-    /*
-     * Even if DefineDosDevice allows to map files to drive letters (yes yes!!)
-     * it is not the purpose of SUBST to allow that. Therefore check whether
-     * the given path exists and really is a path to a directory, and if not,
-     * just fail with an error.
-     */
-    dwPathAttr = GetFileAttributesW(Path);
-    if ( (dwPathAttr == INVALID_FILE_ATTRIBUTES) ||
-        !(dwPathAttr & FILE_ATTRIBUTE_DIRECTORY) )
-    {
-        dwResult = ERROR_PATH_NOT_FOUND;
-        goto Quit;
-    }
-
-    /*
-     * QuerySubstedDrive (via QueryDosDevice) returns ERROR_FILE_NOT_FOUND only
-     * if there is no already existing drive mapping. For all other results
-     * (existing drive, be it already subst'ed or not, or other errors...)
-     * no attempt at defining a drive mapping should be done.
-     */
-    dwResult = QuerySubstedDrive(Drive[0], NULL, NULL);
-    if (dwResult != ERROR_FILE_NOT_FOUND)
-        goto Quit;
-
-    if (!DefineDosDeviceW(0, Drive, Path))
-        dwResult = GetLastError();
-    else
-        dwResult = ERROR_SUCCESS;
-
-Quit:
-    switch (dwResult)
-    {
-        case ERROR_SUCCESS:
-            break;
-
-        case ERROR_INVALID_DRIVE:
-        case ERROR_INVALID_PARAMETER:
-        {
-            ConResPrintf(StdErr, IDS_INVALID_PARAMETER2, Drive);
-            return 1;
-        }
-
-        case ERROR_IS_SUBSTED:
-        {
-            ConResPuts(StdErr, IDS_DRIVE_ALREADY_SUBSTED);
-            return 1;
-        }
-
-        case ERROR_FILE_NOT_FOUND:
-        case ERROR_PATH_NOT_FOUND:
-        {
-            ConResPrintf(StdErr, IDS_PATH_NOT_FOUND, Path);
-            return 1;
-        }
-
-        case ERROR_ACCESS_DENIED:
-        {
-            ConResPrintf(StdErr, IDS_ACCESS_DENIED, Path);
-            return 1;
-        }
-
-        default:
-        {
-            PrintError(GetLastError());
-            return 1;
-        }
-    }
-
+    if (!IsDrive(Drive) || GetSubstitute(Drive) == NULL || !DefineDosDeviceW(DDD_REMOVE_DEFINITION, Drive, NULL))
+        return Fail(IDS_INVALID_PARAMETER2, Drive);
     return 0;
 }
 
-int wmain(int argc, WCHAR* argv[])
+static int
+AddSubstitute(PWSTR Drive, PCWSTR Path)
 {
-    INT i;
+    DWORD Length, Attributes;
 
-    /* Initialize the Console Standard Streams */
+    if (!IsDrive(Drive))
+        return Fail(IDS_INVALID_PARAMETER2, Drive);
+    if (Path[0] == L'/' || IsDrive(Path))
+        return Fail(IDS_INVALID_PARAMETER2, Path);
+    if (GetSubstitute(Drive) != NULL)
+        return Fail(IDS_DRIVE_ALREADY_SUBSTED, NULL);
+    if (QueryDosDeviceW(Drive, Target, ARRAYSIZE(Target)) != 0 || GetLastError() != ERROR_FILE_NOT_FOUND)
+        return Fail(IDS_INVALID_PARAMETER2, Drive);
+
+    if (wcsncmp(Path, L"\\\\.\\", 4) == 0)
+        Path += 4;
+    Length = GetFullPathNameW(Path, ARRAYSIZE(FullPath), FullPath, NULL);
+    if (Length == 0 || Length >= ARRAYSIZE(FullPath) || FullPath[1] != L':')
+        return Fail(IDS_PATH_NOT_FOUND, Path);
+    Attributes = GetFileAttributesW(FullPath);
+    if (Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return Fail(IDS_PATH_NOT_FOUND, Path);
+    if (Length == 3)
+        FullPath[2] = UNICODE_NULL;
+    if (FAILED(StringCchPrintfW(Target, ARRAYSIZE(Target), L"\\??\\%s", FullPath)) ||
+        !DefineDosDeviceW(DDD_RAW_TARGET_PATH, Drive, Target))
+    {
+        return Fail(IDS_INVALID_PARAMETER2, Drive);
+    }
+    return 0;
+}
+
+int
+wmain(int argc, WCHAR *argv[])
+{
+    BOOL Remove = FALSE;
+    int i;
+
     ConInitStdStreams();
-
-    for (i = 0; i < argc; i++)
+    for (i = 1; i < argc; i++)
     {
-        if (!_wcsicmp(argv[i], L"/?"))
+        if (wcscmp(argv[i], L"/?") == 0)
         {
             ConResPuts(StdOut, IDS_USAGE);
             return 0;
         }
     }
-
-    if (argc < 3)
+    if (argc < 2)
+        return ListSubstitutes();
+    if (argc == 2)
+        return Fail(IDS_INVALID_PARAMETER2, argv[1]);
+    for (i = 1; i < argc; i++)
     {
-        if (argc >= 2)
-        {
-            ConResPrintf(StdErr, IDS_INVALID_PARAMETER, argv[1]);
-            return 1;
-        }
-        DumpSubstedDrives();
-        return 0;
+        if (_wcsicmp(argv[i], L"/D") != 0)
+            continue;
+        if (argc > 3)
+            return Fail(IDS_INCORRECT_PARAMETER_COUNT, argv[i]);
+        Remove = TRUE;
+        break;
     }
-
     if (argc > 3)
-    {
-        ConResPrintf(StdErr, IDS_INCORRECT_PARAMETER_COUNT, argv[3]);
-        return 1;
-    }
-
-    if (!_wcsicmp(argv[1], L"/D"))
-        return DeleteSubst(argv[2]);
-    if (!_wcsicmp(argv[2], L"/D"))
-        return DeleteSubst(argv[1]);
-    return AddSubst(argv[1], argv[2]);
+        return Fail(IDS_INCORRECT_PARAMETER_COUNT, argv[3]);
+    if (Remove)
+        return RemoveSubstitute(argv[i == 1 ? 2 : 1]);
+    return AddSubstitute(argv[1], argv[2]);
 }
-
-/* EOF */

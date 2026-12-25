@@ -346,6 +346,27 @@ START_TEST(FullBaseGrowth)
 
     Result = AppendFrames(File, &Size, Holes - REGROW_FRAMES, MIN_EXTENTS);
     Extents = CountExtents(File);
+    if (Result && Extents < MIN_EXTENTS)
+    {
+        ULARGE_INTEGER FreeBytes;
+        ULONGLONG Frames;
+
+        Result = GetDiskFreeSpaceExW(VolumeRoot, &FreeBytes, NULL, NULL);
+        ok(Result, "Querying remaining free space failed: %lu\n", GetLastError());
+        if (Result)
+        {
+            Frames = FreeBytes.QuadPart / FRAME_SIZE;
+            if (Frames > REGROW_FRAMES)
+            {
+                ULONG Extra = (ULONG)min(Frames - REGROW_FRAMES, HOLE_FILES);
+
+                trace("%lu extents, %I64u bytes free, allowing %lu more frames\n",
+                      Extents, FreeBytes.QuadPart, Extra);
+                Result = AppendFrames(File, &Size, Extra, MIN_EXTENTS);
+                Extents = CountExtents(File);
+            }
+        }
+    }
     ok(Extents >= MIN_EXTENTS, "%lu extents after %I64u bytes\n", Extents, Size);
     trace("%lu extents after %I64u bytes\n", Extents, Size);
     if (Result)

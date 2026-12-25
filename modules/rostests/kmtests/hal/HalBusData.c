@@ -32,6 +32,46 @@ FindAbsentSlot(
     return FALSE;
 }
 
+/* A bus exists when a bridge leads to it. A driver that looks through all the buses finds out about the others at once */
+static
+VOID
+CheckBuses(VOID)
+{
+    PCI_COMMON_HEADER Header;
+    PCI_SLOT_NUMBER Slot;
+    ULONG Device, Function;
+    ULONG Last = 0;
+    ULONG Result;
+    USHORT Vendor;
+
+    Slot.u.AsULONG = 0;
+    for (Device = 0; Device < PCI_MAX_DEVICES; Device++)
+    {
+        for (Function = 0; Function < PCI_MAX_FUNCTION; Function++)
+        {
+            Slot.u.bits.DeviceNumber = Device;
+            Slot.u.bits.FunctionNumber = Function;
+            RtlZeroMemory(&Header, sizeof(Header));
+            Result = HalGetBusDataByOffset(PCIConfiguration, 0, Slot.u.AsULONG, &Header, 0, sizeof(Header));
+            if (Result != sizeof(Header) || PCI_CONFIGURATION_TYPE(&Header) != PCI_BRIDGE_TYPE || Header.u.type1.SecondaryBus == 0)
+                continue;
+            Last = max(Last, Header.u.type1.SubordinateBus);
+            Slot.u.AsULONG = 0;
+            Slot.u.bits.DeviceNumber = PCI_MAX_DEVICES - 1;
+            Result = HalGetBusDataByOffset(PCIConfiguration, Header.u.type1.SecondaryBus, Slot.u.AsULONG, &Vendor, 0, sizeof(Vendor));
+            ok(Result == sizeof(Vendor), "bus %u behind 0:%lx.%lu: get returned %lu\n", Header.u.type1.SecondaryBus, Device, Function, Result);
+        }
+    }
+    trace("The bridges lead to bus %lu\n", Last);
+    if (skip(Last < PCI_MAX_BRIDGE_NUMBER, "a bridge leads to the last bus\n"))
+        return;
+
+    Vendor = 0x5A5A;
+    Result = HalGetBusDataByOffset(PCIConfiguration, PCI_MAX_BRIDGE_NUMBER, 0, &Vendor, 0, sizeof(Vendor));
+    ok(Result == 0, "absent bus: get returned %lu\n", Result);
+    ok(Vendor == 0x5A5A, "absent bus: vendor 0x%x\n", Vendor);
+}
+
 START_TEST(HalBusData)
 {
     static const BUS_DATA_TYPE OtherTypes[] = { EisaConfiguration, Pos, PNPISAConfiguration, MPIConfiguration };
@@ -54,6 +94,8 @@ START_TEST(HalBusData)
     Result = HalGetBusDataByOffset(PCIConfiguration, 0, 0, &Value, 0, sizeof(Value));
     ok(Result == sizeof(Value), "0:0.0 get returned %lu\n", Result);
     ok((Value & 0xFFFF) != PCI_INVALID_VENDORID, "0:0.0 vendor 0x%lx\n", Value & 0xFFFF);
+
+    CheckBuses();
 
     if (!FindAbsentSlot(&Slot))
     {

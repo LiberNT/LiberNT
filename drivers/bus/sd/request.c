@@ -687,16 +687,20 @@ SdBusAdma2AddressReachable(
 
 static ULONG
 SdBusAdma2BoundaryCapacity(
+    _In_ PFDO_EXTENSION FdoExtension,
     _In_ ULONG PhysicalAddress)
 {
     ULONG Offset = PhysicalAddress & (SDHCI_ADMA2_MAX_LENGTH - 1);
+    ULONG Capacity = SDHCI_ADMA2_MAX_LENGTH - Offset;
 
-    if (Offset == 0)
+    if (FdoExtension->Adma2NoZeroLengthDescriptor && Capacity == SDHCI_ADMA2_MAX_LENGTH)
     {
-        return SDHCI_ADMA2_MAX_LENGTH;
+        Capacity = SDHCI_ADMA2_MAX_LENGTH - sizeof(ULONG);
     }
 
-    return SDHCI_ADMA2_MAX_LENGTH - Offset;
+    ASSERT(Capacity > 0);
+    ASSERT(Capacity <= SDHCI_ADMA2_MAX_LENGTH);
+    return Capacity;
 }
 
 static ULONG
@@ -728,7 +732,7 @@ SdBusBuildAdma2TableForPhysicalBuffer(
             return 0;
         }
 
-        BoundaryCap = SdBusAdma2BoundaryCapacity((ULONG)PhysAddr);
+        BoundaryCap = SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr);
         SegLen = Remaining;
         if (SegLen > BoundaryCap)
         {
@@ -823,7 +827,7 @@ SdBusBuildAdma2Table(
         while (PageIndex < PageCount &&
                ChunkLen < Remaining &&
                ChunkLen < SDHCI_ADMA2_MAX_LENGTH &&
-               ChunkLen < SdBusAdma2BoundaryCapacity((ULONG)PhysAddr))
+               ChunkLen < SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr))
         {
             if (PfnArray[PageIndex] != PfnArray[PageIndex - 1] + 1)
             {
@@ -843,7 +847,7 @@ SdBusBuildAdma2Table(
             ULONG SegLen;
             ULONG BoundaryCap;
 
-            BoundaryCap = SdBusAdma2BoundaryCapacity((ULONG)PhysAddr);
+            BoundaryCap = SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr);
             SegLen = ChunkLen;
             if (SegLen > BoundaryCap)
             {
@@ -1006,9 +1010,9 @@ SdBusBuildAdma2TableFromDmaMapping(
             {
                 SegLen = Remaining;
             }
-            if (SegLen > SdBusAdma2BoundaryCapacity((ULONG)PhysAddr64))
+            if (SegLen > SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr64))
             {
-                SegLen = SdBusAdma2BoundaryCapacity((ULONG)PhysAddr64);
+                SegLen = SdBusAdma2BoundaryCapacity(FdoExtension, (ULONG)PhysAddr64);
             }
             if (SegLen > SDHCI_ADMA2_MAX_LENGTH)
             {

@@ -51,8 +51,6 @@ LCID WINAPI LocaleNameToLCID(_In_ LPCWSTR, _In_ DWORD);
 #define CRITICAL_SECTION_DEBUG RTL_CRITICAL_SECTION_DEBUG
 #define CALINFO_MAX_YEAR 2029
 
-#define IS_LCID_JAPANESE(lcid) PRIMARYLANGID(LANGIDFROMLCID(lcid)) == LANG_JAPANESE
-
 #ifndef CAL_SABBREVERASTRING
     #define CAL_SABBREVERASTRING 0x00000039
 #endif
@@ -95,6 +93,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(nls);
 
 typedef struct _NLS_FORMAT_NODE
 {
+#ifdef __LIBERNT__
+  WCHAR szName[LOCALE_NAME_MAX_LENGTH]; /* Locale name, empty when the id identifies the locale */
+#endif
   LCID  lcid;         /* Locale Id */
   DWORD dwFlags;      /* 0 or LOCALE_NOUSEROVERRIDE */
   DWORD dwCodePage;   /* Default code page (if LOCALE_USE_ANSI_CP not given) */
@@ -132,18 +133,58 @@ static CRITICAL_SECTION_DEBUG NLS_FormatsCS_debug =
 };
 static CRITICAL_SECTION NLS_FormatsCS = { &NLS_FormatsCS_debug, -1, 0, 0, 0, 0 };
 
+#ifdef __LIBERNT__
+static BOOL NLS_ResolveLocaleName(LPCWSTR lpLocaleName, LCID *lcid, LPCWSTR *lpName)
+{
+  *lcid = LocaleNameToLCID(lpLocaleName, 0);
+  *lpName = (*lcid == LOCALE_CUSTOM_UNSPECIFIED) ? lpLocaleName : NULL;
+  ASSERT(*lcid != LOCALE_CUSTOM_UNSPECIFIED || lpLocaleName != NULL);
+  return *lcid != 0;
+}
+
+static INT NLS_GetLocaleInfo(LPCWSTR lpName, LCID lcid, LCTYPE type, LPWSTR lpBuffer, INT cchBuffer)
+{
+  if (lpName)
+    return GetLocaleInfoEx(lpName, type, lpBuffer, cchBuffer);
+  return GetLocaleInfoW(lcid, type, lpBuffer, cchBuffer);
+}
+
+static BOOL NLS_IsLanguage(LPCWSTR lpName, LCID lcid, WORD wLanguage, LPCWSTR lpLanguage)
+{
+  WCHAR szLanguage[9];
+
+  if (!lpName)
+    return PRIMARYLANGID(LANGIDFROMLCID(lcid)) == wLanguage;
+  return GetLocaleInfoEx(lpName, LOCALE_SISO639LANGNAME, szLanguage, ARRAY_SIZE(szLanguage)) &&
+         !strcmpW(szLanguage, lpLanguage);
+}
+
+static BOOL NLS_IsFormatNode(const NLS_FORMAT_NODE *node, LPCWSTR lpName, LCID lcid, DWORD dwFlags)
+{
+  return node->lcid == lcid && node->dwFlags == dwFlags && !strcmpiW(node->szName, lpName ? lpName : L"");
+}
+
+#endif
 /**************************************************************************
  * NLS_GetLocaleNumber <internal>
  *
  * Get a numeric locale format value.
  */
+#ifdef __LIBERNT__
+static DWORD NLS_GetLocaleNumber(LPCWSTR lpName, LCID lcid, DWORD dwFlags)
+#else
 static DWORD NLS_GetLocaleNumber(LCID lcid, DWORD dwFlags)
+#endif
 {
   WCHAR szBuff[80];
   DWORD dwVal = 0;
 
   szBuff[0] = '\0';
+#ifdef __LIBERNT__
+  NLS_GetLocaleInfo(lpName, lcid, dwFlags, szBuff, ARRAY_SIZE(szBuff));
+#else
   GetLocaleInfoW(lcid, dwFlags, szBuff, ARRAY_SIZE(szBuff));
+#endif
 
   if (szBuff[0] && szBuff[1] == ';' && szBuff[2] != '0')
     dwVal = (szBuff[0] - '0') * 10 + (szBuff[2] - '0');
@@ -162,13 +203,21 @@ static DWORD NLS_GetLocaleNumber(LCID lcid, DWORD dwFlags)
  *
  * Get a string locale format value.
  */
+#ifdef __LIBERNT__
+static WCHAR* NLS_GetLocaleString(LPCWSTR lpName, LCID lcid, DWORD dwFlags)
+#else
 static WCHAR* NLS_GetLocaleString(LCID lcid, DWORD dwFlags)
+#endif
 {
   WCHAR szBuff[80], *str;
   DWORD dwLen;
 
   szBuff[0] = '\0';
+#ifdef __LIBERNT__
+  NLS_GetLocaleInfo(lpName, lcid, dwFlags, szBuff, ARRAY_SIZE(szBuff));
+#else
   GetLocaleInfoW(lcid, dwFlags, szBuff, ARRAY_SIZE(szBuff));
+#endif
   dwLen = strlenW(szBuff) + 1;
   str = HeapAlloc(GetProcessHeap(), 0, dwLen * sizeof(WCHAR));
   if (str)
@@ -176,18 +225,30 @@ static WCHAR* NLS_GetLocaleString(LCID lcid, DWORD dwFlags)
   return str;
 }
 
+#ifdef __LIBERNT__
+#define GET_LOCALE_NUMBER(num, type) num = NLS_GetLocaleNumber(lpName, lcid, type|dwFlags); \
+  TRACE( #type ": %d (%08x)\n", (DWORD)num, (DWORD)num)
+
+#define GET_LOCALE_STRING(str, type) str = NLS_GetLocaleString(lpName, lcid, type|dwFlags); \
+  TRACE( #type ": %s\n", debugstr_w(str))
+#else
 #define GET_LOCALE_NUMBER(num, type) num = NLS_GetLocaleNumber(lcid, type|dwFlags); \
   TRACE( #type ": %d (%08x)\n", (DWORD)num, (DWORD)num)
 
 #define GET_LOCALE_STRING(str, type) str = NLS_GetLocaleString(lcid, type|dwFlags); \
   TRACE( #type ": %s\n", debugstr_w(str))
+#endif
 
 /**************************************************************************
  * NLS_GetFormats <internal>
  *
  * Calculate (and cache) the number formats for a locale.
  */
+#ifdef __LIBERNT__
+static const NLS_FORMAT_NODE *NLS_GetFormats(LPCWSTR lpName, LCID lcid, DWORD dwFlags)
+#else
 static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
+#endif
 {
   /* GetLocaleInfo() identifiers for cached formatting strings */
   static const LCTYPE NLS_LocaleIndices[] = {
@@ -230,10 +291,17 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
   TRACE("(0x%04x,0x%08x)\n", lcid, dwFlags);
 
   /* See if we have already cached the locales number format */
+#ifdef __LIBERNT__
+  while (node && !NLS_IsFormatNode(node, lpName, lcid, dwFlags) && node->next)
+    node = node->next;
+
+  if (!node || !NLS_IsFormatNode(node, lpName, lcid, dwFlags))
+#else
   while (node && (node->lcid != lcid || node->dwFlags != dwFlags) && node->next)
     node = node->next;
 
   if (!node || node->lcid != lcid || node->dwFlags != dwFlags)
+#endif
   {
     NLS_FORMAT_NODE *new_node;
     DWORD i;
@@ -246,6 +314,10 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
     GET_LOCALE_NUMBER(new_node->dwCodePage, LOCALE_IDEFAULTANSICODEPAGE);
 
     /* Number Format */
+#ifdef __LIBERNT__
+    lstrcpynW(new_node->szName, lpName ? lpName : L"", ARRAY_SIZE(new_node->szName));
+    ASSERT(!strcmpW(new_node->szName, lpName ? lpName : L""));
+#endif
     new_node->lcid = lcid;
     new_node->dwFlags = dwFlags;
     new_node->next = NULL;
@@ -319,7 +391,11 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
 
     /* Search again: We may have raced to add the node */
     node = NLS_CachedFormats;
+#ifdef __LIBERNT__
+    while (node && !NLS_IsFormatNode(node, lpName, lcid, dwFlags) && node->next)
+#else
     while (node && (node->lcid != lcid || node->dwFlags != dwFlags) && node->next)
+#endif
       node = node->next;
 
     if (!node)
@@ -327,7 +403,11 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
       node = NLS_CachedFormats = new_node; /* Empty list */
       new_node = NULL;
     }
+#ifdef __LIBERNT__
+    else if (!NLS_IsFormatNode(node, lpName, lcid, dwFlags))
+#else
     else if (node->lcid != lcid || node->dwFlags != dwFlags)
+#endif
     {
       node->next = new_node; /* Not in the list, add to end */
       node = new_node;
@@ -360,7 +440,11 @@ static const NLS_FORMAT_NODE *NLS_GetFormats(LCID lcid, DWORD dwFlags)
  */
 DWORD NLS_GetAnsiCodePage(LCID lcid, DWORD dwFlags)
 {
+#ifdef __LIBERNT__
+    const NLS_FORMAT_NODE *node = NLS_GetFormats(NULL, lcid, dwFlags);
+#else
     const NLS_FORMAT_NODE *node = NLS_GetFormats(lcid, dwFlags);
+#endif
     return node ? node->dwCodePage : 0;
 }
 
@@ -407,7 +491,11 @@ BOOL NLS_IsUnicodeOnlyLcid(LCID lcid)
 #define TIME_PUBLIC_FLAGS  (TIME_NOMINUTESORSECONDS | TIME_NOSECONDS | TIME_NOTIMEMARKER | \
                             TIME_FORCE24HOURFORMAT | LOCALE_USE_CP_ACP | LOCALE_NOUSEROVERRIDE)
 
+#ifdef __LIBERNT__
+static INT NLS_GetDateTimeFormatW(LPCWSTR lpName, LCID lcid, DWORD dwFlags, DWORD dwKind,
+#else
 static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
+#endif
                                   const SYSTEMTIME* lpTime, LPCWSTR lpFormat,
                                   LPWSTR lpStr, INT cchOut);
 
@@ -443,7 +531,11 @@ static BOOL NLS_ContainsRtlText(LPCWSTR lpStr)
 }
 
 /* The reading flag DATE_AUTOLAYOUT stands for, 0 with the last error set on failure */
+#ifdef __LIBERNT__
+static DWORD NLS_GetAutoLayoutReading(LPCWSTR lpName, LCID lcid, DWORD dwFlags, const SYSTEMTIME* lpTime, LPCWSTR lpFormat)
+#else
 static DWORD NLS_GetAutoLayoutReading(LCID lcid, DWORD dwFlags, const SYSTEMTIME* lpTime, LPCWSTR lpFormat)
+#endif
 {
   DWORD dwLayout = 0;
   LPWSTR lpPlain;
@@ -452,16 +544,29 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, DWORD dwFlags, const SYSTEMTIME
 
   ASSERT(dwFlags & DATE_AUTOLAYOUT);
 
+#ifdef __LIBERNT__
+  if (!lpName)
+    lcid = ConvertDefaultLocale(lcid);
+  if (!NLS_GetLocaleInfo(lpName, lcid, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER,
+                         (LPWSTR)&dwLayout, sizeof(dwLayout) / sizeof(WCHAR)) || dwLayout != 1)
+    return DATE_LTRREADING;
+  if (!NLS_IsLanguage(lpName, lcid, LANG_HEBREW, L"he"))
+#else
   lcid = ConvertDefaultLocale(lcid);
   if (!GetLocaleInfoW(lcid, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER,
                       (LPWSTR)&dwLayout, sizeof(dwLayout) / sizeof(WCHAR)) || dwLayout != 1)
     return DATE_LTRREADING;
   if (PRIMARYLANGID(LANGIDFROMLCID(lcid)) != LANG_HEBREW)
+#endif
     return DATE_RTLREADING;
 
   /* Windows 11 marks a Hebrew date right-to-left only when it shows Hebrew text */
   dwFlags &= ~DATE_READING_FLAGS;
+#ifdef __LIBERNT__
+  cchPlain = NLS_GetDateTimeFormatW(lpName, lcid, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, NULL, 0);
+#else
   cchPlain = NLS_GetDateTimeFormatW(lcid, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, NULL, 0);
+#endif
   if (!cchPlain)
     return 0;
   lpPlain = HeapAlloc(GetProcessHeap(), 0, cchPlain * sizeof(WCHAR));
@@ -470,7 +575,11 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, DWORD dwFlags, const SYSTEMTIME
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return 0;
   }
+#ifdef __LIBERNT__
+  if (NLS_GetDateTimeFormatW(lpName, lcid, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, lpPlain, cchPlain) != cchPlain)
+#else
   if (NLS_GetDateTimeFormatW(lcid, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, lpPlain, cchPlain) != cchPlain)
+#endif
   {
     HeapFree(GetProcessHeap(), 0, lpPlain);
     return 0;
@@ -490,7 +599,11 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, DWORD dwFlags, const SYSTEMTIME
  * DATE_USE_ALT_CALENDAR           - Requires GetCalendarInfo to work first.
  */
 /* TODO: serve GetDateFormat and GetTimeFormat from kernelbase as Windows 11 does, once its get_date_format handles DATE_USE_ALT_CALENDAR and Japanese era years */
+#ifdef __LIBERNT__
+static INT NLS_GetDateTimeFormatW(LPCWSTR lpName, LCID lcid, DWORD dwFlags, DWORD dwKind,
+#else
 static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
+#endif
                                   const SYSTEMTIME* lpTime, LPCWSTR lpFormat,
                                   LPWSTR lpStr, INT cchOut)
 {
@@ -506,7 +619,11 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
   ASSERT(dwKind == DATE_DATEVARSONLY || dwKind == TIME_TIMEVARSONLY);
 
   /* Verify our arguments */
+#ifdef __LIBERNT__
+  if ((cchOut && !lpStr) || !(node = NLS_GetFormats(lpName, lcid, dwFlags)))
+#else
   if ((cchOut && !lpStr) || !(node = NLS_GetFormats(lcid, dwFlags)))
+#endif
     goto invalid_parameter;
 
   if (!NLS_IsValidDateTimeFlags(dwFlags, dwKind, lpFormat != NULL))
@@ -515,7 +632,11 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
   if (dwFlags & DATE_AUTOLAYOUT)
   {
     ASSERT(dwKind == DATE_DATEVARSONLY);
+#ifdef __LIBERNT__
+    dwReading = NLS_GetAutoLayoutReading(lpName, lcid, dwFlags, lpTime, lpFormat);
+#else
     dwReading = NLS_GetAutoLayoutReading(lcid, dwFlags, lpTime, lpFormat);
+#endif
     if (!dwReading)
       return 0;
     dwFlags = (dwFlags & ~DATE_AUTOLAYOUT) | dwReading;
@@ -718,7 +839,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
 
       case 'y':
 #ifdef __LIBERNT__
-        if (IS_LCID_JAPANESE(lcid) && (dwFlags & DATE_USE_ALT_CALENDAR))
+        if ((dwFlags & DATE_USE_ALT_CALENDAR) && NLS_IsLanguage(lpName, lcid, LANG_JAPANESE, L"ja"))
         {
             PCJAPANESE_ERA pEra = JapaneseEra_Find(lpTime);
             if (pEra)
@@ -758,7 +879,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, DWORD dwFlags, DWORD dwKind,
 
       case 'g':
 #ifdef __LIBERNT__
-        if (IS_LCID_JAPANESE(lcid))
+        if (NLS_IsLanguage(lpName, lcid, LANG_JAPANESE, L"ja"))
         {
             if (dwFlags & DATE_USE_ALT_CALENDAR)
             {
@@ -948,7 +1069,11 @@ static INT NLS_GetDateTimeFormatA(LCID lcid, DWORD dwFlags, DWORD dwKind,
 
   if (!(dwFlags & LOCALE_USE_CP_ACP))
   {
+#ifdef __LIBERNT__
+    const NLS_FORMAT_NODE *node = NLS_GetFormats(NULL, lcid, dwFlags);
+#else
     const NLS_FORMAT_NODE *node = NLS_GetFormats(lcid, dwFlags);
+#endif
     if (!node)
     {
       SetLastError(ERROR_INVALID_PARAMETER);
@@ -974,7 +1099,11 @@ static INT NLS_GetDateTimeFormatA(LCID lcid, DWORD dwFlags, DWORD dwKind,
   if (lpFormat)
     MultiByteToWideChar(cp, 0, lpFormat, -1, szFormat, ARRAY_SIZE(szFormat));
 
+#ifdef __LIBERNT__
+  iRet = NLS_GetDateTimeFormatW(NULL, lcid, dwFlags, dwKind, lpTime, lpFormat ? szFormat : NULL,
+#else
   iRet = NLS_GetDateTimeFormatW(lcid, dwFlags, dwKind, lpTime, lpFormat ? szFormat : NULL,
+#endif
                                 szOut, ARRAY_SIZE(szOut));
   if (iRet)
     iRet = WideCharToMultiByte(cp, 0, szOut, -1, lpStr, cchOut, 0, 0);
@@ -1059,6 +1188,11 @@ INT WINAPI GetDateFormatEx(LPCWSTR localename, DWORD flags,
                            const SYSTEMTIME* date, LPCWSTR format,
                            LPWSTR outbuf, INT bufsize, LPCWSTR calendar)
 {
+#ifdef __LIBERNT__
+  LPCWSTR name;
+  LCID lcid;
+
+#endif
   TRACE("(%s,0x%08x,%p,%s,%p,%d,%s)\n", debugstr_w(localename), flags,
         date, debugstr_w(format), outbuf, bufsize, debugstr_w(calendar));
 
@@ -1069,7 +1203,14 @@ INT WINAPI GetDateFormatEx(LPCWSTR localename, DWORD flags,
     return 0;
   }
 
+#ifdef __LIBERNT__
+  if (!NLS_ResolveLocaleName(localename, &lcid, &name))
+    return 0;
+
+  return NLS_GetDateTimeFormatW(name, lcid,
+#else
   return NLS_GetDateTimeFormatW(LocaleNameToLCID(localename, 0),
+#endif
                                 flags, DATE_DATEVARSONLY, date, format,
                                 outbuf, bufsize);
 }
@@ -1085,7 +1226,11 @@ INT WINAPI GetDateFormatW(LCID lcid, DWORD dwFlags, const SYSTEMTIME* lpTime,
   TRACE("(0x%04x,0x%08x,%p,%s,%p,%d)\n", lcid, dwFlags, lpTime,
         debugstr_w(lpFormat), lpDateStr, cchOut);
 
+#ifdef __LIBERNT__
+  return NLS_GetDateTimeFormatW(NULL, lcid, dwFlags, DATE_DATEVARSONLY, lpTime,
+#else
   return NLS_GetDateTimeFormatW(lcid, dwFlags, DATE_DATEVARSONLY, lpTime,
+#endif
                                 lpFormat, lpDateStr, cchOut);
 }
 
@@ -1164,10 +1309,23 @@ INT WINAPI GetTimeFormatEx(LPCWSTR localename, DWORD flags,
                            const SYSTEMTIME* time, LPCWSTR format,
                            LPWSTR outbuf, INT bufsize)
 {
+#ifdef __LIBERNT__
+  LPCWSTR name;
+  LCID lcid;
+
+  TRACE("(%s,0x%08x,%p,%s,%p,%d)\n", debugstr_w(localename), flags, time,
+        debugstr_w(format), outbuf, bufsize);
+
+  if (!NLS_ResolveLocaleName(localename, &lcid, &name))
+    return 0;
+
+  return NLS_GetDateTimeFormatW(name, lcid,
+#else
   TRACE("(%s,0x%08x,%p,%s,%p,%d)\n", debugstr_w(localename), flags, time,
         debugstr_w(format), outbuf, bufsize);
 
   return NLS_GetDateTimeFormatW(LocaleNameToLCID(localename, 0),
+#endif
                                 flags, TIME_TIMEVARSONLY, time, format,
                                 outbuf, bufsize);
 }
@@ -1183,7 +1341,11 @@ INT WINAPI GetTimeFormatW(LCID lcid, DWORD dwFlags, const SYSTEMTIME* lpTime,
   TRACE("(0x%04x,0x%08x,%p,%s,%p,%d)\n",lcid, dwFlags, lpTime,
         debugstr_w(lpFormat), lpTimeStr, cchOut);
 
+#ifdef __LIBERNT__
+  return NLS_GetDateTimeFormatW(NULL, lcid, dwFlags, TIME_TIMEVARSONLY, lpTime,
+#else
   return NLS_GetDateTimeFormatW(lcid, dwFlags, TIME_TIMEVARSONLY, lpTime,
+#endif
                                 lpFormat, lpTimeStr, cchOut);
 }
 
@@ -1371,9 +1533,15 @@ static INT NLS_ReturnFormatted(const WCHAR *num, WCHAR *buffer, int len)
     return ret;
 }
 
+#ifdef __LIBERNT__
+static INT NLS_GetNumberFormat(LPCWSTR lpName, LCID lcid, DWORD dwFlags,
+                               LPCWSTR lpszValue, const NUMBERFMTW *lpFormat,
+                               LPWSTR lpNumberStr, int cchOut)
+#else
 INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
                             LPCWSTR lpszValue,  const NUMBERFMTW *lpFormat,
                             LPWSTR lpNumberStr, int cchOut)
+#endif
 {
     WCHAR *num, fmt_decimal[4], fmt_thousand[4], fmt_neg[5], grouping[24], output[256];
     const WCHAR *decimal_sep = fmt_decimal, *thousand_sep = fmt_thousand;
@@ -1394,6 +1562,17 @@ INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
 
     if (!lpFormat)
     {
+#ifdef __LIBERNT__
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_SGROUPING | dwFlags, grouping, ARRAY_SIZE(grouping));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_SDECIMAL | dwFlags, fmt_decimal, ARRAY_SIZE(fmt_decimal));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_STHOUSAND | dwFlags, fmt_thousand, ARRAY_SIZE(fmt_thousand));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_IDIGITS | LOCALE_RETURN_NUMBER | dwFlags,
+                          (WCHAR *)&digits, sizeof(DWORD) / sizeof(WCHAR));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_ILZERO | LOCALE_RETURN_NUMBER | dwFlags,
+                          (WCHAR *)&lzero, sizeof(DWORD) / sizeof(WCHAR));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_INEGNUMBER | LOCALE_RETURN_NUMBER | dwFlags,
+                          (WCHAR *)&order, sizeof(DWORD) / sizeof(WCHAR));
+#else
         GetLocaleInfoW(lcid, LOCALE_SGROUPING | dwFlags, grouping, ARRAY_SIZE(grouping));
         GetLocaleInfoW(lcid, LOCALE_SDECIMAL | dwFlags, fmt_decimal, ARRAY_SIZE(fmt_decimal));
         GetLocaleInfoW(lcid, LOCALE_STHOUSAND | dwFlags, fmt_thousand, ARRAY_SIZE(fmt_thousand));
@@ -1403,6 +1582,7 @@ INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
                        (WCHAR *)&lzero, sizeof(DWORD) / sizeof(WCHAR));
         GetLocaleInfoW(lcid, LOCALE_INEGNUMBER | LOCALE_RETURN_NUMBER | dwFlags,
                        (WCHAR *)&order, sizeof(DWORD) / sizeof(WCHAR));
+#endif
     }
     else
     {
@@ -1430,7 +1610,11 @@ INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
         if (strchrW(lpszValue, '0') && !lpszValue[strspnW(lpszValue, L"0.")])
             negative = FALSE;
         else
+#ifdef __LIBERNT__
+            NLS_GetLocaleInfo(lpName, lcid, LOCALE_SNEGATIVESIGN | dwFlags, fmt_neg, ARRAY_SIZE(fmt_neg));
+#else
             GetLocaleInfoW(lcid, LOCALE_SNEGATIVESIGN | dwFlags, fmt_neg, ARRAY_SIZE(fmt_neg));
+#endif
     }
 
     if (!(num = NLS_FormatNumber(output + ARRAY_SIZE(output) - 6, lpszValue,
@@ -1469,6 +1653,15 @@ INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
     return NLS_ReturnFormatted(num, lpNumberStr, cchOut);
 }
 
+#ifdef __LIBERNT__
+INT WINAPI GetNumberFormatW(LCID lcid, DWORD dwFlags,
+                           LPCWSTR lpszValue,  const NUMBERFMTW *lpFormat,
+                           LPWSTR lpNumberStr, int cchOut)
+{
+    return NLS_GetNumberFormat(NULL, lcid, dwFlags, lpszValue, lpFormat, lpNumberStr, cchOut);
+}
+
+#endif
 /**************************************************************************
  *              GetNumberFormatEx	(KERNEL32.@)
  */
@@ -1476,16 +1669,26 @@ INT WINAPI GetNumberFormatEx(LPCWSTR name, DWORD flags,
                              LPCWSTR value, const NUMBERFMTW *format,
                              LPWSTR number, int numout)
 {
+#ifdef __LIBERNT__
+  LPCWSTR unlisted;
+#endif
   LCID lcid;
 
   TRACE("(%s,0x%08x,%s,%p,%p,%d)\n", debugstr_w(name), flags,
         debugstr_w(value), format, number, numout);
 
+#ifdef __LIBERNT__
+  if (!NLS_ResolveLocaleName(name, &lcid, &unlisted))
+    return 0;
+
+  return NLS_GetNumberFormat(unlisted, lcid, flags, value, format, number, numout);
+#else
   lcid = LocaleNameToLCID(name, 0);
   if (!lcid)
     return 0;
 
   return GetNumberFormatW(lcid, flags, value, format, number, numout);
+#endif
 }
 
 /* Formatting states for Currencies. We use flags to avoid code duplication. */
@@ -1502,11 +1705,19 @@ INT WINAPI GetNumberFormatEx(LPCWSTR name, DWORD flags,
  *
  * See GetCurrencyFormatA.
  */
+#ifdef __LIBERNT__
+static INT NLS_GetCurrencyFormat(LPCWSTR lpName, LCID lcid, DWORD dwFlags,
+                               LPCWSTR lpszValue, const CURRENCYFMTW *lpFormat,
+                               LPWSTR lpCurrencyStr, int cchOut)
+{
+    WCHAR *num, fmt_decimal[4], fmt_thousand[4], fmt_symbol[13], fmt_neg[5], grouping[20], output[256], region[9];
+#else
 INT WINAPI GetCurrencyFormatW(LCID lcid, DWORD dwFlags,
                               LPCWSTR lpszValue,  const CURRENCYFMTW *lpFormat,
                               LPWSTR lpCurrencyStr, int cchOut)
 {
     WCHAR *num, fmt_decimal[4], fmt_thousand[4], fmt_symbol[13], fmt_neg[5], grouping[20], output[256];
+#endif
     const WCHAR *decimal_sep = fmt_decimal, *thousand_sep = fmt_thousand, *symbol = fmt_symbol;
     DWORD digits, lzero, pos_order, neg_order;
     BOOL negative;
@@ -1525,6 +1736,25 @@ INT WINAPI GetCurrencyFormatW(LCID lcid, DWORD dwFlags,
 
     if (!lpFormat)
     {
+#ifdef __LIBERNT__
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_SCURRENCY | dwFlags, fmt_symbol, ARRAY_SIZE(fmt_symbol));
+        if (lpName && NLS_GetLocaleInfo(lpName, lcid, LOCALE_SISO3166CTRYNAME2, region, ARRAY_SIZE(region)) &&
+            !strcmpW(region, L"ZZZ"))
+        {
+            strcpyW(fmt_symbol, L"\x00a4");
+        }
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_SMONGROUPING | dwFlags, grouping, ARRAY_SIZE(grouping));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_SMONDECIMALSEP | dwFlags, fmt_decimal, ARRAY_SIZE(fmt_decimal));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_SMONTHOUSANDSEP | dwFlags, fmt_thousand, ARRAY_SIZE(fmt_thousand));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_ICURRDIGITS | LOCALE_RETURN_NUMBER | dwFlags,
+                          (WCHAR *)&digits, sizeof(DWORD) / sizeof(WCHAR));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_ILZERO | LOCALE_RETURN_NUMBER | dwFlags,
+                          (WCHAR *)&lzero, sizeof(DWORD) / sizeof(WCHAR));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_ICURRENCY | LOCALE_RETURN_NUMBER | dwFlags,
+                          (WCHAR *)&pos_order, sizeof(DWORD) / sizeof(WCHAR));
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_INEGCURR | LOCALE_RETURN_NUMBER | dwFlags,
+                          (WCHAR *)&neg_order, sizeof(DWORD) / sizeof(WCHAR));
+#else
         GetLocaleInfoW(lcid, LOCALE_SCURRENCY | dwFlags, fmt_symbol, ARRAY_SIZE(fmt_symbol));
         GetLocaleInfoW(lcid, LOCALE_SMONGROUPING | dwFlags, grouping, ARRAY_SIZE(grouping));
         GetLocaleInfoW(lcid, LOCALE_SMONDECIMALSEP | dwFlags, fmt_decimal, ARRAY_SIZE(fmt_decimal));
@@ -1537,6 +1767,7 @@ INT WINAPI GetCurrencyFormatW(LCID lcid, DWORD dwFlags,
                        (WCHAR *)&pos_order, sizeof(DWORD) / sizeof(WCHAR));
         GetLocaleInfoW(lcid, LOCALE_INEGCURR | LOCALE_RETURN_NUMBER | dwFlags,
                        (WCHAR *)&neg_order, sizeof(DWORD) / sizeof(WCHAR));
+#endif
     }
     else
     {
@@ -1563,7 +1794,11 @@ INT WINAPI GetCurrencyFormatW(LCID lcid, DWORD dwFlags,
     if (negative)
     {
         lpszValue++;
+#ifdef __LIBERNT__
+        NLS_GetLocaleInfo(lpName, lcid, LOCALE_SNEGATIVESIGN | dwFlags, fmt_neg, ARRAY_SIZE(fmt_neg));
+#else
         GetLocaleInfoW(lcid, LOCALE_SNEGATIVESIGN | dwFlags, fmt_neg, ARRAY_SIZE(fmt_neg));
+#endif
     }
 
     if (!(num = NLS_FormatNumber(output + ARRAY_SIZE(output) - 20, lpszValue,
@@ -1661,16 +1896,38 @@ INT WINAPI GetCurrencyFormatW(LCID lcid, DWORD dwFlags,
     return NLS_ReturnFormatted(num, lpCurrencyStr, cchOut);
 }
 
+#ifdef __LIBERNT__
+INT WINAPI GetCurrencyFormatW(LCID lcid, DWORD dwFlags,
+                             LPCWSTR lpszValue,  const CURRENCYFMTW *lpFormat,
+                             LPWSTR lpCurrencyStr, int cchOut)
+{
+    return NLS_GetCurrencyFormat(NULL, lcid, dwFlags, lpszValue, lpFormat, lpCurrencyStr, cchOut);
+}
+
+#endif
 /***********************************************************************
  *            GetCurrencyFormatEx (KERNEL32.@)
  */
 int WINAPI GetCurrencyFormatEx(LPCWSTR localename, DWORD flags, LPCWSTR value,
                                 const CURRENCYFMTW *format, LPWSTR str, int len)
 {
+#ifdef __LIBERNT__
+    LPCWSTR name;
+    LCID lcid;
+
+    TRACE("(%s,0x%08x,%s,%p,%p,%d)\n", debugstr_w(localename), flags,
+            debugstr_w(value), format, str, len);
+
+    if (!NLS_ResolveLocaleName(localename, &lcid, &name))
+        return 0;
+
+    return NLS_GetCurrencyFormat(name, lcid, flags, value, format, str, len);
+#else
     TRACE("(%s,0x%08x,%s,%p,%p,%d)\n", debugstr_w(localename), flags,
             debugstr_w(value), format, str, len);
 
     return GetCurrencyFormatW( LocaleNameToLCID(localename, 0), flags, value, format, str, len);
+#endif
 }
 
 

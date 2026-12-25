@@ -1001,6 +1001,43 @@ RtlLookupFunctionTable(
     _Out_ PULONG64 ImageBase,
     _Out_ PULONG Length)
 {
+    PVOID EntryBase;
+    PVOID FunctionTable;
+    ULONG SizeOfTable;
+    BOOLEAN Complete;
+
+    if (RtlLookupInvertedFunctionTable((PVOID)(ULONG_PTR)ControlPc,
+                                       &EntryBase,
+                                       &FunctionTable,
+                                       &SizeOfTable,
+                                       &Complete))
+    {
+        *ImageBase = (ULONG64)(ULONG_PTR)EntryBase;
+        if (FunctionTable == NULL || SizeOfTable < sizeof(RUNTIME_FUNCTION))
+        {
+            *Length = 0;
+            return NULL;
+        }
+
+        if (MmIsSessionAddress(FunctionTable) &&
+            (!MmIsAddressValid(FunctionTable) ||
+             !MmIsAddressValid((PUCHAR)FunctionTable + SizeOfTable - 1)))
+        {
+            *Length = 0;
+            return NULL;
+        }
+
+        *Length = SizeOfTable / sizeof(RUNTIME_FUNCTION);
+        return (PRUNTIME_FUNCTION)FunctionTable;
+    }
+
+    if (Complete)
+    {
+        *ImageBase = 0;
+        *Length = 0;
+        return NULL;
+    }
+
     if (!RtlPcToFileHeader((PVOID)(ULONG_PTR)ControlPc, (PVOID *)ImageBase))
     {
         *Length = 0;

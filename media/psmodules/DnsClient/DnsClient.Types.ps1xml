@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ PROJECT:     LiberNT PowerShell modules
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Type extensions of the DnsClient module
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+<Types>
+  <Type>
+    <Name>Microsoft.Management.Infrastructure.CimInstance#ROOT/StandardCimv2/MSFT_DNSClientServerAddress</Name>
+    <Members>
+      <AliasProperty>
+        <Name>Address</Name>
+        <ReferencedMemberName>ServerAddresses</ReferencedMemberName>
+      </AliasProperty>
+    </Members>
+  </Type>
+</Types>

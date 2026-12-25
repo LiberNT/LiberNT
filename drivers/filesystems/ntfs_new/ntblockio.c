@@ -11,7 +11,27 @@ typedef struct _NTFS_VOLUME_IO_CONTEXT
 {
     PFILE_OBJECT FileObject;
     LARGE_INTEGER ByteOffset;
+    PIRP Irp;
+    ULONG WriteLength;
+    PIO_WORKITEM WorkItem;
+    union
+    {
+        KEVENT Completed;
+        volatile LONG References;
+    };
 } NTFS_VOLUME_IO_CONTEXT, *PNTFS_VOLUME_IO_CONTEXT;
+
+static IO_WORKITEM_ROUTINE NtfsVolumeWriteWorker;
+
+static
+BOOLEAN
+NtfsReleaseVolumeWrite(_Inout_ PNTFS_VOLUME_IO_CONTEXT IoContext)
+{
+    LONG Remaining = InterlockedDecrement(&IoContext->References);
+
+    ASSERT(Remaining == 0 || Remaining == 1);
+    return Remaining == 0;
+}
 
 static
 NTSTATUS
@@ -32,6 +52,22 @@ NtfsVolumeIoCompletion(_In_ PDEVICE_OBJECT DeviceObject,
             IoContext->ByteOffset.QuadPart + Irp->IoStatus.Information;
     }
 
+    if (IoContext->WriteLength)
+    {
+        ASSERT(IoContext->Irp == Irp);
+        if (!IoContext->WorkItem)
+        {
+            KeSetEvent(&IoContext->Completed, IO_NO_INCREMENT, FALSE);
+        }
+        else
+        {
+            if (Irp->PendingReturned)
+                IoMarkIrpPending(Irp);
+            if (NtfsReleaseVolumeWrite(IoContext))
+                IoQueueWorkItem(IoContext->WorkItem, NtfsVolumeWriteWorker, DelayedWorkQueue, IoContext);
+        }
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
     ExFreePoolWithTag(IoContext, TAG_NTFS);
     if (Irp->PendingReturned)
         IoMarkIrpPending(Irp);
@@ -48,17 +84,23 @@ NtfsCheckVolumeIoAccess(_In_ PVolumeContextBlock VolCB,
     NTSTATUS Status;
 
     if (!Write)
+    {
+        if (ReadBooleanAcquire(&VolCB->DeviceRemoved) || ReadBooleanAcquire(&FileCB->VolumeUnlocked))
+            return STATUS_VOLUME_DISMOUNTED;
         return (FileCB->DesiredAccess & FILE_READ_DATA) ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    }
 
     if (!(FileCB->DesiredAccess & (FILE_WRITE_DATA | FILE_APPEND_DATA)))
         return STATUS_ACCESS_DENIED;
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-    if (VolCB->Dismounted)
+    if (VolCB->DeviceRemoved || FileCB->VolumeUnlocked)
+        Status = STATUS_VOLUME_DISMOUNTED;
+    else if (VolCB->Dismounted)
         Status = FileCB->DismountedVolume ? STATUS_SUCCESS : STATUS_VOLUME_DISMOUNTED;
     else if (VolCB->Dismounting)
         Status = STATUS_DEVICE_BUSY;
-    else if (VolCB->VolumeLockOwner != FileObject)
+    else if (VolCB->VolumeLockOwner != FileObject || VolCB->VolumeLockPending)
         Status = STATUS_ACCESS_DENIED;
     else
         Status = STATUS_SUCCESS;
@@ -156,6 +198,37 @@ NtfsCompleteVolumeIo(_Inout_ PIRP Irp,
     return Status;
 }
 
+/* The cache may hold the blocks the caller wrote past it, and a reader can bring them back while the write runs. */
+static
+VOID
+NtfsFinishVolumeWrite(_In_ PVolumeContextBlock VolCB,
+                      _In_ PNTFS_VOLUME_IO_CONTEXT IoContext)
+{
+    PIRP Irp;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(IoContext != NULL);
+    ASSERT(IoContext->WriteLength != 0);
+    Irp = IoContext->Irp;
+    ASSERT(Irp != NULL);
+    NtfsDiskDropCleanRangeKm(VolCB->StorageDevice, (ULONGLONG)IoContext->ByteOffset.QuadPart,
+                             IoContext->WriteLength);
+    if (IoContext->WorkItem)
+        IoFreeWorkItem(IoContext->WorkItem);
+    ExFreePoolWithTag(IoContext, TAG_NTFS);
+    IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+}
+
+static
+VOID
+NTAPI
+NtfsVolumeWriteWorker(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                      _In_opt_ PVOID Context)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    NtfsFinishVolumeWrite(VolumeDeviceObject->DeviceExtension, Context);
+}
+
 NTSTATUS
 NtfsForwardVolumeIo(_In_ PVolumeContextBlock VolCB,
                     _In_ PFileContextBlock FileCB,
@@ -168,6 +241,7 @@ NtfsForwardVolumeIo(_In_ PVolumeContextBlock VolCB,
     ULONG Length = Write ? IrpSp->Parameters.Write.Length : IrpSp->Parameters.Read.Length;
     PNTFS_VOLUME_IO_CONTEXT IoContext;
     PIO_STACK_LOCATION NextIrpSp;
+    BOOLEAN Wait = FALSE;
     NTSTATUS Status;
 
     Irp->IoStatus.Information = 0;
@@ -184,13 +258,49 @@ NtfsForwardVolumeIo(_In_ PVolumeContextBlock VolCB,
         return NtfsCompleteVolumeIo(Irp, STATUS_INSUFFICIENT_RESOURCES);
     IoContext->FileObject = FileObject;
     IoContext->ByteOffset = ByteOffset;
+    if (Write)
+    {
+        ASSERT(IrpSp->DeviceObject != NULL);
+        ASSERT(IrpSp->DeviceObject->DeviceExtension == VolCB);
+        IoContext->Irp = Irp;
+        IoContext->WriteLength = Length;
+        Wait = IoIsOperationSynchronous(Irp);
+        if (Wait)
+            KeInitializeEvent(&IoContext->Completed, NotificationEvent, FALSE);
+        else
+        {
+            IoContext->WorkItem = IoAllocateWorkItem(IrpSp->DeviceObject);
+            if (!IoContext->WorkItem)
+            {
+                ExFreePoolWithTag(IoContext, TAG_NTFS);
+                return NtfsCompleteVolumeIo(Irp, STATUS_INSUFFICIENT_RESOURCES);
+            }
+            IoContext->References = 2;
+        }
+        NtfsDiskDropCleanRangeKm(VolCB->StorageDevice, (ULONGLONG)ByteOffset.QuadPart, Length);
+    }
 
     IoCopyCurrentIrpStackLocationToNext(Irp);
     NextIrpSp = IoGetNextIrpStackLocation(Irp);
     NextIrpSp->Flags |= SL_OVERRIDE_VERIFY_VOLUME;
     NextIrpSp->FileObject = NULL;
     IoSetCompletionRoutine(Irp, NtfsVolumeIoCompletion, IoContext, TRUE, TRUE, TRUE);
-    return IoCallDriver(VolCB->StorageDevice, Irp);
+    Status = IoCallDriver(VolCB->StorageDevice, Irp);
+    if (!Write)
+        return Status;
+    if (Wait)
+    {
+        ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+        KeWaitForSingleObject(&IoContext->Completed, Executive, KernelMode, FALSE, NULL);
+        Status = Irp->IoStatus.Status;
+    }
+    else if (!NtfsReleaseVolumeWrite(IoContext))
+    {
+        ASSERT(Status == STATUS_PENDING);
+        return Status;
+    }
+    NtfsFinishVolumeWrite(VolCB, IoContext);
+    return Status;
 }
 
 NTSTATUS

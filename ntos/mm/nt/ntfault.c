@@ -553,29 +553,55 @@ MmCopyMemory(
     _In_ ULONG Flags,
     _Out_ PSIZE_T NumberOfBytesTransferred)
 {
+    ULONG64 Source;
+    ULONG64 Limit;
+    ULONG64 Page;
+    ULONG64 Physical;
     SIZE_T Done = 0;
 
     *NumberOfBytesTransferred = 0;
 
-    if (!(Flags & (MM_COPY_MEMORY_PHYSICAL | MM_COPY_MEMORY_VIRTUAL)))
-        return STATUS_INVALID_PARAMETER;
+    if (Flags != MM_COPY_MEMORY_PHYSICAL && Flags != MM_COPY_MEMORY_VIRTUAL)
+        return STATUS_INVALID_PARAMETER_4;
+
+    if (Flags == MM_COPY_MEMORY_PHYSICAL)
+    {
+        Source = (ULONG64)SourceAddress.PhysicalAddress.QuadPart;
+        Limit = MAXULONG64;
+    }
+    else
+    {
+        Source = (ULONG_PTR)SourceAddress.VirtualAddress;
+        Limit = MAXULONG_PTR;
+    }
+
+    if (NumberOfBytes == 0 || NumberOfBytes - 1 > Limit - Source)
+        return STATUS_CONFLICTING_ADDRESSES;
+
+    if (Flags == MM_COPY_MEMORY_VIRTUAL)
+    {
+        for (Page = Source & ~(ULONG64)(PAGE_SIZE - 1); ; Page += PAGE_SIZE)
+        {
+            if (!MiTranslateCurrentAddress(Page, &Physical, NULL) || !MiFrameIsRam(Physical >> PAGE_SHIFT))
+                return STATUS_PARTIAL_COPY;
+            if (Page == ((Source + NumberOfBytes - 1) & ~(ULONG64)(PAGE_SIZE - 1)))
+                break;
+        }
+    }
 
     while (Done < NumberOfBytes)
     {
-        ULONG64 Physical;
         SIZE_T Chunk;
         PVOID Mapping;
         BOOLEAN Tracked;
 
-        if (Flags & MM_COPY_MEMORY_PHYSICAL)
-        {
-            Physical = (ULONG64)SourceAddress.PhysicalAddress.QuadPart + Done;
-        }
-        else if (!MiTranslateCurrentAddress((ULONG64)(ULONG_PTR)SourceAddress.VirtualAddress + Done,
-                                            &Physical, NULL))
-        {
+        if (Flags == MM_COPY_MEMORY_PHYSICAL)
+            Physical = Source + Done;
+        else if (!MiTranslateCurrentAddress(Source + Done, &Physical, NULL))
             break;
-        }
+
+        if (!MiFrameIsRam(Physical >> PAGE_SHIFT))
+            break;
 
         Chunk = PAGE_SIZE - (SIZE_T)(Physical & (PAGE_SIZE - 1));
         if (Chunk > NumberOfBytes - Done)
@@ -596,7 +622,9 @@ MmCopyMemory(
     }
 
     *NumberOfBytesTransferred = Done;
-    return (Done == NumberOfBytes) ? STATUS_SUCCESS : STATUS_PARTIAL_COPY;
+    if (Done == NumberOfBytes)
+        return STATUS_SUCCESS;
+    return (Flags == MM_COPY_MEMORY_PHYSICAL) ? STATUS_INVALID_ADDRESS : STATUS_PARTIAL_COPY;
 }
 
 NTSTATUS

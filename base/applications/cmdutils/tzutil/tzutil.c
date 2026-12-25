@@ -75,7 +75,7 @@ CompareZones(_In_ const void *Left, _In_ const void *Right)
 
     if (First->Bias != Second->Bias)
         return First->Bias > Second->Bias ? -1 : 1;
-    return wcscmp(First->Display, Second->Display);
+    return lstrcmpW(First->Display, Second->Display);
 }
 
 static DWORD

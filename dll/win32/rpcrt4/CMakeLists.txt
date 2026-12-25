@@ -9,6 +9,8 @@ spec2def(rpcrt4.dll rpcrt4.spec ADD_IMPORTLIB)
 
 add_rpc_files(client epm.idl)
 add_idl_headers(ndr_types_header ndr_types.idl)
+# Named so the host-native rpcrt4 tests can order their build against this generated header
+add_custom_target(rpcrt4_epm_c_header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/epm_c.h)
 
 set(OLD_IDL_FLAGS ${IDL_FLAGS})
 set(IDL_FLAGS ${IDL_FLAGS} -Oicf)

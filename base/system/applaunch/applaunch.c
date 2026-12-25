@@ -9,6 +9,7 @@
 #include <string.h>
 #include <windef.h>
 #include <winbase.h>
+#include <winreg.h>
 #include <strsafe.h>
 #include <wmidata.h>
 #include <dpfilter.h>
@@ -19,8 +20,10 @@ ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
 #define SMBIOS_END_OF_TABLE 127
 #define APP_DRIVE_WAIT_MS (60 * 1000)
 #define APP_DRIVE_POLL_MS 100
+#define START_OPTIONS_MAX 512
 
 static const CHAR TestRunString[] = "libernt.applaunch";
+static const WCHAR StartOptionName[] = L"APPLAUNCH";
 
 static BOOL
 IsTestRun(VOID)
@@ -83,6 +86,72 @@ Exit:
     return Found;
 }
 
+static BOOL
+HasStartOption(PCWSTR Options, PCWSTR Name)
+{
+    PCWSTR Cursor;
+    PCWSTR Option;
+    PCWSTR Left;
+    PCWSTR Right;
+
+    if (Options == NULL || Name == NULL || *Name == UNICODE_NULL)
+        return FALSE;
+
+    Cursor = Options;
+    while (*Cursor != UNICODE_NULL)
+    {
+        while (*Cursor == L' ')
+            Cursor++;
+
+        Option = Cursor;
+        while (*Cursor != UNICODE_NULL && *Cursor != L' ')
+            Cursor++;
+
+        for (Left = Option, Right = Name; Left < Cursor && *Right != UNICODE_NULL; Left++, Right++)
+        {
+            WCHAR A = *Left;
+            WCHAR B = *Right;
+
+            if (A >= L'A' && A <= L'Z')
+                A += L'a' - L'A';
+            if (B >= L'A' && B <= L'Z')
+                B += L'a' - L'A';
+            if (A != B)
+                break;
+        }
+
+        if (Left == Cursor && Left != Option && *Right == UNICODE_NULL)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+static BOOL
+IsStartOptionRun(VOID)
+{
+    WCHAR Options[START_OPTIONS_MAX];
+    DWORD Size = sizeof(Options) - sizeof(WCHAR);
+    DWORD Type;
+    HKEY Key;
+    LONG Status;
+
+    if (!DBG)
+        return FALSE;
+
+    Status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control", 0, KEY_QUERY_VALUE, &Key);
+    if (Status != ERROR_SUCCESS)
+        return FALSE;
+
+    Status = RegQueryValueExW(Key, L"SystemStartOptions", NULL, &Type, (PBYTE)Options, &Size);
+    RegCloseKey(Key);
+    if (Status != ERROR_SUCCESS || Type != REG_SZ)
+        return FALSE;
+
+    Options[Size / sizeof(WCHAR)] = UNICODE_NULL;
+    return HasStartOption(Options, StartOptionName);
+}
+
 static VOID
 Say(PCWSTR Format, ...)
 {
@@ -97,11 +166,21 @@ Say(PCWSTR Format, ...)
 }
 
 static BOOL
-FindAppDrive(PWSTR Drive)
+IsAppDriveType(UINT Type, BOOL RemovableOnly)
+{
+    if (RemovableOnly)
+        return Type == DRIVE_REMOVABLE;
+
+    return TRUE;
+}
+
+static BOOL
+FindAppDrive(PWSTR Drive, BOOL RemovableOnly)
 {
     static const WCHAR Order[] = L"DEFGHIJKLMNOPQRSTUVWXYZC";
     WCHAR SystemDrive[MAX_PATH];
     WCHAR Path[] = L"?:\\launcher.cmd";
+    WCHAR Root[] = L"?:\\";
     DWORD Attributes;
     SIZE_T i;
 
@@ -115,6 +194,10 @@ FindAppDrive(PWSTR Drive)
         {
             continue;
         }
+
+        Root[0] = Order[i];
+        if (!IsAppDriveType(GetDriveTypeW(Root), RemovableOnly))
+            continue;
 
         Path[0] = Order[i];
         Attributes = GetFileAttributesW(Path);
@@ -131,12 +214,12 @@ FindAppDrive(PWSTR Drive)
 }
 
 static BOOL
-WaitForAppDrive(PWSTR Drive)
+WaitForAppDrive(PWSTR Drive, BOOL RemovableOnly)
 {
     ULONGLONG Deadline = GetTickCount64() + APP_DRIVE_WAIT_MS;
 
     /* Logon can come before the application disk has a drive letter */
-    while (!FindAppDrive(Drive))
+    while (!FindAppDrive(Drive, RemovableOnly))
     {
         if (GetTickCount64() >= Deadline)
             return FALSE;
@@ -240,18 +323,23 @@ int WINAPI
 wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nCmdShow)
 {
     WCHAR Drive[3];
+    BOOL RemovableOnly;
 
     UNREFERENCED_PARAMETER(hInstance);
     UNREFERENCED_PARAMETER(hPrevInstance);
     UNREFERENCED_PARAMETER(lpCmdLine);
     UNREFERENCED_PARAMETER(nCmdShow);
 
-    if (!IsTestRun())
+    if (IsTestRun())
+        RemovableOnly = FALSE;
+    else if (IsStartOptionRun())
+        RemovableOnly = TRUE;
+    else
         return 0;
 
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
 
-    if (WaitForAppDrive(Drive))
+    if (WaitForAppDrive(Drive, RemovableOnly))
     {
         Say(L"APPLAUNCH_BEGIN %s", Drive);
         CopyShortcuts(Drive);

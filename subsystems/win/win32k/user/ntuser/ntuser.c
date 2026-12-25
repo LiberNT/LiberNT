@@ -47,6 +47,7 @@ ATOM AtomDwmBackdropNcExtendLeft;
 ATOM AtomDwmBackdropNcExtendRight;
 ATOM AtomDwmBackdropNcExtendBottom;
 ATOM AtomDwmFrameAlpha;
+ATOM AtomDwmOpaqueFramePaint;
 ATOM AtomDwmResizeOnlyFrame;
 ATOM AtomDwmCaptionClose;
 ATOM AtomDwmCaptionMaximize;
@@ -59,6 +60,7 @@ ATOM AtomDwmBackdropGlass;
 ATOM AtomDwmCornerPreference;
 ATOM AtomDwmThemedFrame;
 ATOM AtomDwmNcRenderingPolicy;
+ATOM AtomDwmCloak;
 ATOM AtomDwmNcRtlLayout;
 ATOM AtomDwmBorderColor;
 ATOM AtomDwmCaptionColor;
@@ -148,7 +150,7 @@ static const PCWSTR PrivatePropertyNames[] =
     L"LiberNT.Dwm.HasIconicBitmap",
     L"LiberNT.Dwm.DisallowPeek",
     L"LiberNT.Dwm.ExcludedFromPeek",
-    L"LiberNT.Dwm.Cloak",
+    DWM_PROP_CLOAK,
     L"LiberNT.Dwm.FreezeRepresentation",
     L"LiberNT.Dwm.PassiveUpdateMode",
     L"LiberNT.Dwm.UseHostBackdropBrush",
@@ -168,6 +170,7 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_BACKDROP_NC_EXTEND_RIGHT,
     DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM,
     DWM_PROP_FRAME_ALPHA,
+    DWM_PROP_OPAQUE_FRAME_PAINT,
     DWM_PROP_RESIZE_ONLY_FRAME,
     DWM_PROP_CAPTION_CLOSE,
     DWM_PROP_CAPTION_MAXIMIZE,
@@ -278,6 +281,7 @@ InitUserAtoms(VOID)
     AtomDwmBackdropNcExtendRight = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_NC_EXTEND_RIGHT);
     AtomDwmBackdropNcExtendBottom = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM);
     AtomDwmFrameAlpha = IntAddUserPropertyAtom(DWM_PROP_FRAME_ALPHA);
+    AtomDwmOpaqueFramePaint = IntAddUserPropertyAtom(DWM_PROP_OPAQUE_FRAME_PAINT);
     AtomDwmResizeOnlyFrame = IntAddUserPropertyAtom(DWM_PROP_RESIZE_ONLY_FRAME);
     AtomDwmCaptionClose = IntAddUserPropertyAtom(DWM_PROP_CAPTION_CLOSE);
     AtomDwmCaptionMaximize = IntAddUserPropertyAtom(DWM_PROP_CAPTION_MAXIMIZE);
@@ -290,6 +294,7 @@ InitUserAtoms(VOID)
     AtomDwmCornerPreference = IntAddUserPropertyAtom(DWM_PROP_WINDOW_CORNER_PREFERENCE);
     AtomDwmThemedFrame = IntAddUserPropertyAtom(DWM_PROP_THEMED_FRAME);
     AtomDwmNcRenderingPolicy = IntAddUserPropertyAtom(DWM_PROP_NC_RENDERING_POLICY);
+    AtomDwmCloak = IntAddUserPropertyAtom(DWM_PROP_CLOAK);
     AtomDwmNcRtlLayout = IntAddUserPropertyAtom(DWM_PROP_NC_RTL_LAYOUT);
     AtomDwmBorderColor = IntAddUserPropertyAtom(DWM_PROP_BORDER_COLOR);
     AtomDwmCaptionColor = IntAddUserPropertyAtom(DWM_PROP_CAPTION_COLOR);

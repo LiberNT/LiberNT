@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Ahmed ARIF <arif193@gmail.com>
+ * SPDX-FileCopyrightText: 2026 Armen Mkrtchyan <mkrtchyanarmen200@gmail.com>
+ */
+
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+IDD_SETTINGS DIALOGEX 0, 0, 282, 284
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Параметры DWM"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    LTEXT "Настройте эффекты окон рабочего стола. Каждое изменение сохраняется сразу.", -1, 12, 12, 258, 26
+    GROUPBOX "Эффекты окон на GPU", IDC_EFFECTS_GROUP, 12, 42, 258, 110
+    AUTOCHECKBOX "Анимация &окон", IDC_ANIMATIONS, 24, 58, 230, 12
+    AUTOCHECKBOX "&Тени окон", IDC_SHADOWS, 24, 76, 230, 12
+    AUTOCHECKBOX "Включить &стеклянный вид", IDC_ACRYLIC, 24, 94, 230, 12
+    AUTOCHECKBOX "Размытие &заголовков окон", IDC_BLUR, 36, 112, 218, 12
+    AUTOCHECKBOX "Размытие со&держимого окон", IDC_CONTENT_BLUR, 36, 130, 218, 12
+    GROUPBOX "Цветовая схема", IDC_SCHEME_GROUP, 12, 158, 258, 60
+    AUTORADIOBUTTON "С&ветлая", IDC_SCHEME_LIGHT, 24, 176, 100, 12, WS_GROUP
+    AUTORADIOBUTTON "Т&емная", IDC_SCHEME_DARK, 140, 176, 100, 12
+    LTEXT "Сначала выберите визуальный стиль Windows 8, чтобы использовать стеклянный вид и цветовую схему.", IDC_THEME_NOTE, 24, 194, 238, 18
+    LTEXT "", IDC_STATUS, 12, 228, 258, 28
+    DEFPUSHBUTTON "Закрыть", IDCANCEL, 210, 262, 60, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ACTIVE "Используется аппаратная композиция. Изменения применяются без перезапуска DWM."
+    IDS_APPLIED "Сохранено. DWM перезагрузил эффекты для следующего кадра на графическом процессоре. Перезапуск не требуется."
+    IDS_INACTIVE "Сохранено. DWM перезагрузил эффекты для следующего программного кадра. Перезапуск не требуется."
+    IDS_UNAVAILABLE "Сохранено. DWM не подтвердил изменение. Перезапустите DWM, если эффекты не обновились."
+    IDS_RELOAD_FAILED "Сохранено, но DWM не смог прочитать все параметры. Некоторые эффекты могут еще использовать прежние настройки."
+    IDS_READ_FAILED "Не удалось прочитать сохраненные настройки. Ошибка %lu."
+    IDS_WRITE_FAILED "Не удалось сохранить изменение. Ошибка %lu."
+    IDS_MISMATCH "Сохранено, но действующие настройки DWM отличаются от сохраненных. Выберите параметр еще раз, чтобы повторить попытку."
+    IDS_DISCONNECTED "DWM не подключен к этому дисплею. Изменения будут сохранены; перезапустите DWM, если они не применятся."
+    IDS_GPU_UNAVAILABLE "Используется программная композиция. Изменения применяются без перезапуска DWM."
+END

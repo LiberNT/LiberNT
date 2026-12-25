@@ -10,13 +10,19 @@ LANGUAGE LANG_SWEDISH, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_HELP "Visar eller ändrar rättighets-kontroll-listor (ACL) av filer\n\n\
-CACLS filnamn  [/T] [/E] [/C] [/G användare:rättighet [...]] [/R användare [...]]\n\
+CACLS filnamn  [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G användare:rättighet [...]] [/R användare [...]]\n\
                [/P användare:rättighet [...]] [/D användare [...]]\n\
    filnamn       Visar ACL.\n\
    /T            Ändrer ACL av specificerade filer i\n\
                  nuvarende katalog och alla undermapper.\n\
    /E            Redigera ACL istället för erstätta den.\n\
    /C            Fortsätt vid nekad åtkomst fel.\n\
+   /M            Arbetar med volymerna som är monterade i mappar.\n\
+   /L            Arbetar med själva den symboliska länken, inte dess mål.\n\
+   /S            Visar ACL:erna som SDDL-strängar.\n\
+   /S:SDDL       Ersätter ACL:erna med den i SDDL-strängen\n\
+                 (inte tillsammans med /E, /G, /R, /P, /D).\n\
    /G användare:rättighet  Medge specificerad användar rättigheter.\n\
                  rättighet kan vara: L  Läs\n\
                               S  Skriv\n\
@@ -38,16 +44,18 @@ Förkortningar:\n\
    OI - Object Inherit.\n\
         ACE kommer att bli ärvd av filer.\n\
    IO - Inherit Only.\n\
-        ACE gäller inte nuvarende fil/katalog.\n"
+        ACE gäller inte nuvarende fil/katalog.\n\
+   NP - Sprids inte vidare.\n\
+        Endast direkta underobjekt ärver ACE:n.\n\
+   ID - Ärvd.\n\
+        ACE:n kommer från den överordnade katalogen.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW "(TILLÅT)"
     IDS_DENY "(NEKA)"
     IDS_SPECIAL_ACCESS "(speciell rättighet:)"
     IDS_GENERIC_READ "GENERISK_LÄSNING"
@@ -76,4 +84,12 @@ Förkortningar:\n\
     IDS_READ_CONTROL "LÄSKONTROLL"
     IDS_DELETE "RADERA"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RÄTTIGHETER_ALLT"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Kontots domän hittades inte>"
+    IDS_NO_ACL "Inga behörigheter har angetts. Alla användare har fullständig behörighet."
+    IDS_PROCESSED_FILE "bearbetad fil: "
+    IDS_PROCESSED_DIR "bearbetad katalog: "
+    IDS_ARE_YOU_SURE "Är du säker (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Ogiltiga argument."
 END

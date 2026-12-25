@@ -589,6 +589,16 @@ QueryEnvironmentVariable(PUNICODE_STRING Name,
    PWSTR val;
    PPEB Peb;
    PWSTR Environment;
+   SIZE_T Length;
+
+   ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+   ASSERT(Name != NULL);
+   ASSERT(Name->Buffer != NULL);
+   ASSERT(Name->Length % sizeof(WCHAR) == 0);
+   ASSERT(Name->Length <= Name->MaximumLength);
+   ASSERT(Value != NULL);
+   ASSERT(Value->Buffer != NULL);
+   ASSERT(Value->MaximumLength % sizeof(WCHAR) == 0);
 
    /* Ugly HACK for ReactOS system threads */
    if(!NtCurrentTeb())
@@ -634,17 +644,24 @@ QueryEnvironmentVariable(PUNICODE_STRING Name,
          }
          if (*wcs)
          {
-            var.Length = var.MaximumLength = (wcs - var.Buffer) * sizeof(WCHAR);
+            Length = (wcs - var.Buffer) * sizeof(WCHAR);
             val = ++wcs;
             wcs += wcslen(wcs);
 
-            if (RtlEqualUnicodeString(&var, Name, TRUE))
+            var.Length = var.MaximumLength = Name->Length;
+            if (Length == Name->Length && RtlEqualUnicodeString(&var, Name, TRUE))
             {
-               Value->Length = (wcs - val) * sizeof(WCHAR);
-               if (Value->Length <= Value->MaximumLength)
+               Length = (wcs - val) * sizeof(WCHAR);
+               if (Length > UNICODE_STRING_MAX_BYTES - sizeof(WCHAR))
                {
-                  memcpy(Value->Buffer, val,
-                         min(Value->Length + sizeof(WCHAR), Value->MaximumLength));
+                  Status = STATUS_NAME_TOO_LONG;
+                  _SEH2_LEAVE;
+               }
+               Value->Length = (USHORT)Length;
+               if (Length + sizeof(WCHAR) <= Value->MaximumLength)
+               {
+                  memcpy(Value->Buffer, val, Length);
+                  Value->Buffer[Length / sizeof(WCHAR)] = UNICODE_NULL;
                   Status = STATUS_SUCCESS;
                }
                else
@@ -732,9 +749,15 @@ DbgParseDebugChannels(PPROCESSINFO ppi, PUNICODE_STRING Value)
 {
     WCHAR *str, *separator, *c, op;
 
+    ASSERT(ppi != NULL);
+    ASSERT(Value != NULL);
+    ASSERT(Value->Buffer != NULL);
+    ASSERT(Value->Length % sizeof(WCHAR) == 0);
+    ASSERT(Value->Length + sizeof(WCHAR) <= Value->MaximumLength);
+    ASSERT(Value->Buffer[Value->Length / sizeof(WCHAR)] == UNICODE_NULL);
     str = Value->Buffer;
 
-    do
+    for (;;)
     {
         separator = wcschr(str, L',');
         if(separator != NULL)
@@ -753,8 +776,10 @@ DbgParseDebugChannels(PPROCESSINFO ppi, PUNICODE_STRING Value)
             DbgAddDebugChannel(ppi, c, str, op);
         }
 
+        if (!separator)
+            break;
         str = separator + 1;
-    }while(separator != NULL);
+    }
 
     return TRUE;
 }
@@ -770,6 +795,7 @@ BOOL DbgInitDebugChannels(VOID)
 
     /* Initialize all channels to ERROR */
     ppi = PsGetCurrentProcessWin32Process();
+    ASSERT(ppi != NULL);
     RtlFillMemory( ppi->DbgChannelLevel,
                    sizeof(ppi->DbgChannelLevel),
                    ERR_LEVEL);
@@ -790,7 +816,10 @@ BOOL DbgInitDebugChannels(VOID)
     /* If the buffer in the stack is not enough allocate it */
     if(Status == STATUS_BUFFER_TOO_SMALL)
     {
-        Value.Buffer = ExAllocatePool(PagedPool, Value.MaximumLength);
+        ASSERT(Value.Length >= Value.MaximumLength);
+        ASSERT(Value.Length <= UNICODE_STRING_MAX_BYTES - sizeof(WCHAR));
+        Value.MaximumLength = Value.Length + sizeof(WCHAR);
+        Value.Buffer = ExAllocatePoolWithTag(PagedPool, Value.MaximumLength, USERTAG_DEBUG);
         if(Value.Buffer == NULL)
         {
             return FALSE;
@@ -805,7 +834,7 @@ BOOL DbgInitDebugChannels(VOID)
     {
         if(Value.Buffer != valBuffer)
         {
-            ExFreePool(Value.Buffer);
+            ExFreePoolWithTag(Value.Buffer, USERTAG_DEBUG);
         }
 
         return FALSE;
@@ -817,7 +846,7 @@ BOOL DbgInitDebugChannels(VOID)
     /* Clean up */
     if(Value.Buffer != valBuffer)
     {
-        ExFreePool(Value.Buffer);
+        ExFreePoolWithTag(Value.Buffer, USERTAG_DEBUG);
     }
 
     return ret;

@@ -34,6 +34,7 @@ add_library(kernelbase MODULE
     Security.c
     StringReference.c
     SyncObjects.c
+    UnknownLocale.c
     VirtualAlloc2.c
     VolumeInformation.c
     WerRegistration.c

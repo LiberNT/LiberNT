@@ -5,13 +5,19 @@ LANGUAGE LANG_GERMAN, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_HELP "Ändert Datei-ACLs (Access Control List) oder zeigt sie an.\n\n\
-CACLS Dateiname [/T] [/E] [/C] [/G Benutzer:Zugriff] [/R Benutzer [...]]\n\
+CACLS Dateiname [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+                [/G Benutzer:Zugriff] [/R Benutzer [...]]\n\
                 [/P Benutzer:Zugriff [...]] [/D Benutzer [...]]\n\
   Dateiname            ACLs für angegebene Datei anzeigen.\n\
   /T                   ACLs der angegebenen Datei im aktuellen Verzeichnis\n\
                        und allen Unterverzeichnissen ändern.\n\
   /E                   ACL bearbeiten anstatt sie zu ersetzen.\n\
   /C                   Ändern der ACLs bei Zugriffsverletzung fortsetzen.\n\
+  /M                   Mit den in Ordnern bereitgestellten Volumes arbeiten.\n\
+  /L                   Mit der symbolischen Verknüpfung selbst arbeiten, nicht mit dem Ziel.\n\
+  /S                   ACLs als SDDL-Zeichenfolgen anzeigen.\n\
+  /S:SDDL              ACLs durch die in der SDDL-Zeichenfolge ersetzen\n\
+                       (nicht zusammen mit /E, /G, /R, /P, /D).\n\
   /G Benutzer:Zugriff  Angegebene Zugriffsarten zulassen.\n\
                        Zugriff kann sein: R  Lesen\n\
                                           W  Schreiben\n\
@@ -34,16 +40,18 @@ Abkürzungen:\n\
         Der ACE-Eintrag wird von Dateien geerbt.\n\
    IO - Nur vererben.\n\
         Der ACE-Eintrag bezieht sich nicht auf\n\
-        die aktuelle Datei/das aktuelle Verzeichnis.\n"
+        die aktuelle Datei/das aktuelle Verzeichnis.\n\
+   NP - Nicht weitergeben.\n\
+        Der ACE-Eintrag wird nur von direkt untergeordneten Objekten geerbt.\n\
+   ID - Geerbt.\n\
+        Der ACE-Eintrag stammt vom übergeordneten Verzeichnis.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -72,4 +80,12 @@ Abkürzungen:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Kontodomäne nicht gefunden>"
+    IDS_NO_ACL "Es sind keine Berechtigungen festgelegt. Alle Benutzer haben Vollzugriff."
+    IDS_PROCESSED_FILE "Bearbeitete Datei: "
+    IDS_PROCESSED_DIR "Bearbeitetes Verzeichnis: "
+    IDS_ARE_YOU_SURE "Sind Sie sicher (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Ungültige Argumente."
 END

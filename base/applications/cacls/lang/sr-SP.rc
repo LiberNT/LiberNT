@@ -4,13 +4,19 @@ STRINGTABLE
 BEGIN
     IDS_HELP "Прикажи или измени листе за управљање приступима фајловима.\n\
               (access control lists ACLs)\n\n\
-CACLS имефајла [/T] [/E] [/C] [/G корисник:дозвола [...]] [/R корисник [...]]\n\
+CACLS имефајла [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G корисник:дозвола [...]] [/R корисник [...]]\n\
                [/P корисник:дозвола [...]] [/D корисник [...]]\n\
    имефајла             Прикажи листе приступа.\n\
    /T                   Измени листе приступа задатих фајлова у\n\
                         текућем и свим поддиректоријумима.\n\
    /E                   Измени постојећу листу приступа уместо да је замениш.\n\
    /C                   Настави након грешке о забрањеном приступу.\n\
+   /M                   Ради са волуменима монтираним у фасциклама.\n\
+   /L                   Ради са самом симболичком везом, а не са њеним одредиштем.\n\
+   /S                   Приказује ACL-ове као SDDL ниске.\n\
+   /S:SDDL              Замењује ACL-ове оним из SDDL ниске\n\
+                        (не заједно са /E, /G, /R, /P, /D).\n\
    /G корисник:дозвола  Додели наведена права корисничког приступа.\n\
                         Дозвола може бити:  R  Читање\n\
                                             W  Писање\n\
@@ -33,16 +39,18 @@ CACLS имефајла [/T] [/E] [/C] [/G корисник:дозвола [...]]
    OI - Наслеђивање по објекту (Object Inherit).\n\
         Нови упис (ACE) наслеђују фајлови.\n\
    IO - Само наслеђивање (Inherit Only).\n\
-        Упис не важи за текући фајл/директоријум.\n"
+        Упис не важи за текући фајл/директоријум.\n\
+   NP - Без ширења.\n\
+        Само непосредни потомци наслеђују ACE.\n\
+   ID - Наслеђено.\n\
+        ACE потиче из надређеног директоријума.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -71,6 +79,14 @@ CACLS имефајла [/T] [/E] [/C] [/G корисник:дозвола [...]]
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Домен налога није пронађен>"
+    IDS_NO_ACL "Дозволе нису подешене. Сви корисници имају потпуну контролу."
+    IDS_PROCESSED_FILE "обрађена датотека: "
+    IDS_PROCESSED_DIR "обрађен директоријум: "
+    IDS_ARE_YOU_SURE "Да ли сте сигурни (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Неисправни аргументи."
 END
 
 LANGUAGE LANG_SERBIAN, SUBLANG_SERBIAN_LATIN
@@ -79,13 +95,19 @@ STRINGTABLE
 BEGIN
     IDS_HELP "Prikaži ili izmeni liste za upravljanje pristupima fajlovima.\n\
               (access control lists ACLs)\n\n\
-CACLS imefajla [/T] [/E] [/C] [/G korisnik:dozvola [...]] [/R korisnik [...]]\n\
+CACLS imefajla [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G korisnik:dozvola [...]] [/R korisnik [...]]\n\
                [/P korisnik:dozvola [...]] [/D korisnik [...]]\n\
    imefajla             Prikaži liste pristupa.\n\
    /T                   Izmeni liste pristupa zadatih fajlova u\n\
                         tekućem i svim poddirektorijumima.\n\
    /E                   Izmeni postojeću listu pristupa umesto da je zameniš.\n\
    /C                   Nastavi nakon greške o zabranjenom pristupu.\n\
+   /M                   Radi sa volumenima montiranim u fasciklama.\n\
+   /L                   Radi sa samom simboličkom vezom, a ne sa njenim odredištem.\n\
+   /S                   Prikazuje ACL-ove kao SDDL niske.\n\
+   /S:SDDL              Zamenjuje ACL-ove onim iz SDDL niske\n\
+                        (ne zajedno sa /E, /G, /R, /P, /D).\n\
    /G korisnik:dozvola  Dodeli navedena prava korisničkog pristupa.\n\
                         Dozvola može biti:  R  Čitanje\n\
                                             W  Pisanje\n\
@@ -108,16 +130,18 @@ Skraćenice:\n\
    OI - Nasleđivanje po objektu (Object Inherit).\n\
         Novi upis (ACE) nasleđuju fajlovi.\n\
    IO - Samo nasleđivanje (Inherit Only).\n\
-        Upis ne važi za tekući fajl/direktorijum.\n"
+        Upis ne važi za tekući fajl/direktorijum.\n\
+   NP - Bez širenja.\n\
+        Samo neposredni potomci nasleđuju ACE.\n\
+   ID - Nasleđeno.\n\
+        ACE potiče iz nadređenog direktorijuma.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -146,4 +170,12 @@ Skraćenice:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Domen naloga nije pronađen>"
+    IDS_NO_ACL "Dozvole nisu podešene. Svi korisnici imaju potpunu kontrolu."
+    IDS_PROCESSED_FILE "obrađena datoteka: "
+    IDS_PROCESSED_DIR "obrađen direktorijum: "
+    IDS_ARE_YOU_SURE "Da li ste sigurni (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Neispravni argumenti."
 END

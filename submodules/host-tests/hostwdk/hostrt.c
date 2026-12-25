@@ -26,6 +26,7 @@ static WCHAR HostDowncase(WCHAR c);
 
 volatile CCHAR KeNumberProcessors WEAK = 1;
 ULONG NtGlobalFlag WEAK;
+BOOLEAN SmpDbgEnabled WEAK;
 KPROCESSOR_MODE HostPreviousMode WEAK = KernelMode;
 PEPROCESS PsInitialSystemProcess WEAK;
 _Thread_local ULONG64 HostCr8;
@@ -543,8 +544,10 @@ WEAK ULONG KeQueryActiveProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber
 WEAK KAFFINITY KeQueryActiveProcessors(VOID) { return ((KAFFINITY)1 << KeNumberProcessors) - 1; }
 WEAK ULONG KeQueryMaximumProcessorCount(VOID) { return (ULONG)KeNumberProcessors; }
 WEAK ULONG KeQueryMaximumProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber; return (ULONG)KeNumberProcessors; }
-WEAK VOID KeEnterCriticalRegion(VOID) { }
-WEAK VOID KeLeaveCriticalRegion(VOID) { }
+static _Thread_local LONG HostCriticalRegions;
+WEAK VOID KeEnterCriticalRegion(VOID) { HostCriticalRegions++; }
+WEAK VOID KeLeaveCriticalRegion(VOID) { HostCriticalRegions--; }
+WEAK BOOLEAN KeAreApcsDisabled(VOID) { return HostCriticalRegions != 0 || KeGetCurrentIrql() >= APC_LEVEL; }
 WEAK VOID KeEnterGuardedRegion(VOID) { }
 WEAK VOID KeLeaveGuardedRegion(VOID) { }
 WEAK BOOLEAN KeAreAllApcsDisabled(VOID) { return KeGetCurrentIrql() >= APC_LEVEL; }
@@ -877,11 +880,15 @@ WEAK VOID IoReuseIrp(PIRP Irp, NTSTATUS Status)
     Irp->AllocationFlags = AllocationFlags;
     Irp->IoStatus.Status = Status;
 }
+/* The type of a packet the runtime has completed, until IoInitializeIrp makes a packet of it again */
+#define HOST_IRP_COMPLETED ((CSHORT)(IO_TYPE_IRP | 0x4000))
 WEAK NTSTATUS IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack;
     if (Irp->CurrentLocation <= 1)
         HostFail("IRP %p has no stack location left", (void *)Irp);
+    if (Irp->Type == HOST_IRP_COMPLETED)
+        HostFail("IRP %p was sent after its completion", (void *)Irp);
     IoSetNextIrpStackLocation(Irp);
     Stack = IoGetCurrentIrpStackLocation(Irp);
     Stack->DeviceObject = DeviceObject;
@@ -898,7 +905,7 @@ WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
         HostFail("IRP %p completed with STATUS_PENDING", (void *)Irp);
     if (Irp->CancelRoutine)
         HostFail("IRP %p completed with a cancel routine set", (void *)Irp);
-    if (Irp->CurrentLocation > Irp->StackCount + 1)
+    if (Irp->Type == HOST_IRP_COMPLETED || Irp->CurrentLocation > Irp->StackCount + 1)
         HostFail("IRP %p completed twice", (void *)Irp);
     for (Stack = IoGetCurrentIrpStackLocation(Irp); Irp->CurrentLocation <= Irp->StackCount; Stack++)
     {
@@ -920,6 +927,7 @@ WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
             IoMarkIrpPending(Irp);
         }
     }
+    Irp->Type = HOST_IRP_COMPLETED; /* One a completion routine held keeps its type and is completed from where it stopped */
     HostCompletedIrps++;
     if (Irp->UserIosb)
         *Irp->UserIosb = Irp->IoStatus;

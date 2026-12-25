@@ -3,13 +3,19 @@ LANGUAGE LANG_INDONESIAN, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "Menampilkan atau memodifikasi daftar kontrol akses (ACL) file\n\n\
-CACLS namafile [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
+CACLS namafile [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G user:perm [...]] [/R user [...]]\n\
                [/P user:perm [...]] [/D user [...]]\n\
    namafile      Menampilkan ACLs.\n\
    /T            Mengubah ACL file yang ditetapkan dalam\n\
                  direktori saat ini dan semua subdirektorinya.\n\
    /E            Edit ACL daripada menimpanya.\n\
    /C            Melanjutkan walau kesalahan penolakan akses.\n\
+   /M            Bekerja pada volume yang dipasang dalam folder.\n\
+   /L            Bekerja pada tautan simbolis itu sendiri, bukan targetnya.\n\
+   /S            Menampilkan ACL sebagai string SDDL.\n\
+   /S:SDDL       Mengganti ACL dengan yang ada dalam string SDDL\n\
+                 (tidak bersama /E, /G, /R, /P, /D).\n\
    /G user:perm  Memberikan hak akses pengguna yang ditetapkan.\n\
                  Perm berupa: R  Baca\n\
                               W  Tulis\n\
@@ -31,16 +37,18 @@ Singkatan:\n\
    OI - Object Inherit.\n\
         ACE akan diwarisi oleh file.\n\
    IO - Inherit Only.\n\
-        ACE tidak berlaku untuk file/direktori saat ini.\n"
+        ACE tidak berlaku untuk file/direktori saat ini.\n\
+   NP - Tidak Diteruskan.\n\
+        Hanya turunan langsung yang mewarisi ACE.\n\
+   ID - Diwariskan.\n\
+        ACE berasal dari direktori induk.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(akses spesial:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -69,4 +77,12 @@ Singkatan:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Domain akun tidak ditemukan>"
+    IDS_NO_ACL "Tidak ada izin yang diatur. Semua pengguna memiliki kontrol penuh."
+    IDS_PROCESSED_FILE "berkas diproses: "
+    IDS_PROCESSED_DIR "direktori diproses: "
+    IDS_ARE_YOU_SURE "Anda yakin (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Argumen tidak valid."
 END

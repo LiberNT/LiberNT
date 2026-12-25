@@ -27,11 +27,31 @@ static void Check(bool Condition, const char *Message)
     }
 }
 
-enum class ListWrite { None, Initial, Continuation };
+enum class ListWrite { None, Initial, Continuation, Index, Bitmap, Root, RootTwice, RestoreRoot };
 static ListWrite FailListWrite;
 
 static bool MatchesListWrite(PUCHAR Data, ULONG Length)
 {
+    if (FailListWrite == ListWrite::Root || FailListWrite == ListWrite::RootTwice ||
+        FailListWrite == ListWrite::RestoreRoot)
+    {
+        FileRecordHeader Header;
+        Attribute Entry;
+        IndexRootEx Root;
+        if (Length < sizeof(Header) || std::memcmp(Data, "FILE", 4) != 0)
+            return false;
+        std::memcpy(&Header, Data, sizeof(Header));
+        if (Header.AttributeOffset > Length || Length - Header.AttributeOffset < sizeof(Entry))
+            return false;
+        Data += Header.AttributeOffset;
+        Length -= Header.AttributeOffset;
+        std::memcpy(&Entry, Data, sizeof(Entry));
+        if (Entry.AttributeType != TypeIndexRoot || Entry.IsNonResident ||
+            Entry.Resident.DataOffset > Length || Length - Entry.Resident.DataOffset < sizeof(Root))
+            return false;
+        std::memcpy(&Root, Data + Entry.Resident.DataOffset, sizeof(Root));
+        return FailListWrite == ListWrite::RestoreRoot ? Root.Header.Flags == 0 : Root.Header.Flags != 0;
+    }
     bool FirstEntry = true;
     while (Length >= sizeof(AttributeListEx))
     {
@@ -41,6 +61,9 @@ static bool MatchesListWrite(PUCHAR Data, ULONG Length)
             Entry.RecordLength < sizeof(Entry) || Entry.RecordLength > Length)
             return false;
         FirstEntry = false;
+        if ((Entry.Type == TypeIndexAllocation && FailListWrite == ListWrite::Index) ||
+            (Entry.Type == TypeBitmap && FailListWrite == ListWrite::Bitmap))
+            return true;
         if (Entry.Type == TypeData &&
             ((FailListWrite == ListWrite::Initial && Entry.FirstVCN == 0) ||
              (FailListWrite == ListWrite::Continuation && Entry.FirstVCN != 0)))
@@ -56,8 +79,9 @@ extern "C" NTSTATUS __wrap_NtfsWriteVolumeContext(void *Context, ULONG Sector, U
 {
     if (FailListWrite != ListWrite::None && MatchesListWrite(Data, Length))
     {
-        FailListWrite = ListWrite::None;
-        return STATUS_INVALID_DEVICE_STATE;
+        ListWrite Step = FailListWrite;
+        FailListWrite = Step == ListWrite::RootTwice ? ListWrite::RestoreRoot : ListWrite::None;
+        return Step == ListWrite::RestoreRoot ? STATUS_DISK_FULL : STATUS_INVALID_DEVICE_STATE;
     }
     if (Inject && ++Writes == FailAt)
         return STATUS_INVALID_DEVICE_STATE;
@@ -173,8 +197,98 @@ static void CheckFragmentedRollback(const char *Image, ListWrite Failure)
     Unmount();
 }
 
+static void CheckIndexRollback(const char *Image, ListWrite Step)
+{
+    WCHAR Path[513] = {};
+    WCHAR Name[] = L"$I30";
+    PNtfsFileRecord File = nullptr;
+    NtfsCheckResult Result = {};
+
+    for (ULONG Index = 0; Index < 512; ++Index)
+        Path[Index] = Index == 0 ? L'\\' : L'0';
+    Path[256] = 0;
+    Mount(Image);
+    PNtfsFileRecord Parent = Lookup(Path);
+    FailListWrite = Step;
+    NTSTATUS Status = NtfsMasterFileTableCreateFileInDirectory(
+        NtfsVolumeGetMft(Volume), Parent, Path + 257, 255, FALSE, 0, FALSE, nullptr, 0, &File);
+    if (Step == ListWrite::RootTwice)
+    {
+        WCHAR Other[] = L"other";
+        Check(FailListWrite == ListWrite::None && Status == STATUS_DISK_FULL && !File,
+              "report the failed restoration of the old root");
+        Check(NtfsFileRecordCheckDurableState(Parent) == STATUS_FILE_CORRUPT_ERROR,
+              "reject the directory with an unconfirmed root");
+        Check(NtfsMasterFileTableCreateFileInDirectory(
+                  NtfsVolumeGetMft(Volume), Parent, Other, 5, FALSE, 0, FALSE, nullptr, 0, &File) ==
+                  STATUS_FILE_CORRUPT_ERROR && !File, "reject writes through the same directory");
+        NtfsFileRecordDestroy(Parent);
+        Unmount();
+        Mount(Image);
+        Parent = Lookup(Path);
+        Check(NtfsFileRecordGetAttribute(Parent, TypeIndexAllocation, Name) &&
+              NtfsFileRecordGetAttribute(Parent, TypeBitmap, Name), "retain the referenced extension");
+        NtfsFileRecordDestroy(Parent);
+        Unmount();
+        std::printf("Failed $INDEX_ROOT restoration blocked writes and retained the extension.\n");
+        return;
+    }
+    Check(FailListWrite == ListWrite::None && Status == STATUS_INVALID_DEVICE_STATE && !File,
+          "fail publishing the directory index");
+    Check(NT_SUCCESS(NtfsFileRecordCheckDurableState(Parent)), "directory usable after confirmed rollback");
+    NtfsFileRecordDestroy(Parent);
+    Unmount();
+
+    Mount(Image);
+    Check(NT_SUCCESS(NtfsVolumeCheck(Volume, FALSE, nullptr, nullptr, &Result)), "check failed promotion");
+    std::printf("Rollback %s lost=%llu errors=%llu\n",
+                Step == ListWrite::Index ? "$INDEX_ALLOCATION" :
+                Step == ListWrite::Bitmap ? "$BITMAP" : "$INDEX_ROOT",
+                (unsigned long long)Result.LostClusters, (unsigned long long)Result.Errors);
+    Check(!Result.LostClusters && !Result.Errors, "index allocation after rollback");
+    Parent = Lookup(Path);
+    Check(NtfsFileRecordGetAttribute(Parent, TypeIndexRoot, Name) &&
+          !NtfsFileRecordGetAttribute(Parent, TypeIndexAllocation, Name) &&
+          !NtfsFileRecordGetAttribute(Parent, TypeBitmap, Name), "resident index after rollback");
+    NtfsFileRecordDestroy(Parent);
+    Path[256] = L'\\';
+    Unmount();
+
+    Mount(Image);
+    Check(NT_SUCCESS(NtfsMasterFileTableCreateFile(NtfsVolumeGetMft(Volume), Path, 512, FALSE, 0, &File)),
+          "retry index promotion");
+    NtfsFileRecordDestroy(File);
+    Unmount();
+
+    Mount(Image);
+    NtfsFileRecordDestroy(Lookup(Path));
+    Check(NT_SUCCESS(NtfsVolumeCheck(Volume, FALSE, nullptr, nullptr, &Result)) &&
+          !Result.LostClusters && !Result.Errors, "index allocation after retry");
+    Unmount();
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !std::strcmp(argv[1], "--index"))
+    {
+        CheckIndexRollback(argv[2], ListWrite::Index);
+        return 0;
+    }
+    if (argc == 3 && !std::strcmp(argv[1], "--bitmap"))
+    {
+        CheckIndexRollback(argv[2], ListWrite::Bitmap);
+        return 0;
+    }
+    if (argc == 3 && !std::strcmp(argv[1], "--root"))
+    {
+        CheckIndexRollback(argv[2], ListWrite::Root);
+        return 0;
+    }
+    if (argc == 3 && !std::strcmp(argv[1], "--restore-root"))
+    {
+        CheckIndexRollback(argv[2], ListWrite::RootTwice);
+        return 0;
+    }
     if (argc == 3 && !std::strcmp(argv[1], "--fragmented"))
     {
         CheckFragmentedRollback(argv[2], ListWrite::Continuation);

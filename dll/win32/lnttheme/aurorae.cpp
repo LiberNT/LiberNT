@@ -16,6 +16,8 @@
 namespace LntTheme
 {
 
+#define AURORAE_DEFAULT_BLUR 20.0
+
 struct AuroraeDecoration
 {
     HLNTCOLORS Colors;
@@ -106,7 +108,7 @@ OpenAurorae(const std::wstring &Name)
         Color Tint;
 
         Result->Glass = Rc.Lookup("LiberNT:Glass", "blur", Value);
-        Result->GlassBlur = Rc.Number("LiberNT:Glass", "blur", 0);
+        Result->GlassBlur = Rc.Number("LiberNT:Glass", "blur", Result->Glass ? 0 : AURORAE_DEFAULT_BLUR);
         Result->GlassSaturation = Rc.Number("LiberNT:Glass", "saturation", 1.0);
         Result->GlassTinted = Rc.ColorValue("LiberNT:Glass", "tint", Tint);
         Result->GlassTint = Result->GlassTinted ? ToColorRef(Tint) : 0;
@@ -378,12 +380,12 @@ AuroraeFrameGlass(AuroraeDecoration *Decoration, BOOL Active, PLNT_FRAME_GLASS G
 {
     HBITMAP Bitmap = NULL;
     BITMAP Info;
-    ULONG Pixel = 0, Alpha;
+    ULONG Pixel = 0xFF000000, Alpha;
 
-    if (!Decoration->Glass || !(Decoration->GlassBlur >= 0.0 && Decoration->GlassBlur <= 1024.0) ||
+    if (!(Decoration->GlassBlur >= 0.0 && Decoration->GlassBlur <= 1024.0) ||
         !(Decoration->GlassSaturation >= 0.0 && Decoration->GlassSaturation <= 10.0))
         return S_FALSE;
-    if (Decoration->GlassTinted && Decoration->GlassOpacity > 0.0 && Decoration->GlassOpacity < 1.0)
+    if (Decoration->Glass && Decoration->GlassTinted && Decoration->GlassOpacity > 0.0 && Decoration->GlassOpacity < 1.0)
     {
         Glass->Blur96 = (ULONG)std::lround(Decoration->GlassBlur);
         Glass->Saturation = (ULONG)std::lround(Decoration->GlassSaturation * 100.0);
@@ -400,10 +402,20 @@ AuroraeFrameGlass(AuroraeDecoration *Decoration, BOOL Active, PLNT_FRAME_GLASS G
         Pixel = ((const ULONG *)Info.bmBits)[(SIZE_T)(Info.bmHeight / 2) * (Info.bmWidthBytes / 4) + Info.bmWidth / 2];
     DeleteObject(Bitmap);
     Alpha = Pixel >> 24;
-    if (Alpha == 0 || Alpha == 255)
+    if (Alpha == 255 || (Alpha == 0 && Decoration->Glass))
         return S_FALSE;
     Glass->Blur96 = (ULONG)std::lround(Decoration->GlassBlur);
     Glass->Saturation = (ULONG)std::lround(Decoration->GlassSaturation * 100.0);
+    if (Alpha == 0)
+    {
+        COLORREF Text = Decoration->Text[Active ? 0 : 1];
+        ULONG Luma = GetRValue(Text) * 299u + GetGValue(Text) * 587u + GetBValue(Text) * 114u;
+
+        /* The tint is only the colour key the frame is painted on; the compositor takes black as no colour */
+        Glass->Tint = Luma >= 128000u ? RGB(1, 1, 1) : RGB(255, 255, 255);
+        Glass->Alpha = 0;
+        return S_OK;
+    }
     Glass->Tint = RGB((std::min<ULONG>)(255, (((Pixel >> 16) & 0xFFu) * 255u + Alpha / 2) / Alpha),
                       (std::min<ULONG>)(255, (((Pixel >> 8) & 0xFFu) * 255u + Alpha / 2) / Alpha),
                       (std::min<ULONG>)(255, ((Pixel & 0xFFu) * 255u + Alpha / 2) / Alpha));

@@ -179,6 +179,11 @@ DxgkVidPnGetCompositorOutputSize(
     _Out_ PULONG Width,
     _Out_ PULONG Height);
 
+BOOLEAN
+DxgkVidPnCompositorModeKept(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
+
 ULONG64
 DxgkVidPnCaptureCompositorGeneration(
     _In_ PDXGKRNL_ADAPTER Adapter,

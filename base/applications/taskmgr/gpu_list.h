@@ -7,14 +7,14 @@
 
 #pragma once
 
-static inline int TmGpuSelect(const BOOL *software, int count, int *listed)
+static inline int TmGpuSelect(const BOOL *hidden, int count, int *listed)
 {
     int listedCount = 0;
     int i;
 
     for (i = 0; i < count; i++)
     {
-        if (!software[i])
+        if (!hidden[i])
             listed[listedCount++] = i;
     }
     return listedCount;

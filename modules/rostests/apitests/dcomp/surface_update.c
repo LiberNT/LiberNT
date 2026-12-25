@@ -10,6 +10,7 @@
 #include <winuser.h>
 #include <wingdi.h>
 #include <d3d11.h>
+#include <dxgi1_2.h>
 
 #define RESIZE_SURFACE 3 /* in function table 3 */
 #define SIDE 240
@@ -299,6 +300,28 @@ static void Test_Gdi(void *Surface)
     }
 }
 
+static void Test_SrgbFormats(void)
+{
+    static const DXGI_FORMAT Formats[] = { DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB };
+    HRESULT (STDMETHODCALLTYPE *pCreateSurface)(void *, UINT, UINT, DXGI_FORMAT, UINT, void **) =
+        (void *)(*(void ***)Device)[DeviceCreateSurface];
+    UINT i, Alpha;
+
+    for (i = 0; i < ARRAYSIZE(Formats); i++)
+    {
+        for (Alpha = DXGI_ALPHA_MODE_UNSPECIFIED; Alpha <= DXGI_ALPHA_MODE_IGNORE; Alpha++)
+        {
+            void *Other = (void *)(ULONG_PTR)0xdeadbeef;
+            HRESULT hr = pCreateSurface(Device, CELL, CELL, Formats[i], Alpha, &Other);
+
+            ok(hr == E_INVALIDARG, "format %d, alpha mode %u: got 0x%08lx\n", Formats[i], Alpha, hr);
+            ok(Other == NULL, "format %d, alpha mode %u: got surface %p\n", Formats[i], Alpha, Other);
+            if (SUCCEEDED(hr))
+                IUnknown_Release((IUnknown *)Other);
+        }
+    }
+}
+
 START_TEST(surface_update)
 {
     HRESULT (WINAPI *pCreateDevice)(IDXGIDevice *, REFIID, void **);
@@ -338,6 +361,7 @@ START_TEST(surface_update)
 
     Test_PartialUpdates(Surface);
     Test_Gdi(Surface);
+    Test_SrgbFormats();
     Test_Resize(Surface);
 
     IUnknown_Release((IUnknown *)Surface);

@@ -20,14 +20,14 @@ static BOOL LuidEqual(const LUID *A, const LUID *B)
     return A->LowPart == B->LowPart && A->HighPart == B->HighPart;
 }
 
-static BOOL HasHardwareRenderKmtAdapter(BOOL *HasDisplayOnly, LUID *DisplayOnlyLuid, LUID *BasicRenderLuid)
+static BOOL HasHardwareRenderKmtAdapter(UINT *DisplayOnlyCount, LUID *DisplayOnlyLuid, LUID *BasicRenderLuid)
 {
     D3DKMT_ADAPTERINFO Info[16] = {{0}};
     D3DKMT_ENUMADAPTERS2 Enum = {0};
     BOOL HasHwRender = FALSE;
     UINT i;
 
-    *HasDisplayOnly = FALSE;
+    *DisplayOnlyCount = 0;
     ZeroMemory(DisplayOnlyLuid, sizeof(*DisplayOnlyLuid));
     ZeroMemory(BasicRenderLuid, sizeof(*BasicRenderLuid));
 
@@ -62,7 +62,7 @@ static BOOL HasHardwareRenderKmtAdapter(BOOL *HasDisplayOnly, LUID *DisplayOnlyL
                 D3DKMT_QUERYADAPTERINFO UmdQuery = {0};
                 NTSTATUS UmdStatus;
 
-                *HasDisplayOnly = TRUE;
+                ++*DisplayOnlyCount;
                 *DisplayOnlyLuid = Info[i].AdapterLuid;
                 Umd.Version = KMTUMDVERSION_DX11;
                 UmdQuery.hAdapter = Info[i].hAdapter;
@@ -194,7 +194,7 @@ START_TEST(adapter_selection)
     IDXGIAdapter1 *WarpAdapter = NULL;
     DXGI_ADAPTER_DESC1 Desc0 = {{0}};
     DXGI_ADAPTER_DESC1 WarpDesc = {{0}};
-    BOOL HasDisplayOnly = FALSE;
+    UINT DisplayOnlyCount = 0;
     LUID DisplayOnlyLuid = {0};
     LUID BasicRenderLuid = {0};
     BOOL HasHwRender;
@@ -206,7 +206,7 @@ START_TEST(adapter_selection)
     D3D_FEATURE_LEVEL Level = 0;
     HRESULT hr;
 
-    HasHwRender = HasHardwareRenderKmtAdapter(&HasDisplayOnly, &DisplayOnlyLuid, &BasicRenderLuid);
+    HasHwRender = HasHardwareRenderKmtAdapter(&DisplayOnlyCount, &DisplayOnlyLuid, &BasicRenderLuid);
 
     hr = CreateDXGIFactory1(&IID_IDXGIFactory4, (void **)&Factory4);
     ok(hr == S_OK, "CreateDXGIFactory1(IDXGIFactory4) returned 0x%08lx\n", hr);
@@ -237,18 +237,24 @@ START_TEST(adapter_selection)
         ok(CountOutputs(WarpAdapter) == 0, "WARP adapter has %u outputs, expected 0\n", CountOutputs(WarpAdapter));
     }
 
-    if (!HasHwRender && HasDisplayOnly)
+    if (!HasHwRender && DisplayOnlyCount != 0)
     {
         ok(Desc0.Flags == 0, "Display-only system: Adapter0 flags 0x%x, expected 0\n", Desc0.Flags);
         ok(Desc0.VendorId == 0x1414 && Desc0.DeviceId == 0x008c,
            "Display-only system: Adapter0 %04x:%04x expected 1414:008c\n", Desc0.VendorId, Desc0.DeviceId);
         ok(Desc0.DedicatedVideoMemory == 0, "Display-only system: DedicatedVideoMemory=%llu\n",
            (unsigned long long)Desc0.DedicatedVideoMemory);
+        if (DisplayOnlyCount == 1)
+            ok(LuidEqual(&Desc0.AdapterLuid, &DisplayOnlyLuid), "Display-only system: Adapter0 is not the display\n");
         if (BasicRenderLuid.LowPart || BasicRenderLuid.HighPart)
-            ok(LuidEqual(&Desc0.AdapterLuid, &BasicRenderLuid), "Display-only system: Adapter0 LUID mismatch BasicRender\n");
+            ok(!LuidEqual(&Desc0.AdapterLuid, &BasicRenderLuid), "Display-only system: Adapter0 is BasicRender\n");
         if (WarpAdapter)
-            ok(LuidEqual(&Desc0.AdapterLuid, &WarpDesc.AdapterLuid), "Display-only system: Adapter0 != EnumWarpAdapter\n");
-        ok(CountOutputs(Adapter0) >= 1, "Display-only system: BasicRender Adapter0 has no desktop output\n");
+        {
+            if (BasicRenderLuid.LowPart || BasicRenderLuid.HighPart)
+                ok(LuidEqual(&WarpDesc.AdapterLuid, &BasicRenderLuid), "Display-only system: EnumWarpAdapter is not BasicRender\n");
+            ok(!LuidEqual(&Desc0.AdapterLuid, &WarpDesc.AdapterLuid), "Display-only system: Adapter0 == EnumWarpAdapter\n");
+        }
+        ok(CountOutputs(Adapter0) >= 1, "Display-only system: Adapter0 has no desktop output\n");
     }
     else if (HasHwRender)
     {

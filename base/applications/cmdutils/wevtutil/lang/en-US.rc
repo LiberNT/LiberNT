@@ -1,0 +1,150 @@
+/*
+ * PROJECT:     LiberNT Event Log Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_NO_COMMAND "Command is not specified.\r\n"
+    IDS_BAD_COMMAND "Command %1 is not supported.\r\n"
+    IDS_TOO_MANY "Too many arguments are specified.\r\n"
+    IDS_TOO_FEW "Required argument(s) is/are not specified.\r\n"
+    IDS_OPTION_NAME "Invalid option %1. Option name is not specified.\r\n"
+    IDS_OPTION_UNKNOWN "Invalid option %1. Option is not supported.\r\n"
+    IDS_OPTION_TWICE "Invalid option %1. Option is specified more than once.\r\n"
+    IDS_OPTION_NO_VALUE "Invalid option %1. Option value is not specified.\r\n"
+    IDS_OPTION_BAD_VALUE "Invalid value for option %1.\r\n"
+    IDS_OPTION_BOOLEAN "Invalid option %1. Option is not Boolean.\r\n"
+    IDS_OPTION_NEEDS "Option %1 is not available if option %2 is not specified.\r\n"
+    IDS_OPTION_CONFLICT "Options %1 and %2 cannot be specified at the same time.\r\n"
+    IDS_PROPERTY_VALUE "Invalid value for property %1.\r\n"
+    IDS_ISOLATION_VALUE "value ""%1"" is invalid for isolation option.\r\n"
+    IDS_BAD_LOCALE "LCID %1 cannot be found.\r\n"
+    IDS_READ_CONFIG "Failed to read configuration for log %1.\r\n"
+    IDS_READ_STATUS "Failed to read log status information for log %1.\r\n"
+    IDS_SAVE_CONFIG "Failed to save configuration or activate log %1.\r\n"
+    IDS_SET_PROPERTY "Failed to set %1 property.\r\n"
+    IDS_CONFIRM_ENABLE "Enabling a log of this type removes the events that it holds.\r\nEnable and clear it? [y/n]: "
+    IDS_CLEAR_LOG "Failed to clear log %1.\r\n"
+    IDS_EXPORT_LOG "Failed to export log %1.\r\n"
+    IDS_ARCHIVE_LOG "Failed to archive log %1.\r\n"
+    IDS_OPEN_PUBLISHER "Failed to open metadata for publisher %1.\r\n"
+    IDS_OPEN_EVENTS "Failed to open event metadata for publisher %1.\r\n"
+    IDS_READ_FILE "Failed to read file %1.\r\n"
+    IDS_WRITE_FILE "Failed to write file %1.\r\n"
+    IDS_OPEN_QUERY "Failed to open event query.\r\n"
+    IDS_READ_EVENT "Failed to read events.\r\n"
+    IDS_SEEK_BOOKMARK "Failed to seek to event at the specified bookmark.\r\n"
+    IDS_LOAD_XML "Failed to load XML document %1.\r\n"
+    IDS_LIST_CHANNELS "Failed to list the logs.\r\n"
+    IDS_LIST_PUBLISHERS "Failed to list the publishers.\r\n"
+    IDS_OPEN_SESSION "Failed to connect to computer %1.\r\n"
+    IDS_ASK_PASSWORD "Password for %1: "
+    IDS_READ_PUBLISHER "Failed to read metadata for publisher %1.\r\n"
+    IDS_NO_GUID "Provider is missing the GUID attribute.\r\n"
+    IDS_NO_NAME "Provider %1 in the manifest is missing the channel name attribute.\r\n"
+    IDS_NO_CHANNEL_NAME "Provider %1{%2} is missing the channel name attribute.\r\n"
+    IDS_NO_TYPE "Provider %1 in the manifest contains channel %2 that is missing the type attribute.\r\n"
+    IDS_BAD_TYPE "Provider %1 manifest has declared a channel %2 that uses a non-supported type %3\r\n"
+    IDS_BAD_ISOLATION "Provider %1 manifest has declared a channel %2 that uses a non-supported isolation %3\r\n"
+    IDS_BAD_IMPORT "Provider %1 has imported a channel named %2 that is not one of channels supported for import (Application or System).\r\n"
+    IDS_NOT_ASSERTED "Failed to assert changes to one or more publishers and channels (error 0x3a9f)\r\n"
+    IDS_NO_RESOURCE_NAME "Failed to load resource ."
+    IDS_NO_RESOURCE_FILE "**** Warning: The resource file for publisher %1 was not found or could not be opened.\r\n\r\nresourceFileName: %2\r\n"
+    IDS_NOT_IN_RESOURCE "**** Warning: Publisher %1 was not found in the resource file.\r\n\r\nresourceFileName: %2\r\n"
+    IDS_NOT_ACCESSIBLE "**** Warning: Publisher %1 resources could not be found or are not accessible\r\nto the EventLog service account (NT SERVICE\\EventLog).\r\n"
+    IDS_NO_EVENTS_NODE "assembly/instrumentation/events:events or \r\nevents:instrumentationManifest/events:instrumentation/events:events node\r\nis not found in manifest file %1.\r\nxmlns:events=""http://schemas.microsoft.com/win/2004/08/events""\r\n\r\n"
+    IDS_NOT_ENABLED "The publishers and channels were installed successfully, but we can't enable one or more publishers and channels.\r\n"
+    IDS_INSTALLED "**** Warning: Publisher %1 is installed on\r\nthe system. Only new values would be added. If you want to update previous \r\nsettings, uninstall the manifest first.\r\n"
+    IDS_OTHER_GUID "Provider %1 is already installed with GUID %2.\r\n"
+    IDS_OTHER_OWNER "Channel %1 is declared by an existing provider %2{%3}.\r\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "Shows and changes the event logs of this or another computer.\r\n\r\n\
+wevtutil COMMAND [ARGUMENTS] [/OPTION[:VALUE] ...]\r\n\r\n\
+Commands, options and values can be typed in upper or lower case.\r\n\r\n\
+  el  | enum-logs            Lists the logs.\r\n\
+  gl  | get-log              Shows the settings of a log.\r\n\
+  sl  | set-log              Changes the settings of a log.\r\n\
+  ep  | enum-publishers      Lists the publishers of events.\r\n\
+  gp  | get-publisher        Shows what a publisher declares.\r\n\
+  qe  | query-events         Shows the events of a log or a log file.\r\n\
+  gli | get-loginfo          Shows the state of a log or a log file.\r\n\
+  epl | export-log           Copies events to a log file.\r\n\
+  al  | archive-log          Stores the texts of a log file beside it.\r\n\
+  cl  | clear-log            Removes the events of a log.\r\n\
+  im  | install-manifest     Adds the publishers and logs of a manifest.\r\n\
+  um  | uninstall-manifest   Removes the publishers and logs of a manifest.\r\n\r\n\
+Options of every command:\r\n\r\n\
+  /r | /remote:COMPUTER      Works on another computer.\r\n\
+  /u | /username:USER        The account for that computer: domain\\user or user.\r\n\
+  /p | /password:PASSWORD    The password; without it or with * wevtutil asks.\r\n\
+  /a | /authentication:TYPE  Default, Negotiate, Kerberos or NTLM.\r\n\
+  /uni | /unicode[:true|false]  Writes the output as UTF-16.\r\n\r\n\
+For the options of one command: wevtutil COMMAND /?\r\n"
+    IDS_HELP_EL "Lists the names of the logs.\r\n\r\nwevtutil { el | enum-logs }\r\n"
+    IDS_HELP_GL "Shows the settings of a log.\r\n\r\n\
+wevtutil { gl | get-log } LOG [/{f | format}:{Text | XML}]\r\n\r\n\
+Example: wevtutil gl System /f:xml\r\n"
+    IDS_HELP_SL "Changes the settings of a log.\r\n\r\n\
+wevtutil { sl | set-log } LOG [OPTIONS]\r\n\
+wevtutil { sl | set-log } /{c | config}:FILE [OPTIONS]\r\n\r\n\
+  /e | /enabled:{true | false}     Turns the log on or off.\r\n\
+  /q | /quiet[:{true | false}]     Does not ask before it enables a log.\r\n\
+  /fm | /filemax:COUNT             Number of files that are kept (1 to 16).\r\n\
+  /i | /isolation:{system | application | custom}\r\n\
+  /lfn | /logfilename:PATH         The file of the log.\r\n\
+  /rt | /retention:{true | false}  Keeps old events when the log is full.\r\n\
+  /ab | /autobackup:{true | false} Starts a new file when the log is full.\r\n\
+  /ms | /maxsize:BYTES             The largest size of the log.\r\n\
+  /l | /level:LEVEL                The highest level that is logged.\r\n\
+  /k | /keywords:MASK              The keywords that are logged.\r\n\
+  /ca | /channelaccess:SDDL        Who can use the log.\r\n\
+  /c | /config:FILE                Reads the settings from an XML file, in the\r\n\
+                                   format that gl /f:xml writes.\r\n"
+    IDS_HELP_EP "Lists the publishers of events.\r\n\r\nwevtutil { ep | enum-publishers }\r\n"
+    IDS_HELP_GP "Shows what a publisher declares.\r\n\r\n\
+wevtutil { gp | get-publisher } PUBLISHER [OPTIONS]\r\n\r\n\
+  /ge | /getevents[:{true | false}]   Includes the events.\r\n\
+  /gm | /getmessage[:{true | false}]  Shows texts and not their numbers.\r\n\
+  /f | /format:{Text | XML}\r\n"
+    IDS_HELP_QE "Shows the events of a log, a log file or a structured query.\r\n\r\n\
+wevtutil { qe | query-events } PATH [OPTIONS]\r\n\r\n\
+  /lf | /logfile[:{true | false}]           PATH is a log file.\r\n\
+  /sq | /structuredquery[:{true | false}]   PATH is a file with a query.\r\n\
+  /q | /query:XPATH                         Selects events.\r\n\
+  /bm | /bookmark:FILE                      Starts after this bookmark.\r\n\
+  /sbm | /savebookmark:FILE                 Saves a bookmark of the last event.\r\n\
+  /rd | /reversedirection[:{true | false}]  Shows the newest event first.\r\n\
+  /f | /format:{XML | Text | RenderedXml}\r\n\
+  /l | /locale:LOCALE                       The language of the texts.\r\n\
+  /c | /count:COUNT                         The largest number of events.\r\n\
+  /e | /element:NAME                        Adds a root element to the XML.\r\n\r\n\
+Example: wevtutil qe Application /c:3 /rd /f:text\r\n"
+    IDS_HELP_GLI "Shows the state of a log or a log file.\r\n\r\n\
+wevtutil { gli | get-loginfo } LOG [/{lf | logfile}[:{true | false}]]\r\n"
+    IDS_HELP_EPL "Copies events to a log file.\r\n\r\n\
+wevtutil { epl | export-log } PATH FILE [OPTIONS]\r\n\r\n\
+  /lf | /logfile[:{true | false}]          PATH is a log file.\r\n\
+  /sq | /structuredquery[:{true | false}]  PATH is a file with a query.\r\n\
+  /q | /query:XPATH                        Selects events.\r\n\
+  /ow | /overwrite[:{true | false}]        Replaces FILE.\r\n"
+    IDS_HELP_AL "Stores the texts of a log file beside it.\r\n\r\n\
+wevtutil { al | archive-log } FILE [/{l | locale}:LOCALE]\r\n"
+    IDS_HELP_CL "Removes the events of a log.\r\n\r\n\
+wevtutil { cl | clear-log } LOG [/{bu | backup}:FILE]\r\n\r\n\
+The events are saved to FILE first.\r\n"
+    IDS_HELP_IM "Adds the publishers and logs that a manifest declares.\r\n\r\n\
+wevtutil { im | install-manifest } MANIFEST [OPTIONS]\r\n\r\n\
+  /rf | /resourceFilePath:PATH   Replaces resourceFileName of the manifest.\r\n\
+  /mf | /messageFilePath:PATH    Replaces messageFileName.\r\n\
+  /pf | /parameterFilePath:PATH  Replaces parameterFileName.\r\n"
+    IDS_HELP_UM "Removes the publishers and logs that a manifest declares.\r\n\r\n\
+wevtutil { um | uninstall-manifest } MANIFEST\r\n"
+END

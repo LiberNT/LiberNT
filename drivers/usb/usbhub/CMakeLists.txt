@@ -7,6 +7,7 @@ list(APPEND SOURCE
     ioctl.c
     pnp.c
     power.c
+    reattach.c
     usbhub.c)
 
 list(APPEND PCH_SKIP_SOURCE

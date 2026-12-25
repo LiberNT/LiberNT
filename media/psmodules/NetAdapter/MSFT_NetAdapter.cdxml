@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ PROJECT:     LiberNT PowerShell modules
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Cmdlet definition of Get-NetAdapter
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+<PowerShellMetadata xmlns="http://schemas.microsoft.com/cmdlets-over-objects/2009/11">
+  <Class ClassName="ROOT/StandardCimv2/MSFT_NetAdapter" ClassVersion="1.0.0">
+    <Version>1.0.0</Version>
+    <DefaultNoun>NetAdapter</DefaultNoun>
+    <InstanceCmdlets>
+      <GetCmdletParameters DefaultCmdletParameterSet="ByName">
+        <QueryableProperties>
+          <Property PropertyName="Name">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="ifAlias InterfaceAlias" CmdletParameterSets="ByName" Position="0" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="InterfaceDescription">
+            <Type PSType="System.String" />
+            <RegularQuery AllowGlobbing="true">
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="ifDesc" CmdletParameterSets="ByInstanceID" />
+            </RegularQuery>
+          </Property>
+          <Property PropertyName="InterfaceIndex">
+            <Type PSType="System.UInt32" />
+            <RegularQuery>
+              <CmdletParameterMetadata IsMandatory="false" ValueFromPipelineByPropertyName="true" Aliases="ifIndex" CmdletParameterSets="ByIfIndex" />
+            </RegularQuery>
+          </Property>
+        </QueryableProperties>
+        <QueryOptions>
+          <Option OptionName="IncludeHidden">
+            <Type PSType="System.Management.Automation.SwitchParameter" />
+            <CmdletParameterMetadata IsMandatory="false" />
+          </Option>
+          <Option OptionName="Physical">
+            <Type PSType="System.Management.Automation.SwitchParameter" />
+            <CmdletParameterMetadata IsMandatory="false" />
+          </Option>
+        </QueryOptions>
+      </GetCmdletParameters>
+    </InstanceCmdlets>
+  </Class>
+  <Enums>
+    <Enum EnumName="NetAdapter.IF_OPER_STATUS" UnderlyingType="System.UInt32">
+      <Value Name="Up" Value="1" />
+      <Value Name="Down" Value="2" />
+      <Value Name="Testing" Value="3" />
+      <Value Name="Unknown" Value="4" />
+      <Value Name="Dormant" Value="5" />
+      <Value Name="NotPresent" Value="6" />
+      <Value Name="LowerLayerDown" Value="7" />
+    </Enum>
+    <Enum EnumName="NetAdapter.NET_IF_ADMIN_STATUS" UnderlyingType="System.UInt32">
+      <Value Name="Up" Value="1" />
+      <Value Name="Down" Value="2" />
+      <Value Name="Testing" Value="3" />
+    </Enum>
+    <Enum EnumName="NetAdapter.NET_IF_MEDIA_CONNECT_STATE" UnderlyingType="System.UInt32">
+      <Value Name="Unknown" Value="0" />
+      <Value Name="Connected" Value="1" />
+      <Value Name="Disconnected" Value="2" />
+    </Enum>
+  </Enums>
+</PowerShellMetadata>

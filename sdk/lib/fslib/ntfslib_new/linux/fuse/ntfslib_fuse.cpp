@@ -5097,12 +5097,19 @@ NtfsLowInit(void* UserData, struct fuse_conn_info* Connection)
     State->WritebackCache = State->Writable && !State->DirectIo && State->WritebackCache &&
                             (Connection->capable & FUSE_CAP_WRITEBACK_CACHE);
     NtfsUseWritebackClockLinux(State->WritebackCache);
+#ifdef FUSE_CAP_HANDLE_KILLPRIV_V2
     if (State->Writable && (Connection->capable & FUSE_CAP_HANDLE_KILLPRIV_V2))
+    {
         Connection->want |= FUSE_CAP_HANDLE_KILLPRIV_V2;
-    else if (State->WritebackCache)
-        Connection->want &= ~FUSE_CAP_HANDLE_KILLPRIV;
-    else if (State->Writable && (Connection->capable & FUSE_CAP_HANDLE_KILLPRIV))
-        Connection->want |= FUSE_CAP_HANDLE_KILLPRIV;
+    }
+    else
+#endif
+    {
+        if (State->WritebackCache)
+            Connection->want &= ~FUSE_CAP_HANDLE_KILLPRIV;
+        else if (State->Writable && (Connection->capable & FUSE_CAP_HANDLE_KILLPRIV))
+            Connection->want |= FUSE_CAP_HANDLE_KILLPRIV;
+    }
     /* mmap of a direct-I/O file fails with ENODEV unless this capability is granted. */
 #ifdef FUSE_CAP_DIRECT_IO_ALLOW_MMAP
     if (State->DirectIo && (Connection->capable & FUSE_CAP_DIRECT_IO_ALLOW_MMAP))

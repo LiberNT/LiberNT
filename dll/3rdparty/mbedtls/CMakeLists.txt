@@ -2,8 +2,6 @@
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs
                     ${REACTOS_SOURCE_DIR}/sdk/include/libernt/zlib)
 
-spec2def(mbedtls.dll mbedtls.spec ADD_IMPORTLIB)
-
 list(APPEND SOURCE
     _reactos_strsafe_wrapper.c
     _reactos_threading_alt.c
@@ -118,17 +116,12 @@ list(APPEND SOURCE
     x509write_csr.c
     )
 
-add_library(mbedtls MODULE
-    ${SOURCE}
-    mbedtls.rc
-    ${CMAKE_CURRENT_BINARY_DIR}/mbedtls.def)
-
-set_module_type(mbedtls win32dll)
+add_library(mbedtls STATIC ${SOURCE})
+add_dependencies(mbedtls psdk)
 target_compile_definitions(mbedtls PRIVATE _WIN32)
 if(NOT MSVC)
     target_link_libraries(mbedtls libgcc)
 endif()
-add_importlibs(mbedtls bcrypt msvcrt kernel32 ntdll)
 set_property(SOURCE x509_crt.c APPEND PROPERTY COMPILE_DEFINITIONS MBEDTLS_TEST_SW_INET_PTON)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
@@ -142,8 +135,6 @@ endif()
 # to use `_vsnprintf_s` looks like we have to define MINGW_HAS_SECURE_API
 # and explicitly export it from msvcrt for it to work... what on earth?!
 add_definitions(-DMINGW_HAS_SECURE_API -DCRTDLL)
-
-add_cd_file(TARGET mbedtls DESTINATION reactos/system32 FOR all)
 
 if(NOT MSVC)
     target_compile_options(mbedtls PRIVATE -Wno-pointer-sign -Wno-unused-function)

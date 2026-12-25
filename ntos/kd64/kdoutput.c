@@ -684,8 +684,8 @@ KdpShowLine(
     return KdpShowPrintLog();
 }
 
-static
 VOID
+NTAPI
 KdpGrowPrintLog(VOID)
 {
     PCHAR Buffer;

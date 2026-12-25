@@ -996,7 +996,15 @@ static NTSTATUS DxgkpContextOrderAdmitSignalOnce(_In_reads_(ContextCount) PDXGKR
     }
     Status = DxgkContextSyncAdmitFenceValues(Capture);
     if (!NT_SUCCESS(Status))
+    {
+        /* The failure of a device raises its fences to their last value; a signal behind it has nothing left to do. */
+        if (InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE &&
+            DxgkDeviceMemoryAvailable(Device))
+        {
+            Status = STATUS_SUCCESS;
+        }
         goto Failure;
+    }
     /* A signal directly behind unretired work of its contexts does not need
      * a stream entry. Queued there, it would hold every later packet of each
      * context until all of that work retired, one GPU job in flight at a time. */

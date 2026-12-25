@@ -35,6 +35,13 @@
 
 #include <libernt/manifest_dll.rc>
 
+#ifdef __LIBERNT__
+577 ICON "res/icons/chevron_down_black.ico"
+578 ICON "res/icons/chevron_up_black.ico"
+579 ICON "res/icons/chevron_down_white.ico"
+580 ICON "res/icons/chevron_up_white.ico"
+#endif
+
 /*
  * Everything specific to any language goes
  * in one of the specific files.

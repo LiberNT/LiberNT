@@ -2355,8 +2355,9 @@
 @ stub -arch=win64 HvlUpdatePerformanceStateCountersForLp
 @ stdcall InbvNotifyDisplayOwnershipChange(long)
 @ stdcall InbvSetResetDisplayRoutine(ptr)
+@ stdcall InbvSetRestoreDisplayRoutine(ptr)
 @ stdcall InbvSetVirtualFrameBuffer(ptr)
-@ stdcall InbvSetDisplayWriteRoutine(ptr)
+@ stdcall InbvSetDisplayWriteRoutine(ptr long long)
 @ stdcall InbvQueryBootScreen(ptr long ptr ptr)
 @ stdcall InbvDiscardBootScreen()
 @ stdcall InbvCopyBootScreen(ptr long long long)

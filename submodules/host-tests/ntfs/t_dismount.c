@@ -15,7 +15,7 @@ unsigned int HostChecks, HostCheckFailures;
 #define FALSE 0
 #define NT_SUCCESS(s) ((s) >= 0)
 typedef int NTSTATUS, KIRQL;
-typedef struct { unsigned Flags; } Vpb;
+typedef struct { unsigned Flags; } Vpb, VPB, *PVPB;
 typedef struct { Vpb *Vpb; void *DeviceExtension; } Device, *PDEVICE_OBJECT;
 static int Mutex, Spin;
 static void ExAcquireFastMutex(int *M) { ++Mutex; }
@@ -24,22 +24,30 @@ static void IoAcquireVpbSpinLock(KIRQL *Irql) { ++Spin; *Irql = 0; }
 static void IoReleaseVpbSpinLock(KIRQL Irql) { --Spin; }
 
 enum { STATUS_SUCCESS, STATUS_INVALID_PARAMETER = -1, STATUS_VOLUME_DISMOUNTED = -2,
-       STATUS_DEVICE_BUSY = -3, WriteError = -4, FlushError = -5 };
+       STATUS_DEVICE_BUSY = -3, WriteError = -4, FlushError = -5, STATUS_INSUFFICIENT_RESOURCES = -6 };
 enum { VPB_DIRECT_WRITES_ALLOWED = 1, FSRTL_VOLUME_DISMOUNT, FSRTL_VOLUME_DISMOUNT_FAILED };
-typedef struct { int IsVolumeOpen, DismountedVolume; } File, *PFileContextBlock, *PFILE_OBJECT;
+typedef struct { int IsVolumeOpen, DismountedVolume, VolumeUnlocked, CleanupComplete; } File, *PFileContextBlock, *PFILE_OBJECT;
 typedef struct { File *FileObject; } Stack, *PIO_STACK_LOCATION;
 typedef struct {
-    int VolumeStateMutex, Dismounting, Dismounted, FileWrites, PagingWrites;
+    int VolumeStateMutex, Dismounting, Dismounted, DeviceRemoved, FileWrites, PagingWrites;
+    Vpb *DismountVpb;
     Device *StorageDevice;
 } Volume, *PVolumeContextBlock;
 #define NtfsGetFileContext(f) (f)
 #define WriteBooleanRelease(p, v) (*(p) = (v))
+#define ReadBooleanAcquire(p) (*(p))
+#define ASSERT(e) HOST_CHECK(e)
+#define ExAllocatePoolZero(Type, Size, Tag) (++Allocated, calloc(1, Size))
+#define ExFreePoolWithTag(p, Tag) (--Allocated, free(p))
+#define NtfsCompleteDismount(d, v) abort()
+#define NtfsReleaseDismountedVolume(d) abort()
 #define ExWaitForRundownProtectionRelease(p) (++*(p))
 #define ExReInitializeRundownProtection(p) (--*(p))
 #define KeEnterCriticalRegion()
 #define KeLeaveCriticalRegion()
 #define NtfsAcquireMetadata(v)
 #define NtfsReleaseMetadata(v)
+static int Allocated;
 static unsigned Failed, Closed, Flushes;
 static Device Disk;
 static NTSTATUS WriteStatus, DiskStatus;
@@ -81,11 +89,13 @@ int main(void)
     HOST_CHECK(NtfsDismountVolume(&D, &S) == FlushError);
     HOST_CHECK(!Vol.FileWrites && !Vol.PagingWrites && !Vol.Dismounting);
     HOST_CHECK(!Vol.Dismounted && !F.DismountedVolume && !V.Flags);
-    HOST_CHECK(!Closed && Failed == 2 && Flushes == 1);
+    HOST_CHECK(!Closed && Failed == 2 && Flushes == 1 && !Vol.DismountVpb && !Allocated);
     DiskStatus = STATUS_SUCCESS;
     HOST_CHECK(NtfsDismountVolume(&D, &S) == STATUS_SUCCESS);
     HOST_CHECK(Vol.Dismounted && F.DismountedVolume && V.Flags == VPB_DIRECT_WRITES_ALLOWED);
     HOST_CHECK(Vol.FileWrites && Vol.PagingWrites && !Vol.Dismounting);
     HOST_CHECK(Closed == 1 && Flushes == 2 && !Mutex && !Spin);
+    HOST_CHECK(Vol.DismountVpb && Allocated == 1);
+    free(Vol.DismountVpb);
     return HOST_CHECK_DONE();
 }

@@ -55,6 +55,21 @@ HKCR
     {
         'zipfldr.dll' { val NoOpenWith = s '' }
     }
+    NoRemove SystemFileAssociations
+    {
+        NoRemove '.zip'
+        {
+            NoRemove shellex
+            {
+                NoRemove ContextMenuHandlers
+                {
+                    ForceRemove '{B8CDCB65-B1BF-4B42-9428-1DFDB7EE92AF}' = s 'Compressed (zipped) Folder Menu'
+                    {
+                    }
+                }
+            }
+        }
+    }
     NoRemove CompressedFolder
     {
         val FriendlyTypeName = s '@%MODULE%,-10195'

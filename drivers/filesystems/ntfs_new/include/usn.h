@@ -50,6 +50,11 @@ NtfsUsnFinishClose(_In_ PVolumeContextBlock VolCB,
                    _In_opt_ PVOID Captured);
 
 VOID
+NtfsUsnCompleteVolumeReads(_In_ PVolumeContextBlock VolCB,
+                           _In_ PFILE_OBJECT FileObject,
+                           _In_ NTSTATUS Status);
+
+VOID
 NtfsUsnCleanupVolumeOpen(_In_ PVolumeContextBlock VolCB,
                          _In_ PFILE_OBJECT FileObject);
 

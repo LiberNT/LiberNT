@@ -3,13 +3,19 @@ LANGUAGE LANG_CATALAN, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "Mostra o modifica la llista de control d'accés (ACLs) dels fitxers\n\n\
-CACLS fitxer [/T] [/E] [/C] [/G user:perm [...]] [/R usuari [...]]\n\
+CACLS fitxer [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G user:perm [...]] [/R usuari [...]]\n\
                [/P user:perm [...]] [/D usuari [...]]\n\
    fitxer        Mostra ACLs.\n\
    /T            Canvia el ACLs dels fitxers especificats al\n\
                  directori actual i tots els seus subdirectoris.\n\
    /E            Edita ACL en comptes de substituir-lo.\n\
    /C            Continua en cas d'error d'accés.\n\
+   /M            Treballa amb els volums muntats en carpetes.\n\
+   /L            Treballa amb el mateix enllaç simbòlic, no amb la seva destinació.\n\
+   /S            Mostra les ACL com a cadenes SDDL.\n\
+   /S:SDDL       Substitueix les ACL per la de la cadena SDDL\n\
+                 (no juntament amb /E, /G, /R, /P, /D).\n\
    /G user:perm  Assegura els drets d'accés especificats per al usuari.\n\
                  perm pot ser: R  Lectura\n\
                                W  Escriptura\n\
@@ -31,16 +37,18 @@ Abreviacions:\n\
    OI - Objecte heredat.\n\
         ACE s'heredarà per fitxers.\n\
    IO - Només heredat.\n\
-        ACE no s'aplicarà al directori/fitxer actual.\n"
+        ACE no s'aplicarà al directori/fitxer actual.\n\
+   NP - No propagar.\n\
+        Només els fills directes hereten la ACE.\n\
+   ID - Heretada.\n\
+        La ACE prové del directori pare.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENEGAT)"
     IDS_SPECIAL_ACCESS "(accés especial:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -69,4 +77,12 @@ Abreviacions:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<No s'ha trobat el domini del compte>"
+    IDS_NO_ACL "No hi ha permisos definits. Tots els usuaris tenen control total."
+    IDS_PROCESSED_FILE "fitxer processat: "
+    IDS_PROCESSED_DIR "directori processat: "
+    IDS_ARE_YOU_SURE "N'esteu segur (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Arguments no vàlids."
 END

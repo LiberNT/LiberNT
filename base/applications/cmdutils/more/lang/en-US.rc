@@ -1,52 +1,50 @@
+/*
+ * PROJECT:     LiberNT More Command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "Displays data page by page on the screen.\n\
-\n\
-MORE [/E [options]] < [drive:][path]filename\n\
-command | MORE [/E [options]]\n\
-\n\
-    [drive:][path]filename  A file whose contents are to be displayed.\n\
-    command                 A command whose output is to be displayed.\n\
-\n\
-When Extended Features are enabled, the following form is supported:\n\
-MORE [/E] [options] [files]\n\
-\n\
-Options:\n\
-    /E       Enable Extended Features.\n\
-    The default state of the Extended Features is controlled by the default\n\
-    registry settings for CMD.EXE. For more details on how to change these\n\
-    settings, see the section ""Command Extensions"" in CMD.EXE help.\n\
-\n\
-    When Extended Features are enabled, the following options are available:\n\
-    /C       Clear the screen before displaying a page.\n\
-    /P       Expand Form-Feed characters.\n\
-    /S       Shrink successive blank lines to a single line.\n\
-    /Tn      Expand tabs to n spaces (default: 8).\n\
-\n\
-    These options can be specified in the MORE environment variable.\n\
-\n\
-    +n       Start displaying the first file at line n.\n\
-    files    List of files to display, separated by blanks.\n\
-\n\
-When Extended Features are enabled, the following commands are available\n\
-at the ""-- Continue --"" prompt:\n\
-\n\
-    P n      Display the next n lines.\n\
-    S n      Skip the next n lines.\n\
-    F        Display the next file.\n\
-    Q        Quit.\n\
-    =        Show the line number.\n\
-    ?        Show the help line.\n\
-    <Space>  Display the next page.\n\
-    <Enter>  Display the next line.\n"
-
-    IDS_BAD_FLAG "Invalid argument - '%s'\n"
-    IDS_FILE_ACCESS "Cannot access the file %s.\n"
-    IDS_CONTINUE_PROMPT  "-- Continue%1%2%3 --%4"
-    IDS_CONTINUE_PERCENT " (%d%%)"
-    IDS_CONTINUE_LINE_AT " [Line: %d]"
-    IDS_CONTINUE_OPTIONS " [Options: psfq=<Space><Enter>]"
-    IDS_CONTINUE_LINES   " Lines: "
+    IDS_HELP "Show text one screen at a time.\r\n\
+\r\n\
+MORE [/E [/C] [/P] [/S] [/Tn] [+n]] < [drive:][path]filename\r\n\
+command-name | MORE [/E [/C] [/P] [/S] [/Tn] [+n]]\r\n\
+MORE /E [/C] [/P] [/S] [/Tn] [+n] [files]\r\n\
+\r\n\
+  [drive:][path]filename  File to show.\r\n\
+  command-name            Command whose output is shown.\r\n\
+\r\n\
+  /E    Turn the extended options on.\r\n\
+  /C    Clear the screen before each page.\r\n\
+  /P    Act on form feed characters.\r\n\
+  /S    Show each run of blank lines as one blank line.\r\n\
+  /Tn   Replace each tab with spaces up to the next multiple of n (8 by default).\r\n\
+  +n    Start the first file at line n.\r\n\
+  files Files to show, one after the other.\r\n\
+\r\n\
+The options can also be set in the MORE environment variable. Without /E the\r\n\
+extended options follow the EnableExtensions setting of the command processor.\r\n\
+\r\n\
+At the -- More -- prompt:\r\n\
+  <space>  Next page.\r\n\
+  <ret>    Next line.\r\n\
+  P n      Next n lines.\r\n\
+  S n      Skip n lines.\r\n\
+  F        Next file.\r\n\
+  Q        Quit.\r\n\
+  =        Show the line number.\r\n\
+  ?        Show the keys.\r\n"
+    IDS_INVALID "Invalid parameter - %s\r\n"
+    IDS_TOO_MANY "Too many arguments in command line.\r\n"
+    IDS_NO_ACCESS "Cannot access file %s\r\n"
+    IDS_NO_MEMORY "Not enough memory.\r\n"
+    IDS_PROMPT "-- More %s%s%s -- %s"
+    IDS_PERCENT "(%lu%%)"
+    IDS_LINE "[Line: %lu]"
+    IDS_OPTIONS "[Options: psfq=<space><ret>]"
+    IDS_LINES "Lines: "
 END

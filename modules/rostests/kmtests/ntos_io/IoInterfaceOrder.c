@@ -751,16 +751,19 @@ GlobalLinkStatus(
     return Status;
 }
 
+typedef NTSTATUS (NTAPI *PIMPERSONATE_ANONYMOUS)(HANDLE);
+
 /* The anonymous token belongs to a logon session of its own */
 static
 NTSTATUS
 SetStateAsAnonymous(
+    _In_ PIMPERSONATE_ANONYMOUS pImpersonate,
     _In_ PUNICODE_STRING Link,
     _In_ BOOLEAN Enable)
 {
     NTSTATUS Status;
 
-    Status = ZwImpersonateAnonymousToken(ZwCurrentThread());
+    Status = pImpersonate(ZwCurrentThread());
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -772,8 +775,12 @@ SetStateAsAnonymous(
 START_TEST(IoInterfaceDirectory)
 {
     UNICODE_STRING Link = { 0 };
+    UNICODE_STRING RoutineName = RTL_CONSTANT_STRING(L"ZwImpersonateAnonymousToken");
+    PIMPERSONATE_ANONYMOUS pImpersonate;
     PDEVICE_OBJECT Pdo;
     NTSTATUS Status;
+
+    pImpersonate = MmGetSystemRoutineAddress(&RoutineName);
 
     Pdo = ReferenceRootDevice(NULL);
     if (Pdo == NULL) return;
@@ -788,14 +795,21 @@ START_TEST(IoInterfaceDirectory)
         ok_once(IoSetDeviceInterfaceState(&Link, FALSE), STATUS_SUCCESS);
         ok_once(GlobalLinkStatus(&Link), STATUS_OBJECT_NAME_NOT_FOUND);
 
-        ok_once(SetStateAsAnonymous(&Link, TRUE), STATUS_SUCCESS);
-        ok_once(GlobalLinkStatus(&Link), STATUS_SUCCESS);
-        ok_once(IoSetDeviceInterfaceState(&Link, FALSE), STATUS_SUCCESS);
-        ok_once(GlobalLinkStatus(&Link), STATUS_OBJECT_NAME_NOT_FOUND);
+        if (pImpersonate)
+        {
+            ok_once(SetStateAsAnonymous(pImpersonate, &Link, TRUE), STATUS_SUCCESS);
+            ok_once(GlobalLinkStatus(&Link), STATUS_SUCCESS);
+            ok_once(IoSetDeviceInterfaceState(&Link, FALSE), STATUS_SUCCESS);
+            ok_once(GlobalLinkStatus(&Link), STATUS_OBJECT_NAME_NOT_FOUND);
 
-        ok_once(IoSetDeviceInterfaceState(&Link, TRUE), STATUS_SUCCESS);
-        ok_once(SetStateAsAnonymous(&Link, FALSE), STATUS_SUCCESS);
-        ok_once(GlobalLinkStatus(&Link), STATUS_OBJECT_NAME_NOT_FOUND);
+            ok_once(IoSetDeviceInterfaceState(&Link, TRUE), STATUS_SUCCESS);
+            ok_once(SetStateAsAnonymous(pImpersonate, &Link, FALSE), STATUS_SUCCESS);
+            ok_once(GlobalLinkStatus(&Link), STATUS_OBJECT_NAME_NOT_FOUND);
+        }
+        else
+        {
+            skip(FALSE, "ZwImpersonateAnonymousToken missing\n");
+        }
         RtlFreeUnicodeString(&Link);
     }
 

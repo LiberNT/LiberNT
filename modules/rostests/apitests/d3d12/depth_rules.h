@@ -116,7 +116,8 @@ static inline void ExpectDepth(UINT index, UINT format, UINT shape, float x, str
     expected->stored = depth_cases[index].writes ? depth_cases[index].written : expected->input;
     if (expected->stored < depth_cases[index].min_depth) expected->stored = depth_cases[index].min_depth;
     if (expected->stored > depth_cases[index].max_depth) expected->stored = depth_cases[index].max_depth;
-    expected->input_error = 4.0f / 16777216;
+    /* The slope is measured with less precision than the depth. */
+    expected->input_error = 4.0f / 16777216 + fabsf(bias) / 1048576;
     /* Both 1/65535 and 2^-16 are in use as the smallest step of a 16-bit depth buffer. */
     if (format == DEPTH_D16) expected->input_error += fabsf(depth_cases[index].bias * (1.0f / 65535 - 1.0f / 65536));
     expected->stored_error = expected->input_error + (format == DEPTH_D16 ? 0.51f / 65535 : format == DEPTH_D24 ? 0.51f / 16777215 : 0);

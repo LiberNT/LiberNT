@@ -20,6 +20,7 @@ list(APPEND SOURCE
     PackageManager.c
     PdfRenderer.c
     PenDevice.c
+    PowerManager.c
     RoRegistration.c
     shortcut.c
     StringList.c

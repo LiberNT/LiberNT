@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <errno.h>
+#include <fenv.h>
 #include <float.h>
 #include <math.h>
 #include <string.h>
@@ -57,6 +58,9 @@ static void CheckFloatResult(const char *Name, float Result, unsigned int Expect
 
 #define CHECK_D(name, expr, bits, error, fp) \
     do { errno = 7; _clearfp(); CheckDoubleResult(name, (expr), bits##ULL, error, fp); } while (0)
+#define CHECK_D_WITH_OVERFLOW(name, expr, bits, error, fp) \
+    do { errno = 7; _clearfp(); (void)feraiseexcept(FE_OVERFLOW); \
+         CheckDoubleResult(name, (expr), bits##ULL, error, fp); } while (0)
 #define CHECK_F(name, expr, bits, error, fp) \
     do { errno = 7; _clearfp(); CheckFloatResult(name, (expr), bits##U, error, fp); } while (0)
 
@@ -138,6 +142,26 @@ START_TEST(math_edge)
     CHECK_D("scalb110", _scalb(1.0,10), 0x4090000000000000, 7, 0x0);
     CHECK_D("scalb11023", _scalb(1.0,1023), 0x7fe0000000000000, 7, 0x0);
     CHECK_D("scalb11024", _scalb(1.0,1024), 0x7ff0000000000000, 34, 0x5);
+#if defined(_M_IX86)
+    /* 32-bit Windows 11: _scalb correctly rounds the subnormal results and
+       reports underflow|inexact whenever a finite nonzero input scales into
+       the subnormal range, even when exact and even scaling up. */
+    CHECK_D("scalb1m1074", _scalb(1.0,-1074), 0x1, 7, 0x80003);
+    CHECK_D("scalbinexact", _scalb(3.0,-1075), 0x2, 7, 0x80003);
+    CHECK_D("scalbdownhalf", _scalb(Bits64(0x3fefffffffffffffULL),-1074), 0x1, 7, 0x80003);
+    CHECK_D("scalb3upm1075", _scalb(Bits64(0x4008000000000001ULL),-1075), 0x2, 7, 0x80003);
+    CHECK_D("scalbm3m1075", _scalb(-3.0,-1075), 0x8000000000000002, 7, 0x80003);
+    CHECK_D("scalb5upm1075", _scalb(Bits64(0x4014000000000001ULL),-1075), 0x3, 7, 0x80003);
+    CHECK_D("scalbsubhalf", _scalb(Bits64(3ULL),-1), 0x2, 7, 0x80003);
+    CHECK_D("scalbsub0", _scalb(Bits64(3ULL),0), 0x3, 7, 0x80003);
+    CHECK_D("scalbsubpos", _scalb(Bits64(3ULL),1), 0x6, 7, 0x80003);
+    CHECK_D("scalbsub2neg", _scalb(Bits64(2ULL),-1), 0x1, 7, 0x80003);
+    CHECK_D("scalbmsubneg", _scalb(Bits64(0x8000000000000003ULL),-1), 0x8000000000000002, 7, 0x80003);
+    CHECK_D("scalbsub4neg", _scalb(Bits64(4ULL),-2), 0x1, 7, 0x80003);
+    CHECK_D("scalbsubmaxpos", _scalb(Bits64(0x000fffffffffffffULL),1), 0x1ffffffffffffe, 7, 0x80000);
+    CHECK_D("scalb1m1075", _scalb(1.0,-1075), 0x0, 7, 0x3);
+#else
+    /* Windows amd64: _scalb truncates subnormal results and reports nothing. */
     CHECK_D("scalb1m1074", _scalb(1.0,-1074), 0x1, 7, 0x0);
     CHECK_D("scalbinexact", _scalb(3.0,-1075), 0x1, 7, 0x0);
     CHECK_D("scalbdownhalf", _scalb(Bits64(0x3fefffffffffffffULL),-1074), 0x0, 7, 0x0);
@@ -152,8 +176,18 @@ START_TEST(math_edge)
     CHECK_D("scalbsub4neg", _scalb(Bits64(4ULL),-2), 0x0, 7, 0x0);
     CHECK_D("scalbsubmaxpos", _scalb(Bits64(0x000fffffffffffffULL),1), 0x1ffffffffffffe, 7, 0x0);
     CHECK_D("scalb1m1075", _scalb(1.0,-1075), 0x0, 7, 0x0);
+#endif
+#if defined(_M_IX86) || defined(_M_X64)
+    CHECK_D_WITH_OVERFLOW("scalbflagnorm", _scalb(1.0,1), 0x4000000000000000, 7, 0x5);
+#if defined(_M_IX86)
+    CHECK_D_WITH_OVERFLOW("scalbflagsub", _scalb(1.0,-1074), 0x1, 7, 0x80007);
+#else
+    CHECK_D_WITH_OVERFLOW("scalbflagsub", _scalb(1.0,-1074), 0x1, 7, 0x5);
+#endif
+#endif
     CHECK_D("scalbinf", _scalb(Inf,1), 0x7ff0000000000000, 7, 0x0);
     CHECK_D("scalbnan", _scalb(Nan,1), 0x7ff8000000000001, 7, 0x0);
+    CHECK_D("scalbnanneg", _scalb(Nan,-1), 0x7ff8000000000001, 7, 0x0);
 #ifdef _M_X64
     CHECK_F("scalbf10", _scalbf(1.0f,0), 0x3f800000, 7, 0x0);
     CHECK_F("scalbf11", _scalbf(1.0f,1), 0x40000000, 7, 0x0);
@@ -183,6 +217,7 @@ START_TEST(math_edge)
     CHECK_D("sbninexact", scalbn(3.0,-1075), 0x2, 7, 0x0);
     CHECK_D("sbn1m1075", scalbn(1.0,-1075), 0x0, 34, 0x3);
     CHECK_D("sbnnan", scalbn(Nan,1), 0x7ff8000000000001, 7, 0x0);
+    CHECK_D("sbnnanneg", scalbn(Nan,-1), 0x7ff8000000000001, 7, 0x0);
     CHECK_F("sbnf1128", scalbnf(1.0f,128), 0x7f800000, 34, 0x5);
     CHECK_F("sbnf1m149", scalbnf(1.0f,-149), 0x1, 7, 0x0);
     CHECK_F("sbnfinexact", scalbnf(3.0f,-150), 0x2, 7, 0x0);

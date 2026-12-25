@@ -839,6 +839,10 @@ IopMarkBootPartition(
 
     FileObject->DeviceObject->Flags |= DO_SYSTEM_BOOT_PARTITION;
 
+    Status = IopAnnounceBootDevice(FileObject->DeviceObject);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("I/O: the drivers of the boot device did not take the boot path (%lx)\n", Status);
+
     if (!IoInitializeDedicatedCrashDump(FileObject))
         IoInitializeBootPageFileCrashDump(&DeviceName);
 

@@ -141,6 +141,97 @@ START_TEST(PcForward)
     KavDelete();
 }
 
+static struct
+{
+    PKTHREAD Sender;
+    PKTHREAD Starter;
+    KIRQL Irql;
+    NTSTATUS Sent;
+    NTSTATUS Result;
+    ULONG Starts;
+    KEVENT Returned;
+} Queued;
+
+static
+NTSTATUS
+NTAPI
+QueuedDispatch(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp)
+{
+    NTSTATUS Status;
+
+    if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction != IRP_MN_START_DEVICE)
+        return PcDispatchIrp(DeviceObject, Irp);
+    Queued.Sender = KeGetCurrentThread();
+    Status = PcDispatchIrp(DeviceObject, Irp);
+    Queued.Sent = Status;
+    KeSetEvent(&Queued.Returned, IO_NO_INCREMENT, FALSE);
+    return Status;
+}
+
+/* The start of a thread of its own goes on once the request has been sent */
+static
+NTSTATUS
+QueuedStart(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_ PRESOURCELIST ResourceList)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+    UNREFERENCED_PARAMETER(ResourceList);
+
+    Queued.Starts++;
+    Queued.Starter = KeGetCurrentThread();
+    Queued.Irql = KeGetCurrentIrql();
+    if (Queued.Starter != Queued.Sender)
+        KeWaitForSingleObject(&Queued.Returned, Executive, KernelMode, FALSE, NULL);
+    return Queued.Result;
+}
+
+static
+NTSTATUS
+NTAPI
+QueuedEntry(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PUNICODE_STRING RegistryPath)
+{
+    NTSTATUS Status = AdapterEntry(DriverObject, RegistryPath);
+
+    DriverObject->MajorFunction[IRP_MJ_PNP] = QueuedDispatch;
+    return Status;
+}
+
+static
+VOID
+CheckQueuedStart(
+    _In_ NTSTATUS Result)
+{
+    RtlZeroMemory(&Queued, sizeof(Queued));
+    KeInitializeEvent(&Queued.Returned, NotificationEvent, FALSE);
+    Queued.Result = Result;
+    OnStart = QueuedStart;
+    KavUseBus = TRUE;
+    if (KavCreateDriver(QueuedEntry))
+    {
+        KavExpectNothing();
+        ok_eq_hex(KavStartDevice(), Result);
+        ok_eq_uint(Queued.Starts, 1);
+        ok_eq_hex(Queued.Sent, STATUS_PENDING);
+        ok(Queued.Starter != Queued.Sender, "The start routine runs in the thread that sent the request\n");
+        ok_eq_uint(Queued.Irql, PASSIVE_LEVEL);
+    }
+    KavDelete();
+}
+
+/* The start routine of an adapter driver does not hold up the sender of the request */
+START_TEST(PcStart)
+{
+    CheckQueuedStart(STATUS_SUCCESS);
+    CheckQueuedStart(STATUS_DEVICE_CONFIGURATION_ERROR);
+}
+
 BOOLEAN
 AdapterBegin(
     _In_ PCT_START *Start,

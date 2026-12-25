@@ -235,11 +235,18 @@ LdrpOwnsLoaderLock(VOID)
     return LdrpLoaderLock.OwningThread == NtCurrentTeb()->ClientId.UniqueThread;
 }
 
+typedef struct _LDRP_PENDING_IMPORT
+{
+    struct _LDRP_PENDING_IMPORT *Next;
+    PLDR_DATA_TABLE_ENTRY Target;
+} LDRP_PENDING_IMPORT, *PLDRP_PENDING_IMPORT;
+
 typedef struct _LDRP_MODULE_ENTRY
 {
     LDR_DATA_TABLE_ENTRY Entry;
     LONG InitializationScheduled;
     PVOID ScpFunctionTable;
+    PLDRP_PENDING_IMPORT PendingImports;
 } LDRP_MODULE_ENTRY, *PLDRP_MODULE_ENTRY;
 
 FORCEINLINE
@@ -264,6 +271,34 @@ LdrpIsModuleInitialized(
 {
     return ReadAcquire((volatile LONG *)&LdrEntry->DdagNode->State) == LdrModulesReadyToRun;
 }
+
+FORCEINLINE
+BOOLEAN
+LdrpIsInitializationPending(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    LONG State;
+
+    if ((LdrEntry->Flags & (LDRP_IMAGE_DLL | LDRP_PROCESS_ATTACH_CALLED | LDRP_PROCESS_ATTACH_FAILED)) !=
+        LDRP_IMAGE_DLL)
+    {
+        return FALSE;
+    }
+    if (!LdrpIsModuleReady(LdrEntry))
+        return FALSE;
+    State = ReadAcquire((volatile LONG *)&LdrEntry->DdagNode->State);
+    return State >= LdrModulesMapped && State < LdrModulesInitializing;
+}
+
+FORCEINLINE
+PLDRP_PENDING_IMPORT *
+LdrpPendingImports(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    return &CONTAINING_RECORD(LdrEntry, LDRP_MODULE_ENTRY, Entry)->PendingImports;
+}
+
+VOID LdrpFreePendingImports(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry);
 
 NTSTATUS NTAPI
 LdrpLoadDll(IN BOOLEAN Redirected,

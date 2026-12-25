@@ -10,8 +10,8 @@
 #define NTFS_MUTABLE_BASIC_ATTRIBUTES \
     (FILE_PERM_READONLY | FILE_PERM_HIDDEN | FILE_PERM_SYSTEM | \
      FILE_PERM_ARCHIVE | FILE_PERM_NORMAL | FILE_PERM_TEMP | \
-     FILE_PERM_OFFLINE | FILE_PERM_NOT_INDXED | FILE_PERM_PINNED | \
-     FILE_PERM_UNPINNED)
+     FILE_PERM_OFFLINE | FILE_PERM_NOT_INDXED | FILE_PERM_NO_SCRUB_DATA | \
+     FILE_PERM_PINNED | FILE_PERM_UNPINNED)
 
 NTSTATUS
 FileRecord::GetStandardInformationForUpdate(
@@ -408,6 +408,11 @@ FileRecord::SetBasicInformation(
         if ((RequestedAttributes &
                 FILE_ATTRIBUTE_DIRECTORY) &&
             !(Header->Flags & FR_IS_DIRECTORY))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        if ((RequestedAttributes & FILE_PERM_TEMP) &&
+            (Header->Flags & FR_IS_DIRECTORY))
         {
             return STATUS_INVALID_PARAMETER;
         }

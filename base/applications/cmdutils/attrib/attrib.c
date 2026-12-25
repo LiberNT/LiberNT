@@ -1,450 +1,412 @@
 /*
- * PROJECT:     ReactOS Attrib Command
+ * PROJECT:     LiberNT Attrib Utility
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Displays or changes file attributes recursively.
- * COPYRIGHT:   Copyright 1998-2019 Eric Kohl <eric.kohl@reactos.org>
- *              Copyright 2021 Doug Lyons <douglyons@douglyons.com>
- *              Copyright 2021-2023 Hermès Bélusca-Maïto <hermes.belusca-maito@reactos.org>
+ * PURPOSE:     Show or change the attributes of files and folders
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
+#include <assert.h>
 #include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
 
-#include <windef.h>
-#include <winbase.h>
-#include <wincon.h>
-#include <strsafe.h>
-
-#include <conutils.h>
+#include <libernt/lntcmd.h>
+#include <winnls.h>
 
 #include "resource.h"
 
-/* Enable to support extended attributes.
- * See https://ss64.com/nt/attrib.html for an exhaustive list. */
-// TODO: If you enable this, translations need to be updated as well!
-//#define EXTENDED_ATTRIBUTES
+#define ATTRIB_PATH_LENGTH 32768
+#define ATTRIB_NAME_LENGTH (MAX_PATH + 1)
+#define ATTRIB_FIELD_WIDTH 21
+#define ATTRIB_SETTABLE (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | \
+                         FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_OFFLINE | \
+                         FILE_ATTRIBUTE_NOT_CONTENT_INDEXED | FILE_ATTRIBUTE_NO_SCRUB_DATA | \
+                         FILE_ATTRIBUTE_PINNED | FILE_ATTRIBUTE_UNPINNED)
 
-#define ALL_FILES_PATTERN   L"*.*" // It may also be possible to use L"*" (shorter)
-
-CON_SCREEN StdOutScreen = INIT_CON_SCREEN(StdOut);
-
-static VOID
-ErrorMessage(
-    _In_ DWORD dwErrorCode,
-    _In_opt_ PCWSTR pszMsg,
-    ...)
+typedef struct _ATTRIB_LETTER
 {
-    INT Len;
-    va_list arg_ptr;
+    WCHAR Letter;
+    DWORD Flag;
+} ATTRIB_LETTER;
 
-    if (dwErrorCode == ERROR_SUCCESS)
-        return;
+typedef struct _ATTRIB_COLUMN
+{
+    DWORD Flag;
+    WCHAR Letter;
+    ULONG Column;
+} ATTRIB_COLUMN;
 
-    va_start(arg_ptr, pszMsg);
-    Len = ConMsgPrintfV(StdErr,
-                        FORMAT_MESSAGE_FROM_SYSTEM,
-                        NULL,
-                        dwErrorCode,
-                        LANG_USER_DEFAULT,
-                        &arg_ptr);
-    va_end(arg_ptr);
+typedef struct _ATTRIB_STATE
+{
+    DWORD Set;
+    DWORD Clear;
+    BOOL Recurse;
+    BOOL Folders;
+    BOOL Link;
+    BOOL Exact;
+    ULONG Matches;
+    WCHAR Pattern[ATTRIB_NAME_LENGTH];
+    WCHAR Path[ATTRIB_PATH_LENGTH];
+} ATTRIB_STATE, *PATTRIB_STATE;
 
-    /* Fall back just in case the error is not defined */
-    if (Len <= 0)
-        ConResPrintf(StdErr, STRING_CONSOLE_ERROR, dwErrorCode);
+static const ATTRIB_LETTER Changeable[] =
+{
+    { L'R', FILE_ATTRIBUTE_READONLY },
+    { L'A', FILE_ATTRIBUTE_ARCHIVE },
+    { L'S', FILE_ATTRIBUTE_SYSTEM },
+    { L'H', FILE_ATTRIBUTE_HIDDEN },
+    { L'O', FILE_ATTRIBUTE_OFFLINE },
+    { L'I', FILE_ATTRIBUTE_NOT_CONTENT_INDEXED },
+    { L'X', FILE_ATTRIBUTE_NO_SCRUB_DATA },
+    { L'P', FILE_ATTRIBUTE_PINNED },
+    { L'U', FILE_ATTRIBUTE_UNPINNED },
+};
 
-    /* Display the extra optional message if necessary */
-    if (pszMsg)
-        ConPrintf(StdErr, L"  %s\n", pszMsg);
+static const ATTRIB_COLUMN Columns[] =
+{
+    { FILE_ATTRIBUTE_ARCHIVE, L'A', 0 },
+    { FILE_ATTRIBUTE_SYSTEM, L'S', 3 },
+    { FILE_ATTRIBUTE_HIDDEN, L'H', 4 },
+    { FILE_ATTRIBUTE_READONLY, L'R', 5 },
+    { FILE_ATTRIBUTE_OFFLINE, L'O', 7 },
+    { FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, L'I', 8 },
+    /* TODO: the V and B columns are not checked against Windows, as NTFS cannot carry either attribute */
+    { FILE_ATTRIBUTE_INTEGRITY_STREAM, L'V', 10 },
+    { FILE_ATTRIBUTE_NO_SCRUB_DATA, L'X', 11 },
+    { FILE_ATTRIBUTE_PINNED, L'P', 13 },
+    { FILE_ATTRIBUTE_UNPINNED, L'U', 14 },
+    { FILE_ATTRIBUTE_STRICTLY_SEQUENTIAL, L'B', 16 },
+};
+
+C_ASSERT(ATTRIB_FIELD_WIDTH > 16);
+
+static DWORD
+LetterFlag(_In_ WCHAR Letter)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Changeable); ++Index)
+    {
+        if (towupper(Letter) == Changeable[Index].Letter)
+            return Changeable[Index].Flag;
+    }
+    return 0;
 }
 
-
-/**
- * @brief   Displays attributes for the given file.
- * @return  Always TRUE (success).
- **/
-static BOOL
-PrintAttributes(
-    _In_ PWIN32_FIND_DATAW pFindData,
-    _In_ PCWSTR pszFullName,
-    _Inout_opt_ PVOID Context)
+static SIZE_T
+AppendName(_Inout_ PATTRIB_STATE State, _In_ SIZE_T Length, _In_ PCWSTR Name)
 {
-    DWORD dwAttributes = pFindData->dwFileAttributes;
+    SIZE_T NameLength = wcslen(Name);
 
-    UNREFERENCED_PARAMETER(Context);
+    assert(Length < ATTRIB_PATH_LENGTH);
+    if (NameLength >= ATTRIB_PATH_LENGTH - Length)
+        return 0;
+    memcpy(State->Path + Length, Name, (NameLength + 1) * sizeof(WCHAR));
+    return Length + NameLength;
+}
 
-    ConPrintf(StdOut,
-#ifdef EXTENDED_ATTRIBUTES
-              L"%c  %c%c%c  %c    %s\n",
-#else
-              L"%c  %c%c%c     %s\n",
-#endif
-              (dwAttributes & FILE_ATTRIBUTE_ARCHIVE)  ? L'A' : L' ',
-              (dwAttributes & FILE_ATTRIBUTE_SYSTEM)   ? L'S' : L' ',
-              (dwAttributes & FILE_ATTRIBUTE_HIDDEN)   ? L'H' : L' ',
-              (dwAttributes & FILE_ATTRIBUTE_READONLY) ? L'R' : L' ',
-#ifdef EXTENDED_ATTRIBUTES
-              (dwAttributes & FILE_ATTRIBUTE_NOT_CONTENT_INDEXED) ? L'I' : L' ',
-#endif
-              pszFullName);
+static VOID
+PrintEntry(_In_ DWORD Attributes, _In_ PCWSTR Path)
+{
+    WCHAR Field[ATTRIB_FIELD_WIDTH + 1];
+    ULONG Index;
 
+    for (Index = 0; Index < ATTRIB_FIELD_WIDTH; ++Index)
+        Field[Index] = L' ';
+    Field[ATTRIB_FIELD_WIDTH] = UNICODE_NULL;
+    for (Index = 0; Index < ARRAYSIZE(Columns); ++Index)
+    {
+        assert(Columns[Index].Column < ATTRIB_FIELD_WIDTH);
+        if (Attributes & Columns[Index].Flag)
+            Field[Columns[Index].Column] = Columns[Index].Letter;
+    }
+    CmdPrint(STD_OUTPUT_HANDLE, L"%ls%ls\n", Field, Path);
+}
+
+static HANDLE
+OpenEntry(_In_ PCWSTR Path, _In_ BOOL Link, _In_ DWORD Access)
+{
+    return CreateFileW(Path, Access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                       FILE_FLAG_BACKUP_SEMANTICS | (Link ? FILE_FLAG_OPEN_REPARSE_POINT : 0), NULL);
+}
+
+static DWORD
+ReadAttributes(_In_ PATTRIB_STATE State, _In_ const WIN32_FIND_DATAW *Data)
+{
+    BY_HANDLE_FILE_INFORMATION Information;
+    HANDLE Handle;
+    DWORD Attributes = Data->dwFileAttributes;
+
+    if (State->Link || !(Attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        return Attributes;
+    Handle = OpenEntry(State->Path, FALSE, FILE_READ_ATTRIBUTES);
+    /* FIXME: a link whose target cannot be opened shows the link's own attributes */
+    if (Handle == INVALID_HANDLE_VALUE)
+        return Attributes;
+    if (GetFileInformationByHandle(Handle, &Information))
+        Attributes = Information.dwFileAttributes;
+    CloseHandle(Handle);
+    return Attributes;
+}
+
+static BOOL
+WriteAttributes(_In_ PATTRIB_STATE State, _In_ DWORD Attributes)
+{
+    FILE_BASIC_INFO Basic;
+    HANDLE Handle;
+    BOOL Success;
+    DWORD Error;
+
+    Handle = OpenEntry(State->Path, State->Link, FILE_WRITE_ATTRIBUTES);
+    if (Handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ZeroMemory(&Basic, sizeof(Basic));
+    Basic.FileAttributes = Attributes ? Attributes : FILE_ATTRIBUTE_NORMAL;
+    Success = SetFileInformationByHandle(Handle, FileBasicInfo, &Basic, sizeof(Basic));
+    Error = GetLastError();
+    CloseHandle(Handle);
+    SetLastError(Error);
+    return Success;
+}
+
+static VOID
+HandleEntry(_In_ PATTRIB_STATE State, _In_ const WIN32_FIND_DATAW *Data)
+{
+    DWORD Attributes = ReadAttributes(State, Data);
+    DWORD Named = State->Set | State->Clear;
+
+    if (!Named)
+    {
+        PrintEntry(Attributes, State->Path);
+        return;
+    }
+    if ((Attributes & FILE_ATTRIBUTE_HIDDEN) && !(Named & FILE_ATTRIBUTE_HIDDEN))
+    {
+        CmdPrintResource(STD_OUTPUT_HANDLE, IDS_NOT_RESET_HIDDEN, State->Path);
+        return;
+    }
+    if ((Attributes & FILE_ATTRIBUTE_SYSTEM) && !(Named & FILE_ATTRIBUTE_SYSTEM))
+    {
+        CmdPrintResource(STD_OUTPUT_HANDLE, IDS_NOT_RESET_SYSTEM, State->Path);
+        return;
+    }
+    /* FIXME: the report of a change the file system refuses is not checked against Windows */
+    if (!WriteAttributes(State, ((Attributes & ~State->Clear) | State->Set) & ATTRIB_SETTABLE))
+        CmdPrintSystemError(GetLastError());
+}
+
+static BOOL
+IsDotName(_In_ PCWSTR Name)
+{
+    return !wcscmp(Name, L".") || !wcscmp(Name, L"..");
+}
+
+static BOOL
+IsWanted(_In_ PATTRIB_STATE State, _In_ const WIN32_FIND_DATAW *Data)
+{
+    if (IsDotName(Data->cFileName))
+        return FALSE;
+    if (!(Data->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return TRUE;
+    return State->Folders || (State->Exact && !State->Recurse);
+}
+
+static VOID
+ProcessFolder(_Inout_ PATTRIB_STATE State, _In_ SIZE_T Length)
+{
+    WIN32_FIND_DATAW Data;
+    HANDLE Find;
+    SIZE_T Next;
+
+    /* Linked folders are entered too: as on Windows, only MAX_PATH bounds a cycle */
+    if (State->Recurse && Length + 1 < MAX_PATH && AppendName(State, Length, L"*"))
+    {
+        Find = FindFirstFileW(State->Path, &Data);
+        if (Find != INVALID_HANDLE_VALUE)
+        {
+            do
+            {
+                if (!(Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || IsDotName(Data.cFileName))
+                    continue;
+                Next = AppendName(State, Length, Data.cFileName);
+                if (Next && Next < MAX_PATH && AppendName(State, Next, L"\\"))
+                    ProcessFolder(State, Next + 1);
+            } while (FindNextFileW(Find, &Data));
+            FindClose(Find);
+        }
+    }
+
+    if (Length + wcslen(State->Pattern) >= MAX_PATH || !AppendName(State, Length, State->Pattern))
+        return;
+    Find = FindFirstFileW(State->Path, &Data);
+    if (Find == INVALID_HANDLE_VALUE)
+        return;
+    do
+    {
+        if (!IsWanted(State, &Data) || Length + wcslen(Data.cFileName) >= MAX_PATH ||
+            !AppendName(State, Length, Data.cFileName))
+            continue;
+        State->Matches++;
+        HandleEntry(State, &Data);
+    } while (FindNextFileW(Find, &Data));
+    FindClose(Find);
+}
+
+static BOOL
+ParseArguments(_Inout_ PATTRIB_STATE State, _In_ int Count, _In_reads_(Count) PWSTR *Arguments,
+               _Out_ PCWSTR *Typed, _Out_ PBOOL Help)
+{
+    int Index;
+
+    *Typed = NULL;
+    *Help = FALSE;
+    for (Index = 1; Index < Count; ++Index)
+    {
+        PCWSTR Argument = Arguments[Index];
+
+        if (Argument[0] == L'+' || Argument[0] == L'-')
+        {
+            DWORD Flag = Argument[1] && !Argument[2] ? LetterFlag(Argument[1]) : 0;
+
+            if (!Flag)
+            {
+                CmdPrintResource(STD_OUTPUT_HANDLE, IDS_INVALID_SWITCH, Argument);
+                return FALSE;
+            }
+            /* TODO: +X and -X given together are not checked against Windows; the later one wins */
+            if (Argument[0] == L'+')
+            {
+                State->Set |= Flag;
+                State->Clear &= ~Flag;
+            }
+            else
+            {
+                State->Clear |= Flag;
+                State->Set &= ~Flag;
+            }
+        }
+        else if (Argument[0] == L'/')
+        {
+            if (!wcscmp(Argument + 1, L"?"))
+            {
+                *Help = TRUE;
+                return TRUE;
+            }
+            if (!_wcsicmp(Argument + 1, L"S"))
+                State->Recurse = TRUE;
+            else if (!_wcsicmp(Argument + 1, L"D"))
+                State->Folders = TRUE;
+            else if (!_wcsicmp(Argument + 1, L"L"))
+                State->Link = TRUE;
+            else
+            {
+                CmdPrintResource(STD_OUTPUT_HANDLE, IDS_INVALID_SWITCH, Argument);
+                return FALSE;
+            }
+        }
+        else if (*Typed || wcslen(Argument) >= MAX_PATH)
+        {
+            CmdPrintResource(STD_OUTPUT_HANDLE, IDS_PARAMETER_FORMAT);
+            return FALSE;
+        }
+        else
+        {
+            *Typed = Argument;
+        }
+    }
     return TRUE;
 }
 
-typedef struct _ATTRIBS_MASKS
-{
-    DWORD dwMask;
-    DWORD dwAttrib;
-} ATTRIBS_MASKS, *PATTRIBS_MASKS;
-
-/**
- * @brief   Changes attributes for the given file.
- * @return  TRUE if anything changed, FALSE otherwise.
- **/
 static BOOL
-ChangeAttributes(
-    _In_ PWIN32_FIND_DATAW pFindData,
-    _In_ PCWSTR pszFullName,
-    _Inout_opt_ PVOID Context)
+IsRelativePath(_In_ PCWSTR Path)
 {
-    PATTRIBS_MASKS AttribsMasks = (PATTRIBS_MASKS)Context;
-    DWORD dwAttributes;
-
-    dwAttributes = ((pFindData->dwFileAttributes & ~AttribsMasks->dwMask) | AttribsMasks->dwAttrib);
-    return SetFileAttributesW(pszFullName, dwAttributes);
-}
-
-
-#define ENUM_RECURSE        0x01
-#define ENUM_DIRECTORIES    0x02
-
-typedef BOOL
-(*PENUMFILES_CALLBACK)(
-    _In_ PWIN32_FIND_DATAW pFindData,
-    _In_ PCWSTR pszFullName,
-    _Inout_opt_ PVOID Context);
-
-typedef struct _ENUMFILES_CTX
-{
-    /* Fixed data */
-    _In_ PCWSTR FileName;
-    _In_ DWORD Flags;
-
-    /* Callback invoked on each enumerated file/directory */
-    _In_ PENUMFILES_CALLBACK Callback;
-    _In_ PVOID Context;
-
-    /* Dynamic data */
-    WIN32_FIND_DATAW findData;
-    ULONG uReparseLevel;
-
-    /* The full path buffer the function will act recursively */
-    // PWSTR FullPath; // Use a relocated buffer once long paths become supported!
-    size_t cchBuffer; // Buffer size
-    WCHAR FullPathBuffer[MAX_PATH + _countof("\\" ALL_FILES_PATTERN)];
-
-} ENUMFILES_CTX, *PENUMFILES_CTX;
-
-/* Returns TRUE if anything is done, FALSE otherwise */
-static BOOL
-EnumFilesWorker(
-    _Inout_ PENUMFILES_CTX EnumCtx,
-    _Inout_ size_t offFilePart) // Offset to the file name inside FullPathBuffer
-{
-    BOOL bFound = FALSE;
-    HRESULT hRes;
-    HANDLE hFind;
-    PWSTR findFileName = EnumCtx->findData.cFileName;
-    PWSTR pFilePart = EnumCtx->FullPathBuffer + offFilePart;
-    size_t cchRemaining = EnumCtx->cchBuffer - offFilePart;
-
-    /* Recurse over all subdirectories */
-    if (EnumCtx->Flags & ENUM_RECURSE)
-    {
-        /* Append '*.*' */
-        hRes = StringCchCopyW(pFilePart, cchRemaining, ALL_FILES_PATTERN);
-        if (hRes != S_OK)
-        {
-            if (hRes == STRSAFE_E_INSUFFICIENT_BUFFER)
-            {
-                // TODO: If this fails, try to reallocate EnumCtx->FullPathBuffer by
-                // increasing its size by _countof(EnumCtx->findData.cFileName) + 1
-                // to satisfy this copy, as well as the one made in the loop below.
-            }
-            // else
-            ConPrintf(StdErr, L"Directory level too deep: %s\n", EnumCtx->FullPathBuffer);
-            return FALSE;
-        }
-
-        hFind = FindFirstFileW(EnumCtx->FullPathBuffer, &EnumCtx->findData);
-        if (hFind == INVALID_HANDLE_VALUE)
-        {
-            DWORD Error = GetLastError();
-            if ((Error != ERROR_DIRECTORY) &&
-                (Error != ERROR_SHARING_VIOLATION) &&
-                (Error != ERROR_FILE_NOT_FOUND))
-            {
-                ErrorMessage(Error, EnumCtx->FullPathBuffer);
-            }
-            return FALSE;
-        }
-
-        do
-        {
-            BOOL bIsReparse;
-            size_t offNewFilePart;
-
-            if (!(EnumCtx->findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-                continue;
-
-            if (!wcscmp(findFileName, L".") || !wcscmp(findFileName, L".."))
-                continue;
-
-            /* Allow at most 2 levels of reparse points / symbolic links */
-            bIsReparse = !!(EnumCtx->findData.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
-            if (bIsReparse)
-            {
-                if (EnumCtx->uReparseLevel < 2)
-                    EnumCtx->uReparseLevel++;
-                else
-                    continue;
-            }
-
-            hRes = StringCchPrintfExW(pFilePart, cchRemaining,
-                                      NULL, &offNewFilePart, 0,
-                                      L"%s\\", findFileName);
-            /* Offset to the new file name part */
-            offNewFilePart = EnumCtx->cchBuffer - offNewFilePart;
-
-            bFound |= EnumFilesWorker(EnumCtx, offNewFilePart);
-
-            /* Recalculate the file part pointer and the number of characters
-             * remaining: the buffer may have been enlarged and relocated. */
-            pFilePart = EnumCtx->FullPathBuffer + offFilePart;
-            cchRemaining = EnumCtx->cchBuffer - offFilePart;
-
-            /* If we went through a reparse point / symbolic link, decrease level */
-            if (bIsReparse)
-                EnumCtx->uReparseLevel--;
-        }
-        while (FindNextFileW(hFind, &EnumCtx->findData));
-        FindClose(hFind);
-    }
-
-    /* Append the file name pattern to search for */
-    hRes = StringCchCopyW(pFilePart, cchRemaining, EnumCtx->FileName);
-
-    /* Search in the current directory */
-    hFind = FindFirstFileW(EnumCtx->FullPathBuffer, &EnumCtx->findData);
-    if (hFind == INVALID_HANDLE_VALUE)
-        return bFound;
-
-    do
-    {
-        BOOL bIsDir = !!(EnumCtx->findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
-        BOOL bExactMatch = (_wcsicmp(findFileName, EnumCtx->FileName) == 0);
-
-        if (bIsDir && !(EnumCtx->Flags & ENUM_DIRECTORIES) && !bExactMatch)
-            continue;
-
-        if (!wcscmp(findFileName, L".") || !wcscmp(findFileName, L".."))
-            continue;
-
-        /* If we recursively enumerate files excluding directories,
-         * exclude any directory from the enumeration. */
-        if (bIsDir && !(EnumCtx->Flags & ENUM_DIRECTORIES) && (EnumCtx->Flags & ENUM_RECURSE))
-            continue;
-
-        StringCchCopyW(pFilePart, cchRemaining, findFileName);
-        /* bFound = */ EnumCtx->Callback(&EnumCtx->findData, EnumCtx->FullPathBuffer, EnumCtx->Context);
-        bFound = TRUE;
-    }
-    while (FindNextFileW(hFind, &EnumCtx->findData));
-    FindClose(hFind);
-
-    return bFound;
-}
-
-static BOOL
-AttribEnumFiles(
-    _In_ PCWSTR pszPath,
-    _In_ PCWSTR pszFile,
-    _In_ DWORD fFlags,
-    _In_ PATTRIBS_MASKS AttribsMasks)
-{
-    ENUMFILES_CTX EnumContext = {0};
-    size_t offFilePart;
-    HRESULT hRes;
-
-    EnumContext.FileName = pszFile;
-    EnumContext.Flags    = fFlags;
-    EnumContext.Callback = (AttribsMasks->dwMask == 0 ? PrintAttributes : ChangeAttributes);
-    EnumContext.Context  = (AttribsMasks->dwMask == 0 ? NULL : AttribsMasks);
-
-    /* Prepare the full file path buffer */
-    EnumContext.cchBuffer = _countof(EnumContext.FullPathBuffer);
-    hRes = StringCchCopyExW(EnumContext.FullPathBuffer,
-                            EnumContext.cchBuffer,
-                            pszPath,
-                            NULL,
-                            &offFilePart,
-                            0);
-    if (hRes != S_OK)
+    if (Path[0] == L'\\' || Path[0] == L'/')
         return FALSE;
-
-    /* Offset to the file name part */
-    offFilePart = EnumContext.cchBuffer - offFilePart;
-    if (EnumContext.FullPathBuffer[offFilePart - 1] != L'\\')
-    {
-        EnumContext.FullPathBuffer[offFilePart] = L'\\';
-        EnumContext.FullPathBuffer[offFilePart + 1] = UNICODE_NULL;
-        offFilePart++;
-    }
-
-    return EnumFilesWorker(&EnumContext, offFilePart);
+    return !(Path[0] && Path[1] == L':');
 }
 
-int wmain(int argc, WCHAR *argv[])
+static BOOL
+FitsSearchPath(_In_ PATTRIB_STATE State, _In_ PCWSTR Typed)
 {
-    INT i;
-    DWORD dwEnumFlags = 0;
-    ATTRIBS_MASKS AttribsMasks = {0};
-    BOOL bFound = FALSE;
-    PWSTR pszFileName;
-    WCHAR szFilePath[MAX_PATH + 2] = L""; // + 2 to reserve an extra path separator and a NULL-terminator.
+    DWORD Length;
 
-    /* Initialize the Console Standard Streams */
-    ConInitStdStreams();
+    /* TODO: drive-relative and root-relative paths are not checked against Windows; only their own length counts */
+    if (!IsRelativePath(Typed))
+        return wcslen(Typed) < MAX_PATH;
+    Length = GetCurrentDirectoryW(ATTRIB_PATH_LENGTH, State->Path);
+    if (!Length || Length >= ATTRIB_PATH_LENGTH)
+        return FALSE;
+    if (State->Path[Length - 1] != L'\\')
+        Length++;
+    return Length + wcslen(Typed) < MAX_PATH;
+}
 
-    /* Check for options and file specifications */
-    for (i = 1; i < argc; i++)
+static VOID
+RunAttrib(_Inout_ PATTRIB_STATE State, _In_ PCWSTR Typed)
+{
+    PWSTR FilePart = NULL;
+    DWORD Length;
+    SIZE_T Folder;
+    DWORD Attributes;
+
+    if (!FitsSearchPath(State, Typed))
+        return;
+    Length = GetFullPathNameW(Typed, ATTRIB_PATH_LENGTH, State->Path, &FilePart);
+    if (!Length || Length >= ATTRIB_PATH_LENGTH)
     {
-        if (*argv[i] == L'/')
-        {
-            /* Print help and bail out if needed */
-            if (wcscmp(argv[i], L"/?") == 0)
-            {
-                ConResPuts(StdOut, STRING_ATTRIB_HELP);
-                return 0;
-            }
-            else
-            /* Retrieve the enumeration modes */
-            if (_wcsicmp(argv[i], L"/s") == 0)
-                dwEnumFlags |= ENUM_RECURSE;
-            else if (_wcsicmp(argv[i], L"/d") == 0)
-                dwEnumFlags |= ENUM_DIRECTORIES;
-            else
-            {
-                /* Unknown option */
-                ConResPrintf(StdErr, STRING_ERROR_INVALID_PARAM_FORMAT, argv[i]);
-                return -1;
-            }
-        }
-        else
-        /* Build attributes and mask */
-        if ((*argv[i] == L'+') || (*argv[i] == L'-'))
-        {
-            BOOL bAdd = (*argv[i] == L'+');
+        CmdPrintSystemError(Length ? ERROR_FILENAME_EXCED_RANGE : GetLastError());
+        return;
+    }
+    /* TODO: a path that ends with a separator is not checked against Windows; it stands for all its entries */
+    if (!FilePart || !*FilePart)
+        FilePart = State->Path + Length;
+    if (wcslen(FilePart) >= ARRAYSIZE(State->Pattern))
+    {
+        CmdPrintSystemError(ERROR_FILENAME_EXCED_RANGE);
+        return;
+    }
+    wcscpy(State->Pattern, *FilePart ? FilePart : L"*");
+    State->Exact = !wcspbrk(State->Pattern, L"*?");
+    Folder = FilePart - State->Path;
+    assert(Folder > 0);
+    assert(State->Path[Folder - 1] == L'\\');
 
-            if (wcslen(argv[i]) != 2)
-            {
-                ConResPrintf(StdErr, STRING_ERROR_INVALID_PARAM_FORMAT, argv[i]);
-                return -1;
-            }
-
-            switch (towupper(argv[i][1]))
-            {
-                case L'A':
-                    AttribsMasks.dwMask |= FILE_ATTRIBUTE_ARCHIVE;
-                    if (bAdd)
-                        AttribsMasks.dwAttrib |= FILE_ATTRIBUTE_ARCHIVE;
-                    else
-                        AttribsMasks.dwAttrib &= ~FILE_ATTRIBUTE_ARCHIVE;
-                    break;
-
-                case L'S':
-                    AttribsMasks.dwMask |= FILE_ATTRIBUTE_SYSTEM;
-                    if (bAdd)
-                        AttribsMasks.dwAttrib |= FILE_ATTRIBUTE_SYSTEM;
-                    else
-                        AttribsMasks.dwAttrib &= ~FILE_ATTRIBUTE_SYSTEM;
-                    break;
-
-                case L'H':
-                    AttribsMasks.dwMask |= FILE_ATTRIBUTE_HIDDEN;
-                    if (bAdd)
-                        AttribsMasks.dwAttrib |= FILE_ATTRIBUTE_HIDDEN;
-                    else
-                        AttribsMasks.dwAttrib &= ~FILE_ATTRIBUTE_HIDDEN;
-                    break;
-
-                case L'R':
-                    AttribsMasks.dwMask |= FILE_ATTRIBUTE_READONLY;
-                    if (bAdd)
-                        AttribsMasks.dwAttrib |= FILE_ATTRIBUTE_READONLY;
-                    else
-                        AttribsMasks.dwAttrib &= ~FILE_ATTRIBUTE_READONLY;
-                    break;
-
-#ifdef EXTENDED_ATTRIBUTES
-                case L'I':
-                    AttribsMasks.dwMask |= FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
-                    if (bAdd)
-                        AttribsMasks.dwAttrib |= FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
-                    else
-                        AttribsMasks.dwAttrib &= ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
-                    break;
-#endif
-
-                default:
-                    ConResPrintf(StdErr, STRING_ERROR_INVALID_PARAM_FORMAT, argv[i]);
-                    return -1;
-            }
-        }
-        else
-        {
-            /* At least one file specification found */
-            bFound = TRUE;
-        }
+    State->Path[Folder] = UNICODE_NULL;
+    Attributes = GetFileAttributesW(State->Path);
+    if (Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        if (Folder > 3)
+            State->Path[Folder - 1] = UNICODE_NULL;
+        CmdPrintResource(STD_OUTPUT_HANDLE, IDS_PATH_NOT_FOUND, State->Path);
+        return;
     }
 
-    /* If no file specification was found, operate on all files of the current directory */
-    if (!bFound)
+    ProcessFolder(State, Folder);
+    if (!State->Matches)
+        CmdPrintResource(STD_OUTPUT_HANDLE, IDS_FILE_NOT_FOUND, Typed);
+}
+
+int
+wmain(int argc, WCHAR **argv)
+{
+    PATTRIB_STATE State;
+    PCWSTR Typed;
+    BOOL Help;
+
+    CmdSetOutputCodePage(CP_ACP);
+    State = calloc(1, sizeof(*State));
+    if (!State)
     {
-        GetCurrentDirectoryW(_countof(szFilePath) - 2, szFilePath);
-        pszFileName = ALL_FILES_PATTERN;
-
-        bFound = AttribEnumFiles(szFilePath, pszFileName, dwEnumFlags, &AttribsMasks);
-        if (!bFound)
-            ConResPrintf(StdOut, STRING_FILE_NOT_FOUND, pszFileName);
-
-        return 0;
+        CmdPrintSystemError(ERROR_NOT_ENOUGH_MEMORY);
+        return 1;
     }
-
-    /* Operate on each file specification */
-    for (i = 1; i < argc; i++)
+    if (ParseArguments(State, argc, argv, &Typed, &Help))
     {
-        /* Skip options */
-        if (*argv[i] == L'/' || *argv[i] == L'+' || *argv[i] == L'-')
-            continue;
-
-        GetFullPathNameW(argv[i], _countof(szFilePath) - 2, szFilePath, &pszFileName);
-        if (pszFileName)
-        {
-            /* Move the file part so as to separate and NULL-terminate the directory */
-            MoveMemory(pszFileName + 1, pszFileName,
-                       sizeof(szFilePath) - (pszFileName -szFilePath + 1) * sizeof(*szFilePath));
-            *pszFileName++ = UNICODE_NULL;
-        }
+        if (Help)
+            CmdPrintResource(STD_OUTPUT_HANDLE, IDS_HELP);
         else
-        {
-            pszFileName = L"";
-        }
-
-        bFound = AttribEnumFiles(szFilePath, pszFileName, dwEnumFlags, &AttribsMasks);
-        if (!bFound)
-            ConResPrintf(StdOut, STRING_FILE_NOT_FOUND, argv[i]);
+            RunAttrib(State, Typed ? Typed : L"*");
     }
-
+    free(State);
     return 0;
 }

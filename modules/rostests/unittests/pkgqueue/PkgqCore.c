@@ -16,12 +16,13 @@ typedef struct _CORE_FIXTURE
     PKGQ_STATE States[MAX_ITEMS];
     ULONG Ready[MAX_ITEMS];
     ULONG Flags[MAX_ITEMS];
+    ULONG Requires[MAX_ITEMS];
 } CORE_FIXTURE;
 
 static VOID
 FixtureInit(CORE_FIXTURE *Fixture, ULONG Count)
 {
-    PkgqCoreInit(&Fixture->Core, Count, Fixture->Flags, Fixture->States, Fixture->Ready);
+    PkgqCoreInit(&Fixture->Core, Count, Fixture->Flags, Fixture->States, Fixture->Ready, Fixture->Requires);
 }
 
 static VOID
@@ -193,6 +194,134 @@ TestInstallLastWaitsForEveryDownload(VOID)
 }
 
 static VOID
+TestRequirementRules(VOID)
+{
+    CORE_FIXTURE Fixture = { 0 };
+    ULONG Index;
+
+    FixtureInit(&Fixture, 4);
+    for (Index = 0; Index < 4; Index++)
+        ok(Fixture.Requires[Index] == PKGQ_NO_REQUIREMENT, "item %lu starts with requirement %lu\n", Index,
+           Fixture.Requires[Index]);
+    ok(!PkgqCoreRequire(&Fixture.Core, 2, 2), "an item was allowed to require itself\n");
+    ok(PkgqCoreRequire(&Fixture.Core, 0, 1), "item 0 could not require item 1\n");
+    ok(PkgqCoreRequire(&Fixture.Core, 1, 2), "item 1 could not require item 2\n");
+    ok(!PkgqCoreRequire(&Fixture.Core, 2, 0), "a cycle through three items was allowed\n");
+    ok(!PkgqCoreRequire(&Fixture.Core, 2, 1), "a cycle through two items was allowed\n");
+    ok(PkgqCoreRequire(&Fixture.Core, 3, 1), "two items could not require the same item\n");
+    ok(Fixture.Requires[2] == PKGQ_NO_REQUIREMENT, "a refused requirement was kept (%lu)\n", Fixture.Requires[2]);
+    ok(Fixture.Requires[0] == 1 && Fixture.Requires[1] == 2 && Fixture.Requires[3] == 1,
+       "requirements %lu %lu %lu\n", Fixture.Requires[0], Fixture.Requires[1], Fixture.Requires[3]);
+}
+
+static VOID
+TestRequirementInstallsFirst(VOID)
+{
+    CORE_FIXTURE Fixture = { 0 };
+    ULONG Index;
+
+    FixtureInit(&Fixture, 3);
+    ok(PkgqCoreRequire(&Fixture.Core, 0, 1), "item 0 could not require item 1\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 0, "download 0\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 0, TRUE);
+    ok(!PkgqCoreNextInstall(&Fixture.Core, &Index), "item 0 installed before the item it requires (%lu)\n", Index);
+    ok(!PkgqCoreFinished(&Fixture.Core), "the queue finished with an item waiting\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 1, "download 1\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 2, "download 2\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 2, TRUE);
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 2, "item 2 did not pass the waiting item (%lu)\n", Index);
+    PkgqCoreInstallDone(&Fixture.Core, 2, TRUE);
+    ok(!PkgqCoreNextInstall(&Fixture.Core, &Index), "item 0 installed while item 1 downloads (%lu)\n", Index);
+    PkgqCoreDownloadDone(&Fixture.Core, 1, TRUE);
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 1, "the required item did not install first (%lu)\n",
+       Index);
+    ok(Fixture.States[0] == PkgqDownloaded, "item 0 state %d while its requirement installs\n", Fixture.States[0]);
+    PkgqCoreInstallDone(&Fixture.Core, 1, TRUE);
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 0, "item 0 did not install after item 1\n");
+    PkgqCoreInstallDone(&Fixture.Core, 0, TRUE);
+    ok(PkgqCoreFinished(&Fixture.Core), "the queue did not finish\n");
+}
+
+static VOID
+TestFailedRequirementReleasesItem(VOID)
+{
+    CORE_FIXTURE Fixture = { 0 };
+    ULONG Index;
+
+    FixtureInit(&Fixture, 2);
+    ok(PkgqCoreRequire(&Fixture.Core, 0, 1), "item 0 could not require item 1\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 0, "download 0\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 1, "download 1\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 0, TRUE);
+    ok(!PkgqCoreNextInstall(&Fixture.Core, &Index), "item 0 installed while item 1 downloads (%lu)\n", Index);
+    PkgqCoreDownloadDone(&Fixture.Core, 1, FALSE);
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 0, "item 0 stayed held after item 1 failed\n");
+    PkgqCoreInstallDone(&Fixture.Core, 0, FALSE);
+    ok(PkgqCoreFinished(&Fixture.Core), "the queue did not finish\n");
+
+    FixtureInit(&Fixture, 2);
+    ok(PkgqCoreRequire(&Fixture.Core, 1, 0), "item 1 could not require item 0\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 0, "download 0\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 1, "download 1\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 1, TRUE);
+    PkgqCoreDownloadDone(&Fixture.Core, 0, TRUE);
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 0, "item 0 did not install first (%lu)\n", Index);
+    PkgqCoreInstallDone(&Fixture.Core, 0, FALSE);
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 1, "item 1 stayed held after item 0 failed\n");
+    PkgqCoreInstallDone(&Fixture.Core, 1, TRUE);
+    ok(PkgqCoreFinished(&Fixture.Core), "the queue did not finish\n");
+}
+
+static VOID
+TestRequirementChainAndInstallLast(VOID)
+{
+    CORE_FIXTURE Fixture = { 0 };
+    ULONG Index, Expected;
+
+    Fixture.Flags[2] = PKGQ_ITEM_INSTALL_LAST;
+    FixtureInit(&Fixture, 4);
+    ok(PkgqCoreRequire(&Fixture.Core, 0, 1), "item 0 could not require item 1\n");
+    ok(PkgqCoreRequire(&Fixture.Core, 1, 2), "item 1 could not require item 2\n");
+    for (Index = 0; Index < 4; Index++)
+    {
+        ULONG Started;
+
+        ok(PkgqCoreNextDownload(&Fixture.Core, &Started) && Started == Index, "download %lu\n", Index);
+        PkgqCoreDownloadDone(&Fixture.Core, Started, TRUE);
+        if (Index == 1)
+            ok(!PkgqCoreNextInstall(&Fixture.Core, &Started), "a held item installed (%lu)\n", Started);
+    }
+    for (Expected = 0; Expected < 4; Expected++)
+    {
+        static const ULONG Order[] = { 2, 1, 0, 3 };
+
+        ok(PkgqCoreNextInstall(&Fixture.Core, &Index), "install %lu did not start\n", Expected);
+        ok(Index == Order[Expected], "install %lu took item %lu, expected item %lu\n", Expected, Index, Order[Expected]);
+        PkgqCoreInstallDone(&Fixture.Core, Index, TRUE);
+    }
+    ok(PkgqCoreFinished(&Fixture.Core), "the queue did not finish\n");
+}
+
+static VOID
+TestCancelWithItemWaiting(VOID)
+{
+    CORE_FIXTURE Fixture = { 0 };
+    ULONG Index;
+
+    FixtureInit(&Fixture, 2);
+    ok(PkgqCoreRequire(&Fixture.Core, 0, 1), "item 0 could not require item 1\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 0, "download 0\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 1, "download 1\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 0, TRUE);
+    PkgqCoreCancel(&Fixture.Core);
+    ok(Fixture.States[0] == PkgqCancelled, "the waiting item was not cancelled (%d)\n", Fixture.States[0]);
+    ok(!PkgqCoreFinished(&Fixture.Core), "the queue finished while item 1 downloads\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 1, TRUE);
+    ok(!PkgqCoreNextInstall(&Fixture.Core, &Index), "an install started after the cancel\n");
+    ok(PkgqCoreFinished(&Fixture.Core), "the cancelled queue did not finish\n");
+}
+
+static VOID
 TestCancel(VOID)
 {
     CORE_FIXTURE Fixture = { 0 };
@@ -243,6 +372,11 @@ START_TEST(PkgqCore)
     TestInstallsInDownloadOrder();
     TestFailedDownloadIsNotInstalled();
     TestInstallLastWaitsForEveryDownload();
+    TestRequirementRules();
+    TestRequirementInstallsFirst();
+    TestFailedRequirementReleasesItem();
+    TestRequirementChainAndInstallLast();
+    TestCancelWithItemWaiting();
     TestCancel();
     TestEmptyQueue();
 }

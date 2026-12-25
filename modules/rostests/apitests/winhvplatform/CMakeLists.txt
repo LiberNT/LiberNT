@@ -12,4 +12,4 @@ list(APPEND SOURCE
 add_rostests_file(TARGET winhvplatform_apitest)
 add_executable(winhvplatform_apitest ${SOURCE})
 set_module_type(winhvplatform_apitest win32cui)
-add_importlibs(winhvplatform_apitest winhvplatform msvcrt kernel32)
+add_importlibs(winhvplatform_apitest winhvplatform msvcrt kernel32 ntdll)

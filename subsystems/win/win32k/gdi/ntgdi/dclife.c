@@ -973,6 +973,7 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
     HDC hdcNew;
     PPDEVOBJ ppdev;
     PDC pdc, pdcNew;
+    DWORD dwLayout = 0;
 
     DPRINT("NtGdiCreateCompatibleDC(0x%p)\n", hdc);
 
@@ -990,6 +991,7 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
         /* Get the pdev from the DC */
         ppdev = pdc->ppdev;
         PDEVOBJ_vReference(ppdev);
+        dwLayout = pdc->pdcattr->dwLayout;
 
         /* Unlock the source DC */
         DC_UnlockDc(pdc);
@@ -1024,6 +1026,9 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
 
     /* Allocate a dc attribute */
     DC_bAllocDcAttr(pdcNew);
+
+    if (dwLayout & LAYOUT_RTL)
+        DC_vSetLayout(pdcNew, -1, dwLayout);
 
     DC_UnlockDc(pdcNew);
 

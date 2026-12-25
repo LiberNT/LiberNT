@@ -184,6 +184,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ndis/NdisProcessorGroup.c
     ndis/NdisLegacyHelpers.c
     ndis/NdisMiniportCharacteristics.c
+    ndis/NdisWriteEventLogEntry.c
     npfs/NpfsConnect.c
     npfs/NpfsCreate.c
     npfs/NpfsFileInfo.c
@@ -301,6 +302,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoFilesystem.c
     ntos_io/IoInterrupt.c
     ntos_io/IoIommu.c
+    ntos_io/IoIommuDma.c
     ntos_io/IoIrp.c
     ntos_io/IoWaitCompletionPacket.c
     ntos_io/IoSafeBootPolicy.c
@@ -474,6 +476,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoPowerButton.c
     ntos_po/PoSettingSession.c
     ntos_po/PoPowerLimit.c
+    ntos_po/PoDefinedPowerSetting.c
     ntos_po/PoPowerSettings.c
     ntos_po/PoThermalZone.c
     ntos_po/PoEffectivePowerMode.c
@@ -797,6 +800,7 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltstab/fltstab_user.c
 
     ntos_cm/CmFlushReaders_user.c
+    ntos_cm/CmQueryMultipleValues_user.c
     ntos_fsrtl/FsRtlUncProvider_user.c
 
     ntfs/NtfsTxfRecovery_user.c
@@ -842,6 +846,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoIs32bitProcess_user.c
     ntos_io/IoQueryDirectory_user.c
     ntos_io/IoQueryEa_user.c
+    ntos_io/IoRemoveIoCompletionCount_user.c
     ntos_io/IoCustomTargetEvent_user.c
     ntos_io/IoPlugPlayEvent_user.c
     ntos_io/IoDeviceTree_user.c
@@ -855,6 +860,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoRemovalPolicy_user.c
     ntos_io/IoRemoveChildren_user.c
     ntos_io/IoReadWrite_user.c
+    ntos_io/IoPowerData_user.c
     ntos_io/IoSecureOpen_user.c
     ntos_ps/PsThreadCpuSets_user.c
     ntos_ex/ExCpuSetInformation_user.c
@@ -969,6 +975,7 @@ add_dependencies(kmtest_drivers
     iohelper_drv
     ioi8042startinformation_drv
     ioreadwrite_drv
+    iopowerdata_drv
     iosecureopen_drv
     ioclassremove_drv
     ioremovechild_drv

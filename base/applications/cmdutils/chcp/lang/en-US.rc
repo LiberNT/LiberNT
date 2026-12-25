@@ -8,5 +8,5 @@ CHCP [nnn]\n\n\
 Type CHCP without a parameter to display the active code page number.\n"
     STRING_CHCP_ERROR1 "Active code page: %u\n"
     STRING_CHCP_ERROR4 "Invalid code page\n"
-    STRING_ERROR_INVALID_PARAM_FORMAT "Invalid parameter format - %s\n"
+    STRING_ERROR_INVALID_PARAM_FORMAT "Parameter format not correct - %s\n"
 END

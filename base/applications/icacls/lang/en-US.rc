@@ -1,0 +1,96 @@
+/*
+ * PROJECT:     LiberNT
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings of icacls
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "Shows and changes who may access files and directories.\n\
+\n\
+ICACLS name [/T] [/C] [/L] [/Q]\n\
+    Shows the access control list of each file that matches name.\n\
+\n\
+ICACLS name edits [/T] [/C] [/L] [/Q]\n\
+    Changes the access control lists; the edits are described below.\n\
+\n\
+ICACLS name /save file [/T] [/C] [/L] [/Q]\n\
+    Writes the access control lists to file, for /restore.\n\
+\n\
+ICACLS directory [/substitute OldSid NewSid [...]] /restore file [/C] [/L] [/Q]\n\
+    Applies the saved lists to the files in directory. /substitute gives the\n\
+    entries of OldSid to NewSid.\n\
+\n\
+ICACLS name /reset [/T] [/C] [/L] [/Q]\n\
+    Drops all explicit entries and inherits from the parent directory.\n\
+\n\
+ICACLS name /setowner user [/T] [/C] [/L] [/Q]\n\
+    Makes user the owner.\n\
+\n\
+ICACLS name /findsid Sid [/T] [/C] [/L] [/Q]\n\
+    Lists the files whose access control list names Sid.\n\
+\n\
+ICACLS name /verify [/T] [/C] [/L] [/Q]\n\
+    Lists the files whose access control list is out of order or damaged.\n\
+\n\
+    /T  Also works on the matching files in all subdirectories.\n\
+    /C  Goes on after an error.\n\
+    /L  Works on a symbolic link itself, not on its target.\n\
+    /Q  Does not show the files that succeed.\n\
+\n\
+"
+    IDS_USAGE_EDIT "Edits, applied in the order given:\n\
+    /grant Sid:perm [...]     Adds rights to those Sid already has.\n\
+    /grant:r Sid:perm [...]   Replaces the rights Sid was granted explicitly.\n\
+    /deny Sid:perm [...]      Denies rights and takes them from the grants.\n\
+    /remove[:g|:d] Sid [...]  Removes the entries of Sid; with :g only the\n\
+                              grants, with :d only the denials.\n\
+    /inheritance:e|d|r        e  inherits entries from the parent directory\n\
+                              d  stops that and keeps a copy of the entries\n\
+                              r  stops that and removes the entries\n\
+    /setintegritylevel [(OI)(CI)]level\n\
+                              Sets the integrity level: L[ow], M[edium] or\n\
+                              H[igh].\n\
+\n\
+A Sid is an account name, or a numerical SID with a * in front of it.\n\
+\n\
+"
+    IDS_USAGE_RIGHTS "perm is a sequence of simple rights, or a list of rights in parentheses\n\
+with commas between them.\n\
+    Simple:  F  full access      M  modify      RX read and execute\n\
+             R  read             W  write       D  delete\n\
+    In parentheses, also:\n\
+             DE   delete                  RC   read permissions\n\
+             WDAC change permissions      WO   take ownership\n\
+             S    synchronize             AS   access system security\n\
+             MA   maximum allowed         GR   generic read\n\
+             GW   generic write           GE   generic execute\n\
+             GA   generic all             RD   read data, list directory\n\
+             WD   write data, add file    AD   append data, add directory\n\
+             REA  read attributes (extended)\n\
+             WEA  write attributes (extended)\n\
+             X    execute, traverse       DC   delete child\n\
+             RA   read attributes         WA   write attributes\n\
+    In front of either form, for directories only:\n\
+             (OI) files inherit it        (CI) directories inherit it\n\
+             (IO) only for inheritance    (NP) not beyond the first level\n\
+\n\
+Examples:\n\
+    icacls C:\\Data /grant Users:(OI)(CI)RX\n\
+    icacls C:\\Data\\* /save C:\\data.acl /T\n\
+    icacls C:\\Data /restore C:\\data.acl\n\
+    icacls C:\\Data\\file.txt /deny *S-1-1-0:(WD,AD)\n\
+"
+    IDS_FIRST_PARAMETER "First parameter must be a file name pattern or ""/?""\n"
+    IDS_INVALID_PARAMETER "Invalid parameter ""%s""\n"
+    IDS_SUMMARY "Successfully processed %lu files; Failed processing %lu files\n"
+    IDS_PROCESSED "processed file: %s\n"
+    IDS_NULL_DACL " No permissions are set. All users have full control.\n"
+    IDS_NOT_CANONICAL ": Ace entries not in canonical order.\n"
+    IDS_BAD_LENGTH ": Acl length is incorrect.\n"
+    IDS_SID_FOUND "SID Found: %s.\n"
+    IDS_SID_NOT_FOUND "No files with a matching SID was found\n"
+END

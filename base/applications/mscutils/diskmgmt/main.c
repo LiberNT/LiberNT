@@ -9,6 +9,7 @@
 #include "theme.h"
 
 #include <dbt.h>
+#include <libernt/dwmframe.h>
 
 #define DU_MAIN_CLASS   L"LiberNTDiskManagement"
 #define IDT_REFRESH     1
@@ -848,6 +849,7 @@ ApplySidebarTheme(
 
         Margins.cxLeftWidth = Main.SidebarWidth + Main.Corner;
         Margins.cyTopHeight = Main.Corner;
+        SetPropW(hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
         DwmExtendFrameIntoClientArea(hwnd, &Margins);
     }
     if (Main.Tree)

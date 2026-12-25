@@ -40,21 +40,14 @@ MbedTlsMutexUnlock(mbedtls_threading_mutex_t *Mutex)
     return 0;
 }
 
-BOOL
-WINAPI
-DllMain(
-    _In_ HINSTANCE Instance,
-    _In_ DWORD Reason,
-    _In_ LPVOID Reserved)
+VOID
+MbedTlsThreadingInitialize(VOID)
 {
-    if (Reason == DLL_PROCESS_ATTACH)
-    {
-        DisableThreadLibraryCalls(Instance);
-        mbedtls_threading_set_alt(MbedTlsMutexInit, MbedTlsMutexFree, MbedTlsMutexLock, MbedTlsMutexUnlock);
-    }
-    else if (Reason == DLL_PROCESS_DETACH && !Reserved)
-    {
-        mbedtls_threading_free_alt();
-    }
-    return TRUE;
+    mbedtls_threading_set_alt(MbedTlsMutexInit, MbedTlsMutexFree, MbedTlsMutexLock, MbedTlsMutexUnlock);
+}
+
+VOID
+MbedTlsThreadingUninitialize(VOID)
+{
+    mbedtls_threading_free_alt();
 }
