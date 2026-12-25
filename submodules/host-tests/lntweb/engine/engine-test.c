@@ -197,6 +197,24 @@ TestInterruptedFind(JSContext *Context)
 }
 
 static void
+TestTypedArrayLength(JSContext *Context)
+{
+    JSValue Value, Buffer;
+    size_t Offset, Length;
+
+    Value = Evaluate(Context,
+                     "var buffer = new ArrayBuffer(64, {maxByteLength: 1024}), bytes = new Uint8Array(buffer);"
+                     "buffer.resize(7); bytes",
+                     JS_EVAL_TYPE_GLOBAL);
+    CHECK(!JS_IsException(Value));
+    Buffer = JS_GetTypedArrayBuffer(Context, Value, &Offset, &Length, NULL);
+    CHECK(!JS_IsException(Buffer) && Offset == 0 && Length == 7);
+    JS_FreeValue(Context, Buffer);
+    CHECK(JS_GetUint8Array(Context, &Length, Value) != NULL && Length == 7);
+    JS_FreeValue(Context, Value);
+}
+
+static void
 TestPendingModule(JSContext *Context)
 {
     JSValue Value;
@@ -215,6 +233,7 @@ TestApi(const char *Name)
         void (*Run)(JSContext *);
     } Tests[] = {
         {"TestInterruptedFind", TestInterruptedFind},
+        {"TestTypedArrayLength", TestTypedArrayLength},
         {"TestPendingModule", TestPendingModule},
     };
     size_t i;
