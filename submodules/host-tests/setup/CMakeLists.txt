@@ -28,7 +28,8 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/configure_installed_system.h
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/boot_storage.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/bootstorage.c
     FUNCTIONS CopyDriverKey CopyDriverId CopyDriverIds ValidateBootDriverInf ValidateBootDriverFilters
-    CopyBootDriverPackage GetTargetDriverImage InstallBootDiskDriver)
+    CopyBootDriverPackage GetTargetDriverImage MatchesBootDisk ReadDeviceService
+    ReadServiceInf FindBootDiskDriver InstallBootDiskDriver)
 add_executable(setup_boot_storage t_boot_storage.c
     ${CMAKE_CURRENT_BINARY_DIR}/configure_installed_system.h ${CMAKE_CURRENT_BINARY_DIR}/boot_storage.h)
 target_include_directories(setup_boot_storage PRIVATE ${CMAKE_CURRENT_BINARY_DIR})

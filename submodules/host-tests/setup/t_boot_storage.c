@@ -17,6 +17,7 @@
 #undef NULL
 #define NULL 0
 #define _In_
+#define _Out_
 #define _Inout_
 #define _Out_writes_(size)
 #define _Out_writes_bytes_(size)
@@ -38,6 +39,7 @@
 #define ERROR_NOT_FOUND 1168
 #define ERROR_NO_MORE_ITEMS 259
 #define ERROR_LINE_NOT_FOUND 0xe0000102u
+#define REG_SZ 1
 #define REG_BINARY 3
 #define REG_EXPAND_SZ 2
 #define RRF_RT_REG_BINARY 8
@@ -59,7 +61,21 @@
 #define FILE_SHARE_DELETE 4
 #define FILE_NON_DIRECTORY_FILE 0x40
 #define INF_STYLE_WIN4 2
+#define ERROR_GEN_FAILURE 31
+#define DIGCF_PRESENT 0x00000002
+#define DIGCF_DEVICEINTERFACE 0x00000020
+#define CM_DRP_SERVICE 0x00000005
+#define CM_REGISTRY_SOFTWARE 0x00000001
+#define CR_SUCCESS 0
+#define CR_FAILURE 0x13
+#define KEY_QUERY_VALUE 1
+#define RegDisposition_OpenExisting 1
+#define FILE_DEVICE_DISK 7
+#define OPEN_EXISTING 3
+#define IOCTL_STORAGE_GET_DEVICE_NUMBER 0x00022000
+#define ANYSIZE_ARRAY 1
 #define INVALID_HANDLE_VALUE (-1)
+#define DPRINT1(...) ((void)0)
 #define TRUE 1
 #define FALSE 0
 #define VOID void
@@ -74,9 +90,17 @@
 
 typedef uint32_t DWORD;
 typedef unsigned int UINT;
+typedef unsigned long ULONG;
+typedef unsigned long long ULONG_PTR;
 typedef long LONG;
 typedef int BOOL;
-typedef int HKEY, HANDLE, HINF, IO_STATUS_BLOCK;
+typedef int HKEY, HANDLE, HINF, IO_STATUS_BLOCK, HDEVINFO;
+typedef DWORD DEVINST, CONFIGRET;
+typedef DEVINST *PDEVINST;
+typedef struct { DWORD Data1; unsigned short Data2, Data3; unsigned char Data4[8]; } GUID;
+typedef struct { DWORD cbSize; GUID InterfaceClassGuid; DWORD Flags; ULONG_PTR Reserved; } SP_DEVICE_INTERFACE_DATA, *PSP_DEVICE_INTERFACE_DATA;
+typedef struct { DWORD cbSize; GUID ClassGuid; DWORD DevInst; ULONG_PTR Reserved; } SP_DEVINFO_DATA, *PSP_DEVINFO_DATA;
+typedef struct { DWORD DeviceType; DWORD DeviceNumber; DWORD PartitionNumber; } STORAGE_DEVICE_NUMBER;
 typedef struct { unsigned Line; } INFCONTEXT;
 typedef unsigned char BYTE;
 typedef int NTSTATUS;
@@ -84,6 +108,7 @@ typedef size_t SIZE_T;
 typedef const wchar_t *PCWSTR;
 typedef wchar_t *PWSTR;
 typedef wchar_t WCHAR;
+typedef struct { DWORD cbSize; WCHAR DevicePath[ANYSIZE_ARRAY]; } SP_DEVICE_INTERFACE_DETAIL_DATA_W, *PSP_DEVICE_INTERFACE_DETAIL_DATA_W;
 typedef PCWSTR OBJECT_ATTRIBUTES;
 typedef struct { PWSTR Buffer; size_t Length; } UNICODE_STRING;
 typedef const UNICODE_STRING *PCUNICODE_STRING;
@@ -105,6 +130,24 @@ typedef struct
 typedef struct { unsigned DiskNumber; UNICODE_STRING DriverName; } DISKENTRY;
 typedef struct { DISKENTRY *DiskEntry; } PARTENTRY;
 typedef struct { struct { PCWSTR DeviceName; } Info; } VOLENTRY;
+
+static const GUID GUID_DEVINTERFACE_DISK = { 0x53f56307, 0xb6bf, 0x11d0, { 0x94, 0xf2, 0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b } };
+static const WCHAR InterfacePath[] = L"\\\\?\\scsi#disk&vendor#0";
+
+typedef struct { int Id; int Parent; PCWSTR Service; PCWSTR Inf; } DEV_NODE;
+typedef struct { PCWSTR Name; DWORD Type; DWORD Start; BOOL Present; } SERVICE_INFO;
+static DEV_NODE Nodes[4];
+static unsigned NodeCount;
+static PCWSTR CurrentLiveService, CurrentTargetService, CurrentDriverNodeInf;
+static WCHAR LiveImageBuffer[MAX_PATH];
+static const SERVICE_INFO Services[] =
+{
+    { L"vioscsi", SERVICE_KERNEL_DRIVER, SERVICE_BOOT_START, TRUE },
+    { L"usbstor", SERVICE_KERNEL_DRIVER, SERVICE_BOOT_START, TRUE },
+    { L"demandctrl", SERVICE_KERNEL_DRIVER, SERVICE_DEMAND_START, TRUE },
+    { L"USBXHCI", SERVICE_KERNEL_DRIVER, SERVICE_BOOT_START, TRUE },
+    { L"storahci", SERVICE_KERNEL_DRIVER, SERVICE_BOOT_START, TRUE }
+};
 
 static DISKENTRY Disk = { 4, RTL_CONSTANT_STRING(L"vioscsi") };
 static PARTENTRY Part = { &Disk }, *InstallPartition = &Part;
@@ -246,6 +289,70 @@ static NTSTATUS NtClose(HANDLE Handle)
     return ERROR_SUCCESS;
 }
 
+static NTSTATUS CloseHandle(HANDLE Handle)
+{
+    return NtClose(Handle);
+}
+
+static const SERVICE_INFO *FindServiceInfo(PCWSTR Name)
+{
+    for (SIZE_T Index = 0; Index < ARRAYSIZE(Services); Index++)
+        if (!_wcsicmp(Name, Services[Index].Name))
+            return &Services[Index];
+    return NULL;
+}
+
+static const DEV_NODE *FindNode(int Id)
+{
+    for (unsigned Index = 0; Index < NodeCount; Index++)
+        if (Nodes[Index].Id == Id)
+            return &Nodes[Index];
+    return NULL;
+}
+
+static void SetChain(const DEV_NODE *Chain, unsigned Count)
+{
+    NodeCount = Count;
+    memcpy(Nodes, Chain, Count * sizeof(*Chain));
+}
+
+static void SetVirtioChain(void)
+{
+    static const DEV_NODE Chain[] = { { 10, 20, NULL, NULL }, { 20, 0, L"vioscsi", Inf } };
+    SetChain(Chain, ARRAYSIZE(Chain));
+}
+
+static void SetUsbChain(void)
+{
+    static const DEV_NODE Chain[] = { { 10, 20, NULL, NULL }, { 20, 30, L"usbstor", L"usb.inf" },
+                                      { 30, 0, L"USBXHCI", L"oem9.inf" } };
+    SetChain(Chain, ARRAYSIZE(Chain));
+}
+
+static void SetAhciChain(void)
+{
+    static const DEV_NODE Chain[] = { { 10, 20, NULL, NULL }, { 20, 0, L"storahci", L"oem1.inf" } };
+    SetChain(Chain, ARRAYSIZE(Chain));
+}
+
+static void SetDemandOnlyChain(void)
+{
+    static const DEV_NODE Chain[] = { { 10, 20, NULL, NULL }, { 20, 0, L"demandctrl", L"usb.inf" } };
+    SetChain(Chain, ARRAYSIZE(Chain));
+}
+
+static void SetAhciNoInfChain(void)
+{
+    static const DEV_NODE Chain[] = { { 10, 20, NULL, NULL }, { 20, 0, L"storahci", NULL } };
+    SetChain(Chain, ARRAYSIZE(Chain));
+}
+
+static void SetNoServiceChain(void)
+{
+    static const DEV_NODE Chain[] = { { 10, 20, NULL, NULL }, { 20, 0, NULL, NULL } };
+    SetChain(Chain, ARRAYSIZE(Chain));
+}
+
 static NTSTATUS NtOpenKey(HANDLE *Key, DWORD Access, const OBJECT_ATTRIBUTES *Attributes)
 {
     assert(Mounted && !Configured && Access == (KEY_READ | KEY_WRITE));
@@ -272,19 +379,126 @@ static NTSTATUS NtOpenFile(HANDLE *File, DWORD Access, const OBJECT_ATTRIBUTES *
     (void)IoStatus;
     assert(Access == FILE_READ_ATTRIBUTES && Options == FILE_NON_DIRECTORY_FILE);
     assert(Sharing == (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE));
-    assert(!wcscmp(*Attributes, L"TargetVolume\\Windows\\system32\\drivers\\vioscsi.sys"));
+    assert(!wcsncmp(*Attributes, L"TargetVolume\\Windows\\system32\\drivers\\",
+                    ARRAYSIZE(L"TargetVolume\\Windows\\system32\\drivers\\") - 1));
+    assert(wcslen(*Attributes) > 4 && !wcscmp(*Attributes + wcslen(*Attributes) - 4, L".sys"));
     if (!TargetBinary)
         return -ERROR_FILE_NOT_FOUND;
     *File = Open(TargetFile);
     return ERROR_SUCCESS;
 }
 
-static DWORD FindBootDriverInf(unsigned DiskNumber, PCWSTR Name, PWSTR File, DWORD Size)
+enum { Devices = 100, DiskHandle, DriverKey };
+static HANDLE CreateFileW(PCWSTR Path, DWORD Access, DWORD Share, void *Security,
+                          DWORD Creation, DWORD Flags, void *Template)
 {
-    assert(DiskNumber == Disk.DiskNumber && !_wcsicmp(Name, L"vioscsi"));
-    assert(Size >= sizeof(Inf));
-    wcscpy(File, Inf);
-    return ERROR_SUCCESS;
+    (void)Access; (void)Share; (void)Security; (void)Flags; (void)Template;
+    assert(Creation == OPEN_EXISTING);
+    if (wcscmp(Path, InterfacePath))
+        return INVALID_HANDLE_VALUE;
+    return Open(DiskHandle);
+}
+
+static BOOL DeviceIoControl(HANDLE Handle, DWORD Code, void *Input, DWORD InputLength,
+                            void *Output, DWORD OutputLength, DWORD *Returned, void *Overlap)
+{
+    STORAGE_DEVICE_NUMBER *Number = Output;
+    (void)Input; (void)InputLength; (void)Overlap;
+    assert(Handle == DiskHandle && Code == IOCTL_STORAGE_GET_DEVICE_NUMBER &&
+           OutputLength >= sizeof(*Number));
+    Number->DeviceType = FILE_DEVICE_DISK;
+    Number->DeviceNumber = Disk.DiskNumber;
+    Number->PartitionNumber = 0;
+    if (Returned)
+        *Returned = sizeof(*Number);
+    return TRUE;
+}
+
+static HDEVINFO SetupDiGetClassDevsW(const GUID *ClassGuid, PCWSTR Enumerator, PCWSTR DevNode, DWORD Flags)
+{
+    assert(ClassGuid == &GUID_DEVINTERFACE_DISK && !Enumerator && !DevNode &&
+           Flags == (DIGCF_PRESENT | DIGCF_DEVICEINTERFACE));
+    return Open(Devices);
+}
+
+static BOOL SetupDiEnumDeviceInterfaces(HDEVINFO DevicesHandle, PSP_DEVINFO_DATA DeviceInfo,
+                                        const GUID *ClassGuid, DWORD Index,
+                                        PSP_DEVICE_INTERFACE_DATA Interface)
+{
+    assert(DevicesHandle == Devices && !DeviceInfo && ClassGuid == &GUID_DEVINTERFACE_DISK);
+    if (Index)
+        return FALSE;
+    Interface->cbSize = sizeof(*Interface);
+    Interface->InterfaceClassGuid = *ClassGuid;
+    return TRUE;
+}
+
+static BOOL SetupDiGetDeviceInterfaceDetailW(HDEVINFO DevicesHandle, PSP_DEVICE_INTERFACE_DATA Interface,
+                                             PSP_DEVICE_INTERFACE_DETAIL_DATA_W Detail, DWORD Size,
+                                             DWORD *RequiredSize, PSP_DEVINFO_DATA Device)
+{
+    assert(DevicesHandle == Devices && Interface->cbSize == sizeof(*Interface));
+    if (!Detail)
+    {
+        assert(!Device);
+        *RequiredSize = sizeof(*Detail) + (wcslen(InterfacePath) + 1) * sizeof(WCHAR);
+        return FALSE;
+    }
+    assert(Size >= sizeof(*Detail) + (wcslen(InterfacePath) + 1) * sizeof(WCHAR));
+    assert(Detail->cbSize == sizeof(*Detail));
+    wcscpy(Detail->DevicePath, InterfacePath);
+    Device->cbSize = sizeof(*Device);
+    Device->DevInst = 10;
+    return TRUE;
+}
+
+static BOOL SetupDiDestroyDeviceInfoList(HDEVINFO DevicesHandle)
+{
+    assert(DevicesHandle == Devices);
+    return NtClose(DevicesHandle) == ERROR_SUCCESS;
+}
+
+static CONFIGRET CM_Get_Parent(PDEVINST Parent, DEVINST Node, ULONG Flags)
+{
+    const DEV_NODE *Entry;
+    (void)Flags;
+    Entry = FindNode(Node);
+    if (!Entry || !Entry->Parent)
+        return CR_FAILURE;
+    *Parent = Entry->Parent;
+    return CR_SUCCESS;
+}
+
+static CONFIGRET CM_Get_DevNode_Registry_PropertyW(DEVINST Node, ULONG Property, ULONG *Type,
+                                                   PWSTR Buffer, ULONG *Size, ULONG Flags)
+{
+    const DEV_NODE *Entry;
+    SIZE_T Length;
+    (void)Flags;
+    assert(Property == CM_DRP_SERVICE);
+    Entry = FindNode(Node);
+    if (!Entry || !Entry->Service)
+        return CR_FAILURE;
+    Length = (wcslen(Entry->Service) + 1) * sizeof(WCHAR);
+    assert(*Size >= Length);
+    wcscpy(Buffer, Entry->Service);
+    *Size = (ULONG)Length;
+    *Type = REG_SZ;
+    return CR_SUCCESS;
+}
+
+static CONFIGRET CM_Open_DevNode_Key(DEVINST Node, DWORD Access, ULONG Profile, DWORD Disposition,
+                                     HKEY *Key, ULONG Flags)
+{
+    const DEV_NODE *Entry;
+    (void)Access; (void)Profile;
+    assert(Disposition == RegDisposition_OpenExisting && Flags == CM_REGISTRY_SOFTWARE);
+    Entry = FindNode(Node);
+    if (!Entry || !Entry->Inf)
+        return CR_FAILURE;
+    CurrentDriverNodeInf = Entry->Inf;
+    *Key = Open(DriverKey);
+    return CR_SUCCESS;
 }
 
 static DWORD GetLastError(void)
@@ -388,6 +602,27 @@ static LONG RegOpenKeyExW(HKEY Parent, PCWSTR Name, DWORD Options, DWORD Access,
         { Bus, Model, L"VEN_1AF4&DEV_1048" }
     };
     assert(!Options && Access == KEY_READ);
+    if (Parent == LiveSystem && !wcsncmp(Name, L"CurrentControlSet\\Services\\",
+                                         ARRAYSIZE(L"CurrentControlSet\\Services\\") - 1))
+    {
+        const SERVICE_INFO *Info = FindServiceInfo(Name + ARRAYSIZE(L"CurrentControlSet\\Services\\") - 1);
+        if (!Info || !Info->Present)
+            return ERROR_FILE_NOT_FOUND;
+        CurrentLiveService = Info->Name;
+        *Key = Open(LiveService);
+        return ERROR_SUCCESS;
+    }
+    if (Parent == TargetSystem && ServiceExists && CurrentTargetService)
+    {
+        WCHAR Expected[MAX_PATH + ARRAYSIZE(L"CurrentControlSet\\Services\\")];
+        StringCchPrintfW(Expected, ARRAYSIZE(Expected), L"CurrentControlSet\\Services\\%s",
+                         CurrentTargetService);
+        if (!wcscmp(Name, Expected))
+        {
+            *Key = Open(TargetService);
+            return ERROR_SUCCESS;
+        }
+    }
     for (SIZE_T Index = 0; Index < ARRAYSIZE(Keys); Index++)
     {
         if (Parent == Keys[Index].Parent && !wcscmp(Name, Keys[Index].Path))
@@ -395,11 +630,6 @@ static LONG RegOpenKeyExW(HKEY Parent, PCWSTR Name, DWORD Options, DWORD Access,
             *Key = Open(Keys[Index].Key);
             return ERROR_SUCCESS;
         }
-    }
-    if (Parent == TargetSystem && ServiceExists && !wcscmp(Name, ServicePath))
-    {
-        *Key = Open(TargetService);
-        return ERROR_SUCCESS;
     }
     if (Parent == Configurations && RecordedFilter && !wcscmp(Name, L"scsi_inst\\Filters"))
     {
@@ -419,24 +649,43 @@ static LONG RegGetValueW(HKEY Key, PCWSTR Path, PCWSTR Name, DWORD Flags, DWORD 
 {
     const void *Value;
     DWORD Length;
-    static const DWORD DriverType = SERVICE_KERNEL_DRIVER;
-    static const WCHAR LiveImage[] = L"\\SystemRoot\\system32\\drivers\\vioscsi.sys";
 
     assert(!Type);
+    if (Key == DriverKey && !Path)
+    {
+        assert(!wcscmp(Name, L"InfPath") && Flags == RRF_RT_REG_SZ && CurrentDriverNodeInf);
+        Value = CurrentDriverNodeInf;
+        Length = (DWORD)((wcslen(CurrentDriverNodeInf) + 1) * sizeof(WCHAR));
+        assert(*Size >= Length);
+        memcpy(Data, Value, Length);
+        *Size = Length;
+        return ERROR_SUCCESS;
+    }
     if (!Path)
     {
-        assert(Key == LiveService);
+        const SERVICE_INFO *Info;
+        assert(Key == LiveService && CurrentLiveService);
+        Info = FindServiceInfo(CurrentLiveService);
+        assert(Info != NULL);
         Length = sizeof(DWORD);
         if (!wcscmp(Name, L"Type"))
-            Value = &DriverType;
+        {
+            Value = &Info->Type;
+        }
         else if (!wcscmp(Name, L"Start"))
-            Value = &LiveStart;
+        {
+            static DWORD StartValue;
+            StartValue = !_wcsicmp(CurrentLiveService, L"vioscsi") ? LiveStart : Info->Start;
+            Value = &StartValue;
+        }
         else
         {
             assert(!wcscmp(Name, L"ImagePath"));
             assert(Flags == (RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND));
-            Value = LiveImage;
-            Length = sizeof(LiveImage);
+            assert(StringCchPrintfW(LiveImageBuffer, ARRAYSIZE(LiveImageBuffer),
+                                    L"\\SystemRoot\\system32\\drivers\\%s.sys", CurrentLiveService) >= 0);
+            Value = LiveImageBuffer;
+            Length = (DWORD)((wcslen(LiveImageBuffer) + 1) * sizeof(WCHAR));
         }
     }
     else if (!wcscmp(Name, L"Active"))
@@ -464,9 +713,11 @@ static LONG RegCreateKeyExW(HKEY Key, PCWSTR Path, DWORD Reserved, PWSTR Class, 
                             DWORD Access, void *Security, HKEY *Created, DWORD *Disposition)
 {
     assert(!Reserved && !Class && !Options && !Security);
-    if (Key == TargetSystem && !wcscmp(Path, ServicePath))
+    if (Key == TargetSystem && !wcsncmp(Path, L"CurrentControlSet\\Services\\",
+                                        ARRAYSIZE(L"CurrentControlSet\\Services\\") - 1))
     {
         assert(Access == KEY_ALL_ACCESS && !ServiceExists);
+        CurrentTargetService = Path + ARRAYSIZE(L"CurrentControlSet\\Services\\") - 1;
         ServiceExists = TRUE;
         *Created = Open(TargetService);
         if (Disposition)
@@ -538,7 +789,8 @@ static LONG RegDeleteTreeW(HKEY Key, PCWSTR Path)
         assert(!wcscmp(Path, L"Enum"));
     else
     {
-        assert(Key == TargetSystem && !wcscmp(Path, ServicePath));
+        assert(Key == TargetSystem && !wcsncmp(Path, L"CurrentControlSet\\Services\\",
+                                               ARRAYSIZE(L"CurrentControlSet\\Services\\") - 1));
         ServiceExists = FALSE;
         TargetStart = SERVICE_DEMAND_START;
         TargetImage[0] = 0;
@@ -580,6 +832,10 @@ static DWORD RunSetup(BOOL Upgrade)
 
 static void ResetTarget(void)
 {
+    SetVirtioChain();
+    CurrentTargetService = L"vioscsi";
+    CurrentLiveService = NULL;
+    CurrentDriverNodeInf = NULL;
     ServiceExists = ServiceEnum = InfCopied = PackageCopied = FALSE;
     TargetStart = SERVICE_DEMAND_START;
     TargetImage[0] = 0;
@@ -647,6 +903,51 @@ int main(void)
     Error = RunSetup(FALSE);
     Check(Error == ERROR_NOT_SUPPORTED && !ServiceExists && !PackageCopied && !Configured && !Secured,
           "fresh Setup accepted a missing service that is not boot-start");
+
+    ResetTarget();
+    SetUsbChain();
+    ServiceExists = TRUE;
+    CurrentTargetService = L"usbstor";
+    TargetStart = SERVICE_BOOT_START;
+    wcscpy(TargetImage, L"existing-usbstor.sys");
+    Error = RunSetup(FALSE);
+    Check(!Error && ServiceExists && !InfCopied && !PackageCopied && !wcscmp(TargetImage, L"existing-usbstor.sys") &&
+          Configured == 1,
+          "USB disk inherited the VirtIO service from the SCSI port name");
+
+    ResetTarget();
+    SetAhciNoInfChain();
+    ServiceExists = TRUE;
+    CurrentTargetService = L"storahci";
+    TargetStart = SERVICE_BOOT_START;
+    wcscpy(TargetImage, L"existing-ahci.sys");
+    Error = RunSetup(FALSE);
+    Check(!Error && ServiceExists && !InfCopied && !PackageCopied && !wcscmp(TargetImage, L"existing-ahci.sys") &&
+          Configured == 1,
+          "fresh Setup read the INF for a built-in driver already present in the target");
+
+    ResetTarget();
+    SetAhciChain();
+    ServiceExists = TRUE;
+    CurrentTargetService = L"storahci";
+    TargetStart = SERVICE_BOOT_START;
+    wcscpy(TargetImage, L"existing-ahci.sys");
+    Error = RunSetup(FALSE);
+    Check(!Error && ServiceExists && !InfCopied && !PackageCopied && !wcscmp(TargetImage, L"existing-ahci.sys") &&
+          Configured == 1,
+          "fresh Setup changed a built-in AHCI driver already present in the target");
+
+    ResetTarget();
+    SetDemandOnlyChain();
+    Error = RunSetup(FALSE);
+    Check(Error == ERROR_NOT_SUPPORTED && !ServiceExists && !PackageCopied && !Configured && !Secured,
+          "fresh Setup accepted the only ancestor service when it was not boot-start");
+
+    ResetTarget();
+    SetNoServiceChain();
+    Error = RunSetup(FALSE);
+    Check(!Error && !ServiceExists && !PackageCopied && Configured == 1 && Secured == 1,
+          "fresh Setup failed when no ancestor had a service");
 
     ResetTarget();
     ExtraService = TRUE;

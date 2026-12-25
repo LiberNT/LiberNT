@@ -15,6 +15,9 @@
 #include <ntddstor.h>
 #include <winsvc.h>
 
+#define NDEBUG
+#include <debug.h>
+
 static BOOL
 MatchesBootDisk(
     _In_ PCWSTR InterfacePath,
@@ -37,50 +40,46 @@ MatchesBootDisk(
 }
 
 static DWORD
-ReadControllerInf(
-    _In_ DEVINST Disk,
-    _In_ PCWSTR Service,
-    _Out_writes_bytes_(InfSize) PWSTR Inf,
-    _In_ DWORD InfSize)
+ReadDeviceService(
+    _In_ DEVINST Node,
+    _Out_writes_(ServiceSize) PWSTR Service,
+    _In_ DWORD ServiceSize)
 {
-    DEVINST Node = Disk, Parent;
-    WCHAR Name[MAX_PATH];
-    ULONG Size, Type;
-    HKEY Driver;
-    CONFIGRET Result;
-    LONG Error;
+    ULONG Type, Size = ServiceSize * sizeof(WCHAR);
 
-    while (CM_Get_Parent(&Parent, Node, 0) == CR_SUCCESS)
+    if (CM_Get_DevNode_Registry_PropertyW(Node, CM_DRP_SERVICE, &Type, Service, &Size, 0) != CR_SUCCESS ||
+        Type != REG_SZ || Size < sizeof(WCHAR) || Size > ServiceSize * sizeof(WCHAR) ||
+        Size % sizeof(WCHAR) || Service[Size / sizeof(WCHAR) - 1] != UNICODE_NULL ||
+        wcspbrk(Service, L"\\/:"))
     {
-        Node = Parent;
-        Size = sizeof(Name);
-        if (CM_Get_DevNode_Registry_PropertyW(Node, CM_DRP_SERVICE,
-                                            &Type, Name, &Size, 0) != CR_SUCCESS ||
-            Type != REG_SZ || Size < sizeof(WCHAR) || Size > sizeof(Name) ||
-            Size % sizeof(WCHAR) || Name[Size / sizeof(WCHAR) - 1] != UNICODE_NULL ||
-            _wcsicmp(Name, Service) != 0)
-        {
-            continue;
-        }
-
-        Result = CM_Open_DevNode_Key(Node, KEY_QUERY_VALUE, 0, RegDisposition_OpenExisting,
-                                    &Driver, CM_REGISTRY_SOFTWARE);
-        if (Result != CR_SUCCESS)
-            return CM_MapCrToWin32Err(Result, ERROR_GEN_FAILURE);
-        Error = RegGetValueW(Driver, NULL, L"InfPath", RRF_RT_REG_SZ, NULL, Inf, &InfSize);
-        RegCloseKey(Driver);
-        return Error;
+        return ERROR_NOT_FOUND;
     }
-
-    return ERROR_NOT_FOUND;
+    return ERROR_SUCCESS;
 }
 
 static DWORD
-FindBootDriverInf(
-    _In_ ULONG DiskNumber,
-    _In_ PCWSTR Service,
+ReadServiceInf(
+    _In_ DEVINST Node,
     _Out_writes_bytes_(InfSize) PWSTR Inf,
     _In_ DWORD InfSize)
+{
+    HKEY Driver;
+    LONG Error;
+
+    if (CM_Open_DevNode_Key(Node, KEY_QUERY_VALUE, 0, RegDisposition_OpenExisting,
+                            &Driver, CM_REGISTRY_SOFTWARE) != CR_SUCCESS)
+        return ERROR_GEN_FAILURE;
+    Error = RegGetValueW(Driver, NULL, L"InfPath", RRF_RT_REG_SZ, NULL, Inf, &InfSize);
+    RegCloseKey(Driver);
+    return Error;
+}
+
+static DWORD
+FindBootDiskDriver(
+    _In_ ULONG DiskNumber,
+    _Out_writes_(ServiceSize) PWSTR Service,
+    _In_ DWORD ServiceSize,
+    _Out_ PDEVINST DevInst)
 {
     SP_DEVICE_INTERFACE_DATA Interface = { sizeof(Interface) };
     SP_DEVINFO_DATA Device = { sizeof(Device) };
@@ -88,8 +87,8 @@ FindBootDriverInf(
     HDEVINFO Devices;
     DWORD Index, Size, Error;
     BOOL Matches;
+    DEVINST Node, Parent;
 
-    Inf[0] = UNICODE_NULL;
     Devices = SetupDiGetClassDevsW(&GUID_DEVINTERFACE_DISK, NULL, NULL,
                                    DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (Devices == INVALID_HANDLE_VALUE)
@@ -115,7 +114,17 @@ FindBootDriverInf(
         HeapFree(ProcessHeap, 0, Detail);
         if (Matches)
         {
-            Error = ReadControllerInf(Device.DevInst, Service, Inf, InfSize);
+            Node = Device.DevInst;
+            while (CM_Get_Parent(&Parent, Node, 0) == CR_SUCCESS)
+            {
+                Node = Parent;
+                if (ReadDeviceService(Node, Service, ServiceSize) == ERROR_SUCCESS)
+                {
+                    *DevInst = Node;
+                    Error = ERROR_SUCCESS;
+                    break;
+                }
+            }
             break;
         }
     }
@@ -123,6 +132,7 @@ FindBootDriverInf(
     SetupDiDestroyDeviceInfoList(Devices);
     return Error;
 }
+
 
 static LONG
 CopyDriverKey(
@@ -446,18 +456,16 @@ InstallBootDiskDriver(
     DWORD Size, Start, Type;
     LONG Error;
     NTSTATUS Status;
+    DEVINST DevInst;
 
-    if (!Disk->DriverName.Length)
+    Error = FindBootDiskDriver(Disk->DiskNumber, Service, ARRAYSIZE(Service), &DevInst);
+    if (Error == ERROR_NOT_FOUND)
         return ERROR_SUCCESS;
-    if (Disk->DriverName.Length % sizeof(WCHAR) ||
-        Disk->DriverName.Length / sizeof(WCHAR) >= ARRAYSIZE(Service))
-        return ERROR_INVALID_DATA;
-    if (FAILED(StringCchCopyNW(Service, ARRAYSIZE(Service), Disk->DriverName.Buffer,
-                                Disk->DriverName.Length / sizeof(WCHAR))) ||
-        wcslen(Service) != Disk->DriverName.Length / sizeof(WCHAR) ||
-        wcspbrk(Service, L"\\/:"))
-        return ERROR_INVALID_DATA;
-    StringCchPrintfW(ServicePath, ARRAYSIZE(ServicePath), L"CurrentControlSet\\Services\\%s", Service);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    if (FAILED(StringCchPrintfW(ServicePath, ARRAYSIZE(ServicePath),
+                                L"CurrentControlSet\\Services\\%s", Service)))
+        return ERROR_BUFFER_OVERFLOW;
 
     InitializeObjectAttributes(&Attributes, &SystemName, OBJ_CASE_INSENSITIVE, NULL, NULL);
     Status = NtOpenKey(&TargetSystem, KEY_READ | KEY_WRITE, &Attributes);
@@ -487,19 +495,23 @@ InstallBootDiskDriver(
         goto Cleanup;
     if (Type != SERVICE_KERNEL_DRIVER || Start != SERVICE_BOOT_START)
     {
+        DPRINT1("Boot disk driver %S is not a boot-start kernel driver\n", Service);
         Error = ERROR_NOT_SUPPORTED;
         goto Cleanup;
     }
 
-    Error = GetTargetDriverImage(SourceService, Service, TargetRoot, ImagePath);
+    Error = ReadServiceInf(DevInst, Inf, sizeof(Inf));
     if (Error != ERROR_SUCCESS)
         goto Cleanup;
-    Error = FindBootDriverInf(Disk->DiskNumber, Service, Inf, sizeof(Inf));
+    Error = GetTargetDriverImage(SourceService, Service, TargetRoot, ImagePath);
     if (Error != ERROR_SUCCESS)
         goto Cleanup;
     Error = CopyBootDriverPackage(LiveSystem, TargetSystem, Inf, Service);
     if (Error != ERROR_SUCCESS)
+    {
+        DPRINT1("Refusing boot disk driver package %S for service %S: %lu\n", Inf, Service, Error);
         goto Cleanup;
+    }
 
     Error = RegCreateKeyExW(TargetSystem, ServicePath, 0, NULL, 0, KEY_ALL_ACCESS,
                             NULL, &TargetService, NULL);
