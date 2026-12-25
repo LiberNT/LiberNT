@@ -30,6 +30,9 @@ START_TEST(chkdsk)
     CheckCase(L"Q: /?", 3, TRUE);
     CheckCase(L"x /?", 3, TRUE);
     CheckCase(L"/? /Z", 3, FALSE);
+    CheckCase(L"/? /Vextra", 3, FALSE);
+    CheckCase(L"/Vextra /?", 3, FALSE);
+    CheckCase(L"x", 3, FALSE);
     CheckCase(L"/Z", 3, FALSE);
     CheckCase(L"/Z /?", 3, FALSE);
     CheckCase(L"-?", 3, FALSE);

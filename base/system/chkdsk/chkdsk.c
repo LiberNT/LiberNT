@@ -141,6 +141,8 @@ static int
 ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
 {
     int i;
+    int driveIndex = 0;
+    int extraOperand = 0;
     BOOLEAN gotFix = FALSE;
     BOOLEAN gotVerbose = FALSE;
     BOOLEAN gotClean = FALSE;
@@ -163,7 +165,7 @@ ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
                 {
                     case L'F': case L'f':
                     {
-                        if (gotFix) return i;
+                        if (argv[i][2] != UNICODE_NULL || gotFix) return i;
                         FixErrors = TRUE;
                         gotFix = TRUE;
                         break;
@@ -171,7 +173,7 @@ ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
 
                     case L'V': case L'v':
                     {
-                        if (gotVerbose) return i;
+                        if (argv[i][2] != UNICODE_NULL || gotVerbose) return i;
                         Verbose = TRUE;
                         gotVerbose = TRUE;
                         break;
@@ -179,7 +181,7 @@ ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
 
                     case L'R': case L'r':
                     {
-                        if (gotFix) return i;
+                        if (argv[i][2] != UNICODE_NULL || gotFix) return i;
                         ScanSectors = TRUE;
                         gotFix = TRUE;
                         break;
@@ -187,7 +189,7 @@ ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
 
                     case L'C': case L'c':
                     {
-                        if (gotClean) return i;
+                        if (argv[i][2] != UNICODE_NULL || gotClean) return i;
                         SkipClean = TRUE;
                         gotClean = TRUE;
                         break;
@@ -200,13 +202,38 @@ ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
 
             default:
             {
-                if (Drive) return i;
-
-                Drive = argv[i];
+                if (Drive)
+                {
+                    if (!extraOperand)
+                        extraOperand = i;
+                }
+                else
+                {
+                    Drive = argv[i];
+                    driveIndex = i;
+                }
                 break;
             }
         }
     }
+
+    if (*ShowUsage)
+        return 0;
+
+    if (Drive)
+    {
+        size_t length = wcslen(Drive);
+        BOOLEAN driveLetter = (Drive[0] >= L'A' && Drive[0] <= L'Z') ||
+                              (Drive[0] >= L'a' && Drive[0] <= L'z');
+
+        if (length < 2 || length >= ARRAYSIZE(CurrentDirectory) ||
+            !driveLetter || Drive[1] != L':')
+        {
+            return driveIndex;
+        }
+    }
+    if (extraOperand)
+        return extraOperand;
     return 0;
 }
 
