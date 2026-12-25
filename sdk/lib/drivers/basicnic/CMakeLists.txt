@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    dwmac.c
     e100.c
     e1000.c
     basicnic.c

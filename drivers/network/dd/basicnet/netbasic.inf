@@ -19,6 +19,8 @@ DefaultDestDir = 12
 
 ; Only compatible IDs, so that any driver made for the adapter ranks above this one.
 [BasicMfg]
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_0014&DEV_7A13
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_1F0A&DEV_6801
 %BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_10EC&DEV_8125
 %BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_10EC&DEV_8136
 %BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_10EC&DEV_8161
