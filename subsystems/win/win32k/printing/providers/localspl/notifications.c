@@ -126,7 +126,7 @@ _GetPrinterField(PLOCAL_PRINTER pPrinter, PPRINTER_NOTIFY_INFO_DATA pData, PWSTR
             break;
 
         case PRINTER_NOTIFY_FIELD_CJOBS:
-            _SetDwordData(pData, pPrinter->JobList.NodeCount);
+            _SetDwordData(pData, CountVisibleJobs(pPrinter));
             break;
 
         /* TODO: The local spooler has no share name, separator file, parameters, status string or directory object for a printer */
@@ -366,6 +366,7 @@ NotifyChange(DWORD fdwChange, PLOCAL_PRINTER pPrinter, DWORD dwPrinterFields, PL
     ASSERT(pJob || !dwJobFields);
     ASSERT(!pJob || pJob->pPrinter == pPrinter);
 
+    EnterCriticalSection(&PrinterListLock);
     EnterCriticalSection(&ListenerLock);
 
     for (pEntry = ListenerList.Flink; pEntry != &ListenerList; pEntry = pEntry->Flink)
@@ -388,6 +389,7 @@ NotifyChange(DWORD fdwChange, PLOCAL_PRINTER pPrinter, DWORD dwPrinterFields, PL
     }
 
     LeaveCriticalSection(&ListenerLock);
+    LeaveCriticalSection(&PrinterListLock);
 }
 
 static PLOCAL_LISTENER
@@ -532,7 +534,7 @@ _CountBits(DWORD dwBits)
 static DWORD
 _CountPrinterData(PLOCAL_PRINTER pPrinter, PLOCAL_LISTENER pListener)
 {
-    return _CountBits(pListener->dwPrinterFields) + pPrinter->JobList.NodeCount * _CountBits(pListener->dwJobFields);
+    return _CountBits(pListener->dwPrinterFields) + CountVisibleJobs(pPrinter) * _CountBits(pListener->dwJobFields);
 }
 
 static BOOL
@@ -540,7 +542,6 @@ _SendPrinter(PPRINTER_NOTIFY_INFO pInfo, DWORD cCapacity, PLOCAL_PRINTER pPrinte
 {
     PSKIPLIST_NODE pNode;
 
-    /* FIXME: The printer and job lists have no lock, so this only stops at entries added since they were counted */
     if (cCapacity - pInfo->Count < _CountPrinterData(pPrinter, pListener))
         return FALSE;
 
@@ -549,7 +550,12 @@ _SendPrinter(PPRINTER_NOTIFY_INFO pInfo, DWORD cCapacity, PLOCAL_PRINTER pPrinte
 
     for (pNode = pPrinter->JobList.Head.Next[0]; pNode; pNode = pNode->Next[0])
     {
-        if (!_SendJobFields(NULL, pInfo, (PLOCAL_JOB)pNode->Element, pListener->dwJobFields))
+        PLOCAL_JOB pJob = (PLOCAL_JOB)pNode->Element;
+
+        if (IsJobHiddenForDeletion(pJob))
+            continue;
+
+        if (!_SendJobFields(NULL, pInfo, pJob, pListener->dwJobFields))
             return FALSE;
     }
 
@@ -581,6 +587,9 @@ LocalRefreshPrinterChangeNotification(HANDLE hPrinter, DWORD Reserved, PVOID pvR
         return FALSE;
     }
 
+    /* PrinterListLock is recursive here; ListenerLock is never taken after it. */
+    EnterCriticalSection(&PrinterListLock);
+
     if (Listener.pPrinter)
     {
         cData = _CountPrinterData(Listener.pPrinter, &Listener);
@@ -593,7 +602,10 @@ LocalRefreshPrinterChangeNotification(HANDLE hPrinter, DWORD Reserved, PVOID pvR
 
     pInfo = RouterAllocPrinterNotifyInfo(cData);
     if (!pInfo)
+    {
+        LeaveCriticalSection(&PrinterListLock);
         return FALSE;
+    }
 
     if (Listener.pPrinter)
     {
@@ -609,6 +621,7 @@ LocalRefreshPrinterChangeNotification(HANDLE hPrinter, DWORD Reserved, PVOID pvR
         AppendPrinterNotifyInfoData(pInfo, NULL, 0);
 
     *ppInfo = pInfo;
+    LeaveCriticalSection(&PrinterListLock);
     SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
