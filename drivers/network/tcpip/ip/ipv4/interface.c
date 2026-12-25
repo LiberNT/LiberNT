@@ -3,6 +3,10 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     IPv4 interface selection, address lifetimes and duplicate address detection
  * COPYRIGHT:   Copyright 2026 LiberNT
+ *
+ * Original file: drivers/network/tcpip/ip/network/interface.c
+ * COPYRIGHT:   See COPYING in the top level directory
+ * PROGRAMMERS: Art Yerkes
  */
 
 #include "precomp.h"

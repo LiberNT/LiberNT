@@ -4,6 +4,7 @@
  * PURPOSE:     Kernel synchronization types for lwIP
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
+/* ReactOS-Specific lwIP binding header - by Cameron Gutman */
 
 #pragma once
 

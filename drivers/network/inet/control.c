@@ -3,6 +3,10 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Network configuration, change notifications and IP helper requests
  * COPYRIGHT:   Copyright 2026 LiberNT
+ *
+ * Original file: drivers/network/tcpip/tcpip/main.c
+ * COPYRIGHT:   See COPYING in the top level directory
+ * PROGRAMMERS: Casper S. Hornstrup (chorns@users.sourceforge.net)
  */
 
 #include "precomp.h"

@@ -3,6 +3,11 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Stream endpoint lifetime, transport startup and socket queries
  * COPYRIGHT:   Copyright 2026 LiberNT
+ *
+ * Original file: drivers/network/tcpip/ip/transport/tcp/tcp.c
+ * COPYRIGHT:   See COPYING in the top level directory
+ * PROGRAMMERS: Casper S. Hornstrup (chorns@users.sourceforge.net)
+ *              Art Yerkes (arty@users.sf.net)
  */
 
 #include "precomp.h"

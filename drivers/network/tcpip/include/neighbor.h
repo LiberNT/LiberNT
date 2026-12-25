@@ -3,6 +3,9 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     IPv4 neighbor and pending packet ownership
  * COPYRIGHT:   Copyright 2026 LiberNT
+ *
+ * Original file: drivers/network/tcpip/include/neighbor.h
+ * COPYRIGHT:   See COPYING in the top level directory
  */
 
 #pragma once
