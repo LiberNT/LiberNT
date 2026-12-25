@@ -524,7 +524,10 @@ USBSTOR_HandleQueryProperty(
     DPRINT("USBSTOR_HandleQueryProperty\n");
 
     IoStack = IoGetCurrentIrpStackLocation(Irp);
-    ASSERT(IoStack->Parameters.DeviceIoControl.InputBufferLength >= sizeof(STORAGE_PROPERTY_QUERY));
+    if (IoStack->Parameters.DeviceIoControl.InputBufferLength < sizeof(STORAGE_PROPERTY_QUERY))
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
     ASSERT(Irp->AssociatedIrp.SystemBuffer);
 
     PropertyQuery = (PSTORAGE_PROPERTY_QUERY)Irp->AssociatedIrp.SystemBuffer;
@@ -655,11 +658,15 @@ USBSTOR_HandleQueryProperty(
 
         DPRINT("USBSTOR_HandleQueryProperty StorageAdapterProperty OutputBufferLength %lu\n", IoStack->Parameters.DeviceIoControl.OutputBufferLength);
 
+        if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(STORAGE_DESCRIPTOR_HEADER))
+        {
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+
         if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(STORAGE_ADAPTER_DESCRIPTOR_WIN8))
         {
             // buffer too small
             DescriptorHeader = (PSTORAGE_DESCRIPTOR_HEADER)Irp->AssociatedIrp.SystemBuffer;
-            ASSERT(IoStack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(STORAGE_DESCRIPTOR_HEADER));
 
             // return required size
             DescriptorHeader->Version = sizeof(STORAGE_ADAPTER_DESCRIPTOR_WIN8);
@@ -762,51 +769,43 @@ USBSTOR_HandleDeviceControl(
             break;
         case IOCTL_SCSI_GET_CAPABILITIES:
         {
-            PIO_SCSI_CAPABILITIES Capabilities;
+            PIO_SCSI_CAPABILITIES Capabilities = Irp->AssociatedIrp.SystemBuffer;
 
-            // Legacy port capability query
-            if (IoStack->Parameters.DeviceIoControl.OutputBufferLength == sizeof(PVOID))
+            if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Capabilities))
             {
-                Capabilities = *((PVOID *)Irp->AssociatedIrp.SystemBuffer) = ExAllocatePoolWithTag(NonPagedPool,
-                                                                                                   sizeof(IO_SCSI_CAPABILITIES),
-                                                                                                   USB_STOR_TAG);
-                Irp->IoStatus.Information = sizeof(PVOID);
-            }
-            else
-            {
-                Capabilities = Irp->AssociatedIrp.SystemBuffer;
-                Irp->IoStatus.Information = sizeof(IO_SCSI_CAPABILITIES);
+                Status = STATUS_BUFFER_TOO_SMALL;
+                break;
             }
 
-            if (Capabilities)
-            {
-                Capabilities->MaximumTransferLength = USBSTOR_FdoFromDevice(DeviceObject)->MaxTransferLength;
-                Capabilities->MaximumPhysicalPages = USBSTOR_MaxPhysicalPages(USBSTOR_FdoFromDevice(DeviceObject));
-                Capabilities->SupportedAsynchronousEvents = 0;
-                Capabilities->AlignmentMask = 0;
-                Capabilities->TaggedQueuing = FALSE;
-                Capabilities->AdapterScansDown = FALSE;
-                Capabilities->AdapterUsesPio = FALSE;
-                Status = STATUS_SUCCESS;
-            }
-            else
-            {
-                Status = STATUS_INSUFFICIENT_RESOURCES;
-            }
+            RtlZeroMemory(Capabilities, sizeof(*Capabilities));
+            Capabilities->Length = sizeof(*Capabilities);
+            Capabilities->MaximumTransferLength = USBSTOR_FdoFromDevice(DeviceObject)->MaxTransferLength;
+            Capabilities->MaximumPhysicalPages = USBSTOR_MaxPhysicalPages(USBSTOR_FdoFromDevice(DeviceObject));
+            Irp->IoStatus.Information = sizeof(*Capabilities);
+            Status = STATUS_SUCCESS;
 
             break;
         }
         case IOCTL_SCSI_GET_INQUIRY_DATA:
         {
+            const ULONG ReplyLength = sizeof(SCSI_ADAPTER_BUS_INFO) + FIELD_OFFSET(SCSI_INQUIRY_DATA, InquiryData) + sizeof(INQUIRYDATA);
+
             PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
             ASSERT(PDODeviceExtension);
             ASSERT(PDODeviceExtension->Common.IsFDO == FALSE);
+
+            if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < ReplyLength)
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
 
             // get parameters
             BusInfo = Irp->AssociatedIrp.SystemBuffer;
             ScsiInquiryData = (PSCSI_INQUIRY_DATA)(BusInfo + 1);
             InquiryData = (PINQUIRYDATA)ScsiInquiryData->InquiryData;
 
+            RtlZeroMemory(BusInfo, ReplyLength);
 
             BusInfo->NumberOfBuses = 1;
             BusInfo->BusData[0].NumberOfLogicalUnits = 1; //FIXME
@@ -821,13 +820,12 @@ USBSTOR_HandleDeviceControl(
             ScsiInquiryData->NextInquiryDataOffset = 0;
 
             // Note: INQUIRYDATA structure is larger than INQUIRYDATABUFFERSIZE
-            RtlZeroMemory(InquiryData, sizeof(INQUIRYDATA));
             RtlCopyMemory(InquiryData, &PDODeviceExtension->InquiryData, sizeof(PDODeviceExtension->InquiryData));
 
             InquiryData->Versions = 0x04;
             InquiryData->ResponseDataFormat = 0x02; // some devices set this to 1
 
-            Irp->IoStatus.Information = sizeof(SCSI_ADAPTER_BUS_INFO) + sizeof(SCSI_INQUIRY_DATA) + sizeof(INQUIRYDATA) - 1;
+            Irp->IoStatus.Information = ReplyLength;
             Status = STATUS_SUCCESS;
 
             break;
@@ -835,6 +833,12 @@ USBSTOR_HandleDeviceControl(
         case IOCTL_SCSI_GET_ADDRESS:
         {
             PSCSI_ADDRESS Address = Irp->AssociatedIrp.SystemBuffer;
+
+            if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Address))
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
 
             Address->Length = sizeof(SCSI_ADDRESS);
             Address->PortNumber = 0;
