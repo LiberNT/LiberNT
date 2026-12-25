@@ -162,6 +162,7 @@ LxNsCreate(
                 LxFree(Ns);
                 return NULL;
             }
+            MpInitializeManagers(Ns->Net.MptcpPolicy);
             KeInitializeSpinLock(&Ns->Net.MptcpPolicy->Lock);
             Ns->Net.MptcpPolicy->References = 1;
             WriteULongRelease(&Ns->Net.MptcpPolicy->Value, 2);

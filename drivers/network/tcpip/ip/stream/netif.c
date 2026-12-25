@@ -279,7 +279,7 @@ MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local, u32_t
             const ip_addr_t *Candidate = netif_ip_addr4(Netif);
 
             if (!ip_addr_isany(Candidate) && !ip_addr_isloopback(Candidate) &&
-                !ip_addr_cmp(Candidate, &Owner->local_ip) && !Position--)
+                (Interface || !ip_addr_cmp(Candidate, &Owner->local_ip)) && !Position--)
             {
                 *Local = *Candidate;
                 return 1;
@@ -293,7 +293,7 @@ MpTcpAlternate(struct tcp_pcb *Owner, unsigned Position, ip_addr_t *Local, u32_t
 
                 if (!ip6_addr_ispreferred(netif_ip6_addr_state(Netif, i)) ||
                     ip6_addr_islinklocal(ip_2_ip6(Candidate)) || ip_addr_isloopback(Candidate) ||
-                    ip_addr_cmp(Candidate, &Owner->local_ip))
+                    (!Interface && ip_addr_cmp(Candidate, &Owner->local_ip)))
                     continue;
                 if (!Position--)
                 {

@@ -84,6 +84,8 @@ typedef enum _LX_NET_SYSCTL
     LxNetConfAllTag,
     LxNetConfDefaultTag,
     LxNetConfLoTag,
+    LxNetPmType,
+    LxNetPathManager,
     LX_NET_SYSCTL_COUNT
 } LX_NET_SYSCTL;
 

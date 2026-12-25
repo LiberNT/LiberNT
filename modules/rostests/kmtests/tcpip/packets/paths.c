@@ -271,6 +271,8 @@ enum
     ResidualWindow,
     SmallerPath,
     CumulativeFin,
+    DaemonPaths,
+    DaemonPromote,
     SplitPrimary,
     SplitJoined,
     CorruptJoined,
@@ -497,14 +499,17 @@ ExercisePaths(unsigned Scenario)
     tcp_accept(Listener, Accept);
     Client = tcp_new();
     REQUIRE(Client && MpTcpConnect(Client, Scenario == 8));
-    if (Scenario == LimitPaths || Scenario == ManagedPaths || Scenario == SignalPaths)
+    if (Scenario == LimitPaths || Scenario == ManagedPaths || Scenario == SignalPaths || Scenario == DaemonPaths || Scenario == DaemonPromote)
     {
+        int Userspace = Scenario == DaemonPaths || Scenario == DaemonPromote;
+
         Policy = ExAllocatePoolZero(NonPagedPool, sizeof(*Policy), 'lPtM');
         REQUIRE(Policy != NULL);
         KeInitializeSpinLock(&Policy->Lock);
         Policy->References = 1;
-        MpTcpSetPolicy(Listener, Policy);
-        MpTcpSetPolicy(Client, Policy);
+        MpInitializeManagers(Policy);
+        MpTcpSetPolicy(Listener, Policy, Userspace);
+        MpTcpSetPolicy(Client, Policy, Userspace);
     }
     REQUIRE(tcp_bind(Client, &Local, 0) == ERR_OK);
     Port = Client->local_port;
@@ -584,6 +589,84 @@ ExercisePaths(unsigned Scenario)
         Scenario == CorruptPrefix || Scenario == LostInfinite)
     {
         CheckSegments(Server, Scenario);
+        goto Cleanup;
+    }
+    if (Scenario == DaemonPaths || Scenario == DaemonPromote)
+    {
+        MP_SOCKET_INFO Snapshot;
+        MP_COMMAND Request = {0};
+        MP_POLICY Foreign = {0};
+        unsigned Steps;
+
+        Alternatives = 2;
+        MpTcpSnapshot(Client, &Snapshot);
+        REQUIRE(Snapshot.Count == 1);
+        Request.Token = Snapshot.Token;
+        Request.Policy = &Foreign;
+        Request.Command = MpPmAnnounce;
+        Request.Local.Id = 47;
+        Request.Local.Interface = Request.Local.NtIndex = 42;
+        Request.Local.Flags = MP_ENDPOINT_SIGNAL;
+        RtlCopyMemory(Request.Local.Address, "\xc0\x00\x02\x0b", 4);
+        REQUIRE(!MpTcpManage(&Request) && !Count);
+        Request.Policy = Policy;
+        REQUIRE(MpTcpManage(&Request) && Count == 1 && Option(0, 3, 16));
+        REQUIRE(MpTcpManage(&Request) && Count == 1);
+        Deliver(0);
+        REQUIRE(Count == 1 && Option(0, 3, 8));
+        Deliver(0);
+        MpTcpTimer(Server);
+        REQUIRE(!Count);
+        Request.Command = MpPmRemove;
+        REQUIRE(MpTcpManage(&Request) && Count == 1 && Option(0, 4, 4));
+        REQUIRE(!MpTcpManage(&Request));
+        Deliver(0);
+        REQUIRE(!Count);
+        Request.Command = MpPmCreate;
+        Request.Local.Flags = MP_ENDPOINT_BACKUP;
+        RtlCopyMemory(Request.Remote.Address, "\xc0\x00\x02\x02", 4);
+        Request.Remote.Port = 443;
+        REQUIRE(MpTcpManage(&Request));
+        REQUIRE(Count == 1 && Option(0, 1, 12) && (OptionBytes(0, 1, 12)[2] & 1));
+        for (Steps = 0; Count && Steps < 16; ++Steps)
+            Deliver(0);
+        MpTcpSnapshot(Client, &Snapshot);
+        REQUIRE(!Count && Snapshot.Count == 2 && Ports == 1);
+        Request.Command = MpPmDestroy;
+        Request.Local.Port = Port;
+        if (Scenario == DaemonPromote)
+        {
+            RtlCopyMemory(Request.Local.Address, "\xc0\x00\x02\x01", 4);
+            REQUIRE(MpTcpManage(&Request));
+            MpTcpSnapshot(Client, &Snapshot);
+            REQUIRE(Snapshot.Count == 1 && Snapshot.Paths[0].Id != 1);
+            Request.Command = MpPmRemove;
+            ok(!MpTcpManage(&Request), "removed the last usable owner\n");
+            MpTcpSnapshot(Client, &Snapshot);
+            ok(Snapshot.Count == 1, "owner was retired\n");
+            goto Cleanup;
+        }
+        REQUIRE(!MpTcpManage(&Request));
+        Request.Local.Port = lwip_ntohs(Snapshot.Paths[1].LocalPort);
+        REQUIRE(MpTcpManage(&Request) && !Ports);
+        REQUIRE(!MpTcpManage(&Request));
+        for (Steps = 0; Count && Steps < 16; ++Steps)
+            Deliver(0);
+        MpTcpSnapshot(Client, &Snapshot);
+        REQUIRE(!Count && Snapshot.Count == 1);
+        Request.Command = MpPmCreate;
+        Request.Local.Id = 0;
+        Request.Local.Port = 0;
+        Request.Local.Interface = Request.Local.NtIndex = 0;
+        RtlCopyMemory(Request.Local.Address, "\xc0\x00\x02\x01", 4);
+        REQUIRE(MpTcpManage(&Request));
+        REQUIRE(Count == 1 && Option(0, 1, 12));
+        ok(OptionBytes(0, 1, 12)[2] & 1, "primary address lost backup flag\n");
+        for (Steps = 0; Count && Steps < 16; ++Steps)
+            Deliver(0);
+        REQUIRE(!Count);
+        Request.Local.Interface = Request.Local.NtIndex = 42;
+        ok(!MpTcpManage(&Request), "primary address accepted on wrong interface\n");
         goto Cleanup;
     }
     if (Scenario == SignalPaths)
@@ -1186,5 +1269,7 @@ TestMptcpPackets(void)
     ExercisePaths(SmallerPath);
     ExercisePaths(LostInfinite);
     ExercisePaths(CumulativeFin);
+    ExercisePaths(DaemonPaths);
+    ExercisePaths(DaemonPromote);
     InterlockedExchange(&Busy, 0);
 }

@@ -77,6 +77,7 @@ struct _MP_PRIMARY
 {
     MP_CONNECTION Connection;
     MP_POLICY *Policy;
+    u8_t Userspace;
     MP_COVERAGE Coverage;
     uint64_t Retransmitted;
     u32_t Retransmits;

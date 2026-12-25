@@ -65,6 +65,9 @@
 #define LX_MPTCP_PM_FLUSH_ADDRS     4
 #define LX_MPTCP_PM_SET_FLAGS       7
 #define LX_MPTCP_PM_ADDR            1
+#define LX_MPTCP_PM_TOKEN           4
+#define LX_MPTCP_PM_LOCAL_ID        5
+#define LX_MPTCP_PM_REMOTE          6
 #define LX_MPTCP_ADDR_FAMILY        1
 #define LX_MPTCP_ADDR_ID            2
 #define LX_MPTCP_ADDR_V4            3
@@ -1546,13 +1549,13 @@ LxNlNestEnd(PLX_NL_BUILDER Builder, ULONG Start)
 
 static
 LONG
-LxNlParseEndpoint(PUCHAR Data, ULONG Length, MP_ENDPOINT *Endpoint)
+LxNlParseEndpoint(PUCHAR Data, ULONG Length, MP_ENDPOINT *Endpoint, ULONG Attribute)
 {
     USHORT Family = 0;
     ULONG Seen = 0, AddressSize = 0;
 
     if (Length < 4 || *(PUSHORT)Data < 4 || LX_NL_ALIGN(*(PUSHORT)Data) != Length ||
-        (*(PUSHORT)(Data + 2) & 0x3fff) != LX_MPTCP_PM_ADDR)
+        (*(PUSHORT)(Data + 2) & 0x3fff) != Attribute)
         return -LX_EINVAL;
     Length = *(PUSHORT)Data - 4;
     Data += 4;
@@ -1643,6 +1646,21 @@ LxNlEmitEndpoint(PLX_NL_BUILDER Builder, PLX_NLMSGHDR Request, MP_ENDPOINT *Endp
 
 static
 LONG
+LxNlResolveInterface(PLX_NS Ns, MP_ENDPOINT *Endpoint)
+{
+    PLX_NL_STATE State = LxNlSnapshot(Ns);
+
+    if (!State)
+        return -LX_ENOMEM;
+    for (ULONG i = 0; i < State->LinkCount; ++i)
+        if (State->Links[i].Index == Endpoint->Interface)
+            Endpoint->NtIndex = State->Links[i].NtIndex;
+    LxNlFreeState(State);
+    return Endpoint->NtIndex ? 0 : -LX_ENODEV;
+}
+
+static
+LONG
 LxNlEndpoints(PLX_NL_BUILDER Builder, PLX_NLMSGHDR Request, PBOOLEAN Replied)
 {
     PLX_NS Ns = Builder->Socket->NetNs;
@@ -1671,7 +1689,7 @@ LxNlEndpoints(PLX_NL_BUILDER Builder, PLX_NLMSGHDR Request, PBOOLEAN Replied)
     }
     if (!Dump && Command != LX_MPTCP_PM_FLUSH_ADDRS)
     {
-        Family = LxNlParseEndpoint((PUCHAR)(Header + 1), Length, &Endpoint);
+        Family = LxNlParseEndpoint((PUCHAR)(Header + 1), Length, &Endpoint, LX_MPTCP_PM_ADDR);
         if (Family < 0)
             return Family;
     }
@@ -1701,16 +1719,9 @@ LxNlEndpoints(PLX_NL_BUILDER Builder, PLX_NLMSGHDR Request, PBOOLEAN Replied)
             return -LX_EINVAL;
         if (Endpoint.Interface)
         {
-            PLX_NL_STATE State = LxNlSnapshot(Ns);
-
-            if (!State)
-                return -LX_ENOMEM;
-            for (i = 0; i < State->LinkCount; ++i)
-                if (State->Links[i].Index == Endpoint.Interface)
-                    Endpoint.NtIndex = State->Links[i].NtIndex;
-            LxNlFreeState(State);
-            if (!Endpoint.NtIndex)
-                return -LX_ENODEV;
+            Error = LxNlResolveInterface(Ns, &Endpoint);
+            if (Error)
+                return Error;
         }
     }
     KeWaitForSingleObject(&Ns->Net.EndpointLock, Executive, KernelMode, FALSE, NULL);
@@ -1854,6 +1865,81 @@ LxNlEmitControlFamily(
 
 static
 LONG
+LxNlManagePath(PLX_NS Ns, UCHAR Command, PUCHAR Data, ULONG Length)
+{
+    PLX_THREAD Thread = LxCurrentThread();
+    MP_COMMAND Request = {0};
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Tcp");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE Tcp;
+    NTSTATUS Status;
+    LONG Local = 0, Remote = 0;
+    ULONG Seen = 0;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Thread || !LxNsCapable(Thread->Process, LxNsOwner(Ns), LX_CAP_NET_ADMIN))
+        return -LX_EPERM;
+    Request.Policy = Ns->Net.MptcpPolicy;
+    Request.Command = Command;
+    while (Length)
+    {
+        ULONG Size, Type;
+
+        if (Length < 4)
+            return -LX_EINVAL;
+        Size = *(PUSHORT)Data;
+        Type = *(PUSHORT)(Data + 2) & 0x3fff;
+        if (Size < 4 || LX_NL_ALIGN(Size) > Length || Type > LX_MPTCP_PM_REMOTE || (Seen & (1UL << Type)))
+            return -LX_EINVAL;
+        Seen |= 1UL << Type;
+        if (Type == LX_MPTCP_PM_TOKEN && Size == 8)
+            RtlCopyMemory(&Request.Token, Data + 4, sizeof(Request.Token));
+        else if (Command == MpPmRemove)
+        {
+            if (Type != LX_MPTCP_PM_LOCAL_ID || Size != 5)
+                return -LX_EINVAL;
+            Request.Local.Id = Data[4];
+        }
+        else if (Type == LX_MPTCP_PM_ADDR)
+        {
+            Local = LxNlParseEndpoint(Data, LX_NL_ALIGN(Size), &Request.Local, Type);
+            if (Local < 0)
+                return Local;
+        }
+        else if (Type == LX_MPTCP_PM_REMOTE && (Command == MpPmCreate || Command == MpPmDestroy))
+        {
+            Remote = LxNlParseEndpoint(Data, LX_NL_ALIGN(Size), &Request.Remote, Type);
+            if (Remote < 0)
+                return Remote;
+        }
+        else
+            return -LX_EINVAL;
+        Data += LX_NL_ALIGN(Size);
+        Length -= LX_NL_ALIGN(Size);
+    }
+    if (!(Seen & (1UL << LX_MPTCP_PM_TOKEN)) || (Command == MpPmRemove ? !(Seen & (1UL << LX_MPTCP_PM_LOCAL_ID)) : !Local))
+        return -LX_EINVAL;
+    if ((Command == MpPmCreate || Command == MpPmDestroy) && (Remote != Local || !Request.Remote.Port))
+        return -LX_EINVAL;
+    if (Request.Local.Interface)
+    {
+        LONG Error = LxNlResolveInterface(Ns, &Request.Local);
+
+        if (Error)
+            return Error;
+    }
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&Tcp, GENERIC_READ | SYNCHRONIZE, &Attributes, &Iosb, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (!NT_SUCCESS(Status))
+        return -LX_ENODEV;
+    Status = ZwDeviceIoControlFile(Tcp, NULL, NULL, NULL, &Iosb, IOCTL_LIBERNT_MPTCP_MANAGE, &Request, sizeof(Request), NULL, 0);
+    ZwClose(Tcp);
+    return NT_SUCCESS(Status) ? 0 : -LX_EINVAL;
+}
+
+static
+LONG
 LxNlMptcp(
     _Inout_ PLX_NL_BUILDER Builder,
     _In_ PLX_NLMSGHDR Request,
@@ -1875,6 +1961,8 @@ LxNlMptcp(
         return LxNlEndpoints(Builder, Request, Replied);
     if ((Request->Flags & LX_NLM_F_DUMP) == LX_NLM_F_DUMP)
         return -LX_EOPNOTSUPP;
+    if (Header->Command >= MpPmAnnounce && Header->Command <= MpPmDestroy)
+        return LxNlManagePath(Ns, Header->Command, Attribute, Remaining);
     if (Header->Command == LX_MPTCP_PM_GET_LIMITS)
     {
         Limits = MpPolicyRead(Ns->Net.MptcpPolicy);

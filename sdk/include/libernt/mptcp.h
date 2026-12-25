@@ -14,6 +14,7 @@
 
 #define IOCTL_LIBERNT_MPTCP_QUERY _TCP_CTL_CODE(0x814, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_LIBERNT_MPTCP_LIMITS _TCP_CTL_CODE(0x815, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_LIBERNT_MPTCP_MANAGE _TCP_CTL_CODE(0x816, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define LIBERNT_MPTCP_PATHS 4
 
 typedef struct _MP_LIMITS
@@ -81,8 +82,15 @@ typedef struct _MP_OBSERVER
     void (*Notify)(struct _MP_OBSERVER *, const MP_EVENT *);
 } MP_OBSERVER;
 
+typedef struct _MP_MANAGER
+{
+    struct _MP_POLICY *Policy;
+    uint8_t Userspace;
+} MP_MANAGER;
+
 typedef struct _MP_POLICY
 {
+    MP_MANAGER Managers[2];
 #ifdef _WDMDDK_
     volatile LONG References;
     volatile ULONG Value;
@@ -136,7 +144,34 @@ typedef struct _MP_POLICY_BINDING
 {
     MP_POLICY *Policy;
     uint8_t JoinOnly;
+    uint8_t Userspace;
 } MP_POLICY_BINDING;
+
+enum
+{
+    MpPmAnnounce = 8,
+    MpPmRemove,
+    MpPmCreate,
+    MpPmDestroy
+};
+
+typedef struct _MP_COMMAND
+{
+    MP_POLICY *Policy;
+    uint32_t Token;
+    uint8_t Command;
+    MP_ENDPOINT Local;
+    MP_ENDPOINT Remote;
+} MP_COMMAND;
+
+static inline void
+MpInitializeManagers(MP_POLICY *Policy)
+{
+    Policy->Managers[0].Policy = Policy;
+    Policy->Managers[0].Userspace = 0;
+    Policy->Managers[1].Policy = Policy;
+    Policy->Managers[1].Userspace = 1;
+}
 
 static inline MP_LIMITS
 MpPolicyRead(const MP_POLICY *Policy)

@@ -68,6 +68,7 @@ typedef struct _LX_INET_SOCKET
     BOOLEAN PeerLoopbackV6;
     BOOLEAN V6Only;
     MP_POLICY *MptcpPolicy;
+    BOOLEAN MptcpUserspace;
     /* User files pin the netns. Namespace-owned listeners must never pin it. */
     PLX_NS MptcpNetNs;
     BOOLEAN JoinOnly;
@@ -1137,6 +1138,7 @@ LxInetSocket(
         ASSERT(Socket->MptcpNetNs != NULL);
         LxNsReference(Socket->MptcpNetNs);
         Socket->MptcpPolicy = Socket->MptcpNetNs->Net.MptcpPolicy;
+        Socket->MptcpUserspace = !!ReadAcquire(&Socket->MptcpNetNs->Net.Sysctl[LxNetPmType]);
         MpPolicyReference(Socket->MptcpPolicy);
     }
     Fd = LxFdInstall(Process, File, 0, (Flags & LX_SOCK_CLOEXEC) != 0);
@@ -1434,6 +1436,7 @@ LxInetPrepareStream(
     if (!Handles.TdiAddressHandle)
         return -LX_EINVAL;
     Binding.Policy = Socket->MptcpPolicy;
+    Binding.Userspace = Socket->MptcpUserspace;
     Binding.JoinOnly = Socket->JoinOnly;
     Status = LxAfdIoctlHandle(Handles.TdiAddressHandle, IOCTL_LIBERNT_MPTCP_LIMITS, &Binding, sizeof(Binding), NULL, 0, NULL);
     ZwClose(Handles.TdiAddressHandle);
@@ -1879,6 +1882,7 @@ LxInetAccept(
     if (Child->Protocol == LX_IPPROTO_MPTCP)
     {
         Child->MptcpPolicy = Socket->MptcpPolicy;
+        Child->MptcpUserspace = Socket->MptcpUserspace;
         MpPolicyReference(Child->MptcpPolicy);
     }
 
@@ -2721,7 +2725,7 @@ LxInetMptcpOption(
         return -LX_EOPNOTSUPP;
 
     RtlZeroMemory(&Full, sizeof(Full));
-    if (Socket->State != LX_INET_LISTENING)
+    if (Socket->State != LX_INET_LISTENING && !Socket->MptcpUserspace)
     {
         MP_LIMITS Limits = MpPolicyRead(Socket->MptcpPolicy);
 

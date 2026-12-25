@@ -11,6 +11,7 @@
 #include <sys/ioctl.h>
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/mptcp.h>
 #include <linux/tcp.h>
 #include <stdint.h>
@@ -450,6 +451,95 @@ done:
         CHECK(close(listener) == 0);
 }
 
+static void path_address(struct message *msg, unsigned type, uint8_t id, uint32_t address, uint16_t port, uint32_t flags)
+{
+    uint16_t af = AF_INET;
+    unsigned start = msg->nl.nlmsg_len;
+    struct nlattr *nest = (void *)((char *)msg + start);
+
+    attribute(msg, type | NLA_F_NESTED, &af, 0);
+    attribute(msg, MPTCP_PM_ADDR_ATTR_FAMILY, &af, sizeof(af));
+    attribute(msg, MPTCP_PM_ADDR_ATTR_ID, &id, sizeof(id));
+    attribute(msg, MPTCP_PM_ADDR_ATTR_ADDR4, &address, sizeof(address));
+    if (port)
+        attribute(msg, MPTCP_PM_ADDR_ATTR_PORT, &port, sizeof(port));
+    if (flags)
+        attribute(msg, MPTCP_PM_ADDR_ATTR_FLAGS, &flags, sizeof(flags));
+    nest->nla_len = msg->nl.nlmsg_len - start;
+}
+
+static int command(int fd, uint16_t family, unsigned cmd, uint32_t token, uint8_t id, uint32_t address, uint16_t port, struct sockaddr_in *remote)
+{
+    struct message msg = { .nl.nlmsg_len = NLMSG_HDRLEN + GENL_HDRLEN };
+
+    attribute(&msg, MPTCP_PM_ATTR_TOKEN, &token, sizeof(token));
+    if (cmd == MPTCP_PM_CMD_REMOVE)
+        attribute(&msg, MPTCP_PM_ATTR_LOC_ID, &id, sizeof(id));
+    else
+        path_address(&msg, MPTCP_PM_ATTR_ADDR, id, address, port, cmd == MPTCP_PM_CMD_ANNOUNCE ? MPTCP_PM_ADDR_FLAG_SIGNAL : 0);
+    if (remote)
+        path_address(&msg, MPTCP_PM_ATTR_ADDR_REMOTE, 0, remote->sin_addr.s_addr, ntohs(remote->sin_port), 0);
+    return transact(fd, &msg, family, cmd);
+}
+
+static void userspace(int fd, uint16_t family)
+{
+    const char *path = "/proc/sys/net/mptcp/pm_type";
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    struct mptcp_info info = {0};
+    socklen_t len = sizeof(addr);
+    int ctl = open(path, O_WRONLY);
+    int listener = -1, client = -1, child = -1;
+    uint32_t token;
+    char byte;
+
+    if (!CHECK(ctl >= 0))
+        return;
+    listener = socket(AF_INET, SOCK_STREAM, IPPROTO_MPTCP);
+    if (!CHECK(listener >= 0 && bind(listener, (void *)&addr, len) == 0) ||
+        !CHECK(listen(listener, 4) == 0 && getsockname(listener, (void *)&addr, &len) == 0))
+        goto done;
+    if (!CHECK(write(ctl, "1", 1) == 1))
+        goto done;
+    client = socket(AF_INET, SOCK_STREAM, IPPROTO_MPTCP);
+    CHECK(close(ctl) == 0);
+    ctl = open(path, O_WRONLY);
+    if (!CHECK(ctl >= 0 && write(ctl, "0", 1) == 1))
+        goto done;
+    if (!CHECK(client >= 0 && connect(client, (void *)&addr, len) == 0))
+        goto done;
+    child = accept(listener, NULL, NULL);
+    if (!CHECK(child >= 0) || !CHECK(send(client, "a", 1, 0) == 1 && recv(child, &byte, 1, 0) == 1) ||
+        !CHECK(send(child, "b", 1, 0) == 1 && recv(client, &byte, 1, 0) == 1))
+        goto done;
+
+    len = sizeof(info);
+    if (!CHECK(getsockopt(client, SOL_MPTCP, MPTCP_INFO, &info, &len) == 0))
+        goto done;
+    CHECK(info.mptcpi_subflows_max == 0 && info.mptcpi_add_addr_accepted_max == 0);
+    token = info.mptcpi_token;
+    CHECK(command(fd, family, MPTCP_PM_CMD_REMOVE, token, 21, 0, 0, NULL) == -EINVAL);
+    CHECK(command(fd, family, MPTCP_PM_CMD_ANNOUNCE, token, 21, addr.sin_addr.s_addr, 0, NULL) == 0);
+    CHECK(command(fd, family, MPTCP_PM_CMD_ANNOUNCE, token, 21, addr.sin_addr.s_addr, 0, NULL) == 0);
+    CHECK(command(fd, family, MPTCP_PM_CMD_REMOVE, token, 21, 0, 0, NULL) == 0);
+    CHECK(command(fd, family, MPTCP_PM_CMD_REMOVE, token, 21, 0, 0, NULL) == -EINVAL);
+    CHECK(command(fd, family, MPTCP_PM_CMD_SUBFLOW_CREATE, token, 21, addr.sin_addr.s_addr, 0, NULL) == -EINVAL);
+    CHECK(command(fd, family, MPTCP_PM_CMD_SUBFLOW_DESTROY, token, 21, addr.sin_addr.s_addr, 0, &addr) == -EINVAL);
+    CHECK(command(fd, family, MPTCP_PM_CMD_SUBFLOW_CREATE, token, 21, addr.sin_addr.s_addr, 0, &addr) == 0);
+    CHECK(send(client, "c", 1, 0) == 1 && recv(child, &byte, 1, 0) == 1 && byte == 'c');
+    if (CHECK(getsockopt(child, SOL_MPTCP, MPTCP_INFO, &info, &len) == 0))
+        CHECK(command(fd, family, MPTCP_PM_CMD_ANNOUNCE, info.mptcpi_token, 21, addr.sin_addr.s_addr, 0, NULL) == -EINVAL);
+done:
+    if (ctl >= 0)
+        CHECK(close(ctl) == 0);
+    if (client >= 0)
+        CHECK(close(client) == 0);
+    if (child >= 0)
+        CHECK(close(child) == 0);
+    if (listener >= 0)
+        CHECK(close(listener) == 0);
+}
+
 static void namespace_lifetime(void)
 {
     if (!CHECK(unshare(CLONE_NEWNET) == 0))
@@ -509,6 +599,7 @@ int main(void)
         endpoints(fd, family);
         live(fd, family);
         CHECK(limits(fd, family, 1, 2, 0) == 0);
+        userspace(fd, family);
         namespace_lifetime();
         if (CHECK(setuid(65534) == 0))
         {
@@ -525,6 +616,7 @@ int main(void)
                 CHECK(close(restricted) == 0);
             }
             CHECK(endpoint(fd, family, MPTCP_PM_CMD_ADD_ADDR, 2, 0, 0) == -EPERM);
+            CHECK(command(fd, family, MPTCP_PM_CMD_REMOVE, 0, 21, 0, 0, NULL) == -EPERM);
             CHECK(limits(fd, family, 1, 3, 3) == -EPERM);
             CHECK(limits(fd, family, 0, 2, 0) == 0);
         }

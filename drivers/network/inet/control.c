@@ -133,6 +133,16 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
     switch (Code)
     {
+        case IOCTL_LIBERNT_MPTCP_MANAGE:
+            if (Irp->RequestorMode != KernelMode)
+                return IRPFinish(Irp, STATUS_ACCESS_DENIED);
+            if (DeviceObject != TCPDeviceObject || IrpSp->Parameters.DeviceIoControl.InputBufferLength != sizeof(MP_COMMAND) ||
+                KeGetCurrentIrql() != PASSIVE_LEVEL)
+                return IRPFinish(Irp, STATUS_INVALID_PARAMETER);
+            LOCK_TCPIP_CORE();
+            Status = MpTcpManage(Irp->AssociatedIrp.SystemBuffer) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+            UNLOCK_TCPIP_CORE();
+            break;
         case IOCTL_LIBERNT_MPTCP_LIMITS:
             if (Irp->RequestorMode != KernelMode)
                 return IRPFinish(Irp, STATUS_ACCESS_DENIED);
@@ -148,7 +158,8 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                 Policy = Binding->Policy;
                 ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
                 LockObject(File);
-                if (File->MptcpPolicy == Policy && File->MptcpJoinOnly == !!Binding->JoinOnly)
+                if (File->MptcpPolicy == Policy && File->MptcpJoinOnly == !!Binding->JoinOnly &&
+                    File->MptcpUserspace == !!Binding->Userspace)
                     Status = STATUS_SUCCESS;
                 else if (File->Listener || File->Connection || File->MptcpPolicy)
                     Status = STATUS_INVALID_DEVICE_STATE;
@@ -157,6 +168,7 @@ InetControl(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                     MpPolicyReference(Policy);
                     File->MptcpPolicy = Policy;
                     File->MptcpJoinOnly = !!Binding->JoinOnly;
+                    File->MptcpUserspace = !!Binding->Userspace;
                     Status = STATUS_SUCCESS;
                 }
                 UnlockObject(File);
