@@ -254,10 +254,6 @@ search_lfind.c
     byteswap_ushort.c
     byteswap_ulong.c
     byteswap_uint64.c
-    wstring_casecmp.c
-    wstring_casecmp_locale.c
-    wstring_ncasecmp.c
-    wstring_ncasecmp_locale.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
@@ -375,6 +371,10 @@ search_lfind.c
     asinh_range.c
     _ismbbgraph_l.c
     wcsicmp.c
+    wstring_casecmp.c
+    wstring_casecmp_locale.c
+    wstring_ncasecmp.c
+    wstring_ncasecmp_locale.c
     nextafter.c
     strlwr_s.c
     strupr_s.c
