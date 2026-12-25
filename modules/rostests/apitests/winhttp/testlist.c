@@ -4,6 +4,7 @@
 
 extern void func_AuthChallenge(void);
 extern void func_AutologonPolicy(void);
+extern void func_CertificateErrors(void);
 extern void func_ConnectionHeaders(void);
 extern void func_ConnectionPolicy(void);
 extern void func_FailedResponse(void);
@@ -21,6 +22,7 @@ const struct test winetest_testlist[] =
 {
     { "AuthChallenge", func_AuthChallenge },
     { "AutologonPolicy", func_AutologonPolicy },
+    { "CertificateErrors", func_CertificateErrors },
     { "ConnectionHeaders", func_ConnectionHeaders },
     { "ConnectionPolicy", func_ConnectionPolicy },
     { "FailedResponse", func_FailedResponse },

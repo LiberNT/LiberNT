@@ -106,6 +106,29 @@ static DWORD netconn_verify_cert( PCCERT_CONTEXT cert, WCHAR *server, DWORD secu
                 CERT_TRUST_IS_UNTRUSTED_ROOT |
                 CERT_TRUST_IS_NOT_VALID_FOR_USAGE;
 
+#ifdef __LIBERNT__
+            DWORD errors = chain->TrustStatus.dwErrorStatus;
+
+            if (security_flags & SECURITY_FLAG_IGNORE_CERT_DATE_INVALID)
+                errors &= ~CERT_TRUST_IS_NOT_TIME_VALID;
+            if (security_flags & SECURITY_FLAG_IGNORE_UNKNOWN_CA)
+                errors &= ~(CERT_TRUST_IS_UNTRUSTED_ROOT | CERT_TRUST_IS_PARTIAL_CHAIN);
+            if (security_flags & SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE)
+                errors &= ~CERT_TRUST_IS_NOT_VALID_FOR_USAGE;
+
+            if (errors & CERT_TRUST_IS_NOT_TIME_VALID)
+                err = ERROR_WINHTTP_SECURE_CERT_DATE_INVALID;
+            else if (errors & (CERT_TRUST_IS_UNTRUSTED_ROOT | CERT_TRUST_IS_PARTIAL_CHAIN))
+                err = ERROR_WINHTTP_SECURE_INVALID_CA;
+            else if (errors & (CERT_TRUST_IS_OFFLINE_REVOCATION | CERT_TRUST_REVOCATION_STATUS_UNKNOWN))
+                err = ERROR_WINHTTP_SECURE_CERT_REV_FAILED;
+            else if (errors & CERT_TRUST_IS_REVOKED)
+                err = ERROR_WINHTTP_SECURE_CERT_REVOKED;
+            else if (errors & CERT_TRUST_IS_NOT_VALID_FOR_USAGE)
+                err = ERROR_WINHTTP_SECURE_CERT_WRONG_USAGE;
+            else if (errors & ~supportedErrors)
+                err = ERROR_WINHTTP_SECURE_INVALID_CERT;
+#else
             if (chain->TrustStatus.dwErrorStatus & CERT_TRUST_IS_NOT_TIME_VALID)
             {
                 if (!(security_flags & SECURITY_FLAG_IGNORE_CERT_DATE_INVALID))
@@ -134,6 +157,7 @@ static DWORD netconn_verify_cert( PCCERT_CONTEXT cert, WCHAR *server, DWORD secu
             }
             else if (chain->TrustStatus.dwErrorStatus & ~supportedErrors)
                 err = ERROR_WINHTTP_SECURE_INVALID_CERT;
+#endif
         }
         if (!err)
         {
